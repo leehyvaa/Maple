@@ -1,0 +1,202 @@
+# 부록 08. 밸런스 상수 모음
+
+> 관련 본문: `2.3 전투력 점수`, `4. 캐릭터 시스템`, `5. 육성`, `6. 던전 탐험 시스템`, `6.10 전투 시스템`
+
+이 문서는 코드/설정 테이블에서 관리해야 하는 주요 상수 목록입니다. 실제 구현에서는 하드코딩보다 `balance_constants` 또는 서버 설정 파일로 관리하는 것을 권장합니다.
+
+## 캐릭터/성장
+
+| 키 | 값 | 설명 |
+|----|----|------|
+| `MAX_POTENTIAL` | 100 | 최대 잠재력 |
+| `BASE_STAT_MIN` | 1 | 기본 스탯 최소값 |
+| `BASE_STAT_MAX` | 25 | 기본 스탯 최종 상한 |
+| `GENERATED_SINGLE_STAT_MAX` | 13 | 캐릭터 생성 시 단일 기본 스탯 상한 |
+| `LEVEL_MAX` | 10 | 캐릭터 최대 레벨 |
+| `PROMOTION_MAX` | 3 | 최대 승급 횟수 |
+| `UNIQUE_SKILL_INITIAL_LEVEL` | 1 | 생성 시 고유 스킬 레벨 |
+| `UNIQUE_SKILL_MAX_LEVEL` | 4 | 고유 스킬 최대 레벨 |
+| `INHERITED_SKILL_MAX_LEVEL` | 3 | 전승 스킬 최대 레벨 |
+| `INHERITED_SKILL_UNIQUE_LEVEL_DELTA` | -1 | 고유 스킬 전승 시 레벨 감소량 |
+| `INHERITED_SKILL_REINHERIT_LEVEL_DELTA` | -1 | 전승 스킬 재전승 시 레벨 감소량 |
+| `LEVELUP_STAT_GAIN` | 2 | 레벨업 시 기본 스탯 총 상승량 |
+| `SECOND_STAT_SINGLE_PROB_CAP` | 45% | 두 번째 스탯 최종 단일 확률 상한 |
+
+## 두 번째 스탯 가중치
+
+| 키 | 값 |
+|----|---:|
+| `GROWTH_MAIN_WEIGHT` | 2.0 |
+| `GROWTH_SUB_WEIGHT` | 1.5 |
+| `GROWTH_OTHER_WEIGHT` | 1.0 |
+
+## 교관
+
+| 키 | 값 |
+|----|---:|
+| `COACH_BONUS_STAT_NORMAL_RATE` | 10% |
+| `COACH_BONUS_STAT_SKILLED_RATE` | 20% |
+| `COACH_BONUS_STAT_MASTER_RATE` | 30% |
+| `COACH_BONUS_STAT_LEGEND_RATE` | 40% |
+| `COACH_BONUS_STAT_GAIN` | +1 |
+| `INHERITED_SKILL_LV3_NORMAL_RATE` | 2.50% |
+| `INHERITED_SKILL_LV3_SKILLED_RATE` | 3.50% |
+| `INHERITED_SKILL_LV3_MASTER_RATE` | 5.00% |
+| `INHERITED_SKILL_LV3_LEGEND_RATE` | 6.67% |
+| `INHERITED_SKILL_RATE_MULTIPLIER_LV1` | 3.0 |
+| `INHERITED_SKILL_RATE_MULTIPLIER_LV2` | 2.0 |
+| `INHERITED_SKILL_RATE_MULTIPLIER_LV3` | 1.0 |
+
+## 일반 뽑기
+
+| 키 | 값 |
+|----|----|
+| `POTENTIAL_60_69_RATE` | 55% |
+| `POTENTIAL_70_79_RATE` | 37% |
+| `POTENTIAL_80_84_RATE` | 5.5% |
+| `POTENTIAL_85_89_RATE` | 2.3% |
+| `POTENTIAL_90_RATE` | 0.2% |
+| `ABILITY_MIN` | 30 |
+
+## 스킬/장비
+
+| 키 | 값 |
+|----|---:|
+| `SLOT_SKILL_MAX` | 5 |
+| `ACTIVE_SKILL_MAX` | 2 |
+| `TOP_GRADE_SLOT_SKILL_MAX` | 1 |
+| `EQUIPMENT_SLOT_COUNT` | 3 |
+| `EQUIPMENT_LEVEL_MAX` | 10 |
+| `FINAL_DAMAGE_REDUCTION_CAP` | 80% |
+| `MAGIC_ENGRAVING_PER_EQUIPMENT` | 1 |
+| `ELEMENT_TYPES` | 화염/냉기/전기/독 |
+| `WEAPON_ELEMENT_DEFAULT` | 무속성 |
+| `WEAPON_ELEMENT_RATIO_NORMAL` | 30% |
+| `WEAPON_ELEMENT_RATIO_SPECIALIZED` | 50% |
+| `ELEMENT_SPECIALIZED_SKILL_RATIO` | 50% |
+| `MONSTER_ELEMENT_ATTACK_RATIO_DEFAULT` | 0% |
+| `MONSTER_ELEMENT_ATTACK_RATIO_THEME` | 50% |
+| `ELEMENT_DEFENSE_NEUTRAL_MULTIPLIER` | 1.0 |
+| `ELEMENT_DEFENSE_RESIST_MULTIPLIER` | 0.5 |
+| `ELEMENT_DEFENSE_WEAK_MULTIPLIER` | 2.0 |
+| `ELEMENT_DEFENSE_IMMUNE_FIXED_DAMAGE` | 1 |
+| `ELEMENT_RESIST_EQUIPMENT_CAP` | 없음 |
+| `ELEMENT_RESIST_FINAL_CAP` | 90% |
+| `ELEMENT_RESIST_ALL_EQUIPMENT_ALLOWED` | false |
+| `ELEMENT_RESIST_SINGLE_LV1_3` | +8~15% |
+| `ELEMENT_RESIST_SINGLE_LV4_6` | +15~25% |
+| `ELEMENT_RESIST_SINGLE_LV7_9` | +25~40% |
+| `ELEMENT_RESIST_SINGLE_LV10` | +40~50% |
+| `ELEMENT_RESIST_VALUE_POLICY` | 물리/마법 피해 감소보다 높은 수치, 속성 피해 부분에만 적용 |
+| `ACCESSORY_ELEMENT_RESIST_ROLE` | 소량 저항/특화 |
+
+## 전투
+
+| 키 | 값 |
+|----|---:|
+| `HP_BASE` | 80 |
+| `HP_PER_VIT` | 12 |
+| `ATTACK_PER_MAIN_STAT` | 3 |
+| `HEAL_PER_INT` | 3 |
+| `RANDOM_DAMAGE_MIN` | 0.9 |
+| `RANDOM_DAMAGE_MAX` | 1.1 |
+| `AGI_EVASION_PER_POINT` | 0.4% |
+| `AGI_EVASION_CAP` | 15% |
+| `FINAL_EVASION_CAP` | 30% |
+| `DEFAULT_AMBUSH_BONUS` | +15% |
+| `FOREST_AMBUSH_BONUS` | +30% |
+| `WATCH_REST_AMBUSH_BONUS` | +5% |
+| `FOREST_WATCH_REST_AMBUSH_BONUS` | +10% |
+| `WATCH_MAGIC_AMBUSH_REDUCTION` | -5% |
+| `STATUS_EFFECT_TYPES` | 기절/마나봉인/약화/취약/둔화 |
+| `STATUS_DEFENSE_MODE` | 지속시간 감소 |
+| `STATUS_DURATION_REDUCTION_CAP` | 80% |
+
+## 보스전
+
+| 키 | 값 |
+|----|---:|
+| `BOSS_COMBAT_TICKS` | 10 |
+| `BOSS_MAX_PARTIES` | 3 |
+| `BOSS_DAMAGE_CONTRIBUTION_WEIGHT` | 40% |
+| `BOSS_TANK_CONTRIBUTION_WEIGHT` | 30% |
+| `BOSS_HEAL_CONTRIBUTION_WEIGHT` | 30% |
+| `BOSS_REWARD_MIN_CONTRIBUTION` | 10% |
+| `BOSS_FAIL_RESOURCE_KEEP_RATE` | 30% |
+
+## 던전/소대
+
+| 키 | 값 |
+|----|---:|
+| `PARTY_SIZE_BASIC` | 3 |
+| `DUNGEON_TOTAL_TEAMS` | 8 |
+| `DUNGEON_ENEMY_TEAMS` | 7 |
+| `ASYNC_USER_TEAM_COUNT` | 4 |
+| `NPC_TEAM_COUNT` | 3 |
+| `NORMAL_NODE_OVERFLOW_SUPPLY_COST` | 5 |
+| `RETREAT_SUCCESS_EXTRA_SUPPLY_COST` | 5 |
+
+## 보급품
+
+| 키 | 값 |
+|----|---:|
+| `SUPPLY_START` | 100 |
+| `SUPPLY_MAX` | 100 |
+| `MONTHLY_SUPPLY_START` | 110 |
+| `MONTHLY_SUPPLY_MAX` | 110 |
+| `MOVE_COST_NORMAL` | 10 |
+| `REST_NODE_SUPPLY_GAIN` | 40 |
+| `SUPPLY_DEPLETION_RETIRE_COUNT` | 4 |
+| `SUPPLY_DEPLETION_1_COMBAT_MOD` | -10% |
+| `SUPPLY_DEPLETION_2_COMBAT_MOD` | -20% |
+| `SUPPLY_DEPLETION_3_COMBAT_MOD` | -30% |
+
+## 지형 보급품 소모
+
+| 키 | 값 |
+|----|---:|
+| `MOVE_COST_SAFE` | 8 |
+| `MOVE_COST_NORMAL_NODE` | 10 |
+| `MOVE_COST_ROUGH` | 12 |
+| `MOVE_COST_UNDERWATER` | 13 |
+| `MOVE_COST_GLACIER` | 12 |
+| `MOVE_COST_DESERT` | 14 |
+| `MOVE_COST_CLOSURE_UNSTABLE` | 15 |
+
+## 체력 기반 보급품 보정
+
+| 조건 | 보정률 |
+|------|-------:|
+| 평균 체력 1~14 | 100% |
+| 평균 체력 15~19 | 90% |
+| 평균 체력 20~24 | 80% |
+| 평균 체력 25 이상 | 70% |
+
+## 탈출/폐쇄/붕괴
+
+| 키 | 값 |
+|----|---:|
+| `REST_PORT_OPEN_TURN` | 10 |
+| `EMERGENCY_ESCAPE_RESOURCE_KEEP_RATE` | 50% |
+| `TIMEOUT_RESOURCE_KEEP_RATE` | 30% |
+| `CLOSURE_WARNING_TURN_BEFORE` | 10 |
+| `CLOSURE_UNSTABLE_TURN_BEFORE` | 5 |
+| `CLOSURE_UNSTABLE_SUPPLY_INCREASE` | +50% |
+| `DUNGEON_COLLAPSE_RATE_NORMAL` | 1% 이하 |
+| `COLLAPSE_AI_COOP_BONUS` | +50%p |
+| `COLLAPSE_AI_COOP_MIN` | 80% |
+| `COLLAPSE_AI_COOP_MAX` | 95% |
+
+## 던전 테마
+
+| 키 | 값 |
+|----|----|
+| `FOREST_TRACE_DURATION_BONUS` | +1턴 |
+| `VOLCANO_HP_DAMAGE_PER_ACTION` | 최대 HP 3% |
+| `VOLCANO_REST_RECOVERY_RATE` | 25% |
+| `RUINS_MECHANIC_DIFFICULTY_MOD` | +15% |
+| `RUINS_FAIL_REWARD_QUALITY_MOD` | -10% |
+| `GLACIER_MOBILITY_GAIN_MOD` | -20% |
+| `UNDERWATER_POST_COMBAT_SUPPLY_COST` | +5 |
+| `UNDERWATER_FIRE_SKILL_MOD` | -20% |
+| `UNDERWATER_ELECTRIC_ICE_SKILL_MOD` | +10% |
