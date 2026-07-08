@@ -30,6 +30,13 @@
 | `character_bonds` | `character_a_id`, `character_b_id`, `bond_level`, `run_count`, `last_event_at` | 유대 레벨과 관계 기록 |
 | `character_affinity` | `character_id`, `affinity_level`, `affinity_exp` | 탐험대장과의 호감도 |
 
+## 스카우트 영입
+
+| 테이블 | 주요 컬럼 | 설명 |
+|--------|-----------|------|
+| `scout_facilities` | `expedition_id`, `level`, `slot_count`, `preferred_growth_policy_id`, `updated_at` | 탐험대의 스카우트 건물 상태. 최대 Lv10, 슬롯 최대 3개 |
+| `scout_requests` | `id`, `expedition_id`, `slot_index`, `status`, `building_level_snapshot`, `preferred_growth_policy_id`, `started_at`, `complete_at`, `claimed_at`, `roll_seed`, `roll_result_json`, `result_character_id`, `instant_complete_used` | 진행 중/완료된 스카우트 요청. 시작 시 건물 레벨과 선호 설정을 스냅샷으로 저장 |
+
 ## 성장방침/교관
 
 | 테이블 | 주요 컬럼 | 설명 |

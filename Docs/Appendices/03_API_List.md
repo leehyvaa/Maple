@@ -18,12 +18,17 @@
 | `GET` | `/api/resources` | 보유 재화 조회 | ✅ |
 | `GET` | `/api/progress` | 튜토리얼/해금 상태 조회 | ✅ |
 
-## 캐릭터/영입
+## 캐릭터/스카우트 영입
 
 | Method | Path | 용도 | MVP |
 |--------|------|------|-----|
 | `POST` | `/api/recruit/start-tutorial` | 시작 튜토리얼 3인 영입 생성 | ✅ |
-| `POST` | `/api/recruit/normal` | 일반 뽑기 캐릭터 생성 | ✅ |
+| `GET` | `/api/scout/facility` | 스카우트 건물 레벨, 슬롯 수, 성장방침 선호 설정 가능 여부 조회 | ✅ |
+| `POST` | `/api/scout/requests` | 스카우트 뽑기권을 사용해 빈 슬롯에 스카우트 요청 시작 | ✅ |
+| `GET` | `/api/scout/requests` | 진행 중/완료된 스카우트 요청 목록 조회 | ✅ |
+| `POST` | `/api/scout/requests/{requestId}/complete-now` | 즉시완료권으로 스카우트 대기 시간 종료 | ✅ |
+| `POST` | `/api/scout/requests/{requestId}/claim` | 완료된 스카우트 결과 수령 및 캐릭터 생성 확정 | ✅ |
+| `PATCH` | `/api/scout/facility/preference` | 고레벨 스카우트 건물의 성장방침 선호 설정 변경 | 후순위 |
 | `GET` | `/api/characters` | 보유 캐릭터 목록 | ✅ |
 | `GET` | `/api/characters/{characterId}` | 캐릭터 상세 | ✅ |
 | `PATCH` | `/api/characters/{characterId}/growth-policy` | 프리셋/커스텀 성장방침 변경 | ✅ |

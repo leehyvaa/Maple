@@ -47,17 +47,29 @@
 | `INHERITED_SKILL_RATE_MULTIPLIER_LV2` | 2.0 |
 | `INHERITED_SKILL_RATE_MULTIPLIER_LV3` | 1.0 |
 
-## 일반 뽑기
+## 스카우트 영입
 
 | 키 | 값 |
 |----|----|
-| `POTENTIAL_60_69_RATE` | 55% |
-| `POTENTIAL_70_79_RATE` | 37% |
-| `POTENTIAL_80_84_RATE` | 5.5% |
-| `POTENTIAL_85_89_RATE` | 2.3% |
-| `POTENTIAL_90_RATE` | 0.2% |
-| `ABILITY_MIN` | 30 |
+| `SCOUT_BUILDING_MAX_LEVEL` | 10 |
+| `SCOUT_SLOT_MAX` | 3 |
+| `SCOUT_SLOT_LV1_3` | 1 |
+| `SCOUT_SLOT_LV4_6` | 2 |
+| `SCOUT_SLOT_LV7_10` | 3 |
+| `SCOUT_REQUEST_TIME_LV1_3` | 6시간 |
+| `SCOUT_REQUEST_TIME_LV4_6` | 5시간 |
+| `SCOUT_REQUEST_TIME_LV7_10` | 4시간 |
+| `SCOUT_PREFERENCE_UNLOCK_LEVEL` | 7 |
+| `SCOUT_PREFERENCE_WEIGHT_LV7_9` | +20% 상대 가중치 |
+| `SCOUT_PREFERENCE_WEIGHT_LV10` | +35% 상대 가중치 |
+| `SCOUT_ABILITY_MIN` | 30 |
 
+| 건물 레벨 | 60~69 | 70~79 | 80~84 | 85~89 | 90 |
+|-----------|------:|------:|------:|------:|---:|
+| Lv1~3 | 55% | 37% | 5.5% | 2.3% | 0.2% |
+| Lv4~6 | 48% | 42% | 7.0% | 2.7% | 0.3% |
+| Lv7~9 | 42% | 45% | 9.0% | 3.5% | 0.5% |
+| Lv10 | 38% | 47% | 10.5% | 4.0% | 0.5% |
 ## 스킬/장비
 
 | 키 | 값 |
