@@ -1,0 +1,82 @@
+{
+  "capturedAt": "2026-07-09T18:55:06.486Z",
+  "node": {
+    "id": 664,
+    "parentId": 736,
+    "order": 3,
+    "title": "배지 서비스 활용하기",
+    "categoryContent": {
+      "id": 1320,
+      "language": "KO",
+      "title": "배지 서비스 활용하기"
+    },
+    "isExistChild": false,
+    "isInitialOpen": false,
+    "urlPath": null,
+    "depth": 4,
+    "navPath": [
+      "기본 제작 가이드",
+      "게임 로직/시스템",
+      "아이템",
+      "배지 서비스 활용하기"
+    ],
+    "sourceUrl": "https://maplestoryworlds-creators.nexon.com/ko/docs/?postId=664"
+  },
+  "id": 664,
+  "parentId": 736,
+  "categoryContent": {
+    "id": 1320,
+    "language": "KO",
+    "title": "배지 서비스 활용하기"
+  },
+  "content": {
+    "id": 19498,
+    "created": {
+      "at": 1757921918574
+    },
+    "modified": {
+      "at": 1763378093048
+    },
+    "language": "KO",
+    "info": "![custom](https://img.shields.io/static/v1?label=학습권장대상&message=Lv.3&color=orange \"학습 권장 대상은 레벨3입니다.\") ![custom](https://img.shields.io/static/v1?label=학습예상시간&message=30분&color=green \"학습 예상 시간은 30분입니다.\")",
+    "content": "# 학습 과정 소개\n배지를 웹에서 등록하고, `BadgeService`를 활용해 특정 오브젝트에 닿았을 때 배지를 획득하게 만들어 봅시다. 출시하지 않은 월드에서는 배지를 출시하더라도, 실제로 획득할 수 없음을 유념하세요.\n\n# BadgeService\n등록한 배지는 배지 서비스를 통해 활용할 수 있습니다. 배지를 획득한 유저에게는 획득 알림창이 8초 동안 나타나며 배지의 정보가 보입니다.\n만약 여러 배지를 연속으로 획득한 경우 알림창은 획득한 순서대로 나타납니다.\n\n# 활용 예시\n다른 등급의 배지 3개를 등록하고, 특정 장소에 도착하면 배지를 얻을 수 있게 만들어봅시다.\n#### 사전 준비\n[배지 등록하기](/docs/?postId=656{\"target\":\"_self\"})를 따라 배지를 등록합니다.\n\n| 배지 정보 | 배지 1 | 배지 2 | 배지 3 |\n| --- | --- | --- | --- |\n| 배지 등급 | 노멀 | 레어 | 에픽 |\n| 배지 이름 | 숲 마을에 도착 | 시계 탑에 도착 | 왕궁 입구 도착 |\n| 획득 기간 | 무기한 | 무기한 | 무기한 |\n| 배지 썸네일 | ![1](https://mod-file.dn.nexoncdn.co.kr/bbs/1646351123383a964ad8465424f30b49639e7ca5c4593.png \"1\")| ![2](https://mod-file.dn.nexoncdn.co.kr/bbs/1646351139128655068f53362491b9a0f7fbcec64136c.png \"2\") | ![3](https://mod-file.dn.nexoncdn.co.kr/bbs/1646351152274a308bfb2c7b84d1bbd0114c87a9d716d.png \"3\") |\n| 배지 설명 | 숲 마을 입구에 도착하면 받는 배지 입니다. | 마을 중앙에 시계탑에 도착하면 받는 배지 입니다. | 왕궁 입구에 도착하면 받는 배지 입니다. |\n\n#### 배지 지급하기\n특정 장소를 지나가는 플레이어에게 배지를 지급해봅시다.\n![01](https://mod-file.dn.nexoncdn.co.kr/bbs/16656410005845099c2a04df946bc8a0c540aedeb76e8.gif \"01\")\n\n1. 플레이어 캐릭터가 배지를 획득할 장소 역할을 할 오브젝트를 골라 월드에 배치합니다.\n![objet](https://mod-file.dn.nexoncdn.co.kr/bbs/1665631051376747462ce6e7946dd9287caebe3462ee5.png{\"width\":\"640px\"} \"objet\")\n\n2. 오브젝트에 **TriggerComponent**를 추가합니다.\n3. Workspace - MyDesk에 새로운 **SendBadgeInfo 컴포넌트**를 생성하고, 배지를 획득하는 장소 오브젝트에 추가합니다.\n![SendBadgeInfo](https://mod-file.dn.nexoncdn.co.kr/bbs/16661642796074bf718f61bf849b99b9abace8e97342e.png \"SendBadgeInfo\")\n\n4. 스크립트 에디터를 열어 **SendBadgeInfo 컴포넌트**에 배지 ID를 확인하기 위한 프로퍼티를 추가합니다.\n\n    ```lua\n    Property:\n    [None]\n    string BadgeInfo = \"\"\n    ```\n\n5. **Badge Viewer**에서 **Copy Badge ID**를 선택하고, 해당 배지를 얻을 수 있는 엔티티의 **SendBadgeInfo** 컴포넌트의 **BadgeInfo** 프로퍼티에 복사한 ID를 붙여 넣습니다.\n![CopyBadgeId](https://mod-file.dn.nexoncdn.co.kr/bbs/16681380690416a3f4b1fc0c147caa8ec9cf7e3c29c02.png \"CopyBadgeId\")\n\n6. 새로운 **PlayerGetBadge 컴포넌트**를 생성하고 **DefaultPlayer**에 추가합니다.  배지를 수여 받을 유저가 배지가 없는지 확인하고, 배지를 수여할 수 있게 `BadgeService`를 활용해 아래와 같이 작성합니다.\n![Player get badge component](https://mod-file.dn.nexoncdn.co.kr/bbs/1665631087798d08c54dcac3a413ca25de89824cfc59d.gif \"Player get badge component\")\n\n    ```lua\n    Method:\n    [server only]\n    void GetBadge(string BadgeID)\n    {\n        local awardingUserId = self.Entity.PlayerComponent.UserId\n        if _BadgeService:AwardBadgeAndWait(awardingUserId, badgeId) then\n            self:SendEvent(awardingUserId)\n        end        \n    }\n    \n    [client]\n    void SendEvent()\n    {\n        local badgeOpenBtn = _EntityService:GetEntityByPath(\"/ui/DefaultGroup/BadgeOpenBtn\")\n        local event = GetBadge()\n        badgeOpenBtn:SendEvent(event)\n    }\n    \n    Event Handler:\n    [server only] [self]\n    HandleTriggerEnterEvent(TriggerEnterEvent event)\n    {\n        --------------- Native Event Sender Info ----------------\n        -- Sender: TriggerComponent\n        -- Space: Server, Client\n        ---------------------------------------------------------\n     \n        -- Parameters\n        local TriggerBodyEntity = event.TriggerBodyEntity\n        ---------------------------------------------------------\n     \n        if TriggerBodyEntity.SendBadgeInfo then\n            self:GetBadge(TriggerBodyEntity.SendBadgeInfo.BadgeInfo)\n        end\n    }\n    ```\n\n7. 시작을 눌러 오브젝트에 부딪혔을 때 배지 획득 연출 창이 뜨는지 확인합니다.\n\n    ><span style=\"color: #7cafc2\">**Tip.**\n    > 배지는 획득 조건을 달성한 유저에게만 지급되어야 하므로 멀티플레이 테스트로 조건이 맞는 유저만 배지를 획득하는지 확인이 반드시 필요합니다.</span>\n\n#### 배지 확인 버튼 만들기\n배지 획득 확인창을 여는 버튼을 만들고, 버튼을 누르면 '배지보기'에서 '닫기'로 바뀌게 만들어봅시다.\n![Badge Open Button](https://mod-file.dn.nexoncdn.co.kr/bbs/16656390246259091762835cb4ecf871dff47bf226bc9.gif \"Badge Open Button\")\n\n1. **UI 에디터 - DefaultGroup - BadgeOpenBtn** 버튼을 배치합니다. \n![Button](https://mod-file.dn.nexoncdn.co.kr/bbs/166563113640549e397515a4e40c6b655e7b47579de3f.png \"Button\")\n\n2. 프로퍼티 에디터에서 TextComponent를 추가하고, **Text**에 <span style=\"color: #dc9656\">**배지 보기**</span>를 입력합니다.\n3. 새로운 **BadgeOpenBtn  컴포넌트**를 생성하고, **BadgeOpenBtn**에 추가합니다.\n4. 버튼을 클릭할 때 발생하는 ButtonClickEvent를 받아서 BadgeLayer 엔티티의 Enable을 설정하고, 버튼의 Text를 바꿀 수 있도록 아래와 같이 작성합니다.\n\n    ```lua\n    [self]\n    HandleButtonClickEvent(ButtonClickEvent event)\n    {      \n        --------------- Native Event Sender Info ----------------\n        -- Sender: ButtonComponent\n        -- Space: Client\n        ---------------------------------------------------------\n     \n        -- Parameters\n        -- local Entity = event.Entity\n        ---------------------------------------------------------\n     \n        local BadgeLayerPanel = _EntityService:GetEntityByPath(\"/ui/BadgeLayer\")\n     \n        if BadgeLayerPanel.Enable == false then\n            BadgeLayerPanel:SetEnable(true)\n            self.Entity.TextComponent.Text = \"닫기\"\n        else\n            BadgeLayerPanel:SetEnable(false)\n            self.Entity.TextComponent.Text = \"배지 보기\"\n        end\n    }\n    ```\n5. 버튼을 누르면 배지보기가 닫기로 바뀌는지 확인합니다.\n\n#### 배지 확인창 UI 만들기\n1. **UI 에디터 - BadgeLayer**를 추가합니다.\n2. 이미지와 텍스트를 활용해 배지 정보를 확인할 수 있는 창을 만듭니다.\n![badge ui](https://mod-file.dn.nexoncdn.co.kr/bbs/1665631306060d1951767a9be4695ac57542a369e7af1.png \"badge ui\")\n\n    ><span style=\"color: #7cafc2\">**Tip**\n    > BadgeSlot_01 하위에 다른 UI 엔티티를 넣어두어야 합니다.</span>\n\n3. **BadgeViewer**에서 <span style=\"color: #dc9656\">**숲 마을에 도착**</span> 배지를 선택하고, 콘텍스트 메뉴를 열어 **Copy Badge Thumbnail RUID**을 선택합니다.\n![copy badge thumbnail RUID](https://mod-file.dn.nexoncdn.co.kr/bbs/16681384258846f8b89ff41024fc79129bd44f8d45828.png \"copy badge thumbnail RUID\")\n\n4. 배지 이미지를 보여줄 이미지 엔티티를 선택하고, **SpriteGUIRendererComponent의 ImageRUID**에 RUID를 붙여 넣습니다.\n![Image RUID](https://mod-file.dn.nexoncdn.co.kr/bbs/1665632185530c700ddc5625f484994f1c06880cbc08b.png \"Image RUID\")\n\n#### 배지 획득 확인창에 배지 정보 가져오기\n1. 새로운 **BadgeSlot 컴포넌트**를 생성하고 **BadgeSlot_01**에 추가합니다.\n![BadgeSlot](https://mod-file.dn.nexoncdn.co.kr/bbs/16656324011016d410ea46d8b488285c79a14cf05ccec.png \"BadgeSlot\")\n2. 획득한 배지의 이름, 소유 정보, 설명을 가져올 수 있도록 프로퍼티를 추가합니다.\n\n    ```lua\n    Property:\n    [None]\n    string BadgeId = \"\" -- 조회할 배지 ID\n    [None]\n    TextComponent BadgeTitle = nil -- 배지 이름\n    [None]\n    TextComponent Hasbadge = nil -- 배지 소유 정보\n    [None]\n    TextComponent BadgDesc = nil -- 배지 설명\n    ```\n\n    > <span style=\"color: #7cafc2\">**Tip**\n    > Property의 TextComponent는 ![open](https://mod-file.dn.nexoncdn.co.kr/storage/icons/common/icon_open_folder.png \"open\") 버튼을 눌러 TextComponent를 선택합니다.</span>\n    > ![Text Component](https://mod-file.dn.nexoncdn.co.kr/bbs/1665639334907a1cca5eef1e04d67adad71c5632d75cc.png{\"width\":\"240px\"} \"Text Component\")\n\n3.  `GetBadgeInfoAsync()`를 활용해 배지 정보를 조회하고, 창이 열렸을 때 배지 관련 정보가 **TextComponent**에서 보이도록 아래와 같이 작성합니다.\n\n    ```lua\n    Method:\n    [client only]\n    void OnBeginPlay()\n    {\n        self.BadgeTitle = self.Entity:GetChildByName(\"BadgeTitle\").TextComponent\n        self.HasBadge = self.Entity:GetChildByName(\"HasBadge\").TextComponent\n        self.BadgeDesc = self.Entity:GetChildByName(\"BadgeDesc\").TextComponent\n     \n        self:BadgeCheck()\n     \n        local EventHandler = _EntityService:GetEntityByPath(\"/ui/DefaultGroup/BadgeOpenBtn\")\n     \n        EventHandler:ConnectEvent(GetBadge, function()\n            self:BadgeCheck()   \n        end)\n    }\n    \n    [client only]\n    void BadgeCheck()\n    {\n        local callBack = function(badgeId, badgeInfo)\n            if badgeInfo ~= nil then\n                self.BadgeTitle.Text = badgeInfo.Name\n                self.BadgeDesc.Text = badgeInfo.Description\n            end\n        end\n     \n        _BadgeService:GetBadgeInfoAsync(self.BadgeId, callBack)\n     \n        local localUserID = _UserService.LocalPlayer.Name\n     \n        if _BadgeService:UserHasBadgeAndWait(localUserID, self.BadgeId) then\n            self.HasBadge.Text = \"보유 중\"\n        else\n            self.HasBadge.Text = \"미보유\"\n        end\n    }\n    ```\n\n5. **Badge Viewer**에서 <span style=\"color: #dc9656\">**숲 마을에 도착**</span> 배지를 선택하고, 콘텍스트 메뉴를 열어 **Copy Badge ID**를 선택합니다.\n![Copy Badge ID](https://mod-file.dn.nexoncdn.co.kr/bbs/1668138166968773a133ceb174a90a9e80d9d5e6db835.png \"Copy Badge ID\")\n\n6. **BadgeSlot_01** 프로퍼티 창에서 **BadgeSlot - BadgeId**에 복사한 ID를 붙여 넣습니다.\n6. 위의 스크립트에서 작성한 이벤트를 만들기 위해 **MyDesk - Create Script - Create EventType**를 선택해 새로운 **GetBadge** 이벤트를 만듭니다.\n![Get Badge Event](https://mod-file.dn.nexoncdn.co.kr/bbs/1665632709258ffdbc73fd6d84d45a2ff7c48dde1f0e9.png{\"width\":\"120px\"} \"Get Badge Event\")\n\n7. 시작을 눌러 배지를 획득한 후 배지 상태가 변경되는지 확인합니다."
+  },
+  "upper": [
+    {
+      "id": 1,
+      "categoryContent": {
+        "id": 4,
+        "language": "KO",
+        "title": "가이드"
+      },
+      "urlPath": "docs"
+    },
+    {
+      "id": 19,
+      "parentId": 1,
+      "categoryContent": {
+        "id": 35,
+        "language": "KO",
+        "title": "기본 제작 가이드"
+      }
+    },
+    {
+      "id": 32,
+      "parentId": 19,
+      "categoryContent": {
+        "id": 61,
+        "language": "KO",
+        "title": "게임 로직/시스템"
+      }
+    },
+    {
+      "id": 736,
+      "parentId": 32,
+      "categoryContent": {
+        "id": 1462,
+        "language": "KO",
+        "title": "아이템"
+      }
+    }
+  ]
+}

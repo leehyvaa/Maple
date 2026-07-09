@@ -1,0 +1,72 @@
+{
+  "capturedAt": "2026-07-09T18:55:06.486Z",
+  "node": {
+    "id": 821,
+    "parentId": 550,
+    "order": 65535,
+    "title": "타이머 만들기",
+    "categoryContent": {
+      "id": 1632,
+      "language": "KO",
+      "title": "타이머 만들기"
+    },
+    "isExistChild": false,
+    "isInitialOpen": false,
+    "urlPath": null,
+    "depth": 3,
+    "navPath": [
+      "응용 제작 가이드",
+      "카드 짝 맞추기",
+      "타이머 만들기"
+    ],
+    "sourceUrl": "https://maplestoryworlds-creators.nexon.com/ko/docs/?postId=821"
+  },
+  "id": 821,
+  "parentId": 550,
+  "categoryContent": {
+    "id": 1632,
+    "language": "KO",
+    "title": "타이머 만들기"
+  },
+  "content": {
+    "id": 19473,
+    "created": {
+      "at": 1757921918474
+    },
+    "modified": {
+      "at": 1763378110235
+    },
+    "language": "KO",
+    "info": "![custom](https://img.shields.io/static/v1?label=학습권장대상&message=Lv.3&color=orange \"학습 권장 대상은 레벨3입니다.\") ![custom](https://img.shields.io/static/v1?label=학습예상시간&message=20분&color=green \"학습 예상 시간은 20분입니다.\")",
+    "content": "# 타이머 만들기\n게임을 시작하면 1초씩 감소하는 타이머를 만들어봅시다.\n![1](https://mod-file.dn.nexoncdn.co.kr/bbs/167115941466273a4cd2377584375aea624be4f22e70b.gif \"1\")\n1. **CardPairGameLogic** 로직에 게임 제한 시간으로 사용할 <span style=\"color: #dc9656\">**PlayTime**</span> 프로퍼티와 시간을 줄이기 위해 사용할 <span style=\"color: #dc9656\">**RemainingTime**</span> 프로퍼티를 추가합니다.\nPlayTime 초깃값은 **60**으로 설정합니다.\n    ```lua\n    Property:\n    [None]\n    number PlayTime = 60\n    [None]\n    number RemainingTime = 0\n    ```\n\n    > <span style=\"color: #7cafc2\">**Tip.**\n    > PlayTime의 초깃값은 60이지만, 제작 중에는 빠른 확인을 위해 작은 수를 입력해 게임이 빠르게 종료되게 만들어 확인하는 것이 좋습니다.</span>\n\n2. **CardPairGameLogic** 로직의 `OnUpdate` 함수에서 매 초마다 **RemainingTime**이 감소할 수 있게 아래와 같이 작성합니다. \n    ```lua\n    Method:\n    [client only]\n    void OnUpdate (number delta)\n    {\n        self.RemainingTime = self.RemainingTime - delta\n        log(self.RemainingTime)\n    }\n    ```\n\n3. CardPairGameLogic 로직에서 `StartGame()`에 아래 스크립트를 추가합니다.\n    ```lua\n        self.RemainingTime = self.PlayTime\n    ```\n\n4. 시작을 눌러 Console에 시간이 감소하는 로그가 출력되는지 확인합니다. 60에서 수가 계속 감소한다면, 타이머를 성공적으로 만들었습니다!\n![3](https://mod-file.dn.nexoncdn.co.kr/bbs/16711645661701a4073540a4e428bb71dad4e6b3b5548.gif \"3\")\n\n    > **더 알아보기**\n    > log는 시간이 감소하는 걸 확인한 후 지우거나, 주석 처리하는 것을 권장합니다.\n\n#### 타이머 UI에 반영하기\nRemainingTime 시간이 줄어드는 걸 로그로 확인했으니 이 시간을 UI에 나타나도록 만들어 봅시다.\n\n1. **CardBoard** 컴포넌트의 **TimeText** 프로퍼티에 타이머용 텍스트 컴포넌트를 설정합니다.\n![1](https://mod-file.dn.nexoncdn.co.kr/bbs/167419874423331076a5054e84717bc29a4657db88794.png \"1\")\n\n    ```lua\n    Property:\n    [None]\n    Entity TimeText = /ui/CardPairGameUI/UI_Board/Background/Title/Timer_Background/UI_Time/UI_Time_Text\n    ``` \n\n2. `UpdateText` 함수에 시간을 표시할 수 있게 아래와 같이 작성합니다.\n\n    ```lua\n    [client only]\n    void UpdateText()\n    {\n        local remainingTime = _CardPairGameLogic.RemainingTime\n        self.TimeText.TextComponent.Text = tostring(math.floor(remainingTime))\n    }\n    ```\n\n3. 업데이트마다 `UpdateText()` 함수를 불러와 시간이 줄어들 수 있게 OnUpdate에 아래와 같이 입력합니다.\n\n    ```lua\n    [client only]\n    void OnUpdate (number delta)\n    {\n        self:UpdateText()\n    }\n    ```\n\n\n# 게임 종료\n타이머를 완성했지만 이번에도 한 가지 추가하면 좋겠습니다 타이머가 0초가 된 이후에 수가 음수로 계속해서 감소하고 있습니다. 일반적으로 수가 줄어드는 모습을 보면, 0초가 되었을 때 게임이 종료될 거라 기대합니다. 그러나 지금은 0초 이후 수가 음수로 줄어들고 있습니다.  0초가 되면 ui가 꺼지게 만들어 봅시다.\n\n![2](https://mod-file.dn.nexoncdn.co.kr/bbs/1671156559730cbdccffb65eb49d5a990657301bfcee8.gif \"2\")\n\n1. <span style=\"color: #dc9656\">**CardPairGameLogic**</span> 로직의 `EndGame` 함수에 아래와 같이 작성합니다.\n\n    ```lua\n    [client only]\n    void EndGame ()\n    {\n       self.CardPairGameUI.Enable = false\n    }\n    ```\n\n2. `OnUpdate`에서 **RemainingTime**이 0초이거나, 0초보다 작아지면 `EndGame()`을 호출할 수 있도록 아래와 같이 작성합니다.\n\n    ```lua\n    if self.RemainingTime <= 0 then\n    \tself:EndGame()\n    end\n    ```\n\n3. 시작을 눌러 0초가 되면 게임이 종료되는지 확인해봅시다.\n\n\n# 전체 스크립트\n\n####  CardBoard 컴포넌트\n```lua\nProperty:\n[None]\nEntity CardSpawnRoot = /ui/CardPairGameUI/UI_Board/UI_Blocks/UI_Block_Group\n[None]\nCard SelectedCard = nil\n[None]\nEntity TimeText = /ui/CardPairGameUI/UI_Board/Background/Title/Timer_Background/UI_Time/UI_Time_Text\n\nMethod:\n[client only]\nvoid OnUpdate (number delta)\n{\n    self:UpdateText()\n}\n\n[client only]\nvoid UpdateText()\n{\n    local remainingTime = _CardPairGameLogic.RemainingTime\n    self.TimeText.TextComponent.Text = tostring(math.floor(remainingTime))\n}\n\nvoid SetCards ()\n{\n    local deckTable = {}\n    local cardTable = {}\n    \n    local deckCount = _DataService:GetRowCount(\"CardSet\")\n    \n    for i = 1, deckCount do\n    \tlocal spriteRUID = _DataService:GetCell(\"CardSet\", i, 1)\n    \ttable.insert(deckTable, spriteRUID)\n    end\n    \n    for i = 1, deckCount do\n    \tlocal randomIndex = _UtilLogic:RandomIntegerRange(1, deckCount)\n    \tlocal temp = deckTable[i]\n    \tdeckTable[i] = deckTable[randomIndex]\n    \tdeckTable[randomIndex] = temp\n    end\n    \n    for i = 1, (deckCount / 2) do\n    \ttable.insert(cardTable, deckTable[i])\n    \ttable.insert(cardTable, deckTable[i])\n    end\n    \n    for i = 1, #cardTable do\n    \tlocal randomIndex = _UtilLogic:RandomIntegerRange(1, #cardTable)\n    \tlocal temp = cardTable[i]\n    \tcardTable[i] = cardTable[randomIndex]\n    \tcardTable[randomIndex] = temp\n    end\n    \n    self:ClearCardEntities()\n    self:CreateCardEntities(cardTable)\n}\n\n[client only]\nvoid CreateCardEntities (table cardTable)\n{\n    local cardModelId = \"Model_Card EntryID\"\n    local cardCount = #cardTable\n    \n    for i = 1, cardCount do\n    \tlocal spriteRUID = cardTable[i]\n    \t\n    \tlocal card = _SpawnService:SpawnByModelId(cardModelId, \"Card \" .. tostring(i), Vector3(0,0,0), self.CardSpawnRoot)\n   \t\n    \tcard.Card.SpriteRUID = spriteRUID\n    \tcard.SpriteGUIRendererComponent.ImageRUID = spriteRUID\n    end\n}\n\n[client Only]\nvoid ClearCardEntities ()\n{\n    local cardEntities = self.CardSpawnRoot.Children\n        \n     for i = 1, #cardEntities do\n         cardEntities[i]:Destroy()\n     end\n}\n\n[client only]\nvoid SelectCardCard (Card card)\n{\n    self.SelectedCard = card\n    card:CardOn()\n}\n\n[client only]\nvoid DeselectCard()\n{\n    self.SelectedCard:CardOff()\n    self.SelectedCard = nil\n}\n\n[client only]\nboolean IsEmpty ()\n{\n    local cards = self.CardSpawnRoot.Children\n            \n    for i = 1, #cards do\n        if cards[i].Visible then\n            return false\n        end\n    end\n            \n    return true\n}\n```\n#### CardPairGameLogic 로직\n\n```lua\nProperty:\n[None]\nEntity CardPairGameUI = /ui/CardPairGameUI\n[None]\nnumber PlayTime = 60\n[None]\nnumber RemainingTime = 0\n\nMethod:\n[client only]\nvoid OnBeginPlay()\n{\n    self:StartGame()\n}\n\n[client only]\nvoid StartGame()\n{\n    self.CardPairGameUI.Enable = true\n    \n    self.RemainingTime = self.PlayTime\n    \n    local cardboard = self.CardPairGameUI.CardBoard\n    cardboard:SetCards()\n}\n\n[client only]\nvoid OnUpdate (number delta)\n{\n    self.RemainingTime = self.RemainingTime - delta\n    \n    if self.RemainingTime <= 0 then\n        self:EndGame()\n    end\n}\n\n[client only]\nvoid OnCardClicked (Card card)\n{\n    if isvalid(card) == false then\n    \treturn\n    end\n    \n    local cardboard = self.CardPairGameUI.CardBoard\n    \n    if isvalid(cardboard) == false then\n    \treturn\n    end\n    \n    local oldCard = cardboard.SelectedCard\n    local newCard = card\n    \n    \n    if oldCard == nil then\n    \tcardboard:SelectCard(newCard)\n    \t\n    elseif oldCard:IsPairOf(newCard) then\n    \tcardboard:DeselectCard()\n    \toldCard:SetDestroyed() \n    \tnewCard:SetDestroyed()\n    \t\n        if cardboard:IsEmpty() then\n    \t\tcardboard:SetCards()\n    \tend\n    else\n    \tcardboard:DeselectCard()\n    end\n}\n\n[client only]\nvoid EndGame ()\n{\n    self.CardPairGameUI.Enable = false\n}\n```"
+  },
+  "upper": [
+    {
+      "id": 1,
+      "categoryContent": {
+        "id": 4,
+        "language": "KO",
+        "title": "가이드"
+      },
+      "urlPath": "docs"
+    },
+    {
+      "id": 51,
+      "parentId": 1,
+      "categoryContent": {
+        "id": 99,
+        "language": "KO",
+        "title": "응용 제작 가이드"
+      }
+    },
+    {
+      "id": 550,
+      "parentId": 51,
+      "categoryContent": {
+        "id": 1095,
+        "language": "KO",
+        "title": "카드 짝 맞추기"
+      }
+    }
+  ]
+}

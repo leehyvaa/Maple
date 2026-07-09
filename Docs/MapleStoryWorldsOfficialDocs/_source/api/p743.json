@@ -1,0 +1,82 @@
+{
+  "capturedAt": "2026-07-09T18:55:06.486Z",
+  "node": {
+    "id": 743,
+    "parentId": 733,
+    "order": 2,
+    "title": "월드 워프하기",
+    "categoryContent": {
+      "id": 1476,
+      "language": "KO",
+      "title": "월드 워프하기"
+    },
+    "isExistChild": false,
+    "isInitialOpen": false,
+    "urlPath": null,
+    "depth": 4,
+    "navPath": [
+      "기본 제작 가이드",
+      "객체 제어",
+      "이동",
+      "월드 워프하기"
+    ],
+    "sourceUrl": "https://maplestoryworlds-creators.nexon.com/ko/docs/?postId=743"
+  },
+  "id": 743,
+  "parentId": 733,
+  "categoryContent": {
+    "id": 1476,
+    "language": "KO",
+    "title": "월드 워프하기"
+  },
+  "content": {
+    "id": 19010,
+    "created": {
+      "at": 1757921916913
+    },
+    "modified": {
+      "at": 1763378089126
+    },
+    "language": "KO",
+    "info": "![custom](https://img.shields.io/static/v1?label=학습권장대상&message=Lv.3&color=orange \"학습 권장 대상은 레벨3입니다.\") ![custom](https://img.shields.io/static/v1?label=학습예상시간&message=15분&color=green \"학습 예상 시간은 15분입니다.\")",
+    "content": "# 학습 과정 소개\nTeleportService의 함수를 활용해 월드에서 다른 월드로 이동할 수 있습니다.\n\n# 다른 월드로 이동하기\nTeleportService는 월드의 유저를 특정 장소로 이동시킬 때 사용할 수 있을 뿐 아니라, 접속 중인 월드에서 다른 월드로 이동시킬 수 있습니다. 접속 중인 월드와 이동할 월드가 공개 출시된 상태여야 이동이 가능합니다. 이 특성으로 인해 제작 중에는 워프를 테스트할 수 없습니다. \n\n| 현재 월드 | 이동할 월드 | 워프 여부 |\n| --- | --- | --- |\n| 공개 | 공개 | <span style=\"color: #dc9656\">**◯**</span> |\n| 비공개 | 공개 | <span style=\"color: #dc9656\">**◯**</span> |\n| 공개 | 비공개 | X |\n| 비공개 | 비공개 | X |\n\n<br>유저를 다른 월드로 이동시킬 때는 `WarpUserToWorldAndWait()` 및 `WarpUserToWorldAsync()` 함수를 활용하며 <span style=\"color: #dc9656\">**이동시킬 유저 ID, 이동할 월드 ID**</span> 두 가지가 필요합니다. \n다른 월드로 워프할 때 현재 머물던 월드에서 유저가 쌓은 데이터를 이동할 월드에서도 사용하고 싶다면 `WarpUserToWorldAndWait()`를 활용해 유저가 이동할 때 데이터를 함께 전달하고, GetWarpRecord()로 데이터에 접근하고 얻어올 수 있습니다.\n자세한 내용은 [TeleportService](/apiReference?postId=315{\"target\":\"_self\"})를 참고하세요.<br>\n\n><span style=\"color: #7cafc2\">**Tip.**\n> 크리에이터가 만든 월드가 아니더라도, 출시된 모든 월드로 워프할 수 있습니다.</span>\n# World ID 확인하기\nWorldID는 메이플스토리 월드 공식 홈페이지에서 월드 정보 페이지의 URL로 확인할 수 있습니다. URL 끝의 번호가 월드 ID로써 활용할 수 있습니다.\n* https://maplestoryworlds.nexon.com/play/<span style=\"color: #dc9656\">**번호**</span> \n\n![WorldID](https://mod-file.dn.nexoncdn.co.kr/bbs/16751471942527842b0f88f594139ad4488f2bce289e0.png \"WorldID\")\n# 활용 예제\n#### 워프시키기\n유저가 포탈을 타고 다른 월드로 이동할 수 있게 만들어 봅시다.\n\n![worldwarp](https://mod-file.dn.nexoncdn.co.kr/bbs/1657775410700475de8c715464f52919606dd284b6f7e.gif \"worldwarp\")\n\n1. 새로운 ![component](https://mod-file.dn.nexoncdn.co.kr/storage/icons/component/Ect.png \"component\") Warp 컴포넌트를 생성하고, 포탈에 추가합니다.\n2. 프로퍼티에 WorldId를 추가하고, 월드 ID를 프로퍼티 에디터 창에서 입력합니다.<br>![warp](https://mod-file.dn.nexoncdn.co.kr/bbs/16577946836778dbd808244d6421e99a67c482d4aa1b8.png \"warp\")\n3. 아래와 같이 포탈 이벤트가 발생할 때 지정한 월드로 이동할 수 있게 작성합니다.\n\n    ```lua\n    Property:\n    [Sync]\n    string WorldId = \"\"\n     \n    Method:\n    [server]\n    void Warp(string userId)\n    {\n        local warpDataTable = {}\n        warpDataTable.userId = userId\n                 \n        local serializedData = _UtilLogic:TableToString(warpDataTable)\n                 \n        _TeleportService:WarpUserToWorldAndWait(userId, self.WorldId, serializedData)\n    }\n     \n    Event Handler:\n    [self]\n    HandlePortalUseEvent(PortalUseEvent event)\n    {\n        --------------- Native Event Sender Info ----------------\n        -- Sender: PortalComponent\n        -- Space: Client\n        ---------------------------------------------------------\n        \n        -- Parameters\n        local PortalUser = event.PortalUser\n        ---------------------------------------------------------\n     \n        self:Warp(PortalUser.Name)\n    }\n    ```\n\n#### 워프로 월드에 입장했는지 확인하기\n이동한 월드에서 입장한 유저가 워프로 입장한 것인지 `GetWarpRecord()`를 활용해 확인할 수 있습니다. \n\n1. 새로운 스크립트 컴포넌트를 생성하고, ![common](https://mod-file.dn.nexoncdn.co.kr/storage/icons/workspace/icon_asset_no.png \"common\") Common에 추가합니다.\n2. 월드에 입장한 유저가 워프로 입장했는지 확인할 수 있도록 아래와 같이 작성합니다.\n    ```lua\n    Event Handler:\n    [server only] [service: UserService]\n    HandleUserEnterEvent(UserEnterEvent event)\n    {\n        --------------- Native Event Sender Info ----------------\n        -- Sender: UserService\n        -- Space: Server\n        ---------------------------------------------------------\n        \n        -- Parameters\n        -- local ProfileCode = event.ProfileCode\n        local UserId = event.UserId\n        ---------------------------------------------------------\n     \n        local warpRecord = _TeleportService:GetWarpRecord(UserId)\n        \n        -- 일반적인 월드 입장이라면, GetWarpRecord() 함수는 nil을 반환합니다.\n        if warpRecord == nil then \n            return\n        end\n    }\n    ```\n#### 워프해 온 월드 확인하기\n`GetWarpRecord()`를 활용해 워프로 이동한 유저가 어떤 월드에서 온 것인지 확인할 수 있습니다.\n\n1. 새로운 스크립트 컴포넌트를 생성하고, ![common](https://mod-file.dn.nexoncdn.co.kr/storage/icons/workspace/icon_asset_no.png \"common\") Common에 추가합니다.\n2. 워프로 이동한 유저가 어떤 월드로부터 왔는지 확인할 수 있도록 아래와 같이 작성합니다.\n    ```lua     \n    Event Handler:\n    [server only] [service: UserService]\n    HandleUserEnterEvent(UserEnterEvent event)\n    {\n        --------------- Native Event Sender Info ----------------\n        -- Sender: UserService\n        -- Space: Server\n        ---------------------------------------------------------\n        \n        -- Parameters\n        -- local ProfileCode = event.ProfileCode\n        local UserId = event.UserId\n        ---------------------------------------------------------\n     \n        local warpRecord = _TeleportService:GetWarpRecord(UserId)\n        if warpRecord == nil then\n            return\n        end\n         \n        local currentWorldId = warpRecord.CurrentWorldId\n        local prevWorldId = warpRecord.PreviousWorldId -- 이전 월드를 확인할 수 있습니다.\n    }\n    ```\n\n#### 다른 월드에 데이터 전달하기\n유저의 데이터를 이동할 월드로 전달할 수 있습니다.\n\n1. 새로운 스크립트 컴포넌트를 생성합니다.\n2. 맵에 포탈을 추가한 뒤, 만든 스크립트 컴포넌트를 포탈에 추가합니다.\n3. 아래와 같이 `WarpUserToWorldAndWait()`와 `UtilLogic`을 활용해 다른 월드에 데이터를 전달할 수 있게 작성합니다. \n    ```lua\n    Property:\n    [Sync]\n    string WorldId = \"\"\n     \n    Method:\n    [server]\n    void Warp(string userId)\n    {\n        local warpDataTable = {}\n        warpDataTable.testData = \"test\"\n                 \n        local warpData= _UtilLogic:TableToString(warpDataTable)\n                 \n        _TeleportService:WarpUserToWorldAndWait(userId, self.WorldId, warpData)\n    }\n     \n    Event Handler:\n    [self]\n    HandlePortalUseEvent(PortalUseEvent event)\n    {\n        --------------- Native Event Sender Info ----------------\n        -- Sender: PortalComponent\n        -- Space: Client\n        ---------------------------------------------------------\n        \n        -- Parameters\n        local PortalUser = event.PortalUser\n        ---------------------------------------------------------\n        \n        self:Warp(PortalUser.Name)\n    }\n    ```\n\n#### 이전 월드에서 전달한 데이터 얻어오기\n이전 월드에서 전달한 값을 받을 수 있습니다.\n\n1. 새로운 스크립트 컴포넌트를 생성하고,  ![common](https://mod-file.dn.nexoncdn.co.kr/storage/icons/workspace/icon_asset_no.png \"common\") Common에 추가합니다\n2. 아래와 같이 `WarpUserToWorldAndWait()`와 `UtilLogic`을 활용해 작성합니다. \n\n    ```lua       \n    Event Handler:\n    [server only] [service: UserService]\n    HandleUserEnterEvent(UserEnterEvent event)\n    {\n        --------------- Native Event Sender Info ----------------\n        -- Sender: UserService\n        -- Space: Server\n        ---------------------------------------------------------\n        \n        -- Parameters\n        -- local ProfileCode = event.ProfileCode\n        local UserId = event.UserId\n        ---------------------------------------------------------\n         \n        local warpRecord = _TeleportService:GetWarpRecord(UserId)\n        if warpRecord == nil then\n            return\n        end\n         \n        local warpDataTable = _UtilLogic:StringToTable(warpRecord.Data)\n        log(warpDataTable.testData)\n    }\n    ```\n\n\n##### 참고 가이드\n* [텔레포트](/docs/?postId=59{\"target\":\"_self\"})"
+  },
+  "upper": [
+    {
+      "id": 1,
+      "categoryContent": {
+        "id": 4,
+        "language": "KO",
+        "title": "가이드"
+      },
+      "urlPath": "docs"
+    },
+    {
+      "id": 19,
+      "parentId": 1,
+      "categoryContent": {
+        "id": 35,
+        "language": "KO",
+        "title": "기본 제작 가이드"
+      }
+    },
+    {
+      "id": 730,
+      "parentId": 19,
+      "categoryContent": {
+        "id": 1450,
+        "language": "KO",
+        "title": "객체 제어"
+      }
+    },
+    {
+      "id": 733,
+      "parentId": 730,
+      "categoryContent": {
+        "id": 1456,
+        "language": "KO",
+        "title": "이동"
+      }
+    }
+  ]
+}

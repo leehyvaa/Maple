@@ -1,0 +1,82 @@
+{
+  "capturedAt": "2026-07-09T18:55:06.486Z",
+  "node": {
+    "id": 754,
+    "parentId": 735,
+    "order": 2,
+    "title": "충돌 그룹 만들기",
+    "categoryContent": {
+      "id": 1498,
+      "language": "KO",
+      "title": "충돌 그룹 만들기"
+    },
+    "isExistChild": false,
+    "isInitialOpen": false,
+    "urlPath": null,
+    "depth": 4,
+    "navPath": [
+      "기본 제작 가이드",
+      "게임 로직/시스템",
+      "충돌",
+      "충돌 그룹 만들기"
+    ],
+    "sourceUrl": "https://maplestoryworlds-creators.nexon.com/ko/docs/?postId=754"
+  },
+  "id": 754,
+  "parentId": 735,
+  "categoryContent": {
+    "id": 1498,
+    "language": "KO",
+    "title": "충돌 그룹 만들기"
+  },
+  "content": {
+    "id": 19016,
+    "created": {
+      "at": 1757921916984
+    },
+    "modified": {
+      "at": 1763378091363
+    },
+    "language": "KO",
+    "info": "![custom](https://img.shields.io/static/v1?label=학습권장대상&message=Lv.4&color=orange \"학습 권장 대상은 레벨4입니다.\") ![custom](https://img.shields.io/static/v1?label=학습예상시간&message=20분&color=green \"학습 예상 시간은 20분입니다.\")",
+    "content": "#  학습 과정 소개\n충돌 그룹을 만들고, 엔티티끼리의 충돌 여부를 설정하는 방법을 알아봅시다. 충돌 그룹을 사용해 특정 그룹끼리만 충돌할 수 있거나, 충돌을 무시할 수 있게 만들 수 있습니다.\n\n# 충돌 그룹 기능\n충돌 그룹은 메이플스토리 월드에 있는 여러 가지 충돌체를 특정 그룹 단위로 묶고, 그룹 간에 충돌 발생을 제어할 수 있는 기능입니다. 기본 충돌 그룹은 **Default, TriggerBox, HitBox**가 있으며 크리에이터가 만든 충돌 그룹을 포함해 **최대 15개**까지 만들 수 있습니다. \n\n* **Default** : 충돌 그룹을 지정할 때 기본으로 지정되는 그룹, 충돌 그룹을 찾을 수 없을 때 **Default**로 지정됩니다.\n* **TriggerBox** : **TriggerComponent**에 기본으로 지정되는 충돌 그룹\n* **HitBox** : **HitComponent**에 기본으로 지정되는 충돌 그룹\n\n충돌 그룹을 사용하면, 스크립트마다 충돌을 감지하는 컴포넌트를 사용해 충돌 감지 조건을 작성하지 않아도 되므로 최적화된 월드를 만드는 데 도움이 됩니다. \n\n![ex](https://mod-file.dn.nexoncdn.co.kr/bbs/16587411005021f66cd226b1743c290d9e27eadfba017.png{\"width\":\"760px\"} \"ex\")\n\n만약 **TriggerEnterEvent**을 활용해 플레이어가 아이템을 주울 수 있게 하려면 아래와 같은 조건을 작성해야 합니다. 하지만 충돌 그룹을 활용하면 아래의 조건을 작성할 필요가 없습니다. 엔티티마다 다른 충돌 그룹을 지정하고 두 그룹끼리만 충돌하도록 설정하면 되기 때문입니다.\n\n```lua\nEvent Handler:\n[server only] [self]\nHandleTriggerEnterEvent(TriggerEnterEvent event)\n{\n    -- Parameters\n    local TriggerBodyEntity = event.TriggerBodyEntity\n    --------------------------------------------------------\n    if not TriggerBodyEntity.PlayerComponent then\n        return\n    end\n}\n```\n\n또한, 원하는 그룹끼리만 충돌할 수 있는 특성을 활용해 물리 시스템에 충돌 그룹을 적용할 수 있습니다. 물리에 대한 자세한 내용은 [물리 적용하기](/docs?postId=757{\"target\":\"_self\"})를 참고하세요.\n\n#### 충돌체\n충돌체(Collider)는 엔티티가 충돌을 발생시키기 위해 필요합니다. 충돌체는 원형(Circle), 사각형(Box) 형태를 사용할 수 있습니다. 크리에이터가 생성한 엔티티에 충돌체 크기와 오프셋 위치를 조정할 수 있습니다. 자세한 내용은 [엔티티의 충돌](/docs/?postId=175{\"target\":\"_self\"})을 참고하세요.\n\n![ColliderType](https://mod-file.dn.nexoncdn.co.kr/bbs/1658731042366f8819537a3d742f99d669f5070219681.png{\"width\":\"760px\"} \"ColliderType\")\n\n#### 충돌 그룹 생성, 삭제\n1. **Panels - Collision Groups**를 선택합니다.\n![panel](https://mod-file.dn.nexoncdn.co.kr/bbs/165879872581169fd5a2cac2641078636ce0eb587c817.png \"panel\")\n<br>\n2. **[Add Collision Group]** 버튼을 눌러 새로운 충돌 그룹을 생성하고, 이름을 변경합니다.\n![AddCollision](https://mod-file.dn.nexoncdn.co.kr/bbs/16584743118836fa224b41e3445d79cdc7f15cf2a3886.png{\"width\":\"460px\"} \"AddCollision\")\n<br>\n3. 오른쪽의 **[-]** 버튼을 클릭하여 충돌 그룹을 삭제할 수 있습니다.\n\n#### 충돌 그룹 지정하기\n충돌을 발생시키거나, 감지하는 컴포넌트마다 충돌 그룹을 지정할 수 있습니다. 대표적으로 **TriggerComponent, HitComponent, PhysicsColliderComponent**에서 충돌 그룹을 사용합니다. 이 중 **HitComponent**에서 충돌 그룹을 지정하는 방법을 살펴봅시다.\n\n1. 충돌 그룹을 설정할 엔티티에 **HitComponent** 혹은 **확장한 HitComponent**를 추가합니다.\n2. **CollisionGroup** 프로퍼티에서 충돌 그룹을 지정합니다. <br> ![CollisionPlayer](https://mod-file.dn.nexoncdn.co.kr/bbs/16644408634092cedbdbd0396471b85eb4a2b71e7547c.png \"CollisionPlayer\")\n\n><span style=\"color: #7cafc2\">**Tip.**\n>**CollisionGroup** 옆 ![openpanel](https://mod-file.dn.nexoncdn.co.kr/storage/icons/common/icon_open_collision.png{\"width\":\"16px\"} \"openpanel\") **[패널 열기]** 버튼을 눌러 **CollisionGroup** 패널을 열 수 있습니다.</span>\n\n#### 충돌 그룹 매트릭스\n충돌 그룹 매트릭스(Matrix)는 충돌 그룹끼리의 충돌을 허용할지 말지를 결정할 때 사용합니다. 충돌 그룹을 생성하면 매트릭스에 자동으로 새로운 충돌 그룹이 생성됩니다. 충돌 그룹끼리의 충돌 허용 여부는 체크 박스를 선택해서 간단하게 설정할 수 있습니다. 매트릭스에 적힌 충돌 그룹끼리의 관계를 확인하고 충돌을 허용하고 싶다면 체크 박스를 ![checkbox](https://mod-file.dn.nexoncdn.co.kr/storage/icons/common/checkbox.png{\"width\":\"16px\"} \"checkbox\") 활성화합니다. \n\n1. **Panels - Collision Groups - Matrix**를 선택합니다.<br>![Matrix](https://mod-file.dn.nexoncdn.co.kr/bbs/1658474513854b268965254e847a4933ae4b9a65b9c19.png{\"width\":\"460px\"} \"Matrix\")\n2. 가로 세로의 그룹명을 확인한 뒤 충돌을 허용하면 체크 박스를 ![checkbox](https://mod-file.dn.nexoncdn.co.kr/storage/icons/common/checkbox.png{\"width\":\"16px\"} \"checkbox\") 활성화합니다.\n\n# 활용 예제\n플레이어 캐릭터는 떨어진 동전과 충돌할 수 있지만, 몬스터는 충돌할 수 없는 상황을 만들어 봅시다. \n\n![collision](https://mod-file.dn.nexoncdn.co.kr/bbs/165872039921972bcfdc780bd46d3858e48a54e7f080c.gif \"collision\")\n\n><span style=\"color: #7cafc2\">**Tip.**\n> 예제에 설명되지 않은 Player와 Monster의 공격과 피격 구현은 **만들기 - 새로 만들기 - 기본**에서 확인할 수 있습니다.\n>![new](https://mod-file.dn.nexoncdn.co.kr/bbs/1663811465383f02d22699b7c4a378f4de49425cc96ec.png \"new\")</span>\n\n1. 새로운 충돌 그룹 **Player, Monster, Item**을 생성하고, 아래처럼 매트릭스를 설정합니다.\n![CollisionMatrix](https://mod-file.dn.nexoncdn.co.kr/bbs/1658799000407ba127c7e1c444484b8b1c91e8a0892cf.png \"CollisionMatrix\")\n\n2. **DefaultPlayer**에서 **TriggerComponent**와 **PlayerHit**의 **CollisionGroup**을 <span style=\"color: #dc9656\">**Player**</span>로 지정합니다.\n![PlayerCollision](https://mod-file.dn.nexoncdn.co.kr/bbs/16587303515703643b6e021f0420084a25b41f08825ea.png \"PlayerCollision\")\n\n3. **Preset List - Monster**에서 원하는 모델을 선택하고 콘텍스트 메뉴를 열어 **Add to Workspace**를 누릅니다.\n\n4. 선택한 Monster 모델에서 **TriggerComponent, HitComponent**의 **CollisionGroup**을 <span style=\"color: #dc9656\">**Monster**</span>로 변경합니다.\n![monster](https://mod-file.dn.nexoncdn.co.kr/bbs/16587300227457fa8146e6bd3466bb179b865a3a40ca1.png \"monster\")\n\n5. Coin 모델에 **TriggerComponent**를 추가하고 **CollisionGroup**을 <span style=\"color: #dc9656\">**Item**</span>으로 지정합니다.\n![itemCollision](https://mod-file.dn.nexoncdn.co.kr/bbs/165873019590583fa187d2e8a4b6ba01551f193284baf.png \"itemCollision\")\n\n6. 새로운 스크립트 컴포넌트인 **ItemComponent**를 생성하고 Coin 모델에 추가합니다. 아래처럼 **PlayerComponent**와 부딪혔을 때만 코인이 사라질 수 있도록 작성합니다.\n\n    ```lua\n    Event Handler:\n    [server only] [self]\n    HandleTriggerEnterEvent(TriggerEnterEvent event)\n    {\n        -- Parameters\n        local TriggerBodyEntity = event.TriggerBodyEntity\n        --------------------------------------------------------\n        self.Entity:Destroy()\n    }\n    ```"
+  },
+  "upper": [
+    {
+      "id": 1,
+      "categoryContent": {
+        "id": 4,
+        "language": "KO",
+        "title": "가이드"
+      },
+      "urlPath": "docs"
+    },
+    {
+      "id": 19,
+      "parentId": 1,
+      "categoryContent": {
+        "id": 35,
+        "language": "KO",
+        "title": "기본 제작 가이드"
+      }
+    },
+    {
+      "id": 32,
+      "parentId": 19,
+      "categoryContent": {
+        "id": 61,
+        "language": "KO",
+        "title": "게임 로직/시스템"
+      }
+    },
+    {
+      "id": 735,
+      "parentId": 32,
+      "categoryContent": {
+        "id": 1460,
+        "language": "KO",
+        "title": "충돌"
+      }
+    }
+  ]
+}

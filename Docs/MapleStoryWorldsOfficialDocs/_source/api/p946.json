@@ -1,0 +1,69 @@
+{
+  "capturedAt": "2026-07-09T18:55:06.486Z",
+  "node": {
+    "id": 946,
+    "parentId": 938,
+    "order": 3,
+    "title": "인벤토리 UI 스크립트 작성하기",
+    "categoryContent": {
+      "id": 1882,
+      "language": "KO",
+      "title": "인벤토리 UI 스크립트 작성하기"
+    },
+    "isExistChild": false,
+    "isInitialOpen": false,
+    "urlPath": null,
+    "depth": 3,
+    "navPath": [
+      "응용 제작 가이드",
+      "몬스터 사냥과 아이템 획득",
+      "인벤토리 UI 스크립트 작성하기"
+    ],
+    "sourceUrl": "https://maplestoryworlds-creators.nexon.com/ko/docs/?postId=946"
+  },
+  "id": 946,
+  "parentId": 938,
+  "categoryContent": {
+    "id": 1882,
+    "language": "KO",
+    "title": "인벤토리 UI 스크립트 작성하기"
+  },
+  "content": {
+    "id": 20085,
+    "created": {
+      "at": 1763614987622
+    },
+    "language": "KO",
+    "info": "![custom](https://img.shields.io/static/v1?label=학습권장대상&message=Lv.2&color=orange \"학습 권장 대상은 레벨2입니다.\") ![custom](https://img.shields.io/static/v1?label=학습예상시간&message=30분&color=green \"학습 예상 시간은 30분입니다.\")",
+    "content": "# 학습 과정 소개\n> <span style=\"color: #585858\">본 가이드는 아래의 순서로 이어지는 과정입니다.\n> 1편. [몬스터를 스폰해보자](/docs?postId=204{\"target\":\"_self\"})\n> 2편. [몬스터 드롭 아이템과 인벤토리 UI 만들기](/docs?postId=943{\"target\":\"_self\"})\n> 3편. [인벤토리 스크립트 작성하기](/docs?postId=942{\"target\":\"_self\"})\n> **▶ 4편.** [**인벤토리 UI 스크립트 작성하기**](/docs?postId=946{\"target\":\"_self\"})\n> 5편. [아이템 스크립트 작성하기](/docs?postId=947{\"target\":\"_self\"})</span>\n\n지난 시간에 이어 이번 과정에서는 인벤토리 UI 스크립트를 작성해 보겠습니다.\n\n# UIInventory 수정\n[몬스터 드롭 아이템과 인벤토리 UI 만들기](/docs?postId=943{\"target\":\"_self\"})를 진행했다면 **Workspace**에서 **UIInventory** 스크립트를 찾을 수 있을 것입니다. 아이템을 획득하면 아이템이 들어갈 슬롯이 생성되도록 **UIInventory** 스크립트를 수정해 봅시다.\n\n1. **UIInventory** 스크립트를 엽니다.\n    <br>\n2. 아이템 종류만큼 아이템 슬롯을 미리 생성해 봅시다. `OnBeginPlay()` 함수 마지막에 아래 내용을 작성합니다.\n\n    ```lua\n    -- 아이템 종류만큼 슬롯을 미리 생성\n    -- slotList로 인벤토리 UI에서 슬롯 리스트를 관리함\n    self._T.slotList = {}\n     \n    for i = 1, _DataService:GetRowCount(\"UserItemDataSet\") do\n        self._T.slotList[i] = self:AddSlot(i, 0)\n    end\n    ```\n\n3. `AddSlot()` 함수를 추가합니다. \n리턴 타입은 **Entity**로 설정하고 **number** 타입의 매개 변수 **itemIndex**와 **itemCount**를 추가합니다. \n이와 같이 작성하면 `SetData()` 함수에 빨간 밑줄로 에러가 표시될 것입니다. 아직 **UIItemSlot** 스크립트의 `SetData()` 함수를 의도한 대로 수정하지 않았기 때문입니다. 이후 단계에서 수정할 것이므로 일단은 그대로 두고 다음 순서를 진행합니다.\n    ```lua\n    Entity AddSlot(number itemIndex, number itemCount)\n    {\n        local itemSlot =_SpawnService:SpawnByEntity(self.itemUI, \"Item\", Vector3.zero, self.scrollView)\n        itemSlot.UIItemSlot:SetData(itemIndex, itemCount)\n        return itemSlot\n    }\n    ```\n\n4. 이벤트 핸들러에 있는 아래의 이벤트를 모두 삭제합니다.\n    * InventoryItemInitEvent\n    * InventoryItemAddedEvent\n    * InventoryItemRemovedEvent\n    * InventoryItemModifiedEvent\n    <br>\n5. 이전 가이드인 [인벤토리 스크립트 작성하기](/docs?postId=942{\"target\":\"_self\"})에서 **LiteInventory** 스크립트를 작성했습니다. 이 스크립트에서는 캐릭터가 게임에 접속할 때, DB에 저장된 아이템 정보가 있다면 이를 `OnInventoryInitialized` 이벤트를 통해 인벤토리 UI에 전달하도록 설정했습니다. \n<br>\n**UIInventory** 스크립트에서는 이 정보를 전달받기 위해 이벤트 핸들러에 `OnInventoryInitialized` 이벤트를 추가하겠습니다. 그리고 핸들러 상단의 이벤트 중계자는 **localplayer**로 설정합니다. \n보유 중인 아이템을 UI에 보여주기 위해 아래와 같이 작성합니다.\n    ```lua\n    [localplayer]\n    HandleOnInventoryInitialized(OnInventoryInitialized event)\n    {\n        -- Parameters\n        local AllItemCounts = event.AllItemCounts\n        ---------------------------------------------------------\n     \n        for i, itemCount in pairs(AllItemCounts) do\n            self._T.slotList[i].UIItemSlot:SetData(i, itemCount)\n        end\n    }\n    ```\n    <br>\n6. 또한 캐릭터가 몬스터를 처치한 후 드롭된 아이템을 획득하면 소유한 아이템 개수가 변경됩니다. 변경된 정보를 **UIInventory**에서도 전달받아야 합니다. 이를 위해 이벤트 핸들러에 `OnInventoryModified` 이벤트를 추가하고 핸들러 상단의 이벤트 중계자는 **localplayer**로 설정합니다. \n\n    ```lua\n    [localplayer]\n    HandleOnInventoryModified(OnInventoryModified event)\n    {\n        -- Parameters\n        local ItemIndex = event.ItemIndex\n        local ItemCount = event.ItemCount\n        ---------------------------------------------------------\n     \n        -- 슬롯 리스트가 정상인지 확인\n        if self._T.slotList == nil then\n            return\n        end\n     \n        local slot = self._T.slotList[ItemIndex]\n     \n        if slot == nil then\n            self._T.slotList[ItemIndex] = self:AddSlot(ItemIndex, ItemCount)\n        end\n     \n        -- 슬롯에 표시되는 아이템 개수 변경\n        slot.UIItemSlot:SetCount(ItemCount)\n    }\n    ```\n     <br>\n\n# UIItemSlot 수정\n캐릭터의 아이템 보유 정보를 토대로 개별 슬롯에 아이템을 보여주기 위해 **UIItemSlot** 스크립트를 수정하겠습니다.\n\n1. **UIItemSlot** 스크립트를 열고 기존의 프로퍼티는 모두 제거합니다. 그리고 아래와 같이 **number** 타입의 **ItemIndex**, **ItemCount** 프로퍼티를 추가합니다.\n    ```lua\n    Property:\n    [None]\n    number ItemIndex = 0\n    [None]\n    number ItemCount = 0\n    ```\n    <br>\n2. `SetData()` 함수를 수정합니다. \n기존 매개 변수는 삭제하고, 새로 **number** 타입의 **itemIndex**, **itemCount**를 추가합니다. 기존 함수의 내용은 모두 삭제한 뒤, 아래의 내용을 새로 작성합니다.\n아이템을 획득하면 슬롯을 활성화하고 아이템과 개수를 보여줍니다. 아이템을 잃으면 슬롯을 비활성화해 아이템이 보이지 않게합니다.\n    ```lua\n    void SetData(number itemIndex, number itemCount)\n    {\n        -- 슬롯에 아이템 정보를 설정함\n     \n        self.ItemIndex = itemIndex\n        self.ItemCount = itemCount\n     \n        local imageEntity = self.Entity:GetChildByName(\"img_slot\")\n        local iconRUID = _DataService:GetTable(\"UserItemDataSet\"):GetCell(itemIndex, \"IconRUID\")\n        imageEntity.SpriteGUIRendererComponent.ImageRUID = iconRUID\n     \n        imageEntity:GetChildByName(\"item_count\").TextComponent.Text = tostring(math.floor(itemCount))\n     \n        -- 아이템 개수가 0보다 클 경우 슬롯을 보여주고, 아닐 경우 숨김\n        if itemCount > 0 then\n            self.Entity:SetEnable(true)\n        else\n            self.Entity:SetEnable(false)\n        end\n    }\n    ```\n    <br>\n3. `SetCount()` 함수를 추가합니다. 매개 변수로 **number** 타입의 **count**를 추가합니다.\n    ```lua\n    void SetCount(number count)\n    {\n        -- 아이템 수량 변경\n        self.ItemCount = count\n     \n        local textEntity = self.Entity:GetChildByName(\"item_count\", true)\n        textEntity.TextComponent.Text = tostring(math.floor(count))\n     \n        -- 아이템 개수가 0보다 클 경우 슬롯을 보여주고, 아닐 경우 숨김\n        if count > 0 then\n            self.Entity:SetEnable(true)\n        else\n            self.Entity:SetEnable(false)\n        end\n    }\n    ```\n    <br>\n4. 이벤트 핸들러의 **ButtonClickEvent**를 아래와 같이 수정합니다.\n    ```lua\n    [self]\n    HandleButtonClickEvent(ButtonClickEvent event)\n    {\n        -- Parameters\n        local Entity = event.Entity\n        --------------------------------------------------------\n        \n        if self.ItemIndex == 0 then\n        \treturn\n        end\n        \n        -- TODO: item logic\n    }\n    ```\n\n# 전체 스크립트\n지금까지 작성한 스크립트를 확인해 봅시다.\n\n## UIInventory 스크립트\n```lua\nProperty:\n[None]\nEntity itemUI = nil\n[None]\nEntity scrollView = nil\n[None]\nSyncTable<string, Entity> SlotItems\n[None]\nstring inventoryBtnPath = \"/ui/DefaultGroup/RPGButtons/btn_inventory\"\n    \nMethod:\n[client only]\nvoid OnBeginPlay\n{\n    self.itemUI =_EntityService:GetEntityByPath(self.Entity.Path .. \"/InventoryPanel/Inventory_ScrollView/item_slot\")\n    self.itemUI:SetEnable(false)\n    self.scrollView = _EntityService:GetEntityByPath(self.Entity.Path .. \"/InventoryPanel/Inventory_ScrollView\")\n    \n    local inventoryButton = _EntityService:GetEntityByPath(self.inventoryBtnPath)\n    if inventoryButton ~= nil then\n    \tlocal openFunc = function()\n    \t\tself.Entity.Enable = true\n    \tend\n    \tif inventoryButton.ButtonComponent == nil then\n    \t\tinventoryButton:AddComponent(\"MOD.Core.ButtonComponent\")\n    \tend\n    \tinventoryButton:ConnectEvent(ButtonClickEvent, openFunc)\n    end\n    \n    \n    local closeButton = _EntityService:GetEntityByPath(self.Entity.Path .. \"/InventoryPanel/CloseButton\")\n    local closeFunc = function()\n    \tself.Entity.Enable = false\n    end\n    \n    closeButton:ConnectEvent(ButtonClickEvent, closeFunc)\n    \n    -- 아이템 종류만큼 슬롯을 미리 생성\n    -- slotList로 인벤토리 UI에서 슬롯 리스트를 관리함\n    self._T.slotList = {}\n     \n    for i = 1, _DataService:GetRowCount(\"UserItemDataSet\") do\n        self._T.slotList[i] = self:AddSlot(i, 0)\n    end\n}\n\nEntity AddSlot(number itemIndex, number itemCount)\n{\n    local itemSlot =_SpawnService:SpawnByEntity(self.itemUI, \"Item\", Vector3.zero, self.scrollView)\n    itemSlot.UIItemSlot:SetData(itemIndex, itemCount)\n    return itemSlot\n}\n\nvent Handler:\n[localplayer]\nHandleOnInventoryInitialized(OnInventoryInitialized event)\n{\n    -- Parameters\n    local AllItemCounts = event.AllItemCounts\n    ---------------------------------------------------------\n \n    for i, itemCount in pairs(AllItemCounts) do\n        self._T.slotList[i].UIItemSlot:SetData(i, itemCount)\n    end\n}\n\n[localplayer]\nHandleOnInventoryModified(OnInventoryModified event)\n{\n    -- Parameters\n    local ItemIndex = event.ItemIndex\n    local ItemCount = event.ItemCount\n    ---------------------------------------------------------\n \n    -- 슬롯 리스트가 정상인지 확인\n    if self._T.slotList == nil then\n        return\n    end\n \n    local slot = self._T.slotList[ItemIndex]\n \n    if slot == nil then\n        self._T.slotList[ItemIndex] = self:AddSlot(ItemIndex, ItemCount)\n    end\n \n    -- 슬롯에 표시되는 아이템 개수 변경\n    slot.UIItemSlot:SetCount(ItemCount)\n}\n```\n\n## UIItemSlot 스크립트\n```lua\nProperty:\n[None]\nnumber ItemIndex = 0\n[None]\nnumber ItemCount = 0\n\nMethod:\nvoid SetData(number itemIndex, number itemCount)\n{\n    -- 슬롯에 아이템 정보를 설정함\n \n    self.ItemIndex = itemIndex\n    self.ItemCount = itemCount\n \n    local imageEntity = self.Entity:GetChildByName(\"img_slot\")\n    local iconRUID = _DataService:GetTable(\"UserItemDataSet\"):GetCell(itemIndex, \"IconRUID\")\n    imageEntity.SpriteGUIRendererComponent.ImageRUID = iconRUID\n \n    imageEntity:GetChildByName(\"item_count\").TextComponent.Text = tostring(math.floor(itemCount))\n \n    -- 아이템 개수가 0보다 클 경우 슬롯을 보여주고, 아닐 경우 숨김\n    if itemCount > 0 then\n        self.Entity:SetEnable(true)\n    else\n        self.Entity:SetEnable(false)\n    end\n}\n    \nvoid SetCount(number count)\n{\n    -- 아이템 수량 변경\n    self.ItemCount = count\n \n    local textEntity = self.Entity:GetChildByName(\"item_count\", true)\n    textEntity.TextComponent.Text = tostring(math.floor(count))\n \n    -- 아이템 개수가 0보다 클 경우 슬롯을 보여주고, 아닐 경우 숨김\n    if count > 0 then\n        self.Entity:SetEnable(true)\n    else\n        self.Entity:SetEnable(false)\n    end\n}\n    \nEvent Handler:\n[self]\nHandleButtonClickEvent(ButtonClickEvent event)\n{\n    -- Parameters\n    local Entity = event.Entity\n    --------------------------------------------------------\n    if self.ItemIndex == 0 then\n        return\n    end\n    \n    -- TODO: item logic\n}\n```"
+  },
+  "upper": [
+    {
+      "id": 1,
+      "categoryContent": {
+        "id": 4,
+        "language": "KO",
+        "title": "가이드"
+      },
+      "urlPath": "docs"
+    },
+    {
+      "id": 51,
+      "parentId": 1,
+      "categoryContent": {
+        "id": 99,
+        "language": "KO",
+        "title": "응용 제작 가이드"
+      }
+    },
+    {
+      "id": 938,
+      "parentId": 51,
+      "categoryContent": {
+        "id": 1866,
+        "language": "KO",
+        "title": "몬스터 사냥과 아이템 획득"
+      }
+    }
+  ]
+}

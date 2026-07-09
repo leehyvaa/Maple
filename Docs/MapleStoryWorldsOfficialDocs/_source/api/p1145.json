@@ -1,0 +1,72 @@
+{
+  "capturedAt": "2026-07-09T18:55:06.486Z",
+  "node": {
+    "id": 1145,
+    "parentId": 1147,
+    "order": 2,
+    "title": "무기 목록 불러오기",
+    "categoryContent": {
+      "id": 2279,
+      "language": "KO",
+      "title": "무기 목록 불러오기"
+    },
+    "isExistChild": false,
+    "isInitialOpen": false,
+    "urlPath": null,
+    "depth": 3,
+    "navPath": [
+      "응용 제작 가이드",
+      "UI에서 아바타 애니메이션 재생하기",
+      "무기 목록 불러오기"
+    ],
+    "sourceUrl": "https://maplestoryworlds-creators.nexon.com/ko/docs/?postId=1145"
+  },
+  "id": 1145,
+  "parentId": 1147,
+  "categoryContent": {
+    "id": 2279,
+    "language": "KO",
+    "title": "무기 목록 불러오기"
+  },
+  "content": {
+    "id": 19443,
+    "created": {
+      "at": 1757921918386
+    },
+    "modified": {
+      "at": 1763378111316
+    },
+    "language": "KO",
+    "info": "",
+    "content": "Model_Scroll_Item을 만들고, SkillDatas의 내용을 모델에 불러올 수 있도록 만들어 봅시다.\n\n![0](https://mod-file.dn.nexoncdn.co.kr/bbs/17086507096040d905f2bebc94b59a3cf1ae7fa353d07.gif \"0\")\n\n# Scroll_Item 모델 제작\nScroll_Layout UI에 나타날 버튼을 만들어 봅시다. \n![1](https://mod-file.dn.nexoncdn.co.kr/bbs/17085888271740460ae3fc12542069d89190e56c2ec45.png{\"width\":\"540px\"} \"1\")\n1. Scene에 **Button**을 추가하고, 이름을 **Scroll_Item**으로 변경합니다.\n    * ImageRUID: 5813efbad2403444786f6955f97649fb\n    * RaycastTarget: enable\n2. 새로운 **UIWeaponItemComponent**를 **Scroll_Item**에 추가합니다.\n![3](https://mod-file.dn.nexoncdn.co.kr/bbs/1708589370688dd9415df51ed4bc88331cf4f58562963.png \"3\")\n3. 자식 엔티티로 **UISprite**를 추가하고, 이름을 **UIImageWeapon**으로 변경합니다.\n4. 자식 엔티티로 **UIText**를 추가하고, 이름을 **UITextName**으로 변경합니다. 이 UI 엔티티는 무기의 이름을 보여주는 용도입니다.\n5. **Create Model From Entity**를 눌러 UI를 모델화합니다.\n\n# UIAvatarPreviewComponent 만들기\n무기 정보를 가져와 **Model_Scroll_Item**에 불러올 수 있도록 만들어봅시다.\n1. **UIAvatarPreview**에 **UIAvatarPreviewComponent**를 추가합니다.\n![7](https://mod-file.dn.nexoncdn.co.kr/bbs/1708596278635c5fbeb35265648bc9f50b7b1f1b805b5.png \"7\")\n\n2. 새로운 **UIRoot, UIScrollRoot, UIItemModelID** 프로퍼티를 추가합니다.\n\n    ```lua\n    [None]\n    EntityRef UIRoot = /ui/UIGroup/UIAvatarPreview\n    [None]\n    ScrollLayoutGroupComponentRef UIScrollRoot = /ui/UIGroup/UIAvatarPreview/Scroll_Layout\n    [None]\n    string UIItemModelID = \"model://Model_Scroll_Item Entry Id\"\n    [None]\n    any SkillDatas = nil\n    ```\n    ><span style=\"color: #7cafc2\">**Tip.**\n    > Copy Entry ID를 활용해 ID를 복사할 수 있습니다.</span>\n\n\n3. 새로운 `AddUIScrollWeaponItem()` 함수를 추가합니다. **number 타입의 index, any 타입의 row** 매개변수를 추가합니다.\n`SpawnService`를 활용해 **UIItemModel** 엔티티를 불러와 배치하도록 아래와 같이 작성합니다.\n\n    ```lua\n    Method:\n    [client only]\n    void AddUIScrollWeaponItem (number index, any row)\n    {\n        local id = row:GetItem(\"dataID\")\n        local weaponRUID = row:GetItem(\"weaponRUID\")\n    \n        local spawnPos = Vector3.zero\n        spawnPos.y += index * -10\n    \n        local spawn = _SpawnService:SpawnByModelId(self.UIItemModelID, id, spawnPos, self.UIScrollRoot.Entity)\n    }\n    ```\n    \n4. 새로운 `LoadData()` 함수를 추가합니다. `DataService`를 활용해 **SkillData** 데이터셋의 정보를 불러오도록 아래와 같이 작성합니다.\n\n    ```lua\n    [client only]\n    void LoadData()\n    {\n        self.SkillDatas = _DataService:GetTable(\"SkillDatas\")\n        \n        if self.SkillDatas ==nil then log_error(\"failed to load table\") return end\n        \n        for i = 1,self.SkillDatas:GetRowCount() do\n        \tlocal row = self.SkillDatas:GetRow(i)\n        \tself:AddUIScrollWeaponItem(i, row)\n        end\n    }\n    ```\n\n5. `OnBeginPlay()` 함수를 추가합니다. `LoadData()` 함수를 호출하고, UIRoot 상태를 함께 변경하도록 아래와 같이 작성합니다.\n\n    ```lua\n    [client only]\n    void OnBeginPlay()\n    {\n        self.UIRoot.Enable  = false\n        self:LoadData()\n    }\n    ```\n   \n# SkillDatas 입력\n무기 RUID, 스킬 RUID, 스킬이 재생될 위치와 지연 시간을 담은 Dataset을 만들어봅시다.\n1. **Workspace - MyDesk - Create DataSet**을 선택해 새로운 **SkillDatas**를 만듭니다.\n2. 아래와 같이 데이터를 입력합니다.\n\n| dataID | weaponRUID | is2handWeapon | skillRUID | skillOffsetX |skillOffsetY  | skillDelay | \n| --- | --- | --- | --- | --- | --- | --- |\n| sword | 257d484f10664c6<br>ab77b431545738dec | false | 04f2bea640ee48da<br>b4a8e9a7924a3aab | 0 | -50 | 0.5 | \n| dagger |  1489702f013a4ba<br>4a1ec080da4df17c3| false | 0d7381204f9b47<br>869a705a16cf0344d1 | 0 | -50 | 0.3 | \n| bow | 09facca645ee4e83<br>aea62a1da2c41347 | true | 387ec9be0573409<br>da315e5b3392f41e4 | 0 | 50 | 0.8 | \n| staff | 11c2b4cd6ab34cebb<br>e4b583e14ae6d0f | false | 1109be74331d4d<br>07946a978ada5b6311 | 0 | 0 | 0.5 | \n| wand | 061712eadf7d4357<br>a6c306dfd5368860 | false | 00613b24f0c045d<br>eab14ba24cdb90187 | 0 | -100 | 0.8 | \n| hammer | 2c61687c8325422<br>1af22e8cbdd0afd2b | true | fed5e1c5959b49e<br>eb43a04fa802a3ce9 | 0 | 100 | 0.5 | \n\n# 데이터 불러오기 \n\n#### UIWeaponItemComponent 만들기\n1. **Workspace - MyDesk - Create Script - Create Component**를 선택해 새로운 **UIWeaponItemComponent**를 생성합니다.\n2. **UIWeaponItemComponent**에 새로운 **DataID, WeaponImage, NameText, AvatarPreviewRef** 프로퍼티를 추가합니다.\n\n    ```lua\n    Property:\n    [None]\n    string DataID = \"\"\n    [None]\n    SpriteGUIRendererComponentRef WeaponImage = nil\n    [None]\n    TextComponent NameText = nil\n    [None]\n    UIAvatarPreviewComponentRef AvatarPreviewRef = nil\n    ```\n    \n3. 새로운 `SetData()`함수를 생성합니다. **dataID, weaponRUID** 매개변수를 추가하고 데이터를 불러올 수 있도록 작성합니다.\n\n    ```lua\n    Method:\n    [client only]\n    void SetData (string dataID, string weaponRUID)\n    {\n        self.DataID = dataID\n        self.WeaponImage.ImageRUID = \"thumbnail://\"..weaponRUID\n        self.NameText.Text = tostring(self.DataID)\n    }\n    ```\n    \n4. `SetAvatarPreviewComponentRef()` 함수를 추가합니다.\n    ```lua\n    [client only]\n    void SetAvatarPreviewComponentRef (UIAvatarPreviewComponentRef mainUI)\n    {\n        self.AvatarPreviewRef = mainUI\n    }\n    ```\n\n#### UIAvatarPreviewComponent 수정\n `AddUIScrollWeaponItem()` 에서 **UIWeaponItemComponent**의 함수들를 호출할 수 있도록 마지막에 아래와 같이 작성합니다.\n\n```lua\nspawn.UIWeaponItemComponent:SetAvatarPreviewComponentRef(self)\nspawn.UIWeaponItemComponent:SetData(id, weaponRUID)\n```\n    \n#### Model_Scroll_Item  수정\n1. **Model_Scroll_Item**을 선택해 Scene에 배치합니다. 프로퍼티 에디터 창에서 **UIWeaponComponent**를 추가합니다.\n![5](https://mod-file.dn.nexoncdn.co.kr/bbs/17085932952390ac68af6c65345708c0bcf3a4894a280.png \"5\")\n2. 프로퍼티 에디터 창에서 **UIWeaponComponent**들의 프로퍼티에 경로를 각각 아래와 같이 지정합니다.\n![6](https://mod-file.dn.nexoncdn.co.kr/bbs/1713953204775053035c869ea46b9b843307f0f838f05.png{\"width\":\"640px\"} \"6\")\n3. **Property - Modle Extension Info - Apply**를 누릅니다.\n![13](https://mod-file.dn.nexoncdn.co.kr/bbs/1713949120143ec54309645e04d619a0144e6464d918c.png{\"width\":\"430px\"} \"13\")\n4. **Apply to Model** 창에서 **UIWeaponItemComponent - UIWeaponComponent - Apply**를 눌러 적용합니다.\n![14](https://mod-file.dn.nexoncdn.co.kr/bbs/17139491430101c6cf1827b36415386fc395979b66515.png{\"width\":\"740px\"} \"14\")\n5. **[시작]** 버튼을 눌러 UI를 켜고, 끌 수 있는지 확인해봅시다."
+  },
+  "upper": [
+    {
+      "id": 1,
+      "categoryContent": {
+        "id": 4,
+        "language": "KO",
+        "title": "가이드"
+      },
+      "urlPath": "docs"
+    },
+    {
+      "id": 51,
+      "parentId": 1,
+      "categoryContent": {
+        "id": 99,
+        "language": "KO",
+        "title": "응용 제작 가이드"
+      }
+    },
+    {
+      "id": 1147,
+      "parentId": 51,
+      "categoryContent": {
+        "id": 2283,
+        "language": "KO",
+        "title": "UI에서 아바타 애니메이션 재생하기"
+      }
+    }
+  ]
+}

@@ -1,0 +1,72 @@
+{
+  "capturedAt": "2026-07-09T18:55:06.486Z",
+  "node": {
+    "id": 1098,
+    "parentId": 1081,
+    "order": 65535,
+    "title": "스크립트로 리메이크 월드 확장하기",
+    "categoryContent": {
+      "id": 2185,
+      "language": "KO",
+      "title": "스크립트로 리메이크 월드 확장하기"
+    },
+    "isExistChild": false,
+    "isInitialOpen": false,
+    "urlPath": null,
+    "depth": 3,
+    "navPath": [
+      "응용 제작 가이드",
+      "광부 시뮬레이터 리메이크",
+      "스크립트로 리메이크 월드 확장하기"
+    ],
+    "sourceUrl": "https://maplestoryworlds-creators.nexon.com/ko/docs/?postId=1098"
+  },
+  "id": 1098,
+  "parentId": 1081,
+  "categoryContent": {
+    "id": 2185,
+    "language": "KO",
+    "title": "스크립트로 리메이크 월드 확장하기"
+  },
+  "content": {
+    "id": 19461,
+    "created": {
+      "at": 1757921918322
+    },
+    "modified": {
+      "at": 1763614986919
+    },
+    "language": "KO",
+    "info": "",
+    "content": "광부 시뮬레이터의 기존 컴포넌트 내용을 수정하거나, 새로운 엔티티, 컴포넌트를 추가해 나만의 색다른 재미를 만들어봅시다.\n\n# 포션 효과 변경하기\n광산에서 포션을 얻어 사용하면 HP 대신 MP를 회복하도록 만들어 봅시다.\n**Workspace - MyDesk - Components - DefaultPlayerComponents - PlayerMineData**  컴포넌트의 `UsePotion()`함수를 수정합니다.\n    ![mp](https://mod-file.dn.nexoncdn.co.kr/bbs/169441955335422b6690d1eab4fa09f37984661a38032.gif \"mp\")\n\n```lua\nlocal recoveryAmount = self.Entity.PlayerStatus.MPMax * 0.2\n\nif recoveryAmount > (self.Entity.PlayerStatus.MPMax - self.Entity.PlayerStatus.MP) then\n    recoveryAmount = self.Entity.PlayerStatus.MPMax - self.Entity.PlayerStatus.MP\nend\n\n-- 이펙트 재생\n_EffectService:PlayEffectAttached(\"015d476c71a3403ca6bab62c26888d4b\", self.Entity, Vector3.zero, 0, Vector3.one)\n\n-- 데미지 스킨\n_DamageSkinService:Play(self.Entity, \"0910d8fa5eac47dbbff4f30e9fb07a50\", 0, {recoveryAmount}, DamageSkinTweenType.Default, false)\n    \nself.Entity.PlayerStatus.MP += recoveryAmount\n```\n\n<br>\n# 함정 만들기\n특정 영역에 플레이어 엔티티가 들어오면 솟아오르는 함정을 만들어 봅시다.\n![trap](https://mod-file.dn.nexoncdn.co.kr/bbs/169449983411878a425308beb41d0a2f10740703d1591.gif{\"width\":\"540px\"} \"trap\")\n1. **Preset List - Trap - trap-26을** Scene에 배치합니다.\n2. **trap-26** 엔티티의 SpriteRendererComponent의 SortingLayer를 **Background**로 변경합니다.\n3. 새로운 **Trap_RiseupTrap** 엔티티를 생성합니다. **SpriteRendererComponent, TransformComponent, TriggerComponent**를 추가하고, 배치한 함정 위쪽으로 배치합니다.\n![1](https://mod-file.dn.nexoncdn.co.kr/bbs/16944195854068319f10165a0477eb4f38d05250c0506.png{\"width\":\"220px\"} \"1\")\n4. **trap-26** 위치를 Trap_RiseupTrap 엔티티 하위로 이동시킵니다.\n![2](https://mod-file.dn.nexoncdn.co.kr/bbs/1694419605271fc93377519cf4b748cee4b09710805a9.png \"2\")\n5. 새로운 `Trap_RiseupTrap` 컴포넌트를 생성하고, **Trap_RiseupTrap 엔티티**에 추가합니다. \n6. Entity Event Handler에 `TriggerEnterEvent`를 추가하고 아래와 같이 작성합니다. 함정에 로컬 플레이어가 닿았을 때만 충돌이 발생하게 됩니다.\n    \n    ```lua\n    Event Handler:\n    [self]\n    HandleTriggerEnterEvent(TriggetEnterEvent event)\n    {\n        --------------- Native Event Sender Info ----------------\n        -- Sender: TriggerComponent\n        -- Space: Server, Client\n        ---------------------------------------------------------\n        \n        -- Parameters\n        local TriggerBodyEntity = event.TriggerBodyEntity    \n        ---------------------------------------------------------\n    \n        if TriggerBodyEntity ~= _UserService.LocalPlayer then\n            return\n        end\n    }\n    ```\n\n7. 함정이 일정한 높이로 올라올 수 있게 **boolean** 타입의 `IsActivated` 프로퍼티를 추가합니다.\n    \n    ```lua\n    Property:\n    [None]\n    boolean IsActivated = false\n    ```\n\n8. **HandleTriggerEnterEvent** 아래에 이어 작성합니다.\n\n    ```lua\n    if self.IsActivated == true then\n        return\n    end\n    \n    self.IsActivated = true\n    local trap = self.Entity:GetChildByName(\"trap-26\")\n    \n    local riseUp = function()\n        trap.TransformComponent:Translate(0,0.5)\n    end\n    \n    -- 0.5초 뒤에 올라옴\n    _TimerService:SetTimerOnce(riseUp, 0.5)\n    \n    local down = function()\n        trap.TransformComponent:Translate(0,-0.5)\n        self.IsActivated = false\n    end\n    \n    -- 2초 뒤에 내려감\n    _TimerService:SetTimerOnce(down,2)\n    ```\n\n9. **trap-26** 엔티티에 `TrapTriggerComponent`를 추가하고, 충돌체 크기를 적절하게 저장합니다.\n10. TrapTriggerComponent의 `Damage` 프로퍼티 값을 변경해 트랩에 닿았을 때 닳는 데미지 양을 변경할 수 있습니다.\n\n\n# 공중 점프 수정하기\n![DoubleJump](https://mod-file.dn.nexoncdn.co.kr/bbs/169450346531860fedc0682f64970aa3bab855a382db4.gif{\"width\":\"540px\"} \"DoubleJump\")\n1. `ExtendPlayerControllerComponent` Entity Event Handler에 **KeyDownEvent**를 추가합니다. `UserService`를 활용해 키를 입력한 플레이어만 공중 점프할 수 있도록 조건을 추가해야 합니다.\n\n    ```lua\n    Event Handler:\n    [service: InputService]\n    HandleKeyDownEvent(KeyDownEvent event)\n    {\n        --------------- Native Event Sender Info ----------------\n        -- Sender: InputService\n        -- Space: Client\n        ---------------------------------------------------------\n        \n        -- Parameters\n        local key = event.key\n        ---------------------------------------------------------\n\n        -- 키를 입력한 플레이어의 아바타만 움직일 수 있도록 UserService를 활용해 조건을 추가함.\n        if _UserService.LocalPlayer ~= self.Entity then\n            return\n        end\n        if key == KeyboardKey.Space or key == KeyboardKey.LeftAlt then\n            if self.Entity.RigidbodyComponent:IsOnGround() == false then\n                self:ActionDoubleJump()\n            end\n        end\n    }\n    ```\n    > <span style=\"color: #7cafc2\">**Tip.**\n    > [KeyboardKey](/apiReference/Enums/KeyboardKey{\"target\":\"_self\"})에서 입력할 수 있는 Key를 확인 할 수 있습니다.</span>\n\n2. **ExtendPlayerController** 컴포넌트에 새로운 **LeftAirJumpCount** 프로퍼티를 추가합니다.\n\n   ```lua\n    Property:\n    [None]\n    number LeftAirJumpCount = 1\n   ```\n   <br>\n\n3. **ExtendPlayerControllerComponent**에 `ActionDoubleJump()`  함수를 새로 생성합니다.\n    \n    ```lua\n    Method:\n    [client]\n    void ActionDoubleJump()\n    {\n        if self.LeftAirJumpCount <= 0 then\n            return\n        end\n        \n        local currentSpeed = self.Entity.RigidbodyComponent.RealMoveVelocity\n        \n        self.Entity.RigidbodyComponent:SetForce(Vector2(currentSpeed.x,10))\n        self.LeftAirJumpCount -= 1\n    }\n    ```\n4. `FootholdEnterEvent`를 추가하고 플레이어 아바타가 지형에 닿은 후 다시 더블 점프 할 수 있도록 아래와 같이 작성합니다. \n`UserService`를 활용해 LocalPlayer가 지형에 닿으면, **LeftAirJumpCount** 값을 다시 1로 초기화합니다.\n    ```lua\n    Event Handle:\n    [client only]\n    HandleFootholdEnterEvent(FootholdEnterEvent event)\n    {\n        --------------- Native Event Sender Info ----------------\n        -- Sender: RigidbodyComponent\n        -- Space: Server, Client\n        ---------------------------------------------------------\n        \n        -- Parameters\n        local Entity = event.Entity\n        local Foothold = event.Foothold\n        ---------------------------------------------------------\n        \n        if _UserService.LocalPlayer ~= self.Entity then\n            return\n        end\n        \n        self.LeftAirJumpCount = 1\n    }\n    ```\n5. 점프 때마다 효과음과 이펙트를 재생하도록 `ActionDoubleJump()` 함수에 아래와 같이 작성합니다.\n\n    ```lua\n    _SoundService:PlaySound(\"2eb793d54f25463dba5917b8b518f0e5\", 1)\n    _EffectService:PlayEffectAttached(\"e7addadf676d415cab98b6bd867eaf82\", self.Entity, Vector3.zero, 0, Vector3.one)\n    ```\n<br>\n#  UI 툴팁 만들기\n#### 체력바 가이드 UI 만들기\n체력 바에 마우스를 올리거나, 터치했을 때 설명 UI가 나타나게 만들어 봅시다.\n![DescPanel](https://mod-file.dn.nexoncdn.co.kr/bbs/1694495925525ab55bbc6c25b4713b8ccc053cfcb73a3.gif{\"width\":\"540px\"} \"DescPanel\")\n1. **Workspace - MyDesk - Component  - UI**에 새로운 **UI_MouseHoverGuide** 컴포넌트를 추가합니다.\n\n\n    ```lua\n    Property:\n    [None]\n    Entity TargetPanel = nil\n    \n    Event Handler:\n    [self]\n    HandleButtonStateChangedEvent(ButtonStateChangeEvent event)\n    {\n        --------------- Native Event Sender Info ----------------\n        -- Sender: ButtonComponent\n        -- Space: Client\n        ---------------------------------------------------------\n        \n        -- Parameters\n        local state = event.state\n        ---------------------------------------------------------\n        \n        if (Environment:IsMobilePlatform() == true and state == ButtonState.Pressed) \n        or (Environment:IsPCPlatform() == true and state == ButtonState.Hover) then    \n           \n            if self.TargetPanel == nil then\n                return\n            end\n                \n            self.TargetPanel.Enable = true\n        else\n            if self.TargetPanel == nil then\n                return\n            end\n            \n            self.TargetPanel.Enable = false\n        end\n    }\n    ```\n<br>\n\n2. **Hierachy - ui - HUDGroup - HUD - PlayerInfo - HP**에 `UI_MouseHoverGuide`컴포넌트를 추가합니다.\n3. 프로퍼티 에디터 창에서 **TargetPanel** 프로퍼티에 **HPDescPane 또는 MPDescPanel**로 지정합니다.\n\n#### 무작위로 메시지 노출하기\n마을에서 광산으로 입장할 때 나타나는 로딩 화면의 팁 메시지를 변경해봅시다. DataSet의 메시지가 무작위로 나타나게 할 수 있습니다.\n![RandomeTipMessage](https://mod-file.dn.nexoncdn.co.kr/bbs/1694495955844212538efd0384a5c8412f6df5678f977.gif{\"width\":\"540px\"} \"RandomeTipMessage\")\n1. 새로운 **TipMessageInfo**  DataSet을 생성합니다.\n2. **Message** 열을 생성하고, 말풍선에 무작위로 나타날 내용들을 작성합니다.\n![TipMessageDataSet](https://mod-file.dn.nexoncdn.co.kr/bbs/169448376328415bd77dd50a74edc9f5b7638786f7641.png \"TipMessageDataSet\")\n3. **Portal_TownToMine** 컴포넌트의 `HandleInteractionEvent2()`에 아래 코드를 추가합니다.\n\n    ```lua\n    local tipMessageTable = _DataService:GetTable(\"TipMessageInfo\")\n    \n    local tipMessageEntity = _EntityService:GetEntityByPath(\"/ui/LoadingGroup/MineEnterance/TipMessage\")\n\n    -- 1-3번 무작위로 노출\n    local messageIdx = _UtilLogic:RandomIntegerRange(1,3)\n    local message = tipMessageTable:GetCell(messageIdx,1)\n    \n    tipMessageEntity.TextComponent.Text = message\n    ```"
+  },
+  "upper": [
+    {
+      "id": 1,
+      "categoryContent": {
+        "id": 4,
+        "language": "KO",
+        "title": "가이드"
+      },
+      "urlPath": "docs"
+    },
+    {
+      "id": 51,
+      "parentId": 1,
+      "categoryContent": {
+        "id": 99,
+        "language": "KO",
+        "title": "응용 제작 가이드"
+      }
+    },
+    {
+      "id": 1081,
+      "parentId": 51,
+      "categoryContent": {
+        "id": 2186,
+        "language": "KO",
+        "title": "광부 시뮬레이터 리메이크"
+      }
+    }
+  ]
+}

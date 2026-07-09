@@ -1,0 +1,82 @@
+{
+  "capturedAt": "2026-07-09T18:55:06.486Z",
+  "node": {
+    "id": 760,
+    "parentId": 735,
+    "order": 5,
+    "title": "다양한 물리 joint 활용하기",
+    "categoryContent": {
+      "id": 1510,
+      "language": "KO",
+      "title": "다양한 물리 joint 활용하기"
+    },
+    "isExistChild": false,
+    "isInitialOpen": false,
+    "urlPath": null,
+    "depth": 4,
+    "navPath": [
+      "기본 제작 가이드",
+      "게임 로직/시스템",
+      "충돌",
+      "다양한 물리 joint 활용하기"
+    ],
+    "sourceUrl": "https://maplestoryworlds-creators.nexon.com/ko/docs/?postId=760"
+  },
+  "id": 760,
+  "parentId": 735,
+  "categoryContent": {
+    "id": 1510,
+    "language": "KO",
+    "title": "다양한 물리 joint 활용하기"
+  },
+  "content": {
+    "id": 19157,
+    "created": {
+      "at": 1757921917584
+    },
+    "modified": {
+      "at": 1763378091485
+    },
+    "language": "KO",
+    "info": "![custom](https://img.shields.io/static/v1?label=학습권장대상&message=Lv.2&color=orange \"학습 권장 대상은 레벨2입니다.\") ![custom](https://img.shields.io/static/v1?label=학습예상시간&message=20분&color=green \"학습 예상 시간은 20분입니다.\")",
+    "content": "# 학습 과정 소개\n물리를 사용하는 맵에서 특정 엔티티끼리의 운동 방식을 설정하는 방법을 알아봅시다. 다양한 JointComponent를 활용해 다양한 운동을 하는 엔티티를 만들어 월드 제작에 활용할 수 있습니다.\n\n# Joint\nJoint란 물리 법칙을 적용한 맵에서 특정 엔티티끼리만 연결해 서로 영향을 주고받을 수 있게 만드는 특정 연결부를 의미합니다.\n아래의 그림과 같이 Entity A와 Entity B가 서로 영향을 주고받을 수 있도록 하는 연결부가 바로 Joint입니다. 기준 엔티티인 Entity A에 Joint 연결 위치(LocalAnchor A)를 설정하고 연결할 엔티티(TargetEntityRef)인 Entity B에도 Joint 연결 위치(LocalAnchor B)를 설정하면 Entity A와 Entity B가 연결됩니다.\n\n![1](https://mod-file.dn.nexoncdn.co.kr/bbs/1663837353395619ae9a35f0a47a481baf3f797bb5446.png \"1\")\n\nAnchor의 위치는 엔티티의 ColliderOffset을 기준으로 떨어진 정도를 설정합니다. 서로 연결된 엔티티는 크리에이터의 의도에 따라 충돌할 수도 있고, 충돌하지 않을 수도 있습니다. \n\n* <span style=\"color: #dc9656\">**Entity A**</span>: JointComponent를 가진 엔티티로 Joint를 추가해 다른 엔티티를 TargetEntityRef로 사용할 수 있습니다.\n    * <span style=\"color: #dc9656\">**ColliderOffset**</span>:  엔티티의 PhysicsColliderComponent의 ColliderOffset입니다. LocalAnchor 위치의 원점으로 활용됩니다.\n    * <span style=\"color: #dc9656\">**LocalAnchorA**</span>: JointComponent를 가진 Entity A의 Anchor를 설정합니다. Entity A의 ColliderOffset을 원점으로 합니다.\n\n*  <span style=\"color: #dc9656\">**Entity B**</span>: Joint를 연결할 엔티티로 Entity A의 JointComponent에서 TargetEntityRef로 지정합니다.\n    * <span style=\"color: #dc9656\">**TargetEntityRef**</span>: Joint를 연결할 Entity입니다.\n    * <span style=\"color: #dc9656\">**LocalAnchorB**</span>: Joint를 연결할 Entity인 Entity B의 Anchor를 설정합니다. Entity B의 ColliderOffset을 원점으로 합니다.\n\n![2](https://mod-file.dn.nexoncdn.co.kr/bbs/16638373662946c98c73c26ec4d78933f46034b0179c2.png \"2\")\n#### Anchor\nJoint가 동작하는 기준점입니다. 엔티티의 ColliderOffset 위치를 Anchor의 원점으로 삼습니다. 예를 들어 아래 그림처럼 LocalAnchor A, B의 값이 동일하게 (3,0)이라도 기준이 되는 엔티티의 offset이 다릅니다. LocalAnchor는 다른 곳에 위치하고, Entity A, B 동작의 기준점은 지점입니다.\n\nLocalAnchor A의 기준 Offset은 Entity A이고 LocalAnchor B의 기준 Offset은 Entity B입니다. \n\n![3](https://mod-file.dn.nexoncdn.co.kr/bbs/1663839068005e7743548cf8e44349be58cdf0cbf9300.png \"3\")\n\n![anchor1](https://mod-file.dn.nexoncdn.co.kr/bbs/16638363593571f7fb2dde7e7440cb0c1b9447f4123e4.gif \"anchor1\")\n\n#### Motor\nMotor를 사용하면 Entity에 특정 방향으로 운동하도록 힘을 가합니다. RevoluteJointComponent, WheelJointComponent, PrismaticJointComponent에서 사용합니다. 모터를 사용하기 위해 MotorEnable 프로퍼티를 true로 설정하면 목표 속도에 맞게 엔티티가 돕니다. 목표 속도란 MotorSpeed의 값을 의미합니다. 예를 들어 MotorSpeed가 100이고, 속도가 100에 도달한 상태에서 MotorSpeed 값이 10으로 줄게 되면 속도가 감소합니다.\n\n![motor](https://mod-file.dn.nexoncdn.co.kr/bbs/16638363279474aea43c2e0f849e78e12f9371b760269.gif \"motor\")\n# JointComponent 종류\n6가지 DistanceJointComponent, RevoluteJointComponent, PrismaticJointComponent, PulleyJointComponent, WeldJointComponent, WheelJointComponent가 있습니다. 종류마다 다른 특성을 가지고 있으므로 크리에이터가 제작하고 싶은 의도에 맞는 JointComponent를 사용해야 합니다. \n\n#### DistanceJointComponent\nDistanceJointComponent는 두 엔티티의 거리 관련 제한을 설정합니다. LocalAnchorA, B 사이의 거리(Length)가 일정하게 유지됩니다.\n\n| 주요 프로퍼티 | 설명 |\n| --- | --- |\n| <span style=\"color: #dc9656\">**Length**</span> | Joint로 연결된 두 Entity가 유지할 거리를 설정합니다. |\n\n![distance](https://mod-file.dn.nexoncdn.co.kr/bbs/1660634671012e4dbb294cfa94678b6af5dfc7804bc7f.gif \"distance\")\n\n#### RevoluteJointComponent\nRevoluteJoint는 엔티티의 회전과 관련된 제한을 설정합니다. UseLimits를 활성화한 후, LowerAngle, UpperAngle를 활용해 회전 각도를 제한할 수 있습니다. \n엔티티가 회전할 때는 LocalAnchorA와 B가 만나는 지점을 공통의 Anchor로 사용합니다. 또한 Motor를 사용하면 Anchor를 기준으로 회전하는 힘을 받을 수 있습니다. \n\n| 주요 프로퍼티 | 설명 |\n| --- | --- |\n|<span style=\"color: #dc9656\">**UseLimits**</span> |  상대적 각도에 제한을 설정할지 여부를 결정합니다. |\n|<span style=\"color: #dc9656\">**LowerAngle**</span> | 최소 상대 각도를 설정합니다. Entity의 Local Vector2(1, 0)을 기준으로 합니다. |\n|<span style=\"color: #dc9656\">**UpperAngle**</span>|  최대 상대 각도를 설정합니다. Entity의 Local Vector2(1, 0)을 기준으로 합니다. |\n|<span style=\"color: #dc9656\">**MotorSpeed**</span>|  Motor의 목표 속도를 설정합니다. 양수일 경우 CCW(반시계) 방향으로 회전합니다. |\n\n![revolute](https://mod-file.dn.nexoncdn.co.kr/bbs/1660634686437edf5ce687bf04396952bf91d804c774c.gif \"revolute\")\n\n#### PrismaticJointComponent\nPrismaticJointComponent는 엔티티가 축을(LocalAxis) 따라 엔티티가 선형 운동하도록 제한을 설정합니다.\nLowerTranslation, UpperTranslation 값을 설정해 엔티티가 이동하는 최대, 최소 거리를 제한할 수 있습니다. LocalAxis의 위치는 LocalAnchor를 기준으로 합니다.\n\n| 주요 프로퍼티 | 설명 |\n| --- | --- |\n| <span style=\"color: #dc9656\">**UseLimits**</span> | 상대적 이동 거리 제한을 둘지 여부를 설정합니다. |\n|  <span style=\"color: #dc9656\">**LowerTranslation**</span> | 최소 상대적 이동 가능 거리를 설정합니다.  |\n| <span style=\"color: #dc9656\">**UpperTranslation**</span> |  최대 상대적 이동 가능 거리를 설정합니다. |\n|<span style=\"color: #dc9656\">**MotorEnable**</span>  | Motor를 사용할지 여부를 설정합니다. True일 경우 연결된 Entity가 LocalAxis 방향의 힘을 받습니다. |\n|  <span style=\"color: #dc9656\">**MotorSpeed**</span>| Motor의 목표 속도를 설정합니다. MotorEnable이 True여야 동작합니다. |\n\n![primatic](https://mod-file.dn.nexoncdn.co.kr/bbs/16606347060771a318324cf13474ba3e52d4b6f847f92.gif \"primatic\")\n#### PulleyJointComponent\nPulleyJointComponent는 LocalAnchor와 GroundAnchor 사이의 거리들의 총길이 합이 일정하게 유지됩니다. 특정 엔티티의 선 길이가(Length) 짧아지면 다른 엔티티의 선 길이가 길어지며 선의 총길이는 유지됩니다. 총길이는 Entity A와 GroundAnchorA 사이의 최초 거리 + Ratio * Entity B와 GroundAnchorB 사이의 최초 거리 공식에 따라 정해집니다.\n각 <span style=\"color: #dc9656\">**엔티티의 선**</span>은  LocalAnchor와 GroundAnchor 사이의 거리로 GroundAnchor의 원점은 LocalAnchor의 위치입니다. <span style=\"color: #dc9656\">**Ratio**</span>는 Entity와 GroundAnchor 사이의 거리가 줄어드는 비율을 결정합니다. \n만약 Ratio가 3일 때 Entity A의 선이 3만큼 줄어든다면, Entity B와의 선은 1만큼 늘어나도 Entity A의 선은 Entity B의 선에 비해 구속력(constraint force)이 1/3입니다. \n\n| 주요 프로퍼티 | 설명 |\n| --- | --- |\n| <span style=\"color: #dc9656\">**Ratio**</span> | PulleyJoint를 이루는 양쪽 가상의 줄의 구속력 비율을 설정합니다. |\n\n![pulley](https://mod-file.dn.nexoncdn.co.kr/bbs/1660634724636c6a1887dec234a97ad13994d906a7ebc.gif \"pulley\")\n#### WeldJointComponent\n연결된 엔티티끼리 함께 움직이도록 설정합니다. 마치 꼬챙이에 양 끝을 끼운 것처럼 서로 일정한 거리가 벌어져 있는 상태로 움직입니다. 연결된 엔티티는 상대적 이동 및 회전이 제한됩니다.\n\n![weld](https://mod-file.dn.nexoncdn.co.kr/bbs/1660634741001b728a6793af4499e8f64070bcf551639.gif \"weld\")\n#### WheelJointComponent\nWheelJoint는 연결된 엔티티가 바퀴처럼 동작하도록 제한을 설정합니다. Motor를 사용한 TargetEntityRef는 MotorSpeed 값을 목표 속도로 사용합니다. \n| 주요 프로퍼티 | 설명 |\n| --- | --- |\n| <span style=\"color: #dc9656\">**MaxMotorTorque**</span> | 목표 모터 속도에 도달하기 위한 Joint의 모터에 적용할 수 있는 최대 힘을 설정합니다. |\n| <span style=\"color: #dc9656\">**MotorEnable**</span> | Motor를 사용할지 여부를 설정합니다. True일 경우 연결된 Entity가 LocalAxis 방향의 힘을 받습니다.  |\n| <span style=\"color: #dc9656\">**MotorSpeed**</span> | Joint의 목표 모터 속도를 설정합니다. MotorEnable이 True여야 동작합니다.|\n![wheel](https://mod-file.dn.nexoncdn.co.kr/bbs/16606347549715160d2650c9c4197a2b2b2ba189ecc6a.gif \"wheel\")\n# Joint 추가하기\nJointComponent를 추가하는 방법은 모두 동일합니다. \n\n1. PhysicsRigidbodyComponent, PhysicsColliderComponent를 추가한 엔티티를 두 개 생성하고, 배치합니다.\n2. 사용하고 싶은 JointComponent를 추가합니다. <span style=\"color: #dc9656\">**Size**</span>에 생성할 Joint 개수를 입력합니다.\n![size](https://mod-file.dn.nexoncdn.co.kr/bbs/1690259361892e5e2bdd02e44452fb93da6ac7a30c4d6.png \"size\")\n3. <span style=\"color: #dc9656\">**TargetEntityRef**</span>로 사용할 엔티티 선택한 후, LocalAnchor A, B의 위치를 설정합니다.\n![joint](https://mod-file.dn.nexoncdn.co.kr/bbs/1690259508600e65c1ca226c84bcfbdfa719299acb7a5.png \"joint\")\n\n# 활용 예제\nRevoluteJointComponent를 활용해 공을 튀기는 간단한 게임을 만들어 봅시다. \n![example](https://mod-file.dn.nexoncdn.co.kr/bbs/1660804708258db7c651cc14d4beb87fc23eee95cc3c8.gif \"example\")\n#### 준비\n1. 타일맵모드를 **RectTile**로 변경합니다.\n    ![5](https://mod-file.dn.nexoncdn.co.kr/bbs/16902702934039459adc7e8234eb4950ba11f2d11493f.png \"5\")\n2. **Hierachy - World - maps - map01 - PhysicsSimulatorComponent**를 추가합니다.\n3. **Hierachy - World - maps - map01 - RectTileMap - RectTileMapComponent - PhysicsInteractable**을 활성화합니다. \n4. 공이 이리저리 부딪힐 수 있도록 **Static** 타입 물리 엔티티를 배치합니다. 아래가 뚫린 사다리꼴 모양으로 배치해 봅시다.\n    * SpriteRUID: <span style=\"color: #dc9656\">**1ce2eff829ae4346bc89a3f0a357ac0e**</span>\n![static](https://mod-file.dn.nexoncdn.co.kr/bbs/169026003093236f6d51367a14dd4a906324c452a0d7d.png \"static\")\n\n#### 공 만들기\n1. 새로운 <span style=\"color: #dc9656\">**Ball**</span> 모델을 만들고, **PhysicsRigidbodyComponent, PhysicsColliderComponent**를 추가합니다.\n    * Ball SpriteRUID: <span style=\"color: #dc9656\">**164e94bea20441adac2af9c6f800bdf3**</span>\n2. **PhysicsRigidbodyComponent**의 **BodyType**을 <span style=\"color: #dc9656\">**Dynamic**</span>으로 변경합니다.\n3. **PhysicsColliderComponent**의 **ColliderType**을 <span style=\"color: #dc9656\">**Circle**</span>로 변경하고, 스프라이트 크기에 맞게 <span style=\"color: #dc9656\">**CircleRadius**</span>를 조절합니다.\n4. 중력을 받아 공이 떨어질 수 있도록, 공중에 배치합니다.\n\n#### 장애물 만들기\n1. 새로운 <span style=\"color: #dc9656\">**Obstacle**</span> 모델을 만들고, **PhysicsRigidbodyComponent, PhysicsColliderComponent**를 추가합니다.\n    * SpriteRUID: <span style=\"color: #dc9656\">**3ada0e4cc7f44cb988932f1b183ec778**</span>\n2. **PhysicsRigidbodyComponent**의 **BodyType**을 <span style=\"color: #dc9656\">**Static**</span>으로 변경합니다.\n3. **PhysicsColliderComponent**의 **ColliderType**을 <span style=\"color: #dc9656\">**Circle**</span>로 변경하고, 스프라이트 크기에 맞게 <span style=\"color: #dc9656\">**CircleRadius**</span>를 조절합니다.\n\n#### 레버 만들기\n1. 새로운 <span style=\"color: #dc9656\">**LeftEntity, LeftBar**</span> 오브젝트 엔티티를 만들고, **PhysicsRigidbodyComponent, PhysicsColliderComponent**를 추가합니다.\n    * LeftEntity SpriteRUID: <span style=\"color: #dc9656\">**e75cac80f719471fa482195531ed57cc**</span>\n    * LeftBar SpriteRUID: <span style=\"color: #dc9656\">**0308ac89b10843fcab6384aa43f6ae22**</span>\n2. 원형 모양 엔티티에 **RevoluteJointComponent**를 추가하고, **Joint**에 <span style=\"color: #dc9656\">**1**</span>을 입력합니다. TargetEntityRef에 LeftBar를 지정하고, **LocalAnchorB, LowerAngle, UpperAngle, MotorSpeed, UseLimits** 값을 아래와 같이 지정합니다.\n![left](https://mod-file.dn.nexoncdn.co.kr/bbs/16902694608421c03f7e8bfc44e6eba274aefaef0bbf7.png \"left\")\n4. 위의 두 엔티티를 복사해 반대쪽을 만듭니다.\n![right](https://mod-file.dn.nexoncdn.co.kr/bbs/1690269890755b731c1c566234f999b810610411cf45f.png \"right\")\n5. 새로운 <span style=\"color: #dc9656\">**Swing**</span> 스크립트 컴포넌트를 생성하고, **DefaultPlayer**에 추가합니다.\n6. N, M을 눌렀을 때 RevoluteJoint의 모터를 사용하고, 떼면 사용하지 않도록 아래와 같이 입력합니다.\n\n    ```lua\n    Property:\n    [Sync]\n    Entity Left = /maps/map01/LeftEntity\n    [Sync]\n    Entity Right = /maps/map01/RightEntity\n    \n    Method:\n    [server]\n    void MoveLeft(boolean enable)\n    {\n        self.Left.RevoluteJointComponent:SetMotorEnable(1, enable)\n    }\n    \n    [server]\n    void MoveRight(boolean enable)\n    {\n        self.Right.RevoluteJointComponent:SetMotorEnable(1, enable)\n    }\n    \n    Event Handler:\n    [service: InputService]\n    HandleKeyDownEvent(KeyDownEvent event)\n    {\n        -- Parameters\n        local key = event.key\n        --------------------------------------------------------\n        if key == KeyboardKey.N then\n        \tself:MoveLeft(true)\n        elseif key == KeyboardKey.M then\n        \tself:MoveRight(true)\n        end\n    }\n    \n    [service: InputService]\n    HandleKeyReleaseEvent(KeyReleaseEvent event)\n    {\n        -- Parameters\n        local key = event.key\n        --------------------------------------------------------\n        if key == KeyboardKey.N then\n        \tself:MoveLeft(false)\n        elseif key == KeyboardKey.M then\n        \tself:MoveRight(false)\n        end\n    }\n    ```\n\n7. 시작을 눌러 N, M을 눌렀을 때 막대가 각각 움직이는지 확인합니다.\n\n##### 참고 가이드\n* [물리 사용하기](/docs?postId=757{\"target\":\"_self\"})\n* [충돌 그룹 만들기](/docs?postId=754{\"target\":\"_self\"})\n* [엔티티에 물리 적용하기](/docs?postId=761{\"target\":\"_self\"})"
+  },
+  "upper": [
+    {
+      "id": 1,
+      "categoryContent": {
+        "id": 4,
+        "language": "KO",
+        "title": "가이드"
+      },
+      "urlPath": "docs"
+    },
+    {
+      "id": 19,
+      "parentId": 1,
+      "categoryContent": {
+        "id": 35,
+        "language": "KO",
+        "title": "기본 제작 가이드"
+      }
+    },
+    {
+      "id": 32,
+      "parentId": 19,
+      "categoryContent": {
+        "id": 61,
+        "language": "KO",
+        "title": "게임 로직/시스템"
+      }
+    },
+    {
+      "id": 735,
+      "parentId": 32,
+      "categoryContent": {
+        "id": 1460,
+        "language": "KO",
+        "title": "충돌"
+      }
+    }
+  ]
+}

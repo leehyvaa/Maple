@@ -1,0 +1,82 @@
+{
+  "capturedAt": "2026-07-09T18:55:06.486Z",
+  "node": {
+    "id": 1301,
+    "parentId": 21,
+    "order": 2,
+    "title": "로컬화된 Entity",
+    "categoryContent": {
+      "id": 2503,
+      "language": "KO",
+      "title": "로컬화된 Entity"
+    },
+    "isExistChild": false,
+    "isInitialOpen": false,
+    "urlPath": null,
+    "depth": 4,
+    "navPath": [
+      "기본 제작 가이드",
+      "시작하기",
+      "개념 이해",
+      "로컬화된 Entity"
+    ],
+    "sourceUrl": "https://maplestoryworlds-creators.nexon.com/ko/docs/?postId=1301"
+  },
+  "id": 1301,
+  "parentId": 21,
+  "categoryContent": {
+    "id": 2503,
+    "language": "KO",
+    "title": "로컬화된 Entity"
+  },
+  "content": {
+    "id": 18766,
+    "created": {
+      "at": 1757921915965
+    },
+    "modified": {
+      "at": 1763378081934
+    },
+    "language": "KO",
+    "info": "![custom](https://img.shields.io/static/v1?label=학습권장대상&message=Lv.3&color=orange \"학습 권장 대상은 레벨3입니다.\") ![custom](https://img.shields.io/static/v1?label=학습예상시간&message=15분&color=green \"학습 예상 시간은 15분입니다.\")",
+    "content": "# 학습 과정 소개\n클라이언트에서만 생성되는 로컬화된 엔티티에 대해 알아봅시다. \n\n##### 참고 가이드\n[서버와 클라이언트](/docs?postId=207{\"target\":\"_blank\"})\n[예시로 알아보는 서버 검증](/docs?postId=1084{\"target\":\"_blank\"})\n[패킷 변조 대비하기](/docs?postId=1102{\"target\":\"_blank\"})\n[Effective MSW 2](/docs/?postId=560{\"target\":\"_blank\"})\n# 로컬화된 엔티티\n<span style=\"color: #dc9656\">**로컬화된 엔티티(Localized Entity)**</span>란 클라이언트에서만 생성되는 엔티티를 의미합니다. Hierarchy 창에서는 ![[object Object]](https://mod-file.dn.nexoncdn.co.kr/bbs/1744353390721e6e7eb37353d4042aabf7d24c432ba27.png \"Localized\")가 표시된 엔티티로 구분되어 표시됩니다.\n메이플스토리 월드의 엔티티는 기본적으로  서버와 클라이언트에서 각각 생성됩니다. 이는 쉬운 멀티 플레이 월드 제작을 돕기 위함입니다. 그러나 서버에 생성되는 엔티티가 많아질수록 서버의 부담이 늘어나게 됩니다. 만약 서버에서 관리할 필요가 없는 엔티티라면 클라이언트에서만 생성되도록 로컬화된 엔티티로 제작할 수 있습니다.\n월드의 꾸미기 요소로 사용하는 엔티티나 데이터를 저장하지 않아도 되는 엔티티를 로컬화하면, 서버-클라이언트 간의 동기화와 통신을 적게 사용함으로써 더욱 효율적으로 월드를 만들 수 있습니다.\n\n로컬화된 엔티티를 사용할 때는 4가지 유의 사항을 염두에 두고 사용해야 합니다. \n\n1. **부모-자식** 관계에 영향을 받습니다. 부모 엔티티를 로컬화된 엔티티로 변경하면 자식 엔티티 모두 동일하게 변경됩니다.\n2. **서버 실행제어 함수**를 사용할 수 없습니다.\n3. 서버에서 검증 작업을 할 수 없으므로 변조, 해킹에 취약합니다. 월드 생태계에서 중요한 역할을 하는 엔티티의 경우 로컬화된 엔티티로 사용하지 않도록 주의해야 합니다.\n4. **PortalComponent**의 경우 로컬화된 엔티티에서 사용할 수 없습니다. 또한 서버 기능을 사용하는 컴포넌트의 경우 일부 기능이 정상적으로 동작하지 않을 수 있습니다.\n\n# 로컬화된 엔티티 만들기\n서버와 동기화되는 기본 엔티티를 로컬화된 엔티티로 사용하는 방법은 3가지입니다.\n\n#### Localize 프로퍼티 활성화\n<span style=\"color: #dc9656\">**Localize**</span> 프로퍼티를 활용해 엔티티를 로컬화할 수 있습니다. 이 프로퍼티는 World 하위에 생성하는 엔티티에서만 활성화됩니다. 이 기능을 활성화하면 Scene에 직접 엔티티를 배치했더라도 클라이언트에서만 생성됩니다.\n**Hierarchy - World - maps** 하위에 배치한 엔티티를 **프로퍼티 창 - 모델 프로퍼티**에서 `Localize` 활성화합니다.\n![[object Object]](https://mod-file.dn.nexoncdn.co.kr/bbs/174433695073900c80e0cc0604735bd090b707991c89b.png \"Localize\")\n#### UI 엔티티로 생성\n**ui - UI Group**에 생성되는 **UI엔티티**는 클라이언트에서만 생성이 됩니다. UI 엔티티의 경우 기본값이 로컬화된 상태이므로 프로퍼티 에디터 창에 Localize 프로퍼티가 없습니다.\n![[object Object]](https://mod-file.dn.nexoncdn.co.kr/bbs/1744354007080d2ad5568bf8c4085889573254f82f4ea.png \"UI\")\n#### SpawnService 활용한 동적 생성\n클라이언트 공간에서 `SpawnService`를 호출해 로컬화된 엔티티를 동적으로 생성할 수 있습니다. 동적으로 엔티티를 생성할 때는 생성할 엔티티의 수만큼 SpawnService를 호출해야 합니다. 이는 월드 제작 효율성을 저하시킬 수 있으므로 필요할 때만 사용하는 것이 좋습니다."
+  },
+  "upper": [
+    {
+      "id": 1,
+      "categoryContent": {
+        "id": 4,
+        "language": "KO",
+        "title": "가이드"
+      },
+      "urlPath": "docs"
+    },
+    {
+      "id": 19,
+      "parentId": 1,
+      "categoryContent": {
+        "id": 35,
+        "language": "KO",
+        "title": "기본 제작 가이드"
+      }
+    },
+    {
+      "id": 723,
+      "parentId": 19,
+      "categoryContent": {
+        "id": 1436,
+        "language": "KO",
+        "title": "시작하기"
+      }
+    },
+    {
+      "id": 21,
+      "parentId": 723,
+      "categoryContent": {
+        "id": 39,
+        "language": "KO",
+        "title": "개념 이해"
+      }
+    }
+  ]
+}

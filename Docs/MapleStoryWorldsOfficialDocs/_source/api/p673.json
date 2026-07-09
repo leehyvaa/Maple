@@ -1,0 +1,72 @@
+{
+  "capturedAt": "2026-07-09T18:55:06.486Z",
+  "node": {
+    "id": 673,
+    "parentId": 550,
+    "order": 65535,
+    "title": "짝 맞추기",
+    "categoryContent": {
+      "id": 1338,
+      "language": "KO",
+      "title": "짝 맞추기"
+    },
+    "isExistChild": false,
+    "isInitialOpen": false,
+    "urlPath": null,
+    "depth": 3,
+    "navPath": [
+      "응용 제작 가이드",
+      "카드 짝 맞추기",
+      "짝 맞추기"
+    ],
+    "sourceUrl": "https://maplestoryworlds-creators.nexon.com/ko/docs/?postId=673"
+  },
+  "id": 673,
+  "parentId": 550,
+  "categoryContent": {
+    "id": 1338,
+    "language": "KO",
+    "title": "짝 맞추기"
+  },
+  "content": {
+    "id": 19647,
+    "created": {
+      "at": 1757921919215
+    },
+    "modified": {
+      "at": 1763378110161
+    },
+    "language": "KO",
+    "info": "![custom](https://img.shields.io/static/v1?label=학습권장대상&message=Lv.3&color=orange \"학습 권장 대상은 레벨3입니다.\") ![custom](https://img.shields.io/static/v1?label=학습예상시간&message=30분&color=green \"학습 예상 시간은 30분입니다.\")",
+    "content": "# 짝 맞추기\n카드의 색상을 바꿔보았으니 이번에는 두 개의 카드를 선택하고, 맞으면 사라질 수 있도록 만들어봅시다.\n\n![1](https://mod-file.dn.nexoncdn.co.kr/bbs/1671105090872a6b52b1bb84b443ea0cab8a35df43850.gif \"1\")\n\n1. <span style=\"color: #dc9656\">**Card 컴포넌트**</span>에서 `SetDestroyed` 함수에 아래와 같이 작성합니다.\n카드 엔티티의 Visible 프로퍼티를 false로 바꾸어 비활성화 시킵니다. 이는 파괴된 상태로 사용합니다.\n\n    ```lua\n    [client only]\n    void SetDestroyed ()\n    {\n        self.Entity.Visible = false\n    }\n    ```\n\n2. 짝이 맞는지 확인하기 위해 **Card** 컴포넌트의 `IsPairOf()` 함수를 아래와 같이 작성합니다.\n\n    ```lua\n    [client only]\n    boolean IsPairOf (Card other)\n    {\n        return (self.SpriteRUID == other.SpriteRUID) and (self.Entity ~= other.Entity)\n    }\n    ```\n\n4. <span style=\"color: #dc9656\">**CardPairGameLogic**</span> 로직의 `OnCardClicked()` 함수를 약간 수정해봅시다. `if oldCard == nil then`을 찾아 아랫줄에 다음과 같이 작성합니다.\n선택한 두 카드가 같은 모양이면 지우고 점수를 획득하게 합니다.\n\n    ```lua\n    if oldCard == nil then\n    \tcardboard:SelectCard(newCard)\n    \t\n    elseif oldCard:IsPairOf(newCard) then\n    \t cardboard:DeselectCard()\n    \t oldCard:SetDestroyed() \n    \t newCard:SetDestroyed()\n    else\n    \tcardboard:DeselectCard()\n    end\n    ```\n\n![2](https://mod-file.dn.nexoncdn.co.kr/bbs/167110525627248f8e6860c274cb7b09a400838010e05.gif \"2\")\n\n# 다시 불러오기\n카드 한 판을 모두 맞췄지만 새로운 카드판이 나타나지 않고 있습니다. 모든 카드를 맞췄을 때 새로운 카드판이 나타나게 해봅시다.\n![3](https://mod-file.dn.nexoncdn.co.kr/bbs/167110527578284fef61b2d424604997cdfe363edab6c.gif \"3\")\n\n1. <span style=\"color: #dc9656\">**CardBoard**</span> 컴포넌트의 `IsEmpty()` 함수에서 모든 카드가 지워졌는지 아닌지 확인하도록 아래와 같이 입력합니다.\n\n    ```lua\n    [client only]\n    boolean IsEmpty ()\n    {\n        local cards = self.CardSpawnRoot.Children\n        \n        for i = 1, #cards do\n        \tif cards[i].Visible then\n        \t\treturn false\n        \tend\n        end\n        \n        return true\n    }\n    ```\n\n2. 모든 카드를 제거하도록 `ClearCardEntities()` 함수에 아래와 같이 작성합니다.\n\n    ```lua\n    [client only]\n    void ClearCardEntities ()\n    {   \n        local cardEntities = self.CardSpawnRoot.Children\n    \n        -- CardSpawnRoot의 모든 자식을 파괴합니다.\n        for i = 1, #cardEntities do\n        \tcardEntities[i]:Destroy()\n        end\n    }\n    ```\n    \n3.  `SetCards` 함수의 `self:CreateCardEntities(cardTable)` 윗 줄에 아래 코드를 작성해 함수를 호출합니다.\n\n    ```\n    self:ClearCardEntities()\n    ```\n\n4. <span style=\"color: #dc9656\">**CardPairGameLogic**</span> 로직의 `OnCardClicked()` 함수에서 `newCard:SetDestroyed()`를 찾아 아랫줄에 다음과 같이 입력합니다.\n\n    ```lua\n    if cardboard:IsEmpty() then\n        cardboard:SetCards()\n    end\n    ```\n\n5. 시작을 눌러 모든 카드를 맞춘 후 새로운 카드들이 나타나는지 확인합니다.\n\n# 전체 스크립트\n#### CardBoard 컴포넌트\n```lua\nProperty:\n[None]\nEntity CardSpawnRoot = /ui/CardPairGameUI/UI_Board/UI_Blocks/UI_Block_Group\n[None]\nCard SelectedCard = nil\n\nMethod:\nvoid SetCards ()\n{\n    local deckTable = {}\n    local cardTable = {}\n    \n    local deckCount = _DataService:GetRowCount(\"CardSet\")\n    \n    for i = 1, deckCount do\n    \tlocal spriteRUID = _DataService:GetCell(\"CardSet\", i, 1)\n    \ttable.insert(deckTable, spriteRUID)\n    end\n    \n    for i = 1, deckCount do\n    \tlocal randomIndex = _UtilLogic:RandomIntegerRange(1, deckCount)\n    \tlocal temp = deckTable[i]\n    \tdeckTable[i] = deckTable[randomIndex]\n    \tdeckTable[randomIndex] = temp\n    end\n    \n    for i = 1, (deckCount / 2) do\n    \ttable.insert(cardTable, deckTable[i])\n    \ttable.insert(cardTable, deckTable[i]))\n    end\n    \n    for i = 1, #cardTable do\n    \tlocal randomIndex = _UtilLogic:RandomIntegerRange(1, #cardTable)\n    \tlocal temp = cardTable[i]\n    \tcardTable[i] = cardTable[randomIndex]\n    \tcardTable[randomIndex] = temp\n    end\n    \n    self:ClearCardEntities()\n    self:CreateCardEntities(cardTable)\n}\n\n[client only]\nvoid CreateCardEntities (table cardTable)\n{\n    local cardModelId = \"Model_Card EntryID\"\n    local cardCount = #cardTable\n    \n    for i = 1, cardCount do\n    \tlocal spriteRUID = cardTable[i]\n    \t\n    \tlocal card = _SpawnService:SpawnByModelId(cardModelId, \"Card \" .. tostring(i), Vector3(0,0,0), self.CardSpawnRoot)\n    \tcard.Card.SpriteRUID = spriteRUID\n    \tcard.SpriteGUIRendererComponent.ImageRUID = spriteRUID\n    end\n}\n\n[Client Only]\nvoid ClearCardEntities ()\n{\n    local cardEntities = self.CardSpawnRoot.Children\n        \n     for i = 1, #cardEntities do\n         cardEntities[i]:Destroy()\n     end\n}\n\n[client only]\nvoid SelectCard (Card card)\n{\n    self.SelectedCard = card\n    card:CardOn()\n}\n\n[client only]\nvoid DeselectCard()\n{\n    self.SelectedCard:CardOff()\n    self.selected card = nil\n}\n\n[client only]\nboolean IsEmpty ()\n{\n    local cards = self.CardSpawnRoot.Children\n            \n    for i = 1, #cards do\n        if cards[i].Visible then\n            return false\n        end\n    end\n            \n    return true\n}\n```\n\n#### Card 컴포넌트\n```lua\nProperty:\n[None]\nstring SpriteRUID = \"\"\n\nMethod:\nvoid CardOn()\n{\n    self.Entity.SpriteGUIRendererComponent.Color = Color(81/255,81/255,81/255,1)\n}\n\nvoid CardOff()\n{\n    self.Entity.SpriteGUIRendererComponent.Color = Color(255/255,255/255,255/255,1)\n}\n\nvoid SetDestroyed()\n{\n    self.Entity.Visible = false\n}\n\nboolean IsPairOf (Card other)\n{\n    return (self.SpriteRUID == other.SpriteRUID) and (self.Entity ~= other.Entity)\n}\n\nEntity Event Handler:\n[self]\n{\n    -- Parameters\n    local Entity = event.Entity\n    --------------------------------------------------------\n    if self.Entity.Visible == false then\n    \treturn\n    end\n\n    _CardPairGameLogic:OnCardClicked(self)\n}\n```\n\n#### CardPairGameLogic 로직\n```lua\nProperty:\n[None]\nEntity CardPairGameUI = /ui/CardPairGameUI\n\nMethod:\n[client only]\nvoid OnBeginPlay()\n{\n    self:StartGame()\n}\n\n[client only]\nvoid StartGame()\n{\n    self.CardPairGameUI.Enable = true\n\n    local cardboard = self.CardPairGameUI.CardBoard\n    cardboard:SetCards()\n}\n\n[client only]\nvoid OnCardClicked (Card card)\n{\n    if isvalid(card) == false then\n    \treturn\n    end\n    \n    local cardboard = self.CardPairGameUI.CardBoard\n    \n    if isvalid(cardboard) == false then\n    \treturn\n    end\n    \n    local oldCard = cardboard.SelectedCard\n    local newCard = card\n        \n    if oldCard == nil then\n        cardboard:SelectCard(newCard)\n        \t\n    elseif oldCard:IsPairOf(newCard) then\n        cardboard:DeselectCard()\n        oldCard:SetDestroyed() \n        newCard:SetDestroyed()\n        \t\n        if cardboard:IsEmpty() then\n            cardboard:SetCards()\n        end\n        \n    else\n        cardboard:DeselectCard()\n    end\n}\n```"
+  },
+  "upper": [
+    {
+      "id": 1,
+      "categoryContent": {
+        "id": 4,
+        "language": "KO",
+        "title": "가이드"
+      },
+      "urlPath": "docs"
+    },
+    {
+      "id": 51,
+      "parentId": 1,
+      "categoryContent": {
+        "id": 99,
+        "language": "KO",
+        "title": "응용 제작 가이드"
+      }
+    },
+    {
+      "id": 550,
+      "parentId": 51,
+      "categoryContent": {
+        "id": 1095,
+        "language": "KO",
+        "title": "카드 짝 맞추기"
+      }
+    }
+  ]
+}

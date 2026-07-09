@@ -1,0 +1,82 @@
+{
+  "capturedAt": "2026-07-09T18:55:06.486Z",
+  "node": {
+    "id": 546,
+    "parentId": 727,
+    "order": 1,
+    "title": "MovementComponent를 활용한 엔티티의 이동 제어",
+    "categoryContent": {
+      "id": 1087,
+      "language": "KO",
+      "title": "MovementComponent를 활용한 엔티티의 이동 제어"
+    },
+    "isExistChild": false,
+    "isInitialOpen": false,
+    "urlPath": null,
+    "depth": 4,
+    "navPath": [
+      "기본 제작 가이드",
+      "지형과 이동",
+      "이동",
+      "MovementComponent를 활용한 엔티티의 이동 제어"
+    ],
+    "sourceUrl": "https://maplestoryworlds-creators.nexon.com/ko/docs/?postId=546"
+  },
+  "id": 546,
+  "parentId": 727,
+  "categoryContent": {
+    "id": 1087,
+    "language": "KO",
+    "title": "MovementComponent를 활용한 엔티티의 이동 제어"
+  },
+  "content": {
+    "id": 19087,
+    "created": {
+      "at": 1757921917290
+    },
+    "modified": {
+      "at": 1763614981771
+    },
+    "language": "KO",
+    "info": "![custom](https://img.shields.io/static/v1?label=학습권장대상&message=Lv.2&color=orange \"학습 권장 대상은 레벨2입니다.\") ![custom](https://img.shields.io/static/v1?label=학습예상시간&message=20분&color=green \"학습 예상 시간은 20분입니다.\")",
+    "content": "# 학습 과정 소개\n이번 과정에서는 점프, 플레이어 이동 및 엔티티 좌표 설정 등 MovementComponent가 제공하는 주요 기능들과 MovementComponent의 기본 작동 방식에 대해 알아봅니다.\n# MovementComponent 소개\n<span style=\"color: #dc9656\">**MovementComponent**</span>는 캐릭터의 이동속도와 점프력 설정은 물론 RigidbodyComponent가 포함된 엔티티를 강제로 점프시키거나 이동 또는 정지시킬 수 있는 여러 기능을 제공합니다.\n스크립트 컴포넌트를 통해 TransformComponent를 제어하여 동적으로 엔티티를 이동시킬 수 있지만, 만일 엔티티에 RigidbodyComponent가 포함되어 있는 경우 RigidbodyComponent 또한 TransformComponent를 제어하기 때문에 의도한대로 이동하지 않을 수 있습니다.\nMovementComponent는 엔티티에 RigidbodyComponent 포함 여부를 체크하여 TransformComponent 또는 RigidbodyComponent를 제어하여 이동시킵니다. 따라서 제작자가 직접 RigidbodyComponent의 포함 여부를 체크할 필요 없이 MovementComponent를 이용해 쉽게 엔티티의 이동을 제어할 수 있습니다.\n\n> <span style=\"color: #7cafc2\">**Tip.**\n> **KinematicbodyComponent**와 **SideviewbodyComponent**도 동일하게 제어할 수 있습니다.</span>\n\n# 플레이어의 이동 관련\n#### 플레이어 이동 속도 설정\n플레이어의 이동 속도는 <span style=\"color: #dc9656\">**InputSpeed**</span>를 통해 설정합니다.\n조작키(방향키)를 눌렀을 때 얼마만큼의 힘으로 엔티티를 이동시킬지를 설정하는 프로퍼티로 플레이어 엔티티에만 유효합니다. 입력된 값이 크면 클수록 플레이어 엔티티의 속도가 빨라집니다.\n\n| InputSpeed = 1.2 | InputSpeed = 3 | InputSpeed = 5 |\n| ---------------- | -------------- | -------------- |\n| ![1](https://mod-file.dn.nexoncdn.co.kr/bbs/16560435039321a16b7ea2c7148098f921cc915250d8e.gif \"1\") | ![2](https://mod-file.dn.nexoncdn.co.kr/bbs/165604352590254034248ce564039be047668cf8da65b.gif \"2\") | ![3](https://mod-file.dn.nexoncdn.co.kr/bbs/1656043549528b8d89f6ae69347248beb409c73e868e0.gif \"3\") |\n#### 사다리에서의 정지 여부 확인\n플레이어가 사다리에서 이동을 멈추었는지는<span style=\"color: #dc9656\"> **IsClimbPaused**</span> 프로퍼티를 통해 확인할 수 있습니다. 엔티티가 사다리 또는 로프 위에서 멈춰있는 상태인지를 확인할 수 있는 프로퍼티로, 플레이어 엔티티에만 유효합니다. IsClimbPaused는 boolean 타입으로 플레이어 엔티티가 사다리에서 이동 중 멈춰있을 때 true를 읽어올 수 있습니다. ReadOnly 프로퍼티이기 때문에 읽기만 가능합니다.\n```lua\n[server only]\nvoid OnUpdate(number delta)\n{\n    local isClimbPaused = self.Entity.MovementComponent.IsClimbPaused\n    log(isClimbPaused)\n}\n```\n![isclimbpaused](https://mod-file.dn.nexoncdn.co.kr/bbs/1656043847301b2708b6a8c8740c5b3fd687fee8dd93a.gif \"isclimbpaused\")\n#### 플레이어가 바라보고 있는 방향 확인\n플레이어가 바라보고 있는 방향은 <span style=\"color: #dc9656\">**IsFaceLeft**</span> 함수를 통해 확인할 수 있습니다. 플레이어 엔티티 전용 함수로 플레이어 엔티티가 좌측을 바라보면 true를, 그렇지 않으면 false를 리턴합니다.\n```lua\n[serive: InputService]\nHandleKeyUpEvnet(KeyUpEvent event)\n{\n\t-- Parameters\n\tlocal key = event.key\n\t--------------------------------------------------------\n\t--좌우 키를 입력할 때마다 플레이어가 좌측을 향하고 있으면 콘솔 창에 true를 출력합니다.\n\tif key == KeyboardKey.LeftArrow or key == KeyboardKey.RightArrow then\n\t\tlog(self.Entity.MovementComponent:IsFaceLeft())\n\tend\n}\n```\n![isfaceleft](https://mod-file.dn.nexoncdn.co.kr/bbs/1656043891044e47a017f5f0746648ec1081bf5829c3c.gif \"isfaceleft\")\n# 엔티티 점프 관련\n#### 엔티티 점프\nMovementComponent의 <span style=\"color: #dc9656\">**Jump**</span> 함수는 엔티티를 JumpForce에 입력한 힘만큼 점프시킵니다. boolean 타입으로 점프에 성공한 경우 true를 리턴합니다. 엔티티에 RigidbodyComponent가 함께 있어야 작동하며, RigidbodyComponent가 없으면 false를 리턴합니다. 동기화를 위해 일반적으로 server 공간에서 호출하는 것이 좋지만, 플레이어 엔티티의 경우에는 client에서 호출해야 합니다.\n```lua\n[server only]\nvoid OnUpdate(number delta)\n{\n    -- 플레이어 엔티티인 경우 실행 제어 공간을 client 또는 client only로 변경합니다.\n\tif self._T.accTime == nil then \n\t\tself._T.accTime = 0 \n\tend\n\t\n\tself._T.accTime = self._T.accTime + delta\n\t\n\t--3초마다 엔티티를 점프시킵니다.\n\tif self._T.accTime >= 3 then\n\t\tself.Entity.MovementComponent:Jump()\n\t\tself._T.accTime = 0\n\tend\n}\n```\n![jump](https://mod-file.dn.nexoncdn.co.kr/bbs/1656043915462a19ef1f74b3a4006ba2e0f38f492f7d1.gif \"jump\")\n#### 점프력 설정\n<span style=\"color: #dc9656\">**JumpForce**</span>는 엔티티가 점프했을 때 얼마나 높이 뛸지를 설정할 수 있는 프로퍼티로, MovementComponent의 Jump함수가 호출되었을 때 JumpForce값이 점프력으로 반영됩니다.\n\n| JumpForce = 1 | JumpForce = 3 | JumpForce = 5 |\n| ------------- | ------------- | ------------- |\n| ![4](https://mod-file.dn.nexoncdn.co.kr/bbs/16560437341534e08dd0a7a2d4eeba225a5b7b7e99282.gif \"4\") | ![5](https://mod-file.dn.nexoncdn.co.kr/bbs/1656043756640d0205b1f8b7f4b5f95a941c61ca310f7.gif \"5\") | ![6](https://mod-file.dn.nexoncdn.co.kr/bbs/16560437769096cd53f7210b74a1f8a08694f05ddeb9b.gif \"6\") |\n#### 다운 점프\n<span style=\"color: #dc9656\">**DownJump**</span>는 엔티티가 놓여진 풋홀드 아래에 또다른 풋홀드가 존재할 경우, 엔티티를 아래 풋홀드로 이동시키는 함수입니다.\nRigidbodyComponent가 있을 때 작동하며, RigidbodyComponent가 없다면 무시됩니다. 리턴 타입은 boolean으로 엔티티가 정상적으로 이동한 경우 true를 리턴합니다. 만일 아래와 같이 작성된 컴포넌트를 MovementComponent와 RigidbodyComponent가 있는 엔티티에 추가하면, 3초마다 아래 풋홀드로 내려가는 것을 볼 수 있습니다. Jump와 마찬가지로 플레이어 엔티티를 다운 점프시킬 때에는 client에서 호출합니다.\n\n```lua\n[server only]\nvoid OnUpdate(number delta) \n{\n    -- 플레이어 엔티티인 경우 실행 제어 공간을 client 또는 client only로 변경합니다.\n\tif self._T.accTime == nil then \n\t\tself._T.accTime = 0 \n\tend\n\t\n\tself._T.accTime = self._T.accTime + delta\n\t\n\t--3초마다 엔티티를 다운 점프시킵니다.\n\tif self._T.accTime >= 3 then\n\t\tself.Entity.MovementComponent:DownJump()\n\t\tself._T.accTime = 0\n\tend\n}\n```\n![downjump](https://mod-file.dn.nexoncdn.co.kr/bbs/165604394157048172dcceb554c5f99f7bca5f20aca41.gif \"downjump\")\n> <span style=\"color: #585858\">**더 알아보기** \n> 플레이어 엔티티의 RigidbodyComponent는 다른 엔티티의 컴포넌트처럼 server에서 client로 동기화 되는 것이 아닌, client에서 server로 동기화되기 때문에 플레이어의 RigidbodyComponent는 client 공간에서 제어하는 것이 좋습니다. </span>\n# 엔티티 이동\n#### 엔티티 좌표 이동\nMovementComponent에서는 SetPosition 함수를 통해 엔티티의 좌표를 설정합니다.\n`SetPosition()`함수는 기본적으로 TransformComponent의 Position을 설정하지만, RigidbodyComponent가 엔티티에 포함되어 있을 경우 RigidbodyComponent를 통해 Position을 설정합니다. 매개 변수로 Vector2 값을 받으며, 이 값에 해당하는 좌표로 엔티티가 이동합니다.\n```lua\n[server only]\t\nvoid OnUpdate(number delta)\n{\n    local deltaX = 1\n    local pos = self.Entity.TransformComponent.Position\n    pos.x = pos.x + deltaX * delta\n    local deltaPos = Vector2(pos.x, pos.y)\n    self.Entity.MovementComponent:SetPosition(deltaPos)\n}\n```\n![setposition](https://mod-file.dn.nexoncdn.co.kr/bbs/16560439621203295e712472d457299cb202c757c42ef.gif \"setposition\")"
+  },
+  "upper": [
+    {
+      "id": 1,
+      "categoryContent": {
+        "id": 4,
+        "language": "KO",
+        "title": "가이드"
+      },
+      "urlPath": "docs"
+    },
+    {
+      "id": 19,
+      "parentId": 1,
+      "categoryContent": {
+        "id": 35,
+        "language": "KO",
+        "title": "기본 제작 가이드"
+      }
+    },
+    {
+      "id": 23,
+      "parentId": 19,
+      "categoryContent": {
+        "id": 43,
+        "language": "KO",
+        "title": "지형과 이동"
+      }
+    },
+    {
+      "id": 727,
+      "parentId": 23,
+      "categoryContent": {
+        "id": 1444,
+        "language": "KO",
+        "title": "이동"
+      }
+    }
+  ]
+}

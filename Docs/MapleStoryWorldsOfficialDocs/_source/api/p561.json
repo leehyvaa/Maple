@@ -1,0 +1,69 @@
+{
+  "capturedAt": "2026-07-09T18:55:06.486Z",
+  "node": {
+    "id": 561,
+    "parentId": 550,
+    "order": 0,
+    "title": "카드와 UI 만들기",
+    "categoryContent": {
+      "id": 1116,
+      "language": "KO",
+      "title": "카드와 UI 만들기"
+    },
+    "isExistChild": false,
+    "isInitialOpen": false,
+    "urlPath": null,
+    "depth": 3,
+    "navPath": [
+      "응용 제작 가이드",
+      "카드 짝 맞추기",
+      "카드와 UI 만들기"
+    ],
+    "sourceUrl": "https://maplestoryworlds-creators.nexon.com/ko/docs/?postId=561"
+  },
+  "id": 561,
+  "parentId": 550,
+  "categoryContent": {
+    "id": 1116,
+    "language": "KO",
+    "title": "카드와 UI 만들기"
+  },
+  "content": {
+    "id": 20076,
+    "created": {
+      "at": 1763614987546
+    },
+    "language": "KO",
+    "info": "![custom](https://img.shields.io/static/v1?label=학습권장대상&message=Lv.3&color=orange \"학습 권장 대상은 레벨3입니다.\") ![custom](https://img.shields.io/static/v1?label=학습예상시간&message=30분&color=green \"학습 예상 시간은 30분입니다.\")",
+    "content": "리메이크한 월드에는 제작에 필요한 UI, 리소스, 그리고 비어 있는 컴포넌트 등이 있습니다. 단계 별로 하나씩 채워나가며 함께 게임을 완성해봅시다.\n\n# CardPairGameUI 활성화\n\n![1](https://mod-file.dn.nexoncdn.co.kr/bbs/1670403831746fd0717f80a5345a9a5e90b947c4bdbc5.png%7B%22width%22:%22640px%22%7D)\n\n월드에 유저가 입장하면 **CardPairGameUI**가 **Enable**로 변경되도록 만들어 봅시다. 월드 전체에 적용되는 규칙이나 로직을 만들 때는 Logic을 사용합니다.\n**CardPairGameLogic** 로직에는 짝 맞추기에 기본적으로 필요한 UI를 켜거나 끄기, 카드 입력 등 전반적인 규칙을 작성할 것입니다.\n\n우선 월드에 입장한 유저에게 게임 UI가 나타나도록 만들어봅시다. 아래 스크립트를 작성하기 전에는 UI 그룹에 게임판이 있음에도 해당 UI가 켜지지 않습니다. UI를 나타내기 위해선 Enable 프로퍼티를 True로 만들야 합니다.\n\n```lua\nProperty:\n[None]\nEntity CardPairGameUI = /ui/CardPairGameUI\n\nMethod:\n[client only]\nvoid StartGame()\n{\n    self.CardPairGameUI.Enable = true\n}\n\n[client only]\nvoid OnBeginPlay()\n{\n    self:StartGame()\n}\n```\n\n# 카드 만들기\nUI 보여주기에 성공했으니 이번에는 카드를 만들어 볼까요? \n우리는 여러 장의 카드를 동시에 화면에 띄워야 합니다. 이럴 때는 필요한 만큼의 카드 엔티티를 미리 만드는 것보다는 틀을 만들어 한 번에 생성하는 것이 좋습니다. 동일한 프로퍼티를 가진 엔티티를 여러 번 사용한다면 모델을 사용하면 됩니다. 모델은 어떤 엔티티의 컴포넌트와 프로퍼티 정보를 가지고 있는 판본입니다. 모델에서 스트라이트를 지정해 동일한 행동을 하는 몬스터를 만든다거나, 같은 오브젝트를 배치하는 식으로 사용하기도 합니다. 하지만 우리는 모델을 만들어 월드에 배치하지 않고, 월드가 실행되면 특정 로직에 따라 UI에 소환되도록 만들어봅시다. \n모델에 대한 자세한 내용은 [모델의 활용](/docs/?postId=461{\"target\":\"_self\"})를 참고하세요.\n\n이제, 우리가 먼저 해야 할 일이 무엇인지 알겠지요? 카드 모델을 만들어 봅시다!\n\n#### Model_Card 크기 확인하기\n\n1. **Workspace - MyDesk - Models - Model_Card**를 선택합니다.\n2. 모델의 기본 이미지를 설정합니다.  **SpriteGUIRendererComponent**의 **ImageRUID**에 흰색 이미지를 사용하거나, 아래 투명 RUID를 사용합니다.\n\n* 투명 RUID: 98c34caab88ee34459cb3e5807ac4219\n\n#### 카드 데이터 셋 만들기\n\n**Workspace - MyDesk - DataSets - CardSet**을 선택합니다. 이 데이터 셋은 위에서 만든 **Model_Card**에 여러 이미지를 불러오기 위해 사용합니다. 이미 29개의 SpriteRUID가 저장되어 있습니다. 총 30개가 필요하므로 마지막 하나는 직접 찾아 보도록 하겠습니다.\n\n1. **Resource Storage** 열고, **MSW 리소스**를 선택합니다.\n2. **Sprite - Item**에서 사용할 네모 모양 스프라이트를 찾습니다.\n3. **Copy RUID**를 선택합니다.\n    ![3](https://mod-file.dn.nexoncdn.co.kr/bbs/16741102359233fd9bb514f9c44e98afb390641862f36.png \"3\")\n4. <span style=\"color: #dc9656\">**CardSet**</span>에 복사한 RUID를 붙여 넣습니다.\n    ![4](https://mod-file.dn.nexoncdn.co.kr/bbs/16704113017760020d152c0be407a86c703472bcfe157.png)\n\n> <span style=\"color: #7cafc2\">**Tip**\n> 한 화면에서 두개의 창을 동시에 보고 싶을 경우에는 CardSet 패널의 위치를 조정할 수 있습니다. </span>\n\n> <span style=\"color: #7cafc2\">**Tip**\n> 구글 스프레드 시트나 엑셀 프로그램 등을 활용해 DataSet을 만든 후 CardSet에 불러올 수 있습니다.\n> [데이터 편집](/docs/?postId=69%7B%22target%22:%22_self%22%7D) 가이드를 참고하세요.</span>\n\n# 카드판 만들기\n\n이제 카드를 화면에 불러낼 차례입니다. 카드를 불러내기 위해선 <span style=\"color: #dc9656\">**/ui/CardPairGameUI/UI_Board/UI_Blocks/UI_Block_Group**</span>를 활용합니다.\n![5](https://mod-file.dn.nexoncdn.co.kr/bbs/16704128182139ae9ca7ae6324a899544f763688b7506.png%7B%22width%22:%22740px%22%7D)\n<span style=\"color: #dc9656\">**UI_Block_Group**</span>은 [ScrollLayoutGroupComponent](/apiReference?postId=382%7B%22target%22:%22_self%22%7D)를 활용했습니다. **ScollLayoutGroupComponent**는 여러 개의 엔티티를 펼쳐야할 때 사용합니다. 주로 상점이나, 인벤토리처럼 한 눈에 봐야하는 이미지가 많은 UI를 제작할 때 유용하게 사용합니다. 자식 UI Entity들의 크기와 배치 간격 등을 일괄적으로 적용할 수 있습니다.\n**UI\\_Block\\_Group**을 Hierarchy에서 찾아 프로퍼티 에디터를 열어 프로퍼티 값을 확인합니다. 값이 아래와 동일하게 적용된 것을 확인했다면, 이제 카드를 소환하는 스크립트를 작성해봅시다.\n\n![6](https://mod-file.dn.nexoncdn.co.kr/bbs/1674110690186be01644f71954e2e8184dad5dbd2d07b.png \"6\")\n\n| 프로퍼티 | 값 | 설명 |\n| ---- | --- | --- |\n| Padding | top:15, right, left, bottom:0 | 상단의 여유 공간을 15로 설정합니다. |\n| CellSize | 90, 90 | 펼쳐질 카드의 크기를 90, 90 크기로 설정합니다. |\n| Constraint | FixedColumnCount | ScorollLayoutGroupComponent의 설정합니다. FixedColumnCount로 설정했기 때문에 ConstraintCount에 입력한 개수가 보드판에 적용됩니다. |\n| ConstraintCount | 6 | 가로에 보일 자식 UI Entity 개수를 6개로 고정합니다. |\n| Spacing | 95, 50 | 카드 사이의 간격을 설정합니다. |\n\n\n# Model_Card 불러오기\n\n**Model_Card**를 UI_Block_Group에 불러오는 스크립트를 만들어봅시다.\n\n#### CardBoard 컴포넌트\n1. **CardBoard** 컴포넌트를 **CardPairGameUI** 그룹에 추가합니다.\n    ![7](https://mod-file.dn.nexoncdn.co.kr/bbs/1674170611269041acb09868d4821a7cb09b910b252e6.png \"7\")\n2. **CardBoard** 컴포넌트를 선택해 스크립트 에디터를 엽니다.\n3. **CardSpawnRoot** 프로퍼티를 추가하고, 반환 타입을 Entity로 변경합니다. \n![12](https://mod-file.dn.nexoncdn.co.kr/bbs/1671521982130c05a89c1ff844e5a87c22611a8bd4d0f.png \"12\")\n\n4. 엔티티는  **UI_Block_Group**으로 지정합니다.\n![11](https://mod-file.dn.nexoncdn.co.kr/bbs/1671522029484e4d94cd892d540c28d9c500c497b2e79.png{\"width\":\"420px\"} \"11\")\n    ```lua\n    Property:\n    [None]\n    Entity CardSpawnRoot = /ui/CardParirGameUi/UI_Board/UI_Blocks/UI_Block_Group\n    ```\n    \n4. Function에서  `CreateCardEntities`함수를 찾습니다. 이 함수는 Model_Card를 소환해 배치하는 역할을 합니다. \n\n5. **Workspace - MyDesk - Models - Model_Card**를 선택하고 콘텍스트 메뉴를 열어 **Copy Entry ID**를 선택합니다.\n![8](https://mod-file.dn.nexoncdn.co.kr/bbs/1671518293286d5743eb04f424a0d9bdb4405962b6230.png{\"width\":\"420px\"} \"8\")\n\n6. 복사한 모델 ID은  `CreateCardEntities` 함수에서 사용합니다. 아래와 같이 local cardModelId에 복사한 Entry ID를 할당합니다.\n\n    ```\n    local cardModelId = \"Model_Card Entry ID\"\n    ```\n\n7.  `CreateCardEntities` 함수에서 `SpawnService:SpawnByModelId()`를 사용해 카드 모델을 불러올 위치를 정합니다. 차례대로 모델ID, 이름, 불러올 위치, 불러올 위치의 기준이 되는 parent를 입력해야 합니다. [SpawnService](/apiReference/Services/SpawnService{\"target\":\"_self\"})를 참고하세요.\n\n    ```lua\n    Method:\n    [client only]\n    void CreateCardEntities()\n    {\n        local cardModelId = \"Model_Card EntryID\"\n        \n        local card = _SpawnService:SpawnByModelId(cardModelId, \"Card\", Vector3(0,0,0), self.CardSpawnRoot)\n        }\n    ```\n\n8. Function에서 새로운 `SetCards` 함수를 찾습니다. 이 함수는 앞으로 카드 배치, 섞기 역할을 담당합니다. 앞에서 만든 `CreateCardEntities` 함수를 호출합니다.\n\n    ```lua\n    Method:\n    [client only]\n    void SetCards()\n    {\n        self:CreateCardEntities()\n    }\n    ```\n\n#### CardPairGameLogic 로직\n\n1. **WorkSpace - Logics - CardPairGameLogic** 로직을 선택해 스크립트 에디터 창을 엽니다.\n    `SetCards`를 실행시킬 수 있도록 `StartGame()`에 아래 내용을 추가 작성합니다.\n\n    ```lua\n    local cardboard = self.CardPairGameUI.CardBoard\n    cardboard:SetCards()\n    ```\n2. 시작을 눌러 카드 하나가 화면에 나타나는지 확인합니다.\n    ![8](https://mod-file.dn.nexoncdn.co.kr/bbs/1671415272545b3de4b80996643dd8ffa241a870dfaee.png%7B%22width%22:%22640px%22%7D)\n\n# 전체 스크립트\n\n#### CardPairGameLogic\n\n```lua\nProperty:\n[None]\nEntity CardPairGameUI = /ui/CardPairGameUI\n\nMethod:\n[client only]\nvoid StartGame()\n{\n    self.CardPairGameUI.Enable = true\n    \n    local cardboard = self.CardPairGameUI.CardBoard\n    cardboard:SetCards()\n}\n\n[client only]\nvoid OnBeginPlay()\n{\n    self:StartGame()\n}\n```\n\n#### CardBoard\n\n```lua\nProperty:\n[None]\nEntity CardSpawnRoot = /ui/CardParirGameUi/UI_Board/UI_Blocks/UI_Block_Group\n\nMethod:\n[client only]\nvoid CreateCardEntities()\n{\n    local cardModelId = \"Model_Card EntiryID\"\n    \n    local card = _SpawnService:SpawnByModelId(cardModelId, \"Card\", Vector3(0,0,0), self.CardSpawnRoot)\n}\n\n[client only]\nvoid SetCards()\n{\n    self:CreateCardEntities()\n}\n```"
+  },
+  "upper": [
+    {
+      "id": 1,
+      "categoryContent": {
+        "id": 4,
+        "language": "KO",
+        "title": "가이드"
+      },
+      "urlPath": "docs"
+    },
+    {
+      "id": 51,
+      "parentId": 1,
+      "categoryContent": {
+        "id": 99,
+        "language": "KO",
+        "title": "응용 제작 가이드"
+      }
+    },
+    {
+      "id": 550,
+      "parentId": 51,
+      "categoryContent": {
+        "id": 1095,
+        "language": "KO",
+        "title": "카드 짝 맞추기"
+      }
+    }
+  ]
+}

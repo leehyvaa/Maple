@@ -1,0 +1,72 @@
+{
+  "capturedAt": "2026-07-09T18:55:06.486Z",
+  "node": {
+    "id": 756,
+    "parentId": 32,
+    "order": 10,
+    "title": "스크린샷 촬영 및 공유하기",
+    "categoryContent": {
+      "id": 1502,
+      "language": "KO",
+      "title": "스크린샷 촬영 및 공유하기"
+    },
+    "isExistChild": false,
+    "isInitialOpen": false,
+    "urlPath": null,
+    "depth": 3,
+    "navPath": [
+      "기본 제작 가이드",
+      "게임 로직/시스템",
+      "스크린샷 촬영 및 공유하기"
+    ],
+    "sourceUrl": "https://maplestoryworlds-creators.nexon.com/ko/docs/?postId=756"
+  },
+  "id": 756,
+  "parentId": 32,
+  "categoryContent": {
+    "id": 1502,
+    "language": "KO",
+    "title": "스크린샷 촬영 및 공유하기"
+  },
+  "content": {
+    "id": 18934,
+    "created": {
+      "at": 1757921916588
+    },
+    "modified": {
+      "at": 1763378093741
+    },
+    "language": "KO",
+    "info": "![custom](https://img.shields.io/static/v1?label=학습권장대상&message=Lv.2&color=orange \"학습 권장 대상은 레벨2입니다.\") ![custom](https://img.shields.io/static/v1?label=학습예상시간&message=20분&color=green \"학습 예상 시간은 20분입니다.\")",
+    "content": "# 학습 과정 소개\n`ScreenshotService`를 통해 화면을 캡처하고 이미지 파일을 저장하는 방법을 살펴봅시다.\n추가로 모바일에서 스크린샷을 저장한 뒤 공유하는 방법도 알아봅시다.\n\n##### 참고 API Reference\n[ScreenshotService](/apiReference?postId=807{\"target\":\"_self\"})\n[MobileShareService](/apiReference/Services/MobileShareService{\"target\":\"_self\"})\n\n# ScreenshotService\n`ScreenshotService`를 활용하면 PC나 모바일에서 메이플스토리 월드 스크린샷을 촬영, 저장할 수 있습니다. 또한 `MobileShareService`와 연동하여 스크린샷을 공유할 수 있습니다.\n`ScreenshotService`에서 제공하는 함수는 용도에 따라 아래와 같이 구분됩니다.\n\n | 함수 | 용도 | 저장 경로 |\n | --- | --- | --- |\n | CaptureFullScreenToPhotoLibraryAndWait()<br>CaptureScreenRegionToPhotoLibraryAndWait() | 사진 보관함에 스크린샷 저장 | <ul> <li>Windows: 내 PC > 사진 > MapleStory Worlds > 월드 ID > fileName.png</li> <li>macOS: 홈 > 사진 > MapleStory Worlds > 월드 ID > fileName.png</li> <li>Android: 갤러리 - Maplestory Worlds 앨범</li><li>iOS: 사진</li></ul> |\n | CaptureFullScreenAsFileAndWait()<br>CaptureScreenRegionAsFileAndWait() | 모바일 공유용 스크린샷 저장<br>(MobileShareService와 연동하여 사용) | <ul> <li>Windows: 내 PC > 사진 > MapleStory Worlds > 월드 ID > fileName.png</li> <li>macOS:  홈 > 사진 > MapleStory Worlds > 월드 ID > fileName.png</li> <li>Android: 내장 메모리 > Android > data > com.nexon.mod > files > MapleStory Worlds > Screenshots > 월드 ID > fileName_*.png </li><li>iOS: 내 파일 > 나의 iPhone > MapleStory Worlds > Screenshots > 월드 ID > fileName_ *.png</li></ul> |\n\n각 함수의 용도 및 저장 경로를 참고하여 함수를 활용해 봅시다.\n\n# 스크린샷 촬영하기\n## 전체 화면 촬영\n버튼을 눌러 전체 화면 스크린샷을 촬영해 봅시다.\n<br>\n1. UI 에디터에서 ![btn](https://mod-file.dn.nexoncdn.co.kr/storage/icons/UI/icon_button.png \"btn\") 버튼을 눌러 새 버튼 <span style=\"color: #dc9656\">**FullScreenBtn**</span>을 만듭니다.\n<br>\n2. **FullScreenBtn**에 **TextComponent**를 추가하고 프로퍼티를 아래와 같이 설정합니다.\n    | Property | Value |\n    | :---: | :---: |\n    | Text | Full Screen Capture |\n    | FontColor | #ffffff |\n    <br>\n3. **Workspace - MyDesk**의 콘텍스트 메뉴에서 **Create Scripts - Create Logic**을 클릭해 새로운 로직을 생성합니다. 이름은 <span style=\"color: #dc9656\">**ScreenshotServiceTest**</span>로 변경합니다.\n<br>\n4. 스크립트 에디터에서 **ScreenshotServiceTest**를 열고 이벤트 핸들러에 `ButtonClickEvent`를 추가합니다.\n    이벤트 센더를 아래와 같이 **Entity**로 설정합니다.\n    ![01](https://mod-file.dn.nexoncdn.co.kr/bbs/1681187758910df0cdbd4dc784785850f16fb584abbdf.png \"01\")\n    <br>\n    이후 아래와 같이 내용을 작성합니다.\n    ```lua\n    [entity: FullScreenBtn(/ui/DefaultGroup/FullScreenBtn)]\n    HandleButtonClickEvent (ButtonClickEvent event)\n    {\n        --------------- Native Event Sender Info ----------------\n        -- Sender: ButtonComponent\n        -- Space: Client\n        ---------------------------------------------------------\n        -- Parameters\n        local Entity = event.Entity\n        ---------------------------------------------------------\n        local error, path = _ScreenshotService:CaptureFullScreenToPhotoLibraryAndWait(\"FullScreen\", true)\n        log(error, path)\n        \n        if error == ScreenshotError.Success then\n        \tself._T.lastPath = path\t\n        else\n        \t_UIToast:ShowMessage(\"Failed to save! \"..tostring(error)..\", Path: \"..path)\n        end\n    }\n    ```\n    <br>\n5. ![start](https://mod-file.dn.nexoncdn.co.kr/storage/icons/tool/icon_play.png \"start\") 시작을 누른 뒤 <span style=\"color: #dc9656\">**Full Screen Capture**</span> 버튼을 누르면 전체 화면 스크린샷이 찍히고 이미지가 저장된 경로를 로그에서 확인할 수 있습니다.\n![full](https://mod-file.dn.nexoncdn.co.kr/bbs/1681191751073ddae20ad59954d928e4210f758bec775.png \"full\")\n<br>\n저장된 FullScreen.png를 확인하면 아래와 같이 전체 화면이 찍힌 것을 확인할 수 있습니다.\n![full2](https://mod-file.dn.nexoncdn.co.kr/bbs/16811917796840a7e9d430cf34b7d86aafb09c99c3a8b.png{\"width\":\"750px\"} \"full2\")\n\n## 일부 화면 촬영\n버튼을 눌러 일부 화면 스크린샷을 촬영해 봅시다.\n<br>\n1. **FullScreenBtn** 버튼의 콘텍스트 메뉴에서 **Duplicate**를 클릭해 버튼을 복제한 뒤 적당한 위치로 옮깁니다.\n<br>\n2. 복제한 버튼의 이름을 <span style=\"color: #dc9656\">**PartialScreenBtn**</span>으로 변경합니다. **Text**에는 <span style=\"color: #dc9656\">**Partial Screen Capture**</span>를 입력합니다. \n    ![02](https://mod-file.dn.nexoncdn.co.kr/bbs/16811921606221a01221441844aae815f4af11770bd37.png \"02\")\n    <br>\n3. 스크립트 에디터에서 **ScreenshotServiceTest**를 열고 이벤트 핸들러에 `ButtonClickEvent`를 추가합니다.\n    이벤트 센더를 아래와 같이 **Entity**로 설정합니다.\n    ![03](https://mod-file.dn.nexoncdn.co.kr/bbs/168119229553433590599d6bb42e1948da148bef1a832.png \"03\")\n    <br>\n    이후 아래와 같이 내용을 작성합니다.\n    ```lua\n    [entity: PartialScreenBtn (/ui/DefaultGroup/PartialScreenBtn)]\n    HandleButtonClickEvent (ButtonClickEvent event)\n    {\n        --------------- Native Event Sender Info ----------------\n        -- Sender: ButtonComponent\n        -- Space: Client\n        ---------------------------------------------------------\n        -- Parameters\n        local Entity = event.Entity\n        ---------------------------------------------------------\n        local startPixel = Vector2(600,0)\n        local endPixel = Vector2(1100,700)\n        \n        local error, path = _ScreenshotService:CaptureScreenRegionToPhotoLibraryAndWait(\"PartialScreen\", startPixel, endPixel)\n        log(error, path)\n        \n        if error == ScreenshotError.Success then\n        \tself._T.lastPath = path\t\n        else\n        \t_UIToast:ShowMessage(\"Failed to save! \"..tostring(error)..\", Path: \"..path)\n        end\n    }\n    ```\n    <br>\n4. ![start](https://mod-file.dn.nexoncdn.co.kr/storage/icons/tool/icon_play.png \"start\") 시작을 누른 뒤 <span style=\"color: #dc9656\">**Partial Screen Capture**</span> 버튼을 누르면 일부 화면 스크린샷이 찍히고 이미지가 저장된 경로를 로그에서 확인할 수 있습니다.\n![Partial](https://mod-file.dn.nexoncdn.co.kr/bbs/16811926961341471a8a6920248e39480c0ee8bc6852f.png \"Partial\")\n<br>\n저장된 PartialScreen.png를 확인하면 아래와 같이 일부 화면이 찍힌 것을 확인할 수 있습니다.\n![Partial2](https://mod-file.dn.nexoncdn.co.kr/bbs/1681192771299639cd1d5758642508dce913d1b6afa73.png \"Partial2\")\n\n> <span style=\"color: #585858\">**더 알아보기**\n> 일부 화면 촬영 시에는 유저의 스크린 해상도에 따라 촬영되는 화면의 위치가 달라질 수 있습니다. 이 점에 유의하여 일부 화면 촬영 기능을 사용해야 합니다.</span>\n\n# 모바일에서 스크린샷 공유하기\n모바일에서 스크린샷 공유하는 방법을 살펴봅시다. 단, PC에서는 공유할 수 없습니다.\n<br>\n1. **FullScreenBtn** 버튼의 콘텍스트 메뉴에서 **Duplicate**를 클릭해 버튼을 복제한 뒤 적당한 위치로 옮깁니다.\n<br>\n2. 복제한 버튼의 이름을 <span style=\"color: #dc9656\">**ShareBtn**</span>으로 변경합니다. **Text**에는 <span style=\"color: #dc9656\">**Share**</span>를 입력합니다. \n    ![05](https://mod-file.dn.nexoncdn.co.kr/bbs/168119541043350d44d07d02c4bb98d2de0b5da0f7266.png \"05\")\n    <br>\n3. 스크립트 에디터에서 **ScreenshotServiceTest**를 열고 **FullScreenBtn**에 연결한 이벤트를 찾습니다. `CaptureFullScreenToPhotoLibraryAndWait()`을 `CaptureFullScreenAsFileAndWait()`로 수정합니다.\n    ```lua\n    [entity: FullScreenBtn (/ui/DefaultGroup/FullScreenBtn)]\n    HandleButtonClickEvent (ButtonClickEvent event)\n    {\n        --------------- Native Event Sender Info ----------------\n        -- Sender: ButtonComponent\n        -- Space: Client\n        ---------------------------------------------------------\n        -- Parameters\n        local Entity = event.Entity\n        ---------------------------------------------------------\n        -- 모바일 공유용 스크린샷을 저장하기 위해 아래 함수를 CaptureFullScreenAsFileAndWait()로 수정함.\n        local error, path = _ScreenshotService:CaptureFullScreenAsFileAndWait(\"FullScreen\", true)\n        log(error, path)\n        \n        if error == ScreenshotError.Success then\n        \tself._T.lastPath = path\t\n        else\n        \t_UIToast:ShowMessage(\"Failed to save! \"..tostring(error)..\", Path: \"..path)\n        end\n    }\n    ```\n    <br>\n4. 이벤트 핸들러에 `ButtonClickEvent`를 추가합니다.\n    이벤트 센더를 아래와 같이 **Entity**로 설정합니다.\n    ![04](https://mod-file.dn.nexoncdn.co.kr/bbs/168119303326810820bf91ef54332aa0488d261883a41.png \"04\")\n    <br>\n    이후 아래와 같이 내용을 작성합니다.\n    ```lua\n    [entity: ShareBtn (/ui/DefaultGroup/ShareBtn)]\n    HandleButtonClickEvent (ButtonClickEvent event)\n    {\n        --------------- Native Event Sender Info ----------------\n        -- Sender: ButtonComponent\n        -- Space: Client\n        ---------------------------------------------------------\n        -- Parameters\n        local Entity = event.Entity\n        ---------------------------------------------------------\n        local path = self._T.lastPath\n        if path ~= \"\" then\n        \tlocal success = _MobileShareService:ShareFileAndWait(path)\n        \tlog(\"Share : \"..tostring(success))\n        end\n    }\n    ```\n    <br>\n5. ![start](https://mod-file.dn.nexoncdn.co.kr/storage/icons/tool/icon_play.png \"start\") 시작을 누른 뒤 <span style=\"color: #dc9656\">**Full Screen Capture**</span> 버튼을 눌러 스크린샷을 저장합니다. 이후 <span style=\"color: #dc9656\">**Share**</span> 버튼을 누르면 스크린샷을 공유할 수 있습니다.\n\n# 주의사항\n스크린샷 파일 저장은 1초에 1번만 가능합니다."
+  },
+  "upper": [
+    {
+      "id": 1,
+      "categoryContent": {
+        "id": 4,
+        "language": "KO",
+        "title": "가이드"
+      },
+      "urlPath": "docs"
+    },
+    {
+      "id": 19,
+      "parentId": 1,
+      "categoryContent": {
+        "id": 35,
+        "language": "KO",
+        "title": "기본 제작 가이드"
+      }
+    },
+    {
+      "id": 32,
+      "parentId": 19,
+      "categoryContent": {
+        "id": 61,
+        "language": "KO",
+        "title": "게임 로직/시스템"
+      }
+    }
+  ]
+}

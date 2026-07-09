@@ -1,0 +1,82 @@
+{
+  "capturedAt": "2026-07-09T18:55:06.486Z",
+  "node": {
+    "id": 999,
+    "parentId": 734,
+    "order": 9,
+    "title": "월드 인스턴스 통신",
+    "categoryContent": {
+      "id": 1988,
+      "language": "KO",
+      "title": "월드 인스턴스 통신"
+    },
+    "isExistChild": false,
+    "isInitialOpen": false,
+    "urlPath": null,
+    "depth": 4,
+    "navPath": [
+      "기본 제작 가이드",
+      "게임 로직/시스템",
+      "게임 로직",
+      "월드 인스턴스 통신"
+    ],
+    "sourceUrl": "https://maplestoryworlds-creators.nexon.com/ko/docs/?postId=999"
+  },
+  "id": 999,
+  "parentId": 734,
+  "categoryContent": {
+    "id": 1988,
+    "language": "KO",
+    "title": "월드 인스턴스 통신"
+  },
+  "content": {
+    "id": 19943,
+    "created": {
+      "at": 1763378091435
+    },
+    "modified": {
+      "at": 1763614983003
+    },
+    "language": "KO",
+    "info": "![custom](https://img.shields.io/static/v1?label=학습권장대상&message=Lv.4&color=orange \"학습 권장 대상은 레벨4입니다.\") ![custom](https://img.shields.io/static/v1?label=학습예상시간&message=20분&color=green \"학습 예상 시간은 20분입니다.\")",
+    "content": "# 학습 과정 소개\n`WorldInstanceService`와 `WorldInstanceSharedMemory`를 활용해 월드 인스턴스끼리 데이터를 공유하고 이벤트를 보내는 방법에 대해 알아봅시다.\n월드 인스턴스와 룸 개념은 [월드 인스턴스](/docs?postId=984{\"target\":\"_self\"}), [인스턴스 맵 만들기](/docs/?postId=540{\"target\":\"_self\"}) 가이드를 참고하세요.\n\n><span style=\"color: #7cafc2\">**Tip.**\n> 룸끼리의 통신을 구현하고 싶다면 `RoomService`의 동일한 함수명을 사용해보세요.</span>\n\n# WorldInstanceSharedMemory\n월드 인스턴스끼리 직접적으로 통신을 할 수 없기에 서로의 데이터를 공유하기 위해서는 [WorldInstanceSharedMemory](/apiReference/Misc/WorldInstanceSharedMemory{\"target\":\"_self\"})를 사용해야 합니다. \nWorldInstanceSharedMemory는 공유 변수들의 모임으로, 실시간으로 변화하는 특정 공유 변수의 값을 읽고 쓸 수 있습니다. WorldInstanceSharedMemory의 특징은 <span style=\"color: #dc9656\">**휘발성**</span>입니다. 사용하는 월드 인스턴스가 없다면 WorldInstanceSharedMemory는 사라집니다.\n\n><span style=\"color: #7cafc2\">**Tip.**\n> 룸끼리의 통신이 필요한 경우 `RoomService` 와 `RoomSharedMemory`를 활용합니다.</span>\n\n#### 공유 변수\n<span style=\"color: #dc9656\">**공유 변수**</span>는 월드 인스턴스끼리 공유하는 값입니다. WorldInstanceSharedMemory의 어떤 데이터를 변경했다고 하면, 공유 변수의 값을 변경했다는 의미입니다. \n아래는 WorldInstanceService와 WorldInstanceSharedMemory를 사용해 공유 변수를 다양하게 활용하는 예제입니다.\n\n```lua\n-- WorldInstanceSharedMemory를 얻어옵니다.\nlocal getMemResultCode, mem = _WorldInstanceService:GetSharedMemory(\"MemoryName\")\n \n-- 공유 변수 var1을 생성합니다.\nlocal createVarResult = mem:CreateVariableAndWait(\"var1\", \"value1\")\nlog (createVarResult.Info.Name)        -- var1\nlog (createVarResult.Info.Value)       -- value1\n \n-- 공유 변수 var1을 조회합니다.\nlocal getVarResult = mem:GetVariableAndWait(\"var1\")\nlog (getVarResult.Info.Name)           -- var1\nlog (getVarResult.Info.Value)          -- value1\n \n-- 공유 변수 var1의 값을 value2로 수정합니다.\nlocal keyInfo = SharedVariableKeyInfo(\"var1\", nil)\nlocal updateVarResult = mem:UpdateVariableAndWait(keyInfo, \"value2\")\nlog (updateVarResult.Info.Value)       -- value2\n \n-- 공유 변수 var1을 삭제합니다.\nlocal deleteVarResultCode = mem:DeleteVariableAndWait(\"var1\")\n \n-- WorldInstanceSharedMemory를 삭제합니다. 남아 있던 모든 공유 변수도 함께 삭제됩니다.\nlocal deleteMemResultCode = _WorldInstanceService:DeleteSharedMemoryAndWait(\"MemoryName\")\n```\n#### 공유 변수 참조\n월드 인스턴스가 공유 변수를 생성, 조회, 수정을 하면 해당 공유 변수를 참조한 상태가 됩니다. 한 번 특정 공유 변수를 참조한 월드 인스턴스는 공유 변수가 삭제될 때까지 계속 참조 상태를 유지합니다. 만약 어떤 공유 변수를 여러 월드 인스턴스에서 참조하고 있을 때 특정 월드 인스턴스에서 해당 공유 변수를 삭제해버리면 다른 월드 인스턴스에서 공유 변수를 사용할 수 없게 됩니다.\n이처럼 한 곳에서 데이터를 삭제했지만 전체 월드 인스턴스에게 영향을 주는 사고를 방지하기 위해 메이플스토리 월드는 WorldInstanceSharedMemory 공유 변수를 바로 삭제하기 보다 참조를 해제하는 방식을 권장합니다. 모든 월드 인스턴스에서 공유 변수 참조를 해제할 경우 자동으로 해당 공유 변수가 삭제됩니다.\n\n```lua\n-- 공유 변수 var1의 참조를 해제합니다.\nlocal releaseVarResult = mem:ReleaseVariableAndWait(\"var1\")\n \n-- WorldInstanceSharedMemory 내 모든 공유 변수의 참조를 해제합니다.\nlocal releaseMemResultCode = _WorldInstanceService:ReleaseSharedMemoryAndWait(\"MemoryName\")\n```\n\n#### WorldInstanceSharedMemory 일괄 요청\n**Batch 접두사**가 붙은 함수로 공유 변수의 생성, 조회, 수정 등을 일괄 요청할 수 있습니다. 여러 변수를 처리해야 할 때 사용하면 효율적입니다.\n\n```lua\nlocal code, mem = _WorldInstanceService:GetSharedMemory(\"MemoryName\")\n \nlocal nameValues = { [\"b_var1\"] = \"b_value1\", [\"b_var2\"] = \"b_value2\", [\"b_var3\"] = \"b_value3\" }\nlocal results = mem:BatchCreateVariableAndWait(nameValues)\n \nlog (results[\"b_var1\"].Info.Value)        -- b_value1\nlog (results[\"b_var2\"].Info.Value)        -- b_value2\nlog (results[\"b_var3\"].Info.Value)        -- b_value3\n```\n\n#### ETag\n<span style=\"color: #dc9656\">**ETag**</span>는 공유 변수의 데이터가 최신 상태인지 확인하기 위해 필요합니다. ETag는 식별자입니다. 데이터를 생성 또는 수정하거나, 기록을 조회할 때마다 새로운 ETag를 발급합니다. 발급한 ETag는 데이터의 버전을 기록하고, 비교하는데 사용합니다.\nETag를 사용하는 이유는 여러 월드 인스턴스에서 하나의 공유 변수를 사용하면 어떤 데이터가 최신 데이터인지, 수정되었는지 알기 어렵기 때문입니다. 또한 여러 월드 인스턴스에서 공유 변수에 접근하므로 예기치 못하게 데이터를 덮어 쓸 수 있기 때문입니다. \n\n공유 변수와 ETag는 함께 사용하는 쌍으로써, 공유 변수의 값을 수정한다면 공유 변수 이름, 값과 더불어 ETag를 함께 요청에 담아 보내야합니다. 이때 요청에 포함된 ETag와 최신 ETag가 서로 다르다면 공유 변수의 값은 수정되지 않습니다. 다만, 크리에이터의 의도에 따라 ETag 확인 과정을 생략할 수 있습니다. 이때는 nil 혹은 빈 문자열을 입력해 무조건적으로 확인 과정을 생략하며 공유 변수 값을 수정합니다.\n\n아래 코드는 ETag를 사용하는 예시입니다.\n\n```lua\nlocal code, mem = _WorldInstanceService:GetSharedMemory(\"MemoryName\")\n  \n-- current.Info.ETag 에는 최신 ETag가 담겨 있습니다.\nlocal current = mem:GetVariableAndWait(\"varname\")\n  \n-- keyInfo에 최신 ETag를 담아 보내야만 공유 변수가 수정됩니다. 다른 값을 담으면 수정되지 않습니다. 단, 빈 문자열이나 nil을 담으면 무조건 공유 변수가 수정됩니다.\nlocal keyInfo = SharedVariableKeyInfo(current.Info.Name, current.Info.ETag)\n \n-- 공유 변수 수정 성공 시, updated.Info.ETag에는 새롭게 발급받은 최신 ETag가 담겨 있습니다.\nlocal updated = mem:UpdateVariableAndWait(keyInfo, \"new value\")\n \n-- ETag 불일치로 인해 공유 변수 수정 실패 시, SharedMemoryResultCode.PreconditionFailed 오류 코드가 반환됩니다.\nif updated.Code == SharedMemoryResultCode.PreconditionFailed then\n    error (\"ETag Mismatch.\")\nend\n```\n\n# WorldInstanceService\n`WorldInstanceService`의 함수를 활용해 월드 인스턴스끼리 데이터를 공유하거나, 이벤트를 전달할 수 있습니다. \nWorldInstanceService로 WorldInstanceSharedMemory를 얻을 수 있습니다. 얻은 WorldInstanceSharedMemory로 공유 변수를 생성 또는 수정할 수 있습니다.\n![WorldInstanceService01](https://mod-file.dn.nexoncdn.co.kr/bbs/1679450541490552c575873394cd49aedb25f7cf2f979.png{\"width\":\"1500px\"} \"WorldInstanceService01\")\n\n# 월드 인스턴스끼리 이벤트 전송과 수신\n`RequestSendEventToAllWorldInstancesAndWait()`, `RequestSendEventToAllWorldInstancesAsync()` 함수를 활용해 다른 모든 월드 인스턴스로 이벤트를 전송할 수 있습니다. 특정 월드 인스턴스에만 이벤트를 전송하고 싶은 경우 `RequestSendEventToWorldInstanceAndWait()` 혹은 `RequestSendEventToWorldInstanceAsync()`를 활용합니다.\n\n#### 이벤트 전송\n다른 월드 인스턴스로 이벤트를 보내기 위해서는 <span style=\"color: #dc9656\">**월드 인스턴스 Id**</span>를 사용해야 합니다. 월드 인스턴스 Id는 `WorldInstanceService.WorldInstanceId`로 알 수 있습니다.\n\n```lua\n-- MyWorldInstanceEvent 이벤트를 모든 월드 인스턴스에 전송합니다.\nlocal evt = MyWorldInstanceEvent()\nlocal code = _WorldInstanceService:RequestSendEventToAllWorldInstancesAndWait(evt)\n \nif code ~= SendEventRequestResultCode.OK then\n     error (\"_WorldInstanceService:RequestSendEventToAllWorldInstancesAndWait failed.\")\nend\n```\n\n\n#### 이벤트 수신\n크리에이터가  `WorldInstanceService`에 이벤트 핸들러를 연결해야 이벤트를 수신할 수 있습니다. 이벤트 발생 공간은 서버입니다.\n\n```lua\nEvent Handler:\n[service: WorldInstanceService]\nHandleMyWorldInstanceEvent(MyWorldInstanceEvent event )\n{\n    log (\"Receive MyWorldInstanceEvent.\")\n}\n```\n\n# WorldInstanceService 제한 사항\n**WorldInstanceService**를 사용할 때는 아래의 제한 사항을 염두에 두고 사용해야 합니다.\n \n#### 작명 규칙\nWorldInstanceMemory와 공유 변수 이름은 아래 문자로만 작명할 수 있습니다. 최소 1글자 이상의 이름이어야 하며, 최대 100글자 이름일 수 있습니다. \n\n* **알파벳 대,소문자**\n* **숫자**\n* **공백**\n* **_ , -**\n\n#### 수량 및 용량 제한\n* 한 월드 당 생성 가능한 WorldInstanceSharedMemory는 최대 **100개**입니다.\n* 하나의 공유 변수에 저장할 수 있는 최댓값은 **80,000 bytes**입니다.\n* 공유 메모리 하나의 총 용량은 **80MiB**를 넘을 수 없습니다.\n* 전송할 이벤트 프로퍼티의 총 용량은 **80,000 byte**를 넘을 수 없습니다.\n\n#### 사용량 제한\n* 월드의 생성된 모든 월드 인스턴스에서 분당 최대 WorldInstanceSharedMemory 함수 호출 횟수는 **1,000회**입니다.\n    * Batch 함수 호출 한 번으로 100개의 공유 변수의 값을 변경한다면 함수 호출 횟수는 100회입니다.\n    * 10개의 월드 인스턴스에서 동시에 100번 호출하면 호출 횟수는 1,000회입니다.\n * 월드 인스턴스 간 최대 이벤트 전송 횟수는 분당 **1,000회**입니다.\n\n# 활용 예제\n월드 인스턴스끼리 서로의 이벤트를 감지하는 예제입니다. \n1. Workspace - MyDesk - Create Scripts - Create EventType - 새로운 **MyUserEnterEvent**를 생성합니다.\n2. **MyUserEnterEvent**에 프로퍼티를 추가합니다. \n\n    ```lua\n    Property:\n    string WorldInstanceId = \"\"\n    string Nickname = \"\"\n    ```\n\n3. Workspace - MyDesk - Create Scripts - Create Logic - 새로운 **MyUserEnterLogic**를 생성합니다.\n4. **MyUserEnterLogic**의 Entity Event Handler에서 [+]를 눌러 **UserEnterEvent**를 추가합니다. \n![1](https://mod-file.dn.nexoncdn.co.kr/bbs/16794535826480d4537b7507743b7be90ce6f1e6666b7.png \"1\")\n새로운 유저가 월드 인스턴스에 입장하면 모든 월드 인스턴스에 이벤트를 전달하도록 아래와 같이 작성합니다.\n    ```lua\n    Event Handler:\n    [Service: UserService]\n    HandleUserEnterEvnet(UserEnterEvent event)\n    {\n        --------------- Native Event Sender Info ----------------\n        -- Sender: UserService\n        -- Space: Server\n        ---------------------------------------------------------\n        \n        -- Parameters\n        local UserId = event.UserId\n        ---------------------------------------------------------\n        \n        local worldInstId = _WorldInstanceService.WorldInstanceId\n        local user = _UserService:GetUserEntityByUserId(UserId)\n        local nickname = user.PlayerComponent.Nickname\n        \n        local evt = MyUserEnterEvent(worldInstId, nickname)\n        _WorldInstanceService:RequestSendEventToAllWorldInstancesAndWait(evt)\n    }\n    ```  \n5. Entity Event Handler에서 [+]를 눌러 **MyUserEnterEvent**를 추가합니다.\nself를 **service**로 변경합니다.\n![3](https://mod-file.dn.nexoncdn.co.kr/bbs/1679453622421b14075cdc1894563be692c22e59996f5.png \"3\")\n6. ![open](https://mod-file.dn.nexoncdn.co.kr/storage/icons/common/icon_open_folder.png \"open\")을 눌러 **WorldInstanceService**를 지정합니다.\n![2](https://mod-file.dn.nexoncdn.co.kr/bbs/16794536057958e520b24e60e46ad8b842e580a652971.png \"2\")\n어떤 월드 인스턴스에서 유저가 입장했는지 알 수 있도록 아래와 같이 작성합니다.<br>\n    ```lua\n    [service: WorldInstanceService]\n    HandleMyUserEnterEvent(MyUserEnterEvent event)\n    {\n        -- Parameters\n        local WorldInstanceId = event.WorldInstanceId\n        local Nickname = event.Nickname\n        ---------------------------------------------------------\n        \n        local currWorldInstId = _WorldInstanceService.WorldInstanceId\n         \n        if currWorldInstId == WorldInstanceId then\n        \tlog (\"User '\" .. Nickname .. \"' has entered this world instance.\")\n        else\n        \tlog (\"User '\" .. Nickname .. \"' has entered another world instance.\")\n        end\n    }\n    ```\n7. 월드를 출시해 서로 다른 월드 인스턴스에서 입장하는지 로그를 확인할 수 있습니다. 메이커에서 확인하면 모두 같은 월드 인스턴스로 입장합니다."
+  },
+  "upper": [
+    {
+      "id": 1,
+      "categoryContent": {
+        "id": 4,
+        "language": "KO",
+        "title": "가이드"
+      },
+      "urlPath": "docs"
+    },
+    {
+      "id": 19,
+      "parentId": 1,
+      "categoryContent": {
+        "id": 35,
+        "language": "KO",
+        "title": "기본 제작 가이드"
+      }
+    },
+    {
+      "id": 32,
+      "parentId": 19,
+      "categoryContent": {
+        "id": 61,
+        "language": "KO",
+        "title": "게임 로직/시스템"
+      }
+    },
+    {
+      "id": 734,
+      "parentId": 32,
+      "categoryContent": {
+        "id": 1458,
+        "language": "KO",
+        "title": "게임 로직"
+      }
+    }
+  ]
+}

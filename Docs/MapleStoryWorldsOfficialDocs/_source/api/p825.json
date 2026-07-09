@@ -1,0 +1,72 @@
+{
+  "capturedAt": "2026-07-09T18:55:06.486Z",
+  "node": {
+    "id": 825,
+    "parentId": 550,
+    "order": 65535,
+    "title": "배경음악, 효과음 만들기",
+    "categoryContent": {
+      "id": 1640,
+      "language": "KO",
+      "title": "배경음악, 효과음 만들기"
+    },
+    "isExistChild": false,
+    "isInitialOpen": false,
+    "urlPath": null,
+    "depth": 3,
+    "navPath": [
+      "응용 제작 가이드",
+      "카드 짝 맞추기",
+      "배경음악, 효과음 만들기"
+    ],
+    "sourceUrl": "https://maplestoryworlds-creators.nexon.com/ko/docs/?postId=825"
+  },
+  "id": 825,
+  "parentId": 550,
+  "categoryContent": {
+    "id": 1640,
+    "language": "KO",
+    "title": "배경음악, 효과음 만들기"
+  },
+  "content": {
+    "id": 19575,
+    "created": {
+      "at": 1757921918724
+    },
+    "modified": {
+      "at": 1763378111826
+    },
+    "language": "KO",
+    "info": "![custom](https://img.shields.io/static/v1?label=학습권장대상&message=Lv.2&color=orange \"학습 권장 대상은 레벨2입니다.\") ![custom](https://img.shields.io/static/v1?label=학습예상시간&message=10분&color=green \"학습 예상 시간은 10분입니다.\")",
+    "content": "게임을 다 만들었지만 어쩐지 심심한 느낌이 들지 않나요?  마지막으로 배경음악과 효과음을 추가해서 게임을 완성해봅시다.\n\n# 배경음악 설정하기\n1. **Preset List - Background Music**을 선택합니다. \n\n2. 원하는 BGM을 선택한 뒤, **Hierarchy - maps - map01**을 선택합니다. 프로퍼티 창에서 <span style=\"color: #dc9656\">**SoundComponent**</span>가 추가된 걸 확인할 수 있습니다. **Audio Play**를 눌러 음악을 확인합니다.\n**BGM, PlayOnEnable** 프로퍼티가 활성화 되어있는지 확인합니다. 두 프로퍼티가 활성화 되어 있다면 월드에 입장하면 배경 음악이 재생됩니다.\n![2](https://mod-file.dn.nexoncdn.co.kr/bbs/1686532850382c535b46148644216b06c69ac0e68bf02.png \"2\")\n3. 마음에 드는 음악을 찾았다면, 시작을 눌러 음악이 잘 나오는지 확인합니다.\n\n\n# 효과음 만들기\n배경 음악으로 즐거운 분위기를 만들었으니 좀 더 분위기를 신나게 만들 효과음을 추가해봅시다.\n카드를 누를 때마다 효과음 재생되면 훨씬 흥미진진한 느낌을 연출할 수 있을 것입니다\n\n1. 다양한 음원은 **Resource Storage**에서 찾을 수 있습니다.\n    **MSW 리소스 - audioclip**에서 음원 찾아보세요. 재생 버튼을 눌러 음원을 미리 들어볼 수 있습니다. \n    원하는 음원을 찾은 뒤 RUID를 복사합니다. 원하는 효과음 탐색이 힘들다면 아래 RUID를 사용해보세요\n    \n    * 카트 선택 효과음: 0c57ceb6897c4955b1a4e860c6895868\n    * 짝 맞을 때 효과음: 3b79d37626de4023a600e90d7e1595f8\n    * 새로운 카드판이 나타날 때 효과음: 08d81d2f5b4942cbbdaa9932f63c500f\n    \n    ![3](https://mod-file.dn.nexoncdn.co.kr/bbs/167117068536457355f27e11a419fbaed588c4a97e051.png{\"width\":\"640px\"} \"3\")\n    \n    > <span style=\"color: #7cafc2\">**Tip.**\n    > 찾은 리소스는 즐겨찾기에 추가하고, 폴더별로 분류해 관리할 수 있습니다.</span>\n\n2. 음원을 특정 상황에서 재생시킬 때는 [SoundService](/apiReference?postId=316{\"target\":\"_self\"})를 활용합니다. `PlaySound` 함수의 첫 번째 매개 변수에는 ruid 값, 두 번째 매개 변수에는 음량을 입력합니다.\n우리는 카드를 선택 했을 때 재생될 효과음은 **CardPairGameLogic** 로직의 `OnCardClicked()` 함수에 코드를 추가 작성해야 합니다.\n`cardboard:SelectCard(newCard)` 밑줄에 아래와 같이 입력합니다.\n\n    ```lua\n    _SoundService:PlaySound(\"0c57ceb6897c4955b1a4e860c6895868\", 0.7)\n    ```\n\n3. 첫 번째 `cardboard:DeselectCard()` 밑줄에 아래와 같이 입력합니다.\n\n    ```lua\n    _SoundService:PlaySound(\"0c57ceb6897c4955b1a4e860c6895868\", 0.7)\n    ```\n\t\t\n4. `newCard:SetDestroyed()` 밑줄에 아래와 같이 입력합니다.\n\n    ```lua\n    _SoundService:PlaySound(\"3b79d37626de4023a600e90d7e1595f8\", 0.7)\n    ```\n\n5. `cardboard:SetCards()` 밑줄에 아래와 같이 입력합니다.\n\n    ```lua\n    _SoundService:PlaySound(\"08d81d2f5b4942cbbdaa9932f63c500f\", 1)\n    ```\n\n6. 시작을 눌러 효과음이 재생되는지 확인합니다. \n\n\n# 전체 스크립트\n\n#### CardPairGameLogic 로직\n```lua\nProperty:\n[None]\nEntity CardPairGameUI = /ui/CardPairGameUI\n[None]\nnumber PlayTime = 60\n[None]\nnumber RemainingTime = 0\n\nMethod:\n[client only]\nvoid OnBeginPlay()\n{\n    self:StartGame()\n}\n\n[client only]\nvoid StartGame()\n{\n    self.CardPairGameUI.Enable = true\n    \n    self.RemainingTime = self.PlayTime\n    \n    local cardboard = self.CardPairGameUI.CardBoard\n    cardboard:SetCards()\n}\n\n[client only]\nvoid OnUpdate (number delta)\n{\n    self.RemainingTime = self.RemainingTime - delta\n    \n    if self.RemainingTime <= 0 then\n        self:EndGame()\n    end\n}\n\n[client only]\nvoid OnCardClicked (Card card)\n{\n    if isvalid(card) == false then\n    \treturn\n    end\n    \n    local cardboard = self.CardPairGameUI.CardBoard\n    \n    if isvalid(cardboard) == false then\n    \treturn\n    end\n    \n    local oldCard = cardboard.SelectedCard\n    local newCard = card\n    \n    if oldCard == nil then\n    \tcardboard:SelectCard(newCard)\n    \t_SoundService:PlaySound(\"0c57ceb6897c4955b1a4e860c6895868\", 0.7)\n    \n    elseif oldCard:IsPairOf(newCard) then\n    \tcardboard:DeselectCard()\n    \t\n    \t_SoundService:PlaySound(\"0c57ceb6897c4955b1a4e860c6895868\", 0.7)\n    \toldCard:SetDestroyed() \n    \tnewCard:SetDestroyed()\n    \t_SoundService:PlaySound(\"3b79d37626de4023a600e90d7e1595f8\", 0.7)\n    \t\n    \tlocal me = _UserService.LocalPlayer\n    \tme.PlayerStats:AddScore(10)\n    \t\n    \tif cardboard:IsEmpty() then\n    \t\tcardboard:SetCards()\n    \t\t_SoundService:PlaySound(\"08d81d2f5b4942cbbdaa9932f63c500f\", 1)\n    \tend\t\n    else\n    \tcardboard:DeselectCard()\n    end\n}\n\n[client only]\nvoid EndGame ()\n{\n    self.CardPairGameUI.Enable = false\n}\n```\n\n"
+  },
+  "upper": [
+    {
+      "id": 1,
+      "categoryContent": {
+        "id": 4,
+        "language": "KO",
+        "title": "가이드"
+      },
+      "urlPath": "docs"
+    },
+    {
+      "id": 51,
+      "parentId": 1,
+      "categoryContent": {
+        "id": 99,
+        "language": "KO",
+        "title": "응용 제작 가이드"
+      }
+    },
+    {
+      "id": 550,
+      "parentId": 51,
+      "categoryContent": {
+        "id": 1095,
+        "language": "KO",
+        "title": "카드 짝 맞추기"
+      }
+    }
+  ]
+}

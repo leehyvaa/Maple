@@ -1,0 +1,82 @@
+{
+  "capturedAt": "2026-07-09T18:55:06.486Z",
+  "node": {
+    "id": 1048,
+    "parentId": 30,
+    "order": 3,
+    "title": "멀티 터치",
+    "categoryContent": {
+      "id": 2082,
+      "language": "KO",
+      "title": "멀티 터치"
+    },
+    "isExistChild": false,
+    "isInitialOpen": false,
+    "urlPath": null,
+    "depth": 4,
+    "navPath": [
+      "기본 제작 가이드",
+      "게임 로직/시스템",
+      "이벤트",
+      "멀티 터치"
+    ],
+    "sourceUrl": "https://maplestoryworlds-creators.nexon.com/ko/docs/?postId=1048"
+  },
+  "id": 1048,
+  "parentId": 30,
+  "categoryContent": {
+    "id": 2082,
+    "language": "KO",
+    "title": "멀티 터치"
+  },
+  "content": {
+    "id": 18963,
+    "created": {
+      "at": 1757921916805
+    },
+    "modified": {
+      "at": 1763378094405
+    },
+    "language": "KO",
+    "info": "![custom](https://img.shields.io/static/v1?label=학습권장대상&message=Lv.2&color=orange \"학습 권장 대상은 레벨2입니다.\") ![custom](https://img.shields.io/static/v1?label=학습예상시간&message=20분&color=green \"학습 예상 시간은 20분입니다.\")",
+    "content": "# 학습 과정 소개\n멀티 터치 동작은 포인터(예: 손가락) 여러 개가 동시에 화면을 터치하는 것을 말합니다. 이번 과정에서는 예제를 통해 멀티 터치 활용 방법을 알아봅시다.\n\n# 멀티 터치\n메이플스토리 월드에서는 `ScreenTouch` 계열 이벤트 또는 `Touch` 계열 이벤트를 통해 멀티 터치를 인식하고 월드 플레이에 활용할 수 있습니다.\n<br>\n아래의 `ScreenTouch` 계열 이벤트는 화면을 터치했을 때 [InputService](/apiReference/Services/InputService{\"target\":\"_self\"})에서 발생합니다.\n* [ScreenTouchEvent](/apiReference/Events/ScreenTouchEvent{\"target\":\"_self\"})\n* [ScreenTouchHoldEvent](/apiReference/Events/ScreenTouchHoldEvent{\"target\":\"_self\"})\n* [ScreenTouchReleaseEvent](/apiReference/Events/ScreenTouchReleaseEvent{\"target\":\"_self\"})\n<br>\n\n아래의 `Touch` 계열 이벤트는 엔티티에 [TouchReceiveComponent](/apiReference/Components/TouchReceiveComponent{\"target\":\"_self\"})가 있어야 발생합니다.\n* [TouchEvent](/apiReference/Events/TouchEvent{\"target\":\"_self\"})\n* [TouchHoldEvent](/apiReference/Events/TouchHoldEvent{\"target\":\"_self\"})\n* [TouchReleaseEvent](/apiReference/Events/TouchReleaseEvent{\"target\":\"_self\"})\n<br>\n\n멀티 터치를 사용하는 월드를 제작할 때, 위 내용을 참고하여 원하는 용도에 맞는 이벤트를 활용해 봅시다.\n\n## 예제\n**TouchReceiveComponent**를 추가한 엔티티 한 개 또는 여러 개를 터치한 상태로 움직이면 엔티티가 따라서 이동하는 예제를 살펴봅시다.\n\n1. **Preset List - Object**에서 원하는 엔티티 2개를 **Scene**에 배치합니다. 예제에서는 <span style=\"color: #dc9656\">**object-44**</span>와 <span style=\"color: #dc9656\">**object-49**</span>를 사용했습니다.\n    ![01](https://mod-file.dn.nexoncdn.co.kr/bbs/1684290735891fcf50ce912fe48cf8999f06b6f04c0b8.png \"01\")\n    <br>\n2. 본 예제에서는 `TouchEvent`, `TouchHoldEvent`, `TouchReleaseEvent`를 활용할 예정입니다. 이 이벤트들은 엔티티에 **TouchReceiveComponent**가 있어야 발생합니다. \n    그러므로 두 엔티티(object-44, object-49)에 **TouchReceiveComponent**를 추가합니다.\n    ![02](https://mod-file.dn.nexoncdn.co.kr/bbs/1684300809932fceceea870bf4bdf8b179f481124f4f8.png \"02\")\n    <br>\n3. 새 스크립트 컴포넌트 <span style=\"color: #dc9656\">**MultitouchTest**</span>를 생성합니다.\n    이 컴포넌트를 두 엔티티(object-44, object-49)에 추가합니다.\n    ![03](https://mod-file.dn.nexoncdn.co.kr/bbs/16843009914475f72fc6fb811406eac45f2d96ac8d237.png \"03\")\n    <br>\n4. **MultitouchTest** 스크립트를 열고 아래와 같이 프로퍼티를 추가합니다.\n    ```lua\n    Property:\n    [None]\n    SyncTable<integer> index\n    [None]\n    any handler = nil\n    ```\n    <br>\n5. 이벤트 핸들러에 `TouchEvent`를 추가합니다.\n    터치가 발생하면 `AddHandler()` 함수를 호출하고 **TouchId**를 넘겨주도록 합니다.\n    ```lua\n    Event Handler:\n    [self]\n    HandleTouchEvent(TouchEvent event)\n    {\n        --------------- Native Event Sender Info ----------------\n        -- Sender: TouchReceiveComponent\n        -- Space: Client\n        ---------------------------------------------------------\n         \n        -- Parameters\n        local TouchId = event.TouchId\n        local TouchPoint = event.TouchPoint\n        ---------------------------------------------------------\n        self:AddHandler(TouchId)\n    }\n    ```\n    <br>\n6. `TouchHoldEvent`도 추가합니다.\n    터치가 유지될 때도 `AddHandler()` 함수를 호출하고 **TouchId**를 넘겨주도록 합니다.\n    ```lua\n    Event Handler:\n    [self]\n    HandleTouchHoldEvent(TouchHoldEvent event)\n    {\n        --------------- Native Event Sender Info ----------------\n        -- Sender: TouchReceiveComponent\n        -- Space: Client\n        ---------------------------------------------------------\n         \n        -- Parameters\n        local TouchId = event.TouchId\n        local TouchPoint = event.TouchPoint\n        ---------------------------------------------------------\n        self:AddHandler(TouchId)\n    }\n    ```\n    <br>\n7.  `AddHandler()` 함수를 추가합니다.\n    매개 변수로 **integer** 타입의 **touchId**를 추가합니다.\n    `ScreenTouchHoldEvent`와 `Move()` 함수를 연결합니다.\n    나중에 구독 취소를 하기 위해, 연결한 이벤트의 핸들러는 프로퍼티로 가지고 있도록 합니다.\n    ```lua\n    Method:\n    [client]\n    void AddHandler(integer touchId)\n    {\n        if self.handler ~= nil then\n            return\n        end\n         \n        table.insert(self.index, touchId)\n        self.handler = _InputService:ConnectEvent(ScreenTouchHoldEvent, self.Move)\n    }\n    ```\n    <br>\n8. `Move()` 함수를 추가합니다.\n    `Move()`는 `ScreenTouchHoldEvent`의 매개변수를 전달 받기 때문에 **any** 타입의 **screenholdEvent**를 추가합니다.\n    유저가 엔티티를 터치한 상태로 움직이면 엔티티가 따라서 이동하도록 합니다.\n    ```lua\n    [client]\n    void Move(any screenholdEvent)\n    {\n        local touchId = screenholdEvent.TouchId\n        local touchPoint = screenholdEvent.TouchPoint\n         \n        local string\n        for i =1, #self.index do\n            if self.index[i] == touchId then\n                self.Entity.TransformComponent.WorldPosition = _UILogic:ScreenToWorldPosition(touchPoint):ToVector3()\n                break\n            end\n        end\n    }\n    ```\n    <br>\n9. `TouchReleaseEvent`도 추가합니다.\n    더 이상 터치한 엔티티가 없을 때 `ScreenTouchHoldEvent`에서 가지고 있던 이벤트 핸들러의 구독을 취소합니다.\n    ```lua\n    Event Handler:\n    [self]\n    HandleTouchReleaseEvent(TouchReleaseEvent event)\n    {\n        --------------- Native Event Sender Info ----------------\n        -- Sender: TouchReceiveComponent\n        -- Space: Client\n        ---------------------------------------------------------\n         \n        -- Parameters\n        local TouchId = event.TouchId\n        local TouchPoint = event.TouchPoint\n        ---------------------------------------------------------\n        for i =1, #self.index do\n            if self.index[i] == TouchId then\n            table.remove(self.index, i)\n                if #self.index <= 0 then\n                    _InputService:DisconnectEvent(ScreenTouchHoldEvent, self.handler)\n                    self.handler = nil\n                end\n                break\n            end\n        end\n    }\n    ```\n    <br>\n10. ![start](https://mod-file.dn.nexoncdn.co.kr/storage/icons/tool/icon_play.png \"start\") **[시작]** 버튼을 누른 뒤 테스트해 봅시다.\nPC 환경에서 엔티티를 마우스로 클릭한 상태로 드래그하면 위치를 이동할 수 있습니다.\n모바일 기기의 터치 스크린에서 2개의 엔티티를 동시에 터치하고 이동할 수도 있습니다.\n![multitouch](https://mod-file.dn.nexoncdn.co.kr/bbs/16843006146740a5849ed9f2b4aae9ef3d48af36b18d5.gif \"multitouch\")"
+  },
+  "upper": [
+    {
+      "id": 1,
+      "categoryContent": {
+        "id": 4,
+        "language": "KO",
+        "title": "가이드"
+      },
+      "urlPath": "docs"
+    },
+    {
+      "id": 19,
+      "parentId": 1,
+      "categoryContent": {
+        "id": 35,
+        "language": "KO",
+        "title": "기본 제작 가이드"
+      }
+    },
+    {
+      "id": 32,
+      "parentId": 19,
+      "categoryContent": {
+        "id": 61,
+        "language": "KO",
+        "title": "게임 로직/시스템"
+      }
+    },
+    {
+      "id": 30,
+      "parentId": 32,
+      "categoryContent": {
+        "id": 57,
+        "language": "KO",
+        "title": "이벤트"
+      }
+    }
+  ]
+}

@@ -1,0 +1,62 @@
+{
+  "capturedAt": "2026-07-09T18:55:06.486Z",
+  "node": {
+    "id": 1100,
+    "parentId": 51,
+    "order": 3,
+    "title": "플래피 피쉬 리메이크",
+    "categoryContent": {
+      "id": 2256,
+      "language": "KO",
+      "title": "플래피 피쉬 리메이크"
+    },
+    "isExistChild": true,
+    "isInitialOpen": false,
+    "urlPath": null,
+    "depth": 2,
+    "navPath": [
+      "응용 제작 가이드",
+      "플래피 피쉬 리메이크"
+    ],
+    "sourceUrl": "https://maplestoryworlds-creators.nexon.com/ko/docs/?postId=1100"
+  },
+  "id": 1100,
+  "parentId": 51,
+  "categoryContent": {
+    "id": 2256,
+    "language": "KO",
+    "title": "플래피 피쉬 리메이크"
+  },
+  "content": {
+    "id": 19379,
+    "created": {
+      "at": 1757921918200
+    },
+    "modified": {
+      "at": 1763378107132
+    },
+    "language": "KO",
+    "info": "",
+    "content": "FlappyFish 월드를 리메이크해 나만의 FlappyFish를 만들 수 있습니다. FlappyFish 강의 학습 시 가이드를 보조 교재로 활용할 수 있습니다.\n리메이크 월드는 완성본이므로, 해당 월드를 리메이크한 뒤 엔트리를 삭제 후 활용하시길 바랍니다. \n\n$$childList\n$$\n\n# 기본 설정\n플래피 피쉬는 게임으로 다른 클라이언트와의 동기화가 필요하지 않습니다. DefaultPlayer가 가진 컴포넌트 서버와 동기화하는 컴포넌트들을 비활성화해 기본 설정 변경해봅시다.\n\n1. 서버와 위치를 자동으로 동기화하는 **RigidbodyComponent, MovementComponent**를 DefaultPlayer에서 비활성화합니다.\n![enable](https://mod-file.dn.nexoncdn.co.kr/bbs/1703143219261df4e92d561234dd1b3b2e24432781748.png \"enable\")\n2. 기존의 메이플스토리 월드의 아바타 형태가 아닌 물고기 형태의 아바타를 사용할 것이므로 **AvatarRendererComponent**를 비활성화합니다.\n![AvatarRendererComponent](https://mod-file.dn.nexoncdn.co.kr/bbs/1703143235563c0fcb4d9de5048429d65d738be4b43ef.png \"AvatarRendererComponent\")\n3. DefaultPlayer에 SpriteRendererComponent를 추가합니다. 아바타 외형을 바꾸기 위해 아래 RUID를 입력합니다.\n    * RUID: 042e264bcfec43dd9f2df0665ed1cd40\n4. SpriteRendererComponent의 **FlipX** 값을 활성화해 이미지를 좌우 반전시킵니다.\n\n# 캐릭터 움직임 구현\n플래피 피쉬는 화면을 클릭하거나 터치할 때마다 물고기 아바타가 움직여 장애물을 넘는 게임입니다. 새로운 컴포넌트를 만들어, 움직임을 구현해봅시다. \n#### 자동으로 이동하게 만들기\n![floating1](https://mod-file.dn.nexoncdn.co.kr/bbs/1704270857600a88131fb9cbf41e7ac8545765002a5ab.gif{\"width\":\"640px\"} \"floating1\")\n1. 새로운 **FishPlayerComponent**를 생성하고 DefaultPlayer에 추가합니다.\n![FishPlayerComponent](https://mod-file.dn.nexoncdn.co.kr/bbs/17031432846594912195bdad44321b6f4a19e67f325e7.png{\"width\":\"364px\"} \"FishPlayerComponent\")\n\n2. 새로운 **velocity** 프로퍼티를 추가하고, `OnUpdate()` 와 `Move()` 함수를 추가합니다. 프레임마다 이동할 수 있도록 아래와 같이 작성합니다.\n\n    ```lua\n    Property:\n    [None]\n    Vector2 velocity = Vector2(0,0)\n    \n    Function:\n    [client only]\n    void OnUpdate (number delta)\n    {\n        self:Move(delta)\n    }\n    \n    [Client only]\n    void Move(number delta)\n    {\n        self.Entity.TransformComponent:Translate(delta * self.velocity.x, delta * self.velocity.y)\n    }\n    ```\n\n3. 프로퍼티 에디터창에서 **velocity** 값을 번경합니다 \n![velocity](https://mod-file.dn.nexoncdn.co.kr/bbs/1703137881813791afe22bb9a4dcc96764cda52e356a4.png \"velocity\")\n#### 아래로 떨어지게 만들기\n![floating2](https://mod-file.dn.nexoncdn.co.kr/bbs/17042709031765bd2e9734ce9469b9a839f178d9a5fd8.gif{\"width\":\"640px\"} \"floating2\")\n1. 새로운 **gravity** 프로퍼티를 추가합니다. 이 프로퍼티는 y 값을 지속적으로 줄이기 위해 사용합니다.\n\n    ```lua\n    [None]\n    number gravity = 5\n    ```\n\n2. 터치, 입력을 할 때마다 플레이어 y 값이 증가할 수 있도록 `Move()`함수를 다음과 같이 수정합니다.\n\n    ```lua\n    Function:\n    [client only]\n    void Move(number delta)\n    {\n        self.velocity.y = self.velocity.y - self.gravity * delta  \n        self.Entity.TransformComponent:Translate(delta * self.velocity.x, delta * self.velocity.y)\n    }\n    ```\n        \n# 카메라 바운드 조정\n물고기가 추락하는 것을 일정 범위 안에서만 보여줄 수 있도록 카메라의 범위를 한정해봅시다\n1. **DefaultPlayer - CameraComponent - UseCustomBound**를 활성화합니다. \n2. **[Edit]** 버튼을 눌러 카메라가 이동하는 범위를 제한할 수 있도록 값을 입력합니다. X 축으로 카메라가 이동할 수 있도록 **LeftBottom, RightTop** 프로퍼티를 아랫값으로 설정합니다.\n\n    * LeftBottom: -1000\n    * RightTop: 1000\n\n    ![UseCustomBound](https://mod-file.dn.nexoncdn.co.kr/bbs/1703143671801798377950dec46a09e6da8518b855311.png \"UseCustomBound\")\n\n3. FishPlayerComponent에 새로운 **floatingDegree** 프로퍼티를 추가합니다. \n\n    ```lua\n    Property:\n    [None]\n    number floatingDegree = 0 \n    ```\n4. **DefaultPlayer - FishPlayerComonent**의 **floatingDegree** 프로퍼티 값을 **6**으로 변경합니다.\n5. 새로운 `Floating()` 함수를 생성하고 아래와 같이 작성합니다.\n\n    ```lua\n    Function:\n    [client only]\n    void Floating()\n    {\n        self.velocity.y = self.floatingDegree \n    }\n    ```\n\n# 조작 구현\n![floating](https://mod-file.dn.nexoncdn.co.kr/bbs/1703210116315e4f5cbe3447e48e0ad92df5e4d3a04ca.gif{\"width\":\"640px\"} \"floating\")\n1. 새로운 **InputLogic**을 생성합니다. \n2. `ScreenTouchEvent` 핸들러를 추가합니다. 유저가 화면을 클릭하거나 터치할 때마다 `Floating()` 함수를 호출 할 수 있도록 작성합니다.\n\n    ```lua\n    Entity Event Handler:\n    client only [service: InputService]\n    HandleScreenTouchEvent (event ScreenTouchEvent)\n    {\n        --------------- Native Event Sender Info ----------------\n        -- Sender: InputService\n        -- Space: Client\n        ---------------------------------------------------------\n        \n        -- Parameters\n        local TouchId = event.TouchId\n        local TouchPoint = event.TouchPoint\n        ---------------------------------------------------------\n\n        _UserService.LocalPlayer.FishPlayerComponent:Floating()\n    }\n    ```\n\n    ><span style=\"color: #7cafc2\"> **Tip.**\n    > 움직임을 다르게 주고 싶을 경우 gravity와 floating의 값을 변경합니다.</span>\n\n#### 캐릭터를 역동적으로 움직이게 만들기\n화면 입력이 있을 때마다 물고기가 좀 더 각도를 비틀며 움직일 수 있도록 만들어봅시다. 역동성이 게임에 불규칙한 매력을 만들어줍니다.\n![rotationDegree](https://mod-file.dn.nexoncdn.co.kr/bbs/17042706406577c2ae02711c04473a8b4af8dfe119f1c.gif{\"width\":\"640px\"} \"rotationDegree\")\n\n1. **FishPlayerComponent**에 새로운 **rotationDegree** 프로퍼티를 추가합니다.\n\n    ```lua\n    Property:\n    [None]\n    number rotationDegree = 5 \n    ```\n\n2. `Move()` 함수 가장 아래에 velocity에 rotationDegree를 곱해 꺾이는 정도를 계산할 수 있도록 아래와 같이 작성합니다.\n\n    ```lua\n    self.Entity.TransformComponent.ZRotation = self.velocity.y * self.rotationDegree \n    ```"
+  },
+  "upper": [
+    {
+      "id": 1,
+      "categoryContent": {
+        "id": 4,
+        "language": "KO",
+        "title": "가이드"
+      },
+      "urlPath": "docs"
+    },
+    {
+      "id": 51,
+      "parentId": 1,
+      "categoryContent": {
+        "id": 99,
+        "language": "KO",
+        "title": "응용 제작 가이드"
+      }
+    }
+  ]
+}

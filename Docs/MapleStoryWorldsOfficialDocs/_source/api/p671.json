@@ -1,0 +1,72 @@
+{
+  "capturedAt": "2026-07-09T18:55:06.486Z",
+  "node": {
+    "id": 671,
+    "parentId": 550,
+    "order": 2,
+    "title": "카드 섞기, 선택하기",
+    "categoryContent": {
+      "id": 1334,
+      "language": "KO",
+      "title": "카드 섞기, 선택하기"
+    },
+    "isExistChild": false,
+    "isInitialOpen": false,
+    "urlPath": null,
+    "depth": 3,
+    "navPath": [
+      "응용 제작 가이드",
+      "카드 짝 맞추기",
+      "카드 섞기, 선택하기"
+    ],
+    "sourceUrl": "https://maplestoryworlds-creators.nexon.com/ko/docs/?postId=671"
+  },
+  "id": 671,
+  "parentId": 550,
+  "categoryContent": {
+    "id": 1334,
+    "language": "KO",
+    "title": "카드 섞기, 선택하기"
+  },
+  "content": {
+    "id": 19586,
+    "created": {
+      "at": 1757921918813
+    },
+    "modified": {
+      "at": 1763378110787
+    },
+    "language": "KO",
+    "info": "![custom](https://img.shields.io/static/v1?label=학습권장대상&message=Lv.3&color=orange \"학습 권장 대상은 레벨3입니다.\") ![custom](https://img.shields.io/static/v1?label=학습예상시간&message=30분&color=green \"학습 예상 시간은 30분입니다.\")",
+    "content": "# 카드 섞기\n카드 보여주기에 성공했으니 이번에는 한 쌍의 카드가 나오게 만들어 봅시다.\n\n1. <span style=\"color: #dc9656\">**CardBoard**</span> 컴포넌트의 `SetCards()` 함수에서 세 번째  `for i = 1, deckCount do`를 찾습니다. \n처음에는 deckCount의 수만큼 실행했지만, 이번에는 deckCount의 절반만큼만 실행하기 위해  (deckCount / 2)로 변경합니다. 그 절반을 동일하게 두 번 불러와 쌍을 이루는 판을 만듭니다.\n`table.insert`는 [table](/apiReference/Lua/table{\"target\":\"_self\"}) 레퍼런스를 참고하세요.\n\n    ```lua\n    for i = 1, (deckCount / 2) do\n    \ttable.insert(cardTable, deckTable[i])\n    \ttable.insert(cardTable, deckTable[i])\n    end\n    ```\n\n2. 쌍이 맞는 테이블을 불러왔다면 다시 한 번 섞어줄 차례입니다. 덱 테이블을 섞는 것과 동일한 방식으로 불러온 카드를 섞기 위해 아래와 같은 코드를 작성합니다.\n위에서 작성한 코드 바로 아래에 작성합니다.\n\n    ```lua\n    for i = 1, #cardTable do\n    \tlocal randomIndex = _UtilLogic:RandomIntegerRange(1, #cardTable)\n    \tlocal temp = cardTable[i]\n    \tcardTable[i] = cardTable[randomIndex]\n    \tcardTable[randomIndex] = temp\n    end\n    ```\n\n# 카드 선택, 색상 변화\n카드를 원하는 대로 띄웠으니, 카드를 누를 수 있게 만들어 봅시다. \n카드가 잘 눌리는 걸 확인한 후에는 누른 상황을 잘 인식할 수 있도록 눌렸을 때의 색상도 바꿔봅니다.\n\n1. **Model_Card**를 선택하고, [ButtonComponent](/apiReference/Components/ButtonComponent{\"target\":\"_self\"})를 추가합니다. 전과 달리 카드를 누르면 깜빡깜빡하는 것을 확인할 수 있습니다.\n![4](https://mod-file.dn.nexoncdn.co.kr/bbs/16711036169973a9e5d0cbe6a4f2ba6f773cb9c35e285.png{\"width\":\"420px\"} \"4\")\n2. 카드 하나를 누르고, 다른 카드를 또 눌러야하기 때문에 누른 카드가 어떤 것인지 확실하게 인지시켜 주면 짝을 맞추기 더 수월합니다.\n<span style=\"color: #dc9656\">**Card**</span> 컴포넌트를 찾아 스크립트 에디터 창을 엽니다. \n3. `CardOn` 함수에 아래와 같이 작성합니다. Color 값은 RGB 값으로 회색입니다. \n    ```lua\n    void CardOn()\n    {\n        self.Entity.SpriteGUIRendererComponent.Color = Color(81/255,81/255,81/255,1)\n    }\n    ```\n\n4. `CardOff` 함수에 아래와 같이 작성합니다. RGB 값은 흰색입니다. \n    ```lua\n    void CardOff()\n    {\n        self.Entity.SpriteGUIRendererComponent.Color = Color(255/255,255/255,255/255,1)\n    }\n    ```\n\n5. 카드를 누르면 **ButtonClickEvent**가 발생합니다. 이 이벤트가 발생할 때마다 이전에 작성한 **CardPairGameLogic**을 호출 할 수 있게 만들어봅시다.\n<span style=\"color: #dc9656\">**Card**</span> 컴포넌트의 **Entity Event Handler**에 <span style=\"color: #dc9656\">**ButtonClickEvent**</span>를 추가합니다.\n\n    ![3](https://mod-file.dn.nexoncdn.co.kr/bbs/16711043132112cde79b920754572868c361fb1e7ed89.png \"3\")\n\n6. 아래와 같이 작성합니다.\n\n    ```lua\n    Event Handler:\n    [self]\n    HandleButtonClickEvent (ButtonClickEvent event)\n    {\n        -- Parameters\n        local Entity = event.Entity\n        --------------------------------------------------------\n        if self.Entity.Visible == false then\n        \treturn\n        end\n        \n        _CardPairGameLogic:OnCardClicked()\n    }\n    ```\n    \n# 함수 호출\n1. <span style=\"color: #dc9656\">**CardBoard**</span> 컴포넌트에서 새로운 프로퍼티를 추가하고 프로퍼티 타입을 **Component**로 지정합니다.\n    ```lua\n    Property:\n    [None]\n    Card SelectedCard = nil\n    ```\n\n2. CardBoard 컴포넌트에서 `SelctCard` 함수를 찾습니다. 매개 변수를 추가하고 타입을 Component로 변경합니다. \nComponent를 <span style=\"color: #dc9656\">**Card**</span>로 지정합니다.\n![4-1](https://mod-file.dn.nexoncdn.co.kr/bbs/1674190213175d894e621ce944635ba0296cb2013333c.png \"4-1\")\n    ```lua\n    [client only]\n    void SelectCard (Card card)\n    {\n        self.SelectedCard = card\n        card:CardOn()\n    }\n    ```\n\n3. CardBoard 컴포넌트에서 `DeselectCard` 함수를 찾은 뒤 아래와 같이 작성합니다.\n    ```lua\n    [client only]\n    void DeselectCard()\n    {\n        self.SelectedCard:CardOff()\n        self.SelectedCard = nil\n    }\n    ```\n\n4. <span style=\"color: #dc9656\">**CardPairGameLogic**</span> 로직에서 `OnCardClicked` 함수에 매개 변수를 추가합니다. 타입을 Component로 변경한 뒤 <span style=\"color: #dc9656\">**Card**</span>로 지정합니다.\n![4](https://mod-file.dn.nexoncdn.co.kr/bbs/1671104951796ce0308ccebce4832826c7e4509a83a20.png \"4\")\n\n5. `OnCardClicked` 함수에 아래와 같이 작성합니다.\n\n    ```lua\n    [client only]\n    void OnCardClicked (Card card)\n    {\n        if isvalid(card) == false then\n        \treturn\n        end\n        \n        local cardboard = self.CardPairGameUI.CardBoard\n    \n        if isvalid(cardboard) == false then\n        \treturn\n        end\n        \n        local oldCard = cardboard.SelectedCard\n        local newCard = card\n        \n        \n        if oldCard == nil then\n        \tcardboard:SelectCard(newCard)\n        else\t\n            cardboard:DeselectCard()\n        end\n    }\n    ```\n\n6. <span style=\"color: #dc9656\">**Card**</span> 컴포넌트의 **ButtonClickEvent**</span> 핸들러에서 작성한 `OnCardClicked` 함수에 매개 변수를 추가합니다.\n\n    ```lua         \n        _CardPairGameLogic:OnCardClicked(self)   \n    ```\n\n5. 시작을 눌러 카드를 누르면 색이 변하고, 다시 누르면 원래 카드로 돌아오는지 확인합니다.\n\n# 전체 스크립트\n#### CardBoard 컴포넌트\n```lua\nProperty:\n[None]\nEntity CardSpawnRoot = /ui/CardParirGameUi/UI_Board/UI_Blocks/UI_Block_Group\n[None]\nCard SelectedCard = nil\n\nMethod:\n[client only]\nVoid SetCards()\n{\n    local deckTable = {}\n    local cardTable = {}\n\n    local deckCount = _DataService:GetRowCount(\"CardSet\")\n        \n        \n    for i = 1, deckCount do\n        local spriteRUID = _DataService:GetCell(\"CardSet\", i, 1)\n        table.insert(deckTable, spriteRUID)\n    end\n        \n    for i = 1, deckCount do\n        local randomIndex = _UtilLogic:RandomIntegerRange(1, deckCount)\n        local temp = deckTable[i]\n        deckTable[i] = deckTable[randomIndex]\n        deckTable[randomIndex] = temp\n    end\n            \n    for i = 1, (deckCount / 2) do\n        table.insert(cardTable, deckTable[i])\n        table.insert(cardTable, deckTable[i])\n    end\n    \n    for i = 1, #cardTable do\n        local randomIndex = _UtilLogic:RandomIntegerRange(1, #cardTable)\n        local temp = cardTable[i]\n        cardTable[i] = cardTable[randomIndex]\n        cardTable[randomIndex] = temp\n    end\n        \n    self:CreateCardEntities(cardTable)\n}      \n\n[client only]\nvoid CreateCardEntities(table cardTable)\n{\n    local cardModelId = \"Model_Card EntryID\"\n    local cardCount = #cardTable\n        \n    for i = 1, cardCount do\n        local spriteRUID = cardTable[i]\n        \n        local card = _SpawnService:SpawnByModelId(cardModelId, \"Card\" .. tostring(i), Vector3(0,0,0), self.CardSpawnRoot)\n        \n        card.Card.SpriteRUID = spriteRUID\n        card.SpriteGUIRendererComponent.ImageRUID = spriteRUID\n    end \n}\n    \n[client only]\nvoid SelectCard (Card card)\n{\n    self.SelectedCard = card\n    card:CardOn()\n}\n\n[client only]\nvoid DeselectCard()\n{\n    self.SelectedCard:CardOff()\n    self.SelectedCard = nil\n}\n```\n\n#### Card 컴포넌트\n\n```lua\nProperty:\n[None]\nstring SpriteRUID = \"\"\n\nMethod:\nvoid CardOn ()\n{\n    self.Entity.SpriteGUIRendererComponent.Color = Color(81/255,81/255,81/255,1)\n}\n\nvoid CardOff ()\n{\n    self.Entity.SpriteGUIRendererComponent.Color = Color(255/255,255/255,255/255,1)\n}\n\nEvent Handler:\n[self]\nHandleButtonClickEvent (ButtonClickEvent event)\n{\n    -- Parameters\n    local Entity = event.Entity\n    --------------------------------------------------------\n    if self.Entity.Visible == false then\n\t    return\n    end\n\n    _CardPairGameLogic:OnCardClicked(self)\n}\n```\n\n#### CardPairGameLogic 로직\n\n```lua\nProperty:\n[None]\nEntity CardPairGameUI = /ui/CardPairGameUI\n\nMethod:\n[client only]\nvoid StartGame()\n{\n    self.CardPairGameUI.Enable = true\n\n    local cardboard = self.CardPairGameUI.CardBoard\n    cardboard:SetCards()\n}\n\n[client only]\nvoid OnBeginPlay()\n{\n    self:StartGame()\n}\n\n[client only]\nvoid OnCardClicked (Card card)\n{\n    if isvalid(card) == false then\n    \treturn\n    end\n    \n    local cardboard = self.CardPairGameUI.CardBoard\n    \n    if isvalid(cardboard) == false then\n    \treturn\n    end\n    \n    local oldCard = cardboard.SelectedCard\n    local newCard = card\n    \n    \n    if oldCard == nil then\n    \tcardboard:SelectCard(newCard)\n    else\t\n        cardboard:DeselectCard()\n    end\n}\n```"
+  },
+  "upper": [
+    {
+      "id": 1,
+      "categoryContent": {
+        "id": 4,
+        "language": "KO",
+        "title": "가이드"
+      },
+      "urlPath": "docs"
+    },
+    {
+      "id": 51,
+      "parentId": 1,
+      "categoryContent": {
+        "id": 99,
+        "language": "KO",
+        "title": "응용 제작 가이드"
+      }
+    },
+    {
+      "id": 550,
+      "parentId": 51,
+      "categoryContent": {
+        "id": 1095,
+        "language": "KO",
+        "title": "카드 짝 맞추기"
+      }
+    }
+  ]
+}

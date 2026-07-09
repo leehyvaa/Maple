@@ -1,0 +1,72 @@
+{
+  "capturedAt": "2026-07-09T18:55:06.486Z",
+  "node": {
+    "id": 1154,
+    "parentId": 28,
+    "order": 4,
+    "title": "UI 엔티티 제어하기",
+    "categoryContent": {
+      "id": 2301,
+      "language": "KO",
+      "title": "UI 엔티티 제어하기"
+    },
+    "isExistChild": false,
+    "isInitialOpen": false,
+    "urlPath": null,
+    "depth": 3,
+    "navPath": [
+      "기본 제작 가이드",
+      "UI",
+      "UI 엔티티 제어하기"
+    ],
+    "sourceUrl": "https://maplestoryworlds-creators.nexon.com/ko/docs/?postId=1154"
+  },
+  "id": 1154,
+  "parentId": 28,
+  "categoryContent": {
+    "id": 2301,
+    "language": "KO",
+    "title": "UI 엔티티 제어하기"
+  },
+  "content": {
+    "id": 19182,
+    "created": {
+      "at": 1757921917608
+    },
+    "modified": {
+      "at": 1763378096162
+    },
+    "language": "KO",
+    "info": "![custom](https://img.shields.io/static/v1?label=학습권장대상&message=Lv.2&color=orange \"학습 권장 대상은 레벨2입니다.\") ![custom](https://img.shields.io/static/v1?label=학습예상시간&message=40분&color=green \"학습 예상 시간은 40분입니다.\")",
+    "content": "# 학습 과정 소개\nUI 엔티티를 효율적으로 제어하는 방법을 알아봅시다. UI 엔티티를 제어할 때 UI와 서버, 그리고 클라이언트의 관계를 파악해 만들어야 합니다.\n##### 참고 가이드\n* [UI 에디터](/docs?postId=120{\"target\":\"_blank\"})\n* [UI 제작하기](/docs?postId=64{\"target\":\"_blank\"})\n* [기본 UI 컴포넌트](/docs?postId=744{\"target\":\"_blank\"})\n# UI 엔티티 제어\n엔티티에 접근하는 것과 동일한 방법으로 UI 엔티티에 접근할 수 있습니다. 엔티티에 접근하는 방법은 [엔티티와 컴포넌트 참조](/docs?postId=164{\"target\":\"_self\"}) 가이드를 참고하세요.\nUI 엔티티는 클라이언트 공간에만 존재하므로 서버에서 접근할 수 없습니다. UI 엔티티나 엔티티의 컴포넌트를 받아올 때는 오직 클라이언트 함수에서만 참조해야 합니다. 서버에서 처리된 내용을 UI로 출력하거나 UI를 통해 입력한 내용을 서버에서 처리해야 할 때는 실행제어를 이용해 각 공간에서 수행하도록 해야 합니다.\n\n![300](https://mod-file.dn.nexoncdn.co.kr/bbs/16376400434986207872f3b3346a1902926ce8e819a84.png{\"width\":\"740px\"} \"300\")\n![UIeditor80](https://mod-file.dn.nexoncdn.co.kr/bbs/1660700550069a309016cdd944831981b9f99331b6ff7.png \"UIeditor80\")\n\n#### 버튼 클릭\n버튼을 클릭 했을 때 서버에서 처리를 요청하는 예시입니다. \n\n```lua\nMethod:\n[client only]\nvoid OnBeginPlay()\n{\n    local button = _EntityService:GetEntityByPath(\"ButtonEntityPath\") \n    -- 가져올 버튼 엔티티 경로를 \"ButtonEntityPath\"에 입력합니다.\n    button:ConnectEvent(ButtonClickEvent, self.OnButtonClickClient)\n}\n\n[client only] \nvoid OnButtonClickClient()\n{\n    --processing in client..\n    self:OnButtonClickServer()\n}\n\n[server] \nvoid OnButtonClickServer()\n{\n    log(\"Start processing on the server\")\n}\n```\n     \n#### 서버 처리 결과 UI로 출력\n```lua\nProperty:\n[None]\nnumber time = 0\n\nMethod:\n[server only]\nvoid OnUpdate(number delta)\n{\n    self.time = self.time + delta\n    if self.time >= 3 then\n        self.time = 0\n        self:ShowToastMessage(\"Time Reset\")\n    end\n}\n    \n[client] \nvoid ShowToastMessage(string text)\n{\n    local toastUIEntity = _EntityService:GetEntityByPath(\"UIEntityPath\") \n    -- 가져올 UI 엔티티 경로를 \"UIEntityPath\"에 입력합니다.\n    \n    local textComponent = toastUIEntity.TextComponent\n    \n    -- print toast message\n    textComponent.Text = text\n    toastUIEntity:SetEnable(true)\n     \n    --reservate hide toast message\n    local callback = function()\n        toastUIEntity:SetEnable(false)\n    end\n    _TimerService:SetTimerOnce(callback,3)\n}\n```\n\n# UI 노출 제어\n`SetEnable()` 함수를 사용해 UI의 노출을 제어할 수 있습니다. 아래 그림과 같이 팝업창을 직접 제작하고 동일 계층으로 UI를 만들었을 경우를 살펴봅시다. 이 팝업창은 동시에 나타나고 사라져야 하므로 모든 엔티티의 **Enable**을 별도로 설정해야 합니다.\n\n![uieditor06](https://mod-file.dn.nexoncdn.co.kr/bbs/1659671947080901d185518b64d008152c181b8eb1735.png \"uieditor06\")\n\n```lua\nvoid ShowPopupUI()\n{\n    local PopupUIEntity_1 = _EntityService:GetEntityByPath(\"/ui/DefaultGroup/MODImage_1\")\n    local PopupUIEntity_2 = _EntityService:GetEntityByPath(\"/ui/DefaultGroup/MODButton_1\")\n    local PopupUIEntity_3 = _EntityService:GetEntityByPath(\"/ui/DefaultGroup/MODButton_1_1\")\n    PopupUIEntity_1:SetEnable(true)\n    PopupUIEntity_2:SetEnable(true)\n    PopupUIEntity_3:SetEnable(true)\n}\n \nvoid HidePopupUI()\n{\n    local PopupUIEntity_1 = _EntityService:GetEntityByPath(\"/ui/DefaultGroup/MODImage_1\")\n    local PopupUIEntity_2 = _EntityService:GetEntityByPath(\"/ui/DefaultGroup/MODButton_1\")\n    local PopupUIEntity_3 = _EntityService:GetEntityByPath(\"/ui/DefaultGroup/MODButton_1_1\")\n    PopupUIEntity_1:SetEnable(false)\n    PopupUIEntity_2:SetEnable(false)\n    PopupUIEntity_3:SetEnable(false)\n}\n```\n\nUI를 제작할 때 UI 기능에 속한 UI 들은 계층 구조를 활용해 **부모-자식** 관계로 만드는 것을 권장합니다. 특정 UI 엔티티를 최상위 엔티티로 만들고 나머지 UI 엔티티를 자식으로 포함시킵니다. 부모-자식의 특성을 이용해 최상위 엔티티만 참조해 모든 UI 엔티티를 제어할 수 있게됩니다. \n계층 구조를 활용한 노출/숨김 처리 예시 코드입니다. \n\n```lua\nvoid ShowPopupUI()\n{\n    local PopupUIEntity = _EntityService:GetEntityByPath(\"/ui/DefaultGroup/MODImage_1\")\n    PopupUIEntity:SetEnable(true)\n}\n \nvoid HidePopupUI()\n{\n    local PopupUIEntity = _EntityService:GetEntityByPath(\"/ui/DefaultGroup/MODImage_1\")\n    PopupUIEntity:SetEnable(false)\n}\n```\n\n# UIGroup 제어\n엔티티의 `SetEnable` 함수를 활용해 **UIGroup**를 제어할 수 있습니다.\n\n```lua\nvoid ShowUIGroup_1()\n{\n    local UIGroup_1 = _EntityService:GetEntityByPath(\"/ui/UIGroup_1\")\n    UIGroup_1:SetEnable(true)\n}\n \nvoid HideUIGroup_1()\n{\n    local UIGroup_1 = _EntityService:GetEntityByPath(\"/ui/UIGroup_1\")\n    UIGroup_1:SetEnable(false)\n}\n```\n"
+  },
+  "upper": [
+    {
+      "id": 1,
+      "categoryContent": {
+        "id": 4,
+        "language": "KO",
+        "title": "가이드"
+      },
+      "urlPath": "docs"
+    },
+    {
+      "id": 19,
+      "parentId": 1,
+      "categoryContent": {
+        "id": 35,
+        "language": "KO",
+        "title": "기본 제작 가이드"
+      }
+    },
+    {
+      "id": 28,
+      "parentId": 19,
+      "categoryContent": {
+        "id": 53,
+        "language": "KO",
+        "title": "UI"
+      }
+    }
+  ]
+}

@@ -1,0 +1,82 @@
+{
+  "capturedAt": "2026-07-09T18:55:06.486Z",
+  "node": {
+    "id": 686,
+    "parentId": 734,
+    "order": 3,
+    "title": "엔티티의 상태 제어하기",
+    "categoryContent": {
+      "id": 1364,
+      "language": "KO",
+      "title": "엔티티의 상태 제어하기"
+    },
+    "isExistChild": false,
+    "isInitialOpen": false,
+    "urlPath": null,
+    "depth": 4,
+    "navPath": [
+      "기본 제작 가이드",
+      "게임 로직/시스템",
+      "게임 로직",
+      "엔티티의 상태 제어하기"
+    ],
+    "sourceUrl": "https://maplestoryworlds-creators.nexon.com/ko/docs/?postId=686"
+  },
+  "id": 686,
+  "parentId": 734,
+  "categoryContent": {
+    "id": 1364,
+    "language": "KO",
+    "title": "엔티티의 상태 제어하기"
+  },
+  "content": {
+    "id": 19075,
+    "created": {
+      "at": 1757921917128
+    },
+    "modified": {
+      "at": 1763378090887
+    },
+    "language": "KO",
+    "info": "![custom](https://img.shields.io/static/v1?label=학습권장대상&message=Lv.2&color=orange \"학습 권장 대상은 레벨2입니다.\") ![custom](https://img.shields.io/static/v1?label=학습예상시간&message=40분&color=green \"학습 예상 시간은 40분입니다.\")",
+    "content": "# 학습 과정 소개\n[StateComponent](/apiReference/Components/StateComponent{\"target\":\"_self\"})와 StateType의 개념을 알아보고, 엔티티의 상태에 따라 애니메이션이 재생되는 과정을 이해해봅시다. \n\n# State, StateComponent 알아보기\n**State**는 어떤 엔티티가 특정한 상태에 있는 것을 말합니다. 서 있는 상태, 엎드린 상태, 공격 상태 등 크리에이터에 따라 다양한 상태를 정의할 수 있습니다. 월드에서 내 캐릭터가 가만히 서 있는 것이 당연하게 느껴질 수 있지만 이는 캐릭터의 State가 \"서 있는 애니메이션을 재생하는 상태\"인 **IDLE**로 정의되어 있기에 가능한 것입니다. 이처럼 상태에 맞는 애니메이션을 재생하려면 [StateAnimationComponent](/apiReference?postId=367{\"target\":\"_self\"})를 활용해야 합니다.\n<br>\nState 이름은 영어 대문자로 지어야 합니다. 물론 영어 소문자를 사용하더라도 `AddState()`와 같은 함수를 호출할 때 자동으로 대문자로 바뀌어 등록되지만, 동작이 예상과 달라질 수 있으므로 대문자로 짓도록 합니다.\n\n><span style=\"color: #7cafc2\">**Tip.**\n> StateAnimationComponent는 monster, npc에게만 적용할 수 있습니다.</span>\n\nStateComponent는 엔티티에 상태를 부여하고, 상태끼리의 관계를 정의하는 역할을 합니다. 기본적으로 <span style=\"color: #dc9656\">**IDLE, DEAD**</span> 상태를 갖고 있으므로 크리에이터가 새로운 상태를 추가하려면 두 개의 기본 상태를 염두에 두고 활용해야 합니다. \nStateComponent는 다른 컴포넌트와 함께 있을 경우 자동으로 추가되는 State가 있습니다. 예를 들어 DefaultPlayer에는 여러 상태를 담당하는 PlayerControllerComponent가 기본으로 포함되어 있기 때문에 특정 키를 누르면 상태가 변하고, 그 상태와 연결된 애니메이션(앉기, 걷기 등)이 자동으로 재생됩니다.\n#### StateComponent와 특정 컴포넌트의 관계\nStateComponent는 특정 컴포넌트와 함께하면 자동으로 새로운 상태가 추가되거나 기본 상태들을 처리할 수 있게 됩니다. 자동으로 추가되는 상태들은 특정 키 입력 혹은 특정 조건을 만족할 때 해당하는 State로 전이되어 동작을 수행하거나 애니메이션을 재생할 수 있게 합니다. 엔티티가 특정 상태일 때 사용자가 정의한 행동을 수행하게 하고, StateAnimationComponent를 함께 사용해 애니메이션 클립을 재생할 수 있게 할 수 있습니다. \n\n* PlayerComponent와 함께 있을 때는 <span style=\"color: #dc9656\">**DEAD**</span>를 처리하거나 부활 처리를 할 수 있습니다.\n* PlayerControllerComponent가 함께 있을 때는 <span style=\"color: #dc9656\">**MOVE, CLIMB, LADDER, CROUCH, JUMP, FALL, ATTACK, ATTACK_WAIT, SIT**</span>이 추가됩니다. \n* AIChaseComponent 및 AIWanderComponent와 함께 있을 때는 <span style=\"color: #dc9656\">**MOVE**</span>가 추가됩니다. 엔티티를 움직이는 키 입력이 있을 때 MOVE 상태로 전이해 걷는 애니메이션이 재생됩니다. \n#### 상태 전이와 이벤트 발생\n어떤 상태에서 다음 상태로 변하는 것을 상태 전이(Transition)라 합니다. 상태 전이가 발생할 때 다양한 이벤트가 발생하고, 이를 활용해 특정 엔티티가 상태 전이를 감지할 수 있습니다. 이벤트는 상태 전이가 발생하기 이전의 상태와 현재 상태(바뀐 상태)의 정보를 갖고 있습니다. 아래와 같은 상황에서 이벤트가 발생합니다. \n\n* StateComponent의 상태가 전이되면, [StateChangeEvent](/apiReference/Events/StateChangeEvent{\"target\":\"_self\"})가 함께 발생합니다.\n* StateComponent가 **DEAD** 상태에 진입하면 [DeadEvent](/apiReference/Events/DeadEvent{\"target\":\"_self\"})가 발생합니다.\n* DefaultPlayer에 StateComponent와 PlayerComponent가 함께 있다면, `PlayerComponent:Respawn()` 함수를 호출할 때 [ReviveEvent](/apiReference/Events/ReviveEvent{\"target\":\"_self\"})가 발생합니다.\n\n* HitComponent는 HitEvent를 발생시키므로 StateComponent는 엔티티에서 발생한 HitEvent를 받아 HIT으로 상태 전이합니다. HIT 상태가 된 뒤 0.5초 후에 IDLE로 자동 전이됩니다.\n* AttackComponent는 피격 대상을 검색할 때 `IsAttackTarget()` 함수를 호출합니다. 이때 피격 대상에 해당하는 엔티티의 State가 DEAD라면 false를 반환합니다.\n# StateType\n사용자 정의 State를 만들 때 사용합니다. StateType에서 상태 진입 및 퇴장 시 사용자가 정의한 행동을 수행하게 하거나, 상태 종료 조건을 정의할 수 있습니다.\n원하는 상태가 여러 개라면 그 상태마다 새로운 ![StateType](https://mod-file.dn.nexoncdn.co.kr/storage/icons/workspace/icon_state_type.png \"StateType\") <span style=\"color: #dc9656\">**StateType**</span>을 만들어 활용하는 것을 권장합니다. 물론 If문을 사용해 StateType 하나에 여러 개의 상태를 추가해 사용할 수도 있습니다. 하지만 제작 중 다른 상태를 추가, 삭제하는 경우까지 고려한다면, 상태 별로 StateType을 만드는 것이 더 효율적입니다. 예를 들어 새로운 나만의 몬스터를 만들기 위해 StateType을 만든다면, StateComponent의 기본 상태인 IDLE, DEAD를 제외한 다수의 새로운 StateType을 만들어 관리하는 것이 좋습니다. 추가한 새로운 StateType의 이름은 크리에이터가 만든 StateType의 type이 됩니다. \n\nStateType은 상태를 정의하는 타입이므로 스크립트 컴포넌트와 같이 엔티티에 직접 추가하는 형태로 사용할 수 없습니다. StateType은 StateComponent의 `AddState()` 함수 호출 시 자동으로 할당됩니다. 스크립트 에디터 창에서 상태의 동작에 대해 정의한 후 해당 StateType을 사용하고 싶은 엔티티의 스크립트 컴포넌트 중 하나에 `StateComponent:AddState()`를 사용해 해당 StateType을 추가해야 합니다.\n\n `OnEnter()` `OnUpdate()` `OnExit()` `OnConditionCheck()`에서 크리에이터가 만드는 StateType이 어떻게 작동할 것인지 정의할 수 있습니다. \n\n* <span style=\"color: #dc9656\">**OnEnter()**</span>: 상태에 처음 진입할 때의 동작을 실행합니다.\n* <span style=\"color: #dc9656\">**OnUpdate()**</span>:\t상태가 유지되는 동안의 동작을 실행합니다.\n* <span style=\"color: #dc9656\">**OnExit()**</span>: 상태가 변경될 때 실행됩니다.\n* <span style=\"color: #dc9656\">**OnConditionCheck(string nextStateName)**</span>: 상태 전이 조건을 지정합니다. nextStateName 매개 변수를 사용해 연결된 상태에 따라 다른 결괏값을 반환할 수 있습니다.\n    * nextStateName으로 분기할 수 있고, true일 때 상태 전이가 이뤄집니다.\n\n#### StateType 만들기\n<span style=\"color: #dc9656\">**MyDesk - Create Scripts - Create StateType**</span>을 눌러 새로운 ![StateType](https://mod-file.dn.nexoncdn.co.kr/storage/icons/workspace/icon_state_type.png \"StateType\") StateType을 생성하고, 상태를 정의합니다. `OnConditionCheck()`를 활용해 상태 전이 조건을 만들 수 있습니다. 아래와 같이 **MoveDown** StateType을 만들고 아래의 예시 코드처럼 활용할 수 있습니다.\n\n```lua\nMethod:\nvoid OnUpdate()\n{\n    self.ParentComponent.Entity.TransformComponent:Translate(0, -0.01)\n}\n    \nboolean OnConditionCheck(string nextStateName)\n{\n    local rotationAngle = self.ParentComponent.Entity.TransformComponent.Rotation.z\n    if rotationAngle ~= 0 and rotationAngle % 90 == 0 then\n        return true\n    else\n        return false\n    end\n}\n```\n\n#### 상태 추가하기\n`StateComponent:AddState(string stateName, Type stateType)`를 사용해 아래의 예시 코드처럼 엔티티에 상태를 추가할 수 있습니다.\n\n```lua\nself.Entity.StateComponent:AddState(\"MOVEUP\", MoveUp) \n ```\n\n#### 전이될 상태 정의하기\n`StateComponent:AddCondition(string stateName, string nextStateName, boolean reverseResult = false)`를 사용해 현재 상태에서 넘어갈 다음 상태를 입력해 연결합니다. 아래의 예시 코드처럼 작성하면 **MOVEDOWN**에서 **MOVEUP**로의 상태 전이를 설정할 수 있습니다.\n\n```lua\nself.Entity.StateComponent:AddCondition(\"MOVEDOWN\", \"MOVEUP\", false)\n```\n\n#### 상태 전이 조건 삭제\n`StateComponent:RemoveCondition(string stateName, string nextStateName)`을 사용해 현재 상태에서 다음 상태로 가는 조건을 삭제합니다. 아래와 같이 작성하면 위에서 `AddCondition()`으로 추가했던 조건(**MOVEDOWN**에서 **MOVEUP**로 상태 전이)을 삭제합니다.\n\n```lua\nself.Entity.StateComponent:RemoveCondition(\"MOVEDOWN\", \"MOVEUP\")\n```\n\n# 활용 예시\n플레이어의 공격에 상태가 변하는 나무 상자를 만들어봅시다. 기본 상태인 IDLE, DEAD와 크리에이터가 만든 새로운 BROKEN 상태를 함께 활용합니다. 상태마다의 특정 애니메이션, 스프라이트를 추가해 상태 변화를 직관적으로 확인할 수 있습니다. \n이 예시는 IDLE → BROKEN → DEAD →  IDLE로 상태 전이하며, 상태마다 다른 스프라이트, 애니메이션을 연결해 재생하게 됩니다.\n\n![example](https://mod-file.dn.nexoncdn.co.kr/bbs/16559702783894245b9b6f57f41bc80bea36df066edd1.gif \"example\")\n\n><span style=\"color: #7cafc2\">**Tip.**\n>만들기 - 새로 만들기 - **기본** 템플릿을 사용해 플레이어의 기본 공격, 피격을 구성합니다. 해당 템플릿의  DefaultPlayer에 ![component](https://mod-file.dn.nexoncdn.co.kr/storage/icons/workspace/icon_component_no.png \"component\") PlayerHit, ![component](https://mod-file.dn.nexoncdn.co.kr/storage/icons/workspace/icon_component_no.png \"component\") PlayerAttack 컴포넌트가 있는지 확인합니다. </span>\n\n애니메이션, 스프라이트 RUID 목록\n* IDLE: b871399ae18d41c4b76c2ae79feefa7d\n* BROKEN: 76815f621e354f57b5adb5b9faaf9eb3\n* 사과: 014e7c98ad374cf49e7bf7ea72844241\n\n1. Workspace - MyDesk - Create Model을 눌러 <span style=\"color: #dc9656\">**![Model](https://mod-file.dn.nexoncdn.co.kr/storage/icons/workspace/icon_model_no.png \"Model\") Model_Box**</span>를 생성합니다. TransformComponent, SpriteRendererComponent, StateComponent, HitComponent를 추가합니다. 상자 RUID(b871399ae18d41c4b76c2ae79feefa7d)를 SpriteRendererComponent의 SpriteRUID에 추가합니다.\n![modelbox](https://mod-file.dn.nexoncdn.co.kr/bbs/165596740975009ece0c49b59481fa2b86a0d736f770d.png \"modelbox\")\n\n2. Workspace - MyDesk - Create Model을 눌러 <span style=\"color: #dc9656\">**![Model](https://mod-file.dn.nexoncdn.co.kr/storage/icons/workspace/icon_model_no.png \"Model\") Model_Apple**</span>을 생성합니다. TransformComponent, SpriteRenderComponent를 추가합니다. 사과 RUID(014e7c98ad374cf49e7bf7ea72844241)를 SpriteRendererComponent의 SpriteRUID에 추가합니다.\n![modelapple](https://mod-file.dn.nexoncdn.co.kr/bbs/16559673922967908df7d77a04ff2b354bcb7740742da.png \"modelapple\")\n\n3. MyDesk - Create Scripts - Create StateType를 눌러 <span style=\"color: #dc9656\">**![StateType](https://mod-file.dn.nexoncdn.co.kr/storage/icons/workspace/icon_state_type.png \"StateType\") BrokenBox**</span>를 생성합니다. 새로운 BrokenBox에서 Broken 상태에 진입했을 때의 동작을 아래와 같이 작성합니다. \n`SpawnService:SpawnByModelId()`에서 불러올 모델의 ID는 Model_Apple입니다.\n\n    ```lua\n    Property:\n    boolean exitFlag = false\n    number timerId = 0\n    \n    Method:\n    void OnEnter()\n    {\n        self.exitFlag = false\n        self.timerId = _TimerService:SetTimerOnce(function() self.exitFlag = true end, 1.1)\n        \n        local spriteRenderer = self.ParentComponent.Entity.SpriteRendererComponent\n        spriteRenderer.SpriteRUID = \"76815f621e354f57b5adb5b9faaf9eb3\"  --BROKEN RUID\n        \n        _TimerService:SetTimerOnce(function() \n        \t_SpawnService:SpawnByModelId(\"model://4ac51a4c-ecf6-4ddf-b32a-516fc66234be\", \"Item\", self.ParentComponent.Entity.TransformComponent.Position + Vector3(0,0.12,0), self.ParentComponent.Entity.Parent) \n        end, 0.21) \n        \n        -- Model_Apple's model ID\n    }\n    ```\n\n4. `OnConditionCheck()`에서 다음 상태로 넘어갈 때와 상태가 종료될 때를 아래와 같이 작성합니다. \n\n   ```lua\n    boolean OnConditionCheck(string nextStateName)\n    {\n        return self.exitFlag\n    }\n    \n    void OnExit()\n    {\n        self.ParentComponent.Entity.SpriteRendererComponent.SpriteRUID = \"b871399ae18d41c4b76c2ae79feefa7d\" --IDLE RUID\n        _TimerService:ClearTimer(self.timerId)\n    }\n    ```\n\n5. 새로운 <span style=\"color: #dc9656\">**ItemBoxComponent**</span>를 생성하고, <span style=\"color: #dc9656\">**![Model](https://mod-file.dn.nexoncdn.co.kr/storage/icons/workspace/icon_model_no.png \"Model\") Model_Box**</span>에 추가합니다.\n<span style=\"color: #dc9656\">**BROKEN**</span> 상태를 새롭게 추가하고, BROKEN에서 DEAD로 상태 전이를 추가합니다.\n\n    ```lua\n    Method:\n    [server only]\n    void OnBeginPlay()\n    {\n        local state = self.Entity.StateComponent\n        \n        state:AddState(\"BROKEN\", BrokenBox)\n        state:AddCondition(\"BROKEN\", \"DEAD\")\n    }\n    ```\n\n6. <span style=\"color: #dc9656\">**ItemBoxComponent**</span>에서 상태가 변경될 때 발생하는 StateChangeEvent를 활용해 상자가 재등장하는 타이밍과 상태 전이 시의 엔티티 변화를 아래와 같이 작성합니다.\n\n    ```lua\n    Event Handler:\n    [self]\n    HandleStateChangeEvent(StateChangeEvent event)\n    {\n        --------------- Native Event Sender Info ----------------\n        -- Sender: StateComponent\n        -- Space: Server, Client\n        ---------------------------------------------------------\n        \n        -- Parameters\n        -- local CurrentStateName = event.CurrentStateName\n        -- local PrevStateName = event.PrevStateName\n        ---------------------------------------------------------\n        \n        -- There's no BROKEN state on client side of StateComponent.\n        if self:IsServer() then\n        \tif CurrentStateName == \"HIT\" then\n        \t\tself.Entity.StateComponent:ChangeState(\"BROKEN\")\n        \telseif CurrentStateName == \"DEAD\" then\n        \t\t_TimerService:SetTimerOnce(function() self.Entity.StateComponent:ChangeState(\"IDLE\") end, 5)\n        \tend\n        else\n        \tif CurrentStateName == \"IDLE\" then\n        \t\tself.Entity.SpriteRendererComponent.Color.a = 1\n        \tend\n        end\n    }\n    ```\n\n7. 애니메이션 재생이 끝난 후 보이지 않게 하고 싶다면 <span style=\"color: #dc9656\">**ItemBoxComponent**</span>에서 SpriteAnimPlayerEndEvent를 활용해 마지막 프레임을 투명하게 처리할 수 있습니다.\n\n    ```lua\n    [self]\n    HandleSpriteAnimPlayerEndFrameEvent(SpriteAnimPlayerEndFrameEvent event)\n    {\n        --------------- Native Event Sender Info ----------------\n        -- Sender: ClimbableSpriteRendererComponent\n        -- Space: Client\n        ---------------------------------------------------------\n        -- Sender: SpriteRendererComponent\n        -- Space: Client\n        ---------------------------------------------------------\n        \n        -- Parameters\n        -- local FrameIndex = event.FrameIndex\n        -- local ReversePlaying = event.ReversePlaying\n        -- local TotalFrameCount = event.TotalFrameCount\n        -- local AnimPlayer = event.AnimPlayer\n        ---------------------------------------------------------\n        \n        if TotalFrameCount > 1 then\n        \tself.Entity.SpriteRendererComponent.Color.a = 0 \n        end\n    }\n    ```\n\n><span style=\"color: #b8b8b8\">**더 알아보기**\n> 이 예제처럼 사과가 튀어 오르는 느낌을 주고 싶다면, Modle_Apple에 새로운 스크립트 컴포넌트를 추가하고, `TweenLogic:MakeTween()`을 활용해 보세요.</span>\n\n\n##### 참고 가이드\n* [아바타 애니메이션 제어하기](/docs/?postId=545{\"target\":\"_self\"})"
+  },
+  "upper": [
+    {
+      "id": 1,
+      "categoryContent": {
+        "id": 4,
+        "language": "KO",
+        "title": "가이드"
+      },
+      "urlPath": "docs"
+    },
+    {
+      "id": 19,
+      "parentId": 1,
+      "categoryContent": {
+        "id": 35,
+        "language": "KO",
+        "title": "기본 제작 가이드"
+      }
+    },
+    {
+      "id": 32,
+      "parentId": 19,
+      "categoryContent": {
+        "id": 61,
+        "language": "KO",
+        "title": "게임 로직/시스템"
+      }
+    },
+    {
+      "id": 734,
+      "parentId": 32,
+      "categoryContent": {
+        "id": 1458,
+        "language": "KO",
+        "title": "게임 로직"
+      }
+    }
+  ]
+}

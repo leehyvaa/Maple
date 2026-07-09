@@ -1,0 +1,72 @@
+{
+  "capturedAt": "2026-07-09T18:55:06.486Z",
+  "node": {
+    "id": 1144,
+    "parentId": 1147,
+    "order": 3,
+    "title": "애니메이션 재생",
+    "categoryContent": {
+      "id": 2277,
+      "language": "KO",
+      "title": "애니메이션 재생"
+    },
+    "isExistChild": false,
+    "isInitialOpen": false,
+    "urlPath": null,
+    "depth": 3,
+    "navPath": [
+      "응용 제작 가이드",
+      "UI에서 아바타 애니메이션 재생하기",
+      "애니메이션 재생"
+    ],
+    "sourceUrl": "https://maplestoryworlds-creators.nexon.com/ko/docs/?postId=1144"
+  },
+  "id": 1144,
+  "parentId": 1147,
+  "categoryContent": {
+    "id": 2277,
+    "language": "KO",
+    "title": "애니메이션 재생"
+  },
+  "content": {
+    "id": 19472,
+    "created": {
+      "at": 1757921918474
+    },
+    "modified": {
+      "at": 1763378111343
+    },
+    "language": "KO",
+    "info": "",
+    "content": "# 학습 과정 소개\n무기 버튼을 누르면 아바타가 공격 스킬을 재생하도록 만들어 봅시다.\n\n![1](https://mod-file.dn.nexoncdn.co.kr/bbs/17086569133259c569b2e82a6422db00fefac10a10c1c.gif \"1\")\n\n# ActionNameStruct 만들기\n1. **Workspace - MyDesk - Create Scripts - Create StructType**에서 **ActionNameStruct**를 생성합니다.\n2. **CoreActionName, PartsActionName** 프로퍼티를 추가합니다.\n    \n    ```lua\n    Property:\n    string CoreActionName = \"\"\n    string PartsActionName = \"\"\n    ```\n    \n# ActionNameLogic 만들기\n1. 새로운 **ActionNameLogic**을 추가합니다.\n2. **AttackActionType_OneHand_Names, AttackActionType_TwoHand_Names, AttackActionType_StaffWand_Names, AttackActionType_Bow_Names** 프로퍼티를 추가합니다.\n\n    ```lua\n    Property:\n    [None]\n    table AttackActionType_OneHand_Names = {}\n    [None]\n    table AttackActionType_TwoHand_Names = {}\n    [None]\n    table AttackActionType_StaffWand_Names = {}\n    [None]\n    table AttackActionType_Bow_Names = {}\n    ```\n\n3. `OnBeginPlay()` 함수를 추가하고, 무기마다 필요한 상태를 지정해 아래와 같이 작성합니다.\n\n    ```lua\n    Method:\n    [client only]\n    void OnBeginPlay ()\n    {\n        self.AttackActionType_OneHand_Names = {\"swingO1\",\"swingO2\",\"swingO3\",\"stabO1\",\"stabO2\"}\n        self.AttackActionType_TwoHand_Names = {\"swingT1\",\"swingT2\",\"swingT3\",\"stabO1\",\"stabO2\"}\n        self.AttackActionType_StaffWand_Names = {\"swingO2\", \"swingO1\",\"swingO3\"}\n        self.AttackActionType_Bow_Names = {\"swingT1\", \"swingT3\",\"shoot1\"}\n    }\n    ```\n\n5. `GetRandomButValidName()` 함수를 생성합니다. `UtillLogic`을 활용해 상태를 무작위로 호출할 수 있도록 아래와 같이 작성합니다.\n\n    ```lua\n    Method:\n    [client only]\n    string GetRandomButValidName (table randomNameTable)\n    {\n        local index = _UtilLogic:RandomIntegerRange(1, #randomNameTable)\n        return randomNameTable[index]\n    }\n    ```\n\n4. `GetActionNameDatas()` 함수를 생성합니다.\n\n    ```lua\n    [client only]\n    ActionNameStruct GetActionNameDatas (string dataID)\n    {\n        local randomName =\"\"\n     \n        if dataID == \"sword\" or dataID == \"dagger\"   then\n            randomName = self:GetRandomButValidName(self.AttackActionType_OneHand_Names)\n            local data = ActionNameStruct()\n            data.CoreActionName = randomName\n            data.PartsActionName = randomName\n            return data\n     \n        elseif dataID == \"bow\" then\n            randomName = self:GetRandomButValidName(self.AttackActionType_Bow_Names)\n            local data = ActionNameStruct()\n            data.CoreActionName = randomName\n            data.PartsActionName = randomName\n            return data\n     \n        elseif dataID == \"staff\" or dataID == \"wand\" then\n            randomName = self:GetRandomButValidName(self.AttackActionType_StaffWand_Names)\n            local data = ActionNameStruct()\n            data.CoreActionName = randomName\n            data.PartsActionName = randomName\n            return data\n     \n        elseif dataID == \"hammer\" then\n            randomName = self:GetRandomButValidName(self.AttackActionType_TwoHand_Names)\n            local data = ActionNameStruct()\n            data.CoreActionName = randomName\n            data.PartsActionName = randomName\n            return data\n        else\n            log_warning(\"dataID invalid\")\n            return nil\n        end\n    }\n    ```\n\n# UIWeaponSelectEvent 만들기\n1. **Workspace - MyDesk - Create Scripts - Create EventType**에서 **UIWeaponSelectEvent**를 생성합니다.\n2. **EventSender** 프로퍼티를 추가합니다.\n\n    ```lua\n    UIWeaponItemComponentRef EventSender = nil\n    ```\n\n# 버튼 기능 만들기\n1. **UIAvatarPreviewComponent**에 새로운 `OnSelectButton()` 함수를 생성합니다. **weaponItemComp, dataID** 매개변수를 추가합니다. SkillDatas의 정보를 가져올 수 있도록 아래와 같이 작성합니다.\n\n    ```lua\n    Method:\n    [client only]\n    void OnSelectButton (UIWeaponItemComponentRef weaponItemComp, string dataID)\n    {\n        self.Entity:SendEvent(UIWeaponSelectEvent(weaponItemComp))\n        \n        local row = self.SkillDatas:FindRow(\"dataID\", dataID)\n        \n        if row == nil then log_error(\"invalid dataID\") return end\n        \n        local id = row:GetItem(\"dataID\")\n        local weaponRUID = row:GetItem(\"weaponRUID\")\n        local is2handWeapon = row:GetItem(\"is2handWeapon\") == \"true\"\n    }\n    ```\n\n2. **UIWeaponItemComponent**에 **ButtonClickEvent**를 추가합니다. 버튼이 눌리면 `OnSelectButton()` 함수를 호출하도록 작성합니다.\n\n    ```lua\n    Event Handler:\n    [self]\n    HandleButtonClickEvent (ButtonClickEvent event)\n    {\n        --------------- Native Event Sender Info ----------------\n        -- Sender: ButtonComponent\n        -- Space: Client\n        ---------------------------------------------------------\n        \n        -- Parameters\n        local Entity = event.Entity\n        ---------------------------------------------------------\n        if Entity == self.Entity then\n        \tif self.AvatarPreviewRef ~= nil then\t\n        \t\tself.AvatarPreviewRef:OnSelectButton(self, self.DataID)\n        \tend\n        end\n    }\n    ```\n\n# 애니메이션 재생\n1. **UIAvatarPreviewComponent**에 새로운 **AvatarGUIRenderer** 프로퍼티를 생성합니다.\n\n    ```lua\n    Property:\n    [None]\n    AvatarGUIRendererComponent AvatarGUIRenderer = /ui/UIGroup/UIAvatarPreview/UIAvatarGUIRenderer\n    ```\n\n2.  새로운 함수 `SetAvatarAnimation()`을 추가하고, 매개변수로 **dataID, weaponRUID, is2handWeapon**을 추가합니다.\n무기 버튼을 누르면 상태를 **Attack**으로 변경하고, 아바타에게 무기를 장착합니다. 그리고 상태에 맞는 애니메이션을 재생하도록 아래와 같이 작성합니다.\n\n    ```lua\n    Method:\n    [client only]\n    void SetAvatarAnimation (string dataID, string weaponRUID, boolean is2handWeapon)\n    {\n        --  Avatar weapon equip\n        local costume = self.AvatarGUIRenderer.Entity.CostumeManagerComponent\n        if costume ~=  nil then\n        \n        \tlocal oneHandRUID = \"\"\n        \tlocal twoHandRUID = \"\"\n        \n        \tif is2handWeapon then\n        \t\ttwoHandRUID = weaponRUID\n        \telse\n        \t\toneHandRUID = weaponRUID\n        \tend\n        \n        \tcostume.CustomOneHandedWeaponEquip = oneHandRUID\n        \tcostume.CustomTwoHandedWeaponEquip = twoHandRUID\n        \t\n        end\n        \n        -- Avatar animation\n        local body = self.AvatarGUIRenderer:GetBodyEntity()\n        local names = _ActionNameLogic:GetActionNameDatas(dataID)\n        local event = ActionStateChangedEvent()\n        \n        event.CoreActionName = names.CoreActionName\n        event.PartsActionName = names.PartsActionName\n        \n        event.PlayRate = 1\n        event.PlayType = SpriteAnimClipPlayType.Onetime\n        \n        body:SendEvent(event)\n    }\n    ```\n    \n3. **UIAvatarPreviewComponent**의 `OnSelectButton()` 마지막에 `SetAvatarAnimation()` 함수를 호출하도록 아래와 같이 작성합니다.\n\n    ```lua\n    self:SetAvatarAnimation(id, weaponRUID, is2handWeapon)\n    ```\n\n\n4. **[시작]** 버튼을 누르고 UI를 켜봅시다. 오른쪽의 무기 버튼을 누르면 아바타가 무기를 장착하고, 공격 애니메이션을 무작위로 재생하는지 확인합니다."
+  },
+  "upper": [
+    {
+      "id": 1,
+      "categoryContent": {
+        "id": 4,
+        "language": "KO",
+        "title": "가이드"
+      },
+      "urlPath": "docs"
+    },
+    {
+      "id": 51,
+      "parentId": 1,
+      "categoryContent": {
+        "id": 99,
+        "language": "KO",
+        "title": "응용 제작 가이드"
+      }
+    },
+    {
+      "id": 1147,
+      "parentId": 51,
+      "categoryContent": {
+        "id": 2283,
+        "language": "KO",
+        "title": "UI에서 아바타 애니메이션 재생하기"
+      }
+    }
+  ]
+}

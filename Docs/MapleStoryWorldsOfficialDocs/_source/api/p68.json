@@ -1,0 +1,82 @@
+{
+  "capturedAt": "2026-07-09T18:55:06.486Z",
+  "node": {
+    "id": 68,
+    "parentId": 33,
+    "order": 1,
+    "title": "Data DB 저장 및 불러오기",
+    "categoryContent": {
+      "id": 132,
+      "language": "KO",
+      "title": "Data DB 저장 및 불러오기"
+    },
+    "isExistChild": false,
+    "isInitialOpen": false,
+    "urlPath": null,
+    "depth": 4,
+    "navPath": [
+      "기본 제작 가이드",
+      "데이터",
+      "DB",
+      "Data DB 저장 및 불러오기"
+    ],
+    "sourceUrl": "https://maplestoryworlds-creators.nexon.com/ko/docs/?postId=68"
+  },
+  "id": 68,
+  "parentId": 33,
+  "categoryContent": {
+    "id": 132,
+    "language": "KO",
+    "title": "Data DB 저장 및 불러오기"
+  },
+  "content": {
+    "id": 18957,
+    "created": {
+      "at": 1757921916788
+    },
+    "modified": {
+      "at": 1781061396253
+    },
+    "language": "KO",
+    "info": " ![custom](https://img.shields.io/static/v1?label=학습권장대상&message=Lv.3&color=orange \"학습 권장 대상은 레벨3입니다.\") ![custom](https://img.shields.io/static/v1?label=학습예상시간&message=45분&color=green \"학습 예상 시간은 45분입니다.\")",
+    "content": "# 학습 과정 소개 \n게임 중 변경된 데이터 값을 GlobalDataStorage에 저장하고 불러오는 방법에 대해 알아봅니다.\n\n# Data 생성 및 불러오기\nGlobalDataStorage는 데이터의 저장과 불러오기를 할 수 있는 \"보관소\"라 할 수 있습니다. 우리는 데이터베이스에서 데이터를 저장하거나 불러올 일이 있을 때 이 \"보관소\"를 이용하면 됩니다.\nGlobalDataStorage는 `_DataStorageService:GetGlobalDataStorage`를 통해 생성하거나 불러오기가 가능합니다. GetGlobalDataStorage에 매개 변수로 넘겨지는 name 값에 따라 GlobalDataStorage를 새로 생성하여 리턴하거나 이미 해당 name 값이 등록되어 있는 경우 이전에 생성했던 GlobalDataStorage를 리턴합니다. GlobalDataStorage는 name 값에 따라 여러 개로 생성할 수 있기 때문에, 데이터의 속성이나 용도에 따라 GlobalDataStorage를 구분하여 저장할 수 있습니다. 추가로 `_DataStorageService:GetGlobalDataStorage`는 Server Only 함수이므로, 데이터 불러오기는 서버 공간에서 하는 것이 좋습니다.\n```lua\nvoid FunctionExample()\n{\n    --데이터를 저장하기 위해 MyData라는 GlobalDataStorage를 생성\n    local MyData = _DataStorageService:GetGlobalDataStorage(\"MyData\") \n}\n```\n\n# Data 저장하기\n데이터의 저장은 GlobalDataStorage의 SetAsync를 활용해 할 수 있습니다.\n`SetAsync`는 매개 변수로 key와 value, 그리고 콜백 함수를 받는데, 저장할 데이터가 있으면 key와 value 매개 변수로 값을 넘겨 저장하게 됩니다.\nkey는 매번 변경되어 저장되는 value 값을 불러오기 위한 용도로 사용됩니다. 따라서 key 값으로는 프로퍼티 명이나 혹은 저장된 value 값이 의미하는 것으로 입력해 주는 것이 좋습니다. 예를 들어 power라는 프로퍼티(또는 스탯)의 값을 저장한다면 key에는 \"Power\"를, value에는 Power의 값을 스트링으로 변환하여 입력합니다. 만일 이전에 같은 key 값으로 저장된 적이 있으면, 현재 값을 이전 값에 덮어씌우게 됩니다. \n```lua\nProperty: \n[Sync]\nnumber Power = 100\n \nMethod: \n[server only]\nvoid SetData()\n{\n     local data = _DataStorageService:GetGlobalDataStorage(\"data\") \n     data:SetAsync(\"Power\", tostring(self.Power), nil) \n     --프로퍼티 Power의 값을 \"Power\"라는 키로 저장합니다. value값은 string으로 저장합니다.  \n}\n```\n<br>\n콜백 함수는 데이터가 저장되었을 때 호출되며, 매개 변수로는 errorCode와 key 값을 넘겨줍니다.\nSetAsync를 통한 데이터 저장은 비동기식으로 저장되기 때문에 SetAsync가 실행 중에 값이 저장되지 않습니다. 쉽게 말해 SetAsync는 값을 저장해달라고 요청을 보내는 것이고, 요청받은 DB는 이전에 들어온 요청들부터 순차적으로 저장을 하기 때문에 저장을 요청한 값이 실제로 어느 시점에 저장될지는 보장되지 않습니다. 이와 같은 경우에는 SetAsync 호출 뒤에 처리를 추가하는 것이 아니라, 콜백 함수를 매개 변수로 넘겨서 값이 저장된 시점에서의 처리를 진행하면 됩니다.\n콜백 함수의 매개 변수는 errorcode와 key를 받도록 되어있으며, 콜백 함수 호출 시 내부에서 매개 변수로 값을 넘겨줍니다. 만일 콜백 함수를 등록하지 않으려면 nil을 넘겨줍니다.\n\n```lua\nProperty: \n[Sync]\nnumber Power = 100\n\nMethod: \n[server only]\nvoid FunctionExample()\n{\n    -- SetAsync가 끝난 시점의 로그와 콜백 함수의 로그가 찍히는 시점을 비교해봅니다.\n    -- 콜백 함수는 실제로 값이 저장되는 시점에 호출되므로, 콜백 함수의 로그가 SetAsync가 완료된 후 찍힌 로그보다 늦게 출력됩니다.\n    local data = _DataStorageService:GetGlobalDataStorage(\"data\")\n    self.Power = 20\n    local callBack = function (errorcode, key)\n        log(key..\"값이 저장되었다.\")\n    end\n    data:SetAsync(\"Power\", tostring(self.Power), callBack)\n    log(\"SetAsync 완료\")\n}\n```\n\n# Data 불러오기\n`GetAsync`는 데이터를 불러오기 위한 함수로 value 값 저장 시 함께 저장된 key 값을 통해 value 값을 가져옵니다.\n이때 GetAsync도 SetAsync와 마찬가지로 key 값에 해당하는 value 값을 요청하게 되는데, 요청한 value 값을 함수 내에서 직접 리턴 받는 것이 아닌 GetAsync에 등록한 콜백 함수의 매개 변수로 key 값과 함께 들어옵니다. 이유는 GetAsync 역시 비동기식으로 동작을 하기 때문에 불러오기 요청을 보냈을 때 value 값을 언제 보내줄지는 보장되지 않기 때문입니다. 따라서 GetAsync는 value 값을 받았을 때의 처리가 꼭 필요하므로, SetAsync와는 달리 콜백 함수의 등록이 필요합니다.\n```lua\nProperty: \n[Sync]\nnumber Power = 0\n \nMethod: \n[server only]\nvoid OnBeginPlay()\n{\n    local data = _DataStorageService:GetGlobalDataStorage(\"Data\") \n    local callBack = function(errorcode, key, value) \n        if key == \"Power\" then \n            self.Power = tonumber(value)\n        end \n    end \n    data:GetAsync(\"Power\", callBack)\n}\n```\n<br>\n만일 key 값으로 저장된 value 값이 없을 때 불러오기를 하면 nil이 들어 옵니다. 따라서 불러오기 했을 때, value 값이 nil인지를 체크해서 저장되지 않은 값에 대한 처리를 할 수 있습니다.\n\n```lua\nProperty: \n[Sync]\nnumber Power = 0\n \nMethod: \n[server only]\nvoid OnBeginPlay()\n{\n    local data = _DataStorageService:GetGlobalDataStorage(\"Data\")\n    local callBack = function(errorcode, key, value)\n        --value가 nil일 경우의 처리를 추가합니다.\n        if value == nil then value = 0 end\n            if key == \"Power\" then\n                self.Power = tonumber(value)\n            end\n    end\n    data:GetAsync(\"Power\", callBack)\n}\n```\n# 데이터 스토리지 초기화\n테스트 플레이 중 저장된 데이터는 플레이를 종료해도 사라지지 않고 유지되는데, 이에 대한 초기화는 Setting - 만들기 - 데이터 스토리지 설정에서 할 수 있습니다.\n![2](https://mod-file.dn.nexoncdn.co.kr/bbs/1660722032532384ede92e4bb4644a4a4acbeed74af65.png \"2\")\n\n##### 참고 가이드\n* [DataStorage 활용하기](/docs/?postId=692{\"target\":\"_self\"})"
+  },
+  "upper": [
+    {
+      "id": 1,
+      "categoryContent": {
+        "id": 4,
+        "language": "KO",
+        "title": "가이드"
+      },
+      "urlPath": "docs"
+    },
+    {
+      "id": 19,
+      "parentId": 1,
+      "categoryContent": {
+        "id": 35,
+        "language": "KO",
+        "title": "기본 제작 가이드"
+      }
+    },
+    {
+      "id": 739,
+      "parentId": 19,
+      "categoryContent": {
+        "id": 1468,
+        "language": "KO",
+        "title": "데이터"
+      }
+    },
+    {
+      "id": 33,
+      "parentId": 739,
+      "categoryContent": {
+        "id": 63,
+        "language": "KO",
+        "title": "DB"
+      }
+    }
+  ]
+}

@@ -1,0 +1,82 @@
+{
+  "capturedAt": "2026-07-09T18:55:06.486Z",
+  "node": {
+    "id": 201,
+    "parentId": 732,
+    "order": 1,
+    "title": "엔티티를 탐색하는 EntityService",
+    "categoryContent": {
+      "id": 2132,
+      "language": "KO",
+      "title": "엔티티를 탐색하는 EntityService"
+    },
+    "isExistChild": false,
+    "isInitialOpen": false,
+    "urlPath": null,
+    "depth": 4,
+    "navPath": [
+      "기본 제작 가이드",
+      "객체 제어",
+      "심화",
+      "엔티티를 탐색하는 EntityService"
+    ],
+    "sourceUrl": "https://maplestoryworlds-creators.nexon.com/ko/docs/?postId=201"
+  },
+  "id": 201,
+  "parentId": 732,
+  "categoryContent": {
+    "id": 2132,
+    "language": "KO",
+    "title": "엔티티를 탐색하는 EntityService"
+  },
+  "content": {
+    "id": 19166,
+    "created": {
+      "at": 1757921917597
+    },
+    "modified": {
+      "at": 1763378090224
+    },
+    "language": "KO",
+    "info": "![custom](https://img.shields.io/static/v1?label=학습권장대상&message=Lv.2&color=orange \"학습 권장 대상은 레벨2입니다.\") ![custom](https://img.shields.io/static/v1?label=학습예상시간&message=60분&color=green \"학습 예상 시간은 60분입니다.\")",
+    "content": "# 학습 과정 소개\n월드를 제작하다 보면 특정 엔티티를 탐색하여 받아오거나, 혹은 관련 있는 여러 엔티티를 한 번에 받아야 하는 상황이 자주 발생합니다. 이럴 때 [**EntityService**](/apiReference/Services/EntityService{\"target\":\"_self\"})를 활용할 수 있습니다. **EntityService**는 엔티티 탐색, 삭제, 유효성 체크 등의 기능을 제공하고 있습니다.\n이번 과정에서는 **EntityService**에서 제공하는 기능의 사용법을 하나씩 알아보도록 하겠습니다.\n\n**테스트 환경**\n![01](https://mod-file.dn.nexoncdn.co.kr/bbs/16862117142285e8a5ff6889342debf36acfcd7fdccf4.png \"01\")\n**common**에 컴포넌트를 생성한 뒤 예제 코드를 넣고 테스트 해주시길 바랍니다.\n# Entity 탐색 함수\n**EntityService**에서는 8개의 엔티티를 탐색하는 함수를 제공합니다.\n각 함수는 월드 경로, 엔티티 ID, 모델 ID 등을 매개 변수로 전달 받고, 이를 통해 엔티티를 탐색하여 반환합니다.\n각 함수별 기능에 따라 개별 엔티티를 반환하거나 혹은 여러 엔티티를 반환하기도 합니다.\n#### GetEntityByPath()\n월드 상의 경로(path)와 일치하는 단일 엔티티를 반환하는 함수입니다.\n만일 월드 경로가 같은 엔티티가 2개 이상 존재하면 가장 먼저 찾은 엔티티를 반환합니다.\n따라서 **GetEntityByPath**는 월드 경로가 유니크한 엔티티를 탐색할 때 사용하는 것을 권장합니다.\n**worldPath**는 **Hierarchy**의 각 엔티티 콘텍스트 메뉴에서 **Copy Entity Path**로 가져올 수 있습니다.\n![1](https://mod-file.dn.nexoncdn.co.kr/bbs/1686210532005a4a5c0075ed74dfd84667cb938b58532.png \"1\")\n<br>\n```lua\nvoid GetEntityByPathExample()\n{\n    local entity = _EntityService:GetEntityByPath(\"/maps/map01/npc-320_1\")\n    local uiEntity = _EntityService:GetEntityByPath(\"/ui/DefaultGroup/Image_1\")\n    \n    log(entity.Name)\n    log(uiEntity.Name)\n}\n```\n#### GetEntitiesByPath()\n매개 변수로 전달한 월드 경로와 일치하는 모든 엔티티를 반환하는 함수입니다.\n만일 찾고자 하는 엔티티가 여러 개이고, 해당 엔티티들이 같은 월드 경로를 갖고 있을 때 사용합니다. 예를 들어 탄막 슈팅 게임에서 생성된 수많은 총알 엔티티와 같이 같은 이름으로 생성된 모든 엔티티를 받아오고 싶을 때 사용하면 효과적입니다.\n![2](https://mod-file.dn.nexoncdn.co.kr/bbs/16862119603211b489e0a3c2e42dc91e46ea4837b80f8.png \"2\")\n<br>\n```lua\nvoid GetEntitiesByPathExample()\n{\n    local entityArray = _EntityService:GetEntitiesByPath(\"/maps/map01/Bullet\")\n    \n    for i, entity in pairs(entityArray) do\n        log(entity.Name)\n    end\n}\n```\n#### GetEntity()\n매개 변수로 받은 엔티티 ID와 일치하는 엔티티를 반환합니다.\n위와 같이 같은 이름의 엔티티가 여러 개 있는 상황에서 원하는 엔티티 하나만 받아오고 싶을 때 사용하면 효과적입니다.\n엔티티 ID는 **Hierarchy**의 해당 엔티티 콘텍스트 메뉴에서 **Copy Entity ID**로 가져오거나, 스크립트에서 엔티티 ID를 받아올 수도 있습니다.\n![3](https://mod-file.dn.nexoncdn.co.kr/bbs/16862106228295b326090f635424abcc59cf1e2980a19.png \"3\")\n<br>\n```lua\nvoid GetEntityExample()\n{\n    local bulletEntity = _EntityService:GetEntityByPath(\"/maps/map01/Bullet\")\n    local bulletEntityId = bulletEntity.Id\n    \n    local bulletEntityById = _EntityService:GetEntity(bulletEntityId)\n    \n    if bulletEntity == bulletEntityById then\n        log(bulletEntity.Id)\n    end\n}\n```\n#### GetEntitiesSpawnedByModelId()\n모델 ID와 일치하는 모델로부터 생성된 모든 엔티티를 반환합니다.\n다음과 같이 수많은 엔티티가 배치된 상황에서 NPC와 같이 동일 모델로부터 생성된 모든 엔티티를 받고 싶을 때 유용하게 사용됩니다.\n![4](https://mod-file.dn.nexoncdn.co.kr/bbs/1635310632309132b8a9defb34af18a8bd72812a72a56.png \"4\")\n<br>\n특정 엔티티에 접근하여 모델을 받은 뒤, 해당 모델로부터 생성된 모든 엔티티를 받을 수 있습니다.\n```lua\nvoid GetEntitiesSpawnedByModelIdExample()\n{\n    local modelId = _EntityService:GetEntityByPath(\"/maps/map02/npc-5396_1\").Model.BaseModelId\n    \n    local entities = _EntityService:GetEntitiesSpawnedByModelId(modelId)\n    \n    for i, v in pairs(entities) do\n        log(v.Name)\n    end\n}\n```\n#### GetEntitiesSpawnedByModel()\n매개 변수로 전달한 모델로부터 생성된 모든 엔티티를 반환합니다.\n많은 엔티티가 배치된 상황에서 동일 모델로부터 생성된 모든 엔티티를 받고 싶을 때 유용하게 사용됩니다.\n```lua\nvoid GetEntitiesSpawnedByModelExample()\n{\n    local model = _EntityService:GetEntityByPath(\"/maps/map02/npc-5396_1\").Model\n    \n    local entities = _EntityService:GetEntitiesSpawnedByModel(model)\n    \n    for i, entity in pairs(entities) do\n        log(entity.Name)\n    end\n}\n```\n#### GetSameModelEntities(Entity entity)\n매개 변수로 전달한 엔티티의 원형 모델로부터 생성된 모든 엔티티를 반환합니다.\n```lua\nvoid GetSameModelEntitiesExample()\n{\n    local templateEntity = _EntityService:GetEntityByPath(\"/maps/map02/npc-5396_1\")\n    \n    local entities = _EntityService:GetSameModelEntities(templateEntity)\n    \n    for i, entity in pairs(entities) do\n        log(entity.Name)\n    end\n}\n```\n#### GetEntityByTag()\n매개 변수로 전달한 태그 값과 일치하는 모든 엔티티를 반환합니다.\n태그는 **TagComponent**를 통해 설정할 수 있습니다. 한 엔티티에 여러 개의 태그를 설정할 수 있는데, 이중 일치하는 태그가 하나라도 있다면 해당 엔티티를 반환합니다.\n만일 다수의 엔티티가 같은 태그로 설정되어 있다면, 가장 먼저 찾은 엔티티만 반환합니다. 따라서 **GetEntityByTag**는 유니크한 태그를 가진 엔티티를 탐색할 때 사용하는 것을 권장합니다.\n![5](https://mod-file.dn.nexoncdn.co.kr/bbs/168621240536469fbf1de6ee5420083d94f7cf1b1a48c.png \"5\")\n```lua\nvoid GetEntityByTagExample()\n{\n    local entity = _EntityService:GetEntityByTag(\"FlayingMonster\")\n    \n    log(entity.Name)\n}\n```\n#### GetEntitiesByTag()\n매개 변수로 전달한 태그 값과 일치하는 모든 엔티티를 반환합니다.\n만일 수많은 엔티티가 있는 상황에서 특정 태그 값으로 설정된 엔티티를 모두 받아오고 싶을 때 사용하면 좋습니다.\n```lua\nvoid GetEntitiesByTagExample()\n{\n    local monsterEntities = _EntityService:GetEntitiesByTag(\"Monster\")\n    \n    for i, monsterEntity in pairs(monsterEntities) do\n        log(monsterEntity.Name)\n    end\n}\n```\n# 엔티티 삭제와 유효성 체크\n**EnitiyService**에서는 엔티티를 삭제하는 함수와 엔티티의 삭제 여부, 즉 엔티티가 현재 유효한 상태인지를 체크하는 함수를 함께 제공하고 있습니다.\n#### Destroy()\n매개 변수로 전달한 엔티티를 삭제합니다.\n```lua\nvoid DestroyExample()\n{\n    local entity = _EntityService:GetEntityByPath(\"/maps/map01/Monster1_1\")\n    _EntityService:Destroy(entity)\n    \n    if isvalid(entity) == false then\n        log(\"Entity is destroyed\")\n    end\n}\n```\n<br>\n꼭 `EntityService:Destroy`를 사용하지 않고도, 엔티티의 `Destroy` 함수로 같은 기능을 수행할 수 있습니다.\n```lua\nvoid DestroyExample()\n{\n    local entity = _EntityService:GetEntityByPath(\"/maps/map01/Monster1_1\")\n    entity:Destroy()\n    \n    if isvalid(entity) == false then\n        log(\"Entity is destroyed\")\n    end\n}\n```\n#### IsValid()\n매개 변수로 전달한 엔티티가 현재 삭제되었는지를 확인하는 함수입니다.\n물론 해당 엔티티가 존재하는지는 nil로도 확인할 수 있습니다. 하지만 존재했던 엔티티가 삭제되었는지 nil로 확인하는 것은 다소 불안정하기 때문에 nil보다는 `IsValid` 함수로 확인하는 것을 권장합니다.\n```lua\nvoid IsValidExample()\n{\n    local entity = _EntityService:GetEntityByPath(\"/maps/map01/Monster1_1\")\n    _EntityService:Destroy(entity)\n    \n    if _EntityService:IsValid(entity) == false then\n        log(\"Entity is destroyed\")\n    end\n}\n```\n<br>\n`EntityService:IsValid`는 `isvalid` 함수로 대체할 수 있습니다.\n```lua\nvoid IsvalidExample()\n{\n    local entity = _EntityService:GetEntityByPath(\"/maps/map01/Monster1_1\")\n    _EntityService:Destroy(entity)\n    \n    if isvalid(entity) == false then\n        log(\"Entity is destroyed\")\n    end\n}\n```\n# 엔티티 생성 삭제 이벤트\n엔티티를 생성 또는 삭제할 때, **EntityService**에서 엔티티 생성 및 삭제 이벤트가 발생합니다.\n각 이벤트 핸들러는 스크립트 에디터의 **Entity Event Handler**에서 추가할 수 있습니다.\n![6](https://mod-file.dn.nexoncdn.co.kr/bbs/16375674646750c2640d5e2294eed9051622d33acc09f.png \"6\")\n<br>\n이벤트 핸들러를 추가한 뒤 이벤트 센더가 **EntityService**인지 확인합니다.\n![7](https://mod-file.dn.nexoncdn.co.kr/bbs/1637567490394c7e585c8bc1e4288a36d0cd99d7aa9dc.png \"7\")\n<br>\n#### EntityCreateEvent\n엔티티가 생성될 때 발생하는 이벤트입니다.\n**Entity Event Handler**에서 핸들러를 추가할 수 있습니다.\n이벤트 핸들러의 매개 변수로 이벤트가 전송되며, 이벤트에는 생성된 엔티티가 정보가 포함되어 있습니다.\n```lua\nMethod:\n[server only]\nvoid OnBeginPlay()\n{\n    local monsterTemplate = _EntityService:GetEntityByPath(\"/maps/map01/monster-1\")\n\n    -- \"spawnedMonster\"라는 이름의 몬스터 엔티티 스폰\n    _SpawnService:SpawnByEntityTemplate(monsterTemplate, \"spawnedMonster\", Vector3(0,0,0), true, true, true, true)\n}\n\nEvent Handler:\n[service: EntityService]\nHandleEntityCreateEvent (EntityCreateEvent event)\n{\n    -- Parameters\n    local Entity = event.Entity\n    --------------------------------------------------------\n    \n    -- OnBeginPlay에서 생성한 엔티티만 출력하도록 합니다.\n    if Entity.Name ~= \"spawnedMonster\" then\n    \treturn\t\n    end\n    \n    log(Entity.Name) -- 'spawnedMonster'로 출력되는지 확인\n}\n```\n#### EntityDestroyEvent\n엔티티가 삭제될 때 발생하는 이벤트입니다.\n**Entity Event Handler**에서 핸들러를 추가할 수 있습니다.\n이벤트 핸들러의 매개 변수로 이벤트가 전송되며, 이벤트에는 삭제 대기 중인 엔티티가 정보가 포함되어 있습니다.\n```lua\nMethod:\n[server only]\nvoid OnBeginPlay()\n{\n    local monsterTemplate = _EntityService:GetEntityByPath(\"/maps/map01/monster-1\")\n    \n    -- \"spawnedMonster\"라는 이름의 몬스터 엔티티 스폰\n    local spawnedEntity = _SpawnService:SpawnByEntityTemplate(monsterTemplate, \"spawnedMonster\", Vector3(0,0,0), true, true, true, true)\n    \n    local callBack = function()\n    _EntityService:Destroy(spawnedEntity)\n    end\n    \n    _TimerService:SetTimerOnce(callBack, 5) -- 5초 뒤 스폰한 엔티티를 삭제합니다.\n}\n    \nEvent Handler:\n[service: EntityService]\nHandleEntityCreateEvent(EntityCreateEvent event)\n{\n    -- Parameters\n    local Entity = event.Entity\n    --------------------------------------------------------\n    \n    -- OnBeginPlay에서 생성한 엔티티만 출력하도록 합니다.\n    if Entity.Name ~= \"spawnedMonster\" then\n    \treturn\t\n    end\n    \n    log(\"CreatedEntity : \"..Entity.Name) -- 'CreatedEntity : spawnedMonster'로 출력되는지 확인\n}\n\n[service: EntityService]\nHandleEntityDestroyEvent(EntityDestroyEvent event)\n{\n    -- Parameters\n    local Entity = event.Entity\n    --------------------------------------------------------\n    \n    -- OnBeginPlay에서 생성한 엔티티만 출력하도록 합니다.\n    if Entity.Name ~= \"spawnedMonster\" then\n    \treturn\t\n    end\n    \n    log(\"DestroyedEntity : \"..Entity.Name) -- 'DestroyedEntity : spawnedMonster'로 출력되는지 확인\n}\n```"
+  },
+  "upper": [
+    {
+      "id": 1,
+      "categoryContent": {
+        "id": 4,
+        "language": "KO",
+        "title": "가이드"
+      },
+      "urlPath": "docs"
+    },
+    {
+      "id": 19,
+      "parentId": 1,
+      "categoryContent": {
+        "id": 35,
+        "language": "KO",
+        "title": "기본 제작 가이드"
+      }
+    },
+    {
+      "id": 730,
+      "parentId": 19,
+      "categoryContent": {
+        "id": 1450,
+        "language": "KO",
+        "title": "객체 제어"
+      }
+    },
+    {
+      "id": 732,
+      "parentId": 730,
+      "categoryContent": {
+        "id": 1454,
+        "language": "KO",
+        "title": "심화"
+      }
+    }
+  ]
+}

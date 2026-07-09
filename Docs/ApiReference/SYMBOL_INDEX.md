@@ -1,0 +1,634 @@
+# Symbol Index
+
+정확한 타입/서비스/이벤트 이름을 알 때 사용합니다.
+
+- [`AccountRegion`](api/enums/p1309--accountregion.md) · Enums · 7 members
+- [`AccountTrustLevel`](api/enums/p1139--accounttrustlevel.md) · Enums · 6 members
+- [`ActionNode`](api/misc/p1384--actionnode.md) · Misc · 5 members
+- [`ActionStateChangedEvent`](api/events/p401--actionstatechangedevent.md) · Events · 7 members
+- [`AIChaseComponent`](api/components/p335--aichasecomponent.md) · Components · 18 members
+- [`AIComponent`](api/components/p361--aicomponent.md) · Components · 13 members
+- [`AIWanderComponent`](api/components/p344--aiwandercomponent.md) · Components · 13 members
+- [`AlignmentType`](api/enums/p842--alignmenttype.md) · Enums · 18 members
+- [`AnimationClip`](api/misc/p669--animationclip.md) · Misc · 5 members
+- [`AnimationClipEvent`](api/events/p404--animationclipevent.md) · Events · 2 members
+- [`API Reference 가이드라인`](api/api-reference-가이드라인/p948--how-to-use-api-reference.md) · API Reference 가이드라인 · 0 members
+- [`AreaParticleComponent`](api/components/p769--areaparticlecomponent.md) · Components · 31 members
+- [`AreaParticleType`](api/enums/p843--areaparticletype.md) · Enums · 15 members
+- [`AttachedFreeformTypeOverlayLightInfo`](api/misc/p1359--attachedfreeformtypeoverlaylightinfo.md) · Misc · 14 members · type `Preview`
+- [`AttachedGlobalTypeOverlayLightInfo`](api/misc/p1358--attachedglobaltypeoverlaylightinfo.md) · Misc · 6 members · type `Preview`
+- [`AttachedSpotTypeOverlayLightInfo`](api/misc/p1360--attachedspottypeoverlaylightinfo.md) · Misc · 15 members · type `Preview`
+- [`AttachedSpriteTypeOverlayLightInfo`](api/misc/p1361--attachedspritetypeoverlaylightinfo.md) · Misc · 14 members · type `Preview`
+- [`AttackComponent`](api/components/p340--attackcomponent.md) · Components · 16 members
+- [`AttackEvent`](api/events/p467--attackevent.md) · Events · 2 members
+- [`AutomaticLayerOption`](api/enums/p955--automaticlayeroption.md) · Enums · 5 members
+- [`AvatarBodyActionElement`](api/misc/p1010--avatarbodyactionelement.md) · Misc · 4 members
+- [`AvatarBodyActionSelectorComponent`](api/components/p330--avatarbodyactionselectorcomponent.md) · Components · 8 members
+- [`AvatarFaceActionSelectorComponent`](api/components/p334--avatarfaceactionselectorcomponent.md) · Components · 8 members
+- [`AvatarGUIRendererComponent`](api/components/p954--avatarguirenderercomponent.md) · Components · 18 members
+- [`AvatarRendererComponent`](api/components/p350--avatarrenderercomponent.md) · Components · 21 members
+- [`AvatarStateAnimationComponent`](api/components/p596--avatarstateanimationcomponent.md) · Components · 15 members
+- [`AxisType`](api/enums/p844--axistype.md) · Enums · 4 members
+- [`BackgroundComponent`](api/components/p341--backgroundcomponent.md) · Components · 29 members
+- [`BackgroundType`](api/enums/p845--backgroundtype.md) · Enums · 8 members
+- [`BadgeGrade`](api/enums/p846--badgegrade.md) · Enums · 5 members
+- [`BadgeInfo`](api/misc/p626--badgeinfo.md) · Misc · 9 members
+- [`BadgeInfoPages`](api/misc/p627--badgeinfopages.md) · Misc · 3 members
+- [`BadgeService`](api/services/p299--badgeservice.md) · Services · 11 members
+- [`BadgeStatus`](api/enums/p847--badgestatus.md) · Enums · 7 members
+- [`BaseParticleComponent`](api/components/p770--baseparticlecomponent.md) · Components · 23 members · type `Abstract`
+- [`BasicParticleComponent`](api/components/p771--basicparticlecomponent.md) · Components · 29 members
+- [`BasicParticleType`](api/enums/p848--basicparticletype.md) · Enums · 60 members
+- [`BehaviourTreeStatus`](api/enums/p849--behaviourtreestatus.md) · Enums · 5 members
+- [`Blackboard`](api/misc/p1385--blackboard.md) · Misc · 24 members
+- [`BodyActionStateChangeEvent`](api/events/p408--bodyactionstatechangeevent.md) · Events · 6 members
+- [`BodyActionTypeChangeEvent`](api/events/p1167--bodyactiontypechangeevent.md) · Events · 6 members
+- [`BodyType`](api/enums/p850--bodytype.md) · Enums · 5 members
+- [`BoxShape`](api/misc/p628--boxshape.md) · Misc · 5 members
+- [`BTNode`](api/misc/p455--btnode.md) · Misc · 5 members
+- [`ButtonClickEditorEvent`](api/events/p420--buttonclickeditorevent.md) · Events · 2 members
+- [`ButtonClickEvent`](api/events/p398--buttonclickevent.md) · Events · 2 members
+- [`ButtonComponent`](api/components/p339--buttoncomponent.md) · Components · 21 members
+- [`ButtonPressedEvent`](api/events/p395--buttonpressedevent.md) · Events · 1 members
+- [`ButtonState`](api/enums/p851--buttonstate.md) · Enums · 7 members
+- [`ButtonStateChangeEditorEvent`](api/events/p396--buttonstatechangeeditorevent.md) · Events · 2 members
+- [`ButtonStateChangeEvent`](api/events/p400--buttonstatechangeevent.md) · Events · 2 members
+- [`CameraBlendType`](api/enums/p852--camerablendtype.md) · Enums · 9 members
+- [`CameraComponent`](api/components/p351--cameracomponent.md) · Components · 24 members
+- [`CameraService`](api/services/p314--cameraservice.md) · Services · 20 members
+- [`CameraSwitchEvent`](api/events/p468--cameraswitchevent.md) · Events · 3 members
+- [`CameraZoomEndEvent`](api/events/p601--camerazoomendevent.md) · Events · 2 members
+- [`CanvasGroupComponent`](api/components/p333--canvasgroupcomponent.md) · Components · 8 members
+- [`ChangedLookAtEvent`](api/events/p413--changedlookatevent.md) · Events · 2 members
+- [`ChangedMovementInputEvent`](api/events/p602--changedmovementinputevent.md) · Events · 2 members
+- [`ChatBalloonComponent`](api/components/p356--chatballooncomponent.md) · Components · 23 members
+- [`ChatBalloonEvent`](api/events/p403--chatballoonevent.md) · Events · 4 members
+- [`ChatComponent`](api/components/p332--chatcomponent.md) · Components · 13 members
+- [`ChatEvent`](api/events/p603--chatevent.md) · Events · 4 members
+- [`ChildAlignmentType`](api/enums/p1123--childalignmenttype.md) · Enums · 11 members
+- [`CircleShape`](api/misc/p629--circleshape.md) · Misc · 3 members
+- [`ClimbableComponent`](api/components/p337--climbablecomponent.md) · Components · 13 members
+- [`ClimbableSpriteRendererComponent`](api/components/p377--climbablespriterenderercomponent.md) · Components · 29 members
+- [`ClimbableType`](api/enums/p853--climbabletype.md) · Enums · 4 members
+- [`ClimbPauseEvent`](api/events/p393--climbpauseevent.md) · Events · 1 members
+- [`ColliderType`](api/enums/p854--collidertype.md) · Enums · 6 members
+- [`CollisionGroup`](api/misc/p797--collisiongroup.md) · Misc · 2 members
+- [`CollisionMapService`](api/misc/p630--collisionmapservice.md) · Misc · 2 members · type `Deprecated`
+- [`CollisionService`](api/services/p297--collisionservice.md) · Services · 10 members
+- [`CollisionSimulator`](api/misc/p631--collisionsimulator.md) · Misc · 29 members
+- [`Color`](api/misc/p1014--color.md) · Misc · 41 members
+- [`Component`](api/components/p342--component.md) · Components · 5 members
+- [`ComponentEnabledInHierarchyChangedEvent`](api/events/p1326--componentenabledinhierarchychangedevent.md) · Events · 4 members
+- [`ComponentRef`](api/misc/p655--componentref.md) · Misc · 4 members
+- [`Components`](api/components/p317--components.md) · Components · 0 members
+- [`CompositeNode`](api/misc/p454--compositenode.md) · Misc · 10 members · type `Abstract`
+- [`ConditionType`](api/misc/p1394--modconditiontype.md) · Misc · 1 members
+- [`CoordinateType`](api/enums/p855--coordinatetype.md) · Enums · 4 members
+- [`CostumeManagerComponent`](api/components/p384--costumemanagercomponent.md) · Components · 29 members
+- [`CreatorDataStorage`](api/misc/p701--creatordatastorage.md) · Misc · 35 members
+- [`CreatorDataStoragePages`](api/misc/p1371--creatordatastoragepages.md) · Misc · 4 members
+- [`CursorLockMode`](api/enums/p856--cursorlockmode.md) · Enums · 5 members
+- [`CustomFootholdComponent`](api/components/p331--customfootholdcomponent.md) · Components · 13 members
+- [`DamageSkinComponent`](api/components/p338--damageskincomponent.md) · Components · 5 members
+- [`DamageSkinService`](api/services/p300--damageskinservice.md) · Services · 9 members · type `Abstract`
+- [`DamageSkinSettingComponent`](api/components/p352--damageskinsettingcomponent.md) · Components · 12 members
+- [`DamageSkinSpawnerComponent`](api/components/p362--damageskinspawnercomponent.md) · Components · 6 members
+- [`DamageSkinTextType`](api/enums/p857--damageskintexttype.md) · Enums · 7 members
+- [`DamageSkinTweenType`](api/enums/p858--damageskintweentype.md) · Enums · 8 members
+- [`DataRef`](api/misc/p634--dataref.md) · Misc · 3 members
+- [`DataService`](api/services/p298--dataservice.md) · Services · 9 members
+- [`DataStorage`](api/misc/p632--datastorage.md) · Misc · 4 members · type `Deprecated`
+- [`DataStorageItem`](api/misc/p702--datastorageitem.md) · Misc · 2 members
+- [`DataStorageItemPages`](api/misc/p703--datastorageitempages.md) · Misc · 4 members
+- [`DataStorageKeyInfo`](api/misc/p704--datastoragekeyinfo.md) · Misc · 5 members
+- [`DataStorageService`](api/services/p309--datastorageservice.md) · Services · 33 members
+- [`DataStorageVersionInfo`](api/misc/p705--datastorageversioninfo.md) · Misc · 2 members
+- [`DataStorageVersionPages`](api/misc/p706--datastorageversionpages.md) · Misc · 4 members
+- [`DateTime`](api/misc/p695--datetime.md) · Misc · 31 members
+- [`DayOfWeekType`](api/enums/p1124--dayofweektype.md) · Enums · 9 members
+- [`DeadEvent`](api/events/p415--deadevent.md) · Events · 1 members
+- [`DefaultUserEnterLeaveLogic`](api/logics/p650--defaultuserenterleavelogic.md) · Logics · 9 members
+- [`DestroyMapleCostumeEvent`](api/events/p958--destroymaplecostumeevent.md) · Events · 1 members
+- [`Dictionary<K,V>`](api/misc/p1011--dictionary-2.md) · Misc · 10 members
+- [`DirectionSynchronizerComponent`](api/components/p349--directionsynchronizercomponent.md) · Components · 5 members
+- [`DistanceJoint`](api/misc/p798--distancejoint.md) · Misc · 7 members
+- [`DistanceJointComponent`](api/components/p772--distancejointcomponent.md) · Components · 13 members
+- [`Division`](api/enums/p1306--division.md) · Enums · 7 members
+- [`DragMode`](api/enums/p859--dragmode.md) · Enums · 5 members
+- [`DynamicMapResultCode`](api/enums/p1310--dynamicmapresultcode.md) · Enums · 12 members
+- [`DynamicMapService`](api/services/p1311--dynamicmapservice.md) · Services · 8 members
+- [`EaseType`](api/enums/p860--easetype.md) · Enums · 43 members
+- [`EditorService`](api/services/p312--editorservice.md) · Services · 45 members
+- [`EffectService`](api/services/p304--effectservice.md) · Services · 8 members · type `Abstract`
+- [`EmotionalType`](api/enums/p861--emotionaltype.md) · Enums · 27 members
+- [`EnterEditorEvent`](api/events/p402--entereditorevent.md) · Events · 1 members
+- [`EnterPlayEvent`](api/events/p608--enterplayevent.md) · Events · 1 members
+- [`Entity`](api/misc/p320--entity.md) · Misc · 70 members
+- [`EntityAddChildrenEvent`](api/events/p514--entityaddchildrenevent.md) · Events · 3 members
+- [`EntityBeginPlayEvent`](api/events/p502--entitybeginplayevent.md) · Events · 2 members
+- [`EntityChangedParentEvent`](api/events/p495--entitychangedparentevent.md) · Events · 4 members
+- [`EntityConstructEvent`](api/events/p503--entityconstructevent.md) · Events · 2 members
+- [`EntityCreateEditorEvent`](api/events/p609--entitycreateeditorevent.md) · Events · 2 members
+- [`EntityCreateEvent`](api/events/p397--entitycreateevent.md) · Events · 2 members
+- [`EntityDeleteEditorEvent`](api/events/p610--entitydeleteeditorevent.md) · Events · 2 members
+- [`EntityDeselectEditorEvent`](api/events/p414--entitydeselecteditorevent.md) · Events · 2 members
+- [`EntityDestroyEvent`](api/events/p422--entitydestroyevent.md) · Events · 2 members
+- [`EntityEnabledInHierarchyChangedEvent`](api/events/p1205--entityenabledinhierarchychangedevent.md) · Events · 3 members
+- [`EntityEndPlayEvent`](api/events/p516--entityendplayevent.md) · Events · 2 members
+- [`EntityEventType`](api/events/p611--entityeventtype.md) · Events · 1 members · type `Abstract`
+- [`EntityFinishedConstructEvent`](api/events/p496--entityfinishedconstructevent.md) · Events · 2 members
+- [`EntityFirstSpawnInEditModeEvent`](api/events/p517--entityfirstspawnineditmodeevent.md) · Events · 4 members
+- [`EntityMapChangedEvent`](api/events/p521--entitymapchangedevent.md) · Events · 4 members
+- [`EntityPostAddOriginComponentsEvent`](api/events/p515--entitypostaddorigincomponentsevent.md) · Events · 2 members
+- [`EntityPostApplyChangedPropertiesEvent`](api/events/p504--entitypostapplychangedpropertiesevent.md) · Events · 2 members
+- [`EntityPostAttachEntityEvent`](api/events/p518--entitypostattachentityevent.md) · Events · 3 members
+- [`EntityPostChangedPathEvent`](api/events/p499--entitypostchangedpathevent.md) · Events · 3 members
+- [`EntityPostDeserializeComponentsEvent`](api/events/p523--entitypostdeserializecomponentsevent.md) · Events · 2 members
+- [`EntityPostFillOriginPropertiesEvent`](api/events/p508--entitypostfilloriginpropertiesevent.md) · Events · 2 members
+- [`EntityPostInitAdditionalComponentsEvent`](api/events/p519--entitypostinitadditionalcomponentsevent.md) · Events · 2 members
+- [`EntityPostInitSyncedEvent`](api/events/p522--entitypostinitsyncedevent.md) · Events · 2 members
+- [`EntityPostInitSyncEvent`](api/events/p505--entitypostinitsyncevent.md) · Events · 2 members
+- [`EntityPostModelSetEvent`](api/events/p527--entitypostmodelsetevent.md) · Events · 3 members
+- [`EntityPostOriginSetEvent`](api/events/p513--entitypostoriginsetevent.md) · Events · 3 members
+- [`EntityPostTransformInitEvent`](api/events/p510--entityposttransforminitevent.md) · Events · 2 members
+- [`EntityPreAddOriginComponentsEvent`](api/events/p497--entitypreaddorigincomponentsevent.md) · Events · 4 members
+- [`EntityPreApplyChangedPropertiesEvent`](api/events/p520--entitypreapplychangedpropertiesevent.md) · Events · 2 members
+- [`EntityPreAttachEntityEvent`](api/events/p507--entitypreattachentityevent.md) · Events · 2 members
+- [`EntityPreDeserializeComponentsEvent`](api/events/p501--entitypredeserializecomponentsevent.md) · Events · 2 members
+- [`EntityPreFillOriginPropertiesEvent`](api/events/p512--entityprefilloriginpropertiesevent.md) · Events · 3 members
+- [`EntityPreInitAdditionalComponentsEvent`](api/events/p509--entitypreinitadditionalcomponentsevent.md) · Events · 3 members
+- [`EntityPreInitSyncEvent`](api/events/p500--entitypreinitsyncevent.md) · Events · 2 members
+- [`EntityPreModelSetEvent`](api/events/p524--entitypremodelsetevent.md) · Events · 3 members
+- [`EntityPreOriginSetEvent`](api/events/p498--entitypreoriginsetevent.md) · Events · 3 members
+- [`EntityPreTransformInitEvent`](api/events/p506--entitypretransforminitevent.md) · Events · 2 members
+- [`EntityRef`](api/misc/p635--entityref.md) · Misc · 5 members
+- [`EntityRemoveChildrenEvent`](api/events/p525--entityremovechildrenevent.md) · Events · 3 members
+- [`EntitySaveLoadEvent`](api/events/p511--entitysaveloadevent.md) · Events · 3 members
+- [`EntitySelectEditorEvent`](api/events/p423--entityselecteditorevent.md) · Events · 2 members
+- [`EntityService`](api/services/p313--entityservice.md) · Services · 18 members · type `Abstract`
+- [`EntityVisibleInHierarchyChangedEvent`](api/events/p1201--entityvisibleinhierarchychangedevent.md) · Events · 3 members
+- [`EntityWorldChangedEvent`](api/events/p526--entityworldchangedevent.md) · Events · 4 members
+- [`EntryService`](api/services/p966--entryservice.md) · Services · 8 members
+- [`Enums`](api/enums/p826--enums.md) · Enums · 0 members
+- [`Environment`](api/misc/p478--environment.md) · Misc · 8 members
+- [`Error Level`](api/log-messages/p933--errorlevel.md) · Log Messages · 85 members
+- [`Events`](api/events/p391--events.md) · Events · 0 members
+- [`EventType`](api/events/p1006--eventtype.md) · Events · 0 members · type `Abstract`
+- [`ExitPopupClosedEvent`](api/events/p1204--exitpopupclosedevent.md) · Events · 1 members
+- [`ExitPopupOpenedEvent`](api/events/p1200--exitpopupopenedevent.md) · Events · 1 members
+- [`FaceActionStateChangeEvent`](api/events/p648--faceactionstatechangeevent.md) · Events · 2 members
+- [`FadeInEndEvent`](api/events/p1354--fadeinendevent.md) · Events · 1 members
+- [`FadeInStartEvent`](api/events/p1355--fadeinstartevent.md) · Events · 1 members
+- [`FadeOutEndEvent`](api/events/p1356--fadeoutendevent.md) · Events · 1 members
+- [`FadeOutStartEvent`](api/events/p1357--fadeoutstartevent.md) · Events · 1 members
+- [`FastColor`](api/misc/p1298--fastcolor.md) · Misc · 50 members
+- [`FastVector2`](api/misc/p1295--fastvector2.md) · Misc · 69 members
+- [`FastVector3`](api/misc/p1296--fastvector3.md) · Misc · 64 members
+- [`FillMethodType`](api/enums/p862--fillmethodtype.md) · Enums · 7 members
+- [`FontStyleType`](api/enums/p1169--fontstyletype.md) · Enums · 10 members
+- [`FontType`](api/enums/p863--fonttype.md) · Enums · 6 members
+- [`Foothold`](api/misc/p707--foothold.md) · Misc · 15 members
+- [`FootholdCollisionEvent`](api/events/p435--footholdcollisionevent.md) · Events · 7 members
+- [`FootholdComponent`](api/components/p336--footholdcomponent.md) · Components · 10 members
+- [`FootholdEnterEvent`](api/events/p698--footholdenterevent.md) · Events · 3 members
+- [`FootholdLeaveEvent`](api/events/p699--footholdleaveevent.md) · Events · 3 members
+- [`FreeformTypeOverlayLightInfo`](api/misc/p1362--freeformtypeoverlaylightinfo.md) · Misc · 14 members · type `Preview`
+- [`GizmoColliderChangedEvent`](api/events/p649--gizmocolliderchangedevent.md) · Events · 1 members
+- [`global`](api/lua/p917--global.md) · Lua · 25 members
+- [`GlobalDataStorage`](api/misc/p708--globaldatastorage.md) · Misc · 35 members
+- [`GlobalDataStoragePages`](api/misc/p709--globaldatastoragepages.md) · Misc · 4 members
+- [`GlobalTypeOverlayLightInfo`](api/misc/p1363--globaltypeoverlaylightinfo.md) · Misc · 6 members · type `Preview`
+- [`GradientModes`](api/enums/p1198--gradientmodes.md) · Enums · 6 members
+- [`GridLayoutAxis`](api/enums/p864--gridlayoutaxis.md) · Enums · 4 members
+- [`GridLayoutConstraint`](api/enums/p865--gridlayoutconstraint.md) · Enums · 5 members
+- [`GridLayoutCorner`](api/enums/p866--gridlayoutcorner.md) · Enums · 6 members
+- [`GridViewComponent`](api/components/p773--gridviewcomponent.md) · Components · 31 members
+- [`GridViewFixedType`](api/enums/p867--gridviewfixedtype.md) · Enums · 4 members
+- [`HitComponent`](api/components/p346--hitcomponent.md) · Components · 17 members
+- [`HitEffectSpawnerComponent`](api/components/p347--hiteffectspawnercomponent.md) · Components · 5 members
+- [`HitEvent`](api/events/p439--hitevent.md) · Events · 8 members
+- [`HitFeedbackAction`](api/enums/p868--hitfeedbackaction.md) · Enums · 4 members · type `Deprecated`
+- [`HorizontalScrollBarDirection`](api/enums/p869--horizontalscrollbardirection.md) · Enums · 4 members
+- [`HttpContentType`](api/enums/p870--httpcontenttype.md) · Enums · 5 members
+- [`HttpService`](api/services/p805--httpservice.md) · Services · 12 members
+- [`ImageComponent`](api/components/p939--imagecomponent.md) · Components · 27 members
+- [`ImageType`](api/enums/p871--imagetype.md) · Enums · 6 members
+- [`Info Level`](api/log-messages/p931--infolevel.md) · Log Messages · 8 members
+- [`InitMapleCostumeEvent`](api/events/p432--initmaplecostumeevent.md) · Events · 2 members
+- [`InputContentType`](api/enums/p872--inputcontenttype.md) · Enums · 12 members
+- [`InputLineType`](api/enums/p1079--inputlinetype.md) · Enums · 5 members
+- [`InputService`](api/services/p306--inputservice.md) · Services · 29 members
+- [`InstanceMapService`](api/services/p302--instancemapservice.md) · Services · 22 members · type `Deprecated`
+- [`InstanceRoom`](api/misc/p965--instanceroom.md) · Misc · 5 members
+- [`InteractionComponent`](api/components/p388--interactioncomponent.md) · Components · 29 members
+- [`InteractionEnterEvent`](api/events/p612--interactionenterevent.md) · Events · 2 members
+- [`InteractionEvent`](api/events/p613--interactionevent.md) · Events · 2 members
+- [`InteractionLeaveEvent`](api/events/p614--interactionleaveevent.md) · Events · 2 members
+- [`InteractType`](api/enums/p873--interacttype.md) · Enums · 6 members
+- [`InterpolationType`](api/enums/p874--interpolationtype.md) · Enums · 4 members
+- [`InventoryComponent`](api/components/p357--inventorycomponent.md) · Components · 12 members
+- [`InventoryItemAddedEvent`](api/events/p419--inventoryitemaddedevent.md) · Events · 3 members
+- [`InventoryItemEvent`](api/events/p615--inventoryitemevent.md) · Events · 2 members · type `Abstract`
+- [`InventoryItemInitEvent`](api/events/p436--inventoryiteminitevent.md) · Events · 3 members
+- [`InventoryItemModifiedEvent`](api/events/p445--inventoryitemmodifiedevent.md) · Events · 3 members
+- [`InventoryItemRemovedEvent`](api/events/p427--inventoryitemremovedevent.md) · Events · 3 members
+- [`Item`](api/misc/p485--item.md) · Misc · 9 members
+- [`ItemService`](api/services/p310--itemservice.md) · Services · 11 members
+- [`JoystickComponent`](api/components/p354--joystickcomponent.md) · Components · 11 members
+- [`KeyboardKey`](api/enums/p875--keyboardkey.md) · Enums · 144 members
+- [`KeyDownEvent`](api/events/p440--keydownevent.md) · Events · 3 members
+- [`KeyHoldEvent`](api/events/p411--keyholdevent.md) · Events · 3 members
+- [`KeyReleaseEvent`](api/events/p394--keyreleaseevent.md) · Events · 2 members
+- [`KeyUpEvent`](api/events/p426--keyupevent.md) · Events · 2 members
+- [`KickReason`](api/enums/p876--kickreason.md) · Enums · 12 members
+- [`KinematicbodyComponent`](api/components/p598--kinematicbodycomponent.md) · Components · 30 members
+- [`KinematicbodyJumpEvent`](api/events/p616--kinematicbodyjumpevent.md) · Events · 3 members
+- [`LayoutGroupType`](api/enums/p877--layoutgrouptype.md) · Enums · 5 members
+- [`LeaderboardInfo`](api/misc/p1387--leaderboardinfo.md) · Misc · 7 members · type `Preview`
+- [`LeaderboardRankInfo`](api/misc/p1386--leaderboardrankinfo.md) · Misc · 4 members · type `Preview`
+- [`LeaderboardRankingStrategy`](api/enums/p1377--leaderboardrankingstrategy.md) · Enums · 5 members · type `Preview`
+- [`LeaderboardRatingStrategy`](api/enums/p1378--leaderboardratingstrategy.md) · Enums · 6 members · type `Preview`
+- [`LeaderboardResultCode`](api/enums/p1379--leaderboardresultcode.md) · Enums · 14 members · type `Preview`
+- [`LeaderboardScoreInfo`](api/misc/p1390--leaderboardscoreinfo.md) · Misc · 3 members · type `Preview`
+- [`LeaderboardScoringStrategy`](api/enums/p1383--leaderboardscoringstrategy.md) · Enums · 6 members · type `Preview`
+- [`LeaderboardSeasonInfo`](api/misc/p1391--leaderboardseasoninfo.md) · Misc · 3 members · type `Preview`
+- [`LeaderboardSeasonResetInfo`](api/misc/p1389--leaderboardseasonresetinfo.md) · Misc · 4 members · type `Preview`
+- [`LeaderboardSeasonResetType`](api/enums/p1381--leaderboardseasonresettype.md) · Enums · 5 members · type `Preview`
+- [`LightComponent`](api/components/p1349--lightcomponent.md) · Components · 22 members · type `Preview`
+- [`LightOverlapOperation`](api/enums/p1351--lightoverlapoperation.md) · Enums · 4 members · type `Preview`
+- [`LightType`](api/enums/p1353--lighttype.md) · Enums · 6 members · type `Preview`
+- [`LineGUIRendererComponent`](api/components/p1162--lineguirenderercomponent.md) · Components · 12 members
+- [`LinePoint`](api/misc/p799--linepoint.md) · Misc · 5 members
+- [`LineRendererComponent`](api/components/p774--linerenderercomponent.md) · Components · 17 members
+- [`List<V>`](api/misc/p1012--list-1.md) · Misc · 16 members
+- [`LitMode`](api/enums/p1352--litmode.md) · Enums · 5 members · type `Preview`
+- [`LocalizationService`](api/services/p307--localizationservice.md) · Services · 11 members
+- [`Log Messages`](api/log-messages/p827--logmessages.md) · Log Messages · 0 members
+- [`Logic`](api/logics/p293--logic.md) · Logics · 7 members
+- [`Logics`](api/logics/p291--logics.md) · Logics · 0 members
+- [`LogService`](api/services/p301--logservice.md) · Services · 6 members
+- [`LogStorageService`](api/services/p927--logstorageservice.md) · Services · 7 members
+- [`Lua`](api/lua/p765--lua.md) · Lua · 0 members
+- [`MapComponent`](api/components/p358--mapcomponent.md) · Components · 19 members
+- [`MapLayerComponent`](api/components/p348--maplayercomponent.md) · Components · 9 members
+- [`MapleAvatarBodyActionState`](api/enums/p878--mapleavatarbodyactionstate.md) · Enums · 17 members
+- [`MapleAvatarFaceActionState`](api/enums/p879--mapleavatarfaceactionstate.md) · Enums · 5 members
+- [`MapleAvatarItemCategory`](api/enums/p880--mapleavataritemcategory.md) · Enums · 22 members
+- [`MapleAvatarWeaponPoseType`](api/enums/p881--mapleavatarweaponposetype.md) · Enums · 5 members
+- [`MaplePreferencesLogic`](api/logics/p964--maplepreferenceslogic.md) · Logics · 26 members
+- [`MaskComponent`](api/components/p355--maskcomponent.md) · Components · 8 members
+- [`MaskShape`](api/enums/p882--maskshape.md) · Enums · 3 members
+- [`MatchInfo`](api/misc/p1393--matchinfo.md) · Misc · 4 members · type `Preview`
+- [`MatchmakingResultCode`](api/enums/p1382--matchmakingresultcode.md) · Enums · 16 members · type `Preview`
+- [`MatchmakingService`](api/services/p1397--matchmakingservice.md) · Services · 21 members · type `Preview`
+- [`MatchResultInfo`](api/misc/p1392--matchresultinfo.md) · Misc · 2 members · type `Preview`
+- [`MatchResultType`](api/enums/p1380--matchresulttype.md) · Enums · 6 members · type `Preview`
+- [`MatchResultUserInfo`](api/misc/p1396--matchresultuserinfo.md) · Misc · 4 members · type `Preview`
+- [`MatchUserInfo`](api/misc/p1395--matchuserinfo.md) · Misc · 2 members · type `Preview`
+- [`MaterialAnimationClipFilterMode`](api/enums/p1333--materialanimationclipfiltermode.md) · Enums · 4 members
+- [`MaterialAnimationClipWrapMode`](api/enums/p1334--materialanimationclipwrapmode.md) · Enums · 4 members
+- [`MaterialService`](api/services/p967--materialservice.md) · Services · 6 members
+- [`math`](api/lua/p918--math.md) · Lua · 39 members
+- [`MenuPopupClosedEvent`](api/events/p1199--menupopupclosedevent.md) · Events · 1 members
+- [`MenuPopupOpenedEvent`](api/events/p1203--menupopupopenedevent.md) · Events · 1 members
+- [`MicrophoneDevice`](api/misc/p1013--microphonedevice.md) · Misc · 3 members · type `Preview`
+- [`Misc`](api/misc/p319--misc.md) · Misc · 0 members
+- [`MobileAccelerometerService`](api/services/p928--mobileaccelerometerservice.md) · Services · 10 members
+- [`MobileGyroscopeService`](api/services/p929--mobilegyroscopeservice.md) · Services · 16 members
+- [`MobileShareService`](api/services/p1031--mobileshareservice.md) · Services · 6 members · type `Preview`
+- [`MobileVibratorService`](api/services/p930--mobilevibratorservice.md) · Services · 7 members
+- [`MODTweenLogic`](api/logics/p651--modtweenlogic.md) · Logics · 14 members · type `Deprecated`
+- [`MonsterActionStateEvent`](api/events/p542--monsteractionstateevent.md) · Events · 1 members · type `Deprecated`
+- [`MouseMoveEvent`](api/events/p911--mousemoveevent.md) · Events · 2 members
+- [`MouseScrollEvent`](api/events/p434--mousescrollevent.md) · Events · 2 members
+- [`MovementComponent`](api/components/p374--movementcomponent.md) · Components · 19 members
+- [`NameTagComponent`](api/components/p364--nametagcomponent.md) · Components · 12 members
+- [`NexonOtpStateType`](api/enums/p1164--nexonotpstatetype.md) · Enums · 5 members
+- [`OrderInLayerChangedEvent`](api/events/p409--orderinlayerchangedevent.md) · Events · 2 members
+- [`os`](api/lua/p919--os.md) · Lua · 7 members
+- [`OverflowType`](api/enums/p883--overflowtype.md) · Enums · 5 members
+- [`OverlayLightComponent`](api/components/p1350--overlaylightcomponent.md) · Components · 19 members · type `Preview`
+- [`OverlayLightService`](api/services/p1366--overlaylightservice.md) · Services · 15 members · type `Preview`
+- [`ParallelNode`](api/misc/p456--parallelnode.md) · Misc · 11 members
+- [`ParticleEmitEndEvent`](api/events/p786--particleemitendevent.md) · Events · 2 members
+- [`ParticleEmitStartEvent`](api/events/p787--particleemitstartevent.md) · Events · 2 members
+- [`ParticleLoopEvent`](api/events/p788--particleloopevent.md) · Events · 2 members
+- [`ParticleService`](api/services/p806--particleservice.md) · Services · 12 members
+- [`PhysicsColliderComponent`](api/components/p775--physicscollidercomponent.md) · Components · 24 members
+- [`PhysicsCollisionDetectionMode`](api/enums/p884--physicscollisiondetectionmode.md) · Enums · 4 members
+- [`PhysicsContactBeginEvent`](api/events/p789--physicscontactbeginevent.md) · Events · 2 members
+- [`PhysicsContactEndEvent`](api/events/p790--physicscontactendevent.md) · Events · 2 members
+- [`PhysicsRigidbodyComponent`](api/components/p776--physicsrigidbodycomponent.md) · Components · 39 members
+- [`PhysicsSimulatorComponent`](api/components/p777--physicssimulatorcomponent.md) · Components · 10 members
+- [`PhysicsSleepingMode`](api/enums/p885--physicssleepingmode.md) · Enums · 5 members
+- [`PinchInOutEvent`](api/events/p399--pinchinoutevent.md) · Events · 3 members
+- [`PixelGUIRendererComponent`](api/components/p1172--pixelguirenderercomponent.md) · Components · 24 members · type `Preview`
+- [`PixelRendererComponent`](api/components/p694--pixelrenderercomponent.md) · Components · 22 members
+- [`PlatformType`](api/enums/p886--platformtype.md) · Enums · 5 members
+- [`PlayerActionEvent`](api/events/p417--playeractionevent.md) · Events · 3 members
+- [`PlayerComponent`](api/components/p462--playercomponent.md) · Components · 23 members
+- [`PlayerControllerComponent`](api/components/p383--playercontrollercomponent.md) · Components · 28 members
+- [`PolicyInfo`](api/misc/p1127--policyinfo.md) · Misc · 2 members · type `Preview`
+- [`PolicyService`](api/services/p1130--policyservice.md) · Services · 7 members · type `Preview`
+- [`PolygonGUIRendererComponent`](api/components/p1163--polygonguirenderercomponent.md) · Components · 12 members
+- [`PolygonRendererComponent`](api/components/p1095--polygonrenderercomponent.md) · Components · 17 members
+- [`PolygonShape`](api/misc/p925--polygonshape.md) · Misc · 4 members
+- [`PortalComponent`](api/components/p345--portalcomponent.md) · Components · 11 members
+- [`PortalUseEvent`](api/events/p450--portaluseevent.md) · Events · 2 members
+- [`PreloadResultStatus`](api/enums/p1335--preloadresultstatus.md) · Enums · 13 members
+- [`PreserveSpriteType`](api/enums/p887--preservespritetype.md) · Enums · 5 members
+- [`PrismaticJoint`](api/misc/p800--prismaticjoint.md) · Misc · 13 members
+- [`PrismaticJointComponent`](api/components/p778--prismaticjointcomponent.md) · Components · 19 members
+- [`profiler`](api/lua/p920--profiler.md) · Lua · 2 members
+- [`PulleyJoint`](api/misc/p801--pulleyjoint.md) · Misc · 9 members
+- [`PulleyJointComponent`](api/components/p779--pulleyjointcomponent.md) · Components · 13 members
+- [`PurchaseLogPages`](api/misc/p926--purchaselogpages.md) · Misc · 3 members
+- [`Quaternion`](api/misc/p1015--quaternion.md) · Misc · 17 members
+- [`RandomSelectorNode`](api/misc/p457--randomselectornode.md) · Misc · 13 members
+- [`RateLimitService`](api/services/p1208--ratelimitservice.md) · Services · 11 members
+- [`RawImage`](api/misc/p1023--rawimage.md) · Misc · 2 members · type `Preview`
+- [`RawImageGUIRendererComponent`](api/components/p1000--rawimageguirenderercomponent.md) · Components · 8 members · type `Preview`
+- [`RawImageRendererComponent`](api/components/p1001--rawimagerenderercomponent.md) · Components · 13 members · type `Preview`
+- [`ReadOnlyDictionary<K,V>`](api/misc/p1025--readonlydictionary-2.md) · Misc · 6 members
+- [`ReadOnlyList<V>`](api/misc/p1024--readonlylist-1.md) · Misc · 4 members
+- [`RectOffset`](api/misc/p1016--rectoffset.md) · Misc · 6 members
+- [`RectTileCollisionBeginEvent`](api/events/p912--recttilecollisionbeginevent.md) · Events · 7 members
+- [`RectTileCollisionEndEvent`](api/events/p913--recttilecollisionendevent.md) · Events · 7 members
+- [`RectTileEnterEvent`](api/events/p617--recttileenterevent.md) · Events · 6 members
+- [`RectTileInfo`](api/misc/p640--recttileinfo.md) · Misc · 4 members
+- [`RectTileLeaveEvent`](api/events/p618--recttileleaveevent.md) · Events · 6 members
+- [`RectTileMapComponent`](api/components/p599--recttilemapcomponent.md) · Components · 32 members
+- [`Regex`](api/misc/p1065--regex.md) · Misc · 23 members
+- [`RegexCapture`](api/misc/p1066--regexcapture.md) · Misc · 3 members
+- [`RegexGroup`](api/misc/p1067--regexgroup.md) · Misc · 3 members
+- [`RegexMatch`](api/misc/p1068--regexmatch.md) · Misc · 9 members
+- [`RegexOption`](api/enums/p1053--regexoption.md) · Enums · 9 members
+- [`ResourceObject`](api/misc/p465--resourceobject.md) · Misc · 3 members
+- [`ResourceService`](api/services/p644--resourceservice.md) · Services · 16 members
+- [`ResourceType`](api/enums/p888--resourcetype.md) · Enums · 23 members
+- [`ResourceUploadError`](api/enums/p889--resourceuploaderror.md) · Enums · 10 members
+- [`ResourceUploadEvent`](api/events/p914--resourceuploadevent.md) · Events · 3 members
+- [`ReviveEvent`](api/events/p441--reviveevent.md) · Events · 1 members
+- [`RevoluteJoint`](api/misc/p802--revolutejoint.md) · Misc · 12 members
+- [`RevoluteJointComponent`](api/components/p780--revolutejointcomponent.md) · Components · 18 members
+- [`RigidbodyAttachEvent`](api/events/p915--rigidbodyattachevent.md) · Events · 3 members
+- [`RigidbodyClimbableAttachStartEvent`](api/events/p959--rigidbodyclimbableattachstartevent.md) · Events · 2 members
+- [`RigidbodyClimbableDetachEndEvent`](api/events/p960--rigidbodyclimbabledetachendevent.md) · Events · 1 members
+- [`RigidbodyComponent`](api/components/p378--rigidbodycomponent.md) · Components · 51 members
+- [`RigidbodyDetachEvent`](api/events/p916--rigidbodydetachevent.md) · Events · 2 members
+- [`RigidbodyEvent`](api/events/p652--rigidbodyevent.md) · Events · 1 members · type `Abstract`
+- [`RigidbodyKinematicMoveJumpEvent`](api/events/p1336--rigidbodykinematicmovejumpevent.md) · Events · 3 members
+- [`RigidbodyMovementOptionType`](api/enums/p956--rigidbodymovementoptiontype.md) · Enums · 4 members
+- [`RigidbodyQuartviewJumpEvent`](api/events/p447--rigidbodyquartviewjumpevent.md) · Events · 3 members
+- [`RoomBeginEvent`](api/events/p1007--roombeginevent.md) · Events · 1 members
+- [`RoomEndEvent`](api/events/p1008--roomendevent.md) · Events · 1 members
+- [`RoomService`](api/services/p1032--roomservice.md) · Services · 24 members
+- [`RoomSharedMemory`](api/misc/p1026--roomsharedmemory.md) · Misc · 21 members
+- [`ScreenMessageLogic`](api/logics/p477--screenmessagelogic.md) · Logics · 11 members
+- [`ScreenRecordMode`](api/enums/p1002--screenrecordmode.md) · Enums · 6 members · type `Preview`
+- [`ScreenRecordService`](api/services/p1033--screenrecordservice.md) · Services · 13 members · type `Preview`
+- [`ScreenRecordStartResult`](api/enums/p1003--screenrecordstartresult.md) · Enums · 7 members · type `Preview`
+- [`ScreenshotError`](api/enums/p890--screenshoterror.md) · Enums · 8 members
+- [`ScreenshotService`](api/services/p807--screenshotservice.md) · Services · 15 members
+- [`ScreenTouchEditorEvent`](api/events/p431--screentoucheditorevent.md) · Events · 2 members
+- [`ScreenTouchEvent`](api/events/p410--screentouchevent.md) · Events · 3 members
+- [`ScreenTouchHoldEditorEvent`](api/events/p412--screentouchholdeditorevent.md) · Events · 2 members
+- [`ScreenTouchHoldEvent`](api/events/p429--screentouchholdevent.md) · Events · 3 members
+- [`ScreenTouchReleaseEditorEvent`](api/events/p424--screentouchreleaseeditorevent.md) · Events · 2 members
+- [`ScreenTouchReleaseEvent`](api/events/p425--screentouchreleaseevent.md) · Events · 3 members
+- [`ScreenTransitionService`](api/services/p1367--screentransitionservice.md) · Services · 13 members · type `Preview`
+- [`ScrollBarVisibility`](api/enums/p891--scrollbarvisibility.md) · Enums · 5 members
+- [`ScrollLayoutGroupComponent`](api/components/p382--scrolllayoutgroupcomponent.md) · Components · 38 members
+- [`ScrollPositionChangedEvent`](api/events/p1054--scrollpositionchangedevent.md) · Events · 2 members
+- [`SelectorNode`](api/misc/p458--selectornode.md) · Misc · 11 members
+- [`SendEventRequestResultCode`](api/enums/p1004--sendeventrequestresultcode.md) · Enums · 8 members
+- [`SequenceNode`](api/misc/p459--sequencenode.md) · Misc · 11 members
+- [`ServerFunctionRateLimitEvent`](api/events/p1206--serverfunctionratelimitevent.md) · Events · 5 members
+- [`Service`](api/services/p308--service.md) · Services · 5 members
+- [`Services`](api/services/p296--services.md) · Services · 0 members
+- [`Shape`](api/misc/p637--shape.md) · Misc · 1 members · type `Abstract`
+- [`SharedMemoryResultCode`](api/enums/p1005--sharedmemoryresultcode.md) · Enums · 12 members
+- [`SharedVariableInfo`](api/misc/p1027--sharedvariableinfo.md) · Misc · 3 members
+- [`SharedVariableKeyInfo`](api/misc/p1028--sharedvariablekeyinfo.md) · Misc · 4 members
+- [`SharedVariableResult`](api/misc/p1029--sharedvariableresult.md) · Misc · 2 members
+- [`SideviewbodyComponent`](api/components/p781--sideviewbodycomponent.md) · Components · 19 members
+- [`SkeletonAnimationClip`](api/misc/p1342--skeletonanimationclip.md) · Misc · 8 members · type `Preview`
+- [`SkeletonAnimationCompleteEvent`](api/events/p1337--skeletonanimationcompleteevent.md) · Events · 2 members · type `Preview`
+- [`SkeletonAnimationEndEvent`](api/events/p1339--skeletonanimationendevent.md) · Events · 2 members · type `Preview`
+- [`SkeletonAnimationStartEvent`](api/events/p1340--skeletonanimationstartevent.md) · Events · 2 members · type `Preview`
+- [`SkeletonAnimationTimelineEvent`](api/events/p1341--skeletonanimationtimelineevent.md) · Events · 10 members · type `Preview`
+- [`SkeletonGUIRendererComponent`](api/components/p1330--skeletonguirenderercomponent.md) · Components · 26 members · type `Preview`
+- [`SkeletonRendererComponent`](api/components/p1329--skeletonrenderercomponent.md) · Components · 29 members · type `Preview`
+- [`SliderComponent`](api/components/p343--slidercomponent.md) · Components · 25 members
+- [`SliderDirection`](api/enums/p893--sliderdirection.md) · Enums · 6 members
+- [`SliderValueChangedEvent`](api/events/p443--slidervaluechangedevent.md) · Events · 2 members
+- [`SortableDataStorage`](api/misc/p710--sortabledatastorage.md) · Misc · 35 members
+- [`SortableDataStorageItem`](api/misc/p711--sortabledatastorageitem.md) · Misc · 2 members
+- [`SortableDataStorageItemPages`](api/misc/p712--sortabledatastorageitempages.md) · Misc · 4 members
+- [`SortableDataStoragePages`](api/misc/p713--sortabledatastoragepages.md) · Misc · 4 members
+- [`SortDirection`](api/enums/p894--sortdirection.md) · Enums · 4 members
+- [`SortingLayerChangedEvent`](api/events/p392--sortinglayerchangedevent.md) · Events · 2 members
+- [`SoundComponent`](api/components/p373--soundcomponent.md) · Components · 29 members
+- [`SoundPlayState`](api/enums/p1125--soundplaystate.md) · Enums · 5 members
+- [`SoundPlayStateChangedEvent`](api/events/p1126--soundplaystatechangedevent.md) · Events · 2 members
+- [`SoundService`](api/services/p316--soundservice.md) · Services · 44 members
+- [`SpawnLocationComponent`](api/components/p370--spawnlocationcomponent.md) · Components · 5 members
+- [`SpawnService`](api/services/p305--spawnservice.md) · Services · 10 members
+- [`SpotTypeOverlayLightInfo`](api/misc/p1364--spottypeoverlaylightinfo.md) · Misc · 15 members · type `Preview`
+- [`Sprite`](api/misc/p466--sprite.md) · Misc · 15 members
+- [`SpriteAnimClipPlayType`](api/enums/p895--spriteanimclipplaytype.md) · Enums · 5 members
+- [`SpriteAnimPlayerChangeFrameEvent`](api/events/p619--spriteanimplayerchangeframeevent.md) · Events · 5 members
+- [`SpriteAnimPlayerEndEvent`](api/events/p621--spriteanimplayerendevent.md) · Events · 2 members
+- [`SpriteAnimPlayerEndFrameEvent`](api/events/p622--spriteanimplayerendframeevent.md) · Events · 5 members
+- [`SpriteAnimPlayerEvent`](api/events/p623--spriteanimplayerevent.md) · Events · 1 members · type `Abstract`
+- [`SpriteAnimPlayerStartEvent`](api/events/p624--spriteanimplayerstartevent.md) · Events · 4 members
+- [`SpriteAnimPlayerStartFrameEvent`](api/events/p625--spriteanimplayerstartframeevent.md) · Events · 5 members
+- [`SpriteAnimPlayerState`](api/enums/p896--spriteanimplayerstate.md) · Enums · 7 members
+- [`SpriteDrawMode`](api/enums/p897--spritedrawmode.md) · Enums · 5 members
+- [`SpriteGUIAnimPlayerChangeFrameEvent`](api/events/p1304--spriteguianimplayerchangeframeevent.md) · Events · 5 members
+- [`SpriteGUIAnimPlayerEndEvent`](api/events/p1307--spriteguianimplayerendevent.md) · Events · 2 members
+- [`SpriteGUIAnimPlayerEndFrameEvent`](api/events/p1303--spriteguianimplayerendframeevent.md) · Events · 5 members
+- [`SpriteGUIAnimPlayerStartEvent`](api/events/p1305--spriteguianimplayerstartevent.md) · Events · 4 members
+- [`SpriteGUIAnimPlayerStartFrameEvent`](api/events/p1308--spriteguianimplayerstartframeevent.md) · Events · 5 members
+- [`SpriteGUIRendererComponent`](api/components/p387--spriteguirenderercomponent.md) · Components · 49 members
+- [`SpriteParticleComponent`](api/components/p782--spriteparticlecomponent.md) · Components · 31 members
+- [`SpriteParticleType`](api/enums/p898--spriteparticletype.md) · Enums · 11 members
+- [`SpriteRendererComponent`](api/components/p385--spriterenderercomponent.md) · Components · 30 members
+- [`SpriteTypeOverlayLightInfo`](api/misc/p1365--spritetypeoverlaylightinfo.md) · Misc · 14 members · type `Preview`
+- [`StateAnimationComponent`](api/components/p367--stateanimationcomponent.md) · Components · 11 members
+- [`StateChangeEvent`](api/events/p407--statechangeevent.md) · Events · 3 members
+- [`StateComponent`](api/components/p363--statecomponent.md) · Components · 18 members
+- [`StateStringToAvatarActionComponent`](api/components/p390--statestringtoavataractioncomponent.md) · Components · 6 members · type `Deprecated`
+- [`StateStringToMonsterActionComponent`](api/components/p541--statestringtomonsteractioncomponent.md) · Components · 6 members · type `Deprecated`
+- [`StateType`](api/misc/p638--statetype.md) · Misc · 1 members
+- [`string`](api/lua/p921--string.md) · Lua · 37 members
+- [`SyncDictionary<K,V>`](api/misc/p1017--syncdictionary-2.md) · Misc · 9 members
+- [`SyncList<V>`](api/misc/p1018--synclist-1.md) · Misc · 12 members
+- [`table`](api/lua/p922--table.md) · Lua · 14 members
+- [`TagComponent`](api/components/p368--tagcomponent.md) · Components · 8 members
+- [`TeleportService`](api/services/p315--teleportservice.md) · Services · 30 members
+- [`TextAlignmentType`](api/enums/p899--textalignmenttype.md) · Enums · 11 members
+- [`TextComponent`](api/components/p476--textcomponent.md) · Components · 44 members
+- [`TextGUIRendererComponent`](api/components/p1332--textguirenderercomponent.md) · Components · 55 members · type `Preview`
+- [`TextGUIRendererInputComponent`](api/components/p1331--textguirendererinputcomponent.md) · Components · 29 members · type `Preview`
+- [`TextHorizontalAlignmentOption`](api/enums/p1171--texthorizontalalignmentoption.md) · Enums · 8 members
+- [`TextInputComponent`](api/components/p360--textinputcomponent.md) · Components · 29 members
+- [`TextInputEndEditEditorEvent`](api/events/p433--textinputendediteditorevent.md) · Events · 2 members
+- [`TextInputEndEditEvent`](api/events/p444--textinputendeditevent.md) · Events · 2 members
+- [`TextInputSubmitEditorEvent`](api/events/p1055--textinputsubmiteditorevent.md) · Events · 2 members
+- [`TextInputSubmitEvent`](api/events/p1056--textinputsubmitevent.md) · Events · 2 members
+- [`TextInputValueChangeEditorEvent`](api/events/p449--textinputvaluechangeeditorevent.md) · Events · 2 members
+- [`TextInputValueChangeEvent`](api/events/p406--textinputvaluechangeevent.md) · Events · 2 members
+- [`TextOverflowMode`](api/enums/p1168--textoverflowmode.md) · Enums · 6 members
+- [`TextRendererComponent`](api/components/p1173--textrenderercomponent.md) · Components · 57 members · type `Preview`
+- [`TextRendererSpacingOption`](api/misc/p1207--textrendererspacingoption.md) · Misc · 5 members · type `Preview`
+- [`TextVerticalAlignmentOption`](api/enums/p1170--textverticalalignmentoption.md) · Enums · 8 members
+- [`TileMapComponent`](api/components/p379--tilemapcomponent.md) · Components · 20 members
+- [`TileMapMode`](api/enums/p900--tilemapmode.md) · Enums · 5 members
+- [`TimerService`](api/services/p303--timerservice.md) · Services · 9 members
+- [`TimeSpan`](api/misc/p696--timespan.md) · Misc · 39 members
+- [`TotalServerFunctionRateLimitEvent`](api/events/p1202--totalserverfunctionratelimitevent.md) · Events · 5 members
+- [`TouchEditorEvent`](api/events/p405--toucheditorevent.md) · Events · 1 members
+- [`TouchEvent`](api/events/p416--touchevent.md) · Events · 3 members
+- [`TouchHoldEvent`](api/events/p451--touchholdevent.md) · Events · 3 members
+- [`TouchReceiveComponent`](api/components/p353--touchreceivecomponent.md) · Components · 15 members
+- [`TouchReleaseEvent`](api/events/p452--touchreleaseevent.md) · Events · 3 members
+- [`TransformComponent`](api/components/p463--transformcomponent.md) · Components · 21 members
+- [`TransitionType`](api/enums/p901--transitiontype.md) · Enums · 5 members
+- [`Translator`](api/misc/p460--translator.md) · Misc · 3 members
+- [`TriggerComponent`](api/components/p475--triggercomponent.md) · Components · 21 members
+- [`TriggerEnterEvent`](api/events/p430--triggerenterevent.md) · Events · 2 members
+- [`TriggerLeaveEvent`](api/events/p442--triggerleaveevent.md) · Events · 2 members
+- [`TriggerStayEvent`](api/events/p437--triggerstayevent.md) · Events · 2 members
+- [`TweenBaseComponent`](api/components/p372--tweenbasecomponent.md) · Components · 18 members · type `Abstract`
+- [`TweenCircularComponent`](api/components/p389--tweencircularcomponent.md) · Components · 23 members
+- [`Tweener`](api/misc/p714--tweener.md) · Misc · 23 members
+- [`TweenFloatingComponent`](api/components/p380--tweenfloatingcomponent.md) · Components · 21 members
+- [`TweenLinearStopType`](api/enums/p902--tweenlinearstoptype.md) · Enums · 5 members
+- [`TweenLineComponent`](api/components/p381--tweenlinecomponent.md) · Components · 27 members
+- [`TweenLogic`](api/logics/p700--tweenlogic.md) · Logics · 20 members
+- [`TweenLoopType`](api/enums/p903--tweenlooptype.md) · Enums · 4 members
+- [`TweenState`](api/enums/p904--tweenstate.md) · Enums · 6 members
+- [`TweenSyncType`](api/enums/p905--tweensynctype.md) · Enums · 4 members
+- [`UIAreaParticleComponent`](api/components/p1294--uiareaparticlecomponent.md) · Components · 26 members
+- [`UIAreaParticleType`](api/enums/p1290--uiareaparticletype.md) · Enums · 10 members
+- [`UIBaseParticleComponent`](api/components/p1289--uibaseparticlecomponent.md) · Components · 20 members · type `Abstract`
+- [`UIBasicParticleComponent`](api/components/p1292--uibasicparticlecomponent.md) · Components · 24 members
+- [`UIBasicParticleType`](api/enums/p1293--uibasicparticletype.md) · Enums · 48 members
+- [`UIGroupComponent`](api/components/p369--uigroupcomponent.md) · Components · 8 members
+- [`UIGroupType`](api/enums/p906--uigrouptype.md) · Enums · 6 members
+- [`UILogic`](api/logics/p294--uilogic.md) · Logics · 17 members
+- [`UIModeType`](api/enums/p907--uimodetype.md) · Enums · 5 members
+- [`UIModeTypeChangedEvent`](api/events/p1057--uimodetypechangedevent.md) · Events · 2 members
+- [`UISpriteParticleComponent`](api/components/p1297--uispriteparticlecomponent.md) · Components · 26 members
+- [`UISpriteParticleType`](api/enums/p1291--uispriteparticletype.md) · Enums · 11 members
+- [`UITouchBeginDragEvent`](api/events/p1058--uitouchbegindragevent.md) · Events · 4 members
+- [`UITouchDownEvent`](api/events/p1059--uitouchdownevent.md) · Events · 4 members
+- [`UITouchDragEvent`](api/events/p1060--uitouchdragevent.md) · Events · 5 members
+- [`UITouchEndDragEvent`](api/events/p1061--uitouchenddragevent.md) · Events · 4 members
+- [`UITouchEnterEvent`](api/events/p1062--uitouchenterevent.md) · Events · 4 members
+- [`UITouchExitEvent`](api/events/p1063--uitouchexitevent.md) · Events · 4 members
+- [`UITouchReceiveComponent`](api/components/p1052--uitouchreceivecomponent.md) · Components · 12 members
+- [`UITouchUpEvent`](api/events/p1064--uitouchupevent.md) · Events · 4 members
+- [`UITransformAxis`](api/enums/p957--uitransformaxis.md) · Enums · 4 members
+- [`UITransformComponent`](api/components/p386--uitransformcomponent.md) · Components · 35 members
+- [`UpdateAuthorityType`](api/enums/p1288--updateauthoritytype.md) · Enums · 4 members
+- [`User`](api/misc/p1069--user.md) · Misc · 7 members
+- [`UserDataRow`](api/misc/p715--userdatarow.md) · Misc · 2 members
+- [`UserDataSet`](api/misc/p639--userdataset.md) · Misc · 12 members
+- [`UserDataStorage`](api/misc/p716--userdatastorage.md) · Misc · 35 members
+- [`UserDataStoragePages`](api/misc/p717--userdatastoragepages.md) · Misc · 4 members
+- [`UserDisconnectEvent`](api/events/p962--userdisconnectevent.md) · Events · 6 members
+- [`UserEnterEvent`](api/events/p438--userenterevent.md) · Events · 4 members
+- [`UserKickEvent`](api/events/p791--userkickevent.md) · Events · 5 members
+- [`UserLeaveEvent`](api/events/p428--userleaveevent.md) · Events · 4 members
+- [`UserReconnectEvent`](api/events/p963--userreconnectevent.md) · Events · 6 members
+- [`UserService`](api/services/p311--userservice.md) · Services · 21 members
+- [`utf8`](api/lua/p923--utf8.md) · Lua · 6 members
+- [`UtilLogic`](api/logics/p295--utillogic.md) · Logics · 32 members
+- [`Vector2`](api/misc/p1019--vector2.md) · Misc · 60 members
+- [`Vector2Int`](api/misc/p1020--vector2int.md) · Misc · 32 members
+- [`Vector3`](api/misc/p1021--vector3.md) · Misc · 55 members
+- [`Vector4`](api/misc/p1022--vector4.md) · Misc · 34 members
+- [`VerticalScrollBarDirection`](api/enums/p908--verticalscrollbardirection.md) · Enums · 4 members
+- [`Warning Level`](api/log-messages/p932--warninglevel.md) · Log Messages · 22 members
+- [`WarpRecord`](api/misc/p718--warprecord.md) · Misc · 3 members
+- [`WebLoadCompleteEvent`](api/events/p792--webloadcompleteevent.md) · Events · 1 members
+- [`WebLoadFailEvent`](api/events/p793--webloadfailevent.md) · Events · 1 members
+- [`WebSpriteComponent`](api/components/p366--webspritecomponent.md) · Components · 19 members
+- [`WebViewClickedEvent`](api/events/p794--webviewclickedevent.md) · Events · 2 members
+- [`WebViewComponent`](api/components/p783--webviewcomponent.md) · Components · 31 members
+- [`WebViewPopupClosedEvent`](api/events/p795--webviewpopupclosedevent.md) · Events · 1 members
+- [`WebViewPopupEvent`](api/events/p796--webviewpopupevent.md) · Events · 1 members
+- [`WeldJoint`](api/misc/p803--weldjoint.md) · Misc · 6 members
+- [`WeldJointComponent`](api/components/p784--weldjointcomponent.md) · Components · 12 members
+- [`WheelJoint`](api/misc/p804--wheeljoint.md) · Misc · 9 members
+- [`WheelJointComponent`](api/components/p785--wheeljointcomponent.md) · Components · 15 members
+- [`WorldComponent`](api/components/p371--worldcomponent.md) · Components · 5 members
+- [`WorldInstanceExcludedEvent`](api/events/p1009--worldinstanceexcludedevent.md) · Events · 1 members
+- [`WorldInstanceInfo`](api/misc/p1128--worldinstanceinfo.md) · Misc · 4 members
+- [`WorldInstanceInfoPages`](api/misc/p1129--worldinstanceinfopages.md) · Misc · 3 members
+- [`WorldInstanceService`](api/services/p1034--worldinstanceservice.md) · Services · 19 members
+- [`WorldInstanceSharedMemory`](api/misc/p1030--worldinstancesharedmemory.md) · Misc · 25 members
+- [`WorldLoadEditorEvent`](api/events/p448--worldloadeditorevent.md) · Events · 1 members
+- [`WorldShopProduct`](api/misc/p641--worldshopproduct.md) · Misc · 10 members
+- [`WorldShopProductPages`](api/misc/p642--worldshopproductpages.md) · Misc · 3 members
+- [`WorldShopProductStatus`](api/enums/p909--worldshopproductstatus.md) · Enums · 7 members
+- [`WorldShopProductType`](api/enums/p910--worldshopproducttype.md) · Enums · 4 members
+- [`WorldShopPurchaseInfo`](api/misc/p643--worldshoppurchaseinfo.md) · Misc · 5 members
+- [`WorldShopService`](api/services/p645--worldshopservice.md) · Services · 10 members
+- [`YoutubePlayerCommonComponent`](api/components/p359--youtubeplayercommoncomponent.md) · Components · 16 members
+- [`YoutubePlayerGUIComponent`](api/components/p365--youtubeplayerguicomponent.md) · Components · 22 members
+- [`YoutubePlayerWorldComponent`](api/components/p375--youtubeplayerworldcomponent.md) · Components · 24 members
+
+## Runtime aliases
+
+- [`_BadgeService`](api/services/p299--badgeservice.md) -> `BadgeService` (Services)
+- [`_CameraService`](api/services/p314--cameraservice.md) -> `CameraService` (Services)
+- [`_CollisionService`](api/services/p297--collisionservice.md) -> `CollisionService` (Services)
+- [`_DamageSkinService`](api/services/p300--damageskinservice.md) -> `DamageSkinService` (Services)
+- [`_DataService`](api/services/p298--dataservice.md) -> `DataService` (Services)
+- [`_DataStorageService`](api/services/p309--datastorageservice.md) -> `DataStorageService` (Services)
+- [`_DefaultUserEnterLeaveLogic`](api/logics/p650--defaultuserenterleavelogic.md) -> `DefaultUserEnterLeaveLogic` (Logics)
+- [`_DynamicMapService`](api/services/p1311--dynamicmapservice.md) -> `DynamicMapService` (Services)
+- [`_EditorService`](api/services/p312--editorservice.md) -> `EditorService` (Services)
+- [`_EffectService`](api/services/p304--effectservice.md) -> `EffectService` (Services)
+- [`_EntityService`](api/services/p313--entityservice.md) -> `EntityService` (Services)
+- [`_EntryService`](api/services/p966--entryservice.md) -> `EntryService` (Services)
+- [`_HttpService`](api/services/p805--httpservice.md) -> `HttpService` (Services)
+- [`_InputService`](api/services/p306--inputservice.md) -> `InputService` (Services)
+- [`_InstanceMapService`](api/services/p302--instancemapservice.md) -> `InstanceMapService` (Services)
+- [`_ItemService`](api/services/p310--itemservice.md) -> `ItemService` (Services)
+- [`_LocalizationService`](api/services/p307--localizationservice.md) -> `LocalizationService` (Services)
+- [`_Logic`](api/logics/p293--logic.md) -> `Logic` (Logics)
+- [`_LogService`](api/services/p301--logservice.md) -> `LogService` (Services)
+- [`_LogStorageService`](api/services/p927--logstorageservice.md) -> `LogStorageService` (Services)
+- [`_MaplePreferencesLogic`](api/logics/p964--maplepreferenceslogic.md) -> `MaplePreferencesLogic` (Logics)
+- [`_MatchmakingService`](api/services/p1397--matchmakingservice.md) -> `MatchmakingService` (Services)
+- [`_MaterialService`](api/services/p967--materialservice.md) -> `MaterialService` (Services)
+- [`_MobileAccelerometerService`](api/services/p928--mobileaccelerometerservice.md) -> `MobileAccelerometerService` (Services)
+- [`_MobileGyroscopeService`](api/services/p929--mobilegyroscopeservice.md) -> `MobileGyroscopeService` (Services)
+- [`_MobileShareService`](api/services/p1031--mobileshareservice.md) -> `MobileShareService` (Services)
+- [`_MobileVibratorService`](api/services/p930--mobilevibratorservice.md) -> `MobileVibratorService` (Services)
+- [`_MODTweenLogic`](api/logics/p651--modtweenlogic.md) -> `MODTweenLogic` (Logics)
+- [`_OverlayLightService`](api/services/p1366--overlaylightservice.md) -> `OverlayLightService` (Services)
+- [`_ParticleService`](api/services/p806--particleservice.md) -> `ParticleService` (Services)
+- [`_PolicyService`](api/services/p1130--policyservice.md) -> `PolicyService` (Services)
+- [`_RateLimitService`](api/services/p1208--ratelimitservice.md) -> `RateLimitService` (Services)
+- [`_ResourceService`](api/services/p644--resourceservice.md) -> `ResourceService` (Services)
+- [`_RoomService`](api/services/p1032--roomservice.md) -> `RoomService` (Services)
+- [`_ScreenMessageLogic`](api/logics/p477--screenmessagelogic.md) -> `ScreenMessageLogic` (Logics)
+- [`_ScreenRecordService`](api/services/p1033--screenrecordservice.md) -> `ScreenRecordService` (Services)
+- [`_ScreenshotService`](api/services/p807--screenshotservice.md) -> `ScreenshotService` (Services)
+- [`_ScreenTransitionService`](api/services/p1367--screentransitionservice.md) -> `ScreenTransitionService` (Services)
+- [`_Service`](api/services/p308--service.md) -> `Service` (Services)
+- [`_SoundService`](api/services/p316--soundservice.md) -> `SoundService` (Services)
+- [`_SpawnService`](api/services/p305--spawnservice.md) -> `SpawnService` (Services)
+- [`_TeleportService`](api/services/p315--teleportservice.md) -> `TeleportService` (Services)
+- [`_TimerService`](api/services/p303--timerservice.md) -> `TimerService` (Services)
+- [`_TweenLogic`](api/logics/p700--tweenlogic.md) -> `TweenLogic` (Logics)
+- [`_UILogic`](api/logics/p294--uilogic.md) -> `UILogic` (Logics)
+- [`_UserService`](api/services/p311--userservice.md) -> `UserService` (Services)
+- [`_UtilLogic`](api/logics/p295--utillogic.md) -> `UtilLogic` (Logics)
+- [`_WorldInstanceService`](api/services/p1034--worldinstanceservice.md) -> `WorldInstanceService` (Services)
+- [`_WorldShopService`](api/services/p645--worldshopservice.md) -> `WorldShopService` (Services)

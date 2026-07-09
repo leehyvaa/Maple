@@ -1,0 +1,79 @@
+{
+  "capturedAt": "2026-07-09T18:55:06.486Z",
+  "node": {
+    "id": 290,
+    "parentId": 732,
+    "order": 0,
+    "title": "엔티티의 생성과 삭제, 유효성 체크",
+    "categoryContent": {
+      "id": 574,
+      "language": "KO",
+      "title": "엔티티의 생성과 삭제, 유효성 체크"
+    },
+    "isExistChild": false,
+    "isInitialOpen": false,
+    "urlPath": null,
+    "depth": 4,
+    "navPath": [
+      "기본 제작 가이드",
+      "객체 제어",
+      "심화",
+      "엔티티의 생성과 삭제, 유효성 체크"
+    ],
+    "sourceUrl": "https://maplestoryworlds-creators.nexon.com/ko/docs/?postId=290"
+  },
+  "id": 290,
+  "parentId": 732,
+  "categoryContent": {
+    "id": 574,
+    "language": "KO",
+    "title": "엔티티의 생성과 삭제, 유효성 체크"
+  },
+  "content": {
+    "id": 20006,
+    "created": {
+      "at": 1763614982993
+    },
+    "language": "KO",
+    "info": "![custom](https://img.shields.io/static/v1?label=학습권장대상&message=Lv.2&color=orange \"학습 권장 대상은 레벨2입니다.\") ![custom](https://img.shields.io/static/v1?label=학습예상시간&message=30분&color=green \"학습 예상 시간은 30분입니다.\")",
+    "content": "# 학습 과정 소개\n엔티티의 생성과 삭제는 월드를 제작하면서 가장 많이 사용하는 기능입니다.\n이번 과정에서는 엔티티 생성과 삭제 방법, 그리고 엔티티 존재 여부를 확인하는 유효성 체크 기능을 살펴봅니다.\n\n# 엔티티 생성\n**SpawnService**는 엔티티 생성 함수를 제공합니다. 주요 엔티티 생성 함수인 `SpawnByEntity`와 `SpawnByModelId`를 알아보겠습니다.\n\n## SpawnByEntity\n엔티티를 바탕으로 새로운 엔티티를 생성합니다.\n\n #### 매개 변수\n|Parameter   |Type  |Description  |\n| :---: | :---: | --- |\n| entity | Entity  | 복제할 엔티티를 지정합니다. |\n| name | string  | 생성할 엔티티의 이름을 설정합니다. |\n| spawnPosition | Vector3  | 엔티티가 생성될 위치 좌표를 설정합니다. |\n| parent<br>(Optional) | Entity  | 생성된 엔티티의 부모가 될 엔티티를 넣어줍니다. |\n| includeChild<br>(Optional) | boolean  | 복제할 엔티티의 하위 엔티티도 함께 복제할 것인지 설정합니다. |\n\n#### 반환값\n* 스폰 성공하면 **Entity**를 반환합니다.\n* 스폰 실패하면 **nil**을 반환합니다.\n    \n#### 사용 예시\n간단하게 맵에 배치된 엔티티와 동일한 엔티티를 생성하는 방법을 알아봅시다.\n \n1. **Preset List**에서 복제할 엔티티를 맵에 배치합니다.\n     ![1](https://mod-file.dn.nexoncdn.co.kr/bbs/16602756252223e544189296248be9e622a6f6aede534.png \"1\")\n2. 새 스크립트 컴포넌트 **SpawnManager**를 생성합니다. **SpawnManager** 스크립트를 더블클릭하여 스크립트 에디터를 열고 `SpawnByEntity` 함수를 작성합니다.\n\n    ```lua\n    void SpawnByEntity()\n    {\n        local entity = _EntityService:GetEntityByPath(\"/maps/map01/monster-8\") -- 배치된 엔티티 우클릭 - Copy Entity Path를 선택해 Path를 가져옵니다.\n        local name = entity.Name .. \"Copy\" -- 생성될 엔티티 이름 설정\n        local spawnPosition = Vector3(0,0,0) -- 생성될 위치 설정\n        \n        local spawnEntity = _SpawnService:SpawnByEntity(entity,name,spawnPosition)\n        if isvalid(spawnEntity) == false then \n            log(\"Spawn Failed\")\n        end\n    }\n    ``` \n3. 작성이 완료되었으면 `OnBeginPlay` 함수를 추가하고 다음과 같이 작성합니다.\n    ```lua\n    [server only]\n    void OnBeginPlay()\n    {\n        self:SpawnByEntity()\n    }\n    ``` \n4. **SpawnManager** 스크립트 컴포넌트를 **common**에 추가합니다.\n     ![2](https://mod-file.dn.nexoncdn.co.kr/bbs/1659601195286fbb9556ae01c4adb8b44b90ab8e68840.png \"2\")\n5. ![play](https://mod-file.dn.nexoncdn.co.kr/storage/icons/tool/icon_play.png \"play\") **[시작]** 버튼을 눌러 맵에 배치했던 것과 같은 엔티티가 생성되는지 확인합니다.\n     ![1](https://mod-file.dn.nexoncdn.co.kr/bbs/1655870326527ec7ce48fd9b74ea799d7072cf1ac7f5f.png \"1\")\n\n## SpawnByModelId\n\n#### 설명\n**Workspace**에 추가한 모델 중 한 가지 모델을 지정하여 엔티티로 생성합니다.\n\n#### 매개 변수\n\n| Parameter | Type | Description |\n| :--: | :--: | ----------- |\n| id | string | 워크스페이스에 추가된 모델 중 새로 생성할 엔티티의 템플릿이 될 Entry ID를 넣어줍니다.<br>Entry ID는 **Workspace - 모델(생성할 엔티티의 템플릿이 되는) - Copy Entry ID**를 선택해 가져올 수 있습니다. |\n| name | string | 생성할 엔티티의 이름을 설정합니다. |\n| spawnPosition | Vector3 | 엔티티가 생성될 위치 좌표를 설정합니다. |\n| parent | Entity | 생성된 엔티티의 부모가 될 엔티티를 넣어줍니다. |\n\n#### 반환 값\n* 스폰 성공하면 **Entity**를 반환합니다.\n* 스폰 실패하면 **nil**을 반환합니다.\n\n#### 사용 예시\n1. **Preset List**에서 원하는 모델의 콘텍스트 메뉴를 연 뒤, **Add to Workspace**를 눌러 **Workspace**에 모델을 추가합니다.\n        ![8](https://mod-file.dn.nexoncdn.co.kr/bbs/165995860982314bcc1601e8c44d885b2067b34ea32f3.png \"8\")\n2. 추가한 모델의 콘텍스트 메뉴에서 **Copy Entry ID**를 눌러 **Entry ID**를 클립보드에 복사합니다.\n        ![9](https://mod-file.dn.nexoncdn.co.kr/bbs/1687760366731d075f28ddc3b4f14ac0791f36257437a.png \"9\")\n3. **SpawnManager** 컴포넌트를 열고 `SpawnByModelId` 함수를 생성합니다.\n    ```lua\n    void SpawnByModelId()\n    {\n        local id = \"maplestorymonster$0108737afb9548309c03795430b20c05\" -- Copy Entry ID를 눌러 복사했던 ID를 붙여넣습니다. 앞에 \"model://\"은 제거합니다.\n        local name = \"SpawnedEntity\" -- 생성될 엔티티 이름 설정\n        local spawnPosition = Vector3(0,0,0) -- 생성될 위치 설정\n        local parent = _EntityService:GetEntityByPath(\"/maps/map01\") --생성될 엔티티의 부모 엔티티\n        \n        local spawnedEntity = _SpawnService:SpawnByModelId(id, name, spawnPosition, parent)\n        if isvalid(spawnedEntity) == false then\n            log(\"Spawn Failed\")\n        end\n    }\n    ``` \n4. `OnBeginPlay` 함수를 아래와 같이 수정합니다.\n    ```lua\n    [server only]\n    void OnBeginPlay()\n    {\n        -- self:SpawnByEntity()\n        self:SpawnByModelId()\n    }\n    ``` \n4. ![play](https://mod-file.dn.nexoncdn.co.kr/storage/icons/tool/icon_play.png \"play\") **[시작]** 버튼을 눌러 **Workspace**의 모델과 동일한 엔티티가 생성되는지 확인합니다.\n    ![13](https://mod-file.dn.nexoncdn.co.kr/bbs/1655816153693283ae21166b6476ea65044a4ffde1a21.png \"13\")\n\n# 엔티티 제거\n메이플스토리 월드에서는 엔티티를 제거할 수 있는 `_EntityService:Destroy`와 `Entity:Destroy` 두 가지 방법을 제공합니다.\n`_EntityService:Destroy`는 매개 변수로 넘겨 받은 엔티티를, 그리고 `Entity:Destroy`는 **Destroy**를 호출한 엔티티 자신을 삭제합니다. 따라서 두 함수는 대상만 다를 뿐 삭제 동작은 동일합니다.\n\n## Destroy\n\n#### 매개 변수\n\n| Parameter | Description |\n| :--: | -- |\n| entity | 제거 대상이 되는 엔티티를 넣어 줍니다. |\n\n#### 사용 예시\n**SpawnService**의 스폰 기능을 통해 엔티티를 생성하고, 생성된 후 3초 후에 제거되도록 합니다.\n예제는 위 엔티티 생성에서 사용한 **SpawnManager** 스크립트 컴포넌트를 활용합니다.\n1. 프로퍼티를 추가하고, 타입과 이름을 다음과 같이 설정합니다.\n    ```lua\n    Property:\n    [none]\n    any SpawnedEntity = nil\n    ```\n    \n2. `SpawnByModelId` 함수를 다음과 같이 수정합니다.\n\n    ```lua\n    void SpawnByModelId()\n    {\n        local id = \"maplestorymonster$0108737afb9548309c03795430b20c05\"\n        local name = \"SpawnedEntity\"\n        local spawnPosition = Vector3(0,0,0)\n        local parent = _EntityService:GetEntityByPath(\"/maps/map01\")\n        \n        -- 아래 부분을 수정합니다.\n        self.SpawnedEntity = _SpawnService:SpawnByModelId(id, name, spawnPosition, parent)\n        if isvalid(self.SpawnedEntity) == false then\n            log(\"Spawn Failed\")\n        end\n    }\n    ``` \n    \n3. `OnUpdate` 함수를 추가하고 다음과 같이 작성합니다. 엔티티 생성 3초 후 해당 엔티티를 삭제하는 스크립트를 작성합니다.\n\n    ```lua\n    [server only]\n    void OnUpdate(number delta)\n    {\n        if isvalid(self.SpawnedEntity) == false then\n            return\n        end\n        \n        if self._T.time == nil then\n            self._T.time = 0\n        end\n    \n        self._T.time = self._T.time + delta\n    \n        if self._T.time >= 3 then\n            _EntityService:Destroy(self.SpawnedEntity)\n        end\n    }\n    ```\n5. ![play](https://mod-file.dn.nexoncdn.co.kr/storage/icons/tool/icon_play.png \"play\") **[시작]** 버튼을 눌러 엔티티가 생성되고 3초 뒤 사라지는 것을 확인합니다\n\n    ><span style=\"color: #7cafc2\">**Tip**\n    > `Entity:Destroy`를 활용해 엔티티를 삭제할 수도 있습니다. `Entity:Destroy`를 사용한 스크립트는 다음과 같습니다.</span>\n\n    ```lua\n    [server only]\n    void OnUpdate(number delta) \n    {\n        if isvalid(self.SpawnedEntity) == false then\n            return\n        end\n        \n        if self._T.time == nil then\n            self._T.time = 0\n        end\n    \n        self._T.time = self._T.time + delta\n    \n        if self._T.time >= 3 then\n        self.SpawnedEntity:Destroy() -- _EntityService:Destroy 대신 Entity:Destroy로 교체.\n        end\n    }\n    ```\n# 엔티티 유효성 체크\n엔티티가 생성 또는 삭제될 때, 엔티티의 상태를 확인합니다. 보통 **엔티티의 nil 체크**를 하는데, **삭제 대기 중** 같은 상태에서는 원하는 값을 제대로 얻지 못할 수도 있습니다. 이럴 때 엔티티 유효성 체크 기능을 사용합니다.\n글로벌 함수인 `isvalid`를 통해 엔티티의 유효성을 체크할 수 있습니다. \n\n## isvalid\n`isvalid` 함수는 **엔티티가 현재 삭제 대기 중**인지 또는 **이미 삭제되었는지**를 확인하여 **true** 또는 **false** 값을 반환합니다.\n#### 매개 변수\n| Parameter | Description |\n| :--: | ----------- |\n| entity | 유효성 체크 대상이 되는 엔티티를 넣어줍니다. |\n\n#### 반환 값\n* 매개 변수로 넘겨진 엔티티가 존재하면 **true**를 반환합니다.\n* 엔티티가 nil이거나 삭제 대기 중, 또는 삭제된 엔티티라면 **false**를 반환합니다.\n#### 사용 예시\n위 `Destroy` 함수 예제에 이어서 엔티티 삭제 전후로 `isvalid` 함수가 어떤 값을 반환하는지 확인하고 실제 사용법을 살펴봅니다.\n\n1. **SpawnManager** 스크립트 컴포넌트의 `OnUpdate` 함수를 다음과 같이 수정합니다.\n\n    ```lua\n    [server only]\n    void OnUpdate(number delta)\n    {\n        if isvalid(self.SpawnedEntity) == false then\n            return\n        end\n        \n        if self._T.time == nil then\n            self._T.time = 0\n        end\n    \n        self._T.time = self._T.time + delta\n    \n        if self._T.time >= 3 then\n            local isvalidValue = isvalid(self.SpawnedEntity)\n            log(\"Before deletion : \"..tostring(isvalidValue))\n            self.SpawnedEntity:Destroy()\n            isvalidValue = isvalid(self.SpawnedEntity)\n            log(\"After deletion : \"..tostring(isvalidValue))\n        end\n    }\n    ```\n        \n2. ![play](https://mod-file.dn.nexoncdn.co.kr/storage/icons/tool/icon_play.png \"play\") **[시작]** 버튼을 눌러 테스트합니다. 콘솔 창에서 엔티티 삭제 전후 로그를 확인합니다.\n    ![19](https://mod-file.dn.nexoncdn.co.kr/bbs/1655869031532a1ede31bc9bd46d8b521d0e7b328442f.png \"19\")\n\n    > <span style=\"color: #7cafc2\">**Tip**\n    > 유효성 체크는 글로벌 함수인 `isvalid`를 주로 이용하지만, `_EntityService:IsValid(entity)` 함수 또한 동일한 기능을 수행합니다.\n    > 따라서 위 스크립트를 아래와 같이 수정해도 결과는 같습니다.</span>\n\n    ```lua\n     [server only]\n     void OnUpdate(number delta)\n     {\n         if isvalid(self.SpawnedEntity) == false then\n             return\n         end\n         \n         if self._T.time == nil then\n             self._T.time = 0\n         end\n      \n         self._T.time = self._T.time + delta\n      \n         if self._T.time >= 3 then\n             local isvalidValue = _EntityService:IsValid(self.SpawnedEntity)\n             log(\"Before deletion : \"..tostring(isvalidValue))\n             self.SpawnedEntity:Destroy()\n             isvalidValue = _EntityService:IsValid(self.SpawnedEntity)\n             log(\"After deletion : \"..tostring(isvalidValue))\n         end\n    }\n    ```"
+  },
+  "upper": [
+    {
+      "id": 1,
+      "categoryContent": {
+        "id": 4,
+        "language": "KO",
+        "title": "가이드"
+      },
+      "urlPath": "docs"
+    },
+    {
+      "id": 19,
+      "parentId": 1,
+      "categoryContent": {
+        "id": 35,
+        "language": "KO",
+        "title": "기본 제작 가이드"
+      }
+    },
+    {
+      "id": 730,
+      "parentId": 19,
+      "categoryContent": {
+        "id": 1450,
+        "language": "KO",
+        "title": "객체 제어"
+      }
+    },
+    {
+      "id": 732,
+      "parentId": 730,
+      "categoryContent": {
+        "id": 1454,
+        "language": "KO",
+        "title": "심화"
+      }
+    }
+  ]
+}

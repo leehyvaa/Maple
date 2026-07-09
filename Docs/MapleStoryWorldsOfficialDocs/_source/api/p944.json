@@ -1,0 +1,82 @@
+{
+  "capturedAt": "2026-07-09T18:55:06.486Z",
+  "node": {
+    "id": 944,
+    "parentId": 24,
+    "order": 14,
+    "title": "메이플스토리 월드 루아 구문",
+    "categoryContent": {
+      "id": 1878,
+      "language": "KO",
+      "title": "메이플스토리 월드 루아 구문"
+    },
+    "isExistChild": false,
+    "isInitialOpen": false,
+    "urlPath": null,
+    "depth": 4,
+    "navPath": [
+      "기본 제작 가이드",
+      "시작하기",
+      "스크립트 이해",
+      "메이플스토리 월드 루아 구문"
+    ],
+    "sourceUrl": "https://maplestoryworlds-creators.nexon.com/ko/docs/?postId=944"
+  },
+  "id": 944,
+  "parentId": 24,
+  "categoryContent": {
+    "id": 1878,
+    "language": "KO",
+    "title": "메이플스토리 월드 루아 구문"
+  },
+  "content": {
+    "id": 19237,
+    "created": {
+      "at": 1757921917810
+    },
+    "modified": {
+      "at": 1763378084287
+    },
+    "language": "KO",
+    "info": "![custom](https://img.shields.io/static/v1?label=학습권장대상&message=Lv.2&color=orange \"학습 권장 대상은 레벨2입니다.\") ![custom](https://img.shields.io/static/v1?label=학습예상시간&message=30분&color=green \"학습 예상 시간은 30분입니다.\")",
+    "content": "# 학습 과정 소개\n메이플스토리 월드에서 루아로 스크립트를 작성할 때 자주 사용하는 구문의 사용법을 알아봅시다.\n본 가이드를 보기 전 [메이플스토리 월드 루아 기초](/docs?postId=822{\"target\":\"_self\"})를 학습하는 것을 권장합니다.\n\n# 조건문\n보통 프로그램의 로직을 살펴보면 반복문과 조건문의 조합으로 이뤄지는 경우가 많습니다. 그만큼 조건문과 반복문은 프로그래밍의 기본이 되는 구문입니다.\n<br>\n먼저 조건문을 살펴봅시다.\n* **if**\n    * 기본 조건문입니다. 조건이 **true** 면 **then**과 **end** 사이의 내용을 실행합니다.\n* **elseif**\n    * **if**에 추가적으로 붙는 조건문입니다. **기본 if 문**이 있어야 사용할 수 있습니다.\n    * **if**의 조건이 **false** 면 **elseif**의 조건을 확인합니다.\n    * **elseif**는 필수적인 요소는 아닙니다.\n* **else**\n    * **기본 if 문**이 있어야 사용할 수 있습니다.\n    * **if, elseif**의 조건이 **false** 면 **else**의 내용을 실행합니다.\n    * **else**는 필수적인 요소는 아닙니다.\n\n<br>\n예제를 살펴봅시다.\n```lua\n[server only]\nvoid OnBeginPlay()\n{\n    local a = 7\n    \n    -- if 조건 then 실행 내용 end\n    if a > 10 then\n        log(\"big\")\n    \n    -- elseif 조건 then 실행 내용\n    elseif a > 5 then\n        log(\"middle\")\n    \n    -- else 실행 내용\n    else\n        log(\"little\")\n    end\n}\n```\n\n위 조건문을 살펴보면 아래와 같이 조건이 설정되어 있습니다.\n* a가 10보다 크면 **big**을 출력\n* a가 10보다는 작지만 5보다 크면 **middle**을 출력\n* 그 외의 경우라면(즉, a가 5보다 작다면) **little**을 출력\n\na는 7이므로 위 내용을 실행하면 **middle**이 출력됩니다.\n\n# 반복문\n루아에서 자주 사용하는 반복문의 형태를 살펴봅시다.\n\n## while 문\n**while 문**은 조건식을 먼저 평가하고 조건이 **false** 또는 **nil** 이면 반복이 끝납니다. 조건이 **true** 면 반복 코드를 실행합니다.\n예제를 살펴봅시다.\n\n```lua\n-- while 조건 do 반복할 내용 end\n\nlocal a = 10\n\nwhile(a <= 15)\ndo\n    log(a)\n    a = a + 2\nend\n\n--[[결과:\n10\n12\n14\n]]\n```\n\n## repeat 문\n**repeat - until 반복문**은 조건이 참이 될 때까지 반복하는 구문입니다. 코드 블록이 실행되어야 조건부가 참인지 확인할 수 있으므로 코드 블록은 최소 1번 이상 실행됩니다. \n예제를 살펴봅시다.\n```lua\nlocal countdown = 5\n\nrepeat\n    countdown = countdown - 1\n    log(countdown)\nuntil countdown == 0\n\nlog(\"The countdown is over.\")\n\n--[[결과:\n4\n3\n2\n1\n0\nThe countdown is over.\n]]\n```\n\n## for 문\n**for 문**은 숫자 또는 항목의 개수를 기반으로 반복 탐색하는 구문입니다.\n\n### 수치 for 문 (Numeric For Loops)\n **수치 for 문**에서는 초깃값, 최종값, 증감값을 정의합니다. 초깃값에서 최종값이 될 때까지 증감값을 넣어 반복 계산합니다.\n\n예제를 살펴봅시다.\n```lua\n-- for 변수 = 초깃값, 최종값, 증감값 do end\n-- 증가값이 1인 경우에는 1을 생략해도 됩니다.\n\nfor i = 10, 15\ndo\n    log(i)\nend\n\n--[[결과:\n10\n11\n12\n13\n14\n15\n]]\n\nfor i = 20, 10, -2\ndo\n    log(i)\nend\n\n--[[결과:\n20\n18\n16\n14\n12\n10\n]]\n```\n\n\n### 일반 for 문 (Generic For Loops)\n**일반 for 문**은 일련의 숫자가 아닌 테이블의 항목을 반복합니다.\n일반 for 문을 사용하면 각 테이블에 대한 코드를 실행할 수 있고, 코드에서 각 항목을 쉽게 사용할 수 있습니다.\n일반 for 문은 함수나 반복자가 필요합니다. `ipairs()`는 배열(Array)의 반복을 반환하고 `pairs()`는 사전(Dictionary)의 반복을 반환합니다.\n\n#### 배열(Array)\n`ipairs()`는 배열의 인덱스와 값을 반복해서 반환합니다. \n예제를 살펴봅시다.\n```lua\nlocal testArray = {\"A\", \"B\", \"C\", \"D\", \"E\"}\nfor index, value in ipairs(testArray) do\n    log(index, value)\nend\n\n--[[결과:\n1 A\n2 B\n3 C\n4 D\n5 E\n]]\n```\n\n#### 사전(Dictionary)\n`pairs()`는 사전의 **key - value**를 반복해서 반환합니다. 사전의 반환 순서는 내부적으로 정해지는 것이기에 크리에이터가 작성한 순서가 보장되지 않는다는 점을 기억합시다.\n예제를 살펴보겠습니다.\n```lua\nlocal testdictionary = {name = \"Tom\", age = 20, favoriteGame = \"MapleStory Worlds\", job = \"Programmer\"}\n\nfor key, value in pairs(testdictionary) do\n    print(key, value)\nend\n\n--[[결과:\nfavoriteGame MapleStory Worlds\nname Tom\njob Programmer\nage 20\n]]\n```\n\n## 반복 종료\n반복을 종료할 때는 `break` 명령을 사용합니다. \n무한 반복을 종료하는 예제를 살펴봅시다.\n```lua\nlocal secondsElapsed = 0\nlocal timeout = 5\n\nwhile true do\n\tlog(secondsElapsed..\"초\")\n\twait(1)\n\tsecondsElapsed = secondsElapsed + 1\n\n\tif secondsElapsed == timeout then\n\t\tbreak\n\tend\nend\n\nlog(\"5초가 지났습니다. 다음 맵으로 이동합니다.\")\n\n--[[결과:\n0초\n1초\n2초\n3초\n4초\n5초가 지났습니다. 다음 맵으로 이동합니다.\n]]\n```"
+  },
+  "upper": [
+    {
+      "id": 1,
+      "categoryContent": {
+        "id": 4,
+        "language": "KO",
+        "title": "가이드"
+      },
+      "urlPath": "docs"
+    },
+    {
+      "id": 19,
+      "parentId": 1,
+      "categoryContent": {
+        "id": 35,
+        "language": "KO",
+        "title": "기본 제작 가이드"
+      }
+    },
+    {
+      "id": 723,
+      "parentId": 19,
+      "categoryContent": {
+        "id": 1436,
+        "language": "KO",
+        "title": "시작하기"
+      }
+    },
+    {
+      "id": 24,
+      "parentId": 723,
+      "categoryContent": {
+        "id": 45,
+        "language": "KO",
+        "title": "스크립트 이해"
+      }
+    }
+  ]
+}

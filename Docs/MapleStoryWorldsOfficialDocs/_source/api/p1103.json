@@ -1,0 +1,72 @@
+{
+  "capturedAt": "2026-07-09T18:55:06.486Z",
+  "node": {
+    "id": 1103,
+    "parentId": 1099,
+    "order": 5,
+    "title": "월드 확장해보기",
+    "categoryContent": {
+      "id": 2255,
+      "language": "KO",
+      "title": "월드 확장해보기"
+    },
+    "isExistChild": false,
+    "isInitialOpen": false,
+    "urlPath": null,
+    "depth": 3,
+    "navPath": [
+      "응용 제작 가이드",
+      "슈피겔만 게임 리메이크",
+      "월드 확장해보기"
+    ],
+    "sourceUrl": "https://maplestoryworlds-creators.nexon.com/ko/docs/?postId=1103"
+  },
+  "id": 1103,
+  "parentId": 1099,
+  "categoryContent": {
+    "id": 2255,
+    "language": "KO",
+    "title": "월드 확장해보기"
+  },
+  "content": {
+    "id": 19467,
+    "created": {
+      "at": 1757921918427
+    },
+    "modified": {
+      "at": 1763378107141
+    },
+    "language": "KO",
+    "info": "",
+    "content": "# 매칭 인원 변경하기\n데이터 셋과 프로퍼티 값을 변경해 매칭 인원을 변경할 수 있습니다.\n1. **Workspace - MyDesk - 02_InstanceRoom - GameSetting - matchTeamData**를 선택합니다.\n2. 새로운 행을 추가하고, 데이터를 추가합니다.\n\n    | PlayerNum | TeamA | TeamB | CloseTargetNum | EnableTargetNum | PlayTime |\n    | --- | --- | --- | --- | --- | --- |\n    | 9 | 3 | 6 | 7 | 10 | 600 |\n3. **Workspace - MyDesk - 01_StaticRoom - 001_Lobby - LobbyCompo - LobbyMatchManager**을 선택합니다.\n4. 매칭 최대 인원 **maxPlayerNum** 프로퍼티의 값을 **9**로 변경합니다. \n    ```lua\n    Property:\n    [None]\n    number maxPlayerNum = 9\n    ```\n\n# 캐릭터 특징 변경하기\nTeamStatusData 데이터 셋 값을 변경해 캐릭터의 특성을 변경할 수 있습니다.\n1. **Workspace - MyDesk - 02_InstanceRoom - GameSetting - TeamStatusData**를 선택합니다,\n2. 변경하고자 하는 팀의 **Scale** 값을 변경합니다. Jump을 추가로 변경해 캐릭터의 점프 탄성을 변경할 수 있습니다.\n![SCALE](https://mod-file.dn.nexoncdn.co.kr/bbs/1702034269711ea3ecf72ae954d5d804d5b87df71c6d7.png \"SCALE\")\n\n#### 캐릭터 중력 변경하기\nDataSet에 새로운 값을 추가하고, **InGameManager** `PlayerSetting()`함수의 코드를 변경해 플레이어에게 중력을 부여할 수 있습니다.\n\n1. **Workspace - MyDesk - 02_InstanceRoom - GameSetting - TeamStatusData**를 선택합니다.\n2. 새로운 행에 **Gravity**를 추가합니다.\n![GRAVITY](https://mod-file.dn.nexoncdn.co.kr/bbs/17020342901120a226f57d7f94cb3ba50c6556e0ca32f.png \"GRAVITY\")\n    | Status | TeamA(1) | TeamB(2) |\n    | --- | --- | --- |\n    | Gravity  | 0.8 | 1.3 |\n3. **Workspace - MyDesk - 02_InstanceRoom - 003_InGame - InGameCompo - InGameManager**를 선택해 엽니다.\n4. `PlayerSetting()` 함수의  `local teamAjump = tonumber(teamStatusData:FindRow(\"Status\", \"Jump\"):GetItem(\"TeamA(1)\"))` 바로 아래에 Gravity 값이 적용되도록 아래와 같이 작성합니다.\n\n    ```lua\n    local teamAGravity = tonumber(teamStatusData:FindRow(\"Status\", \"Gravity\"):GetItem(\"TeamA(1)\"))\n    ```\n    \n5. TeamB에도 중력값이 적용되어야 하므로 아래와 같이 작성합니다.\n\n    ```lua\n    local teamBGravity = tonumber(teamStatusData:FindRow(\"Status\", \"Gravity\"):GetItem(\"TeamB(2)\"))\n    ```\n\n6. **Workspace - MyDesk - 00_Player - 01_Player_Component - PlayerInGameStatus** 컴포넌트에 새로운 함수 `ChangeGravitySet()` 함수를 추가합니다.\nnumber 타입의 매개변수 **amount**를 추가하고 아래와 같이 작성합니다.\n\n    ```lua\n    [client]\n    void ChangeGravitySet (number amount)\n    {\n        self.Entity.RigidbodyComponent.Gravity = amount\n    }\n    ```\n\n7. **InGameManager** 컴포넌트의 `PlayerSetting()` 함수 `player.MovementComponent.JumpForce = teamAjump` 아래에 다음과 같이 입력합니다.\n\n    ```lua\n    player.PlayerInGameStatus:ChangeGravitySet(teamAGravity)\n    ```\n\n8. TeamB에도 중력을 적용해야하므로 `player.MovementComponent.JumpForce = teamBjump`아래에 다음과 같이 입력합니다.\n\n    ```lua\n    player.PlayerInGameStatus:ChangeGravitySet(teamBGravity)\n    ```\n\n# 이모티콘 추가\n1. **Workspace - MyDesk - 00-Player - 03_Player_Emoticon - EmoticonData**를 선택합니다.\n2. 새로운 행을 추가하고, 키 값과 데이터를 입력합니다. \n\n    | Key | RUID | Scale | PivotY | Explain |\n    | --- | --- | --- | --- | --- |\n    | Alpha6 |  c62a931bade449f0a6487e5bb2160469 | 1 | 1.2 | Slime |\n\n3. **Preset List - Monster** 중 하나의 프리셋 RUID를 입력합니다.\n\n# 맵 만들기\n#### 맵 생성, 바운드 지정\n1. 게임을 실행하는 맵은 Instance Map이므로, `MapComponent`의 `InstanceMap`을 활성화해야 합니다.\n![INSTANCEMAP](https://mod-file.dn.nexoncdn.co.kr/bbs/1702034473605b61243e921a1491f82f209e23ad151bc.png \"INSTANCEMAP\")\n2. MapComponent의 UseCustomBound 프로퍼티를 편집합니다. 맵의 특정 영역만 사용할 수 있도록 한정합니다.\n![CUSTOMBOUND](https://mod-file.dn.nexoncdn.co.kr/bbs/17020344485213310bbd9b8594f40b3b34bfba4152dbe.png{\"width\":\"960px\"} \"CUSTOMBOUND\")\n    > **Tip.**\n    > `Tap` 키를 눌러 맵의 좌표를 확인할 수 있습니다. \n\n#### 모델 배치\n1. **Workspace - MyDesk - 02_InstanceRoom - 003_InGame - InGameObj**의 3가지 모델을 배치합니다.\n\n    * ASpawnLocation: A 팀 멤버가 소환 될 위치로 지정합니다.\n    * BSpawnLocation: B팀이 소환될 위치로 지정합니다. \n    * Target: 메워야하는 구멍 엔티티입니다. 게임을 하는 인원에 맞는 수가 소환되어야 하므로. MatchTeamData의 EnableTargetNum행의 가장 큰 수만큼 배치해야합니다.\n\n\n2. 새로 만든 맵으로 바로 이동하고 싶을 경우 `LobbyMatchManager`컴포넌트의 `LaunchRoom()` 함수 내용을 수정합니다.\n2.2. 랜덤 맵 지정 주석 부분의  `local randomMapName = mapData(_UtilLogic:RandomIntegerRanger(1,mapCount):GetItem(\"MapName\"))` 아래에 이동할 맵을 지정해 입력합니다. \n`LaunchRoom()`에는 2개의 2.2 랜덤 맵 지정 주석이 있습니다. 두 부분을 모두 수정해야 합니다.\n\n    ```lua\n    randomMapName = \"003_InGame_003\"\n    ```\n\n<br>\n\n\n"
+  },
+  "upper": [
+    {
+      "id": 1,
+      "categoryContent": {
+        "id": 4,
+        "language": "KO",
+        "title": "가이드"
+      },
+      "urlPath": "docs"
+    },
+    {
+      "id": 51,
+      "parentId": 1,
+      "categoryContent": {
+        "id": 99,
+        "language": "KO",
+        "title": "응용 제작 가이드"
+      }
+    },
+    {
+      "id": 1099,
+      "parentId": 51,
+      "categoryContent": {
+        "id": 2258,
+        "language": "KO",
+        "title": "슈피겔만 게임 리메이크"
+      }
+    }
+  ]
+}

@@ -1,0 +1,82 @@
+{
+  "capturedAt": "2026-07-09T18:55:06.486Z",
+  "node": {
+    "id": 70,
+    "parentId": 35,
+    "order": 65535,
+    "title": "스킬 이펙트를 뿌려보자!",
+    "categoryContent": {
+      "id": 136,
+      "language": "KO",
+      "title": "스킬 이펙트를 뿌려보자!"
+    },
+    "isExistChild": false,
+    "isInitialOpen": false,
+    "urlPath": null,
+    "depth": 4,
+    "navPath": [
+      "기본 제작 가이드",
+      "연출",
+      "이펙트",
+      "스킬 이펙트를 뿌려보자!"
+    ],
+    "sourceUrl": "https://maplestoryworlds-creators.nexon.com/ko/docs/?postId=70"
+  },
+  "id": 70,
+  "parentId": 35,
+  "categoryContent": {
+    "id": 136,
+    "language": "KO",
+    "title": "스킬 이펙트를 뿌려보자!"
+  },
+  "content": {
+    "id": 18983,
+    "created": {
+      "at": 1757921916874
+    },
+    "modified": {
+      "at": 1763378095521
+    },
+    "language": "KO",
+    "info": " ![custom](https://img.shields.io/static/v1?label=학습권장대상&message=Lv.2&color=orange \"학습 권장 대상은 레벨2입니다.\") ![custom](https://img.shields.io/static/v1?label=학습예상시간&message=40분&color=green \"학습 예상 시간은 40분입니다.\")",
+    "content": "# 학습 과정 소개 \n메이플스토리 월드에서는 메이플스토리에서 사용되었던 수많은 이펙트 리소스들을 제공하고 있습니다.\n그리고 우리는 이러한 이펙트들을 적절한 시점과 위치에 호출해 줌으로써 한층 더 멋진 연출을 구사할 수 있습니다.\n이번 과정에서는 특정 키를 누를 때마다 스킬 이펙트가 노출되는 예제를 진행해봄으로써 스크립트를 통해 이펙트를 호출하는 방법에 대해 알아보도록 합니다.\n![7](https://mod-file.dn.nexoncdn.co.kr/bbs/1657073589665cedf2671ce1f46b1966a5a7b8ce7817f.gif \"7\")\n<br>\n다음 가이드를 먼저 학습하면 이번 과정을 진행하는 데 많은 도움이 될 것입니다.\n[스크립트 에디터 오리엔테이션](https://mod-developers.nexon.com/docs?postId=56{\"target\":\"_self\"})\n[엔티티와 컴포넌트 참조](https://mod-developers.nexon.com/docs?postId=164{\"target\":\"_self\"})\n# EffectService\n이펙트를 호출하기 위해 메이플스토리 월드가 제공하고 있는 서비스 중 **_EffectService**를 간단히 알아보도록 하겠습니다.\n**_EffectService**는 이펙트 제어 함수를 가진 서비스입니다. 이펙트 호출을 위한 함수로는 `PlayEffect`와 `PlayEffectAttached` 함수가 있습니다.\n각 함수의 기능은 다음과 같습니다.\n<br>\n##### PlayEffect (string animationClipRUID, Entity instigator, Vector3 position, number zRotation, Vector3 scale, boolean isLoop = False)\n* 이펙트를 고정된 특정 위치에 원하는 크기로 호출할 수 있습니다.\n* 매개 변수 : \n    * animationClipRUID : 호출하려는 이펙트 리소스의 RUID 입니다.\n    * instigator : 맵 정보를 받아오기 위한 엔티티로, 이펙트가 호출될 맵과 동일한 맵에 존재하는 엔티티를 넣어줍니다.\n    * position : 이펙트가 호출될 위치 벡터를 입력합니다.\n    * zRotation : 회전 값을 넣어줍니다. 회전시키지 않으면 0을 넣어줍니다.\n    * scale : 호출될 이펙트의 크기 벡터값을 넣어줍니다. 기본적으로는 Vector3(1, 1, 1)을 넣어줍니다.\n    * isLoop : true로 넣어주면 이펙트가 무한으로 재생되고 false로 넣으면 이펙트가 한 번 재생됩니다. \n\n##### PlayEffectAttached(string animationClipRUID, Entity parentEntity, Vector3 localPosition, number localZRotation, Vector3 localScale, boolean isLoop = False)\n* `PlayEffect`와 같이 이펙트를 호출하지만, 호출될 이펙트의 부모 엔티티를 선정하고 부모의 위치를 기준으로 호출될 위치를 설정합니다.\n* 매개 변수 : \n    * animationClipRUID : 호출하려는 이펙트 리소스의 RUID 입니다.\n    * parentEntity : 호출될 이펙트의 부모가 될 엔티티를 넣어줍니다. 호출된 이펙트는 해당 엔티티의 자식으로 생성됩니다.\n    * localPosition : 부모 엔티티의 position을 기준으로 얼마만큼 떨어진 곳에서 호출할 것인지에 대한 위치 벡터값을 넣어줍니다.\n        기본적으로 Vector3(0,0,0)을 넣어주면 부모 엔티티와 같은 위치에 이펙트가 생성됩니다.\n    * localZRotation : 부모 엔티티의 회전값을 기준으로 얼마나 더 회전할 것인가를 입력합니다.\n    * localScale : 호출될 이펙트의 크기 벡터값을 넣어줍니다. 기본적으로는 Vector3(1, 1, 1)을 넣어줍니다.\n    * isLoop : true로 넣어주면 이펙트가 무한으로 재생되고 false로 넣으면 이펙트가 한 번 재생됩니다.\n\n이펙트를 호출하는 함수에 대해 간략히 알아보았으니 본격적으로 예제를 살펴봅시다.\n# 키 입력 기능 만들기\n스킬 호출 기능에 앞서 간단하게 키 입력을 받는 기능을 먼저 만들어보겠습니다.\n1. **Workspace**에서 새 컴포넌트를 추가하고, 이름으로 <span style=\"color: #dc9656\">**NewSkill**</span>을 입력합니다.\n    ![newcomponent](https://mod-file.dn.nexoncdn.co.kr/bbs/16878457449028bebb7ed9b9141288f93dd176baca7c5.png \"newcomponent\")\n    <br>\n2. **NewSkill** 컴포넌트에 키 입력 이벤트를 처리할 핸들러를 추가합니다.\n    **[+]** 버튼을 눌러 **KeyDownEvent**를 추가합니다.\n    <br>\n3. **HandleKeyDownEvent**의 코드를 다음과 같이 작성해 줍니다.\n    ```lua\n    [service: InputService]\n    HandleKeyDownEvent(KeyDownEvent event) \n    {\n        -- Parameters\n        local key = event.key\n        --------------------------------------------------------\n        if key == KeyboardKey.Q then\n            log(\"Q\")   \n        elseif key == KeyboardKey.W then\n            log(\"W\")\n        elseif key == KeyboardKey.E then\n            log(\"E\")\n        elseif key == KeyboardKey.R then\n            log(\"R\")\n        end\n    }\n    ```\n    <br>\n4. **Workspace - DefaultPlayer**의 프로퍼티 에디터에서 **NewSkill** 컴포넌트를 추가합니다.\n    ![4](https://mod-file.dn.nexoncdn.co.kr/bbs/163548611402098c3ded642444abfadea659e0d4c11e4.png \"4\")\n    <br>\n5. ![start](https://mod-file.dn.nexoncdn.co.kr/storage/icons/tool/icon_play.png \"start\") **[시작]** 버튼을 누른 뒤 테스트해 봅시다.\n    Q, W, E, R 버튼을 차례로 눌러보고 콘솔 창에 로그가 잘 출력되는지 확인합니다.\n    ![5](https://mod-file.dn.nexoncdn.co.kr/bbs/168784592446662b0ed4106354178bf8d999b4e63ce09.png \"5\")\n# 키 입력할 때마다 이펙트 호출하기\n위에 이어서 이번에는 각 키를 입력할 때마다 다음의 스킬 이펙트가 호출되도록 만들어보겠습니다.\n![6](https://mod-file.dn.nexoncdn.co.kr/bbs/16570736554871ba7e07a399d41e9ae395e244a86397f.png \"6\")\n<br>\n우선 **_EffectService**의 함수 중 `PlayEffect` 함수를 이용해 스크립트를 작성해보겠습니다.\n1. **NewSkill** 컴포넌트의 **HandleKeyDownEvent**를 다음과 같이 수정해줍니다.\n    ```lua\n    [service: InputService]\n    HandleKeyDownEvent(KeyDownEvent event) \n    {\n        -- Parameters\n        local key = event.key\n        --------------------------------------------------------\n        local transform = self.Entity.TransformComponent\n        local x = transform.Position.x\n        local y = transform.Position.y\n        local z = transform.Position.z\n        \n        if key == KeyboardKey.Q then\n            _EffectService:PlayEffect(\"f396262ddb6e4d5581360496bb4e9f86\",self.Entity,Vector3(x,y,z), 0, Vector3(1,1,1), false)\n        elseif key == KeyboardKey.W then\n            _EffectService:PlayEffect(\"aae828e6daa342a996320e32dc5c2ab6\",self.Entity,Vector3(x,y,z), 0, Vector3(1,1,1), false)\n        elseif key == KeyboardKey.E then\n            _EffectService:PlayEffect(\"0da34c3dd7ba4c2890107d743b8c7a97\",self.Entity,Vector3(x,y,z), 0, Vector3(1,1,1), false)\n        elseif key == KeyboardKey.R then\n            _EffectService:PlayEffect(\"5f67e1efe0b84d9c9111a21ecfedc937\",self.Entity,Vector3(x,y,z), 0, Vector3(1,1,1), false)\n        end\n    }\n    ```\n    <br>\n2. ![start](https://mod-file.dn.nexoncdn.co.kr/storage/icons/tool/icon_play.png \"start\") **[시작]** 버튼을 누른 뒤 테스트해 봅시다.\n    Q, W, E, R 버튼을 차례로 눌러 이펙트가 정상적으로 호출되는지 확인해봅니다.\n![8](https://mod-file.dn.nexoncdn.co.kr/bbs/16570737747217dd51981074941c29e9f0fcb75018662.gif \"8\")\n# PlayEffectAttached를 이용해 이펙트 호출하기\n위에서 살펴본 이펙트 호출 방법은 사실 스킬 이펙트에 적합한 방법은 아닙니다. 위의 예제처럼 구현하면 Q, W, E, R 키를 누른 후 캐릭터를 이동할 때 캐릭터가 이펙트를 벗어나 이동하게 됩니다.  `PlayEffect`는 위에서 잠깐 언급한 것처럼 고정된 위치에 이펙트를 호출하는데 적합한 함수이기 때문에 버프류 스킬과 같이 항상 캐릭터 위에 떠 있어야 할 이펙트에는 적합하지 않습니다. 따라서 이러한 경우에 사용하는 함수가 바로 `PlayEffectAttached` 함수입니다.\n`PlayEffectAttached`의 경우 이펙트가 떠 있을 대상 엔티티, 즉 부모 엔티티를 지정할 수 있으므로 위와 같은 캐릭터와 이펙트가 분리되는 현상을 없앨 수 있습니다.\n이번에는  `PlayEffect` 대신 `PlayEffectAttached`를 사용하는 것으로 스크립트를 수정해 봅시다.\n\n1. **NewSkill** 컴포넌트의 **HandleKeyDownEvent**를 다음과 같이 수정해줍니다.\n    ```lua\n    [service: InputService]\n    HandleKeyDownEvent(KeyDownEvent event) \n    {\n        -- Parameters\n        local key = event.key\n        --------------------------------------------------------\n        if key == KeyboardKey.Q then\n            _EffectService:PlayEffectAttached(\"f396262ddb6e4d5581360496bb4e9f86\",self.Entity,Vector3(0,0,0), 0, Vector3(1,1,1), false)\n        elseif key == KeyboardKey.W then\n            _EffectService:PlayEffectAttached(\"aae828e6daa342a996320e32dc5c2ab6\",self.Entity,Vector3(0,0,0), 0, Vector3(1,1,1), false)\n        elseif key == KeyboardKey.E then\n            _EffectService:PlayEffectAttached(\"0da34c3dd7ba4c2890107d743b8c7a97\",self.Entity,Vector3(0,0,0), 0, Vector3(1,1,1), false)\n        elseif key == KeyboardKey.R then\n            _EffectService:PlayEffectAttached(\"5f67e1efe0b84d9c9111a21ecfedc937\",self.Entity,Vector3(0,0,0), 0, Vector3(1,1,1), false)\n        end\n    }\n    ```\n    <br>\n2. ![start](https://mod-file.dn.nexoncdn.co.kr/storage/icons/tool/icon_play.png \"start\") **[시작]** 버튼을 누른 뒤 테스트해 봅시다.\n    Q, W, E, R 버튼을 차례로 눌러 이펙트가 정상적으로 호출되는지 확인해봅니다.\n![9](https://mod-file.dn.nexoncdn.co.kr/bbs/1657074462609d91dd217137d4049a2aa8ff3aa5df599.gif \"9\")"
+  },
+  "upper": [
+    {
+      "id": 1,
+      "categoryContent": {
+        "id": 4,
+        "language": "KO",
+        "title": "가이드"
+      },
+      "urlPath": "docs"
+    },
+    {
+      "id": 19,
+      "parentId": 1,
+      "categoryContent": {
+        "id": 35,
+        "language": "KO",
+        "title": "기본 제작 가이드"
+      }
+    },
+    {
+      "id": 738,
+      "parentId": 19,
+      "categoryContent": {
+        "id": 1466,
+        "language": "KO",
+        "title": "연출"
+      }
+    },
+    {
+      "id": 35,
+      "parentId": 738,
+      "categoryContent": {
+        "id": 67,
+        "language": "KO",
+        "title": "이펙트"
+      }
+    }
+  ]
+}

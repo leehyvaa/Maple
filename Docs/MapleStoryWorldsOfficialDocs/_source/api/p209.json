@@ -1,0 +1,82 @@
+{
+  "capturedAt": "2026-07-09T18:55:06.486Z",
+  "node": {
+    "id": 209,
+    "parentId": 30,
+    "order": 2,
+    "title": "InputService를 활용한 입력과 액션",
+    "categoryContent": {
+      "id": 414,
+      "language": "KO",
+      "title": "InputService를 활용한 입력과 액션"
+    },
+    "isExistChild": false,
+    "isInitialOpen": false,
+    "urlPath": null,
+    "depth": 4,
+    "navPath": [
+      "기본 제작 가이드",
+      "게임 로직/시스템",
+      "이벤트",
+      "InputService를 활용한 입력과 액션"
+    ],
+    "sourceUrl": "https://maplestoryworlds-creators.nexon.com/ko/docs/?postId=209"
+  },
+  "id": 209,
+  "parentId": 30,
+  "categoryContent": {
+    "id": 414,
+    "language": "KO",
+    "title": "InputService를 활용한 입력과 액션"
+  },
+  "content": {
+    "id": 20001,
+    "created": {
+      "at": 1763614982925
+    },
+    "modified": {
+      "at": 1764744055741
+    },
+    "language": "KO",
+    "info": "![custom](https://img.shields.io/static/v1?label=학습권장대상&message=Lv.2&color=orange \"학습 권장 대상은 레벨2입니다.\") ![custom](https://img.shields.io/static/v1?label=학습예상시간&message=5분&color=green \"학습 예상 시간은 5분입니다.\")",
+    "content": "# 학습 과정 소개\n모든 게임은 유저의 입력과 입력에 대한 피드백으로 게임이 진행됩니다. 메이플스토리 월드에서는 InputService를 통해 유저의 입력에 대한 액션을 제어할 수 있습니다.\n이번 과정에서는 유저의 입력이 발생했을 때의 액션을 추가하는 방법을 알아보겠습니다.\n# 참고 가이드\n[Event System](https://mod-developers.nexon.com/docs?postId=73{\"target\":\"_self\"})\n[Entity Event System](https://mod-developers.nexon.com/docs?postId=176{\"target\":\"_self\"})\n\n# InputService\n월드에서 유저가 특정 입력을 하면 **InputService**는 유저의 입력에 대한 이벤트를 발생시킵니다. 발생한 이벤트를 이벤트 핸들러를 통해 특정 액션을 수행하게 할 수 있습니다.\n유저의 입력 이벤트는 클라이언트에서만 발생하기 때문에, 각 이벤트 핸들러도 클라이언트에서만 실행됩니다.\n![1](https://mod-file.dn.nexoncdn.co.kr/bbs/163762998576261208fbcfa8f4b76a390c160dbc9ed2c.png \"1\")\n\n#### 이벤트 핸들러 추가\n입력에 관한 이벤트 핸들러는 스크립트 컴포넌트에서 추가할 수 있습니다.\n\n1. 스크립트 컴포넌트를 생성한 뒤 임의의 엔티티에 추가합니다. \n2. **Event Handler**에서 [+] 버튼을 눌러 이벤트 탐색 창을 열고, 핸들러에 추가할 이벤트를 찾아 선택합니다.\n![3-1](https://mod-file.dn.nexoncdn.co.kr/bbs/163533746207214c17cd195954faa9e175327dfe2d97a.png \"3-1\")\n\n3. 핸들러가 추가되면 이벤트 센더가 **InputService**로 선택되어 있는지 확인합니다.\n![4-1](https://mod-file.dn.nexoncdn.co.kr/bbs/1635337530912f087a6d685594d2face6f4fd8080cf3a.png \"4-1\")\n\n# 이벤트 종류별 특징\n`InputService`에서 제공하는 유저 입력과 관련된 각 이벤트는 유저의 입력 형태에 따라 발생하는 시점과 횟수가 달라집니다.\n![5](https://mod-file.dn.nexoncdn.co.kr/bbs/163533908473345305a0d43684fbe93435fb968f297f8.png \"5\")\n\n#### KeyDownEvent\n`KeyDownEvent`는 키를 눌렀을 때 발생하는 이벤트입니다. `KeyDownEvent`가 발생하면 **HandleKeyDownEvent**가 실행됩니다. `KeyDownEvent`가 핸들러의 매개 변수로 전송되며, 이벤트에는 유저가 입력한 키가 enum으로 넘어오게 됩니다.\n다음은 `T` 키를 눌렀을 때 로그를 출력하는 예제입니다.\n\n```lua\nEvent Handler:\n[service: InputService]\nHandleKeyDownEvent(KeyDownEvent event)\n{\n    --------------- Native Event Sender Info ----------------\n    -- Sender: InputService\n    -- Space: Client\n    ---------------------------------------------------------\n    \n    -- Parameters\n    local key = event.key\n    ---------------------------------------------------------\n    \n    if key == KeyboardKey.T then\n        log(\"Press T!\")\n    end\n}\n```\n\n![8](https://mod-file.dn.nexoncdn.co.kr/bbs/1687831927516aca6074b6ce04c4cad71ca952bf27f52.png \"8\")\n\n이벤트 핸들러를 사용하지 않고 InputService의 `IsKeyPressed()`, `IsAnyKeyPressed()` 함수를 사용해 Key 입력을 제어할 수도 있습니다.\n\n* `IsKeyPressed()`는 키가 눌린 상태면 true를, 키가 눌리지 않은 상태면 false를 반환합니다.\n* `IsAnyKeyPressed()`는 어떤 키라도 눌린 상태면 true를, 아무 키도 눌리지 않았으면 false를 반환합니다.\n    \n다음은 두 함수를 이용해 키 입력을 확인하는 예제입니다.\n\n```lua\nMethod:\n[client only]\nvoid OnUpdate(number delta)\n{\n    local enterKeyPressed = _InputService:IsKeyPressed(KeyboardKey.Return)\n    local anyKeyPressed = _InputService:IsAnyKeyPressed()\n\n    if enterKeyPressed == true then\n        log (\"Enter key pressed.\")\n    end\n\n    if anyKeyPressed == true then\n        log (\"Any key pressed.\")\n    end\n}\n```\n![[object Object]](https://mod-file.dn.nexoncdn.co.kr/bbs/17435591317669f3c092550504c2bb292862d22f84ade.png \"KeyPressedLog\")\n\n#### KeyUpEvent\n`KeyUpEvent`는 키보드의 키가 눌려있는 상태에서, 키에서 손을 떼었을 때 1회 발생하는 이벤트입니다. `KeyUpEvent`가 발생하면 **HandleKeyUpEvent**가 실행되며 이벤트가 발생할 때 1회 실행됩니다. 핸들러의 매개 변수로 KeyUpEvent가 전송되고 이벤트에는 유저가 입력한 key 값이 `KeyboardKey` 타입의 enum 값으로 포함되어 있습니다.\n다음은 `T` 키를 눌렀다가 떼었을 때 로그를 출력하는 예제입니다.\n\n```lua\n[service: InputService]\nHandleKeyUpEvent(KeyUpEvent event)\n{\n    --------------- Native Event Sender Info ----------------\n    -- Sender: InputService\n    -- Space: Client\n    ---------------------------------------------------------\n    \n    -- Parameters\n    local key = event.key\n    ---------------------------------------------------------\n    \n    if key == KeyboardKey.T then\n        log(\"Release T!\")\n    end\n}\n```\n\n![10](https://mod-file.dn.nexoncdn.co.kr/bbs/168783201564551e95fb513c84de492d85265720ecda0.png \"10\")\n\n#### KeyHoldEvent\nKeyHoldEvent는 키보드의 키가 눌려있는 동안 프레임마다 발생하며, 이벤트가 발생할 때마다 HandleKeyHoldEvent 역시 매번 실행됩니다. KeyHoldEvent가 핸들러의 매개 변수로 전송되며, 다른 이벤트와 마찬가지로 유저가 입력한 키 정보가 포함되어 들어옵니다.\n다음은 키를 누르는 동안 로그를 출력하는 예제입니다.\n\n```lua\n[service: InputService]\nHandleKeyHoldEvent(KeyHoldEvent event)\n{\n    --------------- Native Event Sender Info ----------------\n    -- Sender: InputService\n    -- Space: Client\n    ---------------------------------------------------------\n    \n    -- Parameters\n    local key = event.key\n    ---------------------------------------------------------\n    \n    if key == KeyboardKey.T then\n        log(\"Hold T!\")\n    end\n}\n```\n\n![12](https://mod-file.dn.nexoncdn.co.kr/bbs/1687832098369dbf2798f3dbb4658b96fe2923bc09b03.png \"12\")\n#### KeyReleaseEvent\n`KeyReleaseEvent`는 키보드의 키가 눌려있는 상태에 있다가 키에서 손을 떼었을 때 1회 발생하는 이벤트입니다. 이벤트 발생 시 **HandleKeyReleaseEvent**도 함께 실행됩니다.\n`KeyUpEvent`와 비슷하지만 키가 한 프레임이라도 Hold 되어 있던 상태에서 Release 상태가 되었을 때 액션을 추가하고 싶다면 `HandleKeyReleaseEvent`를 사용합니다. `KeyReleaseEvent`가 핸들러의 매개 변수로 전송되며 유저가 입력한 키 정보가 포함되어 들어옵니다.\n다음은 키를 눌렀다가 떼었을 때 로그를 출력하는 예제입니다.\n\n```lua\n[service: InputService]\nHandleKeyReleaseEvent(KeyReleaseEvent event)\n{\n    --------------- Native Event Sender Info ----------------\n    -- Sender: InputService\n    -- Space: Client\n    ---------------------------------------------------------\n    \n    -- Parameters\n    local key = event.key\n    ---------------------------------------------------------\n    \n    if key == KeyboardKey.T then\n        log(\"Release T!\")\n    end\n}\n```\n\n![14](https://mod-file.dn.nexoncdn.co.kr/bbs/1687832181689b1e8caaae89744ebb1237a697880ffb9.png \"14\")\n#### ScreenTouchEvent\n`ScreenTouchEvent`는 화면을 클릭하거나 터치했을 때 1회 발생하는 이벤트입니다. 이벤트 발생 시 **HandleScreenTouchEvent**도 함께 실행됩니다. `ScreenTouchEvent`가 핸들러의 매개 변수로 전송되며, 터치한 위치의 좌표 (Vector2)가 포함되어 있습니다.\n다음은 화면을 터치했을 때 터치한 위치의 좌표를 콘솔 창에 출력하는 예제입니다.\n\n```lua\n[service: InputService]\nHandleScreenTouchEvent(ScreenTouchEvent event)\n{\n    --------------- Native Event Sender Info ----------------\n    -- Sender: InputService\n    -- Space: Client\n    ---------------------------------------------------------\n    \n    -- Parameters\n    -- local TouchId = event.TouchId\n    local TouchPoint = event.TouchPoint\n    ---------------------------------------------------------\n    \n    log(\"Touch Point : \"..tostring(TouchPoint))\n}\n```\n\n![16](https://mod-file.dn.nexoncdn.co.kr/bbs/1687832268666958cebf85bba4b81954c6b7335523127.png \"16\")\n#### ScreenTouchHoldEvent\n`ScreenTouchHoldEvent`는 화면을 터치하고 있는 동안 프레임마다 발생합니다.\n이벤트가 발생할 때마다 **HandleScreenTouchHoldEvent**가 실행됩니다. `ScreenTouchHoldEvent`가 핸들러의 매개 변수로 전송되며, 터치 중인 위치의 좌표 정보가 포함되어 있습니다.\n화면을 터치 중일 때 터치한 위치의 좌표를 콘솔 창에 출력하는 예제입니다.\n\n```lua\n[service: InputService]\nHandleScreenTouchHoldEvent(ScreenTouchHoldEvent event)\n{\n    --------------- Native Event Sender Info ----------------\n    -- Sender: InputService\n    -- Space: Client\n    ---------------------------------------------------------\n    \n    -- Parameters\n    -- local TouchId = event.TouchId\n    local TouchPoint = event.TouchPoint\n    ---------------------------------------------------------\n    \n    log(\"Touch Point : \"..tostring(TouchPoint))\n}\n```\n\n![18](https://mod-file.dn.nexoncdn.co.kr/bbs/1687832343471d67ee1e1564d4caf9cd6c15c13c8cf10.png \"18\")\n\n#### ScreenTouchReleaseEvent\n`ScreenTouchReleaseEvent`는 터치를 유지하다가 터치를 종료했을 때 1회 발생하는 이벤트입니다. 이벤트 발생 시 **HandleScreenTouchReleaseEvent** 함께 실행됩니다. `ScreenTouchReleaseEvent`가 핸들러의 매개 변수로 전송되며, 터치를 뗀 위치의 좌표 정보가 포함되어 있습니다.\n다음은 마지막으로 터치한 곳의 좌표를 출력하는 예제입니다.\n\n```lua\n[service: InputService]\nHandleScreenTouchReleaseEvent(ScreenTouchReleaseEvent event)\n{\n    --------------- Native Event Sender Info ----------------\n    -- Sender: InputService\n    -- Space: Client\n    ---------------------------------------------------------\n    \n    -- Parameters\n    -- local TouchId = event.TouchId\n    local TouchPoint = event.TouchPoint\n    ---------------------------------------------------------\n    \n    log(\"Touch Point : \"..tostring(TouchPoint))\n}\n```\n\n![20](https://mod-file.dn.nexoncdn.co.kr/bbs/168783240469618ce325044bd41799cc760387afe94b9.png \"20\")"
+  },
+  "upper": [
+    {
+      "id": 1,
+      "categoryContent": {
+        "id": 4,
+        "language": "KO",
+        "title": "가이드"
+      },
+      "urlPath": "docs"
+    },
+    {
+      "id": 19,
+      "parentId": 1,
+      "categoryContent": {
+        "id": 35,
+        "language": "KO",
+        "title": "기본 제작 가이드"
+      }
+    },
+    {
+      "id": 32,
+      "parentId": 19,
+      "categoryContent": {
+        "id": 61,
+        "language": "KO",
+        "title": "게임 로직/시스템"
+      }
+    },
+    {
+      "id": 30,
+      "parentId": 32,
+      "categoryContent": {
+        "id": 57,
+        "language": "KO",
+        "title": "이벤트"
+      }
+    }
+  ]
+}

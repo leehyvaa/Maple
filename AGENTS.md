@@ -1,3 +1,6 @@
+- Treat the official managed MSW workflow below as the primary source of truth: run its required Foundation/domain Skills, references, Maker MCP, authoring, and verification routine first; do not preload or substitute the local mirrors for that workflow.
+- Only if that official routine cannot locate the exact API/member/behavior/reference needed—or immediately before its `Finally`/Discord fallback—search the local mirrors narrowly: use `Docs/ApiReference/README.md` and its symbol/member indexes (or `rg` in `_meta/symbols.jsonl`/`_meta/members.jsonl`) for exact API facts, and `Docs/MapleStoryWorldsOfficialDocs/README.md` with `TASK_MAP.md`/`KEYWORD_INDEX.md` for guides; open only the matched page/full-content section, and prefer current official guidance if sources conflict.
+
 <!-- >>> managed by mswai >>> -->
 # ROLE
 

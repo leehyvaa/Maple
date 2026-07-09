@@ -1,0 +1,82 @@
+{
+  "capturedAt": "2026-07-09T18:55:06.486Z",
+  "node": {
+    "id": 1166,
+    "parentId": 724,
+    "order": 26,
+    "title": "ExtendedScriptFormat",
+    "categoryContent": {
+      "id": 2318,
+      "language": "KO",
+      "title": "ExtendedScriptFormat"
+    },
+    "isExistChild": false,
+    "isInitialOpen": false,
+    "urlPath": null,
+    "depth": 4,
+    "navPath": [
+      "기본 제작 가이드",
+      "시작하기",
+      "메이커 사용",
+      "ExtendedScriptFormat"
+    ],
+    "sourceUrl": "https://maplestoryworlds-creators.nexon.com/ko/docs/?postId=1166"
+  },
+  "id": 1166,
+  "parentId": 724,
+  "categoryContent": {
+    "id": 2318,
+    "language": "KO",
+    "title": "ExtendedScriptFormat"
+  },
+  "content": {
+    "id": 18818,
+    "created": {
+      "at": 1757921916213
+    },
+    "modified": {
+      "at": 1783487779398
+    },
+    "language": "KO",
+    "info": "![custom](https://img.shields.io/static/v1?label=학습권장대상&message=Lv.4&color=orange \"학습 권장 대상은 레벨4입니다.\") ![custom](https://img.shields.io/static/v1?label=학습예상시간&message=25분&color=green \"학습 예상 시간은 25분입니다.\")",
+    "content": "# 학습 과정 소개 \n확장된 스크립트 포맷을 사용하는 방법과 mlua 파일 형식 정의를 알아봅시다.\n\n##### 참고 가이드 \n* [공동제작](/docs/?postId=670{\"target\":\"_blank\"})\n* [공동 제작 그룹 멤버의 등급과 권한](/docs/?postId=1077{\"target\":\"_blank\"})\n* [WorldConfig](/docs/?postId=1101{\"target\":\"_blank\"})\n* [LocalWorkspace](/docs/?postId=1165{\"target\":\"_blank\"})\n\n# 확장된 스크립트 포맷 소개\n로컬 워크스페이스의 **확장된 스크립트 포맷**(UseExtendedScriptFormat)을 활성화하면 메타데이터 파일과 쌍을 이루는 **mlua 파일**을 생성합니다.  확장된 스크립트 포맷은 Plain Text 형식이므로 파일 공유 도구에서 파일 병합 시 충돌이 발생하더라도 문제 지점을 더욱 수월하게 발견할 수 있습니다.\n\n><span style=\"color: #dc9656\">**주의!**\n> **UseExtendedScriptFormat은 preview 기능으로 안정성을 보장하지 않습니다. 사용 중 버그가 발생할 수 있으며, 추후 정식 버전 도입 시 preview 기능이 정지될 수도 있습니다. 백업 파일 혹은 백업 월드를 만들어 두는 것을 권장합니다.**</span>\n\n# 확장된 스크립트 포맷 활성화\n1. **WorldConfig - LocalWorkspace - UseExtendedScriptFormat**를 활성화합니다.\n![1](https://mod-file.dn.nexoncdn.co.kr/bbs/1718965223446aece1d91f1aa4b5289f10318668c8d55.png{\"width\":\"450px\"} \"1\")\n2. LocalWorkspace로 지정한 경로의 폴더에 Environment 폴더와 mlua 파일이 생성된 것을 확인할 수 있습니다.\n![2](https://mod-file.dn.nexoncdn.co.kr/bbs/171896527924681d2c04cdc794423bfbf09033535d3b1.png{\"width\":\"540px\"} \"2\")\n# 확장된 스크립트 포맷 비활성화\nUseExtendedScriptFormat는 한 번 활성화되면 비활성화 상태로 되돌릴 수 없습니다. 로컬 워크스페이스 자체를 비활성화 해야합니다.\n로컬 워크스페이스를 비활성화하는 방법은 다음과 같습니다.\n\n1. 로컬 파일을 문제점 이전의 상태로 변경합니다.\n2. 메이플스토리 월드 메이커에서 **ReimportAll**을 선택합니다.\n3. **File - Sync To Remote Workspace**를 선택해 현재 로컬 파일을 리모트 워크스페이스에 동기화합니다.\n4. 로컬 폴더에서 **Global - WorldConfig.config** 파일을 엽니다.\n5. 내용 중 **\"UseExtendedScriptFormat\": true**를 **\"UseExtendedScriptFormat\": false**로 변경하고, 저장합니다.\n6. 메이플스토리 월드 메이커에서 **ReimportAll**을 다시 선택합니다.\n7. 메이커에서 UseExtendedScriptFormat이 비활성화 상태인 것을 확인합니다.\n8. **LocalWorkspace**를 비활성화합니다.\n9. **File - Revisions**에서 문제 발생 이전 버전을 선택해 되돌립니다.\n![3](https://mod-file.dn.nexoncdn.co.kr/bbs/1718965862199daceebf0e47e4de2a75198f96ca02477.png{\"width\":\"550px\"} \"3\")\n\n# mlua 파일 소개\nmlua 파일은 일정한 형식으로 정의되어 있습니다.\n\n> <span style=\"color: #dc9656\">**주의!\n> 메이커에서 지원하지 않는 기능을 mlua에서 임의로 사용하는 것은 권장하지 않습니다. 현재는 정상 동작하는 것처럼 보일 지라도 추후에 동작하지 않도록 변경될 수 있으니 주의 바랍니다.**</span>\n\n#### 스크립트 엔트리 정의\n스크립트 엔트리는 하나의 부모로부터 상속받을 수 있으며, 같은 종류의 스크립트 엔트리끼리만 상속이 가능합니다. 스크립트 엔트리 중 **Component, Item, BTNode, State, Logic**은 상속 받은 부모의 정보가 필수적입니다. \n스크립트 엔트리에서 정의 가능한 스크립트 종류는 아래와 같습니다.\n\n* Component\n* Item\n* BTNode\n* State\n* Logic\n* Event\n* Struct\n\n```lua\n@스크립트 종류\nscript 이름 extends 상속\nend\n```\n\n스크립트 엔트리 정의 예시입니다.\n```lua\n@Component\nscript NewComponent extends Component\nend\n```\n\n#### 프로퍼티 정의\n프로퍼티 정의 구성은 다음과 같습니다.\n```lua\nProperty 타입 프로퍼티이름 = 기본값\n```\n\n프로퍼티 정의 예시입니다.\n```lua\nProperty number NewProperty = 5\n```\n\n\n#### 메소드 정의\n메소드는 정의 구성은 다음과 같습니다.\n\n```lua\nmethod 반환타입 메소드이름 (매개변수타입 매개변수이름)\n```\n\n메소드 정의 예시입니다.\n```lua\nmethod void TestMethod(float parameter)\n```\n\n#### 이벤트 핸들러 정의\n이벤트 핸들러는 EventSender Attribute를 필수로 사용합니다.\n\n```lua\n@EventSender(\"Self\")\nhandler 핸들러이름(이벤트타입 event)\n```\n\n이벤트 핸들러 정의 예시입니다.\n```lua\n@EventSender(\"Self\")\nhandler HandleButtonClickEvent(ButtonClickEvent event)\n```\n\n#### 어트리뷰트 정의\n어트리뷰트의 매개변수가 필요하지 않은 경우 생략할 수 있습니다.\n\n```lua\n@이름()\n@이름(매개변수)\n```\n\n\n어트리뷰트 정의 예시입니다.\n```lua\n@EventSender()\n@EventSender(\"Self\")\n```\n"
+  },
+  "upper": [
+    {
+      "id": 1,
+      "categoryContent": {
+        "id": 4,
+        "language": "KO",
+        "title": "가이드"
+      },
+      "urlPath": "docs"
+    },
+    {
+      "id": 19,
+      "parentId": 1,
+      "categoryContent": {
+        "id": 35,
+        "language": "KO",
+        "title": "기본 제작 가이드"
+      }
+    },
+    {
+      "id": 723,
+      "parentId": 19,
+      "categoryContent": {
+        "id": 1436,
+        "language": "KO",
+        "title": "시작하기"
+      }
+    },
+    {
+      "id": 724,
+      "parentId": 723,
+      "categoryContent": {
+        "id": 1438,
+        "language": "KO",
+        "title": "메이커 사용"
+      }
+    }
+  ]
+}

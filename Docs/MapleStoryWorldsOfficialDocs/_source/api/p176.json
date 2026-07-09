@@ -1,0 +1,82 @@
+{
+  "capturedAt": "2026-07-09T18:55:06.486Z",
+  "node": {
+    "id": 176,
+    "parentId": 30,
+    "order": 1,
+    "title": "Entity Event System",
+    "categoryContent": {
+      "id": 348,
+      "language": "KO",
+      "title": "Entity Event System"
+    },
+    "isExistChild": false,
+    "isInitialOpen": false,
+    "urlPath": null,
+    "depth": 4,
+    "navPath": [
+      "기본 제작 가이드",
+      "게임 로직/시스템",
+      "이벤트",
+      "Entity Event System"
+    ],
+    "sourceUrl": "https://maplestoryworlds-creators.nexon.com/ko/docs/?postId=176"
+  },
+  "id": 176,
+  "parentId": 30,
+  "categoryContent": {
+    "id": 348,
+    "language": "KO",
+    "title": "Entity Event System"
+  },
+  "content": {
+    "id": 18899,
+    "created": {
+      "at": 1757921916423
+    },
+    "modified": {
+      "at": 1763378093670
+    },
+    "language": "KO",
+    "info": "![custom](https://img.shields.io/static/v1?label=학습권장대상&message=Lv.2&color=orange \"학습 권장 대상은 레벨2입니다.\") ![custom](https://img.shields.io/static/v1?label=학습예상시간&message=30분&color=green \"학습 예상 시간은 30분입니다.\")",
+    "content": "# 학습 과정 소개\n메이플스토리 월드에서는 Entity Event System을 사용해 이벤트를 제어할 수 있습니다.\n이번 시간에는 Entity Event System을 이용해 \"뱀파이어 vs 헌터\"의 게임 요소 중 하나를 만들어봅시다.\n다음 가이드를 먼저 학습하면 이번 과정을 이해하는 데 많은 도움이 됩니다.\n[Event System](https://mod-developers.nexon.com/docs?postId=73{\"target\":\"_self\"})\n\n# Entity Event System\n이벤트를 받고 보내려면 먼저 Entity Event System을 이해해야 합니다.\n컴포넌트는 엔티티를 중계자로 사용할 수 있습니다.\n각각의 컴포넌트는 엔티티를 통해 핸들러를 등록하고 이벤트를 발생시킬 수 있습니다.\n![3](https://mod-file.dn.nexoncdn.co.kr/bbs/16560446599253c3fab51c71c43a681173496cc4ee5a4.png \"3\")\n<br>\n센더 역시 엔티티를 통해 이벤트를 발생시킵니다. 엔티티는 발생한 이벤트를 핸들러에 전송합니다.\n![4](https://mod-file.dn.nexoncdn.co.kr/bbs/16560447014255f87e1b80f4a4a85b4b4857f01923163.png \"4\")\n<br>\n기본적으로는 자기 자신의 엔티티에 이벤트를 연결하지만, 아래 그림처럼 상황에 따라 다른 엔티티에 연결할 수도 있습니다. 특히, 맵 엔티티와 월드 엔티티는 서로 이벤트를 주고받는 경우가 많아 아래와 같은 형태를 자주 사용합니다.\n![5](https://mod-file.dn.nexoncdn.co.kr/bbs/16560447361361ac2b80437934439be6a9a35b95b41e4.png \"5\")\n\n# Sunrise Event 생성\n이벤트 시스템에는 기본 제공되는 네이티브 형 이벤트가 있습니다. 또한 크리에이터가 직접 이벤트 타입을 선언하거나 Import 할 수도 있습니다. 방법은 아래와 같습니다.\n<br>\n1. **Workspace - MyDesk**의 콘텍스트 메뉴에서 **Create EventType**을 클릭합니다.\n![eventtype](https://mod-file.dn.nexoncdn.co.kr/bbs/168783084547591cb0c6685e148e799ab7a2caef6d579.png \"eventtype\")\n<br>\n2. 새로 만든 이벤트 타입의 이름으로 <span style=\"color: #dc9656\">**SunriseEvent**</span>를 입력합니다.\n![2](https://mod-file.dn.nexoncdn.co.kr/bbs/163546931602941f745c54cb0488591fd3c1365f6e2e6.png \"2\")\n<br>\n3. **SunriseEvent** 스크립트를 연 뒤, 아래와 같이 Property를 추가합니다. **isSunrise**를 통해 해가 뜨고 지는 상태를 **True / False**로 확인할 것입니다.\n```lua\nProperty:\nboolean isSunrise = false\n```\n\n# 이벤트를 처리할 컴포넌트와 엔티티 생성\n**SunriseEvent**를 이용해 \"뱀파이어 vs 헌터\" 로직을 만들어보겠습니다.\n뱀파이어와 헌터는 일반적인 전투와 움직임을 보이다가 **SunriseEvent**를 받게 됩니다.\n**Sunrise** 상태일 때, 헌터는 따뜻한 햇볕으로 HP를 회복하고 뱀파이어는 HP가 감소하도록 만들어봅시다.\n<br>\n1. **Sunrise** 상태의 로직을 구현해 봅시다. \n먼저 **Workspace - MyDesk**의 콘텍스트 메뉴에서 **Create Scripts - Create Component**를 클릭해 신규 스크립트 컴포넌트 2개를 만듭니다. 이름으로 <span style=\"color: #dc9656\">**VampireComponent**</span>와 <span style=\"color: #dc9656\">**HunterComponent**</span>를 입력합니다.\n<br>\n2. 뱀파이어 NPC 엔티티와 헌터 NPC 엔티티를 배치합니다.\n예제에서는 **Preset List - NPC**에서 아래 두 개의 NPC를 배치했습니다.\n    * **뱀파이어 : npc-3842**\n    * **헌터 : npc-4064**\n![2-3](https://mod-file.dn.nexoncdn.co.kr/bbs/1637219347748447c4479910f480ba61d509d0dbc2779.png \"2-3\")\n<br>\n3. 배치한 NPC의 이름으로 <span style=\"color: #dc9656\">**Vampire, Hunter**</span>를 입력합니다.\n![2-4](https://mod-file.dn.nexoncdn.co.kr/bbs/1659663899996526b6c428aba43aa8c9761a74a10840a.png \"2-4\")\n<br>\n4. 뱀파이어 엔티티에 **VampireComponent**를, 헌터 엔티티에 **HunterComponent**를 각각 추가합니다.\n![2-5](https://mod-file.dn.nexoncdn.co.kr/bbs/16372193694020abcd1a02ddd4758985ac713f77e6700.png \"2-5\") ![2-6](https://mod-file.dn.nexoncdn.co.kr/bbs/1637224347613343676d468044fea94a656c843eb9b60.png \"2-6\")\n\n# 핸들러 로직\n**HunterComponent**, **VampireComponent** 스크립트를 작성해 봅시다.\n우선 두 컴포넌트 모두 **SunriseEvent**를 받도록 해야 합니다.\n1. **HunterComponent**, **VampireComponent** 스크립트를 엽니다. \n**Event Handler**에서 **[+]** 버튼을 누르고, **SunriseEvent**를 추가합니다.\n![6](https://mod-file.dn.nexoncdn.co.kr/bbs/1635299466453111917919dd24abc9a26ab0b1e72ebcd.png \"6\")\n<br>\n2. **SunriseEvent**의 중계 엔티티를 **map01**으로 설정해야 합니다.\n다음과 같이 핸들러 상단의 이벤트 중계자를 **map01**로 설정합니다.\n![6-1](https://mod-file.dn.nexoncdn.co.kr/bbs/163721938434624dd2b604ea948219e9049d898cac1f6.png \"6-1\")\n<br>\n3. 이제 각자 받은 **SunriseEvent**를 처리하는 로직을 넣어봅시다.\n먼저, 해가 뜨면 헌터의 HP가 증가하도록 **HunterComponent**를 작성합니다.\n    ```lua\n    Property: \n    [Sync]\n    boolean isSunrise = false\n    [Sync]\n    number Hp = 0\n    \n    Method: \n    [server Only]\n    void OnUpdate(number delta)\n    {\n        if self.isSunrise == true then --해가 떴는지 체크합니다.\n            self.Hp = self.Hp + delta --해가 떠 있을 동안 HP가 증가합니다.\n            log(\"Hunter Hp : \"..self.Hp) --현재 체력을 Console 창에 표시합니다.\n            if self.Hp >= 200 then self.Hp = 200 end --HP가 200까지 증가했다면 증가를 멈춥니다.\n        end\n    }\n    \n    Event Handler: \n    [entity: map01(/maps/map01)]\n    HandlerSunriseEvent(SunriseEvent event)\n    {\n        -- Parameters\n        local isSunrise = event.isSunrise\n        self.isSunrise = isSunrise\n    }\n    ```\n    <br>\n4. 해가 뜨면 뱀파이어의 HP는 감소하도록 **VampireComponent**를 작성합니다.\n    ```lua\n    Property: \n    [Sync]\n    boolean isSunrise = false\n    [Sync]\n    number Hp = 0\n    \n    Method: \n    [server Only]\n    void OnUpdate(number delta)\n    {\n        if self.isSunrise == true then --해가 떴는지 체크합니다.\n            self.Hp = self.Hp - delta --해가 떠 있을 동안 HP가 감소합니다.\n            log(\"Vampire Hp : \"..self.Hp) --현재 HP를 Console 창에 표시합니다.\n            if self.Hp < 0 then self.Hp = 0 end --HP가 0까지 감소했다면 감소를 멈춥니다.\n        end\n    }\n    \n    Event Handler: \n    [entity: map01(/maps/map01)]\n    HandlerSunriseEvent(SunriseEvent event)\n    {\n        -- Parameters\n        local isSunrise = event.isSunrise\n        self.isSunrise = isSunrise\n    }\n    ```\n    <br>\n5. 뱀파이어 엔티티와 헌터 엔티티의 프로퍼티 에디터에서 **Hp** 값을 각각 <span style=\"color: #dc9656\">**100**</span>으로 설정합니다.\n![10-2](https://mod-file.dn.nexoncdn.co.kr/bbs/163729758603854822aa456724b65952386322fb97f20.png \"10-2\")\n![10-1](https://mod-file.dn.nexoncdn.co.kr/bbs/1637297514978d0b38497f6764e5a94c193d8f607908a.png \"10-1\")\n\n# 이벤트 발생 로직\n특정 시간마다 해가 뜨고 지는 로직을 만들어봅시다. \n<br>\n1. 해가 뜨고 지는 시간을 관리할 스크립트 컴포넌트가 필요합니다.\n**Workspace - MyDesk**의 콘텍스트 메뉴에서 **Create Scrips - Create Component**를 클릭해 새 컴포넌트를 만듭니다. 이름으로 <span style=\"color: #dc9656\">**TimeManager**</span>를 입력합니다.\n<br>\n2. **TimeManager** 스크립트 컴포넌트를 엽니다. `OnUpdate` 함수를 추가하여 해가 뜨고 지는 것을 판단하도록 합니다.\n    ```lua\n    Property: \n    [Sync]\n    boolean isSunrise = false\n    \n    Method: \n    [server only]\n    void OnUpdate(number delta)\n    {\n        if self._T.Time == nil then self._T.Time = 0 end\n        self._T.Time = self._T.Time + delta\n        \n        if self._T.Time >= 5 then --5초마다 번갈아 해가 뜨고 집니다.\n            self._T.Time = 0\n            if self.isSunrise == true then\n                self.isSunrise = false\n            else\n                self.isSunrise = true --해가 떠 있지 않으면 isSunrise = false입니다.\n            end\n            log(self.isSunrise)\n            self:SendEvent(self.isSunrise)\n        end\n    }\n    \n    [server]\n    void SendEvent(boolean isSunrise)\n    {\n        local event = SunriseEvent()\n        event.isSunrise = isSunrise\n        self.Entity:SendEvent(event)\n        \n        self.isSunrise = isSunrise\n        self._T.Time = 0\n    }\n    ```\n    <br>\n3. **Hierarchy - map01**의 콘텍스트 메뉴에서 **Add Component**를 클릭합니다. **TimeManager** 컴포넌트를 추가합니다.\n![11-1](https://mod-file.dn.nexoncdn.co.kr/bbs/16596640785471f0b99b7de3f40bb9a25f6f76911431d.png \"11-1\")\n이제 필요한 스크립트 컴포넌트를 모두 작성했습니다. 주기적으로 해가 뜨고 지는 이벤트를 보내고 받을 수 있습니다.\n<br>\n4. 추가로 헌터의 궁극기인 일출 스킬을 제작해 봅시다.\nZ 키를 이용해 이벤트를 호출하겠습니다.\n**HunterComponent**에 **KeyDownEvent**를 추가하고 아래와 같이 작성합니다.\n    ```lua\n    [service: InputService]\n    HandleKeyDownEvent(KeyDownEvent event) \n    {\n        -- Parameters\n        local key = event.key\n        --------------------------------------------------------------------------------\n        if key == KeyboardKey.Z then --Z 키를 누르면 `일출` 메시지가 Console 창에 나타납니다.\n            log(\"일출\")\n            local timeManager = self.Entity.CurrentMap.TimeManager\n            timeManager:SendEvent(true) --Timemanager의 Event가 true가 되도록 합니다.\n        end\n    }\n    ```\n<br>\n이제 Z 키를 누르면 해가 뜹니다."
+  },
+  "upper": [
+    {
+      "id": 1,
+      "categoryContent": {
+        "id": 4,
+        "language": "KO",
+        "title": "가이드"
+      },
+      "urlPath": "docs"
+    },
+    {
+      "id": 19,
+      "parentId": 1,
+      "categoryContent": {
+        "id": 35,
+        "language": "KO",
+        "title": "기본 제작 가이드"
+      }
+    },
+    {
+      "id": 32,
+      "parentId": 19,
+      "categoryContent": {
+        "id": 61,
+        "language": "KO",
+        "title": "게임 로직/시스템"
+      }
+    },
+    {
+      "id": 30,
+      "parentId": 32,
+      "categoryContent": {
+        "id": 57,
+        "language": "KO",
+        "title": "이벤트"
+      }
+    }
+  ]
+}

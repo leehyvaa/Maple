@@ -1,0 +1,62 @@
+{
+  "capturedAt": "2026-07-09T18:55:06.486Z",
+  "node": {
+    "id": 125,
+    "parentId": 51,
+    "order": 10,
+    "title": "물체의 이동 Ⅱ",
+    "categoryContent": {
+      "id": 246,
+      "language": "KO",
+      "title": "물체의 이동 Ⅱ"
+    },
+    "isExistChild": false,
+    "isInitialOpen": false,
+    "urlPath": null,
+    "depth": 2,
+    "navPath": [
+      "응용 제작 가이드",
+      "물체의 이동 Ⅱ"
+    ],
+    "sourceUrl": "https://maplestoryworlds-creators.nexon.com/ko/docs/?postId=125"
+  },
+  "id": 125,
+  "parentId": 51,
+  "categoryContent": {
+    "id": 246,
+    "language": "KO",
+    "title": "물체의 이동 Ⅱ"
+  },
+  "content": {
+    "id": 19628,
+    "created": {
+      "at": 1757921919110
+    },
+    "modified": {
+      "at": 1763378108207
+    },
+    "language": "KO",
+    "info": " ![custom](https://img.shields.io/static/v1?label=학습권장대상&message=Lv.4&color=orange \"학습 권장 대상은 레벨4입니다.\") ![custom](https://img.shields.io/static/v1?label=학습예상시간&message=30분&color=green \"학습 예상 시간은 30분입니다.\")",
+    "content": "# 학습 과정 소개 \n이번 가이드는 [물체의 이동 Ⅰ](/docs?postId=123{\"target\":\"_blank\"})을 따라 만든 월드에서 이어서 제작해야 정상적으로 동작합니다. \n택시가 아잘린을 태우러 가야하는데 원숭이가 길을 가로 막고 있습니다. `TransformComponent`의 `Translate`를 이용하여 택시를 이동시키고 `RigidbodyComponent`의 `Translate` 함수를 사용하여 원숭이를 밀어내봅시다.\n\n![[object Object]](https://mod-file.dn.nexoncdn.co.kr/bbs/17479080177867bce6cbfb0bd4a4d9233d6f9f549cc6d.gif \"3\")\n\n# 원숭이 배치\n1. **Preset List - Monster**에서 **monster-1415**를 찾아 맵에 배치합니다.\n2. 엔티티 이름을 <span style=\"color: #dc9656\">**Monkey**</span>로 변경합니다.\n   ![[object Object]](https://mod-file.dn.nexoncdn.co.kr/bbs/1747967206328c03a4eb0cf424e2ca5471b700991cefa.png \"MonkeyEntity\")\n# 원숭이 밀어내기\nRigidbodyComponent를 활용해 질주하는 택시가 원숭이를 밀어낼 수 있도록 만들어 봅시다. 원숭이를 밀어내기 위해서는 원숭이가 택시 위치를 확인하고, 택시가 원숭이게 근접하면 원숭이의 RigidbodyComponent에 힘을 주도록 만들어봅시다.\n \n1. **Workspace - MyDesk - Create Scripts - Create Component**을 선택해 새 스크립트 컴포넌트를 추가하고 이름을 <span style=\"color: #dc9656\">**Monkey**</span>로 변경합니다.\n    ![13](https://mod-file.dn.nexoncdn.co.kr/bbs/16354916990243da854927fa84124a5c9b80e0f2aa9d3.png \"13\")\n\n2. **Monkey** 엔티티에 **Monkey 컴포넌트**를 추가합니다.\n    ![18](https://mod-file.dn.nexoncdn.co.kr/bbs/1659681951398202605997c4d41c7aca3d4776d71e806.png \"18\")\n\n3. **Monkey** 컴포넌트에 아래 4개의 프로퍼티를 추가합니다.\n\n    * **MonkeyTransform**: 원숭이의 Transform 컴포넌트의 참조 값을 할당\n    * **TaxiTransform**: 택시의 Transform 컴포넌트의 참조 값을 할당\n    * **MonkeyRigidbody**: 원숭이의 Rigidbody 컴포넌트의 참조 값을 할당\n    * **IsHit**: 원숭이에게 택시가 접근하면 Rigidbody에 원숭이에게 힘을 가하고, 한 번만 힘을 가하도록 처리\n\n    ```lua\n    Property:\n    Component MonkeyTransform = nil    \n    Component TaxiTransform = nil\n    Component MonkeyRigidbody = nil \n    boolean IsHit = false \n    ```\n\n4. `OnBeginPlay()` 함수를 추가하고 아래와 같이 스크립트를 작성합니다.\n    \n    ```lua\n    Method:\n    OnBeginPlay()\n    {\n        local taxi = _EntityService:GetEntityByPath(\"/maps/map01/Taxi\")\n        local monkey = self.Entity\n        \n        self.TaxiTransform = taxi.TransformComponent\n        self.MonkeyTransform = monkey.TransformComponent\n        self.MonkeyRigidbody = monkey.RigidbodyComponent\n    }\n    ```\n    <br>\n5. `OnUpdate` 함수를 추가하고 아래와 같이 작성합니다.\n   \n   * 프로퍼티 **isHit**의 기본값이 **false**인 경우 이동하는 택시와 원숭이의 거리를 확인합니다.\n   * 만약 monkeyPos의 x 값에서 0.8만큼 뺀 값보다 taxiPos의 x 값이 크면, 원숭이의 TransformComponent이 `(8,8)`만큼의 힘을 받아 원숭이를 밀어냅니다.\n   * 원숭이가 힘을 받아 밀려나면, **isHit** 값을 **true**로 변경해 반복적으로 밀어낼 수 없도록 제한합니다.\n\n    ```lua\n    OnUpdate()\n    {\n        if self.IsHit == false then\n            local taxiPos = self.TaxiTransform.Position\n            local monkeyPos = self.MonkeyTransform.Position\n            if taxiPos.x > monkeyPos.x -0.8 then\n                self.MonkeyRigidbody:SetForce(Vector2(8,8))\n                self.IsHit = true\n            end\n        end\n    }\n    ```"
+  },
+  "upper": [
+    {
+      "id": 1,
+      "categoryContent": {
+        "id": 4,
+        "language": "KO",
+        "title": "가이드"
+      },
+      "urlPath": "docs"
+    },
+    {
+      "id": 51,
+      "parentId": 1,
+      "categoryContent": {
+        "id": 99,
+        "language": "KO",
+        "title": "응용 제작 가이드"
+      }
+    }
+  ]
+}

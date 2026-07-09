@@ -1,0 +1,72 @@
+{
+  "capturedAt": "2026-07-09T18:55:06.486Z",
+  "node": {
+    "id": 1118,
+    "parentId": 1104,
+    "order": 5,
+    "title": "6. UIInventoryItemSlot 수정",
+    "categoryContent": {
+      "id": 2214,
+      "language": "KO",
+      "title": "6. UIInventoryItemSlot 수정"
+    },
+    "isExistChild": false,
+    "isInitialOpen": false,
+    "urlPath": null,
+    "depth": 3,
+    "navPath": [
+      "응용 제작 가이드",
+      "상점과 인벤토리",
+      "6. UIInventoryItemSlot 수정"
+    ],
+    "sourceUrl": "https://maplestoryworlds-creators.nexon.com/ko/docs/?postId=1118"
+  },
+  "id": 1118,
+  "parentId": 1104,
+  "categoryContent": {
+    "id": 2214,
+    "language": "KO",
+    "title": "6. UIInventoryItemSlot 수정"
+  },
+  "content": {
+    "id": 19410,
+    "created": {
+      "at": 1757921918285
+    },
+    "modified": {
+      "at": 1763378109528
+    },
+    "language": "KO",
+    "info": "",
+    "content": "UIInventoryItemSlot 컴포넌트 내용을 변경해 UI 인벤토리에서 아이템 섬네일과 개수를 표시할 수 있도록 아래와 같이 작성합니다. 중간 확인을 위해 인벤토리에서 아이템을 누르면 삭제되도록 만들어봅시다.\n\n# UIInventoryItemSlot 수정\n\n1. **UIItemSlot** 컴포넌트의 이름을 `UIInventoryItemSlot` 로 변경합니다.\n\n    ><span style=\"color: #7cafc2\">**Tip.** \n    > **ui - DefaultGroup - Inventory - InventoryPanel - Inventory_ScrollView - item_Slot**에 `UIInventoryItemSlot` 컴포넌트가 추가되어 있습니다.</span>\n\n\n2. 기존 프로퍼티를 모두 **삭제**한 뒤, 새로운 **SlotIndex, ItemId, ItemCount** 매개변수를 추가합니다.\n\n    ```lua\n    Property:\n    [None]\n    integer SlotIndex = 0\n    [None]\n    string ItemId = \"\"\n    [None]\n    integer ItemCount = 0\n    ```\n\n3. `SetData()`함수를 수정합니다. 기존 매개변수를 삭제하고, **slotIndex, itemId, itemCount** 매개변수를 추가합니다.\n---@ 어노테이션을 사용해 변수 타입을 명시적으로 지정해 활용합니다.\n\n    ```lua\n    void SetData (integer slotIndex, string itemId, integer itemCount)\n    {\n        ---@type ItemInfo\n        local itemInfo = _Data.ItemTable[itemId]\n        \n        if itemInfo == nil then\n        \tlog_error(\"[UIInventoryItemSlot] (SetData) 아이템 Id 오류\")\n        \treturn\n        end\n        \n        local imageEntity = self.Entity:GetChildByName(\"img_slot\")\n        local countEntity = imageEntity:GetChildByName(\"item_count\")\n        \n        imageEntity.SpriteGUIRendererComponent.ImageRUID = itemInfo.IconRUID\n        countEntity.TextComponent.Text = tostring(itemCount)\n        countEntity:SetEnable(true)\n        \n        self.SlotIndex = slotIndex\n        self.ItemId = itemId\n    }\n    ```\n\n4. 새로운 `Clear()` 함수를 추가합니다. \n    \n    ```lua\n    void Clear ()\n    {\n        local imageEntity = self.Entity:GetChildByName(\"img_slot\")\n        imageEntity.SpriteGUIRendererComponent.ImageRUID = \"129f02486c2baef49a41b31ce16171f6\"\n        local countEntity = imageEntity:GetChildByName(\"item_count\")\n        countEntity.TextComponent.Text = nil\n        countEntity:SetEnable(false)\n        \n        self.ItemId = \"\"\n        self.ItemCount = 0\n    }\n    ``` \n \n\n# 중간 확인\n지금까지 만든 인벤토리가 정상적으로 작동하는지 확인해봅시다. 임의의 데이터를 추가해 인벤토리의 슬롯을 눌러 지울 수 있는지 확인합니다. 정상적으로 작동하는 것을 확인했으면 확인용을 추가한 코드와 설정을 다시 변경합니다.\n\n![InventoryTest](https://mod-file.dn.nexoncdn.co.kr/bbs/1698641029156ec062c74233147f7ae9c793faf306d00.gif \"InventoryTest\")\n\n1. `UIInventoryItemSlot` 컴포넌트의 Event Handler에 `ButtonClickEvent` 내용을 수정합니다.\n\n    ```lua\n    [self]\n    HandleButtonClickEvent (ButtonClickEvent event)\n    {\n        -- Parameters\n        local Entity = event.Entity\n        --------------------------------------------------------\n     \n        -- 슬롯에 아이템이 있을 때만\n        if self.ItemId == \"\" then\n            return\n        end\n         \n        -- 슬롯의 아이템 제거\n        local inventory = _UserService.LocalPlayer.SimpleInventory\n        ---@type ItemStack\n        local itemStack = inventory.ItemStacks[self.SlotIndex]\n        local currItemCount = itemStack.Count\n     \n        inventory:RemoveItemAt(self.SlotIndex, currItemCount)\n    }\n    ```\n\n2. `SimpleInventory` 컴포넌트의 `RemoveItemAt()` 함수의 실행공간을 **server**로 임시 변경합니다.\n3. `SimpleInventory` 컴포넌트의 `OnBeginPlay()` 함수의 `log_error(\"[SimpleInventory] 데이터 로딩 실패:\" .. tostring(errorCode)) end` 아래에 중간 확인을 위해 임의의 데이터를 추가합니다.\n\n    ```lua       \n        self:AddItem(\"potion_red\", 1)\n        self:AddItem(\"potion_blue\", 1)\n        self:AddItem(\"potion_redpill\", 1)\n        self:AddItem(\"potion_bluepill\", 1)\n        self:AddItem(\"arrow\", 1) \n    ```\n\n4. 시작을 눌러 인벤토리에서 아이템 슬롯을 클릭하면 아이템을 삭제할 수 있는지 확인합니다. 정상적으로 삭제되는 것을 확인했다면, 위에 작성한 중간 확인용 코드를 모두 삭제합니다."
+  },
+  "upper": [
+    {
+      "id": 1,
+      "categoryContent": {
+        "id": 4,
+        "language": "KO",
+        "title": "가이드"
+      },
+      "urlPath": "docs"
+    },
+    {
+      "id": 51,
+      "parentId": 1,
+      "categoryContent": {
+        "id": 99,
+        "language": "KO",
+        "title": "응용 제작 가이드"
+      }
+    },
+    {
+      "id": 1104,
+      "parentId": 51,
+      "categoryContent": {
+        "id": 2215,
+        "language": "KO",
+        "title": "상점과 인벤토리"
+      }
+    }
+  ]
+}

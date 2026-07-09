@@ -1,0 +1,72 @@
+{
+  "capturedAt": "2026-07-09T18:55:06.486Z",
+  "node": {
+    "id": 942,
+    "parentId": 938,
+    "order": 2,
+    "title": "인벤토리 스크립트 작성하기",
+    "categoryContent": {
+      "id": 1874,
+      "language": "KO",
+      "title": "인벤토리 스크립트 작성하기"
+    },
+    "isExistChild": false,
+    "isInitialOpen": false,
+    "urlPath": null,
+    "depth": 3,
+    "navPath": [
+      "응용 제작 가이드",
+      "몬스터 사냥과 아이템 획득",
+      "인벤토리 스크립트 작성하기"
+    ],
+    "sourceUrl": "https://maplestoryworlds-creators.nexon.com/ko/docs/?postId=942"
+  },
+  "id": 942,
+  "parentId": 938,
+  "categoryContent": {
+    "id": 1874,
+    "language": "KO",
+    "title": "인벤토리 스크립트 작성하기"
+  },
+  "content": {
+    "id": 20262,
+    "created": {
+      "at": 1764655730093
+    },
+    "modified": {
+      "at": 1764744055869
+    },
+    "language": "KO",
+    "info": "![custom](https://img.shields.io/static/v1?label=학습권장대상&message=Lv.2&color=orange \"학습 권장 대상은 레벨2입니다.\") ![custom](https://img.shields.io/static/v1?label=학습예상시간&message=30분&color=green \"학습 예상 시간은 30분입니다.\")",
+    "content": "# 학습 과정 소개\n> <span style=\"color: #585858\">본 가이드는 아래의 순서로 이어지는 과정입니다.\n> 1편. [몬스터를 스폰해보자](/docs?postId=204{\"target\":\"_self\"})\n> 2편. [몬스터 드롭 아이템과 인벤토리 UI 만들기](/docs?postId=943{\"target\":\"_self\"})\n> **▶ 3편.** [**인벤토리 스크립트 작성하기**](/docs?postId=942{\"target\":\"_self\"})\n> 4편. [인벤토리 UI 스크립트 작성하기](/docs?postId=946{\"target\":\"_self\"})\n> 5편. [아이템 스크립트 작성하기](/docs?postId=947{\"target\":\"_self\"})</span>\n\n지난 시간에 이어 이번 과정에서는 인벤토리 스크립트를 작성해 보겠습니다.\n인벤토리 스크립트에서는 인벤토리의 동작을 제어하고 인벤토리 UI에 변경되는 아이템 정보를 전달하며 DB에 아이템 정보를 저장하도록 처리할 것입니다.\n\n# 인벤토리 스크립트\n인벤토리의 동작을 제어할 인벤토리 스크립트를 작성합니다.\n\n1. 새 스크립트 컴포넌트를 생성하고 이름을 <span style=\"color: #dc9656\">**LiteInventory**</span>로 설정합니다.\n\n2. **Workspace - DefaultPlayer**의 콘텍스트 메뉴에서 **Add Component**를 클릭한 후 **LiteInventory** 컴포넌트를 추가합니다.\n\n3. **LiteInventory** 스크립트를 열고 스크립트 에디터에서 프로퍼티를 추가합니다.\n    ```lua\n    Property:\n    [Sync]\n    boolean IsInitialized = false\n    ```\n   \n4. `OnBeginPlay()` 함수를 추가하고 실행 공간은 **server only**로 설정합니다.\n먼저 **inventoryData**에 **UserItemDataSet**을 가져와 사용하겠다는 것을 정의합니다. \n그리고 **userDataStorage**에 **ItemData**라는 키로 저장된 데이터를 불러옵니다. 아직 저장된 데이터가 없다면 **nil** 값이 반환됩니다.\n    ```lua\n    [server only]\n    void OnBeginPlay()\n    {\n        -- inventoryData에 UserItemDataSet를 불러옴\n        self._T.inventoryData = {}\n        for i = 1, _DataService:GetRowCount(\"UserItemDataSet\") do\n        \tself._T.inventoryData[i] = 0\n        end\n    \n        local userDataStorage = _DataStorageService:GetUserDataStorage(self.Entity.PlayerComponent.UserId)\n        local errorCode, itemData = userDataStorage:GetAndWait(\"ItemData\")\n        \n        -- 데이터 로드에 실패하면 에러 코드 출력\n        if errorCode ~= 0 then\n        \tlog(errorCode)\n        \treturn\n        end\n            \n        -- 로드된 데이터가 있다면 적용\n        if itemData ~= nil then\n        \tlocal itemArr = _UtilLogic:Split(itemData, \",\")\n        \tfor i, v in ipairs(itemArr) do\n        \t\tself._T.inventoryData[i] = tonumber(v)\n        \tend\n        end\n    }\n    ```\n    > <span style=\"color: #585858\">**더 알아보기**\n    > 월드에서 사용하는 아이템 생성 및 저장, 관리를 할 때는 [ItemService](/apiReference/Services/ItemService{\"target\":\"_self\"})를 이용할 수도 있습니다. 하지만 월드 내 A 캐릭터가 가진 아이템 정보를 A 캐릭터 본인의 클라이언트와 서버만 알고 있어도 되는 수준의 가벼운 인벤토리는 [DataStorageService](/apiReference/Services/DataStorageService{\"target\":\"_self\"})로도 충분히 구현할 수 있습니다.\n    > 본 예제에서는 `DataStorageService`를 활용하여 인벤토리를 구현하는 방법을 소개합니다.</span>\n5. 로드된 데이터가 있다면 UI에도 해당 정보를 전달해야 합니다. \n이를 전달하기 위해 이벤트 타입을 추가합니다.\n**MyDesk - Create Scripts - Create EventType**을 클릭하고 신규 이벤트 이름을 <span style=\"color: #dc9656\">**OnInventoryInitialized**</span>로 설정합니다.\n\n6. **OnInventoryInitialized** 스크립트를 연 뒤, 아래와 같이 프로퍼티를 추가합니다. \n프로퍼티 타입으로 SyncTable\\<v>를 선택하고, v를 **number**로 설정하면 됩니다.\n    ```lua\n    Property:\n    SyncTable<number> AllItemCounts\n    ```\n    \n7. 다시 **LiteInventory** 스크립트로 돌아갑니다.\n이제 인벤토리 UI에 로드된 데이터를 전달해야 합니다. 위에서 작성한 `OnBeginPlay()` 함수에 아래 내용을 추가합니다. \n    ```lua\n    local initEvent = OnInventoryInitialized()\n    for i, v in ipairs(self._T.inventoryData) do\n        initEvent.AllItemCounts[i] = v\n    end\n    \n    self._T.userDataStorage = userDataStorage\n    ```\n    \n8. `SendInitializedEvent()` 함수를 추가하고 실행 공간은 **multicast**로 설정합니다.  **Add Parameter**를 클릭하고 매개 변수를 추가합니다.\n타입으로 **EventType**를 선택한 뒤 **OnInventoryInitialized**를 클릭합니다. **arg1**에는 **event**를 입력합니다. 아래와 같이 작성합니다.\n    ```lua\n    [multicast]\n    void SendInitializedEvent (OnInventoryInitialized event)\n    {\n        self.Entity:SendEvent(event)\n    }\n    ```\n    \n9. 다시 `OnBeginPlay()` 함수로 돌아가 봅시다.\n이전에 작성한 부분에 이어서 아래 내용을 작성합니다.\n    ```lua\n    -- 기존 내용\n    self._T.userDataStorage = userDataStorage\n    \n    -- 아래 내용을 이어서 작성합니다.\n    self:SendInitializedEvent(initEvent)\n    self.IsInitialized = true\n    ```\n    \n10. `_TimerService`를 이용해 인벤토리 정보를 주기적으로 저장해 봅시다. 위의 `OnBeginPlay()` 함수 내용에 이어서 아래 내용을 작성합니다.\n    * **ItemData**를 키로 사용할 것입니다. \n    * 저장할 데이터 포맷은 \"아이템 인덱스 별 소지 개수를 쉼표로 구분한 문자열\"입니다. \n    * 예를 들어, 1번 인덱스의 빨간 포션을 3개, 2번 인덱스의 파란 포션을 5개 가지고 있다면 **ItemData**라는 키에 **\"3, 5\"** 형태의 문자열을 저장합니다.\n\n    본 예제에서는 저장 주기를 300초로 설정하였습니다. \n    저장 주기를 더 짧게 설정하면 인벤토리 데이터 정보 유실의 위험은 줄어들겠지만 불필요하게 자주 `_DataStorageService`를 호출하면 부하가 발생할 수 있고, 추후 DB 저장에 제약이 생길 수 있기 때문에 적당한 주기로 설정해야 합니다.\n    \n    ```lua\n    -- 인벤토리 정보를 저장하도록 설정\n    local saveInventory = function()\n    \tlocal dataConcatString = table.concat(self._T.inventoryData, \",\")\n    \tself._T.userDataStorage:SetAsync(\"ItemData\", dataConcatString, function() log(\"저장 완료\") end)\n    \tlog(\"저장 중...\")\n    end\n    \n    -- 저장 주기 설정\n    local saveInterval = 300\n    _TimerService:SetTimerRepeat(saveInventory, saveInterval, saveInterval)\n    ```\n    \n    \n11. `Event Handler`에 UserLeaveEvent를 추가하고 실행 공간은 **server only**로 설정합니다.\n    플레이를 종료할 때마다 캐릭터의 인벤토리 정보를 저장하겠습니다.\n    ```lua\n    Event Handler:\n    [server only] [service UserService]\n    HandleUserLeaveEvent(UserLeaveEvent event)\n    {\n        -- Parameters\n        local UserId = event.UserId\n        ---------------------------------------------------------\n     \n        local thisUserId = self.Entity.PlayerComponent.UserId\n     \n        if thisUserId ~= UserId then\n            return\n        end\n     \n        -- 플레이를 끝낼 때 인벤토리 데이터 정보를 저장함\n        if self._T.userDataStorage then\n            local dataConcatString = table.concat(self._T.inventoryData, \",\")\n            self._T.userDataStorage:SetAndWait(\"ItemData\", dataConcatString)\n        end\n    }\n    ```\n    \n12. 캐릭터가 새로운 아이템을 획득하면 소유한 아이템 개수가 변경됩니다. 이렇게 변경된 아이템 정보를 처리할 함수를 만들어 봅시다. \n`ModifyItem()` 함수를 추가하고 실행 공간은 **server only**로 설정합니다. \n매개 변수로 **number** 타입의 **itemIndex**와 **deltaAmount**를 추가합니다. 아래와 같이 내용을 작성합니다.\n**deltaAmount**에 양수를 전달하면 아이템 개수가 증가하고 음수를 전달하면 감소합니다.\n\n    ```lua\n    [server only]\n    void ModifyItem(number itemIndex, number deltaAmount)\n    {\n        -- 아이템 인덱스가 정상인지 확인\n        if itemIndex < 1 or itemIndex > #self._T.inventoryData then\n        \tlog_error(\"itemIndex error\")\n        \treturn\n        end\n        \n        -- 변경 이전 아이템 개수 확인\n        local prevAmount = self._T.inventoryData[itemIndex]\n        -- 변경된 값을 계산함\n        local amountResult = prevAmount + deltaAmount\n        \n        -- amountResult가 정상인지 체크함. 0보다 작으면 비정상이므로 0으로 변경\n        if amountResult < 0 then\n        \tlog_error(\"Item amount is less then zero\")\n        \tamountResult = 0\n        end\n        \n        --amountResult가 정상이면 inventoryData를 amountResult로 변경\n        self._T.inventoryData[itemIndex] = amountResult\n    }\n    ```\n    \n\n13. 변경된 아이템 정보를 전달해 줄 이벤트 타입을 추가합니다. \n**MyDesk - Create Scripts - Create EventType**을 클릭하고 신규 이벤트 타입의 이름을 <span style=\"color: #dc9656\">**OnInventoryModified**</span>로 설정합니다.\n    \n14. **OnInventoryModified**를 열고 스크립트 에디터에서 프로퍼티를 추가합니다.\n    ```lua\n    Property: \n    number ItemIndex = 0\n    number ItemCount = 0\n    ```\n    \n15. 다시 **LiteInventory** 스크립트로 돌아갑니다. \n`SendModifiedEvent()` 함수를 추가하고 실행 공간은 **multicast**로 설정합니다. \n그리고 아래와 같이 매개 변수를 추가한 뒤, 클라이언트에도 아이템 변경 정보를 전달할 함수를 호출합니다.\n    ```lua\n    [multicast]\n    void SendModifiedEvent (OnInventoryModified event)\n    {\n        self.Entity:SendEvent(event)\n    }\n    ```\n    \n16. `ModifyItem()` 함수로 돌아갑니다. \n이전에 작성한 부분에 이어서 아래 내용을 작성합니다.\n    ```lua\n    -- 기존 내용\n    self._T.inventoryData[itemIndex] = amountResult\n    \n    -- 아래 내용을 이어서 작성합니다.\n    local modifiedEvent = OnInventoryModified()\n    modifiedEvent.ItemIndex = itemIndex\n    modifiedEvent.ItemCount = amountResult\n    -- UI에 SendModifiedEvent를 전달\n    self:SendModifiedEvent(modifiedEvent)\n    ```\n \n# 인벤토리 비우기\n테스트 편의를 위해 캐릭터가 게임에 새로 접속할 때마다 인벤토리를 비우도록 설정해 봅시다.\n\n1. 아이템 삭제를 처리하기 위해 **LiteInventory**에 `RemoveItem()` 함수를 추가합니다.\n실행 공간은 **server only**로 설정합니다.\n매개 변수로 **number** 타입의 **itemIndex**를 추가합니다.\n그리고 아래와 같이 작성합니다.\n    ```lua\n    [server only]\n    void RemoveItem(number itemIndex)\n    {\n        if itemIndex < 1 or itemIndex > #self._T.inventoryData then\n        \tlog_error(\"itemIndex error\")\n        \treturn\n        end\n        \n        self._T.inventoryData[itemIndex] = 0\n        \n        local modifiedEvent = OnInventoryModified()\n        modifiedEvent.ItemIndex = itemIndex\n        modifiedEvent.ItemCount = 0\n        self:SendModifiedEvent(modifiedEvent)\n    }\n    ```\n    \n2. 새 스크립트 컴포넌트를 생성하고 이름을 <span style=\"color: #dc9656\">**ClearInventoryOnBeginPlay**</span>로 설정합니다.\n    \n3. **DefaultPlayer**에 **ClearInventoryOnBeginPlay** 컴포넌트를 추가합니다.\n    \n4. **ClearInventoryOnBeginPlay**를 열고 `OnBeginPlay()` 함수를 추가합니다. \n실행 공간은 **server only**로 설정합니다.\n그리고 아래와 같이 내용을 작성합니다. \n    ```lua\n    [server only]\n    void OnBeginPlay()\n    {\n        if self.Enable == false then\n        \treturn\n        end\n        \n        local inven = self.Entity.LiteInventory\n        \n        while not inven.IsInitialized do\n        \twait(0.5)\n        end\n        \n        for i = 1, _DataService:GetTable(\"UserItemDataSet\"):GetRowCount() do\n        \tinven:RemoveItem(i)\n        end\n    }\n    ```\n   \n5. **DefaultPlayer**에서 **ClearInventoryOnBeginPlay**의 Enable을 **true**로 설정하고 테스트하면 새로 게임을 시작할 때마다 캐릭터의 인벤토리를 비웁니다. \n**ClearInventoryOnBeginPlay**의 Enable을 **false**로 설정하면 새로 게임을 시작해도 인벤토리를 비우지 않기 때문에 이전에 DB에 저장된 아이템 정보가 인벤토리에 보이게 됩니다.\n\n# 전체 스크립트\n지금까지 작성한 스크립트를 확인해 봅시다.\n## LiteInventory 컴포넌트\n```lua\nProperty:\n[Sync]\nboolean IsInitialized = false\n\nFunction:\n[server only]\nvoid OnBeginPlay()\n{\n    -- inventoryData에 UserItemDataSet를 불러옴\n    self._T.inventoryData = {}\n    for i = 1, _DataService:GetRowCount(\"UserItemDataSet\") do\n    \tself._T.inventoryData[i] = 0\n    end\n\n    local userDataStorage = _DataStorageService:GetUserDataStorage(self.Entity.PlayerComponent.UserId)\n    local errorCode, itemData = userDataStorage:GetAndWait(\"ItemData\")\n    \n    if errorCode ~= 0 then\n    \tlog(errorCode)\n    \treturn\n    end\n    \n    if itemData ~= nil then\n    \tlocal itemArr = _UtilLogic:Split(itemData, \",\")\n    \tfor i, v in ipairs(itemArr) do\n    \t\tself._T.inventoryData[i] = tonumber(v)\n    \tend\n    end\n    \n    local initEvent = OnInventoryInitialized()\n    for i, v in ipairs(self._T.inventoryData) do\n\t\tinitEvent.AllItemCounts[i] = v\n    end\n\n    self._T.userDataStorage = userDataStorage\n    self:SendInitializedEvent(initEvent)\n    self.IsInitialized = true\n    \n    local saveInventory = function()\n    \tlocal dataConcatString = table.concat(self._T.inventoryData, \",\")\n    \tself._T.userDataStorage:SetAsync(\"ItemData\", dataConcatString, function() log(\"저장 완료\") end)\n    \tlog(\"저장 중...\")\n    end\n    \n    local saveInterval = 300\n    _TimerService:SetTimerRepeat(saveInventory, saveInterval, saveInterval)\n}\n\n[multicast]\nvoid SendInitializedEvent(OnInventoryInitialized event)\n{\n    self.Entity:SendEvent(event)\n}\n  \n[server only]\nvoid ModifyItem(number itemIndex, number deltaAmount)\n{\n    if itemIndex < 1 or itemIndex > #self._T.inventoryData then\n    \tlog_error(\"itemIndex error\")\n    \treturn\n    end\n    \n    local prevAmount = self._T.inventoryData[itemIndex]\n    local amountResult = prevAmount + deltaAmount\n    \n    if amountResult < 0 then\n    \tlog_error(\"Item amount is less then zero\")\n    \tamountResult = 0\n    end\n    \n    self._T.inventoryData[itemIndex] = amountResult\n    \n    local modifiedEvent = OnInventoryModified()\n    modifiedEvent.ItemIndex = itemIndex\n    modifiedEvent.ItemCount = amountResult\n    self:SendModifiedEvent(modifiedEvent)\n}\n\n[multicast]\nvoid SendModifiedEvent(OnInventoryModified event)\n{\n    self.Entity:SendEvent(event)\n}\n\n[server only]\nvoid RemoveItem(number itemIndex)\n{\n    if itemIndex < 1 or itemIndex > #self._T.inventoryData then\n    \tlog_error(\"itemIndex error\")\n    \treturn\n    end\n    \n    self._T.inventoryData[itemIndex] = 0\n    \n    local modifiedEvent = OnInventoryModified()\n    modifiedEvent.ItemIndex = itemIndex\n    modifiedEvent.ItemCount = 0\n    self:SendModifiedEvent(modifiedEvent)\n}\n    \nEvent Handler:\n[server only] [service UserService]\nHandleUserLeaveEvent (UserLeaveEvent event)\n{\n -- Parameters\nlocal UserId = event.UserId\n---------------------------------------------------------\n\nlocal thisUserId = self.Entity.PlayerComponent.UserId\n\nif thisUserId ~= UserId then\n    return\nend\n\n-- 플레이를 끝낼 때 인벤토리 데이터 정보를 저장함\nif self._T.userDataStorage then\n    local dataConcatString = table.concat(self._T.inventoryData, \",\")\n    self._T.userDataStorage:SetAndWait(\"ItemData\", dataConcatString)\nend\n}\n```\n\n## OnInventoryInitialized 이벤트\n```lua\nProperty:\nSyncTable<number> AllItemCounts\n```\n\n## OnInventoryModified 이벤트\n```lua\nProperty : \nnumber ItemIndex = 0\nnumber ItemCount = 0\n```"
+  },
+  "upper": [
+    {
+      "id": 1,
+      "categoryContent": {
+        "id": 4,
+        "language": "KO",
+        "title": "가이드"
+      },
+      "urlPath": "docs"
+    },
+    {
+      "id": 51,
+      "parentId": 1,
+      "categoryContent": {
+        "id": 99,
+        "language": "KO",
+        "title": "응용 제작 가이드"
+      }
+    },
+    {
+      "id": 938,
+      "parentId": 51,
+      "categoryContent": {
+        "id": 1866,
+        "language": "KO",
+        "title": "몬스터 사냥과 아이템 획득"
+      }
+    }
+  ]
+}

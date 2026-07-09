@@ -1,0 +1,79 @@
+{
+  "capturedAt": "2026-07-09T18:55:06.486Z",
+  "node": {
+    "id": 205,
+    "parentId": 24,
+    "order": 5,
+    "title": "프로퍼티",
+    "categoryContent": {
+      "id": 406,
+      "language": "KO",
+      "title": "프로퍼티"
+    },
+    "isExistChild": false,
+    "isInitialOpen": false,
+    "urlPath": null,
+    "depth": 4,
+    "navPath": [
+      "기본 제작 가이드",
+      "시작하기",
+      "스크립트 이해",
+      "프로퍼티"
+    ],
+    "sourceUrl": "https://maplestoryworlds-creators.nexon.com/ko/docs/?postId=205"
+  },
+  "id": 205,
+  "parentId": 24,
+  "categoryContent": {
+    "id": 406,
+    "language": "KO",
+    "title": "프로퍼티"
+  },
+  "content": {
+    "id": 20285,
+    "created": {
+      "at": 1764658351088
+    },
+    "language": "KO",
+    "info": "![custom](https://img.shields.io/static/v1?label=학습권장대상&message=Lv.2&color=orange \"학습 권장 대상은 레벨2입니다.\") ![custom](https://img.shields.io/static/v1?label=학습예상시간&message=40분&color=green \"학습 예상 시간은 40분입니다.\")",
+    "content": "# 학습 과정 소개\n이번 과정에서는 메이플스토리 월드의 프로퍼티가 무엇인지 알아봅니다. 또한 프로퍼티 선언 및 초깃값 설정, 프로퍼티 동기화 방법 등 프로퍼티 관련 정보를 살펴보겠습니다.\n\n# MSW의 프로퍼티\n프로퍼티는 컴포넌트의 멤버 변수로써, 엔티티 별로 다른 값을 가질 수 있습니다. 프로퍼티는 세 가지 특징이 있습니다.\n\n* 루아 변수와 달리 메이플스토리 월드의 프로퍼티는 선언할 때 타입을 설정하고, 값을 대입하거나 참조할 수 있습니다.\n* 컴포넌트 내 외부에서 프로퍼티에 접근할 수 있고, 각 함수에서 값을 읽거나 쓸 수 있습니다. \n* 프로퍼티 동기화 설정으로 서버 - 클라이언트 간 동기화 여부를 설정할 수 있습니다.\n\n# 프로퍼티 선언과 제거\n프로퍼티 선언 및 삭제 방법을 알아봅시다.\n\n#### 프로퍼티 선언\n1. **Workspace - MyDesk**의 콘텍스트 메뉴에서 **Create Scripts - Create Component**를 클릭해 새 스크립트 컴포넌트를 생성합니다.\n![1](https://mod-file.dn.nexoncdn.co.kr/bbs/1687496291799b05a128af08748b8bc69f2956c9de929.png \"1\")\n<br>\n2. 컴포넌트 이름을 입력합니다. 생성된 컴포넌트를 더블클릭하여 스크립트 에디터를 엽니다.\n![2](https://mod-file.dn.nexoncdn.co.kr/bbs/1635329393515dacd9e3446ac472e92b77b2f787c160d.png{\"width\":\"300px\"} \"2\")\n<br>\n3. **[+]** 버튼을 클릭해 새 프로퍼티를 추가합니다.\n![3](https://mod-file.dn.nexoncdn.co.kr/bbs/1635329401326a69e30631ae4401784a4862c7711aada.png \"3\")\n<br>\n4. 프로퍼티 이름, 타입, 초깃값, 그리고 서버-클라이언트 간 동기화 여부를 설정합니다.\n ![4](https://mod-file.dn.nexoncdn.co.kr/bbs/1635329412870e2a6e47b832645ed89b9768119cc89bc.png \"4\")\n\n#### 프로퍼티 삭제\n**[⋮] 메뉴 - Remove**를 클릭해 프로퍼티를 삭제합니다.\n![5](https://mod-file.dn.nexoncdn.co.kr/bbs/1635329420391af78791adc6e4e3e97380dea88d3b4ad.png \"5\")\n\n# 프로퍼티 타입\n프로퍼티는 타입을 설정해야 합니다. 루아 기본 문법과는 조금 다르지만, 프로퍼티 값 전달과 동기화를 위해 타입을 반드시 설정해야 합니다.\n프로퍼티 이름 왼쪽의 타입을 클릭해 적절한 타입을 설정합니다.\n![06](https://mod-file.dn.nexoncdn.co.kr/bbs/1673599399633ba4e45d5b2694a838e3454621f4b9d4c.png{\"width\":\"400px\"} \"06\")\n\n#### string\nstring 타입은 문자열 값을 받을 수 있습니다.\n\n```lua\nProperty: \n[Sync]\nstring StringProperty = \"Hello\"\n\nMethod:\n[Server Only]\nvoid OnBeginPlay()\n{\n    self.StringProperty = self.StringProperty .. \" World!!\"\n    log(self.StringProperty) --콘솔 창에 문자열 \"Hello World!!\" 출력\n    self.StringProperty = \"Hello MSW!!\"\n    log(self.StringProperty) --콘솔 창에 문자열 \"Hello MSW!!\" 출력\n}\n```\n\n#### number\nnumber 타입은 숫자 값을 받을 수 있습니다. 정수, 실수 상관없이 모든 숫자 값을 받습니다.\n```lua\nProperty:\n[Sync]\nnumber NumberProperty = 100\n\nMethod:\n[Server Only]\nvoid OnBeginPlay()\n{\n    self.NumberProperty = self.NumberProperty + 83\n    log(self.NumberProperty) --콘솔 창에 숫자 183 출력\n    self.NumberProperty = 3.28\n    log(self.NumberProperty) --콘솔 창에 숫자 3.28 출력\n}\n```\n\n#### integer\ninteger 타입은 정숫값을 받을 수 있습니다. 실숫값을 받으면 소수부는 버립니다.\n\n```lua\nProperty:\n[Sync]\ninteger IntegerProperty = 100\n\nMethod:\n[Server Only]\nvoid OnBeginPlay()\n{\n    self.IntegerProperty = self.IntegerProperty + 83\n    log(self.IntegerProperty) --콘솔 창에 숫자 183 출력\n    self.IntegerProperty = 3.28\n    log(self.IntegerProperty) --콘솔 창에 숫자 3 출력\n}\n```\n\n#### boolean\n프로퍼티에 true 또는 false 값을 할당할 수 있습니다.\n```lua\nProperty: \n[Sync]\nboolean BooleanProperty = false\n\nMethod:\n[Server Only]\nvoid OnBeginPlay()\n{\n    self.BooleanProperty = true\n    \n    if self.BooleanProperty == true then\n    self.BooleanProperty = false\n    log(\"Hello MSW!!\")\n    end\n}\n```\n\n#### table\n루아 테이블을 참조합니다. 동기화(Sync)는 되지 않습니다.\n```lua\nProperty: \n[None]\ntable TableProperty = {1,2,3,4,5}\n\nMethod:\n[Server Only]\nvoid OnBeginPlay()\n{\n    local tmpTable = self.TableProperty\n    self.TableProperty[1] = 10\n    log(\"tmpTable : \"..tmpTable[1]) --콘솔 창에 \"tmpTable : 10\" 출력\n    log(\"TableProperty : \"..self.TableProperty[1]) --콘솔 창에 \"TableProperty : 10\" 출력\n    \n    self.TableProperty = {100,200,300,400}\n    log(\"tmpTable : \"..tmpTable[1]) --콘솔 창에 \"tmpTable : 10\" 출력\n    log(\"TableProperty : \"..self.TableProperty[1]) --콘솔 창에 \"tmpTable : 100\" 출력\n}\n```\n\n#### SyncTable< v >\n루아의 table 형태지만 제약이 있는 타입으로 `next` 함수는 사용할 수 없습니다. 일반 table 프로퍼티와 다르게 정해진 타입 중 한 가지만 설정할 수 있으며 <span style=\"color: #dc9656\">**동기화(Sync)**</span>할 수 있습니다. 다만 일반 table 보다는 다소 느리다는 점을 참고하기 바랍니다.\n**v**는 타입입니다. 목록에서 원하는 타입을 선택할 수 있습니다.\n![2](https://mod-file.dn.nexoncdn.co.kr/bbs/168610513116799d1be6022794e1582c2b9227100a178.png \"2\")\n\n#### SyncTable< k, v >\n루아의 table 형태지만 제약이 있는 타입으로 `next` 함수는 사용할 수 없습니다. 일반 table 프로퍼티와 다르게 key, value에 각각 정해진 타입만 설정할 수 있으며 <span style=\"color: #dc9656\"> **동기화(Sync)**</span>할 수 있습니다. 다만 일반 table 보다는 다소 느리다는 점을 참고하기 바랍니다.\n**k, v**는 타입입니다. 목록에서 원하는 타입을 선택할 수 있습니다.\n\n#### Vector2\n2차원 벡터와 위치를 표현합니다. 테이블 형태로 제공되며 프로퍼티 또는 변수에 할당 시 참조됩니다. 주로 2차원 공간에서의 위치 좌표를 나타내는 데 사용하며, x좌표와 y좌표를 나타내는 멤버 변수 x와 y를 포함하고 있습니다.\n값의 생성과 참조, 그리고 멤버 변수 x, y에 접근하는 방법은 아래를 참고합니다.\n```lua\nProperty: \n[Sync]\nVector2 Vector2Property = Vector2(0,0)\n\nMethod:\n[Server Only]\nvoid OnBeginPlay()\n{\n    local tmpVector2 = Vector2(10,10) --벡터를 생성하여 지역변수 tmpVector2에 할당\n    self.Vector2Property = tmpVector2 --tmpVector2의 값을 프로퍼티 Vector2Property에 할당\n    log(tmpVector2) --콘솔 창에 (10.000, 10.000)으로 출력\n    log(self.Vector2Property) --콘솔 창에 (10.000, 10.000)으로 출력\n    \n    local calcu = self.Vector2Property\n    calcu.x = 20 --멤버 변수 x의 값을 설정\n    calcu.y = 50 --멤버 변수 Y의 값을 설정\n    log(calcu) --콘솔 창에 (20.000, 50.000)으로 출력\n}\n```\n\n#### Vector3\n3차원 벡터와 위치를 표현합니다. **Vector2**와 마찬가지로 프로퍼티 또는 변수에 할당 시 참조됩니다. **Vector2**에서 멤버 변수 z가 추가됩니다.\n**TransformComponent**의 **Position**에 할당할 때를 제외하곤 주로 **Vector2**를 사용합니다. 값의 생성과 참조, 그리고 멤버 변수 x, y, z에 접근하는 방법은 아래를 참고합니다.\n\n```lua\nMethod:\n[Server Only]\nvoid OnBeginPlay()\n{\n    local tmpVector3 = Vector3(10,10,10)  --벡터를 생성하여 지역변수 tmpVector3에 할당\n    local Vt1 = tmpVector3\n    local Vt2 = tmpVector3\n    log(Vt1)  --콘솔 창에 (10.000, 10.000, 10.000)으로 출력\n    log(Vt2)  --콘솔 창에 (10.000, 10.000, 10.000)으로 출력  \n    \n    tmpVector3.x = 20\n    tmpVector3.y = 20\n    tmpVector3.z = 20\n    \n    log(tmpVector3)  --콘솔 창에 (20.000, 20.000, 20.000)으로 출력\n    log(Vt1)  --콘솔 창에 (20.000, 20.000, 20.000)으로 출력\n    log(Vt2)  --콘솔 창에 (20.000, 20.000, 20.000)으로 출력\n}\n```\n\n#### Vector4\n4차원 벡터와 위치를 표현하는 참조 타입입니다. **Vector3**에서 멤버 변수 w가 추가됩니다.\n값의 생성과 참조, 그리고 멤버 변수 x, y, z, w에 접근하는 방법은 아래를 참고합니다.\n```lua\nMethod:\n[Server Only]\nvoid OnBeginPlay()\n{\n    local tmpVector4 = Vector4(10,10,10,10)  --벡터를 생성하여 지역변수 tmpVector3에 할당\n    local Vt1 = tmpVector4\n    local Vt2 = tmpVector4\n    log(Vt1)  --콘솔 창에 (10.000, 10.000, 10.000, 10.000)으로 출력\n    log(Vt2)  --콘솔 창에 (10.000, 10.000, 10.000, 10.000)으로 출력  \n    \n    tmpVector4.x = 20\n    tmpVector4.y = 20\n    tmpVector4.z = 20\n    tmpVector4.w = 20        \n\n    log(tmpVector4)  --콘솔 창에 (20.000, 20.000, 20.000, 20.000)으로 출력\n    log(Vt1)  --콘솔 창에 (20.000, 20.000, 20.000, 20.000)으로 출력\n    log(Vt2)  --콘솔 창에 (20.000, 20.000, 20.000, 20.000)으로 출력\n}\n```\n\n#### Entity / EntityRef\n엔티티를 가리키는 프로퍼티입니다. Entity와 EntityRef의 기본 사용법은 동일하며, 참조 방식이 다릅니다.\n\n* Entity: 엔티티를 직접 참조합니다. 다른 맵으로 이동했다가 다시 돌아온 경우 참조가 끊어져 프로퍼티를 사용할 수 없게 됩니다.\n* EntityRef: 엔티티의 키 값을 가지고 있다가 실제 접근할 때 엔티티를 찾습니다. 다른 맵에 갔다 왔을 때 원래 가리키던 엔티티에 문제없이 접근할 수 있습니다. EntityRef는 엔티티에 접근할 때마다 엔티티를 찾기 때문에 Entity보다 느립니다.\n\n```lua\nProperty:\n[Sync]\nEntity EntityProperty = EntityPath\n[None]\nEntityRef EntityRefProperty = EntityPath\n\nMethod: \n[Client Only]\nvoid OnBeginPlay()\n{\n    log(self.EntityProperty.Name)\n    log(self.EntityRefProperty.Name)\n}\n```\n\n#### Component / ComponentRef\n컴포넌트 가리키는 프로퍼티입니다. 프로퍼티 타입을 Component 선택 후, 버튼을 눌러 특정 컴포넌트를 타입으로 설정할 수 있습니다. Component와 ComponentRef의 기본 사용법은 동일하며, 참조 방식이 다릅니다.\n\n* Component: 컴포넌트를 직접 참조합니다. 다른 맵에 갔다 오면 참조가 끊어지고 프로퍼티를 사용할 수 없게 됩니다.\n* ComponentRef: 컴포넌트의 키 값을 가지고 있다가 실제 접근할 때 컴포넌트를 찾습니다. 다른 맵에 갔다 왔을 때 원래 가리키던 컴포넌트에 문제없이 접근할 수 있습니다. ComponentRef는 컴포넌트에 접근할 때마다 컴포넌트를 찾기 때문에 Component보다 느립니다.\n\n\n    ![7](https://mod-file.dn.nexoncdn.co.kr/bbs/1635329448310478cc03be91a4882900e39683a801fd7.png \"7\")\n\n```lua\nProperty:\n[None]\nTransformComponent ComponentProperty = EntityPath\n[None]\nTransformComponentRef ComponentRefProperty = EntityPath\n\nMethod:\n[client only]\nvoid OnBeginPlay()\n{\n    log(self.ComponentProperty.Position)\n    log(self.ComponentRefProperty.Position)\n}\n```\n\n#### any\n어떤 타입이든 참조할 수 있는 타입입니다. 위 기본 타입들을 대신해서 쓰기보다는, **Entity**나 **Component**를 참조할 때 주로 활용합니다.\n```lua\nProperty:\n[None]\nany EntityProperty = nil\nany ComponentProperty = nil\n\nMethod:\n[Server Only]\nvoid OnBeginPlay()\n{\n    self.EntityProperty = _EntityService:GetEntityByPath(\"/maps/map01/entityA\")\n    self.ComponentProperty = self.EntityProperty.TransformComponent\n    log(self.EntityProperty.Name) --콘솔 창에 해당 엔티티의 이름 출력\n    log(self.ComponentProperty.Position) --콘솔 창에 컴포넌트의 프로퍼티 값 출력. (Position은 Vector3 타입이므로, (x, y, z) 형태로 출력)\n}\n```\n\n# 프로퍼티 초깃값 설정\n프로퍼티 초깃값은 기본적으로 스크립트에서 설정합니다. 예를 들면 아래와 같이 각 프로퍼티의 타입에 따라 \"Hello\"라는 문자열 값을 넣거나, 또는 100과 같은 숫자 값을 넣을 수 있습니다. Table 타입의 프로퍼티라면 테이블을 초깃값으로 설정할 수도 있습니다. \n프로퍼티 초깃값은 해당 컴포넌트가 적용된 엔티티의 기본값이 되기도 합니다. 각 프로퍼티에 어떠한 값도 대입하거나 참조하지 않은 상태에서 각 함수에서 접근하면 프로퍼티의 초깃값을 읽어옵니다.\n\n```lua\nProperty:\n[None]\nstring StringProperty = \"Hello!!\"\n\nMethod:\n[Server Only]\nvoid OnBeginPlay()\n{\n    local getStringProperty = self.StringProperty \n    --self.StringProperty의 값인 \"Hello!!\"를 getStringProperty에 대입\n    log(getStringProperty) \n    --콘솔 창에 \"Hello!!\" 출력\n}\n```\n<br>\n엔티티별로 다른 초깃값을 설정할 수도 있습니다. 엔티티 별로 다른 초깃값을 설정하려면 스크립트보다는 프로퍼티 에디터에서 설정하는 것이 효율적입니다. 프로퍼티 에디터에서 설정한 프로퍼티 값은 스크립트의 프로퍼티 초깃값보다 우선순위가 높기 때문입니다. 따라서 엔티티에 컴포넌트를 추가한 후 프로퍼티 에디터에서 초깃값을 설정하면, 엔티티별로 다른 프로퍼티 초깃값을 가지게 됩니다.\n![10](https://mod-file.dn.nexoncdn.co.kr/bbs/1683001932653498b70b84e0242c7a8b8902a8643b144.png \"10\")\n\n# 프로퍼티 접근\n함수에서 프로퍼티에 접근하는 방법을 알아봅시다. 먼저 같은 컴포넌트에서는 다음과 같이 접근할 수 있습니다.\n```lua\nProperty:\n[None]\nstring StringProperty = \"Hello!!\"\n\nMethod:\n[Server Only]\nvoid OnBeginPlay()\n{\n    local stringProperty = self.StringProperty \n    --\"self.프로퍼티명\"으로 해당 프로퍼티를 가져옴\n}\n```\n<br>\n다른 컴포넌트의 프로퍼티는 다음과 같이 접근할 수 있습니다. 아래 상황에서 접근하는 방법을 알아봅시다.\n\n* 엔티티 \"A\"와 \"B\"가 존재하고, 각각 엔티티에 \"ComponentA\"와 \"ComponentB\"가 적용된 상황.\n* \"ComponentA\"에는 \"PropertyA\"라는 이름의 프로퍼티가, \"ComponentB\"에는 \"PropertyB\"라는 이름의 프로퍼티가 선언되어 있다.\n* 이때 \"ComponentB\"에서 \"ComponentA\"의 프로퍼티 \"PropertyA\"의 값을 읽어와서 \"PropertyB\"에 대입시킨다.\n\n```lua\nProperty: \n[None]\nstring PropertyA = \"HelloMSW!!\"\n```\n\n```lua\nProperty:\n[None]\nstring PropertyB = \"\"\n\nMethod:\n[Server Only]\nvoid OnBeginPlay()\n{\n    local entityA = _EntityService:GetEntityByPath(\"/maps/map01/A\")\n    local componentA = entityA.ComponentA\n    self.PropertyB = componentA.PropertyA\n    log(self.PropertyB) --콘솔 창에 HelloMSW!!로 출력되는 것을 확인합니다.\n}\n```\n\n> <span style=\"color: #585858\">**더 알아보기**\n> 엔티티와 컴포넌트 참조에 대한 설명은 다음 가이드를 참고하세요.</span>\n> [엔티티와 컴포넌트 참조](https://mod-developers.nexon.com/docs?postId=164{\"target\":\"_self\"})\n\n# _T 프로퍼티\n프로퍼티는 컴포넌트 내 멤버 변수로, 함수에서 쓰고 읽어도 종료되지 않고 함수에서 설정한 값이 보존됩니다. 따라서 함수를 통해 어떤 값을 담아놓거나 함수를 반복 호출하여 값을 누적할 때 활용될 수 있습니다.\n다음은 3초 간격으로 콘솔 창에 \"HelloMSW\"를 출력하는 예제입니다.\n```lua\nProperty:\n[Sync]\nnumber AccTime = 0\n\nMethod:\n[Server Only]\nvoid OnUpdate(delta)\n{\n    self.AccTime = self.AccTime + delta  \n    --OnUpdate가 호출될 때마다 AccTime 프로퍼티에 delta 값을 더합니다.\n        \n    if self.AccTime >= 3 then  \n    -- AccTime 프로퍼티의 누적값이 3 이상인지 체크, 3 이상이면 콘솔 창에 \"HelloMSW\"를 출력\n        self.AccTime = 0\n        log(\"HelloMSW\")\n    end\n}\n```\n<br>\n위 예제처럼 컴포넌트 내부에서 누적된 값을 담아놓을 수 있습니다. 하지만 불필요한 프로퍼티 선언과 동기화를 계속하기 때문에 번거롭습니다. 이를 해결하기 위해 메이플스토리 월드에서는 \n**_T 프로퍼티**를 제공합니다. **_T 프로퍼티**의 특징은 다음과 같습니다.\n\n* 일반 프로퍼티와 달리 함수 내에서 처음 쓴 시점에 생성됩니다.\n* 내부 컴포넌트는 물론 외부 컴포넌트에서도 접근할 수 있습니다. \n* 동기화를 할 수 없기 때문에 동일한 공간에서만 사용할 수 있습니다. \n \n**_T 프로퍼티**는 <span style=\"color: #dc9656\">**\"_T.프로퍼티 명\"**</span> 형식으로 사용합니다. 정확한 사용법을 알아보기 위해 위의 예제를 _T 프로퍼티를 사용하여 다시 작성해 보겠습니다.\n\n```lua\nProperty:\n[Sync]\nnumber AccTime = 0  -- 이 프로퍼티 대신 _T 프로퍼티를 사용\n \nMethod:\n[Server Only]\nvoid OnUpdate(delta)\n{\n    if self._T.accTime == nil then self._T.accTime = 0 end  \n    --_T 프로퍼티는 쓰는 시점에 바로 선언됨. 내부 컴포넌트에서 선언되었기 때문에 앞에 self를 붙임\n \n    self._T.accTime = self._T.accTime + delta  \n    --OnUpdate가 호출될 때마다 _T.accTime에 delta 값을 더함\n     \n    if self._T.accTime >= 3 then  \n    -- _T.accTime의 누적값이 3 이상인지를 체크하고, 3이상이면 콘솔 창에 \"Hellow MSW\"를 출력\n        self._T.accTime = 0\n        log(\"HelloMSW\")\n    end\n}\n```"
+  },
+  "upper": [
+    {
+      "id": 1,
+      "categoryContent": {
+        "id": 4,
+        "language": "KO",
+        "title": "가이드"
+      },
+      "urlPath": "docs"
+    },
+    {
+      "id": 19,
+      "parentId": 1,
+      "categoryContent": {
+        "id": 35,
+        "language": "KO",
+        "title": "기본 제작 가이드"
+      }
+    },
+    {
+      "id": 723,
+      "parentId": 19,
+      "categoryContent": {
+        "id": 1436,
+        "language": "KO",
+        "title": "시작하기"
+      }
+    },
+    {
+      "id": 24,
+      "parentId": 723,
+      "categoryContent": {
+        "id": 45,
+        "language": "KO",
+        "title": "스크립트 이해"
+      }
+    }
+  ]
+}

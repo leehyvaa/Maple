@@ -1,0 +1,72 @@
+{
+  "capturedAt": "2026-07-09T18:55:06.486Z",
+  "node": {
+    "id": 1140,
+    "parentId": 1147,
+    "order": 1,
+    "title": "UI 만들기",
+    "categoryContent": {
+      "id": 2269,
+      "language": "KO",
+      "title": "UI 만들기"
+    },
+    "isExistChild": false,
+    "isInitialOpen": false,
+    "urlPath": null,
+    "depth": 3,
+    "navPath": [
+      "응용 제작 가이드",
+      "UI에서 아바타 애니메이션 재생하기",
+      "UI 만들기"
+    ],
+    "sourceUrl": "https://maplestoryworlds-creators.nexon.com/ko/docs/?postId=1140"
+  },
+  "id": 1140,
+  "parentId": 1147,
+  "categoryContent": {
+    "id": 2269,
+    "language": "KO",
+    "title": "UI 만들기"
+  },
+  "content": {
+    "id": 19341,
+    "created": {
+      "at": 1757921918110
+    },
+    "modified": {
+      "at": 1763378111250
+    },
+    "language": "KO",
+    "info": "",
+    "content": "AvatarGUIRendererComponent를 활용해 UI에서 아바타의 상태에 맞는 애니메이션을 재생하도록 만들어봅시다.\n아래의 가이드를 참고하면 제작에 도움이 됩니다.\n##### 참고 가이드\n* [아바타 애니메이션 제어하기](/docs/?postId=820{\"target\":\"_self\"})\n* [아바타를 UI에서 표현하기](/docs/?postId=953{\"target\":\"_self\"})\n* [기본 UI 컴포넌트](/docs/?postId=744{\"target\":\"_self\"})\n* [UI 에디터 활용과 제어](/docs/?postId=120{\"target\":\"_self\"})\n* [StateComponent](/apiReference?postId=363{\"target\":\"_self\"})\n* [AvatarStateAnimationComponent](/apiReference?postId=596{\"target\":\"_self\"})\n* [AvatarGUIAnimationComponent](/apiReference?postId=954{\"target\":\"_self\"})\n# UI 제작\n아바타, 무기 목록, 재생될 스킬을 보여줄 UI를 만들어봅시다.\n![1](https://mod-file.dn.nexoncdn.co.kr/bbs/17079824109951bed04c2ed4b4012b69dc4c57f18ad9d.png \"1\")\n#### UIAvatarPreview\n1. 새로운 **UIGroup**을 생성합니다.\n![UIGroup](https://mod-file.dn.nexoncdn.co.kr/bbs/17090169521825e3d68cd26e944979c8472c3b8c3c40d.png{\"width\":\"230px\"} \"UIGroup\")\n2. 새로운 **UISprite**를 생성하고 이름을 **UIAvatarPreview**로 변경합니다.\n3. Sprite 색상을 변경하고, UI가 화면 중앙에 올 수 있도록 배치합니다.\n![8](https://mod-file.dn.nexoncdn.co.kr/bbs/1708654175198c74a720c9e74407a9b78d6b3f39f69ea.png \"8\")\n#### ScrollLayout\n무기 목록 보여줄 ScrollLayout UI를 만들어 봅시다. **ScrollLayoutGroupComponent**를 활용합니다. \n![2](https://mod-file.dn.nexoncdn.co.kr/bbs/1708508082154c0e8843003934594ad12faf4623d700f.png \"2\")\n\n1. 새로운 **UISprite**를 UIAvatarPreview의 자식으로 추가합니다. 이름을 **Scroll_Layout**으로 변경합니다.\n2. **Scroll_Layout**에 **ScrollLayoutGroupComponent**를 추가합니다. 프로퍼티를 아래와 같이 설정하고, 색상과 크기를 자유롭게 조정합니다. \n\n    * Type: Vertical\n    * Spacing: 10\n    * ChildAlignment: UpperCenter \n    * UseScroll: True\n\n#### UISkillEffectRenderer\n스킬 이펙트 애니메이션을 재생하는 곳을 만들어 봅시다.\n![4](https://mod-file.dn.nexoncdn.co.kr/bbs/170851084310770637954036d4ad6bd736a5e834d3d63.png \"4\")\n1. **UISprite**를 UIAvatarPreview 자식으로 추가하고, 이름을 **UISkillEffectRenderer**로 변경합니다.\n2. 좌측 하단 공간에 UI를 배치합니다. \n![22](https://mod-file.dn.nexoncdn.co.kr/bbs/1709014754846f234aeaa1c3e4dad913cb38c9fe00af4.png \"22\")\n#### UIAvatarGUIRenderer UI 만들기\n[아바타를 UI에서 표현하기](/docs?postId=953{\"target\":\"_self\"})를 참고해 UI에 아바타를 표현해 봅시다.\n![5](https://mod-file.dn.nexoncdn.co.kr/bbs/1708510862722881045e34f2442ac81d50707d6eb3695.png \"5\")\n\n1. **UIEmpty**를 **UIAvatarPreview**의 자식으로 추가합니다.\n2. 이름을 **UIAvatarGUIRenderer**로 변경하고, 크기와 위치를 조정합니다.\n3. **CostumeManagerComponent, AvatarGUIRendererComponent, AvatarStateAnimationComponent, StateComponent**를 추가합니다. \n![2](https://mod-file.dn.nexoncdn.co.kr/bbs/17079861690667fdb22225fe94ff192a0a224a350feac.png \"2\")\n\n# UI 끄고 켜기\n신에 배치된 엔티티와 충돌하면, 애니메이션 재생 UI가 나타날 수 있게 만들어봅시다.\n![2](https://mod-file.dn.nexoncdn.co.kr/bbs/1708649639628370aac60d1284eccb392ddc8a1af381e.gif \"2\")\n1. 플레이어와 충돌할 수 있는 엔티티를 골라 배치합니다. 이름을 **display**로 변경합니다.\n    * RUID: 5338cb745c644b2d83bf16127b52b292\n\n    ![11](https://mod-file.dn.nexoncdn.co.kr/bbs/170851200810043de2087b6c44720bd4b97e50a7a09e6.png{\"width\":\"340px\"} \"11\")\n\n2. **TriggerComponent**를 추가하고, Collider를 엔티티 크기에 맞게 조정합니다.\n    ![12](https://mod-file.dn.nexoncdn.co.kr/bbs/170851202226265ebaf9bf7ab4e06b7c0a1fd79f7e15c.png \"12\")\n\n3. 새로운 **DisplayComponent**를 생성하고, **display** 엔티티에 추가합니다. \n    ![5](https://mod-file.dn.nexoncdn.co.kr/bbs/1708514183195eb0dc30f09b54896b57c45e8eb4a2d3b.png \"5\")\n\n4. 새로운 **ShowingUI** 프로퍼티를 추가합니다.\n\n    ```lua\n    Property:\n    [None]\n    EntityRef ShowingUI = /ui/UIGroup/UIAvatarPreview\n    ```\n\n5. `OnBeginPlay()`를 추가하고, showingUI를 false로 만들 수 있도록 아래와 같이 작성합니다.\n\n    ```lua\n    Function:\n    [client only]\n    void OnBeginPlay()\n    {\n        self.ShowingUI.Enable = false\n    }\n    \n6. 새로운 `ToggleUI()` 함수를 추가하고, boolean 타입의 **show** 매개변수를 추가합니다.\n    \n    ```lua\n    [client only]\n    void ToggleUI (boolean show)\n    {\n        self.ShowingUI.Enable = show\n    }\n    ```\n\n7. **TriggerEnterEvent, TriggerLeaveEvent**를 추가하고, 각 이벤트 발생 시 UI가 켜지고 꺼질 수 있도록 아래와 같이 작성합니다.\n\n    ```lua\n    Entity Event Handler:\n    [self]\n    HandleTriggerEnterEvent (TriggerEnterEvent event)\n    {\n        --------------- Native Event Sender Info ----------------\n        -- Sender: TriggerComponent\n        -- Space: Server, Client\n        ---------------------------------------------------------\n    \n        -- Parameters\n        local TriggerBodyEntity = event.TriggerBodyEntity\n        ---------------------------------------------------------\n          \n        if self:IsClient() then\n            self:ToggleUI(true)\n        end\n    }\n    \n    [self]\n    HandleTriggerLeaveEnter (TriggerLeaveEnter event)\n    {\n        --------------- Native Event Sender Info ----------------\n        -- Sender: TriggerComponent\n        -- Space: Server, Client\n        ---------------------------------------------------------\n    \n        -- Parameters\n        local TriggerBodyEntity = event.TriggerBodyEntity\n        ---------------------------------------------------------\n        \n        if self:IsClient() then\n            self:ToggleUI(false)\n        end\n    }\n    ```\n    \n8. **[시작]** 버튼을 눌러 엔티티와 부딪쳤을 때 UI가 나타나는지 확인합니다."
+  },
+  "upper": [
+    {
+      "id": 1,
+      "categoryContent": {
+        "id": 4,
+        "language": "KO",
+        "title": "가이드"
+      },
+      "urlPath": "docs"
+    },
+    {
+      "id": 51,
+      "parentId": 1,
+      "categoryContent": {
+        "id": 99,
+        "language": "KO",
+        "title": "응용 제작 가이드"
+      }
+    },
+    {
+      "id": 1147,
+      "parentId": 51,
+      "categoryContent": {
+        "id": 2283,
+        "language": "KO",
+        "title": "UI에서 아바타 애니메이션 재생하기"
+      }
+    }
+  ]
+}

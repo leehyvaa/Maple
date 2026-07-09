@@ -1,0 +1,82 @@
+{
+  "capturedAt": "2026-07-09T18:55:06.486Z",
+  "node": {
+    "id": 1345,
+    "parentId": 37,
+    "order": 3,
+    "title": "화면 전환 효과 재생하기",
+    "categoryContent": {
+      "id": 3479,
+      "language": "KO",
+      "title": "화면 전환 효과 재생하기"
+    },
+    "isExistChild": false,
+    "isInitialOpen": false,
+    "urlPath": null,
+    "depth": 4,
+    "navPath": [
+      "기본 제작 가이드",
+      "연출",
+      "카메라",
+      "화면 전환 효과 재생하기"
+    ],
+    "sourceUrl": "https://maplestoryworlds-creators.nexon.com/ko/docs/?postId=1345"
+  },
+  "id": 1345,
+  "parentId": 37,
+  "categoryContent": {
+    "id": 3479,
+    "language": "KO",
+    "title": "화면 전환 효과 재생하기"
+  },
+  "content": {
+    "id": 21961,
+    "created": {
+      "at": 1771912028379
+    },
+    "modified": {
+      "at": 1772100404124
+    },
+    "language": "KO",
+    "info": " ![custom](https://img.shields.io/static/v1?label=학습권장대상&message=Lv.2&color=orange \"학습 권장 대상은 레벨2입니다.\") ![custom](https://img.shields.io/static/v1?label=학습예상시간&message=20분&color=green \"학습 예상 시간은 20분입니다.\")",
+    "content": "# **학습 과정 소개**\n맵 이동할 때 부드러운 화면 전환 연출 기능을 제공하는 **ScreenTransitionService**에 대해 알아봅시다.\n한 맵에서 다른 맵으로 이동할 때 전환 효과를 사용하면 플레이어가 명확하게 맵이 달라졌음을 인지할 수 있게 됩니다. \n\n### Fade In, Fade Out\n**Fade In과 Fade Out**은 맵 이동 시에 사용하는 연출입니다. 두 효과는 화면의 투명도를 조절해 점점 어두워지거나 밝아지다가 새로운 장면이 나타납니다.\nFade In/Out 효과 재생과 재생 중단 시점에는 시작, 종료 이벤트가 발생합니다. 그러나 **Fade In** 효과 재생이 끝나기 전에 **Fade Out**이 시작된다면 `FadeInEndEvent`가 발생하지 않습니다.\n\n* **Fade In**:  맵 이동 시 화면이 점점 밝아지다가 전환 효과가 사라집니다. 맵 이동 시 사용할지를 결정해야 합니다.\n![[object Object]](https://mod-file.dn.nexoncdn.co.kr/bbs/1768372730766154d87c428f54500affbe0da58b75c9d.gif{\"width\":\"740px\"} \"FadeIn\")\n* **Fade Out**: 맵 이동 시 화면이 점점 어두워지다가 전환 효과가 사라집니다. 맵 이동 시 사용할지를 결정해야 합니다.\n![[object Object]](https://mod-file.dn.nexoncdn.co.kr/bbs/1768445001703af162a3065e34b3a980ff6f739c63892.gif{\"width\":\"740px\"} \"FadeOut\")\n\n#### 주의 사항\n* Fade 효과 재생 시간은 최대 **3**초입니다.\n* Fade 효과 재생 중에는 UI를 조작할 수 없습니다.\n* Fade 재생 중 **ScreenTransition**의 `Set()` 계열 함수를 사용하면 Fade 재생이 완료된 뒤 값이 적용됩니다.\n* 룸과 월드 이동 시 **FadeOut**은 동작하지 않습니다.\n\n### Dissolve\n**Dissolve**란 이전 장면이 서서히 사라지면서 새로운 장면이 서서히 나타나는 효과입니다. 이 과정에서 중간 혼합 형태가 나타납니다. Dissolve를 사용할 때는 스크립트에서 이 연출을 어떻게 사용할지 크리에이터가 정해야 합니다.\n![[object Object]](https://mod-file.dn.nexoncdn.co.kr/bbs/17683534723100d4c346e0f6148aa91583b39e0a0720c.gif{\"width\":\"740px\"} \"Dissolve\")\n#### 주의 사항\n* Dissolve 시간은 최대 **3초**입니다.\n* 현재 화면 해상도에 맞춰 텍스처를 생성하므로 끊김 현상이 발생할 수 있습니다. 또한 메모리 사용량이 증가합니다. 모바일 환경에서 플레이가 가능한 월드의 경우 Dissolve 사용에 유의해야 합니다.\n\n# 활용 예시\n맵 2개와 이동할 수 있는 포탈을 만들어 봅시다. 두 맵을 이동할 때마다 전환 연출이 재생되도록 만들어봅시다. \n\n#### FadeIn/Out 사용하기\n맵 이동 시 Fade In과 Fade Out이 동작하도록 `SetFadeInOutEnable()`, `SetFadeInTime()`, `SetFadeOutTime()` 함수를 사용해봅시다.\n\n1. 새로운 **ScreenTransitionLogic**을 생성합니다.\n2. `OnBeginPlay()`를 추가하고 맵 이동 시 전환 효과가 재생될 수 있도록 아래와 같이 작성합니다.\n`SetFadeInTime()`, `SetFadeOutTime()`은 각각 1.5초로 설정합니다.\n   \n    ```lua\n    Method:\n    [client only]\n    void OnBeginPlay()\n    {\n        _ScreenTransitionService:SetFadeInOutEnable(true)\n        _ScreenTransitionService:SetFadeInTime(1.5)\n        _ScreenTransitionService:SetFadeOutTime(1.5)\n    }\n    ```\n\n4. 포탈을 통해 맵을 이동해보며 Fade Out과 Fade In 효과가 동작하는지 확인합니다.\n\n#### Dissolve 사용하기\n**Y** 키를 눌렀을 때 Dissolve 효과가 나타나도록 만들어 봅시다.\n\n```lua\nEvent Handler:\n[service: InputService]\nHandleKeyDownEvent(KeyDownEvent event)\n{\n    --------------- Native Event Sender Info ----------------\n    -- Sender: InputService\n    -- Space: Client\n    ---------------------------------------------------------\n    \n    -- Parameters\n    local key = event.key\n    ---------------------------------------------------------\n    \n    if key == KeyboardKey.Y then\n    \t_ScreenTransitionService:DissolveScreen(3, true, false)\n    end\n}\n\n```\n\n#### Dissolve와 Fade In/Out 중첩\n맵을 이동해 Fade In 혹은 Fade Out 효과가 재생되고 있는 중에 Dissolve 실행이 중첩된다면, Fade Out 시작부터 Fade In 시작하기 전에는 Dissolve를 실행할 수 없습니다. \n반대로 Dissolve 실행 중 맵을 이동해 Fade In/Out 실행이 중첩된다면, Fade In/Out은 실행되고, Dissolve 실행은 중지됩니다.\n\n만약 Dissolve 효과를 최우선 순위로 재생하고, Fade In/Out 효과를 차단하고 싶다면 `DissolveScreen()`의 매개 변수 `isHighPriorityThanFadeInOut`를 **true**로 설정해야 합니다.\n\n```lua\n _ScreenTransitionService:DissolveScreen(3, true, true)\n```\n\n"
+  },
+  "upper": [
+    {
+      "id": 1,
+      "categoryContent": {
+        "id": 4,
+        "language": "KO",
+        "title": "가이드"
+      },
+      "urlPath": "docs"
+    },
+    {
+      "id": 19,
+      "parentId": 1,
+      "categoryContent": {
+        "id": 35,
+        "language": "KO",
+        "title": "기본 제작 가이드"
+      }
+    },
+    {
+      "id": 738,
+      "parentId": 19,
+      "categoryContent": {
+        "id": 1466,
+        "language": "KO",
+        "title": "연출"
+      }
+    },
+    {
+      "id": 37,
+      "parentId": 738,
+      "categoryContent": {
+        "id": 71,
+        "language": "KO",
+        "title": "카메라"
+      }
+    }
+  ]
+}

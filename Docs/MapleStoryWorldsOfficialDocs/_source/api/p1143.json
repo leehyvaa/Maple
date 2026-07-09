@@ -1,0 +1,72 @@
+{
+  "capturedAt": "2026-07-09T18:55:06.486Z",
+  "node": {
+    "id": 1143,
+    "parentId": 1100,
+    "order": 2,
+    "title": "점수 획득 구현하기",
+    "categoryContent": {
+      "id": 2275,
+      "language": "KO",
+      "title": "점수 획득 구현하기"
+    },
+    "isExistChild": false,
+    "isInitialOpen": false,
+    "urlPath": null,
+    "depth": 3,
+    "navPath": [
+      "응용 제작 가이드",
+      "플래피 피쉬 리메이크",
+      "점수 획득 구현하기"
+    ],
+    "sourceUrl": "https://maplestoryworlds-creators.nexon.com/ko/docs/?postId=1143"
+  },
+  "id": 1143,
+  "parentId": 1100,
+  "categoryContent": {
+    "id": 2275,
+    "language": "KO",
+    "title": "점수 획득 구현하기"
+  },
+  "content": {
+    "id": 19462,
+    "created": {
+      "at": 1757921918421
+    },
+    "modified": {
+      "at": 1763378106994
+    },
+    "language": "KO",
+    "info": "",
+    "content": "# 점수 획득 구현\nModel_Obstacle의 부모 엔티티에 충돌체를 추가합니다. 해당 충돌체와 플레이어 엔티티가 충돌할 때 점수를 획득할 수 있도록 만들어 봅시다.\n1. **Workspace - MyDesk - Model_Obstacle**에 **TriggerComponent**를 추가합니다.\n\n2. **[Edit]** 버튼을 눌러 Collider를 추가합니다. 장애물의 중앙을 통과하도록 길게 세로로 Collider를 만듭니다.\n \n    * ColiderType: Box\n    * BoxSize: X 0.05, Y 20\n    \n    ![Model_Obstacle_Collider](https://mod-file.dn.nexoncdn.co.kr/bbs/1707114688801b7dda01f91ba4739b2b0ba9c25873f71.png \"Model_Obstacle_Collider\")\n    \n    > <span style=\"color: #7cafc2\">**Tip**\n    > DefaultPlayer와 ModelObstacle 모두 CollisionGroup이 **TriggerBox**로 설정되어야 합니다.</span> \n\n2. **ObstacleComponent**에 **TriggerEnterEvent**를 추가합니다.\n    \n    ```lua\n    Event Handler:\n    [client only] [self]\n    HandleTriggerEnterEvent (TriggerEnterEvent event)\n    {\n        --------------- Native Event Sender Info ----------------\n        -- Sender: TriggerComponent\n        -- Space: Server, Client\n        ---------------------------------------------------------\n     \n        -- Parameters\n        local TriggerBodyEntity = event.TriggerBodyEntity\n        ---------------------------------------------------------\n        if isvalid(TriggerBodyEntity.FishPlayerComponent) then\n            TriggerBodyEntity.FishPlayerComponent:AddScore()\n        end   \n    }\n    ```\n\n3. **FishPlayerComponent**에 새로운 **score** 프로퍼티를 추가합니다.  \n    \n    ```lua\n    Property:\n    [None]\n    integer score = 0\n    ```\n\n4. `Die()` 함수에 스코어를 초기화할 수 있도록 `wait(1)` 아랫줄에서 score를 0으로 초기화합니다.\n\n    ```lua \n    self.score = 0\n    ```\n\n5. **FishPlayerComponent**에 새로운 `AddScore()` 함수를 추가하고, score를 1씩 올릴 수 있도록 작성합니다.\nlog를 추가적으로 작성해 장애물을 통과할 때마다 로그가 정상적으로 증가하며 나오는지 확인합니다.\n\n    ```lua\n    [client]\n    void AddScore()\n    {\n        self.score += 1\n        log(self.score)\n    }\n    ```\n\n#### 점수 UI에 보여주기\n1. ui에 **ScoreText** UI엔티티를 추가합니다. \n2. **FishPlayerComponent**에 새로운 프로퍼티를 추가합니다.\n\n    ```lua\n    [None]\n    Entity scoreText = /ui/DefaultGroup/ScoreText\n    ```\n\n3. `AddScore()`에서 로그 부분을 삭제합니다.\n동일한 위치에 점수가 **ScoreText**의 `TextComponent.Text`에서 보이도록 아래와 같이 작성합니다.\n\n    ```lua\n    self.scoreText.TextComponent.Text = string.format(\"점수:%d\", self.score)\n    ```\n\n4. 장애물에 부딪혀 게임이 종료되면 점수도 초기화 해야 합니다. `Die()` 함수에도 동일한 내용을 추가합니다.\n`self.score = 0` 아래에 작성합니다.\n \n    ```lua\n    self.scoreText.TextComponent.Text = string.format(\"점수:%d\", self.score)\n    ```\n\n"
+  },
+  "upper": [
+    {
+      "id": 1,
+      "categoryContent": {
+        "id": 4,
+        "language": "KO",
+        "title": "가이드"
+      },
+      "urlPath": "docs"
+    },
+    {
+      "id": 51,
+      "parentId": 1,
+      "categoryContent": {
+        "id": 99,
+        "language": "KO",
+        "title": "응용 제작 가이드"
+      }
+    },
+    {
+      "id": 1100,
+      "parentId": 51,
+      "categoryContent": {
+        "id": 2256,
+        "language": "KO",
+        "title": "플래피 피쉬 리메이크"
+      }
+    }
+  ]
+}

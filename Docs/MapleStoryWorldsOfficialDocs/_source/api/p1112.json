@@ -1,0 +1,72 @@
+{
+  "capturedAt": "2026-07-09T18:55:06.486Z",
+  "node": {
+    "id": 1112,
+    "parentId": 1104,
+    "order": 1,
+    "title": "2. 아이템 데이터 만들기",
+    "categoryContent": {
+      "id": 2207,
+      "language": "KO",
+      "title": "2. 아이템 데이터 만들기"
+    },
+    "isExistChild": false,
+    "isInitialOpen": false,
+    "urlPath": null,
+    "depth": 3,
+    "navPath": [
+      "응용 제작 가이드",
+      "상점과 인벤토리",
+      "2. 아이템 데이터 만들기"
+    ],
+    "sourceUrl": "https://maplestoryworlds-creators.nexon.com/ko/docs/?postId=1112"
+  },
+  "id": 1112,
+  "parentId": 1104,
+  "categoryContent": {
+    "id": 2207,
+    "language": "KO",
+    "title": "2. 아이템 데이터 만들기"
+  },
+  "content": {
+    "id": 19377,
+    "created": {
+      "at": 1757921918197
+    },
+    "modified": {
+      "at": 1763378109396
+    },
+    "language": "KO",
+    "info": "",
+    "content": "# ItemTableDataSet 만들기\n1. **Workspace - MyDesk - Create DataSet**을 선택해  새로운 **ItemTableDataSet** 데이터 셋을 생성합니다.\n2. **id, Name, IconRUID, MaxStackCount, Price** 열을 생성하고 행을 추가해 데이터를 입력합니다.\n\n| Id | Name | IconRUID | MaxStackCount | Price |\n| --- | --- | --- | --- | --- |\n| potion_red | 빨간 포션 | 323920d2805d4ec1aa85eca9e3e1cab2 | 5 | 40 |\n| potion_redpill | 빨간 알약 | a821ee95c9c6486d9db0b6458eeaa549 | 10 | 50 |\n| potion_blue |  파란 포션| 7e9b39b73f4945b1a8d77db6c99a6946 | 5 | 190 |\n| potion_bluepill | 파란 알약 | f95f8f220d8d42aeb0dd8698a209c8c8 | 10 | 200 |\n| arrow | 화살 | b4d01db53b424753b1596cf6a63be944 | 99 | 1 |\n\n# ItemInfo 만들기\n1. **Workspace - MyDesk - Create Scripts - Create StructType**에서 새로운 **ItemInfo**를 생성합니다.\n![ItemInfo](https://mod-file.dn.nexoncdn.co.kr/bbs/169811338823755f360e38fcf467286282a5b882d6943.png \"ItemInfo\")\n2. **ItemInfo** 타입에 아래와 같이 프로퍼티를 추가합니다.\n\n    ```lua\n    Property:\n    integer Index = 0\n    string Id = \"\"\n    string Name = \"\"\n    string IconRUID = \"\"\n    integer MaxStackCount = 0\n    integer Price = 0\n    ```\n\n# Data 로직 작성\n1. **Workspace - MyDesk - Create Scripts - Create Logic**을 선택해 새로운 `Data` 로직을 생성합니다.\n2. **ItemTable, ItemTableRowCount** 프로퍼티를 추가합니다.\n\n    ```lua\n    Property:\n    [None]\n    table ItemTable = {}\n    [None]\n    integer ItemTableRowCount = 0\n    ```\n\n3. **OnBeginPlay()** 함수를 추가하고, `ItemTableDataSet`의 데이터를 가져올 수 있도록 아래와 같이 작성합니다.\n\n    ```lua\n    Method:\n    void OnBeginPlay ()\n    {\n        local dataset = _DataService:GetTable(\"ItemTableDataSet\")\n        local rowCount = dataset:GetRowCount()\n        \t\n        for i = 1, rowCount do\n        \t---@type string\n        \tlocal id = dataset:GetCell(i, \"Id\")\n        \t---@type string\n        \tlocal name = dataset:GetCell(i, \"Name\")\n        \t---@type string\n        \tlocal iconRUID = dataset:GetCell(i, \"IconRUID\")\n        \t---@type integer\n        \tlocal maxStackCount = math.tointeger(tonumber(dataset:GetCell(i, \"MaxStackCount\")))\n        \t---@type integer\n        \tlocal price = math.tointeger(tonumber(dataset:GetCell(i, \"Price\")))\n        \t\t\n        \tlocal data = ItemInfo()\n        \tdata.Index = i\n        \tdata.Id = id\n        \tdata.Name = name\n        \tdata.IconRUID = iconRUID\n        \tdata.MaxStackCount = maxStackCount\n        \tdata.Price = price\n        \t\t\n        \tif self.ItemTable[id] ~= nil then\n        \t\tlog_warning (\"[SimpleInventoryItemTable] 중복 아이템 Id: \" .. id)\n        \tend\n        \t\t\n        \tself.ItemTable[id] = data\n        end\n        \n        -- 전체 아이템 수\n        self.ItemTableRowCount = rowCount\n    }\n    ```"
+  },
+  "upper": [
+    {
+      "id": 1,
+      "categoryContent": {
+        "id": 4,
+        "language": "KO",
+        "title": "가이드"
+      },
+      "urlPath": "docs"
+    },
+    {
+      "id": 51,
+      "parentId": 1,
+      "categoryContent": {
+        "id": 99,
+        "language": "KO",
+        "title": "응용 제작 가이드"
+      }
+    },
+    {
+      "id": 1104,
+      "parentId": 51,
+      "categoryContent": {
+        "id": 2215,
+        "language": "KO",
+        "title": "상점과 인벤토리"
+      }
+    }
+  ]
+}

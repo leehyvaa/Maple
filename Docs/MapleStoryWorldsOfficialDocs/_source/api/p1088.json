@@ -1,0 +1,82 @@
+{
+  "capturedAt": "2026-07-09T18:55:06.486Z",
+  "node": {
+    "id": 1088,
+    "parentId": 1086,
+    "order": 0,
+    "title": "DefaultPlayerComponents",
+    "categoryContent": {
+      "id": 2188,
+      "language": "KO",
+      "title": "DefaultPlayerComponents"
+    },
+    "isExistChild": false,
+    "isInitialOpen": false,
+    "urlPath": null,
+    "depth": 4,
+    "navPath": [
+      "응용 제작 가이드",
+      "광부 시뮬레이터 리메이크",
+      "Components",
+      "DefaultPlayerComponents"
+    ],
+    "sourceUrl": "https://maplestoryworlds-creators.nexon.com/ko/docs/?postId=1088"
+  },
+  "id": 1088,
+  "parentId": 1086,
+  "categoryContent": {
+    "id": 2188,
+    "language": "KO",
+    "title": "DefaultPlayerComponents"
+  },
+  "content": {
+    "id": 19435,
+    "created": {
+      "at": 1757921918316
+    },
+    "modified": {
+      "at": 1763614985227
+    },
+    "language": "KO",
+    "info": "",
+    "content": "# ExtendPlayerControllerComponent\nPlayerControllerComponent를 확장해 만든 컴포넌트로 플레이어의 조작을 구현합니다. \n\n#### Property\n|  동기화 | 타입 | 이름| 설명 |\n| --- | --- | --- | --- |\n| - | boolean | IsDashCooltime |대시 쿨타임 상태인지를 확인합니다. true면 대쉬가 불가능합니다.|\n\n#### Function\n| 실행제어 | 타입 | 이름| 설명 |\n| --- | --- | --- | --- |\n| - | void | ActionDownJump |다운 점프를 막는 함수입니다. |\n| client | void | ActionDash | 플레이어를 대쉬하게 만드는 함수입니다. `KeyDownEventHandler`에서 `LeftShift`를 입력 받을 때 이 함수를 호출합니다.  |\n\n#### Entity Event Handler\n| 실행제어 | 이벤트 중계자 | 이름| 설명 |\n| --- | --- | --- | --- |\n| - | InputService | KeyDownEvent | `LeftShift` 키를 눌렀을 때 `ActionDash()` 함수를 실행시킵니다.|\n\n\n# PlayerData\n플레이어의 데이터를 기록, 저장, 불러오기하는 컴포넌트입니다.\n#### Property\n\n| 동기화 | 타입 | 이름 | 설명 |\n| --- | --- | --- | --- |\n| None | boolean | IsLoadedData | 데이터가 정상적으로 불러와졌는지 확인하는 프로퍼티입니다. `SaveData()` 함수에서 플레이어 데이터를 저장할 때 이 프로퍼티의 값이 false라면 저장하지 않습니다. |\n| None | SyncTable< number > | Currencies | 플레이어가 가지고 있는 재화의 양을 의미하는 프로퍼티입니다. 예를 들어, `Currencies[1] = 500`이라면 500 골드를 가지고 있습니다. |\n| None | SyncTable< number > | Items | 보유한 광물 수량 프로퍼티입니다. 광물 정보는 **MineralInfo 데이터 셋**에서 확인할 수 있습니다.|\n| None|  SyncTable< number >| Equipments | 보유한 장비의 레벨 정보 프로퍼티입니다. 장비를 구매할 때 반드시 순서대로만 구매해야 합니다. |\n|None |  SyncTable< number >| EquipedEquipmentsIdx  | 현재 장착한 정비의 인덱스 프로퍼티입니다.  |\n| Sync| number |TownAdmissions  | 현재 입장이 허용된 마을의 정보를 나타내는 프로퍼티입니다. 값이 3이라면 마을 3까지 입장할 수 있습니다. 기본값은 1이며, 데이터 불러오기를 시도할 때도 1로 불러옵니다. |\n| None | number | SaveRotTime | 지정한 값의 주기로 데이터를 저장하는 프로퍼티입니다. |\n\n#### Function\n\n| 실행제어  |타입| 이름 | 설명 | \n| --- | --- | --- | --- |\n| None | void |OnBeginPlay  | 최초 접속 시 프로퍼티를 초기화합니다. `LoadData()` 함수를 실행해 데이터를 불러옵니다.|\n| client  | void | SyncTableClient | 서버에서 **Table** 값이 변경될 때 실행하여 클라이언트와 값을 동기화합니다.  |\n| client | void |OnChangedTable  |`SyncTableClient()`가 실행되었을 때 `OnSyncProperty()`처럼 사용하기 위해 호출하는 함수입니다. 클라이언트에서 프로퍼티가 동기화 되었을 때 실행하는 함수들을 실행합니다.  |\n| server | void | LoadData | DB에 저장된 플레이어 데이터를 불러오는 함수입니다. `OnBeginPlay()` 실행 시 자동으로 호출됩니다. |\n| server | void | SaveData | DB에 현재 플레이어의 데이터를 저장하는 함수입니다.<br><li> tryCount: 저장에서 오류가 발생한 경우, 자동으로 재시도하면 값을 1 올립니다. 5번을 초과해 재시도한 경우 플레이어를 월드에서 강제 퇴장시킵니다.</li> |\n| server | void | SetAvatar | 인덱스에 맞는 장비를 플레이어의 아바타에 적용합니다. 아바타 RUID는 **EquipmentInfo** 데이터 셋에서 불러옵니다. |\n| server | void | GetItems | 광물을 획득하면 프로퍼티 값을 변경해 광물의 인덱스와 획득한 수량을 기록합니다. 플레이어의 가방 한도보다 광물을 많이 획득하면 수량을 조절합니다. 획득 처리 시 `self:PlayGetItemDirection`을 호출해 아이템 획득 ui를 연출합니다. |\n| server | void | RemoveAllItems | 보유한 모든 광물의 수량을 0으로 변경하는 함수입니다. 상점에 광물을 판매할 때 호출합니다. |\n| server | void | GetCurrency | 획득한 재화를 기록하는 함수입니다.<ul><li>idx: 재화 인덱스</li><li>amount: 획득 수량</li></ul> |\n| server | void | GetTownAdmissions | `TownAdmissions` 프로퍼티 값을 변경하는 함수입니다. 광산에서 열쇠 상자를 부수면 값을 변경합니다.|\n| client | void | PlayGetItemDirection | 광물, 재화를 획득할 때 실행되는 UI 연출입니다. <ul><li>idx: 획득한 광물 또는 재화의 인덱스</li><li>amount:수량</li><li>type: 광물인 경우 **item**, 재화인 경우 **currency**</li></ul>|\n| server | void | SellAllMinerals | 광물 상점에서 **모든 광물을 판매하기**를 누르면 실행하는 함수입니다. 보유한 모든 광물을 삭제하고, 광물의 가치만큼 골드를 얻습니다.  |\n| client | void | SellAllMineralsOnClient  | 광물을 판매한 플레이어의 클라이언트에서 토스트 메시지를 재생하고, 광물 상점 UI를 새로 고침하는 함수입니다. 서버에서 실행하는 `SellAllMinerals()`에서 실행하는 함수 입니다. |\n| server |void |PurchaseEquipment | 장비 상점에서 장비 구매를 시도할 때 실행하는 함수입니다. 서버에서 실행합니다. 장비 구매가 불가능한 경우 return시키고, 경고 메시지를 보여줍니다. <br>구매에 성공하면 `self.Equipments[idx] = level`로 변경하고, 구매한 장비의 가격만큼 `self.Currencies[1]` 값을 변경합니다. 장비 구매 비용은 `EquipmentInfo()`에서 가져옵니다. | \n| client | void |PurchaseEquipmentOnClient | `PurchaseEquipment()`에서 호출하는 함수입니다. 구매 실패 시 경고 메시지를 보여주고, 구매 성공 시 구매 성공 연출을 재생합니다.|\n| server | void | ChangeEquippedIdx | 장비 보관함 UI에서 장착 장비 변경 시 서버에서 실행하는 함수입니다. `EquippedEquipmentIdx` 프로퍼티를 변경하고, `SetAvatar()` 함수를 실행합니다. |\n| server only | void | OnEndPlay | 월드 종료 시 데이터를 저장하는 함수입니다. |\n| server only | void | OnUpdate | 250초에서 350초마다 데이터를 자동 저장합니다. |\n| client only | void | OnMapEnter | 접속한 맵의 이름에 따라 자신에게 `MapEnterEvent`를 전송합니다. 맵 이름은 아래의 규칙에 따라 정해야 합니다. <ul><li>광산: Mine0-0</li> <li>마을: Town0</li></ul> |\n| client only | void | OnSyncProperty | `self.TownAdmissions`가 업데이트될 때 호출되는 함수입니다.|\n\n# PlayerMineData\n광산에 들어간 플레이어가 사용하는 컴포넌트입니다.\n\n#### Property\n| 동기화 | 타입 | 이름 | 설명 |\n| --- | --- | --- | --- |\n| None | SyncTable < number > | Tools | 보유한 도구의 수량입니다. <ul><li>Tools[1]: 밧줄 수량 </li><li>Tools[2]: 트램펄린 수량 </li><li>Tools[3]: 횃불 수량 </li><li>Tools[4]: 포션 수량 </li></ul>  |\n| None | number | DefaultDepth | 광산 깊이를 나타내기 위해 더하는 값입니다. **1-1 광산**은 **0m**에서 시작합니다.  |\n| None | number | Depth | 플레이어가 현재 있는 광산의 깊이를 나타냅니다. |\n| None | number | MaxDepth | 플레이어가 도달한 광산의 깊이를 나타냅니다.  |\n| None | number | Time | 플레이어가 광산에 머무른 시간을 나타냅니다.|\n| None | Entity | BlindEntity| 광산용 UI에서 사용하는 엔티티입니다.|\n| None | Entity | DepthEntity| 광산용 UI에서 사용하는 엔티티입니다.|\n| None | Entity | TimeEntity| 광산용 UI에서 사용하는 엔티티입니다.|\n\n#### Function\n\n| 동기화 | 타입 | 이름 | 설명 |\n| --- | --- | --- | --- |\n| client only | void | OnBeginPlay | HUD UI를 갱신하는 합니다. |\n|  - | void |  OnMapEnter|<ul><li> 클라이언트: 플레이어가 마을에 있다면 광산 HUD를 끄고, 탐험 도구 수량과 모든 기록을 제거합니다. 플레이어가 광산에 있다면 광산 HUD를 켜고, 스테이지에 맞는 기본 깊이를 결정합니다.</li><li>서버: 사용 중인 횃불 엔티티를 제거합니다.</li></ul> |\n| client only | void | OnUpdate| **light** 태그를 가진 엔티티와 플레이어의 거리에 비례해 시야를 조절합니다. 광산에서 보낸 시간과 현재 엔티티의 위치에 따라 도달한 깊이 정보를 갱신합니다.  |\n| client | void | Die | 광산에서 사망 조건이 된 경우 실행합니다. 광산 플레이 관련 프로퍼티를 종료하고, 게임 종료를 준비합니다.<br> 유령 모션을 재생하고, 채광을 종료합니다. 게임 결과 화면을 활성화하고, 광산에서 획득한 아이템을 전부 삭제합니다. |\n| client | void | GetTools | 광산에서 탐험 도구 상자와 상호작용하면 실행하는 함수입니다. 탐험 도구를 획득하고 탐험 도구 UI를 갱신합니다. |\n| client | void | UseTools | KeyDownHandler에서 숫자 1 - 4를 눌렀을 때 실행하는 함수입니다.  |\n| server | void|  SpawnRope| `self:UseTool()`에서 호출하는 함수입니다. 밧줄을 소환합니다.<br><li> ownerNickname: 밧줄을 소환한 유저의 닉네임입니다. 밧줄의 NameTag에 **ownerNickname의 밧줄**로 표기합니다.</li>|\n| server | void|  SpawnTrampoline | `self:UseTool()`에서 호출하는 함수입니다. 트램펄린을 소환합니다. <ul><li> ownerNickname: 트램펄린을 소환한 유저의 닉네임입니다. 트램펄린의 NameTag에 **ownerNickname의 밧줄**로 표기합니다.</li></ul> |\n| server | void | SpawnTorch| `self:UseTools()`에서 호출하는 함수입니다. 횃불을 소환하고, 기존 횃불은 제거합니다. |\n| client| void | UsePotion | `self:UseTools()`에서 호출하는 함수입니다. 포션을 사용하고 플레이어의 체력을 회복합니다. |\n| client | void | SetMineFloorInfo | `OnMapEnter()`에서 호출하는 함수입니다. 입장한 맵에 따라 광산 HUD의 층수, 깊이 정보를 갱신해 UI에 반영합니다. |\n| client | void | SetRecord | `OnUpdate()`에서 호출하는 함수입니다. 플레이어가 머물고 있는 광산의 깊이, 머문 시간 정보를 갱신해 UI에 반영합니다. |\n\n#### Entity Event Handler\n| 실행제어 | 이벤트 중계자 | 이름| 설명 |\n| --- | --- | --- | --- |\n| - | InputService | KeyDownEvent | 숫자 1 - 4를 눌렀을 때 `UseTools()` 함수를 실행하는 함수입니다.|\n# PlayerStatus\n플레이어의 스탯 정보 프로퍼티와 함수를 관리하는 컴포넌트입니다.\n\n#### Property\n| 동기화 | 타입 | 이름 | 설명 |\n| --- | --- | --- | --- |\n| Sync | number | Power |  채광력입니다.  |\n|Sync  | number | HP | 현재 체력입니다. |\n| Sync |  number| HPMax | 최대 체력입니다. |\n| Sync | number | MaxStorage | 보관 가능한 광물 최대 수량입니다. |\n|Sync  | number | MP | 현재 기력 |\n| Sync | number |  MPMax| 최대 기력 |\n| Sync | number |  HPUseAmount | 광산에서 초당 소모되는 체력양입니다.|\n| Sync | number | HPRecoverRate | 초당 기력을 회복하는 비율입니다. 기본값은 1입니다. |\n| None  | boolean | IsPlayingMine| 플레이어가 광산에서 탐험 중인지를 기록합니다. false라면 탐험 중이 아닌 것으로 간주합니다. |\n| None | Entity |WarningUI| 경고 UI입니다.|\n#### Function\n\n| 실행제어 | 타입 | 이름 | 설명 |\n| --- | --- | --- | --- |\n| client only | void | OnUpdate | 기력을 실시간으로 회복합니다. 광산에서 탐험 중이라면 체력을 닳게합니다. |\n| client | void | UseMp | 기력을 매개변수 `amount`만큼 소모하는 함수입니다. 남은 MP가 0미만이라면 0으로 만듭니다.  |\n| client | void | RecoverMP | OnUpdate에서 호출합니다. 기력을 초 당 `0.2 * self.MPRecoverRate`만큼 회복합니다. |\n| client only | void | OnMapEnter | 들어간 맵이 광산이라면 로딩 화면에서 **탐험 시작**  버튼을 활성화합니다. 들어간 맵이 마을이라면 HP, MP를 HPMax, MPMax로 변경합니다. |\n| server | void | RefreshStatus | 플레이어가 보유한 아이템에 따라 스탯을 갱신하는 함수입니다. |\n| client | void | Hit | 함정에 맞았을 때 HP를 감소시키는 함수입니다. `Damage`만큼  HP를 소모하고, 플레이어를 (5,0) 또는 (-5,0)으로 밀어냅니다. |\n\n#### Entity Event Handler\n\n| 실행제어 | 이벤트 중계자 | 이름 | 설명 |\n| --- | --- | --- | --- |\n| - | InputService | KeyDownEvent | 광산에 입장해 로딩 UI가 떠있을 때 `E` 키를 누르면 로딩을 종료하고, 탐험을 시작합니다. |\n"
+  },
+  "upper": [
+    {
+      "id": 1,
+      "categoryContent": {
+        "id": 4,
+        "language": "KO",
+        "title": "가이드"
+      },
+      "urlPath": "docs"
+    },
+    {
+      "id": 51,
+      "parentId": 1,
+      "categoryContent": {
+        "id": 99,
+        "language": "KO",
+        "title": "응용 제작 가이드"
+      }
+    },
+    {
+      "id": 1081,
+      "parentId": 51,
+      "categoryContent": {
+        "id": 2186,
+        "language": "KO",
+        "title": "광부 시뮬레이터 리메이크"
+      }
+    },
+    {
+      "id": 1086,
+      "parentId": 1081,
+      "categoryContent": {
+        "id": 2187,
+        "language": "KO",
+        "title": "Components"
+      }
+    }
+  ]
+}

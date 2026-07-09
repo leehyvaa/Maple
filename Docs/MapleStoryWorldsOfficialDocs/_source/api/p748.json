@@ -1,0 +1,82 @@
+{
+  "capturedAt": "2026-07-09T18:55:06.486Z",
+  "node": {
+    "id": 748,
+    "parentId": 727,
+    "order": 2,
+    "title": "RectTileMap에서 캐릭터 이동 제어",
+    "categoryContent": {
+      "id": 1486,
+      "language": "KO",
+      "title": "RectTileMap에서 캐릭터 이동 제어"
+    },
+    "isExistChild": false,
+    "isInitialOpen": false,
+    "urlPath": null,
+    "depth": 4,
+    "navPath": [
+      "기본 제작 가이드",
+      "지형과 이동",
+      "이동",
+      "RectTileMap에서 캐릭터 이동 제어"
+    ],
+    "sourceUrl": "https://maplestoryworlds-creators.nexon.com/ko/docs/?postId=748"
+  },
+  "id": 748,
+  "parentId": 727,
+  "categoryContent": {
+    "id": 1486,
+    "language": "KO",
+    "title": "RectTileMap에서 캐릭터 이동 제어"
+  },
+  "content": {
+    "id": 21982,
+    "created": {
+      "at": 1771912028951
+    },
+    "modified": {
+      "at": 1772512872710
+    },
+    "language": "KO",
+    "info": "![custom](https://img.shields.io/static/v1?label=학습권장대상&message=Lv.2&color=orange \"학습 권장 대상은 레벨2입니다.\") ![custom](https://img.shields.io/static/v1?label=학습예상시간&message=30분&color=green \"학습 예상 시간은 30분입니다.\")",
+    "content": "# 학습 과정 소개\n\nRectTileMap에서는 KinematicbodyComponent로 캐릭터의 이동을 제어합니다. 크리에이터는 KinematicbodyComponent를 통해 캐릭터를 2차원 평면에서 자유롭게 움직이고 점프하게 할 수 있습니다. 또한 그림자를 그릴 수도 있습니다.\n이번 시간에는 KinematicbodyComponent에 대해 알아보고 간단한 예제를 통해 활용법을 살펴봅시다.\n\n##### 참고 API Reference\n\n[KinematicbodyComponent](/apiReference/Components/KinematicbodyComponent{\"target\":\"_self\"})\n\n> <span style=\"color: #585858\">**더 알아보기**</span>\n> RectTileMap에 대한 내용은 [RectTileMap의 활용](/docs?postId=589{\"target\":\"_self\"})을 참고하세요.\n\n# KinematicbodyComponent 소개\n**Workspace - DefaultPlayer - Property** 창에서 **KinematicbodyComponent**의 프로퍼티를 살펴봅시다.\n\n| 프로퍼티 | 설명 |\n| :---: | --- |\n| Acceleration | 더 이상 사용하지 않습니다. SpeedFactor를 사용해주세요. |\n| ApplyClimbableRotation| True인 경우 회전하거나 기울어진 사다리를 탄 캐릭터는 사다리의 모습을 따릅니다. False인 경우 캐릭터는 사다리의 기울기, 회전에 영향을 받지 않습니다. |\n| EnableJump | True면 점프 기능을 사용합니다. |\n| EnableShadow | True면 그림자를 사용합니다. |\n| ShadowColor | 그림자의 색상입니다. |\n| ShadowOffset | 그림자의 위치입니다. |\n| ShadowSize | 그림자의 크기입니다. |\n| ShadowScalingRatio | 그림자 크기 변화율입니다. Entity의 점프 높이에 따라 크기가 변화합니다. |\n| EnableTileCollision | True면 사각형 타일맵과 충돌합니다. |\n| JumpDrag | 점프 속력 감소량을 조절합니다. 값이 클수록 지면에 더 빨리 떨어집니다. |\n| JumpSpeed | 점프할 때 튀어 오르는 속력을 조절합니다. 값이 클수록 더 높이 점프합니다. |\n| SpeedFactor | 이동할 때 X축, Y축 속력에 곱해지는 가중치입니다. 값이 클수록 이동 속력이 빨라집니다. |\n| Enable | True면 KinematicbodyComponent를 활성화합니다. |\n\n# KinematicbodyComponent 활용\n\n## 속도 증가 타일 만들기\n\n밟으면 속도가 증가하는 타일을 만들어 봅시다.\n<br>\n1. 타일맵 모드를 RectTile로 설정합니다.\n    ![recttile](https://mod-file.dn.nexoncdn.co.kr/bbs/16582959899857d48535b46064d39a8b24d45268f5e02.png)\n   <br> \n2. 타일 셋 팔레트 좌측 상단의 **[+]** 버튼을 누른 뒤, **Create TileSet From Template - BnB** 타일 셋을 선택합니다.\n    ![tileset](https://mod-file.dn.nexoncdn.co.kr/bbs/169034747395370bf20b37bcd4b86900f6f1b9c52284f.png \"tileset\")\n    <br>\n3. 타일 셋의 이름을 <span style=\"color: #dc9656\">**BnB TileSet**</span>으로 설정합니다.\n    ![BnB](https://mod-file.dn.nexoncdn.co.kr/bbs/1690347500526ff0abc6e49f34688b95fbe284a378453.png \"BnB\")\n    <br>\n4. 타일 셋 팔레트 우측 상단의 편집 버튼을 눌러 타일 속성 편집 모드로 들어갑니다.\n    ![tileedit](https://mod-file.dn.nexoncdn.co.kr/bbs/1658300856970ff2537ee3b9f46a7a74b1756bf4d48cb.png)\n    <br>\n5. 편집 대상에서 <span style=\"color: #dc9656\">**이동 가능 여부**</span>를 체크한 뒤, 캐릭터가 이동하지 못하게 할 타일을 선택합니다. 초록색 화살표 아이콘은 이동 가능 타일, 빨간색 화살표 아이콘은 이동 불가 타일임을 나타냅니다.\n    ![dontmove](https://mod-file.dn.nexoncdn.co.kr/bbs/16583010193566a5de34f71cc43d3b1144241c5a25f86.gif)\n    편집이 끝나면 편집 모드를 해제합니다.\n    <br>\n6. **Map Layer**에서 Layer1을 선택한 뒤 맵을 만들어줍니다.\n    ![map1](https://mod-file.dn.nexoncdn.co.kr/bbs/16582986986052598c60d8a5c4f97bd12a101ee3feaba.png%7B%22width%22:%22750px%22%7D)\n    <br>\n7. **Map Layer**에서 ![addlayer](https://mod-file.dn.nexoncdn.co.kr/storage/icons/common/icon_swatches_add.png) 버튼을 눌러 Layer2를 만든 뒤 집, 나무 등을 배치하여 추가로 맵을 꾸며줍니다.\n    ![map2](https://mod-file.dn.nexoncdn.co.kr/bbs/16582993425778cfc274e817a4e18876539fddcf14ec2.png%7B%22width%22:%22750px%22%7D)\n    <br>\n8. **Map Layer**에서 ![addlayer](https://mod-file.dn.nexoncdn.co.kr/storage/icons/common/icon_swatches_add.png) 버튼을 눌러 Layer3을 추가합니다.\n    ![layer](https://mod-file.dn.nexoncdn.co.kr/bbs/16589727962500e6f27c08a514189afcd6c49e7ad6047.png \"layer\")\n    <br>\n9. . 타일 셋 팔레트 좌측 상단의 **[+]** 버튼을 누른 뒤, **Create Empty TileSet**을 선택합니다. <span style=\"color: #dc9656\">**Buff TileSet**</span>이라는 이름으로 새 타일 셋을 추가합니다.\n    <br>\n10. 타일 셋 팔레트 좌측 하단의 ![add](https://mod-file.dn.nexoncdn.co.kr/storage/icons/UI/icon_addtile_rect.png) 타일 추가 버튼을 누른 뒤 **Add ResourceStorage Image**를 선택합니다.\n    ![addtile](https://mod-file.dn.nexoncdn.co.kr/bbs/1690349260069399d7e9a5a21497d9c52ec63ab26c4c2.png)\n    <br>\n11. **Resource Picker - MSW 리소스**에서 아래의 RUID로 검색된 스프라이트를 클릭해 타일 셋에 추가합니다.\n    <span style=\"color: #dc9656\">**Buff**</span> : 02652c247d9d40518702255bed1376c8\n    <span style=\"color: #dc9656\">**Trap**</span> : 510cf1b467634a3db7624041432c3de5\n    ![buff](https://mod-file.dn.nexoncdn.co.kr/bbs/1681089901719aaffc22778cf4002bfb94d014335dba1.png{\"width\":\"500px\"} \"buff\") ![trap](https://mod-file.dn.nexoncdn.co.kr/bbs/168108991743400ee8085f2a9498bbd7de0ec45f07c9f.png{\"width\":\"500px\"} \"trap\")\n    <br>\n12. 타일 속성 편집 모드로 들어간 뒤 이름을 더블클릭해 각각 <span style=\"color: #dc9656\">**Buff, Trap**</span>으로 설정합니다.\n    ![rename](https://mod-file.dn.nexoncdn.co.kr/bbs/1658302497559e3e8a975004c4a788dd4b95635d907de.gif)\n    편집이 끝나면 편집 모드를 해제합니다.\n    <br>\n13. **Map Layer**에서 Layer3을 선택한 상태로 맵에 Buff 타일을 배치합니다.\n    <br>\n14. **MyDesk** 아래에 새 스크립트 컴포넌트 <span style=\"color: #dc9656\">**CheckSpeedBuffTile**</span>를 만든 뒤, **DefaultPlayer**에 추가합니다.\n    <br>\n15. 아래와 같이 **CheckSpeedBuffTile**를 작성합니다.\n    ```lua\n    Method:\n    [server]\n    void IncreaseSpeedFactor()\n    {\n        local kb = self.Entity.KinematicbodyComponent\n        local oldSpeedFactor = kb.SpeedFactor\n        local newSpeedFactor = Vector2(oldSpeedFactor.x + 1, oldSpeedFactor.y + 1)\n         \n        kb.SpeedFactor = newSpeedFactor\n    }\n     \n    Event Handler :\n    [client only]\n    HandleRectTileEnterEvent(RectTileEnterEvent event)\n    {\n        -- Parameters\n        local Kinematicbody = event.Kinematicbody\n        local TileInfo = event.TileInfo\n        local TileMap = event.TileMap\n        local TilePosition = event.TilePosition\n        --------------------------------------------------------  \n     \n        -- 'Buff' 타일을 밟으면 SpeedFactor를 증가시킵니다.\n        if TileInfo.Name == \"Buff\" and Kinematicbody:IsOnGround() then\n            self:IncreaseSpeedFactor()\n        end\n    }\n    ```\n       <br>\n16. ![play](https://mod-file.dn.nexoncdn.co.kr/storage/icons/tool/icon_play.png) 시작 버튼을 눌러 버프 타일을 밟으면 속력이 조금씩 증가하는 것을 확인해봅시다.\n    ![speedup](https://mod-file.dn.nexoncdn.co.kr/bbs/165830449805569dd931c42f04da08e73ac13afcbf882.gif%7B%22width%22:%22700px%22%7D)\n\n## 장애물 타일 피하기\n\n점프로만 넘어갈 수 있는 장애물을 만들고, 장애물을 밟으면 캐릭터가 죽도록 설정해 봅시다.\n\n1. 맵에 Trap 타일을 배치합니다.\n    <br>\n2. **MyDesk** 아래에 새 스크립트 컴포넌트 <span style=\"color: #dc9656\">**CheckTrapTile**</span>를 만든 뒤, **DefaultPlayer**에 추가합니다.\n    <br>\n3. 아래와 같이 **CheckTrapTile**을 작성합니다.\n\n    ```lua\n    Property:\n    [None]\n    string CurrentTileName = \"\"\n     \n    Method:\n    [client only]\n    void OnUpdate(number delta)\n    {\n        local kb = self.Entity.KinematicbodyComponent\n     \n        -- 지면에 있을 때만 타일과 충돌합니다.\n        kb.EnableTileCollision = kb:IsOnGround()\n     \n        -- 'Trap' 타일을 밟으면 죽습니다. 신중하게 점프하세요!\n        if self.CurrentTileName == \"Trap\" and kb:IsOnGround() then\n            self.Entity.PlayerComponent:ProcessDead()\n        end\n    }\n     \n    Event Handler:\n    [client only]\n    HandleRectTileEnterEvent(RectTileEnterEvent event)\n    {\n        -- Parameters\n        local Kinematicbody = event.Kinematicbody\n        local TileInfo = event.TileInfo\n        local TileMap = event.TileMap\n        local TilePosition = event.TilePosition\n        --------------------------------------------------------\n     \n        self.CurrentTileName = TileInfo.Name\n    }\n    ```\n    <br>\n4. ![play](https://mod-file.dn.nexoncdn.co.kr/storage/icons/tool/icon_play.png) 시작 버튼을 눌러 Trap을 뛰어넘을 수 있고, 실수로 밟게 되면 캐릭터가 죽는지 확인해봅시다.\n    ![trap](https://mod-file.dn.nexoncdn.co.kr/bbs/16583053608016b9cb5709e7749bcb2a121412c7d3c2f.gif%7B%22width%22:%22700px%22%7D)"
+  },
+  "upper": [
+    {
+      "id": 1,
+      "categoryContent": {
+        "id": 4,
+        "language": "KO",
+        "title": "가이드"
+      },
+      "urlPath": "docs"
+    },
+    {
+      "id": 19,
+      "parentId": 1,
+      "categoryContent": {
+        "id": 35,
+        "language": "KO",
+        "title": "기본 제작 가이드"
+      }
+    },
+    {
+      "id": 23,
+      "parentId": 19,
+      "categoryContent": {
+        "id": 43,
+        "language": "KO",
+        "title": "지형과 이동"
+      }
+    },
+    {
+      "id": 727,
+      "parentId": 23,
+      "categoryContent": {
+        "id": 1444,
+        "language": "KO",
+        "title": "이동"
+      }
+    }
+  ]
+}

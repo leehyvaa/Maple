@@ -1,0 +1,69 @@
+{
+  "capturedAt": "2026-07-09T18:55:06.486Z",
+  "node": {
+    "id": 823,
+    "parentId": 550,
+    "order": 65535,
+    "title": "점수 만들기",
+    "categoryContent": {
+      "id": 1636,
+      "language": "KO",
+      "title": "점수 만들기"
+    },
+    "isExistChild": false,
+    "isInitialOpen": false,
+    "urlPath": null,
+    "depth": 3,
+    "navPath": [
+      "응용 제작 가이드",
+      "카드 짝 맞추기",
+      "점수 만들기"
+    ],
+    "sourceUrl": "https://maplestoryworlds-creators.nexon.com/ko/docs/?postId=823"
+  },
+  "id": 823,
+  "parentId": 550,
+  "categoryContent": {
+    "id": 1636,
+    "language": "KO",
+    "title": "점수 만들기"
+  },
+  "content": {
+    "id": 20081,
+    "created": {
+      "at": 1763614987615
+    },
+    "language": "KO",
+    "info": "![custom](https://img.shields.io/static/v1?label=학습권장대상&message=Lv.2&color=orange \"학습 권장 대상은 레벨2입니다.\") ![custom](https://img.shields.io/static/v1?label=학습예상시간&message=10분&color=green \"학습 예상 시간은 10분입니다.\")",
+    "content": "# 점수 만들기\n카드 짝 맞출 때마다 일정한 점수가 증가하게 만들어봅시다.\n![example](https://mod-file.dn.nexoncdn.co.kr/bbs/1671093611720833ddeaafc31418581ba3eca0c4a6e84.gif{\"width\":\"740px\"} \"example\")\n1.  <span style=\"color: #dc9656\">**PlayerStats**</span> 컴포넌트를 **DefalutPlayer**에 추가합니다.  <span style=\"color: #dc9656\">**PlayerStats**</span> 컴포넌트는 점수 증가를 담당합니다. \n![1](https://mod-file.dn.nexoncdn.co.kr/bbs/1674715388906d70c2059ca454e0a8bc23f97ddb2edad.png \"1\")\n\n2. <span style=\"color: #dc9656\">**PlayerStats**</span> 컴포넌트에 number 타입 프로퍼티를 아래와 같이 추가합니다.\n    ```lua\n    Property:\n    [None]\n    number Score = 0\n    ```\n\n3. 초깃값이 0인 **Score** 프로퍼티에 점수가 더해질 수 있도록 `AddScore` 함수에 아래와 같이 작성합니다.\n매개 변수를 추가하고, number 타입으로 설정합니다.\n\n    ```lua\n    Method:\n    void AddScore (number add)\n    {\n        self.Score = self.Score + add\n    }\n    ```\n\n4.  `AddScore` 함수는 게임 중 짝이 맞았을 때 실행되어야 합니다. **CardPairGameLogic**의 `OnCardClicked`에서 `newCard:SetDestroyed()` 아랫줄에 다음과 같이 작성합니다. \n\n    ```lua\n        local me = _UserService.LocalPlayer\n        me.PlayerStats:AddScore(10)\n    ```\n\n#### 타이머를 UI에 만들기\n1. 타이머와 마찬가지로 증가하는 점수를 UI에 보여줄 수 있게 **UpdateText**를 약간 수정해 봅시다. <span style=\"color: #dc9656\">**CardBoard**</span> 컴포넌트에 **ScoreText** 프로퍼티를 추가하고 활용해봅시다.\n**ScoreText**프로퍼티 타입을 Entity로 변경하고, **UI_Score_Text**를 지정합니다.\n![1](https://mod-file.dn.nexoncdn.co.kr/bbs/1674715648067f7cd214b25ae4bc59424b3cd2aafadfd.png \"1\")\n    ```lua\n    Property:\n    [None]\n    Entity ScoreText = /ui/CardPairGameUI/UI_Board/Background/Title/Score_Backgrond/UI_Score/UI_Score_Text\n    ```\n\n2. <span style=\"color: #dc9656\">**CardBoard**</span> 컴포넌트의 `UpdateText()` 함수에서 `self.TimeText.TextComponent.Text = tostring(math.floor(remainingTime))` 아랫줄에 다음과 같이 작성합니다.\n\n    ```lua\n    local me = _UserService.LocalPlayer\n    self.ScoreText.TextComponent.Text = tostring(math.floor(me.PlayerStats.Score))\n    ```\n\n3. 시작을 눌러 카드 짝을 맞춰봅시다. 짝이 맞을 때마다 증가하는 점수가 UI에 반영되는지 확인해봅니다.\n\n\n# 전체 스크립트\n#### PlayerStats 컴포넌트\n```lua\nProperty:\n[None]\nnumber Score = 0\n\nMethod:\nvoid AddScore (number add)\n{\n    self.Score = self.Score + add\n}\n```\n\n\n#### CardBoard 컴포넌트\n```lua\nProperty:\n[None]\nEntity CardSpawnRoot = /ui/CardPairGameUI/UI_Board/UI_Blocks/UI_Block_Group\n[None]\nCard SelectedCard = nil\n[None]\nEntity TimeText = /ui/CardPairGameUI/UI_Board/Background/Title/Timer_Background/UI_Time/UI_Time_Text\n[None]\nEntity ScoreText = /ui/CardPairGameUI/UI_Board/Background/Title/Score_Backgrond/UI_Score/UI_Score_Text\n\nMethod:\n[client only]\nvoid OnUpdate (number delta)\n{\n    self:UpdateText()\n}\n\n[client only]\nvoid UpdateText()\n{\n    local remainingTime = _CardPairGameLogic.RemainingTime\n    self.TimeText.TextComponent.Text = tostring(math.floor(remainingTime))\n    \n    local me = _UserService.LocalPlayer\n    self.ScoreText.TextComponent.Text = tostring(math.floor(me.PlayerStats.Score))\n}\n\nvoid SetCards ()\n{\n    local deckTable = {}\n    local cardTable = {}\n    \n    local deckCount = _DataService:GetRowCount(\"CardSet\")\n    \n    for i = 1, deckCount do\n    \tlocal spriteRUID = _DataService:GetCell(\"CardSet\", i, 1)\n    \ttable.insert(deckTable, spriteRUID)\n    end\n    \n    for i = 1, deckCount do\n    \tlocal randomIndex = _UtilLogic:RandomIntegerRange(1, deckCount)\n    \tlocal temp = deckTable[i]\n    \tdeckTable[i] = deckTable[randomIndex]\n    \tdeckTable[randomIndex] = temp\n    end\n    \n    for i = 1, (deckCount / 2) do\n    \ttable.insert(cardTable, deckTable[i])\n    \ttable.insert(cardTable, deckTable[i])\n    end\n    \n    for i = 1, #cardTable do\n    \tlocal randomIndex = _UtilLogic:RandomIntegerRange(1, #cardTable)\n    \tlocal temp = cardTable[i]\n    \tcardTable[i] = cardTable[randomIndex]\n    \tcardTable[randomIndex] = temp\n    end\n    \n    self:ClearCardEntities()\n    self:CreateCardEntities(cardTable)\n}\n\n[client only]\nvoid CreateCardEntities (table cardTable)\n{\n    local cardModelId = \"Model_Card EntryID\"\n    local cardCount = #cardTable\n    \n    for i = 1, cardCount do\n    \tlocal spriteRUID = cardTable[i]\n    \t\n    \tlocal card = _SpawnService:SpawnByModelId(cardModelId, \"Card \" .. tostring(i), Vector3(0,0,0), self.CardSpawnRoot)\n   \t\n    \tcard.Card.SpriteRUID = spriteRUID\n    \tcard.SpriteGUIRendererComponent.ImageRUID = spriteRUID\n    end\n}\n\n[client Only]\nvoid ClearCardEntities ()\n{\n    local cardEntities = self.CardSpawnRoot.Children\n        \n     for i = 1, #cardEntities do\n         cardEntities[i]:Destroy()\n     end\n}\n\n[client only]\nvoid SelectCardCard (Card card)\n{\n    self.SelectedCard = card\n    card:CardOn()\n}\n\n[client only]\nvoid DeselectCard()\n{\n    self.SelectedCard:CardOff()\n    self.SelectedCard = nil\n}\n\n[client only]\nboolean IsEmpty ()\n{\n    local cards = self.CardSpawnRoot.Children\n            \n    for i = 1, #cards do\n        if cards[i].Visible then\n            return false\n        end\n    end\n            \n    return true\n}\n```\n\n#### CardPairGameLogic 로직\n\n```lua\nProperty:\n[None]\nEntity CardPairGameUI = /ui/CardPairGameUI\n[None]\nnumber PlayTime = 60\n[None]\nnumber RemainingTime = 0\n\nMethod:\n[client only]\nvoid OnBeginPlay()\n{\n    self:StartGame()\n}\n\n[client only]\nvoid StartGame()\n{\n    self.CardPairGameUI.Enable = true\n    \n    self.RemainingTime = self.PlayTime\n    \n    local cardboard = self.CardPairGameUI.CardBoard\n    cardboard:SetCards()\n}\n\n[client only]\nvoid OnUpdate (number delta)\n{\n    self.RemainingTime = self.RemainingTime - delta\n    \n    if self.RemainingTime <= 0 then\n    self:EndGame()\n    end\n}\n\n[client only]\nvoid OnCardClicked (Card card)\n{\n    if isvalid(card) == false then\n    \treturn\n    end\n    \n    local cardboard = self.CardPairGameUI.CardBoard\n    \n    if isvalid(cardboard) == false then\n    \treturn\n    end\n    \n    local oldCard = cardboard.SelectedCard\n    local newCard = card\n    \n    \n    if oldCard == nil then\n    \tcardboard:SelectCard(newCard)\n    \t\n    elseif oldCard:IsPairOf(newCard) then\n    \tcardboard:DeselectCard()\n    \toldCard:SetDestroyed() \n    \tnewCard:SetDestroyed()\n    \t\n       local me = _UserService.LocalPlayer\n    \tme.PlayerStats:AddScore(10)\n    \t\n       if cardboard:IsEmpty() then\n            cardboard:SetCards()\n       end\n    else\n    \tcardboard:DeselectCard()\n    end\n}\n\n[client only]\nvoid EndGame ()\n{\n    self.CardPairGameUI.Enable = false\n}\n```"
+  },
+  "upper": [
+    {
+      "id": 1,
+      "categoryContent": {
+        "id": 4,
+        "language": "KO",
+        "title": "가이드"
+      },
+      "urlPath": "docs"
+    },
+    {
+      "id": 51,
+      "parentId": 1,
+      "categoryContent": {
+        "id": 99,
+        "language": "KO",
+        "title": "응용 제작 가이드"
+      }
+    },
+    {
+      "id": 550,
+      "parentId": 51,
+      "categoryContent": {
+        "id": 1095,
+        "language": "KO",
+        "title": "카드 짝 맞추기"
+      }
+    }
+  ]
+}

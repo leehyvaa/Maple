@@ -1,0 +1,82 @@
+{
+  "capturedAt": "2026-07-09T18:55:06.486Z",
+  "node": {
+    "id": 693,
+    "parentId": 25,
+    "order": 4,
+    "title": "스프라이트 색상을 픽셀 단위로 설정하기",
+    "categoryContent": {
+      "id": 1378,
+      "language": "KO",
+      "title": "스프라이트 색상을 픽셀 단위로 설정하기"
+    },
+    "isExistChild": false,
+    "isInitialOpen": false,
+    "urlPath": null,
+    "depth": 4,
+    "navPath": [
+      "기본 제작 가이드",
+      "객체 표현",
+      "스프라이트/애니메이션",
+      "스프라이트 색상을 픽셀 단위로 설정하기"
+    ],
+    "sourceUrl": "https://maplestoryworlds-creators.nexon.com/ko/docs/?postId=693"
+  },
+  "id": 693,
+  "parentId": 25,
+  "categoryContent": {
+    "id": 1378,
+    "language": "KO",
+    "title": "스프라이트 색상을 픽셀 단위로 설정하기"
+  },
+  "content": {
+    "id": 19998,
+    "created": {
+      "at": 1763614982438
+    },
+    "modified": {
+      "at": 1764744055806
+    },
+    "language": "KO",
+    "info": "![custom](https://img.shields.io/static/v1?label=학습권장대상&message=Lv.2&color=orange \"학습 권장 대상은 레벨2입니다.\") ![custom](https://img.shields.io/static/v1?label=학습예상시간&message=30분&color=green \"학습 예상 시간은 30분입니다.\")",
+    "content": "# 학습 과정 소개\n\n**PixelRendererComponent**를 활용하면 크리에이터가 비어있는 스프라이트에 픽셀 단위로 원하는 색을 지정할 수 있습니다. 특정 위치의 픽셀 색상만 바꾸거나 전체 스프라이트 색상을 지정할 수도 있고, 랜덤한 색상으로 변경할 수도 있습니다. 먼저 **PixelRendererComponent**의 프로퍼티를 살펴보고 예제를 통해 활용법을 알아봅시다.\n##### 참고 API Reference\n[PixelRendererComponent](https://mod-developers.nexon.com/apiReference/Components/PixelRendererComponent{\"target\":\"_self\"})\n\n# PixelRendererComponent\n\n**PixelRendererComponent**의 프로퍼티를 살펴봅시다.\n![00](https://mod-file.dn.nexoncdn.co.kr/bbs/169033280248125b25ac7adff41e0a1e7b6d3a06778a6.png)\n\n| 이름 | 타입 | 주요 기능 |\n| --- | --- | ----- |\n| Width | int | 스프라이트의 가로 길이입니다. |\n| Height | int | 스프라이트의 세로 길이입니다. |\n| OrderInLayer | int | 같은 Layer 내의 우선순위를 결정합니다. 수가 클수록 앞에 보입니다. |\n| SortingLayer | string | 2개 이상의 Entity가 겹쳤을 때 Sorting Layer에 따라 보이는 우선순위가 결정됩니다. |\n| IgnoreMapLayerCheck | boolean | SortingLayer에 Map Layer 이름을 지정했을 때 자동 치환을 수행하지 않습니다. |\n\n# 픽셀 단위로 색상 변경하기\n예제를 통해 **PixelRendererComponent**의 활용법을 알아봅시다.\n\n## 픽셀 색상 변경\n`SetPixel` 함수를 활용해 스프라이트에서 원하는 위치의 픽셀 색상을 변경할 수 있습니다.\n버튼을 누르면 스프라이트의 랜덤한 위치에 랜덤한 색상의 픽셀이 표시되도록 해봅시다.\n![001](https://mod-file.dn.nexoncdn.co.kr/bbs/165336981276805b48f5770644fda8af385755872a17d.gif \"001\")\n\n1.  **Hierarchy -  map01 - Create Entity - Create Empty**를 눌러 새로운 <span style=\"color: #dc9656\">**SetPixelTest**</span>를 생성합니다.\n    <br>\n2.  **SetPixelTest** 엔티티에 **TransformComponent**를 추가하고 **Scale** 프로퍼티에 <span style=\"color: #dc9656\">**X = 10, Y = 10**</span>을 입력합니다. 그리고 **PixelRendererComponent**도 추가합니다.\n    ![02](https://mod-file.dn.nexoncdn.co.kr/bbs/16903328503829c4718ba1607411297b9379c8f304622.png)\n        <br>\n3.  새 스크립트 컴포넌트 <span style=\"color: #dc9656\">**PixelRendererTest**</span>를 생성합니다.\n    <br>\n4.  아까 생성한 **SetPixelTest** 엔티티의 **Property**에 **PixelRendererTest** 컴포넌트를 추가합니다.\n    <br>\n5.  **Workspace - MyDesk - PixelRendererTest**를 열고 아래와 같이 **Property**를 추가합니다.\n    ```lua\n    Property:\n    [None]\n    Color color = Color(0,0,0,0)\n    [None]\n    Color lastColor = Color(0,0,0,0)\n    [None]\n    number lastX = 0\n    [None]\n    number lastY = 0\n    ```\n    <br>\n6.  UI 에디터에서 ![button](https://mod-file.dn.nexoncdn.co.kr/storage/icons/UI/icon_button.png) 을 눌러 새로운 <span style=\"color: #dc9656\">**SetPixel**</span> 버튼을 만듭니다.\n    <br>\n7.  **SetPixel** 버튼의 **Property**에 **TextComponent**를 추가하고 프로퍼티를 수정합니다.\n    | 컴포넌트 | 프로퍼티 | 값 |\n    | :---: | :---: | :---: |\n    | TextComponent | Text | SetPixel |\n    <br>\n8.  새 스크립트 컴포넌트 <span style=\"color: #dc9656\">**ButtonClick_SetPixel**</span>을 생성합니다.\n    <br>\n9.  **ButtonClick_SetPixel** 스크립트에 아래와 같이 **Property**를 추가합니다.\n    ```lua\n    Property:\n    [None]\n    Entity PR = /maps/map01/SetPixelTest \n    ```\n    <br>\n10. **PixelRendererTest** 스크립트를 열고 `SetRandomPixel` 함수를 작성합니다.\n    ```lua\n    [client only]\n    void SetRandomPixel()\n    {\n        local pixelRendererComponent = self.Entity.PixelRendererComponent\n    \n        local x = _UtilLogic:RandomIntegerRange(1, pixelRendererComponent.Width)\n        local y = _UtilLogic:RandomIntegerRange(1, pixelRendererComponent.Height)\n    \n        local r = _UtilLogic:RandomDouble()\n        local g = _UtilLogic:RandomDouble()\n        local b = _UtilLogic:RandomDouble()\n        local a = _UtilLogic:RandomDouble()\n    \n        -- SetPixel을 사용하여 픽셀 값을 변경합니다.\n        pixelRendererComponent:SetPixel(x, y, Color(r,g,b,a))\n    \n        self.lastColor = Color(r,g,b,a)\n        self.lastX = x\n        self.lastY = y\n    \n        log(\"X : \"..tostring(x)..\", Y : \"..tostring(y)..\",Color = \"..tostring(Color(r,g,b,a)))\n    }\n    ```\n    <br>\n11. **ButtonClick_SetPixel** 스크립트에 **ButtonClickEvent**도 추가합니다.\n    ```lua\n    Event Handler:\n    HandleButtonClickEvent (ButtonClickEvent event)\n    {\n        -- Parameters\n        local Entity = event.Entity\n        --------------------------------------------------------\n        -- 버튼을 클릭하면 SetRandomPixel 함수를 호출합니다.\n        self.PR.PixelRendererTest:SetRandomPixel()\n    ```\n    <br>\n12. **UI - DefaultGroup - SetPixel** 버튼의 **Property**에 **ButtonClick_SetPixel** 컴포넌트를 추가합니다.\n    <br>\n13. ![play](https://mod-file.dn.nexoncdn.co.kr/storage/icons/tool/icon_play.png \"play\") 시작을 눌러 테스트를 진행합니다. **SetPixel** 버튼을 누르면 픽셀이 스프라이트에 무작위로 나타나고 로그가 나오는지 확인합니다.\n\n## 여러 픽셀 색상 변경\n`SetPixels` 함수를 활용해 스프라이트 픽셀들의 색상을 변경할 수 있습니다.\n버튼을 누르면 스프라이트에 픽셀 단위로 랜덤한 색상이 표시되도록 해봅시다.\n![002](https://mod-file.dn.nexoncdn.co.kr/bbs/16534560711537b9397a8eb804578b2045aa1d5517c9a.gif \"002\")\n1. UI 에디터에서 ![button](https://mod-file.dn.nexoncdn.co.kr/storage/icons/UI/icon_button.png) 을 눌러 새로운 <span style=\"color: #dc9656\">**SetPixels**</span> 버튼을 만듭니다.\n    <br>\n2. **SetPixels** 버튼의 **Property**에 **TextComponent**를 추가하고 **Text**에 <span style=\"color: #dc9656\">**SetPixels**</span>를 입력합니다.\n    <br>\n3. 새로 스크립트 컴포넌트 <span style=\"color: #dc9656\">**ButtonClick_SetPixels**</span>를 생성합니다.\n    <br>\n4. **ButtonClick_SetPixels** 스크립트에 아래와 같이 **Property**를 추가합니다.\n    ```lua\n    Property:\n    [None]\n    Entity PR = /maps/map01/SetPixelTest \n    ```\n    <br>\n5. **PixelRendererTest** 스크립트를 열고 `SetPixelsTest` 함수를 작성해야 합니다.\n그전에 먼저 **PixelRendererTest**의 기존 **Property**에 `[None] SyncTable<Color> colors`를 추가합니다.\n    ```lua\n    Property:\n    [None]\n    Color color = Color(0,0,0,0)\n    [None]\n    Color lastColor = Color(0,0,0,0)\n    [None]\n    number lastX = 0\n    [None]\n    number lastY = 0\n    [None]\n    SyncTable<Color> colors -- 추가\n    ```\n    위와 같이 설정한 후 `SetPixelsTest` 함수를 작성합니다.\n    ```lua\n    [client only]\n    void SetPixelsTest()\n    {\n        local width = self.Entity.PixelRendererComponent.Width\n        local height = self.Entity.PixelRendererComponent.Height\n    \n        local colors = {}\n    \n        for i=1, width * height do\n            local r = _UtilLogic:RandomDouble()\n            local g = _UtilLogic:RandomDouble()\n            local b = _UtilLogic:RandomDouble()\n    \n            colors[i] = Color(r,g,b,1) \n        end\n    \n        -- SetPixels를 사용하여 스프라이트 픽셀들의 색상을 변경합니다.\n        self.Entity.PixelRendererComponent:SetPixels(colors)\n    }\n    ```\n    <br>\n6. **ButtonClick_SetPixels** 스크립트에 **ButtonClickEvent**도 추가합니다.\n    ```lua\n    Event Handler:\n    HandleButtonClickEvent (ButtonClickEvent event)\n    {\n        -- Parameters\n        local Entity = event.Entity\n        --------------------------------------------------------\n        -- 버튼을 클릭하면 SetPixelsTest 함수를 호출합니다.\n        self.PR.PixelRendererTest:SetPixelsTest()\n     }\n    ```\n    <br>\n7. **UI - DefaultGroup - SetPixels** 버튼의 **Property**에 **ButtonClick_SetPixels** 컴포넌트를 추가합니다.\n    <br>\n8. ![play](https://mod-file.dn.nexoncdn.co.kr/storage/icons/tool/icon_play.png \"play\") 시작을 눌러 테스트를 진행합니다. **SetPixels** 버튼을 누르면 스프라이트에 픽셀 단위로 무작위 색상이 표시되는 것을 확인할 수 있습니다.\n## 스프라이트 크기와 여러 픽셀 색상 변경\n`ResetWithColors` 함수를 활용해 스프라이트의 크기와 픽셀들의 색상을 변경할 수 있습니다.\n![007](https://mod-file.dn.nexoncdn.co.kr/bbs/1653456362928aa034bd72e7b4298ae6919d32fde6401.gif \"007\")\n예시 코드는 아래와 같습니다.\n버튼을 만들고, 함수를 추가한 다음 버튼에 **ButtonClickEvent**를 연결하는 것은 위의 예제와 동일합니다.\n```lua\n[client only]\nvoid ResetColorsTest()\n{\n    local newWidth = _UtilLogic:RandomIntegerRange(8, 32)\n    local newHeight = _UtilLogic:RandomIntegerRange(8, 32)\n     \n    local colors = {}\n     \n    for i=1, newWidth * newHeight do\n        local r = _UtilLogic:RandomDouble()\n        local g = _UtilLogic:RandomDouble()\n        local b = _UtilLogic:RandomDouble()\n     \n        colors[i] = Color(r,g,b,1) \n    end\n \n    -- ResetWithColors를 사용하여 스프라이트의 크기와 픽셀들의 색상을 변경합니다.\n    self.Entity.PixelRendererComponent:ResetWithColors(newWidth, newHeight, colors)\n}\n```\n\n# 스프라이트 전체 변경하기\n**PixelRendererComponent**를 활용하면 스프라이트 전체 색상을 변경할 수도 있습니다.\n\n## 스프라이트를 단색으로 변경\n`FillColor` 함수를 활용해 스프라이트 전체를 단색으로 변경할 수 있습니다. 지정한 색으로 변경할 수도 있고 아래와 같이 랜덤한 색으로 변경할 수도 있습니다.\n![003](https://mod-file.dn.nexoncdn.co.kr/bbs/1653376631359d2f630081b4b4e74835f35ec5df965d1.gif \"003\")\n예시 코드는 아래와 같습니다.\n버튼을 만들고, 함수를 추가한 다음 버튼에 **ButtonClickEvent**를 연결하는 것은 위의 예제와 동일합니다.\n```lua\n[client only]\nvoid FillColorTest()\n{\n    local r = _UtilLogic:RandomDouble()\n    local g = _UtilLogic:RandomDouble()\n    local b = _UtilLogic:RandomDouble()\n     \n    -- FillColor를 사용하여 스프라이트 전체 색상을 변경합니다.\n    self.Entity.PixelRendererComponent:FillColor(Color(r,g,b,1))\n}\n```\n\n## 스프라이트 크기와 전체 색상 변경\n`ResetWithColor` 함수를 활용하면 스프라이트의 크기와 전체 색상을 변경할 수 있습니다.\n![004](https://mod-file.dn.nexoncdn.co.kr/bbs/1653378536538b82441c0538b4e2da706381061607fe5.gif \"004\")\n예시 코드는 아래와 같습니다.\n버튼을 만들고, 함수를 추가한 다음 버튼에 **ButtonClickEvent**를 연결하는 것은 위의 예제와 동일합니다.\n```lua\n[client only]\nvoid ResetColorTest()\n{\n    local newWidth = _UtilLogic:RandomIntegerRange(8, 32)\n    local newHeight = _UtilLogic:RandomIntegerRange(8, 32)\n \n    local r = _UtilLogic:RandomDouble()\n    local g = _UtilLogic:RandomDouble()\n    local b = _UtilLogic:RandomDouble()\n         \n    -- ResetWithColor를 사용하여 스프라이트 크기와 전체 색상을 변경합니다.\n    self.Entity.PixelRendererComponent:ResetWithColor(newWidth, newHeight, Color(r,g,b,1))\n}\n```\n\n## 알파 값 변경\n`SetAlpha` 함수를 활용하면 스프라이트 전체의 알파 값을 변경할 수 있습니다.\n![005](https://mod-file.dn.nexoncdn.co.kr/bbs/165337928365796df7621cff04bc68247b9ffe1280269.gif \"005\")\n예시 코드는 아래와 같습니다.\n버튼을 만들고, 함수를 추가한 다음 버튼에 **ButtonClickEvent**를 연결하는 것은 위의 예제와 동일합니다.\n```lua\n[client only]\nvoid SetAlphaTest()\n{\n    local a = _UtilLogic:RandomDouble()\n    -- SetAlpha를 사용하여 스프라이트 전체의 알파 값을 변경합니다.\n    self.Entity.PixelRendererComponent:SetAlpha(a)\n}\n```\n\n# 스프라이트 색상 받아오기\n`GetPixel`, `GetPixels` 함수를 활용해 픽셀의 위치와 색상을 받아와 월드에 표시하는 방법을 알아봅시다.\n\n## 픽셀 색상 받기\n`GetPixel` 함수를 활용하면 제일 최근에 변경된 픽셀의 위치와 색상을 받아올 수 있습니다.\n![006](https://mod-file.dn.nexoncdn.co.kr/bbs/165344235792573c3640770c64858902a84cf1af10904.gif \"006\")\n1. **Hierarchy - map01 - Create Entity - Create Empty**를 눌러 새로운 <span style=\"color: #dc9656\">**CheckGetEntity**</span>를 생성합니다.\n    <br>\n2. **CheckGetEntity**에 **TransformComponent**를 추가하고 **Scale** 값으로 <span style=\"color: #dc9656\">**X = 10, Y = 10**</span>을 입력합니다. 그리고 **PixelRendererComponent**도 추가합니다.\n    <br>\n3. UI 에디터에서 ![button](https://mod-file.dn.nexoncdn.co.kr/storage/icons/UI/icon_button.png) 을 눌러 새로운 <span style=\"color: #dc9656\">**GetPixel**</span> 버튼을 만듭니다.\n    <br>\n4. **GetPixel** 버튼의 **Property**에 **TextComponent**를 추가하고 **Text**에 <span style=\"color: #dc9656\">**GetPixel**</span>을 입력합니다.\n    <br>\n5. 새 스크립트 컴포넌트 <span style=\"color: #dc9656\">**ButtonClick_GetPixel**</span>을 생성합니다.\n    <br>\n6. **ButtonClick_GetPixel** 스크립트에 아래와 같이 **Property**를 추가합니다.\n    ```lua\n    Property:\n        [None]\n        Entity PR = /maps/map01/SetPixelTest \n    ```\n    <br>\n7. **PixelRendererTest** 스크립트를 열고 `GetPixelTest` 함수를 작성해야 합니다.\n그전에 먼저 **PixelRendererTest**의 기존 **Property**에 아래와 같이 내용을 추가해줍니다.\n    ```lua\n    Property:\n    [None]\n    Entity PRCheck = /maps/map01/CheckGetEntity \n    ```\n    위와 같이 설정한 후 `GetPixelTest` 함수를 작성합니다.\n    ```lua\n    [client only]\n    void GetPixelTest()\n    {\n        -- GetPixel을 사용해 SetPixelTest에 최근에 표시된 픽셀 하나의 좌표 및 색상을 받아옵니다.\n        local color = self.Entity.PixelRendererComponent:GetPixel(self.lastX, self.lastY)\n        -- 위에서 받아온 값을 SetPixel을 사용해 CheckGetEntity에 표시합니다.\n        self.PRCheck.PixelRendererComponent:SetPixel(self.lastX, self.lastY, color)\n    }\n    ```\n    <br>\n8. **ButtonClick_GetPixel** 스크립트에 **ButtonClickEvent**도 추가합니다.\n    ```lua\n    Event Handler:\n    HandleButtonClickEvent (ButtonClickEvent event)\n    {\n        -- Parameters\n        local Entity = event.Entity\n        --------------------------------------------------------\n        -- 버튼을 클릭하면 GetPixelTest 함수를 호출합니다.\n        self.PR.PixelRendererTest:GetPixelTest()\n     }\n    ```\n    <br>\n9. **UI - DefaultGroup - GetPixel** 버튼의 **Property**에 **ButtonClick_GetPixel**을 추가합니다.\n    <br>\n10. ![play](https://mod-file.dn.nexoncdn.co.kr/storage/icons/tool/icon_play.png \"play\") 시작을 눌러 테스트를 진행합니다. **SetPixel** 버튼을 누른 다음 **GetPixel** 버튼을 누르면 **SetPixelTest**에 가장 최근에 표시된 픽셀이 **CheckGetEntity**에도 잘 표시되는지 확인합니다.\n\n## 스프라이트 전체 픽셀 받기\n`GetPixels` 함수를 활용하면 스프라이트 전체의 픽셀 값을 모두 받아올 수 있습니다.\n![008](https://mod-file.dn.nexoncdn.co.kr/bbs/16534576466290e6655858bc24915b190bc343b8daf73.gif \"008\")\n예시 코드는 아래와 같습니다.\n버튼을 만들고, 함수를 추가한 다음 버튼에 **ButtonClickEvent**를 연결하는 것은 위의 예제와 동일합니다.\n```lua\n[client only]\nvoid GetPixelsTest()\n{\n    -- GetPixels을 사용해 SetPixelTest 전체의 픽셀 값을 받아옵니다.\n    local getPixels = self.Entity.PixelRendererComponent:GetPixels()\n    -- 위에서 받아온 값을 SetPixels를 사용해 CheckGetEntity에 표시합니다.\n    self.PRCheck.PixelRendererComponent:SetPixels(getPixels)\n}\n```"
+  },
+  "upper": [
+    {
+      "id": 1,
+      "categoryContent": {
+        "id": 4,
+        "language": "KO",
+        "title": "가이드"
+      },
+      "urlPath": "docs"
+    },
+    {
+      "id": 19,
+      "parentId": 1,
+      "categoryContent": {
+        "id": 35,
+        "language": "KO",
+        "title": "기본 제작 가이드"
+      }
+    },
+    {
+      "id": 728,
+      "parentId": 19,
+      "categoryContent": {
+        "id": 1446,
+        "language": "KO",
+        "title": "객체 표현"
+      }
+    },
+    {
+      "id": 25,
+      "parentId": 728,
+      "categoryContent": {
+        "id": 47,
+        "language": "KO",
+        "title": "스프라이트/애니메이션"
+      }
+    }
+  ]
+}

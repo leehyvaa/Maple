@@ -1,0 +1,82 @@
+{
+  "capturedAt": "2026-07-09T18:55:06.486Z",
+  "node": {
+    "id": 59,
+    "parentId": 733,
+    "order": 1,
+    "title": "텔레포트",
+    "categoryContent": {
+      "id": 114,
+      "language": "KO",
+      "title": "텔레포트"
+    },
+    "isExistChild": false,
+    "isInitialOpen": false,
+    "urlPath": null,
+    "depth": 4,
+    "navPath": [
+      "기본 제작 가이드",
+      "객체 제어",
+      "이동",
+      "텔레포트"
+    ],
+    "sourceUrl": "https://maplestoryworlds-creators.nexon.com/ko/docs/?postId=59"
+  },
+  "id": 59,
+  "parentId": 733,
+  "categoryContent": {
+    "id": 114,
+    "language": "KO",
+    "title": "텔레포트"
+  },
+  "content": {
+    "id": 18803,
+    "created": {
+      "at": 1757921916015
+    },
+    "modified": {
+      "at": 1763378089680
+    },
+    "language": "KO",
+    "info": " ![custom](https://img.shields.io/static/v1?label=학습권장대상&message=Lv.2&color=orange \"학습 권장 대상은 레벨2입니다.\") ![custom](https://img.shields.io/static/v1?label=학습예상시간&message=10분&color=green \"학습 예상 시간은 10분입니다.\")",
+    "content": "# 학습 과정 소개\n특정 시간마다 캐릭터를 다른 맵으로 이동시키는 기능을 만들어 보면서 `TeleportService`의 `TeleportToEntityPath` 함수 사용법을 알아봅시다.\n\n##### 참고 API Reference\n[TeleportService](/apiReference/Services/TeleportService{\"target\":\"_self\"})\n\n# 이동할 맵 만들기\n먼저 캐릭터가 이동할 맵을 만듭니다.\n\n1. **Window - Map List** 창을 엽니다.\n![Teleport_1](https://mod-file.dn.nexoncdn.co.kr/bbs/168775942033420815d67e57a4a5e8089b084e57856fa.png \"Teleport_1\")\n<br>\n2. **Map List** 창에서 **[새 맵 만들기]** 버튼을 클릭합니다.\n텔레포트로 3개 맵을 순환하도록 만들 것이므로 2개의 새 맵을 추가합니다.\n![Teleport_2](https://mod-file.dn.nexoncdn.co.kr/bbs/163462014875719559f9f4a96453990420dbbb5e5acc2.png \"Teleport_2\")\n<br>\n3. 이동했을 때 쉽게 알아볼 수 있도록 각 맵을 특색 있게 꾸밉니다. 그리고 각 맵으로 텔레포트했을 때, 목적지 역할을 할 엔티티를 하나씩 배치합니다.\n    \n    | **맵** | **맵 생성 예시** |\n    | --- | ------- |\n    | map01 | ![1](https://mod-file.dn.nexoncdn.co.kr/bbs/165665674992362b0791572c143caac4932432ffabccd.png \"1\") |\n    | map02 | ![2](https://mod-file.dn.nexoncdn.co.kr/bbs/16566567844498a1bd211546447a397a044a8bc9c5df1.png \"2\") |\n    | map03 | ![3](https://mod-file.dn.nexoncdn.co.kr/bbs/1656656814159bbb5a8e0966b4ae388dda9382e40ec95.png \"3\") |\n    <br>\n4. 목적지 엔티티의 경로를 확인합니다.\n**Hierarchy**에서 각 엔티티의 콘텍스트 메뉴를 열고 **Copy Entity Path**를 클릭해 경로를 복사한 뒤 따로 기록합니다.\n![6](https://mod-file.dn.nexoncdn.co.kr/bbs/16862103427568f6a56e7203741289157a083b3cd4c20.png \"6\")\n이 예제에서 사용한 목적지 엔티티 경로는 다음과 같습니다.\n    \n    | **맵** | **목적지 엔티티 경로** |\n    | --- | ------------ |\n    | map01 | /maps/map01/object-19\\_1 |\n    | map02 | /maps/map02/object-6\\_1 |\n    | map03 | /maps/map03/object-42\\_1 |\n\n# 텔레포트 기능 만들기\n\n스크립트를 통해 텔레포트 기능을 만듭니다.\n새 스크립트 컴포넌트를 만든 뒤 캐릭터에 추가합니다.\n\n1. **Workspace - MyDesk** 콘텍스트 메뉴에서 **Create Scripts - Create Component**를 클릭해 새 컴포넌트를 추가합니다.\n    ![7](https://mod-file.dn.nexoncdn.co.kr/bbs/1687756376627c84b1418872c42a2bb42529622985e1f.png \"7\")\n    <br>\n2. 컴포넌트 이름을 <span style=\"color: #dc9656\">**Teleport**</span>로 설정합니다.\n    ![8](https://mod-file.dn.nexoncdn.co.kr/bbs/1635423340528786df9745a5e455c96c59ebc7d949ce9.png \"8\")\n    <br>\n3. **Workspace - DefaultPlayer**에 **Teleport** 컴포넌트를 추가합니다.\n    ![9](https://mod-file.dn.nexoncdn.co.kr/bbs/1635423349810751f20bc31d24e4aa10027ab4d58f36e.png \"9\")\n    <br>\n\n이제 본격적으로 스크립트를 작성해 봅시다.\n\n1. **Teleport** 스크립트를 엽니다.\n    ![10](https://mod-file.dn.nexoncdn.co.kr/bbs/163542336059313a91256a8d64ff6bfb60b3534702e55.png \"10\")\n    <br>\n2. `OnUpdate` 함수를 추가하고 다음과 같이 작성합니다.\n    ```lua\n    [server only]\n    void OnUpdate(number delta)\n    {\n        --프로퍼티 동기화가 필요 없으므로 _T 프로퍼티를 활용\n        if self._T.accTime == nil then self._T.accTime = 0 end\n        if self._T.teleportCnt == nil then self._T.teleportCnt = 0 end\n        \n        --테이블 타입의 프로퍼티를 선언, 각 맵에 배치한 목적지 엔티티의 Path 입력\n        if self._T.destinationTable == nil then\n            self._T.destinationTable = {}\n            self._T.destinationTable[1] = \"/maps/map01/object-19_1\"\n            self._T.destinationTable[2] = \"/maps/map02/object-6_1\"\n            self._T.destinationTable[3] = \"/maps/map03/object-42_1\"\n        end\n         \n        self._T.accTime = self._T.accTime + delta\n         \n        --3초마다 캐릭터를 다른 맵으로 이동\n        if self._T.accTime >= 3 then\n            self._T.accTime = 0\n            self._T.teleportCnt = self._T.teleportCnt + 1\n            local destinationNum = self._T.teleportCnt % 3 + 1\n         \n        --TeleportService의 TeleportToEntityPath 함수 사용\n        --이동시킬 엔티티와 목적지 엔티티의 Path를 매개 변수로 넘겨줌\n            _TeleportService:TeleportToEntityPath(self.Entity, self._T.destinationTable[destinationNum])\n        end\n    }\n    ```\n    <br>\n3. ![start](https://mod-file.dn.nexoncdn.co.kr/storage/icons/tool/icon_play.png \"start\") **[시작]** 버튼을 누른 뒤 테스트해 봅시다.\n    캐릭터가 3초마다 다른 맵으로 이동하는 것을 확인합니다.\n![teleport](https://mod-file.dn.nexoncdn.co.kr/bbs/16566569336433dc028f996c541839f32ad85efbd8755.gif \"teleport\")"
+  },
+  "upper": [
+    {
+      "id": 1,
+      "categoryContent": {
+        "id": 4,
+        "language": "KO",
+        "title": "가이드"
+      },
+      "urlPath": "docs"
+    },
+    {
+      "id": 19,
+      "parentId": 1,
+      "categoryContent": {
+        "id": 35,
+        "language": "KO",
+        "title": "기본 제작 가이드"
+      }
+    },
+    {
+      "id": 730,
+      "parentId": 19,
+      "categoryContent": {
+        "id": 1450,
+        "language": "KO",
+        "title": "객체 제어"
+      }
+    },
+    {
+      "id": 733,
+      "parentId": 730,
+      "categoryContent": {
+        "id": 1456,
+        "language": "KO",
+        "title": "이동"
+      }
+    }
+  ]
+}

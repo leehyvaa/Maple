@@ -1,0 +1,72 @@
+{
+  "capturedAt": "2026-07-09T18:55:06.486Z",
+  "node": {
+    "id": 1105,
+    "parentId": 1104,
+    "order": 4,
+    "title": "5. 인벤토리 스크립트 작성",
+    "categoryContent": {
+      "id": 2209,
+      "language": "KO",
+      "title": "5. 인벤토리 스크립트 작성"
+    },
+    "isExistChild": false,
+    "isInitialOpen": false,
+    "urlPath": null,
+    "depth": 3,
+    "navPath": [
+      "응용 제작 가이드",
+      "상점과 인벤토리",
+      "5. 인벤토리 스크립트 작성"
+    ],
+    "sourceUrl": "https://maplestoryworlds-creators.nexon.com/ko/docs/?postId=1105"
+  },
+  "id": 1105,
+  "parentId": 1104,
+  "categoryContent": {
+    "id": 2209,
+    "language": "KO",
+    "title": "5. 인벤토리 스크립트 작성"
+  },
+  "content": {
+    "id": 19414,
+    "created": {
+      "at": 1757921918291
+    },
+    "modified": {
+      "at": 1763378108906
+    },
+    "language": "KO",
+    "info": "",
+    "content": "메소와 아이템 데이터가 변경될 때 인벤토리 UI도 변경될 수 있도록 만들어 봅시다. 이번 과정에서는 `UIInventory` 컴포넌트만 수정합니다.\n\n# 인벤토리 변경값 UI에 반영하기\n인벤토리 메소와 아이템 값 변경에 맞춰 UI가 갱신될 수 있도록 만들어봅시다.\n`UIInventory` 컴포넌트는 인벤토리 프리셋 추가 시 함께 자동으로 추가되는 컴포넌트입니다. \n\n><span style=\"color: #7cafc2\">**Tip.**\n>이 컴포넌트의 기존 **Event Handler를 모두 삭제**한 뒤 아래 과정을 따라 만들어 봅시다.</span>\n\n1. 기존 프로퍼티를 유지한 채, 새로운 **MesoUI, SlotList** 프로퍼티를 추가합니다.\n\n    ```lua\n    Property:\n    [None]\n    Entity MesoUI = nil\n    [None]\n    table SlotList = {}\n    ```\n\n2. `OnBeginPlay()` 함수 내용을 삭제하고, 아래와 같이 변경합니다. \n\n    ```lua\n    Method:\n    [client only]\n    void OnBeginPlay()\n    {\n        self.itemUI =_EntityService:GetEntityByPath(self.Entity.Path .. \"/InventoryPanel/Inventory_ScrollView/item_slot\")\n        self.itemUI:SetEnable(false)\n        self.scrollView = _EntityService:GetEntityByPath(self.Entity.Path .. \"/InventoryPanel/Inventory_ScrollView\")\n        self.MesoUI = _EntityService:GetEntityByPath(self.Entity.Path .. \"/InventoryPanel/CoinPanel/coin_count\")\n        \n        -- add UI Preset/Buttons\n        local inventoryButton = _EntityService:GetEntityByPath(self.inventoryBtnPath)\n        if inventoryButton ~= nil then\n        \tlocal openFunc = function()\n        \t\tself.Entity.Enable = true\n        \tend\n        \tif inventoryButton.ButtonComponent == nil then\n        \t\tinventoryButton:AddComponent(\"MOD.Core.ButtonComponent\")\n        \tend\n        \tinventoryButton:ConnectEvent(ButtonClickEvent, openFunc)\n        end\n        \n        -- 닫기 버튼\n        local closeButton = _EntityService:GetEntityByPath(self.Entity.Path .. \"/InventoryPanel/CloseButton\")\n        local closeFunc = function()\n        \tself.Entity.Enable = false\n        end\n        \n        closeButton:ConnectEvent(ButtonClickEvent, closeFunc)\n        \n        -- 인벤토리 용량만큼 슬롯을 미리 생성\n        local capacity = _UserService.LocalPlayer.SimpleInventory.Capacity\n        for i = 1, capacity do\n        \tlocal itemSlot = _SpawnService:SpawnByEntity(self.itemUI, \"Slot\", Vector3.zero, self.scrollView)\n        \titemSlot.UIInventoryItemSlot:Clear()\n        \t\n        \tself.SlotList[i] = itemSlot\n        end\n    }\n    ```\n    \n5. 새로운 함수 `SetSlot()`를 추가합니다. 매개 변수 **slotIndex, itemId, itemCount**를 추가합니다.\nslotIndex에 해당하는 슬롯에 표시할 아이템과 개수를 설정합니다.\n    ```lua\n    [client only]\n    void SetSlot (integer slotIndex, string itemId, integer itemCount)\n    {\n        local slot = self.SlotList[slotIndex]\n        slot.UIInventoryItemSlot:SetData(slotIndex, itemId, itemCount)\n    }\n    ```\n\n6. 새로운 함수 `ClearSlot()`를 추가하고 slotIndex에 해당하는 슬롯 내용을 비울 수 있도록 아래와 같이 작성합니다.\n\n    ```lua\n    void ClearSlot (integer slotIndex)\n    {\n        local slot = self.SlotList[slotIndex]\n        slot.UIInventoryItemSlot:Clear()\n    }\n    ```\n\n7. 새로운 함수 `SetMeso()`를 추가하고 메소UI에 메소 값이 나타날 수 있도록 아래와 같이 작성합니다.\n\n    ```lua\n    [client only]\n    void SetMeso (integer meso)\n    {\n        self.MesoUI.TextComponent.Text = tostring(meso)\n    }\n    ```\n\n#### Entity Event Handler 추가\n\n1. `SimpleInventoryInitializedEvent`를 추가합니다. 이벤트 중계자를 localPlayer로 변경합니다.\n\n    ```lua\n    [localplayer]\n    HandleSimpleInventoryInitializedEvent (SimpleInventoryInitializedEvent event)\n    {\n        -- Parameters\n        local Meso = event.Meso\n        local ItemStacks = event.ItemStacks\n        ---------------------------------------------------------\n    \n        self:SetMeso(Meso)\n        \n        for _, stack in pairs(ItemStacks) do\n        \tif stack ~= nil then\n        \t\tself:SetSlot(stack.SlotIndex, stack.ItemId, stack.Count)\n        \tend\n        end    \n    }\n    ```\n\n2. `SimpleInventoryItemAddedEvent`를 추가합니다. 이벤트 중계자를 localPlayer로 변경합니다.\n\n    ```lua\n    [localplayer]\n    HandleSimpleInventoryItemAddedEvent (SimpleInventoryItemAddedEvent event)\n    {\n        -- Parameters\n        local SlotIndex = event.SlotIndex\n        local ItemId = event.ItemId\n        local ItemCount = event.ItemCount\n        ---------------------------------------------------------\n    \n        self:SetSlot(SlotIndex, ItemId, ItemCount)\n    }\n    ```\n\n\n3. `SimpleInventoryItemModifiedEvent`를 추가합니다. 이벤트 중계자를 localPlayer로 변경합니다.\n\n    ```lua\n    [localplayer]\n    HandleSimpleInventoryItemModifiedEvent (SimpleInventoryItemModifiedEvent event)\n    {\n        -- Parameters\n        local SlotIndex = event.SlotIndex\n        local ItemId = event.ItemId\n        local ItemCount = event.ItemCount\n        ---------------------------------------------------------\n    \n        if ItemCount > 0 then\n        \tself:SetSlot(SlotIndex, ItemId, ItemCount)\n        else\n        \tself:ClearSlot(SlotIndex)\n        end\n    }\n    ```\n\n4. `SimpleInventoryMesoModifiedEvent`를 추가합니다. 이벤트 중계자를 localPlayer로 변경합니다.\n\n    ```lua\n    [localplayer]\n    HandleSimpleInventoryMesoModifiedEvent (SimpleInventoryMesoModifiedEvent event)\n    {\n        -- Parameters\n        local Meso = event.Meso\n        ---------------------------------------------------------\n    \n        self:SetMeso(Meso)\n    }\n    ```\n\n5. `SimpleInventoryItemRemovedEvent`를 추가합니다. 이벤트 중계자를 localPlayer로 변경합니다.\n\n    ```lua\n    [localplayer]\n    HandleSimpleInventoryItemRemovedEvent (SimpleInventoryItemRemovedEvent event)\n    {\n        -- Parameters\n        local SlotIndex = event.SlotIndex\n        local ItemId = event.ItemId\n        ---------------------------------------------------------\n    \n        self:ClearSlot(SlotIndex)\n    }\n    ```"
+  },
+  "upper": [
+    {
+      "id": 1,
+      "categoryContent": {
+        "id": 4,
+        "language": "KO",
+        "title": "가이드"
+      },
+      "urlPath": "docs"
+    },
+    {
+      "id": 51,
+      "parentId": 1,
+      "categoryContent": {
+        "id": 99,
+        "language": "KO",
+        "title": "응용 제작 가이드"
+      }
+    },
+    {
+      "id": 1104,
+      "parentId": 51,
+      "categoryContent": {
+        "id": 2215,
+        "language": "KO",
+        "title": "상점과 인벤토리"
+      }
+    }
+  ]
+}

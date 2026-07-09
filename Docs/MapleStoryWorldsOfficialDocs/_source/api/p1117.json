@@ -1,0 +1,72 @@
+{
+  "capturedAt": "2026-07-09T18:55:06.486Z",
+  "node": {
+    "id": 1117,
+    "parentId": 1104,
+    "order": 8,
+    "title": "9. 상점 로직 만들기Ⅱ",
+    "categoryContent": {
+      "id": 2212,
+      "language": "KO",
+      "title": "9. 상점 로직 만들기Ⅱ"
+    },
+    "isExistChild": false,
+    "isInitialOpen": false,
+    "urlPath": null,
+    "depth": 3,
+    "navPath": [
+      "응용 제작 가이드",
+      "상점과 인벤토리",
+      "9. 상점 로직 만들기Ⅱ"
+    ],
+    "sourceUrl": "https://maplestoryworlds-creators.nexon.com/ko/docs/?postId=1117"
+  },
+  "id": 1117,
+  "parentId": 1104,
+  "categoryContent": {
+    "id": 2212,
+    "language": "KO",
+    "title": "9. 상점 로직 만들기Ⅱ"
+  },
+  "content": {
+    "id": 19556,
+    "created": {
+      "at": 1757921918700
+    },
+    "modified": {
+      "at": 1763378110787
+    },
+    "language": "KO",
+    "info": "",
+    "content": "# UIShop\n1. 새로운 `UIShop` 컴포넌트를 생성합니다. **ui - DefaultGroup - Shop**에 컴포넌트를 추가합니다.\n![UIShop](https://mod-file.dn.nexoncdn.co.kr/bbs/16986412576855dfd79bc352a407f9341732f6bdfd735.png \"UIShop\")\n1.  새로운 **itemUI, scrollView, ShopBtnPath, SyncTable** 프로퍼티를 추가합니다.\n\n    ```lua\n    Property:\n    [None]\n    Entity itemUI = nil\n    [None]\n    Entity scrollView = nil\n    [None]\n    string ShopBtnPath = \"/ui/DefaultGroup/RPGButtons/btn_shop\"\n    [None]\n    SyncTable<string, Entity> SlotItems\n    ```\n2. `OnBeginPlay()` 함수를 추가합니다.\n\n    ```lua\n    [client only]\n    void OnBeginPlay()\n    {\n        self.itemUI =_EntityService:GetEntityByPath(self.Entity.Path .. \"/ShopPanel/Shop_ScrollView/item_slot\")\n        self.itemUI:SetEnable(false)\n        self.scrollView = _EntityService:GetEntityByPath(self.Entity.Path .. \"/ShopPanel/Shop_ScrollView\")\n        \n        -- UI Preset/Buttons 추가\n        local inventoryButton = _EntityService:GetEntityByPath(self.ShopBtnPath)\n        if inventoryButton ~= nil then\n        \tlocal openFunc = function()\n        \t\tself.Entity.Enable = true\n        \tend\n        \tif inventoryButton.ButtonComponent == nil then\n        \t\tinventoryButton:AddComponent(\"MOD.Core.ButtonComponent\")\n        \tend\n        \tinventoryButton:ConnectEvent(ButtonClickEvent, openFunc)\n        end\n        \n        -- 닫기 버튼\n        local closeButton = _EntityService:GetEntityByPath(self.Entity.Path .. \"/ShopPanel/CloseButton\")\n        local closeFunc = function()\n        \tself.Entity.Enable = false\n        end\n        \n        closeButton:ConnectEvent(ButtonClickEvent, closeFunc)\n        \n    }\n    ```\n\n3. `InitializeItemList()` 함수를 추가합니다. \n\n    ```lua\n    [client only]\n    void InitializeItemList()\n    {\n        -- 상품 리스트에 아이템을 인덱스 순서로 배치합니다.\n        \n        local itemTable = _Data.ItemTable\n        local itemCount = _Data.ItemTableRowCount\n        \n        -- 아이템 개수만큼 빈 슬롯 준비 \n        local shopItemSlots = {}\n        for i = 1, itemCount do\n        \tshopItemSlots[i] = _SpawnService:SpawnByEntity(self.itemUI, \"Item\", Vector3.zero, self.scrollView) \n        end\n        \n        -- 슬롯에 아이템을 인덱스 순서로 배치\n        for k, v in pairs(itemTable) do\n        \t---@type ItemInfo\n        \tlocal itemInfo = v\n        \tshopItemSlots[itemInfo.Index].UIShopItemSlot:SetData(itemInfo.Id, itemInfo.Price)\n        end\n    }\n    ```\n    \n4. `InitializeItemList()`를 호출할 수 있도록 `OnBeginPlay()` 함수 가장 아래에 코드를 추가합니다.\n\n    ```lua\n    -- 상품 리스트 초기화\n    self:InitializeItemList()\n    ```\n    \n# UIShopItemSlot\n1. UIShopItemSlot 컴포넌트를 생성하고, **ui - DefaultGroup - Shop - ShopPanel - Shop_ScrollView - Item_Slot**에 추가합니다.\n![UIShopItemSlot](https://mod-file.dn.nexoncdn.co.kr/bbs/170228214334842cb5138c86042afba807a937e704e97.png \"UIShopItemSlot\")\n2. **ItemId** 프로퍼티를 추가합니다.\n\n    ```lua\n    Property:\n    [None]\n    string ItemId = \"\"\n    ```\n\n3. `SetData()` 함수를 생성하고, **itemId, itemPrice** 매개변수를 추가합니다. UI에서 데이터 값이 보이도록 작성합니다.\n\n    ```lua\n    void SetData (string itemId, integer itemPrice)\n    {\n        ---@type ItemInfo\n        local itemInfo = _Data.ItemTable[itemId]\n        \n        if itemInfo == nil then\n        \tlog_error(\"[UIShopItemSlot] (SetData) 아이템 Id 오류\")\n        \treturn \n        end\n        \n        local imageEntity = self.Entity:GetChildByName(\"img_slot\")\n        local nameEntity = self.Entity:GetChildByName(\"item_name\")\n        local priceEntity = self.Entity:GetChildByName(\"item_price\")\n        \n        imageEntity.SpriteGUIRendererComponent.ImageRUID = itemInfo.IconRUID\n        nameEntity.TextComponent.Text = itemInfo.Name\n        priceEntity.TextComponent.Text = tostring(itemPrice) .. \" 메소\"\n        \n        self.ItemId = itemId\n    }\n    ```\n\n4. Event Handler에 **ButtonClickEvent**를 추가합니다. 상품을 선택하면 구매 팝업 UI가 나타나도록 작성합니다.\n\n    ```lua\n    [self]\n    HandleButtonClickEvent (ButtonClickEvent event)\n    {\n        -- Parameters\n        local Entity = event.Entity\n        --------------------------------------------------------\n        \n        local popup = _EntityService:GetEntityByPath(\"/ui/DefaultGroup/Shop/BuyPopup\")\n        popup.UIBuyPopup:SetData(self.ItemId)\n        popup:SetEnable(true)\n    }\n    ```\n\n# UIBuyPopup\n상점 UI에서 선택한 아이템의 정보를 표시합니다. 구매할 개수를 입력할 수 있습니다. 확인 버튼을 누르면 구매를 진행합니다.\n1. `UIBuyPopup` 컴포넌트를 생성하고, BuyPopup UI엔티티에 추가합니다.\n![UIBuyPopup](https://mod-file.dn.nexoncdn.co.kr/bbs/1698200292074300de1b22d3640dea82d2f4d987fbd48.png{\"width\":\"340px\"} \"UIBuyPopup\")\n\n1. 새로운 프로퍼티를 추가합니다.\n    ```lua\n    Property:\n    [None]\n    string ItemId = \"\"\n    ```\n\n2. `OnBeginPlay` 함수를 추가합니다. 닫기 버튼을 눌러 UI를 닫을 수 있도록 작성합니다.\n    ```lua\n    [client only]\n    void OnBeginPlay()\n    {\n        self.Entity:SetEnable(false)\n        \n        -- 닫기 버튼\n        local closeButton = self.Entity:GetChildByName(\"btn_close\")\n        local closeFunc = function()\n        \tself.Entity.Enable = false\n        end\n        \n        closeButton:ConnectEvent(ButtonClickEvent, closeFunc)\n    }\n    ```\n3. `SetData()` 함수를 추가합니다. string 타입의 매개변수 **itemId**를 추가합니다. 상점 UI에서 아이템 정보가 나타날 수 있도록 작성합니다.\n\n    ```lua\n    void SetData (string itemId)\n    {\n        ---@type ItemInfo\n        local itemInfo = _Data.ItemTable[itemId]\n        \n        if itemInfo == nil then\n        \tlog_error(\"[UIBuyPopup] (SetData) 아이템 Id 오류: \" .. itemId)\n        \treturn\n        end\n        \n        local imageEntity = self.Entity:GetChildByName(\"img_item\")\n        local nameEntity = self.Entity:GetChildByName(\"txt_name\")\n        local inputEntity = self.Entity:GetChildByName(\"input_count\")\n        \n        imageEntity.SpriteGUIRendererComponent.ImageRUID = itemInfo.IconRUID\n        nameEntity.TextComponent.Text = itemInfo.Name\n        inputEntity.TextInputComponent.Text = \"1\"\n        \n        self.ItemId = itemId\n    }\n    ```\n\n4. Event Handler에 **ButtonClickEvent**를 추가합니다. 확인 버튼을 눌러 구매를 진행할 수 있도록, **Btn_accept** 버튼을 연결합니다.\n![butAcceptBtn](https://mod-file.dn.nexoncdn.co.kr/bbs/16981925049545f96382626bc43ca9fc2e918fbf6a6fa.png{\"width\":\"430px\"} \"butAcceptBtn\")\n    ```lua\n    Event Handler:\n    [entity: btn_accept(/ui/DefaultGroup/Shop/BuyPopup/btn_accept)\n    HandleButtonClickEvent (ButtonClickEvent event)\n    {\n        --------------- Native Event Sender Info ----------------\n        -- Sender: ButtonComponent\n        -- Space: Client\n        ---------------------------------------------------------\n        \n        -- Parameters\n        local Entity = event.Entity\n        ---------------------------------------------------------\n        \n        -- 입력 받은 아이템 개수만큼 구매 진행\n        local inputEntity = self.Entity:GetChildByName(\"input_count\")\n        local count = tonumber(inputEntity.TextInputComponent.Text)\n        _Shop:Buy(self.ItemId, count)\n        self.Entity:SetEnable(false)\n    }\n    ```\n# UIInventoryItemSlot 수정\n`UIInventoryItemSlot` 컴포넌트에서 상품을 선택하면 판매 팝업이 나타나도록 만들어봅시다.\n\n1. Event Handler에 **ButtonClickEvent**를 추가합니다. 판매 팝업이 활성화되도록 아래와 같이 작성합니다.\n\n    ```lua\n    [self]\n    HandleButtonClickEvent (ButtonClickEvent event)\n    {\n        -- 슬롯에 아이템이 있을 때만\n        if self.ItemId == \"\" then\n            return\n        end\n\n        -- 판매 팝업 활성화\n        local popup = _EntityService:GetEntityByPath(\"/ui/DefaultGroup/Shop/SellPopup\")\n        popup.UISellPopup:SetData(self.SlotIndex, self.ItemId, self.ItemCount)\n        popup:SetEnable(true)\n    }\n    ```\n\n# UISellPopup\n인벤토리에서 아이템을 눌러 판매할 아이템의 개수를 입력하고, 확인 버튼을 눌러 판매할 수 있도록 작성합니다.\n1. `UISellPopup` 컴포넌트를 생성하고, SellPopup에 추가합니다.\n![UISellPopup](https://mod-file.dn.nexoncdn.co.kr/bbs/1698200337212469b767d86644664a1fbebe99f4ce845.png{\"width\":\"340px\"} \"UISellPopup\")\n2. integer 타입의 **InventorySlotIndex** 프로퍼티를 추가합니다.\n    ```lua\n    Property:\n    [None]\n    integer InventorySlotIndex = 0\n    ```\n3. **OnBeginPlay** 함수를 추가하고, 닫기 버튼을 ButtonClickEvent와 연결하도록 아래와 같이 작성합니다.\n\n    ```lua\n    [client only]\n    void OnBeginPlay ()\n    {\n        self.Entity:SetEnable(false)\n        \n        -- 닫기 버튼\n        local closeButton = self.Entity:GetChildByName(\"btn_close\")\n        local closeFunc = function()\n        \tself.Entity.Enable = false\n        end\n        \n        closeButton:ConnectEvent(ButtonClickEvent, closeFunc)\n    }\n    ```\n    \n3. `SetData()` 함수를 추가합니다. **inventorySlotIndex, itemId, itemCount** 매개변수를 추가합니다.\n\n    ```lua\n    void SetData (integer inventorySlotIndex, string itemId, integer itemCount)\n    {\n        ---@type ItemInfo\n        local itemInfo = _Data.ItemTable[itemId]\n        \n        if itemInfo == nil then\n        \tlog_error(\"[UISellPopup] (SetData) 아이템 Id 오류: \" .. itemId)\n        \treturn\n        end\n        \n        local imageEntity = self.Entity:GetChildByName(\"img_item\")\n        local nameEntity = self.Entity:GetChildByName(\"txt_name\")\n        local inputEntity = self.Entity:GetChildByName(\"input_count\")\n        imageEntity.SpriteGUIRendererComponent.ImageRUID = itemInfo.IconRUID\n        nameEntity.TextComponent.Text = itemInfo.Name\n        inputEntity.TextInputComponent.Text = tostring(itemCount)\n        \n        self.InventorySlotIndex = inventorySlotIndex\n    }\n    ```\n\n4. Event Handler에 **ButtonClickEvent**를 추가합니다. 확인 버튼을 눌러 판매를 진행할 수 있도록, **Btn_accept** 버튼을 연결합니다.\n![SellAcceptBtn](https://mod-file.dn.nexoncdn.co.kr/bbs/16981942263688bea85845a3c403685ec856093dd836f.png{\"width\":\"430px\"} \"SellAcceptBtn\")\n<br>\n    ```lua\n    [entity: btn_accept(/ui/DefaultGroup/Shop/SellPopup/btn_accept)\n    HandleButtonClickEvent (ButtonClickEvent event)\n    {\n        --------------- Native Event Sender Info ----------------\n        -- Sender: ButtonComponent\n        -- Space: Client\n        ---------------------------------------------------------\n        \n        -- Parameters\n        local Entity = event.Entity\n        ---------------------------------------------------------\n        \n        -- 입력 받은 개수만큼 판매 진행\n        local inputEntity = self.Entity:GetChildByName(\"input_count\")\n        local count = tonumber(inputEntity.TextInputComponent.Text)\n        _Shop:Sell(self.InventorySlotIndex, count)\n        self.Entity:SetEnable(false)\n    }\n    ```"
+  },
+  "upper": [
+    {
+      "id": 1,
+      "categoryContent": {
+        "id": 4,
+        "language": "KO",
+        "title": "가이드"
+      },
+      "urlPath": "docs"
+    },
+    {
+      "id": 51,
+      "parentId": 1,
+      "categoryContent": {
+        "id": 99,
+        "language": "KO",
+        "title": "응용 제작 가이드"
+      }
+    },
+    {
+      "id": 1104,
+      "parentId": 51,
+      "categoryContent": {
+        "id": 2215,
+        "language": "KO",
+        "title": "상점과 인벤토리"
+      }
+    }
+  ]
+}

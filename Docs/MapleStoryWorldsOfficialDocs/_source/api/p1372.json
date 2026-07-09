@@ -1,0 +1,79 @@
+{
+  "capturedAt": "2026-07-09T18:55:06.486Z",
+  "node": {
+    "id": 1372,
+    "parentId": 33,
+    "order": 5,
+    "title": "DataStorage 사용량 제한 활용하기 2",
+    "categoryContent": {
+      "id": 3566,
+      "language": "KO",
+      "title": "DataStorage 사용량 제한 활용하기 2"
+    },
+    "isExistChild": false,
+    "isInitialOpen": false,
+    "urlPath": null,
+    "depth": 4,
+    "navPath": [
+      "기본 제작 가이드",
+      "데이터",
+      "DB",
+      "DataStorage 사용량 제한 활용하기 2"
+    ],
+    "sourceUrl": "https://maplestoryworlds-creators.nexon.com/ko/docs/?postId=1372"
+  },
+  "id": 1372,
+  "parentId": 33,
+  "categoryContent": {
+    "id": 3566,
+    "language": "KO",
+    "title": "DataStorage 사용량 제한 활용하기 2"
+  },
+  "content": {
+    "id": 22650,
+    "created": {
+      "at": 1781061396779
+    },
+    "language": "KO",
+    "info": "![custom](https://img.shields.io/static/v1?label=학습권장대상&message=Lv.3&color=orange \"학습 권장 대상은 레벨3입니다.\") ![custom](https://img.shields.io/static/v1?label=학습예상시간&message=10분&color=green \"학습 예상 시간은 10분입니다.\")",
+    "content": "# 학습 과정 소개\nDataStorage를 효율적으로 활용하지 않으면 사용량 제한에 도달해 데이터 저장, 조회에 실패해 데이터를 관리에 어려움을 겪을 수 있습니다. DataStorage의 사용량을 효과적으로 관리하는 방법에 대해 알아봅시다.\n\n##### 가이드\n* [DataStorage 사용량 제한 알아보기](https://maplestoryworlds-creators.nexon.com/ko/docs/?postId=1044)\n* [DataStorage 사용량 제한 활용하기](https://maplestoryworlds-creators.nexon.com/ko/docs/?postId=1045)\n* [효과적으로 DataStorage 사용하기](https://maplestoryworlds-creators.nexon.com/ko/docs/?postId=1073)\n\n# 데이터 저장하지 않기\n저장하고자 하는 신규 데이터와 이전 데이터가 동일할 때, `SetAndWait`, `SetAsync` 와 같은 `Set` 함수들을 호출하면 **Credit**을 소모하게 됩니다. \n**값이 변경될 때만 DataStorage로 변경 요청**을 보내면 Credit을 절약하는데 도움이 됩니다. 예를 들어 특정 유저가 여러 인스턴스에 동시에 접속해서 데이터를 변경하는 경우가 발생하지 않는다면, UserDataStorage에 이 방식을 활용할 수 있습니다.\n\n><span style=\"color: #7cafc2\">**Tip**\n>다른 월드 인스턴스에서 변경할 가능성이 없는 데이터에 대해서만 월드 인스턴스의 **Lua Table**에 데이터를 저장하기를 권장합니다.</span>\n\n```lua\nProperty:\n[None]\ntable cache = {}\n\nMethod:\n[server only]\nvoid TestAndSetData(string key, string value)\n{\n    local profileCode = self.Entity.PlayerComponent.ProfileCode\n    if self.cache[profileCode] ~= nil and self.cache[profileCode][key] == value then\n      return\n    end\n    \n    local userDataStorage = _DataStorageService:GetUserDataStorage(profileCode)\n    if userDataStorage == nil then\n       return\n    end\n    \n    local errorCode = userDataStorage:SetAndWait(key, value)\n    if errorCode ~= 0 then\n        log(\"ErrorCode : \"..errorCode)\n    else\n        if self.cache[profileCode] == nil then\n            self.cache[profileCode] = {}\n        end\n        self.cache[profileCode][key] = value\n    end\n}\n```\n\n> <span style=\"color: #b8b8b8\">**더 알아보기**\n> 유저가 최초 접속했을 때 `GetAndWait`을 활용해 데이터를 미리 불러와서 `self.cache`에 넣어둘 수도 있습니다. 읽기와 쓰기 패턴에 따라 어떤 방식이 유리할지 크리에이터의 월드 특성에 맞게 선택해 사용해야 합니다.\n> 만약,  value 자체가 긴 문자열이라면 비교에도 많은 CPU 자원이 필요하므로 비교적 데이터가 작은 경우에 사용하는 것이 유리합니다.\n> 모든 데이터에 캐싱을 적용하면 월드 인스턴스의 메모리가 부족할 수 있으니 읽기와 쓰기가 잦은 핫 데이터에서만 캐싱을 적용하기를 권장합니다.</span>"
+  },
+  "upper": [
+    {
+      "id": 1,
+      "categoryContent": {
+        "id": 4,
+        "language": "KO",
+        "title": "가이드"
+      },
+      "urlPath": "docs"
+    },
+    {
+      "id": 19,
+      "parentId": 1,
+      "categoryContent": {
+        "id": 35,
+        "language": "KO",
+        "title": "기본 제작 가이드"
+      }
+    },
+    {
+      "id": 739,
+      "parentId": 19,
+      "categoryContent": {
+        "id": 1468,
+        "language": "KO",
+        "title": "데이터"
+      }
+    },
+    {
+      "id": 33,
+      "parentId": 739,
+      "categoryContent": {
+        "id": 63,
+        "language": "KO",
+        "title": "DB"
+      }
+    }
+  ]
+}

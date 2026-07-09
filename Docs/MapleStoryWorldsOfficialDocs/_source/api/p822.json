@@ -1,0 +1,82 @@
+{
+  "capturedAt": "2026-07-09T18:55:06.486Z",
+  "node": {
+    "id": 822,
+    "parentId": 24,
+    "order": 13,
+    "title": "메이플스토리 월드 루아 기초",
+    "categoryContent": {
+      "id": 1634,
+      "language": "KO",
+      "title": "메이플스토리 월드 루아 기초"
+    },
+    "isExistChild": false,
+    "isInitialOpen": false,
+    "urlPath": null,
+    "depth": 4,
+    "navPath": [
+      "기본 제작 가이드",
+      "시작하기",
+      "스크립트 이해",
+      "메이플스토리 월드 루아 기초"
+    ],
+    "sourceUrl": "https://maplestoryworlds-creators.nexon.com/ko/docs/?postId=822"
+  },
+  "id": 822,
+  "parentId": 24,
+  "categoryContent": {
+    "id": 1634,
+    "language": "KO",
+    "title": "메이플스토리 월드 루아 기초"
+  },
+  "content": {
+    "id": 19530,
+    "created": {
+      "at": 1757921918614
+    },
+    "modified": {
+      "at": 1763378084356
+    },
+    "language": "KO",
+    "info": "![custom](https://img.shields.io/static/v1?label=학습권장대상&message=Lv.2&color=orange \"학습 권장 대상은 레벨2입니다.\") ![custom](https://img.shields.io/static/v1?label=학습예상시간&message=30분&color=green \"학습 예상 시간은 30분입니다.\")",
+    "content": "# 학습 과정 소개\n메이플스토리 월드에서는 **루아**라는 언어를 사용하여 스크립트를 작성합니다. \n이번 시간에는 **루아**의 기본 사용법과 메이플스토리 월드에서 사용하는 예제를 함께 살펴보겠습니다.\n\n# 변수\n변수란 데이터를 저장하는 메모리 공간, 값을 담아두는 그릇입니다. \n\n## 변수의 범위\n루아에서 사용하는 변수는 아래의 두 가지로 나뉩니다.\n\n| 변수 | 설명 |\n| --- | --- |\n| 전역(global) 변수 | 어느 곳이든 접근 가능한 변수로 아무 선언 없이 사용하면 전역 변수입니다. <br><span style=\"color: #dc9656\">**단, 메이플스토리 월드에서는 전역 변수 사용을 권장하지 않습니다.**</span> <br>전역 변수처럼 사용하고 싶은 값이 있다면 스크립트에서 [프로퍼티](/docs/?postId=205{\"target\":\"_self\"})를 사용해 봅시다.|\n| 지역(local) 변수 | 같은 함수 또는 같은 구문 내에서만 접근 가능한 변수입니다.<br>그 변수가 정의된 범위(scope)에서만 유효하며, 해당 범위의 실행이 끝나면 파괴됩니다. |\n<br>\n![scope](https://mod-file.dn.nexoncdn.co.kr/bbs/1671159060417acd3c899fc994089b6179d65757f711a.png \"scope\")\n위의 그림에 나와있듯이, **Property a**는 스크립트 전체에서 참조할 수 있습니다.\n**지역 변수 b**는 **B 영역**에서 유효하며, **지역 변수 c**는 **C 영역**에서만 유효하고, 해당 범위의 실행이 끝나면 파괴됩니다.\n<br>\n예제를 통해 변수의 범위를 이해해 봅시다.\n<br>\n1. 먼저 메이커에서 <span style=\"color: #dc9656\">**LuaTest**</span>라는 새 스크립트 컴포넌트를 생성하고 **Hierarchy - common**에 **LuaTest** 컴포넌트를 추가합니다.\n<br>\n2. 아래와 같이 프로퍼티를 추가합니다.\n    ```lua\n    Property :\n    [Sync]\n    integer testP = 0\n    ```\n    <br>\n3. `OnBeginPlay()`, `testFunction()` 함수를 추가한 뒤 아래와 같이 입력해 봅시다.\n원래 루아 문법에서는 출력할 때 **print**라는 명령을 사용하지만 메이플스토리 월드에서는 이것을 가공한 `log()` 함수를 사용하므로 앞으로의 예제에서도 `log()` 함수를 활용하겠습니다.\n<br>\n아래와 같이 입력하고 ![start](https://mod-file.dn.nexoncdn.co.kr/storage/icons/tool/icon_play.png \"start\") **[시작]** 버튼을 눌러 콘솔 창에 **log**를 출력해 봅시다. 주석의 값이 각각 출력되는 것을 확인할 수 있습니다.\n    ```lua\n    Property:\n    [Sync]\n    integer testP = 0\n        \n    Method:\n    [server only]\n    void OnBeginPlay()\n    {\n        log(self.testP) -- 0\n        self.testP = self.testP + 100\n        log(self.testP) -- 100\n        \n        -- OnBeginPlay() 함수 내에서 유효한 지역 변수 a를 정의합니다.\n        local a = \"A\"\n        log(a) -- A\n        \n        if true then\n        \t-- 지역 변수 a의 값을 변경합니다.\n        \ta = 1\n        \t\n        \t-- 조건문 내에서만 유효한 지역 변수 b를 정의합니다.\n        \tlocal b = \"B\"\n        \tlog(b) -- B\n        end\n        \n        log(a) -- 1\n        \n        --[[조건문 범위에서만 유효했던 지역 변수 b는 파괴되었으므로\n        함수 범위에서 b 값은 nil입니다.]]\n        log(b) -- nil\n        \n        -- testFunction()을 호출합니다.\n        self:testFunction()\n    }\n    \n    void testFunction()\n    {\n        -- Property에서 정의한 testP는 스크립트 전체에서 접근할 수 있습니다.\n        log(self.testP) -- 100\n        \n        --[[OnBeginPlay()에서 유효했던 지역 변수 a는 파괴되었으므로\n        여기에서 a 값은 nil입니다.]]\n        log(a) -- nil\n    }\n    ```\n\n## 변수 유형\n루아의 변수는 내부적으로 유형이 존재하기는 하지만 변수를 생성할 때 그 유형을 명시하지는 않습니다. 변수에 들어가는 값에 따라 그 유형이 정해집니다.\n\n| 변수 유형 | 설명 |\n| --- | --- |\n| nil | 값이 없음을 뜻합니다. <br>논리 연산에서 nil은 거짓(false)이고 전역 변수 및 테이블 키에서의 nil은 버려집니다. |\n| boolean | true와 false 값만 갖습니다. <br>0, 1의 수치로 변환되지 않습니다. |\n| number | 64비트 실수입니다. |\n| integer | 64비트 정수입니다. |\n| string | 문자열입니다. <br> 큰따옴표(\") 또는 작은따옴표(')로 감싸서 사용합니다. |\n| table | 복합 자료형입니다. <br>배열(Array) 형태와 사전(Dictionary) 형태로 모두 사용할 수 있습니다. |\n\ntype() 함수로 변수의 유형을 확인할 수 있습니다.\n예를 들어 아래와 같이 입력하고 **log**를 출력하면 주석의 값이 각각 출력됩니다.\n\n```lua\nlocal a = 1\nlog(type(a)) -- number\n\t\na = 1234.5678\nlog(type(a)) -- number\n\na = \"hello\"\nlog(type(a)) -- string\n\na = (0 > 10)\nlog(type(a)) -- boolean\n\na= nil\nlog(type(a)) -- nil\n    \na = {}\nlog(type(a)) -- table\n\na = {\"Lua\", \"Test\"}\nlog(type(a)) -- table\n```\n\n메이플스토리 월드에서는 위의 유형 외에도 별도의 데이터 타입을 제공합니다. [프로퍼티](/docs/?postId=205{\"target\":\"_self\"}) 가이드의 **프로퍼티 타입** 항목에서 자세한 내용을 확인할 수 있습니다.\n\n# 테이블\n루아에서는 배열(Array)과 사전(Dictionary) 형태 모두 테이블입니다.\n여러 개의 데이터를 다룰 때 보통 테이블을 활용하며 **{ }** 형태로 선언합니다. \n```lua\nlocal table = {}\n```\n\n## 배열(Array)\n배열은 루아에서 상당히 많이 활용되며, 데이터를 모아서 저장하는데 유용합니다.\n\n### 배열 만들기\n예를 들어 아래의 형태로 만듭니다.\n```lua\nlocal testArray = {\"A string\", 1.234, self.Enable}\n```\n\n### 값 읽기\n배열은 인덱스[no]로 접근할 수 있습니다.\n대부분의 프로그래밍 언어에서는 첫 번째 인덱스로 <span style=\"color: #dc9656\">**0**</span>을 사용하는데 루아에서는 <span style=\"color: #dc9656\">**1**</span>을 사용합니다.\n```lua\nlocal testArray = {\"A string\", 1.234, self.Enable}\nlog(testArray[1]) -- A string\nlog(testArray[2]) -- 1.234\nlog(testArray[3]) -- true\n```\n\n### 값 작성하기\n배열에 값을 작성하거나 변경하려면 인덱스[no]로 접근하여 값을 입력합니다.\n```lua\nlocal testArray = {11, 22, 33}\n\ntestArray[2] = \"bb\"\ntestArray[4] = \"44\"\n\nlog(testArray[2]) -- bb\nlog(testArray[3]) -- 33\nlog(testArray[4]) -- 44\n```\n\n### 값 추가하기\n배열에 값을 추가하는 두 가지 방법을 소개합니다.\n* `table.insert()` 함수를 활용합니다.\n* `array[#array+1]` 문법을 활용합니다.\n\n```lua\nlocal testArray = {\"A\", 1.234}\n\ntable.insert(testArray, \"C\")\ntestArray[#testArray+1] = \"D\"\n\nlog(testArray[3]) -- C\nlog(testArray[4]) -- D\n```\n\n<br>\n배열의 중간에 값을 추가하려면 `table.insert()` 함수의 두 번째 인수에 추가하려는 인덱스 값을 적습니다.\n```lua\nlocal testArray = {\"A\", \"B\"}\n\n-- 2번 인덱스에 \"and\"를 추가\ntable.insert(testArray, 2, \"and\")\n\nlog(testArray[1]) -- A\nlog(testArray[2]) -- and\nlog(testArray[3]) -- B\n```\n\n### 값 제거하기\n배열에서 값을 제거할 때는 `table.remove()` 함수를 사용합니다.\n```lua\nlocal array = {11, 22, 33, 44, 55}\n\n-- 1번 인덱스를 제거\ntable.remove(array, 1)\nlog(array[1]) -- 22\n```\n\n<br>\n> <span style=\"color: #585858\">**더 알아보기**\n> 스크립트 에디터에서 테이블에서 활용할 수 있는 다양한 함수들을 확인할 수 있습니다.\n> ![02](https://mod-file.dn.nexoncdn.co.kr/bbs/16703984668191d7f941283f84d42b1b97146d6773bce.png \"02\")</span>\n\n## 사전(Dictionary)\n사전은 **key - value** 형태의 테이블입니다. 자료 구조에서 데이터를 빠르게 검색하기 위해 주로 사용합니다.\n\n### 사전 만들기\n사전을 만들 때는 `key = value` 형태로 정의하고 콤마(,)로 구분합니다.\n```lua\nlocal myDictionary = {a = \"myNumber\", myNumber = 5, myString = \"TTT\", myBoolean = true}\n```\n\n### 값 읽기\n사전은 아래와 같은 형태로 읽습니다.\n```lua\nlocal myDictionary = {a = \"myNumber\", myNumber = 5, myString = \"TTT\", myBoolean = true}\n\nlog(myDictionary.myNumber) -- 5\nlog(myDictionary.myString) -- TTT\nlog(myDictionary[\"myBoolean\"]) -- true\n```\n\n### 값 작성하기\n사전에 값을 정의하거나 다시 쓸 때도 **Key**를 활용합니다.\n```lua\nlocal myDictionary = {name = \"Tom\", age = 20}\n\n-- 값 변경\nmyDictionary.name = \"Katy\"\nmyDictionary.age = 25\n\n-- Key - Value 추가\nmyDictionary.favoriteGame = \"MapleStory Worlds\"\n\nlog(myDictionary.name) -- Katy\nlog(myDictionary.age) -- 25\nlog(myDictionary.favoriteGame) -- MapleStory Worlds\n```\n\n### Key - Value 삭제하기\n**Key - Value**를 삭제하려면 **Key**의 값을 **nil**로 설정합니다.\n```lua\nlocal myDictionary = {name = \"Tom\", age = 30, favoriteGame = \"MapleStory Worlds\", job = \"Programmer\"}\n\n-- Key - Value 삭제\nmyDictionary.job = nil\n\n-- myDictionary 전체를 순회하며 key, value를 출력\nfor key, value in pairs(myDictionary) do\n    log(key, value)\nend\n\n-- [[결과 :\nage 30\nname Tom\nfavoriteGame MapleStory Worlds\n]]\n```\n\n> <span style=\"color: #585858\">**더 알아보기**\n> 위의 예제에서 활용한 for 문에 대해서는 [메이플스토리 월드 루아 구문](/docs?postId=944{\"target\":\"_self\"}) 가이드의 **for 문** 부분을 참고합시다.</span>\n\n## 테이블 참조\n테이블을 새 변수에 저장하면 루아에서는 해당 테이블의 복사본을 만들지 않습니다. 대신 변수는 원본 테이블을 참조합니다.\n```lua\nlocal original = {10, 100, 1000}\nlocal reference = original\n\nlog(reference[1], reference[2], reference[3]) -- 10, 100, 1000\n\n-- 원본 값 수정\noriginal[1] = \"A\"\noriginal[2] = \"B\"\n\nlog(reference[1], reference[2], reference[3]) -- A, B, 1000\n```\n\n# 연산자\n루아에서 사용할 수 있는 연산자입니다.\n\n## 산술 연산자\n산술 연산을 할 때 사용하는 연산자입니다.\n\n| 연산자 | 설명 |\n| --- | --- |\n| `+` | 더하기 |\n| `-` | 빼기 |\n| `*` | 곱하기 |\n| `/` | 나누기 |\n| `//` | 나눈 후 몫만 취함 |\n| `%` | 나눈 후 나머지만 취함 |\n| `^` | 지수 |\n\n예를 들어 아래와 같이 입력하고 **log**를 출력하면 주석의 값이 출력됩니다.\n```lua\nlog(1 + 1) -- 2\nlog(1 - 1) -- 0\nlog(5 * 5) -- 25\nlog(13 / 5) -- 2.6\nlog(13 // 5) -- 2\nlog(13 % 5) -- 3\nlog(2 ^ 4) -- 16.0\n```\n\n## 관계 연산자\n관계를 판단할 때 사용하는 연산자입니다. 결과는 boolean입니다.\n\n| 연산자 | 설명 |\n| --- | --- |\n| `=` | 선언 |\n| `==` | 같다 |\n| `~=` | 다르다 |\n| `>` | 크다 |\n| `<` | 작다 |\n| `>=` | 크거나 같다 |\n| `<=` | 작거나 같다 |\n\n예를 들어 아래와 같이 입력하고 **log**를 출력하면 주석의 값이 출력됩니다.\n```lua\nlocal a = 1\nlocal b = 2\nlog(a == b) -- false\nlog(a ~= b) -- true\nlog(a > b) -- false\nlog(a < b) -- true\nlog(a >= b) -- false\nlog(a <= b) -- true\n```\n\n## 논리 연산자\n논리 연산자는 참 또는 거짓을 반환합니다. 인수가 거짓이 아니면, 그리고 0이 아니면 참으로 반환합니다.\n\n| 연산자 | 설명 |\n| --- | --- |\n| `and` | A and B. A와 B가 모두 true이어야 true. |\n| `or` | A or B. A 또는 B가 true이어야 true |\n| `not` | true 면 false, false 면 true |\n\n## 기타 연산자\n그밖에 유용하게 사용할 수 있는 연산자입니다.\n\n| 연산자 | 설명 |\n| --- | --- |\n| `#` | 배열의 길이 |\n| `..` | 문자열 합치기|\n\n예를 들어 아래와 같이 입력하고 **log**를 출력하면 주석의 값이 출력됩니다.\n```lua\nlocal a = {\"HELLO\", \"MapleStory Worlds\"}\n\nlog(#a) -- 2\nlog(a[1]..\"! \"..a[2]) -- HELLO! MapleStory Worlds\n```\n\n# 함수\n함수는 명령으로 여러 번 실행할 수 있는 코드 블록입니다. 이벤트에 연결하거나 콜백으로 할당할 수 있습니다. 더 자세한 내용은 [함수](/docs/?postId=172{\"target\":\"_self\"}) 가이드를 참고합니다.\n\n# 주석과 Annotation\n주석은 아래와 같이 표시합니다.\n\n| 주석 | 설명 |\n| --- | --- |\n| `--` | 한 줄 주석 |\n| `--[[]]` | 다중 라인 주석 |\n| `---@` | Annotation은 코드에 추가하여 사용하는 일종의 메타데이터입니다. <br>더 자세한 내용은 [Annotation](/docs/?postId=824{\"target\":\"_self\"}) 가이드를 참고합니다. |\n\n# 마무리\n루아의 기본 사용법과 예제를 살펴보았습니다. 이어서 루아로 스크립트를 작성할 때 자주 사용하는 구문의 사용법을 익혀봅시다. [메이플스토리 월드 루아 구문](/docs?postId=944{\"target\":\"_self\"})에서 관련 내용을 확인할 수 있습니다."
+  },
+  "upper": [
+    {
+      "id": 1,
+      "categoryContent": {
+        "id": 4,
+        "language": "KO",
+        "title": "가이드"
+      },
+      "urlPath": "docs"
+    },
+    {
+      "id": 19,
+      "parentId": 1,
+      "categoryContent": {
+        "id": 35,
+        "language": "KO",
+        "title": "기본 제작 가이드"
+      }
+    },
+    {
+      "id": 723,
+      "parentId": 19,
+      "categoryContent": {
+        "id": 1436,
+        "language": "KO",
+        "title": "시작하기"
+      }
+    },
+    {
+      "id": 24,
+      "parentId": 723,
+      "categoryContent": {
+        "id": 45,
+        "language": "KO",
+        "title": "스크립트 이해"
+      }
+    }
+  ]
+}

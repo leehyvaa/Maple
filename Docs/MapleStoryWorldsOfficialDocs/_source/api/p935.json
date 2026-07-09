@@ -1,0 +1,72 @@
+{
+  "capturedAt": "2026-07-09T18:55:06.486Z",
+  "node": {
+    "id": 935,
+    "parentId": 934,
+    "order": 65535,
+    "title": "원거리 발사체 만들기",
+    "categoryContent": {
+      "id": 1860,
+      "language": "KO",
+      "title": "원거리 발사체 만들기"
+    },
+    "isExistChild": false,
+    "isInitialOpen": false,
+    "urlPath": null,
+    "depth": 3,
+    "navPath": [
+      "응용 제작 가이드",
+      "원거리 발사체로 몬스터 처치하기",
+      "원거리 발사체 만들기"
+    ],
+    "sourceUrl": "https://maplestoryworlds-creators.nexon.com/ko/docs/?postId=935"
+  },
+  "id": 935,
+  "parentId": 934,
+  "categoryContent": {
+    "id": 1860,
+    "language": "KO",
+    "title": "원거리 발사체 만들기"
+  },
+  "content": {
+    "id": 19644,
+    "created": {
+      "at": 1757921919210
+    },
+    "modified": {
+      "at": 1763378107682
+    },
+    "language": "KO",
+    "info": "![custom](https://img.shields.io/static/v1?label=학습권장대상&message=Lv.2&color=orange \"학습 권장 대상은 레벨2입니다.\") ![custom](https://img.shields.io/static/v1?label=학습예상시간&message=30분&color=green \"학습 예상 시간은 30분입니다.\")\n",
+    "content": "# 학습 과정 소개\n> <span style=\"color: #585858\">본 가이드는 아래의 순서로 이어지는 과정입니다.\n> **▶ 1편.** [**원거리 발사체 만들기**](/docs?postId=935{\"target\":\"_self\"})\n> 2편. [캐릭터가 발사체로 몬스터 공격하기](/docs?postId=937{\"target\":\"_self\"})</span>\n\n원거리 발사체를 날려서 몬스터를 처치하는 월드를 만들어 보기 위한 첫 번째 과정입니다. 원거리 발사체 모델을 만들고 관련 스크립트 컴포넌트를 작성하는 예제를 살펴봅시다.\n\n# 월드 템플릿\n제작 편의를 위해 \"기본\" 템플릿으로 월드 생성하는 것을 권장합니다.\n![0](https://mod-file.dn.nexoncdn.co.kr/bbs/163667952682877954e0badb445beac64d4a1155c6b8a.png \"0\")\n\n# 발사체 모델\n먼저 발사체 모델을 만들어 보겠습니다.\n\n1. **Workspace - MyDesk**의 콘텍스트 메뉴에서 **Create Model**을 클릭해 새 모델을 만듭니다. 이름으로 <span style=\"color: #dc9656\">**Model_Projectile_Arrow**</span>를 입력합니다.\n    ![1](https://mod-file.dn.nexoncdn.co.kr/bbs/166994502327614339c1a63774655a2339847ccd8525b.png \"1\")\n    <br>\n2. **Model_Projectile_Arrow**의 프로퍼티 에디터에서 **SpriteRendererComponent**를 추가하고 아래의 프로퍼티를 변경합니다.\n    * **PlayRate : <span style=\"color: #dc9656\">2.5</span>**\n    * **SpriteRUID : <span style=\"color: #dc9656\">82013caa86844d32853f8433266ef25e</span>**\n    <br>\n    **SpriteRUID**는 원하는 것을 사용해도 무방합니다. \n    본 예제에서는 화살 형태의 스프라이트를 사용했습니다.\n    ![001](https://mod-file.dn.nexoncdn.co.kr/bbs/16702272716982b32e3b2a0b540b6befb662b8ceebdf6.gif \"001\")\n    <br>\n3. **TransformComponent**를 추가하고 아래의 프로퍼티를 변경합니다.\n    * **Scale : X = <span style=\"color: #dc9656\">0.3</span>, Y = <span style=\"color: #dc9656\">0.3</span>**\n    <br>\n4. **TriggerComponent**를 추가하고 아래의 프로퍼티를 변경합니다.\n    * **BoxSize : X = <span style=\"color: #dc9656\">2</span>, Y = <span style=\"color: #dc9656\">0.3</span>**\n    <br>\n5. **TriggerComponent**의 **CollisionGroup** 프로퍼티에서 **[패널 열기]** 버튼을 누릅니다. **Collision Groups** 패널에서 **[Add Collision Group]** 버튼을 클릭해 **Projectile** 그룹을 추가합니다. 이후 **Matrix** 탭으로 이동해 아래 그림과 같이 설정합니다.\n    ![2](https://mod-file.dn.nexoncdn.co.kr/bbs/166994619267247363ed2f25843fca7aef047bf291548.png \"2\")\n    <br>\n6. **TriggerComponent**의 **CollisionGroup**을 **Projectile**로 설정합니다.\n    ![6](https://mod-file.dn.nexoncdn.co.kr/bbs/1670219112140feba1dbd76e54493bd2cd951c5d3755d.png \"6\")\n\n# 발사체 스크립트 컴포넌트\n발사체 스크립트 컴포넌트를 작성하고 발사체 모델에 연결해 봅시다.\n\n1. **Workspace - MyDesk**의 콘텍스트 메뉴에서 **Create Scripts - Create Component**를 클릭해 새 스크립트 컴포넌트를 만듭니다. 이름으로 <span style=\"color: #dc9656\">**Projectile**</span>를 입력합니다.\n    ![3](https://mod-file.dn.nexoncdn.co.kr/bbs/1669946572981601adb06667c4da180580b8863e708ca.png \"3\")\n    <br>\n2. 발사체 모델 **Model_Projectile_Arrow**에 **Projectile** 컴포넌트를 추가합니다.\n    <br>\n3. **Projectile** 스크립트 컴포넌트를 열고 아래와 같이 프로퍼티를 추가합니다.\n    ```lua\n    Property:  \n    [Sync]\n    number DestroyAfterSec = 2 -- 발사된 시점으로부터 터질 때까지의 시간(초)\n    [Sync]\n    number Speed = 7.5 -- 발사체 속도\n    [Sync]\n    string ExplodeSpriteRUID = \"47a613712de34f9ba2ea25ef40894756\" -- 폭발 이펙트 RUID\n    [Sync]\n    Vector2 ExplodeEffectOffset = Vector2(0,0) -- 이펙트 오프셋 (수정이 필요한 경우에만 수정)\n    [Sync]\n    number EffectScale = 1 -- 폭발 이펙트 스케일\n    [None]\n    boolean ToLeft = false -- 발사체의 진행 방향\n    [None]\n    Entity Firer = nil -- 발사체를 발사하는 주체\n    ```\n4.  발사체는 처음에는 움직이지 않다가 일단 발사가 된 뒤부터 움직여야 합니다. 그러므로 `OnBeginPlay()` 함수를 추가한 뒤 아래와 같이 작성합니다. 실행 공간은 **사용하지 않음**으로 설정합니다.\n    ```lua\n    void OnBeginPlay()\n    {\n        -- 발사체가 발사되기 전에는 움직이지 않도록 일단 false로 설정\n        self._T.Fired = false\n    }\n    ```\n    <br>\n5. 발사체가 시간에 따라 진행 방향으로 나아가도록 처리하기 위해 `OnUpdate()` 함수를 추가합니다. 실행 공간은 **server only**로 설정합니다.\n    ```lua\n    void OnUpdate(number delta)\n    {\n        if not self._T.Fired then\n        \treturn\n        end\n        \n        local xDelta = self.Speed * delta\n        if self.ToLeft then\n        \txDelta = xDelta * -1\n        end \n        \n        self.Entity.TransformComponent:Translate(xDelta, 0)\n    }\n    ```\n     <br>\n6. 발사체의 발사를 제어하는 `Fire()` 함수를 추가합니다.\n    ```lua\n    void Fire()\n    {\n        local destroySelf = function()\n        \tself:Explode()\n        end\n        \n        -- DestroyAfterSec 시간 이후에 destroySelf가 실행되도록 타이머 설정\n        _TimerService:SetTimerOnce(destroySelf, self.DestroyAfterSec) \n        \n        -- 왼쪽으로 발사할 때는 발사체의 스프라이트 방향 전환\n        self.Entity.SpriteRendererComponent.FlipX = not self.ToLeft \n        \n        self._T.Fired = true\n    }\n    ```\n    <br>\n7. 발사체의 공격 영역을 설정하고 폭발 이펙트를 재생하기 위해 `Explode()` 함수를 추가합니다.\n    ```lua\n    void Explode()\n    {\n        local shape = BoxShape(Vector2.zero, Vector2.one, 0)\n        \n        -- 폭발 이펙트 sprite 사이즈를 가져와 공격 영역으로 설정\n        _ResourceService:PreloadAsync({self.ExplodeSpriteRUID}, function()\n        \tif not isvalid(self.Firer) and not isvalid(self.Firer.PlayerAttack) then\n        \t\treturn\n        \tend\n        \t\t\t\t\t\t\n        \tlocal clip = _ResourceService:LoadAnimationClipAndWait(self.ExplodeSpriteRUID)\n        \tlocal firstFrameSprite = clip.Frames[1].FrameSprite\n        \tlocal firstSpriteSizeInPixel = Vector2(firstFrameSprite.Width, firstFrameSprite.Height)\n        \tlocal ppu = firstFrameSprite.PixelPerUnit\n        \t\t\t\n        \tlocal spriteSize = firstSpriteSizeInPixel / ppu\n        \tlocal positionOffset = (firstSpriteSizeInPixel / 2 - firstFrameSprite.PivotPixel:ToVector2()) / ppu\n        \t\t\n        \t-- 오프셋 보정\n        \tlocal effectOffset = self.ExplodeEffectOffset\n        \tif self.ToLeft then\n        \t\teffectOffset.x = -effectOffset.x\n        \tend\n    }\n    ```\n    <br>\n8. 폭발 이펙트의 영역 만큼 공격하도록 처리하기 위해 `Explode()` 함수의 위 내용에 이어서 아래 내용을 작성합니다.\n    ```lua\n    -- 폭발 이펙트의 영역만큼 공격함\n\tlocal transform = self.Entity.TransformComponent\n\tlocal worldPosition = transform.WorldPosition\n\tlocal scale = self.EffectScale\n\tlocal radian = math.rad(transform.ZRotation)\n\tlocal offsetX = math.cos(radian) * positionOffset.x * scale - math.sin(radian) * positionOffset.y * scale\n\tif not self.ToLeft then\n\t    offsetX = -offsetX\n    end\n\tlocal offsetY = math.sin(radian) * positionOffset.x * scale + math.cos(radian) * positionOffset.y * scale\n\tshape.Size = Vector2(spriteSize.x * math.abs(scale), spriteSize.y * math.abs(scale))\n\tshape.Position = Vector2(worldPosition.x + offsetX + effectOffset.x, worldPosition.y + offsetY + effectOffset.y)\n\tshape.Angle = transform.ZRotation\n\t\t\n\tself.Firer.PlayerAttack:AttackFast(shape, nil, CollisionGroups.Monster)\t\t\n    ``` \n      <br>\n9. 폭발 이펙트를 재생하고 발사체를 없애기 위해 `Explode()` 함수의 위 내용에 이어서 아래 내용을 작성합니다.\n    ```lua\n    -- 폭발 이펙트 재생\n\tlocal effectPosition = Vector3(transform.Position.x + effectOffset.x, transform.Position.y + effectOffset.y, transform.Position.z)\n\tlocal options = { [\"FlipX\"] = not self.ToLeft }\n\t_EffectService:PlayEffect(self.ExplodeSpriteRUID, self.Entity, effectPosition, 0, Vector3.one * self.EffectScale, false, options)\t\n\t\n\t-- 발사체 제거\t\n\tself.Entity:Destroy()\n    end)\n    ```\n\n      <br>\n    완성된 `Explode()` 함수 전체는 아래와 같습니다.\n    ```lua\n    void Explode()\n    {\n        local shape = BoxShape(Vector2.zero, Vector2.one, 0)\n        \n        -- 폭발 이펙트 sprite 사이즈를 가져와 공격 영역으로 설정\n        _ResourceService:PreloadAsync({self.ExplodeSpriteRUID}, function()\n        \tif not isvalid(self.Firer) and not isvalid(self.Firer.PlayerAttack) then\n        \t\treturn\n        \tend\n        \t\t\t\t\t\t\n        \tlocal clip = _ResourceService:LoadAnimationClipAndWait(self.ExplodeSpriteRUID)\n        \tlocal firstFrameSprite = clip.Frames[1].FrameSprite\n        \tlocal firstSpriteSizeInPixel = Vector2(firstFrameSprite.Width, firstFrameSprite.Height)\n        \tlocal ppu = firstFrameSprite.PixelPerUnit\n        \t\t\t\n        \tlocal spriteSize = firstSpriteSizeInPixel / ppu\n        \tlocal positionOffset = (firstSpriteSizeInPixel / 2 - firstFrameSprite.PivotPixel:ToVector2()) / ppu\n        \t\t\n        \t-- 오프셋 보정\n        \tlocal effectOffset = self.ExplodeEffectOffset\n        \tif self.ToLeft then\n        \t\teffectOffset.x = -effectOffset.x\n        \tend\n        \t\t\t\n        \t-- 폭발 이펙트의 영역만큼 공격함\n        \tlocal transform = self.Entity.TransformComponent\n        \tlocal worldPosition = transform.WorldPosition\n        \tlocal scale = self.EffectScale\n        \tlocal radian = math.rad(transform.ZRotation)\n        \tlocal offsetX = math.cos(radian) * positionOffset.x * scale - math.sin(radian) * positionOffset.y * scale\n        \tif not self.ToLeft then\n        \t    offsetX = -offsetX\n        \tend\n        \tlocal offsetY = math.sin(radian) * positionOffset.x * scale + math.cos(radian) * positionOffset.y * scale\n        \tshape.Size = Vector2(spriteSize.x * math.abs(scale), spriteSize.y * math.abs(scale))\n        \tshape.Position = Vector2(worldPosition.x + offsetX + effectOffset.x, worldPosition.y + offsetY + effectOffset.y)\n        \tshape.Angle = transform.ZRotation\n        \t\t\n        \tself.Firer.PlayerAttack:AttackFast(shape, nil, CollisionGroups.Monster)\t\t\n        \t\t\n        \t-- 폭발 이펙트 재생\n        \tlocal effectPosition = Vector3(transform.Position.x + effectOffset.x, transform.Position.y + effectOffset.y, transform.Position.z)\n        \tlocal options = { [\"FlipX\"] = not self.ToLeft }\n        \t_EffectService:PlayEffect(self.ExplodeSpriteRUID, self.Entity, effectPosition, 0, Vector3.one * self.EffectScale, false, options)\t\n        \t\n        \t-- 발사체 제거\n        \tself.Entity:Destroy()\n        end)\n    }\n    ```\n      <br>\n10. 발사체가 몬스터에 충돌하면 폭발하도록 처리하기 위해 이벤트 핸들러에 **TriggerEnterEvent**를 추가합니다. 실행 공간은 **server only**로 설정합니다.\n    ```lua\n    [server only] [self]\n    HandleTriggerEnterEvent(TriggerEnterEvent event)\n    {\n        -- Parameters\n        local TriggerBodyEntity = event.TriggerBodyEntity\n        --------------------------------------------------------\n        if isvalid(TriggerBodyEntity.Monster) == false then\n        \treturn\n        end\n          self:Explode()\n    }\n    ```\n\n지금까지 발사체 관련 스크립트를 만들어 보았습니다. 다음 과정에서는 캐릭터가 발사체로 몬스터를 공격하도록 만들어 봅시다.\n[캐릭터가 발사체로 몬스터 공격하기](/docs?postId=937{\"target\":\"_self\"})"
+  },
+  "upper": [
+    {
+      "id": 1,
+      "categoryContent": {
+        "id": 4,
+        "language": "KO",
+        "title": "가이드"
+      },
+      "urlPath": "docs"
+    },
+    {
+      "id": 51,
+      "parentId": 1,
+      "categoryContent": {
+        "id": 99,
+        "language": "KO",
+        "title": "응용 제작 가이드"
+      }
+    },
+    {
+      "id": 934,
+      "parentId": 51,
+      "categoryContent": {
+        "id": 1858,
+        "language": "KO",
+        "title": "원거리 발사체로 몬스터 처치하기"
+      }
+    }
+  ]
+}

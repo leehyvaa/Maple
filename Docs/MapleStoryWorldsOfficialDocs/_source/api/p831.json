@@ -1,0 +1,72 @@
+{
+  "capturedAt": "2026-07-09T18:55:06.486Z",
+  "node": {
+    "id": 831,
+    "parentId": 834,
+    "order": 2,
+    "title": "모바일 기기의 중력 센서 사용하기",
+    "categoryContent": {
+      "id": 1658,
+      "language": "KO",
+      "title": "모바일 기기의 중력 센서 사용하기"
+    },
+    "isExistChild": false,
+    "isInitialOpen": false,
+    "urlPath": null,
+    "depth": 3,
+    "navPath": [
+      "기본 제작 가이드",
+      "특수 조작",
+      "모바일 기기의 중력 센서 사용하기"
+    ],
+    "sourceUrl": "https://maplestoryworlds-creators.nexon.com/ko/docs/?postId=831"
+  },
+  "id": 831,
+  "parentId": 834,
+  "categoryContent": {
+    "id": 1658,
+    "language": "KO",
+    "title": "모바일 기기의 중력 센서 사용하기"
+  },
+  "content": {
+    "id": 19635,
+    "created": {
+      "at": 1757921919119
+    },
+    "modified": {
+      "at": 1763378103833
+    },
+    "language": "KO",
+    "info": "![custom](https://img.shields.io/static/v1?label=학습권장대상&message=Lv.3&color=orange \"학습 권장 대상은 레벨3입니다.\") ![custom](https://img.shields.io/static/v1?label=학습예상시간&message=15분&color=green \"학습 예상 시간은 15분입니다.\")",
+    "content": "# 학습 과정 소개\n`MobileGyroscopeService`를 활용해 모바일 기기에서 자이로스코프 센서 기능을 지원하는지 확인하고, 값을 측정할 수 있습니다.\n\n# MobileGyroscopeService\n`MobileGyroscopeService`를 활용하면 모바일 기기의 중력, 중력 가속도, 회전 가속도 값 등을 측정해 기기가 어디서, 얼마만큼의 힘을 받아 움직였는지 알 수 있습니다. 예를 들어 핸드폰을 위로 던졌을 때 얼마나 위로 올라갔는지 측정할 때 이 서비스를 사용합니다.\n\nMobileGyroScopeService는 모바일에서만 테스트와 활용이 가능합니다. 그러므로 기기가 자이로스코프 센서를 지원하는지 확인하고, 이를 지원하지 않는 기기를 사용 중이라면 안내해야 합니다.\n```lua\nvoid GyroscopeCheck (boolean onoff)\n{\n    if _MobileGyroscopeService:IsHWSupported() then\n    \tif _MobileGyroscopeService:IsEnabled() then\n    \t\t_MobileGyroscopeService:StopAndWait()\n    \telse\n    \t\t_MobileGyroscopeService:StartAndWait()\t\n    \tend\n    else\n    \t_UIToast:ShowMessage(\"Failed to start gyroscope\")\n    end\n}\n```\n\n\n# 활용 예제\n모바일 기기를 특정 방향으로 흔들었을 때 공이 해당 방향으로 힘을 받아 움직이게 만들어 봅시다.\n![GyroExample](https://mod-file.dn.nexoncdn.co.kr/bbs/1669112286682bf20fdee201444148bdcf22b3e9c2a8c.gif \"GyroExample\")\n\n#### 벽 만들기\n1. **Hierachy - World - maps - map01**에서 콘텍스트 메뉴를 열어 **Switch to RecTileMap**을 선택합니다.\n2. **Hierachy - World - maps - map01**에 **PhysicsSimulatorComponent**를 추가합니다.\n3. 새로운 <span style=\"color: #dc9656\">**Wall**</span> 엔티티를 생성하고, **TransformComponent, SpriteRendererComponent, CustomeFootholdComponent**를 추가합니다.\n4. 벽 모양 RUID를 SpriteRendererComponent - SpriteRUID에 입력하고, 스프라이트 길이만큼 **CustomFootholdComponent**로 발판을 생성합니다.\n    * SpriteRUID: 9b518d2cf3a549f4bdbbac8662fecd42\n\n5. **PhysicsColliderComponent**를 추가하고, 충돌 영역을 스프라이트 크기에 맞게 조정합니다.\n6. **PhysicsRigidbodyComponent**를 추가하고, 프로퍼티를 설정합니다.\n\n    * BodyType: Static\n    * Friction: 0.5\n    * Restitution 0.2\n    * CollisionDetectionMode: Continuous\n\n7. 만든 벽을 3개 복사해 사각형 벽을 만듭니다.\n\n#### 공 만들기\n1. 새로운 <span style=\"color: #dc9656\">**TiltBall**</span> 엔티티를 생성하고,**TransformComponent, SpriteRendererComponent**를 추가합니다.\n2. 공 모양 RUID를 SpriteRendererComponent - SpriteRUID에 입력합니다.\n    * SpriteRUID: 777ee92d25c84f839a12739590d149b6\n\n3. TiltBall에 **PhysicsColliderComponent**를 추가하고, **ColliderType**을 **Circle**로 설정한 뒤 충돌 영역을 스프라이트에 맞게 지정합니다.\n4. **PhysicsRigidbodyComponent**을 추가하고, 프로퍼티를 아래와 같이 설정합니다.\n\n    * BodyType: Dynamic\n    * Mass: 1\n    * Friction: 0.2\n    * Restitution: 1\n    * CollisionDetectionMode: Discrete\n    * GravityScale: 1\n    * SleepingMode: StartAwake\n\n#### 공 움직이게 만들기\n1. 새로운 <span style=\"color: #dc9656\">**GyroscopeLogic**</span>을 생성합니다.\n2. Property를 추가하고, BallEntityRef에 TiltBall을 지정합니다.\n\n    ```lua\n    Property:\n    [None]\n    EntityRef BallEntityRef = /maps/map01/TiltBall\n    [None]\n    number ForcePower = 100\n    ```\n\n3. `MobileGyroscopeService:IsHWSupported()`를 활용해 기기에서 자이로스코프 센서를 지원하는지 확인한 후, 값 측정을 시작합니다.\n\n    ```lua\n    [client only]\n    void OnBeginPlay\n    {\n        if _MobileGyroscopeService:IsHWSupported() then\n        \tlocal enabled = _MobileGyroscopeService:StartAndWait()\n        \tif enabled then\n        \t\t_UIToast:ShowMessage(\"Gyroscope Started!\")\n        \telse\n        \t\tlog_error(\"Failed to start gyroscope\")\n        \tend\n        end\n    }\n    ```\n\n4. 기기가 받은 힘과 방향에 따라 움직이도록 아래와 같이 작성합니다.\n\n    ```lua\n    void OnUpdate (number delta)\n    {\n        if _MobileGyroscopeService:IsEnabled() then\n        \tlocal userAcceleration = _MobileGyroscopeService:GetUserAcceleration()\n        \tlocal userAccelDir = Vector2(userAcceleration.x, userAcceleration.y)\n        \tself:Tilt(userAccelDir)\n        end\n    }\n    \n    [server]\n    void Tilt (Vector2 direction)\n    {\n        if direction.x > 0.2 or direction.y > 0.2 then\n        \tself.BallEntityRef.PhysicsRigidbodyComponent:ApplyForce(direction * self.ForcePower)\t\n        end\n    }\n    ```\n  5. 월드를 출시하고, 모바일에서 확인합니다.\n\n##### 참고 가이드\n* [발판 만들기](/docs/?postId=71{\"target\":\"_self\"})\n* [RectTileMap의 활용](/docs/?postId=589{\"target\":\"_self\"})\n* [물리 사용하기](/docs/?postId=757{\"target\":\"_self\"})"
+  },
+  "upper": [
+    {
+      "id": 1,
+      "categoryContent": {
+        "id": 4,
+        "language": "KO",
+        "title": "가이드"
+      },
+      "urlPath": "docs"
+    },
+    {
+      "id": 19,
+      "parentId": 1,
+      "categoryContent": {
+        "id": 35,
+        "language": "KO",
+        "title": "기본 제작 가이드"
+      }
+    },
+    {
+      "id": 834,
+      "parentId": 19,
+      "categoryContent": {
+        "id": 1657,
+        "language": "KO",
+        "title": "특수 조작"
+      }
+    }
+  ]
+}

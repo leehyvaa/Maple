@@ -1,0 +1,79 @@
+{
+  "capturedAt": "2026-07-09T18:55:06.486Z",
+  "node": {
+    "id": 163,
+    "parentId": 24,
+    "order": 8,
+    "title": "MSW 기본 이벤트 함수",
+    "categoryContent": {
+      "id": 322,
+      "language": "KO",
+      "title": "MSW 기본 이벤트 함수"
+    },
+    "isExistChild": false,
+    "isInitialOpen": false,
+    "urlPath": null,
+    "depth": 4,
+    "navPath": [
+      "기본 제작 가이드",
+      "시작하기",
+      "스크립트 이해",
+      "MSW 기본 이벤트 함수"
+    ],
+    "sourceUrl": "https://maplestoryworlds-creators.nexon.com/ko/docs/?postId=163"
+  },
+  "id": 163,
+  "parentId": 24,
+  "categoryContent": {
+    "id": 322,
+    "language": "KO",
+    "title": "MSW 기본 이벤트 함수"
+  },
+  "content": {
+    "id": 19962,
+    "created": {
+      "at": 1763614980619
+    },
+    "language": "KO",
+    "info": "![custom](https://img.shields.io/static/v1?label=학습권장대상&message=Lv.2&color=orange \"학습 권장 대상은 레벨2입니다.\") ![custom](https://img.shields.io/static/v1?label=학습예상시간&message=50분&color=green \"학습 예상 시간은 50분입니다.\")",
+    "content": "# 학습 과정 소개 \n메이플스토리 월드에서 스크립트를 활용하면 크리에이터만의 독창적인 월드를 자유자재로 만들 수 있습니다. 스크립트를 작성할 때는 필요에 따라 기본 이벤트 함수를 활용하게 됩니다. **기본 이벤트 함수**란 다른 함수에서 직접 호출하지 않아도 **특정 조건이 되면 자동으로 호출되는 함수**를 말합니다.\n이번 과정에서는 기본 이벤트 함수의 종류와 호출 시점을 알아봅시다.\n\n# 기본 이벤트 함수 추가하기\n기본 이벤트 함수를 추가해 봅시다.\n\n1. **Workspace - MyDesk**의 콘텍스트 메뉴에서 **Create Scripts - Create Component**를 클릭해 새 스크립트 컴포넌트를 생성하고 스크립트 에디터를 엽니다.\n<br>\n2. **Function** 옆의 **[+]** 버튼을 클릭합니다. **New**(사용자 지정 함수) 외에는 모두 기본 제공되는 이벤트 함수입니다. 필요에 따라 함수를 추가합니다.\n![2](https://mod-file.dn.nexoncdn.co.kr/bbs/16370612894139b23c38d3a884725832fe814dbe7be63.png \"2\")\n![3](https://mod-file.dn.nexoncdn.co.kr/bbs/163706129949446ade8e045fc4743a36f98f922e244da.png \"3\")\n\n# 기본 이벤트 함수\n메이플스토리 월드에서 제공하는 이벤트 함수는 기본적으로 서버에서 호출합니다.\n크리에이터의 의도에 따라 호출 공간을 다르게 설정할 수 있습니다.\n![4](https://mod-file.dn.nexoncdn.co.kr/bbs/1665647356908d5c12958fef64370944c14f7d521bce3.png \"4\")\n\n이제 함수를 좀 더 자세히 살펴봅시다.\n\n### OnInitialize\n`OnBeginPlay` 함수가 호출되기 전, 엔티티와 컴포넌트가 생성된 후에 1회 호출되는 함수입니다.\n단, `OnInitialize` 함수는 엔티티의 컴포넌트가 생성되기 전에 호출될 수 있습니다. 그러므로 `OnInitialize` 함수에서 다른 컴포넌트 또는 엔티티 참조 시 **nil**을 받아올 가능성이 있습니다.\n```lua\nvoid OnInitialize()\n{\n    local myEntity = self.Entity      \n    --자기 자신이 적용된 엔티티 참조 가능\n    --콘솔 창에 myEntity의 이름과 \"Hello MapleStory Worlds!\" 출력\n    log(myEntity.Name..\"Hello MapleStory Worlds\")\n\n    --아래와 같이 OnInitialize 내부에서 다른 엔티티나 컴포넌트의 참조는 추천하지 않음\n    local otherComponent = myEntity.컴포넌트 이름      --nil 일 가능성 있음\n    local anotherEntity = _EntityService:GetEntityByPath(\"엔티티 경로\")  --다른 엔티티 참조. nil 일 가능성 있음\n}\n```\n\n### OnBeginPlay\n본격적으로 로직이 시작되는 시점(`OnInitialize` 함수 호출 이후, `OnUpdate` 호출 직전)에 1회 호출되는 함수입니다.\n엔티티의 `OnBeginPlay` 함수는 다른 엔티티와 컴포넌트가 모두 생성된 뒤에 호출됩니다. 동적으로 생성된 엔티티도 해당 엔티티의 컴포넌트가 모두 생성된 후에 `OnBeginPlay` 함수가 호출됩니다. 그러므로 `OnInitialize` 함수와는 달리 `OnBeginPlay` 함수는 다른 엔티티 및 컴포넌트의 참조가 보장됩니다.\n```lua\nvoid OnBeginPlay()\n{\n    local myEntity = self.Entity    -- 자기 자신이 적용된 엔티티 참조 가능.\n    log(myEntity.Name..\"Hello MapleStory Worlds\")    -- 콘솔 창에 myEntity의 이름과 \"Hello MapleStory Worlds!\" 출력\n     \n    --OnInitialize와는 달리 아래와 같이 다른 엔티티, 다른 컴포넌트의 참조가 보장됨\n    local otherComponent = myEntity.컴포넌트 이름\n    local otherEntity = _EntityService:GetEntityByPath(\"엔티티 경로\")\n    local otherEntityComponent = otherEntity :GetComponent(\"컴포넌트 이름\")\n}\n```\n<br>\n하지만 각 컴포넌트 간의 `OnBeginPlay` 함수 호출 순서는 보장되지 않습니다. 그러므로 특정 컴포넌트에서 `OnBeginPlay` 함수로 설정한 값을 받아오면 제대로 작동하지 않을 가능성이 있습니다.\n예를 들어 봅시다.\n* **컴포넌트 A**에서 **프로퍼티 B**를 <span style=\"color: #dc9656\">**\" \"**</span>로 정의합니다. 그리고 `OnBeginPlay` 함수에서 **프로퍼티 B**를 <span style=\"color: #dc9656\">**\"Hello\"**</span>로 설정합니다.\n* **컴포넌트 C**의 `OnBeginPlay` 함수에서 **프로퍼티 B**를 참조합니다.\n* 이때 <span style=\"color: #dc9656\">**\"Hello\"**</span>가 아닌 <span style=\"color: #dc9656\">**nil**</span>을 받아올 수도 있습니다.\n```lua\n-- ComponentA\nProperty: \n[Sync]\nstring B = \"\"\n\nMethod: \n[server only]\nvoid OnBeginPlay()\n{\n    self.B = \"Hello\"\n    log(self.B)\n}\n\n-- ComponentC    \nProperty: \n\nMethod: \n[Server Only]\nvoid OnBeginPlay()\n{\n    local myEntity = self.Entity\n    local componentA = myEntity.ComponentA\n    log(componentA.B)   \n    --ComponentA와 ComponentC의 OnBeginPlay 중 무엇이 먼저 호출될지 모르므로, 콘솔 창에 nil이 출력될 수 있음.\n}\n```\n<br>\n따라서 다른 컴포넌트의 `OnBeginPlay` 함수에서 **컴포넌트 A**의 프로퍼티를 참조해야 한다면, 다음과 같이 `OnInitialize` 함수를 활용해 봅시다.\n```lua\n-- ComponentA\nProperty: \n[Sync]\nstring B = \"\"\n\nMethod: \n[server only]\nvoid OnInitialize()\n{\n    self.B = \"Hello\"\n    log(self.B)\n}\n\n-- ComponentC\nProperty: \n\nMethod: \n[Server Only]\nvoid OnBeginPlay()\n{\n    local myEntity = self.Entity\n    local componentA = myEntity.ComponentA\n    log(componentA.B)   \n    -- ComponentA에서 OnInitialize를 통해 값을 할당했으므로, 콘솔 창에 \"Hello\"가 출력\n}\n```\n\n### OnUpdate\n`OnBeginPlay` 함수 호출 이후, 프레임마다 호출되는 함수입니다.\n따라서 프레임별로 엔티티 위치, 상태, 동작을 변경하고 싶다면 `OnUpdate` 함수에 스크립트를 작성합니다.\n매개 변수로 **delta**를 사용하며, 이전 프레임에 걸린 시간 값(단위: 초)을 받습니다.\n**delta**를 활용하여 프레임 단위 구현을 할 수 있고, 특정 시간마다 액션을 제어할 수 있습니다.\n```lua\nvoid OnUpdate(number delta)\n{\n    if self._T.Time == nil then self._T.Time = 0 end\n    self._T.Time = self._T.Time + delta\n     \n    --3초마다 Console 창에 Hello MapleStory Worlds를 출력\n    if self._T.Time >= 3 then\n        self._T.Time = 0\n        log(\"Hello MapleStory Worlds\")\n    end\n}\n```\n\n### OnEndPlay\n`OnDestroy` 함수와 함께 엔티티가 제거되는 시점에 1회 호출되는 함수입니다.\n다만 `OnEndPlay` 함수가 완료된 후에도 엔티티는 제거되지 않고 유효한 상태입니다.\n`OnEndPlay` 함수가 호출된 이후, `OnDestroy` 함수가 호출됩니다.\n```lua\nvoid OnEndPlay()\n{\n    log(\"OnEndPlay!!\")\n    -- Console Result\n    -- OnEndPlay!!\n}\n```\n\n### OnDestroy\n엔티티가 제거되는 시점에 1회 호출되는 함수입니다. `OnEndPlay` 함수 이후 호출됩니다. \n`OnEndPlay` 함수와는 달리, `OnDestroy` 함수 완료 뒤에는 엔티티가 제거됩니다.\n```lua\nvoid OnDestroy()\n{\n    log(\"OnDestroy!!\")\n    -- Console Result\n    -- OnDestroy!!\n}\n```\n<br>\n> <span style=\"color: #585858\">**더 알아보기**\n> 위에 설명한 `OnInitialize` 함수에서 `OnDestroy` 함수까지 실행 순서는 다음과 같습니다.\n> ![5](https://mod-file.dn.nexoncdn.co.kr/bbs/16352483627843dbf0389a0b64bf1beb7388ea89672e4.png{\"width\":\"350px\"} \"5\")</span>\n\n### OnMapEnter\n`OnBeginPlay`가 엔티티가 생성될 때마다 호출되는 함수라면, `OnMapEnter`는 엔티티가 맵에 입장하거나, 맵에 생성될 때마다 호출되는 함수입니다. 따라서 맵을 이동할 때마다 초기화해야 하는 엔티티에 사용하면 좋습니다.\n\n`OnMapEnter` 함수를 호출하면 입장한 맵의 엔티티가 매개 변수로 넘어옵니다.\n플레이어가 월드에 진입했을 때 `OnInitialize` 함수나 `OnBeginPlay` 함수를 활용해 초기화하는 것처럼, 플레이어가 특정 맵에 진입했을 때는 `OnMapEnter` 함수를 사용해 필요한 처리를 할 수 있습니다.\n\n다음은 `OnMapEnter` 함수를 활용하여 map01에 입장할 때마다 플레이어의 크기가 커지도록 구현한 예시입니다.\n```lua\nvoid OnMapEnter(Entity enteredMap)\n{\n    --map01에 입장할 때마다 플레이어 크기가 커짐\n    if enteredMap.Name == \"map01\" then\n        local myPlayer = self.Entity\n        local transform = myPlayer.TransformComponent\n        local scale = transform.Scale\n        scale.x = scale.x + 1\n        scale.y = scale.y + 1\n        transform.Scale = scale\n    end\n}\n```\n\n\n#### OnBeginPlay와 OnMapEnter 차이\n\n예를 들어, 내 플레이어 엔티티가 **map01에서 map02로 이동**했다고 가정합니다. 이때 내 플레이어 엔티티의 스크립트 컴포넌트에 `OnMapEnter` 함수가 있었다면, map02로 이동할 때 내 플레이어 엔티티의 `OnMapEnter` 함수가 호출됩니다. 그런데 내 플레이어뿐만 아니라 다른 플레이어의 `OnMapEnter` 함수도 호출되는 것을 볼 수 있습니다. 클라이언트 상에서 보자면, 현재 내가 존재하는 맵에 다른 플레이어 엔티티가 생성된 것과 마찬가지이기 때문입니다.\n\n하지만 서버상에서는 내 플레이어 엔티티가 map01에서 map02로 이동한다 해도, 원래 map02에 있던 다른 플레이어 엔티티가 새롭게 생기는 것은 아닙니다. 다른 플레이어 엔티티는 내 플레이어가 해당 월드에 진입한 순간부터 이미 존재했던 것입니다. 서버상의 생성은 해당 월드에 최초 진입하는 순간에 이루어지기 때문에, 서버상의 `OnBeginPlay` 함수는 내 플레이어가 **월드에 진입하여 엔티티들이 생성되는 단 한 번만 호출**됩니다.\n\n이와는 달리 `OnMapEnter` 함수는 엔티티가 **맵을 이동할 때마다 호출**됩니다. 이는 클라이언트뿐만 아니라 서버 상에서도 동일하게 작동하기 때문에 플레이어 엔티티가 맵을 이동할 때마다 `OnMapEnter` 함수가 호출되는 것입니다. 이와 같은 차이점을 이해하고 용도에 맞게 `OnBeginPlay` 함수와 `OnMapEnter` 함수를 사용해야 합니다.\n\n### OnMapLeave\n`OnMapEnter` 함수와 반대로 엔티티가 맵에서 퇴장할 때, 혹은 맵에 제거될 때마다 호출되는 함수입니다.\n`OnMapEnter` 함수처럼 맵을 이동할 때마다 초기화가 필요한 엔티티에 활용하면 좋습니다.\n\n`OnMapLeave` 함수를 호출하면 퇴장한 맵의 엔티티가 매개 변수로 넘어옵니다.\n다음은 `OnMapLeave` 함수를 활용하여 map01에서 퇴장할 때마다 플레이어의 크기가 작아지도록 구현한 예시입니다.\n```lua\nvoid OnMapLeave(Entity leftMap)\n{\n    --map01에서 퇴장할 때마다 플레이어 크기가 작아짐\n    if leftMap.Name == \"map01\" then\n        local myPlayer = self.Entity\n        local transform = myPlayer.TransformComponent\n        local scale = transform.Scale\n        scale.x = scale.x - 1\n        scale.y = scale.y - 1\n        transform.Scale = scale\n    end\n}\n```\n<br>\n### OnSyncProperty\n서버에서 변경된 값이 클라이언트로 동기화될 때 클라이언트에서 호출되는 함수입니다.\n`OnSyncProperty` 함수를 호출하면 동기화된 프로퍼티의 이름과 값이 매개 변수로 넘어옵니다.\n프로퍼티 동기화 설정을 **None**으로 하면 동기화가 이루어지지 않으므로 `OnSyncProperty` 함수는 호출되지 않습니다.\n```lua\nProperty: \n[Sync]\nnumber HP = 100\n[Sync]\nnumber MP = 100\n \nMethod: \n[Client Only]\nvoid OnSyncProperty(string name, any value) --name : 프로퍼티 이름, value : 변경된 프로퍼티 값\n{\n    if name == \"HP\" then\n        if self.HP == value then \n            log(\"동기화가 완료된 시점에 호출되므로, 이 로그가 콘솔 창에 출력됩니다.\")\n            return \n        end\n        \n        if value > 0 then \n            return \n        end\n        \n        -- HP 값이 0 이하일 때의 처리를 추가합니다.\n        \n    elseif name == \"MP\" then\n        if self.MP == value then\n            log(\"동기화가 완료된 시점에 호출되므로, 이 로그가 콘솔 창에 출력됩니다.\")\n        end\n        \n        if value > 0 then \n            return \n        end\n        \n        -- MP 값이 0 이하 일 때의 처리를 추가합니다.   \n        \n    end\n}\n```"
+  },
+  "upper": [
+    {
+      "id": 1,
+      "categoryContent": {
+        "id": 4,
+        "language": "KO",
+        "title": "가이드"
+      },
+      "urlPath": "docs"
+    },
+    {
+      "id": 19,
+      "parentId": 1,
+      "categoryContent": {
+        "id": 35,
+        "language": "KO",
+        "title": "기본 제작 가이드"
+      }
+    },
+    {
+      "id": 723,
+      "parentId": 19,
+      "categoryContent": {
+        "id": 1436,
+        "language": "KO",
+        "title": "시작하기"
+      }
+    },
+    {
+      "id": 24,
+      "parentId": 723,
+      "categoryContent": {
+        "id": 45,
+        "language": "KO",
+        "title": "스크립트 이해"
+      }
+    }
+  ]
+}

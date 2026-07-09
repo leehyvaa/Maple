@@ -1,0 +1,72 @@
+{
+  "capturedAt": "2026-07-09T18:55:06.486Z",
+  "node": {
+    "id": 1146,
+    "parentId": 1147,
+    "order": 4,
+    "title": "스킬 재생하기",
+    "categoryContent": {
+      "id": 2281,
+      "language": "KO",
+      "title": "스킬 재생하기"
+    },
+    "isExistChild": false,
+    "isInitialOpen": false,
+    "urlPath": null,
+    "depth": 3,
+    "navPath": [
+      "응용 제작 가이드",
+      "UI에서 아바타 애니메이션 재생하기",
+      "스킬 재생하기"
+    ],
+    "sourceUrl": "https://maplestoryworlds-creators.nexon.com/ko/docs/?postId=1146"
+  },
+  "id": 1146,
+  "parentId": 1147,
+  "categoryContent": {
+    "id": 2281,
+    "language": "KO",
+    "title": "스킬 재생하기"
+  },
+  "content": {
+    "id": 19420,
+    "created": {
+      "at": 1757921918304
+    },
+    "modified": {
+      "at": 1763378111825
+    },
+    "language": "KO",
+    "info": "",
+    "content": "# 학습 과정 소개\n아바타가 공격 애니메이션을 재생하면, 스킬 이펙트 애니메이션을 UISkillEffectRenderer에 재생하도록 만들어 봅시다.\n![1](https://mod-file.dn.nexoncdn.co.kr/bbs/170865735856078f00d0158a941a2b7690fb497ec7e16.gif{\"width\":\"640px\"}  \"1\")\n \n# SkillDataStruct 만들기\n1. **Workspace - MyDesk - Create Scripts - Create StructType**을 눌러 새로운 **SkillDataStruct**를 추가합니다.\n2. **SkillRUID, SkillOffset, SkillDelay** 프로퍼티를 추가합니다.\n\n    ```lua\n    Property:\n    string SkillRUID = \"\"\n    Vector2 SkillOffset = Vector(0,0)\n    number SkillDelay = 0\n    ```\n    \n# UISkillEffectComponent 만들기\n1. **Workspace - MyDesk - Create Script - Create Component**를 선택해 새로운 **UISkillEffectComponent**를 만듭니다.\n2. **UISkillEffectRenderer**에 해당 컴포넌트를 추가합니다.\n3.  **RendererComponentRef, OriginalPosition, SkillDataStruct, ActivatedTimerID** 프로퍼티를 추가합니다.\n\n    ```lua\n    Property:\n    [None]\n    SpriteGUIRendererComponentRef RendererComponentRef = nil\n    [None]\n    Vector2 OriginalPosition = Vector2(0,0)\n    [None]\n    any SkillDataStruct = nil\n    [None]\n    number ActivatedTimerID = 0\n    ``` \n\n4. `PlaySkill()` 함수를 추가합니다. `TimerService`를 활용해 스킬 이펙트를 재생하도록 아래와 같이 작성합니다.\n\n    ```lua\n    Method:\n    [client only]\n    void PlaySkill ()\n    {\n        if self.SkillDataStruct == nil then \n        \tlog_error(\"invalid data, set valid skill first\") \n        \treturn \n        end\n        \n        if self.ActivatedTimerID ~= -1 then\n        \t_TimerService:ClearTimer(self.ActivatedTimerID)\n        \tself.ActivatedTimerID = -1\n        end\n    \n        _TimerService:SetTimerOnce(function() \n\n\t\tself.Entity.UITransformComponent.anchoredPosition = self.OriginalPosition + self.SkillDataStruct.SkillOffset     \t\t\n\t\tself.RendererComponentRef.Enable = true\n\t\tself.RendererComponentRef.ImageRUID = self.SkillDataStruct.SkillRUID\n\t\t\n\t\twait(0.1) \n\t\t\n\t\tself.RendererComponentRef.LocalScale = Vector2.one * 3 \n\n\t\tself.ActivatedTimerID = _TimerService:SetTimerOnce(function () \n\t\t\t\tself.RendererComponentRef.ImageRUID = nil\n\t\t\t\tself.RendererComponentRef.Enable = false \n\t\t\tend, 1)\n\t\t\t\n\t    end, self.SkillDataStruct.SkillDelay)\n    }\n    ```\n\n\n5. `OnBeginPlay()` 함수를 추가합니다. **SpriteGUIRendererComponent**가 있는지 없는지 판단하고, **OriginalPosition**을 설정하도록 아래와 같이 작성합니다.\n\n    ```lua\n    [client only]\n    void OnBeginPlay ()\n    {\n        if self.Entity.SpriteGUIRendererComponent == nil then \n        \tlog_error(\"skill dosen't have SpriteGUIRendererComponent\")\n        end\n        \n        self.RendererComponentRef = self.Entity.SpriteGUIRendererComponent\n        \n        if self.RendererComponentRef ~= nil then\n        \tself.RendererComponentRef.Enable = false\n        end\n        \n        self.OriginalPosition = self.Entity.UITransformComponent.anchoredPosition\n    }\n    ```\n\n# 스킬 호출\n1. **UISkillEffectComponent**에 `SetSkill()` 함수를 추가합니다.\n\n    ```lua\n    [client only]\n    void SetSkill (SkillDataStruct skillData)\n    {\n        self.SkillDataStruct = skillData\n    }\n    ```\n\n2. **UIAvatarPreviewComponent**에 **SkillEffect** 프로퍼티를 추가합니다.\n    ```lua\n    Property:\n    [None]\n    UISkillEffectComponentRef SkillEffect = /ui/UIGroup/UIAvatarPreview/UISkillEffectRenderer\n    ```\n\n3. **UIAvatarPreviewComponent**에서 `OnSelectButton()` 함수의 `self:SetAvatarAnimation(id, weaponRUID, is2handWeapon)` 위에 아래와 같이 `SetSkill(), PlaySkill()` 함수를 호출하도록 작성합니다.\n\n    ```lua\n    local skillData = SkillDataStruct()\n    skillData.SkillRUID = row:GetItem(\"skillRUID\")\n    skillData.SkillOffset = Vector2(\n        tonumber(row:GetItem(\"skillOffsetX\")),\n        tonumber(row:GetItem(\"skillOffsetY\"))\n    )\n    skillData.SkillDelay = row:GetItem(\"skillDelay\")\n    \n    self.SkillEffect:SetSkill(skillData)\n    self.SkillEffect:PlaySkill()\n    \n    self:SetAvatarAnimation(id, weaponRUID, is2handWeapon)\n    ```\n    \n3. **[시작]** 버튼을 눌러 스킬이 재생되는지 확인합니다."
+  },
+  "upper": [
+    {
+      "id": 1,
+      "categoryContent": {
+        "id": 4,
+        "language": "KO",
+        "title": "가이드"
+      },
+      "urlPath": "docs"
+    },
+    {
+      "id": 51,
+      "parentId": 1,
+      "categoryContent": {
+        "id": 99,
+        "language": "KO",
+        "title": "응용 제작 가이드"
+      }
+    },
+    {
+      "id": 1147,
+      "parentId": 51,
+      "categoryContent": {
+        "id": 2283,
+        "language": "KO",
+        "title": "UI에서 아바타 애니메이션 재생하기"
+      }
+    }
+  ]
+}

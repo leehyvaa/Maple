@@ -1,0 +1,82 @@
+{
+  "capturedAt": "2026-07-09T18:55:06.486Z",
+  "node": {
+    "id": 1134,
+    "parentId": 1131,
+    "order": 65535,
+    "title": "02_Player_Logic",
+    "categoryContent": {
+      "id": 2264,
+      "language": "KO",
+      "title": "02_Player_Logic"
+    },
+    "isExistChild": false,
+    "isInitialOpen": false,
+    "urlPath": null,
+    "depth": 4,
+    "navPath": [
+      "응용 제작 가이드",
+      "슈피겔만 게임 리메이크",
+      "00_ Player",
+      "02_Player_Logic"
+    ],
+    "sourceUrl": "https://maplestoryworlds-creators.nexon.com/ko/docs/?postId=1134"
+  },
+  "id": 1134,
+  "parentId": 1131,
+  "categoryContent": {
+    "id": 2264,
+    "language": "KO",
+    "title": "02_Player_Logic"
+  },
+  "content": {
+    "id": 19324,
+    "created": {
+      "at": 1757921918081
+    },
+    "modified": {
+      "at": 1763378105983
+    },
+    "language": "KO",
+    "info": "",
+    "content": "# MapEnterLogic\n플레이어가 맵을 이동하는 경우 호출하는 함수들을 모아둔 로직입니다.\nOnMapEnter 함수에서 해당 로직에 있는 함수들 중 이동한 맵에 맞는 함수를 호출합니다.\n#### Property\n\n| 실행제어 | 타입 | 이름 | 설명 |\n| --- | --- | --- | --- |\n| None | Entity (/ui/000_LoadingGroup) | loadingUI | 로딩 화면 UI입니다. |\n| None |Entity (/ui/001_LobbyGroup)  |  lobbyUI | 로비 그룹 UI입니다. |\n| None | Entity (/ui/002_IntroGroup) | introUI | 인트로 그룹 UI 입니다. |\n| None |Entity (/ui/003_InGameGroup) | ingameUI | 인게임 그룹 UI 입니다. |\n| None | Entity (/ui/004/004_OutroGroup) | outroUI |아웃트로 그룹 UI 입니다.  |\n| None | ComponentRef | ingameInfo | common에 있는 InGameInfo 컴포넌트입니다. ComponentRef는 InGameInfo 컴포넌트로 지정합니다. 값은 /common으로 지정합니다.|\n| None | ComponentRef| introManager | 인트로 맵에 있는 IntroManager 컴포넌트입니다. ComponentRef는 IntroManager 컴포넌트로 지정합니다. 값은 /maps/002_Intro으로 지정합니다.|\n\n#### Function\n\n| 실행제어 | 타입 | 이름 | 설명 |\n| --- | --- | --- | --- |\n| client | void | UISetting | 이동한 맵의 이름을 비교해 알맞은 UI를 Enable해주는 역할을 하는 함수입니다. |\n| server only | void | LobbyMapEnter | 이동한 맵이 로비 맵이라면 호출되며, 재화와 랭크 점수 값을 가져오고, 매칭 관련 UI를 세팅합니다. |\n| server only | void | IntroMapEnter |이동한 맵이 인트로 맵이라면 호출되며, 플레이어가 인트로 맵에 접속한 것을 체크하기 위해 inPlayerNum의 값을 1 올립니다. |\n| server only | void | InGameMapEnter | 이동한 맵이 인게임 맵이라면 호출되며, 게임 준비를 위한 플레이어 세팅을 위해`InGameManager:PlayerSetting()` 함수를 호출합니다. |\n| server only | void | OutroMapEnter | 이동한 맵이 아웃트로 맵이라면 호출되며, 게임의 결과에 따라 보상을 받도록`ingameInfo:GetGameReward()` 함수를 호출합니다. |\n| client | void | LoadingUISet | 로딩 화면 UI를 활성/비활성화하는 함수입니다. |\n\n\n# PlayerDataLogic\n플레이어의 재화와 랭크 데이터/UI를 관리하는 로직입니다.\n#### Property\n\n| 실행제어 | 타입 | 이름 | 설명 |\n| --- | --- | --- | --- |\n| None | Entity (/ui/001_LobbyGroup/Money/MoneyTxt) | moneyTxtUI | 로비 UI에서 사용하는 재화/랭크 점수의 값을 보여주는 텍스트 UI입니다. |\n| None | Entity (/ui/001_LobbyGroup/RankPoint/RankPointTxt)| rankPointTxtUI | 로비 UI에서 사용하는 재화/랭크 점수의 값을 보여주는 텍스트 UI입니다. |\n| None | boolean | getRewardMoneyCheck |게임 결과에 따라 재화 보상을 받았는지 체크하는 변수입니다.  |\n| None | boolean | getRewardRankPointCheck |게임 결과에 따라 랭크 점수 보상을 받았는지 체크하는 변수입니다.  |\n\n#### Function\n\n| 실행제어 | 타입 | 이름 | 설명 |\n| --- | --- | --- | --- |\n| server only | void | GetMoneyData | DB에서 플레이어의 재화를 가져오는 함수입니다. 가져온 재화값으로 가져오는 함수입니다. UI정보를 가져온 재화값으로 갱신합니다. |\n| server only | void | SetMoneyData | DB에서 플레이어의 재화를 가져와 매개변수 `addMoney`를 적용해 다시 데이터를 저장하는 합수입니다. UI 정보를 함께 갱신합니다. |\n| server only | void | GetRankPointData | DB에서 플레이어의 랭크 점수를 가져오는 함수입니다. |\n| server only | void | SetRankPointData| DB에서 플레이어의 랭크 점수를 가져오고, 변경된 랭크 점수를 다시 DB에 저장하는 함수입니다. |\n| client |  void | MoneyUIUpdate | 재화 UI를 갱신하는 함수입니다. |\n| client |  void | RankPointUIUpdate | 랭크 UI를 갱신하는 함수입니다. |\n| server only | void  | RankIn | 랭킹 등록 함수입니다. 변경된 랭크 점수, 플레이어 ID, 닉네임을 랭킹DB에 저장하고 UI 갱신용 함수를 호출합니다. |\n| server | void | RankUpdate | 저장한 랭킹 DB를 불러옵니다. DB의 점수를 내림차순으로 정렬해 랭킹 UI를 갱신하는 함수입니다. |"
+  },
+  "upper": [
+    {
+      "id": 1,
+      "categoryContent": {
+        "id": 4,
+        "language": "KO",
+        "title": "가이드"
+      },
+      "urlPath": "docs"
+    },
+    {
+      "id": 51,
+      "parentId": 1,
+      "categoryContent": {
+        "id": 99,
+        "language": "KO",
+        "title": "응용 제작 가이드"
+      }
+    },
+    {
+      "id": 1099,
+      "parentId": 51,
+      "categoryContent": {
+        "id": 2258,
+        "language": "KO",
+        "title": "슈피겔만 게임 리메이크"
+      }
+    },
+    {
+      "id": 1131,
+      "parentId": 1099,
+      "categoryContent": {
+        "id": 2260,
+        "language": "KO",
+        "title": "00_ Player"
+      }
+    }
+  ]
+}

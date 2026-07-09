@@ -1,0 +1,72 @@
+{
+  "capturedAt": "2026-07-09T18:55:06.486Z",
+  "node": {
+    "id": 1115,
+    "parentId": 1104,
+    "order": 7,
+    "title": "8. 상점 로직 만들기Ⅰ",
+    "categoryContent": {
+      "id": 2210,
+      "language": "KO",
+      "title": "8. 상점 로직 만들기Ⅰ"
+    },
+    "isExistChild": false,
+    "isInitialOpen": false,
+    "urlPath": null,
+    "depth": 3,
+    "navPath": [
+      "응용 제작 가이드",
+      "상점과 인벤토리",
+      "8. 상점 로직 만들기Ⅰ"
+    ],
+    "sourceUrl": "https://maplestoryworlds-creators.nexon.com/ko/docs/?postId=1115"
+  },
+  "id": 1115,
+  "parentId": 1104,
+  "categoryContent": {
+    "id": 2210,
+    "language": "KO",
+    "title": "8. 상점 로직 만들기Ⅰ"
+  },
+  "content": {
+    "id": 19544,
+    "created": {
+      "at": 1757921918681
+    },
+    "modified": {
+      "at": 1763378110649
+    },
+    "language": "KO",
+    "info": "",
+    "content": "# 상점 로직 작성\n1. **Workspace - MyDesk - Create Scripts - Create Logic**을 선택해 새로운 `Shop` 로직을 생성합니다.\n\n2. `Buy()`함수를 생성해 itemId에 해당하는 상품을 itemCount만큼 구매하고, 메소를 차감하도록 작성합니다.\n    ```lua\n    Method:\n    [server]\n    void Buy (string itemId, integer itemCount)\n    {\n        -- itemId에 해당하는 상품을 itemCount만큼 구매하고 메소를 차감합니다.\n        \n        local itemInfo = _Data.ItemTable[itemId]\n        \n        if itemInfo == nil then\n        \tlog_error(\"[Shop] (Buy) 아이템 Id 오류: \" .. itemId)\n        \treturn\n        end\n        \n        local totalPrice = itemInfo.Price * itemCount\n        \n        local customerUserId = senderUserId\n        local user = _UserService:GetUserEntityByUserId(customerUserId)\n        local inventory = user.SimpleInventory\n        local currMeso = inventory.Meso\n        \n        if inventory:HasSpaceFor(itemId, itemCount) == false then\n        \tlog_error(\"[Shop] (Buy) 인벤토리 공간이 부족합니다.\")\n        \treturn\n        end\n        \n        if currMeso < totalPrice then\n        \tlog (\"[Shop] (Buy) 메소가 부족합니다.\")\n        \treturn\n        end\n        \n        inventory:SetMeso(currMeso - totalPrice)\n        inventory:AddItem(itemId, itemCount)\n    }\n    ```\n\n3. `Sell()` 함수를 추가하고 매개변수 **inventorySlotIndex, itemCount**를 추가합니다.\ninventorySlotIndex에 있는 인벤토리 아이템을 itemCount만큼 판매하고 메소를 획득하도록 작성합니다. 이때 판매 가격은 구매 가격의 절반이 되도록 함께 작성합니다.\n    ```lua\n    [server]\n    void Sell (integer inventorySlotIndex integer itemCount)\n    {\n        -- inventorySlotIndex에 있는 인벤토리 아이템을 itemCount만큼 판매하고 메소를 획득합니다.\n        -- 구매 가격의 절반 가격으로 판매합니다.\n        \n        local customerUserId = senderUserId\n        local user = _UserService:GetUserEntityByUserId(customerUserId)\n        local inventory = user.SimpleInventory\n        \n        ---@type ItemStack\n        local itemStack = inventory.ItemStacks[inventorySlotIndex]\n        \n        if itemStack == nil then\n        \tlog_error(\"[Shop] (Sell) 아이템이 유효하지 않습니다.\")\n        \treturn\n        end\n        \n        if itemStack.Count < itemCount then\n        \tlog_error(\"[Shop] (Sell) 아이템 개수가 부족합니다.\")\n        \treturn\n        end\n        \n        ---@type ItemInfo\n        local itemInfo = _Data.ItemTable[itemStack.ItemId]\n        local totalPrice = math.floor(itemInfo.Price * 0.5) * itemCount\n        local currMeso = inventory.Meso\n        \n        inventory:SetMeso(currMeso + totalPrice)\n        inventory:RemoveItemAt(inventorySlotIndex, itemCount)\n    }\n    ```"
+  },
+  "upper": [
+    {
+      "id": 1,
+      "categoryContent": {
+        "id": 4,
+        "language": "KO",
+        "title": "가이드"
+      },
+      "urlPath": "docs"
+    },
+    {
+      "id": 51,
+      "parentId": 1,
+      "categoryContent": {
+        "id": 99,
+        "language": "KO",
+        "title": "응용 제작 가이드"
+      }
+    },
+    {
+      "id": 1104,
+      "parentId": 51,
+      "categoryContent": {
+        "id": 2215,
+        "language": "KO",
+        "title": "상점과 인벤토리"
+      }
+    }
+  ]
+}

@@ -1,0 +1,69 @@
+{
+  "capturedAt": "2026-07-09T18:55:06.486Z",
+  "node": {
+    "id": 947,
+    "parentId": 938,
+    "order": 4,
+    "title": "아이템 스크립트 작성하기",
+    "categoryContent": {
+      "id": 1884,
+      "language": "KO",
+      "title": "아이템 스크립트 작성하기"
+    },
+    "isExistChild": false,
+    "isInitialOpen": false,
+    "urlPath": null,
+    "depth": 3,
+    "navPath": [
+      "응용 제작 가이드",
+      "몬스터 사냥과 아이템 획득",
+      "아이템 스크립트 작성하기"
+    ],
+    "sourceUrl": "https://maplestoryworlds-creators.nexon.com/ko/docs/?postId=947"
+  },
+  "id": 947,
+  "parentId": 938,
+  "categoryContent": {
+    "id": 1884,
+    "language": "KO",
+    "title": "아이템 스크립트 작성하기"
+  },
+  "content": {
+    "id": 20080,
+    "created": {
+      "at": 1763614987615
+    },
+    "language": "KO",
+    "info": "![custom](https://img.shields.io/static/v1?label=학습권장대상&message=Lv.2&color=orange \"학습 권장 대상은 레벨2입니다.\") ![custom](https://img.shields.io/static/v1?label=학습예상시간&message=20분&color=green \"학습 예상 시간은 20분입니다.\")",
+    "content": "# 학습 과정 소개\n> <span style=\"color: #585858\">본 가이드는 아래의 순서로 이어지는 과정입니다.\n> 1편. [몬스터를 스폰해보자](/docs?postId=204{\"target\":\"_self\"})\n> 2편. [몬스터 드롭 아이템과 인벤토리 UI 만들기](/docs?postId=943{\"target\":\"_self\"})\n> 3편. [인벤토리 스크립트 작성하기](/docs?postId=942{\"target\":\"_self\"})\n> 4편. [인벤토리 UI 스크립트 작성하기](/docs?postId=946{\"target\":\"_self\"})\n> **▶ 5편.** [**아이템 스크립트 작성하기**](/docs?postId=947{\"target\":\"_self\"})</span>\n\n지난 시간에 이어 이번 과정에서는 몬스터가 드롭할 아이템 관련 스크립트를 작성해 보겠습니다.\n\n# 아이템 스크립트\n아이템 스크립트에서는 아래 내용들을 처리할 것입니다.\n* 몬스터가 드롭할 아이템의 정보 설정\n* 드롭된 아이템에 캐릭터가 닿았을 때 캐릭터의 인벤토리에 아이템을 넣음\n* 아이템이 시각적으로 자연스럽게 드롭되는 모습 연출\n\n<br>\n아래의 순서대로 진행해 봅시다.\n<br>\n1. **Preset List**에서 원하는 아이템을 선택합니다. 어떤 아이템을 선택해도 상관없습니다. \n아이템의 콘텍스트 메뉴에서 **Add to Workspace**를 클릭합니다. \n그리고 이름을 <span style=\"color: #dc9656\">**Model_Item**</span>으로 변경합니다.\n    <br>\n2. <span style=\"color: #dc9656\">**Item**</span> 이라는 이름으로 새 스크립트 컴포넌트를 생성합니다. \n그리고 위에서 추가한 **Model_Item**에 **Item** 컴포넌트를 추가합니다.\n    <br>\n3. **Item** 스크립트를 열고 **Property**에 **number** 타입의 **ItemIndex**를 추가합니다.\n    ```lua\n    Property:\n    [Sync]\n    number ItemIndex = 0\n    ```\n    <br>\n4. 드롭되는 아이템 정보를 설정하기 위해 `InitItem()` 함수를 추가합니다. \n매개 변수로 **number** 타입의 **itemIndex**를 추가합니다. 이후 아래와 같이 내용을 작성합니다.\n    ```lua\n    void InitItem(number itemIndex)\n    {\n        self.ItemIndex = itemIndex\n        \n        -- 드롭된 아이템이 어떤 모습으로 보일지 스프라이트 설정\n        local sprite = self.Entity.SpriteRendererComponent\n        local itemDataSet = _DataService:GetTable(\"UserItemDataSet\")\n        local ruid = itemDataSet:GetRow(self.ItemIndex):GetItem(\"IconRUID\")\n        sprite.SpriteRUID = ruid\n    }\n    ```\n    <br>\n5. **Model_Item**의 프로퍼티 에디터에서 **TriggerComponent**를 추가합니다.\n    <br>\n6. **Item** 스크립트의 이벤트 핸들러에 **TriggerEnterEvent**를 추가하고 실행 공간을 **server only**로 설정합니다. 그리고 아이템 엔티티와 충돌한 엔티티(캐릭터)의 인벤토리를 받고, 인벤토리가 없으면 리턴하도록 처리합니다.\n이후 아이템 개수 변경 관련 처리를 위해 **LiteInventory** 스크립트 - `ModifyItem()` 함수를 호출한 후, 충돌한 아이템 엔티티는 더 이상 보이지 않도록 파괴합니다.\n\n    ```lua\n    [server only] [self]\n    HandleTriggerEnterEvent(TriggerEnterEvent event)\n    {\n        -- Parameters\n        local TriggerBodyEntity = event.TriggerBodyEntity\n        --------------------------------------------------------\n        --아이템 엔티티와 충돌한 엔티티의 인벤토리를 받고, 인벤토리가 없으면 리턴\n        local inventory = TriggerBodyEntity.LiteInventory\n        if inventory == nil then return end\n        \n        -- 아이템 개수 변경 처리를 위해 ModifyItem() 함수 호출\n        inventory:ModifyItem(self.ItemIndex, 1)\n        \n        -- 충돌한 아이템 엔티티는 파괴\n        self.Entity:Destroy()\n    }\n    ```\n\n# 몬스터 아이템 드롭\n몬스터가 죽을 때 아이템을 드롭하도록 처리합니다.\n\n1. **Monster** 스크립트를 엽니다.\n    <br>\n2. `Dead()` 함수의 기존 내용에 이어서 아래 내용을 추가합니다.\n이때 **Entry ID** 부분에는 **Model_Item**의 **Entry ID**를 복사 - 붙여 넣기 해야 합니다. **Model_Item**의 콘텍스트 메뉴에서 **Copy Entry ID** 클릭 후 **Entry ID** 부분에 붙여 넣기 합니다.\n\n    ```lua\n    -- 몬스터가 UserItemDataSet에서 설정한 아이템을 무작위로 떨어뜨리게 처리\n    local itemCount = _DataService:GetTable(\"UserItemDataSet\"):GetRowCount()\n    \n    local index = _UtilLogic:RandomIntegerRange(1,itemCount)\n    -- Model_Item의 Entry ID를 복사하여 \"Entry ID\" 부분에 붙여 넣기\n    local itemEntity = _SpawnService:SpawnByModelId(\"Entry ID\", \"Item\", self.Entity.TransformComponent.WorldPosition, self.Entity.Parent)\n    itemEntity.Item:InitItem(index)\n    ```\n    <br>\n \n# 아이템 드롭 연출\n1. **Model_Item**에 **TweenFloatingComponent**를 추가합니다. 각 프로퍼티는 아래와 같이 설정합니다.\n    ![tween](https://mod-file.dn.nexoncdn.co.kr/bbs/167211880171701aca471f6134260a22ab98b6c4a145c.png \"tween\")\n    <br>\n2. **Item** 스크립트를 열고 **number** 타입의 새 프로퍼티 **DropTweenTime**을 추가합니다.\n    ```lua\n    Property:\n    [Sync]\n    number ItemIndex = 0\n    \n    -- 추가\n    [Sync]\n    number DropTweenTime = 0.8\n    ```\n    <br>\n3. `OnBeginPlay()` 함수를 추가하고 실행 공간은 **사용하지 않음**을 선택합니다. \n클라이언트와 서버에서 각각 필요한 일을 처리할 수 있도록 `OnBeginPlayClient()`와 `OnBeginPlayServer()`를 호출합니다.\n    ```lua\n    void OnBeginPlay()\n    {\n        if self:IsClient() then\n          \tself:OnBeginPlayClient()\n        else\n        \tself:OnBeginPlayServer()\n        end\n    }\n    ```\n    <br>\n4. `OnBeginPlayClient()` 함수를 추가하고 아래와 같이 내용을 작성합니다. \n아이템이 드롭될 때 위로 한번 붕 떴다가 내려오는 연출이 나오도록 설정합니다.\n    ```lua\n    void OnBeginPlayClient()\n    {\n        -- Tween\n        local totalTweenTime = self.DropTweenTime\n        local jumpHeight = 1.1\n        -- 아이템 드롭될 때 jumpHeight 만큼 위로 한번 붕 뜨도록 함\n        local tween = _TweenLogic:MoveOffset(self.Entity, Vector2(0, jumpHeight), totalTweenTime / 2, EaseType.QuadEaseOut)\n        -- 올라간 만큼 내려오도록 함\n        tween:SetOnEndCallback(function() \n        \tlocal tween2 = _TweenLogic:MoveOffset(self.Entity, Vector2(0, -jumpHeight), totalTweenTime / 2, EaseType.QuadEaseIn) \n        \ttween2:SetOnEndCallback(function() self.Entity.TweenFloatingComponent.Enable = true end)\n        end)\n    }\n    ```\n    <br>\n5. `OnBeginPlayServer()` 함수를 추가하고 아래와 같이 내용을 작성합니다. \n아이템이 위로 한번 붕 떴다가 떨어지는 연출이 나오는 동안은 캐릭터에 닿아도 인벤토리에 들어가지 않도록 합니다. 연출이 끝나면 TriggerComponent를 활성화하여 캐릭터와 닿았을 때 인벤토리에 들어가도록 합니다.\n    ```lua\n    void OnBeginPlayServer()\n    {\n        -- Tween이 끝난 후에 TriggerComponent 활성화\n        _TimerService:SetTimerOnce(function() self.Entity.TriggerComponent.Enable = true end, self.DropTweenTime + 0.1) \n    }\n    ```\n    <br>\n6. ![start](https://mod-file.dn.nexoncdn.co.kr/storage/icons/tool/icon_play.png \"start\") **[시작]** 버튼을 누른 뒤 테스트해 봅시다. \n몬스터 스폰, 처치 시 아이템 드롭, 아이템을 획득하고 인벤토리에 저장하는 일련의 과정이 잘 진행되는지 확인합니다.\n![game](https://mod-file.dn.nexoncdn.co.kr/bbs/1672128051320c8efeb0f27e4436bb7cc30156f965407.gif \"game\")\n\n# 전체 스크립트\n지금까지 작성한 스크립트를 확인해 봅시다.\n\n## Item 스크립트\n```lua\nProperty:\n[Sync]\nnumber ItemIndex = 0\n[Sync]\nnumber DropTweenTime = 0.8\n\nMethod:\nvoid InitItem(number itemIndex)\n{\n    self.ItemIndex = itemIndex\n\n    local sprite = self.Entity.SpriteRendererComponent\n    local itemDataSet = _DataService:GetTable(\"UserItemDataSet\")\n    local ruid = itemDataSet:GetRow(self.ItemIndex):GetItem(\"IconRUID\")\n    sprite.SpriteRUID = ruid\n}\n\nvoid OnBeginPlay()\n{\n    if self:IsClient() then\n      \tself:OnBeginPlayClient()\n    else\n    \tself:OnBeginPlayServer()\n    end\n}\n\nvoid OnBeginPlayClient()\n{\n    local totalTweenTime = self.DropTweenTime\n    local jumpHeight = 1.1\n    local tween = _TweenLogic:MoveOffset(self.Entity, Vector2(0, jumpHeight), totalTweenTime / 2, EaseType.QuadEaseOut)\n    tween:SetOnEndCallback(function() \n    \tlocal tween2 = _TweenLogic:MoveOffset(self.Entity, Vector2(0, -jumpHeight), totalTweenTime / 2, EaseType.QuadEaseIn) \n    \ttween2:SetOnEndCallback(function() self.Entity.TweenFloatingComponent.Enable = true end)\n    end)\n}\n\nvoid OnBeginPlayServer()\n{\n    _TimerService:SetTimerOnce(function() self.Entity.TriggerComponent.Enable = true end, self.DropTweenTime + 0.1) \n}\n\nEvent Handler:\n[server only] [self]\nHandleTriggerEnterEvent(TriggerEnterEvent event)\n{\n    -- Parameters\n    local TriggerBodyEntity = event.TriggerBodyEntity\n    --------------------------------------------------------\n    local inventory = TriggerBodyEntity.LiteInventory\n    if inventory == nil then return end\n\n    inventory:ModifyItem(self.ItemIndex, 1)\n\n\n    self.Entity:Destroy()\n}\n```"
+  },
+  "upper": [
+    {
+      "id": 1,
+      "categoryContent": {
+        "id": 4,
+        "language": "KO",
+        "title": "가이드"
+      },
+      "urlPath": "docs"
+    },
+    {
+      "id": 51,
+      "parentId": 1,
+      "categoryContent": {
+        "id": 99,
+        "language": "KO",
+        "title": "응용 제작 가이드"
+      }
+    },
+    {
+      "id": 938,
+      "parentId": 51,
+      "categoryContent": {
+        "id": 1866,
+        "language": "KO",
+        "title": "몬스터 사냥과 아이템 획득"
+      }
+    }
+  ]
+}

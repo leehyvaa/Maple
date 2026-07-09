@@ -1,0 +1,69 @@
+{
+  "capturedAt": "2026-07-09T18:55:06.486Z",
+  "node": {
+    "id": 1376,
+    "parentId": 740,
+    "order": 5,
+    "title": "월드 유저 제재 관리",
+    "categoryContent": {
+      "id": 3570,
+      "language": "KO",
+      "title": "월드 유저 제재 관리"
+    },
+    "isExistChild": false,
+    "isInitialOpen": false,
+    "urlPath": null,
+    "depth": 3,
+    "navPath": [
+      "기본 제작 가이드",
+      "게임 서비스",
+      "월드 유저 제재 관리"
+    ],
+    "sourceUrl": "https://maplestoryworlds-creators.nexon.com/ko/docs/?postId=1376"
+  },
+  "id": 1376,
+  "parentId": 740,
+  "categoryContent": {
+    "id": 3570,
+    "language": "KO",
+    "title": "월드 유저 제재 관리"
+  },
+  "content": {
+    "id": 22665,
+    "created": {
+      "at": 1781061397538
+    },
+    "language": "KO",
+    "info": "![custom](https://img.shields.io/static/v1?label=학습권장대상&message=Lv.3&color=orange \"학습 권장 대상은 레벨3입니다.\") ![custom](https://img.shields.io/static/v1?label=학습예상시간&message=10분&color=green \"학습 예상 시간은 10분입니다.\")",
+    "content": "월드가 인기가 많아지고, 많은 이들이 플레이를 하다 보면 월드의 규칙을 위반하는 유저가 나타날 수 있습니다. 많은 유저가 즐겁게 월드를 즐길 수 있도록 크리에이터는 그 유저를 적절하게 제재해야 합니다.\n메이플스토리 월드에서는 월드 인사이트의 PlayerBan과 UserService의 메소드를 활용해 유저를 특정 기간 혹은 영구 제재할 수 있습니다.\n[월드 인사이트](https://maplestoryworlds-insight.nexon.com/worlds{\"target\":\"_blank\"})를 통해 유저 제재 시, 월드에서 제재된 상태의 유저가 메이플스토리 월드를 탈퇴 후 새롭게 가입했을 때 플랫폼에서 유저의 이전 제재 이력을 식별하고, 제재 유무를 자동으로 승계합니다.\n\n유저를 제재하고, 월드 입장을 제한하기 위해서는 2가지 작업이 모두 완료되어야 합니다.\n1. 월드 인사이트에서 제재할 유저 등록\n2. 해당 월드에서 제재 여부를 확인하는 스크립트 작성\n\n## 월드 인사이트 제재 등록\n유저를 제재하기 위해서는 유저의 User Id 혹은 프로필 코드가 필요합니다.\n\n### 제재 권한\n그룹 월드인 경우 **그룹장, 매니저**만이 제재 등록 및 해제, 제재 목록 조회가 가능합니다. 제재 현황의 Period는 아래 3가지 중 하나로 표시됩니다.\n- **Banned**: 현재 제재 중입니다.\n- **Scheduled**: 제재 예정입니다.\n- **Expired** : 제재가 종료되었습니다.\n\n### 단건 등록\n\n1. 월드 인사이트 - Player Ban - [**+ Register**] 버튼을 누릅니다.\n2. 팝업창에서 각 항목에 맞는 값을 입력합니다.\n![2](https://mod-file.dn.nexoncdn.co.kr/bbs/1779429047356782417c586b44a2ea88030b98828a4b6.png{\"width\":\"320px\"} \"2\")\n    - **Profile Code/User Id**: 제재할 플레이어의 식별자\n    - **Reason Key**: 제재 유저가 월드에 진입했을 때 나타날 제재 사유 키입니다. 스크립트에서 이 값을 Key로 사용합니다.\n    - **Start At** : 제재 시작일 입니다. 기본값은 현재 시각입니다.\n    - **End At** : 제재 종료일 입니다. 종료일을 설정하지 않으면 영구 제재됩니다. \n3. [**Register**] 버튼을 눌러 제재 유저를 등록합니다.\n\n### 대량 등록\n제재 유저가 많을 경우 CSV 파일을 활용해 일괄로 제재 유저를 등록할 수 있습니다. 등록/해제용 CSV는 특정 형식을 따라야 합니다. \n대량 등록을 하고 나면 Linked Profiles가 일단 Verifying 상태로 변합니다. 이는 기존에 제재를 등록했던 UserId나 profile code 중 연결되는 것이 있는지 탐색하는 과정입니다. Verifying은 최대 10분 정도 소요됩니다. Verifying 이후 연결된 UserId나 profile code가 있다면 Linked Profiles에 표시됩니다. 이때 연결된 User Id나 Profile code가 이미 서비스 탈퇴를 한 상태라면 Deactivated로 표시됩니다. 만약 방금 등록한 UserId나 Profile code가 유효하지 않다면 Invalid로 표시됩니다.\n\n1. [**Bulk**] 버튼을 누르고, CSV 파일을 다운로드 합니다.\n![0](https://mod-file.dn.nexoncdn.co.kr/bbs/17793428771993464cd1479804b05870b0c1d69628e0a.png{\"width\":\"320px\"} \"0\")\n2. CSV 파일 형식에 맞춰 제재 등록할 유저의 값을 입력합니다.\n3. CSV 파일을 추가하고, [**Upload**] 버튼을 누릅니다.\n4.  등록이 완료되면, **Linked Profiles**가 **Verifying** 상태가 됩니다. 10분 이내에 상태가 갱신됩니다.\n![2](https://mod-file.dn.nexoncdn.co.kr/bbs/17793328909721ee2bad0f73e4abc92bfb78fa70f7895.png{\"width\":\"840px\"} \"2\")\n    - **Verifying** : 제재 등록된 유저의 연결 프로필 및 기존 제재 여부를 확인 중인 상태\n    - **Deactivated** : 제재 등록된 유저가 서비스 탈퇴를 한 상태\n    - **Invalid** : 제재 등록된 유저의 UserId, ProfileCode가 유효하지 않은 상태\n\n#### CSV 예시\n| Action | PlayerIdentifyType | PlayerIdentifier | ReasonKey | StartTime | EndTime |\n| --- | --- | --- | --- | --- | --- |\n| REGISTER | ProfileCode | AAAAA | Default | 2026-04-30T07:00:00Z | 2026-05-30T07:00:00Z |\n| REGISTER | UserId | BBBBB | Scam | 2026-04-30T07:00:00Z |  |\n* **Action**: 현재 제재 상태를 의미합니다. \n    * **REGISTER**: 제재합니다.\n    * **UNREGISTER**: 제재를 해지합니다.\n* **PlayerIdentifyType**: 제재할 유저의 식별자 타입입니다. 2가지 중 하나를 선택해 입력합니다.\n    * **UserId**: 계정 고유의 UserId입니다.\n    * **ProfileCode**: 유저의 프로필 코드입니다.\n* **PlayerIdentifier**: 타입에 맞는 실제 유저 식별자 값입니다.\n* **ReasonKey**: 제재 사유입니다. 크리에이터가 직접 사유를 입력해야 합니다. 스크립트에서 이 값을 Key로 사용합니다.\n* **StartTime**: 제재 시작일입니다. 필수 입력 항목입니다.\n* **EndTime**: 제재 종료일 입니다. 종료일을 설정하지 않으면 영구 제재됩니다. \n\n## 월드 인사이트 제재 해제\n크리에이터의 월드 정책에 따라 특정 기간 동안만 유저를 제재할 경우 제재 해지 작업이 필요합니다.\n### 단건 해제\n1. 해제할 항목의 **휴지통** 버튼을 누릅니다.\n![3](https://mod-file.dn.nexoncdn.co.kr/bbs/1779342803306c58635df832d416f8eadbf69b27a750c.png{\"width\":\"450px\"} \"3\")\n2. 확인 버튼을 누르면 즉시 해당 유저의 제재가 해제됩니다.\n\n### 대량 해제\n제재 해제 유저가 많을 경우 CSV 파일을 활용해 일괄로 제재를 해제할 수 있습니다. 등록/해제용 CSV는 특정 형식을 따라야 합니다.  대량으로 제재를 해제할 경우 전체 해제까지 약 10분 정도 소요될 수 있습니다.\n1. **Bulk** 버튼 클릭 후 **Unregister** 선택\n2. CSV 파일에서 **Action** 항목을 **UNREGISTER**로 입력합니다.\n    | Action | PlayerIdentifyType | PlayerIdentifier | ReasonKey | StartTime | EndTime |\n    | --- | --- | --- | --- | --- | --- |\n    | UNREGISTER |  UserId | BBBBB | Scam | 2026-04-30T07:00:00Z |  |\n3. 작성한 CSV 파일을 업로드하고, [**Register**]를 눌러 등록합니다.\n\n> <span style=\"color: #7cafc2\">**Tip**\n> Linked Profiles가 Verifying 상태인 경우에는 제재를 해제할 수 없습니다. 상태 변경이 완료된 후에 제재를 해제해야 합니다.</span>\n## 월드에서 제재 처리\n월드 인사이트에서 제재를 등록한 후 크리에이터는 `[UserService](/apiReference/Services/UserService{\"target\":\"_blank\"})`의 메소드를 활용해 유저 입장 시점에 제재 여부를 확인하고 처리하는 스크립트를 작성해야 합니다.\n월드 인사이트 등록만으로는 유저의 입장이 자동으로 차단되지 않기 때문입니다.\n\n- `_UserService:IsUserBanned(string profileCode)`: 유저가 제재 대상인지 여부를 반환합니다.\n- `_UserService:GetUserBanReason(string profileCode)`: 유저의 제재 사유 키를 반환합니다.\n\n### 제재 처리 예제\n유저가 월드에 입장할 때 제재 여부를 확인하고, 제재 대상이라면 사유 메시지를 팝업으로 표시한 뒤 10초 후 월드에서 추방하는 예제입니다.\n1. 새로운 Logic을 생성합니다.\n2. 이름을 `BanGateLogic`으로 변경하고, 아래와 같이 작성합니다.\n    ```lua\n    Property:\n    number kickDelaySeconds = 10\n    \n    Method:\n    [client]\n    void ShowBanPopup(string message)\n    {\n        -- 제재 사유 메시지를 팝업 메시지로 표시합니다.\n        _UIPopup:Open(message, nil, nil)    \n    }\n    \n    Event Handler:\n    [server only] [service UserService]\n    HandleUserEnterEvent(UserEnterEvent event)\n    {\n        local profileCode = event.ProfileCode\n        local userId = event.UserId\n    \n        local isBanned = _UserService:IsUserBanned(profileCode)\n        if not isBanned then\n            return\n        end\n    \n        local key = _UserService:GetUserBanReason(profileCode)\n        local message = _BanReasonTable:GetMessage(key)\n        \n        -- 해당 유저 클라이언트에만 팝업을 전달합니다.\n        self:ShowBanPopup(message, userId)\n    \n        local delay = self.kickDelaySeconds\n        _TimerService:SetTimerOnce(function()\n            -- 팝업 메시지 표시 후 유저를 추방합니다.\n            _UserService:KickUser(userId, KickReason.WorldContent)   \n        end, delay)\n    }\n    ```\n\n3. 새로운 `BanReasonTable` Logic을 생성하고, 월드 인사이트의 Reason Key에 입력한 값에 맞는 메시지가 나올 수 있도록 아래와 같이 작성합니다.\n예제의 경우 Reason Key에 DEFAULT, CHEAT, ABUSE, PROFANITY를 사용했습니다.\n    \n    ```lua\n    Method:\n    string GetMessage(string key)\n    {\n        local reasons = {\n            [\"DEFAULT\"]   = \"운영 정책 위반으로 인해 월드 입장이 제한되었습니다.\",\n            [\"CHEAT\"]     = \"어뷰징/치트 사용이 확인되어 월드 입장이 제한되었습니다.\",\n            [\"ABUSE\"]     = \"다른 유저에게 피해를 준 행위가 확인되어 월드 입장이 제한되었습니다.\",\n            [\"PROFANITY\"] = \"비속어/욕설 사용이 확인되어 월드 입장이 제한되었습니다.\",\n        }\n    \n        if key == nil or key == \"\" then\n            return reasons[\"DEFAULT\"]\n        end\n    \n        local msg = reasons[key]\n        if msg == nil or msg == \"\" then\n            return reasons[\"DEFAULT\"]\n        end\n        return msg\n    }\n    ```"
+  },
+  "upper": [
+    {
+      "id": 1,
+      "categoryContent": {
+        "id": 4,
+        "language": "KO",
+        "title": "가이드"
+      },
+      "urlPath": "docs"
+    },
+    {
+      "id": 19,
+      "parentId": 1,
+      "categoryContent": {
+        "id": 35,
+        "language": "KO",
+        "title": "기본 제작 가이드"
+      }
+    },
+    {
+      "id": 740,
+      "parentId": 19,
+      "categoryContent": {
+        "id": 1470,
+        "language": "KO",
+        "title": "게임 서비스"
+      }
+    }
+  ]
+}

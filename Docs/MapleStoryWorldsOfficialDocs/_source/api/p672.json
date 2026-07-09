@@ -1,0 +1,72 @@
+{
+  "capturedAt": "2026-07-09T18:55:06.486Z",
+  "node": {
+    "id": 672,
+    "parentId": 550,
+    "order": 1,
+    "title": "여러 개의 카드 보여주기",
+    "categoryContent": {
+      "id": 1336,
+      "language": "KO",
+      "title": "여러 개의 카드 보여주기"
+    },
+    "isExistChild": false,
+    "isInitialOpen": false,
+    "urlPath": null,
+    "depth": 3,
+    "navPath": [
+      "응용 제작 가이드",
+      "카드 짝 맞추기",
+      "여러 개의 카드 보여주기"
+    ],
+    "sourceUrl": "https://maplestoryworlds-creators.nexon.com/ko/docs/?postId=672"
+  },
+  "id": 672,
+  "parentId": 550,
+  "categoryContent": {
+    "id": 1336,
+    "language": "KO",
+    "title": "여러 개의 카드 보여주기"
+  },
+  "content": {
+    "id": 19418,
+    "created": {
+      "at": 1757921918296
+    },
+    "modified": {
+      "at": 1763378110163
+    },
+    "language": "KO",
+    "info": "![custom](https://img.shields.io/static/v1?label=학습권장대상&message=Lv.3&color=orange \"학습 권장 대상은 레벨3입니다.\") ![custom](https://img.shields.io/static/v1?label=학습예상시간&message=30분&color=green \"학습 예상 시간은 30분입니다.\")",
+    "content": "하나의 카드를 보여주는 것에 성공했으니, 이제는 모든 카드를 켜줄 차례입니다.\n아래 그림과 같이 모든 카드가 나타나게 만들어 봅시다.\n\n![1](https://mod-file.dn.nexoncdn.co.kr/bbs/16710997421625b07c67d26324ca3bbe7830e31a6699e.gif \"1\")\n\n# 여러 개의 카드 보여주기\n하나의 카드가 잘 나타나는 걸 확인했으니 이제는 모든 카드를 모든 카드를 뒤섞어 보여줄 차례입니다. 이 과정에서 다양한 함수와 이전에 완성한 <span style=\"color: #dc9656\">**CardSet**</span> 데이터 셋을 활용합니다. [DataService](/apiReference/Services/DataService{\"target\":\"_self\"})를 참고하세요.\n\n1. <span style=\"color: #dc9656\">**Card**</span> 컴포넌트를 활용해 여러 개의 RUID 값을 가지고 올 수 있도록 프로퍼티를 추가합니다.\n\n    ```lua\n    Property:\n    [None]\n    string SpriteRUID = \"\"\n    ```\n\n2. <span style=\"color: #dc9656\">**CardBoard**</span> 컴포넌트의 `SetCards()`는 카드를 배치하는 역할을 하는 함수입니다. 이전에 작성한 내용을 삭제한 뒤 아래와 같이 작성합니다.\n카드를 테이블로 불러와 카드를 섞고, 섞은 카드 중 동일한 카드를 두 장씩 배치할 수 있게 작성합니다.\n    \n    ```lua\n    [client only]\n    void SetCards()\n    {\n        local deckTable = {}\n        local cardTable = {}\n        \n        local deckCount = _DataService:GetRowCount(\"CardSet\")\n        \n        for i = 1, deckCount do\n            local spriteRUID = _DataService:GetCell(\"CardSet\", i, 1)\n            table.insert(deckTable, spriteRUID)\n        end\n        \n        for i = 1, deckCount do\n        \n            -- 무작위로 deckCount 섞기\n            local randomIndex = _UtilLogic:RandomIntegerRange(1, deckCount)\n    \n            -- 첫 번째 카드와 무작위로 선택한 카드의 자리 바꾸기\n            local temp = deckTable[i] \n            deckTable[i] = deckTable[randomIndex] \n            deckTable[randomIndex] = temp \n        \n        end\n        \n        for i = 1, deckCount do\n            table.insert(cardTable, deckTable[i])\n        end \n    }\n    ```\n\n3. cardTable을 정보를 바탕으로 카드 엔티티를 생성할 수 있게 `CreateCardEntities()`를 수정해봅시다. \n\n\n4. `CreateCardEntities()` 함수에 새로운 매개 변수를 추가하고, table 타입의 매개 변수로 변경합니다.\n\n    ```lua\n    void CreateCardEntities (table cardTable)\n    ```\n\n5. `local cardModelId = \"Model_Card Entry ID\"`  를 찾고, 아랫줄에 다음과 같이 작성합니다.\n\n    ```lua\n   local cardCount = #cardTable\n   for i = 1, cardCount do\n        local spriteRUID = cardTable[i]\n   ```\n  \n6. `CreateCardEntities()` 함수에서 `local card = _SpawnService:SpawnByModelId(cardModelId, \"Card\", Vector3(0,0,0), self.CardSpawnRoot)`를 찾습니다. `\"Card\"` 부분을 `\"Card \" .. tostring(i)`로 변경하며 아래와 같이 작성합니다.\n\t\n    ```lua\n        local card = _SpawnService:SpawnByModelId(cardModelId, \"Card \" .. tostring(i), Vector3(0,0,0), self.CardSpawnRoot)\n        card.Card.SpriteRUID = spriteRUID\n        card.SpriteGUIRendererComponent.ImageRUID = spriteRUID\n    end \n    ```\n\n7. `CreateCardEntities()` 함수에 매개 변수를 추가했기에 이전에 CardBoard 컴포넌트의 `SetCards()`함수에서 호출한 `CreateCardEntities()`에도 매개 변수를 입력해야 합니다.\n\n    ```lua\n    self:CreateCardEntities(cardTable)\n    ```\n\n7. 시작을 눌러 카드가 모두 나타나는지 확인합니다.\n\n# 전체 스크립트\n\n#### CardBoard 컴포넌트\n```lua\nProperty:\n[None]\nEntity CardSpawnRoot = /ui/CardParirGameUi/UI_Board/UI_Blocks/UI_Block_Group\n\nMethod:\n[client only]\nVoid SetCards()\n{\n    local deckTable = {}\n    local cardTable = {}\n\n    local deckCount = _DataService:GetRowCount(\"CardSet\")\n    \n    \n    for i = 1, deckCount do\n    \tlocal spriteRUID = _DataService:GetCell(\"CardSet\", i, 1)\n    \ttable.insert(deckTable, spriteRUID)\n    end\n    \n    for i = 1, deckCount do\n    \tlocal randomIndex = _UtilLogic:RandomIntegerRange(1, deckCount)\n    \tlocal temp = deckTable[i]\n    \tdeckTable[i] = deckTable[randomIndex]\n    \tdeckTable[randomIndex] = temp\n    end\n    \n    for i = 1, deckCount do\n    \ttable.insert(cardTable, deckTable[i])\n    end\n    \n    self:CreateCardEntities(cardTable)\n}\n\n[client only]\nvoid CreateCardEntities(table cardTable)\n{\n    local cardModelId = \"Model_Card Entry ID\"\n    local cardCount = #cardTable\n    \n    for i = 1, cardCount do\n    \tlocal spriteRUID = cardTable[i]\n    \n        local card = _SpawnService:SpawnByModelId(cardModelId, \"Card \" .. tostring(i), Vector3(0,0,0), self.CardSpawnRoot)\n        \n        card.Card.SpriteRUID = spriteRUID\n        card.SpriteGUIRendererComponent.ImageRUID = spriteRUID\n    end \n}\n```\n\n#### Card 컴포넌트\n```lua\nProperty:\n[None]\nstring SpriteRUID = \"\"\n```"
+  },
+  "upper": [
+    {
+      "id": 1,
+      "categoryContent": {
+        "id": 4,
+        "language": "KO",
+        "title": "가이드"
+      },
+      "urlPath": "docs"
+    },
+    {
+      "id": 51,
+      "parentId": 1,
+      "categoryContent": {
+        "id": 99,
+        "language": "KO",
+        "title": "응용 제작 가이드"
+      }
+    },
+    {
+      "id": 550,
+      "parentId": 51,
+      "categoryContent": {
+        "id": 1095,
+        "language": "KO",
+        "title": "카드 짝 맞추기"
+      }
+    }
+  ]
+}
