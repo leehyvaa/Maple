@@ -1,0 +1,72 @@
+{
+  "capturedAt": "2026-07-09T22:40:32.951Z",
+  "node": {
+    "id": 1246,
+    "parentId": 1210,
+    "order": 65535,
+    "siblingIndex": 0,
+    "title": "UserService로 사용자 목록 관리하기: 모든 사용자를 한눈에 파악하는 방법",
+    "slug": "may-i-20",
+    "categoryContent": {
+      "id": 2428,
+      "language": "KO",
+      "title": "UserService로 사용자 목록 관리하기: 모든 사용자를 한눈에 파악하는 방법",
+      "summary": "#UserService #UserEntities #Users #월드인스턴스 #Room #DataStorage #Lua #비동기처리 #동기화 #게임서버 #클라이언트",
+      "imageUrl": "https://mod-file.dn.nexoncdn.co.kr/bbs/17343461169744b6c4ef5917e45c69e9b50f0c8946928.png"
+    },
+    "isExistChild": false,
+    "isInitialOpen": false,
+    "depth": 2,
+    "navPath": [
+      "May-I 아티클",
+      "UserService로 사용자 목록 관리하기: 모든 사용자를 한눈에 파악하는 방법"
+    ],
+    "urlPath": [
+      "may-i-article",
+      "may-i-20"
+    ],
+    "routePath": "/ko/resource/may-i-article/may-i-20",
+    "sourceUrl": "https://maplestoryworlds-creators.nexon.com/ko/resource/may-i-article/may-i-20"
+  },
+  "id": 1246,
+  "parentId": 1210,
+  "categoryContent": {
+    "id": 2428,
+    "language": "KO",
+    "title": "UserService로 사용자 목록 관리하기: 모든 사용자를 한눈에 파악하는 방법",
+    "summary": "#UserService #UserEntities #Users #월드인스턴스 #Room #DataStorage #Lua #비동기처리 #동기화 #게임서버 #클라이언트",
+    "imageUrl": "https://mod-file.dn.nexoncdn.co.kr/bbs/17343461169744b6c4ef5917e45c69e9b50f0c8946928.png"
+  },
+  "content": {
+    "id": 15477,
+    "created": {
+      "at": 1736928466865
+    },
+    "language": "KO",
+    "content": "*이 게시글은 기존 정보에 기반해 크리에이터에게 유용하도록 AI가 재구성한 내용입니다.*\n\n# UserService로 사용자 목록 관리하기: 모든 사용자를 한눈에 파악하는 방법\n\n> 게임 개발에서 사용자 목록을 관리하는 것은 필수적입니다. 특히, 여러 `월드 인스턴스`가 존재하는 환경에서는 더욱 그렇습니다. 이 글에서는 `UserService`를 활용해 사용자 목록을 효과적으로 조회하는 방법을 소개합니다.\n\n## UserService란 무엇인가요?\n\n`UserService`는 게임 서버와 클라이언트에서 사용자 목록을 관리하는 핵심 서비스입니다. 서버에서는 `Room` 기준으로, 클라이언트에서는 `Map` 기준으로 작동합니다. 이 서비스는 `UserEntities`와 `Users`라는 두 가지 주요 데이터를 제공합니다.\n\n- **UserEntities**: 사용자 엔티티 정보를 담고 있습니다.\n- **Users**: 사용자 ID, 닉네임, 프로필 코드 등의 정보를 제공합니다.\n\n## 월드 인스턴스와 Room의 이해\n\n`월드 인스턴스`는 최대 10명의 사용자를 수용할 수 있으며, 이를 초과하면 새로운 인스턴스가 생성됩니다. 각 `월드 인스턴스`는 `정적 룸`과 `인스턴스 룸`을 포함할 수 있습니다. 여러 인스턴스에 걸쳐 사용자 목록을 통합하려면 각 인스턴스의 사용자 정보를 집계해야 합니다.\n\n## 사용자 목록 조회 코드\n\n사용자 목록을 조회하는 코드는 다음과 같습니다. 이 코드는 `UserEntities`와 `Users`를 로그로 출력하여 사용자 정보를 확인할 수 있습니다.\n\n```lua\n-- 사용자 Entity를 가져옵니다.\nlog(\"UserEntities\", _UserService.UserEntities.Count)\nfor k, v in pairs(_UserService.UserEntities) do\n    log(k)\n    log(v)\nend\n\n-- 사용자 정보를 가져옵니다.\nlog(\"Users\", _UserService.Users.Count)\nfor k, v in pairs(_UserService.Users) do\n    log(k)\n    log(v)\n    log(v.UserId)\n    log(v.Nickname)\n    log(v.ProfileCode)\nend\n```\n\n## DataStorage 활용 및 주의사항\n\n`DataStorage`를 활용하여 사용자 데이터를 비동기적으로 집계할 수 있습니다. 그러나 이 작업은 비동기적으로 이루어지므로, 정확한 데이터를 얻기 위해서는 일정 시간마다 데이터를 취합해야 합니다.\n\n- **주의사항**: `DataStorage` 사용량에는 제한이 있으며, 이를 초과하지 않도록 관리해야 합니다.\n\n## 월드 인스턴스 간 통신 최적화\n\n`WorldInstanceSharedMemory`와 `DataStorage`를 활용하면 `월드 인스턴스` 간의 통신을 최적화할 수 있습니다. 비동기 데이터 전송과 `동기화`는 정확한 사용자 목록을 유지하는 데 중요합니다.\n\n## 결론 및 추가 자료\n\n`UserService`를 활용하여 사용자 목록을 관리하는 방법을 이해하면, 게임 내 사용자 경험을 크게 향상시킬 수 있습니다. 추가로 학습할 수 있는 자료는 다음 링크를 참고하세요:\n\n- [월드 인스턴스 개념](https://maplestoryworlds-creators.nexon.com/ko/docs?postId=984)\n- [DataStorage 사용량 제한](https://maplestoryworlds-creators.nexon.com/ko/docs?postId=1045)\n\n이 정보를 통해 사용자 목록을 관리하는 데 있어 더욱 효율적인 방법을 찾을 수 있기를 바랍니다."
+  },
+  "upper": [
+    {
+      "id": 3,
+      "categoryContent": {
+        "id": 6,
+        "language": "KO",
+        "title": "리소스"
+      },
+      "urlPath": "resource"
+    },
+    {
+      "id": 1210,
+      "parentId": 3,
+      "categoryContent": {
+        "id": 2392,
+        "language": "KO",
+        "title": "May-I 아티클",
+        "summary": "AI가 선별한 월드 제작 관련 유익한 정보를 제공합니다.\n",
+        "imageUrl": "https://mod-file.dn.nexoncdn.co.kr/bbs/1736904671104c67cbc32436e4b71bc706b5b50968ad5.png"
+      },
+      "urlPath": "may-i-article"
+    }
+  ],
+  "urlPath": "may-i-20"
+}

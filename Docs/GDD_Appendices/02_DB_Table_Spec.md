@@ -145,7 +145,7 @@
 
 | 테이블 | 주요 컬럼 | 설명 |
 |--------|-----------|------|
-| `combat_results` | `id`, `run_id`, `node_id`, `combat_type`, `participants_json`, `result_json`, `created_at` | 일반 몬스터, 파티 조우, 보스전 축약 결과 |
+| `combat_results` | `id`, `run_id`, `node_id`, `combat_type`, `combat_seed`, `engine_version`, `participants_json`, `initial_state_json`, `result_json`, `event_log_key`, `created_at` | 수동/자동 탐험이 공유하는 서버 전투 엔진 실행 결과 |
 | `boss_contributions` | `run_id`, `boss_node_id`, `party_id`, `damage_score`, `tank_score`, `heal_score`, `final_contribution` | 보스 공용 공략 기여도 |
 
 ## 연맹/최종 콘텐츠
@@ -161,4 +161,7 @@
 
 - 마스터 데이터(`skills`, `dungeons`, `monsters`, `drop_tables`)는 코드 배포와 분리 가능한 설정 데이터로 관리합니다.
 - 던전 실행 중 참조되는 캐릭터/장비/스킬은 원본을 직접 읽지 말고 `dungeon_run_snapshots`의 파견 당시 스냅샷을 기준으로 계산합니다.
+- 수동 탐험과 자동 탐험은 동일한 서버 권위 전투 엔진을 사용합니다. 자동 탐험 전용 승률/체력 손실 계산기는 별도로 두지 않습니다.
+- `combat_seed`는 던전 랜덤 시드와 전투 발생 순번에서 결정적으로 파생하고, `engine_version`과 함께 저장하여 같은 입력으로 결과를 재현할 수 있어야 합니다.
+- `event_log_key`는 이동, 타기팅, 평타, 스킬, 피해, 회복, 상태이상 등 전투 이벤트 로그를 가리킵니다. 작은 로그는 DB JSON으로 저장할 수 있고, 커지면 오브젝트 스토리지에 두고 키만 저장합니다.
 - 부상/보상/경험치에 영향을 주는 로그는 최소 7일간 상세 보관합니다.

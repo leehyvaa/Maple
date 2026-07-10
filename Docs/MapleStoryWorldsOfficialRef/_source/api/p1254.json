@@ -1,0 +1,72 @@
+{
+  "capturedAt": "2026-07-09T22:40:32.951Z",
+  "node": {
+    "id": 1254,
+    "parentId": 1210,
+    "order": 65535,
+    "siblingIndex": 8,
+    "title": "StateComponent:ChangeState 활용하기",
+    "slug": "may-i-3",
+    "categoryContent": {
+      "id": 2436,
+      "language": "KO",
+      "title": "StateComponent:ChangeState 활용하기",
+      "summary": "#StateComponent #ChangeState #StateType #Lua #Entity #이벤트핸들러 #상태전이 #게임개발 #SpriteRendererComponent #TimerService #SpawnService",
+      "imageUrl": "https://mod-file.dn.nexoncdn.co.kr/bbs/17343461169744b6c4ef5917e45c69e9b50f0c8946928.png"
+    },
+    "isExistChild": false,
+    "isInitialOpen": false,
+    "depth": 2,
+    "navPath": [
+      "May-I 아티클",
+      "StateComponent:ChangeState 활용하기"
+    ],
+    "urlPath": [
+      "may-i-article",
+      "may-i-3"
+    ],
+    "routePath": "/ko/resource/may-i-article/may-i-3",
+    "sourceUrl": "https://maplestoryworlds-creators.nexon.com/ko/resource/may-i-article/may-i-3"
+  },
+  "id": 1254,
+  "parentId": 1210,
+  "categoryContent": {
+    "id": 2436,
+    "language": "KO",
+    "title": "StateComponent:ChangeState 활용하기",
+    "summary": "#StateComponent #ChangeState #StateType #Lua #Entity #이벤트핸들러 #상태전이 #게임개발 #SpriteRendererComponent #TimerService #SpawnService",
+    "imageUrl": "https://mod-file.dn.nexoncdn.co.kr/bbs/17343461169744b6c4ef5917e45c69e9b50f0c8946928.png"
+  },
+  "content": {
+    "id": 15485,
+    "created": {
+      "at": 1736928466936
+    },
+    "language": "KO",
+    "content": "*이 게시글은 기존 정보에 기반해 크리에이터에게 유용하도록 AI가 재구성한 내용입니다.*\n\n# StateComponent:ChangeState 활용하기\n\n> 게임 개발에서 `StateComponent:ChangeState` 메서드를 활용하여 엔티티의 상태를 효과적으로 전환하는 방법을 알아봅니다. 다양한 상태 전환을 통해 게임의 몰입감을 높이고, 개발자가 보다 복잡한 상태 관리 시스템을 구현할 수 있도록 돕습니다.\n\n## 상태 전환의 기초 이해\n\n게임 엔티티의 상태 전환은 플레이어와 상호작용할 수 있는 다양한 이벤트를 생성하는 데 필수적입니다. `StateComponent`는 이러한 상태 전환을 관리하는 핵심 컴포넌트로, `ChangeState` 메서드를 통해 엔티티의 현재 상태를 다른 상태로 강제로 전환할 수 있습니다. 이를 통해 게임의 동적 요소를 극대화할 수 있습니다.\n\n## 예제 코드 구성\n\n플레이어의 공격에 따라 상태가 변하는 나무 상자를 만들어보겠습니다. 기본 상태인 `IDLE`, `DEAD`와 새로 추가된 `BROKEN` 상태를 사용합니다. 각 상태에 특정 애니메이션과 스프라이트를 연결하여 상태 변화를 명확히 표현합니다.\n\n```lua\n-- BrokenBox 상태 타입 생성\nProperty:\nboolean exitFlag = false\nnumber timerId = 0\n\nMethod:\nvoid OnEnter()\n{\n    self.exitFlag = false\n    self.timerId = _TimerService:SetTimerOnce(function() self.exitFlag = true end, 1.1)\n    local spriteRenderer = self.ParentComponent.Entity.SpriteRendererComponent\n    spriteRenderer.SpriteRUID = \"76815f621e354f57b5adb5b9faaf9eb3\"  -- BROKEN 상태의 RUID\n\n    _TimerService:SetTimerOnce(function() \n        _SpawnService:SpawnByModelId(\"model://4ac51a4c-ecf6-4ddf-b32a-516fc66234be\", \"Item\", self.ParentComponent.Entity.TransformComponent.Position + Vector3(0,0.12,0), self.ParentComponent.Entity.Parent) \n    end, 0.21) \n}\n\nboolean OnConditionCheck(string nextStateName)\n{\n    return self.exitFlag\n}\n\nvoid OnExit()\n{\n    self.ParentComponent.Entity.SpriteRendererComponent.SpriteRUID = \"b871399ae18d41c4b76c2ae79feefa7d\" -- IDLE 상태의 RUID\n    _TimerService:ClearTimer(self.timerId)\n}\n```\n\n## 상태 전환 로직에 대한 상세 설명\n\n위 코드에서 `OnEnter` 메서드는 `BROKEN` 상태에 진입했을 때의 동작을 정의합니다. 타이머를 설정하여 일정 시간이 지난 후 상태 전환이 가능하게 하고, 스프라이트를 `BROKEN` 상태에 맞게 변경합니다. `OnConditionCheck` 메서드는 상태 전환 조건을 설정하며, `OnExit` 메서드는 상태 초기화와 타이머 해제를 담당합니다.\n\n## 상태 전환의 시각적 효과 추가\n\n각 상태에 적합한 스프라이트와 애니메이션을 설정하여 게임의 몰입감을 높일 수 있습니다. `SpriteAnimPlayerEndEvent`를 활용하면 애니메이션 재생이 끝난 후의 처리 로직을 작성할 수 있습니다.\n\n```lua\n[self]\nHandleSpriteAnimPlayerEndFrameEvent (SpriteAnimPlayerEndFrameEvent event)\n{\n    if event.TotalFrameCount > 1 then\n        self.Entity.SpriteRendererComponent.Color.a = 0 \n    end\n}\n```\n\n## 최적화 및 테스트\n\n구현한 상태 전환 시스템을 최적화하고 테스트하는 과정이 필요합니다. 코드 최적화를 위해 불필요한 연산을 최소화하고, 테스트 플레이 상태에서 시스템의 동작을 검증하여 안정성을 높입니다.\n\n## 결론 및 추가 자료\n\n`StateComponent:ChangeState`를 활용하여 엔티티의 상태를 효과적으로 전환하는 방법을 살펴보았습니다. 이 방법을 통해 게임의 동적 요소를 강화할 수 있으며, 추가 학습을 위해 관련 자료를 참고하세요.\n\n관련 링크:\n- [엔티티의 상태 제어하기](https://maplestoryworlds-creators.nexon.com/ko/apiReference?postId=686)\n- [StateComponent](https://maplestoryworlds-creators.nexon.com/ko/apiReference?postId=363)"
+  },
+  "upper": [
+    {
+      "id": 3,
+      "categoryContent": {
+        "id": 6,
+        "language": "KO",
+        "title": "리소스"
+      },
+      "urlPath": "resource"
+    },
+    {
+      "id": 1210,
+      "parentId": 3,
+      "categoryContent": {
+        "id": 2392,
+        "language": "KO",
+        "title": "May-I 아티클",
+        "summary": "AI가 선별한 월드 제작 관련 유익한 정보를 제공합니다.\n",
+        "imageUrl": "https://mod-file.dn.nexoncdn.co.kr/bbs/1736904671104c67cbc32436e4b71bc706b5b50968ad5.png"
+      },
+      "urlPath": "may-i-article"
+    }
+  ],
+  "urlPath": "may-i-3"
+}

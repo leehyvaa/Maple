@@ -1,0 +1,72 @@
+{
+  "capturedAt": "2026-07-09T22:40:32.951Z",
+  "node": {
+    "id": 1261,
+    "parentId": 1210,
+    "order": 65535,
+    "siblingIndex": 15,
+    "title": "TouchReceiveComponent의 TouchArea를 런타임에서 시각화하는 법",
+    "slug": "may-i-6",
+    "categoryContent": {
+      "id": 2443,
+      "language": "KO",
+      "title": "TouchReceiveComponent의 TouchArea를 런타임에서 시각화하는 법",
+      "summary": "#TouchReceiveComponent #LineRendererComponent #런타임 #터치영역 #시각화 #디버깅 #Lua #컴포넌트 #이벤트핸들러 #TouchEvent",
+      "imageUrl": "https://mod-file.dn.nexoncdn.co.kr/bbs/17343461169744b6c4ef5917e45c69e9b50f0c8946928.png"
+    },
+    "isExistChild": false,
+    "isInitialOpen": false,
+    "depth": 2,
+    "navPath": [
+      "May-I 아티클",
+      "TouchReceiveComponent의 TouchArea를 런타임에서 시각화하는 법"
+    ],
+    "urlPath": [
+      "may-i-article",
+      "may-i-6"
+    ],
+    "routePath": "/ko/resource/may-i-article/may-i-6",
+    "sourceUrl": "https://maplestoryworlds-creators.nexon.com/ko/resource/may-i-article/may-i-6"
+  },
+  "id": 1261,
+  "parentId": 1210,
+  "categoryContent": {
+    "id": 2443,
+    "language": "KO",
+    "title": "TouchReceiveComponent의 TouchArea를 런타임에서 시각화하는 법",
+    "summary": "#TouchReceiveComponent #LineRendererComponent #런타임 #터치영역 #시각화 #디버깅 #Lua #컴포넌트 #이벤트핸들러 #TouchEvent",
+    "imageUrl": "https://mod-file.dn.nexoncdn.co.kr/bbs/17343461169744b6c4ef5917e45c69e9b50f0c8946928.png"
+  },
+  "content": {
+    "id": 15493,
+    "created": {
+      "at": 1736928467093
+    },
+    "language": "KO",
+    "content": "이 게시글은 기존 정보에 기반해 크리에이터에게 유용하도록 AI가 재구성한 내용입니다.\n\n# TouchReceiveComponent의 TouchArea를 런타임에서 시각화하는 법\n> 이 글에서는 `TouchReceiveComponent`의 `TouchArea`를 런타임에서 시각화하는 방법을 설명합니다. 메이플스토리 월드 환경에서 이 기능을 구현함으로써 터치 영역을 시각적으로 확인할 수 있게 됩니다.\n\n## TouchReceiveComponent 및 TouchArea의 이해\n`TouchReceiveComponent`는 엔티티가 터치 가능하도록 하여 터치 시 행동을 제어할 수 있게 해주는 컴포넌트입니다. 이 컴포넌트의 중요한 프로퍼티 중 하나인 `TouchArea`는 터치 영역의 크기를 정의합니다. 런타임에서 이 영역을 시각화하면 개발자는 터치 이벤트가 발생하는 정확한 위치를 쉽게 파악할 수 있습니다.\n\n## 런타임에서 터치 영역 시각화의 필요성\n런타임에서 `TouchArea`를 시각화하면, 개발자는 터치 이벤트의 정확한 위치를 직관적으로 확인할 수 있어 디버깅과 UI 개선에 큰 도움이 됩니다. 특히, 복잡한 UI가 있는 경우 터치 영역을 명확히 이해하는 것이 중요합니다.\n\n## 터치 영역 시각화 스크립트 작성 방법\n이제 `TouchReceiveComponent`의 `TouchArea`를 런타임에서 시각화하기 위한 스크립트를 작성하는 방법을 단계별로 설명합니다.\n\n### 1. 유틸리티 스크립트 생성\n먼저, `Create Logic Util`이라는 이름으로 유틸리티 스크립트를 생성합니다. 이 스크립트는 `플레인 텍스트 모드`로 작성되어야 하며, 다음과 같은 메서드를 포함합니다:\n\n```lua\nMethod:\n[server]\nvoid CreateLineRendererToTouchReceiveComponent(EntityRef targetEntity)\n{\n    if Environment:IsPublishedPlay() == true then\n        return\n    end\n\n    if targetEntity.TouchReceiveComponent == nil then\n        return\n    end\n\n    if targetEntity.SpriteRendererComponent == nil then\n        return\n    end\n\n    if targetEntity.LineRendererComponent ~= nil then\n        return\n    end\n\n    local ruid = targetEntity.SpriteRendererComponent.SpriteRUID\n\n    local maxWidth, maxHeight, maxPivotX, maxPivotY = _Util:GetSizeAndPivot(ruid)\n    local RectSize = Vector2(maxWidth, maxHeight) / 100\n    local Pivot = Vector2(maxPivotX, maxPivotY) / 100\n\n    local lineRenderer = targetEntity:AddComponent(\"LineRendererComponent\")\n    lineRenderer = targetEntity.LineRendererComponent\n\n    lineRenderer.Points:Clear()\n    lineRenderer.Loop = true\n\n    lineRenderer.Points:Add(LinePoint(Vector2(RectSize.x - Pivot.x, 0 - Pivot.y), Color(255, 255, 255, 0.9), 0.5))\n    lineRenderer.Points:Add(LinePoint(Vector2(RectSize.x - Pivot.x, RectSize.y - Pivot.y), Color(255, 255, 255, 0.9), 0.5))\n    lineRenderer.Points:Add(LinePoint(Vector2(0 - Pivot.x, RectSize.y - Pivot.y), Color(255, 255, 255, 0.9), 0.5))\n    lineRenderer.Points:Add(LinePoint(Vector2(0 - Pivot.x, 0 - Pivot.y), Color(255, 255, 255, 0.9), 0.5))\n}\n\nboolean IsAnimationClip(string ruid)\n{\n    local type = _ResourceService:GetTypeAndWait(ruid)\n    if type == ResourceType.AnimationClip then\n        return true\n    else\n        return false\n    end\n}\n\nany GetSizeAndPivot(string ruid)\n{\n    local IsAnimation = _Util:IsAnimationClip(ruid)\n    local maxWidth, maxHeight, maxPivotX, maxPivotY\n    if IsAnimation then\n        local anim = _ResourceService:LoadAnimationClipAndWait(ruid)\n        local frame = anim.Frames[1]\n        maxWidth = frame.FrameSprite.Width\n        maxHeight = frame.FrameSprite.Height\n        maxPivotX = maxWidth * frame.FrameSprite.Pivot.x\n        maxPivotY = maxHeight * frame.FrameSprite.Pivot.y\n    else\n        local sprite = _ResourceService:LoadSpriteAndWait(ruid)\n        maxWidth = sprite.Width\n        maxHeight = sprite.Height\n        maxPivotX = sprite.PivotPixel.x\n        maxPivotY = sprite.PivotPixel.y\n    end\n\n    return maxWidth, maxHeight, maxPivotX, maxPivotY\n}\n```\n\n### 2. LineRenderHelpComponent 생성 및 추가\n이벤트 핸들러를 설정하기 위해 `LineRenderHelpComponent`를 생성해야 합니다. 이 컴포넌트는 터치 이벤트가 발생할 때 터치 영역을 시각화하는 역할을 합니다.\n\n```lua\nEventHandler:\nHandleTouchEvent (TouchEvent event)\n{\n    _Util:CreateLineRendererToTouchReceiveComponent(self.Entity)\n}\n```\n\n### 3. 엔티티에 컴포넌트 추가\n마지막으로, 엔티티에 `LineRenderHelpComponent`와 `TouchReceiveComponent`를 추가합니다. 이렇게 하면 터치 시 해당 엔티티의 터치 영역이 시각화됩니다.\n\n## 잠재적 문제 및 해결책\n- **중복된 LineRendererComponent**: 이미 `LineRendererComponent`가 있는 경우 중복 생성되지 않도록 조건을 설정합니다.\n- **비공개 서버 환경**: `Environment:IsPublishedPlay()` 조건을 사용하여 퍼블리싱 서버에서는 작동하지 않도록 설정합니다.\n\n## 결론 및 추가 자료\n이제 `TouchReceiveComponent`의 `TouchArea`를 런타임에서 시각화할 수 있습니다. 이 방법은 UI 개발과 디버깅에 큰 도움이 될 것입니다. 추가 학습을 위해 다음 링크를 참고하세요:\n- [TouchReceiveComponent](https://maplestoryworlds-creators.nexon.com/ko/apiReference/Components/TouchReceiveComponent)"
+  },
+  "upper": [
+    {
+      "id": 3,
+      "categoryContent": {
+        "id": 6,
+        "language": "KO",
+        "title": "리소스"
+      },
+      "urlPath": "resource"
+    },
+    {
+      "id": 1210,
+      "parentId": 3,
+      "categoryContent": {
+        "id": 2392,
+        "language": "KO",
+        "title": "May-I 아티클",
+        "summary": "AI가 선별한 월드 제작 관련 유익한 정보를 제공합니다.\n",
+        "imageUrl": "https://mod-file.dn.nexoncdn.co.kr/bbs/1736904671104c67cbc32436e4b71bc706b5b50968ad5.png"
+      },
+      "urlPath": "may-i-article"
+    }
+  ],
+  "urlPath": "may-i-6"
+}

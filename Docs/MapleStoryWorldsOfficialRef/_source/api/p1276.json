@@ -1,0 +1,72 @@
+{
+  "capturedAt": "2026-07-09T22:40:32.951Z",
+  "node": {
+    "id": 1276,
+    "parentId": 1210,
+    "order": 65535,
+    "siblingIndex": 30,
+    "title": "SpriteRendererComponent의 이미지 크기 알아보기",
+    "slug": "may-i-29",
+    "categoryContent": {
+      "id": 2457,
+      "language": "KO",
+      "title": "SpriteRendererComponent의 이미지 크기 알아보기",
+      "summary": "#Sprite #Animation #Resource #SpriteRendererComponent #Lua #2D #게임개발 #리소스관리 #애니메이션 #프레임 #Offset #RUID",
+      "imageUrl": "https://mod-file.dn.nexoncdn.co.kr/bbs/17343461169744b6c4ef5917e45c69e9b50f0c8946928.png"
+    },
+    "isExistChild": false,
+    "isInitialOpen": false,
+    "depth": 2,
+    "navPath": [
+      "May-I 아티클",
+      "SpriteRendererComponent의 이미지 크기 알아보기"
+    ],
+    "urlPath": [
+      "may-i-article",
+      "may-i-29"
+    ],
+    "routePath": "/ko/resource/may-i-article/may-i-29",
+    "sourceUrl": "https://maplestoryworlds-creators.nexon.com/ko/resource/may-i-article/may-i-29"
+  },
+  "id": 1276,
+  "parentId": 1210,
+  "categoryContent": {
+    "id": 2457,
+    "language": "KO",
+    "title": "SpriteRendererComponent의 이미지 크기 알아보기",
+    "summary": "#Sprite #Animation #Resource #SpriteRendererComponent #Lua #2D #게임개발 #리소스관리 #애니메이션 #프레임 #Offset #RUID",
+    "imageUrl": "https://mod-file.dn.nexoncdn.co.kr/bbs/17343461169744b6c4ef5917e45c69e9b50f0c8946928.png"
+  },
+  "content": {
+    "id": 15506,
+    "created": {
+      "at": 1736928467280
+    },
+    "language": "KO",
+    "content": "이 게시글은 기존 정보에 기반해 크리에이터에게 유용하도록 AI가 재구성한 내용입니다.\n\n# SpriteRendererComponent의 이미지 크기 알아보기\n> SpriteRendererComponent를 활용하여 이미지의 크기를 확인하는 방법을 알아보고, 실제로 리소스를 로딩하여 스프라이트와 애니메이션의 크기를 측정하는 방법을 설명합니다.\n\n## SpriteRendererComponent와 이미지 크기의 중요성\nSpriteRendererComponent는 메이플스토리 월드에서 이미지를 표현하기 위한 중요한 요소입니다. 이 컴포넌트를 통해 스프라이트의 크기, 위치, 회전 등을 조정할 수 있습니다. 이미지의 크기를 정확히 파악하는 것은 UI 디자인, 게임 그래픽 최적화, 충돌 감지 등의 다양한 분야에서 필수적입니다.\n\n## 스프라이트 및 애니메이션 리소스 로딩\n스프라이트나 애니메이션 리소스를 로딩하기 위해 `_ResourceService:LoadSpriteAndWait`와 `_ResourceService:LoadAnimationClipAndWait` 메서드를 사용합니다. 리소스를 로딩할 때는 `IsLoadComplete` 플래그를 통해 로딩 상태를 확인하는 것이 중요합니다.\n\n## 스프라이트 크기 확인 방법\n스프라이트 리소스를 로딩한 후, 그 크기를 확인하려면 다음과 같은 방법을 사용합니다:\n\n```lua\nMethod:\nvoid OnBeginPlay()\n{\n    local spriteRenderer = self.Entity.SpriteRendererComponent\n    local spriteRUID = spriteRenderer.SpriteRUID\n\n    local sprite = _ResourceService:LoadSpriteAndWait(spriteRUID)\n\n    if sprite.IsLoadComplete then\n        log(\"Sprite Height: \"..sprite.Height..\", Width: \"..sprite.Width)\n    else\n        log(\"Sprite is not yet loaded.\")\n    end\n}\n```\n\n위 코드에서는 `Height`와 `Width` 프로퍼티를 사용하여 스프라이트의 크기를 출력합니다.\n\n## 애니메이션 프레임 크기 분석\n애니메이션 리소스를 로딩하고 각 프레임의 크기를 분석하는 방법은 다음과 같습니다:\n\n```lua\nlocal spriteRenderer = self.Entity.SpriteRendererComponent\nlocal spriteRUID = spriteRenderer.SpriteRUID\n\nlocal animationClip = _ResourceService:LoadAnimationClipAndWait(spriteRUID)\n\nif animationClip.IsLoadComplete then\n    local frames = animationClip.Frames\n    for i, frame in ipairs(frames) do\n        log(\"Frame index: \"..i.. \" Sprite Height: \"..frame.FrameSprite.Height..\", Width: \"..frame.FrameSprite.Width..\" OffSetX: \"..frame.Offset.x..\" OffSetY\"..frame.Offset.y)\n    end\nelse\n    log(\"AnimationClip is not yet loaded.\")\nend\n```\n\n각 프레임의 크기와 오프셋을 출력하여 이미지 크기를 기준으로 활용할 수 있습니다.\n\n## 잠재적 문제 및 해결책\n리소스가 로드되지 않는 경우, `IsLoadComplete` 플래그를 사용하여 로딩 상태를 반복적으로 확인해야 합니다. 또한, 애니메이션의 경우 프레임마다 크기가 다를 수 있으므로 특정 프레임을 기준으로 크기를 설정해야 합니다.\n\n## 결론 및 추가 자료\nSpriteRendererComponent를 활용하여 이미지의 크기를 파악하는 방법을 설명했습니다. 이 정보를 기반으로 스프라이트와 애니메이션의 크기를 정확히 측정하고 응용할 수 있습니다. 추가적으로 관련된 자료는 아래 링크를 통해 확인할 수 있습니다:\n\n- [Sprite 리소스 API](https://maplestoryworlds-creators.nexon.com/ko/apiReference/Misc/Sprite)\n- [AnimationClip 리소스 API](https://maplestoryworlds-creators.nexon.com/ko/apiReference/Misc/AnimationClip)"
+  },
+  "upper": [
+    {
+      "id": 3,
+      "categoryContent": {
+        "id": 6,
+        "language": "KO",
+        "title": "리소스"
+      },
+      "urlPath": "resource"
+    },
+    {
+      "id": 1210,
+      "parentId": 3,
+      "categoryContent": {
+        "id": 2392,
+        "language": "KO",
+        "title": "May-I 아티클",
+        "summary": "AI가 선별한 월드 제작 관련 유익한 정보를 제공합니다.\n",
+        "imageUrl": "https://mod-file.dn.nexoncdn.co.kr/bbs/1736904671104c67cbc32436e4b71bc706b5b50968ad5.png"
+      },
+      "urlPath": "may-i-article"
+    }
+  ],
+  "urlPath": "may-i-29"
+}

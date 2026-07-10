@@ -1,0 +1,72 @@
+{
+  "capturedAt": "2026-07-09T22:40:32.951Z",
+  "node": {
+    "id": 1270,
+    "parentId": 1210,
+    "order": 65535,
+    "siblingIndex": 24,
+    "title": "AnimationClip의 전체 시간 알아보기",
+    "slug": "may-i-2",
+    "categoryContent": {
+      "id": 2452,
+      "language": "KO",
+      "title": "AnimationClip의 전체 시간 알아보기",
+      "summary": "#AnimationClip #애니메이션 #Lua #MSW #RUID #ResourceService #프레임 #Delay #시간계산 #리소스관리",
+      "imageUrl": "https://mod-file.dn.nexoncdn.co.kr/bbs/17343461169744b6c4ef5917e45c69e9b50f0c8946928.png"
+    },
+    "isExistChild": false,
+    "isInitialOpen": false,
+    "depth": 2,
+    "navPath": [
+      "May-I 아티클",
+      "AnimationClip의 전체 시간 알아보기"
+    ],
+    "urlPath": [
+      "may-i-article",
+      "may-i-2"
+    ],
+    "routePath": "/ko/resource/may-i-article/may-i-2",
+    "sourceUrl": "https://maplestoryworlds-creators.nexon.com/ko/resource/may-i-article/may-i-2"
+  },
+  "id": 1270,
+  "parentId": 1210,
+  "categoryContent": {
+    "id": 2452,
+    "language": "KO",
+    "title": "AnimationClip의 전체 시간 알아보기",
+    "summary": "#AnimationClip #애니메이션 #Lua #MSW #RUID #ResourceService #프레임 #Delay #시간계산 #리소스관리",
+    "imageUrl": "https://mod-file.dn.nexoncdn.co.kr/bbs/17343461169744b6c4ef5917e45c69e9b50f0c8946928.png"
+  },
+  "content": {
+    "id": 15500,
+    "created": {
+      "at": 1736928467237
+    },
+    "language": "KO",
+    "content": "*이 게시글은 기존 정보에 기반해 크리에이터에게 유용하도록 AI가 재구성한 내용입니다.*\n\n# AnimationClip의 전체 시간 알아보기\n> AnimationClip은 MSW에서 애니메이션을 관리하는데 중요한 요소입니다. 이 아티클에서는 AnimationClip의 전체 시간을 계산하는 방법을 설명하고, 이를 통해 애니메이션의 재생 시간을 효과적으로 관리하는 방법을 알아보겠습니다.\n\n## AnimationClip의 기본 개념 이해하기\n\n`AnimationClip`은 메이플스토리 월드(MSW)에서 애니메이션을 출력하는 데 사용되는 클래스입니다. 이 클래스는 애니메이션의 `프레임`과 `재생 속도(PlayRate)` 같은 중요한 프로퍼티를 포함하고 있습니다. 각 프레임은 애니메이션의 작은 단위로, 연속적으로 재생되어 전체 애니메이션을 구성합니다.\n\n## AnimationClip의 전체 시간 계산 방법\n\nAnimationClip의 전체 시간은 각 프레임의 `딜레이(Delay)`를 합산하여 계산됩니다. 각 프레임이 재생되는 시간을 모두 더하면 AnimationClip의 총 길이를 구할 수 있습니다. 이러한 계산은 애니메이션의 정확한 타이밍을 조정하는 데 필수적입니다.\n\n## 코드 예제: GetRUIDTime 함수 사용하기\n\n아래는 AnimationClip의 전체 시간을 계산하는 `GetRUIDTime` 함수의 코드 예제입니다. 이 함수는 주어진 `리소스 고유 ID(RUID)`를 사용하여 애니메이션을 로드하고, 각 프레임의 딜레이를 합산하여 전체 시간을 반환합니다.\n\n```lua\nMethod:\nnumber GetRUIDTime(string ruid)\n{\n    if _UtilLogic:IsNilorEmptyString(ruid) then\n        return 0\n    end\n         \n    local time = 0\n    local clip = _ResourceService:LoadAnimationClipAndWait(ruid)\n    if clip == nil then\n        return 0\n    end\n    for i = 1,#clip.Frames do\n        time = time + clip.Frames[i].Delay\n    end\n \n    return time\n}\n```\n\n## UtilLogic 및 ResourceService 활용\n\n이 함수는 `UtilLogic` 클래스의 `IsNilorEmptyString` 메서드를 사용하여 입력된 RUID가 유효한지 확인합니다. 그런 다음, `ResourceService`의 `LoadAnimationClipAndWait` 메서드를 통해 애니메이션 클립을 로드합니다. 각 프레임의 딜레이를 합산하여 전체 시간을 계산합니다.\n\n## 관련 질문과 답변\n\n- **AnimationClip의 1회 재생 시간은 어떻게 알 수 있을까요?**  \n  위의 코드 예제를 통해 각 프레임의 딜레이를 합산하여 1회 재생 시간을 구할 수 있습니다.\n\n- **현재 재생 중인 애니메이션 클립의 총 길이를 코드상으로 알 수 있는 방법이 있을까요?**  \n  `GetRUIDTime` 함수를 사용하여 현재 재생 중인 애니메이션의 RUID를 입력하면 총 길이를 계산할 수 있습니다.\n\n- **애니메이션 리소스의 마지막 프레임을 스크립트로 받아올 수 있는 방법이 있나요?**  \n  `clip.Frames[#clip.Frames]`를 통해 마지막 프레임에 접근할 수 있습니다.\n\n## 결론 및 추가 자료\n\nAnimationClip의 전체 시간을 계산하는 것은 애니메이션의 정확한 타이밍을 관리하는 데 필수적입니다. 이 아티클에서 설명한 방법을 통해 애니메이션의 재생 시간을 효과적으로 관리할 수 있습니다.\n\n- [AnimationClip API](https://maplestoryworlds-creators.nexon.com/KO/apiReference?postId=669)\n- [ResourceService API](https://maplestoryworlds-creators.nexon.com/KO/apiReference?postId=644)\n- [UtilLogic API](https://maplestoryworlds-creators.nexon.com/KO/apiReference?postId=295)"
+  },
+  "upper": [
+    {
+      "id": 3,
+      "categoryContent": {
+        "id": 6,
+        "language": "KO",
+        "title": "리소스"
+      },
+      "urlPath": "resource"
+    },
+    {
+      "id": 1210,
+      "parentId": 3,
+      "categoryContent": {
+        "id": 2392,
+        "language": "KO",
+        "title": "May-I 아티클",
+        "summary": "AI가 선별한 월드 제작 관련 유익한 정보를 제공합니다.\n",
+        "imageUrl": "https://mod-file.dn.nexoncdn.co.kr/bbs/1736904671104c67cbc32436e4b71bc706b5b50968ad5.png"
+      },
+      "urlPath": "may-i-article"
+    }
+  ],
+  "urlPath": "may-i-2"
+}
