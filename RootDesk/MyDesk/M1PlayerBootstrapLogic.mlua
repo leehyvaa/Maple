@@ -1,0 +1,102 @@
+@Logic
+script M1PlayerBootstrapLogic extends Logic
+
+	property any UserEnterHandler = nil
+
+	property any UserLeaveHandler = nil
+
+	@ExecSpace("ServerOnly")
+	method void OnBeginPlay()
+		        -- Connects entry/leave handling and repairs already-present Player Entities for Maker play startup.
+		        self.UserEnterHandler = _UserService:ConnectEvent(UserEnterEvent, self.OnUserEnter)
+		        self.UserLeaveHandler = _UserService:ConnectEvent(UserLeaveEvent, self.OnUserLeave)
+		        for _, playerEntity in ipairs(_UserService.UserEntities.Values) do
+		            self:EnsurePlayerFoundation(playerEntity)
+		        end
+		        log("M1-PH1 BOOTSTRAP_READY")
+	end
+
+	@ExecSpace("ServerOnly")
+	method void OnEndPlay()
+		        if self.UserEnterHandler ~= nil then
+		            _UserService:DisconnectEvent(UserEnterEvent, self.UserEnterHandler)
+		            self.UserEnterHandler = nil
+		        end
+		        if self.UserLeaveHandler ~= nil then
+		            _UserService:DisconnectEvent(UserLeaveEvent, self.UserLeaveHandler)
+		            self.UserLeaveHandler = nil
+		        end
+	end
+
+	@ExecSpace("ServerOnly")
+	method void OnUserEnter(UserEnterEvent event)
+		        local playerEntity = _UserService:GetUserEntityByUserId(event.UserId)
+		        self:EnsurePlayerFoundation(playerEntity)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void OnUserLeave(UserLeaveEvent event)
+		        -- UserLeaveEvent keeps the Player Entity alive until this handler returns.
+		        local playerEntity = _UserService:GetUserEntityByUserId(event.UserId)
+		        if not isvalid(playerEntity) then return end
+		        local manager = playerEntity:GetComponent("script.PlayerDBManagerComponent")
+		        if manager ~= nil then manager:SaveAllAndWait("USER_LEAVE") end
+	end
+
+	@ExecSpace("ServerOnly")
+	method void EnsurePlayerFoundation(Entity playerEntity)
+		        if not isvalid(playerEntity) or playerEntity.PlayerComponent == nil then return end
+		
+		        if playerEntity:GetComponent("script.M1PlayerFoundationComponent") == nil then
+		            playerEntity:AddComponent("script.M1PlayerFoundationComponent")
+		        end
+		        if playerEntity:GetComponent("script.PlayerCoreDataComponent") == nil then
+		            playerEntity:AddComponent("script.PlayerCoreDataComponent")
+		        end
+		        if playerEntity:GetComponent("script.CharacterDataComponent") == nil then
+		            playerEntity:AddComponent("script.CharacterDataComponent")
+		        end
+		        if playerEntity:GetComponent("script.SquadDataComponent") == nil then
+		            playerEntity:AddComponent("script.SquadDataComponent")
+		        end
+		        if playerEntity:GetComponent("script.PlayerRunStateComponent") == nil then
+		            playerEntity:AddComponent("script.PlayerRunStateComponent")
+		        end
+		        if playerEntity:GetComponent("script.PlayerResourceComponent") == nil then
+		            playerEntity:AddComponent("script.PlayerResourceComponent")
+		        end
+		        if playerEntity:GetComponent("script.PlayerInventoryComponent") == nil then
+		            playerEntity:AddComponent("script.PlayerInventoryComponent")
+		        end
+		        if playerEntity:GetComponent("script.PendingJobComponent") == nil then
+		            playerEntity:AddComponent("script.PendingJobComponent")
+		        end
+		        if playerEntity:GetComponent("script.RunHistoryComponent") == nil then
+		            playerEntity:AddComponent("script.RunHistoryComponent")
+		        end
+		        if playerEntity:GetComponent("script.PlayerDBManagerComponent") == nil then
+		            playerEntity:AddComponent("script.PlayerDBManagerComponent")
+		        end
+		        if playerEntity:GetComponent("script.GameRequestBridgeComponent") == nil then
+		            playerEntity:AddComponent("script.GameRequestBridgeComponent")
+		        end
+		
+		        _RateLimitService:SetServerFunctionRateLimitForComponent(
+		            playerEntity.Id,
+		            "GameRequestBridgeComponent",
+		            "RequestLoad",
+		            3,
+		            1.0)
+		
+		        _RateLimitService:SetServerFunctionRateLimitForComponent(playerEntity.Id, "GameRequestBridgeComponent", "RequestSetSquad", 4, 1.0)
+		        _RateLimitService:SetServerFunctionRateLimitForComponent(playerEntity.Id, "GameRequestBridgeComponent", "RequestStartRun", 2, 1.0)
+		        _RateLimitService:SetServerFunctionRateLimitForComponent(playerEntity.Id, "GameRequestBridgeComponent", "RequestEquipItem", 4, 1.0)
+		        _RateLimitService:SetServerFunctionRateLimitForComponent(playerEntity.Id, "GameRequestBridgeComponent", "RequestUnequipItem", 4, 1.0)
+		        _RateLimitService:SetServerFunctionRateLimitForComponent(playerEntity.Id, "GameRequestBridgeComponent", "RequestSetGrowthPolicy", 3, 1.0)
+		        _RateLimitService:SetServerFunctionRateLimitForComponent(playerEntity.Id, "GameRequestBridgeComponent", "RequestChooseNode", 5, 1.0)
+		        _RateLimitService:SetServerFunctionRateLimitForComponent(playerEntity.Id, "GameRequestBridgeComponent", "RequestClaimResult", 3, 1.0)
+		
+		        log("M2-PH3 PLAYER_COMPONENTS_READY entity=" .. playerEntity.Id .. " domains=8")
+	end
+
+end

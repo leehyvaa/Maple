@@ -1,0 +1,166 @@
+@Component
+script CharacterDataComponent extends Component
+
+	property string PayloadJson = ""
+
+	@ExecSpace("ServerOnly")
+	method void Hydrate(string payloadJson)
+		self.PayloadJson = payloadJson or ""
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GetData()
+		if self.PayloadJson == "" then return nil end
+		return _HttpService:JSONDecode(self.PayloadJson)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table MigrateToCurrent()
+		local data = self:GetData()
+		if data == nil or data.schemaVersion == nil then return { ok = false, code = "CHAR_SCHEMA_MISSING" } end
+		if data.schemaVersion > 2 then return { ok = false, code = "CHAR_SCHEMA_FUTURE" } end
+		local changed = false
+		if data.schemaVersion == 1 then
+			for _, character in ipairs(data.characters) do
+				character.exp = character.exp or 0
+				character.promotion = character.promotion or 0
+				character.skillSlots = character.skillSlots or { slot1 = "", slot2 = "", slot3 = "", slot4 = "", slot5 = "" }
+				character.injury = character.injury or { severity = "NONE", healCompleteAtUtcMs = 0 }
+				character.growthPolicy = character.growthPolicy or { kind = "BALANCED" }
+				character.runLockId = character.runLockId or ""
+				character.equipmentVersion = character.equipmentVersion or 0
+			end
+			data.schemaVersion = 2
+			data.dataVersion = (data.dataVersion or 1) + 1
+			changed = true
+		end
+		self.PayloadJson = _HttpService:JSONEncode(data)
+		return { ok = true, changed = changed }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table FindCharacter(string characterId)
+		local data = self:GetData()
+		if data == nil or data.characters == nil then return nil end
+		for _, character in ipairs(data.characters) do
+			if character.characterId == characterId then return character end
+		end
+		return nil
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GetEligibility(string characterId, any pendingJobs)
+		local character = self:FindCharacter(characterId)
+		if character == nil then return { ok = false, code = "CHARACTER_NOT_FOUND" } end
+		if character.injury ~= nil and character.injury.severity == "HEAVY" then
+			return { ok = false, code = "CHARACTER_HEAVY_INJURY" }
+		end
+		if character.runLockId ~= nil and character.runLockId ~= "" then
+			return { ok = false, code = "CHARACTER_RUN_LOCKED" }
+		end
+		if pendingJobs ~= nil and pendingJobs:HasActiveJobForCharacter(characterId) then
+			return { ok = false, code = "CHARACTER_JOB_LOCKED" }
+		end
+		return { ok = true, code = "OK" }
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean SetRunLock(table memberIds, string runId)
+		local data = self:GetData()
+		if data == nil then return false end
+		for _, characterId in ipairs(memberIds) do
+			local character = self:FindCharacter(characterId)
+			if character == nil or (character.runLockId ~= nil and character.runLockId ~= "") then return false end
+		end
+		for _, characterId in ipairs(memberIds) do
+			for _, character in ipairs(data.characters) do
+				if character.characterId == characterId then character.runLockId = runId end
+			end
+		end
+		data.dataVersion += 1
+		self.PayloadJson = _HttpService:JSONEncode(data)
+		return true
+	end
+
+	@ExecSpace("ServerOnly")
+	method void ClearRunLock(string runId)
+		local data = self:GetData()
+		if data == nil then return end
+		local changed = false
+		for _, character in ipairs(data.characters) do
+			if character.runLockId == runId then
+				character.runLockId = ""
+				changed = true
+			end
+		end
+		if changed then
+			data.dataVersion += 1
+			self.PayloadJson = _HttpService:JSONEncode(data)
+		end
+	end
+
+	@ExecSpace("ServerOnly")
+	method table SetGrowthPolicy(string characterId, string policyKind, integer expectedVersion, string clientActionId)
+		local data = self:GetData()
+		if data == nil then return { ok = false, code = "LOAD_NOT_READY", version = 0, mutated = false } end
+		if data.lastActionId == clientActionId then return { ok = true, code = "OK", version = data.dataVersion, mutated = false } end
+		if data.dataVersion ~= expectedVersion then return { ok = false, code = "VERSION_CONFLICT", version = data.dataVersion, mutated = false } end
+		if policyKind ~= "BALANCED" and policyKind ~= "OFFENSE" and policyKind ~= "SURVIVAL" then
+			return { ok = false, code = "POLICY_INVALID", version = data.dataVersion, mutated = false }
+		end
+		for _, character in ipairs(data.characters) do
+			if character.characterId == characterId then
+				if character.runLockId ~= nil and character.runLockId ~= "" then
+					return { ok = false, code = "CHARACTER_RUN_LOCKED", version = data.dataVersion, mutated = false }
+				end
+				character.growthPolicy.kind = policyKind
+				data.dataVersion += 1
+				data.lastActionId = clientActionId
+				self.PayloadJson = _HttpService:JSONEncode(data)
+				return { ok = true, code = "OK", version = data.dataVersion, mutated = true, policyKind = policyKind }
+			end
+		end
+		return { ok = false, code = "CHARACTER_NOT_FOUND", version = data.dataVersion, mutated = false }
+	end
+
+	@ExecSpace("ServerOnly")
+	method void BumpEquipmentVersion(string characterId)
+		local data = self:GetData()
+		if data == nil then return end
+		for _, character in ipairs(data.characters) do
+			if character.characterId == characterId then
+				character.equipmentVersion = (character.equipmentVersion or 0) + 1
+				data.dataVersion += 1
+				self.PayloadJson = _HttpService:JSONEncode(data)
+				return
+			end
+		end
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildCombatantSnapshot(string characterId, any inventory)
+		local character = self:FindCharacter(characterId)
+		if character == nil then return nil end
+		local bonus = inventory:GetEquippedStatBonuses(characterId)
+		local stats = {
+			str = character.stats.str + bonus.str,
+			agi = character.stats.agi + bonus.agi,
+			int = character.stats.int + bonus.int,
+			vit = character.stats.vit + bonus.vit,
+			sense = character.stats.sense + bonus.sense,
+			luck = character.stats.luck + bonus.luck
+		}
+		local power = stats.str + stats.agi + stats.int + stats.vit + stats.sense + stats.luck
+		return {
+			schemaVersion = 1,
+			characterId = character.characterId,
+			templateId = character.templateId,
+			level = character.level,
+			promotion = character.promotion,
+			stats = stats,
+			power = power,
+			equipmentVersion = character.equipmentVersion
+		}
+	end
+
+end

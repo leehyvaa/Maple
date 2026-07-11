@@ -1,0 +1,454 @@
+@Component
+script PlayerDBManagerComponent extends Component
+
+	property boolean LoadComplete = false
+
+	property boolean LoadSucceeded = false
+
+	property boolean IsLoading = false
+
+	property integer DataGeneration = 0
+
+	property integer SavedGeneration = 0
+
+	property integer LastPayloadBytes = 0
+
+	property integer LastSuccessKeyCount = 0
+
+	@ExecSpace("ServerOnly")
+	method void OnBeginPlay()
+		        self:LoadAndBootstrap()
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GetStorageKeys()
+		        return {
+		            _M1FoundationCatalogLogic.PlayerCoreKey,
+		            _M1FoundationCatalogLogic.CharactersKey,
+		            _M1FoundationCatalogLogic.SquadsKey,
+		            _M1FoundationCatalogLogic.ActiveRunKey,
+		            _M1FoundationCatalogLogic.ResourcesKey,
+		            _M1FoundationCatalogLogic.InventoryKey,
+		            _M1FoundationCatalogLogic.PendingJobsKey,
+		            _M1FoundationCatalogLogic.RunHistoryKey
+		        }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GetLegacyStorageKeys()
+		        return {
+		            _M1FoundationCatalogLogic.PlayerCoreKey,
+		            _M1FoundationCatalogLogic.CharactersKey,
+		            _M1FoundationCatalogLogic.SquadsKey,
+		            _M1FoundationCatalogLogic.ActiveRunKey,
+		            _M1FoundationCatalogLogic.ResourcesKey
+		        }
+	end
+
+	@ExecSpace("ServerOnly")
+	method void LoadAndBootstrap()
+		        if self.IsLoading or self.LoadComplete then return end
+		        self.IsLoading = true
+		        self.LoadComplete = false
+		        self.LoadSucceeded = false
+
+		        local player = self.Entity.PlayerComponent
+		        if player == nil or player.UserId == nil or player.UserId == "" then
+		            self:FailLoad("PLAYER_ID_MISSING")
+		            return
+		        end
+		        if not _M1FoundationCatalogLogic.IsReady then
+		            self:FailLoad("CATALOG_NOT_READY")
+		            return
+		        end
+
+		        local keys = self:GetStorageKeys()
+		        local legacyKeys = self:GetLegacyStorageKeys()
+		        local storage = _DataStorageService:GetUserDataStorage(player.UserId)
+		        local errorCode, pages = storage:BatchGetAndWait(keys)
+		        if errorCode ~= 0 or pages == nil then
+		            self:FailLoad("BATCH_GET_" .. tostring(errorCode))
+		            return
+		        end
+
+		        local payloads = {}
+		        while true do
+		            local items = pages:GetCurrentPageDatas()
+		            for _, item in pairs(items) do payloads[item.KeyInfo.Key] = item.Value end
+		            if pages.IsLastPage == true then break end
+		            local nextPageCode = pages:LoadNextPageAndWait()
+		            if nextPageCode ~= 0 then
+		                self:FailLoad("BATCH_GET_PAGE_" .. tostring(nextPageCode))
+		                return
+		            end
+		            pages:MoveToNextPageAndWait()
+		        end
+
+		        local foundCount = self:CountPayloads(payloads, keys)
+		        local migratedKeyCount = 0
+		        if foundCount == 0 then
+		            payloads = self:BuildFirstLoginPayloads(player.ProfileCode)
+		            local bootstrapCode, savedKeys = storage:TransactSetAndWait(payloads)
+		            if not self:IsCompleteSaveResult(bootstrapCode, savedKeys, keys) then
+		                self:FailLoad("BOOTSTRAP_SAVE_" .. tostring(bootstrapCode))
+		                return
+		            end
+		            log("M2-PH3 FIRST_BOOTSTRAP characters=3 squads=1 keys=8")
+		        else
+		            local legacyFound = self:CountPayloads(payloads, legacyKeys)
+		            if legacyFound ~= #legacyKeys then
+		                self:FailLoad("PARTIAL_LEGACY_PROFILE_" .. tostring(legacyFound))
+		                return
+		            end
+
+		            local expansion = self:BuildExpansionPayloads()
+		            local missingValues = {}
+		            local missingKeys = {}
+		            for key, value in pairs(expansion) do
+		                if payloads[key] == nil or payloads[key] == "" then
+		                    missingValues[key] = value
+		                    table.insert(missingKeys, key)
+		                    migratedKeyCount += 1
+		                end
+		            end
+		            if migratedKeyCount > 0 then
+		                local migrationCode, migratedKeys = storage:TransactSetAndWait(missingValues)
+		                if not self:IsCompleteSaveResult(migrationCode, migratedKeys, missingKeys) then
+		                    self:FailLoad("EXPANSION_MIGRATION_" .. tostring(migrationCode))
+		                    return
+		                end
+		                for key, value in pairs(missingValues) do payloads[key] = value end
+		                log("M2-PH3 STORAGE_MIGRATION_OK fromKeys=" .. tostring(foundCount)
+		                    .. " addedKeys=" .. tostring(migratedKeyCount) .. " targetKeys=8")
+		            end
+		        end
+
+		        if self:CountPayloads(payloads, keys) ~= #keys then
+		            self:FailLoad("PROFILE_KEY_COUNT_INVALID")
+		            return
+		        end
+		        local schemaMigration = self:MigrateDomainPayloads(payloads, storage)
+		        if not schemaMigration.ok then
+		            self:FailLoad(schemaMigration.code)
+		            return
+		        end
+		        if not self:ValidatePayloadSchemas(payloads, keys) then
+		            self:FailLoad("SCHEMA_VALIDATION_FAILED")
+		            return
+		        end
+		        if not self:HydrateDomains(payloads) then
+		            self:FailLoad("HYDRATE_FAILED")
+		            return
+		        end
+
+		        self.DataGeneration = 0
+		        self.SavedGeneration = 0
+		        self.LoadSucceeded = true
+		        self.LoadComplete = true
+		        self.IsLoading = false
+		        log("M2-PH3 LOAD_OK keys=8 migratedKeys=" .. tostring(migratedKeyCount)
+		            .. " schemaMigrated=" .. tostring(schemaMigration.changedCount)
+		            .. " storage=UserId owner=ProfileCode")
+	end
+	@ExecSpace("ServerOnly")
+	method table BuildFirstLoginPayloads(string ownerProfileCode)
+		        local charactersTable = _DataService:GetTable(_M1FoundationCatalogLogic.CharacterDataSetName)
+		        local characters = {}
+		        local instanceIds = { "char-guardian", "char-scout", "char-mage" }
+		
+		        for row = 1, charactersTable:GetRowCount() do
+		            local stats = {
+		                str = tonumber(charactersTable:GetCell(row, "str")),
+		                agi = tonumber(charactersTable:GetCell(row, "agi")),
+		                int = tonumber(charactersTable:GetCell(row, "int")),
+		                vit = tonumber(charactersTable:GetCell(row, "vit")),
+		                sense = tonumber(charactersTable:GetCell(row, "sense")),
+		                luck = tonumber(charactersTable:GetCell(row, "luck"))
+		            }
+		            table.insert(characters, {
+		                characterId = instanceIds[row],
+		                templateId = charactersTable:GetCell(row, "templateId"),
+		                level = 1,
+		                ability = tonumber(charactersTable:GetCell(row, "ability")),
+		                potential = tonumber(charactersTable:GetCell(row, "potential")),
+		                stats = stats
+		            })
+		        end
+		
+		        local values = {}
+		        values[_M1FoundationCatalogLogic.PlayerCoreKey] = _HttpService:JSONEncode({
+		            schemaVersion = 1,
+		            dataVersion = 1,
+		            initialized = true,
+		            ownerProfileCode = ownerProfileCode
+		        })
+		        values[_M1FoundationCatalogLogic.CharactersKey] = _HttpService:JSONEncode({
+		            schemaVersion = 1,
+		            dataVersion = 1,
+		            characters = characters
+		        })
+		        values[_M1FoundationCatalogLogic.SquadsKey] = _HttpService:JSONEncode({
+		            schemaVersion = 1,
+		            dataVersion = 1,
+		            activeSquadId = "squad-m1-default",
+		            squads = {
+		                {
+		                    squadId = "squad-m1-default",
+		                    memberIds = { "char-guardian", "char-scout", "char-mage" },
+		                    version = 1
+		                }
+		            }
+		        })
+		        values[_M1FoundationCatalogLogic.ActiveRunKey] = _HttpService:JSONEncode({
+		            schemaVersion = 1,
+		            dataVersion = 1,
+		            ownerProfileCode = ownerProfileCode,
+		            state = "NONE",
+		            version = 0,
+		            run = { runId = "" }
+		        })
+		        values[_M1FoundationCatalogLogic.ResourcesKey] = _HttpService:JSONEncode({
+		            schemaVersion = 1,
+		            dataVersion = 1,
+		            gold = 0,
+		            appliedOps = { schemaVersion = 1 }
+		        })
+		        local expansion = self:BuildExpansionPayloads()
+		        for key, value in pairs(expansion) do values[key] = value end
+		        return values
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildExpansionPayloads()
+		        local inventory = self.Entity:GetComponent("script.PlayerInventoryComponent")
+		        local pendingJobs = self.Entity:GetComponent("script.PendingJobComponent")
+		        local runHistory = self.Entity:GetComponent("script.RunHistoryComponent")
+		        if inventory == nil or pendingJobs == nil or runHistory == nil then return {} end
+		        local values = {}
+		        values[_M1FoundationCatalogLogic.InventoryKey] = inventory:BuildDefaultPayload()
+		        values[_M1FoundationCatalogLogic.PendingJobsKey] = pendingJobs:BuildDefaultPayload()
+		        values[_M1FoundationCatalogLogic.RunHistoryKey] = runHistory:BuildDefaultPayload()
+		        return values
+	end
+
+	@ExecSpace("ServerOnly")
+	method table MigrateDomainPayloads(table payloads, any storage)
+		        local characters = self.Entity:GetComponent("script.CharacterDataComponent")
+		        local resources = self.Entity:GetComponent("script.PlayerResourceComponent")
+		        local inventory = self.Entity:GetComponent("script.PlayerInventoryComponent")
+		        if characters == nil or resources == nil or inventory == nil then
+		            return { ok = false, code = "MIGRATION_COMPONENT_MISSING", changedCount = 0 }
+		        end
+		        characters:Hydrate(payloads[_M1FoundationCatalogLogic.CharactersKey])
+		        resources:Hydrate(payloads[_M1FoundationCatalogLogic.ResourcesKey])
+		        inventory:Hydrate(payloads[_M1FoundationCatalogLogic.InventoryKey])
+		        local charResult = characters:MigrateToCurrent()
+		        local resourceResult = resources:MigrateToCurrent()
+		        local inventoryResult = inventory:MigrateToCurrent()
+		        if not charResult.ok or not resourceResult.ok or not inventoryResult.ok then
+		            return { ok = false, code = "DOMAIN_MIGRATION_FAILED", changedCount = 0 }
+		        end
+		        local values = {}
+		        local keys = {}
+		        if charResult.changed then
+		            values[_M1FoundationCatalogLogic.CharactersKey] = characters.PayloadJson
+		            table.insert(keys, _M1FoundationCatalogLogic.CharactersKey)
+		        end
+		        if resourceResult.changed then
+		            values[_M1FoundationCatalogLogic.ResourcesKey] = resources.PayloadJson
+		            table.insert(keys, _M1FoundationCatalogLogic.ResourcesKey)
+		        end
+		        if inventoryResult.changed then
+		            values[_M1FoundationCatalogLogic.InventoryKey] = inventory.PayloadJson
+		            table.insert(keys, _M1FoundationCatalogLogic.InventoryKey)
+		        end
+		        if #keys > 0 then
+		            local code, successKeys = storage:TransactSetAndWait(values)
+		            if not self:IsCompleteSaveResult(code, successKeys, keys) then
+		                return { ok = false, code = "DOMAIN_MIGRATION_SAVE_" .. tostring(code), changedCount = 0 }
+		            end
+		            for key, value in pairs(values) do payloads[key] = value end
+		            log("M2-PH4 DOMAIN_MIGRATION_OK changedKeys=" .. tostring(#keys))
+		        end
+		        return { ok = true, code = "OK", changedCount = #keys }
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean ValidatePayloadSchemas(table payloads, table keys)
+		        local catalog = _M2CoreSchemaLogic:GetStableKeyCatalog()
+		        for _, key in ipairs(keys) do
+		            local raw = payloads[key]
+		            if raw == nil or raw == "" then return false end
+		            local data = _HttpService:JSONDecode(raw)
+		            if data == nil or data.schemaVersion ~= catalog[key] then
+		                log_error("M2-PH3 SCHEMA_INVALID key=" .. key)
+		                return false
+		            end
+		        end
+		        return true
+	end
+	@ExecSpace("ServerOnly")
+	method boolean HydrateDomains(table payloads)
+		        local playerCore = self.Entity:GetComponent("script.PlayerCoreDataComponent")
+		        local characters = self.Entity:GetComponent("script.CharacterDataComponent")
+		        local squads = self.Entity:GetComponent("script.SquadDataComponent")
+		        local activeRun = self.Entity:GetComponent("script.PlayerRunStateComponent")
+		        local resources = self.Entity:GetComponent("script.PlayerResourceComponent")
+		        local inventory = self.Entity:GetComponent("script.PlayerInventoryComponent")
+		        local pendingJobs = self.Entity:GetComponent("script.PendingJobComponent")
+		        local runHistory = self.Entity:GetComponent("script.RunHistoryComponent")
+		        if playerCore == nil or characters == nil or squads == nil or activeRun == nil
+		            or resources == nil or inventory == nil or pendingJobs == nil or runHistory == nil then
+		            return false
+		        end
+
+		        playerCore:Hydrate(payloads[_M1FoundationCatalogLogic.PlayerCoreKey])
+		        characters:Hydrate(payloads[_M1FoundationCatalogLogic.CharactersKey])
+		        squads:Hydrate(payloads[_M1FoundationCatalogLogic.SquadsKey])
+		        activeRun:Hydrate(payloads[_M1FoundationCatalogLogic.ActiveRunKey])
+		        resources:Hydrate(payloads[_M1FoundationCatalogLogic.ResourcesKey])
+		        inventory:Hydrate(payloads[_M1FoundationCatalogLogic.InventoryKey])
+		        pendingJobs:Hydrate(payloads[_M1FoundationCatalogLogic.PendingJobsKey])
+		        runHistory:Hydrate(payloads[_M1FoundationCatalogLogic.RunHistoryKey])
+		        return inventory:ValidatePayload() and pendingJobs:ValidatePayload() and runHistory:ValidatePayload()
+	end
+	@ExecSpace("ServerOnly")
+	method boolean SaveAllAndWait(string reason)
+		        if not self.LoadComplete or not self.LoadSucceeded then
+		            log("M1-PH1 SAVE_SKIPPED reason=" .. reason .. " loadComplete=false")
+		            return false
+		        end
+		        if self.DataGeneration == self.SavedGeneration then
+		            log("M2-PH3 SAVE_CLEAN reason=" .. reason .. " generation=" .. tostring(self.DataGeneration))
+		            return true
+		        end
+		
+		        local player = self.Entity.PlayerComponent
+		        if player == nil then return false end
+		        local values = self:CollectPayloads()
+		        local keys = self:GetStorageKeys()
+		        local saveGeneration = self.DataGeneration
+		        local byteReport = self:BuildPayloadByteReport(values, keys)
+		        self.LastPayloadBytes = byteReport.totalBytes
+		        log("M2-PH3 SAVE_ATTEMPT reason=" .. reason
+		            .. " generation=" .. tostring(saveGeneration)
+		            .. " bytes=" .. tostring(byteReport.totalBytes)
+		            .. " byKey=" .. byteReport.byKey)
+		
+		        local storage = _DataStorageService:GetUserDataStorage(player.UserId)
+		        local saveCode, savedKeys = storage:TransactSetAndWait(values)
+		        self.LastSuccessKeyCount = self:CountReturnedKeys(savedKeys)
+		        if not self:IsCompleteSaveResult(saveCode, savedKeys, keys) then
+		            log_error("M2-PH3 SAVE_FAILED reason=" .. reason
+		                .. " code=" .. tostring(saveCode)
+		                .. " successKeys=" .. tostring(self.LastSuccessKeyCount)
+		                .. " generation=" .. tostring(saveGeneration)
+		                .. " dirty=true")
+		            return false
+		        end
+		
+		        -- The call yields. Mutations during it belong to a newer generation.
+		        self.SavedGeneration = saveGeneration
+		        log("M2-PH3 SAVE_OK reason=" .. reason
+		            .. " successKeys=" .. tostring(self.LastSuccessKeyCount)
+		            .. " generation=" .. tostring(self.SavedGeneration)
+		            .. " currentGeneration=" .. tostring(self.DataGeneration)
+		            .. " dirty=" .. tostring(self.DataGeneration ~= self.SavedGeneration))
+		        return true
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildPayloadByteReport(table values, table keys)
+		        local totalBytes = 0
+		        local parts = {}
+		        for _, key in ipairs(keys) do
+		            local payload = values[key] or ""
+		            local byteCount = string.len(payload)
+		            totalBytes += byteCount
+		            table.insert(parts, key .. ":" .. tostring(byteCount))
+		        end
+		        return { totalBytes = totalBytes, byKey = table.concat(parts, ",") }
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer CountReturnedKeys(any savedKeys)
+		        if savedKeys == nil then return 0 end
+		        local count = 0
+		        for _, _ in pairs(savedKeys) do count += 1 end
+		        return count
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean IsCompleteSaveResult(integer errorCode, any savedKeys, table expectedKeys)
+		        return errorCode == 0 and self:ContainsEveryKey(savedKeys, expectedKeys)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table CollectPayloads()
+		        local values = {}
+		        values[_M1FoundationCatalogLogic.PlayerCoreKey] = self.Entity:GetComponent("script.PlayerCoreDataComponent").PayloadJson
+		        values[_M1FoundationCatalogLogic.CharactersKey] = self.Entity:GetComponent("script.CharacterDataComponent").PayloadJson
+		        values[_M1FoundationCatalogLogic.SquadsKey] = self.Entity:GetComponent("script.SquadDataComponent").PayloadJson
+		        values[_M1FoundationCatalogLogic.ActiveRunKey] = self.Entity:GetComponent("script.PlayerRunStateComponent").PayloadJson
+		        values[_M1FoundationCatalogLogic.ResourcesKey] = self.Entity:GetComponent("script.PlayerResourceComponent").PayloadJson
+		        values[_M1FoundationCatalogLogic.InventoryKey] = self.Entity:GetComponent("script.PlayerInventoryComponent").PayloadJson
+		        values[_M1FoundationCatalogLogic.PendingJobsKey] = self.Entity:GetComponent("script.PendingJobComponent").PayloadJson
+		        values[_M1FoundationCatalogLogic.RunHistoryKey] = self.Entity:GetComponent("script.RunHistoryComponent").PayloadJson
+		        return values
+	end
+
+	@ExecSpace("ServerOnly")
+	method string BuildClientSnapshotJson()
+		        local characterData = self.Entity:GetComponent("script.CharacterDataComponent"):GetData()
+		        local squadData = self.Entity:GetComponent("script.SquadDataComponent"):GetData()
+		        local runData = self.Entity:GetComponent("script.PlayerRunStateComponent"):GetData()
+		        local resourceData = self.Entity:GetComponent("script.PlayerResourceComponent"):GetData()
+		        local inventoryData = self.Entity:GetComponent("script.PlayerInventoryComponent"):GetData()
+		        local pendingJobData = self.Entity:GetComponent("script.PendingJobComponent"):GetData()
+		        local runHistoryData = self.Entity:GetComponent("script.RunHistoryComponent"):GetData()
+		        return _HttpService:JSONEncode({
+		            characters = characterData.characters,
+		            characterDataVersion = characterData.dataVersion,
+		            squads = squadData.squads,
+		            activeSquadId = squadData.activeSquadId,
+		            activeRun = runData,
+		            gold = resourceData.gold,
+		            inventory = inventoryData,
+		            pendingJobs = pendingJobData.jobs,
+		            runHistory = runHistoryData.entries
+		        })
+	end
+	@ExecSpace("ServerOnly")
+	method void MarkDirty()
+		        self.DataGeneration += 1
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer CountPayloads(table payloads, table keys)
+		        local count = 0
+		        for _, key in ipairs(keys) do
+		            if payloads[key] ~= nil and payloads[key] ~= "" then count += 1 end
+		        end
+		        return count
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean ContainsEveryKey(any savedKeys, table expectedKeys)
+		        if savedKeys == nil then return false end
+		        local found = {}
+		        for _, key in pairs(savedKeys) do found[key] = true end
+		        for _, key in ipairs(expectedKeys) do
+		            if not found[key] then return false end
+		        end
+		        return true
+	end
+
+	@ExecSpace("ServerOnly")
+	method void FailLoad(string reason)
+		        self.IsLoading = false
+		        self.LoadComplete = false
+		        self.LoadSucceeded = false
+		        log_error("M2-PH3 LOAD_FAILED reason=" .. reason .. " saveCalls=0")
+	end
+
+end

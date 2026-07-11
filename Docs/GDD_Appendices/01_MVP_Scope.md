@@ -2,7 +2,7 @@
 
 > 관련 본문: `1. 게임 개요`, `2. 핵심 플레이 루프`, `4. 소대와 던전 탐험`, `5. 전투와 결과 정산`
 > 최종 수정: 2026-07-11
-> Stage: M1 구현 전
+> Stage: M1 playable vertical slice Maker 검증 완료 · 제작자 최종 시각/손맛 확인 대기
 > MSW 기술 최우선 계약: [부록 18](18_Technical_Design_Document.md)
 
 이 문서는 전체 게임의 최종 범위가 아니라 **첫 번째 구현 마일스톤 M1**에서 반드시 완주할 단일 수직 슬라이스를 정의합니다. 전체 기획의 성장·수집·경쟁·소셜 시스템은 보존하되, M1에서는 “소유한 고정 3인 소대로 3노드 던전을 완주하고 재화 1종을 저장한다”는 한 바퀴만 검증합니다.
@@ -35,15 +35,15 @@ M1은 콘텐츠 양이나 장기 성장성을 평가하지 않습니다. **소�
 |------|---------|-----------|
 | 맵 | `map/map01.map`, `TileMapMode = 0` MapleTile | 월드 동적 Entity가 필요하면 `RigidbodyComponent` 사용. 노드 그래프는 물리 맵이 아니라 ClientOnly UI |
 | 플레이 인원 | 유저 1명, 실유저 상대 없음 | M1의 모든 적과 자동 행동 주체는 NPC-only |
-| 캐릭터 | 튜토리얼 고정 캐릭터 정확히 3명 | 잠재력 75/70/70, 어빌 42, 전위/정찰/마법 역할 표시는 유지 |
+| 캐릭터 | 튜토리얼 고정 캐릭터 정확히 3명 | MSW 기본 Body + Hair/Face/Coat 또는 Longcoat/Pants/Shoes/Weapon avatar item으로 조립. Squad에서는 전신, Home에서는 동일 조립체의 얼굴 crop을 표시 |
 | 소대 | 고정 3인 소대 정확히 1개 | 편성 저장·조회만 검증하며 여러 프리셋과 자유 편집은 후순위 |
 | 던전 | `Start → Monster → Exit` 3노드, 간선 2개 | 분기·우회·휴식·보급·함정·이벤트·보스 없음 |
 | 적 | 일반 NPC 몬스터 1종 | 엘리트·보스·상대 소대 없음 |
 | 보상 | M1 테스트 재화 1종 | 경험치, 장비, 스킬석, 부상 없음 |
 | 전투 권위 | ServerOnly 순수 mLua, 18.0 unit, 20Hz 고정 step | 기본 HP·공격·이동·타기팅·승패와 compact event만 구현 |
-| 전투 표시 | 서버가 확정한 event를 Client가 재생 | 일시정지·배속 등 재생 조작은 권위 결과를 바꾸지 않음 |
+| 전투 표시 | 서버가 확정한 event를 Client가 재생 | 역할별 평타 모션, 주기적 스킬 VFX, 피격·사망, HP bar를 표시. 일시정지·배속·건너뛰기는 권위 결과를 바꾸지 않음 |
 | 통신 | Player Entity의 Bridge mLua RPC | 모든 mutation에 `clientActionId`, Run mutation에 `expectedVersion` 사용 |
-| 영구 저장 | `PlayerComponent.ProfileCode`의 `UserDataStorage` | 최소 key만 load/cache/dirty/save |
+| 영구 저장 | `GetUserDataStorage(PlayerComponent.UserId)` | `ProfileCode`는 Run 소유권에만 사용; 최소 key load/cache/dirty/save |
 | 정적 데이터 | `UserDataSet`의 `.userdataset + .csv` | 외부 파일 서버나 관계형 저장소를 런타임 원본으로 사용하지 않음 |
 | UI | Home, Squad, Node, Result 4개 | `.ui`는 UIBuilder, UI Logic은 ClientOnly |
 
@@ -65,11 +65,11 @@ M1은 콘텐츠 양이나 장기 성장성을 평가하지 않습니다. **소�
 | 소대 | 3명 순서와 소대 ID 저장·조회 | 정확히 1개 |
 | 노드 Run | Start에서 시작해 Monster를 거쳐 Exit로 이동 | 현재 node와 version을 서버가 저장 |
 | 전투 | 몬스터 1종과 기본공격 중심 headless 전투 | 최대 tick 예산과 결정적 tie-break 포함 |
-| Client replay | spawn/move/attack/damage/death/end cue 재생 | 표현 실패가 정산을 바꾸지 않음 |
+| Client replay | spawn/move/attack/damage/death/end cue를 조립형 avatar와 슬라임 animationclip로 재생 | swingO1/shoot1/swingO2, 역할별 skill effect, hit/dead, HP bar. 표현 실패가 정산을 바꾸지 않음 |
 | 결과 | 승패, 핵심 원인 1~3개, 획득 재화 표시 | 전체 타임라인·개선 추천은 후순위 |
 | 정산 | 승리 또는 정의된 완료 조건에서 재화 1종 지급 | 같은 `clientActionId`와 `runId`로 중복 지급하지 않음 |
-| 저장 | PlayerCore, Characters, Squads, ActiveRun, Resources 최소 상태 | `ProfileCode` 기반 UserDataStorage |
-| UI | Home, Squad, Node, Result | 각 화면은 loading/ready/error 최소 상태 보유 |
+| 저장 | PlayerCore, Characters, Squads, ActiveRun, Resources 최소 상태 | `UserId` 기반 UserDataStorage, `ProfileCode` 기반 도메인 소유권 |
+| UI | Home, Squad, Node, Result | Maple font와 blue window kit 기반. 전신 편성, 얼굴 초상, Node 내부 replay stage, loading/ready/error/submitting 상태 보유 |
 
 ## 5. M1 정적 데이터와 저장 단위
 
@@ -100,8 +100,8 @@ M1은 콘텐츠 양이나 장기 성장성을 평가하지 않습니다. **소�
 | RPC | canonical 인수 | 목적 |
 |-----|----------------|------|
 | `RequestLoad` | `string requestId` | load gate 통과 후 M1 5-key compact server cache snapshot 반환. DataStorage를 다시 읽거나 bootstrap을 수행하지 않음 |
-| `RequestSetSquad` | `string squadId, string memberCharacterIdsJson, string directiveKey, integer expectedSquadVersion, string clientActionId` | 고정 캐릭터 3명의 소대 순서와 지시 key 저장 |
-| `RequestStartRun` | `string squadId, string dungeonId, string clientActionId` | 소유 소대와 3노드 snapshot으로 Run 시작 |
+| `RequestSetSquad` | `string firstCharacterId, string secondCharacterId, string thirdCharacterId, integer expectedVersion, string clientActionId` | 고정 캐릭터 3명의 소대 순서 저장 |
+| `RequestStartRun` | `integer expectedVersion, string clientActionId` | 고정 소대와 M1 3노드 snapshot으로 Run 시작 |
 | `RequestChooseNode` | `string runId, string targetNodeId, integer expectedVersion, string clientActionId` | 연결, 소유권, 상태, version 검증 후 이동·전투·종료 처리 |
 | `RequestClaimResult` | `string runId, integer expectedVersion, string clientActionId` | 완료된 Run의 재화 1종을 한 번만 지급 |
 | `ReceiveM1Result` | `string operation, boolean ok, string code, string messageKey, string payloadJson, integer currentVersion` | 대상 Client에 공통 operation 결과 반환 |
@@ -140,23 +140,26 @@ M1은 콘텐츠 양이나 장기 성장성을 평가하지 않습니다. **소�
 
 > 상태: ⬜ 미구현 · 🟡 구현했으나 미검증 · ✅ 구현 및 검증 완료. 구현 세션은 각 항목을 실제 상태에 맞춰 즉시 갱신합니다.
 
-- ⬜ M1 UserDataSet 5종과 참조 ID 검증
-- ⬜ ProfileCode 기반 load gate와 최초 고정 데이터 생성
-- ⬜ Home/Squad/Node/Result 4개 UI와 Player Bridge 연결
-- ⬜ `ownerProfileCode + runId` 소유 Run과 guarded state transition
-- ⬜ Start→Monster→Exit 이동과 `expectedVersion` 검증
-- ⬜ 몬스터 1종 20Hz headless 전투와 동일 seed 회귀 테스트
-- ⬜ compact combat event의 Client replay
-- ⬜ 재화 1종 정산과 중복 `clientActionId` no-op
-- ⬜ DataStorage 저장 후 재접속 복구
-- ⬜ Maker 검증과 사용자 시각 확인
+- ✅ M1 UserDataSet 5종과 참조 ID 검증
+- ✅ UserId 기반 load gate와 최초 고정 데이터 생성
+- ✅ Home/Squad/Node/Result 4개 UI와 Player Bridge 연결
+- ✅ `ownerProfileCode + runId` 소유 Run과 guarded state transition
+- ✅ Start→Monster→Exit 이동과 `expectedVersion` 검증
+- ✅ 몬스터 1종 20Hz headless 전투와 동일 seed 회귀 테스트
+- ✅ compact combat event의 Client replay와 평타·스킬·피격·사망·HP 시각화
+- ✅ 조립형 MSW avatar 3종의 Squad 전신·Home 얼굴 초상 표시
+- ✅ 재화 1종 정산과 settlementId 기반 중복 claim no-op
+- ✅ DataStorage 저장 후 재접속 복구
+- ✅ Maker refresh/build/play/input/logs 검증
+- ✅ 최종 clean restart/stop 검증 (runtime Error 0, `map01` edit mode 복귀)
+- 🟡 제작자 화면 가독성·replay 속도·손맛 확인
 
 ## 9. M1 완료 기준
 
 - 최초 입장한 Player에게 고정 캐릭터가 정확히 3명, 고정 소대가 정확히 1개 생성됩니다.
 - 재접속하거나 초기화 RPC를 재시도해도 캐릭터·소대가 중복 생성되지 않습니다.
 - Home에서 Run을 시작하고 Node 화면에서 Start→Monster→Exit 순서로만 진행할 수 있습니다.
-- Monster 진입 시 서버가 20Hz headless 전투를 끝까지 계산하고 Client는 확정 event를 순서대로 재생합니다.
+- Monster 진입 시 서버가 20Hz headless 전투를 끝까지 계산하고 Client는 확정 event를 역할별 avatar 평타·스킬·피격·사망·HP 변화로 순서대로 재생합니다.
 - 같은 snapshot, simRuleVersion, seed로 실행한 전투 결과와 핵심 event 순서가 같습니다.
 - Client 재생의 일시정지·배속·건너뛰기가 서버의 승패·HP·보상에 영향을 주지 않습니다.
 - Exit에서 Result 화면으로 이동하고 재화 1종을 정확히 한 번 받습니다.
@@ -166,6 +169,6 @@ M1은 콘텐츠 양이나 장기 성장성을 평가하지 않습니다. **소�
 - 종료 또는 재접속 후 `ActiveRun`과 `Resources`가 payload 내부 `schemaVersion`을 기준으로 마지막 확정 상태로 복구됩니다.
 - Home/Squad/Node/Result가 loading, ready, error 상태를 구분합니다.
 - `refresh → build logs → play → positive runtime logs → stop` 검증을 통과합니다.
-- 화면 가독성, 전투 재생 속도와 손맛은 사용자 확인 전까지 🟡 상태로 남깁니다.
+- Maker 입력 기준 화면 전환과 replay 완료는 검증했으며, 화면 가독성·전투 재생 속도와 손맛의 주관적 평가는 사용자 확인 전까지 🟡 상태로 남깁니다.
 
 M1은 위 체크리스트와 완료 기준이 모두 충족되어야 완료입니다. 제외 항목은 M1의 완료 조건으로 끌어오지 않습니다.

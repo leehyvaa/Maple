@@ -2,7 +2,7 @@
 
 > **문서 역할**: 전체 게임 흐름과 핵심 의도를 빠르게 파악하는 상위 기획서
 > **최종 수정**: 2026-07-11
-> **현재 단계**: M1 수직 슬라이스 구현 전
+> **현재 단계**: M1 playable vertical slice Maker 검증 완료 · 제작자 최종 시각/손맛 확인 대기
 > **MSW 기술 최우선 계약**: [부록 18. MapleStory Worlds / mLua 기술 설계서](GDD_Appendices/18_Technical_Design_Document.md)
 > **상세 규칙 위치**: 세부 수치, 공식, AI 의사결정, 성장·경제·콘텐츠 데이터, 던전 데이터와 화면 흐름은 `Docs/GDD_Appendices/`의 부록 문서를 기준으로 합니다.
 
@@ -230,7 +230,7 @@
 
 ### 5.1 전투 방향
 
-M1 전투 판정은 길이 18.0의 1차원 전장과 20Hz 고정 스텝 ServerOnly mLua 시뮬레이션에서 진행합니다. 클라이언트의 2D MapleTile 화면은 서버가 확정한 compact event를 재생하며 캐릭터 직접 조작, 발판, 사다리, 낙하 판정은 후속 마일스톤으로 미룹니다. M1에는 일반 몬스터 1종과의 전투만 포함하고, 파티 조우·보스전·native `AttackComponent → HitComponent → HitEvent` 기반 실시간 전투는 후순위로 둡니다.
+M1 전투 판정은 길이 18.0의 1차원 전장과 20Hz 고정 스텝 ServerOnly mLua 시뮬레이션에서 진행합니다. 클라이언트는 서버가 확정한 compact event를 조립형 MSW avatar의 역할별 평타·스킬·피격·사망·HP replay로 표시하며, 캐릭터 직접 조작, 발판, 사다리, 낙하 판정은 후속 마일스톤으로 미룹니다. M1에는 일반 몬스터 1종과의 전투만 포함하고, 파티 조우·보스전·native `AttackComponent → HitComponent → HitEvent` 기반 실시간 전투는 후순위로 둡니다.
 
 - 포지션명은 전투 공식에 직접 쓰지 않습니다.
 - 물리 타입 무기는 힘을 사용합니다.

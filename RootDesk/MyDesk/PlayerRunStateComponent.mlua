@@ -1,0 +1,234 @@
+@Component
+script PlayerRunStateComponent extends Component
+
+	property string PayloadJson = ""
+
+	@ExecSpace("ServerOnly")
+	method void Hydrate(string payloadJson)
+		        self.PayloadJson = payloadJson or ""
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GetData()
+		        if self.PayloadJson == "" then return nil end
+		        return _HttpService:JSONDecode(self.PayloadJson)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table StartRun(string ownerProfileCode, integer expectedVersion, string clientActionId, any squadComponent, any characterData, any inventory, any pendingJobs)
+		        local data = self:GetData()
+		        if data == nil then return self:Failure("LOAD_NOT_READY", 0) end
+		        if data.version ~= expectedVersion then return self:Failure("VERSION_CONFLICT", data.version) end
+		        if data.lastActionId == clientActionId then return self:Success(data.run, data.version, false) end
+		        if data.state ~= "NONE" and data.state ~= "CLAIMED" then return self:Failure("STATE_INVALID", data.version) end
+
+		        local squadData = squadComponent:GetData()
+		        local activeSquad = nil
+		        for _, squad in ipairs(squadData.squads) do
+		            if squad.squadId == squadData.activeSquadId then activeSquad = squad break end
+		        end
+		        if activeSquad == nil or #activeSquad.memberIds ~= 3 then return self:Failure("SQUAD_INVALID", data.version) end
+		        local snapshots = {}
+		        for _, characterId in ipairs(activeSquad.memberIds) do
+		            local eligibility = characterData:GetEligibility(characterId, pendingJobs)
+		            if not eligibility.ok then return self:Failure(eligibility.code, data.version) end
+		            local snapshot = characterData:BuildCombatantSnapshot(characterId, inventory)
+		            if snapshot == nil then return self:Failure("SNAPSHOT_FAILED", data.version) end
+		            table.insert(snapshots, snapshot)
+		        end
+
+		        local nextVersion = data.version + 1
+		        local runId = _UtilLogic:NewGuid()
+		        if not characterData:SetRunLock(activeSquad.memberIds, runId) then
+		            return self:Failure("RUN_LOCK_FAILED", data.version)
+		        end
+		        local run = {
+		            schemaVersion = 1,
+		            simRuleVersion = _M2HeadlessCombatLogic.SimRuleVersion,
+		            balanceVersion = "m2-combat-v1",
+		            runId = runId,
+		            ownerProfileCode = ownerProfileCode,
+		            state = "ACTIVE_WAITING_INPUT",
+		            currentNodeId = "N01",
+		            version = nextVersion,
+		            seed = 100000 + nextVersion,
+		            rewardAmount = 0,
+		            winner = "PENDING",
+		            settlementId = "claim:" .. runId,
+		            memberIds = activeSquad.memberIds,
+		            combatantSnapshots = snapshots,
+		            combat = { status = "PENDING" },
+			manual = _M2ManualDungeonLogic:CreateRun(100000 + nextVersion, snapshots)
+		        }
+		        data.state = run.state
+		        data.version = nextVersion
+		        data.lastActionId = clientActionId
+		        data.run = run
+		        self.PayloadJson = _HttpService:JSONEncode(data)
+		        return self:Success(run, nextVersion, true)
+	end
+	@ExecSpace("ServerOnly")
+	method table ChooseNode(string ownerProfileCode, string runId, string targetNodeId, integer expectedVersion, string clientActionId)
+		        local data = self:GetData()
+		        if data == nil then return self:Failure("LOAD_NOT_READY", 0) end
+		        if data.lastActionId == clientActionId then return self:Success(data.run, data.version, false) end
+		        if data.version ~= expectedVersion then return self:Failure("VERSION_CONFLICT", data.version) end
+		        if data.state ~= "ACTIVE_WAITING_INPUT" then return self:Failure("STATE_INVALID", data.version) end
+		        if data.run.ownerProfileCode ~= ownerProfileCode or data.run.runId ~= runId then
+		            return self:Failure("NOT_OWNER", data.version)
+		        end
+		
+		        local fromNodeId = data.run.currentNodeId
+		        local allowed = (fromNodeId == "N01" and targetNodeId == "N02")
+		            or (fromNodeId == "N02" and targetNodeId == "N03")
+		        if not allowed then return self:Failure("NODE_NOT_ALLOWED", data.version) end
+		
+		        local nextVersion = data.version + 1
+		        data.lastActionId = clientActionId
+		        data.version = nextVersion
+		        data.run.version = nextVersion
+		        data.run.currentNodeId = targetNodeId
+		
+		        local replay = nil
+		        if targetNodeId == "N02" then
+		            replay = _M2HeadlessCombatLogic:RunBattle(data.run.combatantSnapshots, _M2HeadlessCombatLogic:BuildGoldenEncounter("NORMAL"), data.run.seed)
+		            data.run.combat = {
+		                status = "COMPLETE",
+		                winner = replay.winner,
+		                endTick = replay.endTick,
+		                rngDrawIndex = replay.rngDrawIndex
+		            }
+		            data.run.winner = replay.winner
+		            if replay.winner ~= "PARTY" then
+		                data.run.state = "FINISHED_UNCLAIMED"
+		                data.state = data.run.state
+		            end
+		        else
+		            if data.run.combat.status ~= "COMPLETE" or data.run.winner ~= "PARTY" then
+		                return self:Failure("COMBAT_NOT_CLEARED", expectedVersion)
+		            end
+		            data.run.state = "FINISHED_UNCLAIMED"
+		            data.run.rewardAmount = 100
+		            data.state = data.run.state
+		        end
+		
+		        self.PayloadJson = _HttpService:JSONEncode(data)
+		        local result = self:Success(data.run, nextVersion, true)
+		        if replay ~= nil then result.replay = replay end
+		        return result
+	end
+
+	@ExecSpace("ServerOnly")
+	method table Claim(string ownerProfileCode, string runId, integer expectedVersion, string clientActionId, any resourceComponent, any dbManager, any characterData)
+		        local data = self:GetData()
+		        if data == nil then return self:Failure("LOAD_NOT_READY", 0) end
+		        if data.run.ownerProfileCode ~= ownerProfileCode or data.run.runId ~= runId then
+		            return self:Failure("NOT_OWNER", data.version)
+		        end
+		
+		        local resources = resourceComponent:GetData()
+		        local settlementId = data.run.settlementId
+		        if data.state == "CLAIMED" and resources.appliedOps[settlementId] == true then
+		            characterData:ClearRunLock(runId)
+		            if dbManager.SavedGeneration < dbManager.DataGeneration then
+		                dbManager:SaveAllAndWait("CLAIM_RETRY")
+		            end
+		            local duplicate = self:Success(data.run, data.version, false)
+		            duplicate.gold = resources.gold
+		            duplicate.duplicate = true
+		            return duplicate
+		        end
+		        if data.lastActionId == clientActionId then return self:Failure("ACTION_REPLAY_INCOMPLETE", data.version) end
+		        if data.version ~= expectedVersion then return self:Failure("VERSION_CONFLICT", data.version) end
+		        if data.state ~= "FINISHED_UNCLAIMED" then return self:Failure("STATE_INVALID", data.version) end
+		
+		        local rewardResult = resourceComponent:AddGoldOnce(settlementId, data.run.rewardAmount)
+		        if not rewardResult.ok then return self:Failure(rewardResult.code, data.version) end
+		        resources = resourceComponent:GetData()
+		
+		        local nextVersion = data.version + 1
+		        data.version = nextVersion
+		        data.lastActionId = clientActionId
+		        data.state = "CLAIMED"
+		        data.run.state = "CLAIMED"
+		        data.run.version = nextVersion
+		        self.PayloadJson = _HttpService:JSONEncode(data)
+		        characterData:ClearRunLock(runId)
+		
+		        dbManager:MarkDirty()
+		        local saveOk = dbManager:SaveAllAndWait("CLAIM")
+		        local result = self:Success(data.run, nextVersion, true)
+		        result.gold = resources.gold
+		        result.saveOk = saveOk
+		        return result
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ClaimM2(string ownerProfileCode, string runId, integer expectedVersion, string clientActionId, any resourceComponent, any dbManager, any characterData, any inventory, any runHistory)
+		-- Applies the resumable Phase 6 settlement and persists all eight keys together.
+		local data = self:GetData()
+		if data == nil then return self:Failure("LOAD_NOT_READY", 0) end
+		if data.run.ownerProfileCode ~= ownerProfileCode or data.run.runId ~= runId then return self:Failure("NOT_OWNER", data.version) end
+		if data.state == "CLAIMED" and data.run.settlement ~= nil and data.run.settlement.state == "COMPLETE" then
+			characterData:ClearRunLock(runId)
+			local duplicate = self:Success(data.run, data.version, false)
+			duplicate.gold = resourceComponent:GetData().gold
+			duplicate.duplicate = true
+			duplicate.reportFacts = data.run.settlement.reportFacts
+			return duplicate
+		end
+		if data.version ~= expectedVersion then return self:Failure("VERSION_CONFLICT", data.version) end
+		if data.state ~= "FINISHED_UNCLAIMED" then return self:Failure("STATE_INVALID", data.version) end
+
+		local settlementResult = _M2SettlementLogic:ResumeAll(data.run, resourceComponent, inventory, characterData, runHistory)
+		if not settlementResult.ok then
+			self.PayloadJson = _HttpService:JSONEncode(data)
+			dbManager:MarkDirty()
+			dbManager:SaveAllAndWait("SETTLEMENT_BLOCKED")
+			local blocked = self:Failure(settlementResult.code, data.version)
+			blocked.settlement = settlementResult.settlement
+			return blocked
+		end
+
+		local nextVersion = data.version + 1
+		data.version = nextVersion
+		data.lastActionId = clientActionId
+		data.state = "CLAIMED"
+		data.run.state = "CLAIMED"
+		data.run.version = nextVersion
+		data.run.rewardAmount = settlementResult.settlement.cargo.gold
+		self.PayloadJson = _HttpService:JSONEncode(data)
+		characterData:ClearRunLock(runId)
+
+		dbManager:MarkDirty()
+		local saveOk = dbManager:SaveAllAndWait("SETTLEMENT_COMPLETE")
+		local result = self:Success(data.run, nextVersion, true)
+		result.gold = resourceComponent:GetData().gold
+		result.saveOk = saveOk
+		result.cargo = settlementResult.settlement.cargo
+		result.reportFacts = settlementResult.settlement.reportFacts
+		return result
+	end
+	@ExecSpace("ServerOnly")
+	method table Success(table run, integer version, boolean mutated)
+		        return {
+		            ok = true,
+		            code = "OK",
+		            version = version,
+		            mutated = mutated,
+		            run = run
+		        }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table Failure(string code, integer version)
+		        return {
+		            ok = false,
+		            code = code,
+		            version = version,
+		            mutated = false,
+		            run = { runId = "" }
+		        }
+	end
+
+end

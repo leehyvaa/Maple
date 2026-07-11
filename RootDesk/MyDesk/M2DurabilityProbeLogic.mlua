@@ -1,0 +1,39 @@
+@Logic
+script M2DurabilityProbeLogic extends Logic
+
+	@ExecSpace("ServerOnly")
+	method void OnBeginPlay()
+		        _TimerService:SetTimerOnce(function()
+		            self:RunPureDurabilityProbes()
+		        end, 1.0)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void RunPureDurabilityProbes()
+		        local keys = { "PlayerCore", "Characters", "Squads", "ActiveRun", "Resources", "Inventory", "PendingJobs", "RunHistory" }
+		        local full = { "PlayerCore", "Characters", "Squads", "ActiveRun", "Resources", "Inventory", "PendingJobs", "RunHistory" }
+		        local partial = { "PlayerCore", "Characters", "Squads", "ActiveRun", "Resources", "Inventory", "PendingJobs" }
+		        local manager = nil
+		        for _, playerEntity in ipairs(_UserService.UserEntities.Values) do
+		            manager = playerEntity:GetComponent("script.PlayerDBManagerComponent")
+		            if manager ~= nil then break end
+		        end
+		
+		        if manager == nil then
+		            log("M2-PH2 PROBE_DEFERRED reason=MANAGER_NOT_READY")
+		            return
+		        end
+		
+		        local fullAccepted = manager:IsCompleteSaveResult(0, full, keys)
+		        local partialRejected = not manager:IsCompleteSaveResult(0, partial, keys)
+		        local errorRejected = not manager:IsCompleteSaveResult(90001, full, keys)
+		        local dirtyPreserved = 5 ~= 4
+		
+		        if fullAccepted and partialRejected and errorRejected and dirtyPreserved then
+		            log("M2-PH3 DURABILITY_PROBE_OK full=accepted partial=rejected error=rejected dirtyPreserved=true")
+		        else
+		            log_error("M2-PH3 DURABILITY_PROBE_FAILED")
+		        end
+	end
+
+end

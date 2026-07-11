@@ -1,0 +1,326 @@
+@Component
+script GameRequestBridgeComponent extends Component
+
+	@TargetUserSync
+	property boolean LoadComplete = false
+
+	@TargetUserSync
+	property integer ActiveRunVersion = 0
+
+	property string CurrentRunId = ""
+
+	property boolean AutoProbeEnabled = false
+
+	property boolean AutoProbeInProgress = false
+
+	property string LastClaimActionId = ""
+
+	property string LastOperation = ""
+
+	property string LastPayloadJson = ""
+
+	property string LastResultCode = ""
+
+	property boolean LastResultOk = false
+
+	property integer ResultSequence = 0
+
+	@ExecSpace("ClientOnly")
+	method void OnBeginPlay()
+		        local readyText = _LocalizationService:GetText("m1.foundation.ready")
+		        if readyText == nil or readyText == "" then
+		            log_error("M1-PH1 LOCALE_INVALID")
+		            return
+		        end
+		        log("M1-PH1 LOCALE_OK")
+		        self:RequestLoad("load-" .. _UtilLogic:NewGuid())
+	end
+
+	@ExecSpace("Server")
+	method void RequestLoad(string requestId)
+		        local userId = senderUserId
+		        local authCode = self:ValidateCaller(userId, requestId, false)
+		        if authCode ~= "OK" then
+		            self:ReceiveM1Result("Load", false, authCode, "error.auth_invalid", "", 0, userId)
+		            return
+		        end
+		
+		        local manager = self.Entity:GetComponent("script.PlayerDBManagerComponent")
+		        if manager == nil or not manager.LoadComplete then
+		            self:ReceiveM1Result("Load", false, "LOAD_NOT_READY", "error.load_not_ready", "", 0, userId)
+		            return
+		        end
+		
+		        local runState = self.Entity:GetComponent("script.PlayerRunStateComponent"):GetData()
+		        self.LoadComplete = true
+		        self.ActiveRunVersion = runState.version
+		        local payloadJson = manager:BuildClientSnapshotJson()
+		        log("M1-PH1 RPC_OK operation=Load")
+		        self:ReceiveM1Result("Load", true, "OK", "", payloadJson, runState.version, userId)
+	end
+
+	@ExecSpace("Server")
+	method void RequestSetSquad(string firstCharacterId, string secondCharacterId, string thirdCharacterId, integer expectedVersion, string clientActionId)
+		        local userId = senderUserId
+		        local authCode = self:ValidateCaller(userId, clientActionId, true)
+		        if authCode ~= "OK" then
+		            self:ReceiveM1Result("SetSquad", false, authCode, "error.auth_invalid", "", expectedVersion, userId)
+		            return
+		        end
+		
+		        local squads = self.Entity:GetComponent("script.SquadDataComponent")
+		        local result = squads:SetM1Squad(
+		            firstCharacterId,
+		            secondCharacterId,
+		            thirdCharacterId,
+		            expectedVersion,
+		            clientActionId,
+		            self.Entity:GetComponent("script.CharacterDataComponent"),
+		            self.Entity:GetComponent("script.PendingJobComponent"))
+		        local manager = self.Entity:GetComponent("script.PlayerDBManagerComponent")
+		        if result.ok and result.mutated then manager:MarkDirty() end
+		        local payloadJson = ""
+		        if result.ok then payloadJson = manager:BuildClientSnapshotJson() end
+		        log("M1-PH1 RPC_RESULT operation=SetSquad code=" .. result.code .. " mutated=" .. tostring(result.mutated))
+		        self:ReceiveM1Result("SetSquad", result.ok, result.code, "", payloadJson, result.version, userId)
+	end
+
+	@ExecSpace("Server")
+	method void RequestEquipItem(string characterId, string itemInstanceId, integer expectedVersion, string clientActionId)
+		        local userId = senderUserId
+		        local authCode = self:ValidateCaller(userId, clientActionId, true)
+		        if authCode ~= "OK" then
+		            self:ReceiveM1Result("EquipItem", false, authCode, "error.auth_invalid", "", expectedVersion, userId)
+		            return
+		        end
+		        local inventory = self.Entity:GetComponent("script.PlayerInventoryComponent")
+		        local characters = self.Entity:GetComponent("script.CharacterDataComponent")
+		        local result = inventory:ApplyEquip(characterId, itemInstanceId, expectedVersion, clientActionId, characters)
+		        local manager = self.Entity:GetComponent("script.PlayerDBManagerComponent")
+		        if result.ok and result.mutated then manager:MarkDirty() end
+		        result.snapshot = result.ok and characters:BuildCombatantSnapshot(characterId, inventory) or nil
+		        local payloadJson = _HttpService:JSONEncode(result)
+		        log("M2-PH4 RPC_RESULT operation=EquipItem code=" .. result.code .. " version=" .. tostring(result.version))
+		        self:ReceiveM1Result("EquipItem", result.ok, result.code, "", payloadJson, result.version, userId)
+	end
+
+	@ExecSpace("Server")
+	method void RequestUnequipItem(string characterId, string slot, integer expectedVersion, string clientActionId)
+		        local userId = senderUserId
+		        local authCode = self:ValidateCaller(userId, clientActionId, true)
+		        if authCode ~= "OK" then
+		            self:ReceiveM1Result("UnequipItem", false, authCode, "error.auth_invalid", "", expectedVersion, userId)
+		            return
+		        end
+		        local inventory = self.Entity:GetComponent("script.PlayerInventoryComponent")
+		        local characters = self.Entity:GetComponent("script.CharacterDataComponent")
+		        local result = inventory:ApplyUnequip(characterId, slot, expectedVersion, clientActionId, characters)
+		        local manager = self.Entity:GetComponent("script.PlayerDBManagerComponent")
+		        if result.ok and result.mutated then manager:MarkDirty() end
+		        result.snapshot = result.ok and characters:BuildCombatantSnapshot(characterId, inventory) or nil
+		        local payloadJson = _HttpService:JSONEncode(result)
+		        log("M2-PH4 RPC_RESULT operation=UnequipItem code=" .. result.code .. " version=" .. tostring(result.version))
+		        self:ReceiveM1Result("UnequipItem", result.ok, result.code, "", payloadJson, result.version, userId)
+	end
+
+	@ExecSpace("Server")
+	method void RequestSetGrowthPolicy(string characterId, string policyKind, integer expectedVersion, string clientActionId)
+		        local userId = senderUserId
+		        local authCode = self:ValidateCaller(userId, clientActionId, true)
+		        if authCode ~= "OK" then
+		            self:ReceiveM1Result("SetGrowthPolicy", false, authCode, "error.auth_invalid", "", expectedVersion, userId)
+		            return
+		        end
+		        local characters = self.Entity:GetComponent("script.CharacterDataComponent")
+		        local result = characters:SetGrowthPolicy(characterId, policyKind, expectedVersion, clientActionId)
+		        local manager = self.Entity:GetComponent("script.PlayerDBManagerComponent")
+		        if result.ok and result.mutated then manager:MarkDirty() end
+		        local payloadJson = _HttpService:JSONEncode(result)
+		        log("M2-PH4 RPC_RESULT operation=SetGrowthPolicy code=" .. result.code .. " version=" .. tostring(result.version))
+		        self:ReceiveM1Result("SetGrowthPolicy", result.ok, result.code, "", payloadJson, result.version, userId)
+	end
+
+	@ExecSpace("Server")
+	method void RequestStartRun(integer expectedVersion, string clientActionId)
+		        local userId = senderUserId
+		        local authCode = self:ValidateCaller(userId, clientActionId, true)
+		        if authCode ~= "OK" then
+		            self:ReceiveM1Result("StartRun", false, authCode, "error.auth_invalid", "", expectedVersion, userId)
+		            return
+		        end
+		        if not _M2HeadlessCombatLogic.IsReady then
+		            self:ReceiveM1Result("StartRun", false, "SIM_NOT_READY", "error.internal_error", "", expectedVersion, userId)
+		            return
+		        end
+		
+		        local player = self.Entity.PlayerComponent
+		        local runState = self.Entity:GetComponent("script.PlayerRunStateComponent")
+		        local result = runState:StartRun(
+		            player.ProfileCode,
+		            expectedVersion,
+		            clientActionId,
+		            self.Entity:GetComponent("script.SquadDataComponent"),
+		            self.Entity:GetComponent("script.CharacterDataComponent"),
+		            self.Entity:GetComponent("script.PlayerInventoryComponent"),
+		            self.Entity:GetComponent("script.PendingJobComponent"))
+		        if result.ok and result.mutated then
+		            self.Entity:GetComponent("script.PlayerDBManagerComponent"):MarkDirty()
+		        end
+		        self.ActiveRunVersion = result.version
+		        local payloadJson = _HttpService:JSONEncode(result)
+		        log("M1-PH1 RPC_RESULT operation=StartRun code=" .. result.code .. " version=" .. tostring(result.version))
+		        self:ReceiveM1Result("StartRun", result.ok, result.code, "", payloadJson, result.version, userId)
+	end
+
+	@ExecSpace("Server")
+	method void RequestChooseNode(string runId, string targetNodeId, integer expectedVersion, string clientActionId)
+		        local userId = senderUserId
+		        local authCode = self:ValidateCaller(userId, clientActionId, true)
+		        if authCode ~= "OK" then
+		            self:ReceiveM1Result("ChooseNode", false, authCode, "error.auth_invalid", "", expectedVersion, userId)
+		            return
+		        end
+		        if targetNodeId ~= "N02" and targetNodeId ~= "N03" then
+		            self:ReceiveM1Result("ChooseNode", false, "NODE_NOT_ALLOWED", "", "", expectedVersion, userId)
+		            return
+		        end
+		
+		        local player = self.Entity.PlayerComponent
+		        local runState = self.Entity:GetComponent("script.PlayerRunStateComponent")
+		        local result = runState:ChooseNode(
+		            player.ProfileCode,
+		            runId,
+		            targetNodeId,
+		            expectedVersion,
+		            clientActionId)
+		        if result.ok and result.mutated then
+		            self.Entity:GetComponent("script.PlayerDBManagerComponent"):MarkDirty()
+		        end
+		        self.ActiveRunVersion = result.version
+		        local payloadJson = _HttpService:JSONEncode(result)
+		        log("M1-PH1 RPC_RESULT operation=ChooseNode target=" .. targetNodeId .. " code=" .. result.code .. " version=" .. tostring(result.version))
+		        self:ReceiveM1Result("ChooseNode", result.ok, result.code, "", payloadJson, result.version, userId)
+	end
+
+	@ExecSpace("Server")
+	method void RequestManualCommand(string runId, string command, string argument, integer expectedVersion, string clientActionId)
+		-- Validates the caller and forwards one allow-listed manual dungeon command.
+		local userId = senderUserId
+		local authCode = self:ValidateCaller(userId, clientActionId, true)
+		if authCode ~= "OK" then self:ReceiveM1Result("ManualCommand", false, authCode, "error.auth_invalid", "", expectedVersion, userId) return end
+		local runState = self.Entity:GetComponent("script.PlayerRunStateComponent")
+		local result = runState:ApplyManualCommand(self.Entity.PlayerComponent.ProfileCode, runId, command, argument, expectedVersion, clientActionId)
+		if result.ok and result.mutated then self.Entity:GetComponent("script.PlayerDBManagerComponent"):MarkDirty() end
+		self.ActiveRunVersion = result.version
+		local payloadJson = _HttpService:JSONEncode(result)
+		log("M2-PH7 RPC_RESULT command=" .. command .. " code=" .. result.code .. " stop=" .. tostring(result.stopReason) .. " version=" .. tostring(result.version))
+		self:ReceiveM1Result("ManualCommand", result.ok, result.code, "", payloadJson, result.version, userId)
+	end
+	@ExecSpace("Server")
+	method void RequestClaimResult(string runId, integer expectedVersion, string clientActionId)
+		        local userId = senderUserId
+		        local authCode = self:ValidateCaller(userId, clientActionId, true)
+		        if authCode ~= "OK" then
+		            self:ReceiveM1Result("ClaimResult", false, authCode, "error.auth_invalid", "", expectedVersion, userId)
+		            return
+		        end
+		
+		        local player = self.Entity.PlayerComponent
+		        local runState = self.Entity:GetComponent("script.PlayerRunStateComponent")
+		        local resources = self.Entity:GetComponent("script.PlayerResourceComponent")
+		        local manager = self.Entity:GetComponent("script.PlayerDBManagerComponent")
+		        local result = runState:ClaimM2(
+		            player.ProfileCode,
+		            runId,
+		            expectedVersion,
+		            clientActionId,
+		            resources,
+		            manager,
+		            self.Entity:GetComponent("script.CharacterDataComponent"),
+				self.Entity:GetComponent("script.PlayerInventoryComponent"),
+				self.Entity:GetComponent("script.RunHistoryComponent"))
+		        self.ActiveRunVersion = result.version
+		        local payloadJson = _HttpService:JSONEncode(result)
+		        log("M1-PH1 RPC_RESULT operation=ClaimResult code=" .. result.code .. " version=" .. tostring(result.version))
+		        self:ReceiveM1Result("ClaimResult", result.ok, result.code, "", payloadJson, result.version, userId)
+	end
+
+	@ExecSpace("ServerOnly")
+	method string ValidateCaller(string userId, string clientActionId, boolean requireLoad)
+		        local player = self.Entity.PlayerComponent
+		        if player == nil or player.UserId ~= userId then return "AUTH_INVALID" end
+		        if clientActionId == nil or #clientActionId < 8 or #clientActionId > 80 then return "INVALID_PAYLOAD" end
+		        if not _M1FoundationCatalogLogic.IsReady then return "DATA_RULE_INVALID" end
+		        local owner = self.Entity:GetComponent("script.M1PlayerFoundationComponent")
+		        if owner == nil or not owner:MatchesCurrentPlayer() then return "NOT_OWNER" end
+		        if requireLoad then
+		            local manager = self.Entity:GetComponent("script.PlayerDBManagerComponent")
+		            if manager == nil or not manager.LoadComplete then return "LOAD_NOT_READY" end
+		        end
+		        return "OK"
+	end
+
+	@ExecSpace("Client")
+	method void ReceiveM1Result(string operation, boolean ok, string code, string messageKey, string payloadJson, integer currentVersion)
+		        log("M1-PH1 CLIENT_RESULT operation=" .. operation .. " ok=" .. tostring(ok) .. " code=" .. code .. " version=" .. tostring(currentVersion))
+		        self.LastOperation = operation
+		        self.LastPayloadJson = payloadJson
+		        self.LastResultCode = code
+		        self.LastResultOk = ok
+		        self.ResultSequence += 1
+		        if not ok then return end
+		
+		        if operation == "Load" then
+		            local snapshot = _HttpService:JSONDecode(payloadJson)
+		            -- Production load must never advance the run. The old zero-gold
+		            -- probe chained SetSquad -> StartRun -> N02 -> N03 on first login.
+		            self.AutoProbeEnabled = false
+		            self.AutoProbeInProgress = false
+		            log("M1-PH1 HOME_READY gold=" .. tostring(snapshot.gold) .. " autoProbe=false")
+		            return
+		        end
+		
+		        if operation == "SetSquad" then
+		            if self.AutoProbeInProgress then
+		                local snapshot = _HttpService:JSONDecode(payloadJson)
+		                self:RequestStartRun(snapshot.activeRun.version, "start-" .. _UtilLogic:NewGuid())
+		            end
+		            return
+		        end
+		
+		        local result = _HttpService:JSONDecode(payloadJson)
+		        if operation == "StartRun" then
+		            self.CurrentRunId = result.run.runId
+		            if self.AutoProbeInProgress then
+		                self:RequestChooseNode(
+		                    self.CurrentRunId,
+		                    "N02",
+		                    result.version,
+		                    "node2-" .. _UtilLogic:NewGuid())
+		            end
+		        elseif operation == "ChooseNode" and result.run.currentNodeId == "N02" then
+		            _M1VisualReplayDirectorLogic:StartReplay(payloadJson)
+		            if self.AutoProbeInProgress then
+		                self:RequestChooseNode(
+		                    self.CurrentRunId,
+		                    "N03",
+		                    result.version,
+		                    "node3-" .. _UtilLogic:NewGuid())
+		            end
+		        elseif operation == "ChooseNode" and result.run.currentNodeId == "N03" then
+		            if self.AutoProbeInProgress then
+		                self.LastClaimActionId = "claim-" .. _UtilLogic:NewGuid()
+		                self:RequestClaimResult(self.CurrentRunId, result.version, self.LastClaimActionId)
+		            end
+		        elseif operation == "ClaimResult" then
+		            if result.duplicate == true then
+		                self.AutoProbeInProgress = false
+		                log("M1-PH1 CLAIM_DUPLICATE_OK gold=" .. tostring(result.gold) .. " state=" .. result.run.state)
+		            elseif self.AutoProbeInProgress then
+		                log("M1-PH1 E2E_COMPLETE gold=" .. tostring(result.gold) .. " state=" .. result.run.state .. " saveOk=" .. tostring(result.saveOk))
+		                self:RequestClaimResult(self.CurrentRunId, result.version, self.LastClaimActionId)
+		            end
+		        end
+	end
+
+end

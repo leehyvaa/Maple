@@ -1,0 +1,108 @@
+@Component
+script PlayerResourceComponent extends Component
+
+	property string PayloadJson = ""
+
+	@ExecSpace("ServerOnly")
+	method void Hydrate(string payloadJson)
+		self.PayloadJson = payloadJson or ""
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GetData()
+		if self.PayloadJson == "" then return nil end
+		return _HttpService:JSONDecode(self.PayloadJson)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table MigrateToCurrent()
+		local data = self:GetData()
+		if data == nil or data.schemaVersion == nil then return { ok = false, code = "RESOURCE_SCHEMA_MISSING" } end
+		if data.schemaVersion > 2 then return { ok = false, code = "RESOURCE_SCHEMA_FUTURE" } end
+		local changed = false
+		if data.schemaVersion == 1 then
+			data.rewardCharge = {
+				current = 4,
+				max = 4,
+				rechargeIntervalMs = 21600000,
+				nextRechargeAtUtcMs = 0
+			}
+			data.appliedOps = data.appliedOps or { schemaVersion = 1 }
+			data.schemaVersion = 2
+			data.dataVersion = (data.dataVersion or 1) + 1
+			changed = true
+		end
+		self.PayloadJson = _HttpService:JSONEncode(data)
+		return { ok = true, changed = changed }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table RefreshRewardCharge(integer nowUtcMs)
+		local data = self:GetData()
+		if data == nil or data.rewardCharge == nil then return { ok = false, code = "LOAD_NOT_READY", changed = false } end
+		local charge = data.rewardCharge
+		if charge.current >= charge.max then
+			if charge.nextRechargeAtUtcMs ~= 0 then
+				charge.nextRechargeAtUtcMs = 0
+				self.PayloadJson = _HttpService:JSONEncode(data)
+				return { ok = true, code = "OK", changed = true, current = charge.current }
+			end
+			return { ok = true, code = "OK", changed = false, current = charge.current }
+		end
+		if charge.nextRechargeAtUtcMs == 0 then
+			charge.nextRechargeAtUtcMs = nowUtcMs + charge.rechargeIntervalMs
+			self.PayloadJson = _HttpService:JSONEncode(data)
+			return { ok = true, code = "OK", changed = true, current = charge.current }
+		end
+		if nowUtcMs < charge.nextRechargeAtUtcMs then
+			return { ok = true, code = "OK", changed = false, current = charge.current }
+		end
+		local cycles = math.floor((nowUtcMs - charge.nextRechargeAtUtcMs) / charge.rechargeIntervalMs) + 1
+		charge.current = math.min(charge.max, charge.current + cycles)
+		if charge.current >= charge.max then
+			charge.nextRechargeAtUtcMs = 0
+		else
+			charge.nextRechargeAtUtcMs += cycles * charge.rechargeIntervalMs
+		end
+		data.dataVersion += 1
+		self.PayloadJson = _HttpService:JSONEncode(data)
+		return { ok = true, code = "OK", changed = true, current = charge.current }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ConsumeRewardCharge(string operationId, integer nowUtcMs)
+		local refresh = self:RefreshRewardCharge(nowUtcMs)
+		if not refresh.ok then return refresh end
+		local data = self:GetData()
+		if data.appliedOps[operationId] == true then
+			return { ok = true, code = "OK", mutated = false, current = data.rewardCharge.current }
+		end
+		if data.rewardCharge.current <= 0 then
+			return { ok = false, code = "REWARD_CHARGE_EMPTY", mutated = false, current = 0 }
+		end
+		data.rewardCharge.current -= 1
+		if data.rewardCharge.nextRechargeAtUtcMs == 0 then
+			data.rewardCharge.nextRechargeAtUtcMs = nowUtcMs + data.rewardCharge.rechargeIntervalMs
+		end
+		data.appliedOps[operationId] = true
+		data.dataVersion += 1
+		self.PayloadJson = _HttpService:JSONEncode(data)
+		return { ok = true, code = "OK", mutated = true, current = data.rewardCharge.current }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table AddGoldOnce(string operationId, integer amount)
+		local data = self:GetData()
+		if data == nil then return { ok = false, code = "LOAD_NOT_READY", mutated = false } end
+		if amount < 0 then return { ok = false, code = "AMOUNT_INVALID", mutated = false } end
+		if data.appliedOps[operationId] == true then
+			return { ok = true, code = "OK", mutated = false, gold = data.gold }
+		end
+		data.gold += amount
+		data.appliedOps[operationId] = true
+		data.dataVersion += 1
+		self.PayloadJson = _HttpService:JSONEncode(data)
+		return { ok = true, code = "OK", mutated = true, gold = data.gold }
+	end
+
+end

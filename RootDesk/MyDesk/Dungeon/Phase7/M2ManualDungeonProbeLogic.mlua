@@ -1,0 +1,41 @@
+@Logic
+script M2ManualDungeonProbeLogic extends Logic
+
+	@ExecSpace("ServerOnly")
+	method void OnBeginPlay()
+		-- Verifies stable NPC parties, command sequence, and terminal states.
+		if not _M2DungeonCatalogLogic.IsReady then
+			local catalog = _M2DungeonCatalogLogic:LoadAndValidate()
+			if not catalog.ok then log_error("M2-PH7 PROBE_CATALOG_FAILED") return end
+		end
+		local snapshots = {
+			{ characterId = "a", power = 40, level = 2, stats = { str = 8, agi = 6, int = 5, vit = 8, sense = 5, luck = 4 } },
+			{ characterId = "b", power = 41, level = 2, stats = { str = 6, agi = 9, int = 5, vit = 6, sense = 7, luck = 4 } },
+			{ characterId = "c", power = 42, level = 2, stats = { str = 5, agi = 6, int = 10, vit = 6, sense = 7, luck = 4 } }
+		}
+		local a = _M2ManualDungeonLogic:CreateRun(7123, snapshots)
+		local b = _M2ManualDungeonLogic:CreateRun(7123, snapshots)
+		_M2ManualDungeonLogic:ApplyCommand(a, "P01", "MOVE_PARTY", "N02")
+		_M2ManualDungeonLogic:ApplyCommand(b, "P01", "MOVE_PARTY", "N02")
+		_M2ManualDungeonLogic:AdvanceUntilStop(a, "P01", 4)
+		_M2ManualDungeonLogic:AdvanceUntilStop(b, "P01", 4)
+		local signatureA = _M2ManualDungeonLogic:BuildSignature(a)
+		local signatureB = _M2ManualDungeonLogic:BuildSignature(b)
+		local port = _M2ManualDungeonLogic:CreateRun(1, snapshots)
+		port.parties.P01.nodeId = "N08"
+		local portResult = _M2ManualDungeonLogic:ApplyCommand(port, "P01", "OPEN_REST_PORTS", "")
+		local escape = _M2ManualDungeonLogic:CreateRun(1, snapshots)
+		local escapeResult = _M2ManualDungeonLogic:ApplyCommand(escape, "P01", "EMERGENCY_ESCAPE", "")
+		local retire = _M2ManualDungeonLogic:CreateRun(1, snapshots)
+		local retireResult = _M2ManualDungeonLogic:ApplyCommand(retire, "P01", "RETIRE", "")
+		local ok = signatureA == signatureB and #a.partyOrder == 8 and a.parties.P01 ~= a.parties.P02
+			and portResult.stopReason == "SETTLEMENT" and escapeResult.stopReason == "SETTLEMENT" and retireResult.stopReason == "SETTLEMENT"
+		if ok then
+			log("M2-PH7 CORE_OK parties=8 trace=" .. tostring(#a.decisionTrace) .. " signatureLen=" .. tostring(#signatureA)
+				.. " port=" .. port.parties.P01.state .. " escape=" .. escape.parties.P01.state .. " retire=" .. retire.parties.P01.state)
+		else
+			log_error("M2-PH7 CORE_FAILED")
+		end
+	end
+
+end

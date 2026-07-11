@@ -1,0 +1,50 @@
+@Component
+script SquadDataComponent extends Component
+
+	property string PayloadJson = ""
+
+	@ExecSpace("ServerOnly")
+	method void Hydrate(string payloadJson)
+		        self.PayloadJson = payloadJson or ""
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GetData()
+		        if self.PayloadJson == "" then return nil end
+		        return _HttpService:JSONDecode(self.PayloadJson)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table SetM1Squad(string firstCharacterId, string secondCharacterId, string thirdCharacterId, integer expectedVersion, string clientActionId, any characterData, any pendingJobs)
+		        local data = self:GetData()
+		        if data == nil or data.squads == nil or #data.squads ~= 1 then
+		            return { ok = false, code = "LOAD_NOT_READY", version = 0, mutated = false }
+		        end
+		
+		        local squad = data.squads[1]
+		        if squad.lastActionId == clientActionId then
+		            return { ok = true, code = "OK", version = squad.version, mutated = false }
+		        end
+		        if squad.version ~= expectedVersion then
+		            return { ok = false, code = "VERSION_CONFLICT", version = squad.version, mutated = false }
+		        end
+		
+		        local memberIds = { firstCharacterId, secondCharacterId, thirdCharacterId }
+		        if firstCharacterId == secondCharacterId or firstCharacterId == thirdCharacterId
+		            or secondCharacterId == thirdCharacterId then
+		            return { ok = false, code = "CHARACTER_DUPLICATED", version = squad.version, mutated = false }
+		        end
+		        for _, characterId in ipairs(memberIds) do
+		            local eligibility = characterData:GetEligibility(characterId, pendingJobs)
+		            if not eligibility.ok then
+		                return { ok = false, code = eligibility.code, version = squad.version, mutated = false }
+		            end
+		        end
+		        squad.memberIds = { firstCharacterId, secondCharacterId, thirdCharacterId }
+		        squad.version += 1
+		        squad.lastActionId = clientActionId
+		        self.PayloadJson = _HttpService:JSONEncode(data)
+		        return { ok = true, code = "OK", version = squad.version, mutated = true }
+	end
+
+end

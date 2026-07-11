@@ -1,0 +1,44 @@
+@Component
+script PendingJobComponent extends Component
+
+	property string PayloadJson = ""
+
+	@ExecSpace("ServerOnly")
+	method void Hydrate(string payloadJson)
+		        self.PayloadJson = payloadJson or ""
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GetData()
+		        if self.PayloadJson == "" then return nil end
+		        return _HttpService:JSONDecode(self.PayloadJson)
+	end
+
+	@ExecSpace("ServerOnly")
+	method string BuildDefaultPayload()
+		        return _HttpService:JSONEncode({
+		            schemaVersion = 1,
+		            dataVersion = 1,
+		            jobs = { schemaVersion = 1 },
+		            appliedOps = { schemaVersion = 1, entries = { schemaVersion = 1 } }
+		        })
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean HasActiveJobForCharacter(string characterId)
+		local data = self:GetData()
+		if data == nil or data.jobs == nil then return false end
+		for key, job in pairs(data.jobs) do
+			if key ~= "schemaVersion" and job.characterId == characterId
+				and (job.state == "RUNNING" or job.state == "READY") then return true end
+		end
+		return false
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean ValidatePayload()
+		        local data = self:GetData()
+		        return data ~= nil and data.schemaVersion == 1 and data.jobs ~= nil
+	end
+
+end

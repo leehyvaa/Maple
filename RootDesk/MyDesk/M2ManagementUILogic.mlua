@@ -1,0 +1,211 @@
+@Logic
+script M2ManagementUILogic extends Logic
+
+	property Entity ScreenRoot = "5ca7518e-35a9-4331-a7cc-f5060d3e8612"
+	property Entity CharacterTab = "846a8999-b8a2-415a-8b9d-5f79b0962c9a"
+	property Entity EquipmentTab = "27c5e097-7f59-4d70-b6e0-54ad54a3e577"
+	property Entity GrowthTab = "d3a04c0f-9ec6-4614-8d28-17d610503738"
+	property Entity GuardianAvatar = "a4e0e198-4857-4200-b6cf-e53d94080b74"
+	property Entity ScoutAvatar = "58ce04e4-d15d-4397-a72a-0dd3ca31bfe6"
+	property Entity MageAvatar = "038ca657-63cb-4601-b798-9963d52cde3e"
+
+	property ButtonComponent OpenButton = "47168607-447b-47fd-af4d-8a29cdc795a0"
+	property ButtonComponent CloseButton = "1b342b4e-6cad-4276-8363-5e8206721cf0"
+	property ButtonComponent CharacterTabButton = "9175977a-b00e-43a1-84c5-702d096051da"
+	property ButtonComponent EquipmentTabButton = "6fc97d60-a655-44f3-923b-74358dd7f262"
+	property ButtonComponent GrowthTabButton = "9e7f4743-635c-48f2-aca5-52d213b48d6f"
+	property ButtonComponent GuardianButton = "977fe2a9-9aea-4388-9596-c0e721446712"
+	property ButtonComponent ScoutButton = "d6dd2e6f-c789-4e19-86cb-e87968393d3f"
+	property ButtonComponent MageButton = "cdaca5fb-666f-46eb-9163-276993d654fd"
+	property ButtonComponent WeaponItemButton = "4ec20a2c-495f-40ab-86e9-a39a9b6d8734"
+	property ButtonComponent ArmorItemButton = "b4a2db67-1936-4ef8-8a22-e4e13d397c4e"
+	property ButtonComponent AccessoryItemButton = "d7da7ddd-95a7-4247-be18-383844aad559"
+	property ButtonComponent EquipButton = "e8f218bc-06be-4b34-a7b1-e181b63006c3"
+	property ButtonComponent UnequipButton = "a6755e15-1cb0-472b-8c94-346f8d3ad9e3"
+	property ButtonComponent GrowthPolicyButton = "7b79a858-6815-4316-9d71-56d822ee8046"
+
+	property TextGUIRendererComponent CharacterNameText = "6656cc04-f529-4c8c-9700-4455788dd698"
+	property TextGUIRendererComponent CharacterStatsText = "ad01bc84-9cbd-4558-a8e7-71a71d72ce14"
+	property TextGUIRendererComponent CharacterStatusText = "68000fe0-cc31-473e-99d2-f26acd3f4afd"
+	property TextGUIRendererComponent EquipmentText = "f0439020-6f5a-4f79-921f-9d17e261d0d7"
+	property TextGUIRendererComponent ItemInfoText = "47b50ad8-3b90-4e58-aae0-cc0a7c8af106"
+	property TextGUIRendererComponent GrowthText = "fd8adda6-46a3-4d52-a308-3ed1b7f36e84"
+	property TextGUIRendererComponent StatusText = "e5a2b9c3-c2a8-4328-b21e-76eee38dee7a"
+
+	property any Bridge = nil
+	property any Snapshot = nil
+	property integer LastResultSequence = -1
+	property string SelectedCharacterId = "char-guardian"
+	property string SelectedItemId = "starter-weapon"
+	property string SelectedSlot = "WEAPON"
+	property any Handlers = nil
+
+	@ExecSpace("ClientOnly")
+	method void OnBeginPlay()
+		self.ScreenRoot.Enable = false
+		self.Handlers = {}
+		self.Handlers.open = self.OpenButton.Entity:ConnectEvent(ButtonClickEvent, self.Open)
+		self.Handlers.close = self.CloseButton.Entity:ConnectEvent(ButtonClickEvent, self.Close)
+		self.Handlers.charTab = self.CharacterTabButton.Entity:ConnectEvent(ButtonClickEvent, function() self:SelectTab("CHARACTER") end)
+		self.Handlers.equipTab = self.EquipmentTabButton.Entity:ConnectEvent(ButtonClickEvent, function() self:SelectTab("EQUIPMENT") end)
+		self.Handlers.growthTab = self.GrowthTabButton.Entity:ConnectEvent(ButtonClickEvent, function() self:SelectTab("GROWTH") end)
+		self.Handlers.guardian = self.GuardianButton.Entity:ConnectEvent(ButtonClickEvent, function() self:SelectCharacter("char-guardian") end)
+		self.Handlers.scout = self.ScoutButton.Entity:ConnectEvent(ButtonClickEvent, function() self:SelectCharacter("char-scout") end)
+		self.Handlers.mage = self.MageButton.Entity:ConnectEvent(ButtonClickEvent, function() self:SelectCharacter("char-mage") end)
+		self.Handlers.weapon = self.WeaponItemButton.Entity:ConnectEvent(ButtonClickEvent, function() self:SelectItem("starter-weapon", "WEAPON") end)
+		self.Handlers.armor = self.ArmorItemButton.Entity:ConnectEvent(ButtonClickEvent, function() self:SelectItem("starter-armor", "ARMOR") end)
+		self.Handlers.accessory = self.AccessoryItemButton.Entity:ConnectEvent(ButtonClickEvent, function() self:SelectItem("starter-accessory", "ACCESSORY") end)
+		self.Handlers.equip = self.EquipButton.Entity:ConnectEvent(ButtonClickEvent, self.EquipSelected)
+		self.Handlers.unequip = self.UnequipButton.Entity:ConnectEvent(ButtonClickEvent, self.UnequipSelected)
+		self.Handlers.growthPolicy = self.GrowthPolicyButton.Entity:ConnectEvent(ButtonClickEvent, self.CycleGrowthPolicy)
+		self:SelectTab("CHARACTER")
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnUpdate(number delta)
+		if self.Bridge == nil then
+			local player = _UserService.LocalPlayer
+			if isvalid(player) then self.Bridge = player:GetComponent("script.GameRequestBridgeComponent") end
+			if self.Bridge == nil then return end
+		end
+		if self.Bridge.ResultSequence == self.LastResultSequence then return end
+		self.LastResultSequence = self.Bridge.ResultSequence
+		if not self.Bridge.LastResultOk then
+			self.StatusText.Text = "요청 실패: " .. self.Bridge.LastResultCode
+			return
+		end
+		if self.Bridge.LastOperation == "Load" and self.Bridge.LastPayloadJson ~= "" then
+			self.Snapshot = _HttpService:JSONDecode(self.Bridge.LastPayloadJson)
+			self.StatusText.Text = "서버 데이터 동기화 완료"
+			self:Render()
+		elseif self.Bridge.LastOperation == "EquipItem" or self.Bridge.LastOperation == "UnequipItem" or self.Bridge.LastOperation == "SetGrowthPolicy" then
+			self.StatusText.Text = "장비 변경 완료 · 다시 동기화 중"
+			self.Bridge:RequestLoad("m2-ui-load-" .. _UtilLogic:NewGuid())
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Open()
+		self.ScreenRoot.Enable = true
+		self.StatusText.Text = "서버 데이터 확인 중"
+		if self.Bridge ~= nil then self.Bridge:RequestLoad("m2-ui-open-" .. _UtilLogic:NewGuid()) end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Close()
+		self.ScreenRoot.Enable = false
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SelectTab(string tab)
+		self.CharacterTab.Enable = tab == "CHARACTER"
+		self.EquipmentTab.Enable = tab == "EQUIPMENT"
+		self.GrowthTab.Enable = tab == "GROWTH"
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SelectCharacter(string characterId)
+		self.SelectedCharacterId = characterId
+		self:Render()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SelectItem(string itemId, string slot)
+		self.SelectedItemId = itemId
+		self.SelectedSlot = slot
+		self:Render()
+	end
+
+	@ExecSpace("ClientOnly")
+	method table FindCharacter()
+		if self.Snapshot == nil or self.Snapshot.characters == nil then return nil end
+		for _, character in ipairs(self.Snapshot.characters) do
+			if character.characterId == self.SelectedCharacterId then return character end
+		end
+		return nil
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Render()
+		if self.Snapshot == nil then return end
+		local character = self:FindCharacter()
+		if character == nil then return end
+		self.GuardianAvatar.Enable = self.SelectedCharacterId == "char-guardian"
+		self.ScoutAvatar.Enable = self.SelectedCharacterId == "char-scout"
+		self.MageAvatar.Enable = self.SelectedCharacterId == "char-mage"
+		self.CharacterNameText.Text = character.characterId .. "  Lv." .. tostring(character.level)
+		self.CharacterStatsText.Text = "STR " .. tostring(character.stats.str) .. "   AGI " .. tostring(character.stats.agi)
+			.. "   INT " .. tostring(character.stats.int) .. "\nVIT " .. tostring(character.stats.vit)
+			.. "   SENSE " .. tostring(character.stats.sense) .. "   LUCK " .. tostring(character.stats.luck)
+		self.CharacterStatusText.Text = "부상 " .. tostring(character.injury.severity)
+			.. "  ·  승급 " .. tostring(character.promotion) .. "  ·  장비 버전 " .. tostring(character.equipmentVersion)
+		self.GrowthText.Text = "현재 성장방침: " .. tostring(character.growthPolicy.kind)
+			.. "\n레벨업 시 6대 능력치를 균형 있게 분배합니다."
+		local inventory = self.Snapshot.inventory
+		local slots = inventory.equippedByCharacter[self.SelectedCharacterId]
+		self.EquipmentText.Text = "무기  " .. self:DisplayItem(slots.weapon)
+			.. "\n방어구  " .. self:DisplayItem(slots.armor)
+			.. "\n장신구  " .. self:DisplayItem(slots.accessory)
+		local item = inventory.items[self.SelectedItemId]
+		if item ~= nil then
+			self.ItemInfoText.Text = item.templateId .. "\n슬롯 " .. item.slot
+				.. "  ·  요구 Lv." .. tostring(item.minLevel)
+				.. "\n귀속 " .. self:DisplayItem(item.boundCharacterId)
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method string DisplayItem(string value)
+		if value == nil or value == "" then return "없음" end
+		return value
+	end
+
+	@ExecSpace("ClientOnly")
+	method void EquipSelected()
+		if self.Bridge == nil or self.Snapshot == nil then return end
+		self.StatusText.Text = "장비 장착 요청 중"
+		self.Bridge:RequestEquipItem(self.SelectedCharacterId, self.SelectedItemId,
+			self.Snapshot.inventory.dataVersion, "m2-ui-equip-" .. _UtilLogic:NewGuid())
+	end
+
+	@ExecSpace("ClientOnly")
+	method void UnequipSelected()
+		if self.Bridge == nil or self.Snapshot == nil then return end
+		self.StatusText.Text = "장비 해제 요청 중"
+		self.Bridge:RequestUnequipItem(self.SelectedCharacterId, self.SelectedSlot,
+			self.Snapshot.inventory.dataVersion, "m2-ui-unequip-" .. _UtilLogic:NewGuid())
+	end
+
+	@ExecSpace("ClientOnly")
+	method void CycleGrowthPolicy()
+		if self.Bridge == nil or self.Snapshot == nil then return end
+		local character = self:FindCharacter()
+		if character == nil then return end
+		local nextPolicy = "OFFENSE"
+		if character.growthPolicy.kind == "OFFENSE" then nextPolicy = "SURVIVAL"
+		elseif character.growthPolicy.kind == "SURVIVAL" then nextPolicy = "BALANCED" end
+		self.StatusText.Text = "성장방침 변경 요청 중"
+		self.Bridge:RequestSetGrowthPolicy(self.SelectedCharacterId, nextPolicy,
+			self.Snapshot.characterDataVersion, "m2-ui-policy-" .. _UtilLogic:NewGuid())
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnEndPlay()
+		if self.Handlers == nil then return end
+		self.OpenButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.open)
+		self.CloseButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.close)
+		self.CharacterTabButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.charTab)
+		self.EquipmentTabButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.equipTab)
+		self.GrowthTabButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.growthTab)
+		self.GuardianButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.guardian)
+		self.ScoutButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.scout)
+		self.MageButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.mage)
+		self.WeaponItemButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.weapon)
+		self.ArmorItemButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.armor)
+		self.AccessoryItemButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.accessory)
+		self.EquipButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.equip)
+		self.UnequipButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.unequip)
+		self.GrowthPolicyButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.growthPolicy)
+	end
+
+end

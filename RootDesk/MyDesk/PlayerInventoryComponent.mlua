@@ -1,0 +1,187 @@
+@Component
+script PlayerInventoryComponent extends Component
+
+	property string PayloadJson = ""
+
+	@ExecSpace("ServerOnly")
+	method void Hydrate(string payloadJson)
+		self.PayloadJson = payloadJson or ""
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GetData()
+		if self.PayloadJson == "" then return nil end
+		return _HttpService:JSONDecode(self.PayloadJson)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table NewEquip(string instanceId, string templateId, string slot, table bonuses)
+		return {
+			itemInstanceId = instanceId,
+			templateId = templateId,
+			kind = "EQUIPMENT",
+			slot = slot,
+			minLevel = 1,
+			locked = false,
+			boundCharacterId = "",
+			bonuses = bonuses
+		}
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildDefaultData()
+		return {
+			schemaVersion = 2,
+			dataVersion = 1,
+			capacity = 60,
+			items = {
+				schemaVersion = 1,
+				["starter-weapon"] = self:NewEquip("starter-weapon", "EQ_STARTER_SWORD", "WEAPON", { str = 3, agi = 0, int = 0, vit = 0, sense = 0, luck = 0 }),
+				["starter-armor"] = self:NewEquip("starter-armor", "EQ_STARTER_ARMOR", "ARMOR", { str = 0, agi = 0, int = 0, vit = 3, sense = 0, luck = 0 }),
+				["starter-accessory"] = self:NewEquip("starter-accessory", "EQ_STARTER_CHARM", "ACCESSORY", { str = 0, agi = 0, int = 0, vit = 0, sense = 1, luck = 2 })
+			},
+			equippedByCharacter = {
+				schemaVersion = 1,
+				["char-guardian"] = { weapon = "", armor = "", accessory = "" },
+				["char-scout"] = { weapon = "", armor = "", accessory = "" },
+				["char-mage"] = { weapon = "", armor = "", accessory = "" }
+			},
+			appliedOps = { schemaVersion = 1 },
+			lastActionId = ""
+		}
+	end
+
+	@ExecSpace("ServerOnly")
+	method string BuildDefaultPayload()
+		return _HttpService:JSONEncode(self:BuildDefaultData())
+	end
+
+	@ExecSpace("ServerOnly")
+	method table MigrateToCurrent()
+		local data = self:GetData()
+		if data == nil or data.schemaVersion == nil then return { ok = false, code = "INVENTORY_SCHEMA_MISSING" } end
+		if data.schemaVersion > 2 then return { ok = false, code = "INVENTORY_SCHEMA_FUTURE" } end
+		local changed = false
+		if data.schemaVersion == 1 then
+			local defaults = self:BuildDefaultData()
+			data.capacity = data.capacity or defaults.capacity
+			data.items = data.items or defaults.items
+			data.equippedByCharacter = data.equippedByCharacter or defaults.equippedByCharacter
+			for key, item in pairs(defaults.items) do
+				if key ~= "schemaVersion" and data.items[key] == nil then data.items[key] = item end
+			end
+			for key, slots in pairs(defaults.equippedByCharacter) do
+				if key ~= "schemaVersion" and data.equippedByCharacter[key] == nil then data.equippedByCharacter[key] = slots end
+			end
+			data.appliedOps = data.appliedOps or { schemaVersion = 1 }
+			data.lastActionId = data.lastActionId or ""
+			data.schemaVersion = 2
+			data.dataVersion = (data.dataVersion or 1) + 1
+			changed = true
+		end
+		self.PayloadJson = _HttpService:JSONEncode(data)
+		return { ok = true, changed = changed }
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean ValidatePayload()
+		local data = self:GetData()
+		return data ~= nil and data.schemaVersion == 2 and data.items ~= nil and data.equippedByCharacter ~= nil
+	end
+
+	@ExecSpace("ServerOnly")
+	method table FindItem(string itemInstanceId)
+		local data = self:GetData()
+		if data == nil or data.items == nil then return nil end
+		return data.items[itemInstanceId]
+	end
+
+	@ExecSpace("ServerOnly")
+	method string SlotField(string slot)
+		if slot == "WEAPON" then return "weapon" end
+		if slot == "ARMOR" then return "armor" end
+		if slot == "ACCESSORY" then return "accessory" end
+		return ""
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GetEquippedStatBonuses(string characterId)
+		local result = { str = 0, agi = 0, int = 0, vit = 0, sense = 0, luck = 0 }
+		local data = self:GetData()
+		if data == nil then return result end
+		local slots = data.equippedByCharacter[characterId]
+		if slots == nil then return result end
+		for _, itemId in ipairs({ slots.weapon, slots.armor, slots.accessory }) do
+			if itemId ~= nil and itemId ~= "" then
+				local item = data.items[itemId]
+				if item ~= nil and item.bonuses ~= nil then
+					result.str += item.bonuses.str or 0
+					result.agi += item.bonuses.agi or 0
+					result.int += item.bonuses.int or 0
+					result.vit += item.bonuses.vit or 0
+					result.sense += item.bonuses.sense or 0
+					result.luck += item.bonuses.luck or 0
+				end
+			end
+		end
+		return result
+	end
+
+	@ExecSpace("ServerOnly")
+	method table SimulateEquip(string characterId, string itemInstanceId, any characterData)
+		local data = self:GetData()
+		local character = characterData:FindCharacter(characterId)
+		local item = self:FindItem(itemInstanceId)
+		if data == nil or character == nil then return { ok = false, code = "CHARACTER_NOT_FOUND" } end
+		if character.runLockId ~= nil and character.runLockId ~= "" then return { ok = false, code = "CHARACTER_RUN_LOCKED" } end
+		if item == nil or item.kind ~= "EQUIPMENT" then return { ok = false, code = "ITEM_NOT_FOUND" } end
+		if character.level < item.minLevel then return { ok = false, code = "LEVEL_REQUIRED" } end
+		if item.boundCharacterId ~= nil and item.boundCharacterId ~= "" and item.boundCharacterId ~= characterId then
+			return { ok = false, code = "ITEM_BOUND_TO_OTHER" }
+		end
+		local field = self:SlotField(item.slot)
+		local slots = data.equippedByCharacter[characterId]
+		if field == "" or slots == nil then return { ok = false, code = "SLOT_INVALID" } end
+		return { ok = true, code = "OK", slot = field, previousItemId = slots[field] or "" }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ApplyEquip(string characterId, string itemInstanceId, integer expectedVersion, string clientActionId, any characterData)
+		local data = self:GetData()
+		if data == nil then return { ok = false, code = "LOAD_NOT_READY", version = 0, mutated = false } end
+		if data.lastActionId == clientActionId then return { ok = true, code = "OK", version = data.dataVersion, mutated = false } end
+		if data.dataVersion ~= expectedVersion then return { ok = false, code = "VERSION_CONFLICT", version = data.dataVersion, mutated = false } end
+		local simulation = self:SimulateEquip(characterId, itemInstanceId, characterData)
+		if not simulation.ok then return { ok = false, code = simulation.code, version = data.dataVersion, mutated = false } end
+		local item = data.items[itemInstanceId]
+		item.boundCharacterId = characterId
+		data.equippedByCharacter[characterId][simulation.slot] = itemInstanceId
+		data.dataVersion += 1
+		data.lastActionId = clientActionId
+		self.PayloadJson = _HttpService:JSONEncode(data)
+		characterData:BumpEquipmentVersion(characterId)
+		return { ok = true, code = "OK", version = data.dataVersion, mutated = true, slot = simulation.slot }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ApplyUnequip(string characterId, string slot, integer expectedVersion, string clientActionId, any characterData)
+		local data = self:GetData()
+		local field = self:SlotField(slot)
+		local character = characterData:FindCharacter(characterId)
+		if character ~= nil and character.runLockId ~= nil and character.runLockId ~= "" then
+			return { ok = false, code = "CHARACTER_RUN_LOCKED", version = data ~= nil and data.dataVersion or 0, mutated = false }
+		end
+		if data == nil or field == "" or data.equippedByCharacter[characterId] == nil then
+			return { ok = false, code = "SLOT_INVALID", version = 0, mutated = false }
+		end
+		if data.lastActionId == clientActionId then return { ok = true, code = "OK", version = data.dataVersion, mutated = false } end
+		if data.dataVersion ~= expectedVersion then return { ok = false, code = "VERSION_CONFLICT", version = data.dataVersion, mutated = false } end
+		data.equippedByCharacter[characterId][field] = ""
+		data.dataVersion += 1
+		data.lastActionId = clientActionId
+		self.PayloadJson = _HttpService:JSONEncode(data)
+		characterData:BumpEquipmentVersion(characterId)
+		return { ok = true, code = "OK", version = data.dataVersion, mutated = true, slot = field }
+	end
+
+end

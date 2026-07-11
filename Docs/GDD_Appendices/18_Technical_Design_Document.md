@@ -454,14 +454,14 @@ Room/WorldInstance event는 durable event bus가 아니다. Entity reference 대
 
 | 데이터 | 저장소 |
 |---|---|
-| 플레이어 프로필·캐릭터·인벤토리·Run·작업 | GetUserDataStorage(ProfileCode) |
+| 플레이어 프로필·캐릭터·인벤토리·Run·작업 | `GetUserDataStorage(UserId)`; `ProfileCode`는 도메인 소유권 검증에만 사용 |
 | 월드 공용의 작은 영구 값 | named GlobalDataStorage |
 | integer 랭킹 score | named SortableDataStorage |
 | 제작자 공용 데이터가 꼭 필요한 경우 | CreatorDataStorage |
 | 정적 밸런스·마스터 | UserDataSet |
 | Room/instance 순간 상태 | SharedMemory |
 
-DataStorageService의 인수 이름은 userId지만 공식 PlayerData package 관례는 PlayerComponent.ProfileCode를 사용한다. 본 프로젝트도 package 관례를 따르되 Maker/Private Release playtest로 최종 확인한다.
+본 프로젝트는 공식 API 인수와 Maker 검증 결과에 맞춰 `PlayerComponent.UserId`로 UserDataStorage를 선택한다. `PlayerComponent.ProfileCode`는 저장소 선택자가 아니라 `ownerProfileCode + runId` 소유권 검증에만 사용한다.
 
 ### 8.2 UserDataStorage key
 
@@ -492,7 +492,8 @@ DataStorageService의 인수 이름은 userId지만 공식 PlayerData package �
 
 ~~~text
 UserEnter
-  → ProfileCode로 UserDataStorage 획득
+  → PlayerComponent.UserId로 UserDataStorage 획득
+  → PlayerComponent.ProfileCode는 ownerProfileCode/runId 소유권 검증에 별도 사용
   → 필요한 key를 한 번에 BatchGetAndWait
   → pages 끝까지 읽기
   → schema migration
@@ -1104,6 +1105,8 @@ M1 구현 대상은 네 화면뿐이다.
 | Node | Start → Monster → Exit 진행, expectedVersion 포함 |
 | Result | 성공/실패·재화 1종 claim·Home 복귀 |
 
+M1 고정 캐릭터는 정적 단일 캐릭터 이미지가 아니라 `CostumeManagerComponent + AvatarGUIRendererComponent` 조합으로 표현한다. 기본 Body에 Hair, Face, Coat/Pants 또는 Longcoat, Shoes, 1H/2H Weapon avatar item RUID를 조립하고 `UseCustomEquipOnly = true`로 사용자 외형 유입을 막는다. Squad에서는 전신을, Home에서는 같은 조립체를 Mask로 crop한 얼굴 초상으로 표시한다. Node의 전투 replay는 전신 avatar 3개를 재사용하며 별도 월드 actor를 spawn하지 않는다.
+
 Post-M1 backlog: 탐험대 프로필, 캐릭터 상세, 레벨업, 승급·교관, 인벤토리·장비, 스카우트, 치료·작업, 자동 탐험, encounter/event 확장, live combat HUD, 복합 정산, 전체 replay browser, 설정·도움말. 기존 17개 화면 정의는 이 backlog의 기획 참고이며 M1 완료 조건이 아니다.
 
 ### 17.4 node graph
@@ -1216,7 +1219,7 @@ Replay는 서버 event의 시각 재생이다. Client가 reward나 victory를 �
 | DataSet | type/link/reference validator |
 | DataStorage | Maker와 Private Release load/save/CAS |
 | multiplayer | Room/RPC/authority/stale |
-| M1 combat | 20Hz headless step과 동일 seed 결과, Client replay cue positive log |
+| M1 combat | 20Hz headless step과 동일 seed 결과, Client avatar motion·skill FX·HP·hit/death positive log |
 | Post-M1 live combat | Attack→Hit→HitEvent positive log |
 | UI | UIBuilder lint, preview, click, safe-area |
 | performance | Lua/Performance Profiler, soak |
@@ -1259,20 +1262,20 @@ Post-M1 테스트: level/promotion, skill/equipment, 8팀, 자동 탐험, shield
 
 ## 23. 구현 단계
 
-### Phase 0 — MSW Foundation
+### Phase 0 — MSW Foundation ✅ 검증됨 (2026-07-11)
 
-- CoreVersion·map01 MapleTile/Rigidbody·Builder/refresh 규칙 확인
-- M1 UserDataSet 네 표와 LocaleDataSet 최소 key
-- Player Bridge, stable DataStorage key, ProfileCode + runId 소유권 고정
+- ✅ CoreVersion·map01 MapleTile/Rigidbody·Builder/refresh 규칙 확인
+- ✅ M1 UserDataSet 5종과 LocaleDataSet 최소 key
+- ✅ Player Bridge, stable DataStorage key, ProfileCode + runId 소유권 고정
 
-### Phase 1 — M1 playable vertical slice
+### Phase 1 — M1 playable vertical slice ✅ Maker 검증됨 (2026-07-11)
 
-- 신규 로그인 → 고정 시작 캐릭터 3명 → 소대 1개 저장
-- Start → Monster → Exit 3노드 수동 Run
-- 서버 NPC 몬스터 1종을 20Hz headless로 판정
-- compact event log를 ClientOnly replay로 재생
-- 재화 1종 claim 후 Home 복귀
-- Home/Squad/Node/Result 네 UI
+- ✅ 신규 로그인 → 고정 시작 캐릭터 3명 → 소대 1개 저장
+- ✅ Start → Monster → Exit 3노드 수동 Run
+- ✅ 서버 NPC 몬스터 1종을 20Hz headless로 판정
+- ✅ compact event log를 조립형 avatar 평타·스킬·피격·사망·HP ClientOnly replay로 재생
+- ✅ 재화 1종 claim 후 Home 복귀와 duplicate no-op
+- ✅ Home/Squad/Node/Result 네 Maple-style UI, Squad 전신·Home 얼굴 초상
 
 ### Phase 2 — M1 durability
 
@@ -1455,10 +1458,10 @@ M1 payload는 ownerProfileCode를 포함하고 서버가 PlayerComponent.Profile
 
 | package | 결정 | 보강 |
 |---|---|---|
-| PlayerData | 저장 기반 우선 후보 | generation snapshot, partial success |
-| Inventory | 인벤토리·장착 기반 후보 | 다중 캐릭터 binding |
-| Resource | 재화·충전 기반 후보 | operation id |
-| DropTableResolver | drop 기반 후보 | ServerOnly, custom PRNG adapter |
+| PlayerData | 비채택 | 기존 5-key `PlayerDBManagerComponent`와 loading/admin/component 충돌. 현 generation snapshot 계약 유지 |
+| Inventory | 비채택 | job 중심 장착 대신 다중 캐릭터 3-slot binding/Run lock 전용 도메인 구현 |
+| Resource | 조건부 비채택 | UTC 충전 필드만 참고. 기존 Resources key와 operation ID 정산 saga 유지 |
+| DropTableResolver | core 비채택 | DataSet 구조만 참고하고 ServerOnly integer PRNG resolver 사용 |
 | GameEvent | 전역 일정이 필요할 때 검토 | core scheduler 대체 아님 |
 | RecycleScrollView | 대형 목록에서 검토 | graph에는 사용하지 않음 |
 | Mail | overflow 요구가 확정될 때 검토 | MVP 기본 의존 아님 |
@@ -1635,11 +1638,11 @@ package를 설치하기 전 README, component 충돌, 저장 key, authority를 �
 | Start→Monster→Exit | UserDataSet | 3 node·2 edge validator |
 | NPC 몬스터 1종 | headless snapshot | 실제 User Entity 0 |
 | 20Hz/18 unit combat | pure headless engine | same seed step golden |
-| Client replay | bounded cue + ReplayDirector | 재생 속도가 결과 불변 |
+| Client replay | bounded cue + VisualReplayDirector + AvatarGUIRenderer | role attack 4/4/4, slime HP 0/death, 재생 속도가 결과 불변 |
 | 재화 1종 정산 | Resources + AppliedOps | duplicate claim no-op |
 | 사용자별 Run | PlayerRunState/ProfileCode+runId | 동시 사용자 미혼합 |
 | version concurrency | expectedVersion/UpdateAndWait | stale no mutation |
-| M1 UI 4개 | UIBuilder + Bridge | Home→Result E2E |
+| M1 UI 4개 | UIBuilder + Bridge + composite avatar pool | Home→Squad→Node→Replay→Result→Home E2E, UI lint clean |
 
 스킬 56개, 장비 52종, 몬스터 32종, 이벤트 18종, 21노드·8팀, 자동 탐험, 스카우트·교관·치료·승급, 전체 17개 UI, native live 전투는 Post-M1 요구사항으로 추적한다.
 

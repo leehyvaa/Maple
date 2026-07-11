@@ -1,0 +1,61 @@
+@Logic
+script M2PureTestLogic extends Logic
+
+	@ExecSpace("ServerOnly")
+	method void OnBeginPlay()
+		        self:RunPhase3FoundationTests()
+	end
+
+	@ExecSpace("ServerOnly")
+	method void RunPhase3FoundationTests()
+		        local schema = _M2CoreSchemaLogic
+		        local intOk = schema:ParseInteger("17", 0, 20)
+		        local intBad = schema:ParseInteger("17.5", 0, 20)
+		        local boolOk = schema:ParseBoolean("true")
+		        local boolBad = schema:ParseBoolean("yes")
+		        local migration = schema:MigrateProbePayload({ schemaVersion = 1, value = "golden" }, 3)
+
+		        local refs = { CHAR_01 = true }
+		        local validRows = {
+		            { id = "ITEM_02", kind = "GEAR", refId = "CHAR_01" },
+		            { id = "ITEM_01", kind = "RESOURCE", refId = "CHAR_01" }
+		        }
+		        local invalidRows = {
+		            { id = "ITEM_01", kind = "GEAR", refId = "MISSING" }
+		        }
+		        local rowsOk = schema:ValidateReferenceRows(validRows, "id", "kind", { "GEAR", "RESOURCE" }, refs)
+		        local rowsBad = schema:ValidateReferenceRows(invalidRows, "id", "kind", { "GEAR", "RESOURCE" }, refs)
+
+		        local r1 = schema:RollInteger(13579, 1, 100)
+		        local r2 = schema:RollInteger(r1.state, 1, 100)
+		        local r3 = schema:RollInteger(r2.state, 1, 100)
+		        local repeat1 = schema:RollInteger(13579, 1, 100)
+		        local repeat2 = schema:RollInteger(repeat1.state, 1, 100)
+		        local repeat3 = schema:RollInteger(repeat2.state, 1, 100)
+		        local sorted = schema:StableSortById({
+		            { id = "B", order = 2 },
+		            { id = "C", order = 1 },
+		            { id = "A", order = 1 }
+		        })
+		        local sortSignature = sorted[1].id .. sorted[2].id .. sorted[3].id
+
+		        local allOk = intOk.ok and not intBad.ok
+		            and boolOk.ok and not boolBad.ok
+		            and migration.ok and migration.data.schemaVersion == 3
+		            and migration.data.migrationStep == 2
+		            and rowsOk.ok and not rowsBad.ok and rowsBad.code == "MISSING_REFERENCE"
+		            and sortSignature == "ACB"
+		            and r1.value == repeat1.value and r2.value == repeat2.value
+		            and r3.value == repeat3.value and r3.state == repeat3.state
+
+		        if allOk then
+		            log("M2-PH3 PURE_TESTS_OK migration=1>2>3 invalidRow=blocked sort="
+		                .. sortSignature .. " rng=" .. tostring(r1.value) .. ":"
+		                .. tostring(r2.value) .. ":" .. tostring(r3.value)
+		                .. " finalState=" .. tostring(r3.state))
+		        else
+		            log_error("M2-PH3 PURE_TESTS_FAILED")
+		        end
+	end
+
+end

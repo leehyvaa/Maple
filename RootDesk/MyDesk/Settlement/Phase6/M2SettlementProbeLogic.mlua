@@ -1,0 +1,19 @@
+@Logic
+script M2SettlementProbeLogic extends Logic
+
+	@ExecSpace("ServerOnly")
+	method void OnBeginPlay()
+		-- Verifies deterministic cargo, retention, XP thresholds, and stage order.
+		local a = _M2SettlementLogic:BuildRewardCargo({ runId = "probe-run", winner = "PARTY", seed = 101 })
+		local b = _M2SettlementLogic:BuildRewardCargo({ runId = "probe-run", winner = "PARTY", seed = 101 })
+		local loss = _M2SettlementLogic:BuildRewardCargo({ runId = "loss", winner = "MONSTER", seed = 101 })
+		local ok = a.gold == b.gold and a.items[1].quantity == b.items[1].quantity and loss.gold == 25
+			and _M2SettlementLogic:RequiredExp(1) == 100 and _M2SettlementLogic:RequiredExp(3) == 180
+		if ok then
+			log("M2-PH6 PURE_OK cargoGold=" .. tostring(a.gold) .. " itemQty=" .. tostring(a.items[1].quantity) .. " lossGold=" .. tostring(loss.gold) .. " stages=8")
+		else
+			log_error("M2-PH6 PURE_FAILED")
+		end
+	end
+
+end

@@ -1,0 +1,95 @@
+@Logic
+script M2DungeonCatalogLogic extends Logic
+
+	property string NodeDataSetName = "M2DungeonNodeData"
+	property string EdgeDataSetName = "M2DungeonEdgeData"
+	property string EncounterDataSetName = "M2DungeonEncounterData"
+	property boolean IsReady = false
+	property any NodesById = nil
+	property any Adjacency = nil
+	property any EncountersById = nil
+
+	@ExecSpace("ServerOnly")
+	method void OnBeginPlay()
+		-- Loads and validates the 21-node/44-edge lower-forest graph.
+		local result = self:LoadAndValidate()
+		self.IsReady = result.ok
+		if result.ok then
+			log("M2-PH7 CATALOG_OK nodes=" .. tostring(result.nodeCount) .. " edges=" .. tostring(result.edgeCount)
+				.. " encounters=" .. tostring(result.encounterCount) .. " starts=" .. tostring(result.startCount) .. " bossDistance=" .. tostring(result.bossDistance))
+		else
+			log_error("M2-PH7 CATALOG_FAILED code=" .. result.code)
+		end
+	end
+
+	@ExecSpace("ServerOnly")
+	method table LoadAndValidate()
+		-- Builds stable lookup maps and checks every reference.
+		local nodes = _DataService:GetTable(self.NodeDataSetName)
+		local edges = _DataService:GetTable(self.EdgeDataSetName)
+		local encounters = _DataService:GetTable(self.EncounterDataSetName)
+		if nodes == nil or edges == nil or encounters == nil then return { ok = false, code = "DATASET_MISSING" } end
+		if nodes:GetRowCount() ~= 21 or edges:GetRowCount() ~= 44 then return { ok = false, code = "COUNT_INVALID" } end
+		local nodesById = {}
+		local adjacency = {}
+		local startCount = 0
+		for row = 1, nodes:GetRowCount() do
+			local id = nodes:GetCell(row, "nodeId")
+			if nodesById[id] ~= nil then return { ok = false, code = "NODE_DUPLICATE" } end
+			nodesById[id] = { nodeId = id, nodeType = nodes:GetCell(row, "nodeType"), x = tonumber(nodes:GetCell(row, "x")),
+				y = tonumber(nodes:GetCell(row, "y")), startSlot = tonumber(nodes:GetCell(row, "startSlot")), encounterId = nodes:GetCell(row, "encounterId") }
+			adjacency[id] = {}
+			if nodesById[id].startSlot > 0 then startCount += 1 end
+		end
+		local encountersById = {}
+		for row = 1, encounters:GetRowCount() do
+			local id = encounters:GetCell(row, "encounterId")
+			encountersById[id] = { encounterId = id, handlerKind = encounters:GetCell(row, "handlerKind"),
+				supplyDelta = tonumber(encounters:GetCell(row, "supplyDelta")), knowledgeDelta = tonumber(encounters:GetCell(row, "knowledgeDelta")),
+				traceDelta = tonumber(encounters:GetCell(row, "traceDelta")), mobTier = encounters:GetCell(row, "mobTier"),
+				requiresChoice = encounters:GetCell(row, "requiresChoice") == "true" }
+		end
+		for _, node in pairs(nodesById) do
+			if node.encounterId ~= nil and node.encounterId ~= "" and encountersById[node.encounterId] == nil then return { ok = false, code = "ENCOUNTER_REF_INVALID" } end
+		end
+		for row = 1, edges:GetRowCount() do
+			local from = edges:GetCell(row, "fromNodeId")
+			local to = edges:GetCell(row, "toNodeId")
+			if nodesById[from] == nil or nodesById[to] == nil then return { ok = false, code = "EDGE_REF_INVALID" } end
+			table.insert(adjacency[from], to)
+			table.insert(adjacency[to], from)
+		end
+		local distance = self:ShortestDistance(adjacency, "N01", "N21")
+		if startCount ~= 8 or distance < 8 then return { ok = false, code = "GRAPH_RULE_INVALID" } end
+		self.NodesById = nodesById
+		self.Adjacency = adjacency
+		self.EncountersById = encountersById
+		return { ok = true, code = "OK", nodeCount = 21, edgeCount = 44, encounterCount = encounters:GetRowCount(), startCount = startCount, bossDistance = distance }
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer ShortestDistance(table adjacency, string startId, string targetId)
+		-- Runs bounded unweighted BFS for graph validation.
+		local queue = { startId }
+		local head = 1
+		local distances = { [startId] = 0 }
+		while head <= #queue do
+			local current = queue[head]
+			head += 1
+			if current == targetId then return distances[current] end
+			for _, nextId in ipairs(adjacency[current]) do
+				if distances[nextId] == nil then distances[nextId] = distances[current] + 1 table.insert(queue, nextId) end
+			end
+		end
+		return -1
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean AreAdjacent(string fromId, string toId)
+		-- Checks the validated undirected graph.
+		if self.Adjacency == nil or self.Adjacency[fromId] == nil then return false end
+		for _, id in ipairs(self.Adjacency[fromId]) do if id == toId then return true end end
+		return false
+	end
+
+end
