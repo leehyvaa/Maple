@@ -1,0 +1,70 @@
+@Logic
+script M2LifecycleProbeLogic extends Logic
+
+	@ExecSpace("ServerOnly")
+	method void OnBeginPlay()
+		local state = _M2LifecycleLogic:CreateState()
+		local characters = {
+			C001 = {
+				characterId = "C001", templateId = "CHAR_GUARDIAN", level = 10, promotion = 0,
+				potential = 75, ability = 42, uniqueSkillId = "skill_guard", uniqueSkillLevel = 2,
+				stats = { str = 10, agi = 6, int = 4, vit = 10, sense = 6, luck = 6 },
+				growthPolicy = { kind = "SURVIVAL" }, injury = { severity = "HEAVY", healCompleteAtUtcMs = 0 },
+				skillSlots = { slot1 = "", slot2 = "", slot3 = "", slot4 = "", slot5 = "" },
+				runLockId = "", instructorId = "", retired = false
+			}
+		}
+		local now = 1000000
+		local claimed = 0
+		
+		local heal = _M2LifecycleLogic:StartJob(state, characters, "HEAL_HEAVY", "C001", now, "start-heal")
+		if not heal.ok or heal.job.completeAtUtcMs - now ~= 21600000 then log_error("M2-PH9 HEAL_RULE_FAILED") return end
+		if _M2LifecycleLogic:ClaimJob(state, characters, heal.job.jobId, now, "claim-heal").ok then log_error("M2-PH9 DEADLINE_FAILED HEAL") return end
+		if not _M2LifecycleLogic:ClaimJob(state, characters, heal.job.jobId, heal.job.completeAtUtcMs, "claim-heal").ok then log_error("M2-PH9 CLAIM_FAILED HEAL") return end
+		claimed += 1
+		
+		local promote = _M2LifecycleLogic:StartJob(state, characters, "PROMOTE", "C001", now, "start-promote")
+		if not promote.ok or promote.job.state ~= "READY" then log_error("M2-PH9 PROMOTION_RULE_FAILED") return end
+		local promoted = _M2LifecycleLogic:ClaimJob(state, characters, promote.job.jobId, now, "claim-promote")
+		if not promoted.ok or characters.C001.promotion ~= 1 or characters.C001.potential ~= 79 then log_error("M2-PH9 PROMOTION_CLAIM_FAILED") return end
+		claimed += 1
+		
+		local scout = _M2LifecycleLogic:StartJob(state, characters, "SCOUT", "", now, "start-scout")
+		if not scout.ok then log_error("M2-PH9 START_FAILED SCOUT " .. scout.code) return end
+		if _M2LifecycleLogic:ClaimJob(state, characters, scout.job.jobId, now, "claim-scout").ok then log_error("M2-PH9 DEADLINE_FAILED SCOUT") return end
+		local scouted = _M2LifecycleLogic:ClaimJob(state, characters, scout.job.jobId, scout.job.completeAtUtcMs, "claim-scout")
+		if not scouted.ok then log_error("M2-PH9 CLAIM_FAILED SCOUT") return end
+		local scoutId = scouted.job.characterId
+		if characters[scoutId].potential < 60 or characters[scoutId].potential > 90 then log_error("M2-PH9 SCOUT_DISTRIBUTION_FAILED") return end
+		claimed += 1
+		
+		characters.C001.level = 10
+		local retire = _M2LifecycleLogic:StartJob(state, characters, "RETIRE", "C001", now, "start-retire")
+		if not retire.ok then log_error("M2-PH9 START_FAILED RETIRE " .. retire.code) return end
+		local retired = _M2LifecycleLogic:ClaimJob(state, characters, retire.job.jobId, now, "claim-retire")
+		if not retired.ok then log_error("M2-PH9 CLAIM_FAILED RETIRE") return end
+		local instructorId = "INST_C001"
+		local assigned = _M2LifecycleLogic:AssignInstructor(state, characters, instructorId, scoutId, "assign-1")
+		if not assigned.ok then log_error("M2-PH9 INSTRUCTOR_ASSIGN_FAILED " .. assigned.code) return end
+		claimed += 1
+		
+		local levelResult = _M2LifecycleLogic:ApplyLevelUp(characters[scoutId], "EXPLORATION", 42)
+		if not levelResult.ok or #levelResult.gainedStats < 1 then log_error("M2-PH9 LEVELUP_FAILED") return end
+		
+		local cancelScout = _M2LifecycleLogic:StartJob(state, characters, "SCOUT", "", now, "start-cancel")
+		if not cancelScout.ok then log_error("M2-PH9 CANCEL_START_FAILED") return end
+		local cancelled = _M2LifecycleLogic:CancelJob(state, cancelScout.job.jobId, "cancel-1")
+		if not cancelled.ok or cancelled.refund.scout_ticket ~= 1 then log_error("M2-PH9 CANCEL_REFUND_FAILED") return end
+		
+		for i = 1, 12 do _M2LifecycleLogic:UpgradeFacility(state, "scout", "facility-" .. tostring(i)) end
+		local duplicate = _M2LifecycleLogic:ClaimJob(state, characters, scout.job.jobId, scout.job.completeAtUtcMs, "claim-scout")
+		if not duplicate.duplicate then log_error("M2-PH9 IDEMPOTENCY_FAILED") return end
+		
+		log("M2-PH9 LIFECYCLE_OK jobs=" .. tostring(claimed)
+			.. " scoutLevel=" .. tostring(state.facilities.scout)
+			.. " level=" .. tostring(levelResult.character.level)
+			.. " potential=" .. tostring(characters[scoutId].potential)
+			.. " instructorAssigned=true cancelRefund=true deadline=true idempotent=true")
+	end
+
+end

@@ -1,0 +1,266 @@
+@Logic
+script M2LifecycleUILogic extends Logic
+
+	property Entity ScreenRoot = "8ec853ef-583c-4dc3-8d6e-f77110200420"
+
+	property ButtonComponent CloseButton = "e9a3184f-5baf-4612-a342-fe012d0ed606"
+
+	property ButtonComponent RefreshButton = "29b8d22e-2d10-4418-90db-8ca2f2d4b37a"
+
+	property ButtonComponent ScoutUpgradeButton = "0ffc1df0-f682-4e02-bfa6-78660d6060a0"
+
+	property ButtonComponent ClinicUpgradeButton = "e104f9eb-f4a4-4ad8-a268-2ffafa410f57"
+
+	property ButtonComponent AcademyUpgradeButton = "ab867b3b-05c8-49d0-8ea7-28661dc6eb0b"
+
+	property ButtonComponent SelectCharacterButton = "0fca4461-229d-4308-9db3-9a5ec993d72b"
+
+	property ButtonComponent ScoutJobButton = "fb657df0-9258-4698-b9f4-361b46180b60"
+
+	property ButtonComponent HealJobButton = "0f4a4fb9-4ddf-4f5c-bcad-35cd936753a4"
+
+	property ButtonComponent TrainJobButton = "d3ba1234-dfbf-4c17-a61c-cdadabe4f30f"
+
+	property ButtonComponent PromoteJobButton = "a8dfa519-5c25-4e02-b820-e210a21ef360"
+
+	property ButtonComponent RetireButton = "574111a3-d6f0-4c11-8c67-377a0101d35a"
+
+	property ButtonComponent ClaimButton = "f289c671-59d2-412e-a56b-f390be829881"
+
+	property ButtonComponent CancelButton = "fba1e1a1-c6e0-45e2-a69e-8249f0967b0e"
+
+	property ButtonComponent AssignButton = "b42fe3a7-7aca-40ef-a44b-76cedd4222fc"
+
+	property ButtonComponent UnassignButton = "521c7833-6f8a-40ec-b5b3-6d9234f6be51"
+
+	property TextGUIRendererComponent FacilityText = "d27c815a-a674-4648-93c3-eac73e8d53b3"
+
+	property TextGUIRendererComponent SelectedText = "d0511f9a-2679-4060-96e4-e0f63f2b85e8"
+
+	property TextGUIRendererComponent JobText = "3cce6668-0096-4b58-b454-42d74d6c7692"
+
+	property TextGUIRendererComponent StatusText = "c9f80898-68f7-4b44-8d3e-6464512dae6e"
+
+	property any Handlers = nil
+
+	property table Snapshot = nil
+
+	property table CharacterIds = nil
+
+	property integer SelectedIndex = 1
+
+	property string SelectedCharacterId = ""
+
+	property string ReadyJobId = ""
+
+	property string ActiveJobId = ""
+
+	property integer SeenSequence = -1
+
+	property number PollElapsed = 0
+
+	@ExecSpace("ClientOnly")
+	method any GetBridge()
+		local player = _UserService.LocalPlayer
+		if not isvalid(player) then return nil end
+		return player:GetComponent("script.GameRequestBridgeComponent")
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnBeginPlay()
+		self.Handlers = {}
+		self.CharacterIds = {}
+		self.Handlers.close = self.CloseButton.Entity:ConnectEvent(ButtonClickEvent, self.Close)
+		self.Handlers.refresh = self.RefreshButton.Entity:ConnectEvent(ButtonClickEvent, self.Refresh)
+		self.Handlers.scoutUpgrade = self.ScoutUpgradeButton.Entity:ConnectEvent(ButtonClickEvent, function() self:Upgrade("scout") end)
+		self.Handlers.clinicUpgrade = self.ClinicUpgradeButton.Entity:ConnectEvent(ButtonClickEvent, function() self:Upgrade("clinic") end)
+		self.Handlers.rules = self.AcademyUpgradeButton.Entity:ConnectEvent(ButtonClickEvent, function() self.StatusText.Text = "시설 레벨이 오르면 슬롯·대기시간·치료 비용이 개선됩니다." end)
+		self.Handlers.selectCharacter = self.SelectCharacterButton.Entity:ConnectEvent(ButtonClickEvent, self.SelectNextCharacter)
+		self.Handlers.scout = self.ScoutJobButton.Entity:ConnectEvent(ButtonClickEvent, function() self:StartJob("SCOUT", "") end)
+		self.Handlers.healLight = self.HealJobButton.Entity:ConnectEvent(ButtonClickEvent, function() self:StartJob("HEAL_LIGHT", self.SelectedCharacterId) end)
+		self.Handlers.healHeavy = self.TrainJobButton.Entity:ConnectEvent(ButtonClickEvent, function() self:StartJob("HEAL_HEAVY", self.SelectedCharacterId) end)
+		self.Handlers.promote = self.PromoteJobButton.Entity:ConnectEvent(ButtonClickEvent, function() self:StartJob("PROMOTE", self.SelectedCharacterId) end)
+		self.Handlers.retire = self.RetireButton.Entity:ConnectEvent(ButtonClickEvent, function() self:StartJob("RETIRE", self.SelectedCharacterId) end)
+		self.Handlers.claim = self.ClaimButton.Entity:ConnectEvent(ButtonClickEvent, self.ClaimReady)
+		self.Handlers.cancel = self.CancelButton.Entity:ConnectEvent(ButtonClickEvent, self.CancelActive)
+		self.Handlers.assign = self.AssignButton.Entity:ConnectEvent(ButtonClickEvent, self.AssignFirstInstructor)
+		self.Handlers.unassign = self.UnassignButton.Entity:ConnectEvent(ButtonClickEvent, self.UnassignInstructor)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Open()
+		_M2UIScreenCoordinatorLogic:OpenExclusive("LIFECYCLE")
+		self.ScreenRoot.Enable = true
+		self:Refresh()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Close()
+		self.ScreenRoot.Enable = false
+		_M2NavigationUILogic:Open("HOME")
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Refresh()
+		local bridge = self:GetBridge()
+		if bridge == nil then return end
+		self.StatusText.Text = "시설과 작업 정보를 불러오는 중..."
+		bridge:RequestGetLifecycle("lifecycle-get-" .. _UtilLogic:NewGuid())
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Upgrade(string facility)
+		local bridge = self:GetBridge()
+		if bridge == nil then return end
+		self.StatusText.Text = "시설 업그레이드 요청 중..."
+		bridge:RequestUpgradeLifecycleFacility(facility, "facility-" .. facility .. "-" .. _UtilLogic:NewGuid())
+	end
+
+	@ExecSpace("ClientOnly")
+	method void StartJob(string kind, string characterId)
+		if kind ~= "SCOUT" and characterId == "" then self.StatusText.Text = "대상 캐릭터를 선택하세요." return end
+		local bridge = self:GetBridge()
+		if bridge == nil then return end
+		self.StatusText.Text = "작업 시작 요청 중..."
+		bridge:RequestStartLifecycleJob(kind, characterId, "lifecycle-start-" .. _UtilLogic:NewGuid())
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ClaimReady()
+		if self.ReadyJobId == "" then self.StatusText.Text = "수령 가능한 작업이 없습니다." return end
+		self:GetBridge():RequestClaimLifecycleJob(self.ReadyJobId, "lifecycle-claim-" .. _UtilLogic:NewGuid())
+		self.StatusText.Text = "작업 결과 수령 중..."
+	end
+
+	@ExecSpace("ClientOnly")
+	method void CancelActive()
+		if self.ActiveJobId == "" then self.StatusText.Text = "취소할 작업이 없습니다." return end
+		self:GetBridge():RequestCancelLifecycleJob(self.ActiveJobId, "lifecycle-cancel-" .. _UtilLogic:NewGuid())
+		self.StatusText.Text = "작업 취소와 환불 처리 중..."
+	end
+
+	@ExecSpace("ClientOnly")
+	method void AssignFirstInstructor()
+		if self.Snapshot == nil or self.Snapshot.lifecycle == nil or self.SelectedCharacterId == "" then return end
+		local instructorId = ""
+		for id, instructor in pairs(self.Snapshot.lifecycle.instructors or {}) do
+			if id ~= "schemaVersion" and (instructor.assignedCharacterId or "") == "" then instructorId = id break end
+		end
+		if instructorId == "" then self.StatusText.Text = "배정 가능한 교관이 없습니다." return end
+		self:GetBridge():RequestAssignLifecycleInstructor(instructorId, self.SelectedCharacterId, "instructor-assign-" .. _UtilLogic:NewGuid())
+		self.StatusText.Text = "교관 배정 요청 중..."
+	end
+
+	@ExecSpace("ClientOnly")
+	method void UnassignInstructor()
+		if self.SelectedCharacterId == "" then return end
+		self:GetBridge():RequestUnassignLifecycleInstructor(self.SelectedCharacterId, "instructor-unassign-" .. _UtilLogic:NewGuid())
+		self.StatusText.Text = "교관 해제 요청 중..."
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SelectNextCharacter()
+		if self.CharacterIds == nil or #self.CharacterIds == 0 then return end
+		self.SelectedIndex += 1
+		if self.SelectedIndex > #self.CharacterIds then self.SelectedIndex = 1 end
+		self.SelectedCharacterId = self.CharacterIds[self.SelectedIndex]
+		self:Render()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnUpdate(number delta)
+		self.PollElapsed += delta
+		if self.PollElapsed < 0.1 then return end
+		self.PollElapsed = 0
+		if not self.ScreenRoot.Enable then return end
+		local bridge = self:GetBridge()
+		if bridge == nil or bridge.ResultSequence == self.SeenSequence then return end
+		self.SeenSequence = bridge.ResultSequence
+		local watched = bridge.LastOperation == "GetLifecycle" or bridge.LastOperation == "StartLifecycleJob"
+			or bridge.LastOperation == "ClaimLifecycleJob" or bridge.LastOperation == "CancelLifecycleJob"
+			or bridge.LastOperation == "UpgradeLifecycleFacility" or bridge.LastOperation == "AssignLifecycleInstructor"
+			or bridge.LastOperation == "UnassignLifecycleInstructor"
+		if not watched then return end
+		if not bridge.LastResultOk then self.StatusText.Text = "요청 실패: " .. bridge.LastResultCode return end
+		self.Snapshot = _HttpService:JSONDecode(bridge.LastPayloadJson)
+		self:RebuildCharacterIds()
+		self:Render()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RebuildCharacterIds()
+		self.CharacterIds = {}
+		for _, character in ipairs(self.Snapshot.characters or {}) do if not character.retired then table.insert(self.CharacterIds, character.characterId) end end
+		table.sort(self.CharacterIds)
+		if #self.CharacterIds == 0 then self.SelectedCharacterId = "" return end
+		local found = false
+		for i, id in ipairs(self.CharacterIds) do if id == self.SelectedCharacterId then self.SelectedIndex = i found = true break end end
+		if not found then self.SelectedIndex = 1 self.SelectedCharacterId = self.CharacterIds[1] end
+	end
+
+	@ExecSpace("ClientOnly")
+	method table FindSelectedCharacter()
+		if self.Snapshot == nil then return nil end
+		for _, character in ipairs(self.Snapshot.characters or {}) do if character.characterId == self.SelectedCharacterId then return character end end
+		return nil
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Render()
+		if self.Snapshot == nil or self.Snapshot.lifecycle == nil then self.StatusText.Text = "시설 데이터가 없습니다." return end
+		local lifecycle = self.Snapshot.lifecycle
+		local wallet = self.Snapshot.wallet or {}
+		local scoutInfo = lifecycle.facilities.scout <= 3 and "1칸 · 6시간" or (lifecycle.facilities.scout <= 6 and "2칸 · 5시간" or "3칸 · 4시간")
+		self.FacilityText.Text = "스카우트 본부 Lv." .. tostring(lifecycle.facilities.scout) .. " (" .. scoutInfo .. ")"
+			.. "\n치료소 Lv." .. tostring(lifecycle.facilities.clinic)
+			.. "\n성장 재화 " .. tostring(wallet.expedition_token or 0)
+			.. "\n광석 하급 " .. tostring(wallet.low_ore or 0) .. " / 상급 " .. tostring(wallet.high_ore or 0)
+			.. "\n희귀 자원 " .. tostring(wallet.rare_resource or 0)
+			.. "\n스카우트권 " .. tostring(wallet.scout_ticket or 0)
+			.. "\n승급 인장 " .. tostring(wallet.promotion_seal or 0) .. " / 초월 핵 " .. tostring(wallet.ascension_core or 0)
+		local selected = self:FindSelectedCharacter()
+		if selected == nil then self.SelectedText.Text = "대상 캐릭터 없음" else
+			local injury = selected.injury ~= nil and selected.injury.severity or "NONE"
+			self.SelectedText.Text = "대상: " .. selected.characterId .. "  Lv." .. tostring(selected.level)
+				.. "  승급 " .. tostring(selected.promotion or 0) .. "  잠재 " .. tostring(selected.potential) .. "  부상 " .. injury
+		end
+		local rows = {}
+		self.ReadyJobId = ""
+		self.ActiveJobId = ""
+		for id, job in pairs(lifecycle.jobs or {}) do
+			if id ~= "schemaVersion" and job.state ~= "CLAIMED" and job.state ~= "CANCELLED" then
+				table.insert(rows, { id = id, text = job.kind .. " · " .. job.state })
+				if job.state == "READY" and self.ReadyJobId == "" then self.ReadyJobId = id end
+				if self.ActiveJobId == "" then self.ActiveJobId = id end
+			end
+		end
+		table.sort(rows, function(a, b) return a.id < b.id end)
+		local lines = {}
+		for _, row in ipairs(rows) do table.insert(lines, row.text) end
+		if #lines == 0 then table.insert(lines, "진행 중인 작업이 없습니다.") end
+		self.JobText.Text = table.concat(lines, "\n")
+		self.StatusText.Text = self.ReadyJobId ~= "" and "완료된 작업을 수령할 수 있습니다." or "서버 저장 데이터와 동기화 완료"
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnEndPlay()
+		if self.Handlers == nil then return end
+		self.CloseButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.close)
+		self.RefreshButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.refresh)
+		self.ScoutUpgradeButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.scoutUpgrade)
+		self.ClinicUpgradeButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.clinicUpgrade)
+		self.AcademyUpgradeButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.rules)
+		self.SelectCharacterButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.selectCharacter)
+		self.ScoutJobButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.scout)
+		self.HealJobButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.healLight)
+		self.TrainJobButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.healHeavy)
+		self.PromoteJobButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.promote)
+		self.RetireButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.retire)
+		self.ClaimButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.claim)
+		self.CancelButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.cancel)
+		self.AssignButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.assign)
+		self.UnassignButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.unassign)
+		self.Handlers = nil
+	end
+
+end

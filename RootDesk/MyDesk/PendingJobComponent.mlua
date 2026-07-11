@@ -20,7 +20,8 @@ script PendingJobComponent extends Component
 		            schemaVersion = 1,
 		            dataVersion = 1,
 		            jobs = { schemaVersion = 1 },
-		            appliedOps = { schemaVersion = 1, entries = { schemaVersion = 1 } }
+		            appliedOps = { schemaVersion = 1, entries = { schemaVersion = 1 } },
+		            lifecycle = _M2LifecycleLogic:CreateState()
 		        })
 	end
 
@@ -33,6 +34,253 @@ script PendingJobComponent extends Component
 				and (job.state == "RUNNING" or job.state == "READY") then return true end
 		end
 		return false
+	end
+
+	@ExecSpace("ServerOnly")
+	method table StartAutoExploration(string directive, integer durationMs, string clientActionId, any squadComponent, any characterData, any inventory)
+		local data = self:GetData()
+		if data == nil then return { ok = false, code = "LOAD_NOT_READY", mutated = false } end
+		if _M2AutoExplorationLogic:GetDirectiveCatalog()[directive] == nil then return { ok = false, code = "DIRECTIVE_INVALID", mutated = false } end
+		if data.appliedOps.entries[clientActionId] == true then return { ok = true, code = "OK", mutated = false, job = data.jobs.AUTO } end
+		local old = data.jobs.AUTO
+		if old ~= nil and (old.state == "DISPATCHED" or old.state == "CLAIMABLE" or old.state == "SIMULATING") then return { ok = false, code = "AUTO_JOB_ACTIVE", mutated = false } end
+		local squadData = squadComponent:GetData()
+		local active = nil
+		for _, squad in ipairs(squadData.squads) do if squad.squadId == squadData.activeSquadId then active = squad break end end
+		if active == nil or #active.memberIds ~= 3 then return { ok = false, code = "SQUAD_INVALID", mutated = false } end
+		local snapshots = {}
+		for _, characterId in ipairs(active.memberIds) do
+			local eligibility = characterData:GetEligibility(characterId, self)
+			if not eligibility.ok then return { ok = false, code = eligibility.code, mutated = false } end
+			local snapshot = characterData:BuildCombatantSnapshot(characterId, inventory)
+			if snapshot == nil then return { ok = false, code = "SNAPSHOT_FAILED", mutated = false } end
+			table.insert(snapshots, snapshot)
+		end
+		local nowUtcMs = DateTime.UtcNow.Elapsed
+		local boundedDuration = math.max(1000, math.min(durationMs, 28800000))
+		local jobId = "auto:" .. _UtilLogic:NewGuid()
+		local job = { schemaVersion = 1, jobId = jobId, jobType = "AUTO_EXPLORATION", state = "DISPATCHED",
+			directive = directive, rewardMode = "STANDARD", seed = 200000 + (nowUtcMs % 100000),
+			startedAtUtcMs = nowUtcMs, completeAtUtcMs = nowUtcMs + boundedDuration, version = 1,
+			snapshot = { schemaVersion = 1, squadId = active.squadId, memberIds = active.memberIds, combatants = snapshots },
+			transitionTrace = { { state = "DISPATCHED", atUtcMs = nowUtcMs } }, result = { status = "PENDING" } }
+		data.jobs.AUTO = job
+		data.appliedOps.entries[clientActionId] = true
+		data.dataVersion += 1
+		self.PayloadJson = _HttpService:JSONEncode(data)
+		return { ok = true, code = "OK", mutated = true, job = job }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table RefreshAutoExploration(string jobId, integer nowUtcMs)
+		local data = self:GetData()
+		if data == nil then return { ok = false, code = "LOAD_NOT_READY", mutated = false } end
+		local job = data.jobs.AUTO
+		if job == nil or job.jobId ~= jobId then return { ok = false, code = "JOB_NOT_FOUND", mutated = false } end
+		local mutated = false
+		if job.state == "DISPATCHED" and nowUtcMs >= job.completeAtUtcMs then
+			job.state = "CLAIMABLE"
+			job.version += 1
+			table.insert(job.transitionTrace, { state = "CLAIMABLE", atUtcMs = nowUtcMs })
+			data.dataVersion += 1
+			self.PayloadJson = _HttpService:JSONEncode(data)
+			mutated = true
+		end
+		return { ok = true, code = "OK", mutated = mutated, job = job }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ClaimAutoExploration(string jobId, string clientActionId, any resources, any inventory, any characters, any history)
+		local refreshed = self:RefreshAutoExploration(jobId, DateTime.UtcNow.Elapsed)
+		if not refreshed.ok then return refreshed end
+		local data = self:GetData()
+		local job = data.jobs.AUTO
+		if data.appliedOps.entries[clientActionId] == true or job.state == "SETTLEMENT" then return { ok = true, code = "OK", mutated = false, duplicate = true, job = job } end
+		if job.state ~= "CLAIMABLE" then return { ok = false, code = "JOB_NOT_READY", mutated = false, job = job } end
+		job.state = "SIMULATING"
+		job.version += 1
+		table.insert(job.transitionTrace, { state = "SIMULATING", atUtcMs = DateTime.UtcNow.Elapsed })
+		local simulation = _M2AutoExplorationLogic:Simulate(job.seed, job.snapshot.combatants, job.directive)
+		if not simulation.ok then job.state = "CLAIMABLE" return { ok = false, code = simulation.code, mutated = false, job = job } end
+		local run = { schemaVersion = 1, runId = job.jobId, seed = job.seed, winner = "PARTY", state = "FINISHED_UNCLAIMED",
+			memberIds = job.snapshot.memberIds, combatantSnapshots = job.snapshot.combatants, combat = { status = "COMPLETE", endTick = simulation.run.turn }, autoSimulation = simulation }
+		local settled = _M2SettlementLogic:ResumeAll(run, resources, inventory, characters, history)
+		job.state = "SETTLEMENT"
+		job.version += 1
+		job.result = { status = settled.ok and "COMPLETE" or "BLOCKED", code = settled.code,
+			signature = simulation.signature, traceCount = simulation.traceCount, settlement = settled.settlement }
+		table.insert(job.transitionTrace, { state = "SETTLEMENT", atUtcMs = DateTime.UtcNow.Elapsed })
+		data.appliedOps.entries[clientActionId] = true
+		data.dataVersion += 1
+		self.PayloadJson = _HttpService:JSONEncode(data)
+		return { ok = settled.ok, code = settled.code, mutated = true, job = job }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GetAutoExploration(integer nowUtcMs)
+		local data = self:GetData()
+		if data == nil then return { ok = false, code = "LOAD_NOT_READY", mutated = false } end
+		local job = data.jobs.AUTO
+		if job == nil then return { ok = true, code = "OK", mutated = false, job = { state = "NONE", jobId = "", completeAtUtcMs = 0 } } end
+		return self:RefreshAutoExploration(job.jobId, nowUtcMs)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table EnsureLifecycle()
+		local data = self:GetData()
+		if data == nil then return nil end
+		if data.lifecycle == nil then
+			data.lifecycle = _M2LifecycleLogic:CreateState()
+			data.dataVersion += 1
+			self.PayloadJson = _HttpService:JSONEncode(data)
+		else
+			local oldVersion = data.lifecycle.schemaVersion or 1
+			data.lifecycle = _M2LifecycleLogic:NormalizeState(data.lifecycle)
+			if oldVersion < 2 then
+				data.dataVersion += 1
+				self.PayloadJson = _HttpService:JSONEncode(data)
+			end
+		end
+		return data.lifecycle
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GetLifecycle(integer nowUtcMs)
+		local lifecycle = self:EnsureLifecycle()
+		if lifecycle == nil then return { ok = false, code = "LOAD_NOT_READY", mutated = false } end
+		local mutated = false
+		for key, job in pairs(lifecycle.jobs) do
+			if key ~= "schemaVersion" and job.state == "RUNNING" and nowUtcMs >= job.completeAtUtcMs then
+				job.state = "READY"
+				mutated = true
+			end
+		end
+		if mutated then
+			local data = self:GetData()
+			data.lifecycle = lifecycle
+			data.dataVersion += 1
+			self.PayloadJson = _HttpService:JSONEncode(data)
+		end
+		return { ok = true, code = "OK", mutated = mutated, lifecycle = lifecycle }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildCharacterMap(any characterData)
+		local result = {}
+		local data = characterData:GetData()
+		for _, character in ipairs(data.characters) do result[character.characterId] = character end
+		return result
+	end
+
+	@ExecSpace("ServerOnly")
+	method void CommitCharacterMap(any characterData, table characterMap)
+		local data = characterData:GetData()
+		local list = {}
+		for _, character in pairs(characterMap) do table.insert(list, character) end
+		table.sort(list, function(a, b) return a.characterId < b.characterId end)
+		data.characters = list
+		data.dataVersion += 1
+		characterData.PayloadJson = _HttpService:JSONEncode(data)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table StartLifecycleJob(string kind, string characterId, string clientActionId, any characterData, any resources)
+		local lifecycle = self:EnsureLifecycle()
+		if lifecycle == nil then return { ok = false, code = "LOAD_NOT_READY", mutated = false } end
+		local characters = self:BuildCharacterMap(characterData)
+		local character = characters[characterId]
+		local rule = _M2LifecycleLogic:GetJobRuleForState(kind, lifecycle, character)
+		if rule == nil then return { ok = false, code = "JOB_KIND_INVALID", mutated = false } end
+		local result = _M2LifecycleLogic:StartJob(lifecycle, characters, kind, characterId, DateTime.UtcNow.Elapsed, clientActionId)
+		if not result.ok or result.duplicate then return { ok = result.ok, code = result.code, mutated = false, lifecycle = lifecycle, job = result.job } end
+		local spent = resources:SpendWalletOnce("lifecycle-cost:" .. clientActionId, result.job.costSnapshot or {})
+		if not spent.ok then
+			lifecycle.jobs[result.job.jobId] = nil
+			lifecycle.appliedOps[clientActionId] = nil
+			lifecycle.nextSequence -= 1
+			return { ok = false, code = spent.code, mutated = false, lifecycle = lifecycle }
+		end
+		local data = self:GetData()
+		data.lifecycle = lifecycle
+		data.dataVersion += 1
+		self.PayloadJson = _HttpService:JSONEncode(data)
+		return { ok = true, code = "OK", mutated = true, lifecycle = lifecycle, job = result.job }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ClaimLifecycleJob(string jobId, string clientActionId, any characterData)
+		local lifecycle = self:EnsureLifecycle()
+		if lifecycle == nil then return { ok = false, code = "LOAD_NOT_READY", mutated = false } end
+		local characters = self:BuildCharacterMap(characterData)
+		local result = _M2LifecycleLogic:ClaimJob(lifecycle, characters, jobId, DateTime.UtcNow.Elapsed, clientActionId)
+		if not result.ok then return { ok = false, code = result.code, mutated = false, lifecycle = lifecycle, job = result.job } end
+		if not result.duplicate then self:CommitCharacterMap(characterData, characters) end
+		local data = self:GetData()
+		data.lifecycle = lifecycle
+		if not result.duplicate then data.dataVersion += 1 end
+		self.PayloadJson = _HttpService:JSONEncode(data)
+		return { ok = true, code = "OK", mutated = not result.duplicate, duplicate = result.duplicate, lifecycle = lifecycle, job = result.job }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table CancelLifecycleJob(string jobId, string clientActionId, any resources)
+		local lifecycle = self:EnsureLifecycle()
+		if lifecycle == nil then return { ok = false, code = "LOAD_NOT_READY", mutated = false } end
+		local result = _M2LifecycleLogic:CancelJob(lifecycle, jobId, clientActionId)
+		if not result.ok or result.duplicate then return { ok = result.ok, code = result.code, mutated = false, lifecycle = lifecycle, job = result.job } end
+		local refunded = resources:AddWalletOnce("lifecycle-refund:" .. clientActionId, result.refund)
+		if not refunded.ok then return { ok = false, code = refunded.code, mutated = false, lifecycle = lifecycle, job = result.job } end
+		local data = self:GetData()
+		data.lifecycle = lifecycle
+		data.dataVersion += 1
+		self.PayloadJson = _HttpService:JSONEncode(data)
+		return { ok = true, code = "OK", mutated = true, lifecycle = lifecycle, job = result.job, refund = result.refund }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table AssignLifecycleInstructor(string instructorId, string characterId, string clientActionId, any characterData)
+		local lifecycle = self:EnsureLifecycle()
+		if lifecycle == nil then return { ok = false, code = "LOAD_NOT_READY", mutated = false } end
+		local characters = self:BuildCharacterMap(characterData)
+		local result = _M2LifecycleLogic:AssignInstructor(lifecycle, characters, instructorId, characterId, clientActionId)
+		if result.ok and not result.duplicate then self:CommitCharacterMap(characterData, characters) end
+		local data = self:GetData()
+		data.lifecycle = lifecycle
+		if result.ok and not result.duplicate then data.dataVersion += 1 end
+		self.PayloadJson = _HttpService:JSONEncode(data)
+		return { ok = result.ok, code = result.code, mutated = result.ok and not result.duplicate, lifecycle = lifecycle }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table UnassignLifecycleInstructor(string characterId, string clientActionId, any characterData)
+		local lifecycle = self:EnsureLifecycle()
+		if lifecycle == nil then return { ok = false, code = "LOAD_NOT_READY", mutated = false } end
+		local characters = self:BuildCharacterMap(characterData)
+		local result = _M2LifecycleLogic:UnassignInstructor(lifecycle, characters, characterId, clientActionId)
+		if result.ok and not result.duplicate then self:CommitCharacterMap(characterData, characters) end
+		local data = self:GetData()
+		data.lifecycle = lifecycle
+		if result.ok and not result.duplicate then data.dataVersion += 1 end
+		self.PayloadJson = _HttpService:JSONEncode(data)
+		return { ok = result.ok, code = result.code, mutated = result.ok and not result.duplicate, lifecycle = lifecycle }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table UpgradeLifecycleFacility(string facility, string clientActionId, any resources)
+		local lifecycle = self:EnsureLifecycle()
+		if lifecycle == nil then return { ok = false, code = "LOAD_NOT_READY", mutated = false } end
+		local current = lifecycle.facilities[facility]
+		if current == nil or facility == "academy" then return { ok = false, code = "FACILITY_INVALID", mutated = false } end
+		local costs = _M2LifecycleLogic:GetFacilityUpgradeCost(facility, current)
+		if costs == nil then return { ok = false, code = "FACILITY_MAX", mutated = false, lifecycle = lifecycle } end
+		local spent = resources:SpendWalletOnce("facility-cost:" .. clientActionId, costs)
+		if not spent.ok then return { ok = false, code = spent.code, mutated = false, lifecycle = lifecycle } end
+		local result = _M2LifecycleLogic:UpgradeFacility(lifecycle, facility, clientActionId)
+		local data = self:GetData()
+		data.lifecycle = lifecycle
+		data.dataVersion += 1
+		self.PayloadJson = _HttpService:JSONEncode(data)
+		return { ok = result.ok, code = result.code, mutated = result.ok and not result.duplicate, lifecycle = lifecycle, level = result.level, costs = costs }
 	end
 
 	@ExecSpace("ServerOnly")

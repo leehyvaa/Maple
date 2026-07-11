@@ -1,0 +1,200 @@
+@Logic
+script M2SettlementLogic extends Logic
+
+	property string SettlementRuleVersion = "m2-settlement-v1"
+
+	@ExecSpace("ServerOnly")
+	method table BuildRewardCargo(table run)
+		-- Builds deterministic server-only loot from immutable Run facts.
+		local victory = run.winner == "PARTY"
+		local retainedBp = victory and 10000 or 2500
+		local quantity = 1 + (run.seed % 2)
+		local items = {}
+		if victory then table.insert(items, { templateId = "MAT_SLIME_GEL", quantity = quantity, kind = "MATERIAL" }) end
+		return { schemaVersion = 1, settlementRuleVersion = self.SettlementRuleVersion, cargoId = "cargo:" .. run.runId,
+			gold = math.floor(100 * retainedBp / 10000), expPerCharacter = math.floor(45 * retainedBp / 10000),
+			retainedBp = retainedBp, items = items }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table EnsureSettlement(table run)
+		-- Creates the resumable settlement envelope once.
+		if run.settlement ~= nil then return run.settlement end
+		run.settlement = { schemaVersion = 1, settlementId = "settlement:" .. run.runId, state = "APPLY_RETENTION",
+			cargo = self:BuildRewardCargo(run), reportFacts = {}, appliedStages = { schemaVersion = 1 } }
+		return run.settlement
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ResumeAll(table run, any resources, any inventory, any characters, any history)
+		-- Advances every idempotent stage; a saved intermediate state can resume safely.
+		local settlement = self:EnsureSettlement(run)
+		local guard = 0
+		while settlement.state ~= "COMPLETE" and settlement.state ~= "BLOCKED_USER_CHOICE" and settlement.state ~= "BLOCKED_INVENTORY" do
+			guard += 1
+			if guard > 12 then return { ok = false, code = "SETTLEMENT_GUARD", settlement = settlement } end
+			local result = self:ApplyCurrentStage(run, settlement, resources, inventory, characters, history)
+			if not result.ok then return result end
+		end
+		if settlement.state == "BLOCKED_USER_CHOICE" then return { ok = false, code = "BLOCKED_USER_CHOICE", settlement = settlement } end
+		if settlement.state == "BLOCKED_INVENTORY" then return { ok = false, code = "INVENTORY_FULL", settlement = settlement } end
+		return { ok = true, code = "OK", settlement = settlement }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ApplyCurrentStage(table run, table settlement, any resources, any inventory, any characters, any history)
+		-- Applies exactly one stage using operation IDs owned by each domain.
+		local stage = settlement.state
+		if stage == "APPLY_RETENTION" then
+			self:AddFact(settlement, "report.retention", { retainedBp = settlement.cargo.retainedBp })
+			self:FinishStage(settlement, stage, "GRANT_INVENTORY")
+		elseif stage == "GRANT_INVENTORY" then
+			local result = self:GrantInventory(settlement, inventory)
+			if not result.ok then settlement.state = "BLOCKED_INVENTORY" return { ok = false, code = result.code, settlement = settlement } end
+			self:FinishStage(settlement, stage, "GRANT_RESOURCES")
+		elseif stage == "GRANT_RESOURCES" then
+			local result = resources:AddGoldOnce(settlement.settlementId .. ":resources", settlement.cargo.gold)
+			if not result.ok then return { ok = false, code = result.code, settlement = settlement } end
+			self:AddFact(settlement, "report.gold", { amount = settlement.cargo.gold })
+			self:FinishStage(settlement, stage, "GRANT_EXPERIENCE")
+		elseif stage == "GRANT_EXPERIENCE" then
+			self:GrantExperience(run, settlement, characters)
+			self:FinishStage(settlement, stage, "CREATE_LEVELUP_OFFERS")
+		elseif stage == "CREATE_LEVELUP_OFFERS" then
+			if self:HasBlockedSkillChoice(run, characters) then settlement.state = "BLOCKED_USER_CHOICE" return { ok = false, code = "BLOCKED_USER_CHOICE", settlement = settlement } end
+			self:FinishStage(settlement, stage, "APPLY_INJURIES")
+		elseif stage == "APPLY_INJURIES" then
+			self:ApplyInjuries(run, settlement, characters)
+			self:FinishStage(settlement, stage, "UPDATE_HISTORY")
+		elseif stage == "UPDATE_HISTORY" then
+			self:UpdateHistory(run, settlement, history)
+			self:FinishStage(settlement, stage, "COMPLETE")
+		else
+			return { ok = false, code = "SETTLEMENT_STAGE_INVALID", settlement = settlement }
+		end
+		return { ok = true, code = "OK", settlement = settlement }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GrantInventory(table settlement, any inventory)
+		-- Grants cargo once and stops before mutation when capacity is insufficient.
+		local data = inventory:GetData()
+		local operationId = settlement.settlementId .. ":inventory"
+		if data.appliedOps[operationId] == true then return { ok = true, duplicate = true } end
+		local itemCount = 0
+		for key, _ in pairs(data.items) do if key ~= "schemaVersion" then itemCount += 1 end end
+		if itemCount + #settlement.cargo.items > data.capacity then return { ok = false, code = "INVENTORY_FULL" } end
+		for index, reward in ipairs(settlement.cargo.items) do
+			local instanceId = operationId .. ":" .. tostring(index)
+			data.items[instanceId] = { instanceId = instanceId, templateId = reward.templateId, kind = reward.kind,
+				quantity = reward.quantity, slot = "", minLevel = 1, boundCharacterId = "", locked = false }
+		end
+		data.appliedOps[operationId] = true
+		data.dataVersion += 1
+		inventory.PayloadJson = _HttpService:JSONEncode(data)
+		self:AddFact(settlement, "report.items", { count = #settlement.cargo.items })
+		return { ok = true, duplicate = false }
+	end
+
+	@ExecSpace("ServerOnly")
+	method void GrantExperience(table run, table settlement, any characters)
+		-- Applies XP once, supporting several level-ups in one settlement.
+		local data = characters:GetData()
+		data.appliedOps = data.appliedOps or { schemaVersion = 1 }
+		local operationId = settlement.settlementId .. ":experience"
+		if data.appliedOps[operationId] == true then return end
+		for _, character in ipairs(data.characters) do
+			if self:Contains(run.memberIds, character.characterId) then
+				character.exp = (character.exp or 0) + settlement.cargo.expPerCharacter
+				character.pendingLevelUps = character.pendingLevelUps or { schemaVersion = 1, count = 0, offersById = { schemaVersion = 1 } }
+				local gained = 0
+				while character.level < 10 and character.exp >= self:RequiredExp(character.level) do
+					character.exp -= self:RequiredExp(character.level)
+					character.level += 1
+					gained += 1
+					local offerId = operationId .. ":" .. character.characterId .. ":" .. tostring(character.level)
+					character.pendingLevelUps.offersById[offerId] = { offerId = offerId, level = character.level, state = "PENDING", choices = { "BALANCED", "OFFENSE", "DEFENSE" } }
+					character.pendingLevelUps.count += 1
+				end
+				if gained > 0 then self:AddFact(settlement, "report.levelup", { characterId = character.characterId, levels = gained }) end
+			end
+		end
+		data.appliedOps[operationId] = true
+		data.dataVersion += 1
+		characters.PayloadJson = _HttpService:JSONEncode(data)
+		self:AddFact(settlement, "report.experience", { amount = settlement.cargo.expPerCharacter })
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean HasBlockedSkillChoice(table run, any characters)
+		-- A full five-slot skill bar blocks settlement for an explicit replacement choice.
+		local data = characters:GetData()
+		for _, character in ipairs(data.characters) do
+			if self:Contains(run.memberIds, character.characterId) and character.pendingLevelUps ~= nil and character.pendingLevelUps.count > 0 then
+				local slots = character.skillSlots
+				if slots.slot1 ~= "" and slots.slot2 ~= "" and slots.slot3 ~= "" and slots.slot4 ~= "" and slots.slot5 ~= "" then return true end
+			end
+		end
+		return false
+	end
+
+	@ExecSpace("ServerOnly")
+	method void ApplyInjuries(table run, table settlement, any characters)
+		-- Applies injury facts once; victory currently produces no injury.
+		local data = characters:GetData()
+		data.appliedOps = data.appliedOps or { schemaVersion = 1 }
+		local operationId = settlement.settlementId .. ":injuries"
+		if data.appliedOps[operationId] == true then return end
+		if run.winner ~= "PARTY" then
+			for _, character in ipairs(data.characters) do
+				if self:Contains(run.memberIds, character.characterId) then
+					character.injury = { severity = "LIGHT", healCompleteAtUtcMs = 0 }
+					self:AddFact(settlement, "report.injury", { characterId = character.characterId, severity = "LIGHT" })
+				end
+			end
+		end
+		data.appliedOps[operationId] = true
+		data.dataVersion += 1
+		characters.PayloadJson = _HttpService:JSONEncode(data)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void UpdateHistory(table run, table settlement, any history)
+		-- Stores bounded report facts rather than localized sentences.
+		local data = history:GetData()
+		data.entries = data.entries or { schemaVersion = 1 }
+		if data.entries[settlement.settlementId] ~= nil then return end
+		data.nextSequence = (data.nextSequence or 0) + 1
+		data.entries[settlement.settlementId] = { sequence = data.nextSequence, settlementId = settlement.settlementId, runId = run.runId,
+			winner = run.winner, endTick = run.combat.endTick, reportFacts = settlement.reportFacts }
+		data.dataVersion += 1
+		history.PayloadJson = _HttpService:JSONEncode(data)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void FinishStage(table settlement, string stage, string nextStage)
+		-- Marks the completed stage before advancing.
+		settlement.appliedStages[stage] = true
+		settlement.state = nextStage
+	end
+
+	@ExecSpace("ServerOnly")
+	method void AddFact(table settlement, string messageKey, table values)
+		-- Appends a locale-independent report fact.
+		table.insert(settlement.reportFacts, { messageKey = messageKey, values = values })
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer RequiredExp(integer level)
+		-- Returns the M2 level threshold.
+		return 100 + (level - 1) * 40
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean Contains(table values, string target)
+		-- Checks a stable ID list.
+		for _, value in ipairs(values) do if value == target then return true end end
+		return false
+	end
+
+end

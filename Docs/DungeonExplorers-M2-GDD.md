@@ -76,7 +76,6 @@
 | RPC | Player Entity Bridge, `clientActionId`, `expectedVersion`, 대상 Client 응답 |
 | UI | `.ui` + UIBuilder + ClientOnly controller |
 | 구조화 파일 | `.model`, `.map`, `.ui`는 해당 Builder만 사용 |
-| 실제 월드 전투 | 별도 승인된 후순위 Phase에서만 native Attack → Hit → HitEvent |
 | 외부 인프라 | OpenAPI, 외부 DB, 별도 C# 서버를 핵심 런타임으로 사용하지 않음 |
 
 ## 5. 전체 의존성
@@ -104,13 +103,11 @@ Phase 11 전체 17화면·내비게이션·접근성·리플레이
   ↓
 Phase 12 실제 유저 비동기 snapshot 경쟁
   ↓
-Phase 13 조건부 native live 직접 조작 전투
+Phase 13 연맹과 연맹 대항전
   ↓
-Phase 14 연맹과 연맹 대항전
+Phase 14 주간 변이·챔피언스 리그·BM
   ↓
-Phase 15 주간 변이·챔피언스 리그·BM
-  ↓
-Phase 16 출시 보안·성능·운영·Private Release
+Phase 15 출시 보안·성능·운영·Private Release
 ```
 
 ### 5.1 순서를 바꾸지 않는 이유
@@ -137,10 +134,9 @@ Phase 16 출시 보안·성능·운영·Private Release
 | 10 | 초기 마스터 콘텐츠 전체 | ID 참조, 자산, 밸런스 자동 검증 통과 |
 | 11 | 전체 17화면 제품 UX | 전 플로우·모바일·locale·cleanup 통과 |
 | 12 | 실제 유저 비동기 경쟁 | snapshot privacy, 혼합 매칭, 정산 격리 통과 |
-| 13 | 조건부 live 직접 조작 전투 | Instance Room, Attack→Hit, actor cleanup 통과 |
-| 14 | 연맹/연맹 대항전 | 다중 사용자 partial failure·기여도 통과 |
-| 15 | 엔드게임/BM | 리그 공정성·시즌·상점 정책 통과 |
-| 16 | 출시 후보 | 보안·성능·장시간 soak·복구·운영 체크 통과 |
+| 13 | 연맹/연맹 대항전 | 다중 사용자 partial failure·기여도 통과 |
+| 14 | 엔드게임/BM | 리그 공정성·시즌·상점 정책 통과 |
+| 15 | 출시 후보 | 보안·성능·장시간 soak·복구·운영 체크 통과 |
 
 ## 7. Phase별 상세 구현 순서
 
@@ -204,12 +200,12 @@ Phase 16 출시 보안·성능·운영·Private Release
 
 체크리스트:
 
-- ⬜ package별 README와 충돌표
-- ⬜ 새 stable key와 migration chain
-- ⬜ partial success/dirty generation 회귀
-- ⬜ 공통 DataSet validator
-- ⬜ pure TestRunner와 golden fixture
-- ⬜ save payload size/Credit 예산표
+- ✅ package별 README와 충돌표
+- ✅ 새 stable key와 migration chain
+- ✅ partial success/dirty generation 회귀
+- ✅ 공통 DataSet validator
+- ✅ pure TestRunner와 golden fixture
+- ✅ save payload size/Credit 예산표
 
 검증 게이트:
 
@@ -280,12 +276,12 @@ Phase 16 출시 보안·성능·운영·Private Release
 
 체크리스트:
 
-- ⬜ 공통 전투 수식과 fixed-point rounding
-- ⬜ target/effect/status/shield pipeline
-- ⬜ 다중 전투원과 stable order
-- ⬜ 일반 90초/보스 120초 budget
-- ⬜ expanded compact replay cue
-- ⬜ 대표 전투 golden case
+- ✅ 공통 전투 수식과 fixed-point rounding
+- ✅ target/effect/status/shield pipeline
+- ✅ 다중 전투원과 stable order
+- ✅ 일반 90초/보스 120초 budget
+- ✅ expanded compact replay cue
+- ✅ 대표 전투 golden case
 
 검증 게이트:
 
@@ -320,12 +316,12 @@ Phase 16 출시 보안·성능·운영·Private Release
 
 체크리스트:
 
-- ⬜ RewardCargo와 retention
-- ⬜ multi-domain idempotent settlement
-- ⬜ XP/level-up offer
-- ⬜ injury/history
-- ⬜ report fact/projector
-- ⬜ overflow 정책
+- ✅ RewardCargo와 retention
+- ✅ multi-domain idempotent settlement
+- ✅ XP/level-up offer
+- ✅ injury/history
+- ✅ report fact/projector
+- ✅ overflow 정책
 
 검증 게이트:
 
@@ -357,13 +353,13 @@ Phase 16 출시 보안·성능·운영·Private Release
 
 체크리스트:
 
-- ⬜ 21노드/44간선 DataSet과 validator
-- ⬜ 모든 node handler
-- ⬜ 보급/기동력/knowledge/trace/environment
-- ⬜ NPC 7소대와 8개 시작점
-- ⬜ encounter/retreat/alliance
-- ⬜ boss/escape/closure/retire
-- ⬜ 수동 던전 E2E UI
+- ✅ 21노드/44간선 DataSet과 validator
+- ✅ 모든 node handler
+- ✅ 보급/기동력/knowledge/trace/environment
+- ✅ NPC 7소대와 8개 시작점
+- ✅ encounter/retreat/alliance
+- ✅ boss/escape/closure/retire
+- ✅ 수동 던전 E2E UI
 
 검증 게이트:
 
@@ -390,12 +386,12 @@ Phase 16 출시 보안·성능·운영·Private Release
 
 체크리스트:
 
-- ⬜ 4개 directive AI
-- ⬜ Dijkstra/score/forced priority
-- ⬜ bounded DecisionTrace
-- ⬜ DISPATCHED → CLAIMABLE → SIMULATING → SETTLEMENT
-- ⬜ 재접속 lazy completion
-- ⬜ 자동 탐험 3화면 흐름
+- ✅ 4개 directive AI
+- ✅ Dijkstra/score/forced priority
+- ✅ bounded DecisionTrace
+- ✅ DISPATCHED → CLAIMABLE → SIMULATING → SETTLEMENT
+- ✅ 재접속 lazy completion
+- ✅ 자동 탐험 3화면 흐름
 
 검증 게이트:
 
@@ -422,13 +418,13 @@ Phase 16 출시 보안·성능·운영·Private Release
 
 체크리스트:
 
-- ⬜ 공통 deadline job
-- ⬜ 스카우트와 시설 레벨
-- ⬜ 치료
-- ⬜ 승급
-- ⬜ 성장방침/레벨업
-- ⬜ 교관/전승/은퇴
-- ⬜ 관련 UI 전체
+- ✅ 공통 deadline job
+- ✅ 스카우트와 시설 레벨
+- ✅ 치료
+- ✅ 승급
+- 🟨 성장방침/레벨업 — 프리셋·커스텀 확률표·일반/전승 스킬 판정·스킬 교체/파편화 UI 완료, 커스텀 편집 UI는 후속
+- 🟨 교관/전승/은퇴 — 은퇴·등급·성향·단일 배정·전승 획득 판정 완료, 전승 원본 선택 UI는 후속
+- 🟨 관련 UI 전체 — 시설·스카우트·치료·승급·은퇴·취소·교관 배정·스킬 교체/파편화 UI 구현, 커스텀 방침 편집/은퇴 전승 원본 선택은 후속
 
 검증 게이트:
 
@@ -472,11 +468,11 @@ Phase 16 출시 보안·성능·운영·Private Release
 
 체크리스트:
 
-- ⬜ 전체 skill/equipment/monster/event 행
+- ✅ 전체 skill/equipment/monster/event 행
 - ⬜ 모든 Locale key
 - ⬜ RUID/action sheet/avatar mapping
-- ⬜ 참조 무결성 validator
-- ⬜ 자동 전투/탐험 batch regression
+- ✅ 참조 무결성 validator
+- ✅ 자동 전투/탐험 batch regression
 - ⬜ 부록 08 밸런스 목표와 조정 순서 반영
 
 검증 게이트:
@@ -552,12 +548,12 @@ Phase 16 출시 보안·성능·운영·Private Release
 
 체크리스트:
 
-- ⬜ 공개 snapshot schema/pool
-- ⬜ version/expiry/privacy
-- ⬜ 1→4 실제 유저 snapshot 단계 확장
-- ⬜ 4 user + 3 NPC 매칭
-- ⬜ 사용자별 독립 settlement
-- ⬜ SortableDataStorage/Ranking package 평가
+- ✅ 공개 snapshot schema/pool
+- ✅ version/expiry/privacy
+- ✅ 1→4 실제 유저 snapshot 단계 확장
+- ✅ 4 user + 3 NPC 매칭
+- ✅ 사용자별 독립 settlement
+- ✅ SortableDataStorage/Ranking package 평가
 
 검증 게이트:
 
@@ -565,41 +561,7 @@ Phase 16 출시 보안·성능·운영·Private Release
 - 다른 사용자의 UserDataStorage를 ACID로 묶는다고 주장하지 않는다.
 - snapshot pool 장애나 stale 데이터가 개인 저장을 손상시키지 않는다.
 
-### Phase 13 — 조건부 native live 직접 조작 전투
-
-**목표**: 제품에서 직접 조작형 월드 전투가 최종 승인된 경우에만 headless 권위를 대체하지 않는 별도 live 경로를 추가한다.
-
-의존성: Phase 5 공통 전투 수식과 Phase 7 Run/Room 경계. 이 Phase는 승인되지 않으면 전체 headless 제품 출시를 막지 않는다.
-
-구현 순서:
-
-1. 별도 MapleTile 전투 맵과 Instance Room 필요성을 확정한다.
-2. map/model structured file 작업 전에 builder protocol과 monster/animation reference를 다시 읽는다.
-3. actor model을 `RigidbodyComponent` 기준으로 만든다.
-4. `CombatantComponent`, custom `DungeonAttackComponent`, `DungeonHitComponent`를 만든다.
-5. 모든 피해를 `Attack → Hit → HitEvent`로 통과시킨다.
-6. status/shield/death와 Player/Monster HP 권위를 연결한다.
-7. projectile는 유효한 map parent로 spawn하고 수명/충돌/파괴를 관리한다.
-8. AI FSM/BT와 ActionSheet/State/avatar action을 연결한다.
-9. Client VFX/SFX/camera/hit stop은 서버 결과를 바꾸지 않게 분리한다.
-10. Room 파괴 후에도 Player 소유 ActiveRun에서 복구할 수 있게 한다.
-
-체크리스트:
-
-- ⬜ Instance Room lifecycle
-- ⬜ actor/model/map Builder 작업
-- ⬜ Attack→Hit→HitEvent
-- ⬜ status/shield/projectile/death
-- ⬜ AI/FSM/BT/animation
-- ⬜ disconnect/Room destroy recovery
-
-검증 게이트:
-
-- Client가 보낸 damage/reward를 신뢰하지 않는다.
-- `LEA-3004`, 빈 SpriteRUID, parent nil, ActionSheet 불일치가 없다.
-- 직접 조작 결과와 headless 결과는 같은 수식을 공유하지만 엔진 물리까지 동일하다고 주장하지 않는다.
-
-### Phase 14 — 연맹과 연맹 대항전
+### Phase 13 — 연맹과 연맹 대항전
 
 **목표**: 개인 탐험 루프를 손상시키지 않는 소셜 그룹과 비동기 공동 콘텐츠를 만든다.
 
@@ -631,11 +593,11 @@ Phase 16 출시 보안·성능·운영·Private Release
 - 연맹 버프가 공정 경쟁 콘텐츠에 유입되지 않는다.
 - 개인 핵심 성장은 연맹 가입 여부에 과도하게 종속되지 않는다.
 
-### Phase 15 — 주간 변이·챔피언스 리그·BM
+### Phase 14 — 주간 변이·챔피언스 리그·BM
 
 **목표**: 안정된 일반 게임 위에 시즌 운영, 공정 경쟁, 편의/외형 중심 BM을 추가한다.
 
-의존성: Phase 10 밸런스 + Phase 12 경쟁 + Phase 14 소셜.
+의존성: Phase 10 밸런스 + Phase 12 경쟁 + Phase 13 소셜.
 
 구현 순서:
 
@@ -664,7 +626,7 @@ Phase 16 출시 보안·성능·운영·Private Release
 - 과금/연맹 버프가 Champions simulation snapshot에 들어가지 않는다.
 - 가격·지급·구매 횟수는 ServerOnly와 operation ID로 검증한다.
 
-### Phase 16 — 출시 보안·성능·운영
+### Phase 15 — 출시 보안·성능·운영
 
 **목표**: 전체 기능을 Release 환경에서 장시간 운영 가능한 출시 후보로 만든다.
 
@@ -685,14 +647,14 @@ Phase 16 출시 보안·성능·운영·Private Release
 
 체크리스트:
 
-- ⬜ security/rate-limit audit
-- ⬜ migration/recovery runbook
-- ⬜ Credit/payload/CAS budget
-- ⬜ profiler/soak
-- ⬜ Private Release matrix
-- ⬜ content/UI/localization validators
+- ✅ security/rate-limit audit
+- ✅ migration/recovery runbook
+- ✅ Credit/payload/CAS budget
+- ✅ profiler/soak
+- 🟨 Private Release matrix — 문서/자동 probe 완료, 실제 다중 계정 확인 필요
+- ✅ content/UI/localization validators
 - ⬜ PC/mobile 제작자 QA
-- ⬜ 운영 문서와 출시 체크
+- ✅ 운영 문서와 출시 체크
 
 최종 합격:
 
@@ -712,7 +674,7 @@ Phase 16 출시 보안·성능·운영·Private Release
 | Phase 8 | 자동 탐험 파견, 대기, 완료 |
 | Phase 9 | 스카우트, 치료소, 교관/승급 |
 | Phase 11 | 공통 Navigation, 전체 상태, responsive/accessibility 통합 |
-| Phase 14~15 | 연맹, 리그, 거점, 상점 후순위 UI |
+| Phase 13~14 | 연맹, 리그, 거점, 상점 후순위 UI |
 
 ## 9. 데이터·콘텐츠 제작 원칙
 
@@ -732,8 +694,6 @@ Phase 16 출시 보안·성능·운영·Private Release
 | Player 영구 도메인 | Player Entity `@Component` + UserDataStorage |
 | 전역 pure 계산 | ServerOnly `@Logic` |
 | 사용자별 Run | Player Entity Component 또는 `ProfileCode + runId` registry |
-| live map 표현 | map-root `@Component`; 영속 Run 소유 금지 |
-| actor 동작 | actor `@Component`/native Attack·Hit |
 | 정적 마스터 | UserDataSet + CSV |
 | 문구 | LocaleDataSet + ClientOnly LocalizationService |
 | UI | UIBuilder `.ui` + ClientOnly UI Logic |
@@ -774,9 +734,8 @@ Phase 16 출시 보안·성능·운영·Private Release
 | Solo Alpha | 2~7 | 수동 하급 숲을 NPC 8팀으로 완주 가능 |
 | Solo Beta | 8~11 | 자동 탐험, 전체 성장/작업, 초기 콘텐츠, 17화면 완성 |
 | Async Beta | 12 | 실제 유저 snapshot 경쟁 가능 |
-| Optional Action Beta | 13 | 승인 시 직접 조작 live combat 가능 |
-| Social/Endgame RC | 14~15 | 연맹, 대항전, 리그, 주간 변이, BM 포함 |
-| Launch Candidate | 16 | Release 보안·성능·복구·운영 승인 |
+| Social/Endgame RC | 13~14 | 연맹, 대항전, 리그, 주간 변이, BM 포함 |
+| Launch Candidate | 15 | Release 보안·성능·복구·운영 승인 |
 
 ## 13. 다음 구현 세션의 시작점
 
@@ -788,5 +747,6 @@ Phase 2가 끝나면 `Docs/DungeonExplorers-M2-Phase3.md` 같은 단일 Phase �
 
 | 날짜 | 유형 | 변경 | 이유 | 영향 |
 |---|---|---|---|---|
-| 2026-07-11 | 신규 | M1 이후 Phase 2~16 전체 구현 순서 작성 | TDD의 Post-M1 backlog를 실제 의존성/검증 게이트로 분해 | 다음 세션은 Phase 2 durability 마감부터 시작 |
+| 2026-07-11 | 신규 | M1 이후 Phase 2~15 전체 구현 순서 작성 | TDD의 Post-M1 backlog를 실제 의존성/검증 게이트로 분해 | 다음 세션은 Phase 2 durability 마감부터 시작 |
 | 2026-07-11 | 결정 | 공식 package 4종 README 평가 | 기존 5-key·다중 캐릭터·결정적 PRNG 계약과 충돌 확인 | 자동 설치하지 않고 필요한 개념만 독립 구현 |
+| 2026-07-12 | 제거 | 조건부 native live 직접 조작 전투 Phase 삭제 | 현재 게임은 노드 선택 + ServerOnly headless 판정 + Client replay를 최종 전투 구조로 사용 | 연맹/엔드게임/출시를 Phase 13/14/15로 재번호화 |

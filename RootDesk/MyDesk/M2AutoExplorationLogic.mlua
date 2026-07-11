@@ -1,0 +1,128 @@
+@Logic
+script M2AutoExplorationLogic extends Logic
+
+	property integer MaxDecisionTrace = 128
+
+	property integer MaxSimulationSteps = 96
+
+	@ExecSpace("ServerOnly")
+	method table GetDirectiveCatalog()
+		return {
+			SAFE = { target = "REST", supplyWeight = 8, bossWeight = 1 },
+			FAST = { target = "BOSS", supplyWeight = 2, bossWeight = 7 },
+			TREASURE = { target = "EVENT", supplyWeight = 3, bossWeight = 2 },
+			BOSS = { target = "BOSS", supplyWeight = 1, bossWeight = 10 }
+		}
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildBlackboard(table run, table party, string directive)
+		return { schemaVersion = 1, directive = directive, nodeId = party.nodeId, supply = party.supply,
+			mobility = party.mobility, knowledge = party.knowledge, trace = party.trace,
+			closureWarning = run.environment.closureWarning, bossHp = run.environment.bossHp }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GetNeighbors(string nodeId)
+		local result = {}
+		local cached = _M2DungeonCatalogLogic.Adjacency[nodeId] or {}
+		for _, neighbor in ipairs(cached) do table.insert(result, neighbor) end
+		table.sort(result)
+		return result
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer ScoreNode(table blackboard, string nodeId)
+		local node = _M2DungeonCatalogLogic.NodesById[nodeId]
+		if node == nil then return -100000 end
+		local score = blackboard.knowledge - blackboard.trace
+		if blackboard.directive == "SAFE" then
+			if node.nodeType == "REST" or node.nodeType == "PORT" then score += 120 end
+		elseif blackboard.directive == "FAST" then
+			if node.nodeType == "BOSS" or node.nodeType == "BOSS_GATE" then score += 110 end
+		elseif blackboard.directive == "TREASURE" then
+			if node.nodeType == "EVENT" or node.nodeType == "MONSTER" then score += 100 end
+		else
+			if node.nodeType == "BOSS" or node.nodeType == "BOSS_GATE" then score += 180 end
+		end
+		if blackboard.supply < 25 and node.nodeType == "REST" then score += 500 end
+		if blackboard.closureWarning and node.nodeType == "PORT" then score += 700 end
+		return score
+	end
+
+	@ExecSpace("ServerOnly")
+	method table DijkstraFirstStep(string startId, string targetId)
+		if startId == targetId then return { ok = true, nextNodeId = startId, cost = 0 } end
+		local distance = { schemaVersion = 1, [startId] = 0 }
+		local first = { schemaVersion = 1, [startId] = startId }
+		local visited = { schemaVersion = 1 }
+		for iteration = 1, 21 do
+			local current = ""
+			local best = 100000
+			for nodeId, value in pairs(distance) do
+				if nodeId ~= "schemaVersion" and visited[nodeId] ~= true and (value < best or (value == best and (current == "" or nodeId < current))) then current = nodeId best = value end
+			end
+			if current == "" then break end
+			if current == targetId then return { ok = true, nextNodeId = first[current], cost = best } end
+			visited[current] = true
+			for _, neighbor in ipairs(self:GetNeighbors(current)) do
+				local candidate = best + 1
+				if distance[neighbor] == nil or candidate < distance[neighbor] then
+					distance[neighbor] = candidate
+					first[neighbor] = current == startId and neighbor or first[current]
+				end
+			end
+		end
+		return { ok = false, nextNodeId = "", cost = 100000 }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ChooseNextNode(table run, table party, string directive)
+		local blackboard = self:BuildBlackboard(run, party, directive)
+		local forcedTarget = ""
+		if blackboard.closureWarning then forcedTarget = "N20" elseif blackboard.supply < 25 then forcedTarget = "N12" end
+		local candidates = self:GetNeighbors(party.nodeId)
+		if forcedTarget ~= "" then
+			local forced = self:DijkstraFirstStep(party.nodeId, forcedTarget)
+			if forced.ok then return { nodeId = forced.nextNodeId, reason = "FORCED", score = 100000 - forced.cost } end
+		end
+		local bestId = ""
+		local bestScore = -100000
+		local bestCost = 100000
+		for _, candidate in ipairs(candidates) do
+			local score = self:ScoreNode(blackboard, candidate)
+			local target = (directive == "BOSS" or directive == "FAST") and "N21" or candidate
+			local path = self:DijkstraFirstStep(candidate, target)
+			local cost = path.ok and path.cost or 100000
+			if score > bestScore or (score == bestScore and cost < bestCost) or (score == bestScore and cost == bestCost and (bestId == "" or candidate < bestId)) then
+				bestId = candidate bestScore = score bestCost = cost
+			end
+		end
+		return { nodeId = bestId, reason = "SCORE_DIJKSTRA", score = bestScore, cost = bestCost }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table Simulate(integer seed, table snapshots, string directive)
+		if _M2DungeonCatalogLogic.NodesById == nil then
+			local catalog = _M2DungeonCatalogLogic:LoadAndValidate()
+			if not catalog.ok then return { ok = false, code = catalog.code } end
+		end
+		if self:GetDirectiveCatalog()[directive] == nil then return { ok = false, code = "DIRECTIVE_INVALID" } end
+		local run = _M2ManualDungeonLogic:CreateRun(seed, snapshots)
+		run.decisionTrace = { { turn = 0, partyId = "SYSTEM", command = "AUTO_START", argument = directive, stop = "NONE" } }
+		local party = run.parties[run.playerPartyId]
+		for step = 1, self.MaxSimulationSteps do
+			if party.state ~= "ACTIVE" or run.state == "TIMEOUT" then break end
+			local choice = self:ChooseNextNode(run, party, directive)
+			if choice.nodeId == "" then break end
+			local applied = _M2ManualDungeonLogic:ApplyCommand(run, party.partyId, "MOVE_PARTY", choice.nodeId)
+			if #run.decisionTrace < self.MaxDecisionTrace then
+				table.insert(run.decisionTrace, { turn = run.turn, partyId = party.partyId, command = "AI_DECISION", argument = choice.nodeId, stop = applied.stopReason, reason = choice.reason })
+			end
+			if applied.stopReason == "USER_CHOICE" then _M2ManualDungeonLogic:ApplyCommand(run, party.partyId, "EVENT_CHOICE", "SAFE") end
+			if applied.stopReason == "SETTLEMENT" then break end
+		end
+		return { ok = true, code = "OK", directive = directive, run = run, signature = _M2ManualDungeonLogic:BuildSignature(run), traceCount = #run.decisionTrace }
+	end
+
+end

@@ -216,6 +216,7 @@ script GameRequestBridgeComponent extends Component
 		log("M2-PH7 RPC_RESULT command=" .. command .. " code=" .. result.code .. " stop=" .. tostring(result.stopReason) .. " version=" .. tostring(result.version))
 		self:ReceiveM1Result("ManualCommand", result.ok, result.code, "", payloadJson, result.version, userId)
 	end
+
 	@ExecSpace("Server")
 	method void RequestClaimResult(string runId, integer expectedVersion, string clientActionId)
 		        local userId = senderUserId
@@ -243,6 +244,281 @@ script GameRequestBridgeComponent extends Component
 		        local payloadJson = _HttpService:JSONEncode(result)
 		        log("M1-PH1 RPC_RESULT operation=ClaimResult code=" .. result.code .. " version=" .. tostring(result.version))
 		        self:ReceiveM1Result("ClaimResult", result.ok, result.code, "", payloadJson, result.version, userId)
+	end
+
+	@ExecSpace("Server")
+	method void RequestStartAutoExploration(string directive, integer durationMs, string clientActionId)
+		local userId = senderUserId
+		local authCode = self:ValidateCaller(userId, clientActionId, true)
+		if authCode ~= "OK" then self:ReceiveM1Result("StartAuto", false, authCode, "", "", 0, userId) return end
+		local pending = self.Entity:GetComponent("script.PendingJobComponent")
+		local result = pending:StartAutoExploration(directive, durationMs, clientActionId,
+			self.Entity:GetComponent("script.SquadDataComponent"), self.Entity:GetComponent("script.CharacterDataComponent"),
+			self.Entity:GetComponent("script.PlayerInventoryComponent"))
+		local manager = self.Entity:GetComponent("script.PlayerDBManagerComponent")
+		if result.ok and result.mutated then manager:MarkDirty() manager:SaveAllAndWait("AUTO_DISPATCH") end
+		local payloadJson = result.job ~= nil and _HttpService:JSONEncode({ job = result.job }) or ""
+		log("M2-PH8 RPC_START directive=" .. directive .. " code=" .. result.code)
+		self:ReceiveM1Result("StartAuto", result.ok, result.code, "", payloadJson, result.job ~= nil and result.job.version or 0, userId)
+	end
+
+	@ExecSpace("Server")
+	method void RequestGetAutoExploration(string requestId)
+		local userId = senderUserId
+		local authCode = self:ValidateCaller(userId, requestId, true)
+		if authCode ~= "OK" then self:ReceiveM1Result("GetAuto", false, authCode, "", "", 0, userId) return end
+		local pending = self.Entity:GetComponent("script.PendingJobComponent")
+		local result = pending:GetAutoExploration(DateTime.UtcNow.Elapsed)
+		local manager = self.Entity:GetComponent("script.PlayerDBManagerComponent")
+		if result.ok and result.mutated then manager:MarkDirty() manager:SaveAllAndWait("AUTO_LAZY_READY") end
+		local payloadJson = result.job ~= nil and _HttpService:JSONEncode({ job = result.job, serverNowUtcMs = DateTime.UtcNow.Elapsed }) or ""
+		self:ReceiveM1Result("GetAuto", result.ok, result.code, "", payloadJson, result.job ~= nil and result.job.version or 0, userId)
+	end
+
+	@ExecSpace("Server")
+	method void RequestClaimAutoExploration(string jobId, string clientActionId)
+		local userId = senderUserId
+		local authCode = self:ValidateCaller(userId, clientActionId, true)
+		if authCode ~= "OK" then self:ReceiveM1Result("ClaimAuto", false, authCode, "", "", 0, userId) return end
+		local pending = self.Entity:GetComponent("script.PendingJobComponent")
+		local result = pending:ClaimAutoExploration(jobId, clientActionId,
+			self.Entity:GetComponent("script.PlayerResourceComponent"), self.Entity:GetComponent("script.PlayerInventoryComponent"),
+			self.Entity:GetComponent("script.CharacterDataComponent"), self.Entity:GetComponent("script.RunHistoryComponent"))
+		local manager = self.Entity:GetComponent("script.PlayerDBManagerComponent")
+		if result.mutated then manager:MarkDirty() manager:SaveAllAndWait("AUTO_SETTLEMENT") end
+		local payloadJson = result.job ~= nil and _HttpService:JSONEncode({ job = result.job }) or ""
+		log("M2-PH8 RPC_CLAIM job=" .. jobId .. " code=" .. result.code .. " state=" .. (result.job ~= nil and result.job.state or "NONE"))
+		self:ReceiveM1Result("ClaimAuto", result.ok, result.code, "", payloadJson, result.job ~= nil and result.job.version or 0, userId)
+	end
+
+	@ExecSpace("Server")
+	method void RequestGetLifecycle(string requestId)
+		local userId = senderUserId
+		local authCode = self:ValidateCaller(userId, requestId, true)
+		if authCode ~= "OK" then self:ReceiveM1Result("GetLifecycle", false, authCode, "", "", 0, userId) return end
+		local pending = self.Entity:GetComponent("script.PendingJobComponent")
+		local result = pending:GetLifecycle(DateTime.UtcNow.Elapsed)
+		local manager = self.Entity:GetComponent("script.PlayerDBManagerComponent")
+		if result.mutated then manager:MarkDirty() end
+		self:ReceiveM1Result("GetLifecycle", result.ok, result.code, "", manager:BuildClientSnapshotJson(), 0, userId)
+	end
+
+	@ExecSpace("Server")
+	method void RequestStartLifecycleJob(string kind, string characterId, string clientActionId)
+		local userId = senderUserId
+		local authCode = self:ValidateCaller(userId, clientActionId, true)
+		if authCode ~= "OK" then self:ReceiveM1Result("StartLifecycleJob", false, authCode, "", "", 0, userId) return end
+		local pending = self.Entity:GetComponent("script.PendingJobComponent")
+		local result = pending:StartLifecycleJob(kind, characterId, clientActionId, self.Entity:GetComponent("script.CharacterDataComponent"), self.Entity:GetComponent("script.PlayerResourceComponent"))
+		local manager = self.Entity:GetComponent("script.PlayerDBManagerComponent")
+		if result.mutated then manager:MarkDirty() end
+		self:ReceiveM1Result("StartLifecycleJob", result.ok, result.code, "", manager:BuildClientSnapshotJson(), 0, userId)
+	end
+
+	@ExecSpace("Server")
+	method void RequestClaimLifecycleJob(string jobId, string clientActionId)
+		local userId = senderUserId
+		local authCode = self:ValidateCaller(userId, clientActionId, true)
+		if authCode ~= "OK" then self:ReceiveM1Result("ClaimLifecycleJob", false, authCode, "", "", 0, userId) return end
+		local pending = self.Entity:GetComponent("script.PendingJobComponent")
+		local result = pending:ClaimLifecycleJob(jobId, clientActionId, self.Entity:GetComponent("script.CharacterDataComponent"))
+		local manager = self.Entity:GetComponent("script.PlayerDBManagerComponent")
+		if result.mutated then manager:MarkDirty() end
+		self:ReceiveM1Result("ClaimLifecycleJob", result.ok, result.code, "", manager:BuildClientSnapshotJson(), 0, userId)
+	end
+
+	@ExecSpace("Server")
+	method void RequestUpgradeLifecycleFacility(string facility, string clientActionId)
+		local userId = senderUserId
+		local authCode = self:ValidateCaller(userId, clientActionId, true)
+		if authCode ~= "OK" then self:ReceiveM1Result("UpgradeLifecycleFacility", false, authCode, "", "", 0, userId) return end
+		local pending = self.Entity:GetComponent("script.PendingJobComponent")
+		local result = pending:UpgradeLifecycleFacility(facility, clientActionId, self.Entity:GetComponent("script.PlayerResourceComponent"))
+		local manager = self.Entity:GetComponent("script.PlayerDBManagerComponent")
+		if result.mutated then manager:MarkDirty() end
+		self:ReceiveM1Result("UpgradeLifecycleFacility", result.ok, result.code, "", manager:BuildClientSnapshotJson(), 0, userId)
+	end
+
+	@ExecSpace("Server")
+	method void RequestCancelLifecycleJob(string jobId, string clientActionId)
+		local userId = senderUserId
+		local authCode = self:ValidateCaller(userId, clientActionId, true)
+		if authCode ~= "OK" then self:ReceiveM1Result("CancelLifecycleJob", false, authCode, "", "", 0, userId) return end
+		local result = self.Entity:GetComponent("script.PendingJobComponent"):CancelLifecycleJob(jobId, clientActionId, self.Entity:GetComponent("script.PlayerResourceComponent"))
+		local manager = self.Entity:GetComponent("script.PlayerDBManagerComponent")
+		if result.mutated then manager:MarkDirty() end
+		self:ReceiveM1Result("CancelLifecycleJob", result.ok, result.code, "", manager:BuildClientSnapshotJson(), 0, userId)
+	end
+
+	@ExecSpace("Server")
+	method void RequestAssignLifecycleInstructor(string instructorId, string characterId, string clientActionId)
+		local userId = senderUserId
+		local authCode = self:ValidateCaller(userId, clientActionId, true)
+		if authCode ~= "OK" then self:ReceiveM1Result("AssignLifecycleInstructor", false, authCode, "", "", 0, userId) return end
+		local result = self.Entity:GetComponent("script.PendingJobComponent"):AssignLifecycleInstructor(instructorId, characterId, clientActionId, self.Entity:GetComponent("script.CharacterDataComponent"))
+		local manager = self.Entity:GetComponent("script.PlayerDBManagerComponent")
+		if result.mutated then manager:MarkDirty() end
+		self:ReceiveM1Result("AssignLifecycleInstructor", result.ok, result.code, "", manager:BuildClientSnapshotJson(), 0, userId)
+	end
+
+	@ExecSpace("Server")
+	method void RequestUnassignLifecycleInstructor(string characterId, string clientActionId)
+		local userId = senderUserId
+		local authCode = self:ValidateCaller(userId, clientActionId, true)
+		if authCode ~= "OK" then self:ReceiveM1Result("UnassignLifecycleInstructor", false, authCode, "", "", 0, userId) return end
+		local result = self.Entity:GetComponent("script.PendingJobComponent"):UnassignLifecycleInstructor(characterId, clientActionId, self.Entity:GetComponent("script.CharacterDataComponent"))
+		local manager = self.Entity:GetComponent("script.PlayerDBManagerComponent")
+		if result.mutated then manager:MarkDirty() end
+		self:ReceiveM1Result("UnassignLifecycleInstructor", result.ok, result.code, "", manager:BuildClientSnapshotJson(), 0, userId)
+	end
+
+	@ExecSpace("Server")
+	method void RequestSetCustomGrowthPolicy(string characterId, string policyJson, integer expectedVersion, string clientActionId)
+		local userId = senderUserId
+		local authCode = self:ValidateCaller(userId, clientActionId, true)
+		if authCode ~= "OK" then self:ReceiveM1Result("SetCustomGrowthPolicy", false, authCode, "", "", expectedVersion, userId) return end
+		local component = self.Entity:GetComponent("script.CharacterDataComponent")
+		local data = component:GetData()
+		if data.dataVersion ~= expectedVersion then self:ReceiveM1Result("SetCustomGrowthPolicy", false, "VERSION_CONFLICT", "", "", data.dataVersion, userId) return end
+		local character = component:FindCharacter(characterId)
+		if character == nil then self:ReceiveM1Result("SetCustomGrowthPolicy", false, "CHARACTER_NOT_FOUND", "", "", data.dataVersion, userId) return end
+		local decoded = _HttpService:JSONDecode(policyJson)
+		local oldPolicy = character.growthPolicy
+		character.growthPolicy = { kind = "CUSTOM", primary = decoded.primary or {}, secondary = decoded.secondary or {} }
+		if _M2GrowthLogic:ResolvePolicy(character, "CUSTOM") == nil then
+			character.growthPolicy = oldPolicy
+			self:ReceiveM1Result("SetCustomGrowthPolicy", false, "POLICY_INVALID", "", "", data.dataVersion, userId)
+			return
+		end
+		data.dataVersion += 1
+		data.lastActionId = clientActionId
+		component.PayloadJson = _HttpService:JSONEncode(data)
+		local manager = self.Entity:GetComponent("script.PlayerDBManagerComponent")
+		manager:MarkDirty()
+		self:ReceiveM1Result("SetCustomGrowthPolicy", true, "OK", "", manager:BuildClientSnapshotJson(), data.dataVersion, userId)
+	end
+
+	@ExecSpace("Server")
+	method void RequestResolveLevelUp(string characterId, string offerId, string policyKind, string clientActionId)
+		local userId = senderUserId
+		local authCode = self:ValidateCaller(userId, clientActionId, true)
+		if authCode ~= "OK" then self:ReceiveM1Result("ResolveLevelUp", false, authCode, "", "", 0, userId) return end
+		local component = self.Entity:GetComponent("script.CharacterDataComponent")
+		local character = component:FindCharacter(characterId)
+		if character == nil then self:ReceiveM1Result("ResolveLevelUp", false, "CHARACTER_NOT_FOUND", "", "", 0, userId) return end
+		local lifecycle = self.Entity:GetComponent("script.PendingJobComponent"):EnsureLifecycle()
+		local seed = DateTime.UtcNow.Elapsed + character.level * 7919
+		local result = _M2GrowthLogic:ResolvePendingOffer(character, lifecycle, offerId, policyKind, seed)
+		if result.ok and not result.duplicate then
+			local data = component:GetData()
+			data.dataVersion += 1
+			component.PayloadJson = _HttpService:JSONEncode(data)
+			self.Entity:GetComponent("script.PlayerDBManagerComponent"):MarkDirty()
+		end
+		local manager = self.Entity:GetComponent("script.PlayerDBManagerComponent")
+		self:ReceiveM1Result("ResolveLevelUp", result.ok, result.code, "", manager:BuildClientSnapshotJson(), 0, userId)
+	end
+
+	@ExecSpace("Server")
+	method void RequestResolveSkillChoice(string characterId, string offerId, string selectedSkillId, string replaceSlot, boolean fragmentOther, string clientActionId)
+		local userId = senderUserId
+		local authCode = self:ValidateCaller(userId, clientActionId, true)
+		if authCode ~= "OK" then self:ReceiveM1Result("ResolveSkillChoice", false, authCode, "", "", 0, userId) return end
+		local component = self.Entity:GetComponent("script.CharacterDataComponent")
+		local data = component:GetData()
+		data.appliedOps = data.appliedOps or { schemaVersion = 1 }
+		if data.appliedOps[clientActionId] == true then
+			self:ReceiveM1Result("ResolveSkillChoice", true, "OK", "", self.Entity:GetComponent("script.PlayerDBManagerComponent"):BuildClientSnapshotJson(), data.dataVersion, userId)
+			return
+		end
+		local character = component:FindCharacter(characterId)
+		if character == nil then self:ReceiveM1Result("ResolveSkillChoice", false, "CHARACTER_NOT_FOUND", "", "", data.dataVersion, userId) return end
+		local result = _M2GrowthChoiceLogic:ResolveSkillChoice(character, offerId, selectedSkillId, replaceSlot, fragmentOther)
+		if result.ok and not result.duplicate then
+			data.appliedOps[clientActionId] = true
+			data.dataVersion += 1
+			component.PayloadJson = _HttpService:JSONEncode(data)
+			self.Entity:GetComponent("script.PlayerDBManagerComponent"):MarkDirty()
+		end
+		local manager = self.Entity:GetComponent("script.PlayerDBManagerComponent")
+		self:ReceiveM1Result("ResolveSkillChoice", result.ok, result.code, "", manager:BuildClientSnapshotJson(), data.dataVersion, userId)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildOwnedPublicSnapshot()
+		local player = self.Entity.PlayerComponent
+		local squads = self.Entity:GetComponent("script.SquadDataComponent"):GetData()
+		local characters = self.Entity:GetComponent("script.CharacterDataComponent")
+		local characterData = characters:GetData()
+		local inventory = self.Entity:GetComponent("script.PlayerInventoryComponent")
+		local active = nil
+		for _, squad in ipairs(squads.squads) do if squad.squadId == squads.activeSquadId then active = squad break end end
+		if active == nil then return nil end
+		local combatants = {}
+		local power = 0
+		for _, characterId in ipairs(active.memberIds) do
+			local snapshot = characters:BuildCombatantSnapshot(characterId, inventory)
+			if snapshot == nil then return nil end
+			table.insert(combatants, snapshot)
+			power += snapshot.power
+		end
+		local source = { profileCode = player.ProfileCode, squadName = active.squadId, combatants = combatants, power = power }
+		return _M2AsyncSnapshotLogic:Publish(source, DateTime.UtcNow.Elapsed, 604800000, characterData.dataVersion)
+	end
+
+	@ExecSpace("Server")
+	method void RequestPublishPublicSnapshot(string clientActionId)
+		local userId = senderUserId
+		local authCode = self:ValidateCaller(userId, clientActionId, true)
+		if authCode ~= "OK" then self:ReceiveM1Result("PublishSnapshot", false, authCode, "", "", 0, userId) return end
+		local snapshot = self:BuildOwnedPublicSnapshot()
+		if snapshot == nil then self:ReceiveM1Result("PublishSnapshot", false, "SQUAD_INVALID", "", "", 0, userId) return end
+		local result = _M2SharedEndgameStorageLogic:PublishSnapshot(snapshot)
+		self:ReceiveM1Result("PublishSnapshot", result.ok, result.code, "", _HttpService:JSONEncode(result), snapshot.version, userId)
+	end
+
+	@ExecSpace("Server")
+	method void RequestQueryEndgame(string requestId)
+		local userId = senderUserId
+		local authCode = self:ValidateCaller(userId, requestId, true)
+		if authCode ~= "OK" then self:ReceiveM1Result("QueryEndgame", false, authCode, "", "", 0, userId) return end
+		local owned = self:BuildOwnedPublicSnapshot()
+		local excludeId = owned ~= nil and owned.snapshotId or ""
+		local result = _M2SharedEndgameStorageLogic:QuerySnapshots(DateTime.UtcNow.Elapsed, excludeId, 10)
+		result.releaseEnvironment = Environment:IsPublishedPlay()
+		result.snapshotCount = result.snapshots ~= nil and #result.snapshots or 0
+		if result.snapshotCount == 0 then result.snapshots = nil end
+		self:ReceiveM1Result("QueryEndgame", result.ok, result.code, "", _HttpService:JSONEncode(result), 0, userId)
+	end
+
+	@ExecSpace("Server")
+	method void RequestCreateAlliance(string allianceId, string clientActionId)
+		local userId = senderUserId
+		local authCode = self:ValidateCaller(userId, clientActionId, true)
+		if authCode ~= "OK" then self:ReceiveM1Result("CreateAlliance", false, authCode, "", "", 0, userId) return end
+		local result = _M2SharedEndgameStorageLogic:CreateAlliance(allianceId, self.Entity.PlayerComponent.ProfileCode)
+		self:ReceiveM1Result("CreateAlliance", result.ok, result.code, "", _HttpService:JSONEncode(result), 0, userId)
+	end
+
+	@ExecSpace("Server")
+	method void RequestDonateAlliance(string allianceId, integer amount, string clientActionId)
+		local userId = senderUserId
+		local authCode = self:ValidateCaller(userId, clientActionId, true)
+		if authCode ~= "OK" then self:ReceiveM1Result("DonateAlliance", false, authCode, "", "", 0, userId) return end
+		local result = _M2SharedEndgameStorageLogic:DonateAlliance(allianceId, self.Entity.PlayerComponent.ProfileCode, math.max(1, math.min(amount, 100000)), clientActionId)
+		self:ReceiveM1Result("DonateAlliance", result.ok, result.code, "", _HttpService:JSONEncode(result), 0, userId)
+	end
+
+	@ExecSpace("Server")
+	method void RequestRegisterSeason(string clientActionId)
+		local userId = senderUserId
+		local authCode = self:ValidateCaller(userId, clientActionId, true)
+		if authCode ~= "OK" then self:ReceiveM1Result("RegisterSeason", false, authCode, "", "", 0, userId) return end
+		local snapshot = self:BuildOwnedPublicSnapshot()
+		if snapshot == nil then self:ReceiveM1Result("RegisterSeason", false, "SQUAD_INVALID", "", "", 0, userId) return end
+		local week = _M2SeasonLogic:BuildWeek(DateTime.UtcNow.Elapsed)
+		local result = _M2SharedEndgameStorageLogic:RegisterSeason(week.weekId, snapshot, clientActionId)
+		self:ReceiveM1Result("RegisterSeason", result.ok, result.code, "", _HttpService:JSONEncode(result), 0, userId)
 	end
 
 	@ExecSpace("ServerOnly")

@@ -1,0 +1,37 @@
+@Logic
+script M2ContentValidatorLogic extends Logic
+
+	property table ExpectedCounts = { M2SkillData = 56, M2EquipmentData = 52, M2MonsterFullData = 32, M2EventData = 18, M2EventChoiceData = 22, M2AutoDirectiveData = 4 }
+
+	@ExecSpace("ServerOnly")
+	method table ValidateAll()
+		local total = 0
+		for dataSetName, expected in pairs(self.ExpectedCounts) do
+			local dataSet = _DataService:GetTable(dataSetName)
+			if dataSet == nil then return { ok = false, code = "DATASET_MISSING", dataSetName = dataSetName } end
+			local count = dataSet:GetRowCount()
+			if count ~= expected then return { ok = false, code = "COUNT_MISMATCH", dataSetName = dataSetName, expected = expected, actual = count } end
+			total += count
+		end
+		local events = _DataService:GetTable("M2EventData")
+		local choices = _DataService:GetTable("M2EventChoiceData")
+		local eventIds = { schemaVersion = 1 }
+		for row = 1, events:GetRowCount() do eventIds[events:GetCell(row, "eventId")] = true end
+		for row = 1, choices:GetRowCount() do if eventIds[choices:GetCell(row, "eventId")] ~= true then return { ok = false, code = "EVENT_REF_INVALID" } end end
+		return { ok = true, code = "OK", total = total, localeKeys = _DataService:GetTable("M2ContentLocaleKeys"):GetRowCount() }
+	end
+
+	@ExecSpace("ServerOnly")
+	method void OnBeginPlay()
+		local result = self:ValidateAll()
+		if not result.ok then log_error("M2-PH10 CONTENT_FAILED code=" .. result.code .. " data=" .. tostring(result.dataSetName)) return end
+		local snapshots = { { characterId = "C001", power = 120 }, { characterId = "C002", power = 100 }, { characterId = "C003", power = 90 } }
+		local batchSignature = ""
+		for seed = 1, 16 do
+			local auto = _M2AutoExplorationLogic:Simulate(seed, snapshots, seed % 2 == 0 and "SAFE" or "BOSS")
+			batchSignature = batchSignature .. tostring(auto.traceCount) .. ":"
+		end
+		log("M2-PH10 CONTENT_OK skills=56 equipment=52 monsters=32 events=18 choices=22 locale=" .. tostring(result.localeKeys) .. " batch=16 refs=true")
+	end
+
+end

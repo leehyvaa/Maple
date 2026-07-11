@@ -12,7 +12,9 @@
 - ✅ encounter/retreat/alliance
 - ✅ boss/escape/closure/retire
 - ✅ bounded AdvanceUntilStop
-- ⬜ 수동 던전 E2E UI
+- ✅ 수동 던전 E2E UI
+
+Maker 검증: Player-owned ActiveRun에서 `SCOUT_NODE`와 `MOVE_PARTY(N02)`를 RPC로 실행해 version 81→82→83, turn 0→1→2, knowledge 0→8, node N01→N02를 확인했다. Build/runtime Error 0. 증거: `Archive/Verification/M2-2026-07-12/Phase7/02-Phase7-Manual-RPC-N02.png`.
 
 ## 백엔드 검증 결과
 

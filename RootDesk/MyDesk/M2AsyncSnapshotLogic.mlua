@@ -1,0 +1,25 @@
+@Logic
+script M2AsyncSnapshotLogic extends Logic
+
+	@ExecSpace("ServerOnly")
+	method table Publish(table source, integer nowUtcMs, integer ttlMs, integer version)
+		return { schemaVersion = 1, snapshotId = source.profileCode .. ":" .. tostring(version), profileCodeHash = "public:" .. tostring(#source.profileCode),
+			version = version, createdAtUtcMs = nowUtcMs, expiresAtUtcMs = nowUtcMs + ttlMs, squadName = source.squadName,
+			combatants = source.combatants, power = source.power, privateUserId = "", storageKey = "" }
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean IsUsable(table snapshot, integer nowUtcMs, integer minVersion)
+		return snapshot ~= nil and snapshot.version >= minVersion and snapshot.expiresAtUtcMs > nowUtcMs and snapshot.privateUserId == ""
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildMatch(table snapshots, table npcSnapshots, integer nowUtcMs)
+		local result = {}
+		table.sort(snapshots, function(a, b) return a.snapshotId < b.snapshotId end)
+		for _, snapshot in ipairs(snapshots) do if #result < 4 and self:IsUsable(snapshot, nowUtcMs, 1) then table.insert(result, snapshot) end end
+		for _, npc in ipairs(npcSnapshots) do if #result < 7 then table.insert(result, npc) end end
+		return { parties = result, userCount = math.min(4, #snapshots), npcCount = math.max(0, 7 - math.min(4, #snapshots)) }
+	end
+
+end

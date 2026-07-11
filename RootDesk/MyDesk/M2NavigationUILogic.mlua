@@ -1,0 +1,251 @@
+@Logic
+script M2NavigationUILogic extends Logic
+
+	property Entity ScreenRoot = "bc1820aa-9330-4ecb-8cae-17001160dca0"
+
+	property Entity ContentRoot = "bf1de6c7-487f-498f-8da1-31606997bbd4"
+
+	property TextGUIRendererComponent HeaderText = "94cbd0de-6810-43c1-8a6b-caf3a2a59ff3"
+
+	property TextGUIRendererComponent StateText = "395de2bb-314f-474d-b246-8a38c4e5719e"
+
+	property TextGUIRendererComponent ToastText = "4b42b1f9-c38a-4d21-b39d-7cd836b0321e"
+
+	property ButtonComponent OpenButton = "f546da21-57ed-46c6-9c46-2388ad392e59"
+
+	property ButtonComponent CloseButton = "8bec3713-b93a-4221-9717-e7cfe0fc2638"
+
+	property ButtonComponent BackButton = "4dec9fa8-2ebe-4e4d-9d5a-e27a56e347e9"
+
+	property ButtonComponent ManagementButton = "3ca37134-23bc-44b6-9023-b35f59bffeca"
+
+	property ButtonComponent ManualButton = "a8d54055-bb93-462f-a1ad-7b52ce48e664"
+
+	property ButtonComponent AutoButton = "903d2125-61a2-483b-b407-f7a99638a932"
+
+	property ButtonComponent AllianceButton = "d0360633-6974-4603-8afe-28cb97d3c840"
+
+	property ButtonComponent ChampionsButton = "32dd6389-6cc2-4c01-a16f-4da2efa84573"
+
+	property ButtonComponent OperationsButton = "be3f1cd0-5a6c-4719-9d33-7ed68dd74693"
+
+	property TextGUIRendererComponent AllianceBody = "56ce71fc-2ed0-4a74-9bc3-d960ba5b6ca0"
+
+	property TextGUIRendererComponent ChampionsBody = "5c310fd5-0954-43f0-ab8f-f0b43a257104"
+
+	property TextGUIRendererComponent OperationsBody = "adbf9bb3-ddd0-4d72-b661-7320dcef2341"
+
+	property ButtonComponent PublishSnapshotButton = "ee296bc4-04a8-4835-811c-7d6a9ffe3efc"
+
+	property ButtonComponent QuerySnapshotsButton = "5658481b-4b2f-49ad-b6ef-3e0747c8f0d4"
+
+	property ButtonComponent CreateAllianceButton = "594b3ffd-a8d5-43b5-af69-b38faaeaabb0"
+
+	property ButtonComponent DonateAllianceButton = "e2007573-04c3-49b3-a1a0-8f85e58a2aa9"
+
+	property ButtonComponent RegisterSeasonButton = "67b1fd21-21c0-4456-9501-831b12992194"
+
+	property ButtonComponent QueryOperationsButton = "91090bed-5629-4d1f-9443-d7c75a347265"
+
+	property ButtonComponent PrimaryButton = "bef82543-6823-4f08-b2fa-b5c49fac5c32"
+
+	property any ScreenEntities = nil
+
+	property any History = nil
+
+	property any Handlers = nil
+
+	property string CurrentScreen = "HOME"
+
+	property string CurrentState = "CLOSED"
+
+	property integer ToastTimerId = 0
+
+	property integer SeenEndgameSequence = -1
+
+	property number EndgamePollElapsed = 0
+
+	@ExecSpace("ClientOnly")
+	method table GetScreenOrder()
+		return { "HOME", "CHARACTER_LIST", "CHARACTER_DETAIL", "GROWTH_POLICY", "EQUIPMENT", "SQUAD", "DUNGEON_SELECT",
+			"MANUAL_MAP", "ENCOUNTER", "REPLAY", "SETTLEMENT", "REPORT", "AUTO_DISPATCH", "AUTO_WAIT", "SCOUT", "CLINIC", "INSTRUCTOR",
+			"ALLIANCE", "CHAMPIONS", "OPERATIONS" }
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnBeginPlay()
+		self.ScreenEntities = {}
+		self.History = {}
+		for _, screenId in ipairs(self:GetScreenOrder()) do self.ScreenEntities[screenId] = _EntityService:GetEntityByPath("/ui/M2ProductNavigationUI/ScreenRoot/Window/ContentRoot/" .. screenId) end
+		self.Handlers = {}
+		self.Handlers.open = self.OpenButton.Entity:ConnectEvent(ButtonClickEvent, function() self:Open("HOME") end)
+		self.Handlers.close = self.CloseButton.Entity:ConnectEvent(ButtonClickEvent, self.Close)
+		self.Handlers.back = self.BackButton.Entity:ConnectEvent(ButtonClickEvent, self.Back)
+		self.Handlers.primary = self.PrimaryButton.Entity:ConnectEvent(ButtonClickEvent, self.Primary)
+		self.Handlers.management = self.ManagementButton.Entity:ConnectEvent(ButtonClickEvent, function() self.ScreenRoot.Enable = false _M2ManagementUILogic:Open() end)
+		self.Handlers.manual = self.ManualButton.Entity:ConnectEvent(ButtonClickEvent, function() self.ScreenRoot.Enable = false _M2ManualDungeonUILogic:Open() end)
+		self.Handlers.auto = self.AutoButton.Entity:ConnectEvent(ButtonClickEvent, function() self.ScreenRoot.Enable = false _M2AutoExplorationUILogic:Open() end)
+		self.Handlers.alliance = self.AllianceButton.Entity:ConnectEvent(ButtonClickEvent, function() self:Navigate("ALLIANCE", "CONTENT", true) end)
+		self.Handlers.champions = self.ChampionsButton.Entity:ConnectEvent(ButtonClickEvent, function() self:Navigate("CHAMPIONS", "CONTENT", true) end)
+		self.Handlers.operations = self.OperationsButton.Entity:ConnectEvent(ButtonClickEvent, function() self.ScreenRoot.Enable = false _M2LifecycleUILogic:Open() end)
+		self.Handlers.publishSnapshot = self.PublishSnapshotButton.Entity:ConnectEvent(ButtonClickEvent, self.PublishSnapshot)
+		self.Handlers.querySnapshots = self.QuerySnapshotsButton.Entity:ConnectEvent(ButtonClickEvent, self.QueryEndgame)
+		self.Handlers.createAlliance = self.CreateAllianceButton.Entity:ConnectEvent(ButtonClickEvent, self.CreateAlliance)
+		self.Handlers.donateAlliance = self.DonateAllianceButton.Entity:ConnectEvent(ButtonClickEvent, self.DonateAlliance)
+		self.Handlers.registerSeason = self.RegisterSeasonButton.Entity:ConnectEvent(ButtonClickEvent, self.RegisterSeason)
+		self.Handlers.queryOperations = self.QueryOperationsButton.Entity:ConnectEvent(ButtonClickEvent, self.QueryEndgame)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Open(string screenId)
+		_M2UIScreenCoordinatorLogic:OpenExclusive("PRODUCT_" .. screenId)
+		self.ScreenRoot.Enable = true
+		if screenId == "HOME" then self.History = {} end
+		self:Navigate(screenId, "CONTENT", false)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Close()
+		self.ScreenRoot.Enable = false
+		self.CurrentState = "CLOSED"
+		_M2UIScreenCoordinatorLogic:ForceBase("HOME")
+		_M1MVPUILogic:SetScreen("HOME")
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Navigate(string screenId, string state, boolean pushHistory)
+		if self.ScreenEntities[screenId] == nil then self:ShowToast("화면을 찾을 수 없습니다.") return end
+		if pushHistory and self.CurrentScreen ~= screenId then table.insert(self.History, self.CurrentScreen) end
+		for id, entity in pairs(self.ScreenEntities) do entity.Enable = id == screenId end
+		self.CurrentScreen = screenId
+		self.CurrentState = state
+		local names = { HOME = "원정대 운영실", ALLIANCE = "연맹", CHAMPIONS = "시즌 챔피언십", OPERATIONS = "운영 현황" }
+		self.HeaderText.Text = names[screenId] or "원정대 운영실"
+		self.StateText.Text = state == "LOADING" and "불러오는 중" or state == "ERROR" and "확인 필요" or "서버 연결됨"
+		self.BackButton.Entity.Enable = screenId ~= "HOME"
+		self.PrimaryButton.Entity.Enable = false
+		log("M2-UI NAV screen=" .. screenId .. " back=" .. tostring(self.BackButton.Entity.Enable) .. " primary=false")
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SetState(string state, string message)
+		local allowed = state == "CLOSED" or state == "LOADING" or state == "CONTENT" or state == "EMPTY" or state == "ERROR" or state == "SUBMITTING"
+		if not allowed then state = "ERROR" end
+		self.CurrentState = state
+		self.StateText.Text = state .. (message ~= "" and " · " .. message or "")
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Back()
+		if #self.History == 0 then self:Navigate("HOME", "CONTENT", false) return end
+		local target = self.History[#self.History]
+		table.remove(self.History, #self.History)
+		self:Navigate(target, "CONTENT", false)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Primary()
+		-- The operations hub uses explicit feature tiles.  A generic linear
+		-- "continue" carousel made unrelated systems look like one required flow.
+		self:ShowToast("사용할 기능을 직접 선택해 주세요.")
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ShowToast(string message)
+		self.ToastText.Text = message
+		self.ToastText.Entity.Enable = true
+		if self.ToastTimerId > 0 then _TimerService:ClearTimer(self.ToastTimerId) end
+		self.ToastTimerId = _TimerService:SetTimerOnce(function() self.ToastText.Entity.Enable = false self.ToastTimerId = 0 end, 2)
+	end
+
+	@ExecSpace("ClientOnly")
+	method any GetBridge()
+		local player = _UserService.LocalPlayer
+		if not isvalid(player) then return nil end
+		return player:GetComponent("script.GameRequestBridgeComponent")
+	end
+
+	@ExecSpace("ClientOnly")
+	method void PublishSnapshot()
+		local bridge = self:GetBridge()
+		if bridge ~= nil then bridge:RequestPublishPublicSnapshot("publish-" .. _UtilLogic:NewGuid()) end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void QueryEndgame()
+		local bridge = self:GetBridge()
+		if bridge ~= nil then bridge:RequestQueryEndgame("endgame-query-" .. _UtilLogic:NewGuid()) end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void CreateAlliance()
+		local bridge = self:GetBridge()
+		if bridge ~= nil then bridge:RequestCreateAlliance("DungeonExplorers", "alliance-create-" .. _UtilLogic:NewGuid()) end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void DonateAlliance()
+		local bridge = self:GetBridge()
+		if bridge ~= nil then bridge:RequestDonateAlliance("DungeonExplorers", 10, "alliance-donate-" .. _UtilLogic:NewGuid()) end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RegisterSeason()
+		local bridge = self:GetBridge()
+		if bridge ~= nil then bridge:RequestRegisterSeason("season-register-" .. _UtilLogic:NewGuid()) end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnUpdate(number delta)
+		self.EndgamePollElapsed += delta
+		if self.EndgamePollElapsed < 0.1 then return end
+		self.EndgamePollElapsed = 0
+		if not self.ScreenRoot.Enable then return end
+		local bridge = self:GetBridge()
+		if bridge == nil or bridge.ResultSequence == self.SeenEndgameSequence then return end
+		self.SeenEndgameSequence = bridge.ResultSequence
+		local operation = bridge.LastOperation
+		if operation ~= "PublishSnapshot" and operation ~= "QueryEndgame" and operation ~= "CreateAlliance"
+			and operation ~= "DonateAlliance" and operation ~= "RegisterSeason" then return end
+		if not bridge.LastResultOk then self:SetState("ERROR", bridge.LastResultCode) return end
+		local result = _HttpService:JSONDecode(bridge.LastPayloadJson)
+		if operation == "QueryEndgame" then
+			local mode = result.durable and "Release GlobalDataStorage" or "Maker 메모리 격리"
+			local count = result.snapshots ~= nil and #result.snapshots or 0
+			self.AllianceBody.Text = "공개 소대 " .. tostring(count) .. "개 조회\n저장 모드: " .. mode .. "\n개인 UserId·저장 키·seed는 공개하지 않습니다."
+			self.OperationsBody.Text = "공유 저장 상태: " .. mode .. "\nCAS 재시도 상한 3회 · payload 상한 32KB"
+		elseif operation == "CreateAlliance" or operation == "DonateAlliance" then
+			local alliance = result.alliance
+			self.AllianceBody.Text = "연맹 " .. tostring(alliance.allianceId) .. "\n레벨 " .. tostring(alliance.level) .. " · 금고 " .. tostring(alliance.treasury)
+		elseif operation == "RegisterSeason" then
+			self.ChampionsBody.Text = "챔피언십 등록 완료\n시즌 " .. tostring(result.season.seasonId) .. "\n경쟁력: 과금 0 · 연맹 버프 0 · 외형 전용"
+		elseif operation == "PublishSnapshot" then
+			self.AllianceBody.Text = "현재 소대 공개 완료\nRelease 저장: " .. tostring(result.durable)
+		end
+		self:SetState("CONTENT", "서버 확정")
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnEndPlay()
+		if self.ToastTimerId > 0 then _TimerService:ClearTimer(self.ToastTimerId) self.ToastTimerId = 0 end
+		if self.Handlers == nil then return end
+		self.OpenButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.open)
+		self.CloseButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.close)
+		self.BackButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.back)
+		self.PrimaryButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.primary)
+		self.ManagementButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.management)
+		self.ManualButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.manual)
+		self.AutoButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.auto)
+		self.AllianceButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.alliance)
+		self.ChampionsButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.champions)
+		self.OperationsButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.operations)
+		self.PublishSnapshotButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.publishSnapshot)
+		self.QuerySnapshotsButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.querySnapshots)
+		self.CreateAllianceButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.createAlliance)
+		self.DonateAllianceButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.donateAlliance)
+		self.RegisterSeasonButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.registerSeason)
+		self.QueryOperationsButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.queryOperations)
+		self.Handlers = "00000000-0000-0000-0000-000000000000"
+	end
+
+end

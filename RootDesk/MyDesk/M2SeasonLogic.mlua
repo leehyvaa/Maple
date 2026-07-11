@@ -1,0 +1,62 @@
+@Logic
+script M2SeasonLogic extends Logic
+
+	@ExecSpace("ServerOnly")
+	method table BuildWeek(integer nowUtcMs)
+		local weekMs = 604800000
+		local index = math.floor(nowUtcMs / weekMs)
+		return { weekId = "W" .. tostring(index), startsAtUtcMs = index * weekMs, endsAtUtcMs = (index + 1) * weekMs,
+			mutationId = "MUT_" .. tostring(index % 8) }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildChampionSnapshot(table source)
+		return { snapshotId = source.snapshotId, combatants = source.combatants, power = source.power,
+			allianceBuff = 0, paidPower = 0, cosmetic = source.cosmetic or "", ruleVersion = 1 }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildBracket(table registrations)
+		table.sort(registrations, function(a, b) return a.snapshotId < b.snapshotId end)
+		local rounds = {}
+		for index = 1, #registrations, 2 do table.insert(rounds, { a = registrations[index].snapshotId, b = registrations[index + 1] ~= nil and registrations[index + 1].snapshotId or "BYE" }) end
+		return { state = "READY", rounds = rounds, count = #registrations }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table CreateSeasonState(string seasonId)
+		return { seasonId = seasonId, registrations = { schemaVersion = 1 }, rankings = { schemaVersion = 1 }, cosmetics = { schemaVersion = 1 }, appliedOps = { schemaVersion = 1 }, state = "REGISTRATION" }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table Register(table season, table snapshot, string operationId)
+		if season.appliedOps[operationId] == true then return { ok = true, duplicate = true } end
+		season.registrations[snapshot.snapshotId] = snapshot
+		season.appliedOps[operationId] = true
+		return { ok = true, duplicate = false }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ResetRanking(table season, string nextSeasonId)
+		season.seasonId = nextSeasonId
+		season.rankings = { schemaVersion = 1 }
+		season.registrations = { schemaVersion = 1 }
+		season.state = "REGISTRATION"
+		return season
+	end
+
+	@ExecSpace("ServerOnly")
+	method table PurchaseCosmetic(table season, string profileId, string cosmeticId, string operationId)
+		if season.appliedOps[operationId] == true then return { ok = true, duplicate = true } end
+		season.cosmetics[profileId] = season.cosmetics[profileId] or { schemaVersion = 1 }
+		season.cosmetics[profileId][cosmeticId] = true
+		season.appliedOps[operationId] = true
+		return { ok = true, duplicate = false, competitivePower = 0 }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GetFairnessRules()
+		return { paidPower = 0, allianceBuff = 0, monthlyPassPower = 0, cosmeticOnly = true, serverPriceValidation = true, purchaseOperationId = true }
+	end
+
+end

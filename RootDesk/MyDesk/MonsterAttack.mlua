@@ -13,6 +13,9 @@ script MonsterAttack extends AttackComponent
 	@HideFromInspector
 	property Vector2 PositionOffset = Vector2(0,0)
 
+	@HideFromInspector
+	property integer AttackTimerId = 0
+
 	@ExecSpace("ServerOnly")
 	method void OnBeginPlay()
 		local monster = self.Entity.Monster
@@ -32,12 +35,18 @@ script MonsterAttack extends AttackComponent
 			self.SpriteSize = firstSpriteSizeInPixel / ppu
 			self.PositionOffset = (firstSpriteSizeInPixel / 2 - firstFrameSprite.PivotPixel:ToVector2()) / ppu
 			
-			_TimerService:SetTimerRepeat(function() 
+			self.AttackTimerId = _TimerService:SetTimerRepeat(function() 
 				if monster.IsDead == false then
 					self:AttackNear()
 				end
 			end, self.AttackInterval)
 		end)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void OnEndPlay()
+		if self.AttackTimerId > 0 then _TimerService:ClearTimer(self.AttackTimerId) end
+		self.AttackTimerId = 0
 	end
 
 	method void AttackNear()

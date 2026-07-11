@@ -1,0 +1,28 @@
+@Logic
+script M2GrowthChoiceProbeLogic extends Logic
+
+	@ExecSpace("ServerOnly")
+	method void OnBeginPlay()
+		local character = {
+			characterId = "CHOICE_C001", level = 4, promotion = 0, potential = 75, ability = 50,
+			stats = { str = 10, agi = 8, int = 8, vit = 10, sense = 7, luck = 7 },
+			growthPolicy = { kind = "BALANCED" }, injury = { severity = "NONE", healCompleteAtUtcMs = 0 },
+			runLockId = "", instructorId = "", uniqueSkillId = "SK_UNIQUE_01", uniqueSkillLevel = 2,
+			skillSlots = { slot1 = "SK_SLOT_01", slot2 = "SK_SLOT_02", slot3 = "SK_SLOT_03", slot4 = "SK_SLOT_04", slot5 = "SK_SLOT_05" },
+			pendingLevelUps = { schemaVersion = 1, count = 1, offersById = { schemaVersion = 1,
+				O001 = { offerId = "O001", state = "SKILL_CHOICE", result = { generalSkillId = "SK_SLOT_20", inheritedSkillId = "SK_SLOT_38" } } } }
+		}
+		local resolved = _M2GrowthChoiceLogic:ResolveSkillChoice(character, "O001", "SK_SLOT_38", "slot2", true)
+		if not resolved.ok or character.skillSlots.slot2 ~= "SK_SLOT_38" or character.skillFragments ~= 2 then
+			log_error("M2-PH9 SKILL_CHOICE_FAILED")
+			return
+		end
+		local duplicate = _M2GrowthChoiceLogic:ResolveSkillChoice(character, "O001", "SK_SLOT_38", "slot2", true)
+		if not duplicate.duplicate or character.skillFragments ~= 2 or character.pendingLevelUps.count ~= 0 then
+			log_error("M2-PH9 SKILL_CHOICE_IDEMPOTENCY_FAILED")
+			return
+		end
+		log("M2-PH9 SKILL_CHOICE_OK selected=SK_SLOT_38 replaced=SK_SLOT_02 fragmented=2 idempotent=true")
+	end
+
+end

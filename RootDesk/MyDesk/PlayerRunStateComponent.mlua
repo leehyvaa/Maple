@@ -21,7 +21,7 @@ script PlayerRunStateComponent extends Component
 		        if data.version ~= expectedVersion then return self:Failure("VERSION_CONFLICT", data.version) end
 		        if data.lastActionId == clientActionId then return self:Success(data.run, data.version, false) end
 		        if data.state ~= "NONE" and data.state ~= "CLAIMED" then return self:Failure("STATE_INVALID", data.version) end
-
+		
 		        local squadData = squadComponent:GetData()
 		        local activeSquad = nil
 		        for _, squad in ipairs(squadData.squads) do
@@ -36,7 +36,7 @@ script PlayerRunStateComponent extends Component
 		            if snapshot == nil then return self:Failure("SNAPSHOT_FAILED", data.version) end
 		            table.insert(snapshots, snapshot)
 		        end
-
+		
 		        local nextVersion = data.version + 1
 		        local runId = _UtilLogic:NewGuid()
 		        if not characterData:SetRunLock(activeSquad.memberIds, runId) then
@@ -67,6 +67,7 @@ script PlayerRunStateComponent extends Component
 		        self.PayloadJson = _HttpService:JSONEncode(data)
 		        return self:Success(run, nextVersion, true)
 	end
+
 	@ExecSpace("ServerOnly")
 	method table ChooseNode(string ownerProfileCode, string runId, string targetNodeId, integer expectedVersion, string clientActionId)
 		        local data = self:GetData()
@@ -116,6 +117,44 @@ script PlayerRunStateComponent extends Component
 		        local result = self:Success(data.run, nextVersion, true)
 		        if replay ~= nil then result.replay = replay end
 		        return result
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ApplyManualCommand(string ownerProfileCode, string runId, string command, string argument, integer expectedVersion, string clientActionId)
+		-- Applies a versioned Phase 7 command to the Player-owned ActiveRun only.
+		local data = self:GetData()
+		if data == nil then return self:Failure("LOAD_NOT_READY", 0) end
+		if data.lastActionId == clientActionId then return self:Success(data.run, data.version, false) end
+		if data.version ~= expectedVersion then return self:Failure("VERSION_CONFLICT", data.version) end
+		if data.state ~= "ACTIVE_WAITING_INPUT" then return self:Failure("STATE_INVALID", data.version) end
+		if data.run.ownerProfileCode ~= ownerProfileCode or data.run.runId ~= runId then
+			return self:Failure("NOT_OWNER", data.version)
+		end
+		if data.run.manual == nil then return self:Failure("MANUAL_RUN_MISSING", data.version) end
+		
+		local applied = _M2ManualDungeonLogic:ApplyCommand(data.run.manual, data.run.manual.playerPartyId, command, argument)
+		if not applied.ok then return self:Failure(applied.code, data.version) end
+		local replay = nil
+		if applied.stopReason == "REPLAY" then
+			replay = _M2HeadlessCombatLogic:RunBattle(data.run.combatantSnapshots, _M2HeadlessCombatLogic:BuildGoldenEncounter("NORMAL"), data.run.seed + data.run.manual.turn)
+			data.run.combat = { status = "COMPLETE", winner = replay.winner, endTick = replay.endTick, rngDrawIndex = replay.rngDrawIndex }
+			data.run.winner = replay.winner
+		end
+		if applied.stopReason == "SETTLEMENT" then
+			data.state = "FINISHED_UNCLAIMED"
+			data.run.state = "FINISHED_UNCLAIMED"
+			data.run.rewardAmount = math.max(0, data.run.manual.parties[data.run.manual.playerPartyId].knowledge)
+		end
+		
+		local nextVersion = data.version + 1
+		data.version = nextVersion
+		data.lastActionId = clientActionId
+		data.run.version = nextVersion
+		self.PayloadJson = _HttpService:JSONEncode(data)
+		local result = self:Success(data.run, nextVersion, true)
+		result.manual = data.run.manual
+		if replay ~= nil then result.replay = replay end
+		return result
 	end
 
 	@ExecSpace("ServerOnly")
@@ -179,7 +218,7 @@ script PlayerRunStateComponent extends Component
 		end
 		if data.version ~= expectedVersion then return self:Failure("VERSION_CONFLICT", data.version) end
 		if data.state ~= "FINISHED_UNCLAIMED" then return self:Failure("STATE_INVALID", data.version) end
-
+		
 		local settlementResult = _M2SettlementLogic:ResumeAll(data.run, resourceComponent, inventory, characterData, runHistory)
 		if not settlementResult.ok then
 			self.PayloadJson = _HttpService:JSONEncode(data)
@@ -189,7 +228,7 @@ script PlayerRunStateComponent extends Component
 			blocked.settlement = settlementResult.settlement
 			return blocked
 		end
-
+		
 		local nextVersion = data.version + 1
 		data.version = nextVersion
 		data.lastActionId = clientActionId
@@ -199,7 +238,7 @@ script PlayerRunStateComponent extends Component
 		data.run.rewardAmount = settlementResult.settlement.cargo.gold
 		self.PayloadJson = _HttpService:JSONEncode(data)
 		characterData:ClearRunLock(runId)
-
+		
 		dbManager:MarkDirty()
 		local saveOk = dbManager:SaveAllAndWait("SETTLEMENT_COMPLETE")
 		local result = self:Success(data.run, nextVersion, true)
@@ -209,6 +248,7 @@ script PlayerRunStateComponent extends Component
 		result.reportFacts = settlementResult.settlement.reportFacts
 		return result
 	end
+
 	@ExecSpace("ServerOnly")
 	method table Success(table run, integer version, boolean mutated)
 		        return {

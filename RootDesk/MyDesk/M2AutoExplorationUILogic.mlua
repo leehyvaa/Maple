@@ -1,0 +1,169 @@
+@Logic
+script M2AutoExplorationUILogic extends Logic
+
+	property Entity ScreenRoot = "d5165538-5ac3-43d4-a0b2-6fc4011059e0"
+
+	property Entity DispatchPanel = "396342dd-420e-4331-a774-1cdac1d89017"
+
+	property Entity WaitingPanel = "349df1d6-a56c-4c0e-a3b4-5d0a886658ab"
+
+	property Entity CompletePanel = "ceac371a-9f3b-4c7c-b6e6-de0f2439aa09"
+
+	property ButtonComponent OpenButton = "9ad0c9b3-ca55-465b-9418-3ef1215e31f5"
+
+	property ButtonComponent CloseButton = "75790d7e-05d5-4ed4-96e0-5c97535491c2"
+
+	property ButtonComponent SafeButton = "d9ddaeb3-a286-46f7-9194-9923b391fcab"
+
+	property ButtonComponent FastButton = "a33d422a-54ca-4e82-9c65-c7a8735c9546"
+
+	property ButtonComponent TreasureButton = "500b6512-e3cd-4d21-a0cc-69e426c69606"
+
+	property ButtonComponent BossButton = "678eebbb-93e6-4bce-9228-6e69f104ca1c"
+
+	property ButtonComponent DispatchButton = "dcaab6de-5289-4301-bec1-5ea06d1a5aca"
+
+	property ButtonComponent RefreshButton = "9fc8b45d-912b-4fb5-a252-3661bbe08e94"
+
+	property ButtonComponent ClaimButton = "a1f28e25-dec8-40c4-936a-d87be87c4509"
+
+	property ButtonComponent ReturnButton = "2991c552-4f56-46a2-961c-974043a2bcde"
+
+	property TextGUIRendererComponent DirectiveText = "c4910b00-3507-4156-b1f6-2aafcc714dba"
+
+	property TextGUIRendererComponent WaitingText = "780c116d-e415-4777-9986-55886705a2bf"
+
+	property TextGUIRendererComponent CompleteText = "2960a68b-8f55-479a-8e92-f658e55cb464"
+
+	property string SelectedDirective = "SAFE"
+
+	property any Job = nil
+
+	property any Handlers = nil
+
+	property integer SeenSequence = 0
+
+	property integer TimerId = 0
+
+	@ExecSpace("ClientOnly")
+	method void OnBeginPlay()
+		self.Handlers = {}
+		self.Handlers.open = self.OpenButton.Entity:ConnectEvent(ButtonClickEvent, self.Open)
+		self.Handlers.close = self.CloseButton.Entity:ConnectEvent(ButtonClickEvent, self.Close)
+		self.Handlers.safe = self.SafeButton.Entity:ConnectEvent(ButtonClickEvent, function() self:SelectDirective("SAFE") end)
+		self.Handlers.fast = self.FastButton.Entity:ConnectEvent(ButtonClickEvent, function() self:SelectDirective("FAST") end)
+		self.Handlers.treasure = self.TreasureButton.Entity:ConnectEvent(ButtonClickEvent, function() self:SelectDirective("TREASURE") end)
+		self.Handlers.boss = self.BossButton.Entity:ConnectEvent(ButtonClickEvent, function() self:SelectDirective("BOSS") end)
+		self.Handlers.dispatch = self.DispatchButton.Entity:ConnectEvent(ButtonClickEvent, self.Dispatch)
+		self.Handlers.refresh = self.RefreshButton.Entity:ConnectEvent(ButtonClickEvent, self.Refresh)
+		self.Handlers.claim = self.ClaimButton.Entity:ConnectEvent(ButtonClickEvent, self.Claim)
+		self.Handlers.returnToSquad = self.ReturnButton.Entity:ConnectEvent(ButtonClickEvent, self.ReturnToSquad)
+		self.TimerId = _TimerService:SetTimerRepeat(self.Poll, 0.1, 0)
+	end
+
+	@ExecSpace("ClientOnly")
+	method any GetBridge()
+		local player = _UserService.LocalPlayer
+		if player == nil then return nil end
+		return player:GetComponent("script.GameRequestBridgeComponent")
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Open()
+		_M2UIScreenCoordinatorLogic:OpenExclusive("AUTO_EXPLORATION")
+		self.ScreenRoot.Enable = true
+		self:Refresh()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Close()
+		self.ScreenRoot.Enable = false
+		_M2NavigationUILogic:Open("HOME")
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SelectDirective(string directive)
+		self.SelectedDirective = directive
+		self.DirectiveText.Text = "선택 지침: " .. directive
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Dispatch()
+		local bridge = self:GetBridge()
+		if bridge == nil then return end
+		bridge:RequestStartAutoExploration(self.SelectedDirective, 60000, "auto-start-" .. _UtilLogic:NewGuid())
+		self.DirectiveText.Text = "파견 요청 중..."
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Refresh()
+		local bridge = self:GetBridge()
+		if bridge ~= nil then bridge:RequestGetAutoExploration("auto-get-" .. _UtilLogic:NewGuid()) end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Claim()
+		if self.Job == nil or self.Job.jobId == "" then return end
+		self:GetBridge():RequestClaimAutoExploration(self.Job.jobId, "auto-claim-" .. _UtilLogic:NewGuid())
+		self.WaitingText.Text = "서버에서 탐험을 시뮬레이션하고 정산하는 중..."
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Poll()
+		local bridge = self:GetBridge()
+		if bridge == nil or bridge.ResultSequence == self.SeenSequence then self:UpdateCountdown() return end
+		self.SeenSequence = bridge.ResultSequence
+		if bridge.LastOperation ~= "StartAuto" and bridge.LastOperation ~= "GetAuto" and bridge.LastOperation ~= "ClaimAuto" then return end
+		if not bridge.LastResultOk then self.DirectiveText.Text = "요청 실패: " .. bridge.LastResultCode return end
+		local payload = _HttpService:JSONDecode(bridge.LastPayloadJson)
+		self.Job = payload.job
+		self:Render()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Render()
+		local state = self.Job ~= nil and self.Job.state or "NONE"
+		self.DispatchPanel.Enable = state == "NONE" or state == "SETTLEMENT"
+		self.WaitingPanel.Enable = state == "DISPATCHED" or state == "CLAIMABLE" or state == "SIMULATING"
+		self.CompletePanel.Enable = state == "SETTLEMENT"
+		if state == "DISPATCHED" or state == "CLAIMABLE" then self:UpdateCountdown() end
+		if state == "SETTLEMENT" then
+			self.CompleteText.Text = "자동 탐험 정산 완료\n지침 " .. self.Job.directive .. " · 결정 " .. tostring(self.Job.result.traceCount) .. "회\n결과 " .. self.Job.result.status
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void UpdateCountdown()
+		if self.Job == nil or self.Job.state == "NONE" then return end
+		if self.Job.state == "CLAIMABLE" then self.WaitingText.Text = "탐험 완료 · 결과 받기를 눌러 서버 시뮬레이션" return end
+		if self.Job.state ~= "DISPATCHED" then return end
+		local remain = math.max(0, self.Job.completeAtUtcMs - DateTime.UtcNow.Elapsed)
+		self.WaitingText.Text = "파견 중 · " .. tostring(math.ceil(remain / 1000)) .. "초 남음\n온라인 타이머는 표시 전용입니다."
+		if remain == 0 then self:Refresh() end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ReturnToSquad()
+		self.ScreenRoot.Enable = false
+		_M2UIScreenCoordinatorLogic:ForceBase("SQUAD")
+		_M1MVPUILogic:SetScreen("SQUAD")
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnEndPlay()
+		if self.TimerId > 0 then _TimerService:ClearTimer(self.TimerId) self.TimerId = 0 end
+		if self.Handlers == nil then return end
+		self.OpenButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.open)
+		self.CloseButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.close)
+		self.SafeButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.safe)
+		self.FastButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.fast)
+		self.TreasureButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.treasure)
+		self.BossButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.boss)
+		self.DispatchButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.dispatch)
+		self.RefreshButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.refresh)
+		self.ClaimButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.claim)
+		self.ReturnButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.returnToSquad)
+		self.Handlers = nil
+	end
+
+end

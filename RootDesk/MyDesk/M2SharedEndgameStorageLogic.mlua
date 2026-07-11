@@ -1,0 +1,178 @@
+@Logic
+script M2SharedEndgameStorageLogic extends Logic
+
+	property string SnapshotStorageName = "DungeonExplorersPublicSnapshots"
+
+	property string AllianceStorageName = "DungeonExplorersAlliances"
+
+	property string SeasonStorageName = "DungeonExplorersSeasons"
+
+	property any MakerSnapshots = nil
+
+	property any MakerAlliances = nil
+
+	property any MakerSeasons = nil
+
+	property integer MaxPayloadBytes = 32768
+
+	property integer MaxCasRetries = 3
+
+	@ExecSpace("ServerOnly")
+	method void OnInitialize()
+		self.MakerSnapshots = {}
+		self.MakerAlliances = {}
+		self.MakerSeasons = {}
+	end
+
+	@ExecSpace("ServerOnly")
+	method void EnsureMakerCaches()
+		if self.MakerSnapshots == nil then self.MakerSnapshots = {} end
+		if self.MakerAlliances == nil then self.MakerAlliances = {} end
+		if self.MakerSeasons == nil then self.MakerSeasons = {} end
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean IsDurableRelease()
+		return Environment:IsPublishedPlay()
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ValidatePublicPayload(table snapshot)
+		if snapshot == nil or snapshot.snapshotId == nil or snapshot.snapshotId == "" then return { ok = false, code = "SNAPSHOT_INVALID" } end
+		if snapshot.privateUserId ~= "" or snapshot.storageKey ~= "" then return { ok = false, code = "PRIVACY_INVALID" } end
+		local raw = _HttpService:JSONEncode(snapshot)
+		if string.len(raw) > self.MaxPayloadBytes then return { ok = false, code = "PAYLOAD_TOO_LARGE" } end
+		return { ok = true, code = "OK", raw = raw }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table PublishSnapshot(table snapshot)
+		self:EnsureMakerCaches()
+		local valid = self:ValidatePublicPayload(snapshot)
+		if not valid.ok then return valid end
+		if not self:IsDurableRelease() then
+			self.MakerSnapshots[snapshot.snapshotId] = snapshot
+			return { ok = true, code = "OK", durable = false, snapshot = snapshot }
+		end
+		local storage = _DataStorageService:GetGlobalDataStorage(self.SnapshotStorageName)
+		local keyInfo = DataStorageKeyInfo(snapshot.snapshotId, tostring(snapshot.version), "PublicSnapshot")
+		local code = storage:SetByInfoAndWait(keyInfo, valid.raw)
+		if code ~= 0 then return { ok = false, code = "SNAPSHOT_SAVE_" .. tostring(code), durable = true } end
+		return { ok = true, code = "OK", durable = true, snapshot = snapshot }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table QuerySnapshots(integer nowUtcMs, string excludeSnapshotId, integer limit)
+		self:EnsureMakerCaches()
+		local rows = {}
+		if not self:IsDurableRelease() then
+			for id, snapshot in pairs(self.MakerSnapshots) do
+				if id ~= excludeSnapshotId and _M2AsyncSnapshotLogic:IsUsable(snapshot, nowUtcMs, 1) then table.insert(rows, snapshot) end
+			end
+		else
+			local storage = _DataStorageService:GetGlobalDataStorage(self.SnapshotStorageName)
+			local code, pages = storage:GetPagesAndWait("PublicSnapshot")
+			if code ~= 0 or pages == nil then return { ok = false, code = "SNAPSHOT_QUERY_" .. tostring(code), snapshots = {} } end
+			while true do
+				local items = pages:GetCurrentPageDatas()
+				for _, item in pairs(items) do
+					local snapshot = _HttpService:JSONDecode(item.Value)
+					if snapshot ~= nil and snapshot.snapshotId ~= excludeSnapshotId and _M2AsyncSnapshotLogic:IsUsable(snapshot, nowUtcMs, 1) then table.insert(rows, snapshot) end
+				end
+				if pages.IsLastPage then break end
+				local pageCode = pages:LoadNextPageAndWait()
+				if pageCode ~= 0 then return { ok = false, code = "SNAPSHOT_PAGE_" .. tostring(pageCode), snapshots = {} } end
+				pages:MoveToNextPageAndWait()
+			end
+		end
+		table.sort(rows, function(a, b) if a.power ~= b.power then return a.power < b.power end return a.snapshotId < b.snapshotId end)
+		local bounded = {}
+		for index = 1, math.min(math.max(1, math.min(limit, 20)), #rows) do table.insert(bounded, rows[index]) end
+		return { ok = true, code = "OK", durable = self:IsDurableRelease(), snapshots = bounded }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table CreateAlliance(string allianceId, string ownerProfileCode)
+		self:EnsureMakerCaches()
+		if allianceId == nil or allianceId == "" or string.len(allianceId) > 40 then return { ok = false, code = "ALLIANCE_ID_INVALID" } end
+		local alliance = _M2AllianceLogic:Create(allianceId, ownerProfileCode)
+		if not self:IsDurableRelease() then
+			if self.MakerAlliances[allianceId] ~= nil then return { ok = false, code = "ALLIANCE_EXISTS" } end
+			self.MakerAlliances[allianceId] = alliance
+			return { ok = true, code = "OK", durable = false, alliance = alliance }
+		end
+		local storage = _DataStorageService:GetGlobalDataStorage(self.AllianceStorageName)
+		local existingCode = storage:GetAndWait("alliance:" .. allianceId)
+		if existingCode == 0 then return { ok = false, code = "ALLIANCE_EXISTS" } end
+		local values = {}
+		values["alliance:" .. allianceId] = _HttpService:JSONEncode(alliance)
+		values["member:" .. ownerProfileCode] = allianceId
+		local code, keys = storage:TransactSetAndWait(values)
+		if code ~= 0 then return { ok = false, code = "ALLIANCE_CREATE_" .. tostring(code) } end
+		return { ok = true, code = "OK", durable = true, alliance = alliance }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GetAlliance(string allianceId)
+		self:EnsureMakerCaches()
+		if not self:IsDurableRelease() then
+			local value = self.MakerAlliances[allianceId]
+			return { ok = value ~= nil, code = value ~= nil and "OK" or "ALLIANCE_NOT_FOUND", alliance = value, durable = false }
+		end
+		local storage = _DataStorageService:GetGlobalDataStorage(self.AllianceStorageName)
+		local code, raw = storage:GetAndWait("alliance:" .. allianceId)
+		if code ~= 0 or raw == nil then return { ok = false, code = "ALLIANCE_NOT_FOUND", durable = true } end
+		return { ok = true, code = "OK", alliance = _HttpService:JSONDecode(raw), raw = raw, durable = true }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table DonateAlliance(string allianceId, string memberProfileCode, integer amount, string operationId)
+		self:EnsureMakerCaches()
+		if not self:IsDurableRelease() then
+			local alliance = self.MakerAlliances[allianceId]
+			if alliance == nil then return { ok = false, code = "ALLIANCE_NOT_FOUND" } end
+			local result = _M2AllianceLogic:Donate(alliance, memberProfileCode, amount, operationId)
+			return { ok = result.ok, code = result.code or "OK", duplicate = result.duplicate, alliance = alliance, durable = false }
+		end
+		local storage = _DataStorageService:GetGlobalDataStorage(self.AllianceStorageName)
+		local key = "alliance:" .. allianceId
+		for attempt = 1, self.MaxCasRetries do
+			local code, raw = storage:GetAndWait(key)
+			if code ~= 0 or raw == nil then return { ok = false, code = "ALLIANCE_NOT_FOUND" } end
+			local alliance = _HttpService:JSONDecode(raw)
+			local result = _M2AllianceLogic:Donate(alliance, memberProfileCode, amount, operationId)
+			if not result.ok then return result end
+			if result.duplicate then return { ok = true, code = "OK", duplicate = true, alliance = alliance, durable = true } end
+			local updateCode = storage:UpdateAndWait(key, raw, _HttpService:JSONEncode(alliance))
+			if updateCode == 0 then return { ok = true, code = "OK", duplicate = false, alliance = alliance, durable = true, attempts = attempt } end
+			if updateCode ~= 2000000 then return { ok = false, code = "ALLIANCE_UPDATE_" .. tostring(updateCode) } end
+		end
+		return { ok = false, code = "CAS_RETRY_EXHAUSTED", retryable = true }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table RegisterSeason(string seasonId, table snapshot, string operationId)
+		self:EnsureMakerCaches()
+		local key = "season:" .. seasonId
+		if not self:IsDurableRelease() then
+			local season = self.MakerSeasons[key] or _M2SeasonLogic:CreateSeasonState(seasonId)
+			local result = _M2SeasonLogic:Register(season, _M2SeasonLogic:BuildChampionSnapshot(snapshot), operationId)
+			self.MakerSeasons[key] = season
+			return { ok = result.ok, code = result.code or "OK", duplicate = result.duplicate, season = season, durable = false }
+		end
+		local storage = _DataStorageService:GetGlobalDataStorage(self.SeasonStorageName)
+		for attempt = 1, self.MaxCasRetries do
+			local code, raw = storage:GetAndWait(key)
+			local season = code == 0 and _HttpService:JSONDecode(raw) or _M2SeasonLogic:CreateSeasonState(seasonId)
+			local result = _M2SeasonLogic:Register(season, _M2SeasonLogic:BuildChampionSnapshot(snapshot), operationId)
+			if result.duplicate then return { ok = true, code = "OK", duplicate = true, season = season, durable = true } end
+			local encoded = _HttpService:JSONEncode(season)
+			local saveCode = 0
+			if code == 0 then saveCode = storage:UpdateAndWait(key, raw, encoded) else saveCode = storage:SetAndWait(key, encoded) end
+			if saveCode == 0 then return { ok = true, code = "OK", duplicate = false, season = season, durable = true, attempts = attempt } end
+			if saveCode ~= 2000000 then return { ok = false, code = "SEASON_SAVE_" .. tostring(saveCode) } end
+		end
+		return { ok = false, code = "CAS_RETRY_EXHAUSTED", retryable = true }
+	end
+
+end

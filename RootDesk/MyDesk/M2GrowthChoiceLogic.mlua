@@ -1,0 +1,32 @@
+@Logic
+script M2GrowthChoiceLogic extends Logic
+
+	@ExecSpace("ServerOnly")
+	method table ResolveSkillChoice(table character, string offerId, string selectedSkillId, string replaceSlot, boolean fragmentOther)
+		character = _M2LifecycleLogic:NormalizeCharacter(character)
+		if character.pendingLevelUps == nil or character.pendingLevelUps.offersById == nil then return { ok = false, code = "LEVELUP_OFFER_NOT_FOUND" } end
+		local offer = character.pendingLevelUps.offersById[offerId]
+		if offer == nil then return { ok = false, code = "LEVELUP_OFFER_NOT_FOUND" } end
+		if offer.state == "RESOLVED" then return { ok = true, code = "OK", duplicate = true, offer = offer } end
+		if offer.state ~= "SKILL_CHOICE" or offer.result == nil then return { ok = false, code = "SKILL_CHOICE_NOT_READY" } end
+		local general = offer.result.generalSkillId or ""
+		local inherited = offer.result.inheritedSkillId or ""
+		if selectedSkillId ~= general and selectedSkillId ~= inherited then return { ok = false, code = "SKILL_CANDIDATE_INVALID" } end
+		if replaceSlot ~= "slot1" and replaceSlot ~= "slot2" and replaceSlot ~= "slot3" and replaceSlot ~= "slot4" and replaceSlot ~= "slot5" then
+			return { ok = false, code = "SKILL_SLOT_INVALID" }
+		end
+		local replacedSkillId = character.skillSlots[replaceSlot] or ""
+		character.skillSlots[replaceSlot] = selectedSkillId
+		character.skillFragments = character.skillFragments or 0
+		if replacedSkillId ~= "" then character.skillFragments += 1 end
+		local other = selectedSkillId == general and inherited or general
+		if fragmentOther and other ~= "" and other ~= selectedSkillId then character.skillFragments += 1 end
+		offer.result.selectedSkillId = selectedSkillId
+		offer.result.replacedSkillId = replacedSkillId
+		offer.result.fragmentedSkillId = fragmentOther and other or ""
+		offer.state = "RESOLVED"
+		character.pendingLevelUps.count = math.max(0, character.pendingLevelUps.count - 1)
+		return { ok = true, code = "OK", duplicate = false, offer = offer, skillFragments = character.skillFragments }
+	end
+
+end

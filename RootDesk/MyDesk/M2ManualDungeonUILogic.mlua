@@ -1,0 +1,188 @@
+@Logic
+script M2ManualDungeonUILogic extends Logic
+
+	property Entity ScreenRoot = "8594c127-7180-4092-9f8d-5186b135d4d9"
+
+	property ButtonComponent OpenButton = "71a7f29f-3119-44b5-b2c1-b7902175f215"
+
+	property ButtonComponent CloseButton = "87bc05b6-2448-4ba3-a501-6eccc9e32c02"
+
+	property ButtonComponent Move1Button = "0a1c91ef-d078-4b26-a44c-3f80027bf80c"
+
+	property ButtonComponent Move2Button = "86f11d0c-d316-4ace-a905-f164ac472071"
+
+	property ButtonComponent Move3Button = "9242468b-7c01-427a-b24e-914bdbfc52ae"
+
+	property ButtonComponent ScoutButton = "77673797-16d0-4f17-ab30-909ce2befbdc"
+
+	property ButtonComponent RestButton = "b70705fd-cbe5-4476-b54d-64d226421ad7"
+
+	property ButtonComponent EscapeButton = "7ac488c3-cbdf-4eaa-9f04-261beb40e7e6"
+
+	property TextGUIRendererComponent StatusText = "06f1e586-c6e3-44f5-9cfa-d661909d1616"
+
+	property TextGUIRendererComponent GaugeText = "0ac67a23-8a56-41f6-8ddc-99fdc3e52650"
+
+	property any Handlers = nil
+
+	property any Manual = nil
+
+	property any Run = nil
+
+	property integer SeenSequence = 0
+
+	property integer PollTimerId = 0
+
+	property any MoveTargets = nil
+
+	@ExecSpace("ClientOnly")
+	method void OnBeginPlay()
+		-- Connects the manual dungeon overlay to the Player bridge.
+		self.Handlers = {}
+		self.MoveTargets = {}
+		self.ScreenRoot.Enable = false
+		self.Handlers.open = self.OpenButton.Entity:ConnectEvent(ButtonClickEvent, self.Open)
+		self.Handlers.close = self.CloseButton.Entity:ConnectEvent(ButtonClickEvent, self.Close)
+		self.Handlers.move1 = self.Move1Button.Entity:ConnectEvent(ButtonClickEvent, function() self:MoveByIndex(1) end)
+		self.Handlers.move2 = self.Move2Button.Entity:ConnectEvent(ButtonClickEvent, function() self:MoveByIndex(2) end)
+		self.Handlers.move3 = self.Move3Button.Entity:ConnectEvent(ButtonClickEvent, function() self:MoveByIndex(3) end)
+		self.Handlers.scout = self.ScoutButton.Entity:ConnectEvent(ButtonClickEvent, function() self:SendCommand("SCOUT_NODE", "") end)
+		self.Handlers.rest = self.RestButton.Entity:ConnectEvent(ButtonClickEvent, function() self:SendCommand("REST", "") end)
+		self.Handlers.escape = self.EscapeButton.Entity:ConnectEvent(ButtonClickEvent, function() self:SendCommand("EMERGENCY_ESCAPE", "") end)
+		self.PollTimerId = _TimerService:SetTimerRepeat(self.Poll, 0.1, 0)
+	end
+
+	@ExecSpace("ClientOnly")
+	method any GetBridge()
+		-- Returns the local player's non-UI RPC component.
+		local player = _UserService.LocalPlayer
+		if not isvalid(player) then return nil end
+		return player:GetComponent("script.GameRequestBridgeComponent")
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Open()
+		-- Opens from saved state or starts a fresh Run after a claimed settlement.
+		local bridge = self:GetBridge()
+		if bridge == nil or bridge.LastPayloadJson == "" then return end
+		local payload = _HttpService:JSONDecode(bridge.LastPayloadJson)
+		if bridge.LastOperation == "Load" then
+			local active = payload.activeRun
+			if active.state == "CLAIMED" or active.state == "NONE" then
+				bridge:RequestStartRun(active.version, "manual-ui-start-" .. _UtilLogic:NewGuid())
+				return
+			end
+			self.Run = active.run
+		else
+			self.Run = payload.run
+		end
+		if self.Run ~= nil then self.Manual = self.Run.manual end
+		_M2UIScreenCoordinatorLogic:OpenExclusive("MANUAL_DUNGEON")
+		self.ScreenRoot.Enable = true
+		self:Render()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Close()
+		-- Hides the overlay without mutating the Run.
+		self.ScreenRoot.Enable = false
+		_M2NavigationUILogic:Open("HOME")
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Poll()
+		-- Projects only new bridge results.
+		local bridge = self:GetBridge()
+		if bridge == nil or bridge.ResultSequence == self.SeenSequence then return end
+		self.SeenSequence = bridge.ResultSequence
+		if not bridge.LastResultOk then self.StatusText.Text = "요청 실패: " .. bridge.LastResultCode return end
+		if bridge.LastOperation ~= "StartRun" and bridge.LastOperation ~= "ManualCommand" then return end
+		local result = _HttpService:JSONDecode(bridge.LastPayloadJson)
+		self.Run = result.run
+		self.Manual = result.run.manual
+		_M2UIScreenCoordinatorLogic:OpenExclusive("MANUAL_DUNGEON")
+		self.ScreenRoot.Enable = true
+		self:Render()
+		if result.replay ~= nil then
+			self.ScreenRoot.Enable = false
+			_M1VisualReplayDirectorLogic:StartReplay(bridge.LastPayloadJson)
+		end
+		if result.stopReason == "SETTLEMENT" then
+			self.ScreenRoot.Enable = false
+			_M1MVPUILogic.CurrentRunId = result.run.runId
+			_M1MVPUILogic.CurrentRunVersion = result.version
+			_M1MVPUILogic.ResultText.Text = "탐험 종료\n정산할 결과를 확인하세요."
+			_M1MVPUILogic:SetScreen("RESULT")
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Render()
+		-- Renders current party gauges and up to three deterministic exits.
+		if self.Manual == nil then self.StatusText.Text = "탐험 데이터를 준비하는 중입니다." return end
+		local party = self.Manual.parties[self.Manual.playerPartyId]
+		self.StatusText.Text = "하급 숲  ·  현재 " .. party.nodeId .. "  ·  턴 " .. tostring(self.Manual.turn)
+		self.GaugeText.Text = "보급 " .. tostring(party.supply) .. "   기동 " .. tostring(party.mobility)
+			.. "   지식 " .. tostring(party.knowledge) .. "   흔적 " .. tostring(party.trace)
+		self.MoveTargets = self:GetMoves(party.nodeId)
+		self:SetMoveButton(self.Move1Button, 1)
+		self:SetMoveButton(self.Move2Button, 2)
+		self:SetMoveButton(self.Move3Button, 3)
+	end
+
+	@ExecSpace("ClientOnly")
+	method table GetMoves(string nodeId)
+		-- Mirrors the validated graph for presentation only; the server re-validates.
+		local map = {
+			N01 = { "N02", "N03", "N04" }, N02 = { "N01", "N03", "N04", "N05" },
+			N03 = { "N01", "N02", "N04", "N05", "N06" }, N04 = { "N01", "N02", "N03", "N05", "N06", "N07" },
+			N05 = { "N02", "N03", "N04", "N06", "N07", "N08" }, N06 = { "N03", "N04", "N05", "N07", "N08", "N09" },
+			N07 = { "N04", "N05", "N06", "N08", "N09", "N10" }, N08 = { "N05", "N06", "N07", "N09", "N10", "N11" },
+			N09 = { "N06", "N07", "N08", "N10", "N11", "N12" }, N10 = { "N07", "N08", "N09", "N11", "N12", "N13" },
+			N11 = { "N08", "N09", "N10", "N12", "N13" }, N12 = { "N09", "N10", "N11", "N13", "N14" },
+			N13 = { "N10", "N11", "N12", "N14", "N15" }, N14 = { "N12", "N13", "N15" },
+			N15 = { "N13", "N14", "N16", "N18" }, N16 = { "N15", "N17" }, N17 = { "N16", "N18" },
+			N18 = { "N15", "N17", "N19" }, N19 = { "N18", "N20" }, N20 = { "N19", "N21" }, N21 = { "N20" }
+		}
+		return map[nodeId] or {}
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SetMoveButton(ButtonComponent button, integer index)
+		-- Updates one move choice and disables it when absent.
+		local target = self.MoveTargets[index]
+		button.Enable = target ~= nil
+		button.Entity.TextGUIRendererComponent.Text = target ~= nil and ("이동 " .. target) or "-"
+	end
+
+	@ExecSpace("ClientOnly")
+	method void MoveByIndex(integer index)
+		-- Sends the selected neighbor ID.
+		local target = self.MoveTargets[index]
+		if target ~= nil then self:SendCommand("MOVE_PARTY", target) end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SendCommand(string command, string argument)
+		-- Sends a versioned command through the Player bridge.
+		if self.Run == nil then return end
+		self:GetBridge():RequestManualCommand(self.Run.runId, command, argument, self.Run.version, "manual-ui-" .. _UtilLogic:NewGuid())
+		self.StatusText.Text = "명령 처리 중..."
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnEndPlay()
+		-- Releases every UI event and timer.
+		if self.PollTimerId > 0 then _TimerService:ClearTimer(self.PollTimerId) end
+		if self.Handlers == nil then return end
+		self.OpenButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.open)
+		self.CloseButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.close)
+		self.Move1Button.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.move1)
+		self.Move2Button.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.move2)
+		self.Move3Button.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.move3)
+		self.ScoutButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.scout)
+		self.RestButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.rest)
+		self.EscapeButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.escape)
+	end
+
+end

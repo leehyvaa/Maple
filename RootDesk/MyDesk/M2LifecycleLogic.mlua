@@ -1,0 +1,406 @@
+@Logic
+script M2LifecycleLogic extends Logic
+
+	@ExecSpace("ServerOnly")
+	method table CreateState()
+		return { schemaVersion = 2, facilities = { scout = 1, clinic = 1, academy = 1 },
+			jobs = { schemaVersion = 1 }, appliedOps = { schemaVersion = 1 }, instructors = { schemaVersion = 1 },
+			assignments = { schemaVersion = 1 }, retired = { schemaVersion = 1 }, scoutPreference = "BALANCED", nextSequence = 0 }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table NormalizeState(table state)
+		if state == nil then return self:CreateState() end
+		state.schemaVersion = 2
+		state.facilities = state.facilities or { scout = 1, clinic = 1, academy = 1 }
+		state.facilities.scout = state.facilities.scout or 1
+		state.facilities.clinic = state.facilities.clinic or 1
+		state.facilities.academy = state.facilities.academy or 1
+		state.jobs = state.jobs or { schemaVersion = 1 }
+		state.appliedOps = state.appliedOps or { schemaVersion = 1 }
+		state.instructors = state.instructors or { schemaVersion = 1 }
+		state.assignments = state.assignments or { schemaVersion = 1 }
+		state.retired = state.retired or { schemaVersion = 1 }
+		state.scoutPreference = state.scoutPreference or "BALANCED"
+		state.nextSequence = state.nextSequence or 0
+		for id, job in pairs(state.jobs) do
+			if id ~= "schemaVersion" then
+				job.costSnapshot = job.costSnapshot or {}
+				job.refundRate = job.refundRate or 0
+				job.claimOperationId = job.claimOperationId or ""
+				job.cancelOperationId = job.cancelOperationId or ""
+				job.seed = job.seed or (job.startedAtUtcMs or 1) + state.nextSequence * 7919
+			end
+		end
+		return state
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GetScoutConfig(integer level)
+		local lv = math.max(1, math.min(10, level))
+		if lv <= 3 then return { slots = 1, durationMs = 21600000, weights = { 550, 370, 55, 23, 2 }, preferenceBoost = 0 } end
+		if lv <= 6 then return { slots = 2, durationMs = 18000000, weights = { 480, 420, 70, 27, 3 }, preferenceBoost = 0 } end
+		if lv <= 9 then return { slots = 3, durationMs = 14400000, weights = { 420, 450, 90, 35, 5 }, preferenceBoost = 20 } end
+		return { slots = 3, durationMs = 14400000, weights = { 380, 470, 105, 40, 5 }, preferenceBoost = 35 }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GetFacilityUpgradeCost(string facility, integer currentLevel)
+		if currentLevel < 1 or currentLevel >= 10 then return nil end
+		local token = { 400, 650, 1000, 1600, 2400, 3500, 5000, 7500, 11000 }
+		local low = { 40, 60, 90, 120, 160, 220, 280, 360, 500 }
+		local high = { 0, 0, 8, 15, 25, 40, 65, 100, 160 }
+		local rare = { 0, 0, 0, 0, 2, 4, 7, 12, 20 }
+		local multiplier = facility == "clinic" and 0.7 or 1
+		return { expedition_token = math.ceil(token[currentLevel] * multiplier), low_ore = math.ceil(low[currentLevel] * multiplier),
+			high_ore = math.ceil(high[currentLevel] * multiplier), rare_resource = math.ceil(rare[currentLevel] * multiplier) }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GetPromotionRule(integer promotion)
+		if promotion == 0 then return { durationMs = 0, costs = {}, refundRate = 0 } end
+		if promotion == 1 then return { durationMs = 86400000,
+			costs = { promotion_seal = 6, high_ore = 40, rare_resource = 8, expedition_token = 1200 }, refundRate = 0.9 } end
+		if promotion == 2 then return { durationMs = 259200000,
+			costs = { promotion_seal = 12, ascension_core = 3, high_ore = 100, rare_resource = 25, expedition_token = 4000 }, refundRate = 0.9 } end
+		return nil
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GetJobRule(string kind)
+		local rules = {
+			SCOUT = { cost = 0, durationMs = 21600000 }, HEAL_LIGHT = { cost = 0, durationMs = 2700000 },
+			HEAL_HEAVY = { cost = 0, durationMs = 21600000 }, PROMOTE = { cost = 0, durationMs = 0 },
+			RETIRE = { cost = 0, durationMs = 0 }
+		}
+		return rules[kind]
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GetJobRuleForState(string kind, table state, table character)
+		state = self:NormalizeState(state)
+		if kind == "SCOUT" then
+			local config = self:GetScoutConfig(state.facilities.scout)
+			return { durationMs = config.durationMs, costs = { scout_ticket = 1 }, refundRate = 1.0 }
+		end
+		if kind == "HEAL_LIGHT" or kind == "HEAL_HEAVY" then
+			local light = kind == "HEAL_LIGHT"
+			local baseDuration = light and 2700000 or 21600000
+			local baseToken = light and 60 or 360
+			local oreKey = light and "low_ore" or "high_ore"
+			local oreAmount = light and 2 or 3
+			local lv = state.facilities.clinic
+			local duration = math.ceil((baseDuration * math.max(0.64, 1 - 0.04 * (lv - 1))) / 300000) * 300000
+			local costs = { expedition_token = math.ceil(baseToken * math.max(0.82, 1 - 0.02 * (lv - 1))) }
+			costs[oreKey] = math.ceil(oreAmount * math.max(0.82, 1 - 0.02 * (lv - 1)))
+			return { durationMs = duration, costs = costs, refundRate = 0.8 }
+		end
+		if kind == "PROMOTE" then
+			if character == nil then return nil end
+			return self:GetPromotionRule(character.promotion or character.rank or 0)
+		end
+		if kind == "RETIRE" then return { durationMs = 0, costs = {}, refundRate = 1.0 } end
+		return nil
+	end
+
+	@ExecSpace("ServerOnly")
+	method table NormalizeCharacter(table character)
+		if character == nil then return nil end
+		character.promotion = character.promotion or character.rank or 0
+		character.level = character.level or 1
+		character.exp = character.exp or 0
+		character.overflowExp = character.overflowExp or 0
+		character.potential = character.potential or 60
+		character.stats = character.stats or { str = 1, agi = 1, int = 1, vit = 1, sense = 1, luck = 1 }
+		character.ability = (character.stats.str or 1) + (character.stats.agi or 1) + (character.stats.int or 1)
+			+ (character.stats.vit or 1) + (character.stats.sense or 1) + (character.stats.luck or 1)
+		character.uniqueSkillId = character.uniqueSkillId or "skill_guard"
+		character.uniqueSkillLevel = character.uniqueSkillLevel or 1
+		character.skillSlots = character.skillSlots or { slot1 = "", slot2 = "", slot3 = "", slot4 = "", slot5 = "" }
+		character.growthPolicy = character.growthPolicy or { kind = "BALANCED" }
+		if type(character.growthPolicy) == "string" then character.growthPolicy = { kind = character.growthPolicy } end
+		character.injury = character.injury or { severity = "NONE", healCompleteAtUtcMs = 0 }
+		if type(character.injury) == "string" then character.injury = { severity = character.injury, healCompleteAtUtcMs = 0 } end
+		character.runLockId = character.runLockId or ""
+		character.instructorId = character.instructorId or ""
+		character.retired = character.retired or false
+		return character
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer CountActiveScoutJobs(table state)
+		local count = 0
+		for id, job in pairs(state.jobs) do
+			if id ~= "schemaVersion" and job.kind == "SCOUT" and (job.state == "RUNNING" or job.state == "READY") then count += 1 end
+		end
+		return count
+	end
+
+	@ExecSpace("ServerOnly")
+	method table StartJob(table state, table characters, string kind, string characterId, integer nowUtcMs, string operationId)
+		state = self:NormalizeState(state)
+		if state.appliedOps[operationId] == true then return { ok = true, code = "OK", duplicate = true, state = state } end
+		local character = characters[characterId]
+		if kind ~= "SCOUT" then
+			character = self:NormalizeCharacter(character)
+			if character == nil then return { ok = false, code = "CHARACTER_NOT_FOUND", state = state } end
+			if character.retired then return { ok = false, code = "CHARACTER_RETIRED", state = state } end
+			if character.runLockId ~= "" then return { ok = false, code = "RUN_LOCKED", state = state } end
+		end
+		for id, job in pairs(state.jobs) do
+			if id ~= "schemaVersion" and characterId ~= "" and job.characterId == characterId
+				and (job.state == "RUNNING" or job.state == "READY") then return { ok = false, code = "CHARACTER_BUSY", state = state } end
+		end
+		if kind == "SCOUT" then
+			local config = self:GetScoutConfig(state.facilities.scout)
+			if self:CountActiveScoutJobs(state) >= config.slots then return { ok = false, code = "SCOUT_SLOTS_FULL", state = state } end
+		elseif kind == "HEAL_LIGHT" and character.injury.severity ~= "LIGHT" then return { ok = false, code = "INJURY_MISMATCH", state = state }
+		elseif kind == "HEAL_HEAVY" and character.injury.severity ~= "HEAVY" then return { ok = false, code = "INJURY_MISMATCH", state = state }
+		elseif kind == "PROMOTE" then
+			if character.level < 10 then return { ok = false, code = "LEVEL_REQUIRED", state = state } end
+			if character.promotion >= 3 then return { ok = false, code = "PROMOTION_MAX", state = state } end
+		elseif kind == "RETIRE" and character.level < 10 then return { ok = false, code = "RETIRE_LEVEL_REQUIRED", state = state } end
+		local rule = self:GetJobRuleForState(kind, state, character)
+		if rule == nil then return { ok = false, code = "JOB_KIND_INVALID", state = state } end
+		state.nextSequence += 1
+		local jobId = "JOB_" .. tostring(state.nextSequence)
+		state.jobs[jobId] = { jobId = jobId, kind = kind, characterId = characterId,
+			state = rule.durationMs == 0 and "READY" or "RUNNING", costSnapshot = rule.costs, refundRate = rule.refundRate,
+			startedAtUtcMs = nowUtcMs, completeAtUtcMs = nowUtcMs + rule.durationMs,
+			claimOperationId = "", cancelOperationId = "", seed = nowUtcMs + state.nextSequence * 7919 }
+		state.appliedOps[operationId] = true
+		return { ok = true, code = "OK", duplicate = false, state = state, job = state.jobs[jobId] }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table RefreshJob(table state, string jobId, integer nowUtcMs)
+		state = self:NormalizeState(state)
+		local job = state.jobs[jobId]
+		if job == nil then return { ok = false, code = "JOB_NOT_FOUND", state = state } end
+		if job.state == "RUNNING" and nowUtcMs >= job.completeAtUtcMs then job.state = "READY" end
+		return { ok = true, code = "OK", state = state, job = job }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table CancelJob(table state, string jobId, string operationId)
+		state = self:NormalizeState(state)
+		local job = state.jobs[jobId]
+		if job == nil then return { ok = false, code = "JOB_NOT_FOUND", state = state } end
+		if job.cancelOperationId == operationId or job.state == "CANCELLED" then
+			return { ok = true, code = "OK", duplicate = true, refund = job.refundSnapshot or {}, job = job, state = state }
+		end
+		if job.state ~= "RUNNING" and job.state ~= "READY" then return { ok = false, code = "JOB_NOT_CANCELLABLE", state = state, job = job } end
+		local refund = {}
+		for key, amount in pairs(job.costSnapshot or {}) do refund[key] = math.floor(amount * (job.refundRate or 0)) end
+		job.state = "CANCELLED"
+		job.cancelOperationId = operationId
+		job.refundSnapshot = refund
+		return { ok = true, code = "OK", duplicate = false, refund = refund, job = job, state = state }
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer Roll(integer seed, integer maxValue)
+		if maxValue <= 0 then return 0 end
+		return math.abs(seed * 1103515245 + 12345) % maxValue
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildScoutCharacter(table state, integer seed)
+		local config = self:GetScoutConfig(state.facilities.scout)
+		local roll = self:Roll(seed, 1000)
+		local cumulative = 0
+		local band = 1
+		for i = 1, 5 do cumulative += config.weights[i] if roll < cumulative then band = i break end end
+		local mins = { 60, 70, 80, 85, 90 }
+		local maxs = { 69, 79, 84, 89, 90 }
+		local abilityMins = { 42, 38, 34, 34, 30 }
+		local abilityMaxs = { 50, 46, 42, 42, 38 }
+		local potential = mins[band] + self:Roll(seed + 17, maxs[band] - mins[band] + 1)
+		local ability = abilityMins[band] + self:Roll(seed + 31, abilityMaxs[band] - abilityMins[band] + 1)
+		local keys = { "str", "agi", "int", "vit", "sense", "luck" }
+		local stats = { str = 1, agi = 1, int = 1, vit = 1, sense = 1, luck = 1 }
+		local remaining = ability - 6
+		local cursor = self:Roll(seed + 47, 6) + 1
+		while remaining > 0 do
+			local key = keys[cursor]
+			if stats[key] < 13 then stats[key] += 1 remaining -= 1 end
+			cursor += 1
+			if cursor > 6 then cursor = 1 end
+		end
+		local policies = { "OFFENSE", "SURVIVAL", "EXPLORATION", "FARMING", "BALANCED" }
+		local policy = policies[self:Roll(seed + 61, #policies) + 1]
+		if config.preferenceBoost > 0 and self:Roll(seed + 71, 100) < config.preferenceBoost then policy = state.scoutPreference end
+		local templates = { "CHAR_GUARDIAN", "CHAR_SCOUT", "CHAR_MAGE" }
+		local skills = { "skill_guard", "skill_precise_shot", "skill_minor_heal" }
+		local templateIndex = self:Roll(seed + 83, #templates) + 1
+		local gradeRoll = self:Roll(seed + 97, 100)
+		local grade = potential >= 85 and (gradeRoll < 95 and "MID" or "HIGH")
+			or (gradeRoll < 70 and "LOW" or (gradeRoll < 95 and "MID" or "HIGH"))
+		local id = "SCOUT_" .. tostring(state.nextSequence)
+		return { characterId = id, templateId = templates[templateIndex], level = 1, exp = 0, overflowExp = 0,
+			promotion = 0, ability = ability, potential = potential, stats = stats,
+			uniqueSkillId = skills[templateIndex], uniqueSkillGrade = grade, uniqueSkillLevel = 1,
+			skillSlots = { slot1 = "", slot2 = "", slot3 = "", slot4 = "", slot5 = "" },
+			growthPolicy = { kind = policy }, injury = { severity = "NONE", healCompleteAtUtcMs = 0 },
+			runLockId = "", instructorId = "", equipmentVersion = 0, retired = false }
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer GetPotentialGain(integer potential)
+		if potential < 70 then return 5 end
+		if potential < 80 then return 4 end
+		if potential < 85 then return 3 end
+		if potential < 90 then return 2 end
+		if potential < 100 then return 1 end
+		return 0
+	end
+
+	@ExecSpace("ServerOnly")
+	method string FindInstructorTendency(table character)
+		local keys = { "str", "agi", "int", "vit", "sense", "luck" }
+		local best = keys[1]
+		for i = 2, #keys do if character.stats[keys[i]] > character.stats[best] then best = keys[i] end end
+		return best
+	end
+
+	@ExecSpace("ServerOnly")
+	method string GetInstructorGrade(integer ability)
+		if ability >= 90 then return "LEGEND" end
+		if ability >= 81 then return "MASTER" end
+		if ability >= 71 then return "SKILLED" end
+		return "NORMAL"
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ClaimJob(table state, table characters, string jobId, integer nowUtcMs, string operationId)
+		local refreshed = self:RefreshJob(state, jobId, nowUtcMs)
+		if not refreshed.ok then return refreshed end
+		local job = refreshed.job
+		if job.claimOperationId == operationId or job.state == "CLAIMED" then return { ok = true, code = "OK", duplicate = true, state = state, job = job } end
+		if job.state ~= "READY" then return { ok = false, code = "JOB_NOT_READY", state = state, job = job } end
+		local character = self:NormalizeCharacter(characters[job.characterId])
+		if job.kind == "SCOUT" then
+			local created = self:BuildScoutCharacter(state, job.seed)
+			characters[created.characterId] = created
+			job.characterId = created.characterId
+			job.result = { characterId = created.characterId, potential = created.potential, ability = created.ability, growthPolicy = created.growthPolicy.kind }
+		elseif job.kind == "HEAL_LIGHT" or job.kind == "HEAL_HEAVY" then
+			if character == nil then return { ok = false, code = "CHARACTER_NOT_FOUND", state = state, job = job } end
+			character.injury = { severity = "NONE", healCompleteAtUtcMs = 0 }
+		elseif job.kind == "PROMOTE" then
+			if character == nil then return { ok = false, code = "CHARACTER_NOT_FOUND", state = state, job = job } end
+			character.promotion += 1
+			character.potential = math.min(100, character.potential + self:GetPotentialGain(character.potential))
+			character.level = 1
+			character.exp = character.overflowExp or 0
+			character.overflowExp = 0
+			character.uniqueSkillLevel = math.min(4, character.uniqueSkillLevel + 1)
+		elseif job.kind == "RETIRE" then
+			if character == nil then return { ok = false, code = "CHARACTER_NOT_FOUND", state = state, job = job } end
+			character.retired = true
+			local instructorId = "INST_" .. character.characterId
+			state.instructors[instructorId] = { instructorId = instructorId, sourceCharacterId = character.characterId,
+				grade = self:GetInstructorGrade(character.ability), tendency = self:FindInstructorTendency(character),
+				inheritedSkillId = character.uniqueSkillLevel >= 2 and character.uniqueSkillId or "",
+				inheritedSkillLevel = character.uniqueSkillLevel >= 2 and math.min(3, character.uniqueSkillLevel - 1) or 0,
+				assignedCharacterId = "" }
+			state.retired[character.characterId] = true
+		end
+		job.state = "CLAIMED"
+		job.claimOperationId = operationId
+		return { ok = true, code = "OK", duplicate = false, state = state, job = job, characters = characters }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table AssignInstructor(table state, table characters, string instructorId, string characterId, string operationId)
+		state = self:NormalizeState(state)
+		if state.appliedOps[operationId] == true then return { ok = true, code = "OK", duplicate = true, state = state } end
+		local instructor = state.instructors[instructorId]
+		local character = self:NormalizeCharacter(characters[characterId])
+		if instructor == nil then return { ok = false, code = "INSTRUCTOR_NOT_FOUND", state = state } end
+		if character == nil or character.retired then return { ok = false, code = "CHARACTER_NOT_FOUND", state = state } end
+		if instructor.assignedCharacterId ~= "" and instructor.assignedCharacterId ~= characterId then return { ok = false, code = "INSTRUCTOR_BUSY", state = state } end
+		if character.instructorId ~= "" and character.instructorId ~= instructorId then return { ok = false, code = "CHARACTER_HAS_INSTRUCTOR", state = state } end
+		instructor.assignedCharacterId = characterId
+		character.instructorId = instructorId
+		state.assignments[characterId] = instructorId
+		state.appliedOps[operationId] = true
+		return { ok = true, code = "OK", duplicate = false, state = state }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table UnassignInstructor(table state, table characters, string characterId, string operationId)
+		state = self:NormalizeState(state)
+		if state.appliedOps[operationId] == true then return { ok = true, code = "OK", duplicate = true, state = state } end
+		local instructorId = state.assignments[characterId]
+		if instructorId == nil or instructorId == "" then return { ok = false, code = "ASSIGNMENT_NOT_FOUND", state = state } end
+		if state.instructors[instructorId] ~= nil then state.instructors[instructorId].assignedCharacterId = "" end
+		local character = self:NormalizeCharacter(characters[characterId])
+		if character ~= nil then character.instructorId = "" end
+		state.assignments[characterId] = nil
+		state.appliedOps[operationId] = true
+		return { ok = true, code = "OK", duplicate = false, state = state }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GetPolicy(string kind)
+		local policies = {
+			OFFENSE = { primary = { "str" }, weights = { str = 2.0, vit = 1.5, agi = 1.5, int = 1.0, sense = 1.0, luck = 1.0 } },
+			SURVIVAL = { primary = { "vit", "str" }, weights = { vit = 2.0, str = 2.0, agi = 1.5, int = 1.0, sense = 1.0, luck = 1.0 } },
+			EXPLORATION = { primary = { "sense", "agi" }, weights = { sense = 2.0, agi = 2.0, luck = 1.5, str = 1.0, int = 1.0, vit = 1.0 } },
+			FARMING = { primary = { "luck", "sense" }, weights = { luck = 2.0, sense = 2.0, agi = 1.5, str = 1.0, int = 1.0, vit = 1.0 } },
+			BALANCED = { primary = { "str", "agi", "int", "vit", "sense", "luck" }, weights = { str = 1.0, agi = 1.0, int = 1.0, vit = 1.0, sense = 1.0, luck = 1.0 } }
+		}
+		return policies[kind] or policies.BALANCED
+	end
+
+	@ExecSpace("ServerOnly")
+	method string WeightedStat(table character, table weights, integer seed)
+		local keys = { "str", "agi", "int", "vit", "sense", "luck" }
+		local total = 0
+		for _, key in ipairs(keys) do if character.stats[key] < 25 then total += math.floor((weights[key] or 1) * 100) end end
+		if total <= 0 then return "" end
+		local roll = self:Roll(seed, total)
+		local cumulative = 0
+		for _, key in ipairs(keys) do
+			if character.stats[key] < 25 then cumulative += math.floor((weights[key] or 1) * 100) if roll < cumulative then return key end end
+		end
+		return ""
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ApplyLevelUp(table character, string policyKind, integer seed)
+		character = self:NormalizeCharacter(character)
+		if character.level >= 10 then return { ok = false, code = "LEVEL_MAX", character = character } end
+		local policy = self:GetPolicy(policyKind)
+		local gained = {}
+		local room = character.potential - character.ability
+		if room > 0 then
+			local eligible = {}
+			for _, key in ipairs(policy.primary) do if character.stats[key] < 25 then table.insert(eligible, key) end end
+			if #eligible > 0 then
+				local first = eligible[self:Roll(seed + 1, #eligible) + 1]
+				character.stats[first] += 1 character.ability += 1 room -= 1 table.insert(gained, first)
+			end
+		end
+		if room > 0 then
+			local second = self:WeightedStat(character, policy.weights, seed + 2)
+			if second ~= "" then character.stats[second] += 1 character.ability += 1 table.insert(gained, second) end
+		end
+		character.level += 1
+		character.growthPolicy = { kind = policyKind }
+		return { ok = true, code = "OK", character = character, gainedStats = gained }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table UpgradeFacility(table state, string facility, string operationId)
+		state = self:NormalizeState(state)
+		if state.appliedOps[operationId] == true then return { ok = true, code = "OK", duplicate = true, level = state.facilities[facility] } end
+		if facility ~= "scout" and facility ~= "clinic" then return { ok = false, code = "FACILITY_INVALID" } end
+		if state.facilities[facility] >= 10 then return { ok = false, code = "FACILITY_MAX", level = 10 } end
+		state.facilities[facility] += 1
+		state.appliedOps[operationId] = true
+		return { ok = true, code = "OK", duplicate = false, level = state.facilities[facility] }
+	end
+
+end

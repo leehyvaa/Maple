@@ -1,0 +1,23 @@
+@Logic
+script M2CombatBudgetProbeLogic extends Logic
+
+	@ExecSpace("ServerOnly")
+	method void OnBeginPlay()
+		local normal = _M2HeadlessCombatLogic:RunGoldenBattle(99173, "NORMAL")
+		local boss = _M2HeadlessCombatLogic:RunGoldenBattle(99173, "BOSS")
+		local formula = _CombatFormulaLogic:ResolveDamage(
+			{ attack = 30, magic = 20, criticalBp = 0, criticalDamageBp = 15000 },
+			{ defense = 10, resist = 10, dodgeBp = 0, vulnerableBp = 10000, element = "NATURE" },
+			{ damageType = "PHYSICAL", coefficientBp = 10000, element = "FIRE" }, 9999, 9999)
+		local ok = normal.budgetOk and boss.budgetOk and normal.endTick <= 1800 and boss.endTick <= 2400
+			and formula.amount == 34 and #normal.cues <= 512 and #boss.cues <= 512
+		if ok then
+			log("M2-PH5 BUDGET_OK normalTick=" .. tostring(normal.endTick) .. " bossTick=" .. tostring(boss.endTick)
+				.. " normalCues=" .. tostring(#normal.cues) .. " bossCues=" .. tostring(#boss.cues) .. " formula=" .. tostring(formula.amount))
+		else
+			log_error("M2-PH5 BUDGET_FAILED normal=" .. _M2HeadlessCombatLogic:BuildSignature(normal)
+				.. " boss=" .. _M2HeadlessCombatLogic:BuildSignature(boss) .. " formula=" .. tostring(formula.amount))
+		end
+	end
+
+end

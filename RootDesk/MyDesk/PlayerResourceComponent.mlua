@@ -15,24 +15,35 @@ script PlayerResourceComponent extends Component
 	end
 
 	@ExecSpace("ServerOnly")
+	method table BuildInitialWallet()
+		return { expedition_token = 300, scout_ticket = 2, scout_instant_ticket = 0,
+			minor_remedy = 1, major_remedy = 0, low_ore = 0, high_ore = 0, rare_resource = 0,
+			promotion_seal = 0, ascension_core = 0, inheritance_booster = 0 }
+	end
+
+	@ExecSpace("ServerOnly")
 	method table MigrateToCurrent()
 		local data = self:GetData()
 		if data == nil or data.schemaVersion == nil then return { ok = false, code = "RESOURCE_SCHEMA_MISSING" } end
-		if data.schemaVersion > 2 then return { ok = false, code = "RESOURCE_SCHEMA_FUTURE" } end
+		if data.schemaVersion > 3 then return { ok = false, code = "RESOURCE_SCHEMA_FUTURE" } end
 		local changed = false
 		if data.schemaVersion == 1 then
-			data.rewardCharge = {
-				current = 4,
-				max = 4,
-				rechargeIntervalMs = 21600000,
-				nextRechargeAtUtcMs = 0
-			}
+			data.rewardCharge = { current = 4, max = 4, rechargeIntervalMs = 21600000, nextRechargeAtUtcMs = 0 }
 			data.appliedOps = data.appliedOps or { schemaVersion = 1 }
 			data.schemaVersion = 2
 			data.dataVersion = (data.dataVersion or 1) + 1
 			changed = true
 		end
-		self.PayloadJson = _HttpService:JSONEncode(data)
+		if data.schemaVersion == 2 then
+			data.wallet = self:BuildInitialWallet()
+			data.schemaVersion = 3
+			data.dataVersion = (data.dataVersion or 1) + 1
+			changed = true
+		end
+		local defaults = self:BuildInitialWallet()
+		data.wallet = data.wallet or defaults
+		for key, amount in pairs(defaults) do if data.wallet[key] == nil then data.wallet[key] = amount changed = true end end
+		if changed then self.PayloadJson = _HttpService:JSONEncode(data) end
 		return { ok = true, changed = changed }
 	end
 
@@ -54,16 +65,10 @@ script PlayerResourceComponent extends Component
 			self.PayloadJson = _HttpService:JSONEncode(data)
 			return { ok = true, code = "OK", changed = true, current = charge.current }
 		end
-		if nowUtcMs < charge.nextRechargeAtUtcMs then
-			return { ok = true, code = "OK", changed = false, current = charge.current }
-		end
+		if nowUtcMs < charge.nextRechargeAtUtcMs then return { ok = true, code = "OK", changed = false, current = charge.current } end
 		local cycles = math.floor((nowUtcMs - charge.nextRechargeAtUtcMs) / charge.rechargeIntervalMs) + 1
 		charge.current = math.min(charge.max, charge.current + cycles)
-		if charge.current >= charge.max then
-			charge.nextRechargeAtUtcMs = 0
-		else
-			charge.nextRechargeAtUtcMs += cycles * charge.rechargeIntervalMs
-		end
+		charge.nextRechargeAtUtcMs = charge.current >= charge.max and 0 or charge.nextRechargeAtUtcMs + cycles * charge.rechargeIntervalMs
 		data.dataVersion += 1
 		self.PayloadJson = _HttpService:JSONEncode(data)
 		return { ok = true, code = "OK", changed = true, current = charge.current }
@@ -74,16 +79,10 @@ script PlayerResourceComponent extends Component
 		local refresh = self:RefreshRewardCharge(nowUtcMs)
 		if not refresh.ok then return refresh end
 		local data = self:GetData()
-		if data.appliedOps[operationId] == true then
-			return { ok = true, code = "OK", mutated = false, current = data.rewardCharge.current }
-		end
-		if data.rewardCharge.current <= 0 then
-			return { ok = false, code = "REWARD_CHARGE_EMPTY", mutated = false, current = 0 }
-		end
+		if data.appliedOps[operationId] == true then return { ok = true, code = "OK", mutated = false, current = data.rewardCharge.current } end
+		if data.rewardCharge.current <= 0 then return { ok = false, code = "REWARD_CHARGE_EMPTY", mutated = false, current = 0 } end
 		data.rewardCharge.current -= 1
-		if data.rewardCharge.nextRechargeAtUtcMs == 0 then
-			data.rewardCharge.nextRechargeAtUtcMs = nowUtcMs + data.rewardCharge.rechargeIntervalMs
-		end
+		if data.rewardCharge.nextRechargeAtUtcMs == 0 then data.rewardCharge.nextRechargeAtUtcMs = nowUtcMs + data.rewardCharge.rechargeIntervalMs end
 		data.appliedOps[operationId] = true
 		data.dataVersion += 1
 		self.PayloadJson = _HttpService:JSONEncode(data)
@@ -91,14 +90,57 @@ script PlayerResourceComponent extends Component
 	end
 
 	@ExecSpace("ServerOnly")
+	method table SpendWalletOnce(string operationId, table costs)
+		local data = self:GetData()
+		if data == nil or data.wallet == nil then return { ok = false, code = "LOAD_NOT_READY", mutated = false } end
+		if data.appliedOps[operationId] == true then return { ok = true, code = "OK", mutated = false, wallet = data.wallet } end
+		for key, amount in pairs(costs or {}) do
+			if amount < 0 then return { ok = false, code = "AMOUNT_INVALID", mutated = false } end
+			if (data.wallet[key] or 0) < amount then return { ok = false, code = "RESOURCE_LOW_" .. key, mutated = false, wallet = data.wallet } end
+		end
+		for key, amount in pairs(costs or {}) do data.wallet[key] = (data.wallet[key] or 0) - amount end
+		data.appliedOps[operationId] = true
+		data.dataVersion += 1
+		self.PayloadJson = _HttpService:JSONEncode(data)
+		return { ok = true, code = "OK", mutated = true, wallet = data.wallet }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table AddWalletOnce(string operationId, table amounts)
+		local data = self:GetData()
+		if data == nil or data.wallet == nil then return { ok = false, code = "LOAD_NOT_READY", mutated = false } end
+		if data.appliedOps[operationId] == true then return { ok = true, code = "OK", mutated = false, wallet = data.wallet } end
+		for key, amount in pairs(amounts or {}) do
+			if amount < 0 then return { ok = false, code = "AMOUNT_INVALID", mutated = false } end
+			data.wallet[key] = (data.wallet[key] or 0) + amount
+		end
+		data.appliedOps[operationId] = true
+		data.dataVersion += 1
+		self.PayloadJson = _HttpService:JSONEncode(data)
+		return { ok = true, code = "OK", mutated = true, wallet = data.wallet }
+	end
+
+	@ExecSpace("ServerOnly")
 	method table AddGoldOnce(string operationId, integer amount)
 		local data = self:GetData()
 		if data == nil then return { ok = false, code = "LOAD_NOT_READY", mutated = false } end
 		if amount < 0 then return { ok = false, code = "AMOUNT_INVALID", mutated = false } end
-		if data.appliedOps[operationId] == true then
-			return { ok = true, code = "OK", mutated = false, gold = data.gold }
-		end
+		if data.appliedOps[operationId] == true then return { ok = true, code = "OK", mutated = false, gold = data.gold } end
 		data.gold += amount
+		data.appliedOps[operationId] = true
+		data.dataVersion += 1
+		self.PayloadJson = _HttpService:JSONEncode(data)
+		return { ok = true, code = "OK", mutated = true, gold = data.gold }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table SpendGoldOnce(string operationId, integer amount)
+		local data = self:GetData()
+		if data == nil then return { ok = false, code = "LOAD_NOT_READY", mutated = false } end
+		if amount < 0 then return { ok = false, code = "AMOUNT_INVALID", mutated = false } end
+		if data.appliedOps[operationId] == true then return { ok = true, code = "OK", mutated = false, gold = data.gold } end
+		if data.gold < amount then return { ok = false, code = "GOLD_LOW", mutated = false, gold = data.gold } end
+		data.gold -= amount
 		data.appliedOps[operationId] = true
 		data.dataVersion += 1
 		self.PayloadJson = _HttpService:JSONEncode(data)

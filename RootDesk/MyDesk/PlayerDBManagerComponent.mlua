@@ -51,7 +51,7 @@ script PlayerDBManagerComponent extends Component
 		        self.IsLoading = true
 		        self.LoadComplete = false
 		        self.LoadSucceeded = false
-
+		
 		        local player = self.Entity.PlayerComponent
 		        if player == nil or player.UserId == nil or player.UserId == "" then
 		            self:FailLoad("PLAYER_ID_MISSING")
@@ -61,7 +61,7 @@ script PlayerDBManagerComponent extends Component
 		            self:FailLoad("CATALOG_NOT_READY")
 		            return
 		        end
-
+		
 		        local keys = self:GetStorageKeys()
 		        local legacyKeys = self:GetLegacyStorageKeys()
 		        local storage = _DataStorageService:GetUserDataStorage(player.UserId)
@@ -70,7 +70,7 @@ script PlayerDBManagerComponent extends Component
 		            self:FailLoad("BATCH_GET_" .. tostring(errorCode))
 		            return
 		        end
-
+		
 		        local payloads = {}
 		        while true do
 		            local items = pages:GetCurrentPageDatas()
@@ -83,7 +83,7 @@ script PlayerDBManagerComponent extends Component
 		            end
 		            pages:MoveToNextPageAndWait()
 		        end
-
+		
 		        local foundCount = self:CountPayloads(payloads, keys)
 		        local migratedKeyCount = 0
 		        if foundCount == 0 then
@@ -100,7 +100,7 @@ script PlayerDBManagerComponent extends Component
 		                self:FailLoad("PARTIAL_LEGACY_PROFILE_" .. tostring(legacyFound))
 		                return
 		            end
-
+		
 		            local expansion = self:BuildExpansionPayloads()
 		            local missingValues = {}
 		            local missingKeys = {}
@@ -122,7 +122,7 @@ script PlayerDBManagerComponent extends Component
 		                    .. " addedKeys=" .. tostring(migratedKeyCount) .. " targetKeys=8")
 		            end
 		        end
-
+		
 		        if self:CountPayloads(payloads, keys) ~= #keys then
 		            self:FailLoad("PROFILE_KEY_COUNT_INVALID")
 		            return
@@ -140,7 +140,7 @@ script PlayerDBManagerComponent extends Component
 		            self:FailLoad("HYDRATE_FAILED")
 		            return
 		        end
-
+		
 		        self.DataGeneration = 0
 		        self.SavedGeneration = 0
 		        self.LoadSucceeded = true
@@ -150,6 +150,7 @@ script PlayerDBManagerComponent extends Component
 		            .. " schemaMigrated=" .. tostring(schemaMigration.changedCount)
 		            .. " storage=UserId owner=ProfileCode")
 	end
+
 	@ExecSpace("ServerOnly")
 	method table BuildFirstLoginPayloads(string ownerProfileCode)
 		        local charactersTable = _DataService:GetTable(_M1FoundationCatalogLogic.CharacterDataSetName)
@@ -287,6 +288,7 @@ script PlayerDBManagerComponent extends Component
 		        end
 		        return true
 	end
+
 	@ExecSpace("ServerOnly")
 	method boolean HydrateDomains(table payloads)
 		        local playerCore = self.Entity:GetComponent("script.PlayerCoreDataComponent")
@@ -301,7 +303,7 @@ script PlayerDBManagerComponent extends Component
 		            or resources == nil or inventory == nil or pendingJobs == nil or runHistory == nil then
 		            return false
 		        end
-
+		
 		        playerCore:Hydrate(payloads[_M1FoundationCatalogLogic.PlayerCoreKey])
 		        characters:Hydrate(payloads[_M1FoundationCatalogLogic.CharactersKey])
 		        squads:Hydrate(payloads[_M1FoundationCatalogLogic.SquadsKey])
@@ -312,6 +314,7 @@ script PlayerDBManagerComponent extends Component
 		        runHistory:Hydrate(payloads[_M1FoundationCatalogLogic.RunHistoryKey])
 		        return inventory:ValidatePayload() and pendingJobs:ValidatePayload() and runHistory:ValidatePayload()
 	end
+
 	@ExecSpace("ServerOnly")
 	method boolean SaveAllAndWait(string reason)
 		        if not self.LoadComplete or not self.LoadSucceeded then
@@ -413,11 +416,14 @@ script PlayerDBManagerComponent extends Component
 		            activeSquadId = squadData.activeSquadId,
 		            activeRun = runData,
 		            gold = resourceData.gold,
+		            wallet = resourceData.wallet,
 		            inventory = inventoryData,
 		            pendingJobs = pendingJobData.jobs,
+		            lifecycle = pendingJobData.lifecycle,
 		            runHistory = runHistoryData.entries
 		        })
 	end
+
 	@ExecSpace("ServerOnly")
 	method void MarkDirty()
 		        self.DataGeneration += 1

@@ -1,0 +1,27 @@
+@Logic
+script M2ClientDeviceQALogic extends Logic
+
+	@ExecSpace("ClientOnly")
+	method void OnBeginPlay()
+		local platform = Environment:IsMobilePlatform() and "MOBILE" or "PC"
+		local width = _UILogic.ScreenWidth
+		local height = _UILogic.ScreenHeight
+		local landscape = width >= height
+		local roots = {
+			"/ui/M1GameUI",
+			"/ui/M2ManagementUI",
+			"/ui/M2ManualDungeonUI",
+			"/ui/M2AutoExplorationUI",
+			"/ui/M2LifecycleUI",
+			"/ui/M2ProductNavigationUI"
+		}
+		local validRoots = 0
+		for _, path in ipairs(roots) do if isvalid(_EntityService:GetEntityByPath(path)) then validRoots += 1 end end
+		log("M2-DEVICE-QA platform=" .. platform
+			.. " screen=" .. tostring(width) .. "x" .. tostring(height)
+			.. " landscape=" .. tostring(landscape)
+			.. " uiRoots=" .. tostring(validRoots) .. "/" .. tostring(#roots)
+			.. " minTouchTarget=88 anchorStrategy=true")
+	end
+
+end

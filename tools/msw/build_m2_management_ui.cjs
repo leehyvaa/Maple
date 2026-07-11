@@ -28,7 +28,7 @@ function button(path, value, options = {}) {
   b.patchComponent(path, "MOD.Core.TextGUIRendererComponent", { Font: "Maple", FontStyle: 1 });
 }
 function avatar(path, look, pos) {
-  b.avatar(path, { pos, rect_size: [380, 500], pivot: [0.5, 0], preserve_avatar: 1, raycast: false });
+  b.avatar(path, { pos, rect_size: [310, 410], pivot: [0.5, 0], preserve_avatar: 1, raycast: false });
   b.addComponent(path, "MOD.Core.CostumeManagerComponent", {
     "@type": "MOD.Core.CostumeManagerComponent", DefaultEquipUserId: "", UseCustomEquipOnly: true,
     CustomBodyEquip: look.body, CustomHairEquip: look.hair, CustomFaceEquip: look.face,
@@ -38,9 +38,9 @@ function avatar(path, look, pos) {
   });
 }
 function characterButtons(root) {
-  button(`${root}/GuardianButton`, "리온\n가디언", { pos: [-480, 225], rect_size: [250, 110] });
-  button(`${root}/ScoutButton`, "로빈\n스카우트", { pos: [-480, 75], rect_size: [250, 110] });
-  button(`${root}/MageButton`, "루미\n메이지", { pos: [-480, -75], rect_size: [250, 110] });
+  button(`${root}/GuardianButton`, "리온 · 가디언", { pos: [-500, 95], rect_size: [260, 96] });
+  button(`${root}/ScoutButton`, "로빈 · 스카우트", { pos: [-500, -20], rect_size: [260, 96] });
+  button(`${root}/MageButton`, "루미 · 메이지", { pos: [-500, -135], rect_size: [260, 96] });
 }
 
 button("OpenButton", "대원 관리", { anchor: "bottom-left", pos: [190, 130], rect_size: [300, 96], image_ruid: R.ok });
@@ -51,38 +51,38 @@ b.sprite("ScreenRoot/Window", { rect_size: [1360, 790], image_ruid: R.panel, ray
 text("ScreenRoot/Window/Title", "원정대 관리", { anchor: "top-center", pos: [0, -62], rect_size: [700, 70], size: 44, bold: true, color: "#FFF1C8", outline: true, outline_color: "#4A2E18", outline_width: 3 });
 button("ScreenRoot/Window/CloseButton", "", { anchor: "top-right", pos: [-65, -58], rect_size: [92, 92], image_ruid: R.close });
 
-b.sprite("ScreenRoot/Window/TabBar", { anchor: "top-center", pos: [0, -150], rect_size: [1050, 110], image_ruid: R.inner });
+b.sprite("ScreenRoot/Window/TabBar", { anchor: "top-center", pos: [0, -150], rect_size: [1050, 90], image_ruid: R.inner });
 button("ScreenRoot/Window/TabBar/CharacterTabButton", "캐릭터", { pos: [-330, 0], rect_size: [280, 88] });
 button("ScreenRoot/Window/TabBar/EquipmentTabButton", "장비", { pos: [0, 0], rect_size: [280, 88] });
 button("ScreenRoot/Window/TabBar/GrowthTabButton", "성장방침", { pos: [330, 0], rect_size: [280, 88] });
 
-b.empty("ScreenRoot/Window/CharacterTab", { pos: [0, -70], rect_size: [1280, 560] });
+b.empty("ScreenRoot/Window/CharacterTab", { pos: [0, -100], rect_size: [1280, 500] });
 b.sprite("ScreenRoot/Window/CharacterTab/Content", { anchor: "stretch", image_ruid: R.paper, color: "#FFF7DD" });
-b.sprite("ScreenRoot/Window/CharacterTab/AvatarPanel", { pos: [-120, 0], rect_size: [400, 510], image_ruid: R.inner });
-avatar("ScreenRoot/Window/CharacterTab/AvatarPanel/GuardianAvatar", LOOK.guardian, [0, -255]);
-avatar("ScreenRoot/Window/CharacterTab/AvatarPanel/ScoutAvatar", LOOK.scout, [0, -255]);
-avatar("ScreenRoot/Window/CharacterTab/AvatarPanel/MageAvatar", LOOK.mage, [0, -255]);
-b.sprite("ScreenRoot/Window/CharacterTab/DetailPanel", { pos: [340, 0], rect_size: [540, 510], image_ruid: R.inner });
+b.panel("ScreenRoot/Window/CharacterTab/AvatarPanel", { pos: [-120, 0], rect_size: [400, 460], color: "#FFF7DD", alpha: 1 });
+avatar("ScreenRoot/Window/CharacterTab/AvatarPanel/GuardianAvatar", LOOK.guardian, [0, -200]);
+avatar("ScreenRoot/Window/CharacterTab/AvatarPanel/ScoutAvatar", LOOK.scout, [0, -200]);
+avatar("ScreenRoot/Window/CharacterTab/AvatarPanel/MageAvatar", LOOK.mage, [0, -200]);
+b.panel("ScreenRoot/Window/CharacterTab/DetailPanel", { pos: [340, 0], rect_size: [540, 460], color: "#FFF7DD", alpha: 1 });
 text("ScreenRoot/Window/CharacterTab/DetailPanel/CharacterNameText", "캐릭터", { anchor: "top-center", pos: [0, -70], rect_size: [500, 60], size: 35, bold: true, color: "#55351B" });
 text("ScreenRoot/Window/CharacterTab/DetailPanel/CharacterStatsText", "능력치", { pos: [0, 20], rect_size: [480, 160], size: 27, color: "#4B3A28" });
-text("ScreenRoot/Window/CharacterTab/DetailPanel/CharacterStatusText", "상태", { anchor: "bottom-center", pos: [0, 90], rect_size: [500, 100], size: 25, color: "#725335" });
+text("ScreenRoot/Window/CharacterTab/DetailPanel/CharacterStatusText", "상태", { anchor: "bottom-center", pos: [0, 40], rect_size: [500, 90], size: 25, color: "#725335" });
 
-b.empty("ScreenRoot/Window/EquipmentTab", { pos: [0, -70], rect_size: [1280, 560], enable: false });
+b.empty("ScreenRoot/Window/EquipmentTab", { pos: [0, -100], rect_size: [1280, 500], enable: false });
 b.sprite("ScreenRoot/Window/EquipmentTab/Content", { anchor: "stretch", image_ruid: R.paper, color: "#FFF7DD" });
-b.sprite("ScreenRoot/Window/EquipmentTab/CurrentPanel", { pos: [-90, 45], rect_size: [440, 390], image_ruid: R.inner });
+b.panel("ScreenRoot/Window/EquipmentTab/CurrentPanel", { pos: [-90, 45], rect_size: [440, 390], color: "#FFF7DD", alpha: 1 });
 text("ScreenRoot/Window/EquipmentTab/CurrentPanel/Title", "현재 장비", { anchor: "top-center", pos: [0, -55], rect_size: [380, 55], size: 32, bold: true, color: "#55351B" });
 text("ScreenRoot/Window/EquipmentTab/CurrentPanel/EquipmentText", "무기\n방어구\n장신구", { pos: [0, -35], rect_size: [390, 215], size: 27, color: "#4B3A28" });
-b.sprite("ScreenRoot/Window/EquipmentTab/ItemPanel", { pos: [390, 45], rect_size: [470, 390], image_ruid: R.inner });
+b.panel("ScreenRoot/Window/EquipmentTab/ItemPanel", { pos: [390, 45], rect_size: [470, 390], color: "#FFF7DD", alpha: 1 });
 button("ScreenRoot/Window/EquipmentTab/ItemPanel/WeaponItemButton", "초심자의 검  STR +3", { anchor: "top-center", pos: [0, -55], rect_size: [400, 88] });
 button("ScreenRoot/Window/EquipmentTab/ItemPanel/ArmorItemButton", "초심자의 갑옷  VIT +3", { pos: [0, 0], rect_size: [400, 88] });
 button("ScreenRoot/Window/EquipmentTab/ItemPanel/AccessoryItemButton", "초심자의 부적  감각/행운", { anchor: "bottom-center", pos: [0, 60], rect_size: [400, 88] });
-text("ScreenRoot/Window/EquipmentTab/ItemInfoText", "아이템 정보", { pos: [140, -120], rect_size: [620, 70], size: 24, color: "#5B432D" });
+text("ScreenRoot/Window/EquipmentTab/ItemInfoText", "아이템 정보", { pos: [140, -70], rect_size: [620, 70], size: 24, color: "#5B432D" });
 button("ScreenRoot/Window/EquipmentTab/EquipButton", "장착", { anchor: "bottom-center", pos: [220, 20], rect_size: [250, 92], image_ruid: R.ok });
 button("ScreenRoot/Window/EquipmentTab/UnequipButton", "선택 슬롯 해제", { anchor: "bottom-center", pos: [-80, 20], rect_size: [290, 92] });
 
-b.empty("ScreenRoot/Window/GrowthTab", { pos: [0, -70], rect_size: [1280, 560], enable: false });
+b.empty("ScreenRoot/Window/GrowthTab", { pos: [0, -100], rect_size: [1280, 500], enable: false });
 b.sprite("ScreenRoot/Window/GrowthTab/Content", { anchor: "stretch", image_ruid: R.paper, color: "#FFF7DD" });
-b.sprite("ScreenRoot/Window/GrowthTab/PolicyPanel", { pos: [130, 0], rect_size: [850, 480], image_ruid: R.inner });
+b.panel("ScreenRoot/Window/GrowthTab/PolicyPanel", { pos: [130, 0], rect_size: [850, 460], color: "#FFF7DD", alpha: 1 });
 text("ScreenRoot/Window/GrowthTab/PolicyPanel/Title", "성장방침", { anchor: "top-center", pos: [0, -70], rect_size: [700, 60], size: 36, bold: true, color: "#55351B" });
 text("ScreenRoot/Window/GrowthTab/PolicyPanel/GrowthText", "현재 성장방침: BALANCED", { pos: [0, -20], rect_size: [740, 200], size: 29, color: "#4B3A28" });
 button("ScreenRoot/Window/GrowthTab/GrowthPolicyButton", "방침 전환", { anchor: "bottom-center", pos: [130, 55], rect_size: [300, 92], image_ruid: R.ok });

@@ -1,0 +1,36 @@
+@Logic
+script M2GrowthProbeLogic extends Logic
+
+	@ExecSpace("ServerOnly")
+	method void OnBeginPlay()
+		local state = _M2LifecycleLogic:CreateState()
+		state.instructors.I001 = { instructorId = "I001", grade = "LEGEND", tendency = "vit",
+			inheritedSkillId = "SK_SLOT_38", inheritedSkillLevel = 3, assignedCharacterId = "C001" }
+		local character = {
+			characterId = "C001", level = 3, promotion = 0, potential = 75, ability = 42,
+			stats = { str = 10, agi = 7, int = 4, vit = 10, sense = 6, luck = 5 },
+			growthPolicy = { kind = "CUSTOM", primary = { "sense", "agi" }, secondary = { "luck" } },
+			injury = { severity = "NONE", healCompleteAtUtcMs = 0 }, runLockId = "", instructorId = "I001",
+			uniqueSkillId = "SK_UNIQUE_01", uniqueSkillLevel = 2,
+			skillSlots = { slot1 = "", slot2 = "", slot3 = "", slot4 = "", slot5 = "" },
+			pendingLevelUps = { schemaVersion = 1, count = 1,
+				offersById = { schemaVersion = 1, O001 = { offerId = "O001", level = 3, state = "PENDING" } } }
+		}
+		local probabilities = _M2GrowthLogic:BuildProbabilityTable(character, "CUSTOM")
+		if probabilities == nil then log_error("M2-PH9 GROWTH_CUSTOM_INVALID") return end
+		local sum = 0
+		for _, value in pairs(probabilities) do sum += value if value > 4500.1 then log_error("M2-PH9 GROWTH_CAP_FAILED") return end end
+		if math.abs(sum - 10000) > 2 then log_error("M2-PH9 GROWTH_NORMALIZE_FAILED " .. tostring(sum)) return end
+		local resolved = _M2GrowthLogic:ResolvePendingOffer(character, state, "O001", "CUSTOM", 42)
+		if not resolved.ok or resolved.result.generalSkillId == "" then log_error("M2-PH9 GROWTH_RESOLVE_FAILED") return end
+		local duplicate = _M2GrowthLogic:ResolvePendingOffer(character, state, "O001", "CUSTOM", 42)
+		if not duplicate.duplicate then log_error("M2-PH9 GROWTH_IDEMPOTENCY_FAILED") return end
+		log("M2-PH9 GROWTH_OK probabilitySum=" .. tostring(math.floor(sum))
+			.. " gained=" .. tostring(#resolved.result.gainedStats)
+			.. " generalSkill=" .. resolved.result.generalSkillId
+			.. " instructorBonus=" .. tostring(resolved.result.instructorBonus)
+			.. " inherited=" .. tostring(resolved.result.inheritedSkillId ~= "")
+			.. " idempotent=true")
+	end
+
+end

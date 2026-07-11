@@ -1,0 +1,35 @@
+const fs=require("node:fs");
+const path=require("node:path");
+const {randomUUID}=require("node:crypto");
+const out=path.resolve("RootDesk/MyDesk/Data/M2");
+fs.mkdirSync(out,{recursive:true});
+const write=(name,header,rows)=>fs.writeFileSync(path.join(out,name),[header,...rows].join("\n")+"\n","utf8");
+const writeMeta=(name)=>{const target=path.join(out,`${name}.userdataset`);if(fs.existsSync(target))return;const id=randomUUID();const data={Id:"",GameId:"",EntryKey:`userdataset://${id}`,ContentType:"x-mod/userdataset",Content:"",Usage:0,UsePublish:1,UseService:1,CoreVersion:"26.5.0.0",StudioVersion:"0.1.0.0",DynamicLoading:0,ContentProto:{Use:"Json",Json:{name,id,serveronly:true,syncDataSetWebUrl:"",dynamicloading:0}}};fs.writeFileSync(target,JSON.stringify(data,null,2)+"\n","utf8");};
+const pad=(n,w=2)=>String(n).padStart(w,"0");
+const skills=[];
+for(let i=1;i<=38;i++) skills.push(`SK_SLOT_${pad(i)},SLOT,${["DAMAGE","SHIELD","HEAL","BUFF"][i%4]},${20+i},${3000+(i%5)*500},skill.slot.${pad(i)}`);
+for(let i=1;i<=18;i++) skills.push(`SK_UNIQUE_${pad(i)},UNIQUE,${["DAMAGE","STATUS","SUMMON"][i%3]},${40+i*2},${5000+(i%4)*1000},skill.unique.${pad(i)}`);
+write("M2SkillData.csv","skillId,skillClass,effectKind,power,cooldownMs,localeKey",skills);
+const equipment=[];
+for(let i=1;i<=20;i++) equipment.push(`EQ_W_${pad(i)},WEAPON,${i},${5+i},equipment.weapon.${pad(i)}`);
+for(let i=1;i<=15;i++) equipment.push(`EQ_A_${pad(i)},ARMOR,${i},${4+i},equipment.armor.${pad(i)}`);
+for(let i=1;i<=17;i++) equipment.push(`EQ_X_${pad(i)},ACCESSORY,${i},${3+i},equipment.accessory.${pad(i)}`);
+write("M2EquipmentData.csv","equipmentId,slotKind,tier,power,localeKey",equipment);
+const monsters=[];
+for(let i=1;i<=32;i++) monsters.push(`MON_${pad(i)},${i===32?"BOSS":i%8===0?"ELITE":"NORMAL"},${80+i*18},${8+i*3},${i%6===0?"RANGED":"MELEE"},monster.${pad(i)}`);
+write("M2MonsterFullData.csv","monsterId,monsterKind,hp,attack,attackKind,localeKey",monsters);
+const events=[]; for(let i=1;i<=18;i++) events.push(`EV_${pad(i)},${["RESOURCE","RISK","PORT","STORY"][i%4]},event.${pad(i)}`);
+write("M2EventData.csv","eventId,handlerKind,localeKey",events);
+const choices=[]; for(let i=1;i<=22;i++) choices.push(`CHOICE_${pad(i)},EV_${pad(((i-1)%18)+1)},${i%2===0?"SAFE":"RISK"},${i%3-1},event.choice.${pad(i)}`);
+write("M2EventChoiceData.csv","choiceId,eventId,choiceKind,rewardDelta,localeKey",choices);
+write("M2AutoDirectiveData.csv","directiveId,forcedPriority,scoreProfile,tieBreak",[
+  "SAFE,REST_OR_PORT,SURVIVAL,STABLE_ID","FAST,NONE,PATH_COST,STABLE_ID","TREASURE,NONE,EVENT_VALUE,STABLE_ID","BOSS,BOSS_GATE,BOSS_DAMAGE,STABLE_ID"
+]);
+const locale=[];
+for(const row of [...skills,...equipment,...monsters,...events,...choices]) locale.push(row.split(",").at(-1));
+write("M2ContentLocaleKeys.csv","localeKey",[...new Set(locale)].sort());
+for(const name of ["M2SkillData","M2EquipmentData","M2MonsterFullData","M2EventData","M2EventChoiceData","M2AutoDirectiveData","M2ContentLocaleKeys"]) writeMeta(name);
+const refs=new Set(events.map(x=>x.split(",")[0]));
+if(choices.some(x=>!refs.has(x.split(",")[1]))) throw new Error("broken event ref");
+if(skills.length!==56||equipment.length!==52||monsters.length!==32||events.length!==18||choices.length!==22) throw new Error("count mismatch");
+console.log(JSON.stringify({skills:skills.length,slotSkills:38,uniqueSkills:18,equipment:equipment.length,monsters:monsters.length,events:events.length,choices:choices.length,localeKeys:new Set(locale).size,refs:"ok"}));

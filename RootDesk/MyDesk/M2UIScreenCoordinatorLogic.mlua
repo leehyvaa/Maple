@@ -1,0 +1,78 @@
+@Logic
+script M2UIScreenCoordinatorLogic extends Logic
+
+	property string CurrentLayer = "BASE"
+
+	property string CurrentScreen = "HOME"
+
+	@ExecSpace("ClientOnly")
+	method Entity Find(string path)
+		return _EntityService:GetEntityByPath(path)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SetEnabled(string path, boolean enabled)
+		local entity = self:Find(path)
+		if isvalid(entity) then entity.Enable = enabled end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void HideModalRoots()
+		self:SetEnabled("/ui/M2ManagementUI/ScreenRoot", false)
+		self:SetEnabled("/ui/M2ManualDungeonUI/ScreenRoot", false)
+		self:SetEnabled("/ui/M2AutoExplorationUI/ScreenRoot", false)
+		self:SetEnabled("/ui/M2ProductNavigationUI/ScreenRoot", false)
+		self:SetEnabled("/ui/M2LifecycleUI/ScreenRoot", false)
+		self:SetEnabled("/ui/M2SkillChoiceUI/ScreenRoot", false)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void HideLegacyControls()
+		-- Direct-control template controls do not belong over menu/replay screens.
+		self:SetEnabled("/ui/DefaultGroup", false)
+		self:SetEnabled("/ui/M2ManagementUI/OpenButton", false)
+		self:SetEnabled("/ui/M2ManualDungeonUI/OpenButton", false)
+		self:SetEnabled("/ui/M2AutoExplorationUI/OpenButton", false)
+		self:SetEnabled("/ui/M2ProductNavigationUI/OpenButton", false)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ShowBase(string screen)
+		if self.CurrentLayer == "MODAL" then
+			log("M2-UI BASE_TRANSITION_SUPPRESSED requested=" .. screen .. " owner=" .. self.CurrentScreen)
+			return
+		end
+		self:HideModalRoots()
+		self:HideLegacyControls()
+		self.CurrentLayer = "BASE"
+		self.CurrentScreen = screen
+		log("M2-UI OWNER layer=BASE screen=" .. screen .. " modalCount=0")
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ForceBase(string screen)
+		self.CurrentLayer = "BASE"
+		self:ShowBase(screen)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OpenExclusive(string screen)
+		self:HideModalRoots()
+		self:HideLegacyControls()
+		self:SetEnabled("/ui/M1GameUI/SafeArea/HomeScreen", false)
+		self:SetEnabled("/ui/M1GameUI/SafeArea/SquadScreen", false)
+		self:SetEnabled("/ui/M1GameUI/SafeArea/NodeScreen", false)
+		self:SetEnabled("/ui/M1GameUI/SafeArea/ResultScreen", false)
+		self.CurrentLayer = "MODAL"
+		self.CurrentScreen = screen
+		log("M2-UI OWNER layer=MODAL screen=" .. screen .. " modalCount=1")
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnBeginPlay()
+		self:HideLegacyControls()
+		self:HideModalRoots()
+		log("M2-UI COORDINATOR_READY exclusive=true")
+	end
+
+end

@@ -138,4 +138,41 @@
 - M2ManualDungeonLogic은 player 1 + server NPC 7 party를 Run 내부 stable partyId로 분리한다.
 - 13 command, node handler, supply/mobility/knowledge/trace/detection, closure/collapse, encounter/alliance를 구현했다.
 - port/emergency/retire/boss/timeout terminal과 bounded command trace를 Maker에서 검증했다.
-- 수동 지도 UI와 ActiveRun RPC 통합은 Phase 7의 다음 작업으로 남아 있다.
+- 수동 지도 UI와 Player-owned ActiveRun RPC를 통합했다. 저장 가능한 manual state, 21노드 지도, 3개 이동 선택, 정찰/휴식/비상 탈출, replay/settlement 라우팅을 제공한다.
+- Maker에서 `SCOUT_NODE`와 `MOVE_PARTY(N02)`를 실행해 version 81→82→83, turn 0→1→2, knowledge 0→8, node N01→N02를 확인했다. Build/runtime Error 0.
+- screenshots: `Archive/Verification/M2-2026-07-12/Phase7/01-Phase7-21Node-Manual-Map.png`, `02-Phase7-Manual-RPC-N02.png`.
+## M2 Phase 8 automatic exploration — 2026-07-12
+
+- 4 directive AI, forced/score/Dijkstra/stable tie-break, 128 trace cap을 구현했다.
+- PendingJobs에 UTC deadline과 DISPATCHED→CLAIMABLE→SIMULATING→SETTLEMENT를 저장한다.
+- 재접속 lazy READY, claim-only simulation, Phase 6 settlement, 3-state UI를 Maker에서 검증했다.
+
+## M2 Phase 9~15 structural systems — 2026-07-12
+
+- Phase 9 lifecycle job 6종, facility Lv10, growth/instructor/retire 구조를 결정론 probe로 검증했다.
+- Phase 10 UserDataSet: skills 56, equipment 52, monsters 32, events 18/choices 22, locale keys 180.
+- Phase 11 17-screen navigation/state shell과 자연스러운 Squad→Dungeon→Settlement→Squad 경로를 추가했다.
+- Phase 12 public snapshot pool, expiry/privacy/stale guard, 4-user+3-NPC match 구조를 검증했다.
+- Phase 13 alliance attendance/mission/shop/war partial recovery, Phase 14 season/reset/cosmetic fairness를 검증했다.
+- Phase 15 static audit와 release/recovery runbook을 추가했다. 기존 MonsterAttack 반복 timer leak도 수정했다.
+- final Maker refresh/build/play/stop: Build/runtime Error 0, MemoryLeak 0.
+- visual evidence: `Archive/Verification/M2-2026-07-12/Phase11/01-Phase11-Product-Navigation.png`.
+## M2 Phase 9 GDD reconciliation checkpoint — 2026-07-12
+
+- 축약 lifecycle 규칙을 GDD 수치 기반 schema v2로 교체했다.
+- 스카우트 건물 Lv1~10의 슬롯 1/2/3, 6/5/4시간, 60~90 잠재력 가중 분포와 초기 어빌 분포를 구현했다.
+- Resources를 schema v3 복합 지갑으로 마이그레이션하고 초기 성장 재화 300, 스카우트권 2, 경상 치료제 1을 지급한다.
+- 치료소 레벨별 45분/6시간 보정, 복합 재화 비용, 80% 취소 환불을 구현했다.
+- 승급 Lv10/최대 3회 조건, 1차 즉시, 2차 24시간, 3차 72시간, 복합 재화, 90% 취소 환불, 잠재력 구간 상승을 구현했다.
+- 은퇴 교관의 성향/등급 산출, 단일 배정/해제, 작업 claim idempotency를 Player Entity RPC와 연결했다.
+- Phase 9 UI를 UIBuilder로 재작성해 시설, 재화, 캐릭터 선택, 스카우트, 경/중상 치료, 승급, 은퇴, claim/cancel, 교관 배정을 실제 payload와 연결했다.
+- UI lint는 warning 0이며 모든 버튼은 88px 이상 터치 영역이다.
+- Maker build Error 0, runtime Error 0, M2-PH9 LIFECYCLE_OK, M2-PH9 UI_OPEN_OK를 확인했다.
+- 남은 Phase 9 범위는 커스텀 성장방침 확률표, 일반 스킬 획득, 교관 보너스/전승 획득 판정, 전승 원본 선택 UI다.
+## M2 Phase 9 skill-choice completion checkpoint — 2026-07-12
+
+- Full skill bars now enter a server-owned SKILL_CHOICE state instead of deadlocking settlement.
+- ResolveSkillChoice validates the candidate and slot, replaces one slot, converts the replaced and unselected skills to fragments, and is idempotent.
+- M2SkillChoiceUI is an exclusive opaque modal built through UIBuilder with 88px touch targets and clean lint.
+- Maker evidence: build Error 0, runtime Error 0, M2-PH9 SKILL_CHOICE_OK, M2-PH9 SKILL_UI_OPEN_OK.
+- Visual evidence: Archive/Verification/UI-UX-Review/phase9-skill-choice-20260712.png.

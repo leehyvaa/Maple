@@ -1,0 +1,18 @@
+@Logic
+script M2LiveCombatBoundaryLogic extends Logic
+
+	property boolean LiveCombatEnabled = false
+
+	@ExecSpace("ServerOnly")
+	method string SelectMode(boolean requested, integer concurrentUsers)
+		if self.LiveCombatEnabled and requested and concurrentUsers <= 8 then return "NATIVE_LIVE" end
+		return "HEADLESS_REPLAY"
+	end
+
+	@ExecSpace("ServerOnly")
+	method table Reconcile(table canonicalServerResult, table clientPresentationResult)
+		return { accepted = true, winner = canonicalServerResult.winner, endTick = canonicalServerResult.endTick,
+			clientWinnerIgnored = clientPresentationResult ~= nil and clientPresentationResult.winner ~= canonicalServerResult.winner }
+	end
+
+end

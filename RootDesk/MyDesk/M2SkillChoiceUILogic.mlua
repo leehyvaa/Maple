@@ -1,0 +1,112 @@
+@Logic
+script M2SkillChoiceUILogic extends Logic
+
+	property Entity ScreenRoot = "3f14128f-8415-4a0e-b561-8cba71ca7634"
+	property ButtonComponent CloseButton = "e48296f0-8ed7-487b-905c-96aab3db0d36"
+	property ButtonComponent GeneralButton = "052e9193-ddc4-481e-aada-c65e5821ba76"
+	property ButtonComponent InheritedButton = "a58612c0-1ece-4f99-b55f-11014b6fcdb8"
+	property ButtonComponent Slot1Button = "2f3083ca-951f-46aa-b245-db8ef59f1dc1"
+	property ButtonComponent Slot2Button = "156f1f49-eee4-4b46-8ced-c5bfefde141e"
+	property ButtonComponent Slot3Button = "13d2cc0b-470f-4078-8090-bd36128b1bc1"
+	property ButtonComponent Slot4Button = "f55da88e-1cc3-4db6-96cf-b3039fae5737"
+	property ButtonComponent Slot5Button = "e88f64a4-5a48-4b41-b8f7-e83d3154b797"
+	property TextGUIRendererComponent SelectedText = "282616c3-4e52-4460-bd8b-98bfe66275cd"
+	property TextGUIRendererComponent StatusText = "7cfc34ea-2620-4ac3-b072-834f86d0ef98"
+	property any Handlers = nil
+	property string CharacterId = ""
+	property string OfferId = ""
+	property string GeneralSkillId = ""
+	property string InheritedSkillId = ""
+	property string SelectedSkillId = ""
+	property integer SeenSequence = -1
+
+	@ExecSpace("ClientOnly")
+	method any GetBridge()
+		local player = _UserService.LocalPlayer
+		if not isvalid(player) then return nil end
+		return player:GetComponent("script.GameRequestBridgeComponent")
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnBeginPlay()
+		self.Handlers = {}
+		self.Handlers.close = self.CloseButton.Entity:ConnectEvent(ButtonClickEvent, self.Close)
+		self.Handlers.general = self.GeneralButton.Entity:ConnectEvent(ButtonClickEvent, function() self:SelectCandidate(self.GeneralSkillId) end)
+		self.Handlers.inherited = self.InheritedButton.Entity:ConnectEvent(ButtonClickEvent, function() self:SelectCandidate(self.InheritedSkillId) end)
+		self.Handlers.slot1 = self.Slot1Button.Entity:ConnectEvent(ButtonClickEvent, function() self:Submit("slot1") end)
+		self.Handlers.slot2 = self.Slot2Button.Entity:ConnectEvent(ButtonClickEvent, function() self:Submit("slot2") end)
+		self.Handlers.slot3 = self.Slot3Button.Entity:ConnectEvent(ButtonClickEvent, function() self:Submit("slot3") end)
+		self.Handlers.slot4 = self.Slot4Button.Entity:ConnectEvent(ButtonClickEvent, function() self:Submit("slot4") end)
+		self.Handlers.slot5 = self.Slot5Button.Entity:ConnectEvent(ButtonClickEvent, function() self:Submit("slot5") end)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Open(string characterId, string offerId, string generalSkillId, string inheritedSkillId)
+		_M2UIScreenCoordinatorLogic:OpenExclusive("SKILL_CHOICE")
+		self.CharacterId = characterId
+		self.OfferId = offerId
+		self.GeneralSkillId = generalSkillId or ""
+		self.InheritedSkillId = inheritedSkillId or ""
+		self.SelectedSkillId = self.InheritedSkillId ~= "" and self.InheritedSkillId or self.GeneralSkillId
+		self.GeneralButton.Entity.Enable = self.GeneralSkillId ~= ""
+		self.InheritedButton.Entity.Enable = self.InheritedSkillId ~= ""
+		self.ScreenRoot.Enable = true
+		self:Render()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SelectCandidate(string skillId)
+		if skillId == nil or skillId == "" then return end
+		self.SelectedSkillId = skillId
+		self:Render()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Render()
+		self.GeneralButton.Entity.TextGUIRendererComponent.Text = self.GeneralSkillId ~= "" and ("일반 · " .. self.GeneralSkillId) or "일반 후보 없음"
+		self.InheritedButton.Entity.TextGUIRendererComponent.Text = self.InheritedSkillId ~= "" and ("전승 · " .. self.InheritedSkillId) or "전승 후보 없음"
+		self.SelectedText.Text = self.SelectedSkillId ~= "" and ("선택: " .. self.SelectedSkillId) or "후보를 선택하세요."
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Submit(string slot)
+		if self.SelectedSkillId == "" then self.StatusText.Text = "먼저 스킬 후보를 선택하세요." return end
+		local bridge = self:GetBridge()
+		if bridge == nil then return end
+		self.StatusText.Text = "서버에서 스킬 교체를 확정하는 중..."
+		bridge:RequestResolveSkillChoice(self.CharacterId, self.OfferId, self.SelectedSkillId, slot, true, "skill-choice-" .. _UtilLogic:NewGuid())
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnUpdate(number delta)
+		if not self.ScreenRoot.Enable then return end
+		local bridge = self:GetBridge()
+		if bridge == nil or bridge.ResultSequence == self.SeenSequence then return end
+		self.SeenSequence = bridge.ResultSequence
+		if bridge.LastOperation ~= "ResolveSkillChoice" then return end
+		if not bridge.LastResultOk then self.StatusText.Text = "스킬 선택 실패: " .. bridge.LastResultCode return end
+		self.ScreenRoot.Enable = false
+		_M2ManagementUILogic:Open()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Close()
+		self.ScreenRoot.Enable = false
+		_M2ManagementUILogic:Open()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnEndPlay()
+		if self.Handlers == nil then return end
+		self.CloseButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.close)
+		self.GeneralButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.general)
+		self.InheritedButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.inherited)
+		self.Slot1Button.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.slot1)
+		self.Slot2Button.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.slot2)
+		self.Slot3Button.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.slot3)
+		self.Slot4Button.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.slot4)
+		self.Slot5Button.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.slot5)
+		self.Handlers = nil
+	end
+
+end

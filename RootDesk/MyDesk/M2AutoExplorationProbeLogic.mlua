@@ -1,0 +1,19 @@
+@Logic
+script M2AutoExplorationProbeLogic extends Logic
+
+	@ExecSpace("ServerOnly")
+	method void OnBeginPlay()
+		local snapshots = { { characterId = "C001", power = 120 }, { characterId = "C002", power = 100 }, { characterId = "C003", power = 90 } }
+		local signatures = {}
+		for _, directive in ipairs({ "SAFE", "FAST", "TREASURE", "BOSS" }) do
+			local first = _M2AutoExplorationLogic:Simulate(8800, snapshots, directive)
+			local second = _M2AutoExplorationLogic:Simulate(8800, snapshots, directive)
+			if not first.ok or first.signature ~= second.signature or first.traceCount > 128 then log_error("M2-PH8 AUTO_PROBE_FAILED directive=" .. directive) return end
+			table.insert(signatures, directive .. ":" .. tostring(first.traceCount))
+		end
+		local now = DateTime.UtcNow.Elapsed
+		if now <= 0 then log_error("M2-PH8 UTC_FAILED") return end
+		log("M2-PH8 AUTO_OK directives=4 deterministic=true deadlineUtcMs=" .. tostring(now) .. " traces=" .. table.concat(signatures, ","))
+	end
+
+end
