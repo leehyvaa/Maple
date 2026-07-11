@@ -189,3 +189,22 @@
 - 외부 잔여 게이트는 실제 Private Release 다중 계정, 실제 모바일 기기 QA, World Item 가격/지급량 결정과 발행이다.
 - 30분 soak는 `M2-SOAK PASS minutes=30 heartbeats=32 payloadOk=true timerCleanup=true`, runtime Error 0으로 통과했다.
 - 실제 UI RPC 회귀에서 빈 ranking {}가 LuaTableToJsonType.UnknownType로 실패하는 GetSeason 결함을 발견했다. 빈 ranking을 전송에서 생략하고 UTC Int64를 문자열 snapshot으로 정규화해 GetSeason ok=true, runtime Error 0으로 재검증했다.
+
+### 2026-07-12 — Run lock/resume/manual settlement regression hardened
+
+- ActiveRun을 캐릭터 runLockId의 canonical source로 고정했다. 로드 시 ACTIVE_WAITING_INPUT/FINISHED_UNCLAIMED는 현재 runId와 memberIds로 잠금을 복원하고, NONE/CLAIMED 및 고아 잠금은 제거한 뒤 8-key 저장으로 즉시 영속화한다.
+- Home의 원정 버튼은 저장 상태에 따라 원정 계속하기/정산 계속하기로 바뀌며, 진행 중 Run에서는 소대 재편성 RPC를 보내지 않고 기존 Run을 복원한다.
+- M1과 수동 원정의 replay owner를 분리했다. 수동 전투 리플레이 종료 시 N03으로 잘못 진행하지 않고 수동 탐험 화면으로 돌아간다.
+- 수동 원정의 EMERGENCY_ESCAPE는 stopReason뿐 아니라 canonical run.state == FINISHED_UNCLAIMED로 정산 진입을 판정하며, 새 정산마다 SettlementShown과 버튼 상태를 초기화한다.
+- MSW의 빈 table 직렬화 제약에 맞춰 Lifecycle의 빈 cost/refund 맵은 schemaVersion marker object로 저장하고 자원 루프가 marker를 무시한다. 무보상 정산의 빈 cargo item 목록도 marker object를 사용한다.
+- Maker 회귀: Lifecycle 4회 진입/3회 이탈, 수동 N01→N02 전투 replay→수동 화면 복귀, 긴급 귀환→정산→재편성, 정상 3-node Run, 고아 잠금 저장→재접속 자동 복구를 통과했다. 최종 ActiveRun=CLAIMED, 세 캐릭터 lock empty, build Error 0, runtime Error 0, CHARACTER_RUN_LOCKED 재발 0이었다.
+- QA screenshots: Archive/QA/manual-replay-after-lock-fix.png, Archive/QA/final-settlement-lock-regression.png.
+### 2026-07-12 — Official guide implementation audit
+
+- `MapleStoryWorldsOfficialDocs`와 `MapleStoryWorldsOfficialRef`를 현재 저장, RPC, combat, avatar, UI, timer, package 적용 상태와 대조했다.
+- Effective DataStorage 가이드에 맞춰 필수 8-key load를 최대 3회 재시도하고 ResourceExhausted는 즉시 terminal 처리하며, 실패 시 published play kick, 5분 dirty autosave, UserLeave 저장, OnEndPlay timer cleanup을 적용했다.
+- RateLimitService의 `tokenRefillPerSecond` 의미를 기준으로 Player bridge Server RPC 41개 전부를 등록했다.
+- AvatarGUIRenderer의 part color API로 편성 초상화를 얼굴 중심으로 구성하고, TimerService 반환 ID 0 검사를 활성 반복 타이머에 추가했다.
+- UIBuilder/lint 전수 검사로 PopupGroup 빈 ImageRUID 2건을 수정했다. 의도적 던전 분기 배치와 플랫폼 기본 UI 경고는 변경하지 않았다.
+- Maker 검증: build Error 0, runtime Error 0, `LOAD_OK keys=8`, `RATE_LIMITS_READY functions=41`, autosave timer id 4. 운영 메뉴 반복 open/close 후 오류 0.
+- 상세 근거와 유지/미도입 판단: `Docs/Operations/Official-Guide-Implementation-Audit-2026-07-12.md`.

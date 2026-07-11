@@ -35,6 +35,8 @@ script M2ManualDungeonUILogic extends Logic
 
 	property any MoveTargets = nil
 
+	property boolean SessionActive = false
+
 	@ExecSpace("ClientOnly")
 	method void OnBeginPlay()
 		-- Connects the manual dungeon overlay to the Player bridge.
@@ -50,6 +52,7 @@ script M2ManualDungeonUILogic extends Logic
 		self.Handlers.rest = self.RestButton.Entity:ConnectEvent(ButtonClickEvent, function() self:SendCommand("REST", "") end)
 		self.Handlers.escape = self.EscapeButton.Entity:ConnectEvent(ButtonClickEvent, function() self:SendCommand("EMERGENCY_ESCAPE", "") end)
 		self.PollTimerId = _TimerService:SetTimerRepeat(self.Poll, 0.1, 0)
+		if self.PollTimerId == 0 then log_error("M2-MANUAL POLL_TIMER_FAILED") end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -64,56 +67,78 @@ script M2ManualDungeonUILogic extends Logic
 	method void Open()
 		-- Opens from saved state or starts a fresh Run after a claimed settlement.
 		local bridge = self:GetBridge()
-		if bridge == nil or bridge.LastPayloadJson == "" then return end
-		local payload = _HttpService:JSONDecode(bridge.LastPayloadJson)
+		if bridge == nil then return end
+		self.SessionActive = true
+		_M2UIScreenCoordinatorLogic:OpenExclusive("MANUAL_DUNGEON")
+		self.ScreenRoot.Enable = true
+		self.StatusText.Text = "탐험 상태를 확인하는 중..."
+		bridge:RequestLoad("manual-open-" .. _UtilLogic:NewGuid())
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Close()
+		-- Hides the overlay without mutating the Run and refreshes the canonical resume state.
+		self.SessionActive = false
+		self.ScreenRoot.Enable = false
+		local bridge = self:GetBridge()
+		if bridge ~= nil then bridge:RequestLoad("manual-close-" .. _UtilLogic:NewGuid()) end
+		_M2UIScreenCoordinatorLogic:ForceBase("HOME")
+		_M1MVPUILogic:SetScreen("HOME")
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Poll()
+		-- Projects only responses requested by the active manual-dungeon session.
+		if not self.SessionActive then return end
+		local bridge = self:GetBridge()
+		if bridge == nil or bridge.ResultSequence == self.SeenSequence then return end
+		self.SeenSequence = bridge.ResultSequence
+		if not bridge.LastResultOk then self.StatusText.Text = "요청 실패: " .. bridge.LastResultCode return end
 		if bridge.LastOperation == "Load" then
+			local payload = _HttpService:JSONDecode(bridge.LastPayloadJson)
 			local active = payload.activeRun
 			if active.state == "CLAIMED" or active.state == "NONE" then
 				bridge:RequestStartRun(active.version, "manual-ui-start-" .. _UtilLogic:NewGuid())
 				return
 			end
 			self.Run = active.run
-		else
-			self.Run = payload.run
+			self.Manual = self.Run ~= nil and self.Run.manual or nil
+			self:Render()
+			return
 		end
-		if self.Run ~= nil then self.Manual = self.Run.manual end
-		_M2UIScreenCoordinatorLogic:OpenExclusive("MANUAL_DUNGEON")
-		self.ScreenRoot.Enable = true
-		self:Render()
-	end
-
-	@ExecSpace("ClientOnly")
-	method void Close()
-		-- Hides the overlay without mutating the Run.
-		self.ScreenRoot.Enable = false
-		_M2NavigationUILogic:Open("HOME")
-	end
-
-	@ExecSpace("ClientOnly")
-	method void Poll()
-		-- Projects only new bridge results.
-		local bridge = self:GetBridge()
-		if bridge == nil or bridge.ResultSequence == self.SeenSequence then return end
-		self.SeenSequence = bridge.ResultSequence
-		if not bridge.LastResultOk then self.StatusText.Text = "요청 실패: " .. bridge.LastResultCode return end
 		if bridge.LastOperation ~= "StartRun" and bridge.LastOperation ~= "ManualCommand" then return end
 		local result = _HttpService:JSONDecode(bridge.LastPayloadJson)
 		self.Run = result.run
 		self.Manual = result.run.manual
-		_M2UIScreenCoordinatorLogic:OpenExclusive("MANUAL_DUNGEON")
-		self.ScreenRoot.Enable = true
 		self:Render()
 		if result.replay ~= nil then
 			self.ScreenRoot.Enable = false
+			_M2UIScreenCoordinatorLogic:ForceBase("NODE")
+			_M1MVPUILogic.ReplayOwner = "MANUAL"
 			_M1VisualReplayDirectorLogic:StartReplay(bridge.LastPayloadJson)
 		end
-		if result.stopReason == "SETTLEMENT" then
+		local settlementReady = result.stopReason == "SETTLEMENT"
+			or (result.run ~= nil and result.run.state == "FINISHED_UNCLAIMED")
+		if settlementReady then
+			self.SessionActive = false
 			self.ScreenRoot.Enable = false
+			_M2UIScreenCoordinatorLogic:ForceBase("RESULT")
 			_M1MVPUILogic.CurrentRunId = result.run.runId
 			_M1MVPUILogic.CurrentRunVersion = result.version
 			_M1MVPUILogic.ResultText.Text = "탐험 종료\n정산할 결과를 확인하세요."
 			_M1MVPUILogic:SetScreen("RESULT")
 		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ResumeAfterReplay()
+		-- Restores the manual map after its client replay without advancing the M1 route.
+		if not self.SessionActive or self.Run == nil then return end
+		_M2UIScreenCoordinatorLogic:OpenExclusive("MANUAL_DUNGEON")
+		self.ScreenRoot.Enable = true
+		self:Render()
+		log("M2-PH7 MANUAL_REPLAY_RETURN runId=" .. tostring(self.Run.runId)
+			.. " turn=" .. tostring(self.Manual ~= nil and self.Manual.turn or 0))
 	end
 
 	@ExecSpace("ClientOnly")
@@ -173,7 +198,9 @@ script M2ManualDungeonUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void OnEndPlay()
 		-- Releases every UI event and timer.
+		self.SessionActive = false
 		if self.PollTimerId > 0 then _TimerService:ClearTimer(self.PollTimerId) end
+		self.PollTimerId = 0
 		if self.Handlers == nil then return end
 		self.OpenButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.open)
 		self.CloseButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.close)

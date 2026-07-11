@@ -25,7 +25,8 @@ script M2LifecycleLogic extends Logic
 		state.nextSequence = state.nextSequence or 0
 		for id, job in pairs(state.jobs) do
 			if id ~= "schemaVersion" then
-				job.costSnapshot = job.costSnapshot or {}
+				job.costSnapshot = job.costSnapshot or { schemaVersion = 1 }
+				job.costSnapshot.schemaVersion = job.costSnapshot.schemaVersion or 1
 				job.refundRate = job.refundRate or 0
 				job.claimOperationId = job.claimOperationId or ""
 				job.cancelOperationId = job.cancelOperationId or ""
@@ -58,7 +59,7 @@ script M2LifecycleLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table GetPromotionRule(integer promotion)
-		if promotion == 0 then return { durationMs = 0, costs = {}, refundRate = 0 } end
+		if promotion == 0 then return { durationMs = 0, costs = { schemaVersion = 1 }, refundRate = 0 } end
 		if promotion == 1 then return { durationMs = 86400000,
 			costs = { promotion_seal = 6, high_ore = 40, rare_resource = 8, expedition_token = 1200 }, refundRate = 0.9 } end
 		if promotion == 2 then return { durationMs = 259200000,
@@ -99,7 +100,7 @@ script M2LifecycleLogic extends Logic
 			if character == nil then return nil end
 			return self:GetPromotionRule(character.promotion or character.rank or 0)
 		end
-		if kind == "RETIRE" then return { durationMs = 0, costs = {}, refundRate = 1.0 } end
+		if kind == "RETIRE" then return { durationMs = 0, costs = { schemaVersion = 1 }, refundRate = 1.0 } end
 		return nil
 	end
 
@@ -187,11 +188,13 @@ script M2LifecycleLogic extends Logic
 		local job = state.jobs[jobId]
 		if job == nil then return { ok = false, code = "JOB_NOT_FOUND", state = state } end
 		if job.cancelOperationId == operationId or job.state == "CANCELLED" then
-			return { ok = true, code = "OK", duplicate = true, refund = job.refundSnapshot or {}, job = job, state = state }
+			return { ok = true, code = "OK", duplicate = true, refund = job.refundSnapshot or { schemaVersion = 1 }, job = job, state = state }
 		end
 		if job.state ~= "RUNNING" and job.state ~= "READY" then return { ok = false, code = "JOB_NOT_CANCELLABLE", state = state, job = job } end
-		local refund = {}
-		for key, amount in pairs(job.costSnapshot or {}) do refund[key] = math.floor(amount * (job.refundRate or 0)) end
+		local refund = { schemaVersion = 1 }
+		for key, amount in pairs(job.costSnapshot or {}) do
+			if key ~= "schemaVersion" then refund[key] = math.floor(amount * (job.refundRate or 0)) end
+		end
 		job.state = "CANCELLED"
 		job.cancelOperationId = operationId
 		job.refundSnapshot = refund

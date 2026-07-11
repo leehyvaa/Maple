@@ -241,6 +241,9 @@ script GameRequestBridgeComponent extends Component
 				self.Entity:GetComponent("script.PlayerInventoryComponent"),
 				self.Entity:GetComponent("script.RunHistoryComponent"))
 		        self.ActiveRunVersion = result.version
+		        if result.ok then
+		            result.snapshot = _HttpService:JSONDecode(manager:BuildClientSnapshotJson())
+		        end
 		        local payloadJson = _HttpService:JSONEncode(result)
 		        log("M1-PH1 RPC_RESULT operation=ClaimResult code=" .. result.code .. " version=" .. tostring(result.version))
 		        self:ReceiveM1Result("ClaimResult", result.ok, result.code, "", payloadJson, result.version, userId)
@@ -719,6 +722,7 @@ script GameRequestBridgeComponent extends Component
 		                    "node2-" .. _UtilLogic:NewGuid())
 		            end
 		        elseif operation == "ChooseNode" and result.run.currentNodeId == "N02" then
+		            _M1MVPUILogic.ReplayOwner = "M1"
 		            _M1VisualReplayDirectorLogic:StartReplay(payloadJson)
 		            if self.AutoProbeInProgress then
 		                self:RequestChooseNode(

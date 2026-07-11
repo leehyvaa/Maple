@@ -1,0 +1,110 @@
+@Logic
+script M2UIScreenStateLogic extends Logic
+
+	property string CurrentLayer = "BASE"
+
+	property string CurrentScreen = "HOME"
+
+	@ExecSpace("ClientOnly")
+	method Entity Find(string path)
+		-- Resolves a UI entity without depending on a concrete screen controller.
+		return _EntityService:GetEntityByPath(path)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SetEnabled(string path, boolean enabled)
+		-- Applies visibility to a UI root through the presentation-state boundary.
+		local entity = self:Find(path)
+		if isvalid(entity) then entity.Enable = enabled end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void HideModalRoots()
+		-- Hides every mutually exclusive modal root.
+		self:SetEnabled("/ui/M2ManagementUI/ScreenRoot", false)
+		self:SetEnabled("/ui/M2ManualDungeonUI/ScreenRoot", false)
+		self:SetEnabled("/ui/M2AutoExplorationUI/ScreenRoot", false)
+		self:SetEnabled("/ui/M2ProductNavigationUI/ScreenRoot", false)
+		self:SetEnabled("/ui/M2LifecycleUI/ScreenRoot", false)
+		self:SetEnabled("/ui/M2SkillChoiceUI/ScreenRoot", false)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void HideLegacyControls()
+		-- Keeps legacy direct-control UI outside the menu and replay presentation.
+		self:SetEnabled("/ui/DefaultGroup", false)
+		self:SetEnabled("/ui/M2ManagementUI/OpenButton", false)
+		self:SetEnabled("/ui/M2ManualDungeonUI/OpenButton", false)
+		self:SetEnabled("/ui/M2AutoExplorationUI/OpenButton", false)
+		self:SetEnabled("/ui/M2ProductNavigationUI/OpenButton", false)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ShowBase(string screen)
+		-- Records a base-screen transition unless a modal currently owns presentation.
+		if self.CurrentLayer == "MODAL" then
+			log("M2-UI BASE_TRANSITION_SUPPRESSED requested=" .. screen .. " owner=" .. self.CurrentScreen)
+			return
+		end
+		self.CurrentScreen = screen
+		self:SetEnabled("/ui/M1GameUI/SafeArea/HomeScreen", screen == "HOME")
+		self:SetEnabled("/ui/M1GameUI/SafeArea/SquadScreen", screen == "SQUAD")
+		self:SetEnabled("/ui/M1GameUI/SafeArea/NodeScreen", screen == "NODE")
+		self:SetEnabled("/ui/M1GameUI/SafeArea/ResultScreen", screen == "RESULT")
+		log("M2-UI OWNER layer=BASE screen=" .. screen .. " modalCount=0")
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ForceBase(string screen)
+		-- Releases modal ownership before applying a base screen.
+		self.CurrentLayer = "BASE"
+		self:ShowBase(screen)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OpenExclusive(string screen)
+		-- Grants presentation ownership to exactly one modal screen.
+		self:HideModalRoots()
+		self:HideLegacyControls()
+		self:SetEnabled("/ui/M1GameUI/SafeArea/HomeScreen", false)
+		self:SetEnabled("/ui/M1GameUI/SafeArea/SquadScreen", false)
+		self:SetEnabled("/ui/M1GameUI/SafeArea/NodeScreen", false)
+		self:SetEnabled("/ui/M1GameUI/SafeArea/ResultScreen", false)
+		self.CurrentLayer = "MODAL"
+		self.CurrentScreen = screen
+		log("M2-UI OWNER layer=MODAL screen=" .. screen .. " modalCount=1")
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Publish(string topic, string action, string payloadJson)
+		-- Emits a presentation intent through a local event contract.
+		local player = _UserService.LocalPlayer
+		if not isvalid(player) then log_error("M2-UI EVENT_DROPPED noLocalPlayer topic=" .. topic .. " action=" .. action) return end
+		local event = M2UIPresentationEvent()
+		event.Topic = topic
+		event.Action = action
+		event.PayloadJson = payloadJson or ""
+		player:SendEvent(event)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Navigate(string action, string payloadJson)
+		-- Publishes a navigation intent without referencing a parent coordinator.
+		self:Publish("NAVIGATION", action, payloadJson)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Replay(string action, string payloadJson)
+		-- Publishes replay presentation data without referencing a concrete UI.
+		self:Publish("REPLAY", action, payloadJson)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnBeginPlay()
+		-- Initializes the lower-level screen state before controllers begin routing.
+		self:HideLegacyControls()
+		self:HideModalRoots()
+		log("M2-UI STATE_READY dependencyDirection=controller-to-state")
+	end
+
+end

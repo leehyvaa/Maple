@@ -99,6 +99,35 @@ script CharacterDataComponent extends Component
 		end
 	end
 
+@ExecSpace("ServerOnly")
+	method table ReconcileRunLocks(table activeRun)
+		-- Repairs the independently persisted Characters lock view from the canonical ActiveRun.
+		local data = self:GetData()
+		if data == nil then return { ok = false, code = "LOAD_NOT_READY", changed = false, count = 0 } end
+		local expectedRunId = ""
+		local expectedMembers = {}
+		if activeRun ~= nil and activeRun.run ~= nil
+			and (activeRun.state == "ACTIVE_WAITING_INPUT" or activeRun.state == "FINISHED_UNCLAIMED")
+			and activeRun.run.runId ~= nil and activeRun.run.runId ~= "" then
+			expectedRunId = activeRun.run.runId
+			for _, characterId in ipairs(activeRun.run.memberIds or {}) do expectedMembers[characterId] = true end
+		end
+		local changedCount = 0
+		for _, character in ipairs(data.characters or {}) do
+			local expected = expectedMembers[character.characterId] == true and expectedRunId or ""
+			local current = character.runLockId or ""
+			if current ~= expected then
+				character.runLockId = expected
+				changedCount += 1
+			end
+		end
+		if changedCount > 0 then
+			data.dataVersion += 1
+			self.PayloadJson = _HttpService:JSONEncode(data)
+		end
+		return { ok = true, code = "OK", changed = changedCount > 0, count = changedCount, runId = expectedRunId }
+	end
+
 	@ExecSpace("ServerOnly")
 	method table SetGrowthPolicy(string characterId, string policyKind, integer expectedVersion, string clientActionId)
 		local data = self:GetData()

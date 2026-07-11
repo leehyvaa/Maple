@@ -81,31 +81,41 @@ script M1PlayerBootstrapLogic extends Logic
 		            playerEntity:AddComponent("script.GameRequestBridgeComponent")
 		        end
 		
-		        _RateLimitService:SetServerFunctionRateLimitForComponent(
-		            playerEntity.Id,
-		            "GameRequestBridgeComponent",
-		            "RequestLoad",
-		            3,
-		            1.0)
-		
-		        _RateLimitService:SetServerFunctionRateLimitForComponent(playerEntity.Id, "GameRequestBridgeComponent", "RequestSetSquad", 4, 1.0)
-		        _RateLimitService:SetServerFunctionRateLimitForComponent(playerEntity.Id, "GameRequestBridgeComponent", "RequestStartRun", 2, 1.0)
-		        _RateLimitService:SetServerFunctionRateLimitForComponent(playerEntity.Id, "GameRequestBridgeComponent", "RequestEquipItem", 4, 1.0)
-		        _RateLimitService:SetServerFunctionRateLimitForComponent(playerEntity.Id, "GameRequestBridgeComponent", "RequestUnequipItem", 4, 1.0)
-		        _RateLimitService:SetServerFunctionRateLimitForComponent(playerEntity.Id, "GameRequestBridgeComponent", "RequestSetGrowthPolicy", 3, 1.0)
-		        _RateLimitService:SetServerFunctionRateLimitForComponent(playerEntity.Id, "GameRequestBridgeComponent", "RequestChooseNode", 5, 1.0)
-		        _RateLimitService:SetServerFunctionRateLimitForComponent(playerEntity.Id, "GameRequestBridgeComponent", "RequestClaimResult", 3, 1.0)
-		        _RateLimitService:SetServerFunctionRateLimitForComponent(playerEntity.Id, "GameRequestBridgeComponent", "RequestGetLifecycle", 4, 1.0)
-		        _RateLimitService:SetServerFunctionRateLimitForComponent(playerEntity.Id, "GameRequestBridgeComponent", "RequestStartLifecycleJob", 3, 1.0)
-		        _RateLimitService:SetServerFunctionRateLimitForComponent(playerEntity.Id, "GameRequestBridgeComponent", "RequestClaimLifecycleJob", 3, 1.0)
-		        _RateLimitService:SetServerFunctionRateLimitForComponent(playerEntity.Id, "GameRequestBridgeComponent", "RequestUpgradeLifecycleFacility", 2, 1.0)
-		        _RateLimitService:SetServerFunctionRateLimitForComponent(playerEntity.Id, "GameRequestBridgeComponent", "RequestPublishPublicSnapshot", 2, 10.0)
-		        _RateLimitService:SetServerFunctionRateLimitForComponent(playerEntity.Id, "GameRequestBridgeComponent", "RequestQueryEndgame", 4, 10.0)
-		        _RateLimitService:SetServerFunctionRateLimitForComponent(playerEntity.Id, "GameRequestBridgeComponent", "RequestCreateAlliance", 1, 10.0)
-		        _RateLimitService:SetServerFunctionRateLimitForComponent(playerEntity.Id, "GameRequestBridgeComponent", "RequestDonateAlliance", 3, 10.0)
-		        _RateLimitService:SetServerFunctionRateLimitForComponent(playerEntity.Id, "GameRequestBridgeComponent", "RequestRegisterSeason", 2, 10.0)
-		
+		        self:ConfigureBridgeRateLimits(playerEntity)
+
 		        log("M2-PH3 PLAYER_COMPONENTS_READY entity=" .. playerEntity.Id .. " domains=8")
 	end
 
+	@ExecSpace("ServerOnly")
+	method void ConfigureBridgeRateLimits(Entity playerEntity)
+		local specs = {
+			{ "RequestLoad", 4, 2.0 }, { "RequestSetSquad", 4, 2.0 },
+			{ "RequestEquipItem", 4, 2.0 }, { "RequestUnequipItem", 4, 2.0 },
+			{ "RequestSetGrowthPolicy", 3, 1.0 }, { "RequestStartRun", 2, 0.5 },
+			{ "RequestChooseNode", 5, 2.0 }, { "RequestManualCommand", 6, 3.0 },
+			{ "RequestClaimResult", 3, 0.5 },
+			{ "RequestStartAutoExploration", 2, 0.2 }, { "RequestGetAutoExploration", 4, 1.0 },
+			{ "RequestClaimAutoExploration", 2, 0.2 }, { "RequestGetLifecycle", 4, 1.0 },
+			{ "RequestStartLifecycleJob", 3, 0.5 }, { "RequestClaimLifecycleJob", 3, 0.5 },
+			{ "RequestUpgradeLifecycleFacility", 2, 0.2 }, { "RequestCancelLifecycleJob", 3, 0.5 },
+			{ "RequestAssignLifecycleInstructor", 3, 0.5 }, { "RequestUnassignLifecycleInstructor", 3, 0.5 },
+			{ "RequestSetCustomGrowthPolicy", 3, 0.5 }, { "RequestResolveLevelUp", 3, 0.5 },
+			{ "RequestResolveSkillChoice", 3, 0.5 }, { "RequestGetRunHistory", 4, 1.0 },
+			{ "RequestStartRetirement", 2, 0.2 },
+			{ "RequestPublishPublicSnapshot", 2, 0.1 }, { "RequestQueryEndgame", 4, 0.2 },
+			{ "RequestCreateAlliance", 1, 0.05 }, { "RequestDonateAlliance", 3, 0.2 },
+			{ "RequestGetAlliance", 4, 0.5 }, { "RequestJoinAlliance", 2, 0.2 },
+			{ "RequestLeaveAlliance", 2, 0.2 }, { "RequestAttendAlliance", 2, 0.2 },
+			{ "RequestCompleteAllianceMission", 2, 0.2 }, { "RequestPurchaseAllianceShop", 2, 0.2 },
+			{ "RequestDispatchAllianceWar", 2, 0.1 }, { "RequestClaimAllianceWar", 2, 0.1 },
+			{ "RequestGetSeason", 4, 0.5 }, { "RequestResolveSeason", 2, 0.1 },
+			{ "RequestResetSeason", 1, 0.05 }, { "RequestPurchaseSeasonCosmetic", 2, 0.1 },
+			{ "RequestRegisterSeason", 2, 0.1 }
+		}
+		for _, spec in ipairs(specs) do
+			_RateLimitService:SetServerFunctionRateLimitForComponent(
+				playerEntity.Id, "GameRequestBridgeComponent", spec[1], spec[2], spec[3])
+		end
+		log("M2-SECURITY RATE_LIMITS_READY entity=" .. playerEntity.Id .. " functions=" .. tostring(#specs))
+	end
 end

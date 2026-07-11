@@ -15,9 +15,22 @@ script PlayerDBManagerComponent extends Component
 
 	property integer LastSuccessKeyCount = 0
 
+	property integer LoadAttempt = 0
+
+	property integer LoadRetryTimerId = 0
+
+	property integer AutosaveTimerId = 0
+
 	@ExecSpace("ServerOnly")
 	method void OnBeginPlay()
 		        self:LoadAndBootstrap()
+	end
+	@ExecSpace("ServerOnly")
+	method void OnEndPlay()
+		if self.LoadRetryTimerId > 0 then _TimerService:ClearTimer(self.LoadRetryTimerId) end
+		if self.AutosaveTimerId > 0 then _TimerService:ClearTimer(self.AutosaveTimerId) end
+		self.LoadRetryTimerId = 0
+		self.AutosaveTimerId = 0
 	end
 
 	@ExecSpace("ServerOnly")
@@ -48,6 +61,7 @@ script PlayerDBManagerComponent extends Component
 	@ExecSpace("ServerOnly")
 	method void LoadAndBootstrap()
 		        if self.IsLoading or self.LoadComplete then return end
+		        self.LoadAttempt += 1
 		        self.IsLoading = true
 		        self.LoadComplete = false
 		        self.LoadSucceeded = false
@@ -140,17 +154,39 @@ script PlayerDBManagerComponent extends Component
 		            self:FailLoad("HYDRATE_FAILED")
 		            return
 		        end
+		        local lockRepair = self.Entity:GetComponent("script.CharacterDataComponent"):ReconcileRunLocks(
+		            self.Entity:GetComponent("script.PlayerRunStateComponent"):GetData())
 		
 		        self.DataGeneration = 0
 		        self.SavedGeneration = 0
 		        self.LoadSucceeded = true
 		        self.LoadComplete = true
 		        self.IsLoading = false
+		        self:EnsureAutosaveTimer()
+		        if lockRepair.changed then
+		            self:MarkDirty()
+		            if not self:SaveAllAndWait("LOAD_RUN_LOCK_RECONCILE") then
+		                self:FailLoad("RUN_LOCK_RECONCILE_SAVE_FAILED")
+		                return
+		            end
+		            log("M2-RUN_LOCK RECONCILED count=" .. tostring(lockRepair.count)
+		                .. " runId=" .. tostring(lockRepair.runId))
+		        end
 		        log("M2-PH3 LOAD_OK keys=8 migratedKeys=" .. tostring(migratedKeyCount)
 		            .. " schemaMigrated=" .. tostring(schemaMigration.changedCount)
 		            .. " storage=UserId owner=ProfileCode")
 	end
 
+	@ExecSpace("ServerOnly")
+	method void EnsureAutosaveTimer()
+		if self.AutosaveTimerId > 0 then return end
+		self.AutosaveTimerId = _TimerService:SetTimerRepeat(function()
+			if self.LoadComplete and self.LoadSucceeded and self.DataGeneration ~= self.SavedGeneration then
+				self:SaveAllAndWait("PERIODIC_5M")
+			end
+		end, 300.0, 300.0)
+		if self.AutosaveTimerId == 0 then log_error("M2-PH3 AUTOSAVE_TIMER_FAILED") end
+	end
 	@ExecSpace("ServerOnly")
 	method table BuildFirstLoginPayloads(string ownerProfileCode)
 		        local charactersTable = _DataService:GetTable(_M1FoundationCatalogLogic.CharacterDataSetName)
@@ -451,10 +487,29 @@ script PlayerDBManagerComponent extends Component
 
 	@ExecSpace("ServerOnly")
 	method void FailLoad(string reason)
-		        self.IsLoading = false
-		        self.LoadComplete = false
-		        self.LoadSucceeded = false
-		        log_error("M2-PH3 LOAD_FAILED reason=" .. reason .. " saveCalls=0")
+		self.IsLoading = false
+		self.LoadComplete = false
+		self.LoadSucceeded = false
+		log_error("M2-PH3 LOAD_FAILED reason=" .. reason .. " attempt=" .. tostring(self.LoadAttempt) .. " saveCalls=0")
+		local retryable = reason == "CATALOG_NOT_READY"
+			or string.find(reason, "BATCH_GET_", 1, true) == 1
+		local exhausted = string.find(reason, "1000005", 1, true) ~= nil
+		if retryable and not exhausted and self.LoadAttempt < 3 then
+			self.LoadRetryTimerId = _TimerService:SetTimerOnce(function()
+				self.LoadRetryTimerId = 0
+				self:LoadAndBootstrap()
+			end, 2.0)
+			if self.LoadRetryTimerId == 0 then self:HandleTerminalLoadFailure(reason .. "_TIMER") end
+			return
+		end
+		self:HandleTerminalLoadFailure(reason)
 	end
 
+	@ExecSpace("ServerOnly")
+	method void HandleTerminalLoadFailure(string reason)
+		log_error("M2-PH3 LOAD_TERMINAL reason=" .. reason)
+		if Environment:IsPublishedPlay() and self.Entity.PlayerComponent ~= nil then
+			_UserService:KickUser(self.Entity.PlayerComponent.UserId, KickReason.WorldError)
+		end
+	end
 end

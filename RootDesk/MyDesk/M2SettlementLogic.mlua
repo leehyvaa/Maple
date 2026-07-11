@@ -9,8 +9,8 @@ script M2SettlementLogic extends Logic
 		local victory = run.winner == "PARTY"
 		local retainedBp = victory and 10000 or 2500
 		local quantity = 1 + (run.seed % 2)
-		local items = {}
-		if victory then table.insert(items, { templateId = "MAT_SLIME_GEL", quantity = quantity, kind = "MATERIAL" }) end
+		local items = { schemaVersion = 1 }
+		if victory then items = { { templateId = "MAT_SLIME_GEL", quantity = quantity, kind = "MATERIAL" } } end
 		return { schemaVersion = 1, settlementRuleVersion = self.SettlementRuleVersion, cargoId = "cargo:" .. run.runId,
 			gold = math.floor(100 * retainedBp / 10000), expPerCharacter = math.floor(45 * retainedBp / 10000),
 			retainedBp = retainedBp, items = items }

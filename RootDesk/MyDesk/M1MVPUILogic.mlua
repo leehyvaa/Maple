@@ -147,6 +147,8 @@ script M1MVPUILogic extends Logic
 
 	property boolean ReplayComplete = false
 
+	property string ReplayOwner = "M1"
+
 	property boolean SettlementShown = false
 
 	property boolean ReplayPaused = false
@@ -200,11 +202,31 @@ script M1MVPUILogic extends Logic
 		
 		        self:SetScreen("HOME")
 		        self:SetUiState("LOADING", "")
+		        self:ConfigurePortraitHead(self.GuardianPortrait)
+		        self:ConfigurePortraitHead(self.ScoutPortrait)
+		        self:ConfigurePortraitHead(self.MagePortrait)
 		        self.PollTimerId = _TimerService:SetTimerRepeat(self.PollBridgeResult, 0.1, 0)
+		        if self.PollTimerId == 0 then log_error("M1-PRESENTATION POLL_TIMER_FAILED") end
 		        _TimerService:SetTimerOnce(self.PlayPortraitEmotions, 1.0)
 		        log("M1-PRESENTATION UI_READY screens=4 avatarPool=3 portraits=3")
 	end
 
+	@ExecSpace("ClientOnly")
+	method void ConfigurePortraitHead(Entity portrait)
+		if not isvalid(portrait) or portrait.AvatarGUIRendererComponent == nil then return end
+		local renderer = portrait.AvatarGUIRendererComponent
+		renderer:SetAvatarPartColor(MapleAvatarItemCategory.Body, 1, 1, 1, 0)
+		renderer:SetAvatarPartColor(MapleAvatarItemCategory.Cape, 1, 1, 1, 0)
+		renderer:SetAvatarPartColor(MapleAvatarItemCategory.Coat, 1, 1, 1, 0)
+		renderer:SetAvatarPartColor(MapleAvatarItemCategory.Glove, 1, 1, 1, 0)
+		renderer:SetAvatarPartColor(MapleAvatarItemCategory.Longcoat, 1, 1, 1, 0)
+		renderer:SetAvatarPartColor(MapleAvatarItemCategory.OneHandedWeapon, 1, 1, 1, 0)
+		renderer:SetAvatarPartColor(MapleAvatarItemCategory.Pants, 1, 1, 1, 0)
+		renderer:SetAvatarPartColor(MapleAvatarItemCategory.Shield, 1, 1, 1, 0)
+		renderer:SetAvatarPartColor(MapleAvatarItemCategory.Shoes, 1, 1, 1, 0)
+		renderer:SetAvatarPartColor(MapleAvatarItemCategory.SubWeapon, 1, 1, 1, 0)
+		renderer:SetAvatarPartColor(MapleAvatarItemCategory.TwoHandedWeapon, 1, 1, 1, 0)
+	end
 	@ExecSpace("ClientOnly")
 	method void ConnectButton(ButtonComponent button, any callback)
 		        if button == nil then return end
@@ -237,6 +259,11 @@ script M1MVPUILogic extends Logic
 		        local bridge = self:GetBridge()
 		        if bridge == nil or bridge.ResultSequence == self.SeenSequence then return end
 		        self.SeenSequence = bridge.ResultSequence
+		        local operation = bridge.LastOperation
+		        local watched = operation == "Load" or operation == "SetSquad" or operation == "StartRun"
+		            or operation == "ChooseNode" or operation == "ClaimResult"
+		        if not watched then return end
+		        if operation == "StartRun" and _M2ManualDungeonUILogic.SessionActive then return end
 		        if not bridge.LastResultOk then
 		            self:SetUiState("ERROR", bridge.LastResultCode)
 		            return
@@ -247,6 +274,14 @@ script M1MVPUILogic extends Logic
 		            self.SnapshotJson = bridge.LastPayloadJson
 		            local snapshot = _HttpService:JSONDecode(self.SnapshotJson)
 		            self.GoldText.Text = "메소  " .. tostring(snapshot.gold)
+		            local activeRun = snapshot.activeRun
+		            if activeRun ~= nil and activeRun.state == "ACTIVE_WAITING_INPUT" then
+		                self.HomeStartButton.Entity.TextGUIRendererComponent.Text = "원정 계속하기"
+		            elseif activeRun ~= nil and activeRun.state == "FINISHED_UNCLAIMED" then
+		                self.HomeStartButton.Entity.TextGUIRendererComponent.Text = "정산 계속하기"
+		            else
+		                self.HomeStartButton.Entity.TextGUIRendererComponent.Text = "원정 준비"
+		            end
 		            self:SetScreen("HOME")
 		        elseif bridge.LastOperation == "SetSquad" then
 		            self.SnapshotJson = bridge.LastPayloadJson
@@ -260,6 +295,9 @@ script M1MVPUILogic extends Logic
 		            end
 		        elseif bridge.LastOperation == "StartRun" then
 		            local result = _HttpService:JSONDecode(bridge.LastPayloadJson)
+		            self.ReplayOwner = "M1"
+		            self.ReplayComplete = false
+		            self.ReplayPaused = false
 		            self.CurrentRunId = result.run.runId
 		            self.CurrentRunVersion = result.version
 		            self.CurrentNodeId = result.run.currentNodeId
@@ -278,6 +316,7 @@ script M1MVPUILogic extends Logic
 		            end
 		        elseif bridge.LastOperation == "ClaimResult" then
 		            local result = _HttpService:JSONDecode(bridge.LastPayloadJson)
+		            if result.snapshot ~= nil then self.SnapshotJson = _HttpService:JSONEncode(result.snapshot) end
 		            self.GoldText.Text = "메소  " .. tostring(result.gold)
 			self.ResultText.Text = _M2ReportProjectorLogic:Project(result.reportFacts, result.cargo)
 			self.SettlementShown = true
@@ -338,7 +377,16 @@ script M1MVPUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void OnHomeStart()
+		-- Resumes the canonical saved Run instead of trying to re-form a locked squad.
 		        self:PlayClick()
+		        if self.SnapshotJson ~= "" then
+		            local snapshot = _HttpService:JSONDecode(self.SnapshotJson)
+		            local activeRun = snapshot.activeRun
+		            if activeRun ~= nil and (activeRun.state == "ACTIVE_WAITING_INPUT" or activeRun.state == "FINISHED_UNCLAIMED") then
+		                self:RestoreSavedRun(activeRun)
+		                return
+		            end
+		        end
 		        self:SetScreen("SQUAD")
 	end
 
@@ -350,12 +398,18 @@ script M1MVPUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void OnSquadConfirm()
+		-- Uses only a fresh, unlocked/claimed snapshot for formation mutations.
 		        self:PlayClick()
 		        if self.SnapshotJson == "" then
 		            self:SetUiState("ERROR", "LOAD_NOT_READY")
 		            return
 		        end
 		        local snapshot = _HttpService:JSONDecode(self.SnapshotJson)
+		        local activeRun = snapshot.activeRun
+		        if activeRun ~= nil and (activeRun.state == "ACTIVE_WAITING_INPUT" or activeRun.state == "FINISHED_UNCLAIMED") then
+		            self:RestoreSavedRun(activeRun)
+		            return
+		        end
 		        self:GetBridge():RequestSetSquad(
 		            "char-guardian",
 		            "char-scout",
@@ -379,7 +433,12 @@ script M1MVPUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void OnNodeExit()
+		-- Returns a manual replay to its owner; only the M1 route advances to N03.
 		        self:PlayClick()
+		        if self.ReplayOwner == "MANUAL" then
+		            _M2ManualDungeonUILogic:ResumeAfterReplay()
+		            return
+		        end
 		        if self.CurrentNodeId ~= "N02" or not self.ReplayComplete then return end
 		        self:GetBridge():RequestChooseNode(
 		            self.CurrentRunId,
@@ -629,6 +688,7 @@ script M1MVPUILogic extends Logic
 		        self:StopMotionInterpolation()
 		        self.MotionLastTime = _UtilLogic.ElapsedSeconds
 		        self.MotionTimerId = _TimerService:SetTimerRepeat(self.UpdateMotionInterpolation, 1 / 60, 0)
+		        if self.MotionTimerId == 0 then log_error("M1-PRESENTATION MOTION_TIMER_FAILED") end
 		        log("M1-PRESENTATION MOTION_INTERPOLATION rate=60Hz sample=5Hz")
 	end
 

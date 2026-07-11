@@ -95,10 +95,14 @@ script PlayerResourceComponent extends Component
 		if data == nil or data.wallet == nil then return { ok = false, code = "LOAD_NOT_READY", mutated = false } end
 		if data.appliedOps[operationId] == true then return { ok = true, code = "OK", mutated = false, wallet = data.wallet } end
 		for key, amount in pairs(costs or {}) do
-			if amount < 0 then return { ok = false, code = "AMOUNT_INVALID", mutated = false } end
-			if (data.wallet[key] or 0) < amount then return { ok = false, code = "RESOURCE_LOW_" .. key, mutated = false, wallet = data.wallet } end
+			if key ~= "schemaVersion" then
+				if amount < 0 then return { ok = false, code = "AMOUNT_INVALID", mutated = false } end
+				if (data.wallet[key] or 0) < amount then return { ok = false, code = "RESOURCE_LOW_" .. key, mutated = false, wallet = data.wallet } end
+			end
 		end
-		for key, amount in pairs(costs or {}) do data.wallet[key] = (data.wallet[key] or 0) - amount end
+		for key, amount in pairs(costs or {}) do
+			if key ~= "schemaVersion" then data.wallet[key] = (data.wallet[key] or 0) - amount end
+		end
 		data.appliedOps[operationId] = true
 		data.dataVersion += 1
 		self.PayloadJson = _HttpService:JSONEncode(data)
@@ -111,8 +115,10 @@ script PlayerResourceComponent extends Component
 		if data == nil or data.wallet == nil then return { ok = false, code = "LOAD_NOT_READY", mutated = false } end
 		if data.appliedOps[operationId] == true then return { ok = true, code = "OK", mutated = false, wallet = data.wallet } end
 		for key, amount in pairs(amounts or {}) do
-			if amount < 0 then return { ok = false, code = "AMOUNT_INVALID", mutated = false } end
-			data.wallet[key] = (data.wallet[key] or 0) + amount
+			if key ~= "schemaVersion" then
+				if amount < 0 then return { ok = false, code = "AMOUNT_INVALID", mutated = false } end
+				data.wallet[key] = (data.wallet[key] or 0) + amount
+			end
 		end
 		data.appliedOps[operationId] = true
 		data.dataVersion += 1

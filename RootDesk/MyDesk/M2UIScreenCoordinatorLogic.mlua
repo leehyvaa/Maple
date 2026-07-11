@@ -1,78 +1,86 @@
 @Logic
 script M2UIScreenCoordinatorLogic extends Logic
 
-	property string CurrentLayer = "BASE"
-
-	property string CurrentScreen = "HOME"
-
-	@ExecSpace("ClientOnly")
-	method Entity Find(string path)
-		return _EntityService:GetEntityByPath(path)
-	end
-
-	@ExecSpace("ClientOnly")
-	method void SetEnabled(string path, boolean enabled)
-		local entity = self:Find(path)
-		if isvalid(entity) then entity.Enable = enabled end
-	end
-
-	@ExecSpace("ClientOnly")
-	method void HideModalRoots()
-		self:SetEnabled("/ui/M2ManagementUI/ScreenRoot", false)
-		self:SetEnabled("/ui/M2ManualDungeonUI/ScreenRoot", false)
-		self:SetEnabled("/ui/M2AutoExplorationUI/ScreenRoot", false)
-		self:SetEnabled("/ui/M2ProductNavigationUI/ScreenRoot", false)
-		self:SetEnabled("/ui/M2LifecycleUI/ScreenRoot", false)
-		self:SetEnabled("/ui/M2SkillChoiceUI/ScreenRoot", false)
-	end
-
-	@ExecSpace("ClientOnly")
-	method void HideLegacyControls()
-		-- Direct-control template controls do not belong over menu/replay screens.
-		self:SetEnabled("/ui/DefaultGroup", false)
-		self:SetEnabled("/ui/M2ManagementUI/OpenButton", false)
-		self:SetEnabled("/ui/M2ManualDungeonUI/OpenButton", false)
-		self:SetEnabled("/ui/M2AutoExplorationUI/OpenButton", false)
-		self:SetEnabled("/ui/M2ProductNavigationUI/OpenButton", false)
-	end
-
-	@ExecSpace("ClientOnly")
-	method void ShowBase(string screen)
-		if self.CurrentLayer == "MODAL" then
-			log("M2-UI BASE_TRANSITION_SUPPRESSED requested=" .. screen .. " owner=" .. self.CurrentScreen)
-			return
-		end
-		self:HideModalRoots()
-		self:HideLegacyControls()
-		self.CurrentLayer = "BASE"
-		self.CurrentScreen = screen
-		log("M2-UI OWNER layer=BASE screen=" .. screen .. " modalCount=0")
-	end
-
-	@ExecSpace("ClientOnly")
-	method void ForceBase(string screen)
-		self.CurrentLayer = "BASE"
-		self:ShowBase(screen)
-	end
-
-	@ExecSpace("ClientOnly")
-	method void OpenExclusive(string screen)
-		self:HideModalRoots()
-		self:HideLegacyControls()
-		self:SetEnabled("/ui/M1GameUI/SafeArea/HomeScreen", false)
-		self:SetEnabled("/ui/M1GameUI/SafeArea/SquadScreen", false)
-		self:SetEnabled("/ui/M1GameUI/SafeArea/NodeScreen", false)
-		self:SetEnabled("/ui/M1GameUI/SafeArea/ResultScreen", false)
-		self.CurrentLayer = "MODAL"
-		self.CurrentScreen = screen
-		log("M2-UI OWNER layer=MODAL screen=" .. screen .. " modalCount=1")
-	end
+	property any PresentationHandler = nil
 
 	@ExecSpace("ClientOnly")
 	method void OnBeginPlay()
-		self:HideLegacyControls()
-		self:HideModalRoots()
-		log("M2-UI COORDINATOR_READY exclusive=true")
+		-- Subscribes the upper coordinator to lower-level presentation intents.
+		local player = _UserService.LocalPlayer
+		if not isvalid(player) then log_error("M2-UI COORDINATOR_NO_PLAYER") return end
+		self.PresentationHandler = player:ConnectEvent(M2UIPresentationEvent, self.OnPresentationEvent)
+		log("M2-UI COORDINATOR_READY dependencyDirection=coordinator-to-screens")
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnPresentationEvent(M2UIPresentationEvent event)
+		-- Routes navigation intents while leaving replay messages to M1 presentation.
+		if event.Topic ~= "NAVIGATION" then return end
+		self:Route(event.Action, event.PayloadJson)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Route(string action, string payloadJson)
+		-- Owns every cross-screen transition so child screens never call siblings.
+		if action == "OPEN_PRODUCT_HOME" then
+			_M2UIScreenStateLogic:OpenExclusive("PRODUCT_HOME")
+			_M2NavigationUILogic:Open("HOME")
+		elseif action == "OPEN_MANAGEMENT" then
+			_M2UIScreenStateLogic:OpenExclusive("MANAGEMENT")
+			_M2ManagementUILogic:Open()
+		elseif action == "OPEN_MANUAL" then
+			_M2UIScreenStateLogic:OpenExclusive("MANUAL_DUNGEON")
+			_M2ManualDungeonUILogic:Open()
+		elseif action == "OPEN_AUTO" then
+			_M2UIScreenStateLogic:OpenExclusive("AUTO_EXPLORATION")
+			_M2AutoExplorationUILogic:Open()
+		elseif action == "OPEN_LIFECYCLE" then
+			_M2UIScreenStateLogic:OpenExclusive("LIFECYCLE")
+			_M2LifecycleUILogic:Open()
+		elseif action == "OPEN_SKILL_CHOICE" then
+			local payload = _HttpService:JSONDecode(payloadJson)
+			_M2UIScreenStateLogic:OpenExclusive("SKILL_CHOICE")
+			_M2SkillChoiceUILogic:Open(payload.characterId, payload.offerId, payload.generalSkillId or "", payload.inheritedSkillId or "")
+		elseif action == "OPEN_RETIREMENT" then
+			local character = _HttpService:JSONDecode(payloadJson)
+			_M2UIScreenStateLogic:OpenExclusive("RETIREMENT")
+			_M2SkillChoiceUILogic:OpenRetirement(character)
+		elseif action == "RETURN_SKILL_PARENT" then
+			if payloadJson == "RETIREMENT" then
+				self:Route("OPEN_LIFECYCLE", "")
+			else
+				self:Route("OPEN_MANAGEMENT", "")
+			end
+		elseif action == "SHOW_BASE" then
+			_M2UIScreenStateLogic:ForceBase(payloadJson)
+			_M1MVPUILogic:SetScreen(payloadJson)
+		elseif action == "START_MANUAL_REPLAY" then
+			_M2UIScreenStateLogic:ForceBase("NODE")
+			_M1MVPUILogic.ReplayOwner = "MANUAL"
+			_M1VisualReplayDirectorLogic:StartReplay(payloadJson)
+		elseif action == "SHOW_MANUAL_SETTLEMENT" then
+			local payload = _HttpService:JSONDecode(payloadJson)
+			_M2UIScreenStateLogic:ForceBase("RESULT")
+			_M1MVPUILogic.CurrentRunId = payload.runId
+			_M1MVPUILogic.CurrentRunVersion = payload.version
+			_M1MVPUILogic.ResultText.Text = "탐험 종료\n정산할 결과를 확인하세요."
+			_M1MVPUILogic:SetScreen("RESULT")
+		elseif action == "RESUME_MANUAL" then
+			_M2UIScreenStateLogic:OpenExclusive("MANUAL_DUNGEON")
+			_M2ManualDungeonUILogic:ResumeAfterReplay()
+		else
+			log_warning("M2-UI ROUTE_UNKNOWN action=" .. action)
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnEndPlay()
+		-- Releases the local presentation subscription.
+		local player = _UserService.LocalPlayer
+		if self.PresentationHandler ~= nil and isvalid(player) then
+			player:DisconnectEvent(M2UIPresentationEvent, self.PresentationHandler)
+		end
+		self.PresentationHandler = nil
 	end
 
 end
