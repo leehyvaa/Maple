@@ -1,0 +1,513 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:dungeon-explorers:schema:dungeon-map:1.1.0",
+  "title": "DungeonMap",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "master_data_version",
+    "id",
+    "dungeon_id",
+    "name",
+    "grade",
+    "theme",
+    "size",
+    "timeout_turn",
+    "rest_port_open_turn",
+    "start_assignment",
+    "nodes",
+    "edges",
+    "spawn_rules"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": "1.1.0"
+    },
+    "master_data_version": {
+      "const": "MASTER_0.2.0"
+    },
+    "id": {
+      "type": "string",
+      "pattern": "^map_[a-z0-9_]+$"
+    },
+    "dungeon_id": {
+      "type": "string",
+      "pattern": "^dungeon_[a-z0-9_]+$"
+    },
+    "name": {
+      "type": "string",
+      "minLength": 1
+    },
+    "grade": {
+      "enum": [
+        "low",
+        "mid",
+        "high",
+        "top"
+      ]
+    },
+    "theme": {
+      "type": "string",
+      "minLength": 1
+    },
+    "size": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "width",
+        "height",
+        "coordinate_system"
+      ],
+      "properties": {
+        "width": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "height": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "coordinate_system": {
+          "enum": [
+            "top_left_pixels",
+            "normalized_0_1"
+          ]
+        }
+      }
+    },
+    "timeout_turn": {
+      "type": "integer",
+      "minimum": 20
+    },
+    "rest_port_open_turn": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "start_assignment": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "party_count",
+        "strategy",
+        "candidate_node_ids"
+      ],
+      "properties": {
+        "party_count": {
+          "const": 8
+        },
+        "strategy": {
+          "enum": [
+            "seeded_shuffle"
+          ]
+        },
+        "candidate_node_ids": {
+          "type": "array",
+          "minItems": 8,
+          "maxItems": 8,
+          "uniqueItems": true,
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "nodes": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "$ref": "#/$defs/node"
+      }
+    },
+    "edges": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/edge"
+      }
+    },
+    "spawn_rules": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "monster_pool_ids",
+        "resource_profile_ids",
+        "trap_pool_id",
+        "event_pool_id"
+      ],
+      "properties": {
+        "monster_pool_ids": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "pattern": "^pool_[a-z0-9_]+$"
+          }
+        },
+        "resource_profile_ids": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "pattern": "^farm_[a-z0-9_]+$"
+          }
+        },
+        "trap_pool_id": {
+          "type": "string",
+          "pattern": "^trap_[a-z0-9_]+$"
+        },
+        "event_pool_id": {
+          "type": "string",
+          "pattern": "^event_pool_[a-z0-9_]+$"
+        }
+      }
+    }
+  },
+  "$defs": {
+    "node": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "type",
+        "position",
+        "zone",
+        "terrain",
+        "tags",
+        "slots",
+        "rest_port",
+        "boss",
+        "base_payload"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^N[0-9]{2}$"
+        },
+        "type": {
+          "enum": [
+            "start",
+            "monster",
+            "farming_trap",
+            "rest",
+            "event",
+            "boss"
+          ]
+        },
+        "position": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "x",
+            "y"
+          ],
+          "properties": {
+            "x": {
+              "type": "number"
+            },
+            "y": {
+              "type": "number"
+            }
+          }
+        },
+        "zone": {
+          "enum": [
+            "outer",
+            "middle",
+            "inner",
+            "center"
+          ]
+        },
+        "terrain": {
+          "enum": [
+            "safe",
+            "normal",
+            "rough",
+            "forest",
+            "swamp",
+            "mountain",
+            "underwater",
+            "glacier",
+            "desert"
+          ]
+        },
+        "tags": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "type": "string"
+          }
+        },
+        "slots": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "monster",
+            "resource",
+            "trap",
+            "event"
+          ],
+          "properties": {
+            "monster": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/monsterSlot"
+              }
+            },
+            "resource": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/resourceSlot"
+              }
+            },
+            "trap": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/trapSlot"
+              }
+            },
+            "event": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/eventSlot"
+              }
+            }
+          }
+        },
+        "rest_port": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/restPort"
+            }
+          ]
+        },
+        "boss": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/bossSlot"
+            }
+          ]
+        },
+        "base_payload": {
+          "type": "object"
+        }
+      }
+    },
+    "edge": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "from",
+        "to",
+        "bidirectional",
+        "terrain",
+        "supply_cost_override",
+        "blocked_by_default",
+        "tags"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^E[0-9]{2}$"
+        },
+        "from": {
+          "type": "string"
+        },
+        "to": {
+          "type": "string"
+        },
+        "bidirectional": {
+          "type": "boolean"
+        },
+        "terrain": {
+          "type": "string"
+        },
+        "supply_cost_override": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 1
+        },
+        "blocked_by_default": {
+          "type": "boolean"
+        },
+        "tags": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "monsterSlot": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "slot_id",
+        "pool_id",
+        "spawn_chance",
+        "respawn_turn"
+      ],
+      "properties": {
+        "slot_id": {
+          "type": "string"
+        },
+        "pool_id": {
+          "type": "string"
+        },
+        "spawn_chance": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "respawn_turn": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "resourceSlot": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "slot_id",
+        "reward_profile_id",
+        "depletion_multipliers"
+      ],
+      "properties": {
+        "slot_id": {
+          "type": "string"
+        },
+        "reward_profile_id": {
+          "type": "string"
+        },
+        "depletion_multipliers": {
+          "type": "array",
+          "minItems": 3,
+          "maxItems": 3,
+          "items": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1
+          }
+        }
+      }
+    },
+    "trapSlot": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "slot_id",
+        "pool_id",
+        "difficulty",
+        "trigger_once_per_party"
+      ],
+      "properties": {
+        "slot_id": {
+          "type": "string"
+        },
+        "pool_id": {
+          "type": "string"
+        },
+        "difficulty": {
+          "enum": [
+            "easy",
+            "normal",
+            "hard",
+            "special"
+          ]
+        },
+        "trigger_once_per_party": {
+          "type": "boolean"
+        }
+      }
+    },
+    "eventSlot": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "slot_id",
+        "event_pool_id",
+        "consume_on_resolve"
+      ],
+      "properties": {
+        "slot_id": {
+          "type": "string"
+        },
+        "event_pool_id": {
+          "type": "string"
+        },
+        "consume_on_resolve": {
+          "type": "boolean"
+        }
+      }
+    },
+    "restPort": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "port_id",
+        "open_turn",
+        "uses",
+        "hp_recovery_rate",
+        "supply_gain"
+      ],
+      "properties": {
+        "port_id": {
+          "type": "string"
+        },
+        "open_turn": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "uses": {
+          "const": 1
+        },
+        "hp_recovery_rate": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "supply_gain": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "bossSlot": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "boss_id",
+        "max_parties",
+        "combat_ticks",
+        "gate_after_kill"
+      ],
+      "properties": {
+        "boss_id": {
+          "type": "string"
+        },
+        "max_parties": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "combat_ticks": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "gate_after_kill": {
+          "type": "boolean"
+        }
+      }
+    }
+  }
+}

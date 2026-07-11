@@ -1,0 +1,1756 @@
+# 던전 탐험대 운영 게임 기술 설계서(TDD) — MapleStory Worlds / mLua
+
+> 문서 상태: MSW 네이티브 기준 전면 개정본
+> 대상 프로젝트: DungeonExplorers
+> 기준 맵: map/map01.map
+> 최종 갱신: 2026-07-11
+
+## 0. 문서 목적과 최종 결정
+
+이 문서는 던전 탐험대 운영 게임을 MapleStory Worlds(MSW)에서 구현하기 위한 기술 계약이다. 기존 문서의 게임 규칙은 유지하되 실행 환경, 서버 권위, 통신, 저장, UI, 전투, 테스트는 MSW와 mLua가 실제 지원하는 방식으로 교체한다.
+
+이 문서에서 “서버”는 별도 애플리케이션이 아니라 MSW 월드 인스턴스의 Server 실행 공간이다. “DB”는 MSW DataStorage를 뜻한다. 클라이언트와 서버는 같은 Maker 프로젝트 안에서 @ExecSpace로 나뉜다.
+
+### 0.1 기술 기준
+
+| 영역 | 최종 결정 |
+|---|---|
+| 기술 구현 최우선 원본 | 본 문서 `18_Technical_Design_Document.md` |
+| 언어 | .mlua 기반 mLua |
+| 런타임 | MSW World Instance의 Client/Server 실행 공간 |
+| 영구 저장 | UserDataStorage 중심, 필요 시 GlobalDataStorage와 SortableDataStorage |
+| 정적 데이터 | UserDataSet/LocaleDataSet + CSV |
+| M1 전투 판정 | ServerOnly 순수 mLua headless 시뮬레이션, 20Hz(`stepMs = 50`) |
+| M1 전투 표현 | 판정 로그를 ClientOnly ReplayDirector가 재생 |
+| M1 상대 | 실제 비동기 유저 소대 없이 서버가 생성한 NPC 소대만 사용 |
+| M1 Run 소유권 | Player Entity 또는 `ProfileCode + runId`로 분리한 ServerOnly registry |
+| 실제 맵 직접 전투 | M1 이후, AttackComponent → HitComponent → HitEvent |
+| 실시간 격리 | M1 이후 live/co-op에만 Instance Room 검토 |
+| UI | UIBuilder로 작성한 .ui + ClientOnly UI Logic |
+| 리플레이 | 세션 이벤트 재생과 소형 요약 저장 |
+| 검증 | Maker refresh → build logs → play → positive runtime logs → stop |
+
+M1에서 “수동 Run”은 플레이어가 노드를 선택하고 진행을 승인한다는 뜻이다. 전투 중 캐릭터를 직접 조작한다는 뜻이 아니며, 수동 Run의 전투도 동일한 20Hz headless 판정과 Client replay를 사용한다.
+
+### 0.2 제거된 전제
+
+다음은 MSW 네이티브 구현의 기반으로 사용하지 않는다.
+
+- 별도 게임 API 프로세스, 독립 작업 프로세스, 메시지 브로커
+- 관계형 테이블·조인·ORM·범용 Unit of Work
+- 외부 캐시·분산 잠금·객체 저장소를 필수 인프라로 두는 구조
+- REST endpoint, HTTP 상태 코드, 토큰 헤더를 내부 게임 계약으로 두는 구조
+- 클라이언트와 서버를 별도 엔진 프로젝트로 배포하는 구조
+- 암호학적 해시가 기본 제공된다고 가정하는 설계
+- 모든 프레임·물리·native RNG까지 bit-identical하게 재현한다는 보장
+- 여러 사용자의 저장소를 한 ACID 트랜잭션으로 묶는다는 보장
+
+외부 HTTPS 연동은 _HttpService로 선택적으로 가능하지만 핵심 게임 저장·정산·스케줄러를 대체하지 않는다. 공식 API 기준 요청은 ServerOnly이며 분당 120회, timeout 30초, 응답 10MB 제한을 고려해야 한다.
+
+### 0.3 근거 우선순위
+
+1. 현재 프로젝트의 Maker 상태와 실제 .map/.model/.ui
+2. 프로젝트 AGENTS.md와 MSW Foundation/domain Skill
+3. Maker MCP의 API·Guide 검색 결과
+4. Environment/NativeScripts의 .d.mlua 선언
+5. 공식 MSWPackages README
+6. 이 문서의 의사 코드
+
+상위 근거와 이 문서가 충돌하면 상위 근거를 따른 뒤 이 문서를 갱신한다.
+
+문서 간 기술 계약이 충돌하면 본 문서가 최우선이다. `GameDesignDocument.md`와 부록 01~17은 게임 의도·콘텐츠·보조 명세이며, MSW 런타임·저장·RPC·UI·전투 구현은 본 문서에 맞춰 해석한다. `master/`, `schemas/`, OpenAPI, 관계형 DB 표는 MSW 런타임 원본이 아니다.
+
+## 1. 플랫폼과 월드 토폴로지
+
+### 1.1 현재 map01 기준
+
+MapBuilder로 확인한 실제 값은 다음과 같다.
+
+| 항목 | 값 | 기술 영향 |
+|---|---:|---|
+| TileMapMode | 0, MapleTile | 횡스크롤 발판 맵 |
+| Gravity | 1 | 중력 사용 |
+| IsInstanceMap | false | 현재 맵은 Static Room 기본 맵 |
+| Tile | 629개 | 실제 지형 |
+| Foothold | 34개 | 이동·낙하·착지 기준 |
+
+동적 플레이어와 몬스터 Body는 RigidbodyComponent, 맵 지형은 TileMapComponent + FootholdComponent를 사용한다. KinematicbodyComponent나 SideviewbodyComponent를 섞지 않는다.
+
+던전 노드 그래프는 별도 탑다운 물리 맵이 아니다. 서버의 그래프 상태와 ClientOnly UI로 표현한다. 보스전이나 연출 전투를 물리 공간에서 보여 줄 때만 map01 또는 별도 MapleTile 전투 맵으로 전환한다.
+
+### 1.2 좌표·화면·렌더링
+
+- MSW 월드 좌표 1 unit은 100 px이다.
+- PC 기준 화면은 약 12.8 × 7.2 world units, Mobile 기준은 약 9.6 × 5.4 world units다.
+- .map 배치는 픽셀 값을 그대로 넣지 않고 world unit으로 환산한다.
+- MapleTile에서 MovementComponent.InputSpeed의 기준 배율은 ×1이다.
+- SortingLayer와 OrderInLayer로 배경·지형·캐릭터·투사체·전경 순서를 고정한다.
+- SpriteRendererComponent.SpriteRUID가 빈 문자열인 출시 Entity를 허용하지 않는다.
+
+### 1.3 Room
+
+M1의 수동 Run과 전투는 Room 이동 없이 Player Entity 또는 ProfileCode + runId 서버 registry에서 처리한다. 아래 Instance Room 구조는 Post-M1 live/co-op 전투에만 적용한다.
+
+~~~text
+Static Room "__main__"
+  ├─ 로비·운영 UI
+  ├─ 소대 편성·M1 노드 선택·정산
+  └─ Post-M1 live 전투 진입 요청
+       ↓
+Instance Room "run:<runId>"
+  ├─ 필요한 map 이름 목록
+  ├─ 참가 userId 이동
+  └─ map-root 전투 표현 Component
+~~~
+
+- M1의 수동 Run과 headless 전투는 물리 Room 없이 ServerOnly 계산으로 처리한다.
+- M1에서 실제 비동기 사용자 소대나 협동 전투를 만들지 않는다. 상대는 서버 NPC뿐이다.
+- 협동 전투나 격리된 실시간 전투는 M1 이후에만 _RoomService:CreateInstanceRoom 또는 GetOrCreateInstanceRoom을 사용한다.
+- 사용자는 MoveUserToInstanceRoom 또는 MoveUsersToInstanceRoom으로 이동한다.
+- Room key는 서버가 만든 runId에서 파생한다.
+- RoomSharedMemory는 같은 Room의 순간 상태 공유용이다.
+- WorldInstanceSharedMemory는 인스턴스 간 순간 조정용이다.
+- SharedMemory는 휘발성이며 영구 저장소나 durable lock이 아니다.
+- 영구 correctness의 기준은 DataStorage다.
+- 공유 Static map-root는 사용자별 Run 상태를 소유하지 않는다. Instance Room의 map-root도 전투 표현과 일시적 actor 상태만 소유하며, 영속 Run의 기준 소유자는 계속 Player Entity 또는 ProfileCode + runId registry다.
+
+## 2. MSW 실행 모델
+
+### 2.1 선언 종류와 수명
+
+| 종류 | 사용처 | 수명 |
+|---|---|---|
+| @Logic | 로그인 세션 전체의 전역 매니저, UI 내비게이션, pure registry | 월드 세션 전체 |
+| map-root @Component | 해당 맵의 encounter·wave·live 전투 표현 controller. 공유 Static map-root에는 사용자별 Run 상태를 두지 않음 | 맵 로드부터 언로드까지 |
+| actor @Component | 플레이어·몬스터·투사체 상태와 행동 | Entity 수명 |
+| @Struct | 저장 DTO, 스냅샷, 결과, 이벤트 payload | 값 |
+| @Event | 같은 런타임 안의 느슨한 신호 | 발행 시점 |
+
+@Logic에는 self.Entity가 없고 OnMapEnter/OnMapLeave가 호출되지 않는다. 맵 전환 때 정리되어야 하는 로직을 @Logic에 두지 않는다.
+
+### 2.2 ExecSpace
+
+| Annotation | 용도 |
+|---|---|
+| @ExecSpace("ServerOnly") | 권위 계산, DataStorage, 보상, 난수, 소유권 검사 |
+| @ExecSpace("ClientOnly") | UI, 로컬라이징, 카메라, VFX/SFX |
+| @ExecSpace("Server") | 클라이언트가 호출 가능한 요청 RPC |
+| @ExecSpace("Client") | 서버가 특정 사용자에게 보내는 응답 RPC |
+| @Sync | 작고 공개적인 저빈도 상태 |
+| @TargetUserSync | Player Entity에서 본인에게만 보낼 작은 개인 상태 |
+
+UI Entity는 ClientOnly이므로 UI에 붙은 Component에 Server RPC나 Sync를 두지 않는다. UI는 Player Entity 또는 네트워크 쌍을 가진 월드 Entity의 Bridge를 호출한다.
+
+### 2.3 서버 권위
+
+클라이언트가 보내도 되는 값:
+
+- 버튼으로 선택한 ID
+- 이동·사용·휴식·후퇴 같은 의도
+- clientActionId
+- 마지막으로 본 expectedVersion
+
+서버가 반드시 다시 계산하거나 검증하는 값:
+
+- senderUserId와 PlayerComponent.UserId 일치
+- 플레이어 소유권
+- 캐릭터·아이템·소대 상태
+- 비용, 보상, 경험치, 드롭, 확률
+- 노드 연결과 행동권
+- 피해·치명타·회피·상태이상
+- 상태 전이와 저장 버전
+
+## 3. 프로젝트 구조와 제작 규칙
+
+~~~text
+RootDesk/MyDesk/
+  Foundation/
+  Player/
+  Expedition/
+  Character/
+  Inventory/
+  Squad/
+  Dungeon/
+  Combat/
+  AI/
+  Reward/
+  Persistence/
+  UI/
+  Events/
+  Structs/
+  Tests/
+  Data/
+    *.userdataset
+    *.csv
+    *.localedataset
+  Models/
+    Characters/
+    Monsters/
+    Projectiles/
+    Effects/
+map/
+  map01.map
+ui/
+  *.ui
+~~~
+
+규칙:
+
+- .mlua는 RootDesk/MyDesk 아래 feature 폴더에 둔다.
+- .codeblock은 Maker refresh가 생성·갱신하며 직접 만들거나 수정하지 않는다.
+- .model, .map, .ui는 각각 ModelBuilder, MapBuilder, UIBuilder로 변경한다.
+- .model은 RootDesk/MyDesk/Models/<Type>에 둔다.
+- Global과 Environment는 참조 전용이다.
+- PlayerEntityAuthorityCheck, CoreVersion 같은 Maker 설정은 사용자가 Maker에서 변경한다.
+- _SpawnService:SpawnByModelId의 parent는 self.Entity.CurrentMap 등 유효한 맵 Entity다. nil을 넘기지 않는다.
+- 모든 중요 lifecycle·요청·정산 단계에 positive log를 둔다.
+
+## 4. 상위 아키텍처
+
+~~~text
+.ui / UIGroup (ClientOnly)
+        │ ButtonClickEvent
+        ▼
+FeatureUILogic (ClientOnly @Logic)
+        │ Request*(..., clientActionId, expectedVersion)
+        ▼
+GameRequestBridgeComponent (@ExecSpace("Server"))
+        │ senderUserId / ownership / state / rate-limit
+        ▼
+ServerOnly Player + Map Components
+        ├─ pure mLua simulation Logic
+        ├─ MSW Attack/Hit/AI/Spawn services
+        ├─ UserDataSet master cache
+        └─ PlayerDBManager / DataStorage CAS
+        │
+        ▼
+Receive* (@ExecSpace("Client")) 또는 @TargetUserSync
+        │
+        ▼
+Client cache → UI render / replay cue / localization
+~~~
+
+### 4.1 의존 방향
+
+1. UI는 Bridge 계약만 안다.
+2. Bridge는 입력 검증 뒤 feature Component를 호출한다.
+3. feature Component는 Persistence adapter를 통해 저장한다.
+4. pure calculation Logic은 Entity, UI, DataStorage를 직접 호출하지 않는다.
+5. 전투·탐험 결과는 scalar/table/Struct로 반환한다.
+6. 자식 상태는 부모를 역참조하지 않는다.
+
+### 4.2 Live와 headless 분리
+
+| 경로 | 목적 | 구현 |
+|---|---|---|
+| M1 headless combat | 수동 노드 선택 뒤의 전투와 향후 자동 탐험 판정 | ServerOnly table/Struct + 20Hz 제한 tick loop |
+| M1 replay | headless 결과를 플레이어에게 표현 | compact event log + ClientOnly ReplayDirector |
+| Post-M1 live map combat | 플레이어가 캐릭터를 직접 조작하는 전투 | Entity/Component + Attack/Hit pipeline |
+| 공통 | 피해·회피·보상 수식 | 부작용 없는 CombatFormulaLogic |
+
+M1에는 headless 경로 하나만 권위 판정으로 존재한다. “수동”은 노드·선택지 입력 방식이고 전투 판정 방식이 아니다. Post-M1 live 경로를 추가할 때 두 경로는 수식을 공유하지만 엔진 물리 결과까지 같다고 주장하지 않는다.
+
+## 5. mLua 공통 계약
+
+### 5.1 타입
+
+- ID는 검증된 string이다.
+- 개수·tick·버전·고정소수점은 integer다.
+- 퍼센트는 basis point 또는 SCALE = 10000 고정소수점이다.
+- 반올림 위치와 clamp 순서를 수식별로 고정한다.
+- 저장 DTO는 scalar, table, @Struct만 사용한다.
+- 저장 DTO에 Entity, Component, 함수 참조를 넣지 않는다.
+- RPC 인수에 any와 엔진 enum을 사용하지 않는다.
+- enum은 string key 또는 integer code로 보낸다.
+- runId와 actionId는 _UtilLogic:NewGuid()로 만든다.
+
+### 5.2 공통 결과
+
+~~~lua
+@Struct
+script OperationResultData
+    property boolean Ok = false
+    property string Code = ""
+    property string MessageKey = ""
+    property string PayloadJson = ""
+    property integer CurrentVersion = 0
+end
+~~~
+
+MessageKey는 LocaleDataSet key다. 문장은 ClientOnly _LocalizationService:GetText 또는 GetTextFormat으로 만든다.
+
+### 5.3 시간
+
+- 영구 deadline은 DateTime.UtcNow.Elapsed의 UTC epoch milliseconds로 저장한다.
+- 시뮬레이션은 integer Tick을 사용한다.
+- _UtilLogic.ServerElapsedSeconds는 현재 world instance 수명 시간이므로 영구 작업에 사용하지 않는다.
+- _TimerService는 현재 세션 UI·연출·짧은 콜백에만 사용한다.
+- Timer ID는 OnEndPlay에서 ClearTimer한다.
+
+### 5.4 결정적 순서와 난수
+
+순수 시뮬레이션의 결정성 범위:
+
+- 같은 simRuleVersion
+- 같은 시작 snapshot
+- 같은 명령열
+- 같은 integer PRNG state
+- 같은 정렬 comparator
+
+보장 대상은 pure mLua 상태와 compact event 순서다. 엔진 물리, 프레임 스케줄, native RNG, VFX는 대상이 아니다.
+
+규칙:
+
+- authoritative 계산에서 정렬되지 않은 pairs() 결과에 의존하지 않는다.
+- 후보는 priority → stableId → localSequence 순으로 table.sort한다.
+- _UtilLogic:Random 계열과 math.randomseed를 결정적 core에서 쓰지 않는다.
+- snapshot에 rngVersion, rngState, drawIndex를 저장한다.
+- PRNG는 integer state를 받고 value와 nextState를 반환한다.
+- JSON dictionary key 순서를 checksum 입력으로 믿지 않는다.
+- 회귀 확인에는 정렬 직렬화 + 비보안 checksum만 사용한다.
+- seed는 결과 확정 전 Client에 보내지 않는다.
+
+## 6. 요청·응답·이벤트
+
+### 6.1 Player Bridge 예시
+
+아래는 구조 계약을 보이는 mLua 예시다. 구현 시 NativeScripts 진단을 다시 통과해야 한다.
+
+~~~lua
+@Component
+script GameRequestBridgeComponent extends Component
+
+    @ExecSpace("Server")
+    method void RequestChooseNode(
+        string runId,
+        string targetNodeId,
+        integer expectedVersion,
+        string clientActionId)
+        -- 서버는 호출자, 소유권, 중복 ID, 상태와 버전을 먼저 검사한다.
+        local userId = senderUserId
+        local player = self.Entity.PlayerComponent
+        if player == nil or player.UserId ~= userId then
+            self:ReceiveM1Result(
+                "RequestChooseNode",
+                false,
+                "AUTH_INVALID",
+                "error.auth_invalid",
+                "",
+                0,
+                userId)
+            return
+        end
+
+        local result = _DungeonRunServiceLogic:ChooseNode(
+            player.ProfileCode,
+            runId,
+            targetNodeId,
+            expectedVersion,
+            clientActionId)
+
+        self:ReceiveM1Result(
+            "RequestChooseNode",
+            result.Ok,
+            result.Code,
+            result.MessageKey,
+            result.PayloadJson,
+            result.CurrentVersion,
+            userId)
+    end
+
+    @ExecSpace("Client")
+    method void ReceiveM1Result(
+        string operation,
+        boolean ok,
+        string code,
+        string messageKey,
+        string payloadJson,
+        integer currentVersion)
+        -- 클라이언트는 서버 결과를 cache에 반영하고 UI를 다시 그린다.
+        _DungeonUILogic:ApplyOperationResult(
+            operation,
+            ok,
+            code,
+            messageKey,
+            payloadJson,
+            currentVersion)
+    end
+end
+~~~
+
+대상 Client RPC의 UserId는 메서드 선언이 아니라 서버 호출의 마지막 인수로 붙인다.
+
+### 6.2 요청 필드
+
+| 필드 | 목적 |
+|---|---|
+| clientActionId | 재시도 중복 제거 |
+| expectedVersion | stale 화면 명령 차단 |
+| runId/targetId | 서버 소유권 재검증 |
+| actionType + payload | 허용 목록 기반 dispatch |
+
+실패 응답은 code, messageKey, detailsJson, currentVersion, optionalSnapshot을 대상 Client RPC로 보낸다.
+
+### 6.3 Rate limit
+
+- 각 Server 함수에 _RateLimitService의 Component/Logic rate limit을 적용한다.
+- burst와 refill은 feature별로 둔다.
+- 매 frame·매 combat tick RPC를 금지한다.
+- 동일 clientActionId는 기존 결과를 반환하거나 no-op한다.
+
+### 6.4 이벤트
+
+| 종류 | 구현 | 용도 |
+|---|---|---|
+| Child signal | method 반환/table | aggregate 내부 변화 |
+| Runtime event | custom @Event | 같은 runtime의 느슨한 알림 |
+| Client cue | 대상 @ExecSpace("Client") | UI/VFX/SFX |
+| Cross-room transient | Room/WorldInstance Service | 순간 방송 |
+| Durable pending action | UserDataStorage field | 다음 로그인/claim에서 재개 |
+
+Room/WorldInstance event는 durable event bus가 아니다. Entity reference 대신 scalar ID만 보낸다.
+
+## 7. 정적 데이터·로컬라이징·리소스
+
+### 7.1 UserDataSet
+
+| DataSet | 주요 열 |
+|---|---|
+| CharacterGrowthData | level, stat, baseGain, potentialCap, promotion |
+| SkillData | skillId, kind, magnitude, duration, targetRule |
+| CombatFormulaData | key, integerValue, balanceVersion |
+| MonsterData | monsterId, modelId, stats, actionSheet |
+| DungeonMapData | mapId, startNode, bossNode, ruleVersion |
+| DungeonNodeData | nodeId, nodeType, links, difficulty, rewardTableId |
+| DungeonEventData | eventId, choiceId, resultRule |
+| DropTableData | tableId, entryId, weight, min, max |
+| JobDurationData | jobType, tier, durationMs, cost |
+| EquipmentData | itemId, slot, requirements, stats |
+| UIConfigData | key, value |
+
+정적 규칙은 .userdataset + .csv로 관리한다. _DataService:GetTable(name)으로 읽고 모든 셀이 string이라는 전제로 tonumber, boolean parser, ID validator를 호출한다.
+
+중첩 effect graph는 임의 reflection 대신 kind와 행 ID로 평탄화하고 mLua handler registry가 해석한다. Run 시작 시 필요한 값은 RunSnapshot에 복사한다. 진행 중 Run은 현재 DataSet을 다시 읽어 과거 결정을 바꾸지 않는다.
+
+### 7.2 LocaleDataSet
+
+- 서버는 report.boss_defeated 같은 key와 값만 보낸다.
+- .localedataset + .csv에 Key, Source, Note, 언어 열을 둔다.
+- _LocalizationService는 ClientOnly다.
+- locale key 누락은 출시 검증 실패다.
+
+### 7.3 MSW 리소스
+
+- 월드 Sprite는 SpriteRendererComponent.SpriteRUID에 실제 RUID를 넣는다.
+- UI 이미지는 SpriteGUIRendererComponent.ImageRUID의 DataRef 규칙을 따른다.
+- avatar item, skeleton, animationclip의 정적 아이콘은 thumbnail://<RUID>다.
+- CostumeManagerComponent에는 avatar item RUID 자체를 사용한다.
+- 먼저 Resource Pack/검색으로 RUID를 찾는다.
+- State key, avatar body action, renderer action 이름을 구분한다.
+
+## 8. 플레이어 영구 저장
+
+### 8.1 저장소 선택
+
+| 데이터 | 저장소 |
+|---|---|
+| 플레이어 프로필·캐릭터·인벤토리·Run·작업 | GetUserDataStorage(ProfileCode) |
+| 월드 공용의 작은 영구 값 | named GlobalDataStorage |
+| integer 랭킹 score | named SortableDataStorage |
+| 제작자 공용 데이터가 꼭 필요한 경우 | CreatorDataStorage |
+| 정적 밸런스·마스터 | UserDataSet |
+| Room/instance 순간 상태 | SharedMemory |
+
+DataStorageService의 인수 이름은 userId지만 공식 PlayerData package 관례는 PlayerComponent.ProfileCode를 사용한다. 본 프로젝트도 package 관례를 따르되 Maker/Private Release playtest로 최종 확인한다.
+
+### 8.2 UserDataStorage key
+
+| Key | 내용 | 목표 |
+|---|---|---|
+| PlayerCore | M1 초기화·진행·설정·dataVersion | 4KB 안팎 |
+| Characters | M1 고정 시작 캐릭터 3명 | 4KB 안팎 |
+| Resources | M1 재화 1종·AppliedOperationIds | 4KB 안팎 |
+| Squads | M1 소대 1개·멤버 3명 | 4KB 안팎 |
+| ActiveRun | M1 진행 Run·version·pending result·bounded replay | 4KB 우선, 최대 50KB 미만 |
+| Inventory | Post-M1 장비·소비·잠금·기간 | 필요 시 분할 |
+| PendingJobs | Post-M1 스카우트·치료·승급 deadline | 4KB 안팎 |
+| Settlement:<runId> | Post-M1 재개 가능한 복합 정산 단계 | 단기 |
+| RunHistory | Post-M1 최근 N개 bounded ring | bounded |
+
+공식 API 제약:
+
+- DataStorage는 ServerOnly다.
+- 일반 Set 값은 최대 300,000 bytes다.
+- Update 값은 최대 50,000 bytes다.
+- Credit은 4,000 bytes 단위로 증가한다.
+- TransactSet 계열은 같은 storage에서 최대 20 key다.
+- Transact는 Credit 비용이 더 크고 expected-value CAS가 아니다.
+- BatchSet 계열의 두 번째 결과는 성공 key 목록이다.
+- Maker와 Release DataStorage는 분리된다.
+
+### 8.3 Load/cache/save
+
+~~~text
+UserEnter
+  → ProfileCode로 UserDataStorage 획득
+  → 필요한 key를 한 번에 BatchGetAndWait
+  → pages 끝까지 읽기
+  → schema migration
+  → 모든 domain Component hydrate
+  → LoadComplete = true
+
+플레이 중
+  → 메모리 상태만 변경
+  → domain key generation 증가 + dirty
+  → 약 300초 단위 BatchSetAsync
+  → successKeys와 savedGeneration이 일치한 key만 dirty 해제
+
+UserLeaveEvent
+  → LoadComplete인 데이터만
+  → 남은 dirty key BatchSetAndWait
+  → errorCode와 successKeys 기록
+~~~
+
+금지:
+
+- OnUpdate나 짧은 Timer에서 DataStorage 호출
+- load 실패 상태를 기본값으로 덮어쓰기
+- async save 후 무조건 dirty 해제
+- OnEndPlay 비동기 호출에 최종 저장 의존
+- Maker 데이터가 Release에도 있다고 가정
+
+### 8.4 schema migration
+
+저장 key는 버전과 무관하게 고정하고 각 JSON payload 안에 schemaVersion을 둔다. 새 스키마가 생겨도 PlayerCore:v2 같은 새 key를 만들지 않는다.
+
+~~~text
+decode raw
+→ version 확인
+→ v1→v2→v3 순차 pure migration
+→ invariant 검증
+→ 메모리 hydrate
+→ 실제 변경됐을 때만 dirty
+~~~
+
+raw가 손상되면 저장을 중지하고 오류를 기록한다.
+
+### 8.5 동시성과 CAS
+
+UpdateAndWait(key, expectedRawString, newRawString)을 낙관적 동시성 기준으로 쓴다.
+
+1. key의 raw와 domain version을 읽는다.
+2. 요청 expectedVersion과 비교한다.
+3. 서버에서 새 상태를 계산한다.
+4. 방금 읽은 raw 자체를 expected 값으로 전달한다.
+5. 충돌 시 bounded retry하거나 RUN_VERSION_STALE을 반환한다.
+
+SharedMemory의 ETag CAS는 hot coordination에만 사용한다. 영구 정확성은 DataStorage CAS로 보장한다.
+
+## 9. 멱등 정산
+
+### 9.1 보장 수준
+
+- 한 사용자 안의 정산은 CAS와 AppliedOperationIds로 idempotent하게 만든다.
+- 서로 다른 사용자의 UserDataStorage는 하나의 ACID 단위가 아니다.
+- 파티 보상은 사용자별 독립 claim으로 기록한다.
+- 실패한 사용자만 재시도한다.
+- 전역 exactly-once라는 표현을 사용하지 않는다.
+
+### 9.2 per-user CAS saga
+
+~~~text
+Settlement:<runId> load
+→ resultId/resultChecksum 검증
+→ PREPARED → APPLYING CAS claim
+→ Resources 적용 + AppliedOps[settlementId] CAS
+→ Inventory 적용 + AppliedOps[settlementId] CAS
+→ Characters/XP 적용 + AppliedOps[settlementId] CAS
+→ Injury/History 적용
+→ Settlement step마다 DONE CAS
+→ COMPLETED CAS
+~~~
+
+재요청은 각 domain의 AppliedOps를 확인해 완료 단계는 no-op한다. AppliedOps는 최근 N개와 watermark로 compact한다.
+
+인벤토리 용량 부족은 정산 전체를 망가뜨리지 않는다. 지급 전 simulation으로 용량을 검증하고 BLOCKED_INVENTORY로 대기시키거나 공식 Mail package를 검토한다.
+
+## 10. 장기 작업
+
+스카우트·치료·승급·자동 탐험 대기에 영구 worker를 사용하지 않는다.
+
+~~~text
+start
+  → 서버가 결과 seed/snapshot과 completeAtUtcMs 저장
+  → 비용 차감과 RUNNING 전이를 CAS
+
+online timer
+  → 남은 시간 UI 갱신만 담당
+
+login/query/claim
+  → DateTime.UtcNow.Elapsed >= completeAtUtcMs 비교
+  → READY lazy transition
+  → claim에서 최종 효과 적용
+~~~
+
+불변식:
+
+- 시작 시 확정한 결과는 READY 뒤에 다시 굴리지 않는다.
+- RUNNING → READY → CLAIMED 전이를 지킨다.
+- 비용은 RUNNING 진입에서 차감한다.
+- 취소 환불은 costSnapshot으로 계산한다.
+- Timer가 사라져도 결과는 달라지지 않는다.
+
+## 11. 플레이어 도메인
+
+### 11.1 계정·재화
+
+- PlayerCoreData, PlayerResourceData, RewardChargeData를 Player Entity의 서버 Component가 소유한다.
+- 재화 증감은 ServerOnly다.
+- 음수 잔액을 허용하지 않는다.
+- 충전 회복은 UTC deadline으로 계산한다.
+- operationId로 중복 지급·차감을 막는다.
+- 일반 재화·충전은 공식 Resource package를 우선 검토한다.
+
+### 11.2 캐릭터
+
+핵심 규칙:
+
+- 6개 능력치
+- 레벨 1~10
+- 승급 최대 3회
+- 스킬 슬롯 5개
+- active skill 최대 2개
+- 잠재력 cap과 성장 정책
+- 경상·중상·회복 상태
+- pending level-up 저장 후 사용자 선택
+
+CharacterData가 권위 상태다. 전투 진입 시 CombatantSnapshotData로 복사한다.
+
+### 11.3 인벤토리·장비
+
+- 장비 슬롯 3개
+- 장비당 각인 1개
+- 장착 시 소유권, 요구조건, 잠금, binding을 검증한다.
+- 해체는 미장착·미잠금만 가능하다.
+- 스킬석 중복은 기획 규칙에 따라 파편화한다.
+- 지급 simulation과 apply를 분리한다.
+- 공식 Inventory package를 우선 검토하고 다중 캐릭터 binding을 확장한다.
+
+### 11.4 소대
+
+- 한 소대는 정확히 3명이다.
+- 중복 캐릭터, 중상, 작업 중, 다른 Run 잠금을 금지한다.
+- directive는 DataSet 허용 key만 받는다.
+- Run 시작 시 소대와 장비 snapshot을 고정하고 원본을 잠근다.
+
+### 11.5 스카우트·교관·작업
+
+- Scout: EMPTY → RUNNING → READY → CLAIMED 또는 CANCELLED
+- Treatment/Promotion: CREATED → RUNNING → READY → CLAIMED 또는 CANCELLED
+- 교관은 은퇴 캐릭터의 허용 스킬 하나를 상속한다.
+- claim에서만 캐릭터 생성·부상 회복·승급 효과를 적용한다.
+
+## 12. 던전 Run
+
+### 12.1 snapshot
+
+RunSnapshotData:
+
+- schemaVersion, simRuleVersion, balanceVersion
+- runId, owner 내부 ID, mode
+- 필요한 map/node/edge 정적 수치 복사본
+- M1은 플레이어 1개 소대 + 현재 Monster 노드의 서버 NPC 소대 1개
+- Post-M1 전체 던전 모드에서만 NPC 7개 소대까지 확장할 수 있으며 실제 사용자 소대 snapshot은 별도 승인 전까지 금지
+- 팀당 3인 CombatantSnapshot
+- start node, boss node, escape port
+- rngVersion과 rngState
+- startedAtUtcMs와 completeAtUtcMs
+
+snapshot에 Entity, Component, 함수, DataSet row 객체를 넣지 않는다.
+
+### 12.2 권위 객체
+
+- M1 수동 Run: Player Entity의 PlayerRunStateComponent가 소유
+- 대안/복구 registry: ServerOnly DungeonRunServiceLogic의 runsByProfileCode[profileCode][runId]
+- 영속 DTO: UserDataStorage의 stable key ActiveRun, payload 내부 schemaVersion
+- 동일 ProfileCode의 활성 Run 수는 M1에서 1개로 제한하고 서버가 runId 소유권을 매 요청 재검증
+- 공유 Static map-root는 RunHeader, PendingChoice, version, reward cargo를 보관하지 않는다.
+- Post-M1 Instance Room의 DungeonRunControllerComponent는 live 표현과 actor 수명만 관리하며 Player 소유 Run을 참조한다.
+
+주요 상태:
+
+- RunHeader
+- RunWorldState
+- RunPartyState M1 2개(플레이어/NPC), Post-M1 bounded list
+- DungeonNodeState
+- PartyKnowledge
+- TraceState
+- RunAllianceState
+- PendingChoice
+- RewardCargo
+- bounded DecisionTrace
+
+### 12.3 상태 기계
+
+~~~text
+CREATING
+  ├─ M1 manual → ACTIVE_WAITING_INPUT ↔ ADVANCING
+  └─ Post-M1 auto → DISPATCHED → CLAIMABLE → SIMULATING
+
+ADVANCING
+  ├─ ACTIVE_WAITING_INPUT
+  ├─ PENDING_ENCOUNTER_CHOICE
+  ├─ PENDING_EVENT_CHOICE
+  ├─ PENDING_SETTLEMENT
+  └─ FAILED
+
+PENDING_*_CHOICE → ADVANCING
+SIMULATING → PENDING_SETTLEMENT | FAILED_RETRYABLE
+PENDING_SETTLEMENT → SETTLING → COMPLETED
+SETTLING → SETTLEMENT_BLOCKED | COMPLETED
+~~~
+
+불변식:
+
+- terminal 상태에서 새 명령을 받지 않는다.
+- 수동 입력은 ACTIVE_WAITING_INPUT 또는 해당 PENDING choice에서만 받는다.
+- 성공한 외부 요청마다 version을 정확히 1 증가시킨다.
+- PENDING_SETTLEMENT 뒤 simulation 상태를 바꾸지 않는다.
+- business workflow에는 StateComponent 대신 서버 property와 guarded transition을 쓴다.
+
+### 12.4 Run command
+
+| command key | 사전 조건 | 결과 |
+|---|---|---|
+| MOVE_PARTY | 연결 edge, 행동권, 보급 | 위치·보급·흔적 |
+| SCOUT_NODE | 행동권, 탐지 가능 | knowledge |
+| USE_NODE | 현재 node 기능 | node behavior |
+| REST | rest node, 이용 가능 | 회복·보급·port |
+| WAIT | 행동권 | gauge·환경 |
+| REMOVE_TRACE | trace 존재 | 은폐 판정 |
+| ENCOUNTER_CHOICE | pending encounter | 공격·협력·후퇴 |
+| EVENT_CHOICE | pending event | 선택 결과 |
+| EMERGENCY_ESCAPE | 탈출 조건 | 보전율·retire |
+| ADVANCE_TICK | active | gauge·만료·환경 |
+| RESOLVE_AI | AI ready | AI command |
+| OPEN_REST_PORTS | open tick | port 활성 |
+| CLOSE_DUNGEON | timeout | 남은 팀 retire |
+| RESOLVE_BOSS_TICK | boss active | combat delta |
+
+action type은 허용 목록으로 dispatch한다. client가 보낸 함수명, 비용, 결과를 사용하지 않는다.
+
+### 12.5 AdvanceUntilStop
+
+~~~text
+validate external command
+apply command
+while steps < MaxStepsPerChunk:
+  collect ready parties in stable order
+  resolve system/AI action
+  apply environment pipeline
+  append compact events
+  if user choice, combat presentation, settlement, terminal:
+    break
+return delta + version
+~~~
+
+무제한 while은 금지한다. 남은 계산은 다음 frame/chunk에서 계속한다. 자동 claim에도 최대 tick과 최대 combat duration을 둔다.
+
+### 12.6 Node behavior
+
+| node type | 처리 |
+|---|---|
+| Monster | M1은 20Hz headless combat만, Post-M1은 live encounter 선택 가능 |
+| Farming/Trap | stage 채집, trap, depletion |
+| Rest | HP·보급 회복, port |
+| Event | DataSet choice와 result rule |
+| Boss | 참가 팀, boss combat, gate/escape |
+
+공통 진입 순서:
+
+1. node와 party 상태 확인
+2. knowledge, trace, detection 반영
+3. 행동 비용 예약
+4. behavior handler 실행
+5. compact event
+6. derived state와 AI cache 갱신
+
+### 12.7 encounter·retreat·alliance
+
+- 같은 node/edge 조건에서 encounter를 연다.
+- 각 팀은 ATTACK, COOPERATE, RETREAT 중 하나를 선택한다.
+- choice matrix는 DataSet rule로 처리한다.
+- retreat는 speed, knowledge, injury, terrain, tracking을 integer 수식으로 계산한다.
+- alliance는 party IDs, 시작·종료 tick, 공유 정보 범위만 가진다.
+- alliance expiry, betrayal, boss end를 event로 남긴다.
+
+### 12.8 trace·knowledge·scout
+
+- PartyKnowledge는 발견 node type, 위험, port, trace만 저장한다.
+- 미발견 node type을 Client에 보내지 않는다.
+- TraceState는 owner, node, strength, expiresAtTick을 가진다.
+- scout 결과는 의미 기반 RNG draw ID와 함께 기록한다.
+- trace 제거 결과와 정보 공개 범위를 event에 남긴다.
+
+### 12.9 환경
+
+~~~text
+expire temporary effects
+→ open/consume escape ports
+→ closure warning
+→ node/edge closure
+→ collapse displacement
+→ supply/hazard
+→ alliance expiry
+→ terminal check
+~~~
+
+같은 tick 후보는 stable ID로 정렬한다.
+
+## 13. 자동 탐험 AI
+
+Run AI는 ServerOnly pure decision layer다. 물리 Entity AIComponent와 노드 그래프 전략 AI를 구분한다.
+
+### 13.1 Blackboard
+
+- tick, 위치, 보급, HP, 부상
+- 발견 node/edge
+- boss까지 최단 비용
+- escape port
+- alliance/trace
+- directive
+- forced rule 결과
+
+Blackboard는 읽기 복사본이며 evaluator가 Run state를 직접 변경하지 않는다.
+
+### 13.2 결정 pipeline
+
+~~~text
+ForcedRuleChain
+→ CandidateGenerator
+→ DijkstraPathfinder
+→ NodeUtilityScorer
+→ DirectiveModifier
+→ Survival/Risk penalty
+→ BossProximity specification
+→ stable TieBreaker
+→ Run command + DecisionTrace
+~~~
+
+강제 규칙:
+
+- 즉시 사망 위험이면 escape/rest 우선
+- supply 0이면 비용 이동 금지
+- terminal/pending choice면 새 후보 금지
+- 유일한 port가 곧 닫히면 survival 우선
+
+DecisionTrace는 상위 K 후보, forced rule, score breakdown, tie-break 이유만 보존한다.
+
+## 14. 전투
+
+### 14.1 M1 headless와 Post-M1 live combat
+
+M1의 권위 전투는 §14.3의 20Hz headless step이다. 서버는 snapshot과 명령을 계산해 bounded combat event log와 결과를 만들고, 클라이언트는 이를 재생할 뿐 HP·명중·보상을 판정하지 않는다. M1 완료 조건에 native actor, projectile, 직접 조작, Attack→Hit를 포함하지 않는다.
+
+다음 파이프라인은 Post-M1 직접 조작형 전투를 승인했을 때만 적용한다.
+
+~~~text
+custom AttackComponent
+  → Attack / AttackFast / AttackFrom
+  → HitComponent.IsHitTarget / OnHit
+  → HitEvent
+  → HP·shield·status·death
+  → Client VFX/SFX/camera cue
+~~~
+
+- Post-M1 live Player HP는 PlayerComponent.Hp/MaxHp를 사용한다.
+- Post-M1 live Monster HP는 custom Server-authoritative Component를 사용한다.
+- UI가 보낸 damage를 적용하지 않는다.
+- Post-M1 live 전투는 Attack→Hit pipeline을 우회해 HP만 직접 차감하지 않는다.
+- native override에는 부모 선언과 맞지 않는 @ExecSpace를 추가하지 않는다.
+
+### 14.2 Entity 구성
+
+아래 Entity 구성은 Post-M1 live 전투용이다. M1 headless 전투는 Entity를 대량 spawn하지 않고 snapshot table/Struct로 계산한다.
+
+| Script | 역할 |
+|---|---|
+| DungeonCombatControllerComponent | map-root 전투 수명·승패·cue |
+| CombatantComponent | team, stats snapshot, action state |
+| DungeonAttackComponent | damage, crit, hit count |
+| DungeonHitComponent | target filter, shield, HitEvent |
+| StatusEffectComponent | buff/debuff 중첩·만료 |
+| ProjectileComponent | 이동·수명·충돌·공격 |
+| AIComponent | live monster tree |
+
+### 14.3 step과 budget
+
+- headless combat은 20Hz, stepMs = 50이다.
+- 전투 기준 길이는 18 world units다.
+- live combat 보조 로직은 OnUpdate(delta) accumulator + MaxStepsPerFrame을 쓴다.
+- 밀린 step을 한 frame에 무한 처리하지 않는다.
+- duration tick 상한을 넘으면 timeout 처리한다.
+
+headless step 순서:
+
+1. expire/status update
+2. AI action selection
+3. move intent collection
+4. cast/windup update
+5. skill/projectile resolve intent
+6. damage/heal/shield/status stable sort
+7. simultaneous effect apply
+8. death resolution
+9. victory/timeout
+10. compact event
+
+### 14.4 행동 상태
+
+~~~text
+IDLE → MOVING | WINDUP
+WINDUP → RESOLVING → RECOVERY → IDLE
+ANY_NON_DEAD → STUNNED → IDLE/허용 복귀
+ANY → DEAD
+~~~
+
+DEAD는 terminal이다. 같은 headless step의 예약 effect는 death resolution 전까지 수집하되 skill metadata의 cancelOnSourceDeath를 따른다.
+
+### 14.5 target selection
+
+Target rule:
+
+- NEAREST
+- LOWEST_HP
+- HIGHEST_THREAT
+- RANDOM_STABLE
+- SELF
+- ALLY_LOWEST_HP
+
+서버가 후보를 다시 만들고 거리·팀·사망 여부를 검사한다. tie는 distance → targetId 같은 comparator로 푼다.
+
+### 14.6 Live AI와 animation
+
+- AIComponent.IsLegacy = false와 Server authority를 기준으로 한다.
+- SelectorNode, SequenceNode, custom leaf를 사용한다.
+- code-built tree와 .behaviourtree asset 중 하나를 선택한다.
+- custom movement가 velocity를 소유하면 AIChase/AIWander와 충돌하지 않게 한다.
+- StateComponent, ActionSheet, avatar action mapping을 함께 검증한다.
+
+### 14.7 skill/effect
+
+SkillData.kind:
+
+- Damage
+- Heal
+- AddShield
+- ApplyStatus
+- SpawnProjectile
+- Move
+- Repeat
+- Sequence
+- Conditional
+
+명시적 handler가 EffectIntent를 만들고 고정 apply pipeline이 상태를 변경한다. reflection factory를 사용하지 않는다.
+
+### 14.8 피해 수식
+
+~~~text
+raw = basePower × attackerScale
+mitigated = defenseRule(raw, defense)
+elementAdjusted = applyElement(mitigated, elementTable)
+criticalAdjusted = crit ? applyCrit(...) : value
+shieldAbsorb = min(shield, criticalAdjusted)
+hpDamage = max(0, criticalAdjusted - shieldAbsorb)
+~~~
+
+모든 단계는 integer 고정소수점과 명시적 clamp/round를 사용한다. evade/crit draw는 PRNG address와 함께 기록한다.
+
+### 14.9 status와 shield
+
+- custom StatusEffectComponent와 HitComponent로 구현한다.
+- status: key, sourceId, magnitude, stackCount, expiresAtTick
+- stack policy: REPLACE, REFRESH, ADD_STACK, MAX_MAGNITUDE
+- shield: sourceId, remaining, priority, expiresAtTick
+- 상태마다 Timer를 만들지 않고 controller의 단일 update에서 처리한다.
+
+### 14.10 projectile
+
+Body 없는 projectile model:
+
+~~~text
+Transform + SpriteRenderer + ProjectileComponent + Attack
+→ SpawnByModelId(modelId, uniqueName, pos, self.Entity.CurrentMap)
+→ ServerOnly OnUpdate(delta) Translate
+→ distance check 또는 Trigger
+→ AttackFrom/Attack
+→ hit/maxLifetime에서 Destroy
+~~~
+
+parent nil은 금지한다. VFX는 ClientOnly, 판정은 ServerOnly다.
+
+## 15. 보상·성장·보고서
+
+### 15.1 drop
+
+공식 DropTableResolver package를 우선 검토한다. sample의 client 지급은 서버 권위로 바꾸고 결정성이 필요하면 random adapter를 custom integer PRNG로 교체한다.
+
+~~~text
+table selection
+→ weighted entry
+→ min/max quantity
+→ luck modifier
+→ fractional carry
+→ RewardCargoData
+~~~
+
+### 15.2 cargo와 retention
+
+Run 중 보상은 RewardCargo에 누적한다. 탈출·전멸·retire 사유에 retention rate를 적용해 RunResultDraftData를 만든 뒤 정산한다.
+
+### 15.3 boss contribution
+
+damage, heal, shield, objective, survival을 ServerOnly pure function으로 합산한다. partyId stable sort를 사용한다.
+
+### 15.4 XP와 level-up
+
+- XP 요구량은 UserDataSet에서 읽는다.
+- 여러 level을 올라도 단계별 offer를 만든다.
+- 선택이 필요하면 PendingLevelUps에 저장한다.
+- 정산은 BLOCKED_USER_CHOICE에서 멈췄다가 재개한다.
+- skill slot이 가득 차면 replace/reject를 요구한다.
+- coach inheritance와 unique skill은 promotion snapshot을 따른다.
+
+### 15.5 injury·treatment·promotion
+
+Run 결과의 injury fact를 정산에서 CharacterData에 반영한다. 치료·승급은 §10의 deadline/claim 모델을 사용한다.
+
+### 15.6 report
+
+서버는 문장 대신 fact를 저장한다.
+
+~~~json
+{
+  "code": "BOSS_DEFEATED",
+  "tick": 842,
+  "actors": ["party-player", "party-npc-02"],
+  "values": {"bossId": "boss-forest-01", "contributionBp": 4120},
+  "messageKey": "report.boss_defeated"
+}
+~~~
+
+Client projector가 LocaleDataSet으로 문장을 만든다.
+
+## 16. 정산 상태
+
+~~~text
+CREATED
+→ APPLY_RETENTION
+→ GRANT_INVENTORY
+→ GRANT_RESOURCES
+→ GRANT_EXPERIENCE
+→ CREATE_LEVELUP_OFFERS
+→ APPLY_INJURIES
+→ UPDATE_HISTORY
+→ COMPLETE
+~~~
+
+각 step:
+
+~~~text
+NOT_STARTED → RUNNING → DONE
+                    ├→ FAILED_RETRYABLE
+                    └→ BLOCKED_USER_CHOICE
+~~~
+
+step은 CAS saga로 재개 가능해야 한다. 이미 적용된 settlementId는 no-op한다.
+
+## 17. UI
+
+### 17.1 UIGroup
+
+| 용도 | type/order |
+|---|---|
+| HUD | DefaultType, 1~3 |
+| 주요 메뉴 | UIType, 5~7 |
+| Popup | 10 |
+| Toast | 20 |
+| System Modal | 50+ |
+
+루트는 UITransformComponent + UIGroupComponent + CanvasGroupComponent를 쓴다. 내부 묶음은 panel/empty를 사용한다. 모든 .ui는 UIBuilder로 생성·수정하고 write bind로 .mlua UUID binding을 주입한다.
+
+### 17.2 화면 상태
+
+~~~text
+CLOSED → LOADING → CONTENT
+                 ├→ EMPTY
+                 └→ ERROR
+CONTENT → SUBMITTING → CONTENT | ERROR
+~~~
+
+- ClientOnly NavigationUILogic이 전역 화면 전환을 담당한다.
+- UI 표시/숨김은 Enable을 사용하고 Visible을 사용하지 않는다.
+- ButtonClickEvent handler를 저장하고 종료 시 해제한다.
+- Timer/Tween/Event를 화면 종료 때 정리한다.
+- DefaultShow=false 내부 controller lifecycle을 기대하지 않는다.
+
+### 17.3 화면 목록
+
+M1 구현 대상은 네 화면뿐이다.
+
+| 화면 | M1 역할 |
+|---|---|
+| Home | 신규 시작·이어하기·load/error |
+| Squad | 고정 캐릭터 3명으로 소대 1개 확인 |
+| Node | Start → Monster → Exit 진행, expectedVersion 포함 |
+| Result | 성공/실패·재화 1종 claim·Home 복귀 |
+
+Post-M1 backlog: 탐험대 프로필, 캐릭터 상세, 레벨업, 승급·교관, 인벤토리·장비, 스카우트, 치료·작업, 자동 탐험, encounter/event 확장, live combat HUD, 복합 정산, 전체 replay browser, 설정·도움말. 기존 17개 화면 정의는 이 backlog의 기획 참고이며 M1 완료 조건이 아니다.
+
+### 17.4 node graph
+
+- node는 UIBuilder button, edge는 LineGUIRendererComponent로 표현한다.
+- 미발견 node type을 Client payload에 넣지 않는다.
+- 이동 불가 node interaction을 끈다.
+- 그래프를 GridView로 왜곡하지 않는다.
+- 큰 목록은 GridView 또는 공식 RecycleScrollView package를 검토한다.
+
+### 17.5 responsive/accessibility
+
+- SafeArea 계층을 둔다.
+- 모바일 touch target은 최소 88 × 88 px을 기준으로 한다.
+- PC 상단 시스템 UI 예약 영역을 침범하지 않는다.
+- 긴 문장은 BestFit, Ellipsis, preferred height를 검증한다.
+- 색만으로 상태를 전달하지 않는다.
+- 자동 보장할 수 없는 screen reader/focus order는 수동 검증 항목으로 둔다.
+
+## 18. Replay
+
+### 18.1 저장 수준
+
+| 수준 | 위치 | 내용 |
+|---|---|---|
+| Live cue | session memory | VFX/SFX용 event |
+| Run summary | UserDataStorage | 시작·핵심 결정·결과 |
+| Recent replay | session 또는 bounded JSON | 제한 핵심 event |
+| Full per-tick | native 범위 밖 | 필요 시 외부 별도 설계 |
+
+### 18.2 Client playback
+
+ClientOnly ReplayDirectorLogic:
+
+- local cursor + speed
+- event type → visual cue adapter
+- seek용 display checkpoint
+- HP/position/status 표시 state
+- inactive Entity pool
+- pool 반환 시 Timer/Event/Status reset
+
+Replay는 서버 event의 시각 재생이다. Client가 reward나 victory를 다시 계산하지 않는다.
+
+## 19. 보안
+
+- Maker에서 PlayerEntityAuthorityCheck를 우선 활성화한다.
+- ServiceAuthorityCheck와 restricted sync를 검토한다.
+- 모든 Server RPC에서 senderUserId를 검증한다.
+- client가 보낸 userId, damage, reward, price, elapsed time을 믿지 않는다.
+- RPC별 rate limit을 둔다.
+- seed, 미발견 node, NPC strategy를 Sync하지 않는다.
+- private data는 대상 Client RPC 또는 Player Entity @TargetUserSync를 쓴다.
+- log에 ProfileCode, token, seed, full save JSON을 쓰지 않는다.
+- SharedMemory lock은 최적화일 뿐 correctness 근거가 아니다.
+
+## 20. 관측성과 성능
+
+### 20.1 log
+
+~~~text
+[Feature][Side][Action][requestId] key=value
+~~~
+
+- log: 시작·성공·중요 값
+- log_warning: stale, retry, partial save
+- log_error: invariant, storage failure
+- Lua Profiler scope
+- Maker/Release Performance Profiler
+
+외부 metric/tracing backend가 있다고 가정하지 않는다.
+
+### 20.2 초기 예산
+
+- Client FPS 최소 30
+- 전투 중심 server update 목표 30Hz 이상
+- 비실시간 server update 최소 10Hz
+- headless combat logical step 20Hz
+- Mobile client memory 1GB 미만
+- Mobile Entity 5,000 이하
+- 누적 Timer/Tween 300 미만
+- per-frame cross-ExecSpace RPC 0
+- per-frame DataStorage call 0
+- @Sync byte/count profiler 확인
+- 자동 탐험 step/chunk 상한 명시
+
+## 21. 장애·복구
+
+| 장애 | 복구 |
+|---|---|
+| Client 중복 요청 | clientActionId no-op/기존 결과 |
+| stale version | 최신 version/snapshot |
+| CAS 충돌 | bounded retry 후 재동기화 |
+| Batch partial success | successKeys만 dirty 해제 |
+| load 실패 | save gate 유지, 오류 UI |
+| world instance 종료 | deadline/checkpoint 재평가 |
+| 정산 중 종료 | Settlement step과 AppliedOps로 재개 |
+| Room 이동 실패 | Static Room 유지, rollback/retry |
+| DataSet row 오류 | 시작 차단 + error log |
+| Replay version 불일치 | summary만 표시 |
+
+## 22. 테스트와 Maker 검증
+
+### 22.1 계층
+
+| 계층 | 방법 |
+|---|---|
+| 정적 | folder, annotation, 금지 pattern, 빈 RUID |
+| pure logic | Maker-only table-driven TestRunner |
+| determinism | 같은 snapshot/commands/PRNG 비교 |
+| DataSet | type/link/reference validator |
+| DataStorage | Maker와 Private Release load/save/CAS |
+| multiplayer | Room/RPC/authority/stale |
+| M1 combat | 20Hz headless step과 동일 seed 결과, Client replay cue positive log |
+| Post-M1 live combat | Attack→Hit→HitEvent positive log |
+| UI | UIBuilder lint, preview, click, safe-area |
+| performance | Lua/Performance Profiler, soak |
+
+TestRunner는 Maker play에서만 실행되도록 guard한다.
+
+### 22.2 필수 루프
+
+~~~text
+stop
+→ clear logs
+→ refresh
+→ build logs: error 0
+→ play
+→ scenario input
+→ runtime logs
+→ 기대 branch/value/event order positive log
+→ stop
+~~~
+
+오류가 없다는 사실만으로 PASS가 아니다. 의도한 lifecycle, RPC, save, HitEvent가 실행됐다는 log가 필요하다.
+
+### 22.3 핵심 case
+
+- 고정 시작 캐릭터 3명과 소대 1개 bootstrap
+- Start → Monster → Exit 3노드·2간선 검증
+- Monster 노드의 서버 NPC 소대 1개, 실사용자 상대 0명
+- 20Hz headless step order
+- target tie-break
+- same seed pure result
+- compact Client replay가 권위 결과를 바꾸지 않음
+- duplicate clientActionId와 claim no-op
+- CAS conflict/stale response
+- Batch partial generation
+- ActiveRun reconnect와 공유 Static map 사용자 격리
+- M1 4 UI의 locale key
+- Event/Timer cleanup
+
+Post-M1 테스트: level/promotion, skill/equipment, 8팀, 자동 탐험, shield/status, projectile, deadline job, native Attack→Hit.
+
+## 23. 구현 단계
+
+### Phase 0 — MSW Foundation
+
+- CoreVersion·map01 MapleTile/Rigidbody·Builder/refresh 규칙 확인
+- M1 UserDataSet 네 표와 LocaleDataSet 최소 key
+- Player Bridge, stable DataStorage key, ProfileCode + runId 소유권 고정
+
+### Phase 1 — M1 playable vertical slice
+
+- 신규 로그인 → 고정 시작 캐릭터 3명 → 소대 1개 저장
+- Start → Monster → Exit 3노드 수동 Run
+- 서버 NPC 몬스터 1종을 20Hz headless로 판정
+- compact event log를 ClientOnly replay로 재생
+- 재화 1종 claim 후 Home 복귀
+- Home/Squad/Node/Result 네 UI
+
+### Phase 2 — M1 durability
+
+- login BatchGet, load gate, dirty + generation BatchSet
+- UserLeaveEvent BatchSetAndWait와 재접속 ActiveRun 복구
+- duplicate clientActionId no-op, stale expectedVersion 거절
+- 같은 Static map의 두 사용자 Run 상태 미혼합 검증
+- DataStorage Credit·Private Release·positive log 검증
+
+### Post-M1 backlog
+
+- 자동 탐험, 8팀 던전, 실제 사용자 상대
+- native Attack→Hit 직접 조작 전투와 Instance Room
+- 전체 스킬·장비·몬스터·이벤트·성장·작업 시스템
+- 기존 17개 UI 전체와 장기 replay
+
+각 Phase 종료 조건은 refresh/build/play/positive logs/stop이다.
+
+## 24. Script·Data catalog
+
+| 이름 | 종류 | 수명/부착 | ExecSpace | 저장/비고 |
+|---|---|---|---|---|
+| PlayerDBManagerComponent | Component | Player Entity | ServerOnly | Batch 조정 |
+| GameRequestBridgeComponent | Component | Player Entity | Server/Client | RPC |
+| PlayerCoreDataComponent | Component | Player Entity | ServerOnly/Target | stable key PlayerCore |
+| CharacterDataComponent | Component | Player Entity | ServerOnly/Target | stable key Characters, M1 고정 3명 |
+| PlayerInventoryComponent | Component | Player Entity | ServerOnly/Target | Post-M1 stable key Inventory |
+| PlayerResourceComponent | Component | Player Entity | ServerOnly/Target | stable key Resources, M1 재화 1종 |
+| SquadDataComponent | Component | Player Entity | ServerOnly/Target | stable key Squads, M1 소대 1개 |
+| PendingJobComponent | Component | Player Entity | ServerOnly/Target | Post-M1 stable key PendingJobs |
+| PlayerRunStateComponent | Component | Player Entity | ServerOnly/Target | M1 ActiveRun 소유 |
+| DungeonRunServiceLogic | Logic | World session | ServerOnly | ProfileCode + runId registry, 20Hz headless |
+| DungeonRunControllerComponent | Component | Instance map root | ServerOnly | Post-M1 live 표현만 |
+| DungeonCombatControllerComponent | Component | Instance map root | ServerOnly | Post-M1 live combat |
+| CombatantComponent | Component | actor | ServerOnly/Sync | Post-M1 transient |
+| DungeonAttackComponent | Attack derived | actor | native override | Post-M1 Attack |
+| DungeonHitComponent | Hit derived | actor | native override | Post-M1 Hit |
+| StatusEffectComponent | Component | actor | ServerOnly/Sync | Post-M1 transient |
+| ProjectileComponent | Component | projectile | ServerOnly | Post-M1 transient |
+| RunAiLogic | Logic | World session | ServerOnly | Post-M1 auto pure |
+| CombatFormulaLogic | Logic | World session | ServerOnly | pure |
+| SettlementCoordinatorComponent | Component | Player Entity | ServerOnly | Settlement:* |
+| NavigationUILogic | Logic | Client | ClientOnly | UI |
+| DungeonUILogic | Logic | Client | ClientOnly | node graph |
+| CombatUILogic | Logic | Client | ClientOnly | HUD/cue |
+| ReplayDirectorLogic | Logic | Client | ClientOnly | playback |
+| OperationResultData | Struct | value | n/a | RPC result |
+| RunSnapshotData | Struct/table | value | ServerOnly | stable key ActiveRun |
+| RunResultDraftData | Struct/table | value | ServerOnly | settlement input |
+| RewardCargoData | Struct/table | value | ServerOnly | transient |
+| RunStateChangedEvent | Event | runtime | ServerOnly | instance |
+| CombatCueEvent | Event/table | runtime/client | bridge | compact cue |
+
+## 25. RPC catalog
+
+| M1 요청 | Server 처리 |
+|---|---|
+| RequestLoad | load gate를 통과한 서버 cache 반환, 반복 DataStorage read 금지 |
+| RequestSetSquad | 고정 3명·소대 1개·expectedSquadVersion 검증 |
+| RequestStartRun | M1 3노드 snapshot, server runId, NPC 상대 생성 |
+| RequestChooseNode | ProfileCode + runId 소유권·expectedVersion 검증 후 headless 진행 |
+| RequestClaimResult | FINISHED_UNCLAIMED 상태에서 재화 1종 idempotent 적용 |
+
+모든 mutation은 clientActionId를, Run mutation은 expectedVersion을 포함한다. 응답은 요청한 Player에만 전달하며 code, messageKey, payloadJson, currentVersion을 포함한다. 그 밖의 scout/growth/equipment/auto/live RPC는 Post-M1이다.
+
+## 26. Event catalog
+
+### 26.1 Exploration event
+
+- run.started
+- run.tick_advanced
+- party.gauge_changed
+- party.moved
+- party.waited
+- party.scouted
+- trace.created
+- trace.removed
+- node.resource_harvested
+- node.trap_resolved
+- node.event_choice_resolved
+- rest.performed
+- escape.port_opened
+- escape.port_consumed
+- encounter.opened
+- encounter.choice
+- encounter.resolved
+- alliance.activated
+- alliance.expired
+- dungeon.collapse_triggered
+- dungeon.closure_warning
+- boss.combat_started
+- boss.defeated
+- party.escaped
+- party.retired
+- run.finished
+
+### 26.2 Combat event
+
+- combat.started
+- combatant.spawned
+- combatant.moved
+- action.selected
+- cast.started
+- attack.released
+- projectile.spawned
+- projectile.hit
+- attack.evaded
+- damage.applied
+- heal.applied
+- shield.added
+- shield.absorbed
+- status.applied
+- status.refreshed
+- status.expired
+- action.cancelled
+- combatant.died
+- combat.ended
+
+payload에는 scalar ID와 작은 값만 넣는다. 매 tick position 전체, Entity reference, function, Component, localized sentence는 넣지 않는다.
+
+## 27. 저장 JSON 예시
+
+### 27.1 ActiveRun
+
+M1 payload는 ownerProfileCode를 포함하고 서버가 PlayerComponent.ProfileCode와 일치하는지 검사한다. 아래는 Post-M1까지 확장 가능한 shape 예시이며, M1의 nodeId와 knowledge는 N01~N03 범위로 제한한다.
+
+~~~json
+{
+  "schemaVersion": 1,
+  "version": 12,
+  "runId": "4db0...",
+  "mode": "MANUAL",
+  "state": "ACTIVE_WAITING_INPUT",
+  "simRuleVersion": "sim-1",
+  "balanceVersion": "balance-1",
+  "tick": 184,
+  "rng": {"version": 1, "state": 38192841, "drawIndex": 17},
+  "party": {
+    "nodeId": "N-12",
+    "supply": 76,
+    "knowledge": ["N-01", "N-04", "N-12"]
+  },
+  "pendingChoice": null,
+  "updatedAtUtcMs": 1783651200000
+}
+~~~
+
+### 27.2 PendingJob
+
+~~~json
+{
+  "schemaVersion": 1,
+  "jobs": [
+    {
+      "jobId": "job-...",
+      "type": "SCOUT",
+      "state": "RUNNING",
+      "startedAtUtcMs": 1783651200000,
+      "completeAtUtcMs": 1783654800000,
+      "resultSnapshot": {"candidateKey": "scout-result-17"},
+      "costSnapshot": {"gold": 500}
+    }
+  ]
+}
+~~~
+
+### 27.3 Error response
+
+~~~json
+{
+  "ok": false,
+  "code": "RUN_VERSION_STALE",
+  "messageKey": "error.run_version_stale",
+  "details": {"expected": 11, "current": 12},
+  "currentVersion": 12
+}
+~~~
+
+## 28. 공식 package 적용 결정
+
+| package | 결정 | 보강 |
+|---|---|---|
+| PlayerData | 저장 기반 우선 후보 | generation snapshot, partial success |
+| Inventory | 인벤토리·장착 기반 후보 | 다중 캐릭터 binding |
+| Resource | 재화·충전 기반 후보 | operation id |
+| DropTableResolver | drop 기반 후보 | ServerOnly, custom PRNG adapter |
+| GameEvent | 전역 일정이 필요할 때 검토 | core scheduler 대체 아님 |
+| RecycleScrollView | 대형 목록에서 검토 | graph에는 사용하지 않음 |
+| Mail | overflow 요구가 확정될 때 검토 | MVP 기본 의존 아님 |
+
+package를 설치하기 전 README, component 충돌, 저장 key, authority를 검토한다.
+
+## 29. 기존 0~105절 변환 추적
+
+아래 표는 기존 문서의 모든 절이 이 개정본 어디로 이동했는지 보여 준다.
+
+| 기존 절 | MSW 개정 위치·결정 |
+|---:|---|
+| 0 | §0 목적·근거·MSW 범위 |
+| 1 | §4 단일 MSW 프로젝트 아키텍처 |
+| 2 | §4·§6 UI→Bridge→Server context |
+| 3 | §2·§4 ExecSpace 계층 |
+| 4 | §3·§24 feature script map |
+| 5 | §1 Room + §10 lazy job |
+| 6 | §4.1 ownership와 signal |
+| 7 | §4·§12~16 명시적 handler/state/pipeline |
+| 8 | §3 RootDesk/map/ui 구조 |
+| 9 | §5 mLua type/fixed-point/result/time |
+| 10 | §5.4 custom integer PRNG |
+| 11 | §6 RPC command framework |
+| 12 | §6.4 runtime/client/durable event 분류 |
+| 13 | §18 compact replay |
+| 14 | §4.1 Component-owned state와 저장 Struct |
+| 15 | §11.1 resource |
+| 16 | §11.2 character/growth |
+| 17 | §11.3 inventory/equipment |
+| 18 | §11.4 squad |
+| 19 | §10·§11.5 scout/coach/job |
+| 20 | §7 UserDataSet catalog |
+| 21 | §12.1 RunSnapshot |
+| 22 | §12.2 Run authority state |
+| 23 | §12.4 Run command |
+| 24 | §12.3 guarded state machine |
+| 25 | §12.5 budgeted AdvanceUntilStop |
+| 26 | §12.6 node handler |
+| 27 | §12.7 encounter/retreat/alliance |
+| 28 | §12.8 knowledge/trace/scout |
+| 29 | §12.9 environment pipeline |
+| 30 | §13 Run AI |
+| 31 | §14.1 live/headless combat boundary |
+| 32 | §14.2 combat Entity/Component |
+| 33 | §14.3 step order/budget |
+| 34 | §14.5 target rule |
+| 35 | §14.6 AIComponent/BT |
+| 36 | §14.7 DataSet effect handler |
+| 37 | §14.8 damage pipeline |
+| 38 | §14.9 custom status/shield |
+| 39 | §14.10 bodyless projectile |
+| 40 | §18·§26 compact combat event |
+| 41 | §15 reward boundary |
+| 42 | §15.1 DropTableResolver/DataSet |
+| 43 | §15.2 RewardCargo |
+| 44 | §15.3 boss contribution |
+| 45 | §15.2 RunResultDraft |
+| 46 | §9·§16 per-user CAS settlement |
+| 47 | §15.4 XP/level-up |
+| 48 | §10·§15.5 injury/treatment/promotion |
+| 49 | §15.6 localized report fact |
+| 50 | §10 deadline lazy evaluation |
+| 51 | §6 Bridge command/query boundary |
+| 52 | §25 request methods |
+| 53 | §25 RPC mapping |
+| 54 | §4 architecture sequence |
+| 55 | §5.2·§6 result/error/delta |
+| 56 | §9 idempotency |
+| 57 | §8.5 CAS concurrency |
+| 58 | §8 PlayerDBManager, no generic repository |
+| 59 | §8.2 key schema, no relational schema |
+| 60 | §18 compact summary, no runtime blob |
+| 61 | §6.4 durable pending action, no worker outbox |
+| 62 | §17 ClientOnly UI architecture |
+| 63 | §17.2 screen state |
+| 64 | §17 UI Logic + UUID binding |
+| 65 | §17.2 client cache/render |
+| 66 | §6 mLua RPC networking |
+| 67 | §7 DataSet snapshot/version |
+| 68 | §17.4 node graph |
+| 69 | §18 ReplayDirectorLogic |
+| 70 | §18.2 Entity/GridView reuse |
+| 71 | §17 popup/toast/modal |
+| 72 | §7.2·§17.5 localization/accessibility |
+| 73 | §19 threat model |
+| 74 | §2.3·§6 validation/rate limit |
+| 75 | §20 MSW logs/profiler |
+| 76 | §20.2 Entity/RPC/Sync/DataStorage budget |
+| 77 | §21 state/checkpoint recovery |
+| 78 | §22 MSW test layers |
+| 79 | §3·§30 static architecture review |
+| 80 | §22.3 value/domain invariant tests |
+| 81 | §22.3 table-driven/property cases |
+| 82 | §5.4·§22 determinism scope |
+| 83 | §18·§22 compact golden event |
+| 84 | §14·§22 combat tests |
+| 85 | §12·§22 exploration tests |
+| 86 | §13·§22 AI score/path tests |
+| 87 | §11·§15·§22 economy/growth tests |
+| 88 | §6·§25 RPC contract tests |
+| 89 | §8 DataStorage integration tests |
+| 90 | §17 UI state/click/cleanup tests |
+| 91 | §22 Maker-only chunked simulation |
+| 92 | §20·§22 Private Release soak/profiler |
+| 93 | §21 storage/CAS/Room fault scenarios |
+| 94 | §23 MSW implementation phases |
+| 95 | §13 AI work units |
+| 96 | §32 Definition of Done |
+| 97 | §24 script/data catalog |
+| 98 | §12.4·§25 command/RPC catalog |
+| 99 | §26 custom/compact event catalog |
+| 100 | §10·§12.3·§14.4·§16 state machines |
+| 101 | §27 DataStorage/RPC JSON |
+| 102 | §31 requirements trace |
+| 103 | §30 forbidden patterns/review |
+| 104 | §33 implementation assistant prompt |
+| 105 | §34 final acceptance |
+
+## 30. 금지 pattern과 review checklist
+
+### 30.1 반드시 거부
+
+- UI Entity의 Server, ServerOnly, Multicast, @Sync
+- Server method에서 UI Entity 직접 접근
+- RPC 인수 any
+- frame/tick마다 RPC
+- frame/tick마다 DataStorage
+- @Logic의 self.Entity
+- @Logic의 OnMapEnter/OnMapLeave
+- UI 숨김에 Visible 사용
+- 해제하지 않은 Event/Timer/Tween
+- @Sync 남용
+- client 계산 damage/reward 신뢰
+- DataStorage load 실패 후 save
+- raw .ui/.model/.map 편집
+- .codeblock, Global, Environment 수정
+- 정렬되지 않은 pairs() 결과 의존
+- 영구 deadline에 ServerElapsedSeconds 사용
+- SpawnByModelId parent nil
+- 빈 SpriteRUID
+- Attack→Hit 우회 HP 차감
+- 서로 다른 UserDataStorage의 ACID 주장
+- SharedMemory를 durable DB/lock으로 사용
+- Room/WorldInstance event를 durable bus로 사용
+- full replay를 DataStorage에 무제한 저장
+- server에서 localized sentence 생성
+
+### 30.2 review
+
+- target TileMapMode와 Body가 맞는가
+- world unit으로 좌표를 계산했는가
+- script 수명에 맞는 Logic/Component인가
+- 모든 mutation이 sender/ownership/state/version을 검증하는가
+- rate limit이 있는가
+- DataStorage errorCode와 successKeys를 처리하는가
+- dirty generation race를 막는가
+- load gate가 있는가
+- transaction key가 20개 이하인가
+- CAS payload가 50KB 미만인가
+- static data가 DataSet에 있는가
+- locale은 ClientOnly인가
+- Event/Timer handler가 정리되는가
+- Builder와 refresh를 사용했는가
+- positive runtime log가 있는가
+
+## 31. 요구사항 추적
+
+| M1 기획 기준 | MSW 구현 | 검증 |
+|---|---|---|
+| 서버 권위 | ExecSpace + Player Bridge | sender·ownership tamper |
+| 고정 캐릭터 3명 | Characters payload | first login default |
+| 소대 1개·3명 | Squads payload | eligibility |
+| Start→Monster→Exit | UserDataSet | 3 node·2 edge validator |
+| NPC 몬스터 1종 | headless snapshot | 실제 User Entity 0 |
+| 20Hz/18 unit combat | pure headless engine | same seed step golden |
+| Client replay | bounded cue + ReplayDirector | 재생 속도가 결과 불변 |
+| 재화 1종 정산 | Resources + AppliedOps | duplicate claim no-op |
+| 사용자별 Run | PlayerRunState/ProfileCode+runId | 동시 사용자 미혼합 |
+| version concurrency | expectedVersion/UpdateAndWait | stale no mutation |
+| M1 UI 4개 | UIBuilder + Bridge | Home→Result E2E |
+
+스킬 56개, 장비 52종, 몬스터 32종, 이벤트 18종, 21노드·8팀, 자동 탐험, 스카우트·교관·치료·승급, 전체 17개 UI, native live 전투는 Post-M1 요구사항으로 추적한다.
+
+## 32. Definition of Done
+
+- .mlua가 feature folder 아래 있다.
+- .codeblock을 직접 수정하지 않았다.
+- Global/Environment를 수정하지 않았다.
+- .map/.model/.ui를 Builder로 변경했다.
+- map01의 MapleTile/Rigidbody 규칙을 지켰다.
+- Spawn parent가 유효하다.
+- SpriteRUID가 비어 있지 않다.
+- UI access method가 ClientOnly다.
+- mutation마다 sender/ownership/state/version/rate limit을 검증한다.
+- DataStorage error/Credit/partial success를 처리한다.
+- migration/load gate/dirty generation이 있다.
+- locale key 누락이 없다.
+- Event/Timer/Tween을 정리한다.
+- M1 headless 전투가 20Hz step·동일 seed 결정성·bounded replay를 통과한다.
+- M1 상대가 서버 NPC뿐이며 두 사용자의 Run 상태가 섞이지 않는다.
+- Post-M1 live 전투를 구현한 경우에만 Attack→Hit→HitEvent를 통과한다.
+- Maker와 Private Release에서 저장을 검증한다.
+- profiler 예산을 확인한다.
+- refresh/build/play/positive logs/stop을 통과한다.
+
+## 33. 구현 보조 AI 기준 prompt
+
+~~~text
+이 프로젝트는 MapleStory Worlds 프로젝트다.
+
+매 turn:
+1. msw-general을 먼저 로드한다.
+2. msw-ui-system을 다음으로 로드한다.
+3. platform, workspace, entity, authoring reference를 전부 읽는다.
+4. 실제 map의 TileMapMode를 확인하고 matching platform reference를 읽는다.
+5. 요청 domain skill과 required reference를 읽는다.
+6. standard system이면 MSWPackages를 먼저 확인한다.
+7. exact API는 Maker MCP와 NativeScripts에서 확인한다.
+8. .model/.map/.ui는 Builder로만 변경한다.
+9. .codeblock, Global, Environment는 수정하지 않는다.
+10. refresh/build/play/runtime positive logs/stop으로 검증한다.
+
+권위 계산은 ServerOnly다.
+UI는 ClientOnly다.
+UI의 요청은 Player/World Bridge의 Server method로 보낸다.
+DataStorage는 load/cache/dirty/batch/CAS 규칙을 따른다.
+SpawnByModelId parent는 nil이 아니다.
+~~~
+
+## 34. 최종 합격 조건
+
+다음 질문에 모두 예라고 답할 수 있어야 한다.
+
+1. 실제 map01의 MapleTile/Body/Foothold 규칙을 따르는가?
+2. UI와 권위 상태가 분리되어 있는가?
+3. 모든 Client mutation이 Player Bridge를 통과하는가?
+4. senderUserId와 ownership을 서버가 검증하는가?
+5. M1 전투가 ServerOnly 20Hz headless 판정인가?
+6. Client replay가 권위 결과를 바꾸지 않는가?
+7. M1 상대가 서버 NPC뿐인가?
+8. deterministic 보장의 범위를 pure core로 제한했는가?
+9. PlayerData가 load gate와 generation save를 사용하는가?
+10. logout save가 UserLeaveEvent의 Wait 호출로 끝나는가?
+11. 정산이 per-user CAS saga로 재개 가능한가?
+12. 여러 사용자 ACID를 주장하지 않는가?
+13. Run이 Player Entity 또는 ProfileCode + runId registry에 귀속되는가?
+14. 공유 Static map-root에 사용자별 Run 상태가 없는가?
+15. static balance가 UserDataSet에 있는가?
+16. server가 locale 문장을 만들지 않는가?
+17. replay가 compact/bounded한가?
+18. Builder/refresh workflow를 지키는가?
+19. Maker/Private Release positive log가 있는가?
+20. profiler와 DataStorage Credit 예산을 통과하는가?
+
+## 35. 공식 근거
+
+### 35.1 Native API
+
+아래 선언을 본 문서와 교차 확인했다.
+
+- Environment/NativeScripts/Service/DataStorageService.d.mlua
+- Environment/NativeScripts/Misc/UserDataStorage.d.mlua
+- Environment/NativeScripts/Misc/GlobalDataStorage.d.mlua
+- Environment/NativeScripts/Misc/SortableDataStorage.d.mlua
+- Environment/NativeScripts/Service/RoomService.d.mlua
+- Environment/NativeScripts/Service/WorldInstanceService.d.mlua
+- Environment/NativeScripts/Service/TimerService.d.mlua
+- Environment/NativeScripts/Misc/DateTime.d.mlua
+- Environment/NativeScripts/Service/RateLimitService.d.mlua
+- Environment/NativeScripts/Service/HttpService.d.mlua
+- Environment/NativeScripts/Service/DataService.d.mlua
+- Environment/NativeScripts/Service/LocalizationService.d.mlua
+- Environment/NativeScripts/Service/SpawnService.d.mlua
+- Environment/NativeScripts/Component/PlayerComponent.d.mlua
+- Environment/NativeScripts/Component/AttackComponent.d.mlua
+- Environment/NativeScripts/Component/HitComponent.d.mlua
+- Environment/NativeScripts/Component/AIComponent.d.mlua
+- Environment/NativeScripts/Event/HitEvent.d.mlua
+
+### 35.2 공식 package
+
+- PlayerData: https://github.com/MSW-Git/MSWPackages/tree/main/player-data-package
+- Inventory: https://github.com/MSW-Git/MSWPackages/tree/main/inventory-package
+- Resource: https://github.com/MSW-Git/MSWPackages/tree/main/resource-package
+- DropTableResolver: https://github.com/MSW-Git/MSWPackages/tree/main/droptable-resolver-package
+- GameEvent: https://github.com/MSW-Git/MSWPackages/tree/main/game-event-package
+- RecycleScrollView: https://github.com/MSW-Git/MSWPackages/tree/main/recyclescrollview-package
+
+### 35.3 운영 원칙
+
+- exact API/member는 구현 turn마다 다시 검색한다.
+- package는 README와 충돌 검토 뒤 통합한다.
+- 문서 수정만으로 runtime 동작을 주장하지 않는다.
+- 실제 구현의 최종 증거는 Maker MCP play/log와 Private Release 검증이다.

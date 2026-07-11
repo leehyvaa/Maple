@@ -112,6 +112,7 @@
 | `HEAL_PER_INT` | 3 |
 | `RANDOM_DAMAGE_MIN` | 0.9 |
 | `RANDOM_DAMAGE_MAX` | 1.1 |
+| `CRITICAL_DAMAGE_MULTIPLIER` | 1.50 |
 | `AGI_EVASION_PER_POINT` | 0.4% |
 | `AGI_EVASION_CAP` | 15% |
 | `FINAL_EVASION_CAP` | 30% |
@@ -123,6 +124,27 @@
 | `STATUS_EFFECT_TYPES` | 기절/마나봉인/약화/취약/둔화 |
 | `STATUS_DEFENSE_MODE` | 지속시간 감소 |
 | `STATUS_DURATION_REDUCTION_CAP` | 80% |
+| `WEAKEN_DEFAULT` | 주는 피해 -15% |
+| `VULNERABLE_DEFAULT` | 받는 피해 +15% |
+| `SLOW_DEFAULT` | 이동속도·평타속도 -20% |
+| `STUN_DEFAULT` | 1.0초 |
+| `MANA_SEAL_DEFAULT` | 3.0초 |
+| `SHIELD_CAP` | 대상 최대 HP의 40% |
+| `COMBAT_ARENA_LENGTH` | 18.0 unit |
+| `COMBAT_FIXED_STEP_HZ` | 20 Hz |
+| `COMBAT_FIXED_STEP_SEC` | 0.05초 |
+| `COMBAT_BASE_MOVE_SPEED` | 2.5 unit/sec |
+| `COMBAT_ALLY_ANCHOR_X` | 2.0 |
+| `COMBAT_ENEMY_ANCHOR_X` | 16.0 |
+| `COMBAT_FORMATION_SPACING` | 1.2 unit |
+| `BASIC_ATTACK_WINDUP_SEC` | 0.25초 |
+| `ACTIVE_SKILL_DEFAULT_CAST_SEC` | 0.35초 |
+| `ACTIVE_SKILL_DEFAULT_RECOVERY_SEC` | 0.20초 |
+| `PHYSICAL_PROJECTILE_SPEED` | 12.0 unit/sec |
+| `MAGIC_PROJECTILE_SPEED` | 10.0 unit/sec |
+| `NORMAL_COMBAT_TIMEOUT_SEC` | 90초 |
+| `BOSS_COMBAT_TIMEOUT_SEC` | 180초 |
+| `SAME_LEVEL_WEAPON_DPS_VARIANCE_MAX` | 15% |
 
 ## 보스전
 
@@ -135,6 +157,7 @@
 | `BOSS_HEAL_CONTRIBUTION_WEIGHT` | 30% |
 | `BOSS_REWARD_MIN_CONTRIBUTION` | 10% |
 | `BOSS_FAIL_RESOURCE_KEEP_RATE` | 30% |
+| `BOSS_ZERO_CATEGORY_POLICY` | 합계 0 카테고리 제거 후 비례 재분배 |
 
 ## 던전/소대
 
@@ -148,6 +171,13 @@
 | `NORMAL_NODE_OVERFLOW_SUPPLY_COST` | 5 |
 | `RETREAT_SUCCESS_EXTRA_SUPPLY_COST` | 5 |
 
+| 던전 등급 | 권장 소대 전투력 | 기본 폐쇄 턴 | 자동 탐험 완료 대기 |
+|-----------|-----------------:|---------------:|----------------------:|
+| 하급 | 1,500~2,600 | 60턴 | 4시간 |
+| 중급 | 2,600~4,300 | 65턴 | 6시간 |
+| 상급 | 4,300~6,200 | 70턴 | 8시간 |
+| 최상급 | 6,200~8,500 | 75턴 | 12시간 |
+
 ## 탐험 스탯 판정
 
 ### 공통 판정
@@ -158,6 +188,9 @@
 | `EXPLORATION_CHECK_STAT_DIFF_RATE` | 스탯 차이 1당 4%p |
 | `EXPLORATION_CHECK_MIN_SUCCESS` | 10% |
 | `EXPLORATION_CHECK_MAX_SUCCESS` | 95% |
+| `EXPLORATION_MAJOR_FAIL_NORMAL_ROLL` | 100 |
+| `EXPLORATION_MAJOR_FAIL_SPECIAL_ROLL_MIN` | 98 |
+| `EXPLORATION_MAJOR_FAIL_REQUIRES_FAILURE` | true |
 | `RUINS_REQUIRED_STAT_RATE_MOD` | +15% |
 | `REQUIRED_STAT_LOW_DUNGEON` | 10 |
 | `REQUIRED_STAT_MID_DUNGEON` | 15 |
@@ -187,7 +220,7 @@
 | `PARTY_LUCK_BASELINE` | 3 |
 | `LUCK_BONUS_PER_POINT` | 0.75% |
 | `LUCK_BONUS_MAX` | 75% |
-| `RARE_REWARD_FINAL_RATE_MAX` | 30% |
+| `LUCK_MAX_ADDED_RATE_PP` | 15%p |
 | `EXTRA_RESOURCE_RATE_PER_LUCK` | 0.5% |
 | `EXTRA_RESOURCE_RATE_MAX` | 50% |
 | `LUCK_APPLICATIONS_PER_REWARD_FLOW` | 1회 |
@@ -226,6 +259,27 @@
 | `INJURY_RATE_TIMEOUT` | 50% |
 | `SUPPLY_DEPLETION_2_INJURY_RATE_MOD` | +10%p |
 
+### 부상 심각도
+
+| 원인 | 경상 | 중상 |
+|------|-----:|-----:|
+| 함정/미니게임 큰 실패 | 90% | 10% |
+| 파티 조우 패배 | 75% | 25% |
+| 비상 탈출 | 70% | 30% |
+| 보급 고갈 | 60% | 40% |
+| 보스 실패 | 45% | 55% |
+| 던전 폐쇄 | 40% | 60% |
+
+## 보상 충전
+
+| 키 | 값 |
+|----|---:|
+| `REWARD_CHARGE_MAX` | 4 |
+| `REWARD_CHARGE_REGEN_SEC` | 21,600초(6시간) |
+| `REWARDED_RUN_CHARGE_COST` | 1 |
+| `PRACTICE_RUN_PERSISTENT_REWARD_RATE` | 0% |
+| `AUTO_SLOT_BONUS_AFFECTS_CHARGE` | false |
+
 ## 보급품
 
 | 키 | 값 |
@@ -237,6 +291,7 @@
 | `MOVE_COST_NORMAL` | 10 |
 | `REST_NODE_SUPPLY_GAIN` | 40 |
 | `SUPPLY_DEPLETION_RETIRE_COUNT` | 4 |
+| `SUPPLY_RETIRE_RESOURCE_KEEP_RATE` | 50% |
 | `SUPPLY_DEPLETION_1_COMBAT_MOD` | -10% |
 | `SUPPLY_DEPLETION_2_COMBAT_MOD` | -20% |
 | `SUPPLY_DEPLETION_3_COMBAT_MOD` | -30% |
@@ -266,7 +321,10 @@
 
 | 키 | 값 |
 |----|---:|
-| `REST_PORT_OPEN_TURN` | 10 |
+| `REST_PORT_OPEN_TURN_LOW` | 20 |
+| `REST_PORT_OPEN_TURN_MID` | 22 |
+| `REST_PORT_OPEN_TURN_HIGH` | 24 |
+| `REST_PORT_OPEN_TURN_TOP` | 26 |
 | `EMERGENCY_ESCAPE_RESOURCE_KEEP_RATE` | 50% |
 | `TIMEOUT_RESOURCE_KEEP_RATE` | 30% |
 | `CLOSURE_WARNING_TURN_BEFORE` | 10 |
@@ -290,3 +348,80 @@
 | `UNDERWATER_POST_COMBAT_SUPPLY_COST` | +5 |
 | `UNDERWATER_FIRE_SKILL_MOD` | -20% |
 | `UNDERWATER_ELECTRIC_ICE_SKILL_MOD` | +10% |
+## 구현 데이터 버전
+
+| 키 | 값 | 설명 |
+|----|----|------|
+| `BALANCE_VERSION` | `BALANCE_0.2.0` | 구현 피드백 반영 첫 playable 기준 |
+| `MASTER_DATA_SCHEMA_VERSION` | `1.1.0` | 외부 풀 분리 및 런타임 계약 반영 |
+| `RUNTIME_CONTRACT_VERSION` | `RUNTIME_CONTRACT_1.0.0` | 부록 17 전투·수동 진행 계약 |
+
+실제 표 데이터는 부록 12~15를 기준으로 하며, 탐험 스냅샷에는 사용한 밸런스·마스터 버전을 저장합니다.
+
+---
+## 구현 밸런스 검증 목표와 조정 순서
+
+### 최초 테스트 합격 기준
+
+| 항목 | 목표 범위 | 범위 밖일 때 우선 조정 |
+| --- | --- | --- |
+| 시작 소대 하급 정상 종료율(참고 합계) | 75~85% | 이 값만으로 원인을 판단하거나 수치를 조정하지 않음 |
+| 안전 AI 종료 경로 분해 | 정식 포트/비상/중앙 게이트/보스 직접/리타이어 각각 집계 | 이 분해 지표로 몬스터 공격력 → 파밍 위험 → AI 탈출 점수 순 조정 |
+| 시작 소대 첫 탐험 후 평균 레벨 | Lv2.5~3.2 | 하급 평균 자원량 또는 Lv1~3 XP |
+| 0승급 Lv10 도달 | 하급 보스 포함 9~12회 | 기본 XP 곡선 마지막 3구간 |
+| 하급 보스 Lv1 시작 소대 승률 | 10~25% | 보스 HP/패턴. 첫 탐험 보스 강행 방지 |
+| 하급 보스 Lv4~5 적정 장비 승률 | 55~70% | 보스 HP와 광역 계수 |
+| 안전 탈출 AI 리타이어율 | 5~12% | 강제 생존 임계값/경로 비용 |
+| 보스 사냥 AI 보스 도달률 | 45~65% | 보스 점수/근접 기준 |
+| 외곽 파밍 AI 보스 진입률 | 5% 이하 | 중심·보스 페널티 |
+| 일반 스킬 첫 획득 | 0승급 Lv3까지 100% | 보호 규칙 정상 적용 |
+| 한 캐릭터 전체 생애 일반 스킬 제안 | 11~15개 | 획득률·실패 보정 |
+| 경상 발생률/성공 탐험 | 캐릭터당 3~8% | 원인별 부상률/체력 저항 |
+| 중상 발생률/성공 탐험 | 캐릭터당 0.5~2% | 패배·보스 실패 비중 |
+| 7일 주요 재화 순저축률 | 8~20% | 비용보다 먼저 과다 드롭 원인 확인 |
+| 수동 탐험 평균 보상 우위 | 자동 대비 5~15% | 미니게임 배율·위험 선택 보상 |
+| 같은 레벨 무속성 무기 30초 평타 DPS 편차 | 15% 이하 | 무기 기본 공격력 우선 조정 |
+| 지속 가능한 정상 보상 탐험 공급 | 계정당 하루 4회 | 충전 회복/중복 소비 원장 확인 |
+| 2차 승급 인장 6개 | 중급 보스 약 9~14회 | 40% 드롭과 2실패 보호 확인 |
+| 3차 승급 초월 핵 3개 | 상급 보스 약 14~20회 | 12% 드롭과 7실패 보호 확인 |
+
+
+### 조정 금지 원칙
+
+- 매칭 전투력을 실제 승률 공식으로 사용하지 않습니다.
+- 자동 탐험만 별도 간이 전투식을 만들지 않습니다.
+- 경제가 부족하다고 레벨업에 추가 재화 비용을 붙이지 않습니다.
+- 최상급 스킬 확률을 올리는 대신 상급 스킬과 장비·교관 조합이 충분히 경쟁력 있게 유지되어야 합니다.
+- 손실률이 높을 때 정상 탈출 보너스를 새로 추가하지 말고, AI 판단·맵 경로·보급·몬스터 난이도를 먼저 조정합니다.
+- 장비에 모든 속성 저항을 추가하지 않습니다.
+
+### 설정 키 추가 목록
+
+```text
+BASE_LEVEL_XP_TABLE
+SKILL_STONE_EXP_TABLE
+EQUIPMENT_EXP_TABLE
+BOSS_EXP_TABLE
+GENERAL_SKILL_RATE_BY_TARGET_LEVEL
+GENERAL_SKILL_GRADE_RATE_BY_PROMOTION
+GENERAL_SKILL_FAIL_STREAK_BONUS
+SUPPLY_RETIRE_RESOURCE_KEEP_RATE = 0.50
+CRITICAL_DAMAGE_MULTIPLIER = 1.50
+AI_NODE_BASE_VALUES
+AI_DIRECTIVE_NODE_MODIFIERS
+AI_PATH_SUPPLY_WEIGHT = 1.2
+AI_PATH_TIME_WEIGHT = 1.5
+AI_SCORE_TIE_EPSILON = 1.0
+BOSS_RECOMMENDED_POWER_BY_GRADE
+REWARD_CHARGE_MAX = 4
+REWARD_CHARGE_REGEN_SEC = 21600
+LUCK_MAX_ADDED_RATE_PP = 15
+REST_PORT_OPEN_TURN_BY_GRADE
+INJURY_SEVERITY_RATE_BY_CAUSE
+MONSTER_REPEAT_CLEAR_REWARD_RATE = 0.25
+EQUIPMENT_TEMPLATE_POWER_SCORE
+TREATMENT_TIME_AND_COST_TABLE
+PROMOTION_COST_TABLE
+ENGRAVING_SCROLL_TABLE
+DAILY_ECONOMY_TARGETS
+```

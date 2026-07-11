@@ -1,167 +1,337 @@
-# 부록 02. DB 테이블 명세
+# 부록 02. MSW 플레이어 저장 명세
 
-> 관련 본문: `2.2 유저 데이터 DB 구조`, `4. 캐릭터 시스템`, `5. 캐릭터 획득 · 육성 시스템`, `6.3 자동 탐험`, `6.4 수동 탐험`
+> **기술 구현 최우선 계약:** [부록 18. Technical Design Document](18_Technical_Design_Document.md)
+>
+> 이 문서는 부록 18의 플레이어 영구 저장 규칙을 M1 구현 단위로 구체화한다. 다른 기획 문서, 기존 DB 표, master 또는 schemas 파일과 충돌하면 **부록 18을 우선**한다.
 
-이 문서는 구현용 데이터베이스 초안입니다. 실제 DBMS에 맞춰 타입명은 조정할 수 있지만, 저장해야 하는 정보의 경계는 이 문서를 기준으로 합니다.
+## 1. 범위와 최종 결정
 
-## 공통 규칙
+M1은 별도 DBMS, 관계형 테이블, ORM, SQL, Blob 저장소를 사용하지 않는다. 플레이어 영구 데이터는 MSW 서버에서 다음 컨테이너를 통해 저장한다.
 
-- 모든 주요 테이블은 `id`, `created_at`, `updated_at`을 가집니다.
-- 보상, 경험치, 부상, 탐험 결과에 영향을 주는 데이터는 서버 DB 또는 서버가 통제하는 저장소에 저장합니다.
-- 유저 로컬 PC는 화면 표시와 입력용 임시 상태만 가질 수 있습니다.
-- 스냅샷/리플레이처럼 크기가 커질 수 있는 데이터는 초기에는 DB JSON/Blob, 규모가 커지면 오브젝트 스토리지에 저장하고 DB에는 `storage_key`만 둡니다.
+~~~lua
+local profileCode = self.Entity.PlayerComponent.ProfileCode
+local storage = _DataStorageService:GetUserDataStorage(profileCode)
+~~~
 
-## 계정/탐험대
+- **ProfileCode**가 플레이어 저장 컨테이너의 식별자다.
+- UserId는 현재 접속자 검증에만 사용하고 저장 컨테이너 key로 다시 넣지 않는다.
+- DataStorage 호출은 모두 **@ExecSpace("ServerOnly")** 영역에서 수행한다.
+- UI와 Client는 저장소를 직접 읽거나 쓰지 않는다.
+- 정적 밸런스·캐릭터 템플릿·던전 그래프는 UserDataSet과 CSV에서 읽고, 플레이어 저장에는 해당 ID와 시작 시점 snapshot만 기록한다.
+- JSON 인코딩과 디코딩은 **_HttpService:JSONEncode / JSONDecode**를 사용한다.
+- Component 자체를 직렬화하지 않고 저장 전용 @Struct 또는 순수 table로 변환한다.
 
-| 테이블 | 주요 컬럼 | 설명 |
-|--------|-----------|------|
-| `users` | `id`, `display_name`, `created_at`, `last_login_at`, `status` | 유저 계정 |
-| `expeditions` | `id`, `user_id`, `name`, `level`, `current_alliance_id` | 유저 개인 단위인 탐험대 |
-| `user_resources` | `user_id`, `resource_type`, `amount` | 캐릭터 성장 재화, 탐험대 성장 재화, 거점 꾸미기 재화, 연맹 공헌 재화 등 |
-| `expedition_progress` | `expedition_id`, `key`, `value_json` | 튜토리얼, 해금 상태, 계정 단위 진행도 |
+## 2. Stable key 원칙
 
-## 캐릭터
+DataStorage key 이름에는 schema 버전을 넣지 않는다. key는 서비스 기간 동안 안정적으로 유지하고, 버전은 payload 내부의 **schemaVersion**으로 관리한다.
 
-| 테이블 | 주요 컬럼 | 설명 |
-|--------|-----------|------|
-| `characters` | `id`, `user_id`, `name`, `role_label`, `potential`, `ability`, `level`, `exp`, `promotion_count`, `injury_state`, `personality_tag_id`, `unique_skill_id`, `unique_skill_level`, `growth_policy_id`, `status` | 캐릭터 기본 정보. 고유 스킬 레벨은 Lv1~4 |
-| `character_stats` | `character_id`, `str`, `agi`, `int`, `vit`, `sense`, `luck` | 6대 기본 스탯. 장비/버프/마법각인은 포함하지 않음 |
-| `character_history` | `id`, `character_id`, `event_type`, `payload_json`, `created_at` | 성장 히스토리, 보스 처치, 주요 탐험 기록 |
-| `character_bonds` | `character_a_id`, `character_b_id`, `bond_level`, `run_count`, `last_event_at` | 유대 레벨과 관계 기록 |
-| `character_affinity` | `character_id`, `affinity_level`, `affinity_exp` | 탐험대장과의 호감도 |
+| M1 stable key | 소유 Component | 내용 | Credit 목표 |
+|---|---|---|---|
+| **PlayerCore** | PlayerCoreDataComponent | 최초 생성, 튜토리얼, 계정 제한, 공통 버전 | JSON 4,000 bytes 이하 |
+| **Characters** | CharacterDataComponent | 시작 캐릭터 3명과 최소 성장 상태 | JSON 4,000 bytes 이하 |
+| **Squads** | SquadDataComponent | 3인 소대와 지침 | JSON 4,000 bytes 이하 |
+| **ActiveRun** | ActiveRunDataComponent | 진행 중 Run, 결과 대기, replay 요약 | JSON 4,000 bytes 이하 |
+| **Resources** | PlayerResourceComponent | M1 gold와 멱등 처리 기록 | JSON 4,000 bytes 이하 |
 
-## 스카우트 영입
+M1 login은 위 다섯 key를 정확히 한 번의 **BatchGetAndWait**로 요청한다. key가 한 번도 저장되지 않았다면 BatchGet 결과에서 해당 항목이 누락될 수 있으므로 nil을 정상적인 신규 데이터로 처리한다.
 
-| 테이블 | 주요 컬럼 | 설명 |
-|--------|-----------|------|
-| `scout_facilities` | `expedition_id`, `level`, `slot_count`, `preferred_growth_policy_id`, `updated_at` | 탐험대의 스카우트 건물 상태. 최대 Lv10, 슬롯 최대 3개 |
-| `scout_requests` | `id`, `expedition_id`, `slot_index`, `status`, `building_level_snapshot`, `preferred_growth_policy_id`, `started_at`, `complete_at`, `claimed_at`, `roll_seed`, `roll_result_json`, `result_character_id`, `instant_complete_used` | 진행 중/완료된 스카우트 요청. 시작 시 건물 레벨과 선호 설정을 스냅샷으로 저장 |
+4,000 bytes는 엔진 hard limit이 아니라 DataStorage Credit 1단위를 목표로 한 설계 상한이다. payload가 이를 넘기 시작하면 먼저 불필요한 history와 replay cue를 잘라내고, 그래도 부족한 경우 부록 18을 갱신한 뒤 별도 stable key로 분리한다.
 
-## 성장방침/교관
+## 3. 공통 payload 규칙
 
-| 테이블 | 주요 컬럼 | 설명 |
-|--------|-----------|------|
-| `growth_policies` | `id`, `user_id`, `character_id`, `policy_type`, `main_stats_json`, `sub_stats_json`, `other_stats_json` | 프리셋 또는 커스텀 성장방침 |
-| `coaches` | `id`, `user_id`, `source_character_id`, `coach_trait_stat`, `coach_grade`, `source_ability`, `inherited_skill_id`, `inherited_skill_level`, `inherited_skill_source_type`, `created_at` | 은퇴 캐릭터에서 전환된 교관. 전승 스킬은 은퇴 시 1개 확정 |
-| `coach_assignments` | `coach_id`, `character_id`, `assigned_at` | 유닛 1명당 교관 1명 배정. 동일 교관 중복 배정 불가 |
+모든 M1 payload는 다음 공통 필드를 가진다.
 
-## 스킬
+| 필드 | 타입 | 규칙 |
+|---|---|---|
+| **schemaVersion** | integer | JSON 구조 버전. M1은 1 |
+| **dataVersion** | integer | 해당 domain의 권위 mutation마다 증가 |
+| **updatedAtUtcMs** | integer | DateTime.UtcNow.Elapsed 기반 UTC epoch milliseconds |
 
-| 테이블 | 주요 컬럼 | 설명 |
-|--------|-----------|------|
-| `skills` | `id`, `name`, `grade`, `skill_kind`, `active_type`, `tags_json`, `weapon_req`, `main_stat_req_json`, `inheritance_allowed`, `effect_json` | 슬롯 스킬/고유 스킬/전승 스킬 공통 마스터 데이터 |
-| `character_slot_skills` | `id`, `character_id`, `skill_id`, `slot_index`, `is_active_equipped`, `source_type`, `inherited_skill_level`, `source_coach_id` | 캐릭터가 보유한 슬롯 스킬. 전승 스킬도 슬롯 스킬로 저장 |
-| `skill_fragments` | `user_id`, `skill_grade`, `amount` | 슬롯 만석 시 거부된 스킬 파편 |
+추가 규칙:
 
-## 장비
+- ID는 서버가 생성한 string을 사용한다.
+- localization 문장 대신 message key와 template ID를 저장한다.
+- 저장 JSON에 Entity, Component, function, 사용자 입력 원문을 넣지 않는다.
+- 배열 순서는 의미가 있으면 명시적으로 유지하고, dictionary 순서를 checksum 근거로 사용하지 않는다.
+- payload migration은 **v1 → v2 → v3**처럼 순차 pure function으로 수행한다.
+- migration 또는 검증에 실패하면 LoadComplete를 false로 유지하고 저장을 금지한다.
+- missing field는 현재 schema의 default로 보완하되, 잘못된 타입과 깨진 참조 ID는 조용히 덮지 않는다.
 
-| 테이블 | 주요 컬럼 | 설명 |
-|--------|-----------|------|
-| `equipment_items` | `id`, `user_id`, `equipment_type`, `equipment_level`, `base_options_json`, `special_options_json`, `bound_state` | 무기/방어구/장신구 인스턴스 |
-| `character_equipment` | `character_id`, `equipment_type`, `equipment_id` | 캐릭터 장비 슬롯 3개 |
-| `equipment_engravings` | `equipment_id`, `stat_type`, `stat_value`, `source_scroll_id`, `applied_at` | 장비당 1개 마법각인 |
-| `engraving_scrolls` | `id`, `user_id`, `stat_type`, `amount` | 마법각인 주문서 보유량 |
+## 4. M1 payload 계약
 
-## 소대/편성
+아래 JSON은 필드 계약 예시다. 실제 starter template ID와 수치는 UserDataSet의 M1 행을 사용한다.
 
-| 테이블 | 주요 컬럼 | 설명 |
-|--------|-----------|------|
-| `squads` | `id`, `user_id`, `name`, `squad_type`, `ai_directive`, `combat_power_snapshot` | 3인 소대 기본 단위 |
-| `squad_members` | `squad_id`, `character_id`, `position_index` | 소대원 순서. 기본 탐험은 3명 |
+### 4.1 PlayerCore
 
-## 던전 마스터 데이터
-
-| 테이블 | 주요 컬럼 | 설명 |
-|--------|-----------|------|
-| `dungeons` | `id`, `name`, `grade`, `theme`, `timeout_turn`, `boss_id`, `map_pool_id` | 던전 정의 |
-| `dungeon_maps` | `id`, `dungeon_id`, `name`, `layout_json` | 고정 맵 후보 |
-| `dungeon_nodes` | `id`, `map_id`, `node_type`, `position_json`, `links_json`, `base_payload_json` | 노드 그래프와 노드 기능 |
-| `monsters` | `id`, `name`, `grade`, `stats_json`, `element_defense_json`, `attack_patterns_json`, `drop_table_id` | 몬스터 데이터. 속성 방어는 `element_defense_json`, 공격 속성/피해 타입은 `attack_patterns_json`에 저장 |
-| `drop_tables` | `id`, `entries_json` | 자원/스킬석/장비 드롭 테이블 |
-
-몬스터 속성 방어 필드 예시:
-
-```json
+~~~json
 {
-  "element_defense": {
-    "fire": "neutral",
-    "ice": "neutral",
-    "electric": "weak",
-    "poison": "resist"
+  "schemaVersion": 1,
+  "dataVersion": 1,
+  "updatedAtUtcMs": 0,
+  "initialized": true,
+  "tutorialState": "STARTED",
+  "expeditionLevel": 1,
+  "m1Limits": {
+    "starterCharacters": 3,
+    "squadCount": 1,
+    "activeRunLimit": 1
   }
 }
-```
+~~~
 
-- 속성 키는 `fire`, `ice`, `electric`, `poison`을 사용합니다.
-- 속성 방어 값은 `neutral`, `resist`, `weak`, `immune` 중 하나입니다.
-- 누락된 속성 키는 `neutral`로 처리합니다.
-- 일반 몬스터는 대부분 모든 속성을 `neutral`로 둡니다.
-- 속성 몬스터는 보통 `resist` 1개와 `weak` 1개를 가집니다.
-- 특수 속성 몬스터는 `immune` 1개와 `weak` 1개를 가집니다.
+- M1에서 expeditionLevel은 1로 고정한다.
+- initialized가 true인데 다른 필수 key가 없으면 partial initialization으로 판단하고 기본값을 다시 검증한 뒤 누락 key만 dirty 처리한다.
+- 최초 계정 생성은 다섯 payload를 메모리에서 모두 만든 후 한 번의 BatchSetAndWait로 시도한다. PartialFailure이면 성공하지 못한 key만 dirty 상태로 남긴다.
 
-몬스터 공격 패턴 필드 예시:
+### 4.2 Characters
 
-```json
+~~~json
 {
-  "attack_patterns": [
+  "schemaVersion": 1,
+  "dataVersion": 1,
+  "updatedAtUtcMs": 0,
+  "characters": [
     {
-      "id": "claw",
-      "name": "할퀴기",
-      "damage_type": "physical",
-      "element": "none",
-      "element_ratio": 0.0
-    },
+      "characterId": "character-guid-1",
+      "templateId": "starter_guardian",
+      "nameKey": "character.starter_guardian",
+      "level": 1,
+      "exp": 0,
+      "potential": 75,
+      "ability": 42,
+      "stats": {
+        "str": 1,
+        "agi": 1,
+        "int": 1,
+        "vit": 1,
+        "sense": 1,
+        "luck": 1
+      },
+      "injuryState": "NONE",
+      "status": "AVAILABLE"
+    }
+  ],
+  "pendingLevelUps": []
+}
+~~~
+
+- 신규 사용자는 UserDataSet의 starter 정의로 서로 다른 characterId를 가진 캐릭터 3명을 생성한다.
+- M1은 캐릭터 기본 성장 정보만 저장한다. 장비, 스킬, 치료, 교관은 후속 key 계약을 추가하기 전까지 payload를 임의 확장하지 않는다.
+- characterId 중복, 필수 stat 누락, 음수 level 또는 exp는 load validation 실패다.
+
+### 4.3 Squads
+
+~~~json
+{
+  "schemaVersion": 1,
+  "dataVersion": 1,
+  "updatedAtUtcMs": 0,
+  "activeSquadId": "squad-guid-1",
+  "squads": [
     {
-      "id": "fire_breath",
-      "name": "화염 숨결",
-      "damage_type": "magic",
-      "element": "fire",
-      "element_ratio": 0.5
+      "squadId": "squad-guid-1",
+      "nameKey": "squad.default_name",
+      "directiveKey": "BALANCED",
+      "memberCharacterIds": [
+        "character-guid-1",
+        "character-guid-2",
+        "character-guid-3"
+      ]
     }
   ]
 }
-```
+~~~
 
-- `damage_type`은 `physical` 또는 `magic`을 사용합니다.
-- `element`는 `none`, `fire`, `ice`, `electric`, `poison` 중 하나를 사용합니다.
-- 일반 몬스터 공격은 대부분 `element: none`, `element_ratio: 0.0`으로 둡니다.
-- 테마 던전의 속성 몬스터 공격은 기본적으로 `element_ratio: 0.5`를 사용합니다.
-- 물리 속성 공격은 최종 피해의 50%를 물리 피해, 50%를 속성 피해로 나눕니다.
-- 마법 속성 공격은 최종 피해의 50%를 마법 피해, 50%를 속성 피해로 나눕니다.
+- M1 소대는 정확히 3명의 서로 다른 보유 캐릭터로 구성한다.
+- 부상 또는 이미 다른 active Run에 잠긴 캐릭터는 편성 mutation 단계에서 거절한다.
+- memberCharacterIds 순서가 전열·중열·후열 순서다.
+- activeSquadId와 모든 characterId는 load 후 Characters payload와 교차 검증한다.
 
-## 탐험 실행 데이터
+### 4.4 ActiveRun
 
-| 테이블 | 주요 컬럼 | 설명 |
-|--------|-----------|------|
-| `dungeon_runs` | `id`, `owner_user_id`, `mode`, `dungeon_id`, `map_id`, `status`, `started_at`, `complete_available_at`, `finished_at`, `random_seed` | 자동/수동 탐험 1건 |
-| `dungeon_run_parties` | `id`, `run_id`, `party_type`, `source_user_id`, `squad_snapshot_key`, `current_node_id`, `supply`, `action_gauge`, `mobility`, `status`, `ai_directive` | 내 소대, 비동기 유저 소대, NPC 소대 |
-| `dungeon_run_snapshots` | `run_id`, `snapshot_type`, `storage_key`, `snapshot_json`, `expires_at` | 파견 당시 입력 스냅샷 |
-| `dungeon_node_states` | `run_id`, `node_id`, `state_json` | 자원 고갈, 몬스터 복구, 탈출 포트 사용 여부 |
-| `dungeon_run_actions` | `id`, `run_id`, `party_id`, `turn`, `action_type`, `payload_json`, `result_json` | 수동/자동 행동 로그 |
-| `dungeon_run_events` | `id`, `run_id`, `turn`, `event_type`, `payload_json` | 조우, 기습, 붕괴, 폐쇄, 탈출 로그 |
-| `dungeon_results` | `run_id`, `party_id`, `result_type`, `resources_json`, `exp_awards_json`, `injuries_json`, `report_json` | 최종 정산 결과 |
+~~~json
+{
+  "schemaVersion": 1,
+  "dataVersion": 1,
+  "updatedAtUtcMs": 0,
+  "runId": "run-guid-1",
+  "ownerProfileCode": "server-only-profile-code",
+  "version": 1,
+  "state": "ACTIVE_WAITING_INPUT",
+  "mode": "M1_MANUAL",
+  "dungeonId": "dungeon_forest_01",
+  "currentNodeId": "N01",
+  "supply": 100,
+  "simRuleVersion": "sim-1",
+  "balanceVersion": "balance-1",
+  "tick": 0,
+  "rng": {
+    "version": 1,
+    "state": 1234567,
+    "drawIndex": 0
+  },
+  "squadSnapshot": {
+    "squadId": "squad-guid-1",
+    "memberCharacterIds": [
+      "character-guid-1",
+      "character-guid-2",
+      "character-guid-3"
+    ]
+  },
+  "encounterPolicy": {
+    "kind": "MONSTER_NODE_NPC_SQUAD",
+    "countPerMonsterNode": 1,
+    "realUserCount": 0
+  },
+  "recentActionIds": [],
+  "replaySummary": [],
+  "pendingResult": null
+}
+~~~
 
-## 전투/보스
+- Run 소유권은 서버에서 **ProfileCode + runId** 조합으로 검증한다.
+- M1의 현재 Monster 노드는 서버가 만든 NPC 소대 1개와만 조우한다. 실사용자 상대는 0명이며 다른 사용자의 저장 데이터를 읽지 않는다.
+- 전투 판정은 ServerOnly headless 20Hz simulation이며 native 물리 전투 결과를 저장하지 않는다.
+- replaySummary에는 Client 시각 재생에 필요한 compact cue만 bounded 형태로 둔다. 전체 tick 위치와 full event log를 무제한 저장하지 않는다.
+- recentActionIds는 최근 32개 clientActionId와 결과 code를 보관하는 bounded ring이다.
+- Run이 없으면 ActiveRun key 자체를 삭제하지 않고 state가 NO_RUN인 최소 payload를 저장한다.
 
-| 테이블 | 주요 컬럼 | 설명 |
-|--------|-----------|------|
-| `combat_results` | `id`, `run_id`, `node_id`, `combat_type`, `combat_seed`, `engine_version`, `participants_json`, `initial_state_json`, `result_json`, `event_log_key`, `created_at` | 수동/자동 탐험이 공유하는 서버 전투 엔진 실행 결과 |
-| `boss_contributions` | `run_id`, `boss_node_id`, `party_id`, `damage_score`, `tank_score`, `heal_score`, `final_contribution` | 보스 공용 공략 기여도 |
+### 4.5 Resources
 
-## 연맹/최종 콘텐츠
+~~~json
+{
+  "schemaVersion": 1,
+  "dataVersion": 1,
+  "updatedAtUtcMs": 0,
+  "balances": {
+    "gold": 0
+  },
+  "appliedOperationIds": []
+}
+~~~
 
-| 테이블 | 주요 컬럼 | 설명 |
-|--------|-----------|------|
-| `alliances` | `id`, `name`, `description`, `level`, `join_policy` | 연맹 기본 정보 |
-| `alliance_members` | `alliance_id`, `user_id`, `role`, `contribution`, `joined_at` | 연맹 구성원 |
-| `alliance_events` | `id`, `alliance_id`, `event_type`, `status`, `score_json` | 연맹 대항전 등 |
-| `champions_league_entries` | `id`, `season_id`, `user_id`, `squad_ids_json`, `league_type`, `combat_power_snapshot` | 챔피언스 리그 등록 |
+- balances의 모든 값은 0 이상의 integer다.
+- appliedOperationIds는 최근 64개 operationId와 결과 code를 보관하는 bounded ring이다.
+- 같은 operationId가 이미 적용됐다면 재화·경험치·보상을 다시 지급하지 않고 기존 결과를 반환한다.
 
-## 구현 메모
+## 5. PlayerDBManager load 계약
 
-- 마스터 데이터(`skills`, `dungeons`, `monsters`, `drop_tables`)는 코드 배포와 분리 가능한 설정 데이터로 관리합니다.
-- 던전 실행 중 참조되는 캐릭터/장비/스킬은 원본을 직접 읽지 말고 `dungeon_run_snapshots`의 파견 당시 스냅샷을 기준으로 계산합니다.
-- 수동 탐험과 자동 탐험은 동일한 서버 권위 전투 엔진을 사용합니다. 자동 탐험 전용 승률/체력 손실 계산기는 별도로 두지 않습니다.
-- `combat_seed`는 던전 랜덤 시드와 전투 발생 순번에서 결정적으로 파생하고, `engine_version`과 함께 저장하여 같은 입력으로 결과를 재현할 수 있어야 합니다.
-- `event_log_key`는 이동, 타기팅, 평타, 스킬, 피해, 회복, 상태이상 등 전투 이벤트 로그를 가리킵니다. 작은 로그는 DB JSON으로 저장할 수 있고, 커지면 오브젝트 스토리지에 두고 키만 저장합니다.
-- 부상/보상/경험치에 영향을 주는 로그는 최소 7일간 상세 보관합니다.
+PlayerDBManagerComponent가 모든 영구 Component를 조정한다. 각 domain Component가 DataStorage를 직접 호출해서는 안 된다.
+
+~~~text
+Player Entity OnBeginPlay (ServerOnly)
+  → PlayerComponent.ProfileCode 확인
+  → 5개 stable key 수집
+  → GetUserDataStorage(ProfileCode)
+  → BatchGetAndWait 1회
+  → DataStorageItemPages의 모든 page drain
+  → key별 default Init 또는 JSONDecode
+  → schemaVersion 순차 migration
+  → domain validation
+  → Characters ↔ Squads ↔ ActiveRun 교차 검증
+  → 모든 단계 성공 후에만 LoadComplete = true
+  → 신규 또는 migration 변경 key를 dirty 처리
+~~~
+
+- LoadComplete 이전의 Player Bridge mutation은 **LOAD_NOT_READY**로 거절한다.
+- BatchGet error, page load error, JSON decode error, migration error가 하나라도 있으면 전체 load를 실패 처리한다.
+- load 실패 상태에서는 periodic save와 logout save 모두 실행하지 않는다. 빈 default로 기존 저장을 덮어쓰는 것이 가장 위험한 실패다.
+- RequestLoad RPC는 이 메모리 cache를 반환할 뿐 DataStorage를 다시 읽지 않는다.
+
+## 6. Dirty·generation save 계약
+
+각 stable key를 소유한 Component는 다음 상태를 가진다.
+
+- **IsDirty**: 실제 값이 변경됐을 때만 true
+- **SaveGeneration**: mutation마다 1 증가
+- saveData[key]: 해당 시점에 직렬화한 JSON
+- savedGenerations[key]: 해당 save 호출이 캡처한 SaveGeneration
+
+저장 순서:
+
+1. setter가 기존 값과 새 값을 비교한다.
+2. 값이 달라졌을 때만 IsDirty를 true로 하고 SaveGeneration을 증가시킨다.
+3. PlayerDBManager가 dirty key만 한 번의 BatchSet 호출 payload로 모은다.
+4. 호출마다 새로운 savedGenerations local table을 만든다.
+5. 응답의 successKeys에 key가 있고 savedGenerations[key]가 현재 SaveGeneration과 같을 때만 IsDirty를 false로 지운다.
+6. 실패한 key 또는 save 진행 중 다시 변경된 key는 dirty 상태를 유지한다.
+
+절대 금지:
+
+- Serialize 직후 dirty를 먼저 지우기
+- successKeys 확인 없이 모든 dirty 지우기
+- Component property 하나에 마지막 serialized generation을 공유하기
+- domain Component에서 SetAsync를 개별 호출하기
+- 변경되지 않은 payload를 매 flush마다 다시 저장하기
+
+## 7. 저장 시점과 호출 종류
+
+| 시점 | 호출 | 규칙 |
+|---|---|---|
+| 최초 login | BatchGetAndWait | 5개 key 한 번, 모든 page 확인 |
+| 신규 계정 최초 기록 | BatchSetAndWait | 기본 5개 key, successKeys 확인 |
+| 중요한 checkpoint | BatchSetAsync | Run 시작·입력 정지점·결과 생성처럼 복구 가치가 큰 event |
+| 안전망 autosave | BatchSetAsync | 약 300초 debounce, dirty key가 있을 때만 |
+| UserLeaveEvent | BatchSetAndWait | 마지막 저장, 완료를 기다리고 errorCode 확인 |
+
+- OnUpdate, frame, combat tick, 1초 미만 timer에서 DataStorage를 호출하지 않는다.
+- 저장은 event-driven이 기본이고 300초 autosave는 유실 범위를 줄이는 안전망이다.
+- empty saveData이면 DataStorage 호출 자체를 생략한다.
+- Logout 때 진행 중인 Async 저장과 겹칠 수 있으므로 각 호출이 독립 savedGenerations snapshot을 가진다.
+- UserLeaveEvent에서 UserId가 해당 Player Entity의 PlayerComponent.UserId와 같은지 확인한 뒤 timer를 정리하고 BatchSetAndWait를 호출한다.
+
+## 8. 오류 처리
+
+| errorCode | 처리 |
+|---:|---|
+| 0 | 성공 key만 generation 비교 후 dirty 해제 |
+| 1000002 NotFound | 단일 Get의 신규 key. BatchGet에서는 누락 항목으로 처리 |
+| 1000004 TimedOut | bounded backoff 또는 다음 event flush에 재시도 |
+| 1000005 ResourceExhausted | 비용 설계 버그. 호출 빈도와 payload 크기부터 수정 |
+| 1000006 PartialFailure | failedKeys = inputKeys − successKeys, 실패 key만 dirty 유지 |
+| 기타 | log_error 후 load gate 유지 또는 저장 재시도 |
+
+로그에는 feature, operation, errorCode, key 수, payload byte 구간만 남긴다. ProfileCode, 전체 저장 JSON, seed, token은 출력하지 않는다.
+
+## 9. Version·CAS·정산
+
+- **schemaVersion**은 JSON 구조 migration용이다.
+- **dataVersion**은 PlayerCore, Characters, Squads, Resources domain mutation 순서다.
+- **ActiveRun.version**은 RequestChooseNode와 RequestClaimResult의 expectedVersion 비교용이다.
+- stale expectedVersion이면 상태를 변경하지 않고 최신 version과 snapshot 요약을 반환한다.
+- cross-instance 충돌 가능성이 있는 ActiveRun 전이는 필요할 때 **UpdateAndWait(expectedRawString, newRawString)**를 사용한다.
+- UpdateAndWait payload는 50,000 bytes 미만이어야 하지만 M1은 4,000 bytes 목표를 유지한다.
+- 보상 claim은 operationId, appliedOperationIds, pending claim step으로 재개 가능하게 만든다.
+- 서로 다른 사용자 저장소 사이의 ACID transaction을 주장하지 않는다.
+- Transact 계열은 같은 UserDataStorage의 20개 이하 key에 정말 원자성이 필요할 때만 사용하며 Batch보다 Credit이 2배라는 점을 고려한다.
+
+## 10. 정적 데이터와 후속 논리 사전
+
+기존 관계형 테이블 목록은 런타임 schema가 아니라 후속 domain을 분리하기 위한 **논리 데이터 사전**으로만 취급한다.
+
+| 후속 domain | MSW 구현 방향 | M1 상태 |
+|---|---|---|
+| 장비·인벤토리 | Inventory key 또는 공식 Inventory package 확장 | 제외 |
+| 스카우트·치료·승급 | PendingJobs stable key + UTC deadline | 제외 |
+| 스킬·교관 | Characters 분리 key 재설계 | 제외 |
+| 정산 history | bounded RunHistory / Settlement key | 제외 |
+| 연맹·랭킹 | GlobalDataStorage / SortableDataStorage 별도 계약 | 제외 |
+| 마스터·밸런스 | UserDataSet + CSV | 최소 행만 포함 |
+| 번역 | LocaleDataSet + ClientOnly LocalizationService | 최소 오류·UI key 포함 |
+
+후속 기능을 추가할 때 기존 5개 payload에 무제한 중첩하지 않는다. 접근 빈도, 원자성, 4KB Credit 경계를 검토한 후 부록 18과 이 문서를 먼저 갱신한다.
+
+## 11. M1 검증 기준
+
+다음 증거가 모두 있어야 저장 구현을 PASS로 판정한다.
+
+- 신규 사용자: 5개 default 생성, 시작 캐릭터 3명, 3인 소대 positive log
+- 재접속: 같은 characterId, squadId, resource, ActiveRun version 복원
+- load 실패: LoadComplete=false이며 save 호출 0회
+- unchanged session: autosave DataStorage 호출 0회
+- partial save: successKeys만 dirty 해제
+- save 중 mutation: generation 불일치 key가 dirty 유지
+- duplicate operationId: 보상 1회만 적용
+- stale Run version: 상태·재화 변경 없음
+- UserLeaveEvent: BatchSetAndWait errorCode와 success key 수 확인
+- Maker와 Private Release에서 ProfileCode 기반 저장 분리 확인

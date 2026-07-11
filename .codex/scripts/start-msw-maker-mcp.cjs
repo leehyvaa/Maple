@@ -80,7 +80,7 @@ if (process.argv.includes("--print-path")) {
 const isWindows = process.platform === "win32";
 const command = isWindows ? process.env.ComSpec || "cmd.exe" : executable;
 const args = isWindows
-  ? ["/d", "/s", "/c", 'call "' + executable.replace(/"/g, '""') + '"']
+  ? ["/d", "/s", "/c", "call", executable]
   : [];
 
 const child = spawn(command, args, {

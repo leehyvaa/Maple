@@ -1,9 +1,11 @@
 # 부록 13. 스킬 · 장비 마스터 데이터
 
 > 관련 본문: 스킬 시스템, 장비 시스템, 전투 시스템
-> 밸런스 버전: BALANCE_0.1.0
+> 밸런스 버전: BALANCE_0.2.0
 
 이 문서는 초기 구현에 사용하는 실제 스킬과 장비 템플릿의 정식 마스터 데이터입니다.
+
+> 런타임 단일 원본은 `master/skills.json`, `master/equipment.json`입니다. 아래 자연어 표는 검토용 표시이며 서버가 파싱하지 않습니다.
 
 ---
 ## 1. 실제 스킬 마스터 데이터
@@ -66,6 +68,53 @@
 | skill_miracle_of_fortune | 행운의 기적 | 최상급 | 액티브 | 모든 아군 / 평균 HP 60% 미만 | 20초 | 각 대상 (기본 회복 30 + 지능×3)×0.90 + 운×1.2 + 파티 운 합×0.15. 25%로 상태이상 1개 해제. 행운형. | 운 20, 지능 14 |
 | skill_golden_vein | 황금 광맥 | 최상급 | 패시브 | 소대 | - | 파밍 희귀 자원 기본 확률 +8%p, 희귀 보상 가중치 +25%, 추가 일반 묶음 +15%p. 파티 내 1회. | 운 20 |
 | skill_guardians_grace | 수호자의 은총 | 최상급 | 액티브 | HP 비율 최저 아군 / 55% 미만 | 17초 | (기본 회복 35 + 지능×3)×1.10 + 체력×0.7, 대상이 전열이면 6초간 피해 감소 +15%. | 지능 20 또는 체력 20 |
+
+#### 코드용 타기팅·태그 매핑
+
+| 스킬 ID | `target_selector` | `tags` |
+|----------|-------------------|--------|
+| `skill_power_strike` | `FRONTMOST_ENEMY` | `physical` |
+| `skill_arc_bolt` | `NEAREST_ENEMY` | `magic` |
+| `skill_minor_heal` | `LOWEST_HP_RATE_ALLY` | `magic, heal, support` |
+| `skill_guard` | `SELF` | `guard, defense, sustain` |
+| `skill_quick_step` | `SELF` | `mobility, evasion` |
+| `skill_watch_magic` | `ALL_ALLIES` | `magic, support, scout` |
+| `skill_precise_shot` | `AIRBORNE_FIRST_THEN_NEAREST` | `physical, precision, scout` |
+| `skill_brace_barrier` | `SELF` | `shield, defense, sustain` |
+| `skill_weakening_mark` | `HIGHEST_ATTACK_ENEMY` | `magic, support` |
+| `skill_ore_appraisal` | `ALL_ALLIES` | `mining, scout, reward` |
+| `skill_light_pack` | `ALL_ALLIES` | `sustain, mobility` |
+| `skill_lucky_pouch` | `ALL_ALLIES` | `fortune, reward, lucky` |
+| `skill_shadow_attack` | `BACKMOST_ENEMY` | `physical, scout, precision` |
+| `skill_lucky_heal` | `LOWEST_HP_RATE_ALLY` | `magic, heal, lucky, fortune` |
+| `skill_shield_bash` | `FRONTMOST_ENEMY` | `physical, guard, defense` |
+| `skill_chain_lightning` | `CHAIN_NEAREST_ENEMIES` | `magic, electric` |
+| `skill_ice_lance` | `NEAREST_ENEMY` | `magic, precision, ice` |
+| `skill_field_triage` | `ALL_ALLIES` | `magic, heal, support` |
+| `skill_hunters_mark` | `HIGHEST_MAX_HP_ENEMY` | `physical, scout, support` |
+| `skill_detox_method` | `SELF` | `defense, sustain` |
+| `skill_veteran_gatherer` | `ALL_ALLIES` | `mining, reward` |
+| `skill_rally` | `ALL_ALLIES` | `support, sustain` |
+| `skill_executioner_blow` | `LOWEST_HP_RATE_ENEMY` | `physical` |
+| `skill_meteor_fragment` | `NEAREST_ENEMY` | `magic, fire` |
+| `skill_sanctuary` | `ALL_ALLIES` | `magic, heal, shield, sustain` |
+| `skill_phantom_volley` | `AIRBORNE_FIRST_THEN_NEAREST` | `physical, precision, scout` |
+| `skill_fortress` | `SELF` | `guard, defense, sustain` |
+| `skill_mana_seal` | `MOST_ACTIVE_SKILLS_ENEMY` | `magic, support` |
+| `skill_treasure_resonance` | `ALL_ALLIES` | `fortune, reward, scout` |
+| `skill_pathfinder_insight` | `ALL_ALLIES` | `scout, mobility, trap` |
+| `skill_titan_breaker` | `FRONTMOST_ENEMY` | `physical, guard` |
+| `skill_perfect_pursuit` | `HIGHEST_EVASION_ENEMY` | `physical, precision, mobility` |
+| `skill_arcane_convergence` | `ALL_ENEMIES` | `magic` |
+| `skill_unbreakable_oath` | `ALL_ALLIES` | `guard, defense, shield, sustain` |
+| `skill_master_explorer` | `ALL_ALLIES` | `scout, trap, reward` |
+| `skill_miracle_of_fortune` | `ALL_ALLIES` | `magic, heal, fortune, lucky` |
+| `skill_golden_vein` | `ALL_ALLIES` | `mining, fortune, reward` |
+| `skill_guardians_grace` | `LOWEST_HP_RATE_ALLY` | `magic, heal, defense, sustain` |
+
+- 광역 스킬은 기본 선택기로 중심 대상을 정한 뒤 구조화 효과의 `area_selector=ALL_IN_RADIUS`와 `radius`를 사용합니다.
+- 연쇄 스킬은 `max_targets`, 자가/소대 패시브는 적용 범위와 중첩 정책을 JSON 필드로 저장합니다.
+- 선택기 의미와 결정적 동점 처리는 [부록 17](17_Runtime_Implementation_Contract.md#3-타기팅-계약)을 따릅니다.
 
 
 ### 1.3 고유 스킬 생성 풀 18종
@@ -195,5 +244,9 @@
 - 시작 장비는 계정 귀속이며 분해할 수 없습니다.
 - 일반 드롭 장비는 획득 후 자유롭게 캐릭터 간 이동할 수 있지만 탐험 스냅샷에 들어간 장비는 해당 탐험 완료 전까지 다른 소대에 중복 장착할 수 없습니다.
 - 장신구의 파티 효과는 같은 effect_id에서 최고값 또는 명시된 합산 상한만 적용합니다.
+- 모든 템플릿은 `master/equipment.json`에 정수 `power_score`를 가집니다. 매칭 전투력은 장비 레벨×25가 아니라 이 값을 합산합니다.
+- `power_score`는 기준 스탯 세트의 30초 전투·생존·유틸 시뮬레이션으로 산정하고, 같은 레벨 장비라도 공격 간격·옵션에 따라 달라질 수 있습니다.
+- `power_score` 조정은 실제 피해/옵션 수치를 바꾸지 않으며 매칭과 AI 위험 판단만 보정합니다.
+- 동일 레벨·동일 실전 스탯·무속성 무기의 평타 DPS 편차가 15%를 넘으면 `power_score`로 숨기지 않고 무기 공격력 자체를 먼저 조정합니다.
 
 ---

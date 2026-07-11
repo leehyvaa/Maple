@@ -1,0 +1,2508 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Dungeon Explorers API",
+    "version": "0.2.0"
+  },
+  "servers": [
+    {
+      "url": "/"
+    }
+  ],
+  "paths": {
+    "/api/master-data/version": {
+      "get": {
+        "operationId": "get_masterDataVersion",
+        "summary": "클라이언트 마스터 데이터 버전/해시 확인",
+        "parameters": [],
+        "x-mvp": true,
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Entity"
+          }
+        }
+      }
+    },
+    "/api/master-data/{type}": {
+      "get": {
+        "operationId": "get_masterDataType",
+        "summary": "스킬·장비·몬스터·이벤트·맵 마스터 다운로드",
+        "parameters": [
+          {
+            "name": "type",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "x-mvp": true,
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Entity"
+          }
+        }
+      }
+    },
+    "/api/me": {
+      "get": {
+        "operationId": "get_me",
+        "summary": "내 계정/탐험대 요약 조회",
+        "parameters": [],
+        "x-mvp": true,
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Entity"
+          }
+        }
+      }
+    },
+    "/api/resources": {
+      "get": {
+        "operationId": "get_resources",
+        "summary": "보유 재화 조회",
+        "parameters": [],
+        "x-mvp": true,
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Entity"
+          }
+        }
+      }
+    },
+    "/api/progress": {
+      "get": {
+        "operationId": "get_progress",
+        "summary": "튜토리얼/해금 상태 조회",
+        "parameters": [],
+        "x-mvp": true,
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Entity"
+          }
+        }
+      }
+    },
+    "/api/recruit/start-tutorial": {
+      "post": {
+        "operationId": "post_recruitStartTutorial",
+        "summary": "시작 튜토리얼 3인 영입 생성",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "x-mvp": true,
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Command"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          }
+        },
+        "requestBody": {
+          "$ref": "#/components/requestBodies/Command"
+        }
+      }
+    },
+    "/api/scout/facility": {
+      "get": {
+        "operationId": "get_scoutFacility",
+        "summary": "스카우트 건물 레벨, 슬롯 수, 성장방침 선호 설정 가능 여부 조회",
+        "parameters": [],
+        "x-mvp": true,
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Entity"
+          }
+        }
+      }
+    },
+    "/api/scout/requests": {
+      "post": {
+        "operationId": "post_scoutRequests",
+        "summary": "스카우트 뽑기권을 사용해 빈 슬롯에 스카우트 요청 시작",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "x-mvp": true,
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Command"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          }
+        },
+        "requestBody": {
+          "$ref": "#/components/requestBodies/Command"
+        }
+      },
+      "get": {
+        "operationId": "get_scoutRequests",
+        "summary": "진행 중/완료된 스카우트 요청 목록 조회",
+        "parameters": [],
+        "x-mvp": true,
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Entity"
+          }
+        }
+      }
+    },
+    "/api/scout/requests/{requestId}/complete-now": {
+      "post": {
+        "operationId": "post_scoutRequestsRequestIdCompleteNow",
+        "summary": "즉시완료권으로 스카우트 대기 시간 종료",
+        "parameters": [
+          {
+            "name": "requestId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "x-mvp": true,
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Command"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          }
+        },
+        "requestBody": {
+          "$ref": "#/components/requestBodies/Command"
+        }
+      }
+    },
+    "/api/scout/requests/{requestId}/claim": {
+      "post": {
+        "operationId": "post_scoutRequestsRequestIdClaim",
+        "summary": "완료된 스카우트 결과 수령 및 캐릭터 생성 확정",
+        "parameters": [
+          {
+            "name": "requestId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "x-mvp": true,
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Command"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          }
+        },
+        "requestBody": {
+          "$ref": "#/components/requestBodies/Command"
+        }
+      }
+    },
+    "/api/scout/facility/preference": {
+      "patch": {
+        "operationId": "patch_scoutFacilityPreference",
+        "summary": "고레벨 스카우트 건물의 성장방침 선호 설정 변경",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "x-mvp": false,
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Command"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          }
+        },
+        "requestBody": {
+          "$ref": "#/components/requestBodies/Command"
+        }
+      }
+    },
+    "/api/characters": {
+      "get": {
+        "operationId": "get_characters",
+        "summary": "보유 캐릭터 목록",
+        "parameters": [],
+        "x-mvp": true,
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Entity"
+          }
+        }
+      }
+    },
+    "/api/characters/{characterId}": {
+      "get": {
+        "operationId": "get_charactersCharacterId",
+        "summary": "캐릭터 상세",
+        "parameters": [
+          {
+            "name": "characterId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "x-mvp": true,
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Entity"
+          }
+        }
+      }
+    },
+    "/api/characters/{characterId}/growth-policy": {
+      "patch": {
+        "operationId": "patch_charactersCharacterIdGrowthPolicy",
+        "summary": "프리셋/커스텀 성장방침 변경",
+        "parameters": [
+          {
+            "name": "characterId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "x-mvp": true,
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Command"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          }
+        },
+        "requestBody": {
+          "$ref": "#/components/requestBodies/Command"
+        }
+      }
+    },
+    "/api/characters/{characterId}/level-up/resolve": {
+      "post": {
+        "operationId": "post_charactersCharacterIdLevelUpResolve",
+        "summary": "정산 화면에서 레벨업 결과 확정",
+        "parameters": [
+          {
+            "name": "characterId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "x-mvp": true,
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Command"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          }
+        },
+        "requestBody": {
+          "$ref": "#/components/requestBodies/Command"
+        }
+      }
+    },
+    "/api/characters/{characterId}/promote": {
+      "post": {
+        "operationId": "post_charactersCharacterIdPromote",
+        "summary": "승급 실행",
+        "parameters": [
+          {
+            "name": "characterId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "x-mvp": true,
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Command"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          }
+        },
+        "requestBody": {
+          "$ref": "#/components/requestBodies/Command"
+        }
+      }
+    },
+    "/api/characters/{characterId}/promotion-awakening/choose": {
+      "post": {
+        "operationId": "post_charactersCharacterIdPromotionAwakeningChoose",
+        "summary": "승급 각성 후보 유지/적용 선택",
+        "parameters": [
+          {
+            "name": "characterId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "x-mvp": true,
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Command"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          }
+        },
+        "requestBody": {
+          "$ref": "#/components/requestBodies/Command"
+        }
+      }
+    },
+    "/api/characters/{characterId}/retire": {
+      "post": {
+        "operationId": "post_charactersCharacterIdRetire",
+        "summary": "캐릭터 은퇴",
+        "parameters": [
+          {
+            "name": "characterId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "x-mvp": true,
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Command"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          }
+        },
+        "requestBody": {
+          "$ref": "#/components/requestBodies/Command"
+        }
+      }
+    },
+    "/api/characters/{characterId}/treat": {
+      "post": {
+        "operationId": "post_charactersCharacterIdTreat",
+        "summary": "경상/중상 치료 시작",
+        "parameters": [
+          {
+            "name": "characterId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "x-mvp": true,
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Command"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          }
+        },
+        "requestBody": {
+          "$ref": "#/components/requestBodies/Command"
+        }
+      }
+    },
+    "/api/treatments": {
+      "get": {
+        "operationId": "get_treatments",
+        "summary": "치료 작업 목록",
+        "parameters": [],
+        "x-mvp": true,
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Entity"
+          }
+        }
+      }
+    },
+    "/api/treatments/{treatmentId}/cancel": {
+      "post": {
+        "operationId": "post_treatmentsTreatmentIdCancel",
+        "summary": "치료 취소 및 비용 80% 환불",
+        "parameters": [
+          {
+            "name": "treatmentId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "x-mvp": true,
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Command"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          }
+        },
+        "requestBody": {
+          "$ref": "#/components/requestBodies/Command"
+        }
+      }
+    },
+    "/api/treatments/{treatmentId}/complete-now": {
+      "post": {
+        "operationId": "post_treatmentsTreatmentIdCompleteNow",
+        "summary": "즉시 회복 아이템 사용",
+        "parameters": [
+          {
+            "name": "treatmentId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "x-mvp": true,
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Command"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          }
+        },
+        "requestBody": {
+          "$ref": "#/components/requestBodies/Command"
+        }
+      }
+    },
+    "/api/treatments/{treatmentId}/claim": {
+      "post": {
+        "operationId": "post_treatmentsTreatmentIdClaim",
+        "summary": "완료된 치료 반영",
+        "parameters": [
+          {
+            "name": "treatmentId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "x-mvp": true,
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Command"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          }
+        },
+        "requestBody": {
+          "$ref": "#/components/requestBodies/Command"
+        }
+      }
+    },
+    "/api/promotion-jobs": {
+      "get": {
+        "operationId": "get_promotionJobs",
+        "summary": "진행 중 2·3차 승급 준비 목록",
+        "parameters": [],
+        "x-mvp": true,
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Entity"
+          }
+        }
+      }
+    },
+    "/api/promotion-jobs/{jobId}/cancel": {
+      "post": {
+        "operationId": "post_promotionJobsJobIdCancel",
+        "summary": "승급 준비 취소 및 비용 90% 환불",
+        "parameters": [
+          {
+            "name": "jobId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "x-mvp": true,
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Command"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          }
+        },
+        "requestBody": {
+          "$ref": "#/components/requestBodies/Command"
+        }
+      }
+    },
+    "/api/promotion-jobs/{jobId}/claim": {
+      "post": {
+        "operationId": "post_promotionJobsJobIdClaim",
+        "summary": "완료된 승급 반영",
+        "parameters": [
+          {
+            "name": "jobId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "x-mvp": true,
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Command"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          }
+        },
+        "requestBody": {
+          "$ref": "#/components/requestBodies/Command"
+        }
+      }
+    },
+    "/api/promotion-jobs/{jobId}/speed-up": {
+      "post": {
+        "operationId": "post_promotionJobsJobIdSpeedUp",
+        "summary": "승급 가속권 사용",
+        "parameters": [
+          {
+            "name": "jobId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "x-mvp": false,
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Command"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          }
+        },
+        "requestBody": {
+          "$ref": "#/components/requestBodies/Command"
+        }
+      }
+    },
+    "/api/facilities/{facilityType}/upgrade": {
+      "post": {
+        "operationId": "post_facilitiesFacilityTypeUpgrade",
+        "summary": "스카우트 건물/치료소 업그레이드",
+        "parameters": [
+          {
+            "name": "facilityType",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "x-mvp": true,
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Command"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          }
+        },
+        "requestBody": {
+          "$ref": "#/components/requestBodies/Command"
+        }
+      }
+    },
+    "/api/facilities": {
+      "get": {
+        "operationId": "get_facilities",
+        "summary": "스카우트 건물·치료소 등 시설 전체 상태 조회",
+        "parameters": [],
+        "x-mvp": true,
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Entity"
+          }
+        }
+      }
+    },
+    "/api/characters/{characterId}/convert-coach": {
+      "post": {
+        "operationId": "post_charactersCharacterIdConvertCoach",
+        "summary": "은퇴 캐릭터를 교관으로 전환",
+        "parameters": [
+          {
+            "name": "characterId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "x-mvp": true,
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Command"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          }
+        },
+        "requestBody": {
+          "$ref": "#/components/requestBodies/Command"
+        }
+      }
+    },
+    "/api/coaches": {
+      "get": {
+        "operationId": "get_coaches",
+        "summary": "보유 교관 목록",
+        "parameters": [],
+        "x-mvp": true,
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Entity"
+          }
+        }
+      }
+    },
+    "/api/coaches/{coachId}/assign": {
+      "post": {
+        "operationId": "post_coachesCoachIdAssign",
+        "summary": "캐릭터에게 교관 배정",
+        "parameters": [
+          {
+            "name": "coachId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "x-mvp": true,
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Command"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          }
+        },
+        "requestBody": {
+          "$ref": "#/components/requestBodies/Command"
+        }
+      }
+    },
+    "/api/coaches/{coachId}/unassign": {
+      "post": {
+        "operationId": "post_coachesCoachIdUnassign",
+        "summary": "교관 배정 해제",
+        "parameters": [
+          {
+            "name": "coachId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "x-mvp": true,
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Command"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          }
+        },
+        "requestBody": {
+          "$ref": "#/components/requestBodies/Command"
+        }
+      }
+    },
+    "/api/squads": {
+      "get": {
+        "operationId": "get_squads",
+        "summary": "소대 목록",
+        "parameters": [],
+        "x-mvp": true,
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Entity"
+          }
+        }
+      },
+      "post": {
+        "operationId": "post_squads",
+        "summary": "소대 생성",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "x-mvp": true,
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Command"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          }
+        },
+        "requestBody": {
+          "$ref": "#/components/requestBodies/Command"
+        }
+      }
+    },
+    "/api/squads/{squadId}": {
+      "patch": {
+        "operationId": "patch_squadsSquadId",
+        "summary": "소대명/탐험 지침 수정",
+        "parameters": [
+          {
+            "name": "squadId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "x-mvp": true,
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Command"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          }
+        },
+        "requestBody": {
+          "$ref": "#/components/requestBodies/Command"
+        }
+      }
+    },
+    "/api/squads/{squadId}/members": {
+      "put": {
+        "operationId": "put_squadsSquadIdMembers",
+        "summary": "3인 소대원 구성 저장",
+        "parameters": [
+          {
+            "name": "squadId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "x-mvp": true,
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Command"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          }
+        },
+        "requestBody": {
+          "$ref": "#/components/requestBodies/Command"
+        }
+      }
+    },
+    "/api/squads/{squadId}/combat-power": {
+      "get": {
+        "operationId": "get_squadsSquadIdCombatPower",
+        "summary": "매칭 전투력 미리보기",
+        "parameters": [
+          {
+            "name": "squadId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "x-mvp": true,
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Entity"
+          }
+        }
+      }
+    },
+    "/api/equipment": {
+      "get": {
+        "operationId": "get_equipment",
+        "summary": "보유 장비 목록",
+        "parameters": [],
+        "x-mvp": true,
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Entity"
+          }
+        }
+      }
+    },
+    "/api/equipment/{equipmentId}/equip": {
+      "post": {
+        "operationId": "post_equipmentEquipmentIdEquip",
+        "summary": "장비 장착",
+        "parameters": [
+          {
+            "name": "equipmentId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "x-mvp": true,
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Command"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          }
+        },
+        "requestBody": {
+          "$ref": "#/components/requestBodies/Command"
+        }
+      }
+    },
+    "/api/equipment/{equipmentId}/unequip": {
+      "post": {
+        "operationId": "post_equipmentEquipmentIdUnequip",
+        "summary": "장비 해제",
+        "parameters": [
+          {
+            "name": "equipmentId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "x-mvp": true,
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Command"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          }
+        },
+        "requestBody": {
+          "$ref": "#/components/requestBodies/Command"
+        }
+      }
+    },
+    "/api/equipment/{equipmentId}/engrave": {
+      "post": {
+        "operationId": "post_equipmentEquipmentIdEngrave",
+        "summary": "마법각인 적용/덮어쓰기",
+        "parameters": [
+          {
+            "name": "equipmentId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "x-mvp": true,
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Command"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          }
+        },
+        "requestBody": {
+          "$ref": "#/components/requestBodies/Command"
+        }
+      }
+    },
+    "/api/equipment/{equipmentId}/dismantle": {
+      "post": {
+        "operationId": "post_equipmentEquipmentIdDismantle",
+        "summary": "잠금/장착 여부 확인 후 장비 분해",
+        "parameters": [
+          {
+            "name": "equipmentId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "x-mvp": true,
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Dismantle"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          }
+        },
+        "requestBody": {
+          "$ref": "#/components/requestBodies/Dismantle"
+        }
+      }
+    },
+    "/api/skills": {
+      "get": {
+        "operationId": "get_skills",
+        "summary": "스킬 마스터/보유 스킬 조회",
+        "parameters": [],
+        "x-mvp": true,
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Entity"
+          }
+        }
+      }
+    },
+    "/api/skill-stones/{skillId}/use": {
+      "post": {
+        "operationId": "post_skillStonesSkillIdUse",
+        "summary": "특정 스킬석을 사용해 스킬 획득/교체 정산 시작",
+        "parameters": [
+          {
+            "name": "skillId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "x-mvp": true,
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Command"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          }
+        },
+        "requestBody": {
+          "$ref": "#/components/requestBodies/UseSkillStone"
+        }
+      }
+    },
+    "/api/skill-fragments/exchange": {
+      "post": {
+        "operationId": "post_skillFragmentsExchange",
+        "summary": "등급별 파편을 지정 가능한 스킬석으로 교환",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "x-mvp": true,
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Command"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          }
+        },
+        "requestBody": {
+          "$ref": "#/components/requestBodies/FragmentExchange"
+        }
+      }
+    },
+    "/api/characters/{characterId}/skills/equip": {
+      "post": {
+        "operationId": "post_charactersCharacterIdSkillsEquip",
+        "summary": "슬롯 스킬 장착/교체",
+        "parameters": [
+          {
+            "name": "characterId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "x-mvp": true,
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Command"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          }
+        },
+        "requestBody": {
+          "$ref": "#/components/requestBodies/Command"
+        }
+      }
+    },
+    "/api/characters/{characterId}/skills/reject": {
+      "post": {
+        "operationId": "post_charactersCharacterIdSkillsReject",
+        "summary": "새 스킬 거부 후 파편화",
+        "parameters": [
+          {
+            "name": "characterId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "x-mvp": true,
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Command"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          }
+        },
+        "requestBody": {
+          "$ref": "#/components/requestBodies/Command"
+        }
+      }
+    },
+    "/api/items": {
+      "get": {
+        "operationId": "get_items",
+        "summary": "스카우트권·가속권·치료제 등 보유 아이템 목록",
+        "parameters": [],
+        "x-mvp": true,
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Entity"
+          }
+        }
+      }
+    },
+    "/api/items/{itemId}/use": {
+      "post": {
+        "operationId": "post_itemsItemIdUse",
+        "summary": "사용 대상/맥락을 검증하고 소비 아이템 사용",
+        "parameters": [
+          {
+            "name": "itemId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "x-mvp": true,
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Command"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          }
+        },
+        "requestBody": {
+          "$ref": "#/components/requestBodies/UseItem"
+        }
+      }
+    },
+    "/api/inventory/capacity": {
+      "get": {
+        "operationId": "get_inventoryCapacity",
+        "summary": "장비·캐릭터·아이템 인벤토리 사용량/한도 조회",
+        "parameters": [],
+        "x-mvp": true,
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Capacity"
+          }
+        }
+      }
+    },
+    "/api/dungeons": {
+      "get": {
+        "operationId": "get_dungeons",
+        "summary": "입장 가능한 던전 목록",
+        "parameters": [],
+        "x-mvp": true,
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Entity"
+          }
+        }
+      }
+    },
+    "/api/dungeons/{dungeonId}": {
+      "get": {
+        "operationId": "get_dungeonsDungeonId",
+        "summary": "던전 상세/테마/보상 정보",
+        "parameters": [
+          {
+            "name": "dungeonId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "x-mvp": true,
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Entity"
+          }
+        }
+      }
+    },
+    "/api/dungeon-runs/manual/start": {
+      "post": {
+        "operationId": "post_dungeonRunsManualStart",
+        "summary": "수동 탐험 시작 및 스냅샷 생성",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "x-mvp": true,
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/RunStart"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          }
+        },
+        "requestBody": {
+          "$ref": "#/components/requestBodies/RunStart"
+        }
+      }
+    },
+    "/api/dungeon-runs/auto/start": {
+      "post": {
+        "operationId": "post_dungeonRunsAutoStart",
+        "summary": "자동 탐험 파견",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "x-mvp": true,
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/RunStart"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          }
+        },
+        "requestBody": {
+          "$ref": "#/components/requestBodies/RunStart"
+        }
+      }
+    },
+    "/api/dungeon-runs/{runId}/auto/complete": {
+      "post": {
+        "operationId": "post_dungeonRunsRunIdAutoComplete",
+        "summary": "완료 버튼 클릭 시 서버 시뮬레이션 실행",
+        "parameters": [
+          {
+            "name": "runId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "x-mvp": true,
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Command"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          }
+        },
+        "requestBody": {
+          "$ref": "#/components/requestBodies/Command"
+        }
+      }
+    },
+    "/api/dungeon-runs/{runId}/auto/cancel": {
+      "post": {
+        "operationId": "post_dungeonRunsRunIdAutoCancel",
+        "summary": "시뮬레이션 실행 전 자동 탐험 취소",
+        "parameters": [
+          {
+            "name": "runId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "x-mvp": false,
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Command"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          }
+        },
+        "requestBody": {
+          "$ref": "#/components/requestBodies/Command"
+        }
+      }
+    },
+    "/api/dungeon-runs/{runId}/auto/speed-up": {
+      "post": {
+        "operationId": "post_dungeonRunsRunIdAutoSpeedUp",
+        "summary": "탐험 가속권 사용",
+        "parameters": [
+          {
+            "name": "runId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "x-mvp": false,
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Command"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          }
+        },
+        "requestBody": {
+          "$ref": "#/components/requestBodies/Command"
+        }
+      }
+    },
+    "/api/dungeon-runs": {
+      "get": {
+        "operationId": "get_dungeonRuns",
+        "summary": "홈 화면용 진행/완료 가능 탐험 목록",
+        "parameters": [
+          {
+            "name": "status",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "x-mvp": true,
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Entity"
+          }
+        }
+      }
+    },
+    "/api/dungeon-runs/{runId}": {
+      "get": {
+        "operationId": "get_dungeonRunsRunId",
+        "summary": "탐험 상태와 현재 `version` 조회",
+        "parameters": [
+          {
+            "name": "runId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "x-mvp": true,
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Entity"
+          }
+        }
+      }
+    },
+    "/api/dungeon-runs/{runId}/action": {
+      "post": {
+        "operationId": "post_dungeonRunsRunIdAction",
+        "summary": "수동 탐험 행동 수행",
+        "parameters": [
+          {
+            "name": "runId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "x-mvp": true,
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/ManualAction"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          }
+        },
+        "requestBody": {
+          "$ref": "#/components/requestBodies/ManualAction"
+        }
+      }
+    },
+    "/api/dungeon-runs/{runId}/encounter/choice": {
+      "post": {
+        "operationId": "post_dungeonRunsRunIdEncounterChoice",
+        "summary": "조우 선택지 공격/협력/후퇴 처리",
+        "parameters": [
+          {
+            "name": "runId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "x-mvp": true,
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/ManualAction"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          }
+        },
+        "requestBody": {
+          "$ref": "#/components/requestBodies/EncounterChoice"
+        }
+      }
+    },
+    "/api/dungeon-runs/{runId}/minigame/submit": {
+      "post": {
+        "operationId": "post_dungeonRunsRunIdMinigameSubmit",
+        "summary": "미니게임 입력 검증",
+        "parameters": [
+          {
+            "name": "runId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "x-mvp": false,
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Command"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          }
+        },
+        "requestBody": {
+          "$ref": "#/components/requestBodies/Command"
+        }
+      }
+    },
+    "/api/dungeon-runs/{runId}/report": {
+      "get": {
+        "operationId": "get_dungeonRunsRunIdReport",
+        "summary": "결과 리포트 조회",
+        "parameters": [
+          {
+            "name": "runId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "x-mvp": true,
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Entity"
+          }
+        }
+      }
+    },
+    "/api/dungeon-runs/{runId}/replay": {
+      "get": {
+        "operationId": "get_dungeonRunsRunIdReplay",
+        "summary": "요약 리플레이 조회",
+        "parameters": [
+          {
+            "name": "runId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "x-mvp": false,
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Entity"
+          }
+        }
+      }
+    },
+    "/api/combat-results/{combatResultId}": {
+      "get": {
+        "operationId": "get_combatResultsCombatResultId",
+        "summary": "공통 전투 엔진 결과와 재생용 이벤트 로그 조회",
+        "parameters": [
+          {
+            "name": "combatResultId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "x-mvp": true,
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Entity"
+          }
+        }
+      }
+    },
+    "/api/settlements/{runId}": {
+      "get": {
+        "operationId": "get_settlementsRunId",
+        "summary": "중단된 탐험 정산 단계·선택지·현재 버전 조회",
+        "parameters": [
+          {
+            "name": "runId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "x-mvp": true,
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Settlement"
+          }
+        }
+      }
+    },
+    "/api/settlements/{runId}/complete": {
+      "post": {
+        "operationId": "post_settlementsRunIdComplete",
+        "summary": "선택 입력을 반영해 다음 단계 또는 정산 완료까지 진행",
+        "parameters": [
+          {
+            "name": "runId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "x-mvp": true,
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Settlement"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          }
+        },
+        "requestBody": {
+          "$ref": "#/components/requestBodies/SettlementComplete"
+        }
+      }
+    },
+    "/api/alliances": {
+      "get": {
+        "operationId": "get_alliances",
+        "summary": "연맹 목록",
+        "parameters": [],
+        "x-mvp": false,
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Entity"
+          }
+        }
+      },
+      "post": {
+        "operationId": "post_alliances",
+        "summary": "연맹 생성",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "x-mvp": false,
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Command"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          }
+        },
+        "requestBody": {
+          "$ref": "#/components/requestBodies/Command"
+        }
+      }
+    },
+    "/api/alliances/{allianceId}/join": {
+      "post": {
+        "operationId": "post_alliancesAllianceIdJoin",
+        "summary": "연맹 가입",
+        "parameters": [
+          {
+            "name": "allianceId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "x-mvp": false,
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Command"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          }
+        },
+        "requestBody": {
+          "$ref": "#/components/requestBodies/Command"
+        }
+      }
+    },
+    "/api/alliance-events/{eventId}/dispatch": {
+      "post": {
+        "operationId": "post_allianceEventsEventIdDispatch",
+        "summary": "연맹 대항전 파견",
+        "parameters": [
+          {
+            "name": "eventId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "x-mvp": false,
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Command"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          }
+        },
+        "requestBody": {
+          "$ref": "#/components/requestBodies/Command"
+        }
+      }
+    },
+    "/api/champions-league/register": {
+      "post": {
+        "operationId": "post_championsLeagueRegister",
+        "summary": "챔피언스 리그 등록",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "x-mvp": false,
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Command"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          }
+        },
+        "requestBody": {
+          "$ref": "#/components/requestBodies/Command"
+        }
+      }
+    }
+  },
+  "components": {
+    "parameters": {
+      "IdempotencyKey": {
+        "name": "Idempotency-Key",
+        "in": "header",
+        "required": true,
+        "schema": {
+          "type": "string",
+          "format": "uuid"
+        }
+      }
+    },
+    "requestBodies": {
+      "Command": {
+        "required": true,
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/CommandRequest"
+            }
+          }
+        }
+      },
+      "RunStart": {
+        "required": true,
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/RunStartRequest"
+            }
+          }
+        }
+      },
+      "ManualAction": {
+        "required": true,
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ManualActionRequest"
+            }
+          }
+        }
+      },
+      "EncounterChoice": {
+        "required": true,
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/EncounterChoiceRequest"
+            }
+          }
+        }
+      },
+      "UseItem": {
+        "required": true,
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/UseItemRequest"
+            }
+          }
+        }
+      },
+      "UseSkillStone": {
+        "required": true,
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/UseSkillStoneRequest"
+            }
+          }
+        }
+      },
+      "FragmentExchange": {
+        "required": true,
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/FragmentExchangeRequest"
+            }
+          }
+        }
+      },
+      "Dismantle": {
+        "required": true,
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/DismantleRequest"
+            }
+          }
+        }
+      },
+      "SettlementComplete": {
+        "required": true,
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/SettlementCompleteRequest"
+            }
+          }
+        }
+      }
+    },
+    "responses": {
+      "Entity": {
+        "description": "EntityEnvelope",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/EntityEnvelope"
+            }
+          }
+        }
+      },
+      "Command": {
+        "description": "CommandResult",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/CommandResult"
+            }
+          }
+        }
+      },
+      "Conflict": {
+        "description": "Error",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "RunStart": {
+        "description": "RunStartResponse",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/RunStartResponse"
+            }
+          }
+        }
+      },
+      "ManualAction": {
+        "description": "ManualActionResponse",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ManualActionResponse"
+            }
+          }
+        }
+      },
+      "Capacity": {
+        "description": "InventoryCapacityResponse",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/InventoryCapacityResponse"
+            }
+          }
+        }
+      },
+      "Dismantle": {
+        "description": "DismantleResponse",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/DismantleResponse"
+            }
+          }
+        }
+      },
+      "Settlement": {
+        "description": "SettlementResponse",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/SettlementResponse"
+            }
+          }
+        }
+      }
+    },
+    "schemas": {
+      "EntityEnvelope": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "type": "object"
+          }
+        }
+      },
+      "CommandRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "payload"
+        ],
+        "properties": {
+          "payload": {
+            "type": "object"
+          }
+        }
+      },
+      "CommandResult": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "success",
+          "data"
+        ],
+        "properties": {
+          "success": {
+            "const": true
+          },
+          "data": {
+            "type": "object"
+          }
+        }
+      },
+      "Error": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "code",
+          "message",
+          "requestId"
+        ],
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "requestId": {
+            "type": "string"
+          },
+          "details": {
+            "type": "object"
+          }
+        }
+      },
+      "RewardCharge": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "spent",
+          "remaining",
+          "max",
+          "nextRegenAt"
+        ],
+        "properties": {
+          "spent": {
+            "type": "integer"
+          },
+          "remaining": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 4
+          },
+          "max": {
+            "const": 4
+          },
+          "nextRegenAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          }
+        }
+      },
+      "RunStartRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "squadId",
+          "dungeonId",
+          "rewardMode"
+        ],
+        "properties": {
+          "squadId": {
+            "type": "string"
+          },
+          "dungeonId": {
+            "type": "string"
+          },
+          "aiDirective": {
+            "enum": [
+              "safe_escape",
+              "boss_hunt",
+              "resource_competition",
+              "outer_farming"
+            ]
+          },
+          "rewardMode": {
+            "enum": [
+              "REWARDED",
+              "PRACTICE"
+            ]
+          }
+        }
+      },
+      "RunStartResponse": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "runId",
+          "status",
+          "snapshotStored",
+          "rewardCharge"
+        ],
+        "properties": {
+          "runId": {
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "active",
+              "dispatched"
+            ]
+          },
+          "completeAvailableAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "snapshotStored": {
+            "const": true
+          },
+          "rewardCharge": {
+            "$ref": "#/components/schemas/RewardCharge"
+          }
+        }
+      },
+      "ManualActionRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "expectedVersion",
+          "actionType",
+          "payload",
+          "clientActionId"
+        ],
+        "properties": {
+          "expectedVersion": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "actionType": {
+            "enum": [
+              "MOVE",
+              "SCOUT",
+              "REST",
+              "WAIT",
+              "REMOVE_TRACE",
+              "EXECUTE_NODE",
+              "ESCAPE"
+            ]
+          },
+          "payload": {
+            "type": "object"
+          },
+          "clientActionId": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      },
+      "EncounterChoiceRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "expectedVersion",
+          "choice",
+          "clientActionId"
+        ],
+        "properties": {
+          "expectedVersion": {
+            "type": "integer"
+          },
+          "choice": {
+            "enum": [
+              "ATTACK",
+              "COOPERATE",
+              "RETREAT"
+            ]
+          },
+          "clientActionId": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      },
+      "ManualActionResponse": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "runId",
+          "newVersion",
+          "stateDelta",
+          "intermediateLogs",
+          "stopReason",
+          "availableActions",
+          "pendingChoice",
+          "combatResultIds"
+        ],
+        "properties": {
+          "runId": {
+            "type": "string"
+          },
+          "newVersion": {
+            "type": "integer"
+          },
+          "stateDelta": {
+            "type": "object"
+          },
+          "intermediateLogs": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            }
+          },
+          "stopReason": {
+            "enum": [
+              "PLAYER_ACTION_READY",
+              "PLAYER_CHOICE_REQUIRED",
+              "RUN_FINISHED",
+              "SERVER_STEP_LIMIT"
+            ]
+          },
+          "availableActions": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "pendingChoice": {
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "combatResultIds": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "UseItemRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "amount",
+          "targetType",
+          "targetId"
+        ],
+        "properties": {
+          "amount": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "targetType": {
+            "enum": [
+              "NONE",
+              "CHARACTER",
+              "SCOUT_REQUEST",
+              "TREATMENT",
+              "PROMOTION_JOB",
+              "DUNGEON_RUN"
+            ]
+          },
+          "targetId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "UseSkillStoneRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "characterId"
+        ],
+        "properties": {
+          "characterId": {
+            "type": "string"
+          },
+          "replaceSlotIndex": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 1,
+            "maximum": 5
+          }
+        }
+      },
+      "FragmentExchangeRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "grade",
+          "skillId",
+          "quantity"
+        ],
+        "properties": {
+          "grade": {
+            "enum": [
+              "LOW",
+              "MID",
+              "HIGH"
+            ]
+          },
+          "skillId": {
+            "type": "string"
+          },
+          "quantity": {
+            "type": "integer",
+            "minimum": 1
+          }
+        }
+      },
+      "DismantleRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "expectedTemplateId"
+        ],
+        "properties": {
+          "expectedTemplateId": {
+            "type": "string"
+          }
+        }
+      },
+      "DismantleResponse": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "equipmentId",
+          "consumed",
+          "grantedResources"
+        ],
+        "properties": {
+          "equipmentId": {
+            "type": "string"
+          },
+          "consumed": {
+            "const": true
+          },
+          "grantedResources": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ResourceAmount"
+            }
+          }
+        }
+      },
+      "ResourceAmount": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "resourceId",
+          "amount"
+        ],
+        "properties": {
+          "resourceId": {
+            "type": "string"
+          },
+          "amount": {
+            "type": "integer"
+          }
+        }
+      },
+      "Capacity": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "used",
+          "max"
+        ],
+        "properties": {
+          "used": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "max": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      },
+      "InventoryCapacityResponse": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "equipment",
+          "characters",
+          "items"
+        ],
+        "properties": {
+          "equipment": {
+            "$ref": "#/components/schemas/Capacity"
+          },
+          "characters": {
+            "$ref": "#/components/schemas/Capacity"
+          },
+          "items": {
+            "$ref": "#/components/schemas/Capacity"
+          }
+        }
+      },
+      "SettlementCompleteRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "expectedVersion",
+          "choiceType",
+          "choicePayload"
+        ],
+        "properties": {
+          "expectedVersion": {
+            "type": "integer"
+          },
+          "choiceType": {
+            "enum": [
+              "LEVEL_UP",
+              "SKILL_CHOICE",
+              "SKILL_REPLACE",
+              "FIRST_ESCAPE_STONE",
+              "FINISH"
+            ]
+          },
+          "choicePayload": {
+            "type": "object"
+          }
+        }
+      },
+      "SettlementResponse": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "runId",
+          "settlementId",
+          "version",
+          "status",
+          "step",
+          "pendingChoice"
+        ],
+        "properties": {
+          "runId": {
+            "type": "string"
+          },
+          "settlementId": {
+            "type": "string"
+          },
+          "version": {
+            "type": "integer"
+          },
+          "status": {
+            "enum": [
+              "PENDING",
+              "COMPLETED"
+            ]
+          },
+          "step": {
+            "type": "string"
+          },
+          "pendingChoice": {
+            "type": [
+              "object",
+              "null"
+            ]
+          }
+        }
+      }
+    }
+  }
+}
