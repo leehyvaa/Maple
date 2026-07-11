@@ -168,7 +168,7 @@
 - Phase 9 UI를 UIBuilder로 재작성해 시설, 재화, 캐릭터 선택, 스카우트, 경/중상 치료, 승급, 은퇴, claim/cancel, 교관 배정을 실제 payload와 연결했다.
 - UI lint는 warning 0이며 모든 버튼은 88px 이상 터치 영역이다.
 - Maker build Error 0, runtime Error 0, M2-PH9 LIFECYCLE_OK, M2-PH9 UI_OPEN_OK를 확인했다.
-- 남은 Phase 9 범위는 커스텀 성장방침 확률표, 일반 스킬 획득, 교관 보너스/전승 획득 판정, 전승 원본 선택 UI다.
+- 후속이던 커스텀 성장방침 편집, 일반/전승 스킬 판정, 교관 보너스, 은퇴 전승 원본 선택 UI까지 2026-07-12 최종 통합에서 완료했다.
 ## M2 Phase 9 skill-choice completion checkpoint — 2026-07-12
 
 - Full skill bars now enter a server-owned SKILL_CHOICE state instead of deadlocking settlement.
@@ -176,3 +176,16 @@
 - M2SkillChoiceUI is an exclusive opaque modal built through UIBuilder with 88px touch targets and clean lint.
 - Maker evidence: build Error 0, runtime Error 0, M2-PH9 SKILL_CHOICE_OK, M2-PH9 SKILL_UI_OPEN_OK.
 - Visual evidence: Archive/Verification/UI-UX-Review/phase9-skill-choice-20260712.png.
+## M2 GDD implementation completion and visual QA — 2026-07-12
+
+- Phase 9 커스텀 성장방침 편집과 은퇴 전승 원본 선택을 실제 Player payload/RPC에 연결했다.
+- Phase 10은 Locale 180, visual mapping 143, avatar 3, balance target 17, monetization policy 5를 포함해 런타임 validator를 통과했다.
+- Phase 11은 17화면/6상태, 전역 독점 coordinator, 최근 20건 report browser를 완성했다.
+- 보고서 본문 82px에 다중 행이 겹치던 결함을 전용 250px 레이아웃으로 수정하고 Maker 재촬영으로 확인했다.
+- Phase 13 연맹과 Phase 14 시즌은 공유 저장소 CAS, Player Entity RPC, 실제 사용자 UI, partial retry/idempotency probe까지 연결했다.
+- 최종 Maker build Error 0, runtime Error 0. `M2-PH9 LIFECYCLE_OK`, `M2-PH10 CONTENT_OK`, `M2-PH11 NAV_OK`, `M2-PH13 ALLIANCE_OK`, `M2-PH14 SEASON_OK`, `M2-PH15 AUDIT_OK`를 확인했다.
+- 실화면 증거: `Archive/QA/phase16_home_20260712.png`, `phase16_management_growth_20260712.png`, `phase16_retirement_20260712.png`, `phase16_alliance_20260712.png`, `phase16_champions_20260712.png`, `phase16_report_fixed_20260712.png`.
+- 공식 GDD의 마지막 단계는 Phase 15다. 사용자 요청의 Phase 16은 이 최종 통합/시각 QA 호칭으로 기록한다.
+- 외부 잔여 게이트는 실제 Private Release 다중 계정, 실제 모바일 기기 QA, World Item 가격/지급량 결정과 발행이다.
+- 30분 soak는 `M2-SOAK PASS minutes=30 heartbeats=32 payloadOk=true timerCleanup=true`, runtime Error 0으로 통과했다.
+- 실제 UI RPC 회귀에서 빈 ranking {}가 LuaTableToJsonType.UnknownType로 실패하는 GetSeason 결함을 발견했다. 빈 ranking을 전송에서 생략하고 UTC Int64를 문자열 snapshot으로 정규화해 GetSeason ok=true, runtime Error 0으로 재검증했다.

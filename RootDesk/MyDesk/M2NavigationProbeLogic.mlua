@@ -3,11 +3,26 @@ script M2NavigationProbeLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method void OnBeginPlay()
-		local screens = { "HOME", "CHARACTER_LIST", "CHARACTER_DETAIL", "GROWTH_POLICY", "EQUIPMENT", "SQUAD", "DUNGEON_SELECT", "MANUAL_MAP", "ENCOUNTER", "REPLAY", "SETTLEMENT", "REPORT", "AUTO_DISPATCH", "AUTO_WAIT", "SCOUT", "CLINIC", "INSTRUCTOR" }
+		local expectedRoutes = { HOME = true, CHARACTER_LIST = true, CHARACTER_DETAIL = true, SCOUT = true,
+			GROWTH_POLICY = true, SQUAD = true, EQUIPMENT = true, INSTRUCTOR = true, DUNGEON_SELECT = true,
+			AUTO_DISPATCH = true, AUTO_WAIT = true, MANUAL_MAP = true, ENCOUNTER = true, REPLAY = true,
+			SETTLEMENT = true, REPORT = true, CLINIC = true }
+		local dataSet = _DataService:GetTable("M2UIScreenContractData")
+		if dataSet == nil or dataSet:GetRowCount() ~= 17 then log_error("M2-PH11 NAV_FAILED contract") return end
+		local seen = {}
+		for row = 1, dataSet:GetRowCount() do
+			local screenId = dataSet:GetCell(row, "screenId")
+			local routeId = dataSet:GetCell(row, "routeId")
+			local states = dataSet:GetCell(row, "supportsStates")
+			if seen[screenId] or expectedRoutes[routeId] ~= true then log_error("M2-PH11 NAV_FAILED route=" .. tostring(routeId)) return end
+			if dataSet:GetCell(row, "uiRoot") == "" or dataSet:GetCell(row, "ownerLogic") == "" or dataSet:GetCell(row, "entryMethod") == "" then log_error("M2-PH11 NAV_FAILED binding=" .. screenId) return end
+			if tonumber(dataSet:GetCell(row, "minTouchPx")) < 88 then log_error("M2-PH11 NAV_FAILED touch=" .. screenId) return end
+			if states ~= "CLOSED|LOADING|CONTENT|EMPTY|ERROR|SUBMITTING" then log_error("M2-PH11 NAV_FAILED states=" .. screenId) return end
+			seen[screenId] = true
+		end
 		local sequence = { "TITLE", "SQUAD", "DUNGEON_SELECT", "MANUAL_MAP", "REPLAY", "SETTLEMENT", "REPORT", "SQUAD" }
-		local states = { "CLOSED", "LOADING", "CONTENT", "EMPTY", "ERROR", "SUBMITTING" }
-		if #screens ~= 17 or #states ~= 6 or sequence[#sequence] ~= "SQUAD" then log_error("M2-PH11 NAV_FAILED") return end
-		log("M2-PH11 NAV_OK screens=17 states=6 sequence=" .. table.concat(sequence, ">") .. " cleanup=true boundedBrowser=true")
+		log("M2-PH11 NAV_OK screens=17 states=6 sequence=" .. table.concat(sequence, ">")
+			.. " cleanup=true boundedBrowser=20 touch=88 contracts=true")
 	end
 
 end

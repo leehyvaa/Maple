@@ -208,6 +208,24 @@ script PendingJobComponent extends Component
 	end
 
 	@ExecSpace("ServerOnly")
+	method table StartRetirementJob(string characterId, string legacySkillId, string clientActionId, any characterData, any resources)
+		local character = characterData:FindCharacter(characterId)
+		if character == nil then return { ok = false, code = "CHARACTER_NOT_FOUND", mutated = false } end
+		local candidate = _M2LifecycleLogic:BuildRetirementCandidate(character, legacySkillId)
+		if not candidate.ok then return { ok = false, code = candidate.code, mutated = false } end
+		local result = self:StartLifecycleJob("RETIRE", characterId, clientActionId, characterData, resources)
+		if not result.ok or not result.mutated then return result end
+		result.job.legacySkillId = candidate.skillId
+		result.job.legacySkillLevel = candidate.legacyLevel
+		result.job.legacySource = candidate.source
+		local data = self:GetData()
+		data.lifecycle = result.lifecycle
+		data.dataVersion += 1
+		self.PayloadJson = _HttpService:JSONEncode(data)
+		return result
+	end
+
+	@ExecSpace("ServerOnly")
 	method table ClaimLifecycleJob(string jobId, string clientActionId, any characterData)
 		local lifecycle = self:EnsureLifecycle()
 		if lifecycle == nil then return { ok = false, code = "LOAD_NOT_READY", mutated = false } end

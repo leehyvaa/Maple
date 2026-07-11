@@ -301,8 +301,8 @@ script M2LifecycleLogic extends Logic
 			local instructorId = "INST_" .. character.characterId
 			state.instructors[instructorId] = { instructorId = instructorId, sourceCharacterId = character.characterId,
 				grade = self:GetInstructorGrade(character.ability), tendency = self:FindInstructorTendency(character),
-				inheritedSkillId = character.uniqueSkillLevel >= 2 and character.uniqueSkillId or "",
-				inheritedSkillLevel = character.uniqueSkillLevel >= 2 and math.min(3, character.uniqueSkillLevel - 1) or 0,
+				inheritedSkillId = job.legacySkillId or "",
+				inheritedSkillLevel = job.legacySkillLevel or 0,
 				assignedCharacterId = "" }
 			state.retired[character.characterId] = true
 		end
@@ -390,6 +390,28 @@ script M2LifecycleLogic extends Logic
 		character.level += 1
 		character.growthPolicy = { kind = policyKind }
 		return { ok = true, code = "OK", character = character, gainedStats = gained }
+	end
+	@ExecSpace("ServerOnly")
+	method integer RetirementSlotIndex(string skillId)
+		if skillId == nil or string.sub(skillId, 1, 8) ~= "SK_SLOT_" then return 0 end
+		return tonumber(string.sub(skillId, 9)) or 0
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildRetirementCandidate(table character, string skillId)
+		character = self:NormalizeCharacter(character)
+		if skillId == nil or skillId == "" then return { ok = false, code = "LEGACY_SKILL_REQUIRED" } end
+		if skillId == character.uniqueSkillId then
+			if character.uniqueSkillLevel < 2 then return { ok = false, code = "UNIQUE_SKILL_LEVEL_LOW" } end
+			return { ok = true, code = "OK", skillId = skillId, source = "UNIQUE", legacyLevel = math.min(3, character.uniqueSkillLevel - 1) }
+		end
+		local found = false
+		for i = 1, 5 do if character.skillSlots["slot" .. tostring(i)] == skillId then found = true break end end
+		if not found then return { ok = false, code = "LEGACY_SKILL_NOT_OWNED" } end
+		local index = self:RetirementSlotIndex(skillId)
+		if index <= 0 then return { ok = false, code = "LEGACY_SKILL_INVALID" } end
+		if index >= 31 then return { ok = false, code = "LEGACY_TOP_GRADE_FORBIDDEN" } end
+		return { ok = true, code = "OK", skillId = skillId, source = "SLOT", legacyLevel = index <= 12 and 1 or (index <= 22 and 2 or 3) }
 	end
 
 	@ExecSpace("ServerOnly")

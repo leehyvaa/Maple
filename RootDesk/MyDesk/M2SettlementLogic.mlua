@@ -167,6 +167,16 @@ script M2SettlementLogic extends Logic
 		data.nextSequence = (data.nextSequence or 0) + 1
 		data.entries[settlement.settlementId] = { sequence = data.nextSequence, settlementId = settlement.settlementId, runId = run.runId,
 			winner = run.winner, endTick = run.combat.endTick, reportFacts = settlement.reportFacts }
+		local count = 0
+		local oldestId = ""
+		local oldestSequence = 2147483647
+		for id, entry in pairs(data.entries) do
+			if id ~= "schemaVersion" then
+				count += 1
+				if (entry.sequence or 0) < oldestSequence then oldestSequence = entry.sequence or 0 oldestId = id end
+			end
+		end
+		if count > (data.maxEntries or 20) and oldestId ~= "" then data.entries[oldestId] = nil end
 		data.dataVersion += 1
 		history.PayloadJson = _HttpService:JSONEncode(data)
 	end

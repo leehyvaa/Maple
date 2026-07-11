@@ -151,6 +151,99 @@ script M2SharedEndgameStorageLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method table ApplyAllianceAction(table alliance, string memberProfileCode, string action, any argument, integer amount, string operationId)
+		alliance.warDispatches = alliance.warDispatches or { schemaVersion = 1 }
+		if action == "DONATE" then return _M2AllianceLogic:Donate(alliance, memberProfileCode, amount, operationId) end
+		if action == "JOIN" then return _M2AllianceLogic:Join(alliance, memberProfileCode, tostring(argument)) end
+		if action == "LEAVE" then return _M2AllianceLogic:Leave(alliance, memberProfileCode) end
+		if action == "ATTEND" then return _M2AllianceLogic:Attend(alliance, memberProfileCode, tostring(argument)) end
+		if action == "MISSION" then return _M2AllianceLogic:CompleteMission(alliance, memberProfileCode, tostring(argument), amount) end
+		if action == "SHOP" then return _M2AllianceLogic:PurchaseShop(alliance, memberProfileCode, tostring(argument), amount, operationId) end
+		if action == "WAR_DISPATCH" then
+			if alliance.appliedOps[operationId] == true then return { ok = true, duplicate = true, dispatch = alliance.warDispatches[argument.warId] } end
+			local dispatch = _M2AllianceLogic:BuildWarDispatch(alliance, argument.snapshots or {}, argument.warId)
+			alliance.warDispatches[argument.warId] = dispatch alliance.appliedOps[operationId] = true
+			return { ok = true, duplicate = false, dispatch = dispatch }
+		end
+		if action == "WAR_CLAIM" then
+			local dispatch = alliance.warDispatches[argument.warId]
+			if dispatch == nil then return { ok = false, code = "WAR_NOT_FOUND" } end
+			return _M2AllianceLogic:ClaimWarResult(dispatch, memberProfileCode, amount, operationId, false)
+		end
+		return { ok = false, code = "ALLIANCE_ACTION_INVALID" }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table MutateAlliance(string allianceId, string memberProfileCode, string action, any argument, integer amount, string operationId)
+		self:EnsureMakerCaches()
+		if not self:IsDurableRelease() then
+			local alliance = self.MakerAlliances[allianceId]
+			if alliance == nil then return { ok = false, code = "ALLIANCE_NOT_FOUND", durable = false } end
+			local result = self:ApplyAllianceAction(alliance, memberProfileCode, action, argument, amount, operationId)
+			return { ok = result.ok, code = result.code or "OK", duplicate = result.duplicate, alliance = alliance, dispatch = result.dispatch, reward = result.reward, itemId = result.itemId, durable = false }
+		end
+		local storage = _DataStorageService:GetGlobalDataStorage(self.AllianceStorageName)
+		local key = "alliance:" .. allianceId
+		for attempt = 1, self.MaxCasRetries do
+			local code, raw = storage:GetAndWait(key)
+			if code ~= 0 or raw == nil then return { ok = false, code = "ALLIANCE_NOT_FOUND", durable = true } end
+			local alliance = _HttpService:JSONDecode(raw)
+			local result = self:ApplyAllianceAction(alliance, memberProfileCode, action, argument, amount, operationId)
+			if not result.ok then return { ok = false, code = result.code, retryable = result.retryable, durable = true } end
+			if result.duplicate then return { ok = true, code = "OK", duplicate = true, alliance = alliance, dispatch = result.dispatch, reward = result.reward, itemId = result.itemId, durable = true } end
+			local updateCode = storage:UpdateAndWait(key, raw, _HttpService:JSONEncode(alliance))
+			if updateCode == 0 then return { ok = true, code = "OK", duplicate = false, alliance = alliance, dispatch = result.dispatch, reward = result.reward, itemId = result.itemId, durable = true, attempts = attempt } end
+			if updateCode ~= 2000000 then return { ok = false, code = "ALLIANCE_UPDATE_" .. tostring(updateCode), durable = true } end
+		end
+		return { ok = false, code = "CAS_RETRY_EXHAUSTED", retryable = true, durable = true }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GetSeason(string seasonId)
+		self:EnsureMakerCaches()
+		local key = "season:" .. seasonId
+		if not self:IsDurableRelease() then
+			local season = self.MakerSeasons[key] or _M2SeasonLogic:CreateSeasonState(seasonId)
+			self.MakerSeasons[key] = season
+			return { ok = true, code = "OK", season = season, ranking = _M2SeasonLogic:GetRanking(season, 100), durable = false }
+		end
+		local storage = _DataStorageService:GetGlobalDataStorage(self.SeasonStorageName)
+		local code, raw = storage:GetAndWait(key)
+		local season = code == 0 and _HttpService:JSONDecode(raw) or _M2SeasonLogic:CreateSeasonState(seasonId)
+		return { ok = true, code = "OK", season = season, ranking = _M2SeasonLogic:GetRanking(season, 100), durable = true }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table MutateSeason(string seasonId, string profileCode, string action, string argument, string operationId)
+		self:EnsureMakerCaches()
+		local key = "season:" .. seasonId
+		local apply = function(season)
+			if action == "RESOLVE" then return _M2SeasonLogic:ResolveBracket(season, operationId) end
+			if action == "RESET" then return { ok = true, season = _M2SeasonLogic:ResetRanking(season, argument) } end
+			if action == "COSMETIC" then return _M2SeasonLogic:PurchaseCosmetic(season, profileCode, argument, operationId) end
+			return { ok = false, code = "SEASON_ACTION_INVALID" }
+		end
+		if not self:IsDurableRelease() then
+			local season = self.MakerSeasons[key] or _M2SeasonLogic:CreateSeasonState(seasonId)
+			local result = apply(season) self.MakerSeasons[key] = season
+			return { ok = result.ok, code = result.code or "OK", duplicate = result.duplicate, season = season, bracket = result.bracket, ranking = _M2SeasonLogic:GetRanking(season, 100), competitivePower = result.competitivePower, durable = false }
+		end
+		local storage = _DataStorageService:GetGlobalDataStorage(self.SeasonStorageName)
+		for attempt = 1, self.MaxCasRetries do
+			local code, raw = storage:GetAndWait(key)
+			local season = code == 0 and _HttpService:JSONDecode(raw) or _M2SeasonLogic:CreateSeasonState(seasonId)
+			local result = apply(season)
+			if not result.ok then return result end
+			if result.duplicate then return { ok = true, code = "OK", duplicate = true, season = season, bracket = result.bracket, ranking = _M2SeasonLogic:GetRanking(season, 100), durable = true } end
+			local encoded = _HttpService:JSONEncode(season)
+			local saveCode = code == 0 and storage:UpdateAndWait(key, raw, encoded) or storage:SetAndWait(key, encoded)
+			if saveCode == 0 then return { ok = true, code = "OK", duplicate = false, season = season, bracket = result.bracket, ranking = _M2SeasonLogic:GetRanking(season, 100), competitivePower = result.competitivePower, durable = true, attempts = attempt } end
+			if saveCode ~= 2000000 then return { ok = false, code = "SEASON_SAVE_" .. tostring(saveCode) } end
+		end
+		return { ok = false, code = "CAS_RETRY_EXHAUSTED", retryable = true }
+	end
+
+	@ExecSpace("ServerOnly")
 	method table RegisterSeason(string seasonId, table snapshot, string operationId)
 		self:EnsureMakerCaches()
 		local key = "season:" .. seasonId

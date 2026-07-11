@@ -16,7 +16,7 @@ text("ScreenRoot/Window/Body/SelectedText","후보를 선택하세요.",{pos:[0,
 for(let i=1;i<=5;i++) button(`ScreenRoot/Window/Body/Slot${i}Button`,`슬롯 ${i} 교체`,{pos:[-360+(i-1)*180,-70],rect_size:[165,88],font_size:19,image_ruid:R.ok});
 text("ScreenRoot/Window/Body/StatusText","서버 확정 전에는 능력치와 스킬이 변경되지 않습니다.",{anchor:"bottom-center",pos:[0,35],rect_size:[950,44],size:21,color:"#55351B"});
 b.write("ui/M2SkillChoiceUI.ui",{lint:true,strict:true,lint_verbose:true,bind:{mlua:"RootDesk/MyDesk/M2SkillChoiceUILogic.mlua",props:{
-ScreenRoot:"ScreenRoot",CloseButton:"ScreenRoot/Window/CloseButton",GeneralButton:"ScreenRoot/Window/Body/GeneralButton",InheritedButton:"ScreenRoot/Window/Body/InheritedButton",
+ScreenRoot:"ScreenRoot",TitleText:"ScreenRoot/Window/Title",GuideText:"ScreenRoot/Window/Body/GuideText",CloseButton:"ScreenRoot/Window/CloseButton",GeneralButton:"ScreenRoot/Window/Body/GeneralButton",InheritedButton:"ScreenRoot/Window/Body/InheritedButton",
 Slot1Button:"ScreenRoot/Window/Body/Slot1Button",Slot2Button:"ScreenRoot/Window/Body/Slot2Button",Slot3Button:"ScreenRoot/Window/Body/Slot3Button",Slot4Button:"ScreenRoot/Window/Body/Slot4Button",Slot5Button:"ScreenRoot/Window/Body/Slot5Button",
 SelectedText:"ScreenRoot/Window/Body/SelectedText",StatusText:"ScreenRoot/Window/Body/StatusText"}}});
 console.log(JSON.stringify({output:"ui/M2SkillChoiceUI.ui",entities:b.listEntities().length}));

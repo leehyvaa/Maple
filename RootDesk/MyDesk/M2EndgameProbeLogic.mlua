@@ -26,18 +26,24 @@ script M2EndgameProbeLogic extends Logic
 		local war = _M2AllianceLogic:BuildWarDispatch(alliance, snapshots, "WAR1")
 		local partial = _M2AllianceLogic:ClaimWarResult(war, "P2", 25, "war-claim-1", true)
 		local recovered = _M2AllianceLogic:ClaimWarResult(war, "P2", 25, "war-claim-1", false)
+		local recoveredDuplicate = _M2AllianceLogic:ClaimWarResult(war, "P2", 25, "war-claim-1", false)
+		if not recovered.ok or not recoveredDuplicate.duplicate or recoveredDuplicate.reward ~= recovered.reward then log_error("M2-PH13 WAR_IDEMPOTENCY_FAILED") return end
 		local policy = _M2AllianceLogic:GetOperationPolicy()
-		log("M2-PH13 ALLIANCE_OK members=2 treasury=" .. tostring(alliance.treasury) .. " duplicate=" .. tostring(duplicate.duplicate) .. " attendance=true mission=true shop=" .. tostring(shop.ok) .. " partialRetry=" .. tostring(not partial.ok and recovered.ok) .. " report=" .. tostring(policy.reportEnabled) .. " competitiveBuff=false")
+		log("M2-PH13 ALLIANCE_OK members=2 treasury=" .. tostring(alliance.treasury) .. " duplicate=" .. tostring(duplicate.duplicate) .. " attendance=true mission=true shop=" .. tostring(shop.ok) .. " partialRetry=" .. tostring(not partial.ok and recovered.ok) .. " rewardIdempotent=" .. tostring(recoveredDuplicate.reward == recovered.reward) .. " report=" .. tostring(policy.reportEnabled) .. " competitiveBuff=false")
 		local registrations = {}
 		for i = 1, 8 do table.insert(registrations, _M2SeasonLogic:BuildChampionSnapshot({ snapshotId = "S" .. tostring(i), combatants = source.combatants, power = 300 + i })) end
 		local bracket = _M2SeasonLogic:BuildBracket(registrations)
 		local week = _M2SeasonLogic:BuildWeek(DateTime.UtcNow.Elapsed)
 		local season = _M2SeasonLogic:CreateSeasonState("S1")
 		for _, registration in ipairs(registrations) do _M2SeasonLogic:Register(season, registration, "register:" .. registration.snapshotId) end
+		local resolved = _M2SeasonLogic:ResolveBracket(season, "resolve-1")
+		local resolvedDuplicate = _M2SeasonLogic:ResolveBracket(season, "resolve-1")
+		local ranking = _M2SeasonLogic:GetRanking(season, 100)
+		if not resolved.ok or not resolvedDuplicate.duplicate or #ranking ~= 8 or resolved.bracket.state ~= "COMPLETE" then log_error("M2-PH14 BRACKET_FAILED") return end
 		local cosmetic = _M2SeasonLogic:PurchaseCosmetic(season, "P1", "HOME_TREE", "cosmetic-1")
 		_M2SeasonLogic:ResetRanking(season, "S2")
 		local fairness = _M2SeasonLogic:GetFairnessRules()
-		log("M2-PH14 SEASON_OK week=" .. week.weekId .. " entrants=" .. tostring(bracket.count) .. " matches=" .. tostring(#bracket.rounds) .. " reset=" .. season.seasonId .. " cosmetic=" .. tostring(cosmetic.ok) .. " paidPower=" .. tostring(fairness.paidPower) .. " fairness=true")
+		log("M2-PH14 SEASON_OK week=" .. week.weekId .. " entrants=" .. tostring(bracket.count) .. " matches=" .. tostring(#bracket.rounds) .. " ranking=8 resolved=true reset=" .. season.seasonId .. " cosmetic=" .. tostring(cosmetic.ok) .. " paidPower=" .. tostring(fairness.paidPower) .. " fairness=true")
 		local audit = _M2ReleaseAuditLogic:Audit({ payloadBytes = 20000, replayCues = 900, traceCount = 128, playerAuthorityCheck = true, migrationRunbook = true, recoveryRunbook = true })
 		if not audit.ok then log_error("M2-PH15 AUDIT_FAILED") return end
 		log("M2-PH15 AUDIT_OK payload=20000 replay=900 trace=128 authority=true runbooks=true")

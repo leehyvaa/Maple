@@ -37,6 +37,42 @@ script M2SeasonLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method table ResolveBracket(table season, string operationId)
+		if season.appliedOps[operationId] == true then return { ok = true, duplicate = true, bracket = season.bracket } end
+		local registrations = {}
+		for id, snapshot in pairs(season.registrations) do if id ~= "schemaVersion" then table.insert(registrations, snapshot) end end
+		if #registrations < 1 then return { ok = false, code = "REGISTRATION_EMPTY" } end
+		local bracket = self:BuildBracket(registrations)
+		season.rankings = { schemaVersion = 1 }
+		for _, match in ipairs(bracket.rounds) do
+			local a = season.registrations[match.a]
+			local b = match.b ~= "BYE" and season.registrations[match.b] or nil
+			local winner = a
+			if b ~= nil and (b.power > a.power or (b.power == a.power and b.snapshotId < a.snapshotId)) then winner = b end
+			season.rankings[winner.snapshotId] = { snapshotId = winner.snapshotId, score = winner.power + 100, wins = 1 }
+			local loser = b ~= nil and (winner.snapshotId == a.snapshotId and b or a) or nil
+			if loser ~= nil then season.rankings[loser.snapshotId] = { snapshotId = loser.snapshotId, score = loser.power, wins = 0 } end
+		end
+		local ranking = self:GetRanking(season, 100)
+		for index, row in ipairs(ranking) do season.rankings[row.snapshotId].rank = index end
+		bracket.state = "COMPLETE"
+		season.bracket = bracket
+		season.state = "COMPLETE"
+		season.appliedOps[operationId] = true
+		return { ok = true, duplicate = false, bracket = bracket, ranking = ranking }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GetRanking(table season, integer limit)
+		local rows = {}
+		for id, row in pairs(season.rankings or {}) do if id ~= "schemaVersion" then table.insert(rows, row) end end
+		table.sort(rows, function(a, b) if a.score ~= b.score then return a.score > b.score end return a.snapshotId < b.snapshotId end)
+		local bounded = {}
+		for index = 1, math.min(math.max(1, math.min(limit, 100)), #rows) do table.insert(bounded, rows[index]) end
+		return bounded
+	end
+
+	@ExecSpace("ServerOnly")
 	method table ResetRanking(table season, string nextSeasonId)
 		season.seasonId = nextSeasonId
 		season.rankings = { schemaVersion = 1 }

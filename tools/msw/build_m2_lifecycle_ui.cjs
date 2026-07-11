@@ -5,7 +5,7 @@ function text(p,v,o={}){b.text(p,v,o);b.patchComponent(p,"MOD.Core.TextGUIRender
 function button(p,v,o={}){b.button(p,v,{rect_size:[220,88],font_size:20,image_ruid:R.button,bg_color:"#FFFFFF",...o});b.patchComponent(p,"MOD.Core.TextGUIRendererComponent",{Font:"Maple",FontStyle:1});}
 b.empty("ScreenRoot",{anchor:"stretch",enable:false});
 b.sprite("ScreenRoot/Dim",{anchor:"stretch",image_ruid:R.dim,color:"#17120D",alpha:.82,raycast:true});
-b.sprite("ScreenRoot/Window",{rect_size:[1360,800],image_ruid:R.panel,raycast:true});
+b.sprite("ScreenRoot/Window",{rect_size:[1360,800],image_ruid:R.panel,color:"#FFFFFF",alpha:1,raycast:true});
 text("ScreenRoot/Window/Title","원정대 성장 · 시설 관리",{anchor:"top-center",pos:[0,-52],rect_size:[850,60],size:39,bold:true,color:"#FFF1C8",outline:true,outline_color:"#4A2E18",outline_width:3});
 button("ScreenRoot/Window/CloseButton","",{anchor:"top-right",pos:[-62,-55],rect_size:[88,88],image_ruid:R.close});
 b.panel("ScreenRoot/Window/FacilityPanel",{pos:[-340,-40],rect_size:[580,700],color:"#FFF3D6",alpha:1,raycast:true});

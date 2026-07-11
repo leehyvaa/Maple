@@ -39,11 +39,25 @@ script M2LifecycleProbeLogic extends Logic
 		claimed += 1
 		
 		characters.C001.level = 10
+		-- Promotion above raises the unique skill to Lv3. Reset it here so this
+		-- retirement rule probe independently verifies the Lv2 -> legacy Lv1 boundary.
+		characters.C001.uniqueSkillLevel = 2
+		characters.C001.skillSlots.slot1 = "SK_SLOT_28"
+		characters.C001.skillSlots.slot2 = "SK_SLOT_31"
+		local uniqueLegacy = _M2LifecycleLogic:BuildRetirementCandidate(characters.C001, "skill_guard")
+		local highLegacy = _M2LifecycleLogic:BuildRetirementCandidate(characters.C001, "SK_SLOT_28")
+		local forbiddenLegacy = _M2LifecycleLogic:BuildRetirementCandidate(characters.C001, "SK_SLOT_31")
+		if not uniqueLegacy.ok or uniqueLegacy.legacyLevel ~= 1 then log_error("M2-PH9 RETIRE_UNIQUE_RULE_FAILED") return end
+		if not highLegacy.ok or highLegacy.legacyLevel ~= 3 then log_error("M2-PH9 RETIRE_GRADE_RULE_FAILED") return end
+		if forbiddenLegacy.ok or forbiddenLegacy.code ~= "LEGACY_TOP_GRADE_FORBIDDEN" then log_error("M2-PH9 RETIRE_TOP_RULE_FAILED") return end
 		local retire = _M2LifecycleLogic:StartJob(state, characters, "RETIRE", "C001", now, "start-retire")
 		if not retire.ok then log_error("M2-PH9 START_FAILED RETIRE " .. retire.code) return end
+		retire.job.legacySkillId = highLegacy.skillId
+		retire.job.legacySkillLevel = highLegacy.legacyLevel
 		local retired = _M2LifecycleLogic:ClaimJob(state, characters, retire.job.jobId, now, "claim-retire")
 		if not retired.ok then log_error("M2-PH9 CLAIM_FAILED RETIRE") return end
 		local instructorId = "INST_C001"
+		if state.instructors[instructorId].inheritedSkillId ~= "SK_SLOT_28" or state.instructors[instructorId].inheritedSkillLevel ~= 3 then log_error("M2-PH9 RETIRE_INHERIT_FAILED") return end
 		local assigned = _M2LifecycleLogic:AssignInstructor(state, characters, instructorId, scoutId, "assign-1")
 		if not assigned.ok then log_error("M2-PH9 INSTRUCTOR_ASSIGN_FAILED " .. assigned.code) return end
 		claimed += 1
@@ -64,7 +78,7 @@ script M2LifecycleProbeLogic extends Logic
 			.. " scoutLevel=" .. tostring(state.facilities.scout)
 			.. " level=" .. tostring(levelResult.character.level)
 			.. " potential=" .. tostring(characters[scoutId].potential)
-			.. " instructorAssigned=true cancelRefund=true deadline=true idempotent=true")
+			.. " instructorAssigned=true legacySource=true cancelRefund=true deadline=true idempotent=true")
 	end
 
 end

@@ -444,6 +444,29 @@ script GameRequestBridgeComponent extends Component
 		self:ReceiveM1Result("ResolveSkillChoice", result.ok, result.code, "", manager:BuildClientSnapshotJson(), data.dataVersion, userId)
 	end
 
+	@ExecSpace("Server")
+	method void RequestGetRunHistory(string requestId)
+		local userId = senderUserId
+		local authCode = self:ValidateCaller(userId, requestId, false)
+		if authCode ~= "OK" then self:ReceiveM1Result("GetRunHistory", false, authCode, "error.auth_invalid", "", 0, userId) return end
+		local manager = self.Entity:GetComponent("script.PlayerDBManagerComponent")
+		if manager == nil or not manager.LoadComplete then self:ReceiveM1Result("GetRunHistory", false, "LOAD_NOT_READY", "error.load_not_ready", "", 0, userId) return end
+		self:ReceiveM1Result("GetRunHistory", true, "OK", "", manager:BuildClientSnapshotJson(), 0, userId)
+	end
+
+	@ExecSpace("Server")
+	method void RequestStartRetirement(string characterId, string legacySkillId, string clientActionId)
+		local userId = senderUserId
+		local authCode = self:ValidateCaller(userId, clientActionId, true)
+		if authCode ~= "OK" then self:ReceiveM1Result("StartRetirement", false, authCode, "", "", 0, userId) return end
+		local pending = self.Entity:GetComponent("script.PendingJobComponent")
+		local result = pending:StartRetirementJob(characterId, legacySkillId, clientActionId,
+			self.Entity:GetComponent("script.CharacterDataComponent"), self.Entity:GetComponent("script.PlayerResourceComponent"))
+		local manager = self.Entity:GetComponent("script.PlayerDBManagerComponent")
+		if result.mutated then manager:MarkDirty() end
+		self:ReceiveM1Result("StartRetirement", result.ok, result.code, "", manager:BuildClientSnapshotJson(), 0, userId)
+	end
+
 	@ExecSpace("ServerOnly")
 	method table BuildOwnedPublicSnapshot()
 		local player = self.Entity.PlayerComponent
@@ -507,6 +530,127 @@ script GameRequestBridgeComponent extends Component
 		if authCode ~= "OK" then self:ReceiveM1Result("DonateAlliance", false, authCode, "", "", 0, userId) return end
 		local result = _M2SharedEndgameStorageLogic:DonateAlliance(allianceId, self.Entity.PlayerComponent.ProfileCode, math.max(1, math.min(amount, 100000)), clientActionId)
 		self:ReceiveM1Result("DonateAlliance", result.ok, result.code, "", _HttpService:JSONEncode(result), 0, userId)
+	end
+
+	@ExecSpace("Server")
+	method void RequestGetAlliance(string allianceId, string requestId)
+		local userId = senderUserId
+		local authCode = self:ValidateCaller(userId, requestId, true)
+		if authCode ~= "OK" then self:ReceiveM1Result("GetAlliance", false, authCode, "", "", 0, userId) return end
+		local result = _M2SharedEndgameStorageLogic:GetAlliance(allianceId)
+		self:ReceiveM1Result("GetAlliance", result.ok, result.code, "", _HttpService:JSONEncode(result), 0, userId)
+	end
+
+	@ExecSpace("Server")
+	method void RequestJoinAlliance(string allianceId, string role, string clientActionId)
+		local userId = senderUserId local authCode = self:ValidateCaller(userId, clientActionId, true)
+		if authCode ~= "OK" then self:ReceiveM1Result("JoinAlliance", false, authCode, "", "", 0, userId) return end
+		local result = _M2SharedEndgameStorageLogic:MutateAlliance(allianceId, self.Entity.PlayerComponent.ProfileCode, "JOIN", role, 0, clientActionId)
+		self:ReceiveM1Result("JoinAlliance", result.ok, result.code, "", _HttpService:JSONEncode(result), 0, userId)
+	end
+
+	@ExecSpace("Server")
+	method void RequestLeaveAlliance(string allianceId, string clientActionId)
+		local userId = senderUserId local authCode = self:ValidateCaller(userId, clientActionId, true)
+		if authCode ~= "OK" then self:ReceiveM1Result("LeaveAlliance", false, authCode, "", "", 0, userId) return end
+		local result = _M2SharedEndgameStorageLogic:MutateAlliance(allianceId, self.Entity.PlayerComponent.ProfileCode, "LEAVE", "", 0, clientActionId)
+		self:ReceiveM1Result("LeaveAlliance", result.ok, result.code, "", _HttpService:JSONEncode(result), 0, userId)
+	end
+
+	@ExecSpace("Server")
+	method void RequestAttendAlliance(string allianceId, string dayId, string clientActionId)
+		local userId = senderUserId local authCode = self:ValidateCaller(userId, clientActionId, true)
+		if authCode ~= "OK" then self:ReceiveM1Result("AttendAlliance", false, authCode, "", "", 0, userId) return end
+		local result = _M2SharedEndgameStorageLogic:MutateAlliance(allianceId, self.Entity.PlayerComponent.ProfileCode, "ATTEND", dayId, 0, clientActionId)
+		self:ReceiveM1Result("AttendAlliance", result.ok, result.code, "", _HttpService:JSONEncode(result), 0, userId)
+	end
+
+	@ExecSpace("Server")
+	method void RequestCompleteAllianceMission(string allianceId, string missionId, integer score, string clientActionId)
+		local userId = senderUserId local authCode = self:ValidateCaller(userId, clientActionId, true)
+		if authCode ~= "OK" then self:ReceiveM1Result("AllianceMission", false, authCode, "", "", 0, userId) return end
+		local result = _M2SharedEndgameStorageLogic:MutateAlliance(allianceId, self.Entity.PlayerComponent.ProfileCode, "MISSION", missionId, math.max(0, math.min(score, 1000)), clientActionId)
+		self:ReceiveM1Result("AllianceMission", result.ok, result.code, "", _HttpService:JSONEncode(result), 0, userId)
+	end
+
+	@ExecSpace("Server")
+	method void RequestPurchaseAllianceShop(string allianceId, string itemId, integer cost, string clientActionId)
+		local userId = senderUserId local authCode = self:ValidateCaller(userId, clientActionId, true)
+		if authCode ~= "OK" then self:ReceiveM1Result("AllianceShop", false, authCode, "", "", 0, userId) return end
+		local result = _M2SharedEndgameStorageLogic:MutateAlliance(allianceId, self.Entity.PlayerComponent.ProfileCode, "SHOP", itemId, math.max(1, math.min(cost, 10000)), clientActionId)
+		self:ReceiveM1Result("AllianceShop", result.ok, result.code, "", _HttpService:JSONEncode(result), 0, userId)
+	end
+
+	@ExecSpace("Server")
+	method void RequestDispatchAllianceWar(string allianceId, string warId, string clientActionId)
+		local userId = senderUserId local authCode = self:ValidateCaller(userId, clientActionId, true)
+		if authCode ~= "OK" then self:ReceiveM1Result("AllianceWarDispatch", false, authCode, "", "", 0, userId) return end
+		local snapshots = {}
+		local owned = self:BuildOwnedPublicSnapshot()
+		if owned ~= nil then table.insert(snapshots, owned) end
+		local query = _M2SharedEndgameStorageLogic:QuerySnapshots(DateTime.UtcNow.Elapsed, owned ~= nil and owned.snapshotId or "", 8)
+		for _, snapshot in ipairs(query.snapshots or {}) do table.insert(snapshots, snapshot) end
+		local result = _M2SharedEndgameStorageLogic:MutateAlliance(allianceId, self.Entity.PlayerComponent.ProfileCode, "WAR_DISPATCH", { warId = warId, snapshots = snapshots }, 0, clientActionId)
+		self:ReceiveM1Result("AllianceWarDispatch", result.ok, result.code, "", _HttpService:JSONEncode(result), 0, userId)
+	end
+
+	@ExecSpace("Server")
+	method void RequestClaimAllianceWar(string allianceId, string warId, integer contribution, string clientActionId)
+		local userId = senderUserId local authCode = self:ValidateCaller(userId, clientActionId, true)
+		if authCode ~= "OK" then self:ReceiveM1Result("AllianceWarClaim", false, authCode, "", "", 0, userId) return end
+		local result = _M2SharedEndgameStorageLogic:MutateAlliance(allianceId, self.Entity.PlayerComponent.ProfileCode, "WAR_CLAIM", { warId = warId }, math.max(0, contribution), clientActionId)
+		if result.ok then
+			local resources = self.Entity:GetComponent("script.PlayerResourceComponent")
+			local grant = resources:AddWalletOnce("alliance-war:" .. clientActionId, { expedition_token = result.reward or 1 })
+			local manager = self.Entity:GetComponent("script.PlayerDBManagerComponent")
+			if grant.ok and not grant.duplicate then manager:MarkDirty() end
+			result.personalSaveOk = manager:SaveAllAndWait("ALLIANCE_WAR_CLAIM")
+			if not result.personalSaveOk then result.ok = false result.code = "PARTIAL_SAVE" result.retryable = true end
+		end
+		self:ReceiveM1Result("AllianceWarClaim", result.ok, result.code, "", _HttpService:JSONEncode(result), 0, userId)
+	end
+
+	@ExecSpace("Server")
+	method void RequestGetSeason(string requestId)
+		local userId = senderUserId local authCode = self:ValidateCaller(userId, requestId, true)
+		if authCode ~= "OK" then self:ReceiveM1Result("GetSeason", false, authCode, "", "", 0, userId) return end
+		local week = _M2SeasonLogic:BuildWeek(DateTime.UtcNow.Elapsed)
+		local result = _M2SharedEndgameStorageLogic:GetSeason(week.weekId)
+		-- An empty Lua table has no array/object identity in MSW JSONEncode.
+		-- Omit the empty ranking; the client already normalizes a missing field to {}.
+		if result.ranking ~= nil and #result.ranking == 0 then result.ranking = nil end
+		-- DateTime.Elapsed arithmetic can retain an MSW Int64 userdata that JSONEncode rejects.
+		result.week = { weekId = week.weekId, startsAtUtcMs = tostring(week.startsAtUtcMs),
+			endsAtUtcMs = tostring(week.endsAtUtcMs), mutationId = week.mutationId }
+		result.fairness = _M2SeasonLogic:GetFairnessRules()
+		self:ReceiveM1Result("GetSeason", result.ok, result.code, "", _HttpService:JSONEncode(result), 0, userId)
+	end
+
+	@ExecSpace("Server")
+	method void RequestResolveSeason(string clientActionId)
+		local userId = senderUserId local authCode = self:ValidateCaller(userId, clientActionId, true)
+		if authCode ~= "OK" then self:ReceiveM1Result("ResolveSeason", false, authCode, "", "", 0, userId) return end
+		local week = _M2SeasonLogic:BuildWeek(DateTime.UtcNow.Elapsed)
+		local result = _M2SharedEndgameStorageLogic:MutateSeason(week.weekId, self.Entity.PlayerComponent.ProfileCode, "RESOLVE", "", clientActionId)
+		self:ReceiveM1Result("ResolveSeason", result.ok, result.code, "", _HttpService:JSONEncode(result), 0, userId)
+	end
+
+	@ExecSpace("Server")
+	method void RequestResetSeason(string nextSeasonId, string clientActionId)
+		local userId = senderUserId local authCode = self:ValidateCaller(userId, clientActionId, true)
+		if authCode ~= "OK" then self:ReceiveM1Result("ResetSeason", false, authCode, "", "", 0, userId) return end
+		local week = _M2SeasonLogic:BuildWeek(DateTime.UtcNow.Elapsed)
+		local result = _M2SharedEndgameStorageLogic:MutateSeason(week.weekId, self.Entity.PlayerComponent.ProfileCode, "RESET", nextSeasonId, clientActionId)
+		self:ReceiveM1Result("ResetSeason", result.ok, result.code, "", _HttpService:JSONEncode(result), 0, userId)
+	end
+
+	@ExecSpace("Server")
+	method void RequestPurchaseSeasonCosmetic(string cosmeticId, string clientActionId)
+		local userId = senderUserId local authCode = self:ValidateCaller(userId, clientActionId, true)
+		if authCode ~= "OK" then self:ReceiveM1Result("SeasonCosmetic", false, authCode, "", "", 0, userId) return end
+		local week = _M2SeasonLogic:BuildWeek(DateTime.UtcNow.Elapsed)
+		local result = _M2SharedEndgameStorageLogic:MutateSeason(week.weekId, self.Entity.PlayerComponent.ProfileCode, "COSMETIC", cosmeticId, clientActionId)
+		self:ReceiveM1Result("SeasonCosmetic", result.ok, result.code, "", _HttpService:JSONEncode(result), 0, userId)
 	end
 
 	@ExecSpace("Server")

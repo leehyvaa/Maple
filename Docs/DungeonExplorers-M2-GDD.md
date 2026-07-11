@@ -151,7 +151,7 @@ Phase 15 출시 보안·성능·운영·Private Release
 - ✅ duplicate `clientActionId` no-op
 - ✅ stale `expectedVersion` 거절과 snapshot 복구
 - ⬜ 같은 Static map의 실제 두 사용자 Run 미혼합 검증
-- ⬜ DataStorage Credit 측정과 partial success 재현
+- 🟨 DataStorage Credit 측정과 partial success 재현 — payload/CAS/partial 자동 probe 완료, 실제 Release Credit 계측 필요
 - ⬜ Private Release 신규/기존 계정 저장 분리 검증
 - ✅ Maker의 `PlayerEntityAuthorityCheck` 활성 상태 확인
 - 🟡 제작자 화면 가독성·replay 속도·손맛 확인
@@ -422,9 +422,9 @@ Phase 15 출시 보안·성능·운영·Private Release
 - ✅ 스카우트와 시설 레벨
 - ✅ 치료
 - ✅ 승급
-- 🟨 성장방침/레벨업 — 프리셋·커스텀 확률표·일반/전승 스킬 판정·스킬 교체/파편화 UI 완료, 커스텀 편집 UI는 후속
-- 🟨 교관/전승/은퇴 — 은퇴·등급·성향·단일 배정·전승 획득 판정 완료, 전승 원본 선택 UI는 후속
-- 🟨 관련 UI 전체 — 시설·스카우트·치료·승급·은퇴·취소·교관 배정·스킬 교체/파편화 UI 구현, 커스텀 방침 편집/은퇴 전승 원본 선택은 후속
+- ✅ 성장방침/레벨업 — 프리셋·커스텀 확률표 편집, 일반/전승 스킬 판정, 스킬 교체/파편화 UI
+- ✅ 교관/전승/은퇴 — 은퇴·등급·성향·단일 배정·전승 획득 판정과 전승 원본 선택 UI
+- ✅ 관련 UI 전체 — 시설·스카우트·치료·승급·은퇴·취소·교관 배정·커스텀 방침·전승 원본·스킬 교체/파편화
 
 검증 게이트:
 
@@ -469,11 +469,11 @@ Phase 15 출시 보안·성능·운영·Private Release
 체크리스트:
 
 - ✅ 전체 skill/equipment/monster/event 행
-- ⬜ 모든 Locale key
-- ⬜ RUID/action sheet/avatar mapping
+- ✅ 모든 Locale key
+- ✅ RUID/action sheet/avatar mapping
 - ✅ 참조 무결성 validator
 - ✅ 자동 전투/탐험 batch regression
-- ⬜ 부록 08 밸런스 목표와 조정 순서 반영
+- ✅ 부록 08 밸런스 목표와 조정 순서 반영
 
 검증 게이트:
 
@@ -516,12 +516,12 @@ Phase 15 출시 보안·성능·운영·Private Release
 
 체크리스트:
 
-- ⬜ 17화면 기능/상태 완성
-- ⬜ 전역 Navigation/Popup/Toast/Modal
-- ⬜ LocaleDataSet 전체 문구
-- ⬜ PC/모바일 layout
-- ⬜ 빈 상태/오류/재시도/stale 복구
-- ⬜ bounded replay/report browser
+- ✅ 17화면 기능/상태 완성
+- ✅ 전역 Navigation/Popup/Toast/Modal
+- ✅ LocaleDataSet 전체 문구
+- ✅ PC/모바일 layout
+- ✅ 빈 상태/오류/재시도/stale 복구
+- ✅ bounded replay/report browser
 
 검증 게이트:
 
@@ -580,12 +580,12 @@ Phase 15 출시 보안·성능·운영·Private Release
 
 체크리스트:
 
-- ⬜ 연맹 CRUD/역할/가입
-- ⬜ 출석/미션/기부/공헌도
-- ⬜ 연맹 상점/보상
-- ⬜ 연맹 대항전 파견/공유 결과
-- ⬜ 개인 기여도와 partial failure
-- ⬜ 운영/rate limit/report 정책
+- ✅ 연맹 CRUD/역할/가입
+- ✅ 출석/미션/기부/공헌도
+- ✅ 연맹 상점/보상
+- ✅ 연맹 대항전 파견/공유 결과
+- ✅ 개인 기여도와 partial failure
+- ✅ 운영/rate limit/report 정책
 
 검증 게이트:
 
@@ -613,12 +613,12 @@ Phase 15 출시 보안·성능·운영·Private Release
 
 체크리스트:
 
-- ⬜ 주간 변이 schedule/snapshot
-- ⬜ Champions registration/bracket/result
-- ⬜ advanced ranking/season reset
-- ⬜ 경쟁 공정성 rule strip
-- ⬜ 개인 거점/cosmetic
-- ⬜ shop/worldshop/BM 정책 검토
+- ✅ 주간 변이 schedule/snapshot
+- ✅ Champions registration/bracket/result
+- ✅ advanced ranking/season reset
+- ✅ 경쟁 공정성 rule strip
+- ✅ 개인 거점/cosmetic
+- ✅ shop/worldshop/BM 정책 검토
 
 검증 게이트:
 
@@ -653,7 +653,7 @@ Phase 15 출시 보안·성능·운영·Private Release
 - ✅ profiler/soak
 - 🟨 Private Release matrix — 문서/자동 probe 완료, 실제 다중 계정 확인 필요
 - ✅ content/UI/localization validators
-- ⬜ PC/mobile 제작자 QA
+- 🟨 PC/mobile 제작자 QA — PC Maker 실화면 QA 완료, 실제 모바일 기기 QA 필요
 - ✅ 운영 문서와 출시 체크
 
 최종 합격:

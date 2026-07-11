@@ -1,7 +1,124 @@
 @Logic
 script M2ContentValidatorLogic extends Logic
 
-	property table ExpectedCounts = { M2SkillData = 56, M2EquipmentData = 52, M2MonsterFullData = 32, M2EventData = 18, M2EventChoiceData = 22, M2AutoDirectiveData = 4 }
+	property table ExpectedCounts = {
+		M2SkillData = 56, M2EquipmentData = 52, M2MonsterFullData = 32,
+		M2EventData = 18, M2EventChoiceData = 22, M2AutoDirectiveData = 4,
+		M2SkillVisualData = 56, M2MonsterVisualData = 32, M2AvatarVisualData = 3,
+		M2EquipmentVisualData = 52, M2ContentLocaleKeys = 180, M2BalanceTargetData = 17,
+		M2MonetizationPolicyData = 5
+	}
+
+	@ExecSpace("ServerOnly")
+	method boolean IsPlainRuid(string value)
+		return value ~= nil and string.len(value) == 32 and string.match(value, "^[0-9a-f]+$") ~= nil
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildIdSet(string dataSetName, string column)
+		local dataSet = _DataService:GetTable(dataSetName)
+		local ids = {}
+		for row = 1, dataSet:GetRowCount() do
+			local id = dataSet:GetCell(row, column)
+			if id == nil or id == "" or ids[id] then return nil end
+			ids[id] = true
+		end
+		return ids
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ValidateLocaleReferences()
+		local catalog = self:BuildIdSet("M2ContentLocaleKeys", "localeKey")
+		if catalog == nil then return { ok = false, code = "LOCALE_CATALOG_DUPLICATE" } end
+		local sources = {
+			{ "M2SkillData", "localeKey" }, { "M2EquipmentData", "localeKey" },
+			{ "M2MonsterFullData", "localeKey" }, { "M2EventData", "localeKey" },
+			{ "M2EventChoiceData", "localeKey" }
+		}
+		local referenced = 0
+		for _, source in ipairs(sources) do
+			local dataSet = _DataService:GetTable(source[1])
+			for row = 1, dataSet:GetRowCount() do
+				local key = dataSet:GetCell(row, source[2])
+				if catalog[key] ~= true then return { ok = false, code = "LOCALE_REF_MISSING", key = key } end
+				referenced += 1
+			end
+		end
+		if referenced ~= 180 then return { ok = false, code = "LOCALE_REF_COUNT", actual = referenced } end
+		return { ok = true, count = referenced }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ValidateVisualMappings()
+		local skillIds = self:BuildIdSet("M2SkillData", "skillId")
+		local equipmentIds = self:BuildIdSet("M2EquipmentData", "equipmentId")
+		local monsterIds = self:BuildIdSet("M2MonsterFullData", "monsterId")
+		if skillIds == nil or equipmentIds == nil or monsterIds == nil then return { ok = false, code = "CONTENT_ID_DUPLICATE" } end
+		local skills = _DataService:GetTable("M2SkillVisualData")
+		for row = 1, skills:GetRowCount() do
+			local id = skills:GetCell(row, "skillId")
+			if skillIds[id] ~= true then return { ok = false, code = "SKILL_VISUAL_REF", id = id } end
+			if skills:GetCell(row, "stateKey") ~= "ATTACK" or skills:GetCell(row, "bodyActionStateName") ~= "attack" then return { ok = false, code = "AVATAR_STATE_LAYER_INVALID", id = id } end
+			if skills:GetCell(row, "coreActionCandidate") == "" then return { ok = false, code = "AVATAR_ACTION_EMPTY", id = id } end
+			if not self:IsPlainRuid(skills:GetCell(row, "effectRuid")) or not self:IsPlainRuid(skills:GetCell(row, "projectileRuid")) then return { ok = false, code = "SKILL_RUID_INVALID", id = id } end
+		end
+		local monsters = _DataService:GetTable("M2MonsterVisualData")
+		for row = 1, monsters:GetRowCount() do
+			local id = monsters:GetCell(row, "monsterId")
+			if monsterIds[id] ~= true then return { ok = false, code = "MONSTER_VISUAL_REF", id = id } end
+			for _, column in ipairs({ "standRuid", "moveRuid", "hitRuid", "dieRuid" }) do
+				if not self:IsPlainRuid(monsters:GetCell(row, column)) then return { ok = false, code = "MONSTER_RUID_INVALID", id = id } end
+			end
+		end
+		local avatars = _DataService:GetTable("M2AvatarVisualData")
+		for row = 1, avatars:GetRowCount() do
+			for _, column in ipairs({ "bodyRuid", "hairRuid", "faceRuid", "shoesRuid" }) do
+				if not self:IsPlainRuid(avatars:GetCell(row, column)) then return { ok = false, code = "AVATAR_RUID_INVALID", id = avatars:GetCell(row, "templateId") } end
+			end
+			local one = avatars:GetCell(row, "oneHandWeaponRuid")
+			local two = avatars:GetCell(row, "twoHandWeaponRuid")
+			if (one == "" and two == "") or (one ~= "" and two ~= "") then return { ok = false, code = "AVATAR_WEAPON_OCCUPANCY", id = avatars:GetCell(row, "templateId") } end
+			if one ~= "" and not self:IsPlainRuid(one) then return { ok = false, code = "AVATAR_WEAPON_RUID" } end
+			if two ~= "" and not self:IsPlainRuid(two) then return { ok = false, code = "AVATAR_WEAPON_RUID" } end
+		end
+		local equipment = _DataService:GetTable("M2EquipmentVisualData")
+		for row = 1, equipment:GetRowCount() do
+			local id = equipment:GetCell(row, "equipmentId")
+			local plain = equipment:GetCell(row, "avatarItemRuid")
+			local icon = equipment:GetCell(row, "iconImageRuid")
+			if equipmentIds[id] ~= true or not self:IsPlainRuid(plain) or icon ~= "thumbnail://" .. plain then return { ok = false, code = "EQUIPMENT_VISUAL_INVALID", id = id } end
+		end
+		return { ok = true, skill = skills:GetRowCount(), monster = monsters:GetRowCount(), avatar = avatars:GetRowCount(), equipment = equipment:GetRowCount() }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ValidateBalanceTargets()
+		local dataSet = _DataService:GetTable("M2BalanceTargetData")
+		local ids = {}
+		for row = 1, dataSet:GetRowCount() do
+			local id = dataSet:GetCell(row, "metricId")
+			local minValue = tonumber(dataSet:GetCell(row, "minValue"))
+			local maxValue = tonumber(dataSet:GetCell(row, "maxValue"))
+			if id == "" or ids[id] or minValue == nil or maxValue == nil or minValue > maxValue then return { ok = false, code = "BALANCE_TARGET_INVALID", id = id } end
+			if dataSet:GetCell(row, "adjustmentPriority") == "" then return { ok = false, code = "BALANCE_PRIORITY_EMPTY", id = id } end
+			ids[id] = true
+		end
+		for _, required in ipairs({ "START_SAFE_COMPLETION", "SAFE_PATH_BREAKDOWN", "LOW_BOSS_LV1_WIN", "LOW_BOSS_LV45_WIN", "SAME_LEVEL_BASIC_DPS_SPREAD", "DAILY_NORMAL_REWARD_RUNS" }) do
+			if ids[required] ~= true then return { ok = false, code = "BALANCE_TARGET_MISSING", id = required } end
+		end
+		return { ok = true, count = dataSet:GetRowCount() }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ValidateMonetizationPolicy()
+		local dataSet = _DataService:GetTable("M2MonetizationPolicyData")
+		for row = 1, dataSet:GetRowCount() do
+			local id = dataSet:GetCell(row, "policyId")
+			if tonumber(dataSet:GetCell(row, "competitivePowerDelta")) ~= 0 then return { ok = false, code = "PAID_POWER_FORBIDDEN", id = id } end
+			if dataSet:GetCell(row, "category") ~= "CONTRIBUTION" and dataSet:GetCell(row, "enabledInPrototype") == "true" then return { ok = false, code = "PAID_PRODUCT_REQUIRES_EXTERNAL_DECISION", id = id } end
+		end
+		return { ok = true, count = dataSet:GetRowCount() }
+	end
 
 	@ExecSpace("ServerOnly")
 	method table ValidateAll()
@@ -15,23 +132,47 @@ script M2ContentValidatorLogic extends Logic
 		end
 		local events = _DataService:GetTable("M2EventData")
 		local choices = _DataService:GetTable("M2EventChoiceData")
-		local eventIds = { schemaVersion = 1 }
-		for row = 1, events:GetRowCount() do eventIds[events:GetCell(row, "eventId")] = true end
+		local eventIds = self:BuildIdSet("M2EventData", "eventId")
 		for row = 1, choices:GetRowCount() do if eventIds[choices:GetCell(row, "eventId")] ~= true then return { ok = false, code = "EVENT_REF_INVALID" } end end
-		return { ok = true, code = "OK", total = total, localeKeys = _DataService:GetTable("M2ContentLocaleKeys"):GetRowCount() }
+		local locale = self:ValidateLocaleReferences()
+		if not locale.ok then return locale end
+		local visual = self:ValidateVisualMappings()
+		if not visual.ok then return visual end
+		local balance = self:ValidateBalanceTargets()
+		if not balance.ok then return balance end
+		local monetization = self:ValidateMonetizationPolicy()
+		if not monetization.ok then return monetization end
+		return { ok = true, code = "OK", total = total, localeKeys = locale.count, visual = visual, balanceTargets = balance.count, monetization = monetization.count }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table RunExplorationBatch()
+		local snapshots = { { characterId = "C001", power = 120 }, { characterId = "C002", power = 100 }, { characterId = "C003", power = 90 } }
+		local states = { schemaVersion = 1 }
+		local traceTotal = 0
+		for seed = 1, 128 do
+			local directive = seed <= 64 and "SAFE" or "BOSS"
+			local result = _M2AutoExplorationLogic:Simulate(seed, snapshots, directive)
+			if not result.ok then return { ok = false, code = result.code } end
+			local party = result.run.parties[result.run.playerPartyId]
+			states[directive .. ":" .. party.state] = (states[directive .. ":" .. party.state] or 0) + 1
+			traceTotal += result.traceCount
+		end
+		return { ok = true, states = states, averageTrace = math.floor(traceTotal * 100 / 128) / 100 }
 	end
 
 	@ExecSpace("ServerOnly")
 	method void OnBeginPlay()
 		local result = self:ValidateAll()
-		if not result.ok then log_error("M2-PH10 CONTENT_FAILED code=" .. result.code .. " data=" .. tostring(result.dataSetName)) return end
-		local snapshots = { { characterId = "C001", power = 120 }, { characterId = "C002", power = 100 }, { characterId = "C003", power = 90 } }
-		local batchSignature = ""
-		for seed = 1, 16 do
-			local auto = _M2AutoExplorationLogic:Simulate(seed, snapshots, seed % 2 == 0 and "SAFE" or "BOSS")
-			batchSignature = batchSignature .. tostring(auto.traceCount) .. ":"
-		end
-		log("M2-PH10 CONTENT_OK skills=56 equipment=52 monsters=32 events=18 choices=22 locale=" .. tostring(result.localeKeys) .. " batch=16 refs=true")
+		if not result.ok then log_error("M2-PH10 CONTENT_FAILED code=" .. result.code .. " data=" .. tostring(result.dataSetName or result.id or result.key)) return end
+		local batch = self:RunExplorationBatch()
+		if not batch.ok then log_error("M2-PH10 BATCH_FAILED code=" .. batch.code) return end
+		log("M2-PH10 CONTENT_OK skills=56 equipment=52 monsters=32 events=18 choices=22 locale=" .. tostring(result.localeKeys)
+			.. " visual=143 avatars=3 balanceTargets=" .. tostring(result.balanceTargets) .. " monetization=" .. tostring(result.monetization) .. " batch=128 avgTrace=" .. tostring(batch.averageTrace)
+			.. " safeEscape=" .. tostring(batch.states["SAFE:FINISHED_ESCAPE"] or 0)
+			.. " safePort=" .. tostring(batch.states["SAFE:FINISHED_PORT"] or 0)
+			.. " safeRetire=" .. tostring(batch.states["SAFE:RETIRED"] or 0)
+			.. " bossWin=" .. tostring(batch.states["BOSS:FINISHED_BOSS"] or 0) .. " refs=true ruids=true actionLayers=true")
 	end
 
 end

@@ -8,8 +8,6 @@ const R = {
   button: "9bb8e4d004fb46bb9c1b528b3c1ebf9f",
   ok: "e22dca176e7c48b39d5b40554b546e22",
   close: "221e0368e59b4a5981903eb78ac7513d",
-  slot: "a7928ea51274446898d8453eb96ee06f",
-  selected: "99804bfbea32478b8186bb1fc769fa09",
 };
 const BODY = "3cf4cb29ae344577b9eed37e531688a4";
 const LOOK = {
@@ -44,14 +42,13 @@ function characterButtons(root) {
 }
 
 button("OpenButton", "대원 관리", { anchor: "bottom-left", pos: [190, 130], rect_size: [300, 96], image_ruid: R.ok });
-
 b.empty("ScreenRoot", { anchor: "stretch", enable: false });
 b.sprite("ScreenRoot/Dim", { anchor: "stretch", image_ruid: R.dim, color: "#1C1710", alpha: 0.62, raycast: true });
-b.sprite("ScreenRoot/Window", { rect_size: [1360, 790], image_ruid: R.panel, raycast: true });
+b.sprite("ScreenRoot/Window", { rect_size: [1360, 790], image_ruid: R.panel, color: "#FFFFFF", alpha: 1, raycast: true });
 text("ScreenRoot/Window/Title", "원정대 관리", { anchor: "top-center", pos: [0, -62], rect_size: [700, 70], size: 44, bold: true, color: "#FFF1C8", outline: true, outline_color: "#4A2E18", outline_width: 3 });
 button("ScreenRoot/Window/CloseButton", "", { anchor: "top-right", pos: [-65, -58], rect_size: [92, 92], image_ruid: R.close });
 
-b.sprite("ScreenRoot/Window/TabBar", { anchor: "top-center", pos: [0, -150], rect_size: [1050, 90], image_ruid: R.inner });
+b.sprite("ScreenRoot/Window/TabBar", { anchor: "top-center", pos: [0, -150], rect_size: [1050, 90], image_ruid: R.inner, color: "#FFFFFF", alpha: 1 });
 button("ScreenRoot/Window/TabBar/CharacterTabButton", "캐릭터", { pos: [-330, 0], rect_size: [280, 88] });
 button("ScreenRoot/Window/TabBar/EquipmentTabButton", "장비", { pos: [0, 0], rect_size: [280, 88] });
 button("ScreenRoot/Window/TabBar/GrowthTabButton", "성장방침", { pos: [330, 0], rect_size: [280, 88] });
@@ -83,12 +80,19 @@ button("ScreenRoot/Window/EquipmentTab/UnequipButton", "선택 슬롯 해제", {
 b.empty("ScreenRoot/Window/GrowthTab", { pos: [0, -100], rect_size: [1280, 500], enable: false });
 b.sprite("ScreenRoot/Window/GrowthTab/Content", { anchor: "stretch", image_ruid: R.paper, color: "#FFF7DD" });
 b.panel("ScreenRoot/Window/GrowthTab/PolicyPanel", { pos: [130, 0], rect_size: [850, 460], color: "#FFF7DD", alpha: 1 });
-text("ScreenRoot/Window/GrowthTab/PolicyPanel/Title", "성장방침", { anchor: "top-center", pos: [0, -70], rect_size: [700, 60], size: 36, bold: true, color: "#55351B" });
-text("ScreenRoot/Window/GrowthTab/PolicyPanel/GrowthText", "현재 성장방침: BALANCED", { pos: [0, -20], rect_size: [740, 200], size: 29, color: "#4B3A28" });
-button("ScreenRoot/Window/GrowthTab/GrowthPolicyButton", "방침 전환", { anchor: "bottom-center", pos: [130, 55], rect_size: [300, 92], image_ruid: R.ok });
+text("ScreenRoot/Window/GrowthTab/PolicyPanel/Title", "성장방침 편집", { anchor: "top-center", pos: [0, -42], rect_size: [700, 50], size: 34, bold: true, color: "#55351B" });
+text("ScreenRoot/Window/GrowthTab/PolicyPanel/GrowthText", "현재 방침", { anchor: "top-center", pos: [0, -100], rect_size: [760, 48], size: 22, color: "#4B3A28" });
+button("ScreenRoot/Window/GrowthTab/PolicyPanel/StrPolicyButton", "STR · 주력", { pos: [-270, 38], rect_size: [220, 88], font_size: 22 });
+button("ScreenRoot/Window/GrowthTab/PolicyPanel/AgiPolicyButton", "AGI · 보조", { pos: [0, 38], rect_size: [220, 88], font_size: 22 });
+button("ScreenRoot/Window/GrowthTab/PolicyPanel/IntPolicyButton", "INT · 기타", { pos: [270, 38], rect_size: [220, 88], font_size: 22 });
+button("ScreenRoot/Window/GrowthTab/PolicyPanel/VitPolicyButton", "VIT · 주력", { pos: [-270, -62], rect_size: [220, 88], font_size: 22 });
+button("ScreenRoot/Window/GrowthTab/PolicyPanel/SensePolicyButton", "SENSE · 보조", { pos: [0, -62], rect_size: [220, 88], font_size: 22 });
+button("ScreenRoot/Window/GrowthTab/PolicyPanel/LuckPolicyButton", "LUCK · 기타", { pos: [270, -62], rect_size: [220, 88], font_size: 22 });
+text("ScreenRoot/Window/GrowthTab/PolicyPanel/ProbabilityText", "두 번째 상승 확률", { pos: [0, -125], rect_size: [770, 32], size: 20, color: "#725335" });
+button("ScreenRoot/Window/GrowthTab/GrowthPolicyButton", "프리셋 전환 / 성장 확정", { anchor: "bottom-center", pos: [-70, 42], rect_size: [350, 88], font_size: 21 });
+button("ScreenRoot/Window/GrowthTab/CustomSaveButton", "커스텀 저장", { anchor: "bottom-center", pos: [300, 42], rect_size: [260, 88], font_size: 23, image_ruid: R.ok });
 
 characterButtons("ScreenRoot/Window");
-
 text("ScreenRoot/Window/StatusText", "서버 데이터 확인 중", { anchor: "bottom-center", pos: [0, 32], rect_size: [900, 48], size: 24, color: "#FFF1C8", outline: true, outline_color: "#4A2E18", outline_width: 2 });
 
 b.write("ui/M2ManagementUI.ui", {
@@ -103,21 +107,25 @@ b.write("ui/M2ManagementUI.ui", {
     CharacterTabButton: "ScreenRoot/Window/TabBar/CharacterTabButton",
     EquipmentTabButton: "ScreenRoot/Window/TabBar/EquipmentTabButton",
     GrowthTabButton: "ScreenRoot/Window/TabBar/GrowthTabButton",
-    GuardianButton: "ScreenRoot/Window/GuardianButton",
-    ScoutButton: "ScreenRoot/Window/ScoutButton",
-    MageButton: "ScreenRoot/Window/MageButton",
+    GuardianButton: "ScreenRoot/Window/GuardianButton", ScoutButton: "ScreenRoot/Window/ScoutButton", MageButton: "ScreenRoot/Window/MageButton",
     WeaponItemButton: "ScreenRoot/Window/EquipmentTab/ItemPanel/WeaponItemButton",
     ArmorItemButton: "ScreenRoot/Window/EquipmentTab/ItemPanel/ArmorItemButton",
     AccessoryItemButton: "ScreenRoot/Window/EquipmentTab/ItemPanel/AccessoryItemButton",
-    EquipButton: "ScreenRoot/Window/EquipmentTab/EquipButton",
-    UnequipButton: "ScreenRoot/Window/EquipmentTab/UnequipButton",
-    GrowthPolicyButton: "ScreenRoot/Window/GrowthTab/GrowthPolicyButton",
+    EquipButton: "ScreenRoot/Window/EquipmentTab/EquipButton", UnequipButton: "ScreenRoot/Window/EquipmentTab/UnequipButton",
+    GrowthPolicyButton: "ScreenRoot/Window/GrowthTab/GrowthPolicyButton", CustomSaveButton: "ScreenRoot/Window/GrowthTab/CustomSaveButton",
+    StrPolicyButton: "ScreenRoot/Window/GrowthTab/PolicyPanel/StrPolicyButton",
+    AgiPolicyButton: "ScreenRoot/Window/GrowthTab/PolicyPanel/AgiPolicyButton",
+    IntPolicyButton: "ScreenRoot/Window/GrowthTab/PolicyPanel/IntPolicyButton",
+    VitPolicyButton: "ScreenRoot/Window/GrowthTab/PolicyPanel/VitPolicyButton",
+    SensePolicyButton: "ScreenRoot/Window/GrowthTab/PolicyPanel/SensePolicyButton",
+    LuckPolicyButton: "ScreenRoot/Window/GrowthTab/PolicyPanel/LuckPolicyButton",
     CharacterNameText: "ScreenRoot/Window/CharacterTab/DetailPanel/CharacterNameText",
     CharacterStatsText: "ScreenRoot/Window/CharacterTab/DetailPanel/CharacterStatsText",
     CharacterStatusText: "ScreenRoot/Window/CharacterTab/DetailPanel/CharacterStatusText",
     EquipmentText: "ScreenRoot/Window/EquipmentTab/CurrentPanel/EquipmentText",
     ItemInfoText: "ScreenRoot/Window/EquipmentTab/ItemInfoText",
     GrowthText: "ScreenRoot/Window/GrowthTab/PolicyPanel/GrowthText",
+    ProbabilityText: "ScreenRoot/Window/GrowthTab/PolicyPanel/ProbabilityText",
     StatusText: "ScreenRoot/Window/StatusText",
   }},
 });

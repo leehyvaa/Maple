@@ -4,7 +4,7 @@ script M2AllianceLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table Create(string allianceId, string ownerId)
 		return { schemaVersion = 1, allianceId = allianceId, ownerId = ownerId, members = { [ownerId] = { role = "OWNER", contribution = 0 } },
-			level = 1, treasury = 0, appliedOps = { schemaVersion = 1 }, shopClaims = { schemaVersion = 1 }, competitiveBuffAllowed = false }
+			level = 1, treasury = 0, appliedOps = { schemaVersion = 1 }, shopClaims = { schemaVersion = 1 }, warDispatches = { schemaVersion = 1 }, competitiveBuffAllowed = false }
 	end
 
 	@ExecSpace("ServerOnly")
@@ -70,10 +70,13 @@ script M2AllianceLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table ClaimWarResult(table dispatch, string memberId, integer contribution, string operationId, boolean simulateSaveFailure)
-		if dispatch.personalClaims[operationId] == true then return { ok = true, duplicate = true } end
+		local existing = dispatch.personalClaims[operationId]
+		if existing ~= nil then return { ok = true, duplicate = true, memberId = memberId, reward = existing.reward } end
 		if simulateSaveFailure then return { ok = false, code = "PARTIAL_SAVE", retryable = true } end
-		dispatch.personalClaims[operationId] = true
-		return { ok = true, duplicate = false, memberId = memberId, reward = math.max(1, contribution) }
+		local reward = math.max(1, contribution)
+		dispatch.personalClaims[operationId] = { memberId = memberId, reward = reward }
+		dispatch.sharedScore = (dispatch.sharedScore or 0) + math.max(0, contribution)
+		return { ok = true, duplicate = false, memberId = memberId, reward = reward }
 	end
 
 	@ExecSpace("ServerOnly")
