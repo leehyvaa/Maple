@@ -71,7 +71,6 @@ script M2SkillChoiceUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void Open(string characterId, string offerId, string generalSkillId, string inheritedSkillId)
-		_M2UIScreenCoordinatorLogic:OpenExclusive("SKILL_CHOICE")
 		self.Mode = "SKILL"
 		self.CharacterId = characterId
 		self.OfferId = offerId
@@ -96,7 +95,6 @@ script M2SkillChoiceUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void OpenRetirement(table character)
-		_M2UIScreenCoordinatorLogic:OpenExclusive("RETIREMENT")
 		self.Mode = "RETIREMENT"
 		self.CharacterId = character.characterId
 		self.RetirementCandidates = {}
@@ -194,13 +192,13 @@ script M2SkillChoiceUILogic extends Logic
 		if operation ~= "ResolveSkillChoice" and operation ~= "StartRetirement" then return end
 		if not bridge.LastResultOk then self.StatusText.Text = "요청 실패: " .. bridge.LastResultCode return end
 		self.ScreenRoot.Enable = false
-		if operation == "StartRetirement" then _M2LifecycleUILogic:Open() else _M2ManagementUILogic:Open() end
+		_M2UIScreenStateLogic:Navigate("RETURN_SKILL_PARENT", self.Mode)
 	end
 
 	@ExecSpace("ClientOnly")
 	method void Close()
 		self.ScreenRoot.Enable = false
-		if self.Mode == "RETIREMENT" then _M2LifecycleUILogic:Open() else _M2ManagementUILogic:Open() end
+		_M2UIScreenStateLogic:Navigate("RETURN_SKILL_PARENT", self.Mode)
 	end
 
 	@ExecSpace("ClientOnly")

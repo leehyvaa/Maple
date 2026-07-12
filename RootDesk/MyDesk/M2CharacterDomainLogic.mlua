@@ -1,0 +1,43 @@
+@Logic
+script M2CharacterDomainLogic extends Logic
+
+	@ExecSpace("ServerOnly")
+	method table NormalizeCharacter(table character)
+		-- Normalizes the shared character aggregate without depending on growth or lifecycle services.
+		if character == nil or not _M2MasterDataRepositoryLogic:EnsureLoaded() then return nil end
+		character.promotion = character.promotion or character.rank or 0
+		character.level = character.level or 1
+		character.exp = character.exp or 0
+		character.overflowExp = character.overflowExp or 0
+		character.potential = character.potential or 60
+		character.stats = character.stats or { str = 1, agi = 1, int = 1, vit = 1, sense = 1, luck = 1 }
+		character.ability = (character.stats.str or 1) + (character.stats.agi or 1) + (character.stats.int or 1)
+			+ (character.stats.vit or 1) + (character.stats.sense or 1) + (character.stats.luck or 1)
+		character.uniqueSkillId = character.uniqueSkillId or _M2MasterDataRepositoryLogic.StarterRoster[1].uniqueSkillId
+		character.uniqueSkillLevel = character.uniqueSkillLevel or 1
+		character.skillSlots = character.skillSlots or { slot1 = "", slot2 = "", slot3 = "", slot4 = "", slot5 = "" }
+		character.growthPolicy = character.growthPolicy or { kind = "BALANCED" }
+		if type(character.growthPolicy) == "string" then character.growthPolicy = { kind = character.growthPolicy } end
+		character.injury = character.injury or { severity = "NONE", healCompleteAtUtcMs = 0 }
+		if type(character.injury) == "string" then character.injury = { severity = character.injury, healCompleteAtUtcMs = 0 } end
+		character.runLockId = character.runLockId or ""
+		character.instructorId = character.instructorId or ""
+		character.retired = character.retired or false
+		return character
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GetGrowthPolicy(string kind)
+		-- Returns a shared growth policy without referencing a consuming domain service.
+		if not _M2MasterDataRepositoryLogic:EnsureLoaded() then return nil end
+		return _M2MasterDataRepositoryLogic.GrowthPolicies[kind] or _M2MasterDataRepositoryLogic.GrowthPolicies.BALANCED
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean Contains(table values, string target)
+		-- Tests membership in a stable string list.
+		for _, value in ipairs(values or {}) do if value == target then return true end end
+		return false
+	end
+
+end

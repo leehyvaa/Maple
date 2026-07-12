@@ -9,14 +9,8 @@ script M2GrowthLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table GetPreset(string kind)
-		local presets = {
-			OFFENSE = { primary = { "str" }, secondary = { "vit", "agi" } },
-			SURVIVAL = { primary = { "vit", "str" }, secondary = { "agi" } },
-			EXPLORATION = { primary = { "sense", "agi" }, secondary = { "luck" } },
-			FARMING = { primary = { "luck", "sense" }, secondary = { "agi" } },
-			BALANCED = { primary = { "str", "agi", "int", "vit", "sense", "luck" }, secondary = {} }
-		}
-		return presets[kind] or presets.BALANCED
+		-- Returns a growth policy maintained in UserDataSet.
+		return _M2CharacterDomainLogic:GetGrowthPolicy(kind)
 	end
 
 	@ExecSpace("ServerOnly")
@@ -47,8 +41,9 @@ script M2GrowthLogic extends Logic
 		local weights = {}
 		local total = 0
 		for _, key in ipairs(keys) do
-			local weight = self:Contains(policy.primary, key) and 200 or (self:Contains(policy.secondary, key) and 150 or 100)
-			if (character.stats[key] or 0) >= 25 then weight = 0 end
+			local weight = self:Contains(policy.primary, key) and _M2MasterDataRepositoryLogic:GetInteger("GROWTH_PRIMARY_WEIGHT")
+				or (self:Contains(policy.secondary, key) and _M2MasterDataRepositoryLogic:GetInteger("GROWTH_SECONDARY_WEIGHT") or _M2MasterDataRepositoryLogic:GetInteger("GROWTH_BASE_WEIGHT"))
+			if (character.stats[key] or 0) >= _M2MasterDataRepositoryLogic:GetInteger("GROWTH_STAT_CAP") then weight = 0 end
 			weights[key] = weight
 			total += weight
 		end
@@ -57,8 +52,9 @@ script M2GrowthLogic extends Logic
 		local excess = 0
 		local uncappedWeight = 0
 		for _, key in ipairs(keys) do
-			local raw = weights[key] * 10000 / total
-			if raw > 4500 then probabilities[key] = 4500 excess += raw - 4500 else probabilities[key] = raw uncappedWeight += weights[key] end
+			local raw = weights[key] * _M2MasterDataRepositoryLogic:GetInteger("GROWTH_PROBABILITY_SCALE") / total
+			local cap = _M2MasterDataRepositoryLogic:GetInteger("GROWTH_MAX_PROBABILITY_BP")
+			if raw > cap then probabilities[key] = cap excess += raw - cap else probabilities[key] = raw uncappedWeight += weights[key] end
 		end
 		if excess > 0 and uncappedWeight > 0 then
 			for _, key in ipairs(keys) do if probabilities[key] < 4500 then probabilities[key] += excess * weights[key] / uncappedWeight end end
@@ -78,8 +74,10 @@ script M2GrowthLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method integer GetGeneralSkillChance(integer level)
-		local chances = { 0, 45, 65, 25, 50, 25, 40, 20, 35, 20 }
-		return chances[level] or 0
+		-- Reads the level-specific skill chance from the growth table.
+		if not _M2MasterDataRepositoryLogic:EnsureLoaded() then return 0 end
+		local row = _M2MasterDataRepositoryLogic.LevelGrowth[level]
+		return row ~= nil and row.generalSkillChance or 0
 	end
 
 	@ExecSpace("ServerOnly")
@@ -102,15 +100,14 @@ script M2GrowthLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method integer InstructorBonusChance(string grade)
-		if grade == "LEGEND" then return 40 end
-		if grade == "MASTER" then return 30 end
-		if grade == "SKILLED" then return 20 end
-		return 10
+		local config = _M2MasterDataRepositoryLogic:GetGrowthGrade(grade)
+		return config ~= nil and config.instructorBonusPercent or 0
 	end
 
 	@ExecSpace("ServerOnly")
 	method integer InheritedSkillChance(string grade, integer skillLevel)
-		local base = grade == "LEGEND" and 2001 or (grade == "MASTER" and 1500 or (grade == "SKILLED" and 1050 or 750))
+		local config = _M2MasterDataRepositoryLogic:GetGrowthGrade(grade)
+		local base = config ~= nil and config.inheritedBaseBp or 0
 		if skillLevel == 2 then return math.floor(base * 2 / 3) end
 		if skillLevel >= 3 then return math.floor(base / 3) end
 		return base
@@ -118,7 +115,7 @@ script M2GrowthLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table ResolvePendingOffer(table character, table lifecycle, string offerId, string policyKind, integer seed)
-		character = _M2LifecycleLogic:NormalizeCharacter(character)
+		character = _M2CharacterDomainLogic:NormalizeCharacter(character)
 		if character.pendingLevelUps == nil or character.pendingLevelUps.offersById == nil then return { ok = false, code = "LEVELUP_OFFER_NOT_FOUND" } end
 		local offer = character.pendingLevelUps.offersById[offerId]
 		if offer == nil then return { ok = false, code = "LEVELUP_OFFER_NOT_FOUND" } end
@@ -130,18 +127,19 @@ script M2GrowthLogic extends Logic
 		local result = { gainedStats = {}, probabilityBp = probability, generalSkillId = "", inheritedSkillId = "", instructorBonus = false }
 		local room = character.potential - character.ability
 		local eligiblePrimary = {}
-		for _, key in ipairs(policy.primary) do if character.stats[key] < 25 then table.insert(eligiblePrimary, key) end end
+		local statCap = _M2MasterDataRepositoryLogic:GetInteger("GROWTH_STAT_CAP")
+		for _, key in ipairs(policy.primary) do if character.stats[key] < statCap then table.insert(eligiblePrimary, key) end end
 		if room > 0 and #eligiblePrimary > 0 then
 			local key = eligiblePrimary[self:Roll(seed + 1, #eligiblePrimary) + 1]
 			character.stats[key] += 1 character.ability += 1 room -= 1 table.insert(result.gainedStats, key)
 		end
 		if room > 0 then
 			local key = self:RollWeighted(probability, seed + 2)
-			if key ~= "" and character.stats[key] < 25 then character.stats[key] += 1 character.ability += 1 room -= 1 table.insert(result.gainedStats, key) end
+			if key ~= "" and character.stats[key] < statCap then character.stats[key] += 1 character.ability += 1 room -= 1 table.insert(result.gainedStats, key) end
 		end
 		local instructorId = character.instructorId or ""
 		local instructor = lifecycle ~= nil and lifecycle.instructors ~= nil and lifecycle.instructors[instructorId] or nil
-		if room > 0 and instructor ~= nil and character.stats[instructor.tendency] < 25
+		if room > 0 and instructor ~= nil and character.stats[instructor.tendency] < statCap
 			and self:Roll(seed + 3, 100) < self:InstructorBonusChance(instructor.grade) then
 			character.stats[instructor.tendency] += 1 character.ability += 1 room -= 1
 			result.instructorBonus = true table.insert(result.gainedStats, instructor.tendency)

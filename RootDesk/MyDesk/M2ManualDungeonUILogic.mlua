@@ -1,27 +1,35 @@
 @Logic
 script M2ManualDungeonUILogic extends Logic
 
-	property Entity ScreenRoot = "8594c127-7180-4092-9f8d-5186b135d4d9"
+	property Entity ScreenRoot = "9e03fda0-094d-48ad-8dfe-b5ab67e811c6"
 
-	property ButtonComponent OpenButton = "71a7f29f-3119-44b5-b2c1-b7902175f215"
+	property ButtonComponent OpenButton = "85b8b9af-277f-46fa-9bec-e885363830be"
 
-	property ButtonComponent CloseButton = "87bc05b6-2448-4ba3-a501-6eccc9e32c02"
+	property ButtonComponent CloseButton = "3235d2ac-9dd9-45fd-b3d1-70604d33595b"
 
-	property ButtonComponent Move1Button = "0a1c91ef-d078-4b26-a44c-3f80027bf80c"
+	property ButtonComponent Move1Button = "bfcc7c21-2056-4546-95f1-fe02a84bdf4f"
 
-	property ButtonComponent Move2Button = "86f11d0c-d316-4ace-a905-f164ac472071"
+	property ButtonComponent Move2Button = "9170367a-90a1-4bac-ac22-4be5bb94fbf6"
 
-	property ButtonComponent Move3Button = "9242468b-7c01-427a-b24e-914bdbfc52ae"
+	property ButtonComponent Move3Button = "7099021c-2b47-4cee-a51b-50a8e77f771f"
 
-	property ButtonComponent ScoutButton = "77673797-16d0-4f17-ab30-909ce2befbdc"
+	property ButtonComponent Move4Button = "596340a0-12b3-414b-99dd-a0d71a0d02e6"
 
-	property ButtonComponent RestButton = "b70705fd-cbe5-4476-b54d-64d226421ad7"
+	property ButtonComponent Move5Button = "47bded1e-6786-4593-9848-ae4314aecac0"
 
-	property ButtonComponent EscapeButton = "7ac488c3-cbdf-4eaa-9f04-261beb40e7e6"
+	property ButtonComponent Move6Button = "76edee1d-7cd1-411a-94e9-6d3746d801e6"
 
-	property TextGUIRendererComponent StatusText = "06f1e586-c6e3-44f5-9cfa-d661909d1616"
+	property ButtonComponent EscapeButton = "fddd5df0-2b58-4451-8dde-25e099e42aba"
 
-	property TextGUIRendererComponent GaugeText = "0ac67a23-8a56-41f6-8ddc-99fdc3e52650"
+	property ButtonComponent Action1Button = "d193ffa0-5e62-432b-9c45-d44332f175a7"
+
+	property ButtonComponent Action2Button = "f53bac26-2650-4404-851a-72776b7dfe36"
+
+	property TextGUIRendererComponent StatusText = "c026a0dc-200b-4518-bd1b-04bb6b13b423"
+
+	property TextGUIRendererComponent GaugeText = "7b9e1b37-311e-407e-b72c-30f8e7e34ab3"
+
+	property TextGUIRendererComponent TitleText = "17d3e70d-2387-4d41-86c3-b9f9bd3c0337"
 
 	property any Handlers = nil
 
@@ -37,20 +45,27 @@ script M2ManualDungeonUILogic extends Logic
 
 	property boolean SessionActive = false
 
+	property string SelectedDungeonId = "DUN_LOW_FOREST"
+
+	property string SelectedDungeonName = "초록 이끼 숲"
+
 	@ExecSpace("ClientOnly")
 	method void OnBeginPlay()
 		-- Connects the manual dungeon overlay to the Player bridge.
 		self.Handlers = {}
 		self.MoveTargets = {}
 		self.ScreenRoot.Enable = false
-		self.Handlers.open = self.OpenButton.Entity:ConnectEvent(ButtonClickEvent, self.Open)
+		self.Handlers.open = self.OpenButton.Entity:ConnectEvent(ButtonClickEvent, function() self:Open("") end)
 		self.Handlers.close = self.CloseButton.Entity:ConnectEvent(ButtonClickEvent, self.Close)
 		self.Handlers.move1 = self.Move1Button.Entity:ConnectEvent(ButtonClickEvent, function() self:MoveByIndex(1) end)
 		self.Handlers.move2 = self.Move2Button.Entity:ConnectEvent(ButtonClickEvent, function() self:MoveByIndex(2) end)
 		self.Handlers.move3 = self.Move3Button.Entity:ConnectEvent(ButtonClickEvent, function() self:MoveByIndex(3) end)
-		self.Handlers.scout = self.ScoutButton.Entity:ConnectEvent(ButtonClickEvent, function() self:SendCommand("SCOUT_NODE", "") end)
-		self.Handlers.rest = self.RestButton.Entity:ConnectEvent(ButtonClickEvent, function() self:SendCommand("REST", "") end)
+		self.Handlers.move4 = self.Move4Button.Entity:ConnectEvent(ButtonClickEvent, function() self:MoveByIndex(4) end)
+		self.Handlers.move5 = self.Move5Button.Entity:ConnectEvent(ButtonClickEvent, function() self:MoveByIndex(5) end)
+		self.Handlers.move6 = self.Move6Button.Entity:ConnectEvent(ButtonClickEvent, function() self:MoveByIndex(6) end)
 		self.Handlers.escape = self.EscapeButton.Entity:ConnectEvent(ButtonClickEvent, function() self:SendCommand("EMERGENCY_ESCAPE", "") end)
+		self.Handlers.action1 = self.Action1Button.Entity:ConnectEvent(ButtonClickEvent, self.ContextAction1)
+		self.Handlers.action2 = self.Action2Button.Entity:ConnectEvent(ButtonClickEvent, self.ContextAction2)
 		self.PollTimerId = _TimerService:SetTimerRepeat(self.Poll, 0.1, 0)
 		if self.PollTimerId == 0 then log_error("M2-MANUAL POLL_TIMER_FAILED") end
 	end
@@ -64,12 +79,16 @@ script M2ManualDungeonUILogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method void Open()
+	method void Open(string payloadJson)
 		-- Opens from saved state or starts a fresh Run after a claimed settlement.
 		local bridge = self:GetBridge()
 		if bridge == nil then return end
+		if payloadJson ~= nil and payloadJson ~= "" then
+			local selection = _HttpService:JSONDecode(payloadJson)
+			self.SelectedDungeonId = selection.dungeonId or self.SelectedDungeonId
+			self.SelectedDungeonName = selection.dungeonName or self.SelectedDungeonName
+		end
 		self.SessionActive = true
-		_M2UIScreenCoordinatorLogic:OpenExclusive("MANUAL_DUNGEON")
 		self.ScreenRoot.Enable = true
 		self.StatusText.Text = "탐험 상태를 확인하는 중..."
 		bridge:RequestLoad("manual-open-" .. _UtilLogic:NewGuid())
@@ -82,8 +101,7 @@ script M2ManualDungeonUILogic extends Logic
 		self.ScreenRoot.Enable = false
 		local bridge = self:GetBridge()
 		if bridge ~= nil then bridge:RequestLoad("manual-close-" .. _UtilLogic:NewGuid()) end
-		_M2UIScreenCoordinatorLogic:ForceBase("HOME")
-		_M1MVPUILogic:SetScreen("HOME")
+		_M2UIScreenStateLogic:Navigate("SHOW_BASE", "HOME")
 	end
 
 	@ExecSpace("ClientOnly")
@@ -98,7 +116,14 @@ script M2ManualDungeonUILogic extends Logic
 			local payload = _HttpService:JSONDecode(bridge.LastPayloadJson)
 			local active = payload.activeRun
 			if active.state == "CLAIMED" or active.state == "NONE" then
-				bridge:RequestStartRun(active.version, "manual-ui-start-" .. _UtilLogic:NewGuid())
+				bridge.LastRequestContext = "MANUAL"
+				bridge:RequestStartRun(active.version, "manual-ui-start-" .. _UtilLogic:NewGuid(), "MANUAL", self.SelectedDungeonId)
+				return
+			end
+			if active.state == "FINISHED_UNCLAIMED" and active.run ~= nil then
+				self.SessionActive = false
+				self.ScreenRoot.Enable = false
+				_M2UIScreenStateLogic:Navigate("SHOW_MANUAL_SETTLEMENT", _HttpService:JSONEncode({ runId = active.run.runId, version = active.version }))
 				return
 			end
 			self.Run = active.run
@@ -113,20 +138,14 @@ script M2ManualDungeonUILogic extends Logic
 		self:Render()
 		if result.replay ~= nil then
 			self.ScreenRoot.Enable = false
-			_M2UIScreenCoordinatorLogic:ForceBase("NODE")
-			_M1MVPUILogic.ReplayOwner = "MANUAL"
-			_M1VisualReplayDirectorLogic:StartReplay(bridge.LastPayloadJson)
+			_M2UIScreenStateLogic:Navigate("START_MANUAL_REPLAY", bridge.LastPayloadJson)
 		end
 		local settlementReady = result.stopReason == "SETTLEMENT"
 			or (result.run ~= nil and result.run.state == "FINISHED_UNCLAIMED")
 		if settlementReady then
 			self.SessionActive = false
 			self.ScreenRoot.Enable = false
-			_M2UIScreenCoordinatorLogic:ForceBase("RESULT")
-			_M1MVPUILogic.CurrentRunId = result.run.runId
-			_M1MVPUILogic.CurrentRunVersion = result.version
-			_M1MVPUILogic.ResultText.Text = "탐험 종료\n정산할 결과를 확인하세요."
-			_M1MVPUILogic:SetScreen("RESULT")
+			_M2UIScreenStateLogic:Navigate("SHOW_MANUAL_SETTLEMENT", _HttpService:JSONEncode({ runId = result.run.runId, version = result.version }))
 		end
 	end
 
@@ -134,7 +153,6 @@ script M2ManualDungeonUILogic extends Logic
 	method void ResumeAfterReplay()
 		-- Restores the manual map after its client replay without advancing the M1 route.
 		if not self.SessionActive or self.Run == nil then return end
-		_M2UIScreenCoordinatorLogic:OpenExclusive("MANUAL_DUNGEON")
 		self.ScreenRoot.Enable = true
 		self:Render()
 		log("M2-PH7 MANUAL_REPLAY_RETURN runId=" .. tostring(self.Run.runId)
@@ -146,13 +164,58 @@ script M2ManualDungeonUILogic extends Logic
 		-- Renders current party gauges and up to three deterministic exits.
 		if self.Manual == nil then self.StatusText.Text = "탐험 데이터를 준비하는 중입니다." return end
 		local party = self.Manual.parties[self.Manual.playerPartyId]
-		self.StatusText.Text = "하급 숲  ·  현재 " .. party.nodeId .. "  ·  턴 " .. tostring(self.Manual.turn)
+		local dungeonName = self.Run.dungeonName or self.SelectedDungeonName
+		self.TitleText.Text = tostring(dungeonName) .. " 원정 지도"
+		self.StatusText.Text = tostring(dungeonName) .. "  ·  현재 " .. party.nodeId .. "  ·  행동 " .. tostring(self.Manual.turn)
 		self.GaugeText.Text = "보급 " .. tostring(party.supply) .. "   기동 " .. tostring(party.mobility)
 			.. "   지식 " .. tostring(party.knowledge) .. "   흔적 " .. tostring(party.trace)
 		self.MoveTargets = self:GetMoves(party.nodeId)
 		self:SetMoveButton(self.Move1Button, 1)
 		self:SetMoveButton(self.Move2Button, 2)
 		self:SetMoveButton(self.Move3Button, 3)
+		self:SetMoveButton(self.Move4Button, 4)
+		self:SetMoveButton(self.Move5Button, 5)
+		self:SetMoveButton(self.Move6Button, 6)
+		self:RenderContextActions(self.Manual.currentNodeType or "START")
+		for index = 1, 21 do
+			local nodeId = "N" .. string.format("%02d", index)
+			local label = _EntityService:GetEntityByPath("/ui/M2ManualDungeonUI/ScreenRoot/Window/MapPanel/" .. nodeId .. "/Label")
+			if isvalid(label) then
+				label.TextGUIRendererComponent.Text = party.nodeId == nodeId and ("●" .. nodeId)
+					or party.visited[nodeId] == true and ("✓" .. nodeId) or nodeId
+			end
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RenderContextActions(string nodeType)
+		local first = "정찰"
+		local second = "대기"
+		if nodeType == "REST" then first = "휴식" second = "흔적 제거"
+		elseif nodeType == "PORT" then first = "포트로 귀환" second = "계속 탐험"
+		elseif nodeType == "EVENT" then first = "조사한다" second = "지나친다"
+		elseif nodeType == "BOSS_GATE" or nodeType == "BOSS" then first = "보스 공략" second = "원정 철수" end
+		self.Action1Button.Entity.TextGUIRendererComponent.Text = first
+		self.Action2Button.Entity.TextGUIRendererComponent.Text = second
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ContextAction1()
+		local nodeType = self.Manual ~= nil and self.Manual.currentNodeType or "START"
+		if nodeType == "REST" then self:SendCommand("REST", "")
+		elseif nodeType == "PORT" then self:SendCommand("OPEN_REST_PORTS", "")
+		elseif nodeType == "EVENT" then self:SendCommand("EVENT_CHOICE", "INVESTIGATE")
+		elseif nodeType == "BOSS_GATE" or nodeType == "BOSS" then self:SendCommand("RESOLVE_BOSS_TICK", "")
+		else self:SendCommand("SCOUT_NODE", "") end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ContextAction2()
+		local nodeType = self.Manual ~= nil and self.Manual.currentNodeType or "START"
+		if nodeType == "REST" then self:SendCommand("REMOVE_TRACE", "")
+		elseif nodeType == "EVENT" then self:SendCommand("EVENT_CHOICE", "PASS")
+		elseif nodeType == "BOSS_GATE" or nodeType == "BOSS" then self:SendCommand("RETIRE", "")
+		else self:SendCommand("WAIT", "") end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -207,9 +270,12 @@ script M2ManualDungeonUILogic extends Logic
 		self.Move1Button.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.move1)
 		self.Move2Button.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.move2)
 		self.Move3Button.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.move3)
-		self.ScoutButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.scout)
-		self.RestButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.rest)
+		self.Move4Button.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.move4)
+		self.Move5Button.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.move5)
+		self.Move6Button.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.move6)
 		self.EscapeButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.escape)
+		self.Action1Button.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.action1)
+		self.Action2Button.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.action2)
 	end
 
 end

@@ -20,30 +20,6 @@ script M2HeadlessCombatLogic extends Logic
 	property boolean IsReady = false
 
 	@ExecSpace("ServerOnly")
-	method void OnBeginPlay()
-		local first = self:RunGoldenBattle(73021, "BOSS")
-		local second = self:RunGoldenBattle(73021, "BOSS")
-		local a = self:BuildSignature(first)
-		local b = self:BuildSignature(second)
-		self.IsReady = a == b and first.budgetOk and first.effectCoverage >= 9
-		if self.IsReady then
-			log("M2-PH5 GOLDEN_OK signature=" .. a .. " effects=" .. tostring(first.effectCoverage) .. " cues=" .. tostring(#first.cues))
-		else
-			log_error("M2-PH5 GOLDEN_FAILED first=" .. a .. " second=" .. b)
-		end
-	end
-
-	@ExecSpace("ServerOnly")
-	method table RunGoldenBattle(integer seed, string encounterKind)
-		local snapshots = {
-			{ characterId = "C01", level = 3, power = 45, stats = { str = 14, agi = 6, int = 4, vit = 12, sense = 5, luck = 4 } },
-			{ characterId = "C02", level = 3, power = 42, stats = { str = 6, agi = 14, int = 5, vit = 6, sense = 7, luck = 4 } },
-			{ characterId = "C03", level = 3, power = 43, stats = { str = 4, agi = 6, int = 15, vit = 7, sense = 7, luck = 4 } }
-		}
-		return self:RunBattle(snapshots, self:BuildGoldenEncounter(encounterKind), seed)
-	end
-
-	@ExecSpace("ServerOnly")
 	method table RunBattle(table combatantSnapshots, table encounter, integer seed)
 		local units = self:BuildUnits(combatantSnapshots, encounter)
 		if #units > self.MaxUnits then
@@ -98,19 +74,19 @@ script M2HeadlessCombatLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table BuildUnits(table snapshots, table encounter)
 		local units = {}
-		local starts = { -1200, -600, 0 }
+		local starts = { _M2MasterDataRepositoryLogic:GetCombatInteger("PARTY_START_1"), _M2MasterDataRepositoryLogic:GetCombatInteger("PARTY_START_2"), _M2MasterDataRepositoryLogic:GetCombatInteger("PARTY_START_3") }
 		for index, snapshot in ipairs(snapshots) do
 			local maxHp = _CombatFormulaLogic:ComputeMaxHp(snapshot)
 			local ranged = index > 1
-			local skill = self:BuildPartySkill(index)
+			local skill = _M2MasterDataRepositoryLogic:GetCombatSkill("PARTY", index)
 			table.insert(units, {
 				id = "C0" .. tostring(index), characterId = snapshot.characterId, team = "PARTY", stableIndex = index,
 				hp = maxHp, maxHp = maxHp, attack = _CombatFormulaLogic:ComputeAttack(snapshot), magic = _CombatFormulaLogic:ComputeMagic(snapshot),
-				defense = 8 + (snapshot.stats.vit or 5), resist = 8 + (snapshot.stats.sense or 5),
-				dodgeBp = (snapshot.stats.agi or 5) * 35, criticalBp = 500 + (snapshot.stats.luck or 5) * 45, criticalDamageBp = 15000,
-				statusReductionBp = (snapshot.stats.sense or 5) * 30, vulnerableBp = 10000, element = index == 3 and "LIGHT" or "",
-				positionMilli = starts[index], speedPerTick = ranged and 175 or 230, rangeMilli = ranged and 7200 or 1100,
-				preferredRangeMilli = ranged and 5600 or 900, state = "IDLE", stateUntil = 0, nextActionTick = 1,
+				defense = _M2MasterDataRepositoryLogic:GetCombatInteger("MONSTER_DEFAULT_DEFENSE") + (snapshot.stats.vit or 5), resist = _M2MasterDataRepositoryLogic:GetCombatInteger("MONSTER_DEFAULT_RESIST") + (snapshot.stats.sense or 5),
+				dodgeBp = (snapshot.stats.agi or 5) * _M2MasterDataRepositoryLogic:GetCombatInteger("AGI_DODGE_MULTIPLIER"), criticalBp = _M2MasterDataRepositoryLogic:GetCombatInteger("BASE_CRITICAL_BP") + (snapshot.stats.luck or 5) * _M2MasterDataRepositoryLogic:GetCombatInteger("LUCK_CRITICAL_MULTIPLIER"), criticalDamageBp = _M2MasterDataRepositoryLogic:GetCombatInteger("DEFAULT_CRITICAL_DAMAGE_BP"),
+				statusReductionBp = (snapshot.stats.sense or 5) * _M2MasterDataRepositoryLogic:GetCombatInteger("SENSE_STATUS_MULTIPLIER"), vulnerableBp = _M2MasterDataRepositoryLogic:GetCombatInteger("BASIS_POINTS"), element = index == 3 and "LIGHT" or "",
+				positionMilli = starts[index], speedPerTick = ranged and _M2MasterDataRepositoryLogic:GetCombatInteger("RANGED_SPEED_PER_TICK") or _M2MasterDataRepositoryLogic:GetCombatInteger("MELEE_SPEED_PER_TICK"), rangeMilli = ranged and _M2MasterDataRepositoryLogic:GetCombatInteger("RANGED_RANGE_MILLI") or _M2MasterDataRepositoryLogic:GetCombatInteger("MELEE_RANGE_MILLI"),
+				preferredRangeMilli = ranged and _M2MasterDataRepositoryLogic:GetCombatInteger("RANGED_PREFERRED_RANGE_MILLI") or _M2MasterDataRepositoryLogic:GetCombatInteger("MELEE_PREFERRED_RANGE_MILLI"), state = "IDLE", stateUntil = 0, nextActionTick = 1,
 				alive = true, threat = 0, statuses = {}, shieldStacks = {}, skill = skill
 			})
 		end
@@ -119,61 +95,16 @@ script M2HeadlessCombatLogic extends Logic
 			table.insert(units, {
 				id = spec.id, team = "MONSTER", stableIndex = 100 + index,
 				hp = maxHp, maxHp = maxHp, attack = spec.attack, magic = spec.magic or spec.attack,
-				defense = spec.defense or 8, resist = spec.resist or 8, dodgeBp = spec.dodgeBp or 0,
-				criticalBp = spec.criticalBp or 300, criticalDamageBp = 15000, statusReductionBp = spec.statusReductionBp or 0,
-				vulnerableBp = 10000, element = spec.element or "NATURE", positionMilli = spec.positionMilli,
-				speedPerTick = spec.speedPerTick or 160, rangeMilli = spec.rangeMilli or 1100, preferredRangeMilli = spec.rangeMilli or 1100,
+				defense = spec.defense or _M2MasterDataRepositoryLogic:GetCombatInteger("MONSTER_DEFAULT_DEFENSE"), resist = spec.resist or _M2MasterDataRepositoryLogic:GetCombatInteger("MONSTER_DEFAULT_RESIST"), dodgeBp = spec.dodgeBp or 0,
+				criticalBp = spec.criticalBp or _M2MasterDataRepositoryLogic:GetCombatInteger("MONSTER_DEFAULT_CRITICAL_BP"), criticalDamageBp = _M2MasterDataRepositoryLogic:GetCombatInteger("DEFAULT_CRITICAL_DAMAGE_BP"), statusReductionBp = spec.statusReductionBp or 0,
+				vulnerableBp = _M2MasterDataRepositoryLogic:GetCombatInteger("BASIS_POINTS"), element = spec.element or "NATURE", positionMilli = spec.positionMilli,
+				speedPerTick = spec.speedPerTick or _M2MasterDataRepositoryLogic:GetCombatInteger("MONSTER_DEFAULT_SPEED"), rangeMilli = spec.rangeMilli or _M2MasterDataRepositoryLogic:GetCombatInteger("MONSTER_DEFAULT_RANGE_MILLI"), preferredRangeMilli = spec.rangeMilli or _M2MasterDataRepositoryLogic:GetCombatInteger("MONSTER_DEFAULT_RANGE_MILLI"),
 				state = "IDLE", stateUntil = 0, nextActionTick = 1, alive = true, threat = 0, statuses = {}, shieldStacks = {},
 				skill = spec.skill, boss = spec.boss == true
 			})
 		end
 		table.sort(units, function(a, b) return a.stableIndex < b.stableIndex end)
 		return units
-	end
-
-	@ExecSpace("ServerOnly")
-	method table BuildPartySkill(integer index)
-		if index == 1 then
-			return { id = "guardian_combo", targetRule = "NEAREST", windupTicks = 5, recoveryTicks = 12, cooldownTicks = 20,
-				effect = { kind = "SEQUENCE", effects = {
-					{ kind = "DAMAGE", damageType = "PHYSICAL", coefficientBp = 10500 },
-					{ kind = "APPLY_STATUS", statusId = "VULNERABLE", durationTicks = 30, magnitudeBp = 11200 }
-				} } }
-		elseif index == 2 then
-			return { id = "scout_arrow", targetRule = "LOWEST_HP", windupTicks = 4, recoveryTicks = 10, cooldownTicks = 18,
-				effect = { kind = "SPAWN_PROJECTILE", projectileKind = "ARROW", speedMilliPerTick = 1400,
-					impact = { kind = "SEQUENCE", effects = {
-						{ kind = "DAMAGE", damageType = "PHYSICAL", coefficientBp = 9000, criticalBonusBp = 700 },
-						{ kind = "APPLY_STATUS", statusId = "SLOW", durationTicks = 28, magnitudeBp = 2500 }
-					} } } }
-		end
-		return { id = "mage_support", targetRule = "NEAREST", windupTicks = 6, recoveryTicks = 14, cooldownTicks = 24,
-			effect = { kind = "CONDITIONAL", condition = "ALLY_BELOW_65",
-				whenTrue = { kind = "SEQUENCE", targetRule = "ALLY_LOWEST_HP", effects = {
-					{ kind = "HEAL", coefficientBp = 7000 }, { kind = "ADD_SHIELD", amount = 24, durationTicks = 45 }
-				} },
-				whenFalse = { kind = "DAMAGE", damageType = "MAGICAL", element = "LIGHT", coefficientBp = 11000 }
-			} }
-	end
-
-	@ExecSpace("ServerOnly")
-	method table BuildGoldenEncounter(string kind)
-		local monsters = {
-			{ id = "M01", maxHp = 190, attack = 18, defense = 9, positionMilli = 10500, speedPerTick = 160, rangeMilli = 1050,
-				skill = { id = "slime_bash", targetRule = "HIGHEST_THREAT", windupTicks = 5, recoveryTicks = 14, cooldownTicks = 25,
-					effect = { kind = "DAMAGE", damageType = "PHYSICAL", coefficientBp = 8500 } } },
-			{ id = "M02", maxHp = kind == "BOSS" and 520 or 220, attack = 23, magic = 27, defense = 13, resist = 12,
-				positionMilli = 11600, speedPerTick = 125, rangeMilli = 5200, statusReductionBp = 1800, boss = kind == "BOSS",
-				skill = { id = "forest_burst", targetRule = "RANDOM_STABLE", windupTicks = 8, recoveryTicks = 18, cooldownTicks = 32,
-					effect = { kind = "REPEAT", count = 2, effect = { kind = "SEQUENCE", effects = {
-					{ kind = "DAMAGE", damageType = "MAGICAL", element = "NATURE", coefficientBp = 6500 },
-					{ kind = "APPLY_STATUS", statusId = "POISON", durationTicks = 40, tickInterval = 10, amount = 4 },
-					{ kind = "APPLY_STATUS", statusId = "BURN", durationTicks = 35, tickInterval = 10, amount = 3 },
-					{ kind = "APPLY_STATUS", statusId = "STUN", durationTicks = 5 },
-					{ kind = "MOVE", distanceMilli = -280 }
-				} } } } }
-		}
-		return { kind = kind, monsters = monsters }
 	end
 
 	@ExecSpace("ServerOnly")
@@ -208,7 +139,7 @@ script M2HeadlessCombatLogic extends Logic
 			unit.positionMilli += direction * math.min(speed, distance - unit.rangeMilli)
 			return
 		end
-		if unit.team == "PARTY" and unit.rangeMilli > 2000 and distance < unit.preferredRangeMilli then
+		if unit.team == "PARTY" and unit.rangeMilli > _M2MasterDataRepositoryLogic:GetCombatInteger("RANGED_THRESHOLD_MILLI") and distance < unit.preferredRangeMilli then
 			self:SetState(unit, "MOVING", tick, tick, cues)
 			local direction = target.positionMilli >= unit.positionMilli and -1 or 1
 			unit.positionMilli += direction * math.min(self:GetMoveSpeed(unit), unit.preferredRangeMilli - distance)

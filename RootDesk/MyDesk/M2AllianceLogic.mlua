@@ -36,7 +36,7 @@ script M2AllianceLogic extends Logic
 		local operationId = "attend:" .. dayId .. ":" .. memberId
 		if alliance.appliedOps[operationId] == true then return { ok = true, duplicate = true } end
 		if alliance.members[memberId] == nil then return { ok = false, code = "MEMBER_NOT_FOUND" } end
-		alliance.members[memberId].contribution += 5
+		alliance.members[memberId].contribution += _M2MasterDataRepositoryLogic:GetInteger("ALLIANCE_ATTEND_CONTRIBUTION")
 		alliance.appliedOps[operationId] = true
 		return { ok = true, duplicate = false }
 	end
@@ -47,7 +47,7 @@ script M2AllianceLogic extends Logic
 		if alliance.appliedOps[operationId] == true then return { ok = true, duplicate = true } end
 		if alliance.members[memberId] == nil or score < 0 then return { ok = false, code = "MISSION_INVALID" } end
 		alliance.members[memberId].contribution += score
-		alliance.treasury += math.floor(score / 2)
+		alliance.treasury += math.floor(score / _M2MasterDataRepositoryLogic:GetInteger("ALLIANCE_TREASURY_DIVISOR"))
 		alliance.appliedOps[operationId] = true
 		return { ok = true, duplicate = false }
 	end
@@ -81,7 +81,7 @@ script M2AllianceLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table GetOperationPolicy()
-		return { chatRatePerMinute = 10, donationRatePerMinute = 6, reportEnabled = true, competitiveBuffAllowed = false }
+		return { chatRatePerMinute = _M2MasterDataRepositoryLogic:GetInteger("ALLIANCE_CHAT_RATE"), donationRatePerMinute = _M2MasterDataRepositoryLogic:GetInteger("ALLIANCE_DONATION_RATE"), reportEnabled = true, competitiveBuffAllowed = false }
 	end
 
 end

@@ -19,11 +19,17 @@ script GameRequestBridgeComponent extends Component
 
 	property string LastPayloadJson = ""
 
+	property string LastRequestContext = ""
+
 	property string LastResultCode = ""
 
 	property boolean LastResultOk = false
 
 	property integer ResultSequence = 0
+
+	property integer LoadRetryCount = 0
+
+	property integer LoadRetryTimerId = 0
 
 	@ExecSpace("ClientOnly")
 	method void OnBeginPlay()
@@ -78,7 +84,7 @@ script GameRequestBridgeComponent extends Component
 		            self.Entity:GetComponent("script.CharacterDataComponent"),
 		            self.Entity:GetComponent("script.PendingJobComponent"))
 		        local manager = self.Entity:GetComponent("script.PlayerDBManagerComponent")
-		        if result.ok and result.mutated then manager:MarkDirty() end
+		        if result.ok and result.mutated then manager:MarkDomainDirty(_M1FoundationCatalogLogic.SquadsKey) end
 		        local payloadJson = ""
 		        if result.ok then payloadJson = manager:BuildClientSnapshotJson() end
 		        log("M1-PH1 RPC_RESULT operation=SetSquad code=" .. result.code .. " mutated=" .. tostring(result.mutated))
@@ -97,7 +103,7 @@ script GameRequestBridgeComponent extends Component
 		        local characters = self.Entity:GetComponent("script.CharacterDataComponent")
 		        local result = inventory:ApplyEquip(characterId, itemInstanceId, expectedVersion, clientActionId, characters)
 		        local manager = self.Entity:GetComponent("script.PlayerDBManagerComponent")
-		        if result.ok and result.mutated then manager:MarkDirty() end
+		        if result.ok and result.mutated then manager:MarkDomainsDirty({ _M1FoundationCatalogLogic.InventoryKey, _M1FoundationCatalogLogic.CharactersKey }) end
 		        result.snapshot = result.ok and characters:BuildCombatantSnapshot(characterId, inventory) or nil
 		        local payloadJson = _HttpService:JSONEncode(result)
 		        log("M2-PH4 RPC_RESULT operation=EquipItem code=" .. result.code .. " version=" .. tostring(result.version))
@@ -116,7 +122,7 @@ script GameRequestBridgeComponent extends Component
 		        local characters = self.Entity:GetComponent("script.CharacterDataComponent")
 		        local result = inventory:ApplyUnequip(characterId, slot, expectedVersion, clientActionId, characters)
 		        local manager = self.Entity:GetComponent("script.PlayerDBManagerComponent")
-		        if result.ok and result.mutated then manager:MarkDirty() end
+		        if result.ok and result.mutated then manager:MarkDomainsDirty({ _M1FoundationCatalogLogic.InventoryKey, _M1FoundationCatalogLogic.CharactersKey }) end
 		        result.snapshot = result.ok and characters:BuildCombatantSnapshot(characterId, inventory) or nil
 		        local payloadJson = _HttpService:JSONEncode(result)
 		        log("M2-PH4 RPC_RESULT operation=UnequipItem code=" .. result.code .. " version=" .. tostring(result.version))
@@ -134,15 +140,17 @@ script GameRequestBridgeComponent extends Component
 		        local characters = self.Entity:GetComponent("script.CharacterDataComponent")
 		        local result = characters:SetGrowthPolicy(characterId, policyKind, expectedVersion, clientActionId)
 		        local manager = self.Entity:GetComponent("script.PlayerDBManagerComponent")
-		        if result.ok and result.mutated then manager:MarkDirty() end
+		        if result.ok and result.mutated then manager:MarkDomainDirty(_M1FoundationCatalogLogic.CharactersKey) end
 		        local payloadJson = _HttpService:JSONEncode(result)
 		        log("M2-PH4 RPC_RESULT operation=SetGrowthPolicy code=" .. result.code .. " version=" .. tostring(result.version))
 		        self:ReceiveM1Result("SetGrowthPolicy", result.ok, result.code, "", payloadJson, result.version, userId)
 	end
 
 	@ExecSpace("Server")
-	method void RequestStartRun(integer expectedVersion, string clientActionId)
+	method void RequestStartRun(integer expectedVersion, string clientActionId, string requestContext, string dungeonId)
+		        -- Starts a run and tags the result with its owning presentation flow.
 		        local userId = senderUserId
+		        self.LastRequestContext = requestContext
 		        local authCode = self:ValidateCaller(userId, clientActionId, true)
 		        if authCode ~= "OK" then
 		            self:ReceiveM1Result("StartRun", false, authCode, "error.auth_invalid", "", expectedVersion, userId)
@@ -159,12 +167,13 @@ script GameRequestBridgeComponent extends Component
 		            player.ProfileCode,
 		            expectedVersion,
 		            clientActionId,
+		            dungeonId,
 		            self.Entity:GetComponent("script.SquadDataComponent"),
 		            self.Entity:GetComponent("script.CharacterDataComponent"),
 		            self.Entity:GetComponent("script.PlayerInventoryComponent"),
 		            self.Entity:GetComponent("script.PendingJobComponent"))
 		        if result.ok and result.mutated then
-		            self.Entity:GetComponent("script.PlayerDBManagerComponent"):MarkDirty()
+		            self.Entity:GetComponent("script.PlayerDBManagerComponent"):MarkDomainsDirty({ _M1FoundationCatalogLogic.ActiveRunKey, _M1FoundationCatalogLogic.CharactersKey })
 		        end
 		        self.ActiveRunVersion = result.version
 		        local payloadJson = _HttpService:JSONEncode(result)
@@ -194,7 +203,7 @@ script GameRequestBridgeComponent extends Component
 		            expectedVersion,
 		            clientActionId)
 		        if result.ok and result.mutated then
-		            self.Entity:GetComponent("script.PlayerDBManagerComponent"):MarkDirty()
+		            self.Entity:GetComponent("script.PlayerDBManagerComponent"):MarkDomainDirty(_M1FoundationCatalogLogic.ActiveRunKey)
 		        end
 		        self.ActiveRunVersion = result.version
 		        local payloadJson = _HttpService:JSONEncode(result)
@@ -210,7 +219,7 @@ script GameRequestBridgeComponent extends Component
 		if authCode ~= "OK" then self:ReceiveM1Result("ManualCommand", false, authCode, "error.auth_invalid", "", expectedVersion, userId) return end
 		local runState = self.Entity:GetComponent("script.PlayerRunStateComponent")
 		local result = runState:ApplyManualCommand(self.Entity.PlayerComponent.ProfileCode, runId, command, argument, expectedVersion, clientActionId)
-		if result.ok and result.mutated then self.Entity:GetComponent("script.PlayerDBManagerComponent"):MarkDirty() end
+		if result.ok and result.mutated then self.Entity:GetComponent("script.PlayerDBManagerComponent"):MarkDomainDirty(_M1FoundationCatalogLogic.ActiveRunKey) end
 		self.ActiveRunVersion = result.version
 		local payloadJson = _HttpService:JSONEncode(result)
 		log("M2-PH7 RPC_RESULT command=" .. command .. " code=" .. result.code .. " stop=" .. tostring(result.stopReason) .. " version=" .. tostring(result.version))
@@ -250,19 +259,12 @@ script GameRequestBridgeComponent extends Component
 	end
 
 	@ExecSpace("Server")
-	method void RequestStartAutoExploration(string directive, integer durationMs, string clientActionId)
+	method void RequestStartAutoExploration(string dungeonId, string directive, string clientActionId)
 		local userId = senderUserId
 		local authCode = self:ValidateCaller(userId, clientActionId, true)
 		if authCode ~= "OK" then self:ReceiveM1Result("StartAuto", false, authCode, "", "", 0, userId) return end
-		local pending = self.Entity:GetComponent("script.PendingJobComponent")
-		local result = pending:StartAutoExploration(directive, durationMs, clientActionId,
-			self.Entity:GetComponent("script.SquadDataComponent"), self.Entity:GetComponent("script.CharacterDataComponent"),
-			self.Entity:GetComponent("script.PlayerInventoryComponent"))
-		local manager = self.Entity:GetComponent("script.PlayerDBManagerComponent")
-		if result.ok and result.mutated then manager:MarkDirty() manager:SaveAllAndWait("AUTO_DISPATCH") end
-		local payloadJson = result.job ~= nil and _HttpService:JSONEncode({ job = result.job }) or ""
-		log("M2-PH8 RPC_START directive=" .. directive .. " code=" .. result.code)
-		self:ReceiveM1Result("StartAuto", result.ok, result.code, "", payloadJson, result.job ~= nil and result.job.version or 0, userId)
+		self:SendApplicationResult("StartAuto", _M2JobApplicationLogic:StartAutoExploration(
+			self.Entity, dungeonId, directive, clientActionId), userId)
 	end
 
 	@ExecSpace("Server")
@@ -270,12 +272,7 @@ script GameRequestBridgeComponent extends Component
 		local userId = senderUserId
 		local authCode = self:ValidateCaller(userId, requestId, true)
 		if authCode ~= "OK" then self:ReceiveM1Result("GetAuto", false, authCode, "", "", 0, userId) return end
-		local pending = self.Entity:GetComponent("script.PendingJobComponent")
-		local result = pending:GetAutoExploration(DateTime.UtcNow.Elapsed)
-		local manager = self.Entity:GetComponent("script.PlayerDBManagerComponent")
-		if result.ok and result.mutated then manager:MarkDirty() manager:SaveAllAndWait("AUTO_LAZY_READY") end
-		local payloadJson = result.job ~= nil and _HttpService:JSONEncode({ job = result.job, serverNowUtcMs = DateTime.UtcNow.Elapsed }) or ""
-		self:ReceiveM1Result("GetAuto", result.ok, result.code, "", payloadJson, result.job ~= nil and result.job.version or 0, userId)
+		self:SendApplicationResult("GetAuto", _M2JobApplicationLogic:GetAutoExploration(self.Entity), userId)
 	end
 
 	@ExecSpace("Server")
@@ -283,15 +280,8 @@ script GameRequestBridgeComponent extends Component
 		local userId = senderUserId
 		local authCode = self:ValidateCaller(userId, clientActionId, true)
 		if authCode ~= "OK" then self:ReceiveM1Result("ClaimAuto", false, authCode, "", "", 0, userId) return end
-		local pending = self.Entity:GetComponent("script.PendingJobComponent")
-		local result = pending:ClaimAutoExploration(jobId, clientActionId,
-			self.Entity:GetComponent("script.PlayerResourceComponent"), self.Entity:GetComponent("script.PlayerInventoryComponent"),
-			self.Entity:GetComponent("script.CharacterDataComponent"), self.Entity:GetComponent("script.RunHistoryComponent"))
-		local manager = self.Entity:GetComponent("script.PlayerDBManagerComponent")
-		if result.mutated then manager:MarkDirty() manager:SaveAllAndWait("AUTO_SETTLEMENT") end
-		local payloadJson = result.job ~= nil and _HttpService:JSONEncode({ job = result.job }) or ""
-		log("M2-PH8 RPC_CLAIM job=" .. jobId .. " code=" .. result.code .. " state=" .. (result.job ~= nil and result.job.state or "NONE"))
-		self:ReceiveM1Result("ClaimAuto", result.ok, result.code, "", payloadJson, result.job ~= nil and result.job.version or 0, userId)
+		self:SendApplicationResult("ClaimAuto", _M2JobApplicationLogic:ClaimAutoExploration(
+			self.Entity, jobId, clientActionId), userId)
 	end
 
 	@ExecSpace("Server")
@@ -299,11 +289,7 @@ script GameRequestBridgeComponent extends Component
 		local userId = senderUserId
 		local authCode = self:ValidateCaller(userId, requestId, true)
 		if authCode ~= "OK" then self:ReceiveM1Result("GetLifecycle", false, authCode, "", "", 0, userId) return end
-		local pending = self.Entity:GetComponent("script.PendingJobComponent")
-		local result = pending:GetLifecycle(DateTime.UtcNow.Elapsed)
-		local manager = self.Entity:GetComponent("script.PlayerDBManagerComponent")
-		if result.mutated then manager:MarkDirty() end
-		self:ReceiveM1Result("GetLifecycle", result.ok, result.code, "", manager:BuildClientSnapshotJson(), 0, userId)
+		self:SendApplicationResult("GetLifecycle", _M2JobApplicationLogic:GetLifecycle(self.Entity), userId)
 	end
 
 	@ExecSpace("Server")
@@ -311,11 +297,8 @@ script GameRequestBridgeComponent extends Component
 		local userId = senderUserId
 		local authCode = self:ValidateCaller(userId, clientActionId, true)
 		if authCode ~= "OK" then self:ReceiveM1Result("StartLifecycleJob", false, authCode, "", "", 0, userId) return end
-		local pending = self.Entity:GetComponent("script.PendingJobComponent")
-		local result = pending:StartLifecycleJob(kind, characterId, clientActionId, self.Entity:GetComponent("script.CharacterDataComponent"), self.Entity:GetComponent("script.PlayerResourceComponent"))
-		local manager = self.Entity:GetComponent("script.PlayerDBManagerComponent")
-		if result.mutated then manager:MarkDirty() end
-		self:ReceiveM1Result("StartLifecycleJob", result.ok, result.code, "", manager:BuildClientSnapshotJson(), 0, userId)
+		self:SendApplicationResult("StartLifecycleJob", _M2JobApplicationLogic:StartLifecycleJob(
+			self.Entity, kind, characterId, clientActionId), userId)
 	end
 
 	@ExecSpace("Server")
@@ -323,11 +306,8 @@ script GameRequestBridgeComponent extends Component
 		local userId = senderUserId
 		local authCode = self:ValidateCaller(userId, clientActionId, true)
 		if authCode ~= "OK" then self:ReceiveM1Result("ClaimLifecycleJob", false, authCode, "", "", 0, userId) return end
-		local pending = self.Entity:GetComponent("script.PendingJobComponent")
-		local result = pending:ClaimLifecycleJob(jobId, clientActionId, self.Entity:GetComponent("script.CharacterDataComponent"))
-		local manager = self.Entity:GetComponent("script.PlayerDBManagerComponent")
-		if result.mutated then manager:MarkDirty() end
-		self:ReceiveM1Result("ClaimLifecycleJob", result.ok, result.code, "", manager:BuildClientSnapshotJson(), 0, userId)
+		self:SendApplicationResult("ClaimLifecycleJob", _M2JobApplicationLogic:ClaimLifecycleJob(
+			self.Entity, jobId, clientActionId), userId)
 	end
 
 	@ExecSpace("Server")
@@ -335,11 +315,8 @@ script GameRequestBridgeComponent extends Component
 		local userId = senderUserId
 		local authCode = self:ValidateCaller(userId, clientActionId, true)
 		if authCode ~= "OK" then self:ReceiveM1Result("UpgradeLifecycleFacility", false, authCode, "", "", 0, userId) return end
-		local pending = self.Entity:GetComponent("script.PendingJobComponent")
-		local result = pending:UpgradeLifecycleFacility(facility, clientActionId, self.Entity:GetComponent("script.PlayerResourceComponent"))
-		local manager = self.Entity:GetComponent("script.PlayerDBManagerComponent")
-		if result.mutated then manager:MarkDirty() end
-		self:ReceiveM1Result("UpgradeLifecycleFacility", result.ok, result.code, "", manager:BuildClientSnapshotJson(), 0, userId)
+		self:SendApplicationResult("UpgradeLifecycleFacility", _M2JobApplicationLogic:UpgradeLifecycleFacility(
+			self.Entity, facility, clientActionId), userId)
 	end
 
 	@ExecSpace("Server")
@@ -347,10 +324,8 @@ script GameRequestBridgeComponent extends Component
 		local userId = senderUserId
 		local authCode = self:ValidateCaller(userId, clientActionId, true)
 		if authCode ~= "OK" then self:ReceiveM1Result("CancelLifecycleJob", false, authCode, "", "", 0, userId) return end
-		local result = self.Entity:GetComponent("script.PendingJobComponent"):CancelLifecycleJob(jobId, clientActionId, self.Entity:GetComponent("script.PlayerResourceComponent"))
-		local manager = self.Entity:GetComponent("script.PlayerDBManagerComponent")
-		if result.mutated then manager:MarkDirty() end
-		self:ReceiveM1Result("CancelLifecycleJob", result.ok, result.code, "", manager:BuildClientSnapshotJson(), 0, userId)
+		self:SendApplicationResult("CancelLifecycleJob", _M2JobApplicationLogic:CancelLifecycleJob(
+			self.Entity, jobId, clientActionId), userId)
 	end
 
 	@ExecSpace("Server")
@@ -358,10 +333,8 @@ script GameRequestBridgeComponent extends Component
 		local userId = senderUserId
 		local authCode = self:ValidateCaller(userId, clientActionId, true)
 		if authCode ~= "OK" then self:ReceiveM1Result("AssignLifecycleInstructor", false, authCode, "", "", 0, userId) return end
-		local result = self.Entity:GetComponent("script.PendingJobComponent"):AssignLifecycleInstructor(instructorId, characterId, clientActionId, self.Entity:GetComponent("script.CharacterDataComponent"))
-		local manager = self.Entity:GetComponent("script.PlayerDBManagerComponent")
-		if result.mutated then manager:MarkDirty() end
-		self:ReceiveM1Result("AssignLifecycleInstructor", result.ok, result.code, "", manager:BuildClientSnapshotJson(), 0, userId)
+		self:SendApplicationResult("AssignLifecycleInstructor", _M2JobApplicationLogic:AssignInstructor(
+			self.Entity, instructorId, characterId, clientActionId), userId)
 	end
 
 	@ExecSpace("Server")
@@ -369,10 +342,8 @@ script GameRequestBridgeComponent extends Component
 		local userId = senderUserId
 		local authCode = self:ValidateCaller(userId, clientActionId, true)
 		if authCode ~= "OK" then self:ReceiveM1Result("UnassignLifecycleInstructor", false, authCode, "", "", 0, userId) return end
-		local result = self.Entity:GetComponent("script.PendingJobComponent"):UnassignLifecycleInstructor(characterId, clientActionId, self.Entity:GetComponent("script.CharacterDataComponent"))
-		local manager = self.Entity:GetComponent("script.PlayerDBManagerComponent")
-		if result.mutated then manager:MarkDirty() end
-		self:ReceiveM1Result("UnassignLifecycleInstructor", result.ok, result.code, "", manager:BuildClientSnapshotJson(), 0, userId)
+		self:SendApplicationResult("UnassignLifecycleInstructor", _M2JobApplicationLogic:UnassignInstructor(
+			self.Entity, characterId, clientActionId), userId)
 	end
 
 	@ExecSpace("Server")
@@ -380,25 +351,8 @@ script GameRequestBridgeComponent extends Component
 		local userId = senderUserId
 		local authCode = self:ValidateCaller(userId, clientActionId, true)
 		if authCode ~= "OK" then self:ReceiveM1Result("SetCustomGrowthPolicy", false, authCode, "", "", expectedVersion, userId) return end
-		local component = self.Entity:GetComponent("script.CharacterDataComponent")
-		local data = component:GetData()
-		if data.dataVersion ~= expectedVersion then self:ReceiveM1Result("SetCustomGrowthPolicy", false, "VERSION_CONFLICT", "", "", data.dataVersion, userId) return end
-		local character = component:FindCharacter(characterId)
-		if character == nil then self:ReceiveM1Result("SetCustomGrowthPolicy", false, "CHARACTER_NOT_FOUND", "", "", data.dataVersion, userId) return end
-		local decoded = _HttpService:JSONDecode(policyJson)
-		local oldPolicy = character.growthPolicy
-		character.growthPolicy = { kind = "CUSTOM", primary = decoded.primary or {}, secondary = decoded.secondary or {} }
-		if _M2GrowthLogic:ResolvePolicy(character, "CUSTOM") == nil then
-			character.growthPolicy = oldPolicy
-			self:ReceiveM1Result("SetCustomGrowthPolicy", false, "POLICY_INVALID", "", "", data.dataVersion, userId)
-			return
-		end
-		data.dataVersion += 1
-		data.lastActionId = clientActionId
-		component.PayloadJson = _HttpService:JSONEncode(data)
-		local manager = self.Entity:GetComponent("script.PlayerDBManagerComponent")
-		manager:MarkDirty()
-		self:ReceiveM1Result("SetCustomGrowthPolicy", true, "OK", "", manager:BuildClientSnapshotJson(), data.dataVersion, userId)
+		self:SendApplicationResult("SetCustomGrowthPolicy", _M2GrowthApplicationLogic:SetCustomPolicy(
+			self.Entity, characterId, policyJson, expectedVersion, clientActionId), userId)
 	end
 
 	@ExecSpace("Server")
@@ -406,20 +360,8 @@ script GameRequestBridgeComponent extends Component
 		local userId = senderUserId
 		local authCode = self:ValidateCaller(userId, clientActionId, true)
 		if authCode ~= "OK" then self:ReceiveM1Result("ResolveLevelUp", false, authCode, "", "", 0, userId) return end
-		local component = self.Entity:GetComponent("script.CharacterDataComponent")
-		local character = component:FindCharacter(characterId)
-		if character == nil then self:ReceiveM1Result("ResolveLevelUp", false, "CHARACTER_NOT_FOUND", "", "", 0, userId) return end
-		local lifecycle = self.Entity:GetComponent("script.PendingJobComponent"):EnsureLifecycle()
-		local seed = DateTime.UtcNow.Elapsed + character.level * 7919
-		local result = _M2GrowthLogic:ResolvePendingOffer(character, lifecycle, offerId, policyKind, seed)
-		if result.ok and not result.duplicate then
-			local data = component:GetData()
-			data.dataVersion += 1
-			component.PayloadJson = _HttpService:JSONEncode(data)
-			self.Entity:GetComponent("script.PlayerDBManagerComponent"):MarkDirty()
-		end
-		local manager = self.Entity:GetComponent("script.PlayerDBManagerComponent")
-		self:ReceiveM1Result("ResolveLevelUp", result.ok, result.code, "", manager:BuildClientSnapshotJson(), 0, userId)
+		self:SendApplicationResult("ResolveLevelUp", _M2GrowthApplicationLogic:ResolveLevelUp(
+			self.Entity, characterId, offerId, policyKind), userId)
 	end
 
 	@ExecSpace("Server")
@@ -427,24 +369,8 @@ script GameRequestBridgeComponent extends Component
 		local userId = senderUserId
 		local authCode = self:ValidateCaller(userId, clientActionId, true)
 		if authCode ~= "OK" then self:ReceiveM1Result("ResolveSkillChoice", false, authCode, "", "", 0, userId) return end
-		local component = self.Entity:GetComponent("script.CharacterDataComponent")
-		local data = component:GetData()
-		data.appliedOps = data.appliedOps or { schemaVersion = 1 }
-		if data.appliedOps[clientActionId] == true then
-			self:ReceiveM1Result("ResolveSkillChoice", true, "OK", "", self.Entity:GetComponent("script.PlayerDBManagerComponent"):BuildClientSnapshotJson(), data.dataVersion, userId)
-			return
-		end
-		local character = component:FindCharacter(characterId)
-		if character == nil then self:ReceiveM1Result("ResolveSkillChoice", false, "CHARACTER_NOT_FOUND", "", "", data.dataVersion, userId) return end
-		local result = _M2GrowthChoiceLogic:ResolveSkillChoice(character, offerId, selectedSkillId, replaceSlot, fragmentOther)
-		if result.ok and not result.duplicate then
-			data.appliedOps[clientActionId] = true
-			data.dataVersion += 1
-			component.PayloadJson = _HttpService:JSONEncode(data)
-			self.Entity:GetComponent("script.PlayerDBManagerComponent"):MarkDirty()
-		end
-		local manager = self.Entity:GetComponent("script.PlayerDBManagerComponent")
-		self:ReceiveM1Result("ResolveSkillChoice", result.ok, result.code, "", manager:BuildClientSnapshotJson(), data.dataVersion, userId)
+		self:SendApplicationResult("ResolveSkillChoice", _M2GrowthApplicationLogic:ResolveSkillChoice(
+			self.Entity, characterId, offerId, selectedSkillId, replaceSlot, fragmentOther, clientActionId), userId)
 	end
 
 	@ExecSpace("Server")
@@ -462,34 +388,19 @@ script GameRequestBridgeComponent extends Component
 		local userId = senderUserId
 		local authCode = self:ValidateCaller(userId, clientActionId, true)
 		if authCode ~= "OK" then self:ReceiveM1Result("StartRetirement", false, authCode, "", "", 0, userId) return end
-		local pending = self.Entity:GetComponent("script.PendingJobComponent")
-		local result = pending:StartRetirementJob(characterId, legacySkillId, clientActionId,
-			self.Entity:GetComponent("script.CharacterDataComponent"), self.Entity:GetComponent("script.PlayerResourceComponent"))
-		local manager = self.Entity:GetComponent("script.PlayerDBManagerComponent")
-		if result.mutated then manager:MarkDirty() end
-		self:ReceiveM1Result("StartRetirement", result.ok, result.code, "", manager:BuildClientSnapshotJson(), 0, userId)
+		self:SendApplicationResult("StartRetirement", _M2JobApplicationLogic:StartRetirement(
+			self.Entity, characterId, legacySkillId, clientActionId), userId)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void SendApplicationResult(string operation, table result, string forUserId)
+		-- Adapts an application-service envelope to the single client RPC contract.
+		self:ReceiveM1Result(operation, result.ok, result.code, "", result.payloadJson or "", result.version or 0, forUserId)
 	end
 
 	@ExecSpace("ServerOnly")
 	method table BuildOwnedPublicSnapshot()
-		local player = self.Entity.PlayerComponent
-		local squads = self.Entity:GetComponent("script.SquadDataComponent"):GetData()
-		local characters = self.Entity:GetComponent("script.CharacterDataComponent")
-		local characterData = characters:GetData()
-		local inventory = self.Entity:GetComponent("script.PlayerInventoryComponent")
-		local active = nil
-		for _, squad in ipairs(squads.squads) do if squad.squadId == squads.activeSquadId then active = squad break end end
-		if active == nil then return nil end
-		local combatants = {}
-		local power = 0
-		for _, characterId in ipairs(active.memberIds) do
-			local snapshot = characters:BuildCombatantSnapshot(characterId, inventory)
-			if snapshot == nil then return nil end
-			table.insert(combatants, snapshot)
-			power += snapshot.power
-		end
-		local source = { profileCode = player.ProfileCode, squadName = active.squadId, combatants = combatants, power = power }
-		return _M2AsyncSnapshotLogic:Publish(source, DateTime.UtcNow.Elapsed, 604800000, characterData.dataVersion)
+		return _M2EndgameApplicationLogic:BuildOwnedPublicSnapshot(self.Entity)
 	end
 
 	@ExecSpace("Server")
@@ -497,10 +408,8 @@ script GameRequestBridgeComponent extends Component
 		local userId = senderUserId
 		local authCode = self:ValidateCaller(userId, clientActionId, true)
 		if authCode ~= "OK" then self:ReceiveM1Result("PublishSnapshot", false, authCode, "", "", 0, userId) return end
-		local snapshot = self:BuildOwnedPublicSnapshot()
-		if snapshot == nil then self:ReceiveM1Result("PublishSnapshot", false, "SQUAD_INVALID", "", "", 0, userId) return end
-		local result = _M2SharedEndgameStorageLogic:PublishSnapshot(snapshot)
-		self:ReceiveM1Result("PublishSnapshot", result.ok, result.code, "", _HttpService:JSONEncode(result), snapshot.version, userId)
+		local result = _M2EndgameApplicationLogic:PublishSnapshot(self.Entity)
+		self:ReceiveM1Result("PublishSnapshot", result.ok, result.code, "", _HttpService:JSONEncode(result), result.version or 0, userId)
 	end
 
 	@ExecSpace("Server")
@@ -508,12 +417,7 @@ script GameRequestBridgeComponent extends Component
 		local userId = senderUserId
 		local authCode = self:ValidateCaller(userId, requestId, true)
 		if authCode ~= "OK" then self:ReceiveM1Result("QueryEndgame", false, authCode, "", "", 0, userId) return end
-		local owned = self:BuildOwnedPublicSnapshot()
-		local excludeId = owned ~= nil and owned.snapshotId or ""
-		local result = _M2SharedEndgameStorageLogic:QuerySnapshots(DateTime.UtcNow.Elapsed, excludeId, 10)
-		result.releaseEnvironment = Environment:IsPublishedPlay()
-		result.snapshotCount = result.snapshots ~= nil and #result.snapshots or 0
-		if result.snapshotCount == 0 then result.snapshots = nil end
+		local result = _M2EndgameApplicationLogic:QueryEndgame(self.Entity)
 		self:ReceiveM1Result("QueryEndgame", result.ok, result.code, "", _HttpService:JSONEncode(result), 0, userId)
 	end
 
@@ -522,7 +426,7 @@ script GameRequestBridgeComponent extends Component
 		local userId = senderUserId
 		local authCode = self:ValidateCaller(userId, clientActionId, true)
 		if authCode ~= "OK" then self:ReceiveM1Result("CreateAlliance", false, authCode, "", "", 0, userId) return end
-		local result = _M2SharedEndgameStorageLogic:CreateAlliance(allianceId, self.Entity.PlayerComponent.ProfileCode)
+		local result = _M2EndgameApplicationLogic:CreateAlliance(self.Entity, allianceId)
 		self:ReceiveM1Result("CreateAlliance", result.ok, result.code, "", _HttpService:JSONEncode(result), 0, userId)
 	end
 
@@ -531,7 +435,7 @@ script GameRequestBridgeComponent extends Component
 		local userId = senderUserId
 		local authCode = self:ValidateCaller(userId, clientActionId, true)
 		if authCode ~= "OK" then self:ReceiveM1Result("DonateAlliance", false, authCode, "", "", 0, userId) return end
-		local result = _M2SharedEndgameStorageLogic:DonateAlliance(allianceId, self.Entity.PlayerComponent.ProfileCode, math.max(1, math.min(amount, 100000)), clientActionId)
+		local result = _M2EndgameApplicationLogic:DonateAlliance(self.Entity, allianceId, amount, clientActionId)
 		self:ReceiveM1Result("DonateAlliance", result.ok, result.code, "", _HttpService:JSONEncode(result), 0, userId)
 	end
 
@@ -540,7 +444,7 @@ script GameRequestBridgeComponent extends Component
 		local userId = senderUserId
 		local authCode = self:ValidateCaller(userId, requestId, true)
 		if authCode ~= "OK" then self:ReceiveM1Result("GetAlliance", false, authCode, "", "", 0, userId) return end
-		local result = _M2SharedEndgameStorageLogic:GetAlliance(allianceId)
+		local result = _M2EndgameApplicationLogic:GetAlliance(allianceId)
 		self:ReceiveM1Result("GetAlliance", result.ok, result.code, "", _HttpService:JSONEncode(result), 0, userId)
 	end
 
@@ -548,7 +452,7 @@ script GameRequestBridgeComponent extends Component
 	method void RequestJoinAlliance(string allianceId, string role, string clientActionId)
 		local userId = senderUserId local authCode = self:ValidateCaller(userId, clientActionId, true)
 		if authCode ~= "OK" then self:ReceiveM1Result("JoinAlliance", false, authCode, "", "", 0, userId) return end
-		local result = _M2SharedEndgameStorageLogic:MutateAlliance(allianceId, self.Entity.PlayerComponent.ProfileCode, "JOIN", role, 0, clientActionId)
+		local result = _M2EndgameApplicationLogic:MutateAlliance(self.Entity, allianceId, "JOIN", role, 0, clientActionId)
 		self:ReceiveM1Result("JoinAlliance", result.ok, result.code, "", _HttpService:JSONEncode(result), 0, userId)
 	end
 
@@ -556,7 +460,7 @@ script GameRequestBridgeComponent extends Component
 	method void RequestLeaveAlliance(string allianceId, string clientActionId)
 		local userId = senderUserId local authCode = self:ValidateCaller(userId, clientActionId, true)
 		if authCode ~= "OK" then self:ReceiveM1Result("LeaveAlliance", false, authCode, "", "", 0, userId) return end
-		local result = _M2SharedEndgameStorageLogic:MutateAlliance(allianceId, self.Entity.PlayerComponent.ProfileCode, "LEAVE", "", 0, clientActionId)
+		local result = _M2EndgameApplicationLogic:MutateAlliance(self.Entity, allianceId, "LEAVE", "", 0, clientActionId)
 		self:ReceiveM1Result("LeaveAlliance", result.ok, result.code, "", _HttpService:JSONEncode(result), 0, userId)
 	end
 
@@ -564,7 +468,7 @@ script GameRequestBridgeComponent extends Component
 	method void RequestAttendAlliance(string allianceId, string dayId, string clientActionId)
 		local userId = senderUserId local authCode = self:ValidateCaller(userId, clientActionId, true)
 		if authCode ~= "OK" then self:ReceiveM1Result("AttendAlliance", false, authCode, "", "", 0, userId) return end
-		local result = _M2SharedEndgameStorageLogic:MutateAlliance(allianceId, self.Entity.PlayerComponent.ProfileCode, "ATTEND", dayId, 0, clientActionId)
+		local result = _M2EndgameApplicationLogic:MutateAlliance(self.Entity, allianceId, "ATTEND", dayId, 0, clientActionId)
 		self:ReceiveM1Result("AttendAlliance", result.ok, result.code, "", _HttpService:JSONEncode(result), 0, userId)
 	end
 
@@ -572,7 +476,8 @@ script GameRequestBridgeComponent extends Component
 	method void RequestCompleteAllianceMission(string allianceId, string missionId, integer score, string clientActionId)
 		local userId = senderUserId local authCode = self:ValidateCaller(userId, clientActionId, true)
 		if authCode ~= "OK" then self:ReceiveM1Result("AllianceMission", false, authCode, "", "", 0, userId) return end
-		local result = _M2SharedEndgameStorageLogic:MutateAlliance(allianceId, self.Entity.PlayerComponent.ProfileCode, "MISSION", missionId, math.max(0, math.min(score, 1000)), clientActionId)
+		local result = _M2EndgameApplicationLogic:MutateAlliance(self.Entity, allianceId, "MISSION", missionId,
+			math.max(0, math.min(score, 1000)), clientActionId)
 		self:ReceiveM1Result("AllianceMission", result.ok, result.code, "", _HttpService:JSONEncode(result), 0, userId)
 	end
 
@@ -580,7 +485,8 @@ script GameRequestBridgeComponent extends Component
 	method void RequestPurchaseAllianceShop(string allianceId, string itemId, integer cost, string clientActionId)
 		local userId = senderUserId local authCode = self:ValidateCaller(userId, clientActionId, true)
 		if authCode ~= "OK" then self:ReceiveM1Result("AllianceShop", false, authCode, "", "", 0, userId) return end
-		local result = _M2SharedEndgameStorageLogic:MutateAlliance(allianceId, self.Entity.PlayerComponent.ProfileCode, "SHOP", itemId, math.max(1, math.min(cost, 10000)), clientActionId)
+		local result = _M2EndgameApplicationLogic:MutateAlliance(self.Entity, allianceId, "SHOP", itemId,
+			math.max(1, math.min(cost, 10000)), clientActionId)
 		self:ReceiveM1Result("AllianceShop", result.ok, result.code, "", _HttpService:JSONEncode(result), 0, userId)
 	end
 
@@ -588,12 +494,7 @@ script GameRequestBridgeComponent extends Component
 	method void RequestDispatchAllianceWar(string allianceId, string warId, string clientActionId)
 		local userId = senderUserId local authCode = self:ValidateCaller(userId, clientActionId, true)
 		if authCode ~= "OK" then self:ReceiveM1Result("AllianceWarDispatch", false, authCode, "", "", 0, userId) return end
-		local snapshots = {}
-		local owned = self:BuildOwnedPublicSnapshot()
-		if owned ~= nil then table.insert(snapshots, owned) end
-		local query = _M2SharedEndgameStorageLogic:QuerySnapshots(DateTime.UtcNow.Elapsed, owned ~= nil and owned.snapshotId or "", 8)
-		for _, snapshot in ipairs(query.snapshots or {}) do table.insert(snapshots, snapshot) end
-		local result = _M2SharedEndgameStorageLogic:MutateAlliance(allianceId, self.Entity.PlayerComponent.ProfileCode, "WAR_DISPATCH", { warId = warId, snapshots = snapshots }, 0, clientActionId)
+		local result = _M2EndgameApplicationLogic:DispatchAllianceWar(self.Entity, allianceId, warId, clientActionId)
 		self:ReceiveM1Result("AllianceWarDispatch", result.ok, result.code, "", _HttpService:JSONEncode(result), 0, userId)
 	end
 
@@ -601,15 +502,7 @@ script GameRequestBridgeComponent extends Component
 	method void RequestClaimAllianceWar(string allianceId, string warId, integer contribution, string clientActionId)
 		local userId = senderUserId local authCode = self:ValidateCaller(userId, clientActionId, true)
 		if authCode ~= "OK" then self:ReceiveM1Result("AllianceWarClaim", false, authCode, "", "", 0, userId) return end
-		local result = _M2SharedEndgameStorageLogic:MutateAlliance(allianceId, self.Entity.PlayerComponent.ProfileCode, "WAR_CLAIM", { warId = warId }, math.max(0, contribution), clientActionId)
-		if result.ok then
-			local resources = self.Entity:GetComponent("script.PlayerResourceComponent")
-			local grant = resources:AddWalletOnce("alliance-war:" .. clientActionId, { expedition_token = result.reward or 1 })
-			local manager = self.Entity:GetComponent("script.PlayerDBManagerComponent")
-			if grant.ok and not grant.duplicate then manager:MarkDirty() end
-			result.personalSaveOk = manager:SaveAllAndWait("ALLIANCE_WAR_CLAIM")
-			if not result.personalSaveOk then result.ok = false result.code = "PARTIAL_SAVE" result.retryable = true end
-		end
+		local result = _M2EndgameApplicationLogic:ClaimAllianceWar(self.Entity, allianceId, warId, contribution, clientActionId)
 		self:ReceiveM1Result("AllianceWarClaim", result.ok, result.code, "", _HttpService:JSONEncode(result), 0, userId)
 	end
 
@@ -617,15 +510,7 @@ script GameRequestBridgeComponent extends Component
 	method void RequestGetSeason(string requestId)
 		local userId = senderUserId local authCode = self:ValidateCaller(userId, requestId, true)
 		if authCode ~= "OK" then self:ReceiveM1Result("GetSeason", false, authCode, "", "", 0, userId) return end
-		local week = _M2SeasonLogic:BuildWeek(DateTime.UtcNow.Elapsed)
-		local result = _M2SharedEndgameStorageLogic:GetSeason(week.weekId)
-		-- An empty Lua table has no array/object identity in MSW JSONEncode.
-		-- Omit the empty ranking; the client already normalizes a missing field to {}.
-		if result.ranking ~= nil and #result.ranking == 0 then result.ranking = nil end
-		-- DateTime.Elapsed arithmetic can retain an MSW Int64 userdata that JSONEncode rejects.
-		result.week = { weekId = week.weekId, startsAtUtcMs = tostring(week.startsAtUtcMs),
-			endsAtUtcMs = tostring(week.endsAtUtcMs), mutationId = week.mutationId }
-		result.fairness = _M2SeasonLogic:GetFairnessRules()
+		local result = _M2EndgameApplicationLogic:GetSeason()
 		self:ReceiveM1Result("GetSeason", result.ok, result.code, "", _HttpService:JSONEncode(result), 0, userId)
 	end
 
@@ -633,8 +518,7 @@ script GameRequestBridgeComponent extends Component
 	method void RequestResolveSeason(string clientActionId)
 		local userId = senderUserId local authCode = self:ValidateCaller(userId, clientActionId, true)
 		if authCode ~= "OK" then self:ReceiveM1Result("ResolveSeason", false, authCode, "", "", 0, userId) return end
-		local week = _M2SeasonLogic:BuildWeek(DateTime.UtcNow.Elapsed)
-		local result = _M2SharedEndgameStorageLogic:MutateSeason(week.weekId, self.Entity.PlayerComponent.ProfileCode, "RESOLVE", "", clientActionId)
+		local result = _M2EndgameApplicationLogic:MutateSeason(self.Entity, "RESOLVE", "", clientActionId)
 		self:ReceiveM1Result("ResolveSeason", result.ok, result.code, "", _HttpService:JSONEncode(result), 0, userId)
 	end
 
@@ -642,8 +526,7 @@ script GameRequestBridgeComponent extends Component
 	method void RequestResetSeason(string nextSeasonId, string clientActionId)
 		local userId = senderUserId local authCode = self:ValidateCaller(userId, clientActionId, true)
 		if authCode ~= "OK" then self:ReceiveM1Result("ResetSeason", false, authCode, "", "", 0, userId) return end
-		local week = _M2SeasonLogic:BuildWeek(DateTime.UtcNow.Elapsed)
-		local result = _M2SharedEndgameStorageLogic:MutateSeason(week.weekId, self.Entity.PlayerComponent.ProfileCode, "RESET", nextSeasonId, clientActionId)
+		local result = _M2EndgameApplicationLogic:MutateSeason(self.Entity, "RESET", nextSeasonId, clientActionId)
 		self:ReceiveM1Result("ResetSeason", result.ok, result.code, "", _HttpService:JSONEncode(result), 0, userId)
 	end
 
@@ -651,8 +534,7 @@ script GameRequestBridgeComponent extends Component
 	method void RequestPurchaseSeasonCosmetic(string cosmeticId, string clientActionId)
 		local userId = senderUserId local authCode = self:ValidateCaller(userId, clientActionId, true)
 		if authCode ~= "OK" then self:ReceiveM1Result("SeasonCosmetic", false, authCode, "", "", 0, userId) return end
-		local week = _M2SeasonLogic:BuildWeek(DateTime.UtcNow.Elapsed)
-		local result = _M2SharedEndgameStorageLogic:MutateSeason(week.weekId, self.Entity.PlayerComponent.ProfileCode, "COSMETIC", cosmeticId, clientActionId)
+		local result = _M2EndgameApplicationLogic:MutateSeason(self.Entity, "COSMETIC", cosmeticId, clientActionId)
 		self:ReceiveM1Result("SeasonCosmetic", result.ok, result.code, "", _HttpService:JSONEncode(result), 0, userId)
 	end
 
@@ -661,10 +543,7 @@ script GameRequestBridgeComponent extends Component
 		local userId = senderUserId
 		local authCode = self:ValidateCaller(userId, clientActionId, true)
 		if authCode ~= "OK" then self:ReceiveM1Result("RegisterSeason", false, authCode, "", "", 0, userId) return end
-		local snapshot = self:BuildOwnedPublicSnapshot()
-		if snapshot == nil then self:ReceiveM1Result("RegisterSeason", false, "SQUAD_INVALID", "", "", 0, userId) return end
-		local week = _M2SeasonLogic:BuildWeek(DateTime.UtcNow.Elapsed)
-		local result = _M2SharedEndgameStorageLogic:RegisterSeason(week.weekId, snapshot, clientActionId)
+		local result = _M2EndgameApplicationLogic:RegisterSeason(self.Entity, clientActionId)
 		self:ReceiveM1Result("RegisterSeason", result.ok, result.code, "", _HttpService:JSONEncode(result), 0, userId)
 	end
 
@@ -686,6 +565,16 @@ script GameRequestBridgeComponent extends Component
 	@ExecSpace("Client")
 	method void ReceiveM1Result(string operation, boolean ok, string code, string messageKey, string payloadJson, integer currentVersion)
 		        log("M1-PH1 CLIENT_RESULT operation=" .. operation .. " ok=" .. tostring(ok) .. " code=" .. code .. " version=" .. tostring(currentVersion))
+		        if operation == "Load" and not ok and code == "LOAD_NOT_READY" and self.LoadRetryCount < 20 then
+		            self.LoadRetryCount += 1
+		            if self.LoadRetryTimerId > 0 then _TimerService:ClearTimer(self.LoadRetryTimerId) end
+		            self.LoadRetryTimerId = _TimerService:SetTimerOnce(function()
+		                self.LoadRetryTimerId = 0
+		                self:RequestLoad("load-retry-" .. _UtilLogic:NewGuid())
+		            end, 0.5)
+		            return
+		        end
+		        if operation == "Load" and ok then self.LoadRetryCount = 0 end
 		        self.LastOperation = operation
 		        self.LastPayloadJson = payloadJson
 		        self.LastResultCode = code
@@ -706,7 +595,8 @@ script GameRequestBridgeComponent extends Component
 		        if operation == "SetSquad" then
 		            if self.AutoProbeInProgress then
 		                local snapshot = _HttpService:JSONDecode(payloadJson)
-		                self:RequestStartRun(snapshot.activeRun.version, "start-" .. _UtilLogic:NewGuid())
+		                self.LastRequestContext = "PROBE"
+		                self:RequestStartRun(snapshot.activeRun.version, "start-" .. _UtilLogic:NewGuid(), "PROBE", "DUN_LOW_FOREST")
 		            end
 		            return
 		        end
@@ -722,8 +612,6 @@ script GameRequestBridgeComponent extends Component
 		                    "node2-" .. _UtilLogic:NewGuid())
 		            end
 		        elseif operation == "ChooseNode" and result.run.currentNodeId == "N02" then
-		            _M1MVPUILogic.ReplayOwner = "M1"
-		            _M1VisualReplayDirectorLogic:StartReplay(payloadJson)
 		            if self.AutoProbeInProgress then
 		                self:RequestChooseNode(
 		                    self.CurrentRunId,

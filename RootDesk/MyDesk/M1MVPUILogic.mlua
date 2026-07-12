@@ -19,6 +19,10 @@ script M1MVPUILogic extends Logic
 
 	property Entity BattleSceneBackdrop = "fa14f9f7-4590-4ed0-bdf7-f4b9a3c528e7"
 
+	property Entity BattleSky = "61e16aa4-505c-44b8-a85a-5fea576c8181"
+
+	property Entity BattleGround = "964effde-ff65-4f53-87ef-0a8ab1676eca"
+
 	property Entity MainWindow = "0fdea10d-f1f0-4b38-ba71-257818f5adb2"
 
 	property Entity NodeHeader = "d8217487-e500-46f2-a638-06f73892d010"
@@ -157,28 +161,29 @@ script M1MVPUILogic extends Logic
 
 	property number BattleGroundY = -210
 
-	property string ClickSoundRUID = "972843e759204d3e9ad84e7d3fa94f83"
+	property string ClickSoundRUID = ""
 
-	property string SlimeStandRUID = "50faf654ee5d479cb2958edce9feaef0"
+	property string SlimeStandRUID = ""
 
-	property string SlimeMoveRUID = "dc932872543f4a02bf41e977ab79e5ad"
+	property string SlimeMoveRUID = ""
 
-	property string SlimeHitRUID = "61c27025a8f14c478f30ede1b49758bc"
+	property string SlimeHitRUID = ""
 
-	property string SlimeDieRUID = "31ecb6c7cbc24599881f00cb01599f09"
+	property string SlimeDieRUID = ""
 
-	property string GuardianFxRUID = "3c24dba83be3485b9f42f4d1bb55c8f1"
+	property string GuardianFxRUID = ""
 
-	property string ScoutFxRUID = "82aa3c1c6fe349f6a91377f4ca40522f"
+	property string ScoutFxRUID = ""
 
-	property string MageFxRUID = "7d8a1679d4ae4dc28f1ff9e68a78798a"
+	property string MageFxRUID = ""
 
-	property string ArrowProjectileRUID = "81c583edfd514e0d9aa255b20c429097"
+	property string ArrowProjectileRUID = ""
 
-	property string MagicProjectileRUID = "12c5cb58874f42d6b21493e874b2747d"
+	property string MagicProjectileRUID = ""
 
 	@ExecSpace("ClientOnly")
 	method void OnBeginPlay()
+		-- Initializes the M1 presenter after its declarative replay event binding is registered.
 		        self.Handlers = {}
 		        self.UnitPositions = {}
 		        self.DeadUnits = {}
@@ -187,6 +192,10 @@ script M1MVPUILogic extends Logic
 		        self.UnitMotionTimerIds = {}
 		        self.ProjectileTimerIds = {}
 		        self.DeathHideTimerIds = {}
+		        if not self:ApplyAssetCatalog() then
+		            self:SetUiState("ERROR", "ASSET_CATALOG_INVALID")
+		            return
+		        end
 		        self:ConnectButton(self.HomeStartButton, self.OnHomeStart)
 		        self:ConnectButton(self.SystemMenuButton, self.OnSystemMenu)
 		        self:ConnectButton(self.SquadConfirmButton, self.OnSquadConfirm)
@@ -212,6 +221,27 @@ script M1MVPUILogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method boolean ApplyAssetCatalog()
+		-- Resolves frequently replaced presentation assets from one human-editable CSV.
+		self.ClickSoundRUID = _M2PresentationAssetCatalogLogic:GetRuid("UI.CLICK_PRIMARY")
+		self.SlimeStandRUID = _M2PresentationAssetCatalogLogic:GetRuid("MONSTER.M1_SLIME.STAND")
+		self.SlimeMoveRUID = _M2PresentationAssetCatalogLogic:GetRuid("MONSTER.M1_SLIME.MOVE")
+		self.SlimeHitRUID = _M2PresentationAssetCatalogLogic:GetRuid("MONSTER.M1_SLIME.HIT")
+		self.SlimeDieRUID = _M2PresentationAssetCatalogLogic:GetRuid("MONSTER.M1_SLIME.DIE")
+		self.GuardianFxRUID = _M2PresentationAssetCatalogLogic:GetRuid("SKILL.GUARDIAN.PRIMARY_FX")
+		self.ScoutFxRUID = _M2PresentationAssetCatalogLogic:GetRuid("SKILL.SCOUT.PRIMARY_FX")
+		self.MageFxRUID = _M2PresentationAssetCatalogLogic:GetRuid("SKILL.MAGE.PRIMARY_FX")
+		self.ArrowProjectileRUID = _M2PresentationAssetCatalogLogic:GetRuid("PROJECTILE.ARROW.DEFAULT")
+		self.MagicProjectileRUID = _M2PresentationAssetCatalogLogic:GetRuid("PROJECTILE.MAGIC.DEFAULT")
+		local valid = self.ClickSoundRUID ~= "" and self.SlimeStandRUID ~= "" and self.SlimeMoveRUID ~= ""
+			and self.SlimeHitRUID ~= "" and self.SlimeDieRUID ~= "" and self.GuardianFxRUID ~= ""
+			and self.ScoutFxRUID ~= "" and self.MageFxRUID ~= "" and self.ArrowProjectileRUID ~= ""
+			and self.MagicProjectileRUID ~= ""
+		if valid then log("M2-ASSET PRESENTATION_BOUND keys=10 source=M2PresentationAssetData") end
+		return valid
+	end
+
+	@ExecSpace("ClientOnly")
 	method void ConfigurePortraitHead(Entity portrait)
 		if not isvalid(portrait) or portrait.AvatarGUIRendererComponent == nil then return end
 		local renderer = portrait.AvatarGUIRendererComponent
@@ -227,6 +257,7 @@ script M1MVPUILogic extends Logic
 		renderer:SetAvatarPartColor(MapleAvatarItemCategory.SubWeapon, 1, 1, 1, 0)
 		renderer:SetAvatarPartColor(MapleAvatarItemCategory.TwoHandedWeapon, 1, 1, 1, 0)
 	end
+
 	@ExecSpace("ClientOnly")
 	method void ConnectButton(ButtonComponent button, any callback)
 		        if button == nil then return end
@@ -263,7 +294,7 @@ script M1MVPUILogic extends Logic
 		        local watched = operation == "Load" or operation == "SetSquad" or operation == "StartRun"
 		            or operation == "ChooseNode" or operation == "ClaimResult"
 		        if not watched then return end
-		        if operation == "StartRun" and _M2ManualDungeonUILogic.SessionActive then return end
+		        if operation == "StartRun" and bridge.LastRequestContext ~= "M1" then return end
 		        if not bridge.LastResultOk then
 		            self:SetUiState("ERROR", bridge.LastResultCode)
 		            return
@@ -288,7 +319,8 @@ script M1MVPUILogic extends Logic
 		            local snapshot = _HttpService:JSONDecode(self.SnapshotJson)
 		            local activeRun = snapshot.activeRun
 		            if activeRun.state == "NONE" or activeRun.state == "CLAIMED" then
-		                bridge:RequestStartRun(activeRun.version, "ui-start-" .. _UtilLogic:NewGuid())
+		                bridge.LastRequestContext = "M1"
+		                bridge:RequestStartRun(activeRun.version, "ui-start-" .. _UtilLogic:NewGuid(), "M1", "DUN_LOW_FOREST")
 		                self:SetUiState("SUBMITTING", "")
 		            else
 		                self:RestoreSavedRun(activeRun)
@@ -308,7 +340,11 @@ script M1MVPUILogic extends Logic
 		            local result = _HttpService:JSONDecode(bridge.LastPayloadJson)
 		            self.CurrentRunVersion = result.version
 		            self.CurrentNodeId = result.run.currentNodeId
-		            if self.CurrentNodeId == "N03" then
+		            if self.CurrentNodeId == "N02" and result.replay ~= nil then
+		                self.ReplayOwner = "M1"
+		                self.ReplayComplete = false
+		                _M1VisualReplayDirectorLogic:StartReplay(bridge.LastPayloadJson)
+		            elseif self.CurrentNodeId == "N03" then
 		                self.SettlementShown = false
 				self.ResultClaimButton.Entity.TextGUIRendererComponent.Text = "정산 받기"
 				self.ResultText.Text = "원정 성공\n정산할 전리품을 확인하세요."
@@ -337,6 +373,11 @@ script M1MVPUILogic extends Logic
 		        self.CurrentRunId = run.runId
 		        self.CurrentRunVersion = activeRun.version
 		        self.CurrentNodeId = run.currentNodeId
+		        if run.manual ~= nil then
+		            _M2UIScreenStateLogic:Navigate("OPEN_MANUAL", _HttpService:JSONEncode({ dungeonId = run.dungeonId or "DUN_LOW_FOREST", dungeonName = run.dungeonName or "던전" }))
+		            log("M2-PRESENTATION MANUAL_RUN_RESUME runId=" .. tostring(run.runId))
+		            return
+		        end
 		
 		        if activeRun.state == "FINISHED_UNCLAIMED" then
 		            self.SettlementShown = false
@@ -371,8 +412,9 @@ script M1MVPUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void OnSystemMenu()
+		-- Requests product-home navigation through the presentation boundary.
 		        self:PlayClick()
-		        _M2NavigationUILogic:Open("HOME")
+		        _M2UIScreenStateLogic:Navigate("OPEN_PRODUCT_HOME", "")
 	end
 
 	@ExecSpace("ClientOnly")
@@ -387,7 +429,7 @@ script M1MVPUILogic extends Logic
 		                return
 		            end
 		        end
-		        self:SetScreen("SQUAD")
+		        _M2UIScreenStateLogic:Navigate("OPEN_DUNGEON_EXPEDITION", "")
 	end
 
 	@ExecSpace("ClientOnly")
@@ -398,25 +440,10 @@ script M1MVPUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void OnSquadConfirm()
-		-- Uses only a fresh, unlocked/claimed snapshot for formation mutations.
+		-- The legacy fixed starter formation screen now hands ownership to the
+		-- production dungeon -> roster -> mode flow.
 		        self:PlayClick()
-		        if self.SnapshotJson == "" then
-		            self:SetUiState("ERROR", "LOAD_NOT_READY")
-		            return
-		        end
-		        local snapshot = _HttpService:JSONDecode(self.SnapshotJson)
-		        local activeRun = snapshot.activeRun
-		        if activeRun ~= nil and (activeRun.state == "ACTIVE_WAITING_INPUT" or activeRun.state == "FINISHED_UNCLAIMED") then
-		            self:RestoreSavedRun(activeRun)
-		            return
-		        end
-		        self:GetBridge():RequestSetSquad(
-		            "char-guardian",
-		            "char-scout",
-		            "char-mage",
-		            snapshot.squads[1].version,
-		            "ui-squad-" .. _UtilLogic:NewGuid())
-		        self:SetUiState("SUBMITTING", "")
+		        _M2UIScreenStateLogic:Navigate("OPEN_DUNGEON_EXPEDITION", "")
 	end
 
 	@ExecSpace("ClientOnly")
@@ -436,7 +463,7 @@ script M1MVPUILogic extends Logic
 		-- Returns a manual replay to its owner; only the M1 route advances to N03.
 		        self:PlayClick()
 		        if self.ReplayOwner == "MANUAL" then
-		            _M2ManualDungeonUILogic:ResumeAfterReplay()
+		            _M2UIScreenStateLogic:Navigate("RESUME_MANUAL", "")
 		            return
 		        end
 		        if self.CurrentNodeId ~= "N02" or not self.ReplayComplete then return end
@@ -501,11 +528,12 @@ script M1MVPUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void SetScreen(string screen)
-		        if _M2UIScreenCoordinatorLogic.CurrentLayer == "MODAL" then
-		            log("M2-UI BASE_APPLY_SUPPRESSED requested=" .. screen .. " owner=" .. _M2UIScreenCoordinatorLogic.CurrentScreen)
+		        -- Applies a base screen through the lower-level presentation state service.
+		        if _M2UIScreenStateLogic.CurrentLayer == "MODAL" then
+		            log("M2-UI BASE_APPLY_SUPPRESSED requested=" .. screen .. " owner=" .. _M2UIScreenStateLogic.CurrentScreen)
 		            return
 		        end
-		        _M2UIScreenCoordinatorLogic:ShowBase(screen)
+		        _M2UIScreenStateLogic:ShowBase(screen)
 		        self:SetCombatPresentation(false)
 		        self.HomeScreen.Enable = screen == "HOME"
 		        self.SquadScreen.Enable = screen == "SQUAD"
@@ -525,6 +553,8 @@ script M1MVPUILogic extends Logic
 		        self.Backdrop.Enable = not active
 		        self.BackdropForest.Enable = false
 		        self.BattleSceneBackdrop.Enable = false
+		        self.BattleSky.Enable = false
+		        self.BattleGround.Enable = false
 		        self.MainWindow.Enable = false
 		        self.NodeHeader.Enable = not active
 		        self.SkillEffectEntity.Enable = false
@@ -835,12 +865,15 @@ script M1MVPUILogic extends Logic
 		        end
 		        if not isvalid(source) then return end
 		        self.AttackCounts[cue.sourceId] = (self.AttackCounts[cue.sourceId] or 0) + 1
-		        local action = "swingO1"
-		        if cue.sourceId == "C02" then action = "shoot1"
-		        elseif cue.sourceId == "C03" then action = "swingO2"
-		        elseif cue.actionId ~= nil and cue.actionId ~= "" then action = cue.actionId
+		        local action = "alert"
+		        local partsAction = "alert"
+		        if cue.sourceId == "C02" then action = "shoot1" partsAction = "shoot1"
+		        elseif cue.sourceId == "C03" then action = "alert" partsAction = "alert"
 		        end
-		        self:PlayAvatarAction(source, action, action, SpriteAnimClipPlayType.Onetime, 1.35)
+		        -- AvatarGUI swing sheets for these costumes include oversized slash masks.
+		        -- Melee impact remains readable through local lunge/hit reaction while the
+		        -- avatar uses the neutral alert pose; the ranged unit keeps shoot1.
+		        self:PlayAvatarAction(source, action, partsAction, SpriteAnimClipPlayType.Onetime, 1.35)
 		        _TimerService:SetTimerOnce(function()
 		            if self.DeadUnits[cue.sourceId] ~= true and self.UnitMotionStates[cue.sourceId] == "ATTACK" then
 		                self:PlayIdleMotion(cue.sourceId)
@@ -852,10 +885,11 @@ script M1MVPUILogic extends Logic
 		        if cue.sourceId == "C02" and self.AttackCounts[cue.sourceId] % 3 == 0 then isSkill = true end
 		        if cue.sourceId == "C03" and self.AttackCounts[cue.sourceId] % 2 == 0 then isSkill = true end
 		        if isSkill then
-		            local fx = self.GuardianFxRUID
+		            local fx = _M2PresentationAssetCatalogLogic:FindRuid("SKILL", cue.skillId or "", "EFFECT")
+		            if fx == "" then fx = self.GuardianFxRUID end
 		            local label = "리온 · 방패 가르기"
-		            if cue.sourceId == "C02" then fx = self.ScoutFxRUID label = "로빈 · 더블 샷"
-		            elseif cue.sourceId == "C03" then fx = self.MageFxRUID label = "루미 · 비전 폭발"
+		            if cue.sourceId == "C02" then if cue.skillId == nil or cue.skillId == "" then fx = self.ScoutFxRUID end label = "로빈 · 더블 샷"
+		            elseif cue.sourceId == "C03" then if cue.skillId == nil or cue.skillId == "" then fx = self.MageFxRUID end label = "루미 · 비전 폭발"
 		            end
 		            self:ShowSkillEffect(cue.targetId, fx, label)
 		        end
@@ -869,8 +903,10 @@ script M1MVPUILogic extends Logic
 		        local target = self:GetUnitEntity(cue.targetId)
 		        if not isvalid(projectile) or not isvalid(source) or not isvalid(target) then return end
 		        self:ClearProjectileTimer(cue.projectileKind)
-		        projectile.SpriteGUIRendererComponent.ImageRUID = cue.projectileKind == "ARROW"
-		            and self.ArrowProjectileRUID or self.MagicProjectileRUID
+		        local projectileRuid = _M2PresentationAssetCatalogLogic:FindRuid("PROJECTILE", cue.projectileKind, "PROJECTILE")
+		        if projectileRuid == "" then projectileRuid = cue.projectileKind == "ARROW"
+		            and self.ArrowProjectileRUID or self.MagicProjectileRUID end
+		        projectile.SpriteGUIRendererComponent.ImageRUID = projectileRuid
 		        projectile.SpriteGUIRendererComponent.AnimClipPlayType = SpriteAnimClipPlayType.Loop
 		        local sourcePosition = source.UITransformComponent.anchoredPosition
 		        local targetPosition = target.UITransformComponent.anchoredPosition
@@ -1122,6 +1158,7 @@ script M1MVPUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void OnEndPlay()
+		        -- Releases timers, buttons, and the replay subscription.
 		        self:StopMotionInterpolation()
 		        self:ClearAllUnitMotionTimers()
 		        self:ClearAllProjectileTimers()
@@ -1133,6 +1170,28 @@ script M1MVPUILogic extends Logic
 		                item.button.Entity:DisconnectEvent(ButtonClickEvent, item.connection)
 		            end
 		        end
+	end
+
+	@ExecSpace("ClientOnly")
+	@EventSender("LocalPlayer")
+	handler OnReplayPresentationEvent(M2UIPresentationEvent event)
+		-- Applies replay messages without coupling the replay director back to this UI.
+		if event.Topic ~= "REPLAY" then return end
+		if event.Action == "BEGIN" then
+			self:BeginCombatReplay(_HttpService:JSONDecode(event.PayloadJson))
+			return
+		end
+		if event.Action ~= "CUE" then return end
+		local cue = _HttpService:JSONDecode(event.PayloadJson)
+		local cueType = string.lower(cue.type or "")
+		if cueType == "spawn" then self:ApplySpawnCue(cue)
+		elseif cueType == "move" or cueType == "move_sample" then self:ApplyMoveCue(cue)
+		elseif cueType == "attack" or cueType == "windup" then self:ApplyAttackCue(cue)
+		elseif cueType == "projectile" then self:ApplyProjectileCue(cue)
+		elseif cueType == "damage" or cueType == "status_tick" then self:ApplyDamageCue(cue)
+		elseif cueType == "death" then self:ApplyDeathCue(cue)
+		elseif cueType == "end" then self:CompleteCombatReplay(cue.winner or "UNKNOWN", cue.tick or 0)
+		end
 	end
 
 end

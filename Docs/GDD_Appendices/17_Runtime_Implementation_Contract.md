@@ -2,12 +2,15 @@
 
 > **MSW 기술 구현 최우선 계약:** [18_Technical_Design_Document.md](18_Technical_Design_Document.md)
 >
-> 충돌 시 부록 18의 MSW/mLua 계약을 우선한다. 이 문서는 M1 Run ownership, headless combat, Client replay와 저장 경계를 구체화한다.
+> 충돌 시 부록 18의 MSW/mLua 계약을 우선한다. 이 문서는 정식 다중 던전 Run ownership, headless combat, Client replay와 저장 경계를 구체화한다.
 
-> 계약 버전: MSW_RUNTIME_M1_1
+> 계약 버전: MSW_RUNTIME_DUNGEON_2
 > 물리 presentation: map01, TileMapMode=0 MapleTile
 > 전투 판정: ServerOnly headless 20 Hz
-> M1 동시 Run: ProfileCode당 ActiveRun 하나
+> 동시 수동 Run: ProfileCode당 ActiveRun 하나. 사용자 선택 `dungeonId`와 3인 snapshot을 Run에 고정한다.
+> 자동 Run: `PendingJobs.AUTO`에 `dungeonId`, 등급, 테마, 완료 UTC, 지침, 출전 snapshot을 저장하고 완료 버튼 시 전체 시뮬레이션한다.
+> 제품 진입: `OPEN_DUNGEON_EXPEDITION → RequestSetSquad → RequestStartRun(dungeonId)` 또는 `RequestStartAutoExploration(dungeonId, directive)`
+> 3노드 `RequestChooseNode` 경로는 구버전 저장 호환과 회귀 fixture에만 남기며 신규 UI에서 호출하지 않는다.
 
 ---
 

@@ -24,6 +24,7 @@ script M2UIScreenStateLogic extends Logic
 		self:SetEnabled("/ui/M2ManagementUI/ScreenRoot", false)
 		self:SetEnabled("/ui/M2ManualDungeonUI/ScreenRoot", false)
 		self:SetEnabled("/ui/M2AutoExplorationUI/ScreenRoot", false)
+		self:SetEnabled("/ui/M2DungeonExpeditionUI/ScreenRoot", false)
 		self:SetEnabled("/ui/M2ProductNavigationUI/ScreenRoot", false)
 		self:SetEnabled("/ui/M2LifecycleUI/ScreenRoot", false)
 		self:SetEnabled("/ui/M2SkillChoiceUI/ScreenRoot", false)
@@ -47,6 +48,7 @@ script M2UIScreenStateLogic extends Logic
 			return
 		end
 		self.CurrentScreen = screen
+		self:SetEnabled("/ui/M1GameUI/Backdrop", true)
 		self:SetEnabled("/ui/M1GameUI/SafeArea/HomeScreen", screen == "HOME")
 		self:SetEnabled("/ui/M1GameUI/SafeArea/SquadScreen", screen == "SQUAD")
 		self:SetEnabled("/ui/M1GameUI/SafeArea/NodeScreen", screen == "NODE")
@@ -70,6 +72,9 @@ script M2UIScreenStateLogic extends Logic
 		self:SetEnabled("/ui/M1GameUI/SafeArea/SquadScreen", false)
 		self:SetEnabled("/ui/M1GameUI/SafeArea/NodeScreen", false)
 		self:SetEnabled("/ui/M1GameUI/SafeArea/ResultScreen", false)
+		-- M1's full-screen blue backdrop belongs only to the base layer. Leaving it
+		-- enabled draws above independent modal UI groups and tints every panel.
+		self:SetEnabled("/ui/M1GameUI/Backdrop", false)
 		self.CurrentLayer = "MODAL"
 		self.CurrentScreen = screen
 		log("M2-UI OWNER layer=MODAL screen=" .. screen .. " modalCount=1")

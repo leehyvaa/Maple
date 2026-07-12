@@ -20,16 +20,17 @@ script Monster extends Component
 	@Sync
 	property number DestroyDelay = 0.6
 
-	property string DamageSkinRUID = "02c22d93421b4038b3c413b3e40b57ec"
+	property string DamageSkinRUID = ""
 
 	method void OnBeginPlay()
 		-- Initialize HP and apply the project-wide attacker damage skin for any
 		-- monster that has a DamageSkinSettingComponent. DamageSkinId is a
 		-- DataRef, not a string — must wrap with DataRef(...).
 		self.Hp = self.MaxHp
+		self.DamageSkinRUID = _M2PresentationAssetCatalogLogic:GetRuid("COMBAT.DEFAULT_DAMAGE_SKIN")
 		
 		local skinSetting = self.Entity.DamageSkinSettingComponent
-		if isvalid(skinSetting) then
+		if isvalid(skinSetting) and self.DamageSkinRUID ~= "" then
 			skinSetting.DamageSkinId = DataRef(self.DamageSkinRUID)
 		end
 	end

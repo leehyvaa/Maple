@@ -16,20 +16,28 @@ script M2ManualDungeonLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table CreateRun(integer seed, table playerSnapshots)
 		-- Creates one player party and seven server-NPC parties with isolated state.
-		local startNodes = { "N01", "N03", "N05", "N07", "N09", "N11", "N13", "N15" }
+		local startNodes = {}
+		local nodeData = _DataService:GetTable(_M2DungeonCatalogLogic.NodeDataSetName)
+		for row = 1, nodeData:GetRowCount() do
+			local slot = tonumber(nodeData:GetCell(row, "startSlot")) or 0
+			if slot > 0 then table.insert(startNodes, { slot = slot, nodeId = nodeData:GetCell(row, "nodeId") }) end
+		end
+		table.sort(startNodes, function(a, b) return a.slot < b.slot end)
 		local parties = { schemaVersion = 1 }
 		local partyOrder = {}
-		for index = 1, 8 do
+		local partyCount = _M2MasterDataRepositoryLogic:GetInteger("MANUAL_PARTY_COUNT")
+		for index = 1, partyCount do
 			local partyId = "P0" .. tostring(index)
 			local snapshots = index == 1 and playerSnapshots or self:BuildNpcSnapshots(seed, index)
-			parties[partyId] = { partyId = partyId, ownerKind = index == 1 and "PLAYER" or "NPC", nodeId = startNodes[index],
+			local startNodeId = startNodes[index].nodeId
+			parties[partyId] = { partyId = partyId, ownerKind = index == 1 and "PLAYER" or "NPC", nodeId = startNodeId,
 				state = "ACTIVE", supply = 100, mobility = 100, knowledge = 0, trace = 0, detection = 0,
-				allianceId = "", snapshots = snapshots, commandIndex = 0, visited = { schemaVersion = 1, [startNodes[index]] = true } }
+				allianceId = "", snapshots = snapshots, commandIndex = 0, visited = { schemaVersion = 1, [startNodeId] = true } }
 			table.insert(partyOrder, partyId)
 		end
 		return { schemaVersion = 1, runRuleVersion = self.RunRuleVersion, seed = seed, turn = 0,
 			state = "ACTIVE", playerPartyId = "P01", parties = parties, partyOrder = partyOrder,
-			environment = { closureWarning = false, closedEdges = { schemaVersion = 1 }, collapseTurn = 60, bossHp = 600 },
+			environment = { closureWarning = false, closedEdges = { schemaVersion = 1 }, collapseTurn = _M2MasterDataRepositoryLogic:GetInteger("MANUAL_COLLAPSE_TURN"), bossHp = _M2MasterDataRepositoryLogic:GetInteger("MANUAL_BOSS_HP") },
 			decisionTrace = { { turn = 0, partyId = "SYSTEM", command = "RUN_START", argument = "", stop = "NONE" } }, stopReason = "NONE" }
 	end
 
@@ -96,7 +104,7 @@ script M2ManualDungeonLogic extends Logic
 			run.environment.closureWarning = true
 			self:CloseDeterministicEdge(run)
 		elseif command == "RESOLVE_BOSS_TICK" then
-			run.environment.bossHp = math.max(0, run.environment.bossHp - math.max(20, math.floor(self:PartyPower(party) / 3)))
+			run.environment.bossHp = math.max(0, run.environment.bossHp - math.max(_M2MasterDataRepositoryLogic:GetInteger("MANUAL_BOSS_MIN_DAMAGE"), math.floor(self:PartyPower(party) / 3)))
 			if run.environment.bossHp == 0 then party.state = "FINISHED_BOSS" stop = "SETTLEMENT" end
 		elseif command == "RETIRE" then
 			party.state = "RETIRED"
@@ -157,8 +165,12 @@ script M2ManualDungeonLogic extends Logic
 				if npc.state == "ACTIVE" then
 					local target = self:ChooseNpcNextNode(run, npc)
 					if target ~= "" then
-						local result = self:ApplyCommand(run, npc.partyId, "MOVE_PARTY", target)
-						if result.stopReason == "REPLAY" then result.stopReason = "NONE" end
+					local result = self:ApplyCommand(run, npc.partyId, "MOVE_PARTY", target)
+						-- NPC encounters are resolved by deterministic policy; they never steal the
+						-- local player's input pause or client replay ownership.
+						if result.stopReason == "REPLAY" or result.stopReason == "USER_CHOICE" then
+							run.stopReason = "NONE"
+						end
 					end
 				end
 			end
@@ -186,8 +198,8 @@ script M2ManualDungeonLogic extends Logic
 			local party = run.parties[partyId]
 			party.detection = math.max(0, math.min(100, party.trace - math.floor(party.knowledge / 2)))
 		end
-		if run.turn >= 40 and not run.environment.closureWarning then run.environment.closureWarning = true end
-		if run.turn > 0 and run.turn % 12 == 0 then self:CloseDeterministicEdge(run) end
+		if run.turn >= _M2MasterDataRepositoryLogic:GetInteger("MANUAL_WARNING_TURN") and not run.environment.closureWarning then run.environment.closureWarning = true end
+		if run.turn > 0 and run.turn % _M2MasterDataRepositoryLogic:GetInteger("MANUAL_EDGE_CLOSE_INTERVAL") == 0 then self:CloseDeterministicEdge(run) end
 		if run.turn >= run.environment.collapseTurn then run.state = "TIMEOUT" end
 	end
 

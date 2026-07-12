@@ -1,22 +1,10 @@
 @Logic
 script M2UIScreenCoordinatorLogic extends Logic
 
-	property any PresentationHandler = nil
-
 	@ExecSpace("ClientOnly")
 	method void OnBeginPlay()
-		-- Subscribes the upper coordinator to lower-level presentation intents.
-		local player = _UserService.LocalPlayer
-		if not isvalid(player) then log_error("M2-UI COORDINATOR_NO_PLAYER") return end
-		self.PresentationHandler = player:ConnectEvent(M2UIPresentationEvent, self.OnPresentationEvent)
+		-- Announces the upper coordinator after its declarative event binding is registered.
 		log("M2-UI COORDINATOR_READY dependencyDirection=coordinator-to-screens")
-	end
-
-	@ExecSpace("ClientOnly")
-	method void OnPresentationEvent(M2UIPresentationEvent event)
-		-- Routes navigation intents while leaving replay messages to M1 presentation.
-		if event.Topic ~= "NAVIGATION" then return end
-		self:Route(event.Action, event.PayloadJson)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -28,12 +16,15 @@ script M2UIScreenCoordinatorLogic extends Logic
 		elseif action == "OPEN_MANAGEMENT" then
 			_M2UIScreenStateLogic:OpenExclusive("MANAGEMENT")
 			_M2ManagementUILogic:Open()
+		elseif action == "OPEN_DUNGEON_EXPEDITION" then
+			_M2UIScreenStateLogic:OpenExclusive("DUNGEON_EXPEDITION")
+			_M2DungeonExpeditionUILogic:Open()
 		elseif action == "OPEN_MANUAL" then
 			_M2UIScreenStateLogic:OpenExclusive("MANUAL_DUNGEON")
-			_M2ManualDungeonUILogic:Open()
+			_M2ManualDungeonUILogic:Open(payloadJson)
 		elseif action == "OPEN_AUTO" then
 			_M2UIScreenStateLogic:OpenExclusive("AUTO_EXPLORATION")
-			_M2AutoExplorationUILogic:Open()
+			_M2AutoExplorationUILogic:Open(payloadJson)
 		elseif action == "OPEN_LIFECYCLE" then
 			_M2UIScreenStateLogic:OpenExclusive("LIFECYCLE")
 			_M2LifecycleUILogic:Open()
@@ -74,13 +65,11 @@ script M2UIScreenCoordinatorLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method void OnEndPlay()
-		-- Releases the local presentation subscription.
-		local player = _UserService.LocalPlayer
-		if self.PresentationHandler ~= nil and isvalid(player) then
-			player:DisconnectEvent(M2UIPresentationEvent, self.PresentationHandler)
-		end
-		self.PresentationHandler = nil
+	@EventSender("LocalPlayer")
+	handler OnNavigationPresentationEvent(M2UIPresentationEvent event)
+		-- Routes navigation intents while leaving replay messages to M1 presentation.
+		if event.Topic ~= "NAVIGATION" then return end
+		self:Route(event.Action, event.PayloadJson)
 	end
 
 end

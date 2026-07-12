@@ -1,0 +1,95 @@
+@Logic
+script M2EndgameApplicationLogic extends Logic
+
+	@ExecSpace("ServerOnly")
+	method table CreateAlliance(Entity owner, string allianceId)
+		-- Creates an alliance without exposing shared-storage infrastructure to the RPC adapter.
+		return _M2SharedEndgameStorageLogic:CreateAlliance(allianceId, owner.PlayerComponent.ProfileCode)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GetAlliance(string allianceId)
+		-- Queries an alliance through the endgame application boundary.
+		return _M2SharedEndgameStorageLogic:GetAlliance(allianceId)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table MutateAlliance(Entity owner, string allianceId, string action, string argument, integer amount, string clientActionId)
+		-- Applies one alliance command while hiding global-storage details from callers.
+		return _M2SharedEndgameStorageLogic:MutateAlliance(allianceId, owner.PlayerComponent.ProfileCode,
+			action, argument, amount, clientActionId)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table DonateAlliance(Entity owner, string allianceId, integer amount, string clientActionId)
+		-- Applies a bounded alliance donation through the application service.
+		return _M2SharedEndgameStorageLogic:DonateAlliance(allianceId, owner.PlayerComponent.ProfileCode,
+			math.max(1, math.min(amount, 100000)), clientActionId)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildOwnedPublicSnapshot(Entity owner)
+		local player = owner.PlayerComponent
+		local squads = owner:GetComponent("script.SquadDataComponent"):GetData()
+		local characters = owner:GetComponent("script.CharacterDataComponent")
+		local characterData = characters:GetData()
+		local inventory = owner:GetComponent("script.PlayerInventoryComponent")
+		local active = nil for _, squad in ipairs(squads.squads) do if squad.squadId == squads.activeSquadId then active = squad break end end
+		if active == nil then return nil end
+		local combatants = {} local power = 0
+		for _, characterId in ipairs(active.memberIds) do local snapshot = characters:BuildCombatantSnapshot(characterId, inventory) if snapshot == nil then return nil end table.insert(combatants, snapshot) power += snapshot.power end
+		return _M2AsyncSnapshotLogic:Publish({ profileCode = player.ProfileCode, squadName = active.squadId, combatants = combatants, power = power }, DateTime.UtcNow.Elapsed, _M2MasterDataRepositoryLogic:GetInteger("SEASON_WEEK_MS"), characterData.dataVersion)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table PublishSnapshot(Entity owner)
+		local snapshot = self:BuildOwnedPublicSnapshot(owner)
+		if snapshot == nil then return { ok = false, code = "SQUAD_INVALID", version = 0 } end
+		local result = _M2SharedEndgameStorageLogic:PublishSnapshot(snapshot) result.version = snapshot.version return result
+	end
+
+	@ExecSpace("ServerOnly")
+	method table QueryEndgame(Entity owner)
+		local owned = self:BuildOwnedPublicSnapshot(owner) local excludeId = owned ~= nil and owned.snapshotId or ""
+		local result = _M2SharedEndgameStorageLogic:QuerySnapshots(DateTime.UtcNow.Elapsed, excludeId, 10)
+		result.releaseEnvironment = Environment:IsPublishedPlay() result.snapshotCount = result.snapshots ~= nil and #result.snapshots or 0 if result.snapshotCount == 0 then result.snapshots = nil end return result
+	end
+
+	@ExecSpace("ServerOnly")
+	method table DispatchAllianceWar(Entity owner, string allianceId, string warId, string clientActionId)
+		local snapshots = {} local owned = self:BuildOwnedPublicSnapshot(owner) if owned ~= nil then table.insert(snapshots, owned) end
+		local query = _M2SharedEndgameStorageLogic:QuerySnapshots(DateTime.UtcNow.Elapsed, owned ~= nil and owned.snapshotId or "", 8)
+		for _, snapshot in ipairs(query.snapshots or {}) do table.insert(snapshots, snapshot) end
+		return _M2SharedEndgameStorageLogic:MutateAlliance(allianceId, owner.PlayerComponent.ProfileCode, "WAR_DISPATCH", { warId = warId, snapshots = snapshots }, 0, clientActionId)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ClaimAllianceWar(Entity owner, string allianceId, string warId, integer contribution, string clientActionId)
+		local result = _M2SharedEndgameStorageLogic:MutateAlliance(allianceId, owner.PlayerComponent.ProfileCode, "WAR_CLAIM", { warId = warId }, math.max(0, contribution), clientActionId)
+		if not result.ok then return result end
+		local grant = owner:GetComponent("script.PlayerResourceComponent"):AddWalletOnce("alliance-war:" .. clientActionId, { expedition_token = result.reward or 1 })
+		local manager = owner:GetComponent("script.PlayerDBManagerComponent") if grant.ok and not grant.duplicate then manager:MarkDomainDirty(_M1FoundationCatalogLogic.ResourcesKey) end
+		result.personalSaveOk = manager:SaveAllAndWait("ALLIANCE_WAR_CLAIM") if not result.personalSaveOk then result.ok = false result.code = "PARTIAL_SAVE" result.retryable = true end return result
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GetSeason()
+		local week = _M2SeasonLogic:BuildWeek(DateTime.UtcNow.Elapsed) local result = _M2SharedEndgameStorageLogic:GetSeason(week.weekId)
+		if result.ranking ~= nil and #result.ranking == 0 then result.ranking = nil end
+		result.week = { weekId = week.weekId, startsAtUtcMs = tostring(week.startsAtUtcMs), endsAtUtcMs = tostring(week.endsAtUtcMs), mutationId = week.mutationId }
+		result.fairness = _M2SeasonLogic:GetFairnessRules() return result
+	end
+
+	@ExecSpace("ServerOnly")
+	method table MutateSeason(Entity owner, string action, string argument, string clientActionId)
+		local week = _M2SeasonLogic:BuildWeek(DateTime.UtcNow.Elapsed)
+		return _M2SharedEndgameStorageLogic:MutateSeason(week.weekId, owner.PlayerComponent.ProfileCode, action, argument, clientActionId)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table RegisterSeason(Entity owner, string clientActionId)
+		local snapshot = self:BuildOwnedPublicSnapshot(owner) if snapshot == nil then return { ok = false, code = "SQUAD_INVALID" } end
+		local week = _M2SeasonLogic:BuildWeek(DateTime.UtcNow.Elapsed) return _M2SharedEndgameStorageLogic:RegisterSeason(week.weekId, snapshot, clientActionId)
+	end
+
+end

@@ -40,7 +40,7 @@ script M1PlayerBootstrapLogic extends Logic
 		        local playerEntity = _UserService:GetUserEntityByUserId(event.UserId)
 		        if not isvalid(playerEntity) then return end
 		        local manager = playerEntity:GetComponent("script.PlayerDBManagerComponent")
-		        if manager ~= nil then manager:SaveAllAndWait("USER_LEAVE") end
+		        if manager ~= nil then manager:SaveDirtyAndWait("USER_LEAVE") end
 	end
 
 	@ExecSpace("ServerOnly")
@@ -74,6 +74,9 @@ script M1PlayerBootstrapLogic extends Logic
 		        if playerEntity:GetComponent("script.RunHistoryComponent") == nil then
 		            playerEntity:AddComponent("script.RunHistoryComponent")
 		        end
+		        if playerEntity:GetComponent("script.PlayerSaveCoordinatorComponent") == nil then
+		            playerEntity:AddComponent("script.PlayerSaveCoordinatorComponent")
+		        end
 		        if playerEntity:GetComponent("script.PlayerDBManagerComponent") == nil then
 		            playerEntity:AddComponent("script.PlayerDBManagerComponent")
 		        end
@@ -82,7 +85,7 @@ script M1PlayerBootstrapLogic extends Logic
 		        end
 		
 		        self:ConfigureBridgeRateLimits(playerEntity)
-
+		
 		        log("M2-PH3 PLAYER_COMPONENTS_READY entity=" .. playerEntity.Id .. " domains=8")
 	end
 
@@ -118,4 +121,5 @@ script M1PlayerBootstrapLogic extends Logic
 		end
 		log("M2-SECURITY RATE_LIMITS_READY entity=" .. playerEntity.Id .. " functions=" .. tostring(#specs))
 	end
+
 end

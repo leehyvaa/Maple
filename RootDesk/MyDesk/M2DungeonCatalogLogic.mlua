@@ -7,6 +7,8 @@ script M2DungeonCatalogLogic extends Logic
 
 	property string EncounterDataSetName = "M2DungeonEncounterData"
 
+	property string DungeonDataSetName = "M2DungeonCatalogData"
+
 	property boolean IsReady = false
 
 	property any NodesById = nil
@@ -15,13 +17,17 @@ script M2DungeonCatalogLogic extends Logic
 
 	property any EncountersById = nil
 
+	property any DungeonsById = nil
+
+	property any DungeonOrder = nil
+
 	@ExecSpace("ServerOnly")
 	method void OnBeginPlay()
-		-- Loads and validates the 21-node/44-edge lower-forest graph.
+		-- Loads the production dungeon catalog and validates its shared 21-node graph.
 		local result = self:LoadAndValidate()
 		self.IsReady = result.ok
 		if result.ok then
-			log("M2-PH7 CATALOG_OK nodes=" .. tostring(result.nodeCount) .. " edges=" .. tostring(result.edgeCount)
+			log("M2-PH7 CATALOG_OK dungeons=" .. tostring(result.dungeonCount) .. " nodes=" .. tostring(result.nodeCount) .. " edges=" .. tostring(result.edgeCount)
 				.. " encounters=" .. tostring(result.encounterCount) .. " starts=" .. tostring(result.startCount) .. " bossDistance=" .. tostring(result.bossDistance))
 		else
 			log_error("M2-PH7 CATALOG_FAILED code=" .. result.code)
@@ -34,8 +40,35 @@ script M2DungeonCatalogLogic extends Logic
 		local nodes = _DataService:GetTable(self.NodeDataSetName)
 		local edges = _DataService:GetTable(self.EdgeDataSetName)
 		local encounters = _DataService:GetTable(self.EncounterDataSetName)
-		if nodes == nil or edges == nil or encounters == nil then return { ok = false, code = "DATASET_MISSING" } end
+		local dungeons = _DataService:GetTable(self.DungeonDataSetName)
+		if nodes == nil or edges == nil or encounters == nil or dungeons == nil then return { ok = false, code = "DATASET_MISSING" } end
 		if nodes:GetRowCount() ~= 21 or edges:GetRowCount() ~= 44 then return { ok = false, code = "COUNT_INVALID" } end
+		if dungeons:GetRowCount() < 12 then return { ok = false, code = "DUNGEON_COUNT_INVALID" } end
+		local dungeonsById = {}
+		local dungeonOrder = {}
+		local gradeCounts = { LOWER = 0, INTERMEDIATE = 0, UPPER = 0, HIGHEST = 0 }
+		for row = 1, dungeons:GetRowCount() do
+			local id = dungeons:GetCell(row, "dungeonId")
+			local grade = dungeons:GetCell(row, "grade")
+			if id == nil or id == "" or dungeonsById[id] ~= nil or gradeCounts[grade] == nil then return { ok = false, code = "DUNGEON_ROW_INVALID" } end
+			local entry = { dungeonId = id, grade = grade, gradeOrder = tonumber(dungeons:GetCell(row, "gradeOrder")) or 0,
+				themeId = dungeons:GetCell(row, "themeId"), displayName = dungeons:GetCell(row, "displayName"),
+				recommendedPower = tonumber(dungeons:GetCell(row, "recommendedPower")) or 0,
+				nodeMapId = dungeons:GetCell(row, "nodeMapId"), nodeCount = tonumber(dungeons:GetCell(row, "nodeCount")) or 0,
+				durationMs = tonumber(dungeons:GetCell(row, "durationMs")) or 0,
+				environmentSummary = dungeons:GetCell(row, "environmentSummary"), enabled = dungeons:GetCell(row, "enabled") == "true" }
+			if entry.nodeCount < 20 or entry.durationMs < 1000 or entry.displayName == "" then return { ok = false, code = "DUNGEON_CONTRACT_INVALID" } end
+			dungeonsById[id] = entry
+			table.insert(dungeonOrder, id)
+			gradeCounts[grade] += 1
+		end
+		for _, count in pairs(gradeCounts) do if count < 3 then return { ok = false, code = "DUNGEON_GRADE_COVERAGE_INVALID" } end end
+		table.sort(dungeonOrder, function(a, b)
+			local left = dungeonsById[a]
+			local right = dungeonsById[b]
+			if left.gradeOrder ~= right.gradeOrder then return left.gradeOrder < right.gradeOrder end
+			return left.dungeonId < right.dungeonId
+		end)
 		local nodesById = {}
 		local adjacency = {}
 		local startCount = 0
@@ -70,7 +103,18 @@ script M2DungeonCatalogLogic extends Logic
 		self.NodesById = nodesById
 		self.Adjacency = adjacency
 		self.EncountersById = encountersById
-		return { ok = true, code = "OK", nodeCount = 21, edgeCount = 44, encounterCount = encounters:GetRowCount(), startCount = startCount, bossDistance = distance }
+		self.DungeonsById = dungeonsById
+		self.DungeonOrder = dungeonOrder
+		return { ok = true, code = "OK", dungeonCount = #dungeonOrder, nodeCount = 21, edgeCount = 44, encounterCount = encounters:GetRowCount(), startCount = startCount, bossDistance = distance }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GetDungeon(string dungeonId)
+		-- Returns a stable catalog snapshot; legacy callers default to the first production dungeon.
+		local id = dungeonId
+		if id == nil or id == "" then id = "DUN_LOW_FOREST" end
+		if self.DungeonsById == nil then return nil end
+		return self.DungeonsById[id]
 	end
 
 	@ExecSpace("ServerOnly")

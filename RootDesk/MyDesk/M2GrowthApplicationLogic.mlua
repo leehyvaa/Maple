@@ -1,0 +1,83 @@
+@Logic
+script M2GrowthApplicationLogic extends Logic
+
+	@ExecSpace("ServerOnly")
+	method void OnBeginPlay()
+		-- Confirms that the growth application-service boundary is registered on the server.
+		log("M2-ARCH GROWTH_APPLICATION_READY pattern=ApplicationService")
+	end
+
+	@ExecSpace("ServerOnly")
+	method table Result(Entity owner, table domainResult, integer version)
+		-- Converts a growth-domain result into the stable RPC application envelope.
+		return {
+			ok = domainResult.ok,
+			code = domainResult.code,
+			payloadJson = owner:GetComponent("script.PlayerDBManagerComponent"):BuildClientSnapshotJson(),
+			version = version or 0
+		}
+	end
+
+	@ExecSpace("ServerOnly")
+	method table SetCustomPolicy(Entity owner, string characterId, string policyJson, integer expectedVersion, string clientActionId)
+		-- Validates and applies a custom growth policy as one character use case.
+		local component = owner:GetComponent("script.CharacterDataComponent")
+		local data = component:GetData()
+		if data.dataVersion ~= expectedVersion then
+			return self:Result(owner, { ok = false, code = "VERSION_CONFLICT" }, data.dataVersion)
+		end
+		local character = component:FindCharacter(characterId)
+		if character == nil then return self:Result(owner, { ok = false, code = "CHARACTER_NOT_FOUND" }, data.dataVersion) end
+		local decoded = _HttpService:JSONDecode(policyJson)
+		local oldPolicy = character.growthPolicy
+		character.growthPolicy = { kind = "CUSTOM", primary = decoded.primary or {}, secondary = decoded.secondary or {} }
+		if _M2GrowthLogic:ResolvePolicy(character, "CUSTOM") == nil then
+			character.growthPolicy = oldPolicy
+			return self:Result(owner, { ok = false, code = "POLICY_INVALID" }, data.dataVersion)
+		end
+		data.dataVersion += 1
+		data.lastActionId = clientActionId
+		component.PayloadJson = _HttpService:JSONEncode(data)
+		owner:GetComponent("script.PlayerDBManagerComponent"):MarkDomainDirty(_M1FoundationCatalogLogic.CharactersKey)
+		log("M2-APP GROWTH_POLICY character=" .. characterId .. " version=" .. tostring(data.dataVersion))
+		return self:Result(owner, { ok = true, code = "OK" }, data.dataVersion)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ResolveLevelUp(Entity owner, string characterId, string offerId, string policyKind)
+		-- Resolves a pending level-up offer and records the character aggregate mutation.
+		local component = owner:GetComponent("script.CharacterDataComponent")
+		local character = component:FindCharacter(characterId)
+		if character == nil then return self:Result(owner, { ok = false, code = "CHARACTER_NOT_FOUND" }, 0) end
+		local lifecycle = owner:GetComponent("script.PendingJobComponent"):EnsureLifecycle()
+		local seed = DateTime.UtcNow.Elapsed + character.level * 7919
+		local result = _M2GrowthLogic:ResolvePendingOffer(character, lifecycle, offerId, policyKind, seed)
+		if result.ok and not result.duplicate then
+			local data = component:GetData()
+			data.dataVersion += 1
+			component.PayloadJson = _HttpService:JSONEncode(data)
+			owner:GetComponent("script.PlayerDBManagerComponent"):MarkDomainDirty(_M1FoundationCatalogLogic.CharactersKey)
+		end
+		return self:Result(owner, result, 0)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ResolveSkillChoice(Entity owner, string characterId, string offerId, string selectedSkillId, string replaceSlot, boolean fragmentOther, string clientActionId)
+		-- Applies an idempotent skill choice through the growth application boundary.
+		local component = owner:GetComponent("script.CharacterDataComponent")
+		local data = component:GetData()
+		data.appliedOps = data.appliedOps or { schemaVersion = 1 }
+		if data.appliedOps[clientActionId] == true then return self:Result(owner, { ok = true, code = "OK" }, data.dataVersion) end
+		local character = component:FindCharacter(characterId)
+		if character == nil then return self:Result(owner, { ok = false, code = "CHARACTER_NOT_FOUND" }, data.dataVersion) end
+		local result = _M2GrowthChoiceLogic:ResolveSkillChoice(character, offerId, selectedSkillId, replaceSlot, fragmentOther)
+		if result.ok and not result.duplicate then
+			data.appliedOps[clientActionId] = true
+			data.dataVersion += 1
+			component.PayloadJson = _HttpService:JSONEncode(data)
+			owner:GetComponent("script.PlayerDBManagerComponent"):MarkDomainDirty(_M1FoundationCatalogLogic.CharactersKey)
+		end
+		return self:Result(owner, result, data.dataVersion)
+	end
+
+end

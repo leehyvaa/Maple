@@ -30,22 +30,18 @@ script PlayerInventoryComponent extends Component
 
 	@ExecSpace("ServerOnly")
 	method table BuildDefaultData()
+		_M2MasterDataRepositoryLogic:EnsureLoaded()
+		local bootstrap = _M2MasterDataRepositoryLogic.InventoryBootstrap
+		local items = { schemaVersion = 1 }
+		local equipped = { schemaVersion = 1 }
+		for instanceId, item in pairs(bootstrap.items) do items[instanceId] = item end
+		for _, characterId in ipairs(bootstrap.characterIds) do equipped[characterId] = { weapon = "", armor = "", accessory = "" } end
 		return {
 			schemaVersion = 2,
 			dataVersion = 1,
-			capacity = 60,
-			items = {
-				schemaVersion = 1,
-				["starter-weapon"] = self:NewEquip("starter-weapon", "EQ_STARTER_SWORD", "WEAPON", { str = 3, agi = 0, int = 0, vit = 0, sense = 0, luck = 0 }),
-				["starter-armor"] = self:NewEquip("starter-armor", "EQ_STARTER_ARMOR", "ARMOR", { str = 0, agi = 0, int = 0, vit = 3, sense = 0, luck = 0 }),
-				["starter-accessory"] = self:NewEquip("starter-accessory", "EQ_STARTER_CHARM", "ACCESSORY", { str = 0, agi = 0, int = 0, vit = 0, sense = 1, luck = 2 })
-			},
-			equippedByCharacter = {
-				schemaVersion = 1,
-				["char-guardian"] = { weapon = "", armor = "", accessory = "" },
-				["char-scout"] = { weapon = "", armor = "", accessory = "" },
-				["char-mage"] = { weapon = "", armor = "", accessory = "" }
-			},
+			capacity = bootstrap.capacity,
+			items = items,
+			equippedByCharacter = equipped,
 			appliedOps = { schemaVersion = 1 },
 			lastActionId = ""
 		}

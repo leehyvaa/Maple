@@ -1,8 +1,6 @@
 @Logic
 script CombatFormulaLogic extends Logic
 
-	property integer BasisPoints = 10000
-
 	@ExecSpace("ServerOnly")
 	method integer Clamp(integer value, integer minimum, integer maximum)
 		return math.max(minimum, math.min(maximum, value))
@@ -12,24 +10,22 @@ script CombatFormulaLogic extends Logic
 	method integer MulBp(integer value, integer basisPoints)
 		-- 모든 전투 수치는 정수이며 곱셈마다 half-up으로 반올림한다.
 		if value <= 0 or basisPoints <= 0 then return 0 end
-		return math.floor((value * basisPoints + 5000) / self.BasisPoints)
+		return math.floor((value * basisPoints + _M2MasterDataRepositoryLogic:GetCombatInteger("HALF_UP_OFFSET")) / _M2MasterDataRepositoryLogic:GetCombatInteger("BASIS_POINTS"))
 	end
 
 	@ExecSpace("ServerOnly")
 	method integer GetElementBp(string attackElement, string defenseElement)
-		if attackElement == "" or defenseElement == "" then return 10000 end
-		if attackElement == defenseElement then return 8000 end
-		if attackElement == "FIRE" and defenseElement == "NATURE" then return 12500 end
-		if attackElement == "NATURE" and defenseElement == "WATER" then return 12500 end
-		if attackElement == "WATER" and defenseElement == "FIRE" then return 12500 end
-		if attackElement == "LIGHT" and defenseElement == "DARK" then return 12500 end
-		if attackElement == "DARK" and defenseElement == "LIGHT" then return 12500 end
-		return 10000
+		local neutral = _M2MasterDataRepositoryLogic:GetCombatInteger("ELEMENT_NEUTRAL_BP")
+		if attackElement == "" or defenseElement == "" then return neutral end
+		if attackElement == defenseElement then return _M2MasterDataRepositoryLogic:GetCombatInteger("ELEMENT_SAME_BP") end
+		local advantage = (attackElement == "FIRE" and defenseElement == "NATURE") or (attackElement == "NATURE" and defenseElement == "WATER")
+			or (attackElement == "WATER" and defenseElement == "FIRE") or (attackElement == "LIGHT" and defenseElement == "DARK") or (attackElement == "DARK" and defenseElement == "LIGHT")
+		return advantage and _M2MasterDataRepositoryLogic:GetCombatInteger("ELEMENT_ADVANTAGE_BP") or neutral
 	end
 
 	@ExecSpace("ServerOnly")
 	method table ResolveDamage(table attacker, table defender, table effect, integer hitRoll, integer critRoll)
-		local dodgeBp = self:Clamp(defender.dodgeBp or 0, 0, 6000)
+		local dodgeBp = self:Clamp(defender.dodgeBp or 0, 0, _M2MasterDataRepositoryLogic:GetCombatInteger("DODGE_CAP_BP"))
 		if hitRoll < dodgeBp then
 			return { hit = false, critical = false, amount = 0, absorbed = 0 }
 		end
@@ -44,43 +40,43 @@ script CombatFormulaLogic extends Logic
 			mitigation = 0
 		end
 		
-		local coefficientBp = effect.coefficientBp or 10000
+		local coefficientBp = effect.coefficientBp or _M2MasterDataRepositoryLogic:GetCombatInteger("BASIS_POINTS")
 		local flatDamage = effect.flatDamage or 0
 		local scaled = self:MulBp(offense, coefficientBp) + flatDamage
-		local mitigated = math.max(1, scaled - math.floor(mitigation * 35 / 100))
+		local mitigated = math.max(1, scaled - math.floor(mitigation * _M2MasterDataRepositoryLogic:GetCombatInteger("MITIGATION_PERCENT") / 100))
 		local elementBp = self:GetElementBp(effect.element or "", defender.element or "")
 		local amount = self:MulBp(mitigated, elementBp)
-		amount = self:MulBp(amount, defender.vulnerableBp or 10000)
-		if effect.ambush == true then amount = self:MulBp(amount, 11500) end
+		amount = self:MulBp(amount, defender.vulnerableBp or _M2MasterDataRepositoryLogic:GetCombatInteger("BASIS_POINTS"))
+		if effect.ambush == true then amount = self:MulBp(amount, _M2MasterDataRepositoryLogic:GetCombatInteger("AMBUSH_BP")) end
 		
-		local criticalBp = self:Clamp((attacker.criticalBp or 500) + (effect.criticalBonusBp or 0), 0, 7500)
+		local criticalBp = self:Clamp((attacker.criticalBp or _M2MasterDataRepositoryLogic:GetCombatInteger("BASE_CRITICAL_BP")) + (effect.criticalBonusBp or 0), 0, _M2MasterDataRepositoryLogic:GetCombatInteger("CRITICAL_CAP_BP"))
 		local critical = critRoll < criticalBp
-		if critical then amount = self:MulBp(amount, attacker.criticalDamageBp or 15000) end
+		if critical then amount = self:MulBp(amount, attacker.criticalDamageBp or _M2MasterDataRepositoryLogic:GetCombatInteger("DEFAULT_CRITICAL_DAMAGE_BP")) end
 		return { hit = true, critical = critical, amount = math.max(1, amount), absorbed = 0 }
 	end
 
 	@ExecSpace("ServerOnly")
 	method integer ReduceStatusDuration(integer durationTicks, table defender)
-		local reductionBp = self:Clamp(defender.statusReductionBp or 0, 0, 8000)
-		return math.max(1, self:MulBp(durationTicks, 10000 - reductionBp))
+		local reductionBp = self:Clamp(defender.statusReductionBp or 0, 0, _M2MasterDataRepositoryLogic:GetCombatInteger("STATUS_REDUCTION_CAP_BP"))
+		return math.max(1, self:MulBp(durationTicks, _M2MasterDataRepositoryLogic:GetCombatInteger("BASIS_POINTS") - reductionBp))
 	end
 
 	@ExecSpace("ServerOnly")
 	method integer ComputeMaxHp(table snapshot)
 		local stats = snapshot.stats or {}
-		return 80 + (snapshot.level or 1) * 8 + (stats.vit or 5) * 7
+		return _M2MasterDataRepositoryLogic:GetCombatInteger("HP_BASE") + (snapshot.level or 1) * _M2MasterDataRepositoryLogic:GetCombatInteger("HP_LEVEL_MULTIPLIER") + (stats.vit or 5) * _M2MasterDataRepositoryLogic:GetCombatInteger("HP_VIT_MULTIPLIER")
 	end
 
 	@ExecSpace("ServerOnly")
 	method integer ComputeAttack(table snapshot)
 		local stats = snapshot.stats or {}
-		return 7 + (snapshot.level or 1) * 2 + (stats.str or 5) * 2 + math.floor((snapshot.power or 30) / 8)
+		return _M2MasterDataRepositoryLogic:GetCombatInteger("OFFENSE_BASE") + (snapshot.level or 1) * _M2MasterDataRepositoryLogic:GetCombatInteger("OFFENSE_LEVEL_MULTIPLIER") + (stats.str or 5) * _M2MasterDataRepositoryLogic:GetCombatInteger("OFFENSE_PRIMARY_MULTIPLIER") + math.floor((snapshot.power or 30) / _M2MasterDataRepositoryLogic:GetCombatInteger("OFFENSE_POWER_DIVISOR"))
 	end
 
 	@ExecSpace("ServerOnly")
 	method integer ComputeMagic(table snapshot)
 		local stats = snapshot.stats or {}
-		return 7 + (snapshot.level or 1) * 2 + (stats.int or 5) * 2 + math.floor((snapshot.power or 30) / 8)
+		return _M2MasterDataRepositoryLogic:GetCombatInteger("OFFENSE_BASE") + (snapshot.level or 1) * _M2MasterDataRepositoryLogic:GetCombatInteger("OFFENSE_LEVEL_MULTIPLIER") + (stats.int or 5) * _M2MasterDataRepositoryLogic:GetCombatInteger("OFFENSE_PRIMARY_MULTIPLIER") + math.floor((snapshot.power or 30) / _M2MasterDataRepositoryLogic:GetCombatInteger("OFFENSE_POWER_DIVISOR"))
 	end
 
 end

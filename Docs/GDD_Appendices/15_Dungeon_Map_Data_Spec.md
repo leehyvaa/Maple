@@ -5,8 +5,9 @@
 > 충돌 시 부록 18의 MSW/mLua 계약을 우선한다. 이 문서는 그 계약을 구체화하는 던전 정적 데이터 명세다.
 
 > 플랫폼: MapleStory Worlds / CoreVersion 26.5.0.0
-> M1: **START → MONSTER → EXIT, 3노드·2간선**
-> 기존 21노드 설계: **post-M1 참고안**
+> 현재 제품 계약: **던전당 21노드 이상**, 수동/자동 공용 고정 그래프
+> `START → MONSTER → EXIT` 3노드·2간선은 완료된 M1 회귀 fixture이며 제품 UI와 신규 Run에서 사용하지 않는다.
+> 현재 카탈로그: `M2DungeonCatalogData` 12행(4등급 × 수풀·용암·설원), `M2DungeonNodeData` 21행, `M2DungeonEdgeData` 44행
 
 ---
 

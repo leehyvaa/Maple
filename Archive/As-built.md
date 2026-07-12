@@ -208,3 +208,15 @@
 - UIBuilder/lint 전수 검사로 PopupGroup 빈 ImageRUID 2건을 수정했다. 의도적 던전 분기 배치와 플랫폼 기본 UI 경고는 변경하지 않았다.
 - Maker 검증: build Error 0, runtime Error 0, `LOAD_OK keys=8`, `RATE_LIMITS_READY functions=41`, autosave timer id 4. 운영 메뉴 반복 open/close 후 오류 0.
 - 상세 근거와 유지/미도입 판단: `Docs/Operations/Official-Guide-Implementation-Audit-2026-07-12.md`.
+
+### 2026-07-12 — DB hardcoding and dependency-direction completion
+
+- 교관 등급/보너스/전승 확률, 잠재력 구간, 정산 보상, 초기 인벤토리, 전투 스킬·효과·조우·공식 계수를 8개 신규 UserDataSet으로 이전했다. 전투 효과는 CSV 셀 JSON 대신 부모/분기 기반 정규화 트리로 저장한다.
+- `M2CharacterDomainLogic`을 추가해 Growth/Lifecycle 공통 정규화와 정책 조회를 하위 도메인으로 내렸다. 정적 사용자 스크립트 의존 그래프의 SCC는 0개다.
+- M1 UI가 Manual UI 상태를 직접 읽던 형제 참조를 request context 계약으로 교체했다. M1/MANUAL/PROBE가 각자 context를 소유한다.
+- 저장 구체 Component 8종은 `M2PersistenceDomainRegistryLogic`으로 격리하고, load/bootstrap은 `PlayerDBManagerComponent`, dirty/generation 및 flush 정책은 `PlayerSaveCoordinatorComponent`로 분리했다.
+- 5분 flush는 dirty key `BatchSetAsync`, UserLeave는 dirty key `BatchSetAndWait`, 중요 전이는 8-key `TransactSetAndWait`를 사용한다. Maker server probe에서 단일 Resources 변경이 dirty key 1개만 만들고 동일 generation 응답만 clean 처리함을 확인했다.
+- Bridge의 공유 엔드게임 use case는 `M2EndgameApplicationLogic`, Navigation의 기록 렌더링은 `M2RunHistoryPresenterLogic`, 전투 golden 입력은 `M2CombatGoldenFixtureLogic`으로 분리했다.
+- 초기 DB load 경쟁은 `LOAD_NOT_READY` 제한 재시도로 보완했다. Maker 실동작에서 `RPC_OK operation=Load`, `CLIENT_RESULT ... OK`, `HOME_READY`를 확인했다.
+- 전투 패널의 미사용 `Sky`/`Ground` 대형 sprite가 실제 엘리니아 맵 위에 흰 실루엣과 막대로 남던 원인을 UIBuilder snapshot으로 특정해 전투 진입 시 비활성화했다. 재촬영 `maker_play_20260712_111158_799.png`에서 대형 흰 오버레이가 제거됐다.
+- 최종 검증: build Error 0, runtime Error/Warning 0, `MASTER_READY rules=24`, `CONTENT_OK`, `GOLDEN_OK`, `BUDGET_OK`, `GROWTH_OK`, `LIFECYCLE_OK`, `LOAD_OK keys=8`.

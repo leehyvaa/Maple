@@ -30,17 +30,24 @@ script PendingJobComponent extends Component
 		local data = self:GetData()
 		if data == nil or data.jobs == nil then return false end
 		for key, job in pairs(data.jobs) do
-			if key ~= "schemaVersion" and job.characterId == characterId
-				and (job.state == "RUNNING" or job.state == "READY") then return true end
+			if key ~= "schemaVersion" then
+				local active = job.state == "RUNNING" or job.state == "READY" or job.state == "DISPATCHED" or job.state == "CLAIMABLE" or job.state == "SIMULATING"
+				if active and job.characterId == characterId then return true end
+				if active and job.jobType == "AUTO_EXPLORATION" and job.snapshot ~= nil then
+					for _, memberId in ipairs(job.snapshot.memberIds or {}) do if memberId == characterId then return true end end
+				end
+			end
 		end
 		return false
 	end
 
 	@ExecSpace("ServerOnly")
-	method table StartAutoExploration(string directive, integer durationMs, string clientActionId, any squadComponent, any characterData, any inventory)
+	method table StartAutoExploration(string dungeonId, string directive, string clientActionId, any squadComponent, any characterData, any inventory)
 		local data = self:GetData()
 		if data == nil then return { ok = false, code = "LOAD_NOT_READY", mutated = false } end
 		if _M2AutoExplorationLogic:GetDirectiveCatalog()[directive] == nil then return { ok = false, code = "DIRECTIVE_INVALID", mutated = false } end
+		local dungeon = _M2DungeonCatalogLogic:GetDungeon(dungeonId)
+		if dungeon == nil or not dungeon.enabled then return { ok = false, code = "DUNGEON_INVALID", mutated = false } end
 		if data.appliedOps.entries[clientActionId] == true then return { ok = true, code = "OK", mutated = false, job = data.jobs.AUTO } end
 		local old = data.jobs.AUTO
 		if old ~= nil and (old.state == "DISPATCHED" or old.state == "CLAIMABLE" or old.state == "SIMULATING") then return { ok = false, code = "AUTO_JOB_ACTIVE", mutated = false } end
@@ -57,9 +64,11 @@ script PendingJobComponent extends Component
 			table.insert(snapshots, snapshot)
 		end
 		local nowUtcMs = DateTime.UtcNow.Elapsed
-		local boundedDuration = math.max(1000, math.min(durationMs, 28800000))
+		local boundedDuration = math.max(1000, math.min(dungeon.durationMs, 43200000))
 		local jobId = "auto:" .. _UtilLogic:NewGuid()
 		local job = { schemaVersion = 1, jobId = jobId, jobType = "AUTO_EXPLORATION", state = "DISPATCHED",
+			dungeonId = dungeon.dungeonId, dungeonName = dungeon.displayName, dungeonGrade = dungeon.grade,
+			dungeonTheme = dungeon.themeId, nodeMapId = dungeon.nodeMapId,
 			directive = directive, rewardMode = "STANDARD", seed = 200000 + (nowUtcMs % 100000),
 			startedAtUtcMs = nowUtcMs, completeAtUtcMs = nowUtcMs + boundedDuration, version = 1,
 			snapshot = { schemaVersion = 1, squadId = active.squadId, memberIds = active.memberIds, combatants = snapshots },
@@ -108,7 +117,9 @@ script PendingJobComponent extends Component
 		job.state = "SETTLEMENT"
 		job.version += 1
 		job.result = { status = settled.ok and "COMPLETE" or "BLOCKED", code = settled.code,
-			signature = simulation.signature, traceCount = simulation.traceCount, settlement = settled.settlement }
+			signature = simulation.signature, traceCount = simulation.traceCount, settlement = settled.settlement,
+			replay = { schemaVersion = 1, dungeonId = job.dungeonId, dungeonName = job.dungeonName,
+				memberIds = job.snapshot.memberIds, decisionTrace = simulation.run.decisionTrace } }
 		table.insert(job.transitionTrace, { state = "SETTLEMENT", atUtcMs = DateTime.UtcNow.Elapsed })
 		data.appliedOps.entries[clientActionId] = true
 		data.dataVersion += 1

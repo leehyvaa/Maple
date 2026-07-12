@@ -4,12 +4,12 @@ const b=new UIBuilder("M2ProductNavigationUI",11,true);
 function text(p,v,o={}){b.text(p,v,o);b.patchComponent(p,"MOD.Core.TextGUIRendererComponent",{Font:"Maple"});}
 function button(p,v,o={}){b.button(p,v,{rect_size:[180,88],font_size:22,image_ruid:R.button,...o});b.patchComponent(p,"MOD.Core.TextGUIRendererComponent",{Font:"Maple",FontStyle:1});}
 button("OpenButton","탐험대 메뉴",{anchor:"bottom-right",pos:[-210,235],rect_size:[280,92],image_ruid:R.ok});
-b.empty("ScreenRoot",{anchor:"stretch",enable:false}); b.sprite("ScreenRoot/Dim",{anchor:"stretch",image_ruid:R.dim,alpha:.75,raycast:true});
-b.sprite("ScreenRoot/Window",{rect_size:[1400,800],image_ruid:R.panel,color:"#FFFFFF",alpha:1,raycast:true});
+b.empty("ScreenRoot",{anchor:"stretch",enable:false}); b.panel("ScreenRoot/Dim",{anchor:"stretch",color:"#000000",alpha:0,raycast:true});
+b.panel("ScreenRoot/Window",{rect_size:[1400,800],color:"#4A2E18",alpha:1,raycast:true});
 text("ScreenRoot/Window/HeaderText","원정대 운영실",{anchor:"top-left",pos:[70,-55],rect_size:[850,65],size:38,bold:true,color:"#FFF1C8",outline:true,outline_color:"#4A2E18",outline_width:3});
 text("ScreenRoot/Window/StateText","서버 연결됨",{anchor:"top-right",pos:[-170,-60],rect_size:[300,55],size:23,bold:true,color:"#DDF4D2"});
 button("ScreenRoot/Window/CloseButton","",{anchor:"top-right",pos:[-55,-55],rect_size:[88,88],image_ruid:R.close});
-b.sprite("ScreenRoot/Window/ContentRoot",{pos:[0,-15],rect_size:[1220,590],image_ruid:R.paper,color:"#FFFFFF",alpha:1});
+b.panel("ScreenRoot/Window/ContentRoot",{pos:[0,-15],rect_size:[1220,590],color:"#FFF3D6",alpha:1,raycast:true});
 const screens=["HOME","CHARACTER_LIST","CHARACTER_DETAIL","GROWTH_POLICY","EQUIPMENT","SQUAD","DUNGEON_SELECT","MANUAL_MAP","ENCOUNTER","REPLAY","SETTLEMENT","REPORT","AUTO_DISPATCH","AUTO_WAIT","SCOUT","CLINIC","INSTRUCTOR","ALLIANCE","CHAMPIONS","OPERATIONS"];
 const copy={
   HOME:["원정대 운영실","관리할 기능을 선택하세요. 현재 화면에 필요한 창만 하나씩 표시됩니다."],
@@ -28,8 +28,8 @@ for(const [i,id] of screens.entries()){
   text(`${p}/Body`,page[1],bodyLayout);
 }
 button("ScreenRoot/Window/ContentRoot/HOME/ManagementButton","캐릭터 · 장비\n성장과 장비 관리",{pos:[-340,28],rect_size:[310,112],font_size:24,image_ruid:R.ok});
-button("ScreenRoot/Window/ContentRoot/HOME/ManualButton","수동 탐험\n직접 경로 선택",{pos:[0,28],rect_size:[310,112],font_size:24,image_ruid:R.ok});
-button("ScreenRoot/Window/ContentRoot/HOME/AutoButton","자동 파견\n지시 후 보상 수령",{pos:[340,28],rect_size:[310,112],font_size:24,image_ruid:R.ok});
+button("ScreenRoot/Window/ContentRoot/HOME/ManualButton","던전 탐험하기\n던전·대원·방식 선택",{pos:[0,28],rect_size:[310,112],font_size:24,image_ruid:R.ok});
+button("ScreenRoot/Window/ContentRoot/HOME/AutoButton","자동 탐험 현황\n완료·재생·정산 확인",{pos:[340,28],rect_size:[310,112],font_size:24,image_ruid:R.ok});
 button("ScreenRoot/Window/ContentRoot/HOME/AllianceButton","연맹\n공동 목표와 기여",{pos:[-340,-112],rect_size:[310,112],font_size:24});
 button("ScreenRoot/Window/ContentRoot/HOME/ChampionsButton","시즌\n챔피언십 현황",{pos:[0,-112],rect_size:[310,112],font_size:24});
 button("ScreenRoot/Window/ContentRoot/HOME/OperationsButton","시설 · 직업\n정찰·치료·훈련",{pos:[340,-112],rect_size:[310,112],font_size:24});

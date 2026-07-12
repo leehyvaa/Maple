@@ -38,43 +38,35 @@ script M2LifecycleLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table GetScoutConfig(integer level)
+		-- Reads scout capacity, duration, and grade weights from the facility master.
 		local lv = math.max(1, math.min(10, level))
-		if lv <= 3 then return { slots = 1, durationMs = 21600000, weights = { 550, 370, 55, 23, 2 }, preferenceBoost = 0 } end
-		if lv <= 6 then return { slots = 2, durationMs = 18000000, weights = { 480, 420, 70, 27, 3 }, preferenceBoost = 0 } end
-		if lv <= 9 then return { slots = 3, durationMs = 14400000, weights = { 420, 450, 90, 35, 5 }, preferenceBoost = 20 } end
-		return { slots = 3, durationMs = 14400000, weights = { 380, 470, 105, 40, 5 }, preferenceBoost = 35 }
+		if not _M2MasterDataRepositoryLogic:EnsureLoaded() then return nil end
+		return _M2MasterDataRepositoryLogic.LifecycleFacilities[lv]
 	end
 
 	@ExecSpace("ServerOnly")
 	method table GetFacilityUpgradeCost(string facility, integer currentLevel)
 		if currentLevel < 1 or currentLevel >= 10 then return nil end
-		local token = { 400, 650, 1000, 1600, 2400, 3500, 5000, 7500, 11000 }
-		local low = { 40, 60, 90, 120, 160, 220, 280, 360, 500 }
-		local high = { 0, 0, 8, 15, 25, 40, 65, 100, 160 }
-		local rare = { 0, 0, 0, 0, 2, 4, 7, 12, 20 }
+		if not _M2MasterDataRepositoryLogic:EnsureLoaded() then return nil end
+		local row = _M2MasterDataRepositoryLogic.LifecycleFacilities[currentLevel]
+		if row == nil then return nil end
 		local multiplier = facility == "clinic" and 0.7 or 1
-		return { expedition_token = math.ceil(token[currentLevel] * multiplier), low_ore = math.ceil(low[currentLevel] * multiplier),
-			high_ore = math.ceil(high[currentLevel] * multiplier), rare_resource = math.ceil(rare[currentLevel] * multiplier) }
+		return { expedition_token = math.ceil(row.upgradeToken * multiplier), low_ore = math.ceil(row.upgradeLowOre * multiplier),
+			high_ore = math.ceil(row.upgradeHighOre * multiplier), rare_resource = math.ceil(row.upgradeRareResource * multiplier) }
 	end
 
 	@ExecSpace("ServerOnly")
 	method table GetPromotionRule(integer promotion)
-		if promotion == 0 then return { durationMs = 0, costs = { schemaVersion = 1 }, refundRate = 0 } end
-		if promotion == 1 then return { durationMs = 86400000,
-			costs = { promotion_seal = 6, high_ore = 40, rare_resource = 8, expedition_token = 1200 }, refundRate = 0.9 } end
-		if promotion == 2 then return { durationMs = 259200000,
-			costs = { promotion_seal = 12, ascension_core = 3, high_ore = 100, rare_resource = 25, expedition_token = 4000 }, refundRate = 0.9 } end
-		return nil
+		-- Reads promotion duration, refund, and costs from the lifecycle job master.
+		if not _M2MasterDataRepositoryLogic:EnsureLoaded() then return nil end
+		return _M2MasterDataRepositoryLogic.LifecycleJobs["PROMOTE_" .. tostring(promotion)]
 	end
 
 	@ExecSpace("ServerOnly")
 	method table GetJobRule(string kind)
-		local rules = {
-			SCOUT = { cost = 0, durationMs = 21600000 }, HEAL_LIGHT = { cost = 0, durationMs = 2700000 },
-			HEAL_HEAVY = { cost = 0, durationMs = 21600000 }, PROMOTE = { cost = 0, durationMs = 0 },
-			RETIRE = { cost = 0, durationMs = 0 }
-		}
-		return rules[kind]
+		-- Returns a base lifecycle job rule from UserDataSet.
+		if not _M2MasterDataRepositoryLogic:EnsureLoaded() then return nil end
+		return _M2MasterDataRepositoryLogic.LifecycleJobs[kind]
 	end
 
 	@ExecSpace("ServerOnly")
@@ -82,50 +74,34 @@ script M2LifecycleLogic extends Logic
 		state = self:NormalizeState(state)
 		if kind == "SCOUT" then
 			local config = self:GetScoutConfig(state.facilities.scout)
-			return { durationMs = config.durationMs, costs = { scout_ticket = 1 }, refundRate = 1.0 }
+			local base = self:GetJobRule("SCOUT")
+			return { durationMs = config.durationMs, costs = base.costs, refundRate = base.refundRate }
 		end
 		if kind == "HEAL_LIGHT" or kind == "HEAL_HEAVY" then
 			local light = kind == "HEAL_LIGHT"
-			local baseDuration = light and 2700000 or 21600000
-			local baseToken = light and 60 or 360
+			local base = self:GetJobRule(kind)
+			local baseDuration = base.durationMs
+			local baseToken = base.costs.expedition_token
 			local oreKey = light and "low_ore" or "high_ore"
-			local oreAmount = light and 2 or 3
+			local oreAmount = base.costs[oreKey]
 			local lv = state.facilities.clinic
 			local duration = math.ceil((baseDuration * math.max(0.64, 1 - 0.04 * (lv - 1))) / 300000) * 300000
 			local costs = { expedition_token = math.ceil(baseToken * math.max(0.82, 1 - 0.02 * (lv - 1))) }
 			costs[oreKey] = math.ceil(oreAmount * math.max(0.82, 1 - 0.02 * (lv - 1)))
-			return { durationMs = duration, costs = costs, refundRate = 0.8 }
+			return { durationMs = duration, costs = costs, refundRate = base.refundRate }
 		end
 		if kind == "PROMOTE" then
 			if character == nil then return nil end
 			return self:GetPromotionRule(character.promotion or character.rank or 0)
 		end
-		if kind == "RETIRE" then return { durationMs = 0, costs = { schemaVersion = 1 }, refundRate = 1.0 } end
+		if kind == "RETIRE" then return self:GetJobRule("RETIRE") end
 		return nil
 	end
 
 	@ExecSpace("ServerOnly")
 	method table NormalizeCharacter(table character)
-		if character == nil then return nil end
-		character.promotion = character.promotion or character.rank or 0
-		character.level = character.level or 1
-		character.exp = character.exp or 0
-		character.overflowExp = character.overflowExp or 0
-		character.potential = character.potential or 60
-		character.stats = character.stats or { str = 1, agi = 1, int = 1, vit = 1, sense = 1, luck = 1 }
-		character.ability = (character.stats.str or 1) + (character.stats.agi or 1) + (character.stats.int or 1)
-			+ (character.stats.vit or 1) + (character.stats.sense or 1) + (character.stats.luck or 1)
-		character.uniqueSkillId = character.uniqueSkillId or "skill_guard"
-		character.uniqueSkillLevel = character.uniqueSkillLevel or 1
-		character.skillSlots = character.skillSlots or { slot1 = "", slot2 = "", slot3 = "", slot4 = "", slot5 = "" }
-		character.growthPolicy = character.growthPolicy or { kind = "BALANCED" }
-		if type(character.growthPolicy) == "string" then character.growthPolicy = { kind = character.growthPolicy } end
-		character.injury = character.injury or { severity = "NONE", healCompleteAtUtcMs = 0 }
-		if type(character.injury) == "string" then character.injury = { severity = character.injury, healCompleteAtUtcMs = 0 } end
-		character.runLockId = character.runLockId or ""
-		character.instructorId = character.instructorId or ""
-		character.retired = character.retired or false
-		return character
+		-- Preserves the lifecycle API while delegating shared normalization downward.
+		return _M2CharacterDomainLogic:NormalizeCharacter(character)
 	end
 
 	@ExecSpace("ServerOnly")
@@ -158,9 +134,9 @@ script M2LifecycleLogic extends Logic
 		elseif kind == "HEAL_LIGHT" and character.injury.severity ~= "LIGHT" then return { ok = false, code = "INJURY_MISMATCH", state = state }
 		elseif kind == "HEAL_HEAVY" and character.injury.severity ~= "HEAVY" then return { ok = false, code = "INJURY_MISMATCH", state = state }
 		elseif kind == "PROMOTE" then
-			if character.level < 10 then return { ok = false, code = "LEVEL_REQUIRED", state = state } end
+			if character.level < _M2MasterDataRepositoryLogic:GetInteger("SETTLEMENT_MAX_LEVEL") then return { ok = false, code = "LEVEL_REQUIRED", state = state } end
 			if character.promotion >= 3 then return { ok = false, code = "PROMOTION_MAX", state = state } end
-		elseif kind == "RETIRE" and character.level < 10 then return { ok = false, code = "RETIRE_LEVEL_REQUIRED", state = state } end
+		elseif kind == "RETIRE" and character.level < _M2MasterDataRepositoryLogic:GetInteger("SETTLEMENT_MAX_LEVEL") then return { ok = false, code = "RETIRE_LEVEL_REQUIRED", state = state } end
 		local rule = self:GetJobRuleForState(kind, state, character)
 		if rule == nil then return { ok = false, code = "JOB_KIND_INVALID", state = state } end
 		state.nextSequence += 1
@@ -230,19 +206,18 @@ script M2LifecycleLogic extends Logic
 			cursor += 1
 			if cursor > 6 then cursor = 1 end
 		end
-		local policies = { "OFFENSE", "SURVIVAL", "EXPLORATION", "FARMING", "BALANCED" }
-		local policy = policies[self:Roll(seed + 61, #policies) + 1]
+		local policies = _M2MasterDataRepositoryLogic.GrowthPolicyOrder
+		local policy = policies[self:Roll(seed + 61, #policies) + 1].policyId
 		if config.preferenceBoost > 0 and self:Roll(seed + 71, 100) < config.preferenceBoost then policy = state.scoutPreference end
-		local templates = { "CHAR_GUARDIAN", "CHAR_SCOUT", "CHAR_MAGE" }
-		local skills = { "skill_guard", "skill_precise_shot", "skill_minor_heal" }
+		local templates = _M2MasterDataRepositoryLogic.StarterRoster
 		local templateIndex = self:Roll(seed + 83, #templates) + 1
 		local gradeRoll = self:Roll(seed + 97, 100)
 		local grade = potential >= 85 and (gradeRoll < 95 and "MID" or "HIGH")
 			or (gradeRoll < 70 and "LOW" or (gradeRoll < 95 and "MID" or "HIGH"))
 		local id = "SCOUT_" .. tostring(state.nextSequence)
-		return { characterId = id, templateId = templates[templateIndex], level = 1, exp = 0, overflowExp = 0,
+		return { characterId = id, templateId = templates[templateIndex].scoutTemplateId, level = 1, exp = 0, overflowExp = 0,
 			promotion = 0, ability = ability, potential = potential, stats = stats,
-			uniqueSkillId = skills[templateIndex], uniqueSkillGrade = grade, uniqueSkillLevel = 1,
+			uniqueSkillId = templates[templateIndex].uniqueSkillId, uniqueSkillGrade = grade, uniqueSkillLevel = 1,
 			skillSlots = { slot1 = "", slot2 = "", slot3 = "", slot4 = "", slot5 = "" },
 			growthPolicy = { kind = policy }, injury = { severity = "NONE", healCompleteAtUtcMs = 0 },
 			runLockId = "", instructorId = "", equipmentVersion = 0, retired = false }
@@ -250,12 +225,7 @@ script M2LifecycleLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method integer GetPotentialGain(integer potential)
-		if potential < 70 then return 5 end
-		if potential < 80 then return 4 end
-		if potential < 85 then return 3 end
-		if potential < 90 then return 2 end
-		if potential < 100 then return 1 end
-		return 0
+		return _M2MasterDataRepositoryLogic:ResolvePotentialGain(potential)
 	end
 
 	@ExecSpace("ServerOnly")
@@ -268,10 +238,7 @@ script M2LifecycleLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method string GetInstructorGrade(integer ability)
-		if ability >= 90 then return "LEGEND" end
-		if ability >= 81 then return "MASTER" end
-		if ability >= 71 then return "SKILLED" end
-		return "NORMAL"
+		return _M2MasterDataRepositoryLogic:ResolveInstructorGrade(ability)
 	end
 
 	@ExecSpace("ServerOnly")
@@ -347,26 +314,29 @@ script M2LifecycleLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table GetPolicy(string kind)
-		local policies = {
-			OFFENSE = { primary = { "str" }, weights = { str = 2.0, vit = 1.5, agi = 1.5, int = 1.0, sense = 1.0, luck = 1.0 } },
-			SURVIVAL = { primary = { "vit", "str" }, weights = { vit = 2.0, str = 2.0, agi = 1.5, int = 1.0, sense = 1.0, luck = 1.0 } },
-			EXPLORATION = { primary = { "sense", "agi" }, weights = { sense = 2.0, agi = 2.0, luck = 1.5, str = 1.0, int = 1.0, vit = 1.0 } },
-			FARMING = { primary = { "luck", "sense" }, weights = { luck = 2.0, sense = 2.0, agi = 1.5, str = 1.0, int = 1.0, vit = 1.0 } },
-			BALANCED = { primary = { "str", "agi", "int", "vit", "sense", "luck" }, weights = { str = 1.0, agi = 1.0, int = 1.0, vit = 1.0, sense = 1.0, luck = 1.0 } }
-		}
-		return policies[kind] or policies.BALANCED
+		-- Projects the shared growth policy master into the legacy weighted-stat shape.
+		local policy = _M2CharacterDomainLogic:GetGrowthPolicy(kind)
+		if policy == nil then return nil end
+		local keys = { "str", "agi", "int", "vit", "sense", "luck" }
+		local weights = {}
+		for _, key in ipairs(keys) do
+			weights[key] = _M2CharacterDomainLogic:Contains(policy.primary, key) and _M2MasterDataRepositoryLogic:GetNumber("GROWTH_PRIMARY_WEIGHT") / 100
+				or (_M2CharacterDomainLogic:Contains(policy.secondary, key) and _M2MasterDataRepositoryLogic:GetNumber("GROWTH_SECONDARY_WEIGHT") / 100 or _M2MasterDataRepositoryLogic:GetNumber("GROWTH_BASE_WEIGHT") / 100)
+		end
+		return { primary = policy.primary, weights = weights }
 	end
 
 	@ExecSpace("ServerOnly")
 	method string WeightedStat(table character, table weights, integer seed)
 		local keys = { "str", "agi", "int", "vit", "sense", "luck" }
 		local total = 0
-		for _, key in ipairs(keys) do if character.stats[key] < 25 then total += math.floor((weights[key] or 1) * 100) end end
+		local statCap = _M2MasterDataRepositoryLogic:GetInteger("GROWTH_STAT_CAP")
+		for _, key in ipairs(keys) do if character.stats[key] < statCap then total += math.floor((weights[key] or 1) * 100) end end
 		if total <= 0 then return "" end
 		local roll = self:Roll(seed, total)
 		local cumulative = 0
 		for _, key in ipairs(keys) do
-			if character.stats[key] < 25 then cumulative += math.floor((weights[key] or 1) * 100) if roll < cumulative then return key end end
+			if character.stats[key] < _M2MasterDataRepositoryLogic:GetInteger("GROWTH_STAT_CAP") then cumulative += math.floor((weights[key] or 1) * 100) if roll < cumulative then return key end end
 		end
 		return ""
 	end
@@ -374,13 +344,13 @@ script M2LifecycleLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table ApplyLevelUp(table character, string policyKind, integer seed)
 		character = self:NormalizeCharacter(character)
-		if character.level >= 10 then return { ok = false, code = "LEVEL_MAX", character = character } end
+		if character.level >= _M2MasterDataRepositoryLogic:GetInteger("SETTLEMENT_MAX_LEVEL") then return { ok = false, code = "LEVEL_MAX", character = character } end
 		local policy = self:GetPolicy(policyKind)
 		local gained = {}
 		local room = character.potential - character.ability
 		if room > 0 then
 			local eligible = {}
-			for _, key in ipairs(policy.primary) do if character.stats[key] < 25 then table.insert(eligible, key) end end
+			for _, key in ipairs(policy.primary) do if character.stats[key] < _M2MasterDataRepositoryLogic:GetInteger("GROWTH_STAT_CAP") then table.insert(eligible, key) end end
 			if #eligible > 0 then
 				local first = eligible[self:Roll(seed + 1, #eligible) + 1]
 				character.stats[first] += 1 character.ability += 1 room -= 1 table.insert(gained, first)
@@ -394,6 +364,7 @@ script M2LifecycleLogic extends Logic
 		character.growthPolicy = { kind = policyKind }
 		return { ok = true, code = "OK", character = character, gainedStats = gained }
 	end
+
 	@ExecSpace("ServerOnly")
 	method integer RetirementSlotIndex(string skillId)
 		if skillId == nil or string.sub(skillId, 1, 8) ~= "SK_SLOT_" then return 0 end
@@ -422,7 +393,8 @@ script M2LifecycleLogic extends Logic
 		state = self:NormalizeState(state)
 		if state.appliedOps[operationId] == true then return { ok = true, code = "OK", duplicate = true, level = state.facilities[facility] } end
 		if facility ~= "scout" and facility ~= "clinic" then return { ok = false, code = "FACILITY_INVALID" } end
-		if state.facilities[facility] >= 10 then return { ok = false, code = "FACILITY_MAX", level = 10 } end
+		local facilityMax = _M2MasterDataRepositoryLogic:Count(_M2MasterDataRepositoryLogic.LifecycleFacilities)
+		if state.facilities[facility] >= facilityMax then return { ok = false, code = "FACILITY_MAX", level = facilityMax } end
 		state.facilities[facility] += 1
 		state.appliedOps[operationId] = true
 		return { ok = true, code = "OK", duplicate = false, level = state.facilities[facility] }

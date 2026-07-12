@@ -147,7 +147,6 @@ script M2ManagementUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void Open()
-		_M2UIScreenCoordinatorLogic:OpenExclusive("MANAGEMENT")
 		self.ScreenRoot.Enable = true
 		self.StatusText.Text = "서버 데이터 확인 중"
 		if self.Bridge ~= nil then self.Bridge:RequestLoad("m2-ui-open-" .. _UtilLogic:NewGuid()) end
@@ -156,7 +155,7 @@ script M2ManagementUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void Close()
 		self.ScreenRoot.Enable = false
-		_M2NavigationUILogic:Open("HOME")
+		_M2UIScreenStateLogic:Navigate("OPEN_PRODUCT_HOME", "")
 	end
 
 	@ExecSpace("ClientOnly")
@@ -347,7 +346,7 @@ script M2ManagementUILogic extends Logic
 			for id, offer in pairs(character.pendingLevelUps.offersById) do
 				if id ~= "schemaVersion" and offer.state == "SKILL_CHOICE" then
 					self.ScreenRoot.Enable = false
-					_M2SkillChoiceUILogic:Open(self.SelectedCharacterId, id, offer.result.generalSkillId or "", offer.result.inheritedSkillId or "")
+					_M2UIScreenStateLogic:Navigate("OPEN_SKILL_CHOICE", _HttpService:JSONEncode({ characterId = self.SelectedCharacterId, offerId = id, generalSkillId = offer.result.generalSkillId or "", inheritedSkillId = offer.result.inheritedSkillId or "" }))
 					return
 				end
 				if id ~= "schemaVersion" and offer.state == "PENDING" then offerId = id end

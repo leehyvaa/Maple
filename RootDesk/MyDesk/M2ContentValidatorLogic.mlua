@@ -6,7 +6,11 @@ script M2ContentValidatorLogic extends Logic
 		M2EventData = 18, M2EventChoiceData = 22, M2AutoDirectiveData = 4,
 		M2SkillVisualData = 56, M2MonsterVisualData = 32, M2AvatarVisualData = 3,
 		M2EquipmentVisualData = 52, M2ContentLocaleKeys = 180, M2BalanceTargetData = 17,
-		M2MonetizationPolicyData = 5
+		M2MonetizationPolicyData = 5, M2RuntimeRuleData = 24, M2GrowthPolicyData = 5,
+		M2LifecycleFacilityData = 10, M2LifecycleJobData = 7, M2LevelGrowthData = 10, M2StarterRosterData = 3,
+		M2GrowthGradeData = 4, M2PotentialGrowthData = 6, M2SettlementRewardData = 2,
+		M2InventoryBootstrapData = 7, M2CombatSkillData = 5, M2CombatEffectData = 20, M2CombatEncounterData = 4, M2CombatFormulaData = 37,
+		M2PresentationAssetData = 11, M2DungeonCatalogData = 12
 	}
 
 	@ExecSpace("ServerOnly")
@@ -88,7 +92,11 @@ script M2ContentValidatorLogic extends Logic
 			local icon = equipment:GetCell(row, "iconImageRuid")
 			if equipmentIds[id] ~= true or not self:IsPlainRuid(plain) or icon ~= "thumbnail://" .. plain then return { ok = false, code = "EQUIPMENT_VISUAL_INVALID", id = id } end
 		end
-		return { ok = true, skill = skills:GetRowCount(), monster = monsters:GetRowCount(), avatar = avatars:GetRowCount(), equipment = equipment:GetRowCount() }
+		if not _M2PresentationAssetCatalogLogic:EnsureLoaded() or _M2PresentationAssetCatalogLogic:Count() ~= 11 then
+			return { ok = false, code = "PRESENTATION_ASSET_CATALOG_INVALID" }
+		end
+		return { ok = true, skill = skills:GetRowCount(), monster = monsters:GetRowCount(), avatar = avatars:GetRowCount(),
+			equipment = equipment:GetRowCount(), presentation = _M2PresentationAssetCatalogLogic:Count() }
 	end
 
 	@ExecSpace("ServerOnly")
@@ -122,6 +130,7 @@ script M2ContentValidatorLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table ValidateAll()
+		-- Validates content counts, references, and the centralized operational master repository.
 		local total = 0
 		for dataSetName, expected in pairs(self.ExpectedCounts) do
 			local dataSet = _DataService:GetTable(dataSetName)
@@ -142,6 +151,7 @@ script M2ContentValidatorLogic extends Logic
 		if not balance.ok then return balance end
 		local monetization = self:ValidateMonetizationPolicy()
 		if not monetization.ok then return monetization end
+		if not _M2MasterDataRepositoryLogic:EnsureLoaded() then return { ok = false, code = "MASTER_REPOSITORY_INVALID" } end
 		return { ok = true, code = "OK", total = total, localeKeys = locale.count, visual = visual, balanceTargets = balance.count, monetization = monetization.count }
 	end
 
@@ -163,6 +173,12 @@ script M2ContentValidatorLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method void OnBeginPlay()
+		-- Logic singleton registration order is not guaranteed; defer cross-Logic probes one tick.
+		_TimerService:SetTimerOnce(self.RunValidationSuite, 0.2)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void RunValidationSuite()
 		local result = self:ValidateAll()
 		if not result.ok then log_error("M2-PH10 CONTENT_FAILED code=" .. result.code .. " data=" .. tostring(result.dataSetName or result.id or result.key)) return end
 		local batch = self:RunExplorationBatch()

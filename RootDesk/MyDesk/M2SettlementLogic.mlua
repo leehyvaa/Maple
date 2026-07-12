@@ -6,14 +6,15 @@ script M2SettlementLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table BuildRewardCargo(table run)
 		-- Builds deterministic server-only loot from immutable Run facts.
-		local victory = run.winner == "PARTY"
-		local retainedBp = victory and 10000 or 2500
-		local quantity = 1 + (run.seed % 2)
+		local outcome = run.winner == "PARTY" and "PARTY" or "DEFEAT"
+		local reward = _M2MasterDataRepositoryLogic:GetSettlementReward(outcome)
+		if reward == nil then return { schemaVersion = 1, settlementRuleVersion = self.SettlementRuleVersion, cargoId = "cargo:" .. run.runId, gold = 0, expPerCharacter = 0, retainedBp = 0, items = { schemaVersion = 1 } } end
+		local quantity = reward.quantityBase + (run.seed % reward.quantityModulo)
 		local items = { schemaVersion = 1 }
-		if victory then items = { { templateId = "MAT_SLIME_GEL", quantity = quantity, kind = "MATERIAL" } } end
+		if reward.itemTemplateId ~= "" then items = { { templateId = reward.itemTemplateId, quantity = quantity, kind = reward.itemKind } } end
 		return { schemaVersion = 1, settlementRuleVersion = self.SettlementRuleVersion, cargoId = "cargo:" .. run.runId,
-			gold = math.floor(100 * retainedBp / 10000), expPerCharacter = math.floor(45 * retainedBp / 10000),
-			retainedBp = retainedBp, items = items }
+			gold = math.floor(reward.baseGold * reward.retainedBp / 10000), expPerCharacter = math.floor(reward.expPerCharacter * reward.retainedBp / 10000),
+			retainedBp = reward.retainedBp, items = items }
 	end
 
 	@ExecSpace("ServerOnly")
@@ -108,7 +109,7 @@ script M2SettlementLogic extends Logic
 				character.exp = (character.exp or 0) + settlement.cargo.expPerCharacter
 				character.pendingLevelUps = character.pendingLevelUps or { schemaVersion = 1, count = 0, offersById = { schemaVersion = 1 } }
 				local gained = 0
-				while character.level < 10 and character.exp >= self:RequiredExp(character.level) do
+				while character.level < _M2MasterDataRepositoryLogic:GetInteger("SETTLEMENT_MAX_LEVEL") and character.exp >= self:RequiredExp(character.level) do
 					character.exp -= self:RequiredExp(character.level)
 					character.level += 1
 					gained += 1
@@ -196,8 +197,10 @@ script M2SettlementLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method integer RequiredExp(integer level)
-		-- Returns the M2 level threshold.
-		return 100 + (level - 1) * 40
+		-- Returns the level threshold from the growth master.
+		if not _M2MasterDataRepositoryLogic:EnsureLoaded() then return 0 end
+		local row = _M2MasterDataRepositoryLogic.LevelGrowth[level]
+		return row ~= nil and row.requiredExp or 0
 	end
 
 	@ExecSpace("ServerOnly")

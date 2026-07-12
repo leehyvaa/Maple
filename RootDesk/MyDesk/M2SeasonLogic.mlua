@@ -3,10 +3,10 @@ script M2SeasonLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table BuildWeek(integer nowUtcMs)
-		local weekMs = 604800000
+		local weekMs = _M2MasterDataRepositoryLogic:GetInteger("SEASON_WEEK_MS")
 		local index = math.floor(nowUtcMs / weekMs)
 		return { weekId = "W" .. tostring(index), startsAtUtcMs = index * weekMs, endsAtUtcMs = (index + 1) * weekMs,
-			mutationId = "MUT_" .. tostring(index % 8) }
+			mutationId = "MUT_" .. tostring(index % _M2MasterDataRepositoryLogic:GetInteger("SEASON_MUTATION_COUNT")) }
 	end
 
 	@ExecSpace("ServerOnly")
@@ -49,11 +49,11 @@ script M2SeasonLogic extends Logic
 			local b = match.b ~= "BYE" and season.registrations[match.b] or nil
 			local winner = a
 			if b ~= nil and (b.power > a.power or (b.power == a.power and b.snapshotId < a.snapshotId)) then winner = b end
-			season.rankings[winner.snapshotId] = { snapshotId = winner.snapshotId, score = winner.power + 100, wins = 1 }
+			season.rankings[winner.snapshotId] = { snapshotId = winner.snapshotId, score = winner.power + _M2MasterDataRepositoryLogic:GetInteger("SEASON_WIN_BONUS"), wins = 1 }
 			local loser = b ~= nil and (winner.snapshotId == a.snapshotId and b or a) or nil
 			if loser ~= nil then season.rankings[loser.snapshotId] = { snapshotId = loser.snapshotId, score = loser.power, wins = 0 } end
 		end
-		local ranking = self:GetRanking(season, 100)
+		local ranking = self:GetRanking(season, _M2MasterDataRepositoryLogic:GetInteger("SEASON_RANK_LIMIT"))
 		for index, row in ipairs(ranking) do season.rankings[row.snapshotId].rank = index end
 		bracket.state = "COMPLETE"
 		season.bracket = bracket

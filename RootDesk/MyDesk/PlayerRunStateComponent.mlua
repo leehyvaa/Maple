@@ -15,13 +15,15 @@ script PlayerRunStateComponent extends Component
 	end
 
 	@ExecSpace("ServerOnly")
-	method table StartRun(string ownerProfileCode, integer expectedVersion, string clientActionId, any squadComponent, any characterData, any inventory, any pendingJobs)
+	method table StartRun(string ownerProfileCode, integer expectedVersion, string clientActionId, string dungeonId, any squadComponent, any characterData, any inventory, any pendingJobs)
 		        local data = self:GetData()
 		        if data == nil then return self:Failure("LOAD_NOT_READY", 0) end
 		        if data.version ~= expectedVersion then return self:Failure("VERSION_CONFLICT", data.version) end
 		        if data.lastActionId == clientActionId then return self:Success(data.run, data.version, false) end
 		        if data.state ~= "NONE" and data.state ~= "CLAIMED" then return self:Failure("STATE_INVALID", data.version) end
 		
+		        local dungeon = _M2DungeonCatalogLogic:GetDungeon(dungeonId)
+		        if dungeon == nil or not dungeon.enabled then return self:Failure("DUNGEON_INVALID", data.version) end
 		        local squadData = squadComponent:GetData()
 		        local activeSquad = nil
 		        for _, squad in ipairs(squadData.squads) do
@@ -55,11 +57,17 @@ script PlayerRunStateComponent extends Component
 		            rewardAmount = 0,
 		            winner = "PENDING",
 		            settlementId = "claim:" .. runId,
+		            dungeonId = dungeon.dungeonId,
+		            dungeonName = dungeon.displayName,
+		            dungeonGrade = dungeon.grade,
+		            dungeonTheme = dungeon.themeId,
+		            nodeMapId = dungeon.nodeMapId,
 		            memberIds = activeSquad.memberIds,
 		            combatantSnapshots = snapshots,
 		            combat = { status = "PENDING" },
-			manual = _M2ManualDungeonLogic:CreateRun(100000 + nextVersion, snapshots)
+		            manual = _M2ManualDungeonLogic:CreateRun(100000 + nextVersion, snapshots)
 		        }
+		        run.manual.currentNodeType = "START"
 		        data.state = run.state
 		        data.version = nextVersion
 		        data.lastActionId = clientActionId
@@ -92,7 +100,7 @@ script PlayerRunStateComponent extends Component
 		
 		        local replay = nil
 		        if targetNodeId == "N02" then
-		            replay = _M2HeadlessCombatLogic:RunBattle(data.run.combatantSnapshots, _M2HeadlessCombatLogic:BuildGoldenEncounter("NORMAL"), data.run.seed)
+		            replay = _M2HeadlessCombatLogic:RunBattle(data.run.combatantSnapshots, _M2MasterDataRepositoryLogic:BuildCombatEncounter("NORMAL"), data.run.seed)
 		            data.run.combat = {
 		                status = "COMPLETE",
 		                winner = replay.winner,
@@ -134,9 +142,16 @@ script PlayerRunStateComponent extends Component
 		
 		local applied = _M2ManualDungeonLogic:ApplyCommand(data.run.manual, data.run.manual.playerPartyId, command, argument)
 		if not applied.ok then return self:Failure(applied.code, data.version) end
+		if applied.stopReason == "NONE" then
+			applied = _M2ManualDungeonLogic:AdvanceUntilStop(data.run.manual, data.run.manual.playerPartyId, 1)
+		end
+		local playerParty = data.run.manual.parties[data.run.manual.playerPartyId]
+		local currentNode = _M2DungeonCatalogLogic.NodesById[playerParty.nodeId]
+		data.run.manual.currentNodeType = currentNode ~= nil and currentNode.nodeType or "UNKNOWN"
+		data.run.currentNodeId = playerParty.nodeId
 		local replay = nil
 		if applied.stopReason == "REPLAY" then
-			replay = _M2HeadlessCombatLogic:RunBattle(data.run.combatantSnapshots, _M2HeadlessCombatLogic:BuildGoldenEncounter("NORMAL"), data.run.seed + data.run.manual.turn)
+			replay = _M2HeadlessCombatLogic:RunBattle(data.run.combatantSnapshots, _M2MasterDataRepositoryLogic:BuildCombatEncounter("NORMAL"), data.run.seed + data.run.manual.turn)
 			data.run.combat = { status = "COMPLETE", winner = replay.winner, endTick = replay.endTick, rngDrawIndex = replay.rngDrawIndex }
 			data.run.winner = replay.winner
 		end
@@ -153,6 +168,7 @@ script PlayerRunStateComponent extends Component
 		self.PayloadJson = _HttpService:JSONEncode(data)
 		local result = self:Success(data.run, nextVersion, true)
 		result.manual = data.run.manual
+		result.stopReason = applied.stopReason
 		if replay ~= nil then result.replay = replay end
 		return result
 	end
@@ -169,7 +185,7 @@ script PlayerRunStateComponent extends Component
 		        local settlementId = data.run.settlementId
 		        if data.state == "CLAIMED" and resources.appliedOps[settlementId] == true then
 		            characterData:ClearRunLock(runId)
-		            if dbManager.SavedGeneration < dbManager.DataGeneration then
+		            if dbManager:IsAnyDomainDirty() then
 		                dbManager:SaveAllAndWait("CLAIM_RETRY")
 		            end
 		            local duplicate = self:Success(data.run, data.version, false)
@@ -194,7 +210,7 @@ script PlayerRunStateComponent extends Component
 		        self.PayloadJson = _HttpService:JSONEncode(data)
 		        characterData:ClearRunLock(runId)
 		
-		        dbManager:MarkDirty()
+		        dbManager:MarkDomainsDirty({ _M1FoundationCatalogLogic.ActiveRunKey, _M1FoundationCatalogLogic.ResourcesKey, _M1FoundationCatalogLogic.CharactersKey })
 		        local saveOk = dbManager:SaveAllAndWait("CLAIM")
 		        local result = self:Success(data.run, nextVersion, true)
 		        result.gold = resources.gold
@@ -222,7 +238,7 @@ script PlayerRunStateComponent extends Component
 		local settlementResult = _M2SettlementLogic:ResumeAll(data.run, resourceComponent, inventory, characterData, runHistory)
 		if not settlementResult.ok then
 			self.PayloadJson = _HttpService:JSONEncode(data)
-			dbManager:MarkDirty()
+			dbManager:MarkDomainsDirty({ _M1FoundationCatalogLogic.ActiveRunKey, _M1FoundationCatalogLogic.ResourcesKey, _M1FoundationCatalogLogic.InventoryKey, _M1FoundationCatalogLogic.CharactersKey, _M1FoundationCatalogLogic.RunHistoryKey })
 			dbManager:SaveAllAndWait("SETTLEMENT_BLOCKED")
 			local blocked = self:Failure(settlementResult.code, data.version)
 			blocked.settlement = settlementResult.settlement
@@ -239,7 +255,7 @@ script PlayerRunStateComponent extends Component
 		self.PayloadJson = _HttpService:JSONEncode(data)
 		characterData:ClearRunLock(runId)
 		
-		dbManager:MarkDirty()
+		dbManager:MarkDomainsDirty({ _M1FoundationCatalogLogic.ActiveRunKey, _M1FoundationCatalogLogic.ResourcesKey, _M1FoundationCatalogLogic.InventoryKey, _M1FoundationCatalogLogic.CharactersKey, _M1FoundationCatalogLogic.RunHistoryKey })
 		local saveOk = dbManager:SaveAllAndWait("SETTLEMENT_COMPLETE")
 		local result = self:Success(data.run, nextVersion, true)
 		result.gold = resourceComponent:GetData().gold
