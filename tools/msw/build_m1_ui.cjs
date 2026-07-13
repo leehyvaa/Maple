@@ -13,7 +13,9 @@ const R = {
   battleForest: "2d0a6f543b184cacbe0e127e1c2daed5",
   battleGround: "2b73e2c6c05143a192ea6d1a08966349",
 };
-const SLIME = { stand: "50faf654ee5d479cb2958edce9feaef0" };
+// Static frame RUIDs are intentional for SpriteGUIRenderer: the old direct
+// animationclip showed only a dark shadow layer in this UI replay canvas.
+const SLIME = { stand: "ae3e4f6af0cb44248e6160430f0fb6f7" };
 const BODY = "3cf4cb29ae344577b9eed37e531688a4";
 const LOOK = {
   guardian: { body: BODY, hair: "0cc2f40189c541e386db182b4cb81350", face: "081392f20552422eabfa0b1f932e329c", coat: "ccdf63054b0c4497a41cec2f9dcf6fe8", pants: "c7d62b453c3a429cbfb7214b6d93cf15", shoes: "8a67bb2ad02044f09b014e21b2949283", one: "a40025ecab024ecfbb61bdc3490ace7d" },
@@ -83,7 +85,7 @@ button("SafeArea/HomeScreen/SystemMenuButton", "운영 메뉴", { anchor: "botto
   rect_size: [430, 108], font_size: 31, image_ruid: R.button, bg_color: "#FFFFFF" });
 
 b.empty("SafeArea/SquadScreen", { anchor: "stretch", enable: false });
-title("SafeArea/SquadScreen", "원정대 편성");
+title("SafeArea/SquadScreen", "소대 캐릭터 편성");
 [
   ["Guardian", -480, "리온", "가디언", "HP 140  ·  공격 16", "전열을 지키는 검의 방패"],
   ["Scout", 0, "로빈", "스카우트", "HP 105  ·  공격 13", "먼 거리에서 화살을 연사"],
@@ -98,9 +100,9 @@ title("SafeArea/SquadScreen", "원정대 편성");
   text(p + "/Stats", stats, { anchor: "bottom-center", pos: [0, 55], rect_size: [350, 34], size: 21, color: "#4C5964" });
   text(p + "/Desc", desc, { anchor: "bottom-center", pos: [0, 24], rect_size: [360, 30], size: 19, color: "#6C7881" });
 });
-button("SafeArea/SquadScreen/SquadBackButton", "돌아가기", { anchor: "bottom-center", pos: [-245, 56],
+button("SafeArea/SquadScreen/SquadBackButton", "취소", { anchor: "bottom-center", pos: [-245, 56],
   rect_size: [300, 96], font_size: 29, image_ruid: R.cancel, bg_color: "#FFFFFF" });
-button("SafeArea/SquadScreen/SquadConfirmButton", "이 편성으로 출발", { anchor: "bottom-center", pos: [180, 56],
+button("SafeArea/SquadScreen/SquadConfirmButton", "이 편성 저장", { anchor: "bottom-center", pos: [180, 56],
   rect_size: [430, 96], font_size: 29, image_ruid: R.ok, bg_color: "#FFFFFF" });
 
 b.empty("SafeArea/NodeScreen", { anchor: "stretch", enable: false });
@@ -133,8 +135,12 @@ text("SafeArea/NodeScreen/BattlePanel/ReplayStatusText", "서버 판정 리플�
   color: "#244F3B", outline: true, outline_color: "#EFFFF2", outline_width: 2 });
 text("SafeArea/NodeScreen/BattlePanel/SkillText", "", { anchor: "top-center", pos: [0, -83],
   rect_size: [800, 48], size: 29, bold: true, color: "#7C42B5", outline: true, outline_color: "#FFFFFF", outline_width: 2 });
-b.sprite("SafeArea/NodeScreen/BattlePanel/Slime", { pos: [485, -290], pivot: [0.5, 0],
-  rect_size: [230, 180], image_ruid: SLIME.stand });
+b.sprite("SafeArea/NodeScreen/BattlePanel/Slime", { pos: [410, -290], pivot: [0.5, 0],
+  rect_size: [205, 170], image_ruid: SLIME.stand, color: "#FFFFFF", alpha: 1 });
+b.sprite("SafeArea/NodeScreen/BattlePanel/Monster2", { pos: [560, -290], pivot: [0.5, 0],
+  rect_size: [205, 170], image_ruid: SLIME.stand, color: "#FFFFFF", alpha: 1, enable: false });
+b.sprite("SafeArea/NodeScreen/BattlePanel/Monster3", { pos: [710, -290], pivot: [0.5, 0],
+  rect_size: [205, 170], image_ruid: SLIME.stand, color: "#FFFFFF", alpha: 1, enable: false });
 b.sprite("SafeArea/NodeScreen/BattlePanel/ArrowProjectile", { pos: [0, -210], rect_size: [96, 48],
   image_ruid: "81c583edfd514e0d9aa255b20c429097", enable: false });
 b.sprite("SafeArea/NodeScreen/BattlePanel/MagicProjectile", { pos: [0, -210], rect_size: [96, 96],
@@ -142,7 +148,15 @@ b.sprite("SafeArea/NodeScreen/BattlePanel/MagicProjectile", { pos: [0, -210], re
 hp("SafeArea/NodeScreen/BattlePanel/GuardianHP", -480, "#5CBCEB", 92);
 hp("SafeArea/NodeScreen/BattlePanel/ScoutHP", -160, "#72D77B", 92);
 hp("SafeArea/NodeScreen/BattlePanel/MageHP", 160, "#A982E6", 92);
-hp("SafeArea/NodeScreen/BattlePanel/SlimeHP", 480, "#F06C6C", 92);
+hp("SafeArea/NodeScreen/BattlePanel/SlimeHP", 410, "#F06C6C", 92);
+hp("SafeArea/NodeScreen/BattlePanel/Monster2HP", 560, "#F08A5D", 92);
+hp("SafeArea/NodeScreen/BattlePanel/Monster3HP", 710, "#E05D75", 92);
+text("SafeArea/NodeScreen/BattlePanel/Monster1Name", "몬스터", { pos: [410, -105], rect_size: [150, 34],
+  size: 19, bold: true, color: "#FFF5D8", outline: true, outline_color: "#4A2414", outline_width: 2 });
+text("SafeArea/NodeScreen/BattlePanel/Monster2Name", "", { pos: [560, -105], rect_size: [150, 34],
+  size: 19, bold: true, color: "#FFF5D8", outline: true, outline_color: "#4A2414", outline_width: 2, enable: false });
+text("SafeArea/NodeScreen/BattlePanel/Monster3Name", "", { pos: [710, -105], rect_size: [150, 34],
+  size: 19, bold: true, color: "#FFF5D8", outline: true, outline_color: "#4A2414", outline_width: 2, enable: false });
 text("SafeArea/NodeScreen/BattlePanel/DamageText", "", { pos: [0, 70], rect_size: [260, 80],
   size: 42, bold: true, color: "#FF4B4B", outline: true, outline_color: "#FFFFFF", outline_width: 3 });
 b.sprite("SafeArea/NodeScreen/BattlePanel/SkillEffect", { pos: [0, -15], rect_size: [320, 260],
@@ -187,7 +201,10 @@ b.write("ui/M1GameUI.ui", {
     NodeScreen: "SafeArea/NodeScreen", ResultScreen: "SafeArea/ResultScreen",
     RoutePanel: "SafeArea/NodeScreen/RoutePanel", BattlePanel: "SafeArea/NodeScreen/BattlePanel",
     Backdrop: "Backdrop", BackdropForest: "Backdrop/Forest",
-    BattleSceneBackdrop: "SafeArea/NodeScreen/BattlePanel/Forest", MainWindow: "MainWindow",
+    BattleSceneBackdrop: "SafeArea/NodeScreen/BattlePanel/Forest",
+    BattleSky: "SafeArea/NodeScreen/BattlePanel/Sky",
+    BattleGround: "SafeArea/NodeScreen/BattlePanel/Ground",
+    MainWindow: "MainWindow",
     NodeHeader: "SafeArea/NodeScreen/Header",
     AvatarStage: "AvatarStage", GuardianAvatar: "AvatarStage/GuardianAvatar",
     ScoutAvatar: "AvatarStage/ScoutAvatar", MageAvatar: "AvatarStage/MageAvatar",
@@ -195,6 +212,8 @@ b.write("ui/M1GameUI.ui", {
     ScoutPortrait: "SafeArea/HomeScreen/ScoutCard/Avatar",
     MagePortrait: "SafeArea/HomeScreen/MageCard/Avatar",
     SlimeEntity: "SafeArea/NodeScreen/BattlePanel/Slime",
+    Monster2Entity: "SafeArea/NodeScreen/BattlePanel/Monster2",
+    Monster3Entity: "SafeArea/NodeScreen/BattlePanel/Monster3",
     SkillEffectEntity: "SafeArea/NodeScreen/BattlePanel/SkillEffect",
     ArrowProjectileEntity: "SafeArea/NodeScreen/BattlePanel/ArrowProjectile",
     MagicProjectileEntity: "SafeArea/NodeScreen/BattlePanel/MagicProjectile",
@@ -205,10 +224,17 @@ b.write("ui/M1GameUI.ui", {
     ScoutHPFill: "SafeArea/NodeScreen/BattlePanel/ScoutHP/Fill",
     MageHPFill: "SafeArea/NodeScreen/BattlePanel/MageHP/Fill",
     SlimeHPFill: "SafeArea/NodeScreen/BattlePanel/SlimeHP/Fill",
+    Monster2HPFill: "SafeArea/NodeScreen/BattlePanel/Monster2HP/Fill",
+    Monster3HPFill: "SafeArea/NodeScreen/BattlePanel/Monster3HP/Fill",
     GuardianHP: "SafeArea/NodeScreen/BattlePanel/GuardianHP",
     ScoutHP: "SafeArea/NodeScreen/BattlePanel/ScoutHP",
     MageHP: "SafeArea/NodeScreen/BattlePanel/MageHP",
     SlimeHP: "SafeArea/NodeScreen/BattlePanel/SlimeHP",
+    Monster2HP: "SafeArea/NodeScreen/BattlePanel/Monster2HP",
+    Monster3HP: "SafeArea/NodeScreen/BattlePanel/Monster3HP",
+    Monster1Name: "SafeArea/NodeScreen/BattlePanel/Monster1Name",
+    Monster2Name: "SafeArea/NodeScreen/BattlePanel/Monster2Name",
+    Monster3Name: "SafeArea/NodeScreen/BattlePanel/Monster3Name",
     LoadingOverlay: "LoadingOverlay", ErrorOverlay: "ErrorOverlay", SubmittingOverlay: "SubmittingOverlay",
     HomeStartButton: "SafeArea/HomeScreen/HomeStartButton",
     SystemMenuButton: "SafeArea/HomeScreen/SystemMenuButton",

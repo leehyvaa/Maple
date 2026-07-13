@@ -66,7 +66,7 @@ script GameRequestBridgeComponent extends Component
 	end
 
 	@ExecSpace("Server")
-	method void RequestSetSquad(string firstCharacterId, string secondCharacterId, string thirdCharacterId, integer expectedVersion, string clientActionId)
+	method void RequestSetSquad(string squadId, string firstCharacterId, string secondCharacterId, string thirdCharacterId, integer expectedVersion, string clientActionId)
 		        local userId = senderUserId
 		        local authCode = self:ValidateCaller(userId, clientActionId, true)
 		        if authCode ~= "OK" then
@@ -76,6 +76,7 @@ script GameRequestBridgeComponent extends Component
 		
 		        local squads = self.Entity:GetComponent("script.SquadDataComponent")
 		        local result = squads:SetM1Squad(
+		            squadId,
 		            firstCharacterId,
 		            secondCharacterId,
 		            thirdCharacterId,
@@ -84,7 +85,10 @@ script GameRequestBridgeComponent extends Component
 		            self.Entity:GetComponent("script.CharacterDataComponent"),
 		            self.Entity:GetComponent("script.PendingJobComponent"))
 		        local manager = self.Entity:GetComponent("script.PlayerDBManagerComponent")
-		        if result.ok and result.mutated then manager:MarkDomainDirty(_M1FoundationCatalogLogic.SquadsKey) end
+		        if result.ok and result.mutated then
+		            manager:MarkDomainDirty(_M1FoundationCatalogLogic.SquadsKey)
+		            manager:SaveDirtyAndWait("SQUAD_UPDATE")
+		        end
 		        local payloadJson = ""
 		        if result.ok then payloadJson = manager:BuildClientSnapshotJson() end
 		        log("M1-PH1 RPC_RESULT operation=SetSquad code=" .. result.code .. " mutated=" .. tostring(result.mutated))
@@ -147,7 +151,7 @@ script GameRequestBridgeComponent extends Component
 	end
 
 	@ExecSpace("Server")
-	method void RequestStartRun(integer expectedVersion, string clientActionId, string requestContext, string dungeonId)
+	method void RequestStartRun(integer expectedVersion, string clientActionId, string requestContext, string dungeonId, string squadId)
 		        -- Starts a run and tags the result with its owning presentation flow.
 		        local userId = senderUserId
 		        self.LastRequestContext = requestContext
@@ -168,6 +172,7 @@ script GameRequestBridgeComponent extends Component
 		            expectedVersion,
 		            clientActionId,
 		            dungeonId,
+		            squadId,
 		            self.Entity:GetComponent("script.SquadDataComponent"),
 		            self.Entity:GetComponent("script.CharacterDataComponent"),
 		            self.Entity:GetComponent("script.PlayerInventoryComponent"),
@@ -259,29 +264,39 @@ script GameRequestBridgeComponent extends Component
 	end
 
 	@ExecSpace("Server")
-	method void RequestStartAutoExploration(string dungeonId, string directive, string clientActionId)
+	method void RequestStartAutoExploration(string squadId, string dungeonId, string directive, string clientActionId)
 		local userId = senderUserId
 		local authCode = self:ValidateCaller(userId, clientActionId, true)
 		if authCode ~= "OK" then self:ReceiveM1Result("StartAuto", false, authCode, "", "", 0, userId) return end
 		self:SendApplicationResult("StartAuto", _M2JobApplicationLogic:StartAutoExploration(
-			self.Entity, dungeonId, directive, clientActionId), userId)
+			self.Entity, squadId, dungeonId, directive, clientActionId), userId)
 	end
 
 	@ExecSpace("Server")
-	method void RequestGetAutoExploration(string requestId)
+	method void RequestGetAutoExploration(string squadId, string requestId)
 		local userId = senderUserId
 		local authCode = self:ValidateCaller(userId, requestId, true)
 		if authCode ~= "OK" then self:ReceiveM1Result("GetAuto", false, authCode, "", "", 0, userId) return end
-		self:SendApplicationResult("GetAuto", _M2JobApplicationLogic:GetAutoExploration(self.Entity), userId)
+		self:SendApplicationResult("GetAuto", _M2JobApplicationLogic:GetAutoExploration(self.Entity, squadId), userId)
 	end
 
 	@ExecSpace("Server")
-	method void RequestClaimAutoExploration(string jobId, string clientActionId)
+	method void RequestClaimAutoExploration(string squadId, string jobId, string clientActionId)
 		local userId = senderUserId
 		local authCode = self:ValidateCaller(userId, clientActionId, true)
 		if authCode ~= "OK" then self:ReceiveM1Result("ClaimAuto", false, authCode, "", "", 0, userId) return end
 		self:SendApplicationResult("ClaimAuto", _M2JobApplicationLogic:ClaimAutoExploration(
-			self.Entity, jobId, clientActionId), userId)
+			self.Entity, squadId, jobId, clientActionId), userId)
+	end
+
+	@ExecSpace("Server")
+	method void RequestCancelAutoExploration(string squadId, string jobId, string clientActionId)
+		-- Cancels an unsettled auto exploration through the application boundary.
+		local userId = senderUserId
+		local authCode = self:ValidateCaller(userId, clientActionId, true)
+		if authCode ~= "OK" then self:ReceiveM1Result("CancelAuto", false, authCode, "", "", 0, userId) return end
+		self:SendApplicationResult("CancelAuto", _M2JobApplicationLogic:CancelAutoExploration(
+			self.Entity, squadId, jobId, clientActionId), userId)
 	end
 
 	@ExecSpace("Server")
@@ -596,7 +611,7 @@ script GameRequestBridgeComponent extends Component
 		            if self.AutoProbeInProgress then
 		                local snapshot = _HttpService:JSONDecode(payloadJson)
 		                self.LastRequestContext = "PROBE"
-		                self:RequestStartRun(snapshot.activeRun.version, "start-" .. _UtilLogic:NewGuid(), "PROBE", "DUN_LOW_FOREST")
+		                self:RequestStartRun(snapshot.activeRun.version, "start-" .. _UtilLogic:NewGuid(), "PROBE", "DUN_LOW_FOREST", snapshot.activeSquadId)
 		            end
 		            return
 		        end

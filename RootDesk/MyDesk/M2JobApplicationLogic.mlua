@@ -26,10 +26,10 @@ script M2JobApplicationLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method table StartAutoExploration(Entity owner, string dungeonId, string directive, string clientActionId)
+	method table StartAutoExploration(Entity owner, string squadId, string dungeonId, string directive, string clientActionId)
 		-- Executes the auto-exploration dispatch use case and commits its dirty domain.
 		local pending = owner:GetComponent("script.PendingJobComponent")
-		local result = pending:StartAutoExploration(dungeonId, directive, clientActionId,
+		local result = pending:StartAutoExploration(squadId, dungeonId, directive, clientActionId,
 			owner:GetComponent("script.SquadDataComponent"), owner:GetComponent("script.CharacterDataComponent"),
 			owner:GetComponent("script.PlayerInventoryComponent"))
 		local manager = owner:GetComponent("script.PlayerDBManagerComponent")
@@ -38,16 +38,16 @@ script M2JobApplicationLogic extends Logic
 			manager:SaveAllAndWait("AUTO_DISPATCH")
 		end
 		local payloadJson = result.job ~= nil and _HttpService:JSONEncode({ job = result.job }) or ""
-		log("M2-APP JOB_START dungeon=" .. dungeonId .. " directive=" .. directive .. " code=" .. result.code)
+		log("M2-APP JOB_START squad=" .. squadId .. " dungeon=" .. dungeonId .. " directive=" .. directive .. " code=" .. result.code)
 		return self:Result(result, payloadJson, result.job ~= nil and result.job.version or 0)
 	end
 
 	@ExecSpace("ServerOnly")
-	method table GetAutoExploration(Entity owner)
+	method table GetAutoExploration(Entity owner, string squadId)
 		-- Materializes lazy auto-exploration completion and persists the transition once.
 		local nowUtcMs = DateTime.UtcNow.Elapsed
 		local pending = owner:GetComponent("script.PendingJobComponent")
-		local result = pending:GetAutoExploration(nowUtcMs)
+		local result = pending:GetAutoExploration(squadId, nowUtcMs)
 		local manager = owner:GetComponent("script.PlayerDBManagerComponent")
 		if result.ok and result.mutated then
 			manager:MarkDomainDirty(_M1FoundationCatalogLogic.PendingJobsKey)
@@ -58,10 +58,10 @@ script M2JobApplicationLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method table ClaimAutoExploration(Entity owner, string jobId, string clientActionId)
+	method table ClaimAutoExploration(Entity owner, string squadId, string jobId, string clientActionId)
 		-- Settles an auto-exploration job as one application transaction.
 		local pending = owner:GetComponent("script.PendingJobComponent")
-		local result = pending:ClaimAutoExploration(jobId, clientActionId,
+		local result = pending:ClaimAutoExploration(squadId, jobId, clientActionId,
 			owner:GetComponent("script.PlayerResourceComponent"), owner:GetComponent("script.PlayerInventoryComponent"),
 			owner:GetComponent("script.CharacterDataComponent"), owner:GetComponent("script.RunHistoryComponent"))
 		local manager = owner:GetComponent("script.PlayerDBManagerComponent")
@@ -74,6 +74,22 @@ script M2JobApplicationLogic extends Logic
 		local payloadJson = result.job ~= nil and _HttpService:JSONEncode({ job = result.job }) or ""
 		log("M2-APP JOB_CLAIM job=" .. jobId .. " code=" .. result.code)
 		return self:Result(result, payloadJson, result.job ~= nil and result.job.version or 0)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table CancelAutoExploration(Entity owner, string squadId, string jobId, string clientActionId)
+		-- Deletes one unsettled auto-exploration job and persists the released character availability immediately.
+		local manager = owner:GetComponent("script.PlayerDBManagerComponent")
+		local result = owner:GetComponent("script.PendingJobComponent"):CancelAutoExploration(
+			squadId, jobId, clientActionId)
+		if result.ok and result.mutated then
+			manager:MarkDomainDirty(_M1FoundationCatalogLogic.PendingJobsKey)
+			result.saveOk = manager:SaveAllAndWait("AUTO_CANCEL")
+		end
+		local payloadJson = _HttpService:JSONEncode({ job = result.job, saveOk = result.saveOk == true })
+		log("M2-APP JOB_CANCEL squad=" .. squadId .. " job=" .. jobId .. " code=" .. result.code
+			.. " saveOk=" .. tostring(result.saveOk == true))
+		return self:Result(result, payloadJson, 0)
 	end
 
 	@ExecSpace("ServerOnly")

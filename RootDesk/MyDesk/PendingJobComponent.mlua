@@ -26,6 +26,38 @@ script PendingJobComponent extends Component
 	end
 
 	@ExecSpace("ServerOnly")
+	method string AutoJobKey(string squadId)
+		return "AUTO:" .. squadId
+	end
+
+	@ExecSpace("ServerOnly")
+	method table MigrateToCurrent()
+		local data = self:GetData()
+		if data == nil then return { ok = false, changed = false } end
+		data.jobs = data.jobs or { schemaVersion = 1 }
+		local changed = false
+		if data.jobs.AUTO ~= nil then
+			local legacy = data.jobs.AUTO
+			local squadId = legacy.snapshot ~= nil and legacy.snapshot.squadId or "squad-m1-default"
+			data.jobs[self:AutoJobKey(squadId)] = legacy
+			data.jobs.AUTO = nil
+			changed = true
+		end
+		if changed then
+			data.dataVersion = (data.dataVersion or 1) + 1
+			self.PayloadJson = _HttpService:JSONEncode(data)
+			log("M2-DATA AUTO_JOB_MIGRATED scope=per-squad")
+		end
+		return { ok = true, changed = changed }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GetAutoJobFromData(table data, string squadId)
+		if data == nil or data.jobs == nil then return nil end
+		return data.jobs[self:AutoJobKey(squadId)]
+	end
+
+	@ExecSpace("ServerOnly")
 	method boolean HasActiveJobForCharacter(string characterId)
 		local data = self:GetData()
 		if data == nil or data.jobs == nil then return false end
@@ -42,21 +74,23 @@ script PendingJobComponent extends Component
 	end
 
 	@ExecSpace("ServerOnly")
-	method table StartAutoExploration(string dungeonId, string directive, string clientActionId, any squadComponent, any characterData, any inventory)
+	method table StartAutoExploration(string squadId, string dungeonId, string directive, string clientActionId, any squadComponent, any characterData, any inventory)
 		local data = self:GetData()
 		if data == nil then return { ok = false, code = "LOAD_NOT_READY", mutated = false } end
 		if _M2AutoExplorationLogic:GetDirectiveCatalog()[directive] == nil then return { ok = false, code = "DIRECTIVE_INVALID", mutated = false } end
 		local dungeon = _M2DungeonCatalogLogic:GetDungeon(dungeonId)
 		if dungeon == nil or not dungeon.enabled then return { ok = false, code = "DUNGEON_INVALID", mutated = false } end
-		if data.appliedOps.entries[clientActionId] == true then return { ok = true, code = "OK", mutated = false, job = data.jobs.AUTO } end
-		local old = data.jobs.AUTO
+		local jobKey = self:AutoJobKey(squadId)
+		if data.appliedOps.entries[clientActionId] == true then return { ok = true, code = "OK", mutated = false, job = data.jobs[jobKey] } end
+		local old = data.jobs[jobKey]
 		if old ~= nil and (old.state == "DISPATCHED" or old.state == "CLAIMABLE" or old.state == "SIMULATING") then return { ok = false, code = "AUTO_JOB_ACTIVE", mutated = false } end
 		local squadData = squadComponent:GetData()
 		local active = nil
-		for _, squad in ipairs(squadData.squads) do if squad.squadId == squadData.activeSquadId then active = squad break end end
-		if active == nil or #active.memberIds ~= 3 then return { ok = false, code = "SQUAD_INVALID", mutated = false } end
+		for _, squad in ipairs(squadData.squads) do if squad.squadId == squadId then active = squad break end end
+		local activeMemberIds = active ~= nil and active.memberIds or nil
+		if activeMemberIds == nil or #activeMemberIds ~= 3 then return { ok = false, code = "SQUAD_INVALID", mutated = false } end
 		local snapshots = {}
-		for _, characterId in ipairs(active.memberIds) do
+		for _, characterId in ipairs(activeMemberIds) do
 			local eligibility = characterData:GetEligibility(characterId, self)
 			if not eligibility.ok then return { ok = false, code = eligibility.code, mutated = false } end
 			local snapshot = characterData:BuildCombatantSnapshot(characterId, inventory)
@@ -71,9 +105,9 @@ script PendingJobComponent extends Component
 			dungeonTheme = dungeon.themeId, nodeMapId = dungeon.nodeMapId,
 			directive = directive, rewardMode = "STANDARD", seed = 200000 + (nowUtcMs % 100000),
 			startedAtUtcMs = nowUtcMs, completeAtUtcMs = nowUtcMs + boundedDuration, version = 1,
-			snapshot = { schemaVersion = 1, squadId = active.squadId, memberIds = active.memberIds, combatants = snapshots },
+			snapshot = { schemaVersion = 1, squadId = active.squadId, memberIds = activeMemberIds, combatants = snapshots },
 			transitionTrace = { { state = "DISPATCHED", atUtcMs = nowUtcMs } }, result = { status = "PENDING" } }
-		data.jobs.AUTO = job
+		data.jobs[jobKey] = job
 		data.appliedOps.entries[clientActionId] = true
 		data.dataVersion += 1
 		self.PayloadJson = _HttpService:JSONEncode(data)
@@ -81,10 +115,10 @@ script PendingJobComponent extends Component
 	end
 
 	@ExecSpace("ServerOnly")
-	method table RefreshAutoExploration(string jobId, integer nowUtcMs)
+	method table RefreshAutoExploration(string squadId, string jobId, integer nowUtcMs)
 		local data = self:GetData()
 		if data == nil then return { ok = false, code = "LOAD_NOT_READY", mutated = false } end
-		local job = data.jobs.AUTO
+		local job = self:GetAutoJobFromData(data, squadId)
 		if job == nil or job.jobId ~= jobId then return { ok = false, code = "JOB_NOT_FOUND", mutated = false } end
 		local mutated = false
 		if job.state == "DISPATCHED" and nowUtcMs >= job.completeAtUtcMs then
@@ -99,11 +133,38 @@ script PendingJobComponent extends Component
 	end
 
 	@ExecSpace("ServerOnly")
-	method table ClaimAutoExploration(string jobId, string clientActionId, any resources, any inventory, any characters, any history)
-		local refreshed = self:RefreshAutoExploration(jobId, DateTime.UtcNow.Elapsed)
+	method table CancelAutoExploration(string squadId, string jobId, string clientActionId)
+		-- Removes an unsettled auto exploration without rewards, history, or residual character locks.
+		local data = self:GetData()
+		local cleared = { state = "NONE", jobId = "", squadId = squadId, completeAtUtcMs = 0 }
+		if data == nil then return { ok = false, code = "LOAD_NOT_READY", mutated = false, job = cleared } end
+		if data.appliedOps.entries[clientActionId] == true then
+			return { ok = true, code = "OK", mutated = false, duplicate = true, job = cleared }
+		end
+		local jobKey = self:AutoJobKey(squadId)
+		local job = data.jobs[jobKey]
+		if job == nil then
+			data.appliedOps.entries[clientActionId] = true
+			data.dataVersion += 1
+			self.PayloadJson = _HttpService:JSONEncode(data)
+			return { ok = true, code = "OK", mutated = true, duplicate = true, job = cleared }
+		end
+		if job.jobId ~= jobId then return { ok = false, code = "AUTO_JOB_CHANGED", mutated = false, job = job } end
+		if job.state == "SETTLEMENT" then return { ok = false, code = "AUTO_JOB_SETTLED", mutated = false, job = job } end
+		if job.state == "SIMULATING" then return { ok = false, code = "AUTO_JOB_BUSY", mutated = false, job = job } end
+		data.jobs[jobKey] = nil
+		data.appliedOps.entries[clientActionId] = true
+		data.dataVersion += 1
+		self.PayloadJson = _HttpService:JSONEncode(data)
+		return { ok = true, code = "OK", mutated = true, duplicate = false, job = cleared }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ClaimAutoExploration(string squadId, string jobId, string clientActionId, any resources, any inventory, any characters, any history)
+		local refreshed = self:RefreshAutoExploration(squadId, jobId, DateTime.UtcNow.Elapsed)
 		if not refreshed.ok then return refreshed end
 		local data = self:GetData()
-		local job = data.jobs.AUTO
+		local job = self:GetAutoJobFromData(data, squadId)
 		if data.appliedOps.entries[clientActionId] == true or job.state == "SETTLEMENT" then return { ok = true, code = "OK", mutated = false, duplicate = true, job = job } end
 		if job.state ~= "CLAIMABLE" then return { ok = false, code = "JOB_NOT_READY", mutated = false, job = job } end
 		job.state = "SIMULATING"
@@ -128,12 +189,12 @@ script PendingJobComponent extends Component
 	end
 
 	@ExecSpace("ServerOnly")
-	method table GetAutoExploration(integer nowUtcMs)
+	method table GetAutoExploration(string squadId, integer nowUtcMs)
 		local data = self:GetData()
 		if data == nil then return { ok = false, code = "LOAD_NOT_READY", mutated = false } end
-		local job = data.jobs.AUTO
-		if job == nil then return { ok = true, code = "OK", mutated = false, job = { state = "NONE", jobId = "", completeAtUtcMs = 0 } } end
-		return self:RefreshAutoExploration(job.jobId, nowUtcMs)
+		local job = self:GetAutoJobFromData(data, squadId)
+		if job == nil then return { ok = true, code = "OK", mutated = false, job = { state = "NONE", jobId = "", squadId = squadId, completeAtUtcMs = 0 } } end
+		return self:RefreshAutoExploration(squadId, job.jobId, nowUtcMs)
 	end
 
 	@ExecSpace("ServerOnly")

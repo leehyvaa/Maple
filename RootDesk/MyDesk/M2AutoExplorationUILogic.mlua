@@ -1,47 +1,49 @@
 @Logic
 script M2AutoExplorationUILogic extends Logic
 
-	property Entity ScreenRoot = "0a467515-6ea8-4a76-9ef9-1f3324c487bc"
+	property Entity ScreenRoot = "d840e820-dd89-44c1-b4b4-0525329307f3"
 
-	property Entity DispatchPanel = "4fdb7bd9-1005-4550-930a-ecf7eaffd932"
+	property Entity DispatchPanel = "9bf20de7-47b2-43d8-a2cc-de2dc00a90b7"
 
-	property Entity WaitingPanel = "dfe226c8-e462-48dd-abb6-a2c148e23337"
+	property Entity WaitingPanel = "01573baf-3c75-45af-95f3-719c694d28ad"
 
-	property Entity CompletePanel = "19565e8c-1344-44cf-85b0-0b4100e241d9"
+	property Entity CompletePanel = "4c84dcaf-4f53-42c1-8643-dc57098d8046"
 
-	property Entity ReplayPanel = "b71df737-6b69-4bc3-b63c-098d4fd0f8a0"
+	property Entity ReplayPanel = "b45b9266-5d2f-4101-89d3-08283cf26865"
 
-	property ButtonComponent OpenButton = "149cba06-0bae-4023-95b9-9515a67d24de"
+	property ButtonComponent OpenButton = "01ee8452-9c03-4e3e-b14a-ee3caeb7e1db"
 
-	property ButtonComponent CloseButton = "b3ca2732-f8c7-43f0-ac63-5933ee387f55"
+	property ButtonComponent CloseButton = "c9d9f456-e4c1-4cc3-8a46-4ea88d054c75"
 
-	property ButtonComponent SafeButton = "b93fcb05-260d-41c9-b16c-fccdb09c934a"
+	property ButtonComponent SafeButton = "0eb02826-1dbf-4044-a936-f4f96ada95ec"
 
-	property ButtonComponent FastButton = "b4f7dc21-10c3-4bb7-bbcd-5c3d5055161d"
+	property ButtonComponent FastButton = "3274e7b3-392a-481c-89cd-a86b70181ec3"
 
-	property ButtonComponent TreasureButton = "a13a9862-0ad8-4286-a67d-9825552a7f02"
+	property ButtonComponent TreasureButton = "305584d4-de4d-4216-b071-0be269063a4e"
 
-	property ButtonComponent BossButton = "a94b200f-1f4d-4d29-8d85-341ab9254c03"
+	property ButtonComponent BossButton = "3717a7cc-0b4b-464c-a58d-999093a383ea"
 
-	property ButtonComponent DispatchButton = "f6acef26-3a7f-4fdc-950c-95b4a6de0b37"
+	property ButtonComponent DispatchButton = "c13eff84-26a1-4f96-a5b7-a08fd2e8abfe"
 
-	property ButtonComponent RefreshButton = "c02c2689-5d3a-42e2-9635-75170c6b66b4"
+	property ButtonComponent RefreshButton = "9b1e4eb0-9bab-4a73-a435-f5b8e38cb271"
 
-	property ButtonComponent ClaimButton = "24982ec7-6fd1-48b9-bb49-b159959174dc"
+	property ButtonComponent ClaimButton = "eb5ea0aa-1e15-4679-95f3-e83be3cfe4ac"
 
-	property ButtonComponent ReturnButton = "1bffad30-ca3c-49c0-9dd3-1a99fc4d9fe6"
+	property ButtonComponent CancelButton = "83b850ab-5a68-4da0-92dd-e2ce4201229b"
 
-	property ButtonComponent ReplayNextButton = "001bb281-0be0-4ba7-9a2f-1e591ba786aa"
+	property ButtonComponent ReturnButton = "2444bdf3-d16a-4166-a390-feb32921ff7f"
 
-	property ButtonComponent ReplaySkipButton = "d3af756f-17a1-42c6-bd66-a1cf25d27eb5"
+	property ButtonComponent ReplayNextButton = "e061f31b-9d98-4135-b868-415ebab85f72"
 
-	property TextGUIRendererComponent DirectiveText = "76431087-2c3a-4a0b-ab03-acdd582575dd"
+	property ButtonComponent ReplaySkipButton = "16a2da87-7cce-42d2-b312-fcc412fff6d4"
 
-	property TextGUIRendererComponent WaitingText = "c5485af0-d3cf-4f52-aabc-381eb051e975"
+	property TextGUIRendererComponent DirectiveText = "891dbd01-90b4-4514-9bd0-857df2199ae7"
 
-	property TextGUIRendererComponent CompleteText = "742e0da0-8d64-4fe9-abeb-7bdb9bda7186"
+	property TextGUIRendererComponent WaitingText = "c8930476-deab-4915-a818-ee619cdf4e6d"
 
-	property TextGUIRendererComponent ReplayText = "8a1fc54f-296a-4ea9-8740-b5d3a954ca22"
+	property TextGUIRendererComponent CompleteText = "6ebed6f0-037d-4624-9a39-e83cd2858b36"
+
+	property TextGUIRendererComponent ReplayText = "e7aead45-c7d2-4ad8-9dcd-43845d7ca662"
 
 	property string SelectedDirective = "SAFE"
 
@@ -56,6 +58,8 @@ script M2AutoExplorationUILogic extends Logic
 	property string SelectedDungeonId = "DUN_LOW_FOREST"
 
 	property string SelectedDungeonName = "초록 이끼 숲"
+
+	property string SelectedSquadId = "squad-m1-default"
 
 	property any ReplayTrace = nil
 
@@ -77,6 +81,7 @@ script M2AutoExplorationUILogic extends Logic
 		self.Handlers.dispatch = self.DispatchButton.Entity:ConnectEvent(ButtonClickEvent, self.Dispatch)
 		self.Handlers.refresh = self.RefreshButton.Entity:ConnectEvent(ButtonClickEvent, self.Refresh)
 		self.Handlers.claim = self.ClaimButton.Entity:ConnectEvent(ButtonClickEvent, self.Claim)
+		self.Handlers.cancel = self.CancelButton.Entity:ConnectEvent(ButtonClickEvent, self.Cancel)
 		self.Handlers.returnToSquad = self.ReturnButton.Entity:ConnectEvent(ButtonClickEvent, self.ReturnToSquad)
 		self.Handlers.replayNext = self.ReplayNextButton.Entity:ConnectEvent(ButtonClickEvent, self.ReplayNext)
 		self.Handlers.replaySkip = self.ReplaySkipButton.Entity:ConnectEvent(ButtonClickEvent, self.ReplaySkip)
@@ -97,6 +102,7 @@ script M2AutoExplorationUILogic extends Logic
 			local selection = _HttpService:JSONDecode(payloadJson)
 			self.SelectedDungeonId = selection.dungeonId or self.SelectedDungeonId
 			self.SelectedDungeonName = selection.dungeonName or self.SelectedDungeonName
+			self.SelectedSquadId = selection.squadId or self.SelectedSquadId
 		end
 		self.ScreenRoot.Enable = true
 		self.DirectiveText.Text = self.SelectedDungeonName .. " · 선택 지침: " .. self.SelectedDirective
@@ -106,7 +112,7 @@ script M2AutoExplorationUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void Close()
 		self.ScreenRoot.Enable = false
-		_M2UIScreenStateLogic:Navigate("OPEN_PRODUCT_HOME", "")
+		_M2UIScreenStateLogic:Navigate("OPEN_DUNGEON_EXPEDITION", "")
 	end
 
 	@ExecSpace("ClientOnly")
@@ -119,21 +125,30 @@ script M2AutoExplorationUILogic extends Logic
 	method void Dispatch()
 		local bridge = self:GetBridge()
 		if bridge == nil then return end
-		bridge:RequestStartAutoExploration(self.SelectedDungeonId, self.SelectedDirective, "auto-start-" .. _UtilLogic:NewGuid())
+		bridge:RequestStartAutoExploration(self.SelectedSquadId, self.SelectedDungeonId, self.SelectedDirective, "auto-start-" .. _UtilLogic:NewGuid())
 		self.DirectiveText.Text = "파견 요청 중..."
 	end
 
 	@ExecSpace("ClientOnly")
 	method void Refresh()
 		local bridge = self:GetBridge()
-		if bridge ~= nil then bridge:RequestGetAutoExploration("auto-get-" .. _UtilLogic:NewGuid()) end
+		if bridge ~= nil then bridge:RequestGetAutoExploration(self.SelectedSquadId, "auto-get-" .. _UtilLogic:NewGuid()) end
 	end
 
 	@ExecSpace("ClientOnly")
 	method void Claim()
 		if self.Job == nil or self.Job.jobId == "" then return end
-		self:GetBridge():RequestClaimAutoExploration(self.Job.jobId, "auto-claim-" .. _UtilLogic:NewGuid())
+		self:GetBridge():RequestClaimAutoExploration(self.SelectedSquadId, self.Job.jobId, "auto-claim-" .. _UtilLogic:NewGuid())
 		self.WaitingText.Text = "서버에서 탐험을 시뮬레이션하고 정산하는 중..."
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Cancel()
+		-- Cancels the current auto exploration without settlement or rewards.
+		if self.Job == nil or self.Job.jobId == "" then return end
+		self:GetBridge():RequestCancelAutoExploration(
+			self.SelectedSquadId, self.Job.jobId, "auto-cancel-" .. _UtilLogic:NewGuid())
+		self.WaitingText.Text = "자동 탐험을 취소하는 중..."
 	end
 
 	@ExecSpace("ClientOnly")
@@ -142,10 +157,24 @@ script M2AutoExplorationUILogic extends Logic
 		if self.ReplayActive then self:UpdateReplay() end
 		if bridge == nil or bridge.ResultSequence == self.SeenSequence then self:UpdateCountdown() return end
 		self.SeenSequence = bridge.ResultSequence
-		if bridge.LastOperation ~= "StartAuto" and bridge.LastOperation ~= "GetAuto" and bridge.LastOperation ~= "ClaimAuto" then return end
-		if not bridge.LastResultOk then self.DirectiveText.Text = "요청 실패: " .. bridge.LastResultCode return end
+		if bridge.LastOperation ~= "StartAuto" and bridge.LastOperation ~= "GetAuto"
+			and bridge.LastOperation ~= "ClaimAuto" and bridge.LastOperation ~= "CancelAuto" then return end
+		if not bridge.LastResultOk then
+			self.DirectiveText.Text = self:FormatRequestError(bridge.LastResultCode)
+			log("M2-AUTO START_BLOCKED code=" .. tostring(bridge.LastResultCode)
+				.. " squad=" .. tostring(self.SelectedSquadId))
+			return
+		end
 		local payload = _HttpService:JSONDecode(bridge.LastPayloadJson)
 		self.Job = payload.job
+		if bridge.LastOperation == "CancelAuto" then
+			log("M2-AUTO CANCEL_COMPLETE squad=" .. tostring(self.SelectedSquadId)
+				.. " state=" .. tostring(self.Job ~= nil and self.Job.state or "NONE")
+				.. " saveOk=" .. tostring(payload.saveOk == true))
+			self.ScreenRoot.Enable = false
+			_M2UIScreenStateLogic:Navigate("OPEN_DUNGEON_EXPEDITION", "")
+			return
+		end
 		if self.Job ~= nil and self.Job.dungeonId ~= nil then
 			self.SelectedDungeonId = self.Job.dungeonId
 			self.SelectedDungeonName = self.Job.dungeonName or self.SelectedDungeonName
@@ -157,6 +186,23 @@ script M2AutoExplorationUILogic extends Logic
 			self.ReplayActive = #self.ReplayTrace > 0
 		end
 		self:Render()
+	end
+
+	@ExecSpace("ClientOnly")
+	method string FormatRequestError(string code)
+		-- Converts server validation codes into player-facing Korean guidance.
+		if code == "CHARACTER_RUN_LOCKED" then
+			return "다른 소대의 수동 탐험에 참가 중인 대원이 있습니다. 편성을 확인하세요."
+		elseif code == "CHARACTER_JOB_LOCKED" then
+			return "다른 자동 탐험이나 업무에 참가 중인 대원이 있습니다. 편성을 확인하세요."
+		elseif code == "CHARACTER_HEAVY_INJURY" then
+			return "중상을 입어 출격할 수 없는 대원이 있습니다."
+		elseif code == "SQUAD_INVALID" then
+			return "소대에 캐릭터 3명을 편성한 뒤 다시 시도하세요."
+		elseif code == "VERSION_CONFLICT" then
+			return "탐험 정보가 갱신되었습니다. 화면을 닫고 다시 시도하세요."
+		end
+		return "요청 처리에 실패했습니다. (" .. tostring(code) .. ")"
 	end
 
 	@ExecSpace("ClientOnly")
@@ -236,7 +282,7 @@ script M2AutoExplorationUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void ReturnToSquad()
 		self.ScreenRoot.Enable = false
-		_M2UIScreenStateLogic:Navigate("SHOW_BASE", "SQUAD")
+		_M2UIScreenStateLogic:Navigate("OPEN_DUNGEON_EXPEDITION", "")
 	end
 
 	@ExecSpace("ClientOnly")
@@ -252,6 +298,7 @@ script M2AutoExplorationUILogic extends Logic
 		self.DispatchButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.dispatch)
 		self.RefreshButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.refresh)
 		self.ClaimButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.claim)
+		self.CancelButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.cancel)
 		self.ReturnButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.returnToSquad)
 		self.ReplayNextButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.replayNext)
 		self.ReplaySkipButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.replaySkip)

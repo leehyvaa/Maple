@@ -5,46 +5,108 @@ script SquadDataComponent extends Component
 
 	@ExecSpace("ServerOnly")
 	method void Hydrate(string payloadJson)
-		        self.PayloadJson = payloadJson or ""
+		self.PayloadJson = payloadJson or ""
 	end
 
 	@ExecSpace("ServerOnly")
 	method table GetData()
-		        if self.PayloadJson == "" then return nil end
-		        return _HttpService:JSONDecode(self.PayloadJson)
+		if self.PayloadJson == "" then return nil end
+		return _HttpService:JSONDecode(self.PayloadJson)
 	end
 
 	@ExecSpace("ServerOnly")
-	method table SetM1Squad(string firstCharacterId, string secondCharacterId, string thirdCharacterId, integer expectedVersion, string clientActionId, any characterData, any pendingJobs)
-		        local data = self:GetData()
-		        if data == nil or data.squads == nil or #data.squads ~= 1 then
-		            return { ok = false, code = "LOAD_NOT_READY", version = 0, mutated = false }
-		        end
+	method table MigrateToCurrent()
+		local data = self:GetData()
+		if data == nil then return { ok = false, changed = false } end
+		data.squads = data.squads or {}
+		local changed = false
+		local usedIds = {}
+		for index, squad in ipairs(data.squads) do
+			if squad.squadId == nil or squad.squadId == "" then
+				squad.squadId = "squad-" .. string.format("%02d", index)
+				changed = true
+			end
+			usedIds[squad.squadId] = true
+			if squad.memberIds ~= nil and #squad.memberIds == 0 then
+				squad.memberIds = nil
+				changed = true
+			end
+			squad.version = squad.version or 1
+		end
+		for index = #data.squads + 1, 3 do
+			local squadId = "squad-" .. string.format("%02d", index)
+			while usedIds[squadId] == true do squadId = squadId .. "-reserve" end
+			table.insert(data.squads, { squadId = squadId, version = 1 })
+			usedIds[squadId] = true
+			changed = true
+		end
+		if #data.squads > 3 then
+			local trimmed = {}
+			for index = 1, 3 do table.insert(trimmed, data.squads[index]) end
+			data.squads = trimmed
+			changed = true
+		end
+		if data.activeSquadId == nil or data.activeSquadId == "" then
+			data.activeSquadId = data.squads[1].squadId
+			changed = true
+		end
+		if changed then
+			data.dataVersion = (data.dataVersion or 1) + 1
+			self.PayloadJson = _HttpService:JSONEncode(data)
+			log("M2-DATA SQUAD_MIGRATED slots=3")
+		end
+		return { ok = true, changed = changed }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table FindSquad(string squadId)
+		local data = self:GetData()
+		if data == nil then return nil end
+		for _, squad in ipairs(data.squads or {}) do
+			if squad.squadId == squadId then return squad end
+		end
+		return nil
+	end
+
+	@ExecSpace("ServerOnly")
+	method table SetM1Squad(string squadId, string firstCharacterId, string secondCharacterId, string thirdCharacterId, integer expectedVersion, string clientActionId, any characterData, any pendingJobs)
+		local data = self:GetData()
+		if data == nil or data.squads == nil then
+			return { ok = false, code = "LOAD_NOT_READY", version = 0, mutated = false }
+		end
+		local squad = nil
+		for _, candidate in ipairs(data.squads) do
+			if candidate.squadId == squadId then squad = candidate break end
+		end
+		if squad == nil then return { ok = false, code = "SQUAD_NOT_FOUND", version = 0, mutated = false } end
+		if squad.lastActionId == clientActionId then
+			return { ok = true, code = "OK", version = squad.version, mutated = false }
+		end
+		if squad.version ~= expectedVersion then
+			return { ok = false, code = "VERSION_CONFLICT", version = squad.version, mutated = false }
+		end
 		
-		        local squad = data.squads[1]
-		        if squad.lastActionId == clientActionId then
-		            return { ok = true, code = "OK", version = squad.version, mutated = false }
-		        end
-		        if squad.version ~= expectedVersion then
-		            return { ok = false, code = "VERSION_CONFLICT", version = squad.version, mutated = false }
-		        end
-		
-		        local memberIds = { firstCharacterId, secondCharacterId, thirdCharacterId }
-		        if firstCharacterId == secondCharacterId or firstCharacterId == thirdCharacterId
-		            or secondCharacterId == thirdCharacterId then
-		            return { ok = false, code = "CHARACTER_DUPLICATED", version = squad.version, mutated = false }
-		        end
-		        for _, characterId in ipairs(memberIds) do
-		            local eligibility = characterData:GetEligibility(characterId, pendingJobs)
-		            if not eligibility.ok then
-		                return { ok = false, code = eligibility.code, version = squad.version, mutated = false }
-		            end
-		        end
-		        squad.memberIds = { firstCharacterId, secondCharacterId, thirdCharacterId }
-		        squad.version += 1
-		        squad.lastActionId = clientActionId
-		        self.PayloadJson = _HttpService:JSONEncode(data)
-		        return { ok = true, code = "OK", version = squad.version, mutated = true }
+		local memberIds = { firstCharacterId, secondCharacterId, thirdCharacterId }
+		local currentMemberIds = squad.memberIds or {}
+		if #currentMemberIds == 3 and currentMemberIds[1] == firstCharacterId
+			and currentMemberIds[2] == secondCharacterId and currentMemberIds[3] == thirdCharacterId then
+			return { ok = true, code = "OK", version = squad.version, mutated = false }
+		end
+		if firstCharacterId == secondCharacterId or firstCharacterId == thirdCharacterId
+			or secondCharacterId == thirdCharacterId then
+			return { ok = false, code = "CHARACTER_DUPLICATED", version = squad.version, mutated = false }
+		end
+		for _, characterId in ipairs(memberIds) do
+			local eligibility = characterData:GetEligibility(characterId, pendingJobs)
+			if not eligibility.ok then return { ok = false, code = eligibility.code, version = squad.version, mutated = false } end
+		end
+		squad.memberIds = { firstCharacterId, secondCharacterId, thirdCharacterId }
+		squad.version += 1
+		squad.lastActionId = clientActionId
+		data.activeSquadId = squadId
+		data.dataVersion = (data.dataVersion or 1) + 1
+		self.PayloadJson = _HttpService:JSONEncode(data)
+		return { ok = true, code = "OK", version = squad.version, mutated = true }
 	end
 
 end

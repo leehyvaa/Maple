@@ -21,6 +21,10 @@ script M2DungeonCatalogLogic extends Logic
 
 	property any DungeonOrder = nil
 
+	property any MonsterPoolsByDungeon = nil
+
+	property any MonstersById = nil
+
 	@ExecSpace("ServerOnly")
 	method void OnBeginPlay()
 		-- Loads the production dungeon catalog and validates its shared 21-node graph.
@@ -69,6 +73,38 @@ script M2DungeonCatalogLogic extends Logic
 			if left.gradeOrder ~= right.gradeOrder then return left.gradeOrder < right.gradeOrder end
 			return left.dungeonId < right.dungeonId
 		end)
+		local monsterData = _DataService:GetTable("M2MonsterFullData")
+		if monsterData == nil then return { ok = false, code = "MONSTER_DATASET_MISSING" } end
+		local monstersById = {}
+		for row = 1, monsterData:GetRowCount() do
+			local monsterId = monsterData:GetCell(row, "monsterId")
+			if monsterId == nil or monsterId == "" or monstersById[monsterId] ~= nil then return { ok = false, code = "MONSTER_ROW_INVALID" } end
+			monstersById[monsterId] = { monsterId = monsterId, monsterKind = monsterData:GetCell(row, "monsterKind"),
+				hp = tonumber(monsterData:GetCell(row, "hp")) or 0, attack = tonumber(monsterData:GetCell(row, "attack")) or 0,
+				attackKind = monsterData:GetCell(row, "attackKind"), localeKey = monsterData:GetCell(row, "localeKey") }
+		end
+		local monsterPoolsByDungeon = {
+			DUN_LOW_FOREST = { "MON_01", "MON_02", "MON_03", "MON_10" },
+			DUN_LOW_LAVA = { "MON_04", "MON_05", "MON_06", "MON_13" },
+			DUN_LOW_SNOW = { "MON_07", "MON_08", "MON_09", "MON_16" },
+			DUN_MID_FOREST = { "MON_10", "MON_11", "MON_12", "MON_19" },
+			DUN_MID_LAVA = { "MON_13", "MON_14", "MON_15", "MON_22" },
+			DUN_MID_SNOW = { "MON_16", "MON_17", "MON_18", "MON_25" },
+			DUN_UP_FOREST = { "MON_19", "MON_20", "MON_21", "MON_28" },
+			DUN_UP_LAVA = { "MON_22", "MON_23", "MON_24", "MON_31" },
+			DUN_UP_SNOW = { "MON_25", "MON_26", "MON_27", "MON_18" },
+			DUN_TOP_FOREST = { "MON_28", "MON_29", "MON_30", "MON_21" },
+			DUN_TOP_LAVA = { "MON_31", "MON_32", "MON_24", "MON_23" },
+			DUN_TOP_SNOW = { "MON_25", "MON_26", "MON_27", "MON_17" }
+		}
+		for dungeonId, pool in pairs(monsterPoolsByDungeon) do
+			if dungeonsById[dungeonId] == nil or #pool < 3 then return { ok = false, code = "MONSTER_POOL_INVALID" } end
+			local seenMonster = {}
+			for _, monsterId in ipairs(pool) do
+				if monstersById[monsterId] == nil or seenMonster[monsterId] then return { ok = false, code = "MONSTER_POOL_REF_INVALID" } end
+				seenMonster[monsterId] = true
+			end
+		end
 		local nodesById = {}
 		local adjacency = {}
 		local startCount = 0
@@ -105,6 +141,8 @@ script M2DungeonCatalogLogic extends Logic
 		self.EncountersById = encountersById
 		self.DungeonsById = dungeonsById
 		self.DungeonOrder = dungeonOrder
+		self.MonstersById = monstersById
+		self.MonsterPoolsByDungeon = monsterPoolsByDungeon
 		return { ok = true, code = "OK", dungeonCount = #dungeonOrder, nodeCount = 21, edgeCount = 44, encounterCount = encounters:GetRowCount(), startCount = startCount, bossDistance = distance }
 	end
 
@@ -115,6 +153,18 @@ script M2DungeonCatalogLogic extends Logic
 		if id == nil or id == "" then id = "DUN_LOW_FOREST" end
 		if self.DungeonsById == nil then return nil end
 		return self.DungeonsById[id]
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GetMonsterPool(string dungeonId)
+		if self.MonsterPoolsByDungeon == nil then return {} end
+		return self.MonsterPoolsByDungeon[dungeonId] or self.MonsterPoolsByDungeon["DUN_LOW_FOREST"] or {}
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GetMonster(string monsterId)
+		if self.MonstersById == nil then return nil end
+		return self.MonstersById[monsterId]
 	end
 
 	@ExecSpace("ServerOnly")

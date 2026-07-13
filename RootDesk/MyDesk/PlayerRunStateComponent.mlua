@@ -15,7 +15,7 @@ script PlayerRunStateComponent extends Component
 	end
 
 	@ExecSpace("ServerOnly")
-	method table StartRun(string ownerProfileCode, integer expectedVersion, string clientActionId, string dungeonId, any squadComponent, any characterData, any inventory, any pendingJobs)
+	method table StartRun(string ownerProfileCode, integer expectedVersion, string clientActionId, string dungeonId, string squadId, any squadComponent, any characterData, any inventory, any pendingJobs)
 		        local data = self:GetData()
 		        if data == nil then return self:Failure("LOAD_NOT_READY", 0) end
 		        if data.version ~= expectedVersion then return self:Failure("VERSION_CONFLICT", data.version) end
@@ -27,11 +27,12 @@ script PlayerRunStateComponent extends Component
 		        local squadData = squadComponent:GetData()
 		        local activeSquad = nil
 		        for _, squad in ipairs(squadData.squads) do
-		            if squad.squadId == squadData.activeSquadId then activeSquad = squad break end
+		            if squad.squadId == squadId then activeSquad = squad break end
 		        end
-		        if activeSquad == nil or #activeSquad.memberIds ~= 3 then return self:Failure("SQUAD_INVALID", data.version) end
+		        local activeMemberIds = activeSquad ~= nil and activeSquad.memberIds or nil
+		        if activeMemberIds == nil or #activeMemberIds ~= 3 then return self:Failure("SQUAD_INVALID", data.version) end
 		        local snapshots = {}
-		        for _, characterId in ipairs(activeSquad.memberIds) do
+		        for _, characterId in ipairs(activeMemberIds) do
 		            local eligibility = characterData:GetEligibility(characterId, pendingJobs)
 		            if not eligibility.ok then return self:Failure(eligibility.code, data.version) end
 		            local snapshot = characterData:BuildCombatantSnapshot(characterId, inventory)
@@ -62,7 +63,8 @@ script PlayerRunStateComponent extends Component
 		            dungeonGrade = dungeon.grade,
 		            dungeonTheme = dungeon.themeId,
 		            nodeMapId = dungeon.nodeMapId,
-		            memberIds = activeSquad.memberIds,
+		            squadId = activeSquad.squadId,
+		            memberIds = activeMemberIds,
 		            combatantSnapshots = snapshots,
 		            combat = { status = "PENDING" },
 		            manual = _M2ManualDungeonLogic:CreateRun(100000 + nextVersion, snapshots)
@@ -100,7 +102,8 @@ script PlayerRunStateComponent extends Component
 		
 		        local replay = nil
 		        if targetNodeId == "N02" then
-		            replay = _M2HeadlessCombatLogic:RunBattle(data.run.combatantSnapshots, _M2MasterDataRepositoryLogic:BuildCombatEncounter("NORMAL"), data.run.seed)
+		            replay = _M2HeadlessCombatLogic:RunBattle(data.run.combatantSnapshots,
+		                _M2MasterDataRepositoryLogic:BuildDungeonCombatEncounter(data.run.dungeonId or "DUN_LOW_FOREST", "NORMAL", data.run.seed), data.run.seed)
 		            data.run.combat = {
 		                status = "COMPLETE",
 		                winner = replay.winner,
@@ -151,7 +154,16 @@ script PlayerRunStateComponent extends Component
 		data.run.currentNodeId = playerParty.nodeId
 		local replay = nil
 		if applied.stopReason == "REPLAY" then
-			replay = _M2HeadlessCombatLogic:RunBattle(data.run.combatantSnapshots, _M2MasterDataRepositoryLogic:BuildCombatEncounter("NORMAL"), data.run.seed + data.run.manual.turn)
+			local encounterKind = "NORMAL"
+			if currentNode ~= nil and currentNode.encounterId ~= nil and currentNode.encounterId ~= "" then
+				local encounter = _M2DungeonCatalogLogic.EncountersById[currentNode.encounterId]
+				if encounter ~= nil and encounter.mobTier ~= nil and encounter.mobTier ~= "" and encounter.mobTier ~= "NONE" then
+					encounterKind = encounter.mobTier
+				end
+			end
+			local battleSeed = data.run.seed + data.run.manual.turn
+			replay = _M2HeadlessCombatLogic:RunBattle(data.run.combatantSnapshots,
+				_M2MasterDataRepositoryLogic:BuildDungeonCombatEncounter(data.run.dungeonId or "DUN_LOW_FOREST", encounterKind, battleSeed), battleSeed)
 			data.run.combat = { status = "COMPLETE", winner = replay.winner, endTick = replay.endTick, rngDrawIndex = replay.rngDrawIndex }
 			data.run.winner = replay.winner
 		end

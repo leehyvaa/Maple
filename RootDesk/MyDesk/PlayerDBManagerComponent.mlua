@@ -120,7 +120,7 @@ script PlayerDBManagerComponent extends Component
 		                    if not self:IsCompleteSaveResult(copyCode, copiedKeys, copiedExpected) then self:FailLoad("LEGACY_USERID_COPY_FAILED_" .. tostring(copyCode)) return end
 		                    payloads = legacyPayloads
 		                    foundCount = legacyCount
-		                    log("M2-DATA STORAGE_OWNER_MIGRATED from=UserId to=ProfileCode keys=" .. tostring(legacyCount))
+		                    log("M2-DATA STORAGE_OWNER_MIGRATED legacy-owner-to-stable-owner keys=" .. tostring(legacyCount))
 		                end
 		            end
 		        end
@@ -131,7 +131,7 @@ script PlayerDBManagerComponent extends Component
 		                self:FailLoad("BOOTSTRAP_SAVE_" .. tostring(bootstrapCode))
 		                return
 		            end
-		            log("M2-PH3 FIRST_BOOTSTRAP characters=3 squads=1 keys=8")
+		            log("M2-PH3 FIRST_BOOTSTRAP characters=3 squads=3 keys=8")
 		        else
 		            local legacyFound = self:CountPayloads(payloads, legacyKeys)
 		            if legacyFound ~= #legacyKeys then
@@ -262,11 +262,9 @@ script PlayerDBManagerComponent extends Component
 		            dataVersion = 1,
 		            activeSquadId = squadId,
 		            squads = {
-		                {
-		                    squadId = squadId,
-		                    memberIds = memberIds,
-		                    version = 1
-		                }
+		                { squadId = squadId, memberIds = memberIds, version = 1 },
+		                { squadId = "squad-02", version = 1 },
+		                { squadId = "squad-03", version = 1 }
 		            }
 		        })
 		        values[_M1FoundationCatalogLogic.ActiveRunKey] = _HttpService:JSONEncode({
@@ -306,16 +304,22 @@ script PlayerDBManagerComponent extends Component
 		        local characters = self.Entity:GetComponent("script.CharacterDataComponent")
 		        local resources = self.Entity:GetComponent("script.PlayerResourceComponent")
 		        local inventory = self.Entity:GetComponent("script.PlayerInventoryComponent")
-		        if characters == nil or resources == nil or inventory == nil then
+		        local squads = self.Entity:GetComponent("script.SquadDataComponent")
+		        local pending = self.Entity:GetComponent("script.PendingJobComponent")
+		        if characters == nil or resources == nil or inventory == nil or squads == nil or pending == nil then
 		            return { ok = false, code = "MIGRATION_COMPONENT_MISSING", changedCount = 0 }
 		        end
 		        characters:Hydrate(payloads[_M1FoundationCatalogLogic.CharactersKey])
 		        resources:Hydrate(payloads[_M1FoundationCatalogLogic.ResourcesKey])
 		        inventory:Hydrate(payloads[_M1FoundationCatalogLogic.InventoryKey])
+		        squads:Hydrate(payloads[_M1FoundationCatalogLogic.SquadsKey])
+		        pending:Hydrate(payloads[_M1FoundationCatalogLogic.PendingJobsKey])
 		        local charResult = characters:MigrateToCurrent()
 		        local resourceResult = resources:MigrateToCurrent()
 		        local inventoryResult = inventory:MigrateToCurrent()
-		        if not charResult.ok or not resourceResult.ok or not inventoryResult.ok then
+		        local squadResult = squads:MigrateToCurrent()
+		        local pendingResult = pending:MigrateToCurrent()
+		        if not charResult.ok or not resourceResult.ok or not inventoryResult.ok or not squadResult.ok or not pendingResult.ok then
 		            return { ok = false, code = "DOMAIN_MIGRATION_FAILED", changedCount = 0 }
 		        end
 		        local values = {}
@@ -331,6 +335,14 @@ script PlayerDBManagerComponent extends Component
 		        if inventoryResult.changed then
 		            values[_M1FoundationCatalogLogic.InventoryKey] = inventory.PayloadJson
 		            table.insert(keys, _M1FoundationCatalogLogic.InventoryKey)
+		        end
+		        if squadResult.changed then
+		            values[_M1FoundationCatalogLogic.SquadsKey] = squads.PayloadJson
+		            table.insert(keys, _M1FoundationCatalogLogic.SquadsKey)
+		        end
+		        if pendingResult.changed then
+		            values[_M1FoundationCatalogLogic.PendingJobsKey] = pending.PayloadJson
+		            table.insert(keys, _M1FoundationCatalogLogic.PendingJobsKey)
 		        end
 		        if #keys > 0 then
 		            local code, successKeys = storage:TransactSetAndWait(values)

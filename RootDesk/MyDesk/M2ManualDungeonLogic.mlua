@@ -32,7 +32,9 @@ script M2ManualDungeonLogic extends Logic
 			local startNodeId = startNodes[index].nodeId
 			parties[partyId] = { partyId = partyId, ownerKind = index == 1 and "PLAYER" or "NPC", nodeId = startNodeId,
 				state = "ACTIVE", supply = 100, mobility = 100, knowledge = 0, trace = 0, detection = 0,
-				allianceId = "", snapshots = snapshots, commandIndex = 0, visited = { schemaVersion = 1, [startNodeId] = true } }
+				allianceId = "", snapshots = snapshots, commandIndex = 0,
+				visited = { schemaVersion = 1, [startNodeId] = true },
+				discoveredNodeTypes = { schemaVersion = 1, [startNodeId] = "START" } }
 			table.insert(partyOrder, partyId)
 		end
 		return { schemaVersion = 1, runRuleVersion = self.RunRuleVersion, seed = seed, turn = 0,
@@ -62,6 +64,7 @@ script M2ManualDungeonLogic extends Logic
 		local party = run.parties[partyId]
 		if party == nil then return self:Failure("PARTY_NOT_FOUND", run) end
 		if party.state ~= "ACTIVE" then return self:Failure("PARTY_STATE_INVALID", run) end
+		self:EnsureDiscoveredNodeTypes(party)
 		party.commandIndex += 1
 		run.turn += 1
 		local stop = "NONE"
@@ -72,6 +75,8 @@ script M2ManualDungeonLogic extends Logic
 			party.trace = math.min(100, party.trace + 3)
 			party.nodeId = argument
 			party.visited[argument] = true
+			local arrivedNode = _M2DungeonCatalogLogic.NodesById[argument]
+			party.discoveredNodeTypes[argument] = arrivedNode ~= nil and arrivedNode.nodeType or "UNKNOWN"
 			stop = self:HandleNode(run, party)
 		elseif command == "SCOUT_NODE" then
 			party.knowledge = math.min(100, party.knowledge + 8)
@@ -115,6 +120,19 @@ script M2ManualDungeonLogic extends Logic
 		self:AppendTrace(run, partyId, command, argument, stop)
 		run.stopReason = stop
 		return { ok = true, code = "OK", run = run, stopReason = stop }
+	end
+
+	@ExecSpace("ServerOnly")
+	method void EnsureDiscoveredNodeTypes(table party)
+		-- Backfills old saved runs and keeps visited-node memory explicit in the save payload.
+		if party.visited == nil then party.visited = { schemaVersion = 1 } end
+		if party.discoveredNodeTypes == nil then party.discoveredNodeTypes = { schemaVersion = 1 } end
+		for nodeId, wasVisited in pairs(party.visited) do
+			if nodeId ~= "schemaVersion" and wasVisited == true and party.discoveredNodeTypes[nodeId] == nil then
+				local node = _M2DungeonCatalogLogic.NodesById[nodeId]
+				party.discoveredNodeTypes[nodeId] = node ~= nil and node.nodeType or "UNKNOWN"
+			end
+		end
 	end
 
 	@ExecSpace("ServerOnly")

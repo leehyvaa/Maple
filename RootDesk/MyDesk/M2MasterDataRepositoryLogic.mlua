@@ -162,6 +162,40 @@ script M2MasterDataRepositoryLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method table BuildDungeonCombatEncounter(string dungeonId, string encounterKind, integer seed)
+		-- Builds a deterministic 2-3 monster subset from the selected dungeon's four-type pool.
+		if not self:EnsureLoaded() then return { kind = encounterKind, monsters = {} } end
+		local dungeon = _M2DungeonCatalogLogic:GetDungeon(dungeonId)
+		local pool = _M2DungeonCatalogLogic:GetMonsterPool(dungeonId)
+		if dungeon == nil or pool == nil or #pool < 3 then return self:BuildCombatEncounter(encounterKind == "BOSS" and "BOSS" or "NORMAL") end
+		local monsterCount = encounterKind == "BOSS" and 1 or 2 + (math.abs(seed) % 2)
+		local offset = (math.abs(seed) + dungeon.gradeOrder * 7) % #pool
+		local monsters = {}
+		local selected = {}
+		for index = 1, monsterCount do
+			local contentId = pool[((offset + index - 1) % #pool) + 1]
+			local definition = _M2DungeonCatalogLogic:GetMonster(contentId)
+			local idNumber = tonumber(string.sub(contentId, 5, 6)) or index
+			local ranged = definition ~= nil and definition.attackKind == "RANGED"
+			local scale = 1.0
+			if encounterKind == "ELITE" then scale = 1.55 elseif encounterKind == "BOSS" then scale = 3.2 end
+			local hp = math.floor((55 + dungeon.recommendedPower * 0.48 + (idNumber % 5) * 11) * scale)
+			local attack = math.floor((7 + dungeon.recommendedPower / 28 + (idNumber % 4) * 2) * (encounterKind == "BOSS" and 1.45 or 1.0))
+			local skill = self:GetCombatSkill("MONSTER", ranged and 2 or 1)
+			table.insert(monsters, { id = "M0" .. tostring(index), monsterId = contentId,
+				maxHp = math.max(80, hp), attack = math.max(10, attack), magic = math.max(10, attack + (ranged and 4 or 0)),
+				defense = 5 + dungeon.gradeOrder * 4, resist = 5 + dungeon.gradeOrder * 4,
+				positionMilli = 9800 + (index - 1) * 1750, speedPerTick = ranged and 125 or 160,
+				rangeMilli = ranged and 5000 or 1050, statusReductionBp = encounterKind == "ELITE" and 1600 or 0,
+				boss = encounterKind == "BOSS", element = dungeon.themeId, skill = skill })
+			table.insert(selected, contentId)
+		end
+		log("M2-COMBAT ENCOUNTER_POOL dungeon=" .. dungeonId .. " tier=" .. encounterKind
+			.. " seed=" .. tostring(seed) .. " monsters=" .. table.concat(selected, ","))
+		return { kind = encounterKind, dungeonId = dungeonId, themeId = dungeon.themeId, monsters = monsters }
+	end
+
+	@ExecSpace("ServerOnly")
 	method integer GetCombatInteger(string ruleId)
 		if not self:EnsureLoaded() or self.CombatRules[ruleId] == nil then log_error("M2-DATA COMBAT_RULE_MISSING id=" .. ruleId) return 0 end return math.floor(self.CombatRules[ruleId])
 	end

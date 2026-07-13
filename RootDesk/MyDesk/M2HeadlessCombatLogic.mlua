@@ -30,7 +30,8 @@ script M2HeadlessCombatLogic extends Logic
 		local projectiles = {}
 		local coverage = {}
 		for _, unit in ipairs(units) do
-			self:PushCue(cues, { type = "SPAWN", tick = 0, unitId = unit.id, team = unit.team, positionMilli = unit.positionMilli, maxHp = unit.maxHp })
+			self:PushCue(cues, { type = "SPAWN", tick = 0, unitId = unit.id, team = unit.team,
+				monsterId = unit.monsterId or "", positionMilli = unit.positionMilli, maxHp = unit.maxHp })
 		end
 		
 		local maxTicks = encounter.kind == "BOSS" and self.BossMaxTicks or self.NormalMaxTicks
@@ -93,7 +94,7 @@ script M2HeadlessCombatLogic extends Logic
 		for index, spec in ipairs(encounter.monsters) do
 			local maxHp = spec.maxHp
 			table.insert(units, {
-				id = spec.id, team = "MONSTER", stableIndex = 100 + index,
+				id = spec.id, monsterId = spec.monsterId or spec.id, team = "MONSTER", stableIndex = 100 + index,
 				hp = maxHp, maxHp = maxHp, attack = spec.attack, magic = spec.magic or spec.attack,
 				defense = spec.defense or _M2MasterDataRepositoryLogic:GetCombatInteger("MONSTER_DEFAULT_DEFENSE"), resist = spec.resist or _M2MasterDataRepositoryLogic:GetCombatInteger("MONSTER_DEFAULT_RESIST"), dodgeBp = spec.dodgeBp or 0,
 				criticalBp = spec.criticalBp or _M2MasterDataRepositoryLogic:GetCombatInteger("MONSTER_DEFAULT_CRITICAL_BP"), criticalDamageBp = _M2MasterDataRepositoryLogic:GetCombatInteger("DEFAULT_CRITICAL_DAMAGE_BP"), statusReductionBp = spec.statusReductionBp or 0,
