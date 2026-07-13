@@ -1,0 +1,176 @@
+@Logic
+script M2PersonalityPolicyLogic extends Logic
+
+	property integer PracticalStatCap = 35
+
+	@ExecSpace("ServerOnly")
+	method void OnBeginPlay()
+		-- Publishes the active Appendix 09 personality contract for runtime verification.
+		log("M2-GDD09 PERSONALITY_READY traits=6 practicalCap=" .. tostring(self.PracticalStatCap))
+	end
+
+	method table GetDefinition(string personalityTag)
+		-- Returns the exact small modifier package for one persisted personality tag.
+		local tag = string.upper(personalityTag or "")
+		if tag == "BOLD" then
+			return { tag = tag, attackScoreFlat = 10, retreatScoreFlat = -10, firstStrikeDamageBp = 300 }
+		end
+		if tag == "CAUTIOUS" then
+			return { tag = tag, traceCheckBonusBp = 500, trapCheckBonusBp = 500, mobilityFlat = -1 }
+		end
+		if tag == "COMPASSIONATE" then return { tag = tag, healingDoneBp = 500 } end
+		if tag == "CUNNING" then return { tag = tag, ambushDamageBp = 500 } end
+		if tag == "LUCKY" then
+			return { tag = tag, partyLuckCalcFlat = 2, luckySkillEffectBp = 500, damageDoneBp = -200 }
+		end
+		if tag == "CHARISMATIC" then return { tag = tag, charismaAuraFlat = 1 } end
+		return { tag = "" }
+	end
+
+	method integer ClampPracticalStat(number value)
+		-- Keeps equipment, passive, and aura-inclusive practical stats inside the GDD cap.
+		return math.max(0, math.min(self.PracticalStatCap, math.floor((value or 0) + 0.00001)))
+	end
+
+	method table ClampPracticalStats(table stats)
+		-- Returns a detached six-stat table so callers never mutate persisted base stats.
+		local source = stats or {}
+		return {
+			str = self:ClampPracticalStat(source.str or 0), agi = self:ClampPracticalStat(source.agi or 0),
+			int = self:ClampPracticalStat(source.int or 0), vit = self:ClampPracticalStat(source.vit or 0),
+			sense = self:ClampPracticalStat(source.sense or 0), luck = self:ClampPracticalStat(source.luck or 0)
+		}
+	end
+
+	method table CopyFlatTable(table source)
+		-- Copies one flat runtime table before personality modifiers are merged into it.
+		local result = {}
+		for key, value in pairs(source or {}) do result[key] = value end
+		return result
+	end
+
+	method table ApplyToCombatSnapshot(table character, table snapshot)
+		-- Projects one character personality into combat and exploration modifier buckets.
+		if snapshot == nil then return nil end
+		local definition = self:GetDefinition(character ~= nil and character.personalityTag or snapshot.personalityTag)
+		snapshot.personalityTag = definition.tag
+		snapshot.personalityApplied = true
+		snapshot.stats = self:ClampPracticalStats(snapshot.stats)
+		snapshot.modifiers = self:CopyFlatTable(snapshot.modifiers)
+		snapshot.personalityModifiers = self:CopyFlatTable(definition)
+		for _, key in ipairs({ "healingDoneBp", "ambushDamageBp", "partyLuckCalcFlat", "luckySkillEffectBp",
+			"damageDoneBp", "firstStrikeDamageBp", "attackScoreFlat", "retreatScoreFlat" }) do
+			if definition[key] ~= nil then snapshot.modifiers[key] = (snapshot.modifiers[key] or 0) + definition[key] end
+		end
+		snapshot.explorationModifiers = snapshot.explorationModifiers or {}
+		for _, key in ipairs({ "traceCheckBonusBp", "trapCheckBonusBp", "mobilityFlat", "charismaAuraFlat" }) do
+			if definition[key] ~= nil then snapshot.explorationModifiers[key] = (snapshot.explorationModifiers[key] or 0) + definition[key] end
+		end
+		return snapshot
+	end
+
+	method boolean HasPersonality(table snapshot, string tag)
+		-- Tests a snapshot tag without assuming that every legacy snapshot has the field.
+		return string.upper(snapshot ~= nil and (snapshot.personalityTag or "") or "") == string.upper(tag or "")
+	end
+
+	method boolean HasOtherCharisma(table snapshot, table snapshots)
+		-- Applies the non-stacking charisma aura only when its source is another party member.
+		for _, candidate in ipairs(snapshots or {}) do
+			local sameCharacter = candidate == snapshot
+			if not sameCharacter and snapshot ~= nil and candidate.characterId ~= nil and snapshot.characterId ~= nil
+				and candidate.characterId ~= "" and candidate.characterId == snapshot.characterId then sameCharacter = true end
+			if not sameCharacter and self:HasPersonality(candidate, "CHARISMATIC") then return true end
+		end
+		return false
+	end
+
+	method table BuildPartyAdjustedSnapshot(table snapshot, table snapshots)
+		-- Builds one detached snapshot with the highest charisma aura and the practical cap applied.
+		if snapshot == nil then return nil end
+		local adjusted = self:CopyFlatTable(snapshot)
+		local originalStats = self:ClampPracticalStats(snapshot.stats)
+		local stats = self:ClampPracticalStats(originalStats)
+		local existingAura = snapshot.charismaAuraApplied or 0
+		local aura = existingAura > 0 and 0 or (self:HasOtherCharisma(snapshot, snapshots) and 1 or 0)
+		if aura > 0 then
+			for _, key in ipairs({ "str", "agi", "int", "vit", "sense", "luck" }) do
+				stats[key] = self:ClampPracticalStat((stats[key] or 0) + aura)
+			end
+		end
+		adjusted.stats = stats
+		adjusted.charismaAuraApplied = math.max(existingAura, aura)
+		-- Do not materialize absent derived fields as zero. A zero maxHp is truthy in
+		-- Lua and prevents the combat builder from running its normal stat formula,
+		-- which made personality-neutral fixtures spawn dead on tick 1.
+		if snapshot.attack ~= nil then adjusted.attack = snapshot.attack + (stats.str - originalStats.str) * 3 end
+		if snapshot.magic ~= nil then adjusted.magic = snapshot.magic + (stats.int - originalStats.int) * 3 end
+		if snapshot.maxHp ~= nil then adjusted.maxHp = snapshot.maxHp + (stats.vit - originalStats.vit) * 12 end
+		return adjusted
+	end
+
+	method table BuildPartyAdjustedSnapshots(table snapshots)
+		-- Backfills generated rival snapshots, then applies the non-stacking aura from one prepared party view.
+		local prepared = {}
+		for _, snapshot in ipairs(snapshots or {}) do
+			local candidate = snapshot
+			if snapshot.personalityApplied ~= true and (snapshot.personalityTag or "") ~= "" then
+				candidate = self:CopyFlatTable(snapshot)
+				candidate.explorationModifiers = self:CopyFlatTable(snapshot.explorationModifiers)
+				candidate = self:ApplyToCombatSnapshot({ personalityTag = snapshot.personalityTag }, candidate)
+			end
+			table.insert(prepared, candidate)
+		end
+		local result = {}
+		for _, snapshot in ipairs(prepared) do table.insert(result, self:BuildPartyAdjustedSnapshot(snapshot, prepared)) end
+		return result
+	end
+
+	method table GetDungeonPartyModifiers(table snapshots)
+		-- Aggregates personality-only dungeon modifiers while preventing unintended same-tag stacking.
+		local result = { attackScoreFlat = 0, retreatScoreFlat = 0, traceCheckBonusBp = 0,
+			trapCheckBonusBp = 0, mobilityFlat = 0, partyLuckCalcFlat = 0 }
+		local seen = {}
+		for _, snapshot in ipairs(snapshots or {}) do
+			local definition = self:GetDefinition(snapshot.personalityTag or "")
+			if definition.tag ~= "" and seen[definition.tag] ~= true then
+				seen[definition.tag] = true
+				result.attackScoreFlat += definition.attackScoreFlat or 0
+				result.retreatScoreFlat += definition.retreatScoreFlat or 0
+				result.traceCheckBonusBp += definition.traceCheckBonusBp or 0
+				result.trapCheckBonusBp += definition.trapCheckBonusBp or 0
+				result.mobilityFlat += definition.mobilityFlat or 0
+			end
+			result.partyLuckCalcFlat += definition.partyLuckCalcFlat or 0
+		end
+		return result
+	end
+
+	method integer GetPartyLuck(table snapshots)
+		-- Sums practical luck, charisma aura, and each Lucky character's explicit +2 party contribution.
+		local total = 0
+		for _, snapshot in ipairs(self:BuildPartyAdjustedSnapshots(snapshots)) do
+			total += snapshot.stats ~= nil and (snapshot.stats.luck or 0) or 0
+			total += snapshot.modifiers ~= nil and (snapshot.modifiers.partyLuckCalcFlat or 0) or 0
+		end
+		return total
+	end
+
+	method boolean SkillHasTag(table skill, string tag)
+		-- Matches lower-case master-data tags on the currently resolving skill.
+		local expected = string.lower(tag or "")
+		for _, value in ipairs(skill ~= nil and (skill.tags or {}) or {}) do
+			if string.lower(value or "") == expected then return true end
+		end
+		return false
+	end
+
+	method string UpgradeTraceIntelTier(string tier)
+		-- Advances one deterministic trace-intel step when the cautious +5%p check succeeds.
+		local nextTier = { NOT_FOUND = "PRESENCE_ONLY", PRESENCE_ONLY = "APPROXIMATE_AGE",
+			APPROXIMATE_AGE = "EXACT_AGE_AND_DIRECTION",
+			EXACT_AGE_AND_DIRECTION = "DIRECTION_AGE_AND_INJURY" }
+		return nextTier[string.upper(tier or "")] or (tier or "NOT_FOUND")
+	end
+
+end

@@ -1,0 +1,88 @@
+@Logic
+script M2CharacterMetaProbeLogic extends Logic
+
+	@ExecSpace("ServerOnly")
+	method table BuildProbeCharacter(string characterId, string templateId, integer level)
+		-- Creates one isolated character record for deterministic GDD09 meta verification.
+		return { characterId = characterId, templateId = templateId, level = level, promotion = 0,
+			potential = 70, ability = 45, personalityTag = "CALM", retired = false, runLockId = "",
+			stats = { str = 8, agi = 8, int = 8, vit = 8, sense = 8, luck = 8 },
+			skillSlots = { slot1 = "", slot2 = "", slot3 = "", slot4 = "", slot5 = "" } }
+	end
+
+	@ExecSpace("ServerOnly")
+	method void Fail(string code)
+		-- Emits one stable failure marker that can be located in build/runtime verification logs.
+		log_error("M2-GDD09 META_FAILED code=" .. code)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void OnBeginPlay()
+		-- Verifies appearance determinism, UTF-8 naming, expedition idempotency, bonds, favorability, Hall registration, and capacity math.
+		local firstAppearance = _M2CharacterMetaLogic:BuildAppearance("OWNER_A", "C001", nil, nil, nil)
+		local repeatAppearance = _M2CharacterMetaLogic:BuildAppearance("OWNER_A", "C001", nil, nil, nil)
+		local otherAppearance = _M2CharacterMetaLogic:BuildAppearance("OWNER_B", "C001", nil, nil, nil)
+		if firstAppearance.seed ~= repeatAppearance.seed or firstAppearance.hairRuid ~= repeatAppearance.hairRuid
+			or firstAppearance.seed == otherAppearance.seed then self:Fail("APPEARANCE_DETERMINISM") return end
+
+		local starterData = { schemaVersion = 2, dataVersion = 1, characters = {
+			{ characterId = "char-guardian", templateId = "starter_guardian", level = 1, promotion = 0, exp = 0, ability = 42, potential = 75 },
+			{ characterId = "char-scout", templateId = "starter_scout", level = 1, promotion = 0, exp = 0, ability = 42, potential = 70 },
+			{ characterId = "char-mage", templateId = "starter_mage", level = 1, promotion = 0, exp = 0, ability = 42, potential = 70 }
+		} }
+		_M2CharacterMetaLogic:NormalizeMeta(starterData, "OWNER_A")
+		local starterSeventyFive = 0
+		for _, character in ipairs(starterData.characters) do if character.potential == 75 then starterSeventyFive += 1 end end
+		if starterSeventyFive ~= 1 then self:Fail("STARTER_POTENTIAL") return end
+
+		local data = { schemaVersion = 2, dataVersion = 1, characters = {
+			self:BuildProbeCharacter("C001", "CHAR_GUARDIAN", 10),
+			self:BuildProbeCharacter("C002", "CHAR_SCOUT", 7),
+			self:BuildProbeCharacter("C003", "CHAR_MAGE", 6)
+		} }
+		local normalized = _M2CharacterMetaLogic:NormalizeMeta(data, "OWNER_A")
+		if not normalized.changed or _M2CharacterMetaLogic:Utf8Length("하늘") ~= 2
+			or _M2CharacterMetaLogic:ValidateDisplayName(data, "C001", "하늘") ~= "OK" then self:Fail("NORMALIZE_OR_NAME") return end
+
+		local facts = { runId = "PROBE_RUN_1", dungeonId = "DUN_LOW_FOREST", memberIds = { "C001", "C002", "C003" },
+			victory = true, bossWin = true, monsterWins = 3, resourceClears = 1, completedAtUtcMs = 123456 }
+		if not _M2CharacterMetaLogic:ProcessExpedition(data, facts) then self:Fail("EXPEDITION_NOT_APPLIED") return end
+		if _M2CharacterMetaLogic:ProcessExpedition(data, facts) then self:Fail("EXPEDITION_NOT_IDEMPOTENT") return end
+		local bondCount = 0
+		for key, bond in pairs(data.characterMeta.bonds) do if key ~= "schemaVersion" then bondCount += 1 end end
+		if bondCount ~= 3 or data.characters[1].career.expeditionCount ~= 1
+			or data.characters[1].career.bossWins ~= 1 or data.characters[1].favorability.points < 4 then self:Fail("CAREER_OR_BOND") return end
+		for key, bond in pairs(data.characterMeta.bonds) do
+			if key ~= "schemaVersion" then bond.points = 12 bond.level = 3 end
+		end
+		local dialogueFacts = { runId = "PROBE_RUN_2", dungeonId = "DUN_LOW_FOREST", memberIds = { "C001", "C002", "C003" },
+			victory = false, bossWin = false, monsterWins = 4, resourceClears = 0, completedAtUtcMs = 123457 }
+		if not _M2CharacterMetaLogic:ProcessExpedition(data, dialogueFacts)
+			or #(data.characterMeta.lastSpecialBondDialogues or {}) ~= 3
+			or data.characterMeta.bonds["C001|C002"].lastSpecialDialogueContext ~= "DEFEAT"
+			or data.characters[1].career.monsterKills ~= 7 then self:Fail("SPECIAL_BOND_OR_KILL_COUNT") return end
+		local report = { schemaVersion = 1, reportVersion = "probe", summary = { turns = 12 },
+			keyTimeline = { { turn = 0, code = "EXPEDITION_STARTED" }, { turn = 12, code = "EXPEDITION_ENDED" } },
+			improvementHints = {}, bondHighlights = {} }
+		local attached = _M2DungeonResultReportLogic:AttachBondDialogues(report, data.characterMeta, "PROBE_RUN_2")
+		local attachedAgain = _M2DungeonResultReportLogic:AttachBondDialogues(report, data.characterMeta, "PROBE_RUN_2")
+		if not attached.ok or not attached.changed or attached.count ~= 3 or attachedAgain.changed
+			or report.summary.specialBondDialogueCount ~= 3 or report.keyTimeline[2].code ~= "BOND_DIALOGUE"
+			or (report.keyTimeline[2].dialogue or "") == "" then self:Fail("BOND_RESULT_REPORT") return end
+
+		data.characterMeta.retirementSnapshots.RET_JOB = _HttpService:JSONDecode(_HttpService:JSONEncode(data.characters[1]))
+		local pending = { lifecycle = { jobs = { RET_JOB = { jobId = "RET_JOB", kind = "RETIRE", state = "CLAIMED", characterId = "C001" } } } }
+		if not _M2CharacterMetaLogic:ReconcileHallOfFame(data, pending)
+			or data.characterMeta.hallOfFame.entries.C001 == nil or data.characterMeta.hallOfFame.passiveBp ~= 100 then self:Fail("HALL_OF_FAME") return end
+
+		data.characterMeta.rosterBaseCapacity = 15
+		data.characterMeta.rosterExtraSlots = 15
+		local expandedCapacity = math.min(30, data.characterMeta.rosterBaseCapacity + data.characterMeta.rosterExtraSlots)
+		if expandedCapacity ~= 30 or _M2CharacterMetaLogic:CountActiveCharacters(data) ~= 3 then self:Fail("ROSTER_CAPACITY") return end
+
+		log("M2-GDD09 META_OK appearanceSeed=" .. tostring(firstAppearance.seed) .. " bonds=" .. tostring(bondCount)
+			.. " favor=" .. tostring(data.characters[1].favorability.points) .. " hallPassiveBp=" .. tostring(data.characterMeta.hallOfFame.passiveBp)
+			.. " rosterCapacity=" .. tostring(expandedCapacity) .. " bondReport=true")
+	end
+
+end

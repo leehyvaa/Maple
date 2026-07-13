@@ -217,9 +217,10 @@ script PlayerDBManagerComponent extends Component
 		        local charactersTable = _DataService:GetTable(_M1FoundationCatalogLogic.CharacterDataSetName)
 		        local characters = {}
 		        if not _M2MasterDataRepositoryLogic:EnsureLoaded() then return {} end
+		        local highPotentialIndex = self:ResolveStarterHighPotentialIndex(ownerProfileCode)
 		        local memberIds = {}
 		        local squadId = ""
-		        for _, starter in ipairs(_M2MasterDataRepositoryLogic.StarterRoster) do
+		        for starterIndex, starter in ipairs(_M2MasterDataRepositoryLogic.StarterRoster) do
 		            local row = 0
 		            for candidate = 1, charactersTable:GetRowCount() do
 		                if charactersTable:GetCell(candidate, "templateId") == starter.templateId then row = candidate break end
@@ -238,8 +239,15 @@ script PlayerDBManagerComponent extends Component
 		                templateId = charactersTable:GetCell(row, "templateId"),
 		                level = 1,
 		                ability = tonumber(charactersTable:GetCell(row, "ability")),
-		                potential = tonumber(charactersTable:GetCell(row, "potential")),
-		                stats = stats
+		                -- Every account receives one potential-75 starter and two potential-70
+		                -- starters; the high-potential role is deterministic per account.
+		                potential = starterIndex == highPotentialIndex and 75 or 70,
+		                uniqueSkillId = _M2CombatSkillData:NormalizeUniqueSkillId(starter.uniqueSkillId),
+		                uniqueSkillLevel = 1,
+		                stats = stats,
+		                skillSlots = { slot1 = "", slot2 = "", slot3 = "", slot4 = "", slot5 = "" },
+		                personalityTag = self:ResolveStarterPersonality(ownerProfileCode, starterIndex),
+		                roleTag = self:ResolveStarterRoleTag(starter.templateId)
 		            })
 		            if starter.isActive then table.insert(memberIds, starter.characterId) end
 		            if squadId == "" then squadId = starter.squadId end
@@ -265,6 +273,11 @@ script PlayerDBManagerComponent extends Component
 		                { squadId = squadId, memberIds = memberIds, version = 1 },
 		                { squadId = "squad-02", version = 1 },
 		                { squadId = "squad-03", version = 1 }
+		            },
+		            specialFormations = {
+		                schemaVersion = 1,
+		                RAID = { schemaVersion = 1, formationKind = "RAID", version = 1, lastActionId = "" },
+		                CHAMPIONS = { schemaVersion = 1, formationKind = "CHAMPIONS", version = 1, lastActionId = "" }
 		            }
 		        })
 		        values[_M1FoundationCatalogLogic.ActiveRunKey] = _HttpService:JSONEncode({
@@ -284,6 +297,36 @@ script PlayerDBManagerComponent extends Component
 		        local expansion = self:BuildExpansionPayloads()
 		        for key, value in pairs(expansion) do values[key] = value end
 		        return values
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer ResolveStarterHighPotentialIndex(string ownerProfileCode)
+		-- Keep the bootstrap choice identical to CharacterMeta's lazy migration. Meta sorts
+		-- character IDs as guardian, mage, scout while the roster order is guardian, scout, mage.
+		local value = (ownerProfileCode or "") .. ":starter-potential"
+		local hash = 5381
+		for index = 1, string.len(value) do hash = (hash * 33 + string.byte(value, index)) % 2147483647 end
+		local sortedIndex = (math.max(1, hash) % 3) + 1
+		local sortedToRoster = { 1, 3, 2 }
+		return sortedToRoster[sortedIndex]
+	end
+
+	@ExecSpace("ServerOnly")
+	method string ResolveStarterPersonality(string ownerProfileCode, integer starterIndex)
+		local tags = { "BOLD", "CAUTIOUS", "COMPASSIONATE", "CUNNING", "LUCKY", "CHARISMATIC" }
+		local hash = 29 + starterIndex * 977
+		local value = ownerProfileCode or ""
+		for index = 1, string.len(value) do hash = (hash * 131 + string.byte(value, index)) % 2147483647 end
+		return tags[(hash % #tags) + 1]
+	end
+
+	@ExecSpace("ServerOnly")
+	method string ResolveStarterRoleTag(string templateId)
+		local value = string.lower(templateId or "")
+		if string.find(value, "guardian", 1, true) ~= nil then return "FRONTLINE" end
+		if string.find(value, "scout", 1, true) ~= nil then return "SCOUT" end
+		if string.find(value, "mage", 1, true) ~= nil then return "MAGE" end
+		return "FLEX"
 	end
 
 	@ExecSpace("ServerOnly")

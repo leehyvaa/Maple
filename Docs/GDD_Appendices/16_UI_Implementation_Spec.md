@@ -169,9 +169,9 @@ messageKey는 ClientOnly LocalizationService가 번역한다. 개발 로그에�
 - 더 큰 정산은 작은 ActiveRun payload로 통합하거나 재개 가능한 단계로 나눈다.
 - headless 20 Hz loop나 UI animation timer에서 DataStorage를 호출하지 않는다.
 
-## 8. post-M1 전체 17화면 백로그
+## 8. post-M1 기존 17화면 백로그
 
-아래 17개는 전체 제품 목표다. M1에서는 별도 구현하지 않고 네 화면에 필요한 최소 기능만 통합한다.
+아래 17개는 Phase 11까지의 제품 목표다. Phase 16에서 이적시장과 우편함을 추가해 최종 화면 계약은 19개다.
 
 | ID | 전체 제품 화면 | M1 처리 |
 |---|---|---|
@@ -206,3 +206,12 @@ messageKey는 ClientOnly LocalizationService가 번역한다. 개발 로그에�
 7. runtime log를 수집하고 stop한다.
 
 문서 변경만으로 runtime PASS를 주장하지 않는다.
+
+## 10. 이적시장·우편함 UI 계약
+
+- `M2TransferMarketUI`: 6개 매물 슬롯/페이지, 보유 메소, 캐릭터 상세, 남은 시간, 최소 입찰가, 증감·입찰 버튼을 제공합니다.
+- `M2MailboxUI`: 8개 우편 슬롯, 제목/발신자/본문, 읽음 처리를 제공합니다. 빈 우편함은 비활성 슬롯과 EMPTY 문구로 표시합니다.
+- `M2LifecycleUI`: 은퇴 버튼을 유지하고 별도 방출 버튼·서버 견적 확인창을 추가합니다. 확인창은 고정 방출 보상과 경매 시작가, 낙찰금 미지급, 7일 무입찰 삭제를 함께 알립니다.
+- 모든 변이는 `GameRequestBridgeComponent`를 통과하며 Client는 성공 응답 전 소유권·재화를 확정 표시하지 않습니다.
+- `M2UIScreenStateLogic`은 PRODUCT_HOME, TRANSFER_MARKET, MAILBOX, LIFECYCLE 중 하나만 modal owner로 유지합니다.
+- `M2UIScreenContractData`는 UI-01~UI-19와 공통 6상태, 88px 최소 터치를 검증합니다.

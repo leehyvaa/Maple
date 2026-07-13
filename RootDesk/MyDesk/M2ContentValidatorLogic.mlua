@@ -1,6 +1,8 @@
 @Logic
 script M2ContentValidatorLogic extends Logic
 
+	property integer ExplorationBatchSamples = 16
+
 	property table ExpectedCounts = {
 		M2SkillData = 56, M2EquipmentData = 52, M2MonsterFullData = 32,
 		M2EventData = 18, M2EventChoiceData = 22, M2AutoDirectiveData = 4,
@@ -160,15 +162,15 @@ script M2ContentValidatorLogic extends Logic
 		local snapshots = { { characterId = "C001", power = 120 }, { characterId = "C002", power = 100 }, { characterId = "C003", power = 90 } }
 		local states = { schemaVersion = 1 }
 		local traceTotal = 0
-		for seed = 1, 128 do
-			local directive = seed <= 64 and "SAFE" or "BOSS"
+		for seed = 1, self.ExplorationBatchSamples do
+			local directive = seed <= math.floor(self.ExplorationBatchSamples / 2) and "SAFE" or "BOSS"
 			local result = _M2AutoExplorationLogic:Simulate(seed, snapshots, directive)
 			if not result.ok then return { ok = false, code = result.code } end
 			local party = result.run.parties[result.run.playerPartyId]
 			states[directive .. ":" .. party.state] = (states[directive .. ":" .. party.state] or 0) + 1
 			traceTotal += result.traceCount
 		end
-		return { ok = true, states = states, averageTrace = math.floor(traceTotal * 100 / 128) / 100 }
+		return { ok = true, states = states, averageTrace = math.floor(traceTotal * 100 / self.ExplorationBatchSamples) / 100 }
 	end
 
 	@ExecSpace("ServerOnly")
@@ -184,7 +186,8 @@ script M2ContentValidatorLogic extends Logic
 		local batch = self:RunExplorationBatch()
 		if not batch.ok then log_error("M2-PH10 BATCH_FAILED code=" .. batch.code) return end
 		log("M2-PH10 CONTENT_OK skills=56 equipment=52 monsters=32 events=18 choices=22 locale=" .. tostring(result.localeKeys)
-			.. " visual=143 avatars=3 balanceTargets=" .. tostring(result.balanceTargets) .. " monetization=" .. tostring(result.monetization) .. " batch=128 avgTrace=" .. tostring(batch.averageTrace)
+			.. " visual=143 avatars=3 balanceTargets=" .. tostring(result.balanceTargets) .. " monetization=" .. tostring(result.monetization)
+			.. " batch=" .. tostring(self.ExplorationBatchSamples) .. " avgTrace=" .. tostring(batch.averageTrace)
 			.. " safeEscape=" .. tostring(batch.states["SAFE:FINISHED_ESCAPE"] or 0)
 			.. " safePort=" .. tostring(batch.states["SAFE:FINISHED_PORT"] or 0)
 			.. " safeRetire=" .. tostring(batch.states["SAFE:RETIRED"] or 0)

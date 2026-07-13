@@ -3,15 +3,19 @@ script M2LifecycleLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table CreateState()
-		return { schemaVersion = 2, facilities = { scout = 1, clinic = 1, academy = 1 },
+		return { schemaVersion = 3, facilities = { scout = 1, clinic = 1, academy = 1 },
 			jobs = { schemaVersion = 1 }, appliedOps = { schemaVersion = 1 }, instructors = { schemaVersion = 1 },
-			assignments = { schemaVersion = 1 }, retired = { schemaVersion = 1 }, scoutPreference = "BALANCED", nextSequence = 0 }
+			assignments = { schemaVersion = 1 }, retired = { schemaVersion = 1 },
+			retirementContributions = { schemaVersion = 1, totalPoints = 0 },
+			retirementRecords = { schemaVersion = 1 },
+			retirementRewardTotals = { schemaVersion = 1, instructorClaims = 0, facilityClaims = 0,
+				currencyClaims = 0, recordClaims = 0 }, scoutPreference = "BALANCED", nextSequence = 0 }
 	end
 
 	@ExecSpace("ServerOnly")
 	method table NormalizeState(table state)
 		if state == nil then return self:CreateState() end
-		state.schemaVersion = 2
+		state.schemaVersion = 3
 		state.facilities = state.facilities or { scout = 1, clinic = 1, academy = 1 }
 		state.facilities.scout = state.facilities.scout or 1
 		state.facilities.clinic = state.facilities.clinic or 1
@@ -21,7 +25,17 @@ script M2LifecycleLogic extends Logic
 		state.instructors = state.instructors or { schemaVersion = 1 }
 		state.assignments = state.assignments or { schemaVersion = 1 }
 		state.retired = state.retired or { schemaVersion = 1 }
-		state.scoutPreference = state.scoutPreference or "BALANCED"
+		state.retirementContributions = state.retirementContributions or { schemaVersion = 1, totalPoints = 0 }
+		state.retirementContributions.schemaVersion = state.retirementContributions.schemaVersion or 1
+		state.retirementContributions.totalPoints = state.retirementContributions.totalPoints or 0
+		state.retirementRecords = state.retirementRecords or { schemaVersion = 1 }
+		state.retirementRewardTotals = state.retirementRewardTotals or { schemaVersion = 1 }
+		state.retirementRewardTotals.schemaVersion = state.retirementRewardTotals.schemaVersion or 1
+		state.retirementRewardTotals.instructorClaims = state.retirementRewardTotals.instructorClaims or 0
+		state.retirementRewardTotals.facilityClaims = state.retirementRewardTotals.facilityClaims or 0
+		state.retirementRewardTotals.currencyClaims = state.retirementRewardTotals.currencyClaims or 0
+		state.retirementRewardTotals.recordClaims = state.retirementRewardTotals.recordClaims or 0
+		state.scoutPreference = self:IsScoutPreference(state.scoutPreference) and state.scoutPreference or "BALANCED"
 		state.nextSequence = state.nextSequence or 0
 		for id, job in pairs(state.jobs) do
 			if id ~= "schemaVersion" then
@@ -34,6 +48,36 @@ script M2LifecycleLogic extends Logic
 			end
 		end
 		return state
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean IsRetirementRewardKind(string rewardKind)
+		return rewardKind == "INSTRUCTOR" or rewardKind == "FACILITY"
+			or rewardKind == "CURRENCY" or rewardKind == "RECORD"
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildRetirementReward(table character, string rewardKind)
+		-- The retirement payout is derived only from server-owned growth data. It is
+		-- never supplied by the client and therefore cannot be used for value transfer.
+		local kind = self:IsRetirementRewardKind(rewardKind) and rewardKind or "INSTRUCTOR"
+		local growthScore = math.max(1, character.level or 1) * 10
+			+ math.max(0, character.promotion or 0) * 150
+			+ math.max(0, character.ability or 0) * 3
+			+ math.max(0, character.potential or 0) * 2
+		local reward = { schemaVersion = 1, kind = kind, growthScore = growthScore }
+		if kind == "FACILITY" then
+			reward.contributionPoints = math.max(10, math.floor(growthScore / 20))
+		elseif kind == "CURRENCY" then
+			reward.walletReward = { schemaVersion = 1,
+				expedition_token = math.max(50, math.floor(growthScore / 4)),
+				low_ore = math.max(1, (character.promotion or 0) + 1),
+				high_ore = math.max(0, (character.promotion or 0) - 1),
+				rare_resource = (character.promotion or 0) >= 3 and 1 or 0 }
+		elseif kind == "RECORD" then
+			reward.recordPoints = math.max(10, math.floor(growthScore / 15))
+		end
+		return reward
 	end
 
 	@ExecSpace("ServerOnly")
@@ -60,6 +104,15 @@ script M2LifecycleLogic extends Logic
 		-- Reads promotion duration, refund, and costs from the lifecycle job master.
 		if not _M2MasterDataRepositoryLogic:EnsureLoaded() then return nil end
 		return _M2MasterDataRepositoryLogic.LifecycleJobs["PROMOTE_" .. tostring(promotion)]
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer GetPromotionRequiredExp(integer level, integer promotion)
+		if not _M2MasterDataRepositoryLogic:EnsureLoaded() then return 0 end
+		local row = _M2MasterDataRepositoryLogic.LevelGrowth[level]
+		if row == nil then return 0 end
+		local multiplierBp = promotion == 1 and 14000 or (promotion == 2 and 18000 or (promotion >= 3 and 23000 or 10000))
+		return math.ceil((row.requiredExp * multiplierBp / 10000) / 10) * 10
 	end
 
 	@ExecSpace("ServerOnly")
@@ -122,6 +175,9 @@ script M2LifecycleLogic extends Logic
 			character = self:NormalizeCharacter(character)
 			if character == nil then return { ok = false, code = "CHARACTER_NOT_FOUND", state = state } end
 			if character.retired then return { ok = false, code = "CHARACTER_RETIRED", state = state } end
+			if character.pendingLevelUps ~= nil and (character.pendingLevelUps.count or 0) > 0 then
+				return { ok = false, code = "CHARACTER_LEVELUP_PENDING", state = state }
+			end
 			if character.runLockId ~= "" then return { ok = false, code = "RUN_LOCKED", state = state } end
 		end
 		for id, job in pairs(state.jobs) do
@@ -183,6 +239,76 @@ script M2LifecycleLogic extends Logic
 		return math.abs(seed * 1103515245 + 12345) % maxValue
 	end
 
+	method boolean IsScoutPreference(string preference)
+		local valid = { BALANCED = true, OFFENSE = true, SURVIVAL = true, EXPLORATION = true, FARMING = true }
+		return valid[string.upper(preference or "")] == true
+	end
+
+	@ExecSpace("ServerOnly")
+	method table SetScoutPreference(table state, string preference)
+		local normalized = string.upper(preference or "")
+		if not self:IsScoutPreference(normalized) then return { ok = false, code = "SCOUT_PREFERENCE_INVALID", mutated = false } end
+		if state.facilities == nil or (state.facilities.scout or 1) < 7 then
+			return { ok = false, code = "SCOUT_PREFERENCE_LOCKED", mutated = false }
+		end
+		if state.scoutPreference == normalized then return { ok = true, code = "OK", mutated = false, preference = normalized } end
+		state.scoutPreference = normalized
+		return { ok = true, code = "OK", mutated = true, preference = normalized }
+	end
+
+	method table GetScoutPublicProfile(integer level)
+		-- Mirrors the read-only facility master for client presentation without a client-side DataSet access.
+		local lv = math.max(1, math.min(10, level or 1))
+		if lv <= 3 then return { weights = { 550, 370, 55, 23, 2 }, preferenceBoost = 0 } end
+		if lv <= 6 then return { weights = { 480, 420, 70, 27, 3 }, preferenceBoost = 0 } end
+		if lv <= 9 then return { weights = { 420, 450, 90, 35, 5 }, preferenceBoost = 20 } end
+		return { weights = { 380, 470, 105, 40, 5 }, preferenceBoost = 35 }
+	end
+
+	method table BuildScoutPolicyWeights(integer level, string preference)
+		-- Adds the facility boost as a relative weight, never as a forced-result percentage.
+		local order = { "BALANCED", "OFFENSE", "SURVIVAL", "EXPLORATION", "FARMING" }
+		local profile = self:GetScoutPublicProfile(level)
+		local selected = self:IsScoutPreference(preference) and string.upper(preference) or "BALANCED"
+		local result = { order = order, weights = {}, preference = selected,
+			preferenceBoost = profile.preferenceBoost, totalWeight = 0, preferredChanceBp = 0 }
+		for _, policy in ipairs(order) do
+			local weight = 100 + (policy == selected and profile.preferenceBoost or 0)
+			result.weights[policy] = weight
+			result.totalWeight += weight
+		end
+		result.preferredChanceBp = math.floor(result.weights[selected] * 10000 / math.max(1, result.totalWeight))
+		return result
+	end
+
+	@ExecSpace("ServerOnly")
+	method string RollScoutGrowthPolicy(table state, integer seed)
+		local level = state.facilities ~= nil and (state.facilities.scout or 1) or 1
+		local distribution = self:BuildScoutPolicyWeights(level, state.scoutPreference or "BALANCED")
+		local roll = self:Roll(seed, distribution.totalWeight)
+		local cumulative = 0
+		for _, policy in ipairs(distribution.order) do
+			cumulative += distribution.weights[policy]
+			if roll < cumulative then return policy end
+		end
+		return "BALANCED"
+	end
+
+	@ExecSpace("ServerOnly")
+	method string RollPersonalityTag(integer seed)
+		local tags = { "BOLD", "CAUTIOUS", "COMPASSIONATE", "CUNNING", "LUCKY", "CHARISMATIC" }
+		return tags[self:Roll(seed, #tags) + 1]
+	end
+
+	@ExecSpace("ServerOnly")
+	method string ResolveRoleTag(string templateId)
+		local value = string.lower(templateId or "")
+		if string.find(value, "guardian") ~= nil then return "FRONTLINE" end
+		if string.find(value, "scout") ~= nil then return "SCOUT" end
+		if string.find(value, "mage") ~= nil then return "MAGE" end
+		return "FLEX"
+	end
+
 	@ExecSpace("ServerOnly")
 	method table BuildScoutCharacter(table state, integer seed)
 		local config = self:GetScoutConfig(state.facilities.scout)
@@ -196,30 +322,49 @@ script M2LifecycleLogic extends Logic
 		local abilityMaxs = { 50, 46, 42, 42, 38 }
 		local potential = mins[band] + self:Roll(seed + 17, maxs[band] - mins[band] + 1)
 		local ability = abilityMins[band] + self:Roll(seed + 31, abilityMaxs[band] - abilityMins[band] + 1)
+		local policy = self:RollScoutGrowthPolicy(state, seed + 61)
+		local templates = _M2MasterDataRepositoryLogic.StarterRoster
+		local templateIndex = self:Roll(seed + 83, #templates) + 1
+		if policy == "SURVIVAL" then templateIndex = 1
+		elseif policy == "EXPLORATION" or policy == "FARMING" then templateIndex = math.min(2, #templates)
+		elseif policy == "OFFENSE" then templateIndex = self:Roll(seed + 79, 2) == 0 and 1 or math.min(3, #templates) end
+		local attackType = templateIndex == 3 and "MAGICAL" or "PHYSICAL"
+		local resolvedPolicy = _M2GrowthPolicyRulesLogic:ResolvePreset({ skillSlots = {} }, policy, attackType)
 		local keys = { "str", "agi", "int", "vit", "sense", "luck" }
 		local stats = { str = 1, agi = 1, int = 1, vit = 1, sense = 1, luck = 1 }
 		local remaining = ability - 6
-		local cursor = self:Roll(seed + 47, 6) + 1
+		local point = 0
 		while remaining > 0 do
-			local key = keys[cursor]
-			if stats[key] < 13 then stats[key] += 1 remaining -= 1 end
-			cursor += 1
-			if cursor > 6 then cursor = 1 end
+			point += 1
+			local totalWeight = 0
+			local weights = {}
+			for _, key in ipairs(keys) do
+				local weight = _M2GrowthPolicyRulesLogic:Contains(resolvedPolicy.primary, key) and 200
+					or (_M2GrowthPolicyRulesLogic:Contains(resolvedPolicy.secondary, key) and 150 or 100)
+				if stats[key] >= 13 then weight = 0 end
+				weights[key] = weight
+				totalWeight += weight
+			end
+			if totalWeight <= 0 then break end
+			local statRoll = self:Roll(seed + 47 + point * 97, totalWeight)
+			local cumulativeWeight = 0
+			for _, key in ipairs(keys) do
+				cumulativeWeight += weights[key]
+				if statRoll < cumulativeWeight then stats[key] += 1 remaining -= 1 break end
+			end
 		end
-		local policies = _M2MasterDataRepositoryLogic.GrowthPolicyOrder
-		local policy = policies[self:Roll(seed + 61, #policies) + 1].policyId
-		if config.preferenceBoost > 0 and self:Roll(seed + 71, 100) < config.preferenceBoost then policy = state.scoutPreference end
-		local templates = _M2MasterDataRepositoryLogic.StarterRoster
-		local templateIndex = self:Roll(seed + 83, #templates) + 1
 		local gradeRoll = self:Roll(seed + 97, 100)
 		local grade = potential >= 85 and (gradeRoll < 95 and "MID" or "HIGH")
 			or (gradeRoll < 70 and "LOW" or (gradeRoll < 95 and "MID" or "HIGH"))
 		local id = "SCOUT_" .. tostring(state.nextSequence)
-		return { characterId = id, templateId = templates[templateIndex].scoutTemplateId, level = 1, exp = 0, overflowExp = 0,
+		local templateId = templates[templateIndex].scoutTemplateId
+		local uniqueSkillId = _M2CombatSkillData:SelectUniqueSkillId(grade, seed + 103)
+		return { characterId = id, templateId = templateId, level = 1, exp = 0, overflowExp = 0,
 			promotion = 0, ability = ability, potential = potential, stats = stats,
-			uniqueSkillId = templates[templateIndex].uniqueSkillId, uniqueSkillGrade = grade, uniqueSkillLevel = 1,
+			uniqueSkillId = uniqueSkillId, uniqueSkillGrade = grade, uniqueSkillLevel = 1,
 			skillSlots = { slot1 = "", slot2 = "", slot3 = "", slot4 = "", slot5 = "" },
 			growthPolicy = { kind = policy }, injury = { severity = "NONE", healCompleteAtUtcMs = 0 },
+			personalityTag = self:RollPersonalityTag(seed + 109), roleTag = self:ResolveRoleTag(templateId),
 			runLockId = "", instructorId = "", equipmentVersion = 0, retired = false }
 	end
 
@@ -230,10 +375,18 @@ script M2LifecycleLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method string FindInstructorTendency(table character)
+		local candidates = self:FindInstructorTendencies(character)
+		return candidates[1]
+	end
+
+	@ExecSpace("ServerOnly")
+	method table FindInstructorTendencies(table character)
 		local keys = { "str", "agi", "int", "vit", "sense", "luck" }
-		local best = keys[1]
-		for i = 2, #keys do if character.stats[keys[i]] > character.stats[best] then best = keys[i] end end
-		return best
+		local highest = -1
+		for _, key in ipairs(keys) do highest = math.max(highest, character.stats[key] or 0) end
+		local candidates = {}
+		for _, key in ipairs(keys) do if (character.stats[key] or 0) == highest then table.insert(candidates, key) end end
+		return candidates
 	end
 
 	@ExecSpace("ServerOnly")
@@ -259,26 +412,104 @@ script M2LifecycleLogic extends Logic
 			character.injury = { severity = "NONE", healCompleteAtUtcMs = 0 }
 		elseif job.kind == "PROMOTE" then
 			if character == nil then return { ok = false, code = "CHARACTER_NOT_FOUND", state = state, job = job } end
+			local carriedExp = character.overflowExp or 0
 			character.promotion += 1
 			character.potential = math.min(100, character.potential + self:GetPotentialGain(character.potential))
 			character.level = 1
-			character.exp = character.overflowExp or 0
+			character.exp = carriedExp
 			character.overflowExp = 0
+			local requiredExp = self:GetPromotionRequiredExp(1, character.promotion)
+			if requiredExp > 0 and character.exp >= requiredExp then
+				character.exp -= requiredExp
+				character.level = 2
+				character.pendingLevelUps = character.pendingLevelUps or { schemaVersion = 1, count = 0, offersById = { schemaVersion = 1 } }
+				character.pendingLevelUps.offersById = character.pendingLevelUps.offersById or { schemaVersion = 1 }
+				local offerId = "promotion-overflow:" .. job.jobId .. ":2"
+				if character.pendingLevelUps.offersById[offerId] == nil then
+					character.pendingLevelUps.offersById[offerId] = { offerId = offerId, level = 2, state = "PENDING",
+						choices = { "BALANCED", "OFFENSE", "DEFENSE" } }
+					character.pendingLevelUps.count = (character.pendingLevelUps.count or 0) + 1
+				end
+			end
 			character.uniqueSkillLevel = math.min(4, character.uniqueSkillLevel + 1)
+			local candidateTag = self:RollPersonalityTag(job.seed + 131)
+			if candidateTag == (character.personalityTag or "") then candidateTag = self:RollPersonalityTag(job.seed + 132) end
+			character.pendingPersonalityChoice = { schemaVersion = 1, state = "PENDING", promotion = character.promotion,
+				currentTag = character.personalityTag or "", candidateTag = candidateTag, operationId = "" }
+			job.result = { promotion = character.promotion, personalityCandidate = candidateTag }
 		elseif job.kind == "RETIRE" then
 			if character == nil then return { ok = false, code = "CHARACTER_NOT_FOUND", state = state, job = job } end
+			local assignedInstructorId = state.assignments[character.characterId] or character.instructorId or ""
+			if assignedInstructorId ~= "" and state.instructors[assignedInstructorId] ~= nil
+				and state.instructors[assignedInstructorId].assignedCharacterId == character.characterId then
+				state.instructors[assignedInstructorId].assignedCharacterId = ""
+			end
+			state.assignments[character.characterId] = nil
+			character.instructorId = ""
+			character.runLockId = ""
 			character.retired = true
-			local instructorId = "INST_" .. character.characterId
-			state.instructors[instructorId] = { instructorId = instructorId, sourceCharacterId = character.characterId,
-				grade = self:GetInstructorGrade(character.ability), tendency = self:FindInstructorTendency(character),
-				inheritedSkillId = job.legacySkillId or "",
-				inheritedSkillLevel = job.legacySkillLevel or 0,
-				assignedCharacterId = "" }
+			local rewardKind = self:IsRetirementRewardKind(job.retirementRewardKind) and job.retirementRewardKind or "INSTRUCTOR"
+			local reward = self:BuildRetirementReward(character, rewardKind)
+			if rewardKind == "INSTRUCTOR" then
+				local instructorId = "INST_" .. character.characterId
+				local tendencyCandidates = self:FindInstructorTendencies(character)
+				state.instructors[instructorId] = { instructorId = instructorId, sourceCharacterId = character.characterId,
+					grade = self:GetInstructorGrade(character.ability), tendency = tendencyCandidates[1], tendencyCandidates = tendencyCandidates,
+					inheritedSkillId = job.legacySkillId or "",
+					inheritedSkillLevel = job.legacySkillLevel or 0,
+					inheritedOriginInstructorId = job.legacyOriginInstructorId or "",
+					assignedCharacterId = "", retiredAtUtcMs = nowUtcMs }
+				state.retirementRewardTotals.instructorClaims += 1
+			elseif rewardKind == "FACILITY" then
+				state.retirementContributions.totalPoints += reward.contributionPoints or 0
+				state.retirementRewardTotals.facilityClaims += 1
+			elseif rewardKind == "CURRENCY" then
+				state.retirementRewardTotals.currencyClaims += 1
+			else
+				state.retirementRecords[character.characterId] = { schemaVersion = 1,
+					characterId = character.characterId, displayName = character.displayName or "",
+					level = character.level or 1, promotion = character.promotion or 0,
+					ability = character.ability or 0, potential = character.potential or 0,
+					recordPoints = reward.recordPoints or 0, retiredAtUtcMs = nowUtcMs }
+				state.retirementRewardTotals.recordClaims += 1
+			end
+			job.retirementRewardKind = rewardKind
+			job.result = reward
 			state.retired[character.characterId] = true
 		end
 		job.state = "CLAIMED"
 		job.claimOperationId = operationId
 		return { ok = true, code = "OK", duplicate = false, state = state, job = job, characters = characters }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ResolvePersonalityChoice(table character, boolean applyCandidate, string operationId)
+		character = self:NormalizeCharacter(character)
+		local choice = character ~= nil and character.pendingPersonalityChoice or nil
+		if choice == nil then return { ok = false, code = "PERSONALITY_CHOICE_NOT_FOUND" } end
+		if choice.state == "RESOLVED" then return { ok = true, code = "OK", duplicate = true, personalityTag = character.personalityTag or "" } end
+		if choice.state ~= "PENDING" then return { ok = false, code = "PERSONALITY_CHOICE_STATE_INVALID" } end
+		if applyCandidate then character.personalityTag = choice.candidateTag end
+		choice.state = "RESOLVED"
+		choice.appliedCandidate = applyCandidate
+		choice.operationId = operationId
+		return { ok = true, code = "OK", duplicate = false, personalityTag = character.personalityTag or "" }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ResolveInstructorTendency(table state, string instructorId, string tendency, string operationId)
+		state = self:NormalizeState(state)
+		if state.appliedOps[operationId] == true then return { ok = true, code = "OK", duplicate = true, state = state } end
+		local instructor = state.instructors[instructorId]
+		if instructor == nil then return { ok = false, code = "INSTRUCTOR_NOT_FOUND", state = state } end
+		local candidates = instructor.tendencyCandidates or { instructor.tendency }
+		local valid = false
+		for _, candidate in ipairs(candidates) do if candidate == tendency then valid = true break end end
+		if not valid then return { ok = false, code = "INSTRUCTOR_TENDENCY_INVALID", state = state } end
+		instructor.tendency = tendency
+		instructor.tendencyResolved = true
+		state.appliedOps[operationId] = true
+		return { ok = true, code = "OK", duplicate = false, state = state, tendency = tendency }
 	end
 
 	@ExecSpace("ServerOnly")
@@ -379,13 +610,24 @@ script M2LifecycleLogic extends Logic
 			if character.uniqueSkillLevel < 2 then return { ok = false, code = "UNIQUE_SKILL_LEVEL_LOW" } end
 			return { ok = true, code = "OK", skillId = skillId, source = "UNIQUE", legacyLevel = math.min(3, character.uniqueSkillLevel - 1) }
 		end
-		local found = false
-		for i = 1, 5 do if character.skillSlots["slot" .. tostring(i)] == skillId then found = true break end end
-		if not found then return { ok = false, code = "LEGACY_SKILL_NOT_OWNED" } end
-		local index = self:RetirementSlotIndex(skillId)
-		if index <= 0 then return { ok = false, code = "LEGACY_SKILL_INVALID" } end
-		if index >= 31 then return { ok = false, code = "LEGACY_TOP_GRADE_FORBIDDEN" } end
-		return { ok = true, code = "OK", skillId = skillId, source = "SLOT", legacyLevel = index <= 12 and 1 or (index <= 22 and 2 or 3) }
+		local ownedSlot = ""
+		for i = 1, 5 do
+			local slot = "slot" .. tostring(i)
+			if character.skillSlots[slot] == skillId then ownedSlot = slot break end
+		end
+		if ownedSlot == "" then return { ok = false, code = "LEGACY_SKILL_NOT_OWNED" } end
+		local metadata = character.skillSlotMetadata ~= nil and character.skillSlotMetadata[ownedSlot] or nil
+		if metadata ~= nil and metadata.source == "INHERITED" then
+			local legacyLevel = math.max(0, (metadata.inheritedLevel or 0) - 1)
+			if legacyLevel <= 0 then return { ok = false, code = "INHERITED_SKILL_LEVEL_LOW" } end
+			return { ok = true, code = "OK", skillId = skillId, source = "INHERITED", legacyLevel = legacyLevel,
+				originInstructorId = metadata.originInstructorId or "", sourceSlot = ownedSlot }
+		end
+		local skill = _M2SkillData:GetSkill(skillId)
+		if skill == nil then return { ok = false, code = "LEGACY_SKILL_INVALID" } end
+		if skill.grade == "TOP" then return { ok = false, code = "LEGACY_TOP_GRADE_FORBIDDEN" } end
+		local legacyLevel = skill.grade == "LOW" and 1 or (skill.grade == "MID" and 2 or 3)
+		return { ok = true, code = "OK", skillId = skill.id, source = "SLOT", legacyLevel = legacyLevel, sourceSlot = ownedSlot }
 	end
 
 	@ExecSpace("ServerOnly")

@@ -1,0 +1,124 @@
+@Logic
+script M2GrowthPolicyRulesLogic extends Logic
+
+	property integer StatCap = 25
+
+	property integer ProbabilityScale = 10000
+
+	property integer ProbabilityCapBp = 4500
+
+	method boolean Contains(table values, string target)
+		-- Tests membership in one stable policy stat list.
+		for _, value in ipairs(values or {}) do if value == target then return true end end
+		return false
+	end
+
+	method boolean HasHealingSkill(table character)
+		-- Detects the current healing loadout identically on server and client without a client-only dataset read.
+		local healing = {
+			skill_minor_heal = true, skill_lucky_heal = true, skill_field_triage = true,
+			skill_sanctuary = true, skill_miracle_of_fortune = true, skill_guardians_grace = true
+		}
+		local slots = character ~= nil and (character.skillSlots or {}) or {}
+		for index = 1, 5 do if healing[slots["slot" .. tostring(index)] or ""] == true then return true end end
+		return false
+	end
+
+	method table ResolveOffensePolicy(table character, string attackType)
+		-- Chooses INT for healing or magic operation and STR for physical operation.
+		local normalized = string.upper(attackType or "")
+		local role = string.upper(character ~= nil and (character.roleTag or character.roleKey or "") or "")
+		local templateId = string.upper(character ~= nil and (character.templateId or "") or "")
+		local magicFallback = normalized == "" and (string.find(role, "MAGE", 1, true) ~= nil
+			or string.find(role, "MAGIC", 1, true) ~= nil or string.find(role, "HEAL", 1, true) ~= nil
+			or string.find(templateId, "MAGE", 1, true) ~= nil)
+		if self:HasHealingSkill(character) or normalized == "MAGIC" or normalized == "MAGICAL" or magicFallback then
+			local healing = self:HasHealingSkill(character)
+			return { primary = { "int" }, secondary = healing and { "vit", "luck" } or { "vit", "agi" },
+				resolvedMode = healing and "HEALING" or "MAGICAL" }
+		end
+		return { primary = { "str" }, secondary = { "vit", "agi" }, resolvedMode = "PHYSICAL" }
+	end
+
+	method table ResolvePreset(table character, string kind, string attackType)
+		-- Resolves every preset locally so UI previews and server settlement share one contract.
+		local normalized = string.upper(kind or "BALANCED")
+		if normalized == "OFFENSE" then return self:ResolveOffensePolicy(character, attackType) end
+		if normalized == "SURVIVAL" then return { primary = { "vit", "str" }, secondary = { "agi" }, resolvedMode = "SURVIVAL" } end
+		if normalized == "EXPLORATION" then return { primary = { "sense", "agi" }, secondary = { "luck" }, resolvedMode = "EXPLORATION" } end
+		if normalized == "FARMING" then return { primary = { "luck", "sense" }, secondary = { "agi" }, resolvedMode = "FARMING" } end
+		return { primary = { "str", "agi", "int", "vit", "sense", "luck" }, secondary = {}, resolvedMode = "BALANCED" }
+	end
+
+	method table ValidateCustom(table character)
+		-- Enforces the GDD custom-policy cardinality and exactly-one-group rule.
+		local policy = character ~= nil and (character.growthPolicy or {}) or {}
+		local primary = policy.primary or {}
+		local secondary = policy.secondary or {}
+		if #primary < 1 or #primary > 2 or #secondary < 1 or #secondary > 3 then return nil end
+		local keys = { str = true, agi = true, int = true, vit = true, sense = true, luck = true }
+		local seen = {}
+		for _, key in ipairs(primary) do if keys[key] ~= true or seen[key] then return nil end seen[key] = true end
+		for _, key in ipairs(secondary) do if keys[key] ~= true or seen[key] then return nil end seen[key] = true end
+		return { primary = primary, secondary = secondary, resolvedMode = "CUSTOM" }
+	end
+
+	method table ResolvePolicy(table character, string kind, string attackType)
+		-- Resolves custom or preset policy through the same entry used by server and UI.
+		if string.upper(kind or "") == "CUSTOM" then return self:ValidateCustom(character) end
+		return self:ResolvePreset(character, kind, attackType)
+	end
+
+	method table BuildProbabilityTable(table stats, table primary, table secondary)
+		-- Normalizes eligible weights, excludes base stats at 25, and water-fills the 45% cap.
+		local keys = { "str", "agi", "int", "vit", "sense", "luck" }
+		local weights = {}
+		local active = {}
+		for _, key in ipairs(keys) do
+			local weight = self:Contains(primary, key) and 200 or (self:Contains(secondary, key) and 150 or 100)
+			if (stats ~= nil and (stats[key] or 0) or 0) >= self.StatCap then weight = 0 end
+			weights[key] = weight
+			if weight > 0 then table.insert(active, key) end
+		end
+		local probabilities = { str = 0, agi = 0, int = 0, vit = 0, sense = 0, luck = 0 }
+		if #active == 0 then return probabilities end
+		-- If fewer than three candidates remain, leftover probability intentionally means no second increase.
+		local effectiveCap = self.ProbabilityCapBp
+		local remaining = self.ProbabilityScale
+		local unresolved = {}
+		for _, key in ipairs(active) do table.insert(unresolved, key) end
+		while #unresolved > 0 do
+			local totalWeight = 0
+			for _, key in ipairs(unresolved) do totalWeight += weights[key] end
+			local cappedIndex = 0
+			for index, key in ipairs(unresolved) do
+				if weights[key] * remaining > effectiveCap * totalWeight then cappedIndex = index break end
+			end
+			if cappedIndex == 0 then break end
+			local key = unresolved[cappedIndex]
+			probabilities[key] = effectiveCap
+			remaining -= effectiveCap
+			table.remove(unresolved, cappedIndex)
+		end
+		if #unresolved > 0 then
+			local totalWeight = 0
+			for _, key in ipairs(unresolved) do totalWeight += weights[key] end
+			local assigned = 0
+			for _, key in ipairs(unresolved) do
+				local value = math.floor(weights[key] * remaining / totalWeight)
+				probabilities[key] = value
+				assigned += value
+			end
+			local residue = remaining - assigned
+			local cursor = 1
+			while residue > 0 do
+				local key = unresolved[cursor]
+				if probabilities[key] < effectiveCap then probabilities[key] += 1 residue -= 1 end
+				cursor += 1
+				if cursor > #unresolved then cursor = 1 end
+			end
+		end
+		return probabilities
+	end
+
+end

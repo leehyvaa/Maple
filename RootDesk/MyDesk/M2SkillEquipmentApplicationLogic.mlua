@@ -1,0 +1,134 @@
+@Logic
+script M2SkillEquipmentApplicationLogic extends Logic
+
+	@ExecSpace("ServerOnly")
+	method table Result(Entity owner, table domainResult)
+		return {
+			ok = domainResult.ok, code = domainResult.code,
+			payloadJson = owner:GetComponent("script.PlayerDBManagerComponent"):BuildClientSnapshotJson(),
+			version = domainResult.version or 0
+		}
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildSkillContext(table character, any inventory)
+		local context = _M2SkillData:BuildCharacterContext(character)
+		local stats = inventory:GetEquippedStatBonuses(character.characterId)
+		local combat = inventory:GetEquippedCombatBonuses(character.characterId)
+		for _, key in ipairs({ "str", "agi", "int", "vit", "sense", "luck" }) do context.stats[key] = (context.stats[key] or 0) + (stats[key] or 0) end
+		if combat.attackType ~= nil and combat.attackType ~= "" then context.weaponDamageType = string.lower(combat.attackType) end
+		if (combat.rangeMilli or 0) > 0 then context.weaponRange = combat.rangeMilli / 1000 end
+		return context
+	end
+
+	@ExecSpace("ServerOnly")
+	method table UseSkillStone(Entity owner, string characterId, string skillId, string replaceSlot, integer expectedInventoryVersion, string clientActionId)
+		local characters = owner:GetComponent("script.CharacterDataComponent")
+		local inventory = owner:GetComponent("script.PlayerInventoryComponent")
+		local character = characters:FindCharacter(characterId)
+		if character == nil then return self:Result(owner, { ok = false, code = "CHARACTER_NOT_FOUND", version = expectedInventoryVersion }) end
+		if character.retired == true then return self:Result(owner, { ok = false, code = "CHARACTER_RETIRED", version = expectedInventoryVersion }) end
+		if (character.runLockId or "") ~= "" then return self:Result(owner, { ok = false, code = "CHARACTER_RUN_LOCKED", version = expectedInventoryVersion }) end
+		local result = inventory:ApplySkillStone(character, skillId, replaceSlot, expectedInventoryVersion, clientActionId, self:BuildSkillContext(character, inventory))
+		if result.ok and result.mutated then
+			local characterData = characters:GetData()
+			characterData.dataVersion += 1
+			characters.PayloadJson = _HttpService:JSONEncode(characterData)
+			local manager = owner:GetComponent("script.PlayerDBManagerComponent")
+			manager:MarkDomainDirty(_M1FoundationCatalogLogic.InventoryKey)
+			manager:MarkDomainDirty(_M1FoundationCatalogLogic.CharactersKey)
+			log("M2-GDD09 SKILL_STONE_APPLIED character=" .. characterId .. " skill=" .. skillId .. " code=" .. result.code)
+		end
+		return self:Result(owner, result)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ExchangeSkillFragments(Entity owner, string characterId, string grade, string targetSkillId, integer expectedInventoryVersion, string clientActionId)
+		local characters = owner:GetComponent("script.CharacterDataComponent")
+		local inventory = owner:GetComponent("script.PlayerInventoryComponent")
+		local character = characters:FindCharacter(characterId)
+		if character == nil then return self:Result(owner, { ok = false, code = "CHARACTER_NOT_FOUND", version = expectedInventoryVersion }) end
+		local result = inventory:ExchangeSkillFragments(character, grade, targetSkillId, expectedInventoryVersion, clientActionId)
+		if result.ok and result.mutated then
+			local characterData = characters:GetData()
+			characterData.dataVersion += 1
+			characters.PayloadJson = _HttpService:JSONEncode(characterData)
+			local manager = owner:GetComponent("script.PlayerDBManagerComponent")
+			manager:MarkDomainDirty(_M1FoundationCatalogLogic.InventoryKey)
+			manager:MarkDomainDirty(_M1FoundationCatalogLogic.CharactersKey)
+			log("M2-GDD09 FRAGMENT_EXCHANGE character=" .. characterId .. " grade=" .. grade .. " skill=" .. targetSkillId)
+		end
+		return self:Result(owner, result)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ApplyMagicEngraving(Entity owner, string itemInstanceId, string tier, string stat, integer expectedInventoryVersion, string clientActionId)
+		local inventory = owner:GetComponent("script.PlayerInventoryComponent")
+		local resources = owner:GetComponent("script.PlayerResourceComponent")
+		local itemBefore = inventory:FindItem(itemInstanceId)
+		local boundCharacterId = itemBefore ~= nil and (itemBefore.boundCharacterId or "") or ""
+		local result = inventory:ApplyMagicEngraving(itemInstanceId, tier, stat, expectedInventoryVersion, clientActionId, resources)
+		if result.ok and result.mutated then
+			local manager = owner:GetComponent("script.PlayerDBManagerComponent")
+			manager:MarkDomainDirty(_M1FoundationCatalogLogic.InventoryKey)
+			manager:MarkDomainDirty(_M1FoundationCatalogLogic.ResourcesKey)
+			if boundCharacterId ~= "" then
+				owner:GetComponent("script.CharacterDataComponent"):BumpEquipmentVersion(boundCharacterId)
+				manager:MarkDomainDirty(_M1FoundationCatalogLogic.CharactersKey)
+			end
+			log("M2-GDD09 ENGRAVING_APPLIED item=" .. itemInstanceId .. " tier=" .. tier .. " stat=" .. stat)
+		end
+		return self:Result(owner, result)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table UseAwakeningStone(Entity owner, string characterId, string tier, integer expectedInventoryVersion, string clientActionId)
+		local characters = owner:GetComponent("script.CharacterDataComponent")
+		local inventory = owner:GetComponent("script.PlayerInventoryComponent")
+		local character = characters:FindCharacter(characterId)
+		if character == nil then return self:Result(owner, { ok = false, code = "CHARACTER_NOT_FOUND", version = expectedInventoryVersion }) end
+		if character.retired == true then return self:Result(owner, { ok = false, code = "CHARACTER_RETIRED", version = expectedInventoryVersion }) end
+		if (character.runLockId or "") ~= "" then return self:Result(owner, { ok = false, code = "CHARACTER_RUN_LOCKED", version = expectedInventoryVersion }) end
+		local result = inventory:UseAwakeningStone(character, tier, expectedInventoryVersion, clientActionId)
+		if result.ok and result.mutated then
+			local data = characters:GetData()
+			data.dataVersion += 1
+			characters.PayloadJson = _HttpService:JSONEncode(data)
+			local manager = owner:GetComponent("script.PlayerDBManagerComponent")
+			manager:MarkDomainDirty(_M1FoundationCatalogLogic.InventoryKey)
+			manager:MarkDomainDirty(_M1FoundationCatalogLogic.CharactersKey)
+			log("M2-GDD09 AWAKENING_STONE_USED character=" .. characterId .. " tier=" .. tier .. " potential=" .. tostring(result.potential))
+		end
+		return self:Result(owner, result)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table UseInjuryRemedy(Entity owner, string characterId, string remedyId, string clientActionId)
+		local characters = owner:GetComponent("script.CharacterDataComponent")
+		local resources = owner:GetComponent("script.PlayerResourceComponent")
+		local resourceData = resources:GetData()
+		if resourceData == nil or resourceData.wallet == nil then return self:Result(owner, { ok = false, code = "LOAD_NOT_READY" }) end
+		local spendOperationId = clientActionId .. ":injury-remedy"
+		if resourceData.appliedOps ~= nil and resourceData.appliedOps[spendOperationId] == true then return self:Result(owner, { ok = true, code = "OK", mutated = false }) end
+		local character = characters:FindCharacter(characterId)
+		if character == nil then return self:Result(owner, { ok = false, code = "CHARACTER_NOT_FOUND" }) end
+		if character.retired == true then return self:Result(owner, { ok = false, code = "CHARACTER_RETIRED" }) end
+		if (character.runLockId or "") ~= "" then return self:Result(owner, { ok = false, code = "CHARACTER_RUN_LOCKED" }) end
+		local severity = character.injury ~= nil and (character.injury.severity or "NONE") or "NONE"
+		local expectedSeverity = remedyId == "minor_remedy" and "LIGHT" or (remedyId == "major_remedy" and "HEAVY" or "")
+		if expectedSeverity == "" then return self:Result(owner, { ok = false, code = "REMEDY_INVALID" }) end
+		if severity ~= expectedSeverity then return self:Result(owner, { ok = false, code = "REMEDY_INJURY_MISMATCH" }) end
+		local spend = resources:SpendWalletOnce(spendOperationId, { [remedyId] = 1 })
+		if not spend.ok then return self:Result(owner, spend) end
+		character.injury = { severity = "NONE", healCompleteAtUtcMs = 0 }
+		local data = characters:GetData()
+		data.dataVersion += 1
+		characters.PayloadJson = _HttpService:JSONEncode(data)
+		local manager = owner:GetComponent("script.PlayerDBManagerComponent")
+		manager:MarkDomainDirty(_M1FoundationCatalogLogic.ResourcesKey)
+		manager:MarkDomainDirty(_M1FoundationCatalogLogic.CharactersKey)
+		log("M2-GDD09 INJURY_REMEDY_USED character=" .. characterId .. " item=" .. remedyId)
+		return self:Result(owner, { ok = true, code = "OK", mutated = true })
+	end
+
+end

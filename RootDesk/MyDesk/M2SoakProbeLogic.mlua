@@ -13,6 +13,11 @@ script M2SoakProbeLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method void OnBeginPlay()
+		if not Environment:IsPublishedPlay() then
+			self.Completed = true
+			log("M2-SOAK SKIPPED mode=Maker publishedOnly=true")
+			return
+		end
 		self.StartedAt = _UtilLogic.ServerElapsedSeconds
 		self.Heartbeats = 0
 		self.MaxPayloadBytes = 0

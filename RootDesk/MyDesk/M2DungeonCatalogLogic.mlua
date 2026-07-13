@@ -25,6 +25,8 @@ script M2DungeonCatalogLogic extends Logic
 
 	property any MonstersById = nil
 
+	property any GraphsById = nil
+
 	@ExecSpace("ServerOnly")
 	method void OnBeginPlay()
 		-- Loads the production dungeon catalog and validates its shared 21-node graph.
@@ -61,10 +63,38 @@ script M2DungeonCatalogLogic extends Logic
 				nodeMapId = dungeons:GetCell(row, "nodeMapId"), nodeCount = tonumber(dungeons:GetCell(row, "nodeCount")) or 0,
 				durationMs = tonumber(dungeons:GetCell(row, "durationMs")) or 0,
 				environmentSummary = dungeons:GetCell(row, "environmentSummary"), enabled = dungeons:GetCell(row, "enabled") == "true" }
-			if entry.nodeCount < 20 or entry.durationMs < 1000 or entry.displayName == "" then return { ok = false, code = "DUNGEON_CONTRACT_INVALID" } end
+			if entry.nodeCount < 13 or entry.durationMs < 1000 or entry.displayName == "" then return { ok = false, code = "DUNGEON_CONTRACT_INVALID" } end
+			entry.sizeClass = entry.nodeCount <= 13 and "SMALL" or (entry.nodeCount <= 18 and "MEDIUM" or "LARGE")
+			entry.partyCount = entry.sizeClass == "SMALL" and 4 or (entry.sizeClass == "MEDIUM" and 6 or 8)
 			dungeonsById[id] = entry
 			table.insert(dungeonOrder, id)
 			gradeCounts[grade] += 1
+		end
+		-- GDD themes not present in the legacy CSV are exposed as deterministic virtual catalog rows.
+		local virtualThemes = {
+			{ prefix = "LOW", grade = "LOWER", gradeOrder = 1, base = "DUN_LOW_FOREST", power = 90 },
+			{ prefix = "MID", grade = "INTERMEDIATE", gradeOrder = 2, base = "DUN_MID_FOREST", power = 180 },
+			{ prefix = "UP", grade = "UPPER", gradeOrder = 3, base = "DUN_UP_FOREST", power = 320 },
+			{ prefix = "TOP", grade = "HIGHEST", gradeOrder = 4, base = "DUN_TOP_FOREST", power = 520 }
+		}
+		for _, row in ipairs(virtualThemes) do
+			local base = dungeonsById[row.base]
+			for _, theme in ipairs({ { id = "RUINS", name = "고대 유적" }, { id = "UNDERWATER", name = "수중 유적" } }) do
+				local id = "DUN_" .. row.prefix .. "_" .. theme.id
+				if dungeonsById[id] == nil then
+					dungeonsById[id] = { dungeonId = id, grade = row.grade, gradeOrder = row.gradeOrder,
+						themeId = theme.id, displayName = theme.name .. " " .. tostring(row.gradeOrder) .. "단계",
+						recommendedPower = base ~= nil and base.recommendedPower or row.power,
+						nodeMapId = base ~= nil and base.nodeMapId or "GRAPH_21_STANDARD", nodeCount = base ~= nil and base.nodeCount or 21,
+						durationMs = base ~= nil and base.durationMs or row.gradeOrder * 7200000 + 7200000,
+						environmentSummary = theme.id == "RUINS" and "함정·퍼즐 난이도 +15%" or "이동 보급 +13, 속성 환경",
+						enabled = true, virtual = true,
+						sizeClass = base ~= nil and base.sizeClass or "LARGE",
+						partyCount = base ~= nil and base.partyCount or 8 }
+					table.insert(dungeonOrder, id)
+					gradeCounts[row.grade] += 1
+				end
+			end
 		end
 		for _, count in pairs(gradeCounts) do if count < 3 then return { ok = false, code = "DUNGEON_GRADE_COVERAGE_INVALID" } end end
 		table.sort(dungeonOrder, function(a, b)
@@ -95,7 +125,15 @@ script M2DungeonCatalogLogic extends Logic
 			DUN_UP_SNOW = { "MON_25", "MON_26", "MON_27", "MON_18" },
 			DUN_TOP_FOREST = { "MON_28", "MON_29", "MON_30", "MON_21" },
 			DUN_TOP_LAVA = { "MON_31", "MON_32", "MON_24", "MON_23" },
-			DUN_TOP_SNOW = { "MON_25", "MON_26", "MON_27", "MON_17" }
+			DUN_TOP_SNOW = { "MON_25", "MON_26", "MON_27", "MON_17" },
+			DUN_LOW_RUINS = { "MON_02", "MON_06", "MON_09", "MON_11" },
+			DUN_LOW_UNDERWATER = { "MON_03", "MON_08", "MON_12", "MON_17" },
+			DUN_MID_RUINS = { "MON_11", "MON_14", "MON_18", "MON_20" },
+			DUN_MID_UNDERWATER = { "MON_12", "MON_17", "MON_21", "MON_25" },
+			DUN_UP_RUINS = { "MON_20", "MON_23", "MON_27", "MON_29" },
+			DUN_UP_UNDERWATER = { "MON_21", "MON_25", "MON_29", "MON_30" },
+			DUN_TOP_RUINS = { "MON_23", "MON_27", "MON_29", "MON_32" },
+			DUN_TOP_UNDERWATER = { "MON_25", "MON_29", "MON_30", "MON_32" }
 		}
 		for dungeonId, pool in pairs(monsterPoolsByDungeon) do
 			if dungeonsById[dungeonId] == nil or #pool < 3 then return { ok = false, code = "MONSTER_POOL_INVALID" } end
@@ -108,6 +146,8 @@ script M2DungeonCatalogLogic extends Logic
 		local nodesById = {}
 		local adjacency = {}
 		local startCount = 0
+		local farmingCount = 0
+		local eventCount = 0
 		for row = 1, nodes:GetRowCount() do
 			local id = nodes:GetCell(row, "nodeId")
 			if nodesById[id] ~= nil then return { ok = false, code = "NODE_DUPLICATE" } end
@@ -115,6 +155,9 @@ script M2DungeonCatalogLogic extends Logic
 				y = tonumber(nodes:GetCell(row, "y")), startSlot = tonumber(nodes:GetCell(row, "startSlot")), encounterId = nodes:GetCell(row, "encounterId") }
 			adjacency[id] = {}
 			if nodesById[id].startSlot > 0 then startCount += 1 end
+			if nodesById[id].nodeType == "FARMING" then farmingCount += 1 end
+			if nodesById[id].nodeType == "EVENT" then eventCount += 1 end
+			if nodesById[id].nodeType == "TRAP" then return { ok = false, code = "STANDALONE_TRAP_NODE_FORBIDDEN" } end
 		end
 		local encountersById = {}
 		for row = 1, encounters:GetRowCount() do
@@ -135,7 +178,7 @@ script M2DungeonCatalogLogic extends Logic
 			table.insert(adjacency[to], from)
 		end
 		local distance = self:ShortestDistance(adjacency, "N01", "N21")
-		if startCount ~= 8 or distance < 8 then return { ok = false, code = "GRAPH_RULE_INVALID" } end
+		if startCount ~= 8 or distance ~= 3 or farmingCount < 3 or eventCount < 2 then return { ok = false, code = "GRAPH_RULE_INVALID" } end
 		self.NodesById = nodesById
 		self.Adjacency = adjacency
 		self.EncountersById = encountersById
@@ -143,7 +186,101 @@ script M2DungeonCatalogLogic extends Logic
 		self.DungeonOrder = dungeonOrder
 		self.MonstersById = monstersById
 		self.MonsterPoolsByDungeon = monsterPoolsByDungeon
+		self.GraphsById = {
+			GRAPH_13_COMPACT = self:BuildGraphSpec("GRAPH_13_COMPACT"),
+			GRAPH_18_STANDARD = self:BuildGraphSpec("GRAPH_18_STANDARD"),
+			GRAPH_21_STANDARD = self:BuildGraphSpec("GRAPH_21_STANDARD")
+		}
+		for _, dungeonId in ipairs(dungeonOrder) do
+			local graph = self.GraphsById[dungeonsById[dungeonId].nodeMapId]
+			if graph == nil or graph.nodeCount ~= dungeonsById[dungeonId].nodeCount
+				or graph.partyCount ~= dungeonsById[dungeonId].partyCount then
+				return { ok = false, code = "DUNGEON_GRAPH_VARIANT_INVALID" }
+			end
+		end
 		return { ok = true, code = "OK", dungeonCount = #dungeonOrder, nodeCount = 21, edgeCount = 44, encounterCount = encounters:GetRowCount(), startCount = startCount, bossDistance = distance }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildGraphSpec(string graphId)
+		-- Authored graph variants reuse canonical node/edge IDs, so UI and simulation share one stable projection.
+		local active = { schemaVersion = 1 }
+		local startOrder = {}
+		if graphId == "GRAPH_13_COMPACT" then
+			for _, id in ipairs({ "N01", "N03", "N05", "N07", "N09", "N11", "N13", "N15", "N17", "N18", "N19", "N20", "N21" }) do active[id] = true end
+			startOrder = { "N01", "N03", "N05", "N07" }
+		elseif graphId == "GRAPH_18_STANDARD" then
+			for _, id in ipairs({ "N01", "N02", "N03", "N05", "N06", "N07", "N09", "N10", "N11", "N12", "N13", "N14", "N16", "N17", "N18", "N19", "N20", "N21" }) do active[id] = true end
+			startOrder = { "N01", "N02", "N03", "N05", "N06", "N07" }
+		else
+			graphId = "GRAPH_21_STANDARD"
+			for index = 1, 21 do active["N" .. string.format("%02d", index)] = true end
+			startOrder = { "N01", "N02", "N03", "N04", "N05", "N06", "N07", "N08" }
+		end
+		local adjacency = { schemaVersion = 1 }
+		local nodeOrder = {}
+		for nodeId, enabled in pairs(active) do
+			if nodeId ~= "schemaVersion" and enabled == true then adjacency[nodeId] = {} table.insert(nodeOrder, nodeId) end
+		end
+		table.sort(nodeOrder)
+		local edges = {}
+		local edgeData = _DataService:GetTable(self.EdgeDataSetName)
+		if edgeData ~= nil then
+			for row = 1, edgeData:GetRowCount() do
+				local from = edgeData:GetCell(row, "fromNodeId")
+				local to = edgeData:GetCell(row, "toNodeId")
+				if active[from] == true and active[to] == true then
+					local edge = { edgeId = edgeData:GetCell(row, "edgeId"), fromNodeId = from, toNodeId = to,
+						closeable = edgeData:GetCell(row, "closeable") == "true" }
+					table.insert(edges, edge)
+					table.insert(adjacency[from], to)
+					table.insert(adjacency[to], from)
+				end
+			end
+		end
+		for _, nodeId in ipairs(nodeOrder) do table.sort(adjacency[nodeId]) end
+		return { schemaVersion = 1, graphId = graphId, nodeCount = #nodeOrder, partyCount = #startOrder,
+			bossNodeId = "N21", activeNodes = active, nodeOrder = nodeOrder, startOrder = startOrder,
+			adjacency = adjacency, edgeOrder = edges }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GetGraph(string graphId)
+		if self.GraphsById ~= nil and self.GraphsById[graphId] ~= nil then return self.GraphsById[graphId] end
+		return self:BuildGraphSpec(graphId)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GetGraphForPartyCount(integer partyCount)
+		if partyCount <= 4 then return self:GetGraph("GRAPH_13_COMPACT") end
+		if partyCount <= 6 then return self:GetGraph("GRAPH_18_STANDARD") end
+		return self:GetGraph("GRAPH_21_STANDARD")
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildEnvironmentDeclaration(table dungeon)
+		-- Every gimmick references authored nodes/edges; runtime never invents topology.
+		local theme = dungeon ~= nil and (dungeon.themeId or "FOREST") or "FOREST"
+		local graph = self:GetGraph(dungeon ~= nil and dungeon.nodeMapId or "GRAPH_21_STANDARD")
+		local closeableIds = {}
+		for _, edge in ipairs(graph.edgeOrder or {}) do if edge.closeable then table.insert(closeableIds, edge.edgeId) end end
+		local earthquakeIds = {}
+		for index = math.max(1, #closeableIds - 2), #closeableIds do
+			if closeableIds[index] ~= nil then table.insert(earthquakeIds, closeableIds[index]) end
+		end
+		local obstacleKind = (theme == "RUINS" or theme == "UNDERWATER") and "MAGIC_DEVICE" or "PHYSICAL_OBSTACLE"
+		local obstacleNodes = {}
+		for _, nodeId in ipairs(graph.nodeOrder or {}) do
+			local node = self.NodesById ~= nil and self.NodesById[nodeId] or nil
+			if node ~= nil and (node.nodeType == "EVENT" or node.nodeType == "FARMING") and #obstacleNodes < 2 then
+				table.insert(obstacleNodes, { nodeId = nodeId, kind = obstacleKind, retryAllowed = true,
+					failureDamageBp = theme == "RUINS" and 1200 or 800, rewardPenaltyBp = 1000 })
+			end
+		end
+		return { schemaVersion = 1,
+			earthquake = { enabled = theme == "LAVA", activationTurn = 6, periodTurns = 6, durationTurns = 3, edgeIds = earthquakeIds },
+			fog = { enabled = theme == "SNOW" or theme == "UNDERWATER", activationTurn = 5, baseVisionRadius = 2, penaltyRadius = 1, senseStep = 8 },
+			obstacles = obstacleNodes }
 	end
 
 	@ExecSpace("ServerOnly")

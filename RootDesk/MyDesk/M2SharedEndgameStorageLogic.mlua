@@ -40,6 +40,14 @@ script M2SharedEndgameStorageLogic extends Logic
 	method table ValidatePublicPayload(table snapshot)
 		if snapshot == nil or snapshot.snapshotId == nil or snapshot.snapshotId == "" then return { ok = false, code = "SNAPSHOT_INVALID" } end
 		if snapshot.privateUserId ~= "" or snapshot.storageKey ~= "" then return { ok = false, code = "PRIVACY_INVALID" } end
+		if string.find(snapshot.snapshotId, ":", 1, true) == nil or string.sub(snapshot.snapshotId, 1, 9) ~= "snapshot:" then
+			return { ok = false, code = "PUBLIC_ID_INVALID" }
+		end
+		for _, combatant in ipairs(snapshot.combatants or {}) do
+			if combatant.characterId ~= nil or combatant.ownerProfileCode ~= nil or combatant.userId ~= nil then
+				return { ok = false, code = "PRIVACY_INVALID" }
+			end
+		end
 		local raw = _HttpService:JSONEncode(snapshot)
 		if string.len(raw) > self.MaxPayloadBytes then return { ok = false, code = "PAYLOAD_TOO_LARGE" } end
 		return { ok = true, code = "OK", raw = raw }
@@ -87,7 +95,17 @@ script M2SharedEndgameStorageLogic extends Logic
 		end
 		table.sort(rows, function(a, b) if a.power ~= b.power then return a.power < b.power end return a.snapshotId < b.snapshotId end)
 		local bounded = {}
-		for index = 1, math.min(math.max(1, math.min(limit, 20)), #rows) do table.insert(bounded, rows[index]) end
+		local targetCount = math.min(math.max(1, math.min(limit, 20)), #rows)
+		if targetCount == #rows then
+			for _, snapshot in ipairs(rows) do table.insert(bounded, snapshot) end
+		elseif targetCount > 0 then
+			-- Evenly sample the sorted global pool instead of returning only its weakest prefix.
+			for sampleIndex = 1, targetCount do
+				local rowIndex = targetCount == 1 and math.max(1, math.floor((#rows + 1) / 2))
+					or 1 + math.floor((sampleIndex - 1) * (#rows - 1) / (targetCount - 1))
+				table.insert(bounded, rows[rowIndex])
+			end
+		end
 		return { ok = true, code = "OK", durable = self:IsDurableRelease(), snapshots = bounded }
 	end
 
@@ -102,7 +120,7 @@ script M2SharedEndgameStorageLogic extends Logic
 			return { ok = true, code = "OK", durable = false, alliance = alliance }
 		end
 		local storage = _DataStorageService:GetGlobalDataStorage(self.AllianceStorageName)
-		local existingCode = storage:GetAndWait("alliance:" .. allianceId)
+		local existingCode, existingRaw = storage:GetAndWait("alliance:" .. allianceId)
 		if existingCode == 0 then return { ok = false, code = "ALLIANCE_EXISTS" } end
 		local values = {}
 		values["alliance:" .. allianceId] = _HttpService:JSONEncode(alliance)
@@ -143,7 +161,7 @@ script M2SharedEndgameStorageLogic extends Logic
 			local result = _M2AllianceLogic:Donate(alliance, memberProfileCode, amount, operationId)
 			if not result.ok then return result end
 			if result.duplicate then return { ok = true, code = "OK", duplicate = true, alliance = alliance, durable = true } end
-			local updateCode = storage:UpdateAndWait(key, raw, _HttpService:JSONEncode(alliance))
+			local updateCode, updatedRaw = storage:UpdateAndWait(key, raw, _HttpService:JSONEncode(alliance))
 			if updateCode == 0 then return { ok = true, code = "OK", duplicate = false, alliance = alliance, durable = true, attempts = attempt } end
 			if updateCode ~= 2000000 then return { ok = false, code = "ALLIANCE_UPDATE_" .. tostring(updateCode) } end
 		end
@@ -191,7 +209,7 @@ script M2SharedEndgameStorageLogic extends Logic
 			local result = self:ApplyAllianceAction(alliance, memberProfileCode, action, argument, amount, operationId)
 			if not result.ok then return { ok = false, code = result.code, retryable = result.retryable, durable = true } end
 			if result.duplicate then return { ok = true, code = "OK", duplicate = true, alliance = alliance, dispatch = result.dispatch, reward = result.reward, itemId = result.itemId, durable = true } end
-			local updateCode = storage:UpdateAndWait(key, raw, _HttpService:JSONEncode(alliance))
+			local updateCode, updatedRaw = storage:UpdateAndWait(key, raw, _HttpService:JSONEncode(alliance))
 			if updateCode == 0 then return { ok = true, code = "OK", duplicate = false, alliance = alliance, dispatch = result.dispatch, reward = result.reward, itemId = result.itemId, durable = true, attempts = attempt } end
 			if updateCode ~= 2000000 then return { ok = false, code = "ALLIANCE_UPDATE_" .. tostring(updateCode), durable = true } end
 		end
@@ -245,11 +263,13 @@ script M2SharedEndgameStorageLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table RegisterSeason(string seasonId, table snapshot, string operationId)
+		-- Persists only a validated four-person champion snapshot and leaves invalid state untouched.
 		self:EnsureMakerCaches()
 		local key = "season:" .. seasonId
 		if not self:IsDurableRelease() then
 			local season = self.MakerSeasons[key] or _M2SeasonLogic:CreateSeasonState(seasonId)
 			local result = _M2SeasonLogic:Register(season, _M2SeasonLogic:BuildChampionSnapshot(snapshot), operationId)
+			if not result.ok then return result end
 			self.MakerSeasons[key] = season
 			return { ok = result.ok, code = result.code or "OK", duplicate = result.duplicate, season = season, durable = false }
 		end
@@ -258,10 +278,12 @@ script M2SharedEndgameStorageLogic extends Logic
 			local code, raw = storage:GetAndWait(key)
 			local season = code == 0 and _HttpService:JSONDecode(raw) or _M2SeasonLogic:CreateSeasonState(seasonId)
 			local result = _M2SeasonLogic:Register(season, _M2SeasonLogic:BuildChampionSnapshot(snapshot), operationId)
+			if not result.ok then return result end
 			if result.duplicate then return { ok = true, code = "OK", duplicate = true, season = season, durable = true } end
 			local encoded = _HttpService:JSONEncode(season)
 			local saveCode = 0
-			if code == 0 then saveCode = storage:UpdateAndWait(key, raw, encoded) else saveCode = storage:SetAndWait(key, encoded) end
+			local savedRaw = ""
+			if code == 0 then saveCode, savedRaw = storage:UpdateAndWait(key, raw, encoded) else saveCode = storage:SetAndWait(key, encoded) end
 			if saveCode == 0 then return { ok = true, code = "OK", duplicate = false, season = season, durable = true, attempts = attempt } end
 			if saveCode ~= 2000000 then return { ok = false, code = "SEASON_SAVE_" .. tostring(saveCode) } end
 		end

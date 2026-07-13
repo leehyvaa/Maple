@@ -1,0 +1,47 @@
+@Logic
+script M2ScoutPreferenceApplicationLogic extends Logic
+
+	@ExecSpace("Server")
+	method void RequestSetScoutPreference(string preference)
+		-- Resolves the RPC owner from senderUserId; the client cannot choose another user's persistence entity.
+		local userId = senderUserId
+		local owner = _UserService:GetUserEntityByUserId(userId)
+		if not isvalid(owner) then
+			self:ReceiveScoutPreferenceResult(false, "OWNER_NOT_FOUND", "", userId)
+			return
+		end
+		local manager = owner:GetComponent("script.PlayerDBManagerComponent")
+		local pending = owner:GetComponent("script.PendingJobComponent")
+		if manager == nil or pending == nil or manager.LoadComplete ~= true then
+			self:ReceiveScoutPreferenceResult(false, "LOAD_NOT_READY", "", userId)
+			return
+		end
+		local lifecycle = pending:EnsureLifecycle()
+		if lifecycle == nil then
+			self:ReceiveScoutPreferenceResult(false, "LOAD_NOT_READY", "", userId)
+			return
+		end
+		local result = _M2LifecycleLogic:SetScoutPreference(lifecycle, preference)
+		if result.ok and result.mutated then
+			local data = pending:GetData()
+			data.lifecycle = lifecycle
+			data.dataVersion = (data.dataVersion or 0) + 1
+			pending.PayloadJson = _HttpService:JSONEncode(data)
+			manager:MarkDomainDirty(_M1FoundationCatalogLogic.PendingJobsKey)
+			if not manager:SaveDirtyAndWait("SCOUT_PREFERENCE") then
+				result.ok = false
+				result.code = "SAVE_FAILED"
+			end
+		end
+		local payloadJson = result.ok and manager:BuildClientSnapshotJson() or ""
+		log("M2-GDD09 SCOUT_PREFERENCE user=" .. tostring(userId) .. " preference="
+			.. tostring(preference) .. " code=" .. tostring(result.code))
+		self:ReceiveScoutPreferenceResult(result.ok, result.code, payloadJson, userId)
+	end
+
+	@ExecSpace("Client")
+	method void ReceiveScoutPreferenceResult(boolean ok, string code, string payloadJson)
+		_M2LifecycleUILogic:OnScoutPreferenceResult(ok, code, payloadJson)
+	end
+
+end

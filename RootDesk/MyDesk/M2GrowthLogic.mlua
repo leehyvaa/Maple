@@ -21,45 +21,15 @@ script M2GrowthLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table ResolvePolicy(table character, string kind)
-		if kind ~= "CUSTOM" then return self:GetPreset(kind) end
-		local policy = character.growthPolicy or {}
-		local primary = policy.primary or {}
-		local secondary = policy.secondary or {}
-		if #primary < 1 or #primary > 2 or #secondary < 1 or #secondary > 3 then return nil end
-		local keys = { "str", "agi", "int", "vit", "sense", "luck" }
-		local seen = {}
-		for _, key in ipairs(primary) do if not self:Contains(keys, key) or seen[key] then return nil end seen[key] = true end
-		for _, key in ipairs(secondary) do if not self:Contains(keys, key) or seen[key] then return nil end seen[key] = true end
-		return { primary = primary, secondary = secondary }
+		local equipment = character.equipmentBonuses or {}
+		return _M2GrowthPolicyRulesLogic:ResolvePolicy(character, kind, equipment.attackType or "")
 	end
 
 	@ExecSpace("ServerOnly")
 	method table BuildProbabilityTable(table character, string kind)
 		local policy = self:ResolvePolicy(character, kind)
 		if policy == nil then return nil end
-		local keys = { "str", "agi", "int", "vit", "sense", "luck" }
-		local weights = {}
-		local total = 0
-		for _, key in ipairs(keys) do
-			local weight = self:Contains(policy.primary, key) and _M2MasterDataRepositoryLogic:GetInteger("GROWTH_PRIMARY_WEIGHT")
-				or (self:Contains(policy.secondary, key) and _M2MasterDataRepositoryLogic:GetInteger("GROWTH_SECONDARY_WEIGHT") or _M2MasterDataRepositoryLogic:GetInteger("GROWTH_BASE_WEIGHT"))
-			if (character.stats[key] or 0) >= _M2MasterDataRepositoryLogic:GetInteger("GROWTH_STAT_CAP") then weight = 0 end
-			weights[key] = weight
-			total += weight
-		end
-		if total <= 0 then return { str = 0, agi = 0, int = 0, vit = 0, sense = 0, luck = 0 } end
-		local probabilities = {}
-		local excess = 0
-		local uncappedWeight = 0
-		for _, key in ipairs(keys) do
-			local raw = weights[key] * _M2MasterDataRepositoryLogic:GetInteger("GROWTH_PROBABILITY_SCALE") / total
-			local cap = _M2MasterDataRepositoryLogic:GetInteger("GROWTH_MAX_PROBABILITY_BP")
-			if raw > cap then probabilities[key] = cap excess += raw - cap else probabilities[key] = raw uncappedWeight += weights[key] end
-		end
-		if excess > 0 and uncappedWeight > 0 then
-			for _, key in ipairs(keys) do if probabilities[key] < 4500 then probabilities[key] += excess * weights[key] / uncappedWeight end end
-		end
-		return probabilities
+		return _M2GrowthPolicyRulesLogic:BuildProbabilityTable(character.stats or {}, policy.primary, policy.secondary)
 	end
 
 	@ExecSpace("ServerOnly")
@@ -68,7 +38,6 @@ script M2GrowthLogic extends Logic
 		local roll = self:Roll(seed, 10000)
 		local cumulative = 0
 		for _, key in ipairs(keys) do cumulative += math.floor(probabilities[key] or 0) if roll < cumulative then return key end end
-		for _, key in ipairs(keys) do if (probabilities[key] or 0) > 0 then return key end end
 		return ""
 	end
 
@@ -81,21 +50,65 @@ script M2GrowthLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method string FindEmptySlot(table slots)
-		for i = 1, 5 do local key = "slot" .. tostring(i) if (slots[key] or "") == "" then return key end end
+	method string FindEmptySlot(table slots, integer level)
+		local unlocked = _M2CharacterDomainLogic:GetUnlockedSkillSlotCount(level)
+		for i = 1, unlocked do local key = "slot" .. tostring(i) if (slots[key] or "") == "" then return key end end
 		return ""
 	end
 
 	@ExecSpace("ServerOnly")
-	method string RollGeneralSkill(table character, integer seed)
-		local chance = self:GetGeneralSkillChance(character.level)
+	method boolean HasGeneralSkill(table character, string skillId)
+		return _M2SkillData:HasSkill(character, skillId, "")
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer GeneralSkillIndex(string skillId)
+		local alias = _M2SkillData:LegacyAlias(skillId)
+		if alias ~= "" then skillId = alias end
+		if skillId == nil or string.sub(skillId, 1, 8) ~= "SK_SLOT_" then return 0 end
+		return tonumber(string.sub(skillId, 9)) or 0
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer GetAdjustedGeneralSkillChance(table character, integer resolvedLevel)
+		local chance = self:GetGeneralSkillChance(resolvedLevel)
+		local streak = character.skillFailStreak or 0
+		if streak >= 3 then chance += 20 elseif streak >= 2 then chance += 10 end
 		local hasSkill = false
 		for i = 1, 5 do if character.skillSlots["slot" .. tostring(i)] ~= "" then hasSkill = true break end end
-		if character.level == 3 and not hasSkill then chance = 100 end
-		if self:Roll(seed, 100) >= chance then character.skillFailStreak = (character.skillFailStreak or 0) + 1 return "" end
+		if (character.promotion or 0) == 0 and resolvedLevel == 3 and not hasSkill then chance = 100 end
+		return math.min(100, chance)
+	end
+
+	@ExecSpace("ServerOnly")
+	method string RollGeneralSkill(table character, integer seed)
+		return self:RollGeneralSkillAtLevel(character, seed, character.level)
+	end
+
+	@ExecSpace("ServerOnly")
+	method string RollGeneralSkillAtLevel(table character, integer seed, integer resolvedLevel)
+		local candidates = self:RollGeneralSkillCandidatesAtLevel(character, seed, resolvedLevel, 1)
+		return candidates[1] or ""
+	end
+
+	@ExecSpace("ServerOnly")
+	method string ResolveGeneralSkillGrade(table character, integer seed)
+		local promotion = math.max(0, math.min(3, character.promotion or 0))
+		local gradeRoll = self:Roll(seed + 9, 100)
+		if promotion == 0 then return gradeRoll < 85 and "LOW" or "MID" end
+		if promotion == 1 then return gradeRoll < 60 and "LOW" or (gradeRoll < 95 and "MID" or "HIGH") end
+		if promotion == 2 then return gradeRoll < 35 and "LOW" or (gradeRoll < 80 and "MID" or (gradeRoll < 98 and "HIGH" or "TOP")) end
+		return gradeRoll < 20 and "LOW" or (gradeRoll < 60 and "MID" or (gradeRoll < 95 and "HIGH" or "TOP"))
+	end
+
+	@ExecSpace("ServerOnly")
+	method table RollGeneralSkillCandidatesAtLevel(table character, integer seed, integer resolvedLevel, integer maximum)
+		local chance = self:GetAdjustedGeneralSkillChance(character, resolvedLevel)
+		if self:Roll(seed, 100) >= chance then character.skillFailStreak = (character.skillFailStreak or 0) + 1 return {} end
 		character.skillFailStreak = 0
-		local index = self:Roll(seed + 9, 38) + 1
-		return "SK_SLOT_" .. (index < 10 and "0" or "") .. tostring(index)
+		local grade = self:ResolveGeneralSkillGrade(character, seed)
+		local context = _M2SkillData:BuildCharacterContext(character)
+		return _M2SkillData:BuildCandidates(character, grade, context, seed + 19, math.max(1, math.min(2, maximum)))
 	end
 
 	@ExecSpace("ServerOnly")
@@ -115,16 +128,30 @@ script M2GrowthLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table ResolvePendingOffer(table character, table lifecycle, string offerId, string policyKind, integer seed)
+		return self:ResolvePendingOfferWithInheritanceBonus(character, lifecycle, offerId, policyKind, seed, 0)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ResolvePendingOfferWithInheritanceBonus(table character, table lifecycle, string offerId,
+		string policyKind, integer seed, integer inheritanceBonusBp)
 		character = _M2CharacterDomainLogic:NormalizeCharacter(character)
 		if character.pendingLevelUps == nil or character.pendingLevelUps.offersById == nil then return { ok = false, code = "LEVELUP_OFFER_NOT_FOUND" } end
 		local offer = character.pendingLevelUps.offersById[offerId]
 		if offer == nil then return { ok = false, code = "LEVELUP_OFFER_NOT_FOUND" } end
-		if offer.state == "RESOLVED" then return { ok = true, code = "OK", duplicate = true, result = offer.result } end
+		if offer.state == "RESOLVED" or offer.state == "SKILL_CHOICE" then return { ok = true, code = "OK", duplicate = true, result = offer.result, offer = offer } end
 		if offer.state ~= "PENDING" then return { ok = false, code = "LEVELUP_OFFER_STATE_INVALID" } end
+		local lowestPendingLevel = 2147483647
+		for id, candidate in pairs(character.pendingLevelUps.offersById) do
+			if id ~= "schemaVersion" and candidate.state ~= "RESOLVED" and (candidate.level or 2147483647) < lowestPendingLevel then
+				lowestPendingLevel = candidate.level or 2147483647
+			end
+		end
+		if (offer.level or 0) ~= lowestPendingLevel then return { ok = false, code = "LEVELUP_OFFER_ORDER_INVALID" } end
 		local policy = self:ResolvePolicy(character, policyKind)
 		if policy == nil then return { ok = false, code = "POLICY_INVALID" } end
 		local probability = self:BuildProbabilityTable(character, policyKind)
-		local result = { gainedStats = {}, probabilityBp = probability, generalSkillId = "", inheritedSkillId = "", instructorBonus = false }
+		local result = { gainedStats = {}, probabilityBp = probability, generalSkillId = "", generalSkillId2 = "", generalSkillCandidates = {}, inheritedSkillId = "", inheritedSkillLevel = 0, inheritedOriginInstructorId = "", instructorBonus = false,
+			inheritanceBoosterApplied = false, inheritanceBonusBp = 0 }
 		local room = character.potential - character.ability
 		local eligiblePrimary = {}
 		local statCap = _M2MasterDataRepositoryLogic:GetInteger("GROWTH_STAT_CAP")
@@ -144,18 +171,27 @@ script M2GrowthLogic extends Logic
 			character.stats[instructor.tendency] += 1 character.ability += 1 room -= 1
 			result.instructorBonus = true table.insert(result.gainedStats, instructor.tendency)
 		end
-		local generalSkill = self:RollGeneralSkill(character, seed + 4)
-		if generalSkill ~= "" then
-			local slot = self:FindEmptySlot(character.skillSlots)
-			if slot ~= "" then character.skillSlots[slot] = generalSkill result.generalSkillId = generalSkill
-			else result.generalSkillId = generalSkill result.requiresSkillChoice = true end
+		local generalSkills = self:RollGeneralSkillCandidatesAtLevel(character, seed + 4, offer.level, 2)
+		if #generalSkills > 0 then
+			result.generalSkillCandidates = generalSkills
+			result.generalSkillId = generalSkills[1] or ""
+			result.generalSkillId2 = generalSkills[2] or ""
+			-- A successful roll always waits for the player to choose one of two candidates,
+			-- even when an unlocked slot is empty (Appendix 12 candidate contract).
+			result.requiresSkillChoice = true
 		end
 		if instructor ~= nil and (instructor.inheritedSkillId or "") ~= "" then
 			local chance = self:InheritedSkillChance(instructor.grade, instructor.inheritedSkillLevel or 1)
-			if self:Roll(seed + 5, 10000) < chance then
-				local slot = self:FindEmptySlot(character.skillSlots)
-				if slot ~= "" then character.skillSlots[slot] = instructor.inheritedSkillId result.inheritedSkillId = instructor.inheritedSkillId
-				else result.inheritedSkillId = instructor.inheritedSkillId result.requiresSkillChoice = true end
+			if inheritanceBonusBp > 0 then
+				chance = math.max(0, math.min(10000, chance + inheritanceBonusBp))
+				result.inheritanceBoosterApplied = true
+				result.inheritanceBonusBp = inheritanceBonusBp
+			end
+			if not self:HasGeneralSkill(character, instructor.inheritedSkillId) and self:Roll(seed + 5, 10000) < chance then
+				result.inheritedSkillId = instructor.inheritedSkillId
+				result.inheritedSkillLevel = instructor.inheritedSkillLevel or 1
+				result.inheritedOriginInstructorId = instructor.instructorId or instructorId
+				result.requiresSkillChoice = true
 			end
 		end
 		character.growthPolicy.kind = policyKind

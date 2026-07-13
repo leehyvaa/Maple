@@ -96,6 +96,39 @@ script GameRequestBridgeComponent extends Component
 	end
 
 	@ExecSpace("Server")
+	method void RequestSetSpecialFormation(string formationKind, string firstCharacterId, string secondCharacterId,
+		string thirdCharacterId, string fourthCharacterId, integer expectedVersion, string clientActionId)
+		-- Authenticates and persists one exact-four RAID or CHAMPIONS formation through the Squads domain.
+		local userId = senderUserId
+		local authCode = self:ValidateCaller(userId, clientActionId, true)
+		if authCode ~= "OK" then
+			self:ReceiveM1Result("SetSpecialFormation", false, authCode, "error.auth_invalid", "", expectedVersion, userId)
+			return
+		end
+		local squads = self.Entity:GetComponent("script.SquadDataComponent")
+		local manager = self.Entity:GetComponent("script.PlayerDBManagerComponent")
+		if squads == nil or manager == nil then
+			self:ReceiveM1Result("SetSpecialFormation", false, "DOMAIN_MISSING", "", "", expectedVersion, userId)
+			return
+		end
+		local result = squads:SetSpecialFormation(formationKind, firstCharacterId, secondCharacterId,
+			thirdCharacterId, fourthCharacterId, expectedVersion, clientActionId,
+			self.Entity:GetComponent("script.CharacterDataComponent"), self.Entity:GetComponent("script.PendingJobComponent"))
+		if result.ok and result.mutated then
+			manager:MarkDomainDirty(_M1FoundationCatalogLogic.SquadsKey)
+			if not manager:SaveDirtyAndWait("SPECIAL_FORMATION_UPDATE") then
+				result.ok = false
+				result.code = "PARTIAL_SAVE"
+				result.retryable = true
+			end
+		end
+		result.payloadJson = manager:BuildClientSnapshotJson()
+		log("M2-GDD09 SPECIAL_FORMATION_RPC kind=" .. formationKind .. " code=" .. result.code
+			.. " version=" .. tostring(result.version) .. " mutated=" .. tostring(result.mutated))
+		self:SendApplicationResult("SetSpecialFormation", result, userId)
+	end
+
+	@ExecSpace("Server")
 	method void RequestEquipItem(string characterId, string itemInstanceId, integer expectedVersion, string clientActionId)
 		        local userId = senderUserId
 		        local authCode = self:ValidateCaller(userId, clientActionId, true)
@@ -176,9 +209,13 @@ script GameRequestBridgeComponent extends Component
 		            self.Entity:GetComponent("script.SquadDataComponent"),
 		            self.Entity:GetComponent("script.CharacterDataComponent"),
 		            self.Entity:GetComponent("script.PlayerInventoryComponent"),
-		            self.Entity:GetComponent("script.PendingJobComponent"))
+		            self.Entity:GetComponent("script.PendingJobComponent"),
+		            self.Entity:GetComponent("script.PlayerResourceComponent"),
+		            requestContext == "PRACTICE" and "PRACTICE" or "STANDARD")
 		        if result.ok and result.mutated then
-		            self.Entity:GetComponent("script.PlayerDBManagerComponent"):MarkDomainsDirty({ _M1FoundationCatalogLogic.ActiveRunKey, _M1FoundationCatalogLogic.CharactersKey })
+		            local manager = self.Entity:GetComponent("script.PlayerDBManagerComponent")
+		            manager:MarkDomainsDirty({ _M1FoundationCatalogLogic.ActiveRunKey, _M1FoundationCatalogLogic.CharactersKey, _M1FoundationCatalogLogic.ResourcesKey })
+		            manager:SaveAllAndWait("MANUAL_DISPATCH")
 		        end
 		        self.ActiveRunVersion = result.version
 		        local payloadJson = _HttpService:JSONEncode(result)
@@ -224,7 +261,11 @@ script GameRequestBridgeComponent extends Component
 		if authCode ~= "OK" then self:ReceiveM1Result("ManualCommand", false, authCode, "error.auth_invalid", "", expectedVersion, userId) return end
 		local runState = self.Entity:GetComponent("script.PlayerRunStateComponent")
 		local result = runState:ApplyManualCommand(self.Entity.PlayerComponent.ProfileCode, runId, command, argument, expectedVersion, clientActionId)
-		if result.ok and result.mutated then self.Entity:GetComponent("script.PlayerDBManagerComponent"):MarkDomainDirty(_M1FoundationCatalogLogic.ActiveRunKey) end
+		if result.ok and result.mutated then
+			local manager = self.Entity:GetComponent("script.PlayerDBManagerComponent")
+			manager:MarkDomainDirty(_M1FoundationCatalogLogic.ActiveRunKey)
+			manager:SaveAllAndWait("MANUAL_COMMAND")
+		end
 		self.ActiveRunVersion = result.version
 		local payloadJson = _HttpService:JSONEncode(result)
 		log("M2-PH7 RPC_RESULT command=" .. command .. " code=" .. result.code .. " stop=" .. tostring(result.stopReason) .. " version=" .. tostring(result.version))
@@ -273,6 +314,15 @@ script GameRequestBridgeComponent extends Component
 	end
 
 	@ExecSpace("Server")
+	method void RequestStartPracticeAutoExploration(string squadId, string dungeonId, string directive, string clientActionId)
+		local userId = senderUserId
+		local authCode = self:ValidateCaller(userId, clientActionId, true)
+		if authCode ~= "OK" then self:ReceiveM1Result("StartAuto", false, authCode, "", "", 0, userId) return end
+		self:SendApplicationResult("StartAuto", _M2JobApplicationLogic:StartAutoExplorationMode(
+			self.Entity, squadId, dungeonId, directive, clientActionId, "PRACTICE"), userId)
+	end
+
+	@ExecSpace("Server")
 	method void RequestGetAutoExploration(string squadId, string requestId)
 		local userId = senderUserId
 		local authCode = self:ValidateCaller(userId, requestId, true)
@@ -300,6 +350,16 @@ script GameRequestBridgeComponent extends Component
 	end
 
 	@ExecSpace("Server")
+	method void RequestAccelerateAutoExploration(string squadId, string jobId, string clientActionId)
+		-- Consumes an already-owned accelerator through the server application boundary.
+		local userId = senderUserId
+		local authCode = self:ValidateCaller(userId, clientActionId, true)
+		if authCode ~= "OK" then self:ReceiveM1Result("AccelerateAuto", false, authCode, "", "", 0, userId) return end
+		self:SendApplicationResult("AccelerateAuto", _M2ConvenienceApplicationLogic:AccelerateAutoExploration(
+			self.Entity, squadId, jobId, clientActionId), userId)
+	end
+
+	@ExecSpace("Server")
 	method void RequestGetLifecycle(string requestId)
 		local userId = senderUserId
 		local authCode = self:ValidateCaller(userId, requestId, true)
@@ -321,6 +381,7 @@ script GameRequestBridgeComponent extends Component
 		local userId = senderUserId
 		local authCode = self:ValidateCaller(userId, clientActionId, true)
 		if authCode ~= "OK" then self:ReceiveM1Result("ClaimLifecycleJob", false, authCode, "", "", 0, userId) return end
+		_M2CharacterMetaLogic:PrepareLifecycleClaim(self.Entity, jobId)
 		self:SendApplicationResult("ClaimLifecycleJob", _M2JobApplicationLogic:ClaimLifecycleJob(
 			self.Entity, jobId, clientActionId), userId)
 	end
@@ -380,12 +441,101 @@ script GameRequestBridgeComponent extends Component
 	end
 
 	@ExecSpace("Server")
+	method void RequestResolveLevelUpWithBooster(string characterId, string offerId, string policyKind, string clientActionId)
+		local userId = senderUserId
+		local authCode = self:ValidateCaller(userId, clientActionId, true)
+		if authCode ~= "OK" then self:ReceiveM1Result("ResolveLevelUp", false, authCode, "", "", 0, userId) return end
+		self:SendApplicationResult("ResolveLevelUp", _M2GrowthApplicationLogic:ResolveLevelUpWithBooster(
+			self.Entity, characterId, offerId, policyKind, clientActionId), userId)
+	end
+
+	@ExecSpace("Server")
+	method void RequestGetConvenience(string requestId)
+		local userId = senderUserId
+		local authCode = self:ValidateCaller(userId, requestId, true)
+		if authCode ~= "OK" then self:ReceiveM1Result("GetConvenience", false, authCode, "", "", 0, userId) return end
+		self:SendApplicationResult("GetConvenience", _M2ConvenienceApplicationLogic:GetSnapshot(self.Entity), userId)
+	end
+
+	@ExecSpace("Server")
+	method void RequestClaimSeasonPass(string track, integer tier, string clientActionId)
+		local userId = senderUserId
+		local authCode = self:ValidateCaller(userId, clientActionId, true)
+		if authCode ~= "OK" then self:ReceiveM1Result("ClaimSeasonPass", false, authCode, "", "", 0, userId) return end
+		self:SendApplicationResult("ClaimSeasonPass", _M2ConvenienceApplicationLogic:ClaimSeasonReward(
+			self.Entity, track, tier, clientActionId), userId)
+	end
+
+	@ExecSpace("Server")
+	method void RequestSetHomeCosmetic(string cosmeticId, string clientActionId)
+		local userId = senderUserId
+		local authCode = self:ValidateCaller(userId, clientActionId, true)
+		if authCode ~= "OK" then self:ReceiveM1Result("SetHomeCosmetic", false, authCode, "", "", 0, userId) return end
+		self:SendApplicationResult("SetHomeCosmetic", _M2ConvenienceApplicationLogic:SetHomeCosmetic(
+			self.Entity, cosmeticId, clientActionId), userId)
+	end
+
+	@ExecSpace("Server")
 	method void RequestResolveSkillChoice(string characterId, string offerId, string selectedSkillId, string replaceSlot, boolean fragmentOther, string clientActionId)
 		local userId = senderUserId
 		local authCode = self:ValidateCaller(userId, clientActionId, true)
 		if authCode ~= "OK" then self:ReceiveM1Result("ResolveSkillChoice", false, authCode, "", "", 0, userId) return end
 		self:SendApplicationResult("ResolveSkillChoice", _M2GrowthApplicationLogic:ResolveSkillChoice(
 			self.Entity, characterId, offerId, selectedSkillId, replaceSlot, fragmentOther, clientActionId), userId)
+	end
+
+	@ExecSpace("Server")
+	method void RequestRejectSkillChoice(string characterId, string offerId, string rejectedSkillId, string clientActionId)
+		local userId = senderUserId
+		local authCode = self:ValidateCaller(userId, clientActionId, true)
+		if authCode ~= "OK" then self:ReceiveM1Result("RejectSkillChoice", false, authCode, "", "", 0, userId) return end
+		self:SendApplicationResult("RejectSkillChoice", _M2GrowthApplicationLogic:RejectSkillChoice(
+			self.Entity, characterId, offerId, rejectedSkillId, clientActionId), userId)
+	end
+
+	@ExecSpace("Server")
+	method void RequestUseSkillStone(string characterId, string skillId, string replaceSlot, integer expectedInventoryVersion, string clientActionId)
+		local userId = senderUserId
+		local authCode = self:ValidateCaller(userId, clientActionId, true)
+		if authCode ~= "OK" then self:ReceiveM1Result("UseSkillStone", false, authCode, "", "", expectedInventoryVersion, userId) return end
+		self:SendApplicationResult("UseSkillStone", _M2SkillEquipmentApplicationLogic:UseSkillStone(
+			self.Entity, characterId, skillId, replaceSlot, expectedInventoryVersion, clientActionId), userId)
+	end
+
+	@ExecSpace("Server")
+	method void RequestExchangeSkillFragments(string characterId, string grade, string targetSkillId, integer expectedInventoryVersion, string clientActionId)
+		local userId = senderUserId
+		local authCode = self:ValidateCaller(userId, clientActionId, true)
+		if authCode ~= "OK" then self:ReceiveM1Result("ExchangeSkillFragments", false, authCode, "", "", expectedInventoryVersion, userId) return end
+		self:SendApplicationResult("ExchangeSkillFragments", _M2SkillEquipmentApplicationLogic:ExchangeSkillFragments(
+			self.Entity, characterId, grade, targetSkillId, expectedInventoryVersion, clientActionId), userId)
+	end
+
+	@ExecSpace("Server")
+	method void RequestApplyMagicEngraving(string itemInstanceId, string tier, string stat, integer expectedInventoryVersion, string clientActionId)
+		local userId = senderUserId
+		local authCode = self:ValidateCaller(userId, clientActionId, true)
+		if authCode ~= "OK" then self:ReceiveM1Result("ApplyMagicEngraving", false, authCode, "", "", expectedInventoryVersion, userId) return end
+		self:SendApplicationResult("ApplyMagicEngraving", _M2SkillEquipmentApplicationLogic:ApplyMagicEngraving(
+			self.Entity, itemInstanceId, tier, stat, expectedInventoryVersion, clientActionId), userId)
+	end
+
+	@ExecSpace("Server")
+	method void RequestUseAwakeningStone(string characterId, string tier, integer expectedInventoryVersion, string clientActionId)
+		local userId = senderUserId
+		local authCode = self:ValidateCaller(userId, clientActionId, true)
+		if authCode ~= "OK" then self:ReceiveM1Result("UseAwakeningStone", false, authCode, "", "", expectedInventoryVersion, userId) return end
+		self:SendApplicationResult("UseAwakeningStone", _M2SkillEquipmentApplicationLogic:UseAwakeningStone(
+			self.Entity, characterId, tier, expectedInventoryVersion, clientActionId), userId)
+	end
+
+	@ExecSpace("Server")
+	method void RequestUseInjuryRemedy(string characterId, string remedyId, string clientActionId)
+		local userId = senderUserId
+		local authCode = self:ValidateCaller(userId, clientActionId, true)
+		if authCode ~= "OK" then self:ReceiveM1Result("UseInjuryRemedy", false, authCode, "", "", 0, userId) return end
+		self:SendApplicationResult("UseInjuryRemedy", _M2SkillEquipmentApplicationLogic:UseInjuryRemedy(
+			self.Entity, characterId, remedyId, clientActionId), userId)
 	end
 
 	@ExecSpace("Server")
@@ -405,6 +555,56 @@ script GameRequestBridgeComponent extends Component
 		if authCode ~= "OK" then self:ReceiveM1Result("StartRetirement", false, authCode, "", "", 0, userId) return end
 		self:SendApplicationResult("StartRetirement", _M2JobApplicationLogic:StartRetirement(
 			self.Entity, characterId, legacySkillId, clientActionId), userId)
+	end
+
+	@ExecSpace("Server")
+	method void RequestGetMarketReleaseQuote(string characterId, string requestId)
+		local userId = senderUserId
+		local authCode = self:ValidateCaller(userId, requestId, true)
+		if authCode ~= "OK" then self:ReceiveM1Result("MarketReleaseQuote", false, authCode, "", "", 0, userId) return end
+		self:SendApplicationResult("MarketReleaseQuote", _M2TransferMarketApplicationLogic:GetReleaseQuote(self.Entity, characterId), userId)
+	end
+
+	@ExecSpace("Server")
+	method void RequestReleaseCharacter(string characterId, integer expectedVersion, string clientActionId)
+		local userId = senderUserId
+		local authCode = self:ValidateCaller(userId, clientActionId, true)
+		if authCode ~= "OK" then self:ReceiveM1Result("ReleaseCharacter", false, authCode, "", "", expectedVersion, userId) return end
+		self:SendApplicationResult("ReleaseCharacter", _M2TransferMarketApplicationLogic:ReleaseCharacter(
+			self.Entity, characterId, expectedVersion, clientActionId), userId)
+	end
+
+	@ExecSpace("Server")
+	method void RequestQueryTransferMarket(string requestId)
+		local userId = senderUserId
+		local authCode = self:ValidateCaller(userId, requestId, true)
+		if authCode ~= "OK" then self:ReceiveM1Result("QueryTransferMarket", false, authCode, "", "", 0, userId) return end
+		self:SendApplicationResult("QueryTransferMarket", _M2TransferMarketApplicationLogic:QueryMarket(self.Entity), userId)
+	end
+
+	@ExecSpace("Server")
+	method void RequestPlaceTransferBid(string listingId, integer amount, string clientActionId)
+		local userId = senderUserId
+		local authCode = self:ValidateCaller(userId, clientActionId, true)
+		if authCode ~= "OK" then self:ReceiveM1Result("PlaceTransferBid", false, authCode, "", "", 0, userId) return end
+		self:SendApplicationResult("PlaceTransferBid", _M2TransferMarketApplicationLogic:PlaceBid(
+			self.Entity, listingId, math.max(0, amount), clientActionId), userId)
+	end
+
+	@ExecSpace("Server")
+	method void RequestGetMarketMailbox(string requestId)
+		local userId = senderUserId
+		local authCode = self:ValidateCaller(userId, requestId, true)
+		if authCode ~= "OK" then self:ReceiveM1Result("GetMarketMailbox", false, authCode, "", "", 0, userId) return end
+		self:SendApplicationResult("GetMarketMailbox", _M2TransferMarketApplicationLogic:QueryMailbox(self.Entity), userId)
+	end
+
+	@ExecSpace("Server")
+	method void RequestReadMarketMail(string mailId, string clientActionId)
+		local userId = senderUserId
+		local authCode = self:ValidateCaller(userId, clientActionId, true)
+		if authCode ~= "OK" then self:ReceiveM1Result("ReadMarketMail", false, authCode, "", "", 0, userId) return end
+		self:SendApplicationResult("ReadMarketMail", _M2TransferMarketApplicationLogic:MarkMailRead(self.Entity, mailId), userId)
 	end
 
 	@ExecSpace("ServerOnly")
@@ -560,6 +760,78 @@ script GameRequestBridgeComponent extends Component
 		if authCode ~= "OK" then self:ReceiveM1Result("RegisterSeason", false, authCode, "", "", 0, userId) return end
 		local result = _M2EndgameApplicationLogic:RegisterSeason(self.Entity, clientActionId)
 		self:ReceiveM1Result("RegisterSeason", result.ok, result.code, "", _HttpService:JSONEncode(result), 0, userId)
+	end
+
+	@ExecSpace("Server")
+	method void RequestCharacterMetaSnapshot(string clientActionId)
+		-- Authenticates and forwards the character-meta snapshot RPC to its feature authority.
+		local userId = senderUserId
+		local authCode = self:ValidateCaller(userId, clientActionId, true)
+		if authCode ~= "OK" then _M2CharacterMetaLogic:ReceiveMetaResult("Snapshot", false, authCode, "", userId) return end
+		_M2CharacterMetaLogic:HandleSnapshot(userId, clientActionId)
+	end
+
+	@ExecSpace("Server")
+	method void RequestStartRetirementWithReward(string characterId, string legacySkillId, string rewardKind, string clientActionId)
+		local userId = senderUserId
+		local authCode = self:ValidateCaller(userId, clientActionId, true)
+		if authCode ~= "OK" then self:ReceiveM1Result("StartRetirement", false, authCode, "", "", 0, userId) return end
+		self:SendApplicationResult("StartRetirement", _M2JobApplicationLogic:StartRetirementWithReward(
+			self.Entity, characterId, legacySkillId, rewardKind, clientActionId), userId)
+	end
+
+	@ExecSpace("Server")
+	method void RequestCharacterMetaRename(string characterId, string displayName, string clientActionId)
+		-- Authenticates and forwards an own-roster display-name mutation.
+		local userId = senderUserId
+		local authCode = self:ValidateCaller(userId, clientActionId, true)
+		if authCode ~= "OK" then _M2CharacterMetaLogic:ReceiveMetaResult("Rename", false, authCode, "", userId) return end
+		_M2CharacterMetaLogic:HandleRename(userId, characterId, displayName, clientActionId)
+	end
+
+	@ExecSpace("Server")
+	method void RequestCharacterMetaCustomize(string characterId, integer hairIndex, integer faceIndex, integer outfitIndex, string clientActionId)
+		-- Authenticates and forwards an appearance-token customization mutation.
+		local userId = senderUserId
+		local authCode = self:ValidateCaller(userId, clientActionId, true)
+		if authCode ~= "OK" then _M2CharacterMetaLogic:ReceiveMetaResult("Customize", false, authCode, "", userId) return end
+		_M2CharacterMetaLogic:HandleCustomize(userId, characterId, hairIndex, faceIndex, outfitIndex, clientActionId)
+	end
+
+	@ExecSpace("Server")
+	method void RequestCharacterMetaInteract(string characterId, string clientActionId)
+		-- Authenticates and forwards the daily favorability interaction.
+		local userId = senderUserId
+		local authCode = self:ValidateCaller(userId, clientActionId, true)
+		if authCode ~= "OK" then _M2CharacterMetaLogic:ReceiveMetaResult("Interact", false, authCode, "", userId) return end
+		_M2CharacterMetaLogic:HandleInteract(userId, characterId, clientActionId)
+	end
+
+	@ExecSpace("Server")
+	method void RequestCharacterMetaPersonality(string characterId, boolean applyCandidate, string clientActionId)
+		-- Authenticates and forwards the pending promotion-personality resolution.
+		local userId = senderUserId
+		local authCode = self:ValidateCaller(userId, clientActionId, true)
+		if authCode ~= "OK" then _M2CharacterMetaLogic:ReceiveMetaResult("Personality", false, authCode, "", userId) return end
+		_M2CharacterMetaLogic:HandleResolvePersonality(userId, characterId, applyCandidate, clientActionId)
+	end
+
+	@ExecSpace("Server")
+	method void RequestCharacterMetaInstructorTendency(string instructorId, string tendency, string clientActionId)
+		-- Authenticates and forwards an instructor tied-stat tendency selection.
+		local userId = senderUserId
+		local authCode = self:ValidateCaller(userId, clientActionId, true)
+		if authCode ~= "OK" then _M2CharacterMetaLogic:ReceiveMetaResult("InstructorTendency", false, authCode, "", userId) return end
+		_M2CharacterMetaLogic:HandleResolveInstructorTendency(userId, instructorId, tendency, clientActionId)
+	end
+
+	@ExecSpace("Server")
+	method void RequestCharacterMetaInstantScout(string jobId, string clientActionId)
+		-- Authenticates and forwards a scout instant-complete ticket mutation.
+		local userId = senderUserId
+		local authCode = self:ValidateCaller(userId, clientActionId, true)
+		if authCode ~= "OK" then _M2CharacterMetaLogic:ReceiveMetaResult("InstantScout", false, authCode, "", userId) return end
+		_M2CharacterMetaLogic:HandleInstantScout(userId, jobId, clientActionId)
 	end
 
 	@ExecSpace("ServerOnly")

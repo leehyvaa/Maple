@@ -29,16 +29,62 @@ script M2EndgameApplicationLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table BuildOwnedPublicSnapshot(Entity owner)
+		-- Builds the regular three-person anonymous expedition snapshot; special formations never replace it.
 		local player = owner.PlayerComponent
 		local squads = owner:GetComponent("script.SquadDataComponent"):GetData()
 		local characters = owner:GetComponent("script.CharacterDataComponent")
 		local characterData = characters:GetData()
 		local inventory = owner:GetComponent("script.PlayerInventoryComponent")
 		local active = nil for _, squad in ipairs(squads.squads) do if squad.squadId == squads.activeSquadId then active = squad break end end
-		if active == nil then return nil end
+		if active == nil or active.memberIds == nil or #active.memberIds ~= 3 then return nil end
 		local combatants = {} local power = 0
 		for _, characterId in ipairs(active.memberIds) do local snapshot = characters:BuildCombatantSnapshot(characterId, inventory) if snapshot == nil then return nil end table.insert(combatants, snapshot) power += snapshot.power end
-		return _M2AsyncSnapshotLogic:Publish({ profileCode = player.ProfileCode, squadName = active.squadId, combatants = combatants, power = power }, DateTime.UtcNow.Elapsed, _M2MasterDataRepositoryLogic:GetInteger("SEASON_WEEK_MS"), characterData.dataVersion)
+		local core = owner:GetComponent("script.PlayerCoreDataComponent")
+		local publicOwnerId = core ~= nil and core:GetOrCreatePublicOwnerId() or ""
+		return _M2AsyncSnapshotLogic:Publish({ publicOwnerId = publicOwnerId, squadName = active.squadId,
+			combatants = combatants, power = power }, DateTime.UtcNow.Elapsed,
+			_M2MasterDataRepositoryLogic:GetInteger("SEASON_WEEK_MS"), characterData.dataVersion)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildSpecialFormationSnapshot(Entity owner, string formationKind)
+		-- Revalidates and freezes exactly four selected characters for RAID or CHAMPIONS consumption.
+		if not _M2SpecialFormationRulesLogic:IsFormationKind(formationKind) then return nil end
+		local squads = owner:GetComponent("script.SquadDataComponent")
+		local characters = owner:GetComponent("script.CharacterDataComponent")
+		local inventory = owner:GetComponent("script.PlayerInventoryComponent")
+		local pendingJobs = owner:GetComponent("script.PendingJobComponent")
+		local core = owner:GetComponent("script.PlayerCoreDataComponent")
+		if squads == nil or characters == nil or inventory == nil or pendingJobs == nil or core == nil then return nil end
+		local squadData = squads:GetData()
+		local characterData = characters:GetData()
+		if squadData == nil or characterData == nil then return nil end
+		local migration = _M2SpecialFormationRulesLogic:EnsureSchema(squadData)
+		if not migration.ok then return nil end
+		local formation = squadData.specialFormations[formationKind]
+		local shape = _M2SpecialFormationRulesLogic:ValidateMemberIds(formationKind,
+			formation ~= nil and formation.memberIds or nil)
+		if not shape.ok then return nil end
+		local combatants = {}
+		local power = 0
+		for _, characterId in ipairs(formation.memberIds) do
+			local eligibility = characters:GetEligibility(characterId, pendingJobs)
+			if not eligibility.ok then return nil end
+			local snapshot = characters:BuildCombatantSnapshot(characterId, inventory)
+			if snapshot == nil then return nil end
+			table.insert(combatants, snapshot)
+			power += snapshot.power or 0
+		end
+		local publicOwnerId = core:GetOrCreatePublicOwnerId() .. "-" .. string.lower(formationKind)
+		local frozen = _M2AsyncSnapshotLogic:Publish({ publicOwnerId = publicOwnerId,
+			squadName = formationKind == "RAID" and "레이드 특수 편성" or "챔피언스 특수 편성",
+			combatants = combatants, power = power }, DateTime.UtcNow.Elapsed,
+			_M2MasterDataRepositoryLogic:GetInteger("SEASON_WEEK_MS"), squadData.dataVersion or 1)
+		frozen.formationKind = formationKind
+		frozen.formationVersion = formation.version
+		frozen.memberCount = #frozen.combatants
+		frozen.snapshotFrozen = true
+		return frozen
 	end
 
 	@ExecSpace("ServerOnly")
@@ -57,7 +103,11 @@ script M2EndgameApplicationLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table DispatchAllianceWar(Entity owner, string allianceId, string warId, string clientActionId)
-		local snapshots = {} local owned = self:BuildOwnedPublicSnapshot(owner) if owned ~= nil then table.insert(snapshots, owned) end
+		-- Dispatches the separately selected RAID four-person snapshot and never falls back to a regular squad.
+		local formationKind = _M2SpecialFormationRulesLogic:GetFormationKindForConsumer("ALLIANCE_WAR")
+		local snapshots = {} local owned = self:BuildSpecialFormationSnapshot(owner, formationKind)
+		if owned == nil then return { ok = false, code = "RAID_FORMATION_INVALID" } end
+		table.insert(snapshots, owned)
 		local query = _M2SharedEndgameStorageLogic:QuerySnapshots(DateTime.UtcNow.Elapsed, owned ~= nil and owned.snapshotId or "", 8)
 		for _, snapshot in ipairs(query.snapshots or {}) do table.insert(snapshots, snapshot) end
 		return _M2SharedEndgameStorageLogic:MutateAlliance(allianceId, owner.PlayerComponent.ProfileCode, "WAR_DISPATCH", { warId = warId, snapshots = snapshots }, 0, clientActionId)
@@ -88,7 +138,10 @@ script M2EndgameApplicationLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table RegisterSeason(Entity owner, string clientActionId)
-		local snapshot = self:BuildOwnedPublicSnapshot(owner) if snapshot == nil then return { ok = false, code = "SQUAD_INVALID" } end
+		-- Registers a frozen CHAMPIONS four-person snapshot and never reuses the regular expedition trio.
+		local formationKind = _M2SpecialFormationRulesLogic:GetFormationKindForConsumer("SEASON")
+		local snapshot = self:BuildSpecialFormationSnapshot(owner, formationKind)
+		if snapshot == nil then return { ok = false, code = "CHAMPIONS_FORMATION_INVALID" } end
 		local week = _M2SeasonLogic:BuildWeek(DateTime.UtcNow.Elapsed) return _M2SharedEndgameStorageLogic:RegisterSeason(week.weekId, snapshot, clientActionId)
 	end
 

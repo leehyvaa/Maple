@@ -1,0 +1,84 @@
+@Logic
+script M2SpecialFormationProbeLogic extends Logic
+
+	@ExecSpace("ServerOnly")
+	method void OnBeginPlay()
+		-- Proves migration, exact-four validation, activity locks, consumer routing, and frozen registration snapshots.
+		local legacy = {
+			schemaVersion = 1,
+			dataVersion = 1,
+			squads = {
+				{ squadId = "squad-1", memberIds = { "A", "B", "C" } },
+				{ squadId = "squad-2", memberIds = { "D", "E", "F" } },
+				{ squadId = "squad-3", memberIds = { "G", "H", "I" } }
+			},
+			raidMemberIds = { "A", "D", "G", "J" },
+			championsMemberIds = { "B", "E", "H", "K" }
+		}
+		local migrated = _M2SpecialFormationRulesLogic:EnsureSchema(legacy)
+		local regularPreserved = migrated.ok and #legacy.squads == 3
+		for _, squad in ipairs(legacy.squads or {}) do
+			if #squad.memberIds ~= 3 then regularPreserved = false end
+		end
+		local migrationOk = regularPreserved and legacy.raidMemberIds == nil and legacy.championsMemberIds == nil
+			and legacy.specialFormations ~= nil and #legacy.specialFormations.RAID.memberIds == 4
+			and #legacy.specialFormations.CHAMPIONS.memberIds == 4
+		if not migrationOk then log_error("M2-GDD09 SPECIAL_FORMATION_MIGRATION_FAILED") return end
+
+		local valid = _M2SpecialFormationRulesLogic:ValidateMemberIds("RAID", { "A", "B", "C", "D" })
+		local short = _M2SpecialFormationRulesLogic:ValidateMemberIds("RAID", { "A", "B", "C" })
+		local duplicate = _M2SpecialFormationRulesLogic:ValidateMemberIds("CHAMPIONS", { "A", "B", "A", "D" })
+		local unknown = _M2SpecialFormationRulesLogic:ValidateMemberIds("EXPEDITION", { "A", "B", "C", "D" })
+		local available = _M2CharacterDomainLogic:GetExpeditionEligibility({ characterId = "A", retired = false,
+			pendingLevelUps = { count = 0 }, injury = { severity = "NONE" }, runLockId = "" }, false)
+		local notOwned = _M2CharacterDomainLogic:GetExpeditionEligibility(nil, false)
+		local runLocked = _M2CharacterDomainLogic:GetExpeditionEligibility({ characterId = "A", retired = false,
+			pendingLevelUps = { count = 0 }, injury = { severity = "NONE" }, runLockId = "RUN-1" }, false)
+		local jobLocked = _M2CharacterDomainLogic:GetExpeditionEligibility({ characterId = "A", retired = false,
+			pendingLevelUps = { count = 0 }, injury = { severity = "NONE" }, runLockId = "" }, true)
+		local validationOk = valid.ok and not short.ok and short.code == "FORMATION_MEMBER_COUNT"
+			and not duplicate.ok and duplicate.code == "CHARACTER_DUPLICATED"
+			and not unknown.ok and unknown.code == "FORMATION_KIND_INVALID" and available.ok
+			and not notOwned.ok and notOwned.code == "CHARACTER_NOT_FOUND"
+			and not runLocked.ok and runLocked.code == "CHARACTER_RUN_LOCKED"
+			and not jobLocked.ok and jobLocked.code == "CHARACTER_JOB_LOCKED"
+		if not validationOk then log_error("M2-GDD09 SPECIAL_FORMATION_VALIDATION_FAILED") return end
+
+		local removed = _M2SpecialFormationRulesLogic:RemoveCharacter(legacy, "A")
+		local removalOk = removed.ok and removed.clearedCount == 1 and legacy.specialFormations.RAID.memberIds == nil
+		if not removalOk then log_error("M2-GDD09 SPECIAL_FORMATION_REMOVAL_FAILED") return end
+
+		local routingOk = _M2SpecialFormationRulesLogic:GetFormationKindForConsumer("ALLIANCE_WAR") == "RAID"
+			and _M2SpecialFormationRulesLogic:GetFormationKindForConsumer("RAID") == "RAID"
+			and _M2SpecialFormationRulesLogic:GetFormationKindForConsumer("SEASON") == "CHAMPIONS"
+			and _M2SpecialFormationRulesLogic:GetFormationKindForConsumer("CHAMPIONS") == "CHAMPIONS"
+		if not routingOk then log_error("M2-GDD09 SPECIAL_FORMATION_ROUTING_FAILED") return end
+
+		local source = {
+			snapshotId = "SPECIAL-PROBE",
+			formationKind = "CHAMPIONS",
+			formationVersion = 2,
+			snapshotFrozen = true,
+			combatants = { { power = 10 }, { power = 20 }, { power = 30 }, { power = 40 } },
+			power = 100
+		}
+		local champion = _M2SeasonLogic:BuildChampionSnapshot(source)
+		source.combatants[1].power = 999
+		local season = _M2SeasonLogic:CreateSeasonState("SPECIAL-PROBE-SEASON")
+		local registered = _M2SeasonLogic:Register(season, champion, "special-probe-register")
+		local invalidThree = _M2SeasonLogic:BuildChampionSnapshot({ snapshotId = "SPECIAL-THREE",
+			formationKind = "CHAMPIONS", formationVersion = 1, snapshotFrozen = true,
+			combatants = { { power = 1 }, { power = 2 }, { power = 3 } }, power = 6 })
+		local rejectedThree = _M2SeasonLogic:Register(season, invalidThree, "special-probe-three")
+		local invalidMutable = _M2SeasonLogic:BuildChampionSnapshot({ snapshotId = "SPECIAL-MUTABLE",
+			formationKind = "CHAMPIONS", formationVersion = 1, snapshotFrozen = false,
+			combatants = { { power = 1 }, { power = 2 }, { power = 3 }, { power = 4 } }, power = 10 })
+		local rejectedMutable = _M2SeasonLogic:Register(season, invalidMutable, "special-probe-mutable")
+		local frozenOk = registered.ok and champion.memberCount == 4 and champion.combatants[1].power == 10
+			and champion.snapshotFrozen == true and not rejectedThree.ok and not rejectedMutable.ok
+		if not frozenOk then log_error("M2-GDD09 SPECIAL_FORMATION_CONSUMER_FAILED") return end
+
+		log("M2-GDD09 SPECIAL_FORMATION_OK regularSquads=3 regularMembers=3 raid=4 champions=4 migration=true validation=true consumers=true frozen=true")
+	end
+
+end

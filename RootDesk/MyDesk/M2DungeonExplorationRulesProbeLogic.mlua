@@ -1,0 +1,179 @@
+@Logic
+script M2DungeonExplorationRulesProbeLogic extends Logic
+
+	@ExecSpace("ServerOnly")
+	method void OnBeginPlay()
+		_TimerService:SetTimerOnce(function()
+			self:RunPureRulesProbe()
+		end, 1.0)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void RunPureRulesProbe()
+		local agile = {
+			{ stats = { agi = 31, vit = 25, sense = 8 } },
+			{ stats = { agi = 31, vit = 25, sense = 15 } },
+			{ stats = { agi = 31, vit = 25, sense = 25 } }
+		}
+		local slow = {
+			{ stats = { agi = 1, vit = 10, sense = 5 } },
+			{ stats = { agi = 6, vit = 10, sense = 5 } },
+			{ stats = { agi = 11, vit = 10, sense = 5 } }
+		}
+		local mobilityOk = _M2DungeonExplorationRulesLogic:GetPartyMobility(agile, "FOREST") == 20
+			and _M2DungeonExplorationRulesLogic:GetPartyMobility(agile, "SNOW") == 16
+			and _M2DungeonExplorationRulesLogic:GetPartyMobility(slow, "FOREST") == 10
+		local supplyOk = _M2DungeonExplorationRulesLogic:GetMoveSupplyCost(agile, "FOREST", 6) == 7
+			and _M2DungeonExplorationRulesLogic:GetMoveSupplyCost(agile, "UNDERWATER", 6) == 10
+			and _M2DungeonExplorationRulesLogic:GetMoveSupplyCost(agile, "UNDERWATER", 5) == 14
+		local portOk = _M2DungeonExplorationRulesLogic:GetPortOpenTurn("LOWER") == 20
+			and _M2DungeonExplorationRulesLogic:GetPortOpenTurn("MIDDLE") == 22
+			and _M2DungeonExplorationRulesLogic:GetPortOpenTurn("UPPER") == 24
+			and _M2DungeonExplorationRulesLogic:GetPortOpenTurn("TOP") == 26
+			and _M2DungeonExplorationRulesLogic:GetPortSenseRadius(agile) == 3
+		local traceOk = _M2DungeonExplorationRulesLogic:GetTraceDuration(agile, "COMBAT", true) == 6
+			and _M2DungeonExplorationRulesLogic:GetTraceDurationForTheme(agile, "COMBAT", true, "FOREST") == 7
+			and _M2DungeonExplorationRulesLogic:GetTraceIntelTier(1, 7) == "NOT_FOUND"
+			and _M2DungeonExplorationRulesLogic:GetTraceIntelTier(10, 8) == "PRESENCE_ONLY"
+			and _M2DungeonExplorationRulesLogic:GetTraceIntelTier(15, 8) == "APPROXIMATE_AGE"
+			and _M2DungeonExplorationRulesLogic:GetTraceIntelTier(20, 8) == "EXACT_AGE_AND_DIRECTION"
+			and _M2DungeonExplorationRulesLogic:GetTraceIntelTier(21, 8) == "DIRECTION_AGE_AND_INJURY"
+		local forestAmbushOk = _M2DungeonExplorationRulesLogic:GetThemeAmbushBonusBp("FOREST", false, false) == 3000
+			and _M2DungeonExplorationRulesLogic:GetThemeAmbushBonusBp("FOREST", true, false) == 1000
+			and _M2DungeonExplorationRulesLogic:GetThemeAmbushBonusBp("FOREST", true, true) == 500
+		local lavaParty = { hpPercent = 50, supply = 100, memberHpBp = { schemaVersion = 1, A = 5000, B = 5000 } }
+		_M2DungeonExplorationRulesLogic:ApplyThemeAction(lavaParty, "LAVA", "ACTION")
+		local waterParty = { hpPercent = 50, supply = 100 }
+		_M2DungeonExplorationRulesLogic:ApplyThemeAction(waterParty, "UNDERWATER", "COMBAT_END")
+		local ruinsParty = { hpPercent = 50, supply = 100, rewardQualityBp = 10000 }
+		_M2DungeonExplorationRulesLogic:ApplyThemeAction(ruinsParty, "RUINS", "GIMMICK_FAIL")
+		local themeOk = lavaParty.hpPercent == 47 and waterParty.supply == 95
+			and ruinsParty.gimmickDifficultyBp == 11500 and ruinsParty.rewardQualityBp == 9000
+			and _M2DungeonExplorationRulesLogic:GetThemeElementEffectBp("UNDERWATER", "FIRE") == 8000
+			and _M2DungeonExplorationRulesLogic:GetThemeElementEffectBp("UNDERWATER", "ELECTRIC") == 11000
+			and forestAmbushOk
+		local exhaustedParty = { partyId = "PROBE", supply = 0, exhaustionCount = 0, state = "ACTIVE" }
+		for _ = 1, 4 do _M2DungeonExplorationRulesLogic:ApplyExhaustionAction(exhaustedParty) end
+		local exhaustionOk = _M2DungeonExplorationRulesLogic:GetExhaustionPenalty(1).powerBp == 9000
+			and _M2DungeonExplorationRulesLogic:GetExhaustionPenalty(2).healingBp == 5000
+			and _M2DungeonExplorationRulesLogic:GetExhaustionPenalty(3).severeRestPenalty
+			and exhaustedParty.state == "RETIRED" and exhaustedParty.stopReason == "SUPPLY_EXHAUSTION"
+		local weeklyA = _M2DungeonExplorationRulesLogic:BuildWeeklyMutation(20260713, "DUN_TOP_FOREST")
+		local weeklyB = _M2DungeonExplorationRulesLogic:BuildWeeklyMutation(20260713, "DUN_TOP_FOREST")
+		local uniqueModifiers = {}
+		for _, modifier in ipairs(weeklyA.modifiers) do uniqueModifiers[modifier.id] = true end
+		local uniqueCount = 0
+		for _, _ in pairs(uniqueModifiers) do uniqueCount += 1 end
+		local weeklyOk = weeklyA.id == weeklyB.id and weeklyA.modifierCount >= 1 and weeklyA.modifierCount <= 3
+			and uniqueCount == weeklyA.modifierCount
+		local hiddenRun = { environment = { hiddenBoss = { active = false, defeated = false,
+			triggerNodes = { schemaVersion = 1 } } } }
+		local legacyInert = _M2DungeonExplorationRulesLogic:RegisterHiddenBossTrigger(hiddenRun, "EV00") == false
+		local passiveInert = _M2DungeonExplorationRulesLogic:RegisterExplicitHiddenBossTrigger(hiddenRun, "EV00", false, "EVENT") == false
+		local farmingInert = _M2DungeonExplorationRulesLogic:RegisterExplicitHiddenBossTrigger(hiddenRun, "FARM01", true, "FARMING") == false
+		local firstTrigger = _M2DungeonExplorationRulesLogic:RegisterExplicitHiddenBossTrigger(hiddenRun, "EV01", true, "EVENT")
+		local duplicateTrigger = _M2DungeonExplorationRulesLogic:RegisterExplicitHiddenBossTrigger(hiddenRun, "EV01", true, "EVENT")
+		local secondTrigger = _M2DungeonExplorationRulesLogic:RegisterExplicitHiddenBossTrigger(hiddenRun, "EV02", true, "EVENT")
+		local hiddenBefore = _M2DungeonExplorationRulesLogic:ShouldActivateHiddenBoss(hiddenRun) == false
+		local hiddenAfter = _M2DungeonExplorationRulesLogic:RegisterExplicitHiddenBossTrigger(hiddenRun, "EV03", true, "EVENT")
+		local hiddenOk = legacyInert and passiveInert and farmingInert and not firstTrigger and not duplicateTrigger
+			and not secondTrigger and hiddenBefore and hiddenAfter and hiddenRun.environment.hiddenBoss.active == true
+		local closureOk = _M2DungeonExplorationRulesLogic:GetClosureState(11).state == "NORMAL"
+			and _M2DungeonExplorationRulesLogic:GetClosureState(10).state == "WARNING"
+			and _M2DungeonExplorationRulesLogic:GetClosureState(5).state == "UNSTABLE"
+			and _M2DungeonExplorationRulesLogic:GetClosureState(0).forcedRetire == true
+		local nodes = { "N01", "N02", "N21" }
+		local collapseA = _M2DungeonExplorationRulesLogic:GetCollapseDestination(777, 9, "P01", nodes)
+		local collapseB = _M2DungeonExplorationRulesLogic:GetCollapseDestination(777, 9, "P01", nodes)
+		local collapseOk = collapseA == collapseB and collapseA ~= ""
+			and _M2DungeonExplorationRulesLogic:GetCollapseCooperationChanceBp(3000, true) == 8000
+			and _M2DungeonExplorationRulesLogic:GetCollapseCooperationChanceBp(6000, true) == 9500
+		local stagedRewardOk = _M2DungeonExplorationRulesLogic:GetResourceStageRewardBp("LOWER", 1) == 10000
+			and _M2DungeonExplorationRulesLogic:GetResourceStageRewardBp("LOWER", 2) == 4000
+			and _M2DungeonExplorationRulesLogic:GetResourceStageRewardBp("LOWER", 3) == 1500
+			and _M2DungeonExplorationRulesLogic:GetResourceStageRewardBp("HIGHEST", 2) == 5000
+			and _M2DungeonExplorationRulesLogic:GetResourceStageRewardBp("HIGHEST", 3) == 2500
+			and _M2DungeonExplorationRulesLogic:GetFarmingBaseReward("UPPER") == 90
+		local miningSnapshots = {
+			{ stats = { str = 30, sense = 9, luck = 15 } },
+			{ stats = { str = 12, sense = 12, luck = 15 } },
+			{ stats = { str = 10, sense = 15, luck = 15 } }
+		}
+		local equippedSnapshots = {
+			{ stats = { str = 12, agi = 1, vit = 10, sense = 12, luck = 3 }, explorationModifiers = {
+				PARTY_MOBILITY_FLAT = { total = 1, effects = { { op = "PARTY_MOBILITY_FLAT", value = 1, stacking = "HIGHEST_ONLY" } } },
+				THEME_MOBILITY_PENALTY_PP = { total = -10, effects = { { op = "THEME_MOBILITY_PENALTY_PP", theme = "glacier", value = -10 } } },
+				MOVE_SUPPLY_FLAT = { total = -2, effects = { { op = "MOVE_SUPPLY_FLAT", theme = "underwater", value = -2 } } },
+				MODIFY_MOVE_SUPPLY_FLAT = { total = -1, effects = { { op = "MODIFY_MOVE_SUPPLY_FLAT", value = -1, party_cap = -2 } } },
+				START_MAX_SUPPLY_FLAT = { total = 3, effects = { { op = "START_MAX_SUPPLY_FLAT", value = 3, party_cap = 10 } } },
+				PORT_DETECTION_SENSE_FLAT = { total = 3, effects = { { op = "PORT_DETECTION_SENSE_FLAT", value = 3 } } },
+				PORT_DETECTION_RANGE_FLAT = { total = 1, effects = { { op = "PORT_DETECTION_RANGE_FLAT", value = 1 } } },
+				TRACE_DURATION_FLAT = { total = -1, effects = { { op = "TRACE_DURATION_FLAT", value = -1 } } },
+				MINING_YIELD_RATE = { total = 0.05, effects = { { op = "MINING_YIELD_RATE", value = 0.05 } } },
+				MODIFY_MINING_YIELD_RATE = { total = 0.08, effects = { { op = "MODIFY_MINING_YIELD_RATE", value = 0.08, stacking = "HIGHEST_ONLY" } } },
+				RARE_REWARD_WEIGHT_RATE = { total = 0.08, effects = { { op = "RARE_REWARD_WEIGHT_RATE", value = 0.08 } } },
+				MODIFY_RARE_REWARD_WEIGHT_RATE = { total = 0.15, effects = { { op = "MODIFY_RARE_REWARD_WEIGHT_RATE", value = 0.15, stacking = "HIGHEST_ONLY" } } },
+				MODIFY_RARE_FARM_RATE_PP = { total = 8, effects = { { op = "MODIFY_RARE_FARM_RATE_PP", value = 8 } } },
+				EXTRA_RESOURCE_RATE_PP = { total = 12, effects = { { op = "EXTRA_RESOURCE_RATE_PP", value = 12 } } },
+				MODIFY_EXTRA_RESOURCE_RATE_PP = { total = 5, effects = { { op = "MODIFY_EXTRA_RESOURCE_RATE_PP", value = 5, party_cap_pp = 15 } } },
+				EXPLORATION_CHECK_RATE = { total = 5, effects = { { op = "EXPLORATION_CHECK_RATE", targets = { "TRAP" }, value_pp = 5 } } },
+				REVEAL_ADJACENT_LINK_RISK = { enabled = true, effects = { { op = "REVEAL_ADJACENT_LINK_RISK", value = true } } },
+				ENVIRONMENT_DAMAGE_RATE = { total = -0.15, effects = { { op = "ENVIRONMENT_DAMAGE_RATE", value = -0.15 } } },
+				POST_COMBAT_SUPPLY_FLAT = { total = -1, effects = { { op = "POST_COMBAT_SUPPLY_FLAT", theme = "underwater", value = -1 } } }
+			} }
+		}
+		local miniA = _M2DungeonExplorationRulesLogic:ResolveMiniGameEnvelope(9911, 7, "N10", "MINING",
+			miningSnapshots, "LOWER", "RUINS", 0)
+		local miniB = _M2DungeonExplorationRulesLogic:ResolveMiniGameEnvelope(9911, 7, "N10", "MINING",
+			miningSnapshots, "LOWER", "RUINS", 100)
+		local checkA = _M2DungeonExplorationRulesLogic:ResolveExplorationCheck(9911, 7, "TRAP:N10", 12,
+			"LOWER", "NORMAL", "RUINS", 0)
+		local checkB = _M2DungeonExplorationRulesLogic:ResolveExplorationCheck(9911, 7, "TRAP:N10", 12,
+			"LOWER", "NORMAL", "RUINS", 0)
+		local serverEnvelopeOk = miniA.requiredStat == 12 and miniA.senseValue == 12 and miniA.senseModifierBp == 0
+			and miniA.primaryStat == 30 and miniA.roll == miniB.roll and miniA.serverBaseScore == miniB.serverBaseScore
+			and miniA.verifiedScore == 0 and miniB.verifiedScore == 100
+			and not miniA.success and miniB.success and miniA.inputDriven and miniB.inputDriven
+			and miniA.reportedClientScore == 0 and miniB.reportedClientScore == 100
+			and _M2DungeonExplorationRulesLogic:GetMiningEfficiencyBp(miningSnapshots, 12) == 15400
+			and _M2DungeonExplorationRulesLogic:GetLuckBonusBp(miningSnapshots) == 3150
+			and _M2DungeonExplorationRulesLogic:GetRareRewardChanceBp(miningSnapshots, 500) == 657
+			and _M2DungeonExplorationRulesLogic:GetExtraResourceBundleChanceBp(miningSnapshots) == 2100
+			and checkA.requiredStat == 12 and checkA.successChanceBp == 6000 and checkA.roll == checkB.roll
+		local hpContinuityOk = lavaParty.memberHpBp.A == 4700 and lavaParty.memberHpBp.B == 4700 and lavaParty.hpPercent == 47
+		local equipmentLava = { hpPercent = 50, supply = 100, snapshots = equippedSnapshots,
+			memberHpBp = { schemaVersion = 1, A = 5000 } }
+		_M2DungeonExplorationRulesLogic:ApplyThemeAction(equipmentLava, "LAVA", "ACTION")
+		local equipmentWater = { hpPercent = 50, supply = 100, snapshots = equippedSnapshots }
+		_M2DungeonExplorationRulesLogic:ApplyThemeAction(equipmentWater, "UNDERWATER", "COMBAT_END")
+		local equipmentMini = _M2DungeonExplorationRulesLogic:ResolveMiniGameEnvelope(9911, 7, "N10", "IRON_BARS",
+			equippedSnapshots, "LOWER", "RUINS", 50)
+		local equipmentOptionsOk = _M2DungeonExplorationRulesLogic:GetPartyMobility(equippedSnapshots, "GLACIER") == 8
+			and _M2DungeonExplorationRulesLogic:GetMoveSupplyCost(equippedSnapshots, "UNDERWATER", 6) == 10
+			and _M2DungeonExplorationRulesLogic:GetStartingMaxSupply(equippedSnapshots, "FOREST", 0) == 103
+			and _M2DungeonExplorationRulesLogic:GetPortSenseRadius(equippedSnapshots) == 3
+			and _M2DungeonExplorationRulesLogic:GetTraceDuration(equippedSnapshots, "COMBAT", false) == 6
+			and _M2DungeonExplorationRulesLogic:GetMiningEfficiencyBp(equippedSnapshots, 12) == 11300
+			and _M2DungeonExplorationRulesLogic:GetExtraResourceBundleChanceBp(equippedSnapshots) == 1700
+			and _M2DungeonExplorationRulesLogic:GetRareRewardChanceBp(equippedSnapshots, 500) > 1300
+			and _M2DungeonExplorationRulesLogic:HasPartyExplorationFlag(equippedSnapshots, "REVEAL_ADJACENT_LINK_RISK", "FOREST", "INFORMATION")
+			and equipmentMini.equipmentCheckBp == 500 and equipmentLava.memberHpBp.A == 4745 and equipmentWater.supply == 96
+		local ok = mobilityOk and supplyOk and portOk and traceOk and themeOk and exhaustionOk
+			and weeklyOk and hiddenOk and closureOk and collapseOk and stagedRewardOk and serverEnvelopeOk and hpContinuityOk and equipmentOptionsOk
+		if ok then
+			log("M2-GDD10 RULES_OK mobility=8..20 glacier=-20 supply=terrain+vit+closure ports=20/22/24/26"
+				.. " trace=5+tier themes=6 exhaustion=4 weekly=" .. tostring(weeklyA.modifierCount)
+				.. " hiddenBoss=3-explicit-event closure=true collapse=" .. tostring(collapseA)
+				.. " collapseCoop=80..95 stagedRewards=true serverEnvelope=true hpContinuity=true equipmentOptions=true")
+		else
+			log_error("M2-GDD10 RULES_PROBE_FAILED mobility=" .. tostring(mobilityOk)
+				.. " supply=" .. tostring(supplyOk) .. " port=" .. tostring(portOk) .. " trace=" .. tostring(traceOk)
+				.. " theme=" .. tostring(themeOk) .. " exhaustion=" .. tostring(exhaustionOk)
+				.. " weekly=" .. tostring(weeklyOk) .. " hidden=" .. tostring(hiddenOk)
+				.. " closure=" .. tostring(closureOk) .. " collapse=" .. tostring(collapseOk)
+				.. " stagedReward=" .. tostring(stagedRewardOk) .. " serverEnvelope=" .. tostring(serverEnvelopeOk)
+				.. " hpContinuity=" .. tostring(hpContinuityOk) .. " equipmentOptions=" .. tostring(equipmentOptionsOk))
+		end
+	end
+
+end

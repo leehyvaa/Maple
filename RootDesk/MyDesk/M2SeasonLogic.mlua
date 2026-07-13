@@ -11,8 +11,13 @@ script M2SeasonLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table BuildChampionSnapshot(table source)
-		return { snapshotId = source.snapshotId, combatants = source.combatants, power = source.power,
-			allianceBuff = 0, paidPower = 0, cosmetic = source.cosmetic or "", ruleVersion = 1 }
+		-- Deep-copies the selected four so later roster or formation edits cannot change a registration.
+		local combatants = _M2AsyncSnapshotLogic:CopyValue(source ~= nil and source.combatants or {})
+		return { snapshotId = source ~= nil and source.snapshotId or "", combatants = combatants,
+			power = source ~= nil and source.power or 0, formationKind = source ~= nil and source.formationKind or "CHAMPIONS",
+			formationVersion = source ~= nil and source.formationVersion or 0, memberCount = #combatants,
+			snapshotFrozen = source ~= nil and source.snapshotFrozen == true,
+			allianceBuff = 0, paidPower = 0, cosmetic = source ~= nil and (source.cosmetic or "") or "", ruleVersion = 2 }
 	end
 
 	@ExecSpace("ServerOnly")
@@ -30,6 +35,12 @@ script M2SeasonLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table Register(table season, table snapshot, string operationId)
+		-- Accepts only a frozen exact-four CHAMPIONS registration before mutating shared season state.
+		if snapshot == nil or snapshot.formationKind ~= "CHAMPIONS" or snapshot.memberCount ~= 4
+			or snapshot.combatants == nil or #snapshot.combatants ~= 4 or snapshot.snapshotId == ""
+			or snapshot.snapshotFrozen ~= true then
+			return { ok = false, code = "CHAMPIONS_FORMATION_INVALID", duplicate = false }
+		end
 		if season.appliedOps[operationId] == true then return { ok = true, duplicate = true } end
 		season.registrations[snapshot.snapshotId] = snapshot
 		season.appliedOps[operationId] = true

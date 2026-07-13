@@ -17,42 +17,84 @@ script CombatFormulaLogic extends Logic
 	method integer GetElementBp(string attackElement, string defenseElement)
 		local neutral = _M2MasterDataRepositoryLogic:GetCombatInteger("ELEMENT_NEUTRAL_BP")
 		if attackElement == "" or defenseElement == "" then return neutral end
-		if attackElement == defenseElement then return _M2MasterDataRepositoryLogic:GetCombatInteger("ELEMENT_SAME_BP") end
+		if attackElement == defenseElement then return 5000 end
 		local advantage = (attackElement == "FIRE" and defenseElement == "NATURE") or (attackElement == "NATURE" and defenseElement == "WATER")
 			or (attackElement == "WATER" and defenseElement == "FIRE") or (attackElement == "LIGHT" and defenseElement == "DARK") or (attackElement == "DARK" and defenseElement == "LIGHT")
-		return advantage and _M2MasterDataRepositoryLogic:GetCombatInteger("ELEMENT_ADVANTAGE_BP") or neutral
+		return advantage and 20000 or neutral
 	end
 
 	@ExecSpace("ServerOnly")
 	method table ResolveDamage(table attacker, table defender, table effect, integer hitRoll, integer critRoll)
-		local dodgeBp = self:Clamp(defender.dodgeBp or 0, 0, _M2MasterDataRepositoryLogic:GetCombatInteger("DODGE_CAP_BP"))
+		local rawDodgeBp = self:Clamp(defender.dodgeBp or 0, 0, 3000)
+		local evasionIgnoreBp = self:Clamp(effect.targetEvasionIgnoreBp or 0, 0, 10000)
+		local ignoredDodgeBp = self:MulBp(rawDodgeBp, evasionIgnoreBp)
+		local dodgeBp = self:Clamp(rawDodgeBp - ignoredDodgeBp - (effect.hitBonusBp or 0), 0, 3000)
 		if hitRoll < dodgeBp then
 			return { hit = false, critical = false, amount = 0, absorbed = 0 }
 		end
 		
 		local damageType = effect.damageType or "PHYSICAL"
 		local offense = attacker.attack
-		local mitigation = defender.defense
 		if damageType == "MAGICAL" then
 			offense = attacker.magic
-			mitigation = defender.resist
-		elseif damageType == "TRUE" then
-			mitigation = 0
 		end
 		
 		local coefficientBp = effect.coefficientBp or _M2MasterDataRepositoryLogic:GetCombatInteger("BASIS_POINTS")
 		local flatDamage = effect.flatDamage or 0
 		local scaled = self:MulBp(offense, coefficientBp) + flatDamage
-		local mitigated = math.max(1, scaled - math.floor(mitigation * _M2MasterDataRepositoryLogic:GetCombatInteger("MITIGATION_PERCENT") / 100))
-		local elementBp = self:GetElementBp(effect.element or "", defender.element or "")
-		local amount = self:MulBp(mitigated, elementBp)
+		-- GDD combat uses percentage reduction; legacy flat defense/resist values remain metadata only.
+		local mitigated = math.max(1, scaled)
+		local reductionBp = damageType == "MAGICAL" and (defender.magicReductionBp or 0) or (defender.physicalReductionBp or 0)
+		if damageType == "TRUE" then reductionBp = 0 end
+		if damageType == "PHYSICAL" then
+			reductionBp = reductionBp - (effect.ignorePhysicalReductionBp or 0)
+		end
+		reductionBp = self:Clamp(reductionBp, 0, 8000)
+		mitigated = math.max(1, self:MulBp(mitigated, _M2MasterDataRepositoryLogic:GetCombatInteger("BASIS_POINTS") - reductionBp))
+		local amount = self:ApplyElementResistance(mitigated, effect, defender)
 		amount = self:MulBp(amount, defender.vulnerableBp or _M2MasterDataRepositoryLogic:GetCombatInteger("BASIS_POINTS"))
 		if effect.ambush == true then amount = self:MulBp(amount, _M2MasterDataRepositoryLogic:GetCombatInteger("AMBUSH_BP")) end
+		local varianceBp = 9000 + ((math.abs(hitRoll) * 31 + math.abs(critRoll) * 17) % 2001)
+		amount = self:MulBp(amount, varianceBp)
 		
 		local criticalBp = self:Clamp((attacker.criticalBp or _M2MasterDataRepositoryLogic:GetCombatInteger("BASE_CRITICAL_BP")) + (effect.criticalBonusBp or 0), 0, _M2MasterDataRepositoryLogic:GetCombatInteger("CRITICAL_CAP_BP"))
 		local critical = critRoll < criticalBp
 		if critical then amount = self:MulBp(amount, attacker.criticalDamageBp or _M2MasterDataRepositoryLogic:GetCombatInteger("DEFAULT_CRITICAL_DAMAGE_BP")) end
 		return { hit = true, critical = critical, amount = math.max(1, amount), absorbed = 0 }
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer GetElementResistanceBp(table defender, string attackElement)
+		if attackElement == "" then return 0 end
+		local values = defender.elementResistBp or {}
+		local resistance = values[attackElement] or 0
+		if attackElement == "FIRE" then resistance += defender.fireResistBp or 0
+		elseif attackElement == "ICE" then resistance += defender.iceResistBp or 0
+		elseif attackElement == "ELECTRIC" then resistance += defender.electricResistBp or 0
+		elseif attackElement == "POISON" then resistance += defender.poisonResistBp or 0 end
+		return self:Clamp(resistance, 0, 9000)
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer ApplyElementResistance(integer amount, table effect, table defender)
+		local attackElement = effect.element or ""
+		if amount <= 0 or attackElement == "" then return amount end
+		local basisPoints = _M2MasterDataRepositoryLogic:GetCombatInteger("BASIS_POINTS")
+		local elementShareBp = self:Clamp(effect.elementShareBp or basisPoints, 0, basisPoints)
+		if elementShareBp <= 0 then return amount end
+		local neutralAmount = self:MulBp(amount, basisPoints - elementShareBp)
+		local elementAmount = amount - neutralAmount
+		local defenseState = defender.elementDefense ~= nil and defender.elementDefense[attackElement] or ""
+		if defenseState == "IMMUNE" then elementAmount = math.min(1, elementAmount)
+		else
+			local elementBp = self:GetElementBp(attackElement, defender.element or "")
+			if defenseState == "HALF" then elementBp = 5000
+			elseif defenseState == "WEAK" then elementBp = 20000 end
+			elementAmount = self:MulBp(elementAmount, elementBp)
+		end
+		elementAmount = self:MulBp(elementAmount, basisPoints - self:GetElementResistanceBp(defender, attackElement))
+		if defenseState == "IMMUNE" then elementAmount = math.max(1, elementAmount) end
+		return neutralAmount + elementAmount
 	end
 
 	@ExecSpace("ServerOnly")
@@ -64,19 +106,19 @@ script CombatFormulaLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method integer ComputeMaxHp(table snapshot)
 		local stats = snapshot.stats or {}
-		return _M2MasterDataRepositoryLogic:GetCombatInteger("HP_BASE") + (snapshot.level or 1) * _M2MasterDataRepositoryLogic:GetCombatInteger("HP_LEVEL_MULTIPLIER") + (stats.vit or 5) * _M2MasterDataRepositoryLogic:GetCombatInteger("HP_VIT_MULTIPLIER")
+		return 80 + (stats.vit or 5) * 12
 	end
 
 	@ExecSpace("ServerOnly")
 	method integer ComputeAttack(table snapshot)
 		local stats = snapshot.stats or {}
-		return _M2MasterDataRepositoryLogic:GetCombatInteger("OFFENSE_BASE") + (snapshot.level or 1) * _M2MasterDataRepositoryLogic:GetCombatInteger("OFFENSE_LEVEL_MULTIPLIER") + (stats.str or 5) * _M2MasterDataRepositoryLogic:GetCombatInteger("OFFENSE_PRIMARY_MULTIPLIER") + math.floor((snapshot.power or 30) / _M2MasterDataRepositoryLogic:GetCombatInteger("OFFENSE_POWER_DIVISOR"))
+		return (snapshot.weaponBaseAttack or 0) + (stats.str or 5) * 3
 	end
 
 	@ExecSpace("ServerOnly")
 	method integer ComputeMagic(table snapshot)
 		local stats = snapshot.stats or {}
-		return _M2MasterDataRepositoryLogic:GetCombatInteger("OFFENSE_BASE") + (snapshot.level or 1) * _M2MasterDataRepositoryLogic:GetCombatInteger("OFFENSE_LEVEL_MULTIPLIER") + (stats.int or 5) * _M2MasterDataRepositoryLogic:GetCombatInteger("OFFENSE_PRIMARY_MULTIPLIER") + math.floor((snapshot.power or 30) / _M2MasterDataRepositoryLogic:GetCombatInteger("OFFENSE_POWER_DIVISOR"))
+		return (snapshot.weaponBaseAttack or 0) + (stats.int or 5) * 3
 	end
 
 end

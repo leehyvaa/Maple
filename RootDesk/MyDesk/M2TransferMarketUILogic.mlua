@@ -1,0 +1,234 @@
+@Logic
+script M2TransferMarketUILogic extends Logic
+
+	property Entity ScreenRoot = "743e340f-f768-4d2b-9bf5-0f05306facaf"
+
+	property ButtonComponent CloseButton = "60ad9926-7823-46ee-963b-60c725bba0f5"
+
+	property ButtonComponent RefreshButton = "69a570f8-df97-4c18-8a42-418c4e3a5a3f"
+
+	property ButtonComponent PreviousButton = "4e454a4e-72a8-4d01-92a2-b383720c8d1c"
+
+	property ButtonComponent NextButton = "5bec9432-9904-4083-bdc6-fa6cbb0dc89b"
+
+	property ButtonComponent ListingButton1 = "80dd2472-7d11-405a-91b8-39892b4d00da"
+
+	property ButtonComponent ListingButton2 = "fafc66e1-e781-4199-9ec2-40afe26aa34a"
+
+	property ButtonComponent ListingButton3 = "fe3c5270-d13c-4e9f-83a8-55cadbfae5e1"
+
+	property ButtonComponent ListingButton4 = "52030227-47b3-4521-b3bf-13cff36fc27e"
+
+	property ButtonComponent ListingButton5 = "0b35008d-5cde-4d13-b2ed-2ffbd3420a06"
+
+	property ButtonComponent ListingButton6 = "452ed28c-3717-47e7-99b2-563b82c89fee"
+
+	property ButtonComponent BidMinusButton = "36e5d32f-abcc-43c3-8113-f8e9a56aa1e4"
+
+	property ButtonComponent BidPlusButton = "6c060cdc-b47f-46e6-9cd2-71d6f503279f"
+
+	property ButtonComponent BidButton = "9948a89e-8d7f-44d5-a6cd-75d32dc8e631"
+
+	property TextGUIRendererComponent BalanceText = "376a6e00-ce84-48ac-8c43-104ce3b8f309"
+
+	property TextGUIRendererComponent PageText = "a5395811-f177-4075-aabf-c915e50a8d55"
+
+	property TextGUIRendererComponent DetailText = "81a0756c-040d-416e-b4d9-e5feb44670da"
+
+	property TextGUIRendererComponent BidText = "64fd250d-ec11-47f4-9ff3-9967559fb7fa"
+
+	property TextGUIRendererComponent StatusText = "a092cedb-cc90-42f6-9240-877c1105c86a"
+
+	property any Handlers = nil
+
+	property table Listings = nil
+
+	property integer PageIndex = 1
+
+	property integer SelectedIndex = 0
+
+	property integer BidAmount = 0
+
+	property integer SeenSequence = -1
+
+	property number PollElapsed = 0
+
+	@ExecSpace("ClientOnly")
+	method any GetBridge()
+		local player = _UserService.LocalPlayer
+		return isvalid(player) and player:GetComponent("script.GameRequestBridgeComponent") or nil
+	end
+
+	@ExecSpace("ClientOnly")
+	method table GetRowButtons()
+		return { self.ListingButton1, self.ListingButton2, self.ListingButton3, self.ListingButton4, self.ListingButton5, self.ListingButton6 }
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnBeginPlay()
+		self.Handlers = {}
+		self.Listings = {}
+		self.Handlers.close = self.CloseButton.Entity:ConnectEvent(ButtonClickEvent, self.Close)
+		self.Handlers.refresh = self.RefreshButton.Entity:ConnectEvent(ButtonClickEvent, self.Refresh)
+		self.Handlers.previous = self.PreviousButton.Entity:ConnectEvent(ButtonClickEvent, function() self:ChangePage(-1) end)
+		self.Handlers.next = self.NextButton.Entity:ConnectEvent(ButtonClickEvent, function() self:ChangePage(1) end)
+		self.Handlers.minus = self.BidMinusButton.Entity:ConnectEvent(ButtonClickEvent, function() self:ChangeBid(-1) end)
+		self.Handlers.plus = self.BidPlusButton.Entity:ConnectEvent(ButtonClickEvent, function() self:ChangeBid(1) end)
+		self.Handlers.bid = self.BidButton.Entity:ConnectEvent(ButtonClickEvent, self.PlaceBid)
+		self.Handlers.rows = {}
+		for slot, button in ipairs(self:GetRowButtons()) do
+			local captured = slot
+			self.Handlers.rows[slot] = button.Entity:ConnectEvent(ButtonClickEvent, function() self:SelectRow(captured) end)
+		end
+		self:Render()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Open()
+		self.ScreenRoot.Enable = true
+		self.PageIndex = 1
+		self.SelectedIndex = 0
+		self:Refresh()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Close()
+		self.ScreenRoot.Enable = false
+		_M2UIScreenStateLogic:Navigate("OPEN_PRODUCT_HOME", "")
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Refresh()
+		local bridge = self:GetBridge()
+		if bridge == nil then return end
+		self.StatusText.Text = "이적시장 명단과 마감 상태를 확인하는 중..."
+		bridge:RequestQueryTransferMarket("market-query-" .. _UtilLogic:NewGuid())
+	end
+
+	@ExecSpace("ClientOnly")
+	method string FormatRemaining(integer remainingMs)
+		local minutes = math.max(0, math.floor(remainingMs / 60000))
+		local hours = math.floor(minutes / 60)
+		if hours >= 24 then return tostring(math.floor(hours / 24)) .. "일 " .. tostring(hours % 24) .. "시간" end
+		return tostring(hours) .. "시간 " .. tostring(minutes % 60) .. "분"
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Render()
+		local rows = self:GetRowButtons()
+		local start = (self.PageIndex - 1) * 6 + 1
+		local pages = math.max(1, math.ceil(#self.Listings / 6))
+		self.PageText.Text = tostring(self.PageIndex) .. " / " .. tostring(pages)
+		for slot, button in ipairs(rows) do
+			local listing = self.Listings[start + slot - 1]
+			button.Entity.Enable = listing ~= nil
+			if listing ~= nil then
+				local source = listing.sourceType == "SYSTEM_DAILY" and "일일 영입" or "유저 방출"
+				local character = listing.character or {}
+				local price = listing.currentBid > 0 and listing.currentBid or listing.startPrice
+				button.Entity.TextGUIRendererComponent.Text = source .. " · " .. tostring(character.displayName or character.characterId)
+					.. "  Lv." .. tostring(character.level or 1) .. "\n현재 " .. tostring(price) .. " 메소 · " .. self:FormatRemaining(listing.remainingMs)
+			end
+		end
+		self:RenderDetail()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RenderDetail()
+		local listing = self.SelectedIndex > 0 and self.Listings[self.SelectedIndex] or nil
+		if listing == nil then
+			self.DetailText.Text = "명단에서 캐릭터를 선택하세요.\n\n방출자는 고정 방출 보상만 받으며 낙찰금은 시스템에 귀속됩니다."
+			self.BidText.Text = "입찰가 -"
+			self.BidButton.Entity.Enable = false
+			return
+		end
+		local c = listing.character
+		local source = listing.sourceType == "SYSTEM_DAILY" and "시스템 일일 생성" or "유저 방출"
+		local skills = {}
+		for _, skillId in pairs(c.skillSlots or {}) do
+			if skillId ~= "" and skillId ~= "schemaVersion" then table.insert(skills, _M2SkillChoiceUILogic:DisplaySkillName(skillId)) end
+		end
+		table.sort(skills)
+		self.DetailText.Text = tostring(c.displayName or c.characterId) .. "  ·  " .. source
+			.. "\nLv." .. tostring(c.level) .. "  승급 " .. tostring(c.promotion or 0) .. "  잠재 " .. tostring(c.potential or 0) .. "  어빌 " .. tostring(c.ability or 0)
+			.. "\nSTR " .. tostring(c.stats.str) .. "  AGI " .. tostring(c.stats.agi) .. "  INT " .. tostring(c.stats.int)
+			.. "  VIT " .. tostring(c.stats.vit) .. "  감각 " .. tostring(c.stats.sense) .. "  행운 " .. tostring(c.stats.luck)
+			.. "\n스킬: " .. (#skills > 0 and table.concat(skills, ", ") or "없음")
+			.. "\n장비: 없음  ·  남은 시간 " .. self:FormatRemaining(listing.remainingMs)
+			.. (listing.myHighestBid and "\n현재 내가 최고 입찰자입니다." or "")
+		self.BidText.Text = "입찰가 " .. tostring(self.BidAmount) .. " 메소  ·  최소 " .. tostring(listing.minimumBid)
+		self.BidButton.Entity.Enable = true
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SelectRow(integer slot)
+		local index = (self.PageIndex - 1) * 6 + slot
+		if self.Listings[index] == nil then return end
+		self.SelectedIndex = index
+		self.BidAmount = self.Listings[index].minimumBid
+		self:RenderDetail()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ChangePage(integer direction)
+		local pages = math.max(1, math.ceil(#self.Listings / 6))
+		self.PageIndex = math.max(1, math.min(pages, self.PageIndex + direction))
+		self.SelectedIndex = 0
+		self:Render()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ChangeBid(integer direction)
+		local listing = self.SelectedIndex > 0 and self.Listings[self.SelectedIndex] or nil
+		if listing == nil then return end
+		local step = math.max(100, math.floor(math.max(1, self.BidAmount) * 5 / 100))
+		self.BidAmount = math.max(listing.minimumBid, self.BidAmount + direction * step)
+		self:RenderDetail()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void PlaceBid()
+		local listing = self.SelectedIndex > 0 and self.Listings[self.SelectedIndex] or nil
+		if listing == nil then return end
+		self.StatusText.Text = "입찰금 에스크로를 확인하는 중..."
+		self.BidButton.Entity.Enable = false
+		local bridge = self:GetBridge()
+		if bridge == nil then self.StatusText.Text = "플레이어 데이터를 찾지 못했습니다." return end
+		bridge:RequestPlaceTransferBid(listing.listingId, self.BidAmount, "market-bid-" .. _UtilLogic:NewGuid())
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnUpdate(number delta)
+		self.PollElapsed += delta
+		if self.PollElapsed < 0.1 then return end
+		self.PollElapsed = 0
+		if not self.ScreenRoot.Enable then return end
+		local bridge = self:GetBridge()
+		if bridge == nil or bridge.ResultSequence == self.SeenSequence then return end
+		self.SeenSequence = bridge.ResultSequence
+		if bridge.LastOperation ~= "QueryTransferMarket" and bridge.LastOperation ~= "PlaceTransferBid" then return end
+		if not bridge.LastResultOk then self.StatusText.Text = "요청 실패: " .. tostring(bridge.LastResultCode) self.BidButton.Entity.Enable = true return end
+		local payload = _HttpService:JSONDecode(bridge.LastPayloadJson)
+		self.Listings = payload.market ~= nil and (payload.market.listings or {}) or {}
+		self.BalanceText.Text = "보유 메소 " .. tostring(payload.gold or 0)
+		self.StatusText.Text = bridge.LastOperation == "PlaceTransferBid" and "입찰이 반영되었습니다." or "서버 명단과 동기화 완료"
+		self.PageIndex = math.max(1, math.min(self.PageIndex, math.max(1, math.ceil(#self.Listings / 6))))
+		self.SelectedIndex = 0
+		self:Render()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnEndPlay()
+		if self.Handlers == nil then return end
+		self.CloseButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.close)
+		self.RefreshButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.refresh)
+		self.PreviousButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.previous)
+		self.NextButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.next)
+		self.BidMinusButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.minus)
+		self.BidPlusButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.plus)
+		self.BidButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.bid)
+		for slot, button in ipairs(self:GetRowButtons()) do button.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.rows[slot]) end
+		self.Handlers = nil
+	end
+
+end

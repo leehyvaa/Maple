@@ -1,53 +1,53 @@
 @Logic
 script M2DungeonExpeditionUILogic extends Logic
 
-	property Entity ScreenRoot = "3387d244-8059-4fb4-ae42-0ff315390451"
+	property Entity ScreenRoot = "f6de5df6-fb71-42ba-b758-3f021e6f5636"
 
-	property Entity DungeonStep = "42a2e2da-4adf-4816-a857-b2b639ee212d"
+	property Entity DungeonStep = "5a1483ae-5194-41b7-be17-fa4d94617029"
 
-	property Entity SquadStep = "33e3e116-0baf-4213-9233-8106d9c4a767"
+	property Entity SquadStep = "25582239-139a-46cb-bbf6-8e9db29db254"
 
-	property Entity ModeStep = "e2426992-de9e-482e-a6dd-f0107b55e351"
+	property Entity ModeStep = "abbdb1e5-12a3-4094-b536-335b3b86a59b"
 
-	property ButtonComponent CloseButton = "47304f6d-ca34-476c-9d05-f3f0f1b38470"
+	property ButtonComponent CloseButton = "d8a5a5b2-a980-4e60-a850-fbc25acd3dfe"
 
-	property ButtonComponent BackButton = "e9b3a0b3-b691-47a3-a1a7-f8bf891bb7a0"
+	property ButtonComponent BackButton = "ebacf883-c58d-49b8-843b-1a08379a3366"
 
-	property ButtonComponent LowerButton = "695c3043-1c34-40dc-82a5-06170b9065b9"
+	property ButtonComponent LowerButton = "f6b8a87a-f08a-4cb5-964e-12610a3061b4"
 
-	property ButtonComponent IntermediateButton = "0363d2d4-4141-466a-abfb-af3bc592d948"
+	property ButtonComponent IntermediateButton = "b83afe81-640f-43e7-9e87-e006fccef844"
 
-	property ButtonComponent UpperButton = "b28bf487-9dda-4a65-8f0c-1819123f81c7"
+	property ButtonComponent UpperButton = "8dfdf7a5-0513-4539-a304-9c42b0ae6bb5"
 
-	property ButtonComponent HighestButton = "2ec7c5ab-011c-4ea0-84ff-4c330e940322"
+	property ButtonComponent HighestButton = "9f2c8f4c-c8b6-4aef-923f-8da1bb552a1b"
 
-	property ButtonComponent Dungeon1Button = "352bbde8-eb9a-4614-81f4-24866206b724"
+	property ButtonComponent Dungeon1Button = "998bddfe-17ff-4cbe-8133-50a40dc27d8a"
 
-	property ButtonComponent Dungeon2Button = "36f44810-eff9-4b10-a72b-af578746272e"
+	property ButtonComponent Dungeon2Button = "1a473a42-5985-46e9-a4a3-07fd5778785d"
 
-	property ButtonComponent Dungeon3Button = "d094a689-314c-4198-b0c8-a1c72c9b7f2d"
+	property ButtonComponent Dungeon3Button = "e0dbd39c-bf9d-4996-aebe-7cc7f1fc3dc7"
 
-	property ButtonComponent Squad1Button = "5d0aeccf-50bc-4d47-839d-ecb297f7d0ad"
+	property ButtonComponent Squad1Button = "77bbf05f-6dff-4787-a825-e173b02cdc25"
 
-	property ButtonComponent Squad2Button = "2e654f51-d126-40d9-a39e-9da1f2ea15c2"
+	property ButtonComponent Squad2Button = "b3aa25cc-a518-467b-bd51-3d698aa9b7ee"
 
-	property ButtonComponent Squad3Button = "4208833e-16bc-4d3e-83d3-6511f115facd"
+	property ButtonComponent Squad3Button = "5b1078fe-6b93-4b2a-9f27-b42337266d67"
 
-	property ButtonComponent Formation1Button = "8ef90eb7-17f2-47f8-b32b-92fcf39d163e"
+	property ButtonComponent Formation1Button = "907b28a1-8267-4ba1-8fa9-353ea4f9784b"
 
-	property ButtonComponent Formation2Button = "a3c116cf-42f8-41f4-b25b-ff284052508f"
+	property ButtonComponent Formation2Button = "3db75afb-0aac-4e28-9081-3608fc99e163"
 
-	property ButtonComponent Formation3Button = "2b89fb3b-8639-4b37-904e-ded51f230216"
+	property ButtonComponent Formation3Button = "803c232a-1a40-41c1-8fc4-dafd0bb08510"
 
-	property ButtonComponent ManualButton = "76f04d89-7924-4338-a755-331cac64ee6f"
+	property ButtonComponent ManualButton = "2dd635df-463a-458b-b085-2dfb1a76bea4"
 
-	property ButtonComponent AutoButton = "9088b788-12a5-413f-b075-83788e50d11f"
+	property ButtonComponent AutoButton = "34a8b65b-ef19-420b-be67-31c766e7b1ce"
 
-	property TextGUIRendererComponent StepText = "49cb2b39-79ed-4e12-bdc1-c3faaf31477d"
+	property TextGUIRendererComponent StepText = "7b3614e1-635c-4617-af77-44be23168753"
 
-	property TextGUIRendererComponent DetailText = "a3e93785-ffe4-45a7-ba27-34c5818df1c4"
+	property TextGUIRendererComponent DetailText = "e33c1a02-0883-4f83-a0a8-f23ffd25e779"
 
-	property TextGUIRendererComponent StatusText = "5d4a5d1b-7fa8-40e7-9023-ff7824bc2607"
+	property TextGUIRendererComponent StatusText = "bbb7d4d2-f2cc-40a9-a887-e76ca88f2b8c"
 
 	property string CurrentStep = "SQUADS"
 
@@ -58,6 +58,10 @@ script M2DungeonExpeditionUILogic extends Logic
 	property any CatalogByGrade = nil
 
 	property any VisibleDungeons = nil
+
+	property integer DungeonPage = 1
+
+	property integer DungeonPageCount = 1
 
 	property any SelectedDungeon = nil
 
@@ -113,6 +117,9 @@ script M2DungeonExpeditionUILogic extends Logic
 		self.ScreenRoot.Enable = true
 		self.SelectedSquadId = ""
 		self.SelectedDungeon = nil
+		self.SelectedGrade = ""
+		self.VisibleDungeons = nil
+		self.DungeonPage = 1
 		self.StatusText.Text = "운용 중인 소대를 불러오는 중..."
 		if not self:LoadCatalog() then self.StatusText.Text = "던전 카탈로그를 불러오지 못했습니다." return end
 		self:SelectGrade("LOWER")
@@ -137,6 +144,28 @@ script M2DungeonExpeditionUILogic extends Logic
 					nodeCount = tonumber(data:GetCell(row, "nodeCount")) or 0,
 					durationMs = tonumber(data:GetCell(row, "durationMs")) or 0,
 					environmentSummary = data:GetCell(row, "environmentSummary") })
+			end
+		end
+		-- The server catalog exposes the two GDD themes that are absent from the legacy CSV.
+		-- Mirror those deterministic rows here so every playable dungeon is actually selectable.
+		local virtualGrades = {
+			{ prefix = "LOW", grade = "LOWER", order = 1, power = 90 },
+			{ prefix = "MID", grade = "INTERMEDIATE", order = 2, power = 180 },
+			{ prefix = "UP", grade = "UPPER", order = 3, power = 320 },
+			{ prefix = "TOP", grade = "HIGHEST", order = 4, power = 520 }
+		}
+		for _, gradeRow in ipairs(virtualGrades) do
+			local base = self.CatalogByGrade[gradeRow.grade][1]
+			for _, theme in ipairs({ { id = "RUINS", name = "고대 유적" }, { id = "UNDERWATER", name = "수중 유적" } }) do
+				table.insert(self.CatalogByGrade[gradeRow.grade], {
+					dungeonId = "DUN_" .. gradeRow.prefix .. "_" .. theme.id,
+					grade = gradeRow.grade, themeId = theme.id,
+					dungeonName = theme.name .. " " .. tostring(gradeRow.order) .. "단계",
+					recommendedPower = base ~= nil and base.recommendedPower or gradeRow.power,
+					nodeCount = 21,
+					durationMs = base ~= nil and base.durationMs or gradeRow.order * 7200000 + 7200000,
+					environmentSummary = theme.id == "RUINS" and "함정·퍼즐 난이도 +15%" or "이동 보급 +13, 속성 환경"
+				})
 			end
 		end
 		return true
@@ -288,16 +317,25 @@ script M2DungeonExpeditionUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void SelectGrade(string grade)
 		if self.CatalogByGrade == nil or self.CatalogByGrade[grade] == nil then return end
+		local changedGrade = self.SelectedGrade ~= grade or self.VisibleDungeons == nil
 		self.SelectedGrade = grade
-		self.VisibleDungeons = self.CatalogByGrade[grade]
+		local bucket = self.CatalogByGrade[grade]
+		self.DungeonPageCount = math.max(1, math.ceil(#bucket / 3))
+		if changedGrade then self.DungeonPage = 1
+		else self.DungeonPage = (self.DungeonPage % self.DungeonPageCount) + 1 end
+		self.VisibleDungeons = {}
+		local firstIndex = (self.DungeonPage - 1) * 3 + 1
+		for index = firstIndex, math.min(#bucket, firstIndex + 2) do table.insert(self.VisibleDungeons, bucket[index]) end
 		self.SelectedDungeon = nil
-		self:SetButtonText(self.LowerButton, grade == "LOWER" and "● 하급" or "하급")
-		self:SetButtonText(self.IntermediateButton, grade == "INTERMEDIATE" and "● 중급" or "중급")
-		self:SetButtonText(self.UpperButton, grade == "UPPER" and "● 상급" or "상급")
-		self:SetButtonText(self.HighestButton, grade == "HIGHEST" and "● 최상급" or "최상급")
+		local pageSuffix = " " .. tostring(self.DungeonPage) .. "/" .. tostring(self.DungeonPageCount)
+		self:SetButtonText(self.LowerButton, grade == "LOWER" and ("● 하급" .. pageSuffix) or "하급")
+		self:SetButtonText(self.IntermediateButton, grade == "INTERMEDIATE" and ("● 중급" .. pageSuffix) or "중급")
+		self:SetButtonText(self.UpperButton, grade == "UPPER" and ("● 상급" .. pageSuffix) or "상급")
+		self:SetButtonText(self.HighestButton, grade == "HIGHEST" and ("● 최상급" .. pageSuffix) or "최상급")
 		self:RenderDungeonButton(self.Dungeon1Button, 1)
 		self:RenderDungeonButton(self.Dungeon2Button, 2)
 		self:RenderDungeonButton(self.Dungeon3Button, 3)
+		self.DetailText.Text = "5개 테마 중 하나를 선택하세요. 같은 등급 버튼을 다시 누르면 다음 페이지가 열립니다."
 	end
 
 	@ExecSpace("ClientOnly")
@@ -305,7 +343,7 @@ script M2DungeonExpeditionUILogic extends Logic
 		local dungeon = self.VisibleDungeons[index]
 		button.Entity.Enable = dungeon ~= nil
 		if dungeon == nil then return end
-		local themes = { FOREST = "수풀", LAVA = "용암", SNOW = "설원" }
+		local themes = { FOREST = "수풀", LAVA = "용암", SNOW = "설원", RUINS = "고대 유적", UNDERWATER = "수중 유적" }
 		self:SetButtonText(button, dungeon.dungeonName .. "\n" .. tostring(themes[dungeon.themeId] or dungeon.themeId)
 			.. " · " .. tostring(dungeon.nodeCount) .. "노드 · 권장 " .. tostring(dungeon.recommendedPower))
 	end
@@ -370,7 +408,7 @@ script M2DungeonExpeditionUILogic extends Logic
 		self.BackButton.Entity.Enable = step ~= "SQUADS"
 		self.StepText.Text = step == "SQUADS" and "1 / 3  소대 현황" or step == "DUNGEON" and "2 / 3  던전 선택" or "3 / 3  탐험 방식"
 		if step == "SQUADS" and self.Snapshot ~= nil then self:RenderSquadOverview() end
-		if step == "DUNGEON" then self.DetailText.Text = "등급과 테마 던전을 선택하세요." end
+		if step == "DUNGEON" then self.DetailText.Text = "등급과 테마 던전을 선택하세요. 같은 등급 버튼을 다시 누르면 다음 페이지가 열립니다." end
 		if step == "MODE" then
 			local blocked = self.ManualOccupied and self.ManualSquadId ~= self.SelectedSquadId
 			self.ManualButton.Entity.Enable = not blocked

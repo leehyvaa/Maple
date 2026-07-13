@@ -2,18 +2,141 @@
 script M2AutoExplorationProbeLogic extends Logic
 
 	@ExecSpace("ServerOnly")
-	method void OnBeginPlay()
-		local snapshots = { { characterId = "C001", power = 120 }, { characterId = "C002", power = 100 }, { characterId = "C003", power = 90 } }
-		local signatures = {}
-		for _, directive in ipairs({ "SAFE", "FAST", "TREASURE", "BOSS" }) do
-			local first = _M2AutoExplorationLogic:Simulate(8800, snapshots, directive)
-			local second = _M2AutoExplorationLogic:Simulate(8800, snapshots, directive)
-			if not first.ok or first.signature ~= second.signature or first.traceCount > 128 then log_error("M2-PH8 AUTO_PROBE_FAILED directive=" .. directive) return end
-			table.insert(signatures, directive .. ":" .. tostring(first.traceCount))
+	method table BuildProbeCombatants(integer powerOffset)
+		-- Creates three complete combatant snapshots that can enter the real headless combat pipeline.
+		return {
+			{ characterId = "C001", level = 8, power = 120 + powerOffset,
+				stats = { str = 18, agi = 13, int = 8, vit = 17, sense = 12, luck = 9 } },
+			{ characterId = "C002", level = 8, power = 100 + powerOffset,
+				stats = { str = 11, agi = 16, int = 15, vit = 12, sense = 13, luck = 10 } },
+			{ characterId = "C003", level = 8, power = 90 + powerOffset,
+				stats = { str = 8, agi = 12, int = 19, vit = 11, sense = 15, luck = 12 } }
+		}
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildPublicProbeSnapshots(integer nowUtcMs)
+		-- Publishes four anonymous usable rivals so the 4-user plus 3-generated contract is exercised.
+		local result = {}
+		for index = 1, 4 do
+			local combatants = self:BuildProbeCombatants(index * 3)
+			local power = 0
+			for _, combatant in ipairs(combatants) do power += combatant.power end
+			local snapshot = _M2AsyncSnapshotLogic:Publish({ publicOwnerId = "probe-owner-" .. tostring(index),
+				squadName = "프로브 소대 " .. tostring(index), combatants = combatants, power = power },
+				nowUtcMs, 600000, 1)
+			table.insert(result, snapshot)
 		end
+		return result
+	end
+
+	@ExecSpace("ServerOnly")
+	method string RosterSignature(table roster)
+		-- Compare immutable gameplay fields without routing engine-backed timestamps
+		-- through HttpService's narrower JSON type bridge.
+		local parts = { tostring(roster.userCount or 0), tostring(roster.npcCount or 0) }
+		for _, party in ipairs(roster.parties or {}) do
+			table.insert(parts, party.snapshotId or "")
+			table.insert(parts, party.sourceKind or "")
+			table.insert(parts, tostring(party.power or 0))
+			for _, combatant in ipairs(party.combatants or {}) do
+				table.insert(parts, tostring(combatant.power or 0))
+				for _, stat in ipairs({ "str", "agi", "int", "vit", "sense", "luck" }) do
+					table.insert(parts, tostring((combatant.stats or {})[stat] or 0))
+				end
+			end
+		end
+		return table.concat(parts, "|")
+	end
+
+	@ExecSpace("ServerOnly")
+	method void OnBeginPlay()
+		-- Proves frozen roster composition, deterministic world advancement, legacy fallback, and headless combat execution.
+		local snapshots = self:BuildProbeCombatants(0)
+		local continuityParty = { snapshots = snapshots, memberHpBp = { schemaVersion = 1,
+			C001 = 7500, C002 = 5000, C003 = 2500 }, hpPercent = 50 }
+		local continuousSnapshots = _M2AutoExplorationLogic:BuildContinuousCombatSnapshots(continuityParty)
+		local fireEffect = _M2HeadlessCombatLogic:ResolveDamageEffect({ attackElement = "", dungeonTheme = "UNDERWATER",
+			modifiers = {} }, { kind = "DAMAGE", coefficientBp = 10000, element = "FIRE", damageType = "PHYSICAL" })
+		local electricEffect = _M2HeadlessCombatLogic:ResolveDamageEffect({ attackElement = "", dungeonTheme = "UNDERWATER",
+			modifiers = {} }, { kind = "DAMAGE", coefficientBp = 10000, element = "ELECTRIC", damageType = "MAGICAL" })
+		local continuityInputOk = continuousSnapshots[1].currentHpBp == 7500
+			and continuousSnapshots[2].currentHpBp == 5000 and continuousSnapshots[3].currentHpBp == 2500
+			and fireEffect.coefficientBp == 8000 and electricEffect.coefficientBp == 11000
+		_M2AutoExplorationLogic:ApplyContinuousBattleResult(continuityParty, { partyStates = {
+			{ characterId = "C001", hpBp = 7000 }, { characterId = "C002", hpBp = 4000 }, { characterId = "C003", hpBp = 1000 } },
+			partyDamageDealt = 123, partyDamageTaken = 45, partyPrevented = 12, partyHealing = 8 })
+		local continuityOutputOk = continuityParty.memberHpBp.C001 == 7000 and continuityParty.memberHpBp.C003 == 1000
+			and continuityParty.hpPercent == 40 and continuityParty.lastCombatMetrics.damageDealt == 123
+		if not continuityInputOk or not continuityOutputOk then log_error("M2-PH8 HP_CONTINUITY_FAILED") return end
 		local now = DateTime.UtcNow.Elapsed
 		if now <= 0 then log_error("M2-PH8 UTC_FAILED") return end
-		log("M2-PH8 AUTO_OK directives=4 deterministic=true deadlineUtcMs=" .. tostring(now) .. " traces=" .. table.concat(signatures, ","))
+		local roster = _M2AutoExplorationLogic:BuildRivalRoster(8800, self:BuildPublicProbeSnapshots(now), now)
+		if roster.userCount ~= 4 or roster.npcCount ~= 3 or #roster.parties ~= 7 then
+			log_error("M2-PH8 AUTO_ROSTER_FAILED users=" .. tostring(roster.userCount)
+				.. " npcs=" .. tostring(roster.npcCount) .. " total=" .. tostring(#roster.parties))
+			return
+		end
+		local rosterBefore = self:RosterSignature(roster)
+		local signatures = {}
+		local rivalMoves = 0
+		local combats = 0
+		local encounters = 0
+		local miniGames = 0
+		local events = 0
+		for _, directive in ipairs({ "SAFE", "FAST", "TREASURE", "BOSS" }) do
+			local first = _M2AutoExplorationLogic:SimulateWithRoster(8800, snapshots, directive,
+				roster, "DUN_LOW_FOREST")
+			local second = _M2AutoExplorationLogic:SimulateWithRoster(8800, snapshots, directive,
+				roster, "DUN_LOW_FOREST")
+			if not first.ok or not second.ok or first.signature ~= second.signature
+				or first.traceCount ~= second.traceCount or first.traceCount > 128 then
+				log_error("M2-PH8 AUTO_PROBE_FAILED directive=" .. directive)
+				return
+			end
+			if #first.run.partyOrder ~= 4
+				or first.run.matchSummary.userRivalCount + first.run.matchSummary.generatedRivalCount ~= 3
+				or first.summary.rivalMoveCount <= 0 then
+				log_error("M2-PH8 AUTO_WORLD_FAILED directive=" .. directive)
+				return
+			end
+			rivalMoves += first.summary.rivalMoveCount
+			combats += first.summary.combatCount
+			encounters += first.summary.encounterCount
+			miniGames += first.summary.miniGameCount
+			events += first.summary.eventCount
+			table.insert(signatures, directive .. ":" .. tostring(first.traceCount))
+		end
+		if self:RosterSignature(roster) ~= rosterBefore then
+			log_error("M2-PH8 AUTO_ROSTER_MUTATED")
+			return
+		end
+		local legacy = _M2AutoExplorationLogic:BuildLegacyNpcRivalRoster(9900)
+		local legacyRun = _M2AutoExplorationLogic:SimulateWithRoster(9900, snapshots, "BOSS",
+			legacy, "DUN_LOW_FOREST")
+		if not legacyRun.ok or legacyRun.run.matchSummary.userRivalCount ~= 0
+			or legacyRun.run.matchSummary.generatedRivalCount ~= 3 or legacyRun.summary.rivalMoveCount <= 0 then
+			log_error("M2-PH8 AUTO_LEGACY_FAILED")
+			return
+		end
+		local mediumRun = _M2AutoExplorationLogic:SimulateWithRoster(9901, snapshots, "SAFE", roster, "DUN_MID_FOREST")
+		local largeRun = _M2AutoExplorationLogic:SimulateWithRoster(9902, snapshots, "SAFE", roster, "DUN_UP_FOREST")
+		if not mediumRun.ok or not largeRun.ok or #mediumRun.run.partyOrder ~= 6 or #largeRun.run.partyOrder ~= 8
+			or mediumRun.summary.graphId ~= "GRAPH_18_STANDARD" or largeRun.summary.graphId ~= "GRAPH_21_STANDARD" then
+			log_error("M2-PH8 AUTO_GRAPH_SCALE_FAILED")
+			return
+		end
+		if rivalMoves <= 0 or combats <= 0 or miniGames <= 0 or events <= 0 then
+			log_error("M2-PH8 AUTO_CONTENT_FAILED rivalMoves=" .. tostring(rivalMoves)
+				.. " combat=" .. tostring(combats) .. " minigames=" .. tostring(miniGames)
+				.. " events=" .. tostring(events))
+			return
+		end
+		log("M2-PH8 AUTO_OK directives=4 deterministic=true frozenUsers=4 frozenNpcs=3 legacyNpcs=3 graphScale=4/6/8"
+			.. " rivalMoves=" .. tostring(rivalMoves) .. " combat=" .. tostring(combats)
+			.. " encounters=" .. tostring(encounters) .. " minigames=" .. tostring(miniGames)
+			.. " events=" .. tostring(events) .. " traces=" .. table.concat(signatures, ",")
+			.. " hpContinuity=true")
 	end
 
 end

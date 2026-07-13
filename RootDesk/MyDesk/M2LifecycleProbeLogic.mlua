@@ -22,11 +22,38 @@ script M2LifecycleProbeLogic extends Logic
 		if _M2LifecycleLogic:ClaimJob(state, characters, heal.job.jobId, now, "claim-heal").ok then log_error("M2-PH9 DEADLINE_FAILED HEAL") return end
 		if not _M2LifecycleLogic:ClaimJob(state, characters, heal.job.jobId, heal.job.completeAtUtcMs, "claim-heal").ok then log_error("M2-PH9 CLAIM_FAILED HEAL") return end
 		claimed += 1
+		characters.C001.injury = { severity = "LIGHT", healCompleteAtUtcMs = 0 }
+		local lightHeal = _M2LifecycleLogic:StartJob(state, characters, "HEAL_LIGHT", "C001", now, "start-light-heal")
+		if not lightHeal.ok or lightHeal.job.completeAtUtcMs - now ~= 2700000
+			or lightHeal.job.costSnapshot.expedition_token ~= 60 or lightHeal.job.costSnapshot.low_ore ~= 2 then
+			log_error("M2-GDD09 CLINIC_LIGHT_RULE_FAILED") return
+		end
+		local lightCancelled = _M2LifecycleLogic:CancelJob(state, lightHeal.job.jobId, "cancel-light-heal")
+		if not lightCancelled.ok or lightCancelled.refund.expedition_token ~= 48 or lightCancelled.refund.low_ore ~= 1 then
+			log_error("M2-GDD09 CLINIC_REFUND_FAILED") return
+		end
+		state.facilities.clinic = 10
+		local clinicMaxRule = _M2LifecycleLogic:GetJobRuleForState("HEAL_LIGHT", state, characters.C001)
+		if clinicMaxRule.durationMs ~= 1800000 or clinicMaxRule.costs.expedition_token ~= 50
+			or clinicMaxRule.costs.low_ore ~= 2 then log_error("M2-GDD09 CLINIC_LEVEL_RULE_FAILED") return end
+		state.facilities.clinic = 1
 		
 		local promote = _M2LifecycleLogic:StartJob(state, characters, "PROMOTE", "C001", now, "start-promote")
 		if not promote.ok or promote.job.state ~= "READY" then log_error("M2-PH9 PROMOTION_RULE_FAILED") return end
+		characters.C001.overflowExp = 140
 		local promoted = _M2LifecycleLogic:ClaimJob(state, characters, promote.job.jobId, now, "claim-promote")
-		if not promoted.ok or characters.C001.promotion ~= 1 or characters.C001.potential ~= 79 then log_error("M2-PH9 PROMOTION_CLAIM_FAILED") return end
+		if not promoted.ok or characters.C001.promotion ~= 1 or characters.C001.potential ~= 79
+			or characters.C001.level ~= 2 or characters.C001.exp ~= 0 or characters.C001.overflowExp ~= 0
+			or characters.C001.pendingLevelUps == nil or characters.C001.pendingLevelUps.count ~= 1
+			or characters.C001.pendingLevelUps.offersById["promotion-overflow:" .. promote.job.jobId .. ":2"] == nil
+			or characters.C001.pendingPersonalityChoice == nil then log_error("M2-PH9 PROMOTION_CLAIM_FAILED") return end
+		local personality = _M2LifecycleLogic:ResolvePersonalityChoice(characters.C001, true, "personality-1")
+		local personalityDuplicate = _M2LifecycleLogic:ResolvePersonalityChoice(characters.C001, true, "personality-1")
+		if not personality.ok or personality.duplicate or not personalityDuplicate.duplicate or characters.C001.personalityTag == "" then
+			log_error("M2-PH9 PROMOTION_PERSONALITY_FAILED") return
+		end
+		characters.C001.pendingLevelUps.offersById["promotion-overflow:" .. promote.job.jobId .. ":2"].state = "RESOLVED"
+		characters.C001.pendingLevelUps.count = 0
 		claimed += 1
 		
 		local scout = _M2LifecycleLogic:StartJob(state, characters, "SCOUT", "", now, "start-scout")
@@ -35,7 +62,8 @@ script M2LifecycleProbeLogic extends Logic
 		local scouted = _M2LifecycleLogic:ClaimJob(state, characters, scout.job.jobId, scout.job.completeAtUtcMs, "claim-scout")
 		if not scouted.ok then log_error("M2-PH9 CLAIM_FAILED SCOUT") return end
 		local scoutId = scouted.job.characterId
-		if characters[scoutId].potential < 60 or characters[scoutId].potential > 90 then log_error("M2-PH9 SCOUT_DISTRIBUTION_FAILED") return end
+		if characters[scoutId].potential < 60 or characters[scoutId].potential > 90
+			or characters[scoutId].personalityTag == "" or characters[scoutId].roleTag == "" then log_error("M2-PH9 SCOUT_DISTRIBUTION_FAILED") return end
 		claimed += 1
 		
 		characters.C001.level = 10
@@ -44,6 +72,10 @@ script M2LifecycleProbeLogic extends Logic
 		characters.C001.uniqueSkillLevel = 2
 		characters.C001.skillSlots.slot1 = "SK_SLOT_28"
 		characters.C001.skillSlots.slot2 = "SK_SLOT_31"
+		state.instructors.PREV = { instructorId = "PREV", grade = "NORMAL", tendency = "str",
+			inheritedSkillId = "", inheritedSkillLevel = 0, assignedCharacterId = "C001" }
+		state.assignments.C001 = "PREV"
+		characters.C001.instructorId = "PREV"
 		local uniqueLegacy = _M2LifecycleLogic:BuildRetirementCandidate(characters.C001, "skill_guard")
 		local highLegacy = _M2LifecycleLogic:BuildRetirementCandidate(characters.C001, "SK_SLOT_28")
 		local forbiddenLegacy = _M2LifecycleLogic:BuildRetirementCandidate(characters.C001, "SK_SLOT_31")
@@ -56,8 +88,13 @@ script M2LifecycleProbeLogic extends Logic
 		retire.job.legacySkillLevel = highLegacy.legacyLevel
 		local retired = _M2LifecycleLogic:ClaimJob(state, characters, retire.job.jobId, now, "claim-retire")
 		if not retired.ok then log_error("M2-PH9 CLAIM_FAILED RETIRE") return end
+		if state.assignments.C001 ~= nil or state.instructors.PREV.assignedCharacterId ~= "" or characters.C001.instructorId ~= "" then
+			log_error("M2-PH9 RETIREMENT_LINK_CLEANUP_FAILED") return
+		end
 		local instructorId = "INST_C001"
-		if state.instructors[instructorId].inheritedSkillId ~= "SK_SLOT_28" or state.instructors[instructorId].inheritedSkillLevel ~= 3 then log_error("M2-PH9 RETIRE_INHERIT_FAILED") return end
+		if state.instructors[instructorId].inheritedSkillId ~= highLegacy.skillId or state.instructors[instructorId].inheritedSkillLevel ~= 3 then log_error("M2-PH9 RETIRE_INHERIT_FAILED") return end
+		local tendency = _M2LifecycleLogic:ResolveInstructorTendency(state, instructorId, "vit", "tendency-1")
+		if not tendency.ok or state.instructors[instructorId].tendency ~= "vit" then log_error("M2-PH9 INSTRUCTOR_TIE_FAILED") return end
 		local assigned = _M2LifecycleLogic:AssignInstructor(state, characters, instructorId, scoutId, "assign-1")
 		if not assigned.ok then log_error("M2-PH9 INSTRUCTOR_ASSIGN_FAILED " .. assigned.code) return end
 		claimed += 1
@@ -78,7 +115,9 @@ script M2LifecycleProbeLogic extends Logic
 			.. " scoutLevel=" .. tostring(state.facilities.scout)
 			.. " level=" .. tostring(levelResult.character.level)
 			.. " potential=" .. tostring(characters[scoutId].potential)
-			.. " instructorAssigned=true legacySource=true cancelRefund=true deadline=true idempotent=true")
+			.. " instructorAssigned=true legacySource=true cancelRefund=true deadline=true idempotent=true"
+			.. " promotionOverflowApplied=true retirementLinks=true personalityChoice=true instructorTie=true scoutIdentity=true"
+			.. " clinicTreatment=45m/6h clinicRefund=80pct clinicLevelScaling=true")
 	end
 
 end

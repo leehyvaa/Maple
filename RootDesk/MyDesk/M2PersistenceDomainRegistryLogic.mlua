@@ -36,6 +36,7 @@ script M2PersistenceDomainRegistryLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method string BuildClientSnapshotJson(Entity owner)
+		-- Projects persisted domains for client UI without exposing account-private storage identifiers.
 		local characterData = owner:GetComponent("script.CharacterDataComponent"):GetData()
 		local squadData = owner:GetComponent("script.SquadDataComponent"):GetData()
 		local runData = owner:GetComponent("script.PlayerRunStateComponent"):GetData()
@@ -43,9 +44,27 @@ script M2PersistenceDomainRegistryLogic extends Logic
 		local inventoryData = owner:GetComponent("script.PlayerInventoryComponent"):GetData()
 		local pendingJobData = owner:GetComponent("script.PendingJobComponent"):GetData()
 		local runHistoryData = owner:GetComponent("script.RunHistoryComponent"):GetData()
+		local combatDetails = { schemaVersion = 1 }
+		local characterComponent = owner:GetComponent("script.CharacterDataComponent")
+		local inventoryComponent = owner:GetComponent("script.PlayerInventoryComponent")
+		for _, character in ipairs(characterData.characters or {}) do
+			local snapshot = characterComponent:BuildCombatantSnapshot(character.characterId, inventoryComponent)
+			if snapshot ~= nil then
+				local equipment = snapshot.equipmentBonuses or {}
+				local equipmentPhysical = equipment.physicalReductionBp or 0
+				local equipmentMagic = equipment.magicReductionBp or 0
+				local totalPhysical = equipmentPhysical + (snapshot.physicalReductionBp or 0)
+				local totalMagic = equipmentMagic + (snapshot.magicReductionBp or 0)
+				combatDetails[character.characterId] = { equipmentPhysicalReductionBp = equipmentPhysical,
+					equipmentMagicReductionBp = equipmentMagic, buffIncludedPhysicalReductionBp = totalPhysical,
+					buffIncludedMagicReductionBp = totalMagic, finalPhysicalReductionBp = math.min(8000, math.max(0, totalPhysical)),
+					finalMagicReductionBp = math.min(8000, math.max(0, totalMagic)), capBp = 8000 }
+			end
+		end
 		return _HttpService:JSONEncode({ characters = characterData.characters, characterDataVersion = characterData.dataVersion,
-			squads = squadData.squads, activeSquadId = squadData.activeSquadId, activeRun = runData,
-			gold = resourceData.gold, wallet = resourceData.wallet, inventory = inventoryData,
+			squads = squadData.squads, activeSquadId = squadData.activeSquadId,
+			specialFormations = squadData.specialFormations, squadDataVersion = squadData.dataVersion, activeRun = runData,
+			gold = resourceData.gold, wallet = resourceData.wallet, inventory = inventoryData, combatDetails = combatDetails,
 			pendingJobs = pendingJobData.jobs, lifecycle = pendingJobData.lifecycle, runHistory = runHistoryData.entries })
 	end
 

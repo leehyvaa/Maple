@@ -1,0 +1,361 @@
+@Logic
+script M2ConvenienceEntitlementLogic extends Logic
+
+	property integer InheritanceBoosterBonusBp = 250
+
+	property integer SeasonTierXp = 100
+
+	property integer SeasonTierCount = 10
+
+	@ExecSpace("ServerOnly")
+	method table GetProductCatalog()
+		-- Paid ownership is imported only by ApplyTrustedEntitlement. Client RPCs may
+		-- inspect or consume owned products, but can never mint them.
+		return {
+			BASE_DECOR_TOKEN = { walletKey = "base_decor_token" },
+			SCOUT_TICKET = { walletKey = "scout_ticket" },
+			SCOUT_INSTANT_TICKET = { walletKey = "scout_instant_ticket" },
+			EXPLORATION_ACCELERATOR = { walletKey = "exploration_accelerator" },
+			INHERITANCE_BOOSTER = { walletKey = "inheritance_booster" },
+			APPEARANCE_TOKEN = { walletKey = "appearance_token" },
+			MINOR_REMEDY = { walletKey = "minor_remedy" },
+			MAJOR_REMEDY = { walletKey = "major_remedy" },
+			MONTHLY_PASS = { entitlementKind = "MONTHLY" },
+			SEASON_PREMIUM = { entitlementKind = "SEASON_PREMIUM" },
+			ROSTER_SLOTS = { entitlementKind = "ROSTER_SLOTS" },
+			COSMETIC_UNLOCK = { entitlementKind = "COSMETIC" }
+		}
+	end
+
+	@ExecSpace("ServerOnly")
+	method string CurrentSeasonId(integer nowUtcMs)
+		-- Four UTC weeks form one deterministic pass season. Champion rules are a
+		-- separate competitive aggregate and never read this convenience state.
+		local weekMs = math.max(1, _M2MasterDataRepositoryLogic:GetInteger("SEASON_WEEK_MS"))
+		return "PASS-S" .. tostring(math.floor(math.floor(nowUtcMs / weekMs) / 4))
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildSeasonState(integer nowUtcMs)
+		return { schemaVersion = 1, seasonId = self:CurrentSeasonId(nowUtcMs), xp = 0,
+			premiumUnlocked = false, freeClaimed = { schemaVersion = 1 },
+			premiumClaimed = { schemaVersion = 1 } }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table EnsureData(table data, integer nowUtcMs)
+		if data == nil then return { ok = false, code = "LOAD_NOT_READY", changed = false } end
+		local changed = false
+		data.wallet = data.wallet or {}
+		local walletDefaults = { base_decor_token = 0, scout_ticket = 0, scout_instant_ticket = 0,
+			exploration_accelerator = 0, inheritance_booster = 0, appearance_token = 0,
+			minor_remedy = 0, major_remedy = 0 }
+		for key, value in pairs(walletDefaults) do
+			if data.wallet[key] == nil then data.wallet[key] = value changed = true end
+		end
+		if data.appliedOps == nil then data.appliedOps = { schemaVersion = 1 } changed = true end
+		if data.convenience == nil then
+			data.convenience = { schemaVersion = 1, monthlyPass = { expiresAtUtcMs = 0 },
+				cosmetics = { schemaVersion = 1 }, seasonPass = self:BuildSeasonState(nowUtcMs) }
+			changed = true
+		end
+		local convenience = data.convenience
+		convenience.schemaVersion = 1
+		if convenience.monthlyPass == nil then convenience.monthlyPass = { expiresAtUtcMs = 0 } changed = true end
+		if convenience.monthlyPass.expiresAtUtcMs == nil then convenience.monthlyPass.expiresAtUtcMs = 0 changed = true end
+		if convenience.cosmetics == nil then convenience.cosmetics = { schemaVersion = 1 } changed = true end
+		if convenience.cosmetics.HOME_BASE ~= true then convenience.cosmetics.HOME_BASE = true changed = true end
+		if convenience.selectedHomeCosmeticId == nil or convenience.selectedHomeCosmeticId == "" then
+			convenience.selectedHomeCosmeticId = "HOME_BASE"
+			changed = true
+		end
+		if convenience.seasonPass == nil or convenience.seasonPass.seasonId ~= self:CurrentSeasonId(nowUtcMs) then
+			convenience.seasonPass = self:BuildSeasonState(nowUtcMs)
+			changed = true
+		end
+		local season = convenience.seasonPass
+		season.schemaVersion = 1
+		season.xp = math.max(0, season.xp or 0)
+		season.premiumUnlocked = season.premiumUnlocked == true
+		if season.freeClaimed == nil then season.freeClaimed = { schemaVersion = 1 } changed = true end
+		if season.premiumClaimed == nil then season.premiumClaimed = { schemaVersion = 1 } changed = true end
+		return { ok = true, code = "OK", changed = changed, convenience = convenience }
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean IsMonthlyPassActive(table data, integer nowUtcMs)
+		local ensured = self:EnsureData(data, nowUtcMs)
+		return ensured.ok and (ensured.convenience.monthlyPass.expiresAtUtcMs or 0) > nowUtcMs
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GetDungeonModifiers(table data, integer nowUtcMs, boolean isLeague)
+		if isLeague or not self:IsMonthlyPassActive(data, nowUtcMs) then
+			return { supplyStartFlat = 0, supplyMaxFlat = 0, autoSlotBonus = 0 }
+		end
+		return { supplyStartFlat = 10, supplyMaxFlat = 10, autoSlotBonus = 1 }
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer CountActiveAutoJobs(table pendingData)
+		local count = 0
+		for key, job in pairs(pendingData ~= nil and pendingData.jobs or {}) do
+			if key ~= "schemaVersion" and job.jobType == "AUTO_EXPLORATION"
+				and (job.state == "DISPATCHED" or job.state == "CLAIMABLE" or job.state == "SIMULATING") then count += 1 end
+		end
+		return count
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GetAutoSlotStatus(table pendingData, table resourceData, integer nowUtcMs)
+		local modifiers = self:GetDungeonModifiers(resourceData, nowUtcMs, false)
+		local used = self:CountActiveAutoJobs(pendingData)
+		-- Three squad-scoped auto jobs are the product baseline. Monthly pass adds one
+		-- future-proof slot without reducing the already-shipped three-squad contract.
+		local maximum = 3 + modifiers.autoSlotBonus
+		return { used = used, maximum = maximum, available = math.max(0, maximum - used) }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table AccelerateAutoJobState(table pendingData, table resourceData, string squadId,
+		string jobId, string operationId, integer nowUtcMs)
+		if pendingData == nil or resourceData == nil then return { ok = false, code = "LOAD_NOT_READY", mutated = false } end
+		pendingData.appliedOps = pendingData.appliedOps or { schemaVersion = 1, entries = { schemaVersion = 1 } }
+		pendingData.appliedOps.entries = pendingData.appliedOps.entries or { schemaVersion = 1 }
+		resourceData.appliedOps = resourceData.appliedOps or { schemaVersion = 1 }
+		local key = "AUTO:" .. squadId
+		local job = pendingData.jobs ~= nil and pendingData.jobs[key] or nil
+		if pendingData.appliedOps.entries[operationId] == true then
+			return { ok = true, code = "OK", mutated = false, duplicate = true, job = job }
+		end
+		if job == nil or job.jobId ~= jobId then return { ok = false, code = "JOB_NOT_FOUND", mutated = false } end
+		if job.state == "CLAIMABLE" then return { ok = true, code = "OK", mutated = false, duplicate = true, job = job } end
+		if job.state ~= "DISPATCHED" then return { ok = false, code = "AUTO_JOB_NOT_ACCELERATABLE", mutated = false, job = job } end
+		self:EnsureData(resourceData, nowUtcMs)
+		if (resourceData.wallet.exploration_accelerator or 0) < 1 then
+			return { ok = false, code = "RESOURCE_LOW_exploration_accelerator", mutated = false, job = job }
+		end
+		resourceData.wallet.exploration_accelerator -= 1
+		resourceData.appliedOps["auto-accelerator:" .. operationId] = true
+		resourceData.dataVersion = (resourceData.dataVersion or 1) + 1
+		job.completeAtUtcMs = nowUtcMs
+		job.state = "CLAIMABLE"
+		job.acceleratorConsumed = true
+		job.acceleratorOperationId = operationId
+		job.version = (job.version or 1) + 1
+		job.transitionTrace = job.transitionTrace or {}
+		table.insert(job.transitionTrace, { state = "CLAIMABLE", atUtcMs = nowUtcMs, reason = "ACCELERATOR" })
+		pendingData.appliedOps.entries[operationId] = true
+		pendingData.dataVersion = (pendingData.dataVersion or 1) + 1
+		return { ok = true, code = "OK", mutated = true, duplicate = false, job = job }
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer ApplyInheritanceBoosterChance(integer baseChanceBp)
+		return math.max(0, math.min(10000, (baseChanceBp or 0) + self.InheritanceBoosterBonusBp))
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer StableOperationSeed(string operationId, string subjectId)
+		local value = (operationId or "") .. ":" .. (subjectId or "")
+		local hash = 5381
+		for index = 1, string.len(value) do hash = (hash * 33 + string.byte(value, index)) % 2147483647 end
+		return math.max(1, hash)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ApplyTrustedEntitlementState(table resourceData, table characterData, string entitlementId,
+		string productKind, integer quantity, integer expiresAtUtcMs, string cosmeticId, integer nowUtcMs)
+		if entitlementId == nil or #entitlementId < 8 or #entitlementId > 120 then return { ok = false, code = "ENTITLEMENT_ID_INVALID", mutated = false } end
+		local product = self:GetProductCatalog()[productKind]
+		if product == nil then return { ok = false, code = "ENTITLEMENT_PRODUCT_INVALID", mutated = false } end
+		local ensured = self:EnsureData(resourceData, nowUtcMs)
+		if not ensured.ok then return { ok = false, code = ensured.code, mutated = false } end
+		local operationId = "trusted-entitlement:" .. entitlementId
+		if resourceData.appliedOps[operationId] == true then return { ok = true, code = "OK", mutated = false, duplicate = true } end
+		local amount = math.max(1, math.min(quantity or 1, 100))
+		local characterMutated = false
+		if product.walletKey ~= nil then
+			resourceData.wallet[product.walletKey] = (resourceData.wallet[product.walletKey] or 0) + amount
+		elseif product.entitlementKind == "MONTHLY" then
+			if expiresAtUtcMs <= nowUtcMs then return { ok = false, code = "ENTITLEMENT_EXPIRY_INVALID", mutated = false } end
+			resourceData.convenience.monthlyPass.expiresAtUtcMs = math.max(
+				resourceData.convenience.monthlyPass.expiresAtUtcMs or 0, expiresAtUtcMs)
+		elseif product.entitlementKind == "SEASON_PREMIUM" then
+			resourceData.convenience.seasonPass.premiumUnlocked = true
+		elseif product.entitlementKind == "COSMETIC" then
+			if cosmeticId == nil or #cosmeticId < 2 or #cosmeticId > 64 then return { ok = false, code = "COSMETIC_ID_INVALID", mutated = false } end
+			resourceData.convenience.cosmetics[cosmeticId] = true
+		elseif product.entitlementKind == "ROSTER_SLOTS" then
+			if characterData == nil then return { ok = false, code = "CHARACTER_DATA_MISSING", mutated = false } end
+			local normalized = _M2CharacterMetaLogic:NormalizeMeta(characterData, "")
+			local oldSlots = normalized.meta.rosterExtraSlots or 0
+			normalized.meta.rosterExtraSlots = math.min(15, oldSlots + amount)
+			characterMutated = normalized.meta.rosterExtraSlots ~= oldSlots
+		end
+		resourceData.appliedOps[operationId] = true
+		resourceData.dataVersion = (resourceData.dataVersion or 1) + 1
+		if characterMutated then characterData.dataVersion = (characterData.dataVersion or 1) + 1 end
+		return { ok = true, code = "OK", mutated = true, duplicate = false,
+			characterMutated = characterMutated, productKind = productKind }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GetSeasonReward(string track, integer tier)
+		if tier < 1 or tier > self.SeasonTierCount then return nil end
+		local cycle = ((tier - 1) % 5) + 1
+		if track == "FREE" then
+			if cycle == 1 then return { expedition_token = 25 } end
+			if cycle == 2 then return { minor_remedy = 1 } end
+			if cycle == 3 then return { scout_ticket = 1 } end
+			if cycle == 4 then return { expedition_token = 35, base_decor_token = 3 } end
+			return { appearance_token = 1 }
+		end
+		if track == "PREMIUM" then
+			if cycle == 1 then return { exploration_accelerator = 1 } end
+			if cycle == 2 then return { inheritance_booster = 1 } end
+			if cycle == 3 then return { scout_instant_ticket = 1 } end
+			if cycle == 4 then return { major_remedy = 1 } end
+			return { appearance_token = 2 }
+		end
+		return nil
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GrantSeasonXpState(table data, string operationId, integer amount, integer nowUtcMs)
+		local ensured = self:EnsureData(data, nowUtcMs)
+		if not ensured.ok then return { ok = false, code = ensured.code, mutated = false } end
+		local key = "season-xp:" .. operationId
+		if data.appliedOps[key] == true then return { ok = true, code = "OK", mutated = false, duplicate = true,
+			xp = data.convenience.seasonPass.xp } end
+		local bounded = math.max(0, math.min(amount or 0, 1000))
+		if bounded <= 0 then return { ok = false, code = "SEASON_XP_INVALID", mutated = false } end
+		data.convenience.seasonPass.xp = math.min(self.SeasonTierXp * self.SeasonTierCount,
+			data.convenience.seasonPass.xp + bounded)
+		-- A completed standard expedition also supplies one dedicated non-combat
+		-- decoration token. Practice runs never call this settlement hook.
+		data.wallet.base_decor_token = (data.wallet.base_decor_token or 0) + 1
+		data.appliedOps[key] = true
+		data.dataVersion = (data.dataVersion or 1) + 1
+		return { ok = true, code = "OK", mutated = true, duplicate = false, xp = data.convenience.seasonPass.xp,
+			baseDecorToken = data.wallet.base_decor_token }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GetHomeCosmeticCatalog()
+		return {
+			HOME_BASE = { displayName = "기본 원정대 광장", cost = 0 },
+			HOME_TREE = { displayName = "고목의 빛", cost = 5 },
+			HOME_CAMP = { displayName = "별빛 야영지", cost = 8 },
+			HOME_CRYSTAL = { displayName = "수정 분수", cost = 12 }
+		}
+	end
+
+	@ExecSpace("ServerOnly")
+	method table SetHomeCosmeticState(table data, string cosmeticId, string operationId, integer nowUtcMs)
+		local ensured = self:EnsureData(data, nowUtcMs)
+		if not ensured.ok then return { ok = false, code = ensured.code, mutated = false } end
+		local item = self:GetHomeCosmeticCatalog()[cosmeticId]
+		if item == nil then return { ok = false, code = "HOME_COSMETIC_INVALID", mutated = false } end
+		local key = "home-cosmetic:" .. operationId
+		if data.appliedOps[key] == true then return { ok = true, code = "OK", mutated = false, duplicate = true,
+			selectedId = data.convenience.selectedHomeCosmeticId } end
+		local unlocked = data.convenience.cosmetics[cosmeticId] == true
+		if not unlocked then
+			if (data.wallet.base_decor_token or 0) < item.cost then return { ok = false, code = "RESOURCE_LOW_base_decor_token", mutated = false } end
+			data.wallet.base_decor_token -= item.cost
+			data.convenience.cosmetics[cosmeticId] = true
+		end
+		data.convenience.selectedHomeCosmeticId = cosmeticId
+		data.appliedOps[key] = true
+		data.dataVersion = (data.dataVersion or 1) + 1
+		return { ok = true, code = "OK", mutated = true, duplicate = false, selectedId = cosmeticId,
+			displayName = item.displayName, unlockedNow = not unlocked, cost = unlocked and 0 or item.cost }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildHomeCosmeticSnapshot(table data, integer nowUtcMs)
+		self:EnsureData(data, nowUtcMs)
+		local catalog = self:GetHomeCosmeticCatalog()
+		local order = { "HOME_BASE", "HOME_TREE", "HOME_CAMP", "HOME_CRYSTAL" }
+		local rows = {}
+		for _, cosmeticId in ipairs(order) do
+			local item = catalog[cosmeticId]
+			table.insert(rows, { cosmeticId = cosmeticId, displayName = item.displayName, cost = item.cost,
+				unlocked = data.convenience.cosmetics[cosmeticId] == true,
+				selected = data.convenience.selectedHomeCosmeticId == cosmeticId })
+		end
+		local selected = catalog[data.convenience.selectedHomeCosmeticId] or catalog.HOME_BASE
+		return { selectedId = data.convenience.selectedHomeCosmeticId, selectedName = selected.displayName, rows = rows }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ClaimSeasonRewardState(table data, string track, integer tier, string operationId, integer nowUtcMs)
+		local ensured = self:EnsureData(data, nowUtcMs)
+		if not ensured.ok then return { ok = false, code = ensured.code, mutated = false } end
+		local reward = self:GetSeasonReward(track, tier)
+		if reward == nil then return { ok = false, code = "SEASON_REWARD_INVALID", mutated = false } end
+		local season = data.convenience.seasonPass
+		local unlockedTier = math.min(self.SeasonTierCount, math.floor(season.xp / self.SeasonTierXp))
+		if tier > unlockedTier then return { ok = false, code = "SEASON_TIER_LOCKED", mutated = false } end
+		if track == "PREMIUM" and season.premiumUnlocked ~= true then return { ok = false, code = "SEASON_PREMIUM_LOCKED", mutated = false } end
+		local claimed = track == "PREMIUM" and season.premiumClaimed or season.freeClaimed
+		local tierKey = tostring(tier)
+		if claimed[tierKey] == true then return { ok = true, code = "OK", mutated = false, duplicate = true, reward = reward } end
+		local key = "season-claim:" .. operationId
+		if data.appliedOps[key] == true then return { ok = true, code = "OK", mutated = false, duplicate = true, reward = reward } end
+		for walletKey, value in pairs(reward) do data.wallet[walletKey] = (data.wallet[walletKey] or 0) + value end
+		claimed[tierKey] = true
+		data.appliedOps[key] = true
+		data.dataVersion = (data.dataVersion or 1) + 1
+		return { ok = true, code = "OK", mutated = true, duplicate = false, reward = reward, tier = tier, track = track }
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer NextClaimableTier(table data, string track, integer nowUtcMs)
+		local ensured = self:EnsureData(data, nowUtcMs)
+		if not ensured.ok then return 0 end
+		local season = data.convenience.seasonPass
+		local unlocked = math.min(self.SeasonTierCount, math.floor(season.xp / self.SeasonTierXp))
+		local claimed = track == "PREMIUM" and season.premiumClaimed or season.freeClaimed
+		for tier = 1, unlocked do if claimed[tostring(tier)] ~= true then return tier end end
+		return 0
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildSnapshot(table resourceData, table pendingData, table characterData, integer nowUtcMs)
+		local ensured = self:EnsureData(resourceData, nowUtcMs)
+		if not ensured.ok then return { ok = false, code = ensured.code } end
+		local slot = self:GetAutoSlotStatus(pendingData, resourceData, nowUtcMs)
+		local season = resourceData.convenience.seasonPass
+		local autoJobs = {}
+		for key, job in pairs(pendingData ~= nil and pendingData.jobs or {}) do
+			if key ~= "schemaVersion" and job.jobType == "AUTO_EXPLORATION"
+				and (job.state == "DISPATCHED" or job.state == "CLAIMABLE" or job.state == "SIMULATING") then
+				table.insert(autoJobs, { squadId = job.snapshot ~= nil and job.snapshot.squadId or "",
+					jobId = job.jobId, state = job.state, completeAtUtcMs = job.completeAtUtcMs or 0,
+					dungeonName = job.dungeonName or job.dungeonId or "" })
+			end
+		end
+		table.sort(autoJobs, function(a, b) return a.squadId < b.squadId end)
+		local rosterCapacity = 15
+		if characterData ~= nil then
+			local normalized = _M2CharacterMetaLogic:NormalizeMeta(characterData, "")
+			rosterCapacity = math.min(30, (normalized.meta.rosterBaseCapacity or 15) + (normalized.meta.rosterExtraSlots or 0))
+		end
+		return { ok = true, code = "OK", serverNowUtcMs = nowUtcMs,
+			monthlyPass = { active = self:IsMonthlyPassActive(resourceData, nowUtcMs),
+				expiresAtUtcMs = resourceData.convenience.monthlyPass.expiresAtUtcMs or 0,
+				supplyStartFlat = self:GetDungeonModifiers(resourceData, nowUtcMs, false).supplyStartFlat,
+				autoSlotBonus = self:GetDungeonModifiers(resourceData, nowUtcMs, false).autoSlotBonus },
+			autoSlots = slot, autoJobs = autoJobs, wallet = resourceData.wallet, rosterCapacity = rosterCapacity,
+			homeCosmetic = self:BuildHomeCosmeticSnapshot(resourceData, nowUtcMs),
+			seasonPass = { seasonId = season.seasonId, xp = season.xp,
+				unlockedTier = math.min(self.SeasonTierCount, math.floor(season.xp / self.SeasonTierXp)),
+				premiumUnlocked = season.premiumUnlocked == true,
+				nextFreeTier = self:NextClaimableTier(resourceData, "FREE", nowUtcMs),
+				nextPremiumTier = self:NextClaimableTier(resourceData, "PREMIUM", nowUtcMs) },
+			cosmetics = resourceData.convenience.cosmetics }
+	end
+
+end

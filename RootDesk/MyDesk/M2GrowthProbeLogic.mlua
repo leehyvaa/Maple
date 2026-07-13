@@ -18,6 +18,59 @@ script M2GrowthProbeLogic extends Logic
 		}
 		local probabilities = _M2GrowthLogic:BuildProbabilityTable(character, "CUSTOM")
 		if probabilities == nil then log_error("M2-PH9 GROWTH_CUSTOM_INVALID") return end
+		-- Logic initialization order is not guaranteed, so the probe must not depend
+		-- on M2MasterDataRepositoryLogic having populated its runtime cache first.
+		local starterTwo = { characterId = "char-scout", templateId = "starter_scout",
+			uniqueSkillId = "skill_precise_shot" }
+		local legacyV2 = { characterId = starterTwo.characterId, templateId = starterTwo.templateId,
+			level = 1, potential = 70, stats = { str = 5, agi = 9, int = 4, vit = 6, sense = 12, luck = 6 }, uniqueSkillId = "" }
+		local repaired = _M2CharacterDomainLogic:BackfillCharacter(legacyV2)
+		local repairedAgain = _M2CharacterDomainLogic:BackfillCharacter(legacyV2)
+		local expectedStarterUnique = _M2CombatSkillData:NormalizeUniqueSkillId(starterTwo.uniqueSkillId)
+		if not repaired or repairedAgain or legacyV2.uniqueSkillId ~= expectedStarterUnique or legacyV2.uniqueSkillLevel ~= 1 then
+			log_error("M2-PH9 GROWTH_SCHEMA2_BACKFILL_FAILED") return
+		end
+		if _M2CharacterDomainLogic:GetUnlockedSkillSlotCount(1) ~= 1 or _M2CharacterDomainLogic:GetUnlockedSkillSlotCount(9) ~= 5
+			or _M2CharacterDomainLogic:GetInjuryPenaltyBp({ injury = { severity = "LIGHT" } }) ~= 9000
+			or _M2CharacterDomainLogic:GetInjuryPenaltyBp({ injury = { severity = "HEAVY" } }) ~= 7000 then
+			log_error("M2-PH9 GROWTH_SHARED_RULE_FAILED") return
+		end
+		local lockedSlots = { slot1 = "SK_SLOT_01", slot2 = "", slot3 = "", slot4 = "", slot5 = "" }
+		if _M2GrowthLogic:FindEmptySlot(lockedSlots, 1) ~= "" or _M2GrowthLogic:FindEmptySlot(lockedSlots, 3) ~= "slot2" then
+			log_error("M2-PH9 GROWTH_SLOT_UNLOCK_FAILED") return
+		end
+		local pity = { level = 2, promotion = 0, skillFailStreak = 2,
+			skillSlots = { slot1 = "SK_SLOT_01", slot2 = "", slot3 = "", slot4 = "", slot5 = "" } }
+		local guarantee = { level = 3, promotion = 0, skillFailStreak = 0,
+			skillSlots = { slot1 = "", slot2 = "", slot3 = "", slot4 = "", slot5 = "" } }
+		local promotedNoGuarantee = { level = 3, promotion = 1, skillFailStreak = 0,
+			skillSlots = { slot1 = "", slot2 = "", slot3 = "", slot4 = "", slot5 = "" } }
+		if _M2GrowthLogic:GetAdjustedGeneralSkillChance(pity, 2) ~= 55
+			or _M2GrowthLogic:GetAdjustedGeneralSkillChance(guarantee, 3) ~= 100
+			or _M2GrowthLogic:GetAdjustedGeneralSkillChance(promotedNoGuarantee, 3) ~= 65 then
+			log_error("M2-PH9 GROWTH_SKILL_PITY_FAILED") return
+		end
+		local retiredEligibility = _M2CharacterDomainLogic:GetExpeditionEligibility({ characterId = "R001", retired = true }, false)
+		local pendingEligibility = _M2CharacterDomainLogic:GetExpeditionEligibility({ characterId = "P001", retired = false,
+			pendingLevelUps = { count = 1, offersById = { schemaVersion = 1,
+				PENDING_001 = { offerId = "PENDING_001", state = "PENDING" } } } }, false)
+		if retiredEligibility.code ~= "CHARACTER_RETIRED" or pendingEligibility.code ~= "CHARACTER_LEVELUP_PENDING" then
+			log_error("M2-PH9 GROWTH_ELIGIBILITY_FAILED") return
+		end
+		local ordered = {
+			characterId = "ORDER", level = 4, promotion = 0, potential = 75, ability = 6,
+			stats = { str = 1, agi = 1, int = 1, vit = 1, sense = 1, luck = 1 },
+			growthPolicy = { kind = "BALANCED" }, injury = { severity = "NONE", healCompleteAtUtcMs = 0 },
+			runLockId = "", instructorId = "", uniqueSkillId = "SK_UNIQUE_01", uniqueSkillLevel = 1,
+			skillSlots = { slot1 = "", slot2 = "", slot3 = "", slot4 = "", slot5 = "" },
+			pendingLevelUps = { count = 2, offersById = { schemaVersion = 1,
+				O002 = { offerId = "O002", level = 2, state = "PENDING" }, O003 = { offerId = "O003", level = 3, state = "PENDING" } } }
+		}
+		local outOfOrder = _M2GrowthLogic:ResolvePendingOffer(ordered, state, "O003", "BALANCED", 77)
+		local levelThreeSkill = _M2GrowthLogic:RollGeneralSkillAtLevel(ordered, 91, 3)
+		if outOfOrder.ok or outOfOrder.code ~= "LEVELUP_OFFER_ORDER_INVALID" or levelThreeSkill == "" then
+			log_error("M2-PH9 GROWTH_OFFER_LEVEL_FAILED") return
+		end
 		local sum = 0
 		for _, value in pairs(probabilities) do sum += value if value > 4500.1 then log_error("M2-PH9 GROWTH_CAP_FAILED") return end end
 		if math.abs(sum - 10000) > 2 then log_error("M2-PH9 GROWTH_NORMALIZE_FAILED " .. tostring(sum)) return end
@@ -30,7 +83,8 @@ script M2GrowthProbeLogic extends Logic
 			.. " generalSkill=" .. resolved.result.generalSkillId
 			.. " instructorBonus=" .. tostring(resolved.result.instructorBonus)
 			.. " inherited=" .. tostring(resolved.result.inheritedSkillId ~= "")
-			.. " idempotent=true")
+			.. " idempotent=true eligibility=true offerOrder=true resolvedLevel=true"
+			.. " schema2Backfill=true slotUnlock=true injuryPenalty=true skillPity=true")
 	end
 
 end

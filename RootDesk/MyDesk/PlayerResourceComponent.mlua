@@ -16,9 +16,10 @@ script PlayerResourceComponent extends Component
 
 	@ExecSpace("ServerOnly")
 	method table BuildInitialWallet()
-		return { expedition_token = 300, scout_ticket = 2, scout_instant_ticket = 0,
+		return { expedition_token = 300, base_decor_token = 0, scout_ticket = 2, scout_instant_ticket = 0,
 			minor_remedy = 1, major_remedy = 0, low_ore = 0, high_ore = 0, rare_resource = 0,
-			promotion_seal = 0, ascension_core = 0, inheritance_booster = 0 }
+			promotion_seal = 0, ascension_core = 0, inheritance_booster = 0,
+			exploration_accelerator = 0, appearance_token = 0 }
 	end
 
 	@ExecSpace("ServerOnly")
@@ -43,6 +44,9 @@ script PlayerResourceComponent extends Component
 		local defaults = self:BuildInitialWallet()
 		data.wallet = data.wallet or defaults
 		for key, amount in pairs(defaults) do if data.wallet[key] == nil then data.wallet[key] = amount changed = true end end
+		local convenience = _M2ConvenienceEntitlementLogic:EnsureData(data, DateTime.UtcNow.Elapsed)
+		if not convenience.ok then return { ok = false, changed = false } end
+		if convenience.changed then changed = true end
 		if changed then self.PayloadJson = _HttpService:JSONEncode(data) end
 		return { ok = true, changed = changed }
 	end
@@ -83,6 +87,21 @@ script PlayerResourceComponent extends Component
 		if data.rewardCharge.current <= 0 then return { ok = false, code = "REWARD_CHARGE_EMPTY", mutated = false, current = 0 } end
 		data.rewardCharge.current -= 1
 		if data.rewardCharge.nextRechargeAtUtcMs == 0 then data.rewardCharge.nextRechargeAtUtcMs = nowUtcMs + data.rewardCharge.rechargeIntervalMs end
+		data.appliedOps[operationId] = true
+		data.dataVersion += 1
+		self.PayloadJson = _HttpService:JSONEncode(data)
+		return { ok = true, code = "OK", mutated = true, current = data.rewardCharge.current }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table RefundRewardCharge(string operationId, integer nowUtcMs)
+		-- Restores a standard exploration charge exactly once when a dispatch is cancelled as if it never started.
+		local refresh = self:RefreshRewardCharge(nowUtcMs)
+		if not refresh.ok then return refresh end
+		local data = self:GetData()
+		if data.appliedOps[operationId] == true then return { ok = true, code = "OK", mutated = false, current = data.rewardCharge.current } end
+		data.rewardCharge.current = math.min(data.rewardCharge.max, data.rewardCharge.current + 1)
+		if data.rewardCharge.current >= data.rewardCharge.max then data.rewardCharge.nextRechargeAtUtcMs = 0 end
 		data.appliedOps[operationId] = true
 		data.dataVersion += 1
 		self.PayloadJson = _HttpService:JSONEncode(data)

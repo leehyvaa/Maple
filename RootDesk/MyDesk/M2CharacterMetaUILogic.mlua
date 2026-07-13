@@ -1,0 +1,495 @@
+@Logic
+script M2CharacterMetaUILogic extends Logic
+
+	property ButtonComponent OpenButton = "4e21d9c9-0228-4082-a3bb-1d23109f1dd8"
+
+	property Entity ScreenRoot = "d0d7d57d-6c99-4922-b9ec-c101ecf4a411"
+
+	property ButtonComponent CloseButton = "415cbaa9-f35c-4a37-b07a-736131f5725b"
+
+	property AvatarGUIRendererComponent AvatarPreview = "7b0a0a56-85b6-45b8-ba11-867c1560d852"
+
+	property TextGUIRendererComponent NameText = "01c00d64-b58d-4e17-8daa-f37546a45ab9"
+
+	property TextGUIRendererComponent CharacterInfoText = "76675ea0-a582-4d46-88f1-fb9fd90ded05"
+
+	property TextGUIRendererComponent RosterText = "37c76328-5f24-4e06-90e1-2b402865e7b4"
+
+	property TextGUIRendererInputComponent RenameInput = "3a6c1624-3696-4515-80cf-1d3c6858669a"
+
+	property ButtonComponent RenameButton = "21b22560-544c-474a-ad2e-6f2134deca73"
+
+	property ButtonComponent PrevButton = "a2d2fc63-d010-441d-b0f2-a4a29d47bedb"
+
+	property ButtonComponent NextButton = "2bce3cd5-36f5-4f59-a2d7-857e40723742"
+
+	property ButtonComponent CareerTabButton = "7f280521-4a24-4b34-8a48-2366ad4cce76"
+
+	property ButtonComponent BondTabButton = "755366c5-b017-4967-a692-a1b4a9367552"
+
+	property ButtonComponent HallTabButton = "0b48685a-64a6-438e-9e09-25796e475d1b"
+
+	property TextGUIRendererComponent DetailText = "59b1e74e-f7b3-4f53-b718-5180976a4c6d"
+
+	property ButtonComponent InteractButton = "7db62b00-9e46-4b53-83f6-5ea872ca31d4"
+
+	property TextGUIRendererComponent StatusText = "2160eada-31bc-47b2-b5a1-659470e73eeb"
+
+	property ButtonComponent HairButton = "9633d377-b8b3-470b-9afa-1d656140f53c"
+
+	property ButtonComponent FaceButton = "b1301110-2228-41ec-be1b-19ba28a3f6b0"
+
+	property ButtonComponent OutfitButton = "05fedbb2-33b7-410f-8f06-1aed3a4dfe82"
+
+	property ButtonComponent SaveAppearanceButton = "bcb83415-65a5-4f06-9c18-fe4300b0d870"
+
+	property ButtonComponent PersonalityKeepButton = "f819d4d5-c308-4efe-8837-e3564cb3cec5"
+
+	property ButtonComponent PersonalityApplyButton = "cff0c2f7-1811-4721-b7a7-6b32a5758d98"
+
+	property ButtonComponent InstructorCycleButton = "d68621bb-a715-4fdb-92dc-72fa6bed74f1"
+
+	property ButtonComponent InstructorConfirmButton = "714eb06f-1763-4246-837e-667224b5fed7"
+
+	property ButtonComponent InstantScoutButton = "5f1a4798-9300-4231-b162-8ab7e4356a8c"
+
+	property any Handlers = nil
+
+	property table Snapshot = nil
+
+	property integer SelectedIndex = 1
+
+	property integer HairIndex = 1
+
+	property integer FaceIndex = 1
+
+	property integer OutfitIndex = 1
+
+	property string DetailMode = "CAREER"
+
+	property integer InstructorIndex = 1
+
+	property integer InstructorCandidateIndex = 1
+
+	property integer SeenSequence = -1
+
+	@ExecSpace("ClientOnly")
+	method void OnBeginPlay()
+		-- Wires the independent character-meta launcher and all modal controls.
+		self.Handlers = {}
+		self.Handlers.open = self.OpenButton.Entity:ConnectEvent(ButtonClickEvent, self.RequestOpen)
+		self.Handlers.close = self.CloseButton.Entity:ConnectEvent(ButtonClickEvent, self.Close)
+		self.Handlers.previous = self.PrevButton.Entity:ConnectEvent(ButtonClickEvent, function() self:CycleCharacter(-1) end)
+		self.Handlers.next = self.NextButton.Entity:ConnectEvent(ButtonClickEvent, function() self:CycleCharacter(1) end)
+		self.Handlers.rename = self.RenameButton.Entity:ConnectEvent(ButtonClickEvent, self.Rename)
+		self.Handlers.hair = self.HairButton.Entity:ConnectEvent(ButtonClickEvent, function() self:CycleAppearance("HAIR") end)
+		self.Handlers.face = self.FaceButton.Entity:ConnectEvent(ButtonClickEvent, function() self:CycleAppearance("FACE") end)
+		self.Handlers.outfit = self.OutfitButton.Entity:ConnectEvent(ButtonClickEvent, function() self:CycleAppearance("OUTFIT") end)
+		self.Handlers.appearance = self.SaveAppearanceButton.Entity:ConnectEvent(ButtonClickEvent, self.SaveAppearance)
+		self.Handlers.interact = self.InteractButton.Entity:ConnectEvent(ButtonClickEvent, self.Interact)
+		self.Handlers.career = self.CareerTabButton.Entity:ConnectEvent(ButtonClickEvent, function() self:SetDetailMode("CAREER") end)
+		self.Handlers.bond = self.BondTabButton.Entity:ConnectEvent(ButtonClickEvent, function() self:SetDetailMode("BOND") end)
+		self.Handlers.hall = self.HallTabButton.Entity:ConnectEvent(ButtonClickEvent, function() self:SetDetailMode("HALL") end)
+		self.Handlers.personalityKeep = self.PersonalityKeepButton.Entity:ConnectEvent(ButtonClickEvent, function() self:ResolvePersonality(false) end)
+		self.Handlers.personalityApply = self.PersonalityApplyButton.Entity:ConnectEvent(ButtonClickEvent, function() self:ResolvePersonality(true) end)
+		self.Handlers.instructorCycle = self.InstructorCycleButton.Entity:ConnectEvent(ButtonClickEvent, self.CycleInstructorCandidate)
+		self.Handlers.instructorConfirm = self.InstructorConfirmButton.Entity:ConnectEvent(ButtonClickEvent, self.ConfirmInstructor)
+		self.Handlers.instantScout = self.InstantScoutButton.Entity:ConnectEvent(ButtonClickEvent, self.InstantScout)
+		self.OpenButton.Entity.Enable = false
+		self.ScreenRoot.Enable = false
+	end
+
+	@ExecSpace("ClientOnly")
+	method table CurrentCharacter()
+		-- Returns the selected presentation record while tolerating an empty roster.
+		if self.Snapshot == nil or self.Snapshot.characters == nil or #self.Snapshot.characters == 0 then return nil end
+		self.SelectedIndex = math.max(1, math.min(#self.Snapshot.characters, self.SelectedIndex))
+		return self.Snapshot.characters[self.SelectedIndex]
+	end
+
+	@ExecSpace("ClientOnly")
+	method any GetBridge()
+		-- Resolves the local player's authenticated game-request bridge.
+		local player = _UserService.LocalPlayer
+		if not isvalid(player) then return nil end
+		return player:GetComponent("script.GameRequestBridgeComponent")
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RequestOpen()
+		-- Publishes the product-home launcher intent through the central screen coordinator.
+		_M2UIScreenStateLogic:Navigate("OPEN_CHARACTER_META", "")
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Open()
+		-- Opens the coordinator-owned modal and requests fresh authoritative character data through the bridge.
+		self.ScreenRoot.Enable = true
+		self.OpenButton.Entity.Enable = false
+		self.StatusText.Text = "대원 기록을 불러오는 중입니다."
+		local bridge = self:GetBridge()
+		if bridge == nil then self.StatusText.Text = "플레이어 요청 연결을 찾지 못했습니다." return end
+		bridge:RequestCharacterMetaSnapshot("meta-snapshot-" .. _UtilLogic:NewGuid())
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Close()
+		-- Returns through the coordinator to product home without exposing legacy base screens.
+		self.ScreenRoot.Enable = false
+		_M2UIScreenStateLogic:Navigate("OPEN_PRODUCT_HOME", "")
+	end
+
+	@ExecSpace("ClientOnly")
+	method void CycleCharacter(integer direction)
+		-- Selects the adjacent roster member and restores that member's saved appearance preview.
+		if self.Snapshot == nil or #self.Snapshot.characters == 0 then return end
+		self.SelectedIndex += direction
+		if self.SelectedIndex < 1 then self.SelectedIndex = #self.Snapshot.characters end
+		if self.SelectedIndex > #self.Snapshot.characters then self.SelectedIndex = 1 end
+		self:ResetAppearanceSelection()
+		self:Render()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ResetAppearanceSelection()
+		-- Copies the selected character's stored indices into the local, unsaved preview state.
+		local character = self:CurrentCharacter()
+		if character == nil or character.appearance == nil then return end
+		self.HairIndex = character.appearance.hairIndex or 1
+		self.FaceIndex = character.appearance.faceIndex or 1
+		self.OutfitIndex = character.appearance.outfitIndex or 1
+	end
+
+	@ExecSpace("ClientOnly")
+	method table ClientAppearance()
+		-- Resolves the three local appearance indices to the same validated RUID catalog as the server.
+		local hairs = { "0cc2f40189c541e386db182b4cb81350", "56a38384231746d3b2c06e4cbba7756c", "90bddaded5c049d5a531ce388c3613ca" }
+		local faces = { "081392f20552422eabfa0b1f932e329c", "8dc3e76d51d449b28a4953a2162aac74", "b19ecdf523b74f3ba79887e2899dbe22" }
+		local outfits = {
+			{ coat = "ccdf63054b0c4497a41cec2f9dcf6fe8", pants = "c7d62b453c3a429cbfb7214b6d93cf15", longcoat = "", shoes = "8a67bb2ad02044f09b014e21b2949283", one = "a40025ecab024ecfbb61bdc3490ace7d", two = "" },
+			{ coat = "7c32c34f75bd4272b1fe4645c1cf5292", pants = "60cd69af40d34427b25023b6b283fb57", longcoat = "", shoes = "d17c62c7a81b43abaad097f53da9091d", one = "", two = "b38cb173f5554259aeafaeb9f7afd948" },
+			{ coat = "", pants = "", longcoat = "e571cf6d0fe34b14a3626e1dfcc340c1", shoes = "8d90bfb6fcb44494b7053bb313911f21", one = "", two = "6f25cf0054ad48bfa700fc5aa7648968" }
+		}
+		local outfit = outfits[self.OutfitIndex]
+		return { body = "3cf4cb29ae344577b9eed37e531688a4", hair = hairs[self.HairIndex], face = faces[self.FaceIndex],
+			coat = outfit.coat, pants = outfit.pants, longcoat = outfit.longcoat, shoes = outfit.shoes, one = outfit.one, two = outfit.two }
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ApplyAvatarPreview()
+		-- Applies the local appearance selection to the AvatarGUI without mutating saved character data.
+		local costume = self.AvatarPreview.Entity.CostumeManagerComponent
+		if costume == nil then return end
+		local appearance = self:ClientAppearance()
+		costume:SetEquip(MapleAvatarItemCategory.Body, appearance.body)
+		costume:SetEquip(MapleAvatarItemCategory.Hair, appearance.hair)
+		costume:SetEquip(MapleAvatarItemCategory.Face, appearance.face)
+		costume:SetEquip(MapleAvatarItemCategory.Coat, "")
+		costume:SetEquip(MapleAvatarItemCategory.Pants, "")
+		costume:SetEquip(MapleAvatarItemCategory.Longcoat, "")
+		costume:SetEquip(MapleAvatarItemCategory.OneHandedWeapon, "")
+		costume:SetEquip(MapleAvatarItemCategory.TwoHandedWeapon, "")
+		costume:SetEquip(MapleAvatarItemCategory.Coat, appearance.coat)
+		costume:SetEquip(MapleAvatarItemCategory.Pants, appearance.pants)
+		costume:SetEquip(MapleAvatarItemCategory.Longcoat, appearance.longcoat)
+		costume:SetEquip(MapleAvatarItemCategory.Shoes, appearance.shoes)
+		costume:SetEquip(MapleAvatarItemCategory.OneHandedWeapon, appearance.one)
+		costume:SetEquip(MapleAvatarItemCategory.TwoHandedWeapon, appearance.two)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void CycleAppearance(string category)
+		-- Cycles one appearance category locally so the user can preview before spending a token.
+		if category == "HAIR" then self.HairIndex = (self.HairIndex % 3) + 1
+		elseif category == "FACE" then self.FaceIndex = (self.FaceIndex % 3) + 1
+		else self.OutfitIndex = (self.OutfitIndex % 3) + 1 end
+		self:ApplyAvatarPreview()
+		self:RenderActionLabels()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Rename()
+		-- Submits the typed display name for server validation and persistence.
+		local character = self:CurrentCharacter()
+		if character == nil then return end
+		if self.RenameInput.Text == nil or self.RenameInput.Text == "" then self.StatusText.Text = "새 이름을 입력하세요." return end
+		local bridge = self:GetBridge()
+		if bridge == nil then return end
+		self.StatusText.Text = "이름을 확인하는 중입니다."
+		bridge:RequestCharacterMetaRename(character.characterId, self.RenameInput.Text, "meta-rename-" .. _UtilLogic:NewGuid())
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SaveAppearance()
+		-- Requests an atomic appearance-token spend and saved appearance update.
+		local character = self:CurrentCharacter()
+		if character == nil then return end
+		local bridge = self:GetBridge()
+		if bridge == nil then return end
+		self.StatusText.Text = "외형 변경을 저장하는 중입니다."
+		bridge:RequestCharacterMetaCustomize(character.characterId, self.HairIndex, self.FaceIndex, self.OutfitIndex,
+			"meta-appearance-" .. _UtilLogic:NewGuid())
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Interact()
+		-- Requests today's favorability interaction for the selected member.
+		local character = self:CurrentCharacter()
+		if character == nil then return end
+		local bridge = self:GetBridge()
+		if bridge == nil then return end
+		self.StatusText.Text = "대원과 대화하는 중입니다."
+		bridge:RequestCharacterMetaInteract(character.characterId, "meta-interact-" .. _UtilLogic:NewGuid())
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SetDetailMode(string mode)
+		-- Switches the central panel between career, bond, and memorial records.
+		self.DetailMode = mode
+		self:RenderDetail()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ResolvePersonality(boolean applyCandidate)
+		-- Resolves the selected promotion personality choice through the authoritative meta RPC.
+		local character = self:CurrentCharacter()
+		if character == nil or character.pendingPersonalityChoice == nil then return end
+		local bridge = self:GetBridge()
+		if bridge == nil then return end
+		self.StatusText.Text = "승급 성격을 확정하는 중입니다."
+		bridge:RequestCharacterMetaPersonality(character.characterId, applyCandidate,
+			"meta-personality-" .. _UtilLogic:NewGuid())
+	end
+
+	@ExecSpace("ClientOnly")
+	method table CurrentInstructor()
+		-- Returns the unresolved instructor tie currently displayed by the right-side controls.
+		if self.Snapshot == nil or self.Snapshot.instructors == nil or #self.Snapshot.instructors == 0 then return nil end
+		self.InstructorIndex = math.max(1, math.min(#self.Snapshot.instructors, self.InstructorIndex))
+		return self.Snapshot.instructors[self.InstructorIndex]
+	end
+
+	@ExecSpace("ClientOnly")
+	method string TendencyName(string tendency)
+		-- Converts stored tendency identifiers into readable Korean labels.
+		local names = { str = "힘", agi = "기동", int = "지식", vit = "체력", sense = "감각", luck = "행운" }
+		return names[tendency or ""] or tendency or "미정"
+	end
+
+	@ExecSpace("ClientOnly")
+	method void CycleInstructorCandidate()
+		-- Cycles the frozen tied-stat candidates for the current unresolved instructor.
+		local instructor = self:CurrentInstructor()
+		if instructor == nil or #instructor.candidates == 0 then return end
+		self.InstructorCandidateIndex = (self.InstructorCandidateIndex % #instructor.candidates) + 1
+		self:RenderActionLabels()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ConfirmInstructor()
+		-- Submits the currently previewed instructor tendency candidate.
+		local instructor = self:CurrentInstructor()
+		if instructor == nil or #instructor.candidates == 0 then return end
+		local tendency = instructor.candidates[self.InstructorCandidateIndex]
+		local bridge = self:GetBridge()
+		if bridge == nil then return end
+		self.StatusText.Text = "교관 성향을 확정하는 중입니다."
+		bridge:RequestCharacterMetaInstructorTendency(instructor.instructorId, tendency,
+			"meta-instructor-" .. _UtilLogic:NewGuid())
+	end
+
+	@ExecSpace("ClientOnly")
+	method void InstantScout()
+		-- Requests instant completion for the first running scout job shown in the snapshot.
+		if self.Snapshot == nil or self.Snapshot.scoutJobs == nil or #self.Snapshot.scoutJobs == 0 then return end
+		local bridge = self:GetBridge()
+		if bridge == nil then return end
+		self.StatusText.Text = "스카우트 시간을 단축하는 중입니다."
+		bridge:RequestCharacterMetaInstantScout(self.Snapshot.scoutJobs[1].jobId, "meta-scout-" .. _UtilLogic:NewGuid())
+	end
+
+	@ExecSpace("ClientOnly")
+	method string CharacterName(string characterId)
+		-- Resolves a roster identifier for bond presentation.
+		if self.Snapshot ~= nil then
+			for _, character in ipairs(self.Snapshot.characters or {}) do if character.characterId == characterId then return character.displayName end end
+			for _, entry in ipairs(self.Snapshot.hall or {}) do if entry.characterId == characterId then return entry.displayName end end
+		end
+		return characterId
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RenderDetail()
+		-- Renders the selected detail tab with bounded, readable progression facts.
+		local character = self:CurrentCharacter()
+		if character == nil then self.DetailText.Text = "보유한 대원이 없습니다." return end
+		if self.DetailMode == "CAREER" then
+			local career = character.career or {}
+			local favor = character.favorability or {}
+			self.DetailText.Text = "개인 성장 기록\n\n탐험 " .. tostring(career.expeditionCount or 0)
+				.. "회 · 승리 " .. tostring(career.victoryCount or 0) .. "회\n보스 공헌 " .. tostring(career.bossWins or 0)
+				.. "회 · 몬스터 처치 " .. tostring(career.monsterKills or 0) .. "마리\n자원 채취 완료 " .. tostring(career.resourceClears or 0)
+				.. "회\n최고 레벨 " .. tostring(career.maxLevel or character.level) .. " · 최고 승급 " .. tostring(career.maxPromotion or character.promotion)
+				.. "\n\n호감도 Lv." .. tostring(favor.level or 0) .. " · " .. tostring(favor.points or 0) .. "점"
+		elseif self.DetailMode == "BOND" then
+			local lines = "함께한 대원과의 유대\n"
+			local count = 0
+			for _, bond in ipairs(self.Snapshot.bonds or {}) do
+				if bond.firstCharacterId == character.characterId or bond.secondCharacterId == character.characterId then
+					local otherId = bond.firstCharacterId == character.characterId and bond.secondCharacterId or bond.firstCharacterId
+					lines = lines .. "\n" .. self:CharacterName(otherId) .. " · Lv." .. tostring(bond.level or 0)
+						.. " (" .. tostring(bond.points or 0) .. "점)\n  동행 " .. tostring(bond.expeditionCount or 0)
+						.. "회 · 함께 승리 " .. tostring(bond.victoriesTogether or 0) .. "회"
+					if bond.lastSpecialDialogue ~= nil and bond.lastSpecialDialogue ~= "" then
+						lines = lines .. "\n  " .. bond.lastSpecialDialogue
+					end
+					count += 1
+				end
+			end
+			self.DetailText.Text = count > 0 and lines or "함께한 대원과의 유대\n\n같은 소대로 탐험하면 유대 기록이 쌓입니다.\n유대는 전투 능력치를 올리지 않습니다."
+		else
+			local lines = "명예의 전당 · 관계 성장 보너스 " .. tostring((self.Snapshot.hallPassiveBp or 0) / 100) .. "%\n"
+			for index, entry in ipairs(self.Snapshot.hall or {}) do
+				if index <= 7 then lines = lines .. "\n" .. entry.displayName .. " · Lv." .. tostring(entry.level)
+					.. " · 승급 " .. tostring(entry.promotion) .. " · 탐험 " .. tostring(entry.career ~= nil and entry.career.expeditionCount or 0) .. "회" end
+			end
+			self.DetailText.Text = #(self.Snapshot.hall or {}) > 0 and lines or "명예의 전당\n\n성장하거나 활약한 대원이 은퇴하면 이곳에 기록됩니다.\n기록된 대원은 관계 성장만 조금 돕습니다."
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RenderActionLabels()
+		-- Updates appearance-token, personality, instructor, and scout action affordances.
+		local character = self:CurrentCharacter()
+		local busy = character ~= nil and character.runLocked == true
+		self.HairButton.Entity.TextGUIRendererComponent.Text = "헤어 " .. tostring(self.HairIndex) .. " / 3"
+		self.FaceButton.Entity.TextGUIRendererComponent.Text = "얼굴 " .. tostring(self.FaceIndex) .. " / 3"
+		self.OutfitButton.Entity.TextGUIRendererComponent.Text = "복장 " .. tostring(self.OutfitIndex) .. " / 3"
+		self.SaveAppearanceButton.Entity.TextGUIRendererComponent.Text = "외형 저장 · 토큰 1 (보유 " .. tostring(self.Snapshot.appearanceTokens or 0) .. ")"
+		self.HairButton.Entity.Enable = not busy
+		self.FaceButton.Entity.Enable = not busy
+		self.OutfitButton.Entity.Enable = not busy
+		self.SaveAppearanceButton.Entity.Enable = not busy and (self.Snapshot.appearanceTokens or 0) > 0
+		self.RenameInput.Entity.Enable = not busy
+		self.RenameButton.Entity.Enable = not busy
+		self.InteractButton.Entity.Enable = not busy
+		local choice = character ~= nil and character.pendingPersonalityChoice or nil
+		local pendingPersonality = choice ~= nil and choice.state == "PENDING"
+		self.PersonalityKeepButton.Entity.Enable = pendingPersonality
+		self.PersonalityApplyButton.Entity.Enable = pendingPersonality
+		if pendingPersonality then self.PersonalityApplyButton.Entity.TextGUIRendererComponent.Text = "새 성격 · " .. tostring(choice.candidateTag or "후보") end
+		local instructor = self:CurrentInstructor()
+		self.InstructorCycleButton.Entity.Enable = instructor ~= nil
+		self.InstructorConfirmButton.Entity.Enable = instructor ~= nil
+		if instructor ~= nil then
+			self.InstructorCandidateIndex = math.max(1, math.min(#instructor.candidates, self.InstructorCandidateIndex))
+			self.InstructorCycleButton.Entity.TextGUIRendererComponent.Text = "교관 성향 · " .. self:TendencyName(instructor.candidates[self.InstructorCandidateIndex])
+		end
+		self.InstantScoutButton.Entity.Enable = self.Snapshot.scoutJobs ~= nil and #self.Snapshot.scoutJobs > 0
+			and (self.Snapshot.scoutInstantTickets or 0) > 0
+		self.InstantScoutButton.Entity.TextGUIRendererComponent.Text = "스카우트 즉시 완료 · 티켓 " .. tostring(self.Snapshot.scoutInstantTickets or 0)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Render()
+		-- Refreshes the full character-meta modal from the latest server snapshot and local preview state.
+		local character = self:CurrentCharacter()
+		if character == nil then
+			self.NameText.Text = "대원 없음"
+			self.CharacterInfoText.Text = "스카우트로 새 대원을 영입하세요."
+			self.RosterText.Text = "보유 0 / " .. tostring(self.Snapshot ~= nil and self.Snapshot.rosterCapacity or 15)
+			self.DetailText.Text = "보유한 대원이 없습니다."
+			return
+		end
+		self.NameText.Text = character.displayName
+		self.CharacterInfoText.Text = "Lv." .. tostring(character.level) .. " · 승급 " .. tostring(character.promotion)
+			.. "\n성격 " .. (character.personalityTag ~= "" and character.personalityTag or "미정")
+		self.RosterText.Text = "보유 " .. tostring(self.Snapshot.rosterCurrent) .. " / " .. tostring(self.Snapshot.rosterCapacity)
+		self:ApplyAvatarPreview()
+		self:RenderDetail()
+		self:RenderActionLabels()
+		if character.runLocked then self.StatusText.Text = "탐험 중인 대원은 이름·외형·대화를 변경할 수 없습니다." end
+	end
+
+	@ExecSpace("ClientOnly")
+	method string CodeMessage(string code)
+		-- Maps authoritative failure codes to concise user-facing recovery guidance.
+		local messages = {
+			LOAD_NOT_READY = "데이터를 불러오는 중입니다. 잠시 후 다시 시도하세요.",
+			RATE_LIMITED = "요청이 너무 빠릅니다. 잠시 후 다시 시도하세요.",
+			CHARACTER_NOT_FOUND = "선택한 대원을 찾지 못했습니다.", CHARACTER_BUSY = "탐험 중인 대원은 지금 변경할 수 없습니다.",
+			NAME_LENGTH_INVALID = "이름은 한글 기준 2~12자로 입력하세요.", NAME_CHARACTER_INVALID = "이름에 사용할 수 없는 문자가 있습니다.",
+			NAME_RESERVED = "운영 용어가 포함된 이름은 사용할 수 없습니다.", NAME_DUPLICATE = "같은 탐험대에 이미 있는 이름입니다.",
+			RESOURCE_LOW_appearance_token = "외형 변경 토큰이 부족합니다.", INTERACTION_COOLDOWN = "오늘은 이미 대화했습니다. 내일 다시 만나요.",
+			PERSONALITY_CHOICE_NOT_FOUND = "확정할 승급 성격 후보가 없습니다.", INSTRUCTOR_TENDENCY_INVALID = "선택할 수 없는 교관 성향입니다.",
+			RESOURCE_LOW_scout_instant_ticket = "스카우트 즉시 완료 티켓이 부족합니다.", SCOUT_JOB_NOT_FOUND = "진행 중인 스카우트가 없습니다.",
+			ROSTER_CAPACITY_FULL = "대원 정원이 가득 찼습니다.", SAVE_FAILED = "저장에 실패했습니다. 다시 시도하세요."
+		}
+		return messages[code] or ("요청 실패: " .. tostring(code))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ConsumeResult()
+		-- Consumes one targeted meta result and redraws or reports the authoritative failure.
+		if _M2CharacterMetaLogic.ClientSequence == self.SeenSequence then return end
+		self.SeenSequence = _M2CharacterMetaLogic.ClientSequence
+		if not _M2CharacterMetaLogic.LastResultOk then
+			self.StatusText.Text = self:CodeMessage(_M2CharacterMetaLogic.LastCode)
+			return
+		end
+		if _M2CharacterMetaLogic.LastPayloadJson == "" then return end
+		self.Snapshot = _HttpService:JSONDecode(_M2CharacterMetaLogic.LastPayloadJson)
+		if self.SelectedIndex > #self.Snapshot.characters then self.SelectedIndex = math.max(1, #self.Snapshot.characters) end
+		self.RenameInput.Text = ""
+		self:ResetAppearanceSelection()
+		self:Render()
+		local names = { Snapshot = "대원 기록을 불러왔습니다.", Rename = "이름을 변경했습니다.", Customize = "외형을 저장했습니다.",
+			Interact = "대화로 호감도가 올랐습니다.", Personality = "승급 성격을 확정했습니다.",
+			InstructorTendency = "교관 성향을 확정했습니다.", InstantScout = "스카우트가 즉시 완료되었습니다. 운영 메뉴에서 수령하세요." }
+		self.StatusText.Text = names[_M2CharacterMetaLogic.LastOperation] or "처리가 완료되었습니다."
+		if _M2CharacterMetaLogic.LastOperation == "Interact" then
+			local character = self:CurrentCharacter()
+			local level = character ~= nil and (character.favorability.level or 0) or 0
+			local dialogue = level >= 4 and "함께한 원정들을 오래 기억하고 있어요."
+				or (level >= 2 and "다음 원정도 함께 준비해요." or "오늘도 잘 부탁드려요.")
+			self.StatusText.Text = (character ~= nil and character.displayName or "대원") .. ": “" .. dialogue .. "”"
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnUpdate(number delta)
+		-- Maintains launcher visibility, modal ownership, and targeted RPC result consumption.
+		local homeVisible = _M2UIScreenStateLogic.CurrentLayer == "MODAL" and _M2UIScreenStateLogic.CurrentScreen == "PRODUCT_HOME"
+			and _M2NavigationUILogic.CurrentScreen == "HOME" and not self.ScreenRoot.Enable
+		self.OpenButton.Entity.Enable = homeVisible
+		if self.ScreenRoot.Enable and (_M2UIScreenStateLogic.CurrentLayer ~= "MODAL" or _M2UIScreenStateLogic.CurrentScreen ~= "CHARACTER_META") then
+			self.ScreenRoot.Enable = false
+		end
+		if self.ScreenRoot.Enable then self:ConsumeResult() end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnEndPlay()
+		-- Disconnects every UI event handler when the world session ends.
+		if self.Handlers == nil then return end
+		self.OpenButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.open)
+		self.CloseButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.close)
+		self.PrevButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.previous)
+		self.NextButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.next)
+		self.RenameButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.rename)
+		self.HairButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.hair)
+		self.FaceButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.face)
+		self.OutfitButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.outfit)
+		self.SaveAppearanceButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.appearance)
+		self.InteractButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.interact)
+		self.CareerTabButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.career)
+		self.BondTabButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.bond)
+		self.HallTabButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.hall)
+		self.PersonalityKeepButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.personalityKeep)
+		self.PersonalityApplyButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.personalityApply)
+		self.InstructorCycleButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.instructorCycle)
+		self.InstructorConfirmButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.instructorConfirm)
+		self.InstantScoutButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.instantScout)
+	end
+
+end

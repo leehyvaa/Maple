@@ -1,46 +1,157 @@
 @Logic
 script M2ManualDungeonLogic extends Logic
 
-	property integer MaxAdvanceSteps = 32
+	property integer MaxAdvanceSteps = 500
 
-	property string RunRuleVersion = "m2-manual-dungeon-v1"
+	property string RunRuleVersion = "m2-manual-dungeon-v7-graph-environment-boss-session"
+
+	property integer GraphSchemaVersion = 6
 
 	@ExecSpace("ServerOnly")
 	method table GetCommandAllowList()
 		-- Returns the complete Phase 7 command vocabulary.
-		return { MOVE_PARTY = true, SCOUT_NODE = true, USE_NODE = true, REST = true, WAIT = true,
+		return { MOVE_PARTY = true, SCOUT_NODE = true, USE_NODE = true, SKIP_NODE = true, REST = true, WATCH_REST = true,
+			FULL_REST = true, AMBUSH_DEFEND = true, WAIT = true,
 			REMOVE_TRACE = true, ENCOUNTER_CHOICE = true, EVENT_CHOICE = true, EMERGENCY_ESCAPE = true,
-			OPEN_REST_PORTS = true, CLOSE_DUNGEON = true, RESOLVE_BOSS_TICK = true, RETIRE = true }
+			OPEN_REST_PORTS = true, USE_CENTRAL_GATE = true, CLOSE_DUNGEON = true, RESOLVE_BOSS_TICK = true, RETIRE = true,
+			MINIGAME_COMPLETE = true }
 	end
 
 	@ExecSpace("ServerOnly")
 	method table CreateRun(integer seed, table playerSnapshots)
-		-- Creates one player party and seven server-NPC parties with isolated state.
-		local startNodes = {}
-		local nodeData = _DataService:GetTable(_M2DungeonCatalogLogic.NodeDataSetName)
-		for row = 1, nodeData:GetRowCount() do
-			local slot = tonumber(nodeData:GetCell(row, "startSlot")) or 0
-			if slot > 0 then table.insert(startNodes, { slot = slot, nodeId = nodeData:GetCell(row, "nodeId") }) end
+		-- Compatibility entry point used by probes and auto exploration.
+		local defaultDungeon = _M2DungeonCatalogLogic:GetDungeon("DUN_LOW_FOREST")
+		local partyCount = defaultDungeon ~= nil and self:GetPartyCountForDungeon(defaultDungeon)
+			or math.max(2, math.min(8, _M2MasterDataRepositoryLogic:GetInteger("MANUAL_PARTY_COUNT")))
+		return self:CreateRunWithRivals(seed, playerSnapshots, self:BuildGeneratedRivalSnapshots(seed, partyCount - 1), partyCount)
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer GetPartyCountForDungeon(table dungeon)
+		-- The catalog owns the size contract so manual and automatic expeditions cannot diverge.
+		if dungeon ~= nil and dungeon.partyCount ~= nil then return math.max(4, math.min(8, dungeon.partyCount)) end
+		local nodeCount = dungeon ~= nil and (dungeon.nodeCount or 21) or 21
+		if nodeCount <= 13 then return 4 end
+		if nodeCount <= 18 then return 6 end
+		return math.max(2, math.min(8, _M2MasterDataRepositoryLogic:GetInteger("MANUAL_PARTY_COUNT")))
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildGeneratedRivalSnapshots(integer seed, integer count)
+		-- Builds public-snapshot-shaped generated squads so both rival sources share one immutable boundary.
+		local result = {}
+		for index = 1, math.max(0, math.min(7, count)) do
+			local combatants = self:BuildNpcSnapshots(seed, index + 1)
+			local power = 0
+			for _, snapshot in ipairs(combatants) do power += snapshot.power or 0 end
+			table.insert(result, { schemaVersion = 1, snapshotId = "generated:" .. tostring(seed) .. ":" .. tostring(index),
+				version = 1, createdAtUtcMs = 0, expiresAtUtcMs = 2147483647000,
+				squadName = "탐험 소대 " .. tostring(index + 1), profileCodeHash = "generated",
+				combatants = combatants, power = power, privateUserId = "", storageKey = "", sourceKind = "GENERATED" })
 		end
-		table.sort(startNodes, function(a, b) return a.slot < b.slot end)
+		return result
+	end
+
+	@ExecSpace("ServerOnly")
+	method table CreateRunWithRivals(integer seed, table playerSnapshots, table rivalSnapshots, integer requestedPartyCount)
+		-- Creates isolated RunPartyState objects from copied user-public and generated snapshots.
+		local graph = _M2DungeonCatalogLogic:GetGraphForPartyCount(requestedPartyCount)
+		local startNodes = graph.startOrder or {}
 		local parties = { schemaVersion = 1 }
 		local partyOrder = {}
-		local partyCount = _M2MasterDataRepositoryLogic:GetInteger("MANUAL_PARTY_COUNT")
+		local partyCount = math.max(2, math.min(math.min(8, #startNodes), requestedPartyCount))
+		local userRivalCount = 0
+		local generatedRivalCount = 0
 		for index = 1, partyCount do
-			local partyId = "P0" .. tostring(index)
-			local snapshots = index == 1 and playerSnapshots or self:BuildNpcSnapshots(seed, index)
-			local startNodeId = startNodes[index].nodeId
-			parties[partyId] = { partyId = partyId, ownerKind = index == 1 and "PLAYER" or "NPC", nodeId = startNodeId,
-				state = "ACTIVE", supply = 100, mobility = 100, knowledge = 0, trace = 0, detection = 0,
+			local partyId = "P" .. string.format("%02d", index)
+			local rival = index > 1 and rivalSnapshots[index - 1] or nil
+			local sourceKind = index == 1 and "PLAYER" or (rival ~= nil and (rival.sourceKind or "GENERATED") or "GENERATED")
+			local snapshots = index == 1 and playerSnapshots or (rival ~= nil and rival.combatants or self:BuildNpcSnapshots(seed, index))
+			snapshots = _M2AsyncSnapshotLogic:CopyValue(snapshots or {})
+			if sourceKind == "USER_SNAPSHOT" then userRivalCount += 1 elseif index > 1 then generatedRivalCount += 1 end
+			local startNodeId = startNodes[index]
+			local partyMobility = _M2DungeonExplorationRulesLogic:GetPartyMobility(snapshots, "")
+			parties[partyId] = { partyId = partyId, ownerKind = sourceKind, sourceKind = sourceKind,
+				displayName = index == 1 and "내 소대" or (rival ~= nil and (rival.squadName or "경쟁 소대") or "경쟁 소대"),
+				publicSnapshotId = rival ~= nil and (rival.snapshotId or "") or "", profileCodeHash = rival ~= nil and (rival.profileCodeHash or "") or "",
+				nodeId = startNodeId, lastNodeId = startNodeId,
+				state = "ACTIVE", supply = 100, maxSupply = 100, mobility = partyMobility, actionGauge = 100,
+				revealAdjacentLinkRisk = _M2DungeonExplorationRulesLogic:HasPartyExplorationFlag(
+					snapshots, "REVEAL_ADJACENT_LINK_RISK", "", "INFORMATION"),
+				hpPercent = 100, exhaustionCount = 0, exhaustionPenalty = { powerBp = 10000, healingBp = 10000 },
+				knowledge = 0, trace = 0, detection = 0,
 				allianceId = "", snapshots = snapshots, commandIndex = 0,
+				pendingActivity = { kind = "NONE" }, resourceScore = 0, resourceClears = 0, rareResourceCount = 0,
+				monsterKills = 0, rewardEligibleMonsterKills = 0, repeatMonsterKills = 0,
+				pendingEncounter = { kind = "NONE" }, deferredNodeFunction = false,
+				restSupplyClaimed = { schemaVersion = 1 }, portArrivalRested = { schemaVersion = 1 }, knownPortNodes = { schemaVersion = 1 },
+				trapChecks = { schemaVersion = 1 },
+				bossEngaged = false, bossContributionBp = 0, bossRewardEligible = false,
 				visited = { schemaVersion = 1, [startNodeId] = true },
 				discoveredNodeTypes = { schemaVersion = 1, [startNodeId] = "START" } }
 			table.insert(partyOrder, partyId)
 		end
-		return { schemaVersion = 1, runRuleVersion = self.RunRuleVersion, seed = seed, turn = 0,
+		return { schemaVersion = 1, graphSchemaVersion = self.GraphSchemaVersion, runRuleVersion = self.RunRuleVersion, seed = seed, turn = 0,
 			state = "ACTIVE", playerPartyId = "P01", parties = parties, partyOrder = partyOrder,
-			environment = { closureWarning = false, closedEdges = { schemaVersion = 1 }, collapseTurn = _M2MasterDataRepositoryLogic:GetInteger("MANUAL_COLLAPSE_TURN"), bossHp = _M2MasterDataRepositoryLogic:GetInteger("MANUAL_BOSS_HP") },
+			graph = graph,
+			matchSummary = { partyCount = partyCount, userRivalCount = userRivalCount, generatedRivalCount = generatedRivalCount },
+			resourceStages = { schemaVersion = 1 }, nodeStates = { schemaVersion = 1 }, traces = { schemaVersion = 1 }, alliances = { schemaVersion = 1 },
+			eventHistory = { schemaVersion = 1, consumed = { schemaVersion = 1 } },
+			dungeonId = "DUN_LOW_FOREST", dungeonTheme = "FOREST", dungeonGrade = "LOWER",
+			environment = { closureWarning = false, unstable = false, closedEdges = { schemaVersion = 1 },
+				collapseTurn = _M2MasterDataRepositoryLogic:GetInteger("MANUAL_COLLAPSE_TURN"),
+				bossHp = _M2MasterDataRepositoryLogic:GetInteger("MANUAL_BOSS_HP"), bossDefeated = false,
+				centralGateOpen = false, portOpenTurn = 20, portsUsed = { schemaVersion = 1 },
+				weeklyMutation = { id = "NONE", displayName = "변이 없음" },
+				gimmicks = _M2DungeonCatalogLogic:BuildEnvironmentDeclaration(_M2DungeonCatalogLogic:GetDungeon("DUN_LOW_FOREST")),
+				earthquakeState = { schemaVersion = 1, cycle = 0, overrides = { schemaVersion = 1 } },
+				fogState = { schemaVersion = 1, active = false }, obstacleStates = { schemaVersion = 1 },
+				hiddenBoss = { active = false, defeated = false, encounterState = "SEALED", nodeId = "", triggerNodes = { schemaVersion = 1 } },
+				collapseActive = false,
+				bossSession = { schemaVersion = 1, status = "IDLE", maxParties = 3, durationTicks = 10,
+					participants = { schemaVersion = 1 } } },
 			decisionTrace = { { turn = 0, partyId = "SYSTEM", command = "RUN_START", argument = "", stop = "NONE" } }, stopReason = "NONE" }
+	end
+
+	@ExecSpace("ServerOnly")
+	method void ConfigureDungeon(table run, string dungeonId, string themeId, string grade)
+		-- Freezes all dungeon-wide modifiers in the run so reconnects and auto/manual playback stay deterministic.
+		run.dungeonId = dungeonId or "DUN_LOW_FOREST"
+		run.dungeonTheme = themeId or "FOREST"
+		run.dungeonGrade = grade or "LOWER"
+		local dungeon = _M2DungeonCatalogLogic:GetDungeon(run.dungeonId)
+		local selectedGraph = _M2DungeonCatalogLogic:GetGraph(dungeon ~= nil and dungeon.nodeMapId or "GRAPH_21_STANDARD")
+		run.graph = _M2AsyncSnapshotLogic:CopyValue(selectedGraph)
+		run.environment.gimmicks = _M2DungeonCatalogLogic:BuildEnvironmentDeclaration(dungeon)
+		run.environment.earthquakeState = { schemaVersion = 1, cycle = 0, overrides = { schemaVersion = 1 } }
+		run.environment.fogState = { schemaVersion = 1, active = false }
+		run.environment.obstacleStates = { schemaVersion = 1 }
+		run.weeklySeed = run.weeklySeed or math.floor(DateTime.UtcNow.Elapsed / math.max(1, _M2MasterDataRepositoryLogic:GetInteger("SEASON_WEEK_MS")))
+		run.environment.portOpenTurn = _M2DungeonExplorationRulesLogic:GetPortOpenTurn(run.dungeonGrade)
+		run.environment.weeklyMutation = _M2DungeonExplorationRulesLogic:BuildWeeklyMutation(run.weeklySeed, run.dungeonId)
+		if run.environment.weeklyMutation.closureAccelerated == true then
+			run.environment.collapseTurn = math.max(10, run.environment.collapseTurn - 5)
+		end
+		for _, partyId in ipairs(run.partyOrder or {}) do
+			local party = run.parties[partyId]
+			party.mobility = _M2DungeonExplorationRulesLogic:GetPartyMobility(party.snapshots or {}, run.dungeonTheme)
+			local convenience = #(party.snapshots or {}) > 0 and (party.snapshots[1].dungeonConvenience or {}) or {}
+			local maxEntitlement = math.max(0, convenience.supplyMaxFlat or 0)
+			local startEntitlement = math.max(0, convenience.supplyStartFlat or 0)
+			party.maxSupply = _M2DungeonExplorationRulesLogic:GetStartingMaxSupply(
+				party.snapshots or {}, run.dungeonTheme, maxEntitlement)
+			local equipmentStart = _M2DungeonExplorationRulesLogic:GetPartyExplorationModifier(
+				party.snapshots or {}, "START_MAX_SUPPLY_FLAT", run.dungeonTheme, "")
+			local weeklyStart = (run.environment.weeklyMutation.startingSupply or 100)
+			party.supply = math.min(party.maxSupply, weeklyStart + math.floor(equipmentStart) + startEntitlement)
+			party.revealAdjacentLinkRisk = _M2DungeonExplorationRulesLogic:HasPartyExplorationFlag(
+				party.snapshots or {}, "REVEAL_ADJACENT_LINK_RISK", run.dungeonTheme, "INFORMATION")
+			party.visionRadius = self:GetPartyVisionRadius(run, party)
+		end
+		log("M2-MANUAL DUNGEON_CONFIG id=" .. tostring(run.dungeonId) .. " theme=" .. tostring(run.dungeonTheme)
+			.. " grade=" .. tostring(run.dungeonGrade) .. " portTurn=" .. tostring(run.environment.portOpenTurn)
+			.. " mutation=" .. tostring(run.environment.weeklyMutation.id)
+			.. " graph=" .. tostring(run.graph.graphId) .. " parties=" .. tostring(run.matchSummary.partyCount))
 	end
 
 	@ExecSpace("ServerOnly")
@@ -60,138 +171,1273 @@ script M2ManualDungeonLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table ApplyCommand(table run, string partyId, string command, string argument)
 		-- Validates and applies one command to exactly one RunPartyState.
+		self:EnsureGraphSchema(run)
 		if self:GetCommandAllowList()[command] ~= true then return self:Failure("COMMAND_NOT_ALLOWED", run) end
 		local party = run.parties[partyId]
 		if party == nil then return self:Failure("PARTY_NOT_FOUND", run) end
 		if party.state ~= "ACTIVE" then return self:Failure("PARTY_STATE_INVALID", run) end
-		self:EnsureDiscoveredNodeTypes(party)
-		party.commandIndex += 1
-		run.turn += 1
+		if party.bossEngaged == true and command ~= "RESOLVE_BOSS_TICK" then return self:Failure("BOSS_SESSION_ACTIVE", run) end
+		self:EnsureDiscoveredNodeTypes(party, run)
+		local currentNode = self:GetNodeForRun(run, party.nodeId)
+		if party.pendingEncounter ~= nil and party.pendingEncounter.kind == "SQUAD" and command ~= "ENCOUNTER_CHOICE" then
+			return self:Failure("ENCOUNTER_CHOICE_REQUIRED", run)
+		end
+		if party.pendingActivity ~= nil and party.pendingActivity.kind == "FARMING" and command ~= "MINIGAME_COMPLETE" then
+			return self:Failure("MINIGAME_REQUIRED", run)
+		end
+		if party.pendingActivity ~= nil and party.pendingActivity.kind == "EVENT" and command ~= "EVENT_CHOICE" then
+			return self:Failure("EVENT_CHOICE_REQUIRED", run)
+		end
+		if command == "REST" and (currentNode == nil or (currentNode.nodeType ~= "REST" and currentNode.nodeType ~= "PORT")) then
+			return self:Failure("REST_NODE_REQUIRED", run)
+		end
+		if command == "OPEN_REST_PORTS" then
+			if currentNode == nil or currentNode.nodeType ~= "PORT" then return self:Failure("PORT_REQUIRED", run) end
+			if run.turn < (run.environment.portOpenTurn or 20) then return self:Failure("PORT_NOT_OPEN_YET", run) end
+			if run.environment.portsUsed[party.nodeId] == true then return self:Failure("PORT_ALREADY_USED", run) end
+		end
+		if command == "EMERGENCY_ESCAPE" then
+			if currentNode == nil or currentNode.nodeType ~= "PORT" then return self:Failure("CLOSED_PORT_REQUIRED", run) end
+			if run.environment.portsUsed[party.nodeId] ~= true then return self:Failure("PORT_STILL_AVAILABLE", run) end
+		end
+		if command == "USE_CENTRAL_GATE" then
+			if party.nodeId ~= "N21" or run.environment.centralGateOpen ~= true then return self:Failure("CENTRAL_GATE_CLOSED", run) end
+		end
+		if command == "RESOLVE_BOSS_TICK" and (party.nodeId ~= "N21" or party.bossEngaged ~= true) then return self:Failure("BOSS_SESSION_REQUIRED", run) end
+		if command == "MOVE_PARTY" then
+			if not self:AreAdjacentForRun(run, party.nodeId, argument) then return self:Failure("EDGE_NOT_ALLOWED", run) end
+			if self:IsEdgeClosed(run, party.nodeId, argument) then return self:Failure("EDGE_CLOSED", run) end
+		end
+		local consumesTurn = command ~= "MINIGAME_COMPLETE" and command ~= "EVENT_CHOICE"
+			and command ~= "ENCOUNTER_CHOICE" and command ~= "OPEN_REST_PORTS" and command ~= "USE_CENTRAL_GATE"
+			and command ~= "SKIP_NODE"
+		if consumesTurn then
+			self:PrepareActionGauge(run, party)
+			party.actionGauge = math.max(0, (party.actionGauge or 100) - 100)
+			party.commandIndex += 1
+			run.turn += 1
+		end
 		local stop = "NONE"
 		if command == "MOVE_PARTY" then
-			if not _M2DungeonCatalogLogic:AreAdjacent(party.nodeId, argument) then return self:Failure("EDGE_NOT_ALLOWED", run) end
-			if self:IsEdgeClosed(run, party.nodeId, argument) then return self:Failure("EDGE_CLOSED", run) end
-			party.mobility = math.max(0, party.mobility - 5)
-			party.trace = math.min(100, party.trace + 3)
-			party.nodeId = argument
-			party.visited[argument] = true
-			local arrivedNode = _M2DungeonCatalogLogic.NodesById[argument]
-			party.discoveredNodeTypes[argument] = arrivedNode ~= nil and arrivedNode.nodeType or "UNKNOWN"
-			stop = self:HandleNode(run, party)
+			party.deferredNodeFunction = false
+			party.deferredNodeId = ""
+			local requestedNodeId = argument
+			local destinationNodeId = self:ResolveMoveDestination(run, party, requestedNodeId)
+			local nodeCapacity = destinationNodeId == "N21"
+				and (run.environment.bossDefeated == true and 8 or 3) or 2
+			if self:CountActivePartiesAtNode(run, destinationNodeId, party.partyId) >= nodeCapacity then
+				-- Sequential simulation uses the global gauge ordering as the documented same-tick tie breaker.
+				party.supply = math.max(0, party.supply - 5)
+				party.trace = math.min(100, party.trace + 1)
+				party.lastCongestedNodeId = destinationNodeId
+				party.lastMoveRequestedNodeId = requestedNodeId
+				party.lastMoveActualNodeId = party.nodeId
+				stop = destinationNodeId == "N21" and "BOSS_NODE_CONGESTED" or "NODE_CONGESTED"
+				log("M2-MANUAL NODE_CONGESTED party=" .. party.partyId .. " target=" .. destinationNodeId
+					.. " capacity=" .. tostring(nodeCapacity))
+			else
+				local remainingTurns = math.max(0, (run.environment.collapseTurn or 0) - run.turn)
+				local moveCost = _M2DungeonExplorationRulesLogic:GetMoveSupplyCost(party.snapshots or {}, run.dungeonTheme or "", remainingTurns)
+				party.supply = math.max(0, party.supply - moveCost)
+				party.trace = math.min(100, party.trace + 3)
+				party.lastNodeId = party.nodeId
+				party.nodeId = destinationNodeId
+				party.lastMoveRequestedNodeId = requestedNodeId
+				party.lastMoveActualNodeId = destinationNodeId
+				party.visited[destinationNodeId] = true
+				local arrivedNode = self:GetNodeForRun(run, destinationNodeId)
+				party.discoveredNodeTypes[destinationNodeId] = arrivedNode ~= nil and arrivedNode.nodeType or "UNKNOWN"
+				self:RecordPartyTrace(run, party, "MOVE")
+				if run.environment.collapseActive == true then self:RecordCollapseMove(run, party, requestedNodeId, destinationNodeId) end
+				local other = self:FindOtherPartyAtNode(run, party)
+				if other ~= nil then
+					-- A squad collision always precedes the destination node function. Boss nodes are exempt.
+					party.deferredNodeFunction = true
+					party.deferredNodeId = party.nodeId
+					if party.partyId == run.playerPartyId then
+						stop = self:PrepareSquadEncounter(run, party, other, "NODE_DEFERRED")
+					elseif other.partyId == run.playerPartyId then
+						stop = self:PrepareSquadEncounter(run, other, party, "NONE")
+					else
+						stop = "NPC_SQUAD_COLLISION"
+					end
+				else
+					stop = self:HandleNode(run, party)
+				end
+			end
 		elseif command == "SCOUT_NODE" then
 			party.knowledge = math.min(100, party.knowledge + 8)
-			party.supply = math.max(0, party.supply - 3)
+			self:ScoutNearby(run, party)
 		elseif command == "USE_NODE" then
+			party.deferredNodeFunction = false
+			party.deferredNodeId = ""
 			stop = self:HandleNode(run, party)
+		elseif command == "SKIP_NODE" then
+			party.deferredNodeFunction = false
+			party.deferredNodeId = ""
+			stop = "NODE_SKIPPED"
 		elseif command == "REST" then
-			if _M2DungeonCatalogLogic.NodesById[party.nodeId].nodeType ~= "REST" then return self:Failure("REST_NODE_REQUIRED", run) end
-			party.supply = math.min(100, party.supply + 18)
-			party.trace = math.max(0, party.trace - 12)
+			self:ApplyRest(run, party, "REST_NODE")
+			stop = "USER_CHOICE"
+		elseif command == "WATCH_REST" then
+			self:ApplyRest(run, party, "WATCH")
+		elseif command == "FULL_REST" then
+			self:ApplyRest(run, party, "FULL")
+		elseif command == "AMBUSH_DEFEND" then
+			party.defensePrepared = true
 		elseif command == "WAIT" then
 			party.trace = math.max(0, party.trace - 2)
 		elseif command == "REMOVE_TRACE" then
-			if party.supply < 5 then return self:Failure("SUPPLY_LOW", run) end
-			party.supply -= 5
+			self:ReduceOwnTrace(run, party, 3)
 			party.trace = math.max(0, party.trace - 15)
 		elseif command == "ENCOUNTER_CHOICE" then
 			stop = self:ResolveEncounterChoice(run, party, argument)
 		elseif command == "EVENT_CHOICE" then
-			party.knowledge = math.min(100, party.knowledge + (argument == "INVESTIGATE" and 12 or 4))
-			party.trace = math.min(100, party.trace + (argument == "INVESTIGATE" and 6 or 0))
+			local eventResult = self:ResolveEventActivity(run, party, argument)
+			if not eventResult.ok then return self:Failure(eventResult.code, run) end
+			stop = eventResult.stopReason or "NONE"
+		elseif command == "MINIGAME_COMPLETE" then
+			local miniResult = self:ResolveMiniGameActivity(run, party, argument)
+			if not miniResult.ok then return self:Failure(miniResult.code, run) end
+			if miniResult.continueMiniGame then stop = "MINIGAME" end
 		elseif command == "EMERGENCY_ESCAPE" then
 			party.state = "FINISHED_ESCAPE"
+			party.retainedRewardBp = 5000
+			party.injuryCause = "EMERGENCY_ESCAPE"
 			stop = "SETTLEMENT"
 		elseif command == "OPEN_REST_PORTS" then
-			if _M2DungeonCatalogLogic.NodesById[party.nodeId].nodeType ~= "PORT" then return self:Failure("PORT_REQUIRED", run) end
+			run.environment.portsUsed[party.nodeId] = true
 			party.state = "FINISHED_PORT"
+			party.retainedRewardBp = 10000
+			stop = "SETTLEMENT"
+		elseif command == "USE_CENTRAL_GATE" then
+			party.state = "FINISHED_CENTRAL_GATE"
+			party.retainedRewardBp = 10000
 			stop = "SETTLEMENT"
 		elseif command == "CLOSE_DUNGEON" then
 			run.environment.closureWarning = true
 			self:CloseDeterministicEdge(run)
 		elseif command == "RESOLVE_BOSS_TICK" then
-			run.environment.bossHp = math.max(0, run.environment.bossHp - math.max(_M2MasterDataRepositoryLogic:GetInteger("MANUAL_BOSS_MIN_DAMAGE"), math.floor(self:PartyPower(party) / 3)))
-			if run.environment.bossHp == 0 then party.state = "FINISHED_BOSS" stop = "SETTLEMENT" end
+			stop = "BOSS_SESSION_WAITING"
 		elseif command == "RETIRE" then
 			party.state = "RETIRED"
 			stop = "SETTLEMENT"
 		end
+		if consumesTurn then
+			if command ~= "REST" and command ~= "WATCH_REST" and command ~= "FULL_REST" then
+				_M2DungeonExplorationRulesLogic:ApplyThemeAction(party, run.dungeonTheme or "", command)
+			end
+			self:ApplyExhaustionIfNeeded(run, party)
+			self:UpdateAlliances(run, party.partyId)
+		end
 		self:UpdateEnvironment(run)
-		if run.state == "TIMEOUT" then stop = "SETTLEMENT" end
+		if string.sub(party.state or "", 1, 8) == "FINISHED" then stop = "SETTLEMENT" end
+		if run.state == "TIMEOUT" or party.state == "FORCED_RETIRED" then stop = "SETTLEMENT" end
 		self:AppendTrace(run, partyId, command, argument, stop)
 		run.stopReason = stop
 		return { ok = true, code = "OK", run = run, stopReason = stop }
 	end
 
 	@ExecSpace("ServerOnly")
-	method void EnsureDiscoveredNodeTypes(table party)
+	method void PrepareActionGauge(table run, table actingParty)
+		-- Fast-forwards deterministic dungeon ticks until the chosen party owns one action.
+		if run.elapsedTicks == nil then run.elapsedTicks = 0 end
+		if actingParty.actionGauge == nil then actingParty.actionGauge = 100 end
+		local guard = 0
+		while actingParty.actionGauge < 100 and guard < 64 do
+			guard += 1
+			run.elapsedTicks += 1
+			for _, gaugePartyId in ipairs(run.partyOrder or {}) do
+				local gaugeParty = run.parties[gaugePartyId]
+				if gaugeParty ~= nil and gaugeParty.state == "ACTIVE" then
+					gaugeParty.actionGauge = math.min(299, (gaugeParty.actionGauge or 0) + (gaugeParty.mobility or 8))
+				end
+			end
+		end
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer GetBestSense(table party)
+		local bestSense = 0
+		for _, snapshot in ipairs(_M2PersonalityPolicyLogic:BuildPartyAdjustedSnapshots(party.snapshots or {})) do
+			local stats = snapshot.stats or {}
+			bestSense = math.max(bestSense, stats.sense or 0)
+		end
+		return bestSense
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GetNodeForRun(table run, string nodeId)
+		if run ~= nil and run.frozenNodeLayout ~= nil and run.frozenNodeLayout[nodeId] ~= nil then
+			return run.frozenNodeLayout[nodeId]
+		end
+		return _M2DungeonCatalogLogic.NodesById[nodeId]
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GetEncounterForRun(table run, string encounterId)
+		if run ~= nil and run.frozenEncounterLayout ~= nil and run.frozenEncounterLayout[encounterId] ~= nil then
+			return run.frozenEncounterLayout[encounterId]
+		end
+		return _M2DungeonCatalogLogic.EncountersById[encounterId]
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GetRunNeighbors(table run, string nodeId)
+		if run ~= nil and run.graph ~= nil and run.graph.adjacency ~= nil then return run.graph.adjacency[nodeId] or {} end
+		return _M2DungeonCatalogLogic.Adjacency[nodeId] or {}
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean AreAdjacentForRun(table run, string fromNodeId, string toNodeId)
+		for _, candidate in ipairs(self:GetRunNeighbors(run, fromNodeId)) do if candidate == toNodeId then return true end end
+		return false
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer GetPartyVisionRadius(table run, table party)
+		local declaration = run ~= nil and run.environment ~= nil and run.environment.gimmicks ~= nil
+			and run.environment.gimmicks.fog or nil
+		local baseRadius = declaration ~= nil and (declaration.baseVisionRadius or 2)
+			or _M2DungeonExplorationRulesLogic:GetPortSenseRadius(party.snapshots or {})
+		if declaration == nil or declaration.enabled ~= true or run.turn < (declaration.activationTurn or 0) then return baseRadius end
+		local senseCounter = math.floor(self:GetBestSense(party) / math.max(1, declaration.senseStep or 8))
+		local scoutingCounter = math.floor(_M2DungeonExplorationRulesLogic:GetPartyExplorationModifier(
+			party.snapshots or {}, "VISION_RADIUS_FLAT", run.dungeonTheme or "", "INFORMATION"))
+		return math.max(1, baseRadius - (declaration.penaltyRadius or 1) + senseCounter + scoutingCounter)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void RecordPartyTrace(table run, table party, string action)
+		if run.traces == nil then run.traces = { schemaVersion = 1 } end
+		local duration = _M2DungeonExplorationRulesLogic:GetTraceDurationForTheme(party.snapshots or {}, action,
+			party.supply <= 0, run.dungeonTheme or "")
+		if run.traces[party.nodeId] == nil then run.traces[party.nodeId] = {} end
+		table.insert(run.traces[party.nodeId], { partyId = party.partyId, fromNodeId = party.lastNodeId,
+			toNodeId = party.nodeId, createdTurn = run.turn, expiresTurn = run.turn + duration,
+			hiderSense = self:GetBestSense(party), action = action })
+	end
+
+	@ExecSpace("ServerOnly")
+	method void ReduceOwnTrace(table run, table party, integer turns)
+		for _, nodeTraces in pairs(run.traces or {}) do
+			if type(nodeTraces) == "table" then
+				for _, trace in ipairs(nodeTraces) do
+					if trace.partyId == party.partyId then trace.expiresTurn = math.max(run.turn, (trace.expiresTurn or run.turn) - turns) end
+				end
+			end
+		end
+	end
+
+	@ExecSpace("ServerOnly")
+	method void ScoutNearby(table run, table party)
+		local radius = self:GetPartyVisionRadius(run, party)
+		party.visionRadius = radius
+		local queue = { { nodeId = party.nodeId, distance = 0 } }
+		local seen = { [party.nodeId] = true }
+		local cursor = 1
+		while cursor <= #queue do
+			local item = queue[cursor]
+			local node = self:GetNodeForRun(run, item.nodeId)
+			if node ~= nil then
+				party.discoveredNodeTypes[item.nodeId] = node.nodeType or "UNKNOWN"
+				if node.nodeType == "PORT" then party.knownPortNodes[item.nodeId] = true end
+			end
+			if item.distance < radius then
+				for _, neighbor in ipairs(self:GetRunNeighbors(run, item.nodeId)) do
+					if seen[neighbor] ~= true then
+						seen[neighbor] = true
+						table.insert(queue, { nodeId = neighbor, distance = item.distance + 1 })
+					end
+				end
+			end
+			cursor += 1
+		end
+		local traces = run.traces ~= nil and run.traces[party.nodeId] or nil
+		if traces ~= nil then
+			for _, trace in ipairs(traces) do
+				if trace.partyId ~= party.partyId and (trace.expiresTurn or 0) > run.turn then
+					local tier = _M2DungeonExplorationRulesLogic:GetTraceIntelTierForParty(party.snapshots or {},
+						self:GetBestSense(party), trace.hiderSense or 0)
+					local personalityBonusBp = _M2PersonalityPolicyLogic:GetDungeonPartyModifiers(
+						party.snapshots or {}).traceCheckBonusBp or 0
+					local roll = _M2DungeonExplorationRulesLogic:HashDeterministic(run.seed + run.turn * 137,
+						"CAUTIOUS_TRACE:" .. tostring(party.partyId) .. ":" .. tostring(trace.partyId)) % 10000
+					local personalityBoosted = roll < personalityBonusBp
+					if personalityBoosted then tier = _M2PersonalityPolicyLogic:UpgradeTraceIntelTier(tier) end
+					party.lastTraceIntel = { partyId = trace.partyId, tier = tier, fromNodeId = trace.fromNodeId,
+						toNodeId = trace.toNodeId, age = run.turn - (trace.createdTurn or run.turn),
+						personalityBonusBp = personalityBonusBp, personalityBoosted = personalityBoosted }
+				end
+			end
+		end
+	end
+
+	@ExecSpace("ServerOnly")
+	method void ApplyRest(table run, table party, string restKind)
+		local restMode = restKind == "WATCH" and "WATCH_REST" or (restKind == "FULL" and "FULL_REST" or "REST_NODE")
+		local healingBp = _M2DungeonExplorationRulesLogic:GetThemeRestHealingBp(run.dungeonTheme or "", restMode)
+		if run.environment.weeklyMutation ~= nil and run.environment.weeklyMutation.restHealingReduced == true then
+			healingBp = math.floor(healingBp * 70 / 100)
+		end
+		local exhaustionHealingBp = party.exhaustionPenalty ~= nil and (party.exhaustionPenalty.healingBp or 10000) or 10000
+		local appliedBp = math.floor(healingBp * exhaustionHealingBp / 10000)
+		_M2DungeonExplorationRulesLogic:ApplyPartyHpDeltaBp(party, appliedBp)
+		if restKind == "REST_NODE" then
+			if party.restSupplyClaimed[party.nodeId] ~= true then
+				party.supply = math.min(party.maxSupply or 100, party.supply + 40)
+				party.restSupplyClaimed[party.nodeId] = true
+			end
+			party.trace = math.max(0, party.trace - 12)
+		elseif restKind == "WATCH" then
+			party.ambushBonusBp = _M2DungeonExplorationRulesLogic:GetThemeAmbushBonusBp(run.dungeonTheme or "", true, false)
+		else
+			party.ambushBonusBp = _M2DungeonExplorationRulesLogic:GetThemeAmbushBonusBp(run.dungeonTheme or "", false, false)
+		end
+	end
+
+	@ExecSpace("ServerOnly")
+	method void ApplyExhaustionIfNeeded(table run, table party)
+		party.exhaustionPenalty = _M2DungeonExplorationRulesLogic:ApplyExhaustionAction(party)
+		if party.supply > 0 then return end
+		if party.exhaustionCount >= 2 then party.exhaustionInjuryPending = true end
+		if party.exhaustionCount >= 4 then
+			party.state = "FORCED_RETIRED"
+			party.retainedRewardBp = 5000
+			party.injuryCause = "SUPPLY_EXHAUSTION"
+			run.stopReason = "SETTLEMENT"
+		end
+		log("M2-MANUAL EXHAUSTION party=" .. party.partyId .. " count=" .. tostring(party.exhaustionCount)
+			.. " powerBp=" .. tostring(party.exhaustionPenalty.powerBp))
+	end
+
+	@ExecSpace("ServerOnly")
+	method void EnsureGraphSchema(table run)
+		-- Migrates saved manual runs to the canonical radial graph without resetting progress.
+		local migrated = run.graphSchemaVersion ~= self.GraphSchemaVersion
+		run.graphSchemaVersion = self.GraphSchemaVersion
+		run.runRuleVersion = self.RunRuleVersion
+		if run.resourceStages == nil then run.resourceStages = { schemaVersion = 1 } end
+		if run.nodeStates == nil then run.nodeStates = { schemaVersion = 1 } end
+		if run.traces == nil then run.traces = { schemaVersion = 1 } end
+		if run.alliances == nil then run.alliances = { schemaVersion = 1 } end
+		if run.eventHistory == nil then run.eventHistory = { schemaVersion = 1, consumed = { schemaVersion = 1 } } end
+		if run.eventHistory.consumed == nil then run.eventHistory.consumed = { schemaVersion = 1 } end
+		if run.eventHistory.rows == nil then
+			local migratedEventRows = {}
+			for _, eventRow in ipairs(run.eventHistory) do table.insert(migratedEventRows, eventRow) end
+			if #migratedEventRows > 0 then run.eventHistory.rows = migratedEventRows end
+		elseif #run.eventHistory.rows == 0 then
+			run.eventHistory.rows = nil
+		end
+		if run.dungeonTheme == nil then run.dungeonTheme = "FOREST" end
+		if run.dungeonGrade == nil then run.dungeonGrade = "LOWER" end
+		if run.graph == nil or run.graph.adjacency == nil then
+			run.graph = _M2DungeonCatalogLogic:GetGraphForPartyCount(#(run.partyOrder or {}))
+		end
+		if run.environment == nil then run.environment = {} end
+		if run.environment.closedEdges == nil then run.environment.closedEdges = { schemaVersion = 1 } end
+		if run.environment.portsUsed == nil then run.environment.portsUsed = { schemaVersion = 1 } end
+		if run.environment.collapseTurn == nil then run.environment.collapseTurn = _M2MasterDataRepositoryLogic:GetInteger("MANUAL_COLLAPSE_TURN") end
+		if run.environment.bossHp == nil then run.environment.bossHp = _M2MasterDataRepositoryLogic:GetInteger("MANUAL_BOSS_HP") end
+		if run.environment.closureWarning == nil then run.environment.closureWarning = false end
+		if run.environment.unstable == nil then run.environment.unstable = false end
+		if run.environment.portOpenTurn == nil then run.environment.portOpenTurn = _M2DungeonExplorationRulesLogic:GetPortOpenTurn(run.dungeonGrade) end
+		if run.environment.bossDefeated == nil then run.environment.bossDefeated = false end
+		if run.environment.centralGateOpen == nil then run.environment.centralGateOpen = run.environment.bossDefeated == true end
+		if run.weeklySeed == nil then run.weeklySeed = math.floor(DateTime.UtcNow.Elapsed / math.max(1, _M2MasterDataRepositoryLogic:GetInteger("SEASON_WEEK_MS"))) end
+		if run.environment.weeklyMutation == nil then run.environment.weeklyMutation = _M2DungeonExplorationRulesLogic:BuildWeeklyMutation(run.weeklySeed, run.dungeonId or "DUN_LOW_FOREST") end
+		if run.environment.hiddenBoss == nil then run.environment.hiddenBoss = { active = false, defeated = false, encounterState = "SEALED", nodeId = "", triggerNodes = { schemaVersion = 1 } } end
+		if run.environment.hiddenBoss.triggerNodes == nil then run.environment.hiddenBoss.triggerNodes = { schemaVersion = 1 } end
+		run.environment.hiddenBoss.encounterState = run.environment.hiddenBoss.encounterState
+			or (run.environment.hiddenBoss.defeated == true and "DEFEATED" or (run.environment.hiddenBoss.active == true and "AWAKENED" or "SEALED"))
+		if run.environment.hiddenBoss.nodeId == nil then run.environment.hiddenBoss.nodeId = "" end
+		if run.environment.collapseActive == nil then run.environment.collapseActive = run.environment.suddenCollapseTriggered == true end
+		if run.environment.collapseHistory ~= nil then
+			local migratedCollapseHistory = {}
+			for _, collapseRow in ipairs(run.environment.collapseHistory or {}) do table.insert(migratedCollapseHistory, collapseRow) end
+			run.environment.collapseHistory = #migratedCollapseHistory > 0 and migratedCollapseHistory or nil
+		end
+		if run.environment.cooperationTrace ~= nil then
+			local migratedCooperationTrace = {}
+			for _, cooperationRow in ipairs(run.environment.cooperationTrace or {}) do table.insert(migratedCooperationTrace, cooperationRow) end
+			run.environment.cooperationTrace = #migratedCooperationTrace > 0 and migratedCooperationTrace or nil
+		end
+		if run.environment.gimmicks == nil then
+			run.environment.gimmicks = _M2DungeonCatalogLogic:BuildEnvironmentDeclaration(
+				_M2DungeonCatalogLogic:GetDungeon(run.dungeonId or "DUN_LOW_FOREST"))
+		end
+		if run.environment.earthquakeState == nil then
+			run.environment.earthquakeState = { schemaVersion = 1, cycle = 0, overrides = { schemaVersion = 1 } }
+		end
+		if run.environment.earthquakeState.overrides == nil then run.environment.earthquakeState.overrides = { schemaVersion = 1 } end
+		if run.environment.fogState == nil then run.environment.fogState = { schemaVersion = 1, active = false } end
+		if run.environment.obstacleStates == nil then run.environment.obstacleStates = { schemaVersion = 1 } end
+		if run.environment.bossSession == nil then
+			run.environment.bossSession = { schemaVersion = 1, status = "IDLE", maxParties = 3, durationTicks = 10,
+				participants = { schemaVersion = 1 } }
+		end
+		if run.environment.bossSession.participants == nil then run.environment.bossSession.participants = { schemaVersion = 1 } end
+		if run.environment.bossSession.participantOrder ~= nil then
+			local migratedParticipantOrder = {}
+			for _, participantId in ipairs(run.environment.bossSession.participantOrder or {}) do table.insert(migratedParticipantOrder, participantId) end
+			run.environment.bossSession.participantOrder = #migratedParticipantOrder > 0 and migratedParticipantOrder or nil
+		end
+		for _, partyId in ipairs(run.partyOrder or {}) do
+			local party = run.parties[partyId]
+			if party.pendingActivity == nil then party.pendingActivity = { kind = "NONE" } end
+			if party.pendingEncounter == nil then party.pendingEncounter = { kind = "NONE" } end
+			party.lastNodeId = party.lastNodeId or party.nodeId
+			party.mobility = _M2DungeonExplorationRulesLogic:GetPartyMobility(party.snapshots or {}, run.dungeonTheme)
+			party.actionGauge = party.actionGauge or 100
+			party.hpPercent = party.hpPercent or 100
+			party.exhaustionCount = party.exhaustionCount or 0
+			party.exhaustionPenalty = party.exhaustionPenalty or _M2DungeonExplorationRulesLogic:GetExhaustionPenalty(party.exhaustionCount)
+			if party.deferredNodeFunction == nil then party.deferredNodeFunction = false end
+			party.restSupplyClaimed = party.restSupplyClaimed or { schemaVersion = 1 }
+			party.portArrivalRested = party.portArrivalRested or { schemaVersion = 1 }
+			party.knownPortNodes = party.knownPortNodes or { schemaVersion = 1 }
+			party.trapChecks = party.trapChecks or { schemaVersion = 1 }
+			party.resourceScore = party.resourceScore or 0
+			party.resourceClears = party.resourceClears or 0
+			party.rareResourceCount = party.rareResourceCount or 0
+			party.monsterKills = party.monsterKills or 0
+			if party.rewardEligibleMonsterKills == nil then party.rewardEligibleMonsterKills = party.monsterKills end
+			party.repeatMonsterKills = party.repeatMonsterKills or 0
+			if party.monsterRewardLedger ~= nil then
+				local migratedLedger = {}
+				for _, ledgerRow in ipairs(party.monsterRewardLedger or {}) do table.insert(migratedLedger, ledgerRow) end
+				party.monsterRewardLedger = #migratedLedger > 0 and migratedLedger or nil
+			end
+			party.memberHpBp = party.memberHpBp or { schemaVersion = 1 }
+			if party.bossEngaged == nil then party.bossEngaged = false end
+			party.bossContributionBp = party.bossContributionBp or 0
+			if party.bossRewardEligible == nil then party.bossRewardEligible = false end
+			party.visionRadius = self:GetPartyVisionRadius(run, party)
+			for _, snapshot in ipairs(party.snapshots or {}) do
+				if snapshot.characterId ~= nil and snapshot.characterId ~= "" and party.memberHpBp[snapshot.characterId] == nil then
+					party.memberHpBp[snapshot.characterId] = 10000
+				end
+			end
+			self:EnsureDiscoveredNodeTypes(party, run)
+			for nodeId, wasVisited in pairs(party.visited or {}) do
+				if nodeId ~= "schemaVersion" and wasVisited == true then
+					local node = self:GetNodeForRun(run, nodeId)
+					party.discoveredNodeTypes[nodeId] = node ~= nil and node.nodeType or "UNKNOWN"
+				end
+			end
+		end
+		if migrated then log("M2-MANUAL GRAPH_MIGRATED version=" .. tostring(self.GraphSchemaVersion)) end
+	end
+
+	@ExecSpace("ServerOnly")
+	method void EnsureDiscoveredNodeTypes(table party, table run)
 		-- Backfills old saved runs and keeps visited-node memory explicit in the save payload.
 		if party.visited == nil then party.visited = { schemaVersion = 1 } end
 		if party.discoveredNodeTypes == nil then party.discoveredNodeTypes = { schemaVersion = 1 } end
 		for nodeId, wasVisited in pairs(party.visited) do
 			if nodeId ~= "schemaVersion" and wasVisited == true and party.discoveredNodeTypes[nodeId] == nil then
-				local node = _M2DungeonCatalogLogic.NodesById[nodeId]
+				local node = self:GetNodeForRun(run, nodeId)
 				party.discoveredNodeTypes[nodeId] = node ~= nil and node.nodeType or "UNKNOWN"
 			end
 		end
 	end
 
 	@ExecSpace("ServerOnly")
+	method table GetObstacleDefinition(table run, string nodeId)
+		local gimmicks = run.environment ~= nil and run.environment.gimmicks or nil
+		for _, definition in ipairs(gimmicks ~= nil and (gimmicks.obstacles or {}) or {}) do
+			if definition.nodeId == nodeId then return definition end
+		end
+		return nil
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer GetObstacleStat(table party, string kind)
+		local best = 0
+		local statName = kind == "PHYSICAL_OBSTACLE" and "str" or "int"
+		for _, snapshot in ipairs(_M2PersonalityPolicyLogic:BuildPartyAdjustedSnapshots(party.snapshots or {})) do
+			best = math.max(best, snapshot.stats ~= nil and (snapshot.stats[statName] or 0) or 0)
+		end
+		return best
+	end
+
+	@ExecSpace("ServerOnly")
+	method string ResolveObstacleGate(table run, table party, string nodeId)
+		-- Failed retries are persisted per party/node; returning through USE_NODE costs a fresh action.
+		local definition = self:GetObstacleDefinition(run, nodeId)
+		if definition == nil then return "" end
+		if run.environment.obstacleStates == nil then run.environment.obstacleStates = { schemaVersion = 1 } end
+		local key = party.partyId .. ":" .. nodeId
+		local state = run.environment.obstacleStates[key]
+		if state ~= nil and state.cleared == true then return "" end
+		state = state or { schemaVersion = 1, attempts = 0, cleared = false }
+		state.attempts += 1
+		local stat = self:GetObstacleStat(party, definition.kind or "PHYSICAL_OBSTACLE")
+		local check = _M2DungeonExplorationRulesLogic:ResolveExplorationCheck(run.seed, run.turn,
+			"OBSTACLE:" .. nodeId .. ":" .. party.partyId .. ":" .. tostring(state.attempts), stat,
+			run.dungeonGrade or "LOWER", "NORMAL", run.dungeonTheme or "FOREST", 0)
+		state.lastCheck = check
+		state.lastTurn = run.turn
+		if check.success == true then
+			state.cleared = true
+			party.deferredNodeFunction = false
+			party.lastObstacle = { nodeId = nodeId, kind = definition.kind, result = "CLEARED", attempts = state.attempts }
+			run.environment.obstacleStates[key] = state
+			log("M2-GDD10 OBSTACLE_CLEARED party=" .. party.partyId .. " node=" .. nodeId
+				.. " kind=" .. tostring(definition.kind) .. " attempts=" .. tostring(state.attempts))
+			return ""
+		end
+		_M2DungeonExplorationRulesLogic:ApplyPartyHpDeltaBp(party, 0 - math.max(0, definition.failureDamageBp or 0))
+		state.rewardPenaltyBp = math.min(9000, (state.rewardPenaltyBp or 0) + math.max(0, definition.rewardPenaltyBp or 0))
+		party.deferredNodeFunction = definition.retryAllowed == true
+		party.deferredNodeId = nodeId
+		party.lastObstacle = { nodeId = nodeId, kind = definition.kind, result = "FAILED", attempts = state.attempts,
+			retryConsumesAction = definition.retryAllowed == true }
+		run.environment.obstacleStates[key] = state
+		log("M2-GDD10 OBSTACLE_CHECK result=RETRY_REQUIRED party=" .. party.partyId .. " node=" .. nodeId
+			.. " kind=" .. tostring(definition.kind) .. " retryAction=" .. tostring(definition.retryAllowed == true)
+			.. " severity=INFO")
+		return "OBSTACLE_FAILED"
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer GetObstacleRewardPenaltyBp(table run, table party, string nodeId)
+		local states = run.environment ~= nil and run.environment.obstacleStates or nil
+		local state = states ~= nil and states[party.partyId .. ":" .. nodeId] or nil
+		return state ~= nil and math.max(0, math.min(9000, state.rewardPenaltyBp or 0)) or 0
+	end
+
+	@ExecSpace("ServerOnly")
 	method string HandleNode(table run, table party)
 		-- Dispatches a node to one explicit handler kind.
-		local node = _M2DungeonCatalogLogic.NodesById[party.nodeId]
+		local node = self:GetNodeForRun(run, party.nodeId)
 		if node == nil or node.encounterId == nil or node.encounterId == "" then return "NONE" end
-		local encounter = _M2DungeonCatalogLogic.EncountersById[node.encounterId]
-		party.supply = math.max(0, math.min(100, party.supply + encounter.supplyDelta))
+		local encounter = self:GetEncounterForRun(run, node.encounterId)
+		if encounter == nil then return "NONE" end
+		if run.nodeStates == nil then run.nodeStates = { schemaVersion = 1 } end
+		if run.nodeStates[node.nodeId] == nil then run.nodeStates[node.nodeId] = { uses = 0, consumed = false, lastMonsterClearTurn = -1000, lastClearPartyId = "" } end
+		local nodeState = run.nodeStates[node.nodeId]
+		local obstacleStop = self:ResolveObstacleGate(run, party, node.nodeId)
+		if obstacleStop ~= "" then return obstacleStop end
+		local hidden = run.environment.hiddenBoss
+		if hidden ~= nil and hidden.active == true and hidden.defeated ~= true
+			and hidden.nodeId == node.nodeId and hidden.encounterState ~= "ENGAGED" then
+			hidden.encounterState = "ENGAGED"
+			hidden.engagedPartyId = party.partyId
+			hidden.engagedTurn = run.turn
+			party.pendingNodeBattle = { nodeId = node.nodeId, encounterKind = "HIDDEN_BOSS", bossTier = "HIDDEN", repeatRewardBp = 16000 }
+			log("M2-GDD10 HIDDEN_BOSS_ENCOUNTER party=" .. tostring(party.partyId) .. " node=" .. tostring(node.nodeId))
+			return "REPLAY"
+		end
+		if encounter.handlerKind == "FARMING" then
+			if node.nodeId == "N18" and nodeState.consumed == true then return "NODE_CONSUMED" end
+			if (run.resourceStages[node.nodeId] or 0) >= 3 then return "RESOURCE_DEPLETED" end
+			party.pendingActivity = self:CreateFarmingActivity(run, party, node)
+			return "MINIGAME"
+		end
+		if encounter.handlerKind == "EVENT" then
+			if nodeState.consumed == true then return "NODE_CONSUMED" end
+			party.pendingActivity = _M2DungeonEventLogic:CreateActivity(run, party, node.nodeId)
+			if party.pendingActivity == nil then return "EVENT_POOL_EXHAUSTED" end
+			log("M2-GDD10 EVENT_SELECTED id=" .. tostring(party.pendingActivity.eventId)
+				.. " pool=" .. tostring(party.pendingActivity.poolKind)
+				.. " goodRateBp=" .. tostring(party.pendingActivity.goodEventWeightRateBp))
+			return "EVENT_PRESENTATION"
+		end
+		if encounter.handlerKind == "MONSTER" and run.turn - (nodeState.lastMonsterClearTurn or -1000) < 10 then
+			return "MONSTER_DORMANT"
+		end
+		if encounter.handlerKind == "BOSS" and run.environment.bossDefeated == true then return "USER_CHOICE" end
+		party.supply = math.max(0, math.min(party.maxSupply or 100, party.supply + encounter.supplyDelta))
 		party.knowledge = math.max(0, math.min(100, party.knowledge + encounter.knowledgeDelta))
 		party.trace = math.max(0, math.min(100, party.trace + encounter.traceDelta))
-		if encounter.handlerKind == "MONSTER" or encounter.handlerKind == "BOSS" then return "REPLAY" end
-		if encounter.handlerKind == "TRAP" then party.mobility = math.max(0, party.mobility - 12) end
-		if encounter.handlerKind == "REST" then party.mobility = math.min(100, party.mobility + 18) end
-		if encounter.handlerKind == "PORT" or encounter.handlerKind == "EVENT" or encounter.handlerKind == "BOSS_GATE" then return "USER_CHOICE" end
+		if encounter.handlerKind == "MONSTER" then
+			if run.turn - (nodeState.lastMonsterClearTurn or -1000) < 10 then return "MONSTER_DORMANT" end
+			party.pendingNodeBattle = { nodeId = node.nodeId, encounterKind = "MONSTER",
+				repeatRewardBp = nodeState.lastClearPartyId == party.partyId and 2500 or 10000 }
+			return "REPLAY"
+		end
+		if encounter.handlerKind == "BOSS" then
+			if run.environment.bossDefeated == true then return "USER_CHOICE" end
+			if not self:RegisterBossParticipant(run, party) then
+				party.nodeId = party.lastNodeId or party.nodeId
+				party.supply = math.max(0, party.supply - 5)
+				return "BOSS_NODE_CONGESTED"
+			end
+			local bossEntry = run.environment.bossSession.participants[party.partyId]
+			if bossEntry ~= nil and bossEntry.battleResolved == true then return "BOSS_SESSION_WAITING" end
+			party.pendingNodeBattle = { nodeId = node.nodeId, encounterKind = "BOSS", repeatRewardBp = 10000 }
+			return "REPLAY"
+		end
+		if encounter.handlerKind == "REST" then return "USER_CHOICE" end
+		if encounter.handlerKind == "PORT" then
+			if party.portArrivalRested[party.nodeId] ~= true then
+				self:ApplyRest(run, party, "REST_NODE")
+				party.portArrivalRested[party.nodeId] = true
+				log("M2-GDD10 PORT_ARRIVAL_REST party=" .. party.partyId .. " node=" .. party.nodeId
+					.. " supply=" .. tostring(party.supply))
+			end
+			return "USER_CHOICE"
+		end
+		if encounter.handlerKind == "BOSS_GATE" then return "USER_CHOICE" end
 		return "NONE"
 	end
 
 	@ExecSpace("ServerOnly")
+	method void ResolveNodeBattle(table run, table party, boolean won)
+		local pending = party.pendingNodeBattle
+		if pending == nil then return end
+		if pending.encounterKind == "HIDDEN_BOSS" then
+			self:ResolveHiddenBossBattle(run, party, won)
+			party.pendingNodeBattle = nil
+			return
+		end
+		if pending.encounterKind == "BOSS" then
+			self:ResolveSharedBossSession(run, party, won)
+			party.pendingNodeBattle = nil
+			return
+		end
+		if won then
+			if run.nodeStates[pending.nodeId] == nil then run.nodeStates[pending.nodeId] = { uses = 0 } end
+			local nodeState = run.nodeStates[pending.nodeId]
+			local defeatedCount = math.max(0, party.lastBattleMonsterDefeated or 0)
+			if pending.encounterKind == "MONSTER" and defeatedCount > 0 then
+				local repeatClear = (pending.repeatRewardBp or 10000) < 10000
+				party.monsterRewardLedger = party.monsterRewardLedger or {}
+				table.insert(party.monsterRewardLedger, { nodeId = pending.nodeId, turn = run.turn,
+					defeatedCount = defeatedCount, repeatClear = repeatClear,
+					dropEligible = not repeatClear, rewardBp = pending.repeatRewardBp or 10000 })
+				if repeatClear then
+					party.repeatMonsterKills = (party.repeatMonsterKills or 0) + defeatedCount
+				else
+					party.rewardEligibleMonsterKills = (party.rewardEligibleMonsterKills or 0) + defeatedCount
+				end
+				log("M2-GDD10 MONSTER_REWARD_LEDGER node=" .. tostring(pending.nodeId)
+					.. " eligible=" .. tostring(not repeatClear) .. " defeated=" .. tostring(defeatedCount))
+			end
+			nodeState.uses = (nodeState.uses or 0) + 1
+			nodeState.lastMonsterClearTurn = run.turn
+			nodeState.lastClearPartyId = party.partyId
+			party.lastBattleRewardBp = pending.repeatRewardBp or 10000
+			party.resourceScore = (party.resourceScore or 0) + math.floor(10 * party.lastBattleRewardBp / 10000)
+			if pending.encounterKind == "BOSS" then
+				run.environment.bossHp = 0
+				run.environment.bossDefeated = true
+				run.environment.centralGateOpen = true
+			end
+			self:RecordPartyTrace(run, party, "COMBAT")
+		else
+			party.retainedRewardBp = pending.encounterKind == "BOSS" and 3000 or (party.retainedRewardBp or 3000)
+			party.injuryCause = pending.encounterKind == "BOSS" and "BOSS_FAILURE" or "RIVAL_DEFEAT"
+		end
+		party.lastBattleMonsterDefeated = 0
+		party.pendingNodeBattle = nil
+	end
+
+	@ExecSpace("ServerOnly")
+	method void ResolveHiddenBossBattle(table run, table party, boolean won)
+		local hidden = run.environment.hiddenBoss
+		if hidden == nil then return end
+		if won then
+			hidden.active = false
+			hidden.defeated = true
+			hidden.encounterState = "DEFEATED"
+			hidden.defeatedTurn = run.turn
+			hidden.defeatedByPartyId = party.partyId
+			run.environment.hiddenBossDefeated = true
+			party.lastBossTier = "HIDDEN"
+			party.bossContributionBp = 10000
+			party.bossRewardEligible = true
+			party.resourceScore = (party.resourceScore or 0) + 128
+			party.rareResourceCount = (party.rareResourceCount or 0) + 2
+			party.hiddenBossReward = { schemaVersion = 1, resourceRewardBp = 16000,
+				skillStoneBonusBp = 2500, equipmentBonusBp = 2500, resourceScore = 128, rareResource = 2 }
+			self:RecordPartyTrace(run, party, "COMBAT")
+			log("M2-GDD10 HIDDEN_BOSS_DEFEATED party=" .. tostring(party.partyId)
+				.. " resource=128 rare=2 skillBonusBp=2500 equipmentBonusBp=2500")
+		else
+			hidden.encounterState = "FAILED"
+			hidden.failedTurn = run.turn
+			party.state = "FORCED_RETIRED"
+			party.retainedRewardBp = 3000
+			party.injuryCause = "HIDDEN_BOSS_FAILURE"
+			log("M2-GDD10 HIDDEN_BOSS_FAILED party=" .. tostring(party.partyId))
+		end
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean RegisterBossParticipant(table run, table party)
+		local session = run.environment.bossSession
+		if session == nil then
+			session = { schemaVersion = 1, status = "IDLE", maxParties = 3, durationTicks = 10,
+				participants = { schemaVersion = 1 } }
+			run.environment.bossSession = session
+		end
+		if session.status ~= "IDLE" and session.status ~= "ENGAGED" then return false end
+		if session.participants[party.partyId] ~= nil then return true end
+		if #(session.participantOrder or {}) >= (session.maxParties or 3) then return false end
+		if session.status == "IDLE" then
+			session.status = "ENGAGED"
+			session.startTurn = run.turn
+			session.endTurn = run.turn + (session.durationTicks or 10)
+			session.sharedBossHp = run.environment.bossHp
+		end
+		local entry = { partyId = party.partyId, joinedTurn = run.turn, state = "ENGAGED",
+			power = self:PartyPower(party), actionGauge = party.actionGauge or 0, mobility = party.mobility or 0,
+			joinedElapsedTicks = math.max(0, run.turn - (session.startTurn or run.turn)),
+			contributionBp = 0, rewardEligible = false, battleResolved = false, battleWon = false }
+		session.participants[party.partyId] = entry
+		session.participantOrder = session.participantOrder or {}
+		table.insert(session.participantOrder, party.partyId)
+		party.bossEngaged = true
+		party.bossSessionJoinTurn = run.turn
+		log("M2-GDD10 BOSS_JOIN party=" .. party.partyId .. " count=" .. tostring(#session.participantOrder)
+			.. " endTurn=" .. tostring(session.endTurn))
+		return true
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GetBossContributionMetrics(table party)
+		local metrics = party.lastCombatMetrics or {}
+		local damage = metrics.damageDealt or 0
+		local tanking = (metrics.damageTaken or 0) + (metrics.prevented or 0)
+		local healing = metrics.healing or 0
+		if damage + tanking + healing <= 0 then
+			-- Parties co-located at the boss but not rendered by the single-party replay receive a
+			-- deterministic stat proxy. The contribution calculation below still normalizes every
+			-- category separately exactly as the GDD requires.
+			damage = self:PartyPower(party)
+			local vitality = 0
+			local healingStats = 0
+			for _, snapshot in ipairs(party.snapshots or {}) do
+				local stats = snapshot.stats or {}
+				vitality += stats.vit or 0
+				healingStats += stats.int or 0
+			end
+			tanking = vitality
+			healing = healingStats
+		end
+		return { damage = math.max(0, damage), tanking = math.max(0, tanking), healing = math.max(0, healing) }
+	end
+
+	@ExecSpace("ServerOnly")
+	method void ResolveSharedBossSession(table run, table resolvingParty, boolean won)
+		-- Headless combat resolves an individual squad's battle data, while the shared session keeps
+		-- its original ten-tick clock alive so eligible late arrivals can still join.
+		self:RegisterBossParticipant(run, resolvingParty)
+		local session = run.environment.bossSession
+		local entry = session.participants[resolvingParty.partyId]
+		if entry == nil then return end
+		entry.battleResolved = true
+		entry.battleWon = won
+		entry.metrics = self:GetBossContributionMetrics(resolvingParty)
+		entry.resolvedTurn = run.turn
+		resolvingParty.bossEngaged = true
+		resolvingParty.bossBattleWon = won
+		session.battleResolvedCount = (session.battleResolvedCount or 0) + 1
+		if won then session.battleSuccessCount = (session.battleSuccessCount or 0) + 1 end
+		local damageProxy = math.max(_M2MasterDataRepositoryLogic:GetInteger("MANUAL_BOSS_MIN_DAMAGE"),
+			math.floor((entry.metrics.damage or entry.power or 0) / 3))
+		session.sharedBossHp = math.max(1, (session.sharedBossHp or run.environment.bossHp) - damageProxy)
+		run.environment.bossHp = session.sharedBossHp
+		log("M2-GDD10 BOSS_BATTLE_RECORDED party=" .. resolvingParty.partyId .. " won=" .. tostring(won)
+			.. " elapsed=" .. tostring(math.max(0, run.turn - (session.startTurn or run.turn)))
+			.. " remaining=" .. tostring(math.max(0, (session.endTurn or run.turn) - run.turn)))
+		self:AdvanceBossSession(run)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void AdvanceBossSession(table run)
+		local session = run.environment ~= nil and run.environment.bossSession or nil
+		if session == nil or session.status ~= "ENGAGED" then return end
+		session.elapsedTicks = math.max(0, run.turn - (session.startTurn or run.turn))
+		session.remainingTicks = math.max(0, (session.endTurn or run.turn) - run.turn)
+		if session.remainingTicks > 0 then return end
+		self:FinalizeSharedBossSession(run, (session.battleSuccessCount or 0) > 0)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void FinalizeSharedBossSession(table run, boolean won)
+		local session = run.environment.bossSession
+		if session == nil or session.status ~= "ENGAGED" then return end
+		local totalDamage = 0
+		local totalTanking = 0
+		local totalHealing = 0
+		for _, partyId in ipairs(session.participantOrder or {}) do
+			local participant = run.parties[partyId]
+			local entry = session.participants[partyId]
+			local metrics = entry.metrics or (participant ~= nil and self:GetBossContributionMetrics(participant)
+				or { damage = 0, tanking = 0, healing = 0 })
+			local activeTicks = math.max(1, (session.endTurn or run.turn) - (entry.joinedTurn or session.startTurn or run.turn))
+			local duration = math.max(1, session.durationTicks or 10)
+			metrics = { damage = math.floor((metrics.damage or 0) * activeTicks / duration),
+				tanking = math.floor((metrics.tanking or 0) * activeTicks / duration),
+				healing = math.floor((metrics.healing or 0) * activeTicks / duration) }
+			entry.metrics = metrics
+			entry.activeTicks = activeTicks
+			totalDamage += metrics.damage
+			totalTanking += metrics.tanking
+			totalHealing += metrics.healing
+		end
+		local activeWeight = (totalDamage > 0 and 4000 or 0) + (totalTanking > 0 and 3000 or 0)
+			+ (totalHealing > 0 and 3000 or 0)
+		local preliminaryTotal = 0
+		for _, partyId in ipairs(session.participantOrder or {}) do
+			local entry = session.participants[partyId]
+			local metrics = entry.metrics
+			local scoreBp = 0
+			if activeWeight > 0 then
+				if totalDamage > 0 then scoreBp += math.floor(metrics.damage * 4000 * 10000 / (totalDamage * activeWeight)) end
+				if totalTanking > 0 then scoreBp += math.floor(metrics.tanking * 3000 * 10000 / (totalTanking * activeWeight)) end
+				if totalHealing > 0 then scoreBp += math.floor(metrics.healing * 3000 * 10000 / (totalHealing * activeWeight)) end
+			end
+			entry.preliminaryContributionBp = scoreBp
+			preliminaryTotal += scoreBp
+		end
+		session.status = won and "VICTORY" or "FAILED"
+		session.sharedBossHp = won and 0 or math.max(1, run.environment.bossHp)
+		for _, partyId in ipairs(session.participantOrder or {}) do
+			local participant = run.parties[partyId]
+			local entry = session.participants[partyId]
+			local contributionBp = preliminaryTotal > 0
+				and math.floor((entry.preliminaryContributionBp or 0) * 10000 / preliminaryTotal)
+				or math.floor(10000 / math.max(1, #(session.participantOrder or {})))
+			entry.contributionBp = contributionBp
+			entry.rewardEligible = won and contributionBp >= 1000
+			entry.state = won and "COMPLETED" or "FAILED"
+			if participant ~= nil then
+				participant.bossEngaged = false
+				participant.bossContributionBp = contributionBp
+				participant.bossRewardEligible = entry.rewardEligible
+				participant.bossExitReady = won
+				if won then
+					participant.resourceScore = (participant.resourceScore or 0)
+						+ (entry.rewardEligible and math.max(8, math.floor(80 * contributionBp / 10000)) or 3)
+					participant.state = "FINISHED_BOSS"
+					participant.retainedRewardBp = 10000
+				else
+					participant.state = "FORCED_RETIRED"
+					participant.retainedRewardBp = 3000
+					participant.injuryCause = "BOSS_FAILURE"
+				end
+			end
+		end
+		if won then
+			run.environment.bossHp = 0
+			run.environment.bossDefeated = true
+			run.environment.centralGateOpen = true
+		end
+		log("M2-GDD10 BOSS_SESSION_RESULT winner=" .. tostring(won) .. " parties="
+			.. tostring(#(session.participantOrder or {})) .. " duration=" .. tostring(session.durationTicks or 10)
+			.. " elapsed=" .. tostring(session.elapsedTicks or 0))
+	end
+
+	@ExecSpace("ServerOnly")
+	method table CreateFarmingActivity(table run, table party, table node)
+		-- Creates one persisted gathering presentation with an occasional embedded trap.
+		if run.resourceStages == nil then run.resourceStages = { schemaVersion = 1 } end
+		local stage = (run.resourceStages[node.nodeId] or 0) + 1
+		local siteKind = node.nodeId == "N18" and "SEALED_CHEST" or "ORE"
+		local bestSense = 0
+		local totalSense = 0
+		local adjustedSnapshots = _M2PersonalityPolicyLogic:BuildPartyAdjustedSnapshots(party.snapshots or {})
+		for _, snapshot in ipairs(adjustedSnapshots) do
+			local sense = snapshot.stats ~= nil and (snapshot.stats.sense or 0) or 0
+			bestSense = math.max(bestSense, sense)
+			totalSense += sense
+		end
+		if party.trapChecks == nil then party.trapChecks = { schemaVersion = 1 } end
+		local trapRoll = _M2DungeonExplorationRulesLogic:HashDeterministic(run.seed,
+			"TRAP_EXISTS:" .. node.nodeId .. ":" .. party.partyId) % 100
+		local trapTriggered = trapRoll < 45
+		if trapTriggered and party.trapChecks[node.nodeId] == nil then
+			local trapBonusBp = _M2PersonalityPolicyLogic:GetDungeonPartyModifiers(
+				party.snapshots or {}).trapCheckBonusBp or 0
+			party.trapChecks[node.nodeId] = _M2DungeonExplorationRulesLogic:ResolveExplorationCheck(run.seed, run.turn,
+				"TRAP_DETECT:" .. node.nodeId .. ":" .. party.partyId, bestSense, run.dungeonGrade or "LOWER",
+				"NORMAL", run.dungeonTheme or "FOREST", trapBonusBp)
+		end
+		local trapCheck = party.trapChecks[node.nodeId]
+		local trapDetected = trapTriggered and trapCheck ~= nil and trapCheck.success == true
+		local nodeNumber = tonumber(string.sub(node.nodeId, 2, 3)) or 0
+		local trapMiniGameKind = ((run.seed + run.turn * 11 + nodeNumber * 13 + stage * 7) % 2 == 0)
+			and "SPIKE_PATH" or "ARROW_DODGE"
+		local needsTrapEscape = trapTriggered and not trapDetected and (trapCheck == nil or trapCheck.consumed ~= true)
+		local baseMiniGameKind = self:SelectFarmingMiniGameKind(siteKind, false, trapMiniGameKind)
+		local miniGameKind = self:SelectFarmingMiniGameKind(siteKind, needsTrapEscape, trapMiniGameKind)
+		return { kind = "FARMING", nodeId = node.nodeId, stage = stage, siteKind = siteKind,
+			phase = needsTrapEscape and "TRAP" or "SITE", miniGameKind = miniGameKind,
+			baseMiniGameKind = baseMiniGameKind, trapMiniGameKind = trapMiniGameKind, trapScore = 0,
+			trapTriggered = trapTriggered, trapDetected = trapDetected, bestSense = bestSense,
+			trapCheck = trapCheck, averageSense = math.floor(totalSense / math.max(1, #adjustedSnapshots)) }
+	end
+
+	@ExecSpace("ServerOnly")
+	method string SelectFarmingMiniGameKind(string siteKind, boolean needsTrapEscape, string trapMiniGameKind)
+		-- Maps the current gathering situation to exactly one minigame kind.
+		if needsTrapEscape then return trapMiniGameKind end
+		if siteKind == "SEALED_CHEST" then return "LOCKPICK" end
+		return "MINING"
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ResolveMiniGameActivity(table run, table party, string argument)
+		-- Validates a one-shot client minigame result and applies bounded authoritative rewards.
+		local activity = party.pendingActivity
+		if activity == nil or activity.kind ~= "FARMING" then return { ok = false, code = "MINIGAME_NOT_PENDING" } end
+		local separator, separatorEnd = string.find(argument or "", ":", 1, true)
+		if separator == nil or separatorEnd ~= separator then return { ok = false, code = "MINIGAME_RESULT_INVALID" } end
+		local miniGameKind = string.sub(argument, 1, separator - 1)
+		local reportedScore = math.floor(tonumber(string.sub(argument, separator + 1)) or -1)
+		if miniGameKind ~= activity.miniGameKind or reportedScore < 0 or reportedScore > 100 then
+			return { ok = false, code = "MINIGAME_RESULT_INVALID" }
+		end
+		local envelope = _M2DungeonExplorationRulesLogic:ResolveMiniGameEnvelope(run.seed, run.turn,
+			activity.nodeId or party.nodeId, miniGameKind, party.snapshots or {}, run.dungeonGrade or "LOWER",
+			run.dungeonTheme or "FOREST", reportedScore)
+		local score = envelope.verifiedScore
+		activity.lastServerEnvelope = envelope
+		party.lastMiniGameEnvelope = envelope
+		log("M2-GDD10 MINIGAME_CHECK kind=" .. miniGameKind .. " primary=" .. tostring(envelope.primaryStat)
+			.. " sense=" .. tostring(envelope.senseValue) .. " required=" .. tostring(envelope.requiredStat)
+			.. " chanceBp=" .. tostring(envelope.successChanceBp) .. " roll=" .. tostring(envelope.roll)
+			.. " success=" .. tostring(envelope.success) .. " client=" .. tostring(reportedScore)
+			.. " verified=" .. tostring(score))
+		if activity.phase == "TRAP" then
+			activity.trapScore = score
+			if party.trapChecks ~= nil and party.trapChecks[activity.nodeId] ~= nil then
+				party.trapChecks[activity.nodeId].consumed = true
+				party.trapChecks[activity.nodeId].miniGameSuccess = envelope.success
+				party.trapChecks[activity.nodeId].miniGameScore = score
+			end
+			activity.phase = "SITE"
+			activity.miniGameKind = activity.baseMiniGameKind or self:SelectFarmingMiniGameKind(activity.siteKind or "ORE", false, activity.trapMiniGameKind or "SPIKE_PATH")
+			log("M2-MINIGAME TRAP_RESOLVED kind=" .. miniGameKind .. " score=" .. tostring(score)
+				.. " next=" .. tostring(activity.miniGameKind))
+			return { ok = true, code = "OK", continueMiniGame = true }
+		end
+		if activity.trapTriggered and not activity.trapDetected and (activity.trapScore or 0) < 60 then
+			party.supply = math.max(0, party.supply - 5)
+			local trapMultiplierBp = run.environment.weeklyMutation ~= nil and (run.environment.weeklyMutation.trapDamageBp or 10000) or 10000
+			_M2DungeonExplorationRulesLogic:ApplyPartyHpDeltaBp(party, 0 - math.floor(1000 * trapMultiplierBp / 10000))
+			if party.injuryCause == nil or party.injuryCause == "" then party.injuryCause = "TRAP_FAILURE" end
+		end
+		local encounter = self:GetEncounterForRun(run, "E_FARM")
+		if encounter == nil then encounter = { supplyDelta = 0, knowledgeDelta = 0, traceDelta = 0 } end
+		party.supply = math.max(0, math.min(party.maxSupply or 100, party.supply + encounter.supplyDelta))
+		party.knowledge = math.max(0, math.min(100, party.knowledge + encounter.knowledgeDelta + math.floor(score / 10)))
+		party.trace = math.max(0, math.min(100, party.trace + encounter.traceDelta))
+		local stageRewardBp = _M2DungeonExplorationRulesLogic:GetResourceStageRewardBp(run.dungeonGrade or "LOWER", activity.stage or 1)
+		local baseReward = _M2DungeonExplorationRulesLogic:GetFarmingBaseReward(run.dungeonGrade or "LOWER")
+		local skillReward = math.floor(score * stageRewardBp / 10000)
+		local stagedReward = math.max(1, math.floor(baseReward * stageRewardBp / 10000) + skillReward)
+		local miningEfficiencyBp = activity.siteKind == "ORE"
+			and _M2DungeonExplorationRulesLogic:GetMiningEfficiencyBp(party.snapshots or {}, envelope.requiredStat) or 10000
+		stagedReward = math.max(1, math.floor(stagedReward * miningEfficiencyBp / 10000))
+		if activity.siteKind == "SEALED_CHEST" then stagedReward += math.max(10, math.floor(baseReward / 2)) end
+		local obstaclePenaltyBp = self:GetObstacleRewardPenaltyBp(run, party, activity.nodeId)
+		if obstaclePenaltyBp > 0 then stagedReward = math.max(1, math.floor(stagedReward * (10000 - obstaclePenaltyBp) / 10000)) end
+		local rareBaseChanceBp = _M2DungeonExplorationRulesLogic:GetFarmingRareBaseChanceBp(run.dungeonGrade or "LOWER", activity.stage or 1)
+		local rareChanceBp = _M2DungeonExplorationRulesLogic:GetRareRewardChanceBp(party.snapshots or {}, rareBaseChanceBp)
+		local rareRoll = _M2DungeonExplorationRulesLogic:HashDeterministic(run.seed + run.turn,
+			"FARM_RARE:" .. tostring(activity.nodeId) .. ":" .. tostring(activity.stage)) % 10000
+		local rareAwarded = rareRoll < rareChanceBp
+		local extraBundleChanceBp = _M2DungeonExplorationRulesLogic:GetExtraResourceBundleChanceBp(party.snapshots or {})
+		local extraBundleRoll = _M2DungeonExplorationRulesLogic:HashDeterministic(run.seed + run.turn,
+			"FARM_BUNDLE:" .. tostring(activity.nodeId) .. ":" .. tostring(activity.stage)) % 10000
+		local extraBundleAwarded = extraBundleRoll < extraBundleChanceBp
+		if extraBundleAwarded then stagedReward += math.max(1, math.floor(baseReward * stageRewardBp / 10000)) end
+		party.resourceScore += stagedReward
+		if rareAwarded then party.rareResourceCount = (party.rareResourceCount or 0) + 1 end
+		party.resourceClears += 1
+		party.lastFarmingReward = { nodeId = activity.nodeId, stage = activity.stage, stageRewardBp = stageRewardBp,
+			baseReward = baseReward, miniGameScore = score, clientScore = reportedScore, awarded = stagedReward,
+			siteKind = activity.siteKind, miningEfficiencyBp = miningEfficiencyBp,
+			rareBaseChanceBp = rareBaseChanceBp, rareChanceBp = rareChanceBp, rareRoll = rareRoll,
+			rareAwarded = rareAwarded, extraBundleChanceBp = extraBundleChanceBp,
+			extraBundleRoll = extraBundleRoll, extraBundleAwarded = extraBundleAwarded }
+		if activity.siteKind == "SEALED_CHEST" then
+			if run.nodeStates[activity.nodeId] == nil then run.nodeStates[activity.nodeId] = { uses = 0 } end
+			run.nodeStates[activity.nodeId].uses = (run.nodeStates[activity.nodeId].uses or 0) + 1
+			run.nodeStates[activity.nodeId].consumed = true
+			run.resourceStages[activity.nodeId] = 3
+		else
+			run.resourceStages[activity.nodeId] = activity.stage
+		end
+		party.pendingActivity = { kind = "NONE" }
+		log("M2-MINIGAME RESOLVED kind=" .. miniGameKind .. " score=" .. tostring(score)
+			.. " site=" .. tostring(activity.siteKind) .. " trap=" .. tostring(activity.trapTriggered)
+			.. " detected=" .. tostring(activity.trapDetected) .. " trapScore=" .. tostring(activity.trapScore or 0)
+			.. " stageBp=" .. tostring(stageRewardBp) .. " miningBp=" .. tostring(miningEfficiencyBp)
+			.. " rare=" .. tostring(rareAwarded) .. " bundle=" .. tostring(extraBundleAwarded)
+			.. " reward=" .. tostring(stagedReward))
+		return { ok = true, code = "OK" }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ResolveEventActivity(table run, table party, string choice)
+		-- Resolves an event only after its client presentation has completed.
+		local activity = party.pendingActivity
+		if activity == nil or activity.kind ~= "EVENT" then return { ok = false, code = "EVENT_NOT_PENDING" } end
+		local investigate = choice == "INVESTIGATE" or choice == "ACTIVATE_TRIGGER" or choice == "AUTO"
+		local explicitActivation = activity.triggerAvailable == true
+			and (choice == "ACTIVATE_TRIGGER" or choice == "INVESTIGATE")
+		party.knowledge = math.min(100, party.knowledge + (investigate and 12 or 4))
+		party.trace = math.min(100, party.trace + (investigate and 6 or 0))
+		local resourceBeforeEvent = party.resourceScore or 0
+		local resolved = _M2DungeonEventLogic:ResolveActivity(run, party, activity, investigate)
+		local obstaclePenaltyBp = self:GetObstacleRewardPenaltyBp(run, party, activity.nodeId)
+		local eventResourceDelta = math.max(0, (party.resourceScore or 0) - resourceBeforeEvent)
+		if obstaclePenaltyBp > 0 and eventResourceDelta > 0 then
+			party.resourceScore = (party.resourceScore or 0) - math.floor(eventResourceDelta * obstaclePenaltyBp / 10000)
+		end
+		party.pendingActivity = { kind = "NONE" }
+		if run.nodeStates[activity.nodeId] == nil then run.nodeStates[activity.nodeId] = { uses = 0 } end
+		run.nodeStates[activity.nodeId].uses = (run.nodeStates[activity.nodeId].uses or 0) + 1
+		run.nodeStates[activity.nodeId].consumed = true
+		local activated = _M2DungeonExplorationRulesLogic:RegisterExplicitHiddenBossTrigger(run, activity.nodeId,
+			explicitActivation, "EVENT")
+		local stopReason = "NONE"
+		if activated then
+			local hidden = run.environment.hiddenBoss
+			hidden.nodeId = activity.nodeId
+			hidden.encounterState = "ENGAGED"
+			hidden.engagedPartyId = party.partyId
+			hidden.engagedTurn = run.turn
+			party.pendingNodeBattle = { nodeId = activity.nodeId, encounterKind = "HIDDEN_BOSS",
+				bossTier = "HIDDEN", repeatRewardBp = 16000 }
+			stopReason = "REPLAY"
+			log("M2-GDD10 HIDDEN_BOSS_ENCOUNTER party=" .. tostring(party.partyId)
+				.. " node=" .. tostring(activity.nodeId) .. " source=THIRD_TRIGGER")
+		elseif party.pendingNodeBattle ~= nil and party.pendingNodeBattle.encounterKind == "ELITE" then
+			stopReason = "REPLAY"
+		end
+		party.lastEventResult = { eventId = activity.eventId, nodeId = activity.nodeId, choice = choice,
+			triggerAvailable = activity.triggerAvailable == true, triggerActivated = explicitActivation,
+			hiddenBossActive = activated or _M2DungeonExplorationRulesLogic:ShouldActivateHiddenBoss(run),
+			resolution = resolved }
+		log("M2-EVENT PRESENTED eventId=" .. tostring(activity.eventId) .. " choice=" .. tostring(choice)
+			.. " triggerAvailable=" .. tostring(activity.triggerAvailable == true)
+			.. " triggerActivated=" .. tostring(explicitActivation))
+		return { ok = true, code = "OK", stopReason = stopReason, resolution = resolved }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildSquadEncounterIntel(table party, table other)
+		local playerPower = self:PartyPower(party)
+		local otherPower = self:PartyPower(other)
+		local senseDifference = self:GetBestSense(party) - self:GetBestSense(other)
+		local powerRatio = math.floor(otherPower * 100 / math.max(1, playerPower))
+		local intelTier = "NOT_FOUND"
+		local powerBand = "알 수 없음"
+		local exactPowerVisible = false
+		local scoutEntries = nil
+		if senseDifference >= -5 then intelTier = "PRESENCE_ONLY" end
+		if senseDifference >= 3 then
+			intelTier = "BROAD_POWER"
+			if powerRatio <= 90 then powerBand = "약해 보임"
+			elseif powerRatio <= 105 then powerBand = "비슷해 보임"
+			else powerBand = "강해 보임" end
+		end
+		if senseDifference >= 8 then
+			intelTier = "DETAILED_POWER"
+			if powerRatio <= 90 then powerBand = "약세"
+			elseif powerRatio <= 105 then powerBand = "비슷함"
+			elseif powerRatio <= 115 then powerBand = "우세"
+			else powerBand = "매우 위험" end
+		end
+		if senseDifference >= 13 then
+			intelTier = "EXACT_POWER_EQUIPMENT"
+			exactPowerVisible = true
+			local candidates = {}
+			for _, snapshot in ipairs(other.snapshots or {}) do
+				local equipment = snapshot.equipmentBonuses or {}
+				for _, entry in ipairs(equipment.scoutEntries or {}) do
+					table.insert(candidates, { slot = entry.slot or "UNKNOWN", level = entry.level or 1 })
+				end
+			end
+			table.sort(candidates, function(a, b)
+				if a.level ~= b.level then return a.level > b.level end
+				local priority = { WEAPON = 1, ACCESSORY = 2, ARMOR = 3 }
+				return (priority[a.slot] or 9) < (priority[b.slot] or 9)
+			end)
+			for index = 1, math.min(2, #candidates) do
+				scoutEntries = scoutEntries or {}
+				table.insert(scoutEntries, candidates[index])
+			end
+		end
+		return { intelTier = intelTier, senseDifference = senseDifference, powerRatio = powerRatio,
+			otherPower = otherPower, otherPowerBand = powerBand, exactPowerVisible = exactPowerVisible,
+			equipmentSummaryVisible = exactPowerVisible and scoutEntries ~= nil and #scoutEntries > 0, scoutEntries = scoutEntries }
+	end
+
+	@ExecSpace("ServerOnly")
+	method string PrepareSquadEncounter(table run, table party, table other, string postStop)
+		-- Persists one user decision boundary when two active squads share a node.
+		local intel = self:BuildSquadEncounterIntel(party, other)
+		party.pendingEncounter = { kind = "SQUAD", otherPartyId = other.partyId,
+			otherDisplayName = other.displayName or other.partyId, otherSourceKind = other.sourceKind or other.ownerKind,
+			otherPower = intel.otherPower, otherPowerBand = intel.otherPowerBand, intelTier = intel.intelTier,
+			senseDifference = intel.senseDifference, powerRatio = intel.powerRatio,
+			exactPowerVisible = intel.exactPowerVisible, equipmentSummaryVisible = intel.equipmentSummaryVisible,
+			scoutEntries = intel.scoutEntries,
+			postStop = postStop or "NONE" }
+		log("M2-MANUAL SQUAD_ENCOUNTER player=" .. party.partyId .. " other=" .. other.partyId
+			.. " source=" .. tostring(other.sourceKind) .. " node=" .. tostring(party.nodeId))
+		return "SQUAD_ENCOUNTER"
+	end
+
+	@ExecSpace("ServerOnly")
 	method string ResolveEncounterChoice(table run, table party, string choice)
-		-- Resolves NPC-only attack/cooperate/retreat/alliance outcomes.
-		local other = self:FindOtherPartyAtNode(run, party)
-		if other == nil then return "NONE" end
+		-- Resolves attack/cooperate/retreat against the persisted same-node rival.
+		local pending = party.pendingEncounter
+		if pending == nil or pending.kind ~= "SQUAD" then return "NONE" end
+		local other = run.parties[pending.otherPartyId]
+		local postStop = pending.postStop or "NONE"
+		if other == nil or other.state ~= "ACTIVE" then
+			party.pendingEncounter = { kind = "NONE" }
+			return postStop
+		end
 		if choice == "COOPERATE" then
+			local chanceBp = _M2DungeonExplorationRulesLogic:GetCollapseCooperationChanceBp(5000,
+				run.environment.collapseActive == true)
+			local responseRoll = _M2DungeonExplorationRulesLogic:HashDeterministic(run.seed + run.turn,
+				"COOPERATE:" .. party.partyId .. ":" .. other.partyId) % 10000
+			local accepted = responseRoll < chanceBp
+			if run.environment.cooperationTrace == nil then run.environment.cooperationTrace = {} end
+			table.insert(run.environment.cooperationTrace, { turn = run.turn, proposerPartyId = party.partyId,
+				responderPartyId = other.partyId, chanceBp = chanceBp, roll = responseRoll,
+				collapseActive = run.environment.collapseActive == true, accepted = accepted })
+			if not accepted then
+				party.pendingEncounter = { kind = "NONE" }
+				other.supply = math.max(0, other.supply - 5)
+				log("M2-GDD10 COOPERATION_DECLINED chanceBp=" .. tostring(chanceBp) .. " roll=" .. tostring(responseRoll))
+				return "COOPERATION_DECLINED"
+			end
 			local low = party.partyId < other.partyId and party.partyId or other.partyId
 			local high = party.partyId < other.partyId and other.partyId or party.partyId
 			local allianceId = "A:" .. low .. ":" .. high
+			if run.alliances[allianceId] ~= nil then
+				party.pendingEncounter = { kind = "NONE" }
+				return "COOPERATION_ALREADY_RESOLVED"
+			end
 			party.allianceId = allianceId
 			other.allianceId = allianceId
-			return "NONE"
+			run.alliances[allianceId] = { allianceId = allianceId, state = "ACTIVE", partyA = low, partyB = high,
+				remainingPlayerActions = 2, startedTurn = run.turn, reason = "" }
+			party.supply = math.min(party.maxSupply or 100, party.supply + 5)
+			other.supply = math.min(other.maxSupply or 100, other.supply + 5)
+			party.knowledge = math.min(100, party.knowledge + 4)
+			self:ShareAllianceIntel(run, party, other)
+			party.pendingEncounter = { kind = "NONE" }
+			return postStop
 		elseif choice == "RETREAT" then
-			party.mobility = math.max(0, party.mobility - 10)
-			party.trace = math.min(100, party.trace + 8)
-			return "NONE"
+			party.pendingEncounter = { kind = "NONE" }
+			local retreatMobility = _M2DungeonExplorationRulesLogic:GetRetreatMobility(
+				party.snapshots or {}, run.dungeonTheme or "", party.mobility or 8)
+			local pursuitMobility = _M2DungeonExplorationRulesLogic:GetRetreatMobility(
+				other.snapshots or {}, run.dungeonTheme or "", other.mobility or 8)
+			if retreatMobility > pursuitMobility and party.lastNodeId ~= nil and party.lastNodeId ~= "" then
+				party.nodeId = party.lastNodeId
+				party.deferredNodeFunction = false
+				party.deferredNodeId = ""
+				party.trace = math.min(100, party.trace + 8)
+				party.supply = math.max(0, party.supply - _M2DungeonExplorationRulesLogic:GetRetreatSupplyCost(
+					party.snapshots or {}, run.dungeonTheme or "", 5))
+				return "RETREAT_SUCCESS"
+			end
+			run.pendingRivalBattle = { attackerPartyId = other.partyId, defenderPartyId = other.partyId,
+				defenderDisplayName = other.displayName or other.partyId,
+				defenderSnapshots = _M2AsyncSnapshotLogic:CopyValue(other.snapshots or {}) }
+			return "RIVAL_REPLAY"
 		elseif choice == "ATTACK" then
-			return "REPLAY"
+			run.pendingRivalBattle = { attackerPartyId = party.partyId, defenderPartyId = other.partyId,
+				defenderDisplayName = other.displayName or other.partyId,
+				defenderSnapshots = _M2AsyncSnapshotLogic:CopyValue(other.snapshots or {}) }
+			party.pendingEncounter = { kind = "NONE" }
+			return "RIVAL_REPLAY"
 		end
-		return "USER_CHOICE"
+		return "SQUAD_ENCOUNTER"
+	end
+
+	@ExecSpace("ServerOnly")
+	method void ShareAllianceIntel(table run, table party, table other)
+		for nodeId, nodeType in pairs(party.discoveredNodeTypes or {}) do
+			if nodeId ~= "schemaVersion" and other.discoveredNodeTypes[nodeId] == nil then other.discoveredNodeTypes[nodeId] = nodeType end
+		end
+		for nodeId, nodeType in pairs(other.discoveredNodeTypes or {}) do
+			if nodeId ~= "schemaVersion" and party.discoveredNodeTypes[nodeId] == nil then party.discoveredNodeTypes[nodeId] = nodeType end
+		end
+		for nodeId, value in pairs(party.knownPortNodes or {}) do if nodeId ~= "schemaVersion" and value == true then other.knownPortNodes[nodeId] = true end end
+		for nodeId, value in pairs(other.knownPortNodes or {}) do if nodeId ~= "schemaVersion" and value == true then party.knownPortNodes[nodeId] = true end end
+	end
+
+	@ExecSpace("ServerOnly")
+	method void UpdateAlliances(table run, string actingPartyId)
+		if actingPartyId ~= run.playerPartyId then return end
+		for _, alliance in pairs(run.alliances or {}) do
+			if type(alliance) == "table" and alliance.state == "ACTIVE" then
+				alliance.remainingPlayerActions = math.max(0, (alliance.remainingPlayerActions or 0) - 1)
+				if alliance.remainingPlayerActions == 0 then
+					alliance.state = "EXPIRED"
+					alliance.reason = "ACTION_LIMIT"
+					local a = run.parties[alliance.partyA]
+					local b = run.parties[alliance.partyB]
+					if a ~= nil then a.allianceId = "" end
+					if b ~= nil then b.allianceId = "" end
+				end
+			end
+		end
 	end
 
 	@ExecSpace("ServerOnly")
 	method table AdvanceUntilStop(table run, string partyId, integer maxSteps)
-		-- Advances deterministic NPC turns in a bounded chunk.
+		-- Advances the global gauge queue until the local party owns the next action or presentation input is required.
 		local limit = math.max(1, math.min(self.MaxAdvanceSteps, maxSteps))
 		for step = 1, limit do
-			for index = 2, #run.partyOrder do
-				local npc = run.parties[run.partyOrder[index]]
-				if npc.state == "ACTIVE" then
-					local target = self:ChooseNpcNextNode(run, npc)
-					if target ~= "" then
-					local result = self:ApplyCommand(run, npc.partyId, "MOVE_PARTY", target)
-						-- NPC encounters are resolved by deterministic policy; they never steal the
-						-- local player's input pause or client replay ownership.
-						if result.stopReason == "REPLAY" or result.stopReason == "USER_CHOICE" then
-							run.stopReason = "NONE"
-						end
-					end
-				end
+			local localParty = run.parties[partyId]
+			if localParty == nil or localParty.state ~= "ACTIVE" then run.stopReason = "SETTLEMENT" break end
+			local npc = self:SelectNextActingParty(run)
+			if npc == nil then break end
+			if npc.partyId == partyId then
+				run.stopReason = "USER_CHOICE"
+				break
 			end
+			local target = self:ChooseNpcNextNode(run, npc)
+			local result = nil
+			if npc.bossEngaged == true then result = self:ApplyCommand(run, npc.partyId, "RESOLVE_BOSS_TICK", "")
+			elseif target == "" then result = self:ApplyCommand(run, npc.partyId, "WAIT", "")
+			else result = self:ApplyCommand(run, npc.partyId, "MOVE_PARTY", target) end
+			if not result.ok then
+				run.stopReason = "SIMULATION_ERROR"
+				return { ok = false, code = result.code, run = run, stopReason = run.stopReason }
+			end
+			-- NPC presentations resolve authoritatively without taking over the local client.
+			if result.stopReason == "MINIGAME" then
+				for phaseIndex = 1, 2 do
+					if npc.pendingActivity == nil or npc.pendingActivity.kind ~= "FARMING" then break end
+					local miniResult = self:ResolveMiniGameActivity(run, npc, npc.pendingActivity.miniGameKind .. ":65")
+					if not miniResult.ok or not miniResult.continueMiniGame then break end
+				end
+				run.stopReason = "NONE"
+			elseif result.stopReason == "EVENT_PRESENTATION" then
+				local npcEventChoice = npc.pendingActivity ~= nil and npc.pendingActivity.triggerAvailable == true
+					and "ACTIVATE_TRIGGER" or "AUTO"
+				self:ResolveEventActivity(run, npc, npcEventChoice)
+				run.stopReason = "NONE"
+			elseif result.stopReason == "REPLAY" then
+				local survived = (self:PartyPower(npc) + ((run.seed + run.turn * 17) % 70)) >= 80
+				self:ResolveNodeBattle(run, npc, survived)
+				if not survived and npc.bossEngaged ~= true then npc.state = "DEFEATED" end
+				run.stopReason = "NONE"
+			elseif result.stopReason == "NPC_SQUAD_COLLISION" then
+				self:ResolveNpcSquadCollision(run, npc)
+				run.stopReason = "NONE"
+			elseif result.stopReason == "USER_CHOICE" then
+				run.stopReason = "NONE"
+			end
+			if run.stopReason == "SQUAD_ENCOUNTER" then break end
 			if run.turn >= run.environment.collapseTurn then run.state = "TIMEOUT" run.stopReason = "SETTLEMENT" break end
 			if run.stopReason == "USER_CHOICE" or run.stopReason == "SETTLEMENT" then break end
 		end
@@ -199,14 +1445,184 @@ script M2ManualDungeonLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method table SelectNextActingParty(table run)
+		local guard = 0
+		while guard < self.MaxAdvanceSteps do
+			local best = nil
+			for _, partyId in ipairs(run.partyOrder or {}) do
+				local candidate = run.parties[partyId]
+				if candidate ~= nil and candidate.state == "ACTIVE" and (candidate.actionGauge or 0) >= 100 then
+					if best == nil or candidate.actionGauge > best.actionGauge
+						or (candidate.actionGauge == best.actionGauge and candidate.mobility > best.mobility)
+						or (candidate.actionGauge == best.actionGauge and candidate.mobility == best.mobility and candidate.partyId < best.partyId) then
+						best = candidate
+					end
+				end
+			end
+			if best ~= nil then return best end
+			guard += 1
+			run.elapsedTicks = (run.elapsedTicks or 0) + 1
+			for _, gaugePartyId in ipairs(run.partyOrder or {}) do
+				local gaugeParty = run.parties[gaugePartyId]
+				if gaugeParty ~= nil and gaugeParty.state == "ACTIVE" then
+					gaugeParty.actionGauge = math.min(299, (gaugeParty.actionGauge or 0) + (gaugeParty.mobility or 8))
+				end
+			end
+		end
+		return nil
+	end
+
+	@ExecSpace("ServerOnly")
+	method table SelectNextRivalParty(table run)
+		local guard = 0
+		while guard < 64 do
+			local best = nil
+			for index = 2, #run.partyOrder do
+				local candidate = run.parties[run.partyOrder[index]]
+				if candidate ~= nil and candidate.state == "ACTIVE" and (candidate.actionGauge or 0) >= 100 then
+					if best == nil or candidate.actionGauge > best.actionGauge
+						or (candidate.actionGauge == best.actionGauge and candidate.mobility > best.mobility)
+						or (candidate.actionGauge == best.actionGauge and candidate.mobility == best.mobility and candidate.partyId < best.partyId) then
+						best = candidate
+					end
+				end
+			end
+			if best ~= nil then return best end
+			guard += 1
+			run.elapsedTicks = (run.elapsedTicks or 0) + 1
+			for _, gaugePartyId in ipairs(run.partyOrder or {}) do
+				local gaugeParty = run.parties[gaugePartyId]
+				if gaugeParty ~= nil and gaugeParty.state == "ACTIVE" then
+					gaugeParty.actionGauge = math.min(299, (gaugeParty.actionGauge or 0) + (gaugeParty.mobility or 8))
+				end
+			end
+		end
+		return nil
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer CountActivePartiesAtNode(table run, string nodeId, string excludedPartyId)
+		local count = 0
+		for _, partyId in ipairs(run.partyOrder or {}) do
+			local candidate = run.parties[partyId]
+			if candidate ~= nil and candidate.partyId ~= excludedPartyId and candidate.state == "ACTIVE"
+				and candidate.nodeId == nodeId then count += 1 end
+		end
+		return count
+	end
+
+	@ExecSpace("ServerOnly")
+	method string ResolveMoveDestination(table run, table party, string requestedNodeId)
+		if run.environment == nil or run.environment.collapseActive ~= true then return requestedNodeId end
+		local nodeIds = run.graph ~= nil and (run.graph.nodeOrder or {}) or {}
+		if #nodeIds == 0 then
+			for nodeId, _ in pairs(_M2DungeonCatalogLogic.NodesById or {}) do table.insert(nodeIds, nodeId) end
+			table.sort(nodeIds)
+		end
+		local destination = _M2DungeonExplorationRulesLogic:GetCollapseDestination(run.seed, run.turn, party.partyId, nodeIds)
+		if destination == "" then return requestedNodeId end
+		return destination
+	end
+
+	@ExecSpace("ServerOnly")
+	method void RecordCollapseMove(table run, table party, string requestedNodeId, string actualNodeId)
+		if run.environment.collapseHistory == nil then run.environment.collapseHistory = {} end
+		local row = { turn = run.turn, partyId = party.partyId, requestedNodeId = requestedNodeId,
+			actualNodeId = actualNodeId, sourceNodeId = party.lastNodeId }
+		table.insert(run.environment.collapseHistory, row)
+		log("M2-GDD10 COLLAPSE_MOVE turn=" .. tostring(run.turn) .. " party=" .. party.partyId
+			.. " requested=" .. requestedNodeId .. " actual=" .. actualNodeId)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void ResolveNpcSquadCollision(table run, table entrant)
+		local other = self:FindOtherPartyAtNode(run, entrant)
+		if other == nil or other.partyId == run.playerPartyId then return end
+		local roll = _M2DungeonExplorationRulesLogic:HashDeterministic(run.seed + run.turn,
+			"NPC_COLLISION:" .. entrant.partyId .. ":" .. other.partyId) % 10000
+		local cooperationChanceBp = _M2DungeonExplorationRulesLogic:GetCollapseCooperationChanceBp(3300,
+			run.environment.collapseActive == true)
+		if run.environment.cooperationTrace == nil then run.environment.cooperationTrace = {} end
+		if roll < cooperationChanceBp then
+			local low = entrant.partyId < other.partyId and entrant.partyId or other.partyId
+			local high = entrant.partyId < other.partyId and other.partyId or entrant.partyId
+			local allianceId = "A:" .. low .. ":" .. high
+			if run.alliances[allianceId] == nil then
+				run.alliances[allianceId] = { allianceId = allianceId, state = "ACTIVE", partyA = low, partyB = high,
+					remainingPlayerActions = 2, startedTurn = run.turn, reason = "NPC_POLICY" }
+				entrant.allianceId = allianceId
+				other.allianceId = allianceId
+			end
+			table.insert(run.environment.cooperationTrace, { turn = run.turn, proposerPartyId = entrant.partyId,
+				responderPartyId = other.partyId, chanceBp = cooperationChanceBp, roll = roll,
+				collapseActive = run.environment.collapseActive == true, accepted = true })
+		elseif roll < cooperationChanceBp + math.floor((10000 - cooperationChanceBp) / 2) then
+			entrant.nodeId = entrant.lastNodeId
+			entrant.deferredNodeFunction = false
+		else
+			local entrantScore = self:PartyPower(entrant) + ((run.seed + run.turn * 11) % 31)
+			local otherScore = self:PartyPower(other) + ((run.seed + run.turn * 19) % 31)
+			local loser = entrantScore >= otherScore and other or entrant
+			local winner = loser == entrant and other or entrant
+			loser.state = "DEFEATED"
+			winner.resourceScore = (winner.resourceScore or 0) + 10
+		end
+	end
+
+	@ExecSpace("ServerOnly")
 	method string ChooseNpcNextNode(table run, table party)
 		-- Chooses a stable neighbor using seed, command index, and party ID.
+		if party.bossEngaged == true then return "" end
 		local options = {}
-		for _, nodeId in ipairs(_M2DungeonCatalogLogic.Adjacency[party.nodeId]) do if not self:IsEdgeClosed(run, party.nodeId, nodeId) then table.insert(options, nodeId) end end
+		for _, nodeId in ipairs(self:GetRunNeighbors(run, party.nodeId)) do if not self:IsEdgeClosed(run, party.nodeId, nodeId) then table.insert(options, nodeId) end end
 		if #options == 0 then return "" end
 		table.sort(options)
 		local partyNumber = tonumber(string.sub(party.partyId, 2, 3))
 		return options[((run.seed + partyNumber * 7 + party.commandIndex * 3) % #options) + 1]
+	end
+
+	@ExecSpace("ServerOnly")
+	method void UpdateEarthquake(table run)
+		local declaration = run.environment.gimmicks ~= nil and run.environment.gimmicks.earthquake or nil
+		if declaration == nil or declaration.enabled ~= true then return end
+		local state = run.environment.earthquakeState
+		if state == nil then state = { schemaVersion = 1, cycle = 0, overrides = { schemaVersion = 1 } } run.environment.earthquakeState = state end
+		state.overrides = state.overrides or { schemaVersion = 1 }
+		if state.activeEdgeId ~= nil and state.activeEdgeId ~= "" and run.turn >= (state.restoreTurn or 0) then
+			state.overrides[state.activeEdgeId] = nil
+			log("M2-GDD10 EARTHQUAKE_RESTORED edge=" .. tostring(state.activeEdgeId) .. " turn=" .. tostring(run.turn))
+			state.activeEdgeId = ""
+		end
+		local activationTurn = declaration.activationTurn or 6
+		local period = math.max(1, declaration.periodTurns or 6)
+		if run.turn < activationTurn or (run.turn - activationTurn) % period ~= 0 or state.lastActivationTurn == run.turn then return end
+		local edgeIds = declaration.edgeIds or {}
+		if #edgeIds == 0 then return end
+		state.cycle = (state.cycle or 0) + 1
+		local edgeId = edgeIds[((run.seed + state.cycle * 17) % #edgeIds) + 1]
+		local permanentlyClosed = run.environment.closedEdges[edgeId] == true
+		state.overrides[edgeId] = not permanentlyClosed
+		state.activeEdgeId = edgeId
+		state.restoreTurn = run.turn + math.max(1, declaration.durationTurns or 3)
+		state.lastActivationTurn = run.turn
+		log("M2-GDD10 EARTHQUAKE_TOGGLE edge=" .. edgeId .. " closed=" .. tostring(state.overrides[edgeId])
+			.. " restoreTurn=" .. tostring(state.restoreTurn))
+	end
+
+	@ExecSpace("ServerOnly")
+	method void UpdateFog(table run)
+		local declaration = run.environment.gimmicks ~= nil and run.environment.gimmicks.fog or nil
+		local active = declaration ~= nil and declaration.enabled == true and run.turn >= (declaration.activationTurn or 0)
+		if run.environment.fogState == nil then run.environment.fogState = { schemaVersion = 1, active = false } end
+		if active and run.environment.fogState.active ~= true then
+			run.environment.fogState.active = true
+			run.environment.fogState.activatedTurn = run.turn
+			log("M2-GDD10 FOG_ACTIVE turn=" .. tostring(run.turn))
+		end
+		for _, partyId in ipairs(run.partyOrder or {}) do
+			local party = run.parties[partyId]
+			if party ~= nil then party.visionRadius = self:GetPartyVisionRadius(run, party) end
+		end
 	end
 
 	@ExecSpace("ServerOnly")
@@ -216,26 +1632,84 @@ script M2ManualDungeonLogic extends Logic
 			local party = run.parties[partyId]
 			party.detection = math.max(0, math.min(100, party.trace - math.floor(party.knowledge / 2)))
 		end
-		if run.turn >= _M2MasterDataRepositoryLogic:GetInteger("MANUAL_WARNING_TURN") and not run.environment.closureWarning then run.environment.closureWarning = true end
+		local remainingTurns = math.max(0, (run.environment.collapseTurn or 0) - run.turn)
+		if remainingTurns <= 10 then run.environment.closureWarning = true end
+		run.environment.unstable = remainingTurns <= 5
 		if run.turn > 0 and run.turn % _M2MasterDataRepositoryLogic:GetInteger("MANUAL_EDGE_CLOSE_INTERVAL") == 0 then self:CloseDeterministicEdge(run) end
-		if run.turn >= run.environment.collapseTurn then run.state = "TIMEOUT" end
+		self:UpdateEarthquake(run)
+		self:UpdateFog(run)
+		self:AdvanceBossSession(run)
+		for traceNodeId, nodeTraces in pairs(run.traces or {}) do
+			if type(nodeTraces) == "table" then
+				for traceIndex = #nodeTraces, 1, -1 do
+					if (nodeTraces[traceIndex].expiresTurn or 0) <= run.turn then table.remove(nodeTraces, traceIndex) end
+				end
+				-- Do not persist an ambiguous empty nested collection after the last trace expires.
+				if #nodeTraces == 0 then run.traces[traceNodeId] = nil end
+			end
+		end
+		if run.environment.hiddenBoss ~= nil and _M2DungeonExplorationRulesLogic:ShouldActivateHiddenBoss(run) then
+			run.environment.hiddenBoss.active = true
+			run.environment.hiddenBoss.nodeId = run.environment.hiddenBoss.nodeId or "N20"
+			if run.environment.hiddenBoss.fieldEffectApplied ~= true then
+				run.environment.hiddenBoss.fieldEffectApplied = true
+				run.environment.hiddenBoss.fieldEffectTurn = run.turn
+				for _, affectedPartyId in ipairs(run.partyOrder or {}) do
+					local affectedParty = run.parties[affectedPartyId]
+					if affectedParty ~= nil and affectedParty.state == "ACTIVE" then
+						affectedParty.trace = math.min(100, (affectedParty.trace or 0) + 15)
+						affectedParty.hiddenBossConfusion = true
+					end
+				end
+				log("M2-MANUAL HIDDEN_BOSS_ACTIVE node=" .. tostring(run.environment.hiddenBoss.nodeId)
+					.. " fieldEffect=GLOBAL_CONFUSION")
+			end
+		end
+		if _M2DungeonExplorationRulesLogic:ShouldTriggerCollapse(run.seed, run.turn,
+			run.environment.suddenCollapseTriggered == true, 100) then
+			run.environment.suddenCollapseTriggered = true
+			run.environment.collapseActive = true
+			run.environment.suddenCollapseTurn = run.turn
+			-- Collapse remains active until the run ends. It does not teleport parties immediately;
+			-- each later MOVE consumes its normal action/supply and is redirected across all nodes.
+			log("M2-MANUAL SUDDEN_COLLAPSE turn=" .. tostring(run.turn) .. " persistent=true")
+		end
+		if run.turn >= run.environment.collapseTurn then
+			run.state = "TIMEOUT"
+			for _, timeoutPartyId in ipairs(run.partyOrder or {}) do
+				local timeoutParty = run.parties[timeoutPartyId]
+				if timeoutParty ~= nil and timeoutParty.state == "ACTIVE" then
+					timeoutParty.state = "FORCED_RETIRED"
+					timeoutParty.retainedRewardBp = 3000
+					timeoutParty.injuryCause = "DUNGEON_TIMEOUT"
+				end
+			end
+		end
 	end
 
 	@ExecSpace("ServerOnly")
 	method void CloseDeterministicEdge(table run)
-		-- Closes one of the 43 closeable edges deterministically.
-		local edgeNumber = 1 + ((run.seed + run.turn * 13) % 43)
-		run.environment.closedEdges["E" .. string.format("%02d", edgeNumber)] = true
+		-- Closes only an edge authored into the active graph variant.
+		local candidates = {}
+		for _, edge in ipairs(run.graph ~= nil and (run.graph.edgeOrder or {}) or {}) do
+			if edge.closeable == true then table.insert(candidates, edge.edgeId) end
+		end
+		if #candidates == 0 then return end
+		local edgeId = candidates[((run.seed + run.turn * 13) % #candidates) + 1]
+		run.environment.closedEdges[edgeId] = true
 	end
 
 	@ExecSpace("ServerOnly")
 	method boolean IsEdgeClosed(table run, string fromId, string toId)
-		-- Maps a node pair back to the dataset edge and checks closure.
-		local edges = _DataService:GetTable(_M2DungeonCatalogLogic.EdgeDataSetName)
-		for row = 1, edges:GetRowCount() do
-			local a = edges:GetCell(row, "fromNodeId")
-			local b = edges:GetCell(row, "toNodeId")
-			if (a == fromId and b == toId) or (a == toId and b == fromId) then return run.environment.closedEdges[edges:GetCell(row, "edgeId")] == true end
+		-- Temporary earthquake overrides are evaluated before permanent closure state.
+		for _, edge in ipairs(run.graph ~= nil and (run.graph.edgeOrder or {}) or {}) do
+			local a = edge.fromNodeId
+			local b = edge.toNodeId
+			if (a == fromId and b == toId) or (a == toId and b == fromId) then
+				local overrides = run.environment.earthquakeState ~= nil and run.environment.earthquakeState.overrides or nil
+				if overrides ~= nil and overrides[edge.edgeId] ~= nil then return overrides[edge.edgeId] == true end
+				return run.environment.closedEdges[edge.edgeId] == true
+			end
 		end
 		return true
 	end
@@ -243,9 +1717,12 @@ script M2ManualDungeonLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table FindOtherPartyAtNode(table run, table party)
 		-- Finds the lowest stable party ID sharing the node.
+		-- The central boss node is a shared PvE session and never opens a PvP encounter.
+		if party.nodeId == "N21" then return nil end
 		for _, partyId in ipairs(run.partyOrder) do
 			local other = run.parties[partyId]
-			if other.partyId ~= party.partyId and other.state == "ACTIVE" and other.nodeId == party.nodeId then return other end
+			local allied = party.allianceId ~= nil and party.allianceId ~= "" and party.allianceId == other.allianceId
+			if other.partyId ~= party.partyId and other.state == "ACTIVE" and other.nodeId == party.nodeId and not allied then return other end
 		end
 		return nil
 	end
@@ -256,6 +1733,37 @@ script M2ManualDungeonLogic extends Logic
 		local result = 0
 		for _, snapshot in ipairs(party.snapshots) do result += snapshot.power or 0 end
 		return result
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildRivalCombatEncounter(table rivalSnapshots)
+		-- Adapts immutable rival combatants to the existing deterministic PARTY-vs-MONSTER simulator boundary
+		-- while preserving their selected skills, equipment-derived values, role range, and remaining HP.
+		local monsters = {}
+		for index, snapshot in ipairs(rivalSnapshots or {}) do
+			local stats = snapshot.stats or {}
+			local equipment = snapshot.equipmentBonuses or {}
+			local profile = _M2HeadlessCombatLogic:ResolvePartyProfile(snapshot, index)
+			local skillChoice = _M2HeadlessCombatLogic:ResolvePartySkill(snapshot, index, profile.ownerIndex)
+			local fullMaxHp = snapshot.maxHp or (_CombatFormulaLogic:ComputeMaxHp(snapshot) + (equipment.maxHp or 0))
+			local currentHpBp = math.max(0, math.min(10000, snapshot.currentHpBp or 10000))
+			local currentMaxHp = math.max(1, math.floor(fullMaxHp * currentHpBp / 10000))
+			table.insert(monsters, { id = "R0" .. tostring(index), monsterId = "RIVAL_CHARACTER_" .. tostring(index),
+				maxHp = currentMaxHp, fullMaxHp = fullMaxHp, currentHpBp = currentHpBp,
+				attack = math.max(8, snapshot.attack or (_CombatFormulaLogic:ComputeAttack(snapshot) + (equipment.attack or 0))),
+				magic = math.max(8, snapshot.magic or (_CombatFormulaLogic:ComputeMagic(snapshot) + (equipment.magic or 0))),
+				defense = snapshot.defense or (5 + (stats.vit or 5) + (equipment.defense or 0)),
+				resist = snapshot.resist or (5 + (stats.sense or 5) + (equipment.resist or 0)),
+				dodgeBp = snapshot.dodgeBp or ((stats.agi or 5) * 20 + (equipment.dodgeBp or 0)),
+				criticalBp = snapshot.criticalBp or (500 + (equipment.criticalBp or 0)),
+				positionMilli = snapshot.positionMilli or (9800 + (index - 1) * 1750), speedPerTick = profile.speedPerTick,
+				rangeMilli = profile.rangeMilli, preferredRangeMilli = profile.preferredRangeMilli,
+				statusReductionBp = snapshot.statusReductionBp or ((stats.sense or 5) * 50 + (equipment.statusReductionBp or 0)),
+				boss = false, element = profile.defenseElement or "", attackElement = profile.attackElement,
+				elementShareBp = profile.elementShareBp, skill = skillChoice.skill, skillSource = skillChoice.source,
+				aiProfile = snapshot.aiProfile })
+		end
+		return { kind = "RIVAL", monsters = monsters }
 	end
 
 	@ExecSpace("ServerOnly")

@@ -1,0 +1,97 @@
+@Logic
+script M2ConvenienceProbeLogic extends Logic
+
+	@ExecSpace("ServerOnly")
+	method void Fail(string code)
+		log_error("M2-GDD09 CONVENIENCE_FAILED code=" .. code)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildResource()
+		return { schemaVersion = 3, dataVersion = 1, gold = 0,
+			wallet = { expedition_token = 0, scout_ticket = 0, scout_instant_ticket = 0,
+				exploration_accelerator = 1, inheritance_booster = 1, appearance_token = 0,
+				minor_remedy = 0, major_remedy = 0, base_decor_token = 0 }, appliedOps = { schemaVersion = 1 } }
+	end
+
+	@ExecSpace("ServerOnly")
+	method void OnBeginPlay()
+		local nowUtcMs = 1700000000000
+		local resources = self:BuildResource()
+		local characters = { schemaVersion = 2, dataVersion = 1, characters = {} }
+		local ensured = _M2ConvenienceEntitlementLogic:EnsureData(resources, nowUtcMs)
+		if not ensured.ok then self:Fail("ENSURE") return end
+
+		local monthly = _M2ConvenienceEntitlementLogic:ApplyTrustedEntitlementState(resources, characters,
+			"probe-monthly-0001", "MONTHLY_PASS", 1, nowUtcMs + 2592000000, "", nowUtcMs)
+		local monthlyDuplicate = _M2ConvenienceEntitlementLogic:ApplyTrustedEntitlementState(resources, characters,
+			"probe-monthly-0001", "MONTHLY_PASS", 1, nowUtcMs + 2592000000, "", nowUtcMs)
+		local roster = _M2ConvenienceEntitlementLogic:ApplyTrustedEntitlementState(resources, characters,
+			"probe-roster-00001", "ROSTER_SLOTS", 99, 0, "", nowUtcMs)
+		local modifiers = _M2ConvenienceEntitlementLogic:GetDungeonModifiers(resources, nowUtcMs, false)
+		local leagueModifiers = _M2ConvenienceEntitlementLogic:GetDungeonModifiers(resources, nowUtcMs, true)
+		if not monthly.ok or not monthlyDuplicate.duplicate or not roster.ok
+			or modifiers.supplyStartFlat ~= 10 or modifiers.supplyMaxFlat ~= 10 or modifiers.autoSlotBonus ~= 1
+			or leagueModifiers.supplyStartFlat ~= 0 or leagueModifiers.autoSlotBonus ~= 0
+			or characters.characterMeta.rosterExtraSlots ~= 15 then self:Fail("ENTITLEMENTS") return end
+
+		local pending = { schemaVersion = 1, dataVersion = 1,
+			jobs = { schemaVersion = 1, ["AUTO:squad-01"] = { jobType = "AUTO_EXPLORATION", jobId = "AUTO-PROBE",
+				state = "DISPATCHED", version = 1, completeAtUtcMs = nowUtcMs + 999999,
+				transitionTrace = {}, snapshot = { squadId = "squad-01" } } },
+			appliedOps = { schemaVersion = 1, entries = { schemaVersion = 1 } } }
+		local slots = _M2ConvenienceEntitlementLogic:GetAutoSlotStatus(pending, resources, nowUtcMs)
+		local accelerated = _M2ConvenienceEntitlementLogic:AccelerateAutoJobState(pending, resources,
+			"squad-01", "AUTO-PROBE", "probe-accelerate-0001", nowUtcMs)
+		local acceleratedDuplicate = _M2ConvenienceEntitlementLogic:AccelerateAutoJobState(pending, resources,
+			"squad-01", "AUTO-PROBE", "probe-accelerate-0001", nowUtcMs)
+		if slots.maximum ~= 4 or slots.used ~= 1 or not accelerated.ok or not accelerated.mutated
+			or pending.jobs["AUTO:squad-01"].state ~= "CLAIMABLE"
+			or (resources.wallet.exploration_accelerator or 0) ~= 0 or not acceleratedDuplicate.duplicate then
+			self:Fail("AUTO_ACCELERATOR") return
+		end
+
+		local xp = _M2ConvenienceEntitlementLogic:GrantSeasonXpState(resources, "probe-settlement", 250, nowUtcMs)
+		local free = _M2ConvenienceEntitlementLogic:ClaimSeasonRewardState(resources, "FREE", 1,
+			"probe-free-claim", nowUtcMs)
+		local locked = _M2ConvenienceEntitlementLogic:ClaimSeasonRewardState(resources, "PREMIUM", 1,
+			"probe-premium-locked", nowUtcMs)
+		local premiumGrant = _M2ConvenienceEntitlementLogic:ApplyTrustedEntitlementState(resources, characters,
+			"probe-premium-0001", "SEASON_PREMIUM", 1, 0, "", nowUtcMs)
+		local premium = _M2ConvenienceEntitlementLogic:ClaimSeasonRewardState(resources, "PREMIUM", 1,
+			"probe-premium-claim", nowUtcMs)
+		if not xp.ok or xp.xp ~= 250 or xp.baseDecorToken ~= 1 or not free.ok or (free.reward.expedition_token or 0) ~= 25
+			or locked.code ~= "SEASON_PREMIUM_LOCKED" or not premiumGrant.ok or not premium.ok
+			or (premium.reward.exploration_accelerator or 0) ~= 1 then self:Fail("SEASON_PASS") return end
+
+		local insufficient = _M2ConvenienceEntitlementLogic:SetHomeCosmeticState(resources, "HOME_TREE",
+			"probe-home-low-0001", nowUtcMs)
+		resources.wallet.base_decor_token = 5
+		local decorate = _M2ConvenienceEntitlementLogic:SetHomeCosmeticState(resources, "HOME_TREE",
+			"probe-home-tree-0001", nowUtcMs)
+		local decorateDuplicate = _M2ConvenienceEntitlementLogic:SetHomeCosmeticState(resources, "HOME_TREE",
+			"probe-home-tree-0001", nowUtcMs)
+		local cosmeticGrant = _M2ConvenienceEntitlementLogic:ApplyTrustedEntitlementState(resources, characters,
+			"probe-home-camp-0001", "COSMETIC_UNLOCK", 1, 0, "HOME_CAMP", nowUtcMs)
+		local selectGranted = _M2ConvenienceEntitlementLogic:SetHomeCosmeticState(resources, "HOME_CAMP",
+			"probe-home-camp-select", nowUtcMs)
+		local home = _M2ConvenienceEntitlementLogic:BuildHomeCosmeticSnapshot(resources, nowUtcMs)
+		if insufficient.code ~= "RESOURCE_LOW_base_decor_token" or not decorate.ok or decorate.cost ~= 5
+			or (resources.wallet.base_decor_token or 0) ~= 0 or not decorateDuplicate.duplicate
+			or not cosmeticGrant.ok or not selectGranted.ok or selectGranted.cost ~= 0
+			or home.selectedId ~= "HOME_CAMP" then self:Fail("HOME_COSMETIC") return end
+
+		local baseChance = 250
+		local boostedChance = _M2ConvenienceEntitlementLogic:ApplyInheritanceBoosterChance(baseChance)
+		local seedA = _M2ConvenienceEntitlementLogic:StableOperationSeed("probe-operation", "C001:O001")
+		local seedB = _M2ConvenienceEntitlementLogic:StableOperationSeed("probe-operation", "C001:O001")
+		local catalog = _M2ConvenienceEntitlementLogic:GetProductCatalog()
+		if boostedChance ~= 500 or seedA ~= seedB or catalog.MINOR_REMEDY == nil or catalog.MAJOR_REMEDY == nil
+			or catalog.SCOUT_TICKET == nil or catalog.SCOUT_INSTANT_TICKET == nil
+			or catalog.APPEARANCE_TOKEN == nil then self:Fail("CATALOG") return end
+
+		log("M2-GDD09 CONVENIENCE_OK accelerator=instant inheritance=+250bp monthly=supply10+auto1"
+			.. " season=free+premium decor=earn+spend+select remedies=integrated entitlements=server-only rosterCap=30")
+	end
+
+end

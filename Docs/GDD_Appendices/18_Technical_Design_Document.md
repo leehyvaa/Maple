@@ -1758,3 +1758,29 @@ SpawnByModelId parent는 nil이 아니다.
 - package는 README와 충돌 검토 뒤 통합한다.
 - 문서 수정만으로 runtime 동작을 주장하지 않는다.
 - 실제 구현의 최종 증거는 Maker MCP play/log와 Private Release 검증이다.
+
+## 36. 이적시장·우편함 기술 설계
+
+### 36.1 권위와 저장
+
+- 이적시장 전역 상태는 `M2TransferMarketLogic`의 순수 상태 전이와 `M2TransferMarketStorageLogic`의 저장 어댑터로 분리한다.
+- Published에서는 GlobalDataStorage CAS, Maker에서는 메모리 fallback을 사용한다.
+- Player UserDataStorage와 전역 저장을 하나의 원자 트랜잭션으로 가정하지 않는다. 방출은 `RESERVE_RELEASE → 로컬 5도메인 저장 → ACTIVATE_RELEASE` saga를 사용한다.
+- 로컬 제거 저장 전 `marketReleaseOutbox`를 함께 기록하고, 활성화 ACK 저장 전 서버가 끊기면 다음 이적시장/우편함/방출 견적 조회에서 재활성화한다.
+- 경쟁 입찰·마감은 전역 listing version/CAS로 직렬화하며 first-bid deadline은 최초 한 번만 설정한다.
+
+### 36.2 지연 정산
+
+- 마감 시 승자 계정을 오프라인 직접 수정하지 않는다. acquisition/refund/mail outbox를 생성한다.
+- 유저가 이적시장 또는 우편함을 조회할 때 만료 매물을 lazy finalize하고 entitlement를 로컬 저장에 멱등 반영한 뒤 ACK한다.
+- 캐릭터 인계는 `marketAssetId`, 환불은 `entitlementId`, 방출 보상은 `listingId` 기반 operation ID로 중복을 막는다.
+
+### 36.3 공식 메일 package 평가
+
+공식 mail-package의 수신/읽음/만료 데이터 계약을 참고하되, 현재 프로젝트는 DefaultPlayer `PlayerMail`과 독립 8-key 저장 관리자를 이미 사용하므로 package 전체를 직접 부착하지 않는다. 프로젝트 native mailbox adapter가 동일한 읽음·만료 의미를 제공하고 기존 저장 hook 충돌을 피한다.
+
+### 36.4 필수 검증
+
+- pure probe: 고정 방출 보상과 시작가 분리, 첫 입찰 24시간, outbid 환불, 낙찰 acquisition/mail, 7일 무입찰 삭제, UTC 일일 5명, 무장비.
+- Maker runtime: 홈→이적시장/우편함, 실제 RPC 결과, 빈 우편함 직렬화, 방출 견적/취소, 화면 소유권과 Error 0.
+- Private Release: 2계정 이상 동시 입찰, 재접속 환불/획득, 24시간/7일 실제 deadline, 방출자 우편 도착.

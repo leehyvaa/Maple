@@ -1,3 +1,4 @@
+const fs = require("node:fs");
 const { UIBuilder } = require("../../.agents/skills/msw-ui-system/scripts/msw_ui_builder.cjs");
 
 const R = {
@@ -23,14 +24,30 @@ const LOOK = {
   mage: { body: BODY, hair: "90bddaded5c049d5a531ce388c3613ca", face: "b19ecdf523b74f3ba79887e2899dbe22", longcoat: "e571cf6d0fe34b14a3626e1dfcc340c1", shoes: "8d90bfb6fcb44494b7053bb313911f21", two: "6f25cf0054ad48bfa700fc5aa7648968" },
 };
 
-const b = new UIBuilder("M1GameUI", 5, true);
+const OUTPUT = "ui/M1GameUI.ui";
+// Preserve existing path UUIDs across repeated authoring passes.  This keeps
+// every M1MVPUILogic binding stable while still allowing a clean-checkout build.
+const b = fs.existsSync(OUTPUT)
+  ? UIBuilder.read(OUTPUT)
+  : new UIBuilder("M1GameUI", 5, true);
 function text(path, value, options) {
   b.text(path, value, options);
   b.patchComponent(path, "MOD.Core.TextGUIRendererComponent", { Font: "Maple" });
 }
-function button(path, value, options) {
-  b.button(path, value, options);
-  b.patchComponent(path, "MOD.Core.TextGUIRendererComponent", { Font: "Maple", FontStyle: 1 });
+function button(path, value, options = {}) {
+  const fontSize = options.font_size || 27;
+  b.button(path, value, {
+    font_size: fontSize, color: "#173D67", bg_color: "#FFFFFF", ...options,
+  });
+  b.patchComponent(path, "MOD.Core.TextGUIRendererComponent", {
+    Font: "Maple", FontStyle: 1, BestFit: true, MinSize: 22,
+    MaxSize: fontSize, Overflow: 1,
+  });
+}
+function sprite(path, options = {}) {
+  // UIBuilder's generic sprite default is a dark 23.5%-opaque tint.  M1's
+  // authored resources are final artwork, so render them at a neutral tint.
+  b.sprite(path, { color: "#FFFFFF", alpha: 1, ...options });
 }
 function avatar(path, look, options = {}) {
   b.avatar(path, { anchor: options.anchor || "middle-center", pos: options.pos || [0, 0],
@@ -45,38 +62,39 @@ function avatar(path, look, options = {}) {
   });
 }
 function title(root, label) {
-  b.sprite(root + "/Header", { anchor: "top-center", pos: [0, -82], rect_size: [920, 120], image_ruid: R.header });
+  sprite(root + "/Header", { anchor: "top-center", pos: [0, -82], rect_size: [920, 120], image_ruid: R.header });
   text(root + "/Header/Title", label, { rect_size: [760, 76], size: 44, bold: true, color: "#FFF9D8",
     outline: true, outline_color: "#173D67", outline_width: 3 });
 }
 function hp(path, x, color, y = 178) {
-  b.sprite(path, { pos: [x, y], rect_size: [230, 24], image_ruid: R.info });
-  b.sprite(path + "/Fill", { anchor: "middle-left", pos: [7, 0], pivot: [0, 0.5],
+  sprite(path, { pos: [x, y], rect_size: [230, 24], image_ruid: R.info });
+  sprite(path + "/Fill", { anchor: "middle-left", pos: [7, 0], pivot: [0, 0.5],
     rect_size: [216, 14], image_ruid: R.hp, color });
 }
 
 b.panel("Backdrop", { anchor: "stretch", color: "#0C2847", alpha: 0.94, raycast: true });
-b.sprite("Backdrop/Forest", { anchor: "stretch", image_ruid: R.forest, color: "#BFE8FF", alpha: 0.28 });
-b.sprite("MainWindow", { pos: [0, -18], rect_size: [1380, 900], image_ruid: R.large });
+sprite("Backdrop/Forest", { anchor: "stretch", image_ruid: R.forest, color: "#BFE8FF", alpha: 0.28 });
+sprite("MainWindow", { pos: [0, -18], rect_size: [1380, 900], image_ruid: R.large });
 b.empty("SafeArea", { anchor: "stretch" });
 
 b.empty("SafeArea/HomeScreen", { anchor: "stretch" });
 title("SafeArea/HomeScreen", "던전 원정대");
 text("SafeArea/HomeScreen/SubTitle", "세 명의 모험가와 숲의 슬라임을 돌파하세요!", {
   anchor: "top-center", pos: [0, -168], rect_size: [980, 48], size: 27, color: "#E7F6FF" });
-b.sprite("SafeArea/HomeScreen/GoldPanel", { anchor: "top-right", pos: [-260, -185], rect_size: [320, 78], image_ruid: R.info });
-b.sprite("SafeArea/HomeScreen/GoldPanel/Icon", { anchor: "middle-left", pos: [45, 0], rect_size: [52, 52], image_ruid: R.gold });
+sprite("SafeArea/HomeScreen/GoldPanel", { anchor: "top-right", pos: [-260, -185], rect_size: [320, 78], image_ruid: R.info });
+sprite("SafeArea/HomeScreen/GoldPanel/Icon", { anchor: "middle-left", pos: [45, 0], rect_size: [52, 52], image_ruid: R.gold });
 text("SafeArea/HomeScreen/GoldPanel/GoldText", "메소  0", { anchor: "middle-right", pos: [-28, 0],
-  rect_size: [210, 54], size: 27, bold: true, color: "#7B4B12" });
+  rect_size: [210, 54], size: 27, bold: true, color: "#7B4B12", bestfit: true,
+  min_size: 22, max_size: 27, overflow: 1 });
 [
   ["Guardian", -430, LOOK.guardian, "리온", "가디언"],
   ["Scout", 0, LOOK.scout, "로빈", "스카우트"],
   ["Mage", 430, LOOK.mage, "루미", "메이지"],
 ].forEach(([key, x, look, name, role]) => {
   const p = "SafeArea/HomeScreen/" + key + "Card";
-  b.sprite(p, { pos: [x, 10], rect_size: [350, 360], image_ruid: R.inner });
+  sprite(p, { pos: [x, 10], rect_size: [350, 360], image_ruid: R.inner });
   text(p + "/Name", name, { anchor: "top-center", pos: [0, -38], rect_size: [280, 48], size: 31, bold: true, color: "#244F78" });
-  text(p + "/Role", role, { anchor: "bottom-center", pos: [0, 24], rect_size: [280, 30], size: 22, color: "#52738D" });
+  text(p + "/Role", role, { anchor: "bottom-center", pos: [0, 24], rect_size: [280, 34], size: 24, color: "#52738D" });
   avatar(p + "/Avatar", look, { pos: [0, -145], pivot: [0.5, 0], rect_size: [260, 300] });
 });
 button("SafeArea/HomeScreen/HomeStartButton", "원정 준비", { anchor: "bottom-center", pos: [-245, 86],
@@ -92,13 +110,19 @@ title("SafeArea/SquadScreen", "소대 캐릭터 편성");
   ["Mage", 480, "루미", "메이지", "HP 95  ·  공격 19", "비전 폭발로 강력한 일격"],
 ].forEach(([key, x, name, role, stats, desc]) => {
   const p = "SafeArea/SquadScreen/" + key + "Card";
-  b.sprite(p, { pos: [x, 15], rect_size: [420, 590], image_ruid: R.inner });
-  b.sprite(p + "/Selected", { anchor: "top-center", pos: [0, -22], rect_size: [390, 420],
-    image_ruid: R.selected, alpha: 0.38 });
-  text(p + "/Name", name, { anchor: "bottom-center", pos: [0, 128], rect_size: [340, 48], size: 32, bold: true, color: "#244F78" });
-  text(p + "/Role", role, { anchor: "bottom-center", pos: [0, 89], rect_size: [340, 36], size: 23, bold: true, color: "#4D81A7" });
-  text(p + "/Stats", stats, { anchor: "bottom-center", pos: [0, 55], rect_size: [350, 34], size: 21, color: "#4C5964" });
-  text(p + "/Desc", desc, { anchor: "bottom-center", pos: [0, 24], rect_size: [360, 30], size: 19, color: "#6C7881" });
+  sprite(p, { pos: [x, 15], rect_size: [420, 590], image_ruid: R.inner });
+  sprite(p + "/Selected", { anchor: "top-center", pos: [0, -22], rect_size: [390, 420],
+    image_ruid: R.selected, color: "#C9EEFF", alpha: 0.14 });
+  text(p + "/Name", name, { anchor: "bottom-center", pos: [0, 132], rect_size: [350, 50], size: 34, bold: true,
+    color: "#FFF4C9", outline: true, outline_color: "#173D67", outline_width: 3 });
+  text(p + "/Role", role, { anchor: "bottom-center", pos: [0, 94], rect_size: [350, 38], size: 26, bold: true,
+    color: "#244F78", outline: true, outline_color: "#FFFFFF", outline_width: 2 });
+  text(p + "/Stats", stats, { anchor: "bottom-center", pos: [0, 58], rect_size: [370, 36], size: 24,
+    color: "#FFFFFF", outline: true, outline_color: "#173D67", outline_width: 2,
+    bestfit: true, min_size: 22, max_size: 24, overflow: 1 });
+  text(p + "/Desc", desc, { anchor: "bottom-center", pos: [0, 24], rect_size: [380, 34], size: 24,
+    color: "#E8F7FF", outline: true, outline_color: "#173D67", outline_width: 2,
+    bestfit: true, min_size: 21, max_size: 24, overflow: 1 });
 });
 button("SafeArea/SquadScreen/SquadBackButton", "취소", { anchor: "bottom-center", pos: [-245, 56],
   rect_size: [300, 96], font_size: 29, image_ruid: R.cancel, bg_color: "#FFFFFF" });
@@ -107,7 +131,7 @@ button("SafeArea/SquadScreen/SquadConfirmButton", "이 편성 저장", { anchor:
 
 b.empty("SafeArea/NodeScreen", { anchor: "stretch", enable: false });
 title("SafeArea/NodeScreen", "숲의 원정로");
-b.sprite("SafeArea/NodeScreen/RoutePanel", { pos: [0, 5], rect_size: [1320, 620], image_ruid: R.inner });
+sprite("SafeArea/NodeScreen/RoutePanel", { pos: [0, 5], rect_size: [1320, 620], image_ruid: R.inner });
 b.line("SafeArea/NodeScreen/RoutePanel/Edges", { pos: [0, 50], rect_size: [920, 260], points: [
   { pos: [-360, 0], color: "#5797C7", width: 14 }, { pos: [0, 0], color: "#8CC6E8", width: 14 },
   { pos: [360, 0], color: "#5797C7", width: 14 } ], is_flexible: false, is_smooth: true });
@@ -115,35 +139,38 @@ button("SafeArea/NodeScreen/RoutePanel/NodeStartButton", "N01\n야영지", {
   pos: [-360, 50], rect_size: [205, 205], font_size: 28, image_ruid: R.button, bg_color: "#FFFFFF" });
 button("SafeArea/NodeScreen/RoutePanel/NodeMonsterButton", "N02\n슬라임 숲", {
   pos: [0, 50], rect_size: [230, 230], font_size: 28, image_ruid: R.button, bg_color: "#FFFFFF" });
-b.sprite("SafeArea/NodeScreen/RoutePanel/NodeMonsterButton/Slime", {
+sprite("SafeArea/NodeScreen/RoutePanel/NodeMonsterButton/Slime", {
   anchor: "top-center", pos: [0, -44], rect_size: [86, 68], image_ruid: SLIME.stand });
-button("SafeArea/NodeScreen/RoutePanel/NodeExitButton", "N03\n귀환문", {
+button("SafeArea/NodeScreen/RoutePanel/NodeExitButton", "N03\n정산 지점", {
   pos: [360, 50], rect_size: [205, 205], font_size: 28, image_ruid: R.ok, bg_color: "#FFFFFF" });
-text("SafeArea/NodeScreen/RoutePanel/NodeStatusText", "야영지  →  슬라임 숲  →  귀환문", {
-  anchor: "bottom-center", pos: [0, 86], rect_size: [1000, 60], size: 27, bold: true, color: "#315E82" });
+text("SafeArea/NodeScreen/RoutePanel/NodeStatusText", "야영지  →  슬라임 숲  →  전투 결과", {
+  anchor: "bottom-center", pos: [0, 86], rect_size: [1000, 60], size: 27, bold: true, color: "#315E82",
+  bestfit: true, min_size: 23, max_size: 27, overflow: 1 });
 
 b.empty("SafeArea/NodeScreen/BattlePanel", { anchor: "stretch", enable: false });
-b.sprite("SafeArea/NodeScreen/BattlePanel/Sky", { anchor: "stretch", image_ruid: R.base,
+sprite("SafeArea/NodeScreen/BattlePanel/Sky", { anchor: "stretch", image_ruid: R.base,
   color: "#BFE8FF" });
-b.sprite("SafeArea/NodeScreen/BattlePanel/Forest", { anchor: "stretch", image_ruid: R.battleForest });
+sprite("SafeArea/NodeScreen/BattlePanel/Forest", { anchor: "stretch", image_ruid: R.battleForest });
 b.patchComponent("SafeArea/NodeScreen/BattlePanel/Forest", "MOD.Core.SpriteGUIRendererComponent",
   { PreserveSprite: 1 });
-b.sprite("SafeArea/NodeScreen/BattlePanel/Ground", { anchor: "bottom-center", pos: [0, 0],
+sprite("SafeArea/NodeScreen/BattlePanel/Ground", { anchor: "bottom-center", pos: [0, 0],
   pivot: [0.5, 0], rect_size: [1920, 250], image_ruid: R.battleGround });
 text("SafeArea/NodeScreen/BattlePanel/ReplayStatusText", "서버 판정 리플레이", {
   anchor: "top-center", pos: [0, -42], rect_size: [700, 44], size: 27, bold: true,
-  color: "#244F3B", outline: true, outline_color: "#EFFFF2", outline_width: 2 });
+  color: "#FFF5D8", outline: true, outline_color: "#24402A", outline_width: 3,
+  bestfit: true, min_size: 23, max_size: 27, overflow: 1 });
 text("SafeArea/NodeScreen/BattlePanel/SkillText", "", { anchor: "top-center", pos: [0, -83],
-  rect_size: [800, 48], size: 29, bold: true, color: "#7C42B5", outline: true, outline_color: "#FFFFFF", outline_width: 2 });
-b.sprite("SafeArea/NodeScreen/BattlePanel/Slime", { pos: [410, -290], pivot: [0.5, 0],
-  rect_size: [205, 170], image_ruid: SLIME.stand, color: "#FFFFFF", alpha: 1 });
-b.sprite("SafeArea/NodeScreen/BattlePanel/Monster2", { pos: [560, -290], pivot: [0.5, 0],
-  rect_size: [205, 170], image_ruid: SLIME.stand, color: "#FFFFFF", alpha: 1, enable: false });
-b.sprite("SafeArea/NodeScreen/BattlePanel/Monster3", { pos: [710, -290], pivot: [0.5, 0],
-  rect_size: [205, 170], image_ruid: SLIME.stand, color: "#FFFFFF", alpha: 1, enable: false });
-b.sprite("SafeArea/NodeScreen/BattlePanel/ArrowProjectile", { pos: [0, -210], rect_size: [96, 48],
+  rect_size: [800, 48], size: 29, bold: true, color: "#7C42B5", outline: true, outline_color: "#FFFFFF", outline_width: 2,
+  bestfit: true, min_size: 23, max_size: 29, overflow: 1 });
+sprite("SafeArea/NodeScreen/BattlePanel/Slime", { pos: [410, -290], pivot: [0.5, 0],
+  rect_size: [180, 150], image_ruid: SLIME.stand, color: "#FFFFFF", alpha: 1 });
+sprite("SafeArea/NodeScreen/BattlePanel/Monster2", { pos: [560, -290], pivot: [0.5, 0],
+  rect_size: [180, 150], image_ruid: SLIME.stand, color: "#FFFFFF", alpha: 1, enable: false });
+sprite("SafeArea/NodeScreen/BattlePanel/Monster3", { pos: [710, -290], pivot: [0.5, 0],
+  rect_size: [180, 150], image_ruid: SLIME.stand, color: "#FFFFFF", alpha: 1, enable: false });
+sprite("SafeArea/NodeScreen/BattlePanel/ArrowProjectile", { pos: [0, -210], rect_size: [96, 48],
   image_ruid: "81c583edfd514e0d9aa255b20c429097", enable: false });
-b.sprite("SafeArea/NodeScreen/BattlePanel/MagicProjectile", { pos: [0, -210], rect_size: [96, 96],
+sprite("SafeArea/NodeScreen/BattlePanel/MagicProjectile", { pos: [0, -210], rect_size: [96, 96],
   image_ruid: "12c5cb58874f42d6b21493e874b2747d", enable: false });
 hp("SafeArea/NodeScreen/BattlePanel/GuardianHP", -480, "#5CBCEB", 92);
 hp("SafeArea/NodeScreen/BattlePanel/ScoutHP", -160, "#72D77B", 92);
@@ -151,31 +178,47 @@ hp("SafeArea/NodeScreen/BattlePanel/MageHP", 160, "#A982E6", 92);
 hp("SafeArea/NodeScreen/BattlePanel/SlimeHP", 410, "#F06C6C", 92);
 hp("SafeArea/NodeScreen/BattlePanel/Monster2HP", 560, "#F08A5D", 92);
 hp("SafeArea/NodeScreen/BattlePanel/Monster3HP", 710, "#E05D75", 92);
-text("SafeArea/NodeScreen/BattlePanel/Monster1Name", "몬스터", { pos: [410, -105], rect_size: [150, 34],
-  size: 19, bold: true, color: "#FFF5D8", outline: true, outline_color: "#4A2414", outline_width: 2 });
-text("SafeArea/NodeScreen/BattlePanel/Monster2Name", "", { pos: [560, -105], rect_size: [150, 34],
-  size: 19, bold: true, color: "#FFF5D8", outline: true, outline_color: "#4A2414", outline_width: 2, enable: false });
-text("SafeArea/NodeScreen/BattlePanel/Monster3Name", "", { pos: [710, -105], rect_size: [150, 34],
-  size: 19, bold: true, color: "#FFF5D8", outline: true, outline_color: "#4A2414", outline_width: 2, enable: false });
+text("SafeArea/NodeScreen/BattlePanel/Monster1Name", "몬스터", { pos: [410, -105], rect_size: [140, 40],
+  size: 24, bold: true, color: "#FFF5D8", outline: true, outline_color: "#4A2414", outline_width: 2,
+  bestfit: true, min_size: 20, max_size: 24, overflow: 1 });
+text("SafeArea/NodeScreen/BattlePanel/Monster2Name", "", { pos: [560, -105], rect_size: [140, 40],
+  size: 24, bold: true, color: "#FFF5D8", outline: true, outline_color: "#4A2414", outline_width: 2,
+  bestfit: true, min_size: 20, max_size: 24, overflow: 1, enable: false });
+text("SafeArea/NodeScreen/BattlePanel/Monster3Name", "", { pos: [710, -105], rect_size: [140, 40],
+  size: 24, bold: true, color: "#FFF5D8", outline: true, outline_color: "#4A2414", outline_width: 2,
+  bestfit: true, min_size: 20, max_size: 24, overflow: 1, enable: false });
 text("SafeArea/NodeScreen/BattlePanel/DamageText", "", { pos: [0, 70], rect_size: [260, 80],
   size: 42, bold: true, color: "#FF4B4B", outline: true, outline_color: "#FFFFFF", outline_width: 3 });
-b.sprite("SafeArea/NodeScreen/BattlePanel/SkillEffect", { pos: [0, -15], rect_size: [320, 260],
+sprite("SafeArea/NodeScreen/BattlePanel/SkillEffect", { pos: [0, -15], rect_size: [320, 260],
   image_ruid: "3c24dba83be3485b9f42f4d1bb55c8f1", enable: false });
 b.patchComponent("SafeArea/NodeScreen/BattlePanel/SkillEffect", "MOD.Core.SpriteGUIRendererComponent",
   { AnimClipPlayType: 0, PlayRate: 1.35, PreserveSprite: 1 });
+sprite("SafeArea/NodeScreen/BattlePanel/ControlDock", {
+  anchor: "bottom-center", pos: [0, 18], rect_size: [850, 116],
+  image_ruid: R.info, color: "#FFFFFF", alpha: 1, raycast: false,
+});
+for (const key of ["SpeedButton", "ReplayExitButton"]) {
+  const legacyPath = `SafeArea/NodeScreen/BattlePanel/${key}`;
+  if (b.find(legacyPath)) b.remove(legacyPath);
+}
 [
-  ["PauseButton", -310, "일시정지", R.button, 220], ["SpeedButton", -70, "속도 1.0×", R.button, 220],
-  ["SkipButton", 170, "결과 보기", R.cancel, 220], ["ReplayExitButton", 435, "귀환문으로", R.ok, 270],
-].forEach(([key, x, label, image, width]) => button("SafeArea/NodeScreen/BattlePanel/" + key, label, {
-  anchor: "bottom-center", pos: [x, 32], rect_size: [width, 88], font_size: 24, image_ruid: image, bg_color: "#FFFFFF" }));
+  ["SpeedButton", -190, "속도 1.0×", R.button, 300],
+  ["ReplayExitButton", 190, "원정 지도로 복귀", R.ok, 380],
+].forEach(([key, x, label, image, width]) => button("SafeArea/NodeScreen/BattlePanel/ControlDock/" + key, label, {
+  pos: [x, 0], rect_size: [width, 88], font_size: 28, image_ruid: image, bg_color: "#FFFFFF" }));
+b.patch("SafeArea/NodeScreen/BattlePanel/ControlDock", { display_order: 700 });
 
 b.empty("SafeArea/ResultScreen", { anchor: "stretch", enable: false });
 title("SafeArea/ResultScreen", "원정 완료!");
-b.sprite("SafeArea/ResultScreen/RewardPanel", { rect_size: [900, 570], image_ruid: R.panel });
-b.sprite("SafeArea/ResultScreen/RewardPanel/Effect", { pos: [0, 90], rect_size: [420, 360], image_ruid: R.result });
-b.sprite("SafeArea/ResultScreen/RewardPanel/GoldIcon", { pos: [0, 90], rect_size: [120, 120], image_ruid: R.gold });
+sprite("SafeArea/ResultScreen/RewardPanel", { rect_size: [900, 570], image_ruid: R.panel, color: "#FFF0C7" });
+sprite("SafeArea/ResultScreen/RewardPanel/Effect", { pos: [0, 90], rect_size: [420, 360], image_ruid: R.result, color: "#B9D8FF", alpha: 0.82 });
+sprite("SafeArea/ResultScreen/RewardPanel/GoldIcon", { pos: [0, 90], rect_size: [120, 120], image_ruid: R.gold, color: "#F2B43A" });
+text("SafeArea/ResultScreen/RewardPanel/GoldIcon/Label", "M", {
+  rect_size: [84, 84], size: 48, bold: true, color: "#6B3C08",
+  bestfit: true, min_size: 36, max_size: 48, overflow: 1, display_order: 2 });
 text("SafeArea/ResultScreen/RewardPanel/ResultText", "원정 성공\n메소 +100", {
-  pos: [0, -100], rect_size: [700, 130], size: 38, bold: true, color: "#7B4B12" });
+  pos: [0, -100], rect_size: [700, 130], size: 38, bold: true, color: "#7B4B12",
+  bestfit: true, min_size: 28, max_size: 38, overflow: 2 });
 button("SafeArea/ResultScreen/ResultClaimButton", "보상 받고 돌아가기", { anchor: "bottom-center",
   pos: [0, 82], rect_size: [480, 104], font_size: 30, image_ruid: R.ok, bg_color: "#FFFFFF" });
 
@@ -189,12 +232,13 @@ b.panel("LoadingOverlay", { anchor: "stretch", color: "#0B2034", alpha: 0.86, ra
 text("LoadingOverlay/Text", "모험가 정보를 불러오는 중…", { rect_size: [800, 90], size: 33, bold: true, color: "#EAF8FF" });
 b.panel("SubmittingOverlay", { anchor: "stretch", color: "#0B2034", alpha: 0.64, raycast: true, enable: false });
 text("SubmittingOverlay/Text", "서버에서 처리 중…", { rect_size: [700, 90], size: 32, bold: true, color: "#EAF8FF" });
-b.sprite("ErrorOverlay", { rect_size: [820, 390], image_ruid: R.panel, raycast: true, enable: false });
-text("ErrorOverlay/ErrorText", "오류", { pos: [0, 45], rect_size: [680, 150], size: 29, bold: true, color: "#A83D3D" });
+sprite("ErrorOverlay", { rect_size: [820, 390], image_ruid: R.panel, raycast: true, enable: false });
+text("ErrorOverlay/ErrorText", "오류", { pos: [0, 45], rect_size: [680, 150], size: 29, bold: true, color: "#A83D3D",
+  bestfit: true, min_size: 23, max_size: 29, overflow: 2 });
 button("ErrorOverlay/ErrorDismissButton", "확인", { anchor: "bottom-center", pos: [0, 38],
   rect_size: [250, 88], font_size: 26, image_ruid: R.ok, bg_color: "#FFFFFF" });
 
-b.write("ui/M1GameUI.ui", {
+b.write(OUTPUT, {
   lint: true, strict: true, lint_verbose: true,
   bind: { mlua: "RootDesk/MyDesk/M1MVPUILogic.mlua", props: {
     HomeScreen: "SafeArea/HomeScreen", SquadScreen: "SafeArea/SquadScreen",
@@ -242,18 +286,15 @@ b.write("ui/M1GameUI.ui", {
     SquadBackButton: "SafeArea/SquadScreen/SquadBackButton",
     NodeMonsterButton: "SafeArea/NodeScreen/RoutePanel/NodeMonsterButton",
     NodeExitButton: "SafeArea/NodeScreen/RoutePanel/NodeExitButton",
-    ReplayExitButton: "SafeArea/NodeScreen/BattlePanel/ReplayExitButton",
-    PauseButton: "SafeArea/NodeScreen/BattlePanel/PauseButton",
-    SpeedButton: "SafeArea/NodeScreen/BattlePanel/SpeedButton",
-    SkipButton: "SafeArea/NodeScreen/BattlePanel/SkipButton",
+    ReplayExitButton: "SafeArea/NodeScreen/BattlePanel/ControlDock/ReplayExitButton",
+    SpeedButton: "SafeArea/NodeScreen/BattlePanel/ControlDock/SpeedButton",
     ResultClaimButton: "SafeArea/ResultScreen/ResultClaimButton",
     ErrorDismissButton: "ErrorOverlay/ErrorDismissButton",
     GoldText: "SafeArea/HomeScreen/GoldPanel/GoldText",
     NodeStatusText: "SafeArea/NodeScreen/RoutePanel/NodeStatusText",
     ResultText: "SafeArea/ResultScreen/RewardPanel/ResultText",
     ErrorText: "ErrorOverlay/ErrorText",
-    SpeedText: "SafeArea/NodeScreen/BattlePanel/SpeedButton",
-    PauseText: "SafeArea/NodeScreen/BattlePanel/PauseButton",
+    SpeedText: "SafeArea/NodeScreen/BattlePanel/ControlDock/SpeedButton",
   }},
 });
 console.log(JSON.stringify({ entities: b.listEntities().length, output: "ui/M1GameUI.ui", avatarPool: 3, portraits: 3 }));

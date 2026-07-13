@@ -1,0 +1,188 @@
+@Logic
+script M2SkillEquipmentProbeLogic extends Logic
+
+	@ExecSpace("ServerOnly")
+	method table Character()
+		return {
+			characterId = "GDD09_SKILL_PROBE", level = 10, promotion = 3, potential = 100, ability = 100,
+			stats = { str = 22, agi = 22, int = 22, vit = 22, sense = 22, luck = 22 },
+			weaponDamageType = "physical", weaponRange = 1.4, growthPolicy = { kind = "BALANCED" },
+			injury = { severity = "NONE", healCompleteAtUtcMs = 0 }, runLockId = "", instructorId = "",
+			uniqueSkillId = "unique_guard_stance", uniqueSkillLevel = 4,
+			skillSlots = { slot1 = "SK_SLOT_01", slot2 = "SK_SLOT_02", slot3 = "SK_SLOT_04", slot4 = "", slot5 = "" },
+			pendingLevelUps = { schemaVersion = 1, count = 0, offersById = { schemaVersion = 1 } }
+		}
+	end
+
+	@ExecSpace("ServerOnly")
+	method void Fail(string code)
+		log_error("M2-GDD09 SKILL_EQUIPMENT_FAILED code=" .. code)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void OnBeginPlay()
+		if not _M2SkillData:ValidateCatalog() or not _M2CombatSkillData:ValidateAllEffects() or not _M2EquipmentData:ValidateCatalog() then self:Fail("CATALOG") return end
+		local character = self:Character()
+		local context = _M2SkillData:BuildCharacterContext(character)
+		local titan = _M2SkillData:MeetsRequirements(character, "skill_titan_breaker", context)
+		if not titan.ok then self:Fail("EXACT_REQUIREMENT_PASS") return end
+		context.weaponDamageType = "magic"
+		local wrongWeapon = _M2SkillData:MeetsRequirements(character, "skill_titan_breaker", context)
+		if wrongWeapon.ok or wrongWeapon.code ~= "SKILL_WEAPON_TYPE_REQUIRED" then self:Fail("EXACT_REQUIREMENT_BLOCK") return end
+		context.weaponDamageType = "physical"
+		local candidates = _M2SkillData:BuildCandidates(character, "HIGH", context, 73013, 2)
+		if #candidates ~= 2 or candidates[1] == candidates[2] then self:Fail("TWO_CANDIDATES") return end
+		local activeLimit = _M2SkillData:CanPlaceSkill(character, "SK_SLOT_03", "slot4", context)
+		if activeLimit.ok or activeLimit.code ~= "ACTIVE_SKILL_LIMIT" then self:Fail("ACTIVE_LIMIT") return end
+		local activeReplace = _M2SkillData:CanPlaceSkill(character, "SK_SLOT_03", "slot1", context)
+		if not activeReplace.ok then self:Fail("ACTIVE_REPLACE") return end
+		character.skillSlots = { slot1 = "SK_SLOT_31", slot2 = "SK_SLOT_04", slot3 = "", slot4 = "", slot5 = "" }
+		local topLimit = _M2SkillData:CanPlaceSkill(character, "SK_SLOT_35", "slot3", context)
+		if topLimit.ok or topLimit.code ~= "TOP_SKILL_LIMIT" then self:Fail("TOP_LIMIT") return end
+		local precise = _M2SkillData:GetSkill("skill_precise_shot")
+		local amount = _M2CombatSkillData:ResolvePrimaryAmount(precise.effects[1], {
+			physicalAttack = 100, maxHp = 100, stats = { str = 0, agi = 20, int = 0, vit = 0, sense = 10, luck = 0 }
+		}, {})
+		if not amount.ok or math.floor(amount.amount) ~= 123 then self:Fail("PRECISE_FORMULA") return end
+		local headless = _M2CombatSkillData:GetHeadlessSkill("skill_precise_shot")
+		local healHeadless = _M2CombatSkillData:GetHeadlessSkill("skill_minor_heal")
+		local pursuitHeadless = _M2CombatSkillData:GetHeadlessSkill("skill_perfect_pursuit")
+		local chainHeadless = _M2CombatSkillData:GetHeadlessSkill("skill_chain_lightning")
+		local allEnemiesHeadless = _M2CombatSkillData:GetHeadlessSkill("skill_arcane_convergence")
+		local oathHeadless = _M2CombatSkillData:GetHeadlessSkill("skill_unbreakable_oath")
+		local rallyHeadless = _M2CombatSkillData:GetHeadlessSkill("skill_rally")
+		local miracleHeadless = _M2CombatSkillData:GetHeadlessSkill("skill_miracle_of_fortune")
+		local graceHeadless = _M2CombatSkillData:GetHeadlessSkill("skill_guardians_grace")
+		local meteorHeadless = _M2CombatSkillData:GetHeadlessSkill("skill_meteor_fragment")
+		if headless == nil or headless.effect == nil or headless.effect.kind ~= "DAMAGE" or headless.targetRule ~= "AIRBORNE_FIRST"
+			or headless.effect.hitBonusBp ~= 1500 or headless.effect.precisionStatRateBpPerPoint ~= 30 or headless.effect.precisionStatCapBp ~= 2000
+			or healHeadless == nil or healHeadless.targetRule ~= "ALLY_LOWEST_HP" or healHeadless.effect.kind ~= "HEAL" then self:Fail("HEADLESS_ADAPTER") return end
+		if pursuitHeadless == nil or pursuitHeadless.targetRule ~= "HIGHEST_EVASION" or pursuitHeadless.effect.targetEvasionIgnoreBp ~= 8000
+			or pursuitHeadless.effect.hitBonusBp ~= 2000 then self:Fail("PRECISION_HIT_EVASION_IGNORE") return end
+		if chainHeadless == nil or chainHeadless.targetRule ~= "CHAIN_NEAREST" or chainHeadless.effect.kind ~= "CHAIN" or #chainHeadless.effect.effects ~= 3
+			or chainHeadless.targetParams == nil or chainHeadless.targetParams.max_targets ~= 3
+			or allEnemiesHeadless == nil or allEnemiesHeadless.targetRule ~= "ALL_ENEMIES"
+			or oathHeadless == nil or oathHeadless.targetRule ~= "ALL_ALLIES" or oathHeadless.effect.kind ~= "SEQUENCE"
+			or oathHeadless.effect.effects[1].kind ~= "TEMP_DAMAGE_REDUCTION" or oathHeadless.effect.effects[1].targetRule ~= "SELF"
+			or oathHeadless.effect.effects[2].targetRule ~= "BACKLINE_ALLIES" or oathHeadless.effect.effects[3].targetRule ~= "SELF" then self:Fail("TARGET_RULES") return end
+		if rallyHeadless == nil or rallyHeadless.trigger == nil or rallyHeadless.trigger.combat_elapsed_sec_gte ~= 2
+			or rallyHeadless.effect.effects[1].kind ~= "TEMP_DAMAGE_DONE" or rallyHeadless.effect.effects[1].valueBp ~= 800 or rallyHeadless.effect.effects[1].durationTicks ~= 50
+			or rallyHeadless.effect.effects[2].kind ~= "TEMP_HEALING_DONE" then self:Fail("ACTIVE_BUFF_ADAPTER") return end
+		if miracleHeadless == nil or miracleHeadless.effect.effects[1].partyLuckScaleBp ~= 1500
+			or miracleHeadless.effect.effects[1].bonusStats.party_luck_sum ~= nil or miracleHeadless.effect.effects[2].kind ~= "DISPEL_ONE"
+			or miracleHeadless.effect.effects[2].rateBp ~= 2500 then self:Fail("LUCK_HEAL_DISPEL") return end
+		if graceHeadless == nil or graceHeadless.effect.effects[2].kind ~= "TEMP_DAMAGE_REDUCTION"
+			or graceHeadless.effect.effects[2].valueBp ~= 1500 or graceHeadless.effect.effects[2].condition ~= "TARGET_FRONTMOST"
+			or meteorHeadless == nil or meteorHeadless.targetParams == nil or meteorHeadless.targetParams.area_selector ~= "ALL_IN_RADIUS"
+			or meteorHeadless.targetParams.radius ~= 3.5 then self:Fail("CONDITION_AREA_PARAMS") return end
+		local targetRules = {
+			FRONTMOST_ENEMY = "FRONTMOST", NEAREST_ENEMY = "NEAREST", LOWEST_HP_RATE_ALLY = "ALLY_LOWEST_HP", SELF = "SELF",
+			ALL_ALLIES = "ALL_ALLIES", AIRBORNE_FIRST_THEN_NEAREST = "AIRBORNE_FIRST", HIGHEST_ATTACK_ENEMY = "HIGHEST_ATTACK",
+			BACKMOST_ENEMY = "BACKMOST", CHAIN_NEAREST_ENEMIES = "CHAIN_NEAREST", HIGHEST_MAX_HP_ENEMY = "HIGHEST_MAX_HP",
+			LOWEST_HP_RATE_ENEMY = "LOWEST_HP", MOST_ACTIVE_SKILLS_ENEMY = "MOST_ACTIVE_SKILLS",
+			HIGHEST_EVASION_ENEMY = "HIGHEST_EVASION", ALL_ENEMIES = "ALL_ENEMIES"
+		}
+		local targetRuleCount = 0
+		for sourceRule, runtimeRule in pairs(targetRules) do
+			targetRuleCount += 1
+			if _M2CombatSkillData:HeadlessTargetRule(sourceRule) ~= runtimeRule then self:Fail("TARGET_RULE_MAPPING") return end
+		end
+		if targetRuleCount ~= 14 then self:Fail("TARGET_RULE_COUNT") return end
+		if _M2CombatSkillData:NormalizeUniqueSkillId("skill_guard") ~= "unique_guard_stance"
+			or _M2CombatSkillData:NormalizeUniqueSkillId("skill_precise_shot") ~= "unique_sharp_sense"
+			or _M2CombatSkillData:NormalizeUniqueSkillId("skill_minor_heal") ~= "unique_small_mana"
+			or _M2CombatSkillData:NormalizeUniqueSkillId("SK_UNIQUE_18") ~= "unique_fortune_star" then self:Fail("UNIQUE_ALIAS") return end
+		for _, grade in ipairs({ "LOW", "MID", "HIGH" }) do
+			local selectedUniqueId = _M2CombatSkillData:SelectUniqueSkillId(grade, 73013)
+			local selectedUnique = _M2SkillData:GetUniqueSkill(selectedUniqueId)
+			if selectedUnique == nil or selectedUnique.generation_grade ~= grade then self:Fail("UNIQUE_GRADE_SELECTION") return end
+		end
+		local uniqueSnapshot = _M2CombatSkillData:ApplyUniqueToSnapshot({ maxHp = 100, stats = { str = 0, agi = 0, int = 0, vit = 0, sense = 0, luck = 0 } }, "skill_guard", 4)
+		if uniqueSnapshot.maxHp ~= 111 then self:Fail("UNIQUE_LEVEL_EFFECT") return end
+		local saintSnapshot = _M2CombatSkillData:ApplyUniqueToSnapshot({ maxHp = 100 }, "unique_saints_hand", 4)
+		local shadowSnapshot = _M2CombatSkillData:ApplyUniqueToSnapshot({ maxHp = 100 }, "unique_shadow_sovereign", 4)
+		local ironSnapshot = _M2CombatSkillData:ApplyUniqueToSnapshot({ maxHp = 100 }, "unique_iron_blood", 4)
+		if saintSnapshot.modifiers.overhealToShieldBp ~= 2500 or shadowSnapshot.modifiers.ambushDamageBp ~= 1200
+			or ironSnapshot.injuryResistBp ~= 900 then self:Fail("UNIQUE_RUNTIME_FIELDS") return end
+		local passiveSnapshot = _M2CombatSkillData:ApplyEquippedPassives({ maxHp = 100, stats = { str = 0, agi = 0, int = 0, vit = 0, sense = 0, luck = 0 } },
+			{ "SK_SLOT_04", "SK_SLOT_05" }, "unique_guard_stance", 4, 0)
+		if passiveSnapshot.maxHp ~= 111 or passiveSnapshot.physicalReductionBp ~= 800 or passiveSnapshot.magicReductionBp ~= 400
+			or passiveSnapshot.dodgeBp ~= 500 then self:Fail("PASSIVE_APPLICATION") return end
+		local topFragment = _M2SkillData:GetFragmentYield("SK_SLOT_31")
+		if topFragment.id ~= "skill_fragment_high" or topFragment.amount ~= 3
+			or _M2SkillData:GetFragmentExchangeCost("LOW") ~= 8
+			or _M2SkillData:GetFragmentExchangeCost("MID") ~= 10
+			or _M2SkillData:GetFragmentExchangeCost("HIGH") ~= 12 then self:Fail("FRAGMENT_ECONOMY") return end
+		local highEngraving = _M2SkillData:GetEngravingRule("HIGH")
+		if highEngraving == nil or highEngraving.amount ~= 3 or highEngraving.costs.expedition_token ~= 800
+			or highEngraving.costs.high_ore ~= 12 or highEngraving.costs.rare_resource ~= 2 then self:Fail("ENGRAVING_COST") return end
+		local guardian = _M2SkillData:GetStarterEquipmentTemplates("GUARDIAN")
+		local scout = _M2SkillData:GetStarterEquipmentTemplates("SCOUT")
+		local mage = _M2SkillData:GetStarterEquipmentTemplates("MAGE")
+		if guardian == nil or scout == nil or mage == nil or guardian.weapon ~= "wp_rust_sword"
+			or scout.accessory ~= "ac_scout_lens" or mage.armor ~= "ar_apprentice_robe" then self:Fail("STARTER_EQUIPMENT") return end
+		local sword = _M2EquipmentData:BuildInventoryItem("PROBE_SWORD", guardian.weapon, true)
+		if sword == nil or sword.equipmentLevel ~= 1 or sword.powerScore ~= 27 or sword.bonuses.attack ~= 13
+			or sword.bonuses.str ~= 1 or sword.bonuses.rangeMilli ~= 1400 then self:Fail("EQUIPMENT_RUNTIME") return end
+		for _, stat in ipairs({ "str", "agi", "int", "vit", "sense", "luck" }) do
+			if sword.bonuses[stat] == nil then self:Fail("EQUIPMENT_SIX_STATS") return end
+		end
+		local armor = _M2EquipmentData:BuildInventoryItem("PROBE_ARMOR", "ar_world_aegis", true)
+		local accessory = _M2EquipmentData:BuildInventoryItem("PROBE_ACCESSORY", "ac_antidote_seal", true)
+		if sword.slot ~= "WEAPON" or armor == nil or armor.slot ~= "ARMOR" or accessory == nil or accessory.slot ~= "ACCESSORY"
+			or armor.bonuses.elementResistBp.POISON ~= 5000 or armor.bonuses.statusReductionBp ~= 2000
+			or accessory.bonuses.elementResistBp.POISON ~= 1800 or accessory.bonuses.statusReductionBp ~= 1200 then self:Fail("EQUIPMENT_SLOT_RESIST") return end
+		if _M2SkillData:GetAwakeningPotentialCap("LOW") ~= 80 or _M2SkillData:GetAwakeningPotentialCap("MID") ~= 90
+			or _M2SkillData:GetAwakeningPotentialCap("HIGH") ~= 100 then self:Fail("AWAKENING_CAP") return end
+		local rejectCharacter = self:Character()
+		rejectCharacter.skillSlots = { slot1 = "SK_SLOT_01", slot2 = "SK_SLOT_04", slot3 = "SK_SLOT_05", slot4 = "SK_SLOT_06", slot5 = "SK_SLOT_11" }
+		rejectCharacter.pendingLevelUps = { schemaVersion = 1, count = 1, offersById = { schemaVersion = 1,
+			R001 = { offerId = "R001", state = "SKILL_CHOICE", result = { generalSkillId = "SK_SLOT_14", generalSkillCandidates = { "SK_SLOT_14", "SK_SLOT_15" }, inheritedSkillId = "" } }
+		} }
+		local rejected = _M2GrowthChoiceLogic:RejectSkillChoice(rejectCharacter, "R001", "SK_SLOT_14")
+		if not rejected.ok or rejected.fragmentGrade ~= "MID" or rejected.fragmentAmount ~= 1 or rejectCharacter.skillFragmentBalances.mid ~= 1 then self:Fail("REJECT_FRAGMENT") return end
+		local inheritedCharacter = self:Character()
+		-- Keep the inherited candidate inside the two-active-skill contract so this
+		-- assertion isolates metadata persistence rather than slot-limit rejection.
+		inheritedCharacter.skillSlots.slot2 = ""
+		inheritedCharacter.pendingLevelUps = { schemaVersion = 1, count = 1, offersById = { schemaVersion = 1,
+			I001 = { offerId = "I001", state = "SKILL_CHOICE", result = { generalSkillId = "SK_SLOT_14",
+				generalSkillCandidates = { "SK_SLOT_14", "SK_SLOT_15" }, inheritedSkillId = "SK_SLOT_13",
+				inheritedSkillLevel = 3, inheritedOriginInstructorId = "INST_ORIGIN_001" } }
+		} }
+		-- SK_SLOT_13 is a physical mid-grade skill compatible with this fixture's
+		-- physical weapon. SK_SLOT_16 now maps to a magic-only skill and correctly fails.
+		local inherited = _M2GrowthChoiceLogic:ResolveSkillChoice(inheritedCharacter, "I001", "SK_SLOT_13", "slot4", true)
+		local inheritedMeta = inheritedCharacter.skillSlotMetadata ~= nil and inheritedCharacter.skillSlotMetadata.slot4 or nil
+		if not inherited.ok or inheritedMeta == nil or inheritedMeta.source ~= "INHERITED" or inheritedMeta.inheritedLevel ~= 3
+			or inheritedMeta.originInstructorId ~= "INST_ORIGIN_001" then self:Fail("INHERITED_METADATA") return end
+		local retirement = _M2LifecycleLogic:BuildRetirementCandidate(inheritedCharacter, "SK_SLOT_13")
+		if not retirement.ok or retirement.source ~= "INHERITED" or retirement.legacyLevel ~= 2
+			or retirement.originInstructorId ~= "INST_ORIGIN_001" then self:Fail("INHERITED_LEVEL_DECAY") return end
+		local buffSource = { id = "BUFF_SOURCE", team = "PARTY", alive = true, stableIndex = 1, positionMilli = -2000,
+			statuses = {}, modifiers = {}, stats = {}, shieldStacks = {} }
+		local buffBack = { id = "BUFF_BACK", team = "PARTY", alive = true, stableIndex = 2, positionMilli = -1000,
+			statuses = { POISON = { id = "POISON", expireTick = 99, tickInterval = 5, nextTick = 5, amount = 1 } },
+			modifiers = {}, stats = {}, shieldStacks = {} }
+		local buffFront = { id = "BUFF_FRONT", team = "PARTY", alive = true, stableIndex = 3, positionMilli = 0,
+			statuses = {}, modifiers = {}, stats = {}, shieldStacks = {} }
+		local buffEnemy = { id = "BUFF_ENEMY", team = "MONSTER", alive = true, stableIndex = 101, positionMilli = 5000,
+			statuses = {}, modifiers = {}, stats = {}, shieldStacks = {} }
+		local buffUnits = { buffSource, buffBack, buffFront, buffEnemy }
+		local buffCues = {}
+		local buffCoverage = {}
+		local buffRng = { state = 5, drawIndex = 0 }
+		_M2HeadlessCombatLogic:ApplyEffect(buffSource, buffSource, rallyHeadless.effect.effects[1], buffUnits, {}, buffCues, 10, buffRng, buffCoverage, 1)
+		_M2HeadlessCombatLogic:ApplyEffect(buffSource, buffBack, rallyHeadless.effect.effects[2], buffUnits, {}, buffCues, 10, buffRng, buffCoverage, 1)
+		_M2HeadlessCombatLogic:ApplyEffect(buffSource, buffBack, oathHeadless.effect.effects[2], buffUnits, {}, buffCues, 10, buffRng, buffCoverage, 1)
+		_M2HeadlessCombatLogic:ApplyEffect(buffSource, buffFront, oathHeadless.effect.effects[2], buffUnits, {}, buffCues, 10, buffRng, buffCoverage, 1)
+		_M2HeadlessCombatLogic:ApplyEffect(buffSource, buffBack, miracleHeadless.effect.effects[2], buffUnits, {}, buffCues, 10, buffRng, buffCoverage, 1)
+		if _M2HeadlessCombatLogic:GetTemporaryStatusValueBp(buffSource, "TEMP_DAMAGE_DONE", "PHYSICAL") ~= 800
+			or _M2HeadlessCombatLogic:GetTemporaryStatusValueBp(buffBack, "TEMP_HEALING_DONE", "") ~= 800
+			or _M2HeadlessCombatLogic:GetTemporaryStatusValueBp(buffBack, "TEMP_DAMAGE_REDUCTION", "PHYSICAL") ~= 1500
+			or _M2HeadlessCombatLogic:GetTemporaryStatusValueBp(buffFront, "TEMP_DAMAGE_REDUCTION", "PHYSICAL") ~= 0
+			or buffBack.statuses.POISON ~= nil then self:Fail("ACTIVE_EFFECT_RUNTIME") return end
+		log("M2-GDD09 SKILL_EQUIPMENT_OK slot=38 unique=18 uniqueAlias=legacy uniquePick=grade equipment=52 skillSlots=5 activeMax=2 topMax=1 targetRules=14 activeEffects=exact precisionHit=exact evasionIgnore=exact equipmentSlots=3 stats=6 elements=4 statuses=5 candidates=2 fragments=8/10/12 starterGear=9 engraving=exact inheritance=level-minus-one awakening=plus-one")
+	end
+
+end

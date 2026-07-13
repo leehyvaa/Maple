@@ -1,0 +1,343 @@
+@Logic
+script M2TransferMarketLogic extends Logic
+
+	property integer DayMs = 86400000
+
+	property integer UserListingMs = 604800000
+
+	property integer AuctionMs = 86400000
+
+	property integer DailyListingCount = 5
+
+	property integer MailRetentionMs = 2592000000
+
+	@ExecSpace("ServerOnly")
+	method table CreateState()
+		return { schemaVersion = 1, version = 1, listings = { schemaVersion = 1 }, listingOrder = { "__ORDER_SENTINEL__" },
+			refunds = { schemaVersion = 1 }, acquisitions = { schemaVersion = 1 }, mails = { schemaVersion = 1 },
+			dailyDayId = -1, appliedOps = { schemaVersion = 1 } }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table NormalizeState(table state)
+		state = state or self:CreateState()
+		state.schemaVersion = state.schemaVersion or 1
+		state.version = state.version or 1
+		state.listings = state.listings or { schemaVersion = 1 }
+		state.listingOrder = state.listingOrder or { "__ORDER_SENTINEL__" }
+		state.refunds = state.refunds or { schemaVersion = 1 }
+		state.acquisitions = state.acquisitions or { schemaVersion = 1 }
+		state.mails = state.mails or { schemaVersion = 1 }
+		state.dailyDayId = state.dailyDayId or -1
+		state.appliedOps = state.appliedOps or { schemaVersion = 1 }
+		return state
+	end
+
+	@ExecSpace("ServerOnly")
+	method string CharacterDisplayName(table character)
+		if character ~= nil and character.displayName ~= nil and character.displayName ~= "" then return character.displayName end
+		local names = { CHAR_GUARDIAN = "리온", CHAR_SCOUT = "로빈", CHAR_MAGE = "루미" }
+		return character ~= nil and (names[character.templateId] or character.characterId or "이름 없는 대원") or "이름 없는 대원"
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer CountSkills(table character)
+		local count = 0
+		for _, skillId in pairs(character.skillSlots or {}) do
+			if skillId ~= "" and skillId ~= "schemaVersion" then count += 1 end
+		end
+		return count
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer GrowthScore(table character)
+		local stats = character.stats or {}
+		local statTotal = (stats.str or 0) + (stats.agi or 0) + (stats.int or 0)
+			+ (stats.vit or 0) + (stats.sense or 0) + (stats.luck or 0)
+		return math.max(1, character.level or 1) * 100 + math.max(0, character.promotion or 0) * 500
+			+ math.max(0, character.ability or 0) * 10 + math.max(0, character.potential or 0) * 4
+			+ math.max(1, character.uniqueSkillLevel or 1) * 200 + self:CountSkills(character) * 150 + statTotal * 5
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer ReleasePayout(table character)
+		return math.max(1000, math.min(100000, 500 + self:GrowthScore(character) * 3))
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer AuctionStartPrice(table character)
+		return math.max(1500, math.min(200000, 1000 + self:GrowthScore(character) * 5))
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer BidIncrement(integer currentPrice)
+		return math.max(100, math.floor(math.max(1, currentPrice) * 5 / 100))
+	end
+
+	@ExecSpace("ServerOnly")
+	method table SanitizeCharacter(table character)
+		local copy = _HttpService:JSONDecode(_HttpService:JSONEncode(character))
+		copy.displayName = self:CharacterDisplayName(copy)
+		copy.runLockId = ""
+		copy.instructorId = ""
+		copy.equipmentVersion = 0
+		copy.retired = false
+		copy.marketAssetId = copy.marketAssetId or ""
+		copy.injury = { severity = "NONE", healCompleteAtUtcMs = 0 }
+		copy.pendingSkillOffer = nil
+		copy.pendingLevelUp = nil
+		return copy
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildDailyCharacter(integer dayId, integer slot)
+		local seed = (dayId * 7919 + slot * 104729) % 100000
+		local templates = { "CHAR_GUARDIAN", "CHAR_SCOUT", "CHAR_MAGE" }
+		local uniqueSkills = { CHAR_GUARDIAN = "skill_guard", CHAR_SCOUT = "skill_precise_shot", CHAR_MAGE = "skill_minor_heal" }
+		local names = { "아델", "브린", "카일", "세라", "노엘", "테오", "미라", "하린", "엘리", "도윤" }
+		local templateId = templates[(seed % 3) + 1]
+		local level = 4 + (seed % 8)
+		local promotion = math.floor(seed / 7) % 3
+		local ability = 45 + (math.floor(seed / 11) % 41)
+		local potential = 45 + (math.floor(seed / 13) % 36)
+		local base = 6 + level + promotion * 2
+		local skillCount = 2 + (seed % 3)
+		local slots = { slot1 = "", slot2 = "", slot3 = "", slot4 = "", slot5 = "" }
+		for index = 1, skillCount do
+			local skillIndex = 1 + ((seed + index * 17) % 30)
+			slots["slot" .. tostring(index)] = "SK_SLOT_" .. string.format("%02d", skillIndex)
+		end
+		return { schemaVersion = 2, characterId = "NPC_" .. tostring(dayId) .. "_" .. tostring(slot),
+			templateId = templateId, displayName = names[(seed % #names) + 1], level = level, exp = 0,
+			overflowExp = 0, promotion = promotion, potential = potential, ability = ability,
+			stats = { str = base + (seed % 5), agi = base + (math.floor(seed / 2) % 5),
+				int = base + (math.floor(seed / 3) % 5), vit = base + (math.floor(seed / 5) % 5),
+				sense = base + (math.floor(seed / 7) % 5), luck = base + (math.floor(seed / 11) % 5) },
+			uniqueSkillId = uniqueSkills[templateId], uniqueSkillGrade = promotion >= 2 and "HIGH" or (promotion == 1 and "MID" or "LOW"),
+			uniqueSkillLevel = 1 + (promotion > 0 and 1 or 0),
+			skillSlots = slots, growthPolicy = { kind = "BALANCED" }, injury = { severity = "NONE", healCompleteAtUtcMs = 0 },
+			runLockId = "", instructorId = "", equipmentVersion = 0, retired = false }
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean EnsureDailyListings(table state, integer nowUtcMs)
+		local dayId = math.floor(nowUtcMs / self.DayMs)
+		if state.dailyDayId == dayId then return false end
+		for id, listing in pairs(state.listings) do
+			if id ~= "schemaVersion" and listing.sourceType == "SYSTEM_DAILY" and listing.state ~= "AWARDED" then
+				listing.state = "DELETED"
+				listing.character = nil
+				listing.deletedReason = "DAILY_ROTATION"
+			end
+		end
+		local dayStart = dayId * self.DayMs
+		for slot = 1, self.DailyListingCount do
+			local listingId = "daily:" .. tostring(dayId) .. ":" .. tostring(slot)
+			if state.listings[listingId] == nil then
+				local character = self:BuildDailyCharacter(dayId, slot)
+				local startPrice = self:AuctionStartPrice(character)
+				state.listings[listingId] = { schemaVersion = 1, listingId = listingId, assetId = listingId,
+					sourceType = "SYSTEM_DAILY", state = "LISTED", character = character, sellerProfileCode = "",
+					sellerExpeditionName = "시스템 파견소", createdAtUtcMs = dayStart,
+					acceptUntilUtcMs = dayStart + self.DayMs, auctionEndsAtUtcMs = dayStart + self.DayMs,
+					startPrice = startPrice, currentBid = 0, currentBidderProfileCode = "",
+					currentBidderExpeditionName = "", version = 1, appliedOps = { schemaVersion = 1 } }
+				table.insert(state.listingOrder, listingId)
+			end
+		end
+		state.dailyDayId = dayId
+		return true
+	end
+
+	@ExecSpace("ServerOnly")
+	method void AddRefund(table state, string profileCode, string listingId, integer amount)
+		if profileCode == "" or amount <= 0 then return end
+		state.refunds[profileCode] = state.refunds[profileCode] or {}
+		table.insert(state.refunds[profileCode], { entitlementId = "refund:" .. listingId .. ":" .. _UtilLogic:NewGuid(),
+			listingId = listingId, amount = amount, state = "PENDING" })
+	end
+
+	@ExecSpace("ServerOnly")
+	method void AddAcquisition(table state, table listing, integer nowUtcMs)
+		local profileCode = listing.currentBidderProfileCode
+		state.acquisitions[profileCode] = state.acquisitions[profileCode] or {}
+		table.insert(state.acquisitions[profileCode], { entitlementId = "acquire:" .. listing.listingId,
+			listingId = listing.listingId, assetId = listing.assetId, character = self:SanitizeCharacter(listing.character),
+			awardedAtUtcMs = nowUtcMs, state = "PENDING" })
+	end
+
+	@ExecSpace("ServerOnly")
+	method void AddTransferMail(table state, table listing, integer nowUtcMs)
+		if listing.sellerProfileCode == "" then return end
+		state.mails[listing.sellerProfileCode] = state.mails[listing.sellerProfileCode] or {}
+		local characterName = self:CharacterDisplayName(listing.character)
+		local buyerName = listing.currentBidderExpeditionName ~= "" and listing.currentBidderExpeditionName or "다른 원정대"
+		local mails = state.mails[listing.sellerProfileCode]
+		table.insert(mails, { mailId = "mail:" .. listing.listingId, title = "대원 이적 완료",
+			message = "\"" .. characterName .. "\"가 \"" .. buyerName .. "\" 탐험대로 이적했습니다.",
+			sender = "이적시장 관리소", createdAtUtcMs = nowUtcMs, dueDateUtcMs = nowUtcMs + self.MailRetentionMs,
+			isRead = false })
+		while #mails > 100 do table.remove(mails, 1) end
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean ProcessDueListings(table state, integer nowUtcMs)
+		local changed = false
+		for id, listing in pairs(state.listings) do
+			if id ~= "schemaVersion" and (listing.state == "LISTED" or listing.state == "BIDDING") then
+				local deadline = listing.currentBid > 0 and listing.auctionEndsAtUtcMs or listing.acceptUntilUtcMs
+				if nowUtcMs >= deadline then
+					if listing.currentBid > 0 and listing.currentBidderProfileCode ~= "" then
+						listing.state = "AWARDED"
+						listing.awardedAtUtcMs = nowUtcMs
+						self:AddAcquisition(state, listing, nowUtcMs)
+						self:AddTransferMail(state, listing, nowUtcMs)
+					else
+						listing.state = "DELETED"
+						listing.character = nil
+						listing.deletedReason = "NO_BID_EXPIRED"
+					end
+					listing.version += 1
+					changed = true
+				end
+			end
+		end
+		return changed
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildPublicListing(table listing, string viewerProfileCode, integer nowUtcMs)
+		local price = listing.currentBid > 0 and listing.currentBid or listing.startPrice
+		local deadline = listing.currentBid > 0 and listing.auctionEndsAtUtcMs or listing.acceptUntilUtcMs
+		return { listingId = listing.listingId, sourceType = listing.sourceType, state = listing.state,
+			character = listing.character, sellerExpeditionName = listing.sellerExpeditionName,
+			startPrice = listing.startPrice, currentBid = listing.currentBid,
+			minimumBid = listing.currentBid > 0 and price + self:BidIncrement(price) or listing.startPrice,
+			remainingMs = math.max(0, deadline - nowUtcMs), auctionEndsAtUtcMs = deadline,
+			myHighestBid = listing.currentBidderProfileCode == viewerProfileCode, version = listing.version }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildMarketView(table state, string viewerProfileCode, integer nowUtcMs)
+		local rows = {}
+		for _, listingId in ipairs(state.listingOrder) do
+			local listing = listingId ~= "__ORDER_SENTINEL__" and listingId ~= "schemaVersion" and state.listings[listingId] or nil
+			if listing ~= nil and (listing.state == "LISTED" or listing.state == "BIDDING") then
+				table.insert(rows, self:BuildPublicListing(listing, viewerProfileCode, nowUtcMs))
+			end
+		end
+		table.sort(rows, function(a, b)
+			if a.remainingMs ~= b.remainingMs then return a.remainingMs < b.remainingMs end
+			return a.listingId < b.listingId
+		end)
+		local bounded = {}
+		for index = 1, math.min(#rows, 24) do table.insert(bounded, rows[index]) end
+		return { schemaVersion = 1, serverNowUtcMs = nowUtcMs, listings = bounded }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildMailboxView(table state, string profileCode, integer nowUtcMs)
+		local rows = {}
+		for _, mail in ipairs(state.mails[profileCode] or {}) do
+			if mail.dueDateUtcMs > nowUtcMs then table.insert(rows, mail) end
+		end
+		table.sort(rows, function(a, b) return a.createdAtUtcMs > b.createdAtUtcMs end)
+		return { schemaVersion = 1, serverNowUtcMs = nowUtcMs, mails = rows }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildEntitlements(table state, string profileCode)
+		local refunds = {}
+		for _, entry in ipairs(state.refunds[profileCode] or {}) do if entry.state == "PENDING" then table.insert(refunds, entry) end end
+		local acquisitions = {}
+		for _, entry in ipairs(state.acquisitions[profileCode] or {}) do if entry.state == "PENDING" then table.insert(acquisitions, entry) end end
+		return { refunds = refunds, acquisitions = acquisitions }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ApplyBid(table state, table args, integer nowUtcMs)
+		local listing = state.listings[args.listingId]
+		if listing == nil or (listing.state ~= "LISTED" and listing.state ~= "BIDDING") then return { ok = false, code = "LISTING_NOT_AVAILABLE", mutated = false } end
+		if listing.sellerProfileCode ~= "" and listing.sellerProfileCode == args.bidderProfileCode then return { ok = false, code = "OWN_LISTING_BID_FORBIDDEN", mutated = false } end
+		if listing.appliedOps[args.operationId] == true then return { ok = true, code = "OK", duplicate = true, mutated = false, listing = listing, requiredDebit = 0 } end
+		local public = self:BuildPublicListing(listing, args.bidderProfileCode, nowUtcMs)
+		if public.remainingMs <= 0 then return { ok = false, code = "AUCTION_CLOSED", mutated = false } end
+		if args.amount < public.minimumBid or args.amount > 100000000 then return { ok = false, code = "BID_AMOUNT_INVALID", mutated = false, minimumBid = public.minimumBid } end
+		local sameBidder = listing.currentBidderProfileCode == args.bidderProfileCode
+		local requiredDebit = sameBidder and (args.amount - listing.currentBid) or args.amount
+		if requiredDebit <= 0 then return { ok = false, code = "BID_AMOUNT_INVALID", mutated = false } end
+		if args.expectedDebit ~= nil and requiredDebit ~= args.expectedDebit then return { ok = false, code = "BID_STATE_CHANGED", mutated = false } end
+		if listing.currentBid > 0 and not sameBidder then self:AddRefund(state, listing.currentBidderProfileCode, listing.listingId, listing.currentBid) end
+		listing.currentBid = args.amount
+		listing.currentBidderProfileCode = args.bidderProfileCode
+		listing.currentBidderExpeditionName = args.bidderExpeditionName
+		if listing.sourceType == "USER_RELEASE" and listing.state == "LISTED" then listing.auctionEndsAtUtcMs = nowUtcMs + self.AuctionMs end
+		listing.state = "BIDDING"
+		listing.version += 1
+		listing.appliedOps[args.operationId] = true
+		return { ok = true, code = "OK", mutated = true, listing = listing, requiredDebit = requiredDebit }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ApplyAction(table rawState, string action, table args, integer nowUtcMs)
+		local state = self:NormalizeState(rawState)
+		local mutated = self:ProcessDueListings(state, nowUtcMs)
+		mutated = self:EnsureDailyListings(state, nowUtcMs) or mutated
+		if action == "REFRESH" then
+			if mutated then state.version += 1 end
+			return { ok = true, code = "OK", mutated = mutated, state = state,
+				market = self:BuildMarketView(state, args.profileCode or "", nowUtcMs),
+				mailbox = self:BuildMailboxView(state, args.profileCode or "", nowUtcMs),
+				entitlements = self:BuildEntitlements(state, args.profileCode or "") }
+		end
+		if action == "RESERVE_RELEASE" then
+			if state.appliedOps[args.operationId] ~= nil then
+				local existing = state.listings[state.appliedOps[args.operationId]]
+				return { ok = true, code = "OK", duplicate = true, mutated = mutated, state = state, listing = existing }
+			end
+			local listing = { schemaVersion = 1, listingId = args.listingId, assetId = args.listingId,
+				sourceType = "USER_RELEASE", state = "RELEASE_PENDING", character = self:SanitizeCharacter(args.character),
+				sellerProfileCode = args.sellerProfileCode, sellerExpeditionName = args.sellerExpeditionName,
+				createdAtUtcMs = nowUtcMs, acceptUntilUtcMs = nowUtcMs + self.UserListingMs, auctionEndsAtUtcMs = 0,
+				startPrice = self:AuctionStartPrice(args.character), currentBid = 0, currentBidderProfileCode = "",
+				currentBidderExpeditionName = "", releasePayout = self:ReleasePayout(args.character), version = 1,
+				appliedOps = { schemaVersion = 1 } }
+			state.listings[listing.listingId] = listing
+			table.insert(state.listingOrder, listing.listingId)
+			state.appliedOps[args.operationId] = listing.listingId
+			state.version += 1
+			return { ok = true, code = "OK", mutated = true, state = state, listing = listing }
+		end
+		if action == "ACTIVATE_RELEASE" or action == "CANCEL_RELEASE" then
+			local listing = state.listings[args.listingId]
+			if listing == nil then return { ok = false, code = "LISTING_NOT_FOUND", mutated = false, state = state } end
+			if action == "ACTIVATE_RELEASE" and listing.state == "RELEASE_PENDING" then listing.state = "LISTED" listing.version += 1
+			elseif action == "CANCEL_RELEASE" and listing.state == "RELEASE_PENDING" then listing.state = "DELETED" listing.character = nil listing.version += 1 end
+			state.version += 1
+			return { ok = true, code = "OK", mutated = true, state = state, listing = listing }
+		end
+		if action == "BID" then
+			local result = self:ApplyBid(state, args, nowUtcMs)
+			result.state = state
+			if result.mutated then state.version += 1 end
+			return result
+		end
+		if action == "ACK_ENTITLEMENTS" then
+			local ids = args.ids or {}
+			for _, entry in ipairs(state.refunds[args.profileCode] or {}) do if ids[entry.entitlementId] == true then entry.state = "CLAIMED" mutated = true end end
+			for _, entry in ipairs(state.acquisitions[args.profileCode] or {}) do if ids[entry.entitlementId] == true then entry.state = "CLAIMED" mutated = true end end
+			if mutated then state.version += 1 end
+			return { ok = true, code = "OK", mutated = mutated, state = state }
+		end
+		if action == "READ_MAIL" then
+			for _, mail in ipairs(state.mails[args.profileCode] or {}) do
+				if mail.mailId == args.mailId then mail.isRead = true mutated = true break end
+			end
+			if mutated then state.version += 1 end
+			return { ok = mutated, code = mutated and "OK" or "MAIL_NOT_FOUND", mutated = mutated, state = state,
+				mailbox = self:BuildMailboxView(state, args.profileCode, nowUtcMs) }
+		end
+		return { ok = false, code = "MARKET_ACTION_INVALID", mutated = false, state = state }
+	end
+
+end

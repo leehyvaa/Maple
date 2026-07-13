@@ -172,6 +172,12 @@ script M2MasterDataRepositoryLogic extends Logic
 		local offset = (math.abs(seed) + dungeon.gradeOrder * 7) % #pool
 		local monsters = {}
 		local selected = {}
+		local themeElement = ""
+		if dungeon.themeId == "FOREST" then themeElement = "NATURE"
+		elseif dungeon.themeId == "LAVA" then themeElement = "FIRE"
+		elseif dungeon.themeId == "SNOW" or dungeon.themeId == "GLACIER" then themeElement = "ICE"
+		elseif dungeon.themeId == "UNDERWATER" then themeElement = "ELECTRIC"
+		elseif dungeon.themeId == "RUINS" then themeElement = "POISON" end
 		for index = 1, monsterCount do
 			local contentId = pool[((offset + index - 1) % #pool) + 1]
 			local definition = _M2DungeonCatalogLogic:GetMonster(contentId)
@@ -187,7 +193,8 @@ script M2MasterDataRepositoryLogic extends Logic
 				defense = 5 + dungeon.gradeOrder * 4, resist = 5 + dungeon.gradeOrder * 4,
 				positionMilli = 9800 + (index - 1) * 1750, speedPerTick = ranged and 125 or 160,
 				rangeMilli = ranged and 5000 or 1050, statusReductionBp = encounterKind == "ELITE" and 1600 or 0,
-				boss = encounterKind == "BOSS", element = dungeon.themeId, skill = skill })
+				boss = encounterKind == "BOSS", element = themeElement,
+				attackElement = themeElement, elementShareBp = themeElement ~= "" and 5000 or 0, skill = skill })
 			table.insert(selected, contentId)
 		end
 		log("M2-COMBAT ENCOUNTER_POOL dungeon=" .. dungeonId .. " tier=" .. encounterKind

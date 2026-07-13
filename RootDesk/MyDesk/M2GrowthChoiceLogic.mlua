@@ -1,5 +1,42 @@
 @Logic
 script M2GrowthChoiceLogic extends Logic
+	@ExecSpace("ServerOnly")
+	method table EnsureSkillSlotMetadata(table character)
+		character.skillSlotMetadata = character.skillSlotMetadata or { schemaVersion = 1 }
+		if character.skillSlotMetadata.schemaVersion == nil then character.skillSlotMetadata.schemaVersion = 1 end
+		return character.skillSlotMetadata
+	end
+
+	@ExecSpace("ServerOnly")
+	method table EnsureFragmentBalances(table character)
+		character.skillFragmentBalances = character.skillFragmentBalances or { low = 0, mid = 0, high = 0 }
+		character.skillFragmentBalances.low = character.skillFragmentBalances.low or 0
+		character.skillFragmentBalances.mid = character.skillFragmentBalances.mid or 0
+		character.skillFragmentBalances.high = character.skillFragmentBalances.high or 0
+		return character.skillFragmentBalances
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean IsOfferedCandidate(table result, string selectedSkillId)
+		if result == nil or selectedSkillId == nil or selectedSkillId == "" then return false end
+		if selectedSkillId == (result.generalSkillId or "") or selectedSkillId == (result.generalSkillId2 or "")
+			or selectedSkillId == (result.inheritedSkillId or "") then return true end
+		for _, candidate in ipairs(result.generalSkillCandidates or {}) do if selectedSkillId == candidate then return true end end
+		return false
+	end
+
+	@ExecSpace("ServerOnly")
+	method string FragmentBucketForSkill(table offerResult, string skillId)
+		local skill = _M2SkillData:GetSkill(skillId)
+		if skill ~= nil then return string.lower(skill.grade == "TOP" and "HIGH" or skill.grade) end
+		if skillId == (offerResult.inheritedSkillId or "") then
+			local level = offerResult.inheritedSkillLevel or 1
+			if level >= 3 then return "high" end
+			if level == 2 then return "mid" end
+			return "low"
+		end
+		return ""
+	end
 
 	@ExecSpace("ServerOnly")
 	method table ResolveSkillChoice(table character, string offerId, string selectedSkillId, string replaceSlot, boolean fragmentOther)
@@ -9,24 +46,70 @@ script M2GrowthChoiceLogic extends Logic
 		if offer == nil then return { ok = false, code = "LEVELUP_OFFER_NOT_FOUND" } end
 		if offer.state == "RESOLVED" then return { ok = true, code = "OK", duplicate = true, offer = offer } end
 		if offer.state ~= "SKILL_CHOICE" or offer.result == nil then return { ok = false, code = "SKILL_CHOICE_NOT_READY" } end
-		local general = offer.result.generalSkillId or ""
-		local inherited = offer.result.inheritedSkillId or ""
-		if selectedSkillId ~= general and selectedSkillId ~= inherited then return { ok = false, code = "SKILL_CANDIDATE_INVALID" } end
+		if not self:IsOfferedCandidate(offer.result, selectedSkillId) then return { ok = false, code = "SKILL_CANDIDATE_INVALID" } end
 		if replaceSlot ~= "slot1" and replaceSlot ~= "slot2" and replaceSlot ~= "slot3" and replaceSlot ~= "slot4" and replaceSlot ~= "slot5" then
 			return { ok = false, code = "SKILL_SLOT_INVALID" }
 		end
+		local canonical = _M2SkillData:CanonicalSkillId(selectedSkillId)
+		if canonical ~= "" then
+			local placement = _M2SkillData:CanPlaceSkill(character, canonical, replaceSlot, nil)
+			if not placement.ok then return { ok = false, code = placement.code } end
+		else
+			for index = 1, 5 do
+				local slot = "slot" .. tostring(index)
+				if slot ~= replaceSlot and (character.skillSlots[slot] or "") == selectedSkillId then return { ok = false, code = "SKILL_DUPLICATE" } end
+			end
+		end
 		local replacedSkillId = character.skillSlots[replaceSlot] or ""
 		character.skillSlots[replaceSlot] = selectedSkillId
-		character.skillFragments = character.skillFragments or 0
-		if replacedSkillId ~= "" then character.skillFragments += 1 end
-		local other = selectedSkillId == general and inherited or general
-		if fragmentOther and other ~= "" and other ~= selectedSkillId then character.skillFragments += 1 end
+		local metadata = self:EnsureSkillSlotMetadata(character)
+		local inherited = selectedSkillId == (offer.result.inheritedSkillId or "")
+		local selectedDefinition = _M2SkillData:GetSkill(selectedSkillId)
+		metadata[replaceSlot] = {
+			skillId = selectedSkillId,
+			source = inherited and "INHERITED" or "GENERAL",
+			grade = selectedDefinition ~= nil and selectedDefinition.grade or "",
+			inheritedLevel = inherited and math.max(1, math.min(3, offer.result.inheritedSkillLevel or 1)) or 0,
+			originInstructorId = inherited and (offer.result.inheritedOriginInstructorId or "") or "",
+			acquiredOfferId = offerId
+		}
+		-- Appendix 12: replacing the old skill does not grant fragments, and the unselected
+		-- candidate never becomes fragments. Fragments are awarded only by RejectSkillChoice.
+		self:EnsureFragmentBalances(character)
 		offer.result.selectedSkillId = selectedSkillId
 		offer.result.replacedSkillId = replacedSkillId
-		offer.result.fragmentedSkillId = fragmentOther and other or ""
+		offer.result.fragmentedSkillId = ""
 		offer.state = "RESOLVED"
 		character.pendingLevelUps.count = math.max(0, character.pendingLevelUps.count - 1)
 		return { ok = true, code = "OK", duplicate = false, offer = offer, skillFragments = character.skillFragments }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table RejectSkillChoice(table character, string offerId, string rejectedSkillId)
+		character = _M2LifecycleLogic:NormalizeCharacter(character)
+		if character.pendingLevelUps == nil or character.pendingLevelUps.offersById == nil then return { ok = false, code = "LEVELUP_OFFER_NOT_FOUND" } end
+		local offer = character.pendingLevelUps.offersById[offerId]
+		if offer == nil then return { ok = false, code = "LEVELUP_OFFER_NOT_FOUND" } end
+		if offer.state == "RESOLVED" then return { ok = true, code = "OK", duplicate = true, offer = offer } end
+		if offer.state ~= "SKILL_CHOICE" or not self:IsOfferedCandidate(offer.result, rejectedSkillId) then return { ok = false, code = "SKILL_CANDIDATE_INVALID" } end
+		local unlocked = _M2SkillData:GetUnlockedSlotCount(character.level or 1)
+		for index = 1, unlocked do if (character.skillSlots["slot" .. tostring(index)] or "") == "" then return { ok = false, code = "SKILL_SLOT_AVAILABLE" } end end
+		local bucket = self:FragmentBucketForSkill(offer.result, rejectedSkillId)
+		if bucket == "" then return { ok = false, code = "SKILL_FRAGMENT_GRADE_INVALID" } end
+		local amount = 1
+		local skill = _M2SkillData:GetSkill(rejectedSkillId)
+		if skill ~= nil and skill.grade == "TOP" then amount = 3 end
+		local balances = self:EnsureFragmentBalances(character)
+		balances[bucket] += amount
+		character.skillFragments = (balances.low or 0) + (balances.mid or 0) + (balances.high or 0)
+		offer.result.selectedSkillId = ""
+		offer.result.replacedSkillId = ""
+		offer.result.fragmentedSkillId = rejectedSkillId
+		offer.result.fragmentGrade = string.upper(bucket)
+		offer.result.fragmentAmount = amount
+		offer.state = "RESOLVED"
+		character.pendingLevelUps.count = math.max(0, character.pendingLevelUps.count - 1)
+		return { ok = true, code = "OK", duplicate = false, offer = offer, fragmentGrade = string.upper(bucket), fragmentAmount = amount, skillFragments = character.skillFragments }
 	end
 
 end

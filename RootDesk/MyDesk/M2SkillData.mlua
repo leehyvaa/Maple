@@ -1,0 +1,1927 @@
+@Logic
+script M2SkillData extends Logic
+
+	property string MasterDataVersion = "MASTER_0.2.0"
+
+	property table Defaults = nil
+
+	property table GrowthStatTagMap = nil
+
+	property table Skills = nil
+
+	property table UniqueSkills = nil
+
+	property table SkillOrder = nil
+
+	property table UniqueSkillOrder = nil
+
+	property table AliasToSkillId = nil
+
+	property table SkillIdToAlias = nil
+
+	property table SkillsByGrade = nil
+
+	property boolean IsReady = false
+
+	@ExecSpace("ServerOnly")
+	method void OnBeginPlay()
+		if self:EnsureLoaded() and self:ValidateCatalog() then
+			log("M2-GDD09 SKILL_DATA_OK slot=38 unique=18 version=" .. self.MasterDataVersion)
+		else
+			log_error("M2-GDD09 SKILL_DATA_INVALID")
+		end
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean EnsureLoaded()
+		if self.IsReady then return true end
+		self.Defaults = {
+			["active_cast_sec"] = 0.35,
+			["active_recovery_sec"] = 0.2,
+			["retarget_on_resolve"] = true
+		}
+		self.GrowthStatTagMap = {
+			["str"] = {
+				"physical",
+				"guard",
+				"mining"
+			},
+			["agi"] = {
+				"mobility",
+				"evasion",
+				"precision"
+			},
+			["int"] = {
+				"magic",
+				"heal",
+				"support"
+			},
+			["vit"] = {
+				"defense",
+				"shield",
+				"sustain"
+			},
+			["sense"] = {
+				"scout",
+				"trap",
+				"precision"
+			},
+			["luck"] = {
+				"fortune",
+				"reward",
+				"lucky"
+			}
+		}
+		local slotRows = {
+			{
+				["id"] = "skill_power_strike",
+				["name"] = "강타",
+				["grade"] = "LOW",
+				["kind"] = "ACTIVE",
+				["target_selector"] = "FRONTMOST_ENEMY",
+				["cooldown_sec"] = 6,
+				["tags"] = {
+					"physical"
+				},
+				["requirements"] = {
+					["weapon_damage_type"] = "physical"
+				},
+				["effects"] = {
+					{
+						["op"] = "DAMAGE",
+						["basis"] = "PHYSICAL_ATTACK",
+						["multiplier"] = 1.25,
+						["element_source"] = "WEAPON"
+					}
+				}
+			},
+			{
+				["id"] = "skill_arc_bolt",
+				["name"] = "마력탄",
+				["grade"] = "LOW",
+				["kind"] = "ACTIVE",
+				["target_selector"] = "NEAREST_ENEMY",
+				["cooldown_sec"] = 6,
+				["tags"] = {
+					"magic"
+				},
+				["requirements"] = {
+					["weapon_damage_type"] = "magic"
+				},
+				["effects"] = {
+					{
+						["op"] = "DAMAGE",
+						["basis"] = "MAGIC_ATTACK",
+						["multiplier"] = 1.2,
+						["element_source"] = "WEAPON"
+					}
+				}
+			},
+			{
+				["id"] = "skill_minor_heal",
+				["name"] = "작은 치유",
+				["grade"] = "LOW",
+				["kind"] = "ACTIVE",
+				["target_selector"] = "LOWEST_HP_RATE_ALLY",
+				["target_condition"] = {
+					["hp_rate_below"] = 0.75
+				},
+				["cooldown_sec"] = 8,
+				["tags"] = {
+					"magic",
+					"heal",
+					"support"
+				},
+				["requirements"] = {},
+				["effects"] = {
+					{
+						["op"] = "HEAL",
+						["base"] = 18,
+						["int_scale"] = 3,
+						["multiplier"] = 1
+					}
+				}
+			},
+			{
+				["id"] = "skill_guard",
+				["name"] = "방어 태세",
+				["grade"] = "LOW",
+				["kind"] = "PASSIVE",
+				["target_selector"] = "SELF",
+				["cooldown_sec"] = nil,
+				["tags"] = {
+					"guard",
+					"defense",
+					"sustain"
+				},
+				["requirements"] = {},
+				["effects"] = {
+					{
+						["op"] = "MODIFY_DAMAGE_REDUCTION",
+						["physical_pp"] = 8,
+						["magic_pp"] = 4
+					}
+				}
+			},
+			{
+				["id"] = "skill_quick_step",
+				["name"] = "재빠른 발놀림",
+				["grade"] = "LOW",
+				["kind"] = "PASSIVE",
+				["target_selector"] = "SELF",
+				["cooldown_sec"] = nil,
+				["tags"] = {
+					"mobility",
+					"evasion"
+				},
+				["requirements"] = {},
+				["effects"] = {
+					{
+						["op"] = "MODIFY_EVASION_PP",
+						["value"] = 5
+					}
+				}
+			},
+			{
+				["id"] = "skill_watch_magic",
+				["name"] = "경계마법",
+				["grade"] = "LOW",
+				["kind"] = "PASSIVE",
+				["target_selector"] = "ALL_ALLIES",
+				["cooldown_sec"] = nil,
+				["tags"] = {
+					"magic",
+					"support",
+					"scout"
+				},
+				["requirements"] = {
+					["int_min"] = 8
+				},
+				["effects"] = {
+					{
+						["op"] = "MODIFY_WATCH_REST_AMBUSH_PP",
+						["value"] = -5,
+						["stacking"] = "HIGHEST_ONLY"
+					}
+				}
+			},
+			{
+				["id"] = "skill_precise_shot",
+				["name"] = "정밀 사격",
+				["grade"] = "LOW",
+				["kind"] = "ACTIVE",
+				["target_selector"] = "AIRBORNE_FIRST_THEN_NEAREST",
+				["cooldown_sec"] = 7,
+				["tags"] = {
+					"physical",
+					"precision",
+					"scout"
+				},
+				["requirements"] = {
+					["weapon_range_min"] = 3,
+					["weapon_damage_type"] = "physical"
+				},
+				["effects"] = {
+					{
+						["op"] = "DAMAGE",
+						["basis"] = "PHYSICAL_ATTACK",
+						["multiplier"] = 1.05,
+						["bonus_stats"] = {
+							["sense"] = 0.6,
+							["agi"] = 0.6
+						},
+						["hit_bonus_pp"] = 15,
+						["element_source"] = "WEAPON"
+					}
+				}
+			},
+			{
+				["id"] = "skill_brace_barrier",
+				["name"] = "버팀막",
+				["grade"] = "LOW",
+				["kind"] = "ACTIVE",
+				["target_selector"] = "SELF",
+				["target_condition"] = {
+					["hp_rate_below"] = 0.7
+				},
+				["cooldown_sec"] = 10,
+				["tags"] = {
+					"shield",
+					"defense",
+					"sustain"
+				},
+				["requirements"] = {},
+				["effects"] = {
+					{
+						["op"] = "SHIELD",
+						["max_hp_rate"] = 0.12,
+						["bonus_stats"] = {
+							["vit"] = 1.5
+						},
+						["duration_sec"] = 5
+					}
+				}
+			},
+			{
+				["id"] = "skill_weakening_mark",
+				["name"] = "약화 표식",
+				["grade"] = "LOW",
+				["kind"] = "ACTIVE",
+				["target_selector"] = "HIGHEST_ATTACK_ENEMY",
+				["cooldown_sec"] = 10,
+				["tags"] = {
+					"magic",
+					"support"
+				},
+				["requirements"] = {},
+				["effects"] = {
+					{
+						["op"] = "DAMAGE",
+						["basis"] = "MAGIC_ATTACK",
+						["multiplier"] = 0.75
+					},
+					{
+						["op"] = "APPLY_STATUS",
+						["status"] = "WEAKEN",
+						["magnitude"] = 0.15,
+						["duration_sec"] = 4
+					}
+				}
+			},
+			{
+				["id"] = "skill_ore_appraisal",
+				["name"] = "광맥 감별",
+				["grade"] = "LOW",
+				["kind"] = "PASSIVE",
+				["target_selector"] = "ALL_ALLIES",
+				["cooldown_sec"] = nil,
+				["tags"] = {
+					"mining",
+					"scout",
+					"reward"
+				},
+				["requirements"] = {
+					["any_stat_min"] = {
+						["str"] = 8,
+						["sense"] = 8
+					}
+				},
+				["effects"] = {
+					{
+						["op"] = "MODIFY_MINING_YIELD_RATE",
+						["value"] = 0.08,
+						["stacking"] = "HIGHEST_ONLY"
+					}
+				}
+			},
+			{
+				["id"] = "skill_light_pack",
+				["name"] = "가벼운 짐",
+				["grade"] = "LOW",
+				["kind"] = "PASSIVE",
+				["target_selector"] = "ALL_ALLIES",
+				["cooldown_sec"] = nil,
+				["tags"] = {
+					"sustain",
+					"mobility"
+				},
+				["requirements"] = {
+					["vit_min"] = 8
+				},
+				["effects"] = {
+					{
+						["op"] = "MODIFY_MOVE_SUPPLY_FLAT",
+						["value"] = -1,
+						["party_cap"] = -2,
+						["minimum_cost"] = 1
+					}
+				}
+			},
+			{
+				["id"] = "skill_lucky_pouch",
+				["name"] = "행운의 주머니",
+				["grade"] = "LOW",
+				["kind"] = "PASSIVE",
+				["target_selector"] = "ALL_ALLIES",
+				["cooldown_sec"] = nil,
+				["tags"] = {
+					"fortune",
+					"reward",
+					"lucky"
+				},
+				["requirements"] = {
+					["luck_min"] = 8
+				},
+				["effects"] = {
+					{
+						["op"] = "MODIFY_EXTRA_RESOURCE_RATE_PP",
+						["value"] = 5,
+						["party_cap_pp"] = 15
+					}
+				}
+			},
+			{
+				["id"] = "skill_shadow_attack",
+				["name"] = "그림자 습격",
+				["grade"] = "MID",
+				["kind"] = "ACTIVE",
+				["target_selector"] = "BACKMOST_ENEMY",
+				["cooldown_sec"] = 8,
+				["tags"] = {
+					"physical",
+					"scout",
+					"precision",
+					"ambush"
+				},
+				["requirements"] = {
+					["weapon_damage_type"] = "physical",
+					["sense_min"] = 10
+				},
+				["effects"] = {
+					{
+						["op"] = "DAMAGE",
+						["basis"] = "PHYSICAL_ATTACK",
+						["multiplier"] = 1.35,
+						["bonus_stats"] = {
+							["sense"] = 0.7,
+							["agi"] = 0.7
+						},
+						["conditional_final_rate"] = {
+							["condition"] = "AMBUSH_COMBAT",
+							["value"] = 0.15
+						},
+						["element_source"] = "WEAPON"
+					}
+				}
+			},
+			{
+				["id"] = "skill_lucky_heal",
+				["name"] = "행운의 치유",
+				["grade"] = "MID",
+				["kind"] = "ACTIVE",
+				["target_selector"] = "LOWEST_HP_RATE_ALLY",
+				["target_condition"] = {
+					["hp_rate_below"] = 0.7
+				},
+				["cooldown_sec"] = 10,
+				["tags"] = {
+					"magic",
+					"heal",
+					"lucky",
+					"fortune"
+				},
+				["requirements"] = {
+					["int_min"] = 10
+				},
+				["effects"] = {
+					{
+						["op"] = "HEAL",
+						["base"] = 20,
+						["int_scale"] = 3,
+						["multiplier"] = 1,
+						["bonus_stats"] = {
+							["luck"] = 1
+						}
+					}
+				}
+			},
+			{
+				["id"] = "skill_shield_bash",
+				["name"] = "방패 강타",
+				["grade"] = "MID",
+				["kind"] = "ACTIVE",
+				["target_selector"] = "FRONTMOST_ENEMY",
+				["cooldown_sec"] = 9,
+				["tags"] = {
+					"physical",
+					"guard",
+					"defense"
+				},
+				["requirements"] = {
+					["weapon_damage_type"] = "physical",
+					["weapon_range_max"] = 2.5,
+					["vit_min"] = 10
+				},
+				["effects"] = {
+					{
+						["op"] = "DAMAGE",
+						["basis"] = "PHYSICAL_ATTACK",
+						["multiplier"] = 1.1,
+						["bonus_stats"] = {
+							["vit"] = 0.8
+						}
+					},
+					{
+						["op"] = "APPLY_STATUS",
+						["status"] = "STUN",
+						["duration_sec"] = 0.8
+					}
+				}
+			},
+			{
+				["id"] = "skill_chain_lightning",
+				["name"] = "연쇄 번개",
+				["grade"] = "MID",
+				["kind"] = "ACTIVE",
+				["target_selector"] = "CHAIN_NEAREST_ENEMIES",
+				["target_params"] = {
+					["max_targets"] = 3
+				},
+				["cooldown_sec"] = 10,
+				["tags"] = {
+					"magic",
+					"electric"
+				},
+				["requirements"] = {
+					["weapon_damage_type"] = "magic",
+					["int_min"] = 11
+				},
+				["effects"] = {
+					{
+						["op"] = "CHAIN_DAMAGE",
+						["basis"] = "MAGIC_ATTACK",
+						["multipliers"] = {
+							1.15,
+							0.65,
+							0.65
+						},
+						["element"] = "electric",
+						["element_ratio"] = 0.5
+					}
+				}
+			},
+			{
+				["id"] = "skill_ice_lance",
+				["name"] = "빙결창",
+				["grade"] = "MID",
+				["kind"] = "ACTIVE",
+				["target_selector"] = "NEAREST_ENEMY",
+				["cooldown_sec"] = 8,
+				["tags"] = {
+					"magic",
+					"precision",
+					"ice"
+				},
+				["requirements"] = {
+					["weapon_damage_type"] = "magic",
+					["int_min"] = 11
+				},
+				["effects"] = {
+					{
+						["op"] = "DAMAGE",
+						["basis"] = "MAGIC_ATTACK",
+						["multiplier"] = 1.3,
+						["element"] = "ice",
+						["element_ratio"] = 0.5
+					},
+					{
+						["op"] = "APPLY_STATUS",
+						["status"] = "SLOW",
+						["magnitude"] = 0.2,
+						["duration_sec"] = 4
+					}
+				}
+			},
+			{
+				["id"] = "skill_field_triage",
+				["name"] = "응급 처치",
+				["grade"] = "MID",
+				["kind"] = "ACTIVE",
+				["target_selector"] = "ALL_ALLIES",
+				["target_condition"] = {
+					["average_hp_rate_below"] = 0.7
+				},
+				["cooldown_sec"] = 14,
+				["tags"] = {
+					"magic",
+					"heal",
+					"support"
+				},
+				["requirements"] = {
+					["int_min"] = 10
+				},
+				["effects"] = {
+					{
+						["op"] = "HEAL",
+						["base"] = 10,
+						["int_scale"] = 3,
+						["multiplier"] = 0.55,
+						["bonus_stats"] = {
+							["sense"] = 0.5
+						}
+					}
+				}
+			},
+			{
+				["id"] = "skill_hunters_mark",
+				["name"] = "사냥꾼의 표식",
+				["grade"] = "MID",
+				["kind"] = "ACTIVE",
+				["target_selector"] = "HIGHEST_MAX_HP_ENEMY",
+				["cooldown_sec"] = 12,
+				["tags"] = {
+					"physical",
+					"scout",
+					"support"
+				},
+				["requirements"] = {
+					["sense_min"] = 10
+				},
+				["effects"] = {
+					{
+						["op"] = "DAMAGE",
+						["basis"] = "WEAPON_ATTACK_TYPE",
+						["multiplier"] = 0.4,
+						["element_source"] = "WEAPON"
+					},
+					{
+						["op"] = "APPLY_STATUS",
+						["status"] = "VULNERABLE",
+						["magnitude"] = 0.12,
+						["duration_sec"] = 6
+					}
+				}
+			},
+			{
+				["id"] = "skill_detox_method",
+				["name"] = "해독술",
+				["grade"] = "MID",
+				["kind"] = "PASSIVE",
+				["target_selector"] = "SELF",
+				["cooldown_sec"] = nil,
+				["tags"] = {
+					"defense",
+					"sustain"
+				},
+				["requirements"] = {
+					["vit_min"] = 10
+				},
+				["effects"] = {
+					{
+						["op"] = "MODIFY_STATUS_DURATION_RATE",
+						["value"] = -0.15
+					},
+					{
+						["op"] = "MODIFY_ELEMENT_RESIST_PP",
+						["element"] = "poison",
+						["value"] = 10
+					}
+				}
+			},
+			{
+				["id"] = "skill_veteran_gatherer",
+				["name"] = "노련한 채집가",
+				["grade"] = "MID",
+				["kind"] = "PASSIVE",
+				["target_selector"] = "ALL_ALLIES",
+				["cooldown_sec"] = nil,
+				["tags"] = {
+					"mining",
+					"reward"
+				},
+				["requirements"] = {
+					["str_min"] = 11
+				},
+				["effects"] = {
+					{
+						["op"] = "MODIFY_COMMON_FARM_YIELD_RATE",
+						["stages"] = {
+							1,
+							2
+						},
+						["value"] = 0.12,
+						["affects_rare"] = false
+					}
+				}
+			},
+			{
+				["id"] = "skill_rally",
+				["name"] = "집결",
+				["grade"] = "MID",
+				["kind"] = "ACTIVE",
+				["target_selector"] = "ALL_ALLIES",
+				["trigger"] = {
+					["combat_elapsed_sec_gte"] = 2
+				},
+				["cooldown_sec"] = 15,
+				["tags"] = {
+					"support",
+					"sustain"
+				},
+				["requirements"] = {
+					["any_stat_min"] = {
+						["sense"] = 10,
+						["int"] = 10
+					}
+				},
+				["effects"] = {
+					{
+						["op"] = "MODIFY_DAMAGE_DONE_RATE",
+						["value"] = 0.08,
+						["duration_sec"] = 5
+					},
+					{
+						["op"] = "MODIFY_HEALING_DONE_RATE",
+						["value"] = 0.08,
+						["duration_sec"] = 5
+					}
+				}
+			},
+			{
+				["id"] = "skill_executioner_blow",
+				["name"] = "처형의 일격",
+				["grade"] = "HIGH",
+				["kind"] = "ACTIVE",
+				["target_selector"] = "LOWEST_HP_RATE_ENEMY",
+				["cooldown_sec"] = 12,
+				["tags"] = {
+					"physical"
+				},
+				["requirements"] = {
+					["weapon_damage_type"] = "physical",
+					["str_min"] = 15
+				},
+				["effects"] = {
+					{
+						["op"] = "DAMAGE",
+						["basis"] = "PHYSICAL_ATTACK",
+						["multiplier"] = 1.7,
+						["conditional_final_rate"] = {
+							["condition"] = "TARGET_HP_BELOW_35_PERCENT",
+							["value"] = 0.25
+						},
+						["element_source"] = "WEAPON"
+					}
+				}
+			},
+			{
+				["id"] = "skill_meteor_fragment",
+				["name"] = "운석 파편",
+				["grade"] = "HIGH",
+				["kind"] = "ACTIVE",
+				["target_selector"] = "NEAREST_ENEMY",
+				["target_params"] = {
+					["area_selector"] = "ALL_IN_RADIUS",
+					["radius"] = 3.5,
+					["faction"] = "ENEMY"
+				},
+				["cooldown_sec"] = 14,
+				["tags"] = {
+					"magic",
+					"fire"
+				},
+				["requirements"] = {
+					["weapon_damage_type"] = "magic",
+					["int_min"] = 15
+				},
+				["effects"] = {
+					{
+						["op"] = "DAMAGE",
+						["basis"] = "MAGIC_ATTACK",
+						["multiplier"] = 1.45,
+						["element"] = "fire",
+						["element_ratio"] = 0.5
+					},
+					{
+						["op"] = "APPLY_STATUS",
+						["status"] = "VULNERABLE",
+						["magnitude"] = 0.08,
+						["duration_sec"] = 4
+					}
+				}
+			},
+			{
+				["id"] = "skill_sanctuary",
+				["name"] = "성역",
+				["grade"] = "HIGH",
+				["kind"] = "ACTIVE",
+				["target_selector"] = "ALL_ALLIES",
+				["target_condition"] = {
+					["average_hp_rate_below"] = 0.65
+				},
+				["cooldown_sec"] = 16,
+				["tags"] = {
+					"magic",
+					"heal",
+					"shield",
+					"sustain"
+				},
+				["requirements"] = {
+					["int_min"] = 15
+				},
+				["effects"] = {
+					{
+						["op"] = "HEAL",
+						["base"] = 25,
+						["int_scale"] = 3,
+						["multiplier"] = 0.75,
+						["bonus_stats"] = {
+							["vit"] = 0.6
+						}
+					},
+					{
+						["op"] = "SHIELD",
+						["max_hp_rate"] = 0.08,
+						["duration_sec"] = 5
+					}
+				}
+			},
+			{
+				["id"] = "skill_phantom_volley",
+				["name"] = "환영 연사",
+				["grade"] = "HIGH",
+				["kind"] = "ACTIVE",
+				["target_selector"] = "AIRBORNE_FIRST_THEN_NEAREST",
+				["cooldown_sec"] = 11,
+				["tags"] = {
+					"physical",
+					"precision",
+					"scout"
+				},
+				["requirements"] = {
+					["weapon_damage_type"] = "physical",
+					["weapon_range_min"] = 3,
+					["agi_min"] = 15
+				},
+				["effects"] = {
+					{
+						["op"] = "MULTI_HIT_DAMAGE",
+						["hits"] = 3,
+						["total_basis"] = "PHYSICAL_ATTACK",
+						["total_multiplier"] = 1.65,
+						["bonus_stats"] = {
+							["sense"] = 0.7,
+							["agi"] = 0.7
+						},
+						["hit_bonus_pp"] = 25,
+						["element_source"] = "WEAPON"
+					}
+				}
+			},
+			{
+				["id"] = "skill_fortress",
+				["name"] = "철벽",
+				["grade"] = "HIGH",
+				["kind"] = "PASSIVE",
+				["target_selector"] = "SELF",
+				["cooldown_sec"] = nil,
+				["tags"] = {
+					"guard",
+					"defense",
+					"sustain"
+				},
+				["requirements"] = {
+					["vit_min"] = 15
+				},
+				["effects"] = {
+					{
+						["op"] = "MODIFY_DAMAGE_REDUCTION",
+						["physical_pp"] = 12,
+						["magic_pp"] = 12
+					},
+					{
+						["op"] = "REDIRECT_ALLY_DAMAGE_RATE",
+						["from"] = "BACKLINE_ALLIES",
+						["value"] = 0.15,
+						["condition"] = "SELF_FRONTMOST"
+					}
+				}
+			},
+			{
+				["id"] = "skill_mana_seal",
+				["name"] = "마나 봉인",
+				["grade"] = "HIGH",
+				["kind"] = "ACTIVE",
+				["target_selector"] = "MOST_ACTIVE_SKILLS_ENEMY",
+				["cooldown_sec"] = 13,
+				["tags"] = {
+					"magic",
+					"support"
+				},
+				["requirements"] = {
+					["int_min"] = 15
+				},
+				["effects"] = {
+					{
+						["op"] = "DAMAGE",
+						["basis"] = "MAGIC_ATTACK",
+						["multiplier"] = 0.95
+					},
+					{
+						["op"] = "APPLY_STATUS",
+						["status"] = "MANA_SEAL",
+						["duration_sec"] = 2.5
+					}
+				}
+			},
+			{
+				["id"] = "skill_treasure_resonance",
+				["name"] = "보물 감응",
+				["grade"] = "HIGH",
+				["kind"] = "PASSIVE",
+				["target_selector"] = "ALL_ALLIES",
+				["cooldown_sec"] = nil,
+				["tags"] = {
+					"fortune",
+					"reward",
+					"scout"
+				},
+				["requirements"] = {
+					["luck_min"] = 15
+				},
+				["effects"] = {
+					{
+						["op"] = "MODIFY_RARE_REWARD_WEIGHT_RATE",
+						["value"] = 0.15,
+						["stacking"] = "HIGHEST_ONLY"
+					},
+					{
+						["op"] = "MODIFY_EXTRA_RESOURCE_RATE_PP",
+						["value"] = 8
+					}
+				}
+			},
+			{
+				["id"] = "skill_pathfinder_insight",
+				["name"] = "길잡이의 통찰",
+				["grade"] = "HIGH",
+				["kind"] = "PASSIVE",
+				["target_selector"] = "ALL_ALLIES",
+				["cooldown_sec"] = nil,
+				["tags"] = {
+					"scout",
+					"mobility",
+					"trap"
+				},
+				["requirements"] = {
+					["sense_min"] = 15
+				},
+				["effects"] = {
+					{
+						["op"] = "PARTY_MOBILITY_FLAT",
+						["value"] = 2
+					},
+					{
+						["op"] = "EXPLORATION_CHECK_RATE",
+						["targets"] = {
+							"TRAP",
+							"INFORMATION"
+						},
+						["value_pp"] = 5
+					},
+					{
+						["op"] = "PORT_DETECTION_SENSE_FLAT",
+						["value"] = 3
+					}
+				}
+			},
+			{
+				["id"] = "skill_titan_breaker",
+				["name"] = "거신 파쇄",
+				["grade"] = "TOP",
+				["kind"] = "ACTIVE",
+				["target_selector"] = "FRONTMOST_ENEMY",
+				["cooldown_sec"] = 18,
+				["tags"] = {
+					"physical",
+					"guard"
+				},
+				["requirements"] = {
+					["weapon_damage_type"] = "physical",
+					["weapon_range_max"] = 2.5,
+					["str_min"] = 20
+				},
+				["effects"] = {
+					{
+						["op"] = "DAMAGE",
+						["basis"] = "PHYSICAL_ATTACK",
+						["multiplier"] = 2.15,
+						["ignore_physical_reduction_pp"] = 20,
+						["element_source"] = "WEAPON"
+					}
+				}
+			},
+			{
+				["id"] = "skill_perfect_pursuit",
+				["name"] = "완전 추적",
+				["grade"] = "TOP",
+				["kind"] = "ACTIVE",
+				["target_selector"] = "HIGHEST_EVASION_ENEMY",
+				["cooldown_sec"] = 12,
+				["tags"] = {
+					"physical",
+					"precision",
+					"mobility"
+				},
+				["requirements"] = {
+					["weapon_damage_type"] = "physical",
+					["agi_min"] = 20
+				},
+				["effects"] = {
+					{
+						["op"] = "DAMAGE",
+						["basis"] = "PHYSICAL_ATTACK",
+						["multiplier"] = 1.75,
+						["bonus_stats"] = {
+							["sense"] = 0.75,
+							["agi"] = 0.75
+						},
+						["target_evasion_ignore_rate"] = 0.8,
+						["hit_bonus_pp"] = 20,
+						["element_source"] = "WEAPON"
+					}
+				}
+			},
+			{
+				["id"] = "skill_arcane_convergence",
+				["name"] = "비전 수렴",
+				["grade"] = "TOP",
+				["kind"] = "ACTIVE",
+				["target_selector"] = "ALL_ENEMIES",
+				["cooldown_sec"] = 18,
+				["tags"] = {
+					"magic"
+				},
+				["requirements"] = {
+					["weapon_damage_type"] = "magic",
+					["int_min"] = 20
+				},
+				["effects"] = {
+					{
+						["op"] = "DAMAGE",
+						["basis"] = "MAGIC_ATTACK",
+						["multiplier"] = 1.95,
+						["element_source"] = "WEAPON"
+					}
+				}
+			},
+			{
+				["id"] = "skill_unbreakable_oath",
+				["name"] = "불굴의 맹세",
+				["grade"] = "TOP",
+				["kind"] = "ACTIVE",
+				["target_selector"] = "ALL_ALLIES",
+				["target_condition"] = {
+					["average_hp_rate_below"] = 0.7
+				},
+				["cooldown_sec"] = 20,
+				["tags"] = {
+					"guard",
+					"defense",
+					"shield",
+					"sustain"
+				},
+				["requirements"] = {
+					["vit_min"] = 20
+				},
+				["effects"] = {
+					{
+						["op"] = "MODIFY_SELF_DAMAGE_REDUCTION_PP",
+						["value"] = 25,
+						["duration_sec"] = 6
+					},
+					{
+						["op"] = "MODIFY_BACKLINE_ALLY_DAMAGE_REDUCTION_PP",
+						["value"] = 15,
+						["duration_sec"] = 6
+					},
+					{
+						["op"] = "SHIELD",
+						["target"] = "SELF",
+						["max_hp_rate"] = 0.15,
+						["duration_sec"] = 6
+					}
+				}
+			},
+			{
+				["id"] = "skill_master_explorer",
+				["name"] = "대탐험가",
+				["grade"] = "TOP",
+				["kind"] = "PASSIVE",
+				["target_selector"] = "ALL_ALLIES",
+				["cooldown_sec"] = nil,
+				["tags"] = {
+					"scout",
+					"trap",
+					"reward"
+				},
+				["requirements"] = {
+					["sense_min"] = 20
+				},
+				["effects"] = {
+					{
+						["op"] = "EXPLORATION_CHECK_RATE",
+						["targets"] = {
+							"TRAP",
+							"RUIN",
+							"EVENT"
+						},
+						["value_pp"] = 12
+					},
+					{
+						["op"] = "PORT_DETECTION_RANGE_FLAT",
+						["value"] = 1,
+						["final_cap"] = 4
+					},
+					{
+						["op"] = "MODIFY_HIDDEN_REWARD_WEIGHT_RATE",
+						["value"] = 0.2
+					}
+				}
+			},
+			{
+				["id"] = "skill_miracle_of_fortune",
+				["name"] = "행운의 기적",
+				["grade"] = "TOP",
+				["kind"] = "ACTIVE",
+				["target_selector"] = "ALL_ALLIES",
+				["target_condition"] = {
+					["average_hp_rate_below"] = 0.6
+				},
+				["cooldown_sec"] = 20,
+				["tags"] = {
+					"magic",
+					"heal",
+					"fortune",
+					"lucky"
+				},
+				["requirements"] = {
+					["luck_min"] = 20,
+					["int_min"] = 14
+				},
+				["effects"] = {
+					{
+						["op"] = "HEAL",
+						["base"] = 30,
+						["int_scale"] = 3,
+						["multiplier"] = 0.9,
+						["bonus_stats"] = {
+							["luck"] = 1.2,
+							["party_luck_sum"] = 0.15
+						}
+					},
+					{
+						["op"] = "DISPEL_ONE_STATUS",
+						["rate"] = 0.25
+					}
+				}
+			},
+			{
+				["id"] = "skill_golden_vein",
+				["name"] = "황금 광맥",
+				["grade"] = "TOP",
+				["kind"] = "PASSIVE",
+				["target_selector"] = "ALL_ALLIES",
+				["cooldown_sec"] = nil,
+				["tags"] = {
+					"mining",
+					"fortune",
+					"reward"
+				},
+				["requirements"] = {
+					["luck_min"] = 20
+				},
+				["effects"] = {
+					{
+						["op"] = "MODIFY_RARE_FARM_RATE_PP",
+						["value"] = 8
+					},
+					{
+						["op"] = "MODIFY_RARE_REWARD_WEIGHT_RATE",
+						["value"] = 0.25
+					},
+					{
+						["op"] = "MODIFY_EXTRA_RESOURCE_RATE_PP",
+						["value"] = 15,
+						["stacking"] = "HIGHEST_ONLY"
+					}
+				}
+			},
+			{
+				["id"] = "skill_guardians_grace",
+				["name"] = "수호자의 은총",
+				["grade"] = "TOP",
+				["kind"] = "ACTIVE",
+				["target_selector"] = "LOWEST_HP_RATE_ALLY",
+				["target_condition"] = {
+					["hp_rate_below"] = 0.55
+				},
+				["cooldown_sec"] = 17,
+				["tags"] = {
+					"magic",
+					"heal",
+					"defense",
+					"sustain"
+				},
+				["requirements"] = {
+					["any_stat_min"] = {
+						["int"] = 20,
+						["vit"] = 20
+					}
+				},
+				["effects"] = {
+					{
+						["op"] = "HEAL",
+						["base"] = 35,
+						["int_scale"] = 3,
+						["multiplier"] = 1.1,
+						["bonus_stats"] = {
+							["vit"] = 0.7
+						}
+					},
+					{
+						["op"] = "MODIFY_DAMAGE_REDUCTION_PP",
+						["value"] = 15,
+						["duration_sec"] = 6,
+						["condition"] = "TARGET_FRONTMOST"
+					}
+				}
+			}
+		}
+		local uniqueRows = {
+			{
+				["id"] = "unique_guard_stance",
+				["name"] = "버티기",
+				["generation_grade"] = "LOW",
+				["effects"] = {
+					{
+						["op"] = "MODIFY_MAX_HP_RATE",
+						["values_by_level"] = {
+							0.05,
+							0.07,
+							0.09,
+							0.11
+						}
+					}
+				}
+			},
+			{
+				["id"] = "unique_sharp_sense",
+				["name"] = "예민한 감각",
+				["generation_grade"] = "LOW",
+				["effects"] = {
+					{
+						["op"] = "EFFECTIVE_STAT_FLAT",
+						["stat"] = "sense",
+						["values_by_level"] = {
+							1,
+							1,
+							2,
+							2
+						}
+					},
+					{
+						["op"] = "EXPLORATION_CHECK_RATE",
+						["targets"] = {
+							"TRAP"
+						},
+						["values_pp_by_level"] = {
+							0,
+							3,
+							3,
+							5
+						}
+					}
+				}
+			},
+			{
+				["id"] = "unique_small_mana",
+				["name"] = "작은 마력",
+				["generation_grade"] = "LOW",
+				["effects"] = {
+					{
+						["op"] = "MAGIC_DAMAGE_RATE",
+						["values_by_level"] = {
+							0.03,
+							0.05,
+							0.07,
+							0.09
+						}
+					}
+				}
+			},
+			{
+				["id"] = "unique_steady_arm",
+				["name"] = "굳센 팔",
+				["generation_grade"] = "LOW",
+				["effects"] = {
+					{
+						["op"] = "PHYSICAL_DAMAGE_RATE",
+						["values_by_level"] = {
+							0.03,
+							0.05,
+							0.07,
+							0.09
+						}
+					}
+				}
+			},
+			{
+				["id"] = "unique_calm_breath",
+				["name"] = "고른 호흡",
+				["generation_grade"] = "LOW",
+				["effects"] = {
+					{
+						["op"] = "STATUS_DURATION_REDUCTION_RATE",
+						["values_by_level"] = {
+							0.08,
+							0.12,
+							0.16,
+							0.2
+						}
+					}
+				}
+			},
+			{
+				["id"] = "unique_lucky_sign",
+				["name"] = "행운의 징조",
+				["generation_grade"] = "LOW",
+				["effects"] = {
+					{
+						["op"] = "PARTY_LUCK_CALC_FLAT",
+						["values_by_level"] = {
+							1,
+							2,
+							3,
+							4
+						}
+					}
+				}
+			},
+			{
+				["id"] = "unique_iron_blood",
+				["name"] = "철혈",
+				["generation_grade"] = "MID",
+				["effects"] = {
+					{
+						["op"] = "MODIFY_MAX_HP_RATE",
+						["values_by_level"] = {
+							0.07,
+							0.1,
+							0.13,
+							0.16
+						}
+					},
+					{
+						["op"] = "INJURY_RESIST_PP",
+						["values_by_level"] = {
+							3,
+							5,
+							7,
+							9
+						}
+					}
+				}
+			},
+			{
+				["id"] = "unique_pathfinder",
+				["name"] = "길눈",
+				["generation_grade"] = "MID",
+				["effects"] = {
+					{
+						["op"] = "PARTY_MOBILITY_FLAT",
+						["values_by_level"] = {
+							1,
+							1,
+							2,
+							2
+						}
+					},
+					{
+						["op"] = "MODIFY_MOVE_SUPPLY_FLAT",
+						["values_by_level"] = {
+							0,
+							-1,
+							-1,
+							-2
+						}
+					}
+				}
+			},
+			{
+				["id"] = "unique_mana_flow",
+				["name"] = "마력 순환",
+				["generation_grade"] = "MID",
+				["effects"] = {
+					{
+						["op"] = "ACTIVE_COOLDOWN_RATE",
+						["values_by_level"] = {
+							-0.04,
+							-0.06,
+							-0.08,
+							-0.1
+						}
+					}
+				}
+			},
+			{
+				["id"] = "unique_field_medic",
+				["name"] = "야전 의술",
+				["generation_grade"] = "MID",
+				["effects"] = {
+					{
+						["op"] = "HEALING_DONE_RATE",
+						["values_by_level"] = {
+							0.07,
+							0.1,
+							0.13,
+							0.16
+						}
+					}
+				}
+			},
+			{
+				["id"] = "unique_ambush_instinct",
+				["name"] = "매복 본능",
+				["generation_grade"] = "MID",
+				["effects"] = {
+					{
+						["op"] = "AMBUSH_DAMAGE_RATE",
+						["values_by_level"] = {
+							0.07,
+							0.1,
+							0.13,
+							0.16
+						}
+					},
+					{
+						["op"] = "TRACE_DURATION_FLAT",
+						["values_by_level"] = {
+							0,
+							-1,
+							-1,
+							-2
+						}
+					}
+				}
+			},
+			{
+				["id"] = "unique_prospector",
+				["name"] = "탐광가",
+				["generation_grade"] = "MID",
+				["effects"] = {
+					{
+						["op"] = "MINING_YIELD_RATE",
+						["values_by_level"] = {
+							0.1,
+							0.14,
+							0.18,
+							0.22
+						}
+					},
+					{
+						["op"] = "RARE_REWARD_WEIGHT_RATE",
+						["values_by_level"] = {
+							0.05,
+							0.07,
+							0.09,
+							0.12
+						}
+					}
+				}
+			},
+			{
+				["id"] = "unique_vanguard_soul",
+				["name"] = "선봉의 혼",
+				["generation_grade"] = "HIGH",
+				["effects"] = {
+					{
+						["op"] = "ALL_DAMAGE_REDUCTION_PP",
+						["values_by_level"] = {
+							6,
+							8,
+							10,
+							12
+						}
+					},
+					{
+						["op"] = "MODIFY_MAX_HP_RATE",
+						["values_by_level"] = {
+							0.05,
+							0.07,
+							0.09,
+							0.11
+						}
+					}
+				}
+			},
+			{
+				["id"] = "unique_horizon_eye",
+				["name"] = "지평의 눈",
+				["generation_grade"] = "HIGH",
+				["effects"] = {
+					{
+						["op"] = "EFFECTIVE_STAT_FLAT",
+						["stat"] = "sense",
+						["values_by_level"] = {
+							2,
+							2,
+							3,
+							3
+						}
+					},
+					{
+						["op"] = "PRECISION_HIT_PP",
+						["values_by_level"] = {
+							6,
+							9,
+							12,
+							15
+						}
+					}
+				}
+			},
+			{
+				["id"] = "unique_arcane_core",
+				["name"] = "비전핵",
+				["generation_grade"] = "HIGH",
+				["effects"] = {
+					{
+						["op"] = "MAGIC_DAMAGE_RATE",
+						["values_by_level"] = {
+							0.08,
+							0.11,
+							0.14,
+							0.17
+						}
+					}
+				}
+			},
+			{
+				["id"] = "unique_saints_hand",
+				["name"] = "성자의 손",
+				["generation_grade"] = "HIGH",
+				["effects"] = {
+					{
+						["op"] = "HEALING_DONE_RATE",
+						["values_by_level"] = {
+							0.1,
+							0.14,
+							0.18,
+							0.22
+						}
+					},
+					{
+						["op"] = "OVERHEAL_TO_SHIELD_RATE",
+						["values_by_level"] = {
+							0.1,
+							0.15,
+							0.2,
+							0.25
+						}
+					}
+				}
+			},
+			{
+				["id"] = "unique_shadow_sovereign",
+				["name"] = "그림자 군주",
+				["generation_grade"] = "HIGH",
+				["effects"] = {
+					{
+						["op"] = "EVASION_PP",
+						["values_by_level"] = {
+							6,
+							8,
+							10,
+							12
+						}
+					},
+					{
+						["op"] = "AMBUSH_DAMAGE_RATE",
+						["values_by_level"] = {
+							0.06,
+							0.08,
+							0.1,
+							0.12
+						}
+					}
+				}
+			},
+			{
+				["id"] = "unique_fortune_star",
+				["name"] = "행운성",
+				["generation_grade"] = "HIGH",
+				["effects"] = {
+					{
+						["op"] = "EFFECTIVE_STAT_FLAT",
+						["stat"] = "luck",
+						["values_by_level"] = {
+							2,
+							3,
+							4,
+							5
+						}
+					},
+					{
+						["op"] = "EXTRA_RESOURCE_RATE_PP",
+						["values_by_level"] = {
+							5,
+							8,
+							11,
+							14
+						}
+					}
+				}
+			}
+		}
+		self.Skills = {}
+		self.UniqueSkills = {}
+		self.SkillOrder = {}
+		self.UniqueSkillOrder = {}
+		self.AliasToSkillId = {}
+		self.SkillIdToAlias = {}
+		self.SkillsByGrade = { LOW = {}, MID = {}, HIGH = {}, TOP = {} }
+		for index, entry in ipairs(slotRows) do
+			if entry.id == nil or entry.id == "" or self.Skills[entry.id] ~= nil then return false end
+			local alias = "SK_SLOT_" .. (index < 10 and "0" or "") .. tostring(index)
+			entry.legacyAlias = alias
+			self.Skills[entry.id] = entry
+			self.AliasToSkillId[alias] = entry.id
+			self.SkillIdToAlias[entry.id] = alias
+			table.insert(self.SkillOrder, entry.id)
+			if self.SkillsByGrade[entry.grade] == nil then return false end
+			table.insert(self.SkillsByGrade[entry.grade], entry.id)
+		end
+		for _, entry in ipairs(uniqueRows) do
+			if entry.id == nil or entry.id == "" or self.UniqueSkills[entry.id] ~= nil then return false end
+			self.UniqueSkills[entry.id] = entry
+			table.insert(self.UniqueSkillOrder, entry.id)
+		end
+		self.IsReady = true
+		return true
+	end
+
+	@ExecSpace("ServerOnly")
+	method string CanonicalSkillId(string skillId)
+		if not self:EnsureLoaded() or skillId == nil then return "" end
+		if self.Skills[skillId] ~= nil then return skillId end
+		return self.AliasToSkillId[skillId] or ""
+	end
+
+	@ExecSpace("ServerOnly")
+	method string LegacyAlias(string skillId)
+		local canonical = self:CanonicalSkillId(skillId)
+		return canonical ~= "" and (self.SkillIdToAlias[canonical] or "") or ""
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GetSkill(string skillId)
+		local canonical = self:CanonicalSkillId(skillId)
+		return canonical ~= "" and self.Skills[canonical] or nil
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GetUniqueSkill(string skillId)
+		if not self:EnsureLoaded() then return nil end
+		return self.UniqueSkills[skillId]
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean ValidateCatalog()
+		if not self:EnsureLoaded() then return false end
+		if #self.SkillOrder ~= 38 or #self.UniqueSkillOrder ~= 18 then return false end
+		if #self.SkillsByGrade.LOW ~= 12 or #self.SkillsByGrade.MID ~= 10 or #self.SkillsByGrade.HIGH ~= 8 or #self.SkillsByGrade.TOP ~= 8 then return false end
+		local uniqueGrades = { LOW = 0, MID = 0, HIGH = 0 }
+		for _, skillId in ipairs(self.UniqueSkillOrder) do
+			local skill = self.UniqueSkills[skillId]
+			if uniqueGrades[skill.generation_grade] == nil or #skill.effects == 0 then return false end
+			uniqueGrades[skill.generation_grade] += 1
+		end
+		if uniqueGrades.LOW ~= 6 or uniqueGrades.MID ~= 6 or uniqueGrades.HIGH ~= 6 then return false end
+		for _, skillId in ipairs(self.SkillOrder) do
+			local skill = self.Skills[skillId]
+			if skill == nil or #skill.effects == 0 or self.AliasToSkillId[self:LegacyAlias(skillId)] ~= skillId then return false end
+			if skill.kind == "ACTIVE" and (skill.cooldown_sec or 0) <= 0 then return false end
+		end
+		return true
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean HasTag(table skill, string tag)
+		for _, candidate in ipairs(skill ~= nil and skill.tags or {}) do
+			if candidate == tag then return true end
+		end
+		return false
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildCharacterContext(table character)
+		local stats = character ~= nil and character.stats or {}
+		local context = {
+			stats = {
+				str = stats.str or 0, agi = stats.agi or 0, int = stats.int or 0,
+				vit = stats.vit or 0, sense = stats.sense or 0, luck = stats.luck or 0
+			},
+			weaponDamageType = string.lower(character ~= nil and (character.weaponDamageType or character.attackType or "") or ""),
+			weaponRange = character ~= nil and (character.weaponRange or 0) or 0,
+			primaryStats = {}
+		}
+		local equipment = character ~= nil and character.equipmentBonuses or nil
+		if equipment ~= nil then
+			context.weaponDamageType = string.lower(equipment.attackType or context.weaponDamageType)
+			context.weaponRange = (equipment.rangeMilli or 0) / 1000
+			for _, key in ipairs({ "str", "agi", "int", "vit", "sense", "luck" }) do
+				context.stats[key] = context.stats[key] + (equipment[key] or 0)
+			end
+		end
+		local role = string.lower(character ~= nil and ((character.roleLabel or "") .. " " .. (character.templateId or "")) or "")
+		if context.weaponDamageType == "" then
+			if string.find(role, "mage") ~= nil or string.find(role, "magic") ~= nil then context.weaponDamageType = "magic"
+			elseif string.find(role, "guardian") ~= nil or string.find(role, "scout") ~= nil or string.find(role, "physical") ~= nil then context.weaponDamageType = "physical" end
+		end
+		if context.weaponRange <= 0 then
+			if string.find(role, "scout") ~= nil or string.find(role, "ranged") ~= nil then context.weaponRange = 6
+			elseif context.weaponDamageType == "magic" then context.weaponRange = 5.5
+			elseif context.weaponDamageType == "physical" then context.weaponRange = 1.4 end
+		end
+		local policy = character ~= nil and character.growthPolicy or nil
+		if type(policy) == "table" and policy.primary ~= nil then
+			for _, key in ipairs(policy.primary) do table.insert(context.primaryStats, key) end
+		elseif type(policy) == "table" and policy.kind ~= nil and _M2MasterDataRepositoryLogic:EnsureLoaded() then
+			local preset = _M2MasterDataRepositoryLogic.GrowthPolicies[policy.kind]
+			for _, key in ipairs(preset ~= nil and preset.primary or {}) do table.insert(context.primaryStats, key) end
+		end
+		return context
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer GetContextStat(table character, table context, string stat)
+		if context ~= nil and context.stats ~= nil and context.stats[stat] ~= nil then return math.floor(context.stats[stat]) end
+		return math.floor(character ~= nil and character.stats ~= nil and (character.stats[stat] or 0) or 0)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table MeetsRequirements(table character, string skillId, table context)
+		local skill = self:GetSkill(skillId)
+		if skill == nil then return { ok = false, code = "SKILL_NOT_FOUND" } end
+		context = context or self:BuildCharacterContext(character)
+		local requirements = skill.requirements or {}
+		if requirements.weapon_damage_type ~= nil and string.lower(context.weaponDamageType or "") ~= requirements.weapon_damage_type then return { ok = false, code = "SKILL_WEAPON_TYPE_REQUIRED" } end
+		if requirements.weapon_range_min ~= nil and (context.weaponRange or 0) < requirements.weapon_range_min then return { ok = false, code = "SKILL_WEAPON_RANGE_REQUIRED" } end
+		if requirements.weapon_range_max ~= nil and ((context.weaponRange or 999) > requirements.weapon_range_max) then return { ok = false, code = "SKILL_MELEE_WEAPON_REQUIRED" } end
+		for _, stat in ipairs({ "str", "agi", "int", "vit", "sense", "luck" }) do
+			local minimum = requirements[stat .. "_min"]
+			if minimum ~= nil and self:GetContextStat(character, context, stat) < minimum then return { ok = false, code = "SKILL_STAT_REQUIRED_" .. string.upper(stat), stat = stat, required = minimum } end
+		end
+		if requirements.any_stat_min ~= nil then
+			local passed = false
+			for stat, minimum in pairs(requirements.any_stat_min) do if self:GetContextStat(character, context, stat) >= minimum then passed = true break end end
+			if not passed then return { ok = false, code = "SKILL_ANY_STAT_REQUIRED" } end
+		end
+		return { ok = true, code = "OK", skill = skill, context = context }
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean HasSkill(table character, string skillId, string ignoredSlot)
+		local canonical = self:CanonicalSkillId(skillId)
+		if canonical == "" or character == nil then return false end
+		for index = 1, 5 do
+			local slot = "slot" .. tostring(index)
+			if slot ~= ignoredSlot and self:CanonicalSkillId(character.skillSlots ~= nil and (character.skillSlots[slot] or "") or "") == canonical then return true end
+		end
+		return false
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer GetUnlockedSlotCount(integer level)
+		if level >= 9 then return 5 end
+		if level >= 7 then return 4 end
+		if level >= 5 then return 3 end
+		if level >= 3 then return 2 end
+		return 1
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer SlotIndex(string slot)
+		if slot == nil or string.sub(slot, 1, 4) ~= "slot" then return 0 end
+		return tonumber(string.sub(slot, 5)) or 0
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer CountEquippedKind(table character, string kind, string ignoredSlot)
+		local count = 0
+		for index = 1, 5 do
+			local slot = "slot" .. tostring(index)
+			if slot ~= ignoredSlot then
+				local skill = self:GetSkill(character ~= nil and character.skillSlots ~= nil and (character.skillSlots[slot] or "") or "")
+				if skill ~= nil and skill.kind == kind then count += 1 end
+			end
+		end
+		return count
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer CountEquippedGrade(table character, string grade, string ignoredSlot)
+		local count = 0
+		for index = 1, 5 do
+			local slot = "slot" .. tostring(index)
+			if slot ~= ignoredSlot then
+				local skill = self:GetSkill(character ~= nil and character.skillSlots ~= nil and (character.skillSlots[slot] or "") or "")
+				if skill ~= nil and skill.grade == grade then count += 1 end
+			end
+		end
+		return count
+	end
+
+	@ExecSpace("ServerOnly")
+	method table CanPlaceSkill(table character, string skillId, string slot, table context)
+		local index = self:SlotIndex(slot)
+		if index < 1 or index > 5 then return { ok = false, code = "SKILL_SLOT_INVALID" } end
+		if index > self:GetUnlockedSlotCount(character ~= nil and (character.level or 1) or 1) then return { ok = false, code = "SKILL_SLOT_LOCKED" } end
+		local requirement = self:MeetsRequirements(character, skillId, context)
+		if not requirement.ok then return requirement end
+		local skill = requirement.skill
+		if self:HasSkill(character, skillId, slot) then return { ok = false, code = "SKILL_DUPLICATE" } end
+		if skill.kind == "ACTIVE" and self:CountEquippedKind(character, "ACTIVE", slot) >= 2 then return { ok = false, code = "ACTIVE_SKILL_LIMIT" } end
+		if skill.grade == "TOP" and self:CountEquippedGrade(character, "TOP", slot) >= 1 then return { ok = false, code = "TOP_SKILL_LIMIT" } end
+		return { ok = true, code = "OK", skill = skill, canonicalSkillId = skill.id, alias = self:LegacyAlias(skill.id), slot = slot }
+	end
+
+	@ExecSpace("ServerOnly")
+	method string FindFirstEligibleEmptySlot(table character, string skillId, table context)
+		local limit = self:GetUnlockedSlotCount(character ~= nil and (character.level or 1) or 1)
+		for index = 1, limit do
+			local slot = "slot" .. tostring(index)
+			if character.skillSlots[slot] == nil or character.skillSlots[slot] == "" then
+				local result = self:CanPlaceSkill(character, skillId, slot, context)
+				if result.ok then return slot end
+			end
+		end
+		return ""
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ValidateLoadout(table character, table context)
+		local active = self:CountEquippedKind(character, "ACTIVE", "")
+		local top = self:CountEquippedGrade(character, "TOP", "")
+		if active > 2 then return { ok = false, code = "ACTIVE_SKILL_LIMIT", active = active } end
+		if top > 1 then return { ok = false, code = "TOP_SKILL_LIMIT", top = top } end
+		local seen = {}
+		local unlocked = self:GetUnlockedSlotCount(character ~= nil and (character.level or 1) or 1)
+		for index = 1, 5 do
+			local rawId = character ~= nil and character.skillSlots ~= nil and (character.skillSlots["slot" .. tostring(index)] or "") or ""
+			local id = self:CanonicalSkillId(rawId)
+			if rawId ~= "" and id == "" then return { ok = false, code = "SKILL_NOT_FOUND", skillId = rawId } end
+			if id ~= "" and index > unlocked then return { ok = false, code = "SKILL_SLOT_LOCKED", slot = "slot" .. tostring(index) } end
+			if id ~= "" and seen[id] then return { ok = false, code = "SKILL_DUPLICATE", skillId = id } end
+			if id ~= "" then
+				local requirement = self:MeetsRequirements(character, id, context)
+				if not requirement.ok then return requirement end
+				seen[id] = true
+			end
+		end
+		return { ok = true, code = "OK", active = active, top = top }
+	end
+
+	@ExecSpace("ServerOnly")
+	method string LowerGrade(string grade)
+		if grade == "TOP" then return "HIGH" end
+		if grade == "HIGH" then return "MID" end
+		if grade == "MID" then return "LOW" end
+		return ""
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean MatchesPrimaryTag(table skill, table context)
+		for _, stat in ipairs(context ~= nil and context.primaryStats or {}) do
+			for _, tag in ipairs(self.GrowthStatTagMap[stat] or {}) do if self:HasTag(skill, tag) then return true end end
+		end
+		return false
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer CandidateWeight(table skill, table context)
+		local weight = 10000
+		local weapon = string.lower(context ~= nil and (context.weaponDamageType or "") or "")
+		if (weapon == "physical" and self:HasTag(skill, "physical")) or (weapon == "magic" and self:HasTag(skill, "magic")) then weight = math.floor(weight * 15000 / 10000) end
+		if self:MatchesPrimaryTag(skill, context) then weight = math.floor(weight * 12500 / 10000) end
+		return weight
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer DeterministicRoll(integer seed, integer maximum)
+		if maximum <= 0 then return 0 end
+		local value = seed % maximum
+		if value < 0 then value += maximum end
+		return value
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildCandidates(table character, string grade, table context, integer seed, integer maximum)
+		context = context or self:BuildCharacterContext(character)
+		local pool = {}
+		local currentGrade = grade
+		while #pool < maximum and currentGrade ~= "" do
+			for _, skillId in ipairs(self.SkillsByGrade[currentGrade] or {}) do
+				if not self:HasSkill(character, skillId, "") then
+					local eligibility = self:MeetsRequirements(character, skillId, context)
+					if eligibility.ok then table.insert(pool, { skillId = skillId, alias = self:LegacyAlias(skillId), weight = self:CandidateWeight(eligibility.skill, context) }) end
+				end
+			end
+			currentGrade = self:LowerGrade(currentGrade)
+		end
+		local chosen = {}
+		local draws = math.min(maximum, #pool)
+		for draw = 1, draws do
+			local total = 0
+			for _, candidate in ipairs(pool) do total += candidate.weight end
+			local roll = self:DeterministicRoll(seed + draw * 104729, total)
+			local selectedIndex = 1
+			for index, candidate in ipairs(pool) do
+				if roll < candidate.weight then selectedIndex = index break end
+				roll -= candidate.weight
+			end
+			table.insert(chosen, pool[selectedIndex].alias)
+			table.remove(pool, selectedIndex)
+		end
+		return chosen
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GetFragmentYield(string skillId)
+		local skill = self:GetSkill(skillId)
+		if skill == nil then return { id = "", amount = 0 } end
+		if skill.grade == "TOP" then return { id = "skill_fragment_high", amount = 3 } end
+		return { id = "skill_fragment_" .. string.lower(skill.grade), amount = 1 }
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer GetFragmentExchangeCost(string grade)
+		if grade == "LOW" then return 8 end
+		if grade == "MID" then return 10 end
+		if grade == "HIGH" then return 12 end
+		return 0
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean IsEngravingStat(string stat)
+		return stat == "str" or stat == "agi" or stat == "int" or stat == "vit" or stat == "sense" or stat == "luck"
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GetEngravingRule(string tier)
+		tier = string.upper(tier or "")
+		if tier == "LOW" then return { amount = 1, costs = { expedition_token = 100, low_ore = 5 } } end
+		if tier == "MID" then return { amount = 2, costs = { expedition_token = 300, high_ore = 5 } } end
+		if tier == "HIGH" then return { amount = 3, costs = { expedition_token = 800, high_ore = 12, rare_resource = 2 } } end
+		return nil
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GetStarterEquipmentTemplates(string role)
+		role = string.upper(role or "")
+		if role == "FRONTLINE" or role == "GUARDIAN" then return { weapon = "wp_rust_sword", armor = "ar_recruit_mail", accessory = "ac_ration_pouch" } end
+		if role == "SCOUT" then return { weapon = "wp_hunter_shortbow", armor = "ar_worn_leather", accessory = "ac_scout_lens" } end
+		if role == "MAGE" or role == "MAGIC" then return { weapon = "wp_ash_wand", armor = "ar_apprentice_robe", accessory = "ac_mana_thread" } end
+		return nil
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer GetAwakeningPotentialCap(string tier)
+		if tier == "LOW" then return 80 end
+		if tier == "MID" then return 90 end
+		if tier == "HIGH" then return 100 end
+		return 0
+	end
+
+end
