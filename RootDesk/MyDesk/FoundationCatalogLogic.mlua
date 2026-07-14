@@ -1,0 +1,127 @@
+@Logic
+script FoundationCatalogLogic extends Logic
+
+	property string PlayerCoreKey = "PlayerCore"
+
+	property string CharactersKey = "Characters"
+
+	property string SquadsKey = "Squads"
+
+	property string ActiveRunKey = "ActiveRun"
+
+	property string ResourcesKey = "Resources"
+
+	property string InventoryKey = "Inventory"
+
+	property string PendingJobsKey = "PendingJobs"
+
+	property string RunHistoryKey = "RunHistory"
+
+	property string CharacterDataSetName = "M1CharacterData"
+
+	property string DungeonNodeDataSetName = "M1DungeonNodeData"
+
+	property string DungeonEdgeDataSetName = "M1DungeonEdgeData"
+
+	property string MonsterDataSetName = "M1MonsterData"
+
+	property string RewardDataSetName = "M1RewardData"
+
+	property boolean IsReady = false
+
+	@ExecSpace("ServerOnly")
+	method void OnBeginPlay()
+		-- Validates the static foundation catalog before any authoritative expedition flow can start.
+		        self.IsReady = self:ValidateFoundationDataSets()
+		        if self.IsReady then
+		            log("DE-PH0 DATASET_OK characters=3 nodes=3 edges=2 monsters=1 rewards=1")
+		            log("DE-PH3 STORAGE_KEYS_OK count=8 legacy=5 expansion=3")
+		        else
+			log_error("DE-PH0 DATASET_INVALID authoritative expedition flow is blocked")
+		        end
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean ValidateFoundationDataSets()
+		        -- Checks row counts, identifiers, numeric cells, graph references, and resource identifiers.
+		        local characters = _DataService:GetTable(self.CharacterDataSetName)
+		        local nodes = _DataService:GetTable(self.DungeonNodeDataSetName)
+		        local edges = _DataService:GetTable(self.DungeonEdgeDataSetName)
+		        local monsters = _DataService:GetTable(self.MonsterDataSetName)
+		        local rewards = _DataService:GetTable(self.RewardDataSetName)
+		
+		        if characters == nil or nodes == nil or edges == nil or monsters == nil or rewards == nil then
+		            log_error("DE-PH0 DATASET_MISSING one or more required tables are unavailable")
+		            return false
+		        end
+		
+		        if characters:GetRowCount() ~= 3 then return false end
+		        if nodes:GetRowCount() ~= 3 then return false end
+		        if edges:GetRowCount() ~= 2 then return false end
+		        if monsters:GetRowCount() ~= 1 then return false end
+		        if rewards:GetRowCount() ~= 1 then return false end
+		
+		        local characterIds = {}
+		        for row = 1, characters:GetRowCount() do
+		            local templateId = characters:GetCell(row, "templateId")
+		            local potential = tonumber(characters:GetCell(row, "potential"))
+		            local ability = tonumber(characters:GetCell(row, "ability"))
+		            local statTotal = 0
+		            statTotal += tonumber(characters:GetCell(row, "str")) or -1000
+		            statTotal += tonumber(characters:GetCell(row, "agi")) or -1000
+		            statTotal += tonumber(characters:GetCell(row, "int")) or -1000
+		            statTotal += tonumber(characters:GetCell(row, "vit")) or -1000
+		            statTotal += tonumber(characters:GetCell(row, "sense")) or -1000
+		            statTotal += tonumber(characters:GetCell(row, "luck")) or -1000
+		
+		            if templateId == nil or templateId == "" or characterIds[templateId] then return false end
+		            if potential == nil or ability == nil or potential < ability or ability ~= 42 then return false end
+		            if statTotal ~= ability then return false end
+		            characterIds[templateId] = true
+		        end
+		
+		        local nodeTypes = {}
+		        local nodeIds = {}
+		        for row = 1, nodes:GetRowCount() do
+		            local nodeId = nodes:GetCell(row, "nodeId")
+		            local nodeType = nodes:GetCell(row, "nodeType")
+		            local uiX = tonumber(nodes:GetCell(row, "uiX"))
+		            local uiY = tonumber(nodes:GetCell(row, "uiY"))
+		            if nodeId == nil or nodeId == "" or nodeIds[nodeId] then return false end
+		            if uiX == nil or uiY == nil then return false end
+		            nodeIds[nodeId] = true
+		            nodeTypes[nodeId] = nodeType
+		        end
+		
+		        if nodeTypes["N01"] ~= "START" then return false end
+		        if nodeTypes["N02"] ~= "MONSTER" then return false end
+		        if nodeTypes["N03"] ~= "EXIT" then return false end
+		
+		        local expectedFrom = { "N01", "N02" }
+		        local expectedTo = { "N02", "N03" }
+		        for row = 1, edges:GetRowCount() do
+		            local fromNodeId = edges:GetCell(row, "fromNodeId")
+		            local toNodeId = edges:GetCell(row, "toNodeId")
+		            if not nodeIds[fromNodeId] or not nodeIds[toNodeId] then return false end
+		            if fromNodeId ~= expectedFrom[row] or toNodeId ~= expectedTo[row] then return false end
+		        end
+		
+		        local resourcePackId = monsters:GetCell(1, "resourcePackId")
+		        local standRuid = monsters:GetCell(1, "standRuid")
+		        local moveRuid = monsters:GetCell(1, "moveRuid")
+		        local hitRuid = monsters:GetCell(1, "hitRuid")
+		        local dieRuid = monsters:GetCell(1, "dieRuid")
+		        if resourcePackId == nil or resourcePackId == "" then return false end
+		        if standRuid == nil or #standRuid ~= 32 then return false end
+		        if moveRuid == nil or #moveRuid ~= 32 then return false end
+		        if hitRuid == nil or #hitRuid ~= 32 then return false end
+		        if dieRuid == nil or #dieRuid ~= 32 then return false end
+		
+		        local rewardAmount = tonumber(rewards:GetCell(1, "amount"))
+		        if rewards:GetCell(1, "currencyId") ~= "gold" then return false end
+		        if rewardAmount == nil or rewardAmount <= 0 then return false end
+		
+		        return true
+	end
+
+end

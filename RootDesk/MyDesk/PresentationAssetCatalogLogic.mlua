@@ -1,0 +1,114 @@
+@Logic
+script PresentationAssetCatalogLogic extends Logic
+
+	property table Entries = nil
+
+	property table MonsterEntries = nil
+
+	property table MonsterLocaleKeys = nil
+
+	property boolean IsReady = false
+
+	method void OnBeginPlay()
+		-- Loads the human-editable presentation asset catalog on both server and client.
+		self.IsReady = self:EnsureLoaded()
+		local side = self:IsServer() and "SERVER" or "CLIENT"
+		if self.IsReady then
+			log("DE-ASSET CATALOG_READY side=" .. side .. " count=" .. tostring(self:Count()) .. " source=M2PresentationAssetData")
+		else
+			log_error("DE-ASSET CATALOG_INVALID side=" .. side)
+		end
+	end
+
+	method boolean EnsureLoaded()
+		-- Builds a stable-key dictionary and rejects malformed or duplicate asset rows.
+		if self.IsReady and self.Entries ~= nil then return true end
+		local dataSet = _DataService:GetTable("M2PresentationAssetData")
+		if dataSet == nil then return false end
+		local entries = {}
+		for row = 1, dataSet:GetRowCount() do
+			local key = dataSet:GetCell(row, "assetKey")
+			local ruid = dataSet:GetCell(row, "ruid")
+			local resourceType = dataSet:GetCell(row, "resourceType")
+			if key == nil or key == "" or entries[key] ~= nil or not self:IsPlainRuid(ruid)
+				or resourceType == nil or resourceType == "" then return false end
+			entries[key] = {
+				assetKey = key,
+				category = dataSet:GetCell(row, "category"),
+				ownerId = dataSet:GetCell(row, "ownerId"),
+				slot = dataSet:GetCell(row, "slot"),
+				displayName = dataSet:GetCell(row, "displayName"),
+				resourceType = resourceType,
+				ruid = ruid,
+				rendererUsage = dataSet:GetCell(row, "rendererUsage"),
+				sourcePackId = dataSet:GetCell(row, "sourcePackId"),
+				replaceScope = dataSet:GetCell(row, "replaceScope")
+			}
+		end
+		self.Entries = entries
+		local monsterVisuals = _DataService:GetTable("M2MonsterVisualData")
+		if monsterVisuals == nil then return false end
+		local monsterEntries = {}
+		local monsterLocaleKeys = {}
+		for row = 1, monsterVisuals:GetRowCount() do
+			local monsterId = monsterVisuals:GetCell(row, "monsterId")
+			local entry = { stand = monsterVisuals:GetCell(row, "standRuid"), move = monsterVisuals:GetCell(row, "moveRuid"),
+				hit = monsterVisuals:GetCell(row, "hitRuid"), die = monsterVisuals:GetCell(row, "dieRuid") }
+			if monsterId == nil or monsterId == "" or monsterEntries[monsterId] ~= nil
+				or not self:IsPlainRuid(entry.stand) or not self:IsPlainRuid(entry.move)
+				or not self:IsPlainRuid(entry.hit) or not self:IsPlainRuid(entry.die) then return false end
+			monsterEntries[monsterId] = entry
+			local numberValue = tonumber(string.sub(monsterId, 5, 6)) or 0
+			monsterLocaleKeys[monsterId] = "monster." .. string.format("%02d", numberValue)
+		end
+		self.MonsterEntries = monsterEntries
+		self.MonsterLocaleKeys = monsterLocaleKeys
+		self.IsReady = true
+		return true
+	end
+
+	method table Get(string assetKey)
+		-- Returns one catalog entry by its human-readable stable key.
+		if not self:EnsureLoaded() then return nil end
+		return self.Entries[assetKey]
+	end
+
+	method string GetRuid(string assetKey)
+		-- Resolves one RUID and reports missing keys instead of silently rendering nothing.
+		local entry = self:Get(assetKey)
+		if entry == nil then log_error("DE-ASSET KEY_MISSING key=" .. assetKey) return "" end
+		return entry.ruid
+	end
+
+	method string FindRuid(string category, string ownerId, string slot)
+		-- Finds a visual by gameplay owner so new skills and projectiles need no presenter code branch.
+		if not self:EnsureLoaded() then return "" end
+		for _, entry in pairs(self.Entries) do
+			if entry.category == category and entry.ownerId == ownerId and entry.slot == slot then return entry.ruid end
+		end
+		return ""
+	end
+
+	method table GetMonsterVisual(string monsterId)
+		if not self:EnsureLoaded() then return nil end
+		return self.MonsterEntries[monsterId]
+	end
+
+	method string GetMonsterLocaleKey(string monsterId)
+		if not self:EnsureLoaded() then return "" end
+		return self.MonsterLocaleKeys[monsterId] or ""
+	end
+
+	method boolean IsPlainRuid(string value)
+		-- Validates the plain 32-character hexadecimal RUID contract.
+		return value ~= nil and string.len(value) == 32 and string.match(value, "^[0-9a-f]+$") ~= nil
+	end
+
+	method integer Count()
+		-- Counts loaded catalog entries for validation and maintenance logs.
+		local count = 0
+		for _, _ in pairs(self.Entries or {}) do count += 1 end
+		return count
+	end
+
+end

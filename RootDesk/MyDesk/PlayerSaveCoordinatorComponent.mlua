@@ -13,9 +13,9 @@ script PlayerSaveCoordinatorComponent extends Component
 
 	@ExecSpace("ServerOnly")
 	method table GetStorageKeys()
-		return { _M1FoundationCatalogLogic.PlayerCoreKey, _M1FoundationCatalogLogic.CharactersKey, _M1FoundationCatalogLogic.SquadsKey,
-			_M1FoundationCatalogLogic.ActiveRunKey, _M1FoundationCatalogLogic.ResourcesKey, _M1FoundationCatalogLogic.InventoryKey,
-			_M1FoundationCatalogLogic.PendingJobsKey, _M1FoundationCatalogLogic.RunHistoryKey }
+		return { _FoundationCatalogLogic.PlayerCoreKey, _FoundationCatalogLogic.CharactersKey, _FoundationCatalogLogic.SquadsKey,
+			_FoundationCatalogLogic.ActiveRunKey, _FoundationCatalogLogic.ResourcesKey, _FoundationCatalogLogic.InventoryKey,
+			_FoundationCatalogLogic.PendingJobsKey, _FoundationCatalogLogic.RunHistoryKey }
 	end
 
 	@ExecSpace("ServerOnly")
@@ -28,7 +28,7 @@ script PlayerSaveCoordinatorComponent extends Component
 	@ExecSpace("ServerOnly")
 	method void MarkDomainDirty(string key)
 		if self.DomainGenerations == nil then self:Initialize() end
-		if self.DomainGenerations[key] == nil then log_error("M2-PH3 DIRTY_KEY_UNKNOWN key=" .. tostring(key)) return end
+		if self.DomainGenerations[key] == nil then log_error("DE-PH3 DIRTY_KEY_UNKNOWN key=" .. tostring(key)) return end
 		self.DomainGenerations[key] += 1 self.DataGeneration += 1
 	end
 
@@ -76,35 +76,35 @@ script PlayerSaveCoordinatorComponent extends Component
 	@ExecSpace("ServerOnly")
 	method boolean SaveAtomicAndWait(string reason)
 		if not self:IsDirty() then return true end
-		local keys = self:GetStorageKeys() local values = _M2PersistenceDomainRegistryLogic:CollectPayloads(self.Entity)
+		local keys = self:GetStorageKeys() local values = _PersistenceDomainRegistryLogic:CollectPayloads(self.Entity)
 		local savedGenerations = self:SnapshotGenerations(keys) local report = self:BuildByteReport(values, keys)
-		log("M2-PH3 ATOMIC_SAVE_ATTEMPT reason=" .. reason .. " bytes=" .. tostring(report.totalBytes) .. " byKey=" .. report.byKey)
+		log("DE-PH3 ATOMIC_SAVE_ATTEMPT reason=" .. reason .. " bytes=" .. tostring(report.totalBytes) .. " byKey=" .. report.byKey)
 		local storage = _DataStorageService:GetUserDataStorage(self.Entity.PlayerComponent.ProfileCode)
 		local code, successKeys = storage:TransactSetAndWait(values) self:AcknowledgeSaved(successKeys, savedGenerations)
-		if code ~= 0 or not self:ContainsEveryKey(successKeys, keys) then log_error("M2-PH3 ATOMIC_SAVE_FAILED reason=" .. reason .. " code=" .. tostring(code)) return false end
-		log("M2-PH3 ATOMIC_SAVE_OK reason=" .. reason .. " keys=" .. tostring(#keys) .. " dirtyAfter=" .. tostring(self:IsDirty())) return true
+		if code ~= 0 or not self:ContainsEveryKey(successKeys, keys) then log_error("DE-PH3 ATOMIC_SAVE_FAILED reason=" .. reason .. " code=" .. tostring(code)) return false end
+		log("DE-PH3 ATOMIC_SAVE_OK reason=" .. reason .. " keys=" .. tostring(#keys) .. " dirtyAfter=" .. tostring(self:IsDirty())) return true
 	end
 
 	@ExecSpace("ServerOnly")
 	method boolean SaveDirtyAndWait(string reason)
 		local keys = self:GetDirtyKeys() if #keys == 0 then return true end
-		local allValues = _M2PersistenceDomainRegistryLogic:CollectPayloads(self.Entity) local values = {} for _, key in ipairs(keys) do values[key] = allValues[key] end
+		local allValues = _PersistenceDomainRegistryLogic:CollectPayloads(self.Entity) local values = {} for _, key in ipairs(keys) do values[key] = allValues[key] end
 		local savedGenerations = self:SnapshotGenerations(keys) local storage = _DataStorageService:GetUserDataStorage(self.Entity.PlayerComponent.ProfileCode)
 		local code, successKeys = storage:BatchSetAndWait(values) self:AcknowledgeSaved(successKeys, savedGenerations)
-		if code ~= 0 or not self:ContainsEveryKey(successKeys, keys) then log_error("M2-PH3 BATCH_SAVE_FAILED reason=" .. reason .. " code=" .. tostring(code)) return false end
-		log("M2-PH3 BATCH_SAVE_OK reason=" .. reason .. " keys=" .. tostring(#keys)) return true
+		if code ~= 0 or not self:ContainsEveryKey(successKeys, keys) then log_error("DE-PH3 BATCH_SAVE_FAILED reason=" .. reason .. " code=" .. tostring(code)) return false end
+		log("DE-PH3 BATCH_SAVE_OK reason=" .. reason .. " keys=" .. tostring(#keys)) return true
 	end
 
 	@ExecSpace("ServerOnly")
 	method void SaveDirtyAsync(string reason)
 		if self.AsyncSaveInFlight then return end local keys = self:GetDirtyKeys() if #keys == 0 then return end
-		local allValues = _M2PersistenceDomainRegistryLogic:CollectPayloads(self.Entity) local values = {} for _, key in ipairs(keys) do values[key] = allValues[key] end
+		local allValues = _PersistenceDomainRegistryLogic:CollectPayloads(self.Entity) local values = {} for _, key in ipairs(keys) do values[key] = allValues[key] end
 		local savedGenerations = self:SnapshotGenerations(keys) self.AsyncSaveInFlight = true
 		local storage = _DataStorageService:GetUserDataStorage(self.Entity.PlayerComponent.ProfileCode)
 		storage:BatchSetAsync(values, function(errorCode, successKeys)
 			self.AsyncSaveInFlight = false self:AcknowledgeSaved(successKeys, savedGenerations)
-			if errorCode ~= 0 then log_warning("M2-PH3 ASYNC_SAVE_FAILED reason=" .. reason .. " code=" .. tostring(errorCode))
-			else log("M2-PH3 ASYNC_SAVE_OK reason=" .. reason .. " keys=" .. tostring(#keys) .. " dirtyAfter=" .. tostring(self:IsDirty())) end
+			if errorCode ~= 0 then log_warning("DE-PH3 ASYNC_SAVE_FAILED reason=" .. reason .. " code=" .. tostring(errorCode))
+			else log("DE-PH3 ASYNC_SAVE_OK reason=" .. reason .. " keys=" .. tostring(#keys) .. " dirtyAfter=" .. tostring(self:IsDirty())) end
 		end)
 	end
 

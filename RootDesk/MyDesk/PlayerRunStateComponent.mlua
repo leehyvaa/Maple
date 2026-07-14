@@ -15,8 +15,37 @@ script PlayerRunStateComponent extends Component
 	end
 
 	@ExecSpace("ServerOnly")
+	method any CopyJsonSafe(any value)
+		-- Persist only JSON primitives, pure arrays, and string-keyed objects.
+		-- Empty optional branches are restored by their readers with `or {}`.
+		local valueType = type(value)
+		if valueType == "string" or valueType == "number" or valueType == "boolean" then return value end
+		if valueType ~= "table" then return nil end
+		local result = {}
+		local count = 0
+		local hasNumericKey = false
+		for key, _ in pairs(value) do
+			if type(key) == "number" then hasNumericKey = true break end
+		end
+		if hasNumericKey then
+			for index = 1, #value do
+				local safeChild = self:CopyJsonSafe(value[index])
+				if safeChild ~= nil then table.insert(result, safeChild) count += 1 end
+			end
+			if count == 0 then return nil end
+			return result
+		end
+		for key, child in pairs(value) do
+			local safeChild = type(key) == "string" and self:CopyJsonSafe(child) or nil
+			if safeChild ~= nil then result[key] = safeChild count += 1 end
+		end
+		if count == 0 then return nil end
+		return result
+	end
+
+	@ExecSpace("ServerOnly")
 	method string EncodeData(table data, string source)
-		return _HttpService:JSONEncode(data)
+		return _HttpService:JSONEncode(self:CopyJsonSafe(data))
 	end
 
 	@ExecSpace("ServerOnly")
@@ -27,7 +56,7 @@ script PlayerRunStateComponent extends Component
 		        if data.lastActionId == clientActionId then return self:Success(data.run, data.version, false) end
 		        if data.state ~= "NONE" and data.state ~= "CLAIMED" then return self:Failure("STATE_INVALID", data.version) end
 		
-		        local dungeon = _M2DungeonCatalogLogic:GetDungeon(dungeonId)
+		        local dungeon = _DungeonCatalogLogic:GetDungeon(dungeonId)
 		        if dungeon == nil or not dungeon.enabled then return self:Failure("DUNGEON_INVALID", data.version) end
 		        local squadData = squadComponent:GetData()
 		        local activeSquad = nil
@@ -53,23 +82,23 @@ script PlayerRunStateComponent extends Component
 		        local nowUtcMs = DateTime.UtcNow.Elapsed
 		        local core = self.Entity:GetComponent("script.PlayerCoreDataComponent")
 		        local publicOwnerId = core ~= nil and core:GetOrCreatePublicOwnerId() or ""
-		        local ownedPublic = _M2AsyncSnapshotLogic:Publish({ publicOwnerId = publicOwnerId, squadName = activeSquad.squadId,
+		        local ownedPublic = _AsyncSnapshotLogic:Publish({ publicOwnerId = publicOwnerId, squadName = activeSquad.squadId,
 		            combatants = snapshots, power = selectedPower }, nowUtcMs,
-		            _M2MasterDataRepositoryLogic:GetInteger("SEASON_WEEK_MS"), nextVersion)
-		        local publishResult = _M2SharedEndgameStorageLogic:PublishSnapshot(ownedPublic)
-		        local partyCount = _M2ManualDungeonLogic:GetPartyCountForDungeon(dungeon)
-		        local publicQuery = _M2SharedEndgameStorageLogic:QuerySnapshots(nowUtcMs, ownedPublic.snapshotId, 20)
-		        local generatedRivals = _M2ManualDungeonLogic:BuildGeneratedRivalSnapshots(100000 + nextVersion, partyCount - 1)
-		        local matched = _M2AsyncSnapshotLogic:BuildPowerMatchedMatch(publicQuery.snapshots or {}, generatedRivals,
+		            _MasterDataRepositoryLogic:GetInteger("SEASON_WEEK_MS"), nextVersion)
+		        local publishResult = _SharedEndgameStorageLogic:PublishSnapshot(ownedPublic)
+		        local partyCount = _ManualExplorationLogic:GetPartyCountForDungeon(dungeon)
+		        local publicQuery = _SharedEndgameStorageLogic:QuerySnapshots(nowUtcMs, ownedPublic.snapshotId, 20)
+		        local generatedRivals = _ManualExplorationLogic:BuildGeneratedRivalSnapshots(100000 + nextVersion, partyCount - 1)
+		        local matched = _AsyncSnapshotLogic:BuildPowerMatchedMatch(publicQuery.snapshots or {}, generatedRivals,
 		            nowUtcMs, partyCount - 1, 4, selectedPower)
-		        log("M2-MANUAL MATCH_READY parties=" .. tostring(partyCount) .. " userRivals=" .. tostring(matched.userCount)
+		        log("DE-MANUAL MATCH_READY parties=" .. tostring(partyCount) .. " userRivals=" .. tostring(matched.userCount)
 		            .. " generatedRivals=" .. tostring(matched.npcCount) .. " publish=" .. tostring(publishResult.code)
 		            .. " query=" .. tostring(publicQuery.code) .. " lower=" .. tostring(matched.bandCounts.LOW)
 		            .. " similar=" .. tostring(matched.bandCounts.SIMILAR) .. " stronger=" .. tostring(matched.bandCounts.HIGH))
-		        local dungeonConvenience = _M2ConvenienceEntitlementLogic:GetDungeonModifiers(resources:GetData(), nowUtcMs, false)
+		        local dungeonConvenience = _SeasonPassEntitlementLogic:GetDungeonModifiers(resources:GetData(), nowUtcMs, false)
 		        for _, snapshot in ipairs(snapshots) do snapshot.dungeonConvenience = dungeonConvenience end
-		        local manualRun = _M2ManualDungeonLogic:CreateRunWithRivals(100000 + nextVersion, snapshots, matched.parties, partyCount)
-		        _M2ManualDungeonLogic:ConfigureDungeon(manualRun, dungeon.dungeonId, dungeon.themeId, dungeon.grade)
+		        local manualRun = _ManualExplorationLogic:CreateRunWithRivals(100000 + nextVersion, snapshots, matched.parties, partyCount)
+		        _ManualExplorationLogic:ConfigureDungeon(manualRun, dungeon.dungeonId, dungeon.themeId, dungeon.grade)
 		        if rewardMode == "STANDARD" then
 		            if resources == nil then return self:Failure("RESOURCE_COMPONENT_MISSING", data.version) end
 		            local charge = resources:ConsumeRewardCharge("manual-charge:" .. clientActionId, nowUtcMs)
@@ -81,7 +110,7 @@ script PlayerRunStateComponent extends Component
 		        end
 		        local run = {
 		            schemaVersion = 1,
-		            simRuleVersion = _M2HeadlessCombatLogic.SimRuleVersion,
+		            simRuleVersion = _HeadlessCombatLogic.SimRuleVersion,
 		            balanceVersion = "m2-combat-v1",
 		            runId = runId,
 		            ownerProfileCode = ownerProfileCode,
@@ -110,7 +139,8 @@ script PlayerRunStateComponent extends Component
 		        data.lastActionId = clientActionId
 		        data.run = run
 		        self.PayloadJson = self:EncodeData(data, "START_RUN")
-		        return self:Success(run, nextVersion, true)
+		        local persisted = self:GetData()
+		        return self:Success(persisted.run, nextVersion, true)
 	end
 
 	@ExecSpace("ServerOnly")
@@ -137,8 +167,8 @@ script PlayerRunStateComponent extends Component
 		
 		        local replay = nil
 		        if targetNodeId == "N02" then
-		            replay = _M2HeadlessCombatLogic:RunBattle(data.run.combatantSnapshots,
-		                _M2MasterDataRepositoryLogic:BuildDungeonCombatEncounter(data.run.dungeonId or "DUN_LOW_FOREST", "NORMAL", data.run.seed), data.run.seed)
+		            replay = _HeadlessCombatLogic:RunBattle(data.run.combatantSnapshots,
+		                _MasterDataRepositoryLogic:BuildDungeonCombatEncounter(data.run.dungeonId or "DUN_LOW_FOREST", "NORMAL", data.run.seed), data.run.seed)
 		            data.run.combat = {
 		                status = "COMPLETE",
 		                winner = replay.winner,
@@ -167,14 +197,19 @@ script PlayerRunStateComponent extends Component
 
 	@ExecSpace("ServerOnly")
 	method table BuildCurrentBattleSnapshots(table party, table fallbackSnapshots)
-		local snapshots = _M2AsyncSnapshotLogic:CopyValue(party.snapshots or fallbackSnapshots or {})
+		-- Carries continuous HP and consumes the party's one-battle ambush modifier into immutable copies.
+		local snapshots = _AsyncSnapshotLogic:CopyValue(party.snapshots or fallbackSnapshots or {})
 		party.memberHpBp = party.memberHpBp or { schemaVersion = 1 }
 		for _, snapshot in ipairs(snapshots) do
 			local characterId = snapshot.characterId or ""
 			local hpBp = party.memberHpBp[characterId]
 			if hpBp == nil then hpBp = math.floor((party.hpPercent or 100) * 100) end
 			snapshot.currentHpBp = math.max(0, math.min(10000, hpBp))
+			snapshot.modifiers = snapshot.modifiers or {}
+			snapshot.modifiers.firstStrikeDamageBp = (snapshot.modifiers.firstStrikeDamageBp or 0)
+				+ math.max(0, party.ambushBonusBp or 0)
 		end
+		party.ambushBonusBp = 0
 		return snapshots
 	end
 
@@ -210,13 +245,13 @@ script PlayerRunStateComponent extends Component
 		end
 		if data.run.manual == nil then return self:Failure("MANUAL_RUN_MISSING", data.version) end
 		
-		local applied = _M2ManualDungeonLogic:ApplyCommand(data.run.manual, data.run.manual.playerPartyId, command, argument)
+		local applied = _ManualExplorationLogic:ApplyCommand(data.run.manual, data.run.manual.playerPartyId, command, argument)
 		if not applied.ok then return self:Failure(applied.code, data.version) end
 		if applied.stopReason == "NONE" or applied.stopReason == "BOSS_SESSION_WAITING" then
-			applied = _M2ManualDungeonLogic:AdvanceUntilStop(data.run.manual, data.run.manual.playerPartyId, 500)
+			applied = _ManualExplorationLogic:AdvanceUntilStop(data.run.manual, data.run.manual.playerPartyId, 500)
 		end
 		local playerParty = data.run.manual.parties[data.run.manual.playerPartyId]
-		local currentNode = _M2DungeonCatalogLogic.NodesById[playerParty.nodeId]
+		local currentNode = _DungeonCatalogLogic.NodesById[playerParty.nodeId]
 		data.run.manual.currentNodeType = currentNode ~= nil and currentNode.nodeType or "UNKNOWN"
 		data.run.currentNodeId = playerParty.nodeId
 		local replay = nil
@@ -226,7 +261,7 @@ script PlayerRunStateComponent extends Component
 				and (playerParty.pendingNodeBattle.encounterKind or "") or ""
 			if pendingBattleKind == "HIDDEN_BOSS" then encounterKind = "HIDDEN_BOSS" end
 			if currentNode ~= nil and currentNode.encounterId ~= nil and currentNode.encounterId ~= "" then
-				local encounter = _M2DungeonCatalogLogic.EncountersById[currentNode.encounterId]
+				local encounter = _DungeonCatalogLogic.EncountersById[currentNode.encounterId]
 				if encounter ~= nil and encounter.mobTier ~= nil and encounter.mobTier ~= "" and encounter.mobTier ~= "NONE" then
 					if pendingBattleKind ~= "HIDDEN_BOSS" then encounterKind = encounter.mobTier end
 				end
@@ -234,11 +269,11 @@ script PlayerRunStateComponent extends Component
 			local battleSeed = data.run.seed + data.run.manual.turn
 			local combatEncounter = nil
 			if applied.stopReason == "RIVAL_REPLAY" and data.run.manual.pendingRivalBattle ~= nil then
-				combatEncounter = _M2ManualDungeonLogic:BuildRivalCombatEncounter(data.run.manual.pendingRivalBattle.defenderSnapshots)
+				combatEncounter = _ManualExplorationLogic:BuildRivalCombatEncounter(data.run.manual.pendingRivalBattle.defenderSnapshots)
 			else
 				local repositoryKind = encounterKind == "HIDDEN_BOSS" and "BOSS" or encounterKind
-				combatEncounter = _M2MasterDataRepositoryLogic:BuildDungeonCombatEncounter(data.run.dungeonId or "DUN_LOW_FOREST", repositoryKind, battleSeed)
-				if encounterKind == "HIDDEN_BOSS" then combatEncounter = _M2DungeonExplorationRulesLogic:ApplyHiddenBossTier(combatEncounter) end
+				combatEncounter = _MasterDataRepositoryLogic:BuildDungeonCombatEncounter(data.run.dungeonId or "DUN_LOW_FOREST", repositoryKind, battleSeed)
+				if encounterKind == "HIDDEN_BOSS" then combatEncounter = _DungeonExplorationRulesLogic:ApplyHiddenBossTier(combatEncounter) end
 				local mutation = data.run.manual.environment.weeklyMutation
 				if mutation ~= nil and mutation.monsterAttackIncreased == true then
 					for _, monster in ipairs(combatEncounter.monsters or {}) do
@@ -248,11 +283,11 @@ script PlayerRunStateComponent extends Component
 				end
 			end
 			local currentBattleSnapshots = self:BuildCurrentBattleSnapshots(playerParty, data.run.combatantSnapshots)
-			replay = _M2HeadlessCombatLogic:RunBattle(currentBattleSnapshots, combatEncounter, battleSeed)
+			replay = _HeadlessCombatLogic:RunBattle(currentBattleSnapshots, combatEncounter, battleSeed)
 			self:ApplyBattleResultToParty(playerParty, replay)
 			data.run.combat = { status = "COMPLETE", winner = replay.winner, endTick = replay.endTick, rngDrawIndex = replay.rngDrawIndex }
 			data.run.winner = replay.winner
-			_M2DungeonExplorationRulesLogic:ApplyThemeAction(playerParty, data.run.dungeonTheme or "", "COMBAT_END")
+			_DungeonExplorationRulesLogic:ApplyThemeAction(playerParty, data.run.dungeonTheme or "", "COMBAT_END")
 			if applied.stopReason == "RIVAL_REPLAY" and data.run.manual.pendingRivalBattle ~= nil then
 				local rivalParty = data.run.manual.parties[data.run.manual.pendingRivalBattle.defenderPartyId]
 				if replay.winner == "PARTY" then
@@ -268,7 +303,7 @@ script PlayerRunStateComponent extends Component
 						playerParty.injuryCause = playerParty.injuryCause or "RIVAL_DEFEAT"
 						applied.stopReason = "SETTLEMENT"
 						data.run.manual.stopReason = "SETTLEMENT"
-						log("M2-GDD10 RIVAL_DEFEAT_RETIRE party=" .. tostring(playerParty.partyId))
+						log("DE-GDD10 RIVAL_DEFEAT_RETIRE party=" .. tostring(playerParty.partyId))
 					end
 				end
 				data.run.manual.pendingRivalBattle = nil
@@ -280,7 +315,7 @@ script PlayerRunStateComponent extends Component
 				else
 					playerParty.lastBattleMonsterDefeated = 0
 				end
-				_M2ManualDungeonLogic:ResolveNodeBattle(data.run.manual, playerParty, replay.winner == "PARTY")
+				_ManualExplorationLogic:ResolveNodeBattle(data.run.manual, playerParty, replay.winner == "PARTY")
 				local mutation = data.run.manual.environment.weeklyMutation
 				if replay.winner == "PARTY" and mutation ~= nil and mutation.monsterRewardIncreased == true then
 					playerParty.lastBattleRewardBp = math.floor((playerParty.lastBattleRewardBp or 10000) * 120 / 100)
@@ -303,7 +338,7 @@ script PlayerRunStateComponent extends Component
 					playerParty.retainedRewardBp = 10000
 					applied.stopReason = "SETTLEMENT"
 					data.run.manual.stopReason = "SETTLEMENT"
-					log("M2-GDD10 BOSS_AUTO_EXIT party=" .. tostring(playerParty.partyId))
+					log("DE-GDD10 BOSS_AUTO_EXIT party=" .. tostring(playerParty.partyId))
 				end
 			end
 		end
@@ -318,7 +353,7 @@ script PlayerRunStateComponent extends Component
 			data.run.winner = successfulExit and "PARTY" or "MONSTER"
 			local grossReward = math.max(0, (settledParty.knowledge or 0) + (settledParty.resourceScore or 0))
 			data.run.rewardAmount = math.floor(grossReward * (settledParty.retainedRewardBp or 10000) / 10000)
-			data.run.resultReport = _M2DungeonResultReportLogic:Build(data.run.manual, "MANUAL")
+			data.run.resultReport = _DungeonResultReportLogic:Build(data.run.manual, "MANUAL")
 		end
 		
 		local nextVersion = data.version + 1
@@ -354,7 +389,7 @@ script PlayerRunStateComponent extends Component
 		if party.pendingActivity ~= nil and party.pendingActivity.kind == "FARMING" then return { "MINIGAME_COMPLETE" } end
 		if party.pendingActivity ~= nil and party.pendingActivity.kind == "EVENT" then return { "EVENT_CHOICE" } end
 		local options = { "SCOUT_NODE", "WAIT" }
-		for _, nodeId in ipairs(_M2DungeonCatalogLogic.Adjacency[party.nodeId] or {}) do table.insert(options, "MOVE:" .. nodeId) end
+		for _, nodeId in ipairs(_DungeonCatalogLogic.Adjacency[party.nodeId] or {}) do table.insert(options, "MOVE:" .. nodeId) end
 		return options
 	end
 
@@ -407,7 +442,7 @@ script PlayerRunStateComponent extends Component
 		        self.PayloadJson = self:EncodeData(data, "CLAIM_LEGACY")
 		        characterData:ClearRunLock(runId)
 		
-		        dbManager:MarkDomainsDirty({ _M1FoundationCatalogLogic.ActiveRunKey, _M1FoundationCatalogLogic.ResourcesKey, _M1FoundationCatalogLogic.CharactersKey })
+		        dbManager:MarkDomainsDirty({ _FoundationCatalogLogic.ActiveRunKey, _FoundationCatalogLogic.ResourcesKey, _FoundationCatalogLogic.CharactersKey })
 		        local saveOk = dbManager:SaveAllAndWait("CLAIM")
 		        local result = self:Success(data.run, nextVersion, true)
 		        result.gold = resources.gold
@@ -416,7 +451,7 @@ script PlayerRunStateComponent extends Component
 	end
 
 	@ExecSpace("ServerOnly")
-	method table ClaimM2(string ownerProfileCode, string runId, integer expectedVersion, string clientActionId, any resourceComponent, any dbManager, any characterData, any inventory, any runHistory)
+	method table ClaimRunResult(string ownerProfileCode, string runId, integer expectedVersion, string clientActionId, any resourceComponent, any dbManager, any characterData, any inventory, any runHistory)
 		-- Applies the resumable Phase 6 settlement and persists all eight keys together.
 		local data = self:GetData()
 		if data == nil then return self:Failure("LOAD_NOT_READY", 0) end
@@ -432,10 +467,10 @@ script PlayerRunStateComponent extends Component
 		if data.version ~= expectedVersion then return self:Failure("VERSION_CONFLICT", data.version) end
 		if data.state ~= "FINISHED_UNCLAIMED" then return self:Failure("STATE_INVALID", data.version) end
 		
-		local settlementResult = _M2SettlementLogic:ResumeAll(data.run, resourceComponent, inventory, characterData, runHistory)
+		local settlementResult = _SettlementLogic:ResumeAll(data.run, resourceComponent, inventory, characterData, runHistory)
 		if not settlementResult.ok then
 			self.PayloadJson = self:EncodeData(data, "SETTLEMENT_BLOCKED")
-			dbManager:MarkDomainsDirty({ _M1FoundationCatalogLogic.ActiveRunKey, _M1FoundationCatalogLogic.ResourcesKey, _M1FoundationCatalogLogic.InventoryKey, _M1FoundationCatalogLogic.CharactersKey, _M1FoundationCatalogLogic.RunHistoryKey })
+			dbManager:MarkDomainsDirty({ _FoundationCatalogLogic.ActiveRunKey, _FoundationCatalogLogic.ResourcesKey, _FoundationCatalogLogic.InventoryKey, _FoundationCatalogLogic.CharactersKey, _FoundationCatalogLogic.RunHistoryKey })
 			dbManager:SaveAllAndWait("SETTLEMENT_BLOCKED")
 			local blocked = self:Failure(settlementResult.code, data.version)
 			blocked.settlement = settlementResult.settlement
@@ -453,10 +488,10 @@ script PlayerRunStateComponent extends Component
 		characterData:ClearRunLock(runId)
 		local seasonPassXp = nil
 		if (data.run.rewardMode or "STANDARD") ~= "PRACTICE" then
-			seasonPassXp = _M2ConvenienceApplicationLogic:GrantSeasonXp(self.Entity, "manual:" .. runId, 100)
+			seasonPassXp = _SeasonPassApplicationLogic:GrantSeasonXp(self.Entity, "manual:" .. runId, 100)
 		end
 		
-		dbManager:MarkDomainsDirty({ _M1FoundationCatalogLogic.ActiveRunKey, _M1FoundationCatalogLogic.ResourcesKey, _M1FoundationCatalogLogic.InventoryKey, _M1FoundationCatalogLogic.CharactersKey, _M1FoundationCatalogLogic.RunHistoryKey })
+		dbManager:MarkDomainsDirty({ _FoundationCatalogLogic.ActiveRunKey, _FoundationCatalogLogic.ResourcesKey, _FoundationCatalogLogic.InventoryKey, _FoundationCatalogLogic.CharactersKey, _FoundationCatalogLogic.RunHistoryKey })
 		local saveOk = dbManager:SaveAllAndWait("SETTLEMENT_COMPLETE")
 		local result = self:Success(data.run, nextVersion, true)
 		result.gold = resourceComponent:GetData().gold

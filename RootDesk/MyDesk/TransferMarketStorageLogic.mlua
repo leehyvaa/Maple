@@ -1,0 +1,95 @@
+@Logic
+script TransferMarketStorageLogic extends Logic
+
+	property string StorageName = "DungeonExplorersTransferMarket"
+
+	property string StateKey = "market:v1"
+
+	property integer MaxCasRetries = 4
+
+	property any MakerState = nil
+
+	@ExecSpace("ServerOnly")
+	method void OnInitialize()
+		self.MakerState = _TransferMarketLogic:CreateState()
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean IsDurableRelease()
+		return Environment:IsPublishedPlay()
+	end
+
+	@ExecSpace("ServerOnly")
+	method table LoadDurableState()
+		local storage = _DataStorageService:GetGlobalDataStorage(self.StorageName)
+		local code, raw = storage:GetAndWait(self.StateKey)
+		if code == 0 and raw ~= nil and raw ~= "" then return { ok = true, state = _HttpService:JSONDecode(raw), raw = raw, storage = storage } end
+		local state = _TransferMarketLogic:CreateState()
+		local values = {} values[self.StateKey] = _HttpService:JSONEncode(state)
+		storage:TransactSetAndWait(values)
+		local readCode, readRaw = storage:GetAndWait(self.StateKey)
+		if readCode ~= 0 or readRaw == nil then return { ok = false, code = "MARKET_STORAGE_INIT_" .. tostring(readCode) } end
+		return { ok = true, state = _HttpService:JSONDecode(readRaw), raw = readRaw, storage = storage }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table Mutate(string action, table args)
+		local nowUtcMs = DateTime.UtcNow.Elapsed
+		if not self:IsDurableRelease() then
+			self.MakerState = _TransferMarketLogic:NormalizeState(self.MakerState)
+			local result = _TransferMarketLogic:ApplyAction(self.MakerState, action, args, nowUtcMs)
+			self.MakerState = result.state or self.MakerState
+			result.durable = false
+			return result
+		end
+		for attempt = 1, self.MaxCasRetries do
+			local loaded = self:LoadDurableState()
+			if not loaded.ok then return loaded end
+			local result = _TransferMarketLogic:ApplyAction(loaded.state, action, args, nowUtcMs)
+			if not result.ok and not result.mutated then result.durable = true return result end
+			if not result.mutated then result.durable = true return result end
+			local updateCode = loaded.storage:UpdateAndWait(self.StateKey, loaded.raw, _HttpService:JSONEncode(result.state))
+			if updateCode == 0 then result.durable = true result.attempts = attempt return result end
+			if updateCode ~= 2000000 then return { ok = false, code = "MARKET_STORAGE_UPDATE_" .. tostring(updateCode), durable = true } end
+		end
+		return { ok = false, code = "MARKET_CAS_RETRY_EXHAUSTED", retryable = true, durable = true }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table Query(string profileCode)
+		return self:Mutate("REFRESH", { profileCode = profileCode })
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ReserveRelease(string listingId, string sellerProfileCode, string sellerExpeditionName, table character, string operationId)
+		return self:Mutate("RESERVE_RELEASE", { listingId = listingId, sellerProfileCode = sellerProfileCode,
+			sellerExpeditionName = sellerExpeditionName, character = character, operationId = operationId })
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ActivateRelease(string listingId)
+		return self:Mutate("ACTIVATE_RELEASE", { listingId = listingId })
+	end
+
+	@ExecSpace("ServerOnly")
+	method table CancelRelease(string listingId)
+		return self:Mutate("CANCEL_RELEASE", { listingId = listingId })
+	end
+
+	@ExecSpace("ServerOnly")
+	method table PlaceBid(string listingId, string bidderProfileCode, string bidderExpeditionName, integer amount, integer expectedDebit, string operationId)
+		return self:Mutate("BID", { listingId = listingId, bidderProfileCode = bidderProfileCode,
+			bidderExpeditionName = bidderExpeditionName, amount = amount, expectedDebit = expectedDebit, operationId = operationId })
+	end
+
+	@ExecSpace("ServerOnly")
+	method table AckEntitlements(string profileCode, table ids)
+		return self:Mutate("ACK_ENTITLEMENTS", { profileCode = profileCode, ids = ids })
+	end
+
+	@ExecSpace("ServerOnly")
+	method table MarkMailRead(string profileCode, string mailId)
+		return self:Mutate("READ_MAIL", { profileCode = profileCode, mailId = mailId })
+	end
+
+end

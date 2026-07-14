@@ -1,12 +1,12 @@
 const { UIBuilder } = require("../../.agents/skills/msw-ui-system/scripts/msw_ui_builder.cjs");
 
 const files = [
-  "ui/M1GameUI.ui",
-  "ui/M2ManagementUI.ui",
-  "ui/M2ManualDungeonUI.ui",
-  "ui/M2AutoExplorationUI.ui",
-  "ui/M2LifecycleUI.ui",
-  "ui/M2ProductNavigationUI.ui",
+  "ui/ExpeditionPresentationUI.ui",
+  "ui/ExpeditionMaintenanceUI.ui",
+  "ui/ManualExplorationUI.ui",
+  "ui/AutoExplorationUI.ui",
+  "ui/FacilityManagementUI.ui",
+  "ui/HeadquartersUI.ui",
 ];
 
 for (const file of files) {

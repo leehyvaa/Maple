@@ -21,17 +21,17 @@
 | 작업 | 먼저 볼 파일 |
 |---|---|
 | 클라이언트→서버 요청 | `GameRequestBridgeComponent.mlua` |
-| 자동 탐험·생애주기 use case | `Application/M2JobApplicationLogic.mlua` |
-| 성장·스킬 선택 use case | `Application/M2GrowthApplicationLogic.mlua` |
-| Alliance·Season use case | `M2EndgameApplicationLogic.mlua` |
+| 자동 탐험·생애주기 use case | `Application/FacilityJobApplicationLogic.mlua` |
+| 성장·스킬 선택 use case | `Application/GrowthApplicationLogic.mlua` |
+| Alliance·Season use case | `EndgameApplicationLogic.mlua` |
 | 개인 저장 | `PlayerDBManagerComponent.mlua`, `PlayerSaveCoordinatorComponent.mlua` |
-| 저장 도메인 매핑 | `M2PersistenceDomainRegistryLogic.mlua` |
-| 정적 데이터 | `M2MasterDataRepositoryLogic.mlua`, `Data/M2/*.csv` |
-| 에셋 교체 | `Data/M2/M2PresentationAssetData.csv`, `Assets/M2PresentationAssetCatalogLogic.mlua` |
-| 화면 전환 | `M2UIScreenCoordinatorLogic.mlua`, `M2UIScreenStateLogic.mlua` |
-| M1 화면 View | `M1MVPUILogic.mlua` |
-| 리플레이 시간축 | `M1VisualReplayDirectorLogic.mlua` |
-| 서버 전투 | `M2HeadlessCombatLogic.mlua` |
+| 저장 도메인 매핑 | `PersistenceDomainRegistryLogic.mlua` |
+| 정적 데이터 | `MasterDataRepositoryLogic.mlua`, `Data/M2/*.csv` |
+| 에셋 교체 | `Data/M2/M2PresentationAssetData.csv`, `Assets/PresentationAssetCatalogLogic.mlua` |
+| 화면 전환 | `UIScreenCoordinatorLogic.mlua`, `UIScreenStateLogic.mlua` |
+| M1 화면 View | `ExpeditionPresentationUILogic.mlua` |
+| 리플레이 시간축 | `CombatReplayDirectorLogic.mlua` |
+| 서버 전투 | `HeadlessCombatLogic.mlua` |
 
 ## 파일 크기 기준
 

@@ -1,0 +1,331 @@
+@Logic
+script SkillChoiceUILogic extends Logic
+
+	property Entity ScreenRoot = "9801bfa6-02e6-4abe-9898-a8f3e52e5f6e"
+
+	property TextGUIRendererComponent TitleText = "f650c9c9-6091-40fe-84ef-c1bf0f526a7c"
+
+	property TextGUIRendererComponent GuideText = "5ae769b9-731c-4a61-bf80-1cd76f2d862c"
+
+	property ButtonComponent CloseButton = "258595a6-9dce-4318-a235-c29593d14c74"
+
+	property ButtonComponent GeneralButton = "2ef91dbc-b8ae-4891-bf59-bb2efe4177d6"
+
+	property ButtonComponent InheritedButton = "1cbdffaa-9d08-45fc-a8e4-df1ec5aae032"
+
+	property ButtonComponent RejectButton = "0c9c56ab-23f8-470f-b00a-9ff9c8a41c3d"
+
+	property ButtonComponent Slot1Button = "78d95bfb-9727-4f90-9448-8223dc12c4ac"
+
+	property ButtonComponent Slot2Button = "d4e31230-9983-4499-8e21-17a7f6294a72"
+
+	property ButtonComponent Slot3Button = "0efbbd1c-88da-4b09-ae8e-f1e328624d94"
+
+	property ButtonComponent Slot4Button = "2a4c4a3e-e180-44e6-9237-b895e4a0ae01"
+
+	property ButtonComponent Slot5Button = "f9ee7c5d-84b8-47b4-8aa5-9d93eb617862"
+
+	property TextGUIRendererComponent SelectedText = "d5300174-7c21-4f64-8d50-96a1785ec3e3"
+
+	property TextGUIRendererComponent StatusText = "6424cd19-3051-49d9-aed2-3732313ca695"
+
+	property any Handlers = nil
+
+	property string Mode = "SKILL"
+
+	property string CharacterId = ""
+
+	property string OfferId = ""
+
+	property string GeneralSkillId = ""
+
+	property table GeneralSkillIds = nil
+
+	property integer GeneralSkillIndex = 1
+
+	property string InheritedSkillId = ""
+
+	property string SelectedSkillId = ""
+
+	property table CharacterSkillSlots = nil
+
+	property integer UnlockedSlotCount = 5
+
+	property table RetirementCandidates = nil
+
+	property integer RetirementIndex = 1
+
+	property table RetirementRewardKinds = nil
+
+	property integer RetirementRewardIndex = 1
+
+	property string RetirementRewardKind = "INSTRUCTOR"
+
+	property integer SeenSequence = -1
+
+	@ExecSpace("ClientOnly")
+	method any GetBridge()
+		local player = _UserService.LocalPlayer
+		if not isvalid(player) then return nil end
+		return player:GetComponent("script.GameRequestBridgeComponent")
+	end
+
+	@ExecSpace("ClientOnly")
+	method table GetSlotButtons()
+		return { self.Slot1Button, self.Slot2Button, self.Slot3Button, self.Slot4Button, self.Slot5Button }
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnBeginPlay()
+		self.Handlers = {}
+		self.Handlers.close = self.CloseButton.Entity:ConnectEvent(ButtonClickEvent, self.Close)
+		self.Handlers.general = self.GeneralButton.Entity:ConnectEvent(ButtonClickEvent, self.OnGeneral)
+		self.Handlers.inherited = self.InheritedButton.Entity:ConnectEvent(ButtonClickEvent, self.OnInherited)
+		self.Handlers.reject = self.RejectButton.Entity:ConnectEvent(ButtonClickEvent, self.OnReject)
+		local buttons = self:GetSlotButtons()
+		for i, button in ipairs(buttons) do self.Handlers["slot" .. tostring(i)] = button.Entity:ConnectEvent(ButtonClickEvent, function() self:Submit("slot" .. tostring(i)) end) end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Open(table payload)
+		self.Mode = "SKILL"
+		self.CharacterId = payload.characterId or ""
+		self.OfferId = payload.offerId or ""
+		self.GeneralSkillIds = {}
+		local seen = {}
+		for _, skillId in ipairs(payload.generalSkillCandidates or {}) do
+			if skillId ~= "" and not seen[skillId] then table.insert(self.GeneralSkillIds, skillId) seen[skillId] = true end
+		end
+		for _, skillId in ipairs({ payload.generalSkillId or "", payload.generalSkillId2 or "" }) do
+			if skillId ~= "" and not seen[skillId] then table.insert(self.GeneralSkillIds, skillId) seen[skillId] = true end
+		end
+		self.GeneralSkillIndex = 1
+		self.GeneralSkillId = self.GeneralSkillIds[1] or ""
+		self.InheritedSkillId = payload.inheritedSkillId or ""
+		self.CharacterSkillSlots = payload.skillSlots or {}
+		self.UnlockedSlotCount = math.max(1, math.min(5, payload.unlockedSlotCount or 5))
+		self.SelectedSkillId = self.GeneralSkillId ~= "" and self.GeneralSkillId or self.InheritedSkillId
+		self.ScreenRoot.Enable = true
+		self:Render()
+		log("DE-UI SKILL_CHOICE_OPEN character=" .. self.CharacterId .. " offer=" .. self.OfferId .. " generalCandidates=" .. tostring(#self.GeneralSkillIds))
+	end
+
+	@ExecSpace("ClientOnly")
+	method integer SlotSkillIndex(string skillId)
+		if skillId == nil or string.sub(skillId, 1, 8) ~= "SK_SLOT_" then return 0 end
+		return tonumber(string.sub(skillId, 9)) or 0
+	end
+
+	@ExecSpace("ClientOnly")
+	method string DisplaySkillName(string skillId)
+		if skillId == nil or skillId == "" then return "후보 없음" end
+		local legacyNames = {
+			skill_guard = "철벽 수호",
+			skill_precise_shot = "정밀 사격",
+			skill_minor_heal = "응급 치유",
+			UNIQUE_CHAR_GUARDIAN = "철벽 수호",
+			UNIQUE_CHAR_SCOUT = "정밀 사격",
+			UNIQUE_CHAR_MAGE = "응급 치유"
+		}
+		if legacyNames[skillId] ~= nil then return legacyNames[skillId] end
+		-- The skill master-data catalog is server-only. Client presentation uses the stable slot
+		-- naming rule below so opening this popup never crosses ExecSpace.
+		local index = self:SlotSkillIndex(skillId)
+		if index > 0 then
+			local names = { "수호 전술", "회복 전술", "격려 전술", "강타 전술" }
+			local numberText = index < 10 and ("0" .. tostring(index)) or tostring(index)
+			return names[((index - 1) % 4) + 1] .. " " .. numberText
+		end
+		return "이름 미등록 스킬"
+	end
+
+	@ExecSpace("ClientOnly")
+	method void AddRetirementCandidate(string skillId, boolean allowed, string reason)
+		if skillId == nil or skillId == "" then return end
+		table.insert(self.RetirementCandidates, { skillId = skillId, allowed = allowed, reason = reason })
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OpenRetirement(table character)
+		self.Mode = "RETIREMENT"
+		self.CharacterId = character.characterId
+		self.CharacterSkillSlots = character.skillSlots or {}
+		self.UnlockedSlotCount = math.max(1, math.min(5, character.level or 10))
+		self.RetirementCandidates = {}
+		self:AddRetirementCandidate(character.uniqueSkillId or "", (character.uniqueSkillLevel or 1) >= 2, "고유 스킬 Lv2 이상 필요")
+		for i = 1, 5 do
+			local slot = "slot" .. tostring(i)
+			local skillId = character.skillSlots[slot] or ""
+			local index = self:SlotSkillIndex(skillId)
+			local metadata = character.skillSlotMetadata ~= nil and character.skillSlotMetadata[slot] or nil
+			local inheritedLevel = metadata ~= nil and metadata.source == "INHERITED" and (metadata.inheritedLevel or 0) or 0
+			local metadataGrade = metadata ~= nil and (metadata.grade or "") or ""
+			local allowed = inheritedLevel > 0 and inheritedLevel >= 2
+				or (inheritedLevel == 0 and ((index > 0 and index < 31) or (metadataGrade ~= "" and metadataGrade ~= "TOP")))
+			local reason = inheritedLevel == 1 and "전승 Lv1은 재전승 시 Lv0이 되어 선택 불가" or "최상급 슬롯 스킬은 전승 불가"
+			self:AddRetirementCandidate(skillId, allowed, reason)
+		end
+		self.RetirementIndex = 1
+		self.RetirementRewardKinds = { "INSTRUCTOR", "FACILITY", "CURRENCY", "RECORD" }
+		self.RetirementRewardIndex = 1
+		self.RetirementRewardKind = "INSTRUCTOR"
+		self.SelectedSkillId = ""
+		for i, candidate in ipairs(self.RetirementCandidates) do if candidate.allowed then self.RetirementIndex = i self.SelectedSkillId = candidate.skillId break end end
+		self.ScreenRoot.Enable = true
+		self:Render()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnGeneral()
+		if self.Mode ~= "SKILL" then self:CycleRetirement(-1) return end
+		if self.GeneralSkillIds == nil or #self.GeneralSkillIds == 0 then return end
+		if self.SelectedSkillId == self.GeneralSkillId and #self.GeneralSkillIds > 1 then
+			self.GeneralSkillIndex += 1
+			if self.GeneralSkillIndex > #self.GeneralSkillIds then self.GeneralSkillIndex = 1 end
+			self.GeneralSkillId = self.GeneralSkillIds[self.GeneralSkillIndex]
+		end
+		self:SelectCandidate(self.GeneralSkillId)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnInherited()
+		if self.Mode == "SKILL" then self:SelectCandidate(self.InheritedSkillId) else self:CycleRetirement(1) end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SelectCandidate(string skillId)
+		if skillId == nil or skillId == "" then return end
+		self.SelectedSkillId = skillId
+		self:Render()
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean AreUnlockedSlotsFull()
+		for index = 1, self.UnlockedSlotCount do
+			if (self.CharacterSkillSlots["slot" .. tostring(index)] or "") == "" then return false end
+		end
+		return true
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnReject()
+		if self.Mode == "RETIREMENT" then self:CycleRetirementReward() return end
+		if self.Mode ~= "SKILL" or self.SelectedSkillId == "" then return end
+		if not self:AreUnlockedSlotsFull() then self.StatusText.Text = "빈 스킬 슬롯이 있어 새 스킬을 거부할 수 없습니다." return end
+		local bridge = self:GetBridge()
+		if bridge == nil then return end
+		self.StatusText.Text = "선택한 새 스킬을 파편으로 전환하는 중..."
+		bridge:RequestRejectSkillChoice(self.CharacterId, self.OfferId, self.SelectedSkillId, "skill-reject-" .. _UtilLogic:NewGuid())
+	end
+
+	@ExecSpace("ClientOnly")
+	method string RetirementRewardLabel(string rewardKind)
+		local labels = { INSTRUCTOR = "교관 전환", FACILITY = "시설 기여", CURRENCY = "재화 보상", RECORD = "기록 보상" }
+		return labels[rewardKind] or "교관 전환"
+	end
+
+	@ExecSpace("ClientOnly")
+	method void CycleRetirementReward()
+		if self.RetirementRewardKinds == nil then return end
+		self.RetirementRewardIndex += 1
+		if self.RetirementRewardIndex > #self.RetirementRewardKinds then self.RetirementRewardIndex = 1 end
+		self.RetirementRewardKind = self.RetirementRewardKinds[self.RetirementRewardIndex]
+		self.StatusText.Text = "은퇴 결과: " .. self:RetirementRewardLabel(self.RetirementRewardKind)
+		self:Render()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void CycleRetirement(integer direction)
+		if self.RetirementCandidates == nil or #self.RetirementCandidates == 0 then return end
+		self.RetirementIndex += direction
+		if self.RetirementIndex < 1 then self.RetirementIndex = #self.RetirementCandidates end
+		if self.RetirementIndex > #self.RetirementCandidates then self.RetirementIndex = 1 end
+		local candidate = self.RetirementCandidates[self.RetirementIndex]
+		self.SelectedSkillId = candidate.allowed and candidate.skillId or ""
+		self.StatusText.Text = candidate.allowed and "전승 가능한 스킬입니다." or ("선택 불가: " .. candidate.reason)
+		self:Render()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Render()
+		local slots = self:GetSlotButtons()
+		if self.Mode == "SKILL" then
+			self.TitleText.Text = "레벨업 스킬 선택"
+			self.GuideText.Text = "새 스킬을 선택한 뒤 교체할 슬롯을 고르세요. 일반 후보 버튼을 다시 누르면 두 후보를 전환합니다.\n슬롯이 모두 찬 경우에만 새 스킬을 거부해 등급별 파편으로 바꿀 수 있습니다."
+			self.GeneralButton.Entity.Enable = self.GeneralSkillId ~= ""
+			self.InheritedButton.Entity.Enable = self.InheritedSkillId ~= ""
+			self.RejectButton.Entity.Enable = self.SelectedSkillId ~= "" and self:AreUnlockedSlotsFull()
+			local generalCount = self.GeneralSkillIds ~= nil and #self.GeneralSkillIds or 0
+			self.GeneralButton.Entity.TextGUIRendererComponent.Text = self.GeneralSkillId ~= "" and ("일반 " .. tostring(self.GeneralSkillIndex) .. "/" .. tostring(generalCount) .. " · " .. self:DisplaySkillName(self.GeneralSkillId)) or "일반 후보 없음"
+			self.InheritedButton.Entity.TextGUIRendererComponent.Text = self.InheritedSkillId ~= "" and ("전승 · " .. self:DisplaySkillName(self.InheritedSkillId)) or "전승 후보 없음"
+			self.RejectButton.Entity.TextGUIRendererComponent.Text = self:AreUnlockedSlotsFull() and "새 스킬 거부 · 파편화" or "빈 슬롯이 있으면 거부 불가"
+			for i, button in ipairs(slots) do button.Entity.Enable = i <= self.UnlockedSlotCount button.Entity.TextGUIRendererComponent.Text = i <= self.UnlockedSlotCount and ("슬롯 " .. tostring(i) .. " 교체") or ("슬롯 " .. tostring(i) .. " 잠김") end
+			self.SelectedText.Text = self.SelectedSkillId ~= "" and ("선택: " .. self:DisplaySkillName(self.SelectedSkillId)) or "후보를 선택하세요."
+		else
+			self.TitleText.Text = "은퇴 · 결과 선택"
+			self.GuideText.Text = "교관 전환은 전승 원본 스킬이 필요합니다. 시설 기여·재화·기록 보상은 스킬 없이 확정할 수 있습니다.\n가운데 결과 버튼을 눌러 원하는 은퇴 결과를 변경하세요."
+			self.GeneralButton.Entity.Enable = #self.RetirementCandidates > 1
+			self.InheritedButton.Entity.Enable = #self.RetirementCandidates > 1
+			self.RejectButton.Entity.Enable = true
+			self.GeneralButton.Entity.TextGUIRendererComponent.Text = "이전 후보"
+			self.InheritedButton.Entity.TextGUIRendererComponent.Text = "다음 후보"
+			self.RejectButton.Entity.TextGUIRendererComponent.Text = "은퇴 결과 · " .. self:RetirementRewardLabel(self.RetirementRewardKind) .. "\n눌러 변경"
+			slots[1].Entity.Enable = self.RetirementRewardKind ~= "INSTRUCTOR" or self.SelectedSkillId ~= ""
+			slots[1].Entity.TextGUIRendererComponent.Text = self:RetirementRewardLabel(self.RetirementRewardKind) .. "으로 은퇴 확정"
+			for i = 2, 5 do slots[i].Entity.Enable = false end
+			local candidate = self.RetirementCandidates[self.RetirementIndex]
+			self.SelectedText.Text = candidate ~= nil and ((candidate.allowed and "전승 원본: " or "[선택 불가] ") .. self:DisplaySkillName(candidate.skillId)) or "보유 스킬이 없습니다."
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Submit(string slot)
+		if self.Mode ~= "RETIREMENT" and self.SelectedSkillId == "" then self.StatusText.Text = "먼저 허용된 스킬을 선택하세요." return end
+		if self.Mode == "RETIREMENT" and self.RetirementRewardKind == "INSTRUCTOR" and self.SelectedSkillId == "" then
+			self.StatusText.Text = "교관 전환에는 전승할 스킬이 필요합니다." return
+		end
+		local bridge = self:GetBridge()
+		if bridge == nil then return end
+		if self.Mode == "RETIREMENT" then
+			if slot ~= "slot1" then return end
+			self.StatusText.Text = "서버에서 은퇴 조건을 검증하는 중..."
+			bridge:RequestStartRetirementWithReward(self.CharacterId, self.SelectedSkillId,
+				self.RetirementRewardKind, "retire-" .. _UtilLogic:NewGuid())
+		else
+			self.StatusText.Text = "서버에서 스킬 교체를 확정하는 중..."
+			bridge:RequestResolveSkillChoice(self.CharacterId, self.OfferId, self.SelectedSkillId, slot, true, "skill-choice-" .. _UtilLogic:NewGuid())
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnUpdate(number delta)
+		if not self.ScreenRoot.Enable then return end
+		local bridge = self:GetBridge()
+		if bridge == nil or bridge.ResultSequence == self.SeenSequence then return end
+		self.SeenSequence = bridge.ResultSequence
+		local operation = bridge.LastOperation
+		if operation ~= "ResolveSkillChoice" and operation ~= "RejectSkillChoice" and operation ~= "StartRetirement" then return end
+		if not bridge.LastResultOk then self.StatusText.Text = "요청 실패: " .. bridge.LastResultCode return end
+		self.ScreenRoot.Enable = false
+		_UIScreenStateLogic:Navigate("RETURN_SKILL_PARENT", self.Mode)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Close()
+		self.ScreenRoot.Enable = false
+		_UIScreenStateLogic:Navigate("RETURN_SKILL_PARENT", self.Mode)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnEndPlay()
+		if self.Handlers == nil then return end
+		self.CloseButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.close)
+		self.GeneralButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.general)
+		self.InheritedButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.inherited)
+		self.RejectButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.reject)
+		local buttons = self:GetSlotButtons()
+		for i, button in ipairs(buttons) do button.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers["slot" .. tostring(i)]) end
+		self.Handlers = nil
+	end
+
+end

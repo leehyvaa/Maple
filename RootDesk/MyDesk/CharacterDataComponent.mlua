@@ -28,12 +28,12 @@ script CharacterDataComponent extends Component
 		local uniqueSkillBackfills = 0
 		for _, character in ipairs(data.characters) do
 			local missingUniqueSkill = character.uniqueSkillId == nil or character.uniqueSkillId == ""
-			if _M2CharacterDomainLogic:BackfillCharacter(character) then changed = true end
+			if _CharacterDomainLogic:BackfillCharacter(character) then changed = true end
 			if missingUniqueSkill and character.uniqueSkillId ~= nil and character.uniqueSkillId ~= "" then uniqueSkillBackfills += 1 end
 		end
 		if changed then data.dataVersion = (data.dataVersion or 1) + 1 end
 		self.PayloadJson = _HttpService:JSONEncode(data)
-		if uniqueSkillBackfills > 0 then log("M2-GROWTH CHARACTER_BACKFILL uniqueSkills=" .. tostring(uniqueSkillBackfills)
+		if uniqueSkillBackfills > 0 then log("DE-GROWTH CHARACTER_BACKFILL uniqueSkills=" .. tostring(uniqueSkillBackfills)
 			.. " schema=" .. tostring(data.schemaVersion) .. " version=" .. tostring(data.dataVersion)) end
 		return { ok = true, changed = changed, uniqueSkillBackfills = uniqueSkillBackfills }
 	end
@@ -63,7 +63,7 @@ script CharacterDataComponent extends Component
 	method table BuildMarketSnapshot(string characterId)
 		local character = self:FindCharacter(characterId)
 		if character == nil then return nil end
-		return _M2TransferMarketLogic:SanitizeCharacter(character)
+		return _TransferMarketLogic:SanitizeCharacter(character)
 	end
 
 	@ExecSpace("ServerOnly")
@@ -99,10 +99,10 @@ script CharacterDataComponent extends Component
 		if data == nil then return { ok = false, code = "LOAD_NOT_READY", mutated = false } end
 		local existing = self:FindMarketCharacterByAssetId(listingId)
 		if existing ~= nil then return { ok = true, code = "OK", mutated = false, duplicate = true, characterId = existing.characterId } end
-		local capacity = _M2CharacterMetaLogic:ValidateRosterCapacity(self, 1)
+		local capacity = _CharacterMetaLogic:ValidateRosterCapacity(self, 1)
 		if not capacity.ok then return { ok = false, code = capacity.code, mutated = false,
 			current = capacity.current or 0, capacity = capacity.capacity or 0 } end
-		local character = _M2TransferMarketLogic:SanitizeCharacter(marketCharacter)
+		local character = _TransferMarketLogic:SanitizeCharacter(marketCharacter)
 		local compact, replacedCharacters = string.gsub(listingId, "[^%w]", "")
 		if string.len(compact) > 18 then compact = string.sub(compact, string.len(compact) - 17) end
 		character.originCharacterId = marketCharacter.characterId or ""
@@ -120,7 +120,7 @@ script CharacterDataComponent extends Component
 	method table GetEligibility(string characterId, any pendingJobs)
 		local character = self:FindCharacter(characterId)
 		local hasActiveJob = pendingJobs ~= nil and pendingJobs:HasActiveJobForCharacter(characterId)
-		return _M2CharacterDomainLogic:GetExpeditionEligibility(character, hasActiveJob)
+		return _CharacterDomainLogic:GetExpeditionEligibility(character, hasActiveJob)
 	end
 
 	@ExecSpace("ServerOnly")
@@ -227,11 +227,12 @@ script CharacterDataComponent extends Component
 
 	@ExecSpace("ServerOnly")
 	method table BuildCombatantSnapshot(string characterId, any inventory)
+		-- Builds practical combat values and the separately specified matching-power heuristic.
 		local character = self:FindCharacter(characterId)
 		if character == nil then return nil end
-		character = _M2CharacterDomainLogic:NormalizeCharacter(character)
+		character = _CharacterDomainLogic:NormalizeCharacter(character)
 		local bonus = inventory:GetEquippedStatBonuses(characterId)
-		local stats = _M2PersonalityPolicyLogic:ClampPracticalStats({
+		local stats = _PersonalityPolicyLogic:ClampPracticalStats({
 			str = character.stats.str + bonus.str,
 			agi = character.stats.agi + bonus.agi,
 			int = character.stats.int + bonus.int,
@@ -239,17 +240,34 @@ script CharacterDataComponent extends Component
 			sense = character.stats.sense + bonus.sense,
 			luck = character.stats.luck + bonus.luck
 		})
-		local rawPower = stats.str + stats.agi + stats.int + stats.vit + stats.sense + stats.luck
-		local injuryPowerBp = _M2CharacterDomainLogic:GetInjuryPenaltyBp(character)
-		local power = math.floor(rawPower * injuryPowerBp / 10000)
-		local unlockedSlots = _M2CharacterDomainLogic:GetUnlockedSkillSlotCount(character.level)
+		local injuryPowerBp = _CharacterDomainLogic:GetInjuryPenaltyBp(character)
+		local unlockedSlots = _CharacterDomainLogic:GetUnlockedSkillSlotCount(character.level)
 		local skillSlots = { slot1 = "", slot2 = "", slot3 = "", slot4 = "", slot5 = "" }
 		local generalSkillIds = {}
+		local slotSkillScore = 0
+		local slotScores = { LOW = 40, MID = 80, HIGH = 150, TOP = 260 }
+		local inheritedScores = { 40, 80, 150 }
 		for index = 1, 5 do
 			local key = "slot" .. tostring(index)
 			skillSlots[key] = index <= unlockedSlots and (character.skillSlots ~= nil and character.skillSlots[key] or "") or ""
-			if skillSlots[key] ~= "" then table.insert(generalSkillIds, skillSlots[key]) end
+			if skillSlots[key] ~= "" then
+				table.insert(generalSkillIds, skillSlots[key])
+				local metadata = character.skillSlotMetadata ~= nil and character.skillSlotMetadata[key] or nil
+				local inheritedLevel = metadata ~= nil and math.max(0, math.min(3, metadata.inheritedLevel or 0)) or 0
+				if inheritedLevel > 0 then slotSkillScore += inheritedScores[inheritedLevel]
+				else
+					local definition = _SkillCatalogLogic:GetSkill(skillSlots[key])
+					slotSkillScore += definition ~= nil and (slotScores[definition.grade] or 0) or 0
+				end
+			end
 		end
+		local engraving = inventory:GetEquippedEngravingStats(characterId)
+		local matchingStatSum = character.stats.str + character.stats.agi + character.stats.int
+			+ character.stats.vit + character.stats.sense + character.stats.luck
+			+ engraving.str + engraving.agi + engraving.int + engraving.vit + engraving.sense + engraving.luck
+		local uniqueScores = { 60, 120, 150, 220 }
+		local uniqueSkillScore = uniqueScores[math.max(1, math.min(4, character.uniqueSkillLevel or 1))]
+		local matchingInjuryBp = character.injury ~= nil and character.injury.severity == "HEAVY" and 0 or injuryPowerBp
 		local snapshot = {
 			schemaVersion = 1,
 			characterId = character.characterId,
@@ -257,8 +275,8 @@ script CharacterDataComponent extends Component
 			level = character.level,
 			promotion = character.promotion,
 			stats = stats,
-			power = power,
-			uninjuredPower = rawPower,
+			power = 0,
+			uninjuredPower = 0,
 			injurySeverity = character.injury.severity,
 			injuryPowerBp = injuryPowerBp,
 			equipmentVersion = character.equipmentVersion,
@@ -274,23 +292,32 @@ script CharacterDataComponent extends Component
 		}
 		snapshot = inventory:ProjectCombatSnapshot(characterId, snapshot)
 		local equipment = snapshot.equipmentBonuses or {}
+		local equipmentPowerScore = equipment.powerScore or 0
+		local uninjuredMatchingPower = matchingStatSum * 10 + slotSkillScore + uniqueSkillScore + equipmentPowerScore
+		snapshot.uninjuredPower = uninjuredMatchingPower
+		snapshot.power = math.floor((uninjuredMatchingPower * matchingInjuryBp + 5000) / 10000)
+		snapshot.matchingPowerBreakdown = { schemaVersion = 1, statSum = matchingStatSum,
+			statScore = matchingStatSum * 10, slotSkillScore = slotSkillScore,
+			uniqueSkillScore = uniqueSkillScore, equipmentScore = equipmentPowerScore,
+			injuryBp = matchingInjuryBp }
+		snapshot.injuryResistBp = equipment.injuryResistBp or 0
 		-- Injury affects current combat output and max HP, but never rewrites base stats or equipment.
-		local uninjured = { level = character.level, stats = stats, power = rawPower }
+		local uninjured = { level = character.level, stats = stats, power = uninjuredMatchingPower }
 		snapshot.maxHp = math.max(1, math.floor((_CombatFormulaLogic:ComputeMaxHp(uninjured) + (equipment.maxHp or 0)) * injuryPowerBp / 10000))
 		snapshot.attack = math.max(1, math.floor((_CombatFormulaLogic:ComputeAttack(uninjured) + (equipment.attack or 0)) * injuryPowerBp / 10000))
 		snapshot.magic = math.max(1, math.floor((_CombatFormulaLogic:ComputeMagic(uninjured) + (equipment.magic or 0)) * injuryPowerBp / 10000))
 		local hpBeforePassives = snapshot.maxHp
-		local personalityDefinition = _M2PersonalityPolicyLogic:GetDefinition(character.personalityTag or "")
-		snapshot = _M2CombatSkillData:ApplyEquippedPassives(snapshot, generalSkillIds,
+		local personalityDefinition = _PersonalityPolicyLogic:GetDefinition(character.personalityTag or "")
+		snapshot = _CombatSkillCatalogLogic:ApplyEquippedPassives(snapshot, generalSkillIds,
 			character.uniqueSkillId or "", character.uniqueSkillLevel or 1, personalityDefinition.luckySkillEffectBp or 0)
-		snapshot.stats = _M2PersonalityPolicyLogic:ClampPracticalStats(snapshot.stats)
+		snapshot.stats = _PersonalityPolicyLogic:ClampPracticalStats(snapshot.stats)
 		local maxHpRateBp = math.floor((snapshot.maxHp or hpBeforePassives) * 10000 / math.max(1, hpBeforePassives))
-		local effective = { level = character.level, stats = snapshot.stats, power = rawPower }
+		local effective = { level = character.level, stats = snapshot.stats, power = uninjuredMatchingPower }
 		snapshot.maxHp = math.max(1, math.floor((_CombatFormulaLogic:ComputeMaxHp(effective) + (equipment.maxHp or 0))
 			* injuryPowerBp / 10000 * maxHpRateBp / 10000))
 		snapshot.attack = math.max(1, math.floor((_CombatFormulaLogic:ComputeAttack(effective) + (equipment.attack or 0)) * injuryPowerBp / 10000))
 		snapshot.magic = math.max(1, math.floor((_CombatFormulaLogic:ComputeMagic(effective) + (equipment.magic or 0)) * injuryPowerBp / 10000))
-		return _M2PersonalityPolicyLogic:ApplyToCombatSnapshot(character, snapshot)
+		return _PersonalityPolicyLogic:ApplyToCombatSnapshot(character, snapshot)
 	end
 
 end

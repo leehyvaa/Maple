@@ -1,267 +1,180 @@
-# 부록 17. MSW 런타임 구현 계약
+# 부록 17. 런타임 탐험·전투·검증 계약
 
-> **MSW 기술 구현 최우선 계약:** [18_Technical_Design_Document.md](18_Technical_Design_Document.md)
->
-> 충돌 시 부록 18의 MSW/mLua 계약을 우선한다. 이 문서는 정식 다중 던전 Run ownership, headless combat, Client replay와 저장 경계를 구체화한다.
+> 기술 구현 최우선 계약: [부록 18](18_Technical_Design_Document.md)
+> 이 문서는 현재 런타임 경계를 정의한다. 문서 변경만으로 runtime PASS를 주장하지 않는다.
 
-> 계약 버전: MSW_RUNTIME_DUNGEON_2
-> 물리 presentation: map01, TileMapMode=0 MapleTile
-> 전투 판정: ServerOnly headless 20 Hz
-> 동시 수동 Run: ProfileCode당 ActiveRun 하나. 사용자 선택 `dungeonId`와 3인 snapshot을 Run에 고정한다.
-> 자동 Run: `PendingJobs.AUTO`에 `dungeonId`, 등급, 테마, 완료 UTC, 지침, 출전 snapshot을 저장하고 완료 버튼 시 전체 시뮬레이션한다.
-> 제품 진입: `OPEN_DUNGEON_EXPEDITION → RequestSetSquad → RequestStartRun(dungeonId)` 또는 `RequestStartAutoExploration(dungeonId, directive)`
-> 3노드 `RequestChooseNode` 경로는 구버전 저장 호환과 회귀 fixture에만 남기며 신규 UI에서 호출하지 않는다.
+## 1. 실행 topology
 
----
+- `map01`은 `TileMapMode = 0` MapleTile presentation 공간이다.
+- 월드 동적 Entity에는 해당 맵 규칙에 맞는 Body를 사용한다.
+- 노드 그래프, 소대 AI와 전투 결과는 ServerOnly 논리 상태다.
+- 공유 map-root는 사용자별 Run, RNG, 보상과 NPC HP를 소유하지 않는다.
+- 사용자별 권위 상태는 Player Entity cache와 UserDataStorage(ProfileCode)에 둔다.
+- Room이나 SharedMemory는 영구 저장 원본이 아니다.
 
-## 1. 구현 우선순위
+## 2. 소유권과 동시 탐험
 
-| 순위 | 권위 | 역할 |
-|---:|---|---|
-| 1 | 부록 18 TDD | 전체 MSW 기술 계약 |
-| 2 | UserDataSet 파일 쌍 | 정적 규칙·밸런스·노드 정의 |
-| 3 | UserDataStorage(ProfileCode)의 ActiveRun | 사용자별 내구 Run 상태 |
-| 4 | ServerOnly mLua cache·simulation | 현재 세션 권위 상태와 판정 |
-| 5 | Player Bridge mLua RPC | 검증된 명령과 Client 표시 전달 |
+```text
+owner = PlayerComponent.ProfileCode
+manualRun = ActiveRun 한 개
+autoRuns = PendingJobs에서 squadId별 한 개
+```
 
-- 다른 기획 문서는 규칙 의도와 post-M1 참고자료다.
-- 런타임은 Markdown을 파싱하지 않는다.
-- 정적 데이터는 .userdataset + .csv 행으로 읽고 모든 셀을 명시적으로 변환한다.
-- 사용자별 진행은 Global storage나 공유 map entity에 두지 않는다.
+- Client는 ProfileCode를 요청 인수로 보내지 않는다.
+- Bridge는 senderUserId와 PlayerComponent.UserId를 대조한다.
+- 수동 Run은 계정당 하나만 활성화한다.
+- 자동 탐험은 소대별로 독립 저장한다.
+- 대원이 수동 Run 또는 자동 Job에 잠겨 있으면 다른 충돌 출전을 막는다.
+- 진행 중인 소대를 열면 저장된 정지점 또는 자동 상태에서 이어간다.
+- 자동 취소는 보상·완료 history 없이 출전 전 상태로 복구한다.
 
-## 2. 실행 topology
+## 3. Run 시작과 경쟁 roster
 
-### 2.1 map01과 Static Room
+Run 시작 시 다음을 고정한다.
 
-- map01은 TileMapMode=0 MapleTile, RigidbodyComponent + FootholdComponent 계열의 공유 presentation 공간이다.
-- map01은 IsInstanceMap=false인 Static Map이다.
-- 공유 map-root Component가 사용자별 runId, runVersion, RNG, NPC HP, 보상, 정산 상태를 소유해서는 안 된다.
-- map-root는 배경, spawn anchor, 공용 연출, map-scoped cleanup만 담당할 수 있다.
-- 같은 Static Room의 두 사용자가 동시에 플레이해도 서로의 ActiveRun cache를 보거나 덮어쓰지 않는다.
+- dungeonId, 등급, 테마와 graph version
+- 플레이어 3인 소대 snapshot
+- 총 탐험 소대 수와 외곽 시작점
+- 공개 가능한 사용자 소대 snapshot
+- 부족분을 채우는 생성 소대 snapshot
+- 던전의 몬스터·사건·보상 rule version
 
-### 2.2 Player와 Run ownership
+| 그래프 | 총 소대 |
+|---:|---:|
+| 13노드 | 4 |
+| 18노드 | 6 |
+| 21노드 | 8 |
 
-M1 Run 소유권은 다음 두 값의 조합이다.
+Run 시작 뒤 다른 사용자 저장소를 행동마다 다시 조회하지 않는다. 모든 소대는 서로 다른 외곽 시작점에서 시작하고 중앙 보스 노드를 향해 독립적으로 이동한다.
 
-~~~text
-ownerProfileCode = PlayerComponent.ProfileCode
-runId = 서버가 만든 GUID
-~~~
+## 4. 수동 진행
 
-- Client는 ProfileCode를 명령 인수로 보내거나 바꾸지 않는다.
-- GameRequestBridgeComponent는 senderUserId가 PlayerComponent.UserId와 같은지 확인한다.
-- ActiveRun.ownerProfileCode와 현재 Player의 ProfileCode가 같은지 확인한다.
-- 서버 cache key는 내부적으로 profileCode + runId 조합을 사용할 수 있으나 내구 저장 key는 ActiveRun 하나다.
-- M1은 ProfileCode당 진행 중 Run 하나만 허용한다.
-- post-M1에서 다중 동시 Run이 승인될 때에만 per-run key와 index migration을 별도 설계한다.
+유효한 사용자 명령 하나는 다음 정지점 중 하나까지 진행한다.
 
-### 2.3 Instance Room
+1. 다음 노드 또는 행동 선택
+2. 전투 replay
+3. 자원·상자·함정 미니게임
+4. 사건 또는 다른 소대 조우 선택
+5. 정산 또는 실패
+6. 전략 처리 상한
 
-- M1에서는 Instance Room을 사용하지 않는다.
-- post-M1에서 격리 전투나 협동 연출이 필요할 때 presentation 용도로만 허용한다.
-- room key는 runId에서 파생할 수 있다.
-- Room, RoomSharedMemory, WorldInstanceSharedMemory는 내구 Run 원본이 아니다.
-- Room이 사라져도 ActiveRun을 UserDataStorage에서 복구할 수 있어야 한다.
+- 입력이 없으면 수동 Run은 다음 선택을 자동 확정하지 않는다.
+- 노드 이동 가능 여부는 현재 node, edge 상태, 보급과 version으로 검증한다.
+- Client marker 애니메이션 완료는 권위 이동 조건이 아니다.
+- 도착 상태를 먼저 확정하고 Client가 간선 이동과 도착 연출을 재생한다.
 
-## 3. NPC-only 계약
+## 5. 자동 탐험
 
-- M1 소대원 세 명은 서버 simulation record로 관리하는 NPC다.
-- 몬스터와 추가 AI 소대도 NPC다.
-- Player avatar는 명령 주체와 관찰자이며 전투 unit이 아니다.
-- 다른 User Entity를 아군, 적, 소유자, target으로 사용하지 않는다.
-- M1에는 다른 사용자 조우, PvP, 협동 전투, shared loot이 없다.
-- formationSlot과 entityId는 NPC snapshot 내부의 결정적 ID다.
+- 파견 시 소대, dungeon, 지침, 완료 UTC와 경쟁 roster를 snapshot으로 고정한다.
+- 화면을 닫거나 다른 메뉴로 이동해도 Job은 유지된다.
+- 완료 시 같은 수동 탐험 core를 사용해 전체 노드 진행을 계산한다.
+- 결과 수령은 정산과 RunHistory 반영을 한 번만 수행한다.
+- 취소는 시작 전 상태로 되돌리고 출전 lock을 해제한다.
+- 기존 자동 저장은 소대별 Job 구조로 migration한다.
 
-## 4. ActiveRun 내구 상태
+## 6. 노드 활동
 
-UserDataStorage(ProfileCode)의 stable key ActiveRun payload는 최소 다음 값을 가진다.
+### 6.1 몬스터 전투
 
-~~~text
-schemaVersion
-simRuleVersion
-runId
-ownerProfileCode
-runVersion
-status
-mapId
-currentNodeId
-squadSnapshot
-runSnapshot
-combatSummary
-settlement
-recentClientActionIds
-updatedAtUtcMs
-~~~
+- 해당 등급·테마 풀에서 최소 3종 중 허용 몬스터를 선택한다.
+- encounter는 여러 몬스터를 구성할 수 있다.
+- 일반, 엘리트, 보스의 능력치·보상 규칙을 구분한다.
 
-- 첫 로그인은 NotFound를 정상 신규 상태로 처리한다.
-- 로그인 때 PlayerDBManager가 다른 사용자 데이터와 함께 한 번 BatchGet한다.
-- load가 모두 성공한 뒤 IsLoadSuccess gate를 연다.
-- setter는 dirty flag와 SaveGeneration을 올린다.
-- 평시 300초 flush는 BatchSetAsync를 사용한다.
-- UserLeaveEvent의 마지막 저장은 BatchSetAndWait를 사용한다.
-- successKeys와 per-save generation이 모두 일치할 때만 dirty를 해제한다.
-- DataStorage errorCode와 PartialFailure를 무시하지 않는다.
-- ActiveRun payload는 작은 단위로 유지하며 정적 UserDataSet 전체를 복사하지 않는다.
-- DataStorage는 전투 step, OnUpdate, 짧은 timer에서 호출하지 않는다.
+### 6.2 자원과 함정
 
-## 5. Player Bridge 명령 계약
+- FARMING 노드 진입 뒤 Client가 자원 맵 이동과 채집 모션을 재생한다.
+- 함정은 자원 이동 중 서버 판정으로 발생한다.
+- 감각 성공은 해체 연출 후 채집을 계속한다.
+- 감각 실패는 쇠창살 또는 화살 회피 입력을 요구한다.
+- 미니게임 점수는 서버가 허용 범위와 현재 activity token을 검증해 결과로 변환한다.
 
-대표 명령:
+### 6.3 사건과 조우
 
-~~~text
-RequestChooseNode(
-  runId,
-  targetNodeId,
-  expectedVersion,
-  clientActionId
-)
-~~~
+- 사건 ID, 선택지와 결과는 Run snapshot의 rule version으로 처리한다.
+- 다른 소대 조우는 경쟁·협력·후퇴 중 현재 상태가 허용하는 선택만 받는다.
+- 상대의 공개 정보 단계보다 많은 스킬·장비·식별자를 노출하지 않는다.
 
-이 method는 Player Entity의 GameRequestBridgeComponent에 두고 ExecSpace Server를 사용한다.
+## 7. Headless 전투
 
-서버 검증 순서:
+| 항목 | 계약 |
+|---|---|
+| 실행 공간 | ServerOnly |
+| logical rate | 20 Hz |
+| fixed step | 0.05초 |
+| 전투원 | 플레이어 3인 snapshot과 encounter 몬스터 다수 |
+| 결과 | 승패, 최종 HP, compact replay cue, reward fact |
 
-1. senderUserId가 대상 Player의 UserId와 같은지 확인한다.
-2. Player data load gate를 확인한다.
-3. ActiveRun.runId와 요청 runId를 확인한다.
-4. ownerProfileCode와 Player ProfileCode를 확인한다.
-5. recentClientActionIds에서 중복을 확인한다.
-6. expectedVersion과 runVersion을 확인한다.
-7. 현재 state에서 targetNodeId 이동이 가능한지 검증한다.
-8. ServerOnly 상태를 진행한다.
-9. runVersion과 SaveGeneration을 증가시킨다.
-10. 소유 사용자에게 Client result를 보낸다.
+- 같은 snapshot, command sequence, rule version과 PRNG state는 같은 결과를 내야 한다.
+- 전역 `math.randomseed`에 의존하지 않는다.
+- target·effect tie-break는 안정적인 integer와 entityId 순서를 사용한다.
+- native physics, Client FPS, sprite frame은 판정에 관여하지 않는다.
+- 한 전투의 step 수와 replay cue 크기에 상한을 둔다.
 
-중복 clientActionId는 상태를 재적용하지 않고 기존 result 의미를 반환한다. stale version은 현재 snapshot을 다시 보내며 Client가 선택을 다시 만든다.
+한 step의 기본 순서:
 
-공통 Client result:
-
-~~~text
-ReceiveM1Result(
-  operation,
-  ok,
-  code,
-  messageKey,
-  payloadJson,
-  currentVersion
-)
-~~~
-
-서버는 messageKey를 보내고 ClientOnly LocalizationService가 번역한다.
-
-## 6. M1 던전 진행
-
-M1 고정 경로:
-
-~~~text
-N01 START
-  → MOVE N02
-  → N02 MONSTER headless combat
-      ├─ DEFEAT → Result
-      └─ VICTORY → MOVE N03
-                    → N03 EXIT → Claim → Result
-~~~
-
-유효한 명령 하나를 받으면 서버는 다음 중 처음 발생하는 지점까지 진행한다.
-
-1. 사용자에게 다음 행동권이 돌아온다.
-2. Client replay 또는 명시적 선택을 보여 줘야 한다.
-3. 성공·실패·취소로 Run이 종료된다.
-4. 전략 처리 상한 500 tick에 도달한다.
-
-- 입력이 없으면 수동 Run은 진행하지 않는다.
-- Client animation 진행도는 권위 상태가 아니다.
-- 재접속하면 ActiveRun의 마지막 확정 runVersion과 pending state를 반환한다.
-
-## 7. Headless combat
-
-### 7.1 고정 전장
-
-| 항목 | 값 |
-|---|---:|
-| logical battlefield | 18.0 unit |
-| fixed rate | 20 Hz |
-| fixed step | 0.05 sec |
-| normal timeout | 90 sec |
-| NPC squad size | 3 |
-
-초기 x:
-
-| slot | ally | enemy |
-|---:|---:|---:|
-| 1 | 3.2 | 14.8 |
-| 2 | 2.0 | 16.0 |
-| 3 | 0.8 | 17.2 |
-
-- 전투는 ServerOnly table·Struct 상태를 제한 loop로 계산한다.
-- native MapleTile physics, Foothold, ladder, y 좌표, Client frame rate는 판정에 관여하지 않는다.
-- airborne은 논리 tag이며 실제 점프가 아니다.
-- 좌표는 0.0~18.0으로 제한한다.
-- 같은 편 NPC끼리는 통과할 수 있다.
-
-### 7.2 결정성
-
-- 같은 RunSnapshot, command sequence, simRuleVersion, seed는 같은 결과를 내야 한다.
-- 전투 전용 custom PRNG state를 사용하고 math.randomseed 전역 상태를 공유하지 않는다.
-- 비교와 tie-break는 안정적인 integer/fixed-point 값과 entityId 순서를 사용한다.
-- 결정성 보장은 같은 simRuleVersion의 pure simulation 범위에 한정한다.
-- native physics와 VFX frame을 replay checksum에 넣지 않는다.
-
-### 7.3 한 step 처리 순서
-
-1. 이전 step의 예약 사망·이탈을 확정한다.
-2. 상태 지속시간과 cooldown을 감소시킨다.
-3. 행동 가능한 NPC가 target과 action을 결정한다.
-4. 논리 x 이동을 적용한다.
-5. 완료된 공격·skill을 effect queue에 넣는다.
-6. logical projectile을 이동하고 도달 효과를 queue에 넣는다.
-7. shield, damage, heal, status를 안정 순서로 계산한다.
-8. 같은 step 효과를 합산하고 HP를 clamp한다.
-9. 사망을 확정하고 미발사 action을 취소한다.
-10. 승패·timeout을 검사하고 replay cue를 기록한다.
-
-같은 step 시작 때 생존한 target은 그 step의 damage와 유효 heal을 함께 정산한다. effect 순서는 resolveTick, sourceEntityId, actionSequence, effectIndex 오름차순이다.
-
-### 7.4 target과 timeout
-
-- 기본 target은 생존한 FRONTMOST_ENEMY다.
-- 동점은 거리, formationSlot, entityId 순으로 푼다.
-- skill의 selector가 있으면 SELF, NEAREST, BACKMOST, LOWEST_HP_RATE, ALL, RADIUS 같은 명시 enum만 사용한다.
-- resolve 때 target이 무효면 retargetOnResolve가 true인 경우에만 한 번 재탐색한다.
-- 아군 전멸, 적 전멸, 90초 도달 중 먼저 발생한 조건으로 끝낸다.
-- 같은 step 양측 전멸은 M1 PvE 사용자 패배다.
+1. 예약 사망·이탈 확정
+2. 상태 지속시간·cooldown 감소
+3. target과 action 선택
+4. 논리 이동
+5. 공격·스킬 effect queue
+6. projectile 도달 처리
+7. shield·damage·heal·status 안정 정렬
+8. HP clamp와 사망 확정
+9. 승패·timeout 검사
+10. compact replay cue 기록
 
 ## 8. Client replay
 
-- 서버가 combat을 끝까지 확정한 뒤 summary와 순서가 고정된 compact replayCues를 보낸다.
-- ReplayDirectorLogic은 ClientOnly다.
-- pause, speed, skip은 cue 재생 시간만 바꾼다.
-- Client가 damage, target, RNG, reward를 다시 계산하지 않는다.
-- replay가 유실되거나 version이 맞지 않으면 authoritative summary와 ActiveRun snapshot을 다시 요청한다.
-- map01 sprite, animation, SFX, hit effect는 presentation이며 결과 권위가 아니다.
+- 서버가 전투를 확정한 뒤 순서가 고정된 cue를 보낸다.
+- Client는 avatar와 몬스터 이동, 공격, 피해, 회복과 사망을 재생한다.
+- 속도 변경은 재생 시간만 바꾼다.
+- `원정 지도로 돌아가기`는 표시 화면만 바꾸며 판정 결과를 취소하지 않는다.
+- Client가 피해, target, RNG와 보상을 다시 계산하지 않는다.
+- sprite 색상, 그림자, SortingLayer와 몬스터 다수 배치를 실제 스크린샷으로 검증한다.
 
-## 9. 보안·성능
+## 9. 저장과 복구
 
-- PlayerEntityAuthorityCheck를 true로 설정한다.
-- 모든 mutation은 sender, ownership, version, idempotency, legality를 검사한다.
-- seed, ProfileCode, 전체 save payload를 Client나 log에 노출하지 않는다.
-- 한 command의 simulation step 상한과 replay cue 크기 상한을 둔다.
-- DataSet은 시작 전에 캐시하고 combat loop에서 다시 조회하지 않는다.
-- Static map-root와 UI entity는 사용자별 authoritative state를 갖지 않는다.
+- PlayerDBManager가 로그인 때 stable key를 일괄 로드한다.
+- load와 migration이 모두 성공한 뒤 요청 gate를 연다.
+- setter는 dirty와 SaveGeneration을 증가시킨다.
+- checkpoint와 autosave는 변경 key만 저장한다.
+- UserLeaveEvent에서는 완료를 기다리는 마지막 저장을 수행한다.
+- success key와 저장 당시 generation이 모두 일치할 때만 dirty를 해제한다.
+- DataStorage를 전투 step, OnUpdate와 짧은 animation timer에서 호출하지 않는다.
+- 재접속 시 수동 정지점, 소대별 자동 Job, 정산 대기 상태를 복구한다.
 
-## 10. M1 승인 기준
+## 10. 보안·성능
 
-- ProfileCode당 ActiveRun 하나만 생성된다.
-- ActiveRun 내부 runId가 서버 생성 값이며 Client가 바꿀 수 없다.
-- N01 → N02 combat → N03가 ServerOnly로 진행된다.
-- headless step이 20 Hz, 0.05초 순서를 따른다.
-- 같은 snapshot과 seed의 결과·summary가 같다.
-- Client replay pause·speed·skip이 결과를 바꾸지 않는다.
-- 중복 clientActionId가 상태를 두 번 진행시키지 않는다.
-- stale expectedVersion이 snapshot 복구로 이어진다.
-- 재접속 뒤 ActiveRun이 복구된다.
-- 같은 Static Map의 두 사용자가 서로 다른 ActiveRun을 유지한다.
-- map-root, UI entity, Room memory에 사용자별 Run 권위 상태가 없다.
-- DataStorage 호출이 combat loop와 OnUpdate에 없다.
+- 모든 mutation은 sender, 소유권, version, action ID와 현재 상태를 검사한다.
+- ProfileCode, seed, 전체 저장 payload, 다른 사용자의 원본 snapshot을 Client나 로그에 노출하지 않는다.
+- DataSet은 Run 시작 전에 cache하고 simulation loop에서 다시 읽지 않는다.
+- 사용자별 state를 UI Entity, 공유 map-root 또는 process 전역 mutable table에 두지 않는다.
 
-문서 변경만으로 runtime PASS를 주장하지 않는다. 구현 시 refresh, build log, play, positive runtime log, stop 순으로 검증한다.
+## 11. 검증 루프
+
+구현 변경은 다음 순서로 검증한다.
+
+```text
+maker_stop
+→ maker_refresh_workspace
+→ build logs
+→ maker_play
+→ 실제 입력과 화면 왕복
+→ runtime logs
+→ screenshot
+→ 발견 문제 수정 후 반복
+→ maker_stop
+```
+
+필수 확인:
+
+- 최초 운영실과 3소대 현황
+- 편성 저장과 탐험 중 대원 표시
+- 수동 1개 제한과 소대별 자동 탐험
+- 4·6·8소대 시작점과 지도 이동
+- 다수 몬스터 전투와 지도 복귀
+- 채광·자물쇠·쇠창살·화살 미니게임 입력
+- 자동 취소와 정산 멱등성
+- 재접속 복구와 build/runtime error 부재
+
+검증이 끝나면 Maker를 Edit mode로 종료한다.

@@ -1,0 +1,404 @@
+@Logic
+script AutoExplorationUILogic extends Logic
+
+	property Entity ScreenRoot = "01ec5b3c-0f15-427b-8224-9897b4ddae38"
+
+	property Entity DispatchPanel = "0cda6a9b-c58c-48c9-ae13-b00d09b308ab"
+
+	property Entity WaitingPanel = "b946322d-7bf7-4713-85c4-5a9c125d6759"
+
+	property Entity CompletePanel = "fed2f0bf-6b70-4306-a710-53f0ad0c9b8a"
+
+	property Entity ReplayPanel = "645b201d-55e8-4ab8-a17a-3f53acab61d9"
+
+	property ButtonComponent OpenButton = "495ad904-e2d9-4b4d-93b1-ed5bb64bf57f"
+
+	property ButtonComponent CloseButton = "ebe271f4-8935-4400-87d8-1c752d9e6afe"
+
+	property ButtonComponent SafeButton = "d4c5b5c1-f4bb-409e-a0a4-896e8d3a9484"
+
+	property ButtonComponent FastButton = "3ea896c6-f895-4566-b715-aaac9f201912"
+
+	property ButtonComponent TreasureButton = "08c958df-b9a6-44cc-94cd-a178732a96e0"
+
+	property ButtonComponent BossButton = "d958ff31-216c-4b6d-afc7-7ba5bda8c5b5"
+
+	property ButtonComponent DispatchButton = "14505fb2-c513-4a57-9e9a-a06f801938a5"
+
+	property ButtonComponent RefreshButton = "7a90d51f-422d-4adf-9384-9f91160c39fa"
+
+	property ButtonComponent ClaimButton = "a054c6a1-a635-4860-9b02-9b129a3796f9"
+
+	property ButtonComponent CancelButton = "5680bb79-7308-4579-b7ab-8fdf34065efa"
+
+	property ButtonComponent ReturnButton = "0b13b304-daa5-4338-8947-ced1b0ff6f4e"
+
+	property ButtonComponent ReplayNextButton = "adc35717-9012-42d2-958a-a7d114ef5fe0"
+
+	property ButtonComponent ReplaySkipButton = "8b30b03b-9dc0-41c9-a5d3-2f3b2ba5caf6"
+
+	property ButtonComponent ReplaySpeed1Button = "1b1f9fe8-567f-42e1-97ff-857cb21aec92"
+
+	property ButtonComponent ReplaySpeed2Button = "a998e7dc-09cb-4deb-b6fb-56d027dac8ed"
+
+	property ButtonComponent ReplaySpeed4Button = "b032ff65-f5cb-479c-957d-ab6009851f1c"
+
+	property TextGUIRendererComponent DirectiveText = "0c2ed9d5-fc4b-4f28-a1ea-4a0d5f8ac059"
+
+	property TextGUIRendererComponent WaitingText = "2b4e92d1-e2f7-4d33-8801-7b61a6c0d640"
+
+	property TextGUIRendererComponent CompleteText = "8a251310-3887-4dfd-a374-ba3072d7bb59"
+
+	property TextGUIRendererComponent ReplayText = "dc162306-467b-4790-81f7-3e4bfb9ed258"
+
+	property string SelectedDirective = "SAFE"
+
+	property any Job = nil
+
+	property any Handlers = nil
+
+	property integer SeenSequence = 0
+
+	property integer TimerId = 0
+
+	property string SelectedDungeonId = "DUN_LOW_FOREST"
+
+	property string SelectedDungeonName = "초록 이끼 숲"
+
+	property string SelectedSquadId = "squad-m1-default"
+
+	property any ReplayTrace = nil
+
+	property integer ReplayIndex = 0
+
+	property number ReplayElapsed = 0
+
+	property boolean ReplayActive = false
+
+	property integer ReplaySpeed = 1
+
+	@ExecSpace("ClientOnly")
+	method void OnBeginPlay()
+		self.Handlers = {}
+		self.Handlers.open = self.OpenButton.Entity:ConnectEvent(ButtonClickEvent, function() self:Open("") end)
+		self.Handlers.close = self.CloseButton.Entity:ConnectEvent(ButtonClickEvent, self.Close)
+		self.Handlers.safe = self.SafeButton.Entity:ConnectEvent(ButtonClickEvent, function() self:SelectDirective("SAFE") end)
+		self.Handlers.fast = self.FastButton.Entity:ConnectEvent(ButtonClickEvent, function() self:SelectDirective("FAST") end)
+		self.Handlers.treasure = self.TreasureButton.Entity:ConnectEvent(ButtonClickEvent, function() self:SelectDirective("TREASURE") end)
+		self.Handlers.boss = self.BossButton.Entity:ConnectEvent(ButtonClickEvent, function() self:SelectDirective("BOSS") end)
+		self.Handlers.dispatch = self.DispatchButton.Entity:ConnectEvent(ButtonClickEvent, self.Dispatch)
+		self.Handlers.refresh = self.RefreshButton.Entity:ConnectEvent(ButtonClickEvent, self.Refresh)
+		self.Handlers.claim = self.ClaimButton.Entity:ConnectEvent(ButtonClickEvent, self.Claim)
+		self.Handlers.cancel = self.CancelButton.Entity:ConnectEvent(ButtonClickEvent, self.Cancel)
+		self.Handlers.returnToSquad = self.ReturnButton.Entity:ConnectEvent(ButtonClickEvent, self.ReturnToSquad)
+		self.Handlers.replayNext = self.ReplayNextButton.Entity:ConnectEvent(ButtonClickEvent, self.ReplayNext)
+		self.Handlers.replaySkip = self.ReplaySkipButton.Entity:ConnectEvent(ButtonClickEvent, self.ReplaySkip)
+		self.Handlers.replaySpeed1 = self.ReplaySpeed1Button.Entity:ConnectEvent(ButtonClickEvent, function() self:SetReplaySpeed(1) end)
+		self.Handlers.replaySpeed2 = self.ReplaySpeed2Button.Entity:ConnectEvent(ButtonClickEvent, function() self:SetReplaySpeed(2) end)
+		self.Handlers.replaySpeed4 = self.ReplaySpeed4Button.Entity:ConnectEvent(ButtonClickEvent, function() self:SetReplaySpeed(4) end)
+		self.TimerId = _TimerService:SetTimerRepeat(self.Poll, 0.1, 0)
+		if self.TimerId == 0 then log_error("DE-AUTO POLL_TIMER_FAILED") end
+	end
+
+	@ExecSpace("ClientOnly")
+	method any GetBridge()
+		local player = _UserService.LocalPlayer
+		if player == nil then return nil end
+		return player:GetComponent("script.GameRequestBridgeComponent")
+	end
+
+	@ExecSpace("ClientOnly")
+	method string DirectiveLabel(string directive)
+		local names = { SAFE = "안전 우선", FAST = "신속 돌파", TREASURE = "보물 탐색", BOSS = "보스 공략" }
+		return names[directive] or "기본 지침"
+	end
+
+	@ExecSpace("ClientOnly")
+	method string ResultLabel(string status)
+		local names = { COMPLETE = "정산 완료", BLOCKED = "정산 보류" }
+		return names[status] or "결과 확인 중"
+	end
+
+	@ExecSpace("ClientOnly")
+	method string ReplayCommandLabel(string command)
+		local names = { AUTO_START = "자동 탐험 시작", AI_DECISION = "경로 선택",
+			AUTO_MINIGAME = "미니게임 판정", AUTO_EVENT = "사건 조사", AUTO_MONSTER_BATTLE = "몬스터 전투",
+			AUTO_ENCOUNTER = "다른 소대 조우", AUTO_RIVAL_BATTLE = "경쟁 소대 전투",
+			MOVE_PARTY = "노드 이동", EVENT_CHOICE = "사건 선택", OPEN_REST_PORTS = "정식 포트 탈출",
+			EMERGENCY_ESCAPE = "비상 탈출", USE_CENTRAL_GATE = "중앙 게이트 탈출" }
+		return names[command] or "탐험 행동"
+	end
+
+	@ExecSpace("ClientOnly")
+	method string ReportCodeLabel(string code)
+		local names = { SUCCESS = "성공", FAILED = "실패", FORMAL_PORT = "정식 포트", EMERGENCY_ESCAPE = "비상 탈출",
+			CENTRAL_GATE = "중앙 게이트", BOSS_DIRECT_EXIT = "보스 직접 탈출", RETIRED = "리타이어", TIMEOUT = "시간 초과",
+			EXPEDITION_STARTED = "탐험 시작", MONSTER_BATTLE = "몬스터 전투", SQUAD_ENCOUNTER = "다른 소대 조우",
+			MINIGAME = "미니게임", EVENT = "사건", EXPEDITION_ENDED = "탐험 종료",
+			IMPROVE_SUPPLY_PLAN = "보급품 여유를 더 확보하세요.", IMPROVE_SURVIVABILITY = "회복·방어 편성을 보강하세요.",
+			IMPROVE_EVENT_EXPLORATION = "사건 노드를 더 탐색해 보세요.", IMPROVE_BOSS_ROUTE = "보스 접근 경로를 미리 정하세요.",
+			CONSIDER_COOPERATION = "경쟁 소대와 협력도 고려하세요.", KEEP_CURRENT_STRATEGY = "현재 전략이 안정적입니다." }
+		return names[code] or tostring(code or "-")
+	end
+
+	@ExecSpace("ClientOnly")
+	method string FormatThreeLevelReport(table report)
+		if report == nil or report.summary == nil then return "" end
+		local summary = report.summary
+		local lines = { "[요약] " .. self:ReportCodeLabel(summary.outcomeCode) .. " · " .. self:ReportCodeLabel(summary.exitCode)
+			.. " · 자원 " .. tostring(summary.resourceScore or 0) .. " · 사건 " .. tostring(summary.eventCount or 0) }
+		local timelineCount = 0
+		for index, row in ipairs(report.keyTimeline or {}) do
+			if index > 3 then break end
+			timelineCount += 1
+			local prefix = timelineCount == 1 and "[핵심] " or "         "
+			table.insert(lines, prefix .. "T" .. tostring(row.turn or 0) .. "  " .. self:ReportCodeLabel(row.code))
+		end
+		if timelineCount == 0 then table.insert(lines, "[핵심] 기록 없음") end
+		for _, row in ipairs(report.keyTimeline or {}) do
+			if row.code == "BOND_DIALOGUE" and row.dialogue ~= nil and row.dialogue ~= "" then
+				table.insert(lines, "[유대] " .. tostring(row.dialogue)
+					.. (row.reason ~= nil and row.reason ~= "" and (" (" .. tostring(row.reason) .. ")") or ""))
+			end
+		end
+		local hintLabels = {}
+		for _, code in ipairs(report.improvementHints or {}) do
+			table.insert(hintLabels, self:ReportCodeLabel(code))
+		end
+		table.insert(lines, "[힌트] " .. (#hintLabels > 0 and table.concat(hintLabels, " / ") or "없음"))
+		return table.concat(lines, "\n")
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Open(string payloadJson)
+		if payloadJson ~= nil and payloadJson ~= "" then
+			local selection = _HttpService:JSONDecode(payloadJson)
+			self.SelectedDungeonId = selection.dungeonId or self.SelectedDungeonId
+			self.SelectedDungeonName = selection.dungeonName or self.SelectedDungeonName
+			self.SelectedSquadId = selection.squadId or self.SelectedSquadId
+		end
+		self.ScreenRoot.Enable = true
+		self.DirectiveText.Text = self.SelectedDungeonName .. " · 선택 지침: " .. self:DirectiveLabel(self.SelectedDirective)
+		self:Refresh()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Close()
+		self.ScreenRoot.Enable = false
+		_UIScreenStateLogic:Navigate("OPEN_DUNGEON_EXPEDITION", "")
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SelectDirective(string directive)
+		self.SelectedDirective = directive
+		self.DirectiveText.Text = self.SelectedDungeonName .. " · 선택 지침: " .. self:DirectiveLabel(directive)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Dispatch()
+		local bridge = self:GetBridge()
+		if bridge == nil then return end
+		bridge:RequestStartAutoExploration(self.SelectedSquadId, self.SelectedDungeonId, self.SelectedDirective, "auto-start-" .. _UtilLogic:NewGuid())
+		self.DirectiveText.Text = "파견 요청 중..."
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Refresh()
+		local bridge = self:GetBridge()
+		if bridge ~= nil then bridge:RequestGetAutoExploration(self.SelectedSquadId, "auto-get-" .. _UtilLogic:NewGuid()) end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Claim()
+		if self.Job == nil or self.Job.jobId == "" then return end
+		self:GetBridge():RequestClaimAutoExploration(self.SelectedSquadId, self.Job.jobId, "auto-claim-" .. _UtilLogic:NewGuid())
+		self.WaitingText.Text = "서버에서 탐험을 시뮬레이션하고 정산하는 중..."
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Cancel()
+		-- Cancels the current auto exploration without settlement or rewards.
+		if self.Job == nil or self.Job.jobId == "" then return end
+		self:GetBridge():RequestCancelAutoExploration(
+			self.SelectedSquadId, self.Job.jobId, "auto-cancel-" .. _UtilLogic:NewGuid())
+		self.WaitingText.Text = "자동 탐험을 취소하는 중..."
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Poll()
+		local bridge = self:GetBridge()
+		if self.ReplayActive then self:UpdateReplay() end
+		if bridge == nil or bridge.ResultSequence == self.SeenSequence then self:UpdateCountdown() return end
+		self.SeenSequence = bridge.ResultSequence
+		if bridge.LastOperation ~= "StartAuto" and bridge.LastOperation ~= "GetAuto"
+			and bridge.LastOperation ~= "ClaimAuto" and bridge.LastOperation ~= "CancelAuto" then return end
+		if not bridge.LastResultOk then
+			self.DirectiveText.Text = self:FormatRequestError(bridge.LastResultCode)
+			log("DE-AUTO START_BLOCKED code=" .. tostring(bridge.LastResultCode)
+				.. " squad=" .. tostring(self.SelectedSquadId))
+			return
+		end
+		local payload = _HttpService:JSONDecode(bridge.LastPayloadJson)
+		self.Job = payload.job
+		if bridge.LastOperation == "CancelAuto" then
+			log("DE-AUTO CANCEL_COMPLETE squad=" .. tostring(self.SelectedSquadId)
+				.. " state=" .. tostring(self.Job ~= nil and self.Job.state or "NONE")
+				.. " saveOk=" .. tostring(payload.saveOk == true))
+			self.ScreenRoot.Enable = false
+			_UIScreenStateLogic:Navigate("OPEN_DUNGEON_EXPEDITION", "")
+			return
+		end
+		if self.Job ~= nil and self.Job.dungeonId ~= nil then
+			self.SelectedDungeonId = self.Job.dungeonId
+			self.SelectedDungeonName = self.Job.dungeonName or self.SelectedDungeonName
+		end
+		if bridge.LastOperation == "ClaimAuto" and self.Job ~= nil and self.Job.result ~= nil and self.Job.result.replay ~= nil then
+			self.ReplayTrace = self.Job.result.replay.decisionTrace or {}
+			self.ReplayIndex = 1
+			self.ReplayElapsed = 0
+			self.ReplayActive = #self.ReplayTrace > 0
+		end
+		self:Render()
+	end
+
+	@ExecSpace("ClientOnly")
+	method string FormatRequestError(string code)
+		-- Converts server validation codes into player-facing Korean guidance.
+		if code == "CHARACTER_RUN_LOCKED" then
+			return "다른 소대의 수동 탐험에 참가 중인 대원이 있습니다. 편성을 확인하세요."
+		elseif code == "CHARACTER_JOB_LOCKED" then
+			return "다른 자동 탐험이나 업무에 참가 중인 대원이 있습니다. 편성을 확인하세요."
+		elseif code == "CHARACTER_HEAVY_INJURY" then
+			return "중상을 입어 출격할 수 없는 대원이 있습니다."
+		elseif code == "CHARACTER_LEVELUP_PENDING" then
+			return "대원 성장을 먼저 완료해야 합니다.\n정비하기 → 성장에서 '성장 결과 확인'을 눌러 주세요."
+		elseif code == "SQUAD_INVALID" then
+			return "소대에 캐릭터 3명을 편성한 뒤 다시 시도하세요."
+		elseif code == "AUTO_SLOT_FULL" then
+			return "자동 탐험 슬롯이 모두 사용 중입니다. 진행 중인 탐험을 먼저 완료하세요."
+		elseif code == "VERSION_CONFLICT" then
+			return "탐험 정보가 갱신되었습니다. 화면을 닫고 다시 시도하세요."
+		end
+		return "요청 처리에 실패했습니다. (" .. tostring(code) .. ")"
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Render()
+		local state = self.Job ~= nil and self.Job.state or "NONE"
+		self.DispatchPanel.Enable = state == "NONE" or state == "SETTLEMENT"
+		self.WaitingPanel.Enable = state == "DISPATCHED" or state == "CLAIMABLE" or state == "SIMULATING"
+		self.ReplayPanel.Enable = state == "SETTLEMENT" and self.ReplayActive
+		self.CompletePanel.Enable = state == "SETTLEMENT" and not self.ReplayActive
+		self.RefreshButton.Entity.Enable = state == "DISPATCHED" or state == "CLAIMABLE"
+		self.ClaimButton.Entity.Enable = state == "CLAIMABLE"
+		self.CancelButton.Entity.Enable = state == "DISPATCHED"
+		if state == "SETTLEMENT" then self.DispatchPanel.Enable = false end
+		if state == "DISPATCHED" or state == "CLAIMABLE" then self:UpdateCountdown() end
+		if state == "SETTLEMENT" then
+			local reportText = self:FormatThreeLevelReport(self.Job.result.report)
+			self.CompleteText.Text = tostring(self.Job.dungeonName or "던전") .. " 자동 탐험 완료\n지침 " .. self:DirectiveLabel(self.Job.directive) .. " · 결정 " .. tostring(self.Job.result.traceCount) .. "회\n결과 " .. self:ResultLabel(self.Job.result.status)
+				.. (reportText ~= "" and ("\n" .. reportText) or "")
+			if self.ReplayActive then self:RenderReplayStep() end
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void UpdateReplay()
+		self.ReplayElapsed += 0.1
+		if self.ReplayElapsed < 0.8 / math.max(1, self.ReplaySpeed) then return end
+		self.ReplayElapsed = 0
+		self:ReplayNext()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SetReplaySpeed(integer speed)
+		if speed ~= 1 and speed ~= 2 and speed ~= 4 then return end
+		self.ReplaySpeed = speed
+		self.ReplayElapsed = 0
+		if self.ReplayActive then self:RenderReplayStep() end
+		log("DE-AUTO REPLAY_SPEED value=" .. tostring(speed))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ReplayNext()
+		if not self.ReplayActive then return end
+		if self.ReplayIndex >= #self.ReplayTrace then self:ReplaySkip() return end
+		self.ReplayIndex += 1
+		self:RenderReplayStep()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ReplaySkip()
+		self.ReplayActive = false
+		self.ReplayPanel.Enable = false
+		self.CompletePanel.Enable = true
+		log("DE-AUTO REPLAY_COMPLETE dungeon=" .. self.SelectedDungeonId .. " steps=" .. tostring(self.ReplayTrace ~= nil and #self.ReplayTrace or 0))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RenderReplayStep()
+		if self.ReplayTrace == nil or self.ReplayTrace[self.ReplayIndex] == nil then return end
+		local first = math.max(1, self.ReplayIndex - 6)
+		local replay = self.Job.result.replay or {}
+		local memberCount = replay.memberIds ~= nil and #replay.memberIds or 0
+		local lines = { tostring(self.Job.dungeonName or "던전") .. " 자동 탐험 재생  " .. tostring(self.ReplayIndex) .. " / " .. tostring(#self.ReplayTrace)
+			.. "  ·  " .. tostring(self.ReplaySpeed) .. "배속", "출전 대원  " .. tostring(memberCount) .. "명" }
+		for index = first, self.ReplayIndex do
+			local entry = self.ReplayTrace[index]
+			local argumentValue = entry.command == "AUTO_START" and self:DirectiveLabel(entry.argument) or tostring(entry.argument or "")
+			local argument = argumentValue ~= "" and (" → " .. argumentValue) or ""
+			table.insert(lines, "행동 " .. tostring(entry.turn) .. "  소대  " .. self:ReplayCommandLabel(entry.command) .. argument)
+		end
+		self.ReplayText.Text = table.concat(lines, "\n")
+	end
+
+	@ExecSpace("ClientOnly")
+	method void UpdateCountdown()
+		if self.Job == nil or self.Job.state == "NONE" then return end
+		if self.Job.state == "CLAIMABLE" then self.WaitingText.Text = "탐험 완료 · 결과 받기를 눌러 서버 시뮬레이션" return end
+		if self.Job.state ~= "DISPATCHED" then return end
+		local remain = math.max(0, self.Job.completeAtUtcMs - DateTime.UtcNow.Elapsed)
+		self.WaitingText.Text = "파견 중 · " .. self:FormatDuration(remain) .. " 남음\n완료 시 서버가 전체 노드 탐험을 시뮬레이션합니다."
+		if remain == 0 then self:Refresh() end
+	end
+
+	@ExecSpace("ClientOnly")
+	method string FormatDuration(number remainMs)
+		local totalMinutes = math.ceil(remainMs / 60000)
+		local hours = math.floor(totalMinutes / 60)
+		local minutes = totalMinutes % 60
+		if hours > 0 then return tostring(hours) .. "시간 " .. tostring(minutes) .. "분" end
+		if totalMinutes > 0 then return tostring(totalMinutes) .. "분" end
+		return tostring(math.ceil(remainMs / 1000)) .. "초"
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ReturnToSquad()
+		self.ScreenRoot.Enable = false
+		_UIScreenStateLogic:Navigate("OPEN_DUNGEON_EXPEDITION", "")
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnEndPlay()
+		if self.TimerId > 0 then _TimerService:ClearTimer(self.TimerId) self.TimerId = 0 end
+		if self.Handlers == nil then return end
+		self.OpenButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.open)
+		self.CloseButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.close)
+		self.SafeButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.safe)
+		self.FastButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.fast)
+		self.TreasureButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.treasure)
+		self.BossButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.boss)
+		self.DispatchButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.dispatch)
+		self.RefreshButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.refresh)
+		self.ClaimButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.claim)
+		self.CancelButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.cancel)
+		self.ReturnButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.returnToSquad)
+		self.ReplayNextButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.replayNext)
+		self.ReplaySkipButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.replaySkip)
+		self.ReplaySpeed1Button.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.replaySpeed1)
+		self.ReplaySpeed2Button.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.replaySpeed2)
+		self.ReplaySpeed4Button.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.replaySpeed4)
+		self.Handlers = nil
+	end
+
+end

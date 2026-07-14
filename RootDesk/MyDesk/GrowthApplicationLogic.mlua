@@ -1,0 +1,174 @@
+@Logic
+script GrowthApplicationLogic extends Logic
+
+	@ExecSpace("ServerOnly")
+	method void OnBeginPlay()
+		-- Confirms that the growth application-service boundary is registered on the server.
+		log("DE-ARCH GROWTH_APPLICATION_READY pattern=ApplicationService")
+	end
+
+	@ExecSpace("ServerOnly")
+	method table Result(Entity owner, table domainResult, integer version)
+		-- Converts a growth-domain result into the stable RPC application envelope.
+		return {
+			ok = domainResult.ok,
+			code = domainResult.code,
+			payloadJson = owner:GetComponent("script.PlayerDBManagerComponent"):BuildClientSnapshotJson(),
+			version = version or 0
+		}
+	end
+
+	@ExecSpace("ServerOnly")
+	method table FindCharacterInData(table data, string characterId)
+		-- GetData decodes a fresh Lua table on every call. Mutate the same aggregate
+		-- that the application service will encode and persist below.
+		for _, character in ipairs(data ~= nil and data.characters or {}) do
+			if character.characterId == characterId then return character end
+		end
+		return nil
+	end
+
+	@ExecSpace("ServerOnly")
+	method table SetCustomPolicy(Entity owner, string characterId, string policyJson, integer expectedVersion, string clientActionId)
+		-- Validates and applies a custom growth policy as one character use case.
+		local component = owner:GetComponent("script.CharacterDataComponent")
+		local data = component:GetData()
+		if data.dataVersion ~= expectedVersion then
+			return self:Result(owner, { ok = false, code = "VERSION_CONFLICT" }, data.dataVersion)
+		end
+		local character = self:FindCharacterInData(data, characterId)
+		if character == nil then return self:Result(owner, { ok = false, code = "CHARACTER_NOT_FOUND" }, data.dataVersion) end
+		local decoded = _HttpService:JSONDecode(policyJson)
+		local oldPolicy = character.growthPolicy
+		character.growthPolicy = { kind = "CUSTOM", primary = decoded.primary or {}, secondary = decoded.secondary or {} }
+		if _GrowthLogic:ResolvePolicy(character, "CUSTOM") == nil then
+			character.growthPolicy = oldPolicy
+			return self:Result(owner, { ok = false, code = "POLICY_INVALID" }, data.dataVersion)
+		end
+		data.dataVersion += 1
+		data.lastActionId = clientActionId
+		component.PayloadJson = _HttpService:JSONEncode(data)
+		owner:GetComponent("script.PlayerDBManagerComponent"):MarkDomainDirty(_FoundationCatalogLogic.CharactersKey)
+		log("DE-APP GROWTH_POLICY character=" .. characterId .. " version=" .. tostring(data.dataVersion))
+		return self:Result(owner, { ok = true, code = "OK" }, data.dataVersion)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ResolveLevelUp(Entity owner, string characterId, string offerId, string policyKind)
+		return self:ResolveLevelUpMode(owner, characterId, offerId, policyKind, false, "")
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ResolveLevelUpWithBooster(Entity owner, string characterId, string offerId, string policyKind, string clientActionId)
+		return self:ResolveLevelUpMode(owner, characterId, offerId, policyKind, true, clientActionId)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ResolveLevelUpMode(Entity owner, string characterId, string offerId, string policyKind, boolean useInheritanceBooster, string clientActionId)
+		-- Resolves a pending level-up offer and records the character aggregate mutation.
+		local component = owner:GetComponent("script.CharacterDataComponent")
+		local data = component:GetData()
+		local character = nil
+		for _, candidate in ipairs(data ~= nil and data.characters or {}) do
+			if candidate.characterId == characterId then character = candidate break end
+		end
+		if character == nil then return self:Result(owner, { ok = false, code = "CHARACTER_NOT_FOUND" }, 0) end
+		local lifecycle = owner:GetComponent("script.PendingJobComponent"):EnsureLifecycle()
+		local resources = owner:GetComponent("script.PlayerResourceComponent")
+		if useInheritanceBooster then
+			local resourceData = resources ~= nil and resources:GetData() or nil
+			if resourceData ~= nil and resourceData.appliedOps ~= nil
+				and resourceData.appliedOps["inheritance-booster:" .. clientActionId] == true then
+				return self:Result(owner, { ok = true, code = "OK", duplicate = true }, 0)
+			end
+			local offer = character.pendingLevelUps ~= nil and character.pendingLevelUps.offersById ~= nil
+				and character.pendingLevelUps.offersById[offerId] or nil
+			if offer == nil or offer.state ~= "PENDING" then return self:Result(owner, { ok = false, code = "INHERITANCE_OFFER_NOT_PENDING" }, 0) end
+			local instructor = lifecycle ~= nil and lifecycle.instructors ~= nil
+				and lifecycle.instructors[character.instructorId or ""] or nil
+			if instructor == nil or (instructor.inheritedSkillId or "") == ""
+				or _GrowthLogic:HasGeneralSkill(character, instructor.inheritedSkillId) then
+				return self:Result(owner, { ok = false, code = "INHERITANCE_NOT_ELIGIBLE" }, 0)
+			end
+			if resources == nil or (resources:GetData().wallet.inheritance_booster or 0) < 1 then
+				return self:Result(owner, { ok = false, code = "RESOURCE_LOW_inheritance_booster" }, 0)
+			end
+		end
+		local seed = useInheritanceBooster
+			and _SeasonPassEntitlementLogic:StableOperationSeed(clientActionId, characterId .. ":" .. offerId)
+			or DateTime.UtcNow.Elapsed + character.level * 7919
+		-- Skill conditions use practical stats and the currently equipped weapon. Keep the
+		-- context transient so it never becomes part of the character persistence schema.
+		local inventory = owner:GetComponent("script.PlayerInventoryComponent")
+		local statBonuses = inventory:GetEquippedStatBonuses(characterId)
+		local combatBonuses = inventory:GetEquippedCombatBonuses(characterId)
+		local previousEquipmentContext = character.equipmentBonuses
+		character.equipmentBonuses = {
+			str = statBonuses.str or 0, agi = statBonuses.agi or 0, int = statBonuses.int or 0,
+			vit = statBonuses.vit or 0, sense = statBonuses.sense or 0, luck = statBonuses.luck or 0,
+			attackType = combatBonuses.attackType or "", rangeMilli = combatBonuses.rangeMilli or 0
+		}
+		local result = useInheritanceBooster
+			and _GrowthLogic:ResolvePendingOfferWithInheritanceBonus(character, lifecycle, offerId, policyKind,
+				seed, _SeasonPassEntitlementLogic.InheritanceBoosterBonusBp)
+			or _GrowthLogic:ResolvePendingOffer(character, lifecycle, offerId, policyKind, seed)
+		character.equipmentBonuses = previousEquipmentContext
+		local boosterSpent = nil
+		if result.ok and not result.duplicate and result.result ~= nil and result.result.inheritanceBoosterApplied == true then
+			boosterSpent = resources:SpendWalletOnce("inheritance-booster:" .. clientActionId, { inheritance_booster = 1 })
+			if not boosterSpent.ok then return self:Result(owner, { ok = false, code = boosterSpent.code }, 0) end
+		end
+		if result.ok and not result.duplicate then
+			data.dataVersion += 1
+			component.PayloadJson = _HttpService:JSONEncode(data)
+			local manager = owner:GetComponent("script.PlayerDBManagerComponent")
+			if boosterSpent ~= nil and boosterSpent.mutated then
+				manager:MarkDomainsDirty({ _FoundationCatalogLogic.CharactersKey, _FoundationCatalogLogic.ResourcesKey })
+				manager:SaveAllAndWait("GROWTH_INHERITANCE_BOOSTER")
+				log("DE-GDD09 INHERITANCE_BOOSTER_USED character=" .. characterId
+					.. " bonusBp=" .. tostring(_SeasonPassEntitlementLogic.InheritanceBoosterBonusBp))
+			else
+				manager:MarkDomainDirty(_FoundationCatalogLogic.CharactersKey)
+			end
+		end
+		return self:Result(owner, result, 0)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ResolveSkillChoice(Entity owner, string characterId, string offerId, string selectedSkillId, string replaceSlot, boolean fragmentOther, string clientActionId)
+		-- Applies an idempotent skill choice through the growth application boundary.
+		local component = owner:GetComponent("script.CharacterDataComponent")
+		local data = component:GetData()
+		data.appliedOps = data.appliedOps or { schemaVersion = 1 }
+		if data.appliedOps[clientActionId] == true then return self:Result(owner, { ok = true, code = "OK" }, data.dataVersion) end
+		local character = self:FindCharacterInData(data, characterId)
+		if character == nil then return self:Result(owner, { ok = false, code = "CHARACTER_NOT_FOUND" }, data.dataVersion) end
+		local result = _GrowthChoiceLogic:ResolveSkillChoice(character, offerId, selectedSkillId, replaceSlot, fragmentOther)
+		if result.ok and not result.duplicate then
+			data.appliedOps[clientActionId] = true
+			data.dataVersion += 1
+			component.PayloadJson = _HttpService:JSONEncode(data)
+			owner:GetComponent("script.PlayerDBManagerComponent"):MarkDomainDirty(_FoundationCatalogLogic.CharactersKey)
+		end
+		return self:Result(owner, result, data.dataVersion)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table RejectSkillChoice(Entity owner, string characterId, string offerId, string rejectedSkillId, string clientActionId)
+		local component = owner:GetComponent("script.CharacterDataComponent")
+		local data = component:GetData()
+		data.appliedOps = data.appliedOps or { schemaVersion = 1 }
+		if data.appliedOps[clientActionId] == true then return self:Result(owner, { ok = true, code = "OK" }, data.dataVersion) end
+		local character = self:FindCharacterInData(data, characterId)
+		if character == nil then return self:Result(owner, { ok = false, code = "CHARACTER_NOT_FOUND" }, data.dataVersion) end
+		local result = _GrowthChoiceLogic:RejectSkillChoice(character, offerId, rejectedSkillId)
+		if result.ok and not result.duplicate then
+			data.appliedOps[clientActionId] = true
+			data.dataVersion += 1
+			component.PayloadJson = _HttpService:JSONEncode(data)
+			owner:GetComponent("script.PlayerDBManagerComponent"):MarkDomainDirty(_FoundationCatalogLogic.CharactersKey)
+		end
+		return self:Result(owner, result, data.dataVersion)
+	end
+
+end

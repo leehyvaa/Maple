@@ -33,25 +33,25 @@ script PlayerDBManagerComponent extends Component
 	@ExecSpace("ServerOnly")
 	method table GetStorageKeys()
 		        return {
-		            _M1FoundationCatalogLogic.PlayerCoreKey,
-		            _M1FoundationCatalogLogic.CharactersKey,
-		            _M1FoundationCatalogLogic.SquadsKey,
-		            _M1FoundationCatalogLogic.ActiveRunKey,
-		            _M1FoundationCatalogLogic.ResourcesKey,
-		            _M1FoundationCatalogLogic.InventoryKey,
-		            _M1FoundationCatalogLogic.PendingJobsKey,
-		            _M1FoundationCatalogLogic.RunHistoryKey
+		            _FoundationCatalogLogic.PlayerCoreKey,
+		            _FoundationCatalogLogic.CharactersKey,
+		            _FoundationCatalogLogic.SquadsKey,
+		            _FoundationCatalogLogic.ActiveRunKey,
+		            _FoundationCatalogLogic.ResourcesKey,
+		            _FoundationCatalogLogic.InventoryKey,
+		            _FoundationCatalogLogic.PendingJobsKey,
+		            _FoundationCatalogLogic.RunHistoryKey
 		        }
 	end
 
 	@ExecSpace("ServerOnly")
 	method table GetLegacyStorageKeys()
 		        return {
-		            _M1FoundationCatalogLogic.PlayerCoreKey,
-		            _M1FoundationCatalogLogic.CharactersKey,
-		            _M1FoundationCatalogLogic.SquadsKey,
-		            _M1FoundationCatalogLogic.ActiveRunKey,
-		            _M1FoundationCatalogLogic.ResourcesKey
+		            _FoundationCatalogLogic.PlayerCoreKey,
+		            _FoundationCatalogLogic.CharactersKey,
+		            _FoundationCatalogLogic.SquadsKey,
+		            _FoundationCatalogLogic.ActiveRunKey,
+		            _FoundationCatalogLogic.ResourcesKey
 		        }
 	end
 
@@ -68,7 +68,7 @@ script PlayerDBManagerComponent extends Component
 		            self:FailLoad("PLAYER_ID_MISSING")
 		            return
 		        end
-		        if not _M1FoundationCatalogLogic.IsReady then
+		        if not _FoundationCatalogLogic.IsReady then
 		            self:FailLoad("CATALOG_NOT_READY")
 		            return
 		        end
@@ -120,7 +120,7 @@ script PlayerDBManagerComponent extends Component
 		                    if not self:IsCompleteSaveResult(copyCode, copiedKeys, copiedExpected) then self:FailLoad("LEGACY_USERID_COPY_FAILED_" .. tostring(copyCode)) return end
 		                    payloads = legacyPayloads
 		                    foundCount = legacyCount
-		                    log("M2-DATA STORAGE_OWNER_MIGRATED legacy-owner-to-stable-owner keys=" .. tostring(legacyCount))
+		                    log("DE-DATA STORAGE_OWNER_MIGRATED legacy-owner-to-stable-owner keys=" .. tostring(legacyCount))
 		                end
 		            end
 		        end
@@ -131,7 +131,7 @@ script PlayerDBManagerComponent extends Component
 		                self:FailLoad("BOOTSTRAP_SAVE_" .. tostring(bootstrapCode))
 		                return
 		            end
-		            log("M2-PH3 FIRST_BOOTSTRAP characters=3 squads=3 keys=8")
+		            log("DE-PH3 FIRST_BOOTSTRAP characters=3 squads=3 keys=8")
 		        else
 		            local legacyFound = self:CountPayloads(payloads, legacyKeys)
 		            if legacyFound ~= #legacyKeys then
@@ -156,7 +156,7 @@ script PlayerDBManagerComponent extends Component
 		                    return
 		                end
 		                for key, value in pairs(missingValues) do payloads[key] = value end
-		                log("M2-PH3 STORAGE_MIGRATION_OK fromKeys=" .. tostring(foundCount)
+		                log("DE-PH3 STORAGE_MIGRATION_OK fromKeys=" .. tostring(foundCount)
 		                    .. " addedKeys=" .. tostring(migratedKeyCount) .. " targetKeys=8")
 		            end
 		        end
@@ -187,15 +187,15 @@ script PlayerDBManagerComponent extends Component
 		        self.IsLoading = false
 		        self:EnsureAutosaveTimer()
 		        if lockRepair.changed then
-		            self:MarkDomainDirty(_M1FoundationCatalogLogic.CharactersKey)
+		            self:MarkDomainDirty(_FoundationCatalogLogic.CharactersKey)
 		            if not self:SaveAllAndWait("LOAD_RUN_LOCK_RECONCILE") then
 		                self:FailLoad("RUN_LOCK_RECONCILE_SAVE_FAILED")
 		                return
 		            end
-		            log("M2-RUN_LOCK RECONCILED count=" .. tostring(lockRepair.count)
+		            log("DE-RUN_LOCK RECONCILED count=" .. tostring(lockRepair.count)
 		                .. " runId=" .. tostring(lockRepair.runId))
 		        end
-		        log("M2-PH3 LOAD_OK keys=8 migratedKeys=" .. tostring(migratedKeyCount)
+		        log("DE-PH3 LOAD_OK keys=8 migratedKeys=" .. tostring(migratedKeyCount)
 		            .. " schemaMigrated=" .. tostring(schemaMigration.changedCount)
 		            .. " storage=ProfileCode owner=ProfileCode")
 	end
@@ -208,24 +208,24 @@ script PlayerDBManagerComponent extends Component
 				self:SaveDirtyAsync("PERIODIC_5M")
 			end
 		end, 300.0, 300.0)
-		if self.AutosaveTimerId == 0 then log_error("M2-PH3 AUTOSAVE_TIMER_FAILED") end
+		if self.AutosaveTimerId == 0 then log_error("DE-PH3 AUTOSAVE_TIMER_FAILED") end
 	end
 
 	@ExecSpace("ServerOnly")
 	method table BuildFirstLoginPayloads(string ownerProfileCode)
 		        -- Builds first-login state from the starter roster and character masters.
-		        local charactersTable = _DataService:GetTable(_M1FoundationCatalogLogic.CharacterDataSetName)
+		        local charactersTable = _DataService:GetTable(_FoundationCatalogLogic.CharacterDataSetName)
 		        local characters = {}
-		        if not _M2MasterDataRepositoryLogic:EnsureLoaded() then return {} end
+		        if not _MasterDataRepositoryLogic:EnsureLoaded() then return {} end
 		        local highPotentialIndex = self:ResolveStarterHighPotentialIndex(ownerProfileCode)
 		        local memberIds = {}
 		        local squadId = ""
-		        for starterIndex, starter in ipairs(_M2MasterDataRepositoryLogic.StarterRoster) do
+		        for starterIndex, starter in ipairs(_MasterDataRepositoryLogic.StarterRoster) do
 		            local row = 0
 		            for candidate = 1, charactersTable:GetRowCount() do
 		                if charactersTable:GetCell(candidate, "templateId") == starter.templateId then row = candidate break end
 		            end
-		            if row == 0 then log_error("M2-DATA STARTER_TEMPLATE_MISSING id=" .. starter.templateId) return {} end
+		            if row == 0 then log_error("DE-DATA STARTER_TEMPLATE_MISSING id=" .. starter.templateId) return {} end
 		            local stats = {
 		                str = tonumber(charactersTable:GetCell(row, "str")),
 		                agi = tonumber(charactersTable:GetCell(row, "agi")),
@@ -242,7 +242,7 @@ script PlayerDBManagerComponent extends Component
 		                -- Every account receives one potential-75 starter and two potential-70
 		                -- starters; the high-potential role is deterministic per account.
 		                potential = starterIndex == highPotentialIndex and 75 or 70,
-		                uniqueSkillId = _M2CombatSkillData:NormalizeUniqueSkillId(starter.uniqueSkillId),
+		                uniqueSkillId = _CombatSkillCatalogLogic:NormalizeUniqueSkillId(starter.uniqueSkillId),
 		                uniqueSkillLevel = 1,
 		                stats = stats,
 		                skillSlots = { slot1 = "", slot2 = "", slot3 = "", slot4 = "", slot5 = "" },
@@ -254,18 +254,18 @@ script PlayerDBManagerComponent extends Component
 		        end
 		
 		        local values = {}
-		        values[_M1FoundationCatalogLogic.PlayerCoreKey] = _HttpService:JSONEncode({
+		        values[_FoundationCatalogLogic.PlayerCoreKey] = _HttpService:JSONEncode({
 		            schemaVersion = 1,
 		            dataVersion = 1,
 		            initialized = true,
 		            ownerProfileCode = ownerProfileCode
 		        })
-		        values[_M1FoundationCatalogLogic.CharactersKey] = _HttpService:JSONEncode({
+		        values[_FoundationCatalogLogic.CharactersKey] = _HttpService:JSONEncode({
 		            schemaVersion = 1,
 		            dataVersion = 1,
 		            characters = characters
 		        })
-		        values[_M1FoundationCatalogLogic.SquadsKey] = _HttpService:JSONEncode({
+		        values[_FoundationCatalogLogic.SquadsKey] = _HttpService:JSONEncode({
 		            schemaVersion = 1,
 		            dataVersion = 1,
 		            activeSquadId = squadId,
@@ -280,7 +280,7 @@ script PlayerDBManagerComponent extends Component
 		                CHAMPIONS = { schemaVersion = 1, formationKind = "CHAMPIONS", version = 1, lastActionId = "" }
 		            }
 		        })
-		        values[_M1FoundationCatalogLogic.ActiveRunKey] = _HttpService:JSONEncode({
+		        values[_FoundationCatalogLogic.ActiveRunKey] = _HttpService:JSONEncode({
 		            schemaVersion = 1,
 		            dataVersion = 1,
 		            ownerProfileCode = ownerProfileCode,
@@ -288,7 +288,7 @@ script PlayerDBManagerComponent extends Component
 		            version = 0,
 		            run = { runId = "" }
 		        })
-		        values[_M1FoundationCatalogLogic.ResourcesKey] = _HttpService:JSONEncode({
+		        values[_FoundationCatalogLogic.ResourcesKey] = _HttpService:JSONEncode({
 		            schemaVersion = 1,
 		            dataVersion = 1,
 		            gold = 0,
@@ -336,9 +336,9 @@ script PlayerDBManagerComponent extends Component
 		        local runHistory = self.Entity:GetComponent("script.RunHistoryComponent")
 		        if inventory == nil or pendingJobs == nil or runHistory == nil then return {} end
 		        local values = {}
-		        values[_M1FoundationCatalogLogic.InventoryKey] = inventory:BuildDefaultPayload()
-		        values[_M1FoundationCatalogLogic.PendingJobsKey] = pendingJobs:BuildDefaultPayload()
-		        values[_M1FoundationCatalogLogic.RunHistoryKey] = runHistory:BuildDefaultPayload()
+		        values[_FoundationCatalogLogic.InventoryKey] = inventory:BuildDefaultPayload()
+		        values[_FoundationCatalogLogic.PendingJobsKey] = pendingJobs:BuildDefaultPayload()
+		        values[_FoundationCatalogLogic.RunHistoryKey] = runHistory:BuildDefaultPayload()
 		        return values
 	end
 
@@ -352,11 +352,11 @@ script PlayerDBManagerComponent extends Component
 		        if characters == nil or resources == nil or inventory == nil or squads == nil or pending == nil then
 		            return { ok = false, code = "MIGRATION_COMPONENT_MISSING", changedCount = 0 }
 		        end
-		        characters:Hydrate(payloads[_M1FoundationCatalogLogic.CharactersKey])
-		        resources:Hydrate(payloads[_M1FoundationCatalogLogic.ResourcesKey])
-		        inventory:Hydrate(payloads[_M1FoundationCatalogLogic.InventoryKey])
-		        squads:Hydrate(payloads[_M1FoundationCatalogLogic.SquadsKey])
-		        pending:Hydrate(payloads[_M1FoundationCatalogLogic.PendingJobsKey])
+		        characters:Hydrate(payloads[_FoundationCatalogLogic.CharactersKey])
+		        resources:Hydrate(payloads[_FoundationCatalogLogic.ResourcesKey])
+		        inventory:Hydrate(payloads[_FoundationCatalogLogic.InventoryKey])
+		        squads:Hydrate(payloads[_FoundationCatalogLogic.SquadsKey])
+		        pending:Hydrate(payloads[_FoundationCatalogLogic.PendingJobsKey])
 		        local charResult = characters:MigrateToCurrent()
 		        local resourceResult = resources:MigrateToCurrent()
 		        local inventoryResult = inventory:MigrateToCurrent()
@@ -368,24 +368,24 @@ script PlayerDBManagerComponent extends Component
 		        local values = {}
 		        local keys = {}
 		        if charResult.changed then
-		            values[_M1FoundationCatalogLogic.CharactersKey] = characters.PayloadJson
-		            table.insert(keys, _M1FoundationCatalogLogic.CharactersKey)
+		            values[_FoundationCatalogLogic.CharactersKey] = characters.PayloadJson
+		            table.insert(keys, _FoundationCatalogLogic.CharactersKey)
 		        end
 		        if resourceResult.changed then
-		            values[_M1FoundationCatalogLogic.ResourcesKey] = resources.PayloadJson
-		            table.insert(keys, _M1FoundationCatalogLogic.ResourcesKey)
+		            values[_FoundationCatalogLogic.ResourcesKey] = resources.PayloadJson
+		            table.insert(keys, _FoundationCatalogLogic.ResourcesKey)
 		        end
 		        if inventoryResult.changed then
-		            values[_M1FoundationCatalogLogic.InventoryKey] = inventory.PayloadJson
-		            table.insert(keys, _M1FoundationCatalogLogic.InventoryKey)
+		            values[_FoundationCatalogLogic.InventoryKey] = inventory.PayloadJson
+		            table.insert(keys, _FoundationCatalogLogic.InventoryKey)
 		        end
 		        if squadResult.changed then
-		            values[_M1FoundationCatalogLogic.SquadsKey] = squads.PayloadJson
-		            table.insert(keys, _M1FoundationCatalogLogic.SquadsKey)
+		            values[_FoundationCatalogLogic.SquadsKey] = squads.PayloadJson
+		            table.insert(keys, _FoundationCatalogLogic.SquadsKey)
 		        end
 		        if pendingResult.changed then
-		            values[_M1FoundationCatalogLogic.PendingJobsKey] = pending.PayloadJson
-		            table.insert(keys, _M1FoundationCatalogLogic.PendingJobsKey)
+		            values[_FoundationCatalogLogic.PendingJobsKey] = pending.PayloadJson
+		            table.insert(keys, _FoundationCatalogLogic.PendingJobsKey)
 		        end
 		        if #keys > 0 then
 		            local code, successKeys = storage:TransactSetAndWait(values)
@@ -393,20 +393,20 @@ script PlayerDBManagerComponent extends Component
 		                return { ok = false, code = "DOMAIN_MIGRATION_SAVE_" .. tostring(code), changedCount = 0 }
 		            end
 		            for key, value in pairs(values) do payloads[key] = value end
-		            log("M2-PH4 DOMAIN_MIGRATION_OK changedKeys=" .. tostring(#keys))
+		            log("DE-PH4 DOMAIN_MIGRATION_OK changedKeys=" .. tostring(#keys))
 		        end
 		        return { ok = true, code = "OK", changedCount = #keys }
 	end
 
 	@ExecSpace("ServerOnly")
 	method boolean ValidatePayloadSchemas(table payloads, table keys)
-		        local catalog = _M2CoreSchemaLogic:GetStableKeyCatalog()
+		        local catalog = _CoreSchemaLogic:GetStableKeyCatalog()
 		        for _, key in ipairs(keys) do
 		            local raw = payloads[key]
 		            if raw == nil or raw == "" then return false end
 		            local data = _HttpService:JSONDecode(raw)
 		            if data == nil or data.schemaVersion ~= catalog[key] then
-		                log_error("M2-PH3 SCHEMA_INVALID key=" .. key)
+		                log_error("DE-PH3 SCHEMA_INVALID key=" .. key)
 		                return false
 		            end
 		        end
@@ -415,7 +415,7 @@ script PlayerDBManagerComponent extends Component
 
 	@ExecSpace("ServerOnly")
 	method boolean HydrateDomains(table payloads)
-		return _M2PersistenceDomainRegistryLogic:Hydrate(self.Entity, payloads)
+		return _PersistenceDomainRegistryLogic:Hydrate(self.Entity, payloads)
 	end
 
 	@ExecSpace("ServerOnly")
@@ -443,12 +443,12 @@ script PlayerDBManagerComponent extends Component
 
 	@ExecSpace("ServerOnly")
 	method table CollectPayloads()
-		return _M2PersistenceDomainRegistryLogic:CollectPayloads(self.Entity)
+		return _PersistenceDomainRegistryLogic:CollectPayloads(self.Entity)
 	end
 
 	@ExecSpace("ServerOnly")
 	method string BuildClientSnapshotJson()
-		return _M2PersistenceDomainRegistryLogic:BuildClientSnapshotJson(self.Entity)
+		return _PersistenceDomainRegistryLogic:BuildClientSnapshotJson(self.Entity)
 	end
 
 	@ExecSpace("ServerOnly")
@@ -497,7 +497,7 @@ script PlayerDBManagerComponent extends Component
 		self.IsLoading = false
 		self.LoadComplete = false
 		self.LoadSucceeded = false
-		log_error("M2-PH3 LOAD_FAILED reason=" .. reason .. " attempt=" .. tostring(self.LoadAttempt) .. " saveCalls=0")
+		log_error("DE-PH3 LOAD_FAILED reason=" .. reason .. " attempt=" .. tostring(self.LoadAttempt) .. " saveCalls=0")
 		local retryable = reason == "CATALOG_NOT_READY"
 			or string.find(reason, "BATCH_GET_", 1, true) == 1
 		local exhausted = string.find(reason, "1000005", 1, true) ~= nil
@@ -514,7 +514,7 @@ script PlayerDBManagerComponent extends Component
 
 	@ExecSpace("ServerOnly")
 	method void HandleTerminalLoadFailure(string reason)
-		log_error("M2-PH3 LOAD_TERMINAL reason=" .. reason)
+		log_error("DE-PH3 LOAD_TERMINAL reason=" .. reason)
 		if Environment:IsPublishedPlay() and self.Entity.PlayerComponent ~= nil then
 			_UserService:KickUser(self.Entity.PlayerComponent.UserId, KickReason.WorldError)
 		end

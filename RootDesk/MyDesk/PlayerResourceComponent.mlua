@@ -44,7 +44,7 @@ script PlayerResourceComponent extends Component
 		local defaults = self:BuildInitialWallet()
 		data.wallet = data.wallet or defaults
 		for key, amount in pairs(defaults) do if data.wallet[key] == nil then data.wallet[key] = amount changed = true end end
-		local convenience = _M2ConvenienceEntitlementLogic:EnsureData(data, DateTime.UtcNow.Elapsed)
+		local convenience = _SeasonPassEntitlementLogic:EnsureData(data, DateTime.UtcNow.Elapsed)
 		if not convenience.ok then return { ok = false, changed = false } end
 		if convenience.changed then changed = true end
 		if changed then self.PayloadJson = _HttpService:JSONEncode(data) end

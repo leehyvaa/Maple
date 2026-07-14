@@ -114,7 +114,7 @@
 
 - 광역 스킬은 기본 선택기로 중심 대상을 정한 뒤 구조화 효과의 `area_selector=ALL_IN_RADIUS`와 `radius`를 사용합니다.
 - 연쇄 스킬은 `max_targets`, 자가/소대 패시브는 적용 범위와 중첩 정책을 JSON 필드로 저장합니다.
-- 선택기 의미와 결정적 동점 처리는 [부록 17](17_Runtime_Implementation_Contract.md#3-타기팅-계약)을 따릅니다.
+- 선택기 의미와 결정적 동점 처리는 [부록 18의 target selection](18_Technical_Design_Document.md#145-target-selection)을 따릅니다.
 
 
 ### 1.3 고유 스킬 생성 풀 18종

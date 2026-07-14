@@ -1,0 +1,697 @@
+@Logic
+script AllianceLogic extends Logic
+
+	@ExecSpace("ServerOnly")
+	method table Create(string allianceId, string ownerId)
+		-- Creates the durable alliance aggregate with bounded social, identity, and war subdomains.
+		local alliance = {
+			schemaVersion = 3, allianceId = allianceId, ownerId = ownerId, members = {}, nextMemberSerial = 2,
+			level = 1, treasury = 0, appliedOps = { schemaVersion = 1 }, socialOps = { schemaVersion = 1 }, socialOpOrder = {},
+			shopClaims = { schemaVersion = 1 }, warDispatches = { schemaVersion = 2 }, warOrder = {},
+			chat = { schemaVersion = 1, nextMessageSerial = 1, messages = {}, notice = { revision = 0, message = "", editorPublicId = "", updatedAtUtcMs = 0 } },
+			identity = {
+				schemaVersion = 1,
+				selected = { emblem = "EMBLEM_DEFAULT", hallBackground = "HALL_DEFAULT", trophy = "TROPHY_NONE", monument = "MONUMENT_NONE" },
+				unlocked = { EMBLEM_DEFAULT = true, HALL_DEFAULT = true, TROPHY_NONE = true, MONUMENT_NONE = true },
+				unlockHistory = {}
+			},
+			competitiveBuffAllowed = false
+		}
+		alliance.members[ownerId] = {
+			role = "OWNER", contribution = 0, publicId = "M001", displayName = "연맹원 1",
+			chatWindowStartUtcMs = 0, chatWindowCount = 0
+		}
+		return alliance
+	end
+
+	@ExecSpace("ServerOnly")
+	method table EnsureSchema(table alliance)
+		-- Migrates legacy alliance records in memory without changing their storage key or public contract.
+		if alliance == nil then return nil end
+		alliance.schemaVersion = 3
+		alliance.members = alliance.members or {}
+		alliance.appliedOps = alliance.appliedOps or { schemaVersion = 1 }
+		alliance.socialOps = alliance.socialOps or { schemaVersion = 1 }
+		alliance.socialOpOrder = alliance.socialOpOrder or {}
+		alliance.shopClaims = alliance.shopClaims or { schemaVersion = 1 }
+		alliance.warDispatches = alliance.warDispatches or { schemaVersion = 2 }
+		alliance.warDispatches.schemaVersion = 2
+		alliance.warOrder = alliance.warOrder or {}
+		if #alliance.warOrder == 0 then
+			for warId, dispatch in pairs(alliance.warDispatches) do
+				if warId ~= "schemaVersion" and type(dispatch) == "table" then table.insert(alliance.warOrder, warId) end
+			end
+			table.sort(alliance.warOrder)
+		end
+		while #alliance.warOrder > 1 do
+			local expiredWarId = table.remove(alliance.warOrder, 1)
+			alliance.warDispatches[expiredWarId] = nil
+		end
+		alliance.chat = alliance.chat or { schemaVersion = 1, messages = {} }
+		alliance.chat.schemaVersion = 1
+		alliance.chat.nextMessageSerial = alliance.chat.nextMessageSerial or (#(alliance.chat.messages or {}) + 1)
+		alliance.chat.messages = alliance.chat.messages or {}
+		while #alliance.chat.messages > 18 do table.remove(alliance.chat.messages, 1) end
+		alliance.chat.notice = alliance.chat.notice or { revision = 0, message = "", editorPublicId = "", updatedAtUtcMs = 0 }
+		alliance.identity = alliance.identity or {}
+		alliance.identity.schemaVersion = 1
+		alliance.identity.selected = alliance.identity.selected or {}
+		alliance.identity.selected.emblem = alliance.identity.selected.emblem or "EMBLEM_DEFAULT"
+		alliance.identity.selected.hallBackground = alliance.identity.selected.hallBackground or "HALL_DEFAULT"
+		alliance.identity.selected.trophy = alliance.identity.selected.trophy or "TROPHY_NONE"
+		alliance.identity.selected.monument = alliance.identity.selected.monument or "MONUMENT_NONE"
+		alliance.identity.unlocked = alliance.identity.unlocked or {}
+		alliance.identity.unlocked.EMBLEM_DEFAULT = true
+		alliance.identity.unlocked.HALL_DEFAULT = true
+		alliance.identity.unlocked.TROPHY_NONE = true
+		alliance.identity.unlocked.MONUMENT_NONE = true
+		alliance.identity.unlockHistory = alliance.identity.unlockHistory or {}
+		while #alliance.identity.unlockHistory > 12 do table.remove(alliance.identity.unlockHistory, 1) end
+		if #alliance.socialOpOrder == 0 then
+			for operationId, applied in pairs(alliance.socialOps) do
+				if operationId ~= "schemaVersion" and applied == true then table.insert(alliance.socialOpOrder, operationId) end
+			end
+			table.sort(alliance.socialOpOrder)
+		end
+		while #alliance.socialOpOrder > 24 do
+			local expired = table.remove(alliance.socialOpOrder, 1)
+			alliance.socialOps[expired] = nil
+		end
+		local memberIds = {}
+		for memberId, _ in pairs(alliance.members) do if memberId ~= "schemaVersion" then table.insert(memberIds, memberId) end end
+		table.sort(memberIds)
+		local usedPublicIds = {}
+		local nextSerial = math.max(1, alliance.nextMemberSerial or 1)
+		for _, memberId in ipairs(memberIds) do
+			local existingPublicId = alliance.members[memberId].publicId
+			if existingPublicId ~= nil and existingPublicId ~= "" then
+				usedPublicIds[existingPublicId] = true
+				local parsed = tonumber(string.match(existingPublicId, "^M(%d+)$") or "0") or 0
+				nextSerial = math.max(nextSerial, parsed + 1)
+			end
+		end
+		for _, memberId in ipairs(memberIds) do
+			local memberRecord = alliance.members[memberId]
+			if memberRecord.publicId == nil or memberRecord.publicId == "" then
+				local candidate = string.format("M%03d", nextSerial)
+				while usedPublicIds[candidate] == true do nextSerial += 1 candidate = string.format("M%03d", nextSerial) end
+				memberRecord.publicId = candidate
+				usedPublicIds[candidate] = true
+				nextSerial += 1
+			end
+			memberRecord.displayName = memberRecord.displayName or ("연맹원 " .. string.sub(memberRecord.publicId, 2))
+			memberRecord.chatWindowStartUtcMs = memberRecord.chatWindowStartUtcMs or 0
+			memberRecord.chatWindowCount = memberRecord.chatWindowCount or 0
+		end
+		alliance.nextMemberSerial = nextSerial
+		return alliance
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean HasOperation(table alliance, string operationId)
+		-- Checks one server mutation id without trusting a client-provided result value.
+		return operationId ~= nil and operationId ~= "" and alliance.appliedOps[operationId] == true
+	end
+
+	@ExecSpace("ServerOnly")
+	method void RememberOperation(table alliance, string operationId)
+		-- Preserves the existing durable idempotency set for financial and progression mutations.
+		if operationId == nil or operationId == "" or alliance.appliedOps[operationId] == true then return end
+		alliance.appliedOps[operationId] = true
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean HasSocialOperation(table alliance, string operationId)
+		-- Checks the bounded idempotency window used only by high-volume social mutations.
+		return operationId ~= nil and operationId ~= "" and alliance.socialOps[operationId] == true
+	end
+
+	@ExecSpace("ServerOnly")
+	method void RememberSocialOperation(table alliance, string operationId)
+		-- Retains only the newest social operation ids while leaving financial idempotency unchanged.
+		if operationId == nil or operationId == "" or alliance.socialOps[operationId] == true then return end
+		alliance.socialOps[operationId] = true
+		table.insert(alliance.socialOpOrder, operationId)
+		while #alliance.socialOpOrder > 24 do
+			local expired = table.remove(alliance.socialOpOrder, 1)
+			alliance.socialOps[expired] = nil
+		end
+	end
+
+	@ExecSpace("ServerOnly")
+	method string AllocateMemberPublicId(table alliance)
+		-- Allocates a non-secret member identifier suitable for client DTOs and event logs.
+		local serial = alliance.nextMemberSerial or 1
+		alliance.nextMemberSerial = serial + 1
+		return string.format("M%03d", serial)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table Donate(table alliance, string memberId, integer amount, string operationId)
+		-- Applies an idempotent member donation to the existing alliance aggregate.
+		self:EnsureSchema(alliance)
+		if self:HasOperation(alliance, operationId) then return { ok = true, duplicate = true } end
+		if alliance.members[memberId] == nil or amount <= 0 then return { ok = false, code = "DONATION_INVALID" } end
+		alliance.treasury += amount
+		alliance.members[memberId].contribution += amount
+		self:RememberOperation(alliance, operationId)
+		return { ok = true, duplicate = false }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table Join(table alliance, string memberId, string role)
+		-- Adds a caller only as MEMBER; elevated roles are never accepted from a join RPC.
+		self:EnsureSchema(alliance)
+		if alliance.members[memberId] ~= nil then return { ok = true, duplicate = true } end
+		if role ~= "MEMBER" then return { ok = false, code = "ROLE_INVALID" } end
+		local memberCount = 0
+		for id, _ in pairs(alliance.members) do if id ~= "schemaVersion" then memberCount += 1 end end
+		if memberCount >= 30 then return { ok = false, code = "ALLIANCE_FULL" } end
+		local publicId = self:AllocateMemberPublicId(alliance)
+		alliance.members[memberId] = {
+			role = "MEMBER", contribution = 0, publicId = publicId,
+			displayName = "연맹원 " .. tostring(alliance.nextMemberSerial - 1), chatWindowStartUtcMs = 0, chatWindowCount = 0
+		}
+		return { ok = true, duplicate = false }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table Leave(table alliance, string memberId)
+		-- Removes a non-owner member while retaining already finalized anonymous war records.
+		self:EnsureSchema(alliance)
+		if memberId == alliance.ownerId then return { ok = false, code = "OWNER_CANNOT_LEAVE" } end
+		if alliance.members[memberId] == nil then return { ok = true, duplicate = true } end
+		alliance.members[memberId] = nil
+		return { ok = true, duplicate = false }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table Attend(table alliance, string memberId, string dayId)
+		-- Grants one attendance contribution per member and UTC day identifier.
+		self:EnsureSchema(alliance)
+		local operationId = "attend:" .. dayId .. ":" .. memberId
+		if self:HasOperation(alliance, operationId) then return { ok = true, duplicate = true } end
+		if alliance.members[memberId] == nil then return { ok = false, code = "MEMBER_NOT_FOUND" } end
+		alliance.members[memberId].contribution += _MasterDataRepositoryLogic:GetInteger("ALLIANCE_ATTEND_CONTRIBUTION")
+		self:RememberOperation(alliance, operationId)
+		return { ok = true, duplicate = false }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table CompleteMission(table alliance, string memberId, string missionId, integer score)
+		-- Applies an already validated mission result once and updates shared treasury progress.
+		self:EnsureSchema(alliance)
+		local operationId = "mission:" .. missionId .. ":" .. memberId
+		if self:HasOperation(alliance, operationId) then return { ok = true, duplicate = true } end
+		if alliance.members[memberId] == nil or score < 0 then return { ok = false, code = "MISSION_INVALID" } end
+		alliance.members[memberId].contribution += score
+		alliance.treasury += math.floor(score / _MasterDataRepositoryLogic:GetInteger("ALLIANCE_TREASURY_DIVISOR"))
+		self:RememberOperation(alliance, operationId)
+		return { ok = true, duplicate = false }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table PurchaseShop(table alliance, string memberId, string itemId, integer cost, string operationId)
+		-- Spends personal contribution once for an allow-listed application-layer shop request.
+		self:EnsureSchema(alliance)
+		if alliance.shopClaims[operationId] == true then return { ok = true, duplicate = true } end
+		if alliance.members[memberId] == nil or alliance.members[memberId].contribution < cost then return { ok = false, code = "CONTRIBUTION_LOW" } end
+		alliance.members[memberId].contribution -= cost
+		alliance.shopClaims[operationId] = true
+		return { ok = true, duplicate = false, itemId = itemId }
+	end
+
+	@ExecSpace("ServerOnly")
+	method string NormalizeSocialText(string value)
+		-- Trims and flattens one social message before it can enter shared storage or a client DTO.
+		local text = tostring(value or "")
+		local sanitized, replacementCount = string.gsub(text, "%c", " ")
+		text = sanitized
+		text = string.match(text, "^%s*(.-)%s*$") or ""
+		return text
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer Utf8Length(string value)
+		-- Counts UTF-8 code points so Korean chat limits do not split a multibyte character.
+		local count = 0
+		for index = 1, string.len(value or "") do
+			local byteValue = string.byte(value, index)
+			if byteValue < 128 or byteValue >= 192 then count += 1 end
+		end
+		return count
+	end
+
+	@ExecSpace("ServerOnly")
+	method table SendChat(table alliance, string memberId, string message, integer nowUtcMs, string operationId)
+		-- Appends a bounded chat DTO after membership, idempotency, length, and per-minute checks pass.
+		self:EnsureSchema(alliance)
+		if self:HasSocialOperation(alliance, operationId) then return { ok = true, duplicate = true } end
+		local memberRecord = alliance.members[memberId]
+		if memberRecord == nil then return { ok = false, code = "MEMBER_NOT_FOUND" } end
+		local body = self:NormalizeSocialText(message)
+		if body == "" then return { ok = false, code = "CHAT_EMPTY" } end
+		if self:Utf8Length(body) > 120 then return { ok = false, code = "CHAT_TOO_LONG" } end
+		if nowUtcMs < memberRecord.chatWindowStartUtcMs or nowUtcMs - memberRecord.chatWindowStartUtcMs >= 60000 then
+			memberRecord.chatWindowStartUtcMs = nowUtcMs
+			memberRecord.chatWindowCount = 0
+		end
+		local limit = math.max(1, _MasterDataRepositoryLogic:GetInteger("ALLIANCE_CHAT_RATE"))
+		if memberRecord.chatWindowCount >= limit then return { ok = false, code = "CHAT_RATE_LIMIT", retryable = true } end
+		memberRecord.chatWindowCount += 1
+		local entry = {
+			messageId = "MSG" .. tostring(alliance.chat.nextMessageSerial), senderPublicId = memberRecord.publicId, senderRole = memberRecord.role,
+			body = body, sentAtUtcMs = nowUtcMs
+		}
+		alliance.chat.nextMessageSerial += 1
+		table.insert(alliance.chat.messages, entry)
+		while #alliance.chat.messages > 18 do table.remove(alliance.chat.messages, 1) end
+		self:RememberSocialOperation(alliance, operationId)
+		log("DE-ALLIANCE CHAT_ACCEPT alliance=" .. alliance.allianceId .. " sender=" .. memberRecord.publicId .. " retained=" .. tostring(#alliance.chat.messages))
+		return { ok = true, duplicate = false, social = { message = entry } }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table SetNotice(table alliance, string memberId, string message, integer nowUtcMs, string operationId)
+		-- Updates the bounded alliance notice only for OWNER or OFFICER roles.
+		self:EnsureSchema(alliance)
+		if self:HasSocialOperation(alliance, operationId) then return { ok = true, duplicate = true, notice = alliance.chat.notice } end
+		local memberRecord = alliance.members[memberId]
+		if memberRecord == nil then return { ok = false, code = "MEMBER_NOT_FOUND" } end
+		if memberRecord.role ~= "OWNER" and memberRecord.role ~= "OFFICER" then return { ok = false, code = "NOTICE_FORBIDDEN" } end
+		local body = self:NormalizeSocialText(message)
+		if body == "" then return { ok = false, code = "NOTICE_EMPTY" } end
+		if self:Utf8Length(body) > 200 then return { ok = false, code = "NOTICE_TOO_LONG" } end
+		alliance.chat.notice = {
+			revision = (alliance.chat.notice.revision or 0) + 1, message = body,
+			editorPublicId = memberRecord.publicId, updatedAtUtcMs = nowUtcMs
+		}
+		self:RememberSocialOperation(alliance, operationId)
+		log("DE-ALLIANCE NOTICE_SET alliance=" .. alliance.allianceId .. " revision=" .. tostring(alliance.chat.notice.revision))
+		return { ok = true, duplicate = false, notice = alliance.chat.notice }
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer HashString(string value)
+		-- Produces a stable positive server seed from identifiers that clients cannot override through score fields.
+		local hash = 216613626
+		for index = 1, string.len(value or "") do hash = (hash * 16777619 + string.byte(value, index)) % 2147483647 end
+		return math.max(1, hash)
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer DeterministicRoll(integer seed, integer salt)
+		-- Returns a deterministic 0..9999 roll for one server-authored node transition.
+		return math.floor((seed + salt * 48271 + salt * salt * 31) % 10000)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildWarRoute(integer seed)
+		-- Builds one shared route containing every exploration objective from the alliance-war design.
+		local candidates = { "RESOURCE", "REST_DISCOVERY", "ESCAPE_PORT_DISCOVERY", "HIDDEN_ROUTE_DISCOVERY", "TRAP_INFO" }
+		local route = {}
+		for nodeIndex = 1, 5 do
+			local pick = self:DeterministicRoll(seed, nodeIndex * 17) % #candidates + 1
+			local kind = candidates[pick]
+			table.remove(candidates, pick)
+			table.insert(route, {
+				nodeIndex = nodeIndex, kind = kind,
+				difficulty = 35 + self:DeterministicRoll(seed, nodeIndex * 29) % 66
+			})
+		end
+		return route
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildWarParty(table memberRecord, table snapshot)
+		-- Reduces an anonymous frozen public snapshot to the combat metrics required by headless war scoring.
+		local attack = 0
+		local tank = 0
+		local heal = 0
+		local sense = 0
+		local luck = 0
+		local currentHpBp = 0
+		for _, combatant in ipairs(snapshot.combatants or {}) do
+			local stats = combatant.stats or {}
+			attack += math.max(1, (combatant.attack or combatant.power or 1) + (combatant.magic or 0))
+			tank += math.max(1, (combatant.maxHp or combatant.power or 1) + (stats.vit or 0) * 5)
+			heal += math.max(1, (combatant.magic or 0) + (stats.int or 0) * 3)
+			sense += math.max(0, stats.sense or 0)
+			luck += math.max(0, stats.luck or 0)
+			currentHpBp += math.max(0, math.min(10000, combatant.currentHpBp or 10000))
+		end
+		local count = math.max(1, #(snapshot.combatants or {}))
+		return {
+			memberPublicId = memberRecord.publicId,
+			power = math.max(1, _AsyncSnapshotLogic:ComputeSnapshotPower(snapshot)), attackMetric = attack,
+			tankMetric = tank, healMetric = heal, senseMetric = sense, luckMetric = luck,
+			currentHpBp = math.floor(currentHpBp / count), nodeProgress = {}
+		}
+	end
+
+	@ExecSpace("ServerOnly")
+	method table CreateWarDispatch(table alliance, string warId, integer nowUtcMs)
+		-- Creates one deterministic shared-dungeon record inside the existing alliance aggregate.
+		local seed = self:HashString("alliance-war:" .. alliance.allianceId .. ":" .. warId .. ":" .. tostring(nowUtcMs))
+		return {
+			schemaVersion = 2, warId = warId, allianceId = alliance.allianceId,
+			seed = seed, routeNodes = self:BuildWarRoute(seed), resourceOwners = {},
+			createdAtUtcMs = nowUtcMs, updatedAtUtcMs = nowUtcMs, status = "OPEN",
+			parties = {}, partiesByMember = {}, personalScores = {},
+			sharedScores = { resource = 0, boss = 0, exploration = 0, survival = 0, cooperation = 0 },
+			sharedScore = 0, eventLog = {}, personalClaims = {}, eventSequence = 0
+		}
+	end
+
+	@ExecSpace("ServerOnly")
+	method void AddWarEvent(table dispatch, string code, string actorPublicId, integer value, integer nodeIndex)
+		-- Appends one sanitized major event while retaining only the newest forty shared-dungeon events.
+		dispatch.eventSequence = (dispatch.eventSequence or 0) + 1
+		table.insert(dispatch.eventLog, {
+			sequence = dispatch.eventSequence, code = code, actorPublicId = actorPublicId,
+			value = value, nodeIndex = nodeIndex
+		})
+		while #dispatch.eventLog > 24 do table.remove(dispatch.eventLog, 1) end
+	end
+
+	@ExecSpace("ServerOnly")
+	method table SimulateWar(table dispatch)
+		-- Replays deterministic node progress and computes all score categories exclusively on the server.
+		dispatch.personalScores = {}
+		dispatch.sharedScores = { resource = 0, boss = 0, exploration = 0, survival = 0, cooperation = 0 }
+		dispatch.sharedScore = 0
+		dispatch.eventLog = {}
+		dispatch.eventSequence = 0
+		dispatch.routeNodes = dispatch.routeNodes or self:BuildWarRoute(dispatch.seed)
+		dispatch.resourceOwners = {}
+		local resourceContenders = {}
+		table.sort(dispatch.parties, function(a, b) return a.memberPublicId < b.memberPublicId end)
+		for partyIndex, party in ipairs(dispatch.parties) do
+			local resourceScore = 0
+			local explorationScore = 0
+			local survivalScore = 0
+			party.nodeProgress = {}
+			for _, routeNode in ipairs(dispatch.routeNodes) do
+				local nodeIndex = routeNode.nodeIndex
+				local roll = self:DeterministicRoll(dispatch.seed, partyIndex * 100 + nodeIndex)
+				local nodeKind = routeNode.kind
+				local nodeScore = 0
+				if nodeKind == "RESOURCE" then
+					nodeScore = math.max(1, math.floor((party.power + party.senseMetric * 8 + party.luckMetric * 4 + roll % 200) / 40))
+					resourceScore += nodeScore
+					local best = resourceContenders[nodeIndex]
+					if best == nil or nodeScore > best.score then
+						resourceContenders[nodeIndex] = { memberPublicId = party.memberPublicId, score = nodeScore }
+					end
+				elseif nodeKind == "REST_DISCOVERY" then
+					nodeScore = math.max(1, math.floor((party.senseMetric * 5 + party.luckMetric * 2 + roll % 100) / 12))
+					explorationScore += nodeScore
+				elseif nodeKind == "ESCAPE_PORT_DISCOVERY" then
+					nodeScore = math.max(1, math.floor((party.senseMetric * 4 + party.luckMetric * 3 + roll % 120) / 11))
+					explorationScore += nodeScore
+				elseif nodeKind == "HIDDEN_ROUTE_DISCOVERY" then
+					nodeScore = math.max(1, math.floor((party.senseMetric * 6 + party.luckMetric * 4 + roll % 140) / 10))
+					explorationScore += nodeScore
+				else
+					local detected = party.senseMetric * 3 + party.luckMetric + roll % 100 >= routeNode.difficulty
+					nodeScore = detected and math.max(5, math.floor((party.senseMetric + party.luckMetric) / 3)) or 2
+					if detected then explorationScore += nodeScore survivalScore += 12 else survivalScore += 3 end
+					nodeKind = detected and "TRAP_INFO_SHARED" or "TRAP_TRIGGERED"
+				end
+				table.insert(party.nodeProgress, { nodeIndex = nodeIndex, kind = nodeKind, score = nodeScore })
+				self:AddWarEvent(dispatch, nodeKind, party.memberPublicId, nodeScore, nodeIndex)
+			end
+			local damageScore = math.max(1, math.floor((party.attackMetric + party.power) / 12))
+			local tankScore = math.max(1, math.floor(party.tankMetric / 18))
+			local healScore = math.max(1, math.floor(party.healMetric / 10))
+			local bossScore = math.floor(damageScore * 40 / 100 + tankScore * 30 / 100 + healScore * 30 / 100)
+			local escaped = party.currentHpBp >= 1800 + self:DeterministicRoll(dispatch.seed, partyIndex * 1000 + 77) % 4500
+			survivalScore += escaped and 50 or 10
+			table.insert(party.nodeProgress, { nodeIndex = 6, kind = "BOSS", score = bossScore, escaped = escaped })
+			self:AddWarEvent(dispatch, escaped and "BOSS_ESCAPE" or "BOSS_RETREAT", party.memberPublicId, bossScore, 6)
+			dispatch.personalScores[party.memberPublicId] = {
+				resource = resourceScore, boss = bossScore, exploration = explorationScore,
+				survival = survivalScore, cooperation = 0,
+				bossBreakdown = { damage = damageScore, tank = tankScore, heal = healScore, damageWeight = 40, tankWeight = 30, healWeight = 30 },
+				total = resourceScore + bossScore + explorationScore + survivalScore
+			}
+			dispatch.sharedScores.resource += resourceScore
+			dispatch.sharedScores.boss += bossScore
+			dispatch.sharedScores.exploration += explorationScore
+			dispatch.sharedScores.survival += survivalScore
+		end
+		for nodeIndex, owner in pairs(resourceContenders) do
+			dispatch.resourceOwners[tostring(nodeIndex)] = owner.memberPublicId
+			self:AddWarEvent(dispatch, "RESOURCE_CONTROL", owner.memberPublicId, owner.score, nodeIndex)
+		end
+		local partyCount = #dispatch.parties
+		local cooperationTotal = partyCount >= 2 and math.min(300,
+			partyCount * 15 + math.floor((dispatch.sharedScores.resource + dispatch.sharedScores.exploration) / 12)) or 0
+		local cooperationShare = partyCount > 0 and math.floor(cooperationTotal / partyCount) or 0
+		for _, party in ipairs(dispatch.parties) do
+			local personal = dispatch.personalScores[party.memberPublicId]
+			personal.cooperation = cooperationShare
+			personal.total += cooperationShare
+		end
+		dispatch.sharedScores.cooperation = cooperationTotal
+		dispatch.sharedScore = dispatch.sharedScores.resource + dispatch.sharedScores.boss
+			+ dispatch.sharedScores.exploration + dispatch.sharedScores.survival + cooperationTotal
+		dispatch.status = "RESOLVED"
+		self:AddWarEvent(dispatch, "ALLIANCE_RESOLVED", "ALLIANCE", dispatch.sharedScore, 0)
+		return dispatch
+	end
+
+	@ExecSpace("ServerOnly")
+	method table DispatchWarParty(table alliance, string memberId, table snapshot, string warId, integer nowUtcMs, string operationId)
+		-- Adds one member's frozen RAID snapshot and recomputes the shared dungeon without client score input.
+		self:EnsureSchema(alliance)
+		local existing = alliance.warDispatches[warId]
+		if self:HasOperation(alliance, operationId) then return { ok = true, duplicate = true, dispatch = existing } end
+		local memberRecord = alliance.members[memberId]
+		if memberRecord == nil then return { ok = false, code = "MEMBER_NOT_FOUND" } end
+		if snapshot == nil or snapshot.snapshotFrozen ~= true or snapshot.formationKind ~= "RAID"
+			or snapshot.combatants == nil or #snapshot.combatants ~= 4 then
+			return { ok = false, code = "RAID_SNAPSHOT_INVALID" }
+		end
+		if warId == nil or warId == "" or string.len(warId) > 60 then return { ok = false, code = "WAR_ID_INVALID" } end
+		local dispatch = existing
+		if dispatch == nil or (dispatch.schemaVersion or 0) < 2 then
+			dispatch = self:CreateWarDispatch(alliance, warId, nowUtcMs)
+			alliance.warDispatches[warId] = dispatch
+			table.insert(alliance.warOrder, warId)
+		end
+		if dispatch.partiesByMember[memberId] ~= nil then
+			self:RememberOperation(alliance, operationId)
+			return { ok = true, duplicate = true, dispatch = dispatch }
+		end
+		for claimKey, claimValue in pairs(dispatch.personalClaims or {}) do
+			if claimKey ~= "schemaVersion" and claimValue ~= nil then return { ok = false, code = "WAR_ROSTER_LOCKED" } end
+		end
+		if #dispatch.parties >= 8 then return { ok = false, code = "WAR_PARTY_LIMIT" } end
+		local party = self:BuildWarParty(memberRecord, snapshot)
+		dispatch.partiesByMember[memberId] = party.memberPublicId
+		table.insert(dispatch.parties, party)
+		dispatch.updatedAtUtcMs = nowUtcMs
+		self:SimulateWar(dispatch)
+		self:RememberOperation(alliance, operationId)
+		while #alliance.warOrder > 1 do
+			local expiredWarId = table.remove(alliance.warOrder, 1)
+			if expiredWarId ~= warId then alliance.warDispatches[expiredWarId] = nil end
+		end
+		log("DE-ALLIANCE WAR_RESOLVED war=" .. warId .. " parties=" .. tostring(#dispatch.parties)
+			.. " score=" .. tostring(dispatch.sharedScore) .. " routeNodes=" .. tostring(#dispatch.routeNodes))
+		return { ok = true, duplicate = false, dispatch = dispatch }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildWarDispatch(table alliance, table publicSnapshots, string warId)
+		-- Preserves the server-only probe helper by assigning frozen snapshots to current members before simulation.
+		self:EnsureSchema(alliance)
+		local memberIds = {}
+		for memberId, _ in pairs(alliance.members) do if memberId ~= "schemaVersion" then table.insert(memberIds, memberId) end end
+		table.sort(memberIds)
+		local dispatch = nil
+		for index, snapshot in ipairs(publicSnapshots or {}) do
+			if index > #memberIds then break end
+			local result = self:DispatchWarParty(alliance, memberIds[index], snapshot, warId, 0, "probe-dispatch:" .. warId .. ":" .. tostring(index))
+			if result.ok then dispatch = result.dispatch end
+		end
+		return dispatch or self:CreateWarDispatch(alliance, warId, 0)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ClaimWarResult(table dispatch, string memberId, integer ignoredClientContribution, string operationId, boolean simulateSaveFailure)
+		-- Claims only the stored server-computed personal score; the legacy numeric argument is intentionally ignored.
+		if dispatch == nil or dispatch.partiesByMember == nil then return { ok = false, code = "WAR_NOT_FOUND" } end
+		dispatch.personalClaims = dispatch.personalClaims or {}
+		dispatch.personalScores = dispatch.personalScores or {}
+		local partyReference = dispatch.partiesByMember[memberId]
+		if partyReference == nil then return { ok = false, code = "WAR_NOT_PARTICIPANT" } end
+		local publicId = type(partyReference) == "table" and partyReference.memberPublicId or tostring(partyReference)
+		local existing = dispatch.personalClaims[publicId]
+		if existing ~= nil then return { ok = true, duplicate = true, reward = existing.reward, score = existing.score,
+			scoreBreakdown = dispatch.personalScores[publicId] } end
+		if simulateSaveFailure then return { ok = false, code = "PARTIAL_SAVE", retryable = true } end
+		local score = dispatch.personalScores[publicId]
+		if score == nil then return { ok = false, code = "WAR_SCORE_MISSING" } end
+		local reward = math.max(1, math.floor(score.total / 20))
+		dispatch.personalClaims[publicId] = { operationId = operationId, reward = reward, score = score.total }
+		dispatch.status = "CLAIMING"
+		local claimedCount = 0
+		for claimKey, claimValue in pairs(dispatch.personalClaims) do
+			if claimKey ~= "schemaVersion" and claimValue ~= nil then claimedCount += 1 end
+		end
+		if claimedCount >= #(dispatch.parties or {}) then dispatch.status = "COMPLETE" end
+		log("DE-ALLIANCE WAR_CLAIM war=" .. dispatch.warId .. " member=" .. publicId
+			.. " serverScore=" .. tostring(score.total) .. " reward=" .. tostring(reward))
+		return { ok = true, duplicate = false, reward = reward, score = score.total, scoreBreakdown = score }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GetIdentityDefinition(string itemId)
+		-- Returns the server-owned cost and achievement requirements for one non-combat identity item.
+		if itemId == "EMBLEM_DEFAULT" then return { category = "emblem", treasuryCost = 0, bossRequired = 0, cooperationRequired = 0 } end
+		if itemId == "EMBLEM_OAK" then return { category = "emblem", treasuryCost = 20, bossRequired = 0, cooperationRequired = 0 } end
+		if itemId == "HALL_DEFAULT" then return { category = "hallBackground", treasuryCost = 0, bossRequired = 0, cooperationRequired = 0 } end
+		if itemId == "HALL_LIBRARY" then return { category = "hallBackground", treasuryCost = 40, bossRequired = 0, cooperationRequired = 0 } end
+		if itemId == "TROPHY_NONE" then return { category = "trophy", treasuryCost = 0, bossRequired = 0, cooperationRequired = 0 } end
+		if itemId == "TROPHY_BOSS_HUNTERS" then return { category = "trophy", treasuryCost = 0, bossRequired = 120, cooperationRequired = 0 } end
+		if itemId == "MONUMENT_NONE" then return { category = "monument", treasuryCost = 0, bossRequired = 0, cooperationRequired = 0 } end
+		if itemId == "MONUMENT_UNITY" then return { category = "monument", treasuryCost = 0, bossRequired = 0, cooperationRequired = 60 } end
+		return nil
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GetAllianceWarAchievements(table alliance)
+		-- Aggregates retained war outcomes for identity unlock requirements without affecting combat power.
+		local boss = 0
+		local cooperation = 0
+		for warId, dispatch in pairs(alliance.warDispatches or {}) do
+			if warId ~= "schemaVersion" and type(dispatch) == "table" then
+				local scores = dispatch.sharedScores or {}
+				boss += scores.boss or 0
+				cooperation += scores.cooperation or 0
+			end
+		end
+		return { boss = boss, cooperation = cooperation }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table UnlockAndSelectIdentity(table alliance, string memberId, string itemId, integer nowUtcMs, string operationId)
+		-- Unlocks and selects an allow-listed cosmetic identity item under role, treasury, and achievement checks.
+		self:EnsureSchema(alliance)
+		if self:HasSocialOperation(alliance, operationId) then return { ok = true, duplicate = true, identity = alliance.identity } end
+		local memberRecord = alliance.members[memberId]
+		if memberRecord == nil then return { ok = false, code = "MEMBER_NOT_FOUND" } end
+		if memberRecord.role ~= "OWNER" and memberRecord.role ~= "OFFICER" then return { ok = false, code = "IDENTITY_FORBIDDEN" } end
+		local definition = self:GetIdentityDefinition(itemId)
+		if definition == nil then return { ok = false, code = "IDENTITY_ITEM_INVALID" } end
+		local newlyUnlocked = alliance.identity.unlocked[itemId] ~= true
+		if newlyUnlocked then
+			local achievements = self:GetAllianceWarAchievements(alliance)
+			if achievements.boss < definition.bossRequired then return { ok = false, code = "IDENTITY_BOSS_REQUIRED" } end
+			if achievements.cooperation < definition.cooperationRequired then return { ok = false, code = "IDENTITY_COOP_REQUIRED" } end
+			if alliance.treasury < definition.treasuryCost then return { ok = false, code = "IDENTITY_TREASURY_LOW" } end
+			alliance.treasury -= definition.treasuryCost
+			alliance.identity.unlocked[itemId] = true
+			table.insert(alliance.identity.unlockHistory, { itemId = itemId, unlockedAtUtcMs = nowUtcMs })
+			while #alliance.identity.unlockHistory > 12 do table.remove(alliance.identity.unlockHistory, 1) end
+		end
+		alliance.identity.selected[definition.category] = itemId
+		self:RememberSocialOperation(alliance, operationId)
+		log("DE-ALLIANCE IDENTITY_SET alliance=" .. alliance.allianceId .. " item=" .. itemId
+			.. " unlocked=" .. tostring(newlyUnlocked) .. " combatBonus=0")
+		return { ok = true, duplicate = false, newlyUnlocked = newlyUnlocked, identity = alliance.identity }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildWarDto(table dispatch, string viewerMemberId)
+		-- Projects one shared-dungeon result without private profile codes, raw snapshots, or storage metadata.
+		if dispatch == nil then return nil end
+		local publicId = ""
+		if dispatch.partiesByMember ~= nil and dispatch.partiesByMember[viewerMemberId] ~= nil then
+			local partyReference = dispatch.partiesByMember[viewerMemberId]
+			publicId = type(partyReference) == "table" and partyReference.memberPublicId or tostring(partyReference)
+		end
+		local personalScores = dispatch.personalScores or {}
+		local personalClaims = dispatch.personalClaims or {}
+		local personal = publicId ~= "" and personalScores[publicId] or nil
+		local events = {}
+		for _, event in ipairs(dispatch.eventLog or {}) do
+			table.insert(events, {
+				sequence = event.sequence, code = event.code, actorPublicId = event.actorPublicId,
+				value = event.value, nodeIndex = event.nodeIndex, atUtcMs = event.atUtcMs or dispatch.updatedAtUtcMs
+			})
+		end
+		return {
+			warId = dispatch.warId, status = dispatch.status, partyCount = #(dispatch.parties or {}),
+			sharedScore = dispatch.sharedScore or 0,
+			sharedScores = _AsyncSnapshotLogic:CopyValue(dispatch.sharedScores or {}),
+			personalScore = _AsyncSnapshotLogic:CopyValue(personal or {}),
+			claimed = publicId ~= "" and personalClaims[publicId] ~= nil,
+			eventLog = events
+		}
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildClientDto(table alliance, string viewerMemberId)
+		-- Builds the only alliance shape allowed across RPC, excluding ProfileCode, operation ids, seeds, and raw snapshots.
+		self:EnsureSchema(alliance)
+		local memberRows = {}
+		local viewer = alliance.members[viewerMemberId]
+		for memberId, memberRecord in pairs(alliance.members) do
+			if memberId ~= "schemaVersion" then
+				table.insert(memberRows, {
+					memberPublicId = memberRecord.publicId, displayName = memberRecord.displayName, role = memberRecord.role,
+					contribution = memberRecord.contribution or 0, isSelf = memberId == viewerMemberId
+				})
+			end
+		end
+		table.sort(memberRows, function(a, b) return a.memberPublicId < b.memberPublicId end)
+		local chatRows = {}
+		if viewer ~= nil then
+		local firstChat = math.max(1, #alliance.chat.messages - 17)
+			for index = firstChat, #alliance.chat.messages do
+				local message = alliance.chat.messages[index]
+				if message ~= nil then table.insert(chatRows, _AsyncSnapshotLogic:CopyValue(message)) end
+			end
+		end
+		local unlocked = {}
+		for itemId, enabled in pairs(alliance.identity.unlocked) do if enabled == true then table.insert(unlocked, itemId) end end
+		table.sort(unlocked)
+		local wars = {}
+		if viewer ~= nil then
+			for _, warId in ipairs(alliance.warOrder or {}) do
+				local dto = self:BuildWarDto(alliance.warDispatches[warId], viewerMemberId)
+				if dto ~= nil then table.insert(wars, dto) end
+			end
+		end
+		local owner = alliance.members[alliance.ownerId]
+		local notice = viewer ~= nil and _AsyncSnapshotLogic:CopyValue(alliance.chat.notice)
+			or { revision = 0, message = "", editorPublicId = "", updatedAtUtcMs = 0 }
+		return {
+			schemaVersion = 3, allianceId = alliance.allianceId, level = alliance.level, treasury = alliance.treasury,
+			ownerPublicId = owner ~= nil and owner.publicId or "", viewerRole = viewer ~= nil and viewer.role or "",
+			members = memberRows, competitiveBuffAllowed = false,
+			social = { chat = chatRows, notice = notice },
+			identity = {
+				selected = _AsyncSnapshotLogic:CopyValue(alliance.identity.selected), unlocked = unlocked,
+				combatPowerBonus = 0
+			},
+			wars = wars, latestWar = #wars > 0 and wars[#wars] or nil
+		}
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GetOperationPolicy()
+		-- Exposes bounded social and mutation policies for diagnostics without granting client authority.
+		return {
+			chatRatePerMinute = _MasterDataRepositoryLogic:GetInteger("ALLIANCE_CHAT_RATE"),
+			donationRatePerMinute = _MasterDataRepositoryLogic:GetInteger("ALLIANCE_DONATION_RATE"),
+			chatRetained = 18, socialOperationRetained = 24, eventLogRetained = 24,
+			warRetained = 1, warPartyLimit = 8, memberLimit = 30,
+			reportEnabled = true, competitiveBuffAllowed = false
+		}
+	end
+
+end

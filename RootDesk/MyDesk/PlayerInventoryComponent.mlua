@@ -80,7 +80,7 @@ script PlayerInventoryComponent extends Component
 			["starter-mage-weapon"] = "wp_ash_wand", ["starter-mage-armor"] = "ar_apprentice_robe", ["starter-mage-accessory"] = "ac_mana_thread"
 		}
 		for instanceId, templateId in pairs(exactTemplates) do
-			local exact = _M2EquipmentData:BuildInventoryItem(instanceId, templateId, true)
+			local exact = _EquipmentCatalogLogic:BuildInventoryItem(instanceId, templateId, true)
 			if exact ~= nil then exact.decomposable = false items[instanceId] = exact end
 		end
 		items["starter-guardian-weapon"].bonuses.roleLabel = "FRONTLINE"
@@ -128,8 +128,8 @@ script PlayerInventoryComponent extends Component
 
 	@ExecSpace("ServerOnly")
 	method table BuildDefaultData()
-		_M2MasterDataRepositoryLogic:EnsureLoaded()
-		local bootstrap = _M2MasterDataRepositoryLogic.InventoryBootstrap
+		_MasterDataRepositoryLogic:EnsureLoaded()
+		local bootstrap = _MasterDataRepositoryLogic.InventoryBootstrap
 		local items = { schemaVersion = 1 }
 		local equipped = { schemaVersion = 1 }
 		for instanceId, item in pairs(bootstrap.items) do items[instanceId] = item end
@@ -191,7 +191,7 @@ script PlayerInventoryComponent extends Component
 			if schemaTwoChanged then
 				data.dataVersion = (data.dataVersion or 1) + 1
 				changed = true
-				log("M2-GDD09 INVENTORY_GROWTH_MIGRATION_OK starterGear=9 stackables=true")
+				log("DE-GDD09 INVENTORY_GROWTH_MIGRATION_OK starterGear=9 stackables=true")
 			end
 		end
 		if self:RepairEquipmentBindings(data) then
@@ -260,7 +260,7 @@ script PlayerInventoryComponent extends Component
 		if data.dataVersion ~= expectedVersion then return { ok = false, code = "VERSION_CONFLICT", mutated = false, version = data.dataVersion } end
 		if itemInstanceId == "" or data.items[itemInstanceId] ~= nil then return { ok = false, code = "ITEM_INSTANCE_DUPLICATE", mutated = false, version = data.dataVersion } end
 		if self:EquipmentItemCount(data) >= data.capacity then return { ok = false, code = "INVENTORY_FULL", mutated = false, version = data.dataVersion } end
-		local item = _M2EquipmentData:BuildInventoryItem(itemInstanceId, templateId, false)
+		local item = _EquipmentCatalogLogic:BuildInventoryItem(itemInstanceId, templateId, false)
 		if item == nil then return { ok = false, code = "EQUIPMENT_TEMPLATE_NOT_FOUND", mutated = false, version = data.dataVersion } end
 		data.items[itemInstanceId] = item
 		data.appliedOps[operationId] = true
@@ -276,12 +276,12 @@ script PlayerInventoryComponent extends Component
 		if data == nil or data.stackables == nil then return { ok = false, code = "LOAD_NOT_READY", mutated = false, version = 0 } end
 		if data.appliedOps[operationId] == true then return { ok = true, code = "OK", mutated = false, version = data.dataVersion } end
 		if data.dataVersion ~= expectedVersion then return { ok = false, code = "VERSION_CONFLICT", mutated = false, version = data.dataVersion } end
-		local canonical = _M2SkillData:CanonicalSkillId(skillId)
+		local canonical = _SkillCatalogLogic:CanonicalSkillId(skillId)
 		if canonical == "" then return { ok = false, code = "SKILL_NOT_FOUND", mutated = false, version = data.dataVersion } end
 		local stoneId = "skill_stone." .. canonical
 		if (data.stackables[stoneId] or 0) < 1 then return { ok = false, code = "SKILL_STONE_LOW", mutated = false, version = data.dataVersion } end
-		if _M2SkillData:HasSkill(character, canonical, "") then
-			local fragment = _M2SkillData:GetFragmentYield(canonical)
+		if _SkillCatalogLogic:HasSkill(character, canonical, "") then
+			local fragment = _SkillCatalogLogic:GetFragmentYield(canonical)
 			data.stackables[stoneId] -= 1
 			data.stackables[fragment.id] = (data.stackables[fragment.id] or 0) + fragment.amount
 			data.appliedOps[operationId] = true
@@ -290,12 +290,12 @@ script PlayerInventoryComponent extends Component
 			self.PayloadJson = _HttpService:JSONEncode(data)
 			return { ok = true, code = "DUPLICATE_TO_FRAGMENT", mutated = true, version = data.dataVersion, fragmentId = fragment.id, fragmentAmount = fragment.amount }
 		end
-		local requirement = _M2SkillData:MeetsRequirements(character, canonical, context)
+		local requirement = _SkillCatalogLogic:MeetsRequirements(character, canonical, context)
 		if not requirement.ok then return { ok = false, code = requirement.code, mutated = false, version = data.dataVersion } end
 		local slot = replaceSlot or ""
-		if slot == "" then slot = _M2SkillData:FindFirstEligibleEmptySlot(character, canonical, context) end
+		if slot == "" then slot = _SkillCatalogLogic:FindFirstEligibleEmptySlot(character, canonical, context) end
 		if slot == "" then return { ok = false, code = "SKILL_REPLACEMENT_REQUIRED", mutated = false, version = data.dataVersion } end
-		local placement = _M2SkillData:CanPlaceSkill(character, canonical, slot, context)
+		local placement = _SkillCatalogLogic:CanPlaceSkill(character, canonical, slot, context)
 		if not placement.ok then return { ok = false, code = placement.code, mutated = false, version = data.dataVersion } end
 		local replacedSkillId = character.skillSlots[slot] or ""
 		character.skillSlots[slot] = canonical
@@ -319,8 +319,8 @@ script PlayerInventoryComponent extends Component
 		if data.appliedOps[operationId] == true then return { ok = true, code = "OK", mutated = false, version = data.dataVersion } end
 		if data.dataVersion ~= expectedVersion then return { ok = false, code = "VERSION_CONFLICT", mutated = false, version = data.dataVersion } end
 		grade = string.upper(grade or "")
-		local skill = _M2SkillData:GetSkill(targetSkillId)
-		local cost = _M2SkillData:GetFragmentExchangeCost(grade)
+		local skill = _SkillCatalogLogic:GetSkill(targetSkillId)
+		local cost = _SkillCatalogLogic:GetFragmentExchangeCost(grade)
 		if skill == nil or skill.grade ~= grade or cost <= 0 then return { ok = false, code = "FRAGMENT_EXCHANGE_INVALID", mutated = false, version = data.dataVersion } end
 		local fragmentId = "skill_fragment_" .. string.lower(grade)
 		local accountBalance = data.stackables[fragmentId] or 0
@@ -349,7 +349,7 @@ script PlayerInventoryComponent extends Component
 		if data.dataVersion ~= expectedVersion then return { ok = false, code = "VERSION_CONFLICT", mutated = false, version = data.dataVersion } end
 		if character == nil then return { ok = false, code = "CHARACTER_NOT_FOUND", mutated = false, version = data.dataVersion } end
 		tier = string.upper(tier or "")
-		local cap = _M2SkillData:GetAwakeningPotentialCap(tier)
+		local cap = _SkillCatalogLogic:GetAwakeningPotentialCap(tier)
 		if cap <= 0 then return { ok = false, code = "AWAKENING_TIER_INVALID", mutated = false, version = data.dataVersion } end
 		if (character.potential or 0) >= cap then return { ok = false, code = "AWAKENING_CAP_REACHED", mutated = false, version = data.dataVersion, potential = character.potential, cap = cap } end
 		local stoneId = "awakening_stone_" .. string.lower(tier)
@@ -365,12 +365,12 @@ script PlayerInventoryComponent extends Component
 
 	@ExecSpace("ServerOnly")
 	method boolean IsEngravingStat(string stat)
-		return _M2SkillData:IsEngravingStat(stat)
+		return _SkillCatalogLogic:IsEngravingStat(stat)
 	end
 
 	@ExecSpace("ServerOnly")
 	method table EngravingRule(string tier)
-		return _M2SkillData:GetEngravingRule(tier)
+		return _SkillCatalogLogic:GetEngravingRule(tier)
 	end
 
 	@ExecSpace("ServerOnly")
@@ -444,6 +444,7 @@ script PlayerInventoryComponent extends Component
 
 	@ExecSpace("ServerOnly")
 	method table GetEquippedStatBonuses(string characterId)
+		-- Returns practical-combat stats, including template stats and magic engravings.
 		local result = { str = 0, agi = 0, int = 0, vit = 0, sense = 0, luck = 0 }
 		local data = self:GetData()
 		if data == nil then return result end
@@ -463,6 +464,26 @@ script PlayerInventoryComponent extends Component
 					if engraving ~= nil and result[engraving.stat] ~= nil then
 						result[engraving.stat] += math.max(0, math.min(3, engraving.amount or 0))
 					end
+				end
+			end
+		end
+		return result
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GetEquippedEngravingStats(string characterId)
+		-- Isolates magic-engraving stats for the matching-power formula without counting template stats twice.
+		local result = { str = 0, agi = 0, int = 0, vit = 0, sense = 0, luck = 0 }
+		local data = self:GetData()
+		if data == nil or data.items == nil or data.equippedByCharacter == nil then return result end
+		local slots = data.equippedByCharacter[characterId]
+		if slots == nil then return result end
+		for _, itemId in ipairs({ slots.weapon, slots.armor, slots.accessory }) do
+			local item = itemId ~= nil and itemId ~= "" and data.items[itemId] or nil
+			if self:IsValidEquippedItem(item, characterId) then
+				local engraving = item.engraving
+				if engraving ~= nil and result[engraving.stat] ~= nil then
+					result[engraving.stat] += math.max(0, math.min(3, engraving.amount or 0))
 				end
 			end
 		end

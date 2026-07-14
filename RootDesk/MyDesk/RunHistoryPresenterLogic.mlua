@@ -1,0 +1,39 @@
+@Logic
+script RunHistoryPresenterLogic extends Logic
+
+	property TextGUIRendererComponent ReportBody = "3e7467e5-7c18-4c8e-b24d-b22534fbb003"
+
+	property ButtonComponent PreviousButton = "1684de38-f246-43e7-ad14-354af36b459d"
+
+	property ButtonComponent NextButton = "247b73e0-8bc5-4d5d-b362-92bde92d087e"
+
+	property any Entries = nil
+
+	property integer Index = 1
+
+	@ExecSpace("ClientOnly")
+	method void SetEntries(table records)
+		self.Entries = {} for id, entry in pairs(records or {}) do if id ~= "schemaVersion" then table.insert(self.Entries, entry) end end
+		table.sort(self.Entries, function(a, b) return (a.sequence or 0) > (b.sequence or 0) end) self.Index = 1
+	end
+
+	@ExecSpace("ClientOnly")
+	method table Render()
+		local count = self.Entries ~= nil and #self.Entries or 0
+		if count == 0 then self.ReportBody.Text = "아직 저장된 원정 기록이 없습니다.\n첫 원정을 마치고 정산하면 최근 20건이 표시됩니다." self.PreviousButton.Entity.Enable = false self.NextButton.Entity.Enable = false return { state = "EMPTY", message = "기록 없음" } end
+		self.Index = math.max(1, math.min(count, self.Index)) local entry = self.Entries[self.Index]
+		self.ReportBody.Text = tostring(self.Index) .. " / " .. tostring(count) .. "  ·  " .. tostring(entry.settlementId) .. "\n" .. _ReportProjectorLogic:Project(entry.reportFacts or {}, nil)
+		self.PreviousButton.Entity.Enable = self.Index > 1 self.NextButton.Entity.Enable = self.Index < count return { state = "CONTENT", message = "최근 20건 보관" }
+	end
+
+	@ExecSpace("ClientOnly")
+	method table Previous()
+		if self.Index > 1 then self.Index -= 1 end return self:Render()
+	end
+
+	@ExecSpace("ClientOnly")
+	method table Next()
+		if self.Entries ~= nil and self.Index < #self.Entries then self.Index += 1 end return self:Render()
+	end
+
+end

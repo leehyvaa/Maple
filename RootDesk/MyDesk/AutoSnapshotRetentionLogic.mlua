@@ -1,0 +1,82 @@
+@Logic
+script AutoSnapshotRetentionLogic extends Logic
+
+	property integer DetailRetentionMs = 604800000
+
+	property integer MaxSummaryHistory = 100
+
+	@ExecSpace("ServerOnly")
+	method void EnsureBuckets(table data)
+		if data.autoSnapshotArchive == nil then data.autoSnapshotArchive = { schemaVersion = 1 } end
+		if data.autoResultHistory == nil then data.autoResultHistory = { schemaVersion = 1 } end
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildArchiveRecord(table job, table simulation, integer completedAtUtcMs)
+		local report = simulation.report or (simulation.run ~= nil and simulation.run.resultReport or {})
+		local detailedInput = { schemaVersion = 1, explorationId = job.jobId, userPartyId = job.snapshot.squadId,
+			dungeonId = job.dungeonId, nodeMapId = job.nodeMapId, directive = job.directive,
+			startedAtUtcMs = job.startedAtUtcMs, completeAtUtcMs = job.completeAtUtcMs, seed = job.seed,
+			partySnapshot = job.snapshot.combatants, rivalRoster = job.snapshot.rivalRoster,
+			dungeonLayout = job.snapshot.dungeonLayout, equipmentSkillSummary = job.snapshot.equipmentSkillSummary,
+			environmentSnapshot = job.snapshot.environmentSnapshot,
+			weeklySeed = job.snapshot.weeklySeed, weeklyMutation = job.snapshot.weeklyMutation,
+			consumableBuffSnapshot = job.snapshot.consumableBuffSnapshot }
+		return { schemaVersion = 1, explorationId = job.jobId,
+			storageKey = job.snapshotStorageKey or ("auto-snapshot:" .. tostring(job.jobId)),
+			completedAtUtcMs = completedAtUtcMs, purgeAtUtcMs = completedAtUtcMs + self.DetailRetentionMs,
+			detail = detailedInput, replay = { schemaVersion = 1, decisionTrace = simulation.run.decisionTrace or {} },
+			resultSummary = report.summary or {}, report = report }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table Archive(table data, table job, table simulation, integer completedAtUtcMs)
+		self:EnsureBuckets(data)
+		local record = self:BuildArchiveRecord(job, simulation, completedAtUtcMs)
+		data.autoSnapshotArchive[job.jobId] = record
+		job.snapshotStorageKey = record.storageKey
+		job.snapshotPurgeAtUtcMs = record.purgeAtUtcMs
+		job.snapshotRetained = true
+		log("DE-GDD10 AUTO_SNAPSHOT_ARCHIVED job=" .. tostring(job.jobId)
+			.. " purgeAt=" .. tostring(record.purgeAtUtcMs))
+		return record
+	end
+
+	@ExecSpace("ServerOnly")
+	method void TrimSummaryHistory(table history)
+		local rows = {}
+		for jobId, entry in pairs(history or {}) do
+			if jobId ~= "schemaVersion" then table.insert(rows, { jobId = jobId, completedAtUtcMs = entry.completedAtUtcMs or 0 }) end
+		end
+		if #rows <= self.MaxSummaryHistory then return end
+		table.sort(rows, function(a, b) return a.completedAtUtcMs < b.completedAtUtcMs end)
+		for index = 1, #rows - self.MaxSummaryHistory do history[rows[index].jobId] = nil end
+	end
+
+	@ExecSpace("ServerOnly")
+	method table Cleanup(table data, integer nowUtcMs)
+		self:EnsureBuckets(data)
+		local purged = 0
+		for jobId, record in pairs(data.autoSnapshotArchive) do
+			if jobId ~= "schemaVersion" and (record.purgeAtUtcMs or 0) <= nowUtcMs then
+				data.autoResultHistory[jobId] = { schemaVersion = 1, explorationId = jobId,
+					completedAtUtcMs = record.completedAtUtcMs or 0, resultSummary = record.resultSummary or {},
+					reportSummary = record.report ~= nil and record.report.summary or {} }
+				data.autoSnapshotArchive[jobId] = nil
+				purged += 1
+			end
+		end
+		for key, job in pairs(data.jobs or {}) do
+			if key ~= "schemaVersion" and job.jobType == "AUTO_EXPLORATION" and job.state == "SETTLEMENT"
+				and job.snapshotRetained == true and (job.snapshotPurgeAtUtcMs or 0) <= nowUtcMs then
+				job.snapshot = { schemaVersion = 1, purged = true, storageKey = job.snapshotStorageKey or "" }
+				if job.result ~= nil and job.result.replay ~= nil then job.result.replay.decisionTrace = { schemaVersion = 1 } end
+				job.snapshotRetained = false
+			end
+		end
+		self:TrimSummaryHistory(data.autoResultHistory)
+		if purged > 0 then log("DE-GDD10 AUTO_SNAPSHOT_PURGED count=" .. tostring(purged) .. " now=" .. tostring(nowUtcMs)) end
+		return { schemaVersion = 1, changed = purged > 0, purgedCount = purged }
+	end
+
+end

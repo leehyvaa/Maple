@@ -1,270 +1,155 @@
-# 부록 15. 던전 노드맵 UserDataSet 계약
+# 부록 15. 던전 마스터 데이터와 노드맵 계약
 
-> **MSW 기술 구현 최우선 계약:** [18_Technical_Design_Document.md](18_Technical_Design_Document.md)
->
-> 충돌 시 부록 18의 MSW/mLua 계약을 우선한다. 이 문서는 그 계약을 구체화하는 던전 정적 데이터 명세다.
+> 기술 구현 최우선 계약: [부록 18](18_Technical_Design_Document.md)
+> 이 문서는 현재 던전 정적 데이터의 제품 계약을 정의한다. 행 수와 참조 무결성은 실제 UserDataSet 감사로 확인한다.
 
-> 플랫폼: MapleStory Worlds / CoreVersion 26.5.0.0
-> 현재 제품 계약: **던전당 21노드 이상**, 수동/자동 공용 고정 그래프
-> `START → MONSTER → EXIT` 3노드·2간선은 완료된 M1 회귀 fixture이며 제품 UI와 신규 Run에서 사용하지 않는다.
-> 현재 카탈로그: `M2DungeonCatalogData` 12행(4등급 × 수풀·용암·설원), `M2DungeonNodeData` 21행, `M2DungeonEdgeData` 44행
+## 1. 정적 데이터 권위
 
----
+던전 데이터는 같은 basename의 `.userdataset + .csv` 파일 쌍으로 관리한다.
 
-## 1. MSW 정적 데이터 권위
+| 논리 DataSet | 책임 |
+|---|---|
+| DungeonCatalogData | 등급, 테마, 권장 전투력, 그래프 규모, 자동 탐험 시간 |
+| DungeonNodeData | 노드 종류, UI 좌표, 시작 슬롯, encounter 참조 |
+| DungeonEdgeData | 연결 노드, 이동 비용, 폐쇄 가능 여부 |
+| DungeonEncounterData | 노드 처리 종류와 보급·지식·흔적 변화 |
+| MonsterData / MonsterVisualData | 몬스터 능력치, 등급·테마 출현 조건, 표현 asset |
+| EventData / EventChoiceData | 사건, 선택지와 결과 |
+| RewardData | 전투·채집·정산 보상 규칙 |
 
-던전 정의는 다음 네 UserDataSet 파일 쌍으로 관리한다.
+- Server는 `_DataService:GetTable(name)`으로 읽고 변환·참조 검증 후 cache한다.
+- 모든 CSV cell은 string이므로 숫자와 boolean을 명시적으로 변환한다.
+- 정적 데이터 전체를 UserDataStorage에 복제하지 않는다.
+- Run 시작 시 필요한 rule version과 최소 snapshot만 고정한다.
+- Client에는 발견·해금된 view만 보낸다.
 
-~~~text
-RootDesk/MyDesk/Data/Dungeon/
-├─ DungeonMapData.userdataset
-├─ DungeonMapData.csv
-├─ DungeonNodeData.userdataset
-├─ DungeonNodeData.csv
-├─ DungeonEdgeData.userdataset
-├─ DungeonEdgeData.csv
-├─ DungeonEncounterData.userdataset
-└─ DungeonEncounterData.csv
-~~~
+## 2. 던전 카탈로그
 
-- .userdataset은 EntryKey, runtime name, serveronly 같은 메타데이터를 가진다.
-- 실제 열과 행은 같은 basename의 UTF-8 CSV sidecar에 둔다.
-- 생성·삭제·열 변경은 Maker DataSet UI를 우선한다.
-- 서버는 _DataService:GetTable(name)으로 읽고 한 번 검증한 뒤 메모리에 캐시한다.
-- 모든 셀은 string이므로 숫자는 tonumber, 불리언은 공통 parser로 변환한다.
-- 빈 셀은 nil 또는 빈 문자열일 수 있다.
-- 네 DataSet은 serveronly=true로 두고 클라이언트에는 현재 Run의 정제된 scalar view만 보낸다.
-- Markdown 예시 자체를 런타임에서 파싱하지 않는다.
+현재 카탈로그는 4등급과 3테마 조합을 사용한다.
 
-## 2. DataSet 행 계약
+| 등급 | 테마 | 노드 수 | 총 탐험 소대 |
+|---|---|---:|---:|
+| 하급 | 숲·용암·설원 | 13 | 4 |
+| 중급 | 숲·용암·설원 | 18 | 6 |
+| 상급 | 숲·용암·설원 | 21 | 8 |
+| 최상급 | 숲·용암·설원 | 21 | 8 |
 
-### 2.1 DungeonMapData
+총 탐험 소대 수에는 플레이어 소대가 포함된다. 다른 자리는 공개 가능한 사용자 snapshot을 우선 사용하고 부족분은 생성 소대로 채운다.
 
-| 열 | 변환 타입 | 필수 | 설명 |
-|---|---|:---:|---|
-| mapId | string | O | 전역 고유 맵 ID |
-| displayNameKey | string | O | LocaleDataSet key |
-| ruleVersion | string | O | Run 시작 스냅샷 버전 |
-| startNodeId | string | O | 시작 노드 |
-| exitNodeId | string | O | 정상 종료 노드 |
-| timeoutTick | integer | O | 전략 진행 안전 상한 |
-| enabledPhase | string | O | M1 또는 POST_M1 |
-| active | boolean | O | 배포 활성 여부 |
+DungeonCatalogData의 필수 열:
 
-~~~csv
-mapId,displayNameKey,ruleVersion,startNodeId,exitNodeId,timeoutTick,enabledPhase,active
-map_forest_m1,dungeon.forest_m1.name,DUNGEON_RULE_1,N01,N03,60,M1,true
-~~~
+| 열 | 타입 | 설명 |
+|---|---|---|
+| dungeonId | string | 전역 고유 ID |
+| grade / gradeOrder | enum / integer | 등급과 정렬 순서 |
+| themeId | enum | 숲, 용암, 설원 |
+| displayName | string 또는 locale key | 표시 이름 |
+| recommendedPower | integer | 추천 전투력 |
+| nodeMapId / nodeCount | string / integer | 그래프 규모 |
+| durationMs | integer | 자동 탐험 기본 시간 |
+| environmentSummary | string 또는 locale key | 테마 설명 |
+| enabled | boolean | 신규 출전 허용 여부 |
 
-### 2.2 DungeonNodeData
+## 3. 노드 그래프
 
-| 열 | 변환 타입 | 필수 | 설명 |
-|---|---|:---:|---|
-| mapId | string | O | DungeonMapData.mapId |
-| nodeId | string | O | 맵 내부 고유 ID |
-| nodeType | enum string | O | START, MONSTER, EXIT 또는 post-M1 타입 |
-| displayNameKey | string | O | LocaleDataSet key |
-| uiX, uiY | number | O | 1920×1080 중앙 원점 UI 좌표 |
-| zone | string | O | OUTER, MIDDLE, INNER, CENTER |
-| terrain | string | O | 논리 태그이며 월드 물리가 아님 |
-| encounterId | string | 조건부 | 조우 정의 참조 |
-| sortOrder | integer | O | 안정적인 순서 |
-| enabledPhase | string | O | M1 또는 POST_M1 |
-| tags | string | - | 세로줄 구분 태그 |
+기준 21노드 그래프는 외곽 시작점 8개, 중간·내부 활동 노드, 중앙 보스 노드로 구성한다. 소형·중형 그래프는 같은 계약에서 필요한 시작점과 노드만 활성화한다.
 
-~~~csv
-mapId,nodeId,nodeType,displayNameKey,uiX,uiY,zone,terrain,encounterId,sortOrder,enabledPhase,tags
-map_forest_m1,N01,START,dungeon.node.start,-360,0,OUTER,SAFE,,1,M1,start
-map_forest_m1,N02,MONSTER,dungeon.node.monster,0,0,MIDDLE,FOREST,enc_m1_forest_01,2,M1,combat
-map_forest_m1,N03,EXIT,dungeon.node.exit,360,0,OUTER,SAFE,,3,M1,exit
-~~~
+| nodeType | 역할 |
+|---|---|
+| START | 외곽 소대 시작점 |
+| MONSTER | 일반 몬스터 전투 |
+| ELITE | 강화 몬스터 전투 |
+| FARMING | 자원 지대 탐색과 채집 |
+| PORT | 회복·보급·정비 선택 |
+| EVENT | 사건 연출과 선택 |
+| BOSS | 중앙 결전 |
 
-uiX/uiY는 노드맵 UI의 anchoredPosition 입력이다. map01의 Foothold·월드 좌표가 아니다. 실제 map01은 TileMapMode=0 MapleTile presentation이다.
+`TRAP`은 노드 종류가 아니다. 함정은 FARMING 활동에서 대원이 자원 위치로 이동하는 동안 발생하는 하위 사건이다.
 
-### 2.3 DungeonEdgeData
+DungeonNodeData의 필수 열:
 
-| 열 | 변환 타입 | 필수 | 설명 |
-|---|---|:---:|---|
-| mapId | string | O | 맵 ID |
-| edgeId | string | O | 맵 내부 고유 ID |
-| fromNodeId, toNodeId | string | O | 양 끝 노드 |
-| bidirectional | boolean | O | 양방향 여부 |
-| supplyCost | integer | O | M1은 0 |
-| blockedByDefault | boolean | O | 초기 잠금 |
-| enabledPhase | string | O | 구현 단계 |
-| tags | string | - | 세로줄 구분 태그 |
+| 열 | 타입 | 설명 |
+|---|---|---|
+| nodeId | string | 그래프 내 고유 ID |
+| nodeType | enum | 위 허용 종류 |
+| x / y | number | 1920×1080 중앙 원점 UI 좌표 |
+| startSlot | integer | 외곽 시작점 순서, 일반 노드는 0 |
+| encounterId | string | 처리 규칙 참조 |
 
-~~~csv
-mapId,edgeId,fromNodeId,toNodeId,bidirectional,supplyCost,blockedByDefault,enabledPhase,tags
-map_forest_m1,E01,N01,N02,false,0,false,M1,main_route
-map_forest_m1,E02,N02,N03,false,0,false,M1,main_route
-~~~
+DungeonEdgeData의 필수 열:
 
-### 2.4 DungeonEncounterData
+| 열 | 타입 | 설명 |
+|---|---|---|
+| edgeId | string | 그래프 내 고유 ID |
+| fromNodeId / toNodeId | string | 연결 노드 |
+| cost | integer | 이동·보급 비용 계산 입력 |
+| closeable | boolean | 사건에 의해 폐쇄될 수 있는지 여부 |
 
-| 열 | 변환 타입 | 필수 | 설명 |
-|---|---|:---:|---|
-| encounterId | string | O | 전역 고유 조우 ID |
-| monsterPoolId | string | O | MonsterPoolData 참조 |
-| combatRuleId | string | O | CombatFormulaData 참조 |
-| rewardProfileId | string | O | RewardProfileData 참조 |
-| maxCombatSecond | integer | O | headless 전투 제한 |
-| enabledPhase | string | O | 구현 단계 |
+## 4. 위치와 렌더링 규칙
 
-~~~csv
-encounterId,monsterPoolId,combatRuleId,rewardProfileId,maxCombatSecond,enabledPhase
-enc_m1_forest_01,pool_m1_slime,combat_m1_default,reward_m1_first_clear,90,M1
-~~~
+- node 좌표는 UI `anchoredPosition`이며 map01 월드 좌표가 아니다.
+- 연결 관계가 다른 노드에 가려져 오인되지 않도록 가까운 노드끼리 적절히 분산한다.
+- 간선은 항상 노드보다 먼저 그려 노드 뒤로 지나가게 한다.
+- 긴 간선이 중간 노드와 겹치지 않도록 좌표·경로를 조정한다.
+- 이동 가능한 간선, 감지한 위험 간선, 확인한 간선을 색과 선 굵기로 구분한다.
+- 현재 위치 노드는 전용 색상과 대원 marker로 표시한다.
+- 방문해 확인한 자원·몬스터·휴식·사건 정보는 노드 아이콘으로 남긴다.
+- 대원 marker는 선택한 간선을 따라 이동한 뒤 도착 노드 활동을 시작한다.
 
-반복 항목은 한 셀에 중첩하지 않는다. MonsterPoolEntryData, RewardProfileEntryData처럼 별도 행 DataSet으로 평탄화한다.
+## 5. 몬스터 풀
 
-## 3. 정적 정의와 Run 상태 분리
+- 각 등급·테마 조합에는 등장 가능한 몬스터를 최소 3종 등록한다.
+- MONSTER와 ELITE 노드는 해당 dungeonId에 허용된 풀에서 여러 마리를 구성한다.
+- 몬스터 종류, 수, 배치는 서버 seed와 고정 snapshot으로 결정한다.
+- 같은 encounter에 단일 몬스터 한 마리만 고정하지 않는다.
+- asset 누락은 데이터 검증 오류이며 그림자처럼 보이는 임의 대체 renderer로 숨기지 않는다.
 
-UserDataSet에는 변하지 않는 정의만 둔다. 다음 사용자별 값은 ServerOnly 메모리와 UserDataStorage(ProfileCode)의 stable key ActiveRun payload에 둔다. runId는 payload 내부 필드다.
+## 6. 활동과 미니게임 연결
 
-- 현재 노드와 방문·해결 상태
-- NPC 소대 HP, 보급, 전투 결과
-- runVersion과 최근 clientActionId
-- 보상·정산 진행 단계
-- Run 시작 때 복사한 ruleVersion과 필요한 밸런스 값
+| 상황 | 활동 계약 |
+|---|---|
+| 자원 광맥 | 대원이 자원으로 이동·채집 모션 → 채광 게이지 미니게임 |
+| 유적·봉인 상자 | 자물쇠 열기 미니게임 |
+| 채집 중 함정, 감각 성공 | 정찰 대원이 정지·해체 후 채집 재개 |
+| 채집 중 함정, 감각 실패 | 쇠창살 피하기 또는 화살 피하기 |
+| 사건 노드 | 사건 팝업, 애니메이션·로그, 선택 처리 후 지도 복귀 |
 
-공유 Static Map의 map-root Component는 사용자별 Run 상태를 소유하지 않는다.
+활동 결과의 보상과 피해는 서버가 확정한다. Client 미니게임은 허용된 입력과 점수만 보내고 최종 보상량을 보내지 않는다.
 
-## 4. 서버 로딩·검증
+## 7. 다른 탐험 소대
 
-1. DungeonDataLogic이 최초 요청 때 네 DataSet을 읽어 캐시한다.
-2. Run 시작 전에 활성 mapId의 전체 참조를 검증한다.
-3. Run 진행 중 매 행동마다 DataSet을 다시 읽지 않는다.
-4. Run에 필요한 행은 RunSnapshot에 복사한다.
-5. 클라이언트에는 발견·해금된 노드와 가능한 행동만 보낸다.
+- 각 소대는 서로 다른 외곽 START에서 시작한다.
+- 13·18·21노드 규모에 따라 총 4·6·8소대를 만든다.
+- 다른 사용자 소대는 익명화된 공개 snapshot으로 복사한다.
+- 부족한 수는 등급에 맞춘 생성 소대로 채운다.
+- Run 시작 뒤 경쟁 roster는 고정하며 공유 저장소를 매 행동 다시 조회하지 않는다.
+- 같은 노드에 도착하면 경쟁·협력·후퇴 처리와 정보 공개 단계를 서버가 계산한다.
 
-필수 검증:
+## 8. 서버 검증
 
-- (mapId, nodeId), (mapId, edgeId)는 중복될 수 없다.
-- 모든 간선 양 끝은 같은 맵의 노드여야 한다.
-- startNodeId와 exitNodeId가 존재해야 한다.
-- 활성 M1 맵은 START 1개, MONSTER 1개, EXIT 1개다.
-- M1의 유일한 경로는 N01 → N02 → N03이다.
-- MONSTER의 encounterId가 DungeonEncounterData에 존재해야 한다.
-- 필수 셀 누락, 변환 실패, 미지원 enum은 Run 시작을 차단하고 log_error를 남긴다.
-- 오류를 임의 기본값으로 조용히 보정하지 않는다.
+Run 시작 전 다음을 검사한다.
 
-클라이언트 view:
+- dungeonId, nodeId, edgeId 중복 없음
+- 모든 간선 양 끝 노드 존재
+- 활성 그래프의 시작점 수가 총 소대 수 이상
+- 중앙 BOSS 존재와 모든 활성 START에서의 도달 가능성
+- nodeType과 encounter handler 일치
+- 등급·테마별 몬스터 최소 3종
+- Event 선택지와 Reward 참조 무결성
+- 숫자·boolean 변환 성공
 
-~~~text
-RunMapView
-  runId
-  runVersion
-  currentNodeId
-  nodes[]: nodeId, nodeType, displayNameKey, uiX, uiY, state
-  edges[]: edgeId, fromNodeId, toNodeId, state
-  availableActions[]
-~~~
+검증 실패 시 신규 출전을 막고 오류를 기록한다. 잘못된 행을 임의 기본값으로 조용히 보정하지 않는다.
 
-서버는 문장 대신 displayNameKey를 보내고 번역은 ClientOnly _LocalizationService가 수행한다.
+## 9. Client view와 보안
 
-## 5. M1 수직 슬라이스
+Client view에는 현재 Run에서 공개 가능한 값만 포함한다.
 
-~~~text
-N01 START
-  → RequestChooseNode(runId, N02, expectedVersion, clientActionId)
-  → N02 MONSTER: ServerOnly headless 20 Hz 전투 1회
-      ├─ 패배 → Result 실패
-      └─ 승리 → RequestChooseNode(runId, N03, expectedVersion, clientActionId)
-                  → N03 EXIT → Result 성공·보상
-~~~
+```text
+runId, runVersion, currentNodeId
+nodes: id, type, display, position, discovery state
+edges: endpoints, discovery state, movement availability
+rivals: 익명 표시 이름, 출처 종류, 공개 단계
+availableActions
+```
 
-M1 제외:
-
-- 8개 시작 지점과 AI 소대
-- 파밍·함정·휴식·이벤트·보스
-- 분기·역주행·폐쇄 간선·보급 비용
-- 다른 유저 조우, 협력, PvP
-- Instance Room presentation
-
-승인 기준:
-
-- 네 DataSet 파일 쌍이 Maker Refresh 후 _DataService에서 조회된다.
-- 서버가 정확히 3노드·2간선을 캐시한다.
-- 잘못된 참조 행은 Run 시작을 차단한다.
-- 같은 runId·expectedVersion·clientActionId 재전송이 상태를 두 번 진행시키지 않는다.
-- 재접속하면 ProfileCode의 ActiveRun에서 runId와 진행 상태가 복구된다.
-- UI 좌표가 월드 좌표로 사용되지 않는다.
-
-## 6. post-M1 21노드 참고 설계
-
-아래 원안은 확장 참고로 보존한다. M1 DataSet에는 넣지 않거나 enabledPhase=POST_M1, active=false로 둔다.
-
-### 6.1 노드 21개
-
-| ID | 타입 | 구형 UI 좌표 | zone/terrain | 역할·참조 |
-|---|---|---:|---|---|
-| N01 | START | 800,70 | outer/safe | start candidate 1 |
-| N02 | START | 1260,170 | outer/safe | start candidate 2 |
-| N03 | START | 1510,500 | outer/safe | start candidate 3 |
-| N04 | START | 1260,830 | outer/safe | start candidate 4 |
-| N05 | START | 800,930 | outer/safe | start candidate 5 |
-| N06 | START | 340,830 | outer/safe | start candidate 6 |
-| N07 | START | 90,500 | outer/safe | start candidate 7 |
-| N08 | START | 340,170 | outer/safe | start candidate 8 |
-| N09 | MONSTER | 800,210 | middle/forest | pool_forest_low_normal_a |
-| N10 | FARMING_TRAP | 1120,290 | middle/forest | farm_low_forest, trap_forest_low |
-| N11 | REST | 1320,500 | middle/safe | PORT_N11, open 20, HP 30%, supply 40 |
-| N12 | MONSTER | 1120,710 | middle/forest | pool_forest_low_normal_b |
-| N13 | EVENT | 800,790 | middle/forest | event_pool_forest_low |
-| N14 | FARMING_TRAP | 480,710 | middle/swamp | farm_low_forest, trap_forest_low |
-| N15 | REST | 280,500 | middle/safe | PORT_N15, open 20, HP 30%, supply 40 |
-| N16 | MONSTER | 480,290 | middle/forest | pool_forest_low_normal_a |
-| N17 | MONSTER | 800,350 | inner/rough | pool_forest_low_inner, hard |
-| N18 | FARMING_TRAP | 980,500 | inner/forest | farm_low_forest_rich, trap_forest_low |
-| N19 | MONSTER | 800,650 | inner/rough | pool_forest_low_normal_b, hard |
-| N20 | EVENT | 620,500 | inner/forest | event_pool_forest_low |
-| N21 | BOSS | 800,500 | center/forest | boss_ancient_treant, NPC party cap 3 |
-
-구형 좌표는 원안 보존용이다. 승격 시 1920×1080 중앙 원점 uiX/uiY로 변환하고 UIBuilder preview로 확인한다.
-
-### 6.2 간선 44개
-
-~~~text
-E01 N01↔N09 safe/8         E02 N01↔N16 normal/default
-E03 N02↔N09 normal/default E04 N02↔N10 normal/default
-E05 N03↔N10 normal/default E06 N03↔N11 safe/8
-E07 N04↔N11 safe/8         E08 N04↔N12 normal/default
-E09 N05↔N12 normal/default E10 N05↔N13 normal/default
-E11 N06↔N13 normal/default E12 N06↔N14 rough/12
-E13 N07↔N14 rough/12       E14 N07↔N15 safe/8
-E15 N08↔N15 safe/8         E16 N08↔N16 normal/default
-E17 N09↔N10 normal/default E18 N10↔N11 normal/default
-E19 N11↔N12 normal/default E20 N12↔N13 normal/default
-E21 N13↔N14 rough/12       E22 N14↔N15 rough/12
-E23 N15↔N16 normal/default E24 N16↔N09 normal/default
-E25 N09↔N17 rough/12       E26 N10↔N17 normal/default
-E27 N10↔N18 normal/default E28 N11↔N18 safe/8
-E29 N12↔N18 normal/default E30 N12↔N19 rough/12
-E31 N13↔N19 normal/default E32 N14↔N19 rough/12
-E33 N14↔N20 normal/default E34 N15↔N20 safe/8
-E35 N16↔N20 normal/default E36 N16↔N17 rough/12
-E37 N17↔N18 normal/default E38 N18↔N19 normal/default
-E39 N19↔N20 normal/default E40 N20↔N17 normal/default
-E41 N17↔N21 rough/12       E42 N18↔N21 normal/default
-E43 N19↔N21 rough/12       E44 N20↔N21 normal/default
-~~~
-
-승격 조건:
-
-- 21노드·44간선을 현재 UserDataSet 열로 평탄화한다.
-- 8개 시작점 배정은 ServerOnly deterministic PRNG를 쓴다.
-- 풀·보상·보스 참조가 별도 UserDataSet 행으로 해석된다.
-- 연결성, 보스 최단 거리, 휴식 노드 간 거리를 mLua TestRunner로 검증한다.
-- 다른 유저 소대가 아니라 서버 소유 NPC 소대만 시뮬레이션한다.
-- 확장이 부록 18의 Run ownership, DataStorage, mLua RPC 계약을 바꾸지 않는다.
-
-## 7. 금지 사항
-
-- CSV 셀에 임의 중첩 구조를 저장하지 않는다.
-- 클라이언트가 encounterId, 보상, 다음 노드의 권위를 결정하지 않는다.
-- UserDataSet 전체를 DataStorage에 복제하지 않는다.
-- DataStorage를 OnUpdate나 headless 20 Hz 스텝에서 호출하지 않는다.
-- UI 좌표를 map01 월드 좌표로 사용하지 않는다.
-- .userdataset과 .csv 중 하나만 생성하지 않는다.
-- 자동 생성 .codeblock과 읽기 전용 Global/, Environment/를 수정하지 않는다.
+ProfileCode, 원본 userId, seed, 미발견 노드 결과, 다른 소대의 전체 스킬·장비는 보내지 않는다.

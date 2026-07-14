@@ -14,6 +14,6 @@
 | 전투 스킬 수치·쿨다운 | `M2CombatSkillData.csv` |
 | 전투 스킬 효과 트리 | `M2CombatEffectData.csv` |
 
-RUID만 교체할 때는 기존 `assetKey`, `category`, `ownerId`, `slot`, `resourceType`, `rendererUsage`를 유지하고 `ruid`만 바꿉니다. 변경 후 Maker에서 Refresh하고 `M2-ASSET CATALOG_READY`, `M2-ASSET PRESENTATION_BOUND` 로그를 확인합니다.
+RUID만 교체할 때는 기존 `assetKey`, `category`, `ownerId`, `slot`, `resourceType`, `rendererUsage`를 유지하고 `ruid`만 바꿉니다. 변경 후 Maker에서 Refresh하고 `DE-ASSET CATALOG_READY`, `DE-ASSET PRESENTATION_BOUND` 로그를 확인합니다.
 
 전체 절차는 `Docs/Asset_Management_Guide.md`를 참고합니다.

@@ -1,0 +1,143 @@
+@Logic
+script MailboxUILogic extends Logic
+
+	property Entity ScreenRoot = "368fa9f1-af69-47fe-acda-b0d8eda5c87d"
+
+	property ButtonComponent CloseButton = "e311c12d-4495-4180-92fa-3d931b21b57b"
+
+	property ButtonComponent RefreshButton = "45527c66-2939-4316-82b4-25f8940a1df7"
+
+	property ButtonComponent MailButton1 = "df1fad1b-dac8-44d7-bef5-b94d6093b083"
+
+	property ButtonComponent MailButton2 = "516f98c9-7b63-46e2-a4e4-b4f173e5c2d1"
+
+	property ButtonComponent MailButton3 = "862d5d5b-f2a0-4b91-9923-1739be19b3c6"
+
+	property ButtonComponent MailButton4 = "4de177dc-7c28-441f-811d-eccd10c7bab2"
+
+	property ButtonComponent MailButton5 = "9a35a21e-4742-48ce-8554-6440d50afd4c"
+
+	property ButtonComponent MailButton6 = "ed0c83fe-108f-4782-b4d5-0768590952c0"
+
+	property ButtonComponent MailButton7 = "613dac78-0a4f-4bda-aa4f-662fe2612da7"
+
+	property ButtonComponent MailButton8 = "59c1a7d9-573d-4f6f-8729-223c5651cbc5"
+
+	property ButtonComponent ReadButton = "7458e5c1-d8c8-4e9c-bc54-7851be20e8f1"
+
+	property TextGUIRendererComponent DetailText = "b628f7ed-7d3c-4b3d-8eda-5fb78accafb7"
+
+	property TextGUIRendererComponent StatusText = "fed2eb81-8288-439b-8bb1-5871707fa34a"
+
+	property any Handlers = nil
+
+	property table Mails = nil
+
+	property integer SelectedIndex = 0
+
+	property integer SeenSequence = -1
+
+	property number PollElapsed = 0
+
+	@ExecSpace("ClientOnly")
+	method any GetBridge()
+		local player = _UserService.LocalPlayer
+		return isvalid(player) and player:GetComponent("script.GameRequestBridgeComponent") or nil
+	end
+
+	@ExecSpace("ClientOnly")
+	method table GetMailButtons()
+		return { self.MailButton1, self.MailButton2, self.MailButton3, self.MailButton4, self.MailButton5, self.MailButton6, self.MailButton7, self.MailButton8 }
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnBeginPlay()
+		self.Handlers = {}
+		self.Mails = {}
+		self.Handlers.close = self.CloseButton.Entity:ConnectEvent(ButtonClickEvent, self.Close)
+		self.Handlers.refresh = self.RefreshButton.Entity:ConnectEvent(ButtonClickEvent, self.Refresh)
+		self.Handlers.read = self.ReadButton.Entity:ConnectEvent(ButtonClickEvent, self.MarkRead)
+		self.Handlers.rows = {}
+		for slot, button in ipairs(self:GetMailButtons()) do local captured = slot self.Handlers.rows[slot] = button.Entity:ConnectEvent(ButtonClickEvent, function() self:SelectMail(captured) end) end
+		self:Render()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Open()
+		self.ScreenRoot.Enable = true
+		self.SelectedIndex = 0
+		self:Refresh()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Close()
+		self.ScreenRoot.Enable = false
+		_UIScreenStateLogic:Navigate("OPEN_PRODUCT_HOME", "")
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Refresh()
+		self.StatusText.Text = "우편함을 불러오는 중..."
+		local bridge = self:GetBridge()
+		if bridge == nil then self.StatusText.Text = "플레이어 데이터를 찾지 못했습니다." return end
+		bridge:RequestGetMarketMailbox("mailbox-query-" .. _UtilLogic:NewGuid())
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Render()
+		for index, button in ipairs(self:GetMailButtons()) do
+			local mail = self.Mails[index]
+			button.Entity.Enable = mail ~= nil
+			if mail ~= nil then button.Entity.TextGUIRendererComponent.Text = (mail.isRead and "읽음 · " or "새 우편 · ") .. mail.title .. "\n" .. mail.sender end
+		end
+		local mail = self.SelectedIndex > 0 and self.Mails[self.SelectedIndex] or nil
+		if mail == nil then self.DetailText.Text = "우편을 선택하세요." self.ReadButton.Entity.Enable = false
+		else self.DetailText.Text = mail.title .. "\n\n" .. mail.message .. "\n\n보낸 이: " .. mail.sender self.ReadButton.Entity.Enable = not mail.isRead end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SelectMail(integer index)
+		if self.Mails[index] == nil then return end
+		self.SelectedIndex = index
+		self:Render()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void MarkRead()
+		local mail = self.SelectedIndex > 0 and self.Mails[self.SelectedIndex] or nil
+		if mail == nil then return end
+		self.ReadButton.Entity.Enable = false
+		local bridge = self:GetBridge()
+		if bridge == nil then return end
+		bridge:RequestReadMarketMail(mail.mailId, "mail-read-" .. _UtilLogic:NewGuid())
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnUpdate(number delta)
+		self.PollElapsed += delta
+		if self.PollElapsed < 0.1 then return end
+		self.PollElapsed = 0
+		if not self.ScreenRoot.Enable then return end
+		local bridge = self:GetBridge()
+		if bridge == nil or bridge.ResultSequence == self.SeenSequence then return end
+		self.SeenSequence = bridge.ResultSequence
+		if bridge.LastOperation ~= "GetMarketMailbox" and bridge.LastOperation ~= "ReadMarketMail" then return end
+		if not bridge.LastResultOk then self.StatusText.Text = "요청 실패: " .. bridge.LastResultCode return end
+		local payload = _HttpService:JSONDecode(bridge.LastPayloadJson)
+		self.Mails = payload.mailbox ~= nil and (payload.mailbox.mails or {}) or {}
+		self.SelectedIndex = 0
+		self.StatusText.Text = #self.Mails > 0 and ("우편 " .. tostring(#self.Mails) .. "건") or "도착한 우편이 없습니다."
+		self:Render()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnEndPlay()
+		if self.Handlers == nil then return end
+		self.CloseButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.close)
+		self.RefreshButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.refresh)
+		self.ReadButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.read)
+		for slot, button in ipairs(self:GetMailButtons()) do button.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.rows[slot]) end
+		self.Handlers = nil
+	end
+
+end

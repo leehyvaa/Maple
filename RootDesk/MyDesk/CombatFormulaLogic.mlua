@@ -10,12 +10,12 @@ script CombatFormulaLogic extends Logic
 	method integer MulBp(integer value, integer basisPoints)
 		-- 모든 전투 수치는 정수이며 곱셈마다 half-up으로 반올림한다.
 		if value <= 0 or basisPoints <= 0 then return 0 end
-		return math.floor((value * basisPoints + _M2MasterDataRepositoryLogic:GetCombatInteger("HALF_UP_OFFSET")) / _M2MasterDataRepositoryLogic:GetCombatInteger("BASIS_POINTS"))
+		return math.floor((value * basisPoints + _MasterDataRepositoryLogic:GetCombatInteger("HALF_UP_OFFSET")) / _MasterDataRepositoryLogic:GetCombatInteger("BASIS_POINTS"))
 	end
 
 	@ExecSpace("ServerOnly")
 	method integer GetElementBp(string attackElement, string defenseElement)
-		local neutral = _M2MasterDataRepositoryLogic:GetCombatInteger("ELEMENT_NEUTRAL_BP")
+		local neutral = _MasterDataRepositoryLogic:GetCombatInteger("ELEMENT_NEUTRAL_BP")
 		if attackElement == "" or defenseElement == "" then return neutral end
 		if attackElement == defenseElement then return 5000 end
 		local advantage = (attackElement == "FIRE" and defenseElement == "NATURE") or (attackElement == "NATURE" and defenseElement == "WATER")
@@ -39,7 +39,7 @@ script CombatFormulaLogic extends Logic
 			offense = attacker.magic
 		end
 		
-		local coefficientBp = effect.coefficientBp or _M2MasterDataRepositoryLogic:GetCombatInteger("BASIS_POINTS")
+		local coefficientBp = effect.coefficientBp or _MasterDataRepositoryLogic:GetCombatInteger("BASIS_POINTS")
 		local flatDamage = effect.flatDamage or 0
 		local scaled = self:MulBp(offense, coefficientBp) + flatDamage
 		-- GDD combat uses percentage reduction; legacy flat defense/resist values remain metadata only.
@@ -50,16 +50,16 @@ script CombatFormulaLogic extends Logic
 			reductionBp = reductionBp - (effect.ignorePhysicalReductionBp or 0)
 		end
 		reductionBp = self:Clamp(reductionBp, 0, 8000)
-		mitigated = math.max(1, self:MulBp(mitigated, _M2MasterDataRepositoryLogic:GetCombatInteger("BASIS_POINTS") - reductionBp))
+		mitigated = math.max(1, self:MulBp(mitigated, _MasterDataRepositoryLogic:GetCombatInteger("BASIS_POINTS") - reductionBp))
 		local amount = self:ApplyElementResistance(mitigated, effect, defender)
-		amount = self:MulBp(amount, defender.vulnerableBp or _M2MasterDataRepositoryLogic:GetCombatInteger("BASIS_POINTS"))
-		if effect.ambush == true then amount = self:MulBp(amount, _M2MasterDataRepositoryLogic:GetCombatInteger("AMBUSH_BP")) end
+		amount = self:MulBp(amount, defender.vulnerableBp or _MasterDataRepositoryLogic:GetCombatInteger("BASIS_POINTS"))
+		if effect.ambush == true then amount = self:MulBp(amount, _MasterDataRepositoryLogic:GetCombatInteger("AMBUSH_BP")) end
 		local varianceBp = 9000 + ((math.abs(hitRoll) * 31 + math.abs(critRoll) * 17) % 2001)
 		amount = self:MulBp(amount, varianceBp)
 		
-		local criticalBp = self:Clamp((attacker.criticalBp or _M2MasterDataRepositoryLogic:GetCombatInteger("BASE_CRITICAL_BP")) + (effect.criticalBonusBp or 0), 0, _M2MasterDataRepositoryLogic:GetCombatInteger("CRITICAL_CAP_BP"))
+		local criticalBp = self:Clamp((attacker.criticalBp or _MasterDataRepositoryLogic:GetCombatInteger("BASE_CRITICAL_BP")) + (effect.criticalBonusBp or 0), 0, _MasterDataRepositoryLogic:GetCombatInteger("CRITICAL_CAP_BP"))
 		local critical = critRoll < criticalBp
-		if critical then amount = self:MulBp(amount, attacker.criticalDamageBp or _M2MasterDataRepositoryLogic:GetCombatInteger("DEFAULT_CRITICAL_DAMAGE_BP")) end
+		if critical then amount = self:MulBp(amount, attacker.criticalDamageBp or _MasterDataRepositoryLogic:GetCombatInteger("DEFAULT_CRITICAL_DAMAGE_BP")) end
 		return { hit = true, critical = critical, amount = math.max(1, amount), absorbed = 0 }
 	end
 
@@ -79,7 +79,7 @@ script CombatFormulaLogic extends Logic
 	method integer ApplyElementResistance(integer amount, table effect, table defender)
 		local attackElement = effect.element or ""
 		if amount <= 0 or attackElement == "" then return amount end
-		local basisPoints = _M2MasterDataRepositoryLogic:GetCombatInteger("BASIS_POINTS")
+		local basisPoints = _MasterDataRepositoryLogic:GetCombatInteger("BASIS_POINTS")
 		local elementShareBp = self:Clamp(effect.elementShareBp or basisPoints, 0, basisPoints)
 		if elementShareBp <= 0 then return amount end
 		local neutralAmount = self:MulBp(amount, basisPoints - elementShareBp)
@@ -99,8 +99,8 @@ script CombatFormulaLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method integer ReduceStatusDuration(integer durationTicks, table defender)
-		local reductionBp = self:Clamp(defender.statusReductionBp or 0, 0, _M2MasterDataRepositoryLogic:GetCombatInteger("STATUS_REDUCTION_CAP_BP"))
-		return math.max(1, self:MulBp(durationTicks, _M2MasterDataRepositoryLogic:GetCombatInteger("BASIS_POINTS") - reductionBp))
+		local reductionBp = self:Clamp(defender.statusReductionBp or 0, 0, _MasterDataRepositoryLogic:GetCombatInteger("STATUS_REDUCTION_CAP_BP"))
+		return math.max(1, self:MulBp(durationTicks, _MasterDataRepositoryLogic:GetCombatInteger("BASIS_POINTS") - reductionBp))
 	end
 
 	@ExecSpace("ServerOnly")

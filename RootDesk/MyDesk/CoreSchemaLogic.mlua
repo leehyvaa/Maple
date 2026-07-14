@@ -1,0 +1,139 @@
+@Logic
+script CoreSchemaLogic extends Logic
+
+	property integer SchemaContractVersion = 1
+
+	@ExecSpace("ServerOnly")
+	method table GetStableKeyCatalog()
+		        return {
+		            PlayerCore = 1,
+		            Characters = 2,
+		            Squads = 1,
+		            ActiveRun = 1,
+		            Resources = 3,
+		            Inventory = 2,
+		            PendingJobs = 1,
+		            RunHistory = 1
+		        }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ParseInteger(any raw, integer minValue, integer maxValue)
+		        local value = tonumber(raw)
+		        if value == nil or value ~= math.floor(value) then
+		            return { ok = false, code = "INTEGER_REQUIRED" }
+		        end
+		        if value < minValue or value > maxValue then
+		            return { ok = false, code = "INTEGER_RANGE" }
+		        end
+		        return { ok = true, value = math.tointeger(value) }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ParseBoolean(any raw)
+		        if raw == true or raw == 1 or raw == "1" or raw == "true" then
+		            return { ok = true, value = true }
+		        end
+		        if raw == false or raw == 0 or raw == "0" or raw == "false" then
+		            return { ok = true, value = false }
+		        end
+		        return { ok = false, code = "BOOLEAN_REQUIRED" }
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean IsAllowedValue(string value, table allowedValues)
+		        for _, allowed in ipairs(allowedValues) do
+		            if value == allowed then return true end
+		        end
+		        return false
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean IsStableId(string value)
+		        if value == nil or value == "" or string.len(value) > 64 then return false end
+		        return string.match(value, "^[A-Za-z][A-Za-z0-9_:%-]*$") ~= nil
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ValidateReferenceRows(table rows, string idField, string kindField, table allowedKinds, table referencedIds)
+		        local seen = {}
+		        for index, row in ipairs(rows) do
+		            local id = row[idField]
+		            if not self:IsStableId(id) then
+		                return { ok = false, code = "INVALID_ID", row = index }
+		            end
+		            if seen[id] == true then
+		                return { ok = false, code = "DUPLICATE_ID", row = index }
+		            end
+		            seen[id] = true
+		            if kindField ~= "" and not self:IsAllowedValue(row[kindField], allowedKinds) then
+		                return { ok = false, code = "INVALID_KIND", row = index }
+		            end
+		            if row.refId ~= nil and referencedIds[row.refId] ~= true then
+		                return { ok = false, code = "MISSING_REFERENCE", row = index }
+		            end
+		        end
+		        return { ok = true, count = #rows }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table MigrateProbePayload(table payload, integer targetVersion)
+		        if payload == nil or payload.schemaVersion == nil then
+		            return { ok = false, code = "SCHEMA_VERSION_MISSING" }
+		        end
+		        local data = {
+		            schemaVersion = payload.schemaVersion,
+		            value = payload.value,
+		            migrationStep = payload.migrationStep or 0,
+		            validationVersion = payload.validationVersion or 0
+		        }
+		        if data.schemaVersion > targetVersion then
+		            return { ok = false, code = "SCHEMA_FUTURE_VERSION" }
+		        end
+		        while data.schemaVersion < targetVersion do
+		            if data.schemaVersion == 1 then
+		                data.schemaVersion = 2
+		                data.migrationStep = 1
+		            elseif data.schemaVersion == 2 then
+		                data.schemaVersion = 3
+		                data.migrationStep = 2
+		                data.validationVersion = 1
+		            else
+		                return { ok = false, code = "MIGRATION_NOT_FOUND" }
+		            end
+		        end
+		        return { ok = true, data = data, changed = payload.schemaVersion ~= targetVersion }
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer NextRandomState(integer state)
+		        -- Park-Miller 48271 with Schrage decomposition: deterministic without overflow.
+		        local modulus = 2147483647
+		        local quotient = 44488
+		        local remainder = 3399
+		        local high = math.floor(state / quotient)
+		        local low = state % quotient
+		        local nextState = 48271 * low - remainder * high
+		        if nextState <= 0 then nextState += modulus end
+		        return math.tointeger(nextState)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table RollInteger(integer state, integer minValue, integer maxValue)
+		        local nextState = self:NextRandomState(state)
+		        local span = maxValue - minValue + 1
+		        return { state = nextState, value = minValue + (nextState % span) }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table StableSortById(table rows)
+		        local copy = {}
+		        for _, row in ipairs(rows) do table.insert(copy, row) end
+		        table.sort(copy, function(a, b)
+		            if a.order ~= b.order then return a.order < b.order end
+		            return a.id < b.id
+		        end)
+		        return copy
+	end
+
+end

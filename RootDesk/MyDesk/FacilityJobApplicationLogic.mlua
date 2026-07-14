@@ -1,0 +1,222 @@
+@Logic
+script FacilityJobApplicationLogic extends Logic
+
+	@ExecSpace("ServerOnly")
+	method void OnBeginPlay()
+		-- Confirms that the job application-service boundary is registered on the server.
+		log("DE-ARCH JOB_APPLICATION_READY pattern=ApplicationService")
+	end
+
+	@ExecSpace("ServerOnly")
+	method table Result(table domainResult, string payloadJson, integer version)
+		-- Converts a job-domain result into the stable RPC application envelope.
+		return {
+			ok = domainResult.ok,
+			code = domainResult.code,
+			payloadJson = payloadJson or "",
+			version = version or 0
+		}
+	end
+
+	@ExecSpace("ServerOnly")
+	method table SnapshotResult(Entity owner, table domainResult)
+		-- Builds the player snapshot only after the use case has completed.
+		local manager = owner:GetComponent("script.PlayerDBManagerComponent")
+		return self:Result(domainResult, manager:BuildClientSnapshotJson(), 0)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table StartAutoExploration(Entity owner, string squadId, string dungeonId, string directive, string clientActionId)
+		return self:StartAutoExplorationMode(owner, squadId, dungeonId, directive, clientActionId, "STANDARD")
+	end
+
+	@ExecSpace("ServerOnly")
+	method table StartAutoExplorationMode(Entity owner, string squadId, string dungeonId, string directive, string clientActionId, string rewardMode)
+		-- Executes the auto-exploration dispatch use case and commits its dirty domain.
+		local pending = owner:GetComponent("script.PendingJobComponent")
+		local result = pending:StartAutoExploration(squadId, dungeonId, directive, clientActionId,
+			owner:GetComponent("script.SquadDataComponent"), owner:GetComponent("script.CharacterDataComponent"),
+			owner:GetComponent("script.PlayerInventoryComponent"), owner:GetComponent("script.PlayerResourceComponent"), rewardMode)
+		local manager = owner:GetComponent("script.PlayerDBManagerComponent")
+		if result.ok and result.mutated then
+			manager:MarkDomainsDirty({ _FoundationCatalogLogic.PendingJobsKey, _FoundationCatalogLogic.ResourcesKey })
+			manager:SaveAllAndWait("AUTO_DISPATCH")
+		end
+		local payloadJson = result.job ~= nil and _HttpService:JSONEncode({ job = result.job }) or ""
+		log("DE-APP JOB_START squad=" .. squadId .. " dungeon=" .. dungeonId .. " directive=" .. directive .. " code=" .. result.code)
+		return self:Result(result, payloadJson, result.job ~= nil and result.job.version or 0)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GetAutoExploration(Entity owner, string squadId)
+		-- Materializes lazy auto-exploration completion and persists the transition once.
+		local nowUtcMs = DateTime.UtcNow.Elapsed
+		local pending = owner:GetComponent("script.PendingJobComponent")
+		local result = pending:GetAutoExploration(squadId, nowUtcMs)
+		local manager = owner:GetComponent("script.PlayerDBManagerComponent")
+		if result.ok and result.mutated then
+			manager:MarkDomainDirty(_FoundationCatalogLogic.PendingJobsKey)
+			manager:SaveAllAndWait("AUTO_LAZY_READY")
+		end
+		local payloadJson = result.job ~= nil and _HttpService:JSONEncode({ job = result.job, serverNowUtcMs = nowUtcMs }) or ""
+		return self:Result(result, payloadJson, result.job ~= nil and result.job.version or 0)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ClaimAutoExploration(Entity owner, string squadId, string jobId, string clientActionId)
+		-- Settles an auto-exploration job as one application transaction.
+		local pending = owner:GetComponent("script.PendingJobComponent")
+		local result = pending:ClaimAutoExploration(squadId, jobId, clientActionId,
+			owner:GetComponent("script.PlayerResourceComponent"), owner:GetComponent("script.PlayerInventoryComponent"),
+			owner:GetComponent("script.CharacterDataComponent"), owner:GetComponent("script.RunHistoryComponent"))
+		local manager = owner:GetComponent("script.PlayerDBManagerComponent")
+		if result.mutated then
+			if result.ok and result.job ~= nil and (result.job.rewardMode or "STANDARD") ~= "PRACTICE" then
+				result.seasonPassXp = _SeasonPassApplicationLogic:GrantSeasonXp(owner,
+					"auto:" .. jobId, 100)
+			end
+			manager:MarkDomainsDirty({ _FoundationCatalogLogic.PendingJobsKey, _FoundationCatalogLogic.ResourcesKey,
+				_FoundationCatalogLogic.InventoryKey, _FoundationCatalogLogic.CharactersKey,
+				_FoundationCatalogLogic.RunHistoryKey })
+			manager:SaveAllAndWait("AUTO_SETTLEMENT")
+		end
+		local payloadJson = result.job ~= nil and _HttpService:JSONEncode({ job = result.job }) or ""
+		log("DE-APP JOB_CLAIM job=" .. jobId .. " code=" .. result.code)
+		return self:Result(result, payloadJson, result.job ~= nil and result.job.version or 0)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table CancelAutoExploration(Entity owner, string squadId, string jobId, string clientActionId)
+		-- Deletes one unsettled auto-exploration job and persists the released character availability immediately.
+		local manager = owner:GetComponent("script.PlayerDBManagerComponent")
+		local result = owner:GetComponent("script.PendingJobComponent"):CancelAutoExploration(
+			squadId, jobId, clientActionId)
+		if result.ok and result.mutated then
+			if result.cancelledRewardMode == "STANDARD" then
+				result.chargeRefund = owner:GetComponent("script.PlayerResourceComponent"):RefundRewardCharge(
+					"auto-charge-refund:" .. clientActionId, DateTime.UtcNow.Elapsed)
+			end
+			if result.cancelledAcceleratorConsumed == true then
+				result.acceleratorRefund = owner:GetComponent("script.PlayerResourceComponent"):AddWalletOnce(
+					"auto-accelerator-refund:" .. clientActionId, { exploration_accelerator = 1 })
+			end
+			manager:MarkDomainsDirty({ _FoundationCatalogLogic.PendingJobsKey, _FoundationCatalogLogic.ResourcesKey })
+			result.saveOk = manager:SaveAllAndWait("AUTO_CANCEL")
+		end
+		local payloadJson = _HttpService:JSONEncode({ job = result.job, saveOk = result.saveOk == true })
+		log("DE-APP JOB_CANCEL squad=" .. squadId .. " job=" .. jobId .. " code=" .. result.code
+			.. " saveOk=" .. tostring(result.saveOk == true))
+		return self:Result(result, payloadJson, 0)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GetLifecycle(Entity owner)
+		-- Refreshes lifecycle state behind the application boundary.
+		local result = owner:GetComponent("script.PendingJobComponent"):GetLifecycle(DateTime.UtcNow.Elapsed)
+		local manager = owner:GetComponent("script.PlayerDBManagerComponent")
+		if result.mutated then manager:MarkDomainDirty(_FoundationCatalogLogic.PendingJobsKey) end
+		return self:SnapshotResult(owner, result)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table StartLifecycleJob(Entity owner, string kind, string characterId, string clientActionId)
+		-- Starts one lifecycle job and records every affected aggregate.
+		local result = owner:GetComponent("script.PendingJobComponent"):StartLifecycleJob(kind, characterId, clientActionId,
+			owner:GetComponent("script.CharacterDataComponent"), owner:GetComponent("script.PlayerResourceComponent"))
+		if result.mutated then
+			local manager = owner:GetComponent("script.PlayerDBManagerComponent")
+			manager:MarkDomainsDirty({ _FoundationCatalogLogic.PendingJobsKey, _FoundationCatalogLogic.ResourcesKey })
+			result.saveOk = manager:SaveAllAndWait("LIFECYCLE_START")
+		end
+		return self:SnapshotResult(owner, result)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ClaimLifecycleJob(Entity owner, string jobId, string clientActionId)
+		-- Claims one lifecycle job and atomically releases retirement roster/equipment links.
+		local result = owner:GetComponent("script.PendingJobComponent"):ClaimLifecycleJob(jobId, clientActionId,
+			owner:GetComponent("script.CharacterDataComponent"), owner:GetComponent("script.SquadDataComponent"),
+			owner:GetComponent("script.PlayerInventoryComponent"), owner:GetComponent("script.PlayerResourceComponent"))
+		if result.mutated then
+			local domains = { _FoundationCatalogLogic.PendingJobsKey, _FoundationCatalogLogic.CharactersKey }
+			if result.retirementCleanup then
+				table.insert(domains, _FoundationCatalogLogic.SquadsKey)
+				table.insert(domains, _FoundationCatalogLogic.InventoryKey)
+			end
+			if result.retirementRewardMutated then table.insert(domains, _FoundationCatalogLogic.ResourcesKey) end
+			local manager = owner:GetComponent("script.PlayerDBManagerComponent")
+			manager:MarkDomainsDirty(domains)
+			result.saveOk = manager:SaveAllAndWait(result.retirementCleanup and "RETIREMENT_CLAIM" or "LIFECYCLE_CLAIM")
+		end
+		if result.retirementCleanup then
+			log("DE-LIFECYCLE RETIREMENT_CLEANUP job=" .. jobId .. " ok=" .. tostring(result.ok)
+				.. " mutated=" .. tostring(result.cleanupMutated == true) .. " saveOk=" .. tostring(result.saveOk == true))
+		end
+		return self:SnapshotResult(owner, result)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table UpgradeLifecycleFacility(Entity owner, string facility, string clientActionId)
+		-- Upgrades a lifecycle facility and records the resource debit atomically.
+		local result = owner:GetComponent("script.PendingJobComponent"):UpgradeLifecycleFacility(facility, clientActionId,
+			owner:GetComponent("script.PlayerResourceComponent"))
+		if result.mutated then owner:GetComponent("script.PlayerDBManagerComponent"):MarkDomainsDirty({
+			_FoundationCatalogLogic.PendingJobsKey, _FoundationCatalogLogic.ResourcesKey }) end
+		return self:SnapshotResult(owner, result)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table CancelLifecycleJob(Entity owner, string jobId, string clientActionId)
+		-- Cancels one lifecycle job and records its refund domains.
+		local result = owner:GetComponent("script.PendingJobComponent"):CancelLifecycleJob(jobId, clientActionId,
+			owner:GetComponent("script.PlayerResourceComponent"))
+		if result.mutated then
+			local manager = owner:GetComponent("script.PlayerDBManagerComponent")
+			manager:MarkDomainsDirty({ _FoundationCatalogLogic.PendingJobsKey, _FoundationCatalogLogic.ResourcesKey })
+			result.saveOk = manager:SaveAllAndWait("LIFECYCLE_CANCEL")
+		end
+		return self:SnapshotResult(owner, result)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table AssignInstructor(Entity owner, string instructorId, string characterId, string clientActionId)
+		-- Assigns an instructor while keeping character and job changes in one use case.
+		local result = owner:GetComponent("script.PendingJobComponent"):AssignLifecycleInstructor(instructorId, characterId,
+			clientActionId, owner:GetComponent("script.CharacterDataComponent"))
+		if result.mutated then owner:GetComponent("script.PlayerDBManagerComponent"):MarkDomainsDirty({
+			_FoundationCatalogLogic.PendingJobsKey, _FoundationCatalogLogic.CharactersKey }) end
+		return self:SnapshotResult(owner, result)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table UnassignInstructor(Entity owner, string characterId, string clientActionId)
+		-- Releases an instructor while keeping character and job changes in one use case.
+		local result = owner:GetComponent("script.PendingJobComponent"):UnassignLifecycleInstructor(characterId,
+			clientActionId, owner:GetComponent("script.CharacterDataComponent"))
+		if result.mutated then owner:GetComponent("script.PlayerDBManagerComponent"):MarkDomainsDirty({
+			_FoundationCatalogLogic.PendingJobsKey, _FoundationCatalogLogic.CharactersKey }) end
+		return self:SnapshotResult(owner, result)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table StartRetirement(Entity owner, string characterId, string legacySkillId, string clientActionId)
+		-- Starts retirement through the same job application transaction boundary.
+		local result = owner:GetComponent("script.PendingJobComponent"):StartRetirementJob(characterId, legacySkillId,
+			"INSTRUCTOR", clientActionId, owner:GetComponent("script.CharacterDataComponent"),
+			owner:GetComponent("script.PlayerResourceComponent"))
+		if result.mutated then owner:GetComponent("script.PlayerDBManagerComponent"):MarkDomainsDirty({
+			_FoundationCatalogLogic.PendingJobsKey, _FoundationCatalogLogic.ResourcesKey }) end
+		return self:SnapshotResult(owner, result)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table StartRetirementWithReward(Entity owner, string characterId, string legacySkillId, string rewardKind, string clientActionId)
+		local result = owner:GetComponent("script.PendingJobComponent"):StartRetirementJob(characterId, legacySkillId,
+			rewardKind, clientActionId, owner:GetComponent("script.CharacterDataComponent"),
+			owner:GetComponent("script.PlayerResourceComponent"))
+		if result.mutated then owner:GetComponent("script.PlayerDBManagerComponent"):MarkDomainsDirty({
+			_FoundationCatalogLogic.PendingJobsKey, _FoundationCatalogLogic.ResourcesKey }) end
+		return self:SnapshotResult(owner, result)
+	end
+
+end

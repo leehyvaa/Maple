@@ -4,7 +4,7 @@
 > 대상 프로젝트: DungeonExplorers
 > 기준 맵: map/map01.map
 > 최종 갱신: 2026-07-12
-> 현재 제품 기준: `M2DungeonCatalogData` 기반 12개 던전 선택 → 대원 3명 → 수동/자동 탐험. 신규 수동 Run은 21노드·44간선 그래프를 사용하고 자동 완료는 동일 규칙의 결정 trace를 Client에서 요약 재생한다. M1 3노드 경로는 회귀 fixture로만 보존한다.
+> 현재 제품 기준: 12개 던전 선택 → 대원 3명 → 수동/자동 탐험. 수동 Run은 던전 규모별 13·18·21노드 그래프를 사용하고 자동 완료는 동일 규칙의 결정 trace를 Client에서 요약 재생한다. 이전 3노드 경로는 권위 플레이 경로가 아닌 회귀 fixture로만 보존한다.
 
 ## 0. 문서 목적과 최종 결정
 
@@ -21,17 +21,17 @@
 | 런타임 | MSW World Instance의 Client/Server 실행 공간 |
 | 영구 저장 | UserDataStorage 중심, 필요 시 GlobalDataStorage와 SortableDataStorage |
 | 정적 데이터 | UserDataSet/LocaleDataSet + CSV |
-| M1 전투 판정 | ServerOnly 순수 mLua headless 시뮬레이션, 20Hz(`stepMs = 50`) |
-| M1 전투 표현 | 판정 로그를 ClientOnly ReplayDirector가 재생 |
-| M1 상대 | 실제 비동기 유저 소대 없이 서버가 생성한 NPC 소대만 사용 |
-| M1 Run 소유권 | Player Entity 또는 `ProfileCode + runId`로 분리한 ServerOnly registry |
-| 실제 맵 직접 전투 | M1 이후, AttackComponent → HitComponent → HitEvent |
-| 실시간 격리 | M1 이후 live/co-op에만 Instance Room 검토 |
+| 탐험 전투 판정 | ServerOnly 순수 mLua headless 시뮬레이션, 20Hz(`stepMs = 50`) |
+| 탐험 전투 표현 | 판정 로그를 ClientOnly ReplayDirector가 재생 |
+| 경쟁 소대 | 규모별 총 4·6·8개 소대. 공개 가능한 비동기 사용자 snapshot을 우선하고 부족분은 서버 생성 소대로 채움 |
+| Run 소유권 | Player Entity 또는 `ProfileCode + runId`로 분리한 ServerOnly registry |
+| 직접 조작형 확장 전투 | 별도 콘텐츠로 승인할 때만 AttackComponent → HitComponent → HitEvent 적용 |
+| 실시간 격리 | 향후 live/co-op 콘텐츠에만 Instance Room 검토 |
 | UI | UIBuilder로 작성한 .ui + ClientOnly UI Logic |
 | 리플레이 | 세션 이벤트 재생과 소형 요약 저장 |
 | 검증 | Maker refresh → build logs → play → positive runtime logs → stop |
 
-M1에서 “수동 Run”은 플레이어가 노드를 선택하고 진행을 승인한다는 뜻이다. 전투 중 캐릭터를 직접 조작한다는 뜻이 아니며, 수동 Run의 전투도 동일한 20Hz headless 판정과 Client replay를 사용한다.
+현재 “수동 Run”은 플레이어가 노드와 행동을 선택하고 진행을 승인한다는 뜻이다. 전투 중 캐릭터를 직접 조작한다는 뜻이 아니며, 수동 Run의 전투도 동일한 20Hz headless 판정과 Client replay를 사용한다.
 
 ### 0.2 제거된 전제
 
@@ -90,13 +90,13 @@ MapBuilder로 확인한 실제 값은 다음과 같다.
 
 ### 1.3 Room
 
-M1의 수동 Run과 전투는 Room 이동 없이 Player Entity 또는 ProfileCode + runId 서버 registry에서 처리한다. 아래 Instance Room 구조는 Post-M1 live/co-op 전투에만 적용한다.
+현재 수동·자동 Run과 전투는 Room 이동 없이 Player Entity 또는 ProfileCode + runId 서버 registry에서 처리한다. 아래 Instance Room 구조는 향후 별도 승인된 live/co-op 전투에만 적용한다.
 
 ~~~text
 Static Room "__main__"
   ├─ 로비·운영 UI
-  ├─ 소대 편성·M1 노드 선택·정산
-  └─ Post-M1 live 전투 진입 요청
+  ├─ 소대 편성·노드 선택·리플레이·정산
+  └─ 향후 live/co-op 전투 진입 요청
        ↓
 Instance Room "run:<runId>"
   ├─ 필요한 map 이름 목록
@@ -104,9 +104,9 @@ Instance Room "run:<runId>"
   └─ map-root 전투 표현 Component
 ~~~
 
-- M1의 수동 Run과 headless 전투는 물리 Room 없이 ServerOnly 계산으로 처리한다.
-- M1에서 실제 비동기 사용자 소대나 협동 전투를 만들지 않는다. 상대는 서버 NPC뿐이다.
-- 협동 전투나 격리된 실시간 전투는 M1 이후에만 _RoomService:CreateInstanceRoom 또는 GetOrCreateInstanceRoom을 사용한다.
+- 현재 수동·자동 Run과 headless 전투는 물리 Room 없이 ServerOnly 계산으로 처리한다.
+- 비동기 사용자 소대는 익명화된 공개 snapshot으로 Run 시작 시 고정하며, 실제 사용자 Entity를 현재 Room에 참가시키지 않는다. 부족한 자리는 서버 생성 소대로 채운다.
+- 격리된 실시간 협동 전투를 별도 도입할 때만 _RoomService:CreateInstanceRoom 또는 GetOrCreateInstanceRoom을 사용한다.
 - 사용자는 MoveUserToInstanceRoom 또는 MoveUsersToInstanceRoom으로 이동한다.
 - Room key는 서버가 만든 runId에서 파생한다.
 - RoomSharedMemory는 같은 Room의 순간 상태 공유용이다.
@@ -244,12 +244,12 @@ Client cache → UI render / replay cue / localization
 
 | 경로 | 목적 | 구현 |
 |---|---|---|
-| M1 headless combat | 수동 노드 선택 뒤의 전투와 향후 자동 탐험 판정 | ServerOnly table/Struct + 20Hz 제한 tick loop |
-| M1 replay | headless 결과를 플레이어에게 표현 | compact event log + ClientOnly ReplayDirector |
-| Post-M1 live map combat | 플레이어가 캐릭터를 직접 조작하는 전투 | Entity/Component + Attack/Hit pipeline |
+| 탐험 headless combat | 수동 노드 선택 뒤의 전투와 자동 탐험 판정 | ServerOnly table/Struct + 20Hz 제한 tick loop |
+| 탐험 replay | headless 결과를 플레이어에게 표현 | compact event log + ClientOnly ReplayDirector |
+| 직접 조작형 확장 전투 | 별도 콘텐츠에서 플레이어가 캐릭터를 직접 조작하는 전투 | Entity/Component + Attack/Hit pipeline |
 | 공통 | 피해·회피·보상 수식 | 부작용 없는 CombatFormulaLogic |
 
-M1에는 headless 경로 하나만 권위 판정으로 존재한다. “수동”은 노드·선택지 입력 방식이고 전투 판정 방식이 아니다. Post-M1 live 경로를 추가할 때 두 경로는 수식을 공유하지만 엔진 물리 결과까지 같다고 주장하지 않는다.
+현재 탐험에는 headless 경로 하나만 권위 판정으로 존재한다. “수동”은 노드·선택지 입력 방식이고 전투 판정 방식이 아니다. 직접 조작형 확장 경로를 추가할 때 두 경로는 수식을 공유할 수 있지만 엔진 물리 결과까지 같다고 주장하지 않는다.
 
 ## 5. mLua 공통 계약
 
@@ -331,7 +331,7 @@ script GameRequestBridgeComponent extends Component
         local userId = senderUserId
         local player = self.Entity.PlayerComponent
         if player == nil or player.UserId ~= userId then
-            self:ReceiveM1Result(
+            self:ReceiveOperationResult(
                 "RequestChooseNode",
                 false,
                 "AUTH_INVALID",
@@ -349,7 +349,7 @@ script GameRequestBridgeComponent extends Component
             expectedVersion,
             clientActionId)
 
-        self:ReceiveM1Result(
+        self:ReceiveOperationResult(
             "RequestChooseNode",
             result.Ok,
             result.Code,
@@ -360,7 +360,7 @@ script GameRequestBridgeComponent extends Component
     end
 
     @ExecSpace("Client")
-    method void ReceiveM1Result(
+    method void ReceiveOperationResult(
         string operation,
         boolean ok,
         string code,
@@ -455,28 +455,27 @@ Room/WorldInstance event는 durable event bus가 아니다. Entity reference 대
 
 | 데이터 | 저장소 |
 |---|---|
-| 플레이어 프로필·캐릭터·인벤토리·Run·작업 | `GetUserDataStorage(UserId)`; `ProfileCode`는 도메인 소유권 검증에만 사용 |
+| 플레이어 프로필·캐릭터·인벤토리·Run·작업 | `GetUserDataStorage(ProfileCode)`; `UserId` 컨테이너는 이전 저장 마이그레이션에만 사용 |
 | 월드 공용의 작은 영구 값 | named GlobalDataStorage |
 | integer 랭킹 score | named SortableDataStorage |
 | 제작자 공용 데이터가 꼭 필요한 경우 | CreatorDataStorage |
 | 정적 밸런스·마스터 | UserDataSet |
 | Room/instance 순간 상태 | SharedMemory |
 
-본 프로젝트는 공식 API 인수와 Maker 검증 결과에 맞춰 `PlayerComponent.UserId`로 UserDataStorage를 선택한다. `PlayerComponent.ProfileCode`는 저장소 선택자가 아니라 `ownerProfileCode + runId` 소유권 검증에만 사용한다.
+현재 제품의 정식 저장소 선택자는 `PlayerComponent.ProfileCode`다. 이전 빌드가 `UserId` 컨테이너에 기록한 5/8-key 프로필은 첫 로그인에서 ProfileCode 컨테이너로 한 번 복사하고, 원본은 복구 가능성을 위해 자동 삭제하지 않는다. `ownerProfileCode + runId`는 요청 소유권 검증에도 함께 사용한다.
 
 ### 8.2 UserDataStorage key
 
 | Key | 내용 | 목표 |
 |---|---|---|
-| PlayerCore | M1 초기화·진행·설정·dataVersion | 4KB 안팎 |
-| Characters | M1 고정 시작 캐릭터 3명 | 4KB 안팎 |
-| Resources | M1 재화 1종·AppliedOperationIds | 4KB 안팎 |
-| Squads | M1 소대 1개·멤버 3명 | 4KB 안팎 |
-| ActiveRun | M1 진행 Run·version·pending result·bounded replay | 4KB 우선, 최대 50KB 미만 |
-| Inventory | Post-M1 장비·소비·잠금·기간 | 필요 시 분할 |
-| PendingJobs | Post-M1 스카우트·치료·승급 deadline | 4KB 안팎 |
-| Settlement:<runId> | Post-M1 재개 가능한 복합 정산 단계 | 단기 |
-| RunHistory | Post-M1 최근 N개 bounded ring | bounded |
+| PlayerCore | 계정 초기화·진행·설정·dataVersion | 4KB 안팎 |
+| Characters | 캐릭터 인스턴스·성장·상태 | 필요 시 분할 |
+| Resources | 재화·AppliedOperationIds | 4KB 안팎 |
+| Squads | 3개 소대·편성·자동 탐험 연결 | 4KB 안팎 |
+| ActiveRun | 계정당 수동 Run 1개·소대별 자동 Run·version·bounded replay | 50KB 미만 |
+| Inventory | 장비·소비·잠금·기간 | 필요 시 분할 |
+| PendingJobs | 스카우트·치료·승급 deadline | 4KB 안팎 |
+| RunHistory | 최근 N개 bounded ring | bounded |
 
 공식 API 제약:
 
@@ -661,8 +660,8 @@ RunSnapshotData:
 - schemaVersion, simRuleVersion, balanceVersion
 - runId, owner 내부 ID, mode
 - 필요한 map/node/edge 정적 수치 복사본
-- M1은 플레이어 1개 소대 + 현재 Monster 노드의 서버 NPC 소대 1개
-- Post-M1 전체 던전 모드에서만 NPC 7개 소대까지 확장할 수 있으며 실제 사용자 소대 snapshot은 별도 승인 전까지 금지
+- 던전 규모에 따라 플레이어 소대를 포함한 총 4·6·8개 소대
+- 나머지 3·5·7개 자리는 익명화된 공개 사용자 소대 snapshot을 우선하고 부족분은 서버 생성 소대로 보완
 - 팀당 3인 CombatantSnapshot
 - start node, boss node, escape port
 - rngVersion과 rngState
@@ -672,18 +671,18 @@ snapshot에 Entity, Component, 함수, DataSet row 객체를 넣지 않는다.
 
 ### 12.2 권위 객체
 
-- M1 수동 Run: Player Entity의 PlayerRunStateComponent가 소유
+- 수동 Run: Player Entity의 PlayerRunStateComponent가 소유
 - 대안/복구 registry: ServerOnly DungeonRunServiceLogic의 runsByProfileCode[profileCode][runId]
 - 영속 DTO: UserDataStorage의 stable key ActiveRun, payload 내부 schemaVersion
-- 동일 ProfileCode의 활성 Run 수는 M1에서 1개로 제한하고 서버가 runId 소유권을 매 요청 재검증
+- 동일 ProfileCode의 활성 수동 Run은 1개로 제한하고, 자동 Run은 소대별로 저장하며 서버가 runId·squadId 소유권을 매 요청 재검증
 - 공유 Static map-root는 RunHeader, PendingChoice, version, reward cargo를 보관하지 않는다.
-- Post-M1 Instance Room의 DungeonRunControllerComponent는 live 표현과 actor 수명만 관리하며 Player 소유 Run을 참조한다.
+- 향후 Instance Room을 사용하는 직접 조작 전투의 DungeonRunControllerComponent는 live 표현과 actor 수명만 관리하며 Player 소유 Run을 참조한다.
 
 주요 상태:
 
 - RunHeader
 - RunWorldState
-- RunPartyState M1 2개(플레이어/NPC), Post-M1 bounded list
+- RunPartyState 규모별 bounded list(총 4·6·8개)
 - DungeonNodeState
 - PartyKnowledge
 - TraceState
@@ -696,8 +695,8 @@ snapshot에 Entity, Component, 함수, DataSet row 객체를 넣지 않는다.
 
 ~~~text
 CREATING
-  ├─ M1 manual → ACTIVE_WAITING_INPUT ↔ ADVANCING
-  └─ Post-M1 auto → DISPATCHED → CLAIMABLE → SIMULATING
+  ├─ manual → ACTIVE_WAITING_INPUT ↔ ADVANCING
+  └─ auto → DISPATCHED → CLAIMABLE → SIMULATING
 
 ADVANCING
   ├─ ACTIVE_WAITING_INPUT
@@ -762,8 +761,8 @@ return delta + version
 
 | node type | 처리 |
 |---|---|
-| Monster | M1은 20Hz headless combat만, Post-M1은 live encounter 선택 가능 |
-| Farming/Trap | stage 채집, trap, depletion |
+| Monster | 등급·테마 풀에서 다수 몬스터를 구성하고 20Hz headless combat으로 판정 |
+| Farming | stage 채집, 현장 이동 중 trap 하위 사건, depletion |
 | Rest | HP·보급 회복, port |
 | Event | DataSet choice와 result rule |
 | Boss | 참가 팀, boss combat, gate/escape |
@@ -850,11 +849,11 @@ DecisionTrace는 상위 K 후보, forced rule, score breakdown, tie-break 이유
 
 ## 14. 전투
 
-### 14.1 M1 headless와 Post-M1 live combat
+### 14.1 서버 권위 전투와 클라이언트 재생
 
-M1의 권위 전투는 §14.3의 20Hz headless step이다. 서버는 snapshot과 명령을 계산해 bounded combat event log와 결과를 만들고, 클라이언트는 이를 재생할 뿐 HP·명중·보상을 판정하지 않는다. M1 완료 조건에 native actor, projectile, 직접 조작, Attack→Hit를 포함하지 않는다.
+권위 전투는 §14.3의 20Hz headless step이다. 서버는 snapshot과 명령을 계산해 bounded combat event log와 결과를 만들고, 클라이언트는 이를 월드 캐릭터로 재생할 뿐 HP·명중·보상을 판정하지 않는다.
 
-다음 파이프라인은 Post-M1 직접 조작형 전투를 승인했을 때만 적용한다.
+다음 파이프라인은 향후 직접 조작형 전투를 별도 콘텐츠로 승인했을 때만 적용한다.
 
 ~~~text
 custom AttackComponent
@@ -865,15 +864,15 @@ custom AttackComponent
   → Client VFX/SFX/camera cue
 ~~~
 
-- Post-M1 live Player HP는 PlayerComponent.Hp/MaxHp를 사용한다.
-- Post-M1 live Monster HP는 custom Server-authoritative Component를 사용한다.
+- 직접 조작 전투의 Player HP는 PlayerComponent.Hp/MaxHp를 사용한다.
+- 직접 조작 전투의 Monster HP는 custom Server-authoritative Component를 사용한다.
 - UI가 보낸 damage를 적용하지 않는다.
-- Post-M1 live 전투는 Attack→Hit pipeline을 우회해 HP만 직접 차감하지 않는다.
+- 직접 조작 전투는 Attack→Hit pipeline을 우회해 HP만 직접 차감하지 않는다.
 - native override에는 부모 선언과 맞지 않는 @ExecSpace를 추가하지 않는다.
 
 ### 14.2 Entity 구성
 
-아래 Entity 구성은 Post-M1 live 전투용이다. M1 headless 전투는 Entity를 대량 spawn하지 않고 snapshot table/Struct로 계산한다.
+아래 Entity 구성은 직접 조작형 확장 전투용이다. 현재 탐험 전투는 Entity를 대량 spawn하지 않고 snapshot table/Struct로 계산한 뒤 이벤트를 재생한다.
 
 | Script | 역할 |
 |---|---|
@@ -1097,18 +1096,20 @@ CONTENT → SUBMITTING → CONTENT | ERROR
 
 ### 17.3 화면 목록
 
-M1 구현 대상은 네 화면뿐이다.
+현재 제품의 최초 화면은 원정대 운영실이며, 상세 화면 목록과 버튼 명칭은 부록 16을 정식 기준으로 사용한다.
 
-| 화면 | M1 역할 |
+| 화면 영역 | 현재 역할 |
 |---|---|
-| Home | 신규 시작·이어하기·load/error |
-| Squad | 고정 캐릭터 3명으로 소대 1개 확인 |
-| Node | Start → Monster → Exit 진행, expectedVersion 포함 |
-| Result | 성공/실패·재화 1종 claim·Home 복귀 |
+| 원정대 운영실 | 정비하기·탐험하기·이적시장·우편함·시즌패스 등 상위 진입 |
+| 정비하기 | 대원·성장·장비·특수 편성 관리 |
+| 탐험하기 | 3개 소대 현황 → 던전 선택 → 수동/자동 방식 선택 |
+| 수동 노드맵 | 규모별 그래프, 대원 marker 이동, 발견 정보와 경쟁 소대 표시 |
+| 활동·전투 | 자원·유적·이벤트 미니게임과 서버 확정 전투 replay |
+| 정산·자동 결과 | 결과 수령, 취소, 재접속 복구와 원정 지도 복귀 |
 
-M1 고정 캐릭터는 정적 단일 캐릭터 이미지가 아니라 `CostumeManagerComponent + AvatarGUIRendererComponent` 조합으로 표현한다. 기본 Body에 Hair, Face, Coat/Pants 또는 Longcoat, Shoes, 1H/2H Weapon avatar item RUID를 조립하고 `UseCustomEquipOnly = true`로 사용자 외형 유입을 막는다. Squad에서는 전신을, Home에서는 같은 조립체를 Mask로 crop한 얼굴 초상으로 표시한다. Node의 전투 replay는 전신 avatar 3개를 재사용하며 별도 월드 actor를 spawn하지 않는다.
+캐릭터는 정적 단일 이미지가 아니라 `CostumeManagerComponent + AvatarGUIRendererComponent` 조합으로 표현한다. 기본 Body에 Hair, Face, Coat/Pants 또는 Longcoat, Shoes, 1H/2H Weapon avatar item RUID를 조립하고 `UseCustomEquipOnly = true`로 사용자 외형 유입을 막는다. 편성에서는 전신을, 운영실에서는 같은 조립체를 Mask로 crop한 얼굴 초상으로 표시한다. 전투 replay는 전신 avatar를 재사용하며 권위 판정을 월드 actor 물리에 의존하지 않는다.
 
-Post-M1 backlog: 탐험대 프로필, 캐릭터 상세, 레벨업, 승급·교관, 인벤토리·장비, 스카우트, 치료·작업, 자동 탐험, encounter/event 확장, live combat HUD, 복합 정산, 전체 replay browser, 설정·도움말. 기존 17개 화면 정의는 이 backlog의 기획 참고이며 M1 완료 조건이 아니다.
+문서에 화면이 나열되어 있다는 사실만으로 구현 완료를 주장하지 않는다. 각 화면은 UIBuilder 검증과 Maker 실제 입력·스크린샷·runtime log를 통과해야 한다.
 
 ### 17.4 node graph
 
@@ -1220,8 +1221,8 @@ Replay는 서버 event의 시각 재생이다. Client가 reward나 victory를 �
 | DataSet | type/link/reference validator |
 | DataStorage | Maker와 Private Release load/save/CAS |
 | multiplayer | Room/RPC/authority/stale |
-| M1 combat | 20Hz headless step과 동일 seed 결과, Client avatar motion·skill FX·HP·hit/death positive log |
-| Post-M1 live combat | Attack→Hit→HitEvent positive log |
+| 탐험 combat | 20Hz headless step과 동일 seed 결과, Client avatar motion·skill FX·HP·hit/death positive log |
+| 직접 조작형 확장 combat | 해당 콘텐츠를 도입한 경우에만 Attack→Hit→HitEvent positive log |
 | UI | UIBuilder lint, preview, click, safe-area |
 | performance | Lua/Performance Profiler, soak |
 
@@ -1245,9 +1246,11 @@ stop
 
 ### 22.3 핵심 case
 
-- 고정 시작 캐릭터 3명과 소대 1개 bootstrap
-- Start → Monster → Exit 3노드·2간선 검증
-- Monster 노드의 서버 NPC 소대 1개, 실사용자 상대 0명
+- 시작 캐릭터 3명과 3개 소대 슬롯 bootstrap
+- 13·18·21노드 그래프와 대응 간선 무결성 검증
+- 규모별 총 4·6·8개 소대, 공개 사용자 snapshot 우선·서버 생성 소대 보완
+- 등급·테마별 몬스터 풀과 다수 몬스터 조우
+- 자원 채집 중 함정 하위 사건과 상황별 미니게임
 - 20Hz headless step order
 - target tie-break
 - same seed pure result
@@ -1255,45 +1258,23 @@ stop
 - duplicate clientActionId와 claim no-op
 - CAS conflict/stale response
 - Batch partial generation
-- ActiveRun reconnect와 공유 Static map 사용자 격리
-- M1 4 UI의 locale key
+- 수동 ActiveRun·소대별 자동 Run reconnect와 공유 Static map 사용자 격리
+- 현재 제품 UI의 locale key와 직관적 메뉴 명칭
 - Event/Timer cleanup
 
-Post-M1 테스트: level/promotion, skill/equipment, 8팀, 자동 탐험, shield/status, projectile, deadline job, native Attack→Hit.
+회귀 테스트: level/promotion, skill/equipment, 규모별 경쟁 소대, 자동 탐험, shield/status, projectile, deadline job.
 
-## 23. 구현 단계
+## 23. 현재 제품 구현 기준
 
-### Phase 0 — MSW Foundation ✅ 검증됨 (2026-07-11)
+- 신규 로그인 → 시작 캐릭터 3명 자동 지급 → 3개 소대와 원정대 운영실 진입
+- 계정당 수동 탐험 1개, 소대별 자동 탐험 저장·취소·완료·재개
+- 던전 규모에 따라 총 4/6/8개 경쟁 소대가 서로 다른 외곽에서 출발하고 중앙 보스 포탈을 목표로 이동
+- 노드 그래프, 캐릭터 이동 연출, 발견 노드 종류 기억, 몬스터 다중 조우, 자원·유적·이벤트 연출과 상황별 미니게임
+- 20Hz 서버 권위 전투 결과를 클라이언트 월드 캐릭터로 재생하며 전투 UI는 속도와 지도 복귀만 제공
+- 성장·장비·직업·시설·자동 AI·이적시장·우편함·연맹·챔피언십·시즌 혜택 도메인
+- login BatchGet, dirty/generation 저장, 퇴장 동기 저장, idempotency, stale version 거절, 이전 UserId 저장 마이그레이션
 
-- ✅ CoreVersion·map01 MapleTile/Rigidbody·Builder/refresh 규칙 확인
-- ✅ M1 UserDataSet 5종과 LocaleDataSet 최소 key
-- ✅ Player Bridge, stable DataStorage key, ProfileCode + runId 소유권 고정
-
-### Phase 1 — M1 playable vertical slice ✅ Maker 검증됨 (2026-07-11)
-
-- ✅ 신규 로그인 → 고정 시작 캐릭터 3명 → 소대 1개 저장
-- ✅ Start → Monster → Exit 3노드 수동 Run
-- ✅ 서버 NPC 몬스터 1종을 20Hz headless로 판정
-- ✅ compact event log를 조립형 avatar 평타·스킬·피격·사망·HP ClientOnly replay로 재생
-- ✅ 재화 1종 claim 후 Home 복귀와 duplicate no-op
-- ✅ Home/Squad/Node/Result 네 Maple-style UI, Squad 전신·Home 얼굴 초상
-
-### Phase 2 — M1 durability
-
-- login BatchGet, load gate, dirty + generation BatchSet
-- UserLeaveEvent BatchSetAndWait와 재접속 ActiveRun 복구
-- duplicate clientActionId no-op, stale expectedVersion 거절
-- 같은 Static map의 두 사용자 Run 상태 미혼합 검증
-- DataStorage Credit·Private Release·positive log 검증
-
-### Post-M1 backlog
-
-- 자동 탐험, 8팀 던전, 실제 사용자 상대
-- native Attack→Hit 직접 조작 전투와 Instance Room
-- 전체 스킬·장비·몬스터·이벤트·성장·작업 시스템
-- 기존 17개 UI 전체와 장기 replay
-
-각 Phase 종료 조건은 refresh/build/play/positive logs/stop이다.
+모든 기능 변경의 종료 조건은 Stop → Refresh → build log → Play → runtime log → 실제 화면 상호작용 → Stop이다.
 
 ## 24. Script·Data catalog
 
@@ -1302,23 +1283,23 @@ Post-M1 테스트: level/promotion, skill/equipment, 8팀, 자동 탐험, shield
 | PlayerDBManagerComponent | Component | Player Entity | ServerOnly | Batch 조정 |
 | GameRequestBridgeComponent | Component | Player Entity | Server/Client | RPC |
 | PlayerCoreDataComponent | Component | Player Entity | ServerOnly/Target | stable key PlayerCore |
-| CharacterDataComponent | Component | Player Entity | ServerOnly/Target | stable key Characters, M1 고정 3명 |
-| PlayerInventoryComponent | Component | Player Entity | ServerOnly/Target | Post-M1 stable key Inventory |
-| PlayerResourceComponent | Component | Player Entity | ServerOnly/Target | stable key Resources, M1 재화 1종 |
-| SquadDataComponent | Component | Player Entity | ServerOnly/Target | stable key Squads, M1 소대 1개 |
-| PendingJobComponent | Component | Player Entity | ServerOnly/Target | Post-M1 stable key PendingJobs |
-| PlayerRunStateComponent | Component | Player Entity | ServerOnly/Target | M1 ActiveRun 소유 |
+| CharacterDataComponent | Component | Player Entity | ServerOnly/Target | stable key Characters, 최초 대원 3명 |
+| PlayerInventoryComponent | Component | Player Entity | ServerOnly/Target | stable key Inventory |
+| PlayerResourceComponent | Component | Player Entity | ServerOnly/Target | stable key Resources |
+| SquadDataComponent | Component | Player Entity | ServerOnly/Target | stable key Squads, 일반 소대 3개 |
+| PendingJobComponent | Component | Player Entity | ServerOnly/Target | stable key PendingJobs, 소대별 자동 탐험·시설 작업 |
+| PlayerRunStateComponent | Component | Player Entity | ServerOnly/Target | ActiveRun의 계정당 수동 Run 소유 |
 | DungeonRunServiceLogic | Logic | World session | ServerOnly | ProfileCode + runId registry, 20Hz headless |
-| DungeonRunControllerComponent | Component | Instance map root | ServerOnly | Post-M1 live 표현만 |
-| DungeonCombatControllerComponent | Component | Instance map root | ServerOnly | Post-M1 live combat |
-| CombatantComponent | Component | actor | ServerOnly/Sync | Post-M1 transient |
-| DungeonAttackComponent | Attack derived | actor | native override | Post-M1 Attack |
-| DungeonHitComponent | Hit derived | actor | native override | Post-M1 Hit |
-| StatusEffectComponent | Component | actor | ServerOnly/Sync | Post-M1 transient |
-| ProjectileComponent | Component | projectile | ServerOnly | Post-M1 transient |
-| RunAiLogic | Logic | World session | ServerOnly | Post-M1 auto pure |
+| DungeonRunControllerComponent | Component | Instance map root | ServerOnly | 직접 조작형 확장 전투를 도입할 때만 사용 |
+| DungeonCombatControllerComponent | Component | Instance map root | ServerOnly | 직접 조작형 확장 combat |
+| CombatantComponent | Component | actor | ServerOnly/Sync | 직접 조작형 확장 transient |
+| DungeonAttackComponent | Attack derived | actor | native override | 직접 조작형 확장 Attack |
+| DungeonHitComponent | Hit derived | actor | native override | 직접 조작형 확장 Hit |
+| StatusEffectComponent | Component | actor | ServerOnly/Sync | 직접 조작형 확장 transient |
+| ProjectileComponent | Component | projectile | ServerOnly | 직접 조작형 확장 transient |
+| RunAiLogic | Logic | World session | ServerOnly | 자동 탐험 pure simulation |
 | CombatFormulaLogic | Logic | World session | ServerOnly | pure |
-| SettlementCoordinatorComponent | Component | Player Entity | ServerOnly | Settlement:* |
+| SettlementCoordinatorComponent | Component | Player Entity | ServerOnly | ActiveRun·Resources·Inventory·RunHistory 정산 |
 | NavigationUILogic | Logic | Client | ClientOnly | UI |
 | DungeonUILogic | Logic | Client | ClientOnly | node graph |
 | CombatUILogic | Logic | Client | ClientOnly | HUD/cue |
@@ -1332,15 +1313,17 @@ Post-M1 테스트: level/promotion, skill/equipment, 8팀, 자동 탐험, shield
 
 ## 25. RPC catalog
 
-| M1 요청 | Server 처리 |
+| 현재 요청 | Server 처리 |
 |---|---|
 | RequestLoad | load gate를 통과한 서버 cache 반환, 반복 DataStorage read 금지 |
-| RequestSetSquad | 고정 3명·소대 1개·expectedSquadVersion 검증 |
-| RequestStartRun | M1 3노드 snapshot, server runId, NPC 상대 생성 |
+| RequestSetSquad | 일반 소대 3개 중 대상 소대·대원 lock·expectedSquadVersion 검증 |
+| RequestStartRun | 13·18·21노드 snapshot, server runId, 규모별 경쟁 roster 생성 |
 | RequestChooseNode | ProfileCode + runId 소유권·expectedVersion 검증 후 headless 진행 |
-| RequestClaimResult | FINISHED_UNCLAIMED 상태에서 재화 1종 idempotent 적용 |
+| RequestStartAutoRun | 대상 소대 lock·던전·지침 검증 후 소대별 자동 Run 저장 |
+| RequestCancelAutoRun | 시뮬레이션 전 상태에서 보상·완료 기록 없이 출전 전 상태로 복구 |
+| RequestClaimResult | FINISHED_UNCLAIMED 상태에서 전체 정산을 idempotent 적용 |
 
-모든 mutation은 clientActionId를, Run mutation은 expectedVersion을 포함한다. 응답은 요청한 Player에만 전달하며 code, messageKey, payloadJson, currentVersion을 포함한다. 그 밖의 scout/growth/equipment/auto/live RPC는 Post-M1이다.
+모든 mutation은 clientActionId를, Run mutation은 expectedVersion을 포함한다. 응답은 요청한 Player에만 전달하며 code, messageKey, payloadJson, currentVersion을 포함한다. 스카우트·성장·장비·시장·우편·연맹·시즌 RPC도 같은 Bridge와 검증 순서를 사용한다.
 
 ## 26. Event catalog
 
@@ -1401,7 +1384,7 @@ payload에는 scalar ID와 작은 값만 넣는다. 매 tick position 전체, En
 
 ### 27.1 ActiveRun
 
-M1 payload는 ownerProfileCode를 포함하고 서버가 PlayerComponent.ProfileCode와 일치하는지 검사한다. 아래는 Post-M1까지 확장 가능한 shape 예시이며, M1의 nodeId와 knowledge는 N01~N03 범위로 제한한다.
+ActiveRun payload는 ownerProfileCode를 포함하고 서버가 PlayerComponent.ProfileCode와 일치하는지 검사한다. 아래 shape는 규모별 13·18·21노드 그래프와 현재 발견 단계의 knowledge를 저장하는 예시다.
 
 ~~~json
 {
@@ -1631,21 +1614,24 @@ package를 설치하기 전 README, component 충돌, 저장 key, authority를 �
 
 ## 31. 요구사항 추적
 
-| M1 기획 기준 | MSW 구현 | 검증 |
+| 현재 제품 기준 | MSW 구현 | 검증 |
 |---|---|---|
 | 서버 권위 | ExecSpace + Player Bridge | sender·ownership tamper |
-| 고정 캐릭터 3명 | Characters payload | first login default |
-| 소대 1개·3명 | Squads payload | eligibility |
-| Start→Monster→Exit | UserDataSet | 3 node·2 edge validator |
-| NPC 몬스터 1종 | headless snapshot | 실제 User Entity 0 |
-| 20Hz/18 unit combat | pure headless engine | same seed step golden |
-| Client replay | bounded cue + VisualReplayDirector + AvatarGUIRenderer | role attack 4/4/4, slime HP 0/death, 재생 속도가 결과 불변 |
-| 재화 1종 정산 | Resources + AppliedOps | duplicate claim no-op |
+| 시작 캐릭터 3명 | Characters payload | first login default·중복 지급 없음 |
+| 일반 소대 3개·각 3명 | Squads payload | 편성·대원 lock·구형 저장 migration |
+| 수동 1개·자동 소대별 | ActiveRun + PendingJobs | 동시 제한·취소·재접속 복구 |
+| 13·18·21노드 | UserDataSet | 규모별 node·edge validator |
+| 총 4·6·8개 경쟁 소대 | 공개 snapshot + 생성 소대 | 외곽 시작점·중앙 보스·개인정보 비노출 |
+| 등급·테마별 다수 몬스터 | headless encounter snapshot | 풀 최소 3종·복수 적 배치 |
+| 자원 채집과 함정 하위 사건 | activity state + 미니게임 token | drag·판정·채집 재개 |
+| 20Hz 전투 | pure headless engine | same seed step golden |
+| Client replay | bounded cue + VisualReplayDirector + AvatarGUIRenderer | HP·hit/death·재생 속도가 결과 불변 |
+| 복합 정산 | Resources·Inventory·Characters·RunHistory + AppliedOps | duplicate claim no-op |
 | 사용자별 Run | PlayerRunState/ProfileCode+runId | 동시 사용자 미혼합 |
 | version concurrency | expectedVersion/UpdateAndWait | stale no mutation |
-| M1 UI 4개 | UIBuilder + Bridge + composite avatar pool | Home→Squad→Node→Replay→Result→Home E2E, UI lint clean |
+| 원정대 운영실과 제품 UI 흐름 | UIBuilder + Bridge + composite avatar pool | 운영실→소대→던전→방식→지도·결과 E2E, UI lint clean |
 
-스킬 56개, 장비 52종, 몬스터 32종, 이벤트 18종, 21노드·8팀, 자동 탐험, 스카우트·교관·치료·승급, 전체 17개 UI, native live 전투는 Post-M1 요구사항으로 추적한다.
+스킬·장비·몬스터·이벤트의 행 수와 장기 콘텐츠 범위는 각 마스터 데이터 부록에서 추적한다. 문서 행의 존재만으로 구현 또는 Maker 검증 완료를 주장하지 않는다.
 
 ## 32. Definition of Done
 
@@ -1662,9 +1648,9 @@ package를 설치하기 전 README, component 충돌, 저장 key, authority를 �
 - migration/load gate/dirty generation이 있다.
 - locale key 누락이 없다.
 - Event/Timer/Tween을 정리한다.
-- M1 headless 전투가 20Hz step·동일 seed 결정성·bounded replay를 통과한다.
-- M1 상대가 서버 NPC뿐이며 두 사용자의 Run 상태가 섞이지 않는다.
-- Post-M1 live 전투를 구현한 경우에만 Attack→Hit→HitEvent를 통과한다.
+- 탐험 headless 전투가 20Hz step·동일 seed 결정성·bounded replay를 통과한다.
+- 공개 사용자 snapshot과 서버 생성 소대가 규모별 roster를 구성하며 두 사용자의 Run 상태가 섞이지 않는다.
+- 직접 조작형 확장 전투를 구현한 경우에만 Attack→Hit→HitEvent를 통과한다.
 - Maker와 Private Release에서 저장을 검증한다.
 - profiler 예산을 확인한다.
 - refresh/build/play/positive logs/stop을 통과한다.
@@ -1701,9 +1687,9 @@ SpawnByModelId parent는 nil이 아니다.
 2. UI와 권위 상태가 분리되어 있는가?
 3. 모든 Client mutation이 Player Bridge를 통과하는가?
 4. senderUserId와 ownership을 서버가 검증하는가?
-5. M1 전투가 ServerOnly 20Hz headless 판정인가?
+5. 탐험 전투가 ServerOnly 20Hz headless 판정인가?
 6. Client replay가 권위 결과를 바꾸지 않는가?
-7. M1 상대가 서버 NPC뿐인가?
+7. 규모별 경쟁 roster가 익명화된 공개 사용자 snapshot과 서버 생성 소대로 구성되는가?
 8. deterministic 보장의 범위를 pure core로 제한했는가?
 9. PlayerData가 load gate와 generation save를 사용하는가?
 10. logout save가 UserLeaveEvent의 Wait 호출로 끝나는가?
@@ -1763,7 +1749,7 @@ SpawnByModelId parent는 nil이 아니다.
 
 ### 36.1 권위와 저장
 
-- 이적시장 전역 상태는 `M2TransferMarketLogic`의 순수 상태 전이와 `M2TransferMarketStorageLogic`의 저장 어댑터로 분리한다.
+- 이적시장 전역 상태는 순수 상태 전이 로직과 별도 저장 어댑터로 분리한다.
 - Published에서는 GlobalDataStorage CAS, Maker에서는 메모리 fallback을 사용한다.
 - Player UserDataStorage와 전역 저장을 하나의 원자 트랜잭션으로 가정하지 않는다. 방출은 `RESERVE_RELEASE → 로컬 5도메인 저장 → ACTIVATE_RELEASE` saga를 사용한다.
 - 로컬 제거 저장 전 `marketReleaseOutbox`를 함께 기록하고, 활성화 ACK 저장 전 서버가 끊기면 다음 이적시장/우편함/방출 견적 조회에서 재활성화한다.
@@ -1784,3 +1770,40 @@ SpawnByModelId parent는 nil이 아니다.
 - pure probe: 고정 방출 보상과 시작가 분리, 첫 입찰 24시간, outbid 환불, 낙찰 acquisition/mail, 7일 무입찰 삭제, UTC 일일 5명, 무장비.
 - Maker runtime: 홈→이적시장/우편함, 실제 RPC 결과, 빈 우편함 직렬화, 방출 견적/취소, 화면 소유권과 Error 0.
 - Private Release: 2계정 이상 동시 입찰, 재접속 환불/획득, 24시간/7일 실제 deadline, 방출자 우편 도착.
+
+## 37. 리소스와 프레젠테이션 자산 유지보수
+
+### 37.1 중앙 카탈로그
+
+- 런타임 교체 자산은 `PresentationAssetData` 계열 마스터의 안정 `assetKey`로 조회한다. `displayName`은 바꿀 수 있지만 이미 사용 중인 `assetKey`는 바꾸지 않는다.
+- 캐릭터 조립 파츠, 장비 착용 RUID/아이콘, 몬스터 동작 세트는 각각 전용 시각 데이터셋에서 관리한다.
+- UI 아이콘의 `avataritem`·`skeleton`·`animationclip`은 `thumbnail://<RUID>`, Costume 장착과 월드 렌더러는 plain RUID를 사용한다.
+- 같은 몬스터의 stand/move/hit/die는 가능하면 같은 resource pack에서 선택하고, 스킬 효과와 projectile은 `skillId`·`projectileKind`로 연결한다.
+
+### 37.2 교체 절차
+
+1. 공식 리소스 검색에서 가능하면 resource pack을 먼저 찾고 실제 리소스 타입을 확인한다.
+2. 대상 데이터 행의 `ruid`와 필요할 때 `resourceType`만 교체한다.
+3. 정적 UI 자산은 UIBuilder, 모델은 ModelBuilder, 맵은 MapBuilder를 사용하며 구조 JSON을 직접 고치지 않는다.
+4. 빈 RUID·중복 키·끊긴 참조를 콘텐츠 검증기가 차단하도록 유지한다.
+5. Stop → Refresh → build log → Play → runtime log → 실제 화면 순서로 검증한다.
+
+`map01`은 MapleTile 가져오기 맵이다. 배경을 바꾸기 위해 importer 관리 노드의 RUID를 일괄 치환하지 않고, 대규모 환경 변경은 새 맵을 가져온 뒤 게임 엔트리를 교체한다. 일부 반복 장식은 `.model` 인스턴스로 둔다.
+
+## 38. 씬 객체 소유권과 계층
+
+- 가져온 foothold, rope, tile map, map layer, map object, NPC, portal은 환경 영역이다. 시각적 폴더 정리를 이유로 이름이나 부모를 바꾸지 않는다.
+- 플레이어 저장·권한·요청 Bridge·활성 Run은 Player Entity와 ProfileCode 소유이며 정적 map root에 두지 않는다.
+- 새 map-scoped 객체가 실제로 필요할 때만 `Gameplay`, `SpawnAnchors`, `Presentation`, `Debug` 루트를 사용하고 빈 정리용 Entity는 만들지 않는다.
+- 반복 Entity는 `.model` 템플릿으로 만들며 큰 inline component 묶음을 복제하지 않는다.
+- UI는 `UIGroup → ScreenRoot → Window/Dim → Content`를 기본으로 하고 한 문서가 한 기능 surface를 소유한다. 런타임은 UIBuilder가 주입한 UUID binding을 사용한다.
+- 수명은 세계 전체 `@Logic`, 맵 수명 map-entity `@Component`, actor 수명 actor `@Component`로 나눈다.
+
+## 39. 데이터 유지보수 계약
+
+- 정적 마스터는 `*.csv + *.userdataset` 쌍이며, 플레이어 진행은 ProfileCode UserDataStorage의 `PlayerCore`, `Characters`, `Squads`, `ActiveRun`, `Resources`, `Inventory`, `PendingJobs`, `RunHistory` 8개 stable key에만 기록한다.
+- 화면 문구는 LocaleDataSet에 두고 저장 데이터에는 번역 완료 문장을 넣지 않는다. 알고리즘 계약은 코드에, 운영 중 바뀌는 밸런스 값은 CSV에 둔다.
+- 중앙 MasterDataRepository가 한 번 읽고 타입 변환·중복 ID·참조 무결성을 검사한다. 도메인 로직이 `_DataService:GetTable()`을 반복 호출하거나 같은 표를 복제하지 않는다.
+- 로그인은 `BatchGetAndWait`, 주기 저장은 dirty key의 `BatchSetAsync`, 퇴장은 `BatchSetAndWait`, 최초 생성·스키마 확장·소유자 이전은 `TransactSetAndWait`를 사용한다.
+- 저장 callback은 시작 generation과 일치할 때만 dirty를 해제한다. 정산 claim과 자동 탐험 dispatch/claim처럼 복구 경계가 중요한 전이는 8-key 원자 저장을 명시적 예외로 유지한다.
+- CSV 헤더와 안정 ID를 함부로 바꾸지 않고 참조 ID가 실제 행을 가리키는지 검증한다. 새 마스터는 중앙 저장소 로더와 콘텐츠 예상 개수 검증에 함께 등록한다.

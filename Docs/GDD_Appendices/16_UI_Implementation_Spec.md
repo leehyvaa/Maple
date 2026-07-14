@@ -1,217 +1,150 @@
-# 부록 16. MSW UI 구현 명세
+# 부록 16. 제품 UI 흐름과 구현 계약
 
-> **MSW 기술 구현 최우선 계약:** [18_Technical_Design_Document.md](18_Technical_Design_Document.md)
->
-> 충돌 시 부록 18의 MSW/mLua 계약을 우선한다. 이 문서는 그 계약을 M1 화면과 Player Bridge 메시지 수준으로 구체화한다.
+> 기술 구현 최우선 계약: [부록 18](18_Technical_Design_Document.md)
+> 이 문서는 현재 사용자 흐름과 UI 표현 기준을 정의한다. 시각 품질 완료 여부는 실제 스크린샷과 입력 테스트로 판정한다.
 
-> 현재 탐험 진입 화면: **운영실 → 던전 등급/테마 → 대원 3명 → 수동/자동 방식**
-> 현재 탐험 화면: **21노드 수동 지휘 / 자동 대기·완료·행동 요약 재생 / 정산**
-> Home / Squad / 3-node Node / Result 네 화면은 M1 회귀 표시용이며 신규 탐험 진입에 사용하지 않는다.
+## 1. UI 기술 경계
 
----
+- `.ui`는 UIBuilder로만 생성·수정한다.
+- UI를 만지는 method는 ClientOnly다.
+- UI는 DataStorage를 직접 읽지 않고 Local Player의 Bridge를 호출한다.
+- 서버는 UI Entity를 참조하지 않는다.
+- 기준 해상도는 1920×1080 중앙 원점이며 모바일 터치 대상은 최소 88×88 px이다.
+- handler와 timer는 저장하고 OnEndPlay에서 해제한다.
+- 팝업 닫기 버튼은 창 크기에 맞추고 제목·본문보다 위에 렌더링한다.
+- 배경과 같은 색의 글자, 잘린 문장, 겹치는 닫기 버튼을 허용하지 않는다.
 
-## 1. MSW UI 권위 경계
+## 2. 최초 화면: 원정대 운영실
 
-| 대상 | 경로 | 계약 |
-|---|---|---|
-| UI 구조 | ui/*.ui | UIBuilder로만 생성·수정 |
-| Client controller | RootDesk/MyDesk/UI/<Feature>/*.mlua | UI를 만지는 모든 method는 ClientOnly |
-| Player Bridge | Player Entity의 GameRequestBridgeComponent | Server/Client mLua RPC |
-| 정적 문구 | LocaleDataSet | ClientOnly LocalizationService로 해석 |
+게임 진입 후 별도 타이틀 메뉴 대신 원정대 운영실을 연다. 메인 버튼은 한 기능을 한 이름으로 표시한다.
 
-~~~text
-ButtonClickEvent
-  → ClientOnly ScreenUILogic
-  → Local Player의 GameRequestBridgeComponent
-  → Server RPC
-  → senderUserId / owner / version / idempotency / action 검증
-  → ServerOnly Run cache와 simulation
-  → 대상 Client RPC
-  → ClientOnly ScreenUILogic가 UI 갱신
-~~~
+| 버튼 | 이동 |
+|---|---|
+| 정비하기 | 원정대 관리 |
+| 탐험하기 | 3개 소대 현황 |
+| 이적시장 | 캐릭터 매물과 입찰 |
+| 우편함 | 받은 알림 |
+| 시즌패스 | 보급·패스·장식 |
+| 연맹 | 연맹 화면 |
+| 시즌 | 시즌 화면 |
+| 시설 관리 | 스카우트·치료·승급·은퇴·방출 |
+| 원정 기록 | 최근 정산 기록 |
 
-- UI entity에 Server, ServerOnly, Sync를 두지 않는다.
-- UI controller는 DataStorage를 직접 읽지 않고 서버도 UI entity를 참조하지 않는다.
-- PlayerEntityAuthorityCheck를 Maker에서 true로 설정하고 Gateway도 senderUserId를 재검증한다.
-
-## 2. UIBuilder와 Client lifecycle
-
-- 기존 UI도 UIBuilder.read로 읽고 write로 저장한다.
-- root는 UITransformComponent + UIGroupComponent + CanvasGroupComponent를 사용한다.
-- 내부 묶음은 panel 또는 empty이며 중첩 UIGroup을 만들지 않는다.
-- UIBuilder.write bind로 UI UUID를 mLua property에 주입한다.
-- UI 접근 lifecycle, handler, helper마다 개별 ClientOnly annotation을 둔다.
-- 표시 전환은 Enable, group fade는 CanvasGroupComponent.GroupAlpha를 쓴다.
-- ButtonClickEvent handler와 timer ID를 저장하고 OnEndPlay에서 해제한다.
-- Home 이외 group을 숨길 때 controller는 group 내부에 두지 않는다. NavigationUILogic 등 외부 ClientOnly Logic이 Enable을 전환한다.
-- 기준 해상도는 1920×1080 중앙 원점이며 모바일 button은 최소 88×88 px이다.
-- ActivePlatform과 safe area를 명시하고 ImageRUID를 비워 두지 않는다.
+`대원 / 성장·장비`처럼 기능 설명을 여러 줄로 나열하지 않는다. 개발용 저장 상태, 수동 snapshot 게시, 글로벌 시즌 초기화 같은 제어는 일반 사용자 메뉴에 노출하지 않는다.
 
 ## 3. 공통 화면 상태
 
-~~~text
+```text
 CLOSED → LOADING → CONTENT
                  ├→ EMPTY
                  └→ ERROR
 
-CONTENT → SUBMITTING → CONTENT
-                     ├→ SUCCESS
-                     └→ ERROR
-~~~
+CONTENT → SUBMITTING → CONTENT 또는 ERROR
+```
 
-- LOADING·SUBMITTING 동안 같은 mutation button을 비활성화한다.
-- 재화 소비, Run 진행, 보상 확정은 optimistic update를 하지 않는다.
-- ReceiveM1Result의 operation과 currentVersion을 확인한 뒤 화면을 갱신한다.
-- timeout 뒤 mutation을 새 clientActionId로 자동 재전송하지 않고 snapshot을 먼저 조회한다.
-- STALE_RUN_VERSION이면 최신 Run snapshot을 받아 선택 가능 상태를 다시 만든다.
-- 서버는 messageKey를 보내고 Client가 현재 locale 문장으로 변환한다.
+- LOADING과 SUBMITTING 중 같은 mutation 버튼을 비활성화한다.
+- 재화, 소유권, 탐험 진행과 보상을 optimistic update하지 않는다.
+- stale version은 최신 snapshot과 가능한 행동을 다시 받아 렌더링한다.
+- timeout 뒤 새 action ID로 mutation을 자동 반복하지 않는다.
+- 내부 용어인 CAS, payload, 서버 권위, 저장 key는 사용자 문구에 노출하지 않는다.
 
-## 4. M1 화면 네 개
+## 4. 탐험 진입 흐름
 
-| 화면 | UI 파일 | Client controller | 책임 |
-|---|---|---|---|
-| Home | ui/HomeGroup.ui | UI/Home/HomeUILogic.mlua | bootstrap, 새 탐험, 이어하기 |
-| Squad | ui/SquadGroup.ui | UI/Squad/SquadUILogic.mlua | NPC 3명 선택·순서 확정 |
-| Node | ui/NodeGroup.ui | UI/Node/NodeUILogic.mlua | N01→N02→N03와 Client replay |
-| Result | ui/ResultGroup.ui | UI/Result/ResultUILogic.mlua | 성공·실패, 보상 확정, 홈 복귀 |
+```text
+탐험하기
+→ 1/3 소대 현황
+→ 2/3 던전 선택
+→ 3/3 탐험 방식
+```
 
-### 4.1 Home
+### 4.1 소대 현황
 
-- data loading, content, error panel을 분리한다.
-- 활성 Run이 없으면 새 탐험, 있으면 이어하기를 활성화한다.
-- 새 탐험은 Squad, 이어하기는 Run 상태에 따라 Node 또는 Result로 이동한다.
-- retry는 RequestLoad만 다시 호출한다.
+- 1·2·3소대를 한 화면에 표시한다.
+- 대기, 수동 진행, 자동 진행, 완료·수령 가능 상태와 남은 시간을 표시한다.
+- 진행 중인 소대를 누르면 해당 탐험을 이어간다.
+- 각 소대의 `캐릭터 편성`에서 전신 대원 편성 화면을 연다.
+- 다른 소대 탐험에 참가 중인 대원은 `탐험 중`으로 표시한다.
+- 자동 탐험 결과 수령과 취소도 이 흐름에서 접근한다.
+- 별도 `자동 탐험 현황` 메인 메뉴는 두지 않는다.
 
-### 4.2 Squad
+### 4.2 던전 선택
 
-- NPC candidate card와 선택 slot 1~3을 제공한다.
-- Player avatar나 다른 User Entity를 전투 roster에 넣지 않는다.
-- 중복 없는 NPC 세 명이 선택됐을 때만 확정할 수 있다.
-- Client 전투력은 preview이며 서버가 소유·상태·중복·참가 가능 여부를 다시 검사한다.
+- 하급·중급·상급·최상급 등급과 테마 던전을 선택한다.
+- 추천 전투력, 규모, 예상 시간과 환경 설명을 함께 보여 준다.
+- 선택된 등급·던전은 색과 marker로 명확히 구분한다.
 
-### 4.3 Node
+### 4.3 탐험 방식
 
-- N01 START, N02 MONSTER, N03 EXIT는 UIBuilder button으로 만든다.
-- E01, E02는 LineGUIRendererComponent로 표시한다.
-- DungeonNodeData의 uiX/uiY를 anchoredPosition으로 사용한다.
-- availableActions에 없는 node는 상호작용할 수 없다.
-- 행동마다 runId, expectedVersion, clientActionId를 보낸다.
-- N02 전투 결과는 서버가 먼저 확정하고 Client는 replay cue만 재생한다.
-- pause, speed, skip은 표시만 바꾸며 결과를 바꾸지 않는다.
+- `수동 탐험`: 행동 정지점마다 직접 선택한다.
+- `자동 탐험`: 지침과 완료 예상 시간을 확인하고 파견한다.
+- 다른 소대가 수동 탐험 중이면 수동 카드를 비활성화하고 이유를 짧게 표시한다.
 
-### 4.4 Result
+## 5. 편성 UI
 
-- 성공·실패 요약, NPC 최종 상태, 보상, Claim button을 표시한다.
-- 저장 확인 전 보상을 확정된 것처럼 표시하지 않는다.
-- 같은 Claim 재요청은 같은 결과를 반환한다.
-- 실패나 timeout 뒤 서버 snapshot으로 button 상태를 다시 결정한다.
+- 대원 전신 avatar, 이름, 역할, 핵심 능력치와 현재 상태를 함께 표시한다.
+- 세 슬롯과 후보 대원의 선택 관계를 한눈에 구분한다.
+- 같은 대원을 한 소대에 중복 배치하지 않는다.
+- 탐험·시설 작업 중인 대원은 상태 표시와 함께 선택을 막는다.
+- 저장 성공 뒤 소대 현황으로 돌아가 변경 결과를 즉시 반영한다.
 
-## 5. Player Bridge RPC 계약
+## 6. 수동 노드맵
 
-| Client 의도 | GameRequestBridge Server method | 대상 Client result |
-|---|---|---|
-| 초기·복구 상태 | RequestLoad() | ReceiveM1Result |
-| 소대 저장 | RequestSetSquad(squadId, memberIdsJson, directiveKey, expectedSquadVersion, clientActionId) | ReceiveM1Result |
-| M1 Run 시작 | RequestStartRun(squadId, dungeonId, clientActionId) | ReceiveM1Result |
-| 노드 선택 | RequestChooseNode(runId, targetNodeId, expectedVersion, clientActionId) | ReceiveM1Result |
-| 보상 확정 | RequestClaimResult(runId, expectedVersion, clientActionId) | ReceiveM1Result |
+- 지도는 화면의 중심과 대부분의 면적을 사용해 크게 표시한다.
+- 간선은 노드보다 뒤에 렌더링한다.
+- 노드 글자는 충분한 대비와 외곽선으로 선명하게 표시한다.
+- 현재 위치는 전용 색과 축소 대원 marker로 표시한다.
+- 확인한 노드는 몬스터·자원·휴식·사건 아이콘을 유지한다.
+- 이동 가능한 간선의 초록 표시만으로 연결 관계를 대신하지 않는다.
+- 대원 marker가 간선을 따라 이동한 뒤 도착 연출을 시작한다.
+- 다른 사용자 snapshot 소대와 생성 소대를 서로 다른 색으로 표시한다.
 
-Server method는 UI가 아닌 Player Entity Component에 두고 ExecSpace Server를 사용한다. result는 대응 Client method로 소유 사용자에게만 보낸다.
+노드 도착 뒤 처리:
 
-공통 result:
-
-~~~text
-ReceiveM1Result(
-  operation,
-  ok,
-  code,
-  messageKey,
-  payloadJson,
-  currentVersion
-)
-~~~
-
-검증 순서:
-
-1. senderUserId와 PlayerComponent.UserId가 같은지 확인한다.
-2. Player data load gate를 확인한다.
-3. runId의 ownerProfileCode와 PlayerComponent.ProfileCode를 확인한다.
-4. clientActionId 중복을 확인한다.
-5. expectedVersion을 확인한다.
-6. 현재 state에서 action과 target을 검증한다.
-7. ServerOnly 상태를 진행하고 runVersion·dirty generation을 올린다.
-8. 대상 Client result를 보낸다.
-
-## 6. 오류와 복구
-
-| code | Client 처리 |
+| 노드 | UI 흐름 |
 |---|---|
-| OK | result 적용 |
-| PLAYER_DATA_LOADING | Home loading 유지 |
-| INVALID_OWNER | Home으로 이동하고 bootstrap |
-| RUN_NOT_FOUND | ActiveRun 재조회 |
-| INVALID_ACTION | snapshot 재조회 |
-| STALE_RUN_VERSION | snapshot 재조회 |
-| ACTION_ALREADY_APPLIED | 기존 result 사용 |
-| SAVE_RETRYABLE | 확정 표시 금지, 상태 재조회 |
-| DATA_RULE_INVALID | 시작 차단 |
+| 몬스터·엘리트 | 전투 장면 → 확정 replay → 지도 |
+| 자원 | 자원 맵 → 대원 이동·채집 모션 → 미니게임 → 지도 |
+| 사건 | 사건 팝업·연출·로그·선택 → 지도 |
+| 항구 | 회복·보급 선택 → 지도 |
+| 다른 소대 조우 | 경쟁·협력·후퇴 선택 |
 
-messageKey는 ClientOnly LocalizationService가 번역한다. 개발 로그에는 ProfileCode, seed, 전체 저장 payload를 남기지 않는다.
+## 7. 미니게임
 
-## 7. 저장과 Claim
+| 상황 | 미니게임 |
+|---|---|
+| 광맥 채굴 | 게이지를 목표 최대 구간에 맞춰 입력 |
+| 유적·상자 | 자물쇠 열기 |
+| 감각 판정에 실패한 함정 | 쇠창살 피하기 또는 화살 피하기 |
 
-- PlayerDBManager가 로그인 때 한 번 BatchGet하고 메모리 cache를 제공한다.
-- M1 Run은 UserDataStorage(ProfileCode)의 stable key ActiveRun 하나에 저장하며 runId는 payload 내부 필드다.
-- 변경은 per-domain dirty flag와 SaveGeneration을 올린다.
-- 평시에는 BatchSetAsync, UserLeaveEvent에는 BatchSetAndWait를 사용한다.
-- successKeys에 있고 저장 당시 generation이 현재와 같을 때만 dirty를 해제한다.
-- 실제 다중-key 원자성이 필요한 Claim에만 20 keys 이하 Transact 계열을 검토한다.
-- 더 큰 정산은 작은 ActiveRun payload로 통합하거나 재개 가능한 단계로 나눈다.
-- headless 20 Hz loop나 UI animation timer에서 DataStorage를 호출하지 않는다.
+- 쇠창살 피하기와 화살 피하기는 마우스·터치 drag를 모두 지원한다.
+- 함정은 별도 지도 노드가 아니라 자원 채집 이동 중 발생한다.
+- 입력 중 팝업이 touch를 가로채거나 drag 시작 좌표를 잃지 않게 한다.
 
-## 8. post-M1 기존 17화면 백로그
+## 8. 전투 화면
 
-아래 17개는 Phase 11까지의 제품 목표다. Phase 16에서 이적시장과 우편함을 추가해 최종 화면 계약은 19개다.
+- 캐릭터와 몬스터 sprite의 색·그림자·SortingLayer가 원본 표현을 해치지 않아야 한다.
+- 여러 몬스터의 이름, HP와 상태를 구분할 수 있어야 한다.
+- 전투 제어는 `속도`와 `원정 지도로 돌아가기`만 제공한다.
+- 일시정지, 별도 결과 보기, 의미가 불분명한 귀환 버튼은 두지 않는다.
+- 지도로 돌아가도 서버 판정 결과와 정산 상태는 유지한다.
 
-| ID | 전체 제품 화면 | M1 처리 |
-|---|---|---|
-| UI-01 | 탐험대 홈 | Home 최소 구현 |
-| UI-02 | 캐릭터 목록 | post-M1 |
-| UI-03 | 캐릭터 상세 | post-M1 |
-| UI-04 | 스카우트 영입 | post-M1 |
-| UI-05 | 성장방침 설정 | post-M1 |
-| UI-06 | 소대 편성 | Squad 최소 구현 |
-| UI-07 | 장비 관리 | post-M1 |
-| UI-08 | 교관 관리 | post-M1 |
-| UI-09 | 던전 선택 | post-M1, M1 map 고정 |
-| UI-10 | 자동 탐험 파견 | post-M1 |
-| UI-11 | 자동 탐험 대기·완료 | post-M1 |
-| UI-12 | 수동 탐험 노드맵 | Node 최소 구현 |
-| UI-13 | 조우 선택 | post-M1, N02 자동 전투 |
-| UI-14 | 전투·미니게임 | Node 안 Client replay만 |
-| UI-15 | 정산·레벨업 | post-M1, 단일 Claim만 |
-| UI-16 | 결과 리포트 | Result 최소 구현 |
-| UI-17 | 치료소 | post-M1 |
+## 9. 정비·시장·우편·시즌패스
 
-승격 뒤에도 UIBuilder, ClientOnly controller, Player Bridge, messageKey, server authority 규칙은 바꾸지 않는다.
+- 정비 화면은 캐릭터, 장비, 성장방침, 성장 소모품, 특수 편성을 탭으로 나눈다.
+- 특수 편성 탭은 레이드 1개와 챔피언십 출전 A/B 두 개를 동시에 구분해 보여 주며 각 4인 편성을 별도로 저장한다.
+- 시설 화면은 스카우트, 치료, 승급, 은퇴와 방출의 차이를 확인 단계에서 설명한다.
+- 이적시장은 명단, 캐릭터 상세, 남은 시간, 최소 입찰가와 입찰 입력을 제공한다.
+- 우편함은 제목, 발신자, 본문과 읽음 상태를 제공한다.
+- 시즌패스는 무료·프리미엄 보상, 편의권, 거점 장식을 한 화면에서 구분한다.
+- `서버 권위 입찰`, `시스템 에스크로` 같은 개발 용어 대신 사용자가 이해할 수 있는 문장을 쓴다.
 
-## 9. 검증
+## 10. 시각·입력 검증
 
-1. UIBuilder write와 UUID binding을 수행한다.
-2. validate, write auto-lint, preview_ui_layout을 통과한다.
-3. Maker가 play 중이면 stop하고 refresh한다.
-4. build error가 0인지 확인한 뒤 play한다.
-5. 네 화면 전환과 각 RPC의 positive log를 확인한다.
-6. stale version, 중복 click, 재접속, 저장 실패를 재현한다.
-7. runtime log를 수집하고 stop한다.
-
-문서 변경만으로 runtime PASS를 주장하지 않는다.
-
-## 10. 이적시장·우편함 UI 계약
-
-- `M2TransferMarketUI`: 6개 매물 슬롯/페이지, 보유 메소, 캐릭터 상세, 남은 시간, 최소 입찰가, 증감·입찰 버튼을 제공합니다.
-- `M2MailboxUI`: 8개 우편 슬롯, 제목/발신자/본문, 읽음 처리를 제공합니다. 빈 우편함은 비활성 슬롯과 EMPTY 문구로 표시합니다.
-- `M2LifecycleUI`: 은퇴 버튼을 유지하고 별도 방출 버튼·서버 견적 확인창을 추가합니다. 확인창은 고정 방출 보상과 경매 시작가, 낙찰금 미지급, 7일 무입찰 삭제를 함께 알립니다.
-- 모든 변이는 `GameRequestBridgeComponent`를 통과하며 Client는 성공 응답 전 소유권·재화를 확정 표시하지 않습니다.
-- `M2UIScreenStateLogic`은 PRODUCT_HOME, TRANSFER_MARKET, MAILBOX, LIFECYCLE 중 하나만 modal owner로 유지합니다.
-- `M2UIScreenContractData`는 UI-01~UI-19와 공통 6상태, 88px 최소 터치를 검증합니다.
+1. UIBuilder validate와 write를 통과한다.
+2. Maker refresh 뒤 build error를 확인한다.
+3. 최초 운영실부터 모든 메뉴를 실제 입력으로 왕복한다.
+4. 3소대 현황, 편성 저장, 던전·방식 선택을 스크린샷으로 확인한다.
+5. 노드 간선, 현재 위치, 발견 아이콘과 대원 이동을 확인한다.
+6. 미니게임 drag와 전투 복귀 버튼을 실제 입력으로 확인한다.
+7. runtime 오류와 겹침·잘림·저대비 문구를 수정한 뒤 반복한다.
+8. 마지막에는 Maker를 Edit mode로 종료한다.

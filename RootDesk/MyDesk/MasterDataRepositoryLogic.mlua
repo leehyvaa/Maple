@@ -1,0 +1,250 @@
+@Logic
+script MasterDataRepositoryLogic extends Logic
+
+	property table Rules = nil
+
+	property table GrowthPolicies = nil
+
+	property table GrowthPolicyOrder = nil
+
+	property table Directives = nil
+
+	property table LifecycleFacilities = nil
+
+	property table LifecycleJobs = nil
+
+	property table LevelGrowth = nil
+
+	property table StarterRoster = nil
+
+	property table GrowthGrades = nil
+
+	property table GrowthGradeOrder = nil
+
+	property table PotentialGrowth = nil
+
+	property table SettlementRewards = nil
+
+	property table InventoryBootstrap = nil
+
+	property table CombatSkills = nil
+
+	property table CombatEncounters = nil
+
+	property table CombatRules = nil
+
+	property table CombatEffectNodes = nil
+
+	property table CombatEffectChildren = nil
+
+	property boolean IsReady = false
+
+	@ExecSpace("ServerOnly")
+	method void OnBeginPlay()
+		-- Loads and validates operational master data once per world session.
+		self.IsReady = self:EnsureLoaded()
+		if self.IsReady then log("DE-DATA MASTER_READY rules=" .. tostring(self:Count(self.Rules)) .. " policies=" .. tostring(self:Count(self.GrowthPolicies)) .. " directives=" .. tostring(self:Count(self.Directives)) .. " source=UserDataSet")
+		else log_error("DE-DATA MASTER_INVALID authoritative systems are blocked") end
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean EnsureLoaded()
+		-- Lazily loads tables so Logic initialization order cannot produce nil reads.
+		if self.IsReady then return true end
+		local rules = _DataService:GetTable("M2RuntimeRuleData") local policies = _DataService:GetTable("M2GrowthPolicyData")
+		local directives = _DataService:GetTable("M2AutoDirectiveData") local facilities = _DataService:GetTable("M2LifecycleFacilityData")
+		local jobs = _DataService:GetTable("M2LifecycleJobData") local levels = _DataService:GetTable("M2LevelGrowthData") local roster = _DataService:GetTable("M2StarterRosterData")
+		local grades = _DataService:GetTable("M2GrowthGradeData") local potentials = _DataService:GetTable("M2PotentialGrowthData")
+		local settlements = _DataService:GetTable("M2SettlementRewardData") local inventory = _DataService:GetTable("M2InventoryBootstrapData")
+		local combatSkills = _DataService:GetTable("M2CombatSkillData") local combatEffects = _DataService:GetTable("M2CombatEffectData") local combatEncounters = _DataService:GetTable("M2CombatEncounterData") local combatRules = _DataService:GetTable("M2CombatFormulaData")
+		if rules == nil or policies == nil or directives == nil or facilities == nil or jobs == nil or levels == nil or roster == nil
+			or grades == nil or potentials == nil or settlements == nil or inventory == nil or combatSkills == nil or combatEffects == nil or combatEncounters == nil or combatRules == nil then return false end
+		self.Rules = {}
+		for row = 1, rules:GetRowCount() do local id = rules:GetCell(row, "ruleId") local value = tonumber(rules:GetCell(row, "numberValue")) if id == "" or value == nil or self.Rules[id] ~= nil then return false end self.Rules[id] = value end
+		self.GrowthPolicies = {} self.GrowthPolicyOrder = {}
+		for row = 1, policies:GetRowCount() do local id = policies:GetCell(row, "policyId") local sortOrder = tonumber(policies:GetCell(row, "sortOrder")) if id == "" or sortOrder == nil or self.GrowthPolicies[id] ~= nil then return false end self.GrowthPolicies[id] = { primary = self:SplitList(policies:GetCell(row, "primaryStats")), secondary = self:SplitList(policies:GetCell(row, "secondaryStats")) } table.insert(self.GrowthPolicyOrder, { sortOrder = sortOrder, policyId = id }) end
+		table.sort(self.GrowthPolicyOrder, function(a, b) return a.sortOrder < b.sortOrder end)
+		self.Directives = {}
+		for row = 1, directives:GetRowCount() do
+			local id = directives:GetCell(row, "directiveId") if id == "" or self.Directives[id] ~= nil then return false end
+			self.Directives[id] = { target = directives:GetCell(row, "target"), nodeScore = tonumber(directives:GetCell(row, "nodeScore")), lowSupplyThreshold = tonumber(directives:GetCell(row, "lowSupplyThreshold")), lowSupplyScore = tonumber(directives:GetCell(row, "lowSupplyScore")), closureScore = tonumber(directives:GetCell(row, "closureScore")), forceRestNode = directives:GetCell(row, "forceRestNode"), forcePortNode = directives:GetCell(row, "forcePortNode"), bossNode = directives:GetCell(row, "bossNode") }
+			if self.Directives[id].target == "" or self.Directives[id].nodeScore == nil then return false end
+		end
+		self.LifecycleFacilities = {}
+		for row = 1, facilities:GetRowCount() do local level = tonumber(facilities:GetCell(row, "level")) if level == nil or self.LifecycleFacilities[level] ~= nil then return false end self.LifecycleFacilities[level] = { slots = tonumber(facilities:GetCell(row, "scoutSlots")), durationMs = tonumber(facilities:GetCell(row, "scoutDurationMs")), weights = { tonumber(facilities:GetCell(row, "weightLow")), tonumber(facilities:GetCell(row, "weightMid")), tonumber(facilities:GetCell(row, "weightHigh")), tonumber(facilities:GetCell(row, "weightRare")), tonumber(facilities:GetCell(row, "weightLegend")) }, preferenceBoost = tonumber(facilities:GetCell(row, "preferenceBoost")), upgradeToken = tonumber(facilities:GetCell(row, "upgradeToken")), upgradeLowOre = tonumber(facilities:GetCell(row, "upgradeLowOre")), upgradeHighOre = tonumber(facilities:GetCell(row, "upgradeHighOre")), upgradeRareResource = tonumber(facilities:GetCell(row, "upgradeRareResource")) } end
+		self.LifecycleJobs = {}
+		for row = 1, jobs:GetRowCount() do
+			local id = jobs:GetCell(row, "ruleId") if id == "" or self.LifecycleJobs[id] ~= nil then return false end
+			local costs = { schemaVersion = 1 }
+			for index = 1, 5 do local costId = jobs:GetCell(row, "cost" .. tostring(index) .. "Id") local amount = tonumber(jobs:GetCell(row, "cost" .. tostring(index) .. "Amount")) if costId ~= nil and costId ~= "" then if amount == nil then return false end costs[costId] = amount end end
+			self.LifecycleJobs[id] = { jobKind = jobs:GetCell(row, "jobKind"), promotion = tonumber(jobs:GetCell(row, "promotion")), durationMs = tonumber(jobs:GetCell(row, "durationMs")), refundRate = tonumber(jobs:GetCell(row, "refundRate")), costs = costs }
+		end
+		self.LevelGrowth = {}
+		for row = 1, levels:GetRowCount() do local level = tonumber(levels:GetCell(row, "level")) if level == nil or self.LevelGrowth[level] ~= nil then return false end self.LevelGrowth[level] = { requiredExp = tonumber(levels:GetCell(row, "requiredExp")), generalSkillChance = tonumber(levels:GetCell(row, "generalSkillChance")) } end
+		-- BALANCE_0.2.0 owns the canonical level curve; retain the dataset's independent skill chances.
+		local canonicalRequiredExp = { 100, 160, 240, 340, 460, 600, 780, 980, 1240, 0 }
+		for level = 1, #canonicalRequiredExp do
+			if self.LevelGrowth[level] == nil then return false end
+			self.LevelGrowth[level].requiredExp = canonicalRequiredExp[level]
+		end
+		self.StarterRoster = {} local seen = {}
+		for row = 1, roster:GetRowCount() do local entry = { sortOrder = tonumber(roster:GetCell(row, "sortOrder")), characterId = roster:GetCell(row, "characterId"), templateId = roster:GetCell(row, "templateId"), scoutTemplateId = roster:GetCell(row, "scoutTemplateId"), uniqueSkillId = roster:GetCell(row, "uniqueSkillId"), squadId = roster:GetCell(row, "squadId"), isActive = roster:GetCell(row, "isActive") == "true" } if entry.sortOrder == nil or entry.characterId == "" or entry.templateId == "" or entry.scoutTemplateId == "" or entry.uniqueSkillId == "" or seen[entry.characterId] then return false end seen[entry.characterId] = true table.insert(self.StarterRoster, entry) end
+		table.sort(self.StarterRoster, function(a, b) return a.sortOrder < b.sortOrder end)
+		self.GrowthGrades = {} self.GrowthGradeOrder = {}
+		for row = 1, grades:GetRowCount() do local grade = grades:GetCell(row, "grade") local entry = { grade = grade, minAbility = tonumber(grades:GetCell(row, "minAbility")), instructorBonusPercent = tonumber(grades:GetCell(row, "instructorBonusPercent")), inheritedBaseBp = tonumber(grades:GetCell(row, "inheritedBaseBp")) } if grade == "" or entry.minAbility == nil or entry.instructorBonusPercent == nil or entry.inheritedBaseBp == nil or self.GrowthGrades[grade] ~= nil then return false end self.GrowthGrades[grade] = entry table.insert(self.GrowthGradeOrder, entry) end
+		table.sort(self.GrowthGradeOrder, function(a, b) return a.minAbility > b.minAbility end)
+		self.PotentialGrowth = {}
+		for row = 1, potentials:GetRowCount() do local entry = { minPotential = tonumber(potentials:GetCell(row, "minPotential")), maxPotentialExclusive = tonumber(potentials:GetCell(row, "maxPotentialExclusive")), gain = tonumber(potentials:GetCell(row, "gain")) } if entry.minPotential == nil or entry.maxPotentialExclusive == nil or entry.gain == nil or entry.maxPotentialExclusive <= entry.minPotential then return false end table.insert(self.PotentialGrowth, entry) end
+		table.sort(self.PotentialGrowth, function(a, b) return a.minPotential < b.minPotential end)
+		self.SettlementRewards = {}
+		for row = 1, settlements:GetRowCount() do local outcome = settlements:GetCell(row, "outcome") local entry = { retainedBp = tonumber(settlements:GetCell(row, "retainedBp")), baseGold = tonumber(settlements:GetCell(row, "baseGold")), expPerCharacter = tonumber(settlements:GetCell(row, "expPerCharacter")), itemTemplateId = settlements:GetCell(row, "itemTemplateId"), itemKind = settlements:GetCell(row, "itemKind"), quantityBase = tonumber(settlements:GetCell(row, "quantityBase")), quantityModulo = tonumber(settlements:GetCell(row, "quantityModulo")) } if outcome == "" or entry.retainedBp == nil or entry.baseGold == nil or entry.expPerCharacter == nil or entry.quantityBase == nil or entry.quantityModulo == nil or entry.quantityModulo < 1 then return false end self.SettlementRewards[outcome] = entry end
+		self.InventoryBootstrap = { capacity = 0, items = {}, characterIds = {} }
+		for row = 1, inventory:GetRowCount() do
+			local kind = inventory:GetCell(row, "recordKind")
+			if kind == "CONFIG" then self.InventoryBootstrap.capacity = tonumber(inventory:GetCell(row, "capacity")) or 0
+			elseif kind == "ITEM" then local instanceId = inventory:GetCell(row, "instanceId") if instanceId == "" or self.InventoryBootstrap.items[instanceId] ~= nil then return false end self.InventoryBootstrap.items[instanceId] = { itemInstanceId = instanceId, templateId = inventory:GetCell(row, "templateId"), kind = "EQUIPMENT", slot = inventory:GetCell(row, "slot"), minLevel = tonumber(inventory:GetCell(row, "minLevel")), locked = false, boundCharacterId = "", bonuses = { str = tonumber(inventory:GetCell(row, "str")) or 0, agi = tonumber(inventory:GetCell(row, "agi")) or 0, int = tonumber(inventory:GetCell(row, "int")) or 0, vit = tonumber(inventory:GetCell(row, "vit")) or 0, sense = tonumber(inventory:GetCell(row, "sense")) or 0, luck = tonumber(inventory:GetCell(row, "luck")) or 0 } }
+			elseif kind == "CHARACTER" then local characterId = inventory:GetCell(row, "characterId") if characterId == "" then return false end table.insert(self.InventoryBootstrap.characterIds, characterId)
+			else return false end
+		end
+		if self.InventoryBootstrap.capacity < 1 then return false end
+		self.CombatEffectNodes = {} self.CombatEffectChildren = {}
+		for row = 1, combatEffects:GetRowCount() do
+			local skillId = combatEffects:GetCell(row, "skillId") local nodeId = combatEffects:GetCell(row, "nodeId") local parentNodeId = combatEffects:GetCell(row, "parentNodeId") local key = skillId .. ":" .. nodeId
+			if skillId == "" or nodeId == "" or self.CombatEffectNodes[key] ~= nil then return false end
+			local node = { skillId = skillId, nodeId = nodeId, parentNodeId = parentNodeId, branch = combatEffects:GetCell(row, "branch"), sortOrder = tonumber(combatEffects:GetCell(row, "sortOrder")), kind = combatEffects:GetCell(row, "kind"), damageType = combatEffects:GetCell(row, "damageType"), coefficientBp = self:OptionalNumber(combatEffects:GetCell(row, "coefficientBp")), statusId = combatEffects:GetCell(row, "statusId"), durationTicks = self:OptionalNumber(combatEffects:GetCell(row, "durationTicks")), magnitudeBp = self:OptionalNumber(combatEffects:GetCell(row, "magnitudeBp")), criticalBonusBp = self:OptionalNumber(combatEffects:GetCell(row, "criticalBonusBp")), projectileKind = combatEffects:GetCell(row, "projectileKind"), speedMilliPerTick = self:OptionalNumber(combatEffects:GetCell(row, "speedMilliPerTick")), condition = combatEffects:GetCell(row, "condition"), targetRule = combatEffects:GetCell(row, "targetRule"), amount = self:OptionalNumber(combatEffects:GetCell(row, "amount")), tickInterval = self:OptionalNumber(combatEffects:GetCell(row, "tickInterval")), count = self:OptionalNumber(combatEffects:GetCell(row, "count")), distanceMilli = self:OptionalNumber(combatEffects:GetCell(row, "distanceMilli")), element = combatEffects:GetCell(row, "element") }
+			if node.sortOrder == nil or node.kind == "" then return false end self.CombatEffectNodes[key] = node
+			if parentNodeId ~= "" then local parentKey = skillId .. ":" .. parentNodeId self.CombatEffectChildren[parentKey] = self.CombatEffectChildren[parentKey] or {} table.insert(self.CombatEffectChildren[parentKey], node) end
+		end
+		for _, children in pairs(self.CombatEffectChildren) do table.sort(children, function(a, b) return a.sortOrder < b.sortOrder end) end
+		self.CombatSkills = { PARTY = {}, MONSTER = {} }
+		for row = 1, combatSkills:GetRowCount() do local ownerKind = combatSkills:GetCell(row, "ownerKind") local ownerIndex = tonumber(combatSkills:GetCell(row, "ownerIndex")) local skillId = combatSkills:GetCell(row, "skillId") if self.CombatSkills[ownerKind] == nil or ownerIndex == nil or skillId == "" then return false end local effect = self:BuildCombatEffectNode(skillId, "root") local entry = { id = skillId, targetRule = combatSkills:GetCell(row, "targetRule"), windupTicks = tonumber(combatSkills:GetCell(row, "windupTicks")), recoveryTicks = tonumber(combatSkills:GetCell(row, "recoveryTicks")), cooldownTicks = tonumber(combatSkills:GetCell(row, "cooldownTicks")), effect = effect } if entry.windupTicks == nil or effect == nil then return false end self.CombatSkills[ownerKind][ownerIndex] = entry end
+		self.CombatEncounters = {}
+		for row = 1, combatEncounters:GetRowCount() do local encounterKind = combatEncounters:GetCell(row, "encounterKind") local skillId = combatEncounters:GetCell(row, "skillId") local skill = nil for _, candidate in pairs(self.CombatSkills.MONSTER) do if candidate.id == skillId then skill = candidate break end end if encounterKind == "" or skill == nil then return false end self.CombatEncounters[encounterKind] = self.CombatEncounters[encounterKind] or {} table.insert(self.CombatEncounters[encounterKind], { sortOrder = tonumber(combatEncounters:GetCell(row, "sortOrder")), id = combatEncounters:GetCell(row, "monsterId"), maxHp = tonumber(combatEncounters:GetCell(row, "maxHp")), attack = tonumber(combatEncounters:GetCell(row, "attack")), magic = tonumber(combatEncounters:GetCell(row, "magic")), defense = tonumber(combatEncounters:GetCell(row, "defense")), resist = tonumber(combatEncounters:GetCell(row, "resist")), positionMilli = tonumber(combatEncounters:GetCell(row, "positionMilli")), speedPerTick = tonumber(combatEncounters:GetCell(row, "speedPerTick")), rangeMilli = tonumber(combatEncounters:GetCell(row, "rangeMilli")), statusReductionBp = tonumber(combatEncounters:GetCell(row, "statusReductionBp")), boss = combatEncounters:GetCell(row, "boss") == "true", element = combatEncounters:GetCell(row, "element"), skill = skill }) end
+		for _, encounter in pairs(self.CombatEncounters) do table.sort(encounter, function(a, b) return a.sortOrder < b.sortOrder end) end
+		self.CombatRules = {} for row = 1, combatRules:GetRowCount() do local id = combatRules:GetCell(row, "ruleId") local value = tonumber(combatRules:GetCell(row, "numberValue")) if id == "" or value == nil or self.CombatRules[id] ~= nil then return false end self.CombatRules[id] = value end
+		-- Critical chance has no global base; only explicit weapon, skill, trait, or buff sources contribute.
+		self.CombatRules.BASE_CRITICAL_BP = 0
+		self.IsReady = true return true
+	end
+
+	@ExecSpace("ServerOnly")
+	method number GetNumber(string ruleId)
+		-- Returns a required numeric rule and logs missing configuration.
+		if not self:EnsureLoaded() or self.Rules[ruleId] == nil then log_error("DE-DATA RULE_MISSING id=" .. ruleId) return 0 end return self.Rules[ruleId]
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer GetInteger(string ruleId)
+		-- Returns an integer operational rule.
+		return math.floor(self:GetNumber(ruleId))
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GetGrowthGrade(string grade)
+		if not self:EnsureLoaded() then return nil end return self.GrowthGrades[grade]
+	end
+
+	@ExecSpace("ServerOnly")
+	method string ResolveInstructorGrade(integer ability)
+		if not self:EnsureLoaded() then return "" end for _, entry in ipairs(self.GrowthGradeOrder) do if ability >= entry.minAbility then return entry.grade end end return ""
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer ResolvePotentialGain(integer potential)
+		if not self:EnsureLoaded() then return 0 end for _, entry in ipairs(self.PotentialGrowth) do if potential >= entry.minPotential and potential < entry.maxPotentialExclusive then return entry.gain end end return 0
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GetSettlementReward(string outcome)
+		if not self:EnsureLoaded() then return nil end return self.SettlementRewards[outcome]
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GetCombatSkill(string ownerKind, integer ownerIndex)
+		if not self:EnsureLoaded() or self.CombatSkills[ownerKind] == nil then return nil end return self.CombatSkills[ownerKind][ownerIndex]
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildCombatEncounter(string encounterKind)
+		if not self:EnsureLoaded() or self.CombatEncounters[encounterKind] == nil then return { kind = encounterKind, monsters = {} } end local monsters = {} for _, entry in ipairs(self.CombatEncounters[encounterKind]) do table.insert(monsters, entry) end return { kind = encounterKind, monsters = monsters }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildDungeonCombatEncounter(string dungeonId, string encounterKind, integer seed)
+		-- Builds a deterministic 2-3 monster subset from the selected dungeon's four-type pool.
+		if not self:EnsureLoaded() then return { kind = encounterKind, monsters = {} } end
+		local dungeon = _DungeonCatalogLogic:GetDungeon(dungeonId)
+		local pool = _DungeonCatalogLogic:GetMonsterPool(dungeonId)
+		if dungeon == nil or pool == nil or #pool < 3 then return self:BuildCombatEncounter(encounterKind == "BOSS" and "BOSS" or "NORMAL") end
+		local monsterCount = encounterKind == "BOSS" and 1 or 2 + (math.abs(seed) % 2)
+		local offset = (math.abs(seed) + dungeon.gradeOrder * 7) % #pool
+		local monsters = {}
+		local selected = {}
+		local themeElement = ""
+		if dungeon.themeId == "FOREST" then themeElement = "NATURE"
+		elseif dungeon.themeId == "LAVA" then themeElement = "FIRE"
+		elseif dungeon.themeId == "SNOW" or dungeon.themeId == "GLACIER" then themeElement = "ICE"
+		elseif dungeon.themeId == "UNDERWATER" then themeElement = "ELECTRIC"
+		elseif dungeon.themeId == "RUINS" then themeElement = "POISON" end
+		for index = 1, monsterCount do
+			local contentId = pool[((offset + index - 1) % #pool) + 1]
+			local definition = _DungeonCatalogLogic:GetMonster(contentId)
+			local idNumber = tonumber(string.sub(contentId, 5, 6)) or index
+			local ranged = definition ~= nil and definition.attackKind == "RANGED"
+			local scale = 1.0
+			if encounterKind == "ELITE" then scale = 1.55 elseif encounterKind == "BOSS" then scale = 3.2 end
+			local hp = math.floor((55 + dungeon.recommendedPower * 0.48 + (idNumber % 5) * 11) * scale)
+			local attack = math.floor((7 + dungeon.recommendedPower / 28 + (idNumber % 4) * 2) * (encounterKind == "BOSS" and 1.45 or 1.0))
+			local skill = self:GetCombatSkill("MONSTER", ranged and 2 or 1)
+			table.insert(monsters, { id = "M0" .. tostring(index), monsterId = contentId,
+				maxHp = math.max(80, hp), attack = math.max(10, attack), magic = math.max(10, attack + (ranged and 4 or 0)),
+				defense = 5 + dungeon.gradeOrder * 4, resist = 5 + dungeon.gradeOrder * 4,
+				positionMilli = 9800 + (index - 1) * 1750, speedPerTick = ranged and 125 or 160,
+				rangeMilli = ranged and 5000 or 1050, statusReductionBp = encounterKind == "ELITE" and 1600 or 0,
+				boss = encounterKind == "BOSS", element = themeElement,
+				attackElement = themeElement, elementShareBp = themeElement ~= "" and 5000 or 0, skill = skill })
+			table.insert(selected, contentId)
+		end
+		log("DE-COMBAT ENCOUNTER_POOL dungeon=" .. dungeonId .. " tier=" .. encounterKind
+			.. " seed=" .. tostring(seed) .. " monsters=" .. table.concat(selected, ","))
+		return { kind = encounterKind, dungeonId = dungeonId, themeId = dungeon.themeId, monsters = monsters }
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer GetCombatInteger(string ruleId)
+		if not self:EnsureLoaded() or self.CombatRules[ruleId] == nil then log_error("DE-DATA COMBAT_RULE_MISSING id=" .. ruleId) return 0 end return math.floor(self.CombatRules[ruleId])
+	end
+
+	@ExecSpace("ServerOnly")
+	method number OptionalNumber(string value)
+		if value == nil or value == "" then return nil end return tonumber(value)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildCombatEffectNode(string skillId, string nodeId)
+		local node = self.CombatEffectNodes[skillId .. ":" .. nodeId] if node == nil then return nil end
+		local effect = { kind = node.kind }
+		for _, key in ipairs({ "damageType", "statusId", "projectileKind", "condition", "targetRule", "element" }) do if node[key] ~= nil and node[key] ~= "" then effect[key] = node[key] end end
+		for _, key in ipairs({ "coefficientBp", "durationTicks", "magnitudeBp", "criticalBonusBp", "speedMilliPerTick", "amount", "tickInterval", "count", "distanceMilli" }) do if node[key] ~= nil then effect[key] = node[key] end end
+		for _, child in ipairs(self.CombatEffectChildren[skillId .. ":" .. nodeId] or {}) do
+			local built = self:BuildCombatEffectNode(skillId, child.nodeId)
+			if child.branch == "effects" then effect.effects = effect.effects or {} table.insert(effect.effects, built)
+			elseif child.branch == "impact" then effect.impact = built elseif child.branch == "whenTrue" then effect.whenTrue = built
+			elseif child.branch == "whenFalse" then effect.whenFalse = built elseif child.branch == "effect" then effect.effect = built else return nil end
+		end
+		return effect
+	end
+
+	@ExecSpace("ServerOnly")
+	method table SplitList(string value)
+		-- Decodes pipe-delimited CSV list cells.
+		local result = {} if value == nil or value == "" then return result end for item in string.gmatch(value, "[^|]+") do table.insert(result, item) end return result
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer Count(table values)
+		-- Counts dictionary entries for validation logs.
+		local count = 0 for _, _ in pairs(values or {}) do count += 1 end return count
+	end
+
+end
