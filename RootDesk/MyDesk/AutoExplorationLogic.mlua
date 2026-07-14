@@ -233,6 +233,16 @@ script AutoExplorationLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method number GetAuthoredEdgeCost(table run, string fromNodeId, string toNodeId)
+		-- Resolves the validated authored edge cost from the frozen run graph.
+		for _, edge in ipairs(run.graph ~= nil and (run.graph.edgeOrder or {}) or {}) do
+			if (edge.fromNodeId == fromNodeId and edge.toNodeId == toNodeId)
+				or (edge.fromNodeId == toNodeId and edge.toNodeId == fromNodeId) then return edge.cost or 1 end
+		end
+		return 1
+	end
+
+	@ExecSpace("ServerOnly")
 	method table DijkstraWeightedForParty(table run, table party, string startId, string targetId)
 		-- Computes supply-, gauge-, closure-, and risk-weighted cost with deterministic predecessor ties.
 		if startId == targetId then
@@ -268,7 +278,9 @@ script AutoExplorationLogic extends Logic
 				local stepIndex = (edges[current] or 0) + 1
 				local moveTicks = self:GetMoveTicks(party, stepIndex)
 				local entryRisk = self:GetEntryRiskCost(run, party, neighbor)
-				local edgeCost10 = moveSupply * 12 + math.floor(moveTicks * 15 * timeFactor10 / 10) + entryRisk * 10
+				local authoredCost = self:GetAuthoredEdgeCost(run, current, neighbor)
+				local edgeCost10 = math.floor((moveSupply * 12 + math.floor(moveTicks * 15 * timeFactor10 / 10)) * authoredCost)
+					+ entryRisk * 10
 				local candidate = best + edgeCost10
 				local candidateFirst = current == startId and neighbor or first[current]
 				if distance[neighbor] == nil or candidate < distance[neighbor]
@@ -1008,7 +1020,9 @@ script AutoExplorationLogic extends Logic
 			if activity == nil or activity.kind ~= "FARMING" then break end
 			local kind = activity.miniGameKind or "MINING_TIMING"
 			local score = self:BuildMiniGameScore(run, party, kind)
-			local result = _ManualExplorationLogic:ResolveMiniGameActivity(run, party, kind .. ":" .. tostring(score))
+			_ManualExplorationLogic:EnsureActivityToken(activity)
+			local result = _ManualExplorationLogic:ResolveMiniGameActivity(run, party,
+				tostring(activity.activityToken) .. ":" .. kind .. ":" .. tostring(score))
 			if not result.ok then return "MINIGAME_FAILED" end
 			summary.miniGameCount += 1
 			self:AppendAutoTrace(run, party.partyId, "AUTO_MINIGAME", kind .. ":" .. tostring(score),

@@ -336,6 +336,21 @@ script ManualExplorationUILogic extends Logic
 		if bridge.LastOperation ~= "StartRun" and bridge.LastOperation ~= "ManualCommand" then return end
 		if bridge.LastOperation == "StartRun" then self.StartRequestPending = false end
 		local result = _HttpService:JSONDecode(bridge.LastPayloadJson)
+		if result.cancelled == true then
+			self:ClearPresentationTimers()
+			self.SessionActive = false
+			self.PendingCommand = ""
+			self.PendingMoveFrom = ""
+			self.PendingMoveTo = ""
+			self.PendingCommandResult = nil
+			self.ActiveActivity = nil
+			if isvalid(self.ActivityRoot) then self.ActivityRoot.Enable = false end
+			if isvalid(self.EventRoot) then self.EventRoot.Enable = false end
+			if isvalid(self.ScreenRoot) then self.ScreenRoot.Enable = false end
+			log("DE-MANUAL CANCELLED_BEFORE_ACTION version=" .. tostring(result.version))
+			_UIScreenStateLogic:Navigate("OPEN_DUNGEON_EXPEDITION", "")
+			return
+		end
 		self.PendingRivalOrigins = self:CaptureRivalNodes()
 		self.Run = result.run
 		self.Manual = result.run.manual
@@ -428,6 +443,10 @@ script ManualExplorationUILogic extends Logic
 			return "마주친 소대에 대한 행동을 먼저 선택하세요."
 		elseif code == "MINIGAME_REQUIRED" or code == "EVENT_CHOICE_REQUIRED" then
 			return "진행 중인 노드 활동을 먼저 마무리하세요."
+		elseif code == "FIRST_ACTION_ALREADY_TAKEN" then
+			return "첫 행동을 시작한 뒤에는 원정을 취소할 수 없습니다. 비상 탈출이나 철수를 이용하세요."
+		elseif code == "MINIGAME_ACTIVITY_TOKEN_INVALID" then
+			return "미니게임 단계가 이미 바뀌었습니다. 최신 탐험 정보를 다시 불러오세요."
 		end
 		return "요청 처리에 실패했습니다. (" .. tostring(code) .. ")"
 	end
@@ -501,7 +520,7 @@ script ManualExplorationUILogic extends Logic
 		self.GaugeText.Text = "HP " .. tostring(math.floor(party.hpPercent or 100)) .. "%   보급 " .. tostring(party.supply)
 			.. "/" .. tostring(party.maxSupply or 100)
 			.. "   기동 " .. tostring(party.mobility) .. " / 게이지 " .. tostring(math.floor(party.actionGauge or 0))
-			.. "\n지식 " .. tostring(party.knowledge) .. "   흔적 " .. tostring(party.trace)
+			.. "\n지식 " .. tostring(party.knowledge)
 			.. "   탈진 " .. tostring(party.exhaustionCount or 0) .. "   포트 " .. (portRemaining == 0 and "개방" or tostring(portRemaining) .. "행동 후")
 			.. (party.revealAdjacentLinkRisk == true and "   위험 간선 감지" or "")
 			.. (self.Manual.environment.fogState ~= nil and self.Manual.environment.fogState.active == true
@@ -780,7 +799,11 @@ script ManualExplorationUILogic extends Logic
 		local party = self:GetPlayerParty()
 		local first = "정찰"
 		local second = "대기"
-		if party ~= nil and party.bossEngaged == true then
+		local canCancel = party ~= nil and self.Manual ~= nil and (self.Manual.turn or 0) == 0
+			and (party.commandIndex or 0) == 0
+		if canCancel then
+			second = "원정 취소"
+		elseif party ~= nil and party.bossEngaged == true then
 			first = "보스 공략 진행"
 			second = "공략 틱 진행"
 		elseif party ~= nil and party.deferredNodeFunction == true then
@@ -824,7 +847,10 @@ script ManualExplorationUILogic extends Logic
 		-- Executes the secondary current-node command.
 		local party = self:GetPlayerParty()
 		local nodeType = self.Manual ~= nil and self.Manual.currentNodeType or "START"
-		if party ~= nil and party.bossEngaged == true then self:SendCommand("RESOLVE_BOSS_TICK", "")
+		local canCancel = party ~= nil and self.Manual ~= nil and (self.Manual.turn or 0) == 0
+			and (party.commandIndex or 0) == 0
+		if canCancel then self:SendCommand("CANCEL_RUN", "")
+		elseif party ~= nil and party.bossEngaged == true then self:SendCommand("RESOLVE_BOSS_TICK", "")
 		elseif party ~= nil and party.deferredNodeFunction == true then self:SendCommand("SKIP_NODE", "")
 		elseif nodeType == "REST" then self:SendCommand("REMOVE_TRACE", "")
 		elseif nodeType == "PORT" then
@@ -1321,7 +1347,9 @@ script ManualExplorationUILogic extends Logic
 			if elapsed >= 0.92 then
 				_TimerService:ClearTimer(self.ActivityTimerId)
 				self.ActivityTimerId = 0
-				self:SendCommand("MINIGAME_COMPLETE", resultKind .. ":" .. tostring(math.max(0, math.min(100, score))))
+				local activityToken = self.ActiveActivity ~= nil and (self.ActiveActivity.activityToken or "") or ""
+				self:SendCommand("MINIGAME_COMPLETE", activityToken .. ":" .. resultKind
+					.. ":" .. tostring(math.max(0, math.min(100, score))))
 			end
 		end, 1 / 60, 0)
 	end

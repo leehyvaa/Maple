@@ -94,8 +94,8 @@ script CharacterDetailUILogic extends Logic
 		self.Handlers.personalityApply = self.PersonalityApplyButton.Entity:ConnectEvent(ButtonClickEvent, function() self:ResolvePersonality(true) end)
 		self.Handlers.instructorCycle = self.InstructorCycleButton.Entity:ConnectEvent(ButtonClickEvent, self.CycleInstructorCandidate)
 		self.Handlers.instructorConfirm = self.InstructorConfirmButton.Entity:ConnectEvent(ButtonClickEvent, self.ConfirmInstructor)
-		self.Handlers.instantScout = self.InstantScoutButton.Entity:ConnectEvent(ButtonClickEvent, self.InstantScout)
 		self.OpenButton.Entity.Enable = false
+		self.InstantScoutButton.Entity.Enable = false
 		self.ScreenRoot.Enable = false
 	end
 
@@ -162,48 +162,26 @@ script CharacterDetailUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method table ClientAppearance()
-		-- Resolves the three local appearance indices to the same validated RUID catalog as the server.
-		local hairs = { "0cc2f40189c541e386db182b4cb81350", "56a38384231746d3b2c06e4cbba7756c", "90bddaded5c049d5a531ce388c3613ca" }
-		local faces = { "081392f20552422eabfa0b1f932e329c", "8dc3e76d51d449b28a4953a2162aac74", "b19ecdf523b74f3ba79887e2899dbe22" }
-		local outfits = {
-			{ coat = "ccdf63054b0c4497a41cec2f9dcf6fe8", pants = "c7d62b453c3a429cbfb7214b6d93cf15", longcoat = "", shoes = "8a67bb2ad02044f09b014e21b2949283", one = "a40025ecab024ecfbb61bdc3490ace7d", two = "" },
-			{ coat = "7c32c34f75bd4272b1fe4645c1cf5292", pants = "60cd69af40d34427b25023b6b283fb57", longcoat = "", shoes = "d17c62c7a81b43abaad097f53da9091d", one = "", two = "b38cb173f5554259aeafaeb9f7afd948" },
-			{ coat = "", pants = "", longcoat = "e571cf6d0fe34b14a3626e1dfcc340c1", shoes = "8d90bfb6fcb44494b7053bb313911f21", one = "", two = "6f25cf0054ad48bfa700fc5aa7648968" }
-		}
-		local outfit = outfits[self.OutfitIndex]
-		return { body = "3cf4cb29ae344577b9eed37e531688a4", hair = hairs[self.HairIndex], face = faces[self.FaceIndex],
-			coat = outfit.coat, pants = outfit.pants, longcoat = outfit.longcoat, shoes = outfit.shoes, one = outfit.one, two = outfit.two }
+		-- Returns the selected character's authoritative 17-slot appearance from the server snapshot.
+		local character = self:CurrentCharacter()
+		if character == nil then return nil end
+		return character.appearance
 	end
 
 	@ExecSpace("ClientOnly")
 	method void ApplyAvatarPreview()
-		-- Applies the local appearance selection to the AvatarGUI without mutating saved character data.
-		local costume = self.AvatarPreview.Entity.CostumeManagerComponent
-		if costume == nil then return end
+		-- Applies every authoritative avatar slot through the shared CostumeManager preview helper.
 		local appearance = self:ClientAppearance()
-		costume:SetEquip(MapleAvatarItemCategory.Body, appearance.body)
-		costume:SetEquip(MapleAvatarItemCategory.Hair, appearance.hair)
-		costume:SetEquip(MapleAvatarItemCategory.Face, appearance.face)
-		costume:SetEquip(MapleAvatarItemCategory.Coat, "")
-		costume:SetEquip(MapleAvatarItemCategory.Pants, "")
-		costume:SetEquip(MapleAvatarItemCategory.Longcoat, "")
-		costume:SetEquip(MapleAvatarItemCategory.OneHandedWeapon, "")
-		costume:SetEquip(MapleAvatarItemCategory.TwoHandedWeapon, "")
-		costume:SetEquip(MapleAvatarItemCategory.Coat, appearance.coat)
-		costume:SetEquip(MapleAvatarItemCategory.Pants, appearance.pants)
-		costume:SetEquip(MapleAvatarItemCategory.Longcoat, appearance.longcoat)
-		costume:SetEquip(MapleAvatarItemCategory.Shoes, appearance.shoes)
-		costume:SetEquip(MapleAvatarItemCategory.OneHandedWeapon, appearance.one)
-		costume:SetEquip(MapleAvatarItemCategory.TwoHandedWeapon, appearance.two)
+		if appearance == nil then return end
+		_AvatarAppearanceUILogic:Apply(self.AvatarPreview.Entity, appearance)
 	end
 
 	@ExecSpace("ClientOnly")
 	method void CycleAppearance(string category)
-		-- Cycles one appearance category locally so the user can preview before spending a token.
-		if category == "HAIR" then self.HairIndex = (self.HairIndex % 3) + 1
-		elseif category == "FACE" then self.FaceIndex = (self.FaceIndex % 3) + 1
-		else self.OutfitIndex = (self.OutfitIndex % 3) + 1 end
-		self:ApplyAvatarPreview()
+		-- Cycles one of the 100 server-backed customization choices before saving.
+		if category == "HAIR" then self.HairIndex = (self.HairIndex % 100) + 1
+		elseif category == "FACE" then self.FaceIndex = (self.FaceIndex % 100) + 1
+		else self.OutfitIndex = (self.OutfitIndex % 100) + 1 end
 		self:RenderActionLabels()
 	end
 
@@ -299,16 +277,6 @@ script CharacterDetailUILogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method void InstantScout()
-		-- Requests instant completion for the first running scout job shown in the snapshot.
-		if self.Snapshot == nil or self.Snapshot.scoutJobs == nil or #self.Snapshot.scoutJobs == 0 then return end
-		local bridge = self:GetBridge()
-		if bridge == nil then return end
-		self.StatusText.Text = "스카우트 시간을 단축하는 중입니다."
-		bridge:RequestCharacterMetaInstantScout(self.Snapshot.scoutJobs[1].jobId, "meta-scout-" .. _UtilLogic:NewGuid())
-	end
-
-	@ExecSpace("ClientOnly")
 	method string CharacterName(string characterId)
 		-- Resolves a roster identifier for bond presentation.
 		if self.Snapshot ~= nil then
@@ -359,12 +327,12 @@ script CharacterDetailUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void RenderActionLabels()
-		-- Updates appearance-token, personality, instructor, and scout action affordances.
+		-- Updates appearance-token, personality, and instructor action affordances.
 		local character = self:CurrentCharacter()
 		local busy = character ~= nil and character.runLocked == true
-		self.HairButton.Entity.TextGUIRendererComponent.Text = "헤어 " .. tostring(self.HairIndex) .. " / 3"
-		self.FaceButton.Entity.TextGUIRendererComponent.Text = "얼굴 " .. tostring(self.FaceIndex) .. " / 3"
-		self.OutfitButton.Entity.TextGUIRendererComponent.Text = "복장 " .. tostring(self.OutfitIndex) .. " / 3"
+		self.HairButton.Entity.TextGUIRendererComponent.Text = "헤어 " .. tostring(self.HairIndex) .. " / 100"
+		self.FaceButton.Entity.TextGUIRendererComponent.Text = "얼굴 " .. tostring(self.FaceIndex) .. " / 100"
+		self.OutfitButton.Entity.TextGUIRendererComponent.Text = "복장 " .. tostring(self.OutfitIndex) .. " / 100"
 		self.SaveAppearanceButton.Entity.TextGUIRendererComponent.Text = "외형 저장 · 토큰 1 (보유 " .. tostring(self.Snapshot.appearanceTokens or 0) .. ")"
 		self.HairButton.Entity.Enable = not busy
 		self.FaceButton.Entity.Enable = not busy
@@ -385,9 +353,7 @@ script CharacterDetailUILogic extends Logic
 			self.InstructorCandidateIndex = math.max(1, math.min(#instructor.candidates, self.InstructorCandidateIndex))
 			self.InstructorCycleButton.Entity.TextGUIRendererComponent.Text = "교관 성향 · " .. self:TendencyName(instructor.candidates[self.InstructorCandidateIndex])
 		end
-		self.InstantScoutButton.Entity.Enable = self.Snapshot.scoutJobs ~= nil and #self.Snapshot.scoutJobs > 0
-			and (self.Snapshot.scoutInstantTickets or 0) > 0
-		self.InstantScoutButton.Entity.TextGUIRendererComponent.Text = "스카우트 즉시 완료 · 티켓 " .. tostring(self.Snapshot.scoutInstantTickets or 0)
+		self.InstantScoutButton.Entity.Enable = false
 	end
 
 	@ExecSpace("ClientOnly")
@@ -445,7 +411,7 @@ script CharacterDetailUILogic extends Logic
 		self:Render()
 		local names = { Snapshot = "대원 기록을 불러왔습니다.", Rename = "이름을 변경했습니다.", Customize = "외형을 저장했습니다.",
 			Interact = "대화로 호감도가 올랐습니다.", Personality = "승급 성격을 확정했습니다.",
-			InstructorTendency = "교관 성향을 확정했습니다.", InstantScout = "스카우트가 즉시 완료되었습니다. 운영 메뉴에서 수령하세요." }
+			InstructorTendency = "교관 성향을 확정했습니다." }
 		self.StatusText.Text = names[_CharacterMetaLogic.LastOperation] or "처리가 완료되었습니다."
 		if _CharacterMetaLogic.LastOperation == "Interact" then
 			local character = self:CurrentCharacter()
@@ -489,7 +455,6 @@ script CharacterDetailUILogic extends Logic
 		self.PersonalityApplyButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.personalityApply)
 		self.InstructorCycleButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.instructorCycle)
 		self.InstructorConfirmButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.instructorConfirm)
-		self.InstantScoutButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.instantScout)
 	end
 
 end

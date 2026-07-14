@@ -271,6 +271,56 @@ script PlayerInventoryComponent extends Component
 	end
 
 	@ExecSpace("ServerOnly")
+	method table DismantleEquipment(string itemInstanceId, integer expectedVersion, string operationId, any characterData)
+		-- Converts one unequipped, non-starter equipment instance into the canonical
+		-- level-based ore/token yield. Engravings are intentionally never refunded.
+		local data = self:GetData()
+		if data == nil or data.items == nil then return { ok = false, code = "LOAD_NOT_READY", mutated = false, version = 0 } end
+		data.appliedOps = data.appliedOps or { schemaVersion = 1 }
+		data.dismantleReceipts = data.dismantleReceipts or { schemaVersion = 1 }
+		local operationKey = "equipment-dismantle:" .. operationId
+		local priorItemId = data.appliedOps[operationKey]
+		if priorItemId ~= nil and priorItemId ~= false then
+			if priorItemId ~= itemInstanceId then return { ok = false, code = "OPERATION_ID_REUSED", mutated = false, version = data.dataVersion } end
+			local receipt = data.dismantleReceipts[operationId]
+			return { ok = true, code = "OK", mutated = false, duplicate = true,
+				version = data.dataVersion, itemInstanceId = itemInstanceId,
+				rewards = receipt ~= nil and receipt.rewards or nil }
+		end
+		if data.dataVersion ~= expectedVersion then return { ok = false, code = "VERSION_CONFLICT", mutated = false, version = data.dataVersion } end
+		local item = data.items[itemInstanceId]
+		if item == nil or item.kind ~= "EQUIPMENT" then return { ok = false, code = "ITEM_NOT_FOUND", mutated = false, version = data.dataVersion } end
+		if item.decomposable == false or item.accountBound == true or string.sub(itemInstanceId, 1, 8) == "starter-" then
+			return { ok = false, code = "ITEM_NOT_DISMANTLABLE", mutated = false, version = data.dataVersion }
+		end
+		if item.locked == true then return { ok = false, code = "ITEM_LOCKED", mutated = false, version = data.dataVersion } end
+		local equippedOwner = self:FindEquippedOwner(data, itemInstanceId)
+		if equippedOwner ~= "" or (item.boundCharacterId or "") ~= "" then
+			return { ok = false, code = "ITEM_EQUIPPED", mutated = false, version = data.dataVersion }
+		end
+		local level = math.max(1, math.min(10, item.equipmentLevel or item.itemLevel or 1))
+		local highOreByLevel = { 0, 0, 0, 1, 2, 3, 5, 7, 9, 12 }
+		local rewards = { schemaVersion = 1, low_ore = level * 2,
+			high_ore = highOreByLevel[level], rare_resource = level == 10 and 1 or 0,
+			expedition_token = level * 10 }
+		data.items[itemInstanceId] = nil
+		data.appliedOps[operationKey] = itemInstanceId
+		data.dismantleReceipts[operationId] = { itemInstanceId = itemInstanceId, level = level, rewards = rewards }
+		data.dismantleReceiptOrder = data.dismantleReceiptOrder or {}
+		table.insert(data.dismantleReceiptOrder, operationId)
+		while #data.dismantleReceiptOrder > 50 do
+			local expiredId = table.remove(data.dismantleReceiptOrder, 1)
+			data.dismantleReceipts[expiredId] = nil
+			data.appliedOps["equipment-dismantle:" .. expiredId] = nil
+		end
+		data.dataVersion = (data.dataVersion or 1) + 1
+		data.lastActionId = operationId
+		self.PayloadJson = _HttpService:JSONEncode(data)
+		return { ok = true, code = "OK", mutated = true, duplicate = false,
+			version = data.dataVersion, itemInstanceId = itemInstanceId, equipmentLevel = level, rewards = rewards }
+	end
+
+	@ExecSpace("ServerOnly")
 	method table ApplySkillStone(table character, string skillId, string replaceSlot, integer expectedVersion, string operationId, table context)
 		local data = self:GetData()
 		if data == nil or data.stackables == nil then return { ok = false, code = "LOAD_NOT_READY", mutated = false, version = 0 } end

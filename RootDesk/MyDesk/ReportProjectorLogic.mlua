@@ -19,6 +19,25 @@ script ReportProjectorLogic extends Logic
 		local template = _LocalizationService:GetText(fact.messageKey)
 		if template == nil or template == "" then template = fact.messageKey end
 		local values = fact.values or {}
+		if fact.messageKey == "report.resources" then
+			local labels = {
+				{ key = "expedition_token", label = "성장 재화" },
+				{ key = "low_ore", label = "하급 광석" },
+				{ key = "high_ore", label = "상급 광석" },
+				{ key = "rare_resource", label = "희귀 자원" },
+				{ key = "promotion_seal", label = "승급 인장" },
+				{ key = "ascension_core", label = "초월 핵" }
+			}
+			local parts = {}
+			for _, entry in ipairs(labels) do
+				local amount = tonumber(tostring(values[entry.key] or 0)) or 0
+				if amount > 0 then table.insert(parts, entry.label .. " +" .. tostring(amount)) end
+			end
+			return #parts > 0 and ("자원 보상 · " .. table.concat(parts, " · ")) or "자원 보상 없음"
+		end
+		if fact.messageKey == "report.first_escape_choice_ready" then return "첫 안전 귀환 보상을 선택할 수 있습니다." end
+		if fact.messageKey == "report.boss_pity_guaranteed" then return "보스 재료 천장 보장 · " .. tostring(values.itemId or "보상") end
+		if fact.messageKey == "report.practice_no_injury" then return "연습 원정에서는 부상이 발생하지 않습니다." end
 		if fact.messageKey == "report.retention" then return string.format(template, math.floor((values.retainedBp or 0) / 100)) end
 		if fact.messageKey == "report.gold" then return string.format(template, values.amount or 0) end
 		if fact.messageKey == "report.items" then return string.format(template, values.count or 0) end

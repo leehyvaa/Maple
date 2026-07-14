@@ -164,8 +164,8 @@ script SharedEndgameStorageLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table DonateAlliance(string allianceId, string memberProfileCode, integer amount, string operationId)
-		-- Reuses the single CAS mutation pipeline so donation and social writes share the same payload guard.
-		return self:MutateAlliance(allianceId, memberProfileCode, "DONATE", "", amount, operationId)
+		-- Commits only after EndgameApplicationLogic has durably debited the user's wallet.
+		return self:MutateAlliance(allianceId, memberProfileCode, "DONATE_COMMIT", "", amount, operationId)
 	end
 
 	@ExecSpace("ServerOnly")
@@ -173,12 +173,27 @@ script SharedEndgameStorageLogic extends Logic
 		-- Routes one authenticated command to the pure alliance aggregate and never accepts a client score.
 		_AllianceLogic:EnsureSchema(alliance)
 		alliance.warDispatches = alliance.warDispatches or { schemaVersion = 1 }
-		if action == "DONATE" then return _AllianceLogic:Donate(alliance, memberProfileCode, amount, operationId) end
+		if action == "DONATE_COMMIT" then
+			return _AllianceLogic:Donate(alliance, memberProfileCode, amount, operationId)
+		end
 		if action == "JOIN" then return _AllianceLogic:Join(alliance, memberProfileCode, tostring(argument)) end
 		if action == "LEAVE" then return _AllianceLogic:Leave(alliance, memberProfileCode) end
-		if action == "ATTEND" then return _AllianceLogic:Attend(alliance, memberProfileCode, tostring(argument)) end
-		if action == "MISSION" then return _AllianceLogic:CompleteMission(alliance, memberProfileCode, tostring(argument), amount) end
-		if action == "SHOP" then return _AllianceLogic:PurchaseShop(alliance, memberProfileCode, tostring(argument), amount, operationId) end
+		if action == "ATTEND" then
+			return _AllianceLogic:Attend(alliance, memberProfileCode, argument.dayId)
+		end
+		if action == "MISSION" then
+			return _AllianceLogic:CompleteMission(alliance, memberProfileCode, argument.canonicalId, argument.score)
+		end
+		if action == "SHOP" then
+			return _AllianceLogic:PurchaseShop(alliance, memberProfileCode, argument.itemId,
+				argument.contributionCost, operationId)
+		end
+		if action == "SHOP_ACK" then
+			return _AllianceLogic:AcknowledgeShopDelivery(alliance, memberProfileCode, tostring(argument), operationId)
+		end
+		if action == "SHOP_CANCEL" then
+			return _AllianceLogic:CancelShopReservation(alliance, memberProfileCode, tostring(argument), operationId)
+		end
 		if action == "WAR_DISPATCH" then
 			return _AllianceLogic:DispatchWarParty(alliance, memberProfileCode, argument.snapshot,
 				argument.warId, argument.nowUtcMs or 0, operationId)
@@ -205,18 +220,29 @@ script SharedEndgameStorageLogic extends Logic
 	method table MutateAlliance(string allianceId, string memberProfileCode, string action, any argument, integer amount, string operationId)
 		-- Applies one bounded copy-on-write mutation through Maker memory or durable CAS storage.
 		self:EnsureMakerCaches()
+		local trustedArgument = argument
+		if action == "ATTEND" then
+			trustedArgument = { dayId = "D" .. tostring(math.floor(DateTime.UtcNow.Elapsed / 86400000)) }
+		elseif action == "MISSION" then
+			trustedArgument = _AllianceLogic:ResolveMissionDefinition(tostring(argument), DateTime.UtcNow.Elapsed)
+			if not trustedArgument.ok then return { ok = false, code = trustedArgument.code, durable = self:IsDurableRelease() } end
+		elseif action == "SHOP" then
+			trustedArgument = _AllianceLogic:GetShopDefinition(tostring(argument))
+			if not trustedArgument.ok then return { ok = false, code = trustedArgument.code, durable = self:IsDurableRelease() } end
+		end
 		if not self:IsDurableRelease() then
 			local source = self.MakerAlliances[allianceId]
 			if source == nil then return { ok = false, code = "ALLIANCE_NOT_FOUND", durable = false } end
 			local alliance = _AsyncSnapshotLogic:CopyValue(source)
-			local result = self:ApplyAllianceAction(alliance, memberProfileCode, action, argument, amount, operationId)
+			local result = self:ApplyAllianceAction(alliance, memberProfileCode, action, trustedArgument, amount, operationId)
 			if not result.ok then return { ok = false, code = result.code, retryable = result.retryable, durable = false } end
 			local payload = self:ValidateAlliancePayload(alliance)
 			if not payload.ok then return { ok = false, code = payload.code, durable = false } end
 			self.MakerAlliances[allianceId] = alliance
 			return { ok = true, code = "OK", duplicate = result.duplicate, alliance = alliance, dispatch = result.dispatch,
 				reward = result.reward, score = result.score, scoreBreakdown = result.scoreBreakdown,
-				itemId = result.itemId, notice = result.notice, identity = result.identity,
+				itemId = result.itemId, grant = result.grant, shopFingerprint = result.shopFingerprint,
+				deliveryStatus = result.deliveryStatus, notice = result.notice, identity = result.identity,
 				newlyUnlocked = result.newlyUnlocked, social = result.social, durable = false }
 		end
 		local storage = _DataStorageService:GetGlobalDataStorage(self.AllianceStorageName)
@@ -225,17 +251,20 @@ script SharedEndgameStorageLogic extends Logic
 			local code, raw = storage:GetAndWait(key)
 			if code ~= 0 or raw == nil then return { ok = false, code = "ALLIANCE_NOT_FOUND", durable = true } end
 			local alliance = _HttpService:JSONDecode(raw)
-			local result = self:ApplyAllianceAction(alliance, memberProfileCode, action, argument, amount, operationId)
+			local result = self:ApplyAllianceAction(alliance, memberProfileCode, action, trustedArgument, amount, operationId)
 			if not result.ok then return { ok = false, code = result.code, retryable = result.retryable, durable = true } end
 			if result.duplicate then return { ok = true, code = "OK", duplicate = true, alliance = alliance,
 				dispatch = result.dispatch, reward = result.reward, score = result.score, scoreBreakdown = result.scoreBreakdown,
-				itemId = result.itemId, notice = result.notice, identity = result.identity, social = result.social, durable = true } end
+				itemId = result.itemId, grant = result.grant, shopFingerprint = result.shopFingerprint,
+				deliveryStatus = result.deliveryStatus, notice = result.notice, identity = result.identity,
+				social = result.social, durable = true } end
 			local payload = self:ValidateAlliancePayload(alliance)
 			if not payload.ok then return { ok = false, code = payload.code, durable = true } end
 			local updateCode, updatedRaw = storage:UpdateAndWait(key, raw, payload.raw)
 			if updateCode == 0 then return { ok = true, code = "OK", duplicate = false, alliance = alliance,
 				dispatch = result.dispatch, reward = result.reward, score = result.score, scoreBreakdown = result.scoreBreakdown,
-				itemId = result.itemId, notice = result.notice, identity = result.identity,
+				itemId = result.itemId, grant = result.grant, shopFingerprint = result.shopFingerprint,
+				deliveryStatus = result.deliveryStatus, notice = result.notice, identity = result.identity,
 				newlyUnlocked = result.newlyUnlocked, social = result.social, durable = true, attempts = attempt } end
 			if updateCode ~= 2000000 then return { ok = false, code = "ALLIANCE_UPDATE_" .. tostring(updateCode), durable = true } end
 		end

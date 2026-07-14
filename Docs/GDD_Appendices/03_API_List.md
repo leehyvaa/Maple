@@ -119,6 +119,13 @@ ProfileCode당 진행 중 수동 Run은 하나다. 다른 소대가 수동 탐�
 - 연맹 가입·기여·공동 목표·대항전
 - 시즌 등록·조회·보상
 
+### 5.7 캐시샵·아이템샵
+
+- `RequestGetShop(requestId)`: 서버 카탈로그와 현재 `premium_cash`·`expedition_token`, 보유 편의 아이템을 조회합니다.
+- `RequestPurchaseShopProduct(productId, clientActionId)`: 가격·통화·지급량을 받지 않고 서버 카탈로그의 `productId`만 구매합니다.
+- 구매는 sender/rate limit/action fingerprint/잔액/보유 상한을 검증하고 Resources·Characters 저장 성공 뒤에만 성공 응답을 보냅니다.
+- 실제 출시 캐시 결제 영수증은 Client 구매 요청과 분리된 ServerOnly entitlement 경계에서 검증·지급합니다. Maker 테스트에서는 게시 월드 경제와 분리된 테스트 캐시만 사용합니다.
+
 다른 사용자의 원본 저장이나 개인 식별자는 응답 payload에 포함하지 않는다.
 
 ## 6. 오류와 복구

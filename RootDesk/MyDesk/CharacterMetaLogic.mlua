@@ -27,47 +27,47 @@ script CharacterMetaLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table ResolveOutfit(integer index)
-		-- Resolves one of the three validated avatar outfits used by the character preview.
-		local outfits = {
-			{ coat = "ccdf63054b0c4497a41cec2f9dcf6fe8", pants = "c7d62b453c3a429cbfb7214b6d93cf15",
-				longcoat = "", shoes = "8a67bb2ad02044f09b014e21b2949283", oneHand = "a40025ecab024ecfbb61bdc3490ace7d", twoHand = "" },
-			{ coat = "7c32c34f75bd4272b1fe4645c1cf5292", pants = "60cd69af40d34427b25023b6b283fb57",
-				longcoat = "", shoes = "d17c62c7a81b43abaad097f53da9091d", oneHand = "", twoHand = "b38cb173f5554259aeafaeb9f7afd948" },
-			{ coat = "", pants = "", longcoat = "e571cf6d0fe34b14a3626e1dfcc340c1",
-				shoes = "8d90bfb6fcb44494b7053bb313911f21", oneHand = "", twoHand = "6f25cf0054ad48bfa700fc5aa7648968" }
-		}
-		return outfits[math.max(1, math.min(3, index or 1))]
+		-- Preserves the legacy helper contract while resolving an outfit from the 100-entry pools.
+		local appearance = _CharacterGenerationCatalogLogic:BuildAppearance(math.max(1, index or 1) * 7919, 1, 1, index)
+		return { coat = appearance.coatRuid, pants = appearance.pantsRuid, longcoat = appearance.longcoatRuid,
+			shoes = appearance.shoesRuid, oneHand = appearance.oneHandRuid, twoHand = appearance.twoHandRuid }
 	end
 
 	@ExecSpace("ServerOnly")
 	method table BuildAppearance(string ownerProfileCode, string characterId, integer hairIndex, integer faceIndex, integer outfitIndex)
-		-- Builds a deterministic default appearance or resolves an explicitly selected variant.
+		-- Builds a deterministic 17-slot appearance from the validated per-part catalog.
 		local seed = self:StableHash((ownerProfileCode or "") .. ":" .. (characterId or ""))
-		local hair = math.max(1, math.min(3, hairIndex or ((seed % 3) + 1)))
-		local face = math.max(1, math.min(3, faceIndex or ((math.floor(seed / 7) % 3) + 1)))
-		local outfit = math.max(1, math.min(3, outfitIndex or ((math.floor(seed / 17) % 3) + 1)))
-		local hairs = { "0cc2f40189c541e386db182b4cb81350", "56a38384231746d3b2c06e4cbba7756c", "90bddaded5c049d5a531ce388c3613ca" }
-		local faces = { "081392f20552422eabfa0b1f932e329c", "8dc3e76d51d449b28a4953a2162aac74", "b19ecdf523b74f3ba79887e2899dbe22" }
-		local outfitData = self:ResolveOutfit(outfit)
-		return { schemaVersion = 1, seed = seed, hairIndex = hair, faceIndex = face, outfitIndex = outfit,
-			bodyRuid = "3cf4cb29ae344577b9eed37e531688a4", hairRuid = hairs[hair], faceRuid = faces[face],
-			coatRuid = outfitData.coat, pantsRuid = outfitData.pants, longcoatRuid = outfitData.longcoat,
-			shoesRuid = outfitData.shoes, oneHandRuid = outfitData.oneHand, twoHandRuid = outfitData.twoHand }
+		return _CharacterGenerationCatalogLogic:BuildAppearance(seed, hairIndex, faceIndex, outfitIndex)
 	end
 
 	@ExecSpace("ServerOnly")
-	method string DefaultDisplayName(table character)
-		-- Provides a readable fallback name for legacy and generated roster entries.
-		local names = { CHAR_GUARDIAN = "리온", CHAR_SCOUT = "로빈", CHAR_MAGE = "루미",
-			starter_guardian = "리온", starter_scout = "로빈", starter_mage = "루미" }
-		return names[character.templateId or ""] or character.characterId or "이름 없는 대원"
+	method string DefaultDisplayName(table character, string ownerProfileCode)
+		-- Provides a deterministic fallback from the 100-plus generated-name pool.
+		local seed = self:StableHash((ownerProfileCode or "") .. ":default-name:"
+			.. (character.characterId or character.templateId or "unknown"))
+		local count = _CharacterGenerationCatalogLogic:NameCount()
+		return _CharacterGenerationCatalogLogic:GetNameAt((seed % math.max(1, count - 3)) + 4)
 	end
 
 	@ExecSpace("ServerOnly")
 	method boolean NormalizeCharacter(table character, string ownerProfileCode)
 		-- Backfills appearance, relationship, and career records without changing combat statistics.
 		local changed = false
-		if character.displayName == nil or character.displayName == "" then character.displayName = self:DefaultDisplayName(character) changed = true end
+		local legacyNames = { ["리온"] = true, ["로빈"] = true, ["루미"] = true }
+		local characterId = character.characterId or ""
+		local legacyGenerated = (character.nameSource == nil or character.nameSource == "GENERATED")
+			and legacyNames[character.displayName or ""] == true
+			and (characterId == "char-guardian" or characterId == "char-scout" or characterId == "char-mage"
+				or string.find(characterId, "SCOUT_", 1, true) == 1)
+		if character.displayName == nil or character.displayName == "" or legacyGenerated then
+			character.displayName = self:DefaultDisplayName(character, ownerProfileCode)
+			character.nameSource = "GENERATED"
+			changed = true
+		elseif character.nameSource == nil then character.nameSource = "CUSTOM" changed = true end
+		if character.identityVersion ~= 2 then
+			character.identityVersion = 2
+			changed = true
+		end
 		if character.personalityTag == nil or character.personalityTag == "" then
 			local personalities = { "BOLD", "CAUTIOUS", "COMPASSIONATE", "CUNNING", "LUCKY", "CHARISMATIC" }
 			local personalitySeed = self:StableHash((ownerProfileCode or "") .. ":personality:" .. (character.characterId or ""))
@@ -82,8 +82,13 @@ script CharacterMetaLogic extends Logic
 			else character.roleTag = "FLEX" end
 			changed = true
 		end
-		if character.appearance == nil or character.appearance.schemaVersion ~= 1 then
+		if character.appearance == nil then
 			character.appearance = self:BuildAppearance(ownerProfileCode, character.characterId, nil, nil, nil)
+			changed = true
+		elseif character.appearance.schemaVersion ~= 2 then
+			local legacyAppearance = character.appearance
+			character.appearance = self:BuildAppearance(ownerProfileCode, character.characterId,
+				legacyAppearance.hairIndex, legacyAppearance.faceIndex, legacyAppearance.outfitIndex)
 			changed = true
 		elseif character.appearance.bodyRuid == nil or character.appearance.bodyRuid == "" then
 			character.appearance = self:BuildAppearance(ownerProfileCode, character.characterId,
@@ -193,6 +198,23 @@ script CharacterMetaLogic extends Logic
 		meta.appliedOpOrder = meta.appliedOpOrder or { "__ORDER_SENTINEL__" }
 		if meta.appliedOpOrder[1] ~= "__ORDER_SENTINEL__" then table.insert(meta.appliedOpOrder, 1, "__ORDER_SENTINEL__") changed = true end
 		for _, character in ipairs(data.characters or {}) do if self:NormalizeCharacter(character, ownerProfileCode) then changed = true end end
+		local usedNames = {}
+		for _, character in ipairs(data.characters or {}) do
+			local name = character.displayName or ""
+			if character.retired ~= true and usedNames[name] == true and character.nameSource == "GENERATED" then
+				local seed = self:StableHash((ownerProfileCode or "") .. ":unique-name:" .. (character.characterId or ""))
+				for offset = 0, _CharacterGenerationCatalogLogic:NameCount() - 1 do
+					local candidate = _CharacterGenerationCatalogLogic:GetNameAt(seed + offset)
+					if usedNames[candidate] ~= true then
+						character.displayName = candidate
+						name = candidate
+						changed = true
+						break
+					end
+				end
+			end
+			if character.retired ~= true and name ~= "" then usedNames[name] = true end
+		end
 		if createdMeta and self:RandomizeFreshStarterPotential(data, ownerProfileCode) then changed = true end
 		return { meta = meta, changed = changed }
 	end
@@ -539,43 +561,65 @@ script CharacterMetaLogic extends Logic
 		if not refreshed.ok then return { ok = false, code = refreshed.code } end
 		local data = refreshed.data
 		local meta = data.characterMeta
-		local characters = {}
+		-- JSONDecode preserves MSW's array-shape metadata even when a collection is empty.
+		-- Plain `{}` becomes LuaTableToJsonType.UnknownType after the last running scout
+		-- leaves the list, which used to interrupt the instant-complete acknowledgement.
+		local characters = _HttpService:JSONDecode("[]")
 		for _, character in ipairs(data.characters or {}) do
 			table.insert(characters, { characterId = character.characterId, displayName = character.displayName,
 				templateId = character.templateId or "", level = character.level or 1, promotion = character.promotion or 0,
-				personalityTag = character.personalityTag or "", appearance = character.appearance,
+				ability = character.ability or 0, potential = character.potential or 0, stats = character.stats,
+				uniqueSkillId = character.uniqueSkillId or "", uniqueSkillGrade = character.uniqueSkillGrade or "",
+				uniqueSkillLevel = character.uniqueSkillLevel or 1, growthPolicy = character.growthPolicy,
+				injury = character.injury, personalityTag = character.personalityTag or "", roleTag = character.roleTag or "",
+				appearance = character.appearance,
 				career = character.career, favorability = character.favorability,
 				pendingPersonalityChoice = character.pendingPersonalityChoice, runLocked = character.runLockId ~= nil and character.runLockId ~= "" })
 		end
-		local bonds = {}
+		local bonds = _HttpService:JSONDecode("[]")
 		for key, bond in pairs(meta.bonds or {}) do if key ~= "schemaVersion" then table.insert(bonds, bond) end end
 		table.sort(bonds, function(a, b) return a.pairKey < b.pairKey end)
-		local hall = {}
+		local hall = _HttpService:JSONDecode("[]")
 		for index = 2, #meta.hallOfFame.order do
 			local entry = meta.hallOfFame.entries[meta.hallOfFame.order[index]]
 			if entry ~= nil then table.insert(hall, entry) end
 		end
-		local instructors = {}
-		local scoutJobs = {}
+		local instructors = _HttpService:JSONDecode("[]")
+		local scoutJobs = _HttpService:JSONDecode("[]")
+		local scoutSlotCount = 1
+		local serverNowUtcMs = DateTime.UtcNow.Elapsed
 		if refreshed.pendingData.lifecycle ~= nil then
+			local lifecycle = _FacilityLogic:NormalizeState(refreshed.pendingData.lifecycle)
+			local scoutConfig = _FacilityLogic:GetScoutConfig(lifecycle.facilities.scout or 1)
+			if scoutConfig ~= nil then scoutSlotCount = scoutConfig.slots or 1 end
 			for instructorId, instructor in pairs(refreshed.pendingData.lifecycle.instructors or {}) do
 				if instructorId ~= "schemaVersion" and instructor.tendencyResolved ~= true and #(instructor.tendencyCandidates or {}) > 1 then
 					table.insert(instructors, { instructorId = instructorId, sourceCharacterId = instructor.sourceCharacterId or "",
 						tendency = instructor.tendency or "", candidates = instructor.tendencyCandidates })
 				end
 			end
-			for jobId, job in pairs(refreshed.pendingData.lifecycle.jobs or {}) do
-				if jobId ~= "schemaVersion" and job.kind == "SCOUT" and job.state == "RUNNING" then
-					table.insert(scoutJobs, { jobId = jobId, completeAtUtcMs = job.completeAtUtcMs or 0 })
+			for jobId, job in pairs(lifecycle.jobs or {}) do
+				if jobId ~= "schemaVersion" and job.kind == "SCOUT" and (job.state == "RUNNING" or job.state == "READY") then
+					table.insert(scoutJobs, { jobId = jobId, slotIndex = job.scoutSlotIndex or 1, state = job.state,
+						startedAtUtcMs = job.startedAtUtcMs or 0, completeAtUtcMs = job.completeAtUtcMs or 0 })
 				end
 			end
 		end
+		table.sort(scoutJobs, function(a, b) return (a.slotIndex or 1) < (b.slotIndex or 1) end)
+		-- MSW cannot infer an object/array shape for an empty Lua table during
+		-- JSONEncode. Omit empty optional collections; every client already treats
+		-- a missing collection as an empty list.
+		if #bonds == 0 then bonds = nil end
+		if #hall == 0 then hall = nil end
+		if #instructors == 0 then instructors = nil end
+		if #scoutJobs == 0 then scoutJobs = nil end
 		local current = self:CountActiveCharacters(data)
 		local capacity = math.min(30, (meta.rosterBaseCapacity or 15) + (meta.rosterExtraSlots or 0))
 		return { ok = true, code = "OK", schemaVersion = 1, characterDataVersion = data.dataVersion,
 			characters = characters, bonds = bonds, hall = hall, hallPassiveBp = meta.hallOfFame.passiveBp or 0,
 			lastSpecialBondDialogues = meta.lastSpecialBondDialogues,
-			instructors = instructors, scoutJobs = scoutJobs, rosterCurrent = current, rosterCapacity = capacity,
+			instructors = instructors, scoutJobs = scoutJobs, scoutSlotCount = scoutSlotCount,
+			serverNowUtcMs = serverNowUtcMs, rosterCurrent = current, rosterCapacity = capacity,
 			appearanceTokens = refreshed.resourceData.wallet.appearance_token or 0,
 			scoutInstantTickets = refreshed.resourceData.wallet.scout_instant_ticket or 0 }
 	end
@@ -686,6 +730,7 @@ script CharacterMetaLogic extends Logic
 				if code == "OK" then
 					local trimmed, replaced = string.gsub(displayName, "^%s*(.-)%s*$", "%1")
 					character.displayName = trimmed
+					character.nameSource = "CUSTOM"
 					self:MarkMetaOperation(data.characterMeta, operationId)
 					if not self:CommitCharacters(owner, data, "CHARACTER_RENAME") then code = "SAVE_FAILED" end
 				end
@@ -708,7 +753,7 @@ script CharacterMetaLogic extends Logic
 			local character = self:FindCharacter(data, characterId)
 			if character == nil then code = "CHARACTER_NOT_FOUND"
 			elseif character.runLockId ~= nil and character.runLockId ~= "" then code = "CHARACTER_BUSY"
-			elseif hairIndex < 1 or hairIndex > 3 or faceIndex < 1 or faceIndex > 3 or outfitIndex < 1 or outfitIndex > 3 then code = "APPEARANCE_INVALID"
+			elseif hairIndex < 1 or hairIndex > 100 or faceIndex < 1 or faceIndex > 100 or outfitIndex < 1 or outfitIndex > 100 then code = "APPEARANCE_INVALID"
 			else
 				local spent = resources:SpendWalletOnce("appearance:" .. operationId, { appearance_token = 1 })
 				if not spent.ok then code = spent.code
@@ -802,33 +847,75 @@ script CharacterMetaLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method void HandleInstantScout(string userId, string jobId, string operationId)
-		-- Consumes one instant-complete ticket and atomically moves a running scout job to READY.
+		-- Completes and claims one scout in a single persisted transaction before reveal.
 		local code = self:ValidateRequest(userId, operationId)
 		local owner = code == "OK" and self:FindOwner(userId) or nil
+		local reveal = nil
 		if code == "OK" then
 			local pending = owner:GetComponent("script.PendingJobComponent")
 			local resources = owner:GetComponent("script.PlayerResourceComponent")
+			local characters = owner:GetComponent("script.CharacterDataComponent")
+			local squads = owner:GetComponent("script.SquadDataComponent")
+			local inventory = owner:GetComponent("script.PlayerInventoryComponent")
 			local manager = owner:GetComponent("script.PlayerDBManagerComponent")
 			local data = pending:GetData()
 			local job = data ~= nil and data.lifecycle ~= nil and data.lifecycle.jobs[jobId] or nil
 			if job == nil or job.kind ~= "SCOUT" then code = "SCOUT_JOB_NOT_FOUND"
-			elseif job.state == "READY" or job.state == "CLAIMED" then code = "OK"
-			elseif job.state ~= "RUNNING" then code = "SCOUT_JOB_STATE_INVALID"
+			elseif job.state == "CLAIMED" then reveal = job.result code = "OK"
+			elseif job.state ~= "RUNNING" and job.state ~= "READY" then code = "SCOUT_JOB_STATE_INVALID"
 			else
-				local spent = resources:SpendWalletOnce("scout-instant:" .. operationId, { scout_instant_ticket = 1 })
-				if not spent.ok then code = spent.code
+				local capacity = self:ValidateRosterCapacity(characters, 1)
+				if not capacity.ok then code = capacity.code
 				else
-					job.completeAtUtcMs = DateTime.UtcNow.Elapsed
-					job.state = "READY"
-					job.version = (job.version or 1) + 1
-					data.dataVersion = (data.dataVersion or 1) + 1
-					pending.PayloadJson = _HttpService:JSONEncode(data)
-					manager:MarkDomainsDirty({ _FoundationCatalogLogic.PendingJobsKey, _FoundationCatalogLogic.ResourcesKey })
-					if not manager:SaveAllAndWait("SCOUT_INSTANT_COMPLETE") then code = "SAVE_FAILED" end
+					local pendingBefore = pending.PayloadJson
+					local resourcesBefore = resources.PayloadJson
+					local charactersBefore = characters.PayloadJson
+					local squadsBefore = squads.PayloadJson
+					local inventoryBefore = inventory.PayloadJson
+					if job.state == "RUNNING" then
+						local spent = resources:SpendWalletOnce("scout-instant:" .. operationId, { scout_instant_ticket = 1 })
+						if not spent.ok then code = spent.code
+						else
+							job.completeAtUtcMs = DateTime.UtcNow.Elapsed
+							job.state = "READY"
+							job.version = (job.version or 1) + 1
+							data.dataVersion = (data.dataVersion or 1) + 1
+							pending.PayloadJson = _HttpService:JSONEncode(data)
+						end
+					end
+					if code == "OK" then
+						local claimed = pending:ClaimLifecycleJob(jobId, "instant-claim:" .. operationId,
+							characters, squads, inventory, resources)
+						if not claimed.ok then code = claimed.code
+						else
+							reveal = claimed.job ~= nil and claimed.job.result or nil
+							manager:MarkDomainsDirty({ _FoundationCatalogLogic.PendingJobsKey, _FoundationCatalogLogic.CharactersKey,
+								_FoundationCatalogLogic.SquadsKey, _FoundationCatalogLogic.InventoryKey,
+								_FoundationCatalogLogic.ResourcesKey })
+							if not manager:SaveAllAndWait("SCOUT_INSTANT_COMPLETE_AND_CLAIM") then code = "SAVE_FAILED" end
+						end
+					end
+					if code ~= "OK" then
+						pending.PayloadJson = pendingBefore
+						resources.PayloadJson = resourcesBefore
+						characters.PayloadJson = charactersBefore
+						squads.PayloadJson = squadsBefore
+						inventory.PayloadJson = inventoryBefore
+						reveal = nil
+					else
+						log("DE-SCOUT INSTANT_CLAIM_OK job=" .. jobId .. " character="
+							.. tostring(reveal ~= nil and reveal.characterId or ""))
+					end
 				end
 			end
 		end
-		self:SendSnapshotResult("InstantScout", code == "OK", code, owner, userId)
+		local payload = ""
+		if code == "OK" and isvalid(owner) then
+			local snapshot = self:BuildSnapshot(owner)
+			if snapshot.ok then snapshot.reveal = reveal payload = _HttpService:JSONEncode(snapshot)
+			else code = snapshot.code end
+		end
+		self:ReceiveMetaResult("InstantScout", code == "OK", code, payload, userId)
 	end
 
 	@ExecSpace("Client")

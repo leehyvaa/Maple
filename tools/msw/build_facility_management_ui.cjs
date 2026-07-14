@@ -92,7 +92,7 @@ closeButton("ScreenRoot/Window/CloseButton");
 b.patch("ScreenRoot/Window/Title", { display_order: 900 });
 b.panel("ScreenRoot/Window/FacilityPanel", {
   pos: [-405, -10],
-  rect_size: [690, 650],
+  rect_size: [690, 720],
   color: "#FFF3D6",
   alpha: 1,
   raycast: true,
@@ -122,14 +122,14 @@ button(
   {
     anchor: "bottom-center",
     pivot: [0.5, 0],
-    pos: [0, 225],
+    pos: [0, 270],
     rect_size: [540, 88],
   },
 );
 button("ScreenRoot/Window/FacilityPanel/ClinicUpgradeButton", "치료소 강화", {
   anchor: "bottom-center",
   pivot: [0.5, 0],
-  pos: [0, 130],
+  pos: [0, 180],
   rect_size: [540, 88],
 });
 button(
@@ -138,10 +138,16 @@ button(
   {
     anchor: "bottom-center",
     pivot: [0.5, 0],
-    pos: [0, 35],
+    pos: [0, 90],
     rect_size: [540, 88],
   },
 );
+button("ScreenRoot/Window/FacilityPanel/PromotionSpeedButton", "승급 6시간 단축", {
+  anchor: "bottom-center",
+  pivot: [0.5, 0],
+  pos: [0, 0],
+  rect_size: [540, 88],
+});
 b.panel("ScreenRoot/Window/JobPanel", {
   pos: [370, -10],
   rect_size: [800, 650],
@@ -310,6 +316,8 @@ b.write(UI_PATH, {
         "ScreenRoot/Window/FacilityPanel/ClinicUpgradeButton",
       AcademyUpgradeButton:
         "ScreenRoot/Window/FacilityPanel/AcademyUpgradeButton",
+      PromotionSpeedButton:
+        "ScreenRoot/Window/FacilityPanel/PromotionSpeedButton",
       SelectCharacterButton: "ScreenRoot/Window/JobPanel/SelectCharacterButton",
       ScoutJobButton: "ScreenRoot/Window/JobPanel/ScoutJobButton",
       HealJobButton: "ScreenRoot/Window/JobPanel/HealJobButton",

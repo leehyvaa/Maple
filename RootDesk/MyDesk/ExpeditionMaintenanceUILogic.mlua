@@ -81,6 +81,8 @@ script ExpeditionMaintenanceUILogic extends Logic
 
 	property ButtonComponent UnequipButton = "8d4282da-ad58-4162-9b33-71932aeaaf93"
 
+	property ButtonComponent DismantleButton = "b651bc44-dccb-4899-9d39-4b22cb0e41ef"
+
 	property ButtonComponent GrowthPolicyButton = "d597261c-a5b1-4bd8-8b5b-1def1518115f"
 
 	property ButtonComponent InheritanceBoosterButton = "4c55800c-99ab-4060-938c-b8eb60578252"
@@ -159,11 +161,38 @@ script ExpeditionMaintenanceUILogic extends Logic
 
 	property any SpecialSelections = nil
 
+	property any CharacterIds = nil
+
+	property integer CharacterIndex = 1
+
+	property any ItemIdsBySlot = nil
+
+	property any ItemIndexBySlot = nil
+
+	property string PendingDismantleItemId = ""
+
+	property any RosterButtons = nil
+
+	property Entity CharacterAvatar = nil
+
 	@ExecSpace("ClientOnly")
 	method void OnBeginPlay()
 		-- Connects management controls once and keeps all UI interaction client-local.
 		self.ScreenRoot.Enable = false
 		self.Handlers = {}
+		self.RosterButtons = {}
+		self.Handlers.roster = {}
+		self.CharacterAvatar = _EntityService:GetEntityByPath("/ui/ExpeditionMaintenanceUI/ScreenRoot/Window/CharacterTab/AvatarPanel/CharacterAvatar")
+		for index = 1, 30 do
+			local path = "/ui/ExpeditionMaintenanceUI/ScreenRoot/Window/CharacterRail/RosterScroll/RosterButton" .. string.format("%02d", index)
+			local entity = _EntityService:GetEntityByPath(path)
+			if isvalid(entity) then
+				local rosterIndex = index
+				self.RosterButtons[index] = entity
+				self.Handlers.roster[index] = entity:ConnectEvent(ButtonClickEvent, function() self:SelectRosterIndex(rosterIndex) end)
+			end
+		end
+		log("DE-MAINT UI_READY rosterButtons=" .. tostring(#self.RosterButtons))
 		self.Handlers.open = self.OpenButton.Entity:ConnectEvent(ButtonClickEvent, self.Open)
 		self.Handlers.close = self.CloseButton.Entity:ConnectEvent(ButtonClickEvent, self.Close)
 		self.Handlers.charTab = self.CharacterTabButton.Entity:ConnectEvent(ButtonClickEvent, function() self:SelectTab("CHARACTER") end)
@@ -186,14 +215,15 @@ script ExpeditionMaintenanceUILogic extends Logic
 		self.Handlers.raidSave = self.RaidSaveButton.Entity:ConnectEvent(ButtonClickEvent, function() self:SaveSpecialFormation("RAID") end)
 		self.Handlers.championsASave = self.ChampionsASaveButton.Entity:ConnectEvent(ButtonClickEvent, function() self:SaveSpecialFormation("CHAMPIONS_A") end)
 		self.Handlers.championsBSave = self.ChampionsBSaveButton.Entity:ConnectEvent(ButtonClickEvent, function() self:SaveSpecialFormation("CHAMPIONS_B") end)
-		self.Handlers.guardian = self.GuardianButton.Entity:ConnectEvent(ButtonClickEvent, function() self:SelectCharacter("char-guardian") end)
-		self.Handlers.scout = self.ScoutButton.Entity:ConnectEvent(ButtonClickEvent, function() self:SelectCharacter("char-scout") end)
-		self.Handlers.mage = self.MageButton.Entity:ConnectEvent(ButtonClickEvent, function() self:SelectCharacter("char-mage") end)
-		self.Handlers.weapon = self.WeaponItemButton.Entity:ConnectEvent(ButtonClickEvent, function() self:SelectItem("starter-weapon", "WEAPON") end)
-		self.Handlers.armor = self.ArmorItemButton.Entity:ConnectEvent(ButtonClickEvent, function() self:SelectItem("starter-armor", "ARMOR") end)
-		self.Handlers.accessory = self.AccessoryItemButton.Entity:ConnectEvent(ButtonClickEvent, function() self:SelectItem("starter-accessory", "ACCESSORY") end)
+		self.Handlers.guardian = self.GuardianButton.Entity:ConnectEvent(ButtonClickEvent, function() self:CycleCharacter(-1) end)
+		self.Handlers.scout = self.ScoutButton.Entity:ConnectEvent(ButtonClickEvent, function() self:CycleCharacter(0) end)
+		self.Handlers.mage = self.MageButton.Entity:ConnectEvent(ButtonClickEvent, function() self:CycleCharacter(1) end)
+		self.Handlers.weapon = self.WeaponItemButton.Entity:ConnectEvent(ButtonClickEvent, function() self:CycleItemForSlot("WEAPON") end)
+		self.Handlers.armor = self.ArmorItemButton.Entity:ConnectEvent(ButtonClickEvent, function() self:CycleItemForSlot("ARMOR") end)
+		self.Handlers.accessory = self.AccessoryItemButton.Entity:ConnectEvent(ButtonClickEvent, function() self:CycleItemForSlot("ACCESSORY") end)
 		self.Handlers.equip = self.EquipButton.Entity:ConnectEvent(ButtonClickEvent, self.EquipSelected)
 		self.Handlers.unequip = self.UnequipButton.Entity:ConnectEvent(ButtonClickEvent, self.UnequipSelected)
+		self.Handlers.dismantle = self.DismantleButton.Entity:ConnectEvent(ButtonClickEvent, self.DismantleSelected)
 		self.Handlers.growthPolicy = self.GrowthPolicyButton.Entity:ConnectEvent(ButtonClickEvent, self.CycleGrowthPolicy)
 		self.Handlers.inheritanceBooster = self.InheritanceBoosterButton.Entity:ConnectEvent(ButtonClickEvent, self.ToggleInheritanceBooster)
 		self.Handlers.customSave = self.CustomSaveButton.Entity:ConnectEvent(ButtonClickEvent, self.SaveCustomPolicy)
@@ -227,6 +257,7 @@ script ExpeditionMaintenanceUILogic extends Logic
 		end
 		if self.Bridge.LastOperation == "Load" and self.Bridge.LastPayloadJson ~= "" then
 			self.Snapshot = _HttpService:JSONDecode(self.Bridge.LastPayloadJson)
+			self:RefreshDynamicSelections()
 			self.SpecialSelections = nil
 			self.StatusText.Text = "서버 데이터 동기화 완료"
 			self:Render()
@@ -236,6 +267,7 @@ script ExpeditionMaintenanceUILogic extends Logic
 			or self.Bridge.LastOperation == "RejectSkillChoice" or self.Bridge.LastOperation == "UseSkillStone"
 			or self.Bridge.LastOperation == "ExchangeSkillFragments" or self.Bridge.LastOperation == "ApplyMagicEngraving"
 			or self.Bridge.LastOperation == "UseAwakeningStone" or self.Bridge.LastOperation == "UseInjuryRemedy"
+			or self.Bridge.LastOperation == "DismantleEquipment"
 			or self.Bridge.LastOperation == "SetSpecialFormation" then
 			self.StatusText.Text = "변경 완료 · 다시 동기화 중"
 			self.CustomCharacterId = ""
@@ -396,14 +428,106 @@ script ExpeditionMaintenanceUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void SelectCharacter(string characterId)
 		self.SelectedCharacterId = characterId
+		for index, id in ipairs(self.CharacterIds or {}) do if id == characterId then self.CharacterIndex = index break end end
 		self.CustomCharacterId = ""
 		self:Render()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RefreshDynamicSelections()
+		self.CharacterIds = {}
+		for _, character in ipairs(self.Snapshot ~= nil and self.Snapshot.characters or {}) do
+			if character.retired ~= true then table.insert(self.CharacterIds, character.characterId) end
+		end
+		table.sort(self.CharacterIds)
+		self.CharacterIndex = 1
+		for index, characterId in ipairs(self.CharacterIds) do
+			if characterId == self.SelectedCharacterId then self.CharacterIndex = index break end
+		end
+		if #self.CharacterIds > 0 then self.SelectedCharacterId = self.CharacterIds[self.CharacterIndex] end
+		self:RefreshRosterButtons()
+		self.ItemIdsBySlot = { WEAPON = {}, ARMOR = {}, ACCESSORY = {} }
+		self.ItemIndexBySlot = { WEAPON = 1, ARMOR = 1, ACCESSORY = 1 }
+		for itemId, item in pairs(self.Snapshot ~= nil and self.Snapshot.inventory ~= nil and self.Snapshot.inventory.items or {}) do
+			if itemId ~= "schemaVersion" and item ~= nil and item.kind == "EQUIPMENT"
+				and self.ItemIdsBySlot[item.slot] ~= nil then table.insert(self.ItemIdsBySlot[item.slot], itemId) end
+		end
+		for slot, ids in pairs(self.ItemIdsBySlot) do table.sort(ids) end
+		local selected = self.Snapshot ~= nil and self.Snapshot.inventory ~= nil
+			and self.Snapshot.inventory.items[self.SelectedItemId] or nil
+		if selected ~= nil and self.ItemIdsBySlot[selected.slot] ~= nil then
+			for index, itemId in ipairs(self.ItemIdsBySlot[selected.slot]) do
+				if itemId == self.SelectedItemId then self.ItemIndexBySlot[selected.slot] = index break end
+			end
+			self.SelectedSlot = selected.slot
+		elseif #self.ItemIdsBySlot.WEAPON > 0 then
+			self.SelectedSlot = "WEAPON" self.SelectedItemId = self.ItemIdsBySlot.WEAPON[1]
+		elseif #self.ItemIdsBySlot.ARMOR > 0 then
+			self.SelectedSlot = "ARMOR" self.SelectedItemId = self.ItemIdsBySlot.ARMOR[1]
+		elseif #self.ItemIdsBySlot.ACCESSORY > 0 then
+			self.SelectedSlot = "ACCESSORY" self.SelectedItemId = self.ItemIdsBySlot.ACCESSORY[1]
+		else self.SelectedItemId = "" end
+		self.PendingDismantleItemId = ""
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SelectRosterIndex(integer index)
+		-- Selects the exact roster entry tapped inside the draggable list.
+		if self.CharacterIds == nil or self.CharacterIds[index] == nil then return end
+		self.CharacterIndex = index
+		self:SelectCharacter(self.CharacterIds[index])
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RefreshRosterButtons()
+		-- Projects every owned character into the fixed-capacity draggable roster rail.
+		for index = 1, 30 do
+			local entity = self.RosterButtons ~= nil and self.RosterButtons[index] or nil
+			local characterId = self.CharacterIds ~= nil and self.CharacterIds[index] or nil
+			if isvalid(entity) then
+				entity.Enable = characterId ~= nil
+				if characterId ~= nil then
+					local character = nil
+					for _, candidate in ipairs(self.Snapshot ~= nil and self.Snapshot.characters or {}) do
+						if candidate.characterId == characterId then character = candidate break end
+					end
+					local name = character ~= nil and self:CharacterDisplayName(character) or characterId
+					local injury = character ~= nil and character.injury ~= nil and character.injury.severity or "NONE"
+					local marker = characterId == self.SelectedCharacterId and "● " or ""
+					entity.TextGUIRendererComponent.Text = marker .. name .. "  Lv." .. tostring(character ~= nil and character.level or 1)
+						.. (injury == "HEAVY" and "  · 중상" or (injury == "LIGHT" and "  · 경상" or ""))
+					entity.ButtonComponent.Enable = true
+				end
+			end
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void CycleCharacter(integer direction)
+		if self.CharacterIds == nil or #self.CharacterIds == 0 then return end
+		self.CharacterIndex += direction
+		if self.CharacterIndex < 1 then self.CharacterIndex = #self.CharacterIds end
+		if self.CharacterIndex > #self.CharacterIds then self.CharacterIndex = 1 end
+		self:SelectCharacter(self.CharacterIds[self.CharacterIndex])
+	end
+
+	@ExecSpace("ClientOnly")
+	method void CycleItemForSlot(string slot)
+		local ids = self.ItemIdsBySlot ~= nil and self.ItemIdsBySlot[slot] or nil
+		if ids == nil or #ids == 0 then self.StatusText.Text = self:SlotLabel(slot) .. " 장비가 없습니다." return end
+		local index = self.ItemIndexBySlot[slot] or 1
+		if self.SelectedSlot == slot then index += 1 end
+		if index > #ids then index = 1 end
+		self.ItemIndexBySlot[slot] = index
+		self.PendingDismantleItemId = ""
+		self:SelectItem(ids[index], slot)
 	end
 
 	@ExecSpace("ClientOnly")
 	method void SelectItem(string itemId, string slot)
 		self.SelectedItemId = itemId
 		self.SelectedSlot = slot
+		self.PendingDismantleItemId = ""
 		self:Render()
 	end
 
@@ -612,9 +736,21 @@ script ExpeditionMaintenanceUILogic extends Logic
 		if self.Snapshot == nil then return end
 		local character = self:FindCharacter()
 		if character == nil then return end
-		self.GuardianAvatar.Enable = self.SelectedCharacterId == "char-guardian"
-		self.ScoutAvatar.Enable = self.SelectedCharacterId == "char-scout"
-		self.MageAvatar.Enable = self.SelectedCharacterId == "char-mage"
+		self.GuardianAvatar.Enable = false
+		self.MageAvatar.Enable = false
+		self.ScoutAvatar.Enable = false
+		if isvalid(self.CharacterAvatar) then
+			self.CharacterAvatar.Enable = true
+			_AvatarAppearanceUILogic:Apply(self.CharacterAvatar, character.appearance)
+		end
+		self:RefreshRosterButtons()
+		if self.CharacterIds ~= nil and #self.CharacterIds > 0 then
+			local previousIndex = self.CharacterIndex - 1 if previousIndex < 1 then previousIndex = #self.CharacterIds end
+			local nextIndex = self.CharacterIndex + 1 if nextIndex > #self.CharacterIds then nextIndex = 1 end
+			self.GuardianButton.Entity.TextGUIRendererComponent.Text = "← " .. self:CharacterNameById(self.CharacterIds[previousIndex])
+			self.ScoutButton.Entity.TextGUIRendererComponent.Text = "선택 · " .. self:CharacterDisplayName(character)
+			self.MageButton.Entity.TextGUIRendererComponent.Text = self:CharacterNameById(self.CharacterIds[nextIndex]) .. " →"
+		end
 		self.CharacterNameText.Text = self:CharacterDisplayName(character) .. "  Lv." .. tostring(character.level)
 		self.CharacterStatsText.Text = "힘 " .. tostring(character.stats.str) .. "   민첩 " .. tostring(character.stats.agi)
 			.. "   지능 " .. tostring(character.stats.int) .. "\n체력 " .. tostring(character.stats.vit)
@@ -622,7 +758,7 @@ script ExpeditionMaintenanceUILogic extends Logic
 		self.CharacterStatusText.Text = "부상 " .. self:InjuryLabel(character.injury.severity)
 			.. "  ·  승급 " .. tostring(character.promotion) .. "  ·  장비 설정 " .. tostring(character.equipmentVersion)
 		local inventory = self.Snapshot.inventory
-		local slots = inventory.equippedByCharacter[self.SelectedCharacterId]
+		local slots = inventory.equippedByCharacter[self.SelectedCharacterId] or { weapon = "", armor = "", accessory = "" }
 		self.EquipmentText.Text = "무기  " .. self:DisplayItem(slots.weapon)
 			.. "\n방어구  " .. self:DisplayItem(slots.armor)
 			.. "\n장신구  " .. self:DisplayItem(slots.accessory)
@@ -631,6 +767,13 @@ script ExpeditionMaintenanceUILogic extends Logic
 			self.ItemInfoText.Text = self:EquipmentDisplayName(item.templateId) .. "\n분류 " .. self:SlotLabel(item.slot)
 				.. "  ·  요구 Lv." .. tostring(item.minLevel)
 				.. "\n귀속 " .. self:DisplayItem(item.boundCharacterId)
+		end
+		for slot, button in pairs({ WEAPON = self.WeaponItemButton, ARMOR = self.ArmorItemButton, ACCESSORY = self.AccessoryItemButton }) do
+			local ids = self.ItemIdsBySlot ~= nil and self.ItemIdsBySlot[slot] or {}
+			local index = self.ItemIndexBySlot ~= nil and (self.ItemIndexBySlot[slot] or 1) or 1
+			local candidate = ids[index] ~= nil and inventory.items[ids[index]] or nil
+			button.Entity.TextGUIRendererComponent.Text = candidate ~= nil and (self:SlotLabel(slot) .. " " .. tostring(index) .. "/" .. tostring(#ids)
+				.. "\n" .. self:EquipmentDisplayName(candidate.templateId)) or (self:SlotLabel(slot) .. " 없음")
 		end
 		self:RenderGrowth()
 		self:RenderDamageReduction()
@@ -834,6 +977,20 @@ script ExpeditionMaintenanceUILogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method void DismantleSelected()
+		if self.Bridge == nil or self.Snapshot == nil or self.SelectedItemId == "" then return end
+		if self.PendingDismantleItemId ~= self.SelectedItemId then
+			self.PendingDismantleItemId = self.SelectedItemId
+			self.StatusText.Text = "분해하면 장비와 각인은 복구되지 않습니다. 같은 버튼을 한 번 더 눌러 확정하세요."
+			return
+		end
+		self.StatusText.Text = "장비 분해와 재화 지급을 저장하는 중"
+		self.Bridge:RequestDismantleEquipment(self.SelectedItemId, self.Snapshot.inventory.dataVersion,
+			"m2-ui-dismantle-" .. _UtilLogic:NewGuid())
+		self.PendingDismantleItemId = ""
+	end
+
+	@ExecSpace("ClientOnly")
 	method void CycleGrowthPolicy()
 		if self.Bridge == nil or self.Snapshot == nil then return end
 		local character = self:FindCharacter()
@@ -927,6 +1084,11 @@ script ExpeditionMaintenanceUILogic extends Logic
 		self.RaidSaveButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.raidSave)
 		self.ChampionsASaveButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.championsASave)
 		self.ChampionsBSaveButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.championsBSave)
+		for index, entity in pairs(self.RosterButtons or {}) do
+			if isvalid(entity) and self.Handlers.roster ~= nil and self.Handlers.roster[index] ~= nil then
+				entity:DisconnectEvent(ButtonClickEvent, self.Handlers.roster[index])
+			end
+		end
 		self.GuardianButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.guardian)
 		self.ScoutButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.scout)
 		self.MageButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.mage)
@@ -935,6 +1097,7 @@ script ExpeditionMaintenanceUILogic extends Logic
 		self.AccessoryItemButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.accessory)
 		self.EquipButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.equip)
 		self.UnequipButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.unequip)
+		self.DismantleButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.dismantle)
 		self.GrowthPolicyButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.growthPolicy)
 		self.InheritanceBoosterButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.inheritanceBooster)
 		self.CustomSaveButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.customSave)

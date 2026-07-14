@@ -164,10 +164,10 @@
 | 키 | 값 |
 |----|---:|
 | `PARTY_SIZE_BASIC` | 3 |
-| `DUNGEON_TOTAL_TEAMS` | 8 |
-| `DUNGEON_ENEMY_TEAMS` | 7 |
-| `ASYNC_USER_TEAM_COUNT` | 4 |
-| `NPC_TEAM_COUNT` | 3 |
+| `DUNGEON_TOTAL_TEAMS_BY_GRAPH` | 13노드 4 / 18노드 6 / 21노드 8 |
+| `DUNGEON_ENEMY_TEAMS_BY_GRAPH` | 3 / 5 / 7 |
+| `ASYNC_USER_TEAM_MAX` | 경쟁 자리 중 최대 4 |
+| `GENERATED_TEAM_FILL` | 총 경쟁 자리 - 사용 가능한 공개 사용자 snapshot 수 |
 | `NORMAL_NODE_OVERFLOW_SUPPLY_COST` | 5 |
 | `RETREAT_SUCCESS_EXTRA_SUPPLY_COST` | 5 |
 

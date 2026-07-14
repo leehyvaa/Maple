@@ -5,9 +5,11 @@ script AllianceLogic extends Logic
 	method table Create(string allianceId, string ownerId)
 		-- Creates the durable alliance aggregate with bounded social, identity, and war subdomains.
 		local alliance = {
-			schemaVersion = 3, allianceId = allianceId, ownerId = ownerId, members = {}, nextMemberSerial = 2,
-			level = 1, treasury = 0, appliedOps = { schemaVersion = 1 }, socialOps = { schemaVersion = 1 }, socialOpOrder = {},
-			shopClaims = { schemaVersion = 1 }, warDispatches = { schemaVersion = 2 }, warOrder = {},
+			schemaVersion = 4, allianceId = allianceId, ownerId = ownerId, members = {}, nextMemberSerial = 2,
+			level = 1, treasury = 0, appliedOps = { schemaVersion = 1 },
+			operationFingerprints = { schemaVersion = 1 }, socialOps = { schemaVersion = 1 }, socialOpOrder = {},
+			shopClaims = { schemaVersion = 2 }, weeklyMissionClaims = { schemaVersion = 1 }, missionWeekOrder = {},
+			warDispatches = { schemaVersion = 2 }, warOrder = {},
 			chat = { schemaVersion = 1, nextMessageSerial = 1, messages = {}, notice = { revision = 0, message = "", editorPublicId = "", updatedAtUtcMs = 0 } },
 			identity = {
 				schemaVersion = 1,
@@ -28,12 +30,16 @@ script AllianceLogic extends Logic
 	method table EnsureSchema(table alliance)
 		-- Migrates legacy alliance records in memory without changing their storage key or public contract.
 		if alliance == nil then return nil end
-		alliance.schemaVersion = 3
+		alliance.schemaVersion = 4
 		alliance.members = alliance.members or {}
 		alliance.appliedOps = alliance.appliedOps or { schemaVersion = 1 }
+		alliance.operationFingerprints = alliance.operationFingerprints or { schemaVersion = 1 }
 		alliance.socialOps = alliance.socialOps or { schemaVersion = 1 }
 		alliance.socialOpOrder = alliance.socialOpOrder or {}
-		alliance.shopClaims = alliance.shopClaims or { schemaVersion = 1 }
+		alliance.shopClaims = alliance.shopClaims or { schemaVersion = 2 }
+		alliance.shopClaims.schemaVersion = 2
+		alliance.weeklyMissionClaims = alliance.weeklyMissionClaims or { schemaVersion = 1 }
+		alliance.missionWeekOrder = alliance.missionWeekOrder or {}
 		alliance.warDispatches = alliance.warDispatches or { schemaVersion = 2 }
 		alliance.warDispatches.schemaVersion = 2
 		alliance.warOrder = alliance.warOrder or {}
@@ -77,6 +83,18 @@ script AllianceLogic extends Logic
 			local expired = table.remove(alliance.socialOpOrder, 1)
 			alliance.socialOps[expired] = nil
 		end
+		if #alliance.missionWeekOrder == 0 then
+			for weekId, weekClaims in pairs(alliance.weeklyMissionClaims) do
+				if weekId ~= "schemaVersion" and type(weekClaims) == "table" then table.insert(alliance.missionWeekOrder, weekId) end
+			end
+			table.sort(alliance.missionWeekOrder, function(a, b)
+				return (tonumber(string.sub(a, 2)) or 0) < (tonumber(string.sub(b, 2)) or 0)
+			end)
+		end
+		while #alliance.missionWeekOrder > 3 do
+			local expiredWeekId = table.remove(alliance.missionWeekOrder, 1)
+			alliance.weeklyMissionClaims[expiredWeekId] = nil
+		end
 		local memberIds = {}
 		for memberId, _ in pairs(alliance.members) do if memberId ~= "schemaVersion" then table.insert(memberIds, memberId) end end
 		table.sort(memberIds)
@@ -100,6 +118,8 @@ script AllianceLogic extends Logic
 				nextSerial += 1
 			end
 			memberRecord.displayName = memberRecord.displayName or ("연맹원 " .. string.sub(memberRecord.publicId, 2))
+			memberRecord.contribution = math.max(0, memberRecord.contribution or 0)
+			memberRecord.lastAttendanceDayId = memberRecord.lastAttendanceDayId or ""
 			memberRecord.chatWindowStartUtcMs = memberRecord.chatWindowStartUtcMs or 0
 			memberRecord.chatWindowCount = memberRecord.chatWindowCount or 0
 		end
@@ -118,6 +138,24 @@ script AllianceLogic extends Logic
 		-- Preserves the existing durable idempotency set for financial and progression mutations.
 		if operationId == nil or operationId == "" or alliance.appliedOps[operationId] == true then return end
 		alliance.appliedOps[operationId] = true
+	end
+
+	@ExecSpace("ServerOnly")
+	method string CheckOperationFingerprint(table alliance, string operationId, string fingerprint)
+		-- Distinguishes an exact retry from an attempt to reuse one id with different authoritative inputs.
+		self:EnsureSchema(alliance)
+		if operationId == nil or operationId == "" or fingerprint == nil or fingerprint == "" then return "INVALID" end
+		local existing = alliance.operationFingerprints[operationId]
+		if existing == nil then return "NEW" end
+		if existing == fingerprint then return "DUPLICATE" end
+		return "CONFLICT"
+	end
+
+	@ExecSpace("ServerOnly")
+	method void RememberOperationFingerprint(table alliance, string operationId, string fingerprint)
+		-- Financial fingerprints are retained with the aggregate so an old request cannot be replayed with new values.
+		if operationId == nil or operationId == "" or fingerprint == nil or fingerprint == "" then return end
+		if alliance.operationFingerprints[operationId] == nil then alliance.operationFingerprints[operationId] = fingerprint end
 	end
 
 	@ExecSpace("ServerOnly")
@@ -148,13 +186,19 @@ script AllianceLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table Donate(table alliance, string memberId, integer amount, string operationId)
-		-- Applies an idempotent member donation to the existing alliance aggregate.
+		-- This pure aggregate boundary is invoked only after the application layer durably debits the wallet.
+		-- Keep the established signature so Maker metadata remains compatible while the fingerprint
+		-- still binds the member and authoritative amount.
 		self:EnsureSchema(alliance)
-		if self:HasOperation(alliance, operationId) then return { ok = true, duplicate = true } end
+		local fingerprint = "DONATE|" .. tostring(alliance.allianceId) .. "|" .. memberId .. "|" .. tostring(amount)
+		local operationState = self:CheckOperationFingerprint(alliance, operationId, fingerprint)
+		if operationState == "DUPLICATE" then return { ok = true, duplicate = true } end
+		if operationState == "CONFLICT" then return { ok = false, code = "OPERATION_FINGERPRINT_CONFLICT" } end
+		if operationState == "INVALID" then return { ok = false, code = "OPERATION_INVALID" } end
 		if alliance.members[memberId] == nil or amount <= 0 then return { ok = false, code = "DONATION_INVALID" } end
 		alliance.treasury += amount
 		alliance.members[memberId].contribution += amount
-		self:RememberOperation(alliance, operationId)
+		self:RememberOperationFingerprint(alliance, operationId, fingerprint)
 		return { ok = true, duplicate = false }
 	end
 
@@ -187,38 +231,147 @@ script AllianceLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table Attend(table alliance, string memberId, string dayId)
-		-- Grants one attendance contribution per member and UTC day identifier.
+		-- Grants once for the server-computed UTC day; client day identifiers never reach this method.
 		self:EnsureSchema(alliance)
-		local operationId = "attend:" .. dayId .. ":" .. memberId
-		if self:HasOperation(alliance, operationId) then return { ok = true, duplicate = true } end
 		if alliance.members[memberId] == nil then return { ok = false, code = "MEMBER_NOT_FOUND" } end
+		local operationId = "attend:" .. memberId .. ":" .. dayId
+		local fingerprint = "ATTEND|" .. memberId .. "|" .. dayId
+		local operationState = self:CheckOperationFingerprint(alliance, operationId, fingerprint)
+		if operationState == "DUPLICATE" then return { ok = true, duplicate = true, dayId = dayId } end
+		if operationState == "CONFLICT" then return { ok = false, code = "OPERATION_FINGERPRINT_CONFLICT" } end
+		if operationState == "INVALID" then return { ok = false, code = "OPERATION_INVALID" } end
+		if alliance.members[memberId].lastAttendanceDayId == dayId then return { ok = true, duplicate = true, dayId = dayId } end
 		alliance.members[memberId].contribution += _MasterDataRepositoryLogic:GetInteger("ALLIANCE_ATTEND_CONTRIBUTION")
-		self:RememberOperation(alliance, operationId)
-		return { ok = true, duplicate = false }
+		alliance.members[memberId].lastAttendanceDayId = dayId
+		self:RememberOperationFingerprint(alliance, operationId, fingerprint)
+		return { ok = true, duplicate = false, dayId = dayId }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ResolveMissionDefinition(string requestedMissionId, integer nowUtcMs)
+		-- The current allow-list contains the implemented daily exploration mission; its score is server-owned.
+		local dayIndex = math.floor(nowUtcMs / 86400000)
+		local weekId = "W" .. tostring(math.floor(nowUtcMs / 604800000))
+		local canonicalId = "DAILY_EXPLORE_D" .. tostring(dayIndex)
+		if requestedMissionId ~= "DAILY_EXPLORE" and requestedMissionId ~= canonicalId then
+			return { ok = false, code = "MISSION_NOT_ALLOWED" }
+		end
+		return { ok = true, code = "OK", canonicalId = canonicalId, weekId = weekId, score = 10 }
 	end
 
 	@ExecSpace("ServerOnly")
 	method table CompleteMission(table alliance, string memberId, string missionId, integer score)
-		-- Applies an already validated mission result once and updates shared treasury progress.
+		-- Applies a fixed server-catalogue score once per member and mission inside the current weekly record.
 		self:EnsureSchema(alliance)
-		local operationId = "mission:" .. missionId .. ":" .. memberId
-		if self:HasOperation(alliance, operationId) then return { ok = true, duplicate = true } end
-		if alliance.members[memberId] == nil or score < 0 then return { ok = false, code = "MISSION_INVALID" } end
+		if alliance.members[memberId] == nil or missionId == nil or missionId == "" or score ~= 10 then
+			return { ok = false, code = "MISSION_INVALID" }
+		end
+		local weekId = "W" .. tostring(math.floor(DateTime.UtcNow.Elapsed / 604800000))
+		local operationId = "mission:" .. memberId .. ":" .. missionId
+		local fingerprint = "MISSION|" .. memberId .. "|" .. weekId .. "|" .. missionId
+		local operationState = self:CheckOperationFingerprint(alliance, operationId, fingerprint)
+		if operationState == "DUPLICATE" then return { ok = true, duplicate = true, score = score } end
+		if operationState == "CONFLICT" then return { ok = false, code = "OPERATION_FINGERPRINT_CONFLICT" } end
+		if operationState == "INVALID" then return { ok = false, code = "OPERATION_INVALID" } end
+		local weekClaims = alliance.weeklyMissionClaims[weekId]
+		if weekClaims == nil then
+			weekClaims = {}
+			alliance.weeklyMissionClaims[weekId] = weekClaims
+			table.insert(alliance.missionWeekOrder, weekId)
+			while #alliance.missionWeekOrder > 3 do
+				local expiredWeekId = table.remove(alliance.missionWeekOrder, 1)
+				alliance.weeklyMissionClaims[expiredWeekId] = nil
+			end
+		end
+		weekClaims[memberId] = weekClaims[memberId] or {}
+		if weekClaims[memberId][missionId] == true then
+			return { ok = true, duplicate = true, score = score }
+		end
+		weekClaims[memberId][missionId] = true
 		alliance.members[memberId].contribution += score
 		alliance.treasury += math.floor(score / _MasterDataRepositoryLogic:GetInteger("ALLIANCE_TREASURY_DIVISOR"))
-		self:RememberOperation(alliance, operationId)
-		return { ok = true, duplicate = false }
+		self:RememberOperationFingerprint(alliance, operationId, fingerprint)
+		return { ok = true, duplicate = false, score = score }
 	end
 
 	@ExecSpace("ServerOnly")
-	method table PurchaseShop(table alliance, string memberId, string itemId, integer cost, string operationId)
-		-- Spends personal contribution once for an allow-listed application-layer shop request.
+	method table GetShopDefinition(string itemId)
+		-- All costs and wallet grants live in this server-only catalogue; clients submit only the item id.
+		if itemId == "ALLIANCE_BANNER" then
+			return { ok = true, code = "OK", itemId = itemId, contributionCost = 5,
+				grant = { base_decor_token = 1 }, grantFingerprint = "ALLIANCE_BANNER:v1:5:base_decor_token=1" }
+		end
+		return { ok = false, code = "ALLIANCE_SHOP_ITEM_NOT_FOUND" }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table PurchaseShop(table alliance, string memberId, string itemId, integer ignoredClientCost, string operationId)
+		-- Reserves contribution once, retaining the exact server grant for crash-safe redelivery.
 		self:EnsureSchema(alliance)
-		if alliance.shopClaims[operationId] == true then return { ok = true, duplicate = true } end
-		if alliance.members[memberId] == nil or alliance.members[memberId].contribution < cost then return { ok = false, code = "CONTRIBUTION_LOW" } end
-		alliance.members[memberId].contribution -= cost
-		alliance.shopClaims[operationId] = true
-		return { ok = true, duplicate = false, itemId = itemId }
+		local definition = self:GetShopDefinition(itemId)
+		if definition == nil or definition.ok ~= true then return { ok = false, code = "ALLIANCE_SHOP_ITEM_NOT_FOUND" } end
+		local fingerprint = "SHOP|" .. memberId .. "|" .. definition.itemId
+		local operationState = self:CheckOperationFingerprint(alliance, operationId, fingerprint)
+		if operationState == "CONFLICT" then return { ok = false, code = "OPERATION_FINGERPRINT_CONFLICT" } end
+		if operationState == "INVALID" then return { ok = false, code = "OPERATION_INVALID" } end
+		local existing = alliance.shopClaims[operationId]
+		if operationState == "DUPLICATE" and existing == nil then return { ok = false, code = "OPERATION_RECORD_MISSING" } end
+		if existing ~= nil then
+			if existing == true then
+				return { ok = false, code = "ALLIANCE_SHOP_LEGACY_CLAIM" }
+			end
+			if type(existing) ~= "table" or existing.operationFingerprint ~= fingerprint then
+				return { ok = false, code = "OPERATION_FINGERPRINT_CONFLICT" }
+			end
+			if existing.status == "CANCELLED" then return { ok = false, code = "ALLIANCE_SHOP_OPERATION_CANCELLED" } end
+			return { ok = true, duplicate = true, itemId = existing.itemId, grant = existing.grant,
+				shopFingerprint = existing.grantFingerprint, deliveryStatus = existing.status or "RESERVED" }
+		end
+		if alliance.members[memberId] == nil then return { ok = false, code = "MEMBER_NOT_FOUND" } end
+		if (alliance.members[memberId].contribution or 0) < definition.contributionCost then return { ok = false, code = "CONTRIBUTION_LOW" } end
+		alliance.members[memberId].contribution -= definition.contributionCost
+		alliance.shopClaims[operationId] = {
+			operationFingerprint = fingerprint, memberId = memberId, itemId = definition.itemId,
+			cost = definition.contributionCost, grant = _AsyncSnapshotLogic:CopyValue(definition.grant),
+			grantFingerprint = definition.grantFingerprint, status = "RESERVED"
+		}
+		self:RememberOperationFingerprint(alliance, operationId, fingerprint)
+		return { ok = true, duplicate = false, itemId = definition.itemId, grant = definition.grant,
+			shopFingerprint = definition.grantFingerprint, deliveryStatus = "RESERVED" }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table CancelShopReservation(table alliance, string memberId, string itemId, string operationId)
+		-- Compensates a synchronous Resources failure without erasing the fingerprint or enabling operation-id reuse.
+		self:EnsureSchema(alliance)
+		local claim = alliance.shopClaims[operationId]
+		if claim == nil then return { ok = false, code = "ALLIANCE_SHOP_CLAIM_NOT_FOUND" } end
+		if claim == true then return { ok = false, code = "ALLIANCE_SHOP_ALREADY_DELIVERED" } end
+		if type(claim) ~= "table" or claim.memberId ~= memberId or claim.itemId ~= itemId then
+			return { ok = false, code = "OPERATION_FINGERPRINT_CONFLICT" }
+		end
+		if claim.status == "CANCELLED" then return { ok = true, duplicate = true, deliveryStatus = "CANCELLED" } end
+		if claim.status ~= "RESERVED" then return { ok = false, code = "ALLIANCE_SHOP_ALREADY_DELIVERED" } end
+		if alliance.members[memberId] == nil then return { ok = false, code = "MEMBER_NOT_FOUND" } end
+		alliance.members[memberId].contribution = (alliance.members[memberId].contribution or 0) + (claim.cost or 0)
+		claim.status = "CANCELLED"
+		return { ok = true, duplicate = false, itemId = itemId, deliveryStatus = "CANCELLED" }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table AcknowledgeShopDelivery(table alliance, string memberId, string itemId, string operationId)
+		-- Marks the reservation delivered only after the user's Resources transaction is durably saved.
+		self:EnsureSchema(alliance)
+		local claim = alliance.shopClaims[operationId]
+		if claim == nil then return { ok = false, code = "ALLIANCE_SHOP_CLAIM_NOT_FOUND" } end
+		if claim == true then return { ok = true, duplicate = true, itemId = itemId, deliveryStatus = "DELIVERED" } end
+		if type(claim) ~= "table" or claim.memberId ~= memberId or claim.itemId ~= itemId then
+			return { ok = false, code = "OPERATION_FINGERPRINT_CONFLICT" }
+		end
+		if claim.status == "DELIVERED" then return { ok = true, duplicate = true, itemId = itemId, deliveryStatus = "DELIVERED" } end
+		if claim.status ~= "RESERVED" then return { ok = false, code = "ALLIANCE_SHOP_STATE_INVALID" } end
+		claim.status = "DELIVERED"
+		return { ok = true, duplicate = false, itemId = itemId, deliveryStatus = "DELIVERED" }
 	end
 
 	@ExecSpace("ServerOnly")

@@ -38,6 +38,7 @@ Run 시작 시 다음을 고정한다.
 - 공개 가능한 사용자 소대 snapshot
 - 부족분을 채우는 생성 소대 snapshot
 - 던전의 몬스터·사건·보상 rule version
+- `runRulesVersion`, `balanceVersion`, `contentVersion`과 실제 node/edge/encounter 수치 복사본. 활성 Run은 hot reload 뒤에도 시작 당시 값으로 끝냅니다.
 
 | 그래프 | 총 소대 |
 |---:|---:|
@@ -138,6 +139,7 @@ Run 시작 뒤 다른 사용자 저장소를 행동마다 다시 조회하지 �
 - load와 migration이 모두 성공한 뒤 요청 gate를 연다.
 - setter는 dirty와 SaveGeneration을 증가시킨다.
 - checkpoint와 autosave는 변경 key만 저장한다.
+- Client가 호출한 mutation은 관련 PayloadJson을 먼저 snapshot하고 동기 저장의 success key를 확인한 뒤에만 성공 응답을 보낸다. 실패하면 메모리 payload도 원복하고 `SAVE_FAILED`를 반환한다.
 - UserLeaveEvent에서는 완료를 기다리는 마지막 저장을 수행한다.
 - success key와 저장 당시 generation이 모두 일치할 때만 dirty를 해제한다.
 - DataStorage를 전투 step, OnUpdate와 짧은 animation timer에서 호출하지 않는다.
@@ -147,6 +149,7 @@ Run 시작 뒤 다른 사용자 저장소를 행동마다 다시 조회하지 �
 
 - 모든 mutation은 sender, 소유권, version, action ID와 현재 상태를 검사한다.
 - ProfileCode, seed, 전체 저장 payload, 다른 사용자의 원본 snapshot을 Client나 로그에 노출하지 않는다.
+- ActiveRun Client projector는 내 소대의 표시 상태와 발견된 지도 정보만 내보냅니다. 미발견 노드, seed·trace, 상대 원본 능력치·스킬·장비·소유자 식별자, 정산 내부 원장을 제거하고 감각 판정으로 공개된 상대 요약만 허용합니다.
 - DataSet은 Run 시작 전에 cache하고 simulation loop에서 다시 읽지 않는다.
 - 사용자별 state를 UI Entity, 공유 map-root 또는 process 전역 mutable table에 두지 않는다.
 

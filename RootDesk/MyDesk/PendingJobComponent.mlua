@@ -82,10 +82,17 @@ script PendingJobComponent extends Component
 			data.jobs.AUTO = nil
 			changed = true
 		end
+		local lifecycleBefore = data.lifecycle ~= nil and _HttpService:JSONEncode(data.lifecycle) or ""
+		if data.lifecycle == nil then
+			data.lifecycle = _FacilityLogic:CreateState()
+		else
+			data.lifecycle = _FacilityLogic:NormalizeState(data.lifecycle)
+		end
+		if lifecycleBefore ~= _HttpService:JSONEncode(data.lifecycle) then changed = true end
 		if changed then
 			data.dataVersion = (data.dataVersion or 1) + 1
 			self.PayloadJson = _HttpService:JSONEncode(data)
-			log("DE-DATA AUTO_JOB_MIGRATED scope=per-squad")
+			log("DE-DATA PENDING_JOB_MIGRATED autoScope=per-squad lifecycleSchema=4")
 		end
 		return { ok = true, changed = changed }
 	end
@@ -408,7 +415,7 @@ script PendingJobComponent extends Component
 		else
 			local oldVersion = data.lifecycle.schemaVersion or 1
 			data.lifecycle = _FacilityLogic:NormalizeState(data.lifecycle)
-			if oldVersion < 3 then
+			if oldVersion < 4 then
 				data.dataVersion += 1
 				self.PayloadJson = _HttpService:JSONEncode(data)
 			end
@@ -566,6 +573,42 @@ script PendingJobComponent extends Component
 		data.dataVersion += 1
 		self.PayloadJson = _HttpService:JSONEncode(data)
 		return { ok = true, code = "OK", mutated = true, lifecycle = lifecycle, job = result.job, refund = result.refund }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table AcceleratePromotionJob(string jobId, string clientActionId, any resources)
+		local lifecycle = self:EnsureLifecycle()
+		if lifecycle == nil then return { ok = false, code = "LOAD_NOT_READY", mutated = false } end
+		lifecycle.appliedOps = lifecycle.appliedOps or { schemaVersion = 1 }
+		local operationKey = "promotion-speed:" .. clientActionId
+		local priorJobId = lifecycle.appliedOps[operationKey]
+		if priorJobId ~= nil and priorJobId ~= false then
+			if priorJobId ~= jobId then return { ok = false, code = "OPERATION_ID_REUSED", mutated = false } end
+			return { ok = true, code = "OK", mutated = false, duplicate = true,
+				lifecycle = lifecycle, job = lifecycle.jobs[jobId] }
+		end
+		local job = lifecycle.jobs[jobId]
+		if job == nil then return { ok = false, code = "JOB_NOT_FOUND", mutated = false } end
+		if job.kind ~= "PROMOTE" then return { ok = false, code = "PROMOTION_JOB_REQUIRED", mutated = false, job = job } end
+		if job.state ~= "RUNNING" then return { ok = false, code = "JOB_NOT_ACCELERATABLE", mutated = false, job = job } end
+		local resourceData = resources ~= nil and resources:GetData() or nil
+		if resourceData == nil or resourceData.wallet == nil then return { ok = false, code = "LOAD_NOT_READY", mutated = false } end
+		if (resourceData.wallet.promotion_speed_ticket or 0) < 1 then
+			return { ok = false, code = "RESOURCE_LOW_promotion_speed_ticket", mutated = false, job = job }
+		end
+		local spent = resources:SpendWalletOnce("promotion-speed-cost:" .. clientActionId, { promotion_speed_ticket = 1 })
+		if not spent.ok then return { ok = false, code = spent.code, mutated = false, job = job } end
+		local nowUtcMs = DateTime.UtcNow.Elapsed
+		job.completeAtUtcMs = math.max(nowUtcMs, (job.completeAtUtcMs or nowUtcMs) - 21600000)
+		if job.completeAtUtcMs <= nowUtcMs then job.state = "READY" end
+		job.promotionAcceleratorUses = (job.promotionAcceleratorUses or 0) + 1
+		lifecycle.appliedOps[operationKey] = jobId
+		local data = self:GetData()
+		data.lifecycle = lifecycle
+		data.dataVersion = (data.dataVersion or 1) + 1
+		self.PayloadJson = _HttpService:JSONEncode(data)
+		return { ok = true, code = "OK", mutated = true, duplicate = false,
+			lifecycle = lifecycle, job = job, reducedMs = 21600000 }
 	end
 
 	@ExecSpace("ServerOnly")

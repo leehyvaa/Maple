@@ -3,7 +3,7 @@ script FacilityLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table CreateState()
-		return { schemaVersion = 3, facilities = { scout = 1, clinic = 1, academy = 1 },
+		return { schemaVersion = 4, facilities = { scout = 1, clinic = 1, academy = 1 },
 			jobs = { schemaVersion = 1 }, appliedOps = { schemaVersion = 1 }, instructors = { schemaVersion = 1 },
 			assignments = { schemaVersion = 1 }, retired = { schemaVersion = 1 },
 			retirementContributions = { schemaVersion = 1, totalPoints = 0 },
@@ -15,7 +15,7 @@ script FacilityLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table NormalizeState(table state)
 		if state == nil then return self:CreateState() end
-		state.schemaVersion = 3
+		state.schemaVersion = 4
 		state.facilities = state.facilities or { scout = 1, clinic = 1, academy = 1 }
 		state.facilities.scout = state.facilities.scout or 1
 		state.facilities.clinic = state.facilities.clinic or 1
@@ -46,6 +46,26 @@ script FacilityLogic extends Logic
 				job.cancelOperationId = job.cancelOperationId or ""
 				job.seed = job.seed or (job.startedAtUtcMs or 1) + state.nextSequence * 7919
 			end
+		end
+		local scoutJobs = {}
+		for id, job in pairs(state.jobs) do
+			if id ~= "schemaVersion" and job.kind == "SCOUT" and (job.state == "RUNNING" or job.state == "READY") then
+				table.insert(scoutJobs, job)
+			end
+		end
+		table.sort(scoutJobs, function(a, b)
+			if (a.startedAtUtcMs or 0) == (b.startedAtUtcMs or 0) then return (a.jobId or "") < (b.jobId or "") end
+			return (a.startedAtUtcMs or 0) < (b.startedAtUtcMs or 0)
+		end)
+		local usedScoutSlots = {}
+		for _, job in ipairs(scoutJobs) do
+			local slot = job.scoutSlotIndex or 0
+			if slot < 1 or slot > 3 or usedScoutSlots[slot] == true then
+				slot = 0
+				for candidate = 1, 3 do if usedScoutSlots[candidate] ~= true then slot = candidate break end end
+				job.scoutSlotIndex = slot
+			end
+			if slot > 0 then usedScoutSlots[slot] = true end
 		end
 		return state
 	end
@@ -184,9 +204,22 @@ script FacilityLogic extends Logic
 			if id ~= "schemaVersion" and characterId ~= "" and job.characterId == characterId
 				and (job.state == "RUNNING" or job.state == "READY") then return { ok = false, code = "CHARACTER_BUSY", state = state } end
 		end
+		local scoutSlotIndex = 0
 		if kind == "SCOUT" then
 			local config = self:GetScoutConfig(state.facilities.scout)
 			if self:CountActiveScoutJobs(state) >= config.slots then return { ok = false, code = "SCOUT_SLOTS_FULL", state = state } end
+			local usedSlots = {}
+			for id, activeJob in pairs(state.jobs) do
+				if id ~= "schemaVersion" and activeJob.kind == "SCOUT" and (activeJob.state == "RUNNING" or activeJob.state == "READY") then
+					usedSlots[activeJob.scoutSlotIndex or 0] = true
+				end
+			end
+			local requestedSlot = math.floor(tonumber(characterId) or 0)
+			if requestedSlot >= 1 and requestedSlot <= config.slots and usedSlots[requestedSlot] ~= true then scoutSlotIndex = requestedSlot end
+			if scoutSlotIndex == 0 then
+				for candidate = 1, config.slots do if usedSlots[candidate] ~= true then scoutSlotIndex = candidate break end end
+			end
+			if scoutSlotIndex == 0 then return { ok = false, code = "SCOUT_SLOTS_FULL", state = state } end
 		elseif kind == "HEAL_LIGHT" and character.injury.severity ~= "LIGHT" then return { ok = false, code = "INJURY_MISMATCH", state = state }
 		elseif kind == "HEAL_HEAVY" and character.injury.severity ~= "HEAVY" then return { ok = false, code = "INJURY_MISMATCH", state = state }
 		elseif kind == "PROMOTE" then
@@ -197,10 +230,11 @@ script FacilityLogic extends Logic
 		if rule == nil then return { ok = false, code = "JOB_KIND_INVALID", state = state } end
 		state.nextSequence += 1
 		local jobId = "JOB_" .. tostring(state.nextSequence)
-		state.jobs[jobId] = { jobId = jobId, kind = kind, characterId = characterId,
+		state.jobs[jobId] = { jobId = jobId, kind = kind, characterId = kind == "SCOUT" and "" or characterId,
 			state = rule.durationMs == 0 and "READY" or "RUNNING", costSnapshot = rule.costs, refundRate = rule.refundRate,
 			startedAtUtcMs = nowUtcMs, completeAtUtcMs = nowUtcMs + rule.durationMs,
-			claimOperationId = "", cancelOperationId = "", seed = nowUtcMs + state.nextSequence * 7919 }
+			claimOperationId = "", cancelOperationId = "", seed = nowUtcMs + state.nextSequence * 7919,
+			scoutSlotIndex = scoutSlotIndex }
 		state.appliedOps[operationId] = true
 		return { ok = true, code = "OK", duplicate = false, state = state, job = state.jobs[jobId] }
 	end
@@ -310,7 +344,7 @@ script FacilityLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method table BuildScoutCharacter(table state, integer seed)
+	method table BuildScoutCharacter(table state, table characters, integer seed, string recruitKey)
 		local config = self:GetScoutConfig(state.facilities.scout)
 		local roll = self:Roll(seed, 1000)
 		local cumulative = 0
@@ -356,10 +390,14 @@ script FacilityLogic extends Logic
 		local gradeRoll = self:Roll(seed + 97, 100)
 		local grade = potential >= 85 and (gradeRoll < 95 and "MID" or "HIGH")
 			or (gradeRoll < 70 and "LOW" or (gradeRoll < 95 and "MID" or "HIGH"))
-		local id = "SCOUT_" .. tostring(state.nextSequence)
+		local id = "SCOUT_" .. tostring(recruitKey ~= nil and recruitKey ~= "" and recruitKey or state.nextSequence)
 		local templateId = templates[templateIndex].scoutTemplateId
 		local uniqueSkillId = _CombatSkillCatalogLogic:SelectUniqueSkillId(grade, seed + 103)
-		return { characterId = id, templateId = templateId, level = 1, exp = 0, overflowExp = 0,
+		return { characterId = id, templateId = templateId,
+			displayName = _CharacterGenerationCatalogLogic:GetUniqueName(characters, seed),
+			nameSource = "GENERATED", identityVersion = 2,
+			appearance = _CharacterGenerationCatalogLogic:BuildAppearance(seed, nil, nil, nil),
+			level = 1, exp = 0, overflowExp = 0,
 			promotion = 0, ability = ability, potential = potential, stats = stats,
 			uniqueSkillId = uniqueSkillId, uniqueSkillGrade = grade, uniqueSkillLevel = 1,
 			skillSlots = { slot1 = "", slot2 = "", slot3 = "", slot4 = "", slot5 = "" },
@@ -403,10 +441,17 @@ script FacilityLogic extends Logic
 		if job.state ~= "READY" then return { ok = false, code = "JOB_NOT_READY", state = state, job = job } end
 		local character = self:NormalizeCharacter(characters[job.characterId])
 		if job.kind == "SCOUT" then
-			local created = self:BuildScoutCharacter(state, job.seed)
+			local created = self:BuildScoutCharacter(state, characters, job.seed, job.jobId)
 			characters[created.characterId] = created
 			job.characterId = created.characterId
-			job.result = { characterId = created.characterId, potential = created.potential, ability = created.ability, growthPolicy = created.growthPolicy.kind }
+			job.result = { characterId = created.characterId, displayName = created.displayName,
+				templateId = created.templateId, appearance = created.appearance, stats = created.stats,
+				potential = created.potential, ability = created.ability, growthPolicy = created.growthPolicy.kind,
+				personalityTag = created.personalityTag, roleTag = created.roleTag,
+				uniqueSkillId = created.uniqueSkillId, uniqueSkillGrade = created.uniqueSkillGrade,
+				uniqueSkillLevel = created.uniqueSkillLevel }
+			log("DE-SCOUT RECRUIT_CREATED job=" .. job.jobId .. " character=" .. created.characterId
+				.. " name=" .. created.displayName .. " potential=" .. tostring(created.potential))
 		elseif job.kind == "HEAL_LIGHT" or job.kind == "HEAL_HEAVY" then
 			if character == nil then return { ok = false, code = "CHARACTER_NOT_FOUND", state = state, job = job } end
 			character.injury = { severity = "NONE", healCompleteAtUtcMs = 0 }

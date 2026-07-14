@@ -1,6 +1,7 @@
 const fs=require("node:fs"),path=require("node:path");
 const root=path.resolve(__dirname,"../.."),dir=path.join(root,"RootDesk/MyDesk/Data/M2");
-const read=name=>{const l=fs.readFileSync(path.join(dir,name),"utf8").replace(/^\uFEFF/,"").trim().split(/\r?\n/),h=l.shift().split(",");return l.map(x=>Object.fromEntries(x.split(",").map((v,i)=>[h[i],v])))};
+const parse=x=>{const out=[];let v="",q=false;for(let i=0;i<x.length;i++){const c=x[i];if(q){if(c==='"'&&x[i+1]==='"'){v+='"';i++}else if(c==='"')q=false;else v+=c}else if(c==='"')q=true;else if(c===','){out.push(v);v=""}else v+=c}out.push(v);return out};
+const read=name=>{const l=fs.readFileSync(path.join(dir,name),"utf8").replace(/^\uFEFF/,"").trim().split(/\r?\n/),h=parse(l.shift());return l.map(x=>Object.fromEntries(parse(x).map((v,i)=>[h[i],v])))};
 const fail=[],$=(ok,msg)=>{if(!ok)fail.push(msg)},ruid=x=>/^[0-9a-f]{32}$/.test(x||"");
 const spec={M2SkillData:56,M2EquipmentData:52,M2MonsterFullData:32,M2EventData:18,M2EventChoiceData:22,M2ContentLocaleKeys:180,M2LocaleData:180,M2SkillVisualData:56,M2MonsterVisualData:32,M2AvatarVisualData:3,M2EquipmentVisualData:52,M2BalanceTargetData:17};
 const data={}; for(const [name,count] of Object.entries(spec)){data[name]=read(`${name}.csv`); $(data[name].length===count,`${name}: expected ${count}, got ${data[name].length}`)}

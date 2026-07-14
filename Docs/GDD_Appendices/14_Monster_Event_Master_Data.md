@@ -166,7 +166,7 @@
 | `pool_forest_low_inner` | `enc_alpha_pack` | 40 | `mon_moss_wolf` 3 + `mon_thorn_archer` 1 |
 | `pool_forest_low_inner` | `enc_spore_coven` | 35 | `mon_spore_shaman` 2 + `mon_root_mite` 1~2 |
 
-코드용 단일 원본은 `master/monsters.json`이며 맵 JSON에는 편성 풀 ID만 저장합니다.
+코드용 단일 원본은 `master/monsters.json`과 `master/events.json`입니다. 생성기는 여기서 몬스터 32종, 던전 20개·5테마, 던전 몬스터 풀 참조 128개, 조우 편성 14개, 이벤트 18종·선택지 22개·이벤트 풀 참조 50개, 함정 4종·테마별 함정 풀 참조 20개를 CSV/UserDataSet 쌍으로 만듭니다. 런타임은 중앙 MasterDataRepository가 한 번 읽고 타입·중복 ID·참조·풀 최소 편성 수를 검증하며, 맵과 Run snapshot에는 안정 풀 ID와 시작 당시 버전만 저장합니다.
 
 
 ---

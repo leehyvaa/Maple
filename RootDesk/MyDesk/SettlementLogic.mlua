@@ -342,10 +342,19 @@ script SettlementLogic extends Logic
 			if not result.ok then settlement.state = "BLOCKED_INVENTORY" return { ok = false, code = result.code, settlement = settlement } end
 			self:FinishStage(settlement, stage, "GRANT_RESOURCES")
 		elseif stage == "GRANT_RESOURCES" then
+			local pityResult = resources:ResolveBossMaterialPityOnce(settlement.settlementId, run,
+				settlement.cargo.walletRewards or { schemaVersion = 1 })
+			if not pityResult.ok then return { ok = false, code = pityResult.code, settlement = settlement } end
 			local walletResult = resources:AddWalletOnce(settlement.settlementId .. ":wallet", settlement.cargo.walletRewards or { schemaVersion = 1 })
 			if not walletResult.ok then return { ok = false, code = walletResult.code, settlement = settlement } end
 			local result = resources:AddGoldOnce(settlement.settlementId .. ":resources", settlement.cargo.gold)
 			if not result.ok then return { ok = false, code = result.code, settlement = settlement } end
+			local firstEscape = resources:OfferFirstNormalEscapeRewardOnce(settlement.settlementId, run)
+			if not firstEscape.ok then return { ok = false, code = firstEscape.code, settlement = settlement } end
+			if firstEscape.mutated then self:AddFact(settlement, "report.first_escape_choice_ready", {}) end
+			if pityResult.guaranteed ~= nil and pityResult.guaranteed ~= "" then
+				self:AddFact(settlement, "report.boss_pity_guaranteed", { itemId = pityResult.guaranteed })
+			end
 			self:AddFact(settlement, "report.gold", { amount = settlement.cargo.gold })
 			self:AddFact(settlement, "report.resources", settlement.cargo.walletRewards or { schemaVersion = 1 })
 			self:FinishStage(settlement, stage, "GRANT_EXPERIENCE")

@@ -3,11 +3,29 @@ const path = require("node:path");
 
 const root = path.resolve(__dirname, "../..");
 const dataDir = path.join(root, "RootDesk/MyDesk/Data/M2");
+const parseCsvLine = (line) => {
+  const values = [];
+  let value = "";
+  let quoted = false;
+  for (let index = 0; index < line.length; index += 1) {
+    const char = line[index];
+    if (quoted) {
+      if (char === '"' && line[index + 1] === '"') { value += '"'; index += 1; }
+      else if (char === '"') quoted = false;
+      else value += char;
+    } else if (char === '"') quoted = true;
+    else if (char === ",") { values.push(value); value = ""; }
+    else value += char;
+  }
+  values.push(value);
+  return values;
+};
 const readCsv = (name) => {
   const lines = fs.readFileSync(path.join(dataDir, name), "utf8").replace(/^\uFEFF/, "").trim().split(/\r?\n/);
-  const headers = lines.shift().split(",");
-  return lines.map(line => Object.fromEntries(line.split(",").map((v, i) => [headers[i], v])));
+  const headers = parseCsvLine(lines.shift());
+  return lines.map(line => Object.fromEntries(parseCsvLine(line).map((v, i) => [headers[i], v])));
 };
+const titleFromIdentifier = (value) => String(value).replace(/^(mon|boss|evt)_/, "").replaceAll("_", " ").replace(/\b\w/g, letter => letter.toUpperCase());
 const csvCell = (value) => {
   const text = String(value ?? "");
   return /[",\r\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
@@ -20,7 +38,7 @@ const writeMeta = (name, id, contentType, serverOnly) => {
   const meta = {
     Id: "", GameId: "", EntryKey: `${contentType}://${id}`,
     ContentType: `x-mod/${contentType}`, Content: "", Usage: 0,
-    UsePublish: 1, UseService: contentType === "userdataset" ? 1 : 0,
+    UsePublish: 1, UseService: contentType === "userdataset" && serverOnly ? 1 : 0,
     CoreVersion: "26.5.0.0", StudioVersion: "0.1.0.0", DynamicLoading: 0,
     ContentProto: { Use: "Json", Json: {
       name, id, serveronly: serverOnly, syncDataSetWebUrl: "", iswebsync: false, dynamicloading: 0,
@@ -28,7 +46,9 @@ const writeMeta = (name, id, contentType, serverOnly) => {
   };
   if (contentType === "localedataset") delete meta.ContentProto.Json.dynamicloading;
   else delete meta.ContentProto.Json.iswebsync;
-  fs.writeFileSync(path.join(dataDir, `${name}.${contentType}`), JSON.stringify(meta, null, 2) + "\n", "utf8");
+  const preserveNoNewline = name === "M2LocaleData" || name === "M2MonsterVisualData";
+  const encoded = preserveNoNewline ? JSON.stringify(meta, null, 2).replaceAll("\n", "\r\n") : `${JSON.stringify(meta, null, 2)}\n`;
+  fs.writeFileSync(path.join(dataDir, `${name}.${contentType}`), encoded, "utf8");
 };
 
 const skills = readCsv("M2SkillData.csv");
@@ -61,17 +81,13 @@ for (const row of equipment) {
   localeRows.push([row.localeKey, row.equipmentId, `${row.slotKind} tier ${row.tier}`, `${kindKo} ${String(n).padStart(2, "0")}`, `${kindEn} ${String(n).padStart(2, "0")}`]);
 }
 for (const row of monsters) {
-  const n = Number(row.monsterId.slice(-2));
-  localeRows.push([row.localeKey, row.monsterId, `${row.monsterKind} monster`, monsterKo[n - 1], monsterEn[n - 1]]);
+  localeRows.push([row.localeKey, row.monsterId, `${row.monsterKind} ${row.themeId} monster`, row.displayName, titleFromIdentifier(row.monsterId)]);
 }
 for (const row of events) {
-  const n = Number(row.eventId.slice(-2));
-  localeRows.push([row.localeKey, row.eventId, `${row.handlerKind} event`, eventKo[n - 1], eventEn[n - 1]]);
+  localeRows.push([row.localeKey, row.eventId, `${row.poolKind} event`, row.displayName, titleFromIdentifier(row.eventId)]);
 }
 for (const row of choices) {
-  const n = Number(row.choiceId.slice(-2));
-  const risk = row.choiceKind === "RISK";
-  localeRows.push([row.localeKey, row.choiceId, `${row.choiceKind} choice`, risk ? `위험을 감수한다 ${String(n).padStart(2, "0")}` : `안전하게 진행한다 ${String(n).padStart(2, "0")}`, risk ? `Take the risk ${String(n).padStart(2, "0")}` : `Proceed safely ${String(n).padStart(2, "0")}`]);
+  localeRows.push([row.localeKey, row.choiceId, `${row.nature} choice`, row.displayName, titleFromIdentifier(row.actionId)]);
 }
 writeCsv("M2LocaleData.csv", ["Key", "Source", "Note", "ko", "en"], localeRows);
 writeMeta("M2LocaleData", "e59b72a2-ac27-4446-91fe-49ea0ae704e3", "localedataset", false);
@@ -92,7 +108,7 @@ writeMeta("M2SkillVisualData", "ba198d6e-7dc6-4176-80dc-c06d86683201", "userdata
 
 const monsterVisualRows = monsters.map(row => [row.monsterId, R.stand, R.move, R.hit, R.die, "LEFT", "ANIMATIONCLIP_DIRECT"]);
 writeCsv("M2MonsterVisualData.csv", ["monsterId", "standRuid", "moveRuid", "hitRuid", "dieRuid", "authoredFacing", "rendererContract"], monsterVisualRows);
-writeMeta("M2MonsterVisualData", "1f4b732d-c1f3-43ac-9597-1431818462df", "userdataset", true);
+writeMeta("M2MonsterVisualData", "1f4b732d-c1f3-43ac-9597-1431818462df", "userdataset", false);
 
 const avatars = [
   ["CHAR_GUARDIAN", "3cf4cb29ae344577b9eed37e531688a4", "0cc2f40189c541e386db182b4cb81350", "081392f20552422eabfa0b1f932e329c", "ccdf63054b0c4497a41cec2f9dcf6fe8", "c7d62b453c3a429cbfb7214b6d93cf15", "", "8a67bb2ad02044f09b014e21b2949283", "a40025ecab024ecfbb61bdc3490ace7d", "", "swingO1"],

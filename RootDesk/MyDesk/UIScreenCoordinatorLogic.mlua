@@ -68,6 +68,9 @@ script UIScreenCoordinatorLogic extends Logic
 		elseif action == "OPEN_CONVENIENCE" then
 			_UIScreenStateLogic:OpenExclusive("CONVENIENCE")
 			_SeasonPassUILogic:Open()
+		elseif action == "OPEN_SHOP" then
+			_UIScreenStateLogic:OpenExclusive("SHOP")
+			_ShopUILogic:Open()
 		elseif action == "OPEN_DUNGEON_EXPEDITION" then
 			_UIScreenStateLogic:OpenExclusive("DUNGEON_EXPEDITION")
 			_ExpeditionDispatchUILogic:Open()
@@ -82,7 +85,10 @@ script UIScreenCoordinatorLogic extends Logic
 			_AutoExplorationUILogic:Open(payloadJson)
 		elseif action == "OPEN_LIFECYCLE" then
 			_UIScreenStateLogic:OpenExclusive("LIFECYCLE")
-			_FacilityManagementUILogic:Open()
+			_FacilityManagementUILogic:Open("ALL")
+		elseif action == "OPEN_SCOUT" then
+			_UIScreenStateLogic:OpenExclusive("SCOUT")
+			_FacilityManagementUILogic:Open("SCOUT")
 		elseif action == "OPEN_TRANSFER_MARKET" then
 			_UIScreenStateLogic:OpenExclusive("TRANSFER_MARKET")
 			_TransferMarketUILogic:Open()
@@ -93,6 +99,10 @@ script UIScreenCoordinatorLogic extends Logic
 			local payload = _HttpService:JSONDecode(payloadJson)
 			_UIScreenStateLogic:OpenExclusive("SKILL_CHOICE")
 			_SkillChoiceUILogic:Open(payload)
+		elseif action == "OPEN_FIRST_ESCAPE_REWARD" then
+			local payload = _HttpService:JSONDecode(payloadJson)
+			_UIScreenStateLogic:OpenExclusive("FIRST_ESCAPE_REWARD")
+			_SkillChoiceUILogic:OpenFirstEscape(payload)
 		elseif action == "OPEN_RETIREMENT" then
 			local character = _HttpService:JSONDecode(payloadJson)
 			_UIScreenStateLogic:OpenExclusive("RETIREMENT")
@@ -100,6 +110,8 @@ script UIScreenCoordinatorLogic extends Logic
 		elseif action == "RETURN_SKILL_PARENT" then
 			if payloadJson == "RETIREMENT" then
 				self:Route("OPEN_LIFECYCLE", "")
+			elseif payloadJson == "FIRST_ESCAPE" then
+				self:Route("OPEN_PRODUCT_HOME", "")
 			else
 				self:Route("OPEN_MANAGEMENT", "")
 			end

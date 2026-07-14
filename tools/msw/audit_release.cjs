@@ -1,7 +1,18 @@
 const fs=require("node:fs");
 const path=require("node:path");
 const root=process.cwd();
-const walk=(dir,exts)=>fs.readdirSync(dir,{withFileTypes:true}).flatMap(e=>{const p=path.join(dir,e.name);return e.isDirectory()?walk(p,exts):exts.some(x=>p.endsWith(x))?[p]:[]});
+const walk=(dir,exts)=>{
+  let entries=[];
+  try{entries=fs.readdirSync(dir,{withFileTypes:true});}
+  catch(error){
+    // Maker can expose editor-owned junctions/directories (for example Formation)
+    // that are intentionally unreadable to external tools. They are not authored
+    // project files, so skip only access-denied entries and keep real I/O failures.
+    if(error?.code==="EPERM"||error?.code==="EACCES")return [];
+    throw error;
+  }
+  return entries.flatMap(e=>{const p=path.join(dir,e.name);return e.isDirectory()?walk(p,exts):exts.some(x=>p.endsWith(x))?[p]:[]});
+};
 const mlua=walk(path.join(root,"RootDesk","MyDesk"),[".mlua"]);
 const ui=walk(path.join(root,"ui"),[".ui"]);
 const datasets=walk(path.join(root,"RootDesk","MyDesk","Data"),[".userdataset"]);

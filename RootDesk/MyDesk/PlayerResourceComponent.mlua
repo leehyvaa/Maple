@@ -16,10 +16,10 @@ script PlayerResourceComponent extends Component
 
 	@ExecSpace("ServerOnly")
 	method table BuildInitialWallet()
-		return { expedition_token = 300, base_decor_token = 0, scout_ticket = 2, scout_instant_ticket = 0,
+		return { expedition_token = 300, premium_cash = 0, base_decor_token = 0, scout_ticket = 2, scout_instant_ticket = 0,
 			minor_remedy = 1, major_remedy = 0, low_ore = 0, high_ore = 0, rare_resource = 0,
 			promotion_seal = 0, ascension_core = 0, inheritance_booster = 0,
-			exploration_accelerator = 0, appearance_token = 0 }
+			exploration_accelerator = 0, promotion_speed_ticket = 0, appearance_token = 0 }
 	end
 
 	@ExecSpace("ServerOnly")
@@ -44,11 +44,115 @@ script PlayerResourceComponent extends Component
 		local defaults = self:BuildInitialWallet()
 		data.wallet = data.wallet or defaults
 		for key, amount in pairs(defaults) do if data.wallet[key] == nil then data.wallet[key] = amount changed = true end end
+		if data.financialOps == nil then
+			data.financialOps = { schemaVersion = 1 }
+			changed = true
+		end
+		if data.rewardClaims == nil then data.rewardClaims = { schemaVersion = 1 } changed = true end
+		if data.pendingRewards == nil then data.pendingRewards = { schemaVersion = 1 } changed = true end
+		if data.progressionPity == nil then
+			data.progressionPity = { schemaVersion = 1, midPromotionSealFailures = 0, highAscensionCoreFailures = 0 }
+			changed = true
+		end
+		data.progressionPity.midPromotionSealFailures = math.max(0, data.progressionPity.midPromotionSealFailures or 0)
+		data.progressionPity.highAscensionCoreFailures = math.max(0, data.progressionPity.highAscensionCoreFailures or 0)
 		local convenience = _SeasonPassEntitlementLogic:EnsureData(data, DateTime.UtcNow.Elapsed)
 		if not convenience.ok then return { ok = false, changed = false } end
 		if convenience.changed then changed = true end
-		if changed then self.PayloadJson = _HttpService:JSONEncode(data) end
+		-- Maker play keeps a large, renewable test balance so every paid-product and
+		-- recovery flow can be exercised without touching published player economy.
+		if not Environment:IsPublishedPlay() and (data.wallet.premium_cash or 0) < 100000 then
+			data.wallet.premium_cash = 100000
+			changed = true
+			log("DE-SHOP TEST_CASH_READY amount=100000 scope=maker-only")
+		end
+		if changed then
+			data.dataVersion = (data.dataVersion or 1) + 1
+			self.PayloadJson = _HttpService:JSONEncode(data)
+		end
 		return { ok = true, changed = changed }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table OfferFirstNormalEscapeRewardOnce(string settlementId, table run)
+		-- Opens the account-once starter skill-stone choice only after a charged,
+		-- successful normal expedition. Practice and every failed/emergency exit are excluded.
+		local data = self:GetData()
+		if data == nil then return { ok = false, code = "LOAD_NOT_READY", mutated = false } end
+		data.rewardClaims = data.rewardClaims or { schemaVersion = 1 }
+		data.pendingRewards = data.pendingRewards or { schemaVersion = 1 }
+		if data.rewardClaims.FIRST_NORMAL_ESCAPE == true then
+			return { ok = true, code = "OK", mutated = false, claimed = true }
+		end
+		local current = data.pendingRewards.firstNormalEscape
+		if current ~= nil and current.state == "PENDING" then
+			return { ok = true, code = "OK", mutated = false, pending = current }
+		end
+		if run == nil or run.rewardMode ~= "STANDARD" or run.winner ~= "PARTY"
+			or (run.settlementOutcome ~= nil and run.settlementOutcome ~= "" and run.settlementOutcome ~= "SUCCESS") then
+			return { ok = true, code = "NOT_ELIGIBLE", mutated = false }
+		end
+		local offer = { schemaVersion = 1, offerId = "first-normal-escape:" .. tostring(run.runId or settlementId),
+			state = "PENDING", sourceSettlementId = settlementId,
+			choices = { "skill_minor_heal", "skill_guard", "skill_precise_shot" },
+			createdAtUtcMs = DateTime.UtcNow.Elapsed }
+		data.pendingRewards.firstNormalEscape = offer
+		data.dataVersion = (data.dataVersion or 1) + 1
+		self.PayloadJson = _HttpService:JSONEncode(data)
+		log("DE-ECON FIRST_ESCAPE_OFFER offer=" .. offer.offerId)
+		return { ok = true, code = "OK", mutated = true, pending = offer }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ResolveBossMaterialPityOnce(string settlementId, table run, table walletRewards)
+		-- Pity is persisted per account and is evaluated only for charged successful
+		-- boss settlements with at least 10% contribution.
+		local data = self:GetData()
+		if data == nil then return { ok = false, code = "LOAD_NOT_READY", mutated = false } end
+		data.appliedOps = data.appliedOps or { schemaVersion = 1 }
+		local operationId = "boss-material-pity:" .. settlementId
+		if data.appliedOps[operationId] == true then return { ok = true, code = "OK", mutated = false } end
+		if run == nil or run.rewardMode ~= "STANDARD" or run.winner ~= "PARTY" then
+			return { ok = true, code = "NOT_ELIGIBLE", mutated = false }
+		end
+		local party = _SettlementLogic:GetExplorationParty(run)
+		local environment = run.manual ~= nil and run.manual.environment or (run.autoSimulation ~= nil
+			and run.autoSimulation.run ~= nil and run.autoSimulation.run.environment or nil)
+		if party == nil or environment == nil or (environment.bossDefeated ~= true and environment.hiddenBossDefeated ~= true)
+			or (party.bossContributionBp or 0) < 1000 then
+			return { ok = true, code = "NOT_ELIGIBLE", mutated = false }
+		end
+		data.progressionPity = data.progressionPity or { schemaVersion = 1,
+			midPromotionSealFailures = 0, highAscensionCoreFailures = 0 }
+		local pity = data.progressionPity
+		local grade = _SettlementLogic:NormalizeProgressionGrade(run.dungeonGrade or (run.manual ~= nil
+			and run.manual.dungeonGrade or (run.autoSimulation ~= nil and run.autoSimulation.run ~= nil
+			and run.autoSimulation.run.dungeonGrade or "LOW")))
+		local guaranteed = ""
+		if grade == "MID" then
+			if (walletRewards.promotion_seal or 0) > 0 then pity.midPromotionSealFailures = 0
+			elseif (pity.midPromotionSealFailures or 0) >= 2 then
+				walletRewards.promotion_seal = 1
+				pity.midPromotionSealFailures = 0
+				guaranteed = "promotion_seal"
+			else pity.midPromotionSealFailures = (pity.midPromotionSealFailures or 0) + 1 end
+		elseif grade == "HIGH" then
+			if (walletRewards.ascension_core or 0) > 0 then pity.highAscensionCoreFailures = 0
+			elseif (pity.highAscensionCoreFailures or 0) >= 7 then
+				walletRewards.ascension_core = 1
+				pity.highAscensionCoreFailures = 0
+				guaranteed = "ascension_core"
+			else pity.highAscensionCoreFailures = (pity.highAscensionCoreFailures or 0) + 1 end
+		else
+			return { ok = true, code = "NOT_ELIGIBLE", mutated = false }
+		end
+		data.appliedOps[operationId] = true
+		data.dataVersion = (data.dataVersion or 1) + 1
+		self.PayloadJson = _HttpService:JSONEncode(data)
+		log("DE-ECON BOSS_PITY grade=" .. grade .. " guaranteed=" .. guaranteed
+			.. " midFail=" .. tostring(pity.midPromotionSealFailures)
+			.. " highFail=" .. tostring(pity.highAscensionCoreFailures))
+		return { ok = true, code = "OK", mutated = true, guaranteed = guaranteed }
 	end
 
 	@ExecSpace("ServerOnly")
@@ -109,6 +213,40 @@ script PlayerResourceComponent extends Component
 	end
 
 	@ExecSpace("ServerOnly")
+	method table RefundConsumedRewardCharge(string consumeOperationId, string refundOperationId, integer nowUtcMs)
+		-- Refunds only a proven consume and binds the refund to that consume, making retries and new action IDs harmless.
+		local refresh = self:RefreshRewardCharge(nowUtcMs)
+		if not refresh.ok then return refresh end
+		local data = self:GetData()
+		if data == nil or data.rewardCharge == nil then
+			return { ok = false, code = "LOAD_NOT_READY", mutated = false }
+		end
+		data.appliedOps = data.appliedOps or { schemaVersion = 1 }
+		data.rewardChargeRefunds = data.rewardChargeRefunds or { schemaVersion = 1 }
+		if refundOperationId == nil or refundOperationId == "" then
+			return { ok = false, code = "REFUND_OPERATION_INVALID", mutated = false,
+				current = data.rewardCharge.current }
+		end
+		if consumeOperationId == nil or consumeOperationId == "" or data.appliedOps[consumeOperationId] ~= true then
+			return { ok = false, code = "ORIGINAL_CHARGE_NOT_FOUND", mutated = false,
+				current = data.rewardCharge.current }
+		end
+		if data.rewardChargeRefunds[consumeOperationId] ~= nil or data.appliedOps[refundOperationId] == true then
+			return { ok = true, code = "OK", mutated = false, duplicate = true,
+				current = data.rewardCharge.current }
+		end
+		data.rewardCharge.current = math.min(data.rewardCharge.max, data.rewardCharge.current + 1)
+		if data.rewardCharge.current >= data.rewardCharge.max then data.rewardCharge.nextRechargeAtUtcMs = 0 end
+		data.rewardChargeRefunds[consumeOperationId] = refundOperationId
+		data.appliedOps[refundOperationId] = true
+		data.dataVersion += 1
+		self.PayloadJson = _HttpService:JSONEncode(data)
+		log("DE-MANUAL ENTRY_REFUND consume=" .. tostring(consumeOperationId)
+			.. " refund=" .. tostring(refundOperationId) .. " current=" .. tostring(data.rewardCharge.current))
+		return { ok = true, code = "OK", mutated = true, current = data.rewardCharge.current }
+	end
+
+	@ExecSpace("ServerOnly")
 	method table SpendWalletOnce(string operationId, table costs)
 		local data = self:GetData()
 		if data == nil or data.wallet == nil then return { ok = false, code = "LOAD_NOT_READY", mutated = false } end
@@ -143,6 +281,115 @@ script PlayerResourceComponent extends Component
 		data.dataVersion += 1
 		self.PayloadJson = _HttpService:JSONEncode(data)
 		return { ok = true, code = "OK", mutated = true, wallet = data.wallet }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BeginWalletDebit(string operationId, string fingerprint, table costs)
+		-- Starts one durable financial operation. A reused id must carry the exact same server-built fingerprint.
+		local data = self:GetData()
+		if data == nil or data.wallet == nil then return { ok = false, code = "LOAD_NOT_READY", mutated = false } end
+		if operationId == nil or operationId == "" or fingerprint == nil or fingerprint == "" then
+			return { ok = false, code = "OPERATION_INVALID", mutated = false }
+		end
+		data.financialOps = data.financialOps or { schemaVersion = 1 }
+		local existing = data.financialOps[operationId]
+		if existing ~= nil then
+			if type(existing) ~= "table" or existing.fingerprint ~= fingerprint then
+				return { ok = false, code = "OPERATION_FINGERPRINT_CONFLICT", mutated = false }
+			end
+			return { ok = true, code = "OK", mutated = false, duplicate = true,
+				status = existing.status or "DEBITED", wallet = data.wallet }
+		end
+		for key, amount in pairs(costs or {}) do
+			if key ~= "schemaVersion" then
+				if amount < 0 then return { ok = false, code = "AMOUNT_INVALID", mutated = false } end
+				if (data.wallet[key] or 0) < amount then
+					return { ok = false, code = "RESOURCE_LOW_" .. key, mutated = false, wallet = data.wallet }
+				end
+			end
+		end
+		for key, amount in pairs(costs or {}) do
+			if key ~= "schemaVersion" then data.wallet[key] = (data.wallet[key] or 0) - amount end
+		end
+		data.financialOps[operationId] = { fingerprint = fingerprint, status = "DEBITED" }
+		data.dataVersion = (data.dataVersion or 0) + 1
+		self.PayloadJson = _HttpService:JSONEncode(data)
+		return { ok = true, code = "OK", mutated = true, duplicate = false, status = "DEBITED", wallet = data.wallet }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table CommitWalletDebit(string operationId, string fingerprint)
+		-- Finalizes a debit only after the shared alliance aggregate accepted the matching operation.
+		local data = self:GetData()
+		if data == nil or data.financialOps == nil then return { ok = false, code = "OPERATION_NOT_FOUND", mutated = false } end
+		local existing = data.financialOps[operationId]
+		if existing == nil then return { ok = false, code = "OPERATION_NOT_FOUND", mutated = false } end
+		if type(existing) ~= "table" or existing.fingerprint ~= fingerprint then
+			return { ok = false, code = "OPERATION_FINGERPRINT_CONFLICT", mutated = false }
+		end
+		if existing.status == "COMMITTED" then return { ok = true, code = "OK", mutated = false, duplicate = true, status = "COMMITTED" } end
+		if existing.status ~= "DEBITED" then return { ok = false, code = "OPERATION_STATE_INVALID", mutated = false, status = existing.status } end
+		existing.status = "COMMITTED"
+		data.dataVersion = (data.dataVersion or 0) + 1
+		self.PayloadJson = _HttpService:JSONEncode(data)
+		return { ok = true, code = "OK", mutated = true, duplicate = false, status = "COMMITTED" }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table CompensateWalletDebit(string operationId, string fingerprint, table amounts)
+		-- Refunds a persisted debit exactly once when the shared mutation is permanently rejected.
+		local data = self:GetData()
+		if data == nil or data.wallet == nil or data.financialOps == nil then
+			return { ok = false, code = "OPERATION_NOT_FOUND", mutated = false }
+		end
+		local existing = data.financialOps[operationId]
+		if existing == nil then return { ok = false, code = "OPERATION_NOT_FOUND", mutated = false } end
+		if type(existing) ~= "table" or existing.fingerprint ~= fingerprint then
+			return { ok = false, code = "OPERATION_FINGERPRINT_CONFLICT", mutated = false }
+		end
+		if existing.status == "COMPENSATED" then
+			return { ok = true, code = "OK", mutated = false, duplicate = true, status = "COMPENSATED", wallet = data.wallet }
+		end
+		if existing.status ~= "DEBITED" then return { ok = false, code = "OPERATION_STATE_INVALID", mutated = false, status = existing.status } end
+		for key, amount in pairs(amounts or {}) do
+			if key ~= "schemaVersion" then
+				if amount < 0 then return { ok = false, code = "AMOUNT_INVALID", mutated = false } end
+				data.wallet[key] = (data.wallet[key] or 0) + amount
+			end
+		end
+		existing.status = "COMPENSATED"
+		data.dataVersion = (data.dataVersion or 0) + 1
+		self.PayloadJson = _HttpService:JSONEncode(data)
+		return { ok = true, code = "OK", mutated = true, duplicate = false, status = "COMPENSATED", wallet = data.wallet }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GrantWalletOperation(string operationId, string fingerprint, table amounts)
+		-- Grants one server-catalogued reward and records its fingerprint in the same Resources payload.
+		local data = self:GetData()
+		if data == nil or data.wallet == nil then return { ok = false, code = "LOAD_NOT_READY", mutated = false } end
+		if operationId == nil or operationId == "" or fingerprint == nil or fingerprint == "" then
+			return { ok = false, code = "OPERATION_INVALID", mutated = false }
+		end
+		data.financialOps = data.financialOps or { schemaVersion = 1 }
+		local existing = data.financialOps[operationId]
+		if existing ~= nil then
+			if type(existing) ~= "table" or existing.fingerprint ~= fingerprint then
+				return { ok = false, code = "OPERATION_FINGERPRINT_CONFLICT", mutated = false }
+			end
+			if existing.status ~= "GRANTED" then return { ok = false, code = "OPERATION_STATE_INVALID", mutated = false, status = existing.status } end
+			return { ok = true, code = "OK", mutated = false, duplicate = true, status = "GRANTED", wallet = data.wallet }
+		end
+		for key, amount in pairs(amounts or {}) do
+			if key ~= "schemaVersion" then
+				if amount < 0 then return { ok = false, code = "AMOUNT_INVALID", mutated = false } end
+				data.wallet[key] = (data.wallet[key] or 0) + amount
+			end
+		end
+		data.financialOps[operationId] = { fingerprint = fingerprint, status = "GRANTED" }
+		data.dataVersion = (data.dataVersion or 0) + 1
+		self.PayloadJson = _HttpService:JSONEncode(data)
+		return { ok = true, code = "OK", mutated = true, duplicate = false, status = "GRANTED", wallet = data.wallet }
 	end
 
 	@ExecSpace("ServerOnly")

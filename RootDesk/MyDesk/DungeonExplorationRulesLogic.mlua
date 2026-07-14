@@ -203,6 +203,16 @@ script DungeonExplorationRulesLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method integer GetCollapseTurn(string grade)
+		-- Freezes the authored grade/size limit into each run: lower 60, middle 65, upper 70, highest 75.
+		local value = string.upper(grade or "")
+		if value == "TOP" or value == "HIGHEST" or value == "MAX" then return 75 end
+		if value == "UPPER" or value == "HIGH" then return 70 end
+		if value == "MIDDLE" or value == "MID" or value == "INTERMEDIATE" then return 65 end
+		return 60
+	end
+
+	@ExecSpace("ServerOnly")
 	method integer GetPortSenseRadius(table snapshots)
 		local highestSense = self:GetPartyHighestStat(snapshots, "sense")
 			+ math.floor(self:GetPartyExplorationModifier(snapshots, "PORT_DETECTION_SENSE_FLAT", "", "INFORMATION"))

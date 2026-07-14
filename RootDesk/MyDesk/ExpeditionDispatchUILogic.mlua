@@ -9,6 +9,8 @@ script ExpeditionDispatchUILogic extends Logic
 
 	property Entity ModeStep = "8f86ef1b-308e-45b2-b350-366e8f793d4b"
 
+	property Entity MembersStep = nil
+
 	property ButtonComponent CloseButton = "9a12a2c9-6d47-4a45-9343-85b43ab342f6"
 
 	property ButtonComponent BackButton = "99e8d00d-c0b3-40ef-aa6d-ab11d3eab89f"
@@ -79,10 +81,37 @@ script ExpeditionDispatchUILogic extends Logic
 
 	property string ManualSquadId = ""
 
+	property any MemberButtons = nil
+
+	property any RosterCharacters = nil
+
+	property any SelectedMemberIds = nil
+
+	property any SelectionTextEntity = nil
+
+	property any ConfirmMembersEntity = nil
+
 	@ExecSpace("ClientOnly")
 	method void OnBeginPlay()
 		self.ScreenRoot.Enable = false
 		self.Handlers = {}
+		self.MemberButtons = {}
+		self.RosterCharacters = {}
+		self.SelectedMemberIds = {}
+		self.MembersStep = _EntityService:GetEntityByPath("/ui/ExpeditionDispatchUI/ScreenRoot/Window/Content/MembersStep")
+		self.SelectionTextEntity = _EntityService:GetEntityByPath("/ui/ExpeditionDispatchUI/ScreenRoot/Window/Content/MembersStep/SelectionText")
+		self.ConfirmMembersEntity = _EntityService:GetEntityByPath("/ui/ExpeditionDispatchUI/ScreenRoot/Window/Content/MembersStep/ConfirmMembersButton")
+		self.Handlers.members = {}
+		for index = 1, 30 do
+			local path = "/ui/ExpeditionDispatchUI/ScreenRoot/Window/Content/MembersStep/MemberScroll/MemberButton" .. string.format("%02d", index)
+			local entity = _EntityService:GetEntityByPath(path)
+			if isvalid(entity) then
+				local memberIndex = index
+				self.MemberButtons[index] = entity
+				self.Handlers.members[index] = entity:ConnectEvent(ButtonClickEvent, function() self:ToggleMember(memberIndex) end)
+			end
+		end
+		log("DE-DISPATCH UI_READY rosterButtons=" .. tostring(#self.MemberButtons) .. " steps=4")
 		self.Handlers.close = self.CloseButton.Entity:ConnectEvent(ButtonClickEvent, self.Close)
 		self.Handlers.back = self.BackButton.Entity:ConnectEvent(ButtonClickEvent, self.Back)
 		self.Handlers.lower = self.LowerButton.Entity:ConnectEvent(ButtonClickEvent, function() self:SelectGrade("LOWER") end)
@@ -100,6 +129,9 @@ script ExpeditionDispatchUILogic extends Logic
 		self.Handlers.formation3 = self.Formation3Button.Entity:ConnectEvent(ButtonClickEvent, function() self:OpenFormation(3) end)
 		self.Handlers.manual = self.ManualButton.Entity:ConnectEvent(ButtonClickEvent, self.StartManual)
 		self.Handlers.auto = self.AutoButton.Entity:ConnectEvent(ButtonClickEvent, self.StartAuto)
+		if isvalid(self.ConfirmMembersEntity) then
+			self.Handlers.confirmMembers = self.ConfirmMembersEntity:ConnectEvent(ButtonClickEvent, self.ConfirmMembers)
+		end
 		self.PollTimerId = _TimerService:SetTimerRepeat(self.Poll, 0.1, 0)
 		if self.PollTimerId == 0 then log_error("DE-DUNGEON-UI POLL_TIMER_FAILED") end
 	end
@@ -117,6 +149,7 @@ script ExpeditionDispatchUILogic extends Logic
 		self.ScreenRoot.Enable = true
 		self.SelectedSquadId = ""
 		self.SelectedDungeon = nil
+		self.SelectedMemberIds = {}
 		self.SelectedGrade = ""
 		self.VisibleDungeons = nil
 		self.DungeonPage = 1
@@ -126,7 +159,7 @@ script ExpeditionDispatchUILogic extends Logic
 		self:SetStep("SQUADS")
 		local bridge = self:GetBridge()
 		if bridge ~= nil then bridge:RequestLoad("squad-overview-" .. _UtilLogic:NewGuid()) end
-		log("DE-DUNGEON-UI OPEN flow=SQUADS-DUNGEON-MODE maxSquads=3")
+		log("DE-DUNGEON-UI OPEN flow=SQUADS-DUNGEON-MEMBERS-MODE maxSquads=3")
 	end
 
 	@ExecSpace("ClientOnly")
@@ -149,10 +182,10 @@ script ExpeditionDispatchUILogic extends Logic
 		-- The server catalog exposes the two GDD themes that are absent from the legacy CSV.
 		-- Mirror those deterministic rows here so every playable dungeon is actually selectable.
 		local virtualGrades = {
-			{ prefix = "LOW", grade = "LOWER", order = 1, power = 90 },
-			{ prefix = "MID", grade = "INTERMEDIATE", order = 2, power = 180 },
-			{ prefix = "UP", grade = "UPPER", order = 3, power = 320 },
-			{ prefix = "TOP", grade = "HIGHEST", order = 4, power = 520 }
+			{ prefix = "LOW", grade = "LOWER", order = 1, power = 90, nodeCount = 13 },
+			{ prefix = "MID", grade = "INTERMEDIATE", order = 2, power = 180, nodeCount = 18 },
+			{ prefix = "UP", grade = "UPPER", order = 3, power = 320, nodeCount = 21 },
+			{ prefix = "TOP", grade = "HIGHEST", order = 4, power = 520, nodeCount = 21 }
 		}
 		for _, gradeRow in ipairs(virtualGrades) do
 			local base = self.CatalogByGrade[gradeRow.grade][1]
@@ -162,7 +195,7 @@ script ExpeditionDispatchUILogic extends Logic
 					grade = gradeRow.grade, themeId = theme.id,
 					dungeonName = theme.name .. " " .. tostring(gradeRow.order) .. "단계",
 					recommendedPower = base ~= nil and base.recommendedPower or gradeRow.power,
-					nodeCount = 21,
+					nodeCount = gradeRow.nodeCount,
 					durationMs = base ~= nil and base.durationMs or gradeRow.order * 7200000 + 7200000,
 					environmentSummary = theme.id == "RUINS" and "함정·퍼즐 난이도 +15%" or "이동 보급 +13, 속성 환경"
 				})
@@ -249,7 +282,7 @@ script ExpeditionDispatchUILogic extends Logic
 			local button = index == 1 and self.Squad1Button or index == 2 and self.Squad2Button or self.Squad3Button
 			local formation = index == 1 and self.Formation1Button or index == 2 and self.Formation2Button or self.Formation3Button
 			button.Entity.Enable = squad ~= nil
-			formation.Entity.Enable = squad ~= nil
+			formation.Entity.Enable = false
 			if squad ~= nil then
 				local status = "출격 안 함"
 				local lockReason = self:GetSquadJobLockReason(squad)
@@ -262,10 +295,9 @@ script ExpeditionDispatchUILogic extends Logic
 					status = "대원 다른 탐험 중 · 편성 변경 필요"
 				end
 				self:SetButtonText(button, tostring(index) .. "소대\n" .. status .. "\n" .. self:MemberSummary(squad))
-				self:SetButtonText(formation, "캐릭터 편성")
 			end
 		end
-		self.DetailText.Text = "소대를 누르면 진행 중인 탐험을 이어가거나 새 던전을 선택합니다.\n캐릭터 구성은 각 소대의 편성 버튼에서 변경할 수 있습니다."
+		self.DetailText.Text = "소대를 누른 뒤 던전을 고르면 보유 대원 전체에서 이번 출정의 3명을 선택합니다."
 		self.StatusText.Text = self.ManualOccupied and "수동 탐험 1개가 진행 중입니다. 다른 소대는 자동 탐험만 출격할 수 있습니다." or "소대 현황 갱신 완료"
 	end
 
@@ -287,12 +319,7 @@ script ExpeditionDispatchUILogic extends Logic
 				dungeonId = auto.dungeonId, dungeonName = auto.dungeonName }))
 			return
 		end
-		local lockReason = self:GetSquadJobLockReason(squad)
-		if lockReason ~= "" then
-			self.StatusText.Text = lockReason
-			log("DE-DUNGEON-UI SQUAD_JOB_LOCK_BLOCK squad=" .. tostring(squad.squadId) .. " step=SQUAD")
-			return
-		end
+		self.SelectedMemberIds = {}
 		self:SetStep("DUNGEON")
 	end
 
@@ -353,7 +380,130 @@ script ExpeditionDispatchUILogic extends Logic
 		local dungeon = self.VisibleDungeons ~= nil and self.VisibleDungeons[index] or nil
 		if dungeon == nil then return end
 		self.SelectedDungeon = dungeon
-		self:SetStep("MODE")
+		self.SelectedMemberIds = {}
+		self:SetStep("MEMBERS")
+	end
+
+	@ExecSpace("ClientOnly")
+	method table FindRosterCharacter(string characterId)
+		-- Resolves one roster character from the latest authoritative snapshot.
+		for _, character in ipairs(self.Snapshot ~= nil and self.Snapshot.characters or {}) do
+			if character.characterId == characterId then return character end
+		end
+		return nil
+	end
+
+	@ExecSpace("ClientOnly")
+	method string CharacterName(table character)
+		-- Uses generated names while keeping a readable fallback for legacy records.
+		if character == nil then return "알 수 없는 대원" end
+		if character.displayName ~= nil and character.displayName ~= "" then return character.displayName end
+		return character.characterId or "알 수 없는 대원"
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean ContainsMember(string characterId)
+		-- Tests whether a roster member is currently in the three-person pending selection.
+		for _, selectedId in ipairs(self.SelectedMemberIds or {}) do if selectedId == characterId then return true end end
+		return false
+	end
+
+	@ExecSpace("ClientOnly")
+	method string CharacterLockLabel(table character)
+		-- Mirrors server eligibility so disabled cards explain why they cannot be selected.
+		if character == nil or character.retired == true then return "은퇴" end
+		if character.injury ~= nil and character.injury.severity == "HEAVY" then return "중상" end
+		if character.runLockId ~= nil and character.runLockId ~= "" then return "탐험중" end
+		if character.pendingLevelUps ~= nil and (character.pendingLevelUps.count or 0) > 0 then return "성장 선택 대기" end
+		for key, job in pairs(self.Snapshot ~= nil and self.Snapshot.pendingJobs or {}) do
+			if key ~= "schemaVersion" and self:IsCharacterLockingJob(job) then
+				if job.snapshot ~= nil then
+					for _, memberId in ipairs(job.snapshot.memberIds or {}) do if memberId == character.characterId then return "탐험중" end end
+				elseif job.characterId == character.characterId then return "작업중" end
+			end
+		end
+		local lifecycle = self.Snapshot ~= nil and self.Snapshot.lifecycle or nil
+		for key, job in pairs(lifecycle ~= nil and lifecycle.jobs or {}) do
+			if key ~= "schemaVersion" and job.characterId == character.characterId
+				and (job.state == "RUNNING" or job.state == "READY") then return "작업중" end
+		end
+		return ""
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ToggleMember(integer index)
+		-- Adds or removes one eligible member from the pending three-person squad.
+		local character = self.RosterCharacters ~= nil and self.RosterCharacters[index] or nil
+		if character == nil then return end
+		local lock = self:CharacterLockLabel(character)
+		if lock ~= "" then self.StatusText.Text = self:CharacterName(character) .. " · " .. lock .. " 상태라 선택할 수 없습니다." return end
+		if self:ContainsMember(character.characterId) then
+			for selectedIndex, selectedId in ipairs(self.SelectedMemberIds) do
+				if selectedId == character.characterId then table.remove(self.SelectedMemberIds, selectedIndex) break end
+			end
+		elseif #self.SelectedMemberIds >= 3 then
+			self.StatusText.Text = "출정 대원은 정확히 3명까지 선택할 수 있습니다."
+			return
+		else table.insert(self.SelectedMemberIds, character.characterId) end
+		self:RenderMemberSelection()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RenderMemberSelection()
+		-- Renders the complete owned roster in one draggable list with explicit state marks.
+		self.RosterCharacters = {}
+		for _, character in ipairs(self.Snapshot ~= nil and self.Snapshot.characters or {}) do
+			if character.retired ~= true then table.insert(self.RosterCharacters, character) end
+		end
+		table.sort(self.RosterCharacters, function(a, b)
+			local left = self:CharacterName(a)
+			local right = self:CharacterName(b)
+			if left == right then return (a.characterId or "") < (b.characterId or "") end
+			return left < right
+		end)
+		for index = 1, 30 do
+			local entity = self.MemberButtons ~= nil and self.MemberButtons[index] or nil
+			local character = self.RosterCharacters[index]
+			if isvalid(entity) then
+				entity.Enable = character ~= nil
+				if character ~= nil then
+					local lock = self:CharacterLockLabel(character)
+					local selected = self:ContainsMember(character.characterId)
+					local state = selected and "선택됨 " .. tostring(#self.SelectedMemberIds) .. "/3"
+						or (lock ~= "" and lock or "출정 가능")
+					entity.TextGUIRendererComponent.Text = (selected and "● " or "") .. self:CharacterName(character)
+						.. "  Lv." .. tostring(character.level or 1) .. "  ·  " .. state
+					entity.ButtonComponent.Enable = lock == ""
+				end
+			end
+		end
+		local selectedNames = {}
+		for _, characterId in ipairs(self.SelectedMemberIds or {}) do
+			table.insert(selectedNames, self:CharacterName(self:FindRosterCharacter(characterId)))
+		end
+		if isvalid(self.SelectionTextEntity) then
+			self.SelectionTextEntity.TextGUIRendererComponent.Text = "선택 " .. tostring(#self.SelectedMemberIds) .. " / 3"
+				.. (#selectedNames > 0 and (" · " .. table.concat(selectedNames, ", ")) or "")
+		end
+		if isvalid(self.ConfirmMembersEntity) then self.ConfirmMembersEntity.ButtonComponent.Enable = #self.SelectedMemberIds == 3 end
+		self.DetailText.Text = "중상·탐험중·작업중 표시는 서버 상태와 동기화됩니다. 출정 가능한 대원 3명을 고르세요."
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ConfirmMembers()
+		-- Persists the exact three selected members before exposing manual or automatic mode.
+		if #self.SelectedMemberIds ~= 3 or self.SelectedSquadId == "" then
+			self.StatusText.Text = "출정 가능한 대원 3명을 선택하세요."
+			return
+		end
+		local squad = nil
+		for _, candidate in ipairs(self.Snapshot.squads or {}) do if candidate.squadId == self.SelectedSquadId then squad = candidate break end end
+		if squad == nil then self.StatusText.Text = "선택한 소대를 찾을 수 없습니다." return end
+		local bridge = self:GetBridge()
+		if bridge == nil then return end
+		self.StatusText.Text = "선택한 3명으로 소대를 확정하는 중..."
+		bridge:RequestSetSquad(self.SelectedSquadId, self.SelectedMemberIds[1], self.SelectedMemberIds[2],
+			self.SelectedMemberIds[3], squad.version or 1, "dispatch-set-squad-" .. _UtilLogic:NewGuid())
 	end
 
 	@ExecSpace("ClientOnly")
@@ -404,11 +554,15 @@ script ExpeditionDispatchUILogic extends Logic
 		self.CurrentStep = step
 		self.SquadStep.Enable = step == "SQUADS"
 		self.DungeonStep.Enable = step == "DUNGEON"
+		if isvalid(self.MembersStep) then self.MembersStep.Enable = step == "MEMBERS" end
 		self.ModeStep.Enable = step == "MODE"
 		self.BackButton.Entity.Enable = step ~= "SQUADS"
-		self.StepText.Text = step == "SQUADS" and "1 / 3  소대 현황" or step == "DUNGEON" and "2 / 3  던전 선택" or "3 / 3  탐험 방식"
+		self.DetailText.Entity.Enable = step ~= "MEMBERS"
+		self.StepText.Text = step == "SQUADS" and "1 / 4  소대 선택" or step == "DUNGEON" and "2 / 4  던전 선택"
+			or step == "MEMBERS" and "3 / 4  출정 대원 3명 선택" or "4 / 4  탐험 방식"
 		if step == "SQUADS" and self.Snapshot ~= nil then self:RenderSquadOverview() end
 		if step == "DUNGEON" then self.DetailText.Text = "등급과 테마 던전을 선택하세요. 같은 등급 버튼을 다시 누르면 다음 페이지가 열립니다." end
+		if step == "MEMBERS" then self:RenderMemberSelection() end
 		if step == "MODE" then
 			local blocked = self.ManualOccupied and self.ManualSquadId ~= self.SelectedSquadId
 			self.ManualButton.Entity.Enable = not blocked
@@ -420,7 +574,9 @@ script ExpeditionDispatchUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void Back()
-		if self.CurrentStep == "MODE" then self:SetStep("DUNGEON") else self:SetStep("SQUADS") end
+		if self.CurrentStep == "MODE" then self:SetStep("MEMBERS")
+		elseif self.CurrentStep == "MEMBERS" then self:SetStep("DUNGEON")
+		else self:SetStep("SQUADS") end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -429,10 +585,19 @@ script ExpeditionDispatchUILogic extends Logic
 		local bridge = self:GetBridge()
 		if bridge == nil or bridge.ResultSequence == self.SeenSequence then return end
 		self.SeenSequence = bridge.ResultSequence
-		if bridge.LastOperation ~= "Load" then return end
-		if not bridge.LastResultOk then self.StatusText.Text = "요청 실패: " .. bridge.LastResultCode return end
+		if bridge.LastOperation ~= "Load" and bridge.LastOperation ~= "SetSquad" then return end
+		if not bridge.LastResultOk then
+			self.StatusText.Text = bridge.LastOperation == "SetSquad"
+				and ("소대 확정 실패: " .. bridge.LastResultCode .. " · 상태를 다시 확인해 주세요.")
+				or ("요청 실패: " .. bridge.LastResultCode)
+			return
+		end
 		self.Snapshot = _HttpService:JSONDecode(bridge.LastPayloadJson)
-		self:SetStep("SQUADS")
+		if bridge.LastOperation == "SetSquad" then
+			self.StatusText.Text = "선택한 3명으로 소대가 확정되었습니다. 탐험 방식을 고르세요."
+			self:SetStep("MODE")
+			log("DE-DUNGEON-UI MEMBER_SELECTION_SAVED squad=" .. self.SelectedSquadId .. " count=3")
+		else self:SetStep("SQUADS") end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -470,6 +635,14 @@ script ExpeditionDispatchUILogic extends Logic
 		self.Formation3Button.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.formation3)
 		self.ManualButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.manual)
 		self.AutoButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.auto)
+		for index, entity in pairs(self.MemberButtons or {}) do
+			if isvalid(entity) and self.Handlers.members ~= nil and self.Handlers.members[index] ~= nil then
+				entity:DisconnectEvent(ButtonClickEvent, self.Handlers.members[index])
+			end
+		end
+		if isvalid(self.ConfirmMembersEntity) and self.Handlers.confirmMembers ~= nil then
+			self.ConfirmMembersEntity:DisconnectEvent(ButtonClickEvent, self.Handlers.confirmMembers)
+		end
 		self.Handlers = nil
 	end
 

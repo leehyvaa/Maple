@@ -5,14 +5,17 @@ script ContentValidatorLogic extends Logic
 
 	property table ExpectedCounts = {
 		M2SkillData = 56, M2EquipmentData = 52, M2MonsterFullData = 32,
-		M2EventData = 18, M2EventChoiceData = 22, M2AutoDirectiveData = 4,
+		M2MonsterEncounterPoolData = 14, M2DungeonMonsterPoolData = 128,
+		M2EventData = 18, M2EventChoiceData = 22, M2EventPoolData = 50,
+		M2TrapData = 4, M2TrapPoolData = 20, M2AutoDirectiveData = 4,
 		M2SkillVisualData = 56, M2MonsterVisualData = 32, M2AvatarVisualData = 3,
 		M2EquipmentVisualData = 52, M2ContentLocaleKeys = 180, M2BalanceTargetData = 17,
 		M2MonetizationPolicyData = 5, M2RuntimeRuleData = 24, M2GrowthPolicyData = 5,
 		M2LifecycleFacilityData = 10, M2LifecycleJobData = 7, M2LevelGrowthData = 10, M2StarterRosterData = 3,
 		M2GrowthGradeData = 4, M2PotentialGrowthData = 6, M2SettlementRewardData = 2,
 		M2InventoryBootstrapData = 7, M2CombatSkillData = 5, M2CombatEffectData = 20, M2CombatEncounterData = 4, M2CombatFormulaData = 37,
-		M2PresentationAssetData = 11, M2DungeonCatalogData = 12
+		M2PresentationAssetData = 11, M2DungeonCatalogData = 20,
+		M2DungeonNodeData = 21, M2DungeonEdgeData = 44, M2DungeonEncounterData = 9
 	}
 
 	@ExecSpace("ServerOnly")
@@ -137,6 +140,51 @@ script ContentValidatorLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method table ValidateCanonicalDungeonContent()
+		-- Confirms canonical references, central repository caches, and every graph variant.
+		if not _MasterDataRepositoryLogic:EnsureLoaded() or not _MasterDataRepositoryLogic.DungeonContentReady then
+			return { ok = false, code = "DUNGEON_MASTER_REPOSITORY_INVALID" }
+		end
+		local monsterIds = self:BuildIdSet("M2MonsterFullData", "monsterId")
+		local dungeonIds = self:BuildIdSet("M2DungeonCatalogData", "dungeonId")
+		local eventIds = self:BuildIdSet("M2EventData", "eventId")
+		local choiceIds = self:BuildIdSet("M2EventChoiceData", "choiceId")
+		local trapIds = self:BuildIdSet("M2TrapData", "trapId")
+		if monsterIds == nil or dungeonIds == nil or eventIds == nil or choiceIds == nil or trapIds == nil then
+			return { ok = false, code = "DUNGEON_CONTENT_ID_DUPLICATE" }
+		end
+		local dungeonPools = _DataService:GetTable("M2DungeonMonsterPoolData")
+		for row = 1, dungeonPools:GetRowCount() do
+			if dungeonIds[dungeonPools:GetCell(row, "dungeonId")] ~= true
+				or monsterIds[dungeonPools:GetCell(row, "monsterId")] ~= true then
+				return { ok = false, code = "DUNGEON_MONSTER_POOL_REF_INVALID" }
+			end
+		end
+		local encounterPools = _DataService:GetTable("M2MonsterEncounterPoolData")
+		for row = 1, encounterPools:GetRowCount() do
+			if monsterIds[encounterPools:GetCell(row, "monsterId")] ~= true then
+				return { ok = false, code = "MONSTER_ENCOUNTER_POOL_REF_INVALID" }
+			end
+		end
+		local choices = _DataService:GetTable("M2EventChoiceData")
+		for row = 1, choices:GetRowCount() do
+			if eventIds[choices:GetCell(row, "eventId")] ~= true then return { ok = false, code = "EVENT_CHOICE_REF_INVALID" } end
+		end
+		local eventPools = _DataService:GetTable("M2EventPoolData")
+		for row = 1, eventPools:GetRowCount() do
+			if eventIds[eventPools:GetCell(row, "eventId")] ~= true then return { ok = false, code = "EVENT_POOL_REF_INVALID" } end
+		end
+		local trapPools = _DataService:GetTable("M2TrapPoolData")
+		for row = 1, trapPools:GetRowCount() do
+			if trapIds[trapPools:GetCell(row, "trapId")] ~= true then return { ok = false, code = "TRAP_POOL_REF_INVALID" } end
+		end
+		local catalogResult = _DungeonCatalogLogic:LoadAndValidate()
+		if not catalogResult.ok then return { ok = false, code = catalogResult.code } end
+		_DungeonCatalogLogic.IsReady = true
+		return { ok = true, dungeons = catalogResult.dungeonCount, graphs = 3 }
+	end
+
+	@ExecSpace("ServerOnly")
 	method table ValidateAll()
 		-- Validates content counts, references, and the centralized operational master repository.
 		local total = 0
@@ -147,7 +195,6 @@ script ContentValidatorLogic extends Logic
 			if count ~= expected then return { ok = false, code = "COUNT_MISMATCH", dataSetName = dataSetName, expected = expected, actual = count } end
 			total += count
 		end
-		local events = _DataService:GetTable("M2EventData")
 		local choices = _DataService:GetTable("M2EventChoiceData")
 		local eventIds = self:BuildIdSet("M2EventData", "eventId")
 		for row = 1, choices:GetRowCount() do if eventIds[choices:GetCell(row, "eventId")] ~= true then return { ok = false, code = "EVENT_REF_INVALID" } end end
@@ -160,7 +207,10 @@ script ContentValidatorLogic extends Logic
 		local monetization = self:ValidateMonetizationPolicy()
 		if not monetization.ok then return monetization end
 		if not _MasterDataRepositoryLogic:EnsureLoaded() then return { ok = false, code = "MASTER_REPOSITORY_INVALID" } end
-		return { ok = true, code = "OK", total = total, localeKeys = locale.count, visual = visual, balanceTargets = balance.count, monetization = monetization.count }
+		local dungeonContent = self:ValidateCanonicalDungeonContent()
+		if not dungeonContent.ok then return dungeonContent end
+		return { ok = true, code = "OK", total = total, localeKeys = locale.count, visual = visual,
+			balanceTargets = balance.count, monetization = monetization.count, dungeons = dungeonContent.dungeons }
 	end
 
 	@ExecSpace("ServerOnly")

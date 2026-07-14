@@ -4,7 +4,7 @@
 > 대상 프로젝트: DungeonExplorers
 > 기준 맵: map/map01.map
 > 최종 갱신: 2026-07-12
-> 현재 제품 기준: 12개 던전 선택 → 대원 3명 → 수동/자동 탐험. 수동 Run은 던전 규모별 13·18·21노드 그래프를 사용하고 자동 완료는 동일 규칙의 결정 trace를 Client에서 요약 재생한다. 이전 3노드 경로는 권위 플레이 경로가 아닌 회귀 fixture로만 보존한다.
+> 현재 제품 기준: 20개 던전(4등급×5테마) 선택 → 대원 3명 → 수동/자동 탐험. 수동 Run은 던전 규모별 13·18·21노드 그래프를 사용하고 자동 완료는 동일 규칙의 결정 trace를 Client에서 요약 재생한다. 이전 3노드 요청은 별도 판정이 아니라 실제 `MOVE_PARTY` 검증 경로로 위임한다.
 
 ## 0. 문서 목적과 최종 결정
 
@@ -492,8 +492,8 @@ Room/WorldInstance event는 durable event bus가 아니다. Entity reference 대
 
 ~~~text
 UserEnter
-  → PlayerComponent.UserId로 UserDataStorage 획득
-  → PlayerComponent.ProfileCode는 ownerProfileCode/runId 소유권 검증에 별도 사용
+  → PlayerComponent.ProfileCode로 UserDataStorage 획득
+  → UserId는 접속 sender 검증과 이전 UserId 컨테이너의 1회 마이그레이션에만 사용
   → 필요한 key를 한 번에 BatchGetAndWait
   → pages 끝까지 읽기
   → schema migration
@@ -605,7 +605,7 @@ login/query/claim
 
 ### 11.1 계정·재화
 
-- PlayerCoreData, PlayerResourceData, RewardChargeData를 Player Entity의 서버 Component가 소유한다.
+- PlayerCoreData와 PlayerResourceData를 Player Entity의 서버 Component가 소유한다. 보상 충전·재화·캐시샵/아이템샵 편의권·월정액·시즌 상태는 현재 `Resources` stable key 안의 bounded 하위 구조다.
 - 재화 증감은 ServerOnly다.
 - 음수 잔액을 허용하지 않는다.
 - 충전 회복은 UTC deadline으로 계산한다.
@@ -651,13 +651,21 @@ CharacterData가 권위 상태다. 전투 진입 시 CombatantSnapshotData로 �
 - 교관은 은퇴 캐릭터의 허용 스킬 하나를 상속한다.
 - claim에서만 캐릭터 생성·부상 회복·승급 효과를 적용한다.
 
+### 11.6 캐시샵·아이템샵
+
+- 상품 ID, 탭, 가격, 통화, 지급 종류와 수량은 ServerOnly 카탈로그가 소유한다. Client는 `productId`와 action ID만 보낸다.
+- 캐시샵은 `premium_cash`, 아이템샵은 `expedition_token`을 사용하며 스카우트권·스카우트 즉시완료권·경상/중상 회복제·탐험/승급 가속권·전승 보조제·외형/장식 토큰을 제공한다.
+- 월정액, 시즌 프리미엄, 대원 정원 확장도 같은 카탈로그에서 보유 여부와 상한을 서버가 검사한다.
+- 내부 Maker 구매는 기능 검증용이며 게시 월드에서는 플랫폼 영수증을 검증한 ServerOnly `ApplyTrustedEntitlement` 경계만 캐시 entitlement를 지급한다.
+- 구매는 Resources와 필요한 Characters payload를 먼저 snapshot하고, 저장 ACK 실패 시 전부 복구해 `SAVE_FAILED`를 반환한다. operation ID는 정확한 상품 ID fingerprint에 묶는다.
+
 ## 12. 던전 Run
 
 ### 12.1 snapshot
 
 RunSnapshotData:
 
-- schemaVersion, simRuleVersion, balanceVersion
+- schemaVersion, runRulesVersion, balanceVersion, contentVersion
 - runId, owner 내부 ID, mode
 - 필요한 map/node/edge 정적 수치 복사본
 - 던전 규모에 따라 플레이어 소대를 포함한 총 4·6·8개 소대
@@ -1271,7 +1279,7 @@ stop
 - 던전 규모에 따라 총 4/6/8개 경쟁 소대가 서로 다른 외곽에서 출발하고 중앙 보스 포탈을 목표로 이동
 - 노드 그래프, 캐릭터 이동 연출, 발견 노드 종류 기억, 몬스터 다중 조우, 자원·유적·이벤트 연출과 상황별 미니게임
 - 20Hz 서버 권위 전투 결과를 클라이언트 월드 캐릭터로 재생하며 전투 UI는 속도와 지도 복귀만 제공
-- 성장·장비·직업·시설·자동 AI·이적시장·우편함·연맹·챔피언십·시즌 혜택 도메인
+- 성장·장비·직업·시설·자동 AI·이적시장·우편함·연맹·챔피언십·시즌 혜택·캐시샵/아이템샵 도메인
 - login BatchGet, dirty/generation 저장, 퇴장 동기 저장, idempotency, stale version 거절, 이전 UserId 저장 마이그레이션
 
 모든 기능 변경의 종료 조건은 Stop → Refresh → build log → Play → runtime log → 실제 화면 상호작용 → Stop이다.
@@ -1318,10 +1326,16 @@ stop
 | RequestLoad | load gate를 통과한 서버 cache 반환, 반복 DataStorage read 금지 |
 | RequestSetSquad | 일반 소대 3개 중 대상 소대·대원 lock·expectedSquadVersion 검증 |
 | RequestStartRun | 13·18·21노드 snapshot, server runId, 규모별 경쟁 roster 생성 |
-| RequestChooseNode | ProfileCode + runId 소유권·expectedVersion 검증 후 headless 진행 |
+| RequestChooseNode | 이전 Client 호환용으로만 받고 실제 canonical `MOVE_PARTY` command 검증 경로에 위임 |
+| RequestManualCommand | ProfileCode + runId 소유권·expectedVersion·command/argument 길이·rate limit 검증 후 수동 행동 진행. 첫 행동 전 `CANCEL_RUN`은 충전·잠금·ActiveRun을 원자 복구 |
 | RequestStartAutoRun | 대상 소대 lock·던전·지침 검증 후 소대별 자동 Run 저장 |
 | RequestCancelAutoRun | 시뮬레이션 전 상태에서 보상·완료 기록 없이 출전 전 상태로 복구 |
 | RequestClaimResult | FINISHED_UNCLAIMED 상태에서 전체 정산을 idempotent 적용 |
+| RequestGetShop | 서버 상품 카탈로그와 공개 가능한 잔액·보유 편의권 반환 |
+| RequestPurchaseShopProduct | 서버 가격·통화·지급량으로만 구매하고 저장 ACK 뒤 결과 반환 |
+| RequestClaimFirstEscapeReward | 계정당 1회 pending offer의 허용 스킬석 세 후보 중 하나를 원자 지급 |
+| RequestDismantleEquipment | 미장착·미잠금·비귀속 장비의 레벨별 서버 분해식 적용 |
+| RequestAcceleratePromotionJob | 진행 중 승급 Job을 승급 가속권 1개당 6시간 단축 |
 
 모든 mutation은 clientActionId를, Run mutation은 expectedVersion을 포함한다. 응답은 요청한 Player에만 전달하며 code, messageKey, payloadJson, currentVersion을 포함한다. 스카우트·성장·장비·시장·우편·연맹·시즌 RPC도 같은 Bridge와 검증 순서를 사용한다.
 

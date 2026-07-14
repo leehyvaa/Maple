@@ -104,8 +104,9 @@ button("ScreenRoot/Window/EquipmentTab/ItemPanel/ArmorItemButton", "초심자의
 button("ScreenRoot/Window/EquipmentTab/ItemPanel/AccessoryItemButton", "초심자의 부적\n감각 · 행운", { anchor: "middle-center", pivot: [0.5, 0.5], pos: [180, -20], rect_size: [160, 160], font_size: 26 });
 text("ScreenRoot/Window/EquipmentTab/ItemInfoText", "아이템 정보", { pos: [295, -128], rect_size: [700, 70], size: 24, color: "#5B432D", alignment: 3, bestfit: true, min_size: 22, max_size: 24, overflow: 2 });
 text("ScreenRoot/Window/EquipmentTab/DamageReductionText", "피해 감소 계산", { pos: [-410, -105], rect_size: [500, 112], size: 24, color: "#55351B", alignment: 3, bestfit: true, min_size: 21, max_size: 24, overflow: 2 });
-button("ScreenRoot/Window/EquipmentTab/EquipButton", "장착", { anchor: "bottom-center", pos: [270, 18], rect_size: [270, 92], image_ruid: R.ok, font_size: 27 });
-button("ScreenRoot/Window/EquipmentTab/UnequipButton", "선택 슬롯 해제", { anchor: "bottom-center", pos: [-70, 18], rect_size: [310, 92], font_size: 27 });
+button("ScreenRoot/Window/EquipmentTab/EquipButton", "장착", { anchor: "bottom-center", pos: [390, 18], rect_size: [280, 92], image_ruid: R.ok, font_size: 27 });
+button("ScreenRoot/Window/EquipmentTab/UnequipButton", "선택 슬롯 해제", { anchor: "bottom-center", pos: [0, 18], rect_size: [310, 92], font_size: 27 });
+button("ScreenRoot/Window/EquipmentTab/DismantleButton", "선택 장비 분해", { anchor: "bottom-center", pos: [-390, 18], rect_size: [310, 92], font_size: 27 });
 
 b.empty("ScreenRoot/Window/GrowthTab", { pos: [0, -90], rect_size: [1460, 560], enable: false });
 b.sprite("ScreenRoot/Window/GrowthTab/Content", { anchor: "stretch", image_ruid: R.paper, color: "#FFF7DD" });
@@ -216,6 +217,7 @@ b.write(OUTPUT, {
     ArmorItemButton: "ScreenRoot/Window/EquipmentTab/ItemPanel/ArmorItemButton",
     AccessoryItemButton: "ScreenRoot/Window/EquipmentTab/ItemPanel/AccessoryItemButton",
     EquipButton: "ScreenRoot/Window/EquipmentTab/EquipButton", UnequipButton: "ScreenRoot/Window/EquipmentTab/UnequipButton",
+    DismantleButton: "ScreenRoot/Window/EquipmentTab/DismantleButton",
     GrowthPolicyButton: "ScreenRoot/Window/GrowthTab/GrowthPolicyButton", CustomSaveButton: "ScreenRoot/Window/GrowthTab/CustomSaveButton",
     InheritanceBoosterButton: "ScreenRoot/Window/GrowthTab/InheritanceBoosterButton",
     StrPolicyButton: "ScreenRoot/Window/GrowthTab/PolicyPanel/StrPolicyButton",

@@ -216,6 +216,7 @@ script PlayerDBManagerComponent extends Component
 		        -- Builds first-login state from the starter roster and character masters.
 		        local charactersTable = _DataService:GetTable(_FoundationCatalogLogic.CharacterDataSetName)
 		        local characters = {}
+		        local characterMap = {}
 		        if not _MasterDataRepositoryLogic:EnsureLoaded() then return {} end
 		        local highPotentialIndex = self:ResolveStarterHighPotentialIndex(ownerProfileCode)
 		        local memberIds = {}
@@ -234,9 +235,15 @@ script PlayerDBManagerComponent extends Component
 		                sense = tonumber(charactersTable:GetCell(row, "sense")),
 		                luck = tonumber(charactersTable:GetCell(row, "luck"))
 		            }
-		            table.insert(characters, {
+		            local generationSeed = _CharacterMetaLogic:StableHash((ownerProfileCode or "")
+		                .. ":starter:" .. (starter.characterId or tostring(starterIndex)))
+		            local generatedCharacter = {
 		                characterId = starter.characterId,
 		                templateId = charactersTable:GetCell(row, "templateId"),
+		                displayName = _CharacterGenerationCatalogLogic:GetUniqueName(characterMap, generationSeed),
+		                nameSource = "GENERATED",
+		                identityVersion = 2,
+		                appearance = _CharacterGenerationCatalogLogic:BuildAppearance(generationSeed, nil, nil, nil),
 		                level = 1,
 		                ability = tonumber(charactersTable:GetCell(row, "ability")),
 		                -- Every account receives one potential-75 starter and two potential-70
@@ -248,7 +255,9 @@ script PlayerDBManagerComponent extends Component
 		                skillSlots = { slot1 = "", slot2 = "", slot3 = "", slot4 = "", slot5 = "" },
 		                personalityTag = self:ResolveStarterPersonality(ownerProfileCode, starterIndex),
 		                roleTag = self:ResolveStarterRoleTag(starter.templateId)
-		            })
+		            }
+		            table.insert(characters, generatedCharacter)
+		            characterMap[generatedCharacter.characterId] = generatedCharacter
 		            if starter.isActive then table.insert(memberIds, starter.characterId) end
 		            if squadId == "" then squadId = starter.squadId end
 		        end

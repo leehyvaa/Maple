@@ -422,32 +422,38 @@ panel("ScreenRoot/Window/ContentRoot/HOME/Dock", {
   image_ruid: R.menu,
 });
 button("ScreenRoot/Window/ContentRoot/HOME/ManagementButton", "정비하기", {
-  pos: [-640, -270],
-  rect_size: [300, 108],
+  pos: [-650, -270],
+  rect_size: [245, 108],
   font_size: 27,
   image_ruid: R.ok,
 });
 button("ScreenRoot/Window/ContentRoot/HOME/ManualButton", "탐험하기", {
-  pos: [-320, -270],
-  rect_size: [300, 108],
+  pos: [-390, -270],
+  rect_size: [245, 108],
   font_size: 27,
   image_ruid: R.ok,
 });
 button("ScreenRoot/Window/ContentRoot/HOME/TransferMarketButton", "이적시장", {
-  pos: [0, -270],
-  rect_size: [300, 108],
+  pos: [-130, -270],
+  rect_size: [245, 108],
+  font_size: 27,
+  image_ruid: R.ok,
+});
+button("ScreenRoot/Window/ContentRoot/HOME/ShopButton", "상점", {
+  pos: [130, -270],
+  rect_size: [245, 108],
   font_size: 27,
   image_ruid: R.ok,
 });
 button("ScreenRoot/Window/ContentRoot/HOME/MailboxButton", "우편함", {
-  pos: [320, -270],
-  rect_size: [300, 108],
+  pos: [390, -270],
+  rect_size: [245, 108],
   font_size: 27,
   image_ruid: R.ok,
 });
 button("ScreenRoot/Window/ContentRoot/HOME/ConvenienceButton", "시즌패스", {
-  pos: [640, -270],
-  rect_size: [300, 108],
+  pos: [650, -270],
+  rect_size: [245, 108],
   font_size: 25,
   image_ruid: R.ok,
 });
@@ -643,6 +649,7 @@ b.write("ui/HeadquartersUI.ui", {
       ManagementButton: "ScreenRoot/Window/ContentRoot/HOME/ManagementButton",
       ManualButton: "ScreenRoot/Window/ContentRoot/HOME/ManualButton",
       TransferMarketButton: "ScreenRoot/Window/ContentRoot/HOME/TransferMarketButton",
+      ShopButton: "ScreenRoot/Window/ContentRoot/HOME/ShopButton",
       MailboxButton: "ScreenRoot/Window/ContentRoot/HOME/MailboxButton",
       ConvenienceButton: "ScreenRoot/Window/ContentRoot/HOME/ConvenienceButton",
       AllianceButton: "ScreenRoot/Window/ContentRoot/HOME/AllianceButton",

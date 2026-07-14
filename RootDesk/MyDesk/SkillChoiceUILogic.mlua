@@ -111,6 +111,22 @@ script SkillChoiceUILogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method void OpenFirstEscape(table payload)
+		self.Mode = "FIRST_ESCAPE"
+		self.CharacterId = ""
+		self.OfferId = payload.offerId or ""
+		self.GeneralSkillIds = payload.choices or { "skill_minor_heal", "skill_guard", "skill_precise_shot" }
+		self.GeneralSkillId = self.GeneralSkillIds[1] or ""
+		self.InheritedSkillId = self.GeneralSkillIds[2] or ""
+		self.SelectedSkillId = self.GeneralSkillId
+		self.CharacterSkillSlots = {}
+		self.UnlockedSlotCount = 1
+		self.ScreenRoot.Enable = true
+		self:Render()
+		log("DE-UI FIRST_ESCAPE_CHOICE_OPEN offer=" .. self.OfferId)
+	end
+
+	@ExecSpace("ClientOnly")
 	method integer SlotSkillIndex(string skillId)
 		if skillId == nil or string.sub(skillId, 1, 8) ~= "SK_SLOT_" then return 0 end
 		return tonumber(string.sub(skillId, 9)) or 0
@@ -177,6 +193,7 @@ script SkillChoiceUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void OnGeneral()
+		if self.Mode == "FIRST_ESCAPE" then self:SelectCandidate(self.GeneralSkillIds[1] or "") return end
 		if self.Mode ~= "SKILL" then self:CycleRetirement(-1) return end
 		if self.GeneralSkillIds == nil or #self.GeneralSkillIds == 0 then return end
 		if self.SelectedSkillId == self.GeneralSkillId and #self.GeneralSkillIds > 1 then
@@ -189,7 +206,8 @@ script SkillChoiceUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void OnInherited()
-		if self.Mode == "SKILL" then self:SelectCandidate(self.InheritedSkillId) else self:CycleRetirement(1) end
+		if self.Mode == "FIRST_ESCAPE" then self:SelectCandidate(self.GeneralSkillIds[2] or "")
+		elseif self.Mode == "SKILL" then self:SelectCandidate(self.InheritedSkillId) else self:CycleRetirement(1) end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -209,6 +227,7 @@ script SkillChoiceUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void OnReject()
+		if self.Mode == "FIRST_ESCAPE" then self:SelectCandidate(self.GeneralSkillIds[3] or "") return end
 		if self.Mode == "RETIREMENT" then self:CycleRetirementReward() return end
 		if self.Mode ~= "SKILL" or self.SelectedSkillId == "" then return end
 		if not self:AreUnlockedSlotsFull() then self.StatusText.Text = "빈 스킬 슬롯이 있어 새 스킬을 거부할 수 없습니다." return end
@@ -261,6 +280,19 @@ script SkillChoiceUILogic extends Logic
 			self.RejectButton.Entity.TextGUIRendererComponent.Text = self:AreUnlockedSlotsFull() and "새 스킬 거부 · 파편화" or "빈 슬롯이 있으면 거부 불가"
 			for i, button in ipairs(slots) do button.Entity.Enable = i <= self.UnlockedSlotCount button.Entity.TextGUIRendererComponent.Text = i <= self.UnlockedSlotCount and ("슬롯 " .. tostring(i) .. " 교체") or ("슬롯 " .. tostring(i) .. " 잠김") end
 			self.SelectedText.Text = self.SelectedSkillId ~= "" and ("선택: " .. self:DisplaySkillName(self.SelectedSkillId)) or "후보를 선택하세요."
+		elseif self.Mode == "FIRST_ESCAPE" then
+			self.TitleText.Text = "첫 정상 탈출 보상"
+			self.GuideText.Text = "계정당 한 번 받을 수 있는 하급 스킬석입니다. 세 후보 중 하나를 고른 뒤 아래 수령 버튼을 누르세요."
+			self.GeneralButton.Entity.Enable = true
+			self.InheritedButton.Entity.Enable = true
+			self.RejectButton.Entity.Enable = true
+			self.GeneralButton.Entity.TextGUIRendererComponent.Text = self:DisplaySkillName(self.GeneralSkillIds[1] or "")
+			self.InheritedButton.Entity.TextGUIRendererComponent.Text = self:DisplaySkillName(self.GeneralSkillIds[2] or "")
+			self.RejectButton.Entity.TextGUIRendererComponent.Text = self:DisplaySkillName(self.GeneralSkillIds[3] or "")
+			slots[1].Entity.Enable = self.SelectedSkillId ~= ""
+			slots[1].Entity.TextGUIRendererComponent.Text = "선택한 스킬석 받기"
+			for i = 2, 5 do slots[i].Entity.Enable = false end
+			self.SelectedText.Text = "선택: " .. self:DisplaySkillName(self.SelectedSkillId)
 		else
 			self.TitleText.Text = "은퇴 · 결과 선택"
 			self.GuideText.Text = "교관 전환은 전승 원본 스킬이 필요합니다. 시설 기여·재화·기록 보상은 스킬 없이 확정할 수 있습니다.\n가운데 결과 버튼을 눌러 원하는 은퇴 결과를 변경하세요."
@@ -286,7 +318,12 @@ script SkillChoiceUILogic extends Logic
 		end
 		local bridge = self:GetBridge()
 		if bridge == nil then return end
-		if self.Mode == "RETIREMENT" then
+		if self.Mode == "FIRST_ESCAPE" then
+			if slot ~= "slot1" then return end
+			self.StatusText.Text = "첫 탈출 보상을 저장하는 중..."
+			bridge:RequestClaimFirstEscapeReward(self.OfferId, self.SelectedSkillId,
+				"first-escape-claim-" .. _UtilLogic:NewGuid())
+		elseif self.Mode == "RETIREMENT" then
 			if slot ~= "slot1" then return end
 			self.StatusText.Text = "서버에서 은퇴 조건을 검증하는 중..."
 			bridge:RequestStartRetirementWithReward(self.CharacterId, self.SelectedSkillId,
@@ -304,7 +341,8 @@ script SkillChoiceUILogic extends Logic
 		if bridge == nil or bridge.ResultSequence == self.SeenSequence then return end
 		self.SeenSequence = bridge.ResultSequence
 		local operation = bridge.LastOperation
-		if operation ~= "ResolveSkillChoice" and operation ~= "RejectSkillChoice" and operation ~= "StartRetirement" then return end
+		if operation ~= "ResolveSkillChoice" and operation ~= "RejectSkillChoice"
+			and operation ~= "StartRetirement" and operation ~= "ClaimFirstEscapeReward" then return end
 		if not bridge.LastResultOk then self.StatusText.Text = "요청 실패: " .. bridge.LastResultCode return end
 		self.ScreenRoot.Enable = false
 		_UIScreenStateLogic:Navigate("RETURN_SKILL_PARENT", self.Mode)

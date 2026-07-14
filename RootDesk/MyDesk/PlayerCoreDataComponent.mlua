@@ -14,10 +14,20 @@ script PlayerCoreDataComponent extends Component
 		local data = self.PayloadJson ~= "" and _HttpService:JSONDecode(self.PayloadJson) or nil
 		if data == nil then return "" end
 		if data.publicOwnerId == nil or data.publicOwnerId == "" then
+			local payloadBefore = self.PayloadJson
 			data.publicOwnerId = _UtilLogic:NewGuid()
 			self.PayloadJson = _HttpService:JSONEncode(data)
 			local db = self.Entity:GetComponent("script.PlayerDBManagerComponent")
-			if db ~= nil then db:MarkDomainDirty(_FoundationCatalogLogic.PlayerCoreKey) end
+			if db == nil then
+				self.PayloadJson = payloadBefore
+				return ""
+			end
+			db:MarkDomainDirty(_FoundationCatalogLogic.PlayerCoreKey)
+			if not db:SaveDirtyAndWait("PUBLIC_OWNER_ID_CREATE") then
+				self.PayloadJson = payloadBefore
+				log_error("DE-PUBLIC OWNER_ID_SAVE_FAILED")
+				return ""
+			end
 			log("DE-PUBLIC OWNER_ID_CREATED")
 		end
 		return data.publicOwnerId

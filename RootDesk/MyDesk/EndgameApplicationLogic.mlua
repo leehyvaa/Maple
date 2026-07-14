@@ -9,7 +9,7 @@ script EndgameApplicationLogic extends Logic
 			retryable = result.retryable == true, durable = result.durable == true,
 			reward = result.reward, score = result.score, scoreBreakdown = result.scoreBreakdown,
 			itemId = result.itemId, newlyUnlocked = result.newlyUnlocked == true,
-			personalSaveOk = result.personalSaveOk
+			deliveryStatus = result.deliveryStatus, personalSaveOk = result.personalSaveOk
 		}
 		if result.alliance ~= nil then safe.alliance = _AllianceLogic:BuildClientDto(result.alliance, viewerProfileCode) end
 		if result.dispatch ~= nil then safe.dispatch = _AllianceLogic:BuildWarDto(result.dispatch, viewerProfileCode) end
@@ -41,11 +41,130 @@ script EndgameApplicationLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table DonateAlliance(Entity owner, string allianceId, integer amount, string clientActionId)
-		-- Applies a bounded alliance donation through the application service.
+		-- Debits and saves the real user wallet before the shared treasury can increase.
+		if amount < 1 or amount > 100000 then return { ok = false, code = "DONATION_AMOUNT_INVALID" } end
 		local profileCode = owner.PlayerComponent.ProfileCode
-		local result = _SharedEndgameStorageLogic:DonateAlliance(allianceId, profileCode,
-			math.max(1, math.min(amount, 100000)), clientActionId)
+		local current = _SharedEndgameStorageLogic:GetAlliance(allianceId)
+		if not current.ok then return self:ToAllianceClientResult(current, profileCode) end
+		if current.alliance.members[profileCode] == nil then return { ok = false, code = "MEMBER_NOT_FOUND" } end
+		local resources = owner:GetComponent("script.PlayerResourceComponent")
+		local manager = owner:GetComponent("script.PlayerDBManagerComponent")
+		if resources == nil or manager == nil then return { ok = false, code = "ALLIANCE_RESOURCE_DOMAIN_MISSING", retryable = true } end
+		local financialOperationId = "alliance-donate:" .. clientActionId
+		local fingerprint = "DONATE|" .. allianceId .. "|" .. profileCode .. "|" .. tostring(amount)
+		local payloadBeforeDebit = resources.PayloadJson
+		local debit = resources:BeginWalletDebit(financialOperationId, fingerprint, { expedition_token = amount })
+		if not debit.ok then return { ok = false, code = debit.code, retryable = false } end
+		if debit.status == "COMPENSATED" then return { ok = false, code = "DONATION_COMPENSATED", retryable = false } end
+		if debit.mutated then
+			manager:MarkDomainDirty(_FoundationCatalogLogic.ResourcesKey)
+			if not manager:SaveAllAndWait("ALLIANCE_DONATION_DEBIT") then
+				resources.PayloadJson = payloadBeforeDebit
+				manager:MarkDomainDirty(_FoundationCatalogLogic.ResourcesKey)
+				return { ok = false, code = "DONATION_DEBIT_SAVE_FAILED", retryable = true, personalSaveOk = false }
+			end
+		end
+		local rawResult = _SharedEndgameStorageLogic:DonateAlliance(allianceId, profileCode, amount, clientActionId)
+		if not rawResult.ok then
+			local compensation = resources:CompensateWalletDebit(financialOperationId, fingerprint, { expedition_token = amount })
+			local compensationSaved = compensation.ok
+			if compensation.ok and compensation.mutated then
+				manager:MarkDomainDirty(_FoundationCatalogLogic.ResourcesKey)
+				compensationSaved = manager:SaveAllAndWait("ALLIANCE_DONATION_COMPENSATE")
+			end
+			local safeFailure = self:ToAllianceClientResult(rawResult, profileCode)
+			safeFailure.personalSaveOk = compensationSaved
+			if not compensationSaved then safeFailure.code = "DONATION_COMPENSATION_SAVE_FAILED" safeFailure.retryable = true end
+			return safeFailure
+		end
+		local commit = resources:CommitWalletDebit(financialOperationId, fingerprint)
+		if not commit.ok then return { ok = false, code = commit.code, retryable = true, personalSaveOk = false } end
+		local commitSaved = true
+		if commit.mutated then
+			manager:MarkDomainDirty(_FoundationCatalogLogic.ResourcesKey)
+			commitSaved = manager:SaveAllAndWait("ALLIANCE_DONATION_COMMIT")
+		end
+		local safe = self:ToAllianceClientResult(rawResult, profileCode)
+		safe.personalSaveOk = commitSaved
+		if not commitSaved then safe.ok = false safe.code = "DONATION_COMMIT_SAVE_FAILED" safe.retryable = true end
+		log("DE-ALLIANCE DONATION amount=" .. tostring(amount) .. " duplicate=" .. tostring(rawResult.duplicate == true)
+			.. " walletSaved=" .. tostring(commitSaved))
+		return safe
+	end
+
+	@ExecSpace("ServerOnly")
+	method table AttendAlliance(Entity owner, string allianceId, string clientActionId)
+		-- Server storage recomputes the UTC day; this value is only logged and never sourced from the client.
+		local profileCode = owner.PlayerComponent.ProfileCode
+		local serverDayId = "D" .. tostring(math.floor(DateTime.UtcNow.Elapsed / 86400000))
+		local result = _SharedEndgameStorageLogic:MutateAlliance(allianceId, profileCode, "ATTEND", "", 0, clientActionId)
+		log("DE-ALLIANCE ATTEND day=" .. serverDayId .. " ok=" .. tostring(result.ok == true)
+			.. " duplicate=" .. tostring(result.duplicate == true))
 		return self:ToAllianceClientResult(result, profileCode)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table CompleteAllianceMission(Entity owner, string allianceId, string missionId, string clientActionId)
+		-- The shared layer resolves the allow-list, UTC week, and fixed score; no client score is accepted here.
+		local profileCode = owner.PlayerComponent.ProfileCode
+		local result = _SharedEndgameStorageLogic:MutateAlliance(allianceId, profileCode, "MISSION", missionId, 0, clientActionId)
+		log("DE-ALLIANCE MISSION requested=" .. tostring(missionId) .. " ok=" .. tostring(result.ok == true)
+			.. " score=" .. tostring(result.score or 0) .. " duplicate=" .. tostring(result.duplicate == true))
+		return self:ToAllianceClientResult(result, profileCode)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table FailAllianceShopReservation(string profileCode, string allianceId, string itemId, string clientActionId, string failureCode)
+		-- Refunds contribution for an in-request Resources failure while retaining the cancelled operation fingerprint.
+		local cancellation = _SharedEndgameStorageLogic:MutateAlliance(allianceId, profileCode,
+			"SHOP_CANCEL", itemId, 0, clientActionId)
+		local safe = self:ToAllianceClientResult(cancellation, profileCode)
+		safe.ok = false
+		safe.code = cancellation.ok and failureCode or "ALLIANCE_SHOP_CANCEL_FAILED"
+		safe.retryable = not cancellation.ok
+		safe.personalSaveOk = false
+		return safe
+	end
+
+	@ExecSpace("ServerOnly")
+	method table PurchaseAllianceShop(Entity owner, string allianceId, string itemId, string clientActionId)
+		-- Reserves the server-catalogued claim, saves its real wallet grant, then acknowledges delivery.
+		local profileCode = owner.PlayerComponent.ProfileCode
+		local reservation = _SharedEndgameStorageLogic:MutateAlliance(allianceId, profileCode, "SHOP", itemId, 0, clientActionId)
+		if not reservation.ok then return self:ToAllianceClientResult(reservation, profileCode) end
+		if reservation.grant == nil or reservation.shopFingerprint == nil or reservation.shopFingerprint == "" then
+			return self:FailAllianceShopReservation(profileCode, allianceId, itemId, clientActionId, "ALLIANCE_SHOP_GRANT_INVALID")
+		end
+		local resources = owner:GetComponent("script.PlayerResourceComponent")
+		local manager = owner:GetComponent("script.PlayerDBManagerComponent")
+		if resources == nil or manager == nil then
+			return self:FailAllianceShopReservation(profileCode, allianceId, itemId, clientActionId, "ALLIANCE_RESOURCE_DOMAIN_MISSING")
+		end
+		local financialOperationId = "alliance-shop:" .. clientActionId
+		local fingerprint = "SHOP|" .. allianceId .. "|" .. profileCode .. "|" .. reservation.shopFingerprint
+		local payloadBeforeGrant = resources.PayloadJson
+		local grant = resources:GrantWalletOperation(financialOperationId, fingerprint, reservation.grant)
+		if not grant.ok then return self:FailAllianceShopReservation(profileCode, allianceId, itemId, clientActionId, grant.code) end
+		local grantSaved = true
+		if grant.mutated then
+			manager:MarkDomainDirty(_FoundationCatalogLogic.ResourcesKey)
+			grantSaved = manager:SaveAllAndWait("ALLIANCE_SHOP_GRANT")
+			if not grantSaved then
+				resources.PayloadJson = payloadBeforeGrant
+				manager:MarkDomainDirty(_FoundationCatalogLogic.ResourcesKey)
+				return self:FailAllianceShopReservation(profileCode, allianceId, itemId, clientActionId,
+					"ALLIANCE_SHOP_GRANT_SAVE_FAILED")
+			end
+		end
+		local acknowledgement = _SharedEndgameStorageLogic:MutateAlliance(allianceId, profileCode,
+			"SHOP_ACK", itemId, 0, clientActionId)
+		local safe = self:ToAllianceClientResult(acknowledgement, profileCode)
+		safe.personalSaveOk = grantSaved
+		if not acknowledgement.ok then safe.ok = false safe.retryable = true end
+		log("DE-ALLIANCE SHOP item=" .. itemId .. " reservedDuplicate=" .. tostring(reservation.duplicate == true)
+			.. " grantDuplicate=" .. tostring(grant.duplicate == true) .. " walletSaved=" .. tostring(grantSaved)
+			.. " delivery=" .. tostring(acknowledgement.deliveryStatus or "PENDING"))
+		return safe
 	end
 
 	@ExecSpace("ServerOnly")

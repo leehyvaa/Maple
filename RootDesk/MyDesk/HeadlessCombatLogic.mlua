@@ -232,8 +232,20 @@ script HeadlessCombatLogic extends Logic
 		local intervalMs = math.max(100, math.min(3000, attackIntervalMs > 0 and attackIntervalMs or 1000))
 		return { id = magical and "BASIC_MAGIC" or "BASIC_ATTACK", targetRule = "NEAREST", windupTicks = 1,
 			recoveryTicks = 1, cooldownTicks = math.max(1, math.ceil(intervalMs / self.StepMs)),
-			effect = { kind = "DAMAGE", damageType = magical and "MAGICAL" or "PHYSICAL",
+				effect = { kind = "DAMAGE", damageType = magical and "MAGICAL" or "PHYSICAL",
 				coefficientBp = intervalMs * 10 } }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildMonsterBasicSkill(table spec)
+		-- Applies the canonical monster basic-attack multiplier and element split to cadence normalization.
+		local skill = self:BuildBasicSkill((spec.attackType or "") == "MAGICAL", spec.attackIntervalMs or 1000)
+		local basic = spec.basicAttack or {}
+		skill.targetRule = _MasterDataRepositoryLogic:MapMonsterSelector(basic.selector or "NEAREST_ENEMY")
+		skill.effect.coefficientBp = math.max(1, math.floor(skill.effect.coefficientBp * (basic.multiplier or 1)))
+		skill.effect.element = string.upper(basic.element or "")
+		skill.effect.elementShareBp = math.floor((basic.element_ratio or 0) * 10000)
+		return skill
 	end
 
 	@ExecSpace("ServerOnly")
@@ -337,10 +349,15 @@ script HeadlessCombatLogic extends Logic
 		end
 		for index, spec in ipairs(encounter.monsters) do
 			local maxHp = spec.maxHp
+			local monsterSkills = spec.skills or { spec.skill }
+			local monsterSkillSources = {}
+			for skillIndex = 1, #monsterSkills do table.insert(monsterSkillSources, "MONSTER") end
 			table.insert(units, {
 				id = spec.id, monsterId = spec.monsterId or spec.id, team = "MONSTER", stableIndex = 100 + index,
 				hp = maxHp, maxHp = maxHp, attack = spec.attack, magic = spec.magic or spec.attack,
 				defense = spec.defense or _MasterDataRepositoryLogic:GetCombatInteger("MONSTER_DEFAULT_DEFENSE"), resist = spec.resist or _MasterDataRepositoryLogic:GetCombatInteger("MONSTER_DEFAULT_RESIST"), dodgeBp = spec.dodgeBp or 0,
+				physicalReductionBp = spec.physicalReductionBp or 0, magicReductionBp = spec.magicReductionBp or 0,
+				elementResistBp = spec.elementResistBp or {},
 				criticalBp = spec.criticalBp or 0, criticalDamageBp = _MasterDataRepositoryLogic:GetCombatInteger("DEFAULT_CRITICAL_DAMAGE_BP"), statusReductionBp = spec.statusReductionBp or 0,
 				vulnerableBp = _MasterDataRepositoryLogic:GetCombatInteger("BASIS_POINTS"), element = spec.element or "",
 				attackElement = spec.attackElement or "", elementShareBp = spec.elementShareBp or 0, positionMilli = spec.positionMilli,
@@ -348,9 +365,9 @@ script HeadlessCombatLogic extends Logic
 				speedPerTick = spec.speedPerTick or _MasterDataRepositoryLogic:GetCombatInteger("MONSTER_DEFAULT_SPEED"), rangeMilli = spec.rangeMilli or _MasterDataRepositoryLogic:GetCombatInteger("MONSTER_DEFAULT_RANGE_MILLI"), preferredRangeMilli = spec.rangeMilli or _MasterDataRepositoryLogic:GetCombatInteger("MONSTER_DEFAULT_RANGE_MILLI"),
 				state = "IDLE", stateUntil = 0, nextActionTick = 1, alive = true, threat = 0,
 				damageDealt = 0, damageTaken = 0, prevented = 0, healingDone = 0, statuses = {}, shieldStacks = {},
-				skill = spec.skill, skills = { spec.skill }, skillSources = { "MONSTER" }, cooldownUntil = {},
+				skill = spec.skill, skills = monsterSkills, skillSources = monsterSkillSources, cooldownUntil = {},
 				attackIntervalMs = spec.attackIntervalMs or 1000,
-				basicSkill = self:BuildBasicSkill((spec.attackType or "") == "MAGICAL", spec.attackIntervalMs or 1000), boss = spec.boss == true
+				basicSkill = self:BuildMonsterBasicSkill(spec), boss = spec.boss == true
 			})
 		end
 		table.sort(units, function(a, b) return a.stableIndex < b.stableIndex end)
@@ -647,6 +664,12 @@ script HeadlessCombatLogic extends Logic
 			target.damageTaken = (target.damageTaken or 0) + remaining
 			target.prevented = (target.prevented or 0) + (result.absorbed or 0)
 			self:PushCue(cues, { type = "DAMAGE", tick = tick, sourceId = source.id, targetId = target.id, amount = remaining, absorbed = result.absorbed, critical = result.critical, remainingHp = target.hp })
+			if (effect.selfHealFromDamageBp or 0) > 0 and remaining > 0 then
+				local beforeHeal = source.hp
+				source.hp = math.min(source.maxHp, source.hp + _CombatFormulaLogic:MulBp(remaining, effect.selfHealFromDamageBp))
+				if source.hp > beforeHeal then self:PushCue(cues, { type = "HEAL", tick = tick, sourceId = source.id,
+					targetId = source.id, amount = source.hp - beforeHeal, remainingHp = source.hp }) end
+			end
 		elseif effect.kind == "HEAL" then
 			local base = (effect.baseHeal or 0) + (source.intStat or 0) * (effect.intScale or 3)
 			local sourceStats = source.stats or {}
@@ -664,6 +687,7 @@ script HeadlessCombatLogic extends Logic
 			end
 			if base <= 0 then base = source.magic or source.attack end
 			local amount = _CombatFormulaLogic:MulBp(base, effect.coefficientBp or 7000) + auxiliary
+			amount += math.floor(target.maxHp * (effect.maxHpRateBp or 0) / 10000)
 			amount = _CombatFormulaLogic:MulBp(amount, 10000 + ((source.modifiers or {}).healingDoneBp or 0))
 			amount = _CombatFormulaLogic:MulBp(amount, 10000 + self:GetTemporaryStatusValueBp(source, "TEMP_HEALING_DONE", ""))
 			if _PersonalityPolicyLogic:SkillHasTag(source.resolvingSkill, "lucky") then

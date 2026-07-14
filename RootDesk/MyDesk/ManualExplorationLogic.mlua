@@ -5,6 +5,12 @@ script ManualExplorationLogic extends Logic
 
 	property string RunRuleVersion = "m2-manual-dungeon-v7-graph-environment-boss-session"
 
+	property string RunRulesVersion = "RUNTIME_CONTRACT_1.0.0"
+
+	property string BalanceVersion = "BALANCE_0.2.0"
+
+	property string ContentVersion = "1.1.0"
+
 	property integer GraphSchemaVersion = 6
 
 	@ExecSpace("ServerOnly")
@@ -91,7 +97,8 @@ script ManualExplorationLogic extends Logic
 				discoveredNodeTypes = { schemaVersion = 1, [startNodeId] = "START" } }
 			table.insert(partyOrder, partyId)
 		end
-		return { schemaVersion = 1, graphSchemaVersion = self.GraphSchemaVersion, runRuleVersion = self.RunRuleVersion, seed = seed, turn = 0,
+		return { schemaVersion = 1, graphSchemaVersion = self.GraphSchemaVersion, runRuleVersion = self.RunRuleVersion,
+			runRulesVersion = self.RunRulesVersion, seed = seed, turn = 0,
 			state = "ACTIVE", playerPartyId = "P01", parties = parties, partyOrder = partyOrder,
 			graph = graph,
 			matchSummary = { partyCount = partyCount, userRivalCount = userRivalCount, generatedRivalCount = generatedRivalCount },
@@ -122,12 +129,30 @@ script ManualExplorationLogic extends Logic
 		local dungeon = _DungeonCatalogLogic:GetDungeon(run.dungeonId)
 		local selectedGraph = _DungeonCatalogLogic:GetGraph(dungeon ~= nil and dungeon.nodeMapId or "GRAPH_21_STANDARD")
 		run.graph = _AsyncSnapshotLogic:CopyValue(selectedGraph)
+		run.frozenDungeonDefinition = _AsyncSnapshotLogic:CopyValue(dungeon or {})
+		run.frozenNodeLayout = { schemaVersion = 1 }
+		run.frozenEncounterLayout = { schemaVersion = 1 }
+		for _, nodeId in ipairs(selectedGraph.nodeOrder or {}) do
+			local node = _DungeonCatalogLogic.NodesById ~= nil and _DungeonCatalogLogic.NodesById[nodeId] or nil
+			if node ~= nil then
+				run.frozenNodeLayout[nodeId] = _AsyncSnapshotLogic:CopyValue(node)
+				local encounterId = node.encounterId or ""
+				if encounterId ~= "" and run.frozenEncounterLayout[encounterId] == nil then
+					local encounter = _DungeonCatalogLogic.EncountersById ~= nil
+						and _DungeonCatalogLogic.EncountersById[encounterId] or nil
+					if encounter ~= nil then
+						run.frozenEncounterLayout[encounterId] = _AsyncSnapshotLogic:CopyValue(encounter)
+					end
+				end
+			end
+		end
 		run.environment.gimmicks = _DungeonCatalogLogic:BuildEnvironmentDeclaration(dungeon)
 		run.environment.earthquakeState = { schemaVersion = 1, cycle = 0, overrides = { schemaVersion = 1 } }
 		run.environment.fogState = { schemaVersion = 1, active = false }
 		run.environment.obstacleStates = { schemaVersion = 1 }
 		run.weeklySeed = run.weeklySeed or math.floor(DateTime.UtcNow.Elapsed / math.max(1, _MasterDataRepositoryLogic:GetInteger("SEASON_WEEK_MS")))
 		run.environment.portOpenTurn = _DungeonExplorationRulesLogic:GetPortOpenTurn(run.dungeonGrade)
+		run.environment.collapseTurn = _DungeonExplorationRulesLogic:GetCollapseTurn(run.dungeonGrade)
 		run.environment.weeklyMutation = _DungeonExplorationRulesLogic:BuildWeeklyMutation(run.weeklySeed, run.dungeonId)
 		if run.environment.weeklyMutation.closureAccelerated == true then
 			run.environment.collapseTurn = math.max(10, run.environment.collapseTurn - 5)
@@ -150,6 +175,7 @@ script ManualExplorationLogic extends Logic
 		end
 		log("DE-MANUAL DUNGEON_CONFIG id=" .. tostring(run.dungeonId) .. " theme=" .. tostring(run.dungeonTheme)
 			.. " grade=" .. tostring(run.dungeonGrade) .. " portTurn=" .. tostring(run.environment.portOpenTurn)
+			.. " collapseTurn=" .. tostring(run.environment.collapseTurn)
 			.. " mutation=" .. tostring(run.environment.weeklyMutation.id)
 			.. " graph=" .. tostring(run.graph.graphId) .. " parties=" .. tostring(run.matchSummary.partyCount))
 	end
@@ -517,10 +543,13 @@ script ManualExplorationLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method void EnsureGraphSchema(table run)
-		-- Migrates saved manual runs to the canonical radial graph without resetting progress.
-		local migrated = run.graphSchemaVersion ~= self.GraphSchemaVersion
-		run.graphSchemaVersion = self.GraphSchemaVersion
-		run.runRuleVersion = self.RunRuleVersion
+		-- Backfills old saves without replacing the versions/topology frozen when an active run began.
+		local migrated = run.graphSchemaVersion == nil
+		if run.graphSchemaVersion == nil then run.graphSchemaVersion = self.GraphSchemaVersion end
+		if run.runRuleVersion == nil or run.runRuleVersion == "" then run.runRuleVersion = self.RunRuleVersion end
+		if run.runRulesVersion == nil or run.runRulesVersion == "" then
+			run.runRulesVersion = self.RunRulesVersion
+		end
 		if run.resourceStages == nil then run.resourceStages = { schemaVersion = 1 } end
 		if run.nodeStates == nil then run.nodeStates = { schemaVersion = 1 } end
 		if run.traces == nil then run.traces = { schemaVersion = 1 } end
@@ -542,7 +571,9 @@ script ManualExplorationLogic extends Logic
 		if run.environment == nil then run.environment = {} end
 		if run.environment.closedEdges == nil then run.environment.closedEdges = { schemaVersion = 1 } end
 		if run.environment.portsUsed == nil then run.environment.portsUsed = { schemaVersion = 1 } end
-		if run.environment.collapseTurn == nil then run.environment.collapseTurn = _MasterDataRepositoryLogic:GetInteger("MANUAL_COLLAPSE_TURN") end
+		if run.environment.collapseTurn == nil then
+			run.environment.collapseTurn = _DungeonExplorationRulesLogic:GetCollapseTurn(run.dungeonGrade)
+		end
 		if run.environment.bossHp == nil then run.environment.bossHp = _MasterDataRepositoryLogic:GetInteger("MANUAL_BOSS_HP") end
 		if run.environment.closureWarning == nil then run.environment.closureWarning = false end
 		if run.environment.unstable == nil then run.environment.unstable = false end
@@ -590,6 +621,7 @@ script ManualExplorationLogic extends Logic
 		for _, partyId in ipairs(run.partyOrder or {}) do
 			local party = run.parties[partyId]
 			if party.pendingActivity == nil then party.pendingActivity = { kind = "NONE" } end
+			self:EnsureActivityToken(party.pendingActivity)
 			if party.pendingEncounter == nil then party.pendingEncounter = { kind = "NONE" } end
 			party.lastNodeId = party.lastNodeId or party.nodeId
 			party.mobility = _DungeonExplorationRulesLogic:GetPartyMobility(party.snapshots or {}, run.dungeonTheme)
@@ -632,6 +664,15 @@ script ManualExplorationLogic extends Logic
 			end
 		end
 		if migrated then log("DE-MANUAL GRAPH_MIGRATED version=" .. tostring(self.GraphSchemaVersion)) end
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean EnsureActivityToken(table activity)
+		-- Gives every persisted farming phase a one-use capability that binds the next client submission.
+		if activity == nil or activity.kind ~= "FARMING" then return false end
+		if activity.activityToken ~= nil and activity.activityToken ~= "" then return false end
+		activity.activityToken = _UtilLogic:NewGuid()
+		return true
 	end
 
 	@ExecSpace("ServerOnly")
@@ -1054,13 +1095,25 @@ script ManualExplorationLogic extends Logic
 		if party.trapChecks == nil then party.trapChecks = { schemaVersion = 1 } end
 		local trapRoll = _DungeonExplorationRulesLogic:HashDeterministic(run.seed,
 			"TRAP_EXISTS:" .. node.nodeId .. ":" .. party.partyId) % 100
-		local trapTriggered = trapRoll < 45
+		local trapPool = _MasterDataRepositoryLogic:GetTrapPool(run.dungeonTheme or "FOREST")
+		local trapDefinition = nil
+		local totalTrapWeight = 0
+		for _, entry in ipairs(trapPool) do totalTrapWeight += entry.weight end
+		if totalTrapWeight > 0 then
+			local selectRoll = _DungeonExplorationRulesLogic:HashDeterministic(run.seed + run.turn,
+				"TRAP_PICK:" .. node.nodeId .. ":" .. party.partyId) % totalTrapWeight
+			local cursor = 0
+			for _, entry in ipairs(trapPool) do cursor += entry.weight if selectRoll < cursor then trapDefinition = entry.data break end end
+		end
+		local trapTriggered = trapRoll < 45 and trapDefinition ~= nil
 		if trapTriggered and party.trapChecks[node.nodeId] == nil then
 			local trapBonusBp = _PersonalityPolicyLogic:GetDungeonPartyModifiers(
 				party.snapshots or {}).trapCheckBonusBp or 0
+			local trapStat = _DungeonEventLogic:GetEffectiveStat(party.snapshots or {}, trapDefinition.stat, trapDefinition.aggregation)
 			party.trapChecks[node.nodeId] = _DungeonExplorationRulesLogic:ResolveExplorationCheck(run.seed, run.turn,
-				"TRAP_DETECT:" .. node.nodeId .. ":" .. party.partyId, bestSense, run.dungeonGrade or "LOWER",
-				"NORMAL", run.dungeonTheme or "FOREST", trapBonusBp)
+				"TRAP_DETECT:" .. node.nodeId .. ":" .. party.partyId, trapStat, run.dungeonGrade or "LOWER",
+				trapDefinition.difficulty, run.dungeonTheme or "FOREST", trapBonusBp)
+			party.trapChecks[node.nodeId].trapId = trapDefinition.trapId
 		end
 		local trapCheck = party.trapChecks[node.nodeId]
 		local trapDetected = trapTriggered and trapCheck ~= nil and trapCheck.success == true
@@ -1077,10 +1130,12 @@ script ManualExplorationLogic extends Logic
 		local senseValue = _DungeonExplorationRulesLogic:GetMiniGameSenseValue(party.snapshots or {})
 		local senseModifierBp = (miniGameKind == "LOCKPICK") and 0
 			or _DungeonExplorationRulesLogic:GetMiniGameSenseModifierBp(party.snapshots or {}, requiredStat, false)
-		return { kind = "FARMING", nodeId = node.nodeId, stage = stage, siteKind = siteKind,
+		return { kind = "FARMING", activityToken = _UtilLogic:NewGuid(), nodeId = node.nodeId, stage = stage, siteKind = siteKind,
 			phase = needsTrapEscape and "TRAP" or "SITE", miniGameKind = miniGameKind,
 			baseMiniGameKind = baseMiniGameKind, trapMiniGameKind = trapMiniGameKind, trapScore = 0,
-			trapTriggered = trapTriggered, trapDetected = trapDetected, bestSense = bestSense,
+			trapTriggered = trapTriggered, trapDetected = trapDetected,
+			trapId = trapDefinition ~= nil and trapDefinition.trapId or "", trapDefinition = trapDefinition,
+			bestSense = bestSense,
 			totalSense = totalSense, senseValue = senseValue, requiredStat = requiredStat,
 			senseModifierBp = senseModifierBp,
 			trapCheck = trapCheck, averageSense = math.floor(totalSense / math.max(1, #adjustedSnapshots)) }
@@ -1097,12 +1152,23 @@ script ManualExplorationLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table ResolveMiniGameActivity(table run, table party, string argument)
 		-- Validates a one-shot client minigame result and applies deterministic bounded rewards.
+		-- Both return values of string.find are captured to keep the Maker analyzer balanced.
 		local activity = party.pendingActivity
 		if activity == nil or activity.kind ~= "FARMING" then return { ok = false, code = "MINIGAME_NOT_PENDING" } end
-		local separator, separatorEnd = string.find(argument or "", ":", 1, true)
-		if separator == nil or separatorEnd ~= separator then return { ok = false, code = "MINIGAME_RESULT_INVALID" } end
-		local miniGameKind = string.sub(argument, 1, separator - 1)
-		local reportedScore = math.floor(tonumber(string.sub(argument, separator + 1)) or -1)
+		self:EnsureActivityToken(activity)
+		local firstSeparator, firstSeparatorEnd = string.find(argument or "", ":", 1, true)
+		local secondSeparator = nil
+		local secondSeparatorEnd = nil
+		if firstSeparator ~= nil then
+			secondSeparator, secondSeparatorEnd = string.find(argument or "", ":", firstSeparator + 1, true)
+		end
+		if firstSeparator == nil or secondSeparator == nil then return { ok = false, code = "MINIGAME_RESULT_INVALID" } end
+		local activityToken = string.sub(argument, 1, firstSeparator - 1)
+		if activityToken == "" or activityToken ~= activity.activityToken then
+			return { ok = false, code = "MINIGAME_ACTIVITY_TOKEN_INVALID" }
+		end
+		local miniGameKind = string.sub(argument, firstSeparator + 1, secondSeparator - 1)
+		local reportedScore = math.floor(tonumber(string.sub(argument, secondSeparator + 1)) or -1)
 		if miniGameKind ~= activity.miniGameKind or reportedScore < 0 or reportedScore > 100 then
 			return { ok = false, code = "MINIGAME_RESULT_INVALID" }
 		end
@@ -1126,6 +1192,7 @@ script ManualExplorationLogic extends Logic
 			end
 			activity.phase = "SITE"
 			activity.miniGameKind = activity.baseMiniGameKind or self:SelectFarmingMiniGameKind(activity.siteKind or "ORE", false, activity.trapMiniGameKind or "SPIKE_PATH")
+			activity.activityToken = _UtilLogic:NewGuid()
 			local siteRequiredThemeId = (activity.miniGameKind == "MINING" or activity.miniGameKind == "MINING_TIMING")
 				and "" or (run.dungeonTheme or "FOREST")
 			activity.requiredStat = _DungeonExplorationRulesLogic:GetExplorationRequiredStat(
@@ -1138,11 +1205,18 @@ script ManualExplorationLogic extends Logic
 			return { ok = true, code = "OK", continueMiniGame = true }
 		end
 		if activity.trapTriggered and not activity.trapDetected and (activity.trapScore or 0) < 60 then
-			party.supply = math.max(0, party.supply - 5)
-			local trapMultiplierBp = run.environment.weeklyMutation ~= nil and (run.environment.weeklyMutation.trapDamageBp or 10000) or 10000
-			_DungeonExplorationRulesLogic:ApplyPartyHpDeltaBp(party, 0 - math.floor(1000 * trapMultiplierBp / 10000))
-			if envelope.majorFail == true and (party.injuryCause == nil or party.injuryCause == "") then
-				party.injuryCause = "TRAP_FAILURE"
+			local trapResult = { schemaVersion = 1, appliedOps = {} }
+			if activity.trapDefinition ~= nil then
+				_DungeonEventLogic:ApplyCanonicalOperations(run, party, activity,
+					activity.trapDefinition.failure or {}, trapResult, "TRAP_FAILURE:" .. tostring(activity.trapId))
+				local majorFail = envelope.majorFail == true or (activity.trapCheck ~= nil and activity.trapCheck.majorFail == true)
+				if majorFail and activity.trapDefinition.majorFailEnabled then
+					_DungeonEventLogic:ApplyCanonicalOperations(run, party, activity,
+						activity.trapDefinition.majorFailure or {}, trapResult, "TRAP_MAJOR:" .. tostring(activity.trapId))
+				end
+			else
+				party.supply = math.max(0, party.supply - 5)
+				_DungeonExplorationRulesLogic:ApplyPartyHpDeltaBp(party, -1000)
 			end
 		end
 		local encounter = self:GetEncounterForRun(run, "E_FARM")
@@ -1467,7 +1541,8 @@ script ManualExplorationLogic extends Logic
 			if result.stopReason == "MINIGAME" then
 				for phaseIndex = 1, 2 do
 					if npc.pendingActivity == nil or npc.pendingActivity.kind ~= "FARMING" then break end
-					local miniResult = self:ResolveMiniGameActivity(run, npc, npc.pendingActivity.miniGameKind .. ":65")
+					local miniResult = self:ResolveMiniGameActivity(run, npc, tostring(npc.pendingActivity.activityToken)
+						.. ":" .. npc.pendingActivity.miniGameKind .. ":65")
 					if not miniResult.ok or not miniResult.continueMiniGame then break end
 				end
 				run.stopReason = "NONE"

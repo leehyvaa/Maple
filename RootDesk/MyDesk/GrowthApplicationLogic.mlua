@@ -32,6 +32,7 @@ script GrowthApplicationLogic extends Logic
 	method table SetCustomPolicy(Entity owner, string characterId, string policyJson, integer expectedVersion, string clientActionId)
 		-- Validates and applies a custom growth policy as one character use case.
 		local component = owner:GetComponent("script.CharacterDataComponent")
+		local charactersBefore = component.PayloadJson
 		local data = component:GetData()
 		if data.dataVersion ~= expectedVersion then
 			return self:Result(owner, { ok = false, code = "VERSION_CONFLICT" }, data.dataVersion)
@@ -48,7 +49,13 @@ script GrowthApplicationLogic extends Logic
 		data.dataVersion += 1
 		data.lastActionId = clientActionId
 		component.PayloadJson = _HttpService:JSONEncode(data)
-		owner:GetComponent("script.PlayerDBManagerComponent"):MarkDomainDirty(_FoundationCatalogLogic.CharactersKey)
+		local manager = owner:GetComponent("script.PlayerDBManagerComponent")
+		manager:MarkDomainDirty(_FoundationCatalogLogic.CharactersKey)
+		if not manager:SaveDirtyAndWait("GROWTH_POLICY_CUSTOM") then
+			component.PayloadJson = charactersBefore
+			log_error("DE-APP GROWTH_POLICY_SAVE_FAILED character=" .. characterId)
+			return self:Result(owner, { ok = false, code = "SAVE_FAILED", mutated = false }, expectedVersion)
+		end
 		log("DE-APP GROWTH_POLICY character=" .. characterId .. " version=" .. tostring(data.dataVersion))
 		return self:Result(owner, { ok = true, code = "OK" }, data.dataVersion)
 	end
@@ -67,14 +74,26 @@ script GrowthApplicationLogic extends Logic
 	method table ResolveLevelUpMode(Entity owner, string characterId, string offerId, string policyKind, boolean useInheritanceBooster, string clientActionId)
 		-- Resolves a pending level-up offer and records the character aggregate mutation.
 		local component = owner:GetComponent("script.CharacterDataComponent")
+		local charactersBefore = component.PayloadJson
 		local data = component:GetData()
 		local character = nil
 		for _, candidate in ipairs(data ~= nil and data.characters or {}) do
 			if candidate.characterId == characterId then character = candidate break end
 		end
 		if character == nil then return self:Result(owner, { ok = false, code = "CHARACTER_NOT_FOUND" }, 0) end
-		local lifecycle = owner:GetComponent("script.PendingJobComponent"):EnsureLifecycle()
+		local pending = owner:GetComponent("script.PendingJobComponent")
+		local pendingBefore = pending.PayloadJson
+		local lifecycle = pending:EnsureLifecycle()
+		if pending.PayloadJson ~= pendingBefore then
+			local lifecycleManager = owner:GetComponent("script.PlayerDBManagerComponent")
+			lifecycleManager:MarkDomainDirty(_FoundationCatalogLogic.PendingJobsKey)
+			if not lifecycleManager:SaveDirtyAndWait("GROWTH_LIFECYCLE_NORMALIZE") then
+				pending.PayloadJson = pendingBefore
+				return self:Result(owner, { ok = false, code = "SAVE_FAILED", mutated = false }, 0)
+			end
+		end
 		local resources = owner:GetComponent("script.PlayerResourceComponent")
+		local resourcesBefore = resources ~= nil and resources.PayloadJson or ""
 		if useInheritanceBooster then
 			local resourceData = resources ~= nil and resources:GetData() or nil
 			if resourceData ~= nil and resourceData.appliedOps ~= nil
@@ -122,13 +141,24 @@ script GrowthApplicationLogic extends Logic
 			data.dataVersion += 1
 			component.PayloadJson = _HttpService:JSONEncode(data)
 			local manager = owner:GetComponent("script.PlayerDBManagerComponent")
+			local saveOk = false
 			if boosterSpent ~= nil and boosterSpent.mutated then
 				manager:MarkDomainsDirty({ _FoundationCatalogLogic.CharactersKey, _FoundationCatalogLogic.ResourcesKey })
-				manager:SaveAllAndWait("GROWTH_INHERITANCE_BOOSTER")
-				log("DE-GDD09 INHERITANCE_BOOSTER_USED character=" .. characterId
-					.. " bonusBp=" .. tostring(_SeasonPassEntitlementLogic.InheritanceBoosterBonusBp))
+				saveOk = manager:SaveAllAndWait("GROWTH_INHERITANCE_BOOSTER")
 			else
 				manager:MarkDomainDirty(_FoundationCatalogLogic.CharactersKey)
+				saveOk = manager:SaveDirtyAndWait("GROWTH_LEVEL_UP")
+			end
+			if not saveOk then
+				component.PayloadJson = charactersBefore
+				if resources ~= nil then resources.PayloadJson = resourcesBefore end
+				result.ok = false
+				result.code = "SAVE_FAILED"
+				result.mutated = false
+				log_error("DE-APP GROWTH_LEVEL_UP_SAVE_FAILED character=" .. characterId)
+			elseif boosterSpent ~= nil and boosterSpent.mutated then
+				log("DE-GDD09 INHERITANCE_BOOSTER_USED character=" .. characterId
+					.. " bonusBp=" .. tostring(_SeasonPassEntitlementLogic.InheritanceBoosterBonusBp))
 			end
 		end
 		return self:Result(owner, result, 0)
@@ -138,7 +168,9 @@ script GrowthApplicationLogic extends Logic
 	method table ResolveSkillChoice(Entity owner, string characterId, string offerId, string selectedSkillId, string replaceSlot, boolean fragmentOther, string clientActionId)
 		-- Applies an idempotent skill choice through the growth application boundary.
 		local component = owner:GetComponent("script.CharacterDataComponent")
+		local charactersBefore = component.PayloadJson
 		local data = component:GetData()
+		local versionBefore = data ~= nil and data.dataVersion or 0
 		data.appliedOps = data.appliedOps or { schemaVersion = 1 }
 		if data.appliedOps[clientActionId] == true then return self:Result(owner, { ok = true, code = "OK" }, data.dataVersion) end
 		local character = self:FindCharacterInData(data, characterId)
@@ -148,7 +180,14 @@ script GrowthApplicationLogic extends Logic
 			data.appliedOps[clientActionId] = true
 			data.dataVersion += 1
 			component.PayloadJson = _HttpService:JSONEncode(data)
-			owner:GetComponent("script.PlayerDBManagerComponent"):MarkDomainDirty(_FoundationCatalogLogic.CharactersKey)
+			local manager = owner:GetComponent("script.PlayerDBManagerComponent")
+			manager:MarkDomainDirty(_FoundationCatalogLogic.CharactersKey)
+			if not manager:SaveDirtyAndWait("GROWTH_SKILL_CHOICE") then
+				component.PayloadJson = charactersBefore
+				data.dataVersion = versionBefore
+				result.ok = false result.code = "SAVE_FAILED" result.mutated = false
+				log_error("DE-APP GROWTH_SKILL_CHOICE_SAVE_FAILED character=" .. characterId)
+			end
 		end
 		return self:Result(owner, result, data.dataVersion)
 	end
@@ -156,7 +195,9 @@ script GrowthApplicationLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table RejectSkillChoice(Entity owner, string characterId, string offerId, string rejectedSkillId, string clientActionId)
 		local component = owner:GetComponent("script.CharacterDataComponent")
+		local charactersBefore = component.PayloadJson
 		local data = component:GetData()
+		local versionBefore = data ~= nil and data.dataVersion or 0
 		data.appliedOps = data.appliedOps or { schemaVersion = 1 }
 		if data.appliedOps[clientActionId] == true then return self:Result(owner, { ok = true, code = "OK" }, data.dataVersion) end
 		local character = self:FindCharacterInData(data, characterId)
@@ -166,7 +207,14 @@ script GrowthApplicationLogic extends Logic
 			data.appliedOps[clientActionId] = true
 			data.dataVersion += 1
 			component.PayloadJson = _HttpService:JSONEncode(data)
-			owner:GetComponent("script.PlayerDBManagerComponent"):MarkDomainDirty(_FoundationCatalogLogic.CharactersKey)
+			local manager = owner:GetComponent("script.PlayerDBManagerComponent")
+			manager:MarkDomainDirty(_FoundationCatalogLogic.CharactersKey)
+			if not manager:SaveDirtyAndWait("GROWTH_SKILL_REJECT") then
+				component.PayloadJson = charactersBefore
+				data.dataVersion = versionBefore
+				result.ok = false result.code = "SAVE_FAILED" result.mutated = false
+				log_error("DE-APP GROWTH_SKILL_REJECT_SAVE_FAILED character=" .. characterId)
+			end
 		end
 		return self:Result(owner, result, data.dataVersion)
 	end
