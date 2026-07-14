@@ -549,7 +549,7 @@ script CharacterGenerationCatalogLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table BuildAppearance(integer seed, integer hairIndex, integer faceIndex, integer outfitIndex)
-		-- Builds one coherent 17-slot avatar while respecting longcoat and weapon exclusivity.
+		-- Builds one coherent avatar without cash-only wings or unsupported head/ear items.
 		self:EnsureLoaded()
 		local safeSeed = math.max(1, math.abs(seed or 1))
 		local resolvedHairIndex = hairIndex ~= nil and self:WrapIndex(hairIndex, #self.Pools.hair) or (self:MixedRoll(safeSeed, 11, #self.Pools.hair) + 1)
@@ -565,14 +565,14 @@ script CharacterGenerationCatalogLogic extends Logic
 		local twoHandRuid = twoHandMode and self:PickRuid("twohandweapon", 0, self:MixedRoll(outfitSeed, 113, #self.Pools.twohandweapon) + 1) or ""
 		local subWeaponRuid = not twoHandMode and self:PickOptionalRuid("subweapon", outfitSeed + 127, 70) or ""
 		return {
-			schemaVersion = 2, poolVersion = 1, seed = safeSeed,
+			schemaVersion = 3, poolVersion = 2, seed = safeSeed,
 			hairIndex = resolvedHairIndex, faceIndex = resolvedFaceIndex, outfitIndex = resolvedOutfitIndex,
 			bodyRuid = self:PickRuid("body", self:MixedRoll(safeSeed, 3, 2147483000), nil),
 			capRuid = self:PickOptionalRuid("cap", outfitSeed + 5, 68),
-			capeRuid = self:PickOptionalRuid("cape", outfitSeed + 7, 55),
+			capeRuid = "",
 			coatRuid = coatRuid,
-			earAccessoryRuid = self:PickOptionalRuid("earaccessory", outfitSeed + 13, 38),
-			earRuid = self:PickOptionalRuid("head", safeSeed + 17, 35),
+			earAccessoryRuid = "",
+			earRuid = "",
 			eyeAccessoryRuid = self:PickOptionalRuid("eyeaccessory", outfitSeed + 29, 34),
 			faceAccessoryRuid = self:PickOptionalRuid("faceaccessory", outfitSeed + 31, 32),
 			faceRuid = self:PickRuid("face", safeSeed + 43, resolvedFaceIndex),

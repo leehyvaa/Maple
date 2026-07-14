@@ -91,16 +91,61 @@ script ExpeditionDispatchUILogic extends Logic
 
 	property any ConfirmMembersEntity = nil
 
+	property any MemberAvatarEntities = nil
+
+	property any MemberNameEntities = nil
+
+	property any MemberStateEntities = nil
+
+	property any DetailAvatarEntity = nil
+
+	property any DetailNameEntity = nil
+
+	property any DetailStatusEntity = nil
+
+	property any DetailStatsEntity = nil
+
+	property any DetailEquipmentEntity = nil
+
+	property any EquipmentChangeEntity = nil
+
+	property string SelectedDetailCharacterId = ""
+
+	property boolean AwaitingInitialLoad = false
+
+	property boolean AwaitingSetSquad = false
+
+	property boolean AwaitingRefreshLoad = false
+
+	property integer AvatarWarmSerial = 0
+
+	property integer DetailAvatarSerial = 0
+
+	property integer AvatarRevealTimerId = 0
+
+	property integer DetailAvatarTimerId = 0
+
 	@ExecSpace("ClientOnly")
 	method void OnBeginPlay()
 		self.ScreenRoot.Enable = false
 		self.Handlers = {}
 		self.MemberButtons = {}
+		self.MemberAvatarEntities = {}
+		self.MemberNameEntities = {}
+		self.MemberStateEntities = {}
 		self.RosterCharacters = {}
 		self.SelectedMemberIds = {}
 		self.MembersStep = _EntityService:GetEntityByPath("/ui/ExpeditionDispatchUI/ScreenRoot/Window/Content/MembersStep")
 		self.SelectionTextEntity = _EntityService:GetEntityByPath("/ui/ExpeditionDispatchUI/ScreenRoot/Window/Content/MembersStep/SelectionText")
 		self.ConfirmMembersEntity = _EntityService:GetEntityByPath("/ui/ExpeditionDispatchUI/ScreenRoot/Window/Content/MembersStep/ConfirmMembersButton")
+		local detailPath = "/ui/ExpeditionDispatchUI/ScreenRoot/Window/Content/MembersStep/SelectedDetailPanel"
+		self.DetailAvatarEntity = _EntityService:GetEntityByPath(detailPath .. "/DetailAvatar")
+		self.DetailNameEntity = _EntityService:GetEntityByPath(detailPath .. "/NameLevelText")
+		self.DetailStatusEntity = _EntityService:GetEntityByPath(detailPath .. "/StatusText")
+		self.DetailStatsEntity = _EntityService:GetEntityByPath(detailPath .. "/StatsText")
+		self.DetailEquipmentEntity = _EntityService:GetEntityByPath(detailPath .. "/EquipmentText")
+		self.EquipmentChangeEntity = _EntityService:GetEntityByPath(detailPath .. "/EquipmentChangeButton")
+		if isvalid(self.DetailAvatarEntity) then self.DetailAvatarEntity.Enable = false end
 		self.Handlers.members = {}
 		for index = 1, 30 do
 			local path = "/ui/ExpeditionDispatchUI/ScreenRoot/Window/Content/MembersStep/MemberScroll/MemberButton" .. string.format("%02d", index)
@@ -108,6 +153,10 @@ script ExpeditionDispatchUILogic extends Logic
 			if isvalid(entity) then
 				local memberIndex = index
 				self.MemberButtons[index] = entity
+				self.MemberAvatarEntities[index] = _EntityService:GetEntityByPath(path .. "/Avatar")
+				self.MemberNameEntities[index] = _EntityService:GetEntityByPath(path .. "/NameLevelText")
+				self.MemberStateEntities[index] = _EntityService:GetEntityByPath(path .. "/StateBadge")
+				if isvalid(self.MemberAvatarEntities[index]) then self.MemberAvatarEntities[index].Enable = false end
 				self.Handlers.members[index] = entity:ConnectEvent(ButtonClickEvent, function() self:ToggleMember(memberIndex) end)
 			end
 		end
@@ -132,6 +181,9 @@ script ExpeditionDispatchUILogic extends Logic
 		if isvalid(self.ConfirmMembersEntity) then
 			self.Handlers.confirmMembers = self.ConfirmMembersEntity:ConnectEvent(ButtonClickEvent, self.ConfirmMembers)
 		end
+		if isvalid(self.EquipmentChangeEntity) then
+			self.Handlers.equipmentChange = self.EquipmentChangeEntity:ConnectEvent(ButtonClickEvent, self.OpenEquipmentChange)
+		end
 		self.PollTimerId = _TimerService:SetTimerRepeat(self.Poll, 0.1, 0)
 		if self.PollTimerId == 0 then log_error("DE-DUNGEON-UI POLL_TIMER_FAILED") end
 	end
@@ -150,15 +202,28 @@ script ExpeditionDispatchUILogic extends Logic
 		self.SelectedSquadId = ""
 		self.SelectedDungeon = nil
 		self.SelectedMemberIds = {}
+		self.SelectedDetailCharacterId = ""
 		self.SelectedGrade = ""
 		self.VisibleDungeons = nil
 		self.DungeonPage = 1
+		self.AwaitingInitialLoad = true
+		self.AwaitingSetSquad = false
+		self.AwaitingRefreshLoad = false
+		self.AvatarWarmSerial += 1
+		self.DetailAvatarSerial += 1
+		if isvalid(self.DetailAvatarEntity) then self.DetailAvatarEntity.Enable = false end
 		self.StatusText.Text = "운용 중인 소대를 불러오는 중..."
 		if not self:LoadCatalog() then self.StatusText.Text = "던전 카탈로그를 불러오지 못했습니다." return end
 		self:SelectGrade("LOWER")
 		self:SetStep("SQUADS")
 		local bridge = self:GetBridge()
-		if bridge ~= nil then bridge:RequestLoad("squad-overview-" .. _UtilLogic:NewGuid()) end
+		if bridge ~= nil then
+			self.SeenSequence = bridge.ResultSequence
+			bridge:RequestLoad("squad-overview-" .. _UtilLogic:NewGuid())
+		else
+			self.AwaitingInitialLoad = false
+			self.StatusText.Text = "서버 연결을 찾지 못했습니다. 잠시 뒤 다시 열어 주세요."
+		end
 		log("DE-DUNGEON-UI OPEN flow=SQUADS-DUNGEON-MEMBERS-MODE maxSquads=3")
 	end
 
@@ -385,6 +450,21 @@ script ExpeditionDispatchUILogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method void RebuildRosterCharacters()
+		-- Keeps one stable, name-sorted projection for the visual grid and avatar cache.
+		self.RosterCharacters = {}
+		for _, character in ipairs(self.Snapshot ~= nil and self.Snapshot.characters or {}) do
+			if character.retired ~= true then table.insert(self.RosterCharacters, character) end
+		end
+		table.sort(self.RosterCharacters, function(a, b)
+			local left = self:CharacterName(a)
+			local right = self:CharacterName(b)
+			if left == right then return (a.characterId or "") < (b.characterId or "") end
+			return left < right
+		end)
+	end
+
+	@ExecSpace("ClientOnly")
 	method table FindRosterCharacter(string characterId)
 		-- Resolves one roster character from the latest authoritative snapshot.
 		for _, character in ipairs(self.Snapshot ~= nil and self.Snapshot.characters or {}) do
@@ -431,12 +511,176 @@ script ExpeditionDispatchUILogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method string InjuryLabel(string severity)
+		local labels = { NONE = "없음", LIGHT = "경상", HEAVY = "중상" }
+		return labels[severity or "NONE"] or "확인 필요"
+	end
+
+	@ExecSpace("ClientOnly")
+	method string EquipmentDisplayName(string templateId)
+		local starterNames = { EQ_STARTER_SWORD = "초심자의 검", EQ_STARTER_ARMOR = "초심자의 갑옷",
+			EQ_STARTER_CHARM = "초심자의 부적" }
+		if starterNames[templateId] ~= nil then return starterNames[templateId] end
+		if templateId == nil or templateId == "" then return "장비" end
+		return "장비 · " .. string.gsub(templateId, "_", " ")
+	end
+
+	@ExecSpace("ClientOnly")
+	method string DisplayEquippedItem(string itemId)
+		if itemId == nil or itemId == "" then return "없음" end
+		local inventory = self.Snapshot ~= nil and self.Snapshot.inventory or nil
+		local item = inventory ~= nil and inventory.items ~= nil and inventory.items[itemId] or nil
+		if item == nil then return "확인 필요" end
+		return self:EquipmentDisplayName(item.templateId)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ApplyRosterAvatars()
+		-- Applies only after the whole roster batch has been preloaded; every avatar stays covered meanwhile.
+		self:RebuildRosterCharacters()
+		for index = 1, 30 do
+			local avatar = self.MemberAvatarEntities ~= nil and self.MemberAvatarEntities[index] or nil
+			local character = self.RosterCharacters[index]
+			if isvalid(avatar) then
+				avatar.Enable = false
+				if character ~= nil and character.appearance ~= nil then
+					_AvatarAppearanceUILogic:Apply(avatar, character.appearance)
+				end
+			end
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void WarmRosterAvatars()
+		if self.Snapshot == nil then return end
+		self.AvatarWarmSerial += 1
+		local requestSerial = self.AvatarWarmSerial
+		for index = 1, 30 do
+			local avatar = self.MemberAvatarEntities ~= nil and self.MemberAvatarEntities[index] or nil
+			if isvalid(avatar) then avatar.Enable = false end
+		end
+		_AvatarAppearanceUILogic:PreloadCharacters(self.Snapshot.characters, function(loaded)
+			if requestSerial ~= self.AvatarWarmSerial or not self.SessionActive then return end
+			self:ApplyRosterAvatars()
+			if not loaded then self.StatusText.Text = "일부 대원 아바타 리소스를 다시 불러오는 중입니다." end
+			if self.AvatarRevealTimerId > 0 then _TimerService:ClearTimer(self.AvatarRevealTimerId) end
+			self.AvatarRevealTimerId = _TimerService:SetTimerOnce(function()
+				self.AvatarRevealTimerId = 0
+				if requestSerial ~= self.AvatarWarmSerial or not self.SessionActive then return end
+				for index = 1, 30 do
+					local avatar = self.MemberAvatarEntities ~= nil and self.MemberAvatarEntities[index] or nil
+					if isvalid(avatar) then avatar.Enable = self.RosterCharacters[index] ~= nil end
+				end
+			end, 0.08)
+		end)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void PrepareDetailAvatar(table character)
+		if not isvalid(self.DetailAvatarEntity) then return end
+		self.DetailAvatarSerial += 1
+		local requestSerial = self.DetailAvatarSerial
+		self.DetailAvatarEntity.Enable = false
+		if character == nil or character.appearance == nil then return end
+		_AvatarAppearanceUILogic:PreloadAppearance(character.appearance, function(loaded)
+			if requestSerial ~= self.DetailAvatarSerial or not self.SessionActive then return end
+			if not loaded then return end
+			_AvatarAppearanceUILogic:Apply(self.DetailAvatarEntity, character.appearance)
+			if self.DetailAvatarTimerId > 0 then _TimerService:ClearTimer(self.DetailAvatarTimerId) end
+			self.DetailAvatarTimerId = _TimerService:SetTimerOnce(function()
+				self.DetailAvatarTimerId = 0
+				if requestSerial == self.DetailAvatarSerial and self.SessionActive and self.CurrentStep == "MEMBERS" then
+					self.DetailAvatarEntity.Enable = true
+				end
+			end, 0.08)
+		end)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RenderSelectedCharacterDetail(table character)
+		if character == nil then
+			if isvalid(self.DetailNameEntity) then self.DetailNameEntity.TextGUIRendererComponent.Text = "대원을 선택하세요" end
+			if isvalid(self.DetailAvatarEntity) then self.DetailAvatarEntity.Enable = false end
+			return
+		end
+		self.SelectedDetailCharacterId = character.characterId
+		local lock = self:CharacterLockLabel(character)
+		local stats = character.stats or {}
+		local injury = character.injury ~= nil and character.injury.severity or "NONE"
+		if isvalid(self.DetailNameEntity) then
+			self.DetailNameEntity.TextGUIRendererComponent.Text = self:CharacterName(character) .. "  Lv." .. tostring(character.level or 1)
+		end
+		if isvalid(self.DetailStatusEntity) then
+			self.DetailStatusEntity.TextGUIRendererComponent.Text = "상태  " .. (lock ~= "" and lock or "출정 가능")
+				.. "\n부상  " .. self:InjuryLabel(injury) .. "  ·  승급 " .. tostring(character.promotion or 0)
+				.. "\n잠재력 " .. tostring(character.potential or 0) .. "  ·  능력 " .. tostring(character.ability or 0)
+		end
+		if isvalid(self.DetailStatsEntity) then
+			self.DetailStatsEntity.TextGUIRendererComponent.Text = "힘 " .. tostring(stats.str or 0)
+				.. "   민첩 " .. tostring(stats.agi or 0) .. "   지능 " .. tostring(stats.int or 0)
+				.. "\n체력 " .. tostring(stats.vit or 0) .. "   감각 " .. tostring(stats.sense or 0)
+				.. "   행운 " .. tostring(stats.luck or 0)
+		end
+		local inventory = self.Snapshot ~= nil and self.Snapshot.inventory or nil
+		local slots = inventory ~= nil and inventory.equippedByCharacter ~= nil
+			and inventory.equippedByCharacter[character.characterId] or {}
+		if isvalid(self.DetailEquipmentEntity) then
+			self.DetailEquipmentEntity.TextGUIRendererComponent.Text = "무기  " .. self:DisplayEquippedItem(slots.weapon)
+				.. "\n방어구  " .. self:DisplayEquippedItem(slots.armor)
+				.. "\n장신구  " .. self:DisplayEquippedItem(slots.accessory)
+		end
+		if isvalid(self.EquipmentChangeEntity) then
+			self.EquipmentChangeEntity.ButtonComponent.Enable = character.retired ~= true
+			self.EquipmentChangeEntity.TextGUIRendererComponent.Text = "장비 교체"
+		end
+		self:PrepareDetailAvatar(character)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OpenEquipmentChange()
+		local character = self:FindRosterCharacter(self.SelectedDetailCharacterId)
+		if character == nil then self.StatusText.Text = "장비를 바꿀 대원을 먼저 선택하세요." return end
+		local lock = self:CharacterLockLabel(character)
+		if lock == "탐험중" or lock == "작업중" then
+			self.StatusText.Text = self:CharacterName(character) .. "은(는) 현재 " .. lock .. "이라 장비를 바꿀 수 없습니다."
+			return
+		end
+		self.SessionActive = false
+		self.ScreenRoot.Enable = false
+		self.AwaitingInitialLoad = false
+		self.AwaitingSetSquad = false
+		self.AwaitingRefreshLoad = false
+		_UIScreenStateLogic:Navigate("OPEN_MANAGEMENT_FOR_DISPATCH",
+			_HttpService:JSONEncode({ characterId = character.characterId }))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ResumeAfterEquipment()
+		-- Reopens the exact member-selection session and refreshes equipment without resetting step one.
+		self.SessionActive = true
+		self.ScreenRoot.Enable = true
+		self.AwaitingInitialLoad = false
+		self.AwaitingSetSquad = false
+		self.AwaitingRefreshLoad = true
+		self:SetStep("MEMBERS")
+		self.StatusText.Text = "변경한 장비를 출정 정보에 반영하는 중..."
+		local bridge = self:GetBridge()
+		if bridge == nil then self.AwaitingRefreshLoad = false return end
+		self.SeenSequence = bridge.ResultSequence
+		bridge:RequestLoad("dispatch-equipment-refresh-" .. _UtilLogic:NewGuid())
+	end
+
+	@ExecSpace("ClientOnly")
 	method void ToggleMember(integer index)
-		-- Adds or removes one eligible member from the pending three-person squad.
+		-- Every card opens its detail; only eligible cards also toggle the departure selection.
 		local character = self.RosterCharacters ~= nil and self.RosterCharacters[index] or nil
 		if character == nil then return end
+		self:RenderSelectedCharacterDetail(character)
 		local lock = self:CharacterLockLabel(character)
-		if lock ~= "" then self.StatusText.Text = self:CharacterName(character) .. " · " .. lock .. " 상태라 선택할 수 없습니다." return end
+		if lock ~= "" then
+			self.StatusText.Text = self:CharacterName(character) .. " · " .. lock .. " 상태입니다. 상세 정보는 확인할 수 있지만 출정 선택은 불가합니다."
+			return
+		end
 		if self:ContainsMember(character.characterId) then
 			for selectedIndex, selectedId in ipairs(self.SelectedMemberIds) do
 				if selectedId == character.characterId then table.remove(self.SelectedMemberIds, selectedIndex) break end
@@ -450,33 +694,43 @@ script ExpeditionDispatchUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void RenderMemberSelection()
-		-- Renders the complete owned roster in one draggable list with explicit state marks.
-		self.RosterCharacters = {}
-		for _, character in ipairs(self.Snapshot ~= nil and self.Snapshot.characters or {}) do
-			if character.retired ~= true then table.insert(self.RosterCharacters, character) end
-		end
-		table.sort(self.RosterCharacters, function(a, b)
-			local left = self:CharacterName(a)
-			local right = self:CharacterName(b)
-			if left == right then return (a.characterId or "") < (b.characterId or "") end
-			return left < right
-		end)
+		-- Renders every owned character as a full-avatar card in the draggable four-column grid.
+		self:RebuildRosterCharacters()
 		for index = 1, 30 do
 			local entity = self.MemberButtons ~= nil and self.MemberButtons[index] or nil
+			local nameEntity = self.MemberNameEntities ~= nil and self.MemberNameEntities[index] or nil
+			local stateEntity = self.MemberStateEntities ~= nil and self.MemberStateEntities[index] or nil
 			local character = self.RosterCharacters[index]
 			if isvalid(entity) then
 				entity.Enable = character ~= nil
 				if character ~= nil then
 					local lock = self:CharacterLockLabel(character)
 					local selected = self:ContainsMember(character.characterId)
-					local state = selected and "선택됨 " .. tostring(#self.SelectedMemberIds) .. "/3"
+					local state = selected and "선택됨"
 						or (lock ~= "" and lock or "출정 가능")
-					entity.TextGUIRendererComponent.Text = (selected and "● " or "") .. self:CharacterName(character)
-						.. "  Lv." .. tostring(character.level or 1) .. "  ·  " .. state
-					entity.ButtonComponent.Enable = lock == ""
+					if isvalid(nameEntity) then
+						nameEntity.TextGUIRendererComponent.Text = self:CharacterName(character) .. "  Lv." .. tostring(character.level or 1)
+						nameEntity.TextGUIRendererComponent.FontColor = selected and Color(0.28, 0.15, 0.06, 1) or Color(1, 0.96, 0.82, 1)
+					end
+					if isvalid(stateEntity) then
+						stateEntity.TextGUIRendererComponent.Text = state
+						stateEntity.TextGUIRendererComponent.FontColor = selected and Color(0.35, 0.18, 0.05, 1)
+							or (lock ~= "" and Color(1, 0.58, 0.42, 1) or Color(1, 0.87, 0.48, 1))
+					end
+					entity.SpriteGUIRendererComponent.ImageRUID = DataRef(selected
+						and "e22dca176e7c48b39d5b40554b546e22" or "9bb8e4d004fb46bb9c1b528b3c1ebf9f")
+					entity.SpriteGUIRendererComponent.Color = lock ~= "" and Color(0.58, 0.58, 0.58, 1) or Color.white
+					-- Locked cards remain clickable so their stats and equipment can still be inspected.
+					entity.ButtonComponent.Enable = true
 				end
 			end
 		end
+		local detailCharacter = self:FindRosterCharacter(self.SelectedDetailCharacterId)
+		if detailCharacter == nil and self.RosterCharacters[1] ~= nil then
+			detailCharacter = self.RosterCharacters[1]
+			self.SelectedDetailCharacterId = detailCharacter.characterId
+		end
+		self:RenderSelectedCharacterDetail(detailCharacter)
 		local selectedNames = {}
 		for _, characterId in ipairs(self.SelectedMemberIds or {}) do
 			table.insert(selectedNames, self:CharacterName(self:FindRosterCharacter(characterId)))
@@ -502,6 +756,9 @@ script ExpeditionDispatchUILogic extends Logic
 		local bridge = self:GetBridge()
 		if bridge == nil then return end
 		self.StatusText.Text = "선택한 3명으로 소대를 확정하는 중..."
+		self.AwaitingSetSquad = true
+		self.SeenSequence = bridge.ResultSequence
+		if isvalid(self.ConfirmMembersEntity) then self.ConfirmMembersEntity.ButtonComponent.Enable = false end
 		bridge:RequestSetSquad(self.SelectedSquadId, self.SelectedMemberIds[1], self.SelectedMemberIds[2],
 			self.SelectedMemberIds[3], squad.version or 1, "dispatch-set-squad-" .. _UtilLogic:NewGuid())
 	end
@@ -585,24 +842,49 @@ script ExpeditionDispatchUILogic extends Logic
 		local bridge = self:GetBridge()
 		if bridge == nil or bridge.ResultSequence == self.SeenSequence then return end
 		self.SeenSequence = bridge.ResultSequence
-		if bridge.LastOperation ~= "Load" and bridge.LastOperation ~= "SetSquad" then return end
+		local ownsInitialLoad = bridge.LastOperation == "Load" and self.AwaitingInitialLoad
+		local ownsRefreshLoad = bridge.LastOperation == "Load" and self.AwaitingRefreshLoad
+		local ownsSetSquad = bridge.LastOperation == "SetSquad" and self.AwaitingSetSquad
+		if not ownsInitialLoad and not ownsRefreshLoad and not ownsSetSquad then return end
 		if not bridge.LastResultOk then
-			self.StatusText.Text = bridge.LastOperation == "SetSquad"
+			if ownsInitialLoad then self.AwaitingInitialLoad = false end
+			if ownsRefreshLoad then self.AwaitingRefreshLoad = false end
+			if ownsSetSquad then self.AwaitingSetSquad = false end
+			self.StatusText.Text = ownsSetSquad
 				and ("소대 확정 실패: " .. bridge.LastResultCode .. " · 상태를 다시 확인해 주세요.")
 				or ("요청 실패: " .. bridge.LastResultCode)
+			if ownsSetSquad and isvalid(self.ConfirmMembersEntity) then
+				self.ConfirmMembersEntity.ButtonComponent.Enable = #self.SelectedMemberIds == 3
+			end
 			return
 		end
 		self.Snapshot = _HttpService:JSONDecode(bridge.LastPayloadJson)
-		if bridge.LastOperation == "SetSquad" then
+		if ownsSetSquad then
+			self.AwaitingSetSquad = false
 			self.StatusText.Text = "선택한 3명으로 소대가 확정되었습니다. 탐험 방식을 고르세요."
 			self:SetStep("MODE")
 			log("DE-DUNGEON-UI MEMBER_SELECTION_SAVED squad=" .. self.SelectedSquadId .. " count=3")
-		else self:SetStep("SQUADS") end
+		elseif ownsRefreshLoad then
+			self.AwaitingRefreshLoad = false
+			self:WarmRosterAvatars()
+			self:SetStep("MEMBERS")
+			self.StatusText.Text = "장비 변경 반영 완료 · 출정 대원 선택을 계속하세요."
+			log("DE-DUNGEON-UI EQUIPMENT_REFRESHED character=" .. tostring(self.SelectedDetailCharacterId))
+		else
+			self.AwaitingInitialLoad = false
+			self:WarmRosterAvatars()
+			self:SetStep("SQUADS")
+		end
 	end
 
 	@ExecSpace("ClientOnly")
 	method void Close()
 		self.SessionActive = false
+		self.AwaitingInitialLoad = false
+		self.AwaitingSetSquad = false
+		self.AwaitingRefreshLoad = false
+		self.AvatarWarmSerial += 1
+		self.DetailAvatarSerial += 1
 		self.ScreenRoot.Enable = false
 		_UIScreenStateLogic:Navigate("OPEN_PRODUCT_HOME", "")
 	end
@@ -616,7 +898,11 @@ script ExpeditionDispatchUILogic extends Logic
 	method void OnEndPlay()
 		self.SessionActive = false
 		if self.PollTimerId > 0 then _TimerService:ClearTimer(self.PollTimerId) end
+		if self.AvatarRevealTimerId > 0 then _TimerService:ClearTimer(self.AvatarRevealTimerId) end
+		if self.DetailAvatarTimerId > 0 then _TimerService:ClearTimer(self.DetailAvatarTimerId) end
 		self.PollTimerId = 0
+		self.AvatarRevealTimerId = 0
+		self.DetailAvatarTimerId = 0
 		if self.Handlers == nil then return end
 		self.CloseButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.close)
 		self.BackButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.back)
@@ -642,6 +928,9 @@ script ExpeditionDispatchUILogic extends Logic
 		end
 		if isvalid(self.ConfirmMembersEntity) and self.Handlers.confirmMembers ~= nil then
 			self.ConfirmMembersEntity:DisconnectEvent(ButtonClickEvent, self.Handlers.confirmMembers)
+		end
+		if isvalid(self.EquipmentChangeEntity) and self.Handlers.equipmentChange ~= nil then
+			self.EquipmentChangeEntity:DisconnectEvent(ButtonClickEvent, self.Handlers.equipmentChange)
 		end
 		self.Handlers = nil
 	end

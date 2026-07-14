@@ -85,7 +85,7 @@ script CharacterMetaLogic extends Logic
 		if character.appearance == nil then
 			character.appearance = self:BuildAppearance(ownerProfileCode, character.characterId, nil, nil, nil)
 			changed = true
-		elseif character.appearance.schemaVersion ~= 2 then
+		elseif character.appearance.schemaVersion ~= 3 then
 			local legacyAppearance = character.appearance
 			character.appearance = self:BuildAppearance(ownerProfileCode, character.characterId,
 				legacyAppearance.hairIndex, legacyAppearance.faceIndex, legacyAppearance.outfitIndex)
@@ -613,6 +613,9 @@ script CharacterMetaLogic extends Logic
 		if #hall == 0 then hall = nil end
 		if #instructors == 0 then instructors = nil end
 		if #scoutJobs == 0 then scoutJobs = nil end
+		local wingCosmetics = { "NONE" }
+		local ownedCosmetics = refreshed.resourceData.convenience ~= nil and refreshed.resourceData.convenience.cosmetics or {}
+		if ownedCosmetics.WING_AURORA_ANGEL == true then table.insert(wingCosmetics, "WING_AURORA_ANGEL") end
 		local current = self:CountActiveCharacters(data)
 		local capacity = math.min(30, (meta.rosterBaseCapacity or 15) + (meta.rosterExtraSlots or 0))
 		return { ok = true, code = "OK", schemaVersion = 1, characterDataVersion = data.dataVersion,
@@ -620,7 +623,7 @@ script CharacterMetaLogic extends Logic
 			lastSpecialBondDialogues = meta.lastSpecialBondDialogues,
 			instructors = instructors, scoutJobs = scoutJobs, scoutSlotCount = scoutSlotCount,
 			serverNowUtcMs = serverNowUtcMs, rosterCurrent = current, rosterCapacity = capacity,
-			appearanceTokens = refreshed.resourceData.wallet.appearance_token or 0,
+			appearanceTokens = refreshed.resourceData.wallet.appearance_token or 0, wingCosmetics = wingCosmetics,
 			scoutInstantTickets = refreshed.resourceData.wallet.scout_instant_ticket or 0 }
 	end
 
@@ -740,7 +743,7 @@ script CharacterMetaLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method void HandleCustomize(string userId, string characterId, integer hairIndex, integer faceIndex, integer outfitIndex, string operationId)
+	method void HandleCustomize(string userId, string characterId, integer hairIndex, integer faceIndex, integer outfitIndex, string wingCosmeticId, string operationId)
 		-- Consumes one appearance token and atomically stores a validated avatar combination.
 		local code = self:ValidateRequest(userId, operationId)
 		local owner = code == "OK" and self:FindOwner(userId) or nil
@@ -755,10 +758,20 @@ script CharacterMetaLogic extends Logic
 			elseif character.runLockId ~= nil and character.runLockId ~= "" then code = "CHARACTER_BUSY"
 			elseif hairIndex < 1 or hairIndex > 100 or faceIndex < 1 or faceIndex > 100 or outfitIndex < 1 or outfitIndex > 100 then code = "APPEARANCE_INVALID"
 			else
+				local normalizedWingId = wingCosmeticId == "NONE" and "" or (wingCosmeticId or "")
+				local wingRuid = normalizedWingId ~= "" and _SeasonPassEntitlementLogic:GetWingCosmeticRuid(normalizedWingId) or ""
+				local resourceData = resources:GetData()
+				if normalizedWingId ~= "" and (wingRuid == "" or resourceData.convenience == nil
+					or resourceData.convenience.cosmetics == nil or resourceData.convenience.cosmetics[normalizedWingId] ~= true) then
+					code = "COSMETIC_NOT_OWNED"
+				end
+				if code ~= "OK" then self:SendSnapshotResult("Customize", false, code, owner, userId) return end
 				local spent = resources:SpendWalletOnce("appearance:" .. operationId, { appearance_token = 1 })
 				if not spent.ok then code = spent.code
 				else
 					character.appearance = self:BuildAppearance(owner.PlayerComponent.ProfileCode, characterId, hairIndex, faceIndex, outfitIndex)
+					character.appearance.wingCosmeticId = normalizedWingId
+					character.appearance.capeRuid = wingRuid
 					self:MarkMetaOperation(data.characterMeta, operationId)
 					data.dataVersion = (data.dataVersion or 1) + 1
 					component.PayloadJson = _HttpService:JSONEncode(data)

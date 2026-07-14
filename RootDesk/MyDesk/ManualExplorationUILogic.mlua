@@ -121,6 +121,18 @@ script ManualExplorationUILogic extends Logic
 
 	property boolean StartRequestPending = false
 
+	property string AwaitingLoadKind = ""
+
+	property string PendingRequestId = ""
+
+	property number RequestDeadline = 0
+
+	property number RequestTimeoutSeconds = 10
+
+	property integer StartAttemptCount = 0
+
+	property integer MaxStartAttempts = 2
+
 	property boolean ConflictReloadPending = false
 
 	property string PendingCommand = ""
@@ -232,14 +244,28 @@ script ManualExplorationUILogic extends Logic
 		end
 		self:ApplyDungeonTheme()
 		self.SessionActive = true
+		self.Run = nil
+		self.Manual = nil
+		self.MoveTargets = {}
+		self.PendingCommand = ""
+		self.PendingMoveFrom = ""
+		self.PendingMoveTo = ""
+		self.PendingCommandResult = nil
 		self.StartRequestPending = false
+		self.AwaitingLoadKind = "INITIAL"
+		self.PendingRequestId = ""
+		self.StartAttemptCount = 0
 		self.ConflictReloadPending = false
 		self.SeenSequence = bridge.ResultSequence
 		self.ScreenRoot.Enable = true
 		local mapWindow = self:GetMapWindow()
 		if isvalid(mapWindow) then mapWindow.Enable = true end
 		self.StatusText.Text = "탐험 상태를 확인하는 중..."
-		bridge:RequestLoad("manual-open-" .. _UtilLogic:NewGuid())
+		self:SetRunInteractionEnabled(false)
+		self.RequestDeadline = _UtilLogic.ElapsedSeconds + self.RequestTimeoutSeconds
+		local requestId = "manual-open-" .. _UtilLogic:NewGuid()
+		self.PendingRequestId = requestId
+		bridge:RequestLoad(requestId)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -248,6 +274,10 @@ script ManualExplorationUILogic extends Logic
 		self:ClearPresentationTimers()
 		self.SessionActive = false
 		self.StartRequestPending = false
+		self.AwaitingLoadKind = ""
+		self.PendingRequestId = ""
+		self.RequestDeadline = 0
+		self.StartAttemptCount = 0
 		self.ConflictReloadPending = false
 		self.ScreenRoot.Enable = false
 		if isvalid(self.ActivityRoot) then self.ActivityRoot.Enable = false end
@@ -263,23 +293,80 @@ script ManualExplorationUILogic extends Logic
 		-- Projects only responses requested by the active manual-dungeon session.
 		if not self.SessionActive then return end
 		local bridge = self:GetBridge()
-		if bridge == nil or bridge.ResultSequence == self.SeenSequence then return end
+		if bridge == nil then return end
+		local now = _UtilLogic.ElapsedSeconds
+		if self.RequestDeadline > 0 and now >= self.RequestDeadline then
+			local timedOutCommand = self.PendingCommand
+			local timedOutOperation = self.StartRequestPending and "StartRun"
+				or (self.PendingCommand ~= "" and "ManualCommand" or "Load")
+			if self.StartRequestPending or self.PendingCommand ~= "" then
+				self.StartRequestPending = false
+				self.PendingCommand = ""
+				self.PendingMoveFrom = ""
+				self.PendingMoveTo = ""
+				self.PendingCommandResult = nil
+				self.AwaitingLoadKind = timedOutCommand == "CANCEL_RUN" and "CANCEL_RECOVERY" or "TIMEOUT_RECOVERY"
+				self.ConflictReloadPending = true
+				self.SeenSequence = bridge.ResultSequence
+				self.RequestDeadline = now + self.RequestTimeoutSeconds
+				self.StatusText.Text = "응답이 지연되어 최신 탐험 상태를 다시 확인하는 중..."
+				self:SetRunInteractionEnabled(false)
+				local recoveryRequestId = "manual-timeout-recovery-" .. _UtilLogic:NewGuid()
+				self.PendingRequestId = recoveryRequestId
+				bridge:RequestLoad(recoveryRequestId)
+				log_warning("DE-MANUAL REQUEST_TIMEOUT operation=" .. timedOutOperation .. " recovery=Load")
+			else
+				local loadKind = self.AwaitingLoadKind
+				self.AwaitingLoadKind = ""
+				self.PendingRequestId = ""
+				self.ConflictReloadPending = false
+				self.RequestDeadline = 0
+				self.StatusText.Text = "탐험 정보를 불러오지 못했습니다. 창을 닫고 다시 시도해 주세요."
+				self:SetRunInteractionEnabled(false)
+				log_warning("DE-MANUAL REQUEST_TIMEOUT operation=Load kind=" .. tostring(loadKind))
+			end
+			return
+		end
+		if bridge.ResultSequence == self.SeenSequence then return end
 		self.SeenSequence = bridge.ResultSequence
+		local operation = bridge.LastOperation
+		local actionMatches = self.PendingRequestId ~= ""
+			and bridge.LastClientActionId == self.PendingRequestId
+		local ownsResult = actionMatches and ((operation == "Load" and self.AwaitingLoadKind ~= "")
+			or (operation == "StartRun" and self.StartRequestPending)
+			or (operation == "ManualCommand" and self.PendingCommand ~= ""))
+		if not ownsResult then
+			log("DE-MANUAL RESULT_IGNORED operation=" .. tostring(operation)
+				.. " expectedAction=" .. tostring(self.PendingRequestId)
+				.. " receivedAction=" .. tostring(bridge.LastClientActionId))
+			return
+		end
+		self.PendingRequestId = ""
+		self.RequestDeadline = 0
 		if not bridge.LastResultOk then
-			if bridge.LastOperation == "StartRun" then self.StartRequestPending = false end
+			if operation == "Load" then self.AwaitingLoadKind = "" end
+			if operation == "StartRun" then self.StartRequestPending = false end
 			if bridge.LastResultCode == "VERSION_CONFLICT"
-				and (bridge.LastOperation == "StartRun" or bridge.LastOperation == "ManualCommand") then
+				and (operation == "StartRun" or operation == "ManualCommand") then
+				self.PendingCommand = ""
+				self.PendingMoveFrom = ""
+				self.PendingMoveTo = ""
+				self.PendingCommandResult = nil
 				if not self.ConflictReloadPending then
 					self.ConflictReloadPending = true
+					self.AwaitingLoadKind = "CONFLICT"
+					self.RequestDeadline = now + self.RequestTimeoutSeconds
 					self.StatusText.Text = "최신 탐험 정보를 다시 불러오는 중..."
-					self:SetNodeButtonsEnabled(false)
-					bridge:RequestLoad("manual-conflict-reload-" .. _UtilLogic:NewGuid())
-					log("DE-MANUAL VERSION_RECOVERY operation=" .. tostring(bridge.LastOperation)
+					self:SetRunInteractionEnabled(false)
+					local reloadRequestId = "manual-conflict-reload-" .. _UtilLogic:NewGuid()
+					self.PendingRequestId = reloadRequestId
+					bridge:RequestLoad(reloadRequestId)
+					log("DE-MANUAL VERSION_RECOVERY operation=" .. tostring(operation)
 						.. " squad=" .. tostring(self.SelectedSquadId))
 				end
 				return
 			end
-			if bridge.LastOperation == "ManualCommand" then
+			if operation == "ManualCommand" then
 				self.PendingCommand = ""
 				self.PendingMoveFrom = ""
 				self.PendingMoveTo = ""
@@ -287,9 +374,13 @@ script ManualExplorationUILogic extends Logic
 				if bridge.LastResultCode == "EDGE_CLOSED" or bridge.LastResultCode == "EDGE_NOT_ALLOWED" then
 					if not self.ConflictReloadPending then
 						self.ConflictReloadPending = true
+						self.AwaitingLoadKind = "EDGE_RECOVERY"
+						self.RequestDeadline = now + self.RequestTimeoutSeconds
 						self.StatusText.Text = "변경된 길 정보를 다시 불러오는 중..."
-						self:SetNodeButtonsEnabled(false)
-						bridge:RequestLoad("manual-edge-reload-" .. _UtilLogic:NewGuid())
+						self:SetRunInteractionEnabled(false)
+						local reloadRequestId = "manual-edge-reload-" .. _UtilLogic:NewGuid()
+						self.PendingRequestId = reloadRequestId
+						bridge:RequestLoad(reloadRequestId)
 						log("DE-MANUAL EDGE_RECOVERY code=" .. tostring(bridge.LastResultCode))
 					end
 					return
@@ -297,27 +388,62 @@ script ManualExplorationUILogic extends Logic
 				self:Render()
 			end
 			self.StatusText.Text = self:FormatRequestError(bridge.LastResultCode)
-			if bridge.LastOperation == "StartRun" then
+			if operation == "StartRun" then
 				log("DE-MANUAL START_BLOCKED code=" .. tostring(bridge.LastResultCode)
 					.. " squad=" .. tostring(self.SelectedSquadId))
 			end
 			return
 		end
-		if bridge.LastOperation == "Load" then
+		if operation == "Load" then
+			local loadKind = self.AwaitingLoadKind
+			self.AwaitingLoadKind = ""
 			self.ConflictReloadPending = false
 			local payload = _HttpService:JSONDecode(bridge.LastPayloadJson)
-			local active = payload.activeRun
+			local active = payload ~= nil and payload.activeRun or nil
+			if active == nil then
+				self.StatusText.Text = "탐험 정보를 읽지 못했습니다. 창을 닫고 다시 시도해 주세요."
+				self:SetRunInteractionEnabled(false)
+				log_warning("DE-MANUAL LOAD_PAYLOAD_INVALID kind=" .. tostring(loadKind))
+				return
+			end
+			if loadKind == "CANCEL_RECOVERY" and (active.state == "CLAIMED" or active.state == "NONE") then
+				self:ClearPresentationTimers()
+				self.SessionActive = false
+				self.Run = nil
+				self.Manual = nil
+				self.MoveTargets = {}
+				self.PendingCommand = ""
+				self.PendingMoveFrom = ""
+				self.PendingMoveTo = ""
+				self.PendingCommandResult = nil
+				self.ScreenRoot.Enable = false
+				log("DE-MANUAL CANCEL_RECOVERED state=" .. tostring(active.state)
+					.. " version=" .. tostring(active.version))
+				_UIScreenStateLogic:Navigate("OPEN_DUNGEON_EXPEDITION", "")
+				return
+			end
 			if active.state == "CLAIMED" or active.state == "NONE" then
 				if self.StartRequestPending then
 					log("DE-MANUAL START_DUPLICATE_IGNORED version=" .. tostring(active.version)
 						.. " squad=" .. tostring(self.SelectedSquadId))
 					return
 				end
+				if self.StartAttemptCount >= self.MaxStartAttempts then
+					self.StatusText.Text = "탐험을 시작하지 못했습니다. 창을 닫고 다시 시도해 주세요."
+					self:SetRunInteractionEnabled(false)
+					log_warning("DE-MANUAL START_RETRY_EXHAUSTED attempts=" .. tostring(self.StartAttemptCount))
+					return
+				end
+				self.StartAttemptCount += 1
 				self.StartRequestPending = true
+				self.RequestDeadline = now + self.RequestTimeoutSeconds
 				bridge.LastRequestContext = "MANUAL"
 				log("DE-MANUAL START_REQUEST version=" .. tostring(active.version)
-					.. " squad=" .. tostring(self.SelectedSquadId))
-				bridge:RequestStartRun(active.version, "manual-ui-start-" .. _UtilLogic:NewGuid(), "MANUAL", self.SelectedDungeonId, self.SelectedSquadId)
+					.. " squad=" .. tostring(self.SelectedSquadId)
+					.. " attempt=" .. tostring(self.StartAttemptCount))
+				local startRequestId = "manual-ui-start-" .. _UtilLogic:NewGuid()
+				self.PendingRequestId = startRequestId
+				bridge:RequestStartRun(active.version, startRequestId, "MANUAL", self.SelectedDungeonId, self.SelectedSquadId)
 				return
 			end
 			if active.state == "FINISHED_UNCLAIMED" and active.run ~= nil then
@@ -329,13 +455,30 @@ script ManualExplorationUILogic extends Logic
 			end
 			self.Run = active.run
 			self.Manual = self.Run ~= nil and self.Run.manual or nil
+			self.StartAttemptCount = 0
 			self:Render()
+			if loadKind == "CANCEL_RECOVERY" then
+				self.StatusText.Text = self.StatusText.Text .. "\n취소 응답이 지연되어 기존 탐험을 복구했습니다."
+				log("DE-MANUAL CANCEL_RECOVERY_ACTIVE version=" .. tostring(active.version))
+			end
 			self:PresentPendingActivityIfNeeded()
 			return
 		end
-		if bridge.LastOperation ~= "StartRun" and bridge.LastOperation ~= "ManualCommand" then return end
-		if bridge.LastOperation == "StartRun" then self.StartRequestPending = false end
+		if operation ~= "StartRun" and operation ~= "ManualCommand" then return end
+		if operation == "StartRun" then
+			self.StartRequestPending = false
+			self.StartAttemptCount = 0
+		end
 		local result = _HttpService:JSONDecode(bridge.LastPayloadJson)
+		if result == nil or (result.cancelled ~= true and result.run == nil) then
+			self.PendingCommand = ""
+			self.PendingMoveFrom = ""
+			self.PendingMoveTo = ""
+			self.StatusText.Text = "탐험 응답을 읽지 못했습니다. 최신 상태를 다시 확인해 주세요."
+			self:SetRunInteractionEnabled(false)
+			log_warning("DE-MANUAL RESULT_PAYLOAD_INVALID operation=" .. tostring(operation))
+			return
+		end
 		if result.cancelled == true then
 			self:ClearPresentationTimers()
 			self.SessionActive = false
@@ -504,6 +647,9 @@ script ManualExplorationUILogic extends Logic
 		-- Renders current party gauges and up to three deterministic exits.
 		self:ApplyDungeonTheme()
 		if self.Manual == nil then self.StatusText.Text = "탐험 데이터를 준비하는 중입니다." return end
+		self.Action1Button.Enable = true
+		self.Action2Button.Enable = true
+		self.EscapeButton.Enable = true
 		local party = self.Manual.parties[self.Manual.playerPartyId]
 		-- Saved v1 runs can reach the client before their first v2 server command migrates them.
 		-- Always derive presentation labels and context actions from the canonical graph.
@@ -924,6 +1070,16 @@ script ManualExplorationUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void MoveToNode(string targetNodeId)
 		-- Begins a server-validated move and remembers the visual edge to traverse.
+		if self.Manual == nil or self.Run == nil then
+			self.StatusText.Text = "탐험 상태를 불러오는 중입니다. 잠시만 기다려 주세요."
+			log("DE-MANUAL NODE_CLICK_BLOCKED reason=RUN_NOT_READY target=" .. tostring(targetNodeId))
+			return
+		end
+		if self.StartRequestPending or self.AwaitingLoadKind ~= "" or self.PendingCommand ~= "" then
+			self.StatusText.Text = "이전 요청을 처리하는 중입니다. 잠시만 기다려 주세요."
+			log("DE-MANUAL NODE_CLICK_BLOCKED reason=REQUEST_PENDING target=" .. tostring(targetNodeId))
+			return
+		end
 		for _, nodeId in ipairs(self.MoveTargets or {}) do
 			if nodeId == targetNodeId then
 				local party = self:GetPlayerParty()
@@ -935,6 +1091,8 @@ script ManualExplorationUILogic extends Logic
 				return
 			end
 		end
+		self.StatusText.Text = "현재 위치에서 이동할 수 없는 노드입니다. 초록 경로를 선택하세요."
+		log("DE-MANUAL NODE_CLICK_BLOCKED reason=TARGET_NOT_AVAILABLE target=" .. tostring(targetNodeId))
 	end
 
 	@ExecSpace("ClientOnly")
@@ -1394,19 +1552,50 @@ script ManualExplorationUILogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method void SetRunInteractionEnabled(boolean enabled)
+		-- Locks every map command until one owned Load, StartRun, or ManualCommand response is ready.
+		self:SetNodeButtonsEnabled(enabled)
+		self.Action1Button.Enable = enabled
+		self.Action2Button.Enable = enabled
+		self.EscapeButton.Enable = enabled
+	end
+
+	@ExecSpace("ClientOnly")
 	method void SetNodeButtonsEnabled(boolean enabled)
+		-- Enables only the current authoritative move targets and never revives unrelated nodes.
+		local moveSet = {}
+		if enabled then
+			for _, nodeId in ipairs(self.MoveTargets or {}) do moveSet[nodeId] = true end
+		end
 		for index = 1, 21 do
-			local node = self:GetNodeEntity("N" .. string.format("%02d", index))
-			if isvalid(node) then node.ButtonComponent.Enable = enabled and node.ButtonComponent.Enable end
+			local nodeId = "N" .. string.format("%02d", index)
+			local node = self:GetNodeEntity(nodeId)
+			if isvalid(node) then node.ButtonComponent.Enable = enabled and node.Enable and moveSet[nodeId] == true end
 		end
 	end
 
 	@ExecSpace("ClientOnly")
 	method void SendCommand(string command, string argument)
 		-- Sends a versioned command through the Player bridge.
-		if self.Run == nil then return end
+		if self.Run == nil or self.Manual == nil then
+			self.StatusText.Text = "탐험 상태를 불러오는 중입니다. 잠시만 기다려 주세요."
+			return
+		end
+		if self.PendingCommand ~= "" or self.StartRequestPending or self.AwaitingLoadKind ~= "" then
+			self.StatusText.Text = "이전 명령을 처리하는 중입니다. 잠시만 기다려 주세요."
+			return
+		end
+		local bridge = self:GetBridge()
+		if bridge == nil then
+			self.StatusText.Text = "탐험 연결을 확인할 수 없습니다. 창을 닫고 다시 시도해 주세요."
+			return
+		end
 		self.PendingCommand = command
-		self:GetBridge():RequestManualCommand(self.Run.runId, command, argument, self.Run.version, "manual-ui-" .. _UtilLogic:NewGuid())
+		self:SetRunInteractionEnabled(false)
+		self.RequestDeadline = _UtilLogic.ElapsedSeconds + self.RequestTimeoutSeconds
+		local requestId = "manual-ui-" .. _UtilLogic:NewGuid()
+		self.PendingRequestId = requestId
+		bridge:RequestManualCommand(self.Run.runId, command, argument, self.Run.version, requestId)
 		self.StatusText.Text = "명령 처리 중..."
 	end
 
@@ -1416,6 +1605,10 @@ script ManualExplorationUILogic extends Logic
 		self:ClearPresentationTimers()
 		self.SessionActive = false
 		self.StartRequestPending = false
+		self.AwaitingLoadKind = ""
+		self.PendingRequestId = ""
+		self.RequestDeadline = 0
+		self.StartAttemptCount = 0
 		self.ConflictReloadPending = false
 		if self.PollTimerId > 0 then _TimerService:ClearTimer(self.PollTimerId) end
 		self.PollTimerId = 0

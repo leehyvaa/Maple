@@ -85,9 +85,23 @@ script ExpeditionMaintenanceUILogic extends Logic
 
 	property ButtonComponent GrowthPolicyButton = "d597261c-a5b1-4bd8-8b5b-1def1518115f"
 
+	property Entity PresetPanel = "e3120438-03c1-4cdc-a54a-6a2408a4fa2f"
+
+	property ButtonComponent BalancedPolicyButton = "c74b468a-7fca-457b-bfef-c9c7a8776cf8"
+
+	property ButtonComponent OffensePolicyButton = "8ec02d0a-6a55-47f5-9b0b-79aa937df6b2"
+
+	property ButtonComponent SurvivalPolicyButton = "6d578ea2-84e2-44e6-ab4d-b07a3d23df71"
+
+	property ButtonComponent ExplorationPolicyButton = "2066e0b7-1833-451f-89b3-73584ee13028"
+
+	property ButtonComponent FarmingPolicyButton = "98245fdc-15d1-43ff-b027-2f257e65c648"
+
 	property ButtonComponent InheritanceBoosterButton = "4c55800c-99ab-4060-938c-b8eb60578252"
 
 	property ButtonComponent CustomSaveButton = "3c4b01cd-6908-4292-8d1e-b8ab759a84fa"
+
+	property ButtonComponent CustomBackButton = "6cb65330-1bd9-46d3-91d4-edc110e7ab73"
 
 	property ButtonComponent StrPolicyButton = "5198d233-fb5b-4778-8ad6-c8f293a91231"
 
@@ -157,6 +171,12 @@ script ExpeditionMaintenanceUILogic extends Logic
 
 	property string CustomCharacterId = ""
 
+	property string PolicyEditorMode = "PRESET"
+
+	property string CustomPrimaryKey = ""
+
+	property table CustomSecondaryKeys = nil
+
 	property boolean UseInheritanceBooster = false
 
 	property any SpecialSelections = nil
@@ -175,6 +195,14 @@ script ExpeditionMaintenanceUILogic extends Logic
 
 	property Entity CharacterAvatar = nil
 
+	property integer SnapshotLoadSerial = 0
+
+	property integer AvatarApplySerial = 0
+
+	property number AvatarSettleElapsed = 0
+
+	property string ReturnRoute = "PRODUCT_HOME"
+
 	@ExecSpace("ClientOnly")
 	method void OnBeginPlay()
 		-- Connects management controls once and keeps all UI interaction client-local.
@@ -183,6 +211,7 @@ script ExpeditionMaintenanceUILogic extends Logic
 		self.RosterButtons = {}
 		self.Handlers.roster = {}
 		self.CharacterAvatar = _EntityService:GetEntityByPath("/ui/ExpeditionMaintenanceUI/ScreenRoot/Window/CharacterTab/AvatarPanel/CharacterAvatar")
+		if isvalid(self.CharacterAvatar) then self.CharacterAvatar.Enable = false end
 		for index = 1, 30 do
 			local path = "/ui/ExpeditionMaintenanceUI/ScreenRoot/Window/CharacterRail/RosterScroll/RosterButton" .. string.format("%02d", index)
 			local entity = _EntityService:GetEntityByPath(path)
@@ -224,31 +253,46 @@ script ExpeditionMaintenanceUILogic extends Logic
 		self.Handlers.equip = self.EquipButton.Entity:ConnectEvent(ButtonClickEvent, self.EquipSelected)
 		self.Handlers.unequip = self.UnequipButton.Entity:ConnectEvent(ButtonClickEvent, self.UnequipSelected)
 		self.Handlers.dismantle = self.DismantleButton.Entity:ConnectEvent(ButtonClickEvent, self.DismantleSelected)
-		self.Handlers.growthPolicy = self.GrowthPolicyButton.Entity:ConnectEvent(ButtonClickEvent, self.CycleGrowthPolicy)
+		self.Handlers.growthPolicy = self.GrowthPolicyButton.Entity:ConnectEvent(ButtonClickEvent, self.ResolvePendingGrowth)
+		self.Handlers.balancedPolicy = self.BalancedPolicyButton.Entity:ConnectEvent(ButtonClickEvent, function() self:SelectPresetPolicy("BALANCED") end)
+		self.Handlers.offensePolicy = self.OffensePolicyButton.Entity:ConnectEvent(ButtonClickEvent, function() self:SelectPresetPolicy("OFFENSE") end)
+		self.Handlers.survivalPolicy = self.SurvivalPolicyButton.Entity:ConnectEvent(ButtonClickEvent, function() self:SelectPresetPolicy("SURVIVAL") end)
+		self.Handlers.explorationPolicy = self.ExplorationPolicyButton.Entity:ConnectEvent(ButtonClickEvent, function() self:SelectPresetPolicy("EXPLORATION") end)
+		self.Handlers.farmingPolicy = self.FarmingPolicyButton.Entity:ConnectEvent(ButtonClickEvent, function() self:SelectPresetPolicy("FARMING") end)
 		self.Handlers.inheritanceBooster = self.InheritanceBoosterButton.Entity:ConnectEvent(ButtonClickEvent, self.ToggleInheritanceBooster)
-		self.Handlers.customSave = self.CustomSaveButton.Entity:ConnectEvent(ButtonClickEvent, self.SaveCustomPolicy)
-		self.Handlers.strPolicy = self.StrPolicyButton.Entity:ConnectEvent(ButtonClickEvent, function() self:CycleCustomGroup("str") end)
-		self.Handlers.agiPolicy = self.AgiPolicyButton.Entity:ConnectEvent(ButtonClickEvent, function() self:CycleCustomGroup("agi") end)
-		self.Handlers.intPolicy = self.IntPolicyButton.Entity:ConnectEvent(ButtonClickEvent, function() self:CycleCustomGroup("int") end)
-		self.Handlers.vitPolicy = self.VitPolicyButton.Entity:ConnectEvent(ButtonClickEvent, function() self:CycleCustomGroup("vit") end)
-		self.Handlers.sensePolicy = self.SensePolicyButton.Entity:ConnectEvent(ButtonClickEvent, function() self:CycleCustomGroup("sense") end)
-		self.Handlers.luckPolicy = self.LuckPolicyButton.Entity:ConnectEvent(ButtonClickEvent, function() self:CycleCustomGroup("luck") end)
+		self.Handlers.customSave = self.CustomSaveButton.Entity:ConnectEvent(ButtonClickEvent, self.HandleCustomPolicyButton)
+		self.Handlers.customBack = self.CustomBackButton.Entity:ConnectEvent(ButtonClickEvent, self.CloseCustomPolicyEditor)
+		self.Handlers.strPolicy = self.StrPolicyButton.Entity:ConnectEvent(ButtonClickEvent, function() self:SelectCustomStat("str") end)
+		self.Handlers.agiPolicy = self.AgiPolicyButton.Entity:ConnectEvent(ButtonClickEvent, function() self:SelectCustomStat("agi") end)
+		self.Handlers.intPolicy = self.IntPolicyButton.Entity:ConnectEvent(ButtonClickEvent, function() self:SelectCustomStat("int") end)
+		self.Handlers.vitPolicy = self.VitPolicyButton.Entity:ConnectEvent(ButtonClickEvent, function() self:SelectCustomStat("vit") end)
+		self.Handlers.sensePolicy = self.SensePolicyButton.Entity:ConnectEvent(ButtonClickEvent, function() self:SelectCustomStat("sense") end)
+		self.Handlers.luckPolicy = self.LuckPolicyButton.Entity:ConnectEvent(ButtonClickEvent, function() self:SelectCustomStat("luck") end)
 		self.Handlers.skillStone = self.SkillStoneButton.Entity:ConnectEvent(ButtonClickEvent, self.UseAvailableSkillStone)
 		self.Handlers.fragmentExchange = self.FragmentExchangeButton.Entity:ConnectEvent(ButtonClickEvent, self.ExchangeAvailableFragments)
 		self.Handlers.engraving = self.EngravingButton.Entity:ConnectEvent(ButtonClickEvent, self.ApplyAvailableEngraving)
 		self.Handlers.awakening = self.AwakeningButton.Entity:ConnectEvent(ButtonClickEvent, self.UseAvailableAwakeningStone)
 		self.Handlers.injuryRemedy = self.InjuryRemedyButton.Entity:ConnectEvent(ButtonClickEvent, self.UseAvailableInjuryRemedy)
+		self.CustomSecondaryKeys = {}
 		self:SelectTab("CHARACTER")
 	end
 
 	@ExecSpace("ClientOnly")
 	method void OnUpdate(number delta)
 		-- Observes the player-owned RPC adapter and refreshes the cached server snapshot after mutations.
+		if self.AvatarSettleElapsed > 0 then
+			self.AvatarSettleElapsed -= delta
+			if self.AvatarSettleElapsed <= 0 and self.ScreenRoot.Enable and isvalid(self.CharacterAvatar) then
+				self.CharacterAvatar.Enable = true
+			end
+		end
 		if self.Bridge == nil then
 			local player = _UserService.LocalPlayer
 			if isvalid(player) then self.Bridge = player:GetComponent("script.GameRequestBridgeComponent") end
 			if self.Bridge == nil then return end
 		end
+		-- This singleton must not consume shared bridge results while its screen is hidden.
+		if not self.ScreenRoot.Enable then return end
 		if self.Bridge.ResultSequence == self.LastResultSequence then return end
 		self.LastResultSequence = self.Bridge.ResultSequence
 		if not self.Bridge.LastResultOk then
@@ -256,11 +300,18 @@ script ExpeditionMaintenanceUILogic extends Logic
 			return
 		end
 		if self.Bridge.LastOperation == "Load" and self.Bridge.LastPayloadJson ~= "" then
-			self.Snapshot = _HttpService:JSONDecode(self.Bridge.LastPayloadJson)
-			self:RefreshDynamicSelections()
-			self.SpecialSelections = nil
-			self.StatusText.Text = "서버 데이터 동기화 완료"
-			self:Render()
+			local nextSnapshot = _HttpService:JSONDecode(self.Bridge.LastPayloadJson)
+			self.SnapshotLoadSerial += 1
+			local requestSerial = self.SnapshotLoadSerial
+			if isvalid(self.CharacterAvatar) then self.CharacterAvatar.Enable = false end
+			_AvatarAppearanceUILogic:PreloadCharacters(nextSnapshot.characters, function(loaded)
+				if requestSerial ~= self.SnapshotLoadSerial or not self.ScreenRoot.Enable then return end
+				self.Snapshot = nextSnapshot
+				self:RefreshDynamicSelections()
+				self.SpecialSelections = nil
+				self.StatusText.Text = loaded and "서버 데이터 동기화 완료" or "일부 아바타 리소스를 다시 불러오는 중"
+				self:Render()
+			end)
 		elseif self.Bridge.LastOperation == "EquipItem" or self.Bridge.LastOperation == "UnequipItem"
 			or self.Bridge.LastOperation == "SetGrowthPolicy" or self.Bridge.LastOperation == "SetCustomGrowthPolicy"
 			or self.Bridge.LastOperation == "ResolveLevelUp" or self.Bridge.LastOperation == "ResolveSkillChoice"
@@ -270,6 +321,9 @@ script ExpeditionMaintenanceUILogic extends Logic
 			or self.Bridge.LastOperation == "DismantleEquipment"
 			or self.Bridge.LastOperation == "SetSpecialFormation" then
 			self.StatusText.Text = "변경 완료 · 다시 동기화 중"
+			if self.Bridge.LastOperation == "SetGrowthPolicy" or self.Bridge.LastOperation == "SetCustomGrowthPolicy" then
+				self.PolicyEditorMode = "PRESET"
+			end
 			self.CustomCharacterId = ""
 			self.Bridge:RequestLoad("m2-ui-load-" .. _UtilLogic:NewGuid())
 		end
@@ -277,15 +331,47 @@ script ExpeditionMaintenanceUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void Open()
+		-- Opens behind an avatar cover while all owned appearances are warmed into the session cache.
+		self.ReturnRoute = "PRODUCT_HOME"
 		self.ScreenRoot.Enable = true
+		self.SnapshotLoadSerial += 1
+		self.AvatarApplySerial += 1
+		if isvalid(self.CharacterAvatar) then self.CharacterAvatar.Enable = false end
 		self.StatusText.Text = "서버 데이터 확인 중"
-		if self.Bridge ~= nil then self.Bridge:RequestLoad("m2-ui-open-" .. _UtilLogic:NewGuid()) end
+		if self.Bridge == nil then
+			local player = _UserService.LocalPlayer
+			if isvalid(player) then self.Bridge = player:GetComponent("script.GameRequestBridgeComponent") end
+		end
+		if self.Bridge ~= nil then
+			self.LastResultSequence = self.Bridge.ResultSequence
+			self.Bridge:RequestLoad("m2-ui-open-" .. _UtilLogic:NewGuid())
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OpenForDispatch(string characterId)
+		-- Reuses the full equipment editor while remembering the active dispatch session.
+		self:Open()
+		self.ReturnRoute = "DISPATCH"
+		self.SelectedCharacterId = characterId
+		self:SelectTab("EQUIPMENT")
+		log("DE-MAINT OPEN_FOR_DISPATCH character=" .. tostring(characterId))
 	end
 
 	@ExecSpace("ClientOnly")
 	method void Close()
+		-- Invalidates pending avatar callbacks before returning to the owning screen.
+		local returnRoute = self.ReturnRoute
+		self.ReturnRoute = "PRODUCT_HOME"
+		self.SnapshotLoadSerial += 1
+		self.AvatarApplySerial += 1
+		if isvalid(self.CharacterAvatar) then self.CharacterAvatar.Enable = false end
 		self.ScreenRoot.Enable = false
-		_UIScreenStateLogic:Navigate("OPEN_PRODUCT_HOME", "")
+		if returnRoute == "DISPATCH" then
+			_UIScreenStateLogic:Navigate("RETURN_DUNGEON_EXPEDITION", "")
+		else
+			_UIScreenStateLogic:Navigate("OPEN_PRODUCT_HOME", "")
+		end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -427,9 +513,11 @@ script ExpeditionMaintenanceUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void SelectCharacter(string characterId)
+		-- Selects one roster member and returns the growth editor to its preset overview.
 		self.SelectedCharacterId = characterId
 		for index, id in ipairs(self.CharacterIds or {}) do if id == characterId then self.CharacterIndex = index break end end
 		self.CustomCharacterId = ""
+		self.PolicyEditorMode = "PRESET"
 		self:Render()
 	end
 
@@ -739,10 +827,7 @@ script ExpeditionMaintenanceUILogic extends Logic
 		self.GuardianAvatar.Enable = false
 		self.MageAvatar.Enable = false
 		self.ScoutAvatar.Enable = false
-		if isvalid(self.CharacterAvatar) then
-			self.CharacterAvatar.Enable = true
-			_AvatarAppearanceUILogic:Apply(self.CharacterAvatar, character.appearance)
-		end
+		self:PrepareCharacterAvatar(character.appearance)
 		self:RefreshRosterButtons()
 		if self.CharacterIds ~= nil and #self.CharacterIds > 0 then
 			local previousIndex = self.CharacterIndex - 1 if previousIndex < 1 then previousIndex = #self.CharacterIds end
@@ -782,6 +867,24 @@ script ExpeditionMaintenanceUILogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method void PrepareCharacterAvatar(table appearance)
+		-- Applies the selected cached appearance while the preview is covered, then reveals it assembled.
+		if not isvalid(self.CharacterAvatar) or appearance == nil then return end
+		self.AvatarApplySerial += 1
+		local requestSerial = self.AvatarApplySerial
+		_AvatarAppearanceUILogic:PreloadAppearance(appearance, function(loaded)
+			if requestSerial ~= self.AvatarApplySerial or not self.ScreenRoot.Enable then return end
+			self.CharacterAvatar.Enable = false
+			if not loaded then
+				self.StatusText.Text = "아바타 리소스를 불러오지 못했습니다. 다시 열어 주세요."
+				return
+			end
+			_AvatarAppearanceUILogic:Apply(self.CharacterAvatar, appearance)
+			self.AvatarSettleElapsed = 0.08
+		end)
+	end
+
+	@ExecSpace("ClientOnly")
 	method string DisplayItem(string value)
 		if value == nil or value == "" then return "없음" end
 		local items = self.Snapshot ~= nil and self.Snapshot.inventory ~= nil and self.Snapshot.inventory.items or nil
@@ -802,6 +905,7 @@ script ExpeditionMaintenanceUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void EnsureCustomGroups(table character)
+		-- Derives probability groups from the saved policy unless a custom edit is in progress.
 		if self.CustomCharacterId == character.characterId and self.CustomGroups ~= nil then return end
 		self.CustomCharacterId = character.characterId
 		self.CustomGroups = { str = "OTHER", agi = "OTHER", int = "OTHER", vit = "OTHER", sense = "OTHER", luck = "OTHER" }
@@ -831,7 +935,7 @@ script ExpeditionMaintenanceUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void RenderGrowth()
-		-- Makes pending growth visible on the tab, roster buttons, and the action that resolves it.
+		-- Shows five direct presets first and a guided one-primary, two-secondary custom editor below.
 		local character = self:FindCharacter()
 		if character == nil then return end
 		self:EnsureCustomGroups(character)
@@ -871,8 +975,9 @@ script ExpeditionMaintenanceUILogic extends Logic
 		elseif pendingCount > 0 and nextOfferState == "PENDING" then
 			self.GrowthPolicyButton.Entity.TextGUIRendererComponent.Text = "성장 결과 확인 (" .. tostring(pendingCount) .. ")"
 		else
-			self.GrowthPolicyButton.Entity.TextGUIRendererComponent.Text = "성장 방식 변경"
+			self.GrowthPolicyButton.Entity.TextGUIRendererComponent.Text = "미확정 성장 없음"
 		end
+		self.GrowthPolicyButton.Entity.Enable = pendingCount > 0
 		local resolved = _GrowthPolicyRulesLogic:ResolvePolicy(character, character.growthPolicy.kind,
 			self:GetSelectedWeaponAttackType())
 		local offenseMode = ""
@@ -880,15 +985,50 @@ script ExpeditionMaintenanceUILogic extends Logic
 			local names = { PHYSICAL = "물리·힘", MAGICAL = "마법·지능", HEALING = "회복·지능" }
 			offenseMode = " (" .. (names[resolved.resolvedMode] or resolved.resolvedMode or "자동") .. ")"
 		end
-		self.GrowthText.Text = "현재 방침: " .. self:PolicyLabel(character.growthPolicy.kind) .. offenseMode
-			.. "  ·  미확정 레벨업 " .. tostring(pendingCount)
-			.. "\n각 스탯을 눌러 주력 → 보조 → 기타로 변경하세요."
+		local customOpen = self.PolicyEditorMode ~= "PRESET"
+		self.PresetPanel.Enable = not customOpen
+		self.CustomBackButton.Entity.Enable = customOpen
+		for _, button in ipairs({ self.StrPolicyButton, self.AgiPolicyButton, self.IntPolicyButton,
+			self.VitPolicyButton, self.SensePolicyButton, self.LuckPolicyButton }) do
+			button.Entity.Enable = customOpen
+		end
+		self:SetTabVisual(self.BalancedPolicyButton, not customOpen and character.growthPolicy.kind == "BALANCED")
+		self:SetTabVisual(self.OffensePolicyButton, not customOpen and character.growthPolicy.kind == "OFFENSE")
+		self:SetTabVisual(self.SurvivalPolicyButton, not customOpen and character.growthPolicy.kind == "SURVIVAL")
+		self:SetTabVisual(self.ExplorationPolicyButton, not customOpen and character.growthPolicy.kind == "EXPLORATION")
+		self:SetTabVisual(self.FarmingPolicyButton, not customOpen and character.growthPolicy.kind == "FARMING")
+		if self.PolicyEditorMode == "PRESET" then
+			self.GrowthText.Text = "현재 방침: " .. self:PolicyLabel(character.growthPolicy.kind) .. offenseMode
+				.. "  ·  미확정 레벨업 " .. tostring(pendingCount)
+				.. "\n프리셋을 바로 선택하거나 아래 커스텀 설정을 이용하세요."
+			self.CustomSaveButton.Entity.TextGUIRendererComponent.Text = character.growthPolicy.kind == "CUSTOM"
+				and "✓ 커스텀 설정" or "커스텀 설정"
+			self.CustomSaveButton.Entity.Enable = true
+			self.CustomSaveButton.Enable = true
+		elseif self.PolicyEditorMode == "CUSTOM_PRIMARY" then
+			self.GrowthText.Text = "커스텀 1단계 · 주력 스탯 1개를 먼저 선택하세요."
+			self.CustomSaveButton.Entity.TextGUIRendererComponent.Text = "완료 · 주력 선택 필요"
+			self.CustomSaveButton.Entity.Enable = true
+			self.CustomSaveButton.Enable = false
+		else
+			local selectedCount = #(self.CustomSecondaryKeys or {})
+			self.GrowthText.Text = "커스텀 2단계 · 주력 " .. self:StatLabel(self.CustomPrimaryKey)
+				.. " 제외, 보조 스탯 2개를 선택하세요. (" .. tostring(selectedCount) .. "/2)"
+			self.CustomSaveButton.Entity.TextGUIRendererComponent.Text = selectedCount == 2 and "완료" or ("완료 · 보조 " .. tostring(selectedCount) .. "/2")
+			self.CustomSaveButton.Entity.Enable = true
+			self.CustomSaveButton.Enable = selectedCount == 2
+		end
 		self:SetPolicyButtonText(self.StrPolicyButton, "힘", "str")
 		self:SetPolicyButtonText(self.AgiPolicyButton, "민첩", "agi")
 		self:SetPolicyButtonText(self.IntPolicyButton, "지능", "int")
 		self:SetPolicyButtonText(self.VitPolicyButton, "체력", "vit")
 		self:SetPolicyButtonText(self.SensePolicyButton, "감각", "sense")
 		self:SetPolicyButtonText(self.LuckPolicyButton, "행운", "luck")
+		for key, button in pairs({ str = self.StrPolicyButton, agi = self.AgiPolicyButton, int = self.IntPolicyButton,
+			vit = self.VitPolicyButton, sense = self.SensePolicyButton, luck = self.LuckPolicyButton }) do
+			self:SetTabVisual(button, customOpen and self.CustomGroups[key] ~= "OTHER")
+			button.Enable = not customOpen or key ~= self.CustomPrimaryKey or self.PolicyEditorMode == "CUSTOM_PRIMARY"
+		end
 		local boosterCount = self.Snapshot ~= nil and self.Snapshot.wallet ~= nil
 			and (self.Snapshot.wallet.inheritance_booster or 0) or 0
 		self.InheritanceBoosterButton.Entity.TextGUIRendererComponent.Text = self.UseInheritanceBooster
@@ -931,33 +1071,90 @@ script ExpeditionMaintenanceUILogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method void CycleCustomGroup(string key)
+	method void HandleCustomPolicyButton()
+		-- Opens the guided custom editor or commits its completed exact selection.
+		if self.PolicyEditorMode == "PRESET" then self:OpenCustomPolicyEditor() else self:SaveCustomPolicy() end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OpenCustomPolicyEditor()
+		-- Starts a fresh two-step choice so the primary selection always happens first.
 		local character = self:FindCharacter()
 		if character == nil then return end
-		self:EnsureCustomGroups(character)
-		local current = self.CustomGroups[key]
-		self.CustomGroups[key] = current == "PRIMARY" and "SECONDARY" or (current == "SECONDARY" and "OTHER" or "PRIMARY")
+		self.CustomCharacterId = character.characterId
+		self.CustomPrimaryKey = ""
+		self.CustomSecondaryKeys = {}
+		self.CustomGroups = { str = "OTHER", agi = "OTHER", int = "OTHER", vit = "OTHER", sense = "OTHER", luck = "OTHER" }
+		self.PolicyEditorMode = "CUSTOM_PRIMARY"
+		self.StatusText.Text = "주력 스탯 1개를 선택하세요."
+		self:RenderGrowth()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void CloseCustomPolicyEditor()
+		-- Discards the unsaved custom selection and returns to the five presets.
+		self.PolicyEditorMode = "PRESET"
+		self.CustomCharacterId = ""
+		self.CustomPrimaryKey = ""
+		self.CustomSecondaryKeys = {}
+		self.CustomGroups = nil
+		self:RenderGrowth()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SelectCustomStat(string key)
+		-- Enforces one primary first, then toggles exactly two distinct non-primary secondaries.
+		if self.PolicyEditorMode == "PRESET" or self.CustomGroups == nil then return end
+		if self.PolicyEditorMode == "CUSTOM_PRIMARY" then
+			self.CustomPrimaryKey = key
+			self.CustomGroups[key] = "PRIMARY"
+			self.PolicyEditorMode = "CUSTOM_SECONDARY"
+			self.StatusText.Text = "이제 주력 외 보조 스탯 2개를 선택하세요."
+			self:RenderGrowth()
+			return
+		end
+		if key == self.CustomPrimaryKey then
+			self.StatusText.Text = "주력 스탯은 보조로 중복 선택할 수 없습니다."
+			return
+		end
+		self.CustomSecondaryKeys = self.CustomSecondaryKeys or {}
+		if self.CustomGroups[key] == "SECONDARY" then
+			for index, selectedKey in ipairs(self.CustomSecondaryKeys) do
+				if selectedKey == key then table.remove(self.CustomSecondaryKeys, index) break end
+			end
+			self.CustomGroups[key] = "OTHER"
+		elseif #self.CustomSecondaryKeys >= 2 then
+			self.StatusText.Text = "보조 스탯은 정확히 2개만 선택할 수 있습니다."
+			return
+		else
+			table.insert(self.CustomSecondaryKeys, key)
+			self.CustomGroups[key] = "SECONDARY"
+		end
+		self.PolicyEditorMode = #self.CustomSecondaryKeys == 2 and "CUSTOM_READY" or "CUSTOM_SECONDARY"
 		self:RenderGrowth()
 	end
 
 	@ExecSpace("ClientOnly")
 	method void SaveCustomPolicy()
+		-- Sends the scalar one-primary, two-secondary contract after the guided UI is complete.
 		if self.Bridge == nil or self.Snapshot == nil then return end
-		local primary = {}
-		local secondary = {}
-		local keys = { "str", "agi", "int", "vit", "sense", "luck" }
-		for _, key in ipairs(keys) do
-			if self.CustomGroups[key] == "PRIMARY" then table.insert(primary, key)
-			elseif self.CustomGroups[key] == "SECONDARY" then table.insert(secondary, key) end
-		end
-		if #primary < 1 or #primary > 2 or #secondary < 1 or #secondary > 3 then
-			self.StatusText.Text = "커스텀 방침은 주력 1~2개, 보조 1~3개가 필요합니다."
+		if self.CustomPrimaryKey == "" or self.CustomSecondaryKeys == nil or #self.CustomSecondaryKeys ~= 2 then
+			self.StatusText.Text = "주력 1개와 서로 다른 보조 2개를 모두 선택하세요."
 			return
 		end
 		self.StatusText.Text = "커스텀 성장방침 저장 중"
-		self.Bridge:RequestSetCustomGrowthPolicy(self.SelectedCharacterId,
-			_HttpService:JSONEncode({ primary = primary, secondary = secondary }),
+		self.Bridge:RequestSetCustomGrowthPolicy(self.SelectedCharacterId, self.CustomPrimaryKey,
+			self.CustomSecondaryKeys[1], self.CustomSecondaryKeys[2],
 			self.Snapshot.characterDataVersion, "m2-ui-custom-policy-" .. _UtilLogic:NewGuid())
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SelectPresetPolicy(string policyKind)
+		-- Applies one of the five visible presets directly without cycling through hidden options.
+		if self.Bridge == nil or self.Snapshot == nil or self.PolicyEditorMode ~= "PRESET" then return end
+		self.StatusText.Text = self:PolicyLabel(policyKind) .. " 성장방침 저장 중"
+		self.Bridge:RequestSetGrowthPolicy(self.SelectedCharacterId, policyKind,
+			self.Snapshot.characterDataVersion, "m2-ui-policy-" .. _UtilLogic:NewGuid())
 	end
 
 	@ExecSpace("ClientOnly")
@@ -991,7 +1188,8 @@ script ExpeditionMaintenanceUILogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method void CycleGrowthPolicy()
+	method void ResolvePendingGrowth()
+		-- Resolves the oldest pending growth offer without changing the saved growth policy.
 		if self.Bridge == nil or self.Snapshot == nil then return end
 		local character = self:FindCharacter()
 		if character == nil then return end
@@ -1048,14 +1246,7 @@ script ExpeditionMaintenanceUILogic extends Logic
 				return
 			end
 		end
-		local nextPolicy = "OFFENSE"
-		if character.growthPolicy.kind == "OFFENSE" then nextPolicy = "SURVIVAL"
-		elseif character.growthPolicy.kind == "SURVIVAL" then nextPolicy = "EXPLORATION"
-		elseif character.growthPolicy.kind == "EXPLORATION" then nextPolicy = "FARMING"
-		elseif character.growthPolicy.kind == "FARMING" then nextPolicy = "BALANCED" end
-		self.StatusText.Text = "프리셋 성장방침 변경 요청 중"
-		self.Bridge:RequestSetGrowthPolicy(self.SelectedCharacterId, nextPolicy,
-			self.Snapshot.characterDataVersion, "m2-ui-policy-" .. _UtilLogic:NewGuid())
+		self.StatusText.Text = "확인할 성장 결과가 없습니다."
 	end
 
 	@ExecSpace("ClientOnly")
@@ -1099,8 +1290,14 @@ script ExpeditionMaintenanceUILogic extends Logic
 		self.UnequipButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.unequip)
 		self.DismantleButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.dismantle)
 		self.GrowthPolicyButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.growthPolicy)
+		self.BalancedPolicyButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.balancedPolicy)
+		self.OffensePolicyButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.offensePolicy)
+		self.SurvivalPolicyButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.survivalPolicy)
+		self.ExplorationPolicyButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.explorationPolicy)
+		self.FarmingPolicyButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.farmingPolicy)
 		self.InheritanceBoosterButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.inheritanceBooster)
 		self.CustomSaveButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.customSave)
+		self.CustomBackButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.customBack)
 		self.StrPolicyButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.strPolicy)
 		self.AgiPolicyButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.agiPolicy)
 		self.IntPolicyButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.intPolicy)

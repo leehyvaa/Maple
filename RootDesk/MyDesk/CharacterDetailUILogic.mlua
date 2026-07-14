@@ -41,6 +41,8 @@ script CharacterDetailUILogic extends Logic
 
 	property ButtonComponent OutfitButton = "e11ac881-2e92-4a1a-96a7-881731311f52"
 
+	property ButtonComponent WingButton = "0f209c30-ab60-4bb9-a7bd-b7f4d3635f30"
+
 	property ButtonComponent SaveAppearanceButton = "30ac6647-83ee-40c7-b320-aaf83da1c0ba"
 
 	property ButtonComponent PersonalityKeepButton = "515f26f9-d77d-4c37-ba0f-537174c4cb03"
@@ -65,6 +67,8 @@ script CharacterDetailUILogic extends Logic
 
 	property integer OutfitIndex = 1
 
+	property integer WingIndex = 1
+
 	property string DetailMode = "CAREER"
 
 	property integer InstructorIndex = 1
@@ -72,6 +76,12 @@ script CharacterDetailUILogic extends Logic
 	property integer InstructorCandidateIndex = 1
 
 	property integer SeenSequence = -1
+
+	property integer SnapshotLoadSerial = 0
+
+	property integer AvatarApplySerial = 0
+
+	property number AvatarSettleElapsed = 0
 
 	@ExecSpace("ClientOnly")
 	method void OnBeginPlay()
@@ -85,6 +95,7 @@ script CharacterDetailUILogic extends Logic
 		self.Handlers.hair = self.HairButton.Entity:ConnectEvent(ButtonClickEvent, function() self:CycleAppearance("HAIR") end)
 		self.Handlers.face = self.FaceButton.Entity:ConnectEvent(ButtonClickEvent, function() self:CycleAppearance("FACE") end)
 		self.Handlers.outfit = self.OutfitButton.Entity:ConnectEvent(ButtonClickEvent, function() self:CycleAppearance("OUTFIT") end)
+		self.Handlers.wing = self.WingButton.Entity:ConnectEvent(ButtonClickEvent, function() self:CycleAppearance("WING") end)
 		self.Handlers.appearance = self.SaveAppearanceButton.Entity:ConnectEvent(ButtonClickEvent, self.SaveAppearance)
 		self.Handlers.interact = self.InteractButton.Entity:ConnectEvent(ButtonClickEvent, self.Interact)
 		self.Handlers.career = self.CareerTabButton.Entity:ConnectEvent(ButtonClickEvent, function() self:SetDetailMode("CAREER") end)
@@ -96,6 +107,7 @@ script CharacterDetailUILogic extends Logic
 		self.Handlers.instructorConfirm = self.InstructorConfirmButton.Entity:ConnectEvent(ButtonClickEvent, self.ConfirmInstructor)
 		self.OpenButton.Entity.Enable = false
 		self.InstantScoutButton.Entity.Enable = false
+		self.AvatarPreview.Entity.Enable = false
 		self.ScreenRoot.Enable = false
 	end
 
@@ -126,6 +138,8 @@ script CharacterDetailUILogic extends Logic
 		-- Opens the coordinator-owned modal and requests fresh authoritative character data through the bridge.
 		self.ScreenRoot.Enable = true
 		self.OpenButton.Entity.Enable = false
+		self.AvatarPreview.Entity.Enable = false
+		self.SnapshotLoadSerial += 1
 		self.StatusText.Text = "대원 기록을 불러오는 중입니다."
 		local bridge = self:GetBridge()
 		if bridge == nil then self.StatusText.Text = "플레이어 요청 연결을 찾지 못했습니다." return end
@@ -135,6 +149,9 @@ script CharacterDetailUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void Close()
 		-- Returns through the coordinator to product home without exposing legacy base screens.
+		self.SnapshotLoadSerial += 1
+		self.AvatarApplySerial += 1
+		self.AvatarPreview.Entity.Enable = false
 		self.ScreenRoot.Enable = false
 		_UIScreenStateLogic:Navigate("OPEN_PRODUCT_HOME", "")
 	end
@@ -158,6 +175,28 @@ script CharacterDetailUILogic extends Logic
 		self.HairIndex = character.appearance.hairIndex or 1
 		self.FaceIndex = character.appearance.faceIndex or 1
 		self.OutfitIndex = character.appearance.outfitIndex or 1
+		self.WingIndex = 1
+		local selectedWing = character.appearance.wingCosmeticId or ""
+		if selectedWing == "" then selectedWing = "NONE" end
+		for index, cosmeticId in ipairs(self.Snapshot.wingCosmetics or { "NONE" }) do
+			if cosmeticId == selectedWing then self.WingIndex = index break end
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method string CurrentWingCosmeticId()
+		-- Returns NONE or one server-projected, account-owned wing cosmetic identifier.
+		local wings = self.Snapshot ~= nil and self.Snapshot.wingCosmetics or { "NONE" }
+		if #wings == 0 then return "NONE" end
+		self.WingIndex = math.max(1, math.min(#wings, self.WingIndex))
+		return wings[self.WingIndex] or "NONE"
+	end
+
+	@ExecSpace("ClientOnly")
+	method string WingCosmeticLabel(string cosmeticId)
+		-- Maps the small server-approved wing catalog to concise UI labels.
+		if cosmeticId == "WING_AURORA_ANGEL" then return "오로라 엔젤" end
+		return "없음"
 	end
 
 	@ExecSpace("ClientOnly")
@@ -170,10 +209,21 @@ script CharacterDetailUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void ApplyAvatarPreview()
-		-- Applies every authoritative avatar slot through the shared CostumeManager preview helper.
+		-- Keeps the old preview covered until the selected appearance is fully cached and assembled.
 		local appearance = self:ClientAppearance()
 		if appearance == nil then return end
-		_AvatarAppearanceUILogic:Apply(self.AvatarPreview.Entity, appearance)
+		self.AvatarApplySerial += 1
+		local requestSerial = self.AvatarApplySerial
+		_AvatarAppearanceUILogic:PreloadAppearance(appearance, function(loaded)
+			if requestSerial ~= self.AvatarApplySerial or not self.ScreenRoot.Enable then return end
+			self.AvatarPreview.Entity.Enable = false
+			if not loaded then
+				self.StatusText.Text = "아바타 리소스를 불러오지 못했습니다. 다시 열어 주세요."
+				return
+			end
+			_AvatarAppearanceUILogic:Apply(self.AvatarPreview.Entity, appearance)
+			self.AvatarSettleElapsed = 0.08
+		end)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -181,7 +231,11 @@ script CharacterDetailUILogic extends Logic
 		-- Cycles one of the 100 server-backed customization choices before saving.
 		if category == "HAIR" then self.HairIndex = (self.HairIndex % 100) + 1
 		elseif category == "FACE" then self.FaceIndex = (self.FaceIndex % 100) + 1
-		else self.OutfitIndex = (self.OutfitIndex % 100) + 1 end
+		elseif category == "OUTFIT" then self.OutfitIndex = (self.OutfitIndex % 100) + 1
+		else
+			local wings = self.Snapshot ~= nil and self.Snapshot.wingCosmetics or { "NONE" }
+			self.WingIndex = #wings > 0 and ((self.WingIndex % #wings) + 1) or 1
+		end
 		self:RenderActionLabels()
 	end
 
@@ -206,6 +260,7 @@ script CharacterDetailUILogic extends Logic
 		if bridge == nil then return end
 		self.StatusText.Text = "외형 변경을 저장하는 중입니다."
 		bridge:RequestCharacterMetaCustomize(character.characterId, self.HairIndex, self.FaceIndex, self.OutfitIndex,
+			self:CurrentWingCosmeticId(),
 			"meta-appearance-" .. _UtilLogic:NewGuid())
 	end
 
@@ -333,10 +388,12 @@ script CharacterDetailUILogic extends Logic
 		self.HairButton.Entity.TextGUIRendererComponent.Text = "헤어 " .. tostring(self.HairIndex) .. " / 100"
 		self.FaceButton.Entity.TextGUIRendererComponent.Text = "얼굴 " .. tostring(self.FaceIndex) .. " / 100"
 		self.OutfitButton.Entity.TextGUIRendererComponent.Text = "복장 " .. tostring(self.OutfitIndex) .. " / 100"
+		self.WingButton.Entity.TextGUIRendererComponent.Text = "날개 · " .. self:WingCosmeticLabel(self:CurrentWingCosmeticId())
 		self.SaveAppearanceButton.Entity.TextGUIRendererComponent.Text = "외형 저장 · 토큰 1 (보유 " .. tostring(self.Snapshot.appearanceTokens or 0) .. ")"
 		self.HairButton.Entity.Enable = not busy
 		self.FaceButton.Entity.Enable = not busy
 		self.OutfitButton.Entity.Enable = not busy
+		self.WingButton.Entity.Enable = not busy
 		self.SaveAppearanceButton.Entity.Enable = not busy and (self.Snapshot.appearanceTokens or 0) > 0
 		self.RenameInput.Entity.Enable = not busy
 		self.RenameButton.Entity.Enable = not busy
@@ -386,7 +443,8 @@ script CharacterDetailUILogic extends Logic
 			CHARACTER_NOT_FOUND = "선택한 대원을 찾지 못했습니다.", CHARACTER_BUSY = "탐험 중인 대원은 지금 변경할 수 없습니다.",
 			NAME_LENGTH_INVALID = "이름은 한글 기준 2~12자로 입력하세요.", NAME_CHARACTER_INVALID = "이름에 사용할 수 없는 문자가 있습니다.",
 			NAME_RESERVED = "운영 용어가 포함된 이름은 사용할 수 없습니다.", NAME_DUPLICATE = "같은 탐험대에 이미 있는 이름입니다.",
-			RESOURCE_LOW_appearance_token = "외형 변경 토큰이 부족합니다.", INTERACTION_COOLDOWN = "오늘은 이미 대화했습니다. 내일 다시 만나요.",
+			RESOURCE_LOW_appearance_token = "외형 변경 토큰이 부족합니다.", COSMETIC_NOT_OWNED = "보유하지 않은 날개 꾸미기입니다.",
+			INTERACTION_COOLDOWN = "오늘은 이미 대화했습니다. 내일 다시 만나요.",
 			PERSONALITY_CHOICE_NOT_FOUND = "확정할 승급 성격 후보가 없습니다.", INSTRUCTOR_TENDENCY_INVALID = "선택할 수 없는 교관 성향입니다.",
 			RESOURCE_LOW_scout_instant_ticket = "스카우트 즉시 완료 티켓이 부족합니다.", SCOUT_JOB_NOT_FOUND = "진행 중인 스카우트가 없습니다.",
 			ROSTER_CAPACITY_FULL = "대원 정원이 가득 찼습니다.", SAVE_FAILED = "저장에 실패했습니다. 다시 시도하세요."
@@ -396,7 +454,7 @@ script CharacterDetailUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void ConsumeResult()
-		-- Consumes one targeted meta result and redraws or reports the authoritative failure.
+		-- Preloads the full roster before exposing any newly received avatar appearance.
 		if _CharacterMetaLogic.ClientSequence == self.SeenSequence then return end
 		self.SeenSequence = _CharacterMetaLogic.ClientSequence
 		if not _CharacterMetaLogic.LastResultOk then
@@ -404,27 +462,40 @@ script CharacterDetailUILogic extends Logic
 			return
 		end
 		if _CharacterMetaLogic.LastPayloadJson == "" then return end
-		self.Snapshot = _HttpService:JSONDecode(_CharacterMetaLogic.LastPayloadJson)
-		if self.SelectedIndex > #self.Snapshot.characters then self.SelectedIndex = math.max(1, #self.Snapshot.characters) end
-		self.RenameInput.Text = ""
-		self:ResetAppearanceSelection()
-		self:Render()
-		local names = { Snapshot = "대원 기록을 불러왔습니다.", Rename = "이름을 변경했습니다.", Customize = "외형을 저장했습니다.",
-			Interact = "대화로 호감도가 올랐습니다.", Personality = "승급 성격을 확정했습니다.",
-			InstructorTendency = "교관 성향을 확정했습니다." }
-		self.StatusText.Text = names[_CharacterMetaLogic.LastOperation] or "처리가 완료되었습니다."
-		if _CharacterMetaLogic.LastOperation == "Interact" then
-			local character = self:CurrentCharacter()
-			local level = character ~= nil and (character.favorability.level or 0) or 0
-			local dialogue = level >= 4 and "함께한 원정들을 오래 기억하고 있어요."
-				or (level >= 2 and "다음 원정도 함께 준비해요." or "오늘도 잘 부탁드려요.")
-			self.StatusText.Text = (character ~= nil and character.displayName or "대원") .. ": “" .. dialogue .. "”"
-		end
+		local nextSnapshot = _HttpService:JSONDecode(_CharacterMetaLogic.LastPayloadJson)
+		local operation = _CharacterMetaLogic.LastOperation
+		self.SnapshotLoadSerial += 1
+		local requestSerial = self.SnapshotLoadSerial
+		self.AvatarPreview.Entity.Enable = false
+		_AvatarAppearanceUILogic:PreloadCharacters(nextSnapshot.characters, function(loaded)
+			if requestSerial ~= self.SnapshotLoadSerial or not self.ScreenRoot.Enable then return end
+			self.Snapshot = nextSnapshot
+			if self.SelectedIndex > #self.Snapshot.characters then self.SelectedIndex = math.max(1, #self.Snapshot.characters) end
+			self.RenameInput.Text = ""
+			self:ResetAppearanceSelection()
+			self:Render()
+			local names = { Snapshot = "대원 기록을 불러왔습니다.", Rename = "이름을 변경했습니다.", Customize = "외형을 저장했습니다.",
+				Interact = "대화로 호감도가 올랐습니다.", Personality = "승급 성격을 확정했습니다.",
+				InstructorTendency = "교관 성향을 확정했습니다." }
+			self.StatusText.Text = names[operation] or "처리가 완료되었습니다."
+			if not loaded then self.StatusText.Text = "일부 아바타 리소스를 다시 불러오는 중입니다." end
+			if operation == "Interact" then
+				local character = self:CurrentCharacter()
+				local level = character ~= nil and (character.favorability.level or 0) or 0
+				local dialogue = level >= 4 and "함께한 원정들을 오래 기억하고 있어요."
+					or (level >= 2 and "다음 원정도 함께 준비해요." or "오늘도 잘 부탁드려요.")
+				self.StatusText.Text = (character ~= nil and character.displayName or "대원") .. ": “" .. dialogue .. "”"
+			end
+		end)
 	end
 
 	@ExecSpace("ClientOnly")
 	method void OnUpdate(number delta)
 		-- Maintains launcher visibility, modal ownership, and targeted RPC result consumption.
+		if self.AvatarSettleElapsed > 0 then
+			self.AvatarSettleElapsed -= delta
+			if self.AvatarSettleElapsed <= 0 and self.ScreenRoot.Enable then self.AvatarPreview.Entity.Enable = true end
+		end
 		local homeVisible = _UIScreenStateLogic.CurrentLayer == "MODAL" and _UIScreenStateLogic.CurrentScreen == "PRODUCT_HOME"
 			and _HeadquartersUILogic.CurrentScreen == "HOME" and not self.ScreenRoot.Enable
 		self.OpenButton.Entity.Enable = homeVisible
@@ -446,6 +517,7 @@ script CharacterDetailUILogic extends Logic
 		self.HairButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.hair)
 		self.FaceButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.face)
 		self.OutfitButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.outfit)
+		self.WingButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.wing)
 		self.SaveAppearanceButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.appearance)
 		self.InteractButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.interact)
 		self.CareerTabButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.career)

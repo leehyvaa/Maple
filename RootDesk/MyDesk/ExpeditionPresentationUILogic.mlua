@@ -311,6 +311,12 @@ script ExpeditionPresentationUILogic extends Logic
 		        if bridge == nil or bridge.ResultSequence == self.SeenSequence then return end
 		        self.SeenSequence = bridge.ResultSequence
 		        local operation = bridge.LastOperation
+		        if operation == "SetSquad" and self.FormationSquadId == "" then
+		            -- The dispatch screen owns its own SetSquad response. Reopening the dungeon
+		            -- screen here would reset its dungeon/member selections back to step one.
+		            log("DE-PRESENTATION SET_SQUAD_IGNORED owner=dispatch")
+		            return
+		        end
 		        local watched = operation == "Load" or operation == "SetSquad" or operation == "StartRun"
 		            or operation == "ChooseNode" or operation == "ClaimResult"
 		        if not watched then return end

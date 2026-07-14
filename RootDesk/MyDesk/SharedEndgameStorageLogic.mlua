@@ -37,6 +37,90 @@ script SharedEndgameStorageLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method table NormalizePublicJsonValue(any value, string path, integer depth, table ancestors)
+		-- Converts one public payload branch into JSON primitives, pure arrays, or string-keyed objects.
+		local valueType = type(value)
+		if valueType == "string" or valueType == "boolean" then
+			return { ok = true, code = "OK", value = value, omitted = false }
+		end
+		if valueType == "number" then
+			if value ~= value or value == math.huge or value == -math.huge then
+				return { ok = false, code = "PAYLOAD_NUMBER_INVALID", path = path }
+			end
+			return { ok = true, code = "OK", value = value, omitted = false }
+		end
+		if valueType ~= "table" then
+			return { ok = false, code = "PAYLOAD_UNSUPPORTED_TYPE", path = path, valueType = valueType }
+		end
+		if depth > 24 then return { ok = false, code = "PAYLOAD_DEPTH_INVALID", path = path } end
+		if ancestors[value] == true then return { ok = false, code = "PAYLOAD_CYCLE_INVALID", path = path } end
+		ancestors[value] = true
+
+		local keyCount = 0
+		local numericCount = 0
+		local stringCount = 0
+		local maxIndex = 0
+		for key, _ in pairs(value) do
+			keyCount += 1
+			local keyType = type(key)
+			if keyType == "number" and key >= 1 and key == math.floor(key) then
+				numericCount += 1
+				maxIndex = math.max(maxIndex, key)
+			elseif keyType == "string" then
+				stringCount += 1
+			else
+				ancestors[value] = nil
+				return { ok = false, code = "PAYLOAD_KEY_TYPE_INVALID", path = path }
+			end
+		end
+		if keyCount == 0 then
+			ancestors[value] = nil
+			return { ok = true, code = "OK", omitted = true }
+		end
+		if numericCount > 0 and stringCount > 0 then
+			ancestors[value] = nil
+			return { ok = false, code = "PAYLOAD_MIXED_TABLE", path = path }
+		end
+		if numericCount > 0 and maxIndex ~= numericCount then
+			ancestors[value] = nil
+			return { ok = false, code = "PAYLOAD_SPARSE_ARRAY", path = path }
+		end
+
+		local result = {}
+		local resultCount = 0
+		if numericCount > 0 then
+			for index = 1, maxIndex do
+				local normalized = self:NormalizePublicJsonValue(value[index], path .. "[" .. tostring(index) .. "]", depth + 1, ancestors)
+				if not normalized.ok then
+					ancestors[value] = nil
+					return normalized
+				end
+				if normalized.omitted then
+					ancestors[value] = nil
+					return { ok = false, code = "PAYLOAD_EMPTY_ARRAY_ITEM", path = path .. "[" .. tostring(index) .. "]" }
+				end
+				table.insert(result, normalized.value)
+				resultCount += 1
+			end
+		else
+			for key, child in pairs(value) do
+				local normalized = self:NormalizePublicJsonValue(child, path .. "." .. key, depth + 1, ancestors)
+				if not normalized.ok then
+					ancestors[value] = nil
+					return normalized
+				end
+				if not normalized.omitted then
+					result[key] = normalized.value
+					resultCount += 1
+				end
+			end
+		end
+		ancestors[value] = nil
+		if resultCount == 0 then return { ok = true, code = "OK", omitted = true } end
+		return { ok = true, code = "OK", value = result, omitted = false }
+	end
+
+	@ExecSpace("ServerOnly")
 	method table ValidatePublicPayload(table snapshot)
 		-- Validates one anonymous public expedition snapshot before shared persistence.
 		if snapshot == nil or snapshot.snapshotId == nil or snapshot.snapshotId == "" then return { ok = false, code = "SNAPSHOT_INVALID" } end
@@ -49,9 +133,22 @@ script SharedEndgameStorageLogic extends Logic
 				return { ok = false, code = "PRIVACY_INVALID" }
 			end
 		end
-		local raw = _HttpService:JSONEncode(snapshot)
+		local normalized = self:NormalizePublicJsonValue(snapshot, "$", 0, {})
+		if not normalized.ok or normalized.omitted or normalized.value == nil then
+			log_warning("DE-PUBLIC SNAPSHOT_REJECTED code=" .. tostring(normalized.code)
+				.. " path=" .. tostring(normalized.path or "$"))
+			return { ok = false, code = normalized.code or "PAYLOAD_INVALID", path = normalized.path or "$" }
+		end
+		local safeSnapshot = normalized.value
+		local encodeOk, raw = pcall(function() return _HttpService:JSONEncode(safeSnapshot) end)
+		if not encodeOk or type(raw) ~= "string" or raw == "" then
+			log_warning("DE-PUBLIC SNAPSHOT_ENCODE_REJECTED error=" .. tostring(raw))
+			return { ok = false, code = "PAYLOAD_ENCODE_FAILED", path = "$" }
+		end
 		if string.len(raw) > self.MaxPayloadBytes then return { ok = false, code = "PAYLOAD_TOO_LARGE" } end
-		return { ok = true, code = "OK", raw = raw }
+		log("DE-PUBLIC SNAPSHOT_VALIDATED id=" .. tostring(safeSnapshot.snapshotId)
+			.. " bytes=" .. tostring(string.len(raw)))
+		return { ok = true, code = "OK", raw = raw, snapshot = safeSnapshot }
 	end
 
 	@ExecSpace("ServerOnly")
@@ -67,18 +164,20 @@ script SharedEndgameStorageLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table PublishSnapshot(table snapshot)
+		-- Stores only the normalized public projection so Maker and durable paths share one schema.
 		self:EnsureMakerCaches()
 		local valid = self:ValidatePublicPayload(snapshot)
 		if not valid.ok then return valid end
+		local safeSnapshot = valid.snapshot
 		if not self:IsDurableRelease() then
-			self.MakerSnapshots[snapshot.snapshotId] = snapshot
-			return { ok = true, code = "OK", durable = false, snapshot = snapshot }
+			self.MakerSnapshots[safeSnapshot.snapshotId] = safeSnapshot
+			return { ok = true, code = "OK", durable = false, snapshot = safeSnapshot }
 		end
 		local storage = _DataStorageService:GetGlobalDataStorage(self.SnapshotStorageName)
-		local keyInfo = DataStorageKeyInfo(snapshot.snapshotId, tostring(snapshot.version), "PublicSnapshot")
+		local keyInfo = DataStorageKeyInfo(safeSnapshot.snapshotId, tostring(safeSnapshot.version), "PublicSnapshot")
 		local code = storage:SetByInfoAndWait(keyInfo, valid.raw)
 		if code ~= 0 then return { ok = false, code = "SNAPSHOT_SAVE_" .. tostring(code), durable = true } end
-		return { ok = true, code = "OK", durable = true, snapshot = snapshot }
+		return { ok = true, code = "OK", durable = true, snapshot = safeSnapshot }
 	end
 
 	@ExecSpace("ServerOnly")

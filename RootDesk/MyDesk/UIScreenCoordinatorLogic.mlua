@@ -62,6 +62,10 @@ script UIScreenCoordinatorLogic extends Logic
 		elseif action == "OPEN_MANAGEMENT" then
 			_UIScreenStateLogic:OpenExclusive("MANAGEMENT")
 			_ExpeditionMaintenanceUILogic:Open()
+		elseif action == "OPEN_MANAGEMENT_FOR_DISPATCH" then
+			local payload = _HttpService:JSONDecode(payloadJson)
+			_UIScreenStateLogic:OpenExclusive("MANAGEMENT")
+			_ExpeditionMaintenanceUILogic:OpenForDispatch(payload.characterId)
 		elseif action == "OPEN_CHARACTER_META" then
 			_UIScreenStateLogic:OpenExclusive("CHARACTER_META")
 			_CharacterDetailUILogic:Open()
@@ -74,6 +78,9 @@ script UIScreenCoordinatorLogic extends Logic
 		elseif action == "OPEN_DUNGEON_EXPEDITION" then
 			_UIScreenStateLogic:OpenExclusive("DUNGEON_EXPEDITION")
 			_ExpeditionDispatchUILogic:Open()
+		elseif action == "RETURN_DUNGEON_EXPEDITION" then
+			_UIScreenStateLogic:OpenExclusive("DUNGEON_EXPEDITION")
+			_ExpeditionDispatchUILogic:ResumeAfterEquipment()
 		elseif action == "OPEN_SQUAD_FORMATION" then
 			_UIScreenStateLogic:ForceBase("SQUAD")
 			_ExpeditionPresentationUILogic:OpenSquadFormation(payloadJson)

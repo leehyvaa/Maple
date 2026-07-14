@@ -189,6 +189,7 @@ script CharacterDataComponent extends Component
 
 	@ExecSpace("ServerOnly")
 	method table SetGrowthPolicy(string characterId, string policyKind, integer expectedVersion, string clientActionId)
+		-- Applies one validated preset policy and clears any stale custom-policy arrays.
 		local data = self:GetData()
 		if data == nil then return { ok = false, code = "LOAD_NOT_READY", version = 0, mutated = false } end
 		if data.lastActionId == clientActionId then return { ok = true, code = "OK", version = data.dataVersion, mutated = false } end
@@ -201,7 +202,7 @@ script CharacterDataComponent extends Component
 				if character.runLockId ~= nil and character.runLockId ~= "" then
 					return { ok = false, code = "CHARACTER_RUN_LOCKED", version = data.dataVersion, mutated = false }
 				end
-				character.growthPolicy.kind = policyKind
+				character.growthPolicy = { kind = policyKind }
 				data.dataVersion += 1
 				data.lastActionId = clientActionId
 				self.PayloadJson = _HttpService:JSONEncode(data)

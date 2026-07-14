@@ -29,23 +29,28 @@ script GrowthApplicationLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method table SetCustomPolicy(Entity owner, string characterId, string policyJson, integer expectedVersion, string clientActionId)
-		-- Validates and applies a custom growth policy as one character use case.
+	method table SetCustomPolicy(Entity owner, string characterId, string primaryKey, string secondaryKeyA,
+		string secondaryKeyB, integer expectedVersion, string clientActionId)
+		-- Validates and applies the scalar one-primary/two-secondary custom growth-policy contract.
 		local component = owner:GetComponent("script.CharacterDataComponent")
+		if component == nil then return { ok = false, code = "DOMAIN_MISSING", payloadJson = "", version = 0 } end
 		local charactersBefore = component.PayloadJson
 		local data = component:GetData()
+		if data == nil then return { ok = false, code = "LOAD_NOT_READY", payloadJson = "", version = 0 } end
+		if data.lastActionId == clientActionId then
+			return self:Result(owner, { ok = true, code = "OK", duplicate = true, mutated = false }, data.dataVersion)
+		end
 		if data.dataVersion ~= expectedVersion then
 			return self:Result(owner, { ok = false, code = "VERSION_CONFLICT" }, data.dataVersion)
 		end
 		local character = self:FindCharacterInData(data, characterId)
 		if character == nil then return self:Result(owner, { ok = false, code = "CHARACTER_NOT_FOUND" }, data.dataVersion) end
-		local decoded = _HttpService:JSONDecode(policyJson)
-		local oldPolicy = character.growthPolicy
-		character.growthPolicy = { kind = "CUSTOM", primary = decoded.primary or {}, secondary = decoded.secondary or {} }
-		if _GrowthLogic:ResolvePolicy(character, "CUSTOM") == nil then
-			character.growthPolicy = oldPolicy
-			return self:Result(owner, { ok = false, code = "POLICY_INVALID" }, data.dataVersion)
+		if character.runLockId ~= nil and character.runLockId ~= "" then
+			return self:Result(owner, { ok = false, code = "CHARACTER_RUN_LOCKED" }, data.dataVersion)
 		end
+		local validated = _GrowthPolicyRulesLogic:ValidateCustomSelection(primaryKey, secondaryKeyA, secondaryKeyB)
+		if validated == nil then return self:Result(owner, { ok = false, code = "POLICY_INVALID" }, data.dataVersion) end
+		character.growthPolicy = { kind = "CUSTOM", primary = validated.primary, secondary = validated.secondary }
 		data.dataVersion += 1
 		data.lastActionId = clientActionId
 		component.PayloadJson = _HttpService:JSONEncode(data)
@@ -56,8 +61,9 @@ script GrowthApplicationLogic extends Logic
 			log_error("DE-APP GROWTH_POLICY_SAVE_FAILED character=" .. characterId)
 			return self:Result(owner, { ok = false, code = "SAVE_FAILED", mutated = false }, expectedVersion)
 		end
-		log("DE-APP GROWTH_POLICY character=" .. characterId .. " version=" .. tostring(data.dataVersion))
-		return self:Result(owner, { ok = true, code = "OK" }, data.dataVersion)
+		log("DE-APP GROWTH_POLICY_CUSTOM character=" .. characterId .. " primary=" .. primaryKey
+			.. " secondary=" .. secondaryKeyA .. "," .. secondaryKeyB .. " version=" .. tostring(data.dataVersion))
+		return self:Result(owner, { ok = true, code = "OK", mutated = true }, data.dataVersion)
 	end
 
 	@ExecSpace("ServerOnly")

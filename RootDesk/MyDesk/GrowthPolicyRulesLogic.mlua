@@ -13,6 +13,53 @@ script GrowthPolicyRulesLogic extends Logic
 		return false
 	end
 
+	method boolean IsCustomStatKey(string key)
+		-- Restricts custom-policy selections to the six persisted base-stat identifiers.
+		return key == "str" or key == "agi" or key == "int"
+			or key == "vit" or key == "sense" or key == "luck"
+	end
+
+	method table ValidateCustomSelection(string primaryKey, string secondaryKeyA, string secondaryKeyB)
+		-- Validates the scalar custom-policy contract: one primary and two distinct secondary stats.
+		if not self:IsCustomStatKey(primaryKey) or not self:IsCustomStatKey(secondaryKeyA)
+			or not self:IsCustomStatKey(secondaryKeyB) then return nil end
+		if primaryKey == secondaryKeyA or primaryKey == secondaryKeyB or secondaryKeyA == secondaryKeyB then return nil end
+		return { primary = { primaryKey }, secondary = { secondaryKeyA, secondaryKeyB }, resolvedMode = "CUSTOM" }
+	end
+
+	method void AppendMigrationStats(table source, table output, table seen, string excludedKey, integer limit)
+		-- Appends valid legacy stat keys in source order without duplicates until the requested limit.
+		if type(source) ~= "table" then return end
+		for _, key in ipairs(source) do
+			if #output >= limit then return end
+			if key ~= excludedKey and self:IsCustomStatKey(key) and seen[key] ~= true then
+				seen[key] = true
+				table.insert(output, key)
+			end
+		end
+	end
+
+	method table NormalizeCustomPolicy(table policy)
+		-- Deterministically converts legacy custom ranges into one primary and two secondary stats.
+		local source = type(policy) == "table" and policy or {}
+		local oldPrimary = type(source.primary) == "table" and source.primary or {}
+		local oldSecondary = type(source.secondary) == "table" and source.secondary or {}
+		local primaryCandidates = {}
+		local primarySeen = {}
+		self:AppendMigrationStats(oldPrimary, primaryCandidates, primarySeen, "", 1)
+		if #primaryCandidates == 0 then self:AppendMigrationStats(oldSecondary, primaryCandidates, primarySeen, "", 1) end
+		if #primaryCandidates == 0 then table.insert(primaryCandidates, "str") end
+		local primaryKey = primaryCandidates[1]
+		local secondary = {}
+		local secondarySeen = { [primaryKey] = true }
+		-- Preserve the stronger legacy intent first, then old secondary choices, then canonical fallback order.
+		self:AppendMigrationStats(oldPrimary, secondary, secondarySeen, primaryKey, 2)
+		self:AppendMigrationStats(oldSecondary, secondary, secondarySeen, primaryKey, 2)
+		self:AppendMigrationStats({ "str", "agi", "int", "vit", "sense", "luck" },
+			secondary, secondarySeen, primaryKey, 2)
+		return { kind = "CUSTOM", primary = { primaryKey }, secondary = { secondary[1], secondary[2] } }
+	end
+
 	method boolean HasHealingSkill(table character)
 		-- Detects the current healing loadout identically on server and client without a client-only dataset read.
 		local healing = {
@@ -51,16 +98,11 @@ script GrowthPolicyRulesLogic extends Logic
 	end
 
 	method table ValidateCustom(table character)
-		-- Enforces the GDD custom-policy cardinality and exactly-one-group rule.
+		-- Enforces the exact one-primary/two-secondary persisted custom-policy contract.
 		local policy = character ~= nil and (character.growthPolicy or {}) or {}
-		local primary = policy.primary or {}
-		local secondary = policy.secondary or {}
-		if #primary < 1 or #primary > 2 or #secondary < 1 or #secondary > 3 then return nil end
-		local keys = { str = true, agi = true, int = true, vit = true, sense = true, luck = true }
-		local seen = {}
-		for _, key in ipairs(primary) do if keys[key] ~= true or seen[key] then return nil end seen[key] = true end
-		for _, key in ipairs(secondary) do if keys[key] ~= true or seen[key] then return nil end seen[key] = true end
-		return { primary = primary, secondary = secondary, resolvedMode = "CUSTOM" }
+		if type(policy) ~= "table" or type(policy.primary) ~= "table" or type(policy.secondary) ~= "table" then return nil end
+		if #policy.primary ~= 1 or #policy.secondary ~= 2 then return nil end
+		return self:ValidateCustomSelection(policy.primary[1], policy.secondary[1], policy.secondary[2])
 	end
 
 	method table ResolvePolicy(table character, string kind, string attackType)

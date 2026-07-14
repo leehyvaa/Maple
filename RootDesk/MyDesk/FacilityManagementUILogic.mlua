@@ -115,6 +115,12 @@ script FacilityManagementUILogic extends Logic
 
 	property string PendingScoutClaimJobId = ""
 
+	property string PendingInstantScoutJobId = ""
+
+	property integer ScoutRevealSerial = 0
+
+	property number ScoutRevealSettleElapsed = 0
+
 	@ExecSpace("ClientOnly")
 	method any GetBridge()
 		local player = _UserService.LocalPlayer
@@ -218,22 +224,47 @@ script FacilityManagementUILogic extends Logic
 		if (wallet.scout_instant_ticket or 0) <= 0 then self.StatusText.Text = "스카우트 즉시완료권이 없습니다." return end
 		local bridge = self:GetBridge()
 		if bridge == nil then return end
+		self.PendingInstantScoutJobId = job.jobId or ""
 		self.StatusText.Text = "즉시완료권을 사용해 새 대원을 영입하는 중..."
-		bridge:RequestCharacterMetaInstantScout(job.jobId or "", "scout-instant-" .. _UtilLogic:NewGuid())
+		bridge:RequestCharacterMetaInstantScout(self.PendingInstantScoutJobId, "scout-instant-" .. _UtilLogic:NewGuid())
 	end
 
 	@ExecSpace("ClientOnly")
 	method void CloseScoutReveal()
-		-- Closes the gacha-style recruit reveal while keeping the scout screen open.
+		-- Closes the reveal, keeps the locally reset slot visible, and silently reconciles with the server.
+		self.ScoutRevealSerial += 1
+		self.ScoutRevealSettleElapsed = 0
+		if isvalid(self.ScoutRevealAvatarEntity) then self.ScoutRevealAvatarEntity.Enable = false end
 		if isvalid(self.ScoutRevealOverlayEntity) then self.ScoutRevealOverlayEntity.Enable = false end
+		self:RenderScoutSlots()
+		local bridge = self:GetBridge()
+		if bridge ~= nil then bridge:RequestGetLifecycle("scout-reveal-close-" .. _UtilLogic:NewGuid()) end
 	end
 
 	@ExecSpace("ClientOnly")
 	method void ShowScoutReveal(table reveal)
-		-- Presents the newly generated avatar and all generation-defining values together.
+		-- Preloads the recruit before exposing the gacha-style result popup.
 		if reveal == nil or not isvalid(self.ScoutRevealOverlayEntity) then return end
+		self.ScoutRevealSerial += 1
+		local requestSerial = self.ScoutRevealSerial
+		self.ScoutRevealOverlayEntity.Enable = false
+		if isvalid(self.ScoutRevealAvatarEntity) then self.ScoutRevealAvatarEntity.Enable = false end
+		_AvatarAppearanceUILogic:PreloadAppearance(reveal.appearance, function(loaded)
+			self:PresentScoutReveal(reveal, requestSerial, loaded)
+		end)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void PresentScoutReveal(table reveal, integer requestSerial, boolean loaded)
+		-- Reveals only the latest fully cached recruit and never exposes a partially dressed avatar.
+		if requestSerial ~= self.ScoutRevealSerial or not self.ScreenRoot.Enable then return end
+		if not loaded then self.StatusText.Text = "새 대원 아바타를 불러오지 못했습니다. 다시 시도해 주세요." return end
 		self.ScoutRevealOverlayEntity.Enable = true
-		if isvalid(self.ScoutRevealAvatarEntity) then _AvatarAppearanceUILogic:Apply(self.ScoutRevealAvatarEntity, reveal.appearance) end
+		if isvalid(self.ScoutRevealAvatarEntity) then
+			self.ScoutRevealAvatarEntity.Enable = false
+			_AvatarAppearanceUILogic:Apply(self.ScoutRevealAvatarEntity, reveal.appearance)
+			self.ScoutRevealSettleElapsed = 0.08
+		end
 		local stats = reveal.stats or {}
 		local name = reveal.displayName or "새 대원"
 		local lines = {
@@ -262,6 +293,7 @@ script FacilityManagementUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void OnBeginPlay()
+		-- Binds facility controls and keeps the reveal avatar covered until its appearance is assembled.
 		self.Handlers = {}
 		self.CharacterIds = {}
 		self.ScoutSlotActionEntities = {}
@@ -269,6 +301,7 @@ script FacilityManagementUILogic extends Logic
 		self.ScoutSlotStatusEntities = {}
 		self.ScoutJobsBySlot = {}
 		self:BindScoutRuntimeUI()
+		if isvalid(self.ScoutRevealAvatarEntity) then self.ScoutRevealAvatarEntity.Enable = false end
 		self.ScoutJobButton.Entity.Enable = false
 		log("DE-SCOUT UI_READY slots=3")
 		self.Handlers.close = self.CloseButton.Entity:ConnectEvent(ButtonClickEvent, self.Close)
@@ -304,7 +337,11 @@ script FacilityManagementUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void Close()
+		-- Invalidates pending reveal callbacks before closing the facility modal.
+		self.ScoutRevealSerial += 1
+		self.ScoutRevealSettleElapsed = 0
 		self.ReleaseConfirm.Enable = false
+		if isvalid(self.ScoutRevealAvatarEntity) then self.ScoutRevealAvatarEntity.Enable = false end
 		if isvalid(self.ScoutRevealOverlayEntity) then self.ScoutRevealOverlayEntity.Enable = false end
 		self.ScreenRoot.Enable = false
 		_UIScreenStateLogic:Navigate("OPEN_PRODUCT_HOME", "")
@@ -459,6 +496,14 @@ script FacilityManagementUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void OnUpdate(number delta)
+		-- Updates reveal settling, live countdowns, and authoritative request results.
+		if self.ScoutRevealSettleElapsed > 0 then
+			self.ScoutRevealSettleElapsed -= delta
+			if self.ScoutRevealSettleElapsed <= 0 and isvalid(self.ScoutRevealOverlayEntity)
+				and self.ScoutRevealOverlayEntity.Enable and isvalid(self.ScoutRevealAvatarEntity) then
+				self.ScoutRevealAvatarEntity.Enable = true
+			end
+		end
 		if self.ScreenRoot.Enable then
 			self.ScoutClockElapsed += delta
 			if self.ScoutClockElapsed >= 0.5 then
@@ -475,12 +520,23 @@ script FacilityManagementUILogic extends Logic
 			if _CharacterMetaLogic.LastOperation == "InstantScout" then
 				if _CharacterMetaLogic.LastResultOk then
 					local instantSnapshot = _HttpService:JSONDecode(_CharacterMetaLogic.LastPayloadJson)
-					self.Snapshot = instantSnapshot
+					local completedJobId = self.PendingInstantScoutJobId
+					self.PendingInstantScoutJobId = ""
+					if self.Snapshot ~= nil and self.Snapshot.lifecycle ~= nil and self.Snapshot.lifecycle.jobs ~= nil
+						and completedJobId ~= "" then self.Snapshot.lifecycle.jobs[completedJobId] = nil end
+					if self.Snapshot ~= nil then
+						self.Snapshot.characters = instantSnapshot.characters or self.Snapshot.characters
+						self.Snapshot.wallet = self.Snapshot.wallet or {}
+						self.Snapshot.wallet.scout_instant_ticket = instantSnapshot.scoutInstantTickets
+							or self.Snapshot.wallet.scout_instant_ticket
+					end
 					self:RebuildCharacterIds()
 					self:Render()
+					log("DE-SCOUT SLOT_RESET_LOCAL job=" .. tostring(completedJobId))
 					self:ShowScoutReveal(instantSnapshot.reveal)
 					self.StatusText.Text = "새 대원이 탐험대에 합류했습니다."
 				else
+					self.PendingInstantScoutJobId = ""
 					self.StatusText.Text = "즉시 완료 실패: " .. tostring(_CharacterMetaLogic.LastCode)
 				end
 				return

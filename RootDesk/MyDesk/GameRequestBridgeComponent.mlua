@@ -11,6 +11,8 @@ script GameRequestBridgeComponent extends Component
 
 	property string LastPayloadJson = ""
 
+	property string LastClientActionId = ""
+
 	property string LastRequestContext = ""
 
 	property string LastResultCode = ""
@@ -39,13 +41,13 @@ script GameRequestBridgeComponent extends Component
 		        local userId = senderUserId
 		        local authCode = self:ValidateCaller(userId, requestId, false)
 		        if authCode ~= "OK" then
-		            self:ReceiveResult("Load", false, authCode, "error.auth_invalid", "", 0, userId)
+		            self:ReceiveTrackedResult("Load", false, authCode, "error.auth_invalid", "", 0, requestId, userId)
 		            return
 		        end
 		
 		        local manager = self.Entity:GetComponent("script.PlayerDBManagerComponent")
 		        if manager == nil or not manager.LoadComplete then
-		            self:ReceiveResult("Load", false, "LOAD_NOT_READY", "error.load_not_ready", "", 0, userId)
+		            self:ReceiveTrackedResult("Load", false, "LOAD_NOT_READY", "error.load_not_ready", "", 0, requestId, userId)
 		            return
 		        end
 		
@@ -54,7 +56,7 @@ script GameRequestBridgeComponent extends Component
 		        self.ActiveRunVersion = runState.version
 		        local payloadJson = manager:BuildClientSnapshotJson()
 		        log("DE-PH1 RPC_OK operation=Load")
-		        self:ReceiveResult("Load", true, "OK", "", payloadJson, runState.version, userId)
+		        self:ReceiveTrackedResult("Load", true, "OK", "", payloadJson, runState.version, requestId, userId)
 	end
 
 	@ExecSpace("Server")
@@ -216,16 +218,16 @@ script GameRequestBridgeComponent extends Component
 		        self.LastRequestContext = requestContext
 		        local authCode = self:ValidateCaller(userId, clientActionId, true)
 		        if authCode ~= "OK" then
-		            self:ReceiveResult("StartRun", false, authCode, "error.auth_invalid", "", expectedVersion, userId)
+		            self:ReceiveTrackedResult("StartRun", false, authCode, "error.auth_invalid", "", expectedVersion, clientActionId, userId)
 		            return
 		        end
 		if not _HeadlessCombatLogic.IsReady then
-			self:ReceiveResult("StartRun", false, "SIM_NOT_READY", "error.internal_error", "", expectedVersion, userId)
+			self:ReceiveTrackedResult("StartRun", false, "SIM_NOT_READY", "error.internal_error", "", expectedVersion, clientActionId, userId)
 			return
 		end
 		local core = self.Entity:GetComponent("script.PlayerCoreDataComponent")
 		if core == nil or core:GetOrCreatePublicOwnerId() == "" then
-			self:ReceiveResult("StartRun", false, "SAVE_FAILED", "", "", expectedVersion, userId)
+			self:ReceiveTrackedResult("StartRun", false, "SAVE_FAILED", "", "", expectedVersion, clientActionId, userId)
 			return
 		end
 		
@@ -261,7 +263,7 @@ script GameRequestBridgeComponent extends Component
 		        self.ActiveRunVersion = result.version
 		        local payloadJson = _HttpService:JSONEncode(result)
 		        log("DE-PH1 RPC_RESULT operation=StartRun code=" .. result.code .. " version=" .. tostring(result.version))
-		        self:ReceiveResult("StartRun", result.ok, result.code, "", payloadJson, result.version, userId)
+		        self:ReceiveTrackedResult("StartRun", result.ok, result.code, "", payloadJson, result.version, clientActionId, userId)
 	end
 
 	@ExecSpace("Server")
@@ -302,9 +304,9 @@ script GameRequestBridgeComponent extends Component
 		-- Validates the caller and forwards one allow-listed manual command or the atomic pre-action cancel.
 		local userId = senderUserId
 		local authCode = self:ValidateCaller(userId, clientActionId, true)
-		if authCode ~= "OK" then self:ReceiveResult("ManualCommand", false, authCode, "error.auth_invalid", "", expectedVersion, userId) return end
+		if authCode ~= "OK" then self:ReceiveTrackedResult("ManualCommand", false, authCode, "error.auth_invalid", "", expectedVersion, clientActionId, userId) return end
 		if command == nil or #command < 1 or #command > 40 or argument == nil or #argument > 160 then
-			self:ReceiveResult("ManualCommand", false, "INVALID_PAYLOAD", "", "", expectedVersion, userId)
+			self:ReceiveTrackedResult("ManualCommand", false, "INVALID_PAYLOAD", "", "", expectedVersion, clientActionId, userId)
 			return
 		end
 		local runState = self.Entity:GetComponent("script.PlayerRunStateComponent")
@@ -344,7 +346,7 @@ script GameRequestBridgeComponent extends Component
 		self.ActiveRunVersion = result.version
 		local payloadJson = _HttpService:JSONEncode(result)
 		log("DE-PH7 RPC_RESULT command=" .. command .. " code=" .. result.code .. " stop=" .. tostring(result.stopReason) .. " version=" .. tostring(result.version))
-		self:ReceiveResult("ManualCommand", result.ok, result.code, "", payloadJson, result.version, userId)
+		self:ReceiveTrackedResult("ManualCommand", result.ok, result.code, "", payloadJson, result.version, clientActionId, userId)
 	end
 
 	@ExecSpace("Server")
@@ -522,12 +524,14 @@ script GameRequestBridgeComponent extends Component
 	end
 
 	@ExecSpace("Server")
-	method void RequestSetCustomGrowthPolicy(string characterId, string policyJson, integer expectedVersion, string clientActionId)
+	method void RequestSetCustomGrowthPolicy(string characterId, string primaryKey, string secondaryKeyA,
+		string secondaryKeyB, integer expectedVersion, string clientActionId)
+		-- Routes the scalar one-primary/two-secondary custom-policy request to the server application boundary.
 		local userId = senderUserId
 		local authCode = self:ValidateCaller(userId, clientActionId, true)
 		if authCode ~= "OK" then self:ReceiveResult("SetCustomGrowthPolicy", false, authCode, "", "", expectedVersion, userId) return end
 		self:SendApplicationResult("SetCustomGrowthPolicy", _GrowthApplicationLogic:SetCustomPolicy(
-			self.Entity, characterId, policyJson, expectedVersion, clientActionId), userId)
+			self.Entity, characterId, primaryKey, secondaryKeyA, secondaryKeyB, expectedVersion, clientActionId), userId)
 	end
 
 	@ExecSpace("Server")
@@ -996,12 +1000,12 @@ script GameRequestBridgeComponent extends Component
 	end
 
 	@ExecSpace("Server")
-	method void RequestCharacterMetaCustomize(string characterId, integer hairIndex, integer faceIndex, integer outfitIndex, string clientActionId)
+	method void RequestCharacterMetaCustomize(string characterId, integer hairIndex, integer faceIndex, integer outfitIndex, string wingCosmeticId, string clientActionId)
 		-- Authenticates and forwards an appearance-token customization mutation.
 		local userId = senderUserId
 		local authCode = self:ValidateCaller(userId, clientActionId, true)
 		if authCode ~= "OK" then _CharacterMetaLogic:ReceiveMetaResult("Customize", false, authCode, "", userId) return end
-		_CharacterMetaLogic:HandleCustomize(userId, characterId, hairIndex, faceIndex, outfitIndex, clientActionId)
+		_CharacterMetaLogic:HandleCustomize(userId, characterId, hairIndex, faceIndex, outfitIndex, wingCosmeticId, clientActionId)
 	end
 
 	@ExecSpace("Server")
@@ -1055,30 +1059,47 @@ script GameRequestBridgeComponent extends Component
 		        return "OK"
 	end
 
+	@ExecSpace("ClientOnly")
+	method void ApplyResult(string operation, boolean ok, string code, string messageKey, string payloadJson, integer currentVersion, string clientActionId)
+		-- Commits one RPC result locally and preserves its exact request identity for screen ownership checks.
+		log("DE-PH1 CLIENT_RESULT operation=" .. operation .. " ok=" .. tostring(ok) .. " code=" .. code
+			.. " version=" .. tostring(currentVersion) .. " action=" .. tostring(clientActionId))
+		if operation == "Load" and not ok and code == "LOAD_NOT_READY" and self.LoadRetryCount < 20 then
+			self.LoadRetryCount += 1
+			if self.LoadRetryTimerId > 0 then _TimerService:ClearTimer(self.LoadRetryTimerId) end
+			local retryActionId = clientActionId
+			if retryActionId == nil or retryActionId == "" then retryActionId = "load-retry-" .. _UtilLogic:NewGuid() end
+			self.LoadRetryTimerId = _TimerService:SetTimerOnce(function()
+				self.LoadRetryTimerId = 0
+				self:RequestLoad(retryActionId)
+			end, 0.5)
+			return
+		end
+		if operation == "Load" and ok then self.LoadRetryCount = 0 end
+		self.LastOperation = operation
+		self.LastPayloadJson = payloadJson
+		self.LastClientActionId = clientActionId or ""
+		self.LastResultCode = code
+		self.LastResultOk = ok
+		self.ResultSequence += 1
+		if not ok then return end
+
+		if operation == "Load" then
+			local snapshot = _HttpService:JSONDecode(payloadJson)
+			log("DE-PH1 HOME_READY gold=" .. tostring(snapshot.gold) .. " productFlow=true")
+		end
+	end
+
+	@ExecSpace("Client")
+	method void ReceiveTrackedResult(string operation, boolean ok, string code, string messageKey, string payloadJson, integer currentVersion, string clientActionId)
+		-- Receives a response whose clientActionId must round-trip to the owning UI request.
+		self:ApplyResult(operation, ok, code, messageKey, payloadJson, currentVersion, clientActionId)
+	end
+
 	@ExecSpace("Client")
 	method void ReceiveResult(string operation, boolean ok, string code, string messageKey, string payloadJson, integer currentVersion)
-		        log("DE-PH1 CLIENT_RESULT operation=" .. operation .. " ok=" .. tostring(ok) .. " code=" .. code .. " version=" .. tostring(currentVersion))
-		        if operation == "Load" and not ok and code == "LOAD_NOT_READY" and self.LoadRetryCount < 20 then
-		            self.LoadRetryCount += 1
-		            if self.LoadRetryTimerId > 0 then _TimerService:ClearTimer(self.LoadRetryTimerId) end
-		            self.LoadRetryTimerId = _TimerService:SetTimerOnce(function()
-		                self.LoadRetryTimerId = 0
-		                self:RequestLoad("load-retry-" .. _UtilLogic:NewGuid())
-		            end, 0.5)
-		            return
-		        end
-		        if operation == "Load" and ok then self.LoadRetryCount = 0 end
-		        self.LastOperation = operation
-		        self.LastPayloadJson = payloadJson
-		        self.LastResultCode = code
-		        self.LastResultOk = ok
-		        self.ResultSequence += 1
-		        if not ok then return end
-		
-		        if operation == "Load" then
-		            local snapshot = _HttpService:JSONDecode(payloadJson)
-		            log("DE-PH1 HOME_READY gold=" .. tostring(snapshot.gold) .. " productFlow=true")
-		        end
+		-- Keeps legacy callers compatible while explicitly marking their result as untracked.
+		self:ApplyResult(operation, ok, code, messageKey, payloadJson, currentVersion, "")
 	end
 
 end

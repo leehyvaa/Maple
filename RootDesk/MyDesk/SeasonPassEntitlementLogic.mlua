@@ -212,6 +212,10 @@ script SeasonPassEntitlementLogic extends Logic
 				displayName = "외형 변경권", description = "대원 외형 변경 시 사용하는 비전투 토큰입니다.",
 				currencyKey = "premium_cash", currencyLabel = "캐시", price = 150,
 				grantKind = "WALLET", walletKey = "appearance_token", quantity = 1, grantLabel = "외형 토큰 1개" },
+			{ productId = "CASH_WING_AURORA", category = "CASH", sortOrder = 75,
+				displayName = "오로라 엔젤 날개", description = "캐릭터 생성에는 포함되지 않는 전용 날개 꾸미기입니다.",
+				currencyKey = "premium_cash", currencyLabel = "캐시", price = 800,
+				grantKind = "COSMETIC", cosmeticId = "WING_AURORA_ANGEL", quantity = 1, grantLabel = "오로라 엔젤 날개 영구 소유" },
 			{ productId = "CASH_DECOR_BUNDLE", category = "CASH", sortOrder = 80,
 				displayName = "거점 장식 토큰 묶음", description = "원정대 광장의 비전투 장식을 해금합니다.",
 				currencyKey = "premium_cash", currencyLabel = "캐시", price = 180,
@@ -336,6 +340,7 @@ script SeasonPassEntitlementLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table PurchaseShopProductState(table resourceData, table characterData, string productId, integer orderQuantity, string operationId, integer nowUtcMs)
+		-- Validates, debits, and grants one server-owned shop order atomically and idempotently.
 		local ensured = self:EnsureData(resourceData, nowUtcMs)
 		if not ensured.ok then return { ok = false, code = ensured.code, mutated = false } end
 		local product = self:FindShopProduct(productId)
@@ -371,6 +376,9 @@ script SeasonPassEntitlementLogic extends Logic
 		if product.grantKind == "SEASON_PREMIUM" and resourceData.convenience.seasonPass.premiumUnlocked == true then
 			return { ok = false, code = "SHOP_ALREADY_OWNED", mutated = false }
 		end
+		if product.grantKind == "COSMETIC" and resourceData.convenience.cosmetics[product.cosmeticId or ""] == true then
+			return { ok = false, code = "SHOP_ALREADY_OWNED", mutated = false }
+		end
 		local normalizedMeta = nil
 		if product.grantKind == "ROSTER_SLOT" then
 			if characterData == nil then return { ok = false, code = "CHARACTER_DATA_MISSING", mutated = false } end
@@ -380,7 +388,8 @@ script SeasonPassEntitlementLogic extends Logic
 			if capacity + requestedSlots > 30 then return { ok = false, code = "ROSTER_CAPACITY_MAX", mutated = false } end
 		end
 		if product.grantKind ~= "WALLET" and product.grantKind ~= "MONTHLY"
-			and product.grantKind ~= "SEASON_PREMIUM" and product.grantKind ~= "ROSTER_SLOT" then
+			and product.grantKind ~= "SEASON_PREMIUM" and product.grantKind ~= "ROSTER_SLOT"
+			and product.grantKind ~= "COSMETIC" then
 			return { ok = false, code = "SHOP_GRANT_INVALID", mutated = false }
 		end
 		local totalPrice = product.price * orderQuantity
@@ -403,6 +412,8 @@ script SeasonPassEntitlementLogic extends Logic
 				(normalizedMeta.meta.rosterExtraSlots or 0) + totalGrantQuantity)
 			characterData.dataVersion = (characterData.dataVersion or 1) + 1
 			characterMutated = true
+		elseif product.grantKind == "COSMETIC" then
+			resourceData.convenience.cosmetics[product.cosmeticId] = true
 		end
 		-- Bind idempotency to the exact product and quantity. Reusing an action ID
 		-- with a different batch must never inherit the first successful response.
@@ -415,6 +426,13 @@ script SeasonPassEntitlementLogic extends Logic
 			quantity = totalGrantQuantity, totalGrantQuantity = totalGrantQuantity,
 			grantLabel = self:ShopGrantLabel(product, orderQuantity, totalGrantQuantity),
 			newBalance = resourceData.wallet[product.currencyKey], characterMutated = characterMutated }
+	end
+
+	@ExecSpace("ServerOnly")
+	method string GetWingCosmeticRuid(string cosmeticId)
+		-- Resolves only server-approved cash wing cosmetics to their validated cape resources.
+		local catalog = { WING_AURORA_ANGEL = "01445ee6a4554e19a2a38aa2964b26e2" }
+		return catalog[cosmeticId or ""] or ""
 	end
 
 	@ExecSpace("ServerOnly")
