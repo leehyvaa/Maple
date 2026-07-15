@@ -20,12 +20,14 @@ script SkillEquipmentApplicationLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table BuildSkillContext(table character, any inventory)
-		local context = _SkillCatalogLogic:BuildCharacterContext(character)
+		local context = _SkillLoadoutPolicyLogic:BuildCharacterContext(character)
 		local stats = inventory:GetEquippedStatBonuses(character.characterId)
 		local combat = inventory:GetEquippedCombatBonuses(character.characterId)
 		for _, key in ipairs({ "str", "agi", "int", "vit", "sense", "luck" }) do context.stats[key] = (context.stats[key] or 0) + (stats[key] or 0) end
 		if combat.attackType ~= nil and combat.attackType ~= "" then context.weaponDamageType = string.lower(combat.attackType) end
-		if (combat.rangeMilli or 0) > 0 then context.weaponRange = combat.rangeMilli / 1000 end
+		if (combat.rangeMilli or 0) > 0 then
+			context.weaponRange = combat.rangeMilli / _CombatRuntimeCatalogLogic:GetInteger("MILLI_PER_WORLD_UNIT")
+		end
 		return context
 	end
 
@@ -33,23 +35,24 @@ script SkillEquipmentApplicationLogic extends Logic
 	method table UseSkillStone(Entity owner, string characterId, string skillId, string replaceSlot, integer expectedInventoryVersion, string clientActionId)
 		local characters = owner:GetComponent("script.CharacterDataComponent")
 		local inventory = owner:GetComponent("script.PlayerInventoryComponent")
-		local charactersBefore = characters.PayloadJson
-		local inventoryBefore = inventory.PayloadJson
 		local characterData = characters:GetData()
 		local character = self:FindCharacterInData(characterData, characterId)
 		if character == nil then return self:Result(owner, { ok = false, code = "CHARACTER_NOT_FOUND", version = expectedInventoryVersion }) end
 		if character.retired == true then return self:Result(owner, { ok = false, code = "CHARACTER_RETIRED", version = expectedInventoryVersion }) end
 		if (character.runLockId or "") ~= "" then return self:Result(owner, { ok = false, code = "CHARACTER_RUN_LOCKED", version = expectedInventoryVersion }) end
+		local unitOfWork = _PersistenceUnitOfWorkLogic:Begin(owner, {
+			{ target = inventory, domainKey = _PersistenceDomainRegistryLogic.InventoryKey },
+			{ target = characters, domainKey = _PersistenceDomainRegistryLogic.CharactersKey }
+		})
+		if not unitOfWork.ok then
+			return { ok = false, code = unitOfWork.code, payloadJson = "", version = expectedInventoryVersion }
+		end
 		local result = inventory:ApplySkillStone(character, skillId, replaceSlot, expectedInventoryVersion, clientActionId, self:BuildSkillContext(character, inventory))
 		if result.ok and result.mutated then
 			characterData.dataVersion += 1
 			characters.PayloadJson = _HttpService:JSONEncode(characterData)
-			local manager = owner:GetComponent("script.PlayerDBManagerComponent")
-			manager:MarkDomainDirty(_FoundationCatalogLogic.InventoryKey)
-			manager:MarkDomainDirty(_FoundationCatalogLogic.CharactersKey)
-			if not manager:SaveAllAndWait("SKILL_STONE_USE") then
-				characters.PayloadJson = charactersBefore
-				inventory.PayloadJson = inventoryBefore
+			local committed = _PersistenceUnitOfWorkLogic:Commit(unitOfWork, "SKILL_STONE_USE", true, false)
+			if not committed.ok then
 				result.ok = false result.code = "SAVE_FAILED" result.mutated = false
 				result.version = expectedInventoryVersion
 				log_error("DE-GDD09 SKILL_STONE_SAVE_FAILED character=" .. characterId)
@@ -64,21 +67,22 @@ script SkillEquipmentApplicationLogic extends Logic
 	method table ExchangeSkillFragments(Entity owner, string characterId, string grade, string targetSkillId, integer expectedInventoryVersion, string clientActionId)
 		local characters = owner:GetComponent("script.CharacterDataComponent")
 		local inventory = owner:GetComponent("script.PlayerInventoryComponent")
-		local charactersBefore = characters.PayloadJson
-		local inventoryBefore = inventory.PayloadJson
 		local characterData = characters:GetData()
 		local character = self:FindCharacterInData(characterData, characterId)
 		if character == nil then return self:Result(owner, { ok = false, code = "CHARACTER_NOT_FOUND", version = expectedInventoryVersion }) end
+		local unitOfWork = _PersistenceUnitOfWorkLogic:Begin(owner, {
+			{ target = inventory, domainKey = _PersistenceDomainRegistryLogic.InventoryKey },
+			{ target = characters, domainKey = _PersistenceDomainRegistryLogic.CharactersKey }
+		})
+		if not unitOfWork.ok then
+			return { ok = false, code = unitOfWork.code, payloadJson = "", version = expectedInventoryVersion }
+		end
 		local result = inventory:ExchangeSkillFragments(character, grade, targetSkillId, expectedInventoryVersion, clientActionId)
 		if result.ok and result.mutated then
 			characterData.dataVersion += 1
 			characters.PayloadJson = _HttpService:JSONEncode(characterData)
-			local manager = owner:GetComponent("script.PlayerDBManagerComponent")
-			manager:MarkDomainDirty(_FoundationCatalogLogic.InventoryKey)
-			manager:MarkDomainDirty(_FoundationCatalogLogic.CharactersKey)
-			if not manager:SaveAllAndWait("SKILL_FRAGMENT_EXCHANGE") then
-				characters.PayloadJson = charactersBefore
-				inventory.PayloadJson = inventoryBefore
+			local committed = _PersistenceUnitOfWorkLogic:Commit(unitOfWork, "SKILL_FRAGMENT_EXCHANGE", true, false)
+			if not committed.ok then
 				result.ok = false result.code = "SAVE_FAILED" result.mutated = false
 				result.version = expectedInventoryVersion
 				log_error("DE-GDD09 FRAGMENT_EXCHANGE_SAVE_FAILED character=" .. characterId)
@@ -94,24 +98,23 @@ script SkillEquipmentApplicationLogic extends Logic
 		local inventory = owner:GetComponent("script.PlayerInventoryComponent")
 		local resources = owner:GetComponent("script.PlayerResourceComponent")
 		local characters = owner:GetComponent("script.CharacterDataComponent")
-		local inventoryBefore = inventory.PayloadJson
-		local resourcesBefore = resources.PayloadJson
-		local charactersBefore = characters.PayloadJson
 		local itemBefore = inventory:FindItem(itemInstanceId)
 		local boundCharacterId = itemBefore ~= nil and (itemBefore.boundCharacterId or "") or ""
+		local unitOfWork = _PersistenceUnitOfWorkLogic:Begin(owner, {
+			{ target = inventory, domainKey = _PersistenceDomainRegistryLogic.InventoryKey },
+			{ target = resources, domainKey = _PersistenceDomainRegistryLogic.ResourcesKey },
+			{ target = characters, domainKey = _PersistenceDomainRegistryLogic.CharactersKey }
+		})
+		if not unitOfWork.ok then
+			return { ok = false, code = unitOfWork.code, payloadJson = "", version = expectedInventoryVersion }
+		end
 		local result = inventory:ApplyMagicEngraving(itemInstanceId, tier, stat, expectedInventoryVersion, clientActionId, resources)
 		if result.ok and result.mutated then
-			local manager = owner:GetComponent("script.PlayerDBManagerComponent")
-			manager:MarkDomainDirty(_FoundationCatalogLogic.InventoryKey)
-			manager:MarkDomainDirty(_FoundationCatalogLogic.ResourcesKey)
 			if boundCharacterId ~= "" then
 				characters:BumpEquipmentVersion(boundCharacterId)
-				manager:MarkDomainDirty(_FoundationCatalogLogic.CharactersKey)
 			end
-			if not manager:SaveAllAndWait("MAGIC_ENGRAVING") then
-				inventory.PayloadJson = inventoryBefore
-				resources.PayloadJson = resourcesBefore
-				characters.PayloadJson = charactersBefore
+			local committed = _PersistenceUnitOfWorkLogic:Commit(unitOfWork, "MAGIC_ENGRAVING", true, false)
+			if not committed.ok then
 				result.ok = false result.code = "SAVE_FAILED" result.mutated = false
 				result.version = expectedInventoryVersion
 				log_error("DE-GDD09 ENGRAVING_SAVE_FAILED item=" .. itemInstanceId)
@@ -126,23 +129,24 @@ script SkillEquipmentApplicationLogic extends Logic
 	method table UseAwakeningStone(Entity owner, string characterId, string tier, integer expectedInventoryVersion, string clientActionId)
 		local characters = owner:GetComponent("script.CharacterDataComponent")
 		local inventory = owner:GetComponent("script.PlayerInventoryComponent")
-		local charactersBefore = characters.PayloadJson
-		local inventoryBefore = inventory.PayloadJson
 		local data = characters:GetData()
 		local character = self:FindCharacterInData(data, characterId)
 		if character == nil then return self:Result(owner, { ok = false, code = "CHARACTER_NOT_FOUND", version = expectedInventoryVersion }) end
 		if character.retired == true then return self:Result(owner, { ok = false, code = "CHARACTER_RETIRED", version = expectedInventoryVersion }) end
 		if (character.runLockId or "") ~= "" then return self:Result(owner, { ok = false, code = "CHARACTER_RUN_LOCKED", version = expectedInventoryVersion }) end
+		local unitOfWork = _PersistenceUnitOfWorkLogic:Begin(owner, {
+			{ target = inventory, domainKey = _PersistenceDomainRegistryLogic.InventoryKey },
+			{ target = characters, domainKey = _PersistenceDomainRegistryLogic.CharactersKey }
+		})
+		if not unitOfWork.ok then
+			return { ok = false, code = unitOfWork.code, payloadJson = "", version = expectedInventoryVersion }
+		end
 		local result = inventory:UseAwakeningStone(character, tier, expectedInventoryVersion, clientActionId)
 		if result.ok and result.mutated then
 			data.dataVersion += 1
 			characters.PayloadJson = _HttpService:JSONEncode(data)
-			local manager = owner:GetComponent("script.PlayerDBManagerComponent")
-			manager:MarkDomainDirty(_FoundationCatalogLogic.InventoryKey)
-			manager:MarkDomainDirty(_FoundationCatalogLogic.CharactersKey)
-			if not manager:SaveAllAndWait("AWAKENING_STONE_USE") then
-				characters.PayloadJson = charactersBefore
-				inventory.PayloadJson = inventoryBefore
+			local committed = _PersistenceUnitOfWorkLogic:Commit(unitOfWork, "AWAKENING_STONE_USE", true, false)
+			if not committed.ok then
 				result.ok = false result.code = "SAVE_FAILED" result.mutated = false
 				result.version = expectedInventoryVersion
 				log_error("DE-GDD09 AWAKENING_STONE_SAVE_FAILED character=" .. characterId)
@@ -157,8 +161,6 @@ script SkillEquipmentApplicationLogic extends Logic
 	method table UseInjuryRemedy(Entity owner, string characterId, string remedyId, string clientActionId)
 		local characters = owner:GetComponent("script.CharacterDataComponent")
 		local resources = owner:GetComponent("script.PlayerResourceComponent")
-		local charactersBefore = characters.PayloadJson
-		local resourcesBefore = resources.PayloadJson
 		local data = characters:GetData()
 		local resourceData = resources:GetData()
 		if resourceData == nil or resourceData.wallet == nil then return self:Result(owner, { ok = false, code = "LOAD_NOT_READY" }) end
@@ -169,20 +171,24 @@ script SkillEquipmentApplicationLogic extends Logic
 		if character.retired == true then return self:Result(owner, { ok = false, code = "CHARACTER_RETIRED" }) end
 		if (character.runLockId or "") ~= "" then return self:Result(owner, { ok = false, code = "CHARACTER_RUN_LOCKED" }) end
 		local severity = character.injury ~= nil and (character.injury.severity or "NONE") or "NONE"
-		local expectedSeverity = remedyId == "minor_remedy" and "LIGHT" or (remedyId == "major_remedy" and "HEAVY" or "")
+		local remedy = _ResourceEconomyCatalogLogic:GetWalletDefinition(remedyId)
+		local expectedSeverity = remedy ~= nil and remedy.effectKind == "HEAL_INJURY" and remedy.effectValue or ""
 		if expectedSeverity == "" then return self:Result(owner, { ok = false, code = "REMEDY_INVALID" }) end
 		if severity ~= expectedSeverity then return self:Result(owner, { ok = false, code = "REMEDY_INJURY_MISMATCH" }) end
+		local unitOfWork = _PersistenceUnitOfWorkLogic:Begin(owner, {
+			{ target = resources, domainKey = _PersistenceDomainRegistryLogic.ResourcesKey },
+			{ target = characters, domainKey = _PersistenceDomainRegistryLogic.CharactersKey }
+		})
+		if not unitOfWork.ok then
+			return { ok = false, code = unitOfWork.code, payloadJson = "", version = 0 }
+		end
 		local spend = resources:SpendWalletOnce(spendOperationId, { [remedyId] = 1 })
 		if not spend.ok then return self:Result(owner, spend) end
 		character.injury = { severity = "NONE", healCompleteAtUtcMs = 0 }
 		data.dataVersion += 1
 		characters.PayloadJson = _HttpService:JSONEncode(data)
-		local manager = owner:GetComponent("script.PlayerDBManagerComponent")
-		manager:MarkDomainDirty(_FoundationCatalogLogic.ResourcesKey)
-		manager:MarkDomainDirty(_FoundationCatalogLogic.CharactersKey)
-		if not manager:SaveAllAndWait("INJURY_REMEDY_USE") then
-			characters.PayloadJson = charactersBefore
-			resources.PayloadJson = resourcesBefore
+		local committed = _PersistenceUnitOfWorkLogic:Commit(unitOfWork, "INJURY_REMEDY_USE", true, false)
+		if not committed.ok then
 			log_error("DE-GDD09 INJURY_REMEDY_SAVE_FAILED character=" .. characterId)
 			return self:Result(owner, { ok = false, code = "SAVE_FAILED", mutated = false })
 		end
@@ -195,27 +201,29 @@ script SkillEquipmentApplicationLogic extends Logic
 		local inventory = owner:GetComponent("script.PlayerInventoryComponent")
 		local resources = owner:GetComponent("script.PlayerResourceComponent")
 		local characters = owner:GetComponent("script.CharacterDataComponent")
-		local inventoryBefore = inventory.PayloadJson
-		local resourceBefore = resources.PayloadJson
+		local unitOfWork = _PersistenceUnitOfWorkLogic:Begin(owner, {
+			{ target = inventory, domainKey = _PersistenceDomainRegistryLogic.InventoryKey },
+			{ target = resources, domainKey = _PersistenceDomainRegistryLogic.ResourcesKey }
+		})
+		if not unitOfWork.ok then
+			return { ok = false, code = unitOfWork.code, payloadJson = "", version = expectedInventoryVersion }
+		end
 		local result = inventory:DismantleEquipment(itemInstanceId, expectedInventoryVersion, clientActionId, characters)
 		if not result.ok then return self:Result(owner, result) end
 		local rewardResult = nil
 		if result.rewards ~= nil then
 			rewardResult = resources:AddWalletOnce("equipment-dismantle-reward:" .. clientActionId, result.rewards)
 			if not rewardResult.ok then
-				inventory.PayloadJson = inventoryBefore
+				_PersistenceUnitOfWorkLogic:Rollback(unitOfWork)
 				return self:Result(owner, { ok = false, code = rewardResult.code, mutated = false,
 					version = expectedInventoryVersion })
 			end
 		end
 		local mutated = result.mutated == true or (rewardResult ~= nil and rewardResult.mutated == true)
 		if mutated then
-			local manager = owner:GetComponent("script.PlayerDBManagerComponent")
-			manager:MarkDomainsDirty({ _FoundationCatalogLogic.InventoryKey, _FoundationCatalogLogic.ResourcesKey })
-			result.saveOk = manager:SaveAllAndWait("EQUIPMENT_DISMANTLE")
+			local committed = _PersistenceUnitOfWorkLogic:Commit(unitOfWork, "EQUIPMENT_DISMANTLE", true, false)
+			result.saveOk = committed.ok
 			if not result.saveOk then
-				inventory.PayloadJson = inventoryBefore
-				resources.PayloadJson = resourceBefore
 				result.ok = false result.code = "SAVE_FAILED" result.mutated = false
 				result.version = expectedInventoryVersion
 			end
@@ -223,6 +231,82 @@ script SkillEquipmentApplicationLogic extends Logic
 				.. " saveOk=" .. tostring(result.saveOk == true))
 		end
 		return self:Result(owner, result)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table EquipmentResult(Entity owner, table result, string characterId)
+		local inventory = owner:GetComponent("script.PlayerInventoryComponent")
+		local characters = owner:GetComponent("script.CharacterDataComponent")
+		result.snapshot = result.ok and characters ~= nil and inventory ~= nil
+			and characters:BuildCombatantSnapshot(characterId, inventory) or nil
+		return {
+			ok = result.ok,
+			code = result.code,
+			payloadJson = _HttpService:JSONEncode(result),
+			version = result.version or 0
+		}
+	end
+
+	@ExecSpace("ServerOnly")
+	method table EquipItem(Entity owner, string characterId, string itemInstanceId,
+		integer expectedVersion, string clientActionId)
+		local inventory = owner:GetComponent("script.PlayerInventoryComponent")
+		local characters = owner:GetComponent("script.CharacterDataComponent")
+		if inventory == nil or characters == nil then
+			return { ok = false, code = "DOMAIN_MISSING", payloadJson = "", version = expectedVersion }
+		end
+		local unitOfWork = _PersistenceUnitOfWorkLogic:Begin(owner, {
+			{ target = inventory, domainKey = _PersistenceDomainRegistryLogic.InventoryKey },
+			{ target = characters, domainKey = _PersistenceDomainRegistryLogic.CharactersKey }
+		})
+		if not unitOfWork.ok then
+			return { ok = false, code = unitOfWork.code, payloadJson = "", version = expectedVersion }
+		end
+		local result = inventory:ApplyEquip(characterId, itemInstanceId, expectedVersion, clientActionId, characters)
+		if result.ok and result.mutated then
+			local committed = _PersistenceUnitOfWorkLogic:Commit(unitOfWork, "EQUIP_ITEM", true, false)
+			if not committed.ok then
+				result.ok = false
+				result.code = "SAVE_FAILED"
+				result.mutated = false
+				result.version = expectedVersion
+				log_error("DE-PH4 EQUIP_SAVE_FAILED item=" .. itemInstanceId)
+			end
+		end
+		log("DE-APP EQUIP_ITEM item=" .. itemInstanceId .. " code=" .. result.code
+			.. " version=" .. tostring(result.version))
+		return self:EquipmentResult(owner, result, characterId)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table UnequipItem(Entity owner, string characterId, string slot,
+		integer expectedVersion, string clientActionId)
+		local inventory = owner:GetComponent("script.PlayerInventoryComponent")
+		local characters = owner:GetComponent("script.CharacterDataComponent")
+		if inventory == nil or characters == nil then
+			return { ok = false, code = "DOMAIN_MISSING", payloadJson = "", version = expectedVersion }
+		end
+		local unitOfWork = _PersistenceUnitOfWorkLogic:Begin(owner, {
+			{ target = inventory, domainKey = _PersistenceDomainRegistryLogic.InventoryKey },
+			{ target = characters, domainKey = _PersistenceDomainRegistryLogic.CharactersKey }
+		})
+		if not unitOfWork.ok then
+			return { ok = false, code = unitOfWork.code, payloadJson = "", version = expectedVersion }
+		end
+		local result = inventory:ApplyUnequip(characterId, slot, expectedVersion, clientActionId, characters)
+		if result.ok and result.mutated then
+			local committed = _PersistenceUnitOfWorkLogic:Commit(unitOfWork, "UNEQUIP_ITEM", true, false)
+			if not committed.ok then
+				result.ok = false
+				result.code = "SAVE_FAILED"
+				result.mutated = false
+				result.version = expectedVersion
+				log_error("DE-PH4 UNEQUIP_SAVE_FAILED slot=" .. slot)
+			end
+		end
+		log("DE-APP UNEQUIP_ITEM slot=" .. slot .. " code=" .. result.code
+			.. " version=" .. tostring(result.version))
+		return self:EquipmentResult(owner, result, characterId)
 	end
 
 end

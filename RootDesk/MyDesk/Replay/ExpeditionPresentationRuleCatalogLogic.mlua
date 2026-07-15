@@ -1,0 +1,272 @@
+@Logic
+script ExpeditionPresentationRuleCatalogLogic extends Logic
+
+	property table NumberRules = nil
+	property table UnitDefinitions = nil
+	property table OrderedUnits = nil
+	property table Colors = nil
+	property table ReplaySpeeds = nil
+	property boolean IsReady = false
+
+	method void OnBeginPlay()
+		-- Loads client-safe expedition presentation rules on both execution sides.
+		if self:EnsureLoaded() then
+			local side = self:IsServer() and "SERVER" or "CLIENT"
+			log("DE-DATA EXPEDITION_PRESENTATION_RULES_OK side=" .. side
+				.. " units=" .. tostring(#self.OrderedUnits)
+				.. " rules=" .. tostring(self:Count(self.NumberRules)))
+		else
+			log_error("DE-DATA EXPEDITION_PRESENTATION_RULES_INVALID")
+		end
+	end
+
+	method integer Count(table values)
+		-- Counts dictionary entries for readiness evidence.
+		local count = 0
+		for _, _ in pairs(values or {}) do count += 1 end
+		return count
+	end
+
+	method any ParseBoolean(string value)
+		-- Parses strict boolean cells so malformed edits fail closed.
+		if value == "true" then return true end
+		if value == "false" then return false end
+		return nil
+	end
+
+	method any ParseOptionalNumber(string value)
+		-- Converts blank optional numeric cells to nil.
+		if value == nil or value == "" then return nil end
+		return tonumber(value)
+	end
+
+	method any Copy(any value)
+		-- Returns caller-owned data and protects the catalog cache from mutation.
+		if type(value) ~= "table" then return value end
+		local result = {}
+		for key, child in pairs(value) do result[key] = self:Copy(child) end
+		return result
+	end
+
+	method boolean EnsureLoaded()
+		-- Atomically validates scalar, unit-layout, and color datasets before publication.
+		if self.IsReady and self.NumberRules ~= nil and self.UnitDefinitions ~= nil
+			and self.Colors ~= nil and self.ReplaySpeeds ~= nil then return true end
+		local ruleData = _DataService:GetTable("M2ExpeditionPresentationRuleData")
+		local unitData = _DataService:GetTable("M2ExpeditionUnitLayoutData")
+		local colorData = _DataService:GetTable("M2ExpeditionPresentationColorData")
+		if ruleData == nil or unitData == nil or colorData == nil then return false end
+
+		local numberRules = {}
+		local speedRows = {}
+		local speedOrders = {}
+		for row = 1, ruleData:GetRowCount() do
+			local enabled = self:ParseBoolean(ruleData:GetCell(row, "enabled"))
+			local integerOnly = self:ParseBoolean(ruleData:GetCell(row, "integerOnly"))
+			if enabled == nil or integerOnly == nil then return false end
+			if enabled then
+				local ruleId = string.upper(ruleData:GetCell(row, "ruleId") or "")
+				local value = tonumber(ruleData:GetCell(row, "value"))
+				local minimum = tonumber(ruleData:GetCell(row, "minValue"))
+				local maximum = tonumber(ruleData:GetCell(row, "maxValue"))
+				local groupId = string.upper(ruleData:GetCell(row, "groupId") or "")
+				local sortOrder = self:ParseOptionalNumber(ruleData:GetCell(row, "sortOrder"))
+				if ruleId == "" or numberRules[ruleId] ~= nil or value == nil or minimum == nil or maximum == nil
+					or minimum > maximum or value < minimum or value > maximum
+					or (integerOnly and value ~= math.floor(value))
+					or (sortOrder ~= nil and sortOrder ~= math.floor(sortOrder)) then return false end
+				numberRules[ruleId] = value
+				if groupId == "REPLAY_SPEED" then
+					if sortOrder == nil or speedOrders[sortOrder] then return false end
+					speedOrders[sortOrder] = true
+					table.insert(speedRows, { sortOrder = sortOrder, value = value })
+				elseif groupId ~= "" or sortOrder ~= nil then
+					return false
+				end
+			end
+		end
+		local requiredRules = {
+			"PORTRAIT_DELAY_SECONDS", "PORTRAIT_EMOTION_SECONDS", "CLICK_VOLUME", "BATTLE_GROUND_Y",
+			"FORMATION_Y", "FORMATION_AVATAR_WIDTH", "FORMATION_AVATAR_HEIGHT",
+			"REPLAY_AVATAR_WIDTH", "REPLAY_AVATAR_HEIGHT", "POSITION_BASE_X",
+			"POSITION_SCALE_MILLI", "POSITION_TRAVEL_X", "PARTY_SENTINEL_X",
+			"MONSTER_PARTY_GAP_X", "MOVE_THRESHOLD_MILLI", "MOTION_TICK_SECONDS",
+			"MOTION_DELTA_MAX", "MOTION_RESPONSE_RATE", "MOTION_SNAP_X",
+			"PARTY_HP_FEET_OFFSET", "MONSTER_HP_FEET_OFFSET", "MONSTER_NAME_Y_OFFSET",
+			"WALK_PLAY_RATE", "IDLE_PLAY_RATE", "WALK_RETURN_SECONDS", "MONSTER_ATTACK_RETURN_SECONDS",
+			"AVATAR_ATTACK_PLAY_RATE", "AVATAR_ATTACK_RETURN_SECONDS",
+			"PROJECTILE_SOURCE_Y_OFFSET", "PROJECTILE_TARGET_Y_OFFSET",
+			"PROJECTILE_MIN_SECONDS", "REPLAY_TICK_SECONDS", "MIN_TIMING_SPEED",
+			"ATTACK_LUNGE_X", "ATTACK_LUNGE_RETURN_SECONDS", "DAMAGE_TEXT_Y_OFFSET",
+			"DAMAGE_TEXT_SECONDS", "HIT_PLAY_RATE", "HIT_RETURN_SECONDS",
+			"PARTY_DEATH_HIDE_SECONDS", "MONSTER_DEATH_HIDE_SECONDS", "DEATH_PLAY_RATE",
+			"SKILL_EFFECT_SECONDS", "HP_FILL_WIDTH", "REPLAY_SPEED_SLOW",
+			"REPLAY_SPEED_NORMAL", "REPLAY_SPEED_FAST", "COMMON_POPUP_TWEEN_SECONDS",
+			"COMMON_POPUP_START_SCALE", "COMMON_UI_TWEEN_TICKS_PER_SECOND",
+			"COMMON_TOAST_TWEEN_SECONDS", "COMMON_TOAST_VISIBLE_SECONDS", "REPORT_NOTIFICATION_LIMIT"
+		}
+		for _, ruleId in ipairs(requiredRules) do if numberRules[ruleId] == nil then return false end end
+		table.sort(speedRows, function(a, b) return a.sortOrder < b.sortOrder end)
+		if #speedRows ~= 3 then return false end
+		local replaySpeeds = {}
+		for index, row in ipairs(speedRows) do
+			if row.sortOrder ~= index or row.value <= 0 then return false end
+			table.insert(replaySpeeds, row.value)
+		end
+
+		local allowedKinds = { PARTY = true, MONSTER = true }
+		local allowedEntitySlots = { GUARDIAN = true, SCOUT = true, MAGE = true,
+			MONSTER1 = true, MONSTER2 = true, MONSTER3 = true }
+		local unitDefinitions = {}
+		local orderedUnits = {}
+		local unitOrders = {}
+		local entitySlots = {}
+		local hpSlots = {}
+		local nameSlots = {}
+		for row = 1, unitData:GetRowCount() do
+			local enabled = self:ParseBoolean(unitData:GetCell(row, "enabled"))
+			if enabled == nil then return false end
+			if enabled then
+				local unitId = string.upper(unitData:GetCell(row, "unitId") or "")
+				local sortOrder = tonumber(unitData:GetCell(row, "sortOrder"))
+				local kind = string.upper(unitData:GetCell(row, "kind") or "")
+				local entitySlot = string.upper(unitData:GetCell(row, "entitySlot") or "")
+				local hpSlot = string.upper(unitData:GetCell(row, "hpSlot") or "")
+				local nameSlot = string.upper(unitData:GetCell(row, "nameSlot") or "")
+				local cardName = unitData:GetCell(row, "cardName") or ""
+				local formationX = self:ParseOptionalNumber(unitData:GetCell(row, "formationX"))
+				local replayX = self:ParseOptionalNumber(unitData:GetCell(row, "replayX"))
+				local laneX = tonumber(unitData:GetCell(row, "laneX"))
+				local initialMaxHp = tonumber(unitData:GetCell(row, "initialMaxHp"))
+				local skillCadence = tonumber(unitData:GetCell(row, "skillCadence"))
+				local fallbackMonsterId = unitData:GetCell(row, "fallbackMonsterId") or ""
+				if unitId == "" or unitDefinitions[unitId] ~= nil or sortOrder == nil
+					or sortOrder ~= math.floor(sortOrder) or unitOrders[sortOrder]
+					or allowedKinds[kind] ~= true or allowedEntitySlots[entitySlot] ~= true
+					or entitySlots[entitySlot] or hpSlot == "" or hpSlots[hpSlot]
+					or laneX == nil or laneX ~= math.floor(laneX)
+					or initialMaxHp == nil or initialMaxHp < 1 or initialMaxHp ~= math.floor(initialMaxHp)
+					or skillCadence == nil or skillCadence < 0 or skillCadence ~= math.floor(skillCadence)
+					or (formationX ~= nil and formationX ~= math.floor(formationX))
+					or (replayX ~= nil and replayX ~= math.floor(replayX)) then return false end
+				if kind == "PARTY" then
+					if formationX == nil or replayX == nil or skillCadence < 1 or nameSlot ~= ""
+						or cardName == "" or fallbackMonsterId ~= "" then return false end
+				else
+					if formationX ~= nil or replayX ~= nil or skillCadence ~= 0 or nameSlot == ""
+						or nameSlots[nameSlot] or cardName ~= "" or fallbackMonsterId == "" then return false end
+					nameSlots[nameSlot] = true
+				end
+				unitOrders[sortOrder] = true
+				entitySlots[entitySlot] = true
+				hpSlots[hpSlot] = true
+				local entry = { unitId = unitId, sortOrder = sortOrder, kind = kind,
+					entitySlot = entitySlot, hpSlot = hpSlot, nameSlot = nameSlot, cardName = cardName,
+					formationX = formationX, replayX = replayX, laneX = laneX,
+					initialMaxHp = initialMaxHp, skillCadence = skillCadence,
+					fallbackMonsterId = fallbackMonsterId }
+				unitDefinitions[unitId] = entry
+				table.insert(orderedUnits, entry)
+			end
+		end
+		table.sort(orderedUnits, function(a, b) return a.sortOrder < b.sortOrder end)
+		if #orderedUnits ~= 6 then return false end
+		for index, entry in ipairs(orderedUnits) do if entry.sortOrder ~= index then return false end end
+		for _, unitId in ipairs({ "C01", "C02", "C03", "M01", "M02", "M03" }) do
+			if unitDefinitions[unitId] == nil then return false end
+		end
+		if not _PresentationAssetCatalogLogic:EnsureLoaded() then return false end
+		for _, entry in ipairs(orderedUnits) do
+			if entry.kind == "MONSTER"
+				and _PresentationAssetCatalogLogic:GetMonsterVisual(entry.fallbackMonsterId) == nil then
+				return false
+			end
+		end
+
+		local colors = {}
+		for row = 1, colorData:GetRowCount() do
+			local enabled = self:ParseBoolean(colorData:GetCell(row, "enabled"))
+			if enabled == nil then return false end
+			if enabled then
+				local styleId = string.upper(colorData:GetCell(row, "styleId") or "")
+				local red = tonumber(colorData:GetCell(row, "r"))
+				local green = tonumber(colorData:GetCell(row, "g"))
+				local blue = tonumber(colorData:GetCell(row, "b"))
+				local alpha = tonumber(colorData:GetCell(row, "a"))
+				if styleId == "" or colors[styleId] ~= nil or red == nil or green == nil
+					or blue == nil or alpha == nil or red < 0 or red > 1 or green < 0 or green > 1
+					or blue < 0 or blue > 1 or alpha < 0 or alpha > 1 then return false end
+				colors[styleId] = { r = red, g = green, b = blue, a = alpha }
+			end
+		end
+		for _, styleId in ipairs({ "FORMATION_BUSY_NAME", "FORMATION_AVAILABLE_NAME",
+			"FORMATION_BUSY_DESC", "FORMATION_AVAILABLE_DESC", "DISPATCH_SELECTED_NAME",
+			"DISPATCH_AVAILABLE_NAME", "DISPATCH_SELECTED_STATE", "DISPATCH_LOCKED_STATE",
+			"DISPATCH_AVAILABLE_STATE", "DISPATCH_LOCKED_CARD", "MAINTENANCE_SELECTED_TEXT",
+			"MAINTENANCE_AVAILABLE_TEXT" }) do
+			if colors[styleId] == nil then return false end
+		end
+
+		self.NumberRules = numberRules
+		self.UnitDefinitions = unitDefinitions
+		self.OrderedUnits = orderedUnits
+		self.Colors = colors
+		self.ReplaySpeeds = replaySpeeds
+		self.IsReady = true
+		return true
+	end
+
+	method number GetNumber(string ruleId)
+		-- Returns one validated designer-authored scalar.
+		if not self:EnsureLoaded() then return 0 end
+		local value = self.NumberRules[string.upper(ruleId or "")]
+		if value == nil then log_error("DE-DATA EXPEDITION_PRESENTATION_RULE_MISSING id=" .. tostring(ruleId)) return 0 end
+		return value
+	end
+
+	method integer GetInteger(string ruleId)
+		-- Returns one integer presentation rule without duplicating conversion at call sites.
+		return math.floor(self:GetNumber(ruleId))
+	end
+
+	method table GetRuleSnapshot()
+		-- Returns a caller-owned scalar snapshot for hot presentation loops.
+		if not self:EnsureLoaded() then return {} end
+		return self:Copy(self.NumberRules)
+	end
+
+	method table GetUnit(string unitId)
+		-- Returns one caller-owned replay unit definition.
+		if not self:EnsureLoaded() then return nil end
+		return self:Copy(self.UnitDefinitions[string.upper(unitId or "")])
+	end
+
+	method table GetUnits()
+		-- Returns the six replay units in authored display order.
+		if not self:EnsureLoaded() then return {} end
+		return self:Copy(self.OrderedUnits)
+	end
+
+	method table GetColor(string styleId)
+		-- Returns one caller-owned RGBA style row.
+		if not self:EnsureLoaded() then return nil end
+		return self:Copy(self.Colors[string.upper(styleId or "")])
+	end
+
+	method number GetNextReplaySpeed(number current)
+		-- Advances through the authored replay-speed cycle and falls back to its first entry.
+		if not self:EnsureLoaded() then return 1 end
+		for index, value in ipairs(self.ReplaySpeeds) do
+			if math.abs(current - value) < 0.000001 then return self.ReplaySpeeds[index % #self.ReplaySpeeds + 1] end
+		end
+		return self.ReplaySpeeds[1]
+	end
+
+	method boolean IsReplaySpeedSupported(number speed)
+		-- Keeps the replay director independent from concrete speed options.
+		if not self:EnsureLoaded() then return false end
+		for _, value in ipairs(self.ReplaySpeeds) do if speed == value then return true end end
+		return false
+	end
+
+end

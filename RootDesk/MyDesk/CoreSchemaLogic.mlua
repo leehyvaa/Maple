@@ -4,17 +4,49 @@ script CoreSchemaLogic extends Logic
 	property integer SchemaContractVersion = 1
 
 	@ExecSpace("ServerOnly")
+	method integer OperationIdMinimumLength()
+		-- RPC/idempotency wire contract shared by every application service.
+		return 8
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer OperationIdMaximumLength()
+		-- RPC/idempotency wire contract shared by every application service.
+		return 80
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean IsOperationId(string value)
+		return value ~= nil and string.len(value) >= self:OperationIdMinimumLength()
+			and string.len(value) <= self:OperationIdMaximumLength()
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer ManualCommandMaximumLength()
+		-- Manual-exploration command envelope protocol, not gameplay balance.
+		return 40
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer ManualArgumentMaximumLength()
+		-- Manual-exploration command envelope protocol, not gameplay balance.
+		return 160
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer StableIdMaximumLength()
+		-- Stable content identifier schema bound.
+		return 64
+	end
+
+	@ExecSpace("ServerOnly")
 	method table GetStableKeyCatalog()
-		        return {
-		            PlayerCore = 1,
-		            Characters = 2,
-		            Squads = 1,
-		            ActiveRun = 1,
-		            Resources = 3,
-		            Inventory = 2,
-		            PendingJobs = 1,
-		            RunHistory = 1
-		        }
+		        -- Derives schema versions from the persistence descriptor source of truth.
+		        local result = {}
+		        for _, descriptor in ipairs(_PersistenceDomainRegistryLogic:GetDescriptors()) do
+		            result[descriptor.key] = descriptor.schemaVersion
+		        end
+		        return result
 	end
 
 	@ExecSpace("ServerOnly")
@@ -50,7 +82,7 @@ script CoreSchemaLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method boolean IsStableId(string value)
-		        if value == nil or value == "" or string.len(value) > 64 then return false end
+		        if value == nil or value == "" or string.len(value) > self:StableIdMaximumLength() then return false end
 		        return string.match(value, "^[A-Za-z][A-Za-z0-9_:%-]*$") ~= nil
 	end
 
@@ -109,11 +141,12 @@ script CoreSchemaLogic extends Logic
 	method integer NextRandomState(integer state)
 		        -- Park-Miller 48271 with Schrage decomposition: deterministic without overflow.
 		        local modulus = 2147483647
+		        local multiplier = 48271
 		        local quotient = 44488
 		        local remainder = 3399
 		        local high = math.floor(state / quotient)
 		        local low = state % quotient
-		        local nextState = 48271 * low - remainder * high
+		        local nextState = multiplier * low - remainder * high
 		        if nextState <= 0 then nextState += modulus end
 		        return math.tointeger(nextState)
 	end

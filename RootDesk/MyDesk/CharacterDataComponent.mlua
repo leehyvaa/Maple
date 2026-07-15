@@ -10,8 +10,101 @@ script CharacterDataComponent extends Component
 
 	@ExecSpace("ServerOnly")
 	method table GetData()
+		-- Decodes the authoritative character-domain payload for server-side rules.
 		if self.PayloadJson == "" then return nil end
 		return _HttpService:JSONDecode(self.PayloadJson)
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean IsNonNegativeInteger(any value)
+		return type(value) == "number" and value >= 0 and math.floor(value) == value
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean ValidateCharacter(table character)
+		-- Validate only aggregate invariants guaranteed by CharacterDomain backfill.
+		-- Presentation-era fields remain optional so supported v1/v2 saves stay loadable.
+		local lifecycleRule = _CharacterLifecycleCatalogLogic:GetLifecycleRule()
+		if lifecycleRule == nil then return false end
+		if type(character.characterId) ~= "string" or character.characterId == ""
+			or type(character.templateId) ~= "string" or character.templateId == ""
+			or not self:IsNonNegativeInteger(character.level) or character.level < 1
+			or not self:IsNonNegativeInteger(character.exp)
+			or not self:IsNonNegativeInteger(character.overflowExp)
+			or not self:IsNonNegativeInteger(character.promotion)
+			or type(character.potential) ~= "number" or character.potential < 0
+			or character.potential > lifecycleRule.promotionPotentialCap
+			or type(character.stats) ~= "table" or type(character.skillSlots) ~= "table"
+			or type(character.uniqueSkillId) ~= "string" or character.uniqueSkillId == ""
+			or not self:IsNonNegativeInteger(character.uniqueSkillLevel) or character.uniqueSkillLevel < 1
+			or type(character.growthPolicy) ~= "table" or type(character.growthPolicy.kind) ~= "string"
+			or character.growthPolicy.kind == "" or type(character.injury) ~= "table"
+			or type(character.injury.severity) ~= "string"
+			or not self:IsNonNegativeInteger(character.injury.healCompleteAtUtcMs)
+			or type(character.runLockId) ~= "string" or type(character.instructorId) ~= "string"
+			or not self:IsNonNegativeInteger(character.equipmentVersion)
+			or not self:IsNonNegativeInteger(character.skillFailStreak)
+			or not self:IsNonNegativeInteger(character.skillFragments)
+			or type(character.retired) ~= "boolean" then return false end
+
+		local ability = 0
+		for _, key in ipairs({ "str", "agi", "int", "vit", "sense", "luck" }) do
+			local stat = character.stats[key]
+			if not self:IsNonNegativeInteger(stat) then return false end
+			ability += stat
+		end
+		if not self:IsNonNegativeInteger(character.ability) or character.ability ~= ability then return false end
+		for index = 1, 5 do
+			if type(character.skillSlots["slot" .. tostring(index)]) ~= "string" then return false end
+		end
+		if character.displayName ~= nil and type(character.displayName) ~= "string" then return false end
+		if character.appearance ~= nil and type(character.appearance) ~= "table" then return false end
+		if character.marketAssetId ~= nil and type(character.marketAssetId) ~= "string" then return false end
+		return true
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean ValidatePayload()
+		local data = self:GetData()
+		if type(data) ~= "table" or data.schemaVersion ~= 2
+			or not self:IsNonNegativeInteger(data.dataVersion) or data.dataVersion < 1
+			or type(data.characters) ~= "table" then return false end
+		local characterIds = {}
+		local marketAssetIds = {}
+		local arrayCount = 0
+		for index, character in pairs(data.characters) do
+			if type(index) ~= "number" or index < 1 or math.floor(index) ~= index
+				or type(character) ~= "table" or not self:ValidateCharacter(character)
+				or characterIds[character.characterId] == true then return false end
+			characterIds[character.characterId] = true
+			local marketAssetId = character.marketAssetId or ""
+			if marketAssetId ~= "" then
+				if marketAssetIds[marketAssetId] == true then return false end
+				marketAssetIds[marketAssetId] = true
+			end
+			arrayCount += 1
+		end
+		return arrayCount == #data.characters
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ValidateRosterCapacity(integer incomingCount)
+		-- Enforces data-driven roster limits without calling an upper application or persistence service.
+		local data = self:GetData()
+		if data == nil then return { ok = false, code = "LOAD_NOT_READY", current = 0, capacity = 0 } end
+		local baseCapacity = _CharacterGenerationCatalogLogic:GetRosterBaseCapacity()
+		local maxExtraSlots = _CharacterGenerationCatalogLogic:GetRosterMaxExtraSlots()
+		local meta = data.characterMeta or {}
+		local extraSlots = math.max(0, math.min(maxExtraSlots, meta.rosterExtraSlots or 0))
+		local capacity = (meta.rosterBaseCapacity or baseCapacity) + extraSlots
+		local current = 0
+		for _, character in ipairs(data.characters or {}) do
+			if character.retired ~= true then current += 1 end
+		end
+		if current + math.max(0, incomingCount or 0) > capacity then
+			return { ok = false, code = "ROSTER_CAPACITY_FULL", current = current, capacity = capacity }
+		end
+		return { ok = true, code = "OK", current = current, capacity = capacity }
 	end
 
 	@ExecSpace("ServerOnly")
@@ -63,7 +156,7 @@ script CharacterDataComponent extends Component
 	method table BuildMarketSnapshot(string characterId)
 		local character = self:FindCharacter(characterId)
 		if character == nil then return nil end
-		return _TransferMarketLogic:SanitizeCharacter(character)
+		return _CharacterDomainLogic:SanitizeTransferCharacter(character)
 	end
 
 	@ExecSpace("ServerOnly")
@@ -95,16 +188,21 @@ script CharacterDataComponent extends Component
 
 	@ExecSpace("ServerOnly")
 	method table ImportFromMarket(table marketCharacter, string listingId, string clientActionId)
+		-- Imports one sanitized market character while preserving the stable market-ID contract.
 		local data = self:GetData()
 		if data == nil then return { ok = false, code = "LOAD_NOT_READY", mutated = false } end
 		local existing = self:FindMarketCharacterByAssetId(listingId)
 		if existing ~= nil then return { ok = true, code = "OK", mutated = false, duplicate = true, characterId = existing.characterId } end
-		local capacity = _CharacterMetaLogic:ValidateRosterCapacity(self, 1)
+		local capacity = self:ValidateRosterCapacity(1)
 		if not capacity.ok then return { ok = false, code = capacity.code, mutated = false,
 			current = capacity.current or 0, capacity = capacity.capacity or 0 } end
-		local character = _TransferMarketLogic:SanitizeCharacter(marketCharacter)
+		local character = _CharacterDomainLogic:SanitizeTransferCharacter(marketCharacter)
 		local compact, replacedCharacters = string.gsub(listingId, "[^%w]", "")
-		if string.len(compact) > 18 then compact = string.sub(compact, string.len(compact) - 17) end
+		-- The 18-character suffix is a persisted MARKET_ identifier compatibility contract.
+		local marketCharacterIdSuffixLength = 18
+		if string.len(compact) > marketCharacterIdSuffixLength then
+			compact = string.sub(compact, string.len(compact) - marketCharacterIdSuffixLength + 1)
+		end
 		character.originCharacterId = marketCharacter.characterId or ""
 		character.characterId = "MARKET_" .. compact
 		character.marketAssetId = listingId
@@ -194,7 +292,9 @@ script CharacterDataComponent extends Component
 		if data == nil then return { ok = false, code = "LOAD_NOT_READY", version = 0, mutated = false } end
 		if data.lastActionId == clientActionId then return { ok = true, code = "OK", version = data.dataVersion, mutated = false } end
 		if data.dataVersion ~= expectedVersion then return { ok = false, code = "VERSION_CONFLICT", version = data.dataVersion, mutated = false } end
-		if policyKind ~= "BALANCED" and policyKind ~= "OFFENSE" and policyKind ~= "SURVIVAL" and policyKind ~= "EXPLORATION" and policyKind ~= "FARMING" then
+		local policyRules = _GrowthPolicyRulesLogic:BuildRuleSnapshot()
+		local normalizedPolicy = string.upper(policyKind or "")
+		if policyRules == nil or policyRules.presets == nil or policyRules.presets[normalizedPolicy] == nil then
 			return { ok = false, code = "POLICY_INVALID", version = data.dataVersion, mutated = false }
 		end
 		for _, character in ipairs(data.characters) do
@@ -202,11 +302,11 @@ script CharacterDataComponent extends Component
 				if character.runLockId ~= nil and character.runLockId ~= "" then
 					return { ok = false, code = "CHARACTER_RUN_LOCKED", version = data.dataVersion, mutated = false }
 				end
-				character.growthPolicy = { kind = policyKind }
+				character.growthPolicy = { kind = normalizedPolicy }
 				data.dataVersion += 1
 				data.lastActionId = clientActionId
 				self.PayloadJson = _HttpService:JSONEncode(data)
-				return { ok = true, code = "OK", version = data.dataVersion, mutated = true, policyKind = policyKind }
+				return { ok = true, code = "OK", version = data.dataVersion, mutated = true, policyKind = normalizedPolicy }
 			end
 		end
 		return { ok = false, code = "CHARACTER_NOT_FOUND", version = data.dataVersion, mutated = false }
@@ -229,6 +329,8 @@ script CharacterDataComponent extends Component
 	@ExecSpace("ServerOnly")
 	method table BuildCombatantSnapshot(string characterId, any inventory)
 		-- Builds practical combat values and the separately specified matching-power heuristic.
+		local probabilityScale = _CharacterLifecycleCatalogLogic:GetProbabilityScale()
+		if probabilityScale < 1 then return nil end
 		local character = self:FindCharacter(characterId)
 		if character == nil then return nil end
 		character = _CharacterDomainLogic:NormalizeCharacter(character)
@@ -246,19 +348,19 @@ script CharacterDataComponent extends Component
 		local skillSlots = { slot1 = "", slot2 = "", slot3 = "", slot4 = "", slot5 = "" }
 		local generalSkillIds = {}
 		local slotSkillScore = 0
-		local slotScores = { LOW = 40, MID = 80, HIGH = 150, TOP = 260 }
-		local inheritedScores = { 40, 80, 150 }
 		for index = 1, 5 do
 			local key = "slot" .. tostring(index)
 			skillSlots[key] = index <= unlockedSlots and (character.skillSlots ~= nil and character.skillSlots[key] or "") or ""
 			if skillSlots[key] ~= "" then
 				table.insert(generalSkillIds, skillSlots[key])
 				local metadata = character.skillSlotMetadata ~= nil and character.skillSlotMetadata[key] or nil
-				local inheritedLevel = metadata ~= nil and math.max(0, math.min(3, metadata.inheritedLevel or 0)) or 0
-				if inheritedLevel > 0 then slotSkillScore += inheritedScores[inheritedLevel]
+		local inheritedMaximum = _SkillGrowthRuleCatalogLogic:GetMaximumPowerScoreLevel("INHERITED_LEVEL")
+				local inheritedLevel = metadata ~= nil and math.max(0, math.min(inheritedMaximum, metadata.inheritedLevel or 0)) or 0
+				if inheritedLevel > 0 then
+			slotSkillScore += _SkillGrowthRuleCatalogLogic:GetPowerScore("INHERITED_LEVEL", tostring(inheritedLevel))
 				else
-					local definition = _SkillCatalogLogic:GetSkill(skillSlots[key])
-					slotSkillScore += definition ~= nil and (slotScores[definition.grade] or 0) or 0
+			local definition = _SkillDefinitionCatalogLogic:GetSkill(skillSlots[key])
+			slotSkillScore += definition ~= nil and _SkillGrowthRuleCatalogLogic:GetPowerScore("SLOT_GRADE", definition.grade) or 0
 				end
 			end
 		end
@@ -266,8 +368,9 @@ script CharacterDataComponent extends Component
 		local matchingStatSum = character.stats.str + character.stats.agi + character.stats.int
 			+ character.stats.vit + character.stats.sense + character.stats.luck
 			+ engraving.str + engraving.agi + engraving.int + engraving.vit + engraving.sense + engraving.luck
-		local uniqueScores = { 60, 120, 150, 220 }
-		local uniqueSkillScore = uniqueScores[math.max(1, math.min(4, character.uniqueSkillLevel or 1))]
+		local uniqueMaximum = math.max(1, _SkillGrowthRuleCatalogLogic:GetMaximumPowerScoreLevel("UNIQUE_LEVEL"))
+		local uniqueSkillLevel = math.max(1, math.min(uniqueMaximum, character.uniqueSkillLevel or 1))
+		local uniqueSkillScore = _SkillGrowthRuleCatalogLogic:GetPowerScore("UNIQUE_LEVEL", tostring(uniqueSkillLevel))
 		local matchingInjuryBp = character.injury ~= nil and character.injury.severity == "HEAVY" and 0 or injuryPowerBp
 		local snapshot = {
 			schemaVersion = 1,
@@ -294,30 +397,38 @@ script CharacterDataComponent extends Component
 		snapshot = inventory:ProjectCombatSnapshot(characterId, snapshot)
 		local equipment = snapshot.equipmentBonuses or {}
 		local equipmentPowerScore = equipment.powerScore or 0
-		local uninjuredMatchingPower = matchingStatSum * 10 + slotSkillScore + uniqueSkillScore + equipmentPowerScore
+		local statPointScore = _SkillGrowthRuleCatalogLogic:GetPowerScore("STAT_POINT", "ANY")
+		local uninjuredMatchingPower = matchingStatSum * statPointScore + slotSkillScore + uniqueSkillScore + equipmentPowerScore
 		snapshot.uninjuredPower = uninjuredMatchingPower
-		snapshot.power = math.floor((uninjuredMatchingPower * matchingInjuryBp + 5000) / 10000)
+		snapshot.power = math.floor((uninjuredMatchingPower * matchingInjuryBp
+			+ math.floor(probabilityScale / 2)) / probabilityScale)
 		snapshot.matchingPowerBreakdown = { schemaVersion = 1, statSum = matchingStatSum,
-			statScore = matchingStatSum * 10, slotSkillScore = slotSkillScore,
+			statScore = matchingStatSum * statPointScore, slotSkillScore = slotSkillScore,
 			uniqueSkillScore = uniqueSkillScore, equipmentScore = equipmentPowerScore,
 			injuryBp = matchingInjuryBp }
 		snapshot.injuryResistBp = equipment.injuryResistBp or 0
 		-- Injury affects current combat output and max HP, but never rewrites base stats or equipment.
 		local uninjured = { level = character.level, stats = stats, power = uninjuredMatchingPower }
-		snapshot.maxHp = math.max(1, math.floor((_CombatFormulaLogic:ComputeMaxHp(uninjured) + (equipment.maxHp or 0)) * injuryPowerBp / 10000))
-		snapshot.attack = math.max(1, math.floor((_CombatFormulaLogic:ComputeAttack(uninjured) + (equipment.attack or 0)) * injuryPowerBp / 10000))
-		snapshot.magic = math.max(1, math.floor((_CombatFormulaLogic:ComputeMagic(uninjured) + (equipment.magic or 0)) * injuryPowerBp / 10000))
+		snapshot.maxHp = math.max(1, math.floor((_CombatFormulaLogic:ComputeMaxHp(uninjured) + (equipment.maxHp or 0))
+			* injuryPowerBp / probabilityScale))
+		snapshot.attack = math.max(1, math.floor((_CombatFormulaLogic:ComputeAttack(uninjured) + (equipment.attack or 0))
+			* injuryPowerBp / probabilityScale))
+		snapshot.magic = math.max(1, math.floor((_CombatFormulaLogic:ComputeMagic(uninjured) + (equipment.magic or 0))
+			* injuryPowerBp / probabilityScale))
 		local hpBeforePassives = snapshot.maxHp
 		local personalityDefinition = _PersonalityPolicyLogic:GetDefinition(character.personalityTag or "")
 		snapshot = _CombatSkillCatalogLogic:ApplyEquippedPassives(snapshot, generalSkillIds,
 			character.uniqueSkillId or "", character.uniqueSkillLevel or 1, personalityDefinition.luckySkillEffectBp or 0)
 		snapshot.stats = _PersonalityPolicyLogic:ClampPracticalStats(snapshot.stats)
-		local maxHpRateBp = math.floor((snapshot.maxHp or hpBeforePassives) * 10000 / math.max(1, hpBeforePassives))
+		local maxHpRateBp = math.floor((snapshot.maxHp or hpBeforePassives) * probabilityScale
+			/ math.max(1, hpBeforePassives))
 		local effective = { level = character.level, stats = snapshot.stats, power = uninjuredMatchingPower }
 		snapshot.maxHp = math.max(1, math.floor((_CombatFormulaLogic:ComputeMaxHp(effective) + (equipment.maxHp or 0))
-			* injuryPowerBp / 10000 * maxHpRateBp / 10000))
-		snapshot.attack = math.max(1, math.floor((_CombatFormulaLogic:ComputeAttack(effective) + (equipment.attack or 0)) * injuryPowerBp / 10000))
-		snapshot.magic = math.max(1, math.floor((_CombatFormulaLogic:ComputeMagic(effective) + (equipment.magic or 0)) * injuryPowerBp / 10000))
+			* injuryPowerBp / probabilityScale * maxHpRateBp / probabilityScale))
+		snapshot.attack = math.max(1, math.floor((_CombatFormulaLogic:ComputeAttack(effective) + (equipment.attack or 0))
+			* injuryPowerBp / probabilityScale))
+		snapshot.magic = math.max(1, math.floor((_CombatFormulaLogic:ComputeMagic(effective) + (equipment.magic or 0))
+			* injuryPowerBp / probabilityScale))
 		return _PersonalityPolicyLogic:ApplyToCombatSnapshot(character, snapshot)
 	end
 

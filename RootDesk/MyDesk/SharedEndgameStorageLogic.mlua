@@ -1,11 +1,11 @@
 @Logic
 script SharedEndgameStorageLogic extends Logic
 
-	property string SnapshotStorageName = "DungeonExplorersPublicSnapshots"
+	property string SnapshotStorageName = ""
 
-	property string AllianceStorageName = "DungeonExplorersAlliances"
+	property string AllianceStorageName = ""
 
-	property string SeasonStorageName = "DungeonExplorersSeasons"
+	property string SeasonStorageName = ""
 
 	property any MakerSnapshots = nil
 
@@ -13,15 +13,29 @@ script SharedEndgameStorageLogic extends Logic
 
 	property any MakerSeasons = nil
 
-	property integer MaxPayloadBytes = 32768
+	property any MakerAllianceRevisions = nil
 
-	property integer MaxCasRetries = 3
+	property any MakerSeasonRevisions = nil
+
+	property integer MaxPayloadBytes = 0
+
+	property integer MaxCasRetries = 0
+
+	property integer MaxJsonDepth = 0
+
+	property integer SnapshotQueryLimitMax = 0
+
+	property integer PayloadWarningPercent = 0
+
+	property integer PercentDenominator = 0
 
 	@ExecSpace("ServerOnly")
 	method void OnInitialize()
 		self.MakerSnapshots = {}
 		self.MakerAlliances = {}
 		self.MakerSeasons = {}
+		self.MakerAllianceRevisions = {}
+		self.MakerSeasonRevisions = {}
 	end
 
 	@ExecSpace("ServerOnly")
@@ -29,6 +43,8 @@ script SharedEndgameStorageLogic extends Logic
 		if self.MakerSnapshots == nil then self.MakerSnapshots = {} end
 		if self.MakerAlliances == nil then self.MakerAlliances = {} end
 		if self.MakerSeasons == nil then self.MakerSeasons = {} end
+		if self.MakerAllianceRevisions == nil then self.MakerAllianceRevisions = {} end
+		if self.MakerSeasonRevisions == nil then self.MakerSeasonRevisions = {} end
 	end
 
 	@ExecSpace("ServerOnly")
@@ -39,6 +55,7 @@ script SharedEndgameStorageLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table NormalizePublicJsonValue(any value, string path, integer depth, table ancestors)
 		-- Converts one public payload branch into JSON primitives, pure arrays, or string-keyed objects.
+		if not self:EnsurePolicy() then return { ok = false, code = "STORAGE_POLICY_NOT_READY", path = path } end
 		local valueType = type(value)
 		if valueType == "string" or valueType == "boolean" then
 			return { ok = true, code = "OK", value = value, omitted = false }
@@ -52,7 +69,7 @@ script SharedEndgameStorageLogic extends Logic
 		if valueType ~= "table" then
 			return { ok = false, code = "PAYLOAD_UNSUPPORTED_TYPE", path = path, valueType = valueType }
 		end
-		if depth > 24 then return { ok = false, code = "PAYLOAD_DEPTH_INVALID", path = path } end
+		if depth > self.MaxJsonDepth then return { ok = false, code = "PAYLOAD_DEPTH_INVALID", path = path } end
 		if ancestors[value] == true then return { ok = false, code = "PAYLOAD_CYCLE_INVALID", path = path } end
 		ancestors[value] = true
 
@@ -121,11 +138,36 @@ script SharedEndgameStorageLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method boolean EnsurePolicy()
+		-- Infrastructure names and safety limits are operator-owned data, cached by the policy catalog.
+		if self.SnapshotStorageName ~= "" and self.AllianceStorageName ~= "" and self.SeasonStorageName ~= ""
+			and self.MaxPayloadBytes > 0 and self.MaxCasRetries > 0 and self.MaxJsonDepth > 0
+			and self.SnapshotQueryLimitMax > 0 and self.PayloadWarningPercent > 0
+			and self.PercentDenominator > 0 then return true end
+		if not _SharedStoragePolicyCatalogLogic:EnsureLoaded() then return false end
+		self.SnapshotStorageName = _SharedStoragePolicyCatalogLogic:GetString("SNAPSHOT_STORAGE_NAME")
+		self.AllianceStorageName = _SharedStoragePolicyCatalogLogic:GetString("ALLIANCE_STORAGE_NAME")
+		self.SeasonStorageName = _SharedStoragePolicyCatalogLogic:GetString("SEASON_STORAGE_NAME")
+		self.MaxPayloadBytes = _SharedStoragePolicyCatalogLogic:GetInteger("MAX_PAYLOAD_BYTES")
+		self.MaxCasRetries = _SharedStoragePolicyCatalogLogic:GetInteger("MAX_CAS_RETRIES")
+		self.MaxJsonDepth = _SharedStoragePolicyCatalogLogic:GetInteger("MAX_JSON_DEPTH")
+		self.SnapshotQueryLimitMax = _SharedStoragePolicyCatalogLogic:GetInteger("SNAPSHOT_QUERY_LIMIT_MAX")
+		self.PayloadWarningPercent = _SharedStoragePolicyCatalogLogic:GetInteger("PAYLOAD_WARNING_PERCENT")
+		self.PercentDenominator = _SharedStoragePolicyCatalogLogic:GetInteger("PERCENT_DENOMINATOR")
+		return self.SnapshotStorageName ~= "" and self.AllianceStorageName ~= "" and self.SeasonStorageName ~= ""
+			and self.MaxPayloadBytes > 0 and self.MaxCasRetries > 0 and self.MaxJsonDepth > 0
+			and self.SnapshotQueryLimitMax > 0 and self.PayloadWarningPercent > 0
+			and self.PercentDenominator > 0
+	end
+
+	@ExecSpace("ServerOnly")
 	method table ValidatePublicPayload(table snapshot)
 		-- Validates one anonymous public expedition snapshot before shared persistence.
 		if snapshot == nil or snapshot.snapshotId == nil or snapshot.snapshotId == "" then return { ok = false, code = "SNAPSHOT_INVALID" } end
 		if snapshot.privateUserId ~= "" or snapshot.storageKey ~= "" then return { ok = false, code = "PRIVACY_INVALID" } end
-		if string.find(snapshot.snapshotId, ":", 1, true) == nil or string.sub(snapshot.snapshotId, 1, 9) ~= "snapshot:" then
+		local publicPrefix = "snapshot:"
+		if string.find(snapshot.snapshotId, ":", 1, true) == nil
+			or string.sub(snapshot.snapshotId, 1, #publicPrefix) ~= publicPrefix then
 			return { ok = false, code = "PUBLIC_ID_INVALID" }
 		end
 		for _, combatant in ipairs(snapshot.combatants or {}) do
@@ -154,7 +196,8 @@ script SharedEndgameStorageLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table ValidateAlliancePayload(table alliance)
 		-- Enforces the shared alliance aggregate's single-record payload budget before any CAS write.
-		_AllianceLogic:EnsureSchema(alliance)
+		if not self:EnsurePolicy() then return { ok = false, code = "STORAGE_POLICY_NOT_READY" } end
+		if alliance == nil then return { ok = false, code = "ALLIANCE_PAYLOAD_INVALID" } end
 		local raw = _HttpService:JSONEncode(alliance)
 		if string.len(raw) > self.MaxPayloadBytes then
 			return { ok = false, code = "ALLIANCE_PAYLOAD_TOO_LARGE", payloadBytes = string.len(raw) }
@@ -182,11 +225,14 @@ script SharedEndgameStorageLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table QuerySnapshots(integer nowUtcMs, string excludeSnapshotId, integer limit)
+		if not self:EnsurePolicy() then return { ok = false, code = "STORAGE_POLICY_NOT_READY", snapshots = {} } end
 		self:EnsureMakerCaches()
 		local rows = {}
 		if not self:IsDurableRelease() then
 			for id, snapshot in pairs(self.MakerSnapshots) do
-				if id ~= excludeSnapshotId and _AsyncSnapshotLogic:IsUsable(snapshot, nowUtcMs, 1) then table.insert(rows, snapshot) end
+				local usable = snapshot ~= nil and (snapshot.version or 0) >= 1
+					and (snapshot.expiresAtUtcMs or 0) > nowUtcMs and (snapshot.privateUserId or "") == ""
+				if id ~= excludeSnapshotId and usable then table.insert(rows, snapshot) end
 			end
 		else
 			local storage = _DataStorageService:GetGlobalDataStorage(self.SnapshotStorageName)
@@ -196,7 +242,9 @@ script SharedEndgameStorageLogic extends Logic
 				local items = pages:GetCurrentPageDatas()
 				for _, item in pairs(items) do
 					local snapshot = _HttpService:JSONDecode(item.Value)
-					if snapshot ~= nil and snapshot.snapshotId ~= excludeSnapshotId and _AsyncSnapshotLogic:IsUsable(snapshot, nowUtcMs, 1) then table.insert(rows, snapshot) end
+					local usable = snapshot ~= nil and (snapshot.version or 0) >= 1
+						and (snapshot.expiresAtUtcMs or 0) > nowUtcMs and (snapshot.privateUserId or "") == ""
+					if usable and snapshot.snapshotId ~= excludeSnapshotId then table.insert(rows, snapshot) end
 				end
 				if pages.IsLastPage then break end
 				local pageCode = pages:LoadNextPageAndWait()
@@ -206,7 +254,7 @@ script SharedEndgameStorageLogic extends Logic
 		end
 		table.sort(rows, function(a, b) if a.power ~= b.power then return a.power < b.power end return a.snapshotId < b.snapshotId end)
 		local bounded = {}
-		local targetCount = math.min(math.max(1, math.min(limit, 20)), #rows)
+		local targetCount = math.min(math.max(1, math.min(limit, self.SnapshotQueryLimitMax)), #rows)
 		if targetCount == #rows then
 			for _, snapshot in ipairs(rows) do table.insert(bounded, snapshot) end
 		elseif targetCount > 0 then
@@ -221,281 +269,166 @@ script SharedEndgameStorageLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method table CreateAlliance(string allianceId, string ownerProfileCode)
-		-- Creates one alliance inside the existing shared alliance storage container.
+	method integer GetMaxCasRetries()
+		return self:EnsurePolicy() and self.MaxCasRetries or 0
+	end
+
+	@ExecSpace("ServerOnly")
+	method any CopyValue(any value)
+		if type(value) ~= "table" then return value end
+		local result = {}
+		for key, child in pairs(value) do result[key] = self:CopyValue(child) end
+		return result
+	end
+
+	@ExecSpace("ServerOnly")
+	method table CloneJsonTable(table value)
+		-- Persistence returns detached values so upper-layer mutations cannot modify
+		-- Maker cache without CAS. Structural copy preserves empty Maker tables.
+		local result = {}
+		for key, child in pairs(value) do result[key] = self:CopyValue(child) end
+		return result
+	end
+
+	@ExecSpace("ServerOnly")
+	method table InsertAllianceRecord(string allianceId, table alliance)
+		-- Inserts an already-created aggregate. Alliance construction belongs to the application/domain layer.
 		self:EnsureMakerCaches()
-		if allianceId == nil or allianceId == "" or string.len(allianceId) > 40 then return { ok = false, code = "ALLIANCE_ID_INVALID" } end
-		local alliance = _AllianceLogic:Create(allianceId, ownerProfileCode)
+		if allianceId == nil or allianceId == "" then
+			return { ok = false, code = "ALLIANCE_ID_INVALID", durable = self:IsDurableRelease() }
+		end
 		local payload = self:ValidateAlliancePayload(alliance)
-		if not payload.ok then return payload end
+		if not payload.ok then payload.durable = self:IsDurableRelease() return payload end
 		if not self:IsDurableRelease() then
-			if self.MakerAlliances[allianceId] ~= nil then return { ok = false, code = "ALLIANCE_EXISTS" } end
-			self.MakerAlliances[allianceId] = alliance
-			return { ok = true, code = "OK", durable = false, alliance = alliance }
+			if self.MakerAlliances[allianceId] ~= nil then return { ok = false, code = "ALLIANCE_EXISTS", durable = false } end
+			self.MakerAlliances[allianceId] = self:CloneJsonTable(alliance)
+			self.MakerAllianceRevisions[allianceId] = 1
+			return { ok = true, code = "OK", durable = false, alliance = self:CloneJsonTable(alliance), token = "1" }
 		end
 		local storage = _DataStorageService:GetGlobalDataStorage(self.AllianceStorageName)
-		local existingCode, existingRaw = storage:GetAndWait("alliance:" .. allianceId)
-		if existingCode == 0 then return { ok = false, code = "ALLIANCE_EXISTS" } end
+		local key = "alliance:" .. allianceId
+		local existingCode, existingRaw = storage:GetAndWait(key)
+		if existingCode == 0 and existingRaw ~= nil and existingRaw ~= "" then
+			return { ok = false, code = "ALLIANCE_EXISTS", durable = true }
+		end
+		if existingCode ~= 1000002 then
+			return { ok = false, code = "ALLIANCE_CREATE_LOAD_" .. tostring(existingCode), retryable = true, durable = true }
+		end
 		local values = {}
-		values["alliance:" .. allianceId] = payload.raw
-		values["member:" .. ownerProfileCode] = allianceId
+		values[key] = payload.raw
 		local code, keys = storage:TransactSetAndWait(values)
-		if code ~= 0 then return { ok = false, code = "ALLIANCE_CREATE_" .. tostring(code) } end
-		return { ok = true, code = "OK", durable = true, alliance = alliance }
+		if code ~= 0 or keys == nil then return { ok = false, code = "ALLIANCE_CREATE_" .. tostring(code), durable = true } end
+		return { ok = true, code = "OK", durable = true, alliance = alliance, token = payload.raw }
 	end
 
 	@ExecSpace("ServerOnly")
 	method table GetAlliance(string allianceId)
-		-- Reads one alliance aggregate from Maker cache or the existing durable storage key.
+		-- Pure aggregate load. Schema migration and every domain mutation happen above this port.
+		if not self:EnsurePolicy() then return { ok = false, code = "STORAGE_POLICY_NOT_READY", durable = self:IsDurableRelease() } end
 		self:EnsureMakerCaches()
 		if not self:IsDurableRelease() then
 			local value = self.MakerAlliances[allianceId]
-			if value ~= nil then _AllianceLogic:EnsureSchema(value) end
-			return { ok = value ~= nil, code = value ~= nil and "OK" or "ALLIANCE_NOT_FOUND", alliance = value, durable = false }
+			if value == nil then return { ok = false, code = "ALLIANCE_NOT_FOUND", durable = false } end
+			return { ok = true, code = "OK", alliance = self:CloneJsonTable(value),
+				token = tostring(self.MakerAllianceRevisions[allianceId] or 0), durable = false }
 		end
 		local storage = _DataStorageService:GetGlobalDataStorage(self.AllianceStorageName)
 		local code, raw = storage:GetAndWait("alliance:" .. allianceId)
-		if code ~= 0 or raw == nil then return { ok = false, code = "ALLIANCE_NOT_FOUND", durable = true } end
+		if code == 1000002 then return { ok = false, code = "ALLIANCE_NOT_FOUND", durable = true } end
+		if code ~= 0 then return { ok = false, code = "ALLIANCE_LOAD_" .. tostring(code), retryable = true, durable = true } end
+		if raw == nil or raw == "" then return { ok = false, code = "ALLIANCE_PAYLOAD_EMPTY", durable = true } end
 		local alliance = _HttpService:JSONDecode(raw)
-		_AllianceLogic:EnsureSchema(alliance)
-		return { ok = true, code = "OK", alliance = alliance, raw = raw, durable = true }
+		if type(alliance) ~= "table" then return { ok = false, code = "ALLIANCE_PAYLOAD_INVALID", durable = true } end
+		return { ok = true, code = "OK", alliance = alliance, token = raw, durable = true }
 	end
 
 	@ExecSpace("ServerOnly")
-	method table DonateAlliance(string allianceId, string memberProfileCode, integer amount, string operationId)
-		-- Commits only after EndgameApplicationLogic has durably debited the user's wallet.
-		return self:MutateAlliance(allianceId, memberProfileCode, "DONATE_COMMIT", "", amount, operationId)
-	end
-
-	@ExecSpace("ServerOnly")
-	method table ApplyAllianceAction(table alliance, string memberProfileCode, string action, any argument, integer amount, string operationId)
-		-- Routes one authenticated command to the pure alliance aggregate and never accepts a client score.
-		_AllianceLogic:EnsureSchema(alliance)
-		alliance.warDispatches = alliance.warDispatches or { schemaVersion = 1 }
-		if action == "DONATE_COMMIT" then
-			return _AllianceLogic:Donate(alliance, memberProfileCode, amount, operationId)
-		end
-		if action == "JOIN" then return _AllianceLogic:Join(alliance, memberProfileCode, tostring(argument)) end
-		if action == "LEAVE" then return _AllianceLogic:Leave(alliance, memberProfileCode) end
-		if action == "ATTEND" then
-			return _AllianceLogic:Attend(alliance, memberProfileCode, argument.dayId)
-		end
-		if action == "MISSION" then
-			return _AllianceLogic:CompleteMission(alliance, memberProfileCode, argument.canonicalId, argument.score)
-		end
-		if action == "SHOP" then
-			return _AllianceLogic:PurchaseShop(alliance, memberProfileCode, argument.itemId,
-				argument.contributionCost, operationId)
-		end
-		if action == "SHOP_ACK" then
-			return _AllianceLogic:AcknowledgeShopDelivery(alliance, memberProfileCode, tostring(argument), operationId)
-		end
-		if action == "SHOP_CANCEL" then
-			return _AllianceLogic:CancelShopReservation(alliance, memberProfileCode, tostring(argument), operationId)
-		end
-		if action == "WAR_DISPATCH" then
-			return _AllianceLogic:DispatchWarParty(alliance, memberProfileCode, argument.snapshot,
-				argument.warId, argument.nowUtcMs or 0, operationId)
-		end
-		if action == "WAR_CLAIM" then
-			local dispatch = alliance.warDispatches[argument.warId]
-			if dispatch == nil then return { ok = false, code = "WAR_NOT_FOUND" } end
-			return _AllianceLogic:ClaimWarResult(dispatch, memberProfileCode, 0, operationId, false)
-		end
-		if action == "CHAT_SEND" then
-			return _AllianceLogic:SendChat(alliance, memberProfileCode, argument.message or "", argument.nowUtcMs or 0, operationId)
-		end
-		if action == "NOTICE_SET" then
-			return _AllianceLogic:SetNotice(alliance, memberProfileCode, argument.message or "", argument.nowUtcMs or 0, operationId)
-		end
-		if action == "IDENTITY_UNLOCK_SELECT" then
-			return _AllianceLogic:UnlockAndSelectIdentity(alliance, memberProfileCode, argument.itemId or "",
-				argument.nowUtcMs or 0, operationId)
-		end
-		return { ok = false, code = "ALLIANCE_ACTION_INVALID" }
-	end
-
-	@ExecSpace("ServerOnly")
-	method table MutateAlliance(string allianceId, string memberProfileCode, string action, any argument, integer amount, string operationId)
-		-- Applies one bounded copy-on-write mutation through Maker memory or durable CAS storage.
+	method table CompareAndSwapAlliance(string allianceId, string expectedToken, table nextAlliance)
+		-- Commits an application-mutated aggregate only when the loaded token is still current.
 		self:EnsureMakerCaches()
-		local trustedArgument = argument
-		if action == "ATTEND" then
-			trustedArgument = { dayId = "D" .. tostring(math.floor(DateTime.UtcNow.Elapsed / 86400000)) }
-		elseif action == "MISSION" then
-			trustedArgument = _AllianceLogic:ResolveMissionDefinition(tostring(argument), DateTime.UtcNow.Elapsed)
-			if not trustedArgument.ok then return { ok = false, code = trustedArgument.code, durable = self:IsDurableRelease() } end
-		elseif action == "SHOP" then
-			trustedArgument = _AllianceLogic:GetShopDefinition(tostring(argument))
-			if not trustedArgument.ok then return { ok = false, code = trustedArgument.code, durable = self:IsDurableRelease() } end
-		end
+		local payload = self:ValidateAlliancePayload(nextAlliance)
+		if not payload.ok then payload.durable = self:IsDurableRelease() return payload end
 		if not self:IsDurableRelease() then
-			local source = self.MakerAlliances[allianceId]
-			if source == nil then return { ok = false, code = "ALLIANCE_NOT_FOUND", durable = false } end
-			local alliance = _AsyncSnapshotLogic:CopyValue(source)
-			local result = self:ApplyAllianceAction(alliance, memberProfileCode, action, trustedArgument, amount, operationId)
-			if not result.ok then return { ok = false, code = result.code, retryable = result.retryable, durable = false } end
-			local payload = self:ValidateAlliancePayload(alliance)
-			if not payload.ok then return { ok = false, code = payload.code, durable = false } end
-			self.MakerAlliances[allianceId] = alliance
-			return { ok = true, code = "OK", duplicate = result.duplicate, alliance = alliance, dispatch = result.dispatch,
-				reward = result.reward, score = result.score, scoreBreakdown = result.scoreBreakdown,
-				itemId = result.itemId, grant = result.grant, shopFingerprint = result.shopFingerprint,
-				deliveryStatus = result.deliveryStatus, notice = result.notice, identity = result.identity,
-				newlyUnlocked = result.newlyUnlocked, social = result.social, durable = false }
+			local revision = self.MakerAllianceRevisions[allianceId] or 0
+			if expectedToken ~= tostring(revision) then
+				return { ok = false, code = "ALLIANCE_STORAGE_CONFLICT", conflict = true, retryable = true, durable = false }
+			end
+			self.MakerAlliances[allianceId] = self:CloneJsonTable(nextAlliance)
+			self.MakerAllianceRevisions[allianceId] = revision + 1
+			return { ok = true, code = "OK", token = tostring(revision + 1), durable = false }
 		end
 		local storage = _DataStorageService:GetGlobalDataStorage(self.AllianceStorageName)
-		local key = "alliance:" .. allianceId
-		for attempt = 1, self.MaxCasRetries do
-			local code, raw = storage:GetAndWait(key)
-			if code ~= 0 or raw == nil then return { ok = false, code = "ALLIANCE_NOT_FOUND", durable = true } end
-			local alliance = _HttpService:JSONDecode(raw)
-			local result = self:ApplyAllianceAction(alliance, memberProfileCode, action, trustedArgument, amount, operationId)
-			if not result.ok then return { ok = false, code = result.code, retryable = result.retryable, durable = true } end
-			if result.duplicate then return { ok = true, code = "OK", duplicate = true, alliance = alliance,
-				dispatch = result.dispatch, reward = result.reward, score = result.score, scoreBreakdown = result.scoreBreakdown,
-				itemId = result.itemId, grant = result.grant, shopFingerprint = result.shopFingerprint,
-				deliveryStatus = result.deliveryStatus, notice = result.notice, identity = result.identity,
-				social = result.social, durable = true } end
-			local payload = self:ValidateAlliancePayload(alliance)
-			if not payload.ok then return { ok = false, code = payload.code, durable = true } end
-			local updateCode, updatedRaw = storage:UpdateAndWait(key, raw, payload.raw)
-			if updateCode == 0 then return { ok = true, code = "OK", duplicate = false, alliance = alliance,
-				dispatch = result.dispatch, reward = result.reward, score = result.score, scoreBreakdown = result.scoreBreakdown,
-				itemId = result.itemId, grant = result.grant, shopFingerprint = result.shopFingerprint,
-				deliveryStatus = result.deliveryStatus, notice = result.notice, identity = result.identity,
-				newlyUnlocked = result.newlyUnlocked, social = result.social, durable = true, attempts = attempt } end
-			if updateCode ~= 2000000 then return { ok = false, code = "ALLIANCE_UPDATE_" .. tostring(updateCode), durable = true } end
+		local updateCode, updateToken = storage:UpdateAndWait("alliance:" .. allianceId, expectedToken, payload.raw)
+		if updateCode == 0 then return { ok = true, code = "OK", durable = true } end
+		if updateCode == 2000000 then
+			return { ok = false, code = "ALLIANCE_STORAGE_CONFLICT", conflict = true, retryable = true, durable = true }
 		end
-		return { ok = false, code = "CAS_RETRY_EXHAUSTED", retryable = true, durable = true }
+		return { ok = false, code = "ALLIANCE_UPDATE_" .. tostring(updateCode), durable = true }
 	end
 
 	@ExecSpace("ServerOnly")
 	method table EncodeSeason(table season)
+		if not self:EnsurePolicy() then return { ok = false, code = "STORAGE_POLICY_NOT_READY" } end
+		if season == nil then return { ok = false, code = "SEASON_PAYLOAD_INVALID" } end
 		local encoded = _HttpService:JSONEncode(season)
 		local payloadBytes = #encoded
 		if payloadBytes > self.MaxPayloadBytes then
 			log("DE-CHAMPIONS PAYLOAD_REJECTED bytes=" .. tostring(payloadBytes) .. " limit=" .. tostring(self.MaxPayloadBytes))
 			return { ok = false, code = "SEASON_PAYLOAD_TOO_LARGE", raw = "", payloadBytes = payloadBytes }
 		end
-		if payloadBytes >= math.floor(self.MaxPayloadBytes * 85 / 100) then
+		if payloadBytes >= math.floor(self.MaxPayloadBytes * self.PayloadWarningPercent / self.PercentDenominator) then
 			log("DE-CHAMPIONS PAYLOAD_WARNING bytes=" .. tostring(payloadBytes) .. " limit=" .. tostring(self.MaxPayloadBytes))
 		end
 		return { ok = true, code = "OK", raw = encoded, payloadBytes = payloadBytes }
 	end
 
 	@ExecSpace("ServerOnly")
-	method table GetSeason(string seasonId, integer nowUtcMs, boolean createIfMissing)
-		-- A read is also the trusted scheduler tick. No client action can resolve or reset a global bracket.
+	method table LoadSeasonRecord(string seasonId)
+		-- Loads a raw season and its CAS token; a missing season is reported without constructing one.
+		if not self:EnsurePolicy() then return { ok = false, code = "STORAGE_POLICY_NOT_READY", durable = self:IsDurableRelease() } end
 		self:EnsureMakerCaches()
 		local key = "season:" .. seasonId
 		if not self:IsDurableRelease() then
 			local season = self.MakerSeasons[key]
-			if season == nil and not createIfMissing then return { ok = false, code = "SEASON_NOT_FOUND", durable = false } end
-			season = season or _ChampionsLeagueLogic:CreateSeasonState(seasonId)
-			local advanced = _ChampionsLeagueLogic:AdvanceSchedule(season, nowUtcMs, true)
-			if not advanced.ok then return advanced end
-			self.MakerSeasons[key] = season
-			return { ok = true, code = "OK", season = season, ranking = _ChampionsLeagueLogic:GetRanking(season, 100),
-				durable = false, scheduleChanged = advanced.changed }
+			if season == nil then return { ok = false, code = "SEASON_NOT_FOUND", missing = true, durable = false } end
+			return { ok = true, code = "OK", season = self:CloneJsonTable(season),
+				token = tostring(self.MakerSeasonRevisions[key] or 0), durable = false }
 		end
 		local storage = _DataStorageService:GetGlobalDataStorage(self.SeasonStorageName)
-		for attempt = 1, self.MaxCasRetries do
-			local code, raw = storage:GetAndWait(key)
-			if code ~= 0 and code ~= 1000002 then return { ok = false, code = "SEASON_LOAD_" .. tostring(code), durable = true } end
-			if code == 1000002 and not createIfMissing then return { ok = false, code = "SEASON_NOT_FOUND", durable = true } end
-			local season = code == 0 and _HttpService:JSONDecode(raw) or _ChampionsLeagueLogic:CreateSeasonState(seasonId)
-			local advanced = _ChampionsLeagueLogic:AdvanceSchedule(season, nowUtcMs, false)
-			if not advanced.ok then return advanced end
-			if not advanced.changed and code == 0 then
-				return { ok = true, code = "OK", season = season, ranking = _ChampionsLeagueLogic:GetRanking(season, 100),
-					durable = true, scheduleChanged = false, attempts = attempt }
-			end
-			local payload = self:EncodeSeason(season)
-			if not payload.ok then return payload end
-			local saveCode = code == 0 and storage:UpdateAndWait(key, raw, payload.raw) or storage:SetAndWait(key, payload.raw)
-			if saveCode == 0 then
-				return { ok = true, code = "OK", season = season, ranking = _ChampionsLeagueLogic:GetRanking(season, 100),
-					durable = true, scheduleChanged = true, attempts = attempt }
-			end
-			if saveCode ~= 2000000 then return { ok = false, code = "SEASON_SAVE_" .. tostring(saveCode), durable = true } end
-		end
-		return { ok = false, code = "CAS_RETRY_EXHAUSTED", retryable = true, durable = true }
+		local code, raw = storage:GetAndWait(key)
+		if code == 1000002 then return { ok = false, code = "SEASON_NOT_FOUND", missing = true, durable = true } end
+		if code ~= 0 then return { ok = false, code = "SEASON_LOAD_" .. tostring(code), retryable = true, durable = true } end
+		if raw == nil or raw == "" then return { ok = false, code = "SEASON_PAYLOAD_EMPTY", durable = true } end
+		local season = _HttpService:JSONDecode(raw)
+		if type(season) ~= "table" then return { ok = false, code = "SEASON_PAYLOAD_INVALID", durable = true } end
+		return { ok = true, code = "OK", season = season, token = raw, durable = true }
 	end
 
 	@ExecSpace("ServerOnly")
-	method table MutateSeason(string seasonId, string profileCode, string action, string argument, string operationId, integer nowUtcMs)
-		-- Only an account-local cosmetic entitlement remains mutable. Bracket transitions are scheduler-only.
-		if action ~= "COSMETIC" then return { ok = false, code = "SEASON_SERVER_SCHEDULED_ONLY" } end
+	method table CompareAndSwapSeason(string seasonId, string expectedToken, table nextSeason)
+		-- Empty expectedToken means create-if-absent; all non-empty tokens perform CAS replacement.
 		self:EnsureMakerCaches()
-		local key = "season:" .. seasonId
-		local apply = function(season)
-			local advanced = _ChampionsLeagueLogic:AdvanceSchedule(season, nowUtcMs, not self:IsDurableRelease())
-			if not advanced.ok then return advanced end
-			return _ChampionsLeagueLogic:PurchaseCosmetic(season, profileCode, argument, operationId)
-		end
-		if not self:IsDurableRelease() then
-			local season = self.MakerSeasons[key] or _ChampionsLeagueLogic:CreateSeasonState(seasonId)
-			local result = apply(season)
-			if not result.ok then return result end
-			self.MakerSeasons[key] = season
-			return { ok = true, code = "OK", duplicate = result.duplicate, season = season,
-				ranking = _ChampionsLeagueLogic:GetRanking(season, 100), competitivePower = 0, durable = false }
-		end
-		local storage = _DataStorageService:GetGlobalDataStorage(self.SeasonStorageName)
-		for attempt = 1, self.MaxCasRetries do
-			local code, raw = storage:GetAndWait(key)
-			if code ~= 0 and code ~= 1000002 then return { ok = false, code = "SEASON_LOAD_" .. tostring(code) } end
-			local season = code == 0 and _HttpService:JSONDecode(raw) or _ChampionsLeagueLogic:CreateSeasonState(seasonId)
-			local result = apply(season)
-			if not result.ok then return result end
-			if result.duplicate then return { ok = true, code = "OK", duplicate = true, season = season, durable = true } end
-			local payload = self:EncodeSeason(season)
-			if not payload.ok then return payload end
-			local saveCode = code == 0 and storage:UpdateAndWait(key, raw, payload.raw) or storage:SetAndWait(key, payload.raw)
-			if saveCode == 0 then return { ok = true, code = "OK", duplicate = false, season = season,
-				ranking = _ChampionsLeagueLogic:GetRanking(season, 100), competitivePower = 0, durable = true, attempts = attempt } end
-			if saveCode ~= 2000000 then return { ok = false, code = "SEASON_SAVE_" .. tostring(saveCode) } end
-		end
-		return { ok = false, code = "CAS_RETRY_EXHAUSTED", retryable = true }
-	end
-
-	@ExecSpace("ServerOnly")
-	method table RegisterSeason(string seasonId, table registration, string operationId, integer nowUtcMs)
-		-- Persists one real user's exact two frozen squads. It never manufactures NPC bracket entries.
-		self:EnsureMakerCaches()
+		local payload = self:EncodeSeason(nextSeason)
+		if not payload.ok then payload.durable = self:IsDurableRelease() return payload end
 		local key = "season:" .. seasonId
 		if not self:IsDurableRelease() then
-			local season = self.MakerSeasons[key] or _ChampionsLeagueLogic:CreateSeasonState(seasonId)
-			local advanced = _ChampionsLeagueLogic:AdvanceSchedule(season, nowUtcMs, true)
-			if not advanced.ok then return advanced end
-			local result = _ChampionsLeagueLogic:Register(season, registration, operationId, nowUtcMs)
-			if not result.ok then return result end
-			_ChampionsLeagueLogic:AdvanceSchedule(season, nowUtcMs, true)
-			self.MakerSeasons[key] = season
-			return { ok = true, code = "OK", duplicate = result.duplicate, season = season,
-				ranking = _ChampionsLeagueLogic:GetRanking(season, 100), durable = false }
+			local exists = self.MakerSeasons[key] ~= nil
+			local revision = self.MakerSeasonRevisions[key] or 0
+			if (expectedToken == "" and exists) or (expectedToken ~= "" and expectedToken ~= tostring(revision)) then
+				return { ok = false, code = "SEASON_STORAGE_CONFLICT", conflict = true, retryable = true, durable = false }
+			end
+			self.MakerSeasons[key] = self:CloneJsonTable(nextSeason)
+			self.MakerSeasonRevisions[key] = revision + 1
+			return { ok = true, code = "OK", token = tostring(revision + 1), durable = false }
 		end
 		local storage = _DataStorageService:GetGlobalDataStorage(self.SeasonStorageName)
-		for attempt = 1, self.MaxCasRetries do
-			local code, raw = storage:GetAndWait(key)
-			if code ~= 0 and code ~= 1000002 then return { ok = false, code = "SEASON_LOAD_" .. tostring(code) } end
-			local season = code == 0 and _HttpService:JSONDecode(raw) or _ChampionsLeagueLogic:CreateSeasonState(seasonId)
-			local advanced = _ChampionsLeagueLogic:AdvanceSchedule(season, nowUtcMs, false)
-			if not advanced.ok then return advanced end
-			local result = _ChampionsLeagueLogic:Register(season, registration, operationId, nowUtcMs)
-			if not result.ok then return result end
-			if result.duplicate then return { ok = true, code = "OK", duplicate = true, season = season,
-				ranking = _ChampionsLeagueLogic:GetRanking(season, 100), durable = true } end
-			_ChampionsLeagueLogic:AdvanceSchedule(season, nowUtcMs, false)
-			local payload = self:EncodeSeason(season)
-			if not payload.ok then return payload end
-			local saveCode = code == 0 and storage:UpdateAndWait(key, raw, payload.raw) or storage:SetAndWait(key, payload.raw)
-			if saveCode == 0 then return { ok = true, code = "OK", duplicate = false, season = season,
-				ranking = _ChampionsLeagueLogic:GetRanking(season, 100), durable = true, attempts = attempt } end
-			if saveCode ~= 2000000 then return { ok = false, code = "SEASON_SAVE_" .. tostring(saveCode) } end
+		local saveCode = expectedToken == "" and storage:SetAndWait(key, payload.raw)
+			or storage:UpdateAndWait(key, expectedToken, payload.raw)
+		if saveCode == 0 then return { ok = true, code = "OK", durable = true } end
+		if saveCode == 2000000 then
+			return { ok = false, code = "SEASON_STORAGE_CONFLICT", conflict = true, retryable = true, durable = true }
 		end
-		return { ok = false, code = "CAS_RETRY_EXHAUSTED", retryable = true }
+		return { ok = false, code = "SEASON_SAVE_" .. tostring(saveCode), durable = true }
 	end
 
 end

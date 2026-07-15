@@ -16,10 +16,12 @@ script RunHistoryComponent extends Component
 
 	@ExecSpace("ServerOnly")
 	method string BuildDefaultPayload()
+		        local lifecycleRule = _CharacterLifecycleCatalogLogic:GetLifecycleRule()
+		        local historyMaxEntries = lifecycleRule ~= nil and lifecycleRule.historyMaxEntries or 0
 		        return _HttpService:JSONEncode({
 		            schemaVersion = 1,
 		            dataVersion = 1,
-		            maxEntries = 20,
+		            maxEntries = historyMaxEntries,
 		            entries = { schemaVersion = 1 }
 		        })
 	end
@@ -28,7 +30,8 @@ script RunHistoryComponent extends Component
 	method boolean ValidatePayload()
 		        local data = self:GetData()
 		        return data ~= nil and data.schemaVersion == 1
-		            and data.maxEntries == 20 and data.entries ~= nil
+		            and type(data.maxEntries) == "number" and data.maxEntries >= 1
+		            and data.maxEntries == math.floor(data.maxEntries) and data.entries ~= nil
 	end
 
 end

@@ -39,6 +39,7 @@ script DungeonResultReportLogic extends Logic
 	method table BuildTimeline(table run)
 		local result = {}
 		local source = run.decisionTrace or {}
+		local timelineMax = _ExplorationRuleCatalogLogic:GetInteger("REPORT_TIMELINE_MAX")
 		for _, row in ipairs(source) do
 			local code = self:TimelineCode(row)
 			if self:IsKeyTimelineCode(code) or #result < 2 then
@@ -46,9 +47,9 @@ script DungeonResultReportLogic extends Logic
 					command = row.command or "", argument = row.argument or "", outcome = row.stop or "",
 					reason = row.reason or "" })
 			end
-			if #result >= 12 then break end
+			if #result >= timelineMax then break end
 		end
-		if #source > 0 and #result < 12 then
+		if #source > 0 and #result < timelineMax then
 			local last = source[#source]
 			local duplicate = #result > 0 and result[#result].turn == last.turn and result[#result].command == last.command
 			if not duplicate then table.insert(result, { turn = last.turn or 0, code = self:TimelineCode(last),
@@ -89,14 +90,18 @@ script DungeonResultReportLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table BuildHints(table run, table party, table summary)
 		local result = {}
+		local lowSupply = _ExplorationRuleCatalogLogic:GetInteger("REPORT_LOW_SUPPLY_THRESHOLD")
+		local defaultHpPercent = _ExplorationRuleCatalogLogic:GetInteger("PERCENT_FULL")
+		local lowHpPercent = _ExplorationRuleCatalogLogic:GetInteger("REPORT_LOW_HP_PERCENT")
+		local hintMax = _ExplorationRuleCatalogLogic:GetInteger("REPORT_HINT_MAX")
 		if party == nil then table.insert(result, "PARTY_DATA_MISSING") return result end
-		if (party.supply or 0) <= 20 or (party.exhaustionCount or 0) > 0 then table.insert(result, "IMPROVE_SUPPLY_PLAN") end
-		if (party.hpPercent or 100) <= 35 or party.injuryCause ~= nil and party.injuryCause ~= "" then table.insert(result, "IMPROVE_SURVIVABILITY") end
+		if (party.supply or 0) <= lowSupply or (party.exhaustionCount or 0) > 0 then table.insert(result, "IMPROVE_SUPPLY_PLAN") end
+		if (party.hpPercent or defaultHpPercent) <= lowHpPercent or party.injuryCause ~= nil and party.injuryCause ~= "" then table.insert(result, "IMPROVE_SURVIVABILITY") end
 		if (summary.eventCount or 0) == 0 then table.insert(result, "IMPROVE_EVENT_EXPLORATION") end
 		if run.environment ~= nil and run.environment.bossDefeated ~= true and summary.exitCode ~= "RETIRED" then table.insert(result, "IMPROVE_BOSS_ROUTE") end
 		if (summary.rivalEncounterCount or 0) > 0 and (summary.cooperationCount or 0) == 0 then table.insert(result, "CONSIDER_COOPERATION") end
 		if #result == 0 then table.insert(result, "KEEP_CURRENT_STRATEGY") end
-		while #result > 3 do table.remove(result) end
+		while #result > hintMax do table.remove(result) end
 		return result
 	end
 
@@ -138,7 +143,8 @@ script DungeonResultReportLogic extends Logic
 						code = "BOND_DIALOGUE", partyId = "", command = "BOND_DIALOGUE",
 						argument = source.pairKey or "", outcome = source.context or "",
 						reason = source.dialogue, dialogue = source.dialogue })
-					while #report.keyTimeline > 12 do table.remove(report.keyTimeline, #report.keyTimeline) end
+					local timelineMax = _ExplorationRuleCatalogLogic:GetInteger("REPORT_TIMELINE_MAX")
+					while #report.keyTimeline > timelineMax do table.remove(report.keyTimeline, #report.keyTimeline) end
 					known[key] = true
 					changed = true
 				end

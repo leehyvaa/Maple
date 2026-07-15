@@ -4,7 +4,7 @@ script DungeonEventLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table GetCatalog()
 		-- Returns the canonical event catalog owned by the master-data repository.
-		return _MasterDataRepositoryLogic:GetEventCatalog()
+		return _DungeonContentRepositoryLogic:GetEventCatalog()
 	end
 
 	@ExecSpace("ServerOnly")
@@ -21,37 +21,42 @@ script DungeonEventLogic extends Logic
 		local luckBp = _DungeonExplorationRulesLogic:GetLuckBonusBp(snapshots or {})
 		local equipmentRate = _DungeonExplorationRulesLogic:GetPartyExplorationModifier(
 			snapshots or {}, "GOOD_EVENT_WEIGHT_RATE", "", "EVENT")
-		return math.max(0, math.min(20000, 10000 + luckBp + math.floor(equipmentRate * 10000)))
+		return math.max(0, math.min(_ExplorationRuleCatalogLogic:GetInteger("MANUAL_EVENT_GOOD_RATE_MAX_BP"),
+			_ExplorationRuleCatalogLogic:GetInteger("MANUAL_EVENT_GOOD_RATE_BASE_BP") + luckBp
+				+ math.floor(equipmentRate * _ExplorationRuleCatalogLogic:GetInteger("MANUAL_BP_FULL"))))
 	end
 
 	@ExecSpace("ServerOnly")
 	method table SelectEvent(table run, table party, string nodeId)
-		-- Selects an unconsumed event from the canonical 60:40 common/theme pool.
+		-- Selects an unconsumed event from the data-authored common/theme pool weights.
+		local bpFull = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_BP_FULL")
 		if run.eventHistory == nil then run.eventHistory = { schemaVersion = 1, consumed = { schemaVersion = 1 } } end
 		if run.eventHistory.consumed == nil then run.eventHistory.consumed = { schemaVersion = 1 } end
 		local theme = _DungeonExplorationRulesLogic:NormalizeTheme(run.dungeonTheme or "FOREST")
-		local weights = _MasterDataRepositoryLogic:GetEventPoolWeights(theme)
-		local poolRoll = _DungeonExplorationRulesLogic:HashDeterministic(run.seed + run.turn * 43,
-			"EVENT_POOL:" .. tostring(nodeId)) % 10000
-		local poolKind = poolRoll < weights.themeWeight * 100 and "THEME" or "COMMON"
-		local source = _MasterDataRepositoryLogic:GetEventPool(theme, poolKind)
+		local weights = _DungeonContentRepositoryLogic:GetEventPoolWeights(theme)
+		local poolRoll = _DungeonExplorationRulesLogic:HashDeterministic(run.seed + run.turn
+			* _ExplorationRuleCatalogLogic:GetInteger("MANUAL_EVENT_POOL_TURN_SALT"),
+			"EVENT_POOL:" .. tostring(nodeId)) % bpFull
+		local poolKind = poolRoll < weights.themeWeight
+			* _ExplorationRuleCatalogLogic:GetInteger("ROLL_PERCENT_TO_BP") and "THEME" or "COMMON"
+		local source = _DungeonContentRepositoryLogic:GetEventPool(theme, poolKind)
 		local candidates = {}
 		local goodRateBp = self:GetGoodEventWeightRateBp(party.snapshots or {})
 		for _, candidate in ipairs(source) do
 			if run.eventHistory.consumed[candidate.eventId] ~= true then
 				local choice = candidate.data.choices[1]
 				local weight = candidate.weight
-				if choice ~= nil and choice.nature == "GOOD" then weight = math.max(1, math.floor(weight * goodRateBp / 10000)) end
+				if choice ~= nil and choice.nature == "GOOD" then weight = math.max(1, math.floor(weight * goodRateBp / bpFull)) end
 				table.insert(candidates, { data = candidate.data, choice = choice, weight = weight })
 			end
 		end
 		if #candidates == 0 then
 			poolKind = poolKind == "THEME" and "COMMON" or "THEME"
-			for _, candidate in ipairs(_MasterDataRepositoryLogic:GetEventPool(theme, poolKind)) do
+		for _, candidate in ipairs(_DungeonContentRepositoryLogic:GetEventPool(theme, poolKind)) do
 				if run.eventHistory.consumed[candidate.eventId] ~= true then
 					local choice = candidate.data.choices[1]
 					local weight = candidate.weight
-					if choice ~= nil and choice.nature == "GOOD" then weight = math.max(1, math.floor(weight * goodRateBp / 10000)) end
+					if choice ~= nil and choice.nature == "GOOD" then weight = math.max(1, math.floor(weight * goodRateBp / bpFull)) end
 					table.insert(candidates, { data = candidate.data, choice = choice, weight = weight })
 				end
 			end
@@ -59,7 +64,8 @@ script DungeonEventLogic extends Logic
 		if #candidates == 0 then return nil end
 		local totalWeight = 0
 		for _, candidate in ipairs(candidates) do totalWeight += candidate.weight end
-		local eventRoll = _DungeonExplorationRulesLogic:HashDeterministic(run.seed + run.turn * 67,
+		local eventRoll = _DungeonExplorationRulesLogic:HashDeterministic(run.seed + run.turn
+			* _ExplorationRuleCatalogLogic:GetInteger("MANUAL_EVENT_PICK_TURN_SALT"),
 			"EVENT_PICK:" .. tostring(nodeId)) % math.max(1, totalWeight)
 		local selected = candidates[#candidates]
 		local cursor = 0
@@ -80,18 +86,28 @@ script DungeonEventLogic extends Logic
 		local event = selected.data
 		local choice = selected.choice or event.choices[1]
 		if choice == nil then return nil end
-		local nodeNumber = tonumber(string.sub(nodeId or "N00", 2, 3)) or 0
-		local triggerRoll = _DungeonExplorationRulesLogic:HashDeterministic(run.seed + nodeNumber * 37,
-			"HIDDEN_TRIGGER:" .. tostring(nodeId)) % 10000
+		local node = run ~= nil and run.frozenNodeLayout ~= nil and run.frozenNodeLayout[nodeId] or nil
+		local nodeSalt = node ~= nil and node.deterministicSalt or nil
+		if nodeSalt == nil then
+			local authored = _DungeonCatalogLogic:GetNode(nodeId)
+			nodeSalt = authored ~= nil and authored.deterministicSalt or nil
+		end
+		local triggerRoll = _DungeonExplorationRulesLogic:HashDeterministic(run.seed + (nodeSalt or 0)
+			* _ExplorationRuleCatalogLogic:GetInteger("MANUAL_HIDDEN_TRIGGER_NODE_SALT"),
+			"HIDDEN_TRIGGER:" .. tostring(nodeId)) % _ExplorationRuleCatalogLogic:GetInteger("MANUAL_BP_FULL")
+		local eventIdPrefix = "EVT_"
 		return { kind = "EVENT", nodeId = nodeId, eventId = event.id, displayName = event.name,
-			description = event.name .. " 사건을 조사합니다. 결과는 소대 스탯과 선택에 따라 결정됩니다.",
+			description = _SystemTextCatalogLogic:Format("dungeon.event.description", { eventName = event.name }),
 			choiceLabel = choice.displayName, choiceId = choice.choiceId, choice = choice,
 			nature = choice.nature, theme = event.theme, difficulty = choice.difficulty,
 			stat = choice.stat, aggregation = choice.aggregation,
-			resultKind = string.upper(string.sub(event.id, 5)), poolKind = selected.poolKind, poolRoll = selected.poolRoll,
+			resultKind = string.upper(string.sub(event.id, string.len(eventIdPrefix) + 1)),
+			poolKind = selected.poolKind, poolRoll = selected.poolRoll,
 			eventRoll = selected.eventRoll, selectedWeight = selected.selectedWeight,
 			totalWeight = selected.totalWeight, goodEventWeightRateBp = selected.goodEventWeightRateBp,
-			triggerAvailable = triggerRoll < 6500, triggerRoll = triggerRoll }
+			triggerAvailable = triggerRoll
+				< _ExplorationRuleCatalogLogic:GetInteger("MANUAL_HIDDEN_TRIGGER_THRESHOLD_BP"),
+			triggerRoll = triggerRoll }
 	end
 
 	@ExecSpace("ServerOnly")
@@ -109,10 +125,10 @@ script DungeonEventLogic extends Logic
 		local cursor = 1
 		while cursor <= #queue do
 			local row = queue[cursor]
-			local node = _DungeonCatalogLogic.NodesById[row.nodeId]
+			local node = _DungeonCatalogLogic:GetNode(row.nodeId)
 			if node ~= nil then party.discoveredNodeTypes[row.nodeId] = node.nodeType or "UNKNOWN" end
 			if row.distance < radius then
-				for _, target in ipairs(_DungeonCatalogLogic.Adjacency[row.nodeId] or {}) do
+				for _, target in ipairs(_DungeonCatalogLogic:GetNeighbors(row.nodeId)) do
 					if seen[target] ~= true then seen[target] = true table.insert(queue, { nodeId = target, distance = row.distance + 1 }) end
 				end
 			end
@@ -123,19 +139,23 @@ script DungeonEventLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method void RevealAll(table party)
 		-- Reveals every canonical node type.
-		for nodeId, node in pairs(_DungeonCatalogLogic.NodesById or {}) do
-			party.discoveredNodeTypes[nodeId] = node.nodeType or "UNKNOWN"
+		for _, nodeId in ipairs(_DungeonCatalogLogic:GetNodeIds()) do
+			local node = _DungeonCatalogLogic:GetNode(nodeId)
+			party.discoveredNodeTypes[nodeId] = node ~= nil and (node.nodeType or "UNKNOWN") or "UNKNOWN"
 		end
 	end
 
 	@ExecSpace("ServerOnly")
 	method void ApplyCanonicalOperation(table run, table party, table activity, table operation, table result, string salt)
 		-- Applies one canonical event or trap operation to the existing run-state contract.
+		local bpFull = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_BP_FULL")
 		local op = operation.op or ""
 		if result.appliedOps == nil then result.appliedOps = {} end
 		table.insert(result.appliedOps, op)
 		if op == "SUPPLY_FLAT" then
-			party.supply = math.max(0, math.min(party.maxSupply or 100, (party.supply or 0) + math.floor(operation.value or 0)))
+			party.supply = math.max(0, math.min(party.maxSupply
+				or _ExplorationRuleCatalogLogic:GetInteger("START_MAX_SUPPLY_BASE"),
+				(party.supply or 0) + math.floor(operation.value or 0)))
 		elseif op == "RESOURCE_FLAT" then
 			local amount = math.floor(operation.value or 0)
 			self:AddRecovered(party, operation.resource_id or "expedition_token", amount)
@@ -147,15 +167,19 @@ script DungeonEventLogic extends Logic
 			local amount = minimum + (_DungeonExplorationRulesLogic:HashDeterministic(run.seed + run.turn, salt) % math.max(1, maximum - minimum + 1))
 			self:AddRecovered(party, operation.resource_id or "expedition_token", amount)
 		elseif op == "RESOURCE_FLAT_CHANCE" then
-			local roll = _DungeonExplorationRulesLogic:HashDeterministic(run.seed + run.turn, salt) % 10000
-			if roll < math.floor((operation.rate or 0) * 10000) then self:AddRecovered(party, operation.resource_id or "rare_resource", math.floor(operation.value or 0)) end
+			local roll = _DungeonExplorationRulesLogic:HashDeterministic(run.seed + run.turn, salt) % bpFull
+			if roll < math.floor((operation.rate or 0) * bpFull) then
+				self:AddRecovered(party, operation.resource_id or "rare_resource", math.floor(operation.value or 0))
+			end
 		elseif op == "PARTY_HEAL_MAX_HP_RATE" then
-			_DungeonExplorationRulesLogic:ApplyPartyHpDeltaBp(party, math.floor((operation.value or 0) * 10000))
+			_DungeonExplorationRulesLogic:ApplyPartyHpDeltaBp(party, math.floor((operation.value or 0) * bpFull))
 		elseif op == "PARTY_MAX_HP_DAMAGE_RATE" or op == "TARGET_MAX_HP_DAMAGE_RATE" then
-			_DungeonExplorationRulesLogic:ApplyPartyHpDeltaBp(party, 0 - math.floor((operation.value or 0) * 10000))
+			_DungeonExplorationRulesLogic:ApplyPartyHpDeltaBp(party, 0 - math.floor((operation.value or 0) * bpFull))
 		elseif op == "DROP_SKILL_STONE" then
-			local roll = _DungeonExplorationRulesLogic:HashDeterministic(run.seed + run.turn, salt) % 10000
-			if roll < math.floor((operation.rate or 0) * 10000) then party.pendingSkillStoneRewards = (party.pendingSkillStoneRewards or 0) + 1 end
+			local roll = _DungeonExplorationRulesLogic:HashDeterministic(run.seed + run.turn, salt) % bpFull
+			if roll < math.floor((operation.rate or 0) * bpFull) then
+				party.pendingSkillStoneRewards = (party.pendingSkillStoneRewards or 0) + 1
+			end
 		elseif op == "ROLL_EQUIPMENT_DROP" then
 			party.pendingEquipmentRewardRolls = (party.pendingEquipmentRewardRolls or 0) + math.max(1, math.floor(operation.count or 1))
 		elseif op == "ROLL_EQUIPMENT_DROP_KEEP_HIGHEST" then
@@ -164,7 +188,8 @@ script DungeonEventLogic extends Logic
 		elseif op == "ROLL_INJURY" then
 			party.injuryCause = party.injuryCause or operation.cause or "EVENT_MAJOR_FAILURE"
 		elseif op == "CONSUME_ACTION" then
-			party.actionGauge = math.max(0, (party.actionGauge or 0) - math.floor((operation.value or 1) * 100))
+			party.actionGauge = math.max(0, (party.actionGauge or 0) - math.floor((operation.value or 1)
+				* _ExplorationRuleCatalogLogic:GetInteger("MANUAL_EVENT_ACTION_GAUGE_UNIT")))
 		elseif op == "REVEAL_NODES" then
 			self:RevealNearby(party, activity.nodeId, math.max(1, math.floor(operation.radius or 1)))
 		elseif op == "REVEAL_MAP_FIELDS" then
@@ -179,18 +204,19 @@ script DungeonEventLogic extends Logic
 				end
 			end
 		elseif op == "RUN_MODIFIER" then
-			party.expeditionDamageHealingBp = math.max(party.expeditionDamageHealingBp or 10000,
-				10000 + math.floor(math.max(operation.damage_done_rate or 0, operation.healing_done_rate or 0) * 10000))
+			party.expeditionDamageHealingBp = math.max(party.expeditionDamageHealingBp or bpFull,
+				bpFull + math.floor(math.max(operation.damage_done_rate or 0, operation.healing_done_rate or 0) * bpFull))
 		elseif op == "NEXT_COMBAT_START_STATUS" then
 			if operation.status == "MANA_SEAL" then party.nextCombatManaSeal = true
 			elseif operation.status == "WEAKEN" then party.nextCombatWeakened = true
 			else party.nextCombatStartStatuses = party.nextCombatStartStatuses or {} table.insert(party.nextCombatStartStatuses, operation.status) end
 		elseif op == "NEXT_ELITE_DROP_RATE" then
-			party.eliteDropBonusBp = 10000 + math.floor((operation.value or 0) * 10000)
+			party.eliteDropBonusBp = bpFull + math.floor((operation.value or 0) * bpFull)
 		elseif op == "START_MONSTER_ENCOUNTER" then
-			party.pendingNodeBattle = { nodeId = activity.nodeId, encounterKind = "NORMAL", repeatRewardBp = 10000, poolId = operation.pool_id or "" }
+			party.pendingNodeBattle = { nodeId = activity.nodeId, encounterKind = "NORMAL",
+				repeatRewardBp = bpFull, poolId = operation.pool_id or "" }
 		elseif op == "START_ELITE_ENCOUNTER" then
-			party.pendingNodeBattle = { nodeId = activity.nodeId, encounterKind = "ELITE", repeatRewardBp = 10000 }
+			party.pendingNodeBattle = { nodeId = activity.nodeId, encounterKind = "ELITE", repeatRewardBp = bpFull }
 		elseif op == "ENVIRONMENT_DAMAGE_IMMUNITY" then
 			party.lavaImmunityActions = math.max(party.lavaImmunityActions or 0, math.floor(operation.action_count or 0))
 		elseif op == "IGNORE_THEME_MOBILITY_PENALTY" then
@@ -200,7 +226,8 @@ script DungeonEventLogic extends Logic
 		elseif op == "IGNORE_POST_COMBAT_SUPPLY_COST" then
 			party.underwaterPostCombatSupplyExemptions = (party.underwaterPostCombatSupplyExemptions or 0) + math.max(0, math.floor(operation.count or 0))
 		elseif op == "GRANT_FARM_PROFILE_RATE" then
-			party.farmProfileRateBp = math.max(party.farmProfileRateBp or 10000, math.floor((operation.value or 1) * 10000))
+			party.farmProfileRateBp = math.max(party.farmProfileRateBp or bpFull,
+				math.floor((operation.value or 1) * bpFull))
 		elseif op == "RESOURCE_RATE_LOSS" then
 			local resourceId = operation.resource_id or "expedition_token"
 			local current = party.recoveredResources ~= nil and (party.recoveredResources[resourceId] or 0) or 0
@@ -245,7 +272,7 @@ script DungeonEventLogic extends Logic
 		end
 		local choice = activity.choice
 		if choice == nil then
-			local definition = _MasterDataRepositoryLogic:GetEventDefinition(activity.eventId)
+		local definition = _DungeonContentRepositoryLogic:GetEventDefinition(activity.eventId)
 			if definition ~= nil then choice = definition.choices[1] end
 		end
 		if choice == nil then return { schemaVersion = 1, success = false, summaryCode = "EVENT_CHOICE_MISSING" } end
@@ -253,7 +280,8 @@ script DungeonEventLogic extends Logic
 			resultKind = activity.resultKind, reward = { schemaVersion = 1 }, appliedOps = {} }
 		self:ApplyCanonicalOperations(run, party, activity, choice.cost or {}, result, "COST:" .. choice.choiceId)
 		local effectiveStat = 0
-		local check = { success = true, majorFail = false, requiredStat = 0, successChanceBp = 10000, roll = 0 }
+		local check = { success = true, majorFail = false, requiredStat = 0,
+			successChanceBp = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_BP_FULL"), roll = 0 }
 		if choice.difficulty ~= "NONE" and choice.stat ~= nil and choice.stat ~= "" then
 			effectiveStat = self:GetEffectiveStat(party.snapshots or {}, choice.stat, choice.aggregation or "HIGHEST")
 			check = _DungeonExplorationRulesLogic:ResolveExplorationCheck(run.seed, run.turn, activity.eventId,

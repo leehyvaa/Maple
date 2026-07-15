@@ -185,7 +185,8 @@ script PendingJobComponent extends Component
 	end
 
 	@ExecSpace("ServerOnly")
-	method table StartAutoExploration(string squadId, string dungeonId, string directive, string clientActionId, any squadComponent, any characterData, any inventory, any resources, string requestedRewardMode)
+	method table StartAutoExploration(string squadId, string dungeonId, string directive, string clientActionId, any squadComponent, any characterData, any inventory, any resources, string requestedRewardMode, table rivalSnapshotCandidates)
+		-- Builds and commits an auto job from injected read-only rival data; external publication stays in the application layer.
 		local data = self:GetData()
 		if data == nil then return { ok = false, code = "LOAD_NOT_READY", mutated = false } end
 		_AutoSnapshotRetentionLogic:Cleanup(data, DateTime.UtcNow.Elapsed)
@@ -205,7 +206,10 @@ script PendingJobComponent extends Component
 		local active = nil
 		for _, squad in ipairs(squadData.squads) do if squad.squadId == squadId then active = squad break end end
 		local activeMemberIds = active ~= nil and active.memberIds or nil
-		if activeMemberIds == nil or #activeMemberIds ~= 3 then return { ok = false, code = "SQUAD_INVALID", mutated = false } end
+		if activeMemberIds == nil
+			or #activeMemberIds ~= _ExplorationRuleCatalogLogic:GetInteger("MANUAL_RUN_SQUAD_MEMBER_COUNT") then
+			return { ok = false, code = "SQUAD_INVALID", mutated = false }
+		end
 		local snapshots = {}
 		for _, characterId in ipairs(activeMemberIds) do
 			local eligibility = characterData:GetEligibility(characterId, self)
@@ -214,38 +218,47 @@ script PendingJobComponent extends Component
 			if snapshot == nil then return { ok = false, code = "SNAPSHOT_FAILED", mutated = false } end
 			table.insert(snapshots, snapshot)
 		end
-		local jobSeed = 200000 + (nowUtcMs % 100000)
+		local jobSeed = _AutoExplorationPolicyCatalogLogic:GetInteger("AUTO_JOB_SEED_OFFSET")
+			+ (nowUtcMs % _AutoExplorationPolicyCatalogLogic:GetInteger("AUTO_JOB_SEED_MODULUS"))
 		local selectedPower = 0
 		for _, selectedSnapshot in ipairs(snapshots) do selectedPower += selectedSnapshot.power or 0 end
 		local core = self.Entity:GetComponent("script.PlayerCoreDataComponent")
 		local publicOwnerId = core ~= nil and core:GetOrCreatePublicOwnerId() or ""
 		local publicSnapshot = _AsyncSnapshotLogic:Publish({ publicOwnerId = publicOwnerId, squadName = active.squadId,
 			combatants = snapshots, power = selectedPower }, nowUtcMs,
-			_MasterDataRepositoryLogic:GetInteger("SEASON_WEEK_MS"), data.dataVersion + 1)
-		local publishResult = _SharedEndgameStorageLogic:PublishSnapshot(publicSnapshot)
-		local publicQuery = _SharedEndgameStorageLogic:QuerySnapshots(nowUtcMs, publicSnapshot.snapshotId, 20)
+			_CalendarRuleCatalogLogic:GetInteger("UTC_WEEK_MILLISECONDS"), data.dataVersion + 1)
+		local eligibleRivals = {}
+		for _, candidate in ipairs(rivalSnapshotCandidates or {}) do
+			if candidate ~= nil and candidate.publicOwnerId ~= publicOwnerId and candidate.snapshotId ~= publicSnapshot.snapshotId then
+				table.insert(eligibleRivals, candidate)
+			end
+		end
 		local partyCount = _ManualExplorationLogic:GetPartyCountForDungeon(dungeon)
 		local rivalCount = partyCount - 1
 		local generatedRivals = _ManualExplorationLogic:BuildGeneratedRivalSnapshots(jobSeed, rivalCount)
-		local matchedRivals = _AsyncSnapshotLogic:BuildPowerMatchedMatch(publicQuery.snapshots or {}, generatedRivals,
-			nowUtcMs, rivalCount, math.min(4, rivalCount), selectedPower)
+		local matchedRivals = _AsyncSnapshotLogic:BuildPowerMatchedMatch(eligibleRivals, generatedRivals,
+			nowUtcMs, rivalCount,
+			math.min(_SnapshotMatchCatalogLogic:GetRuleInteger("USER_LIMIT_MAX"), rivalCount), selectedPower)
 		local dungeonConvenience = _SeasonPassEntitlementLogic:GetDungeonModifiers(resources:GetData(), nowUtcMs, false)
 		for _, snapshot in ipairs(snapshots) do snapshot.dungeonConvenience = dungeonConvenience end
-		local weekMs = math.max(1, _MasterDataRepositoryLogic:GetInteger("SEASON_WEEK_MS"))
-		local weeklySeed = math.floor(nowUtcMs / weekMs)
+		local weeklySeed = _CalendarRuleCatalogLogic:GetUtcWeekIndex(nowUtcMs)
 		local weeklyMutation = _DungeonExplorationRulesLogic:BuildWeeklyMutation(weeklySeed, dungeon.dungeonId)
 		local dungeonLayout = _AutoExplorationLogic:BuildDungeonLayoutSnapshot(jobSeed, dungeon)
 		dungeonLayout.weeklySeed = weeklySeed
 		dungeonLayout.weeklyMutation = _AsyncSnapshotLogic:CopyValue(weeklyMutation)
-		local frozenCollapseTurn = _MasterDataRepositoryLogic:GetInteger("MANUAL_COLLAPSE_TURN")
-		if weeklyMutation.closureAccelerated == true then frozenCollapseTurn = math.max(10, frozenCollapseTurn - 5) end
+		local frozenCollapseTurn = _DungeonExplorationRulesLogic:GetCollapseTurn(dungeon.grade)
+		if weeklyMutation.closureAccelerated == true then
+			frozenCollapseTurn = math.max(_AutoExplorationPolicyCatalogLogic:GetInteger("COLLAPSE_MIN_TURN"),
+				frozenCollapseTurn - _AutoExplorationPolicyCatalogLogic:GetInteger("COLLAPSE_ACCELERATION_TURNS"))
+		end
 		local environmentSnapshot = { schemaVersion = 1,
 			gimmicks = _AsyncSnapshotLogic:CopyValue(dungeonLayout.environmentGimmicks),
 			collapseTurn = frozenCollapseTurn,
-			bossHp = _MasterDataRepositoryLogic:GetInteger("MANUAL_BOSS_HP"),
+			bossHp = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_BOSS_INITIAL_HP"),
 			portOpenTurn = _DungeonExplorationRulesLogic:GetPortOpenTurn(dungeon.grade),
 			weeklySeed = weeklySeed, weeklyMutation = _AsyncSnapshotLogic:CopyValue(weeklyMutation) }
-		local boundedDuration = math.max(1000, math.min(dungeon.durationMs, 43200000))
+		local boundedDuration = math.max(_AutoExplorationPolicyCatalogLogic:GetInteger("AUTO_DURATION_MIN_MS"),
+			math.min(dungeon.durationMs, _AutoExplorationPolicyCatalogLogic:GetInteger("AUTO_DURATION_MAX_MS")))
 		local rewardMode = requestedRewardMode == "PRACTICE" and "PRACTICE" or "STANDARD"
 		local chargeOperationId = "auto-charge:" .. clientActionId
 		if rewardMode == "STANDARD" then
@@ -273,14 +286,13 @@ script PendingJobComponent extends Component
 					autoRule = "m2-auto-node-simulation-v2", combatRule = "m2-headless-shared" } },
 			transitionTrace = { { state = "DISPATCHED", atUtcMs = nowUtcMs } }, result = { status = "PENDING" } }
 		log("DE-AUTO ROSTER_FROZEN squad=" .. tostring(squadId) .. " users=" .. tostring(matchedRivals.userCount)
-			.. " generated=" .. tostring(matchedRivals.npcCount) .. " publish=" .. tostring(publishResult.code)
-			.. " query=" .. tostring(publicQuery.code))
+			.. " generated=" .. tostring(matchedRivals.npcCount) .. " injectedCandidates=" .. tostring(#eligibleRivals))
 		local jsonSafeJob = self:CopyJsonSafe(job)
 		data.jobs[jobKey] = jsonSafeJob
 		data.appliedOps.entries[clientActionId] = true
 		data.dataVersion += 1
 		self.PayloadJson = _HttpService:JSONEncode(data)
-		return { ok = true, code = "OK", mutated = true, job = jsonSafeJob }
+		return { ok = true, code = "OK", mutated = true, job = jsonSafeJob, publicSnapshot = publicSnapshot }
 	end
 
 	@ExecSpace("ServerOnly")
@@ -292,6 +304,19 @@ script PendingJobComponent extends Component
 		if job == nil or job.jobId ~= jobId then return { ok = false, code = "JOB_NOT_FOUND", mutated = false } end
 		local mutated = cleanup.changed == true
 		if cleanup.changed == true then data.dataVersion += 1 end
+		if job.state == "SETTLEMENT" and job.result ~= nil and job.result.status == "BLOCKED" then
+			-- Repairs jobs persisted by the former terminal failure path before either GetAuto or ClaimAuto renders them.
+			job.state = "CLAIMABLE"
+			job.version += 1
+			while #(job.transitionTrace or {}) > 0 do
+				local last = job.transitionTrace[#job.transitionTrace]
+				if last.state ~= "SETTLEMENT" and last.state ~= "SIMULATING" then break end
+				table.remove(job.transitionTrace)
+			end
+			job.result = { status = "PENDING" }
+			data.dataVersion += 1
+			mutated = true
+		end
 		if job.state == "DISPATCHED" and nowUtcMs >= job.completeAtUtcMs then
 			job.state = "CLAIMABLE"
 			job.version += 1
@@ -349,44 +374,6 @@ script PendingJobComponent extends Component
 		return { ok = true, code = "OK", mutated = true, duplicate = false, job = cleared,
 			cancelledRewardMode = cancelledRewardMode, cancelledChargeOperationId = cancelledChargeOperationId,
 			cancelledAcceleratorConsumed = cancelledAcceleratorConsumed }
-	end
-
-	@ExecSpace("ServerOnly")
-	method table ClaimAutoExploration(string squadId, string jobId, string clientActionId, any resources, any inventory, any characters, any history)
-		local refreshed = self:RefreshAutoExploration(squadId, jobId, DateTime.UtcNow.Elapsed)
-		if not refreshed.ok then return refreshed end
-		local data = self:GetData()
-		local job = self:GetAutoJobFromData(data, squadId)
-		if data.appliedOps.entries[clientActionId] == true or job.state == "SETTLEMENT" then return { ok = true, code = "OK", mutated = false, duplicate = true, job = job } end
-		if job.state ~= "CLAIMABLE" then return { ok = false, code = "JOB_NOT_READY", mutated = false, job = job } end
-		job.state = "SIMULATING"
-		job.version += 1
-		table.insert(job.transitionTrace, { state = "SIMULATING", atUtcMs = DateTime.UtcNow.Elapsed })
-		local rivalRoster = job.snapshot.rivalRoster or _AutoExplorationLogic:BuildLegacyNpcRivalRoster(job.seed)
-		local simulation = _AutoExplorationLogic:SimulateWithFrozenSnapshot(job.seed, job.snapshot.combatants, job.directive,
-			rivalRoster, job.dungeonId, job.snapshot)
-		if not simulation.ok then job.state = "CLAIMABLE" return { ok = false, code = simulation.code, mutated = false, job = job } end
-		local run = { schemaVersion = 1, runId = job.jobId, seed = job.seed, winner = simulation.winner, state = "FINISHED_UNCLAIMED",
-			rewardMode = job.rewardMode or "STANDARD",
-			memberIds = job.snapshot.memberIds, combatantSnapshots = job.snapshot.combatants, combat = { status = "COMPLETE", endTick = simulation.run.turn }, autoSimulation = simulation }
-		local settled = _SettlementLogic:ResumeAll(run, resources, inventory, characters, history)
-		local completedAtUtcMs = DateTime.UtcNow.Elapsed
-		local archive = _AutoSnapshotRetentionLogic:Archive(data, job, simulation, completedAtUtcMs)
-		job.state = "SETTLEMENT"
-		job.version += 1
-		job.result = { status = settled.ok and "COMPLETE" or "BLOCKED", code = settled.code,
-			signature = simulation.signature, traceCount = simulation.traceCount, settlement = settled.settlement,
-			report = simulation.report, snapshotStorageKey = archive.storageKey,
-			snapshotPurgeAtUtcMs = archive.purgeAtUtcMs,
-				replay = { schemaVersion = 1, dungeonId = job.dungeonId, dungeonName = job.dungeonName,
-				memberIds = job.snapshot.memberIds, decisionTrace = simulation.run.decisionTrace,
-				parties = simulation.run.parties, playerPartyId = simulation.run.playerPartyId,
-				graph = simulation.run.graph, environment = simulation.run.environment } }
-		table.insert(job.transitionTrace, { state = "SETTLEMENT", atUtcMs = completedAtUtcMs })
-		data.appliedOps.entries[clientActionId] = true
-		data.dataVersion += 1
-		self.PayloadJson = _HttpService:JSONEncode(data)
-		return { ok = settled.ok, code = settled.code, mutated = true, job = job }
 	end
 
 	@ExecSpace("ServerOnly")
@@ -524,7 +511,7 @@ script PendingJobComponent extends Component
 		local scoutClaimable = requestedJob ~= nil and requestedJob.kind == "SCOUT"
 			and (requestedJob.state == "READY" or (requestedJob.state == "RUNNING" and DateTime.UtcNow.Elapsed >= (requestedJob.completeAtUtcMs or 0)))
 		if scoutClaimable then
-			local capacity = _CharacterMetaLogic:ValidateRosterCapacity(characterData, 1)
+		local capacity = characterData:ValidateRosterCapacity(1)
 			if not capacity.ok then return { ok = false, code = capacity.code, mutated = false,
 				lifecycle = lifecycle, job = requestedJob, rosterCurrent = capacity.current, rosterCapacity = capacity.capacity } end
 		end
@@ -591,15 +578,19 @@ script PendingJobComponent extends Component
 		if job == nil then return { ok = false, code = "JOB_NOT_FOUND", mutated = false } end
 		if job.kind ~= "PROMOTE" then return { ok = false, code = "PROMOTION_JOB_REQUIRED", mutated = false, job = job } end
 		if job.state ~= "RUNNING" then return { ok = false, code = "JOB_NOT_ACCELERATABLE", mutated = false, job = job } end
+		local acceleration = _FacilityLogic:GetPromotionAccelerationRule()
+		if acceleration == nil then return { ok = false, code = "PROMOTION_ACCELERATOR_DATA_INVALID", mutated = false, job = job } end
 		local resourceData = resources ~= nil and resources:GetData() or nil
 		if resourceData == nil or resourceData.wallet == nil then return { ok = false, code = "LOAD_NOT_READY", mutated = false } end
-		if (resourceData.wallet.promotion_speed_ticket or 0) < 1 then
-			return { ok = false, code = "RESOURCE_LOW_promotion_speed_ticket", mutated = false, job = job }
+		if (resourceData.wallet[acceleration.itemId] or 0) < acceleration.itemAmount then
+			return { ok = false, code = "RESOURCE_LOW_" .. acceleration.itemId, mutated = false, job = job }
 		end
-		local spent = resources:SpendWalletOnce("promotion-speed-cost:" .. clientActionId, { promotion_speed_ticket = 1 })
+		local cost = {}
+		cost[acceleration.itemId] = acceleration.itemAmount
+		local spent = resources:SpendWalletOnce("promotion-speed-cost:" .. clientActionId, cost)
 		if not spent.ok then return { ok = false, code = spent.code, mutated = false, job = job } end
 		local nowUtcMs = DateTime.UtcNow.Elapsed
-		job.completeAtUtcMs = math.max(nowUtcMs, (job.completeAtUtcMs or nowUtcMs) - 21600000)
+		job.completeAtUtcMs = math.max(nowUtcMs, (job.completeAtUtcMs or nowUtcMs) - acceleration.reductionMs)
 		if job.completeAtUtcMs <= nowUtcMs then job.state = "READY" end
 		job.promotionAcceleratorUses = (job.promotionAcceleratorUses or 0) + 1
 		lifecycle.appliedOps[operationKey] = jobId
@@ -608,7 +599,7 @@ script PendingJobComponent extends Component
 		data.dataVersion = (data.dataVersion or 1) + 1
 		self.PayloadJson = _HttpService:JSONEncode(data)
 		return { ok = true, code = "OK", mutated = true, duplicate = false,
-			lifecycle = lifecycle, job = job, reducedMs = 21600000 }
+			lifecycle = lifecycle, job = job, reducedMs = acceleration.reductionMs }
 	end
 
 	@ExecSpace("ServerOnly")

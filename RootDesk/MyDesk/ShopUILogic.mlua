@@ -89,8 +89,6 @@ script ShopUILogic extends Logic
 
 	property integer Page = 1
 
-	property integer SeenSequence = -1
-
 	property any QuantityMinusEntity = nil
 
 	property any QuantityPlusEntity = nil
@@ -189,7 +187,7 @@ script ShopUILogic extends Logic
 		self.SelectedProductId = ""
 		self.SelectedQuantity = 1
 		self.PurchaseInFlight = false
-		self.StatusText.Text = "상품과 보유 재화를 서버에서 확인하고 있습니다."
+		self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.shop.001")
 		if self.Snapshot ~= nil then self:RebuildVisibleProducts() self:Render() end
 		self:Refresh()
 	end
@@ -205,8 +203,8 @@ script ShopUILogic extends Logic
 	method void Refresh()
 		if self.PurchaseInFlight then return end
 		local bridge = self:GetBridge()
-		if bridge == nil then self.StatusText.Text = "플레이어 데이터를 찾을 수 없습니다." return end
-		self.StatusText.Text = "상점 갱신 중"
+		if bridge == nil then self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.shop.002") return end
+		self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.shop.003")
 		bridge:RequestGetShop("shop-get-" .. _UtilLogic:NewGuid())
 	end
 
@@ -233,12 +231,16 @@ script ShopUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method integer MaxPage()
-		return math.max(1, math.floor((#(self.VisibleProducts or {}) + 5) / 6))
+		local pageSize = #({ self.ProductButton1, self.ProductButton2, self.ProductButton3,
+			self.ProductButton4, self.ProductButton5, self.ProductButton6 })
+		return math.max(1, math.ceil(#(self.VisibleProducts or {}) / pageSize))
 	end
 
 	@ExecSpace("ClientOnly")
 	method table ProductAtSlot(integer slot)
-		local index = (self.Page - 1) * 6 + slot
+		local pageSize = #({ self.ProductButton1, self.ProductButton2, self.ProductButton3,
+			self.ProductButton4, self.ProductButton5, self.ProductButton6 })
+		local index = (self.Page - 1) * pageSize + slot
 		return self.VisibleProducts ~= nil and self.VisibleProducts[index] or nil
 	end
 
@@ -249,7 +251,7 @@ script ShopUILogic extends Logic
 		if product == nil then return end
 		self.SelectedProductId = product.productId
 		self.SelectedQuantity = 1
-		self.StatusText.Text = "상품 내용을 확인한 뒤 구매를 눌러 주세요."
+		self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.shop.004")
 		self:Render()
 	end
 
@@ -289,15 +291,15 @@ script ShopUILogic extends Logic
 	method void PurchaseSelected()
 		local product = self:SelectedProduct()
 		local bridge = self:GetBridge()
-		if self.PurchaseInFlight then self.StatusText.Text = "이전 구매를 처리하고 있습니다." return end
-		if product == nil then self.StatusText.Text = "먼저 상품을 선택해 주세요." return end
-		if bridge == nil then self.StatusText.Text = "플레이어 데이터를 찾을 수 없습니다." return end
+		if self.PurchaseInFlight then self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.shop.005") return end
+		if product == nil then self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.shop.006") return end
+		if bridge == nil then self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.shop.002") return end
 		local maximum = self:MaximumQuantity(product)
-		if maximum < 1 then self.StatusText.Text = "구매에 필요한 재화나 정원이 부족합니다." return end
+		if maximum < 1 then self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.shop.007") return end
 		local quantity = math.max(1, math.min(maximum, self.SelectedQuantity))
 		self.SelectedQuantity = quantity
 		self.PurchaseInFlight = true
-		self.StatusText.Text = product.displayName .. " " .. tostring(quantity) .. "개 주문을 처리하고 있습니다."
+		self.StatusText.Text = product.displayName .. " " .. tostring(quantity) .. _PresentationCopyCatalogLogic:Text("ui.shop.008")
 		self:Render()
 		log("DE-SHOP ORDER_REQUEST product=" .. product.productId .. " quantity=" .. tostring(quantity))
 		bridge:RequestPurchaseShopProduct(product.productId, quantity, "shop-buy-" .. _UtilLogic:NewGuid())
@@ -317,14 +319,19 @@ script ShopUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method string ErrorMessage(string code)
-		local messages = { RESOURCE_LOW_premium_cash = "캐시가 부족합니다.",
-			RESOURCE_LOW_expedition_token = "탐험대 성장 재화가 부족합니다.",
-			SHOP_ALREADY_OWNED = "이미 보유한 상품입니다.", ROSTER_CAPACITY_MAX = "대원 정원이 이미 최대입니다.",
-			SHOP_PRODUCT_INVALID = "판매가 종료되었거나 존재하지 않는 상품입니다.",
-			SHOP_QUANTITY_INVALID = "한 번에 구매 가능한 수량을 초과했습니다.",
-			OPERATION_ID_REUSED = "이미 처리된 구매 요청입니다. 상점을 새로고침해 주세요.",
-			SAVE_FAILED = "저장에 실패했습니다. 잠시 후 다시 시도해 주세요." }
-		return messages[code or ""] or ("요청 실패: " .. tostring(code or "UNKNOWN"))
+		local prefix = "RESOURCE_LOW_"
+		if string.sub(code or "", 1, #prefix) == prefix and self.Snapshot ~= nil then
+			local walletKey = string.sub(code, #prefix + 1)
+			for _, row in ipairs(self.Snapshot.balanceRows or {}) do
+				if row.walletKey == walletKey then return row.label .. _PresentationCopyCatalogLogic:Text("ui.shop.009") end
+			end
+		end
+		local messages = { SHOP_ALREADY_OWNED = _PresentationCopyCatalogLogic:Text("ui.shop.010"), ROSTER_CAPACITY_MAX = _PresentationCopyCatalogLogic:Text("ui.shop.011"),
+			SHOP_PRODUCT_INVALID = _PresentationCopyCatalogLogic:Text("ui.shop.012"),
+			SHOP_QUANTITY_INVALID = _PresentationCopyCatalogLogic:Text("ui.shop.013"),
+			OPERATION_ID_REUSED = _PresentationCopyCatalogLogic:Text("ui.shop.014"),
+			SAVE_FAILED = _PresentationCopyCatalogLogic:Text("ui.shop.015") }
+		return messages[code or ""] or (_PresentationCopyCatalogLogic:Text("ui.shop.016") .. tostring(code or "UNKNOWN"))
 	end
 
 	@ExecSpace("ClientOnly")
@@ -332,21 +339,21 @@ script ShopUILogic extends Logic
 		if self.Snapshot == nil then return end
 		self.RefreshButton.Enable = not self.PurchaseInFlight
 		local balances = self.Snapshot.balances or {}
-		self.BalanceText.Text = "캐시 " .. tostring(balances.premium_cash or 0)
-			.. "  ·  성장 재화 " .. tostring(balances.expedition_token or 0)
-			.. (self.Snapshot.makerTestBalance and "  ·  테스트 캐시" or "")
-		local wallet = self.Snapshot.wallet or {}
-		self.InventoryText.Text = "보유  스카우트 " .. tostring(wallet.scout_ticket or 0)
-			.. " · 즉시완료 " .. tostring(wallet.scout_instant_ticket or 0)
-			.. " · 경상약 " .. tostring(wallet.minor_remedy or 0)
-			.. " · 중상약 " .. tostring(wallet.major_remedy or 0)
-			.. " · 탐험가속 " .. tostring(wallet.exploration_accelerator or 0)
-			.. " · 승급가속 " .. tostring(wallet.promotion_speed_ticket or 0)
-			.. " · 전승보조 " .. tostring(wallet.inheritance_booster or 0)
+		local balanceParts = {}
+		for _, row in ipairs(self.Snapshot.balanceRows or {}) do
+			table.insert(balanceParts, row.label .. " " .. tostring(balances[row.walletKey] or row.amount or 0))
+		end
+		self.BalanceText.Text = table.concat(balanceParts, "  ·  ")
+			.. (self.Snapshot.makerTestBalance and _PresentationCopyCatalogLogic:Text("ui.shop.017") or "")
+		local inventoryParts = {}
+		for _, row in ipairs(self.Snapshot.inventoryRows or {}) do
+			table.insert(inventoryParts, row.label .. " " .. tostring(row.amount or 0))
+		end
+		self.InventoryText.Text = _PresentationCopyCatalogLogic:Text("ui.shop.018") .. table.concat(inventoryParts, " · ")
 		self.CashTabButton.Enable = not self.PurchaseInFlight
 		self.SupplyTabButton.Enable = not self.PurchaseInFlight
-		self.CashTabButton.Entity.TextGUIRendererComponent.Text = self.Category == "CASH" and "✓ 캐시샵" or "캐시샵"
-		self.SupplyTabButton.Entity.TextGUIRendererComponent.Text = self.Category == "SUPPLY" and "✓ 아이템샵" or "아이템샵"
+		self.CashTabButton.Entity.TextGUIRendererComponent.Text = self.Category == "CASH" and _PresentationCopyCatalogLogic:Text("ui.shop.019") or _PresentationCopyCatalogLogic:Text("ui.shop.020")
+		self.SupplyTabButton.Entity.TextGUIRendererComponent.Text = self.Category == "SUPPLY" and _PresentationCopyCatalogLogic:Text("ui.shop.021") or _PresentationCopyCatalogLogic:Text("ui.shop.022")
 		for slot = 1, 6 do
 			local product = self:ProductAtSlot(slot)
 			local button = self:GetProductButton(slot)
@@ -361,9 +368,9 @@ script ShopUILogic extends Logic
 			priceText.Entity.Enable = visible
 			if visible then
 				nameText.Text = product.displayName
-				descText.Text = product.description .. "\n지급: " .. product.grantLabel
+				descText.Text = product.description .. _PresentationCopyCatalogLogic:Text("ui.shop.023") .. product.grantLabel
 				priceText.Text = product.currencyLabel .. " " .. tostring(product.price)
-				button.Entity.TextGUIRendererComponent.Text = product.productId == self.SelectedProductId and "선택됨" or "선택"
+				button.Entity.TextGUIRendererComponent.Text = product.productId == self.SelectedProductId and _PresentationCopyCatalogLogic:Text("ui.shop.024") or _PresentationCopyCatalogLogic:Text("ui.shop.025")
 			end
 		end
 		self.PageText.Text = tostring(self.Page) .. " / " .. tostring(self:MaxPage())
@@ -380,11 +387,11 @@ script ShopUILogic extends Logic
 		self.PurchaseButton.Entity.Enable = selected ~= nil
 		self.PurchaseButton.Enable = selected ~= nil and maximum >= self.SelectedQuantity and not self.PurchaseInFlight
 		self.SelectionText.Text = selected ~= nil
-			and ("선택 · " .. selected.displayName .. "  /  " .. selected.currencyLabel .. " " .. tostring(totalPrice)
-				.. (maximum < 1 and "  ·  구매 불가" or ""))
-			or "상품을 선택하면 여기에서 최종 확인할 수 있습니다."
-		self.PurchaseButton.Entity.TextGUIRendererComponent.Text = self.PurchaseInFlight and "구매 처리 중"
-			or (selected ~= nil and (tostring(self.SelectedQuantity) .. "개 구매") or "상품을 선택하세요")
+			and (_PresentationCopyCatalogLogic:Text("ui.shop.026") .. selected.displayName .. "  /  " .. selected.currencyLabel .. " " .. tostring(totalPrice)
+				.. (maximum < 1 and _PresentationCopyCatalogLogic:Text("ui.shop.027") or ""))
+			or _PresentationCopyCatalogLogic:Text("ui.shop.028")
+		self.PurchaseButton.Entity.TextGUIRendererComponent.Text = self.PurchaseInFlight and _PresentationCopyCatalogLogic:Text("ui.shop.029")
+			or (selected ~= nil and (tostring(self.SelectedQuantity) .. _PresentationCopyCatalogLogic:Text("ui.shop.030")) or _PresentationCopyCatalogLogic:Text("ui.shop.031"))
 		if isvalid(self.QuantityMinusEntity) then
 			self.QuantityMinusEntity.Enable = selected ~= nil
 			self.QuantityMinusEntity.ButtonComponent.Enable = selected ~= nil and maximum > 0
@@ -397,35 +404,47 @@ script ShopUILogic extends Logic
 		end
 		if isvalid(self.QuantityTextEntity) then
 			self.QuantityTextEntity.Enable = selected ~= nil
-			self.QuantityTextEntity.TextGUIRendererComponent.Text = "수량 " .. tostring(self.SelectedQuantity)
+			self.QuantityTextEntity.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.shop.032") .. tostring(self.SelectedQuantity)
 		end
 	end
 
 	@ExecSpace("ClientOnly")
 	method void OnUpdate(number delta)
+		-- Kept as a lifecycle contract; authoritative responses are event-driven.
+	end
+
+	@ExecSpace("ClientOnly")
+	@EventSender("LocalPlayer")
+	handler OnShopRequestResult(UIPresentationEvent event)
+		local envelope = _UIPresentationEventBusLogic:DecodePresentationEnvelope(event.Topic, event.Action, event.PayloadJson, "REQUEST_RESULT")
+		if envelope == nil then return end
 		if not self.ScreenRoot.Enable then return end
-		local bridge = self:GetBridge()
-		if bridge == nil or bridge.ResultSequence == self.SeenSequence then return end
-		self.SeenSequence = bridge.ResultSequence
-		if bridge.LastOperation ~= "GetShop" and bridge.LastOperation ~= "PurchaseShop" then return end
-		if not bridge.LastResultOk then
-			if bridge.LastOperation == "PurchaseShop" then self.PurchaseInFlight = false end
-			self.StatusText.Text = self:ErrorMessage(bridge.LastResultCode)
+		local operation = event.Action
+		if operation ~= "GetShop" and operation ~= "PurchaseShop" then return end
+		if envelope.ok ~= true then
+			if operation == "PurchaseShop" then self.PurchaseInFlight = false end
+			self.StatusText.Text = self:ErrorMessage(envelope.code or "")
 			self:Render()
 			return
 		end
-		local payload = _HttpService:JSONDecode(bridge.LastPayloadJson)
+		local payload = _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson, operation)
+		if payload == nil then
+			if operation == "PurchaseShop" then self.PurchaseInFlight = false end
+			self.StatusText.Text = self:ErrorMessage("INVALID_PAYLOAD")
+			self:Render()
+			return
+		end
 		self.Snapshot = payload.shop
 		self:RebuildVisibleProducts()
-		if bridge.LastOperation == "PurchaseShop" then
+		if operation == "PurchaseShop" then
 			local result = payload.result or {}
 			self.PurchaseInFlight = false
-			self.StatusText.Text = "구매 완료 · " .. tostring(result.grantLabel or result.productId or "상품")
-				.. " / 주문 수량 " .. tostring(result.orderQuantity or 1)
+			self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.shop.033") .. tostring(result.grantLabel or result.productId or _PresentationCopyCatalogLogic:Text("ui.shop.034"))
+				.. _PresentationCopyCatalogLogic:Text("ui.shop.035") .. tostring(result.orderQuantity or 1)
 			self.SelectedProductId = ""
 			self.SelectedQuantity = 1
 		else
-			self.StatusText.Text = self.Snapshot.makerTestBalance and "Maker 테스트 캐시가 준비되었습니다." or "서버 확정 상품 목록"
+			self.StatusText.Text = self.Snapshot.makerTestBalance and _PresentationCopyCatalogLogic:Text("ui.shop.036") or _PresentationCopyCatalogLogic:Text("ui.shop.037")
 		end
 		self:Render()
 	end

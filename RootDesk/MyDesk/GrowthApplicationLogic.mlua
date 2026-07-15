@@ -34,7 +34,6 @@ script GrowthApplicationLogic extends Logic
 		-- Validates and applies the scalar one-primary/two-secondary custom growth-policy contract.
 		local component = owner:GetComponent("script.CharacterDataComponent")
 		if component == nil then return { ok = false, code = "DOMAIN_MISSING", payloadJson = "", version = 0 } end
-		local charactersBefore = component.PayloadJson
 		local data = component:GetData()
 		if data == nil then return { ok = false, code = "LOAD_NOT_READY", payloadJson = "", version = 0 } end
 		if data.lastActionId == clientActionId then
@@ -50,14 +49,18 @@ script GrowthApplicationLogic extends Logic
 		end
 		local validated = _GrowthPolicyRulesLogic:ValidateCustomSelection(primaryKey, secondaryKeyA, secondaryKeyB)
 		if validated == nil then return self:Result(owner, { ok = false, code = "POLICY_INVALID" }, data.dataVersion) end
+		local unitOfWork = _PersistenceUnitOfWorkLogic:Begin(owner, {
+			{ target = component, domainKey = _PersistenceDomainRegistryLogic.CharactersKey }
+		})
+		if not unitOfWork.ok then
+			return { ok = false, code = unitOfWork.code, payloadJson = "", version = expectedVersion }
+		end
 		character.growthPolicy = { kind = "CUSTOM", primary = validated.primary, secondary = validated.secondary }
 		data.dataVersion += 1
 		data.lastActionId = clientActionId
 		component.PayloadJson = _HttpService:JSONEncode(data)
-		local manager = owner:GetComponent("script.PlayerDBManagerComponent")
-		manager:MarkDomainDirty(_FoundationCatalogLogic.CharactersKey)
-		if not manager:SaveDirtyAndWait("GROWTH_POLICY_CUSTOM") then
-			component.PayloadJson = charactersBefore
+		local committed = _PersistenceUnitOfWorkLogic:Commit(unitOfWork, "GROWTH_POLICY_CUSTOM", false, false)
+		if not committed.ok then
 			log_error("DE-APP GROWTH_POLICY_SAVE_FAILED character=" .. characterId)
 			return self:Result(owner, { ok = false, code = "SAVE_FAILED", mutated = false }, expectedVersion)
 		end
@@ -80,7 +83,6 @@ script GrowthApplicationLogic extends Logic
 	method table ResolveLevelUpMode(Entity owner, string characterId, string offerId, string policyKind, boolean useInheritanceBooster, string clientActionId)
 		-- Resolves a pending level-up offer and records the character aggregate mutation.
 		local component = owner:GetComponent("script.CharacterDataComponent")
-		local charactersBefore = component.PayloadJson
 		local data = component:GetData()
 		local character = nil
 		for _, candidate in ipairs(data ~= nil and data.characters or {}) do
@@ -88,18 +90,22 @@ script GrowthApplicationLogic extends Logic
 		end
 		if character == nil then return self:Result(owner, { ok = false, code = "CHARACTER_NOT_FOUND" }, 0) end
 		local pending = owner:GetComponent("script.PendingJobComponent")
-		local pendingBefore = pending.PayloadJson
+		local lifecycleUnitOfWork = _PersistenceUnitOfWorkLogic:Begin(owner, {
+			{ target = pending, domainKey = _PersistenceDomainRegistryLogic.PendingJobsKey }
+		})
+		if not lifecycleUnitOfWork.ok then
+			return { ok = false, code = lifecycleUnitOfWork.code, payloadJson = "", version = 0 }
+		end
 		local lifecycle = pending:EnsureLifecycle()
-		if pending.PayloadJson ~= pendingBefore then
-			local lifecycleManager = owner:GetComponent("script.PlayerDBManagerComponent")
-			lifecycleManager:MarkDomainDirty(_FoundationCatalogLogic.PendingJobsKey)
-			if not lifecycleManager:SaveDirtyAndWait("GROWTH_LIFECYCLE_NORMALIZE") then
-				pending.PayloadJson = pendingBefore
+		local lifecycleChanges = _PersistenceUnitOfWorkLogic:ChangedEntries(lifecycleUnitOfWork)
+		if #lifecycleChanges > 0 then
+			local normalized = _PersistenceUnitOfWorkLogic:Commit(lifecycleUnitOfWork,
+				"GROWTH_LIFECYCLE_NORMALIZE", false, false)
+			if not normalized.ok then
 				return self:Result(owner, { ok = false, code = "SAVE_FAILED", mutated = false }, 0)
 			end
 		end
 		local resources = owner:GetComponent("script.PlayerResourceComponent")
-		local resourcesBefore = resources ~= nil and resources.PayloadJson or ""
 		if useInheritanceBooster then
 			local resourceData = resources ~= nil and resources:GetData() or nil
 			if resourceData ~= nil and resourceData.appliedOps ~= nil
@@ -119,9 +125,20 @@ script GrowthApplicationLogic extends Logic
 				return self:Result(owner, { ok = false, code = "RESOURCE_LOW_inheritance_booster" }, 0)
 			end
 		end
+		local growthParticipants = {
+			{ target = component, domainKey = _PersistenceDomainRegistryLogic.CharactersKey }
+		}
+		if resources ~= nil then
+			table.insert(growthParticipants,
+				{ target = resources, domainKey = _PersistenceDomainRegistryLogic.ResourcesKey })
+		end
+		local unitOfWork = _PersistenceUnitOfWorkLogic:Begin(owner, growthParticipants)
+		if not unitOfWork.ok then
+			return { ok = false, code = unitOfWork.code, payloadJson = "", version = 0 }
+		end
 		local seed = useInheritanceBooster
 			and _SeasonPassEntitlementLogic:StableOperationSeed(clientActionId, characterId .. ":" .. offerId)
-			or DateTime.UtcNow.Elapsed + character.level * 7919
+			or _FacilityRandomPolicyLogic:LegacySequenceSeedV1(DateTime.UtcNow.Elapsed, character.level)
 		-- Skill conditions use practical stats and the currently equipped weapon. Keep the
 		-- context transient so it never becomes part of the character persistence schema.
 		local inventory = owner:GetComponent("script.PlayerInventoryComponent")
@@ -133,9 +150,10 @@ script GrowthApplicationLogic extends Logic
 			vit = statBonuses.vit or 0, sense = statBonuses.sense or 0, luck = statBonuses.luck or 0,
 			attackType = combatBonuses.attackType or "", rangeMilli = combatBonuses.rangeMilli or 0
 		}
+		local inheritanceBonusBp = _MonetizationCatalogLogic:GetRuleInteger("INHERITANCE_BOOSTER_BONUS_BP")
 		local result = useInheritanceBooster
 			and _GrowthLogic:ResolvePendingOfferWithInheritanceBonus(character, lifecycle, offerId, policyKind,
-				seed, _SeasonPassEntitlementLogic.InheritanceBoosterBonusBp)
+				seed, inheritanceBonusBp)
 			or _GrowthLogic:ResolvePendingOffer(character, lifecycle, offerId, policyKind, seed)
 		character.equipmentBonuses = previousEquipmentContext
 		local boosterSpent = nil
@@ -146,25 +164,18 @@ script GrowthApplicationLogic extends Logic
 		if result.ok and not result.duplicate then
 			data.dataVersion += 1
 			component.PayloadJson = _HttpService:JSONEncode(data)
-			local manager = owner:GetComponent("script.PlayerDBManagerComponent")
-			local saveOk = false
-			if boosterSpent ~= nil and boosterSpent.mutated then
-				manager:MarkDomainsDirty({ _FoundationCatalogLogic.CharactersKey, _FoundationCatalogLogic.ResourcesKey })
-				saveOk = manager:SaveAllAndWait("GROWTH_INHERITANCE_BOOSTER")
-			else
-				manager:MarkDomainDirty(_FoundationCatalogLogic.CharactersKey)
-				saveOk = manager:SaveDirtyAndWait("GROWTH_LEVEL_UP")
-			end
-			if not saveOk then
-				component.PayloadJson = charactersBefore
-				if resources ~= nil then resources.PayloadJson = resourcesBefore end
+			local boosterMutated = boosterSpent ~= nil and boosterSpent.mutated
+			local committed = _PersistenceUnitOfWorkLogic:Commit(unitOfWork,
+				boosterMutated and "GROWTH_INHERITANCE_BOOSTER" or "GROWTH_LEVEL_UP",
+				boosterMutated, false)
+			if not committed.ok then
 				result.ok = false
 				result.code = "SAVE_FAILED"
 				result.mutated = false
 				log_error("DE-APP GROWTH_LEVEL_UP_SAVE_FAILED character=" .. characterId)
-			elseif boosterSpent ~= nil and boosterSpent.mutated then
+			elseif boosterMutated then
 				log("DE-GDD09 INHERITANCE_BOOSTER_USED character=" .. characterId
-					.. " bonusBp=" .. tostring(_SeasonPassEntitlementLogic.InheritanceBoosterBonusBp))
+					.. " bonusBp=" .. tostring(inheritanceBonusBp))
 			end
 		end
 		return self:Result(owner, result, 0)
@@ -174,22 +185,25 @@ script GrowthApplicationLogic extends Logic
 	method table ResolveSkillChoice(Entity owner, string characterId, string offerId, string selectedSkillId, string replaceSlot, boolean fragmentOther, string clientActionId)
 		-- Applies an idempotent skill choice through the growth application boundary.
 		local component = owner:GetComponent("script.CharacterDataComponent")
-		local charactersBefore = component.PayloadJson
 		local data = component:GetData()
 		local versionBefore = data ~= nil and data.dataVersion or 0
 		data.appliedOps = data.appliedOps or { schemaVersion = 1 }
 		if data.appliedOps[clientActionId] == true then return self:Result(owner, { ok = true, code = "OK" }, data.dataVersion) end
 		local character = self:FindCharacterInData(data, characterId)
 		if character == nil then return self:Result(owner, { ok = false, code = "CHARACTER_NOT_FOUND" }, data.dataVersion) end
+		local unitOfWork = _PersistenceUnitOfWorkLogic:Begin(owner, {
+			{ target = component, domainKey = _PersistenceDomainRegistryLogic.CharactersKey }
+		})
+		if not unitOfWork.ok then
+			return { ok = false, code = unitOfWork.code, payloadJson = "", version = versionBefore }
+		end
 		local result = _GrowthChoiceLogic:ResolveSkillChoice(character, offerId, selectedSkillId, replaceSlot, fragmentOther)
 		if result.ok and not result.duplicate then
 			data.appliedOps[clientActionId] = true
 			data.dataVersion += 1
 			component.PayloadJson = _HttpService:JSONEncode(data)
-			local manager = owner:GetComponent("script.PlayerDBManagerComponent")
-			manager:MarkDomainDirty(_FoundationCatalogLogic.CharactersKey)
-			if not manager:SaveDirtyAndWait("GROWTH_SKILL_CHOICE") then
-				component.PayloadJson = charactersBefore
+			local committed = _PersistenceUnitOfWorkLogic:Commit(unitOfWork, "GROWTH_SKILL_CHOICE", false, false)
+			if not committed.ok then
 				data.dataVersion = versionBefore
 				result.ok = false result.code = "SAVE_FAILED" result.mutated = false
 				log_error("DE-APP GROWTH_SKILL_CHOICE_SAVE_FAILED character=" .. characterId)
@@ -201,28 +215,62 @@ script GrowthApplicationLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table RejectSkillChoice(Entity owner, string characterId, string offerId, string rejectedSkillId, string clientActionId)
 		local component = owner:GetComponent("script.CharacterDataComponent")
-		local charactersBefore = component.PayloadJson
 		local data = component:GetData()
 		local versionBefore = data ~= nil and data.dataVersion or 0
 		data.appliedOps = data.appliedOps or { schemaVersion = 1 }
 		if data.appliedOps[clientActionId] == true then return self:Result(owner, { ok = true, code = "OK" }, data.dataVersion) end
 		local character = self:FindCharacterInData(data, characterId)
 		if character == nil then return self:Result(owner, { ok = false, code = "CHARACTER_NOT_FOUND" }, data.dataVersion) end
+		local unitOfWork = _PersistenceUnitOfWorkLogic:Begin(owner, {
+			{ target = component, domainKey = _PersistenceDomainRegistryLogic.CharactersKey }
+		})
+		if not unitOfWork.ok then
+			return { ok = false, code = unitOfWork.code, payloadJson = "", version = versionBefore }
+		end
 		local result = _GrowthChoiceLogic:RejectSkillChoice(character, offerId, rejectedSkillId)
 		if result.ok and not result.duplicate then
 			data.appliedOps[clientActionId] = true
 			data.dataVersion += 1
 			component.PayloadJson = _HttpService:JSONEncode(data)
-			local manager = owner:GetComponent("script.PlayerDBManagerComponent")
-			manager:MarkDomainDirty(_FoundationCatalogLogic.CharactersKey)
-			if not manager:SaveDirtyAndWait("GROWTH_SKILL_REJECT") then
-				component.PayloadJson = charactersBefore
+			local committed = _PersistenceUnitOfWorkLogic:Commit(unitOfWork, "GROWTH_SKILL_REJECT", false, false)
+			if not committed.ok then
 				data.dataVersion = versionBefore
 				result.ok = false result.code = "SAVE_FAILED" result.mutated = false
 				log_error("DE-APP GROWTH_SKILL_REJECT_SAVE_FAILED character=" .. characterId)
 			end
 		end
 		return self:Result(owner, result, data.dataVersion)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table SetPresetPolicy(Entity owner, string characterId, string policyKind,
+		integer expectedVersion, string clientActionId)
+		local characters = owner:GetComponent("script.CharacterDataComponent")
+		if characters == nil then
+			return { ok = false, code = "DOMAIN_MISSING", payloadJson = "", version = expectedVersion }
+		end
+		local unitOfWork = _PersistenceUnitOfWorkLogic:Begin(owner, {
+			{ target = characters, domainKey = _PersistenceDomainRegistryLogic.CharactersKey }
+		})
+		if not unitOfWork.ok then
+			return { ok = false, code = unitOfWork.code, payloadJson = "", version = expectedVersion }
+		end
+		local result = characters:SetGrowthPolicy(characterId, policyKind, expectedVersion, clientActionId)
+		if result.ok and result.mutated then
+			local committed = _PersistenceUnitOfWorkLogic:Commit(unitOfWork,
+				"GROWTH_POLICY_PRESET", false, false)
+			if not committed.ok then
+				result.ok = false
+				result.code = "SAVE_FAILED"
+				result.mutated = false
+				result.version = expectedVersion
+				log_error("DE-PH4 GROWTH_POLICY_SAVE_FAILED character=" .. characterId)
+			end
+		end
+		log("DE-APP GROWTH_POLICY_PRESET character=" .. characterId .. " policy=" .. policyKind
+			.. " code=" .. result.code .. " version=" .. tostring(result.version))
+		return { ok = result.ok, code = result.code,
+			payloadJson = _HttpService:JSONEncode(result), version = result.version or expectedVersion }
 	end
 
 end

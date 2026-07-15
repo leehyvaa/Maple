@@ -1,36 +1,40 @@
 @Logic
 script HeadlessCombatLogic extends Logic
 
-	property integer StepMs = 50
+	property integer StepMs = 0
 
-	property integer NormalMaxTicks = 1800
+	property integer NormalMaxTicks = 0
 
-	property integer BossMaxTicks = 2400
+	property integer BossMaxTicks = 0
 
-	property integer MaxCues = 512
+	property integer MaxCues = 0
 
-	property integer MaxUnits = 32
+	property integer MaxUnits = 0
 
-	property integer MaxProjectiles = 64
+	property integer MaxProjectiles = 0
 
-	property integer MaxEffectDepth = 8
+	property integer MaxEffectDepth = 0
 
-	property string SimRuleVersion = "headless-20hz-v2-formulas"
+	property string SimRuleVersion = ""
 
 	property boolean IsReady = false
 
 	@ExecSpace("ServerOnly")
 	method void OnBeginPlay()
-		-- Production readiness belongs to the simulator itself. The former prototype
-		-- fixture was removed, so keeping this gate here prevents a deleted probe from
-		-- leaving every real expedition permanently blocked by SIM_NOT_READY.
+		if not _CombatRuntimeCatalogLogic:EnsureLoaded() then
+			self.IsReady = false
+			log_error("DE-COMBAT RUNTIME_POLICY_INVALID")
+			return
+		end
 		local snapshots = self:BuildReadinessSnapshots()
-		local encounter = _MasterDataRepositoryLogic:BuildCombatEncounter("BOSS")
-		local first = self:RunBattle(snapshots, encounter, 73021)
-		local second = self:RunBattle(snapshots, encounter, 73021)
+		local encounter = _CombatDefinitionRepositoryLogic:BuildCombatEncounter("BOSS")
+		local readinessSeed = _CombatRuntimeCatalogLogic:GetInteger("READINESS_SEED")
+		local first = self:RunBattle(snapshots, encounter, readinessSeed)
+		local second = self:RunBattle(snapshots, encounter, readinessSeed)
 		local firstSignature = self:BuildSignature(first)
 		local secondSignature = self:BuildSignature(second)
-		self.IsReady = firstSignature == secondSignature and first.budgetOk and first.effectCoverage >= 9
+		self.IsReady = firstSignature == secondSignature and first.budgetOk
+			and first.effectCoverage >= _CombatRuntimeCatalogLogic:GetInteger("READINESS_MIN_EFFECT_COVERAGE")
 		if self.IsReady then
 			log("DE-COMBAT READY signature=" .. firstSignature .. " effects=" .. tostring(first.effectCoverage)
 				.. " cues=" .. tostring(#first.cues))
@@ -41,15 +45,24 @@ script HeadlessCombatLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table BuildReadinessSnapshots()
-		return {
-			{ characterId = "READY_GUARDIAN", level = 3, power = 45, stats = { str = 14, agi = 6, int = 4, vit = 12, sense = 5, luck = 4 } },
-			{ characterId = "READY_SCOUT", level = 3, power = 42, stats = { str = 6, agi = 14, int = 5, vit = 6, sense = 7, luck = 4 } },
-			{ characterId = "READY_MAGE", level = 3, power = 43, stats = { str = 4, agi = 6, int = 15, vit = 7, sense = 7, luck = 4 } }
-		}
+		return _HeadlessCombatUnitTargetLogic:BuildReadinessSnapshots()
 	end
 
 	@ExecSpace("ServerOnly")
 	method table RunBattle(table combatantSnapshots, table encounter, integer seed)
+		if not _CombatRuntimeCatalogLogic:EnsureLoaded() then
+			return { schemaVersion = 1, simRuleVersion = "", winner = "INVALID", endTick = 0,
+				rngDrawIndex = 0, cues = {}, budgetOk = false, effectCoverage = 0 }
+		end
+		self.StepMs = _CombatRuntimeCatalogLogic:GetInteger("STEP_MS")
+		self.NormalMaxTicks = _CombatRuntimeCatalogLogic:GetInteger("NORMAL_MAX_TICKS")
+		self.BossMaxTicks = _CombatRuntimeCatalogLogic:GetInteger("BOSS_MAX_TICKS")
+		self.MaxCues = _CombatRuntimeCatalogLogic:GetInteger("MAX_CUES")
+		self.MaxUnits = _CombatRuntimeCatalogLogic:GetInteger("MAX_UNITS")
+		self.MaxProjectiles = _CombatRuntimeCatalogLogic:GetInteger("MAX_PROJECTILES")
+		self.MaxEffectDepth = _CombatRuntimeCatalogLogic:GetInteger("MAX_EFFECT_DEPTH")
+		self.SimRuleVersion = _CombatRuntimeCatalogLogic:GetString("SIM_RULE_VERSION")
+		local basisPoints = _CombatRuntimeCatalogLogic:GetInteger("BASIS_POINTS")
 		local units = self:BuildUnits(combatantSnapshots, encounter)
 		if #units > self.MaxUnits then
 			return { schemaVersion = 1, simRuleVersion = self.SimRuleVersion, winner = "INVALID", endTick = 0, rngDrawIndex = 0, cues = {}, budgetOk = false, effectCoverage = 0 }
@@ -63,7 +76,7 @@ script HeadlessCombatLogic extends Logic
 				monsterId = unit.monsterId or "", positionMilli = unit.positionMilli, maxHp = unit.maxHp,
 				roleLabel = unit.roleLabel or "", skillId = unit.skill ~= nil and unit.skill.id or "", skillSource = unit.skillSource or "" })
 		end
-		
+
 		local maxTicks = encounter.kind == "BOSS" and self.BossMaxTicks or self.NormalMaxTicks
 		local winner = "TIMEOUT"
 		local endTick = maxTicks
@@ -75,15 +88,15 @@ script HeadlessCombatLogic extends Logic
 			if self:CountAlive(units, "PARTY") == 0 then winner = "MONSTER" end
 			if self:CountAlive(units, "MONSTER") == 0 then winner = "PARTY" end
 			if winner ~= "TIMEOUT" then endTick = tick break end
-		
+
 			for _, unit in ipairs(units) do
 				if unit.alive then self:StepUnit(unit, units, projectiles, cues, tick, rng, coverage) end
 			end
 			self:MarkDeaths(units, cues, tick)
-			if tick % 4 == 0 then self:PushMovementCue(units, cues, tick) end
+			if tick % _CombatRuntimeCatalogLogic:GetInteger("MOVEMENT_CUE_INTERVAL_TICKS") == 0 then self:PushMovementCue(units, cues, tick) end
 		end
-		
-		if winner == "TIMEOUT" then winner = self:CountAlive(units, "PARTY") > 0 and "MONSTER" or "MONSTER" end
+
+		if winner == "TIMEOUT" then winner = _CombatRuntimeCatalogLogic:GetString("TIMEOUT_WINNER") end
 		self:PushCue(cues, { type = "END", tick = endTick, winner = winner })
 		local partyStates = {}
 		local partyDamageDealt = 0
@@ -92,7 +105,7 @@ script HeadlessCombatLogic extends Logic
 		local partyHealing = 0
 		for _, unit in ipairs(units) do
 			if unit.team == "PARTY" then
-				local hpBp = math.floor(math.max(0, unit.hp) * 10000 / math.max(1, unit.maxHp))
+				local hpBp = math.floor(math.max(0, unit.hp) * basisPoints / math.max(1, unit.maxHp))
 				table.insert(partyStates, { characterId = unit.characterId, hp = unit.hp, maxHp = unit.maxHp, hpBp = hpBp,
 					damageDealt = unit.damageDealt or 0, damageTaken = unit.damageTaken or 0,
 					prevented = unit.prevented or 0, healing = unit.healingDone or 0 })
@@ -107,6 +120,8 @@ script HeadlessCombatLogic extends Logic
 			simRuleVersion = self.SimRuleVersion,
 			seed = seed,
 			stepMs = self.StepMs,
+			stepSeconds = self.StepMs / _CombatRuntimeCatalogLogic:GetInteger("MILLISECONDS_PER_SECOND"),
+			cueLimit = self.MaxCues,
 			maxTicks = maxTicks,
 			winner = winner,
 			endTick = endTick,
@@ -124,848 +139,172 @@ script HeadlessCombatLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table FindPartySkillById(string skillId)
-		if skillId == "" or not _MasterDataRepositoryLogic:EnsureLoaded() then return nil end
-		local complete = _CombatSkillCatalogLogic:GetHeadlessSkill(skillId)
-		if complete ~= nil then return complete end
-		for _, skill in pairs(_MasterDataRepositoryLogic.CombatSkills.PARTY or {}) do
-			if skill ~= nil and skill.id == skillId then return skill end
-		end
-		return nil
+		return _HeadlessCombatLoadoutCatalogLogic:FindPartySkillById(skillId)
 	end
 
 	@ExecSpace("ServerOnly")
 	method table CloneSkillWithId(table skill, string skillId)
-		if skill == nil then return nil end
-		return { id = skillId, targetRule = skill.targetRule, windupTicks = skill.windupTicks,
-			recoveryTicks = skill.recoveryTicks, cooldownTicks = skill.cooldownTicks,
-			tags = skill.tags or {}, effect = skill.effect }
+		return _HeadlessCombatLoadoutCatalogLogic:CloneSkillWithId(skill, skillId)
 	end
 
 	@ExecSpace("ServerOnly")
 	method table ResolveSkillCandidate(any candidate, table fallback, string source)
-		if candidate == nil then return nil end
-		if type(candidate) == "table" then
-			if candidate.effect ~= nil and candidate.targetRule ~= nil then
-				return { skill = { id = candidate.id or candidate.skillId or source,
-					targetRule = candidate.targetRule, windupTicks = candidate.windupTicks or (fallback ~= nil and fallback.windupTicks or 1),
-					recoveryTicks = candidate.recoveryTicks or (fallback ~= nil and fallback.recoveryTicks or 1),
-					cooldownTicks = candidate.cooldownTicks or (fallback ~= nil and fallback.cooldownTicks or 1),
-					tags = candidate.tags or {}, effect = candidate.effect }, source = source }
-			end
-			candidate = candidate.id or candidate.skillId or ""
-		end
-		if type(candidate) ~= "string" or candidate == "" then return nil end
-		local exact = self:FindPartySkillById(candidate)
-		if exact ~= nil then return { skill = exact, source = source } end
-		return nil
+		return _HeadlessCombatLoadoutCatalogLogic:ResolveSkillCandidate(candidate, fallback, source)
 	end
 
 	@ExecSpace("ServerOnly")
 	method table ResolvePartySkill(table snapshot, integer fallbackIndex, integer ownerIndex)
-		local fallback = _MasterDataRepositoryLogic:GetCombatSkill("PARTY", ownerIndex)
-		if fallback == nil then fallback = _MasterDataRepositoryLogic:GetCombatSkill("PARTY", math.max(1, math.min(3, fallbackIndex))) end
-		if fallback == nil then fallback = _MasterDataRepositoryLogic:GetCombatSkill("PARTY", 1) end
-		local equipment = snapshot.equipmentBonuses or {}
-		local slots = snapshot.skillSlots or snapshot.equippedSkills
-		local generalIds = snapshot.generalSkillIds
-		local hasSkillMetadata = snapshot.combatSkill ~= nil or snapshot.equippedCombatSkill ~= nil or snapshot.activeSkill ~= nil
-			or equipment.combatSkill ~= nil or (equipment.combatSkillId ~= nil and equipment.combatSkillId ~= "")
-			or slots ~= nil or snapshot.generalSkill ~= nil or (snapshot.generalSkillId ~= nil and snapshot.generalSkillId ~= "")
-			or (generalIds ~= nil and #generalIds > 0) or snapshot.uniqueSkill ~= nil or (snapshot.uniqueSkillId ~= nil and snapshot.uniqueSkillId ~= "")
-		if not hasSkillMetadata then return { skill = fallback, source = "MASTER_ROLE_FALLBACK" } end
-		local direct = self:ResolveSkillCandidate(snapshot.combatSkill, fallback, "SNAPSHOT_COMBAT")
-		if direct ~= nil then return direct end
-		direct = self:ResolveSkillCandidate(snapshot.equippedCombatSkill or snapshot.activeSkill, fallback, "SNAPSHOT_EQUIPPED")
-		if direct ~= nil then return direct end
-		direct = self:ResolveSkillCandidate(equipment.combatSkill or equipment.combatSkillId, fallback, "EQUIPMENT")
-		if direct ~= nil then return direct end
-		slots = slots or {}
-		for slotIndex = 1, 5 do
-			direct = self:ResolveSkillCandidate(slots["slot" .. tostring(slotIndex)] or slots[slotIndex], fallback, "SKILL_SLOT_" .. tostring(slotIndex))
-			if direct ~= nil then return direct end
-		end
-		direct = self:ResolveSkillCandidate(snapshot.generalSkill or snapshot.generalSkillId, fallback, "GENERAL_SKILL")
-		if direct ~= nil then return direct end
-		if generalIds ~= nil then
-			for generalIndex, skillId in ipairs(generalIds) do
-				direct = self:ResolveSkillCandidate(skillId, fallback, "GENERAL_SKILL_" .. tostring(generalIndex))
-				if direct ~= nil then return direct end
-			end
-		end
-		direct = self:ResolveSkillCandidate(snapshot.uniqueSkill or snapshot.uniqueSkillId, fallback, "UNIQUE_SKILL")
-		if direct ~= nil then return direct end
-		return { skill = fallback, source = "MASTER_ROLE_FALLBACK" }
+		return _HeadlessCombatLoadoutCatalogLogic:ResolvePartySkill(snapshot, fallbackIndex, ownerIndex)
 	end
 
 	@ExecSpace("ServerOnly")
 	method table ResolvePartySkillLoadout(table snapshot, integer fallbackIndex, integer ownerIndex)
-		local primary = self:ResolvePartySkill(snapshot, fallbackIndex, ownerIndex)
-		local fallback = primary ~= nil and primary.skill or _MasterDataRepositoryLogic:GetCombatSkill("PARTY", ownerIndex)
-		local skills = {}
-		local sources = {}
-		local seen = {}
-		local candidates = {}
-		local equipment = snapshot.equipmentBonuses or {}
-		table.insert(candidates, { value = snapshot.combatSkill, source = "SNAPSHOT_COMBAT" })
-		table.insert(candidates, { value = snapshot.equippedCombatSkill or snapshot.activeSkill, source = "SNAPSHOT_EQUIPPED" })
-		table.insert(candidates, { value = equipment.combatSkill or equipment.combatSkillId, source = "EQUIPMENT" })
-		local slots = snapshot.skillSlots or snapshot.equippedSkills or {}
-		for slotIndex = 1, 5 do table.insert(candidates, { value = slots["slot" .. tostring(slotIndex)] or slots[slotIndex], source = "SKILL_SLOT_" .. tostring(slotIndex) }) end
-		for index, skillId in ipairs(snapshot.generalSkillIds or {}) do table.insert(candidates, { value = skillId, source = "GENERAL_SKILL_" .. tostring(index) }) end
-		table.insert(candidates, { value = snapshot.uniqueSkill or snapshot.uniqueSkillId, source = "UNIQUE_SKILL" })
-		for _, candidate in ipairs(candidates) do
-			local resolved = self:ResolveSkillCandidate(candidate.value, fallback, candidate.source)
-			if resolved ~= nil and resolved.skill ~= nil and seen[resolved.skill.id] ~= true then
-				seen[resolved.skill.id] = true
-				table.insert(skills, resolved.skill)
-				table.insert(sources, resolved.source)
-				if #skills >= 5 then break end
-			end
-		end
-		if #skills == 0 and primary ~= nil then table.insert(skills, primary.skill) table.insert(sources, primary.source) end
-		return { skills = skills, sources = sources }
+		return _HeadlessCombatLoadoutCatalogLogic:ResolvePartySkillLoadout(snapshot, fallbackIndex, ownerIndex)
 	end
 
 	@ExecSpace("ServerOnly")
 	method table BuildBasicSkill(boolean magical, integer attackIntervalMs)
-		-- Normalizes per-hit damage and cadence from the weapon's authored base attack interval.
-		local intervalMs = math.max(100, math.min(3000, attackIntervalMs > 0 and attackIntervalMs or 1000))
-		return { id = magical and "BASIC_MAGIC" or "BASIC_ATTACK", targetRule = "NEAREST", windupTicks = 1,
-			recoveryTicks = 1, cooldownTicks = math.max(1, math.ceil(intervalMs / self.StepMs)),
-				effect = { kind = "DAMAGE", damageType = magical and "MAGICAL" or "PHYSICAL",
-				coefficientBp = intervalMs * 10 } }
+		return _HeadlessCombatLoadoutCatalogLogic:BuildBasicSkill(magical, attackIntervalMs)
 	end
 
 	@ExecSpace("ServerOnly")
 	method table BuildMonsterBasicSkill(table spec)
-		-- Applies the canonical monster basic-attack multiplier and element split to cadence normalization.
-		local skill = self:BuildBasicSkill((spec.attackType or "") == "MAGICAL", spec.attackIntervalMs or 1000)
-		local basic = spec.basicAttack or {}
-		skill.targetRule = _MasterDataRepositoryLogic:MapMonsterSelector(basic.selector or "NEAREST_ENEMY")
-		skill.effect.coefficientBp = math.max(1, math.floor(skill.effect.coefficientBp * (basic.multiplier or 1)))
-		skill.effect.element = string.upper(basic.element or "")
-		skill.effect.elementShareBp = math.floor((basic.element_ratio or 0) * 10000)
-		return skill
+		return _HeadlessCombatLoadoutCatalogLogic:BuildMonsterBasicSkill(spec)
 	end
 
 	@ExecSpace("ServerOnly")
 	method table ResolvePartyProfile(table snapshot, integer fallbackIndex)
-		local equipment = snapshot.equipmentBonuses or {}
-		local profile = snapshot.combatProfile or {}
-		local weapon = snapshot.weapon or snapshot.equippedWeapon or {}
-		local hasProfileMetadata = snapshot.roleLabel ~= nil or snapshot.role ~= nil or snapshot.roleTag ~= nil
-			or snapshot.templateId ~= nil or snapshot.rangeMilli ~= nil or snapshot.attackRangeMilli ~= nil or snapshot.attackRange ~= nil
-			or snapshot.combatProfile ~= nil or snapshot.weapon ~= nil or snapshot.equippedWeapon ~= nil
-			or equipment.roleLabel ~= nil or equipment.rangeMilli ~= nil or equipment.weaponType ~= nil or equipment.attackType ~= nil
-		if not hasProfileMetadata then
-			local ranged = fallbackIndex > 1
-			local rangeMilli = ranged and _MasterDataRepositoryLogic:GetCombatInteger("RANGED_RANGE_MILLI") or _MasterDataRepositoryLogic:GetCombatInteger("MELEE_RANGE_MILLI")
-			return { ownerIndex = math.max(1, math.min(3, fallbackIndex)), roleLabel = "", ranged = ranged,
-				rangeMilli = rangeMilli,
-				preferredRangeMilli = ranged and _MasterDataRepositoryLogic:GetCombatInteger("RANGED_PREFERRED_RANGE_MILLI") or _MasterDataRepositoryLogic:GetCombatInteger("MELEE_PREFERRED_RANGE_MILLI"),
-				speedPerTick = ranged and _MasterDataRepositoryLogic:GetCombatInteger("RANGED_SPEED_PER_TICK") or _MasterDataRepositoryLogic:GetCombatInteger("MELEE_SPEED_PER_TICK"),
-				attackElement = "", elementShareBp = 0, defenseElement = "" }
-		end
-		local roleLabel = snapshot.roleLabel or snapshot.role or snapshot.roleTag or profile.roleLabel or equipment.roleLabel or ""
-		local weaponType = snapshot.weaponType or profile.weaponType or equipment.weaponType or weapon.weaponType or weapon.type or ""
-		local attackType = snapshot.attackType or profile.attackType or equipment.attackType or weapon.attackType or ""
-		local templateId = string.lower(snapshot.templateId or "")
-		local roleLower = string.lower(roleLabel)
-		local weaponLower = string.lower(weaponType)
-		local attackLower = string.lower(attackType)
-		local ownerIndex = fallbackIndex
-		if string.find(roleLower, "전위") ~= nil or string.find(roleLower, "guardian") ~= nil or string.find(templateId, "guardian") ~= nil then ownerIndex = 1
-		elseif string.find(roleLower, "정찰") ~= nil or string.find(roleLower, "원거리") ~= nil or string.find(roleLower, "scout") ~= nil or string.find(templateId, "scout") ~= nil then ownerIndex = 2
-		elseif string.find(roleLower, "힐러") ~= nil or string.find(roleLower, "마법") ~= nil or string.find(roleLower, "mage") ~= nil or string.find(templateId, "mage") ~= nil or attackLower == "magic" or attackLower == "magical" then ownerIndex = 3 end
-		ownerIndex = math.max(1, math.min(3, snapshot.combatOwnerIndex or profile.ownerIndex or ownerIndex))
-		local defaultRanged = ownerIndex > 1
-		local rangeMilli = snapshot.rangeMilli or snapshot.attackRangeMilli or profile.rangeMilli or equipment.rangeMilli or weapon.rangeMilli or 0
-		if rangeMilli <= 0 and snapshot.attackRange ~= nil then rangeMilli = math.floor(snapshot.attackRange * 1000) end
-		local ranged = defaultRanged
-		if snapshot.isRanged ~= nil then ranged = snapshot.isRanged == true
-		elseif rangeMilli > 0 then ranged = rangeMilli > _MasterDataRepositoryLogic:GetCombatInteger("RANGED_THRESHOLD_MILLI")
-		elseif string.find(weaponLower, "bow") ~= nil or string.find(weaponLower, "wand") ~= nil or string.find(weaponLower, "staff") ~= nil or string.find(weaponLower, "rod") ~= nil then ranged = true end
-		if rangeMilli <= 0 then rangeMilli = ranged and _MasterDataRepositoryLogic:GetCombatInteger("RANGED_RANGE_MILLI") or _MasterDataRepositoryLogic:GetCombatInteger("MELEE_RANGE_MILLI") end
-		local preferredRangeMilli = snapshot.preferredRangeMilli or profile.preferredRangeMilli or equipment.preferredRangeMilli or 0
-		if preferredRangeMilli <= 0 then
-			preferredRangeMilli = ranged and math.floor(rangeMilli * 78 / 100) or rangeMilli
-		end
-		local speedPerTick = snapshot.speedPerTick or profile.speedPerTick or equipment.speedPerTick or 0
-		if speedPerTick <= 0 then speedPerTick = ranged and _MasterDataRepositoryLogic:GetCombatInteger("RANGED_SPEED_PER_TICK") or _MasterDataRepositoryLogic:GetCombatInteger("MELEE_SPEED_PER_TICK") end
-		return { ownerIndex = ownerIndex, roleLabel = roleLabel, ranged = ranged,
-			rangeMilli = rangeMilli, preferredRangeMilli = preferredRangeMilli, speedPerTick = speedPerTick,
-			attackElement = snapshot.attackElement or profile.attackElement or equipment.attackElement or weapon.attackElement or "",
-			elementShareBp = snapshot.elementShareBp or profile.elementShareBp or equipment.elementShareBp or weapon.elementShareBp or 0,
-			defenseElement = snapshot.defenseElement or profile.defenseElement or "" }
+		return _HeadlessCombatUnitTargetLogic:ResolvePartyProfile(snapshot, fallbackIndex)
 	end
 
 	@ExecSpace("ServerOnly")
 	method table BuildUnits(table snapshots, table encounter)
-		local units = {}
-		local adjustedSnapshots = _PersonalityPolicyLogic:BuildPartyAdjustedSnapshots(snapshots or {})
-		local starts = { _MasterDataRepositoryLogic:GetCombatInteger("PARTY_START_1"), _MasterDataRepositoryLogic:GetCombatInteger("PARTY_START_2"), _MasterDataRepositoryLogic:GetCombatInteger("PARTY_START_3") }
-		for index, snapshot in ipairs(adjustedSnapshots) do
-			local stats = snapshot.stats or {}
-			local equipment = snapshot.equipmentBonuses or {}
-			local profile = self:ResolvePartyProfile(snapshot, index)
-			local skillChoice = self:ResolvePartySkill(snapshot, index, profile.ownerIndex)
-			local skillLoadout = self:ResolvePartySkillLoadout(snapshot, index, profile.ownerIndex)
-			local maxHp = snapshot.maxHp or (_CombatFormulaLogic:ComputeMaxHp(snapshot) + (equipment.maxHp or 0))
-			local startingHp = snapshot.currentHp or math.floor(maxHp * math.max(0, math.min(10000, snapshot.currentHpBp or 10000)) / 10000)
-			local directElementResists = snapshot.elementResistBp or {}
-			local equipmentElementResists = equipment.elementResistBp or {}
-			table.insert(units, {
-				id = "C0" .. tostring(index), characterId = snapshot.characterId, team = "PARTY", stableIndex = index,
-				hp = math.max(0, math.min(maxHp, startingHp)), maxHp = maxHp,
-				attack = snapshot.attack or (_CombatFormulaLogic:ComputeAttack(snapshot) + (equipment.attack or 0)),
-				magic = snapshot.magic or (_CombatFormulaLogic:ComputeMagic(snapshot) + (equipment.magic or 0)),
-				intStat = stats.int or 5, stats = stats, modifiers = snapshot.modifiers or {},
-				dungeonTheme = encounter.themeId or "",
-				defense = snapshot.defense or (_MasterDataRepositoryLogic:GetCombatInteger("MONSTER_DEFAULT_DEFENSE") + (stats.vit or 5) + (equipment.defense or 0)),
-				resist = snapshot.resist or (_MasterDataRepositoryLogic:GetCombatInteger("MONSTER_DEFAULT_RESIST") + (stats.sense or 5) + (equipment.resist or 0)),
-				dodgeBp = snapshot.dodgeBp or (math.min(1500, (stats.agi or 5) * 40) + (equipment.dodgeBp or 0)),
-				criticalBp = snapshot.criticalBp or (equipment.criticalBp or 0),
-				criticalDamageBp = snapshot.criticalDamageBp or (_MasterDataRepositoryLogic:GetCombatInteger("DEFAULT_CRITICAL_DAMAGE_BP") + (equipment.criticalDamageBp or 0)),
-				physicalReductionBp = (snapshot.physicalReductionBp or 0) + (equipment.physicalReductionBp or 0),
-				magicReductionBp = (snapshot.magicReductionBp or 0) + (equipment.magicReductionBp or 0),
-				elementResistBp = {
-					FIRE = (directElementResists.FIRE or snapshot.fireResistBp or 0) + (equipmentElementResists.FIRE or equipment.fireResistBp or 0),
-					ICE = (directElementResists.ICE or snapshot.iceResistBp or 0) + (equipmentElementResists.ICE or equipment.iceResistBp or 0),
-					ELECTRIC = (directElementResists.ELECTRIC or snapshot.electricResistBp or 0) + (equipmentElementResists.ELECTRIC or equipment.electricResistBp or 0),
-					POISON = (directElementResists.POISON or snapshot.poisonResistBp or 0) + (equipmentElementResists.POISON or equipment.poisonResistBp or 0)
-				},
-				statusReductionBp = snapshot.statusReductionBp or ((stats.sense or 5) * _MasterDataRepositoryLogic:GetCombatInteger("SENSE_STATUS_MULTIPLIER") + (equipment.statusReductionBp or 0)),
-				vulnerableBp = _MasterDataRepositoryLogic:GetCombatInteger("BASIS_POINTS"), element = profile.defenseElement ~= "" and profile.defenseElement or (index == 3 and "LIGHT" or ""),
-				attackElement = profile.attackElement, elementShareBp = profile.elementShareBp,
-				positionMilli = snapshot.positionMilli or starts[index] or (-(index - 1) * 500),
-				speedPerTick = profile.speedPerTick, rangeMilli = profile.rangeMilli, preferredRangeMilli = profile.preferredRangeMilli,
-				roleLabel = profile.roleLabel, state = "IDLE", stateUntil = 0, nextActionTick = 1,
-				alive = startingHp > 0, threat = 0, damageDealt = 0, damageTaken = 0, prevented = 0, healingDone = 0,
-				statuses = {}, shieldStacks = {}, skill = skillChoice.skill, skillSource = skillChoice.source,
-				skills = skillLoadout.skills, skillSources = skillLoadout.sources, cooldownUntil = {},
-				attackIntervalMs = equipment.attackIntervalMs or 1000,
-				basicSkill = self:BuildBasicSkill((equipment.attackType or "") == "MAGICAL", equipment.attackIntervalMs or 1000)
-			})
-		end
-		for index, spec in ipairs(encounter.monsters) do
-			local maxHp = spec.maxHp
-			local monsterSkills = spec.skills or { spec.skill }
-			local monsterSkillSources = {}
-			for skillIndex = 1, #monsterSkills do table.insert(monsterSkillSources, "MONSTER") end
-			table.insert(units, {
-				id = spec.id, monsterId = spec.monsterId or spec.id, team = "MONSTER", stableIndex = 100 + index,
-				hp = maxHp, maxHp = maxHp, attack = spec.attack, magic = spec.magic or spec.attack,
-				defense = spec.defense or _MasterDataRepositoryLogic:GetCombatInteger("MONSTER_DEFAULT_DEFENSE"), resist = spec.resist or _MasterDataRepositoryLogic:GetCombatInteger("MONSTER_DEFAULT_RESIST"), dodgeBp = spec.dodgeBp or 0,
-				physicalReductionBp = spec.physicalReductionBp or 0, magicReductionBp = spec.magicReductionBp or 0,
-				elementResistBp = spec.elementResistBp or {},
-				criticalBp = spec.criticalBp or 0, criticalDamageBp = _MasterDataRepositoryLogic:GetCombatInteger("DEFAULT_CRITICAL_DAMAGE_BP"), statusReductionBp = spec.statusReductionBp or 0,
-				vulnerableBp = _MasterDataRepositoryLogic:GetCombatInteger("BASIS_POINTS"), element = spec.element or "",
-				attackElement = spec.attackElement or "", elementShareBp = spec.elementShareBp or 0, positionMilli = spec.positionMilli,
-				dungeonTheme = encounter.themeId or "",
-				speedPerTick = spec.speedPerTick or _MasterDataRepositoryLogic:GetCombatInteger("MONSTER_DEFAULT_SPEED"), rangeMilli = spec.rangeMilli or _MasterDataRepositoryLogic:GetCombatInteger("MONSTER_DEFAULT_RANGE_MILLI"), preferredRangeMilli = spec.rangeMilli or _MasterDataRepositoryLogic:GetCombatInteger("MONSTER_DEFAULT_RANGE_MILLI"),
-				state = "IDLE", stateUntil = 0, nextActionTick = 1, alive = true, threat = 0,
-				damageDealt = 0, damageTaken = 0, prevented = 0, healingDone = 0, statuses = {}, shieldStacks = {},
-				skill = spec.skill, skills = monsterSkills, skillSources = monsterSkillSources, cooldownUntil = {},
-				attackIntervalMs = spec.attackIntervalMs or 1000,
-				basicSkill = self:BuildMonsterBasicSkill(spec), boss = spec.boss == true
-			})
-		end
-		table.sort(units, function(a, b) return a.stableIndex < b.stableIndex end)
-		return units
+		return _HeadlessCombatUnitTargetLogic:BuildUnits(snapshots, encounter)
 	end
 
 	@ExecSpace("ServerOnly")
 	method table ResolveDamageEffect(table source, table effect)
-		if effect == nil or effect.kind ~= "DAMAGE" then return effect end
-		local result = {}
-		for key, value in pairs(effect) do result[key] = value end
-		if (result.element == nil or result.element == "") and source.attackElement ~= nil and source.attackElement ~= "" then
-			result.element = source.attackElement
-			result.elementShareBp = source.elementShareBp or 0
-		end
-		local modifiers = source.modifiers or {}
-		local damageBonusBp = result.damageType == "MAGICAL" and (modifiers.magicDamageBp or 0) or (modifiers.physicalDamageBp or 0)
-		damageBonusBp += modifiers.damageDoneBp or 0
-		damageBonusBp += self:GetTemporaryStatusValueBp(source, "TEMP_DAMAGE_DONE", result.damageType or "PHYSICAL")
-		if _PersonalityPolicyLogic:SkillHasTag(source.resolvingSkill, "ambush") then
-			damageBonusBp += modifiers.ambushDamageBp or 0
-		end
-		if _PersonalityPolicyLogic:SkillHasTag(source.resolvingSkill, "lucky") then
-			damageBonusBp += modifiers.luckySkillEffectBp or 0
-		end
-		if source.firstStrikeConsumed ~= true and (modifiers.firstStrikeDamageBp or 0) ~= 0 then
-			damageBonusBp += modifiers.firstStrikeDamageBp
-			source.firstStrikeConsumed = true
-		end
-		result.coefficientBp = math.max(0, math.floor((result.coefficientBp or 10000) * (10000 + damageBonusBp) / 10000))
-		if result.precisionStatRateBpPerPoint ~= nil then
-			local stats = source.stats or {}
-			local statBonusBp = ((stats.sense or 0) + (stats.agi or 0)) * result.precisionStatRateBpPerPoint
-			statBonusBp = math.min(result.precisionStatCapBp or 2000, statBonusBp)
-			result.hitBonusBp = (result.hitBonusBp or 0) + statBonusBp + (modifiers.precisionHitBp or 0)
-		end
-		if source.dungeonTheme ~= nil and source.dungeonTheme ~= "" and result.element ~= nil and result.element ~= "" then
-			local themeEffectBp = _DungeonExplorationRulesLogic:GetThemeElementEffectBp(source.dungeonTheme, result.element)
-			result.coefficientBp = math.max(0, math.floor(result.coefficientBp * themeEffectBp / 10000))
-		end
-		return result
+		return _HeadlessCombatEffectLogic:ResolveDamageEffect(source, effect)
 	end
 
 	@ExecSpace("ServerOnly")
 	method integer GetTemporaryStatusValueBp(table unit, string statusKind, string damageType)
-		-- Temporary active-skill modifiers stay in the authoritative status map. Reading them
-		-- at formula time avoids mutating permanent equipment/personality modifiers and makes
-		-- expiry/reconnect behavior deterministic.
-		local total = 0
-		for _, status in pairs(unit.statuses or {}) do
-			if status.id == statusKind then
-				if statusKind == "TEMP_DAMAGE_REDUCTION" then
-					if damageType == "MAGICAL" then total += status.magicBp or status.valueBp or 0
-					elseif damageType == "TRUE" then total += 0
-					else total += status.physicalBp or status.valueBp or 0 end
-				else total += status.valueBp or status.magnitudeBp or 0 end
-			end
-		end
-		return math.max(-9000, math.min(8000, total))
+		return _HeadlessCombatEffectLogic:GetTemporaryStatusValueBp(unit, statusKind, damageType)
 	end
 
 	@ExecSpace("ServerOnly")
 	method boolean IsFrontmostForTeam(table target, table units)
-		if target == nil then return false end
-		local best = nil
-		local bestDistance = 2147483647
-		for _, ally in ipairs(units or {}) do
-			if ally.alive and ally.team == target.team then
-				local nearestEnemy = 2147483647
-				for _, enemy in ipairs(units or {}) do
-					if enemy.alive and enemy.team ~= target.team then
-						nearestEnemy = math.min(nearestEnemy, math.abs((ally.positionMilli or 0) - (enemy.positionMilli or 0)))
-					end
-				end
-				if best == nil or nearestEnemy < bestDistance
-					or (nearestEnemy == bestDistance and ally.stableIndex < best.stableIndex) then
-					best = ally
-					bestDistance = nearestEnemy
-				end
-			end
-		end
-		return best ~= nil and best.id == target.id
+		return _HeadlessCombatUnitTargetLogic:IsFrontmostForTeam(target, units)
 	end
 
 	@ExecSpace("ServerOnly")
 	method void AddTemporaryStatus(table source, table target, table effect, table cues, integer tick)
-		-- Keeps only the strongest copy of one effect id while different effect ids remain additive.
-		local key = effect.kind
-		local duration = _CombatFormulaLogic:ReduceStatusDuration(math.max(1, effect.durationTicks or 1), target)
-		local existing = target.statuses[key]
-		local incomingStrength = math.max(effect.valueBp or 0, effect.physicalBp or 0, effect.magicBp or 0)
-		local existingStrength = existing ~= nil and math.max(existing.valueBp or 0,
-			existing.physicalBp or 0, existing.magicBp or 0) or -1
-		if existing ~= nil and existingStrength > incomingStrength then
-			existing.expireTick = math.max(existing.expireTick or tick, tick + duration)
-			return
-		end
-		target.statuses[key] = {
-			id = effect.kind, expireTick = tick + duration, tickInterval = 0, nextTick = tick + duration,
-			amount = 0, magnitudeBp = effect.valueBp or 0, valueBp = effect.valueBp or 0,
-			physicalBp = effect.physicalBp or effect.valueBp or 0,
-			magicBp = effect.magicBp or effect.valueBp or 0, sourceId = source.id }
-		self:PushCue(cues, { type = "STATUS_ADD", tick = tick, sourceId = source.id, targetId = target.id,
-			statusId = effect.kind, expireTick = tick + duration })
+		_HeadlessCombatEffectLogic:AddTemporaryStatus(source, target, effect, cues, tick)
 	end
 
 	@ExecSpace("ServerOnly")
 	method integer GetShieldCapacityRemaining(table target)
-		-- Enforces the documented aggregate shield cap across every active shield source.
-		local current = 0
-		for _, shield in ipairs(target.shieldStacks or {}) do current += math.max(0, shield.amount or 0) end
-		return math.max(0, math.floor((target.maxHp or 0) * 40 / 100) - current)
+		return _HeadlessCombatEffectLogic:GetShieldCapacityRemaining(target)
 	end
 
 	@ExecSpace("ServerOnly")
 	method void StepUnit(table unit, table units, table projectiles, table cues, integer tick, table rng, table coverage)
-		if self:HasStatus(unit, "STUN") then
-			if unit.state ~= "STUNNED" then self:SetState(unit, "STUNNED", tick, tick, cues) end
-			return
-		end
-		if unit.state == "STUNNED" then self:SetState(unit, "IDLE", tick, tick, cues) end
-		if unit.state == "WINDUP" then
-			if tick >= unit.stateUntil then
-				self:SetState(unit, "RESOLVING", tick, tick, cues)
-				local target = self:GetUnitById(units, unit.pendingTargetId)
-				local pendingSkill = unit.pendingSkill or unit.skill
-				unit.resolvingSkill = pendingSkill
-				if target ~= nil and target.alive then
-					local targetRule = pendingSkill.targetRule or "NEAREST"
-					local targetParams = pendingSkill.targetParams or {}
-					if targetParams.area_selector == "ALL_IN_RADIUS" then
-						local radiusMilli = math.floor((targetParams.radius or 0) * 1000)
-						local desiredTeam = targetParams.faction == "ALLY" and unit.team or (unit.team == "PARTY" and "MONSTER" or "PARTY")
-						for _, candidate in ipairs(units) do
-							if candidate.alive and candidate.team == desiredTeam and math.abs(candidate.positionMilli - target.positionMilli) <= radiusMilli then
-								self:ApplyEffect(unit, candidate, pendingSkill.effect, units, projectiles, cues, tick, rng, coverage, 1)
-							end
-						end
-					elseif targetRule == "ALL_ENEMIES" or targetRule == "ALL_ALLIES" then
-						local desiredTeam = targetRule == "ALL_ALLIES" and unit.team or (unit.team == "PARTY" and "MONSTER" or "PARTY")
-						for _, candidate in ipairs(units) do
-							if candidate.alive and candidate.team == desiredTeam then
-								self:ApplyEffect(unit, candidate, pendingSkill.effect, units, projectiles, cues, tick, rng, coverage, 1)
-							end
-						end
-					else
-						self:ApplyEffect(unit, target, pendingSkill.effect, units, projectiles, cues, tick, rng, coverage, 1)
-					end
-				end
-				self:SetState(unit, "RECOVERY", tick, tick + pendingSkill.recoveryTicks, cues)
-				local cooldownTicks = pendingSkill.id == unit.basicSkill.id and pendingSkill.cooldownTicks or math.max(1, pendingSkill.recoveryTicks + 1)
-				local slow = unit.statuses["SLOW"]
-				if slow ~= nil and pendingSkill.id == unit.basicSkill.id then cooldownTicks = math.ceil(cooldownTicks * (10000 + slow.magnitudeBp) / 10000) end
-				local activeCooldownBp = (unit.modifiers or {}).activeCooldownBp or 0
-				local skillCooldown = pendingSkill.id == unit.basicSkill.id and pendingSkill.cooldownTicks
-					or math.max(1, math.ceil(pendingSkill.cooldownTicks * math.max(1000, 10000 + activeCooldownBp) / 10000))
-				unit.cooldownUntil[pendingSkill.id] = tick + skillCooldown
-				unit.nextActionTick = tick + cooldownTicks
-				unit.pendingSkill = nil
-			end
-			return
-		end
-		if unit.state == "RECOVERY" then
-			if tick >= unit.stateUntil then self:SetState(unit, "IDLE", tick, tick, cues) end
-			return
-		end
-		if tick < unit.nextActionTick then return end
-		local actionSkill = self:SelectActionSkill(unit, units, tick)
-		local target = self:SelectTarget(units, unit, actionSkill.targetRule, rng)
-		if target == nil then return end
-		local distance = math.abs(target.positionMilli - unit.positionMilli)
-		if distance > unit.rangeMilli then
-			self:SetState(unit, "MOVING", tick, tick, cues)
-			local direction = target.positionMilli >= unit.positionMilli and 1 or -1
-			local speed = self:GetMoveSpeed(unit)
-			unit.positionMilli += direction * math.min(speed, distance - unit.rangeMilli)
-			return
-		end
-		if unit.team == "PARTY" and unit.rangeMilli > _MasterDataRepositoryLogic:GetCombatInteger("RANGED_THRESHOLD_MILLI") and distance < unit.preferredRangeMilli then
-			self:SetState(unit, "MOVING", tick, tick, cues)
-			local direction = target.positionMilli >= unit.positionMilli and -1 or 1
-			unit.positionMilli += direction * math.min(self:GetMoveSpeed(unit), unit.preferredRangeMilli - distance)
-			return
-		end
-		unit.pendingTargetId = target.id
-		unit.pendingSkill = actionSkill
-		self:SetState(unit, "WINDUP", tick, tick + actionSkill.windupTicks, cues)
-		self:PushCue(cues, { type = "WINDUP", tick = tick, sourceId = unit.id, targetId = target.id, skillId = actionSkill.id })
+		_HeadlessCombatActionLogic:StepUnit(unit, units, projectiles, cues, tick, rng, coverage)
 	end
 
 	@ExecSpace("ServerOnly")
 	method table SelectActionSkill(table unit, table units, integer tick)
-		if self:HasStatus(unit, "MANA_SEAL") then return unit.basicSkill end
-		for _, skill in ipairs(unit.skills or {}) do
-			if (unit.cooldownUntil[skill.id] or 0) <= tick and self:IsSkillConditionMet(unit, units, skill, tick) then return skill end
-		end
-		return unit.basicSkill
+		return _HeadlessCombatActionLogic:SelectActionSkill(unit, units, tick)
 	end
 
 	@ExecSpace("ServerOnly")
 	method boolean IsSkillConditionMet(table unit, table units, table skill, integer tick)
-		local trigger = skill.trigger
-		if trigger ~= nil and trigger.combat_elapsed_sec_gte ~= nil then
-			local requiredTick = math.ceil(trigger.combat_elapsed_sec_gte * 1000 / self.StepMs)
-			if tick < requiredTick then return false end
-		end
-		local condition = skill.targetCondition
-		if condition == nil then return true end
-		if condition.hp_rate_below ~= nil then
-			local thresholdBp = math.floor(condition.hp_rate_below * 10000)
-			if skill.targetRule == "SELF" then return unit.hp * 10000 < unit.maxHp * thresholdBp end
-			local desiredTeam = skill.targetRule == "ALLY_LOWEST_HP" or skill.targetRule == "ALL_ALLIES"
-				and unit.team or (unit.team == "PARTY" and "MONSTER" or "PARTY")
-			return self:HasAllyBelow(units, desiredTeam, thresholdBp)
-		end
-		if condition.average_hp_rate_below ~= nil then
-			local currentHp = 0
-			local maximumHp = 0
-			for _, candidate in ipairs(units) do
-				if candidate.alive and candidate.team == unit.team then currentHp += candidate.hp maximumHp += candidate.maxHp end
-			end
-			return maximumHp > 0 and currentHp * 10000 < maximumHp * math.floor(condition.average_hp_rate_below * 10000)
-		end
-		return true
+		return _HeadlessCombatActionLogic:IsSkillConditionMet(unit, units, skill, tick)
 	end
 
 	@ExecSpace("ServerOnly")
 	method void ApplyEffect(table source, table primaryTarget, table effect, table units, table projectiles, table cues, integer tick, table rng, table coverage, integer depth)
-		-- Applies one authoritative effect node with bounded recursion and formula normalization.
-		if effect == nil or depth > self.MaxEffectDepth then return end
-		coverage[effect.kind] = true
-		local target = primaryTarget
-		if effect.targetRule == "BACKLINE_ALLIES" then
-			if target == nil or target.team ~= source.team or self:IsFrontmostForTeam(target, units) then return end
-		elseif effect.targetRule == "SELF" then
-			-- ALL_ALLIES skills fan out their parent sequence. A nested SELF child must still
-			-- execute once, otherwise one cast creates a shield/status stack per ally.
-			source.selfEffectApplications = source.selfEffectApplications or {}
-			local selfKey = tostring(tick) .. ":" .. tostring(source.resolvingSkill ~= nil and source.resolvingSkill.id or "")
-				.. ":" .. tostring(effect.kind) .. ":" .. tostring(effect.durationTicks or 0)
-				.. ":" .. tostring(effect.amount or effect.valueBp or effect.maxHpRateBp or 0)
-			if source.selfEffectApplications[selfKey] == true then return end
-			source.selfEffectApplications[selfKey] = true
-			target = source
-		elseif effect.targetRule ~= nil then target = self:SelectTarget(units, source, effect.targetRule, rng) end
-		if target == nil then return end
-		if effect.condition == "TARGET_FRONTMOST" and not self:IsFrontmostForTeam(target, units) then return end
-		
-		if effect.kind == "DAMAGE" then
-			local damageEffect = self:ResolveDamageEffect(source, effect)
-			local bonusDamage = 0
-			local sourceStats = source.stats or {}
-			for statName, scale in pairs(damageEffect.bonusStats or {}) do bonusDamage += (sourceStats[statName] or 0) * scale end
-			if damageEffect.bonusStatsScale ~= nil then bonusDamage *= damageEffect.bonusStatsScale end
-			damageEffect.flatDamage = (damageEffect.flatDamage or 0) + math.floor(bonusDamage + 0.5)
-			if damageEffect.conditionalFinalRateBp ~= nil then
-				local conditionMet = damageEffect.conditionalCondition == "TARGET_HP_BELOW_35_PERCENT"
-					and target.hp * 10000 < target.maxHp * 3500
-				if conditionMet then damageEffect.coefficientBp = math.floor((damageEffect.coefficientBp or 10000)
-					* (10000 + damageEffect.conditionalFinalRateBp) / 10000) end
-			end
-			local weaken = source.statuses["WEAKEN"]
-			if weaken ~= nil then
-				local weakened = {}
-				for key, value in pairs(damageEffect) do weakened[key] = value end
-				weakened.coefficientBp = math.floor((weakened.coefficientBp or 10000) * math.max(0, 10000 - (weaken.magnitudeBp or 0)) / 10000)
-				damageEffect = weakened
-			end
-			local defender = target
-			local temporaryReductionBp = self:GetTemporaryStatusValueBp(target, "TEMP_DAMAGE_REDUCTION", damageEffect.damageType or "PHYSICAL")
-			if temporaryReductionBp ~= 0 then
-				defender = {}
-				for key, value in pairs(target) do defender[key] = value end
-				defender.physicalReductionBp = (target.physicalReductionBp or 0) + temporaryReductionBp
-				defender.magicReductionBp = (target.magicReductionBp or 0) + temporaryReductionBp
-			end
-			local result = _CombatFormulaLogic:ResolveDamage(source, defender, damageEffect, self:NextRandom(rng) % 10000, self:NextRandom(rng) % 10000)
-			if not result.hit then
-				self:PushCue(cues, { type = "MISS", tick = tick, sourceId = source.id, targetId = target.id })
-				return
-			end
-			local remaining = result.amount
-			for _, shield in ipairs(target.shieldStacks) do
-				if remaining > 0 and shield.amount > 0 then
-					local absorbed = math.min(remaining, shield.amount)
-					shield.amount -= absorbed
-					remaining -= absorbed
-					result.absorbed += absorbed
-				end
-			end
-			target.hp = math.max(0, target.hp - remaining)
-			target.threat += result.amount
-			source.damageDealt = (source.damageDealt or 0) + remaining
-			target.damageTaken = (target.damageTaken or 0) + remaining
-			target.prevented = (target.prevented or 0) + (result.absorbed or 0)
-			self:PushCue(cues, { type = "DAMAGE", tick = tick, sourceId = source.id, targetId = target.id, amount = remaining, absorbed = result.absorbed, critical = result.critical, remainingHp = target.hp })
-			if (effect.selfHealFromDamageBp or 0) > 0 and remaining > 0 then
-				local beforeHeal = source.hp
-				source.hp = math.min(source.maxHp, source.hp + _CombatFormulaLogic:MulBp(remaining, effect.selfHealFromDamageBp))
-				if source.hp > beforeHeal then self:PushCue(cues, { type = "HEAL", tick = tick, sourceId = source.id,
-					targetId = source.id, amount = source.hp - beforeHeal, remainingHp = source.hp }) end
-			end
-		elseif effect.kind == "HEAL" then
-			local base = (effect.baseHeal or 0) + (source.intStat or 0) * (effect.intScale or 3)
-			local sourceStats = source.stats or {}
-			local auxiliary = 0
-			for statName, scale in pairs(effect.bonusStats or {}) do auxiliary += (sourceStats[statName] or 0) * scale end
-			if (effect.partyLuckScaleBp or 0) > 0 then
-				local partyLuck = 0
-				for _, candidate in ipairs(units) do
-					if candidate.alive and candidate.team == source.team then
-						partyLuck += (candidate.stats or {}).luck or 0
-						partyLuck += (candidate.modifiers or {}).partyLuckCalcFlat or 0
-					end
-				end
-				auxiliary += math.floor(partyLuck * effect.partyLuckScaleBp / 10000)
-			end
-			if base <= 0 then base = source.magic or source.attack end
-			local amount = _CombatFormulaLogic:MulBp(base, effect.coefficientBp or 7000) + auxiliary
-			amount += math.floor(target.maxHp * (effect.maxHpRateBp or 0) / 10000)
-			amount = _CombatFormulaLogic:MulBp(amount, 10000 + ((source.modifiers or {}).healingDoneBp or 0))
-			amount = _CombatFormulaLogic:MulBp(amount, 10000 + self:GetTemporaryStatusValueBp(source, "TEMP_HEALING_DONE", ""))
-			if _PersonalityPolicyLogic:SkillHasTag(source.resolvingSkill, "lucky") then
-				amount = _CombatFormulaLogic:MulBp(amount, 10000 + ((source.modifiers or {}).luckySkillEffectBp or 0))
-			end
-			local before = target.hp
-			target.hp = math.min(target.maxHp, target.hp + amount)
-			source.healingDone = (source.healingDone or 0) + (target.hp - before)
-			self:PushCue(cues, { type = "HEAL", tick = tick, sourceId = source.id, targetId = target.id, amount = target.hp - before, remainingHp = target.hp })
-			local overheal = math.max(0, amount - (target.maxHp - before))
-			local overhealToShieldBp = (source.modifiers or {}).overhealToShieldBp or 0
-			if overheal > 0 and overhealToShieldBp > 0 then
-				local shieldAmount = math.min(self:GetShieldCapacityRemaining(target), _CombatFormulaLogic:MulBp(overheal, overhealToShieldBp))
-				if shieldAmount > 0 then
-					table.insert(target.shieldStacks, { amount = shieldAmount, expireTick = tick + 100 })
-					self:PushCue(cues, { type = "SHIELD_ADD", tick = tick, sourceId = source.id, targetId = target.id,
-						amount = shieldAmount, expireTick = tick + 100, sourceKind = "OVERHEAL" })
-				end
-			end
-		elseif effect.kind == "ADD_SHIELD" then
-			local shieldAmount = effect.amount or 0
-			shieldAmount += math.floor(target.maxHp * (effect.maxHpRateBp or 0) / 10000)
-			local sourceStats = source.stats or {}
-			for statName, scale in pairs(effect.bonusStats or {}) do shieldAmount += math.floor((sourceStats[statName] or 0) * scale + 0.5) end
-			shieldAmount = math.max(0, math.min(self:GetShieldCapacityRemaining(target), shieldAmount))
-			if shieldAmount > 0 then
-				table.insert(target.shieldStacks, { amount = shieldAmount, expireTick = tick + effect.durationTicks })
-				self:PushCue(cues, { type = "SHIELD_ADD", tick = tick, sourceId = source.id, targetId = target.id, amount = shieldAmount, expireTick = tick + effect.durationTicks })
-			end
-		elseif effect.kind == "APPLY_STATUS" then
-			local duration = _CombatFormulaLogic:ReduceStatusDuration(effect.durationTicks, target)
-			local magnitudeBp = effect.magnitudeBp or 0
-			if effect.statusId == "VULNERABLE" and magnitudeBp <= 10000 then magnitudeBp = 10000 + magnitudeBp end
-			local existing = target.statuses[effect.statusId]
-			if existing == nil or magnitudeBp >= (existing.magnitudeBp or 0) then
-				target.statuses[effect.statusId] = { id = effect.statusId, expireTick = tick + duration,
-					tickInterval = effect.tickInterval or 0, nextTick = tick + (effect.tickInterval or duration),
-					amount = effect.amount or 0, magnitudeBp = magnitudeBp, sourceId = source.id }
-			elseif existing ~= nil then existing.expireTick = math.max(existing.expireTick or tick, tick + duration) end
-			if effect.statusId == "VULNERABLE" then target.vulnerableBp = math.max(target.vulnerableBp or 10000, magnitudeBp) end
-			self:PushCue(cues, { type = "STATUS_ADD", tick = tick, sourceId = source.id, targetId = target.id, statusId = effect.statusId, expireTick = tick + duration })
-		elseif effect.kind == "TEMP_DAMAGE_DONE" or effect.kind == "TEMP_HEALING_DONE"
-			or effect.kind == "TEMP_DAMAGE_REDUCTION" then
-			self:AddTemporaryStatus(source, target, effect, cues, tick)
-		elseif effect.kind == "DISPEL_ONE" then
-			local harmful = {}
-			for statusKey, status in pairs(target.statuses or {}) do
-				local statusId = status.id or statusKey
-				if statusId == "STUN" or statusId == "SLOW" or statusId == "WEAKEN"
-					or statusId == "BLEED" or statusId == "POISON" or statusId == "VULNERABLE"
-					or statusId == "MANA_SEAL" then table.insert(harmful, statusKey) end
-			end
-			table.sort(harmful)
-			if #harmful > 0 and (self:NextRandom(rng) % 10000) < math.max(0, math.min(10000, effect.rateBp or 10000)) then
-				local removedKey = harmful[1]
-				local removed = target.statuses[removedKey]
-				target.statuses[removedKey] = nil
-				if removed ~= nil and removed.id == "VULNERABLE" then target.vulnerableBp = 10000 end
-				self:PushCue(cues, { type = "STATUS_DISPEL", tick = tick, sourceId = source.id,
-					targetId = target.id, statusId = removed ~= nil and removed.id or removedKey })
-			end
-		elseif effect.kind == "SPAWN_PROJECTILE" then
-			if #projectiles < self.MaxProjectiles then
-				local distance = math.abs(target.positionMilli - source.positionMilli)
-				local flightTicks = math.max(1, math.ceil(distance / effect.speedMilliPerTick))
-				table.insert(projectiles, { sourceId = source.id, targetId = target.id,
-					landingTick = tick + flightTicks, impact = effect.impact, skill = source.resolvingSkill })
-				self:PushCue(cues, { type = "PROJECTILE", tick = tick, sourceId = source.id, targetId = target.id, projectileKind = effect.projectileKind, flightTicks = flightTicks })
-			end
-		elseif effect.kind == "MOVE" then
-			source.positionMilli += effect.distanceMilli
-			self:PushCue(cues, { type = "FORCED_MOVE", tick = tick, unitId = source.id, positionMilli = source.positionMilli })
-		elseif effect.kind == "REPEAT" then
-			for count = 1, math.min(effect.count, 8) do self:ApplyEffect(source, target, effect.effect, units, projectiles, cues, tick, rng, coverage, depth + 1) end
-		elseif effect.kind == "CHAIN" then
-			local visited = {}
-			local chainTarget = target
-			for _, child in ipairs(effect.effects or {}) do
-				if chainTarget == nil then break end
-				visited[chainTarget.id] = true
-				self:ApplyEffect(source, chainTarget, child, units, projectiles, cues, tick, rng, coverage, depth + 1)
-				local nextTarget = nil
-				for _, candidate in ipairs(units) do
-					if candidate.alive and candidate.team == chainTarget.team and visited[candidate.id] ~= true then
-						if nextTarget == nil or math.abs(candidate.positionMilli - chainTarget.positionMilli) < math.abs(nextTarget.positionMilli - chainTarget.positionMilli)
-							or (math.abs(candidate.positionMilli - chainTarget.positionMilli) == math.abs(nextTarget.positionMilli - chainTarget.positionMilli)
-								and candidate.stableIndex < nextTarget.stableIndex) then nextTarget = candidate end
-					end
-				end
-				chainTarget = nextTarget
-			end
-		elseif effect.kind == "SEQUENCE" then
-			for _, child in ipairs(effect.effects) do self:ApplyEffect(source, target, child, units, projectiles, cues, tick, rng, coverage, depth + 1) end
-		elseif effect.kind == "CONDITIONAL" then
-			local branch = effect.whenFalse
-			if effect.condition == "ALLY_BELOW_65" and self:HasAllyBelow(units, source.team, 6500) then branch = effect.whenTrue end
-			self:ApplyEffect(source, target, branch, units, projectiles, cues, tick, rng, coverage, depth + 1)
-		end
+		_HeadlessCombatEffectLogic:ApplyEffect(source, primaryTarget, effect, units, projectiles, cues, tick, rng, coverage, depth)
 	end
 
 	@ExecSpace("ServerOnly")
 	method void LandProjectiles(table units, table projectiles, table cues, integer tick, table rng, table coverage)
-		for index = #projectiles, 1, -1 do
-			local projectile = projectiles[index]
-			if projectile.landingTick <= tick then
-				local source = self:GetUnitById(units, projectile.sourceId)
-				local target = self:GetUnitById(units, projectile.targetId)
-				if source ~= nil and target ~= nil and target.alive then
-					local previousSkill = source.resolvingSkill
-					source.resolvingSkill = projectile.skill or previousSkill
-					self:ApplyEffect(source, target, projectile.impact, units, projectiles, cues, tick, rng, coverage, 1)
-					source.resolvingSkill = previousSkill
-				end
-				table.remove(projectiles, index)
-			end
-		end
+		_HeadlessCombatEffectLogic:LandProjectiles(units, projectiles, cues, tick, rng, coverage)
 	end
 
 	@ExecSpace("ServerOnly")
 	method void TickStatuses(table units, table cues, integer tick, table coverage)
-		for _, unit in ipairs(units) do
-			if unit.alive then
-				local expired = {}
-				for statusId, status in pairs(unit.statuses) do
-					if status.tickInterval > 0 and tick >= status.nextTick and tick < status.expireTick then
-						unit.hp = math.max(0, unit.hp - status.amount)
-						status.nextTick += status.tickInterval
-						coverage[statusId] = true
-						self:PushCue(cues, { type = "STATUS_TICK", tick = tick, sourceId = status.sourceId, targetId = unit.id, statusId = statusId, amount = status.amount, remainingHp = unit.hp })
-					end
-					if tick >= status.expireTick then table.insert(expired, statusId) end
-				end
-				for _, statusId in ipairs(expired) do
-					unit.statuses[statusId] = nil
-					if statusId == "VULNERABLE" then unit.vulnerableBp = 10000 end
-					self:PushCue(cues, { type = "STATUS_EXPIRE", tick = tick, targetId = unit.id, statusId = statusId })
-				end
-			end
-		end
+		_HeadlessCombatEffectLogic:TickStatuses(units, cues, tick, coverage)
 	end
 
 	@ExecSpace("ServerOnly")
 	method void TickShields(table units, table cues, integer tick)
-		for _, unit in ipairs(units) do
-			for index = #unit.shieldStacks, 1, -1 do
-				local shield = unit.shieldStacks[index]
-				if shield.amount <= 0 or tick >= shield.expireTick then
-					table.remove(unit.shieldStacks, index)
-					self:PushCue(cues, { type = "SHIELD_EXPIRE", tick = tick, targetId = unit.id })
-				end
-			end
-		end
+		_HeadlessCombatEffectLogic:TickShields(units, cues, tick)
 	end
 
 	@ExecSpace("ServerOnly")
 	method table SelectTarget(table units, table source, string rule, table rng)
-		local candidates = {}
-		local desiredTeam = source.team == "PARTY" and "MONSTER" or "PARTY"
-		if rule == "SELF" then return source end
-		if rule == "ALLY_LOWEST_HP" or rule == "ALL_ALLIES" then desiredTeam = source.team end
-		for _, unit in ipairs(units) do if unit.alive and unit.team == desiredTeam then table.insert(candidates, unit) end end
-		if #candidates == 0 then return nil end
-		table.sort(candidates, function(a, b) return a.stableIndex < b.stableIndex end)
-		if rule == "RANDOM_STABLE" then return candidates[(self:NextRandom(rng) % #candidates) + 1] end
-		local best = candidates[1]
-		for index = 2, #candidates do
-			local candidate = candidates[index]
-			if rule == "LOWEST_HP" or rule == "ALLY_LOWEST_HP" then
-				if candidate.hp * best.maxHp < best.hp * candidate.maxHp then best = candidate end
-			elseif rule == "FRONTMOST" then
-				if math.abs(candidate.positionMilli - source.positionMilli) < math.abs(best.positionMilli - source.positionMilli) then best = candidate end
-			elseif rule == "BACKMOST" then
-				if math.abs(candidate.positionMilli - source.positionMilli) > math.abs(best.positionMilli - source.positionMilli) then best = candidate end
-			elseif rule == "HIGHEST_ATTACK" then
-				if math.max(candidate.attack or 0, candidate.magic or 0) > math.max(best.attack or 0, best.magic or 0) then best = candidate end
-			elseif rule == "HIGHEST_MAX_HP" then
-				if candidate.maxHp > best.maxHp then best = candidate end
-			elseif rule == "HIGHEST_EVASION" then
-				if (candidate.dodgeBp or 0) > (best.dodgeBp or 0) then best = candidate end
-			elseif rule == "MOST_ACTIVE_SKILLS" then
-				if #(candidate.skills or {}) > #(best.skills or {}) then best = candidate end
-			elseif rule == "AIRBORNE_FIRST" then
-				if candidate.airborne == true and best.airborne ~= true then best = candidate
-				elseif candidate.airborne == best.airborne and math.abs(candidate.positionMilli - source.positionMilli) < math.abs(best.positionMilli - source.positionMilli) then best = candidate end
-			elseif rule == "HIGHEST_THREAT" then
-				if candidate.threat > best.threat then best = candidate end
-			else
-				if math.abs(candidate.positionMilli - source.positionMilli) < math.abs(best.positionMilli - source.positionMilli) then best = candidate end
-			end
-		end
-		return best
+		return _HeadlessCombatUnitTargetLogic:SelectTarget(units, source, rule, rng)
 	end
 
 	@ExecSpace("ServerOnly")
 	method void MarkDeaths(table units, table cues, integer tick)
-		for _, unit in ipairs(units) do
-			if unit.alive and unit.hp <= 0 then
-				unit.alive = false
-				unit.state = "DEAD"
-				self:PushCue(cues, { type = "DEATH", tick = tick, unitId = unit.id })
-			end
-		end
+		_HeadlessCombatResultLogic:MarkDeaths(units, cues, tick)
 	end
 
 	@ExecSpace("ServerOnly")
 	method void SetState(table unit, string state, integer currentTick, integer untilTick, table cues)
-		if unit.state == state and unit.stateUntil == untilTick then return end
-		unit.state = state
-		unit.stateUntil = untilTick
-		self:PushCue(cues, { type = "STATE", tick = currentTick, unitId = unit.id, state = state })
+		_HeadlessCombatResultLogic:SetState(unit, state, currentTick, untilTick, cues)
 	end
 
 	@ExecSpace("ServerOnly")
 	method integer GetMoveSpeed(table unit)
-		local slow = unit.statuses["SLOW"]
-		if slow == nil then return unit.speedPerTick end
-		return _CombatFormulaLogic:MulBp(unit.speedPerTick, 10000 - slow.magnitudeBp)
+		return _HeadlessCombatUnitTargetLogic:GetMoveSpeed(unit)
 	end
 
 	@ExecSpace("ServerOnly")
 	method boolean HasStatus(table unit, string statusId)
-		return unit.statuses[statusId] ~= nil
+		return _HeadlessCombatUnitTargetLogic:HasStatus(unit, statusId)
 	end
 
 	@ExecSpace("ServerOnly")
 	method boolean HasAllyBelow(table units, string team, integer hpBp)
-		for _, unit in ipairs(units) do if unit.alive and unit.team == team and unit.hp * 10000 < unit.maxHp * hpBp then return true end end
-		return false
+		return _HeadlessCombatUnitTargetLogic:HasAllyBelow(units, team, hpBp)
 	end
 
 	@ExecSpace("ServerOnly")
 	method table GetUnitById(table units, string unitId)
-		for _, unit in ipairs(units) do if unit.id == unitId then return unit end end
-		return nil
+		return _HeadlessCombatUnitTargetLogic:GetUnitById(units, unitId)
 	end
 
 	@ExecSpace("ServerOnly")
 	method integer CountAlive(table units, string team)
-		local count = 0
-		for _, unit in ipairs(units) do if unit.alive and unit.team == team then count += 1 end end
-		return count
+		return _HeadlessCombatUnitTargetLogic:CountAlive(units, team)
 	end
 
 	@ExecSpace("ServerOnly")
 	method integer NextRandom(table rng)
-		local nextState = (rng.state * 48271) % 2147483647
-		if nextState <= 0 then nextState += 2147483646 end
-		rng.state = nextState
-		rng.drawIndex += 1
-		return nextState
+		return _HeadlessCombatResultLogic:NextRandom(rng)
 	end
 
 	@ExecSpace("ServerOnly")
 	method void PushMovementCue(table units, table cues, integer tick)
-		local positions = {}
-		for _, unit in ipairs(units) do positions[unit.id] = unit.positionMilli end
-		self:PushCue(cues, { type = "MOVE_SAMPLE", tick = tick, positions = positions })
+		_HeadlessCombatResultLogic:PushMovementCue(units, cues, tick)
 	end
 
 	@ExecSpace("ServerOnly")
 	method void PushCue(table cues, table cue)
-		if #cues < self.MaxCues - 1 or cue.type == "END" then
-			if #cues >= self.MaxCues and cue.type == "END" then cues[self.MaxCues] = cue else table.insert(cues, cue) end
-		end
+		_HeadlessCombatResultLogic:PushCue(cues, cue)
 	end
 
 	@ExecSpace("ServerOnly")
 	method integer CountKeys(table values)
-		local count = 0
-		for _, _ in pairs(values) do count += 1 end
-		return count
+		return _HeadlessCombatResultLogic:CountKeys(values)
 	end
 
 	@ExecSpace("ServerOnly")
 	method string BuildSignature(table result)
-		return result.winner .. ":" .. tostring(result.endTick) .. ":" .. tostring(result.rngDrawIndex)
-			.. ":" .. tostring(result.partyAlive) .. ":" .. tostring(result.monsterAlive)
-			.. ":" .. tostring(#result.cues) .. ":" .. tostring(result.effectCoverage)
+		return _HeadlessCombatResultLogic:BuildSignature(result)
 	end
 
 end

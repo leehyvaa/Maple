@@ -35,10 +35,6 @@ script MailboxUILogic extends Logic
 
 	property integer SelectedIndex = 0
 
-	property integer SeenSequence = -1
-
-	property number PollElapsed = 0
-
 	@ExecSpace("ClientOnly")
 	method any GetBridge()
 		local player = _UserService.LocalPlayer
@@ -77,9 +73,9 @@ script MailboxUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void Refresh()
-		self.StatusText.Text = "우편함을 불러오는 중..."
+		self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.mailbox.001")
 		local bridge = self:GetBridge()
-		if bridge == nil then self.StatusText.Text = "플레이어 데이터를 찾지 못했습니다." return end
+		if bridge == nil then self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.mailbox.002") return end
 		bridge:RequestGetMarketMailbox("mailbox-query-" .. _UtilLogic:NewGuid())
 	end
 
@@ -88,11 +84,11 @@ script MailboxUILogic extends Logic
 		for index, button in ipairs(self:GetMailButtons()) do
 			local mail = self.Mails[index]
 			button.Entity.Enable = mail ~= nil
-			if mail ~= nil then button.Entity.TextGUIRendererComponent.Text = (mail.isRead and "읽음 · " or "새 우편 · ") .. mail.title .. "\n" .. mail.sender end
+			if mail ~= nil then button.Entity.TextGUIRendererComponent.Text = (mail.isRead and _PresentationCopyCatalogLogic:Text("ui.mailbox.003") or _PresentationCopyCatalogLogic:Text("ui.mailbox.004")) .. mail.title .. "\n" .. mail.sender end
 		end
 		local mail = self.SelectedIndex > 0 and self.Mails[self.SelectedIndex] or nil
-		if mail == nil then self.DetailText.Text = "우편을 선택하세요." self.ReadButton.Entity.Enable = false
-		else self.DetailText.Text = mail.title .. "\n\n" .. mail.message .. "\n\n보낸 이: " .. mail.sender self.ReadButton.Entity.Enable = not mail.isRead end
+		if mail == nil then self.DetailText.Text = _PresentationCopyCatalogLogic:Text("ui.mailbox.005") self.ReadButton.Entity.Enable = false
+		else self.DetailText.Text = mail.title .. "\n\n" .. mail.message .. _PresentationCopyCatalogLogic:Text("ui.mailbox.006") .. mail.sender self.ReadButton.Entity.Enable = not mail.isRead end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -114,19 +110,23 @@ script MailboxUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void OnUpdate(number delta)
-		self.PollElapsed += delta
-		if self.PollElapsed < 0.1 then return end
-		self.PollElapsed = 0
+		-- Kept as a lifecycle contract; authoritative responses are event-driven.
+	end
+
+	@ExecSpace("ClientOnly")
+	@EventSender("LocalPlayer")
+	handler OnMailboxRequestResult(UIPresentationEvent event)
+		local envelope = _UIPresentationEventBusLogic:DecodePresentationEnvelope(event.Topic, event.Action, event.PayloadJson, "REQUEST_RESULT")
+		if envelope == nil then return end
 		if not self.ScreenRoot.Enable then return end
-		local bridge = self:GetBridge()
-		if bridge == nil or bridge.ResultSequence == self.SeenSequence then return end
-		self.SeenSequence = bridge.ResultSequence
-		if bridge.LastOperation ~= "GetMarketMailbox" and bridge.LastOperation ~= "ReadMarketMail" then return end
-		if not bridge.LastResultOk then self.StatusText.Text = "요청 실패: " .. bridge.LastResultCode return end
-		local payload = _HttpService:JSONDecode(bridge.LastPayloadJson)
+		local operation = event.Action
+		if operation ~= "GetMarketMailbox" and operation ~= "ReadMarketMail" then return end
+		if envelope.ok ~= true then self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.mailbox.007") .. tostring(envelope.code) return end
+		local payload = _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson, operation)
+		if payload == nil then self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.mailbox.007") .. "INVALID_PAYLOAD" return end
 		self.Mails = payload.mailbox ~= nil and (payload.mailbox.mails or {}) or {}
 		self.SelectedIndex = 0
-		self.StatusText.Text = #self.Mails > 0 and ("우편 " .. tostring(#self.Mails) .. "건") or "도착한 우편이 없습니다."
+		self.StatusText.Text = #self.Mails > 0 and (_PresentationCopyCatalogLogic:Text("ui.mailbox.008") .. tostring(#self.Mails) .. _PresentationCopyCatalogLogic:Text("ui.mailbox.009")) or _PresentationCopyCatalogLogic:Text("ui.mailbox.010")
 		self:Render()
 	end
 

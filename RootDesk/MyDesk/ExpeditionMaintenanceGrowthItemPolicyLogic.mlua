@@ -1,0 +1,149 @@
+@Logic
+script ExpeditionMaintenanceGrowthItemPolicyLogic extends Logic
+
+	@ExecSpace("ClientOnly")
+	method table GetSkillRuleSnapshot(table snapshot)
+		return snapshot ~= nil and snapshot.skillRules or nil
+	end
+
+	@ExecSpace("ClientOnly")
+	method integer ResolveUnlockedSkillSlotCount(table snapshot, integer level)
+		local rules = self:GetSkillRuleSnapshot(snapshot)
+		if rules == nil then return 0 end
+		local unlocked = 0
+		for _, row in ipairs(rules.slotUnlocks or {}) do
+			if level >= (row.minLevel or math.huge) then unlocked = row.slotCount or unlocked else break end
+		end
+		return math.max(0, math.min(unlocked, rules.maxSkillSlots or unlocked))
+	end
+
+	@ExecSpace("ClientOnly")
+	method integer FragmentBalance(table snapshot, table character, table rule)
+		if rule == nil or rule.fragmentId == nil or rule.fragmentId == "" then return 0 end
+		local account = _ExpeditionMaintenanceRosterPolicyLogic:StackableCount(snapshot, rule.fragmentId)
+		local balances = character ~= nil and character.skillFragmentBalances or nil
+		local personal = balances ~= nil and (balances[rule.characterBalanceKey or ""] or 0) or 0
+		return account + personal
+	end
+
+	@ExecSpace("ClientOnly")
+	method string FindOwnedSkillStone(table snapshot)
+		local stackables = snapshot ~= nil and snapshot.inventory ~= nil and snapshot.inventory.stackables or {}
+		local rules = self:GetSkillRuleSnapshot(snapshot)
+		for _, option in ipairs(rules ~= nil and rules.skillStoneOptions or {}) do
+			if (stackables[option.itemId or ""] or 0) > 0 then return option.skillId or "" end
+		end
+		return ""
+	end
+
+	@ExecSpace("ClientOnly")
+	method string SkillStoneReplaceSlot(table snapshot, table character)
+		local rules = self:GetSkillRuleSnapshot(snapshot)
+		local unlocked = self:ResolveUnlockedSkillSlotCount(snapshot, character.level or 1)
+		local slots = character.skillSlots or {}
+		for index = 1, unlocked do if (slots["slot" .. tostring(index)] or "") == "" then return "" end end
+		local replacementIndex = rules ~= nil and (rules.defaultReplacementSlotIndex or 0) or 0
+		if replacementIndex < 1 or replacementIndex > unlocked then return "" end
+		return "slot" .. tostring(replacementIndex)
+	end
+
+	@ExecSpace("ClientOnly")
+	method table FindFragmentExchange(table snapshot, table character)
+		local rules = self:GetSkillRuleSnapshot(snapshot)
+		for _, rule in ipairs(rules ~= nil and rules.fragmentExchangeRules or {}) do
+			local count = self:FragmentBalance(snapshot, character, rule)
+			if count >= (rule.cost or 0) and (rule.cost or 0) > 0 and (rule.targetSkillId or "") ~= "" then
+				return { grade = rule.grade, cost = rule.cost, skillId = rule.targetSkillId, count = count }
+			end
+		end
+		return nil
+	end
+
+	@ExecSpace("ClientOnly")
+	method table FindEngravingCandidate(table snapshot, string selectedCharacterId, string selectedItemId)
+		if snapshot == nil or snapshot.inventory == nil then return nil end
+		local itemId = ""
+		local slots = snapshot.inventory.equippedByCharacter[selectedCharacterId] or {}
+		for _, candidate in ipairs({ slots.weapon or "", slots.armor or "", slots.accessory or "", selectedItemId }) do
+			if candidate ~= "" and snapshot.inventory.items[candidate] ~= nil then itemId = candidate break end
+		end
+		if itemId == "" then return nil end
+		local rules = self:GetSkillRuleSnapshot(snapshot)
+		for _, option in ipairs(rules ~= nil and rules.engravingScrollOptions or {}) do
+			if _ExpeditionMaintenanceRosterPolicyLogic:StackableCount(snapshot, option.itemId or "") > 0 then
+				return { itemId = itemId, tier = option.tier, stat = option.stat }
+			end
+		end
+		return nil
+	end
+
+	@ExecSpace("ClientOnly")
+	method string FindAwakeningTier(table snapshot, table character)
+		local rules = self:GetSkillRuleSnapshot(snapshot)
+		for _, rule in ipairs(rules ~= nil and rules.awakeningRules or {}) do
+			if _ExpeditionMaintenanceRosterPolicyLogic:StackableCount(snapshot, rule.stoneId or "") > 0
+				and (character.potential or 0) < (rule.potentialCap or 0) then return rule.grade or "" end
+		end
+		return ""
+	end
+
+	@ExecSpace("ClientOnly")
+	method string BuildDamageReductionText(table snapshot, string selectedCharacterId)
+		local detail = snapshot ~= nil and snapshot.combatDetails ~= nil and snapshot.combatDetails[selectedCharacterId] or nil
+		if detail == nil then return _PresentationCopyCatalogLogic:Text("ui.maintenance.045") end
+		local rules = self:GetSkillRuleSnapshot(snapshot)
+		local basisPointsPerPercent = rules ~= nil and (rules.basisPointsPerPercent or 0) or 0
+		if basisPointsPerPercent <= 0 then return _PresentationCopyCatalogLogic:Text("ui.maintenance.045") end
+		local function percent(bp) return string.format("%.1f%%", (bp or 0) / basisPointsPerPercent) end
+		return _PresentationCopyCatalogLogic:Text("ui.maintenance.046") .. percent(detail.equipmentPhysicalReductionBp)
+			.. _PresentationCopyCatalogLogic:Text("ui.maintenance.047") .. percent(detail.equipmentMagicReductionBp)
+			.. _PresentationCopyCatalogLogic:Text("ui.maintenance.048") .. percent(detail.buffIncludedPhysicalReductionBp)
+			.. _PresentationCopyCatalogLogic:Text("ui.maintenance.047") .. percent(detail.buffIncludedMagicReductionBp)
+			.. _PresentationCopyCatalogLogic:Text("ui.maintenance.049") .. percent(detail.finalPhysicalReductionBp)
+			.. _PresentationCopyCatalogLogic:Text("ui.maintenance.047") .. percent(detail.finalMagicReductionBp)
+	end
+
+	@ExecSpace("ClientOnly")
+	method table BuildGrowthItemView(table snapshot, table character, string selectedCharacterId, string selectedItemId)
+		if snapshot == nil or character == nil then return nil end
+		local skillId = self:FindOwnedSkillStone(snapshot)
+		local exchange = self:FindFragmentExchange(snapshot, character)
+		local engraving = self:FindEngravingCandidate(snapshot, selectedCharacterId, selectedItemId)
+		local awakening = self:FindAwakeningTier(snapshot, character)
+		local severity = character.injury ~= nil and character.injury.severity or "NONE"
+		local remedyId = severity == "LIGHT" and "minor_remedy" or (severity == "HEAVY" and "major_remedy" or "")
+		local remedyCount = remedyId ~= "" and ((snapshot.wallet or {})[remedyId] or 0) or 0
+		local fragmentParts = {}
+		local skillRules = self:GetSkillRuleSnapshot(snapshot)
+		for _, rule in ipairs(skillRules ~= nil and skillRules.fragmentExchangeRules or {}) do
+			table.insert(fragmentParts, tostring(rule.grade or "?") .. _PresentationCopyCatalogLogic:Text("ui.maintenance.050")
+				.. tostring(self:FragmentBalance(snapshot, character, rule)))
+		end
+		local fragmentSummary = #fragmentParts > 0 and table.concat(fragmentParts, " / ")
+			or _PresentationCopyCatalogLogic:Text("ui.maintenance.051")
+		return {
+			inventoryText = fragmentSummary .. _PresentationCopyCatalogLogic:Text("ui.maintenance.052")
+				.. tostring(character.potential or 0) .. _PresentationCopyCatalogLogic:Text("ui.maintenance.053")
+				.. _ExpeditionMaintenanceRosterPolicyLogic:InjuryLabel(severity),
+			detailText = _PresentationCopyCatalogLogic:Text("ui.maintenance.054"),
+			skillStoneEnabled = skillId ~= "",
+			skillStoneText = skillId ~= "" and (_PresentationCopyCatalogLogic:Text("ui.maintenance.055") .. skillId)
+				or _PresentationCopyCatalogLogic:Text("ui.maintenance.056"),
+			fragmentEnabled = exchange ~= nil,
+			fragmentText = exchange ~= nil and (exchange.grade .. _PresentationCopyCatalogLogic:Text("ui.maintenance.057")
+				.. tostring(exchange.count) .. "/" .. tostring(exchange.cost))
+				or _PresentationCopyCatalogLogic:Text("ui.maintenance.058"),
+			engravingEnabled = engraving ~= nil,
+			engravingText = engraving ~= nil and (_PresentationCopyCatalogLogic:Text("ui.maintenance.059")
+				.. engraving.tier .. " · " .. _ExpeditionMaintenanceRosterPolicyLogic:StatLabel(engraving.stat))
+				or _PresentationCopyCatalogLogic:Text("ui.maintenance.060"),
+			awakeningEnabled = awakening ~= "",
+			awakeningText = awakening ~= "" and (_PresentationCopyCatalogLogic:Text("ui.maintenance.061") .. awakening)
+				or _PresentationCopyCatalogLogic:Text("ui.maintenance.062"),
+			remedyEnabled = remedyId ~= "" and remedyCount > 0,
+			remedyText = remedyId ~= "" and (_PresentationCopyCatalogLogic:Text("ui.maintenance.063") .. tostring(remedyCount))
+				or _PresentationCopyCatalogLogic:Text("ui.maintenance.064")
+		}
+	end
+
+end

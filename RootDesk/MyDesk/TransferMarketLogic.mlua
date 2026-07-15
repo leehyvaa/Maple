@@ -1,18 +1,86 @@
 @Logic
 script TransferMarketLogic extends Logic
 
-	property integer DayMs = 86400000
+	@ExecSpace("ServerOnly")
+	method table PickMarketNpcArchetype(integer seed)
+		-- Selects one detached enabled archetype through catalog-authored weights.
+		if not _MarketCatalogLogic:EnsureLoaded() then return nil end
+		local entries = _MarketCatalogLogic:GetNpcArchetypes()
+		local totalWeight = _MarketCatalogLogic:GetNpcTotalWeight()
+		if #entries < 1 or totalWeight < 1 then return nil end
+		local roll = _CharacterGenerationCatalogLogic:Roll(seed, totalWeight)
+		for _, entry in ipairs(entries) do
+			if roll < entry.weight then return entry end
+			roll -= entry.weight
+		end
+		return entries[#entries]
+	end
 
-	property integer UserListingMs = 604800000
+	@ExecSpace("ServerOnly")
+	method integer Rule(string ruleKey)
+		-- Reads one validated operator rule through the lower market catalog boundary.
+		return _MarketCatalogLogic:GetRuleInteger(ruleKey)
+	end
 
-	property integer AuctionMs = 86400000
+	@ExecSpace("ServerOnly")
+	method boolean EnsureReady()
+		-- Verifies every lower catalog needed by transfer-market domain commands.
+		return _MarketCatalogLogic:EnsureLoaded() and _CharacterGenerationCatalogLogic:EnsureLoaded()
+	end
 
-	property integer DailyListingCount = 5
+	@ExecSpace("ServerOnly")
+	method integer GetUserListingMs()
+		-- Exposes the validated user-listing duration without leaking catalog storage to callers.
+		return self:Rule("USER_LISTING_MS")
+	end
 
-	property integer MailRetentionMs = 2592000000
+	@ExecSpace("ServerOnly")
+	method integer GetAuctionMs()
+		-- Exposes the validated auction duration without leaking catalog storage to callers.
+		return self:Rule("AUCTION_MS")
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer RollMarketNpcRange(integer seed, integer salt, integer minimum, integer maximum)
+		-- Rolls an inclusive integer range with the shared deterministic character generator.
+		if maximum <= minimum then return minimum end
+		return minimum + _CharacterGenerationCatalogLogic:MixedRoll(seed, salt, maximum - minimum + 1)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildMarketNpcStats(integer seed, integer ability)
+		-- Distributes the persisted ability total across the canonical six-stat schema exactly once.
+		local statKeys = { "str", "agi", "int", "vit", "sense", "luck" }
+		local base = math.floor(math.max(0, ability) / #statKeys)
+		local remainder = math.max(0, ability) % #statKeys
+		local stats = { str = base, agi = base, int = base, vit = base, sense = base, luck = base }
+		local statSaltBase = self:Rule("DAILY_STAT_SALT_BASE")
+		for index = 1, remainder do
+			local statIndex = _CharacterGenerationCatalogLogic:MixedRoll(seed, statSaltBase + index, #statKeys) + 1
+			stats[statKeys[statIndex]] += 1
+		end
+		return stats
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildMarketNpcSkillSlots(table character, table archetype, integer seed)
+		-- Fills slots from explicit aliases resolved by SkillCatalog instead of manufacturing positional IDs.
+		local slots = { slot1 = "", slot2 = "", slot3 = "", slot4 = "", slot5 = "" }
+		local skillCount = self:RollMarketNpcRange(seed, self:Rule("DAILY_SKILL_COUNT_SALT"),
+			archetype.skillCountMin, archetype.skillCountMax)
+		local candidateSeed = _CharacterGenerationCatalogLogic:MixedRoll(seed,
+			self:Rule("DAILY_SKILL_CANDIDATE_SALT"), self:Rule("DAILY_SKILL_CANDIDATE_MODULUS"))
+		local choices = _SkillSelectionPolicyLogic:BuildCandidates(character, archetype.skillCandidateGrade, nil, candidateSeed, skillCount)
+		for index, skillId in ipairs(choices or {}) do
+			if index > 5 then break end
+			slots["slot" .. tostring(index)] = skillId
+		end
+		return slots
+	end
 
 	@ExecSpace("ServerOnly")
 	method table CreateState()
+		-- Creates the empty versioned transfer-market aggregate.
 		return { schemaVersion = 1, version = 1, listings = { schemaVersion = 1 }, listingOrder = { "__ORDER_SENTINEL__" },
 			refunds = { schemaVersion = 1 }, acquisitions = { schemaVersion = 1 }, mails = { schemaVersion = 1 },
 			dailyDayId = -1, appliedOps = { schemaVersion = 1 } }
@@ -20,6 +88,7 @@ script TransferMarketLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table NormalizeState(table state)
+		-- Backfills aggregate collections and versions without touching persistence concerns.
 		state = state or self:CreateState()
 		state.schemaVersion = state.schemaVersion or 1
 		state.version = state.version or 1
@@ -35,13 +104,13 @@ script TransferMarketLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method string CharacterDisplayName(table character)
-		if character ~= nil and character.displayName ~= nil and character.displayName ~= "" then return character.displayName end
-		local names = { CHAR_GUARDIAN = "리온", CHAR_SCOUT = "로빈", CHAR_MAGE = "루미" }
-		return character ~= nil and (names[character.templateId] or character.characterId or "이름 없는 대원") or "이름 없는 대원"
+		-- Delegates generic identity formatting to the character domain boundary.
+		return _CharacterDomainLogic:ResolveDisplayName(character)
 	end
 
 	@ExecSpace("ServerOnly")
 	method integer CountSkills(table character)
+		-- Counts populated canonical skill slots while ignoring schema metadata.
 		local count = 0
 		for _, skillId in pairs(character.skillSlots or {}) do
 			if skillId ~= "" and skillId ~= "schemaVersion" then count += 1 end
@@ -51,84 +120,101 @@ script TransferMarketLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method integer GrowthScore(table character)
+		-- Computes the canonical market score entirely from operator-authored coefficients.
 		local stats = character.stats or {}
 		local statTotal = (stats.str or 0) + (stats.agi or 0) + (stats.int or 0)
 			+ (stats.vit or 0) + (stats.sense or 0) + (stats.luck or 0)
-		return math.max(1, character.level or 1) * 100 + math.max(0, character.promotion or 0) * 500
-			+ math.max(0, character.ability or 0) * 10 + math.max(0, character.potential or 0) * 4
-			+ math.max(1, character.uniqueSkillLevel or 1) * 200 + self:CountSkills(character) * 150 + statTotal * 5
+		return math.max(1, character.level or 1) * self:Rule("GROWTH_LEVEL_FACTOR")
+			+ math.max(0, character.promotion or 0) * self:Rule("GROWTH_PROMOTION_FACTOR")
+			+ math.max(0, character.ability or 0) * self:Rule("GROWTH_ABILITY_FACTOR")
+			+ math.max(0, character.potential or 0) * self:Rule("GROWTH_POTENTIAL_FACTOR")
+			+ math.max(1, character.uniqueSkillLevel or 1) * self:Rule("GROWTH_UNIQUE_LEVEL_FACTOR")
+			+ self:CountSkills(character) * self:Rule("GROWTH_SKILL_COUNT_FACTOR")
+			+ statTotal * self:Rule("GROWTH_STAT_FACTOR")
 	end
 
 	@ExecSpace("ServerOnly")
 	method integer ReleasePayout(table character)
-		return math.max(1000, math.min(100000, 500 + self:GrowthScore(character) * 3))
+		-- Clamps the release settlement to the authored economy envelope.
+		local calculated = self:Rule("RELEASE_PAYOUT_BASE")
+			+ self:GrowthScore(character) * self:Rule("RELEASE_PAYOUT_SCORE_FACTOR")
+		return math.max(self:Rule("RELEASE_PAYOUT_MIN"), math.min(self:Rule("RELEASE_PAYOUT_MAX"), calculated))
 	end
 
 	@ExecSpace("ServerOnly")
 	method integer AuctionStartPrice(table character)
-		return math.max(1500, math.min(200000, 1000 + self:GrowthScore(character) * 5))
+		-- Clamps the auction opening price to the authored economy envelope.
+		local calculated = self:Rule("AUCTION_PRICE_BASE")
+			+ self:GrowthScore(character) * self:Rule("AUCTION_PRICE_SCORE_FACTOR")
+		return math.max(self:Rule("AUCTION_PRICE_MIN"), math.min(self:Rule("AUCTION_PRICE_MAX"), calculated))
 	end
 
 	@ExecSpace("ServerOnly")
 	method integer BidIncrement(integer currentPrice)
-		return math.max(100, math.floor(math.max(1, currentPrice) * 5 / 100))
+		-- Applies the authored basis-point rate without floating-point percentage literals.
+		local proportional = _FixedPointMathLogic:MultiplyBasisPointsFloor(
+			math.max(1, currentPrice), self:Rule("BID_INCREMENT_BP"))
+		return math.max(self:Rule("BID_INCREMENT_MIN"), proportional)
 	end
 
 	@ExecSpace("ServerOnly")
 	method table SanitizeCharacter(table character)
-		local copy = _HttpService:JSONDecode(_HttpService:JSONEncode(character))
-		copy.displayName = self:CharacterDisplayName(copy)
-		copy.runLockId = ""
-		copy.instructorId = ""
-		copy.equipmentVersion = 0
-		copy.retired = false
-		copy.marketAssetId = copy.marketAssetId or ""
-		copy.injury = { severity = "NONE", healCompleteAtUtcMs = 0 }
-		copy.pendingSkillOffer = nil
-		copy.pendingLevelUp = nil
-		return copy
+		-- Compatibility facade for callers migrated to the character-domain sanitizer.
+		return _CharacterDomainLogic:SanitizeTransferCharacter(character)
 	end
 
 	@ExecSpace("ServerOnly")
 	method table BuildDailyCharacter(integer dayId, integer slot)
 		-- Generates a legal, already-grown market character whose persisted ability equals its six-stat sum.
-		local seed = (dayId * 7919 + slot * 104729) % 100000
-		local templates = { "CHAR_GUARDIAN", "CHAR_SCOUT", "CHAR_MAGE" }
-		local uniqueSkills = { CHAR_GUARDIAN = "skill_guard", CHAR_SCOUT = "skill_precise_shot", CHAR_MAGE = "skill_minor_heal" }
-		local names = { "아델", "브린", "카일", "세라", "노엘", "테오", "미라", "하린", "엘리", "도윤" }
-		local templateId = templates[(seed % 3) + 1]
-		local level = 4 + (seed % 7)
-		local promotion = math.floor(seed / 7) % 3
-		local potential = 65 + (math.floor(seed / 13) % 31)
-		local ability = math.min(potential, 34 + level * 4 + promotion * 5 + (math.floor(seed / 11) % 7))
-		local base = math.floor(ability / 6)
-		local remainder = ability % 6
-		local statKeys = { "str", "agi", "int", "vit", "sense", "luck" }
-		local generatedStats = { str = base, agi = base, int = base, vit = base, sense = base, luck = base }
-		for index = 1, remainder do
-			local statKey = statKeys[((seed + index - 1) % #statKeys) + 1]
-			generatedStats[statKey] += 1
-		end
-		local skillCount = 2 + (seed % 3)
-		local slots = { slot1 = "", slot2 = "", slot3 = "", slot4 = "", slot5 = "" }
-		for index = 1, skillCount do
-			local skillIndex = 1 + ((seed + index * 17) % 30)
-			slots["slot" .. tostring(index)] = "SK_SLOT_" .. string.format("%02d", skillIndex)
-		end
-		return { schemaVersion = 2, characterId = "NPC_" .. tostring(dayId) .. "_" .. tostring(slot),
-			templateId = templateId, displayName = names[(seed % #names) + 1], level = level, exp = 0,
+		local seed = (dayId * self:Rule("DAILY_SEED_DAY_FACTOR")
+			+ slot * self:Rule("DAILY_SEED_SLOT_FACTOR")) % self:Rule("DAILY_SEED_MODULUS")
+		local archetype = self:PickMarketNpcArchetype(seed)
+		if archetype == nil then return nil end
+		local level = self:RollMarketNpcRange(seed, self:Rule("DAILY_LEVEL_SALT"), archetype.levelMin, archetype.levelMax)
+		local promotion = self:RollMarketNpcRange(seed, self:Rule("DAILY_PROMOTION_SALT"),
+			archetype.promotionMin, archetype.promotionMax)
+		local potential = self:RollMarketNpcRange(seed, self:Rule("DAILY_POTENTIAL_SALT"),
+			archetype.potentialMin, archetype.potentialMax)
+		local variance = self:RollMarketNpcRange(seed, self:Rule("DAILY_VARIANCE_SALT"), 0, archetype.abilityVarianceMax)
+		local ability = math.min(potential, archetype.abilityBase + level * archetype.abilityPerLevel
+			+ promotion * archetype.abilityPerPromotion + variance)
+		local promotionKey = tostring(promotion)
+		local uniqueGrade = archetype.uniqueGradeByPromotion[promotionKey]
+		local character = { schemaVersion = 2, characterId = "NPC_" .. tostring(dayId) .. "_" .. tostring(slot),
+			templateId = archetype.templateId,
+			displayName = _CharacterGenerationCatalogLogic:GetNameBySeed(seed),
+			roleTag = archetype.roleTag, roleLabel = archetype.roleTag,
+			attackType = archetype.attackType, weaponRange = archetype.weaponRangeMilli / self:Rule("WEAPON_RANGE_DIVISOR"),
+			level = level, exp = 0,
 			overflowExp = 0, promotion = promotion, potential = potential, ability = ability,
-			stats = generatedStats,
-			uniqueSkillId = uniqueSkills[templateId], uniqueSkillGrade = promotion >= 2 and "HIGH" or (promotion == 1 and "MID" or "LOW"),
-			uniqueSkillLevel = 1 + (promotion > 0 and 1 or 0),
-			skillSlots = slots, growthPolicy = { kind = "BALANCED" }, injury = { severity = "NONE", healCompleteAtUtcMs = 0 },
+			stats = self:BuildMarketNpcStats(seed, ability),
+			uniqueSkillId = archetype.uniqueSkillByGrade[uniqueGrade],
+			uniqueSkillGrade = uniqueGrade,
+			uniqueSkillLevel = archetype.uniqueLevelByPromotion[promotionKey],
+			skillSlots = {}, growthPolicy = { kind = archetype.growthPolicyId },
+			appearance = _CharacterGenerationCatalogLogic:BuildAppearance(seed, nil, nil, nil),
+			injury = { severity = "NONE", healCompleteAtUtcMs = 0 },
 			runLockId = "", instructorId = "", equipmentVersion = 0, retired = false }
+		character.skillSlots = self:BuildMarketNpcSkillSlots(character, archetype, seed)
+		return character
 	end
 
 	@ExecSpace("ServerOnly")
 	method boolean EnsureDailyListings(table state, integer nowUtcMs)
-		local dayId = math.floor(nowUtcMs / self.DayMs)
+		-- Rotates system listings only after every daily character can be generated from validated catalog data.
+		local dayMs = self:Rule("DAY_MS")
+		local dailyListingCount = self:Rule("DAILY_LISTING_COUNT")
+		local dayId = math.floor(nowUtcMs / dayMs)
 		if state.dailyDayId == dayId then return false end
+		local generatedCharacters = {}
+		for slot = 1, dailyListingCount do
+			local generated = self:BuildDailyCharacter(dayId, slot)
+			if generated == nil then
+				log_error("DE-DATA MARKET_NPC_GENERATION_FAILED day=" .. tostring(dayId) .. " slot=" .. tostring(slot))
+				return false
+			end
+			generatedCharacters[slot] = generated
+		end
 		for id, listing in pairs(state.listings) do
 			if id ~= "schemaVersion" and listing.sourceType == "SYSTEM_DAILY" and listing.state ~= "AWARDED" then
 				listing.state = "DELETED"
@@ -136,16 +222,16 @@ script TransferMarketLogic extends Logic
 				listing.deletedReason = "DAILY_ROTATION"
 			end
 		end
-		local dayStart = dayId * self.DayMs
-		for slot = 1, self.DailyListingCount do
+		local dayStart = dayId * dayMs
+		for slot = 1, dailyListingCount do
 			local listingId = "daily:" .. tostring(dayId) .. ":" .. tostring(slot)
 			if state.listings[listingId] == nil then
-				local character = self:BuildDailyCharacter(dayId, slot)
+				local character = generatedCharacters[slot]
 				local startPrice = self:AuctionStartPrice(character)
 				state.listings[listingId] = { schemaVersion = 1, listingId = listingId, assetId = listingId,
 					sourceType = "SYSTEM_DAILY", state = "LISTED", character = character, sellerProfileCode = "",
-					sellerExpeditionName = "시스템 파견소", createdAtUtcMs = dayStart,
-					acceptUntilUtcMs = dayStart + self.DayMs, auctionEndsAtUtcMs = dayStart + self.DayMs,
+			sellerExpeditionName = _SystemTextCatalogLogic:Get("market.system_dispatch"), createdAtUtcMs = dayStart,
+					acceptUntilUtcMs = dayStart + dayMs, auctionEndsAtUtcMs = dayStart + dayMs,
 					startPrice = startPrice, currentBid = 0, currentBidderProfileCode = "",
 					currentBidderExpeditionName = "", version = 1, appliedOps = { schemaVersion = 1 } }
 				table.insert(state.listingOrder, listingId)
@@ -157,6 +243,7 @@ script TransferMarketLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method void AddRefund(table state, string profileCode, string listingId, integer amount)
+		-- Enqueues one idempotently claimable refund entitlement for an outbid profile.
 		if profileCode == "" or amount <= 0 then return end
 		state.refunds[profileCode] = state.refunds[profileCode] or {}
 		table.insert(state.refunds[profileCode], { entitlementId = "refund:" .. listingId .. ":" .. _UtilLogic:NewGuid(),
@@ -165,6 +252,7 @@ script TransferMarketLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method void AddAcquisition(table state, table listing, integer nowUtcMs)
+		-- Enqueues the awarded character as a claimable acquisition entitlement.
 		local profileCode = listing.currentBidderProfileCode
 		state.acquisitions[profileCode] = state.acquisitions[profileCode] or {}
 		table.insert(state.acquisitions[profileCode], { entitlementId = "acquire:" .. listing.listingId,
@@ -174,20 +262,26 @@ script TransferMarketLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method void AddTransferMail(table state, table listing, integer nowUtcMs)
+		-- Enqueues a bounded seller notification using the authored retention policy.
 		if listing.sellerProfileCode == "" then return end
 		state.mails[listing.sellerProfileCode] = state.mails[listing.sellerProfileCode] or {}
 		local characterName = self:CharacterDisplayName(listing.character)
-		local buyerName = listing.currentBidderExpeditionName ~= "" and listing.currentBidderExpeditionName or "다른 원정대"
+			local buyerName = listing.currentBidderExpeditionName ~= "" and listing.currentBidderExpeditionName
+				or _SystemTextCatalogLogic:Get("market.other_expedition")
 		local mails = state.mails[listing.sellerProfileCode]
-		table.insert(mails, { mailId = "mail:" .. listing.listingId, title = "대원 이적 완료",
-			message = "\"" .. characterName .. "\"가 \"" .. buyerName .. "\" 탐험대로 이적했습니다.",
-			sender = "이적시장 관리소", createdAtUtcMs = nowUtcMs, dueDateUtcMs = nowUtcMs + self.MailRetentionMs,
-			isRead = false })
-		while #mails > 100 do table.remove(mails, 1) end
+			table.insert(mails, { mailId = "mail:" .. listing.listingId,
+				title = _SystemTextCatalogLogic:Get("market.mail.transfer_title"),
+				message = _SystemTextCatalogLogic:Format("market.mail.transfer_message",
+					{ characterName = characterName, buyerName = buyerName }),
+				sender = _SystemTextCatalogLogic:Get("market.mail.sender"), createdAtUtcMs = nowUtcMs,
+			dueDateUtcMs = nowUtcMs + self:Rule("MAIL_RETENTION_MS"), isRead = false })
+		local mailboxMaxRows = self:Rule("MAILBOX_MAX_ROWS")
+		while #mails > mailboxMaxRows do table.remove(mails, 1) end
 	end
 
 	@ExecSpace("ServerOnly")
 	method boolean ProcessDueListings(table state, integer nowUtcMs)
+		-- Finalizes expired listings and creates their refund acquisition and mail side effects.
 		local changed = false
 		for id, listing in pairs(state.listings) do
 			if id ~= "schemaVersion" and (listing.state == "LISTED" or listing.state == "BIDDING") then
@@ -213,18 +307,22 @@ script TransferMarketLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table BuildPublicListing(table listing, string viewerProfileCode, integer nowUtcMs)
+		-- Projects one listing without exposing private bidder profile identifiers.
 		local price = listing.currentBid > 0 and listing.currentBid or listing.startPrice
 		local deadline = listing.currentBid > 0 and listing.auctionEndsAtUtcMs or listing.acceptUntilUtcMs
 		return { listingId = listing.listingId, sourceType = listing.sourceType, state = listing.state,
 			character = listing.character, sellerExpeditionName = listing.sellerExpeditionName,
 			startPrice = listing.startPrice, currentBid = listing.currentBid,
 			minimumBid = listing.currentBid > 0 and price + self:BidIncrement(price) or listing.startPrice,
+			bidIncrementMinimum = self:Rule("BID_INCREMENT_MIN"),
+			bidIncrementBasisPoints = self:Rule("BID_INCREMENT_BP"),
 			remainingMs = math.max(0, deadline - nowUtcMs), auctionEndsAtUtcMs = deadline,
 			myHighestBid = listing.currentBidderProfileCode == viewerProfileCode, version = listing.version }
 	end
 
 	@ExecSpace("ServerOnly")
 	method table BuildMarketView(table state, string viewerProfileCode, integer nowUtcMs)
+		-- Projects a bounded market view using the operator-authored response limit.
 		local rows = {}
 		for _, listingId in ipairs(state.listingOrder) do
 			local listing = listingId ~= "__ORDER_SENTINEL__" and listingId ~= "schemaVersion" and state.listings[listingId] or nil
@@ -237,12 +335,14 @@ script TransferMarketLogic extends Logic
 			return a.listingId < b.listingId
 		end)
 		local bounded = {}
-		for index = 1, math.min(#rows, 24) do table.insert(bounded, rows[index]) end
+		local publicLimit = self:Rule("PUBLIC_LISTING_MAX_ROWS")
+		for index = 1, math.min(#rows, publicLimit) do table.insert(bounded, rows[index]) end
 		return { schemaVersion = 1, serverNowUtcMs = nowUtcMs, listings = bounded }
 	end
 
 	@ExecSpace("ServerOnly")
 	method table BuildMailboxView(table state, string profileCode, integer nowUtcMs)
+		-- Projects non-expired transfer mails in newest-first order.
 		local rows = {}
 		for _, mail in ipairs(state.mails[profileCode] or {}) do
 			if mail.dueDateUtcMs > nowUtcMs then table.insert(rows, mail) end
@@ -253,6 +353,7 @@ script TransferMarketLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table BuildEntitlements(table state, string profileCode)
+		-- Projects only pending refund and acquisition entitlements for reconciliation.
 		local refunds = {}
 		for _, entry in ipairs(state.refunds[profileCode] or {}) do if entry.state == "PENDING" then table.insert(refunds, entry) end end
 		local acquisitions = {}
@@ -262,13 +363,14 @@ script TransferMarketLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table ApplyBid(table state, table args, integer nowUtcMs)
+		-- Applies one validated bid using the authored ceiling and auction duration.
 		local listing = state.listings[args.listingId]
 		if listing == nil or (listing.state ~= "LISTED" and listing.state ~= "BIDDING") then return { ok = false, code = "LISTING_NOT_AVAILABLE", mutated = false } end
 		if listing.sellerProfileCode ~= "" and listing.sellerProfileCode == args.bidderProfileCode then return { ok = false, code = "OWN_LISTING_BID_FORBIDDEN", mutated = false } end
 		if listing.appliedOps[args.operationId] == true then return { ok = true, code = "OK", duplicate = true, mutated = false, listing = listing, requiredDebit = 0 } end
 		local public = self:BuildPublicListing(listing, args.bidderProfileCode, nowUtcMs)
 		if public.remainingMs <= 0 then return { ok = false, code = "AUCTION_CLOSED", mutated = false } end
-		if args.amount < public.minimumBid or args.amount > 100000000 then return { ok = false, code = "BID_AMOUNT_INVALID", mutated = false, minimumBid = public.minimumBid } end
+		if args.amount < public.minimumBid or args.amount > self:Rule("BID_AMOUNT_MAX") then return { ok = false, code = "BID_AMOUNT_INVALID", mutated = false, minimumBid = public.minimumBid } end
 		local sameBidder = listing.currentBidderProfileCode == args.bidderProfileCode
 		local requiredDebit = sameBidder and (args.amount - listing.currentBid) or args.amount
 		if requiredDebit <= 0 then return { ok = false, code = "BID_AMOUNT_INVALID", mutated = false } end
@@ -277,7 +379,9 @@ script TransferMarketLogic extends Logic
 		listing.currentBid = args.amount
 		listing.currentBidderProfileCode = args.bidderProfileCode
 		listing.currentBidderExpeditionName = args.bidderExpeditionName
-		if listing.sourceType == "USER_RELEASE" and listing.state == "LISTED" then listing.auctionEndsAtUtcMs = nowUtcMs + self.AuctionMs end
+		if listing.sourceType == "USER_RELEASE" and listing.state == "LISTED" then
+			listing.auctionEndsAtUtcMs = nowUtcMs + self:GetAuctionMs()
+		end
 		listing.state = "BIDDING"
 		listing.version += 1
 		listing.appliedOps[args.operationId] = true
@@ -286,6 +390,10 @@ script TransferMarketLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table ApplyAction(table rawState, string action, table args, integer nowUtcMs)
+		-- Executes one aggregate command only after all lower catalogs are ready.
+		if not self:EnsureReady() then
+			return { ok = false, code = "MARKET_CATALOG_INVALID", mutated = false, state = rawState }
+		end
 		local state = self:NormalizeState(rawState)
 		local mutated = self:ProcessDueListings(state, nowUtcMs)
 		mutated = self:EnsureDailyListings(state, nowUtcMs) or mutated
@@ -304,7 +412,7 @@ script TransferMarketLogic extends Logic
 			local listing = { schemaVersion = 1, listingId = args.listingId, assetId = args.listingId,
 				sourceType = "USER_RELEASE", state = "RELEASE_PENDING", character = self:SanitizeCharacter(args.character),
 				sellerProfileCode = args.sellerProfileCode, sellerExpeditionName = args.sellerExpeditionName,
-				createdAtUtcMs = nowUtcMs, acceptUntilUtcMs = nowUtcMs + self.UserListingMs, auctionEndsAtUtcMs = 0,
+				createdAtUtcMs = nowUtcMs, acceptUntilUtcMs = nowUtcMs + self:GetUserListingMs(), auctionEndsAtUtcMs = 0,
 				startPrice = self:AuctionStartPrice(args.character), currentBid = 0, currentBidderProfileCode = "",
 				currentBidderExpeditionName = "", releasePayout = self:ReleasePayout(args.character), version = 1,
 				appliedOps = { schemaVersion = 1 } }

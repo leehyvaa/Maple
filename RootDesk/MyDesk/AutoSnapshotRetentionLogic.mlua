@@ -1,9 +1,19 @@
 @Logic
 script AutoSnapshotRetentionLogic extends Logic
 
-	property integer DetailRetentionMs = 604800000
+	property integer DetailRetentionMs = 0
 
-	property integer MaxSummaryHistory = 100
+	property integer MaxSummaryHistory = 0
+
+	@ExecSpace("ServerOnly")
+	method void EnsurePolicy()
+		if self.DetailRetentionMs <= 0 then
+			self.DetailRetentionMs = _PersistenceRuntimePolicyCatalogLogic:GetAutoSnapshotDetailRetentionMs()
+		end
+		if self.MaxSummaryHistory <= 0 then
+			self.MaxSummaryHistory = _PersistenceRuntimePolicyCatalogLogic:GetAutoSnapshotSummaryHistoryMax()
+		end
+	end
 
 	@ExecSpace("ServerOnly")
 	method void EnsureBuckets(table data)
@@ -13,6 +23,7 @@ script AutoSnapshotRetentionLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table BuildArchiveRecord(table job, table simulation, integer completedAtUtcMs)
+		self:EnsurePolicy()
 		local report = simulation.report or (simulation.run ~= nil and simulation.run.resultReport or {})
 		local detailedInput = { schemaVersion = 1, explorationId = job.jobId, userPartyId = job.snapshot.squadId,
 			dungeonId = job.dungeonId, nodeMapId = job.nodeMapId, directive = job.directive,
@@ -44,6 +55,7 @@ script AutoSnapshotRetentionLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method void TrimSummaryHistory(table history)
+		self:EnsurePolicy()
 		local rows = {}
 		for jobId, entry in pairs(history or {}) do
 			if jobId ~= "schemaVersion" then table.insert(rows, { jobId = jobId, completedAtUtcMs = entry.completedAtUtcMs or 0 }) end

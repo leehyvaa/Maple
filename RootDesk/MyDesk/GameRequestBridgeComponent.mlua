@@ -47,7 +47,10 @@ script GameRequestBridgeComponent extends Component
 		
 		        local manager = self.Entity:GetComponent("script.PlayerDBManagerComponent")
 		        if manager == nil or not manager.LoadComplete then
-		            self:ReceiveTrackedResult("Load", false, "LOAD_NOT_READY", "error.load_not_ready", "", 0, requestId, userId)
+		            local retryPolicy = _PersistenceRuntimePolicyCatalogLogic:GetClientLoadPollPolicy()
+		            local retryPayload = retryPolicy ~= nil and _HttpService:JSONEncode({ retryPolicy = retryPolicy }) or ""
+		            self:ReceiveTrackedResult("Load", false, "LOAD_NOT_READY", "error.load_not_ready",
+					retryPayload, 0, requestId, userId)
 		            return
 		        end
 		
@@ -61,349 +64,131 @@ script GameRequestBridgeComponent extends Component
 
 	@ExecSpace("Server")
 	method void RequestSetSquad(string squadId, string firstCharacterId, string secondCharacterId, string thirdCharacterId, integer expectedVersion, string clientActionId)
-		        local userId = senderUserId
-		        local authCode = self:ValidateCaller(userId, clientActionId, true)
-		        if authCode ~= "OK" then
-		            self:ReceiveResult("SetSquad", false, authCode, "error.auth_invalid", "", expectedVersion, userId)
-		            return
-		        end
-		
-		local squads = self.Entity:GetComponent("script.SquadDataComponent")
-		local squadsBefore = squads.PayloadJson
-		local result = squads:SetSquad(
-		            squadId,
-		            firstCharacterId,
-		            secondCharacterId,
-		            thirdCharacterId,
-		            expectedVersion,
-		            clientActionId,
-		            self.Entity:GetComponent("script.CharacterDataComponent"),
-		            self.Entity:GetComponent("script.PendingJobComponent"))
-		        local manager = self.Entity:GetComponent("script.PlayerDBManagerComponent")
-		if result.ok and result.mutated then
-			manager:MarkDomainDirty(_FoundationCatalogLogic.SquadsKey)
-			if not manager:SaveDirtyAndWait("SQUAD_UPDATE") then
-				squads.PayloadJson = squadsBefore
-				result.ok = false result.code = "SAVE_FAILED" result.mutated = false result.version = expectedVersion
-				log_error("DE-PH1 RPC_SAVE_FAILED operation=SetSquad")
-			end
+		local userId = senderUserId
+		local authCode = self:ValidateCaller(userId, clientActionId, true)
+		if authCode ~= "OK" then
+			self:ReceiveResult("SetSquad", false, authCode, "error.auth_invalid", "", expectedVersion, userId)
+			return
 		end
-		        local payloadJson = ""
-		        if result.ok then payloadJson = manager:BuildClientSnapshotJson() end
-		        log("DE-PH1 RPC_RESULT operation=SetSquad code=" .. result.code .. " mutated=" .. tostring(result.mutated))
-		        self:ReceiveResult("SetSquad", result.ok, result.code, "", payloadJson, result.version, userId)
+		local result = _SquadApplicationLogic:SetSquad(self.Entity, squadId, firstCharacterId,
+			secondCharacterId, thirdCharacterId, expectedVersion, clientActionId)
+		self:SendApplicationResult("SetSquad", result, userId)
 	end
 
 	@ExecSpace("Server")
 	method void RequestSetSpecialFormation(string formationKind, string firstCharacterId, string secondCharacterId, string thirdCharacterId, string fourthCharacterId, integer expectedVersion, string clientActionId)
-		-- Authenticates and persists one exact-four RAID, CHAMPIONS_A, or CHAMPIONS_B formation through the Squads domain.
 		local userId = senderUserId
 		local authCode = self:ValidateCaller(userId, clientActionId, true)
 		if authCode ~= "OK" then
 			self:ReceiveResult("SetSpecialFormation", false, authCode, "error.auth_invalid", "", expectedVersion, userId)
 			return
 		end
-		local squads = self.Entity:GetComponent("script.SquadDataComponent")
-		local manager = self.Entity:GetComponent("script.PlayerDBManagerComponent")
-		if squads == nil or manager == nil then
-			self:ReceiveResult("SetSpecialFormation", false, "DOMAIN_MISSING", "", "", expectedVersion, userId)
-			return
-		end
-		local squadsBefore = squads.PayloadJson
-		local result = squads:SetSpecialFormation(formationKind, firstCharacterId, secondCharacterId,
-			thirdCharacterId, fourthCharacterId, expectedVersion, clientActionId,
-			self.Entity:GetComponent("script.CharacterDataComponent"), self.Entity:GetComponent("script.PendingJobComponent"))
-		if result.ok and result.mutated then
-			manager:MarkDomainDirty(_FoundationCatalogLogic.SquadsKey)
-			if not manager:SaveDirtyAndWait("SPECIAL_FORMATION_UPDATE") then
-				squads.PayloadJson = squadsBefore
-				result.ok = false
-				result.code = "SAVE_FAILED"
-				result.mutated = false
-				result.version = expectedVersion
-				result.retryable = true
-			end
-		end
-		result.payloadJson = manager:BuildClientSnapshotJson()
-		log("DE-GDD09 SPECIAL_FORMATION_RPC kind=" .. formationKind .. " code=" .. result.code
-			.. " version=" .. tostring(result.version) .. " mutated=" .. tostring(result.mutated))
+		local result = _SquadApplicationLogic:SetSpecialFormation(self.Entity, formationKind,
+			firstCharacterId, secondCharacterId, thirdCharacterId, fourthCharacterId,
+			expectedVersion, clientActionId)
 		self:SendApplicationResult("SetSpecialFormation", result, userId)
 	end
 
 	@ExecSpace("Server")
 	method void RequestEquipItem(string characterId, string itemInstanceId, integer expectedVersion, string clientActionId)
-		        local userId = senderUserId
-		        local authCode = self:ValidateCaller(userId, clientActionId, true)
-		        if authCode ~= "OK" then
-		            self:ReceiveResult("EquipItem", false, authCode, "error.auth_invalid", "", expectedVersion, userId)
-		            return
-		        end
-		local inventory = self.Entity:GetComponent("script.PlayerInventoryComponent")
-		local characters = self.Entity:GetComponent("script.CharacterDataComponent")
-		local inventoryBefore = inventory.PayloadJson
-		local charactersBefore = characters.PayloadJson
-		local result = inventory:ApplyEquip(characterId, itemInstanceId, expectedVersion, clientActionId, characters)
-		local manager = self.Entity:GetComponent("script.PlayerDBManagerComponent")
-		if result.ok and result.mutated then
-			manager:MarkDomainsDirty({ _FoundationCatalogLogic.InventoryKey, _FoundationCatalogLogic.CharactersKey })
-			if not manager:SaveAllAndWait("EQUIP_ITEM") then
-				inventory.PayloadJson = inventoryBefore characters.PayloadJson = charactersBefore
-				result.ok = false result.code = "SAVE_FAILED" result.mutated = false result.version = expectedVersion
-				log_error("DE-PH4 EQUIP_SAVE_FAILED item=" .. itemInstanceId)
-			end
+		local userId = senderUserId
+		local authCode = self:ValidateCaller(userId, clientActionId, true)
+		if authCode ~= "OK" then
+			self:ReceiveResult("EquipItem", false, authCode, "error.auth_invalid", "", expectedVersion, userId)
+			return
 		end
-		        result.snapshot = result.ok and characters:BuildCombatantSnapshot(characterId, inventory) or nil
-		        local payloadJson = _HttpService:JSONEncode(result)
-		        log("DE-PH4 RPC_RESULT operation=EquipItem code=" .. result.code .. " version=" .. tostring(result.version))
-		        self:ReceiveResult("EquipItem", result.ok, result.code, "", payloadJson, result.version, userId)
+		local result = _SkillEquipmentApplicationLogic:EquipItem(self.Entity, characterId,
+			itemInstanceId, expectedVersion, clientActionId)
+		self:SendApplicationResult("EquipItem", result, userId)
 	end
 
 	@ExecSpace("Server")
 	method void RequestUnequipItem(string characterId, string slot, integer expectedVersion, string clientActionId)
-		        local userId = senderUserId
-		        local authCode = self:ValidateCaller(userId, clientActionId, true)
-		        if authCode ~= "OK" then
-		            self:ReceiveResult("UnequipItem", false, authCode, "error.auth_invalid", "", expectedVersion, userId)
-		            return
-		        end
-		local inventory = self.Entity:GetComponent("script.PlayerInventoryComponent")
-		local characters = self.Entity:GetComponent("script.CharacterDataComponent")
-		local inventoryBefore = inventory.PayloadJson
-		local charactersBefore = characters.PayloadJson
-		local result = inventory:ApplyUnequip(characterId, slot, expectedVersion, clientActionId, characters)
-		local manager = self.Entity:GetComponent("script.PlayerDBManagerComponent")
-		if result.ok and result.mutated then
-			manager:MarkDomainsDirty({ _FoundationCatalogLogic.InventoryKey, _FoundationCatalogLogic.CharactersKey })
-			if not manager:SaveAllAndWait("UNEQUIP_ITEM") then
-				inventory.PayloadJson = inventoryBefore characters.PayloadJson = charactersBefore
-				result.ok = false result.code = "SAVE_FAILED" result.mutated = false result.version = expectedVersion
-				log_error("DE-PH4 UNEQUIP_SAVE_FAILED slot=" .. slot)
-			end
+		local userId = senderUserId
+		local authCode = self:ValidateCaller(userId, clientActionId, true)
+		if authCode ~= "OK" then
+			self:ReceiveResult("UnequipItem", false, authCode, "error.auth_invalid", "", expectedVersion, userId)
+			return
 		end
-		        result.snapshot = result.ok and characters:BuildCombatantSnapshot(characterId, inventory) or nil
-		        local payloadJson = _HttpService:JSONEncode(result)
-		        log("DE-PH4 RPC_RESULT operation=UnequipItem code=" .. result.code .. " version=" .. tostring(result.version))
-		        self:ReceiveResult("UnequipItem", result.ok, result.code, "", payloadJson, result.version, userId)
+		local result = _SkillEquipmentApplicationLogic:UnequipItem(self.Entity, characterId,
+			slot, expectedVersion, clientActionId)
+		self:SendApplicationResult("UnequipItem", result, userId)
 	end
 
 	@ExecSpace("Server")
 	method void RequestSetGrowthPolicy(string characterId, string policyKind, integer expectedVersion, string clientActionId)
-		        local userId = senderUserId
-		        local authCode = self:ValidateCaller(userId, clientActionId, true)
-		        if authCode ~= "OK" then
-		            self:ReceiveResult("SetGrowthPolicy", false, authCode, "error.auth_invalid", "", expectedVersion, userId)
-		            return
-		        end
-		local characters = self.Entity:GetComponent("script.CharacterDataComponent")
-		local charactersBefore = characters.PayloadJson
-		local result = characters:SetGrowthPolicy(characterId, policyKind, expectedVersion, clientActionId)
-		local manager = self.Entity:GetComponent("script.PlayerDBManagerComponent")
-		if result.ok and result.mutated then
-			manager:MarkDomainDirty(_FoundationCatalogLogic.CharactersKey)
-			if not manager:SaveDirtyAndWait("GROWTH_POLICY_PRESET") then
-				characters.PayloadJson = charactersBefore
-				result.ok = false result.code = "SAVE_FAILED" result.mutated = false result.version = expectedVersion
-				log_error("DE-PH4 GROWTH_POLICY_SAVE_FAILED character=" .. characterId)
-			end
+		local userId = senderUserId
+		local authCode = self:ValidateCaller(userId, clientActionId, true)
+		if authCode ~= "OK" then
+			self:ReceiveResult("SetGrowthPolicy", false, authCode, "error.auth_invalid", "", expectedVersion, userId)
+			return
 		end
-		        local payloadJson = _HttpService:JSONEncode(result)
-		        log("DE-PH4 RPC_RESULT operation=SetGrowthPolicy code=" .. result.code .. " version=" .. tostring(result.version))
-		        self:ReceiveResult("SetGrowthPolicy", result.ok, result.code, "", payloadJson, result.version, userId)
+		local result = _GrowthApplicationLogic:SetPresetPolicy(self.Entity, characterId,
+			policyKind, expectedVersion, clientActionId)
+		self:SendApplicationResult("SetGrowthPolicy", result, userId)
 	end
 
 	@ExecSpace("Server")
 	method void RequestStartRun(integer expectedVersion, string clientActionId, string requestContext, string dungeonId, string squadId)
-		        -- Starts a run and tags the result with its owning presentation flow.
-		        local userId = senderUserId
-		        self.LastRequestContext = requestContext
-		        local authCode = self:ValidateCaller(userId, clientActionId, true)
-		        if authCode ~= "OK" then
-		            self:ReceiveTrackedResult("StartRun", false, authCode, "error.auth_invalid", "", expectedVersion, clientActionId, userId)
-		            return
-		        end
-		if not _HeadlessCombatLogic.IsReady then
-			self:ReceiveTrackedResult("StartRun", false, "SIM_NOT_READY", "error.internal_error", "", expectedVersion, clientActionId, userId)
+		local userId = senderUserId
+		self.LastRequestContext = requestContext
+		local authCode = self:ValidateCaller(userId, clientActionId, true)
+		if authCode ~= "OK" then
+			self:ReceiveTrackedResult("StartRun", false, authCode, "error.auth_invalid", "", expectedVersion, clientActionId, userId)
 			return
 		end
-		local core = self.Entity:GetComponent("script.PlayerCoreDataComponent")
-		if core == nil or core:GetOrCreatePublicOwnerId() == "" then
-			self:ReceiveTrackedResult("StartRun", false, "SAVE_FAILED", "", "", expectedVersion, clientActionId, userId)
-			return
-		end
-		
-		local player = self.Entity.PlayerComponent
-		local runState = self.Entity:GetComponent("script.PlayerRunStateComponent")
-		local characters = self.Entity:GetComponent("script.CharacterDataComponent")
-		local resources = self.Entity:GetComponent("script.PlayerResourceComponent")
-		local runBefore = runState.PayloadJson
-		local charactersBefore = characters.PayloadJson
-		local resourcesBefore = resources.PayloadJson
-		local result = runState:StartRun(
-		            player.ProfileCode,
-		            expectedVersion,
-		            clientActionId,
-		            dungeonId,
-		            squadId,
-		            self.Entity:GetComponent("script.SquadDataComponent"),
-			characters,
-		            self.Entity:GetComponent("script.PlayerInventoryComponent"),
-		            self.Entity:GetComponent("script.PendingJobComponent"),
-			resources,
-		            requestContext == "PRACTICE" and "PRACTICE" or "STANDARD")
-		        if result.ok and result.mutated then
-			local manager = self.Entity:GetComponent("script.PlayerDBManagerComponent")
-			manager:MarkDomainsDirty({ _FoundationCatalogLogic.ActiveRunKey, _FoundationCatalogLogic.CharactersKey, _FoundationCatalogLogic.ResourcesKey })
-			if not manager:SaveAllAndWait("MANUAL_DISPATCH") then
-				runState.PayloadJson = runBefore characters.PayloadJson = charactersBefore resources.PayloadJson = resourcesBefore
-				result.ok = false result.code = "SAVE_FAILED" result.mutated = false result.version = expectedVersion
-				result.run = nil result.manual = nil result.replay = nil
-				log_error("DE-PH1 MANUAL_DISPATCH_SAVE_FAILED")
-			end
-		        end
-		        self.ActiveRunVersion = result.version
-		        local payloadJson = _HttpService:JSONEncode(result)
-		        log("DE-PH1 RPC_RESULT operation=StartRun code=" .. result.code .. " version=" .. tostring(result.version))
-		        self:ReceiveTrackedResult("StartRun", result.ok, result.code, "", payloadJson, result.version, clientActionId, userId)
+		local result = _ManualExplorationApplicationLogic:StartRun(self.Entity, expectedVersion,
+			clientActionId, requestContext, dungeonId, squadId)
+		if result.updateActiveVersion ~= false then self.ActiveRunVersion = result.version end
+		self:ReceiveTrackedResult("StartRun", result.ok, result.code, result.messageKey or "",
+			result.payloadJson or "", result.version, clientActionId, userId)
 	end
 
 	@ExecSpace("Server")
 	method void RequestChooseNode(string runId, string targetNodeId, integer expectedVersion, string clientActionId)
-		        local userId = senderUserId
-		        local authCode = self:ValidateCaller(userId, clientActionId, true)
-		        if authCode ~= "OK" then
-		            self:ReceiveResult("ChooseNode", false, authCode, "error.auth_invalid", "", expectedVersion, userId)
-		            return
-		        end
-		local player = self.Entity.PlayerComponent
-		local runState = self.Entity:GetComponent("script.PlayerRunStateComponent")
-		local runBefore = runState.PayloadJson
-		local result = runState:ChooseNode(
-		            player.ProfileCode,
-		            runId,
-		            targetNodeId,
-		            expectedVersion,
-		            clientActionId)
-		if result.ok and result.mutated then
-			local manager = self.Entity:GetComponent("script.PlayerDBManagerComponent")
-			manager:MarkDomainDirty(_FoundationCatalogLogic.ActiveRunKey)
-			if not manager:SaveDirtyAndWait("LEGACY_CHOOSE_NODE") then
-				runState.PayloadJson = runBefore
-				result.ok = false result.code = "SAVE_FAILED" result.mutated = false result.version = expectedVersion
-				result.run = nil result.replay = nil
-				log_error("DE-PH1 CHOOSE_NODE_SAVE_FAILED")
-			end
-		        end
-		        self.ActiveRunVersion = result.version
-		        local payloadJson = _HttpService:JSONEncode(result)
-		        log("DE-PH1 RPC_RESULT operation=ChooseNode target=" .. targetNodeId .. " code=" .. result.code .. " version=" .. tostring(result.version))
-		        self:ReceiveResult("ChooseNode", result.ok, result.code, "", payloadJson, result.version, userId)
+		local userId = senderUserId
+		local authCode = self:ValidateCaller(userId, clientActionId, true)
+		if authCode ~= "OK" then
+			self:ReceiveResult("ChooseNode", false, authCode, "error.auth_invalid", "", expectedVersion, userId)
+			return
+		end
+		local result = _ManualExplorationApplicationLogic:ChooseNode(self.Entity, runId,
+			targetNodeId, expectedVersion, clientActionId)
+		if result.updateActiveVersion ~= false then self.ActiveRunVersion = result.version end
+		self:SendApplicationResult("ChooseNode", result, userId)
 	end
 
 	@ExecSpace("Server")
 	method void RequestManualCommand(string runId, string command, string argument, integer expectedVersion, string clientActionId)
-		-- Validates the caller and forwards one allow-listed manual command or the atomic pre-action cancel.
 		local userId = senderUserId
 		local authCode = self:ValidateCaller(userId, clientActionId, true)
 		if authCode ~= "OK" then self:ReceiveTrackedResult("ManualCommand", false, authCode, "error.auth_invalid", "", expectedVersion, clientActionId, userId) return end
-		if command == nil or #command < 1 or #command > 40 or argument == nil or #argument > 160 then
-			self:ReceiveTrackedResult("ManualCommand", false, "INVALID_PAYLOAD", "", "", expectedVersion, clientActionId, userId)
-			return
-		end
-		local runState = self.Entity:GetComponent("script.PlayerRunStateComponent")
-		local resources = self.Entity:GetComponent("script.PlayerResourceComponent")
-		local characters = self.Entity:GetComponent("script.CharacterDataComponent")
-		local runBefore = runState.PayloadJson
-		local resourcesBefore = resources.PayloadJson
-		local charactersBefore = characters.PayloadJson
-		local result = nil
-		if command == "CANCEL_RUN" then
-			result = runState:CancelBeforeFirstAction(self.Entity.PlayerComponent.ProfileCode, runId,
-				expectedVersion, clientActionId, resources, characters)
-		else
-			result = runState:ApplyManualCommand(self.Entity.PlayerComponent.ProfileCode, runId, command,
-				argument, expectedVersion, clientActionId)
-		end
-		if result.ok and (result.mutated or result.requiresSave == true) then
-			local manager = self.Entity:GetComponent("script.PlayerDBManagerComponent")
-			local saved = false
-			if command == "CANCEL_RUN" then
-				manager:MarkDomainsDirty({ _FoundationCatalogLogic.ActiveRunKey,
-					_FoundationCatalogLogic.CharactersKey, _FoundationCatalogLogic.ResourcesKey })
-				saved = manager:SaveAllAndWait("MANUAL_CANCEL_BEFORE_ACTION")
-			else
-				manager:MarkDomainDirty(_FoundationCatalogLogic.ActiveRunKey)
-				saved = manager:SaveDirtyAndWait("MANUAL_COMMAND")
-			end
-			if not saved then
-				runState.PayloadJson = runBefore
-				resources.PayloadJson = resourcesBefore
-				characters.PayloadJson = charactersBefore
-				result.ok = false result.code = "SAVE_FAILED" result.mutated = false result.version = expectedVersion
-				result.run = nil result.manual = nil result.replay = nil result.stateDelta = nil
-				log_error("DE-PH7 MANUAL_COMMAND_SAVE_FAILED command=" .. command)
-			end
-		end
-		self.ActiveRunVersion = result.version
-		local payloadJson = _HttpService:JSONEncode(result)
-		log("DE-PH7 RPC_RESULT command=" .. command .. " code=" .. result.code .. " stop=" .. tostring(result.stopReason) .. " version=" .. tostring(result.version))
-		self:ReceiveTrackedResult("ManualCommand", result.ok, result.code, "", payloadJson, result.version, clientActionId, userId)
+		local result = _ManualExplorationApplicationLogic:ManualCommand(self.Entity, runId,
+			command, argument, expectedVersion, clientActionId)
+		if result.updateActiveVersion ~= false then self.ActiveRunVersion = result.version end
+		self:ReceiveTrackedResult("ManualCommand", result.ok, result.code, result.messageKey or "",
+			result.payloadJson or "", result.version, clientActionId, userId)
 	end
 
 	@ExecSpace("Server")
 	method void RequestClaimResult(string runId, integer expectedVersion, string clientActionId)
-		        local userId = senderUserId
-		        local authCode = self:ValidateCaller(userId, clientActionId, true)
-		        if authCode ~= "OK" then
-		            self:ReceiveResult("ClaimResult", false, authCode, "error.auth_invalid", "", expectedVersion, userId)
-		            return
-		        end
-		
-		        local player = self.Entity.PlayerComponent
-		local runState = self.Entity:GetComponent("script.PlayerRunStateComponent")
-		local resources = self.Entity:GetComponent("script.PlayerResourceComponent")
+		local userId = senderUserId
+		local authCode = self:ValidateCaller(userId, clientActionId, true)
+		if authCode ~= "OK" then
+			self:ReceiveResult("ClaimResult", false, authCode, "error.auth_invalid", "", expectedVersion, userId)
+			return
+		end
+		local player = self.Entity.PlayerComponent
 		local manager = self.Entity:GetComponent("script.PlayerDBManagerComponent")
-		local characters = self.Entity:GetComponent("script.CharacterDataComponent")
-		local inventory = self.Entity:GetComponent("script.PlayerInventoryComponent")
-		local history = self.Entity:GetComponent("script.RunHistoryComponent")
-		local runBefore = runState.PayloadJson
-		local resourcesBefore = resources.PayloadJson
-		local charactersBefore = characters.PayloadJson
-		local inventoryBefore = inventory.PayloadJson
-		local historyBefore = history.PayloadJson
-		local result = runState:ClaimRunResult(
-		            player.ProfileCode,
-		            runId,
-		            expectedVersion,
-		            clientActionId,
-		            resources,
-		            manager,
-			characters,
-			inventory,
-			history)
-		local payloadChanged = runState.PayloadJson ~= runBefore or resources.PayloadJson ~= resourcesBefore
-			or characters.PayloadJson ~= charactersBefore or inventory.PayloadJson ~= inventoryBefore
-			or history.PayloadJson ~= historyBefore
-		local acknowledgementOk = result.saveOk == true
-		if payloadChanged and not acknowledgementOk then
-			manager:MarkDomainsDirty({ _FoundationCatalogLogic.ActiveRunKey, _FoundationCatalogLogic.ResourcesKey,
-				_FoundationCatalogLogic.InventoryKey, _FoundationCatalogLogic.CharactersKey,
-				_FoundationCatalogLogic.RunHistoryKey })
-			acknowledgementOk = manager:SaveAllAndWait("SETTLEMENT_ACK")
+		local result = _ExplorationSettlementApplicationLogic:ClaimManual(
+			self.Entity, player.ProfileCode, runId, expectedVersion, clientActionId)
+		self.ActiveRunVersion = result.version
+		if result.ok then
+			result.snapshot = _HttpService:JSONDecode(manager:BuildClientSnapshotJson())
 		end
-		if payloadChanged and not acknowledgementOk then
-			runState.PayloadJson = runBefore resources.PayloadJson = resourcesBefore characters.PayloadJson = charactersBefore
-			inventory.PayloadJson = inventoryBefore history.PayloadJson = historyBefore
-			result.ok = false result.code = "SAVE_FAILED" result.mutated = false result.version = expectedVersion
-			result.run = nil result.cargo = nil result.reportFacts = nil result.seasonPassXp = nil
-			log_error("DE-PH1 SETTLEMENT_ACK_SAVE_FAILED run=" .. runId)
-		end
-		        self.ActiveRunVersion = result.version
-		        if result.ok then
-		            result.snapshot = _HttpService:JSONDecode(manager:BuildClientSnapshotJson())
-		        end
-		        local payloadJson = _HttpService:JSONEncode(result)
-		        log("DE-PH1 RPC_RESULT operation=ClaimResult code=" .. result.code .. " version=" .. tostring(result.version))
-		        self:ReceiveResult("ClaimResult", result.ok, result.code, "", payloadJson, result.version, userId)
+		local payloadJson = _HttpService:JSONEncode(result)
+		log("DE-PH1 RPC_RESULT operation=ClaimResult code=" .. result.code .. " version=" .. tostring(result.version))
+		self:ReceiveResult("ClaimResult", result.ok, result.code, "", payloadJson, result.version, userId)
 	end
 
 	@ExecSpace("Server")
@@ -437,7 +222,7 @@ script GameRequestBridgeComponent extends Component
 		local userId = senderUserId
 		local authCode = self:ValidateCaller(userId, clientActionId, true)
 		if authCode ~= "OK" then self:ReceiveResult("ClaimAuto", false, authCode, "", "", 0, userId) return end
-		self:SendApplicationResult("ClaimAuto", _FacilityJobApplicationLogic:ClaimAutoExploration(
+		self:SendApplicationResult("ClaimAuto", _ExplorationSettlementApplicationLogic:ClaimAuto(
 			self.Entity, squadId, jobId, clientActionId), userId)
 	end
 
@@ -467,6 +252,16 @@ script GameRequestBridgeComponent extends Component
 		local authCode = self:ValidateCaller(userId, requestId, true)
 		if authCode ~= "OK" then self:ReceiveResult("GetLifecycle", false, authCode, "", "", 0, userId) return end
 		self:SendApplicationResult("GetLifecycle", _FacilityJobApplicationLogic:GetLifecycle(self.Entity), userId)
+	end
+
+	@ExecSpace("Server")
+	method void RequestSetScoutPreference(string preference, string clientActionId)
+		-- Keeps every client mutation behind the player-owned bridge and its common auth/rate-limit contract.
+		local userId = senderUserId
+		local authCode = self:ValidateCaller(userId, clientActionId, true)
+		if authCode ~= "OK" then self:ReceiveResult("SetScoutPreference", false, authCode, "", "", 0, userId) return end
+		self:SendApplicationResult("SetScoutPreference",
+			_ScoutPreferenceApplicationLogic:SetScoutPreference(self.Entity, preference), userId)
 	end
 
 	@ExecSpace("Server")
@@ -1048,8 +843,8 @@ script GameRequestBridgeComponent extends Component
 	method string ValidateCaller(string userId, string clientActionId, boolean requireLoad)
 		        local player = self.Entity.PlayerComponent
 		        if player == nil or player.UserId ~= userId then return "AUTH_INVALID" end
-		        if clientActionId == nil or #clientActionId < 8 or #clientActionId > 80 then return "INVALID_PAYLOAD" end
-		        if not _FoundationCatalogLogic.IsReady then return "DATA_RULE_INVALID" end
+		        if not _CoreSchemaLogic:IsOperationId(clientActionId) then return "INVALID_PAYLOAD" end
+		        if not _ProjectReadinessLogic:EnsureReady() then return "DATA_RULE_INVALID" end
 		        local owner = self.Entity:GetComponent("script.PlayerIdentityComponent")
 		        if owner == nil or not owner:MatchesCurrentPlayer() then return "NOT_OWNER" end
 		        if requireLoad then
@@ -1064,7 +859,14 @@ script GameRequestBridgeComponent extends Component
 		-- Commits one RPC result locally and preserves its exact request identity for screen ownership checks.
 		log("DE-PH1 CLIENT_RESULT operation=" .. operation .. " ok=" .. tostring(ok) .. " code=" .. code
 			.. " version=" .. tostring(currentVersion) .. " action=" .. tostring(clientActionId))
-		if operation == "Load" and not ok and code == "LOAD_NOT_READY" and self.LoadRetryCount < 20 then
+		local retryPolicy = nil
+		if operation == "Load" and not ok and code == "LOAD_NOT_READY" and payloadJson ~= nil and payloadJson ~= "" then
+			local envelope = _HttpService:JSONDecode(payloadJson)
+			retryPolicy = envelope ~= nil and envelope.retryPolicy or nil
+		end
+		if retryPolicy ~= nil and (retryPolicy.maxAttempts or 0) > 0
+			and (retryPolicy.delayMs or 0) > 0 and (retryPolicy.millisecondsPerSecond or 0) > 0
+			and self.LoadRetryCount < retryPolicy.maxAttempts then
 			self.LoadRetryCount += 1
 			if self.LoadRetryTimerId > 0 then _TimerService:ClearTimer(self.LoadRetryTimerId) end
 			local retryActionId = clientActionId
@@ -1072,7 +874,7 @@ script GameRequestBridgeComponent extends Component
 			self.LoadRetryTimerId = _TimerService:SetTimerOnce(function()
 				self.LoadRetryTimerId = 0
 				self:RequestLoad(retryActionId)
-			end, 0.5)
+			end, retryPolicy.delayMs / retryPolicy.millisecondsPerSecond)
 			return
 		end
 		if operation == "Load" and ok then self.LoadRetryCount = 0 end
@@ -1082,6 +884,11 @@ script GameRequestBridgeComponent extends Component
 		self.LastResultCode = code
 		self.LastResultOk = ok
 		self.ResultSequence += 1
+		_UIPresentationEventBusLogic:Publish("REQUEST_RESULT", operation, _HttpService:JSONEncode({
+			ok = ok, code = code, messageKey = messageKey or "", payloadJson = payloadJson or "",
+			currentVersion = currentVersion, clientActionId = clientActionId or "",
+			requestContext = self.LastRequestContext or "",
+			sequence = self.ResultSequence }))
 		if not ok then return end
 
 		if operation == "Load" then

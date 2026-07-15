@@ -15,16 +15,79 @@ script SquadDataComponent extends Component
 	end
 
 	@ExecSpace("ServerOnly")
+	method boolean IsPositiveInteger(any value)
+		return type(value) == "number" and value >= 1 and math.floor(value) == value
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean ValidateRegularMemberIds(any memberIds)
+		if not _SquadRuleCatalogLogic:EnsureLoaded() then return false end
+		if memberIds == nil then return true end
+		if type(memberIds) ~= "table"
+			or #memberIds > _SquadRuleCatalogLogic:GetInteger("REGULAR_MEMBER_MAX") then return false end
+		local seen = {}
+		local count = 0
+		for index, characterId in pairs(memberIds) do
+			if type(index) ~= "number" or index < 1 or math.floor(index) ~= index
+				or type(characterId) ~= "string" or characterId == "" or seen[characterId] == true then return false end
+			seen[characterId] = true
+			count += 1
+		end
+		return count == #memberIds
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean ValidateSpecialFormation(table special, string formationKind)
+		local formation = special[formationKind]
+		if type(formation) ~= "table" or formation.schemaVersion ~= 2
+			or formation.formationKind ~= formationKind or not self:IsPositiveInteger(formation.version)
+			or type(formation.lastActionId) ~= "string" or type(formation.sourceSquadId) ~= "string" then return false end
+		if formation.memberIds == nil then return true end
+		return _SpecialFormationRulesLogic:ValidateMemberIds(formationKind, formation.memberIds).ok
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean ValidatePayload()
+		local data = self:GetData()
+		if not _SquadRuleCatalogLogic:EnsureLoaded() then return false end
+		local squadCount = _SquadRuleCatalogLogic:GetInteger("REGULAR_SQUAD_COUNT")
+		if type(data) ~= "table" or data.schemaVersion ~= 1
+			or not self:IsPositiveInteger(data.dataVersion) or type(data.activeSquadId) ~= "string"
+			or data.activeSquadId == "" or type(data.squads) ~= "table" or #data.squads ~= squadCount then return false end
+		local squadIds = {}
+		local arrayCount = 0
+		for index, squad in pairs(data.squads) do
+			if type(index) ~= "number" or index < 1 or math.floor(index) ~= index or type(squad) ~= "table"
+				or type(squad.squadId) ~= "string" or squad.squadId == "" or squadIds[squad.squadId] == true
+				or not self:IsPositiveInteger(squad.version) or not self:ValidateRegularMemberIds(squad.memberIds) then return false end
+			if squad.lastActionId ~= nil and type(squad.lastActionId) ~= "string" then return false end
+			squadIds[squad.squadId] = true
+			arrayCount += 1
+		end
+		if arrayCount ~= #data.squads or squadIds[data.activeSquadId] ~= true then return false end
+		local special = data.specialFormations
+		return type(special) == "table" and special.schemaVersion == 2
+			and self:ValidateSpecialFormation(special, "RAID")
+			and self:ValidateSpecialFormation(special, "CHAMPIONS_A")
+			and self:ValidateSpecialFormation(special, "CHAMPIONS_B")
+	end
+
+	@ExecSpace("ServerOnly")
 	method table MigrateToCurrent()
-		-- Preserves the three regular squads and adds separately versioned four-person special formations.
+		-- Preserves regular squads and adds separately versioned special formations under one cardinality policy.
+		if not _SquadRuleCatalogLogic:EnsureLoaded() then
+			return { ok = false, changed = false, code = "SQUAD_RULE_NOT_READY" }
+		end
 		local data = self:GetData()
 		if data == nil then return { ok = false, changed = false } end
 		data.squads = data.squads or {}
+		local squadCount = _SquadRuleCatalogLogic:GetInteger("REGULAR_SQUAD_COUNT")
 		local changed = false
 		local usedIds = {}
 		for index, squad in ipairs(data.squads) do
 			if squad.squadId == nil or squad.squadId == "" then
-				squad.squadId = "squad-" .. string.format("%02d", index)
+				squad.squadId = _SquadRuleCatalogLogic:BuildRegularSquadId(index)
+				if squad.squadId == "" then return { ok = false, changed = false, code = "SQUAD_ID_POLICY_INVALID" } end
 				changed = true
 			end
 			usedIds[squad.squadId] = true
@@ -34,16 +97,17 @@ script SquadDataComponent extends Component
 			end
 			squad.version = squad.version or 1
 		end
-		for index = #data.squads + 1, 3 do
-			local squadId = "squad-" .. string.format("%02d", index)
+		for index = #data.squads + 1, squadCount do
+			local squadId = _SquadRuleCatalogLogic:BuildRegularSquadId(index)
+			if squadId == "" then return { ok = false, changed = false, code = "SQUAD_ID_POLICY_INVALID" } end
 			while usedIds[squadId] == true do squadId = squadId .. "-reserve" end
 			table.insert(data.squads, { squadId = squadId, version = 1 })
 			usedIds[squadId] = true
 			changed = true
 		end
-		if #data.squads > 3 then
+		if #data.squads > squadCount then
 			local trimmed = {}
-			for index = 1, 3 do table.insert(trimmed, data.squads[index]) end
+			for index = 1, squadCount do table.insert(trimmed, data.squads[index]) end
 			data.squads = trimmed
 			changed = true
 		end
@@ -67,7 +131,8 @@ script SquadDataComponent extends Component
 		if changed then
 			data.dataVersion = (data.dataVersion or 1) + 1
 			self.PayloadJson = _HttpService:JSONEncode(data)
-			log("DE-DATA SQUAD_MIGRATED slots=3 special=RAID4,CHAMPIONS_A4,CHAMPIONS_B4")
+			log("DE-DATA SQUAD_MIGRATED slots=" .. tostring(squadCount)
+				.. " specialMembers=" .. tostring(_SquadRuleCatalogLogic:GetInteger("SPECIAL_MEMBER_REQUIRED")))
 		end
 		return { ok = true, changed = changed }
 	end
@@ -84,12 +149,14 @@ script SquadDataComponent extends Component
 
 	@ExecSpace("ServerOnly")
 	method string InferChampionsSourceSquadId(table data, table memberIds, string excludedSquadId)
-		-- A championship team is one selected regular three-person squad plus one reserve.
+		-- A championship team is one selected regular squad plus the policy-defined reserve capacity.
+		if not _SquadRuleCatalogLogic:EnsureLoaded() then return "" end
+		local sourceMemberCount = _SquadRuleCatalogLogic:GetInteger("CHAMPIONS_SOURCE_MEMBER_REQUIRED")
 		local selected = {}
 		for _, characterId in ipairs(memberIds or {}) do selected[characterId] = true end
 		for _, squad in ipairs(data ~= nil and data.squads or {}) do
 			local regular = squad.memberIds or {}
-			if squad.squadId ~= excludedSquadId and #regular == 3 then
+			if squad.squadId ~= excludedSquadId and #regular == sourceMemberCount then
 				local included = true
 				for _, characterId in ipairs(regular) do if selected[characterId] ~= true then included = false break end end
 				if included then return squad.squadId end
@@ -100,7 +167,7 @@ script SquadDataComponent extends Component
 
 	@ExecSpace("ServerOnly")
 	method table RemoveCharacterFromAllSquads(string characterId, string clientActionId)
-		-- Removes a character from regular squads and invalidates any affected exact-four special formation.
+		-- Removes a character from regular squads and invalidates any affected exact-size special formation.
 		local data = self:GetData()
 		if data == nil then return { ok = false, code = "LOAD_NOT_READY", mutated = false } end
 		local changed = false
@@ -134,7 +201,7 @@ script SquadDataComponent extends Component
 
 	@ExecSpace("ServerOnly")
 	method table SetSpecialFormation(string formationKind, string firstCharacterId, string secondCharacterId, string thirdCharacterId, string fourthCharacterId, integer expectedVersion, string clientActionId, any characterData, any pendingJobs)
-		-- Commits one exact-four RAID or CHAMPIONS formation after server-side ownership and availability checks.
+		-- Commits one exact-size RAID or CHAMPIONS formation after server-side ownership and availability checks.
 		local data = self:GetData()
 		if data == nil then return { ok = false, code = "LOAD_NOT_READY", version = 0, mutated = false } end
 		local migration = _SpecialFormationRulesLogic:EnsureSchema(data)
@@ -169,9 +236,13 @@ script SquadDataComponent extends Component
 			end
 		end
 		local old = formation.memberIds or {}
-		if #old == 4 and old[1] == memberIds[1] and old[2] == memberIds[2]
-			and old[3] == memberIds[3] and old[4] == memberIds[4]
-			and (formation.sourceSquadId or "") == sourceSquadId then
+		local unchanged = #old == #memberIds
+		if unchanged then
+			for index, memberId in ipairs(memberIds) do
+				if old[index] ~= memberId then unchanged = false break end
+			end
+		end
+		if unchanged and (formation.sourceSquadId or "") == sourceSquadId then
 			return { ok = true, code = "OK", version = formation.version, mutated = false, formation = formation }
 		end
 		formation.memberIds = memberIds
@@ -202,20 +273,32 @@ script SquadDataComponent extends Component
 		end
 		
 		local memberIds = { firstCharacterId, secondCharacterId, thirdCharacterId }
+		if not _SquadRuleCatalogLogic:EnsureLoaded()
+			or #memberIds ~= _SquadRuleCatalogLogic:GetInteger("REGULAR_MEMBER_REQUIRED") then
+			return { ok = false, code = "SQUAD_MEMBER_COUNT", version = squad.version, mutated = false }
+		end
 		local currentMemberIds = squad.memberIds or {}
-		if #currentMemberIds == 3 and currentMemberIds[1] == firstCharacterId
-			and currentMemberIds[2] == secondCharacterId and currentMemberIds[3] == thirdCharacterId then
+		local unchanged = #currentMemberIds == #memberIds
+		if unchanged then
+			for index, memberId in ipairs(memberIds) do
+				if currentMemberIds[index] ~= memberId then unchanged = false break end
+			end
+		end
+		if unchanged then
 			return { ok = true, code = "OK", version = squad.version, mutated = false }
 		end
-		if firstCharacterId == secondCharacterId or firstCharacterId == thirdCharacterId
-			or secondCharacterId == thirdCharacterId then
-			return { ok = false, code = "CHARACTER_DUPLICATED", version = squad.version, mutated = false }
+		local seen = {}
+		for _, characterId in ipairs(memberIds) do
+			if seen[characterId] then
+				return { ok = false, code = "CHARACTER_DUPLICATED", version = squad.version, mutated = false }
+			end
+			seen[characterId] = true
 		end
 		for _, characterId in ipairs(memberIds) do
 			local eligibility = characterData:GetEligibility(characterId, pendingJobs)
 			if not eligibility.ok then return { ok = false, code = eligibility.code, version = squad.version, mutated = false } end
 		end
-		squad.memberIds = { firstCharacterId, secondCharacterId, thirdCharacterId }
+		squad.memberIds = memberIds
 		squad.version += 1
 		squad.lastActionId = clientActionId
 		data.activeSquadId = squadId

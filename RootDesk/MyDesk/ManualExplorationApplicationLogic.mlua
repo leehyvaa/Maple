@@ -1,0 +1,161 @@
+@Logic
+script ManualExplorationApplicationLogic extends Logic
+
+	@ExecSpace("ServerOnly")
+	method void OnBeginPlay()
+		log("DE-ARCH MANUAL_EXPLORATION_APPLICATION_READY pattern=ApplicationService")
+	end
+
+	@ExecSpace("ServerOnly")
+	method table Failure(string code, string messageKey, integer version)
+		return { ok = false, code = code, messageKey = messageKey or "", payloadJson = "",
+			version = version or 0, updateActiveVersion = false }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table Result(table domainResult)
+		return {
+			ok = domainResult.ok,
+			code = domainResult.code,
+			messageKey = domainResult.messageKey or "",
+			payloadJson = _HttpService:JSONEncode(domainResult),
+			version = domainResult.version or 0,
+			updateActiveVersion = true
+		}
+	end
+
+	@ExecSpace("ServerOnly")
+	method table StartRun(Entity owner, integer expectedVersion, string clientActionId,
+		string requestContext, string dungeonId, string squadId)
+		if not _HeadlessCombatLogic.IsReady then
+			return self:Failure("SIM_NOT_READY", "error.internal_error", expectedVersion)
+		end
+		local core = owner:GetComponent("script.PlayerCoreDataComponent")
+		local player = owner.PlayerComponent
+		local runState = owner:GetComponent("script.PlayerRunStateComponent")
+		local squads = owner:GetComponent("script.SquadDataComponent")
+		local characters = owner:GetComponent("script.CharacterDataComponent")
+		local inventory = owner:GetComponent("script.PlayerInventoryComponent")
+		local pending = owner:GetComponent("script.PendingJobComponent")
+		local resources = owner:GetComponent("script.PlayerResourceComponent")
+		if core == nil or player == nil or runState == nil or squads == nil or characters == nil
+			or inventory == nil or pending == nil or resources == nil then
+			return self:Failure("DOMAIN_MISSING", "", expectedVersion)
+		end
+		if core:GetOrCreatePublicOwnerId() == "" then return self:Failure("SAVE_FAILED", "", expectedVersion) end
+		local unitOfWork = _PersistenceUnitOfWorkLogic:Begin(owner, {
+			{ target = runState, domainKey = _PersistenceDomainRegistryLogic.ActiveRunKey },
+			{ target = characters, domainKey = _PersistenceDomainRegistryLogic.CharactersKey },
+			{ target = resources, domainKey = _PersistenceDomainRegistryLogic.ResourcesKey }
+		})
+		if not unitOfWork.ok then return self:Failure(unitOfWork.code, "", expectedVersion) end
+		local rivalQuery = _SharedEndgameStorageLogic:QuerySnapshots(DateTime.UtcNow.Elapsed, "",
+			_SharedStoragePolicyCatalogLogic:GetInteger("SNAPSHOT_QUERY_LIMIT_MAX"))
+		local rivalCandidates = rivalQuery.ok and (rivalQuery.snapshots or {}) or {}
+		local result = runState:StartRun(player.ProfileCode, expectedVersion, clientActionId,
+			dungeonId, squadId, squads, characters, inventory, pending, resources,
+			requestContext == "PRACTICE" and "PRACTICE" or "STANDARD", rivalCandidates)
+		local publicSnapshot = result.publicSnapshot
+		result.publicSnapshot = nil
+		if result.ok and result.mutated then
+			local committed = _PersistenceUnitOfWorkLogic:Commit(unitOfWork, "MANUAL_DISPATCH", true, false)
+			if not committed.ok then
+				result.ok = false
+				result.code = "SAVE_FAILED"
+				result.mutated = false
+				result.version = expectedVersion
+				result.run = nil
+				result.manual = nil
+				result.replay = nil
+				publicSnapshot = nil
+				log_error("DE-PH1 MANUAL_DISPATCH_SAVE_FAILED")
+			end
+		end
+		if result.ok and publicSnapshot ~= nil then
+			local publish = _SharedEndgameStorageLogic:PublishSnapshot(publicSnapshot)
+			log("DE-PH1 MANUAL_SNAPSHOT_PUBLISH query=" .. tostring(rivalQuery.code)
+				.. " publish=" .. tostring(publish.code))
+		end
+		log("DE-APP MANUAL_START code=" .. result.code .. " version=" .. tostring(result.version))
+		return self:Result(result)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ChooseNode(Entity owner, string runId, string targetNodeId,
+		integer expectedVersion, string clientActionId)
+		local player = owner.PlayerComponent
+		local runState = owner:GetComponent("script.PlayerRunStateComponent")
+		if player == nil or runState == nil then return self:Failure("DOMAIN_MISSING", "", expectedVersion) end
+		local unitOfWork = _PersistenceUnitOfWorkLogic:Begin(owner, {
+			{ target = runState, domainKey = _PersistenceDomainRegistryLogic.ActiveRunKey }
+		})
+		if not unitOfWork.ok then return self:Failure(unitOfWork.code, "", expectedVersion) end
+		local result = runState:ChooseNode(player.ProfileCode, runId, targetNodeId, expectedVersion, clientActionId)
+		if result.ok and result.mutated then
+			local committed = _PersistenceUnitOfWorkLogic:Commit(unitOfWork, "LEGACY_CHOOSE_NODE", false, false)
+			if not committed.ok then
+				result.ok = false
+				result.code = "SAVE_FAILED"
+				result.mutated = false
+				result.version = expectedVersion
+				result.run = nil
+				result.replay = nil
+				log_error("DE-PH1 CHOOSE_NODE_SAVE_FAILED")
+			end
+		end
+		log("DE-APP MANUAL_CHOOSE_NODE target=" .. targetNodeId .. " code=" .. result.code
+			.. " version=" .. tostring(result.version))
+		return self:Result(result)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ManualCommand(Entity owner, string runId, string command, string argument,
+		integer expectedVersion, string clientActionId)
+		if command == nil or #command < 1 or #command > _CoreSchemaLogic:ManualCommandMaximumLength()
+			or argument == nil or #argument > _CoreSchemaLogic:ManualArgumentMaximumLength() then
+			return self:Failure("INVALID_PAYLOAD", "", expectedVersion)
+		end
+		local player = owner.PlayerComponent
+		local runState = owner:GetComponent("script.PlayerRunStateComponent")
+		local resources = owner:GetComponent("script.PlayerResourceComponent")
+		local characters = owner:GetComponent("script.CharacterDataComponent")
+		if player == nil or runState == nil or resources == nil or characters == nil then
+			return self:Failure("DOMAIN_MISSING", "", expectedVersion)
+		end
+		local participants = { { target = runState, domainKey = _PersistenceDomainRegistryLogic.ActiveRunKey } }
+		if command == "CANCEL_RUN" then
+			table.insert(participants, { target = characters, domainKey = _PersistenceDomainRegistryLogic.CharactersKey })
+			table.insert(participants, { target = resources, domainKey = _PersistenceDomainRegistryLogic.ResourcesKey })
+		end
+		local unitOfWork = _PersistenceUnitOfWorkLogic:Begin(owner, participants)
+		if not unitOfWork.ok then return self:Failure(unitOfWork.code, "", expectedVersion) end
+		local result = nil
+		if command == "CANCEL_RUN" then
+			result = runState:CancelBeforeFirstAction(player.ProfileCode, runId, expectedVersion,
+				clientActionId, resources, characters)
+		else
+			result = runState:ApplyManualCommand(player.ProfileCode, runId, command,
+				argument, expectedVersion, clientActionId)
+		end
+		if result.ok and (result.mutated or result.requiresSave == true) then
+			local committed = _PersistenceUnitOfWorkLogic:Commit(unitOfWork,
+				command == "CANCEL_RUN" and "MANUAL_CANCEL_BEFORE_ACTION" or "MANUAL_COMMAND",
+				command == "CANCEL_RUN", result.requiresSave == true)
+			if not committed.ok then
+				result.ok = false
+				result.code = "SAVE_FAILED"
+				result.mutated = false
+				result.version = expectedVersion
+				result.run = nil
+				result.manual = nil
+				result.replay = nil
+				result.stateDelta = nil
+				log_error("DE-PH7 MANUAL_COMMAND_SAVE_FAILED command=" .. command)
+			end
+		end
+		log("DE-APP MANUAL_COMMAND command=" .. command .. " code=" .. result.code
+			.. " stop=" .. tostring(result.stopReason) .. " version=" .. tostring(result.version))
+		return self:Result(result)
+	end
+
+end

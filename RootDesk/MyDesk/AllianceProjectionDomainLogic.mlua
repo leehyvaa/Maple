@@ -1,0 +1,85 @@
+@Logic
+script AllianceProjectionDomainLogic extends Logic
+
+	@ExecSpace("ServerOnly")
+	method table BuildWarDto(table dispatch, string viewerMemberId)
+		-- Projects one shared-dungeon result without private profile codes, raw snapshots, or storage metadata.
+		if dispatch == nil then return nil end
+		local publicId = ""
+		if dispatch.partiesByMember ~= nil and dispatch.partiesByMember[viewerMemberId] ~= nil then
+			local partyReference = dispatch.partiesByMember[viewerMemberId]
+			publicId = type(partyReference) == "table" and partyReference.memberPublicId or tostring(partyReference)
+		end
+		local personalScores = dispatch.personalScores or {}
+		local personalClaims = dispatch.personalClaims or {}
+		local personal = publicId ~= "" and personalScores[publicId] or nil
+		local events = {}
+		for _, event in ipairs(dispatch.eventLog or {}) do
+			table.insert(events, {
+				sequence = event.sequence, code = event.code, actorPublicId = event.actorPublicId,
+				value = event.value, nodeIndex = event.nodeIndex, atUtcMs = event.atUtcMs or dispatch.updatedAtUtcMs
+			})
+		end
+		return {
+			warId = dispatch.warId, status = dispatch.status, partyCount = #(dispatch.parties or {}),
+			sharedScore = dispatch.sharedScore or 0,
+			sharedScores = _AsyncSnapshotLogic:CopyValue(dispatch.sharedScores or {}),
+			personalScore = _AsyncSnapshotLogic:CopyValue(personal or {}),
+			claimed = publicId ~= "" and personalClaims[publicId] ~= nil,
+			eventLog = events
+		}
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildClientDto(table alliance, string viewerMemberId)
+		-- Builds the only alliance shape allowed across RPC, excluding ProfileCode, operation ids, seeds, and raw snapshots.
+		_AllianceAggregatePolicyLogic:EnsureSchema(alliance)
+		local memberRows = {}
+		local viewer = alliance.members[viewerMemberId]
+		for memberId, memberRecord in pairs(alliance.members) do
+			if memberId ~= "schemaVersion" then
+				table.insert(memberRows, {
+					memberPublicId = memberRecord.publicId, displayName = memberRecord.displayName, role = memberRecord.role,
+					contribution = memberRecord.contribution or 0, isSelf = memberId == viewerMemberId
+				})
+			end
+		end
+		table.sort(memberRows, function(a, b) return a.memberPublicId < b.memberPublicId end)
+		local chatRows = {}
+		if viewer ~= nil then
+		local firstChat = math.max(1, #alliance.chat.messages
+			- _AllianceCatalogLogic:GetRuleInteger("CHAT_RETAINED") + 1)
+			for index = firstChat, #alliance.chat.messages do
+				local message = alliance.chat.messages[index]
+				if message ~= nil then table.insert(chatRows, _AsyncSnapshotLogic:CopyValue(message)) end
+			end
+		end
+		local unlocked = {}
+		for itemId, enabled in pairs(alliance.identity.unlocked) do if enabled == true then table.insert(unlocked, itemId) end end
+		table.sort(unlocked)
+		local wars = {}
+		if viewer ~= nil then
+			for _, warId in ipairs(alliance.warOrder or {}) do
+				local dto = self:BuildWarDto(alliance.warDispatches[warId], viewerMemberId)
+				if dto ~= nil then table.insert(wars, dto) end
+			end
+		end
+		local owner = alliance.members[alliance.ownerId]
+		local notice = viewer ~= nil and _AsyncSnapshotLogic:CopyValue(alliance.chat.notice)
+			or { revision = 0, message = "", editorPublicId = "", updatedAtUtcMs = 0 }
+		return {
+			schemaVersion = 3, allianceId = alliance.allianceId, level = alliance.level, treasury = alliance.treasury,
+			ownerPublicId = owner ~= nil and owner.publicId or "", viewerRole = viewer ~= nil and viewer.role or "",
+			members = memberRows,
+			competitiveBuffAllowed = _AllianceCatalogLogic:GetRuleBoolean("COMPETITIVE_BUFF_ALLOWED"),
+			social = { chat = chatRows, notice = notice },
+			identity = {
+				selected = _AsyncSnapshotLogic:CopyValue(alliance.identity.selected), unlocked = unlocked,
+				combatPowerBonus = 0
+			},
+			wars = wars, latestWar = #wars > 0 and wars[#wars] or nil
+		}
+	end
+
+end
+

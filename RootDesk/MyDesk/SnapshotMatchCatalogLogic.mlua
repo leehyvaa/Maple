@@ -1,0 +1,280 @@
+@Logic
+script SnapshotMatchCatalogLogic extends Logic
+
+	property boolean CatalogReady = false
+
+	property string LastErrorCode = ""
+
+	property table RulesByKey = nil
+
+	property table BandScalesById = nil
+
+	property table BandPattern = nil
+
+	property table NpcMembers = nil
+
+	@ExecSpace("ServerOnly")
+	method void OnBeginPlay()
+		-- Matchmaking is blocked until every operator-authored rule table validates as one unit.
+		if self:EnsureLoaded() then
+			log("DE-DATA SNAPSHOT_MATCH_CATALOG_READY bands=" .. tostring(#self.BandPattern)
+				.. " npcMembers=" .. tostring(#self.NpcMembers) .. " source=UserDataSet")
+		else
+			log_error("DE-DATA SNAPSHOT_MATCH_CATALOG_INVALID code=" .. tostring(self.LastErrorCode))
+		end
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean IsInteger(any value)
+		return type(value) == "number" and value == value and value == math.floor(value)
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean FailLoad(string code)
+		-- Never expose a partially loaded match policy to a run that is being frozen.
+		self.LastErrorCode = code
+		self.CatalogReady = false
+		return false
+	end
+
+	@ExecSpace("ServerOnly")
+	method any CopyValue(any value)
+		-- Callers receive detached DTOs so runtime scaling cannot mutate the catalog cache.
+		if type(value) ~= "table" then return value end
+		local result = {}
+		for key, child in pairs(value) do result[key] = self:CopyValue(child) end
+		return result
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer GetDeclaredMinimum(string dataSetName)
+		local manifest = _DataService:GetTable("M2DataSetManifestData")
+		if manifest == nil then return -1 end
+		local minimum = -1
+		for row = 1, manifest:GetRowCount() do
+			if manifest:GetCell(row, "dataSetName") == dataSetName then
+				if minimum >= 0 then return -1 end
+				minimum = tonumber(manifest:GetCell(row, "minRows")) or -1
+			end
+		end
+		if not self:IsInteger(minimum) or minimum < 1 then return -1 end
+		return minimum
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean HasDeclaredRows(any data, string dataSetName)
+		if data == nil then return false end
+		local minimum = self:GetDeclaredMinimum(dataSetName)
+		return minimum >= 1 and data:GetRowCount() >= minimum
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildRuleSpecs()
+		-- Types and broad safety envelopes stay stable; live balance values stay in the dataset.
+		return {
+			DEFAULT_RIVAL_COUNT = { unit = "COUNT", minimum = 1, maximum = 100 },
+			DEFAULT_USER_LIMIT = { unit = "COUNT", minimum = 0, maximum = 100 },
+			RIVAL_COUNT_MIN = { unit = "COUNT", minimum = 1, maximum = 100 },
+			RIVAL_COUNT_MAX = { unit = "COUNT", minimum = 1, maximum = 100 },
+			USER_LIMIT_MIN = { unit = "COUNT", minimum = 0, maximum = 100 },
+			USER_LIMIT_MAX = { unit = "COUNT", minimum = 0, maximum = 100 },
+			PUBLIC_SNAPSHOT_MIN_VERSION = { unit = "VERSION", minimum = 1, maximum = 1000 },
+			BASIS_POINTS_DENOMINATOR = { unit = "BASIS_POINTS", minimum = 100, maximum = 1000000 },
+			POWER_RATIO_SCALE = { unit = "PERCENT", minimum = 1, maximum = 10000 },
+			MIN_MATCH_PERCENT = { unit = "PERCENT", minimum = 1, maximum = 10000 },
+			SIMILAR_MIN_PERCENT = { unit = "PERCENT", minimum = 1, maximum = 10000 },
+			SIMILAR_MAX_PERCENT = { unit = "PERCENT", minimum = 1, maximum = 10000 },
+			HIGH_MAX_PERCENT = { unit = "PERCENT", minimum = 1, maximum = 10000 },
+			HIGH_SLOT_MIN_RIVALS = { unit = "COUNT", minimum = 1, maximum = 100 },
+			HIGH_SLOT_COUNT = { unit = "COUNT", minimum = 1, maximum = 100 },
+			SIMILAR_SLOT_MIN_RIVALS = { unit = "COUNT", minimum = 1, maximum = 100 },
+			SIMILAR_SLOT_MIN_COUNT = { unit = "COUNT", minimum = 1, maximum = 100 },
+			SIMILAR_SLOT_WEIGHT = { unit = "WEIGHT", minimum = 1, maximum = 100 },
+			GENERATED_POWER_MIN = { unit = "POWER", minimum = 1, maximum = 1000000000 },
+			GENERATED_SLOT_RESERVE = { unit = "COUNT", minimum = 1, maximum = 100 },
+			COMBATANT_POWER_MIN = { unit = "POWER", minimum = 1, maximum = 1000000000 },
+			STAT_VALUE_MIN = { unit = "STAT", minimum = 1, maximum = 1000000 },
+			COMBATANT_LEVEL_MIN = { unit = "LEVEL", minimum = 1, maximum = 1000 },
+			SKILL_LEVEL_MIN = { unit = "LEVEL", minimum = 1, maximum = 1000 }
+		}
+	end
+
+	@ExecSpace("ServerOnly")
+	method table LoadRules()
+		local data = _DataService:GetTable("M2SnapshotMatchRuleData")
+		if not self:HasDeclaredRows(data, "M2SnapshotMatchRuleData") then return nil end
+		local specs = self:BuildRuleSpecs()
+		local rules = {}
+		local seenOrder = {}
+		for row = 1, data:GetRowCount() do
+			local key = data:GetCell(row, "ruleKey") or ""
+			local value = tonumber(data:GetCell(row, "value"))
+			local unit = data:GetCell(row, "unit") or ""
+			local sortOrder = tonumber(data:GetCell(row, "sortOrder"))
+			local note = data:GetCell(row, "operatorNote") or ""
+			local spec = specs[key]
+			if spec == nil or rules[key] ~= nil or not self:IsInteger(value)
+				or value < spec.minimum or value > spec.maximum or unit ~= spec.unit or note == ""
+				or not self:IsInteger(sortOrder) or sortOrder < 1 or seenOrder[sortOrder]
+				or data:GetCell(row, "enabled") ~= "true" then return nil end
+			seenOrder[sortOrder] = true
+			rules[key] = { value = value, unit = unit, sortOrder = sortOrder, operatorNote = note }
+		end
+		for key, _ in pairs(specs) do if rules[key] == nil then return nil end end
+		if rules.RIVAL_COUNT_MIN.value > rules.DEFAULT_RIVAL_COUNT.value
+			or rules.DEFAULT_RIVAL_COUNT.value > rules.RIVAL_COUNT_MAX.value
+			or rules.USER_LIMIT_MIN.value > rules.DEFAULT_USER_LIMIT.value
+			or rules.DEFAULT_USER_LIMIT.value > rules.USER_LIMIT_MAX.value
+			or rules.USER_LIMIT_MAX.value > rules.RIVAL_COUNT_MAX.value
+			or rules.MIN_MATCH_PERCENT.value >= rules.SIMILAR_MIN_PERCENT.value
+			or rules.SIMILAR_MIN_PERCENT.value > rules.SIMILAR_MAX_PERCENT.value
+			or rules.SIMILAR_MAX_PERCENT.value >= rules.HIGH_MAX_PERCENT.value
+			or rules.HIGH_SLOT_MIN_RIVALS.value > rules.RIVAL_COUNT_MAX.value
+			or rules.SIMILAR_SLOT_MIN_RIVALS.value > rules.RIVAL_COUNT_MAX.value
+			or rules.HIGH_SLOT_COUNT.value >= rules.RIVAL_COUNT_MAX.value
+			or rules.GENERATED_SLOT_RESERVE.value > rules.RIVAL_COUNT_MAX.value then return nil end
+		return rules
+	end
+
+	@ExecSpace("ServerOnly")
+	method table LoadBandScales(table rules)
+		local data = _DataService:GetTable("M2SnapshotBandScaleData")
+		if not self:HasDeclaredRows(data, "M2SnapshotBandScaleData") then return nil end
+		local byId = { LOW = {}, SIMILAR = {}, HIGH = {} }
+		local seen = {}
+		for row = 1, data:GetRowCount() do
+			local bandId = data:GetCell(row, "bandId") or ""
+			local optionOrder = tonumber(data:GetCell(row, "optionOrder"))
+			local percent = tonumber(data:GetCell(row, "powerPercent"))
+			local note = data:GetCell(row, "operatorNote") or ""
+			local key = bandId .. ":" .. tostring(optionOrder)
+			local inBand = false
+			if self:IsInteger(percent) then
+				inBand = (bandId == "LOW" and percent >= rules.MIN_MATCH_PERCENT.value and percent < rules.SIMILAR_MIN_PERCENT.value)
+					or (bandId == "SIMILAR" and percent >= rules.SIMILAR_MIN_PERCENT.value and percent <= rules.SIMILAR_MAX_PERCENT.value)
+					or (bandId == "HIGH" and percent > rules.SIMILAR_MAX_PERCENT.value and percent <= rules.HIGH_MAX_PERCENT.value)
+			end
+			if byId[bandId] == nil or not self:IsInteger(optionOrder) or optionOrder < 1 or seen[key]
+				or not self:IsInteger(percent) or not inBand or note == ""
+				or data:GetCell(row, "enabled") ~= "true" then return nil end
+			seen[key] = true
+			table.insert(byId[bandId], { optionOrder = optionOrder, powerPercent = percent, operatorNote = note })
+		end
+		for _, bandId in ipairs({ "LOW", "SIMILAR", "HIGH" }) do
+			table.sort(byId[bandId], function(a, b) return a.optionOrder < b.optionOrder end)
+			if #byId[bandId] < 1 then return nil end
+			for index, item in ipairs(byId[bandId]) do if item.optionOrder ~= index then return nil end end
+		end
+		return byId
+	end
+
+	@ExecSpace("ServerOnly")
+	method table LoadBandPattern(table rules)
+		local data = _DataService:GetTable("M2SnapshotBandSlotData")
+		if not self:HasDeclaredRows(data, "M2SnapshotBandSlotData") then return nil end
+		local pattern = {}
+		local counts = { LOW = 0, SIMILAR = 0, HIGH = 0 }
+		for row = 1, data:GetRowCount() do
+			local slotIndex = tonumber(data:GetCell(row, "slotIndex"))
+			local bandId = data:GetCell(row, "bandId") or ""
+			local note = data:GetCell(row, "operatorNote") or ""
+			if not self:IsInteger(slotIndex) or slotIndex < 1 or slotIndex > rules.RIVAL_COUNT_MAX.value
+				or pattern[slotIndex] ~= nil or counts[bandId] == nil or note == ""
+				or data:GetCell(row, "enabled") ~= "true" then return nil end
+			pattern[slotIndex] = bandId
+			counts[bandId] += 1
+		end
+		if #pattern ~= rules.RIVAL_COUNT_MAX.value or counts.LOW < 1
+			or counts.HIGH ~= rules.HIGH_SLOT_COUNT.value then return nil end
+		local expectedSimilar = math.max(rules.SIMILAR_SLOT_MIN_COUNT.value,
+			math.floor((rules.RIVAL_COUNT_MAX.value * rules.SIMILAR_SLOT_WEIGHT.value
+				+ math.floor(#pattern / 2)) / #pattern))
+		if counts.SIMILAR ~= expectedSimilar then return nil end
+		return pattern
+	end
+
+	@ExecSpace("ServerOnly")
+	method table LoadNpcMembers(table rules)
+		local data = _DataService:GetTable("M2SnapshotNpcMemberData")
+		if not self:HasDeclaredRows(data, "M2SnapshotNpcMemberData") then return nil end
+		local members = {}
+		for row = 1, data:GetRowCount() do
+			local item = { memberIndex = tonumber(data:GetCell(row, "memberIndex")),
+				level = tonumber(data:GetCell(row, "level")), power = tonumber(data:GetCell(row, "power")),
+				str = tonumber(data:GetCell(row, "str")), agi = tonumber(data:GetCell(row, "agi")),
+				int = tonumber(data:GetCell(row, "int")), vit = tonumber(data:GetCell(row, "vit")),
+				sense = tonumber(data:GetCell(row, "sense")), luck = tonumber(data:GetCell(row, "luck")),
+				roleTag = data:GetCell(row, "roleTag") or "", rangeTag = data:GetCell(row, "rangeTag") or "",
+				operatorNote = data:GetCell(row, "operatorNote") or "" }
+			if not self:IsInteger(item.memberIndex) or item.memberIndex < 1 or members[item.memberIndex] ~= nil
+				or not self:IsInteger(item.level) or item.level < 1
+				or not self:IsInteger(item.power) or item.power < rules.COMBATANT_POWER_MIN.value
+				or not self:IsInteger(item.str) or item.str < 1 or not self:IsInteger(item.agi) or item.agi < 1
+				or not self:IsInteger(item.int) or item.int < 1 or not self:IsInteger(item.vit) or item.vit < 1
+				or not self:IsInteger(item.sense) or item.sense < 1 or not self:IsInteger(item.luck) or item.luck < 1
+				or item.roleTag == "" or item.rangeTag == "" or item.operatorNote == ""
+				or data:GetCell(row, "enabled") ~= "true" then return nil end
+			members[item.memberIndex] = item
+		end
+		if #members ~= data:GetRowCount() then return nil end
+		for index = 1, #members do if members[index].memberIndex ~= index then return nil end end
+		return members
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean EnsureLoaded()
+		if self.CatalogReady then return true end
+		local rules = self:LoadRules()
+		if rules == nil then return self:FailLoad("SNAPSHOT_MATCH_RULE_DATA_INVALID") end
+		local scales = self:LoadBandScales(rules)
+		if scales == nil then return self:FailLoad("SNAPSHOT_BAND_SCALE_DATA_INVALID") end
+		local pattern = self:LoadBandPattern(rules)
+		if pattern == nil then return self:FailLoad("SNAPSHOT_BAND_SLOT_DATA_INVALID") end
+		local members = self:LoadNpcMembers(rules)
+		if members == nil then return self:FailLoad("SNAPSHOT_NPC_MEMBER_DATA_INVALID") end
+		self.RulesByKey = rules
+		self.BandScalesById = scales
+		self.BandPattern = pattern
+		self.NpcMembers = members
+		self.CatalogReady = true
+		self.LastErrorCode = "OK"
+		return true
+	end
+
+	@ExecSpace("ServerOnly")
+	method string GetLastErrorCode()
+		return self.LastErrorCode or ""
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer GetRuleInteger(string ruleKey)
+		if not self:EnsureLoaded() then return 0 end
+		local rule = self.RulesByKey[ruleKey or ""]
+		return rule ~= nil and rule.value or 0
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GetBandScaleOptions(string bandId)
+		if not self:EnsureLoaded() then return {} end
+		return self:CopyValue(self.BandScalesById[bandId or ""] or {})
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GetBandPattern()
+		if not self:EnsureLoaded() then return {} end
+		return self:CopyValue(self.BandPattern)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GetNpcMembers()
+		if not self:EnsureLoaded() then return {} end
+		return self:CopyValue(self.NpcMembers)
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer GetNpcMemberCount()
+		if not self:EnsureLoaded() then return 0 end
+		return #self.NpcMembers
+	end
+
+end

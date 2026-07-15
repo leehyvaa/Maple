@@ -9,28 +9,30 @@ script PlayerCoreDataComponent extends Component
 	end
 
 	@ExecSpace("ServerOnly")
+	method table GetData()
+		if self.PayloadJson == "" then return nil end
+		return _HttpService:JSONDecode(self.PayloadJson)
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean ValidatePayload()
+		-- Public identity migration runs before the registry hydrates this component,
+		-- so the current schema must always have both owner identifiers at this boundary.
+		local data = self:GetData()
+		return type(data) == "table" and data.schemaVersion == 1
+			and type(data.dataVersion) == "number" and data.dataVersion >= 1
+			and math.floor(data.dataVersion) == data.dataVersion
+			and data.initialized == true
+			and type(data.ownerProfileCode) == "string" and data.ownerProfileCode ~= ""
+			and type(data.publicOwnerId) == "string" and data.publicOwnerId ~= ""
+	end
+
+	@ExecSpace("ServerOnly")
 	method string GetOrCreatePublicOwnerId()
-		-- Persists a random, non-account identifier for cross-user public projections.
-		local data = self.PayloadJson ~= "" and _HttpService:JSONDecode(self.PayloadJson) or nil
+		-- Returns the identifier created by the upper bootstrap/migration unit of work.
+		local data = self:GetData()
 		if data == nil then return "" end
-		if data.publicOwnerId == nil or data.publicOwnerId == "" then
-			local payloadBefore = self.PayloadJson
-			data.publicOwnerId = _UtilLogic:NewGuid()
-			self.PayloadJson = _HttpService:JSONEncode(data)
-			local db = self.Entity:GetComponent("script.PlayerDBManagerComponent")
-			if db == nil then
-				self.PayloadJson = payloadBefore
-				return ""
-			end
-			db:MarkDomainDirty(_FoundationCatalogLogic.PlayerCoreKey)
-			if not db:SaveDirtyAndWait("PUBLIC_OWNER_ID_CREATE") then
-				self.PayloadJson = payloadBefore
-				log_error("DE-PUBLIC OWNER_ID_SAVE_FAILED")
-				return ""
-			end
-			log("DE-PUBLIC OWNER_ID_CREATED")
-		end
-		return data.publicOwnerId
+		return data.publicOwnerId or ""
 	end
 
 end

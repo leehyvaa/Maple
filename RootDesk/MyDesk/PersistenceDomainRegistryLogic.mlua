@@ -1,28 +1,257 @@
 @Logic
 script PersistenceDomainRegistryLogic extends Logic
 
+	-- Compatibility-only aliases used by existing callers. Descriptor metadata and order
+	-- are authored exclusively in M2PersistenceDomainData.
+	property string PlayerCoreKey = "PlayerCore"
+
+	property string CharactersKey = "Characters"
+
+	property string SquadsKey = "Squads"
+
+	property string ActiveRunKey = "ActiveRun"
+
+	property string ResourcesKey = "Resources"
+
+	property string InventoryKey = "Inventory"
+
+	property string PendingJobsKey = "PendingJobs"
+
+	property string RunHistoryKey = "RunHistory"
+
+	property table CachedDescriptors = nil
+
+	property table CachedDescriptorsByKey = nil
+
+	property table CachedStorageKeys = nil
+
+	property boolean IsReady = false
+
+	property string LastErrorCode = ""
+
+	@ExecSpace("ServerOnly")
+	method void OnBeginPlay()
+		local result = self:ValidateRegistry()
+		if result.ok then
+			log("DE-PERSIST DOMAIN_REGISTRY_OK domains=" .. tostring(result.count)
+				.. " source=M2PersistenceDomainData")
+		else
+			log_error("DE-PERSIST DOMAIN_REGISTRY_INVALID code=" .. tostring(result.code))
+		end
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean FailLoad(string code)
+		self.IsReady = false
+		self.LastErrorCode = code
+		return false
+	end
+
+	@ExecSpace("ServerOnly")
+	method any CopyValue(any value)
+		if type(value) ~= "table" then return value end
+		local result = {}
+		for key, child in pairs(value) do result[key] = self:CopyValue(child) end
+		return result
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean IsStrictBoolean(string raw)
+		return raw == "true" or raw == "false"
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean IsDomainKey(string value)
+		return value ~= nil and value ~= "" and string.len(value) <= 64
+			and string.match(value, "^[A-Z][A-Za-z0-9_]*$") ~= nil
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean IsComponentType(string value)
+		-- ComponentType is a foreign-key string consumed by Entity:GetComponent.
+		return value ~= nil and value ~= "" and string.len(value) <= 128
+			and string.match(value, "^script%.[A-Z][A-Za-z0-9_]*Component$") ~= nil
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer GetDeclaredMinimum()
+		local manifest = _DataService:GetTable("M2DataSetManifestData")
+		if manifest == nil then return -1 end
+		local minimum = -1
+		for row = 1, manifest:GetRowCount() do
+			if manifest:GetCell(row, "dataSetName") == "M2PersistenceDomainData" then
+				if minimum >= 0 then return -1 end
+				minimum = tonumber(manifest:GetCell(row, "minRows")) or -1
+			end
+		end
+		if minimum < 1 or minimum ~= math.floor(minimum) then return -1 end
+		return math.floor(minimum)
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean EnsureLoaded()
+		if self.IsReady and self.CachedDescriptors ~= nil and self.CachedDescriptorsByKey ~= nil
+			and self.CachedStorageKeys ~= nil then return true end
+		local dataSet = _DataService:GetTable("M2PersistenceDomainData")
+		if dataSet == nil or dataSet:GetRowCount() < 1 then return self:FailLoad("DATASET_MISSING_OR_EMPTY") end
+		local declaredMinimum = self:GetDeclaredMinimum()
+		if declaredMinimum < 1 then return self:FailLoad("MANIFEST_DECLARATION_INVALID") end
+		if dataSet:GetRowCount() < declaredMinimum then return self:FailLoad("ROW_COUNT_BELOW_MANIFEST") end
+
+		local descriptors = {}
+		local descriptorsByKey = {}
+		local seenDomainKeys = {}
+		local seenComponentTypes = {}
+		local seenSortOrders = {}
+		local rowCount = dataSet:GetRowCount()
+		for row = 1, rowCount do
+			local sortOrder = tonumber(dataSet:GetCell(row, "sortOrder"))
+			local domainKey = dataSet:GetCell(row, "domainKey") or ""
+			local componentType = dataSet:GetCell(row, "componentType") or ""
+			local schemaVersion = tonumber(dataSet:GetCell(row, "schemaVersion"))
+			local legacyRaw = dataSet:GetCell(row, "legacy")
+			local validateRaw = dataSet:GetCell(row, "validate")
+			local warnBytes = tonumber(dataSet:GetCell(row, "warnBytes"))
+			local maxBytes = tonumber(dataSet:GetCell(row, "maxBytes"))
+			local enabledRaw = dataSet:GetCell(row, "enabled")
+			local maintainerNote = dataSet:GetCell(row, "maintainerNote") or ""
+
+			if not self:IsDomainKey(domainKey) or seenDomainKeys[domainKey] then
+				return self:FailLoad("DOMAIN_KEY_INVALID_OR_DUPLICATE")
+			end
+			if not self:IsComponentType(componentType) or seenComponentTypes[componentType] then
+				return self:FailLoad("COMPONENT_FK_INVALID_OR_DUPLICATE")
+			end
+			if sortOrder == nil or sortOrder ~= math.floor(sortOrder) or sortOrder < 1
+				or sortOrder > rowCount or seenSortOrders[sortOrder] then
+				return self:FailLoad("SORT_ORDER_INVALID")
+			end
+			if schemaVersion == nil or schemaVersion ~= math.floor(schemaVersion)
+				or schemaVersion < 1 or schemaVersion > 10000 then
+				return self:FailLoad("SCHEMA_VERSION_INVALID")
+			end
+			if not self:IsStrictBoolean(legacyRaw) or not self:IsStrictBoolean(validateRaw)
+				or not self:IsStrictBoolean(enabledRaw) then
+				return self:FailLoad("BOOLEAN_INVALID")
+			end
+			if warnBytes == nil or warnBytes ~= math.floor(warnBytes) or warnBytes < 1
+				or maxBytes == nil or maxBytes ~= math.floor(maxBytes)
+				or maxBytes <= warnBytes or maxBytes > 30720 then
+				return self:FailLoad("BYTE_LIMIT_INVALID")
+			end
+			if maintainerNote == "" then return self:FailLoad("MAINTAINER_NOTE_MISSING") end
+
+			seenDomainKeys[domainKey] = true
+			seenComponentTypes[componentType] = true
+			seenSortOrders[sortOrder] = true
+			if enabledRaw == "true" then
+				local descriptor = {
+					key = domainKey,
+					domainKey = domainKey,
+					componentType = componentType,
+					schemaVersion = math.floor(schemaVersion),
+					legacy = legacyRaw == "true",
+					validate = validateRaw == "true",
+					warnBytes = math.floor(warnBytes),
+					maxBytes = math.floor(maxBytes),
+					sortOrder = math.floor(sortOrder),
+					maintainerNote = maintainerNote
+				}
+				descriptorsByKey[domainKey] = descriptor
+				table.insert(descriptors, descriptor)
+			end
+		end
+
+		for expectedOrder = 1, rowCount do
+			if seenSortOrders[expectedOrder] ~= true then return self:FailLoad("SORT_ORDER_NOT_CONTIGUOUS") end
+		end
+		table.sort(descriptors, function(a, b) return a.sortOrder < b.sortOrder end)
+		if #descriptors < 1 then return self:FailLoad("NO_ENABLED_DOMAIN") end
+
+		-- Persisted keys cannot be removed or disabled without an explicit migration.
+		local compatibilityKeys = {
+			self.PlayerCoreKey, self.CharactersKey, self.SquadsKey, self.ActiveRunKey,
+			self.ResourcesKey, self.InventoryKey, self.PendingJobsKey, self.RunHistoryKey
+		}
+		for _, key in ipairs(compatibilityKeys) do
+			if descriptorsByKey[key] == nil then return self:FailLoad("COMPATIBILITY_DOMAIN_MISSING") end
+		end
+
+		local storageKeys = {}
+		for _, descriptor in ipairs(descriptors) do table.insert(storageKeys, descriptor.key) end
+		self.CachedDescriptors = descriptors
+		self.CachedDescriptorsByKey = descriptorsByKey
+		self.CachedStorageKeys = storageKeys
+		self.IsReady = true
+		self.LastErrorCode = "OK"
+		return true
+	end
+
 	@ExecSpace("ServerOnly")
 	method table GetDescriptors()
-		-- The registry is the only persistence layer that knows concrete domain components.
-		return {
-			{ key = _FoundationCatalogLogic.PlayerCoreKey, componentType = "script.PlayerCoreDataComponent", validate = false },
-			{ key = _FoundationCatalogLogic.CharactersKey, componentType = "script.CharacterDataComponent", validate = false },
-			{ key = _FoundationCatalogLogic.SquadsKey, componentType = "script.SquadDataComponent", validate = false },
-			{ key = _FoundationCatalogLogic.ActiveRunKey, componentType = "script.PlayerRunStateComponent", validate = false },
-			{ key = _FoundationCatalogLogic.ResourcesKey, componentType = "script.PlayerResourceComponent", validate = false },
-			{ key = _FoundationCatalogLogic.InventoryKey, componentType = "script.PlayerInventoryComponent", validate = true },
-			{ key = _FoundationCatalogLogic.PendingJobsKey, componentType = "script.PendingJobComponent", validate = true },
-			{ key = _FoundationCatalogLogic.RunHistoryKey, componentType = "script.RunHistoryComponent", validate = true }
-		}
+		-- Returns a detached ordered DTO; callers cannot mutate the registry cache.
+		return self:EnsureLoaded() and self:CopyValue(self.CachedDescriptors) or {}
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GetStorageKeys()
+		return self:EnsureLoaded() and self:CopyValue(self.CachedStorageKeys) or {}
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GetLegacyStorageKeys()
+		local keys = {}
+		if not self:EnsureLoaded() then return keys end
+		for _, descriptor in ipairs(self.CachedDescriptors) do
+			if descriptor.legacy == true then table.insert(keys, descriptor.key) end
+		end
+		return keys
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GetDescriptor(string key)
+		if not self:EnsureLoaded() then return nil end
+		return self:CopyValue(self.CachedDescriptorsByKey[key or ""])
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ValidateRegistry()
+		if not self:EnsureLoaded() then
+			return { ok = false, code = self.LastErrorCode ~= "" and self.LastErrorCode or "PERSISTENCE_DESCRIPTOR_INVALID" }
+		end
+		local seenKeys = {}
+		local seenComponents = {}
+		for index, descriptor in ipairs(self.CachedDescriptors) do
+			if not self:IsDomainKey(descriptor.key) or descriptor.domainKey ~= descriptor.key
+				or seenKeys[descriptor.key] or not self:IsComponentType(descriptor.componentType)
+				or seenComponents[descriptor.componentType] or descriptor.sortOrder == nil
+				or descriptor.sortOrder < 1 or (index > 1
+					and self.CachedDescriptors[index - 1].sortOrder >= descriptor.sortOrder)
+				or descriptor.schemaVersion == nil or descriptor.schemaVersion < 1
+				or type(descriptor.legacy) ~= "boolean" or type(descriptor.validate) ~= "boolean"
+				or descriptor.warnBytes == nil or descriptor.warnBytes < 1
+				or descriptor.maxBytes == nil or descriptor.maxBytes <= descriptor.warnBytes
+				or descriptor.maxBytes > 30720 then
+				return { ok = false, code = "PERSISTENCE_DESCRIPTOR_INVALID", key = descriptor.key or "" }
+			end
+			seenKeys[descriptor.key] = true
+			seenComponents[descriptor.componentType] = true
+		end
+		return { ok = true, code = "OK", count = #self.CachedDescriptors }
 	end
 
 	@ExecSpace("ServerOnly")
 	method boolean Hydrate(Entity owner, table payloads)
-		for _, descriptor in ipairs(self:GetDescriptors()) do
+		if not self:EnsureLoaded() or owner == nil or payloads == nil then return false end
+		for _, descriptor in ipairs(self.CachedDescriptors) do
 			local component = owner:GetComponent(descriptor.componentType)
 			if component == nil or payloads[descriptor.key] == nil then return false end
 			component:Hydrate(payloads[descriptor.key])
-			if descriptor.validate and not component:ValidatePayload() then return false end
+			if descriptor.validate and not component:ValidatePayload() then
+				log_error("DE-PERSIST PAYLOAD_INVALID key=" .. descriptor.key
+					.. " component=" .. descriptor.componentType .. " schema=" .. tostring(descriptor.schemaVersion))
+				return false
+			end
 		end
 		return true
 	end
@@ -30,42 +259,12 @@ script PersistenceDomainRegistryLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table CollectPayloads(Entity owner)
 		local values = {}
-		for _, descriptor in ipairs(self:GetDescriptors()) do local component = owner:GetComponent(descriptor.componentType) if component ~= nil then values[descriptor.key] = component.PayloadJson end end
-		return values
-	end
-
-	@ExecSpace("ServerOnly")
-	method string BuildClientSnapshotJson(Entity owner)
-		-- Projects persisted domains for client UI without exposing account-private storage identifiers.
-		local characterData = owner:GetComponent("script.CharacterDataComponent"):GetData()
-		local squadData = owner:GetComponent("script.SquadDataComponent"):GetData()
-		local runData = owner:GetComponent("script.PlayerRunStateComponent"):BuildClientData()
-		local resourceData = owner:GetComponent("script.PlayerResourceComponent"):GetData()
-		local inventoryData = owner:GetComponent("script.PlayerInventoryComponent"):GetData()
-		local pendingJobData = owner:GetComponent("script.PendingJobComponent"):GetData()
-		local runHistoryData = owner:GetComponent("script.RunHistoryComponent"):GetData()
-		local combatDetails = { schemaVersion = 1 }
-		local characterComponent = owner:GetComponent("script.CharacterDataComponent")
-		local inventoryComponent = owner:GetComponent("script.PlayerInventoryComponent")
-		for _, character in ipairs(characterData.characters or {}) do
-			local snapshot = characterComponent:BuildCombatantSnapshot(character.characterId, inventoryComponent)
-			if snapshot ~= nil then
-				local equipment = snapshot.equipmentBonuses or {}
-				local equipmentPhysical = equipment.physicalReductionBp or 0
-				local equipmentMagic = equipment.magicReductionBp or 0
-				local totalPhysical = equipmentPhysical + (snapshot.physicalReductionBp or 0)
-				local totalMagic = equipmentMagic + (snapshot.magicReductionBp or 0)
-				combatDetails[character.characterId] = { equipmentPhysicalReductionBp = equipmentPhysical,
-					equipmentMagicReductionBp = equipmentMagic, buffIncludedPhysicalReductionBp = totalPhysical,
-					buffIncludedMagicReductionBp = totalMagic, finalPhysicalReductionBp = math.min(8000, math.max(0, totalPhysical)),
-					finalMagicReductionBp = math.min(8000, math.max(0, totalMagic)), capBp = 8000 }
-			end
+		if not self:EnsureLoaded() or owner == nil then return values end
+		for _, descriptor in ipairs(self.CachedDescriptors) do
+			local component = owner:GetComponent(descriptor.componentType)
+			if component ~= nil then values[descriptor.key] = component.PayloadJson end
 		end
-		return _HttpService:JSONEncode({ characters = characterData.characters, characterDataVersion = characterData.dataVersion,
-			squads = squadData.squads, activeSquadId = squadData.activeSquadId,
-			specialFormations = squadData.specialFormations, squadDataVersion = squadData.dataVersion, activeRun = runData,
-			gold = resourceData.gold, wallet = resourceData.wallet, inventory = inventoryData, combatDetails = combatDetails,
-			pendingJobs = pendingJobData.jobs, lifecycle = pendingJobData.lifecycle, runHistory = runHistoryData.entries })
+		return values
 	end
 
 end

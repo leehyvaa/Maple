@@ -1,0 +1,79 @@
+@Logic
+script PersistenceUnitOfWorkLogic extends Logic
+
+	@ExecSpace("ServerOnly")
+	method void OnBeginPlay()
+		log("DE-ARCH PERSISTENCE_UNIT_OF_WORK_READY pattern=UnitOfWork")
+	end
+
+	@ExecSpace("ServerOnly")
+	method table Begin(Entity owner, table participants)
+		-- Captures aggregate payloads before an application service starts a multi-domain mutation.
+		local manager = owner ~= nil and owner:GetComponent("script.PlayerDBManagerComponent") or nil
+		if manager == nil then return { ok = false, code = "PERSISTENCE_MANAGER_MISSING", entries = {} } end
+		local entries = {}
+		for _, participant in ipairs(participants or {}) do
+			local target = participant.target
+			local domainKey = participant.domainKey or ""
+			if target == nil or domainKey == "" then
+				return { ok = false, code = "PERSISTENCE_PARTICIPANT_INVALID", entries = entries }
+			end
+			table.insert(entries, {
+				target = target,
+				domainKey = domainKey,
+				payloadJson = target.PayloadJson or ""
+			})
+		end
+		return { ok = true, code = "OK", manager = manager, entries = entries }
+	end
+
+	@ExecSpace("ServerOnly")
+	method void Rollback(table unitOfWork)
+		for _, entry in ipairs(unitOfWork ~= nil and unitOfWork.entries or {}) do
+			if entry.target ~= nil then entry.target.PayloadJson = entry.payloadJson or "" end
+		end
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ChangedEntries(table unitOfWork)
+		local changed = {}
+		for _, entry in ipairs(unitOfWork ~= nil and unitOfWork.entries or {}) do
+			if entry.target ~= nil and (entry.target.PayloadJson or "") ~= (entry.payloadJson or "") then
+				table.insert(changed, entry)
+			end
+		end
+		return changed
+	end
+
+	@ExecSpace("ServerOnly")
+	method table Commit(table unitOfWork, string reason, boolean saveAll, boolean forceSave)
+		-- Marks only mutated aggregates dirty, persists once, and restores every participant atomically on failure.
+		if unitOfWork == nil or not unitOfWork.ok or unitOfWork.manager == nil then
+			return { ok = false, code = "PERSISTENCE_UNIT_OF_WORK_INVALID", mutated = false }
+		end
+		local changed = self:ChangedEntries(unitOfWork)
+		local source = (#changed > 0 or not forceSave) and changed or unitOfWork.entries
+		local keys = {}
+		local seen = {}
+		for _, entry in ipairs(source or {}) do
+			if not seen[entry.domainKey] then
+				seen[entry.domainKey] = true
+				table.insert(keys, entry.domainKey)
+			end
+		end
+		if #keys == 0 then return { ok = true, code = "OK", mutated = false, changedEntries = changed } end
+		unitOfWork.manager:MarkDomainsDirty(keys)
+		local saved = false
+		if saveAll then
+			saved = unitOfWork.manager:SaveAllAndWait(reason)
+		else
+			saved = unitOfWork.manager:SaveDirtyAndWait(reason)
+		end
+		if not saved then
+			self:Rollback(unitOfWork)
+			return { ok = false, code = "SAVE_FAILED", mutated = false, changedEntries = changed }
+		end
+		return { ok = true, code = "OK", mutated = #changed > 0, changedEntries = changed }
+	end
+
+end

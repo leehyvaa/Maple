@@ -1,0 +1,428 @@
+@Logic
+script MonetizationCatalogLogic extends Logic
+
+	property boolean CatalogReady = false
+
+	property table Rules = nil
+
+	property table EntitlementPolicy = nil
+
+	property table EntitlementProducts = nil
+
+	property table ShopProducts = nil
+
+	property table ShopProductById = nil
+
+	property table SeasonRewards = nil
+
+	property table HomeCosmetics = nil
+
+	property table HomeCosmeticOrder = nil
+
+	property table ChampionsRewards = nil
+
+	property table WalletDefaults = nil
+
+	property table WalletDisplayOrder = nil
+
+	@ExecSpace("ServerOnly")
+	method void OnBeginPlay()
+		if not self:EnsureLoaded() then
+			log_error("DE-MONETIZATION-CATALOG INVALID purchases_and_rewards_blocked")
+		end
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean EnsureLoaded()
+		-- Atomically loads and validates monetization content plus trusted-entitlement policy.
+		if self.CatalogReady then return true end
+		local entitlementData = _DataService:GetTable("M2EntitlementProductData")
+		local entitlementPolicyData = _DataService:GetTable("M2EntitlementPolicyData")
+		local shopData = _DataService:GetTable("M2ShopProductData")
+		local ruleData = _DataService:GetTable("M2SeasonPassRuleData")
+		local rewardData = _DataService:GetTable("M2SeasonRewardData")
+		local cosmeticData = _DataService:GetTable("M2HomeCosmeticData")
+		local championsData = _DataService:GetTable("M2ChampionsRewardData")
+		if entitlementData == nil or entitlementPolicyData == nil or shopData == nil or ruleData == nil or rewardData == nil
+			or cosmeticData == nil or championsData == nil then
+			log_error("DE-MONETIZATION-CATALOG DATASET_MISSING")
+			return false
+		end
+
+		local rules = {}
+		for row = 1, ruleData:GetRowCount() do
+			local ruleId = ruleData:GetCell(row, "ruleId") or ""
+			local integerValue = tonumber(ruleData:GetCell(row, "integerValue"))
+			if ruleId == "" or integerValue == nil or integerValue ~= math.floor(integerValue) or rules[ruleId] ~= nil then
+				log_error("DE-MONETIZATION-CATALOG RULE_INVALID row=" .. tostring(row))
+				return false
+			end
+			rules[ruleId] = { integerValue = math.floor(integerValue),
+				stringValue = ruleData:GetCell(row, "stringValue") or "" }
+		end
+		local requiredPositiveRules = { "SEASON_TIER_XP", "SEASON_TIER_COUNT", "SEASON_WEEKS",
+			"AUTO_SLOT_BASE_COUNT", "SEASON_XP_GRANT_MAX", "CHAMPIONS_CLAIM_HISTORY_LIMIT" }
+		for _, ruleId in ipairs(requiredPositiveRules) do
+			if rules[ruleId] == nil or rules[ruleId].integerValue < 1 then
+				log_error("DE-MONETIZATION-CATALOG RULE_MISSING_OR_INVALID id=" .. ruleId)
+				return false
+			end
+		end
+		local requiredNonNegativeRules = { "INHERITANCE_BOOSTER_BONUS_BP", "MONTHLY_SUPPLY_START_FLAT",
+			"MONTHLY_SUPPLY_MAX_FLAT", "MONTHLY_AUTO_SLOT_BONUS", "SETTLEMENT_DECOR_TOKEN_GRANT" }
+		for _, ruleId in ipairs(requiredNonNegativeRules) do
+			if rules[ruleId] == nil or rules[ruleId].integerValue < 0 then
+				log_error("DE-MONETIZATION-CATALOG RULE_MISSING_OR_INVALID id=" .. ruleId)
+				return false
+			end
+		end
+		if rules.DEFAULT_HOME_COSMETIC_ID == nil or rules.DEFAULT_HOME_COSMETIC_ID.stringValue == "" then
+			log_error("DE-MONETIZATION-CATALOG DEFAULT_HOME_COSMETIC_RULE_INVALID")
+			return false
+		end
+
+		local entitlementPolicy = {}
+		for row = 1, entitlementPolicyData:GetRowCount() do
+			local ruleId = entitlementPolicyData:GetCell(row, "ruleId") or ""
+			local integerValue = tonumber(entitlementPolicyData:GetCell(row, "integerValue"))
+			local description = entitlementPolicyData:GetCell(row, "description") or ""
+			if ruleId == "" or integerValue == nil or integerValue ~= math.floor(integerValue)
+				or integerValue < 1 or description == "" or entitlementPolicy[ruleId] ~= nil then
+				log_error("DE-MONETIZATION-CATALOG ENTITLEMENT_POLICY_ROW_INVALID row=" .. tostring(row))
+				return false
+			end
+			entitlementPolicy[ruleId] = math.floor(integerValue)
+		end
+		for _, ruleId in ipairs({ "COMMERCE_PROBABILITY_SCALE_BP", "ENTITLEMENT_ID_MIN_LENGTH",
+			"ENTITLEMENT_ID_MAX_LENGTH", "COSMETIC_ID_MIN_LENGTH", "COSMETIC_ID_MAX_LENGTH" }) do
+			if entitlementPolicy[ruleId] == nil then
+				log_error("DE-MONETIZATION-CATALOG ENTITLEMENT_POLICY_MISSING id=" .. ruleId)
+				return false
+			end
+		end
+		if entitlementPolicy.ENTITLEMENT_ID_MAX_LENGTH < entitlementPolicy.ENTITLEMENT_ID_MIN_LENGTH
+			or entitlementPolicy.COSMETIC_ID_MAX_LENGTH < entitlementPolicy.COSMETIC_ID_MIN_LENGTH
+			or rules.INHERITANCE_BOOSTER_BONUS_BP.integerValue
+				> entitlementPolicy.COMMERCE_PROBABILITY_SCALE_BP then
+			log_error("DE-MONETIZATION-CATALOG ENTITLEMENT_POLICY_RANGE_INVALID")
+			return false
+		end
+		local entitlementPolicySnapshot = {
+			probabilityScaleBp = entitlementPolicy.COMMERCE_PROBABILITY_SCALE_BP,
+			entitlementIdMinLength = entitlementPolicy.ENTITLEMENT_ID_MIN_LENGTH,
+			entitlementIdMaxLength = entitlementPolicy.ENTITLEMENT_ID_MAX_LENGTH,
+			cosmeticIdMinLength = entitlementPolicy.COSMETIC_ID_MIN_LENGTH,
+			cosmeticIdMaxLength = entitlementPolicy.COSMETIC_ID_MAX_LENGTH
+		}
+
+		local walletDefaults = {}
+		local walletDisplayOrder = {}
+		local entitlementProducts = {}
+		local seenEntitlementOrder = {}
+		local seenEntitlementIds = {}
+		local allowedEntitlementKinds = { WALLET = true, MONTHLY = true, SEASON_PREMIUM = true,
+			ROSTER_SLOTS = true, COSMETIC = true }
+		for row = 1, entitlementData:GetRowCount() do
+			local productKind = entitlementData:GetCell(row, "productKind") or ""
+			local walletKey = entitlementData:GetCell(row, "walletKey") or ""
+			local entitlementKind = entitlementData:GetCell(row, "entitlementKind") or ""
+			local sortOrder = tonumber(entitlementData:GetCell(row, "sortOrder"))
+			local maxQuantity = tonumber(entitlementData:GetCell(row, "maxQuantity"))
+			local displayName = entitlementData:GetCell(row, "displayName") or ""
+			local showInConvenience = entitlementData:GetCell(row, "showInConvenience")
+			local enabled = entitlementData:GetCell(row, "enabled")
+			if productKind == "" or seenEntitlementIds[productKind] or not allowedEntitlementKinds[entitlementKind]
+				or sortOrder == nil or sortOrder < 0 or sortOrder ~= math.floor(sortOrder) or seenEntitlementOrder[sortOrder]
+				or maxQuantity == nil or maxQuantity < 1 or maxQuantity ~= math.floor(maxQuantity)
+				or displayName == "" or (showInConvenience ~= "true" and showInConvenience ~= "false")
+				or (enabled ~= "true" and enabled ~= "false") then
+				log_error("DE-MONETIZATION-CATALOG ENTITLEMENT_ROW_INVALID row=" .. tostring(row))
+				return false
+			end
+			seenEntitlementIds[productKind] = true
+			seenEntitlementOrder[sortOrder] = true
+			if enabled == "true" then
+				if entitlementProducts[productKind] ~= nil or (entitlementKind == "WALLET" and walletKey == "") then
+					log_error("DE-MONETIZATION-CATALOG ENTITLEMENT_DUPLICATE_OR_TARGET_INVALID id=" .. productKind)
+					return false
+				end
+				entitlementProducts[productKind] = { productKind = productKind,
+					walletKey = walletKey ~= "" and walletKey or nil, entitlementKind = entitlementKind,
+					maxQuantity = math.floor(maxQuantity), displayName = displayName,
+					sortOrder = math.floor(sortOrder) }
+				if walletKey ~= "" then walletDefaults[walletKey] = 0 end
+				if showInConvenience == "true" then
+					if walletKey == "" then
+						log_error("DE-MONETIZATION-CATALOG CONVENIENCE_WALLET_MISSING id=" .. productKind)
+						return false
+					end
+					table.insert(walletDisplayOrder, { walletKey = walletKey, label = displayName,
+						sortOrder = math.floor(sortOrder) })
+				end
+			end
+		end
+		table.sort(walletDisplayOrder, function(a, b) return a.sortOrder < b.sortOrder end)
+
+		local shopProducts = {}
+		local shopProductById = {}
+		local seenShopOrder = {}
+		local seenShopIds = {}
+		local allowedGrantKinds = { WALLET = true, MONTHLY = true, SEASON_PREMIUM = true,
+			ROSTER_SLOT = true, COSMETIC = true }
+		for row = 1, shopData:GetRowCount() do
+			local productId = shopData:GetCell(row, "productId") or ""
+			local category = shopData:GetCell(row, "category") or ""
+			local displayName = shopData:GetCell(row, "displayName") or ""
+			local description = shopData:GetCell(row, "description") or ""
+			local currencyKey = shopData:GetCell(row, "currencyKey") or ""
+			local currencyLabel = shopData:GetCell(row, "currencyLabel") or ""
+			local walletKey = shopData:GetCell(row, "walletKey") or ""
+			local cosmeticId = shopData:GetCell(row, "cosmeticId") or ""
+			local grantKind = shopData:GetCell(row, "grantKind") or ""
+			local grantLabel = shopData:GetCell(row, "grantLabel") or ""
+			local sortOrder = tonumber(shopData:GetCell(row, "sortOrder"))
+			local price = tonumber(shopData:GetCell(row, "price"))
+			local quantity = tonumber(shopData:GetCell(row, "quantity"))
+			local maxOrderQuantity = tonumber(shopData:GetCell(row, "maxOrderQuantity"))
+			local grantDurationMs = tonumber(shopData:GetCell(row, "grantDurationMs"))
+			local enabled = shopData:GetCell(row, "enabled")
+			local orderKey = category .. ":" .. tostring(sortOrder)
+			if productId == "" or seenShopIds[productId] or category == "" or displayName == "" or description == ""
+				or currencyKey == "" or currencyLabel == "" or grantLabel == "" or not allowedGrantKinds[grantKind]
+				or sortOrder == nil or sortOrder < 0 or sortOrder ~= math.floor(sortOrder) or seenShopOrder[orderKey]
+				or price == nil or price < 0 or price ~= math.floor(price)
+				or quantity == nil or quantity < 1 or quantity ~= math.floor(quantity)
+				or maxOrderQuantity == nil or maxOrderQuantity < 1 or maxOrderQuantity ~= math.floor(maxOrderQuantity)
+				or grantDurationMs == nil or grantDurationMs < 0 or grantDurationMs ~= math.floor(grantDurationMs)
+				or (enabled ~= "true" and enabled ~= "false") then
+				log_error("DE-MONETIZATION-CATALOG SHOP_ROW_INVALID row=" .. tostring(row))
+				return false
+			end
+			seenShopIds[productId] = true
+			seenShopOrder[orderKey] = true
+			if enabled == "true" then
+				if shopProductById[productId] ~= nil or (grantKind == "WALLET" and walletKey == "")
+					or (grantKind == "COSMETIC" and cosmeticId == "")
+					or (grantKind == "MONTHLY" and grantDurationMs < 1)
+					or (grantKind ~= "MONTHLY" and grantDurationMs ~= 0)
+					or ((grantKind == "COSMETIC" or grantKind == "SEASON_PREMIUM")
+						and (quantity ~= 1 or maxOrderQuantity ~= 1)) then
+					log_error("DE-MONETIZATION-CATALOG SHOP_GRANT_INVALID id=" .. productId)
+					return false
+				end
+				local product = { productId = productId, category = category,
+					sortOrder = math.floor(sortOrder), displayName = displayName,
+					description = description, currencyKey = currencyKey,
+					currencyLabel = currencyLabel, price = math.floor(price),
+					grantKind = grantKind, walletKey = walletKey, cosmeticId = cosmeticId,
+					quantity = math.floor(quantity), maxOrderQuantity = math.floor(maxOrderQuantity),
+					grantDurationMs = math.floor(grantDurationMs), grantLabel = grantLabel }
+				table.insert(shopProducts, product)
+				shopProductById[productId] = product
+				walletDefaults[currencyKey] = 0
+				if walletKey ~= "" then walletDefaults[walletKey] = 0 end
+			end
+		end
+		table.sort(shopProducts, function(a, b)
+			if a.category == b.category then return a.sortOrder < b.sortOrder end
+			return a.category < b.category
+		end)
+
+		local seasonRewards = {}
+		local rewardCoverage = {}
+		local seenSeasonReward = {}
+		for row = 1, rewardData:GetRowCount() do
+			local track = rewardData:GetCell(row, "track") or ""
+			local tier = tonumber(rewardData:GetCell(row, "tier"))
+			local walletKey = rewardData:GetCell(row, "walletKey") or ""
+			local quantity = tonumber(rewardData:GetCell(row, "quantity"))
+			local uniqueKey = track .. ":" .. tostring(tier) .. ":" .. walletKey
+			if (track ~= "FREE" and track ~= "PREMIUM") or tier == nil or tier < 1
+				or tier > rules.SEASON_TIER_COUNT.integerValue or tier ~= math.floor(tier)
+				or walletKey == "" or walletDefaults[walletKey] == nil or quantity == nil
+				or quantity < 1 or quantity ~= math.floor(quantity) or seenSeasonReward[uniqueKey] then
+				log_error("DE-MONETIZATION-CATALOG SEASON_REWARD_ROW_INVALID row=" .. tostring(row))
+				return false
+			end
+			seenSeasonReward[uniqueKey] = true
+			local rewardKey = track .. ":" .. tostring(math.floor(tier))
+			seasonRewards[rewardKey] = seasonRewards[rewardKey] or {}
+			seasonRewards[rewardKey][walletKey] = math.floor(quantity)
+			rewardCoverage[rewardKey] = true
+		end
+		for tier = 1, rules.SEASON_TIER_COUNT.integerValue do
+			if not rewardCoverage["FREE:" .. tostring(tier)] or not rewardCoverage["PREMIUM:" .. tostring(tier)] then
+				log_error("DE-MONETIZATION-CATALOG SEASON_REWARD_COVERAGE_MISSING tier=" .. tostring(tier))
+				return false
+			end
+		end
+
+		local homeCosmetics = {}
+		local homeCosmeticOrder = {}
+		local seenCosmeticOrder = {}
+		local seenCosmeticIds = {}
+		for row = 1, cosmeticData:GetRowCount() do
+			local cosmeticId = cosmeticData:GetCell(row, "cosmeticId") or ""
+			local displayName = cosmeticData:GetCell(row, "displayName") or ""
+			local sortOrder = tonumber(cosmeticData:GetCell(row, "sortOrder"))
+			local cost = tonumber(cosmeticData:GetCell(row, "cost"))
+			local defaultUnlocked = cosmeticData:GetCell(row, "defaultUnlocked")
+			local enabled = cosmeticData:GetCell(row, "enabled")
+			if cosmeticId == "" or seenCosmeticIds[cosmeticId] or displayName == "" or sortOrder == nil
+				or sortOrder < 0 or sortOrder ~= math.floor(sortOrder) or seenCosmeticOrder[sortOrder]
+				or cost == nil or cost < 0 or cost ~= math.floor(cost)
+				or (defaultUnlocked ~= "true" and defaultUnlocked ~= "false")
+				or (enabled ~= "true" and enabled ~= "false") then
+				log_error("DE-MONETIZATION-CATALOG HOME_COSMETIC_ROW_INVALID row=" .. tostring(row))
+				return false
+			end
+			seenCosmeticIds[cosmeticId] = true
+			seenCosmeticOrder[sortOrder] = true
+			if enabled == "true" then
+				if homeCosmetics[cosmeticId] ~= nil then
+					log_error("DE-MONETIZATION-CATALOG HOME_COSMETIC_DUPLICATE id=" .. cosmeticId)
+					return false
+				end
+				local item = { cosmeticId = cosmeticId, sortOrder = math.floor(sortOrder),
+					displayName = displayName, cost = math.floor(cost),
+					defaultUnlocked = defaultUnlocked == "true" }
+				homeCosmetics[cosmeticId] = item
+				table.insert(homeCosmeticOrder, item)
+			end
+		end
+		table.sort(homeCosmeticOrder, function(a, b) return a.sortOrder < b.sortOrder end)
+		local defaultHomeId = rules.DEFAULT_HOME_COSMETIC_ID.stringValue
+		if walletDefaults.base_decor_token == nil or homeCosmetics[defaultHomeId] == nil
+			or homeCosmetics[defaultHomeId].defaultUnlocked ~= true then
+			log_error("DE-MONETIZATION-CATALOG DEFAULT_HOME_COSMETIC_MISSING id=" .. defaultHomeId)
+			return false
+		end
+
+		local championsRewards = {}
+		local seenChampionsReward = {}
+		local seenChampionsOrder = {}
+		for row = 1, championsData:GetRowCount() do
+			local enabled = championsData:GetCell(row, "enabled")
+			local rewardTier = championsData:GetCell(row, "rewardTier") or ""
+			local sortOrder = tonumber(championsData:GetCell(row, "sortOrder"))
+			local walletKey = championsData:GetCell(row, "walletKey") or ""
+			local quantity = tonumber(championsData:GetCell(row, "quantity"))
+			local uniqueKey = rewardTier .. ":" .. walletKey
+			local orderKey = rewardTier .. ":" .. tostring(sortOrder)
+			if rewardTier == "" or walletKey == "" or sortOrder == nil
+				or sortOrder < 0 or sortOrder ~= math.floor(sortOrder) or seenChampionsOrder[orderKey]
+				or walletDefaults[walletKey] == nil
+				or quantity == nil or quantity < 1 or quantity ~= math.floor(quantity)
+				or seenChampionsReward[uniqueKey] or (enabled ~= "true" and enabled ~= "false") then
+				log_error("DE-MONETIZATION-CATALOG CHAMPIONS_REWARD_ROW_INVALID row=" .. tostring(row))
+				return false
+			end
+			seenChampionsReward[uniqueKey] = true
+			seenChampionsOrder[orderKey] = true
+			if enabled == "true" then
+				championsRewards[rewardTier] = championsRewards[rewardTier] or {}
+				championsRewards[rewardTier][walletKey] = math.floor(quantity)
+			end
+		end
+
+		self.Rules = rules
+		self.EntitlementPolicy = entitlementPolicySnapshot
+		self.EntitlementProducts = entitlementProducts
+		self.ShopProducts = shopProducts
+		self.ShopProductById = shopProductById
+		self.SeasonRewards = seasonRewards
+		self.HomeCosmetics = homeCosmetics
+		self.HomeCosmeticOrder = homeCosmeticOrder
+		self.ChampionsRewards = championsRewards
+		self.WalletDefaults = walletDefaults
+		self.WalletDisplayOrder = walletDisplayOrder
+		self.CatalogReady = true
+		log("DE-MONETIZATION-CATALOG READY shop=" .. tostring(#shopProducts)
+			.. " tiers=" .. tostring(rules.SEASON_TIER_COUNT.integerValue)
+			.. " cosmetics=" .. tostring(#homeCosmeticOrder)
+			.. " entitlementPolicy=" .. tostring(entitlementPolicyData:GetRowCount()))
+		return true
+	end
+
+	@ExecSpace("ServerOnly")
+	method any CopyValue(any value)
+		if type(value) ~= "table" then return value end
+		local result = {}
+		for key, child in pairs(value) do result[key] = self:CopyValue(child) end
+		return result
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer GetRuleInteger(string ruleId)
+		if not self:EnsureLoaded() or self.Rules[ruleId] == nil then return 0 end
+		return self.Rules[ruleId].integerValue
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GetEntitlementPolicy()
+		-- Returns a defensive copy of validated trusted-entitlement limits and numeric scale.
+		if not self:EnsureLoaded() then return nil end
+		return self:CopyValue(self.EntitlementPolicy)
+	end
+
+	@ExecSpace("ServerOnly")
+	method string GetRuleString(string ruleId)
+		if not self:EnsureLoaded() or self.Rules[ruleId] == nil then return "" end
+		return self.Rules[ruleId].stringValue
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GetEntitlementProducts()
+		if not self:EnsureLoaded() then return {} end
+		return self:CopyValue(self.EntitlementProducts)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GetShopProducts()
+		if not self:EnsureLoaded() then return {} end
+		return self:CopyValue(self.ShopProducts)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table FindShopProduct(string productId)
+		if not self:EnsureLoaded() then return nil end
+		return self:CopyValue(self.ShopProductById[productId or ""])
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GetSeasonReward(string track, integer tier)
+		if not self:EnsureLoaded() then return nil end
+		return self:CopyValue(self.SeasonRewards[(track or "") .. ":" .. tostring(tier)])
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GetHomeCosmetics()
+		if not self:EnsureLoaded() then return {} end
+		return self:CopyValue(self.HomeCosmetics)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GetHomeCosmeticOrder()
+		if not self:EnsureLoaded() then return {} end
+		return self:CopyValue(self.HomeCosmeticOrder)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GetChampionsReward(string rewardTier)
+		if not self:EnsureLoaded() then return nil end
+		return self:CopyValue(self.ChampionsRewards[rewardTier or ""])
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GetWalletDefaults()
+		if not self:EnsureLoaded() then return {} end
+		return self:CopyValue(self.WalletDefaults)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GetWalletDisplayOrder()
+		if not self:EnsureLoaded() then return {} end
+		return self:CopyValue(self.WalletDisplayOrder)
+	end
+
+end

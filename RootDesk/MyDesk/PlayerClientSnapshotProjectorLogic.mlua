@@ -1,0 +1,103 @@
+@Logic
+script PlayerClientSnapshotProjectorLogic extends Logic
+
+	@ExecSpace("ServerOnly")
+	method any CopyValue(any value)
+		if type(value) ~= "table" then return value end
+		local result = {}
+		for key, child in pairs(value) do result[key] = self:CopyValue(child) end
+		return result
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ProjectInventory(table inventoryData)
+		-- Adds presentation data to a detached DTO without polluting the persisted aggregate.
+		local projected = self:CopyValue(inventoryData)
+		for itemId, item in pairs(projected.items or {}) do
+			if itemId ~= "schemaVersion" and type(item) == "table" then
+				local definition = _EquipmentCatalogLogic:Get(item.templateId or "")
+				item.displayName = definition ~= nil and (definition.name or "") or ""
+			end
+		end
+		return projected
+	end
+
+	@ExecSpace("ServerOnly")
+	method string BuildJson(Entity owner)
+		-- Read-model projection is deliberately separate from persistence schema registration.
+		-- It may know aggregate components; none of those storage components know this projector.
+		local characterComponent = owner:GetComponent("script.CharacterDataComponent")
+		local squadComponent = owner:GetComponent("script.SquadDataComponent")
+		local runComponent = owner:GetComponent("script.PlayerRunStateComponent")
+		local resourceComponent = owner:GetComponent("script.PlayerResourceComponent")
+		local inventoryComponent = owner:GetComponent("script.PlayerInventoryComponent")
+		local pendingComponent = owner:GetComponent("script.PendingJobComponent")
+		local historyComponent = owner:GetComponent("script.RunHistoryComponent")
+		if characterComponent == nil or squadComponent == nil or runComponent == nil
+			or resourceComponent == nil or inventoryComponent == nil
+			or pendingComponent == nil or historyComponent == nil then
+			log_error("DE-PROJECTION DOMAIN_COMPONENT_MISSING")
+			return ""
+		end
+		local characterData = characterComponent:GetData()
+		local squadData = squadComponent:GetData()
+		local runData = runComponent:BuildClientData()
+		local resourceData = resourceComponent:GetData()
+		local inventoryData = inventoryComponent:GetData()
+		local pendingJobData = pendingComponent:GetData()
+		local runHistoryData = historyComponent:GetData()
+		local skillRules = _SkillCatalogLogic:BuildClientRuleSnapshot()
+		local growthPolicyRules = _GrowthPolicyRulesLogic:BuildRuleSnapshot()
+		local squadRules = _SquadRuleCatalogLogic:BuildClientRuleSnapshot()
+		local lifecycle = pendingJobData ~= nil and pendingJobData.lifecycle or nil
+		local scoutLevel = lifecycle ~= nil and lifecycle.facilities ~= nil and (lifecycle.facilities.scout or 1) or 1
+		local facilityRules = _FacilityLogic:BuildClientScoutRuleSnapshot(
+			scoutLevel, lifecycle ~= nil and (lifecycle.scoutPreference or "BALANCED") or "BALANCED")
+		if characterData == nil or squadData == nil or runData == nil or resourceData == nil
+			or inventoryData == nil or pendingJobData == nil or runHistoryData == nil
+			or skillRules == nil or growthPolicyRules == nil or squadRules == nil or facilityRules == nil then
+			log_error("DE-PROJECTION DOMAIN_DATA_NOT_READY")
+			return ""
+		end
+		local combatDetails = { schemaVersion = 1 }
+		local projectedInventory = self:ProjectInventory(inventoryData)
+		local reductionCapBp = _CombatDefinitionRepositoryLogic:GetCombatInteger("DAMAGE_REDUCTION_CAP_BP")
+		local projectedCharacters = {}
+		for _, character in ipairs(characterData.characters or {}) do
+			local projected = {}
+			for key, value in pairs(character) do projected[key] = value end
+			projected.renderAppearance = _AvatarEquipmentAppearanceLogic:Build(
+				character.appearance, character.characterId, inventoryData, character.templateId)
+			table.insert(projectedCharacters, projected)
+			local snapshot = characterComponent:BuildCombatantSnapshot(character.characterId, inventoryComponent)
+			if snapshot ~= nil then
+				local equipment = snapshot.equipmentBonuses or {}
+				local equipmentPhysical = equipment.physicalReductionBp or 0
+				local equipmentMagic = equipment.magicReductionBp or 0
+				local totalPhysical = equipmentPhysical + (snapshot.physicalReductionBp or 0)
+				local totalMagic = equipmentMagic + (snapshot.magicReductionBp or 0)
+				combatDetails[character.characterId] = {
+					equipmentPhysicalReductionBp = equipmentPhysical,
+					equipmentMagicReductionBp = equipmentMagic,
+					buffIncludedPhysicalReductionBp = totalPhysical,
+					buffIncludedMagicReductionBp = totalMagic,
+					finalPhysicalReductionBp = math.min(reductionCapBp, math.max(0, totalPhysical)),
+					finalMagicReductionBp = math.min(reductionCapBp, math.max(0, totalMagic)), capBp = reductionCapBp
+				}
+			end
+		end
+		return _HttpService:JSONEncode({ characters = projectedCharacters,
+			characterDataVersion = characterData.dataVersion,
+			dungeons = _DungeonCatalogLogic:GetDungeons(),
+			squads = squadData.squads, activeSquadId = squadData.activeSquadId,
+			specialFormations = squadData.specialFormations,
+			squadDataVersion = squadData.dataVersion, activeRun = runData,
+			gold = resourceData.gold, wallet = resourceData.wallet,
+			inventory = projectedInventory, combatDetails = combatDetails,
+			skillRules = skillRules, growthPolicyRules = growthPolicyRules,
+			squadRules = squadRules, facilityRules = facilityRules,
+			pendingJobs = pendingJobData.jobs, lifecycle = pendingJobData.lifecycle,
+			runHistory = runHistoryData.entries })
+	end
+
+end

@@ -80,66 +80,35 @@ script PlayerBootstrapLogic extends Logic
 		        if playerEntity:GetComponent("script.PlayerDBManagerComponent") == nil then
 		            playerEntity:AddComponent("script.PlayerDBManagerComponent")
 		        end
+		        if not _PersistenceRuntimePolicyCatalogLogic:EnsureLoaded() then
+		            log_error("DE-SECURITY RATE_LIMITS_BLOCKED entity=" .. playerEntity.Id
+		                .. " code=" .. tostring(_PersistenceRuntimePolicyCatalogLogic:GetLastErrorCode()))
+		            return
+		        end
 		        if playerEntity:GetComponent("script.GameRequestBridgeComponent") == nil then
 		            playerEntity:AddComponent("script.GameRequestBridgeComponent")
 		        end
 		
-		        self:ConfigureBridgeRateLimits(playerEntity)
+		        if not self:ConfigureBridgeRateLimits(playerEntity) then return end
 		
 		        log("DE-PH3 PLAYER_COMPONENTS_READY entity=" .. playerEntity.Id .. " domains=8")
 	end
 
 	@ExecSpace("ServerOnly")
-	method void ConfigureBridgeRateLimits(Entity playerEntity)
-		local specs = {
-			{ "RequestLoad", 4, 2.0 }, { "RequestSetSquad", 4, 2.0 },
-			{ "RequestEquipItem", 4, 2.0 }, { "RequestUnequipItem", 4, 2.0 },
-			{ "RequestSetGrowthPolicy", 3, 1.0 }, { "RequestStartRun", 2, 0.5 },
-			{ "RequestChooseNode", 5, 2.0 }, { "RequestManualCommand", 6, 3.0 },
-			{ "RequestClaimResult", 3, 0.5 },
-			{ "RequestStartAutoExploration", 2, 0.2 }, { "RequestGetAutoExploration", 4, 1.0 },
-			{ "RequestClaimAutoExploration", 2, 0.2 }, { "RequestCancelAutoExploration", 2, 0.2 },
-			{ "RequestGetLifecycle", 4, 1.0 },
-			{ "RequestStartLifecycleJob", 3, 0.5 }, { "RequestClaimLifecycleJob", 3, 0.5 },
-			{ "RequestUpgradeLifecycleFacility", 2, 0.2 }, { "RequestCancelLifecycleJob", 3, 0.5 },
-			{ "RequestAssignLifecycleInstructor", 3, 0.5 }, { "RequestUnassignLifecycleInstructor", 3, 0.5 },
-			{ "RequestSetCustomGrowthPolicy", 3, 0.5 }, { "RequestResolveLevelUp", 3, 0.5 },
-			{ "RequestResolveSkillChoice", 3, 0.5 }, { "RequestGetRunHistory", 4, 1.0 },
-			{ "RequestStartRetirement", 2, 0.2 },
-			{ "RequestGetMarketReleaseQuote", 3, 0.5 }, { "RequestReleaseCharacter", 1, 0.1 },
-			{ "RequestQueryTransferMarket", 4, 0.5 }, { "RequestPlaceTransferBid", 3, 0.2 },
-			{ "RequestGetMarketMailbox", 4, 0.5 }, { "RequestReadMarketMail", 4, 0.5 },
-			{ "RequestPublishPublicSnapshot", 2, 0.1 }, { "RequestQueryEndgame", 4, 0.2 },
-			{ "RequestCreateAlliance", 1, 0.05 }, { "RequestDonateAlliance", 3, 0.2 },
-			{ "RequestGetAlliance", 4, 0.5 }, { "RequestJoinAlliance", 2, 0.2 },
-			{ "RequestLeaveAlliance", 2, 0.2 }, { "RequestAttendAlliance", 2, 0.2 },
-			{ "RequestCompleteAllianceMission", 2, 0.2 }, { "RequestPurchaseAllianceShop", 2, 0.2 },
-			{ "RequestDispatchAllianceWar", 2, 0.1 }, { "RequestClaimAllianceWar", 2, 0.1 },
-			{ "RequestGetAllianceSocial", 4, 0.5 }, { "RequestSendAllianceChat", 5, 0.5 },
-			{ "RequestSetAllianceNotice", 2, 0.05 }, { "RequestUnlockSelectAllianceIdentity", 2, 0.1 },
-			{ "RequestGetSeason", 4, 0.5 }, { "RequestPurchaseSeasonCosmetic", 2, 0.1 },
-			{ "RequestRegisterSeason", 2, 0.1 }, { "RequestGetShop", 4, 1.0 },
-			{ "RequestPurchaseShopProduct", 3, 0.3 },
-			{ "RequestSetSpecialFormation", 3, 0.5 },
-			{ "RequestStartPracticeAutoExploration", 2, 0.2 }, { "RequestAccelerateAutoExploration", 2, 0.2 },
-			{ "RequestResolveLevelUpWithBooster", 3, 0.5 }, { "RequestGetConvenience", 4, 1.0 },
-			{ "RequestClaimSeasonPass", 3, 0.3 }, { "RequestSetHomeCosmetic", 3, 0.3 },
-			{ "RequestRejectSkillChoice", 3, 0.5 }, { "RequestUseSkillStone", 3, 0.5 },
-			{ "RequestExchangeSkillFragments", 3, 0.5 }, { "RequestApplyMagicEngraving", 3, 0.5 },
-			{ "RequestUseAwakeningStone", 3, 0.5 }, { "RequestUseInjuryRemedy", 3, 0.5 },
-			{ "RequestStartRetirementWithReward", 2, 0.2 },
-			{ "RequestCharacterMetaSnapshot", 4, 1.0 }, { "RequestCharacterMetaRename", 2, 0.2 },
-			{ "RequestCharacterMetaCustomize", 2, 0.2 }, { "RequestCharacterMetaInteract", 3, 0.5 },
-			{ "RequestCharacterMetaPersonality", 2, 0.2 }, { "RequestCharacterMetaInstructorTendency", 2, 0.2 },
-			{ "RequestCharacterMetaInstantScout", 2, 0.2 },
-			{ "RequestClaimFirstEscapeReward", 2, 0.2 }, { "RequestDismantleEquipment", 2, 0.2 },
-			{ "RequestAcceleratePromotionJob", 2, 0.2 }
-		}
+	method boolean ConfigureBridgeRateLimits(Entity playerEntity)
+		local specs = _PersistenceRuntimePolicyCatalogLogic:GetRequestRateLimitSpecs()
+		if specs == nil or #specs < 1 then
+			log_error("DE-SECURITY RATE_LIMITS_BLOCKED entity=" .. playerEntity.Id
+				.. " code=" .. tostring(_PersistenceRuntimePolicyCatalogLogic:GetLastErrorCode()))
+			return false
+		end
 		for _, spec in ipairs(specs) do
 			_RateLimitService:SetServerFunctionRateLimitForComponent(
-				playerEntity.Id, "GameRequestBridgeComponent", spec[1], spec[2], spec[3])
+				playerEntity.Id, "GameRequestBridgeComponent", spec.functionName,
+				spec.maxCalls, spec.refillPerSecond)
 		end
 		log("DE-SECURITY RATE_LIMITS_READY entity=" .. playerEntity.Id .. " functions=" .. tostring(#specs))
+		return true
 	end
 
 end

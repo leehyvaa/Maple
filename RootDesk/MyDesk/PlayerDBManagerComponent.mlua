@@ -32,27 +32,38 @@ script PlayerDBManagerComponent extends Component
 
 	@ExecSpace("ServerOnly")
 	method table GetStorageKeys()
-		        return {
-		            _FoundationCatalogLogic.PlayerCoreKey,
-		            _FoundationCatalogLogic.CharactersKey,
-		            _FoundationCatalogLogic.SquadsKey,
-		            _FoundationCatalogLogic.ActiveRunKey,
-		            _FoundationCatalogLogic.ResourcesKey,
-		            _FoundationCatalogLogic.InventoryKey,
-		            _FoundationCatalogLogic.PendingJobsKey,
-		            _FoundationCatalogLogic.RunHistoryKey
-		        }
+		        -- Derives canonical keys from the persistence descriptor registry.
+		        return _PersistenceDomainRegistryLogic:GetStorageKeys()
 	end
 
 	@ExecSpace("ServerOnly")
 	method table GetLegacyStorageKeys()
-		        return {
-		            _FoundationCatalogLogic.PlayerCoreKey,
-		            _FoundationCatalogLogic.CharactersKey,
-		            _FoundationCatalogLogic.SquadsKey,
-		            _FoundationCatalogLogic.ActiveRunKey,
-		            _FoundationCatalogLogic.ResourcesKey
-		        }
+		        -- Derives legacy bootstrap keys from the persistence descriptor registry.
+		        return _PersistenceDomainRegistryLogic:GetLegacyStorageKeys()
+	end
+
+	@ExecSpace("ServerOnly")
+	method table EnsurePublicOwnerIdPayload(table payloads, any storage)
+		-- Migrates the public projection identifier at the persistence orchestration boundary.
+		local key = _PersistenceDomainRegistryLogic.PlayerCoreKey
+		local raw = payloads[key]
+		if raw == nil or raw == "" then return { ok = false, code = "PLAYER_CORE_MISSING", changed = false } end
+		local data = _HttpService:JSONDecode(raw)
+		if type(data) ~= "table" then return { ok = false, code = "PLAYER_CORE_INVALID", changed = false } end
+		if data.publicOwnerId ~= nil and data.publicOwnerId ~= "" then
+			return { ok = true, code = "OK", changed = false }
+		end
+		data.publicOwnerId = _UtilLogic:NewGuid()
+		local migrated = _HttpService:JSONEncode(data)
+		local values = {}
+		values[key] = migrated
+		local code, savedKeys = storage:TransactSetAndWait(values)
+		if not self:IsCompleteSaveResult(code, savedKeys, { key }) then
+			return { ok = false, code = "PUBLIC_OWNER_ID_SAVE_" .. tostring(code), changed = false }
+		end
+		payloads[key] = migrated
+		log("DE-PUBLIC OWNER_ID_CREATED source=bootstrap-migration")
+		return { ok = true, code = "OK", changed = true }
 	end
 
 	@ExecSpace("ServerOnly")
@@ -68,7 +79,7 @@ script PlayerDBManagerComponent extends Component
 		            self:FailLoad("PLAYER_ID_MISSING")
 		            return
 		        end
-		        if not _FoundationCatalogLogic.IsReady then
+		        if not _ProjectReadinessLogic:EnsureReady() then
 		            self:FailLoad("CATALOG_NOT_READY")
 		            return
 		        end
@@ -84,7 +95,7 @@ script PlayerDBManagerComponent extends Component
 		
 		        local payloads = {}
 		        while true do
-		            local items = pages:GetCurrentPageDatas()
+		            local items = pages:GetCurrentPageDatas() or {}
 		            for _, item in pairs(items) do payloads[item.KeyInfo.Key] = item.Value end
 		            if pages.IsLastPage == true then break end
 		            local nextPageCode = pages:LoadNextPageAndWait()
@@ -101,10 +112,14 @@ script PlayerDBManagerComponent extends Component
 		            -- One-time compatibility migration for profiles written before ProfileCode became the canonical container owner.
 		            local legacyStorage = _DataStorageService:GetUserDataStorage(player.UserId)
 		            local legacyCode, legacyPages = legacyStorage:BatchGetAndWait(keys)
+		            if legacyCode ~= 0 or legacyPages == nil then
+		                self:FailLoad("LEGACY_BATCH_GET_" .. tostring(legacyCode))
+		                return
+		            end
 		            if legacyCode == 0 and legacyPages ~= nil then
 		                local legacyPayloads = {}
 		                while true do
-		                    local legacyItems = legacyPages:GetCurrentPageDatas()
+		                    local legacyItems = legacyPages:GetCurrentPageDatas() or {}
 		                    for _, item in pairs(legacyItems) do legacyPayloads[item.KeyInfo.Key] = item.Value end
 		                    if legacyPages.IsLastPage == true then break end
 		                    local legacyPageCode = legacyPages:LoadNextPageAndWait()
@@ -131,7 +146,10 @@ script PlayerDBManagerComponent extends Component
 		                self:FailLoad("BOOTSTRAP_SAVE_" .. tostring(bootstrapCode))
 		                return
 		            end
-		            log("DE-PH3 FIRST_BOOTSTRAP characters=3 squads=3 keys=8")
+		            log("DE-PH3 FIRST_BOOTSTRAP characters="
+		                .. tostring(#_CharacterProgressionRepositoryLogic:GetStarterRoster())
+		                .. " squads=" .. tostring(_SquadRuleCatalogLogic:GetInteger("REGULAR_SQUAD_COUNT"))
+		                .. " keys=" .. tostring(#keys))
 		        else
 		            local legacyFound = self:CountPayloads(payloads, legacyKeys)
 		            if legacyFound ~= #legacyKeys then
@@ -157,7 +175,8 @@ script PlayerDBManagerComponent extends Component
 		                end
 		                for key, value in pairs(missingValues) do payloads[key] = value end
 		                log("DE-PH3 STORAGE_MIGRATION_OK fromKeys=" .. tostring(foundCount)
-		                    .. " addedKeys=" .. tostring(migratedKeyCount) .. " targetKeys=8")
+		                    .. " addedKeys=" .. tostring(migratedKeyCount)
+		                    .. " targetKeys=" .. tostring(#keys))
 		            end
 		        end
 		
@@ -168,6 +187,11 @@ script PlayerDBManagerComponent extends Component
 		        local schemaMigration = self:MigrateDomainPayloads(payloads, storage)
 		        if not schemaMigration.ok then
 		            self:FailLoad(schemaMigration.code)
+		            return
+		        end
+		        local publicOwnerMigration = self:EnsurePublicOwnerIdPayload(payloads, storage)
+		        if not publicOwnerMigration.ok then
+		            self:FailLoad(publicOwnerMigration.code)
 		            return
 		        end
 		        if not self:ValidatePayloadSchemas(payloads, keys) then
@@ -187,7 +211,7 @@ script PlayerDBManagerComponent extends Component
 		        self.IsLoading = false
 		        self:EnsureAutosaveTimer()
 		        if lockRepair.changed then
-		            self:MarkDomainDirty(_FoundationCatalogLogic.CharactersKey)
+		            self:MarkDomainDirty(_PersistenceDomainRegistryLogic.CharactersKey)
 		            if not self:SaveAllAndWait("LOAD_RUN_LOCK_RECONCILE") then
 		                self:FailLoad("RUN_LOCK_RECONCILE_SAVE_FAILED")
 		                return
@@ -195,7 +219,7 @@ script PlayerDBManagerComponent extends Component
 		            log("DE-RUN_LOCK RECONCILED count=" .. tostring(lockRepair.count)
 		                .. " runId=" .. tostring(lockRepair.runId))
 		        end
-		        log("DE-PH3 LOAD_OK keys=8 migratedKeys=" .. tostring(migratedKeyCount)
+		        log("DE-PH3 LOAD_OK keys=" .. tostring(#keys) .. " migratedKeys=" .. tostring(migratedKeyCount)
 		            .. " schemaMigrated=" .. tostring(schemaMigration.changedCount)
 		            .. " storage=ProfileCode owner=ProfileCode")
 	end
@@ -203,58 +227,62 @@ script PlayerDBManagerComponent extends Component
 	@ExecSpace("ServerOnly")
 	method void EnsureAutosaveTimer()
 		if self.AutosaveTimerId > 0 then return end
+		local intervalSeconds = _PersistenceRuntimePolicyCatalogLogic:GetAutosaveIntervalSeconds()
+		if intervalSeconds <= 0 then
+			log_error("DE-PH3 AUTOSAVE_POLICY_INVALID")
+			return
+		end
 		self.AutosaveTimerId = _TimerService:SetTimerRepeat(function()
 			if self.LoadComplete and self.LoadSucceeded and self:IsAnyDomainDirty() then
 				self:SaveDirtyAsync("PERIODIC_5M")
 			end
-		end, 300.0, 300.0)
+		end, intervalSeconds, intervalSeconds)
 		if self.AutosaveTimerId == 0 then log_error("DE-PH3 AUTOSAVE_TIMER_FAILED") end
 	end
 
 	@ExecSpace("ServerOnly")
 	method table BuildFirstLoginPayloads(string ownerProfileCode)
 		        -- Builds first-login state from the starter roster and character masters.
-		        local charactersTable = _DataService:GetTable(_FoundationCatalogLogic.CharacterDataSetName)
 		        local characters = {}
 		        local characterMap = {}
-		        if not _MasterDataRepositoryLogic:EnsureLoaded() then return {} end
+		        if not _CharacterProgressionRepositoryLogic:EnsureLoaded() then return {} end
 		        local highPotentialIndex = self:ResolveStarterHighPotentialIndex(ownerProfileCode)
 		        local memberIds = {}
 		        local squadId = ""
-		        for starterIndex, starter in ipairs(_MasterDataRepositoryLogic.StarterRoster) do
-		            local row = 0
-		            for candidate = 1, charactersTable:GetRowCount() do
-		                if charactersTable:GetCell(candidate, "templateId") == starter.templateId then row = candidate break end
-		            end
-		            if row == 0 then log_error("DE-DATA STARTER_TEMPLATE_MISSING id=" .. starter.templateId) return {} end
+		for starterIndex, starter in ipairs(_CharacterProgressionRepositoryLogic:GetStarterRoster()) do
+		            local template = _CharacterTemplateCatalogLogic:Get(starter.templateId)
+		            if template == nil then log_error("DE-DATA STARTER_TEMPLATE_MISSING id=" .. starter.templateId) return {} end
 		            local stats = {
-		                str = tonumber(charactersTable:GetCell(row, "str")),
-		                agi = tonumber(charactersTable:GetCell(row, "agi")),
-		                int = tonumber(charactersTable:GetCell(row, "int")),
-		                vit = tonumber(charactersTable:GetCell(row, "vit")),
-		                sense = tonumber(charactersTable:GetCell(row, "sense")),
-		                luck = tonumber(charactersTable:GetCell(row, "luck"))
+		                str = template.str,
+		                agi = template.agi,
+		                int = template.int,
+		                vit = template.vit,
+		                sense = template.sense,
+		                luck = template.luck
 		            }
-		            local generationSeed = _CharacterMetaLogic:StableHash((ownerProfileCode or "")
+		            local generationSeed = _CharacterGenerationCatalogLogic:StableHash((ownerProfileCode or "")
 		                .. ":starter:" .. (starter.characterId or tostring(starterIndex)))
 		            local generatedCharacter = {
 		                characterId = starter.characterId,
-		                templateId = charactersTable:GetCell(row, "templateId"),
+		                templateId = template.templateId,
 		                displayName = _CharacterGenerationCatalogLogic:GetUniqueName(characterMap, generationSeed),
 		                nameSource = "GENERATED",
 		                identityVersion = 2,
 		                appearance = _CharacterGenerationCatalogLogic:BuildAppearance(generationSeed, nil, nil, nil),
 		                level = 1,
-		                ability = tonumber(charactersTable:GetCell(row, "ability")),
-		                -- Every account receives one potential-75 starter and two potential-70
-		                -- starters; the high-potential role is deterministic per account.
-		                potential = starterIndex == highPotentialIndex and 75 or 70,
+		                ability = template.ability,
+		                -- Potential values and the selected starter are both authored/data-driven.
+			                potential = starterIndex == highPotentialIndex
+			                    and _CharacterGenerationCatalogLogic:GetRuleInteger("STARTER_HIGH_POTENTIAL", 0)
+			                    or _CharacterGenerationCatalogLogic:GetRuleInteger("STARTER_STANDARD_POTENTIAL", 0),
 		                uniqueSkillId = _CombatSkillCatalogLogic:NormalizeUniqueSkillId(starter.uniqueSkillId),
 		                uniqueSkillLevel = 1,
 		                stats = stats,
 		                skillSlots = { slot1 = "", slot2 = "", slot3 = "", slot4 = "", slot5 = "" },
-		                personalityTag = self:ResolveStarterPersonality(ownerProfileCode, starterIndex),
-		                roleTag = self:ResolveStarterRoleTag(starter.templateId)
+		                personalityTag = _PersonalityPolicyLogic:SelectTag(_CharacterGenerationCatalogLogic:StableHash(
+		                    (ownerProfileCode or "") .. ":starter-personality:" .. (starter.characterId or tostring(starterIndex)))),
+		                roleTag = starter.roleTag,
+		                attackType = starter.attackType
 		            }
 		            table.insert(characters, generatedCharacter)
 		            characterMap[generatedCharacter.characterId] = generatedCharacter
@@ -262,34 +290,50 @@ script PlayerDBManagerComponent extends Component
 		            if squadId == "" then squadId = starter.squadId end
 		        end
 		
+		        if not _SquadRuleCatalogLogic:EnsureLoaded()
+		            or squadId == ""
+		            or #memberIds ~= _SquadRuleCatalogLogic:GetInteger("REGULAR_MEMBER_REQUIRED") then
+		            log_error("DE-DATA STARTER_SQUAD_POLICY_INVALID")
+		            return {}
+		        end
+		        local defaultSquads = {}
+		        local defaultSquadCount = _SquadRuleCatalogLogic:GetInteger("REGULAR_SQUAD_COUNT")
+		        for slotIndex = 1, defaultSquadCount do
+		            local defaultSquadId = slotIndex == 1 and squadId
+		                or _SquadRuleCatalogLogic:BuildRegularSquadId(slotIndex)
+		            if defaultSquadId == "" then
+		                log_error("DE-DATA STARTER_SQUAD_ID_INVALID")
+		                return {}
+		            end
+		            local defaultSquad = { squadId = defaultSquadId, version = 1 }
+		            if slotIndex == 1 then defaultSquad.memberIds = memberIds end
+		            table.insert(defaultSquads, defaultSquad)
+		        end
 		        local values = {}
-		        values[_FoundationCatalogLogic.PlayerCoreKey] = _HttpService:JSONEncode({
+		        values[_PersistenceDomainRegistryLogic.PlayerCoreKey] = _HttpService:JSONEncode({
 		            schemaVersion = 1,
 		            dataVersion = 1,
 		            initialized = true,
-		            ownerProfileCode = ownerProfileCode
+		            ownerProfileCode = ownerProfileCode,
+		            publicOwnerId = _UtilLogic:NewGuid()
 		        })
-		        values[_FoundationCatalogLogic.CharactersKey] = _HttpService:JSONEncode({
+		        values[_PersistenceDomainRegistryLogic.CharactersKey] = _HttpService:JSONEncode({
 		            schemaVersion = 1,
 		            dataVersion = 1,
 		            characters = characters
 		        })
-		        values[_FoundationCatalogLogic.SquadsKey] = _HttpService:JSONEncode({
+		        values[_PersistenceDomainRegistryLogic.SquadsKey] = _HttpService:JSONEncode({
 		            schemaVersion = 1,
 		            dataVersion = 1,
 		            activeSquadId = squadId,
-		            squads = {
-		                { squadId = squadId, memberIds = memberIds, version = 1 },
-		                { squadId = "squad-02", version = 1 },
-		                { squadId = "squad-03", version = 1 }
-		            },
+		            squads = defaultSquads,
 		            specialFormations = {
 		                schemaVersion = 1,
 		                RAID = { schemaVersion = 1, formationKind = "RAID", version = 1, lastActionId = "" },
 		                CHAMPIONS = { schemaVersion = 1, formationKind = "CHAMPIONS", version = 1, lastActionId = "" }
 		            }
 		        })
-		        values[_FoundationCatalogLogic.ActiveRunKey] = _HttpService:JSONEncode({
+		        values[_PersistenceDomainRegistryLogic.ActiveRunKey] = _HttpService:JSONEncode({
 		            schemaVersion = 1,
 		            dataVersion = 1,
 		            ownerProfileCode = ownerProfileCode,
@@ -297,7 +341,7 @@ script PlayerDBManagerComponent extends Component
 		            version = 0,
 		            run = { runId = "" }
 		        })
-		        values[_FoundationCatalogLogic.ResourcesKey] = _HttpService:JSONEncode({
+		        values[_PersistenceDomainRegistryLogic.ResourcesKey] = _HttpService:JSONEncode({
 		            schemaVersion = 1,
 		            dataVersion = 1,
 		            gold = 0,
@@ -310,32 +354,16 @@ script PlayerDBManagerComponent extends Component
 
 	@ExecSpace("ServerOnly")
 	method integer ResolveStarterHighPotentialIndex(string ownerProfileCode)
-		-- Keep the bootstrap choice identical to CharacterMeta's lazy migration. Meta sorts
-		-- character IDs as guardian, mage, scout while the roster order is guardian, scout, mage.
-		local value = (ownerProfileCode or "") .. ":starter-potential"
-		local hash = 5381
-		for index = 1, string.len(value) do hash = (hash * 33 + string.byte(value, index)) % 2147483647 end
-		local sortedIndex = (math.max(1, hash) % 3) + 1
-		local sortedToRoster = { 1, 3, 2 }
-		return sortedToRoster[sortedIndex]
-	end
-
-	@ExecSpace("ServerOnly")
-	method string ResolveStarterPersonality(string ownerProfileCode, integer starterIndex)
-		local tags = { "BOLD", "CAUTIOUS", "COMPASSIONATE", "CUNNING", "LUCKY", "CHARISMATIC" }
-		local hash = 29 + starterIndex * 977
-		local value = ownerProfileCode or ""
-		for index = 1, string.len(value) do hash = (hash * 131 + string.byte(value, index)) % 2147483647 end
-		return tags[(hash % #tags) + 1]
-	end
-
-	@ExecSpace("ServerOnly")
-	method string ResolveStarterRoleTag(string templateId)
-		local value = string.lower(templateId or "")
-		if string.find(value, "guardian", 1, true) ~= nil then return "FRONTLINE" end
-		if string.find(value, "scout", 1, true) ~= nil then return "SCOUT" end
-		if string.find(value, "mage", 1, true) ~= nil then return "MAGE" end
-		return "FLEX"
+		-- Keep bootstrap selection identical to CharacterMeta's lazy migration without
+		-- depending on roster order or a fixed number of starter characters.
+		local indexed = {}
+		for rosterIndex, starter in ipairs(_CharacterProgressionRepositoryLogic:GetStarterRoster()) do
+			table.insert(indexed, { rosterIndex = rosterIndex, characterId = starter.characterId or "" })
+		end
+		if #indexed == 0 then return 0 end
+		table.sort(indexed, function(a, b) return a.characterId < b.characterId end)
+		local seed = _CharacterGenerationCatalogLogic:StableHash((ownerProfileCode or "") .. ":starter-potential")
+		return indexed[(seed % #indexed) + 1].rosterIndex
 	end
 
 	@ExecSpace("ServerOnly")
@@ -345,9 +373,9 @@ script PlayerDBManagerComponent extends Component
 		        local runHistory = self.Entity:GetComponent("script.RunHistoryComponent")
 		        if inventory == nil or pendingJobs == nil or runHistory == nil then return {} end
 		        local values = {}
-		        values[_FoundationCatalogLogic.InventoryKey] = inventory:BuildDefaultPayload()
-		        values[_FoundationCatalogLogic.PendingJobsKey] = pendingJobs:BuildDefaultPayload()
-		        values[_FoundationCatalogLogic.RunHistoryKey] = runHistory:BuildDefaultPayload()
+		        values[_PersistenceDomainRegistryLogic.InventoryKey] = inventory:BuildDefaultPayload()
+		        values[_PersistenceDomainRegistryLogic.PendingJobsKey] = pendingJobs:BuildDefaultPayload()
+		        values[_PersistenceDomainRegistryLogic.RunHistoryKey] = runHistory:BuildDefaultPayload()
 		        return values
 	end
 
@@ -361,11 +389,11 @@ script PlayerDBManagerComponent extends Component
 		        if characters == nil or resources == nil or inventory == nil or squads == nil or pending == nil then
 		            return { ok = false, code = "MIGRATION_COMPONENT_MISSING", changedCount = 0 }
 		        end
-		        characters:Hydrate(payloads[_FoundationCatalogLogic.CharactersKey])
-		        resources:Hydrate(payloads[_FoundationCatalogLogic.ResourcesKey])
-		        inventory:Hydrate(payloads[_FoundationCatalogLogic.InventoryKey])
-		        squads:Hydrate(payloads[_FoundationCatalogLogic.SquadsKey])
-		        pending:Hydrate(payloads[_FoundationCatalogLogic.PendingJobsKey])
+		        characters:Hydrate(payloads[_PersistenceDomainRegistryLogic.CharactersKey])
+		        resources:Hydrate(payloads[_PersistenceDomainRegistryLogic.ResourcesKey])
+		        inventory:Hydrate(payloads[_PersistenceDomainRegistryLogic.InventoryKey])
+		        squads:Hydrate(payloads[_PersistenceDomainRegistryLogic.SquadsKey])
+		        pending:Hydrate(payloads[_PersistenceDomainRegistryLogic.PendingJobsKey])
 		        local charResult = characters:MigrateToCurrent()
 		        local resourceResult = resources:MigrateToCurrent()
 		        local inventoryResult = inventory:MigrateToCurrent()
@@ -377,24 +405,24 @@ script PlayerDBManagerComponent extends Component
 		        local values = {}
 		        local keys = {}
 		        if charResult.changed then
-		            values[_FoundationCatalogLogic.CharactersKey] = characters.PayloadJson
-		            table.insert(keys, _FoundationCatalogLogic.CharactersKey)
+		            values[_PersistenceDomainRegistryLogic.CharactersKey] = characters.PayloadJson
+		            table.insert(keys, _PersistenceDomainRegistryLogic.CharactersKey)
 		        end
 		        if resourceResult.changed then
-		            values[_FoundationCatalogLogic.ResourcesKey] = resources.PayloadJson
-		            table.insert(keys, _FoundationCatalogLogic.ResourcesKey)
+		            values[_PersistenceDomainRegistryLogic.ResourcesKey] = resources.PayloadJson
+		            table.insert(keys, _PersistenceDomainRegistryLogic.ResourcesKey)
 		        end
 		        if inventoryResult.changed then
-		            values[_FoundationCatalogLogic.InventoryKey] = inventory.PayloadJson
-		            table.insert(keys, _FoundationCatalogLogic.InventoryKey)
+		            values[_PersistenceDomainRegistryLogic.InventoryKey] = inventory.PayloadJson
+		            table.insert(keys, _PersistenceDomainRegistryLogic.InventoryKey)
 		        end
 		        if squadResult.changed then
-		            values[_FoundationCatalogLogic.SquadsKey] = squads.PayloadJson
-		            table.insert(keys, _FoundationCatalogLogic.SquadsKey)
+		            values[_PersistenceDomainRegistryLogic.SquadsKey] = squads.PayloadJson
+		            table.insert(keys, _PersistenceDomainRegistryLogic.SquadsKey)
 		        end
 		        if pendingResult.changed then
-		            values[_FoundationCatalogLogic.PendingJobsKey] = pending.PayloadJson
-		            table.insert(keys, _FoundationCatalogLogic.PendingJobsKey)
+		            values[_PersistenceDomainRegistryLogic.PendingJobsKey] = pending.PayloadJson
+		            table.insert(keys, _PersistenceDomainRegistryLogic.PendingJobsKey)
 		        end
 		        if #keys > 0 then
 		            local code, successKeys = storage:TransactSetAndWait(values)
@@ -457,7 +485,7 @@ script PlayerDBManagerComponent extends Component
 
 	@ExecSpace("ServerOnly")
 	method string BuildClientSnapshotJson()
-		return _PersistenceDomainRegistryLogic:BuildClientSnapshotJson(self.Entity)
+		return _PlayerClientSnapshotProjectorLogic:BuildJson(self.Entity)
 	end
 
 	@ExecSpace("ServerOnly")
@@ -510,11 +538,13 @@ script PlayerDBManagerComponent extends Component
 		local retryable = reason == "CATALOG_NOT_READY"
 			or string.find(reason, "BATCH_GET_", 1, true) == 1
 		local exhausted = string.find(reason, "1000005", 1, true) ~= nil
-		if retryable and not exhausted and self.LoadAttempt < 3 then
+		local maxAttempts = _PersistenceRuntimePolicyCatalogLogic:GetLoadRetryMaxAttempts()
+		local retryDelaySeconds = _PersistenceRuntimePolicyCatalogLogic:GetLoadRetryDelaySeconds()
+		if retryable and not exhausted and self.LoadAttempt < maxAttempts and retryDelaySeconds > 0 then
 			self.LoadRetryTimerId = _TimerService:SetTimerOnce(function()
 				self.LoadRetryTimerId = 0
 				self:LoadAndBootstrap()
-			end, 2.0)
+			end, retryDelaySeconds)
 			if self.LoadRetryTimerId == 0 then self:HandleTerminalLoadFailure(reason .. "_TIMER") end
 			return
 		end

@@ -1,0 +1,313 @@
+@Logic
+script DungeonCombatCatalogLogic extends Logic
+
+	@ExecSpace("ServerOnly")
+	method string MapMonsterSelector(string selector)
+		if selector == "FRONTMOST_ENEMY" then return "FRONTMOST" end
+		if selector == "FARTHEST_ENEMY" then return "BACKMOST" end
+		if selector == "RANDOM_ENEMY" then return "RANDOM_STABLE" end
+		if selector == "ALL_ENEMIES" then return "ALL_ENEMIES" end
+		if selector == "LOWEST_HP_ALLY" then return "ALLY_LOWEST_HP" end
+		if selector == "MOST_ACTIVE_SKILLS_ENEMY" then return "MOST_ACTIVE_SKILLS" end
+		if selector == "HIGHEST_ATTACK_ENEMY" then return "HIGHEST_ATTACK" end
+		if selector == "SELF" then return "SELF" end
+		return "NEAREST"
+	end
+
+	@ExecSpace("ServerOnly")
+	method any BuildCanonicalMonsterEffect(table definition, table operation)
+		if not _CombatRuntimeCatalogLogic:EnsureLoaded() then return nil end
+		local basisPoints = _CombatRuntimeCatalogLogic:GetInteger("BASIS_POINTS")
+		local percentagePointBp = _CombatRuntimeCatalogLogic:GetInteger("PERCENTAGE_POINT_BP")
+		local ticksPerSecond = _CombatRuntimeCatalogLogic:GetInteger("DUNGEON_AUTHORED_TICKS_PER_SECOND")
+		local defaultDurationSeconds = _CombatRuntimeCatalogLogic:GetInteger("DUNGEON_DEFAULT_PATTERN_DURATION_SECONDS")
+		local minimumTicks = _CombatRuntimeCatalogLogic:GetInteger("DEFAULT_COOLDOWN_TICKS")
+		local maximumRepeatCount = _CombatRuntimeCatalogLogic:GetInteger("MAX_REPEAT_COUNT")
+		local op = operation.op or ""
+		local damageType = definition.damageType == "MAGIC" and "MAGICAL" or "PHYSICAL"
+		if op == "DAMAGE" then
+			local multiplier = operation.multiplier
+			local elementRatio = operation.element_ratio
+			return {
+				kind = "DAMAGE",
+				damageType = damageType,
+				coefficientBp = multiplier and math.floor(multiplier * basisPoints) or basisPoints,
+				element = string.upper(operation.element or ""),
+				elementShareBp = elementRatio and math.floor(elementRatio * basisPoints) or 0
+			}
+		end
+		if op == "APPLY_STATUS" then
+			return {
+				kind = "APPLY_STATUS",
+				statusId = operation.status or "WEAKEN",
+				durationTicks = math.max(minimumTicks,
+					math.ceil((operation.duration_sec or defaultDurationSeconds) * ticksPerSecond))
+			}
+		end
+		if op == "MULTI_HIT_DAMAGE" then
+			local multiplierPerHit = operation.multiplier_per_hit
+			local elementRatio = operation.element_ratio
+			return {
+				kind = "REPEAT",
+				count = math.max(1, math.min(maximumRepeatCount, operation.hits or 1)),
+				effect = {
+					kind = "DAMAGE",
+					damageType = damageType,
+					coefficientBp = multiplierPerHit and math.floor(multiplierPerHit * basisPoints) or basisPoints,
+					element = string.upper(operation.element or ""),
+					elementShareBp = elementRatio and math.floor(elementRatio * basisPoints) or 0
+				}
+			}
+		end
+		if op == "CHAIN_DAMAGE" then
+			local effects = {}
+			local multiplier = operation.multiplier
+			local elementRatio = operation.element_ratio
+			for index = 1, math.max(1, math.min(maximumRepeatCount, operation.max_targets or 1)) do
+				table.insert(effects, {
+					kind = "DAMAGE",
+					damageType = damageType,
+					coefficientBp = multiplier and math.floor(multiplier * basisPoints) or basisPoints,
+					element = string.upper(operation.element or ""),
+					elementShareBp = elementRatio and math.floor(elementRatio * basisPoints) or 0
+				})
+			end
+			return { kind = "CHAIN", effects = effects }
+		end
+		if op == "MODIFY_DAMAGE_REDUCTION" then
+			return {
+				kind = "TEMP_DAMAGE_REDUCTION",
+				targetRule = "SELF",
+				physicalBp = math.floor((operation.physical_pp or 0) * percentagePointBp),
+				magicBp = math.floor((operation.magic_pp or 0) * percentagePointBp),
+				durationTicks = math.max(minimumTicks,
+					math.ceil((operation.duration_sec or defaultDurationSeconds) * ticksPerSecond))
+			}
+		end
+		if op == "MODIFY_ALL_DAMAGE_REDUCTION_PP" then
+			return {
+				kind = "TEMP_DAMAGE_REDUCTION",
+				targetRule = "SELF",
+				valueBp = math.floor((operation.value or 0) * percentagePointBp),
+				durationTicks = math.max(minimumTicks,
+					math.ceil((operation.duration_sec or defaultDurationSeconds) * ticksPerSecond))
+			}
+		end
+		if op == "MODIFY_DAMAGE_DONE_RATE" then
+			return {
+				kind = "TEMP_DAMAGE_DONE",
+				targetRule = "SELF",
+				valueBp = math.floor((operation.value or 0) * basisPoints),
+				durationTicks = math.max(minimumTicks,
+					math.ceil((operation.duration_sec or defaultDurationSeconds) * ticksPerSecond))
+			}
+		end
+		if op == "HEAL_MAX_HP_RATE" then
+			return {
+				kind = "HEAL",
+				targetRule = "SELF",
+				coefficientBp = 0,
+				maxHpRateBp = operation.value and math.floor(operation.value * basisPoints)
+					or _CombatRuntimeCatalogLogic:GetInteger("DUNGEON_DEFAULT_MAX_HP_HEAL_BP")
+			}
+		end
+		if op == "DAMAGE_AND_SELF_HEAL" then
+			return {
+				kind = "DAMAGE",
+				damageType = damageType,
+				coefficientBp = operation.multiplier and math.floor(operation.multiplier * basisPoints) or basisPoints,
+				selfHealFromDamageBp = operation.heal_from_damage_rate
+					and math.floor(operation.heal_from_damage_rate * basisPoints)
+					or _CombatRuntimeCatalogLogic:GetInteger("DUNGEON_DEFAULT_SELF_HEAL_FROM_DAMAGE_BP")
+			}
+		end
+		return nil
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildCanonicalMonsterSkill(table definition, integer seed)
+		if not _CombatRuntimeCatalogLogic:EnsureLoaded() then return nil end
+		local patterns = definition.patterns or {}
+		if #patterns < 1 then
+			return _CombatDefinitionRepositoryLogic:GetCombatSkill("MONSTER", definition.attackKind == "RANGED" and 2 or 1)
+		end
+		local pattern = patterns[(math.abs(seed) % #patterns) + 1]
+		local effects = {}
+		for _, operation in ipairs(pattern.effects or {}) do
+			local effect = self:BuildCanonicalMonsterEffect(definition, operation)
+			if effect ~= nil then table.insert(effects, effect) end
+		end
+		if #effects < 1 then
+			return _CombatDefinitionRepositoryLogic:GetCombatSkill("MONSTER", definition.attackKind == "RANGED" and 2 or 1)
+		end
+		local effect = #effects == 1 and effects[1] or { kind = "SEQUENCE", effects = effects }
+		local trigger = pattern.trigger or {}
+		local hpRateBelow = trigger.hp_rate_below or trigger.self_hp_rate_below
+		local ticksPerSecond = _CombatRuntimeCatalogLogic:GetInteger("DUNGEON_AUTHORED_TICKS_PER_SECOND")
+		local minimumCooldownTicks = _CombatRuntimeCatalogLogic:GetInteger("DEFAULT_COOLDOWN_TICKS")
+		local skill = {
+			id = pattern.id or (definition.monsterId .. "_pattern"),
+			targetRule = self:MapMonsterSelector(pattern.selector or definition.basicAttack.selector or "NEAREST_ENEMY"),
+			windupTicks = _CombatRuntimeCatalogLogic:GetInteger("DEFAULT_WINDUP_TICKS"),
+			recoveryTicks = _CombatRuntimeCatalogLogic:GetInteger("DEFAULT_RECOVERY_TICKS"),
+			cooldownTicks = pattern.uses_per_combat == 1
+				and _CombatRuntimeCatalogLogic:GetInteger("DUNGEON_ONE_USE_COOLDOWN_TICKS")
+				or math.max(minimumCooldownTicks, math.ceil((pattern.cooldown_sec
+					or _CombatRuntimeCatalogLogic:GetInteger("DUNGEON_DEFAULT_PATTERN_COOLDOWN_SECONDS")) * ticksPerSecond)),
+			effect = effect,
+			canonicalTrigger = trigger
+		}
+		if hpRateBelow ~= nil then skill.targetCondition = { hp_rate_below = hpRateBelow } end
+		return skill
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildCanonicalMonsterSkills(table definition)
+		if not _CombatRuntimeCatalogLogic:EnsureLoaded() then return {} end
+		local skills = {}
+		for index = 1, #(definition.patterns or {}) do
+			table.insert(skills, self:BuildCanonicalMonsterSkill(definition, index - 1))
+		end
+		if #skills < 1 then table.insert(skills, self:BuildCanonicalMonsterSkill(definition, 0)) end
+		return skills
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildCanonicalElementResists(table definition)
+		if not _CombatRuntimeCatalogLogic:EnsureLoaded() then return {} end
+		local result = {}
+		local relationBp = _CombatRuntimeCatalogLogic:GetInteger("DUNGEON_ELEMENT_RELATION_BP")
+		for element, relation in pairs(definition.elementDefense or {}) do
+			local value = 0
+			if relation == "resist" then value = relationBp
+			elseif relation == "weak" then value = -relationBp
+			elseif relation == "immune" then value = _CombatDefinitionRepositoryLogic:GetCombatInteger("ELEMENT_IMMUNE_BP") end
+			result[string.upper(element)] = value
+		end
+		return result
+	end
+
+	@ExecSpace("ServerOnly")
+	method table PickWeightedMonster(table pool, integer seed, string salt)
+		if pool == nil or #pool < 1 then return nil end
+		local totalWeight = 0
+		for _, entry in ipairs(pool) do totalWeight += entry.weight end
+		local roll = _DeterministicRandomLogic:HashV1(seed, salt) % math.max(1, totalWeight)
+		local cursor = 0
+		for _, entry in ipairs(pool) do
+			cursor += entry.weight
+			if roll < cursor then return entry end
+		end
+		return pool[#pool]
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildDungeonCombatEncounter(string dungeonId, string encounterKind, integer seed, integer gradeOrder, string themeId)
+		if not _CombatRuntimeCatalogLogic:EnsureLoaded() or not _CombatDefinitionRepositoryLogic:EnsureLoaded()
+			or not _DungeonContentRepositoryLogic:EnsureLoaded() then
+			return { kind = encounterKind, monsters = {} }
+		end
+		if gradeOrder == nil or gradeOrder < 1 or themeId == nil or themeId == "" then
+			return _CombatDefinitionRepositoryLogic:BuildCombatEncounter(encounterKind == "BOSS" and "BOSS" or "NORMAL")
+		end
+		themeId = _DungeonContentRepositoryLogic:NormalizeContentTheme(themeId)
+		local themeRule = _DungeonContentRepositoryLogic:GetContentTheme(themeId)
+		if themeRule == nil then
+			log_error("DE-DATA COMBAT_THEME_MISSING theme=" .. tostring(themeId))
+			return { kind = encounterKind, monsters = {} }
+		end
+		local role = encounterKind == "BOSS" and "BOSS" or (encounterKind == "ELITE" and "ELITE" or "NORMAL")
+		local primaryPool = _DungeonContentRepositoryLogic:GetDungeonMonsterPool(dungeonId, role)
+		local normalPool = _DungeonContentRepositoryLogic:GetDungeonMonsterPool(dungeonId, "NORMAL")
+		if #primaryPool < _CombatRuntimeCatalogLogic:GetInteger("DUNGEON_PRIMARY_POOL_MIN_ROWS")
+			or #normalPool < _CombatRuntimeCatalogLogic:GetInteger("DUNGEON_NORMAL_POOL_MIN_ROWS") then
+			return _CombatDefinitionRepositoryLogic:BuildCombatEncounter(encounterKind == "BOSS" and "BOSS" or "NORMAL")
+		end
+		local selections = {}
+		if role == "BOSS" then
+			table.insert(selections, self:PickWeightedMonster(primaryPool, seed, "BOSS"))
+		elseif role == "ELITE" then
+			table.insert(selections, self:PickWeightedMonster(primaryPool, seed, "ELITE"))
+			local minimumCount = _CombatRuntimeCatalogLogic:GetInteger("DUNGEON_ELITE_MINION_COUNT_MIN")
+			local countRange = _CombatRuntimeCatalogLogic:GetInteger("DUNGEON_ELITE_MINION_COUNT_MAX") - minimumCount + 1
+			local normalCount = minimumCount + (math.abs(seed) % countRange)
+			for index = 1, normalCount do
+				-- The stride is part of the deterministic encounter algorithm/version, not live balance data.
+				table.insert(selections, self:PickWeightedMonster(normalPool, seed + index * 31, "ELITE_MINION:" .. tostring(index)))
+			end
+		else
+			local minimumCount = _CombatRuntimeCatalogLogic:GetInteger("DUNGEON_NORMAL_MONSTER_COUNT_MIN")
+			local countRange = _CombatRuntimeCatalogLogic:GetInteger("DUNGEON_NORMAL_MONSTER_COUNT_MAX") - minimumCount + 1
+			local normalCount = minimumCount + (math.abs(seed) % countRange)
+			for index = 1, normalCount do
+				-- Keep the same algorithmic stride for stable published seeds.
+				table.insert(selections, self:PickWeightedMonster(normalPool, seed + index * 31, "NORMAL:" .. tostring(index)))
+			end
+		end
+
+		local monsters = {}
+		local selected = {}
+		local themeElement = themeRule.combatElement or ""
+		for index, selection in ipairs(selections) do
+			local contentId = selection.monsterId
+			local definition = _DungeonContentRepositoryLogic:GetMonsterDefinition(contentId)
+			if definition == nil then
+				return _CombatDefinitionRepositoryLogic:BuildCombatEncounter(encounterKind == "BOSS" and "BOSS" or "NORMAL")
+			end
+			local ranged = definition.attackKind == "RANGED"
+			local basisPoints = _CombatRuntimeCatalogLogic:GetInteger("BASIS_POINTS")
+			local scaleBp = math.max(_CombatRuntimeCatalogLogic:GetInteger("DUNGEON_GRADE_SCALE_MIN_BP"),
+				math.min(_CombatRuntimeCatalogLogic:GetInteger("DUNGEON_GRADE_SCALE_MAX_BP"),
+					basisPoints + (gradeOrder - definition.sourceGradeOrder)
+						* _CombatRuntimeCatalogLogic:GetInteger("DUNGEON_GRADE_SCALE_STEP_BP")))
+			local hp = math.max(1, math.floor(definition.hp * scaleBp / basisPoints))
+			local attack = math.max(1, math.floor(definition.attack * scaleBp / basisPoints))
+			local skills = self:BuildCanonicalMonsterSkills(definition)
+			local skill = skills[1]
+			table.insert(monsters, {
+				id = "M0" .. tostring(index),
+				monsterId = contentId,
+				displayName = definition.displayName,
+				maxHp = hp,
+				attack = attack,
+				magic = definition.damageType == "MAGIC" and attack or math.max(1,
+					math.floor(attack * _CombatRuntimeCatalogLogic:GetInteger("DUNGEON_MAGIC_ATTACK_RATIO_BP") / basisPoints)),
+				defense = _CombatRuntimeCatalogLogic:GetInteger("DEFAULT_UNIT_STAT")
+					+ gradeOrder * _CombatRuntimeCatalogLogic:GetInteger("DUNGEON_DEFENSE_RESIST_GRADE_FACTOR"),
+				resist = _CombatRuntimeCatalogLogic:GetInteger("DEFAULT_UNIT_STAT")
+					+ gradeOrder * _CombatRuntimeCatalogLogic:GetInteger("DUNGEON_DEFENSE_RESIST_GRADE_FACTOR"),
+				physicalReductionBp = definition.physicalReductionBp,
+				magicReductionBp = definition.magicReductionBp,
+				dodgeBp = definition.dodgeBp,
+				elementResistBp = self:BuildCanonicalElementResists(definition),
+				positionMilli = _CombatRuntimeCatalogLogic:GetInteger("DUNGEON_FORMATION_START_MILLI")
+					+ (index - 1) * _CombatRuntimeCatalogLogic:GetInteger("DUNGEON_FORMATION_SPACING_MILLI"),
+				speedPerTick = ranged and _CombatRuntimeCatalogLogic:GetInteger("DUNGEON_RANGED_SPEED_PER_TICK")
+					or _CombatRuntimeCatalogLogic:GetInteger("MONSTER_DEFAULT_SPEED"),
+				rangeMilli = ranged and _CombatRuntimeCatalogLogic:GetInteger("DUNGEON_RANGED_RANGE_MILLI")
+					or _CombatRuntimeCatalogLogic:GetInteger("DUNGEON_MELEE_RANGE_MILLI"),
+				attackIntervalMs = definition.attackIntervalMs,
+				attackType = definition.damageType == "MAGIC" and "MAGICAL" or "PHYSICAL",
+				statusReductionBp = definition.monsterKind == "ELITE"
+					and _CombatRuntimeCatalogLogic:GetInteger("DUNGEON_ELITE_STATUS_REDUCTION_BP")
+					or (definition.monsterKind == "BOSS"
+						and _CombatRuntimeCatalogLogic:GetInteger("DUNGEON_BOSS_STATUS_REDUCTION_BP") or 0),
+				boss = definition.monsterKind == "BOSS",
+				element = themeElement,
+				attackElement = themeElement,
+				elementShareBp = themeElement ~= ""
+					and _CombatRuntimeCatalogLogic:GetInteger("DUNGEON_THEME_ELEMENT_SHARE_BP") or 0,
+				basicAttack = definition.basicAttack,
+				canonicalPatterns = definition.patterns,
+				dropTableId = definition.dropTableId,
+				skill = skill,
+				skills = skills
+			})
+			table.insert(selected, contentId)
+		end
+		log("DE-COMBAT ENCOUNTER_POOL dungeon=" .. dungeonId .. " tier=" .. encounterKind
+			.. " seed=" .. tostring(seed) .. " monsters=" .. table.concat(selected, ","))
+		return { kind = encounterKind, dungeonId = dungeonId, themeId = themeId, monsters = monsters }
+	end
+
+end

@@ -15,6 +15,7 @@ script AsyncSnapshotLogic extends Logic
 		-- Projects an anonymous immutable copy. Account-local ProfileCode and characterId never cross this boundary.
 		local publicOwnerId = source.publicOwnerId or ""
 		if publicOwnerId == "" then publicOwnerId = _UtilLogic:NewGuid() end
+		local fullHealthBp = _SnapshotMatchCatalogLogic:GetRuleInteger("BASIS_POINTS_DENOMINATOR")
 		local combatants = {}
 		for index, combatant in ipairs(source.combatants or {}) do
 			table.insert(combatants, { schemaVersion = 2, slotId = "S" .. tostring(index),
@@ -26,15 +27,15 @@ script AsyncSnapshotLogic extends Logic
 				generalSkillIds = self:CopyValue(combatant.generalSkillIds or {}),
 				skillSlots = self:CopyValue(combatant.skillSlots or {}), activeSkillSlotCount = combatant.activeSkillSlotCount or 0,
 				uniqueSkillId = combatant.uniqueSkillId or "", uniqueSkillLevel = combatant.uniqueSkillLevel or 1,
-				injurySeverity = combatant.injurySeverity or "NONE", injuryPowerBp = combatant.injuryPowerBp or 10000,
+				injurySeverity = combatant.injurySeverity or "NONE", injuryPowerBp = combatant.injuryPowerBp or fullHealthBp,
 				equipmentBonuses = self:CopyValue(combatant.equipmentBonuses or {}), equipmentVersion = combatant.equipmentVersion or 0,
 				maxHp = combatant.maxHp or 0, attack = combatant.attack or 0, magic = combatant.magic or 0,
-				currentHpBp = combatant.currentHpBp or 10000,
+				currentHpBp = combatant.currentHpBp or fullHealthBp,
 				aiProfile = self:CopyValue(combatant.aiProfile or { roleTag = combatant.roleTag or "", rangeTag = combatant.rangeTag or "" }) })
 		end
 		return { schemaVersion = 2, snapshotId = "snapshot:" .. publicOwnerId, publicOwnerId = publicOwnerId,
 			version = version, createdAtUtcMs = nowUtcMs, expiresAtUtcMs = nowUtcMs + ttlMs,
-			squadName = source.squadName or "익명 원정대", combatants = combatants, power = source.power,
+			squadName = source.squadName or _SystemTextCatalogLogic:Get("snapshot.anonymous_expedition"), combatants = combatants, power = source.power,
 			profileCodeHash = "", privateUserId = "", storageKey = "" }
 	end
 
@@ -47,7 +48,9 @@ script AsyncSnapshotLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table BuildMatch(table snapshots, table npcSnapshots, integer nowUtcMs)
 		-- Preserves the Phase 12 contract while the scaled helper serves smaller maps.
-		return self:BuildScaledMatch(snapshots, npcSnapshots, nowUtcMs, 7, 4)
+		return self:BuildScaledMatch(snapshots, npcSnapshots, nowUtcMs,
+			_SnapshotMatchCatalogLogic:GetRuleInteger("DEFAULT_RIVAL_COUNT"),
+			_SnapshotMatchCatalogLogic:GetRuleInteger("DEFAULT_USER_LIMIT"))
 	end
 
 	@ExecSpace("ServerOnly")
@@ -55,14 +58,17 @@ script AsyncSnapshotLogic extends Logic
 		-- Copies only valid public snapshots, then fills every remaining rival slot with generated squads.
 		local result = {}
 		local userCount = 0
-		local target = math.max(1, math.min(7, rivalCount))
-		local maximumUsers = math.max(0, math.min(target, math.min(4, userLimit)))
+		local target = math.max(_SnapshotMatchCatalogLogic:GetRuleInteger("RIVAL_COUNT_MIN"),
+			math.min(_SnapshotMatchCatalogLogic:GetRuleInteger("RIVAL_COUNT_MAX"), rivalCount))
+		local maximumUsers = math.max(_SnapshotMatchCatalogLogic:GetRuleInteger("USER_LIMIT_MIN"),
+			math.min(target, math.min(_SnapshotMatchCatalogLogic:GetRuleInteger("USER_LIMIT_MAX"), userLimit)))
+		local minimumVersion = _SnapshotMatchCatalogLogic:GetRuleInteger("PUBLIC_SNAPSHOT_MIN_VERSION")
 		local ordered = {}
 		for _, snapshot in ipairs(snapshots or {}) do table.insert(ordered, snapshot) end
 		table.sort(ordered, function(a, b) return tostring(a.snapshotId) < tostring(b.snapshotId) end)
 		for _, snapshot in ipairs(ordered) do
 			if #result >= target or userCount >= maximumUsers then break end
-			if self:IsUsable(snapshot, nowUtcMs, 1) then
+			if self:IsUsable(snapshot, nowUtcMs, minimumVersion) then
 				local copy = self:CopyValue(snapshot)
 				copy.sourceKind = "USER_SNAPSHOT"
 				table.insert(result, copy)
@@ -83,15 +89,16 @@ script AsyncSnapshotLogic extends Logic
 		-- Uses the immutable top-level matching power when present and otherwise derives it from combatant copies.
 		if snapshot == nil then return 0 end
 		local power = tonumber(snapshot.power) or 0
-		if power > 0 then return math.floor(power + 0.5) end
+		if power > 0 then return _FixedPointMathLogic:RoundHalfUp(power) end
 		for _, combatant in ipairs(snapshot.combatants or {}) do power += tonumber(combatant.power) or 0 end
-		return math.max(0, math.floor(power + 0.5))
+		return math.max(0, _FixedPointMathLogic:RoundHalfUp(power))
 	end
 
 	@ExecSpace("ServerOnly")
 	method boolean IsAnonymousPublicSnapshot(table snapshot)
 		-- Rejects legacy/private projections before they can enter another account's frozen run state.
-		if snapshot == nil or string.sub(tostring(snapshot.snapshotId or ""), 1, 9) ~= "snapshot:" then return false end
+		local publicPrefix = "snapshot:"
+		if snapshot == nil or string.sub(tostring(snapshot.snapshotId or ""), 1, #publicPrefix) ~= publicPrefix then return false end
 		if (snapshot.privateUserId or "") ~= "" or (snapshot.storageKey or "") ~= "" then return false end
 		for _, combatant in ipairs(snapshot.combatants or {}) do
 			if (combatant.characterId or "") ~= "" then return false end
@@ -103,24 +110,31 @@ script AsyncSnapshotLogic extends Logic
 	method string ClassifyPowerBand(integer snapshotPower, integer playerPower)
 		-- GDD matching ranges: lower 70~89%, similar 90~110%, stronger 111~140%.
 		if playerPower <= 0 or snapshotPower <= 0 then return "OUT_OF_RANGE" end
-		local scaled = snapshotPower * 100
-		if scaled < playerPower * 70 then return "OUT_OF_RANGE" end
-		if scaled < playerPower * 90 then return "LOW" end
-		if scaled <= playerPower * 110 then return "SIMILAR" end
-		if scaled <= playerPower * 140 then return "HIGH" end
+		local scaled = snapshotPower * _SnapshotMatchCatalogLogic:GetRuleInteger("POWER_RATIO_SCALE")
+		if scaled < playerPower * _SnapshotMatchCatalogLogic:GetRuleInteger("MIN_MATCH_PERCENT") then return "OUT_OF_RANGE" end
+		if scaled < playerPower * _SnapshotMatchCatalogLogic:GetRuleInteger("SIMILAR_MIN_PERCENT") then return "LOW" end
+		if scaled <= playerPower * _SnapshotMatchCatalogLogic:GetRuleInteger("SIMILAR_MAX_PERCENT") then return "SIMILAR" end
+		if scaled <= playerPower * _SnapshotMatchCatalogLogic:GetRuleInteger("HIGH_MAX_PERCENT") then return "HIGH" end
 		return "OUT_OF_RANGE"
 	end
 
 	@ExecSpace("ServerOnly")
 	method table BuildPowerBandSlots(integer rivalCount)
 		-- Scales the canonical seven-slot 4 lower / 2 similar / 1 stronger mix to smaller maps.
-		local target = math.max(1, math.min(7, rivalCount))
-		local highCount = target >= 3 and 1 or 0
-		local similarCount = target >= 2 and math.max(1, math.floor((target * 2 + 3) / 7)) or 0
+		local target = math.max(_SnapshotMatchCatalogLogic:GetRuleInteger("RIVAL_COUNT_MIN"),
+			math.min(_SnapshotMatchCatalogLogic:GetRuleInteger("RIVAL_COUNT_MAX"), rivalCount))
+		local pattern = _SnapshotMatchCatalogLogic:GetBandPattern()
+		local highCount = target >= _SnapshotMatchCatalogLogic:GetRuleInteger("HIGH_SLOT_MIN_RIVALS")
+			and _SnapshotMatchCatalogLogic:GetRuleInteger("HIGH_SLOT_COUNT") or 0
+		local similarCount = 0
+		if target >= _SnapshotMatchCatalogLogic:GetRuleInteger("SIMILAR_SLOT_MIN_RIVALS") then
+			similarCount = math.max(_SnapshotMatchCatalogLogic:GetRuleInteger("SIMILAR_SLOT_MIN_COUNT"),
+				math.floor((target * _SnapshotMatchCatalogLogic:GetRuleInteger("SIMILAR_SLOT_WEIGHT")
+					+ math.floor(#pattern / 2)) / #pattern))
+		end
 		local lowCount = target - similarCount - highCount
 		local remaining = { LOW = lowCount, SIMILAR = similarCount, HIGH = highCount }
 		local slots = {}
-		local pattern = { "LOW", "SIMILAR", "LOW", "HIGH", "LOW", "SIMILAR", "LOW" }
 		while #slots < target do
 			for _, band in ipairs(pattern) do
 				if remaining[band] > 0 then
@@ -136,11 +150,13 @@ script AsyncSnapshotLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method integer GetBandTargetPower(integer playerPower, string band, integer bandOrdinal)
 		-- Stable targets keep generated replacements safely inside their assigned ranges.
-		local choices = { 78, 82, 86, 88 }
-		if band == "SIMILAR" then choices = { 96, 104 }
-		elseif band == "HIGH" then choices = { 118, 124 } end
-		local percent = choices[((math.max(1, bandOrdinal) - 1) % #choices) + 1]
-		return math.max(3, math.floor(math.max(1, playerPower) * percent / 100 + 0.5))
+		local choices = _SnapshotMatchCatalogLogic:GetBandScaleOptions(band)
+		if #choices < 1 then return 0 end
+		local option = choices[((math.max(1, bandOrdinal) - 1) % #choices) + 1]
+		local minimumPower = _SnapshotMatchCatalogLogic:GetRuleInteger("COMBATANT_POWER_MIN")
+		return math.max(_SnapshotMatchCatalogLogic:GetRuleInteger("GENERATED_POWER_MIN"),
+			_FixedPointMathLogic:RoundHalfUp(math.max(minimumPower, playerPower) * option.powerPercent
+				/ _SnapshotMatchCatalogLogic:GetRuleInteger("POWER_RATIO_SCALE")))
 	end
 
 	@ExecSpace("ServerOnly")
@@ -150,24 +166,25 @@ script AsyncSnapshotLogic extends Logic
 		local targetPower = self:GetBandTargetPower(playerPower, band, bandOrdinal)
 		local combatants = copy.combatants or {}
 		if #combatants == 0 then
-			for memberIndex = 1, 3 do
-				table.insert(combatants, { schemaVersion = 2, slotId = "S" .. tostring(memberIndex),
-					level = 2 + memberIndex, power = 30 + memberIndex * 5,
-					stats = { str = 8 + memberIndex, agi = 8 + (memberIndex % 2), int = 8 + ((memberIndex + 1) % 2),
-						vit = 9 + memberIndex, sense = 7 + memberIndex, luck = 6 + memberIndex },
-					roleTag = memberIndex == 1 and "FRONT" or (memberIndex == 2 and "DAMAGE" or "SUPPORT"),
-					rangeTag = memberIndex == 1 and "MELEE" or "RANGED", generalSkillIds = {}, uniqueSkillId = "" })
+			for _, npcMember in ipairs(_SnapshotMatchCatalogLogic:GetNpcMembers()) do
+				table.insert(combatants, { schemaVersion = 2, slotId = "S" .. tostring(npcMember.memberIndex),
+					level = npcMember.level, power = npcMember.power,
+					stats = { str = npcMember.str, agi = npcMember.agi, int = npcMember.int,
+						vit = npcMember.vit, sense = npcMember.sense, luck = npcMember.luck },
+					roleTag = npcMember.roleTag, rangeTag = npcMember.rangeTag, generalSkillIds = {}, uniqueSkillId = "" })
 			end
 		end
+		local minimumPower = _SnapshotMatchCatalogLogic:GetRuleInteger("COMBATANT_POWER_MIN")
+		local minimumStat = _SnapshotMatchCatalogLogic:GetRuleInteger("STAT_VALUE_MIN")
 		local originalTotal = 0
-		for _, combatant in ipairs(combatants) do originalTotal += math.max(1, tonumber(combatant.power) or 1) end
+		for _, combatant in ipairs(combatants) do originalTotal += math.max(minimumPower, tonumber(combatant.power) or minimumPower) end
 		local assigned = 0
 		for memberIndex, combatant in ipairs(combatants) do
-			local originalPower = math.max(1, tonumber(combatant.power) or 1)
+			local originalPower = math.max(minimumPower, tonumber(combatant.power) or minimumPower)
 			local memberPower = targetPower - assigned
 			if memberIndex < #combatants then
-				memberPower = math.floor(targetPower * originalPower / originalTotal + 0.5)
-				memberPower = math.max(1, math.min(memberPower, targetPower - assigned - (#combatants - memberIndex)))
+				memberPower = _FixedPointMathLogic:RoundHalfUp(targetPower * originalPower / originalTotal)
+				memberPower = math.max(minimumPower, math.min(memberPower, targetPower - assigned - (#combatants - memberIndex)))
 			end
 			local scale = memberPower / originalPower
 			combatant.schemaVersion = 2
@@ -177,7 +194,8 @@ script AsyncSnapshotLogic extends Logic
 			combatant.stats = combatant.stats or {}
 			for _, statName in ipairs({ "str", "agi", "int", "vit", "sense", "luck" }) do
 				local value = tonumber(combatant.stats[statName])
-				if value ~= nil then combatant.stats[statName] = math.max(1, math.floor(value * scale + 0.5)) end
+				if value ~= nil then combatant.stats[statName] = math.max(minimumStat,
+					_FixedPointMathLogic:RoundHalfUp(value * scale)) end
 			end
 			assigned += memberPower
 		end
@@ -187,14 +205,16 @@ script AsyncSnapshotLogic extends Logic
 		copy.profileCodeHash = "generated"
 		copy.privateUserId = ""
 		copy.storageKey = ""
-		copy.squadName = copy.squadName or ("생성 탐험 소대 " .. tostring(slotIndex))
+		copy.squadName = copy.squadName or _SystemTextCatalogLogic:Format("snapshot.generated_squad", { index = slotIndex })
 		copy.combatants = combatants
 		copy.power = targetPower
 		copy.sourceKind = "GENERATED"
 		copy.matchBand = band
 		copy.matchSlot = slotIndex
 		copy.bandTargetPower = targetPower
-		copy.matchPowerRatioPercent = math.floor(targetPower * 100 / math.max(1, playerPower) + 0.5)
+		copy.matchPowerRatioPercent = _FixedPointMathLogic:RoundHalfUp(targetPower
+			* _SnapshotMatchCatalogLogic:GetRuleInteger("POWER_RATIO_SCALE")
+			/ math.max(minimumPower, playerPower))
 		return copy
 	end
 
@@ -211,15 +231,19 @@ script AsyncSnapshotLogic extends Logic
 		end
 		if reference == nil or #(reference.combatants or {}) == 0 then return template end
 		template.combatants = template.combatants or {}
-		for memberIndex = 1, 3 do
+		local minimumLevel = _SnapshotMatchCatalogLogic:GetRuleInteger("COMBATANT_LEVEL_MIN")
+		local minimumPower = _SnapshotMatchCatalogLogic:GetRuleInteger("COMBATANT_POWER_MIN")
+		local minimumSkillLevel = _SnapshotMatchCatalogLogic:GetRuleInteger("SKILL_LEVEL_MIN")
+		local fullHealthBp = _SnapshotMatchCatalogLogic:GetRuleInteger("BASIS_POINTS_DENOMINATOR")
+		for memberIndex = 1, _SnapshotMatchCatalogLogic:GetNpcMemberCount() do
 			local sourceIndex = ((memberIndex + generatedOrdinal - 2) % #reference.combatants) + 1
 			local source = reference.combatants[sourceIndex]
 			local target = template.combatants[memberIndex] or {}
 			target.schemaVersion = 2
 			target.templateId = target.templateId or ("NPC_REFERENCED_" .. tostring(memberIndex))
-			target.level = source.level or target.level or 1
+			target.level = source.level or target.level or minimumLevel
 			target.promotion = source.promotion or target.promotion or 0
-			target.power = source.power or target.power or 1
+			target.power = source.power or target.power or minimumPower
 			target.stats = self:CopyValue(source.stats or target.stats or {})
 			target.roleTag = source.roleTag or target.roleTag or ""
 			target.rangeTag = source.rangeTag or target.rangeTag or ""
@@ -228,15 +252,15 @@ script AsyncSnapshotLogic extends Logic
 			target.activeSkillSlotCount = source.activeSkillSlotCount or target.activeSkillSlotCount or 0
 			-- Never clone a user's unique skill combination verbatim onto a generated identity.
 			target.uniqueSkillId = ""
-			target.uniqueSkillLevel = source.uniqueSkillLevel or target.uniqueSkillLevel or 1
+			target.uniqueSkillLevel = source.uniqueSkillLevel or target.uniqueSkillLevel or minimumSkillLevel
 			target.injurySeverity = source.injurySeverity or target.injurySeverity or "NONE"
-			target.injuryPowerBp = source.injuryPowerBp or target.injuryPowerBp or 10000
+			target.injuryPowerBp = source.injuryPowerBp or target.injuryPowerBp or fullHealthBp
 			target.equipmentBonuses = self:CopyValue(source.equipmentBonuses or target.equipmentBonuses or {})
 			target.equipmentVersion = source.equipmentVersion or target.equipmentVersion or 0
 			target.referenceProfileOnly = true
 			template.combatants[memberIndex] = target
 		end
-		template.squadName = "참조 생성 탐험 소대 " .. tostring(generatedOrdinal)
+		template.squadName = _SystemTextCatalogLogic:Format("snapshot.reference_generated_squad", { index = generatedOrdinal })
 		template.referenceKind = "SELECTED_USER_GROWTH_PROFILE"
 		return template
 	end
@@ -244,15 +268,20 @@ script AsyncSnapshotLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table BuildPowerMatchedMatch(table snapshots, table npcSnapshots, integer nowUtcMs, integer rivalCount, integer userLimit, integer playerPower)
 		-- Freezes user slots first, then derives generated growth profiles from those selected public squads.
-		local target = math.max(1, math.min(7, rivalCount))
+		local target = math.max(_SnapshotMatchCatalogLogic:GetRuleInteger("RIVAL_COUNT_MIN"),
+			math.min(_SnapshotMatchCatalogLogic:GetRuleInteger("RIVAL_COUNT_MAX"), rivalCount))
 		-- Every scaled dungeon keeps at least one generated squad when rivals exist. This preserves
 		-- the user-snapshot + generated-squad mix even on a compact four-party map (three rivals).
-		local maximumUsers = math.max(0, math.min(math.max(0, target - 1), math.min(4, userLimit)))
-		local safePlayerPower = math.max(1, playerPower)
+		local minimumUsers = _SnapshotMatchCatalogLogic:GetRuleInteger("USER_LIMIT_MIN")
+		local maximumUsers = math.max(minimumUsers,
+			math.min(math.max(minimumUsers, target - _SnapshotMatchCatalogLogic:GetRuleInteger("GENERATED_SLOT_RESERVE")),
+				math.min(_SnapshotMatchCatalogLogic:GetRuleInteger("USER_LIMIT_MAX"), userLimit)))
+		local safePlayerPower = math.max(_SnapshotMatchCatalogLogic:GetRuleInteger("COMBATANT_POWER_MIN"), playerPower)
+		local minimumVersion = _SnapshotMatchCatalogLogic:GetRuleInteger("PUBLIC_SNAPSHOT_MIN_VERSION")
 		local plan = self:BuildPowerBandSlots(target)
 		local candidates = {}
 		for _, snapshot in ipairs(snapshots or {}) do
-			if self:IsUsable(snapshot, nowUtcMs, 1) and self:IsAnonymousPublicSnapshot(snapshot) then
+			if self:IsUsable(snapshot, nowUtcMs, minimumVersion) and self:IsAnonymousPublicSnapshot(snapshot) then
 				local power = self:ComputeSnapshotPower(snapshot)
 				local band = self:ClassifyPowerBand(power, safePlayerPower)
 				if band ~= "OUT_OF_RANGE" then
@@ -273,12 +302,12 @@ script AsyncSnapshotLogic extends Logic
 			slotBandOrdinals[slotIndex] = bandOrdinal
 			local targetPower = self:GetBandTargetPower(safePlayerPower, band, bandOrdinal)
 			local selected = nil
-			local selectedDistance = 2147483647
+			local selectedDistance = nil
 			if userCount < maximumUsers then
 				for _, candidate in ipairs(candidates) do
 					if candidate.band == band and usedSnapshotIds[candidate.snapshotId] ~= true then
 						local distance = math.abs(candidate.power - targetPower)
-						if selected == nil or distance < selectedDistance
+						if selected == nil or selectedDistance == nil or distance < selectedDistance
 							or (distance == selectedDistance and candidate.snapshotId < selected.snapshotId) then
 							selected = candidate
 							selectedDistance = distance
@@ -306,7 +335,8 @@ script AsyncSnapshotLogic extends Logic
 				copy.matchBand = band
 				copy.matchSlot = slotIndex
 				copy.bandTargetPower = targetPower
-				copy.matchPowerRatioPercent = math.floor(selected.power * 100 / safePlayerPower + 0.5)
+				copy.matchPowerRatioPercent = _FixedPointMathLogic:RoundHalfUp(selected.power
+					* _SnapshotMatchCatalogLogic:GetRuleInteger("POWER_RATIO_SCALE") / safePlayerPower)
 				table.insert(parties, copy)
 			else
 				generatedCount += 1

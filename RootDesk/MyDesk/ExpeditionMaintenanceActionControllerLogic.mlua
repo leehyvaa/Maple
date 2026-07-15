@@ -1,0 +1,166 @@
+@Logic
+script ExpeditionMaintenanceActionControllerLogic extends Logic
+
+	@ExecSpace("ClientOnly")
+	method table SaveSpecialFormation(any bridge, table snapshot, table selections, string formationKind,
+		TextGUIRendererComponent statusText)
+		if bridge == nil or snapshot == nil then return { handled = false } end
+		local plan = _ExpeditionMaintenanceRosterPolicyLogic:ValidateSpecialFormation(
+			snapshot, selections, formationKind)
+		if not plan.ok then
+			statusText.Text = plan.code == "DUPLICATE"
+				and _PresentationCopyCatalogLogic:Text("ui.maintenance.015")
+				or _PresentationCopyCatalogLogic:Text("ui.maintenance.014")
+			return { handled = true }
+		end
+		local selected = plan.memberIds
+		statusText.Text = (formationKind == "RAID" and _PresentationCopyCatalogLogic:Text("ui.maintenance.016")
+			or _PresentationCopyCatalogLogic:Text("ui.maintenance.017"))
+			.. _PresentationCopyCatalogLogic:Text("ui.maintenance.018")
+		bridge:RequestSetSpecialFormation(formationKind, selected[1], selected[2], selected[3], selected[4],
+			plan.version, "m2-ui-special-formation-" .. _UtilLogic:NewGuid())
+		return { handled = true }
+	end
+
+	@ExecSpace("ClientOnly")
+	method table UseAvailableSkillStone(any bridge, table snapshot, table character,
+		TextGUIRendererComponent statusText)
+		local skillId = _ExpeditionMaintenanceGrowthItemPolicyLogic:FindOwnedSkillStone(snapshot)
+		if bridge == nil or character == nil or skillId == "" then return { handled = false } end
+		statusText.Text = _PresentationCopyCatalogLogic:Text("ui.maintenance.065")
+		bridge:RequestUseSkillStone(character.characterId, skillId,
+			_ExpeditionMaintenanceGrowthItemPolicyLogic:SkillStoneReplaceSlot(snapshot, character),
+			snapshot.inventory.dataVersion, "m2-ui-skill-stone-" .. _UtilLogic:NewGuid())
+		return { handled = true }
+	end
+
+	@ExecSpace("ClientOnly")
+	method table ExchangeAvailableFragments(any bridge, table snapshot, table character,
+		TextGUIRendererComponent statusText)
+		local exchange = character ~= nil
+			and _ExpeditionMaintenanceGrowthItemPolicyLogic:FindFragmentExchange(snapshot, character) or nil
+		if bridge == nil or exchange == nil then return { handled = false } end
+		statusText.Text = _PresentationCopyCatalogLogic:Text("ui.maintenance.066")
+		bridge:RequestExchangeSkillFragments(character.characterId, exchange.grade, exchange.skillId,
+			snapshot.inventory.dataVersion, "m2-ui-fragment-" .. _UtilLogic:NewGuid())
+		return { handled = true }
+	end
+
+	@ExecSpace("ClientOnly")
+	method table ApplyAvailableEngraving(any bridge, table snapshot,
+		string selectedCharacterId, string selectedItemId, TextGUIRendererComponent statusText)
+		local engraving = _ExpeditionMaintenanceGrowthItemPolicyLogic:FindEngravingCandidate(
+			snapshot, selectedCharacterId, selectedItemId)
+		if bridge == nil or engraving == nil then return { handled = false } end
+		statusText.Text = _PresentationCopyCatalogLogic:Text("ui.maintenance.067")
+		bridge:RequestApplyMagicEngraving(engraving.itemId, engraving.tier, engraving.stat,
+			snapshot.inventory.dataVersion, "m2-ui-engraving-" .. _UtilLogic:NewGuid())
+		return { handled = true }
+	end
+
+	@ExecSpace("ClientOnly")
+	method table UseAvailableAwakeningStone(any bridge, table snapshot, table character,
+		TextGUIRendererComponent statusText)
+		local tier = character ~= nil
+			and _ExpeditionMaintenanceGrowthItemPolicyLogic:FindAwakeningTier(snapshot, character) or ""
+		if bridge == nil or tier == "" then return { handled = false } end
+		statusText.Text = _PresentationCopyCatalogLogic:Text("ui.maintenance.068")
+		bridge:RequestUseAwakeningStone(character.characterId, tier,
+			snapshot.inventory.dataVersion, "m2-ui-awakening-" .. _UtilLogic:NewGuid())
+		return { handled = true }
+	end
+
+	@ExecSpace("ClientOnly")
+	method table UseAvailableInjuryRemedy(any bridge, table character, TextGUIRendererComponent statusText)
+		if bridge == nil or character == nil then return { handled = false } end
+		local severity = character.injury ~= nil and character.injury.severity or "NONE"
+		local remedyId = severity == "LIGHT" and "minor_remedy" or (severity == "HEAVY" and "major_remedy" or "")
+		if remedyId == "" then return { handled = false } end
+		statusText.Text = _PresentationCopyCatalogLogic:Text("ui.maintenance.069")
+		bridge:RequestUseInjuryRemedy(character.characterId, remedyId,
+			"m2-ui-remedy-" .. _UtilLogic:NewGuid())
+		return { handled = true }
+	end
+
+	@ExecSpace("ClientOnly")
+	method table SaveCustomPolicy(any bridge, table snapshot, string selectedCharacterId,
+		string customPrimaryKey, table customSecondaryKeys, TextGUIRendererComponent statusText)
+		if bridge == nil or snapshot == nil then return { handled = false } end
+		if customPrimaryKey == "" or customSecondaryKeys == nil or #customSecondaryKeys ~= 2 then
+			statusText.Text = _PresentationCopyCatalogLogic:Text("ui.maintenance.123")
+			return { handled = true }
+		end
+		statusText.Text = _PresentationCopyCatalogLogic:Text("ui.maintenance.124")
+		bridge:RequestSetCustomGrowthPolicy(selectedCharacterId, customPrimaryKey,
+			customSecondaryKeys[1], customSecondaryKeys[2], snapshot.characterDataVersion,
+			"m2-ui-custom-policy-" .. _UtilLogic:NewGuid())
+		return { handled = true }
+	end
+
+	@ExecSpace("ClientOnly")
+	method table SelectPresetPolicy(any bridge, table snapshot, string selectedCharacterId,
+		string policyEditorMode, string policyKind, TextGUIRendererComponent statusText)
+		if bridge == nil or snapshot == nil or policyEditorMode ~= "PRESET" then return { handled = false } end
+		statusText.Text = _ExpeditionMaintenanceRosterPolicyLogic:PolicyLabel(policyKind)
+			.. _PresentationCopyCatalogLogic:Text("ui.maintenance.125")
+		bridge:RequestSetGrowthPolicy(selectedCharacterId, policyKind,
+			snapshot.characterDataVersion, "m2-ui-policy-" .. _UtilLogic:NewGuid())
+		return { handled = true }
+	end
+
+	@ExecSpace("ClientOnly")
+	method table EquipSelected(any bridge, table snapshot, string selectedCharacterId,
+		string selectedItemId, TextGUIRendererComponent statusText)
+		if bridge == nil or snapshot == nil then return { handled = false } end
+		statusText.Text = _PresentationCopyCatalogLogic:Text("ui.maintenance.126")
+		bridge:RequestEquipItem(selectedCharacterId, selectedItemId,
+			snapshot.inventory.dataVersion, "m2-ui-equip-" .. _UtilLogic:NewGuid())
+		return { handled = true }
+	end
+
+	@ExecSpace("ClientOnly")
+	method table UnequipSelected(any bridge, table snapshot, string selectedCharacterId,
+		string selectedSlot, TextGUIRendererComponent statusText)
+		if bridge == nil or snapshot == nil then return { handled = false } end
+		statusText.Text = _PresentationCopyCatalogLogic:Text("ui.maintenance.127")
+		bridge:RequestUnequipItem(selectedCharacterId, selectedSlot,
+			snapshot.inventory.dataVersion, "m2-ui-unequip-" .. _UtilLogic:NewGuid())
+		return { handled = true }
+	end
+
+	@ExecSpace("ClientOnly")
+	method table DismantleSelected(any bridge, table snapshot, string selectedItemId,
+		string pendingItemId, TextGUIRendererComponent statusText)
+		if bridge == nil or snapshot == nil or selectedItemId == "" then return { handled = false } end
+		if pendingItemId ~= selectedItemId then
+			statusText.Text = _PresentationCopyCatalogLogic:Text("ui.maintenance.128")
+			return { handled = true, pendingItemId = selectedItemId }
+		end
+		statusText.Text = _PresentationCopyCatalogLogic:Text("ui.maintenance.129")
+		bridge:RequestDismantleEquipment(selectedItemId, snapshot.inventory.dataVersion,
+			"m2-ui-dismantle-" .. _UtilLogic:NewGuid())
+		return { handled = true, pendingItemId = "" }
+	end
+
+	@ExecSpace("ClientOnly")
+	method table ResolvePendingGrowth(any bridge, table snapshot, table character,
+		string selectedCharacterId, boolean useInheritanceBooster, TextGUIRendererComponent statusText)
+		if bridge == nil or snapshot == nil or character == nil then return { handled = false } end
+		local plan = _ExpeditionMaintenanceGrowthPolicyLogic:BuildPendingGrowthPlan(
+			snapshot, character, selectedCharacterId, useInheritanceBooster)
+		if plan.kind == "RESOLVE_LEVELUP" then
+			statusText.Text = plan.status
+			local actionId = "m2-ui-levelup-" .. _UtilLogic:NewGuid()
+			if plan.useBooster then
+				bridge:RequestResolveLevelUpWithBooster(
+					selectedCharacterId, plan.offerId, plan.policyKind, actionId)
+			else
+				bridge:RequestResolveLevelUp(selectedCharacterId, plan.offerId, plan.policyKind, actionId)
+			end
+			plan.useInheritanceBooster = false
+		end
+		plan.handled = true
+		return plan
+	end
+
+end

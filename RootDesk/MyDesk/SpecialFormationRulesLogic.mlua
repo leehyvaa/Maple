@@ -24,9 +24,13 @@ script SpecialFormationRulesLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table ValidateMemberIds(string formationKind, table memberIds)
-		-- Validates the content kind and exact four-character, non-empty, duplicate-free shape.
+		-- Validates the content kind and policy-defined exact, non-empty, duplicate-free shape.
 		if not self:IsFormationKind(formationKind) then return { ok = false, code = "FORMATION_KIND_INVALID" } end
-		if memberIds == nil or #memberIds ~= 4 then return { ok = false, code = "FORMATION_MEMBER_COUNT" } end
+		if not _SquadRuleCatalogLogic:EnsureLoaded() then return { ok = false, code = "SQUAD_RULE_NOT_READY" } end
+		if memberIds == nil
+			or #memberIds ~= _SquadRuleCatalogLogic:GetInteger("SPECIAL_MEMBER_REQUIRED") then
+			return { ok = false, code = "FORMATION_MEMBER_COUNT" }
+		end
 		local seen = {}
 		for _, characterId in ipairs(memberIds) do
 			if characterId == nil or characterId == "" then return { ok = false, code = "FORMATION_MEMBER_EMPTY" } end
@@ -45,7 +49,7 @@ script SpecialFormationRulesLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table EnsureSchema(table data)
-		-- Migrates legacy squad payloads while preserving every regular three-character squad unchanged.
+		-- Migrates legacy squad payloads while preserving every regular squad unchanged.
 		if data == nil then return { ok = false, code = "LOAD_NOT_READY", changed = false } end
 		local changed = false
 		if data.specialFormations == nil then

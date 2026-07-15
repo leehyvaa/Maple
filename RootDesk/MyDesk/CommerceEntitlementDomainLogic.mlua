@@ -1,0 +1,442 @@
+@Logic
+script CommerceEntitlementDomainLogic extends Logic
+
+	-- Pure server-side entitlement mutations. Catalog ownership and persistence
+	-- orchestration deliberately remain outside this domain boundary.
+
+	@ExecSpace("ServerOnly")
+	method table GetDungeonModifiers(table data, integer nowUtcMs, boolean isLeague)
+		if isLeague or not _EntitlementStateDomainLogic:IsMonthlyPassActive(data, nowUtcMs) then
+			return { supplyStartFlat = 0, supplyMaxFlat = 0, autoSlotBonus = 0 }
+		end
+		return { supplyStartFlat = _MonetizationCatalogLogic:GetRuleInteger("MONTHLY_SUPPLY_START_FLAT"),
+			supplyMaxFlat = _MonetizationCatalogLogic:GetRuleInteger("MONTHLY_SUPPLY_MAX_FLAT"),
+			autoSlotBonus = _MonetizationCatalogLogic:GetRuleInteger("MONTHLY_AUTO_SLOT_BONUS") }
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer CountActiveAutoJobs(table pendingData)
+		local count = 0
+		for key, job in pairs(pendingData ~= nil and pendingData.jobs or {}) do
+			if key ~= "schemaVersion" and job.jobType == "AUTO_EXPLORATION"
+				and (job.state == "DISPATCHED" or job.state == "CLAIMABLE" or job.state == "SIMULATING") then count += 1 end
+		end
+		return count
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GetAutoSlotStatus(table pendingData, table resourceData, integer nowUtcMs)
+		local modifiers = self:GetDungeonModifiers(resourceData, nowUtcMs, false)
+		local used = self:CountActiveAutoJobs(pendingData)
+		-- Three squad-scoped auto jobs are the product baseline. Monthly pass adds one
+		-- future-proof slot without reducing the already-shipped three-squad contract.
+		local maximum = _MonetizationCatalogLogic:GetRuleInteger("AUTO_SLOT_BASE_COUNT") + modifiers.autoSlotBonus
+		return { used = used, maximum = maximum, available = math.max(0, maximum - used) }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table AccelerateAutoJobState(table pendingData, table resourceData, string squadId, string jobId, string operationId, integer nowUtcMs)
+		if pendingData == nil or resourceData == nil then return { ok = false, code = "LOAD_NOT_READY", mutated = false } end
+		pendingData.appliedOps = pendingData.appliedOps or { schemaVersion = 1, entries = { schemaVersion = 1 } }
+		pendingData.appliedOps.entries = pendingData.appliedOps.entries or { schemaVersion = 1 }
+		resourceData.appliedOps = resourceData.appliedOps or { schemaVersion = 1 }
+		local key = "AUTO:" .. squadId
+		local job = pendingData.jobs ~= nil and pendingData.jobs[key] or nil
+		if pendingData.appliedOps.entries[operationId] == true then
+			return { ok = true, code = "OK", mutated = false, duplicate = true, job = job }
+		end
+		if job == nil or job.jobId ~= jobId then return { ok = false, code = "JOB_NOT_FOUND", mutated = false } end
+		if job.state == "CLAIMABLE" then return { ok = true, code = "OK", mutated = false, duplicate = true, job = job } end
+		if job.state ~= "DISPATCHED" then return { ok = false, code = "AUTO_JOB_NOT_ACCELERATABLE", mutated = false, job = job } end
+		_EntitlementStateDomainLogic:EnsureData(resourceData, nowUtcMs)
+		if (resourceData.wallet.exploration_accelerator or 0) < 1 then
+			return { ok = false, code = "RESOURCE_LOW_exploration_accelerator", mutated = false, job = job }
+		end
+		resourceData.wallet.exploration_accelerator -= 1
+		resourceData.appliedOps["auto-accelerator:" .. operationId] = true
+		resourceData.dataVersion = (resourceData.dataVersion or 1) + 1
+		job.completeAtUtcMs = nowUtcMs
+		job.state = "CLAIMABLE"
+		job.acceleratorConsumed = true
+		job.acceleratorOperationId = operationId
+		job.version = (job.version or 1) + 1
+		job.transitionTrace = job.transitionTrace or {}
+		table.insert(job.transitionTrace, { state = "CLAIMABLE", atUtcMs = nowUtcMs, reason = "ACCELERATOR" })
+		pendingData.appliedOps.entries[operationId] = true
+		pendingData.dataVersion = (pendingData.dataVersion or 1) + 1
+		return { ok = true, code = "OK", mutated = true, duplicate = false, job = job }
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer ApplyInheritanceBoosterChance(integer baseChanceBp)
+		-- Applies the authored booster bonus within the validated commerce probability scale.
+		local policy = _MonetizationCatalogLogic:GetEntitlementPolicy()
+		if policy == nil then return 0 end
+		local bonusBp = _MonetizationCatalogLogic:GetRuleInteger("INHERITANCE_BOOSTER_BONUS_BP")
+		return math.max(0, math.min(policy.probabilityScaleBp, (baseChanceBp or 0) + bonusBp))
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer StableOperationSeed(string operationId, string subjectId)
+		-- DJB2 seed and modulus are deterministic algorithm contracts, not operator-tunable balance.
+		local value = (operationId or "") .. ":" .. (subjectId or "")
+		return _DeterministicRandomLogic:Djb2HashV1(value)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GetShopCatalog()
+		-- Prices and grants are server-owned. The client submits only productId and
+		-- an idempotency key, never a price, currency, quantity, or reward payload.
+		return _MonetizationCatalogLogic:GetShopProducts()
+	end
+
+	@ExecSpace("ServerOnly")
+	method table FindShopProduct(string productId)
+		return _MonetizationCatalogLogic:FindShopProduct(productId)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ResolveRosterLimits(table characterData)
+		-- Reads data-driven roster limits without invoking character-meta application workflows.
+		local configuredBase = _CharacterGenerationCatalogLogic:GetRosterBaseCapacity()
+		local maxExtra = _CharacterGenerationCatalogLogic:GetRosterMaxExtraSlots()
+		local meta = characterData ~= nil and characterData.characterMeta or nil
+		local baseCapacity = meta ~= nil and (meta.rosterBaseCapacity or configuredBase) or configuredBase
+		local extraSlots = meta ~= nil and math.max(0, math.min(maxExtra, meta.rosterExtraSlots or 0)) or 0
+		return {
+			baseCapacity = baseCapacity,
+			extraSlots = extraSlots,
+			capacity = baseCapacity + extraSlots,
+			maxExtraSlots = maxExtra,
+			maximum = baseCapacity + maxExtra
+		}
+	end
+
+	@ExecSpace("ServerOnly")
+	method table EnsureRosterMeta(table characterData)
+		-- Creates only the roster-limit envelope required by entitlement mutations.
+		if characterData == nil then return nil end
+		local limits = self:ResolveRosterLimits(characterData)
+		if characterData.characterMeta == nil then
+			characterData.characterMeta = {
+				schemaVersion = 1,
+				rosterBaseCapacity = limits.baseCapacity,
+				rosterExtraSlots = limits.extraSlots
+			}
+		else
+			characterData.characterMeta.rosterBaseCapacity = characterData.characterMeta.rosterBaseCapacity
+				or limits.baseCapacity
+			characterData.characterMeta.rosterExtraSlots = limits.extraSlots
+		end
+		return characterData.characterMeta
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer MaxShopOrderQuantity(table product, table characterData)
+		if product == nil then return 0 end
+		local authoredMaximum = math.max(1, product.maxOrderQuantity or 1)
+		if product.grantKind ~= "ROSTER_SLOT" then return authoredMaximum end
+		if characterData == nil then return 0 end
+		local limits = self:ResolveRosterLimits(characterData)
+		local perOrder = math.max(1, product.quantity or 1)
+		return math.min(authoredMaximum, math.max(0, math.floor((limits.maximum - limits.capacity) / perOrder)))
+	end
+
+	@ExecSpace("ServerOnly")
+	method string ShopGrantLabel(table product, integer orderQuantity, integer totalGrantQuantity)
+		-- Result labels describe the actual aggregate grant rather than the catalog unit.
+		if orderQuantity <= 1 then return product.grantLabel end
+		if product.grantKind == "ROSTER_SLOT" then
+			return _SystemTextCatalogLogic:Format("commerce.roster_capacity", { quantity = totalGrantQuantity })
+		end
+		if product.grantKind == "WALLET" then
+		return _SystemTextCatalogLogic:Format("commerce.quantity",
+			{ displayName = product.displayName, quantity = totalGrantQuantity })
+		end
+		return product.grantLabel
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildShopSnapshot(table resourceData, table characterData, integer nowUtcMs)
+		-- Projects the server-authoritative shop, balances, roster capacity, and pass state.
+		local ensured = _EntitlementStateDomainLogic:EnsureData(resourceData, nowUtcMs)
+		if not ensured.ok then return { ok = false, code = ensured.code } end
+		local products = {}
+		local balances = {}
+		local balanceRows = {}
+		local inventoryRows = {}
+		local seenCurrency = {}
+		local seenWallet = {}
+		for _, product in ipairs(self:GetShopCatalog()) do
+			local maxPerOrder = self:MaxShopOrderQuantity(product, characterData)
+			table.insert(products, { productId = product.productId, category = product.category,
+				sortOrder = product.sortOrder, displayName = product.displayName,
+				description = product.description, currencyKey = product.currencyKey,
+				currencyLabel = product.currencyLabel, price = product.price,
+				quantity = product.quantity, grantLabel = product.grantLabel,
+				batchable = maxPerOrder > 1, maxPerOrder = maxPerOrder })
+			if not seenCurrency[product.currencyKey] then
+				seenCurrency[product.currencyKey] = true
+				balances[product.currencyKey] = resourceData.wallet[product.currencyKey] or 0
+				table.insert(balanceRows, { walletKey = product.currencyKey, label = product.currencyLabel,
+					amount = balances[product.currencyKey] })
+			end
+			if product.walletKey ~= nil and product.walletKey ~= "" and not seenWallet[product.walletKey] then
+				seenWallet[product.walletKey] = true
+				table.insert(inventoryRows, { walletKey = product.walletKey,
+					label = product.displayName, amount = resourceData.wallet[product.walletKey] or 0 })
+			end
+		end
+		local rosterCapacity = _CharacterGenerationCatalogLogic:GetRosterBaseCapacity()
+		if characterData ~= nil then
+			rosterCapacity = self:ResolveRosterLimits(characterData).capacity
+		end
+		return { ok = true, code = "OK", serverNowUtcMs = nowUtcMs,
+			makerTestBalance = not Environment:IsPublishedPlay(), products = products,
+			balances = balances, balanceRows = balanceRows, inventoryRows = inventoryRows,
+			wallet = resourceData.wallet, rosterCapacity = rosterCapacity,
+			monthlyPassActive = (resourceData.convenience.monthlyPass.expiresAtUtcMs or 0) > nowUtcMs,
+			monthlyPassExpiresAtUtcMs = resourceData.convenience.monthlyPass.expiresAtUtcMs or 0,
+			seasonPremiumActive = resourceData.convenience.seasonPass.premiumUnlocked == true }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table PurchaseShopProductState(table resourceData, table characterData, string productId, integer orderQuantity, string operationId, integer nowUtcMs)
+		-- Validates, debits, and grants one server-owned shop order atomically and idempotently.
+		local ensured = _EntitlementStateDomainLogic:EnsureData(resourceData, nowUtcMs)
+		if not ensured.ok then return { ok = false, code = ensured.code, mutated = false } end
+		local product = self:FindShopProduct(productId)
+		if product == nil then return { ok = false, code = "SHOP_PRODUCT_INVALID", mutated = false } end
+		if orderQuantity < 1 then return { ok = false, code = "SHOP_QUANTITY_INVALID", mutated = false } end
+		local opKey = "shop-purchase:" .. operationId
+		local fingerprint = productId .. ":" .. tostring(orderQuantity)
+		local priorFingerprint = resourceData.appliedOps[opKey]
+		if priorFingerprint ~= nil and priorFingerprint ~= false then
+			-- A version-1 purchase stored only productId. Accept that legacy fingerprint
+			-- exclusively as a one-unit duplicate; every new purchase binds quantity too.
+			local legacyDuplicate = priorFingerprint == productId and orderQuantity == 1
+			if priorFingerprint ~= fingerprint and not legacyDuplicate then
+				return { ok = false, code = "OPERATION_ID_REUSED", mutated = false }
+			end
+			local totalGrantQuantity = (product.quantity or 1) * orderQuantity
+			return { ok = true, code = "OK", mutated = false, duplicate = true,
+				productId = productId, displayName = product.displayName,
+				currencyKey = product.currencyKey, unitPrice = product.price,
+				price = product.price, orderQuantity = orderQuantity,
+				totalPrice = product.price * orderQuantity,
+				quantity = totalGrantQuantity, totalGrantQuantity = totalGrantQuantity,
+				grantLabel = self:ShopGrantLabel(product, orderQuantity, totalGrantQuantity),
+				newBalance = resourceData.wallet[product.currencyKey] or 0 }
+		end
+		local maxPerOrder = self:MaxShopOrderQuantity(product, characterData)
+		if orderQuantity > maxPerOrder then
+			if product.grantKind == "ROSTER_SLOT" and maxPerOrder <= 0 then
+				return { ok = false, code = "ROSTER_CAPACITY_MAX", mutated = false }
+			end
+			return { ok = false, code = "SHOP_QUANTITY_INVALID", mutated = false }
+		end
+		if product.grantKind == "SEASON_PREMIUM" and resourceData.convenience.seasonPass.premiumUnlocked == true then
+			return { ok = false, code = "SHOP_ALREADY_OWNED", mutated = false }
+		end
+		if product.grantKind == "COSMETIC" and resourceData.convenience.cosmetics[product.cosmeticId or ""] == true then
+			return { ok = false, code = "SHOP_ALREADY_OWNED", mutated = false }
+		end
+		local rosterMeta = nil
+		if product.grantKind == "ROSTER_SLOT" then
+			if characterData == nil then return { ok = false, code = "CHARACTER_DATA_MISSING", mutated = false } end
+			rosterMeta = self:EnsureRosterMeta(characterData)
+			local limits = self:ResolveRosterLimits(characterData)
+			local requestedSlots = (product.quantity or 1) * orderQuantity
+			if limits.capacity + requestedSlots > limits.maximum then
+				return { ok = false, code = "ROSTER_CAPACITY_MAX", mutated = false }
+			end
+		end
+		if product.grantKind ~= "WALLET" and product.grantKind ~= "MONTHLY"
+			and product.grantKind ~= "SEASON_PREMIUM" and product.grantKind ~= "ROSTER_SLOT"
+			and product.grantKind ~= "COSMETIC" then
+			return { ok = false, code = "SHOP_GRANT_INVALID", mutated = false }
+		end
+		local totalPrice = product.price * orderQuantity
+		local totalGrantQuantity = (product.quantity or 1) * orderQuantity
+		local balance = resourceData.wallet[product.currencyKey] or 0
+		if balance < totalPrice then return { ok = false, code = "RESOURCE_LOW_" .. product.currencyKey, mutated = false } end
+
+		-- One debit and one grant mutation make the whole batch a single atomic order.
+		resourceData.wallet[product.currencyKey] = balance - totalPrice
+		local characterMutated = false
+		if product.grantKind == "WALLET" then
+			resourceData.wallet[product.walletKey] = (resourceData.wallet[product.walletKey] or 0) + totalGrantQuantity
+		elseif product.grantKind == "MONTHLY" then
+			local baseTime = math.max(nowUtcMs, resourceData.convenience.monthlyPass.expiresAtUtcMs or 0)
+			resourceData.convenience.monthlyPass.expiresAtUtcMs = baseTime
+				+ product.grantDurationMs * totalGrantQuantity
+		elseif product.grantKind == "SEASON_PREMIUM" then
+			resourceData.convenience.seasonPass.premiumUnlocked = true
+		elseif product.grantKind == "ROSTER_SLOT" then
+			local maxExtra = _CharacterGenerationCatalogLogic:GetRosterMaxExtraSlots()
+			rosterMeta.rosterExtraSlots = math.min(maxExtra,
+				(rosterMeta.rosterExtraSlots or 0) + totalGrantQuantity)
+			characterData.dataVersion = (characterData.dataVersion or 1) + 1
+			characterMutated = true
+		elseif product.grantKind == "COSMETIC" then
+			resourceData.convenience.cosmetics[product.cosmeticId] = true
+		end
+		-- Bind idempotency to the exact product and quantity. Reusing an action ID
+		-- with a different batch must never inherit the first successful response.
+		resourceData.appliedOps[opKey] = fingerprint
+		resourceData.dataVersion = (resourceData.dataVersion or 1) + 1
+		return { ok = true, code = "OK", mutated = true, duplicate = false,
+			productId = product.productId, displayName = product.displayName,
+			currencyKey = product.currencyKey, unitPrice = product.price,
+			price = product.price, orderQuantity = orderQuantity, totalPrice = totalPrice,
+			quantity = totalGrantQuantity, totalGrantQuantity = totalGrantQuantity,
+			grantLabel = self:ShopGrantLabel(product, orderQuantity, totalGrantQuantity),
+			newBalance = resourceData.wallet[product.currencyKey], characterMutated = characterMutated }
+	end
+
+	@ExecSpace("ServerOnly")
+	method string GetWingCosmeticRuid(string cosmeticId)
+		-- Resolves only server-approved cash wing cosmetics to their validated cape resources.
+		if cosmeticId == nil or cosmeticId == "" then return "" end
+		return _PresentationAssetCatalogLogic:GetRuid("COSMETIC." .. cosmeticId)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ClaimFirstEscapeRewardState(table resourceData, table inventoryData, string offerId, string skillId, string operationId, integer nowUtcMs)
+		-- Claims one of the three server-owned starter stones. The client supplies IDs
+		-- only; eligibility, choices, quantity, and reward destination remain authoritative.
+		local ensured = _EntitlementStateDomainLogic:EnsureData(resourceData, nowUtcMs)
+		if not ensured.ok then return { ok = false, code = ensured.code, mutated = false } end
+		if inventoryData == nil or inventoryData.stackables == nil then
+			return { ok = false, code = "INVENTORY_NOT_READY", mutated = false }
+		end
+		resourceData.rewardClaims = resourceData.rewardClaims or { schemaVersion = 1 }
+		resourceData.pendingRewards = resourceData.pendingRewards or { schemaVersion = 1 }
+		resourceData.appliedOps = resourceData.appliedOps or { schemaVersion = 1 }
+		inventoryData.appliedOps = inventoryData.appliedOps or { schemaVersion = 1 }
+		local operationKey = "first-escape-claim:" .. operationId
+		local priorSkillId = resourceData.appliedOps[operationKey]
+		if priorSkillId ~= nil and priorSkillId ~= false then
+			if priorSkillId ~= skillId then return { ok = false, code = "OPERATION_ID_REUSED", mutated = false } end
+			return { ok = true, code = "OK", mutated = false, duplicate = true, selectedSkillId = skillId }
+		end
+		if resourceData.rewardClaims.FIRST_NORMAL_ESCAPE == true then
+			return { ok = true, code = "OK", mutated = false, duplicate = true,
+				selectedSkillId = resourceData.rewardClaims.firstNormalEscapeSkillId or "" }
+		end
+		local pending = resourceData.pendingRewards.firstNormalEscape
+		if pending == nil or pending.state ~= "PENDING" then return { ok = false, code = "FIRST_ESCAPE_REWARD_NOT_PENDING", mutated = false } end
+		if pending.offerId ~= offerId then return { ok = false, code = "FIRST_ESCAPE_OFFER_MISMATCH", mutated = false } end
+		local allowed = false
+		for _, candidate in ipairs(pending.choices or {}) do if candidate == skillId then allowed = true break end end
+		if not allowed then return { ok = false, code = "FIRST_ESCAPE_CHOICE_INVALID", mutated = false } end
+		local canonical = _SkillDefinitionCatalogLogic:CanonicalSkillId(skillId)
+		if canonical == "" then return { ok = false, code = "SKILL_NOT_FOUND", mutated = false } end
+		local inventoryOperation = "first-escape-inventory:" .. pending.offerId
+		if inventoryData.appliedOps[inventoryOperation] ~= true then
+			local stackableId = "skill_stone." .. canonical
+			inventoryData.stackables[stackableId] = (inventoryData.stackables[stackableId] or 0) + 1
+			inventoryData.appliedOps[inventoryOperation] = true
+			inventoryData.dataVersion = (inventoryData.dataVersion or 1) + 1
+			inventoryData.lastActionId = operationId
+		end
+		pending.state = "CLAIMED"
+		pending.selectedSkillId = canonical
+		pending.claimedAtUtcMs = nowUtcMs
+		resourceData.rewardClaims.FIRST_NORMAL_ESCAPE = true
+		resourceData.rewardClaims.firstNormalEscapeSkillId = canonical
+		resourceData.appliedOps[operationKey] = canonical
+		resourceData.dataVersion = (resourceData.dataVersion or 1) + 1
+		return { ok = true, code = "OK", mutated = true, duplicate = false,
+			selectedSkillId = canonical, grantLabel = _SystemTextCatalogLogic:Get("commerce.first_escape_skill_stone") }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ApplyTrustedEntitlementState(table resourceData, table characterData, string entitlementId, string productKind, integer quantity, integer expiresAtUtcMs, string cosmeticId, integer nowUtcMs)
+		-- Validates one trusted platform entitlement against authored policy before granting it.
+		local policy = _MonetizationCatalogLogic:GetEntitlementPolicy()
+		if policy == nil then return { ok = false, code = "ENTITLEMENT_PRODUCT_INVALID", mutated = false } end
+		if entitlementId == nil or #entitlementId < policy.entitlementIdMinLength
+			or #entitlementId > policy.entitlementIdMaxLength then
+			return { ok = false, code = "ENTITLEMENT_ID_INVALID", mutated = false }
+		end
+		local product = _MonetizationCatalogLogic:GetEntitlementProducts()[productKind]
+		if product == nil then return { ok = false, code = "ENTITLEMENT_PRODUCT_INVALID", mutated = false } end
+		local ensured = _EntitlementStateDomainLogic:EnsureData(resourceData, nowUtcMs)
+		if not ensured.ok then return { ok = false, code = ensured.code, mutated = false } end
+		local operationId = "trusted-entitlement:" .. entitlementId
+		if resourceData.appliedOps[operationId] == true then return { ok = true, code = "OK", mutated = false, duplicate = true } end
+		local amount = math.max(1, math.min(quantity or 1, product.maxQuantity or 1))
+		local characterMutated = false
+		if product.walletKey ~= nil then
+			resourceData.wallet[product.walletKey] = (resourceData.wallet[product.walletKey] or 0) + amount
+		elseif product.entitlementKind == "MONTHLY" then
+			if expiresAtUtcMs <= nowUtcMs then return { ok = false, code = "ENTITLEMENT_EXPIRY_INVALID", mutated = false } end
+			resourceData.convenience.monthlyPass.expiresAtUtcMs = math.max(
+				resourceData.convenience.monthlyPass.expiresAtUtcMs or 0, expiresAtUtcMs)
+		elseif product.entitlementKind == "SEASON_PREMIUM" then
+			resourceData.convenience.seasonPass.premiumUnlocked = true
+		elseif product.entitlementKind == "COSMETIC" then
+			if cosmeticId == nil or #cosmeticId < policy.cosmeticIdMinLength
+				or #cosmeticId > policy.cosmeticIdMaxLength then
+				return { ok = false, code = "COSMETIC_ID_INVALID", mutated = false }
+			end
+			resourceData.convenience.cosmetics[cosmeticId] = true
+		elseif product.entitlementKind == "ROSTER_SLOTS" then
+			if characterData == nil then return { ok = false, code = "CHARACTER_DATA_MISSING", mutated = false } end
+			local rosterMeta = self:EnsureRosterMeta(characterData)
+			local oldSlots = rosterMeta.rosterExtraSlots or 0
+			local maxExtra = _CharacterGenerationCatalogLogic:GetRosterMaxExtraSlots()
+			rosterMeta.rosterExtraSlots = math.min(maxExtra, oldSlots + amount)
+			characterMutated = rosterMeta.rosterExtraSlots ~= oldSlots
+		end
+		resourceData.appliedOps[operationId] = true
+		resourceData.dataVersion = (resourceData.dataVersion or 1) + 1
+		if characterMutated then characterData.dataVersion = (characterData.dataVersion or 1) + 1 end
+		return { ok = true, code = "OK", mutated = true, duplicate = false,
+			characterMutated = characterMutated, productKind = productKind }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GetHomeCosmeticCatalog()
+		return _MonetizationCatalogLogic:GetHomeCosmetics()
+	end
+
+	@ExecSpace("ServerOnly")
+	method table SetHomeCosmeticState(table data, string cosmeticId, string operationId, integer nowUtcMs)
+		local ensured = _EntitlementStateDomainLogic:EnsureData(data, nowUtcMs)
+		if not ensured.ok then return { ok = false, code = ensured.code, mutated = false } end
+		local item = self:GetHomeCosmeticCatalog()[cosmeticId]
+		if item == nil then return { ok = false, code = "HOME_COSMETIC_INVALID", mutated = false } end
+		local key = "home-cosmetic:" .. operationId
+		if data.appliedOps[key] == true then return { ok = true, code = "OK", mutated = false, duplicate = true,
+			selectedId = data.convenience.selectedHomeCosmeticId } end
+		local unlocked = data.convenience.cosmetics[cosmeticId] == true
+		if not unlocked then
+			if (data.wallet.base_decor_token or 0) < item.cost then return { ok = false, code = "RESOURCE_LOW_base_decor_token", mutated = false } end
+			data.wallet.base_decor_token -= item.cost
+			data.convenience.cosmetics[cosmeticId] = true
+		end
+		data.convenience.selectedHomeCosmeticId = cosmeticId
+		data.appliedOps[key] = true
+		data.dataVersion = (data.dataVersion or 1) + 1
+		return { ok = true, code = "OK", mutated = true, duplicate = false, selectedId = cosmeticId,
+			displayName = item.displayName, unlockedNow = not unlocked, cost = unlocked and 0 or item.cost }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildHomeCosmeticSnapshot(table data, integer nowUtcMs)
+		_EntitlementStateDomainLogic:EnsureData(data, nowUtcMs)
+		local catalog = self:GetHomeCosmeticCatalog()
+		local rows = {}
+		for _, item in ipairs(_MonetizationCatalogLogic:GetHomeCosmeticOrder()) do
+			table.insert(rows, { cosmeticId = item.cosmeticId, displayName = item.displayName, cost = item.cost,
+				unlocked = data.convenience.cosmetics[item.cosmeticId] == true,
+				selected = data.convenience.selectedHomeCosmeticId == item.cosmeticId })
+		end
+		local defaultHomeId = _MonetizationCatalogLogic:GetRuleString("DEFAULT_HOME_COSMETIC_ID")
+		local selected = catalog[data.convenience.selectedHomeCosmeticId] or catalog[defaultHomeId]
+		return { selectedId = data.convenience.selectedHomeCosmeticId, selectedName = selected.displayName, rows = rows }
+	end
+
+end

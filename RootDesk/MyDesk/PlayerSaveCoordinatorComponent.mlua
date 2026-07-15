@@ -13,9 +13,8 @@ script PlayerSaveCoordinatorComponent extends Component
 
 	@ExecSpace("ServerOnly")
 	method table GetStorageKeys()
-		return { _FoundationCatalogLogic.PlayerCoreKey, _FoundationCatalogLogic.CharactersKey, _FoundationCatalogLogic.SquadsKey,
-			_FoundationCatalogLogic.ActiveRunKey, _FoundationCatalogLogic.ResourcesKey, _FoundationCatalogLogic.InventoryKey,
-			_FoundationCatalogLogic.PendingJobsKey, _FoundationCatalogLogic.RunHistoryKey }
+		-- Uses the persistence descriptor registry as the ordered key source.
+		return _PersistenceDomainRegistryLogic:GetStorageKeys()
 	end
 
 	@ExecSpace("ServerOnly")
@@ -64,8 +63,25 @@ script PlayerSaveCoordinatorComponent extends Component
 
 	@ExecSpace("ServerOnly")
 	method table BuildByteReport(table values, table keys)
-		local totalBytes = 0 local parts = {} for _, key in ipairs(keys) do local bytes = string.len(values[key] or "") totalBytes += bytes table.insert(parts, key .. ":" .. tostring(bytes)) end
-		return { totalBytes = totalBytes, byKey = table.concat(parts, ",") }
+		-- Reports key sizes and blocks payloads before they approach the storage hard limit.
+		local totalBytes = 0
+		local parts = {}
+		local warningKeys = {}
+		local overLimitKey = ""
+		for _, key in ipairs(keys) do
+			local bytes = string.len(values[key] or "")
+			local descriptor = _PersistenceDomainRegistryLogic:GetDescriptor(key)
+			totalBytes += bytes
+			table.insert(parts, key .. ":" .. tostring(bytes))
+			if descriptor == nil then
+				overLimitKey = key
+			else
+				if bytes > descriptor.maxBytes then overLimitKey = key end
+				if bytes > descriptor.warnBytes then table.insert(warningKeys, key) end
+			end
+		end
+		return { totalBytes = totalBytes, byKey = table.concat(parts, ","),
+			warningKeys = warningKeys, overLimitKey = overLimitKey }
 	end
 
 	@ExecSpace("ServerOnly")
@@ -78,6 +94,11 @@ script PlayerSaveCoordinatorComponent extends Component
 		if not self:IsDirty() then return true end
 		local keys = self:GetStorageKeys() local values = _PersistenceDomainRegistryLogic:CollectPayloads(self.Entity)
 		local savedGenerations = self:SnapshotGenerations(keys) local report = self:BuildByteReport(values, keys)
+		if report.overLimitKey ~= "" then
+			log_error("DE-PH3 PAYLOAD_LIMIT_EXCEEDED key=" .. report.overLimitKey .. " byKey=" .. report.byKey)
+			return false
+		end
+		if #report.warningKeys > 0 then log_warning("DE-PH3 PAYLOAD_SIZE_WARNING keys=" .. table.concat(report.warningKeys, ",")) end
 		log("DE-PH3 ATOMIC_SAVE_ATTEMPT reason=" .. reason .. " bytes=" .. tostring(report.totalBytes) .. " byKey=" .. report.byKey)
 		local storage = _DataStorageService:GetUserDataStorage(self.Entity.PlayerComponent.ProfileCode)
 		local code, successKeys = storage:TransactSetAndWait(values) self:AcknowledgeSaved(successKeys, savedGenerations)
@@ -89,6 +110,12 @@ script PlayerSaveCoordinatorComponent extends Component
 	method boolean SaveDirtyAndWait(string reason)
 		local keys = self:GetDirtyKeys() if #keys == 0 then return true end
 		local allValues = _PersistenceDomainRegistryLogic:CollectPayloads(self.Entity) local values = {} for _, key in ipairs(keys) do values[key] = allValues[key] end
+		local report = self:BuildByteReport(values, keys)
+		if report.overLimitKey ~= "" then
+			log_error("DE-PH3 PAYLOAD_LIMIT_EXCEEDED key=" .. report.overLimitKey .. " byKey=" .. report.byKey)
+			return false
+		end
+		if #report.warningKeys > 0 then log_warning("DE-PH3 PAYLOAD_SIZE_WARNING keys=" .. table.concat(report.warningKeys, ",")) end
 		local savedGenerations = self:SnapshotGenerations(keys) local storage = _DataStorageService:GetUserDataStorage(self.Entity.PlayerComponent.ProfileCode)
 		local code, successKeys = storage:BatchSetAndWait(values) self:AcknowledgeSaved(successKeys, savedGenerations)
 		if code ~= 0 or not self:ContainsEveryKey(successKeys, keys) then log_error("DE-PH3 BATCH_SAVE_FAILED reason=" .. reason .. " code=" .. tostring(code)) return false end
@@ -97,15 +124,11 @@ script PlayerSaveCoordinatorComponent extends Component
 
 	@ExecSpace("ServerOnly")
 	method void SaveDirtyAsync(string reason)
-		if self.AsyncSaveInFlight then return end local keys = self:GetDirtyKeys() if #keys == 0 then return end
-		local allValues = _PersistenceDomainRegistryLogic:CollectPayloads(self.Entity) local values = {} for _, key in ipairs(keys) do values[key] = allValues[key] end
-		local savedGenerations = self:SnapshotGenerations(keys) self.AsyncSaveInFlight = true
-		local storage = _DataStorageService:GetUserDataStorage(self.Entity.PlayerComponent.ProfileCode)
-		storage:BatchSetAsync(values, function(errorCode, successKeys)
-			self.AsyncSaveInFlight = false self:AcknowledgeSaved(successKeys, savedGenerations)
-			if errorCode ~= 0 then log_warning("DE-PH3 ASYNC_SAVE_FAILED reason=" .. reason .. " code=" .. tostring(errorCode))
-			else log("DE-PH3 ASYNC_SAVE_OK reason=" .. reason .. " keys=" .. tostring(#keys) .. " dirtyAfter=" .. tostring(self:IsDirty())) end
-		end)
+		-- Preserves the fire-and-forget façade while serializing writes to prevent stale async completion.
+		self.AsyncSaveInFlight = true
+		local ok = self:SaveDirtyAndWait(reason .. "_SERIALIZED")
+		self.AsyncSaveInFlight = false
+		if not ok then log_warning("DE-PH3 SERIALIZED_SAVE_FAILED reason=" .. reason) end
 	end
 
 end

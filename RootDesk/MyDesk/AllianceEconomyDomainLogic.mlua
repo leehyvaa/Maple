@@ -1,0 +1,98 @@
+@Logic
+script AllianceEconomyDomainLogic extends Logic
+
+	@ExecSpace("ServerOnly")
+	method table Donate(table alliance, string memberId, integer amount, string operationId)
+		-- This pure aggregate boundary is invoked only after the application layer durably debits the wallet.
+		-- Keep the established signature so Maker metadata remains compatible while the fingerprint
+		-- still binds the member and authoritative amount.
+		_AllianceAggregatePolicyLogic:EnsureSchema(alliance)
+		local fingerprint = "DONATE|" .. tostring(alliance.allianceId) .. "|" .. memberId .. "|" .. tostring(amount)
+		local operationState = _AllianceAggregatePolicyLogic:CheckOperationFingerprint(alliance, operationId, fingerprint)
+		if operationState == "DUPLICATE" then return { ok = true, duplicate = true } end
+		if operationState == "CONFLICT" then return { ok = false, code = "OPERATION_FINGERPRINT_CONFLICT" } end
+		if operationState == "INVALID" then return { ok = false, code = "OPERATION_INVALID" } end
+		if alliance.members[memberId] == nil or amount <= 0 then return { ok = false, code = "DONATION_INVALID" } end
+		alliance.treasury += amount
+		alliance.members[memberId].contribution += amount
+		_AllianceAggregatePolicyLogic:RememberOperationFingerprint(alliance, operationId, fingerprint)
+		return { ok = true, duplicate = false }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GetShopDefinition(string itemId)
+		-- Keeps the existing public method while delegating definitions to the typed catalogue.
+		return _AllianceCatalogLogic:GetShopDefinition(itemId)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table PurchaseShop(table alliance, string memberId, string itemId, integer ignoredClientCost, string operationId)
+		-- Reserves contribution once, retaining the exact server grant for crash-safe redelivery.
+		_AllianceAggregatePolicyLogic:EnsureSchema(alliance)
+		local definition = self:GetShopDefinition(itemId)
+		if definition == nil or definition.ok ~= true then return { ok = false, code = "ALLIANCE_SHOP_ITEM_NOT_FOUND" } end
+		local fingerprint = "SHOP|" .. memberId .. "|" .. definition.itemId
+		local operationState = _AllianceAggregatePolicyLogic:CheckOperationFingerprint(alliance, operationId, fingerprint)
+		if operationState == "CONFLICT" then return { ok = false, code = "OPERATION_FINGERPRINT_CONFLICT" } end
+		if operationState == "INVALID" then return { ok = false, code = "OPERATION_INVALID" } end
+		local existing = alliance.shopClaims[operationId]
+		if operationState == "DUPLICATE" and existing == nil then return { ok = false, code = "OPERATION_RECORD_MISSING" } end
+		if existing ~= nil then
+			if existing == true then
+				return { ok = false, code = "ALLIANCE_SHOP_LEGACY_CLAIM" }
+			end
+			if type(existing) ~= "table" or existing.operationFingerprint ~= fingerprint then
+				return { ok = false, code = "OPERATION_FINGERPRINT_CONFLICT" }
+			end
+			if existing.status == "CANCELLED" then return { ok = false, code = "ALLIANCE_SHOP_OPERATION_CANCELLED" } end
+			return { ok = true, duplicate = true, itemId = existing.itemId, grant = existing.grant,
+				shopFingerprint = existing.grantFingerprint, deliveryStatus = existing.status or "RESERVED" }
+		end
+		if alliance.members[memberId] == nil then return { ok = false, code = "MEMBER_NOT_FOUND" } end
+		if (alliance.members[memberId].contribution or 0) < definition.contributionCost then return { ok = false, code = "CONTRIBUTION_LOW" } end
+		alliance.members[memberId].contribution -= definition.contributionCost
+		alliance.shopClaims[operationId] = {
+			operationFingerprint = fingerprint, memberId = memberId, itemId = definition.itemId,
+			cost = definition.contributionCost, grant = _AsyncSnapshotLogic:CopyValue(definition.grant),
+			grantFingerprint = definition.grantFingerprint, status = "RESERVED"
+		}
+		_AllianceAggregatePolicyLogic:RememberOperationFingerprint(alliance, operationId, fingerprint)
+		return { ok = true, duplicate = false, itemId = definition.itemId, grant = definition.grant,
+			shopFingerprint = definition.grantFingerprint, deliveryStatus = "RESERVED" }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table CancelShopReservation(table alliance, string memberId, string itemId, string operationId)
+		-- Compensates a synchronous Resources failure without erasing the fingerprint or enabling operation-id reuse.
+		_AllianceAggregatePolicyLogic:EnsureSchema(alliance)
+		local claim = alliance.shopClaims[operationId]
+		if claim == nil then return { ok = false, code = "ALLIANCE_SHOP_CLAIM_NOT_FOUND" } end
+		if claim == true then return { ok = false, code = "ALLIANCE_SHOP_ALREADY_DELIVERED" } end
+		if type(claim) ~= "table" or claim.memberId ~= memberId or claim.itemId ~= itemId then
+			return { ok = false, code = "OPERATION_FINGERPRINT_CONFLICT" }
+		end
+		if claim.status == "CANCELLED" then return { ok = true, duplicate = true, deliveryStatus = "CANCELLED" } end
+		if claim.status ~= "RESERVED" then return { ok = false, code = "ALLIANCE_SHOP_ALREADY_DELIVERED" } end
+		if alliance.members[memberId] == nil then return { ok = false, code = "MEMBER_NOT_FOUND" } end
+		alliance.members[memberId].contribution = (alliance.members[memberId].contribution or 0) + (claim.cost or 0)
+		claim.status = "CANCELLED"
+		return { ok = true, duplicate = false, itemId = itemId, deliveryStatus = "CANCELLED" }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table AcknowledgeShopDelivery(table alliance, string memberId, string itemId, string operationId)
+		-- Marks the reservation delivered only after the user's Resources transaction is durably saved.
+		_AllianceAggregatePolicyLogic:EnsureSchema(alliance)
+		local claim = alliance.shopClaims[operationId]
+		if claim == nil then return { ok = false, code = "ALLIANCE_SHOP_CLAIM_NOT_FOUND" } end
+		if claim == true then return { ok = true, duplicate = true, itemId = itemId, deliveryStatus = "DELIVERED" } end
+		if type(claim) ~= "table" or claim.memberId ~= memberId or claim.itemId ~= itemId then
+			return { ok = false, code = "OPERATION_FINGERPRINT_CONFLICT" }
+		end
+		if claim.status == "DELIVERED" then return { ok = true, duplicate = true, itemId = itemId, deliveryStatus = "DELIVERED" } end
+		if claim.status ~= "RESERVED" then return { ok = false, code = "ALLIANCE_SHOP_STATE_INVALID" } end
+		claim.status = "DELIVERED"
+		return { ok = true, duplicate = false, itemId = itemId, deliveryStatus = "DELIVERED" }
+	end
+
+end

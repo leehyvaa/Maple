@@ -1,0 +1,835 @@
+@Logic
+script ExplorationRuleCatalogLogic extends Logic
+
+	property table Themes = nil
+
+	property table ThemeMatchers = nil
+
+	property table Elements = nil
+
+	property table ElementAliases = nil
+
+	property table Terrains = nil
+
+	property table TerrainAliases = nil
+
+	property table Grades = nil
+
+	property table GradeAliases = nil
+
+	property table ExhaustionBands = nil
+
+	property table WeeklyModifiers = nil
+
+	property table NumberRules = nil
+
+	property table Difficulties = nil
+
+	property table DifficultyAliases = nil
+
+	property table MiniGames = nil
+
+	property table MiniGameAliases = nil
+
+	property table ClosureStates = nil
+
+	property table Actions = nil
+
+	property table TraceTiers = nil
+
+	property table StatBands = nil
+
+	property boolean IsReady = false
+
+	@ExecSpace("ServerOnly")
+	method void OnBeginPlay()
+		-- Loads all exploration balance tables as one catalog boundary.
+		if self:EnsureLoaded() then
+			log("DE-DATA EXPLORATION_RULE_CATALOG_OK themes=" .. tostring(self:Count(self.Themes) - 1)
+				.. " grades=" .. tostring(self:Count(self.Grades))
+				.. " rules=" .. tostring(self:Count(self.NumberRules)) .. " source=UserDataSet")
+		else
+			log_error("DE-DATA EXPLORATION_RULE_CATALOG_INVALID")
+		end
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer Count(table values)
+		-- Counts dictionary entries without exposing table ownership.
+		local count = 0
+		for _, _ in pairs(values or {}) do count += 1 end
+		return count
+	end
+
+	@ExecSpace("ServerOnly")
+	method string Upper(string value)
+		-- Normalizes identifier cells and caller aliases.
+		local trimmed, replacementCount = string.gsub(value or "", "^%s*(.-)%s*$", "%1")
+		return string.upper(trimmed)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table SplitPipe(string value)
+		-- Parses a human-editable pipe-delimited alias cell.
+		local result = {}
+		for token in string.gmatch(value or "", "[^|]+") do
+			local normalized = self:Upper(token)
+			if normalized ~= "" then table.insert(result, normalized) end
+		end
+		return result
+	end
+
+	@ExecSpace("ServerOnly")
+	method any ParseBoolean(string value)
+		-- Returns nil for malformed boolean cells so atomic loading can fail.
+		if value == "true" then return true end
+		if value == "false" then return false end
+		return nil
+	end
+
+	@ExecSpace("ServerOnly")
+	method any ParseOptionalInteger(string value)
+		-- Converts a blank optional integer to nil and rejects fractional values.
+		if value == nil or value == "" then return nil end
+		local parsed = tonumber(value)
+		if parsed == nil or parsed ~= math.floor(parsed) then return nil end
+		return parsed
+	end
+
+	@ExecSpace("ServerOnly")
+	method any Copy(any value)
+		-- Prevents consumers from mutating catalog-owned rows and ordered pools.
+		if type(value) ~= "table" then return value end
+		local result = {}
+		for key, child in pairs(value) do result[key] = self:Copy(child) end
+		return result
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean EnsureLoaded()
+		-- Atomically parses and validates every exploration dataset before publishing it.
+		if self.IsReady and self.Themes ~= nil and self.NumberRules ~= nil then return true end
+		local themeData = _DataService:GetTable("M2ExplorationThemeRuleData")
+		local terrainData = _DataService:GetTable("M2ExplorationTerrainRuleData")
+		local elementData = _DataService:GetTable("M2ExplorationElementRuleData")
+		local gradeData = _DataService:GetTable("M2ExplorationGradeRuleData")
+		local exhaustionData = _DataService:GetTable("M2ExplorationExhaustionRuleData")
+		local weeklyData = _DataService:GetTable("M2ExplorationWeeklyModifierData")
+		local numberData = _DataService:GetTable("M2ExplorationNumericRuleData")
+		local difficultyData = _DataService:GetTable("M2ExplorationDifficultyRuleData")
+		local miniGameData = _DataService:GetTable("M2ExplorationMiniGameRuleData")
+		local closureData = _DataService:GetTable("M2ExplorationClosureStateData")
+		local actionData = _DataService:GetTable("M2ExplorationActionRuleData")
+		local traceData = _DataService:GetTable("M2ExplorationTraceTierData")
+		local statBandData = _DataService:GetTable("M2ExplorationStatBandData")
+		local contentThemeData = _DataService:GetTable("M2ContentThemeData")
+		local dungeonCatalogData = _DataService:GetTable("M2DungeonCatalogData")
+		if themeData == nil or terrainData == nil or elementData == nil or gradeData == nil or exhaustionData == nil
+			or weeklyData == nil or numberData == nil or difficultyData == nil or miniGameData == nil
+			or closureData == nil or actionData == nil or traceData == nil or statBandData == nil
+			or contentThemeData == nil or dungeonCatalogData == nil then return false end
+
+		local themes = {}
+		local themeMatchers = {}
+		local matcherOwners = {}
+		local themePriorities = {}
+		local themeFields = { "mobilityBp", "moveSupplyBase", "ambushBonusBp", "guardedAmbushBonusBp",
+			"restHealingBp", "traceBonusTurns", "actionMaxHpDamageBp", "postCombatSupplyCost",
+			"gimmickDifficultyBp", "failedGimmickRewardQualityBp", "fireEffectBp", "electricEffectBp", "iceEffectBp" }
+		for row = 1, themeData:GetRowCount() do
+			local enabled = self:ParseBoolean(themeData:GetCell(row, "enabled"))
+			if enabled == nil then return false end
+			if enabled then
+				local themeId = self:Upper(themeData:GetCell(row, "themeId"))
+				local priority = tonumber(themeData:GetCell(row, "matchPriority"))
+				if themeId == "" or themes[themeId] ~= nil or priority == nil or priority ~= math.floor(priority)
+					or themePriorities[priority] then return false end
+				themePriorities[priority] = true
+				local entry = {}
+				for _, field in ipairs(themeFields) do
+					local value = tonumber(themeData:GetCell(row, field))
+					if value == nil or value ~= math.floor(value) or value < 0 or value > 50000 then return false end
+					entry[field] = value
+				end
+				themes[themeId] = entry
+				for _, token in ipairs(self:SplitPipe(themeData:GetCell(row, "matchTokens"))) do
+					if matcherOwners[token] ~= nil and matcherOwners[token] ~= themeId then return false end
+					matcherOwners[token] = themeId
+					table.insert(themeMatchers, { token = token, themeId = themeId, priority = priority })
+				end
+			end
+		end
+		table.sort(themeMatchers, function(a, b) return a.priority < b.priority end)
+		for _, themeId in ipairs({ "DEFAULT", "FOREST", "LAVA", "RUINS", "SNOW", "GLACIER", "UNDERWATER" }) do
+			if themes[themeId] == nil then return false end
+		end
+
+		local elements = {}
+		local elementAliases = {}
+		local allowedThemeValueFields = { fireEffectBp = true, electricEffectBp = true, iceEffectBp = true }
+		for row = 1, elementData:GetRowCount() do
+			local enabled = self:ParseBoolean(elementData:GetCell(row, "enabled"))
+			if enabled == nil then return false end
+			if enabled then
+				local elementId = self:Upper(elementData:GetCell(row, "elementId"))
+				local themeValueField = elementData:GetCell(row, "themeValueField") or ""
+				if elementId == "" or elements[elementId] ~= nil
+					or allowedThemeValueFields[themeValueField] ~= true then return false end
+				elements[elementId] = { elementId = elementId, themeValueField = themeValueField }
+				elementAliases[elementId] = elementId
+				for _, alias in ipairs(self:SplitPipe(elementData:GetCell(row, "aliasesPipe"))) do
+					if elementAliases[alias] ~= nil then return false end
+					elementAliases[alias] = elementId
+				end
+			end
+		end
+		for _, elementId in ipairs({ "FIRE", "ELECTRIC", "ICE" }) do if elements[elementId] == nil then return false end end
+
+		local terrains = {}
+		local terrainAliases = {}
+		for row = 1, terrainData:GetRowCount() do
+			local enabled = self:ParseBoolean(terrainData:GetCell(row, "enabled"))
+			if enabled == nil then return false end
+			if enabled then
+				local terrainId = self:Upper(terrainData:GetCell(row, "terrainId"))
+				local moveSupplyBase = tonumber(terrainData:GetCell(row, "moveSupplyBase"))
+				if terrainId == "" or terrains[terrainId] ~= nil or moveSupplyBase == nil
+					or moveSupplyBase < 0 or moveSupplyBase ~= math.floor(moveSupplyBase) then return false end
+				terrains[terrainId] = { terrainId = terrainId, moveSupplyBase = moveSupplyBase }
+				terrainAliases[terrainId] = terrainId
+				for _, alias in ipairs(self:SplitPipe(terrainData:GetCell(row, "aliasesPipe"))) do
+					if terrainAliases[alias] ~= nil then return false end
+					terrainAliases[alias] = terrainId
+				end
+			end
+		end
+		for _, terrainId in ipairs({ "SAFE", "ROUGH", "DESERT" }) do if terrains[terrainId] == nil then return false end end
+
+		local grades = {}
+		local gradeAliases = {}
+		local gradeSortOrders = {}
+		local gradeIntegerFields = { "portOpenTurn", "collapseTurn", "stage1RewardBp", "stage2RewardBp",
+			"stage3RewardBp", "farmingBaseReward", "requiredStat", "rareBaseChanceBp" }
+		for row = 1, gradeData:GetRowCount() do
+			local enabled = self:ParseBoolean(gradeData:GetCell(row, "enabled"))
+			if enabled == nil then return false end
+			if enabled then
+				local gradeId = self:Upper(gradeData:GetCell(row, "gradeId"))
+				local sortOrder = tonumber(gradeData:GetCell(row, "sortOrder"))
+				if gradeId == "" or grades[gradeId] ~= nil or sortOrder == nil or sortOrder ~= math.floor(sortOrder)
+					or gradeSortOrders[sortOrder] then return false end
+				gradeSortOrders[sortOrder] = true
+				local entry = { gradeId = gradeId, sortOrder = sortOrder }
+				for _, field in ipairs(gradeIntegerFields) do
+					local value = tonumber(gradeData:GetCell(row, field))
+					if value == nil or value < 0 or value ~= math.floor(value) then return false end
+					entry[field] = value
+				end
+				grades[gradeId] = entry
+				gradeAliases[gradeId] = gradeId
+				for _, alias in ipairs(self:SplitPipe(gradeData:GetCell(row, "aliasesPipe"))) do
+					if gradeAliases[alias] ~= nil then return false end
+					gradeAliases[alias] = gradeId
+				end
+			end
+		end
+		for _, gradeId in ipairs({ "LOWER", "MIDDLE", "UPPER", "HIGHEST" }) do if grades[gradeId] == nil then return false end end
+		local previousGrade = nil
+		for _, gradeId in ipairs({ "LOWER", "MIDDLE", "UPPER", "HIGHEST" }) do
+			local current = grades[gradeId]
+			if previousGrade ~= nil and (current.sortOrder <= previousGrade.sortOrder
+				or current.portOpenTurn <= previousGrade.portOpenTurn
+				or current.collapseTurn <= previousGrade.collapseTurn
+				or current.farmingBaseReward <= previousGrade.farmingBaseReward
+				or current.requiredStat <= previousGrade.requiredStat
+				or current.rareBaseChanceBp <= previousGrade.rareBaseChanceBp) then return false end
+			previousGrade = current
+		end
+		for row = 1, contentThemeData:GetRowCount() do
+			local enabled = contentThemeData:GetCell(row, "enabled")
+			if enabled ~= "true" and enabled ~= "false" then return false end
+			if enabled == "true" then
+				local themeId = self:Upper(contentThemeData:GetCell(row, "themeId"))
+				if themeId == "" or themes[themeId] == nil then return false end
+			end
+		end
+		for row = 1, dungeonCatalogData:GetRowCount() do
+			local enabled = dungeonCatalogData:GetCell(row, "enabled")
+			if enabled ~= "true" and enabled ~= "false" then return false end
+			if enabled == "true" then
+				local gradeId = gradeAliases[self:Upper(dungeonCatalogData:GetCell(row, "grade"))]
+				local themeId = self:Upper(dungeonCatalogData:GetCell(row, "themeId"))
+				local gradeOrder = tonumber(dungeonCatalogData:GetCell(row, "gradeOrder"))
+				if gradeId == nil or themes[themeId] == nil or gradeOrder == nil
+					or gradeOrder ~= grades[gradeId].sortOrder then return false end
+			end
+		end
+
+		local exhaustionBands = {}
+		local exhaustionThresholds = {}
+		for row = 1, exhaustionData:GetRowCount() do
+			local enabled = self:ParseBoolean(exhaustionData:GetCell(row, "enabled"))
+			if enabled == nil then return false end
+			if enabled then
+				local minimumCount = tonumber(exhaustionData:GetCell(row, "minimumCount"))
+				local powerBp = tonumber(exhaustionData:GetCell(row, "powerBp"))
+				local healingBp = tonumber(exhaustionData:GetCell(row, "healingBp"))
+				local injury = self:ParseBoolean(exhaustionData:GetCell(row, "injuryRiskIncreased"))
+				local severe = self:ParseBoolean(exhaustionData:GetCell(row, "severeRestPenalty"))
+				local forced = self:ParseBoolean(exhaustionData:GetCell(row, "forcedRetire"))
+				if minimumCount == nil or minimumCount < 0 or minimumCount ~= math.floor(minimumCount)
+					or exhaustionThresholds[minimumCount] or powerBp == nil or powerBp < 0 or powerBp > 10000
+					or healingBp == nil or healingBp < 0 or healingBp > 10000
+					or injury == nil or severe == nil or forced == nil then return false end
+				exhaustionThresholds[minimumCount] = true
+				table.insert(exhaustionBands, { minimumCount = minimumCount, powerBp = powerBp, healingBp = healingBp,
+					injuryRiskIncreased = injury, severeRestPenalty = severe, forcedRetire = forced })
+			end
+		end
+		table.sort(exhaustionBands, function(a, b) return a.minimumCount < b.minimumCount end)
+		if #exhaustionBands < 1 or exhaustionBands[1].minimumCount ~= 0 then return false end
+
+		local weeklyModifiers = {}
+		local weeklyIds = {}
+		local weeklySortOrders = {}
+		for row = 1, weeklyData:GetRowCount() do
+			local enabled = self:ParseBoolean(weeklyData:GetCell(row, "enabled"))
+			if enabled == nil then return false end
+			if enabled then
+				local modifierId = self:Upper(weeklyData:GetCell(row, "modifierId"))
+				local displayName = weeklyData:GetCell(row, "displayName") or ""
+				local sortOrder = tonumber(weeklyData:GetCell(row, "sortOrder"))
+				local startingSupply = self:ParseOptionalInteger(weeklyData:GetCell(row, "startingSupply"))
+				local trapDamageBp = self:ParseOptionalInteger(weeklyData:GetCell(row, "trapDamageBp"))
+				local attack = self:ParseBoolean(weeklyData:GetCell(row, "monsterAttackIncreased"))
+				local reward = self:ParseBoolean(weeklyData:GetCell(row, "monsterRewardIncreased"))
+				local closure = self:ParseBoolean(weeklyData:GetCell(row, "closureAccelerated"))
+				local healing = self:ParseBoolean(weeklyData:GetCell(row, "restHealingReduced"))
+				if modifierId == "" or displayName == "" or weeklyIds[modifierId] or sortOrder == nil
+					or sortOrder ~= math.floor(sortOrder) or weeklySortOrders[sortOrder]
+					or attack == nil or reward == nil or closure == nil or healing == nil then return false end
+				if (weeklyData:GetCell(row, "startingSupply") or "") ~= "" and startingSupply == nil then return false end
+				if (weeklyData:GetCell(row, "trapDamageBp") or "") ~= "" and trapDamageBp == nil then return false end
+				if startingSupply ~= nil and startingSupply < 0 then return false end
+				if trapDamageBp ~= nil and (trapDamageBp < 0 or trapDamageBp > 50000) then return false end
+				weeklyIds[modifierId] = true
+				weeklySortOrders[sortOrder] = true
+				local modifier = { id = modifierId, displayName = displayName, sortOrder = sortOrder }
+				if startingSupply ~= nil then modifier.startingSupply = startingSupply end
+				if trapDamageBp ~= nil then modifier.trapDamageBp = trapDamageBp end
+				if attack then modifier.monsterAttackIncreased = true end
+				if reward then modifier.monsterRewardIncreased = true end
+				if closure then modifier.closureAccelerated = true end
+				if healing then modifier.restHealingReduced = true end
+				table.insert(weeklyModifiers, modifier)
+			end
+		end
+		table.sort(weeklyModifiers, function(a, b) return a.sortOrder < b.sortOrder end)
+		if #weeklyModifiers < 1 then return false end
+
+		local numberRules = {}
+		for row = 1, numberData:GetRowCount() do
+			local enabled = self:ParseBoolean(numberData:GetCell(row, "enabled"))
+			if enabled == nil then return false end
+			if enabled then
+				local ruleId = self:Upper(numberData:GetCell(row, "ruleId"))
+				local value = tonumber(numberData:GetCell(row, "value"))
+				local minimum = tonumber(numberData:GetCell(row, "minValue"))
+				local maximum = tonumber(numberData:GetCell(row, "maxValue"))
+				local integerOnly = self:ParseBoolean(numberData:GetCell(row, "integerOnly"))
+				if ruleId == "" or numberRules[ruleId] ~= nil or value == nil or minimum == nil or maximum == nil
+					or minimum > maximum or value < minimum or value > maximum or integerOnly == nil
+					or (integerOnly and value ~= math.floor(value)) then return false end
+				numberRules[ruleId] = value
+			end
+		end
+		local requiredNumbers = {
+			"BASIS_POINTS_FULL", "PERCENT_FULL",
+			"MOBILITY_BASE", "MOBILITY_AGI_OFFSET", "MOBILITY_AGI_STEP", "MOBILITY_STEP_GAIN",
+			"MOBILITY_BASE_MIN", "MOBILITY_BASE_MAX", "MOBILITY_RATIO_MIN_BP", "MOBILITY_RATIO_MAX_BP",
+			"MOBILITY_FINAL_MIN", "MOBILITY_FINAL_MAX", "START_MAX_SUPPLY_BASE", "START_MAX_SUPPLY_MIN",
+			"START_MAX_SUPPLY_MAX", "RETREAT_MOBILITY_MIN", "RETREAT_MOBILITY_MAX", "MOVE_SUPPLY_MIN",
+			"UNSTABLE_REMAINING_TURNS_MAX", "UNSTABLE_MOVE_SUPPLY_BASE", "PORT_RADIUS_MIN", "PORT_RADIUS_MAX",
+			"TRACE_BASE_TURNS", "TRACE_MIN_TURNS", "EXHAUSTED_TRACE_BONUS_TURNS", "WARDING_AMBUSH_REDUCTION_BP",
+			"DEFAULT_ELEMENT_EFFECT_BP", "WEEKLY_MODIFIER_MIN_COUNT", "WEEKLY_MODIFIER_MAX_COUNT",
+			"WEEKLY_DEFAULT_STARTING_SUPPLY", "WEEKLY_DEFAULT_TRAP_DAMAGE_BP", "HIDDEN_BOSS_TRIGGER_COUNT",
+			"HIDDEN_BOSS_HP_BP", "HIDDEN_BOSS_ATTACK_BP", "HIDDEN_BOSS_MAGIC_BP", "HIDDEN_BOSS_DEFENSE_FLAT",
+			"HIDDEN_BOSS_RESIST_FLAT", "HIDDEN_BOSS_PHYSICAL_REDUCTION_BONUS_BP",
+			"HIDDEN_BOSS_MAGIC_REDUCTION_BONUS_BP", "HIDDEN_BOSS_DODGE_BONUS_BP", "HIDDEN_BOSS_DODGE_MAX_BP",
+			"HIDDEN_BOSS_PATTERN_COOLDOWN_BP", "COLLAPSE_COOP_BONUS_BP", "COLLAPSE_COOP_MIN_BP",
+			"COLLAPSE_COOP_MAX_BP", "MINIGAME_SENSE_PER_STAT_BP", "MINIGAME_SENSE_MIN_BP",
+			"MINIGAME_SENSE_MAX_BP", "CHECK_SUCCESS_BASE_BP", "CHECK_SUCCESS_PER_STAT_BP",
+			"CHECK_SUCCESS_MIN_BP", "CHECK_SUCCESS_MAX_BP", "DETERMINISTIC_TURN_SALT", "MINIGAME_ROLL_SIDES",
+			"MINIGAME_INPUT_BASE", "MINIGAME_INPUT_PER_STAT", "MINIGAME_INPUT_MIN", "MINIGAME_INPUT_MAX",
+			"MINIGAME_SCORE_MIN", "MINIGAME_SCORE_MAX", "ROLL_PERCENT_TO_BP", "MAJOR_FAIL_ROLL",
+			"MINING_EFFICIENCY_BASE_BP", "MINING_EFFICIENCY_PER_STAT_BP",
+			"MINING_EFFICIENCY_MIN_BP", "MINING_EFFICIENCY_MAX_BP", "LUCK_BASELINE",
+			"LUCK_BONUS_PER_POINT_BP", "LUCK_BONUS_MAX_BP", "RARE_LUCK_EXTRA_MAX_BP",
+			"EXTRA_BUNDLE_PER_LUCK_BP", "EXTRA_BUNDLE_MAX_BP", "COLLAPSE_CHANCE_INPUT_MAX_BP",
+			"COLLAPSE_TRIGGER_TURN_RANGE", "REPORT_TIMELINE_MAX", "REPORT_LOW_SUPPLY_THRESHOLD",
+			"REPORT_LOW_HP_PERCENT", "REPORT_HINT_MAX" }
+		for _, ruleId in ipairs(requiredNumbers) do if numberRules[ruleId] == nil then return false end end
+		-- Manual exploration runtime contracts are explicit here so a missing maintainer row
+		-- fails catalog publication instead of silently becoming a zero-valued balance rule.
+		local manualRuntimeRequiredNumbers = {
+			"MANUAL_BP_FULL", "MANUAL_PERCENT_FULL", "MANUAL_PARTY_PERCENT_CAP",
+			"MANUAL_ACTION_GAUGE_READY", "MANUAL_ACTION_GAUGE_MAX", "MANUAL_ACTION_GAUGE_GUARD",
+			"MANUAL_DEFAULT_PORT_OPEN_TURN", "MANUAL_SUCCESS_RETAINED_REWARD_BP", "MANUAL_FORCED_RETIRE_RETAINED_REWARD_BP",
+			"MANUAL_ESCAPE_RETAINED_REWARD_BP", "MANUAL_MIN_REWARD_UNITS", "MANUAL_OBSTACLE_REWARD_PENALTY_MAX_BP",
+			"MANUAL_TRAP_ROLL_RANGE", "MANUAL_TRAP_TRIGGER_THRESHOLD", "MANUAL_TRAP_KIND_TURN_WEIGHT",
+			"MANUAL_TRAP_KIND_NODE_WEIGHT", "MANUAL_TRAP_KIND_STAGE_WEIGHT", "MANUAL_TRAP_KIND_VARIANT_COUNT",
+			"MANUAL_TRAP_ESCAPE_SCORE_THRESHOLD", "MANUAL_TRAP_FALLBACK_SUPPLY_LOSS", "MANUAL_TRAP_FALLBACK_HP_DAMAGE_BP",
+			"MANUAL_FARM_SCORE_KNOWLEDGE_DIVISOR", "MANUAL_SEALED_CHEST_BONUS_MIN", "MANUAL_SEALED_CHEST_BONUS_DIVISOR",
+			"MANUAL_RESOURCE_FINAL_STAGE", "MANUAL_EVENT_INVESTIGATE_KNOWLEDGE_GAIN", "MANUAL_EVENT_DEFAULT_KNOWLEDGE_GAIN",
+			"MANUAL_EVENT_INVESTIGATE_TRACE_GAIN", "MANUAL_HIDDEN_BOSS_REPEAT_REWARD_BP", "MANUAL_HIDDEN_BOSS_RESOURCE_SCORE",
+			"MANUAL_HIDDEN_BOSS_RARE_RESOURCE", "MANUAL_HIDDEN_BOSS_SKILL_STONE_BONUS_BP", "MANUAL_HIDDEN_BOSS_EQUIPMENT_BONUS_BP",
+			"MANUAL_BOSS_SESSION_MAX_PARTIES", "MANUAL_BOSS_SESSION_DURATION_TICKS", "MANUAL_BOSS_DAMAGE_PROXY_DIVISOR",
+			"MANUAL_BOSS_CONTRIBUTION_DAMAGE_WEIGHT", "MANUAL_BOSS_CONTRIBUTION_TANKING_WEIGHT", "MANUAL_BOSS_CONTRIBUTION_HEALING_WEIGHT",
+			"MANUAL_BOSS_REWARD_ELIGIBILITY_MIN_BP", "MANUAL_BOSS_REWARD_ELIGIBLE_MIN_SCORE", "MANUAL_BOSS_REWARD_FULL_SCORE",
+			"MANUAL_BOSS_REWARD_INELIGIBLE_SCORE", "MANUAL_BOSS_MIN_SHARED_HP", "MANUAL_NODE_CAPACITY_NORMAL",
+			"MANUAL_BOSS_NODE_CAPACITY_ACTIVE", "MANUAL_BOSS_NODE_CAPACITY_DEFEATED", "MANUAL_CONGESTION_SUPPLY_LOSS",
+			"MANUAL_CONGESTION_TRACE_GAIN", "MANUAL_MOVE_TRACE_GAIN", "MANUAL_SCOUT_KNOWLEDGE_GAIN",
+			"MANUAL_WAIT_TRACE_REDUCTION", "MANUAL_REMOVE_TRACE_TURN_REDUCTION", "MANUAL_REMOVE_TRACE_IMMEDIATE_REDUCTION",
+			"MANUAL_DECISION_TRACE_MAX_ROWS", "MANUAL_ENCOUNTER_INTEL_PRESENCE_MIN", "MANUAL_ENCOUNTER_INTEL_BROAD_MIN",
+			"MANUAL_ENCOUNTER_INTEL_DETAILED_MIN", "MANUAL_ENCOUNTER_INTEL_EXACT_MIN", "MANUAL_ENCOUNTER_POWER_WEAK_MAX_PERCENT",
+			"MANUAL_ENCOUNTER_POWER_SIMILAR_MAX_PERCENT", "MANUAL_ENCOUNTER_POWER_ADVANTAGE_MAX_PERCENT", "MANUAL_ENCOUNTER_EQUIPMENT_PRIORITY_WEAPON",
+			"MANUAL_ENCOUNTER_EQUIPMENT_PRIORITY_ACCESSORY", "MANUAL_ENCOUNTER_EQUIPMENT_PRIORITY_ARMOR", "MANUAL_ENCOUNTER_EQUIPMENT_PRIORITY_UNKNOWN",
+			"MANUAL_ENCOUNTER_SCOUT_ENTRY_LIMIT", "MANUAL_ENCOUNTER_EQUIPMENT_DEFAULT_LEVEL", "MANUAL_COOPERATION_CHANCE_MIN_BP",
+			"MANUAL_COOPERATION_CHANCE_MAX_BP", "MANUAL_COOPERATION_CHANCE_BASE_BP", "MANUAL_COOPERATION_SCORE_STEP_BP",
+			"MANUAL_COOPERATION_PLAYER_BONUS_BP", "MANUAL_COOPERATION_DECLINE_SUPPLY_LOSS", "MANUAL_ALLIANCE_ACTION_LIMIT",
+			"MANUAL_ALLIANCE_SUPPLY_GAIN", "MANUAL_ALLIANCE_KNOWLEDGE_GAIN", "MANUAL_RETREAT_TRACE_GAIN",
+			"MANUAL_RETREAT_BASE_SUPPLY_COST", "MANUAL_NPC_COOPERATION_BASE_BP", "MANUAL_NPC_NEUTRAL_SPLIT_DIVISOR",
+			"MANUAL_NPC_SCORE_ENTRANT_TURN_WEIGHT", "MANUAL_NPC_SCORE_OTHER_TURN_WEIGHT", "MANUAL_NPC_SCORE_ROLL_RANGE",
+			"MANUAL_NPC_COLLISION_WIN_RESOURCE", "MANUAL_RIVAL_MIN_ATTACK", "MANUAL_RIVAL_MIN_MAGIC",
+			"MANUAL_RIVAL_DEFENSE_BASE", "MANUAL_RIVAL_DEFAULT_STAT", "MANUAL_RIVAL_DODGE_PER_AGI_BP",
+			"MANUAL_RIVAL_CRITICAL_BASE_BP", "MANUAL_RIVAL_POSITION_BASE_MILLI", "MANUAL_RIVAL_POSITION_STEP_MILLI",
+			"MANUAL_RIVAL_STATUS_REDUCTION_PER_SENSE_BP", "MANUAL_RIVAL_ATTACK_INTERVAL_MS", "MANUAL_NPC_ROUTE_PARTY_WEIGHT",
+			"MANUAL_NPC_ROUTE_COMMAND_WEIGHT", "MANUAL_EARTHQUAKE_ACTIVATION_TURN", "MANUAL_EARTHQUAKE_PERIOD_TURNS",
+			"MANUAL_EARTHQUAKE_SEED_WEIGHT", "MANUAL_EARTHQUAKE_DURATION_TURNS", "MANUAL_DETECTION_KNOWLEDGE_DIVISOR",
+			"MANUAL_CLOSURE_WARNING_TURNS", "MANUAL_CLOSURE_UNSTABLE_TURNS", "MANUAL_HIDDEN_BOSS_TRACE_GAIN",
+			"MANUAL_EDGE_CLOSE_SEED_WEIGHT", "MANUAL_MONSTER_CLEAR_SENTINEL_TURN", "MANUAL_MONSTER_RESPAWN_TURNS",
+			"MANUAL_MONSTER_REPEAT_REWARD_BP", "MANUAL_MONSTER_CLEAR_RESOURCE_SCORE", "MANUAL_FOG_BASE_VISION_RADIUS",
+			"MANUAL_FOG_SENSE_STEP", "MANUAL_FOG_PENALTY_RADIUS", "MANUAL_TRACE_PERSONALITY_ROLL_TURN_WEIGHT",
+			"MANUAL_WEEKLY_REST_HEALING_PERCENT", "MANUAL_REST_NODE_SUPPLY_GAIN", "MANUAL_REST_NODE_TRACE_REDUCTION",
+			"MANUAL_EXHAUSTION_INJURY_THRESHOLD", "MANUAL_EXHAUSTION_FORCE_RETIRE_THRESHOLD", "MANUAL_EXHAUSTION_RETAINED_REWARD_BP",
+			"MANUAL_PARTY_COUNT_MIN", "MANUAL_PARTY_COUNT_MAX", "MANUAL_GENERATED_RIVAL_COUNT_MAX",
+			"MANUAL_GENERATED_SNAPSHOT_EXPIRY_UTC_MS", "MANUAL_NPC_MEMBER_COUNT", "MANUAL_NPC_POWER_BASE",
+			"MANUAL_NPC_POWER_TEAM_WEIGHT", "MANUAL_NPC_POWER_MEMBER_WEIGHT", "MANUAL_NPC_POWER_RANGE",
+			"MANUAL_NPC_LEVEL_BASE", "MANUAL_NPC_LEVEL_RANGE", "MANUAL_NPC_STR_BASE",
+			"MANUAL_NPC_AGI_BASE", "MANUAL_NPC_AGI_TEAM_RANGE", "MANUAL_NPC_INT_BASE",
+			"MANUAL_NPC_INT_RANGE", "MANUAL_NPC_VIT_BASE", "MANUAL_NPC_SENSE_BASE",
+			"MANUAL_NPC_SENSE_TEAM_RANGE", "MANUAL_NPC_LUCK", "MANUAL_COLLAPSE_ACCELERATED_MIN_TURN",
+			"MANUAL_COLLAPSE_ACCELERATED_TURN_REDUCTION", "MANUAL_NPC_MINIGAME_PHASE_LIMIT", "MANUAL_NPC_MINIGAME_SCORE",
+			"MANUAL_NPC_SURVIVAL_TURN_WEIGHT", "MANUAL_NPC_SURVIVAL_ROLL_RANGE", "MANUAL_NPC_SURVIVAL_THRESHOLD",
+			"MANUAL_EVENT_GOOD_RATE_BASE_BP", "MANUAL_EVENT_GOOD_RATE_MAX_BP", "MANUAL_EVENT_POOL_TURN_SALT",
+			"MANUAL_EVENT_PICK_TURN_SALT", "MANUAL_HIDDEN_TRIGGER_NODE_SALT", "MANUAL_HIDDEN_TRIGGER_THRESHOLD_BP",
+			"MANUAL_EVENT_ACTION_GAUGE_UNIT", "MANUAL_RUN_SQUAD_MEMBER_COUNT", "MANUAL_RIVAL_SELECTION_SEED_OFFSET",
+			"MANUAL_PUBLIC_RIVAL_LIMIT", "MANUAL_RUN_ADVANCE_MAX_STEPS", "MANUAL_WEEKLY_MONSTER_POWER_PERCENT",
+			"MANUAL_RIVAL_WIN_KNOWLEDGE_GAIN", "MANUAL_RIVAL_WIN_RESOURCE_GAIN", "MANUAL_RIVAL_LOSS_SUPPLY_LOSS",
+			"MANUAL_RIVAL_LOSS_HP_PERCENT", "MANUAL_WEEKLY_REWARD_PERCENT", "MANUAL_WEEKLY_REWARD_RESOURCE_BONUS",
+			"MANUAL_CLIENT_DEFAULT_VISION_RADIUS", "MANUAL_TRACE_INTEL_UPGRADE_STEPS",
+			"MANUAL_RIVAL_MIN_CURRENT_HP", "MANUAL_BOSS_INITIAL_HP", "MANUAL_BOSS_MIN_DAMAGE",
+			"MANUAL_EDGE_CLOSE_INTERVAL"
+		}
+		for _, ruleId in ipairs(manualRuntimeRequiredNumbers) do
+			if numberRules[ruleId] == nil then return false end
+		end
+		if numberRules.BASIS_POINTS_FULL ~= 10000 or numberRules.PERCENT_FULL ~= 100
+			or numberRules.MANUAL_BP_FULL ~= numberRules.BASIS_POINTS_FULL
+			or numberRules.MANUAL_PERCENT_FULL ~= numberRules.PERCENT_FULL
+			or numberRules.MOBILITY_BASE_MIN > numberRules.MOBILITY_BASE_MAX
+			or numberRules.MOBILITY_RATIO_MIN_BP > numberRules.MOBILITY_RATIO_MAX_BP
+			or numberRules.MOBILITY_FINAL_MIN > numberRules.MOBILITY_FINAL_MAX
+			or numberRules.START_MAX_SUPPLY_MIN > numberRules.START_MAX_SUPPLY_MAX
+			or numberRules.RETREAT_MOBILITY_MIN > numberRules.RETREAT_MOBILITY_MAX
+			or numberRules.WEEKLY_MODIFIER_MIN_COUNT > numberRules.WEEKLY_MODIFIER_MAX_COUNT
+			or numberRules.WEEKLY_MODIFIER_MAX_COUNT > #weeklyModifiers
+			or numberRules.COLLAPSE_COOP_MIN_BP > numberRules.COLLAPSE_COOP_MAX_BP
+			or numberRules.MINIGAME_SENSE_MIN_BP > numberRules.MINIGAME_SENSE_MAX_BP
+			or numberRules.CHECK_SUCCESS_MIN_BP > numberRules.CHECK_SUCCESS_MAX_BP
+			or numberRules.MINIGAME_INPUT_MIN > numberRules.MINIGAME_INPUT_MAX
+			or numberRules.MINING_EFFICIENCY_MIN_BP > numberRules.MINING_EFFICIENCY_MAX_BP
+			or numberRules.MANUAL_ACTION_GAUGE_READY > numberRules.MANUAL_ACTION_GAUGE_MAX
+			or numberRules.MANUAL_COOPERATION_CHANCE_MIN_BP > numberRules.MANUAL_COOPERATION_CHANCE_MAX_BP
+			or numberRules.MANUAL_ENCOUNTER_INTEL_PRESENCE_MIN > numberRules.MANUAL_ENCOUNTER_INTEL_BROAD_MIN
+			or numberRules.MANUAL_ENCOUNTER_INTEL_BROAD_MIN > numberRules.MANUAL_ENCOUNTER_INTEL_DETAILED_MIN
+			or numberRules.MANUAL_ENCOUNTER_INTEL_DETAILED_MIN > numberRules.MANUAL_ENCOUNTER_INTEL_EXACT_MIN
+			or numberRules.MANUAL_ENCOUNTER_POWER_WEAK_MAX_PERCENT > numberRules.MANUAL_ENCOUNTER_POWER_SIMILAR_MAX_PERCENT
+			or numberRules.MANUAL_ENCOUNTER_POWER_SIMILAR_MAX_PERCENT > numberRules.MANUAL_ENCOUNTER_POWER_ADVANTAGE_MAX_PERCENT
+			or numberRules.MANUAL_PARTY_COUNT_MIN > numberRules.MANUAL_PARTY_COUNT_MAX
+			or numberRules.MANUAL_TRAP_TRIGGER_THRESHOLD > numberRules.MANUAL_TRAP_ROLL_RANGE
+			or numberRules.MANUAL_BOSS_CONTRIBUTION_DAMAGE_WEIGHT
+				+ numberRules.MANUAL_BOSS_CONTRIBUTION_TANKING_WEIGHT
+				+ numberRules.MANUAL_BOSS_CONTRIBUTION_HEALING_WEIGHT ~= numberRules.MANUAL_BP_FULL then return false end
+
+		local difficulties = {}
+		local difficultyAliases = {}
+		for row = 1, difficultyData:GetRowCount() do
+			local enabled = self:ParseBoolean(difficultyData:GetCell(row, "enabled"))
+			if enabled == nil then return false end
+			if enabled then
+				local difficultyId = self:Upper(difficultyData:GetCell(row, "difficultyId"))
+				local statDelta = tonumber(difficultyData:GetCell(row, "statDelta"))
+				local majorFailMinRoll = tonumber(difficultyData:GetCell(row, "majorFailMinRoll"))
+				if difficultyId == "" or difficulties[difficultyId] ~= nil or statDelta == nil
+					or statDelta ~= math.floor(statDelta) or majorFailMinRoll == nil
+					or majorFailMinRoll < 1 or majorFailMinRoll ~= math.floor(majorFailMinRoll) then return false end
+				difficulties[difficultyId] = { difficultyId = difficultyId, statDelta = statDelta,
+					majorFailMinRoll = majorFailMinRoll }
+				difficultyAliases[difficultyId] = difficultyId
+				for _, alias in ipairs(self:SplitPipe(difficultyData:GetCell(row, "aliasesPipe"))) do
+					if difficultyAliases[alias] ~= nil then return false end
+					difficultyAliases[alias] = difficultyId
+				end
+			end
+		end
+		for _, difficultyId in ipairs({ "EASY", "NORMAL", "HARD", "SPECIAL" }) do
+			if difficulties[difficultyId] == nil then return false end
+		end
+
+		local miniGames = {}
+		local miniGameAliases = {}
+		local miniGameSortOrders = {}
+		local allowedMiniGameStats = { str = true, agi = true, int = true, sense = true }
+		local allowedCheckTargets = { EVENT = true, RESOURCE = true, RUIN = true, TRAP = true }
+		for row = 1, miniGameData:GetRowCount() do
+			local enabled = self:ParseBoolean(miniGameData:GetCell(row, "enabled"))
+			if enabled == nil then return false end
+			if enabled then
+				local miniGameId = self:Upper(miniGameData:GetCell(row, "miniGameId"))
+				local sortOrder = tonumber(miniGameData:GetCell(row, "sortOrder"))
+				local aggregation = self:Upper(miniGameData:GetCell(row, "aggregation"))
+				local statId = string.lower(miniGameData:GetCell(row, "statId") or "")
+				local appliesTheme = self:ParseBoolean(miniGameData:GetCell(row, "appliesThemeDifficulty"))
+				local sensePrimary = self:ParseBoolean(miniGameData:GetCell(row, "senseIsPrimary"))
+				local senseRelevant = self:ParseBoolean(miniGameData:GetCell(row, "senseRelevant"))
+				local checkTarget = self:Upper(miniGameData:GetCell(row, "checkTarget"))
+				if miniGameId == "" or miniGames[miniGameId] ~= nil or sortOrder == nil
+					or sortOrder ~= math.floor(sortOrder) or miniGameSortOrders[sortOrder]
+					or (aggregation ~= "AVERAGE" and aggregation ~= "HIGHEST" and aggregation ~= "PARTY_SENSE")
+					or allowedMiniGameStats[statId] ~= true or appliesTheme == nil
+					or sensePrimary == nil or senseRelevant == nil
+					or allowedCheckTargets[checkTarget] ~= true then return false end
+				miniGameSortOrders[sortOrder] = true
+				miniGames[miniGameId] = { miniGameId = miniGameId, aggregation = aggregation, statId = statId,
+					appliesThemeDifficulty = appliesTheme, senseIsPrimary = sensePrimary,
+					senseRelevant = senseRelevant, checkTarget = checkTarget }
+				miniGameAliases[miniGameId] = miniGameId
+				for _, alias in ipairs(self:SplitPipe(miniGameData:GetCell(row, "aliasesPipe"))) do
+					if miniGameAliases[alias] ~= nil then return false end
+					miniGameAliases[alias] = miniGameId
+				end
+			end
+		end
+		for _, miniGameId in ipairs({ "DEFAULT", "MINING", "LOCKPICK", "RUIN_DEVICE", "TRAP_AGILITY" }) do
+			if miniGames[miniGameId] == nil then return false end
+		end
+
+		local closureStates = {}
+		local closureIds = {}
+		local closureSortOrders = {}
+		for row = 1, closureData:GetRowCount() do
+			local enabled = self:ParseBoolean(closureData:GetCell(row, "enabled"))
+			if enabled == nil then return false end
+			if enabled then
+				local state = self:Upper(closureData:GetCell(row, "state"))
+				local sortOrder = tonumber(closureData:GetCell(row, "sortOrder"))
+				local maxTurns = tonumber(closureData:GetCell(row, "maxRemainingTurns"))
+				local warning = self:ParseBoolean(closureData:GetCell(row, "warning"))
+				local unstable = self:ParseBoolean(closureData:GetCell(row, "unstable"))
+				local forcedRetire = self:ParseBoolean(closureData:GetCell(row, "forcedRetire"))
+				local moveSupplyBp = tonumber(closureData:GetCell(row, "moveSupplyBp"))
+				if state == "" or closureIds[state] or sortOrder == nil or sortOrder ~= math.floor(sortOrder)
+					or closureSortOrders[sortOrder] or maxTurns == nil or maxTurns ~= math.floor(maxTurns)
+					or warning == nil or unstable == nil or forcedRetire == nil or moveSupplyBp == nil
+					or moveSupplyBp < 0 or moveSupplyBp > 50000 then return false end
+				closureIds[state] = true
+				closureSortOrders[sortOrder] = true
+				table.insert(closureStates, { state = state, sortOrder = sortOrder, maxRemainingTurns = maxTurns,
+					warning = warning, unstable = unstable, forcedRetire = forcedRetire, moveSupplyBp = moveSupplyBp })
+			end
+		end
+		table.sort(closureStates, function(a, b) return a.sortOrder < b.sortOrder end)
+		if #closureStates ~= 4 then return false end
+		local previousClosureMax = -math.huge
+		for _, entry in ipairs(closureStates) do
+			if entry.maxRemainingTurns <= previousClosureMax then return false end
+			previousClosureMax = entry.maxRemainingTurns
+		end
+		for _, state in ipairs({ "CLOSED", "UNSTABLE", "WARNING", "NORMAL" }) do if not closureIds[state] then return false end end
+
+		local actions = {}
+		local allowedThemeEffects = { POST_COMBAT_SUPPLY = true, REST_HEAL = true,
+			REWARD_QUALITY = true, TRACE_DURATION = true }
+		for row = 1, actionData:GetRowCount() do
+			local enabled = self:ParseBoolean(actionData:GetCell(row, "enabled"))
+			if enabled == nil then return false end
+			if enabled then
+				local actionId = self:Upper(actionData:GetCell(row, "actionId"))
+				local consumesAction = self:ParseBoolean(actionData:GetCell(row, "consumesAction"))
+				local traceBonusTurns = tonumber(actionData:GetCell(row, "traceBonusTurns"))
+				local restHealingDivisor = tonumber(actionData:GetCell(row, "restHealingDivisor"))
+				local themeEffect = self:Upper(actionData:GetCell(row, "themeEffect"))
+				if actionId == "" or actions[actionId] ~= nil or consumesAction == nil or traceBonusTurns == nil
+					or traceBonusTurns < 0 or traceBonusTurns ~= math.floor(traceBonusTurns)
+					or restHealingDivisor == nil or restHealingDivisor < 1
+					or restHealingDivisor ~= math.floor(restHealingDivisor)
+					or (themeEffect ~= "" and allowedThemeEffects[themeEffect] ~= true) then return false end
+				actions[actionId] = { actionId = actionId, consumesAction = consumesAction,
+					traceBonusTurns = traceBonusTurns, restHealingDivisor = restHealingDivisor,
+					themeEffect = themeEffect }
+			end
+		end
+		for _, actionId in ipairs({ "ACTION", "MOVE", "MOVE_PARTY", "SCOUT", "SCOUT_NODE", "USE_NODE",
+			"REST", "REST_NODE", "GUARDED_REST", "WATCH_REST", "FULL_REST", "WAIT", "AMBUSH", "DEFEND",
+			"AMBUSH_DEFEND", "REMOVE_TRACE", "FARM", "FARMING", "GATHER", "EMERGENCY_ESCAPE",
+			"OPEN_REST_PORTS", "USE_CENTRAL_GATE", "CLOSE_DUNGEON", "RESOLVE_BOSS_TICK", "RETIRE",
+			"COMBAT", "BATTLE", "PVP", "MINING", "COMBAT_END", "GIMMICK_FAIL", "TRACE_CREATED" }) do
+			if actions[actionId] == nil then return false end
+		end
+
+		local traceTiers = {}
+		local traceIds = {}
+		local traceSortOrders = {}
+		for row = 1, traceData:GetRowCount() do
+			local enabled = self:ParseBoolean(traceData:GetCell(row, "enabled"))
+			if enabled == nil then return false end
+			if enabled then
+				local tierId = self:Upper(traceData:GetCell(row, "tierId"))
+				local sortOrder = tonumber(traceData:GetCell(row, "sortOrder"))
+				local maxRaw = traceData:GetCell(row, "maxDifferenceInclusive") or ""
+				local maximum = self:ParseOptionalInteger(maxRaw)
+				if tierId == "" or traceIds[tierId] or sortOrder == nil or sortOrder ~= math.floor(sortOrder)
+					or traceSortOrders[sortOrder] or (maxRaw ~= "" and maximum == nil) then return false end
+				traceIds[tierId] = true
+				traceSortOrders[sortOrder] = true
+				table.insert(traceTiers, { tierId = tierId, sortOrder = sortOrder, maxDifferenceInclusive = maximum })
+			end
+		end
+		table.sort(traceTiers, function(a, b) return a.sortOrder < b.sortOrder end)
+		if #traceTiers < 1 or traceTiers[#traceTiers].maxDifferenceInclusive ~= nil then return false end
+		local previousTraceMax = -math.huge
+		for index, entry in ipairs(traceTiers) do
+			if index < #traceTiers and (entry.maxDifferenceInclusive == nil
+				or entry.maxDifferenceInclusive <= previousTraceMax) then return false end
+			if entry.maxDifferenceInclusive ~= nil then previousTraceMax = entry.maxDifferenceInclusive end
+		end
+
+		local statBands = {}
+		local statBandKeys = {}
+		local statBandSortOrders = {}
+		for row = 1, statBandData:GetRowCount() do
+			local enabled = self:ParseBoolean(statBandData:GetCell(row, "enabled"))
+			if enabled == nil then return false end
+			if enabled then
+				local bandGroup = self:Upper(statBandData:GetCell(row, "bandGroup"))
+				local minStat = tonumber(statBandData:GetCell(row, "minStat"))
+				local numericValue = tonumber(statBandData:GetCell(row, "numericValue"))
+				local sortOrder = tonumber(statBandData:GetCell(row, "sortOrder"))
+				local key = bandGroup .. ":" .. tostring(minStat)
+				local orderKey = bandGroup .. ":" .. tostring(sortOrder)
+				if bandGroup == "" or minStat == nil or minStat ~= math.floor(minStat) or numericValue == nil
+					or numericValue ~= math.floor(numericValue) or sortOrder == nil or sortOrder ~= math.floor(sortOrder)
+					or statBandKeys[key] or statBandSortOrders[orderKey] then return false end
+				statBandKeys[key] = true
+				statBandSortOrders[orderKey] = true
+				statBands[bandGroup] = statBands[bandGroup] or {}
+				table.insert(statBands[bandGroup], { minStat = minStat, numericValue = numericValue, sortOrder = sortOrder })
+			end
+		end
+		for _, bandGroup in ipairs({ "VIT_SUPPLY_BP", "PORT_SENSE_RADIUS", "TRACE_CONCEALMENT" }) do
+			local bands = statBands[bandGroup]
+			if bands == nil or #bands < 1 then return false end
+			table.sort(bands, function(a, b) return a.minStat < b.minStat end)
+		local previousMinimum = -math.huge
+			for _, entry in ipairs(bands) do
+				if entry.minStat <= previousMinimum then return false end
+				previousMinimum = entry.minStat
+			end
+		end
+
+		self.Themes = themes
+		self.ThemeMatchers = themeMatchers
+		self.Elements = elements
+		self.ElementAliases = elementAliases
+		self.Terrains = terrains
+		self.TerrainAliases = terrainAliases
+		self.Grades = grades
+		self.GradeAliases = gradeAliases
+		self.ExhaustionBands = exhaustionBands
+		self.WeeklyModifiers = weeklyModifiers
+		self.NumberRules = numberRules
+		self.Difficulties = difficulties
+		self.DifficultyAliases = difficultyAliases
+		self.MiniGames = miniGames
+		self.MiniGameAliases = miniGameAliases
+		self.ClosureStates = closureStates
+		self.Actions = actions
+		self.TraceTiers = traceTiers
+		self.StatBands = statBands
+		self.IsReady = true
+		return true
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer GetInteger(string ruleId)
+		-- Returns one required integer rule from the validated numeric catalog.
+		if not self:EnsureLoaded() or self.NumberRules[ruleId or ""] == nil then
+			log_error("DE-DATA EXPLORATION_NUMERIC_RULE_MISSING id=" .. tostring(ruleId))
+			return 0
+		end
+		return math.floor(self.NumberRules[ruleId])
+	end
+
+	@ExecSpace("ServerOnly")
+	method string NormalizeTheme(string themeId)
+		-- Preserves legacy substring alias matching in data-authored priority order.
+		if not self:EnsureLoaded() then return self:Upper(themeId) end
+		local value = self:Upper(themeId)
+		for _, matcher in ipairs(self.ThemeMatchers) do
+			if string.find(value, matcher.token, 1, true) ~= nil then return matcher.themeId end
+		end
+		return value
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GetThemeRules(string themeId)
+		-- Returns a caller-owned theme row and keeps unknown-theme default behavior intact.
+		if not self:EnsureLoaded() then return nil end
+		local normalized = self:NormalizeTheme(themeId)
+		local result = self:Copy(self.Themes[normalized] or self.Themes.DEFAULT)
+		result.schemaVersion = 1
+		result.themeId = normalized
+		return result
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer GetThemeElementEffectBp(string themeId, string element)
+		-- Resolves element aliases and reads the mapped field from the selected theme row.
+		if not self:EnsureLoaded() then return 0 end
+		local elementId = self.ElementAliases[self:Upper(element)]
+		if elementId == nil then return self:GetInteger("DEFAULT_ELEMENT_EFFECT_BP") end
+		local rules = self:GetThemeRules(themeId)
+		return rules[self.Elements[elementId].themeValueField]
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer GetTerrainSupplyBase(string terrainId)
+		-- Resolves reserved terrain aliases without conflating them with dungeon themes.
+		if not self:EnsureLoaded() then return 0 end
+		local normalized = self.TerrainAliases[self:Upper(terrainId)]
+		if normalized == nil then return -1 end
+		return self.Terrains[normalized].moveSupplyBase
+	end
+
+	@ExecSpace("ServerOnly")
+	method string NormalizeGrade(string grade)
+		-- Resolves legacy grade aliases and preserves LOWER as the unknown fallback.
+		if not self:EnsureLoaded() then return "LOWER" end
+		return self.GradeAliases[self:Upper(grade)] or "LOWER"
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GetGrade(string grade)
+		-- Returns an immutable-copy grade policy.
+		if not self:EnsureLoaded() then return nil end
+		return self:Copy(self.Grades[self:NormalizeGrade(grade)])
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GetExhaustionPenalty(integer count)
+		-- Resolves the highest exhaustion threshold not exceeding the current count.
+		if not self:EnsureLoaded() then return nil end
+		local selected = self.ExhaustionBands[1]
+		for _, entry in ipairs(self.ExhaustionBands) do
+			if math.max(0, count) >= entry.minimumCount then selected = entry else break end
+		end
+		local result = self:Copy(selected)
+		result.minimumCount = nil
+		return result
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GetWeeklyModifiers()
+		-- Returns a fresh ordered pool because deterministic selection removes chosen rows.
+		if not self:EnsureLoaded() then return {} end
+		local result = self:Copy(self.WeeklyModifiers)
+		for _, entry in ipairs(result) do entry.sortOrder = nil end
+		return result
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GetDifficulty(string difficulty)
+		-- Returns the NORMAL policy for unknown difficulty aliases.
+		if not self:EnsureLoaded() then return nil end
+		local normalized = self.DifficultyAliases[self:Upper(difficulty)] or "NORMAL"
+		return self:Copy(self.Difficulties[normalized])
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GetMiniGame(string miniGameKind)
+		-- Resolves presentation aliases into one typed mini-game policy.
+		if not self:EnsureLoaded() then return nil end
+		local normalized = self.MiniGameAliases[self:Upper(miniGameKind)] or "DEFAULT"
+		return self:Copy(self.MiniGames[normalized])
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GetAction(string action)
+		-- Returns an action policy or the inert default for unknown actions.
+		if not self:EnsureLoaded() then
+			return { consumesAction = false, traceBonusTurns = 0, restHealingDivisor = 1, themeEffect = "" }
+		end
+		return self:Copy(self.Actions[self:Upper(action)]
+			or { actionId = self:Upper(action), consumesAction = false, traceBonusTurns = 0,
+				restHealingDivisor = 1, themeEffect = "" })
+	end
+
+	@ExecSpace("ServerOnly")
+	method string GetTraceTierForDifference(integer difference)
+		-- Resolves ordered inclusive trace-intelligence thresholds.
+		if not self:EnsureLoaded() then return "NOT_FOUND" end
+		for _, entry in ipairs(self.TraceTiers) do
+			if entry.maxDifferenceInclusive == nil or difference <= entry.maxDifferenceInclusive then return entry.tierId end
+		end
+		return self.TraceTiers[#self.TraceTiers].tierId
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GetTraceTierOrder()
+		-- Returns only stable tier IDs in authored upgrade order.
+		if not self:EnsureLoaded() then return {} end
+		local result = {}
+		for _, entry in ipairs(self.TraceTiers) do table.insert(result, entry.tierId) end
+		return result
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer ResolveStatBand(string bandGroup, integer statValue)
+		-- Resolves a monotonic stat band using the highest eligible lower bound.
+		if not self:EnsureLoaded() then return 0 end
+		local bands = self.StatBands[self:Upper(bandGroup)] or {}
+		if #bands < 1 then return 0 end
+		local selected = bands[1].numericValue
+		for _, entry in ipairs(bands) do
+			if statValue >= entry.minStat then selected = entry.numericValue else break end
+		end
+		return selected
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GetClosureState(integer remainingTurns)
+		-- Resolves the first closure threshold containing the remaining turn count.
+		if not self:EnsureLoaded() then return nil end
+		for _, entry in ipairs(self.ClosureStates) do
+			if remainingTurns <= entry.maxRemainingTurns then
+				local result = self:Copy(entry)
+				result.sortOrder = nil
+				result.maxRemainingTurns = nil
+				return result
+			end
+		end
+		return nil
+	end
+
+end

@@ -1,0 +1,158 @@
+@Logic
+script ManualExplorationPartyDomainLogic extends Logic
+
+	@ExecSpace("ServerOnly")
+	method integer GetPartyVisionRadius(table run, table party)
+		-- Implements the GetPartyVisionRadius responsibility behind the manual exploration facade.
+		local declaration = run ~= nil and run.environment ~= nil and run.environment.gimmicks ~= nil
+			and run.environment.gimmicks.fog or nil
+		local baseRadius = declaration ~= nil and (declaration.baseVisionRadius
+			or _ExplorationRuleCatalogLogic:GetInteger("MANUAL_FOG_BASE_VISION_RADIUS"))
+			or _DungeonExplorationRulesLogic:GetPortSenseRadius(party.snapshots or {})
+		if declaration == nil or declaration.enabled ~= true or run.turn < (declaration.activationTurn or 0) then return baseRadius end
+		local senseCounter = math.floor(_ExplorationRunQueryLogic:GetBestSense(party) / math.max(1,
+			declaration.senseStep or _ExplorationRuleCatalogLogic:GetInteger("MANUAL_FOG_SENSE_STEP")))
+		local scoutingCounter = math.floor(_DungeonExplorationRulesLogic:GetPartyExplorationModifier(
+			party.snapshots or {}, "VISION_RADIUS_FLAT", run.dungeonTheme or "", "INFORMATION"))
+		return math.max(1, baseRadius - (declaration.penaltyRadius
+			or _ExplorationRuleCatalogLogic:GetInteger("MANUAL_FOG_PENALTY_RADIUS")) + senseCounter + scoutingCounter)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void RecordPartyTrace(table run, table party, string action)
+		-- Implements the RecordPartyTrace responsibility behind the manual exploration facade.
+		if run.traces == nil then run.traces = { schemaVersion = 1 } end
+		local duration = _DungeonExplorationRulesLogic:GetTraceDurationForTheme(party.snapshots or {}, action,
+			party.supply <= 0, run.dungeonTheme or "")
+		if run.traces[party.nodeId] == nil then run.traces[party.nodeId] = {} end
+		table.insert(run.traces[party.nodeId], { partyId = party.partyId, fromNodeId = party.lastNodeId,
+			toNodeId = party.nodeId, createdTurn = run.turn, expiresTurn = run.turn + duration,
+			hiderSense = _ExplorationRunQueryLogic:GetBestSense(party), action = action })
+	end
+
+	@ExecSpace("ServerOnly")
+	method void ReduceOwnTrace(table run, table party, integer turns)
+		-- Implements the ReduceOwnTrace responsibility behind the manual exploration facade.
+		for _, nodeTraces in pairs(run.traces or {}) do
+			if type(nodeTraces) == "table" then
+				for _, trace in ipairs(nodeTraces) do
+					if trace.partyId == party.partyId then trace.expiresTurn = math.max(run.turn, (trace.expiresTurn or run.turn) - turns) end
+				end
+			end
+		end
+	end
+
+	@ExecSpace("ServerOnly")
+	method void ScoutNearby(table run, table party)
+		-- Implements the ScoutNearby responsibility behind the manual exploration facade.
+		local radius = self:GetPartyVisionRadius(run, party)
+		party.visionRadius = radius
+		local queue = { { nodeId = party.nodeId, distance = 0 } }
+		local seen = { [party.nodeId] = true }
+		local cursor = 1
+		while cursor <= #queue do
+			local item = queue[cursor]
+			local node = _ExplorationRunQueryLogic:GetNodeForRun(run, item.nodeId)
+			if node ~= nil then
+				party.discoveredNodeTypes[item.nodeId] = node.nodeType or "UNKNOWN"
+				if node.nodeType == "PORT" then party.knownPortNodes[item.nodeId] = true end
+			end
+			if item.distance < radius then
+				for _, neighbor in ipairs(_ExplorationRunQueryLogic:GetRunNeighbors(run, item.nodeId)) do
+					if seen[neighbor] ~= true then
+						seen[neighbor] = true
+						table.insert(queue, { nodeId = neighbor, distance = item.distance + 1 })
+					end
+				end
+			end
+			cursor += 1
+		end
+		local traces = run.traces ~= nil and run.traces[party.nodeId] or nil
+		if traces ~= nil then
+			for _, trace in ipairs(traces) do
+				if trace.partyId ~= party.partyId and (trace.expiresTurn or 0) > run.turn then
+					local tier = _DungeonExplorationRulesLogic:GetTraceIntelTierForParty(party.snapshots or {},
+						_ExplorationRunQueryLogic:GetBestSense(party), trace.hiderSense or 0)
+					local personalityBonusBp = _PersonalityPolicyLogic:GetDungeonPartyModifiers(
+						party.snapshots or {}).traceCheckBonusBp or 0
+					local roll = _DungeonExplorationRulesLogic:HashDeterministic(run.seed + run.turn
+						* _ExplorationRuleCatalogLogic:GetInteger("MANUAL_TRACE_PERSONALITY_ROLL_TURN_WEIGHT"),
+						"CAUTIOUS_TRACE:" .. tostring(party.partyId) .. ":" .. tostring(trace.partyId))
+						% _ExplorationRuleCatalogLogic:GetInteger("MANUAL_BP_FULL")
+					local personalityBoosted = roll < personalityBonusBp
+		if personalityBoosted then tier = _DungeonExplorationRulesLogic:UpgradeTraceIntelTier(tier,
+			_ExplorationRuleCatalogLogic:GetInteger("MANUAL_TRACE_INTEL_UPGRADE_STEPS")) end
+					party.lastTraceIntel = { partyId = trace.partyId, tier = tier, fromNodeId = trace.fromNodeId,
+						toNodeId = trace.toNodeId, age = run.turn - (trace.createdTurn or run.turn),
+						personalityBonusBp = personalityBonusBp, personalityBoosted = personalityBoosted }
+				end
+			end
+		end
+	end
+
+	@ExecSpace("ServerOnly")
+	method void ApplyRest(table run, table party, string restKind)
+		-- Applies rest recovery and arms the next-combat ambush modifier when the rest was unsafe.
+		local bpFull = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_BP_FULL")
+		local restMode = restKind == "WATCH" and "WATCH_REST" or (restKind == "FULL" and "FULL_REST" or "REST_NODE")
+		local healingBp = _DungeonExplorationRulesLogic:GetThemeRestHealingBp(run.dungeonTheme or "", restMode)
+		if run.environment.weeklyMutation ~= nil and run.environment.weeklyMutation.restHealingReduced == true then
+			healingBp = math.floor(healingBp
+				* _ExplorationRuleCatalogLogic:GetInteger("MANUAL_WEEKLY_REST_HEALING_PERCENT")
+				/ _ExplorationRuleCatalogLogic:GetInteger("MANUAL_PERCENT_FULL"))
+		end
+		local exhaustionHealingBp = party.exhaustionPenalty ~= nil
+			and (party.exhaustionPenalty.healingBp or bpFull) or bpFull
+		local appliedBp = math.floor(healingBp * exhaustionHealingBp / bpFull)
+		_DungeonExplorationRulesLogic:ApplyPartyHpDeltaBp(party, appliedBp)
+		if restKind == "REST_NODE" then
+			if party.restSupplyClaimed[party.nodeId] ~= true then
+				party.supply = math.min(party.maxSupply
+					or _ExplorationRuleCatalogLogic:GetInteger("START_MAX_SUPPLY_BASE"), party.supply
+					+ _ExplorationRuleCatalogLogic:GetInteger("MANUAL_REST_NODE_SUPPLY_GAIN"))
+				party.restSupplyClaimed[party.nodeId] = true
+			end
+			party.trace = math.max(0, party.trace
+				- _ExplorationRuleCatalogLogic:GetInteger("MANUAL_REST_NODE_TRACE_REDUCTION"))
+		elseif restKind == "WATCH" then
+			local watchAmbushPp = _DungeonExplorationRulesLogic:GetPartyExplorationModifier(
+				party.snapshots or {}, "MODIFY_WATCH_REST_AMBUSH_PP", run.dungeonTheme or "", "AMBUSH")
+			party.ambushBonusBp = _DungeonExplorationRulesLogic:GetThemeAmbushBonusBp(
+				run.dungeonTheme or "", true, watchAmbushPp < 0)
+		else
+			party.ambushBonusBp = _DungeonExplorationRulesLogic:GetThemeAmbushBonusBp(run.dungeonTheme or "", false, false)
+		end
+	end
+
+	@ExecSpace("ServerOnly")
+	method void ApplyExhaustionIfNeeded(table run, table party)
+		-- Implements the ApplyExhaustionIfNeeded responsibility behind the manual exploration facade.
+		party.exhaustionPenalty = _DungeonExplorationRulesLogic:ApplyExhaustionAction(party)
+		if party.supply > 0 then return end
+		if party.exhaustionCount >= _ExplorationRuleCatalogLogic:GetInteger("MANUAL_EXHAUSTION_INJURY_THRESHOLD") then
+			party.exhaustionInjuryPending = true
+		end
+		if party.exhaustionCount >= _ExplorationRuleCatalogLogic:GetInteger("MANUAL_EXHAUSTION_FORCE_RETIRE_THRESHOLD") then
+			party.state = "FORCED_RETIRED"
+			party.retainedRewardBp = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_EXHAUSTION_RETAINED_REWARD_BP")
+			party.injuryCause = "SUPPLY_EXHAUSTION"
+			run.stopReason = "SETTLEMENT"
+		end
+		log("DE-MANUAL EXHAUSTION party=" .. party.partyId .. " count=" .. tostring(party.exhaustionCount)
+			.. " powerBp=" .. tostring(party.exhaustionPenalty.powerBp))
+	end
+
+	@ExecSpace("ServerOnly")
+	method void EnsureDiscoveredNodeTypes(table party, table run)
+		-- Backfills old saved runs and keeps visited-node memory explicit in the save payload.
+		if party.visited == nil then party.visited = { schemaVersion = 1 } end
+		if party.discoveredNodeTypes == nil then party.discoveredNodeTypes = { schemaVersion = 1 } end
+		for nodeId, wasVisited in pairs(party.visited) do
+			if nodeId ~= "schemaVersion" and wasVisited == true and party.discoveredNodeTypes[nodeId] == nil then
+				local node = _ExplorationRunQueryLogic:GetNodeForRun(run, nodeId)
+				party.discoveredNodeTypes[nodeId] = node ~= nil and node.nodeType or "UNKNOWN"
+			end
+		end
+	end
+
+end

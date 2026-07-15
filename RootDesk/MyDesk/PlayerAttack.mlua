@@ -15,7 +15,11 @@ script PlayerAttack extends AttackComponent
 		local transform = self.Entity.TransformComponent
 		if playerController and transform then
 			local worldPosition = transform.WorldPosition
-			local attackOffset = Vector2(worldPosition.x + 0.5 * playerController.LookDirectionX, worldPosition.y + 0.5)
+			local milliPerWorldUnit = _CombatRuntimeCatalogLogic:GetInteger("MILLI_PER_WORLD_UNIT")
+			local offsetX = _CombatRuntimeCatalogLogic:GetInteger("WORLD_PLAYER_ATTACK_OFFSET_X_MILLI") / milliPerWorldUnit
+			local offsetY = _CombatRuntimeCatalogLogic:GetInteger("WORLD_PLAYER_ATTACK_OFFSET_Y_MILLI") / milliPerWorldUnit
+			local attackOffset = Vector2(worldPosition.x + offsetX * playerController.LookDirectionX,
+				worldPosition.y + offsetY)
 			self.Shape.Position = attackOffset
 		
 			self:AttackFast(self.Shape, nil, CollisionGroups.Monster)
@@ -23,11 +27,12 @@ script PlayerAttack extends AttackComponent
 	end
 
 	method int CalcDamage(Entity attacker, Entity defender, string attackInfo)
-		return 50
+		return _CombatRuntimeCatalogLogic:GetInteger("WORLD_PLAYER_NORMAL_DAMAGE")
 	end
 
 	method boolean CalcCritical(Entity attacker, Entity defender, string attackInfo)
-		return _UtilLogic:RandomDouble() < 0.3
+		return _UtilLogic:RandomDouble() < _CombatRuntimeCatalogLogic:GetInteger("WORLD_PLAYER_CRITICAL_CHANCE_BP")
+			/ _CombatRuntimeCatalogLogic:GetInteger("BASIS_POINTS")
 	end
 
 	method number GetCriticalDamageRate()

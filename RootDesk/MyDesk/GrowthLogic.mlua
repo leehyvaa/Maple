@@ -4,7 +4,8 @@ script GrowthLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method integer Roll(integer seed, integer maxValue)
 		if maxValue <= 0 then return 0 end
-		return math.abs(seed * 48271 + 17) % maxValue
+		return math.abs(seed * _SkillGrowthRuleCatalogLogic:GetSystemNumber("ROLL_MULTIPLIER")
+			+ _SkillGrowthRuleCatalogLogic:GetSystemNumber("ROLL_OFFSET")) % maxValue
 	end
 
 	@ExecSpace("ServerOnly")
@@ -35,7 +36,7 @@ script GrowthLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method string RollWeighted(table probabilities, integer seed)
 		local keys = { "str", "agi", "int", "vit", "sense", "luck" }
-		local roll = self:Roll(seed, 10000)
+		local roll = self:Roll(seed, _SkillGrowthRuleCatalogLogic:GetSystemNumber("PROBABILITY_BP_SCALE"))
 		local cumulative = 0
 		for _, key in ipairs(keys) do cumulative += math.floor(probabilities[key] or 0) if roll < cumulative then return key end end
 		return ""
@@ -44,8 +45,8 @@ script GrowthLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method integer GetGeneralSkillChance(integer level)
 		-- Reads the level-specific skill chance from the growth table.
-		if not _MasterDataRepositoryLogic:EnsureLoaded() then return 0 end
-		local row = _MasterDataRepositoryLogic.LevelGrowth[level]
+		if not _CharacterProgressionRepositoryLogic:EnsureLoaded() then return 0 end
+		local row = _CharacterProgressionRepositoryLogic:GetLevelGrowth(level)
 		return row ~= nil and row.generalSkillChance or 0
 	end
 
@@ -58,26 +59,33 @@ script GrowthLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method boolean HasGeneralSkill(table character, string skillId)
-		return _SkillCatalogLogic:HasSkill(character, skillId, "")
+		return _SkillLoadoutPolicyLogic:HasSkill(character, skillId, "")
 	end
 
 	@ExecSpace("ServerOnly")
 	method integer GeneralSkillIndex(string skillId)
-		local alias = _SkillCatalogLogic:LegacyAlias(skillId)
+		local alias = _SkillDefinitionCatalogLogic:LegacyAlias(skillId)
 		if alias ~= "" then skillId = alias end
-		if skillId == nil or string.sub(skillId, 1, 8) ~= "SK_SLOT_" then return 0 end
-		return tonumber(string.sub(skillId, 9)) or 0
+		local prefix = "SK_SLOT_"
+		if skillId == nil or string.sub(skillId, 1, string.len(prefix)) ~= prefix then return 0 end
+		return tonumber(string.sub(skillId, string.len(prefix) + 1)) or 0
 	end
 
 	@ExecSpace("ServerOnly")
 	method integer GetAdjustedGeneralSkillChance(table character, integer resolvedLevel)
 		local chance = self:GetGeneralSkillChance(resolvedLevel)
 		local streak = character.skillFailStreak or 0
-		if streak >= 3 then chance += 20 elseif streak >= 2 then chance += 10 end
+		local tier1 = _SkillGrowthRuleCatalogLogic:GetSystemNumber("FAIL_STREAK_TIER1")
+		local tier2 = _SkillGrowthRuleCatalogLogic:GetSystemNumber("FAIL_STREAK_TIER2")
+		if streak >= tier2 then chance += _SkillGrowthRuleCatalogLogic:GetSystemNumber("FAIL_STREAK_TIER2_BONUS_PERCENT")
+		elseif streak >= tier1 then chance += _SkillGrowthRuleCatalogLogic:GetSystemNumber("FAIL_STREAK_TIER1_BONUS_PERCENT") end
 		local hasSkill = false
-		for i = 1, 5 do if character.skillSlots["slot" .. tostring(i)] ~= "" then hasSkill = true break end end
-		if (character.promotion or 0) == 0 and resolvedLevel == 3 and not hasSkill then chance = 100 end
-		return math.min(100, chance)
+		for i = 1, _SkillGrowthRuleCatalogLogic:GetMaximumSlotCount() do if character.skillSlots["slot" .. tostring(i)] ~= "" then hasSkill = true break end end
+		if (character.promotion or 0) == _SkillGrowthRuleCatalogLogic:GetSystemNumber("FIRST_SKILL_GUARANTEE_PROMOTION")
+			and resolvedLevel == _SkillGrowthRuleCatalogLogic:GetSystemNumber("FIRST_SKILL_GUARANTEE_LEVEL") and not hasSkill then
+			chance = _SkillGrowthRuleCatalogLogic:GetSystemNumber("PROBABILITY_PERCENT_SCALE")
+		end
+		return math.min(_SkillGrowthRuleCatalogLogic:GetSystemNumber("PROBABILITY_PERCENT_SCALE"), chance)
 	end
 
 	@ExecSpace("ServerOnly")
@@ -93,36 +101,43 @@ script GrowthLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method string ResolveGeneralSkillGrade(table character, integer seed)
-		local promotion = math.max(0, math.min(3, character.promotion or 0))
-		local gradeRoll = self:Roll(seed + 9, 100)
-		if promotion == 0 then return gradeRoll < 85 and "LOW" or "MID" end
-		if promotion == 1 then return gradeRoll < 60 and "LOW" or (gradeRoll < 95 and "MID" or "HIGH") end
-		if promotion == 2 then return gradeRoll < 35 and "LOW" or (gradeRoll < 80 and "MID" or (gradeRoll < 98 and "HIGH" or "TOP")) end
-		return gradeRoll < 20 and "LOW" or (gradeRoll < 60 and "MID" or (gradeRoll < 95 and "HIGH" or "TOP"))
+		local gradeRoll = self:Roll(seed + _SkillGrowthRuleCatalogLogic:GetSystemNumber("GENERAL_SKILL_GRADE_SEED_SALT"),
+			_SkillGrowthRuleCatalogLogic:GetSystemNumber("PROBABILITY_PERCENT_SCALE"))
+		return _SkillGrowthRuleCatalogLogic:ResolveGeneralSkillGrade(character.promotion or 0, gradeRoll)
 	end
 
 	@ExecSpace("ServerOnly")
 	method table RollGeneralSkillCandidatesAtLevel(table character, integer seed, integer resolvedLevel, integer maximum)
 		local chance = self:GetAdjustedGeneralSkillChance(character, resolvedLevel)
-		if self:Roll(seed, 100) >= chance then character.skillFailStreak = (character.skillFailStreak or 0) + 1 return {} end
+		if self:Roll(seed, _SkillGrowthRuleCatalogLogic:GetSystemNumber("PROBABILITY_PERCENT_SCALE")) >= chance then
+			character.skillFailStreak = (character.skillFailStreak or 0) + 1 return {}
+		end
 		character.skillFailStreak = 0
 		local grade = self:ResolveGeneralSkillGrade(character, seed)
-		local context = _SkillCatalogLogic:BuildCharacterContext(character)
-		return _SkillCatalogLogic:BuildCandidates(character, grade, context, seed + 19, math.max(1, math.min(2, maximum)))
+		local context = _SkillLoadoutPolicyLogic:BuildCharacterContext(character)
+		local candidateCount = _SkillGrowthRuleCatalogLogic:GetSystemNumber("OFFER_CANDIDATE_COUNT")
+		return _SkillSelectionPolicyLogic:BuildCandidates(character, grade, context,
+			seed + _SkillGrowthRuleCatalogLogic:GetSystemNumber("GENERAL_SKILL_CANDIDATE_SEED_SALT"),
+			math.max(1, math.min(candidateCount, maximum)))
 	end
 
 	@ExecSpace("ServerOnly")
 	method integer InstructorBonusChance(string grade)
-		local config = _MasterDataRepositoryLogic:GetGrowthGrade(grade)
+		local config = _CharacterProgressionRepositoryLogic:GetGrowthGrade(grade)
 		return config ~= nil and config.instructorBonusPercent or 0
 	end
 
 	@ExecSpace("ServerOnly")
 	method integer InheritedSkillChance(string grade, integer skillLevel)
-		local config = _MasterDataRepositoryLogic:GetGrowthGrade(grade)
+		local config = _CharacterProgressionRepositoryLogic:GetGrowthGrade(grade)
 		local base = config ~= nil and config.inheritedBaseBp or 0
-		if skillLevel == 2 then return math.floor(base * 2 / 3) end
-		if skillLevel >= 3 then return math.floor(base / 3) end
+		local scale = _SkillGrowthRuleCatalogLogic:GetSystemNumber("PROBABILITY_BP_SCALE")
+		if skillLevel == _SkillGrowthRuleCatalogLogic:GetSystemNumber("INHERITED_LEVEL2_THRESHOLD") then
+			return math.floor(base * _SkillGrowthRuleCatalogLogic:GetSystemNumber("INHERITED_LEVEL2_FACTOR_BP") / scale)
+		end
+		if skillLevel >= _SkillGrowthRuleCatalogLogic:GetSystemNumber("INHERITED_LEVEL3_PLUS_THRESHOLD") then
+			return math.floor(base * _SkillGrowthRuleCatalogLogic:GetSystemNumber("INHERITED_LEVEL3_PLUS_FACTOR_BP") / scale)
+		end
 		return base
 	end
 
@@ -139,10 +154,10 @@ script GrowthLogic extends Logic
 		if offer == nil then return { ok = false, code = "LEVELUP_OFFER_NOT_FOUND" } end
 		if offer.state == "RESOLVED" or offer.state == "SKILL_CHOICE" then return { ok = true, code = "OK", duplicate = true, result = offer.result, offer = offer } end
 		if offer.state ~= "PENDING" then return { ok = false, code = "LEVELUP_OFFER_STATE_INVALID" } end
-		local lowestPendingLevel = 2147483647
+		local lowestPendingLevel = math.huge
 		for id, candidate in pairs(character.pendingLevelUps.offersById) do
-			if id ~= "schemaVersion" and candidate.state ~= "RESOLVED" and (candidate.level or 2147483647) < lowestPendingLevel then
-				lowestPendingLevel = candidate.level or 2147483647
+			if id ~= "schemaVersion" and candidate.state ~= "RESOLVED" and (candidate.level or math.huge) < lowestPendingLevel then
+				lowestPendingLevel = candidate.level or math.huge
 			end
 		end
 		if (offer.level or 0) ~= lowestPendingLevel then return { ok = false, code = "LEVELUP_OFFER_ORDER_INVALID" } end
@@ -150,10 +165,11 @@ script GrowthLogic extends Logic
 		if policy == nil then return { ok = false, code = "POLICY_INVALID" } end
 		local probability = self:BuildProbabilityTable(character, policyKind)
 		local result = { probabilityBp = probability, generalSkillId = "", generalSkillId2 = "", inheritedSkillId = "", inheritedSkillLevel = 0, inheritedOriginInstructorId = "", instructorBonus = false,
-			inheritanceBoosterApplied = false, inheritanceBonusBp = 0 }
+			inheritanceBoosterApplied = false, inheritanceBonusBp = 0,
+			unlockedSlotCount = _SkillGrowthRuleCatalogLogic:GetUnlockedSlotCount(character.level or offer.level or 1) }
 		local room = character.potential - character.ability
 		local eligiblePrimary = {}
-		local statCap = _MasterDataRepositoryLogic:GetInteger("GROWTH_STAT_CAP")
+		local statCap = _SkillGrowthRuleCatalogLogic:GetSystemNumber("GROWTH_STAT_CAP")
 		for _, key in ipairs(policy.primary) do if character.stats[key] < statCap then table.insert(eligiblePrimary, key) end end
 		if room > 0 and #eligiblePrimary > 0 then
 			local key = eligiblePrimary[self:Roll(seed + 1, #eligiblePrimary) + 1]
@@ -170,12 +186,16 @@ script GrowthLogic extends Logic
 		local instructorId = character.instructorId or ""
 		local instructor = lifecycle ~= nil and lifecycle.instructors ~= nil and lifecycle.instructors[instructorId] or nil
 		if room > 0 and instructor ~= nil and character.stats[instructor.tendency] < statCap
-			and self:Roll(seed + 3, 100) < self:InstructorBonusChance(instructor.grade) then
+			and self:Roll(seed + _SkillGrowthRuleCatalogLogic:GetSystemNumber("INSTRUCTOR_BONUS_SEED_SALT"),
+				_SkillGrowthRuleCatalogLogic:GetSystemNumber("PROBABILITY_PERCENT_SCALE"))
+				< self:InstructorBonusChance(instructor.grade) then
 			character.stats[instructor.tendency] += 1 character.ability += 1 room -= 1
 			result.instructorBonus = true
 			result.gainedStats = result.gainedStats or {} table.insert(result.gainedStats, instructor.tendency)
 		end
-		local generalSkills = self:RollGeneralSkillCandidatesAtLevel(character, seed + 4, offer.level, 2)
+		local generalSkills = self:RollGeneralSkillCandidatesAtLevel(character,
+			seed + _SkillGrowthRuleCatalogLogic:GetSystemNumber("GENERAL_SKILL_OFFER_SEED_SALT"), offer.level,
+			_SkillGrowthRuleCatalogLogic:GetSystemNumber("OFFER_CANDIDATE_COUNT"))
 		if #generalSkills > 0 then
 			result.generalSkillCandidates = generalSkills
 			result.generalSkillId = generalSkills[1] or ""
@@ -187,11 +207,14 @@ script GrowthLogic extends Logic
 		if instructor ~= nil and (instructor.inheritedSkillId or "") ~= "" then
 			local chance = self:InheritedSkillChance(instructor.grade, instructor.inheritedSkillLevel or 1)
 			if inheritanceBonusBp > 0 then
-				chance = math.max(0, math.min(10000, chance + inheritanceBonusBp))
+				chance = math.max(0, math.min(_SkillGrowthRuleCatalogLogic:GetSystemNumber("PROBABILITY_BP_SCALE"),
+					chance + inheritanceBonusBp))
 				result.inheritanceBoosterApplied = true
 				result.inheritanceBonusBp = inheritanceBonusBp
 			end
-			if not self:HasGeneralSkill(character, instructor.inheritedSkillId) and self:Roll(seed + 5, 10000) < chance then
+			if not self:HasGeneralSkill(character, instructor.inheritedSkillId)
+				and self:Roll(seed + _SkillGrowthRuleCatalogLogic:GetSystemNumber("INHERITED_SKILL_SEED_SALT"),
+					_SkillGrowthRuleCatalogLogic:GetSystemNumber("PROBABILITY_BP_SCALE")) < chance then
 				result.inheritedSkillId = instructor.inheritedSkillId
 				result.inheritedSkillLevel = instructor.inheritedSkillLevel or 1
 				result.inheritedOriginInstructorId = instructor.instructorId or instructorId

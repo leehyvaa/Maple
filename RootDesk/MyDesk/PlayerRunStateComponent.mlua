@@ -8,11 +8,17 @@ script PlayerRunStateComponent extends Component
 		        self.PayloadJson = payloadJson or ""
 		        if self.PayloadJson == "" then return end
 		        local data = _HttpService:JSONDecode(self.PayloadJson)
-		        local manual = data ~= nil and data.run ~= nil and data.run.manual or nil
+		        -- Activity-token compatibility runs before registry validation. Guard every
+		        -- branch so a malformed payload is rejected by ValidatePayload, not indexed here.
+		        if type(data) ~= "table" or type(data.run) ~= "table" then return end
+		        local manual = type(data.run.manual) == "table" and data.run.manual or nil
 		        local changed = false
 		        if manual ~= nil then
-		            for _, party in pairs(manual.parties or {}) do
-		                if type(party) == "table" and _ManualExplorationLogic:EnsureActivityToken(party.pendingActivity) then
+		            local parties = type(manual.parties) == "table" and manual.parties or {}
+		            for _, party in pairs(parties) do
+		                local activity = type(party) == "table" and party.pendingActivity or nil
+		                if (activity == nil or type(activity) == "table")
+					and _ManualExplorationLogic:EnsureActivityToken(activity) then
 		                    changed = true
 		                end
 		            end
@@ -27,6 +33,51 @@ script PlayerRunStateComponent extends Component
 	method table GetData()
 		        if self.PayloadJson == "" then return nil end
 		        return _HttpService:JSONDecode(self.PayloadJson)
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean IsNonNegativeInteger(any value)
+		return type(value) == "number" and value >= 0 and math.floor(value) == value
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean ValidateRunMemberIds(any memberIds)
+		if type(memberIds) ~= "table" or #memberIds
+			~= _ExplorationRuleCatalogLogic:GetInteger("MANUAL_RUN_SQUAD_MEMBER_COUNT") then return false end
+		local seen = {}
+		local count = 0
+		for index, characterId in pairs(memberIds) do
+			if type(index) ~= "number" or index < 1 or math.floor(index) ~= index
+				or type(characterId) ~= "string" or characterId == "" or seen[characterId] == true then return false end
+			seen[characterId] = true
+			count += 1
+		end
+		return count == #memberIds
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean ValidatePayload()
+		local data = self:GetData()
+		if type(data) ~= "table" or data.schemaVersion ~= 1
+			or not self:IsNonNegativeInteger(data.dataVersion) or data.dataVersion < 1
+			or type(data.ownerProfileCode) ~= "string" or data.ownerProfileCode == ""
+			or not self:IsNonNegativeInteger(data.version) or type(data.state) ~= "string"
+			or type(data.run) ~= "table" or type(data.run.runId) ~= "string" then return false end
+
+		local allowedStates = { NONE = true, ACTIVE = true, ACTIVE_WAITING_INPUT = true,
+			FINISHED_UNCLAIMED = true, CLAIMED = true }
+		if allowedStates[data.state] ~= true then return false end
+		if data.state == "NONE" then return data.run.runId == "" end
+
+		local run = data.run
+		if run.runId == "" or run.schemaVersion ~= 1 or type(run.ownerProfileCode) ~= "string"
+			or run.ownerProfileCode == "" or run.ownerProfileCode ~= data.ownerProfileCode
+			or run.state ~= data.state or not self:IsNonNegativeInteger(run.version)
+			or run.version ~= data.version or type(run.dungeonId) ~= "string" or run.dungeonId == ""
+			or type(run.squadId) ~= "string" or run.squadId == ""
+			or not self:ValidateRunMemberIds(run.memberIds)
+			or type(run.combatantSnapshots) ~= "table" or type(run.manual) ~= "table" then return false end
+		return run.rewardMode == "STANDARD" or run.rewardMode == "PRACTICE"
 	end
 
 	@ExecSpace("ServerOnly")
@@ -127,7 +178,7 @@ script PlayerRunStateComponent extends Component
 		local result = {
 			kind = "SQUAD", otherPartyId = encounter.otherPartyId or "",
 			otherDisplayName = encounter.otherDisplayName or "", otherSourceKind = encounter.otherSourceKind or "GENERATED",
-			otherPowerBand = encounter.otherPowerBand or "알 수 없음", intelTier = encounter.intelTier or "PRESENCE_ONLY",
+			otherPowerBand = encounter.otherPowerBand or _SystemTextCatalogLogic:Get("encounter.power.unknown"), intelTier = encounter.intelTier or "PRESENCE_ONLY",
 			exactPowerVisible = encounter.exactPowerVisible == true,
 			equipmentSummaryVisible = encounter.equipmentSummaryVisible == true
 		}
@@ -140,14 +191,20 @@ script PlayerRunStateComponent extends Component
 	method table ProjectClientPlayerParty(table party)
 		-- Projects the local squad fields consumed by map, activity, and command presentation.
 		if party == nil then return nil end
+		local percentCap = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_PARTY_PERCENT_CAP")
+		local supplyDefault = _ExplorationRuleCatalogLogic:GetInteger("START_MAX_SUPPLY_BASE")
 		return {
 			partyId = party.partyId or "", ownerKind = party.ownerKind or "PLAYER", sourceKind = party.sourceKind or "PLAYER",
 			displayName = party.displayName or "", nodeId = party.nodeId or "", lastNodeId = party.lastNodeId or "",
-			state = party.state or "ACTIVE", supply = party.supply or 100, maxSupply = party.maxSupply or 100,
-			mobility = party.mobility or 0, actionGauge = party.actionGauge or 100, commandIndex = party.commandIndex or 0,
-			revealAdjacentLinkRisk = party.revealAdjacentLinkRisk == true, hpPercent = party.hpPercent or 100,
+			state = party.state or "ACTIVE", supply = party.supply or supplyDefault,
+			maxSupply = party.maxSupply or supplyDefault,
+			mobility = party.mobility or 0,
+			actionGauge = party.actionGauge or _ExplorationRuleCatalogLogic:GetInteger("MANUAL_ACTION_GAUGE_READY"),
+			commandIndex = party.commandIndex or 0,
+			revealAdjacentLinkRisk = party.revealAdjacentLinkRisk == true, hpPercent = party.hpPercent or percentCap,
 			exhaustionCount = party.exhaustionCount or 0, knowledge = party.knowledge or 0,
-			allianceId = party.allianceId or "", visionRadius = party.visionRadius or 1,
+			allianceId = party.allianceId or "", visionRadius = party.visionRadius
+				or _ExplorationRuleCatalogLogic:GetInteger("MANUAL_CLIENT_DEFAULT_VISION_RADIUS"),
 			pendingActivity = self:ProjectClientPendingActivity(party.pendingActivity),
 			pendingEncounter = self:ProjectClientEncounter(party.pendingEncounter),
 			deferredNodeFunction = party.deferredNodeFunction == true, bossEngaged = party.bossEngaged == true,
@@ -162,7 +219,7 @@ script PlayerRunStateComponent extends Component
 		if party == nil then return nil end
 		return {
 			partyId = party.partyId or "", ownerKind = party.ownerKind or "GENERATED",
-			sourceKind = party.sourceKind or "GENERATED", displayName = party.displayName or "경쟁 소대",
+			sourceKind = party.sourceKind or "GENERATED", displayName = party.displayName or _SystemTextCatalogLogic:Get("dungeon.rival_squad"),
 			nodeId = party.nodeId or "", state = party.state or "ACTIVE", allianceId = party.allianceId or ""
 		}
 	end
@@ -194,10 +251,11 @@ script PlayerRunStateComponent extends Component
 		return {
 			closureWarning = source.closureWarning == true, unstable = source.unstable == true,
 			collapseTurn = source.collapseTurn or 0, collapseActive = source.collapseActive == true,
-			centralGateOpen = source.centralGateOpen == true, portOpenTurn = source.portOpenTurn or 20,
+			centralGateOpen = source.centralGateOpen == true, portOpenTurn = source.portOpenTurn
+				or _ExplorationRuleCatalogLogic:GetInteger("MANUAL_DEFAULT_PORT_OPEN_TURN"),
 			portsUsed = self:CopyClientSafe(source.portsUsed or { schemaVersion = 1 }),
 			closedEdges = self:CopyClientSafe(source.closedEdges or { schemaVersion = 1 }),
-			weeklyMutation = { id = weekly.id or "NONE", displayName = weekly.displayName or "변이 없음" },
+			weeklyMutation = { id = weekly.id or "NONE", displayName = weekly.displayName or _SystemTextCatalogLogic:Get("dungeon.no_mutation") },
 			earthquakeState = { schemaVersion = earthquake.schemaVersion or 1,
 				overrides = self:CopyClientSafe(earthquake.overrides or { schemaVersion = 1 }) },
 			fogState = { schemaVersion = fog.schemaVersion or 1, active = fog.active == true }
@@ -219,6 +277,22 @@ script PlayerRunStateComponent extends Component
 		end
 		local graph = manual.graph or {}
 		local playerParty = sourceParties[playerPartyId]
+		local presentationNodes = graph.presentationNodes
+		if presentationNodes == nil or #presentationNodes == 0 then presentationNodes = _DungeonCatalogLogic:GetPresentationNodes() end
+		local presentationEdges = graph.presentationEdges
+		if presentationEdges == nil or #presentationEdges == 0 then presentationEdges = _DungeonCatalogLogic:GetPresentationEdges() end
+		local nodeLayout = { schemaVersion = 1 }
+		for _, nodeId in ipairs(graph.nodeOrder or {}) do
+			local source = manual.frozenNodeLayout ~= nil and manual.frozenNodeLayout[nodeId] or nil
+			if source == nil then source = _DungeonCatalogLogic:GetNode(nodeId) end
+			if source ~= nil then
+				local typeVisible = playerParty ~= nil and (playerParty.nodeId == nodeId
+					or playerParty.visited ~= nil and playerParty.visited[nodeId] == true)
+				nodeLayout[nodeId] = { nodeId = nodeId, nodeType = typeVisible and (source.nodeType or "UNKNOWN") or "UNKNOWN",
+					x = source.x or 0, y = source.y or 0, presentationOrder = source.presentationOrder or 0,
+					presentationKey = source.presentationKey or nodeId }
+			end
+		end
 		return {
 			schemaVersion = manual.schemaVersion or 1, graphSchemaVersion = manual.graphSchemaVersion or 1,
 			runRuleVersion = manual.runRuleVersion or "", runRulesVersion = manual.runRulesVersion or "", turn = manual.turn or 0,
@@ -226,10 +300,14 @@ script PlayerRunStateComponent extends Component
 			playerPartyId = playerPartyId, parties = parties,
 			partyOrder = self:CopyClientSafe(manual.partyOrder or {}),
 			graph = { schemaVersion = graph.schemaVersion or 1, graphId = graph.graphId or "",
-				nodeCount = graph.nodeCount or 0,
+				nodeCount = graph.nodeCount or 0, bossNodeId = graph.bossNodeId or "",
+				hiddenBossNodeId = graph.hiddenBossNodeId or "",
+				nodeOrder = self:CopyClientSafe(graph.nodeOrder or {}), nodeLayout = nodeLayout,
 				activeNodes = self:CopyClientSafe(graph.activeNodes or { schemaVersion = 1 }),
 				adjacency = self:CopyClientSafe(graph.adjacency or { schemaVersion = 1 }),
-				edgeOrder = self:CopyClientSafe(graph.edgeOrder or {}) },
+				edgeOrder = self:CopyClientSafe(graph.edgeOrder or {}),
+				presentationNodes = self:CopyClientSafe(presentationNodes),
+				presentationEdges = self:CopyClientSafe(presentationEdges) },
 			matchSummary = self:CopyClientSafe(manual.matchSummary or {}),
 			nodeStates = self:ProjectClientNodeStates(manual, playerParty),
 			dungeonId = manual.dungeonId or "", dungeonTheme = manual.dungeonTheme or "",
@@ -273,13 +351,14 @@ script PlayerRunStateComponent extends Component
 	end
 
 	@ExecSpace("ServerOnly")
-	method table StartRun(string ownerProfileCode, integer expectedVersion, string clientActionId, string dungeonId, string squadId, any squadComponent, any characterData, any inventory, any pendingJobs, any resources, string requestedRewardMode)
+	method table StartRun(string ownerProfileCode, integer expectedVersion, string clientActionId, string dungeonId, string squadId, any squadComponent, any characterData, any inventory, any pendingJobs, any resources, string requestedRewardMode, table rivalSnapshotCandidates)
+		        -- Builds local run state from injected rival snapshots; the transport/application layer owns external I/O.
 		        local data = self:GetData()
 		        if data == nil then return self:Failure("LOAD_NOT_READY", 0) end
 		        if data.version ~= expectedVersion then return self:Failure("VERSION_CONFLICT", data.version) end
 		        if data.lastActionId == clientActionId then return self:Success(data.run, data.version, false) end
 		        if data.state ~= "NONE" and data.state ~= "CLAIMED" then return self:Failure("STATE_INVALID", data.version) end
-		
+
 		        local dungeon = _DungeonCatalogLogic:GetDungeon(dungeonId)
 		        if dungeon == nil or not dungeon.enabled then return self:Failure("DUNGEON_INVALID", data.version) end
 		        local squadData = squadComponent:GetData()
@@ -288,7 +367,10 @@ script PlayerRunStateComponent extends Component
 		            if squad.squadId == squadId then activeSquad = squad break end
 		        end
 		        local activeMemberIds = activeSquad ~= nil and activeSquad.memberIds or nil
-		        if activeMemberIds == nil or #activeMemberIds ~= 3 then return self:Failure("SQUAD_INVALID", data.version) end
+		        if activeMemberIds == nil or #activeMemberIds
+				~= _ExplorationRuleCatalogLogic:GetInteger("MANUAL_RUN_SQUAD_MEMBER_COUNT") then
+			return self:Failure("SQUAD_INVALID", data.version)
+		end
 		        local snapshots = {}
 		        for _, characterId in ipairs(activeMemberIds) do
 		            local eligibility = characterData:GetEligibility(characterId, pendingJobs)
@@ -297,9 +379,10 @@ script PlayerRunStateComponent extends Component
 		            if snapshot == nil then return self:Failure("SNAPSHOT_FAILED", data.version) end
 		            table.insert(snapshots, snapshot)
 		        end
-		
+
 		        local rewardMode = requestedRewardMode == "PRACTICE" and "PRACTICE" or "STANDARD"
 		        local nextVersion = data.version + 1
+		local manualSeed = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_RIVAL_SELECTION_SEED_OFFSET") + nextVersion
 		        local runId = _UtilLogic:NewGuid()
 		        local selectedPower = 0
 		        for _, selectedSnapshot in ipairs(snapshots) do selectedPower += selectedSnapshot.power or 0 end
@@ -308,20 +391,26 @@ script PlayerRunStateComponent extends Component
 		        local publicOwnerId = core ~= nil and core:GetOrCreatePublicOwnerId() or ""
 		        local ownedPublic = _AsyncSnapshotLogic:Publish({ publicOwnerId = publicOwnerId, squadName = activeSquad.squadId,
 		            combatants = snapshots, power = selectedPower }, nowUtcMs,
-		            _MasterDataRepositoryLogic:GetInteger("SEASON_WEEK_MS"), nextVersion)
-		        local publishResult = _SharedEndgameStorageLogic:PublishSnapshot(ownedPublic)
+			_CalendarRuleCatalogLogic:GetInteger("UTC_WEEK_MILLISECONDS"), nextVersion)
 		        local partyCount = _ManualExplorationLogic:GetPartyCountForDungeon(dungeon)
-		        local publicQuery = _SharedEndgameStorageLogic:QuerySnapshots(nowUtcMs, ownedPublic.snapshotId, 20)
-		        local generatedRivals = _ManualExplorationLogic:BuildGeneratedRivalSnapshots(100000 + nextVersion, partyCount - 1)
-		        local matched = _AsyncSnapshotLogic:BuildPowerMatchedMatch(publicQuery.snapshots or {}, generatedRivals,
-		            nowUtcMs, partyCount - 1, 4, selectedPower)
+		        local eligibleRivals = {}
+		        for _, candidate in ipairs(rivalSnapshotCandidates or {}) do
+		            if candidate ~= nil and candidate.publicOwnerId ~= publicOwnerId and candidate.snapshotId ~= ownedPublic.snapshotId then
+		                table.insert(eligibleRivals, candidate)
+		            end
+		        end
+		        local generatedRivals = _ManualExplorationLogic:BuildGeneratedRivalSnapshots(manualSeed, partyCount - 1)
+		        local matched = _AsyncSnapshotLogic:BuildPowerMatchedMatch(eligibleRivals, generatedRivals,
+		            nowUtcMs, partyCount - 1,
+			_ExplorationRuleCatalogLogic:GetInteger("MANUAL_PUBLIC_RIVAL_LIMIT"), selectedPower)
 		        log("DE-MANUAL MATCH_READY parties=" .. tostring(partyCount) .. " userRivals=" .. tostring(matched.userCount)
-		            .. " generatedRivals=" .. tostring(matched.npcCount) .. " publish=" .. tostring(publishResult.code)
-		            .. " query=" .. tostring(publicQuery.code) .. " lower=" .. tostring(matched.bandCounts.LOW)
+		            .. " generatedRivals=" .. tostring(matched.npcCount) .. " injectedCandidates=" .. tostring(#eligibleRivals)
+		            .. " lower=" .. tostring(matched.bandCounts.LOW)
 		            .. " similar=" .. tostring(matched.bandCounts.SIMILAR) .. " stronger=" .. tostring(matched.bandCounts.HIGH))
 		        local dungeonConvenience = _SeasonPassEntitlementLogic:GetDungeonModifiers(resources:GetData(), nowUtcMs, false)
 		        for _, snapshot in ipairs(snapshots) do snapshot.dungeonConvenience = dungeonConvenience end
-		        local manualRun = _ManualExplorationLogic:CreateRunWithRivals(100000 + nextVersion, snapshots, matched.parties, partyCount)
+		        local manualRun = _ManualExplorationLogic:CreateRunWithRivals(
+			manualSeed, snapshots, matched.parties, partyCount)
 		        _ManualExplorationLogic:ConfigureDungeon(manualRun, dungeon.dungeonId, dungeon.themeId, dungeon.grade)
 		        local chargeOperationId = ""
 		        if rewardMode == "STANDARD" then
@@ -348,9 +437,9 @@ script PlayerRunStateComponent extends Component
 		            entryChargeOperationId = chargeOperationId,
 		            ownerProfileCode = ownerProfileCode,
 		            state = "ACTIVE_WAITING_INPUT",
-		            currentNodeId = "N01",
+		            currentNodeId = manualRun.parties[manualRun.playerPartyId].nodeId,
 		            version = nextVersion,
-		            seed = 100000 + nextVersion,
+		            seed = manualSeed,
 		            rewardAmount = 0,
 		            rewardMode = rewardMode,
 		            winner = "PENDING",
@@ -377,7 +466,9 @@ script PlayerRunStateComponent extends Component
 		            .. " balance=" .. tostring(run.balanceVersion) .. " content=" .. tostring(run.contentVersion)
 		            .. " collapseTurn=" .. tostring(run.manual.environment.collapseTurn))
 		        local persisted = self:GetData()
-		        return self:Success(persisted.run, nextVersion, true)
+		        local result = self:Success(persisted.run, nextVersion, true)
+		        result.publicSnapshot = ownedPublic
+		        return result
 	end
 
 	@ExecSpace("ServerOnly")
@@ -391,13 +482,16 @@ script PlayerRunStateComponent extends Component
 	@ExecSpace("ServerOnly")
 	method table BuildCurrentBattleSnapshots(table party, table fallbackSnapshots)
 		-- Carries continuous HP and consumes the party's one-battle ambush modifier into immutable copies.
+		local bpFull = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_BP_FULL")
 		local snapshots = _AsyncSnapshotLogic:CopyValue(party.snapshots or fallbackSnapshots or {})
 		party.memberHpBp = party.memberHpBp or { schemaVersion = 1 }
 		for _, snapshot in ipairs(snapshots) do
 			local characterId = snapshot.characterId or ""
 			local hpBp = party.memberHpBp[characterId]
-			if hpBp == nil then hpBp = math.floor((party.hpPercent or 100) * 100) end
-			snapshot.currentHpBp = math.max(0, math.min(10000, hpBp))
+			if hpBp == nil then hpBp = math.floor((party.hpPercent
+				or _ExplorationRuleCatalogLogic:GetInteger("MANUAL_PARTY_PERCENT_CAP"))
+				* _ExplorationRuleCatalogLogic:GetInteger("ROLL_PERCENT_TO_BP")) end
+			snapshot.currentHpBp = math.max(0, math.min(bpFull, hpBp))
 			snapshot.modifiers = snapshot.modifiers or {}
 			snapshot.modifiers.firstStrikeDamageBp = (snapshot.modifiers.firstStrikeDamageBp or 0)
 				+ math.max(0, party.ambushBonusBp or 0)
@@ -418,7 +512,8 @@ script PlayerRunStateComponent extends Component
 				count += 1
 			end
 		end
-		if count > 0 then party.hpPercent = math.floor(sumBp / count) / 100 end
+		if count > 0 then party.hpPercent = math.floor(sumBp / count)
+			/ _ExplorationRuleCatalogLogic:GetInteger("ROLL_PERCENT_TO_BP") end
 		party.combatContribution = party.combatContribution or { damage = 0, tanking = 0, healing = 0 }
 		party.combatContribution.damage += replay.partyDamageDealt or 0
 		party.combatContribution.tanking += (replay.partyDamageTaken or 0) + (replay.partyPrevented or 0)
@@ -428,6 +523,9 @@ script PlayerRunStateComponent extends Component
 	@ExecSpace("ServerOnly")
 	method table ApplyManualCommand(string ownerProfileCode, string runId, string command, string argument, integer expectedVersion, string clientActionId)
 		-- Applies a versioned Phase 7 command to the Player-owned ActiveRun only.
+		local percentCap = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_PARTY_PERCENT_CAP")
+		local percentFull = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_PERCENT_FULL")
+		local bpFull = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_BP_FULL")
 		local data = self:GetData()
 		if data == nil then return self:Failure("LOAD_NOT_READY", 0) end
 		if data.lastActionId == clientActionId then return self:Success(data.run, data.version, false) end
@@ -437,11 +535,23 @@ script PlayerRunStateComponent extends Component
 			return self:Failure("NOT_OWNER", data.version)
 		end
 		if data.run.manual == nil then return self:Failure("MANUAL_RUN_MISSING", data.version) end
-		
-		local applied = _ManualExplorationLogic:ApplyCommand(data.run.manual, data.run.manual.playerPartyId, command, argument)
+
+		local cooperationContext = nil
+		if command == "ENCOUNTER_CHOICE" and argument == "COOPERATE" then
+			local proposer = data.run.manual.parties[data.run.manual.playerPartyId]
+			local pending = proposer ~= nil and proposer.pendingEncounter or nil
+			local responder = pending ~= nil and data.run.manual.parties[pending.otherPartyId] or nil
+			cooperationContext = _AutoExplorationLogic:BuildCooperationResponseContext(
+				data.run.manual, proposer, responder, data.run.manual.autoDirective or "SAFE")
+		end
+		data.run.manual.cooperationResponseContext = cooperationContext
+		local applied = _ManualExplorationLogic:ApplyCommand(
+			data.run.manual, data.run.manual.playerPartyId, command, argument)
+		data.run.manual.cooperationResponseContext = nil
 		if not applied.ok then return self:Failure(applied.code, data.version) end
 		if applied.stopReason == "NONE" or applied.stopReason == "BOSS_SESSION_WAITING" then
-			applied = _ManualExplorationLogic:AdvanceUntilStop(data.run.manual, data.run.manual.playerPartyId, 500)
+			applied = _ManualExplorationLogic:AdvanceUntilStop(data.run.manual, data.run.manual.playerPartyId,
+				_ExplorationRuleCatalogLogic:GetInteger("MANUAL_RUN_ADVANCE_MAX_STEPS"))
 		end
 		local playerParty = data.run.manual.parties[data.run.manual.playerPartyId]
 		local currentNode = _ManualExplorationLogic:GetNodeForRun(data.run.manual, playerParty.nodeId)
@@ -465,13 +575,20 @@ script PlayerRunStateComponent extends Component
 				combatEncounter = _ManualExplorationLogic:BuildRivalCombatEncounter(data.run.manual.pendingRivalBattle.defenderSnapshots)
 			else
 				local repositoryKind = encounterKind == "HIDDEN_BOSS" and "BOSS" or encounterKind
-				combatEncounter = _MasterDataRepositoryLogic:BuildDungeonCombatEncounter(data.run.dungeonId or "DUN_LOW_FOREST", repositoryKind, battleSeed)
+				local dungeonId = data.run.dungeonId or "DUN_LOW_FOREST"
+				local dungeon = _DungeonCatalogLogic:GetDungeon(dungeonId)
+			combatEncounter = _DungeonCombatCatalogLogic:BuildDungeonCombatEncounter(
+					dungeonId, repositoryKind, battleSeed,
+					dungeon ~= nil and dungeon.gradeOrder or 0,
+					dungeon ~= nil and dungeon.themeId or "")
 				if encounterKind == "HIDDEN_BOSS" then combatEncounter = _DungeonExplorationRulesLogic:ApplyHiddenBossTier(combatEncounter) end
 				local mutation = data.run.manual.environment.weeklyMutation
 				if mutation ~= nil and mutation.monsterAttackIncreased == true then
 					for _, monster in ipairs(combatEncounter.monsters or {}) do
-						monster.attack = math.floor((monster.attack or 0) * 120 / 100)
-						monster.magic = math.floor((monster.magic or 0) * 120 / 100)
+						monster.attack = math.floor((monster.attack or 0)
+							* _ExplorationRuleCatalogLogic:GetInteger("MANUAL_WEEKLY_MONSTER_POWER_PERCENT") / percentFull)
+						monster.magic = math.floor((monster.magic or 0)
+							* _ExplorationRuleCatalogLogic:GetInteger("MANUAL_WEEKLY_MONSTER_POWER_PERCENT") / percentFull)
 					end
 				end
 			end
@@ -485,14 +602,19 @@ script PlayerRunStateComponent extends Component
 				local rivalParty = data.run.manual.parties[data.run.manual.pendingRivalBattle.defenderPartyId]
 				if replay.winner == "PARTY" then
 					if rivalParty ~= nil then rivalParty.state = "DEFEATED" end
-					playerParty.knowledge = math.min(100, playerParty.knowledge + 8)
-					playerParty.resourceScore = (playerParty.resourceScore or 0) + 10
+					playerParty.knowledge = math.min(percentCap, playerParty.knowledge
+						+ _ExplorationRuleCatalogLogic:GetInteger("MANUAL_RIVAL_WIN_KNOWLEDGE_GAIN"))
+					playerParty.resourceScore = (playerParty.resourceScore or 0)
+						+ _ExplorationRuleCatalogLogic:GetInteger("MANUAL_RIVAL_WIN_RESOURCE_GAIN")
 				else
-					playerParty.supply = math.max(0, playerParty.supply - 12)
-					playerParty.hpPercent = math.max(0, (playerParty.hpPercent or 100) - 30)
+					playerParty.supply = math.max(0, playerParty.supply
+						- _ExplorationRuleCatalogLogic:GetInteger("MANUAL_RIVAL_LOSS_SUPPLY_LOSS"))
+					playerParty.hpPercent = math.max(0, (playerParty.hpPercent or percentCap)
+						- _ExplorationRuleCatalogLogic:GetInteger("MANUAL_RIVAL_LOSS_HP_PERCENT"))
 					if playerParty.hpPercent <= 0 then
 						playerParty.state = "FORCED_RETIRED"
-						playerParty.retainedRewardBp = playerParty.retainedRewardBp or 3000
+						playerParty.retainedRewardBp = playerParty.retainedRewardBp
+							or _ExplorationRuleCatalogLogic:GetInteger("MANUAL_FORCED_RETIRE_RETAINED_REWARD_BP")
 						playerParty.injuryCause = playerParty.injuryCause or "RIVAL_DEFEAT"
 						applied.stopReason = "SETTLEMENT"
 						data.run.manual.stopReason = "SETTLEMENT"
@@ -511,8 +633,10 @@ script PlayerRunStateComponent extends Component
 				_ManualExplorationLogic:ResolveNodeBattle(data.run.manual, playerParty, replay.winner == "PARTY")
 				local mutation = data.run.manual.environment.weeklyMutation
 				if replay.winner == "PARTY" and mutation ~= nil and mutation.monsterRewardIncreased == true then
-					playerParty.lastBattleRewardBp = math.floor((playerParty.lastBattleRewardBp or 10000) * 120 / 100)
-					playerParty.resourceScore = (playerParty.resourceScore or 0) + 2
+					playerParty.lastBattleRewardBp = math.floor((playerParty.lastBattleRewardBp or bpFull)
+						* _ExplorationRuleCatalogLogic:GetInteger("MANUAL_WEEKLY_REWARD_PERCENT") / percentFull)
+					playerParty.resourceScore = (playerParty.resourceScore or 0)
+						+ _ExplorationRuleCatalogLogic:GetInteger("MANUAL_WEEKLY_REWARD_RESOURCE_BONUS")
 				end
 				if pendingBattleKind == "BOSS" then
 					-- The personal replay records this squad's contribution, but the persisted shared
@@ -521,14 +645,15 @@ script PlayerRunStateComponent extends Component
 					data.run.manual.stopReason = "BOSS_SESSION_WAITING"
 				elseif replay.winner ~= "PARTY" then
 					playerParty.state = "FORCED_RETIRED"
-					playerParty.retainedRewardBp = playerParty.retainedRewardBp or 3000
+					playerParty.retainedRewardBp = playerParty.retainedRewardBp
+						or _ExplorationRuleCatalogLogic:GetInteger("MANUAL_FORCED_RETIRE_RETAINED_REWARD_BP")
 					applied.stopReason = "SETTLEMENT"
 				elseif playerParty.bossExitReady == true and data.run.manual.environment.centralGateOpen == true then
 					-- A victorious boss replay opens the central gate at this same node. Complete the
 					-- expedition immediately so the player never has to press an unrelated extra action.
 					playerParty.bossExitReady = false
 					playerParty.state = "FINISHED_CENTRAL_GATE"
-					playerParty.retainedRewardBp = 10000
+					playerParty.retainedRewardBp = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_SUCCESS_RETAINED_REWARD_BP")
 					applied.stopReason = "SETTLEMENT"
 					data.run.manual.stopReason = "SETTLEMENT"
 					log("DE-GDD10 BOSS_AUTO_EXIT party=" .. tostring(playerParty.partyId))
@@ -545,10 +670,10 @@ script PlayerRunStateComponent extends Component
 			data.run.injuryCause = settledParty.injuryCause or "NONE"
 			data.run.winner = successfulExit and "PARTY" or "MONSTER"
 			local grossReward = math.max(0, (settledParty.knowledge or 0) + (settledParty.resourceScore or 0))
-			data.run.rewardAmount = math.floor(grossReward * (settledParty.retainedRewardBp or 10000) / 10000)
+			data.run.rewardAmount = math.floor(grossReward * (settledParty.retainedRewardBp or bpFull) / bpFull)
 			data.run.resultReport = _DungeonResultReportLogic:Build(data.run.manual, "MANUAL")
 		end
-		
+
 		local nextVersion = data.version + 1
 		data.version = nextVersion
 		data.lastActionId = clientActionId
@@ -633,7 +758,8 @@ script PlayerRunStateComponent extends Component
 		local party = manual.parties[manual.playerPartyId]
 		return { schemaVersion = 1, turn = manual.turn, elapsedTicks = manual.elapsedTicks or 0,
 			nodeId = party.nodeId, state = party.state, supply = party.supply,
-			hpPercent = party.hpPercent or 100, actionGauge = party.actionGauge or 0,
+			hpPercent = party.hpPercent or _ExplorationRuleCatalogLogic:GetInteger("MANUAL_PARTY_PERCENT_CAP"),
+			actionGauge = party.actionGauge or 0,
 			knowledge = party.knowledge or 0, resourceScore = party.resourceScore or 0 }
 	end
 
@@ -664,76 +790,29 @@ script PlayerRunStateComponent extends Component
 	end
 
 	@ExecSpace("ServerOnly")
-	method table Claim(string ownerProfileCode, string runId, integer expectedVersion, string clientActionId, any resourceComponent, any dbManager, any characterData)
-		        local data = self:GetData()
-		        if data == nil then return self:Failure("LOAD_NOT_READY", 0) end
-		        if data.run.ownerProfileCode ~= ownerProfileCode or data.run.runId ~= runId then
-		            return self:Failure("NOT_OWNER", data.version)
-		        end
-		
-		        local resources = resourceComponent:GetData()
-		        local settlementId = data.run.settlementId
-		        if data.state == "CLAIMED" and resources.appliedOps[settlementId] == true then
-		            characterData:ClearRunLock(runId)
-		            if dbManager:IsAnyDomainDirty() then
-		                dbManager:SaveAllAndWait("CLAIM_RETRY")
-		            end
-		            local duplicate = self:Success(data.run, data.version, false)
-		            duplicate.gold = resources.gold
-		            duplicate.duplicate = true
-		            return duplicate
-		        end
-		        if data.lastActionId == clientActionId then return self:Failure("ACTION_REPLAY_INCOMPLETE", data.version) end
-		        if data.version ~= expectedVersion then return self:Failure("VERSION_CONFLICT", data.version) end
-		        if data.state ~= "FINISHED_UNCLAIMED" then return self:Failure("STATE_INVALID", data.version) end
-		
-		        local rewardResult = resourceComponent:AddGoldOnce(settlementId, data.run.rewardAmount)
-		        if not rewardResult.ok then return self:Failure(rewardResult.code, data.version) end
-		        resources = resourceComponent:GetData()
-		
-		        local nextVersion = data.version + 1
-		        data.version = nextVersion
-		        data.lastActionId = clientActionId
-		        data.state = "CLAIMED"
-		        data.run.state = "CLAIMED"
-		        data.run.version = nextVersion
-		        self.PayloadJson = self:EncodeData(data, "CLAIM_LEGACY")
-		        characterData:ClearRunLock(runId)
-		
-		        dbManager:MarkDomainsDirty({ _FoundationCatalogLogic.ActiveRunKey, _FoundationCatalogLogic.ResourcesKey, _FoundationCatalogLogic.CharactersKey })
-		        local saveOk = dbManager:SaveAllAndWait("CLAIM")
-		        local result = self:Success(data.run, nextVersion, true)
-		        result.gold = resources.gold
-		        result.saveOk = saveOk
-		        return result
+	method table PrepareRunClaim(string ownerProfileCode, string runId, integer expectedVersion)
+		-- Validates only this aggregate's claim invariant. Cross-domain settlement belongs
+		-- to ExplorationSettlementApplicationLogic.
+		local data = self:GetData()
+		if data == nil then return { ok = false, code = "LOAD_NOT_READY", version = 0 } end
+		if data.run.ownerProfileCode ~= ownerProfileCode or data.run.runId ~= runId then
+			return { ok = false, code = "NOT_OWNER", version = data.version }
+		end
+		if data.state == "CLAIMED" and data.run.settlement ~= nil and data.run.settlement.state == "COMPLETE" then
+			return { ok = true, code = "OK", version = data.version, duplicate = true, data = data }
+		end
+		if data.version ~= expectedVersion then return { ok = false, code = "VERSION_CONFLICT", version = data.version } end
+		if data.state ~= "FINISHED_UNCLAIMED" then return { ok = false, code = "STATE_INVALID", version = data.version } end
+		return { ok = true, code = "OK", version = data.version, duplicate = false, data = data }
 	end
 
 	@ExecSpace("ServerOnly")
-	method table ClaimRunResult(string ownerProfileCode, string runId, integer expectedVersion, string clientActionId, any resourceComponent, any dbManager, any characterData, any inventory, any runHistory)
-		-- Applies the resumable Phase 6 settlement and persists all eight keys together.
-		local data = self:GetData()
-		if data == nil then return self:Failure("LOAD_NOT_READY", 0) end
-		if data.run.ownerProfileCode ~= ownerProfileCode or data.run.runId ~= runId then return self:Failure("NOT_OWNER", data.version) end
-		if data.state == "CLAIMED" and data.run.settlement ~= nil and data.run.settlement.state == "COMPLETE" then
-			characterData:ClearRunLock(runId)
-			local duplicate = self:Success(data.run, data.version, false)
-			duplicate.gold = resourceComponent:GetData().gold
-			duplicate.duplicate = true
-			duplicate.reportFacts = data.run.settlement.reportFacts
-			return duplicate
+	method table CommitRunClaim(table data, string clientActionId, table settlementResult)
+		-- Commits this aggregate after the application service completed every settlement phase.
+		if data == nil or settlementResult == nil or not settlementResult.ok then
+			return self:Failure(settlementResult ~= nil and settlementResult.code or "SETTLEMENT_INVALID",
+				data ~= nil and (data.version or 0) or 0)
 		end
-		if data.version ~= expectedVersion then return self:Failure("VERSION_CONFLICT", data.version) end
-		if data.state ~= "FINISHED_UNCLAIMED" then return self:Failure("STATE_INVALID", data.version) end
-		
-		local settlementResult = _SettlementLogic:ResumeAll(data.run, resourceComponent, inventory, characterData, runHistory)
-		if not settlementResult.ok then
-			self.PayloadJson = self:EncodeData(data, "SETTLEMENT_BLOCKED")
-			dbManager:MarkDomainsDirty({ _FoundationCatalogLogic.ActiveRunKey, _FoundationCatalogLogic.ResourcesKey, _FoundationCatalogLogic.InventoryKey, _FoundationCatalogLogic.CharactersKey, _FoundationCatalogLogic.RunHistoryKey })
-			dbManager:SaveAllAndWait("SETTLEMENT_BLOCKED")
-			local blocked = self:Failure(settlementResult.code, data.version)
-			return blocked
-		end
-		
 		local nextVersion = data.version + 1
 		data.version = nextVersion
 		data.lastActionId = clientActionId
@@ -742,20 +821,10 @@ script PlayerRunStateComponent extends Component
 		data.run.version = nextVersion
 		data.run.rewardAmount = settlementResult.settlement.cargo.gold
 		self.PayloadJson = self:EncodeData(data, "SETTLEMENT_COMPLETE")
-		characterData:ClearRunLock(runId)
-		local seasonPassXp = nil
-		if (data.run.rewardMode or "STANDARD") ~= "PRACTICE" then
-			seasonPassXp = _SeasonPassApplicationLogic:GrantSeasonXp(self.Entity, "manual:" .. runId, 100)
-		end
-		
-		dbManager:MarkDomainsDirty({ _FoundationCatalogLogic.ActiveRunKey, _FoundationCatalogLogic.ResourcesKey, _FoundationCatalogLogic.InventoryKey, _FoundationCatalogLogic.CharactersKey, _FoundationCatalogLogic.RunHistoryKey })
-		local saveOk = dbManager:SaveAllAndWait("SETTLEMENT_COMPLETE")
 		local result = self:Success(data.run, nextVersion, true)
-		result.gold = resourceComponent:GetData().gold
-		result.saveOk = saveOk
+		result.saveOk = false
 		result.cargo = settlementResult.settlement.cargo
 		result.reportFacts = settlementResult.settlement.reportFacts
-		result.seasonPassXp = seasonPassXp
 		return result
 	end
 

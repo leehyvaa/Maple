@@ -1,0 +1,45 @@
+@Logic
+script FacilityStateDomainLogic extends Logic
+
+	@ExecSpace("ServerOnly")
+	method table CreateState()
+		-- Preserves the legacy FacilityLogic contract while delegating to its bounded domain.
+		return _FacilityStatePolicyLogic:CreateState()
+	end
+
+	@ExecSpace("ServerOnly")
+	method table NormalizeState(table state)
+		-- Preserves the legacy FacilityLogic contract while delegating to its bounded domain.
+		return _FacilityStatePolicyLogic:NormalizeState(state)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GetFacilityUpgradeCost(string facility, integer currentLevel)
+		-- Executes the preserved GetFacilityUpgradeCost contract inside this bounded service.
+		if not _CharacterProgressionRepositoryLogic:EnsureLoaded() then return nil end
+		if currentLevel < 1 or currentLevel >= _CharacterProgressionRepositoryLogic:GetLifecycleFacilityCount() then return nil end
+		local row = _CharacterProgressionRepositoryLogic:GetLifecycleFacility(currentLevel)
+		if row == nil then return nil end
+		local basisPoints = _CharacterLifecycleCatalogLogic:GetProbabilityScale()
+		if basisPoints <= 0 then return nil end
+		local multiplierBp = facility == "clinic" and row.clinicUpgradeCostBp or basisPoints
+		return { expedition_token = math.ceil(row.upgradeToken * multiplierBp / basisPoints),
+			low_ore = math.ceil(row.upgradeLowOre * multiplierBp / basisPoints),
+			high_ore = math.ceil(row.upgradeHighOre * multiplierBp / basisPoints),
+			rare_resource = math.ceil(row.upgradeRareResource * multiplierBp / basisPoints) }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table UpgradeFacility(table state, string facility, string operationId)
+		-- Executes the preserved UpgradeFacility contract inside this bounded service.
+		state = _FacilityStatePolicyLogic:NormalizeState(state)
+		if state.appliedOps[operationId] == true then return { ok = true, code = "OK", duplicate = true, level = state.facilities[facility] } end
+		if facility ~= "scout" and facility ~= "clinic" then return { ok = false, code = "FACILITY_INVALID" } end
+		local facilityMax = _CharacterProgressionRepositoryLogic:GetLifecycleFacilityCount()
+		if state.facilities[facility] >= facilityMax then return { ok = false, code = "FACILITY_MAX", level = facilityMax } end
+		state.facilities[facility] += 1
+		state.appliedOps[operationId] = true
+		return { ok = true, code = "OK", duplicate = false, level = state.facilities[facility] }
+	end
+
+end

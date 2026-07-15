@@ -73,12 +73,6 @@ script FacilityManagementUILogic extends Logic
 
 	property integer PendingReleaseVersion = 0
 
-	property integer SeenSequence = -1
-
-	property integer MetaSeenSequence = -1
-
-	property number PollElapsed = 0
-
 	property number ScoutClockElapsed = 0
 
 	property string OpenMode = "ALL"
@@ -190,12 +184,17 @@ script FacilityManagementUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method string FormatScoutRemaining(integer remainMs)
-		-- Formats a real-world millisecond countdown as HH:MM:SS.
-		local totalSeconds = math.max(0, math.floor(remainMs / 1000))
-		local hours = math.floor(totalSeconds / 3600)
-		local minutes = math.floor((totalSeconds % 3600) / 60)
-		local seconds = totalSeconds % 60
-		return string.format("%02d:%02d:%02d", hours, minutes, seconds)
+		-- Preserves the public formatter while delegating unit ownership to the projected contract.
+		local units = self.Snapshot ~= nil and self.Snapshot.facilityRules ~= nil
+			and self.Snapshot.facilityRules.displayUnits or nil
+		return _FacilityManagementPresentationPolicyLogic:FormatScoutRemaining(remainMs, units)
+	end
+
+	@ExecSpace("ClientOnly")
+	method string FormatReduction(integer durationMs)
+		local units = self.Snapshot ~= nil and self.Snapshot.facilityRules ~= nil
+			and self.Snapshot.facilityRules.displayUnits or nil
+		return _FacilityManagementPresentationPolicyLogic:FormatReduction(durationMs, units)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -207,11 +206,11 @@ script FacilityManagementUILogic extends Logic
 			return
 		end
 		local ready = job.state == "READY" or (job.state == "RUNNING" and DateTime.UtcNow.Elapsed >= (job.completeAtUtcMs or 0))
-		if not ready then self.StatusText.Text = "아직 적절한 대원을 탐색 중입니다." return end
+		if not ready then self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.facility.004") return end
 		local bridge = self:GetBridge()
 		if bridge == nil then return end
 		self.PendingScoutClaimJobId = job.jobId or ""
-		self.StatusText.Text = "스카우트 결과를 확인하는 중..."
+		self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.facility.005")
 		bridge:RequestClaimLifecycleJob(self.PendingScoutClaimJobId, "scout-claim-" .. _UtilLogic:NewGuid())
 	end
 
@@ -221,11 +220,11 @@ script FacilityManagementUILogic extends Logic
 		local job = self.ScoutJobsBySlot ~= nil and self.ScoutJobsBySlot[slotIndex] or nil
 		if job == nil or job.state ~= "RUNNING" then return end
 		local wallet = self.Snapshot ~= nil and self.Snapshot.wallet or {}
-		if (wallet.scout_instant_ticket or 0) <= 0 then self.StatusText.Text = "스카우트 즉시완료권이 없습니다." return end
+		if (wallet.scout_instant_ticket or 0) <= 0 then self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.facility.006") return end
 		local bridge = self:GetBridge()
 		if bridge == nil then return end
 		self.PendingInstantScoutJobId = job.jobId or ""
-		self.StatusText.Text = "즉시완료권을 사용해 새 대원을 영입하는 중..."
+		self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.facility.007")
 		bridge:RequestCharacterMetaInstantScout(self.PendingInstantScoutJobId, "scout-instant-" .. _UtilLogic:NewGuid())
 	end
 
@@ -258,26 +257,26 @@ script FacilityManagementUILogic extends Logic
 	method void PresentScoutReveal(table reveal, integer requestSerial, boolean loaded)
 		-- Reveals only the latest fully cached recruit and never exposes a partially dressed avatar.
 		if requestSerial ~= self.ScoutRevealSerial or not self.ScreenRoot.Enable then return end
-		if not loaded then self.StatusText.Text = "새 대원 아바타를 불러오지 못했습니다. 다시 시도해 주세요." return end
+		if not loaded then self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.facility.008") return end
 		self.ScoutRevealOverlayEntity.Enable = true
 		if isvalid(self.ScoutRevealAvatarEntity) then
 			self.ScoutRevealAvatarEntity.Enable = false
 			_AvatarAppearanceUILogic:Apply(self.ScoutRevealAvatarEntity, reveal.appearance)
-			self.ScoutRevealSettleElapsed = 0.08
+			self.ScoutRevealSettleElapsed = _FacilityPresentationRuleCatalogLogic:GetNumber("SCOUT_REVEAL_SETTLE_SECONDS")
 		end
 		local stats = reveal.stats or {}
-		local name = reveal.displayName or "새 대원"
+		local name = reveal.displayName or _PresentationCopyCatalogLogic:Text("ui.facility.009")
 		local lines = {
 			name,
-			"잠재력  " .. tostring(reveal.potential or 0),
-			"총 능력  " .. tostring(reveal.ability or 0),
+			_PresentationCopyCatalogLogic:Text("ui.facility.010") .. tostring(reveal.potential or 0),
+			_PresentationCopyCatalogLogic:Text("ui.facility.011") .. tostring(reveal.ability or 0),
 			"STR " .. tostring(stats.str or 0) .. "   AGI " .. tostring(stats.agi or 0),
 			"INT " .. tostring(stats.int or 0) .. "   VIT " .. tostring(stats.vit or 0),
 			"SENSE " .. tostring(stats.sense or 0) .. "   LUCK " .. tostring(stats.luck or 0),
-			"성장 방침  " .. tostring(reveal.growthPolicy or "BALANCED"),
-			"성향  " .. tostring(reveal.personalityTag or "-") .. "   역할  " .. tostring(reveal.roleTag or "-"),
-			"고유 스킬  " .. tostring(reveal.uniqueSkillId or "-") .. "  [" .. tostring(reveal.uniqueSkillGrade or "-") .. "]",
-			"스킬 레벨  " .. tostring(reveal.uniqueSkillLevel or 1)
+			_PresentationCopyCatalogLogic:Text("ui.facility.012") .. tostring(reveal.growthPolicy or "BALANCED"),
+			_PresentationCopyCatalogLogic:Text("ui.facility.013") .. tostring(reveal.personalityTag or "-") .. _PresentationCopyCatalogLogic:Text("ui.facility.014") .. tostring(reveal.roleTag or "-"),
+			_PresentationCopyCatalogLogic:Text("ui.facility.015") .. tostring(reveal.uniqueSkillId or "-") .. "  [" .. tostring(reveal.uniqueSkillGrade or "-") .. "]",
+			_PresentationCopyCatalogLogic:Text("ui.facility.016") .. tostring(reveal.uniqueSkillLevel or 1)
 		}
 		if isvalid(self.ScoutRevealStatsEntity) then self.ScoutRevealStatsEntity.TextGUIRendererComponent.Text = table.concat(lines, "\n") end
 		log("DE-SCOUT REVEAL_OPEN character=" .. tostring(reveal.characterId or "") .. " name=" .. name)
@@ -331,7 +330,6 @@ script FacilityManagementUILogic extends Logic
 		self.OpenMode = mode == "SCOUT" and "SCOUT" or "ALL"
 		self.ScreenRoot.Enable = true
 		self:SetOpenMode(self.OpenMode)
-		self.MetaSeenSequence = _CharacterMetaLogic.ClientSequence
 		self:Refresh()
 	end
 
@@ -351,72 +349,69 @@ script FacilityManagementUILogic extends Logic
 	method void Refresh()
 		local bridge = self:GetBridge()
 		if bridge == nil then return end
-		self.StatusText.Text = "시설과 작업 정보를 불러오는 중..."
+		self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.facility.017")
 		bridge:RequestGetLifecycle("lifecycle-get-" .. _UtilLogic:NewGuid())
 	end
 
 	@ExecSpace("ClientOnly")
 	method string ScoutPreferenceLabel(string preference)
-		local labels = { BALANCED = "균형", OFFENSE = "공격", SURVIVAL = "생존", EXPLORATION = "탐사", FARMING = "채집" }
-		return labels[string.upper(preference or "")] or "균형"
+		return _FacilityManagementPresentationPolicyLogic:ScoutPreferenceLabel(preference)
 	end
 
 	@ExecSpace("ClientOnly")
 	method void CycleScoutPreference()
-		if self.Snapshot == nil or self.Snapshot.lifecycle == nil then self.StatusText.Text = "시설 데이터를 먼저 불러오세요." return end
-		if (self.Snapshot.lifecycle.facilities.scout or 1) < 7 then
-			self.StatusText.Text = "성장방침 선호는 스카우트 본부 Lv.7부터 선택할 수 있습니다."
+		if self.Snapshot == nil or self.Snapshot.lifecycle == nil then self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.facility.023") return end
+		local scoutRules = self.Snapshot.facilityRules or {}
+		local unlockLevel = scoutRules.preferenceUnlockLevel
+		local order = scoutRules.distribution ~= nil and (scoutRules.distribution.order or {}) or {}
+		if unlockLevel == nil or #order < 1 then self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.facility.023") return end
+		if (self.Snapshot.lifecycle.facilities.scout or 0) < unlockLevel then
+			self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.facility.024")
 			return
 		end
-		local order = { "BALANCED", "OFFENSE", "SURVIVAL", "EXPLORATION", "FARMING" }
-		local current = string.upper(self.Snapshot.lifecycle.scoutPreference or "BALANCED")
+		local current = string.upper(self.Snapshot.lifecycle.scoutPreference or order[1])
 		local nextPreference = order[1]
 		for index, value in ipairs(order) do if value == current then nextPreference = order[index % #order + 1] break end end
-		self.StatusText.Text = "스카우트 성장 선호를 저장하는 중..."
-		_ScoutPreferenceApplicationLogic:RequestSetScoutPreference(nextPreference)
-	end
-
-	@ExecSpace("ClientOnly")
-	method void OnScoutPreferenceResult(boolean ok, string code, string payloadJson)
-		if not ok then self.StatusText.Text = "성장 선호 저장 실패: " .. tostring(code) return end
-		if payloadJson ~= nil and payloadJson ~= "" then self.Snapshot = _HttpService:JSONDecode(payloadJson) end
-		self:Render()
-		self.StatusText.Text = "스카우트 성장 선호가 저장되었습니다."
+		self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.facility.025")
+		local bridge = self:GetBridge()
+		if bridge == nil then self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.facility.026") return end
+		bridge:RequestSetScoutPreference(nextPreference, "scout-preference-" .. _UtilLogic:NewGuid())
 	end
 
 	@ExecSpace("ClientOnly")
 	method void Upgrade(string facility)
 		local bridge = self:GetBridge()
 		if bridge == nil then return end
-		self.StatusText.Text = "시설 업그레이드 요청 중..."
+		self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.facility.027")
 		bridge:RequestUpgradeLifecycleFacility(facility, "facility-" .. facility .. "-" .. _UtilLogic:NewGuid())
 	end
 
 	@ExecSpace("ClientOnly")
 	method void StartJob(string kind, string characterId)
-		if kind ~= "SCOUT" and characterId == "" then self.StatusText.Text = "대상 캐릭터를 선택하세요." return end
+		if kind ~= "SCOUT" and characterId == "" then self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.facility.028") return end
 		local bridge = self:GetBridge()
 		if bridge == nil then return end
-		self.StatusText.Text = "작업 시작 요청 중..."
+		self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.facility.029")
 		bridge:RequestStartLifecycleJob(kind, characterId, "lifecycle-start-" .. _UtilLogic:NewGuid())
 	end
 
 	@ExecSpace("ClientOnly")
 	method void OpenRetirement()
 		local character = self:FindSelectedCharacter()
-		if character == nil then self.StatusText.Text = "대상 캐릭터를 선택하세요." return end
+		if character == nil then self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.facility.028") return end
 		self.ScreenRoot.Enable = false
-		_UIScreenStateLogic:Navigate("OPEN_RETIREMENT", _HttpService:JSONEncode(character))
+		_UIScreenStateLogic:Navigate("OPEN_RETIREMENT", _HttpService:JSONEncode({
+			character = character, skillRules = self.Snapshot ~= nil and self.Snapshot.skillRules or nil }))
 	end
 
 	@ExecSpace("ClientOnly")
 	method void OpenReleaseQuote()
 		local character = self:FindSelectedCharacter()
-		if character == nil then self.StatusText.Text = "대상 캐릭터를 선택하세요." return end
+		if character == nil then self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.facility.028") return end
 		local bridge = self:GetBridge()
-		if bridge == nil then self.StatusText.Text = "플레이어 데이터를 찾지 못했습니다." return end
+		if bridge == nil then self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.facility.030") return end
 		self.PendingReleaseVersion = 0
-		self.ReleaseQuoteText.Text = "방출 견적을 불러오는 중..."
+		self.ReleaseQuoteText.Text = _PresentationCopyCatalogLogic:Text("ui.facility.031")
 		self.ReleaseConfirm.Enable = true
 		self.ReleaseConfirmButton.Entity.Enable = false
 		bridge:RequestGetMarketReleaseQuote(self.SelectedCharacterId, "market-release-quote-" .. _UtilLogic:NewGuid())
@@ -428,7 +423,7 @@ script FacilityManagementUILogic extends Logic
 		local bridge = self:GetBridge()
 		if bridge == nil then return end
 		self.ReleaseConfirmButton.Entity.Enable = false
-		self.StatusText.Text = "캐릭터 방출과 이적시장 등록을 저장하는 중..."
+		self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.facility.032")
 		bridge:RequestReleaseCharacter(self.SelectedCharacterId, self.PendingReleaseVersion, "market-release-" .. _UtilLogic:NewGuid())
 	end
 
@@ -440,30 +435,32 @@ script FacilityManagementUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void ClaimReady()
-		if self.ReadyJobId == "" then self.StatusText.Text = "수령 가능한 작업이 없습니다." return end
+		if self.ReadyJobId == "" then self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.facility.033") return end
 		self:GetBridge():RequestClaimLifecycleJob(self.ReadyJobId, "lifecycle-claim-" .. _UtilLogic:NewGuid())
-		self.StatusText.Text = "작업 결과 수령 중..."
+		self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.facility.034")
 	end
 
 	@ExecSpace("ClientOnly")
 	method void CancelActive()
-		if self.ActiveJobId == "" then self.StatusText.Text = "취소할 작업이 없습니다." return end
+		if self.ActiveJobId == "" then self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.facility.035") return end
 		self:GetBridge():RequestCancelLifecycleJob(self.ActiveJobId, "lifecycle-cancel-" .. _UtilLogic:NewGuid())
-		self.StatusText.Text = "작업 취소와 환불 처리 중..."
+		self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.facility.036")
 	end
 
 	@ExecSpace("ClientOnly")
 	method void AccelerateActiveJob()
 		local wallet = self.Snapshot ~= nil and self.Snapshot.wallet or {}
+		local acceleration = self.Snapshot ~= nil and self.Snapshot.facilityRules ~= nil
+			and self.Snapshot.facilityRules.promotionAcceleration or {}
 		local bridge = self:GetBridge()
 		if bridge == nil then return end
-		if self.ActivePromotionJobId ~= "" and (wallet.promotion_speed_ticket or 0) > 0 then
-			self.StatusText.Text = "승급 준비 시간을 6시간 단축하는 중..."
+		if self.ActivePromotionJobId ~= "" and (wallet[acceleration.itemId or ""] or 0) >= (acceleration.itemAmount or 1) then
+			self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.facility.037") .. self:FormatReduction(acceleration.reductionMs or 0) .. _PresentationCopyCatalogLogic:Text("ui.facility.038")
 			bridge:RequestAcceleratePromotionJob(self.ActivePromotionJobId,
 				"promotion-speed-" .. _UtilLogic:NewGuid())
 			return
 		end
-		self.StatusText.Text = "가속할 수 있는 작업이나 보유 가속권이 없습니다."
+		self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.facility.039")
 	end
 
 	@ExecSpace("ClientOnly")
@@ -473,16 +470,16 @@ script FacilityManagementUILogic extends Logic
 		for id, instructor in pairs(self.Snapshot.lifecycle.instructors or {}) do
 			if id ~= "schemaVersion" and (instructor.assignedCharacterId or "") == "" then instructorId = id break end
 		end
-		if instructorId == "" then self.StatusText.Text = "배정 가능한 교관이 없습니다." return end
+		if instructorId == "" then self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.facility.040") return end
 		self:GetBridge():RequestAssignLifecycleInstructor(instructorId, self.SelectedCharacterId, "instructor-assign-" .. _UtilLogic:NewGuid())
-		self.StatusText.Text = "교관 배정 요청 중..."
+		self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.facility.041")
 	end
 
 	@ExecSpace("ClientOnly")
 	method void UnassignInstructor()
 		if self.SelectedCharacterId == "" then return end
 		self:GetBridge():RequestUnassignLifecycleInstructor(self.SelectedCharacterId, "instructor-unassign-" .. _UtilLogic:NewGuid())
-		self.StatusText.Text = "교관 해제 요청 중..."
+		self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.facility.042")
 	end
 
 	@ExecSpace("ClientOnly")
@@ -496,7 +493,7 @@ script FacilityManagementUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void OnUpdate(number delta)
-		-- Updates reveal settling, live countdowns, and authoritative request results.
+		-- Updates reveal settling and live scout countdowns only.
 		if self.ScoutRevealSettleElapsed > 0 then
 			self.ScoutRevealSettleElapsed -= delta
 			if self.ScoutRevealSettleElapsed <= 0 and isvalid(self.ScoutRevealOverlayEntity)
@@ -506,83 +503,103 @@ script FacilityManagementUILogic extends Logic
 		end
 		if self.ScreenRoot.Enable then
 			self.ScoutClockElapsed += delta
-			if self.ScoutClockElapsed >= 0.5 then
+			local refreshSeconds = _FacilityPresentationRuleCatalogLogic:GetNumber("SCOUT_CLOCK_REFRESH_SECONDS")
+			if refreshSeconds > 0 and self.ScoutClockElapsed >= refreshSeconds then
 				self.ScoutClockElapsed = 0
 				if self.OpenMode == "SCOUT" and self.Snapshot ~= nil then self:RenderScoutSlots() end
 			end
 		end
-		self.PollElapsed += delta
-		if self.PollElapsed < 0.1 then return end
-		self.PollElapsed = 0
-		if not self.ScreenRoot.Enable then return end
-		if _CharacterMetaLogic.ClientSequence ~= self.MetaSeenSequence then
-			self.MetaSeenSequence = _CharacterMetaLogic.ClientSequence
-			if _CharacterMetaLogic.LastOperation == "InstantScout" then
-				if _CharacterMetaLogic.LastResultOk then
-					local instantSnapshot = _HttpService:JSONDecode(_CharacterMetaLogic.LastPayloadJson)
-					local completedJobId = self.PendingInstantScoutJobId
-					self.PendingInstantScoutJobId = ""
-					if self.Snapshot ~= nil and self.Snapshot.lifecycle ~= nil and self.Snapshot.lifecycle.jobs ~= nil
-						and completedJobId ~= "" then self.Snapshot.lifecycle.jobs[completedJobId] = nil end
-					if self.Snapshot ~= nil then
-						self.Snapshot.characters = instantSnapshot.characters or self.Snapshot.characters
-						self.Snapshot.wallet = self.Snapshot.wallet or {}
-						self.Snapshot.wallet.scout_instant_ticket = instantSnapshot.scoutInstantTickets
-							or self.Snapshot.wallet.scout_instant_ticket
-					end
-					self:RebuildCharacterIds()
-					self:Render()
-					log("DE-SCOUT SLOT_RESET_LOCAL job=" .. tostring(completedJobId))
-					self:ShowScoutReveal(instantSnapshot.reveal)
-					self.StatusText.Text = "새 대원이 탐험대에 합류했습니다."
-				else
-					self.PendingInstantScoutJobId = ""
-					self.StatusText.Text = "즉시 완료 실패: " .. tostring(_CharacterMetaLogic.LastCode)
-				end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ApplyFacilityCharacterMetaEnvelope(string action, table envelope)
+		if envelope == nil or action ~= "InstantScout" or not self.ScreenRoot.Enable then return end
+		if envelope.ok == true then
+			local instantSnapshot = _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson, action)
+			if instantSnapshot == nil then
+				self.PendingInstantScoutJobId = ""
+				self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.facility.044") .. "INVALID_PAYLOAD"
 				return
 			end
+			local completedJobId = self.PendingInstantScoutJobId
+			self.PendingInstantScoutJobId = ""
+			if self.Snapshot ~= nil and self.Snapshot.lifecycle ~= nil and self.Snapshot.lifecycle.jobs ~= nil
+				and completedJobId ~= "" then self.Snapshot.lifecycle.jobs[completedJobId] = nil end
+			if self.Snapshot ~= nil then
+				self.Snapshot.characters = instantSnapshot.characters or self.Snapshot.characters
+				self.Snapshot.wallet = self.Snapshot.wallet or {}
+				self.Snapshot.wallet.scout_instant_ticket = instantSnapshot.scoutInstantTickets
+					or self.Snapshot.wallet.scout_instant_ticket
+			end
+			self:RebuildCharacterIds()
+			self:Render()
+			log("DE-SCOUT SLOT_RESET_LOCAL job=" .. tostring(completedJobId))
+			self:ShowScoutReveal(instantSnapshot.reveal)
+			self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.facility.043")
+		else
+			self.PendingInstantScoutJobId = ""
+			self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.facility.044") .. tostring(envelope.code)
 		end
-		local bridge = self:GetBridge()
-		if bridge == nil or bridge.ResultSequence == self.SeenSequence then return end
-		self.SeenSequence = bridge.ResultSequence
-		local watched = bridge.LastOperation == "GetLifecycle" or bridge.LastOperation == "StartLifecycleJob"
-			or bridge.LastOperation == "ClaimLifecycleJob" or bridge.LastOperation == "CancelLifecycleJob"
-			or bridge.LastOperation == "AcceleratePromotion"
-			or bridge.LastOperation == "UpgradeLifecycleFacility" or bridge.LastOperation == "AssignLifecycleInstructor"
-			or bridge.LastOperation == "UnassignLifecycleInstructor" or bridge.LastOperation == "MarketReleaseQuote"
-			or bridge.LastOperation == "ReleaseCharacter"
-		if not watched then return end
-		if not bridge.LastResultOk then
-			self.StatusText.Text = "요청 실패: " .. bridge.LastResultCode
-			if bridge.LastOperation == "MarketReleaseQuote" or bridge.LastOperation == "ReleaseCharacter" then self.ReleaseConfirmButton.Entity.Enable = true end
+	end
+
+	@ExecSpace("ClientOnly")
+	@EventSender("LocalPlayer")
+	handler OnFacilityPresentationResult(UIPresentationEvent event)
+		if event.Topic == "CHARACTER_META_RESULT" then
+			local characterEnvelope = _UIPresentationEventBusLogic:DecodePresentationEnvelope(event.Topic, event.Action, event.PayloadJson, "CHARACTER_META_RESULT")
+			self:ApplyFacilityCharacterMetaEnvelope(event.Action, characterEnvelope)
 			return
 		end
-		if bridge.LastOperation == "MarketReleaseQuote" then
-			local quote = _HttpService:JSONDecode(bridge.LastPayloadJson)
+		local envelope = _UIPresentationEventBusLogic:DecodePresentationEnvelope(event.Topic, event.Action, event.PayloadJson, "REQUEST_RESULT")
+		if envelope == nil or not self.ScreenRoot.Enable then return end
+		local operation = event.Action
+		local watched = operation == "GetLifecycle" or operation == "StartLifecycleJob"
+			or operation == "ClaimLifecycleJob" or operation == "CancelLifecycleJob"
+			or operation == "AcceleratePromotion"
+			or operation == "UpgradeLifecycleFacility" or operation == "AssignLifecycleInstructor"
+			or operation == "UnassignLifecycleInstructor" or operation == "MarketReleaseQuote"
+			or operation == "ReleaseCharacter" or operation == "SetScoutPreference"
+		if not watched then return end
+		if envelope.ok ~= true then
+			self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.facility.045") .. tostring(envelope.code)
+			if operation == "MarketReleaseQuote" or operation == "ReleaseCharacter" then self.ReleaseConfirmButton.Entity.Enable = true end
+			return
+		end
+		local payload = _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson, operation)
+		if payload == nil then
+			self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.facility.045") .. "INVALID_PAYLOAD"
+			return
+		end
+		if operation == "MarketReleaseQuote" then
+			local quote = payload
 			self.PendingReleaseVersion = quote.characterDataVersion or 0
-			self.ReleaseQuoteText.Text = tostring(quote.characterName) .. "을(를) 탐험대에서 방출합니다."
-				.. "\n\n즉시 받는 시스템 고정 보상: " .. tostring(quote.releasePayout) .. " 메소"
-				.. "\n이적시장 경매 시작가: " .. tostring(quote.startPrice) .. " 메소"
-				.. "\n\n낙찰금은 방출자에게 지급되지 않습니다. 7일간 입찰이 없으면 캐릭터가 영구 삭제됩니다."
+			self.ReleaseQuoteText.Text = tostring(quote.characterName) .. _PresentationCopyCatalogLogic:Text("ui.facility.046")
+				.. _PresentationCopyCatalogLogic:Text("ui.facility.047") .. tostring(quote.releasePayout) .. _PresentationCopyCatalogLogic:Text("ui.facility.048")
+				.. _PresentationCopyCatalogLogic:Text("ui.facility.049") .. tostring(quote.startPrice) .. _PresentationCopyCatalogLogic:Text("ui.facility.048")
+				.. _PresentationCopyCatalogLogic:Text("ui.facility.050")
 			self.ReleaseConfirmButton.Entity.Enable = true
 			return
 		end
-		if bridge.LastOperation == "ReleaseCharacter" then
-			local released = _HttpService:JSONDecode(bridge.LastPayloadJson)
+		if operation == "ReleaseCharacter" then
+			local released = payload
 			self.ReleaseConfirm.Enable = false
 			self.PendingReleaseVersion = 0
-			self.StatusText.Text = "방출 완료 · 고정 보상 " .. tostring(released.releasePayout or 0) .. " 메소"
+			self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.facility.051") .. tostring(released.releasePayout or 0) .. _PresentationCopyCatalogLogic:Text("ui.facility.048")
 			self:Refresh()
 			return
 		end
-		local claimedScoutJobId = bridge.LastOperation == "ClaimLifecycleJob" and self.PendingScoutClaimJobId or ""
+		local claimedScoutJobId = operation == "ClaimLifecycleJob" and self.PendingScoutClaimJobId or ""
 		self.PendingScoutClaimJobId = ""
-		self.Snapshot = _HttpService:JSONDecode(bridge.LastPayloadJson)
+		self.Snapshot = payload
 		self:RebuildCharacterIds()
 		self:Render()
+		if operation == "SetScoutPreference" then
+			self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.facility.052")
+			return
+		end
 		if claimedScoutJobId ~= "" then
 			self:ShowClaimedScout(self.Snapshot, claimedScoutJobId)
-			self.StatusText.Text = "새 대원이 탐험대에 합류했습니다."
+			self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.facility.043")
 		end
 	end
 
@@ -608,41 +625,25 @@ script FacilityManagementUILogic extends Logic
 	method string CharacterDisplayName(table character)
 		if character.displayName ~= nil and character.displayName ~= "" then return character.displayName end
 		local id = character.characterId or ""
-		if id == "char-guardian" then return "리온" end
-		if id == "char-scout" then return "로빈" end
-		if id == "char-mage" then return "루미" end
-		local prefix = "대원"
-		local suffix = ""
-		if string.sub(id, 1, 6) == "SCOUT" then
-			prefix = "정찰대원"
-			suffix = string.sub(id, 7)
-		elseif string.sub(id, 1, 8) == "GUARDIAN" then
-			prefix = "수호대원"
-			suffix = string.sub(id, 9)
-		elseif string.sub(id, 1, 4) == "MAGE" then
-			prefix = "마법대원"
-			suffix = string.sub(id, 5)
-		end
-		if string.sub(suffix, 1, 1) == "_" then suffix = string.sub(suffix, 2) end
-		return suffix ~= "" and (prefix .. " " .. suffix) or prefix
+		return id ~= "" and id or _PresentationCopyCatalogLogic:Text("ui.facility.053")
 	end
 
 	@ExecSpace("ClientOnly")
 	method string InjuryLabel(string injury)
-		local names = { NONE = "없음", LIGHT = "경상", HEAVY = "중상" }
-		return names[injury] or "확인 필요"
+		local names = { NONE = _PresentationCopyCatalogLogic:Text("ui.facility.054"), LIGHT = _PresentationCopyCatalogLogic:Text("ui.facility.055"), HEAVY = _PresentationCopyCatalogLogic:Text("ui.facility.056") }
+		return names[injury] or _PresentationCopyCatalogLogic:Text("ui.facility.057")
 	end
 
 	@ExecSpace("ClientOnly")
 	method string JobKindLabel(string kind)
-		local names = { SCOUT = "스카우트", HEAL_LIGHT = "경상 치료", HEAL_HEAVY = "중상 치료", PROMOTE = "승급 준비" }
-		return names[kind] or "시설 작업"
+		local names = { SCOUT = _PresentationCopyCatalogLogic:Text("ui.facility.058"), HEAL_LIGHT = _PresentationCopyCatalogLogic:Text("ui.facility.059"), HEAL_HEAVY = _PresentationCopyCatalogLogic:Text("ui.facility.060"), PROMOTE = _PresentationCopyCatalogLogic:Text("ui.facility.061") }
+		return names[kind] or _PresentationCopyCatalogLogic:Text("ui.facility.062")
 	end
 
 	@ExecSpace("ClientOnly")
 	method string JobStateLabel(string state)
-		local names = { RUNNING = "진행 중", READY = "완료", CLAIMED = "수령 완료", CANCELLED = "취소됨" }
-		return names[state] or "상태 확인 중"
+		local names = { RUNNING = _PresentationCopyCatalogLogic:Text("ui.facility.063"), READY = _PresentationCopyCatalogLogic:Text("ui.facility.064"), CLAIMED = _PresentationCopyCatalogLogic:Text("ui.facility.065"), CANCELLED = _PresentationCopyCatalogLogic:Text("ui.facility.066") }
+		return names[state] or _PresentationCopyCatalogLogic:Text("ui.facility.067")
 	end
 
 	@ExecSpace("ClientOnly")
@@ -652,7 +653,9 @@ script FacilityManagementUILogic extends Logic
 		local lifecycle = self.Snapshot.lifecycle
 		local wallet = self.Snapshot.wallet or {}
 		local scoutLevel = lifecycle.facilities ~= nil and (lifecycle.facilities.scout or 1) or 1
-		local unlockedSlots = scoutLevel <= 3 and 1 or (scoutLevel <= 6 and 2 or 3)
+		local scoutRules = self.Snapshot.facilityRules or {}
+		local scoutProfile = scoutRules.profile or {}
+		local unlockedSlots = scoutProfile.slots or 0
 		self.ScoutJobsBySlot = {}
 		for id, job in pairs(lifecycle.jobs or {}) do
 			if id ~= "schemaVersion" and job.kind == "SCOUT" and job.state ~= "CLAIMED" and job.state ~= "CANCELLED" then
@@ -661,9 +664,9 @@ script FacilityManagementUILogic extends Logic
 			end
 		end
 		if isvalid(self.ScoutWalletTextEntity) then
-			self.ScoutWalletTextEntity.TextGUIRendererComponent.Text = "스카우트권 " .. tostring(wallet.scout_ticket or 0)
-				.. "   ·   즉시완료권 " .. tostring(wallet.scout_instant_ticket or 0)
-				.. "   ·   본부 Lv." .. tostring(scoutLevel)
+			self.ScoutWalletTextEntity.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.facility.068") .. tostring(wallet.scout_ticket or 0)
+				.. _PresentationCopyCatalogLogic:Text("ui.facility.069") .. tostring(wallet.scout_instant_ticket or 0)
+				.. _PresentationCopyCatalogLogic:Text("ui.facility.070") .. tostring(scoutLevel)
 		end
 		if isvalid(self.ScoutMessageTextEntity) then self.ScoutMessageTextEntity.TextGUIRendererComponent.Text = self.StatusText.Text end
 		for slot = 1, 3 do
@@ -673,23 +676,23 @@ script FacilityManagementUILogic extends Logic
 			local job = self.ScoutJobsBySlot[slot]
 			local unlocked = slot <= unlockedSlots
 			local state = "EMPTY"
-			local statusText = "대기 중\n새 대원을 탐색할 수 있습니다."
-			local actionText = "스카우트 보내기"
+			local statusText = _PresentationCopyCatalogLogic:Text("ui.facility.071")
+			local actionText = _PresentationCopyCatalogLogic:Text("ui.facility.072")
 			if not unlocked then
 				state = "LOCKED"
-				local requiredLevel = slot == 2 and 4 or 7
-				statusText = "잠금\n스카우트 본부 Lv." .. tostring(requiredLevel) .. " 필요"
-				actionText = "잠김"
+				local requiredLevel = (scoutRules.slotUnlockLevels or {})[slot] or 0
+				statusText = _PresentationCopyCatalogLogic:Text("ui.facility.073") .. tostring(requiredLevel) .. _PresentationCopyCatalogLogic:Text("ui.facility.074")
+				actionText = _PresentationCopyCatalogLogic:Text("ui.facility.075")
 			elseif job ~= nil then
 				local remain = math.max(0, (job.completeAtUtcMs or 0) - DateTime.UtcNow.Elapsed)
 				if job.state == "READY" or remain <= 0 then
 					state = "READY"
-					statusText = "탐색 완료\n새 대원을 확인하세요."
-					actionText = "스카우트 완료"
+					statusText = _PresentationCopyCatalogLogic:Text("ui.facility.076")
+					actionText = _PresentationCopyCatalogLogic:Text("ui.facility.077")
 				else
 					state = "RUNNING"
-					statusText = "적절한 대원 탐색중...\n남은 시간 " .. self:FormatScoutRemaining(remain)
-					actionText = "탐색 진행 중"
+					statusText = _PresentationCopyCatalogLogic:Text("ui.facility.078") .. self:FormatScoutRemaining(remain)
+					actionText = _PresentationCopyCatalogLogic:Text("ui.facility.079")
 				end
 			end
 			if isvalid(status) then status.TextGUIRendererComponent.Text = statusText end
@@ -699,7 +702,7 @@ script FacilityManagementUILogic extends Logic
 			end
 			if isvalid(instant) then
 				instant.Enable = state == "RUNNING"
-				instant.TextGUIRendererComponent.Text = "즉시완료권 사용 · 보유 " .. tostring(wallet.scout_instant_ticket or 0)
+				instant.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.facility.080") .. tostring(wallet.scout_instant_ticket or 0)
 				instant.ButtonComponent.Enable = state == "RUNNING" and (wallet.scout_instant_ticket or 0) > 0
 			end
 		end
@@ -707,37 +710,21 @@ script FacilityManagementUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void Render()
-		if self.Snapshot == nil or self.Snapshot.lifecycle == nil then self.StatusText.Text = "시설 데이터가 없습니다." return end
+		if self.Snapshot == nil or self.Snapshot.lifecycle == nil then self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.facility.081") return end
 		local lifecycle = self.Snapshot.lifecycle
 		local wallet = self.Snapshot.wallet or {}
-		local scoutLevel = lifecycle.facilities.scout
-		local scoutInfo = scoutLevel <= 3 and "1칸 · 6시간" or (scoutLevel <= 6 and "2칸 · 5시간" or "3칸 · 4시간")
-		local publicProfile = _FacilityLogic:GetScoutPublicProfile(scoutLevel)
-		local preference = lifecycle.scoutPreference or "BALANCED"
-		local preferenceDistribution = _FacilityLogic:BuildScoutPolicyWeights(scoutLevel, preference)
-		local preferenceInfo = publicProfile.preferenceBoost <= 0 and "Lv.7부터 선호 가중 적용"
-			or ("상대 가중 +" .. tostring(publicProfile.preferenceBoost) .. " · 실효 "
-				.. string.format("%.1f", preferenceDistribution.preferredChanceBp / 100) .. "%")
-		self.AcademyUpgradeButton.Entity.TextGUIRendererComponent.Text = scoutLevel < 7 and "성장 선호 · Lv.7 해금"
-			or ("성장 선호 · " .. self:ScoutPreferenceLabel(preference))
-		self.FacilityText.Text = "스카우트 본부 Lv." .. tostring(lifecycle.facilities.scout) .. " (" .. scoutInfo .. ")"
-			.. "\n잠재 60~69 " .. string.format("%.1f", publicProfile.weights[1] / 10) .. "% · 70~79 "
-			.. string.format("%.1f", publicProfile.weights[2] / 10) .. "% · 80~84 " .. string.format("%.1f", publicProfile.weights[3] / 10) .. "%"
-			.. "\n잠재 85~89 " .. string.format("%.1f", publicProfile.weights[4] / 10) .. "% · 90 "
-			.. string.format("%.1f", publicProfile.weights[5] / 10) .. "%"
-			.. "\n성장 선호 " .. self:ScoutPreferenceLabel(preference) .. " · " .. preferenceInfo
-			.. "\n치료소 Lv." .. tostring(lifecycle.facilities.clinic)
-			.. "\n재화 " .. tostring(wallet.expedition_token or 0) .. " · 광석 하급 " .. tostring(wallet.low_ore or 0)
-			.. " · 상급 " .. tostring(wallet.high_ore or 0)
-			.. "\n희귀 " .. tostring(wallet.rare_resource or 0) .. " · 스카우트권 " .. tostring(wallet.scout_ticket or 0)
-			.. " · 즉시완료권 " .. tostring(wallet.scout_instant_ticket or 0)
-			.. " · 인장 " .. tostring(wallet.promotion_seal or 0) .. " · 초월 핵 " .. tostring(wallet.ascension_core or 0)
-			.. "\n승급 가속권 " .. tostring(wallet.promotion_speed_ticket or 0) .. " · 1개당 6시간 단축"
+		local scoutRules = self.Snapshot.facilityRules or {}
+		local acceleration = scoutRules.promotionAcceleration or {}
+		local acceleratorOwned = wallet[acceleration.itemId or ""] or 0
+		local summary = _FacilityManagementPresentationPolicyLogic:BuildFacilitySummary(
+			lifecycle, wallet, scoutRules, acceleratorOwned)
+		self.AcademyUpgradeButton.Entity.TextGUIRendererComponent.Text = summary.preferenceButtonText
+		self.FacilityText.Text = summary.facilityText
 		local selected = self:FindSelectedCharacter()
-		if selected == nil then self.SelectedText.Text = "대상 캐릭터 없음" else
+		if selected == nil then self.SelectedText.Text = _PresentationCopyCatalogLogic:Text("ui.facility.105") else
 			local injury = selected.injury ~= nil and selected.injury.severity or "NONE"
-			self.SelectedText.Text = "대상: " .. self:CharacterDisplayName(selected) .. "  Lv." .. tostring(selected.level)
-				.. "  승급 " .. tostring(selected.promotion or 0) .. "  잠재 " .. tostring(selected.potential) .. "  부상 " .. self:InjuryLabel(injury)
+			self.SelectedText.Text = _PresentationCopyCatalogLogic:Text("ui.facility.106") .. self:CharacterDisplayName(selected) .. "  Lv." .. tostring(selected.level)
+				.. _PresentationCopyCatalogLogic:Text("ui.facility.107") .. tostring(selected.promotion or 0) .. _PresentationCopyCatalogLogic:Text("ui.facility.108") .. tostring(selected.potential) .. _PresentationCopyCatalogLogic:Text("ui.facility.109") .. self:InjuryLabel(injury)
 		end
 		local rows = {}
 		self.ReadyJobId = ""
@@ -760,14 +747,15 @@ script FacilityManagementUILogic extends Logic
 		table.sort(rows, function(a, b) return a.id < b.id end)
 		local lines = {}
 		for _, row in ipairs(rows) do table.insert(lines, row.text) end
-		if #lines == 0 then table.insert(lines, "진행 중인 작업이 없습니다.") end
+		if #lines == 0 then table.insert(lines, _PresentationCopyCatalogLogic:Text("ui.facility.110")) end
 		self.JobText.Text = table.concat(lines, "\n")
-		local canAcceleratePromotion = self.ActivePromotionJobId ~= "" and (wallet.promotion_speed_ticket or 0) > 0
+		local canAcceleratePromotion = self.ActivePromotionJobId ~= ""
+			and acceleratorOwned >= (acceleration.itemAmount or 1) and (acceleration.reductionMs or 0) > 0
 		self.PromotionSpeedButton.Entity.Enable = canAcceleratePromotion
-		self.PromotionSpeedButton.Entity.TextGUIRendererComponent.Text = "승급 6시간 단축 · 보유 "
-			.. tostring(wallet.promotion_speed_ticket or 0)
+		self.PromotionSpeedButton.Entity.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.facility.111")
+			.. self:FormatReduction(acceleration.reductionMs or 0) .. _PresentationCopyCatalogLogic:Text("ui.facility.112") .. tostring(acceleratorOwned)
 		self:RenderScoutSlots()
-		self.StatusText.Text = self.ReadyJobId ~= "" and "완료된 작업을 수령할 수 있습니다." or "서버 저장 데이터와 동기화 완료"
+		self.StatusText.Text = self.ReadyJobId ~= "" and _PresentationCopyCatalogLogic:Text("ui.facility.113") or _PresentationCopyCatalogLogic:Text("ui.facility.114")
 	end
 
 	@ExecSpace("ClientOnly")

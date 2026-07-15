@@ -1,13 +1,25 @@
 const fs = require("node:fs");
 const path = require("node:path");
 const { randomUUID } = require("node:crypto");
+const {
+  readCsv,
+  serializeCsv,
+  existingTextFormat,
+  expectHeaders,
+  indexBy,
+  readManifest,
+  requireMinimum,
+  parseGenerationArgs,
+  finalizeOutputs,
+} = require("./dataset_generation_support.cjs");
 
 const ROOT = path.resolve(__dirname, "../..");
 const OUT = path.join(ROOT, "RootDesk/MyDesk/Data/M2");
 const MONSTER_SOURCE = path.join(ROOT, "master/monsters.json");
 const EVENT_SOURCE = path.join(ROOT, "master/events.json");
-
-fs.mkdirSync(OUT, { recursive: true });
+const generationMode = parseGenerationArgs(process.argv.slice(2), { rootDir: ROOT, liveDir: OUT });
+const outputs = new Map();
+const manifest = readManifest(OUT);
 
 function fail(message) {
   throw new Error(`[content-dataset] ${message}`);
@@ -21,18 +33,12 @@ function readJson(filePath) {
   return JSON.parse(fs.readFileSync(filePath, "utf8"));
 }
 
-function csvCell(value) {
-  const text = value === undefined || value === null ? "" : String(value);
-  return /[",\r\n]/.test(text) ? `"${text.replaceAll('"', '""')}"` : text;
+function queueCsv(name, headers, rows) {
+  const target = path.join(OUT, name);
+  outputs.set(name, serializeCsv(headers, rows, existingTextFormat(target, { bom: true })));
 }
 
-function writeCsv(name, headers, rows) {
-  const lines = [headers.map(csvCell).join(",")];
-  for (const row of rows) lines.push(headers.map((header) => csvCell(row[header])).join(","));
-  fs.writeFileSync(path.join(OUT, name), `\uFEFF${lines.join("\r\n")}\r\n`, "utf8");
-}
-
-function writeMeta(name) {
+function queueMeta(name) {
   const target = path.join(OUT, `${name}.userdataset`);
   if (fs.existsSync(target)) return;
   const id = randomUUID();
@@ -53,7 +59,7 @@ function writeMeta(name) {
       Json: { name, id, serveronly: true, syncDataSetWebUrl: "", dynamicloading: 0 },
     },
   };
-  fs.writeFileSync(target, `${JSON.stringify(data, null, 2)}\n`, "utf8");
+  outputs.set(`${name}.userdataset`, `${JSON.stringify(data, null, 2)}\n`);
 }
 
 function uniqueBy(rows, keyName, label) {
@@ -73,10 +79,6 @@ function requiredNumber(value, label, options = {}) {
   if (options.min !== undefined) assert(value >= options.min, `${label} must be >= ${options.min}`);
   if (options.max !== undefined) assert(value <= options.max, `${label} must be <= ${options.max}`);
   return value;
-}
-
-function pad(number, width = 2) {
-  return String(number).padStart(width, "0");
 }
 
 function basisToAggregation(basis) {
@@ -121,9 +123,12 @@ const monstersSource = monsterMaster.monsters;
 const eventsSource = eventMaster.events;
 const trapsSource = eventMaster.traps;
 
-assert(Array.isArray(monstersSource) && monstersSource.length === 32, "master/monsters.json must contain exactly 32 monsters");
-assert(Array.isArray(eventsSource) && eventsSource.length === 18, "master/events.json must contain exactly 18 events");
-assert(Array.isArray(trapsSource) && trapsSource.length === 4, "master/events.json must contain exactly 4 traps");
+assert(Array.isArray(monstersSource), "master/monsters.json monsters must be an array");
+assert(Array.isArray(eventsSource), "master/events.json events must be an array");
+assert(Array.isArray(trapsSource), "master/events.json traps must be an array");
+requireMinimum(manifest, "M2MonsterFullData", monstersSource);
+requireMinimum(manifest, "M2EventData", eventsSource);
+requireMinimum(manifest, "M2TrapData", trapsSource);
 
 const monsterIds = uniqueBy(monstersSource, "id", "monster");
 const eventIds = uniqueBy(eventsSource, "id", "event");
@@ -291,7 +296,7 @@ for (const grade of dungeonGrades) {
   }
 }
 
-assert(dungeons.length === 20, "dungeon catalog must contain 20 rows");
+requireMinimum(manifest, "M2DungeonCatalogData", dungeons);
 uniqueBy(dungeons, "dungeonId", "dungeon");
 for (const dungeon of dungeons) {
   const pool = dungeonMonsterPoolRows.filter((row) => row.dungeonId === dungeon.dungeonId);
@@ -371,21 +376,21 @@ for (const event of eventsSource) {
     });
   });
 }
-assert(choices.length === 22, "canonical event catalog must contain exactly 22 choices");
+requireMinimum(manifest, "M2EventChoiceData", choices);
 uniqueBy(choices, "choiceId", "event choice");
 for (const choice of choices) assert(eventIds.has(choice.eventId), `${choice.choiceId} references missing event ${choice.eventId}`);
 
 const commonEventIds = events.filter((event) => event.poolKind === "COMMON").map((event) => event.eventId);
-assert(commonEventIds.length === 8, "canonical event catalog must contain exactly 8 common events");
+assert(commonEventIds.length > 0, "canonical event catalog must contain at least one common event");
 const eventPoolRows = [];
 for (const theme of dungeonThemes) {
   const themeEventIds = events.filter((event) => event.themeId === theme.id).map((event) => event.eventId);
-  assert(themeEventIds.length === 2, `${theme.id} must contain exactly two themed events`);
+  assert(themeEventIds.length > 0, `${theme.id} must contain at least one themed event`);
   const poolId = `event_pool_${theme.id.toLowerCase()}`;
   commonEventIds.forEach((eventId) => eventPoolRows.push({ poolId, themeId: theme.id, scope: "COMMON", scopeWeight: 60, eventId }));
   themeEventIds.forEach((eventId) => eventPoolRows.push({ poolId, themeId: theme.id, scope: "THEME", scopeWeight: 40, eventId }));
 }
-assert(eventPoolRows.length === 50, "event pools must contain 50 reference rows");
+requireMinimum(manifest, "M2EventPoolData", eventPoolRows);
 for (const row of eventPoolRows) assert(eventIds.has(row.eventId), `${row.poolId} references missing event ${row.eventId}`);
 
 const traps = trapsSource.map((trap) => {
@@ -418,48 +423,53 @@ for (const sourcePool of eventMaster.trap_pools || []) {
     }
   }
 }
-assert(trapPoolRows.length === 20, "five canonical theme trap pools must contain 20 rows");
-
-const skills = [];
-for (let index = 1; index <= 38; index += 1) {
-  skills.push({ skillId: `SK_SLOT_${pad(index)}`, skillClass: "SLOT", effectKind: ["DAMAGE", "SHIELD", "HEAL", "BUFF"][index % 4], power: 20 + index, cooldownMs: 3000 + (index % 5) * 500, localeKey: `skill.slot.${pad(index)}` });
-}
-for (let index = 1; index <= 18; index += 1) {
-  skills.push({ skillId: `SK_UNIQUE_${pad(index)}`, skillClass: "UNIQUE", effectKind: ["DAMAGE", "STATUS", "SUMMON"][index % 3], power: 40 + index * 2, cooldownMs: 5000 + (index % 4) * 1000, localeKey: `skill.unique.${pad(index)}` });
-}
-
-const equipment = [];
-for (let index = 1; index <= 20; index += 1) equipment.push({ equipmentId: `EQ_W_${pad(index)}`, slotKind: "WEAPON", tier: index, power: 5 + index, localeKey: `equipment.weapon.${pad(index)}` });
-for (let index = 1; index <= 15; index += 1) equipment.push({ equipmentId: `EQ_A_${pad(index)}`, slotKind: "ARMOR", tier: index, power: 4 + index, localeKey: `equipment.armor.${pad(index)}` });
-for (let index = 1; index <= 17; index += 1) equipment.push({ equipmentId: `EQ_X_${pad(index)}`, slotKind: "ACCESSORY", tier: index, power: 3 + index, localeKey: `equipment.accessory.${pad(index)}` });
+requireMinimum(manifest, "M2TrapPoolData", trapPoolRows);
 
 const autoDirectives = [
-  { directiveId: "SAFE", forcedPriority: "REST_OR_PORT", scoreProfile: "SURVIVAL", tieBreak: "STABLE_ID", target: "REST", nodeScore: 120, lowSupplyThreshold: 25, lowSupplyScore: 500, closureScore: 700, forceRestNode: "N12", forcePortNode: "N20", bossNode: "N21" },
-  { directiveId: "FAST", forcedPriority: "NONE", scoreProfile: "PATH_COST", tieBreak: "STABLE_ID", target: "BOSS", nodeScore: 110, lowSupplyThreshold: 25, lowSupplyScore: 500, closureScore: 700, forceRestNode: "N12", forcePortNode: "N20", bossNode: "N21" },
-  { directiveId: "TREASURE", forcedPriority: "NONE", scoreProfile: "EVENT_VALUE", tieBreak: "STABLE_ID", target: "EVENT", nodeScore: 100, lowSupplyThreshold: 25, lowSupplyScore: 500, closureScore: 700, forceRestNode: "N12", forcePortNode: "N20", bossNode: "N21" },
-  { directiveId: "BOSS", forcedPriority: "BOSS_GATE", scoreProfile: "BOSS_DAMAGE", tieBreak: "STABLE_ID", target: "BOSS", nodeScore: 180, lowSupplyThreshold: 25, lowSupplyScore: 500, closureScore: 700, forceRestNode: "N12", forcePortNode: "N20", bossNode: "N21" },
+  { directiveId: "SAFE", scoreProfile: "SURVIVAL", target: "REST", nodeScore: 120 },
+  { directiveId: "FAST", scoreProfile: "PATH_COST", target: "BOSS", nodeScore: 110 },
+  { directiveId: "TREASURE", scoreProfile: "EVENT_VALUE", target: "EVENT", nodeScore: 100 },
+  { directiveId: "BOSS", scoreProfile: "BOSS_DAMAGE", target: "BOSS", nodeScore: 180 },
 ];
 
-writeCsv("M2SkillData.csv", ["skillId", "skillClass", "effectKind", "power", "cooldownMs", "localeKey"], skills);
-writeCsv("M2EquipmentData.csv", ["equipmentId", "slotKind", "tier", "power", "localeKey"], equipment);
-writeCsv("M2MonsterFullData.csv", ["monsterId", "displayName", "sourceGrade", "sourceGradeOrder", "themeId", "monsterKind", "hp", "attack", "damageType", "attackIntervalMs", "physicalReductionBp", "magicReductionBp", "dodgeBp", "elementDefenseJson", "basicAttackJson", "patternsJson", "dropTableId", "localeKey"], monsters);
-writeCsv("M2MonsterEncounterPoolData.csv", ["poolId", "encounterId", "encounterWeight", "slotOrder", "monsterId", "minCount", "maxCount"], monsterEncounterRows);
-writeCsv("M2DungeonCatalogData.csv", ["dungeonId", "grade", "gradeOrder", "themeId", "displayName", "recommendedPower", "nodeMapId", "nodeCount", "durationMs", "environmentSummary", "enabled"], dungeons);
-writeCsv("M2DungeonMonsterPoolData.csv", ["dungeonId", "monsterId", "monsterRole", "weight"], dungeonMonsterPoolRows);
-writeCsv("M2EventData.csv", ["eventId", "displayName", "poolKind", "themeId", "weight", "localeKey"], events);
-writeCsv("M2EventChoiceData.csv", ["choiceId", "eventId", "actionId", "displayName", "sortOrder", "nature", "stat", "basis", "aggregation", "difficulty", "majorFailEnabled", "costJson", "successJson", "failureJson", "majorFailureJson", "localeKey"], choices);
-writeCsv("M2EventPoolData.csv", ["poolId", "themeId", "scope", "scopeWeight", "eventId"], eventPoolRows);
-writeCsv("M2TrapData.csv", ["trapId", "displayName", "weight", "stat", "basis", "aggregation", "difficulty", "majorFailEnabled", "failureJson", "majorFailureJson"], traps);
-writeCsv("M2TrapPoolData.csv", ["poolId", "themeId", "trapId", "weight"], trapPoolRows);
-writeCsv("M2AutoDirectiveData.csv", ["directiveId", "forcedPriority", "scoreProfile", "tieBreak", "target", "nodeScore", "lowSupplyThreshold", "lowSupplyScore", "closureScore", "forceRestNode", "forcePortNode", "bossNode"], autoDirectives);
+const localeTable = readCsv(path.join(OUT, "M2LocaleData.csv"));
+expectHeaders(localeTable, ["Key", "Source", "Note", "ko", "en"], "M2LocaleData");
+const localeRowsByKey = indexBy(localeTable.rows, "Key", "M2LocaleData");
+const localeContract = readCsv(path.join(OUT, "M2ContentLocaleKeys.csv"));
+expectHeaders(localeContract, ["localeKey"], "M2ContentLocaleKeys");
+const contractRowsByKey = indexBy(localeContract.rows, "localeKey", "M2ContentLocaleKeys");
+for (const key of localeRowsByKey.keys()) assert(contractRowsByKey.has(key), `M2ContentLocaleKeys is missing ${key}`);
+for (const key of contractRowsByKey.keys()) assert(localeRowsByKey.has(key), `M2ContentLocaleKeys has orphan ${key}`);
+for (const row of [...monsters, ...events, ...choices]) {
+  assert(localeRowsByKey.has(row.localeKey), `generated content references missing locale ${row.localeKey}`);
+}
 
-const localeKeys = new Set();
-for (const row of [...skills, ...equipment, ...monsters, ...events, ...choices]) localeKeys.add(row.localeKey);
-writeCsv("M2ContentLocaleKeys.csv", ["localeKey"], [...localeKeys].sort().map((localeKey) => ({ localeKey })));
+const generatedTables = new Map([
+  ["M2MonsterFullData", monsters],
+  ["M2MonsterEncounterPoolData", monsterEncounterRows],
+  ["M2DungeonCatalogData", dungeons],
+  ["M2DungeonMonsterPoolData", dungeonMonsterPoolRows],
+  ["M2EventData", events],
+  ["M2EventChoiceData", choices],
+  ["M2EventPoolData", eventPoolRows],
+  ["M2TrapData", traps],
+  ["M2TrapPoolData", trapPoolRows],
+  ["M2AutoDirectiveData", autoDirectives],
+]);
+for (const [name, rows] of generatedTables) requireMinimum(manifest, name, rows);
+
+queueCsv("M2MonsterFullData.csv", ["monsterId", "displayName", "sourceGrade", "sourceGradeOrder", "themeId", "monsterKind", "hp", "attack", "damageType", "attackIntervalMs", "physicalReductionBp", "magicReductionBp", "dodgeBp", "elementDefenseJson", "basicAttackJson", "patternsJson", "dropTableId", "localeKey"], monsters);
+queueCsv("M2MonsterEncounterPoolData.csv", ["poolId", "encounterId", "encounterWeight", "slotOrder", "monsterId", "minCount", "maxCount"], monsterEncounterRows);
+queueCsv("M2DungeonCatalogData.csv", ["dungeonId", "grade", "gradeOrder", "themeId", "displayName", "recommendedPower", "nodeMapId", "nodeCount", "durationMs", "environmentSummary", "enabled"], dungeons);
+queueCsv("M2DungeonMonsterPoolData.csv", ["dungeonId", "monsterId", "monsterRole", "weight"], dungeonMonsterPoolRows);
+queueCsv("M2EventData.csv", ["eventId", "displayName", "poolKind", "themeId", "weight", "localeKey"], events);
+queueCsv("M2EventChoiceData.csv", ["choiceId", "eventId", "actionId", "displayName", "sortOrder", "nature", "stat", "basis", "aggregation", "difficulty", "majorFailEnabled", "costJson", "successJson", "failureJson", "majorFailureJson", "localeKey"], choices);
+queueCsv("M2EventPoolData.csv", ["poolId", "themeId", "scope", "scopeWeight", "eventId"], eventPoolRows);
+queueCsv("M2TrapData.csv", ["trapId", "displayName", "weight", "stat", "basis", "aggregation", "difficulty", "majorFailEnabled", "failureJson", "majorFailureJson"], traps);
+queueCsv("M2TrapPoolData.csv", ["poolId", "themeId", "trapId", "weight"], trapPoolRows);
+queueCsv("M2AutoDirectiveData.csv", ["directiveId", "scoreProfile", "target", "nodeScore"], autoDirectives);
 
 for (const name of [
-  "M2SkillData",
-  "M2EquipmentData",
   "M2MonsterFullData",
   "M2MonsterEncounterPoolData",
   "M2DungeonCatalogData",
@@ -470,19 +480,16 @@ for (const name of [
   "M2TrapData",
   "M2TrapPoolData",
   "M2AutoDirectiveData",
-  "M2ContentLocaleKeys",
-]) writeMeta(name);
+]) queueMeta(name);
 
-assert(skills.length === 56, "skill count mismatch");
-assert(equipment.length === 52, "equipment count mismatch");
-assert(monsters.length === 32, "monster count mismatch");
-assert(events.length === 18, "event count mismatch");
-assert(choices.length === 22, "choice count mismatch");
-assert(localeKeys.size === 180, "locale key count mismatch");
+const generation = finalizeOutputs({
+  liveDir: OUT,
+  outputs,
+  mode: generationMode,
+  label: "content-datasets",
+});
 
 console.log(JSON.stringify({
-  skills: skills.length,
-  equipment: equipment.length,
   monsters: monsters.length,
   monsterEncounterRows: monsterEncounterRows.length,
   dungeons: dungeons.length,
@@ -492,6 +499,7 @@ console.log(JSON.stringify({
   eventPoolRows: eventPoolRows.length,
   traps: traps.length,
   trapPoolRows: trapPoolRows.length,
-  localeKeys: localeKeys.size,
+  localeKeys: localeRowsByKey.size,
   refs: "ok",
-}));
+  generation,
+}, null, 2));

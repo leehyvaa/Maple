@@ -5,9 +5,9 @@ script UIToast extends Logic
 
 	property Entity toastGroup = "0bc398f9-29cb-4d89-a78d-f24742b117e8"
 
-	property number duration = 2
+	property number duration = 0
 
-	property number tweenDuration = 0.1
+	property number tweenDuration = 0
 
 	property number tweenEventId = 0
 
@@ -17,8 +17,18 @@ script UIToast extends Logic
 
 	property number offset = 0
 
+	method void EnsurePresentationRules()
+		if self.duration <= 0 then
+			self.duration = _ExpeditionPresentationRuleCatalogLogic:GetNumber("COMMON_TOAST_VISIBLE_SECONDS")
+		end
+		if self.tweenDuration <= 0 then
+			self.tweenDuration = _ExpeditionPresentationRuleCatalogLogic:GetNumber("COMMON_TOAST_TWEEN_SECONDS")
+		end
+	end
+
 	@ExecSpace("Client")
 	method void ShowMessage(string message)
+		self:EnsurePresentationRules()
 		if self.inited == false then
 			self.inited = true
 			self.offset = -self.message.Entity.UITransformComponent.anchoredPosition.y
@@ -66,7 +76,8 @@ script UIToast extends Logic
 			transform.anchoredPosition = Vector2(0,-self.offset * tweenValue)
 		end
 		
-		self.tweenEventId = _TimerService:SetTimerRepeat(tween,1/60)
+		self.tweenEventId = _TimerService:SetTimerRepeat(tween,
+			1 / _ExpeditionPresentationRuleCatalogLogic:GetInteger("COMMON_UI_TWEEN_TICKS_PER_SECOND"))
 		
 		
 	end

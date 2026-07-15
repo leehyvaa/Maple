@@ -15,11 +15,60 @@ script PlayerResourceComponent extends Component
 	end
 
 	@ExecSpace("ServerOnly")
+	method boolean IsNonNegativeInteger(any value)
+		return type(value) == "number" and value >= 0 and math.floor(value) == value
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean ValidateVersionedTable(any value)
+		return type(value) == "table" and value.schemaVersion == 1
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean ValidateWallet(any wallet)
+		return _ResourceEconomyCatalogLogic:ValidateWallet(wallet)
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean ValidatePayload()
+		local data = self:GetData()
+		if type(data) ~= "table" or data.schemaVersion ~= 3
+			or not self:IsNonNegativeInteger(data.dataVersion) or data.dataVersion < 1
+			or not self:IsNonNegativeInteger(data.gold) or not self:ValidateWallet(data.wallet)
+			or not self:ValidateVersionedTable(data.appliedOps)
+			or not self:ValidateVersionedTable(data.financialOps)
+			or not self:ValidateVersionedTable(data.rewardClaims)
+			or not self:ValidateVersionedTable(data.pendingRewards)
+			or not self:ValidateVersionedTable(data.progressionPity) then return false end
+
+		local charge = data.rewardCharge
+		if type(charge) ~= "table" or not self:IsNonNegativeInteger(charge.current)
+			or not self:IsNonNegativeInteger(charge.max) or charge.max < 1 or charge.current > charge.max
+			or not self:IsNonNegativeInteger(charge.rechargeIntervalMs) or charge.rechargeIntervalMs < 1
+			or not self:IsNonNegativeInteger(charge.nextRechargeAtUtcMs)
+			or charge.max ~= _ResourceEconomyCatalogLogic:GetNumber("REWARD_CHARGE_MAX")
+			or charge.rechargeIntervalMs ~= _ResourceEconomyCatalogLogic:GetNumber("REWARD_RECHARGE_INTERVAL_MS") then return false end
+		if not self:IsNonNegativeInteger(data.progressionPity.midPromotionSealFailures)
+			or not self:IsNonNegativeInteger(data.progressionPity.highAscensionCoreFailures) then return false end
+
+		local convenience = data.convenience
+		if not self:ValidateVersionedTable(convenience) or type(convenience.monthlyPass) ~= "table"
+			or not self:IsNonNegativeInteger(convenience.monthlyPass.expiresAtUtcMs)
+			or not self:ValidateVersionedTable(convenience.cosmetics)
+			or not self:ValidateVersionedTable(convenience.champions)
+			or not self:ValidateVersionedTable(convenience.champions.titles)
+			or not self:ValidateVersionedTable(convenience.champions.claims)
+			or not self:ValidateVersionedTable(convenience.seasonPass) then return false end
+		local season = convenience.seasonPass
+		return type(season.seasonId) == "string" and season.seasonId ~= ""
+			and self:IsNonNegativeInteger(season.xp) and type(season.premiumUnlocked) == "boolean"
+			and self:ValidateVersionedTable(season.freeClaimed)
+			and self:ValidateVersionedTable(season.premiumClaimed)
+	end
+
+	@ExecSpace("ServerOnly")
 	method table BuildInitialWallet()
-		return { expedition_token = 300, premium_cash = 0, base_decor_token = 0, scout_ticket = 2, scout_instant_ticket = 0,
-			minor_remedy = 1, major_remedy = 0, low_ore = 0, high_ore = 0, rare_resource = 0,
-			promotion_seal = 0, ascension_core = 0, inheritance_booster = 0,
-			exploration_accelerator = 0, promotion_speed_ticket = 0, appearance_token = 0 }
+		return _ResourceEconomyCatalogLogic:BuildInitialWallet()
 	end
 
 	@ExecSpace("ServerOnly")
@@ -27,9 +76,15 @@ script PlayerResourceComponent extends Component
 		local data = self:GetData()
 		if data == nil or data.schemaVersion == nil then return { ok = false, code = "RESOURCE_SCHEMA_MISSING" } end
 		if data.schemaVersion > 3 then return { ok = false, code = "RESOURCE_SCHEMA_FUTURE" } end
+		if not _ResourceEconomyCatalogLogic:EnsureLoaded() then
+			return { ok = false, code = "RESOURCE_ECONOMY_CATALOG_INVALID" }
+		end
+		local chargeMax = _ResourceEconomyCatalogLogic:GetNumber("REWARD_CHARGE_MAX")
+		local rechargeIntervalMs = _ResourceEconomyCatalogLogic:GetNumber("REWARD_RECHARGE_INTERVAL_MS")
 		local changed = false
 		if data.schemaVersion == 1 then
-			data.rewardCharge = { current = 4, max = 4, rechargeIntervalMs = 21600000, nextRechargeAtUtcMs = 0 }
+			data.rewardCharge = { current = chargeMax, max = chargeMax,
+				rechargeIntervalMs = rechargeIntervalMs, nextRechargeAtUtcMs = 0 }
 			data.appliedOps = data.appliedOps or { schemaVersion = 1 }
 			data.schemaVersion = 2
 			data.dataVersion = (data.dataVersion or 1) + 1
@@ -42,8 +97,24 @@ script PlayerResourceComponent extends Component
 			changed = true
 		end
 		local defaults = self:BuildInitialWallet()
+		if defaults == nil then return { ok = false, code = "RESOURCE_WALLET_CATALOG_INVALID" } end
 		data.wallet = data.wallet or defaults
 		for key, amount in pairs(defaults) do if data.wallet[key] == nil then data.wallet[key] = amount changed = true end end
+		if data.rewardCharge == nil then
+			data.rewardCharge = { current = chargeMax, max = chargeMax,
+				rechargeIntervalMs = rechargeIntervalMs, nextRechargeAtUtcMs = 0 }
+			changed = true
+		else
+			if data.rewardCharge.max ~= chargeMax then
+				data.rewardCharge.max = chargeMax
+				data.rewardCharge.current = math.min(data.rewardCharge.current or 0, chargeMax)
+				changed = true
+			end
+			if data.rewardCharge.rechargeIntervalMs ~= rechargeIntervalMs then
+				data.rewardCharge.rechargeIntervalMs = rechargeIntervalMs
+				changed = true
+			end
+		end
 		if data.financialOps == nil then
 			data.financialOps = { schemaVersion = 1 }
 			changed = true
@@ -59,12 +130,15 @@ script PlayerResourceComponent extends Component
 		local convenience = _SeasonPassEntitlementLogic:EnsureData(data, DateTime.UtcNow.Elapsed)
 		if not convenience.ok then return { ok = false, changed = false } end
 		if convenience.changed then changed = true end
-		-- Maker play keeps a large, renewable test balance so every paid-product and
-		-- recovery flow can be exercised without touching published player economy.
-		if not Environment:IsPublishedPlay() and (data.wallet.premium_cash or 0) < 100000 then
-			data.wallet.premium_cash = 100000
-			changed = true
-			log("DE-SHOP TEST_CASH_READY amount=100000 scope=maker-only")
+		-- Maker-only floors are authored beside each currency and never affect published balances.
+		if not Environment:IsPublishedPlay() then
+			local testMinimums = _ResourceEconomyCatalogLogic:ApplyMakerTestMinimums(data.wallet)
+			if not testMinimums.ok then return { ok = false, code = "RESOURCE_TEST_WALLET_INVALID" } end
+			if testMinimums.changed then
+				changed = true
+				log("DE-SHOP TEST_WALLET_READY currencies=" .. tostring(testMinimums.count)
+					.. " scope=maker-only")
+			end
 		end
 		if changed then
 			data.dataVersion = (data.dataVersion or 1) + 1
@@ -92,9 +166,13 @@ script PlayerResourceComponent extends Component
 			or (run.settlementOutcome ~= nil and run.settlementOutcome ~= "" and run.settlementOutcome ~= "SUCCESS") then
 			return { ok = true, code = "NOT_ELIGIBLE", mutated = false }
 		end
+		local choices = _ResourceEconomyCatalogLogic:BuildRewardChoices("FIRST_NORMAL_ESCAPE")
+		if choices == nil or #choices < 1 then
+			return { ok = false, code = "FIRST_ESCAPE_REWARD_CATALOG_INVALID", mutated = false }
+		end
 		local offer = { schemaVersion = 1, offerId = "first-normal-escape:" .. tostring(run.runId or settlementId),
 			state = "PENDING", sourceSettlementId = settlementId,
-			choices = { "skill_minor_heal", "skill_guard", "skill_precise_shot" },
+			choices = choices,
 			createdAtUtcMs = DateTime.UtcNow.Elapsed }
 		data.pendingRewards.firstNormalEscape = offer
 		data.dataVersion = (data.dataVersion or 1) + 1
@@ -104,30 +182,20 @@ script PlayerResourceComponent extends Component
 	end
 
 	@ExecSpace("ServerOnly")
-	method table ResolveBossMaterialPityOnce(string settlementId, table run, table walletRewards)
-		-- Pity is persisted per account and is evaluated only for charged successful
-		-- boss settlements with at least 10% contribution.
+	method table ResolveBossMaterialPityOnce(string settlementId, boolean eligible, string grade, table walletRewards)
+		-- Applies an injected settlement decision while owning only persisted pity mutation.
 		local data = self:GetData()
 		if data == nil then return { ok = false, code = "LOAD_NOT_READY", mutated = false } end
 		data.appliedOps = data.appliedOps or { schemaVersion = 1 }
 		local operationId = "boss-material-pity:" .. settlementId
 		if data.appliedOps[operationId] == true then return { ok = true, code = "OK", mutated = false } end
-		if run == nil or run.rewardMode ~= "STANDARD" or run.winner ~= "PARTY" then
-			return { ok = true, code = "NOT_ELIGIBLE", mutated = false }
-		end
-		local party = _SettlementLogic:GetExplorationParty(run)
-		local environment = run.manual ~= nil and run.manual.environment or (run.autoSimulation ~= nil
-			and run.autoSimulation.run ~= nil and run.autoSimulation.run.environment or nil)
-		if party == nil or environment == nil or (environment.bossDefeated ~= true and environment.hiddenBossDefeated ~= true)
-			or (party.bossContributionBp or 0) < 1000 then
+		if not eligible then
 			return { ok = true, code = "NOT_ELIGIBLE", mutated = false }
 		end
 		data.progressionPity = data.progressionPity or { schemaVersion = 1,
 			midPromotionSealFailures = 0, highAscensionCoreFailures = 0 }
 		local pity = data.progressionPity
-		local grade = _SettlementLogic:NormalizeProgressionGrade(run.dungeonGrade or (run.manual ~= nil
-			and run.manual.dungeonGrade or (run.autoSimulation ~= nil and run.autoSimulation.run ~= nil
-			and run.autoSimulation.run.dungeonGrade or "LOW")))
+		grade = string.upper(grade or "")
 		local guaranteed = ""
 		if grade == "MID" then
 			if (walletRewards.promotion_seal or 0) > 0 then pity.midPromotionSealFailures = 0
@@ -138,7 +206,8 @@ script PlayerResourceComponent extends Component
 			else pity.midPromotionSealFailures = (pity.midPromotionSealFailures or 0) + 1 end
 		elseif grade == "HIGH" then
 			if (walletRewards.ascension_core or 0) > 0 then pity.highAscensionCoreFailures = 0
-			elseif (pity.highAscensionCoreFailures or 0) >= 7 then
+		elseif (pity.highAscensionCoreFailures or 0)
+			>= _ResourceEconomyCatalogLogic:GetNumber("HIGH_ASCENSION_CORE_PITY_FAILURES") then
 				walletRewards.ascension_core = 1
 				pity.highAscensionCoreFailures = 0
 				guaranteed = "ascension_core"

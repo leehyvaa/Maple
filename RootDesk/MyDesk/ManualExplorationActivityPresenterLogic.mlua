@@ -1,0 +1,385 @@
+@Logic
+script ManualExplorationActivityPresenterLogic extends Logic
+
+	@ExecSpace("ClientOnly")
+	method void PlayAvatarAction(Entity entity, string coreAction, string partsAction, SpriteAnimClipPlayType playType, number playRate)
+		if not isvalid(entity) then return end
+		local body = entity.AvatarGUIRendererComponent:GetBodyEntity()
+		if not isvalid(body) then return end
+		local actionEvent = ActionStateChangedEvent()
+		actionEvent.CoreActionName = coreAction
+		actionEvent.PartsActionName = partsAction
+		actionEvent.PlayRate = playRate
+		actionEvent.PlayType = playType
+		body:SendEvent(actionEvent)
+	end
+
+	@ExecSpace("ClientOnly")
+	method string FormatRequestError(string code)
+		if code == "CHARACTER_JOB_LOCKED" then return _PresentationCopyCatalogLogic:Text("ui.manual.010")
+		elseif code == "CHARACTER_RUN_LOCKED" then return _PresentationCopyCatalogLogic:Text("ui.manual.011")
+		elseif code == "CHARACTER_HEAVY_INJURY" then return _PresentationCopyCatalogLogic:Text("ui.manual.012")
+		elseif code == "CHARACTER_LEVELUP_PENDING" then return _PresentationCopyCatalogLogic:Text("ui.manual.013")
+		elseif code == "SQUAD_INVALID" then return _PresentationCopyCatalogLogic:Text("ui.manual.014")
+		elseif code == "VERSION_CONFLICT" then return _PresentationCopyCatalogLogic:Text("ui.manual.015")
+		elseif code == "EDGE_CLOSED" then return _PresentationCopyCatalogLogic:Text("ui.manual.016")
+		elseif code == "EDGE_NOT_ALLOWED" then return _PresentationCopyCatalogLogic:Text("ui.manual.017")
+		elseif code == "PORT_NOT_OPEN_YET" then return _PresentationCopyCatalogLogic:Text("ui.manual.018")
+		elseif code == "PORT_ALREADY_USED" then return _PresentationCopyCatalogLogic:Text("ui.manual.019")
+		elseif code == "PORT_STILL_AVAILABLE" then return _PresentationCopyCatalogLogic:Text("ui.manual.020")
+		elseif code == "CLOSED_PORT_REQUIRED" then return _PresentationCopyCatalogLogic:Text("ui.manual.021")
+		elseif code == "CENTRAL_GATE_CLOSED" then return _PresentationCopyCatalogLogic:Text("ui.manual.022")
+		elseif code == "ENCOUNTER_CHOICE_REQUIRED" then return _PresentationCopyCatalogLogic:Text("ui.manual.023")
+		elseif code == "MINIGAME_REQUIRED" or code == "EVENT_CHOICE_REQUIRED" then return _PresentationCopyCatalogLogic:Text("ui.manual.024")
+		elseif code == "FIRST_ACTION_ALREADY_TAKEN" then return _PresentationCopyCatalogLogic:Text("ui.manual.025")
+		elseif code == "MINIGAME_ACTIVITY_TOKEN_INVALID" then return _PresentationCopyCatalogLogic:Text("ui.manual.026") end
+		return _PresentationCopyCatalogLogic:Text("ui.manual.027") .. tostring(code) .. ")"
+	end
+
+	@ExecSpace("ClientOnly")
+	method table BuildGatheringSite(table activity)
+		local isChest = activity ~= nil and activity.siteKind == "SEALED_CHEST"
+		return { isChest = isChest,
+			title = isChest and _PresentationCopyCatalogLogic:Text("ui.manual.110") or _PresentationCopyCatalogLogic:Text("ui.manual.111"),
+			logText = isChest and _PresentationCopyCatalogLogic:Text("ui.manual.112") or _PresentationCopyCatalogLogic:Text("ui.manual.113") }
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ApplyGatheringSite(table dto, TextGUIRendererComponent titleText, TextGUIRendererComponent logText,
+		Entity ore1, Entity ore2, Entity ore3, Entity sealedChest)
+		if dto == nil then return end
+		titleText.Text = dto.title
+		ore1.Enable = not dto.isChest
+		ore2.Enable = not dto.isChest
+		ore3.Enable = not dto.isChest
+		sealedChest.Enable = dto.isChest
+		logText.Text = dto.logText
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ApplyGatheringSceneStart(table activity, table view)
+		-- Applies the initial gathering scene through a view port supplied by the UI facade.
+		if view == nil then return end
+		if isvalid(view.mapWindow) then view.mapWindow.Enable = false end
+		view.activityRoot.Enable = true view.eventRoot.Enable = false view.miniGamePopup.Enable = false
+		view.trapNotice.Enable = false
+		self:ApplyGatheringSite(self:BuildGatheringSite(activity), view.titleText, view.logText,
+			view.ore1, view.ore2, view.ore3, view.sealedChest)
+		local positions = self:BuildGatheringPositions(activity, 0)
+		local actors = { view.guardian, view.scout, view.mage }
+		local walkRate = _ManualExplorationPresentationCatalogLogic:GetSharedWalkPlayRate()
+		for index, actor in ipairs(actors) do
+			actor.UITransformComponent.anchoredPosition = positions[index]
+			self:PlayAvatarAction(actor, "walk1", "walk1", SpriteAnimClipPlayType.Loop, walkRate)
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ApplyGatheringFrame(table activity, table frame, table view)
+		-- Renders one gathering choreography frame without retaining facade state.
+		if frame.showTrap then
+			view.trapNotice.Enable = true
+			view.trapNotice:GetChildByName("Text").TextGUIRendererComponent.Text = frame.trapText
+			view.logText.Text = frame.activityText
+			self:PlayAvatarAction(view.scout, frame.action, frame.action, SpriteAnimClipPlayType.Onetime,
+				_ManualExplorationPresentationCatalogLogic:GetNumber("GATHER_ACTION_PLAY_RATE"))
+		end
+		local positions = self:BuildGatheringPositions(activity, frame.progress)
+		local actors = { view.guardian, view.scout, view.mage }
+		for index, actor in ipairs(actors) do actor.UITransformComponent.anchoredPosition = positions[index] end
+	end
+
+	@ExecSpace("ClientOnly")
+	method table BuildGatheringPositions(table activity, number progress)
+		local starts = _ManualExplorationPresentationCatalogLogic:GetLayout("GATHER_START")
+		local targetLayout = activity ~= nil and activity.siteKind == "SEALED_CHEST"
+			and "GATHER_CHEST_TARGET" or "GATHER_ORE_TARGET"
+		local targets = _ManualExplorationPresentationCatalogLogic:GetLayout(targetLayout)
+		local result = {}
+		for index, start in ipairs(starts) do
+			local target = targets[index]
+			if target ~= nil then
+				result[index] = Vector2(start.x + (target.x - start.x) * progress,
+					start.y + (target.y - start.y) * progress)
+			end
+		end
+		return result
+	end
+
+	@ExecSpace("ClientOnly")
+	method table BuildGatheringFrame(table activity, number elapsed, boolean trapShown)
+		local totalSeconds = _ManualExplorationPresentationCatalogLogic:GetNumber("GATHER_TOTAL_SECONDS")
+		local noticeSeconds = _ManualExplorationPresentationCatalogLogic:GetNumber("GATHER_TRAP_NOTICE_SECONDS")
+		local pauseEndSeconds = _ManualExplorationPresentationCatalogLogic:GetNumber("GATHER_TRAP_PAUSE_END_SECONDS")
+		local pauseProgress = _ManualExplorationPresentationCatalogLogic:GetNumber("GATHER_TRAP_PAUSE_PROGRESS")
+		local resumeSeconds = _ManualExplorationPresentationCatalogLogic:GetNumber("GATHER_TRAP_RESUME_SECONDS")
+		local progress = math.min(1, elapsed / totalSeconds)
+		local showTrap = false
+		local trapText = ""
+		local activityText = ""
+		local action = ""
+		if activity.trapTriggered == true then
+			if elapsed >= noticeSeconds and not trapShown then
+				showTrap = true
+				if activity.trapDetected == true then
+					trapText = _PresentationCopyCatalogLogic:Text("ui.manual.102") .. tostring(activity.bestSense) .. _PresentationCopyCatalogLogic:Text("ui.manual.103")
+					activityText = _PresentationCopyCatalogLogic:Text("ui.manual.104")
+					action = "swingO1"
+				else
+					trapText = _PresentationCopyCatalogLogic:Text("ui.manual.105")
+					activityText = _PresentationCopyCatalogLogic:Text("ui.manual.106")
+					action = "alert"
+				end
+			end
+			if elapsed >= noticeSeconds and elapsed < pauseEndSeconds then progress = pauseProgress
+			elseif elapsed >= pauseEndSeconds then
+				progress = math.min(1, pauseProgress + (elapsed - pauseEndSeconds) / resumeSeconds * (1 - pauseProgress))
+			end
+		end
+		local completeText = ""
+		if progress >= 1 then
+			if activity.phase == "TRAP" then completeText = _PresentationCopyCatalogLogic:Text("ui.manual.107")
+			elseif activity.siteKind == "SEALED_CHEST" then completeText = _PresentationCopyCatalogLogic:Text("ui.manual.108")
+			else completeText = _PresentationCopyCatalogLogic:Text("ui.manual.109") end
+		end
+		return { progress = progress, showTrap = showTrap, trapText = trapText, activityText = activityText,
+			action = action, complete = progress >= 1, completeText = completeText }
+	end
+
+	@ExecSpace("ClientOnly")
+	method table BuildMiniGameView(table activity, string miniGameKind)
+		local senseBp = activity ~= nil and (activity.senseModifierBp or 0) or 0
+		local displayUnits = activity ~= nil and (activity.displayUnits or {}) or {}
+		local basisPointsPerPercent = math.max(1, displayUnits.basisPointsPerPercent or 0)
+		local senseLabel = senseBp >= 0 and ("+" .. tostring(math.floor(senseBp / basisPointsPerPercent)))
+			or tostring(math.ceil(senseBp / basisPointsPerPercent))
+		local dto = { kind = miniGameKind, senseBp = senseBp, mining = miniGameKind == "MINING",
+			lockpick = miniGameKind == "LOCKPICK", spike = miniGameKind == "SPIKE_PATH", arrow = miniGameKind == "ARROW_DODGE" }
+		if dto.mining then
+			dto.title = _PresentationCopyCatalogLogic:Text("ui.manual.116")
+			dto.instruction = _PresentationCopyCatalogLogic:Text("ui.manual.117") .. senseLabel .. "%p"
+			dto.button = _PresentationCopyCatalogLogic:Text("ui.manual.118")
+		elseif dto.lockpick then
+			dto.title = _PresentationCopyCatalogLogic:Text("ui.manual.119")
+			dto.instruction = _PresentationCopyCatalogLogic:Text("ui.manual.120")
+			dto.button = _PresentationCopyCatalogLogic:Text("ui.manual.121")
+		elseif dto.spike then
+			dto.title = _PresentationCopyCatalogLogic:Text("ui.manual.122")
+			dto.instruction = _PresentationCopyCatalogLogic:Text("ui.manual.123") .. senseLabel .. "%p"
+			local revealMin = _ManualExplorationPresentationCatalogLogic:GetNumber("MINIGAME_REVEAL_MIN_SECONDS")
+			local revealMax = _ManualExplorationPresentationCatalogLogic:GetNumber("MINIGAME_REVEAL_MAX_SECONDS")
+			local revealBase = _ManualExplorationPresentationCatalogLogic:GetNumber("MINIGAME_REVEAL_BASE_SECONDS")
+			local senseDivisor = _ManualExplorationPresentationCatalogLogic:GetNumber("SENSE_RATE_DIVISOR_BP")
+			dto.revealSeconds = math.max(revealMin, math.min(revealMax, revealBase + senseBp / senseDivisor))
+		elseif dto.arrow then
+			dto.title = _PresentationCopyCatalogLogic:Text("ui.manual.125")
+			dto.instruction = _PresentationCopyCatalogLogic:Text("ui.manual.126") .. senseLabel .. "%p"
+		end
+		return dto
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ApplyMiniGameView(table dto, Entity popup, Entity miningPanel, Entity lockPanel, Entity spikePanel, Entity arrowPanel,
+		ButtonComponent actionButton, TextGUIRendererComponent titleText, TextGUIRendererComponent instructionText, TextGUIRendererComponent scoreText)
+		popup.Enable = true
+		miningPanel.Enable = dto.mining
+		lockPanel.Enable = dto.lockpick
+		spikePanel.Enable = dto.spike
+		arrowPanel.Enable = dto.arrow
+		actionButton.Entity.Enable = dto.mining or dto.lockpick
+		if dto.title ~= nil then titleText.Text = dto.title end
+		if dto.instruction ~= nil then instructionText.Text = dto.instruction end
+		scoreText.Text = ""
+		if dto.button ~= nil then actionButton.Entity.TextGUIRendererComponent.Text = dto.button end
+	end
+
+	@ExecSpace("ClientOnly")
+	method table StepNeedle(number value, number direction, number delta, number senseBp)
+		local speedMin = _ManualExplorationPresentationCatalogLogic:GetNumber("NEEDLE_SPEED_RATE_MIN")
+		local speedMax = _ManualExplorationPresentationCatalogLogic:GetNumber("NEEDLE_SPEED_RATE_MAX")
+		local senseDivisor = _ManualExplorationPresentationCatalogLogic:GetNumber("SENSE_RATE_DIVISOR_BP")
+		local unitsPerSecond = _ManualExplorationPresentationCatalogLogic:GetNumber("NEEDLE_UNITS_PER_SECOND")
+		local bound = _ManualExplorationPresentationCatalogLogic:GetNumber("NEEDLE_BOUND_X")
+		local speedRate = math.max(speedMin, math.min(speedMax, 1 - senseBp / senseDivisor))
+		value += direction * unitsPerSecond * speedRate * delta
+		if value >= bound then value = bound direction = -1 elseif value <= 0 - bound then value = 0 - bound direction = 1 end
+		return { value = value, direction = direction, position = Vector2(value, 0) }
+	end
+
+	@ExecSpace("ClientOnly")
+	method integer ScoreNeedle(string kind, number value, table activity)
+		local displayUnits = activity ~= nil and (activity.displayUnits or {}) or {}
+		local scoreMax = math.max(0, math.floor(displayUnits.minigameScoreMax or 0))
+		if kind == "MINING" then
+			local target = _ManualExplorationPresentationCatalogLogic:GetNumber("MINING_TARGET_X")
+			local distance = _ManualExplorationPresentationCatalogLogic:GetNumber("MINING_SCORE_DISTANCE")
+			return math.max(0, math.min(scoreMax, math.floor(scoreMax - math.abs(value - target) / distance)))
+		end
+		if kind == "LOCKPICK" then
+			local target = _ManualExplorationPresentationCatalogLogic:GetNumber("LOCKPICK_TARGET_X")
+			local distance = _ManualExplorationPresentationCatalogLogic:GetNumber("LOCKPICK_SCORE_DISTANCE")
+			return math.max(0, math.min(scoreMax, math.floor(scoreMax - math.abs(value - target) / distance)))
+		end
+		return 0
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SetSpikeCellsRevealed(boolean revealed)
+		local safe = {}
+		for _, row in ipairs(_ManualExplorationPresentationCatalogLogic:GetPattern("SPIKE_ROUTE")) do safe[row.cellIndex] = true end
+		local hidden = _ManualExplorationPresentationCatalogLogic:GetColor("SPIKE_HIDDEN")
+		local safeColor = _ManualExplorationPresentationCatalogLogic:GetColor("SPIKE_SAFE")
+		local danger = _ManualExplorationPresentationCatalogLogic:GetColor("SPIKE_DANGER")
+		if hidden == nil or safeColor == nil or danger == nil then return end
+		local hiddenValue = Color(hidden.r, hidden.g, hidden.b, hidden.a)
+		local safeValue = Color(safeColor.r, safeColor.g, safeColor.b, safeColor.a)
+		local dangerValue = Color(danger.r, danger.g, danger.b, danger.a)
+		local cellCount = _ManualExplorationPresentationCatalogLogic:GetInteger("SPIKE_COLUMNS")
+			* _ManualExplorationPresentationCatalogLogic:GetInteger("SPIKE_ROWS")
+		for index = 1, cellCount do
+			local cell = _EntityService:GetEntityByPath("/ui/ManualExplorationUI/ScreenRoot/ActivityRoot/MiniGamePopup/SpikePanel/Cell" .. tostring(index))
+			if isvalid(cell) then
+				if not revealed then cell.SpriteGUIRendererComponent.Color = hiddenValue
+				elseif safe[index] then cell.SpriteGUIRendererComponent.Color = safeValue
+				else cell.SpriteGUIRendererComponent.Color = dangerValue end
+			end
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method table ProjectSpikeDrag(Vector2 touchPoint, UITransformComponent panelTransform, integer currentStep)
+		local pointer = _UILogic:ScreenToLocalUIPosition(touchPoint, panelTransform)
+		local boundX = _ManualExplorationPresentationCatalogLogic:GetNumber("SPIKE_BOUND_X")
+		local boundY = _ManualExplorationPresentationCatalogLogic:GetNumber("SPIKE_BOUND_Y")
+		local columns = _ManualExplorationPresentationCatalogLogic:GetInteger("SPIKE_COLUMNS")
+		local rows = _ManualExplorationPresentationCatalogLogic:GetInteger("SPIKE_ROWS")
+		local columnOrigin = _ManualExplorationPresentationCatalogLogic:GetNumber("SPIKE_COLUMN_ORIGIN_X")
+		local cellWidth = _ManualExplorationPresentationCatalogLogic:GetNumber("SPIKE_CELL_WIDTH")
+		local rowOrigin = _ManualExplorationPresentationCatalogLogic:GetNumber("SPIKE_ROW_ORIGIN_Y")
+		local cellHeight = _ManualExplorationPresentationCatalogLogic:GetNumber("SPIKE_CELL_HEIGHT")
+		local position = Vector2(math.max(0 - boundX, math.min(boundX, pointer.x)),
+			math.max(0 - boundY, math.min(boundY, pointer.y)))
+		local col = math.max(1, math.min(columns, math.floor((position.x + columnOrigin) / cellWidth) + 1))
+		local row = math.max(1, math.min(rows, math.floor((rowOrigin - position.y) / cellHeight) + 1))
+		local cellIndex = (row - 1) * columns + col
+		local routeRows = _ManualExplorationPresentationCatalogLogic:GetPattern("SPIKE_ROUTE")
+		local route = {}
+		for _, routeRow in ipairs(routeRows) do table.insert(route, routeRow.cellIndex) end
+		local nextStep = currentStep
+		local textValue = ""
+		if cellIndex == route[currentStep + 1] then
+			nextStep += 1
+			textValue = _PresentationCopyCatalogLogic:Text("ui.manual.127") .. tostring(nextStep) .. " / " .. tostring(#route)
+		elseif cellIndex ~= route[currentStep] then textValue = _PresentationCopyCatalogLogic:Text("ui.manual.128") end
+		return { position = position, step = nextStep, text = textValue, complete = nextStep >= #route }
+	end
+
+	@ExecSpace("ClientOnly")
+	method Vector2 ProjectArrowPlayer(Vector2 touchPoint, UITransformComponent panelTransform)
+		local position = _UILogic:ScreenToLocalUIPosition(touchPoint, panelTransform)
+		local boundX = _ManualExplorationPresentationCatalogLogic:GetNumber("ARROW_PLAYER_BOUND_X")
+		local boundY = _ManualExplorationPresentationCatalogLogic:GetNumber("ARROW_PLAYER_BOUND_Y")
+		return Vector2(math.max(0 - boundX, math.min(boundX, position.x)),
+			math.max(0 - boundY, math.min(boundY, position.y)))
+	end
+
+	@ExecSpace("ClientOnly")
+	method Vector2 ArrowInitialPosition(integer index)
+		local row = _ManualExplorationPresentationCatalogLogic:GetPatternItem("ARROW", index)
+		return row ~= nil and Vector2(row.initialX, row.initialY) or Vector2(0, 0)
+	end
+
+	@ExecSpace("ClientOnly")
+	method table BuildArrowRound(table activity)
+		-- Builds one immutable arrow-round tuning snapshot for a running timer.
+		local senseBp = activity ~= nil and (activity.senseModifierBp or 0) or 0
+		local speedMin = _ManualExplorationPresentationCatalogLogic:GetNumber("NEEDLE_SPEED_RATE_MIN")
+		local speedMax = _ManualExplorationPresentationCatalogLogic:GetNumber("NEEDLE_SPEED_RATE_MAX")
+		local senseDivisor = _ManualExplorationPresentationCatalogLogic:GetNumber("SENSE_RATE_DIVISOR_BP")
+		return { speedRate = math.max(speedMin, math.min(speedMax, 1 - senseBp / senseDivisor)),
+			arrowCount = _ManualExplorationPresentationCatalogLogic:GetPatternCount("ARROW"),
+			duration = _ManualExplorationPresentationCatalogLogic:GetNumber("ARROW_DURATION_SECONDS"),
+			hitPenalty = _ManualExplorationPresentationCatalogLogic:GetInteger("ARROW_HIT_PENALTY") }
+	end
+
+	@ExecSpace("ClientOnly")
+	method table StepArrow(integer index, Vector2 current, number elapsed, number speedRate, number delta, Vector2 playerPosition)
+		local row = _ManualExplorationPresentationCatalogLogic:GetPatternItem("ARROW", index)
+		if row == nil then return { position = current, hit = false } end
+		local wrapMin = _ManualExplorationPresentationCatalogLogic:GetNumber("ARROW_WRAP_MIN_X")
+		local respawnX = _ManualExplorationPresentationCatalogLogic:GetNumber("ARROW_RESPAWN_X")
+		local baseY = _ManualExplorationPresentationCatalogLogic:GetNumber("ARROW_RESPAWN_BASE_Y")
+		local laneModulus = _ManualExplorationPresentationCatalogLogic:GetInteger("ARROW_LANE_MODULUS")
+		local phaseRate = _ManualExplorationPresentationCatalogLogic:GetNumber("ARROW_RESPAWN_FRAMES_PER_SECOND")
+		local hitWidth = _ManualExplorationPresentationCatalogLogic:GetNumber("ARROW_HIT_HALF_WIDTH")
+		local hitHeight = _ManualExplorationPresentationCatalogLogic:GetNumber("ARROW_HIT_HALF_HEIGHT")
+		local position = Vector2(current.x - row.speedPerSecond * speedRate * delta, current.y)
+		if position.x < wrapMin then
+			position = Vector2(respawnX, baseY + ((row.respawnPhase + math.floor(elapsed * phaseRate)) % laneModulus))
+		end
+		local hit = math.abs(position.x - playerPosition.x) < hitWidth
+			and math.abs(position.y - playerPosition.y) < hitHeight
+		if hit then position = Vector2(respawnX, position.y) end
+		return { position = position, hit = hit }
+	end
+
+	@ExecSpace("ClientOnly")
+	method table BuildMiniGameResult(string resultKind, integer score)
+		local dto = { scoreText = _PresentationCopyCatalogLogic:Text("ui.manual.142") .. tostring(score),
+			ore1HideSeconds = _ManualExplorationPresentationCatalogLogic:GetNumber("RESULT_ORE1_HIDE_SECONDS"),
+			ore2HideSeconds = _ManualExplorationPresentationCatalogLogic:GetNumber("RESULT_ORE2_HIDE_SECONDS"),
+			ore3HideSeconds = _ManualExplorationPresentationCatalogLogic:GetNumber("RESULT_ORE3_HIDE_SECONDS"),
+			lockHideSeconds = _ManualExplorationPresentationCatalogLogic:GetNumber("RESULT_LOCK_HIDE_SECONDS"),
+			submitSeconds = _ManualExplorationPresentationCatalogLogic:GetNumber("RESULT_SUBMIT_SECONDS") }
+		local spikePass = _ManualExplorationPresentationCatalogLogic:GetInteger("RESULT_SPIKE_PASS_SCORE")
+		local good = _ManualExplorationPresentationCatalogLogic:GetInteger("RESULT_GOOD_SCORE")
+		local medium = _ManualExplorationPresentationCatalogLogic:GetInteger("RESULT_MEDIUM_SCORE")
+		if resultKind == "SPIKE_PATH" or resultKind == "ARROW_DODGE" then
+			dto.title = score >= spikePass and _PresentationCopyCatalogLogic:Text("ui.manual.131") or _PresentationCopyCatalogLogic:Text("ui.manual.132")
+			dto.instruction = _PresentationCopyCatalogLogic:Text("ui.manual.133")
+		elseif resultKind == "LOCKPICK" then
+			dto.title = score >= good and _PresentationCopyCatalogLogic:Text("ui.manual.134") or (score >= medium and _PresentationCopyCatalogLogic:Text("ui.manual.135") or _PresentationCopyCatalogLogic:Text("ui.manual.136"))
+			dto.instruction = _PresentationCopyCatalogLogic:Text("ui.manual.137")
+		else
+			dto.title = score >= good and _PresentationCopyCatalogLogic:Text("ui.manual.138") or (score >= medium and _PresentationCopyCatalogLogic:Text("ui.manual.139") or _PresentationCopyCatalogLogic:Text("ui.manual.140"))
+			dto.instruction = _PresentationCopyCatalogLogic:Text("ui.manual.141")
+		end
+		return dto
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ApplyMiniGameResult(table dto, TextGUIRendererComponent titleText, TextGUIRendererComponent instructionText, TextGUIRendererComponent scoreText)
+		titleText.Text = dto.title
+		instructionText.Text = dto.instruction
+		scoreText.Text = dto.scoreText
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ApplyMiniGameResultProgress(string resultKind, number elapsed, table dto, table view)
+		-- Applies data-authored result disappearance milestones to the supplied view port.
+		if resultKind == "MINING" then
+			if elapsed >= dto.ore1HideSeconds then view.ore1.Enable = false end
+			if elapsed >= dto.ore2HideSeconds then view.ore2.Enable = false end
+			if elapsed >= dto.ore3HideSeconds then view.ore3.Enable = false end
+		elseif resultKind == "LOCKPICK" and elapsed >= dto.lockHideSeconds then
+			view.sealedChest.Enable = false
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method table BuildEventView(table activity)
+		return {
+			title = tostring(activity.displayName or _PresentationCopyCatalogLogic:Text("ui.manual.143")),
+			body = tostring(activity.description or _PresentationCopyCatalogLogic:Text("ui.manual.144"))
+				.. _PresentationCopyCatalogLogic:Text("ui.manual.145") .. tostring(activity.choiceLabel or _PresentationCopyCatalogLogic:Text("ui.manual.094"))
+				.. _PresentationCopyCatalogLogic:Text("ui.manual.146") .. tostring(activity.stat or "-") .. " / " .. tostring(activity.difficulty or "NORMAL")
+				.. (activity.triggerAvailable == true and _PresentationCopyCatalogLogic:Text("ui.manual.147") or "") }
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ApplyEventView(table dto, TextGUIRendererComponent titleText, TextGUIRendererComponent bodyText)
+		titleText.Text = dto.title
+		bodyText.Text = dto.body
+	end
+
+end

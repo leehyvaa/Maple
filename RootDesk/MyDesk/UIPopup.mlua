@@ -15,9 +15,9 @@ script UIPopup extends Logic
 
 	property any onCancel = nil
 
-	property number duration = 0.15
+	property number duration = 0
 
-	property number from = 0.5
+	property number from = 0
 
 	property number to = 1
 
@@ -31,7 +31,17 @@ script UIPopup extends Logic
 
 	property any cancelHandler = nil
 
+	method void EnsurePresentationRules()
+		if self.duration <= 0 then
+			self.duration = _ExpeditionPresentationRuleCatalogLogic:GetNumber("COMMON_POPUP_TWEEN_SECONDS")
+		end
+		if self.from <= 0 then
+			self.from = _ExpeditionPresentationRuleCatalogLogic:GetNumber("COMMON_POPUP_START_SCALE")
+		end
+	end
+
 	method void Open(string message, any onOk, any onCancel)
+		self:EnsurePresentationRules()
 		if self.isOpen == true then
 			return
 		end
@@ -115,7 +125,8 @@ script UIPopup extends Logic
 			transform.UIScale = Vector3(tweenValue,tweenValue,1)
 			canvasGroup.GroupAlpha = timeValue / self.duration
 		end
-		self.tweenEventId = _TimerService:SetTimerRepeat(tween,1/60)
+		self.tweenEventId = _TimerService:SetTimerRepeat(tween,
+			1 / _ExpeditionPresentationRuleCatalogLogic:GetInteger("COMMON_UI_TWEEN_TICKS_PER_SECOND"))
 		
 	end
 

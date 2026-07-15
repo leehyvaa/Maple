@@ -28,11 +28,11 @@ script GrowthChoiceLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method string FragmentBucketForSkill(table offerResult, string skillId)
-		local skill = _SkillCatalogLogic:GetSkill(skillId)
+		local skill = _SkillDefinitionCatalogLogic:GetSkill(skillId)
 		if skill ~= nil then return string.lower(skill.grade == "TOP" and "HIGH" or skill.grade) end
 		if skillId == (offerResult.inheritedSkillId or "") then
 			local level = offerResult.inheritedSkillLevel or 1
-			if level >= 3 then return "high" end
+			if level >= _SkillEconomyCatalogLogic:GetMaximumRetirementLegacyLevel() then return "high" end
 			if level == 2 then return "mid" end
 			return "low"
 		end
@@ -51,9 +51,9 @@ script GrowthChoiceLogic extends Logic
 		if replaceSlot ~= "slot1" and replaceSlot ~= "slot2" and replaceSlot ~= "slot3" and replaceSlot ~= "slot4" and replaceSlot ~= "slot5" then
 			return { ok = false, code = "SKILL_SLOT_INVALID" }
 		end
-		local canonical = _SkillCatalogLogic:CanonicalSkillId(selectedSkillId)
+		local canonical = _SkillDefinitionCatalogLogic:CanonicalSkillId(selectedSkillId)
 		if canonical ~= "" then
-			local placement = _SkillCatalogLogic:CanPlaceSkill(character, canonical, replaceSlot, nil)
+		local placement = _SkillLoadoutPolicyLogic:CanPlaceSkill(character, canonical, replaceSlot, nil)
 			if not placement.ok then return { ok = false, code = placement.code } end
 		else
 			for index = 1, 5 do
@@ -65,12 +65,14 @@ script GrowthChoiceLogic extends Logic
 		character.skillSlots[replaceSlot] = selectedSkillId
 		local metadata = self:EnsureSkillSlotMetadata(character)
 		local inherited = selectedSkillId == (offer.result.inheritedSkillId or "")
-		local selectedDefinition = _SkillCatalogLogic:GetSkill(selectedSkillId)
+		local selectedDefinition = _SkillDefinitionCatalogLogic:GetSkill(selectedSkillId)
 		metadata[replaceSlot] = {
 			skillId = selectedSkillId,
 			source = inherited and "INHERITED" or "GENERAL",
 			grade = selectedDefinition ~= nil and selectedDefinition.grade or "",
-			inheritedLevel = inherited and math.max(1, math.min(3, offer.result.inheritedSkillLevel or 1)) or 0,
+			inheritedLevel = inherited and math.max(1, math.min(
+				_SkillEconomyCatalogLogic:GetMaximumRetirementLegacyLevel(),
+				offer.result.inheritedSkillLevel or 1)) or 0,
 			originInstructorId = inherited and (offer.result.inheritedOriginInstructorId or "") or "",
 			acquiredOfferId = offerId
 		}
@@ -93,13 +95,15 @@ script GrowthChoiceLogic extends Logic
 		if offer == nil then return { ok = false, code = "LEVELUP_OFFER_NOT_FOUND" } end
 		if offer.state == "RESOLVED" then return { ok = true, code = "OK", duplicate = true, offer = offer } end
 		if offer.state ~= "SKILL_CHOICE" or not self:IsOfferedCandidate(offer.result, rejectedSkillId) then return { ok = false, code = "SKILL_CANDIDATE_INVALID" } end
-		local unlocked = _SkillCatalogLogic:GetUnlockedSlotCount(character.level or 1)
+		local unlocked = _SkillGrowthRuleCatalogLogic:GetUnlockedSlotCount(character.level or 1)
 		for index = 1, unlocked do if (character.skillSlots["slot" .. tostring(index)] or "") == "" then return { ok = false, code = "SKILL_SLOT_AVAILABLE" } end end
 		local bucket = self:FragmentBucketForSkill(offer.result, rejectedSkillId)
 		if bucket == "" then return { ok = false, code = "SKILL_FRAGMENT_GRADE_INVALID" } end
-		local amount = 1
-		local skill = _SkillCatalogLogic:GetSkill(rejectedSkillId)
-		if skill ~= nil and skill.grade == "TOP" then amount = 3 end
+		local skill = _SkillDefinitionCatalogLogic:GetSkill(rejectedSkillId)
+		local rewardGrade = skill ~= nil and skill.grade or string.upper(bucket)
+		local economyRule = _SkillEconomyCatalogLogic:GetGradeEconomyRule(rewardGrade)
+		local amount = economyRule ~= nil and (economyRule.dismantleYield or 0) or 0
+		if amount < 1 then return { ok = false, code = "SKILL_FRAGMENT_GRADE_INVALID" } end
 		local balances = self:EnsureFragmentBalances(character)
 		balances[bucket] += amount
 		character.skillFragments = (balances.low or 0) + (balances.mid or 0) + (balances.high or 0)

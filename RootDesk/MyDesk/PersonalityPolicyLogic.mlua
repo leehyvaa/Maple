@@ -1,35 +1,65 @@
 @Logic
 script PersonalityPolicyLogic extends Logic
 
-	property integer PracticalStatCap = 35
+	property boolean IsReady = false
 
 	@ExecSpace("ServerOnly")
 	method void OnBeginPlay()
-		-- Publishes the active Appendix 09 personality contract for runtime verification.
-		log("DE-GDD09 PERSONALITY_READY traits=6 practicalCap=" .. tostring(self.PracticalStatCap))
+		-- Confirms that personality data and cross-catalog policy inputs are ready for composition.
+		self.IsReady = self:EnsureLoaded()
+		if self.IsReady then log("DE-GDD09 PERSONALITY_READY traits="
+			.. tostring(_PersonalityCatalogLogic:GetDefinitionCount())
+			.. " practicalCap=" .. tostring(_CharacterLifecycleCatalogLogic:GetPracticalStatCap())
+			.. " source=PersonalityCatalogLogic")
+		else log_error("DE-GDD09 PERSONALITY_DATA_INVALID") end
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean EnsureLoaded()
+		-- Gates pure policy operations on their catalog dependencies without loading data directly.
+		if self.IsReady then return true end
+		if not _PersonalityCatalogLogic:EnsureLoaded()
+			or not _CharacterLifecycleCatalogLogic:EnsureLoaded()
+			or _CharacterLifecycleCatalogLogic:GetPracticalStatCap() < 1 then return false end
+		self.IsReady = true
+		return true
+	end
+
+	method any CopyValue(any value)
+		-- Recursively detaches composed gameplay snapshots before mutation.
+		if type(value) ~= "table" then return value end
+		local result = {}
+		for key, child in pairs(value) do result[key] = self:CopyValue(child) end
+		return result
 	end
 
 	method table GetDefinition(string personalityTag)
-		-- Returns the exact small modifier package for one persisted personality tag.
-		local tag = string.upper(personalityTag or "")
-		if tag == "BOLD" then
-			return { tag = tag, attackScoreFlat = 10, retreatScoreFlat = -10, firstStrikeDamageBp = 300 }
+		-- Returns one authored modifier package for a persisted personality tag.
+		if not self:EnsureLoaded() then return { tag = "" } end
+		return _PersonalityCatalogLogic:GetDefinition(personalityTag)
+	end
+
+	@ExecSpace("ServerOnly")
+	method string SelectTag(integer seed)
+		-- Selects a weighted personality with the same stable facility PRNG contract.
+		if not self:EnsureLoaded() then return "" end
+		local weighted = _PersonalityCatalogLogic:GetWeightedDefinitionSnapshot()
+		if weighted.totalWeight < 1 or #weighted.definitions < 1 then return "" end
+		local roll = _DeterministicRandomLogic:LegacyFacilityRollV1(seed, weighted.totalWeight)
+		local cumulative = 0
+		for _, definition in ipairs(weighted.definitions) do
+			cumulative += definition.weight
+			if roll < cumulative then return definition.tag end
 		end
-		if tag == "CAUTIOUS" then
-			return { tag = tag, traceCheckBonusBp = 500, trapCheckBonusBp = 500, mobilityFlat = -1 }
-		end
-		if tag == "COMPASSIONATE" then return { tag = tag, healingDoneBp = 500 } end
-		if tag == "CUNNING" then return { tag = tag, ambushDamageBp = 500 } end
-		if tag == "LUCKY" then
-			return { tag = tag, partyLuckCalcFlat = 2, luckySkillEffectBp = 500, damageDoneBp = -200 }
-		end
-		if tag == "CHARISMATIC" then return { tag = tag, charismaAuraFlat = 1 } end
-		return { tag = "" }
+		return weighted.definitions[1].tag
 	end
 
 	method integer ClampPracticalStat(number value)
 		-- Keeps equipment, passive, and aura-inclusive practical stats inside the GDD cap.
-		return math.max(0, math.min(self.PracticalStatCap, math.floor((value or 0) + 0.00001)))
+		if not self:EnsureLoaded() then return 0 end
+		local floorTolerance = 0.00001
+		local practicalStatCap = _CharacterLifecycleCatalogLogic:GetPracticalStatCap()
+		return math.max(0, math.min(practicalStatCap, math.floor((value or 0) + floorTolerance)))
 	end
 
 	method table ClampPracticalStats(table stats)
@@ -103,9 +133,11 @@ script PersonalityPolicyLogic extends Logic
 		-- Do not materialize absent derived fields as zero. A zero maxHp is truthy in
 		-- Lua and prevents the combat builder from running its normal stat formula,
 		-- which made personality-neutral fixtures spawn dead on tick 1.
-		if snapshot.attack ~= nil then adjusted.attack = snapshot.attack + (stats.str - originalStats.str) * 3 end
-		if snapshot.magic ~= nil then adjusted.magic = snapshot.magic + (stats.int - originalStats.int) * 3 end
-		if snapshot.maxHp ~= nil then adjusted.maxHp = snapshot.maxHp + (stats.vit - originalStats.vit) * 12 end
+		local offenseMultiplier = _CombatRuntimeCatalogLogic:GetInteger("SNAPSHOT_OFFENSE_STAT_MULTIPLIER")
+		local hpMultiplier = _CombatRuntimeCatalogLogic:GetInteger("SNAPSHOT_HP_VIT_MULTIPLIER")
+		if snapshot.attack ~= nil then adjusted.attack = snapshot.attack + (stats.str - originalStats.str) * offenseMultiplier end
+		if snapshot.magic ~= nil then adjusted.magic = snapshot.magic + (stats.int - originalStats.int) * offenseMultiplier end
+		if snapshot.maxHp ~= nil then adjusted.maxHp = snapshot.maxHp + (stats.vit - originalStats.vit) * hpMultiplier end
 		return adjusted
 	end
 
@@ -163,14 +195,6 @@ script PersonalityPolicyLogic extends Logic
 			if string.lower(value or "") == expected then return true end
 		end
 		return false
-	end
-
-	method string UpgradeTraceIntelTier(string tier)
-		-- Advances one deterministic trace-intel step when the cautious +5%p check succeeds.
-		local nextTier = { NOT_FOUND = "PRESENCE_ONLY", PRESENCE_ONLY = "APPROXIMATE_AGE",
-			APPROXIMATE_AGE = "EXACT_AGE_AND_DIRECTION",
-			EXACT_AGE_AND_DIRECTION = "DIRECTION_AGE_AND_INJURY" }
-		return nextTier[string.upper(tier or "")] or (tier or "NOT_FOUND")
 	end
 
 end

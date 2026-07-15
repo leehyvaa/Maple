@@ -1,828 +1,320 @@
 @Logic
 script MasterDataRepositoryLogic extends Logic
 
-	property table Rules = nil
-
-	property table GrowthPolicies = nil
-
-	property table GrowthPolicyOrder = nil
-
-	property table Directives = nil
-
-	property table LifecycleFacilities = nil
-
-	property table LifecycleJobs = nil
-
-	property table LevelGrowth = nil
-
-	property table StarterRoster = nil
-
-	property table GrowthGrades = nil
-
-	property table GrowthGradeOrder = nil
-
-	property table PotentialGrowth = nil
-
-	property table SettlementRewards = nil
-
-	property table InventoryBootstrap = nil
-
-	property table CombatSkills = nil
-
-	property table CombatEncounters = nil
-
-	property table CombatRules = nil
-
-	property table CombatEffectNodes = nil
-
-	property table CombatEffectChildren = nil
-
-	property table Monsters = nil
-
-	property table DungeonMonsterPools = nil
-
-	property table MonsterEncounterPools = nil
-
-	property table Events = nil
-
-	property table EventOrder = nil
-
-	property table EventChoicesByEvent = nil
-
-	property table EventPools = nil
-
-	property table Traps = nil
-
-	property table TrapPools = nil
-
 	property boolean DungeonContentReady = false
 
 	property boolean IsReady = false
 
 	@ExecSpace("ServerOnly")
 	method void OnBeginPlay()
-		-- Loads and validates operational master data once per world session.
 		self.IsReady = self:EnsureLoaded()
-		if self.IsReady then log("DE-DATA MASTER_READY rules=" .. tostring(self:Count(self.Rules)) .. " policies=" .. tostring(self:Count(self.GrowthPolicies)) .. " directives=" .. tostring(self:Count(self.Directives)) .. " source=UserDataSet")
-		else log_error("DE-DATA MASTER_INVALID authoritative systems are blocked") end
+		if self.IsReady then
+			log("DE-DATA MASTER_READY calendarRules=" .. tostring(_CalendarRuleCatalogLogic:GetRuleCount())
+				.. " policies=" .. tostring(_CharacterProgressionRepositoryLogic:GetGrowthPolicyCount())
+				.. " directives=" .. tostring(_AutoExplorationPolicyCatalogLogic:GetDirectiveCount())
+				.. " source=UserDataSet")
+		else
+			log_error("DE-DATA MASTER_INVALID authoritative systems are blocked")
+		end
 	end
 
 	@ExecSpace("ServerOnly")
 	method boolean EnsureLoaded()
-		-- Lazily loads tables so Logic initialization order cannot produce nil reads.
+		-- Compatibility facade keeps the original all-or-nothing readiness contract.
 		if self.IsReady then return true end
-		local rules = _DataService:GetTable("M2RuntimeRuleData") local policies = _DataService:GetTable("M2GrowthPolicyData")
-		local directives = _DataService:GetTable("M2AutoDirectiveData") local facilities = _DataService:GetTable("M2LifecycleFacilityData")
-		local jobs = _DataService:GetTable("M2LifecycleJobData") local levels = _DataService:GetTable("M2LevelGrowthData") local roster = _DataService:GetTable("M2StarterRosterData")
-		local grades = _DataService:GetTable("M2GrowthGradeData") local potentials = _DataService:GetTable("M2PotentialGrowthData")
-		local settlements = _DataService:GetTable("M2SettlementRewardData") local inventory = _DataService:GetTable("M2InventoryBootstrapData")
-		local combatSkills = _DataService:GetTable("M2CombatSkillData") local combatEffects = _DataService:GetTable("M2CombatEffectData") local combatEncounters = _DataService:GetTable("M2CombatEncounterData") local combatRules = _DataService:GetTable("M2CombatFormulaData")
-		if rules == nil or policies == nil or directives == nil or facilities == nil or jobs == nil or levels == nil or roster == nil
-			or grades == nil or potentials == nil or settlements == nil or inventory == nil or combatSkills == nil or combatEffects == nil or combatEncounters == nil or combatRules == nil then return false end
-		self.Rules = {}
-		for row = 1, rules:GetRowCount() do local id = rules:GetCell(row, "ruleId") local value = tonumber(rules:GetCell(row, "numberValue")) if id == "" or value == nil or self.Rules[id] ~= nil then return false end self.Rules[id] = value end
-		self.GrowthPolicies = {} self.GrowthPolicyOrder = {}
-		for row = 1, policies:GetRowCount() do local id = policies:GetCell(row, "policyId") local sortOrder = tonumber(policies:GetCell(row, "sortOrder")) if id == "" or sortOrder == nil or self.GrowthPolicies[id] ~= nil then return false end self.GrowthPolicies[id] = { primary = self:SplitList(policies:GetCell(row, "primaryStats")), secondary = self:SplitList(policies:GetCell(row, "secondaryStats")) } table.insert(self.GrowthPolicyOrder, { sortOrder = sortOrder, policyId = id }) end
-		table.sort(self.GrowthPolicyOrder, function(a, b) return a.sortOrder < b.sortOrder end)
-		self.Directives = {}
-		for row = 1, directives:GetRowCount() do
-			local id = directives:GetCell(row, "directiveId") if id == "" or self.Directives[id] ~= nil then return false end
-			self.Directives[id] = { target = directives:GetCell(row, "target"), nodeScore = tonumber(directives:GetCell(row, "nodeScore")), lowSupplyThreshold = tonumber(directives:GetCell(row, "lowSupplyThreshold")), lowSupplyScore = tonumber(directives:GetCell(row, "lowSupplyScore")), closureScore = tonumber(directives:GetCell(row, "closureScore")), forceRestNode = directives:GetCell(row, "forceRestNode"), forcePortNode = directives:GetCell(row, "forcePortNode"), bossNode = directives:GetCell(row, "bossNode") }
-			if self.Directives[id].target == "" or self.Directives[id].nodeScore == nil then return false end
-		end
-		self.LifecycleFacilities = {}
-		for row = 1, facilities:GetRowCount() do local level = tonumber(facilities:GetCell(row, "level")) if level == nil or self.LifecycleFacilities[level] ~= nil then return false end self.LifecycleFacilities[level] = { slots = tonumber(facilities:GetCell(row, "scoutSlots")), durationMs = tonumber(facilities:GetCell(row, "scoutDurationMs")), weights = { tonumber(facilities:GetCell(row, "weightLow")), tonumber(facilities:GetCell(row, "weightMid")), tonumber(facilities:GetCell(row, "weightHigh")), tonumber(facilities:GetCell(row, "weightRare")), tonumber(facilities:GetCell(row, "weightLegend")) }, preferenceBoost = tonumber(facilities:GetCell(row, "preferenceBoost")), upgradeToken = tonumber(facilities:GetCell(row, "upgradeToken")), upgradeLowOre = tonumber(facilities:GetCell(row, "upgradeLowOre")), upgradeHighOre = tonumber(facilities:GetCell(row, "upgradeHighOre")), upgradeRareResource = tonumber(facilities:GetCell(row, "upgradeRareResource")) } end
-		self.LifecycleJobs = {}
-		for row = 1, jobs:GetRowCount() do
-			local id = jobs:GetCell(row, "ruleId") if id == "" or self.LifecycleJobs[id] ~= nil then return false end
-			local costs = { schemaVersion = 1 }
-			for index = 1, 5 do local costId = jobs:GetCell(row, "cost" .. tostring(index) .. "Id") local amount = tonumber(jobs:GetCell(row, "cost" .. tostring(index) .. "Amount")) if costId ~= nil and costId ~= "" then if amount == nil then return false end costs[costId] = amount end end
-			self.LifecycleJobs[id] = { jobKind = jobs:GetCell(row, "jobKind"), promotion = tonumber(jobs:GetCell(row, "promotion")), durationMs = tonumber(jobs:GetCell(row, "durationMs")), refundRate = tonumber(jobs:GetCell(row, "refundRate")), costs = costs }
-		end
-		self.LevelGrowth = {}
-		for row = 1, levels:GetRowCount() do local level = tonumber(levels:GetCell(row, "level")) if level == nil or self.LevelGrowth[level] ~= nil then return false end self.LevelGrowth[level] = { requiredExp = tonumber(levels:GetCell(row, "requiredExp")), generalSkillChance = tonumber(levels:GetCell(row, "generalSkillChance")) } end
-		-- BALANCE_0.2.0 owns the canonical level curve; retain the dataset's independent skill chances.
-		local canonicalRequiredExp = { 100, 160, 240, 340, 460, 600, 780, 980, 1240, 0 }
-		for level = 1, #canonicalRequiredExp do
-			if self.LevelGrowth[level] == nil then return false end
-			self.LevelGrowth[level].requiredExp = canonicalRequiredExp[level]
-		end
-		self.StarterRoster = {} local seen = {}
-		for row = 1, roster:GetRowCount() do local entry = { sortOrder = tonumber(roster:GetCell(row, "sortOrder")), characterId = roster:GetCell(row, "characterId"), templateId = roster:GetCell(row, "templateId"), scoutTemplateId = roster:GetCell(row, "scoutTemplateId"), uniqueSkillId = roster:GetCell(row, "uniqueSkillId"), squadId = roster:GetCell(row, "squadId"), isActive = roster:GetCell(row, "isActive") == "true" } if entry.sortOrder == nil or entry.characterId == "" or entry.templateId == "" or entry.scoutTemplateId == "" or entry.uniqueSkillId == "" or seen[entry.characterId] then return false end seen[entry.characterId] = true table.insert(self.StarterRoster, entry) end
-		table.sort(self.StarterRoster, function(a, b) return a.sortOrder < b.sortOrder end)
-		self.GrowthGrades = {} self.GrowthGradeOrder = {}
-		for row = 1, grades:GetRowCount() do local grade = grades:GetCell(row, "grade") local entry = { grade = grade, minAbility = tonumber(grades:GetCell(row, "minAbility")), instructorBonusPercent = tonumber(grades:GetCell(row, "instructorBonusPercent")), inheritedBaseBp = tonumber(grades:GetCell(row, "inheritedBaseBp")) } if grade == "" or entry.minAbility == nil or entry.instructorBonusPercent == nil or entry.inheritedBaseBp == nil or self.GrowthGrades[grade] ~= nil then return false end self.GrowthGrades[grade] = entry table.insert(self.GrowthGradeOrder, entry) end
-		table.sort(self.GrowthGradeOrder, function(a, b) return a.minAbility > b.minAbility end)
-		self.PotentialGrowth = {}
-		for row = 1, potentials:GetRowCount() do local entry = { minPotential = tonumber(potentials:GetCell(row, "minPotential")), maxPotentialExclusive = tonumber(potentials:GetCell(row, "maxPotentialExclusive")), gain = tonumber(potentials:GetCell(row, "gain")) } if entry.minPotential == nil or entry.maxPotentialExclusive == nil or entry.gain == nil or entry.maxPotentialExclusive <= entry.minPotential then return false end table.insert(self.PotentialGrowth, entry) end
-		table.sort(self.PotentialGrowth, function(a, b) return a.minPotential < b.minPotential end)
-		self.SettlementRewards = {}
-		for row = 1, settlements:GetRowCount() do local outcome = settlements:GetCell(row, "outcome") local entry = { retainedBp = tonumber(settlements:GetCell(row, "retainedBp")), baseGold = tonumber(settlements:GetCell(row, "baseGold")), expPerCharacter = tonumber(settlements:GetCell(row, "expPerCharacter")), itemTemplateId = settlements:GetCell(row, "itemTemplateId"), itemKind = settlements:GetCell(row, "itemKind"), quantityBase = tonumber(settlements:GetCell(row, "quantityBase")), quantityModulo = tonumber(settlements:GetCell(row, "quantityModulo")) } if outcome == "" or entry.retainedBp == nil or entry.baseGold == nil or entry.expPerCharacter == nil or entry.quantityBase == nil or entry.quantityModulo == nil or entry.quantityModulo < 1 then return false end self.SettlementRewards[outcome] = entry end
-		self.InventoryBootstrap = { capacity = 0, items = {}, characterIds = {} }
-		for row = 1, inventory:GetRowCount() do
-			local kind = inventory:GetCell(row, "recordKind")
-			if kind == "CONFIG" then self.InventoryBootstrap.capacity = tonumber(inventory:GetCell(row, "capacity")) or 0
-			elseif kind == "ITEM" then local instanceId = inventory:GetCell(row, "instanceId") if instanceId == "" or self.InventoryBootstrap.items[instanceId] ~= nil then return false end self.InventoryBootstrap.items[instanceId] = { itemInstanceId = instanceId, templateId = inventory:GetCell(row, "templateId"), kind = "EQUIPMENT", slot = inventory:GetCell(row, "slot"), minLevel = tonumber(inventory:GetCell(row, "minLevel")), locked = false, boundCharacterId = "", bonuses = { str = tonumber(inventory:GetCell(row, "str")) or 0, agi = tonumber(inventory:GetCell(row, "agi")) or 0, int = tonumber(inventory:GetCell(row, "int")) or 0, vit = tonumber(inventory:GetCell(row, "vit")) or 0, sense = tonumber(inventory:GetCell(row, "sense")) or 0, luck = tonumber(inventory:GetCell(row, "luck")) or 0 } }
-			elseif kind == "CHARACTER" then local characterId = inventory:GetCell(row, "characterId") if characterId == "" then return false end table.insert(self.InventoryBootstrap.characterIds, characterId)
-			else return false end
-		end
-		if self.InventoryBootstrap.capacity < 1 then return false end
-		self.CombatEffectNodes = {} self.CombatEffectChildren = {}
-		for row = 1, combatEffects:GetRowCount() do
-			local skillId = combatEffects:GetCell(row, "skillId") local nodeId = combatEffects:GetCell(row, "nodeId") local parentNodeId = combatEffects:GetCell(row, "parentNodeId") local key = skillId .. ":" .. nodeId
-			if skillId == "" or nodeId == "" or self.CombatEffectNodes[key] ~= nil then return false end
-			local node = { skillId = skillId, nodeId = nodeId, parentNodeId = parentNodeId, branch = combatEffects:GetCell(row, "branch"), sortOrder = tonumber(combatEffects:GetCell(row, "sortOrder")), kind = combatEffects:GetCell(row, "kind"), damageType = combatEffects:GetCell(row, "damageType"), coefficientBp = self:OptionalNumber(combatEffects:GetCell(row, "coefficientBp")), statusId = combatEffects:GetCell(row, "statusId"), durationTicks = self:OptionalNumber(combatEffects:GetCell(row, "durationTicks")), magnitudeBp = self:OptionalNumber(combatEffects:GetCell(row, "magnitudeBp")), criticalBonusBp = self:OptionalNumber(combatEffects:GetCell(row, "criticalBonusBp")), projectileKind = combatEffects:GetCell(row, "projectileKind"), speedMilliPerTick = self:OptionalNumber(combatEffects:GetCell(row, "speedMilliPerTick")), condition = combatEffects:GetCell(row, "condition"), targetRule = combatEffects:GetCell(row, "targetRule"), amount = self:OptionalNumber(combatEffects:GetCell(row, "amount")), tickInterval = self:OptionalNumber(combatEffects:GetCell(row, "tickInterval")), count = self:OptionalNumber(combatEffects:GetCell(row, "count")), distanceMilli = self:OptionalNumber(combatEffects:GetCell(row, "distanceMilli")), element = combatEffects:GetCell(row, "element") }
-			if node.sortOrder == nil or node.kind == "" then return false end self.CombatEffectNodes[key] = node
-			if parentNodeId ~= "" then local parentKey = skillId .. ":" .. parentNodeId self.CombatEffectChildren[parentKey] = self.CombatEffectChildren[parentKey] or {} table.insert(self.CombatEffectChildren[parentKey], node) end
-		end
-		for _, children in pairs(self.CombatEffectChildren) do table.sort(children, function(a, b) return a.sortOrder < b.sortOrder end) end
-		self.CombatSkills = { PARTY = {}, MONSTER = {} }
-		for row = 1, combatSkills:GetRowCount() do local ownerKind = combatSkills:GetCell(row, "ownerKind") local ownerIndex = tonumber(combatSkills:GetCell(row, "ownerIndex")) local skillId = combatSkills:GetCell(row, "skillId") if self.CombatSkills[ownerKind] == nil or ownerIndex == nil or skillId == "" then return false end local effect = self:BuildCombatEffectNode(skillId, "root") local entry = { id = skillId, targetRule = combatSkills:GetCell(row, "targetRule"), windupTicks = tonumber(combatSkills:GetCell(row, "windupTicks")), recoveryTicks = tonumber(combatSkills:GetCell(row, "recoveryTicks")), cooldownTicks = tonumber(combatSkills:GetCell(row, "cooldownTicks")), effect = effect } if entry.windupTicks == nil or effect == nil then return false end self.CombatSkills[ownerKind][ownerIndex] = entry end
-		self.CombatEncounters = {}
-		for row = 1, combatEncounters:GetRowCount() do local encounterKind = combatEncounters:GetCell(row, "encounterKind") local skillId = combatEncounters:GetCell(row, "skillId") local skill = nil for _, candidate in pairs(self.CombatSkills.MONSTER) do if candidate.id == skillId then skill = candidate break end end if encounterKind == "" or skill == nil then return false end self.CombatEncounters[encounterKind] = self.CombatEncounters[encounterKind] or {} table.insert(self.CombatEncounters[encounterKind], { sortOrder = tonumber(combatEncounters:GetCell(row, "sortOrder")), id = combatEncounters:GetCell(row, "monsterId"), maxHp = tonumber(combatEncounters:GetCell(row, "maxHp")), attack = tonumber(combatEncounters:GetCell(row, "attack")), magic = tonumber(combatEncounters:GetCell(row, "magic")), defense = tonumber(combatEncounters:GetCell(row, "defense")), resist = tonumber(combatEncounters:GetCell(row, "resist")), positionMilli = tonumber(combatEncounters:GetCell(row, "positionMilli")), speedPerTick = tonumber(combatEncounters:GetCell(row, "speedPerTick")), rangeMilli = tonumber(combatEncounters:GetCell(row, "rangeMilli")), statusReductionBp = tonumber(combatEncounters:GetCell(row, "statusReductionBp")), boss = combatEncounters:GetCell(row, "boss") == "true", element = combatEncounters:GetCell(row, "element"), skill = skill }) end
-		for _, encounter in pairs(self.CombatEncounters) do table.sort(encounter, function(a, b) return a.sortOrder < b.sortOrder end) end
-		self.CombatRules = {} for row = 1, combatRules:GetRowCount() do local id = combatRules:GetCell(row, "ruleId") local value = tonumber(combatRules:GetCell(row, "numberValue")) if id == "" or value == nil or self.CombatRules[id] ~= nil then return false end self.CombatRules[id] = value end
-		-- Critical chance has no global base; only explicit weapon, skill, trait, or buff sources contribute.
-		self.CombatRules.BASE_CRITICAL_BP = 0
-		if not self:LoadDungeonContent() then return false end
-		self.IsReady = true return true
+		if not _CalendarRuleCatalogLogic:EnsureLoaded() then return false end
+		if not _CharacterProgressionRepositoryLogic:EnsureLoaded() then return false end
+		if not _CharacterLifecycleCatalogLogic:EnsureLoaded() then return false end
+		if not _SkillGrowthRuleCatalogLogic:EnsureLoaded() then return false end
+		if not _AutoExplorationPolicyCatalogLogic:EnsureLoaded() then return false end
+		if not _CombatDefinitionRepositoryLogic:EnsureLoaded() then return false end
+		if not _DungeonContentRepositoryLogic:EnsureLoaded() then return false end
+		self.DungeonContentReady = true
+		self.IsReady = true
+		return true
 	end
 
 	@ExecSpace("ServerOnly")
 	method string ReadRequiredString(any data, integer row, string column)
-		-- Reads a required non-empty CSV cell without substituting a default.
-		local value = data:GetCell(row, column)
-		if value == nil or value == "" or string.match(value, "^%s*$") ~= nil then return "" end
-		return value
+		return _DungeonContentRepositoryLogic:ReadRequiredString(data, row, column)
 	end
 
 	@ExecSpace("ServerOnly")
 	method any ReadRequiredNumber(any data, integer row, string column, number minimum, number maximum)
-		-- Parses a finite required number and rejects malformed or out-of-range cells.
-		local raw = data:GetCell(row, column)
-		if raw == nil or raw == "" then return nil end
-		if string.match(raw, "^%-?%d+$") == nil and string.match(raw, "^%-?%d+%.%d+$") == nil then return nil end
-		local value = tonumber(raw)
-		if value == nil or value ~= value or value < minimum or value > maximum then return nil end
-		return value
+		return _DungeonContentRepositoryLogic:ReadRequiredNumber(data, row, column, minimum, maximum)
 	end
 
 	@ExecSpace("ServerOnly")
 	method any ReadRequiredInteger(any data, integer row, string column, integer minimum, integer maximum)
-		-- Parses a required integer and rejects decimal, malformed, and out-of-range cells.
-		local value = self:ReadRequiredNumber(data, row, column, minimum, maximum)
-		if value == nil or value ~= math.floor(value) then return nil end
-		return math.floor(value)
+		return _DungeonContentRepositoryLogic:ReadRequiredInteger(data, row, column, minimum, maximum)
 	end
 
 	@ExecSpace("ServerOnly")
 	method any ReadRequiredBoolean(any data, integer row, string column)
-		-- Accepts only canonical lower-case CSV booleans.
-		local raw = data:GetCell(row, column)
-		if raw == "true" then return true end
-		if raw == "false" then return false end
-		return nil
+		return _DungeonContentRepositoryLogic:ReadRequiredBoolean(data, row, column)
 	end
 
 	@ExecSpace("ServerOnly")
 	method any DecodeRequiredJson(any data, integer row, string column)
-		-- Decodes a required canonical JSON cell; malformed JSON fails the repository load.
-		local raw = data:GetCell(row, column)
-		if raw == nil or raw == "" then return nil end
-		local decoded = _HttpService:JSONDecode(raw)
-		if type(decoded) ~= "table" then return nil end
-		return decoded
+		return _DungeonContentRepositoryLogic:DecodeRequiredJson(data, row, column)
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean LoadContentThemes(any data)
+		return _DungeonContentRepositoryLogic:LoadContentThemes(data)
 	end
 
 	@ExecSpace("ServerOnly")
 	method string NormalizeContentTheme(string themeId)
-		-- Normalizes canonical source names to the runtime dungeon theme identifiers.
-		local value = string.upper(themeId or "FOREST")
-		if value == "VOLCANO" then return "LAVA" end
-		if value == "GLACIER" then return "SNOW" end
-		return value
+		return _DungeonContentRepositoryLogic:NormalizeContentTheme(themeId)
 	end
 
 	@ExecSpace("ServerOnly")
 	method boolean IsKnownContentTheme(string themeId, boolean allowCommon)
-		-- Restricts content references to the five production themes and optional COMMON scope.
-		if allowCommon and themeId == "COMMON" then return true end
-		return themeId == "FOREST" or themeId == "LAVA" or themeId == "SNOW"
-			or themeId == "RUINS" or themeId == "UNDERWATER"
+		return _DungeonContentRepositoryLogic:IsKnownContentTheme(themeId, allowCommon)
 	end
 
 	@ExecSpace("ServerOnly")
 	method boolean ValidateCanonicalOperations(table operations)
-		-- Rejects unsupported operation names and broken nested monster-pool references.
-		local supported = {
-			CONSUME_ACTION = true, DROP_SKILL_STONE = true, ENVIRONMENT_DAMAGE_IMMUNITY = true,
-			GRANT_FARM_PROFILE_RATE = true, IGNORE_POST_COMBAT_SUPPLY_COST = true,
-			IGNORE_THEME_MOBILITY_PENALTY = true, MOVE_ALONG_SELECTED_PATH = true,
-			NEXT_COMBAT_START_STATUS = true, NEXT_ELITE_DROP_RATE = true,
-			PARTY_HEAL_MAX_HP_RATE = true, PARTY_MAX_HP_DAMAGE_RATE = true,
-			REMOVE_ALL_TRACES = true, RESOURCE_FLAT = true, RESOURCE_FLAT_CHANCE = true,
-			RESOURCE_RANGE = true, RESOURCE_RATE_LOSS = true, REVEAL_MAP_FIELDS = true,
-			REVEAL_NEXT_NODE_TYPE = true, REVEAL_NODES = true, ROLL_EQUIPMENT_DROP = true,
-			ROLL_EQUIPMENT_DROP_KEEP_HIGHEST = true, ROLL_INJURY = true, RUN_MODIFIER = true,
-			START_ELITE_ENCOUNTER = true, START_MONSTER_ENCOUNTER = true, SUPPLY_FLAT = true,
-			TARGET_MAX_HP_DAMAGE_RATE = true, WEIGHTED_REWARD = true
-		}
-		for _, operation in ipairs(operations or {}) do
-			if type(operation) ~= "table" or supported[operation.op or ""] ~= true then return false end
-			if operation.op == "START_MONSTER_ENCOUNTER" and self.MonsterEncounterPools[operation.pool_id or ""] == nil then return false end
-			if operation.op == "WEIGHTED_REWARD" then
-				if type(operation.entries) ~= "table" or #operation.entries < 1 then return false end
-				for _, entry in ipairs(operation.entries) do
-					if type(entry) ~= "table" or type(entry.weight) ~= "number" or entry.weight <= 0
-						or not self:ValidateCanonicalOperations(entry.effects or {}) then return false end
-				end
-			end
-		end
-		return true
+		return _DungeonContentRepositoryLogic:ValidateCanonicalOperations(operations)
 	end
 
 	@ExecSpace("ServerOnly")
 	method boolean LoadDungeonContent()
-		-- Loads the canonical monster, encounter, event, and trap authority once per session.
-		if self.DungeonContentReady then return true end
-		local monsterData = _DataService:GetTable("M2MonsterFullData")
-		local dungeonPoolData = _DataService:GetTable("M2DungeonMonsterPoolData")
-		local encounterPoolData = _DataService:GetTable("M2MonsterEncounterPoolData")
-		local eventData = _DataService:GetTable("M2EventData")
-		local choiceData = _DataService:GetTable("M2EventChoiceData")
-		local eventPoolData = _DataService:GetTable("M2EventPoolData")
-		local trapData = _DataService:GetTable("M2TrapData")
-		local trapPoolData = _DataService:GetTable("M2TrapPoolData")
-		if monsterData == nil or dungeonPoolData == nil or encounterPoolData == nil or eventData == nil
-			or choiceData == nil or eventPoolData == nil or trapData == nil or trapPoolData == nil then
-			log_error("DE-DATA DUNGEON_CONTENT_TABLE_MISSING")
-			return false
-		end
-		if monsterData:GetRowCount() ~= 32 or dungeonPoolData:GetRowCount() ~= 128
-			or encounterPoolData:GetRowCount() ~= 14 or eventData:GetRowCount() ~= 18
-			or choiceData:GetRowCount() ~= 22 or eventPoolData:GetRowCount() ~= 50
-			or trapData:GetRowCount() ~= 4 or trapPoolData:GetRowCount() ~= 20 then
-			log_error("DE-DATA DUNGEON_CONTENT_COUNT_INVALID")
-			return false
-		end
-		
-		self.Monsters = {}
-		for row = 1, monsterData:GetRowCount() do
-			local monsterId = self:ReadRequiredString(monsterData, row, "monsterId")
-			local displayName = self:ReadRequiredString(monsterData, row, "displayName")
-			local sourceGrade = self:ReadRequiredString(monsterData, row, "sourceGrade")
-			local sourceGradeOrder = self:ReadRequiredInteger(monsterData, row, "sourceGradeOrder", 1, 4)
-			local themeId = self:NormalizeContentTheme(self:ReadRequiredString(monsterData, row, "themeId"))
-			local monsterKind = self:ReadRequiredString(monsterData, row, "monsterKind")
-			local hp = self:ReadRequiredInteger(monsterData, row, "hp", 1, 100000000)
-			local attack = self:ReadRequiredInteger(monsterData, row, "attack", 1, 1000000)
-			local damageType = self:ReadRequiredString(monsterData, row, "damageType")
-			local attackIntervalMs = self:ReadRequiredInteger(monsterData, row, "attackIntervalMs", 50, 600000)
-			local physicalReductionBp = self:ReadRequiredInteger(monsterData, row, "physicalReductionBp", 0, 10000)
-			local magicReductionBp = self:ReadRequiredInteger(monsterData, row, "magicReductionBp", 0, 10000)
-			local dodgeBp = self:ReadRequiredInteger(monsterData, row, "dodgeBp", 0, 10000)
-			local elementDefense = self:DecodeRequiredJson(monsterData, row, "elementDefenseJson")
-			local basicAttack = self:DecodeRequiredJson(monsterData, row, "basicAttackJson")
-			local patterns = self:DecodeRequiredJson(monsterData, row, "patternsJson")
-			local dropTableId = self:ReadRequiredString(monsterData, row, "dropTableId")
-			local localeKey = self:ReadRequiredString(monsterData, row, "localeKey")
-			if monsterId == "" or displayName == "" or sourceGrade == "" or sourceGradeOrder == nil or not self:IsKnownContentTheme(themeId, false)
-				or (monsterKind ~= "NORMAL" and monsterKind ~= "ELITE" and monsterKind ~= "BOSS")
-				or hp == nil or attack == nil or damageType == "" or attackIntervalMs == nil
-				or physicalReductionBp == nil or magicReductionBp == nil or dodgeBp == nil
-				or elementDefense == nil or basicAttack == nil or patterns == nil or dropTableId == "" or localeKey == ""
-				or self.Monsters[monsterId] ~= nil then
-				log_error("DE-DATA MONSTER_ROW_INVALID row=" .. tostring(row) .. " id=" .. tostring(monsterId))
-				return false
-			end
-			self.Monsters[monsterId] = { monsterId = monsterId, displayName = displayName,
-				sourceGrade = sourceGrade, sourceGradeOrder = sourceGradeOrder, themeId = themeId,
-				monsterKind = monsterKind, hp = hp, attack = attack, damageType = damageType,
-				attackKind = damageType == "MAGIC" and "RANGED" or "MELEE", attackIntervalMs = attackIntervalMs,
-				physicalReductionBp = physicalReductionBp, magicReductionBp = magicReductionBp,
-				dodgeBp = dodgeBp, elementDefense = elementDefense, basicAttack = basicAttack,
-				patterns = patterns, dropTableId = dropTableId, localeKey = localeKey }
-		end
-		
-		self.DungeonMonsterPools = {}
-		local dungeonPoolSeen = {}
-		for row = 1, dungeonPoolData:GetRowCount() do
-			local dungeonId = self:ReadRequiredString(dungeonPoolData, row, "dungeonId")
-			local monsterId = self:ReadRequiredString(dungeonPoolData, row, "monsterId")
-			local role = self:ReadRequiredString(dungeonPoolData, row, "monsterRole")
-			local weight = self:ReadRequiredInteger(dungeonPoolData, row, "weight", 1, 1000000)
-			local duplicateKey = dungeonId .. ":" .. role .. ":" .. monsterId
-			if dungeonId == "" or self.Monsters[monsterId] == nil or self.Monsters[monsterId].monsterKind ~= role
-				or (role ~= "NORMAL" and role ~= "ELITE" and role ~= "BOSS") or weight == nil or dungeonPoolSeen[duplicateKey] then
-				log_error("DE-DATA DUNGEON_MONSTER_POOL_INVALID row=" .. tostring(row))
-				return false
-			end
-			dungeonPoolSeen[duplicateKey] = true
-			local pool = self.DungeonMonsterPools[dungeonId]
-			if pool == nil then pool = { NORMAL = {}, ELITE = {}, BOSS = {}, ALL = {} } self.DungeonMonsterPools[dungeonId] = pool end
-			local entry = { monsterId = monsterId, weight = weight }
-			table.insert(pool[role], entry)
-			table.insert(pool.ALL, entry)
-		end
-		if self:Count(self.DungeonMonsterPools) ~= 20 then return false end
-		for dungeonId, pool in pairs(self.DungeonMonsterPools) do
-			if #pool.NORMAL < 3 or #pool.ELITE < 1 or #pool.BOSS < 1 then
-				log_error("DE-DATA DUNGEON_MONSTER_ROLE_COVERAGE_INVALID dungeon=" .. tostring(dungeonId))
-				return false
-			end
-		end
-		
-		self.MonsterEncounterPools = {}
-		local encounterSlotSeen = {}
-		for row = 1, encounterPoolData:GetRowCount() do
-			local poolId = self:ReadRequiredString(encounterPoolData, row, "poolId")
-			local encounterId = self:ReadRequiredString(encounterPoolData, row, "encounterId")
-			local encounterWeight = self:ReadRequiredInteger(encounterPoolData, row, "encounterWeight", 1, 1000000)
-			local slotOrder = self:ReadRequiredInteger(encounterPoolData, row, "slotOrder", 1, 32)
-			local monsterId = self:ReadRequiredString(encounterPoolData, row, "monsterId")
-			local minCount = self:ReadRequiredInteger(encounterPoolData, row, "minCount", 1, 32)
-			local maxCount = self:ReadRequiredInteger(encounterPoolData, row, "maxCount", 1, 32)
-			local slotKey = poolId .. ":" .. encounterId .. ":" .. tostring(slotOrder)
-			if poolId == "" or encounterId == "" or encounterWeight == nil or slotOrder == nil
-				or self.Monsters[monsterId] == nil or minCount == nil or maxCount == nil or maxCount < minCount
-				or encounterSlotSeen[slotKey] then return false end
-			encounterSlotSeen[slotKey] = true
-			local pool = self.MonsterEncounterPools[poolId]
-			if pool == nil then pool = { encounterOrder = {}, encounters = {} } self.MonsterEncounterPools[poolId] = pool end
-			local encounter = pool.encounters[encounterId]
-			if encounter == nil then encounter = { encounterId = encounterId, weight = encounterWeight, members = {} } pool.encounters[encounterId] = encounter table.insert(pool.encounterOrder, encounter)
-			elseif encounter.weight ~= encounterWeight then return false end
-			table.insert(encounter.members, { slotOrder = slotOrder, monsterId = monsterId, minCount = minCount, maxCount = maxCount })
-		end
-		for _, pool in pairs(self.MonsterEncounterPools) do
-			for _, encounter in ipairs(pool.encounterOrder) do table.sort(encounter.members, function(a, b) return a.slotOrder < b.slotOrder end) end
-		end
-		
-		self.Events = {}
-		self.EventOrder = {}
-		self.EventChoicesByEvent = {}
-		for row = 1, eventData:GetRowCount() do
-			local eventId = self:ReadRequiredString(eventData, row, "eventId")
-			local displayName = self:ReadRequiredString(eventData, row, "displayName")
-			local poolKind = self:ReadRequiredString(eventData, row, "poolKind")
-			local themeId = self:NormalizeContentTheme(self:ReadRequiredString(eventData, row, "themeId"))
-			local weight = self:ReadRequiredInteger(eventData, row, "weight", 1, 1000000)
-			local localeKey = self:ReadRequiredString(eventData, row, "localeKey")
-			if eventId == "" or displayName == "" or (poolKind ~= "COMMON" and poolKind ~= "THEME")
-				or not self:IsKnownContentTheme(themeId, true) or weight == nil or localeKey == "" or self.Events[eventId] ~= nil then return false end
-			if (poolKind == "COMMON" and themeId ~= "COMMON") or (poolKind == "THEME" and themeId == "COMMON") then return false end
-			self.Events[eventId] = { eventId = eventId, id = eventId, displayName = displayName, name = displayName,
-				poolKind = poolKind, themeId = themeId, theme = themeId, weight = weight, localeKey = localeKey, choices = {} }
-			table.insert(self.EventOrder, self.Events[eventId])
-			self.EventChoicesByEvent[eventId] = self.Events[eventId].choices
-		end
-		local choiceSeen = {}
-		for row = 1, choiceData:GetRowCount() do
-			local choiceId = self:ReadRequiredString(choiceData, row, "choiceId")
-			local eventId = self:ReadRequiredString(choiceData, row, "eventId")
-			local actionId = self:ReadRequiredString(choiceData, row, "actionId")
-			local displayName = self:ReadRequiredString(choiceData, row, "displayName")
-			local sortOrder = self:ReadRequiredInteger(choiceData, row, "sortOrder", 1, 64)
-			local nature = self:ReadRequiredString(choiceData, row, "nature")
-			local stat = choiceData:GetCell(row, "stat") or ""
-			local basis = choiceData:GetCell(row, "basis") or ""
-			local aggregation = self:ReadRequiredString(choiceData, row, "aggregation")
-			local difficulty = self:ReadRequiredString(choiceData, row, "difficulty")
-			local majorFailEnabled = self:ReadRequiredBoolean(choiceData, row, "majorFailEnabled")
-			local cost = self:DecodeRequiredJson(choiceData, row, "costJson")
-			local success = self:DecodeRequiredJson(choiceData, row, "successJson")
-			local failure = self:DecodeRequiredJson(choiceData, row, "failureJson")
-			local majorFailure = self:DecodeRequiredJson(choiceData, row, "majorFailureJson")
-			local localeKey = self:ReadRequiredString(choiceData, row, "localeKey")
-			if choiceId == "" or self.Events[eventId] == nil or actionId == "" or displayName == "" or sortOrder == nil
-				or nature == "" or aggregation == "" or difficulty == "" or majorFailEnabled == nil
-				or cost == nil or success == nil or failure == nil or majorFailure == nil or localeKey == ""
-				or choiceSeen[choiceId] then return false end
-			if not self:ValidateCanonicalOperations(cost) or not self:ValidateCanonicalOperations(success)
-				or not self:ValidateCanonicalOperations(failure) or not self:ValidateCanonicalOperations(majorFailure) then return false end
-			choiceSeen[choiceId] = true
-			table.insert(self.Events[eventId].choices, { choiceId = choiceId, eventId = eventId, actionId = actionId,
-				displayName = displayName, sortOrder = sortOrder, nature = nature, stat = stat, basis = basis,
-				aggregation = aggregation, difficulty = difficulty, majorFailEnabled = majorFailEnabled,
-				cost = cost, success = success, failure = failure, majorFailure = majorFailure, localeKey = localeKey })
-		end
-		for eventId, event in pairs(self.Events) do
-			if #event.choices < 1 then return false end
-			table.sort(event.choices, function(a, b) return a.sortOrder < b.sortOrder end)
-		end
-		
-		self.EventPools = {}
-		local eventPoolSeen = {}
-		local eventPoolThemes = {}
-		for row = 1, eventPoolData:GetRowCount() do
-			local poolId = self:ReadRequiredString(eventPoolData, row, "poolId")
-			local themeId = self:NormalizeContentTheme(self:ReadRequiredString(eventPoolData, row, "themeId"))
-			local scope = self:ReadRequiredString(eventPoolData, row, "scope")
-			local scopeWeight = self:ReadRequiredInteger(eventPoolData, row, "scopeWeight", 1, 100)
-			local eventId = self:ReadRequiredString(eventPoolData, row, "eventId")
-			local event = self.Events[eventId]
-			local duplicateKey = themeId .. ":" .. scope .. ":" .. eventId
-			if poolId == "" or not self:IsKnownContentTheme(themeId, false) or (scope ~= "COMMON" and scope ~= "THEME") or scopeWeight == nil
-				or event == nil or eventPoolSeen[duplicateKey] then return false end
-			if eventPoolThemes[poolId] ~= nil and eventPoolThemes[poolId] ~= themeId then return false end
-			eventPoolThemes[poolId] = themeId
-			if (scope == "COMMON" and event.poolKind ~= "COMMON")
-				or (scope == "THEME" and (event.poolKind ~= "THEME" or event.themeId ~= themeId)) then return false end
-			eventPoolSeen[duplicateKey] = true
-			local pool = self.EventPools[themeId]
-			if pool == nil then pool = { poolId = poolId, COMMON = {}, THEME = {}, commonWeight = 0, themeWeight = 0 } self.EventPools[themeId] = pool end
-			if pool.poolId ~= poolId then return false end
-			if scope == "COMMON" then pool.commonWeight = scopeWeight else pool.themeWeight = scopeWeight end
-			table.insert(pool[scope], { eventId = eventId, weight = event.weight, data = event })
-		end
-		for themeId, pool in pairs(self.EventPools) do
-			if #pool.COMMON ~= 8 or #pool.THEME ~= 2 or pool.commonWeight ~= 60 or pool.themeWeight ~= 40 then
-				log_error("DE-DATA EVENT_POOL_COVERAGE_INVALID theme=" .. tostring(themeId))
-				return false
-			end
-		end
-		if self:Count(self.EventPools) ~= 5 then return false end
-		
-		self.Traps = {}
-		for row = 1, trapData:GetRowCount() do
-			local trapId = self:ReadRequiredString(trapData, row, "trapId")
-			local displayName = self:ReadRequiredString(trapData, row, "displayName")
-			local weight = self:ReadRequiredInteger(trapData, row, "weight", 1, 1000000)
-			local stat = self:ReadRequiredString(trapData, row, "stat")
-			local basis = self:ReadRequiredString(trapData, row, "basis")
-			local aggregation = self:ReadRequiredString(trapData, row, "aggregation")
-			local difficulty = self:ReadRequiredString(trapData, row, "difficulty")
-			local majorFailEnabled = self:ReadRequiredBoolean(trapData, row, "majorFailEnabled")
-			local failure = self:DecodeRequiredJson(trapData, row, "failureJson")
-			local majorFailure = self:DecodeRequiredJson(trapData, row, "majorFailureJson")
-			if trapId == "" or displayName == "" or weight == nil or stat == "" or basis == "" or aggregation == ""
-				or difficulty == "" or majorFailEnabled == nil or failure == nil or majorFailure == nil or self.Traps[trapId] ~= nil then return false end
-			if not self:ValidateCanonicalOperations(failure) or not self:ValidateCanonicalOperations(majorFailure) then return false end
-			self.Traps[trapId] = { trapId = trapId, displayName = displayName, weight = weight,
-				stat = stat, basis = basis, aggregation = aggregation, difficulty = difficulty,
-				majorFailEnabled = majorFailEnabled, failure = failure, majorFailure = majorFailure }
-		end
-		self.TrapPools = {}
-		local trapPoolSeen = {}
-		local trapPoolThemes = {}
-		for row = 1, trapPoolData:GetRowCount() do
-			local poolId = self:ReadRequiredString(trapPoolData, row, "poolId")
-			local themeId = self:NormalizeContentTheme(self:ReadRequiredString(trapPoolData, row, "themeId"))
-			local trapId = self:ReadRequiredString(trapPoolData, row, "trapId")
-			local weight = self:ReadRequiredInteger(trapPoolData, row, "weight", 1, 1000000)
-			local key = poolId .. ":" .. trapId
-			if poolId == "" or not self:IsKnownContentTheme(themeId, false) or self.Traps[trapId] == nil or weight == nil or trapPoolSeen[key] then return false end
-			if trapPoolThemes[poolId] ~= nil and trapPoolThemes[poolId] ~= themeId then return false end
-			trapPoolThemes[poolId] = themeId
-			trapPoolSeen[key] = true
-			local pool = self.TrapPools[themeId]
-			if pool == nil then pool = { poolId = poolId, entries = {} } self.TrapPools[themeId] = pool end
-			if pool.poolId ~= poolId then return false end
-			table.insert(pool.entries, { trapId = trapId, weight = weight, data = self.Traps[trapId] })
-		end
-		if self:Count(self.TrapPools) ~= 5 then return false end
-		for themeId, pool in pairs(self.TrapPools) do if #pool.entries ~= 4 then return false end end
-		
-		self.DungeonContentReady = true
-		log("DE-DATA DUNGEON_CONTENT_READY monsters=32 dungeonPools=20 events=18 choices=22 traps=4")
-		return true
+		local loaded = _DungeonContentRepositoryLogic:LoadDungeonContent()
+		self.DungeonContentReady = loaded
+		return loaded
 	end
 
 	@ExecSpace("ServerOnly")
 	method table GetMonsterDefinition(string monsterId)
-		-- Returns one cached canonical monster definition.
 		if not self:EnsureLoaded() then return nil end
-		return self.Monsters[monsterId]
+		return _DungeonContentRepositoryLogic:GetMonsterDefinition(monsterId)
 	end
 
 	@ExecSpace("ServerOnly")
 	method table GetDungeonMonsterPool(string dungeonId, string role)
-		-- Returns the cached weighted monster pool for one dungeon and role.
 		if not self:EnsureLoaded() then return {} end
-		local pool = self.DungeonMonsterPools[dungeonId]
-		if pool == nil then return {} end
-		local key = (role == nil or role == "") and "ALL" or role
-		return pool[key] or {}
+		return _DungeonContentRepositoryLogic:GetDungeonMonsterPool(dungeonId, role)
 	end
 
 	@ExecSpace("ServerOnly")
 	method table GetMonsterEncounterPool(string poolId)
-		-- Returns an authored multi-monster encounter pool.
 		if not self:EnsureLoaded() then return nil end
-		return self.MonsterEncounterPools[poolId]
+		return _DungeonContentRepositoryLogic:GetMonsterEncounterPool(poolId)
 	end
 
 	@ExecSpace("ServerOnly")
 	method table GetEventDefinition(string eventId)
-		-- Returns one cached canonical event with its ordered choices.
 		if not self:EnsureLoaded() then return nil end
-		return self.Events[eventId]
+		return _DungeonContentRepositoryLogic:GetEventDefinition(eventId)
 	end
 
 	@ExecSpace("ServerOnly")
 	method table GetEventCatalog()
-		-- Returns the stable canonical event order from the dataset.
 		if not self:EnsureLoaded() then return {} end
-		return self.EventOrder
+		return _DungeonContentRepositoryLogic:GetEventCatalog()
 	end
 
 	@ExecSpace("ServerOnly")
 	method table GetEventPool(string themeId, string scope)
-		-- Returns the weighted canonical event candidates for a theme and scope.
 		if not self:EnsureLoaded() then return {} end
-		local pool = self.EventPools[self:NormalizeContentTheme(themeId)]
-		if pool == nil then return {} end
-		return pool[scope] or {}
+		return _DungeonContentRepositoryLogic:GetEventPool(themeId, scope)
 	end
 
 	@ExecSpace("ServerOnly")
 	method table GetEventPoolWeights(string themeId)
-		-- Returns the canonical common-versus-theme event split.
-		if not self:EnsureLoaded() then return { commonWeight = 60, themeWeight = 40 } end
-		local pool = self.EventPools[self:NormalizeContentTheme(themeId)]
-		if pool == nil then return { commonWeight = 60, themeWeight = 40 } end
-		return { commonWeight = pool.commonWeight, themeWeight = pool.themeWeight }
+		if not self:EnsureLoaded() then return { commonWeight = 0, themeWeight = 0 } end
+		return _DungeonContentRepositoryLogic:GetEventPoolWeights(themeId)
 	end
 
 	@ExecSpace("ServerOnly")
 	method table GetTrapPool(string themeId)
-		-- Returns the canonical theme trap pool, falling back to the authored forest pool.
 		if not self:EnsureLoaded() then return {} end
-		local pool = self.TrapPools[self:NormalizeContentTheme(themeId)] or self.TrapPools.FOREST
-		if pool == nil then return {} end
-		return pool.entries
-	end
-
-	@ExecSpace("ServerOnly")
-	method number GetNumber(string ruleId)
-		-- Returns a required numeric rule and logs missing configuration.
-		if not self:EnsureLoaded() or self.Rules[ruleId] == nil then log_error("DE-DATA RULE_MISSING id=" .. ruleId) return 0 end return self.Rules[ruleId]
-	end
-
-	@ExecSpace("ServerOnly")
-	method integer GetInteger(string ruleId)
-		-- Returns an integer operational rule.
-		return math.floor(self:GetNumber(ruleId))
+		return _DungeonContentRepositoryLogic:GetTrapPool(themeId)
 	end
 
 	@ExecSpace("ServerOnly")
 	method table GetGrowthGrade(string grade)
-		if not self:EnsureLoaded() then return nil end return self.GrowthGrades[grade]
+		if not self:EnsureLoaded() then return nil end
+		return _CharacterProgressionRepositoryLogic:GetGrowthGrade(grade)
 	end
 
 	@ExecSpace("ServerOnly")
 	method string ResolveInstructorGrade(integer ability)
-		if not self:EnsureLoaded() then return "" end for _, entry in ipairs(self.GrowthGradeOrder) do if ability >= entry.minAbility then return entry.grade end end return ""
+		if not self:EnsureLoaded() then return "" end
+		return _CharacterProgressionRepositoryLogic:ResolveInstructorGrade(ability)
 	end
 
 	@ExecSpace("ServerOnly")
 	method integer ResolvePotentialGain(integer potential)
-		if not self:EnsureLoaded() then return 0 end for _, entry in ipairs(self.PotentialGrowth) do if potential >= entry.minPotential and potential < entry.maxPotentialExclusive then return entry.gain end end return 0
+		if not self:EnsureLoaded() then return 0 end
+		return _CharacterProgressionRepositoryLogic:ResolvePotentialGain(potential)
 	end
 
 	@ExecSpace("ServerOnly")
 	method table GetSettlementReward(string outcome)
-		if not self:EnsureLoaded() then return nil end return self.SettlementRewards[outcome]
+		if not self:EnsureLoaded() then return nil end
+		return _CharacterProgressionRepositoryLogic:GetSettlementReward(outcome)
 	end
 
 	@ExecSpace("ServerOnly")
 	method table GetCombatSkill(string ownerKind, integer ownerIndex)
-		if not self:EnsureLoaded() or self.CombatSkills[ownerKind] == nil then return nil end return self.CombatSkills[ownerKind][ownerIndex]
+		if not self:EnsureLoaded() then return nil end
+		return _CombatDefinitionRepositoryLogic:GetCombatSkill(ownerKind, ownerIndex)
 	end
 
 	@ExecSpace("ServerOnly")
 	method table BuildCombatEncounter(string encounterKind)
-		if not self:EnsureLoaded() or self.CombatEncounters[encounterKind] == nil then return { kind = encounterKind, monsters = {} } end local monsters = {} for _, entry in ipairs(self.CombatEncounters[encounterKind]) do table.insert(monsters, entry) end return { kind = encounterKind, monsters = monsters }
+		if not self:EnsureLoaded() then return { kind = encounterKind, monsters = {} } end
+		return _CombatDefinitionRepositoryLogic:BuildCombatEncounter(encounterKind)
 	end
 
 	@ExecSpace("ServerOnly")
 	method string MapMonsterSelector(string selector)
-		-- Maps canonical monster selectors to headless-combat target rules.
-		if selector == "FRONTMOST_ENEMY" then return "FRONTMOST" end
-		if selector == "FARTHEST_ENEMY" then return "BACKMOST" end
-		if selector == "RANDOM_ENEMY" then return "RANDOM_STABLE" end
-		if selector == "ALL_ENEMIES" then return "ALL_ENEMIES" end
-		if selector == "LOWEST_HP_ALLY" then return "ALLY_LOWEST_HP" end
-		if selector == "MOST_ACTIVE_SKILLS_ENEMY" then return "MOST_ACTIVE_SKILLS" end
-		if selector == "HIGHEST_ATTACK_ENEMY" then return "HIGHEST_ATTACK" end
-		if selector == "SELF" then return "SELF" end
-		return "NEAREST"
+		return _DungeonCombatCatalogLogic:MapMonsterSelector(selector)
 	end
 
 	@ExecSpace("ServerOnly")
 	method any BuildCanonicalMonsterEffect(table definition, table operation)
-		-- Translates one canonical monster operation into the supported headless effect contract.
-		local op = operation.op or ""
-		local damageType = definition.damageType == "MAGIC" and "MAGICAL" or "PHYSICAL"
-		if op == "DAMAGE" then
-			return { kind = "DAMAGE", damageType = damageType,
-				coefficientBp = math.floor((operation.multiplier or 1) * 10000),
-				element = string.upper(operation.element or ""),
-				elementShareBp = math.floor((operation.element_ratio or 0) * 10000) }
-		end
-		if op == "APPLY_STATUS" then
-			return { kind = "APPLY_STATUS", statusId = operation.status or "WEAKEN",
-				durationTicks = math.max(1, math.ceil((operation.duration_sec or 1) * 5)) }
-		end
-		if op == "MULTI_HIT_DAMAGE" then
-			return { kind = "REPEAT", count = math.max(1, math.min(8, operation.hits or 1)),
-				effect = { kind = "DAMAGE", damageType = damageType,
-					coefficientBp = math.floor((operation.multiplier_per_hit or 1) * 10000),
-					element = string.upper(operation.element or ""),
-					elementShareBp = math.floor((operation.element_ratio or 0) * 10000) } }
-		end
-		if op == "CHAIN_DAMAGE" then
-			local effects = {}
-			for index = 1, math.max(1, math.min(8, operation.max_targets or 1)) do
-				table.insert(effects, { kind = "DAMAGE", damageType = damageType,
-					coefficientBp = math.floor((operation.multiplier or 1) * 10000),
-					element = string.upper(operation.element or ""),
-					elementShareBp = math.floor((operation.element_ratio or 0) * 10000) })
-			end
-			return { kind = "CHAIN", effects = effects }
-		end
-		if op == "MODIFY_DAMAGE_REDUCTION" then
-			return { kind = "TEMP_DAMAGE_REDUCTION", targetRule = "SELF",
-				physicalBp = math.floor((operation.physical_pp or 0) * 100),
-				magicBp = math.floor((operation.magic_pp or 0) * 100),
-				durationTicks = math.max(1, math.ceil((operation.duration_sec or 1) * 5)) }
-		end
-		if op == "MODIFY_ALL_DAMAGE_REDUCTION_PP" then
-			return { kind = "TEMP_DAMAGE_REDUCTION", targetRule = "SELF",
-				valueBp = math.floor((operation.value or 0) * 100),
-				durationTicks = math.max(1, math.ceil((operation.duration_sec or 1) * 5)) }
-		end
-		if op == "MODIFY_DAMAGE_DONE_RATE" then
-			return { kind = "TEMP_DAMAGE_DONE", targetRule = "SELF",
-				valueBp = math.floor((operation.value or 0) * 10000),
-				durationTicks = math.max(1, math.ceil((operation.duration_sec or 1) * 5)) }
-		end
-		if op == "HEAL_MAX_HP_RATE" then
-			return { kind = "HEAL", targetRule = "SELF", coefficientBp = 0,
-				maxHpRateBp = math.floor((operation.value or 0.2) * 10000) }
-		end
-		if op == "DAMAGE_AND_SELF_HEAL" then
-			return { kind = "DAMAGE", damageType = damageType,
-				coefficientBp = math.floor((operation.multiplier or 1) * 10000),
-				selfHealFromDamageBp = math.floor((operation.heal_from_damage_rate or 0.3) * 10000) }
-		end
-		return nil
+		return _DungeonCombatCatalogLogic:BuildCanonicalMonsterEffect(definition, operation)
 	end
 
 	@ExecSpace("ServerOnly")
 	method table BuildCanonicalMonsterSkill(table definition, integer seed)
-		-- Builds one deterministic canonical pattern skill, with the authored basic skill as fallback.
-		local patterns = definition.patterns or {}
-		if #patterns < 1 then return self:GetCombatSkill("MONSTER", definition.attackKind == "RANGED" and 2 or 1) end
-		local pattern = patterns[(math.abs(seed) % #patterns) + 1]
-		local effects = {}
-		for _, operation in ipairs(pattern.effects or {}) do
-			local effect = self:BuildCanonicalMonsterEffect(definition, operation)
-			if effect ~= nil then table.insert(effects, effect) end
-		end
-		if #effects < 1 then return self:GetCombatSkill("MONSTER", definition.attackKind == "RANGED" and 2 or 1) end
-		local effect = #effects == 1 and effects[1] or { kind = "SEQUENCE", effects = effects }
-		local trigger = pattern.trigger or {}
-		local hpRateBelow = trigger.hp_rate_below or trigger.self_hp_rate_below
-		local skill = { id = pattern.id or (definition.monsterId .. "_pattern"),
-			targetRule = self:MapMonsterSelector(pattern.selector or definition.basicAttack.selector or "NEAREST_ENEMY"),
-			windupTicks = 1, recoveryTicks = 1,
-			cooldownTicks = pattern.uses_per_combat == 1 and 1000000 or math.max(1, math.ceil((pattern.cooldown_sec or 2) * 5)),
-			effect = effect, canonicalTrigger = trigger }
-		if hpRateBelow ~= nil then skill.targetCondition = { hp_rate_below = hpRateBelow } end
-		return skill
+		return _DungeonCombatCatalogLogic:BuildCanonicalMonsterSkill(definition, seed)
 	end
 
 	@ExecSpace("ServerOnly")
 	method table BuildCanonicalMonsterSkills(table definition)
-		-- Builds every authored pattern in stable order, or one generic skill when no patterns exist.
-		local skills = {}
-		for index = 1, #(definition.patterns or {}) do
-			table.insert(skills, self:BuildCanonicalMonsterSkill(definition, index - 1))
-		end
-		if #skills < 1 then table.insert(skills, self:BuildCanonicalMonsterSkill(definition, 0)) end
-		return skills
+		return _DungeonCombatCatalogLogic:BuildCanonicalMonsterSkills(definition)
 	end
 
 	@ExecSpace("ServerOnly")
 	method table BuildCanonicalElementResists(table definition)
-		-- Converts qualitative canonical element defenses into combat basis points.
-		local result = {}
-		for element, relation in pairs(definition.elementDefense or {}) do
-			local value = 0
-			if relation == "resist" then value = 2000 elseif relation == "weak" then value = -2000 elseif relation == "immune" then value = 8000 end
-			result[string.upper(element)] = value
-		end
-		return result
+		return _DungeonCombatCatalogLogic:BuildCanonicalElementResists(definition)
 	end
 
 	@ExecSpace("ServerOnly")
 	method table PickWeightedMonster(table pool, integer seed, string salt)
-		-- Selects one weighted monster entry deterministically.
-		if pool == nil or #pool < 1 then return nil end
-		local totalWeight = 0
-		for _, entry in ipairs(pool) do totalWeight += entry.weight end
-		local roll = _DungeonExplorationRulesLogic:HashDeterministic(seed, salt) % math.max(1, totalWeight)
-		local cursor = 0
-		for _, entry in ipairs(pool) do cursor += entry.weight if roll < cursor then return entry end end
-		return pool[#pool]
+		return _DungeonCombatCatalogLogic:PickWeightedMonster(pool, seed, salt)
 	end
 
 	@ExecSpace("ServerOnly")
-	method table BuildDungeonCombatEncounter(string dungeonId, string encounterKind, integer seed)
-		-- Builds a deterministic canonical multi-monster encounter for the selected dungeon and role.
+	method table BuildDungeonCombatEncounter(string dungeonId, string encounterKind, integer seed, integer gradeOrder, string themeId)
 		if not self:EnsureLoaded() then return { kind = encounterKind, monsters = {} } end
-		local dungeon = _DungeonCatalogLogic:GetDungeon(dungeonId)
-		if dungeon == nil then return self:BuildCombatEncounter(encounterKind == "BOSS" and "BOSS" or "NORMAL") end
-		local role = encounterKind == "BOSS" and "BOSS" or (encounterKind == "ELITE" and "ELITE" or "NORMAL")
-		local primaryPool = self:GetDungeonMonsterPool(dungeonId, role)
-		local normalPool = self:GetDungeonMonsterPool(dungeonId, "NORMAL")
-		if #primaryPool < 1 or #normalPool < 3 then return self:BuildCombatEncounter(encounterKind == "BOSS" and "BOSS" or "NORMAL") end
-		local selections = {}
-		if role == "BOSS" then
-			table.insert(selections, self:PickWeightedMonster(primaryPool, seed, "BOSS"))
-		elseif role == "ELITE" then
-			table.insert(selections, self:PickWeightedMonster(primaryPool, seed, "ELITE"))
-			local normalCount = 1 + (math.abs(seed) % 2)
-			for index = 1, normalCount do table.insert(selections, self:PickWeightedMonster(normalPool, seed + index * 31, "ELITE_MINION:" .. tostring(index))) end
-		else
-			local normalCount = 2 + (math.abs(seed) % 3)
-			for index = 1, normalCount do table.insert(selections, self:PickWeightedMonster(normalPool, seed + index * 31, "NORMAL:" .. tostring(index))) end
-		end
-		local monsters = {}
-		local selected = {}
-		local themeElement = ""
-		if dungeon.themeId == "FOREST" then themeElement = "NATURE"
-		elseif dungeon.themeId == "LAVA" then themeElement = "FIRE"
-		elseif dungeon.themeId == "SNOW" or dungeon.themeId == "GLACIER" then themeElement = "ICE"
-		elseif dungeon.themeId == "UNDERWATER" then themeElement = "ELECTRIC"
-		elseif dungeon.themeId == "RUINS" then themeElement = "POISON" end
-		for index, selection in ipairs(selections) do
-			local contentId = selection.monsterId
-			local definition = self.Monsters[contentId]
-			if definition == nil then return self:BuildCombatEncounter(encounterKind == "BOSS" and "BOSS" or "NORMAL") end
-			local ranged = definition.attackKind == "RANGED"
-			local scaleBp = math.max(4500, math.min(32000, 10000 + (dungeon.gradeOrder - definition.sourceGradeOrder) * 5500))
-			local hp = math.max(1, math.floor(definition.hp * scaleBp / 10000))
-			local attack = math.max(1, math.floor(definition.attack * scaleBp / 10000))
-			local skills = self:BuildCanonicalMonsterSkills(definition)
-			local skill = skills[1]
-			table.insert(monsters, { id = "M0" .. tostring(index), monsterId = contentId,
-				displayName = definition.displayName, maxHp = hp,
-				attack = attack, magic = definition.damageType == "MAGIC" and attack or math.max(1, math.floor(attack * 0.7)),
-				defense = 5 + dungeon.gradeOrder * 4, resist = 5 + dungeon.gradeOrder * 4,
-				physicalReductionBp = definition.physicalReductionBp, magicReductionBp = definition.magicReductionBp,
-				dodgeBp = definition.dodgeBp, elementResistBp = self:BuildCanonicalElementResists(definition),
-				positionMilli = 9800 + (index - 1) * 1500, speedPerTick = ranged and 125 or 160,
-				rangeMilli = ranged and 5000 or 1050, attackIntervalMs = definition.attackIntervalMs,
-				attackType = definition.damageType == "MAGIC" and "MAGICAL" or "PHYSICAL",
-				statusReductionBp = definition.monsterKind == "ELITE" and 1600 or (definition.monsterKind == "BOSS" and 3000 or 0),
-				boss = definition.monsterKind == "BOSS", element = themeElement,
-				attackElement = themeElement, elementShareBp = themeElement ~= "" and 5000 or 0,
-				basicAttack = definition.basicAttack, canonicalPatterns = definition.patterns,
-				dropTableId = definition.dropTableId, skill = skill, skills = skills })
-			table.insert(selected, contentId)
-		end
-		log("DE-COMBAT ENCOUNTER_POOL dungeon=" .. dungeonId .. " tier=" .. encounterKind
-			.. " seed=" .. tostring(seed) .. " monsters=" .. table.concat(selected, ","))
-		return { kind = encounterKind, dungeonId = dungeonId, themeId = dungeon.themeId, monsters = monsters }
+		return _DungeonCombatCatalogLogic:BuildDungeonCombatEncounter(dungeonId, encounterKind, seed, gradeOrder, themeId)
 	end
 
 	@ExecSpace("ServerOnly")
 	method integer GetCombatInteger(string ruleId)
-		if not self:EnsureLoaded() or self.CombatRules[ruleId] == nil then log_error("DE-DATA COMBAT_RULE_MISSING id=" .. ruleId) return 0 end return math.floor(self.CombatRules[ruleId])
+		if not self:EnsureLoaded() then
+			log_error("DE-DATA COMBAT_RULE_MISSING id=" .. ruleId)
+			return 0
+		end
+		return _CombatDefinitionRepositoryLogic:GetCombatInteger(ruleId)
+	end
+
+	@ExecSpace("ServerOnly")
+	method any CopyValue(any value)
+		return _MasterDataValueLogic:CopyValue(value)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GetStarterRoster()
+		if not self:EnsureLoaded() then return {} end
+		return _CharacterProgressionRepositoryLogic:GetStarterRoster()
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GetInventoryBootstrap()
+		if not self:EnsureLoaded() then return nil end
+		return _CharacterProgressionRepositoryLogic:GetInventoryBootstrap()
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GetLifecycleFacility(integer level)
+		if not self:EnsureLoaded() then return nil end
+		return _CharacterProgressionRepositoryLogic:GetLifecycleFacility(level)
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer GetLifecycleFacilityCount()
+		if not self:EnsureLoaded() then return 0 end
+		return _CharacterProgressionRepositoryLogic:GetLifecycleFacilityCount()
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GetLifecycleJob(string ruleId)
+		if not self:EnsureLoaded() then return nil end
+		return _CharacterProgressionRepositoryLogic:GetLifecycleJob(ruleId)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GetLevelGrowth(integer level)
+		if not self:EnsureLoaded() then return nil end
+		return _CharacterProgressionRepositoryLogic:GetLevelGrowth(level)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GetGrowthPolicy(string kind)
+		if not self:EnsureLoaded() then return nil end
+		return _CharacterProgressionRepositoryLogic:GetGrowthPolicy(kind)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GetGrowthPolicyCatalog()
+		if not self:EnsureLoaded() then return {} end
+		return _CharacterProgressionRepositoryLogic:GetGrowthPolicyCatalog()
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GetCombatSkillsForOwner(string ownerKind)
+		if not self:EnsureLoaded() then return {} end
+		return _CombatDefinitionRepositoryLogic:GetCombatSkillsForOwner(ownerKind)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GetDirectiveCatalog()
+		if not self:EnsureLoaded() then return {} end
+		return _AutoExplorationPolicyCatalogLogic:GetDirectiveCatalog()
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GetContentThemeOrder()
+		if not self:EnsureLoaded() then return {} end
+		return _DungeonContentRepositoryLogic:GetContentThemeOrder()
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GetMonsterDefinitions()
+		if not self:EnsureLoaded() then return {} end
+		return _DungeonContentRepositoryLogic:GetMonsterDefinitions()
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean IsDungeonContentCatalogReady()
+		return self:EnsureLoaded() and self.DungeonContentReady == true
 	end
 
 	@ExecSpace("ServerOnly")
 	method number OptionalNumber(string value)
-		if value == nil or value == "" then return nil end return tonumber(value)
+		return _MasterDataValueLogic:OptionalNumber(value)
 	end
 
 	@ExecSpace("ServerOnly")
 	method table BuildCombatEffectNode(string skillId, string nodeId)
-		local node = self.CombatEffectNodes[skillId .. ":" .. nodeId] if node == nil then return nil end
-		local effect = { kind = node.kind }
-		for _, key in ipairs({ "damageType", "statusId", "projectileKind", "condition", "targetRule", "element" }) do if node[key] ~= nil and node[key] ~= "" then effect[key] = node[key] end end
-		for _, key in ipairs({ "coefficientBp", "durationTicks", "magnitudeBp", "criticalBonusBp", "speedMilliPerTick", "amount", "tickInterval", "count", "distanceMilli" }) do if node[key] ~= nil then effect[key] = node[key] end end
-		for _, child in ipairs(self.CombatEffectChildren[skillId .. ":" .. nodeId] or {}) do
-			local built = self:BuildCombatEffectNode(skillId, child.nodeId)
-			if child.branch == "effects" then effect.effects = effect.effects or {} table.insert(effect.effects, built)
-			elseif child.branch == "impact" then effect.impact = built elseif child.branch == "whenTrue" then effect.whenTrue = built
-			elseif child.branch == "whenFalse" then effect.whenFalse = built elseif child.branch == "effect" then effect.effect = built else return nil end
-		end
-		return effect
+		return _CombatDefinitionRepositoryLogic:BuildCombatEffectNode(skillId, nodeId)
 	end
 
 	@ExecSpace("ServerOnly")
 	method table SplitList(string value)
-		-- Decodes pipe-delimited CSV list cells.
-		local result = {} if value == nil or value == "" then return result end for item in string.gmatch(value, "[^|]+") do table.insert(result, item) end return result
+		return _MasterDataValueLogic:SplitList(value)
 	end
 
 	@ExecSpace("ServerOnly")
 	method integer Count(table values)
-		-- Counts dictionary entries for validation logs.
-		local count = 0 for _, _ in pairs(values or {}) do count += 1 end return count
+		return _MasterDataValueLogic:Count(values)
 	end
 
 end

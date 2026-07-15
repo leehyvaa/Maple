@@ -9,47 +9,47 @@ script UIScreenCoordinatorLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method string ManualReportCodeLabel(string code)
-		local labels = { SUCCESS = "성공", FAILED = "실패", FORMAL_PORT = "정식 탈출 포트",
-			EMERGENCY_ESCAPE = "비상 탈출", CENTRAL_GATE = "중앙 게이트", BOSS_DIRECT_EXIT = "보스 격파",
-			RETIRED = "리타이어", TIMEOUT = "던전 폐쇄", EXPEDITION_STARTED = "원정 시작",
-			MONSTER_BATTLE = "몬스터 전투", SQUAD_ENCOUNTER = "경쟁 소대 조우", MINIGAME = "미니게임",
-			EVENT = "이벤트", EXPEDITION_ENDED = "원정 종료",
-			IMPROVE_SUPPLY_PLAN = "보급품 경로를 보완하세요.",
-			IMPROVE_SURVIVABILITY = "회복·방어 구성을 보완하세요.",
-			IMPROVE_EVENT_EXPLORATION = "이벤트 노드를 더 탐색해 보세요.",
-			IMPROVE_BOSS_ROUTE = "보스까지의 이동 경로를 단축해 보세요.",
-			CONSIDER_COOPERATION = "경쟁 소대와의 협력도 고려해 보세요.",
-			KEEP_CURRENT_STRATEGY = "현재 원정 전략이 안정적입니다." }
+		local labels = { SUCCESS = _PresentationCopyCatalogLogic:Text("ui.coordinator.001"), FAILED = _PresentationCopyCatalogLogic:Text("ui.coordinator.002"), FORMAL_PORT = _PresentationCopyCatalogLogic:Text("ui.coordinator.003"),
+			EMERGENCY_ESCAPE = _PresentationCopyCatalogLogic:Text("ui.coordinator.004"), CENTRAL_GATE = _PresentationCopyCatalogLogic:Text("ui.coordinator.005"), BOSS_DIRECT_EXIT = _PresentationCopyCatalogLogic:Text("ui.coordinator.006"),
+			RETIRED = _PresentationCopyCatalogLogic:Text("ui.coordinator.007"), TIMEOUT = _PresentationCopyCatalogLogic:Text("ui.coordinator.008"), EXPEDITION_STARTED = _PresentationCopyCatalogLogic:Text("ui.coordinator.009"),
+			MONSTER_BATTLE = _PresentationCopyCatalogLogic:Text("ui.coordinator.010"), SQUAD_ENCOUNTER = _PresentationCopyCatalogLogic:Text("ui.coordinator.011"), MINIGAME = _PresentationCopyCatalogLogic:Text("ui.coordinator.012"),
+			EVENT = _PresentationCopyCatalogLogic:Text("ui.coordinator.013"), EXPEDITION_ENDED = _PresentationCopyCatalogLogic:Text("ui.coordinator.014"),
+			IMPROVE_SUPPLY_PLAN = _PresentationCopyCatalogLogic:Text("ui.coordinator.015"),
+			IMPROVE_SURVIVABILITY = _PresentationCopyCatalogLogic:Text("ui.coordinator.016"),
+			IMPROVE_EVENT_EXPLORATION = _PresentationCopyCatalogLogic:Text("ui.coordinator.017"),
+			IMPROVE_BOSS_ROUTE = _PresentationCopyCatalogLogic:Text("ui.coordinator.018"),
+			CONSIDER_COOPERATION = _PresentationCopyCatalogLogic:Text("ui.coordinator.019"),
+			KEEP_CURRENT_STRATEGY = _PresentationCopyCatalogLogic:Text("ui.coordinator.020") }
 		return labels[code or ""] or tostring(code or "-")
 	end
 
 	@ExecSpace("ClientOnly")
 	method string BuildManualReportText(table report)
-		if report == nil or report.summary == nil then return "탐험 종료\n정산할 결과를 확인하세요." end
+		if report == nil or report.summary == nil then return _PresentationCopyCatalogLogic:Text("ui.coordinator.021") end
 		local summary = report.summary
-		local lines = { "탐험 결과 리포트",
-			"[요약] " .. self:ManualReportCodeLabel(summary.outcomeCode) .. " · "
-				.. self:ManualReportCodeLabel(summary.exitCode) .. " · " .. tostring(summary.turns or 0) .. "행동",
-			"보급 " .. tostring(summary.supply or 0) .. " · HP " .. tostring(summary.hpPercent or 0)
-				.. "% · 자원 " .. tostring(summary.resourceScore or 0),
-			"전투 " .. tostring(summary.combatCount or 0) .. " · 조우 "
-				.. tostring(summary.rivalEncounterCount or 0) .. " · 협력 " .. tostring(summary.cooperationCount or 0),
-			"[주요 경과]" }
+		local lines = { _PresentationCopyCatalogLogic:Text("ui.coordinator.022"),
+			_PresentationCopyCatalogLogic:Text("ui.coordinator.023") .. self:ManualReportCodeLabel(summary.outcomeCode) .. " · "
+				.. self:ManualReportCodeLabel(summary.exitCode) .. " · " .. tostring(summary.turns or 0) .. _PresentationCopyCatalogLogic:Text("ui.coordinator.024"),
+			_PresentationCopyCatalogLogic:Text("ui.coordinator.025") .. tostring(summary.supply or 0) .. " · HP " .. tostring(summary.hpPercent or 0)
+				.. _PresentationCopyCatalogLogic:Text("ui.coordinator.026") .. tostring(summary.resourceScore or 0),
+			_PresentationCopyCatalogLogic:Text("ui.coordinator.027") .. tostring(summary.combatCount or 0) .. _PresentationCopyCatalogLogic:Text("ui.coordinator.028")
+				.. tostring(summary.rivalEncounterCount or 0) .. _PresentationCopyCatalogLogic:Text("ui.coordinator.029") .. tostring(summary.cooperationCount or 0),
+			_PresentationCopyCatalogLogic:Text("ui.coordinator.030") }
 		local shown = 0
 		for _, row in ipairs(report.keyTimeline or {}) do
-			if shown >= 3 then break end
-			table.insert(lines, tostring(row.turn or 0) .. "행동 · " .. self:ManualReportCodeLabel(row.code))
+			if shown >= _ExpeditionPresentationRuleCatalogLogic:GetInteger("REPORT_NOTIFICATION_LIMIT") then break end
+			table.insert(lines, tostring(row.turn or 0) .. _PresentationCopyCatalogLogic:Text("ui.coordinator.031") .. self:ManualReportCodeLabel(row.code))
 			shown += 1
 		end
-		if shown == 0 then table.insert(lines, "기록된 주요 경과가 없습니다.") end
-		table.insert(lines, "[다음 원정 제안]")
+		if shown == 0 then table.insert(lines, _PresentationCopyCatalogLogic:Text("ui.coordinator.032")) end
+		table.insert(lines, _PresentationCopyCatalogLogic:Text("ui.coordinator.033"))
 		local hintCount = 0
 		for _, code in ipairs(report.improvementHints or {}) do
 			if hintCount >= 2 then break end
 			table.insert(lines, "· " .. self:ManualReportCodeLabel(code))
 			hintCount += 1
 		end
-		if hintCount == 0 then table.insert(lines, "· 정산 후 다음 원정을 준비하세요.") end
+		if hintCount == 0 then table.insert(lines, _PresentationCopyCatalogLogic:Text("ui.coordinator.034")) end
 		return table.concat(lines, "\n")
 	end
 

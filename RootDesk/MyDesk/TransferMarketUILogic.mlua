@@ -49,10 +49,6 @@ script TransferMarketUILogic extends Logic
 
 	property integer BidAmount = 0
 
-	property integer SeenSequence = -1
-
-	property number PollElapsed = 0
-
 	@ExecSpace("ClientOnly")
 	method any GetBridge()
 		local player = _UserService.LocalPlayer
@@ -101,33 +97,40 @@ script TransferMarketUILogic extends Logic
 	method void Refresh()
 		local bridge = self:GetBridge()
 		if bridge == nil then return end
-		self.StatusText.Text = "이적시장 명단과 마감 상태를 확인하는 중..."
+		self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.market.001")
 		bridge:RequestQueryTransferMarket("market-query-" .. _UtilLogic:NewGuid())
 	end
 
 	@ExecSpace("ClientOnly")
 	method string FormatRemaining(integer remainingMs)
-		local minutes = math.max(0, math.floor(remainingMs / 60000))
-		local hours = math.floor(minutes / 60)
-		if hours >= 24 then return tostring(math.floor(hours / 24)) .. "일 " .. tostring(hours % 24) .. "시간" end
-		return tostring(hours) .. "시간 " .. tostring(minutes % 60) .. "분"
+		local minutes = _PresentationUnitConversionLogic:MillisecondsToFloorMinutes(remainingMs)
+		local hours = _PresentationUnitConversionLogic:MinutesToFloorHours(minutes)
+		if _PresentationUnitConversionLogic:ContainsCompleteDay(hours) then
+			return tostring(_PresentationUnitConversionLogic:HoursToFloorDays(hours))
+			.. _PresentationCopyCatalogLogic:Text("ui.market.002")
+			.. tostring(_PresentationUnitConversionLogic:RemainingHours(hours))
+			.. _PresentationCopyCatalogLogic:Text("ui.market.003") end
+		return tostring(hours) .. _PresentationCopyCatalogLogic:Text("ui.market.004")
+			.. tostring(_PresentationUnitConversionLogic:RemainingMinutes(minutes))
+			.. _PresentationCopyCatalogLogic:Text("ui.market.005")
 	end
 
 	@ExecSpace("ClientOnly")
 	method void Render()
 		local rows = self:GetRowButtons()
-		local start = (self.PageIndex - 1) * 6 + 1
-		local pages = math.max(1, math.ceil(#self.Listings / 6))
+		local pageSize = #rows
+		local start = (self.PageIndex - 1) * pageSize + 1
+		local pages = math.max(1, math.ceil(#self.Listings / pageSize))
 		self.PageText.Text = tostring(self.PageIndex) .. " / " .. tostring(pages)
 		for slot, button in ipairs(rows) do
 			local listing = self.Listings[start + slot - 1]
 			button.Entity.Enable = listing ~= nil
 			if listing ~= nil then
-				local source = listing.sourceType == "SYSTEM_DAILY" and "일일 영입" or "유저 방출"
+				local source = listing.sourceType == "SYSTEM_DAILY" and _PresentationCopyCatalogLogic:Text("ui.market.006") or _PresentationCopyCatalogLogic:Text("ui.market.007")
 				local character = listing.character or {}
 				local price = listing.currentBid > 0 and listing.currentBid or listing.startPrice
 				button.Entity.TextGUIRendererComponent.Text = source .. " · " .. tostring(character.displayName or character.characterId)
-					.. "  Lv." .. tostring(character.level or 1) .. "\n현재 " .. tostring(price) .. " 메소 · " .. self:FormatRemaining(listing.remainingMs)
+					.. "  Lv." .. tostring(character.level or 1) .. _PresentationCopyCatalogLogic:Text("ui.market.008") .. tostring(price) .. _PresentationCopyCatalogLogic:Text("ui.market.009") .. self:FormatRemaining(listing.remainingMs)
 			end
 		end
 		self:RenderDetail()
@@ -135,34 +138,38 @@ script TransferMarketUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void RenderDetail()
+		-- Renders a selected listing with shared presentation catalogs instead of sibling UI calls.
 		local listing = self.SelectedIndex > 0 and self.Listings[self.SelectedIndex] or nil
 		if listing == nil then
-			self.DetailText.Text = "명단에서 캐릭터를 선택하세요.\n\n방출자는 고정 방출 보상만 받으며 낙찰금은 시스템에 귀속됩니다."
-			self.BidText.Text = "입찰가 -"
+			self.DetailText.Text = _PresentationCopyCatalogLogic:Text("ui.market.010")
+			self.BidText.Text = _PresentationCopyCatalogLogic:Text("ui.market.011")
 			self.BidButton.Entity.Enable = false
 			return
 		end
 		local c = listing.character
-		local source = listing.sourceType == "SYSTEM_DAILY" and "시스템 일일 생성" or "유저 방출"
+		local source = listing.sourceType == "SYSTEM_DAILY" and _PresentationCopyCatalogLogic:Text("ui.market.012") or _PresentationCopyCatalogLogic:Text("ui.market.007")
 		local skills = {}
 		for _, skillId in pairs(c.skillSlots or {}) do
-			if skillId ~= "" and skillId ~= "schemaVersion" then table.insert(skills, _SkillChoiceUILogic:DisplaySkillName(skillId)) end
+			if skillId ~= "" and skillId ~= "schemaVersion" then
+				local displayName = _PresentationAssetCatalogLogic:GetSkillDisplayName(skillId)
+				table.insert(skills, displayName ~= "" and displayName or _PresentationCopyCatalogLogic:Text("ui.market.013"))
+			end
 		end
 		table.sort(skills)
 		self.DetailText.Text = tostring(c.displayName or c.characterId) .. "  ·  " .. source
-			.. "\nLv." .. tostring(c.level) .. "  승급 " .. tostring(c.promotion or 0) .. "  잠재 " .. tostring(c.potential or 0) .. "  어빌 " .. tostring(c.ability or 0)
+			.. "\nLv." .. tostring(c.level) .. _PresentationCopyCatalogLogic:Text("ui.market.014") .. tostring(c.promotion or 0) .. _PresentationCopyCatalogLogic:Text("ui.market.015") .. tostring(c.potential or 0) .. _PresentationCopyCatalogLogic:Text("ui.market.016") .. tostring(c.ability or 0)
 			.. "\nSTR " .. tostring(c.stats.str) .. "  AGI " .. tostring(c.stats.agi) .. "  INT " .. tostring(c.stats.int)
-			.. "  VIT " .. tostring(c.stats.vit) .. "  감각 " .. tostring(c.stats.sense) .. "  행운 " .. tostring(c.stats.luck)
-			.. "\n스킬: " .. (#skills > 0 and table.concat(skills, ", ") or "없음")
-			.. "\n장비: 없음  ·  남은 시간 " .. self:FormatRemaining(listing.remainingMs)
-			.. (listing.myHighestBid and "\n현재 내가 최고 입찰자입니다." or "")
-		self.BidText.Text = "입찰가 " .. tostring(self.BidAmount) .. " 메소  ·  최소 " .. tostring(listing.minimumBid)
+			.. "  VIT " .. tostring(c.stats.vit) .. _PresentationCopyCatalogLogic:Text("ui.market.017") .. tostring(c.stats.sense) .. _PresentationCopyCatalogLogic:Text("ui.market.018") .. tostring(c.stats.luck)
+			.. _PresentationCopyCatalogLogic:Text("ui.market.019") .. (#skills > 0 and table.concat(skills, ", ") or _PresentationCopyCatalogLogic:Text("ui.market.020"))
+			.. _PresentationCopyCatalogLogic:Text("ui.market.021") .. self:FormatRemaining(listing.remainingMs)
+			.. (listing.myHighestBid and _PresentationCopyCatalogLogic:Text("ui.market.022") or "")
+		self.BidText.Text = _PresentationCopyCatalogLogic:Text("ui.market.023") .. tostring(self.BidAmount) .. _PresentationCopyCatalogLogic:Text("ui.market.024") .. tostring(listing.minimumBid)
 		self.BidButton.Entity.Enable = true
 	end
 
 	@ExecSpace("ClientOnly")
 	method void SelectRow(integer slot)
-		local index = (self.PageIndex - 1) * 6 + slot
+		local index = (self.PageIndex - 1) * #self:GetRowButtons() + slot
 		if self.Listings[index] == nil then return end
 		self.SelectedIndex = index
 		self.BidAmount = self.Listings[index].minimumBid
@@ -171,7 +178,7 @@ script TransferMarketUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void ChangePage(integer direction)
-		local pages = math.max(1, math.ceil(#self.Listings / 6))
+		local pages = math.max(1, math.ceil(#self.Listings / #self:GetRowButtons()))
 		self.PageIndex = math.max(1, math.min(pages, self.PageIndex + direction))
 		self.SelectedIndex = 0
 		self:Render()
@@ -181,7 +188,11 @@ script TransferMarketUILogic extends Logic
 	method void ChangeBid(integer direction)
 		local listing = self.SelectedIndex > 0 and self.Listings[self.SelectedIndex] or nil
 		if listing == nil then return end
-		local step = math.max(100, math.floor(math.max(1, self.BidAmount) * 5 / 100))
+		local minimum = listing.bidIncrementMinimum or 0
+		local basisPoints = listing.bidIncrementBasisPoints or 0
+		if minimum <= 0 or basisPoints <= 0 then return end
+		local step = math.max(minimum,
+			_FixedPointMathLogic:MultiplyBasisPointsFloor(math.max(1, self.BidAmount), basisPoints))
 		self.BidAmount = math.max(listing.minimumBid, self.BidAmount + direction * step)
 		self:RenderDetail()
 	end
@@ -190,29 +201,34 @@ script TransferMarketUILogic extends Logic
 	method void PlaceBid()
 		local listing = self.SelectedIndex > 0 and self.Listings[self.SelectedIndex] or nil
 		if listing == nil then return end
-		self.StatusText.Text = "입찰금 에스크로를 확인하는 중..."
+		self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.market.025")
 		self.BidButton.Entity.Enable = false
 		local bridge = self:GetBridge()
-		if bridge == nil then self.StatusText.Text = "플레이어 데이터를 찾지 못했습니다." return end
+		if bridge == nil then self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.market.026") return end
 		bridge:RequestPlaceTransferBid(listing.listingId, self.BidAmount, "market-bid-" .. _UtilLogic:NewGuid())
 	end
 
 	@ExecSpace("ClientOnly")
 	method void OnUpdate(number delta)
-		self.PollElapsed += delta
-		if self.PollElapsed < 0.1 then return end
-		self.PollElapsed = 0
+		-- Kept as a lifecycle contract; authoritative responses are event-driven.
+	end
+
+	@ExecSpace("ClientOnly")
+	@EventSender("LocalPlayer")
+	handler OnTransferMarketRequestResult(UIPresentationEvent event)
+		local envelope = _UIPresentationEventBusLogic:DecodePresentationEnvelope(event.Topic, event.Action, event.PayloadJson, "REQUEST_RESULT")
+		if envelope == nil then return end
 		if not self.ScreenRoot.Enable then return end
-		local bridge = self:GetBridge()
-		if bridge == nil or bridge.ResultSequence == self.SeenSequence then return end
-		self.SeenSequence = bridge.ResultSequence
-		if bridge.LastOperation ~= "QueryTransferMarket" and bridge.LastOperation ~= "PlaceTransferBid" then return end
-		if not bridge.LastResultOk then self.StatusText.Text = "요청 실패: " .. tostring(bridge.LastResultCode) self.BidButton.Entity.Enable = true return end
-		local payload = _HttpService:JSONDecode(bridge.LastPayloadJson)
+		local operation = event.Action
+		if operation ~= "QueryTransferMarket" and operation ~= "PlaceTransferBid" then return end
+		if envelope.ok ~= true then self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.market.027") .. tostring(envelope.code) self.BidButton.Entity.Enable = true return end
+		local payload = _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson, operation)
+		if payload == nil then self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.market.027") .. "INVALID_PAYLOAD" self.BidButton.Entity.Enable = true return end
 		self.Listings = payload.market ~= nil and (payload.market.listings or {}) or {}
-		self.BalanceText.Text = "보유 메소 " .. tostring(payload.gold or 0)
-		self.StatusText.Text = bridge.LastOperation == "PlaceTransferBid" and "입찰이 반영되었습니다." or "서버 명단과 동기화 완료"
-		self.PageIndex = math.max(1, math.min(self.PageIndex, math.max(1, math.ceil(#self.Listings / 6))))
+		self.BalanceText.Text = _PresentationCopyCatalogLogic:Text("ui.market.028") .. tostring(payload.gold or 0)
+		self.StatusText.Text = operation == "PlaceTransferBid" and _PresentationCopyCatalogLogic:Text("ui.market.029") or _PresentationCopyCatalogLogic:Text("ui.market.030")
+		self.PageIndex = math.max(1, math.min(self.PageIndex,
+			math.max(1, math.ceil(#self.Listings / #self:GetRowButtons()))))
 		self.SelectedIndex = 0
 		self:Render()
 	end

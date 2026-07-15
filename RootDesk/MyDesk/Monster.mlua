@@ -2,7 +2,7 @@
 script Monster extends Component
 
 	@Sync
-	property number MaxHp = 100
+	property number MaxHp = 0
 
 	@Sync
 	property number Hp = 0
@@ -15,17 +15,26 @@ script Monster extends Component
 	property boolean IsDead = false
 
 	@Sync
-	property number RespawnDelay = 5
+	property number RespawnDelay = 0
 
 	@Sync
-	property number DestroyDelay = 0.6
+	property number DestroyDelay = 0
 
 	property string DamageSkinRUID = ""
 
+	@ExecSpace("ServerOnly")
 	method void OnBeginPlay()
 		-- Initialize HP and apply the project-wide attacker damage skin for any
 		-- monster that has a DamageSkinSettingComponent. DamageSkinId is a
 		-- DataRef, not a string — must wrap with DataRef(...).
+		local millisecondsPerSecond = _CombatRuntimeCatalogLogic:GetInteger("MILLISECONDS_PER_SECOND")
+		if self.MaxHp <= 0 then self.MaxHp = _CombatRuntimeCatalogLogic:GetInteger("WORLD_MONSTER_DEFAULT_HP") end
+		if self.RespawnDelay <= 0 then
+			self.RespawnDelay = _CombatRuntimeCatalogLogic:GetInteger("WORLD_MONSTER_RESPAWN_DELAY_MS") / millisecondsPerSecond
+		end
+		if self.DestroyDelay <= 0 then
+			self.DestroyDelay = _CombatRuntimeCatalogLogic:GetInteger("WORLD_MONSTER_DESTROY_DELAY_MS") / millisecondsPerSecond
+		end
 		self.Hp = self.MaxHp
 		self.DamageSkinRUID = _PresentationAssetCatalogLogic:GetRuid("COMBAT.DEFAULT_DAMAGE_SKIN")
 		

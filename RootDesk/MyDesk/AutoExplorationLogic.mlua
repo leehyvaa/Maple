@@ -3,1489 +3,357 @@ script AutoExplorationLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table GetDirectiveCatalog()
-		-- Returns the validated directive master rather than a duplicated code table.
-		if not _MasterDataRepositoryLogic:EnsureLoaded() then return {} end
-		return _MasterDataRepositoryLogic.Directives
+		return _AutoExplorationSimulationLogic:GetDirectiveCatalog()
 	end
 
 	@ExecSpace("ServerOnly")
 	method table BuildRivalRoster(integer seed, table publicSnapshots, integer nowUtcMs)
-		-- Freezes four usable public squads and three deterministic generated squads for one dispatched job.
-		local generated = _ManualExplorationLogic:BuildGeneratedRivalSnapshots(seed, 7)
-		local match = _AsyncSnapshotLogic:BuildMatch(publicSnapshots or {}, generated, nowUtcMs)
-		local roster = { schemaVersion = 1, parties = match.parties,
-			userCount = match.userCount, npcCount = match.npcCount, targetCount = match.targetCount }
-		log("DE-AUTO ROSTER_FIXED users=" .. tostring(roster.userCount)
-			.. " npcs=" .. tostring(roster.npcCount) .. " total=" .. tostring(#roster.parties))
-		return roster
+		return _AutoExplorationSimulationLogic:BuildRivalRoster(seed, publicSnapshots, nowUtcMs)
 	end
 
 	@ExecSpace("ServerOnly")
 	method table BuildLegacyNpcRivalRoster(integer seed)
-		-- Supplies a deterministic seven-NPC roster for jobs created before rival snapshots were persisted.
-		return self:BuildRivalRoster(seed, {}, 0)
+		return _AutoExplorationSimulationLogic:BuildLegacyNpcRivalRoster(seed)
 	end
 
 	@ExecSpace("ServerOnly")
 	method table NormalizeRivalRoster(integer seed, table roster)
-		-- Copies a persisted roster and fills only missing legacy slots without re-querying shared storage.
-		if roster == nil or roster.parties == nil then return self:BuildLegacyNpcRivalRoster(seed) end
-		local parties = _AsyncSnapshotLogic:CopyValue(roster.parties or {})
-		local generated = _ManualExplorationLogic:BuildGeneratedRivalSnapshots(seed, 7)
-		local userCount = 0
-		for _, rival in ipairs(parties) do if rival.sourceKind == "USER_SNAPSHOT" then userCount += 1 end end
-		for _, rival in ipairs(generated) do
-			if #parties >= 7 then break end
-			table.insert(parties, rival)
-		end
-		while #parties > 7 do table.remove(parties) end
-		return { schemaVersion = 1, parties = parties, userCount = userCount,
-			npcCount = math.max(0, #parties - userCount), targetCount = 7 }
+		return _AutoExplorationSimulationLogic:NormalizeRivalRoster(seed, roster)
 	end
 
 	@ExecSpace("ServerOnly")
 	method table BuildBlackboard(table run, table party, string directive)
-		-- Builds one immutable decision input from the current party and authoritative run gauges.
-		return { schemaVersion = 2, directive = directive, nodeId = party.nodeId, supply = party.supply or 0,
-			mobility = math.max(1, party.mobility or 1), actionGauge = party.actionGauge or 0,
-			knowledge = party.knowledge or 0, trace = party.trace or 0, averageHp = party.hpPercent or 100,
-			exhaustionCount = party.exhaustionCount or 0,
-			remainingTurns = self:GetRemainingTurns(run), closureWarning = run.environment.closureWarning == true,
-			bossHp = run.environment.bossHp or 0, nodeLayout = run.frozenNodeLayout,
-			discoveredNodeTypes = party.discoveredNodeTypes or { schemaVersion = 1 }, run = run, party = party }
+		return _AutoExplorationSimulationLogic:BuildBlackboard(run, party, directive)
 	end
 
 	@ExecSpace("ServerOnly")
 	method table GetNeighbors(string nodeId)
-		-- Returns graph neighbors in stable order for deterministic path finding.
-		local result = {}
-		local cached = _DungeonCatalogLogic.Adjacency[nodeId] or {}
-		for _, neighbor in ipairs(cached) do table.insert(result, neighbor) end
-		table.sort(result)
-		return result
+		return _AutoExplorationPathfindingLogic:GetNeighbors(nodeId)
 	end
 
 	@ExecSpace("ServerOnly")
 	method table GetAvailableNeighbors(table run, string nodeId)
-		-- Removes closed edges from one stable neighbor list.
-		local result = {}
-		local source = run ~= nil and _ManualExplorationLogic:GetRunNeighbors(run, nodeId) or self:GetNeighbors(nodeId)
-		for _, neighbor in ipairs(source) do
-			if not _ManualExplorationLogic:IsEdgeClosed(run, nodeId, neighbor) then table.insert(result, neighbor) end
-		end
-		return result
+		return _AutoExplorationPathfindingLogic:GetAvailableNeighbors(run, nodeId)
 	end
 
 	@ExecSpace("ServerOnly")
 	method integer GetRemainingTurns(table run)
-		-- Returns the authoritative number of actions remaining before forced dungeon closure.
-		if run == nil or run.environment == nil then return 0 end
-		return math.max(0, (run.environment.collapseTurn or 0) - (run.turn or 0))
+		return _AutoExplorationPathfindingLogic:GetRemainingTurns(run)
 	end
 
 	@ExecSpace("ServerOnly")
 	method table GetNodeIds(table run)
-		-- Returns active graph node identifiers in stable order without consulting removed graph variants.
-		local result = {}
-		for _, nodeId in ipairs(run ~= nil and run.graph ~= nil and (run.graph.nodeOrder or {}) or {}) do
-			table.insert(result, nodeId)
-		end
-		if #result == 0 then
-			for nodeId, _ in pairs(_DungeonCatalogLogic.NodesById or {}) do table.insert(result, nodeId) end
-			table.sort(result)
-		end
-		return result
+		return _AutoExplorationPathfindingLogic:GetNodeIds(run)
 	end
 
 	@ExecSpace("ServerOnly")
 	method string GetKnownNodeType(table party, string nodeId)
-		-- Reads only party-discovered type memory so hidden node contents cannot leak into AI utility scoring.
-		if party == nil or party.discoveredNodeTypes == nil then return "UNKNOWN" end
-		return party.discoveredNodeTypes[nodeId] or "UNKNOWN"
+		return _AutoExplorationPathfindingLogic:GetKnownNodeType(party, nodeId)
 	end
 
 	@ExecSpace("ServerOnly")
 	method boolean HasHeavyInjury(table party)
-		-- Treats dispatched heavy injuries and severe in-run injury markers as mandatory survival pressure.
-		if party == nil then return false end
-		if party.exhaustionInjuryPending == true or party.injurySeverity == "HEAVY" then return true end
-		for _, snapshot in ipairs(party.snapshots or {}) do
-			if snapshot.injurySeverity == "HEAVY" then return true end
-		end
-		return false
+		return _AutoExplorationPathfindingLogic:HasHeavyInjury(party)
 	end
 
 	@ExecSpace("ServerOnly")
 	method string GetBossNodeId(table run)
-		-- Resolves the frozen graph boss node while retaining N21 compatibility for legacy snapshots.
-		if run ~= nil and run.graph ~= nil and run.graph.bossNodeId ~= nil and run.graph.bossNodeId ~= "" then
-			return run.graph.bossNodeId
-		end
-		return "N21"
+		return _AutoExplorationPathfindingLogic:GetBossNodeId(run)
 	end
 
 	@ExecSpace("ServerOnly")
 	method integer GetBossRecommendedPower(string grade)
-		-- Uses the appendix heuristic scale only for routing; combat still runs through the shared battle engine.
-		local normalized = string.upper(grade or "LOWER")
-		if normalized == "TOP" or normalized == "HIGHEST" or normalized == "MAX" then return 8000 end
-		if normalized == "UPPER" or normalized == "HIGH" then return 5700 end
-		if normalized == "MIDDLE" or normalized == "MID" or normalized == "INTERMEDIATE" then return 3800 end
-		return 2200
+		return _AutoExplorationPathfindingLogic:GetBossRecommendedPower(grade)
 	end
 
 	@ExecSpace("ServerOnly")
 	method boolean IsBossSlotAvailable(table run, table party)
-		-- Rejects a new boss target when all shared-session slots are occupied, while preserving joined parties.
-		local session = run ~= nil and run.environment ~= nil and run.environment.bossSession or nil
-		if session == nil then return true end
-		if session.participants ~= nil and session.participants[party.partyId] ~= nil then return true end
-		return #(session.participantOrder or {}) < (session.maxParties or 3)
+		return _AutoExplorationPathfindingLogic:IsBossSlotAvailable(run, party)
 	end
 
 	@ExecSpace("ServerOnly")
 	method table GetKnownEscapeNodes(table run, table party, boolean includeRestPorts)
-		-- Builds dynamic escape/rest candidates from discovered ports plus the opened central gate.
-		local result = {}
-		local seen = { schemaVersion = 1 }
-		local known = party ~= nil and (party.knownPortNodes or {}) or {}
-		local discovered = party ~= nil and (party.discoveredNodeTypes or {}) or {}
-		for nodeId, value in pairs(known) do
-			if nodeId ~= "schemaVersion" and value == true then seen[nodeId] = true end
-		end
-		for nodeId, nodeType in pairs(discovered) do
-			if nodeId ~= "schemaVersion" and nodeType == "PORT" then seen[nodeId] = true end
-		end
-		local current = party ~= nil and _ManualExplorationLogic:GetNodeForRun(run, party.nodeId) or nil
-		if current ~= nil and current.nodeType == "PORT" then seen[party.nodeId] = true end
-		for nodeId, value in pairs(seen) do
-			if nodeId ~= "schemaVersion" and value == true then
-				local used = run.environment.portsUsed ~= nil and run.environment.portsUsed[nodeId] == true
-				local opened = (run.turn or 0) >= (run.environment.portOpenTurn or 20)
-				local usable = opened or used
-				if usable or includeRestPorts then
-					table.insert(result, { nodeId = nodeId, exitKind = used and "EMERGENCY_ESCAPE" or "FORMAL_PORT",
-						usable = usable, restOnly = not usable })
-				end
-			end
-		end
-		if run.environment.centralGateOpen == true then
-			local bossNodeId = self:GetBossNodeId(run)
-			table.insert(result, { nodeId = bossNodeId, exitKind = "CENTRAL_GATE", usable = true, restOnly = false })
-		end
-		table.sort(result, function(a, b)
-			if a.usable ~= b.usable then return a.usable == true end
-			return a.nodeId < b.nodeId
-		end)
-		return result
+		return _AutoExplorationPathfindingLogic:GetKnownEscapeNodes(run, party, includeRestPorts)
 	end
 
 	@ExecSpace("ServerOnly")
 	method integer GetMoveTicks(table party, integer stepIndex)
-		-- Converts current gauge and final mobility into the documented first/subsequent move ETA.
-		local mobility = math.max(1, party.mobility or 1)
-		if stepIndex <= 1 then return math.ceil(math.max(0, 100 - (party.actionGauge or 0)) / mobility) end
-		return math.ceil(100 / mobility)
+		return _AutoExplorationPathfindingLogic:GetMoveTicks(party, stepIndex)
 	end
 
 	@ExecSpace("ServerOnly")
 	method integer GetClosureTimeFactor10(integer remainingTurns)
-		-- Returns the closure time multiplier in tenths for integer-safe path arithmetic.
-		if remainingTurns <= 5 then return 25 end
-		if remainingTurns <= 10 then return 15 end
-		return 10
+		return _AutoExplorationPathfindingLogic:GetClosureTimeFactor10(remainingTurns)
 	end
 
 	@ExecSpace("ServerOnly")
 	method integer GetEntryRiskCost(table run, table party, string nodeId)
-		-- Estimates entry danger from discovered type, authored obstacles, and currently observed occupants.
-		local knownType = self:GetKnownNodeType(party, nodeId)
-		if knownType == "UNKNOWN" then return 8 end
-		if knownType == "PORT" or knownType == "REST" or knownType == "START" then return 0 end
-		local obstacle = _ManualExplorationLogic:GetObstacleDefinition(run, nodeId)
-		if obstacle ~= nil then
-			local stat = _ManualExplorationLogic:GetObstacleStat(party, obstacle.kind or "PHYSICAL_OBSTACLE")
-			if stat >= 20 then return 6 end
-			if stat >= 12 then return 15 end
-			return 28
-		end
-		local ownPower = math.max(1, _ManualExplorationLogic:PartyPower(party))
-		for _, otherId in ipairs(run.partyOrder or {}) do
-			local other = run.parties[otherId]
-			if other ~= nil and other.partyId ~= party.partyId and other.state == "ACTIVE" and other.nodeId == nodeId then
-				local ratio = math.floor(_ManualExplorationLogic:PartyPower(other) * 100 / ownPower)
-				if ratio <= 90 then return 10 end
-				if ratio <= 105 then return 22 end
-				if ratio <= 115 then return 40 end
-				return 65
-			end
-		end
-		if knownType == "MONSTER" or knownType == "ELITE" then
-			local node = _ManualExplorationLogic:GetNodeForRun(run, nodeId)
-			local encounter = node ~= nil and _ManualExplorationLogic:GetEncounterForRun(run, node.encounterId or "") or nil
-			local ratio = encounter ~= nil and (encounter.mobTier == "ELITE" and 110 or 100) or 100
-			if ratio <= 90 then return 6 end
-			if ratio <= 105 then return 14 end
-			if ratio <= 115 then return 26 end
-			return 45
-		end
-		return 0
+		return _AutoExplorationPathfindingLogic:GetEntryRiskCost(run, party, nodeId)
 	end
 
 	@ExecSpace("ServerOnly")
 	method number GetAuthoredEdgeCost(table run, string fromNodeId, string toNodeId)
-		-- Resolves the validated authored edge cost from the frozen run graph.
-		for _, edge in ipairs(run.graph ~= nil and (run.graph.edgeOrder or {}) or {}) do
-			if (edge.fromNodeId == fromNodeId and edge.toNodeId == toNodeId)
-				or (edge.fromNodeId == toNodeId and edge.toNodeId == fromNodeId) then return edge.cost or 1 end
-		end
-		return 1
+		return _AutoExplorationPathfindingLogic:GetAuthoredEdgeCost(run, fromNodeId, toNodeId)
 	end
 
 	@ExecSpace("ServerOnly")
 	method table DijkstraWeightedForParty(table run, table party, string startId, string targetId)
-		-- Computes supply-, gauge-, closure-, and risk-weighted cost with deterministic predecessor ties.
-		if startId == targetId then
-			return { ok = true, nextNodeId = startId, cost = 0, cost10 = 0, etaTicks = 0,
-				supplyCost = 0, edgeCount = 0, route = { startId } }
-		end
-		local distance = { schemaVersion = 1, [startId] = 0 }
-		local eta = { schemaVersion = 1, [startId] = 0 }
-		local supply = { schemaVersion = 1, [startId] = 0 }
-		local edges = { schemaVersion = 1, [startId] = 0 }
-		local first = { schemaVersion = 1, [startId] = startId }
-		local previous = { schemaVersion = 1 }
-		local visited = { schemaVersion = 1 }
-		local remainingTurns = self:GetRemainingTurns(run)
-		local timeFactor10 = self:GetClosureTimeFactor10(remainingTurns)
-		local moveSupply = _DungeonExplorationRulesLogic:GetMoveSupplyCost(
-			party.snapshots or {}, run.dungeonTheme or "", remainingTurns)
-		local nodeIds = self:GetNodeIds(run)
-		for iteration = 1, #nodeIds + 1 do
-			local current = ""
-			local best = 100000000
-			for nodeId, value in pairs(distance) do
-				if nodeId ~= "schemaVersion" and visited[nodeId] ~= true
-					and (value < best or (value == best and (current == "" or nodeId < current))) then
-					current = nodeId
-					best = value
-				end
-			end
-			if current == "" then break end
-			if current == targetId then break end
-			visited[current] = true
-			for _, neighbor in ipairs(self:GetAvailableNeighbors(run, current)) do
-				local stepIndex = (edges[current] or 0) + 1
-				local moveTicks = self:GetMoveTicks(party, stepIndex)
-				local entryRisk = self:GetEntryRiskCost(run, party, neighbor)
-				local authoredCost = self:GetAuthoredEdgeCost(run, current, neighbor)
-				local edgeCost10 = math.floor((moveSupply * 12 + math.floor(moveTicks * 15 * timeFactor10 / 10)) * authoredCost)
-					+ entryRisk * 10
-				local candidate = best + edgeCost10
-				local candidateFirst = current == startId and neighbor or first[current]
-				if distance[neighbor] == nil or candidate < distance[neighbor]
-					or (candidate == distance[neighbor] and candidateFirst < (first[neighbor] or "~")) then
-					distance[neighbor] = candidate
-					eta[neighbor] = (eta[current] or 0) + moveTicks
-					supply[neighbor] = (supply[current] or 0) + moveSupply
-					edges[neighbor] = stepIndex
-					first[neighbor] = candidateFirst
-					previous[neighbor] = current
-				end
-			end
-		end
-		if distance[targetId] == nil then
-			return { ok = false, nextNodeId = "", cost = 100000, cost10 = 1000000,
-				etaTicks = 100000, supplyCost = 100000, edgeCount = 100000, route = {} }
-		end
-		local route = {}
-		local cursor = targetId
-		local guard = 0
-		while cursor ~= nil and cursor ~= "" and guard <= #nodeIds do
-			table.insert(route, 1, cursor)
-			if cursor == startId then break end
-			cursor = previous[cursor]
-			guard += 1
-		end
-		return { ok = true, nextNodeId = first[targetId], cost = math.floor((distance[targetId] + 5) / 10),
-			cost10 = distance[targetId], etaTicks = eta[targetId] or 0, supplyCost = supply[targetId] or 0,
-			edgeCount = edges[targetId] or 0, route = route }
+		return _AutoExplorationPathfindingLogic:DijkstraWeightedForParty(run, party, startId, targetId)
 	end
 
 	@ExecSpace("ServerOnly")
 	method table FindNearestEscapeRoute(table run, table party, string startId, boolean includeRestPorts)
-		-- Chooses the nearest dynamically known escape/rest destination by weighted path and stable ID.
-		local best = nil
-		for _, exit in ipairs(self:GetKnownEscapeNodes(run, party, includeRestPorts)) do
-			local path = self:DijkstraWeightedForParty(run, party, startId, exit.nodeId)
-			if path.ok and (best == nil or path.cost10 < best.path.cost10
-				or (path.cost10 == best.path.cost10 and exit.usable ~= best.usable and exit.usable == true)
-				or (path.cost10 == best.path.cost10 and exit.usable == best.usable and exit.nodeId < best.nodeId)) then
-				best = { nodeId = exit.nodeId, exitKind = exit.exitKind, usable = exit.usable,
-					restOnly = exit.restOnly, path = path }
-			end
-		end
-		if best ~= nil then return { ok = true, nodeId = best.nodeId, exitKind = best.exitKind,
-			usable = best.usable, restOnly = best.restOnly, path = best.path } end
-		local fallback = { LOWER = 12, LOW = 12, MIDDLE = 14, MID = 14, INTERMEDIATE = 14,
-			UPPER = 16, HIGH = 16, TOP = 18, HIGHEST = 18, MAX = 18 }
-		return { ok = false, nodeId = "", exitKind = "UNKNOWN", usable = false, restOnly = false,
-			path = { ok = false, etaTicks = fallback[string.upper(run.dungeonGrade or "LOWER")] or 12,
-				cost = 100000, cost10 = 1000000, edgeCount = 100000, nextNodeId = "" } }
+		return _AutoExplorationPathfindingLogic:FindNearestEscapeRoute(run, party, startId, includeRestPorts)
 	end
 
 	@ExecSpace("ServerOnly")
 	method integer GetCurrentRisk(table run, table party)
-		-- Implements the documented 0..10 risk score from supply, HP, injury, closure, rivals, and exits.
-		local score = 0
-		if (party.supply or 0) <= 0 then score += 5 elseif party.supply <= 20 then score += 3 end
-		if (party.hpPercent or 100) <= 40 then score += 3 end
-		if self:HasHeavyInjury(party) then score += 4 end
-		if self:GetRemainingTurns(run) <= 5 then score += 4 end
-		local ownPower = math.max(1, _ManualExplorationLogic:PartyPower(party))
-		for _, otherId in ipairs(run.partyOrder or {}) do
-			local other = run.parties[otherId]
-			if other ~= nil and other.partyId ~= party.partyId and other.state == "ACTIVE" then
-				local intel = party.pendingEncounter ~= nil and party.pendingEncounter.otherPartyId == other.partyId
-				local traceIntel = party.lastTraceIntel ~= nil and party.lastTraceIntel.partyId == other.partyId
-					and string.find(party.lastTraceIntel.tier or "", "POWER") ~= nil
-				if intel or traceIntel then
-					local distance = self:DijkstraFirstStepForRun(run, party.nodeId, other.nodeId)
-					if distance.ok and distance.cost <= 2
-						and _ManualExplorationLogic:PartyPower(other) * 100 > ownPower * 115 then score += 3 break end
-				end
-			end
-		end
-		local hasPort = false
-		for _, exit in ipairs(self:GetKnownEscapeNodes(run, party, false)) do
-			if exit.exitKind ~= "CENTRAL_GATE" and exit.usable == true then hasPort = true break end
-		end
-		if hasPort then score -= 2 end
-		if run.environment.centralGateOpen == true then score -= 3 end
-		return math.max(0, math.min(10, score))
+		return _AutoExplorationPathfindingLogic:GetCurrentRisk(run, party)
 	end
 
 	@ExecSpace("ServerOnly")
 	method table GetBossProximity(table run, table party)
-		-- Evaluates boss_very_close and boss_at_door with the documented seven safety gates.
-		local bossNodeId = self:GetBossNodeId(run)
-		local discovered = self:GetKnownNodeType(party, bossNodeId) ~= "UNKNOWN"
-		local path = self:DijkstraWeightedForParty(run, party, party.nodeId, bossNodeId)
-		local slotAvailable = self:IsBossSlotAvailable(run, party)
-		local session = run.environment.bossSession or {}
-		local bossTicks = session.status == "ENGAGED"
-			and math.max(0, (session.endTurn or run.turn) - run.turn) or (session.durationTicks or 10)
-		local projectedSupply = (party.supply or 0) - (path.supplyCost or 100000)
-		local powerRatioBp = math.floor(_ManualExplorationLogic:PartyPower(party) * 10000
-			/ math.max(1, self:GetBossRecommendedPower(run.dungeonGrade)))
-		local initialBossHp = math.max(1, _MasterDataRepositoryLogic:GetInteger("MANUAL_BOSS_HP"))
-		local bossHpBp = math.floor((run.environment.bossHp or initialBossHp) * 10000 / initialBossHp)
-		local helpfulParticipant = false
-		for _, participantId in ipairs(session.participantOrder or {}) do
-			if participantId ~= party.partyId then helpfulParticipant = true break end
-		end
-		local safeWindow = path.ok and self:GetRemainingTurns(run) >= (path.etaTicks or 0) + bossTicks + 2
-		local close = discovered and path.ok and path.edgeCount <= 2 and slotAvailable and safeWindow
-			and projectedSupply >= 10 and not self:HasHeavyInjury(party) and (party.hpPercent or 100) >= 55
-			and (powerRatioBp >= 9000 or bossHpBp <= 3500 or helpfulParticipant)
-		return { veryClose = close, atDoor = close and path.edgeCount <= 1, discovered = discovered,
-			path = path, slotAvailable = slotAvailable, safeWindow = safeWindow, projectedSupply = projectedSupply,
-			powerRatioBp = powerRatioBp, bossHpBp = bossHpBp, helpfulParticipant = helpfulParticipant,
-			bossRemainingTicks = bossTicks }
+		return _AutoExplorationPathfindingLogic:GetBossProximity(run, party)
 	end
 
 	@ExecSpace("ServerOnly")
 	method table GetNodeEvaluationKind(table run, table party, string nodeId)
-		-- Normalizes discovered node state into the appendix scoring categories without exposing hidden types.
-		if nodeId == self:GetBossNodeId(run) and run.environment.centralGateOpen == true then
-			return { kind = "CENTRAL_GATE", stage = 0, consumed = false }
-		end
-		local knownType = self:GetKnownNodeType(party, nodeId)
-		if knownType == "UNKNOWN" then return { kind = "UNKNOWN", stage = 0, consumed = false } end
-		local node = _ManualExplorationLogic:GetNodeForRun(run, nodeId)
-		local encounter = node ~= nil and _ManualExplorationLogic:GetEncounterForRun(run, node.encounterId or "") or nil
-		local nodeState = run.nodeStates ~= nil and run.nodeStates[nodeId] or nil
-		local consumed = nodeState ~= nil and nodeState.consumed == true
-		local stage = run.resourceStages ~= nil and (run.resourceStages[nodeId] or 0) or 0
-		local handlerKind = encounter ~= nil and (encounter.handlerKind or "") or ""
-		if consumed or handlerKind == "FARMING" and stage >= 3 then return { kind = "DEPLETED", stage = stage, consumed = true } end
-		if knownType == "PORT" or handlerKind == "PORT" then
-			local used = run.environment.portsUsed ~= nil and run.environment.portsUsed[nodeId] == true
-			return { kind = "PORT", stage = stage, consumed = false, emergencyOnly = used }
-		end
-		if nodeId == self:GetBossNodeId(run) or knownType == "BOSS" or knownType == "BOSS_GATE" or handlerKind == "BOSS" then
-			return { kind = run.environment.centralGateOpen == true and "CENTRAL_GATE" or "BOSS", stage = stage, consumed = false }
-		end
-		if knownType == "REST" or handlerKind == "REST" then return { kind = "REST", stage = stage, consumed = false } end
-		if handlerKind == "FARMING" or knownType == "RESOURCE" or knownType == "FARMING" or knownType == "TRAP" then
-			return { kind = "FARMING", stage = stage, consumed = false }
-		end
-		if handlerKind == "EVENT" or knownType == "EVENT" then return { kind = "EVENT", stage = stage, consumed = false } end
-		if handlerKind == "MONSTER" or knownType == "MONSTER" or knownType == "ELITE" then
-			return { kind = encounter ~= nil and encounter.mobTier == "ELITE" and "ELITE" or "MONSTER",
-				stage = stage, consumed = false }
-		end
-		return { kind = knownType, stage = stage, consumed = false }
+		return _AutoExplorationDecisionLogic:GetNodeEvaluationKind(run, party, nodeId)
 	end
 
 	@ExecSpace("ServerOnly")
 	method integer GetBaseNodeValue(table run, table party, string nodeId, table evaluation)
-		-- Applies the appendix base value table, including the combined rest/port lifecycle.
-		local kind = evaluation.kind
-		if kind == "DEPLETED" then return 0 end
-		if kind == "CENTRAL_GATE" then return 100 end
-		if kind == "PORT" then
-			local opened = run.turn >= (run.environment.portOpenTurn or 20)
-			return opened and 100 or 50
-		end
-		if kind == "REST" then return 50 end
-		if kind == "BOSS" then return 30 end
-		if kind == "FARMING" then
-			if evaluation.stage <= 0 then return 40 end
-			if evaluation.stage == 1 then return 22 end
-			return 8
-		end
-		if kind == "EVENT" then return 30 end
-		if kind == "ELITE" then return 35 end
-		if kind == "MONSTER" then return 25 end
-		if kind == "UNKNOWN" then return 15 end
-		return 0
+		return _AutoExplorationDecisionLogic:GetBaseNodeValue(run, party, nodeId, evaluation)
 	end
 
 	@ExecSpace("ServerOnly")
 	method boolean IsOuterZone(table run, string nodeId)
-		-- Derives outer/center zones from graph distance until explicit zone master data is available.
-		local bossNodeId = self:GetBossNodeId(run)
-		local path = self:DijkstraFirstStepForRun(run, nodeId, bossNodeId)
-		return path.ok and path.cost >= 3
+		return _AutoExplorationDecisionLogic:IsOuterZone(run, nodeId)
 	end
 
 	@ExecSpace("ServerOnly")
 	method integer GetDirectiveAdjustment(table run, string directive, string nodeId, table evaluation)
-		-- Maps persisted SAFE/BOSS/TREASURE/FAST identifiers to the four current appendix policies.
-		local kind = evaluation.kind
-		if kind == "PORT" and (run.turn or 0) < (run.environment.portOpenTurn or 20)
-			and (run.environment.portsUsed == nil or run.environment.portsUsed[nodeId] ~= true) then kind = "REST" end
-		local value = 0
-		if directive == "SAFE" then
-			if kind == "PORT" or kind == "CENTRAL_GATE" then value = 60
-			elseif kind == "REST" then value = 35 elseif kind == "BOSS" then value = -60
-			elseif kind == "FARMING" then value = evaluation.stage <= 0 and -5 or -10
-			elseif kind == "EVENT" then value = -10 elseif kind == "MONSTER" then value = -20
-			elseif kind == "ELITE" then value = -30 end
-		elseif directive == "BOSS" then
-			if kind == "PORT" or kind == "CENTRAL_GATE" then value = -50
-			elseif kind == "REST" then value = 5 elseif kind == "BOSS" then value = 70
-			elseif kind == "FARMING" then value = evaluation.stage <= 0 and -15 or -20
-			elseif kind == "MONSTER" then value = 10 elseif kind == "ELITE" then value = 20 end
-		elseif directive == "TREASURE" then
-			if kind == "PORT" or kind == "CENTRAL_GATE" then value = -20
-			elseif kind == "FARMING" then value = evaluation.stage <= 0 and 40 or 15
-			elseif kind == "EVENT" then value = 10 elseif kind == "MONSTER" then value = 10
-			elseif kind == "ELITE" then value = 15 end
-		else
-			if kind == "PORT" or kind == "CENTRAL_GATE" then value = 10
-			elseif kind == "REST" then value = 10 elseif kind == "BOSS" then value = -70
-			elseif kind == "FARMING" then value = evaluation.stage <= 0 and 35 or 20
-			elseif kind == "EVENT" then value = 5 elseif kind == "MONSTER" then value = -10
-			elseif kind == "ELITE" then value = -20 end
-		end
-		if self:IsOuterZone(run, nodeId) then
-			value += directive == "SAFE" and 10 or (directive == "BOSS" and -10 or (directive == "FAST" and 25 or 0))
-		else
-			value += directive == "SAFE" and -10 or (directive == "BOSS" and 20 or (directive == "TREASURE" and 5 or -25))
-		end
-		return value
+		return _AutoExplorationDecisionLogic:GetDirectiveAdjustment(run, directive, nodeId, evaluation)
 	end
 
 	@ExecSpace("ServerOnly")
 	method integer GetExpectedRewardScore(table run, table party, string nodeId, table evaluation)
-		-- Applies the official reward formula with authored values when present and conservative state-aware fallbacks.
-		if evaluation.kind == "DEPLETED" then return 0 end
-		local node = _ManualExplorationLogic:GetNodeForRun(run, nodeId) or {}
-		local expectedExp = node.expectedExp or node.expectedExperience or 0
-		local expectedGrowth = node.expectedGrowth or node.expectedGrowthCurrency or 0
-		local expectedItemExp = node.expectedItemExp or 0
-		if expectedExp + expectedGrowth + expectedItemExp <= 0 then
-			if evaluation.kind == "FARMING" then expectedExp = 220 expectedGrowth = 80
-			elseif evaluation.kind == "BOSS" then expectedExp = 650 expectedGrowth = 200
-			elseif evaluation.kind == "ELITE" then expectedExp = 420 expectedGrowth = 80
-			elseif evaluation.kind == "MONSTER" then expectedExp = 250 expectedGrowth = 40
-			elseif evaluation.kind == "EVENT" then expectedExp = 180 expectedGrowth = 60 end
-		end
-		local rewardBp = 10000
-		if evaluation.kind == "FARMING" then
-			if evaluation.stage == 1 then rewardBp = 6500 elseif evaluation.stage >= 2 then rewardBp = 3000 end
-		end
-		local state = run.nodeStates ~= nil and run.nodeStates[nodeId] or nil
-		if evaluation.kind == "MONSTER" and state ~= nil and state.lastClearPartyId == party.partyId then rewardBp = 2500 end
-		if _ManualExplorationLogic:CountActivePartiesAtNode(run, nodeId, party.partyId) > 0 then rewardBp = math.floor(rewardBp / 2) end
-		local weightedExp100 = (expectedExp + expectedItemExp) * 6 + expectedGrowth * 2
-		return math.min(60, math.floor(weightedExp100 * rewardBp / 10000 / 100))
+		return _AutoExplorationDecisionLogic:GetExpectedRewardScore(run, party, nodeId, evaluation)
 	end
 
 	@ExecSpace("ServerOnly")
 	method integer GetSurvivalAdjustment(table run, table party, string nodeId, table evaluation, integer risk)
-		-- Applies HP, supply, and current-risk survival modifiers exactly once per target.
-		local kind = evaluation.kind
-		local restOrExit = kind == "REST" or kind == "PORT" or kind == "CENTRAL_GATE"
-		local portUsable = kind == "PORT" and ((run.turn or 0) >= (run.environment.portOpenTurn or 20)
-			or run.environment.portsUsed ~= nil and run.environment.portsUsed[nodeId] == true)
-		local value = 0
-		if kind == "REST" or kind == "PORT" and not portUsable then
-			value += math.floor(math.max(0, 70 - (party.hpPercent or 100)) * 8 / 10)
-			value += math.floor(math.max(0, 50 - (party.supply or 0)) * 5 / 10)
-		end
-		if portUsable or kind == "CENTRAL_GATE" then value += risk * 12 end
-		if kind == "BOSS" or kind == "ELITE" then value -= risk * 10 end
-		if (party.hpPercent or 100) <= 40 then value += restOrExit and 25 or -25 end
-		if (party.supply or 0) <= 20 then value += restOrExit and 25 or -20 end
-		return value
+		return _AutoExplorationDecisionLogic:GetSurvivalAdjustment(run, party, nodeId, evaluation, risk)
 	end
 
 	@ExecSpace("ServerOnly")
 	method integer CountRecommendedTagMatches(table party, table node)
-		-- Counts at most two distinct matches across snapshot, equipment, and skill exploration tags.
-		local recommended = node ~= nil and (node.recommendedTags or node.recommended_tags or {}) or {}
-		local wanted = { schemaVersion = 1 }
-		for _, tag in ipairs(recommended) do wanted[tag] = true end
-		local matched = { schemaVersion = 1 }
-		for _, snapshot in ipairs(party.snapshots or {}) do
-			for _, tag in ipairs(snapshot.tags or snapshot.explorationTags or {}) do if wanted[tag] == true then matched[tag] = true end end
-			local equipment = snapshot.equipmentBonuses or {}
-			for _, tag in ipairs(equipment.tags or equipment.explorationTags or {}) do if wanted[tag] == true then matched[tag] = true end end
-			for _, skill in pairs(snapshot.skillSlots or snapshot.skills or {}) do
-				local definition = type(skill) == "table" and skill
-					or (type(skill) == "string" and skill ~= "" and _SkillCatalogLogic:GetSkill(skill) or nil)
-				for _, tag in ipairs(definition ~= nil and (definition.tags or definition.explorationTags or {}) or {}) do
-					if wanted[tag] == true then matched[tag] = true end
-				end
-			end
-		end
-		local count = 0
-		for tag, value in pairs(matched) do if tag ~= "schemaVersion" and value == true then count += 1 end end
-		return math.min(2, count)
+		return _AutoExplorationDecisionLogic:CountRecommendedTagMatches(party, node)
 	end
 
 	@ExecSpace("ServerOnly")
 	method integer GetTacticalAdjustment(table run, table party, string nodeId, table evaluation)
-		-- Scores tag synergy, unilateral detection, boss allies, immunity, and missing theme response.
-		local node = _ManualExplorationLogic:GetNodeForRun(run, nodeId) or {}
-		local value = self:CountRecommendedTagMatches(party, node) * 5
-		if evaluation.kind == "MONSTER" or evaluation.kind == "ELITE" then
-			for _, otherId in ipairs(run.partyOrder or {}) do
-				local other = run.parties[otherId]
-				if other ~= nil and other.partyId ~= party.partyId and other.state == "ACTIVE" and other.nodeId == nodeId
-					and _ManualExplorationLogic:GetBestSense(party) > _ManualExplorationLogic:GetBestSense(other) then value += 8 break end
-			end
-		end
-		if evaluation.kind == "BOSS" then
-			for _, participantId in ipairs(run.environment.bossSession ~= nil
-				and (run.environment.bossSession.participantOrder or {}) or {}) do
-				local participant = run.parties[participantId]
-				if participant ~= nil and participant.partyId ~= party.partyId
-					and participant.allianceId ~= nil and participant.allianceId ~= ""
-					and participant.allianceId == party.allianceId then value += 10 break end
-			end
-		end
-		local primaryElement = ""
-		local hasThemeResponse = false
-		for _, snapshot in ipairs(party.snapshots or {}) do
-			if primaryElement == "" then primaryElement = snapshot.attackElement or "" end
-			for _, tag in ipairs(snapshot.resistanceTags or snapshot.themeResponseTags or {}) do
-				if tag == run.dungeonTheme or tag == node.themeResponseTag then hasThemeResponse = true end
-			end
-		end
-		if node.immuneElement ~= nil and node.immuneElement ~= "" and node.immuneElement == primaryElement then value -= 12 end
-		if node.themeResponseTag ~= nil and node.themeResponseTag ~= "" and not hasThemeResponse then value -= 8 end
-		return math.max(-20, math.min(20, value))
+		return _AutoExplorationDecisionLogic:GetTacticalAdjustment(run, party, nodeId, evaluation)
 	end
 
 	@ExecSpace("ServerOnly")
 	method integer GetUncertaintyPenalty(table run, table party, string nodeId, table evaluation)
-		-- Penalizes unknown node detail, stale occupancy traces, and unmeasured hostile power without double counting type states.
-		local penalty = 0
-		if evaluation.kind == "UNKNOWN" then penalty += 12
-		elseif party.visited == nil or party.visited[nodeId] ~= true then penalty += 5 end
-		if party.lastTraceIntel ~= nil and (party.lastTraceIntel.fromNodeId == nodeId or party.lastTraceIntel.toNodeId == nodeId)
-			and (party.lastTraceIntel.age or 0) >= 3 then penalty += 6 end
-		for _, otherId in ipairs(run.partyOrder or {}) do
-			local other = run.parties[otherId]
-			if other ~= nil and other.partyId ~= party.partyId and other.state == "ACTIVE" and other.nodeId == nodeId then
-				local exact = party.pendingEncounter ~= nil and party.pendingEncounter.otherPartyId == other.partyId
-				if not exact then penalty += 8 end
-				break
-			end
-		end
-		return math.min(20, penalty)
+		return _AutoExplorationDecisionLogic:GetUncertaintyPenalty(run, party, nodeId, evaluation)
 	end
 
 	@ExecSpace("ServerOnly")
 	method integer GetCompetitionPenalty(table run, table party, string nodeId, table evaluation, table ownPath)
-		-- Applies occupancy, predicted arrival, depletion, stale intel, and repeat-monster penalties.
-		local penalty = 0
-		if _ManualExplorationLogic:CountActivePartiesAtNode(run, nodeId, party.partyId) > 0 then penalty += 25 end
-		for _, otherId in ipairs(run.partyOrder or {}) do
-			local other = run.parties[otherId]
-			if other ~= nil and other.partyId ~= party.partyId and other.state == "ACTIVE" then
-				local otherPath = self:DijkstraWeightedForParty(run, other, other.nodeId, nodeId)
-				if otherPath.ok and ownPath.ok and otherPath.etaTicks < ownPath.etaTicks then penalty += 15 break end
-			end
-		end
-		if evaluation.kind == "FARMING" then
-			if evaluation.stage == 1 then penalty += 20 elseif evaluation.stage >= 2 then penalty += 35 end
-		end
-		if party.lastTraceIntel ~= nil and (party.lastTraceIntel.fromNodeId == nodeId or party.lastTraceIntel.toNodeId == nodeId)
-			and (party.lastTraceIntel.age or 0) >= 3 then penalty += 6 end
-		local state = run.nodeStates ~= nil and run.nodeStates[nodeId] or nil
-		if evaluation.kind == "MONSTER" and state ~= nil and state.lastClearPartyId == party.partyId then penalty += 30 end
-		return penalty
+		return _AutoExplorationDecisionLogic:GetCompetitionPenalty(run, party, nodeId, evaluation, ownPath)
 	end
 
 	@ExecSpace("ServerOnly")
 	method integer GetTargetProcessingTicks(table run, table evaluation)
-		-- Returns zero for immediate nodes, one for normal interactions, and remaining shared boss ticks for bosses.
-		if evaluation.kind == "PORT" or evaluation.kind == "CENTRAL_GATE" or evaluation.kind == "REST"
-			or evaluation.kind == "DEPLETED" then return 0 end
-		if evaluation.kind == "UNKNOWN" then return 1 end
-		if evaluation.kind == "BOSS" then
-			local session = run.environment.bossSession or {}
-			if session.status == "ENGAGED" then return math.max(0, (session.endTurn or run.turn) - run.turn) end
-			return session.durationTicks or 10
-		end
-		return 1
+		return _AutoExplorationDecisionLogic:GetTargetProcessingTicks(run, evaluation)
 	end
 
 	@ExecSpace("ServerOnly")
 	method integer GetClosurePenalty(table run, table party, string nodeId, table evaluation, table targetPath)
-		-- Penalizes targets whose arrival, processing, and nearest known exit exceed the closure safety window.
-		local proxy = { partyId = party.partyId, nodeId = nodeId, supply = math.max(0, (party.supply or 0) - (targetPath.supplyCost or 0)),
-			mobility = party.mobility, actionGauge = 0, snapshots = party.snapshots,
-			discoveredNodeTypes = party.discoveredNodeTypes, knownPortNodes = party.knownPortNodes,
-			hpPercent = party.hpPercent, lastNodeId = party.lastNodeId }
-		local escape = self:FindNearestEscapeRoute(run, proxy, nodeId, false)
-		local excess = (targetPath.etaTicks or 0) + self:GetTargetProcessingTicks(run, evaluation)
-			+ (escape.path.etaTicks or 12) + 2 - self:GetRemainingTurns(run)
-		return math.max(0, excess) * 20
+		return _AutoExplorationDecisionLogic:GetClosurePenalty(run, party, nodeId, evaluation, targetPath)
 	end
 
 	@ExecSpace("ServerOnly")
 	method boolean ShouldVoluntarilyEscape(table run, table party, integer risk, boolean forced)
-		-- Enforces the six safe-policy gates before allowing a non-forced escape candidate.
-		if forced then return true end
-		local carriedExp = party.carriedExperienceValue or (party.resourceScore or 0) * 10
-		return (party.resourceClears or 0) >= 2 or carriedExp >= 160 or risk >= 4
-			or (party.hpPercent or 100) <= 55 or (party.supply or 0) <= 35
-			or run.environment.closureWarning == true
+		return _AutoExplorationDecisionLogic:ShouldVoluntarilyEscape(run, party, risk, forced)
 	end
 
 	@ExecSpace("ServerOnly")
 	method table EvaluateTarget(table run, table party, string directive, string nodeId, boolean forced)
-		-- Produces one explainable target score with every documented positive and negative component.
-		local authoredNode = _ManualExplorationLogic:GetNodeForRun(run, nodeId)
-		if authoredNode ~= nil and (authoredNode.startSlot or 0) > 0 then
-			return { valid = false, targetNodeId = nodeId, reason = "START_NODE_NOT_TARGET" }
-		end
-		local path = self:DijkstraWeightedForParty(run, party, party.nodeId, nodeId)
-		if not path.ok or path.edgeCount <= 0 then return { valid = false, targetNodeId = nodeId, reason = "UNREACHABLE" } end
-		local evaluation = self:GetNodeEvaluationKind(run, party, nodeId)
-		if evaluation.kind == "BOSS" and not self:IsBossSlotAvailable(run, party) then
-			return { valid = false, targetNodeId = nodeId, reason = "BOSS_SLOT_FULL" }
-		end
-		local risk = self:GetCurrentRisk(run, party)
-		if evaluation.emergencyOnly == true and not forced and risk < 4 and run.environment.closureWarning ~= true then
-			return { valid = false, targetNodeId = nodeId, reason = "EMERGENCY_ESCAPE_NOT_NEEDED" }
-		end
-		local usableExit = evaluation.kind == "CENTRAL_GATE" or evaluation.kind == "PORT"
-			and ((run.turn or 0) >= (run.environment.portOpenTurn or 20) or evaluation.kind == "CENTRAL_GATE")
-		if directive == "SAFE" and usableExit and not self:ShouldVoluntarilyEscape(run, party, risk, forced) then
-			return { valid = false, targetNodeId = nodeId, reason = "VOLUNTARY_ESCAPE_LOCKED" }
-		end
-		local base = self:GetBaseNodeValue(run, party, nodeId, evaluation)
-		local directiveScore = self:GetDirectiveAdjustment(run, directive, nodeId, evaluation)
-		local reward = self:GetExpectedRewardScore(run, party, nodeId, evaluation)
-		local survival = self:GetSurvivalAdjustment(run, party, nodeId, evaluation, risk)
-		local tactical = self:GetTacticalAdjustment(run, party, nodeId, evaluation)
-		local competition = self:GetCompetitionPenalty(run, party, nodeId, evaluation, path)
-		local uncertainty = self:GetUncertaintyPenalty(run, party, nodeId, evaluation)
-		local closure = self:GetClosurePenalty(run, party, nodeId, evaluation, path)
-		local total = base + directiveScore + reward + survival + tactical - path.cost - competition - uncertainty - closure
-		local tieHash = _DungeonExplorationRulesLogic:HashDeterministic(run.seed,
-			party.partyId .. ":" .. tostring(run.turn) .. ":" .. nodeId)
-		return { valid = true, targetNodeId = nodeId, nodeKind = evaluation.kind, stage = evaluation.stage,
-			score = total, risk = risk, path = path, forced = forced,
-			freshness = party.visited ~= nil and party.visited[nodeId] == true and 2
-				or (self:GetKnownNodeType(party, nodeId) ~= "UNKNOWN" and 1 or 0),
-			directionChange = path.nextNodeId == party.lastNodeId and 1 or 0, tieHash = tieHash,
-			components = { base = base, directive = directiveScore, reward = reward, survival = survival,
-				tactical = tactical, path = path.cost, competition = competition,
-				uncertainty = uncertainty, closure = closure, total = total } }
+		return _AutoExplorationDecisionLogic:EvaluateTarget(run, party, directive, nodeId, forced)
 	end
 
 	@ExecSpace("ServerOnly")
 	method table GetForcedSurvivalTarget(table run, table party)
-		-- Applies forced priorities two through five before any utility score is considered.
-		local nearestExit = self:FindNearestEscapeRoute(run, party, party.nodeId, false)
-		if self:HasHeavyInjury(party) and nearestExit.ok and nearestExit.usable then
-			return { forced = true, reason = "HEAVY_INJURY_ESCAPE", target = nearestExit }
-		end
-		if nearestExit.ok and nearestExit.usable
-			and self:GetRemainingTurns(run) <= (nearestExit.path.etaTicks or 0) + 2 then
-			return { forced = true, reason = "CLOSURE_ESCAPE_WINDOW", target = nearestExit }
-		end
-		if (party.exhaustionCount or 0) >= 3 or (party.supply or 0) <= 0 and (party.exhaustionCount or 0) + 1 >= 4 then
-			local survival = self:FindNearestEscapeRoute(run, party, party.nodeId, true)
-			if survival.ok then return { forced = true, reason = "EXHAUSTION_SURVIVAL_ONLY", target = survival } end
-			return { forced = true, reason = "NO_SURVIVAL_ROUTE", retire = true }
-		end
-		return { forced = false, reason = "NONE" }
+		return _AutoExplorationDecisionLogic:GetForcedSurvivalTarget(run, party)
 	end
 
 	@ExecSpace("ServerOnly")
 	method integer ScoreNode(table blackboard, string nodeId)
-		-- Preserves the probe API while delegating full run decisions to the explainable target evaluator.
-		if blackboard ~= nil and blackboard.run ~= nil and blackboard.party ~= nil then
-			local evaluated = self:EvaluateTarget(blackboard.run, blackboard.party, blackboard.directive, nodeId, false)
-			return evaluated.valid and math.floor(evaluated.score) or -100000
-		end
-		local node = blackboard ~= nil and blackboard.nodeLayout ~= nil and blackboard.nodeLayout[nodeId]
-			or _DungeonCatalogLogic.NodesById[nodeId]
-		if node == nil then return -100000 end
-		local config = self:GetDirectiveCatalog()[blackboard.directive]
-		if config == nil then return -100000 end
-		local score = (blackboard.knowledge or 0) - (blackboard.trace or 0)
-		if node.nodeType == config.target or config.target == "BOSS" and node.nodeType == "BOSS_GATE" then score += config.nodeScore end
-		return score
+		return _AutoExplorationDecisionLogic:ScoreNode(blackboard, nodeId)
 	end
 
 	@ExecSpace("ServerOnly")
 	method table DijkstraFirstStep(string startId, string targetId)
-		-- Preserves the original graph-only path query for compatibility probes.
-		return self:DijkstraFirstStepForRun(nil, startId, targetId)
+		return _AutoExplorationPathfindingLogic:DijkstraFirstStep(startId, targetId)
 	end
 
 	@ExecSpace("ServerOnly")
 	method table DijkstraFirstStepForRun(any run, string startId, string targetId)
-		-- Finds the first stable shortest-path step while honoring closures when a run is supplied.
-		if startId == targetId then return { ok = true, nextNodeId = startId, cost = 0 } end
-		local distance = { schemaVersion = 1, [startId] = 0 }
-		local first = { schemaVersion = 1, [startId] = startId }
-		local visited = { schemaVersion = 1 }
-		for iteration = 1, _MasterDataRepositoryLogic:GetInteger("DUNGEON_NODE_COUNT") do
-			local current = ""
-			local best = 100000
-			for nodeId, value in pairs(distance) do
-				if nodeId ~= "schemaVersion" and visited[nodeId] ~= true
-					and (value < best or (value == best and (current == "" or nodeId < current))) then
-					current = nodeId
-					best = value
-				end
-			end
-			if current == "" then break end
-			if current == targetId then return { ok = true, nextNodeId = first[current], cost = best } end
-			visited[current] = true
-			local neighbors = run == nil and self:GetNeighbors(current) or self:GetAvailableNeighbors(run, current)
-			for _, neighbor in ipairs(neighbors) do
-				local candidate = best + 1
-				if distance[neighbor] == nil or candidate < distance[neighbor] then
-					distance[neighbor] = candidate
-					first[neighbor] = current == startId and neighbor or first[current]
-				end
-			end
-		end
-		return { ok = false, nextNodeId = "", cost = 100000 }
+		return _AutoExplorationPathfindingLogic:DijkstraFirstStepForRun(run, startId, targetId)
 	end
 
 	@ExecSpace("ServerOnly")
 	method boolean HasArrivalLead(table run, table party, string nodeId, table ownPath)
-		-- Reports whether this party is predicted to arrive at least one tick before every active rival.
-		for _, otherId in ipairs(run.partyOrder or {}) do
-			local other = run.parties[otherId]
-			if other ~= nil and other.partyId ~= party.partyId and other.state == "ACTIVE" then
-				local otherPath = self:DijkstraWeightedForParty(run, other, other.nodeId, nodeId)
-				if otherPath.ok and ownPath.ok and otherPath.etaTicks <= ownPath.etaTicks then return false end
-			end
-		end
-		return ownPath.ok
+		return _AutoExplorationPathfindingLogic:HasArrivalLead(run, party, nodeId, ownPath)
 	end
 
 	@ExecSpace("ServerOnly")
 	method boolean IsTargetCandidateBetter(table candidate, table current)
-		-- Applies the documented one-point score tie window and its stable secondary ordering.
-		if current == nil then return true end
-		if math.abs((candidate.score or -100000) - (current.score or -100000)) > 1 then
-			return (candidate.score or -100000) > (current.score or -100000)
-		end
-		if candidate.forced ~= current.forced then return candidate.forced == true end
-		if candidate.path.cost10 ~= current.path.cost10 then return candidate.path.cost10 < current.path.cost10 end
-		if candidate.freshness ~= current.freshness then return candidate.freshness > current.freshness end
-		if candidate.arrivalLead ~= current.arrivalLead then return candidate.arrivalLead == true end
-		if candidate.stage ~= current.stage then return candidate.stage < current.stage end
-		if candidate.directionChange ~= current.directionChange then return candidate.directionChange < current.directionChange end
-		return candidate.tieHash < current.tieHash
+		return _AutoExplorationDecisionLogic:IsTargetCandidateBetter(candidate, current)
 	end
 
 	@ExecSpace("ServerOnly")
 	method table OrderTargetCandidates(table candidates)
-		-- Selects candidates in deterministic best-first order without a non-transitive fuzzy sort comparator.
-		local pool = {}
-		for _, candidate in ipairs(candidates or {}) do table.insert(pool, candidate) end
-		local ordered = {}
-		while #pool > 0 do
-			local bestIndex = 1
-			for index = 2, #pool do
-				if self:IsTargetCandidateBetter(pool[index], pool[bestIndex]) then bestIndex = index end
-			end
-			table.insert(ordered, pool[bestIndex])
-			table.remove(pool, bestIndex)
-		end
-		return ordered
+		return _AutoExplorationDecisionLogic:OrderTargetCandidates(candidates)
 	end
 
 	@ExecSpace("ServerOnly")
 	method table BuildTraceCandidate(table candidate)
-		-- Copies one compact score breakdown for retained operator traces.
-		return { targetNodeId = candidate.targetNodeId, nodeKind = candidate.nodeKind, stage = candidate.stage,
-			score = candidate.score, firstStep = candidate.path.nextNodeId, pathCost = candidate.path.cost,
-			etaTicks = candidate.path.etaTicks, supplyCost = candidate.path.supplyCost,
-			components = _AsyncSnapshotLogic:CopyValue(candidate.components or {}), tieHash = candidate.tieHash }
+		return _AutoExplorationDecisionLogic:BuildTraceCandidate(candidate)
 	end
 
 	@ExecSpace("ServerOnly")
 	method table ChooseNextNode(table run, table party, string directive)
-		-- Applies survival priorities, scores every reachable target, and returns one adjacent weighted-path step.
-		if party == nil or party.state ~= "ACTIVE" then
-			return { nodeId = "", command = "", reason = "PARTY_INACTIVE", score = -100000, topCandidates = {} }
-		end
-		if party.bossEngaged == true then
-			return { nodeId = "", command = "RESOLVE_BOSS_TICK", reason = "BOSS_SESSION", score = 100000, topCandidates = {} }
-		end
-		if self:GetDirectiveCatalog()[directive] == nil then
-			return { nodeId = "", command = "", reason = "DIRECTIVE_INVALID", score = -100000, topCandidates = {} }
-		end
-		local forced = self:GetForcedSurvivalTarget(run, party)
-		if forced.forced == true then
-			if forced.retire == true or forced.target == nil then
-				return { nodeId = "", command = "RETIRE", reason = forced.reason, score = 100000, topCandidates = {} }
-			end
-			local target = forced.target
-			if target.nodeId == party.nodeId then
-				local command = "REST"
-				if target.usable == true and target.exitKind == "CENTRAL_GATE" then command = "USE_CENTRAL_GATE"
-				elseif target.usable == true and target.exitKind == "EMERGENCY_ESCAPE" then command = "EMERGENCY_ESCAPE"
-				elseif target.usable == true then command = "OPEN_REST_PORTS" end
-				return { nodeId = "", targetNodeId = target.nodeId, command = command,
-					reason = forced.reason, score = 100000, forcedPriority = forced.reason, topCandidates = {} }
-			end
-			local evaluated = self:EvaluateTarget(run, party, directive, target.nodeId, true)
-			local traceCandidates = {}
-			if evaluated.valid then table.insert(traceCandidates, self:BuildTraceCandidate(evaluated)) end
-			return { nodeId = target.path.nextNodeId, targetNodeId = target.nodeId, command = "MOVE_PARTY",
-				reason = forced.reason, score = evaluated.valid and evaluated.score or 100000 - target.path.cost,
-				cost = target.path.cost, forcedPriority = forced.reason, topCandidates = traceCandidates,
-				components = evaluated.components }
-		end
-		local candidates = {}
-		for _, nodeId in ipairs(self:GetNodeIds(run)) do
-			if nodeId ~= party.nodeId then
-				local evaluated = self:EvaluateTarget(run, party, directive, nodeId, false)
-				if evaluated.valid then
-					evaluated.arrivalLead = self:HasArrivalLead(run, party, nodeId, evaluated.path)
-					table.insert(candidates, evaluated)
-				end
-			end
-		end
-		local ordered = self:OrderTargetCandidates(candidates)
-		if #ordered == 0 then
-			return { nodeId = "", command = "WAIT", reason = "NO_REACHABLE_TARGET", score = -100000, topCandidates = {} }
-		end
-		local top = {}
-		for index = 1, math.min(3, #ordered) do table.insert(top, self:BuildTraceCandidate(ordered[index])) end
-		local best = ordered[1]
-		return { nodeId = best.path.nextNodeId, targetNodeId = best.targetNodeId, command = "MOVE_PARTY",
-			reason = "SCORE_WEIGHTED_DIJKSTRA", score = best.score, cost = best.path.cost,
-			topCandidates = top, components = best.components, bossProximity = self:GetBossProximity(run, party) }
+		return _AutoExplorationDecisionLogic:ChooseNextNode(run, party, directive)
 	end
 
 	@ExecSpace("ServerOnly")
 	method string GetPartyDirective(string partyId, string playerPartyId, string playerDirective)
-		-- Assigns every rival a stable AI personality while preserving the player's dispatch directive.
-		if partyId == playerPartyId then return playerDirective end
-		local partyNumber = tonumber(string.sub(partyId, 2, 3)) or 2
-		local directives = { "FAST", "TREASURE", "SAFE", "BOSS" }
-		return directives[((partyNumber - 2) % #directives) + 1]
+		return _AutoExplorationEncounterLogic:GetPartyDirective(partyId, playerPartyId, playerDirective)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildCooperationResponseContext(table run, table proposer, table responder, string playerDirective)
+		return _AutoExplorationEncounterLogic:BuildCooperationResponseContext(
+			run, proposer, responder, playerDirective)
 	end
 
 	@ExecSpace("ServerOnly")
 	method void AppendAutoTrace(table run, string partyId, string command, string argument, string stop, string reason)
-		-- Adds a bounded deterministic auto-only trace row without storing large combat cues.
-		if #run.decisionTrace >= _MasterDataRepositoryLogic:GetInteger("AUTO_MAX_TRACE") then return end
-		table.insert(run.decisionTrace, { turn = run.turn, partyId = partyId,
-			command = command, argument = argument, stop = stop, reason = reason or "" })
+		_AutoExplorationTraceLogic:AppendAutoTrace(run, partyId, command, argument, stop, reason)
 	end
 
 	@ExecSpace("ServerOnly")
 	method table AttachDecisionContext(table run, table party, table choice)
-		-- Captures pre-command survival and boss context so retained traces match the scores that produced the action.
-		choice.decisionRisk = self:GetCurrentRisk(run, party)
-		choice.decisionSupply = party.supply or 0
-		choice.decisionAverageHp = party.hpPercent or 100
-		choice.decisionExhaustionCount = party.exhaustionCount or 0
-		choice.decisionRemainingTurns = self:GetRemainingTurns(run)
-		if choice.bossProximity == nil then choice.bossProximity = self:GetBossProximity(run, party) end
-		return choice
+		return _AutoExplorationTraceLogic:AttachDecisionContext(run, party, choice)
 	end
 
 	@ExecSpace("ServerOnly")
 	method void AppendAutoDecisionTrace(table run, table party, string command, string argument, string stop, string directive, table choice)
-		-- Persists the chosen target plus the top-three explainable utility candidates for operator review.
-		if #run.decisionTrace >= _MasterDataRepositoryLogic:GetInteger("AUTO_MAX_TRACE") then return end
-		local boss = choice.bossProximity or self:GetBossProximity(run, party)
-		table.insert(run.decisionTrace, { schemaVersion = 2, traceKind = "AUTO_DECISION", turn = run.turn,
-			partyId = party.partyId, directive = directive, command = command, argument = argument, stop = stop,
-			reason = choice.reason or "", forcedPriority = choice.forcedPriority or "",
-			targetNodeId = choice.targetNodeId or "", score = choice.score or -100000,
-			currentRisk = choice.decisionRisk or self:GetCurrentRisk(run, party),
-			supply = choice.decisionSupply or party.supply or 0,
-			averageHp = choice.decisionAverageHp or party.hpPercent or 100,
-			exhaustionCount = choice.decisionExhaustionCount or party.exhaustionCount or 0,
-			remainingTurns = choice.decisionRemainingTurns or self:GetRemainingTurns(run),
-			topCandidates = _AsyncSnapshotLogic:CopyValue(choice.topCandidates or {}),
-			selectedComponents = _AsyncSnapshotLogic:CopyValue(choice.components or {}),
-			bossVeryClose = boss.veryClose == true, bossAtDoor = boss.atDoor == true,
-			bossReason = boss.veryClose == true and "ALL_GATES_PASSED"
-				or (not boss.discovered and "UNDISCOVERED" or (not boss.slotAvailable and "SLOT_FULL"
-				or (not boss.safeWindow and "CLOSURE_WINDOW" or "POWER_HP_SUPPLY_GATE"))) })
+		_AutoExplorationTraceLogic:AppendAutoDecisionTrace(
+			run, party, command, argument, stop, directive, choice)
 	end
 
 	@ExecSpace("ServerOnly")
 	method void AppendAutoEncounterTrace(table run, table party, table other, table detail, string stop)
-		-- Stores all three encounter action scores and the deterministic five-point tie roll.
-		if #run.decisionTrace >= _MasterDataRepositoryLogic:GetInteger("AUTO_MAX_TRACE") then return end
-		table.insert(run.decisionTrace, { schemaVersion = 2, traceKind = "AUTO_ENCOUNTER", turn = run.turn,
-			partyId = party.partyId, otherPartyId = other.partyId, command = "AUTO_ENCOUNTER",
-			argument = detail.action, stop = stop, reason = detail.reason,
-			actionScores = _AsyncSnapshotLogic:CopyValue(detail.scores or {}),
-			eligibleActions = _AsyncSnapshotLogic:CopyValue(detail.eligibleActions or {}),
-			deterministicRoll = detail.roll or 0, totalWeight = detail.totalWeight or 0,
-			powerRatio = detail.powerRatio or 100, bossVeryClose = detail.bossVeryClose == true })
+		_AutoExplorationTraceLogic:AppendAutoEncounterTrace(run, party, other, detail, stop)
 	end
 
 	@ExecSpace("ServerOnly")
 	method integer BuildMiniGameScore(table run, table party, string miniGameKind)
-		-- Derives an authoritative reproducible score from immutable run and party inputs.
-		local partyNumber = tonumber(string.sub(party.partyId, 2, 3)) or 1
-		local kindValue = string.len(miniGameKind or "") * 7
-		return 45 + ((run.seed + run.turn * 13 + partyNumber * 17 + party.commandIndex * 5 + kindValue) % 51)
+		return _AutoExplorationCombatLogic:BuildMiniGameScore(run, party, miniGameKind)
 	end
 
 	@ExecSpace("ServerOnly")
 	method table BuildContinuousCombatSnapshots(table party)
-		-- Carries continuous HP and consumes the party's one-battle ambush modifier into immutable copies.
-		local snapshots = _AsyncSnapshotLogic:CopyValue(party.snapshots or {})
-		for _, snapshot in ipairs(snapshots) do
-			if snapshot.characterId ~= nil and party.memberHpBp ~= nil
-				and party.memberHpBp[snapshot.characterId] ~= nil then
-				snapshot.currentHpBp = party.memberHpBp[snapshot.characterId]
-			end
-			snapshot.modifiers = snapshot.modifiers or {}
-			snapshot.modifiers.firstStrikeDamageBp = (snapshot.modifiers.firstStrikeDamageBp or 0)
-				+ math.max(0, party.ambushBonusBp or 0)
-		end
-		party.ambushBonusBp = 0
-		return snapshots
+		return _AutoExplorationCombatLogic:BuildContinuousCombatSnapshots(party)
 	end
 
 	@ExecSpace("ServerOnly")
 	method void ApplyContinuousBattleResult(table party, table battle)
-		-- Writes authoritative per-member HP and compact combat metrics back to the run party state.
-		if party.memberHpBp == nil then party.memberHpBp = { schemaVersion = 1 } end
-		local totalBp = 0
-		local count = 0
-		for _, state in ipairs(battle.partyStates or {}) do
-			if state.characterId ~= nil and state.characterId ~= "" then party.memberHpBp[state.characterId] = state.hpBp or 0 end
-			totalBp += state.hpBp or 0
-			count += 1
-		end
-		if count > 0 then party.hpPercent = math.floor(totalBp / count) / 100 end
-		party.lastCombatMetrics = { damageDealt = battle.partyDamageDealt or 0, damageTaken = battle.partyDamageTaken or 0,
-			prevented = battle.partyPrevented or 0, healing = battle.partyHealing or 0 }
+		_AutoExplorationCombatLogic:ApplyContinuousBattleResult(party, battle)
 	end
 
 	@ExecSpace("ServerOnly")
 	method string ResolveAutoMiniGame(table run, table party, table summary)
-		-- Completes trap and site phases using deterministic bounded scores.
-		for phase = 1, 2 do
-			local activity = party.pendingActivity
-			if activity == nil or activity.kind ~= "FARMING" then break end
-			local kind = activity.miniGameKind or "MINING_TIMING"
-			local score = self:BuildMiniGameScore(run, party, kind)
-			_ManualExplorationLogic:EnsureActivityToken(activity)
-			local result = _ManualExplorationLogic:ResolveMiniGameActivity(run, party,
-				tostring(activity.activityToken) .. ":" .. kind .. ":" .. tostring(score))
-			if not result.ok then return "MINIGAME_FAILED" end
-			summary.miniGameCount += 1
-			self:AppendAutoTrace(run, party.partyId, "AUTO_MINIGAME", kind .. ":" .. tostring(score),
-				result.continueMiniGame and "MINIGAME" or "NONE", "DETERMINISTIC_SCORE")
-			if not result.continueMiniGame then break end
-		end
-		return "NONE"
+		return _AutoExplorationCombatLogic:ResolveAutoMiniGame(run, party, summary)
 	end
 
 	@ExecSpace("ServerOnly")
 	method string ResolveAutoMonsterBattle(table run, table party, string dungeonId, table summary)
-		-- Runs the existing deterministic headless combat whenever a monster or boss node stops movement.
-		local node = _ManualExplorationLogic:GetNodeForRun(run, party.nodeId)
-		local pendingBattleKind = party.pendingNodeBattle ~= nil and (party.pendingNodeBattle.encounterKind or "") or ""
-		local encounterKind = pendingBattleKind == "HIDDEN_BOSS" and "HIDDEN_BOSS" or "NORMAL"
-		if node ~= nil and node.encounterId ~= nil and node.encounterId ~= "" then
-			local encounterRow = _ManualExplorationLogic:GetEncounterForRun(run, node.encounterId)
-			if encounterRow ~= nil and encounterRow.mobTier ~= nil and encounterRow.mobTier ~= ""
-				and encounterRow.mobTier ~= "NONE" and pendingBattleKind ~= "HIDDEN_BOSS" then encounterKind = encounterRow.mobTier end
-		end
-		local partyNumber = tonumber(string.sub(party.partyId, 2, 3)) or 1
-		local battleSeed = run.seed + run.turn * 31 + partyNumber * 101
-		local repositoryKind = encounterKind == "HIDDEN_BOSS" and "BOSS" or encounterKind
-		local encounter = _MasterDataRepositoryLogic:BuildDungeonCombatEncounter(
-			dungeonId or "DUN_LOW_FOREST", repositoryKind, battleSeed)
-		if encounterKind == "HIDDEN_BOSS" then encounter = _DungeonExplorationRulesLogic:ApplyHiddenBossTier(encounter) end
-		local mutation = run.environment.weeklyMutation
-		if mutation ~= nil and mutation.monsterAttackIncreased == true then
-			for _, monster in ipairs(encounter.monsters or {}) do
-				monster.attack = math.floor((monster.attack or 0) * 120 / 100)
-				monster.magic = math.floor((monster.magic or 0) * 120 / 100)
-			end
-		end
-		encounter.themeId = run.dungeonTheme or ""
-		local battle = _HeadlessCombatLogic:RunBattle(self:BuildContinuousCombatSnapshots(party), encounter, battleSeed)
-		self:ApplyContinuousBattleResult(party, battle)
-		if battle.winner == "PARTY" then
-			party.lastBattleMonsterDefeated = pendingBattleKind == "MONSTER"
-				and (battle.monsterDefeated or 0) or 0
-			party.monsterKills = (party.monsterKills or 0) + (battle.monsterDefeated or 0)
-		else
-			party.lastBattleMonsterDefeated = 0
-		end
-		_DungeonExplorationRulesLogic:ApplyThemeAction(party, run.dungeonTheme or "", "COMBAT_END")
-		_ManualExplorationLogic:ResolveNodeBattle(run, party, battle.winner == "PARTY")
-		summary.combatCount += 1
-		self:AppendAutoTrace(run, party.partyId, "AUTO_MONSTER_BATTLE", encounterKind,
-			battle.winner, "ticks=" .. tostring(battle.endTick))
-		if encounterKind ~= "BOSS" and battle.winner ~= "PARTY" then
-			party.state = "RETIRED"
-			party.retainedRewardBp = 3000
-			return "SETTLEMENT"
-		end
-		if encounterKind == "BOSS" then return "BOSS_SESSION_WAITING" end
-		return "NONE"
+		return _AutoExplorationCombatLogic:ResolveAutoMonsterBattle(run, party, dungeonId, summary)
 	end
 
 	@ExecSpace("ServerOnly")
 	method table GetEncounterDirectiveScores(string directive)
-		-- Returns persisted-directive base scores for attack, cooperation, and retreat.
-		if directive == "SAFE" then return { ATTACK = -20, COOPERATE = 10, RETREAT = 25 } end
-		if directive == "BOSS" then return { ATTACK = 5, COOPERATE = 15, RETREAT = 5 } end
-		if directive == "TREASURE" then return { ATTACK = 20, COOPERATE = 0, RETREAT = 0 } end
-		return { ATTACK = -10, COOPERATE = 5, RETREAT = 15 }
+		return _AutoExplorationEncounterLogic:GetEncounterDirectiveScores(directive)
 	end
 
 	@ExecSpace("ServerOnly")
 	method table ChooseEncounterActionDetail(table run, table party, table other, string directive)
-		-- Scores all feasible encounter actions and resolves the documented deterministic five-point tie window.
-		local scores = self:GetEncounterDirectiveScores(directive)
-		local ownPower = math.max(1, _ManualExplorationLogic:PartyPower(party))
-		local powerRatio = math.floor(_ManualExplorationLogic:PartyPower(other) * 100 / ownPower)
-		if powerRatio <= 90 then scores.ATTACK += 25 scores.COOPERATE -= 5 scores.RETREAT -= 20
-		elseif powerRatio <= 105 then scores.COOPERATE += 5
-		elseif powerRatio <= 115 then scores.ATTACK -= 15 scores.COOPERATE += 15 scores.RETREAT += 15
-		else scores.ATTACK -= 35 scores.COOPERATE += 25 scores.RETREAT += 35 end
-		if (party.hpPercent or 100) <= 40 then scores.ATTACK -= 25 scores.COOPERATE += 15 scores.RETREAT += 30 end
-		if (party.supply or 0) <= 20 then scores.ATTACK -= 20 scores.COOPERATE += 15 scores.RETREAT += 25 end
-		local unilateralDetection = _ManualExplorationLogic:GetBestSense(party) > _ManualExplorationLogic:GetBestSense(other)
-		if unilateralDetection then scores.ATTACK += 15 scores.COOPERATE += 5 scores.RETREAT += 10 end
-		local boss = self:GetBossProximity(run, party)
-		if boss.veryClose then scores.ATTACK -= 20 scores.COOPERATE += 20 scores.RETREAT += 15 end
-		local evaluation = self:GetNodeEvaluationKind(run, party, party.nodeId)
-		if directive == "TREASURE" and evaluation.kind == "FARMING" and evaluation.stage <= 0 then scores.ATTACK += 15 end
-		if run.environment.collapseActive == true then scores.COOPERATE += 50 end
-		local personality = _PersonalityPolicyLogic:GetDungeonPartyModifiers(party.snapshots or {})
-		scores.ATTACK += personality.attackScoreFlat or 0
-		scores.RETREAT += personality.retreatScoreFlat or 0
-		local eligible = { "ATTACK", "COOPERATE" }
-		local retreatAvailable = party.lastNodeId ~= nil and party.lastNodeId ~= ""
-			and #self:GetAvailableNeighbors(run, party.nodeId) > 0
-		if retreatAvailable then table.insert(eligible, "RETREAT") end
-		local highest = -100000
-		for _, action in ipairs(eligible) do highest = math.max(highest, scores[action]) end
-		local near = {}
-		local lowest = 100000
-		for _, action in ipairs(eligible) do
-			if scores[action] >= highest - 5 then table.insert(near, action) lowest = math.min(lowest, scores[action]) end
-		end
-		table.sort(near)
-		local totalWeight = 0
-		local weights = { schemaVersion = 1 }
-		for _, action in ipairs(near) do
-			weights[action] = math.max(1, scores[action] - lowest + 1)
-			totalWeight += weights[action]
-		end
-		local roll = _DungeonExplorationRulesLogic:HashDeterministic(run.seed + run.turn,
-			"AUTO_ENCOUNTER:" .. party.partyId .. ":" .. other.partyId) % math.max(1, totalWeight)
-		local selected = near[1]
-		local cursor = 0
-		for _, action in ipairs(near) do
-			cursor += weights[action]
-			if roll < cursor then selected = action break end
-		end
-		return { action = selected, scores = scores, eligibleActions = eligible, weights = weights,
-			roll = roll, totalWeight = totalWeight, powerRatio = powerRatio,
-			bossVeryClose = boss.veryClose, unilateralDetection = unilateralDetection,
-			reason = #near > 1 and "DETERMINISTIC_5_POINT_TIE" or "HIGHEST_SCORE" }
+		return _AutoExplorationEncounterLogic:ChooseEncounterActionDetail(run, party, other, directive)
 	end
 
 	@ExecSpace("ServerOnly")
 	method string ChooseEncounterAction(table run, table party, table other, string directive)
-		-- Preserves the string-returning API for probes while using the full three-action score table.
-		return self:ChooseEncounterActionDetail(run, party, other, directive).action
+		return _AutoExplorationEncounterLogic:ChooseEncounterAction(run, party, other, directive)
 	end
 
 	@ExecSpace("ServerOnly")
 	method string ResolveAutoEncounter(table run, table party, string directive, table summary)
-		-- Resolves same-node competition or cooperation, including deterministic rival headless combat.
-		local pending = party.pendingEncounter
-		if pending == nil or pending.kind ~= "SQUAD" then return "NONE" end
-		local other = run.parties[pending.otherPartyId]
-		if other == nil or other.state ~= "ACTIVE" then party.pendingEncounter = { kind = "NONE" } return "NONE" end
-		local detail = self:ChooseEncounterActionDetail(run, party, other, directive)
-		local action = detail.action
-		local resolvedStop = _ManualExplorationLogic:ResolveEncounterChoice(run, party, action)
-		summary.encounterCount += 1
-		if action == "COOPERATE" and resolvedStop ~= "COOPERATION_DECLINED" then summary.cooperationCount += 1 end
-		self:AppendAutoEncounterTrace(run, party, other, detail, resolvedStop)
-		if resolvedStop ~= "RIVAL_REPLAY" or run.pendingRivalBattle == nil then return resolvedStop end
-		local encounter = _ManualExplorationLogic:BuildRivalCombatEncounter(run.pendingRivalBattle.defenderSnapshots)
-		encounter.themeId = run.dungeonTheme or ""
-		local partyNumber = tonumber(string.sub(party.partyId, 2, 3)) or 1
-		local battleSeed = run.seed + run.turn * 37 + partyNumber * 103
-		local battle = _HeadlessCombatLogic:RunBattle(self:BuildContinuousCombatSnapshots(party), encounter, battleSeed)
-		self:ApplyContinuousBattleResult(party, battle)
-		summary.rivalBattleCount += 1
-		if battle.winner == "PARTY" then
-			other.state = "DEFEATED"
-			party.knowledge = math.min(100, party.knowledge + 8)
-			party.resourceScore = (party.resourceScore or 0) + 10
-		else
-			party.supply = math.max(0, party.supply - 12)
-			_DungeonExplorationRulesLogic:ApplyPartyHpDeltaBp(party, -3000)
-		end
-		run.pendingRivalBattle = nil
-		self:AppendAutoTrace(run, party.partyId, "AUTO_RIVAL_BATTLE", other.partyId,
-			battle.winner, "ticks=" .. tostring(battle.endTick))
-		return "NONE"
+		return _AutoExplorationEncounterLogic:ResolveAutoEncounter(run, party, directive, summary)
 	end
 
 	@ExecSpace("ServerOnly")
 	method string ChooseCurrentExitCommand(table run, table party, string directive)
-		-- Chooses a formal, emergency, or central exit only when forced survival or safe-policy gates permit it.
-		local node = _ManualExplorationLogic:GetNodeForRun(run, party.nodeId)
-		if node == nil then return "" end
-		local forced = self:GetForcedSurvivalTarget(run, party)
-		local forcedHere = forced.forced == true and forced.target ~= nil and forced.target.nodeId == party.nodeId
-		local risk = self:GetCurrentRisk(run, party)
-		if party.nodeId == self:GetBossNodeId(run) and run.environment.centralGateOpen == true then
-			if forcedHere or directive == "SAFE" and self:ShouldVoluntarilyEscape(run, party, risk, false)
-				or run.environment.bossDefeated == true then return "USE_CENTRAL_GATE" end
-		end
-		if node.nodeType ~= "PORT" then return "" end
-		local used = run.environment.portsUsed ~= nil and run.environment.portsUsed[party.nodeId] == true
-		local opened = (run.turn or 0) >= (run.environment.portOpenTurn or 20)
-		if not opened and not used then return "" end
-		local voluntary = directive == "SAFE" and self:ShouldVoluntarilyEscape(run, party, risk, false)
-		local emergencyPressure = run.environment.closureWarning == true or risk >= 6
-			or (party.supply or 0) <= 20 or (party.hpPercent or 100) <= 40
-		if used and not forcedHere and not emergencyPressure then return "" end
-		if not used and not forcedHere and not voluntary and not emergencyPressure then return "" end
-		return used and "EMERGENCY_ESCAPE" or "OPEN_REST_PORTS"
+		return _AutoExplorationSimulationLogic:ChooseCurrentExitCommand(run, party, directive)
 	end
 
 	@ExecSpace("ServerOnly")
 	method string ResolveAutoStop(table run, table party, string stop, string directive, string dungeonId, table summary)
-		-- Consumes every non-interactive stop so a claimed job can finish without client input.
-		local currentStop = stop
-		if currentStop == "SQUAD_ENCOUNTER" then currentStop = self:ResolveAutoEncounter(run, party, directive, summary) end
-		if currentStop == "NPC_SQUAD_COLLISION" then
-			local other = _ManualExplorationLogic:FindOtherPartyAtNode(run, party)
-			if other ~= nil then
-				_ManualExplorationLogic:PrepareSquadEncounter(run, party, other, "NONE")
-				currentStop = self:ResolveAutoEncounter(run, party, directive, summary)
-			else currentStop = "NONE" end
-		end
-		if currentStop == "MINIGAME" then
-			currentStop = self:ResolveAutoMiniGame(run, party, summary)
-			summary.nodeResolutionCount += 1
-		elseif currentStop == "OBSTACLE_FAILED" then
-			summary.obstacleRetryCount = (summary.obstacleRetryCount or 0) + 1
-			self:AppendAutoTrace(run, party.partyId, "AUTO_OBSTACLE_RETRY", party.nodeId,
-				currentStop, tostring(party.lastObstacle ~= nil and party.lastObstacle.kind or "UNKNOWN"))
-			currentStop = "NONE"
-		elseif currentStop == "EVENT_PRESENTATION" then
-			local eventChoice = party.pendingActivity ~= nil and party.pendingActivity.triggerAvailable == true
-				and "ACTIVATE_TRIGGER" or "AUTO"
-			local eventResult = _ManualExplorationLogic:ResolveEventActivity(run, party, eventChoice)
-			if not eventResult.ok then return "EVENT_FAILED" end
-			summary.eventCount += 1
-			summary.nodeResolutionCount += 1
-			self:AppendAutoTrace(run, party.partyId, "AUTO_EVENT", party.nodeId,
-				eventResult.stopReason or "NONE", eventChoice)
-			currentStop = eventResult.stopReason or "NONE"
-			if currentStop == "REPLAY" then currentStop = self:ResolveAutoMonsterBattle(run, party, dungeonId, summary) end
-		elseif currentStop == "REPLAY" then
-			summary.nodeResolutionCount += 1
-			currentStop = self:ResolveAutoMonsterBattle(run, party, dungeonId, summary)
-		elseif currentStop == "USER_CHOICE" then
-			local escapeCommand = self:ChooseCurrentExitCommand(run, party, directive)
-			if escapeCommand ~= "" then
-				local escaped = _ManualExplorationLogic:ApplyCommand(run, party.partyId, escapeCommand, "")
-				currentStop = escaped.ok and escaped.stopReason or "PORT_FAILED"
-				self:AppendAutoTrace(run, party.partyId, "AUTO_EXIT", escapeCommand,
-					currentStop, escaped.ok and "DYNAMIC_EXIT" or escaped.code)
-			else currentStop = "NONE" end
-		end
-		if party.state == "ACTIVE" and currentStop == "NONE" then
-			local other = _ManualExplorationLogic:FindOtherPartyAtNode(run, party)
-			if other ~= nil and (party.allianceId == "" or party.allianceId ~= other.allianceId) then
-				_ManualExplorationLogic:PrepareSquadEncounter(run, party, other, "NONE")
-				currentStop = self:ResolveAutoEncounter(run, party, directive, summary)
-			end
-		end
-		return currentStop
+		return _AutoExplorationSimulationLogic:ResolveAutoStop(
+			run, party, stop, directive, dungeonId, summary)
 	end
 
 	@ExecSpace("ServerOnly")
 	method table BuildDungeonLayoutSnapshot(integer seed, table dungeon)
-		-- Freezes the authored graph, nodes, encounters, and rule versions into one dispatch payload.
-		local nodes = {}
-		local graph = _DungeonCatalogLogic:GetGraph(dungeon ~= nil and dungeon.nodeMapId or "GRAPH_21_STANDARD")
-		local encounters = { schemaVersion = 1 }
-		local nodeIds = graph.nodeOrder or {}
-		for _, nodeId in ipairs(nodeIds) do
-			local node = _DungeonCatalogLogic.NodesById[nodeId]
-			table.insert(nodes, { nodeId = nodeId, nodeType = node.nodeType or "UNKNOWN",
-				encounterId = node.encounterId or "", startSlot = node.startSlot or 0,
-				x = node.x or 0, y = node.y or 0 })
-			if node.encounterId ~= nil and node.encounterId ~= "" and encounters[node.encounterId] == nil then
-				encounters[node.encounterId] = _AsyncSnapshotLogic:CopyValue(
-					_DungeonCatalogLogic.EncountersById[node.encounterId] or {})
-			end
-		end
-		return { schemaVersion = 1, layoutRuleVersion = _ManualExplorationLogic.RunRuleVersion,
-			graphSchemaVersion = _ManualExplorationLogic.GraphSchemaVersion,
-			dungeonId = dungeon ~= nil and dungeon.dungeonId or "", nodeMapId = dungeon ~= nil and dungeon.nodeMapId or "",
-			seed = seed, sizeClass = dungeon ~= nil and dungeon.sizeClass or "LARGE",
-			partyCount = dungeon ~= nil and dungeon.partyCount or 8, nodes = nodes,
-			edges = graph.edgeOrder or {}, startOrder = graph.startOrder or {}, bossNodeId = graph.bossNodeId or "N21",
-			graph = _AsyncSnapshotLogic:CopyValue(graph), encounters = encounters,
-			environmentGimmicks = _DungeonCatalogLogic:BuildEnvironmentDeclaration(dungeon), eventRuleVersion = "gdd10-event-v1",
-			combatRuleVersion = "m2-headless-shared", aiRuleVersion = "m2-auto-node-simulation-v2" }
+		return _AutoExplorationSimulationLogic:BuildDungeonLayoutSnapshot(seed, dungeon)
 	end
 
 	@ExecSpace("ServerOnly")
 	method table BuildGraphFromLayoutSnapshot(table layout)
-		-- Rehydrates an authored graph only from the dispatch payload. Legacy snapshots without
-		-- the full graph are reconstructed from their frozen node/edge arrays.
-		if layout ~= nil and layout.graph ~= nil and layout.graph.adjacency ~= nil then
-			return _AsyncSnapshotLogic:CopyValue(layout.graph)
-		end
-		local activeNodes = { schemaVersion = 1 }
-		local adjacency = { schemaVersion = 1 }
-		local nodeOrder = {}
-		for _, node in ipairs(layout ~= nil and (layout.nodes or {}) or {}) do
-			activeNodes[node.nodeId] = true
-			adjacency[node.nodeId] = {}
-			table.insert(nodeOrder, node.nodeId)
-		end
-		table.sort(nodeOrder)
-		local edgeOrder = _AsyncSnapshotLogic:CopyValue(layout ~= nil and (layout.edges or {}) or {})
-		for _, edge in ipairs(edgeOrder) do
-			if adjacency[edge.fromNodeId] ~= nil and adjacency[edge.toNodeId] ~= nil then
-				table.insert(adjacency[edge.fromNodeId], edge.toNodeId)
-				table.insert(adjacency[edge.toNodeId], edge.fromNodeId)
-			end
-		end
-		for _, nodeId in ipairs(nodeOrder) do table.sort(adjacency[nodeId]) end
-		return { schemaVersion = 1, graphId = layout ~= nil and (layout.nodeMapId or "FROZEN_GRAPH") or "FROZEN_GRAPH",
-			nodeCount = #nodeOrder, partyCount = layout ~= nil and (layout.partyCount or 8) or 8,
-			bossNodeId = layout ~= nil and (layout.bossNodeId or "N21") or "N21",
-			activeNodes = activeNodes, nodeOrder = nodeOrder,
-			startOrder = _AsyncSnapshotLogic:CopyValue(layout ~= nil and (layout.startOrder or {}) or {}),
-			adjacency = adjacency, edgeOrder = edgeOrder }
+		return _AutoExplorationSimulationLogic:BuildGraphFromLayoutSnapshot(layout)
 	end
 
 	@ExecSpace("ServerOnly")
 	method void ApplyFrozenDispatchSnapshot(table run, table frozenInput)
-		-- Rehydrates a dispatch-time dungeon snapshot without querying mutable live content.
-		if frozenInput == nil or frozenInput.dungeonLayout == nil then return end
-		local layout = frozenInput.dungeonLayout
-		run.graph = self:BuildGraphFromLayoutSnapshot(layout)
-		run.frozenNodeLayout = { schemaVersion = 1 }
-		for _, node in ipairs(layout.nodes or {}) do
-			run.frozenNodeLayout[node.nodeId] = _AsyncSnapshotLogic:CopyValue(node)
-		end
-		run.frozenEncounterLayout = _AsyncSnapshotLogic:CopyValue(layout.encounters or { schemaVersion = 1 })
-		run.dungeonTheme = frozenInput.dungeonTheme or run.dungeonTheme
-		run.dungeonGrade = frozenInput.dungeonGrade or run.dungeonGrade
-		local environmentSnapshot = frozenInput.environmentSnapshot or {}
-		run.weeklySeed = environmentSnapshot.weeklySeed or frozenInput.weeklySeed or layout.weeklySeed or run.weeklySeed
-		run.environment.gimmicks = _AsyncSnapshotLogic:CopyValue(
-			environmentSnapshot.gimmicks or layout.environmentGimmicks or run.environment.gimmicks)
-		local mutation = environmentSnapshot.weeklyMutation or frozenInput.weeklyMutation or layout.weeklyMutation
-		if mutation ~= nil then run.environment.weeklyMutation = _AsyncSnapshotLogic:CopyValue(mutation) end
-		run.environment.collapseTurn = environmentSnapshot.collapseTurn
-			or _MasterDataRepositoryLogic:GetInteger("MANUAL_COLLAPSE_TURN")
-		if environmentSnapshot.collapseTurn == nil and run.environment.weeklyMutation ~= nil
-			and run.environment.weeklyMutation.closureAccelerated == true then
-			run.environment.collapseTurn = math.max(10, run.environment.collapseTurn - 5)
-		end
-		run.environment.bossHp = environmentSnapshot.bossHp or run.environment.bossHp
-		run.environment.portOpenTurn = environmentSnapshot.portOpenTurn or run.environment.portOpenTurn
-		for index, partyId in ipairs(run.partyOrder or {}) do
-			local party = run.parties[partyId]
-			local startNodeId = run.graph.startOrder ~= nil and run.graph.startOrder[index] or nil
-			if party ~= nil and startNodeId ~= nil and startNodeId ~= "" then
-				party.nodeId = startNodeId
-				party.lastNodeId = startNodeId
-				party.visited = { schemaVersion = 1, [startNodeId] = true }
-				party.discoveredNodeTypes = { schemaVersion = 1, [startNodeId] = "START" }
-				local convenience = #(party.snapshots or {}) > 0 and (party.snapshots[1].dungeonConvenience or {}) or {}
-				local equipmentStart = _DungeonExplorationRulesLogic:GetPartyExplorationModifier(
-					party.snapshots or {}, "START_MAX_SUPPLY_FLAT", run.dungeonTheme or "", "")
-				local weeklyStart = run.environment.weeklyMutation ~= nil
-					and (run.environment.weeklyMutation.startingSupply or 100) or 100
-				party.supply = math.min(party.maxSupply or 100,
-					weeklyStart + math.floor(equipmentStart) + math.max(0, convenience.supplyStartFlat or 0))
-			end
-		end
-		log("DE-AUTO FROZEN_INPUT_APPLIED graph=" .. tostring(run.graph.graphId)
-			.. " week=" .. tostring(run.weeklySeed) .. " mutation="
-			.. tostring(run.environment.weeklyMutation ~= nil and run.environment.weeklyMutation.id or "NONE"))
+		_AutoExplorationSimulationLogic:ApplyFrozenDispatchSnapshot(run, frozenInput)
 	end
 
 	@ExecSpace("ServerOnly")
 	method table BuildEquipmentSkillSummary(table snapshots)
-		-- Copies the equipment, skill, and AI fields required for deterministic replay diagnostics.
-		local result = { schemaVersion = 1 }
-		for _, snapshot in ipairs(snapshots or {}) do
-			table.insert(result, { characterId = snapshot.characterId or "", stats = snapshot.stats or {},
-				equipmentBonuses = snapshot.equipmentBonuses or {}, equipmentSummary = snapshot.equipmentSummary or {},
-				skillSlots = snapshot.skillSlots or snapshot.skills or {}, uniqueSkill = snapshot.uniqueSkill or snapshot.uniqueSkillId or "",
-				aiProfile = snapshot.aiProfile or {} })
-		end
-		return result
+		return _AutoExplorationSimulationLogic:BuildEquipmentSkillSummary(snapshots)
 	end
 
 	@ExecSpace("ServerOnly")
 	method table Simulate(integer seed, table snapshots, string directive)
-		-- Preserves the original API while giving legacy callers a deterministic NPC-only match.
-		return self:SimulateWithRoster(seed, snapshots, directive, self:BuildLegacyNpcRivalRoster(seed), "DUN_LOW_FOREST")
+		return _AutoExplorationSimulationLogic:Simulate(seed, snapshots, directive)
 	end
 
 	@ExecSpace("ServerOnly")
 	method table SimulateWithRoster(integer seed, table snapshots, string directive, table rivalRoster, string dungeonId)
-		-- Preserves the roster API while forwarding to the frozen-input simulation entry point.
-		return self:SimulateWithFrozenSnapshot(seed, snapshots, directive, rivalRoster, dungeonId, nil)
+		return _AutoExplorationSimulationLogic:SimulateWithRoster(
+			seed, snapshots, directive, rivalRoster, dungeonId)
 	end
 
 	@ExecSpace("ServerOnly")
 	method table SimulateWithFrozenSnapshot(integer seed, table snapshots, string directive, table rivalRoster, string dungeonId, table frozenInput)
-		-- Advances all eight frozen squads through deterministic movement, node resolution, encounters, and combat.
-		if _DungeonCatalogLogic.NodesById == nil then
-			local catalog = _DungeonCatalogLogic:LoadAndValidate()
-			if not catalog.ok then return { ok = false, code = catalog.code } end
-		end
-		if self:GetDirectiveCatalog()[directive] == nil then return { ok = false, code = "DIRECTIVE_INVALID" } end
-		local normalized = self:NormalizeRivalRoster(seed, rivalRoster)
-		local selectedDungeonId = dungeonId or "DUN_LOW_FOREST"
-		local dungeon = _DungeonCatalogLogic:GetDungeon(selectedDungeonId)
-		local frozenLayout = frozenInput ~= nil and frozenInput.dungeonLayout or nil
-		local partyCount = frozenLayout ~= nil and (frozenLayout.partyCount or 8)
-			or _ManualExplorationLogic:GetPartyCountForDungeon(dungeon)
-		local run = _ManualExplorationLogic:CreateRunWithRivals(seed, snapshots, normalized.parties, partyCount)
-		run.autoMode = true
-		run.autoDirective = directive
-		_ManualExplorationLogic:ConfigureDungeon(run, selectedDungeonId,
-			frozenInput ~= nil and (frozenInput.dungeonTheme or "FOREST") or (dungeon ~= nil and dungeon.themeId or "FOREST"),
-			frozenInput ~= nil and (frozenInput.dungeonGrade or "LOWER") or (dungeon ~= nil and dungeon.grade or "LOWER"))
-		self:ApplyFrozenDispatchSnapshot(run, frozenInput)
-		run.decisionTrace = { { turn = 0, partyId = "SYSTEM", command = "AUTO_START",
-			argument = directive, stop = "NONE", reason = "FROZEN_RIVALS" } }
-		local summary = { schemaVersion = 1, playerMoveCount = 0, rivalMoveCount = 0,
-			nodeResolutionCount = 0, miniGameCount = 0, eventCount = 0, combatCount = 0,
-			encounterCount = 0, cooperationCount = 0, rivalBattleCount = 0, obstacleRetryCount = 0,
-			partyCount = partyCount, graphId = run.graph.graphId }
-		local maxSteps = _MasterDataRepositoryLogic:GetInteger("AUTO_MAX_STEPS")
-		local consumedActions = 0
-		for actionIndex = 1, maxSteps do
-			if run.state == "TIMEOUT" then break end
-			local player = run.parties[run.playerPartyId]
-			if player == nil or player.state ~= "ACTIVE" then break end
-			local party = _ManualExplorationLogic:SelectNextActingParty(run)
-			if party == nil then break end
-			local partyId = party.partyId
-			local partyDirective = self:GetPartyDirective(partyId, run.playerPartyId, directive)
-			local choice = nil
-			if party.bossEngaged == true then
-				choice = { nodeId = "", command = "RESOLVE_BOSS_TICK", reason = "BOSS_SESSION",
-					score = 100000, topCandidates = {} }
-			elseif party.deferredNodeFunction == true then
-				choice = { nodeId = "", command = "USE_NODE", reason = "DEFERRED_NODE_FUNCTION",
-					targetNodeId = party.nodeId, score = 100000, topCandidates = {} }
-			else choice = self:ChooseNextNode(run, party, partyDirective) end
-			choice = self:AttachDecisionContext(run, party, choice)
-			local command = choice.command or (choice.nodeId ~= "" and "MOVE_PARTY" or "WAIT")
-			local argument = command == "MOVE_PARTY" and (choice.nodeId or "") or ""
-			local applied = _ManualExplorationLogic:ApplyCommand(run, partyId, command, argument)
-			consumedActions += 1
-			if not applied.ok then
-				self:AppendAutoTrace(run, partyId, "AI_DECISION_FAILED", command .. ":" .. argument,
-					applied.code or "FAILED", partyDirective .. ":" .. (choice.reason or ""))
-				return { ok = false, code = applied.code or "AUTO_COMMAND_FAILED", run = run }
-			end
-			if command == "MOVE_PARTY" then
-				if partyId == run.playerPartyId then summary.playerMoveCount += 1 else summary.rivalMoveCount += 1 end
-			end
-			self:AppendAutoDecisionTrace(run, party, command, argument, applied.stopReason, partyDirective, choice)
-			local resolvedStop = self:ResolveAutoStop(run, party, applied.stopReason,
-				partyDirective, run.dungeonId, summary)
-			if resolvedStop == "MINIGAME_FAILED" or resolvedStop == "EVENT_FAILED"
-				or resolvedStop == "PORT_FAILED" then
-				return { ok = false, code = resolvedStop, run = run }
-			end
-		end
-		local player = run.parties[run.playerPartyId]
-		local winner = player ~= nil and string.sub(player.state or "", 1, 8) == "FINISHED" and "PARTY" or "MONSTER"
-		summary.playerState = player ~= nil and player.state or "MISSING"
-		summary.winner = winner
-		summary.collapseTriggered = run.environment.collapseActive == true
-		summary.collapseMoveCount = run.environment.collapseHistory ~= nil and #run.environment.collapseHistory or 0
-		local bossSession = run.environment.bossSession or {}
-		summary.bossSessionStatus = bossSession.status or "IDLE"
-		summary.bossParticipantCount = bossSession.participantOrder ~= nil and #bossSession.participantOrder or 0
-		summary.bossElapsedTicks = bossSession.elapsedTicks or 0
-		summary.earthquakeCycles = run.environment.earthquakeState ~= nil and (run.environment.earthquakeState.cycle or 0) or 0
-		summary.fogActive = run.environment.fogState ~= nil and run.environment.fogState.active == true
-		run.autoSummary = summary
-		run.resultReport = _DungeonResultReportLogic:Build(run, directive)
-		local signature = _ManualExplorationLogic:BuildSignature(run)
-		log("DE-AUTO SIM_OK winner=" .. winner
-			.. " users=" .. tostring(run.matchSummary.userRivalCount)
-			.. " npcs=" .. tostring(run.matchSummary.generatedRivalCount)
-			.. " playerMoves=" .. tostring(summary.playerMoveCount)
-			.. " rivalMoves=" .. tostring(summary.rivalMoveCount)
-			.. " combat=" .. tostring(summary.combatCount)
-			.. " encounters=" .. tostring(summary.encounterCount))
-		return { ok = true, code = "OK", directive = directive, run = run, winner = winner,
-			signature = signature, traceCount = #run.decisionTrace, summary = summary,
-			report = run.resultReport, rivalRoster = normalized }
+		return _AutoExplorationSimulationLogic:SimulateWithFrozenSnapshot(
+			seed, snapshots, directive, rivalRoster, dungeonId, frozenInput)
 	end
 
 end

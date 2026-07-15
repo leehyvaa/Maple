@@ -4,43 +4,40 @@ script CharacterDomainLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method string ResolveDefaultUniqueSkillId(table character)
 		-- Recovers the role-correct starter skill for legacy rows instead of assigning every row the first skill.
-		if character == nil or not _MasterDataRepositoryLogic:EnsureLoaded() then return "" end
-		for _, starter in ipairs(_MasterDataRepositoryLogic.StarterRoster or {}) do
+		if character == nil or not _CharacterProgressionRepositoryLogic:EnsureLoaded() then return "" end
+		for _, starter in ipairs(_CharacterProgressionRepositoryLogic:GetStarterRoster()) do
 			if (character.characterId or "") == starter.characterId or (character.templateId or "") == starter.templateId
 				or (character.templateId or "") == starter.scoutTemplateId then return _CombatSkillCatalogLogic:NormalizeUniqueSkillId(starter.uniqueSkillId) end
 		end
-		local roster = _MasterDataRepositoryLogic.StarterRoster or {}
+		local roster = _CharacterProgressionRepositoryLogic:GetStarterRoster()
 		return #roster > 0 and _CombatSkillCatalogLogic:NormalizeUniqueSkillId(roster[1].uniqueSkillId) or ""
 	end
 
 	@ExecSpace("ServerOnly")
 	method integer GetUnlockedSkillSlotCount(integer level)
-		-- Slot unlocks are Lv1/3/5/7/9 and are reapplied after every promotion reset.
-		if level >= 9 then return 5 end
-		if level >= 7 then return 4 end
-		if level >= 5 then return 3 end
-		if level >= 3 then return 2 end
-		return 1
+		-- The skill catalog owns the authored level thresholds.
+		return _SkillGrowthRuleCatalogLogic:GetUnlockedSlotCount(level)
 	end
 
 	@ExecSpace("ServerOnly")
 	method integer GetInjuryPenaltyBp(table character)
 		local severity = character ~= nil and character.injury ~= nil and character.injury.severity or "NONE"
-		if severity == "HEAVY" then return 7000 end
-		if severity == "LIGHT" then return 9000 end
-		return 10000
+		return _CharacterLifecycleCatalogLogic:GetInjuryPowerBp(severity)
 	end
 
 	@ExecSpace("ServerOnly")
 	method boolean BackfillCharacter(table character)
 		-- Runs for every supported schema, including already-v2 payloads produced before unique skills were persisted.
-		if character == nil or not _MasterDataRepositoryLogic:EnsureLoaded() then return false end
+		if character == nil or not _CharacterProgressionRepositoryLogic:EnsureLoaded() then return false end
 		local changed = false
 		if character.promotion == nil then character.promotion = character.rank or 0 changed = true end
 		if character.level == nil then character.level = 1 changed = true end
 		if character.exp == nil then character.exp = 0 changed = true end
 		if character.overflowExp == nil then character.overflowExp = 0 changed = true end
-		if character.potential == nil then character.potential = 60 changed = true end
+		if character.potential == nil then
+			character.potential = _CharacterGenerationCatalogLogic:GetRuleInteger("LEGACY_DEFAULT_POTENTIAL", 0)
+			changed = true
+		end
 		if character.stats == nil then character.stats = { str = 1, agi = 1, int = 1, vit = 1, sense = 1, luck = 1 } changed = true end
 		for _, key in ipairs({ "str", "agi", "int", "vit", "sense", "luck" }) do
 			if character.stats[key] == nil then character.stats[key] = 1 changed = true end
@@ -63,7 +60,7 @@ script CharacterDomainLogic extends Logic
 		elseif type(character.growthPolicy) ~= "table" then character.growthPolicy = { kind = "BALANCED" } changed = true end
 		local growthKind = string.upper(character.growthPolicy.kind or "BALANCED")
 		if growthKind == "CUSTOM" and (character.growthPolicy.kind ~= "CUSTOM"
-			or _GrowthPolicyRulesLogic:ValidateCustom(character) == nil) then
+			or _GrowthPolicyRulesLogic:ResolvePolicy(character, "CUSTOM", "") == nil) then
 			character.growthPolicy = _GrowthPolicyRulesLogic:NormalizeCustomPolicy(character.growthPolicy)
 			changed = true
 			log("DE-GROWTH CUSTOM_POLICY_MIGRATED character=" .. tostring(character.characterId or ""))
@@ -91,7 +88,7 @@ script CharacterDomainLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table NormalizeCharacter(table character)
 		-- Normalizes the shared character aggregate without depending on growth or lifecycle services.
-		if character == nil or not _MasterDataRepositoryLogic:EnsureLoaded() then return nil end
+		if character == nil or not _CharacterProgressionRepositoryLogic:EnsureLoaded() then return nil end
 		self:BackfillCharacter(character)
 		return character
 	end
@@ -118,8 +115,8 @@ script CharacterDomainLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table GetGrowthPolicy(string kind)
 		-- Returns a shared growth policy without referencing a consuming domain service.
-		if not _MasterDataRepositoryLogic:EnsureLoaded() then return nil end
-		return _MasterDataRepositoryLogic.GrowthPolicies[kind] or _MasterDataRepositoryLogic.GrowthPolicies.BALANCED
+		if not _CharacterProgressionRepositoryLogic:EnsureLoaded() then return nil end
+		return _CharacterProgressionRepositoryLogic:GetGrowthPolicy(kind)
 	end
 
 	@ExecSpace("ServerOnly")
@@ -127,6 +124,32 @@ script CharacterDomainLogic extends Logic
 		-- Tests membership in a stable string list.
 		for _, value in ipairs(values or {}) do if value == target then return true end end
 		return false
+	end
+
+	@ExecSpace("ServerOnly")
+	method string ResolveDisplayName(table character)
+		-- Resolves persisted names without template-specific legacy name tables.
+		if character ~= nil and character.displayName ~= nil and character.displayName ~= "" then return character.displayName end
+		if character ~= nil and character.characterId ~= nil and character.characterId ~= "" then return character.characterId end
+		return _SystemTextCatalogLogic:Get("character.unnamed")
+	end
+
+	@ExecSpace("ServerOnly")
+	method table SanitizeTransferCharacter(table character)
+		-- Produces the context-free character value used at transfer ownership boundaries.
+		if character == nil then return nil end
+		local copy = _HttpService:JSONDecode(_HttpService:JSONEncode(character))
+		copy.displayName = self:ResolveDisplayName(copy)
+		copy.runLockId = ""
+		copy.instructorId = ""
+		copy.equipmentVersion = 0
+		copy.retired = false
+		copy.marketAssetId = copy.marketAssetId or ""
+		copy.injury = { severity = "NONE", healCompleteAtUtcMs = 0 }
+		copy.pendingSkillOffer = nil
+		copy.pendingLevelUps = nil
+		copy.pendingLevelUp = nil
+		return copy
 	end
 
 end

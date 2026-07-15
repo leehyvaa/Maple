@@ -15,97 +15,44 @@ script PlayerInventoryComponent extends Component
 	end
 
 	@ExecSpace("ServerOnly")
-	method table NewEquip(string instanceId, string templateId, string slot, table bonuses)
-		return {
-			itemInstanceId = instanceId,
-			templateId = templateId,
-			kind = "EQUIPMENT",
-			slot = slot,
-			minLevel = 1,
-			locked = false,
-			boundCharacterId = "",
-			bonuses = bonuses,
-			equipmentLevel = 1,
-			accountBound = false,
-			decomposable = true,
-			engraving = nil
-		}
-	end
-
-	@ExecSpace("ServerOnly")
-	method table NewStarterEquip(string instanceId, string templateId, string slot, table bonuses)
-		local item = self:NewEquip(instanceId, templateId, slot, bonuses)
-		item.accountBound = true
-		item.decomposable = false
-		return item
-	end
-
-	@ExecSpace("ServerOnly")
 	method table BuildStarterEquipment()
-		local items = {
-			["starter-guardian-weapon"] = self:NewStarterEquip("starter-guardian-weapon", "wp_rust_sword", "WEAPON", {
-				str = 1, attack = 13, criticalBp = 300, rangeMilli = 1400, preferredRangeMilli = 1200,
-				attackIntervalMs = 1050, weaponType = "MELEE_PHYSICAL", attackType = "PHYSICAL", roleLabel = "FRONTLINE"
-			}),
-			["starter-guardian-armor"] = self:NewStarterEquip("starter-guardian-armor", "ar_recruit_mail", "ARMOR", {
-				physicalReductionBp = 800, magicReductionBp = 200, statusReductionBp = 300
-			}),
-			["starter-guardian-accessory"] = self:NewStarterEquip("starter-guardian-accessory", "ac_ration_pouch", "ACCESSORY", {
-				supplyStartFlat = 3, supplyMaxFlat = 3, supplyPartyCap = 10
-			}),
-			["starter-scout-weapon"] = self:NewStarterEquip("starter-scout-weapon", "wp_hunter_shortbow", "WEAPON", {
-				sense = 1, attack = 11, criticalBp = 400, rangeMilli = 6000, preferredRangeMilli = 5200,
-				attackIntervalMs = 950, weaponType = "RANGED_PHYSICAL", attackType = "PHYSICAL", roleLabel = "SCOUT"
-			}),
-			["starter-scout-armor"] = self:NewStarterEquip("starter-scout-armor", "ar_worn_leather", "ARMOR", {
-				physicalReductionBp = 500, magicReductionBp = 300, statusReductionBp = 300
-			}),
-			["starter-scout-accessory"] = self:NewStarterEquip("starter-scout-accessory", "ac_scout_lens", "ACCESSORY", {
-				sense = 1, trapCheckBp = 200
-			}),
-			["starter-mage-weapon"] = self:NewStarterEquip("starter-mage-weapon", "wp_ash_wand", "WEAPON", {
-				int = 1, magic = 12, criticalBp = 200, rangeMilli = 5500, preferredRangeMilli = 4800,
-				attackIntervalMs = 1200, weaponType = "RANGED_MAGIC", attackType = "MAGIC", roleLabel = "MAGE"
-			}),
-			["starter-mage-armor"] = self:NewStarterEquip("starter-mage-armor", "ar_apprentice_robe", "ARMOR", {
-				physicalReductionBp = 200, magicReductionBp = 800, statusReductionBp = 300
-			}),
-			["starter-mage-accessory"] = self:NewStarterEquip("starter-mage-accessory", "ac_mana_thread", "ACCESSORY", {
-				int = 1, magicDamageBp = 200
-			})
+		local items = {}
+		local assignments = {}
+		if not _CharacterProgressionRepositoryLogic:EnsureLoaded() or not _SkillEconomyCatalogLogic:EnsureLoaded()
+			or not _EquipmentCatalogLogic:EnsureLoaded() then return { items = items, assignments = assignments } end
+		local slots = {
+			{ field = "weapon", templateField = "weapon" },
+			{ field = "armor", templateField = "armor" },
+			{ field = "accessory", templateField = "accessory" }
 		}
-		local exactTemplates = {
-			["starter-guardian-weapon"] = "wp_rust_sword", ["starter-guardian-armor"] = "ar_recruit_mail", ["starter-guardian-accessory"] = "ac_ration_pouch",
-			["starter-scout-weapon"] = "wp_hunter_shortbow", ["starter-scout-armor"] = "ar_worn_leather", ["starter-scout-accessory"] = "ac_scout_lens",
-			["starter-mage-weapon"] = "wp_ash_wand", ["starter-mage-armor"] = "ar_apprentice_robe", ["starter-mage-accessory"] = "ac_mana_thread"
-		}
-		for instanceId, templateId in pairs(exactTemplates) do
-			local exact = _EquipmentCatalogLogic:BuildInventoryItem(instanceId, templateId, true)
-			if exact ~= nil then exact.decomposable = false items[instanceId] = exact end
+		for _, starter in ipairs(_CharacterProgressionRepositoryLogic:GetStarterRoster()) do
+			local templates = _SkillEconomyCatalogLogic:GetStarterEquipmentTemplates(starter.roleTag)
+			if templates == nil then
+				log_error("DE-GDD09 STARTER_EQUIPMENT_ROLE_MISSING role=" .. tostring(starter.roleTag))
+				return { items = {}, assignments = {} }
+			end
+			local stableStem, replacementCount = string.gsub(starter.characterId or "", "^char%-", "")
+			assignments[starter.characterId] = {}
+			for _, slot in ipairs(slots) do
+				local instanceId = "starter-" .. stableStem .. "-" .. slot.field
+				local item = _EquipmentCatalogLogic:BuildInventoryItem(instanceId, templates[slot.templateField], true)
+				if item == nil then
+					log_error("DE-GDD09 STARTER_EQUIPMENT_TEMPLATE_MISSING id=" .. tostring(templates[slot.templateField]))
+					return { items = {}, assignments = {} }
+				end
+				item.decomposable = false
+				if slot.field == "weapon" then item.bonuses.roleLabel = starter.roleTag end
+				items[instanceId] = item
+				assignments[starter.characterId][slot.field] = instanceId
+			end
 		end
-		items["starter-guardian-weapon"].bonuses.roleLabel = "FRONTLINE"
-		items["starter-scout-weapon"].bonuses.roleLabel = "SCOUT"
-		items["starter-mage-weapon"].bonuses.roleLabel = "MAGE"
-		local assignments = {
-			["char-guardian"] = { weapon = "starter-guardian-weapon", armor = "starter-guardian-armor", accessory = "starter-guardian-accessory" },
-			["char-scout"] = { weapon = "starter-scout-weapon", armor = "starter-scout-armor", accessory = "starter-scout-accessory" },
-			["char-mage"] = { weapon = "starter-mage-weapon", armor = "starter-mage-armor", accessory = "starter-mage-accessory" }
-		}
 		return { items = items, assignments = assignments }
 	end
 
 	@ExecSpace("ServerOnly")
 	method table BuildDefaultStackables()
-		local values = {
-			schemaVersion = 1,
-			skill_fragment_low = 0, skill_fragment_mid = 0, skill_fragment_high = 0,
-			awakening_stone_low = 0, awakening_stone_mid = 0, awakening_stone_high = 0
-		}
-		for _, tier in ipairs({ "low", "mid", "high" }) do
-			for _, stat in ipairs({ "str", "agi", "int", "vit", "sense", "luck" }) do
-				values["engraving_scroll_" .. tier .. "_" .. stat] = 0
-			end
-		end
+		local values = _InventoryOperationCatalogLogic:BuildDefaultStackables()
+		if values == nil then log_error("DE-DATA INVENTORY_STACKABLE_DEFAULTS_MISSING") return { schemaVersion = 1 } end
 		return values
 	end
 
@@ -128,8 +75,9 @@ script PlayerInventoryComponent extends Component
 
 	@ExecSpace("ServerOnly")
 	method table BuildDefaultData()
-		_MasterDataRepositoryLogic:EnsureLoaded()
-		local bootstrap = _MasterDataRepositoryLogic.InventoryBootstrap
+		_CharacterProgressionRepositoryLogic:EnsureLoaded()
+		local bootstrap = _CharacterProgressionRepositoryLogic:GetInventoryBootstrap()
+		if bootstrap == nil then return nil end
 		local items = { schemaVersion = 1 }
 		local equipped = { schemaVersion = 1 }
 		for instanceId, item in pairs(bootstrap.items) do items[instanceId] = item end
@@ -183,6 +131,7 @@ script PlayerInventoryComponent extends Component
 			if data.stackables == nil then data.stackables = self:BuildDefaultStackables() schemaTwoChanged = true end
 			local defaults = self:BuildDefaultStackables()
 			for key, amount in pairs(defaults) do if data.stackables[key] == nil then data.stackables[key] = amount schemaTwoChanged = true end end
+			if _SkillCatalogLogic:NormalizeSkillStoneStackables(data.stackables) then schemaTwoChanged = true end
 			if (data.growthDataVersion or 0) < 1 then
 				self:EnsureStarterEquipment(data)
 				data.growthDataVersion = 1
@@ -290,7 +239,9 @@ script PlayerInventoryComponent extends Component
 		if data.dataVersion ~= expectedVersion then return { ok = false, code = "VERSION_CONFLICT", mutated = false, version = data.dataVersion } end
 		local item = data.items[itemInstanceId]
 		if item == nil or item.kind ~= "EQUIPMENT" then return { ok = false, code = "ITEM_NOT_FOUND", mutated = false, version = data.dataVersion } end
-		if item.decomposable == false or item.accountBound == true or string.sub(itemInstanceId, 1, 8) == "starter-" then
+		local starterPrefix = "starter-"
+		if item.decomposable == false or item.accountBound == true
+			or string.sub(itemInstanceId, 1, #starterPrefix) == starterPrefix then
 			return { ok = false, code = "ITEM_NOT_DISMANTLABLE", mutated = false, version = data.dataVersion }
 		end
 		if item.locked == true then return { ok = false, code = "ITEM_LOCKED", mutated = false, version = data.dataVersion } end
@@ -298,17 +249,18 @@ script PlayerInventoryComponent extends Component
 		if equippedOwner ~= "" or (item.boundCharacterId or "") ~= "" then
 			return { ok = false, code = "ITEM_EQUIPPED", mutated = false, version = data.dataVersion }
 		end
-		local level = math.max(1, math.min(10, item.equipmentLevel or item.itemLevel or 1))
-		local highOreByLevel = { 0, 0, 0, 1, 2, 3, 5, 7, 9, 12 }
-		local rewards = { schemaVersion = 1, low_ore = level * 2,
-			high_ore = highOreByLevel[level], rare_resource = level == 10 and 1 or 0,
-			expedition_token = level * 10 }
+		local rewardRule = _InventoryOperationCatalogLogic:GetDismantleReward(item.equipmentLevel or item.itemLevel)
+		if rewardRule == nil then return { ok = false, code = "DISMANTLE_RULE_NOT_READY", mutated = false, version = data.dataVersion } end
+		local level = rewardRule.equipmentLevel
+		local rewards = rewardRule.rewards
+		rewards.schemaVersion = 1
 		data.items[itemInstanceId] = nil
 		data.appliedOps[operationKey] = itemInstanceId
 		data.dismantleReceipts[operationId] = { itemInstanceId = itemInstanceId, level = level, rewards = rewards }
 		data.dismantleReceiptOrder = data.dismantleReceiptOrder or {}
 		table.insert(data.dismantleReceiptOrder, operationId)
-		while #data.dismantleReceiptOrder > 50 do
+		while #data.dismantleReceiptOrder
+			> _InventoryOperationCatalogLogic:GetRuleInteger("DISMANTLE_RECEIPT_HISTORY_MAX") do
 			local expiredId = table.remove(data.dismantleReceiptOrder, 1)
 			data.dismantleReceipts[expiredId] = nil
 			data.appliedOps["equipment-dismantle:" .. expiredId] = nil
@@ -326,11 +278,11 @@ script PlayerInventoryComponent extends Component
 		if data == nil or data.stackables == nil then return { ok = false, code = "LOAD_NOT_READY", mutated = false, version = 0 } end
 		if data.appliedOps[operationId] == true then return { ok = true, code = "OK", mutated = false, version = data.dataVersion } end
 		if data.dataVersion ~= expectedVersion then return { ok = false, code = "VERSION_CONFLICT", mutated = false, version = data.dataVersion } end
-		local canonical = _SkillCatalogLogic:CanonicalSkillId(skillId)
+		local canonical = _SkillDefinitionCatalogLogic:CanonicalSkillId(skillId)
 		if canonical == "" then return { ok = false, code = "SKILL_NOT_FOUND", mutated = false, version = data.dataVersion } end
 		local stoneId = "skill_stone." .. canonical
 		if (data.stackables[stoneId] or 0) < 1 then return { ok = false, code = "SKILL_STONE_LOW", mutated = false, version = data.dataVersion } end
-		if _SkillCatalogLogic:HasSkill(character, canonical, "") then
+		if _SkillLoadoutPolicyLogic:HasSkill(character, canonical, "") then
 			local fragment = _SkillCatalogLogic:GetFragmentYield(canonical)
 			data.stackables[stoneId] -= 1
 			data.stackables[fragment.id] = (data.stackables[fragment.id] or 0) + fragment.amount
@@ -340,12 +292,12 @@ script PlayerInventoryComponent extends Component
 			self.PayloadJson = _HttpService:JSONEncode(data)
 			return { ok = true, code = "DUPLICATE_TO_FRAGMENT", mutated = true, version = data.dataVersion, fragmentId = fragment.id, fragmentAmount = fragment.amount }
 		end
-		local requirement = _SkillCatalogLogic:MeetsRequirements(character, canonical, context)
+		local requirement = _SkillLoadoutPolicyLogic:MeetsRequirements(character, canonical, context)
 		if not requirement.ok then return { ok = false, code = requirement.code, mutated = false, version = data.dataVersion } end
 		local slot = replaceSlot or ""
-		if slot == "" then slot = _SkillCatalogLogic:FindFirstEligibleEmptySlot(character, canonical, context) end
+		if slot == "" then slot = _SkillLoadoutPolicyLogic:FindFirstEligibleEmptySlot(character, canonical, context) end
 		if slot == "" then return { ok = false, code = "SKILL_REPLACEMENT_REQUIRED", mutated = false, version = data.dataVersion } end
-		local placement = _SkillCatalogLogic:CanPlaceSkill(character, canonical, slot, context)
+		local placement = _SkillLoadoutPolicyLogic:CanPlaceSkill(character, canonical, slot, context)
 		if not placement.ok then return { ok = false, code = placement.code, mutated = false, version = data.dataVersion } end
 		local replacedSkillId = character.skillSlots[slot] or ""
 		character.skillSlots[slot] = canonical
@@ -369,18 +321,23 @@ script PlayerInventoryComponent extends Component
 		if data.appliedOps[operationId] == true then return { ok = true, code = "OK", mutated = false, version = data.dataVersion } end
 		if data.dataVersion ~= expectedVersion then return { ok = false, code = "VERSION_CONFLICT", mutated = false, version = data.dataVersion } end
 		grade = string.upper(grade or "")
-		local skill = _SkillCatalogLogic:GetSkill(targetSkillId)
-		local cost = _SkillCatalogLogic:GetFragmentExchangeCost(grade)
-		if skill == nil or skill.grade ~= grade or cost <= 0 then return { ok = false, code = "FRAGMENT_EXCHANGE_INVALID", mutated = false, version = data.dataVersion } end
-		local fragmentId = "skill_fragment_" .. string.lower(grade)
+		local skill = _SkillDefinitionCatalogLogic:GetSkill(targetSkillId)
+		local exchangeRule = _SkillEconomyCatalogLogic:GetGradeEconomyRule(grade)
+		local cost = exchangeRule ~= nil and (exchangeRule.exchangeCost or 0) or 0
+		if skill == nil or skill.grade ~= grade or exchangeRule == nil or cost <= 0
+			or skill.id ~= exchangeRule.exchangeSkillId then
+			return { ok = false, code = "FRAGMENT_EXCHANGE_INVALID", mutated = false, version = data.dataVersion }
+		end
+		local fragmentId = exchangeRule.fragmentId
+		local characterBalanceKey = exchangeRule.characterBalanceKey
 		local accountBalance = data.stackables[fragmentId] or 0
 		if character ~= nil and character.skillFragmentBalances == nil then character.skillFragmentBalances = { low = 0, mid = 0, high = 0 } end
-		local characterBalance = character ~= nil and (character.skillFragmentBalances[string.lower(grade)] or 0) or 0
+		local characterBalance = character ~= nil and (character.skillFragmentBalances[characterBalanceKey] or 0) or 0
 		if accountBalance + characterBalance < cost then return { ok = false, code = "SKILL_FRAGMENT_LOW", mutated = false, version = data.dataVersion } end
 		local fromAccount = math.min(accountBalance, cost)
 		data.stackables[fragmentId] = accountBalance - fromAccount
 		local remaining = cost - fromAccount
-		if remaining > 0 then character.skillFragmentBalances[string.lower(grade)] -= remaining end
+		if remaining > 0 then character.skillFragmentBalances[characterBalanceKey] -= remaining end
 		local canonical = skill.id
 		local stoneId = "skill_stone." .. canonical
 		data.stackables[stoneId] = (data.stackables[stoneId] or 0) + 1
@@ -399,10 +356,11 @@ script PlayerInventoryComponent extends Component
 		if data.dataVersion ~= expectedVersion then return { ok = false, code = "VERSION_CONFLICT", mutated = false, version = data.dataVersion } end
 		if character == nil then return { ok = false, code = "CHARACTER_NOT_FOUND", mutated = false, version = data.dataVersion } end
 		tier = string.upper(tier or "")
-		local cap = _SkillCatalogLogic:GetAwakeningPotentialCap(tier)
-		if cap <= 0 then return { ok = false, code = "AWAKENING_TIER_INVALID", mutated = false, version = data.dataVersion } end
+		local awakeningRule = _SkillEconomyCatalogLogic:GetGradeEconomyRule(tier)
+		local cap = awakeningRule ~= nil and (awakeningRule.awakeningPotentialCap or 0) or 0
+		if awakeningRule == nil or cap <= 0 or awakeningRule.awakeningStoneId == "" then return { ok = false, code = "AWAKENING_TIER_INVALID", mutated = false, version = data.dataVersion } end
 		if (character.potential or 0) >= cap then return { ok = false, code = "AWAKENING_CAP_REACHED", mutated = false, version = data.dataVersion, potential = character.potential, cap = cap } end
-		local stoneId = "awakening_stone_" .. string.lower(tier)
+		local stoneId = awakeningRule.awakeningStoneId
 		if (data.stackables[stoneId] or 0) < 1 then return { ok = false, code = "AWAKENING_STONE_LOW", mutated = false, version = data.dataVersion } end
 		data.stackables[stoneId] -= 1
 		character.potential = math.min(cap, (character.potential or 0) + 1)
@@ -415,12 +373,12 @@ script PlayerInventoryComponent extends Component
 
 	@ExecSpace("ServerOnly")
 	method boolean IsEngravingStat(string stat)
-		return _SkillCatalogLogic:IsEngravingStat(stat)
+		return _SkillGrowthRuleCatalogLogic:IsGrowthStat(stat)
 	end
 
 	@ExecSpace("ServerOnly")
 	method table EngravingRule(string tier)
-		return _SkillCatalogLogic:GetEngravingRule(tier)
+		return _SkillEconomyCatalogLogic:GetEngravingRule(tier)
 	end
 
 	@ExecSpace("ServerOnly")
@@ -496,6 +454,7 @@ script PlayerInventoryComponent extends Component
 	method table GetEquippedStatBonuses(string characterId)
 		-- Returns practical-combat stats, including template stats and magic engravings.
 		local result = { str = 0, agi = 0, int = 0, vit = 0, sense = 0, luck = 0 }
+		local engravingAmountMax = _SkillEconomyCatalogLogic:GetMaximumEngravingAmount()
 		local data = self:GetData()
 		if data == nil then return result end
 		local slots = data.equippedByCharacter[characterId]
@@ -512,7 +471,7 @@ script PlayerInventoryComponent extends Component
 					result.luck += item.bonuses.luck or 0
 					local engraving = item.engraving
 					if engraving ~= nil and result[engraving.stat] ~= nil then
-						result[engraving.stat] += math.max(0, math.min(3, engraving.amount or 0))
+						result[engraving.stat] += math.max(0, math.min(engravingAmountMax, engraving.amount or 0))
 					end
 				end
 			end
@@ -524,6 +483,7 @@ script PlayerInventoryComponent extends Component
 	method table GetEquippedEngravingStats(string characterId)
 		-- Isolates magic-engraving stats for the matching-power formula without counting template stats twice.
 		local result = { str = 0, agi = 0, int = 0, vit = 0, sense = 0, luck = 0 }
+		local engravingAmountMax = _SkillEconomyCatalogLogic:GetMaximumEngravingAmount()
 		local data = self:GetData()
 		if data == nil or data.items == nil or data.equippedByCharacter == nil then return result end
 		local slots = data.equippedByCharacter[characterId]
@@ -533,7 +493,7 @@ script PlayerInventoryComponent extends Component
 			if self:IsValidEquippedItem(item, characterId) then
 				local engraving = item.engraving
 				if engraving ~= nil and result[engraving.stat] ~= nil then
-					result[engraving.stat] += math.max(0, math.min(3, engraving.amount or 0))
+					result[engraving.stat] += math.max(0, math.min(engravingAmountMax, engraving.amount or 0))
 				end
 			end
 		end

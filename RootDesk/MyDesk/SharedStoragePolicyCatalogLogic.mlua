@@ -1,0 +1,172 @@
+@Logic
+script SharedStoragePolicyCatalogLogic extends Logic
+
+	property boolean CatalogReady = false
+
+	property string LastErrorCode = ""
+
+	property table ValuesByKey = nil
+
+	@ExecSpace("ServerOnly")
+	method void OnBeginPlay()
+		if self:EnsureLoaded() then
+			log("DE-DATA SHARED_STORAGE_POLICY_READY source=M2SharedStoragePolicyData")
+		else
+			log_error("DE-DATA SHARED_STORAGE_POLICY_INVALID code=" .. tostring(self.LastErrorCode))
+		end
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean IsInteger(any value)
+		return type(value) == "number" and value == value and value == math.floor(value)
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean FailLoad(string code)
+		self.LastErrorCode = code
+		self.CatalogReady = false
+		return false
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer GetDeclaredMinimum(string dataSetName)
+		local manifest = _DataService:GetTable("M2DataSetManifestData")
+		if manifest == nil then return -1 end
+		local minimum = -1
+		for row = 1, manifest:GetRowCount() do
+			if manifest:GetCell(row, "dataSetName") == dataSetName then
+				if minimum >= 0 then return -1 end
+				minimum = tonumber(manifest:GetCell(row, "minRows")) or -1
+			end
+		end
+		if not self:IsInteger(minimum) or minimum < 1 then return -1 end
+		return minimum
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildSpecs()
+		return {
+			SNAPSHOT_STORAGE_NAME = { sortOrder = 1, valueType = "STRING", unit = "NAME" },
+			ALLIANCE_STORAGE_NAME = { sortOrder = 2, valueType = "STRING", unit = "NAME" },
+			SEASON_STORAGE_NAME = { sortOrder = 3, valueType = "STRING", unit = "NAME" },
+			MAX_PAYLOAD_BYTES = { sortOrder = 4, valueType = "INTEGER", unit = "BYTES", minimum = 1024, maximum = 1048576 },
+			MAX_CAS_RETRIES = { sortOrder = 5, valueType = "INTEGER", unit = "COUNT", minimum = 1, maximum = 100 },
+			MAX_JSON_DEPTH = { sortOrder = 6, valueType = "INTEGER", unit = "DEPTH", minimum = 1, maximum = 100 },
+			SNAPSHOT_QUERY_LIMIT_MAX = { sortOrder = 7, valueType = "INTEGER", unit = "COUNT", minimum = 1, maximum = 1000 },
+			PAYLOAD_WARNING_PERCENT = { sortOrder = 8, valueType = "INTEGER", unit = "PERCENT", minimum = 1, maximum = 99 },
+			PERCENT_DENOMINATOR = { sortOrder = 9, valueType = "INTEGER", unit = "PERCENT", minimum = 100, maximum = 10000 },
+			MARKET_STORAGE_NAME = { sortOrder = 10, valueType = "STRING", unit = "NAME" },
+			MARKET_STATE_KEY = { sortOrder = 11, valueType = "STRING", unit = "KEY" },
+			MARKET_MAX_CAS_RETRIES = { sortOrder = 12, valueType = "INTEGER", unit = "COUNT", minimum = 1, maximum = 100 }
+		}
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean ValidateRelationships(table values)
+		-- Prevents two aggregates from silently sharing an address and requires a namespaced market key.
+		local names = {
+			values.SNAPSHOT_STORAGE_NAME.value,
+			values.ALLIANCE_STORAGE_NAME.value,
+			values.SEASON_STORAGE_NAME.value,
+			values.MARKET_STORAGE_NAME.value
+		}
+		local seenNames = {}
+		for _, name in ipairs(names) do
+			if seenNames[name] then return false end
+			seenNames[name] = true
+		end
+		local stateKey = values.MARKET_STATE_KEY.value
+		local separator, separatorEnd = string.find(stateKey, ":", 1, true)
+		if separator == nil or separator <= 1 or separator >= string.len(stateKey) then return false end
+		return values.PAYLOAD_WARNING_PERCENT.value < values.PERCENT_DENOMINATOR.value
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean EnsureLoaded()
+		if self.CatalogReady then return true end
+		local data = _DataService:GetTable("M2SharedStoragePolicyData")
+		local minimumRows = self:GetDeclaredMinimum("M2SharedStoragePolicyData")
+		if data == nil or minimumRows < 1 or data:GetRowCount() < minimumRows then
+			return self:FailLoad("SHARED_STORAGE_POLICY_DATA_MISSING")
+		end
+		local specs = self:BuildSpecs()
+		local specCount = 0
+		for _, spec in pairs(specs) do if spec ~= nil then specCount += 1 end end
+		if minimumRows ~= specCount or data:GetRowCount() ~= specCount then
+			return self:FailLoad("SHARED_STORAGE_POLICY_ROW_COUNT_INVALID")
+		end
+		local values = {}
+		local seenOrder = {}
+		for row = 1, data:GetRowCount() do
+			local key = data:GetCell(row, "policyKey") or ""
+			local valueType = data:GetCell(row, "valueType") or ""
+			local unit = data:GetCell(row, "unit") or ""
+			local numberValue = tonumber(data:GetCell(row, "numberValue"))
+			local stringValue = data:GetCell(row, "stringValue") or ""
+			local sortOrder = tonumber(data:GetCell(row, "sortOrder"))
+			local note = data:GetCell(row, "operatorNote") or ""
+			local spec = specs[key]
+			if spec == nil or values[key] ~= nil or valueType ~= spec.valueType or unit ~= spec.unit
+				or not self:IsInteger(sortOrder) or sortOrder ~= spec.sortOrder or seenOrder[sortOrder] or note == ""
+				or data:GetCell(row, "enabled") ~= "true" then return self:FailLoad("SHARED_STORAGE_POLICY_ROW_INVALID") end
+			local value = nil
+			if valueType == "INTEGER" then
+				if not self:IsInteger(numberValue) or numberValue < spec.minimum or numberValue > spec.maximum
+					or stringValue ~= "" then return self:FailLoad("SHARED_STORAGE_POLICY_INTEGER_INVALID") end
+				value = numberValue
+			else
+				if stringValue == "" or string.len(stringValue) > 128 or numberValue ~= nil
+					or string.find(stringValue, "%s") ~= nil then
+					return self:FailLoad("SHARED_STORAGE_POLICY_STRING_INVALID")
+				end
+				value = stringValue
+			end
+			seenOrder[sortOrder] = true
+			values[key] = { value = value, valueType = valueType, unit = unit, operatorNote = note }
+		end
+		for key, _ in pairs(specs) do if values[key] == nil then return self:FailLoad("SHARED_STORAGE_POLICY_REQUIRED_MISSING") end end
+		if not self:ValidateRelationships(values) then
+			return self:FailLoad("SHARED_STORAGE_POLICY_RELATIONSHIP_INVALID")
+		end
+		self.ValuesByKey = values
+		self.CatalogReady = true
+		self.LastErrorCode = "OK"
+		return true
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer GetInteger(string policyKey)
+		if not self:EnsureLoaded() then return 0 end
+		local item = self.ValuesByKey[policyKey or ""]
+		return item ~= nil and item.valueType == "INTEGER" and item.value or 0
+	end
+
+	@ExecSpace("ServerOnly")
+	method any CopyValue(any value)
+		-- Maintenance snapshots never expose the catalog's mutable cache.
+		if type(value) ~= "table" then return value end
+		local result = {}
+		for key, child in pairs(value) do result[key] = self:CopyValue(child) end
+		return result
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GetPolicySnapshot(string policyKey)
+		-- Primitive consumers use GetInteger/GetString; diagnostics receive a detached typed DTO.
+		if not self:EnsureLoaded() then return nil end
+		return self:CopyValue(self.ValuesByKey[policyKey or ""])
+	end
+
+	@ExecSpace("ServerOnly")
+	method string GetString(string policyKey)
+		if not self:EnsureLoaded() then return "" end
+		local item = self.ValuesByKey[policyKey or ""]
+		return item ~= nil and item.valueType == "STRING" and item.value or ""
+	end
+
+	@ExecSpace("ServerOnly")
+	method string GetLastErrorCode()
+		return self.LastErrorCode or ""
+	end
+
+end

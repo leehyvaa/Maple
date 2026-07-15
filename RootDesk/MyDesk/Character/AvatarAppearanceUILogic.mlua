@@ -62,8 +62,9 @@ script AvatarAppearanceUILogic extends Logic
 		-- Warms every roster appearance so subsequent character switches are immediate.
 		local appearances = {}
 		for key, character in pairs(characters or {}) do
-			if key ~= "schemaVersion" and character ~= nil and character.appearance ~= nil then
-				table.insert(appearances, character.appearance)
+			if key ~= "schemaVersion" and character ~= nil
+				and (character.renderAppearance ~= nil or character.appearance ~= nil) then
+				table.insert(appearances, character.renderAppearance or character.appearance)
 			end
 		end
 		self:PreloadAppearances(appearances, completeCallback)

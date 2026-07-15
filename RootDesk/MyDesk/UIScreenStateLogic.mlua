@@ -5,6 +5,14 @@ script UIScreenStateLogic extends Logic
 
 	property string CurrentScreen = "HOME"
 
+	property string CurrentProductSection = "HOME"
+
+	@ExecSpace("ClientOnly")
+	method void SetProductSection(string section)
+		-- Stores product-home navigation state without exposing a concrete UI controller.
+		self.CurrentProductSection = section ~= nil and section ~= "" and section or "HOME"
+	end
+
 	@ExecSpace("ClientOnly")
 	method Entity Find(string path)
 		-- Resolves a UI entity without depending on a concrete screen controller.
@@ -87,26 +95,20 @@ script UIScreenStateLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void Publish(string topic, string action, string payloadJson)
-		-- Emits a presentation intent through a local event contract.
-		local player = _UserService.LocalPlayer
-		if not isvalid(player) then log_error("DE-UI EVENT_DROPPED noLocalPlayer topic=" .. topic .. " action=" .. action) return end
-		local event = UIPresentationEvent()
-		event.Topic = topic
-		event.Action = action
-		event.PayloadJson = payloadJson or ""
-		player:SendEvent(event)
+		-- Delegates event transport to the lower presentation port.
+		_UIPresentationEventBusLogic:Publish(topic, action, payloadJson)
 	end
 
 	@ExecSpace("ClientOnly")
 	method void Navigate(string action, string payloadJson)
 		-- Publishes a navigation intent without referencing a parent coordinator.
-		self:Publish("NAVIGATION", action, payloadJson)
+		_UIPresentationEventBusLogic:Navigate(action, payloadJson)
 	end
 
 	@ExecSpace("ClientOnly")
 	method void Replay(string action, string payloadJson)
 		-- Publishes replay presentation data without referencing a concrete UI.
-		self:Publish("REPLAY", action, payloadJson)
+		_UIPresentationEventBusLogic:Replay(action, payloadJson)
 	end
 
 	@ExecSpace("ClientOnly")

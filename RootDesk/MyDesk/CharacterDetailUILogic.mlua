@@ -75,8 +75,6 @@ script CharacterDetailUILogic extends Logic
 
 	property integer InstructorCandidateIndex = 1
 
-	property integer SeenSequence = -1
-
 	property integer SnapshotLoadSerial = 0
 
 	property integer AvatarApplySerial = 0
@@ -140,9 +138,9 @@ script CharacterDetailUILogic extends Logic
 		self.OpenButton.Entity.Enable = false
 		self.AvatarPreview.Entity.Enable = false
 		self.SnapshotLoadSerial += 1
-		self.StatusText.Text = "대원 기록을 불러오는 중입니다."
+		self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.character.001")
 		local bridge = self:GetBridge()
-		if bridge == nil then self.StatusText.Text = "플레이어 요청 연결을 찾지 못했습니다." return end
+		if bridge == nil then self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.character.002") return end
 		bridge:RequestCharacterMetaSnapshot("meta-snapshot-" .. _UtilLogic:NewGuid())
 	end
 
@@ -178,25 +176,40 @@ script CharacterDetailUILogic extends Logic
 		self.WingIndex = 1
 		local selectedWing = character.appearance.wingCosmeticId or ""
 		if selectedWing == "" then selectedWing = "NONE" end
-		for index, cosmeticId in ipairs(self.Snapshot.wingCosmetics or { "NONE" }) do
-			if cosmeticId == selectedWing then self.WingIndex = index break end
+		for index, option in ipairs(self:WingCosmeticOptions()) do
+			if option.id == selectedWing then self.WingIndex = index break end
 		end
 	end
 
 	@ExecSpace("ClientOnly")
+	method integer AppearanceCount(string category)
+		-- Reads server-projected catalog counts; the UI owns no asset-pool constants.
+		local options = self.Snapshot ~= nil and self.Snapshot.appearanceOptions or nil
+		local counts = options ~= nil and options.counts or nil
+		return math.max(1, counts ~= nil and (counts[category] or 1) or 1)
+	end
+
+	@ExecSpace("ClientOnly")
+	method table WingCosmeticOptions()
+		local options = self.Snapshot ~= nil and self.Snapshot.appearanceOptions or nil
+		local wings = options ~= nil and options.wingCosmetics or nil
+		if wings == nil or #wings == 0 then return { { id = "NONE", displayName = _PresentationCopyCatalogLogic:Text("ui.character.003") } } end
+		return wings
+	end
+
+	@ExecSpace("ClientOnly")
 	method string CurrentWingCosmeticId()
-		-- Returns NONE or one server-projected, account-owned wing cosmetic identifier.
-		local wings = self.Snapshot ~= nil and self.Snapshot.wingCosmetics or { "NONE" }
-		if #wings == 0 then return "NONE" end
+		local wings = self:WingCosmeticOptions()
 		self.WingIndex = math.max(1, math.min(#wings, self.WingIndex))
-		return wings[self.WingIndex] or "NONE"
+		return wings[self.WingIndex].id or "NONE"
 	end
 
 	@ExecSpace("ClientOnly")
 	method string WingCosmeticLabel(string cosmeticId)
-		-- Maps the small server-approved wing catalog to concise UI labels.
-		if cosmeticId == "WING_AURORA_ANGEL" then return "오로라 엔젤" end
-		return "없음"
+		for _, option in ipairs(self:WingCosmeticOptions()) do
+			if option.id == cosmeticId then return option.displayName or option.id end
+		end
+		return cosmeticId or ""
 	end
 
 	@ExecSpace("ClientOnly")
@@ -204,7 +217,7 @@ script CharacterDetailUILogic extends Logic
 		-- Returns the selected character's authoritative 17-slot appearance from the server snapshot.
 		local character = self:CurrentCharacter()
 		if character == nil then return nil end
-		return character.appearance
+		return character.renderAppearance or character.appearance
 	end
 
 	@ExecSpace("ClientOnly")
@@ -218,22 +231,22 @@ script CharacterDetailUILogic extends Logic
 			if requestSerial ~= self.AvatarApplySerial or not self.ScreenRoot.Enable then return end
 			self.AvatarPreview.Entity.Enable = false
 			if not loaded then
-				self.StatusText.Text = "아바타 리소스를 불러오지 못했습니다. 다시 열어 주세요."
+				self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.character.004")
 				return
 			end
 			_AvatarAppearanceUILogic:Apply(self.AvatarPreview.Entity, appearance)
-			self.AvatarSettleElapsed = 0.08
+			self.AvatarSettleElapsed = _UIPresentationRuleCatalogLogic:GetNumber("CHARACTER_AVATAR_SETTLE_SECONDS")
 		end)
 	end
 
 	@ExecSpace("ClientOnly")
 	method void CycleAppearance(string category)
-		-- Cycles one of the 100 server-backed customization choices before saving.
-		if category == "HAIR" then self.HairIndex = (self.HairIndex % 100) + 1
-		elseif category == "FACE" then self.FaceIndex = (self.FaceIndex % 100) + 1
-		elseif category == "OUTFIT" then self.OutfitIndex = (self.OutfitIndex % 100) + 1
+		-- Cycles only within the server-projected catalog boundary.
+		if category == "HAIR" then self.HairIndex = (self.HairIndex % self:AppearanceCount("HAIR")) + 1
+		elseif category == "FACE" then self.FaceIndex = (self.FaceIndex % self:AppearanceCount("FACE")) + 1
+		elseif category == "OUTFIT" then self.OutfitIndex = (self.OutfitIndex % self:AppearanceCount("OUTFIT")) + 1
 		else
-			local wings = self.Snapshot ~= nil and self.Snapshot.wingCosmetics or { "NONE" }
+			local wings = self:WingCosmeticOptions()
 			self.WingIndex = #wings > 0 and ((self.WingIndex % #wings) + 1) or 1
 		end
 		self:RenderActionLabels()
@@ -244,10 +257,10 @@ script CharacterDetailUILogic extends Logic
 		-- Submits the typed display name for server validation and persistence.
 		local character = self:CurrentCharacter()
 		if character == nil then return end
-		if self.RenameInput.Text == nil or self.RenameInput.Text == "" then self.StatusText.Text = "새 이름을 입력하세요." return end
+		if self.RenameInput.Text == nil or self.RenameInput.Text == "" then self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.character.005") return end
 		local bridge = self:GetBridge()
 		if bridge == nil then return end
-		self.StatusText.Text = "이름을 확인하는 중입니다."
+		self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.character.006")
 		bridge:RequestCharacterMetaRename(character.characterId, self.RenameInput.Text, "meta-rename-" .. _UtilLogic:NewGuid())
 	end
 
@@ -258,7 +271,7 @@ script CharacterDetailUILogic extends Logic
 		if character == nil then return end
 		local bridge = self:GetBridge()
 		if bridge == nil then return end
-		self.StatusText.Text = "외형 변경을 저장하는 중입니다."
+		self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.character.007")
 		bridge:RequestCharacterMetaCustomize(character.characterId, self.HairIndex, self.FaceIndex, self.OutfitIndex,
 			self:CurrentWingCosmeticId(),
 			"meta-appearance-" .. _UtilLogic:NewGuid())
@@ -271,7 +284,7 @@ script CharacterDetailUILogic extends Logic
 		if character == nil then return end
 		local bridge = self:GetBridge()
 		if bridge == nil then return end
-		self.StatusText.Text = "대원과 대화하는 중입니다."
+		self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.character.008")
 		bridge:RequestCharacterMetaInteract(character.characterId, "meta-interact-" .. _UtilLogic:NewGuid())
 	end
 
@@ -289,7 +302,7 @@ script CharacterDetailUILogic extends Logic
 		if character == nil or character.pendingPersonalityChoice == nil then return end
 		local bridge = self:GetBridge()
 		if bridge == nil then return end
-		self.StatusText.Text = "승급 성격을 확정하는 중입니다."
+		self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.character.009")
 		bridge:RequestCharacterMetaPersonality(character.characterId, applyCandidate,
 			"meta-personality-" .. _UtilLogic:NewGuid())
 	end
@@ -305,8 +318,8 @@ script CharacterDetailUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method string TendencyName(string tendency)
 		-- Converts stored tendency identifiers into readable Korean labels.
-		local names = { str = "힘", agi = "기동", int = "지식", vit = "체력", sense = "감각", luck = "행운" }
-		return names[tendency or ""] or tendency or "미정"
+		local names = { str = _PresentationCopyCatalogLogic:Text("ui.character.010"), agi = _PresentationCopyCatalogLogic:Text("ui.character.011"), int = _PresentationCopyCatalogLogic:Text("ui.character.012"), vit = _PresentationCopyCatalogLogic:Text("ui.character.013"), sense = _PresentationCopyCatalogLogic:Text("ui.character.014"), luck = _PresentationCopyCatalogLogic:Text("ui.character.015") }
+		return names[tendency or ""] or tendency or _PresentationCopyCatalogLogic:Text("ui.character.016")
 	end
 
 	@ExecSpace("ClientOnly")
@@ -326,7 +339,7 @@ script CharacterDetailUILogic extends Logic
 		local tendency = instructor.candidates[self.InstructorCandidateIndex]
 		local bridge = self:GetBridge()
 		if bridge == nil then return end
-		self.StatusText.Text = "교관 성향을 확정하는 중입니다."
+		self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.character.017")
 		bridge:RequestCharacterMetaInstructorTendency(instructor.instructorId, tendency,
 			"meta-instructor-" .. _UtilLogic:NewGuid())
 	end
@@ -345,38 +358,40 @@ script CharacterDetailUILogic extends Logic
 	method void RenderDetail()
 		-- Renders the selected detail tab with bounded, readable progression facts.
 		local character = self:CurrentCharacter()
-		if character == nil then self.DetailText.Text = "보유한 대원이 없습니다." return end
+		if character == nil then self.DetailText.Text = _PresentationCopyCatalogLogic:Text("ui.character.018") return end
 		if self.DetailMode == "CAREER" then
 			local career = character.career or {}
 			local favor = character.favorability or {}
-			self.DetailText.Text = "개인 성장 기록\n\n탐험 " .. tostring(career.expeditionCount or 0)
-				.. "회 · 승리 " .. tostring(career.victoryCount or 0) .. "회\n보스 공헌 " .. tostring(career.bossWins or 0)
-				.. "회 · 몬스터 처치 " .. tostring(career.monsterKills or 0) .. "마리\n자원 채취 완료 " .. tostring(career.resourceClears or 0)
-				.. "회\n최고 레벨 " .. tostring(career.maxLevel or character.level) .. " · 최고 승급 " .. tostring(career.maxPromotion or character.promotion)
-				.. "\n\n호감도 Lv." .. tostring(favor.level or 0) .. " · " .. tostring(favor.points or 0) .. "점"
+			self.DetailText.Text = _PresentationCopyCatalogLogic:Text("ui.character.019") .. tostring(career.expeditionCount or 0)
+				.. _PresentationCopyCatalogLogic:Text("ui.character.020") .. tostring(career.victoryCount or 0) .. _PresentationCopyCatalogLogic:Text("ui.character.021") .. tostring(career.bossWins or 0)
+				.. _PresentationCopyCatalogLogic:Text("ui.character.022") .. tostring(career.monsterKills or 0) .. _PresentationCopyCatalogLogic:Text("ui.character.023") .. tostring(career.resourceClears or 0)
+				.. _PresentationCopyCatalogLogic:Text("ui.character.024") .. tostring(career.maxLevel or character.level) .. _PresentationCopyCatalogLogic:Text("ui.character.025") .. tostring(career.maxPromotion or character.promotion)
+				.. _PresentationCopyCatalogLogic:Text("ui.character.026") .. tostring(favor.level or 0) .. " · " .. tostring(favor.points or 0) .. _PresentationCopyCatalogLogic:Text("ui.character.027")
 		elseif self.DetailMode == "BOND" then
-			local lines = "함께한 대원과의 유대\n"
+			local lines = _PresentationCopyCatalogLogic:Text("ui.character.028")
 			local count = 0
 			for _, bond in ipairs(self.Snapshot.bonds or {}) do
 				if bond.firstCharacterId == character.characterId or bond.secondCharacterId == character.characterId then
 					local otherId = bond.firstCharacterId == character.characterId and bond.secondCharacterId or bond.firstCharacterId
 					lines = lines .. "\n" .. self:CharacterName(otherId) .. " · Lv." .. tostring(bond.level or 0)
-						.. " (" .. tostring(bond.points or 0) .. "점)\n  동행 " .. tostring(bond.expeditionCount or 0)
-						.. "회 · 함께 승리 " .. tostring(bond.victoriesTogether or 0) .. "회"
+						.. " (" .. tostring(bond.points or 0) .. _PresentationCopyCatalogLogic:Text("ui.character.029") .. tostring(bond.expeditionCount or 0)
+						.. _PresentationCopyCatalogLogic:Text("ui.character.030") .. tostring(bond.victoriesTogether or 0) .. _PresentationCopyCatalogLogic:Text("ui.character.031")
 					if bond.lastSpecialDialogue ~= nil and bond.lastSpecialDialogue ~= "" then
 						lines = lines .. "\n  " .. bond.lastSpecialDialogue
 					end
 					count += 1
 				end
 			end
-			self.DetailText.Text = count > 0 and lines or "함께한 대원과의 유대\n\n같은 소대로 탐험하면 유대 기록이 쌓입니다.\n유대는 전투 능력치를 올리지 않습니다."
+			self.DetailText.Text = count > 0 and lines or _PresentationCopyCatalogLogic:Text("ui.character.032")
 		else
-			local lines = "명예의 전당 · 관계 성장 보너스 " .. tostring((self.Snapshot.hallPassiveBp or 0) / 100) .. "%\n"
+			local lines = _PresentationCopyCatalogLogic:Text("ui.character.033")
+				.. tostring(_PresentationUnitConversionLogic:BasisPointsToPercent(self.Snapshot.hallPassiveBp or 0)) .. "%\n"
+			local hallVisibleRows = _UIPresentationRuleCatalogLogic:GetInteger("CHARACTER_HALL_VISIBLE_ROWS")
 			for index, entry in ipairs(self.Snapshot.hall or {}) do
-				if index <= 7 then lines = lines .. "\n" .. entry.displayName .. " · Lv." .. tostring(entry.level)
-					.. " · 승급 " .. tostring(entry.promotion) .. " · 탐험 " .. tostring(entry.career ~= nil and entry.career.expeditionCount or 0) .. "회" end
+				if index <= hallVisibleRows then lines = lines .. "\n" .. entry.displayName .. " · Lv." .. tostring(entry.level)
+					.. _PresentationCopyCatalogLogic:Text("ui.character.034") .. tostring(entry.promotion) .. _PresentationCopyCatalogLogic:Text("ui.character.035") .. tostring(entry.career ~= nil and entry.career.expeditionCount or 0) .. _PresentationCopyCatalogLogic:Text("ui.character.031") end
 			end
-			self.DetailText.Text = #(self.Snapshot.hall or {}) > 0 and lines or "명예의 전당\n\n성장하거나 활약한 대원이 은퇴하면 이곳에 기록됩니다.\n기록된 대원은 관계 성장만 조금 돕습니다."
+			self.DetailText.Text = #(self.Snapshot.hall or {}) > 0 and lines or _PresentationCopyCatalogLogic:Text("ui.character.036")
 		end
 	end
 
@@ -385,11 +400,14 @@ script CharacterDetailUILogic extends Logic
 		-- Updates appearance-token, personality, and instructor action affordances.
 		local character = self:CurrentCharacter()
 		local busy = character ~= nil and character.runLocked == true
-		self.HairButton.Entity.TextGUIRendererComponent.Text = "헤어 " .. tostring(self.HairIndex) .. " / 100"
-		self.FaceButton.Entity.TextGUIRendererComponent.Text = "얼굴 " .. tostring(self.FaceIndex) .. " / 100"
-		self.OutfitButton.Entity.TextGUIRendererComponent.Text = "복장 " .. tostring(self.OutfitIndex) .. " / 100"
-		self.WingButton.Entity.TextGUIRendererComponent.Text = "날개 · " .. self:WingCosmeticLabel(self:CurrentWingCosmeticId())
-		self.SaveAppearanceButton.Entity.TextGUIRendererComponent.Text = "외형 저장 · 토큰 1 (보유 " .. tostring(self.Snapshot.appearanceTokens or 0) .. ")"
+		self.HairButton.Entity.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.character.037") .. tostring(self.HairIndex)
+			.. " / " .. tostring(self:AppearanceCount("HAIR"))
+		self.FaceButton.Entity.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.character.038") .. tostring(self.FaceIndex)
+			.. " / " .. tostring(self:AppearanceCount("FACE"))
+		self.OutfitButton.Entity.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.character.039") .. tostring(self.OutfitIndex)
+			.. " / " .. tostring(self:AppearanceCount("OUTFIT"))
+		self.WingButton.Entity.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.character.040") .. self:WingCosmeticLabel(self:CurrentWingCosmeticId())
+		self.SaveAppearanceButton.Entity.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.character.041") .. tostring(self.Snapshot.appearanceTokens or 0) .. ")"
 		self.HairButton.Entity.Enable = not busy
 		self.FaceButton.Entity.Enable = not busy
 		self.OutfitButton.Entity.Enable = not busy
@@ -402,13 +420,13 @@ script CharacterDetailUILogic extends Logic
 		local pendingPersonality = choice ~= nil and choice.state == "PENDING"
 		self.PersonalityKeepButton.Entity.Enable = pendingPersonality
 		self.PersonalityApplyButton.Entity.Enable = pendingPersonality
-		if pendingPersonality then self.PersonalityApplyButton.Entity.TextGUIRendererComponent.Text = "새 성격 · " .. tostring(choice.candidateTag or "후보") end
+		if pendingPersonality then self.PersonalityApplyButton.Entity.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.character.042") .. tostring(choice.candidateTag or _PresentationCopyCatalogLogic:Text("ui.character.043")) end
 		local instructor = self:CurrentInstructor()
 		self.InstructorCycleButton.Entity.Enable = instructor ~= nil
 		self.InstructorConfirmButton.Entity.Enable = instructor ~= nil
 		if instructor ~= nil then
 			self.InstructorCandidateIndex = math.max(1, math.min(#instructor.candidates, self.InstructorCandidateIndex))
-			self.InstructorCycleButton.Entity.TextGUIRendererComponent.Text = "교관 성향 · " .. self:TendencyName(instructor.candidates[self.InstructorCandidateIndex])
+			self.InstructorCycleButton.Entity.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.character.044") .. self:TendencyName(instructor.candidates[self.InstructorCandidateIndex])
 		end
 		self.InstantScoutButton.Entity.Enable = false
 	end
@@ -418,52 +436,61 @@ script CharacterDetailUILogic extends Logic
 		-- Refreshes the full character-meta modal from the latest server snapshot and local preview state.
 		local character = self:CurrentCharacter()
 		if character == nil then
-			self.NameText.Text = "대원 없음"
-			self.CharacterInfoText.Text = "스카우트로 새 대원을 영입하세요."
-			self.RosterText.Text = "보유 0 / " .. tostring(self.Snapshot ~= nil and self.Snapshot.rosterCapacity or 15)
-			self.DetailText.Text = "보유한 대원이 없습니다."
+			self.NameText.Text = _PresentationCopyCatalogLogic:Text("ui.character.045")
+			self.CharacterInfoText.Text = _PresentationCopyCatalogLogic:Text("ui.character.046")
+			self.RosterText.Text = _PresentationCopyCatalogLogic:Text("ui.character.047")
+				.. tostring(self.Snapshot ~= nil and self.Snapshot.rosterCapacity or "-")
+			self.DetailText.Text = _PresentationCopyCatalogLogic:Text("ui.character.018")
 			return
 		end
 		self.NameText.Text = character.displayName
-		self.CharacterInfoText.Text = "Lv." .. tostring(character.level) .. " · 승급 " .. tostring(character.promotion)
-			.. "\n성격 " .. (character.personalityTag ~= "" and character.personalityTag or "미정")
-		self.RosterText.Text = "보유 " .. tostring(self.Snapshot.rosterCurrent) .. " / " .. tostring(self.Snapshot.rosterCapacity)
+		self.CharacterInfoText.Text = "Lv." .. tostring(character.level) .. _PresentationCopyCatalogLogic:Text("ui.character.034") .. tostring(character.promotion)
+			.. _PresentationCopyCatalogLogic:Text("ui.character.048") .. (character.personalityTag ~= "" and character.personalityTag or _PresentationCopyCatalogLogic:Text("ui.character.016"))
+		self.RosterText.Text = _PresentationCopyCatalogLogic:Text("ui.character.049") .. tostring(self.Snapshot.rosterCurrent) .. " / " .. tostring(self.Snapshot.rosterCapacity)
 		self:ApplyAvatarPreview()
 		self:RenderDetail()
 		self:RenderActionLabels()
-		if character.runLocked then self.StatusText.Text = "탐험 중인 대원은 이름·외형·대화를 변경할 수 없습니다." end
+		if character.runLocked then self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.character.050") end
 	end
 
 	@ExecSpace("ClientOnly")
 	method string CodeMessage(string code)
 		-- Maps authoritative failure codes to concise user-facing recovery guidance.
 		local messages = {
-			LOAD_NOT_READY = "데이터를 불러오는 중입니다. 잠시 후 다시 시도하세요.",
-			RATE_LIMITED = "요청이 너무 빠릅니다. 잠시 후 다시 시도하세요.",
-			CHARACTER_NOT_FOUND = "선택한 대원을 찾지 못했습니다.", CHARACTER_BUSY = "탐험 중인 대원은 지금 변경할 수 없습니다.",
-			NAME_LENGTH_INVALID = "이름은 한글 기준 2~12자로 입력하세요.", NAME_CHARACTER_INVALID = "이름에 사용할 수 없는 문자가 있습니다.",
-			NAME_RESERVED = "운영 용어가 포함된 이름은 사용할 수 없습니다.", NAME_DUPLICATE = "같은 탐험대에 이미 있는 이름입니다.",
-			RESOURCE_LOW_appearance_token = "외형 변경 토큰이 부족합니다.", COSMETIC_NOT_OWNED = "보유하지 않은 날개 꾸미기입니다.",
-			INTERACTION_COOLDOWN = "오늘은 이미 대화했습니다. 내일 다시 만나요.",
-			PERSONALITY_CHOICE_NOT_FOUND = "확정할 승급 성격 후보가 없습니다.", INSTRUCTOR_TENDENCY_INVALID = "선택할 수 없는 교관 성향입니다.",
-			RESOURCE_LOW_scout_instant_ticket = "스카우트 즉시 완료 티켓이 부족합니다.", SCOUT_JOB_NOT_FOUND = "진행 중인 스카우트가 없습니다.",
-			ROSTER_CAPACITY_FULL = "대원 정원이 가득 찼습니다.", SAVE_FAILED = "저장에 실패했습니다. 다시 시도하세요."
+			LOAD_NOT_READY = _PresentationCopyCatalogLogic:Text("ui.character.051"),
+			RATE_LIMITED = _PresentationCopyCatalogLogic:Text("ui.character.052"),
+			CHARACTER_NOT_FOUND = _PresentationCopyCatalogLogic:Text("ui.character.053"), CHARACTER_BUSY = _PresentationCopyCatalogLogic:Text("ui.character.054"),
+			NAME_LENGTH_INVALID = _PresentationCopyCatalogLogic:Text("ui.character.055"), NAME_CHARACTER_INVALID = _PresentationCopyCatalogLogic:Text("ui.character.056"),
+			NAME_RESERVED = _PresentationCopyCatalogLogic:Text("ui.character.057"), NAME_DUPLICATE = _PresentationCopyCatalogLogic:Text("ui.character.058"),
+			RESOURCE_LOW_appearance_token = _PresentationCopyCatalogLogic:Text("ui.character.059"), COSMETIC_NOT_OWNED = _PresentationCopyCatalogLogic:Text("ui.character.060"),
+			INTERACTION_COOLDOWN = _PresentationCopyCatalogLogic:Text("ui.character.061"),
+			PERSONALITY_CHOICE_NOT_FOUND = _PresentationCopyCatalogLogic:Text("ui.character.062"), INSTRUCTOR_TENDENCY_INVALID = _PresentationCopyCatalogLogic:Text("ui.character.063"),
+			RESOURCE_LOW_scout_instant_ticket = _PresentationCopyCatalogLogic:Text("ui.character.064"), SCOUT_JOB_NOT_FOUND = _PresentationCopyCatalogLogic:Text("ui.character.065"),
+			ROSTER_CAPACITY_FULL = _PresentationCopyCatalogLogic:Text("ui.character.066"), SAVE_FAILED = _PresentationCopyCatalogLogic:Text("ui.character.067")
 		}
-		return messages[code] or ("요청 실패: " .. tostring(code))
+		return messages[code] or (_PresentationCopyCatalogLogic:Text("ui.character.068") .. tostring(code))
 	end
 
 	@ExecSpace("ClientOnly")
 	method void ConsumeResult()
+		-- Compatibility entry point for callers that explicitly request the latest result.
+		self:ApplyCharacterMetaResult(_CharacterMetaLogic.LastOperation, {
+			ok = _CharacterMetaLogic.LastResultOk,
+			code = _CharacterMetaLogic.LastCode,
+			payloadJson = _CharacterMetaLogic.LastPayloadJson })
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ApplyCharacterMetaResult(string operation, table envelope)
 		-- Preloads the full roster before exposing any newly received avatar appearance.
-		if _CharacterMetaLogic.ClientSequence == self.SeenSequence then return end
-		self.SeenSequence = _CharacterMetaLogic.ClientSequence
-		if not _CharacterMetaLogic.LastResultOk then
-			self.StatusText.Text = self:CodeMessage(_CharacterMetaLogic.LastCode)
+		if envelope == nil then return end
+		if envelope.ok ~= true then
+			self.StatusText.Text = self:CodeMessage(envelope.code or "")
 			return
 		end
-		if _CharacterMetaLogic.LastPayloadJson == "" then return end
-		local nextSnapshot = _HttpService:JSONDecode(_CharacterMetaLogic.LastPayloadJson)
-		local operation = _CharacterMetaLogic.LastOperation
+		if envelope.payloadJson == nil or envelope.payloadJson == "" then return end
+		local nextSnapshot = _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson, operation)
+		if nextSnapshot == nil then self.StatusText.Text = self:CodeMessage("INVALID_PAYLOAD") return end
 		self.SnapshotLoadSerial += 1
 		local requestSerial = self.SnapshotLoadSerial
 		self.AvatarPreview.Entity.Enable = false
@@ -474,35 +501,45 @@ script CharacterDetailUILogic extends Logic
 			self.RenameInput.Text = ""
 			self:ResetAppearanceSelection()
 			self:Render()
-			local names = { Snapshot = "대원 기록을 불러왔습니다.", Rename = "이름을 변경했습니다.", Customize = "외형을 저장했습니다.",
-				Interact = "대화로 호감도가 올랐습니다.", Personality = "승급 성격을 확정했습니다.",
-				InstructorTendency = "교관 성향을 확정했습니다." }
-			self.StatusText.Text = names[operation] or "처리가 완료되었습니다."
-			if not loaded then self.StatusText.Text = "일부 아바타 리소스를 다시 불러오는 중입니다." end
+			local names = { Snapshot = _PresentationCopyCatalogLogic:Text("ui.character.069"), Rename = _PresentationCopyCatalogLogic:Text("ui.character.070"), Customize = _PresentationCopyCatalogLogic:Text("ui.character.071"),
+				Interact = _PresentationCopyCatalogLogic:Text("ui.character.072"), Personality = _PresentationCopyCatalogLogic:Text("ui.character.073"),
+				InstructorTendency = _PresentationCopyCatalogLogic:Text("ui.character.074") }
+			self.StatusText.Text = names[operation] or _PresentationCopyCatalogLogic:Text("ui.character.075")
+			if not loaded then self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.character.076") end
 			if operation == "Interact" then
 				local character = self:CurrentCharacter()
 				local level = character ~= nil and (character.favorability.level or 0) or 0
-				local dialogue = level >= 4 and "함께한 원정들을 오래 기억하고 있어요."
-					or (level >= 2 and "다음 원정도 함께 준비해요." or "오늘도 잘 부탁드려요.")
-				self.StatusText.Text = (character ~= nil and character.displayName or "대원") .. ": “" .. dialogue .. "”"
+				local closeLevel = _UIPresentationRuleCatalogLogic:GetInteger("CHARACTER_DIALOGUE_CLOSE_LEVEL")
+				local warmLevel = _UIPresentationRuleCatalogLogic:GetInteger("CHARACTER_DIALOGUE_WARM_LEVEL")
+				local dialogue = closeLevel > 0 and level >= closeLevel and _PresentationCopyCatalogLogic:Text("ui.character.077")
+					or (warmLevel > 0 and level >= warmLevel and _PresentationCopyCatalogLogic:Text("ui.character.078")
+						or _PresentationCopyCatalogLogic:Text("ui.character.079"))
+				self.StatusText.Text = (character ~= nil and character.displayName or _PresentationCopyCatalogLogic:Text("ui.character.080")) .. ": “" .. dialogue .. "”"
 			end
 		end)
 	end
 
 	@ExecSpace("ClientOnly")
+	@EventSender("LocalPlayer")
+	handler OnCharacterDetailMetaResult(UIPresentationEvent event)
+		local envelope = _UIPresentationEventBusLogic:DecodePresentationEnvelope(event.Topic, event.Action, event.PayloadJson, "CHARACTER_META_RESULT")
+		if envelope == nil or not self.ScreenRoot.Enable then return end
+		self:ApplyCharacterMetaResult(event.Action, envelope)
+	end
+
+	@ExecSpace("ClientOnly")
 	method void OnUpdate(number delta)
-		-- Maintains launcher visibility, modal ownership, and targeted RPC result consumption.
+		-- Maintains launcher visibility, modal ownership, and avatar settling only.
 		if self.AvatarSettleElapsed > 0 then
 			self.AvatarSettleElapsed -= delta
 			if self.AvatarSettleElapsed <= 0 and self.ScreenRoot.Enable then self.AvatarPreview.Entity.Enable = true end
 		end
 		local homeVisible = _UIScreenStateLogic.CurrentLayer == "MODAL" and _UIScreenStateLogic.CurrentScreen == "PRODUCT_HOME"
-			and _HeadquartersUILogic.CurrentScreen == "HOME" and not self.ScreenRoot.Enable
+			and _UIScreenStateLogic.CurrentProductSection == "HOME" and not self.ScreenRoot.Enable
 		self.OpenButton.Entity.Enable = homeVisible
 		if self.ScreenRoot.Enable and (_UIScreenStateLogic.CurrentLayer ~= "MODAL" or _UIScreenStateLogic.CurrentScreen ~= "CHARACTER_META") then
 			self.ScreenRoot.Enable = false
 		end
-		if self.ScreenRoot.Enable then self:ConsumeResult() end
 	end
 
 	@ExecSpace("ClientOnly")

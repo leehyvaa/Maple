@@ -1,0 +1,113 @@
+@Logic
+script AllianceMemberIdentityDomainLogic extends Logic
+
+	@ExecSpace("ServerOnly")
+	method table Create(string allianceId, string ownerId)
+		-- Creates the durable alliance aggregate with bounded social, identity, and war subdomains.
+		local identity = _AllianceCatalogLogic:BuildDefaultIdentity()
+		local alliance = {
+			schemaVersion = 4, allianceId = allianceId, ownerId = ownerId, members = {}, nextMemberSerial = 2,
+			level = 1, treasury = 0, appliedOps = { schemaVersion = 1 },
+			operationFingerprints = { schemaVersion = 1 }, socialOps = { schemaVersion = 1 }, socialOpOrder = {},
+			shopClaims = { schemaVersion = 2 }, weeklyMissionClaims = { schemaVersion = 1 }, missionWeekOrder = {},
+			warDispatches = { schemaVersion = 2 }, warOrder = {},
+			chat = { schemaVersion = 1, nextMessageSerial = 1, messages = {}, notice = { revision = 0, message = "", editorPublicId = "", updatedAtUtcMs = 0 } },
+			identity = identity,
+			competitiveBuffAllowed = _AllianceCatalogLogic:GetRuleBoolean("COMPETITIVE_BUFF_ALLOWED")
+		}
+		alliance.members[ownerId] = {
+			role = "OWNER", contribution = 0, publicId = "M001",
+			displayName = _SystemTextCatalogLogic:Format("alliance.member_name", { serial = 1 }),
+			chatWindowStartUtcMs = 0, chatWindowCount = 0
+		}
+		return alliance
+	end
+
+	@ExecSpace("ServerOnly")
+	method string AllocateMemberPublicId(table alliance)
+		-- Allocates a non-secret member identifier suitable for client DTOs and event logs.
+		local serial = alliance.nextMemberSerial or 1
+		alliance.nextMemberSerial = serial + 1
+		return string.format("M%03d", serial)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table Join(table alliance, string memberId, string role)
+		-- Adds a caller only as MEMBER; elevated roles are never accepted from a join RPC.
+		_AllianceAggregatePolicyLogic:EnsureSchema(alliance)
+		if alliance.members[memberId] ~= nil then return { ok = true, duplicate = true } end
+		if role ~= "MEMBER" then return { ok = false, code = "ROLE_INVALID" } end
+		local memberCount = 0
+		for id, _ in pairs(alliance.members) do if id ~= "schemaVersion" then memberCount += 1 end end
+		if memberCount >= _AllianceCatalogLogic:GetRuleInteger("MEMBER_LIMIT") then return { ok = false, code = "ALLIANCE_FULL" } end
+		local publicId = self:AllocateMemberPublicId(alliance)
+		alliance.members[memberId] = {
+			role = "MEMBER", contribution = 0, publicId = publicId,
+			displayName = _SystemTextCatalogLogic:Format("alliance.member_name", { serial = alliance.nextMemberSerial - 1 }),
+			chatWindowStartUtcMs = 0, chatWindowCount = 0
+		}
+		return { ok = true, duplicate = false }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table Leave(table alliance, string memberId)
+		-- Removes a non-owner member while retaining already finalized anonymous war records.
+		_AllianceAggregatePolicyLogic:EnsureSchema(alliance)
+		if memberId == alliance.ownerId then return { ok = false, code = "OWNER_CANNOT_LEAVE" } end
+		if alliance.members[memberId] == nil then return { ok = true, duplicate = true } end
+		alliance.members[memberId] = nil
+		return { ok = true, duplicate = false }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GetIdentityDefinition(string itemId)
+		-- Keeps the aggregate API stable while the definition is owned by the typed catalogue.
+		return _AllianceCatalogLogic:GetIdentityDefinition(itemId)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GetAllianceWarAchievements(table alliance)
+		-- Aggregates retained war outcomes for identity unlock requirements without affecting combat power.
+		local boss = 0
+		local cooperation = 0
+		for warId, dispatch in pairs(alliance.warDispatches or {}) do
+			if warId ~= "schemaVersion" and type(dispatch) == "table" then
+				local scores = dispatch.sharedScores or {}
+				boss += scores.boss or 0
+				cooperation += scores.cooperation or 0
+			end
+		end
+		return { boss = boss, cooperation = cooperation }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table UnlockAndSelectIdentity(table alliance, string memberId, string itemId, integer nowUtcMs, string operationId)
+		-- Unlocks and selects an allow-listed cosmetic identity item under role, treasury, and achievement checks.
+		_AllianceAggregatePolicyLogic:EnsureSchema(alliance)
+		if _AllianceAggregatePolicyLogic:HasSocialOperation(alliance, operationId) then return { ok = true, duplicate = true, identity = alliance.identity } end
+		local memberRecord = alliance.members[memberId]
+		if memberRecord == nil then return { ok = false, code = "MEMBER_NOT_FOUND" } end
+		if memberRecord.role ~= "OWNER" and memberRecord.role ~= "OFFICER" then return { ok = false, code = "IDENTITY_FORBIDDEN" } end
+		local definition = self:GetIdentityDefinition(itemId)
+		if definition == nil then return { ok = false, code = "IDENTITY_ITEM_INVALID" } end
+		local newlyUnlocked = alliance.identity.unlocked[itemId] ~= true
+		if newlyUnlocked then
+			local achievements = self:GetAllianceWarAchievements(alliance)
+			if achievements.boss < definition.bossRequired then return { ok = false, code = "IDENTITY_BOSS_REQUIRED" } end
+			if achievements.cooperation < definition.cooperationRequired then return { ok = false, code = "IDENTITY_COOP_REQUIRED" } end
+			if alliance.treasury < definition.treasuryCost then return { ok = false, code = "IDENTITY_TREASURY_LOW" } end
+			alliance.treasury -= definition.treasuryCost
+			alliance.identity.unlocked[itemId] = true
+			table.insert(alliance.identity.unlockHistory, { itemId = itemId, unlockedAtUtcMs = nowUtcMs })
+			local retained = _AllianceCatalogLogic:GetRuleInteger("IDENTITY_HISTORY_RETAINED")
+			while #alliance.identity.unlockHistory > retained do table.remove(alliance.identity.unlockHistory, 1) end
+		end
+		alliance.identity.selected[definition.category] = itemId
+		_AllianceAggregatePolicyLogic:RememberSocialOperation(alliance, operationId)
+		log("DE-ALLIANCE IDENTITY_SET alliance=" .. alliance.allianceId .. " item=" .. itemId
+			.. " unlocked=" .. tostring(newlyUnlocked) .. " combatBonus=0")
+		return { ok = true, duplicate = false, newlyUnlocked = newlyUnlocked, identity = alliance.identity }
+	end
+
+end
+

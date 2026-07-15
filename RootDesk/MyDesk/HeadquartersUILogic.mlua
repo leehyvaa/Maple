@@ -119,10 +119,6 @@ script HeadquartersUILogic extends Logic
 
 	property integer ToastTimerId = 0
 
-	property integer SeenEndgameSequence = -1
-
-	property number EndgamePollElapsed = 0
-
 	property string FirstEscapePromptedOfferId = ""
 
 	@ExecSpace("ClientOnly")
@@ -143,7 +139,7 @@ script HeadquartersUILogic extends Logic
 		_RunHistoryPresenterLogic.NextButton = self.ReportNextButton
 		for _, screenId in ipairs(self:GetScreenOrder()) do self.ScreenEntities[screenId] = _EntityService:GetEntityByPath("/ui/HeadquartersUI/ScreenRoot/Window/ContentRoot/" .. screenId) end
 		self.Handlers = {}
-		self.HomeCosmeticText.Text = "개인 거점 장식 · 기본"
+		self.HomeCosmeticText.Text = _PresentationCopyCatalogLogic:Text("ui.headquarters.001")
 		self.Handlers.open = self.OpenButton.Entity:ConnectEvent(ButtonClickEvent, function() self:Open("HOME") end)
 		self.Handlers.close = self.CloseButton.Entity:ConnectEvent(ButtonClickEvent, self.Close)
 		self.Handlers.back = self.BackButton.Entity:ConnectEvent(ButtonClickEvent, self.Back)
@@ -228,15 +224,16 @@ script HeadquartersUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void Navigate(string screenId, string state, boolean pushHistory)
-		if self.ScreenEntities[screenId] == nil then self:ShowToast("화면을 찾을 수 없습니다.") return end
+		if self.ScreenEntities[screenId] == nil then self:ShowToast(_PresentationCopyCatalogLogic:Text("ui.headquarters.002")) return end
 		if pushHistory and self.CurrentScreen ~= screenId then table.insert(self.History, self.CurrentScreen) end
 		for id, entity in pairs(self.ScreenEntities) do entity.Enable = id == screenId end
 		self.CurrentScreen = screenId
+		_UIScreenStateLogic:SetProductSection(screenId)
 		self.CurrentState = state
-		local names = { HOME = "원정대 운영실", ALLIANCE = "연맹", ALLIANCE_SOCIAL = "연맹 소셜 홀",
-			CHAMPIONS = "시즌 챔피언십" }
-		self.HeaderText.Text = names[screenId] or "원정대 운영실"
-		self.StateText.Text = state == "LOADING" and "불러오는 중" or state == "ERROR" and "확인 필요" or "서버 연결됨"
+		local names = { HOME = _PresentationCopyCatalogLogic:Text("ui.headquarters.003"), ALLIANCE = _PresentationCopyCatalogLogic:Text("ui.headquarters.004"), ALLIANCE_SOCIAL = _PresentationCopyCatalogLogic:Text("ui.headquarters.005"),
+			CHAMPIONS = _PresentationCopyCatalogLogic:Text("ui.headquarters.006") }
+		self.HeaderText.Text = names[screenId] or _PresentationCopyCatalogLogic:Text("ui.headquarters.003")
+		self.StateText.Text = state == "LOADING" and _PresentationCopyCatalogLogic:Text("ui.headquarters.007") or state == "ERROR" and _PresentationCopyCatalogLogic:Text("ui.headquarters.008") or _PresentationCopyCatalogLogic:Text("ui.headquarters.009")
 		self.BackButton.Entity.Enable = screenId ~= "HOME"
 		self.PrimaryButton.Entity.Enable = false
 		log("DE-UI NAV screen=" .. screenId .. " back=" .. tostring(self.BackButton.Entity.Enable) .. " primary=false")
@@ -247,21 +244,21 @@ script HeadquartersUILogic extends Logic
 		local allowed = state == "CLOSED" or state == "LOADING" or state == "CONTENT" or state == "EMPTY" or state == "ERROR" or state == "SUBMITTING"
 		if not allowed then state = "ERROR" end
 		self.CurrentState = state
-		local labels = { CLOSED = "닫힘", LOADING = "불러오는 중", CONTENT = "서버 확정", EMPTY = "표시할 내용 없음", ERROR = "확인 필요", SUBMITTING = "처리 중" }
-		local label = labels[state] or "확인 필요"
+		local labels = { CLOSED = _PresentationCopyCatalogLogic:Text("ui.headquarters.010"), LOADING = _PresentationCopyCatalogLogic:Text("ui.headquarters.007"), CONTENT = _PresentationCopyCatalogLogic:Text("ui.headquarters.011"), EMPTY = _PresentationCopyCatalogLogic:Text("ui.headquarters.012"), ERROR = _PresentationCopyCatalogLogic:Text("ui.headquarters.008"), SUBMITTING = _PresentationCopyCatalogLogic:Text("ui.headquarters.013") }
+		local label = labels[state] or _PresentationCopyCatalogLogic:Text("ui.headquarters.008")
 		self.StateText.Text = state == "CONTENT" and label or label .. (message ~= "" and " · " .. message or "")
 	end
 
 	@ExecSpace("ClientOnly")
 	method string FormatErrorMessage(string code)
 		local messages = {
-			ALLIANCE_NOT_FOUND = "가입한 연맹이 없습니다.",
-			ALLIANCE_ALREADY_JOINED = "이미 연맹에 가입되어 있습니다.",
-			ALLIANCE_FULL = "연맹 정원이 가득 찼습니다.",
-			SEASON_REGISTRATION_CLOSED = "이번 시즌의 참가 등록이 마감되었습니다.",
-			SEASON_SQUAD_REQUIRED = "완성된 일반 소대 2개가 필요합니다."
+			ALLIANCE_NOT_FOUND = _PresentationCopyCatalogLogic:Text("ui.headquarters.014"),
+			ALLIANCE_ALREADY_JOINED = _PresentationCopyCatalogLogic:Text("ui.headquarters.015"),
+			ALLIANCE_FULL = _PresentationCopyCatalogLogic:Text("ui.headquarters.016"),
+			SEASON_REGISTRATION_CLOSED = _PresentationCopyCatalogLogic:Text("ui.headquarters.017"),
+			SEASON_SQUAD_REQUIRED = _PresentationCopyCatalogLogic:Text("ui.headquarters.018")
 		}
-		return messages[code] or "요청을 완료하지 못했습니다. 잠시 후 다시 시도하세요."
+		return messages[code] or _PresentationCopyCatalogLogic:Text("ui.headquarters.019")
 	end
 
 	@ExecSpace("ClientOnly")
@@ -276,7 +273,7 @@ script HeadquartersUILogic extends Logic
 	method void Primary()
 		-- The operations hub uses explicit feature tiles.  A generic linear
 		-- "continue" carousel made unrelated systems look like one required flow.
-		self:ShowToast("사용할 기능을 직접 선택해 주세요.")
+		self:ShowToast(_PresentationCopyCatalogLogic:Text("ui.headquarters.020"))
 	end
 
 	@ExecSpace("ClientOnly")
@@ -284,7 +281,9 @@ script HeadquartersUILogic extends Logic
 		self.ToastText.Text = message
 		self.ToastText.Entity.Enable = true
 		if self.ToastTimerId > 0 then _TimerService:ClearTimer(self.ToastTimerId) end
-		self.ToastTimerId = _TimerService:SetTimerOnce(function() self.ToastText.Entity.Enable = false self.ToastTimerId = 0 end, 2)
+		self.ToastTimerId = _TimerService:SetTimerOnce(
+			function() self.ToastText.Entity.Enable = false self.ToastTimerId = 0 end,
+			_UIPresentationRuleCatalogLogic:GetNumber("HEADQUARTERS_TOAST_SECONDS"))
 	end
 
 	@ExecSpace("ClientOnly")
@@ -298,7 +297,7 @@ script HeadquartersUILogic extends Logic
 	method void OpenHistory()
 		self:Navigate("REPORT", "LOADING", true)
 		local bridge = self:GetBridge()
-		if bridge == nil then self:SetState("ERROR", "플레이어 데이터를 찾지 못했습니다.") return end
+		if bridge == nil then self:SetState("ERROR", _PresentationCopyCatalogLogic:Text("ui.headquarters.021")) return end
 		bridge:RequestGetRunHistory("history-" .. _UtilLogic:NewGuid())
 	end
 
@@ -329,58 +328,58 @@ script HeadquartersUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void RefreshAlliance()
 		local bridge = self:GetBridge()
-		if bridge ~= nil then self:SetState("LOADING", "연맹 조회") bridge:RequestGetAlliance("DungeonExplorers", "alliance-get-" .. _UtilLogic:NewGuid()) end
+		if bridge ~= nil then self:SetState("LOADING", _PresentationCopyCatalogLogic:Text("ui.headquarters.022")) bridge:RequestGetAlliance("DungeonExplorers", "alliance-get-" .. _UtilLogic:NewGuid()) end
 	end
 
 	@ExecSpace("ClientOnly")
 	method void JoinAlliance()
 		local bridge = self:GetBridge()
-		if bridge ~= nil then self:SetState("SUBMITTING", "가입 처리") bridge:RequestJoinAlliance("DungeonExplorers", "MEMBER", "alliance-join-" .. _UtilLogic:NewGuid()) end
+		if bridge ~= nil then self:SetState("SUBMITTING", _PresentationCopyCatalogLogic:Text("ui.headquarters.023")) bridge:RequestJoinAlliance("DungeonExplorers", "MEMBER", "alliance-join-" .. _UtilLogic:NewGuid()) end
 	end
 
 	@ExecSpace("ClientOnly")
 	method void LeaveAlliance()
 		local bridge = self:GetBridge()
-		if bridge ~= nil then self:SetState("SUBMITTING", "탈퇴 처리") bridge:RequestLeaveAlliance("DungeonExplorers", "alliance-leave-" .. _UtilLogic:NewGuid()) end
+		if bridge ~= nil then self:SetState("SUBMITTING", _PresentationCopyCatalogLogic:Text("ui.headquarters.024")) bridge:RequestLeaveAlliance("DungeonExplorers", "alliance-leave-" .. _UtilLogic:NewGuid()) end
 	end
 
 	@ExecSpace("ClientOnly")
 	method void AttendAlliance()
 		local bridge = self:GetBridge()
-		local dayId = "D" .. tostring(math.floor(DateTime.UtcNow.Elapsed / 86400000))
-		if bridge ~= nil then self:SetState("SUBMITTING", "출석 처리") bridge:RequestAttendAlliance("DungeonExplorers", dayId, "alliance-attend-" .. _UtilLogic:NewGuid()) end
+		if bridge ~= nil then self:SetState("SUBMITTING", _PresentationCopyCatalogLogic:Text("ui.headquarters.025")) bridge:RequestAttendAlliance("DungeonExplorers", "", "alliance-attend-" .. _UtilLogic:NewGuid()) end
 	end
 
 	@ExecSpace("ClientOnly")
 	method void CompleteAllianceMission()
 		local bridge = self:GetBridge()
-		local missionId = "DAILY_EXPLORE_D" .. tostring(math.floor(DateTime.UtcNow.Elapsed / 86400000))
-		if bridge ~= nil then self:SetState("SUBMITTING", "미션 반영") bridge:RequestCompleteAllianceMission("DungeonExplorers", missionId, 10, "alliance-mission-" .. _UtilLogic:NewGuid()) end
+		if bridge ~= nil then self:SetState("SUBMITTING", _PresentationCopyCatalogLogic:Text("ui.headquarters.026")) bridge:RequestCompleteAllianceMission("DungeonExplorers", "DAILY_EXPLORE", 0, "alliance-mission-" .. _UtilLogic:NewGuid()) end
 	end
 
 	@ExecSpace("ClientOnly")
 	method void PurchaseAllianceShop()
 		local bridge = self:GetBridge()
-		if bridge ~= nil then self:SetState("SUBMITTING", "공헌도 상점") bridge:RequestPurchaseAllianceShop("DungeonExplorers", "ALLIANCE_BANNER", 5, "alliance-shop-" .. _UtilLogic:NewGuid()) end
+		if bridge ~= nil then self:SetState("SUBMITTING", _PresentationCopyCatalogLogic:Text("ui.headquarters.027")) bridge:RequestPurchaseAllianceShop("DungeonExplorers", "ALLIANCE_BANNER", 0, "alliance-shop-" .. _UtilLogic:NewGuid()) end
 	end
 
 	@ExecSpace("ClientOnly")
 	method void DispatchAllianceWar()
 		local bridge = self:GetBridge()
-		if bridge ~= nil then self:SetState("SUBMITTING", "대항전 파견") bridge:RequestDispatchAllianceWar("DungeonExplorers", "alliance-war-dispatch-" .. _UtilLogic:NewGuid()) end
+		if bridge ~= nil then self:SetState("SUBMITTING", _PresentationCopyCatalogLogic:Text("ui.headquarters.028")) bridge:RequestDispatchAllianceWar("DungeonExplorers", "alliance-war-dispatch-" .. _UtilLogic:NewGuid()) end
 	end
 
 	@ExecSpace("ClientOnly")
 	method void ClaimAllianceWar()
 		-- Claims only the score persisted by the server-side shared-dungeon simulation.
 		local bridge = self:GetBridge()
-		if bridge ~= nil then self:SetState("SUBMITTING", "개인 보상 저장") bridge:RequestClaimAllianceWar("DungeonExplorers", "alliance-war-claim-" .. _UtilLogic:NewGuid()) end
+		if bridge ~= nil then self:SetState("SUBMITTING", _PresentationCopyCatalogLogic:Text("ui.headquarters.029")) bridge:RequestClaimAllianceWar("DungeonExplorers", "alliance-war-claim-" .. _UtilLogic:NewGuid()) end
 	end
 
 	@ExecSpace("ClientOnly")
 	method void DonateAlliance()
 		local bridge = self:GetBridge()
-		if bridge ~= nil then bridge:RequestDonateAlliance("DungeonExplorers", 10, "alliance-donate-" .. _UtilLogic:NewGuid()) end
+		if bridge ~= nil then bridge:RequestDonateAlliance("DungeonExplorers",
+			_UIPresentationRuleCatalogLogic:GetInteger("HEADQUARTERS_QUICK_DONATION_AMOUNT"),
+			"alliance-donate-" .. _UtilLogic:NewGuid()) end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -394,8 +393,8 @@ script HeadquartersUILogic extends Logic
 	method void RefreshAllianceSocial()
 		-- Queries only the bounded member DTO; no storage key or private profile code crosses the boundary.
 		local bridge = self:GetBridge()
-		if bridge == nil then self:SetState("ERROR", "플레이어 데이터를 찾지 못했습니다.") return end
-		self:SetState("LOADING", "연맹 소셜 조회")
+		if bridge == nil then self:SetState("ERROR", _PresentationCopyCatalogLogic:Text("ui.headquarters.021")) return end
+		self:SetState("LOADING", _PresentationCopyCatalogLogic:Text("ui.headquarters.030"))
 		bridge:RequestGetAllianceSocial("DungeonExplorers", "alliance-social-get-" .. _UtilLogic:NewGuid())
 	end
 
@@ -403,10 +402,10 @@ script HeadquartersUILogic extends Logic
 	method void SendAllianceChat()
 		-- Sends the current input through the authenticated bounded chat RPC.
 		local message = self.ChatInput.Text or ""
-		if message == "" then self:ShowToast("보낼 메시지를 입력해 주세요.") return end
+		if message == "" then self:ShowToast(_PresentationCopyCatalogLogic:Text("ui.headquarters.031")) return end
 		local bridge = self:GetBridge()
-		if bridge == nil then self:SetState("ERROR", "플레이어 데이터를 찾지 못했습니다.") return end
-		self:SetState("SUBMITTING", "메시지 전송")
+		if bridge == nil then self:SetState("ERROR", _PresentationCopyCatalogLogic:Text("ui.headquarters.021")) return end
+		self:SetState("SUBMITTING", _PresentationCopyCatalogLogic:Text("ui.headquarters.032"))
 		bridge:RequestSendAllianceChat("DungeonExplorers", message, "alliance-chat-" .. _UtilLogic:NewGuid())
 	end
 
@@ -414,10 +413,10 @@ script HeadquartersUILogic extends Logic
 	method void SetAllianceNotice()
 		-- Sends the current input to the server where OWNER/OFFICER permission is enforced.
 		local message = self.ChatInput.Text or ""
-		if message == "" then self:ShowToast("공지 내용을 입력해 주세요.") return end
+		if message == "" then self:ShowToast(_PresentationCopyCatalogLogic:Text("ui.headquarters.033")) return end
 		local bridge = self:GetBridge()
-		if bridge == nil then self:SetState("ERROR", "플레이어 데이터를 찾지 못했습니다.") return end
-		self:SetState("SUBMITTING", "공지 등록")
+		if bridge == nil then self:SetState("ERROR", _PresentationCopyCatalogLogic:Text("ui.headquarters.021")) return end
+		self:SetState("SUBMITTING", _PresentationCopyCatalogLogic:Text("ui.headquarters.034"))
 		bridge:RequestSetAllianceNotice("DungeonExplorers", message, "alliance-notice-" .. _UtilLogic:NewGuid())
 	end
 
@@ -425,8 +424,8 @@ script HeadquartersUILogic extends Logic
 	method void SelectAllianceIdentity(string itemId)
 		-- Requests one server-catalogued identity item; costs and score prerequisites remain server-owned.
 		local bridge = self:GetBridge()
-		if bridge == nil then self:SetState("ERROR", "플레이어 데이터를 찾지 못했습니다.") return end
-		self:SetState("SUBMITTING", "연맹 상징 적용")
+		if bridge == nil then self:SetState("ERROR", _PresentationCopyCatalogLogic:Text("ui.headquarters.021")) return end
+		self:SetState("SUBMITTING", _PresentationCopyCatalogLogic:Text("ui.headquarters.035"))
 		bridge:RequestUnlockSelectAllianceIdentity("DungeonExplorers", itemId, "alliance-identity-" .. _UtilLogic:NewGuid())
 	end
 
@@ -434,10 +433,10 @@ script HeadquartersUILogic extends Logic
 	method string GetAllianceIdentityName(string itemId)
 		-- Converts server identity ids to compact Korean labels without changing their durable identifiers.
 		local names = {
-			EMBLEM_DEFAULT = "기본 문장", EMBLEM_OAK = "참나무 문장",
-			HALL_DEFAULT = "기본 홀", HALL_LIBRARY = "고서 서고",
-			TROPHY_NONE = "전리품 없음", TROPHY_BOSS_HUNTERS = "보스 사냥꾼 전리품",
-			MONUMENT_NONE = "기념물 없음", MONUMENT_UNITY = "연대의 기념물"
+			EMBLEM_DEFAULT = _PresentationCopyCatalogLogic:Text("ui.headquarters.036"), EMBLEM_OAK = _PresentationCopyCatalogLogic:Text("ui.headquarters.037"),
+			HALL_DEFAULT = _PresentationCopyCatalogLogic:Text("ui.headquarters.038"), HALL_LIBRARY = _PresentationCopyCatalogLogic:Text("ui.headquarters.039"),
+			TROPHY_NONE = _PresentationCopyCatalogLogic:Text("ui.headquarters.040"), TROPHY_BOSS_HUNTERS = _PresentationCopyCatalogLogic:Text("ui.headquarters.041"),
+			MONUMENT_NONE = _PresentationCopyCatalogLogic:Text("ui.headquarters.042"), MONUMENT_UNITY = _PresentationCopyCatalogLogic:Text("ui.headquarters.043")
 		}
 		return names[itemId] or tostring(itemId or "-")
 	end
@@ -450,14 +449,14 @@ script HeadquartersUILogic extends Logic
 		local latest = alliance.latestWar
 		if latest ~= nil then
 			local scores = latest.sharedScores or {}
-			extra = "\n공동 던전 " .. tostring(latest.warId) .. "  ·  소대 " .. tostring(latest.partyCount or 0)
-				.. "\n자원 " .. tostring(scores.resource or 0) .. " · 보스 " .. tostring(scores.boss or 0)
-				.. " · 탐사 " .. tostring(scores.exploration or 0) .. " · 생존 " .. tostring(scores.survival or 0)
-				.. " · 협력 " .. tostring(scores.cooperation or 0)
+			extra = _PresentationCopyCatalogLogic:Text("ui.headquarters.044") .. tostring(latest.warId) .. _PresentationCopyCatalogLogic:Text("ui.headquarters.045") .. tostring(latest.partyCount or 0)
+				.. _PresentationCopyCatalogLogic:Text("ui.headquarters.046") .. tostring(scores.resource or 0) .. _PresentationCopyCatalogLogic:Text("ui.headquarters.047") .. tostring(scores.boss or 0)
+				.. _PresentationCopyCatalogLogic:Text("ui.headquarters.048") .. tostring(scores.exploration or 0) .. _PresentationCopyCatalogLogic:Text("ui.headquarters.049") .. tostring(scores.survival or 0)
+				.. _PresentationCopyCatalogLogic:Text("ui.headquarters.050") .. tostring(scores.cooperation or 0)
 		end
-		if result ~= nil and result.reward ~= nil then extra = extra .. "\n개인 보상 토큰 +" .. tostring(result.reward) end
-		self.AllianceBody.Text = "연맹 " .. tostring(alliance.allianceId) .. "  ·  인원 " .. tostring(#(alliance.members or {}))
-			.. "\n레벨 " .. tostring(alliance.level or 1) .. "  ·  금고 " .. tostring(alliance.treasury or 0) .. extra
+		if result ~= nil and result.reward ~= nil then extra = extra .. _PresentationCopyCatalogLogic:Text("ui.headquarters.051") .. tostring(result.reward) end
+		self.AllianceBody.Text = _PresentationCopyCatalogLogic:Text("ui.headquarters.052") .. tostring(alliance.allianceId) .. _PresentationCopyCatalogLogic:Text("ui.headquarters.053") .. tostring(#(alliance.members or {}))
+			.. _PresentationCopyCatalogLogic:Text("ui.headquarters.054") .. tostring(alliance.level or 1) .. _PresentationCopyCatalogLogic:Text("ui.headquarters.055") .. tostring(alliance.treasury or 0) .. extra
 	end
 
 	@ExecSpace("ClientOnly")
@@ -469,26 +468,26 @@ script HeadquartersUILogic extends Logic
 		for _, message in ipairs(social.chat or {}) do
 			table.insert(lines, "[" .. tostring(message.senderPublicId or "M---") .. "] " .. tostring(message.body or ""))
 		end
-		if #lines == 0 then table.insert(lines, "아직 등록된 연맹 대화가 없습니다.") end
+		if #lines == 0 then table.insert(lines, _PresentationCopyCatalogLogic:Text("ui.headquarters.056")) end
 		self.ChatFeedText.Text = table.concat(lines, "\n")
 		local notice = social.notice or {}
-		self.NoticeText.Text = notice.message ~= nil and notice.message ~= "" and ("공지 · " .. notice.message) or "공지 · 등록된 내용이 없습니다."
+		self.NoticeText.Text = notice.message ~= nil and notice.message ~= "" and (_PresentationCopyCatalogLogic:Text("ui.headquarters.057") .. notice.message) or _PresentationCopyCatalogLogic:Text("ui.headquarters.058")
 		local identity = alliance.identity or {}
 		local selected = identity.selected or {}
 		local latest = alliance.latestWar
 		local personal = latest ~= nil and latest.personalScore or {}
-		self.IdentityText.Text = "문장 " .. self:GetAllianceIdentityName(selected.emblem)
-			.. " · 홀 " .. self:GetAllianceIdentityName(selected.hallBackground)
-			.. "\n전리품 " .. self:GetAllianceIdentityName(selected.trophy)
-			.. " · 기념물 " .. self:GetAllianceIdentityName(selected.monument)
-			.. "\n해금 " .. tostring(#(identity.unlocked or {})) .. "종 · 전투 보너스 " .. tostring(identity.combatPowerBonus or 0)
-			.. (latest ~= nil and (" · 내 점수 " .. tostring(personal.total or 0)) or "")
+		self.IdentityText.Text = _PresentationCopyCatalogLogic:Text("ui.headquarters.059") .. self:GetAllianceIdentityName(selected.emblem)
+			.. _PresentationCopyCatalogLogic:Text("ui.headquarters.060") .. self:GetAllianceIdentityName(selected.hallBackground)
+			.. _PresentationCopyCatalogLogic:Text("ui.headquarters.061") .. self:GetAllianceIdentityName(selected.trophy)
+			.. _PresentationCopyCatalogLogic:Text("ui.headquarters.062") .. self:GetAllianceIdentityName(selected.monument)
+			.. _PresentationCopyCatalogLogic:Text("ui.headquarters.063") .. tostring(#(identity.unlocked or {})) .. _PresentationCopyCatalogLogic:Text("ui.headquarters.064") .. tostring(identity.combatPowerBonus or 0)
+			.. (latest ~= nil and (_PresentationCopyCatalogLogic:Text("ui.headquarters.065") .. tostring(personal.total or 0)) or "")
 	end
 
 	@ExecSpace("ClientOnly")
 	method void RefreshSeason()
 		local bridge = self:GetBridge()
-		if bridge ~= nil then self:SetState("LOADING", "시즌 조회") bridge:RequestGetSeason("season-get-" .. _UtilLogic:NewGuid()) end
+		if bridge ~= nil then self:SetState("LOADING", _PresentationCopyCatalogLogic:Text("ui.headquarters.066")) bridge:RequestGetSeason("season-get-" .. _UtilLogic:NewGuid()) end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -502,41 +501,43 @@ script HeadquartersUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void UpdateLeagueButtons()
 		if isvalid(self.MajorLeagueButton) then
-			self.MajorLeagueButton.Entity.TextGUIRendererComponent.Text = self.SelectedLeague == "MAJOR" and "✓ 메이저 리그" or "메이저 리그"
+			self.MajorLeagueButton.Entity.TextGUIRendererComponent.Text = self.SelectedLeague == "MAJOR" and _PresentationCopyCatalogLogic:Text("ui.headquarters.067") or _PresentationCopyCatalogLogic:Text("ui.headquarters.068")
 		end
 		if isvalid(self.MinorLeagueButton) then
-			self.MinorLeagueButton.Entity.TextGUIRendererComponent.Text = self.SelectedLeague == "MINOR" and "✓ 마이너 리그" or "마이너 리그"
+			self.MinorLeagueButton.Entity.TextGUIRendererComponent.Text = self.SelectedLeague == "MINOR" and _PresentationCopyCatalogLogic:Text("ui.headquarters.069") or _PresentationCopyCatalogLogic:Text("ui.headquarters.070")
 		end
 		if isvalid(self.RegisterSeasonButton) then
-			self.RegisterSeasonButton.Entity.TextGUIRendererComponent.Text = self.SelectedLeague == "MAJOR" and "메이저 등록" or "마이너 등록"
+			self.RegisterSeasonButton.Entity.TextGUIRendererComponent.Text = self.SelectedLeague == "MAJOR" and _PresentationCopyCatalogLogic:Text("ui.headquarters.071") or _PresentationCopyCatalogLogic:Text("ui.headquarters.072")
 		end
 	end
 
 	@ExecSpace("ClientOnly")
 	method void PurchaseSeasonCosmetic()
 		local bridge = self:GetBridge()
-		if bridge ~= nil then self:SetState("SUBMITTING", "외형 보상 적용") bridge:RequestPurchaseSeasonCosmetic("HOME_TREE", "season-cosmetic-" .. _UtilLogic:NewGuid()) end
+		if bridge ~= nil then self:SetState("SUBMITTING", _PresentationCopyCatalogLogic:Text("ui.headquarters.073")) bridge:RequestPurchaseSeasonCosmetic("HOME_TREE", "season-cosmetic-" .. _UtilLogic:NewGuid()) end
 	end
 
 	@ExecSpace("ClientOnly")
 	method void RegisterSeason()
 		local bridge = self:GetBridge()
 		if bridge ~= nil then
-			self:SetState("SUBMITTING", (self.SelectedLeague == "MAJOR" and "메이저" or "마이너") .. " 리그 등록")
+			self:SetState("SUBMITTING", (self.SelectedLeague == "MAJOR" and _PresentationCopyCatalogLogic:Text("ui.headquarters.074") or _PresentationCopyCatalogLogic:Text("ui.headquarters.075")) .. _PresentationCopyCatalogLogic:Text("ui.headquarters.076"))
 			bridge:RequestRegisterSeason(self.SelectedLeague, "season-register-" .. _UtilLogic:NewGuid())
 		end
 	end
 
 	@ExecSpace("ClientOnly")
 	method void OnUpdate(number delta)
-		self.EndgamePollElapsed += delta
-		if self.EndgamePollElapsed < 0.1 then return end
-		self.EndgamePollElapsed = 0
+		-- Kept as a lifecycle contract; authoritative responses are event-driven.
+	end
+
+	@ExecSpace("ClientOnly")
+	@EventSender("LocalPlayer")
+	handler OnHeadquartersRequestResult(UIPresentationEvent event)
+		local envelope = _UIPresentationEventBusLogic:DecodePresentationEnvelope(event.Topic, event.Action, event.PayloadJson, "REQUEST_RESULT")
+		if envelope == nil then return end
 		if not self.ScreenRoot.Enable then return end
-		local bridge = self:GetBridge()
-		if bridge == nil or bridge.ResultSequence == self.SeenEndgameSequence then return end
-		self.SeenEndgameSequence = bridge.ResultSequence
-		local operation = bridge.LastOperation
+		local operation = event.Action
 		if operation ~= "CreateAlliance" and operation ~= "GetRunHistory"
 			and operation ~= "GetAlliance" and operation ~= "JoinAlliance" and operation ~= "LeaveAlliance" and operation ~= "AttendAlliance"
 			and operation ~= "AllianceMission" and operation ~= "AllianceShop" and operation ~= "AllianceWarDispatch" and operation ~= "AllianceWarClaim"
@@ -545,12 +546,13 @@ script HeadquartersUILogic extends Logic
 			and operation ~= "DonateAlliance" and operation ~= "RegisterSeason" and operation ~= "GetSeason"
 			and operation ~= "SeasonCosmetic" and operation ~= "GetConvenience"
 			and operation ~= "SetHomeCosmetic" then return end
-		if not bridge.LastResultOk then self:SetState("ERROR", self:FormatErrorMessage(bridge.LastResultCode)) return end
-		local result = _HttpService:JSONDecode(bridge.LastPayloadJson)
+		if envelope.ok ~= true then self:SetState("ERROR", self:FormatErrorMessage(envelope.code or "")) return end
+		local result = _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson, operation)
+		if result == nil then self:SetState("ERROR", self:FormatErrorMessage("INVALID_PAYLOAD")) return end
 		if operation == "GetConvenience" or operation == "SetHomeCosmetic" then
 			local home = result.convenience ~= nil and result.convenience.homeCosmetic or nil
-			self.HomeCosmeticText.Text = home ~= nil and ("개인 거점 장식 · " .. home.selectedName)
-				or "개인 거점 장식 · 기본 원정대 광장"
+			self.HomeCosmeticText.Text = home ~= nil and (_PresentationCopyCatalogLogic:Text("ui.headquarters.077") .. home.selectedName)
+				or _PresentationCopyCatalogLogic:Text("ui.headquarters.078")
 			local reward = result.convenience ~= nil and result.convenience.firstEscapeReward or nil
 			if reward ~= nil and reward.offerId ~= nil and reward.offerId ~= ""
 				and reward.offerId ~= self.FirstEscapePromptedOfferId then
@@ -582,27 +584,28 @@ script HeadquartersUILogic extends Logic
 			local league = season.leagues ~= nil and season.leagues[self.SelectedLeague] or {}
 			local ranking = league.ranking or {}
 			local conditions = season.conditions or {}
-			local leagueName = self.SelectedLeague == "MAJOR" and "메이저" or "마이너"
-			local stateNames = { REGISTRATION = "등록 기간", PRELIMINARY = "예선 진행", BRACKET = "본선 진행", COMPLETE = "종료" }
-			local bracketNames = { NOT_READY = "대진 준비 전", READY = "대진 확정", RUNNING = "본선 진행", COMPLETE = "본선 종료" }
-			local mutationNames = { FOG_OF_WAR = "전장의 안개", SUPPLY_SCARCITY = "보급 부족", ELITE_SURGE = "정예 출현" }
-			local terrainNames = { FOREST_RUINS = "숲속 유적", VOLCANIC_CAVERN = "화산 동굴", SNOWFIELD = "설원" }
+			local leagueName = self.SelectedLeague == "MAJOR" and _PresentationCopyCatalogLogic:Text("ui.headquarters.074") or _PresentationCopyCatalogLogic:Text("ui.headquarters.075")
+			local stateNames = { REGISTRATION = _PresentationCopyCatalogLogic:Text("ui.headquarters.079"), PRELIMINARY = _PresentationCopyCatalogLogic:Text("ui.headquarters.080"), BRACKET = _PresentationCopyCatalogLogic:Text("ui.headquarters.081"), COMPLETE = _PresentationCopyCatalogLogic:Text("ui.headquarters.082") }
+			local bracketNames = { NOT_READY = _PresentationCopyCatalogLogic:Text("ui.headquarters.083"), READY = _PresentationCopyCatalogLogic:Text("ui.headquarters.084"), RUNNING = _PresentationCopyCatalogLogic:Text("ui.headquarters.081"), COMPLETE = _PresentationCopyCatalogLogic:Text("ui.headquarters.085") }
+			local mutationNames = { FOG_OF_WAR = _PresentationCopyCatalogLogic:Text("ui.headquarters.086"), SUPPLY_SCARCITY = _PresentationCopyCatalogLogic:Text("ui.headquarters.087"), ELITE_SURGE = _PresentationCopyCatalogLogic:Text("ui.headquarters.088") }
+			local terrainNames = { FOREST_RUINS = _PresentationCopyCatalogLogic:Text("ui.headquarters.089"), VOLCANIC_CAVERN = _PresentationCopyCatalogLogic:Text("ui.headquarters.090"), SNOWFIELD = _PresentationCopyCatalogLogic:Text("ui.headquarters.091") }
 			local lines = {
-				"시즌 " .. tostring(season.seasonId or "-") .. " · " .. leagueName .. " 리그 · " .. (stateNames[league.state] or "등록 기간"),
-				"참가 소대 " .. tostring(league.entrantCount or 0) .. "/8 · 예선 " .. tostring(league.preliminaryRoundsCompleted or 0) .. "/3 · " .. (bracketNames[league.bracketState] or "대진 준비 전"),
-				"주간 조건 " .. (mutationNames[conditions.mutationId] or "기본 규칙") .. " · 지형 " .. (terrainNames[conditions.terrainId] or "기본 지형"),
-				registration.registered == true and ("내 등록 " .. tostring(registration.league) .. " · 동결 소대 " .. tostring(registration.squadCount or 0) .. "개") or "내 등록 없음 · 완성된 일반 소대 2개 필요",
+				_PresentationCopyCatalogLogic:Text("ui.headquarters.092") .. tostring(season.seasonId or "-") .. " · " .. leagueName .. _PresentationCopyCatalogLogic:Text("ui.headquarters.093") .. (stateNames[league.state] or _PresentationCopyCatalogLogic:Text("ui.headquarters.079")),
+				_PresentationCopyCatalogLogic:Text("ui.headquarters.094") .. tostring(league.entrantCount or 0) .. _PresentationCopyCatalogLogic:Text("ui.headquarters.095") .. tostring(league.preliminaryRoundsCompleted or 0) .. "/" .. tostring(league.preliminaryRoundCount or 0) .. " · " .. (bracketNames[league.bracketState] or _PresentationCopyCatalogLogic:Text("ui.headquarters.083")),
+				_PresentationCopyCatalogLogic:Text("ui.headquarters.096") .. (mutationNames[conditions.mutationId] or _PresentationCopyCatalogLogic:Text("ui.headquarters.097")) .. _PresentationCopyCatalogLogic:Text("ui.headquarters.098") .. (terrainNames[conditions.terrainId] or _PresentationCopyCatalogLogic:Text("ui.headquarters.099")),
+				registration.registered == true and (_PresentationCopyCatalogLogic:Text("ui.headquarters.100") .. tostring(registration.league) .. _PresentationCopyCatalogLogic:Text("ui.headquarters.101") .. tostring(registration.squadCount or 0) .. _PresentationCopyCatalogLogic:Text("ui.headquarters.102")) or _PresentationCopyCatalogLogic:Text("ui.headquarters.103"),
 			}
-			if league.devFallback ~= nil and league.devFallback ~= "" then table.insert(lines, "대기 · 실제 유저 8개 소대가 모이면 시작") end
-			for index = 1, math.min(3, #ranking) do
+			if league.devFallback ~= nil and league.devFallback ~= "" then table.insert(lines, _PresentationCopyCatalogLogic:Text("ui.headquarters.104")) end
+			local rankingRows = _UIPresentationRuleCatalogLogic:GetInteger("HEADQUARTERS_RANKING_ROWS")
+			for index = 1, math.min(rankingRows, #ranking) do
 				local row = ranking[index]
-				table.insert(lines, tostring(row.rank or index) .. "위 " .. tostring(row.displayName or "소대") .. " · " .. tostring(row.score or 0) .. "점")
+				table.insert(lines, tostring(row.rank or index) .. _PresentationCopyCatalogLogic:Text("ui.headquarters.105") .. tostring(row.displayName or _PresentationCopyCatalogLogic:Text("ui.headquarters.106")) .. " · " .. tostring(row.score or 0) .. _PresentationCopyCatalogLogic:Text("ui.headquarters.107"))
 			end
-			table.insert(lines, "과금·연맹 전투 보너스 0 · 서버 자동 진행")
+			table.insert(lines, _PresentationCopyCatalogLogic:Text("ui.headquarters.108"))
 			self.ChampionsBody.Text = table.concat(lines, "\n")
-			if operation == "SeasonCosmetic" then self.HomeCosmeticText.Text = "개인 거점 장식 · 고목의 빛 적용됨" end
+			if operation == "SeasonCosmetic" then self.HomeCosmeticText.Text = _PresentationCopyCatalogLogic:Text("ui.headquarters.109") end
 		end
-		self:SetState("CONTENT", "서버 확정")
+		self:SetState("CONTENT", _PresentationCopyCatalogLogic:Text("ui.headquarters.011"))
 	end
 
 	@ExecSpace("ClientOnly")

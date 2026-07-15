@@ -1,0 +1,120 @@
+@Logic
+script AllianceSocialDomainLogic extends Logic
+
+	@ExecSpace("ServerOnly")
+	method table Attend(table alliance, string memberId, string dayId)
+		-- Grants once for the server-computed UTC day; client day identifiers never reach this method.
+		_AllianceAggregatePolicyLogic:EnsureSchema(alliance)
+		if alliance.members[memberId] == nil then return { ok = false, code = "MEMBER_NOT_FOUND" } end
+		local operationId = "attend:" .. memberId .. ":" .. dayId
+		local fingerprint = "ATTEND|" .. memberId .. "|" .. dayId
+		local operationState = _AllianceAggregatePolicyLogic:CheckOperationFingerprint(alliance, operationId, fingerprint)
+		if operationState == "DUPLICATE" then return { ok = true, duplicate = true, dayId = dayId } end
+		if operationState == "CONFLICT" then return { ok = false, code = "OPERATION_FINGERPRINT_CONFLICT" } end
+		if operationState == "INVALID" then return { ok = false, code = "OPERATION_INVALID" } end
+		if alliance.members[memberId].lastAttendanceDayId == dayId then return { ok = true, duplicate = true, dayId = dayId } end
+		alliance.members[memberId].contribution += _AllianceCatalogLogic:GetRuleInteger("ATTEND_CONTRIBUTION")
+		alliance.members[memberId].lastAttendanceDayId = dayId
+		_AllianceAggregatePolicyLogic:RememberOperationFingerprint(alliance, operationId, fingerprint)
+		return { ok = true, duplicate = false, dayId = dayId }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ResolveMissionDefinition(string requestedMissionId, integer nowUtcMs)
+		-- Delegates cadence, canonical IDs, and score ownership to the typed alliance catalogue.
+		return _AllianceCatalogLogic:ResolveMissionDefinition(requestedMissionId, nowUtcMs)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table CompleteMission(table alliance, string memberId, string missionId, integer score)
+		-- Applies a fixed server-catalogue score once per member and mission inside the current weekly record.
+		_AllianceAggregatePolicyLogic:EnsureSchema(alliance)
+		local mission = _AllianceCatalogLogic:GetMissionByCanonicalId(missionId)
+		if alliance.members[memberId] == nil or mission == nil or score ~= mission.score then
+			return { ok = false, code = "MISSION_INVALID" }
+		end
+		local weekId = "W" .. tostring(_CalendarRuleCatalogLogic:GetUtcWeekIndex(DateTime.UtcNow.Elapsed))
+		local operationId = "mission:" .. memberId .. ":" .. missionId
+		local fingerprint = "MISSION|" .. memberId .. "|" .. weekId .. "|" .. missionId
+		local operationState = _AllianceAggregatePolicyLogic:CheckOperationFingerprint(alliance, operationId, fingerprint)
+		if operationState == "DUPLICATE" then return { ok = true, duplicate = true, score = score } end
+		if operationState == "CONFLICT" then return { ok = false, code = "OPERATION_FINGERPRINT_CONFLICT" } end
+		if operationState == "INVALID" then return { ok = false, code = "OPERATION_INVALID" } end
+		local weekClaims = alliance.weeklyMissionClaims[weekId]
+		if weekClaims == nil then
+			weekClaims = {}
+			alliance.weeklyMissionClaims[weekId] = weekClaims
+			table.insert(alliance.missionWeekOrder, weekId)
+			local retained = _AllianceCatalogLogic:GetRuleInteger("MISSION_WEEK_RETAINED")
+			while #alliance.missionWeekOrder > retained do
+				local expiredWeekId = table.remove(alliance.missionWeekOrder, 1)
+				alliance.weeklyMissionClaims[expiredWeekId] = nil
+			end
+		end
+		weekClaims[memberId] = weekClaims[memberId] or {}
+		if weekClaims[memberId][missionId] == true then
+			return { ok = true, duplicate = true, score = score }
+		end
+		weekClaims[memberId][missionId] = true
+		alliance.members[memberId].contribution += score
+		alliance.treasury += math.floor(score / _AllianceCatalogLogic:GetRuleInteger("MISSION_TREASURY_DIVISOR"))
+		_AllianceAggregatePolicyLogic:RememberOperationFingerprint(alliance, operationId, fingerprint)
+		return { ok = true, duplicate = false, score = score }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table SendChat(table alliance, string memberId, string message, integer nowUtcMs, string operationId)
+		-- Appends a bounded chat DTO after membership, idempotency, length, and per-minute checks pass.
+		_AllianceAggregatePolicyLogic:EnsureSchema(alliance)
+		if _AllianceAggregatePolicyLogic:HasSocialOperation(alliance, operationId) then return { ok = true, duplicate = true } end
+		local memberRecord = alliance.members[memberId]
+		if memberRecord == nil then return { ok = false, code = "MEMBER_NOT_FOUND" } end
+		local body = _AllianceAggregatePolicyLogic:NormalizeSocialText(message)
+		if body == "" then return { ok = false, code = "CHAT_EMPTY" } end
+		if _AllianceAggregatePolicyLogic:Utf8Length(body) > _AllianceCatalogLogic:GetRuleInteger("CHAT_MESSAGE_MAX_CHARACTERS") then
+			return { ok = false, code = "CHAT_TOO_LONG" }
+		end
+		if nowUtcMs < memberRecord.chatWindowStartUtcMs or nowUtcMs - memberRecord.chatWindowStartUtcMs
+			>= _AllianceCatalogLogic:GetRuleInteger("CHAT_RATE_WINDOW_MILLISECONDS") then
+			memberRecord.chatWindowStartUtcMs = nowUtcMs
+			memberRecord.chatWindowCount = 0
+		end
+		local limit = _AllianceCatalogLogic:GetRuleInteger("CHAT_RATE_PER_MINUTE")
+		if memberRecord.chatWindowCount >= limit then return { ok = false, code = "CHAT_RATE_LIMIT", retryable = true } end
+		memberRecord.chatWindowCount += 1
+		local entry = {
+			messageId = "MSG" .. tostring(alliance.chat.nextMessageSerial), senderPublicId = memberRecord.publicId, senderRole = memberRecord.role,
+			body = body, sentAtUtcMs = nowUtcMs
+		}
+		alliance.chat.nextMessageSerial += 1
+		table.insert(alliance.chat.messages, entry)
+		local retained = _AllianceCatalogLogic:GetRuleInteger("CHAT_RETAINED")
+		while #alliance.chat.messages > retained do table.remove(alliance.chat.messages, 1) end
+		_AllianceAggregatePolicyLogic:RememberSocialOperation(alliance, operationId)
+		log("DE-ALLIANCE CHAT_ACCEPT alliance=" .. alliance.allianceId .. " sender=" .. memberRecord.publicId .. " retained=" .. tostring(#alliance.chat.messages))
+		return { ok = true, duplicate = false, social = { message = entry } }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table SetNotice(table alliance, string memberId, string message, integer nowUtcMs, string operationId)
+		-- Updates the bounded alliance notice only for OWNER or OFFICER roles.
+		_AllianceAggregatePolicyLogic:EnsureSchema(alliance)
+		if _AllianceAggregatePolicyLogic:HasSocialOperation(alliance, operationId) then return { ok = true, duplicate = true, notice = alliance.chat.notice } end
+		local memberRecord = alliance.members[memberId]
+		if memberRecord == nil then return { ok = false, code = "MEMBER_NOT_FOUND" } end
+		if memberRecord.role ~= "OWNER" and memberRecord.role ~= "OFFICER" then return { ok = false, code = "NOTICE_FORBIDDEN" } end
+		local body = _AllianceAggregatePolicyLogic:NormalizeSocialText(message)
+		if body == "" then return { ok = false, code = "NOTICE_EMPTY" } end
+		if _AllianceAggregatePolicyLogic:Utf8Length(body) > _AllianceCatalogLogic:GetRuleInteger("NOTICE_MAX_CHARACTERS") then
+			return { ok = false, code = "NOTICE_TOO_LONG" }
+		end
+		alliance.chat.notice = {
+			revision = (alliance.chat.notice.revision or 0) + 1, message = body,
+			editorPublicId = memberRecord.publicId, updatedAtUtcMs = nowUtcMs
+		}
+		_AllianceAggregatePolicyLogic:RememberSocialOperation(alliance, operationId)
+		log("DE-ALLIANCE NOTICE_SET alliance=" .. alliance.allianceId .. " revision=" .. tostring(alliance.chat.notice.revision))
+		return { ok = true, duplicate = false, notice = alliance.chat.notice }
+	end
+
+end

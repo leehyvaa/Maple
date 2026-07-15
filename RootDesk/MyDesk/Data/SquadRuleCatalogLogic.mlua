@@ -1,0 +1,162 @@
+@Logic
+script SquadRuleCatalogLogic extends Logic
+
+	property boolean CatalogReady = false
+
+	property string LastErrorCode = ""
+
+	property table RulesById = nil
+
+	@ExecSpace("ServerOnly")
+	method void OnBeginPlay()
+		if self:EnsureLoaded() then
+			log("DE-DATA SQUAD_RULE_CATALOG_READY source=M2SquadRuleData")
+		else
+			log_error("DE-DATA SQUAD_RULE_CATALOG_INVALID code=" .. tostring(self.LastErrorCode))
+		end
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean IsInteger(any value)
+		return type(value) == "number" and value == value and value == math.floor(value)
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean FailLoad(string code)
+		self.LastErrorCode = code
+		self.CatalogReady = false
+		return false
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer GetDeclaredMinimum(string dataSetName)
+		local manifest = _DataService:GetTable("M2DataSetManifestData")
+		if manifest == nil then return -1 end
+		local minimum = -1
+		for row = 1, manifest:GetRowCount() do
+			if manifest:GetCell(row, "dataSetName") == dataSetName then
+				if minimum >= 0 then return -1 end
+				minimum = tonumber(manifest:GetCell(row, "minRows")) or -1
+			end
+		end
+		if not self:IsInteger(minimum) or minimum < 1 then return -1 end
+		return minimum
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildSpecs()
+		return {
+			REGULAR_SQUAD_COUNT = { sortOrder = 1, unit = "COUNT", minimum = 1, maximum = 12 },
+			REGULAR_MEMBER_MAX = { sortOrder = 2, unit = "COUNT", minimum = 1, maximum = 12 },
+			REGULAR_MEMBER_REQUIRED = { sortOrder = 3, unit = "COUNT", minimum = 1, maximum = 12 },
+			SPECIAL_MEMBER_REQUIRED = { sortOrder = 4, unit = "COUNT", minimum = 2, maximum = 16 },
+			CHAMPIONS_SOURCE_MEMBER_REQUIRED = { sortOrder = 5, unit = "COUNT", minimum = 1, maximum = 12 }
+		}
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean ValidateRelationships(table rules)
+		local regularMaximum = rules.REGULAR_MEMBER_MAX.value
+		local regularRequired = rules.REGULAR_MEMBER_REQUIRED.value
+		local championsSourceRequired = rules.CHAMPIONS_SOURCE_MEMBER_REQUIRED.value
+		local specialRequired = rules.SPECIAL_MEMBER_REQUIRED.value
+		return regularRequired == regularMaximum
+			and championsSourceRequired == regularRequired
+			and specialRequired == championsSourceRequired + 1
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean EnsureLoaded()
+		if self.CatalogReady then return true end
+		local data = _DataService:GetTable("M2SquadRuleData")
+		local minimumRows = self:GetDeclaredMinimum("M2SquadRuleData")
+		if data == nil or minimumRows < 1 or data:GetRowCount() < minimumRows then
+			return self:FailLoad("SQUAD_RULE_DATA_MISSING")
+		end
+		local specs = self:BuildSpecs()
+		local specCount = 0
+		for _, spec in pairs(specs) do if spec ~= nil then specCount += 1 end end
+		if minimumRows ~= specCount or data:GetRowCount() ~= specCount then
+			return self:FailLoad("SQUAD_RULE_ROW_COUNT_INVALID")
+		end
+		local rules = {}
+		local seenOrder = {}
+		for row = 1, data:GetRowCount() do
+			local ruleId = data:GetCell(row, "ruleId") or ""
+			local value = tonumber(data:GetCell(row, "integerValue"))
+			local minimum = tonumber(data:GetCell(row, "minInteger"))
+			local maximum = tonumber(data:GetCell(row, "maxInteger"))
+			local unit = data:GetCell(row, "unit") or ""
+			local sortOrder = tonumber(data:GetCell(row, "sortOrder"))
+			local note = data:GetCell(row, "operatorNote") or ""
+			local spec = specs[ruleId]
+			if spec == nil or rules[ruleId] ~= nil or not self:IsInteger(value)
+				or not self:IsInteger(minimum) or not self:IsInteger(maximum)
+				or minimum ~= spec.minimum or maximum ~= spec.maximum or minimum > maximum
+				or value < minimum or value > maximum or unit ~= spec.unit
+				or not self:IsInteger(sortOrder) or sortOrder ~= spec.sortOrder or seenOrder[sortOrder]
+				or note == "" or data:GetCell(row, "enabled") ~= "true" then
+				return self:FailLoad("SQUAD_RULE_ROW_INVALID")
+			end
+			seenOrder[sortOrder] = true
+			rules[ruleId] = { value = value, minimum = minimum, maximum = maximum,
+				unit = unit, operatorNote = note }
+		end
+		for ruleId, _ in pairs(specs) do
+			if rules[ruleId] == nil then return self:FailLoad("SQUAD_RULE_REQUIRED_MISSING") end
+		end
+		if not self:ValidateRelationships(rules) then
+			return self:FailLoad("SQUAD_RULE_RELATIONSHIP_INVALID")
+		end
+		self.RulesById = rules
+		self.CatalogReady = true
+		self.LastErrorCode = "OK"
+		return true
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer GetInteger(string ruleId)
+		if not self:EnsureLoaded() then return 0 end
+		local rule = self.RulesById[ruleId or ""]
+		return rule ~= nil and rule.value or 0
+	end
+
+	@ExecSpace("ServerOnly")
+	method any CopyValue(any value)
+		if type(value) ~= "table" then return value end
+		local result = {}
+		for key, child in pairs(value) do result[key] = self:CopyValue(child) end
+		return result
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GetRuleSnapshot(string ruleId)
+		if not self:EnsureLoaded() then return nil end
+		return self:CopyValue(self.RulesById[ruleId or ""])
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildClientRuleSnapshot()
+		-- The read model receives a detached DTO; client code never reaches the server-only catalog.
+		if not self:EnsureLoaded() then return nil end
+		return self:CopyValue({ schemaVersion = 1,
+			regularSquadCount = self:GetInteger("REGULAR_SQUAD_COUNT"),
+			regularMemberMax = self:GetInteger("REGULAR_MEMBER_MAX"),
+			regularMemberRequired = self:GetInteger("REGULAR_MEMBER_REQUIRED"),
+			specialMemberRequired = self:GetInteger("SPECIAL_MEMBER_REQUIRED"),
+			championsSourceMemberRequired = self:GetInteger("CHAMPIONS_SOURCE_MEMBER_REQUIRED") })
+	end
+
+	@ExecSpace("ServerOnly")
+	method string BuildRegularSquadId(integer slotIndex)
+		-- ID shape is a persistence contract; cardinality policy decides which generated slots are active.
+		if not self:EnsureLoaded() or not self:IsInteger(slotIndex) or slotIndex < 1 then return "" end
+		return "squad-" .. string.format("%02d", slotIndex)
+	end
+
+	@ExecSpace("ServerOnly")
+	method string GetLastErrorCode()
+		return self.LastErrorCode or ""
+	end
+
+end
