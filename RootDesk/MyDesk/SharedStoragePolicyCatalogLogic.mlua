@@ -10,7 +10,7 @@ script SharedStoragePolicyCatalogLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method void OnBeginPlay()
 		if self:EnsureLoaded() then
-			log("DE-DATA SHARED_STORAGE_POLICY_READY source=M2SharedStoragePolicyData")
+			log("DE-DATA SHARED_STORAGE_POLICY_READY source=SharedStoragePolicyData")
 		else
 			log_error("DE-DATA SHARED_STORAGE_POLICY_INVALID code=" .. tostring(self.LastErrorCode))
 		end
@@ -30,7 +30,7 @@ script SharedStoragePolicyCatalogLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method integer GetDeclaredMinimum(string dataSetName)
-		local manifest = _DataService:GetTable("M2DataSetManifestData")
+		local manifest = _DataService:GetTable("DataSetManifestData")
 		if manifest == nil then return -1 end
 		local minimum = -1
 		for row = 1, manifest:GetRowCount() do
@@ -84,8 +84,8 @@ script SharedStoragePolicyCatalogLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method boolean EnsureLoaded()
 		if self.CatalogReady then return true end
-		local data = _DataService:GetTable("M2SharedStoragePolicyData")
-		local minimumRows = self:GetDeclaredMinimum("M2SharedStoragePolicyData")
+		local data = _DataService:GetTable("SharedStoragePolicyData")
+		local minimumRows = self:GetDeclaredMinimum("SharedStoragePolicyData")
 		if data == nil or minimumRows < 1 or data:GetRowCount() < minimumRows then
 			return self:FailLoad("SHARED_STORAGE_POLICY_DATA_MISSING")
 		end

@@ -1,0 +1,143 @@
+@Logic
+script ExpeditionFormationPresenterLogic extends Logic
+
+	@ExecSpace("ClientOnly")
+	method boolean IsFormationLockingAutoJob(table job)
+		-- Mirrors the server states that reserve a character for auto exploration.
+		if job == nil then return false end
+		return job.state == "RUNNING" or job.state == "READY" or job.state == "DISPATCHED"
+			or job.state == "CLAIMABLE" or job.state == "SIMULATING"
+	end
+
+	@ExecSpace("ClientOnly")
+	method string FindFormationBusySquad(table snapshot, string formationSquadId, string characterId)
+		-- Returns the other squad label currently using one character.
+		if snapshot == nil then return "" end
+		local activeRun = snapshot.activeRun
+		if activeRun ~= nil and activeRun.run ~= nil and activeRun.run.squadId ~= formationSquadId
+			and string.sub(tostring(activeRun.state or ""), 1, string.len("ACTIVE_")) == "ACTIVE_" then
+			for _, memberId in ipairs(activeRun.run.memberIds or {}) do
+				if memberId == characterId then
+					for index, squad in ipairs(snapshot.squads or {}) do
+						if squad.squadId == activeRun.run.squadId then
+							return tostring(index) .. _PresentationCopyCatalogLogic:Text("ui.expedition.011")
+						end
+					end
+					return _PresentationCopyCatalogLogic:Text("ui.expedition.012")
+				end
+			end
+		end
+		for key, job in pairs(snapshot.pendingJobs or {}) do
+			if key ~= "schemaVersion" and job.jobType == "AUTO_EXPLORATION" and job.snapshot ~= nil
+				and job.snapshot.squadId ~= formationSquadId and self:IsFormationLockingAutoJob(job) then
+				for _, memberId in ipairs(job.snapshot.memberIds or {}) do
+					if memberId == characterId then
+						for index, squad in ipairs(snapshot.squads or {}) do
+							if squad.squadId == job.snapshot.squadId then
+								return tostring(index) .. _PresentationCopyCatalogLogic:Text("ui.expedition.011")
+							end
+						end
+						return _PresentationCopyCatalogLogic:Text("ui.expedition.012")
+					end
+				end
+			end
+		end
+		return ""
+	end
+
+	@ExecSpace("ClientOnly")
+	method Color ResolveColor(string styleId)
+		-- Converts one typed RGBA row to the native UI color value.
+		local color = _ExpeditionPresentationRuleCatalogLogic:GetColor(styleId)
+		if color == nil then return Color(1, 1, 1, 1) end
+		return Color(color.r, color.g, color.b, color.a)
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean RenderFormationCharacterState(table snapshot, string formationSquadId, string characterId, string cardName, string displayName, string defaultDesc)
+		-- Projects cross-squad occupancy and catalog-authored colors onto one card.
+		local busySquad = self:FindFormationBusySquad(snapshot, formationSquadId, characterId)
+		local basePath = "/ui/ExpeditionPresentationUI/SafeArea/SquadScreen/" .. cardName .. "Card/"
+		local nameText = _EntityService:GetEntityByPath(basePath .. "Name")
+		local descText = _EntityService:GetEntityByPath(basePath .. "Desc")
+		local busy = busySquad ~= ""
+		if isvalid(nameText) then
+			nameText.TextGUIRendererComponent.Text = busy
+				and (displayName .. _PresentationCopyCatalogLogic:Text("ui.expedition.013")) or displayName
+			nameText.TextGUIRendererComponent.FontColor = self:ResolveColor(
+				busy and "FORMATION_BUSY_NAME" or "FORMATION_AVAILABLE_NAME")
+		end
+		if isvalid(descText) then
+			descText.TextGUIRendererComponent.Text = busy
+				and (busySquad .. _PresentationCopyCatalogLogic:Text("ui.expedition.014")) or defaultDesc
+			descText.TextGUIRendererComponent.FontColor = self:ResolveColor(
+				busy and "FORMATION_BUSY_DESC" or "FORMATION_AVAILABLE_DESC")
+		end
+		return busy
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RenderFormationBusyState(string snapshotJson, string formationSquadId)
+		-- Projects the selected authored roster onto the data-authored party cards.
+		if snapshotJson == "" then return end
+		local snapshot = _HttpService:JSONDecode(snapshotJson)
+		local memberIds = {}
+		for _, squad in ipairs(snapshot.squads or {}) do
+			if squad.squadId == formationSquadId then
+				for _, memberId in ipairs(squad.memberIds or {}) do table.insert(memberIds, memberId) end
+				break
+			end
+		end
+		local partyDefinitions = {}
+		for _, definition in ipairs(_ExpeditionPresentationRuleCatalogLogic:GetUnits()) do
+			if definition.kind == "PARTY" then table.insert(partyDefinitions, definition) end
+		end
+		local selected = {}
+		for _, memberId in ipairs(memberIds) do selected[memberId] = true end
+		for _, character in ipairs(snapshot.characters or {}) do
+			if #memberIds >= #partyDefinitions then break end
+			if character.retired ~= true and not selected[character.characterId] then
+				table.insert(memberIds, character.characterId)
+				selected[character.characterId] = true
+			end
+		end
+		local busyCount = 0
+		for index, definition in ipairs(partyDefinitions) do
+			local characterId = memberIds[index] or ""
+			if characterId ~= "" then
+				local character = nil
+				for _, candidate in ipairs(snapshot.characters or {}) do
+					if candidate.characterId == characterId then character = candidate break end
+				end
+				local displayName = character ~= nil and (character.displayName or characterId) or characterId
+				local description = character ~= nil
+					and (character.roleTag or _PresentationCopyCatalogLogic:Text("ui.expedition.015"))
+					or _PresentationCopyCatalogLogic:Text("ui.expedition.015")
+				if self:RenderFormationCharacterState(snapshot, formationSquadId, characterId,
+					definition.cardName, displayName, description) then busyCount += 1 end
+			end
+		end
+		log("DE-DUNGEON FORMATION_BUSY squad=" .. tostring(formationSquadId)
+			.. " count=" .. tostring(busyCount))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void PlaceSquadAvatars(table context)
+		-- Places all party avatars from the typed unit-layout table.
+		local y = _ExpeditionPresentationRuleCatalogLogic:GetNumber("FORMATION_Y")
+		local size = Vector2(
+			_ExpeditionPresentationRuleCatalogLogic:GetNumber("FORMATION_AVATAR_WIDTH"),
+			_ExpeditionPresentationRuleCatalogLogic:GetNumber("FORMATION_AVATAR_HEIGHT"))
+		for _, definition in ipairs(_ExpeditionPresentationRuleCatalogLogic:GetUnits()) do
+			if definition.kind == "PARTY" then
+				local entity = context.unitEntities[definition.entitySlot]
+				_ExpeditionReplayMotionPresenterLogic:SetAvatarTransform(entity,
+					Vector2(definition.formationX, y), size)
+				_ExpeditionReplayMotionPresenterLogic:PlayAvatarAction(entity, "stand1", "stand1",
+					SpriteAnimClipPlayType.ZigzagLoop,
+					_ExpeditionPresentationRuleCatalogLogic:GetNumber("IDLE_PLAY_RATE"))
+			end
+		end
+	end
+
+end

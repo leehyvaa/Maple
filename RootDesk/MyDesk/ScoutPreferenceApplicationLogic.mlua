@@ -15,7 +15,7 @@ script ScoutPreferenceApplicationLogic extends Logic
 			{ target = pending, domainKey = _PersistenceDomainRegistryLogic.PendingJobsKey }
 		})
 		if not unitOfWork.ok then return { ok = false, code = unitOfWork.code, payloadJson = "", version = 0 } end
-
+		
 		local lifecycle = pending:EnsureLifecycle()
 		if lifecycle == nil then return { ok = false, code = "LOAD_NOT_READY", payloadJson = "", version = 0 } end
 		local result = _FacilityLogic:SetScoutPreference(lifecycle, preference)

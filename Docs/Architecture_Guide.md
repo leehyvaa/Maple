@@ -54,20 +54,20 @@ MSW의 `extends Logic`/`extends Component`는 엔진 생명주기 계약입니�
 - **Unit of Work**: 여러 플레이어 도메인의 mutation을 `PersistenceUnitOfWorkLogic`으로 묶고 commit 실패 시 메모리 상태를 복원합니다.
 - **Repository/Catalog**: 운영 데이터는 typed UserDataSet이 소유하며 Catalog가 원자적으로 검증해 게시합니다.
 - **Ports and Adapters**: 공유 이적시장·연맹·시즌 Storage는 raw state와 CAS token만 처리합니다. 업무 명령과 재시도 판단은 Application/Domain에 남습니다.
-- **Infrastructure Policy Catalog**: GlobalDataStorage 이름·상태 key·CAS 한도는 `M2SharedStoragePolicyData` 한 곳에서 관리하고 `SharedStoragePolicyCatalogLogic`이 엄격히 검증합니다. `TransferMarketStorageLogic`은 이 정책만 아래 방향으로 읽으며 `MarketCatalogLogic`이나 시장 Domain을 참조하지 않습니다. 저장소 이름 또는 `MARKET_STATE_KEY` 변경은 기존 데이터 이관을 동반해야 하고, DataStorage 결과 코드 `1000002`/`2000000`은 운영값이 아닌 MSW 프로토콜 계약이므로 코드에 유지합니다.
+- **Infrastructure Policy Catalog**: GlobalDataStorage 이름·상태 key·CAS 한도는 `SharedStoragePolicyData` 한 곳에서 관리하고 `SharedStoragePolicyCatalogLogic`이 엄격히 검증합니다. `TransferMarketStorageLogic`은 이 정책만 아래 방향으로 읽으며 `MarketCatalogLogic`이나 시장 Domain을 참조하지 않습니다. 저장소 이름 또는 `MARKET_STATE_KEY` 변경은 기존 데이터 이관을 동반해야 하고, DataStorage 결과 코드 `1000002`/`2000000`은 운영값이 아닌 MSW 프로토콜 계약이므로 코드에 유지합니다.
 - **Strategy/Policy**: 성격, 성장 방침, 탐험 규칙 같은 교체 가능한 계산을 Policy/Rules로 분리합니다.
-- **Versioned Deterministic Strategy**: `DeterministicRandomLogic`의 `LegacyCharacter*V1`은 저장 seed를 다시 같은 결과로 만드는 불변 알고리즘 계약입니다. 캐릭터 Catalog는 알고리즘 계수를 복제하지 않고 이 Strategy에 위임하며, 부위별 salt·offset·확률 분모는 범위와 `ruleKind`를 가진 `M2CharacterGenerationRuleData`가 소유합니다. `COMPATIBILITY_LOCKED` 행은 min=value=max와 V1 fingerprint를 모두 통과해야 합니다. 계수를 조정값처럼 CSV로 옮기거나 기존 V1을 수정하지 않고, 변경 시 새 버전 메서드·fingerprint와 migration을 함께 추가합니다.
+- **Versioned Deterministic Strategy**: `DeterministicRandomLogic`의 `LegacyCharacter*V1`은 저장 seed를 다시 같은 결과로 만드는 불변 알고리즘 계약입니다. 캐릭터 Catalog는 알고리즘 계수를 복제하지 않고 이 Strategy에 위임하며, 부위별 salt·offset·확률 분모는 범위와 `ruleKind`를 가진 `CharacterGenerationRuleData`가 소유합니다. `COMPATIBILITY_LOCKED` 행은 min=value=max와 V1 fingerprint를 모두 통과해야 합니다. 계수를 조정값처럼 CSV로 옮기거나 기존 V1을 수정하지 않고, 변경 시 새 버전 메서드·fingerprint와 migration을 함께 추가합니다.
 - **Projector**: UI는 aggregate 전체가 아니라 화면용 DTO만 받습니다. Entity, Component, function은 DTO에 넣지 않습니다.
 - **Observer/Event Bus**: Bridge와 캐릭터 메타 응답은 `UIPresentationEventBusLogic`의 `REQUEST_RESULT`/`CHARACTER_META_RESULT` topic으로 발행합니다. 화면은 전역 sequence를 polling하지 않고 topic/operation을 구독하며, 수동 탐험처럼 동시 요청 가능성이 있는 흐름은 `clientActionId`, 탐험 시작 경로는 `requestContext`까지 확인합니다. `audit_release.cjs`가 UI의 `ResultSequence`/`ClientSequence` 재도입을 차단합니다.
 - **Facade**: 큰 기존 API를 한 번에 깨지 않고 얇은 호환 표면으로 유지합니다. 새 코드는 Facade가 아니라 명시적인 Domain/Application을 호출합니다.
 - **Presentation Facade**: `.ui` UUID와 기존 공개 메서드는 `*UILogic`에 유지하되, facade가 바인딩 context를 만들어 Formation/Motion/Cue leaf presenter로 전달합니다. leaf는 facade 전역을 참조하지 않으며 데이터 조정값은 client-safe typed catalog에서 읽습니다.
 - **Manual Presentation Boundary**: `ManualExplorationUILogic`은 요청·화면 생명주기만 조정하고 RequestViewPolicy, MapViewPolicy, MapPresenter, ActivityPresenter에 위임합니다. 이 leaf들은 facade를 역참조하지 않으며 `ManualExplorationPresentationCatalogLogic`의 방어적 DTO만 읽습니다. Catalog는 수동 탐험 전용 5개 client-safe 표를 원자 검증하고, 공통 motion은 `ExpeditionPresentationRuleCatalogLogic`에 아래 방향으로 위임합니다. 포트 개방·붕괴 상태는 서버 projector가 제공하므로 클라이언트 표현 계층이 도메인 기본값을 다시 소유하지 않습니다.
 - **Facility Presentation Boundary**: `FacilityManagementUILogic`은 입력·화면 생명주기를 유지하고 문자열 구성은 `FacilityManagementPresentationPolicyLogic`에 위임합니다. 이 client-only leaf는 facade를 역참조하지 않고 서버 snapshot DTO만 포맷하며, facade의 reveal settle·countdown refresh는 `FacilityPresentationRuleCatalogLogic`의 검증된 값만 읽습니다. 정찰 선호 해금·순서·소요 시간·잠재력 구간·확률과 표시 단위는 서버의 기존 시설/정찰 Catalog가 snapshot DTO로 투영하므로, UI가 도메인 숫자를 다시 소유하거나 server-only Catalog를 직접 참조하지 않습니다.
-- **Shared UI Presentation Boundary**: 여러 화면에서 사람이 조정할 로컬 settle/poll/replay/toast 시간, 표시 행 수와 빠른 기부량은 client-safe `M2UIPresentationRuleData`를 `UIPresentationRuleCatalogLogic`이 원자 검증해 제공합니다. 소대 cardinality, 시장 입찰 규칙, 은퇴 최소 스킬 레벨, 미니게임 점수 상한, 챔피언십 예선 수는 각각의 server-only Catalog가 DTO로 투영하며 공용 UI 표에 복제하지 않습니다. 실시간 단위 변환은 도메인 밸런스가 아닌 `PresentationUnitConversionLogic`의 측정 계약입니다.
+- **Shared UI Presentation Boundary**: 여러 화면에서 사람이 조정할 로컬 settle/poll/replay/toast 시간, 표시 행 수와 빠른 기부량은 client-safe `UIPresentationRuleData`를 `UIPresentationRuleCatalogLogic`이 원자 검증해 제공합니다. 소대 cardinality, 시장 입찰 규칙, 은퇴 최소 스킬 레벨, 미니게임 점수 상한, 챔피언십 예선 수는 각각의 server-only Catalog가 DTO로 투영하며 공용 UI 표에 복제하지 않습니다. 실시간 단위 변환은 도메인 밸런스가 아닌 `PresentationUnitConversionLogic`의 측정 계약입니다.
 - **Saga + Outbox**: 개인 재화와 GlobalDataStorage를 동시에 바꾸는 이적시장·연맹 작업은 reserve/commit/ack 또는 compensate 순서를 사용합니다.
-- **Registry**: 영속 도메인 key·컴포넌트·스키마·크기 정책은 `M2PersistenceDomainData.csv`에서 관리합니다.
-- **Persistence Policy**: 자동 저장, 서버 load retry, 클라이언트 load polling, 자동 탐험 snapshot 보존은 `M2PersistenceRuntimePolicyData.csv`를 `PersistenceRuntimePolicyCatalogLogic`이 검증합니다. 클라이언트는 serverOnly 표를 직접 읽지 않고 `GameRequestBridgeComponent`가 받은 retry DTO만 사용합니다.
-- **Squad Cardinality Policy**: 일반 소대 슬롯·정원·완성 인원과 RAID/Champions 편성 인원은 `M2SquadRuleData.csv`가 단독 소유하고 `SquadRuleCatalogLogic`이 정확한 행 수·타입·상호 관계를 원자 검증합니다. `SquadDataComponent`, `SpecialFormationRulesLogic`, 최초 로그인 bootstrap은 이 하위 Catalog만 읽으며 Catalog는 이 소비자나 UI·Storage를 역참조하지 않습니다. Catalog는 대기 소대의 안정 ID만 생성하고, 저장 payload DTO와 schema/version은 상위 Aggregate·bootstrap이 계속 소유합니다. 클라이언트는 server-only Catalog를 직접 호출하지 않고 `PlayerClientSnapshotProjectorLogic.squadRules`의 방어적 DTO만 읽으며, DTO가 없거나 잘못되면 로스터 정책은 인원 수 `0`과 `INCOMPLETE`로 닫힙니다.
+- **Registry**: 영속 도메인 key·컴포넌트·스키마·크기 정책은 `PersistenceDomainData.csv`에서 관리합니다.
+- **Persistence Policy**: 자동 저장, 서버 load retry, 클라이언트 load polling, 자동 탐험 snapshot 보존은 `PersistenceRuntimePolicyData.csv`를 `PersistenceRuntimePolicyCatalogLogic`이 검증합니다. 클라이언트는 serverOnly 표를 직접 읽지 않고 `GameRequestBridgeComponent`가 받은 retry DTO만 사용합니다.
+- **Squad Cardinality Policy**: 일반 소대 슬롯·정원·완성 인원과 RAID/Champions 편성 인원은 `SquadRuleData.csv`가 단독 소유하고 `SquadRuleCatalogLogic`이 정확한 행 수·타입·상호 관계를 원자 검증합니다. `SquadDataComponent`, `SpecialFormationRulesLogic`, 최초 로그인 bootstrap은 이 하위 Catalog만 읽으며 Catalog는 이 소비자나 UI·Storage를 역참조하지 않습니다. Catalog는 대기 소대의 안정 ID만 생성하고, 저장 payload DTO와 schema/version은 상위 Aggregate·bootstrap이 계속 소유합니다. 클라이언트는 server-only Catalog를 직접 호출하지 않고 `PlayerClientSnapshotProjectorLogic.squadRules`의 방어적 DTO만 읽으며, DTO가 없거나 잘못되면 로스터 정책은 인원 수 `0`과 `INCOMPLETE`로 닫힙니다.
 
 ### 등록된 Catalog에 책임을 모으는 규칙
 
@@ -117,11 +117,11 @@ canonical이 0 이하이면 `BASIS_POINTS_CANONICAL_INVALID`, consumer가 다르
 
 `MasterDataRepositoryLogic`은 기존 공개 API와 프로젝트 전체 준비도 검사를 위한 호환·조합 경계입니다. 새 기능 코드는 이 넓은 파사드를 참조하지 않고, 캐릭터 성장·시설은 `CharacterProgressionRepositoryLogic`/`SkillGrowthRuleCatalogLogic`, 캐릭터 부상·실전 상한은 `CharacterLifecycleCatalogLogic`, 자동탐험은 `AutoExplorationPolicyCatalogLogic`, 공용 UTC 단위는 `CalendarRuleCatalogLogic`, 전투 정의는 `CombatDefinitionRepositoryLogic`, 던전 콘텐츠는 `DungeonContentRepositoryLogic`, 던전 전투 조합은 `DungeonCombatCatalogLogic`, 값 복사·파싱은 `MasterDataValueLogic`에 직접 의존합니다. 이 원칙은 기능 코드가 필요하지 않은 데이터 영역까지 로드하게 만들거나 중앙 저장소의 fan-in이 다시 커지는 일을 막습니다.
 
-예전 `OperationalRuleRepositoryLogic`/`M2RuntimeRuleData`처럼 서로 다른 도메인의 숫자와 자동탐험 지시문을 한 표에서 제공하는 범용 저장소는 제거했습니다. 자동탐험 trace·step·지시문은 자동탐험 카탈로그가, 수동탐험 boss·closure 값은 탐험 카탈로그가, 성장 가중치·상한은 성장 카탈로그가, 최대 레벨은 레벨 성장표가 각각 소유합니다. 소비자는 범용 문자열 조회 API가 아니라 해당 소유자의 명시적 query만 호출합니다.
+예전 `OperationalRuleRepositoryLogic`/`RuntimeRuleData`처럼 서로 다른 도메인의 숫자와 자동탐험 지시문을 한 표에서 제공하는 범용 저장소는 제거했습니다. 자동탐험 trace·step·지시문은 자동탐험 카탈로그가, 수동탐험 boss·closure 값은 탐험 카탈로그가, 성장 가중치·상한은 성장 카탈로그가, 최대 레벨은 레벨 성장표가 각각 소유합니다. 소비자는 범용 문자열 조회 API가 아니라 해당 소유자의 명시적 query만 호출합니다.
 
-`DungeonCombatCatalogLogic`은 selector/op 매핑과 결정론적 seed stride 같은 알고리즘 계약만 소유합니다. 운영자가 조정하는 몬스터 수, 패턴 시간·회복·쿨다운, 등급 스케일, 방어·속도·사거리, 편성 위치, 상태·속성 저항은 `M2CombatRuntimeRuleData.csv`가 소유하고 `CombatRuntimeCatalogLogic`이 원자적으로 검증합니다. 공통 basis point·반복 상한·기본 windup/recovery·근접 속도·기본 스탯은 기존 CombatDefinition/Runtime 규칙을 재사용하며, Dungeon catalog는 `_DataService`나 CSV를 직접 참조하지 않습니다.
+`DungeonCombatCatalogLogic`은 selector/op 매핑과 결정론적 seed stride 같은 알고리즘 계약만 소유합니다. 운영자가 조정하는 몬스터 수, 패턴 시간·회복·쿨다운, 등급 스케일, 방어·속도·사거리, 편성 위치, 상태·속성 저항은 `CombatRuntimeRuleData.csv`가 소유하고 `CombatRuntimeCatalogLogic`이 원자적으로 검증합니다. 공통 basis point·반복 상한·기본 windup/recovery·근접 속도·기본 스탯은 기존 CombatDefinition/Runtime 규칙을 재사용하며, Dungeon catalog는 `_DataService`나 CSV를 직접 참조하지 않습니다.
 
-캐릭터 생성도 같은 경계를 사용합니다. `CharacterGenerationCatalogLogic`은 이름·아바타 풀과 `M2CharacterGenerationRuleData`를 원자 검증하고, 확률·suffix modulus·부위별 salt/offset을 typed integer rule로 읽습니다. RUID가 소문자 16진 32자인지는 리소스 식별자 schema contract이므로 코드 validator에 남습니다. seed mixer의 소수·계수·modulus는 밸런스 DB가 아니라 `DeterministicRandomLogic.LegacyCharacter*V1`의 불변 알고리즘 계약이며 Catalog나 소비자를 역참조하지 않습니다.
+캐릭터 생성도 같은 경계를 사용합니다. `CharacterGenerationCatalogLogic`은 이름·아바타 풀과 `CharacterGenerationRuleData`를 원자 검증하고, 확률·suffix modulus·부위별 salt/offset을 typed integer rule로 읽습니다. RUID가 소문자 16진 32자인지는 리소스 식별자 schema contract이므로 코드 validator에 남습니다. seed mixer의 소수·계수·modulus는 밸런스 DB가 아니라 `DeterministicRandomLogic.LegacyCharacter*V1`의 불변 알고리즘 계약이며 Catalog나 소비자를 역참조하지 않습니다.
 
 장비의 월드 단위 사거리 투영·원거리 판정·선호 거리와 전투의 동일/약점 속성 배율·회피 상한·결정론적 피해 편차·snapshot 스탯 계수도 같은 typed runtime catalog에서 읽습니다. `EquipmentCatalogLogic`과 `CombatFormulaLogic`은 수치 원본을 소유하지 않으며, 피해 편차의 `31`/`17`처럼 저장 replay를 결정하는 salt만 코드의 알고리즘 계약으로 유지합니다.
 
@@ -161,7 +161,7 @@ GlobalDataStorage가 섞이면 로컬 UoW만으로 원자성이 생기지 않습
 
 ## 6. 정적 DB와 하드코딩 기준
 
-다음 값은 코드 상수가 아니라 `RootDesk/MyDesk/Data/M2/*.csv`가 소유합니다.
+다음 값은 코드 상수가 아니라 `RootDesk/MyDesk/Data/Catalogs/*.csv`가 소유합니다.
 
 - 콘텐츠 ID, 표시명, 정렬 순서와 활성 여부
 - 확률, 가중치, 비용, 시간, 제한, 점수와 보상 계수
@@ -182,21 +182,21 @@ Catalog 로더는 다음을 모두 검사한 뒤에만 cache를 교체합니다.
 
 조회 메서드는 table을 재귀 복사해 반환합니다. 소비자가 catalog cache를 직접 바꿀 수 있게 하지 않습니다.
 
-`M2DataSetManifestData.cardinalityMode`는 확장 가능한 콘텐츠 표에는 `MINIMUM`, 행의 추가·삭제 자체가 schema/운영 계약인 고정 규칙 표에는 `EXACT`를 사용합니다. `EXACT` 표의 행을 의도적으로 바꿀 때는 같은 변경에서 `minRows`도 함께 갱신합니다.
+`DataSetManifestData.cardinalityMode`는 확장 가능한 콘텐츠 표에는 `MINIMUM`, 행의 추가·삭제 자체가 schema/운영 계약인 고정 규칙 표에는 `EXACT`를 사용합니다. `EXACT` 표의 행을 의도적으로 바꿀 때는 같은 변경에서 `minRows`도 함께 갱신합니다.
 
-문구는 실행 공간에 따라 두 저장소로 나눕니다. 클라이언트 화면 문구는 `M2LocaleData.csv`를 `PresentationCopyCatalogLogic`으로 읽고, 서버가 DTO·우편에 넣어야 하는 문구는 server-only `M2SystemTextData.csv`를 `SystemTextCatalogLogic`으로 읽습니다. 이름 금칙어는 `M2CharacterReservedNameData.csv`가 소유합니다. `.mlua`의 한국어 문자열 리터럴은 허용하지 않으며, release audit가 문구 key 누락과 사용되지 않는 고아 key도 막습니다.
+문구는 실행 공간에 따라 두 저장소로 나눕니다. 클라이언트 화면 문구는 `LocaleData.csv`를 `PresentationCopyCatalogLogic`으로 읽고, 서버가 DTO·우편에 넣어야 하는 문구는 server-only `SystemTextData.csv`를 `SystemTextCatalogLogic`으로 읽습니다. 이름 금칙어는 `CharacterReservedNameData.csv`가 소유합니다. `.mlua`의 한국어 문자열 리터럴은 허용하지 않으며, release audit가 문구 key 누락과 사용되지 않는 고아 key도 막습니다.
 
 ## 7. 기능 추가 위치를 고르는 법
 
 ### 새 스킬·장비·몬스터·아바타·던전
 
-코드에 ID 분기문을 추가하기 전에 `Asset_Management_Guide.md`의 대응 카탈로그를 수정합니다. 새 CSV는 같은 이름의 `.userdataset`, 고유 UUID, 용도에 맞는 `cardinalityMode`를 지정한 `M2DataSetManifestData.csv` 행을 함께 추가합니다. RUID는 비주얼 데이터셋에만 둡니다.
+코드에 ID 분기문을 추가하기 전에 `Asset_Management_Guide.md`의 대응 카탈로그를 수정합니다. 새 CSV는 같은 이름의 `.userdataset`, 고유 UUID, 용도에 맞는 `cardinalityMode`를 지정한 `DataSetManifestData.csv` 행을 함께 추가합니다. RUID는 비주얼 데이터셋에만 둡니다.
 
 ### 새 플레이어 저장 도메인
 
 1. payload를 소유할 `*DataComponent`에 schema, migration, validation을 구현합니다.
 2. 플레이어 model에 Component를 부착합니다.
-3. `M2PersistenceDomainData.csv`에 안정 `domainKey`, component type, 순서와 크기 한도를 추가합니다.
+3. `PersistenceDomainData.csv`에 안정 `domainKey`, component type, 순서와 크기 한도를 추가합니다.
 4. mutation은 전용 Application + UoW를 통해서만 수행합니다.
 5. 최초 계정, 구버전 migration, 중복 operation, 저장 실패 복원을 검증합니다.
 

@@ -28,7 +28,7 @@ script PresentationAssetCatalogLogic extends Logic
 		self.IsReady = self:EnsureLoaded()
 		local side = self:IsServer() and "SERVER" or "CLIENT"
 		if self.IsReady then
-			log("DE-ASSET CATALOG_READY side=" .. side .. " count=" .. tostring(self:Count()) .. " source=M2PresentationAssetData")
+			log("DE-ASSET CATALOG_READY side=" .. side .. " count=" .. tostring(self:Count()) .. " source=PresentationAssetData")
 		else
 			log_error("DE-ASSET CATALOG_INVALID side=" .. side)
 		end
@@ -37,7 +37,7 @@ script PresentationAssetCatalogLogic extends Logic
 	method boolean EnsureLoaded()
 		-- Builds a stable-key dictionary and rejects malformed or duplicate asset rows.
 		if self.IsReady and self.Entries ~= nil then return true end
-		local dataSet = _DataService:GetTable("M2PresentationAssetData")
+		local dataSet = _DataService:GetTable("PresentationAssetData")
 		if dataSet == nil then return false end
 		local entries = {}
 		local ownerSlots = {}
@@ -80,7 +80,7 @@ script PresentationAssetCatalogLogic extends Logic
 				replaceScope = replaceScope
 			}
 		end
-		local skillPresentation = _DataService:GetTable("M2SkillPresentationData")
+		local skillPresentation = _DataService:GetTable("SkillPresentationData")
 		if skillPresentation == nil then return false end
 		local skillNames = {}
 		local skillAliases = {}
@@ -98,7 +98,7 @@ script PresentationAssetCatalogLogic extends Logic
 			end
 		end
 		for alias, _ in pairs(skillAliases) do if skillNames[alias] ~= nil then return false end end
-		local skillVisualData = _DataService:GetTable("M2SkillVisualData")
+		local skillVisualData = _DataService:GetTable("SkillVisualData")
 		if skillVisualData == nil then return false end
 		local skillVisuals = {}
 		local skillVisualAliases = {}
@@ -124,7 +124,7 @@ script PresentationAssetCatalogLogic extends Logic
 		end
 		for alias, _ in pairs(skillVisualAliases) do if skillVisuals[alias] ~= nil then return false end end
 		for skillId, _ in pairs(skillNames) do if skillVisuals[skillId] == nil then return false end end
-		local equipmentVisualData = _DataService:GetTable("M2EquipmentVisualData")
+		local equipmentVisualData = _DataService:GetTable("EquipmentVisualData")
 		if equipmentVisualData == nil then return false end
 		local equipmentVisuals = {}
 		local equipmentVisualAliases = {}
@@ -153,10 +153,10 @@ script PresentationAssetCatalogLogic extends Logic
 		local avatarVisuals = {}
 		local avatarRowCount = 0
 		local avatarVisualData = nil
-		-- M2AvatarVisualData is intentionally server-only: clients receive the resolved
+		-- AvatarVisualData is intentionally server-only: clients receive the resolved
 		-- renderAppearance DTO and must not query a server-only UserDataSet.
 		if self:IsServer() then
-			avatarVisualData = _DataService:GetTable("M2AvatarVisualData")
+			avatarVisualData = _DataService:GetTable("AvatarVisualData")
 			if avatarVisualData == nil then return false end
 			avatarRowCount = avatarVisualData:GetRowCount()
 		end
@@ -189,7 +189,7 @@ script PresentationAssetCatalogLogic extends Logic
 				or entry.attackCoreAction == nil or entry.attackCoreAction == "" then return false end
 			avatarVisuals[templateId] = entry
 		end
-		local monsterVisuals = _DataService:GetTable("M2MonsterVisualData")
+		local monsterVisuals = _DataService:GetTable("MonsterVisualData")
 		if monsterVisuals == nil then return false end
 		local monsterEntries = {}
 		local monsterLocaleKeys = {}

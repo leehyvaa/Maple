@@ -21,26 +21,17 @@ script HeadlessCombatLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method void OnBeginPlay()
+		-- Startup validates only configuration. Full deterministic 3v3 probes belong to explicit QA,
+		-- because running two battles synchronously here blocks every world startup.
 		if not _CombatRuntimeCatalogLogic:EnsureLoaded() then
 			self.IsReady = false
 			log_error("DE-COMBAT RUNTIME_POLICY_INVALID")
 			return
 		end
-		local snapshots = self:BuildReadinessSnapshots()
-		local encounter = _CombatDefinitionRepositoryLogic:BuildCombatEncounter("BOSS")
-		local readinessSeed = _CombatRuntimeCatalogLogic:GetInteger("READINESS_SEED")
-		local first = self:RunBattle(snapshots, encounter, readinessSeed)
-		local second = self:RunBattle(snapshots, encounter, readinessSeed)
-		local firstSignature = self:BuildSignature(first)
-		local secondSignature = self:BuildSignature(second)
-		self.IsReady = firstSignature == secondSignature and first.budgetOk
-			and first.effectCoverage >= _CombatRuntimeCatalogLogic:GetInteger("READINESS_MIN_EFFECT_COVERAGE")
-		if self.IsReady then
-			log("DE-COMBAT READY signature=" .. firstSignature .. " effects=" .. tostring(first.effectCoverage)
-				.. " cues=" .. tostring(#first.cues))
-		else
-			log_error("DE-COMBAT READINESS_FAILED first=" .. firstSignature .. " second=" .. secondSignature)
-		end
+		self.IsReady = true
+		log("DE-COMBAT READY mode=CATALOG_ONLY decisionMs="
+			.. tostring(_CombatRuntimeCatalogLogic:GetInteger("AI_DECISION_INTERVAL_MS"))
+			.. " explicitQa=RunBattleTwice")
 	end
 
 	@ExecSpace("ServerOnly")
@@ -74,28 +65,85 @@ script HeadlessCombatLogic extends Logic
 		for _, unit in ipairs(units) do
 			self:PushCue(cues, { type = "SPAWN", tick = 0, unitId = unit.id, team = unit.team,
 				monsterId = unit.monsterId or "", positionMilli = unit.positionMilli, maxHp = unit.maxHp,
+				currentHp = unit.hp,
 				roleLabel = unit.roleLabel or "", skillId = unit.skill ~= nil and unit.skill.id or "", skillSource = unit.skillSource or "" })
 		end
-
+		
 		local maxTicks = encounter.kind == "BOSS" and self.BossMaxTicks or self.NormalMaxTicks
+		local movementCueInterval = _CombatRuntimeCatalogLogic:GetInteger("MOVEMENT_CUE_INTERVAL_TICKS")
+		local function findNextRelevantTick(currentTick)
+			local nextTick = maxTicks + 1
+			for _, unit in ipairs(units) do
+				if unit.alive then
+					if unit.state == "MOVING" then
+						nextTick = math.min(nextTick, math.max(currentTick + 1, unit.nextDecisionTick or currentTick + 1))
+					end
+					if unit.state == "WINDUP" or unit.state == "RECOVERY" then
+						nextTick = math.min(nextTick, math.max(currentTick + 1, unit.stateUntil or currentTick + 1))
+					elseif unit.state == "IDLE" then
+						nextTick = math.min(nextTick, math.max(currentTick + 1,
+							math.max(unit.nextActionTick or 1, unit.nextDecisionTick or 1)))
+					end
+					for _, status in pairs(unit.statuses or {}) do
+						if (status.tickInterval or 0) > 0 then
+							nextTick = math.min(nextTick, math.max(currentTick + 1, status.nextTick or currentTick + 1))
+						end
+						nextTick = math.min(nextTick, math.max(currentTick + 1, status.expireTick or currentTick + 1))
+					end
+					for _, shield in ipairs(unit.shieldStacks or {}) do
+						nextTick = math.min(nextTick, math.max(currentTick + 1, shield.expireTick or currentTick + 1))
+					end
+				end
+			end
+			for _, projectile in ipairs(projectiles) do
+				nextTick = math.min(nextTick, math.max(currentTick + 1, projectile.landingTick or currentTick + 1))
+			end
+			return math.max(currentTick + 1, nextTick)
+		end
+		local function appendSkippedMovementCues(currentTick, nextTick)
+			if #cues >= self.MaxCues - 1 then return end
+			for _, unit in ipairs(units) do if unit.alive and unit.state == "MOVING" then return end end
+			local remainder = currentTick % movementCueInterval
+			local sampleTick = currentTick + (remainder == 0 and movementCueInterval
+				or movementCueInterval - remainder)
+			local sampleLimit = math.min(maxTicks, nextTick - 1)
+			while sampleTick <= sampleLimit and #cues < self.MaxCues - 1 do
+				self:PushMovementCue(units, cues, sampleTick)
+				sampleTick += movementCueInterval
+			end
+		end
+		local function isActionStepDue(currentTick)
+			for _, unit in ipairs(units) do
+				if unit.alive then
+					local stunned = unit.statuses["STUN"] ~= nil
+					if (stunned and unit.state ~= "STUNNED") or (not stunned and unit.state == "STUNNED") then return true end
+					if (unit.state == "WINDUP" or unit.state == "RECOVERY")
+						and currentTick >= (unit.stateUntil or 0) then return true end
+					if (unit.state == "IDLE" or unit.state == "MOVING")
+						and currentTick >= (unit.nextActionTick or 1)
+						and currentTick >= (unit.nextDecisionTick or 1) then return true end
+				end
+			end
+			return false
+		end
 		local winner = "TIMEOUT"
 		local endTick = maxTicks
-		for tick = 1, maxTicks do
-			self:TickStatuses(units, cues, tick, coverage)
-			self:TickShields(units, cues, tick)
-			self:LandProjectiles(units, projectiles, cues, tick, rng, coverage)
-			self:MarkDeaths(units, cues, tick)
-			if self:CountAlive(units, "PARTY") == 0 then winner = "MONSTER" end
-			if self:CountAlive(units, "MONSTER") == 0 then winner = "PARTY" end
+		local tick = 1
+		while tick <= maxTicks do
+			_HeadlessCombatEffectLogic:AdvanceTick(units, projectiles, cues, tick, rng, coverage)
+			winner = _HeadlessCombatResultLogic:EvaluateWinner(units, cues, tick)
 			if winner ~= "TIMEOUT" then endTick = tick break end
-
-			for _, unit in ipairs(units) do
-				if unit.alive then self:StepUnit(unit, units, projectiles, cues, tick, rng, coverage) end
+		
+			if isActionStepDue(tick) then
+				_HeadlessCombatActionLogic:StepUnits(units, units, projectiles, cues, tick, rng, coverage)
+				_HeadlessCombatResultLogic:MarkDeaths(units, cues, tick)
 			end
-			self:MarkDeaths(units, cues, tick)
-			if tick % _CombatRuntimeCatalogLogic:GetInteger("MOVEMENT_CUE_INTERVAL_TICKS") == 0 then self:PushMovementCue(units, cues, tick) end
+			if tick % movementCueInterval == 0 then self:PushMovementCue(units, cues, tick) end
+			local nextTick = findNextRelevantTick(tick)
+			appendSkippedMovementCues(tick, nextTick)
+			tick = nextTick
 		end
-
+		
 		if winner == "TIMEOUT" then winner = _CombatRuntimeCatalogLogic:GetString("TIMEOUT_WINNER") end
 		self:PushCue(cues, { type = "END", tick = endTick, winner = winner })
 		local partyStates = {}
@@ -103,7 +151,9 @@ script HeadlessCombatLogic extends Logic
 		local partyDamageTaken = 0
 		local partyPrevented = 0
 		local partyHealing = 0
+		local aiDecisionCount = 0
 		for _, unit in ipairs(units) do
+			aiDecisionCount += unit.aiDecisionCount or 0
 			if unit.team == "PARTY" then
 				local hpBp = math.floor(math.max(0, unit.hp) * basisPoints / math.max(1, unit.maxHp))
 				table.insert(partyStates, { characterId = unit.characterId, hp = unit.hp, maxHp = unit.maxHp, hpBp = hpBp,
@@ -120,6 +170,9 @@ script HeadlessCombatLogic extends Logic
 			simRuleVersion = self.SimRuleVersion,
 			seed = seed,
 			stepMs = self.StepMs,
+			aiDecisionIntervalMs = _CombatRuntimeCatalogLogic:GetInteger("AI_DECISION_INTERVAL_MS"),
+			aiDecisionIntervalTicks = math.max(1, math.ceil(_CombatRuntimeCatalogLogic:GetInteger("AI_DECISION_INTERVAL_MS") / self.StepMs)),
+			aiDecisionCount = aiDecisionCount,
 			stepSeconds = self.StepMs / _CombatRuntimeCatalogLogic:GetInteger("MILLISECONDS_PER_SECOND"),
 			cueLimit = self.MaxCues,
 			maxTicks = maxTicks,

@@ -47,6 +47,21 @@ script ExpeditionDispatchSelectionPolicyLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method boolean IsCanonicalManualRunLock(table snapshot, table character)
+		-- Treats ActiveRun as the canonical owner so terminal or orphaned runLockId values cannot block dispatch.
+		if character == nil or character.runLockId == nil or character.runLockId == "" then return false end
+		local activeRun = snapshot ~= nil and snapshot.activeRun or nil
+		if activeRun == nil or (activeRun.state ~= "ACTIVE_WAITING_INPUT"
+			and activeRun.state ~= "FINISHED_UNCLAIMED") then return false end
+		local run = activeRun.run
+		if run == nil or run.runId ~= character.runLockId then return false end
+		for _, memberId in ipairs(run.memberIds or {}) do
+			if memberId == character.characterId then return true end
+		end
+		return false
+	end
+
+	@ExecSpace("ClientOnly")
 	method string GetSquadJobLockReason(table snapshot, table squad)
 		if snapshot == nil or squad == nil then return "" end
 		local members = {}
@@ -68,7 +83,7 @@ script ExpeditionDispatchSelectionPolicyLogic extends Logic
 	method string CharacterLockLabel(table snapshot, table character)
 		if character == nil or character.retired == true then return _PresentationCopyCatalogLogic:Text("ui.dispatch.034") end
 		if character.injury ~= nil and character.injury.severity == "HEAVY" then return _PresentationCopyCatalogLogic:Text("ui.dispatch.035") end
-		if character.runLockId ~= nil and character.runLockId ~= "" then return _PresentationCopyCatalogLogic:Text("ui.dispatch.036") end
+		if self:IsCanonicalManualRunLock(snapshot, character) then return _PresentationCopyCatalogLogic:Text("ui.dispatch.036") end
 		if character.pendingLevelUps ~= nil and (character.pendingLevelUps.count or 0) > 0 then return _PresentationCopyCatalogLogic:Text("ui.dispatch.037") end
 		for key, job in pairs(snapshot ~= nil and snapshot.pendingJobs or {}) do
 			if key ~= "schemaVersion" and self:IsCharacterLockingJob(job) then
@@ -136,8 +151,7 @@ script ExpeditionDispatchSelectionPolicyLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method table BuildMemberSelection(table snapshot, table rosterCharacters, table selectedMemberIds,
-		string selectedDetailCharacterId)
+	method table BuildMemberSelection(table snapshot, table rosterCharacters, table selectedMemberIds, string selectedDetailCharacterId)
 		local squadRules = snapshot ~= nil and snapshot.squadRules or nil
 		local memberRequired = squadRules ~= nil and (squadRules.regularMemberRequired or 0) or 0
 		local entries = {}

@@ -26,10 +26,10 @@
 | Alliance·Season use case | `EndgameApplicationLogic.mlua` |
 | 개인 저장 | `PlayerDBManagerComponent.mlua`, `PlayerSaveCoordinatorComponent.mlua` |
 | 저장 도메인 매핑 | `PersistenceDomainRegistryLogic.mlua` |
-| 정적 데이터 | `MasterDataRepositoryLogic.mlua`, `Data/M2/*.csv` |
-| 에셋 교체 | `Data/M2/M2PresentationAssetData.csv`, `Assets/PresentationAssetCatalogLogic.mlua` |
+| 정적 데이터 | `MasterDataRepositoryLogic.mlua`, `Data/Catalogs/*.csv` |
+| 에셋 교체 | `Data/Catalogs/PresentationAssetData.csv`, `Assets/PresentationAssetCatalogLogic.mlua` |
 | 화면 전환 | `UIScreenCoordinatorLogic.mlua`, `UIScreenStateLogic.mlua` |
-| M1 화면 View | `ExpeditionPresentationUILogic.mlua` |
+| 전투 리플레이 View | `ExpeditionPresentationUILogic.mlua` |
 | 리플레이 시간축 | `CombatReplayDirectorLogic.mlua` |
 | 서버 전투 | `HeadlessCombatLogic.mlua` |
 

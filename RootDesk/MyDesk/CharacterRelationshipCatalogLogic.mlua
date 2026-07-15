@@ -1,0 +1,124 @@
+@Logic
+script CharacterRelationshipCatalogLogic extends Logic
+
+	property table Numbers = nil
+
+	property table Strings = nil
+
+	property table Levels = nil
+
+	property boolean IsReady = false
+
+	@ExecSpace("ServerOnly")
+	method void OnBeginPlay()
+		if self:EnsureLoaded() then
+			log("DE-DATA CHARACTER_RELATIONSHIP_CATALOG_OK source=CharacterRelationshipRuleData")
+		else
+			log_error("DE-DATA CHARACTER_RELATIONSHIP_CATALOG_INVALID")
+		end
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean EnsureLoaded()
+		if self.IsReady and self.Numbers ~= nil and self.Strings ~= nil and self.Levels ~= nil then return true end
+		local data = _DataService:GetTable("CharacterRelationshipRuleData")
+		local levelData = _DataService:GetTable("CharacterRelationshipLevelData")
+		if data == nil or data:GetRowCount() < 1 or levelData == nil or levelData:GetRowCount() < 1 then return false end
+		local numbers = {}
+		local strings = {}
+		for row = 1, data:GetRowCount() do
+			local ruleId = data:GetCell(row, "ruleId") or ""
+			local valueKind = string.upper(data:GetCell(row, "valueKind") or "")
+			if ruleId == "" or numbers[ruleId] ~= nil or strings[ruleId] ~= nil then return false end
+			if valueKind == "NUMBER" then
+				local value = tonumber(data:GetCell(row, "numberValue"))
+				if value == nil or value ~= math.floor(value) or value < 0 then return false end
+				numbers[ruleId] = value
+			elseif valueKind == "STRING" then
+				local value = data:GetCell(row, "stringValue") or ""
+				if value == "" then return false end
+				strings[ruleId] = value
+			else
+				return false
+			end
+		end
+		local levels = {}
+		local previousPoints = -1
+		for row = 1, levelData:GetRowCount() do
+			local level = tonumber(levelData:GetCell(row, "level"))
+			local minPoints = tonumber(levelData:GetCell(row, "minPoints"))
+			local note = levelData:GetCell(row, "operatorNote") or ""
+			if levelData:GetCell(row, "enabled") ~= "true" or level == nil or level ~= math.floor(level)
+				or level ~= row or minPoints == nil or minPoints ~= math.floor(minPoints)
+				or minPoints < 0 or minPoints <= previousPoints or note == "" then return false end
+			levels[level] = { level = level, minPoints = minPoints, operatorNote = note }
+			previousPoints = minPoints
+		end
+		for _, ruleId in ipairs({
+			"RELATIONSHIP_CARRY_SCALE",
+			"PASSIVE_BP_TO_MILLI_DIVISOR", "EXPEDITION_FAVOR_BASE_POINTS",
+			"EXPEDITION_VICTORY_FAVOR_BONUS", "EXPEDITION_BOSS_FAVOR_BONUS",
+			"PAIR_FAVOR_BASE_POINTS", "PAIR_VICTORY_FAVOR_BONUS", "INTERACTION_FAVOR_POINTS",
+			"INTERACTION_COOLDOWN_MS", "IDEMPOTENCY_HISTORY_LIMIT", "PROCESSED_RUN_HISTORY_LIMIT",
+			"SPECIAL_DIALOGUE_HISTORY_LIMIT", "SPECIAL_DIALOGUE_BOND_LEVEL", "VETERAN_EXPEDITION_COUNT",
+			"VICTORY_RETAINED_BP", "HALL_MIN_PROMOTION", "HALL_MIN_LEVEL", "HALL_MIN_EXPEDITIONS",
+			"HALL_MIN_BOSS_WINS", "HALL_PASSIVE_PER_CHARACTER_BP", "HALL_PASSIVE_MAX_BP"
+		}) do
+			if numbers[ruleId] == nil then return false end
+		end
+		for _, ruleId in ipairs({ "BOND_DIALOGUE_BOSS", "BOND_DIALOGUE_VICTORY", "BOND_DIALOGUE_DEFEAT" }) do
+			if strings[ruleId] == nil then return false end
+		end
+		if numbers.RELATIONSHIP_CARRY_SCALE < 1 or numbers.PASSIVE_BP_TO_MILLI_DIVISOR < 1 then return false end
+		self.Numbers = numbers
+		self.Strings = strings
+		self.Levels = levels
+		self.IsReady = true
+		return true
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer GetInteger(string ruleId)
+		if not self:EnsureLoaded() then return 0 end
+		return self.Numbers[ruleId or ""] or 0
+	end
+
+	@ExecSpace("ServerOnly")
+	method string GetString(string ruleId)
+		if not self:EnsureLoaded() then return "" end
+		return self.Strings[ruleId or ""] or ""
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer RelationshipLevel(integer points)
+		if not self:EnsureLoaded() then return 0 end
+		local safePoints = math.max(0, points or 0)
+		for index = #self.Levels, 1, -1 do
+			local entry = self.Levels[index]
+			if safePoints >= entry.minPoints then
+				return entry.level
+			end
+		end
+		return 0
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GetRelationshipLevels()
+		if not self:EnsureLoaded() then return {} end
+		local result = {}
+		for _, entry in ipairs(self.Levels) do
+			table.insert(result, { level = entry.level, minPoints = entry.minPoints,
+				operatorNote = entry.operatorNote })
+		end
+		return result
+	end
+
+	@ExecSpace("ServerOnly")
+	method string FormatDialogue(string context, string firstName, string secondName)
+		local template = self:GetString("BOND_DIALOGUE_" .. string.upper(context or ""))
+		local withFirst, firstCount = string.gsub(template, "{first}", function() return firstName or "" end)
+		local result, secondCount = string.gsub(withFirst, "{second}", function() return secondName or "" end)
+		return result
+	end
+
+end

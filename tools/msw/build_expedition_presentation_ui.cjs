@@ -45,7 +45,7 @@ function button(path, value, options = {}) {
   });
 }
 function sprite(path, options = {}) {
-  // UIBuilder's generic sprite default is a dark 23.5%-opaque tint.  M1's
+  // UIBuilder's generic sprite default is a dark 23.5%-opaque tint. The replay's
   // authored resources are final artwork, so render them at a neutral tint.
   b.sprite(path, { color: "#FFFFFF", alpha: 1, ...options });
 }

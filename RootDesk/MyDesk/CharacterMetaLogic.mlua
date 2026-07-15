@@ -1,8 +1,6 @@
 @Logic
 script CharacterMetaLogic extends Logic
 
-	property number PollElapsed = 0
-
 	property integer ClientSequence = 0
 
 	property string LastOperation = ""
@@ -15,7 +13,8 @@ script CharacterMetaLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method void OnBeginPlay()
-		log("DE-ARCH CHARACTER_META_FACADE_READY layers=Domain,Application,Facade")
+		-- Announces that expedition progression is now applied inside settlement transactions instead of global polling.
+		log("DE-ARCH CHARACTER_META_FACADE_READY layers=Domain,Application,Facade mode=EVENT_DRIVEN")
 	end
 
 	@ExecSpace("ServerOnly")
@@ -29,8 +28,7 @@ script CharacterMetaLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method table BuildAppearance(string ownerProfileCode, string characterId, integer hairIndex,
-		integer faceIndex, integer outfitIndex)
+	method table BuildAppearance(string ownerProfileCode, string characterId, integer hairIndex, integer faceIndex, integer outfitIndex)
 		return _CharacterMetaDomainLogic:BuildAppearance(ownerProfileCode, characterId,
 			hairIndex, faceIndex, outfitIndex)
 	end
@@ -192,8 +190,7 @@ script CharacterMetaLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method void HandleCustomize(string userId, string characterId, integer hairIndex, integer faceIndex,
-		integer outfitIndex, string wingCosmeticId, string operationId)
+	method void HandleCustomize(string userId, string characterId, integer hairIndex, integer faceIndex, integer outfitIndex, string wingCosmeticId, string operationId)
 		self:DispatchResult(_CharacterMetaApplicationLogic:HandleCustomize(userId, characterId,
 			hairIndex, faceIndex, outfitIndex, wingCosmeticId, operationId), userId)
 	end
@@ -205,15 +202,13 @@ script CharacterMetaLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method void HandleResolvePersonality(string userId, string characterId, boolean applyCandidate,
-		string operationId)
+	method void HandleResolvePersonality(string userId, string characterId, boolean applyCandidate, string operationId)
 		self:DispatchResult(_CharacterMetaApplicationLogic:HandleResolvePersonality(
 			userId, characterId, applyCandidate, operationId), userId)
 	end
 
 	@ExecSpace("ServerOnly")
-	method void HandleResolveInstructorTendency(string userId, string instructorId, string tendency,
-		string operationId)
+	method void HandleResolveInstructorTendency(string userId, string instructorId, string tendency, string operationId)
 		self:DispatchResult(_CharacterMetaApplicationLogic:HandleResolveInstructorTendency(
 			userId, instructorId, tendency, operationId), userId)
 	end
@@ -226,6 +221,12 @@ script CharacterMetaLogic extends Logic
 
 	@ExecSpace("Client")
 	method void ReceiveMetaResult(string operation, boolean ok, string code, string payloadJson)
+		-- Publishes the character-meta result and invalidates the general snapshot after any mutation channel.
+		if operation ~= "Snapshot" then
+			local player = _UserService.LocalPlayer
+			local bridge = isvalid(player) and player:GetComponent("script.GameRequestBridgeComponent") or nil
+			if bridge ~= nil then bridge:InvalidateSnapshotCache("CharacterMeta:" .. tostring(operation)) end
+		end
 		self.LastOperation = operation
 		self.LastResultOk = ok
 		self.LastCode = code
@@ -234,16 +235,6 @@ script CharacterMetaLogic extends Logic
 		_UIPresentationEventBusLogic:Publish("CHARACTER_META_RESULT", operation, _HttpService:JSONEncode({
 			ok = ok, code = code, payloadJson = payloadJson or "", sequence = self.ClientSequence }))
 		log("DE-GDD09 CLIENT_RESULT operation=" .. operation .. " ok=" .. tostring(ok) .. " code=" .. code)
-	end
-
-	@ExecSpace("ServerOnly")
-	method void OnUpdate(number delta)
-		self.PollElapsed += delta
-		if self.PollElapsed < 2 then return end
-		self.PollElapsed = 0
-		for _, owner in ipairs(_UserService.UserEntities.Values) do
-			if isvalid(owner) then _CharacterMetaApplicationLogic:RefreshOwner(owner) end
-		end
 	end
 
 end

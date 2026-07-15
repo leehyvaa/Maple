@@ -109,26 +109,26 @@ script ExplorationRuleCatalogLogic extends Logic
 	method boolean EnsureLoaded()
 		-- Atomically parses and validates every exploration dataset before publishing it.
 		if self.IsReady and self.Themes ~= nil and self.NumberRules ~= nil then return true end
-		local themeData = _DataService:GetTable("M2ExplorationThemeRuleData")
-		local terrainData = _DataService:GetTable("M2ExplorationTerrainRuleData")
-		local elementData = _DataService:GetTable("M2ExplorationElementRuleData")
-		local gradeData = _DataService:GetTable("M2ExplorationGradeRuleData")
-		local exhaustionData = _DataService:GetTable("M2ExplorationExhaustionRuleData")
-		local weeklyData = _DataService:GetTable("M2ExplorationWeeklyModifierData")
-		local numberData = _DataService:GetTable("M2ExplorationNumericRuleData")
-		local difficultyData = _DataService:GetTable("M2ExplorationDifficultyRuleData")
-		local miniGameData = _DataService:GetTable("M2ExplorationMiniGameRuleData")
-		local closureData = _DataService:GetTable("M2ExplorationClosureStateData")
-		local actionData = _DataService:GetTable("M2ExplorationActionRuleData")
-		local traceData = _DataService:GetTable("M2ExplorationTraceTierData")
-		local statBandData = _DataService:GetTable("M2ExplorationStatBandData")
-		local contentThemeData = _DataService:GetTable("M2ContentThemeData")
-		local dungeonCatalogData = _DataService:GetTable("M2DungeonCatalogData")
+		local themeData = _DataService:GetTable("ExplorationThemeRuleData")
+		local terrainData = _DataService:GetTable("ExplorationTerrainRuleData")
+		local elementData = _DataService:GetTable("ExplorationElementRuleData")
+		local gradeData = _DataService:GetTable("ExplorationGradeRuleData")
+		local exhaustionData = _DataService:GetTable("ExplorationExhaustionRuleData")
+		local weeklyData = _DataService:GetTable("ExplorationWeeklyModifierData")
+		local numberData = _DataService:GetTable("ExplorationNumericRuleData")
+		local difficultyData = _DataService:GetTable("ExplorationDifficultyRuleData")
+		local miniGameData = _DataService:GetTable("ExplorationMiniGameRuleData")
+		local closureData = _DataService:GetTable("ExplorationClosureStateData")
+		local actionData = _DataService:GetTable("ExplorationActionRuleData")
+		local traceData = _DataService:GetTable("ExplorationTraceTierData")
+		local statBandData = _DataService:GetTable("ExplorationStatBandData")
+		local contentThemeData = _DataService:GetTable("ContentThemeData")
+		local dungeonCatalogData = _DataService:GetTable("DungeonCatalogData")
 		if themeData == nil or terrainData == nil or elementData == nil or gradeData == nil or exhaustionData == nil
 			or weeklyData == nil or numberData == nil or difficultyData == nil or miniGameData == nil
 			or closureData == nil or actionData == nil or traceData == nil or statBandData == nil
 			or contentThemeData == nil or dungeonCatalogData == nil then return false end
-
+		
 		local themes = {}
 		local themeMatchers = {}
 		local matcherOwners = {}
@@ -163,7 +163,7 @@ script ExplorationRuleCatalogLogic extends Logic
 		for _, themeId in ipairs({ "DEFAULT", "FOREST", "LAVA", "RUINS", "SNOW", "GLACIER", "UNDERWATER" }) do
 			if themes[themeId] == nil then return false end
 		end
-
+		
 		local elements = {}
 		local elementAliases = {}
 		local allowedThemeValueFields = { fireEffectBp = true, electricEffectBp = true, iceEffectBp = true }
@@ -184,7 +184,7 @@ script ExplorationRuleCatalogLogic extends Logic
 			end
 		end
 		for _, elementId in ipairs({ "FIRE", "ELECTRIC", "ICE" }) do if elements[elementId] == nil then return false end end
-
+		
 		local terrains = {}
 		local terrainAliases = {}
 		for row = 1, terrainData:GetRowCount() do
@@ -204,7 +204,7 @@ script ExplorationRuleCatalogLogic extends Logic
 			end
 		end
 		for _, terrainId in ipairs({ "SAFE", "ROUGH", "DESERT" }) do if terrains[terrainId] == nil then return false end end
-
+		
 		local grades = {}
 		local gradeAliases = {}
 		local gradeSortOrders = {}
@@ -264,7 +264,7 @@ script ExplorationRuleCatalogLogic extends Logic
 					or gradeOrder ~= grades[gradeId].sortOrder then return false end
 			end
 		end
-
+		
 		local exhaustionBands = {}
 		local exhaustionThresholds = {}
 		for row = 1, exhaustionData:GetRowCount() do
@@ -288,7 +288,7 @@ script ExplorationRuleCatalogLogic extends Logic
 		end
 		table.sort(exhaustionBands, function(a, b) return a.minimumCount < b.minimumCount end)
 		if #exhaustionBands < 1 or exhaustionBands[1].minimumCount ~= 0 then return false end
-
+		
 		local weeklyModifiers = {}
 		local weeklyIds = {}
 		local weeklySortOrders = {}
@@ -326,7 +326,7 @@ script ExplorationRuleCatalogLogic extends Logic
 		end
 		table.sort(weeklyModifiers, function(a, b) return a.sortOrder < b.sortOrder end)
 		if #weeklyModifiers < 1 then return false end
-
+		
 		local numberRules = {}
 		for row = 1, numberData:GetRowCount() do
 			local enabled = self:ParseBoolean(numberData:GetCell(row, "enabled"))
@@ -461,7 +461,7 @@ script ExplorationRuleCatalogLogic extends Logic
 			or numberRules.MANUAL_BOSS_CONTRIBUTION_DAMAGE_WEIGHT
 				+ numberRules.MANUAL_BOSS_CONTRIBUTION_TANKING_WEIGHT
 				+ numberRules.MANUAL_BOSS_CONTRIBUTION_HEALING_WEIGHT ~= numberRules.MANUAL_BP_FULL then return false end
-
+		
 		local difficulties = {}
 		local difficultyAliases = {}
 		for row = 1, difficultyData:GetRowCount() do
@@ -486,7 +486,7 @@ script ExplorationRuleCatalogLogic extends Logic
 		for _, difficultyId in ipairs({ "EASY", "NORMAL", "HARD", "SPECIAL" }) do
 			if difficulties[difficultyId] == nil then return false end
 		end
-
+		
 		local miniGames = {}
 		local miniGameAliases = {}
 		local miniGameSortOrders = {}
@@ -524,7 +524,7 @@ script ExplorationRuleCatalogLogic extends Logic
 		for _, miniGameId in ipairs({ "DEFAULT", "MINING", "LOCKPICK", "RUIN_DEVICE", "TRAP_AGILITY" }) do
 			if miniGames[miniGameId] == nil then return false end
 		end
-
+		
 		local closureStates = {}
 		local closureIds = {}
 		local closureSortOrders = {}
@@ -557,7 +557,7 @@ script ExplorationRuleCatalogLogic extends Logic
 			previousClosureMax = entry.maxRemainingTurns
 		end
 		for _, state in ipairs({ "CLOSED", "UNSTABLE", "WARNING", "NORMAL" }) do if not closureIds[state] then return false end end
-
+		
 		local actions = {}
 		local allowedThemeEffects = { POST_COMBAT_SUPPLY = true, REST_HEAL = true,
 			REWARD_QUALITY = true, TRACE_DURATION = true }
@@ -587,7 +587,7 @@ script ExplorationRuleCatalogLogic extends Logic
 			"COMBAT", "BATTLE", "PVP", "MINING", "COMBAT_END", "GIMMICK_FAIL", "TRACE_CREATED" }) do
 			if actions[actionId] == nil then return false end
 		end
-
+		
 		local traceTiers = {}
 		local traceIds = {}
 		local traceSortOrders = {}
@@ -614,7 +614,7 @@ script ExplorationRuleCatalogLogic extends Logic
 				or entry.maxDifferenceInclusive <= previousTraceMax) then return false end
 			if entry.maxDifferenceInclusive ~= nil then previousTraceMax = entry.maxDifferenceInclusive end
 		end
-
+		
 		local statBands = {}
 		local statBandKeys = {}
 		local statBandSortOrders = {}
@@ -647,7 +647,7 @@ script ExplorationRuleCatalogLogic extends Logic
 				previousMinimum = entry.minStat
 			end
 		end
-
+		
 		self.Themes = themes
 		self.ThemeMatchers = themeMatchers
 		self.Elements = elements

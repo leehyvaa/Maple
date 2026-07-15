@@ -5,7 +5,8 @@ script SkillEquipmentApplicationLogic extends Logic
 	method table Result(Entity owner, table domainResult)
 		return {
 			ok = domainResult.ok, code = domainResult.code,
-			payloadJson = owner:GetComponent("script.PlayerDBManagerComponent"):BuildClientSnapshotJson(),
+			payloadJson = domainResult.ok
+				and owner:GetComponent("script.PlayerDBManagerComponent"):BuildClientSnapshotJson() or "",
 			version = domainResult.version or 0
 		}
 	end
@@ -248,8 +249,7 @@ script SkillEquipmentApplicationLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method table EquipItem(Entity owner, string characterId, string itemInstanceId,
-		integer expectedVersion, string clientActionId)
+	method table EquipItem(Entity owner, string characterId, string itemInstanceId, integer expectedVersion, string clientActionId)
 		local inventory = owner:GetComponent("script.PlayerInventoryComponent")
 		local characters = owner:GetComponent("script.CharacterDataComponent")
 		if inventory == nil or characters == nil then
@@ -279,8 +279,7 @@ script SkillEquipmentApplicationLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method table UnequipItem(Entity owner, string characterId, string slot,
-		integer expectedVersion, string clientActionId)
+	method table UnequipItem(Entity owner, string characterId, string slot, integer expectedVersion, string clientActionId)
 		local inventory = owner:GetComponent("script.PlayerInventoryComponent")
 		local characters = owner:GetComponent("script.CharacterDataComponent")
 		if inventory == nil or characters == nil then

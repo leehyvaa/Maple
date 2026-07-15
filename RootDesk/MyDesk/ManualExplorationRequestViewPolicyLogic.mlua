@@ -22,6 +22,15 @@ script ManualExplorationRequestViewPolicyLogic extends Logic
 			log_warning("DE-MANUAL REQUEST_TIMEOUT operation=" .. timedOutOperation .. " recovery=Load")
 		else
 			local loadKind = state.awaitingLoadKind
+			if string.sub(loadKind or "", 1, string.len("DETAIL:")) == "DETAIL:" then
+				state.awaitingLoadKind = "TIMEOUT_RECOVERY"
+				state.pendingRequestId = ""
+				state.requestDeadline = state.now + state.requestTimeoutSeconds
+				plan.status = _PresentationCopyCatalogLogic:Text("ui.manual.002")
+				plan.request = { kind = "LOAD", prefix = "manual-detail-timeout-reload-" }
+				log_warning("DE-MANUAL REQUEST_TIMEOUT operation=ManualRunDetail recovery=Load")
+				return plan
+			end
 			state.awaitingLoadKind = ""
 			state.pendingRequestId = ""
 			state.conflictReloadPending = false
@@ -41,7 +50,7 @@ script ManualExplorationRequestViewPolicyLogic extends Logic
 		state.pendingRequestId = ""
 		state.requestDeadline = 0
 		if not resultOk then
-			if operation == "Load" then state.awaitingLoadKind = "" end
+			if operation == "Load" or operation == "ManualRunDetail" then state.awaitingLoadKind = "" end
 			if operation == "StartRun" then state.startRequestPending = false end
 			if resultCode == "VERSION_CONFLICT" and (operation == "StartRun" or operation == "ManualCommand") then
 				state.pendingCommand = ""
@@ -86,8 +95,8 @@ script ManualExplorationRequestViewPolicyLogic extends Logic
 			end
 			return plan
 		end
-
-		if operation == "Load" then
+		
+		if operation == "Load" or operation == "ManualRunDetail" then
 			local loadKind = state.awaitingLoadKind
 			state.awaitingLoadKind = ""
 			state.conflictReloadPending = false
@@ -98,6 +107,20 @@ script ManualExplorationRequestViewPolicyLogic extends Logic
 				plan.interactionEnabled = false
 				log_warning("DE-MANUAL LOAD_PAYLOAD_INVALID kind=" .. tostring(loadKind))
 				return plan
+			end
+			if operation == "Load" and active.state ~= "CLAIMED" and active.state ~= "NONE"
+				and active.state ~= "FINISHED_UNCLAIMED" and active.run ~= nil
+				and active.run.manual ~= nil and active.run.manual.graph == nil then
+				state.awaitingLoadKind = "DETAIL:" .. tostring(loadKind)
+				state.requestDeadline = state.now + state.requestTimeoutSeconds
+				plan.interactionEnabled = false
+				plan.request = { kind = "DETAIL", prefix = "manual-run-detail-" }
+				log("DE-OPT MANUAL_DETAIL_REQUEST state=" .. tostring(active.state)
+					.. " version=" .. tostring(active.version))
+				return plan
+			end
+			if operation == "ManualRunDetail" and string.sub(loadKind, 1, string.len("DETAIL:")) == "DETAIL:" then
+				loadKind = string.sub(loadKind, string.len("DETAIL:") + 1)
 			end
 			if loadKind == "CANCEL_RECOVERY" and (active.state == "CLAIMED" or active.state == "NONE") then
 				plan.clearTimers = true
@@ -154,7 +177,7 @@ script ManualExplorationRequestViewPolicyLogic extends Logic
 			end
 			return plan
 		end
-
+		
 		if operation ~= "StartRun" and operation ~= "ManualCommand" then return plan end
 		if operation == "StartRun" then
 			state.startRequestPending = false
@@ -206,7 +229,10 @@ script ManualExplorationRequestViewPolicyLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method table PlanCommandPresentation(table result, string payloadJson, string pendingCommand, table activeActivity, table playerParty)
-		if result.replay ~= nil then return { action = "REPLAY", payloadJson = payloadJson } end
+		-- Separates completed request ownership from the presentation that follows its response.
+		if result.replay ~= nil then
+			return { action = "REPLAY", payloadJson = payloadJson, clearPendingCommand = true }
+		end
 		if result.stopReason == "MINIGAME" then
 			local nextActivity = playerParty ~= nil and playerParty.pendingActivity or nil
 			local continues = pendingCommand == "MINIGAME_COMPLETE" and activeActivity ~= nil
@@ -216,7 +242,8 @@ script ManualExplorationRequestViewPolicyLogic extends Logic
 				activity = nextActivity, clearPendingCommand = true }
 		end
 		if result.stopReason == "EVENT_PRESENTATION" then
-			return { action = "START_EVENT", activity = playerParty ~= nil and playerParty.pendingActivity or nil }
+			return { action = "START_EVENT", activity = playerParty ~= nil and playerParty.pendingActivity or nil,
+				clearPendingCommand = true }
 		end
 		local plan = { action = "NONE", clearPendingCommand = true }
 		if pendingCommand == "MINIGAME_COMPLETE" then plan.hideActivity = true plan.hideMiniGame = true plan.showMap = true

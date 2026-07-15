@@ -33,24 +33,45 @@ script AutoSnapshotRetentionLogic extends Logic
 			environmentSnapshot = job.snapshot.environmentSnapshot,
 			weeklySeed = job.snapshot.weeklySeed, weeklyMutation = job.snapshot.weeklyMutation,
 			consumableBuffSnapshot = job.snapshot.consumableBuffSnapshot }
-		return { schemaVersion = 1, explorationId = job.jobId,
+		local simulationRun = simulation.run or {}
+		return { schemaVersion = 2, explorationId = job.jobId,
 			storageKey = job.snapshotStorageKey or ("auto-snapshot:" .. tostring(job.jobId)),
 			completedAtUtcMs = completedAtUtcMs, purgeAtUtcMs = completedAtUtcMs + self.DetailRetentionMs,
-			detail = detailedInput, replay = { schemaVersion = 1, decisionTrace = simulation.run.decisionTrace or {} },
+			detail = detailedInput, replay = { schemaVersion = 1,
+				dungeonId = job.dungeonId, dungeonName = job.dungeonName,
+				memberIds = job.snapshot.memberIds, decisionTrace = simulationRun.decisionTrace or {},
+				parties = simulationRun.parties or {}, playerPartyId = simulationRun.playerPartyId or "",
+				graph = simulationRun.graph or {}, environment = simulationRun.environment or {} },
 			resultSummary = report.summary or {}, report = report }
 	end
 
 	@ExecSpace("ServerOnly")
-	method table Archive(table data, table job, table simulation, integer completedAtUtcMs)
+	method table Archive(Entity owner, table data, table job, table simulation, integer completedAtUtcMs)
 		self:EnsureBuckets(data)
 		local record = self:BuildArchiveRecord(job, simulation, completedAtUtcMs)
-		data.autoSnapshotArchive[job.jobId] = record
+		local player = owner ~= nil and owner.PlayerComponent or nil
+		local profileCode = player ~= nil and (player.ProfileCode or "") or ""
+		if profileCode == "" then return { ok = false, code = "AUTO_ARCHIVE_OWNER_MISSING" } end
+		local storage = _DataStorageService:GetUserDataStorage(profileCode)
+		local code = storage:SetAndWait(record.storageKey, _HttpService:JSONEncode(record))
+		if code ~= 0 then return { ok = false, code = "AUTO_ARCHIVE_SAVE_" .. tostring(code) } end
 		job.snapshotStorageKey = record.storageKey
 		job.snapshotPurgeAtUtcMs = record.purgeAtUtcMs
 		job.snapshotRetained = true
-		log("DE-GDD10 AUTO_SNAPSHOT_ARCHIVED job=" .. tostring(job.jobId)
+		log("DE-GDD10 AUTO_SNAPSHOT_ARCHIVED storage=separate-key job=" .. tostring(job.jobId)
 			.. " purgeAt=" .. tostring(record.purgeAtUtcMs))
-		return record
+		return { ok = true, code = "OK", record = record, storageKey = record.storageKey,
+			purgeAtUtcMs = record.purgeAtUtcMs }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table LoadArchive(Entity owner, string storageKey)
+		local player = owner ~= nil and owner.PlayerComponent or nil
+		local profileCode = player ~= nil and (player.ProfileCode or "") or ""
+		if profileCode == "" or storageKey == nil or storageKey == "" then return nil end
+		local code, raw = _DataStorageService:GetUserDataStorage(profileCode):GetAndWait(storageKey)
+		if code ~= 0 or raw == nil or raw == "" then return nil end
+		return _HttpService:JSONDecode(raw)
 	end
 
 	@ExecSpace("ServerOnly")
@@ -66,7 +87,7 @@ script AutoSnapshotRetentionLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method table Cleanup(table data, integer nowUtcMs)
+	method table Cleanup(Entity owner, table data, integer nowUtcMs)
 		self:EnsureBuckets(data)
 		local purged = 0
 		for jobId, record in pairs(data.autoSnapshotArchive) do
@@ -81,9 +102,14 @@ script AutoSnapshotRetentionLogic extends Logic
 		for key, job in pairs(data.jobs or {}) do
 			if key ~= "schemaVersion" and job.jobType == "AUTO_EXPLORATION" and job.state == "SETTLEMENT"
 				and job.snapshotRetained == true and (job.snapshotPurgeAtUtcMs or 0) <= nowUtcMs then
+				local player = owner ~= nil and owner.PlayerComponent or nil
+				local profileCode = player ~= nil and (player.ProfileCode or "") or ""
+				if profileCode ~= "" and (job.snapshotStorageKey or "") ~= "" then
+					_DataStorageService:GetUserDataStorage(profileCode):DeleteAndWait(job.snapshotStorageKey)
+				end
 				job.snapshot = { schemaVersion = 1, purged = true, storageKey = job.snapshotStorageKey or "" }
-				if job.result ~= nil and job.result.replay ~= nil then job.result.replay.decisionTrace = { schemaVersion = 1 } end
 				job.snapshotRetained = false
+				purged += 1
 			end
 		end
 		self:TrimSummaryHistory(data.autoResultHistory)

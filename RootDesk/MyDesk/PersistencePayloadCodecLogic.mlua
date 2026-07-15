@@ -1,0 +1,88 @@
+@Logic
+script PersistencePayloadCodecLogic extends Logic
+
+	property string PassThroughCodecId = "PASS_THROUGH"
+
+	property string CharactersCodecId = "CHARACTERS_TEXT_KEYS_2"
+
+	property string ActiveRunCodecId = "ACTIVE_RUN_TEXT_KEYS_2"
+
+	property string CharactersPackedLegacyCodecId = "CHARACTERS_PACKED_3"
+
+	property string CharactersLegacyCodecId = "JSON_PACKED_1"
+
+	property string ActiveRunLegacyCodecId = "ACTIVE_RUN_PACKED_1"
+
+	@ExecSpace("ServerOnly")
+	method void OnBeginPlay()
+		log("DE-ARCH PERSISTENCE_CODEC_READY pattern=Strategy characters=TEXT_KEYS_2 activeRun=TEXT_KEYS_2 legacy=PACKED_1,PACKED_3")
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean IsSupported(string codecId)
+		return codecId == self.PassThroughCodecId
+			or codecId == self.CharactersCodecId
+			or codecId == self.ActiveRunCodecId
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean IsLegacyCodecForDomain(string codecId, string domainKey)
+		return (codecId == self.CharactersLegacyCodecId and domainKey == "Characters")
+			or (codecId == self.ActiveRunLegacyCodecId and domainKey == "ActiveRun")
+	end
+
+	@ExecSpace("ServerOnly")
+	method table EncodePayload(string raw, table descriptor)
+		if raw == nil or raw == "" or descriptor == nil then
+			return { ok = false, code = "PERSIST_CODEC_INPUT", storedJson = "" }
+		end
+		if descriptor.codecId == self.PassThroughCodecId then
+			return { ok = true, code = "OK", storedJson = raw,
+				logicalBytes = string.len(raw), storedBytes = string.len(raw) }
+		end
+		if not self:IsSupported(descriptor.codecId) then
+			return { ok = false, code = "PERSIST_CODEC_UNSUPPORTED", storedJson = "" }
+		end
+		local parsed = _HttpService:JSONDecode(raw)
+		if type(parsed) == "table" and parsed.storageCodec ~= nil then
+			local decoded = self:DecodePayload(raw, descriptor)
+			if not decoded.ok then return { ok = false, code = decoded.code, storedJson = "" } end
+			raw = decoded.logicalJson
+		end
+		return _PersistenceTextKeyCodecLogic:EncodePayload(raw, descriptor)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table DecodePayload(string raw, table descriptor)
+		if raw == nil or raw == "" or descriptor == nil then
+			return { ok = false, code = "PERSIST_CODEC_INPUT", logicalJson = "", needsRewrite = false }
+		end
+		local wrapper = _HttpService:JSONDecode(raw)
+		if type(wrapper) ~= "table" then
+			return { ok = false, code = "PERSIST_CODEC_JSON", logicalJson = "", needsRewrite = false }
+		end
+		if wrapper.storageCodec == nil then
+			return { ok = true, code = "OK", logicalJson = raw,
+				needsRewrite = descriptor.codecId ~= self.PassThroughCodecId }
+		end
+		local storedCodecId = wrapper.storageCodec
+		if descriptor.codecId ~= self.PassThroughCodecId and storedCodecId == descriptor.codecId then
+			return _PersistenceTextKeyCodecLogic:DecodePayload(raw, descriptor)
+		end
+		if self:IsLegacyCodecForDomain(storedCodecId, descriptor.domainKey or "") then
+			return _LegacyPersistencePackedCodecLogic:DecodePayload(raw, descriptor)
+		end
+		if storedCodecId == self.CharactersPackedLegacyCodecId and descriptor.domainKey == "Characters" then
+			local legacyDescriptor = {
+				domainKey = descriptor.domainKey,
+				schemaVersion = descriptor.schemaVersion,
+				codecId = self.CharactersPackedLegacyCodecId
+			}
+			local decoded = _PersistenceIterativePackedCodecLogic:DecodePayload(raw, legacyDescriptor)
+			if decoded.ok then decoded.needsRewrite = true end
+			return decoded
+		end
+		return { ok = false, code = "PERSIST_CODEC_UNSUPPORTED", logicalJson = "", needsRewrite = false }
+	end
+
+end

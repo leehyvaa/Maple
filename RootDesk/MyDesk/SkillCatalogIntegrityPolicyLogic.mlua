@@ -1,0 +1,37 @@
+@Logic
+script SkillCatalogIntegrityPolicyLogic extends Logic
+
+	@ExecSpace("ServerOnly")
+	method boolean ValidateSystemConfiguration()
+		-- Validates foreign keys shared by independently loaded economy and growth catalogs.
+		local growth = _SkillGrowthRuleCatalogLogic:GetValidationSnapshot()
+		local economy = _SkillEconomyCatalogLogic:GetValidationSnapshot()
+		if growth == nil or economy == nil or growth.GradeRollsByPromotion == nil
+			or economy.GradeEconomy == nil then return false end
+		for _, entries in pairs(growth.GradeRollsByPromotion) do
+			for _, entry in ipairs(entries) do
+				if economy.GradeEconomy[entry.grade] == nil then return false end
+			end
+		end
+		return true
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean ValidateLoadedCatalog()
+		-- Validates definition-to-economy foreign keys without creating a catalog back-reference.
+		if not self:ValidateSystemConfiguration() then return false end
+		local definitions = _SkillDefinitionCatalogLogic:GetValidationSnapshot()
+		local economy = _SkillEconomyCatalogLogic:GetValidationSnapshot()
+		if definitions == nil or definitions.Skills == nil or economy == nil
+			or economy.GradeEconomy == nil then return false end
+		if not _SkillDefinitionCatalogLogic:ValidateState(definitions) then return false end
+		for grade, rule in pairs(economy.GradeEconomy) do
+			if rule.exchangeCost > 0 then
+				local target = definitions.Skills[rule.exchangeSkillId]
+				if target == nil or target.grade ~= grade then return false end
+			end
+		end
+		return true
+	end
+
+end

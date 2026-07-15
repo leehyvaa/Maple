@@ -52,7 +52,7 @@ script AllianceCatalogLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method integer GetDeclaredMinimum(string dataSetName)
-		local manifest = _DataService:GetTable("M2DataSetManifestData")
+		local manifest = _DataService:GetTable("DataSetManifestData")
 		if manifest == nil then return -1 end
 		local minimum = -1
 		for row = 1, manifest:GetRowCount() do
@@ -80,28 +80,28 @@ script AllianceCatalogLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method boolean EnsureLoaded()
 		if self.IsReady then return true end
-		local ruleData = _DataService:GetTable("M2AllianceRuleData")
-		local missionData = _DataService:GetTable("M2AllianceMissionData")
-		local shopData = _DataService:GetTable("M2AllianceShopData")
-		local identityData = _DataService:GetTable("M2AllianceIdentityData")
-		local objectiveData = _DataService:GetTable("M2AllianceWarObjectiveData")
-		local scoringData = _DataService:GetTable("M2AllianceWarScoringData")
+		local ruleData = _DataService:GetTable("AllianceRuleData")
+		local missionData = _DataService:GetTable("AllianceMissionData")
+		local shopData = _DataService:GetTable("AllianceShopData")
+		local identityData = _DataService:GetTable("AllianceIdentityData")
+		local objectiveData = _DataService:GetTable("AllianceWarObjectiveData")
+		local scoringData = _DataService:GetTable("AllianceWarScoringData")
 		if ruleData == nil or missionData == nil or shopData == nil or identityData == nil
 			or objectiveData == nil or scoringData == nil then return self:FailLoad("DATASET_MISSING") end
 		local declaredDataSets = {
-			{ name = "M2AllianceRuleData", data = ruleData },
-			{ name = "M2AllianceMissionData", data = missionData },
-			{ name = "M2AllianceShopData", data = shopData },
-			{ name = "M2AllianceIdentityData", data = identityData },
-			{ name = "M2AllianceWarObjectiveData", data = objectiveData },
-			{ name = "M2AllianceWarScoringData", data = scoringData }
+			{ name = "AllianceRuleData", data = ruleData },
+			{ name = "AllianceMissionData", data = missionData },
+			{ name = "AllianceShopData", data = shopData },
+			{ name = "AllianceIdentityData", data = identityData },
+			{ name = "AllianceWarObjectiveData", data = objectiveData },
+			{ name = "AllianceWarScoringData", data = scoringData }
 		}
 		for _, declaration in ipairs(declaredDataSets) do
 			if not self:ValidateDataSetMinimum(declaration.name, declaration.data) then
 				return self:FailLoad("MANIFEST_DECLARATION_INVALID:" .. declaration.name)
 			end
 		end
-
+		
 		local rules = {}
 		local ruleSort = {}
 		for row = 1, ruleData:GetRowCount() do
@@ -154,7 +154,7 @@ script AllianceCatalogLogic extends Logic
 		if rules.WAR_BOSS_NODE_INDEX.value <= rules.WAR_ROUTE_NODE_COUNT.value then
 			return self:FailLoad("RULE_RELATION_INVALID")
 		end
-
+		
 		local missions = {}
 		local missionOrder = {}
 		local missionSort = {}
@@ -184,8 +184,8 @@ script AllianceCatalogLogic extends Logic
 			return self:FailLoad("MISSION_SORT_OR_ENABLED_INVALID")
 		end
 		table.sort(missionOrder, function(a, b) return missions[a].sortOrder < missions[b].sortOrder end)
-
-		local walletData = _DataService:GetTable("M2WalletCurrencyData")
+		
+		local walletData = _DataService:GetTable("WalletCurrencyData")
 		if walletData == nil then return self:FailLoad("WALLET_FK_DATASET_MISSING") end
 		local walletKeys = {}
 		for row = 1, walletData:GetRowCount() do
@@ -237,7 +237,7 @@ script AllianceCatalogLogic extends Logic
 			return self:FailLoad("SHOP_SORT_OR_ENABLED_INVALID")
 		end
 		table.sort(shopOrder, function(a, b) return shopItems[a].sortOrder < shopItems[b].sortOrder end)
-
+		
 		local categories = { emblem = true, hallBackground = true, trophy = true, monument = true }
 		local identityItems = {}
 		local identityOrder = {}
@@ -278,7 +278,7 @@ script AllianceCatalogLogic extends Logic
 		if not self:ValidateContinuousSort(identitySort, identityData:GetRowCount()) then return self:FailLoad("IDENTITY_SORT_NOT_CONTINUOUS") end
 		for category, _ in pairs(categories) do if defaults[category] == nil then return self:FailLoad("IDENTITY_DEFAULT_MISSING:" .. category) end end
 		table.sort(identityOrder, function(a, b) return identityItems[a].sortOrder < identityItems[b].sortOrder end)
-
+		
 		local allowedObjectives = {
 			RESOURCE = true, REST_DISCOVERY = true, ESCAPE_PORT_DISCOVERY = true,
 			HIDDEN_ROUTE_DISCOVERY = true, TRAP_INFO = true
@@ -311,7 +311,7 @@ script AllianceCatalogLogic extends Logic
 			table.insert(objectives, objectiveByOrder[sortOrder])
 		end
 		if objectiveData:GetRowCount() ~= objectiveCount then return self:FailLoad("WAR_OBJECTIVE_COUNT_MISMATCH") end
-
+		
 		local scoring = {}
 		local scoringSort = {}
 		for row = 1, scoringData:GetRowCount() do
@@ -353,7 +353,7 @@ script AllianceCatalogLogic extends Logic
 		if scoring.BOSS_DAMAGE_WEIGHT_PERCENT + scoring.BOSS_TANK_WEIGHT_PERCENT + scoring.BOSS_HEAL_WEIGHT_PERCENT ~= 100 then
 			return self:FailLoad("WAR_BOSS_WEIGHT_SUM_INVALID")
 		end
-
+		
 		self.Rules = rules
 		self.Missions = missions
 		self.MissionOrder = missionOrder

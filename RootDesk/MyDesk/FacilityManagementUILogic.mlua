@@ -73,7 +73,7 @@ script FacilityManagementUILogic extends Logic
 
 	property integer PendingReleaseVersion = 0
 
-	property number ScoutClockElapsed = 0
+	property integer ScoutClockTimerId = 0
 
 	property string OpenMode = "ALL"
 
@@ -113,7 +113,7 @@ script FacilityManagementUILogic extends Logic
 
 	property integer ScoutRevealSerial = 0
 
-	property number ScoutRevealSettleElapsed = 0
+	property integer ScoutRevealTimerId = 0
 
 	@ExecSpace("ClientOnly")
 	method any GetBridge()
@@ -232,7 +232,7 @@ script FacilityManagementUILogic extends Logic
 	method void CloseScoutReveal()
 		-- Closes the reveal, keeps the locally reset slot visible, and silently reconciles with the server.
 		self.ScoutRevealSerial += 1
-		self.ScoutRevealSettleElapsed = 0
+		if self.ScoutRevealTimerId > 0 then _TimerService:ClearTimer(self.ScoutRevealTimerId) self.ScoutRevealTimerId = 0 end
 		if isvalid(self.ScoutRevealAvatarEntity) then self.ScoutRevealAvatarEntity.Enable = false end
 		if isvalid(self.ScoutRevealOverlayEntity) then self.ScoutRevealOverlayEntity.Enable = false end
 		self:RenderScoutSlots()
@@ -262,7 +262,15 @@ script FacilityManagementUILogic extends Logic
 		if isvalid(self.ScoutRevealAvatarEntity) then
 			self.ScoutRevealAvatarEntity.Enable = false
 			_AvatarAppearanceUILogic:Apply(self.ScoutRevealAvatarEntity, reveal.appearance)
-			self.ScoutRevealSettleElapsed = _FacilityPresentationRuleCatalogLogic:GetNumber("SCOUT_REVEAL_SETTLE_SECONDS")
+			if self.ScoutRevealTimerId > 0 then _TimerService:ClearTimer(self.ScoutRevealTimerId) end
+			local settleSeconds = _FacilityPresentationRuleCatalogLogic:GetNumber("SCOUT_REVEAL_SETTLE_SECONDS")
+			self.ScoutRevealTimerId = _TimerService:SetTimerOnce(function()
+				self.ScoutRevealTimerId = 0
+				if requestSerial == self.ScoutRevealSerial and isvalid(self.ScoutRevealOverlayEntity)
+					and self.ScoutRevealOverlayEntity.Enable and isvalid(self.ScoutRevealAvatarEntity) then
+					self.ScoutRevealAvatarEntity.Enable = true
+				end
+			end, math.max(0, settleSeconds))
 		end
 		local stats = reveal.stats or {}
 		local name = reveal.displayName or _PresentationCopyCatalogLogic:Text("ui.facility.009")
@@ -330,6 +338,7 @@ script FacilityManagementUILogic extends Logic
 		self.OpenMode = mode == "SCOUT" and "SCOUT" or "ALL"
 		self.ScreenRoot.Enable = true
 		self:SetOpenMode(self.OpenMode)
+		self:StartScoutClockTimer()
 		self:Refresh()
 	end
 
@@ -337,12 +346,25 @@ script FacilityManagementUILogic extends Logic
 	method void Close()
 		-- Invalidates pending reveal callbacks before closing the facility modal.
 		self.ScoutRevealSerial += 1
-		self.ScoutRevealSettleElapsed = 0
+		if self.ScoutRevealTimerId > 0 then _TimerService:ClearTimer(self.ScoutRevealTimerId) self.ScoutRevealTimerId = 0 end
+		if self.ScoutClockTimerId > 0 then _TimerService:ClearTimer(self.ScoutClockTimerId) self.ScoutClockTimerId = 0 end
 		self.ReleaseConfirm.Enable = false
 		if isvalid(self.ScoutRevealAvatarEntity) then self.ScoutRevealAvatarEntity.Enable = false end
 		if isvalid(self.ScoutRevealOverlayEntity) then self.ScoutRevealOverlayEntity.Enable = false end
 		self.ScreenRoot.Enable = false
 		_UIScreenStateLogic:Navigate("OPEN_PRODUCT_HOME", "")
+	end
+
+	@ExecSpace("ClientOnly")
+	method void StartScoutClockTimer()
+		-- Refreshes only the visible scout countdown at the catalog-defined cadence instead of every frame.
+		if self.ScoutClockTimerId > 0 then _TimerService:ClearTimer(self.ScoutClockTimerId) self.ScoutClockTimerId = 0 end
+		if not self.ScreenRoot.Enable or self.OpenMode ~= "SCOUT" then return end
+		local refreshSeconds = _FacilityPresentationRuleCatalogLogic:GetNumber("SCOUT_CLOCK_REFRESH_SECONDS")
+		if refreshSeconds <= 0 then return end
+		self.ScoutClockTimerId = _TimerService:SetTimerRepeat(function()
+			if self.ScreenRoot.Enable and self.OpenMode == "SCOUT" and self.Snapshot ~= nil then self:RenderScoutSlots() end
+		end, refreshSeconds)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -492,26 +514,6 @@ script FacilityManagementUILogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method void OnUpdate(number delta)
-		-- Updates reveal settling and live scout countdowns only.
-		if self.ScoutRevealSettleElapsed > 0 then
-			self.ScoutRevealSettleElapsed -= delta
-			if self.ScoutRevealSettleElapsed <= 0 and isvalid(self.ScoutRevealOverlayEntity)
-				and self.ScoutRevealOverlayEntity.Enable and isvalid(self.ScoutRevealAvatarEntity) then
-				self.ScoutRevealAvatarEntity.Enable = true
-			end
-		end
-		if self.ScreenRoot.Enable then
-			self.ScoutClockElapsed += delta
-			local refreshSeconds = _FacilityPresentationRuleCatalogLogic:GetNumber("SCOUT_CLOCK_REFRESH_SECONDS")
-			if refreshSeconds > 0 and self.ScoutClockElapsed >= refreshSeconds then
-				self.ScoutClockElapsed = 0
-				if self.OpenMode == "SCOUT" and self.Snapshot ~= nil then self:RenderScoutSlots() end
-			end
-		end
-	end
-
-	@ExecSpace("ClientOnly")
 	method void ApplyFacilityCharacterMetaEnvelope(string action, table envelope)
 		if envelope == nil or action ~= "InstantScout" or not self.ScreenRoot.Enable then return end
 		if envelope.ok == true then
@@ -539,67 +541,6 @@ script FacilityManagementUILogic extends Logic
 		else
 			self.PendingInstantScoutJobId = ""
 			self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.facility.044") .. tostring(envelope.code)
-		end
-	end
-
-	@ExecSpace("ClientOnly")
-	@EventSender("LocalPlayer")
-	handler OnFacilityPresentationResult(UIPresentationEvent event)
-		if event.Topic == "CHARACTER_META_RESULT" then
-			local characterEnvelope = _UIPresentationEventBusLogic:DecodePresentationEnvelope(event.Topic, event.Action, event.PayloadJson, "CHARACTER_META_RESULT")
-			self:ApplyFacilityCharacterMetaEnvelope(event.Action, characterEnvelope)
-			return
-		end
-		local envelope = _UIPresentationEventBusLogic:DecodePresentationEnvelope(event.Topic, event.Action, event.PayloadJson, "REQUEST_RESULT")
-		if envelope == nil or not self.ScreenRoot.Enable then return end
-		local operation = event.Action
-		local watched = operation == "GetLifecycle" or operation == "StartLifecycleJob"
-			or operation == "ClaimLifecycleJob" or operation == "CancelLifecycleJob"
-			or operation == "AcceleratePromotion"
-			or operation == "UpgradeLifecycleFacility" or operation == "AssignLifecycleInstructor"
-			or operation == "UnassignLifecycleInstructor" or operation == "MarketReleaseQuote"
-			or operation == "ReleaseCharacter" or operation == "SetScoutPreference"
-		if not watched then return end
-		if envelope.ok ~= true then
-			self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.facility.045") .. tostring(envelope.code)
-			if operation == "MarketReleaseQuote" or operation == "ReleaseCharacter" then self.ReleaseConfirmButton.Entity.Enable = true end
-			return
-		end
-		local payload = _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson, operation)
-		if payload == nil then
-			self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.facility.045") .. "INVALID_PAYLOAD"
-			return
-		end
-		if operation == "MarketReleaseQuote" then
-			local quote = payload
-			self.PendingReleaseVersion = quote.characterDataVersion or 0
-			self.ReleaseQuoteText.Text = tostring(quote.characterName) .. _PresentationCopyCatalogLogic:Text("ui.facility.046")
-				.. _PresentationCopyCatalogLogic:Text("ui.facility.047") .. tostring(quote.releasePayout) .. _PresentationCopyCatalogLogic:Text("ui.facility.048")
-				.. _PresentationCopyCatalogLogic:Text("ui.facility.049") .. tostring(quote.startPrice) .. _PresentationCopyCatalogLogic:Text("ui.facility.048")
-				.. _PresentationCopyCatalogLogic:Text("ui.facility.050")
-			self.ReleaseConfirmButton.Entity.Enable = true
-			return
-		end
-		if operation == "ReleaseCharacter" then
-			local released = payload
-			self.ReleaseConfirm.Enable = false
-			self.PendingReleaseVersion = 0
-			self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.facility.051") .. tostring(released.releasePayout or 0) .. _PresentationCopyCatalogLogic:Text("ui.facility.048")
-			self:Refresh()
-			return
-		end
-		local claimedScoutJobId = operation == "ClaimLifecycleJob" and self.PendingScoutClaimJobId or ""
-		self.PendingScoutClaimJobId = ""
-		self.Snapshot = payload
-		self:RebuildCharacterIds()
-		self:Render()
-		if operation == "SetScoutPreference" then
-			self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.facility.052")
-			return
-		end
-		if claimedScoutJobId ~= "" then
-			self:ShowClaimedScout(self.Snapshot, claimedScoutJobId)
-			self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.facility.043")
 		end
 	end
 
@@ -760,6 +701,9 @@ script FacilityManagementUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void OnEndPlay()
+		-- Clears client timers and disconnects every facility handler at session end.
+		if self.ScoutRevealTimerId > 0 then _TimerService:ClearTimer(self.ScoutRevealTimerId) self.ScoutRevealTimerId = 0 end
+		if self.ScoutClockTimerId > 0 then _TimerService:ClearTimer(self.ScoutClockTimerId) self.ScoutClockTimerId = 0 end
 		if self.Handlers == nil then return end
 		self.CloseButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.close)
 		self.RefreshButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.refresh)
@@ -795,6 +739,67 @@ script FacilityManagementUILogic extends Logic
 			self.ScoutRevealCloseEntity:DisconnectEvent(ButtonClickEvent, self.Handlers.closeReveal)
 		end
 		self.Handlers = nil
+	end
+
+	@ExecSpace("ClientOnly")
+	@EventSender("LocalPlayer")
+	handler OnFacilityPresentationResult(UIPresentationEvent event)
+		if event.Topic == "CHARACTER_META_RESULT" then
+			local characterEnvelope = _UIPresentationEventBusLogic:DecodePresentationEnvelope(event.Topic, event.Action, event.PayloadJson, "CHARACTER_META_RESULT")
+			self:ApplyFacilityCharacterMetaEnvelope(event.Action, characterEnvelope)
+			return
+		end
+		local envelope = _UIPresentationEventBusLogic:DecodePresentationEnvelope(event.Topic, event.Action, event.PayloadJson, "REQUEST_RESULT")
+		if envelope == nil or not self.ScreenRoot.Enable then return end
+		local operation = event.Action
+		local watched = operation == "GetLifecycle" or operation == "StartLifecycleJob"
+			or operation == "ClaimLifecycleJob" or operation == "CancelLifecycleJob"
+			or operation == "AcceleratePromotion"
+			or operation == "UpgradeLifecycleFacility" or operation == "AssignLifecycleInstructor"
+			or operation == "UnassignLifecycleInstructor" or operation == "MarketReleaseQuote"
+			or operation == "ReleaseCharacter" or operation == "SetScoutPreference"
+		if not watched then return end
+		if envelope.ok ~= true then
+			self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.facility.045") .. tostring(envelope.code)
+			if operation == "MarketReleaseQuote" or operation == "ReleaseCharacter" then self.ReleaseConfirmButton.Entity.Enable = true end
+			return
+		end
+		local payload = _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson, operation)
+		if payload == nil then
+			self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.facility.045") .. "INVALID_PAYLOAD"
+			return
+		end
+		if operation == "MarketReleaseQuote" then
+			local quote = payload
+			self.PendingReleaseVersion = quote.characterDataVersion or 0
+			self.ReleaseQuoteText.Text = tostring(quote.characterName) .. _PresentationCopyCatalogLogic:Text("ui.facility.046")
+				.. _PresentationCopyCatalogLogic:Text("ui.facility.047") .. tostring(quote.releasePayout) .. _PresentationCopyCatalogLogic:Text("ui.facility.048")
+				.. _PresentationCopyCatalogLogic:Text("ui.facility.049") .. tostring(quote.startPrice) .. _PresentationCopyCatalogLogic:Text("ui.facility.048")
+				.. _PresentationCopyCatalogLogic:Text("ui.facility.050")
+			self.ReleaseConfirmButton.Entity.Enable = true
+			return
+		end
+		if operation == "ReleaseCharacter" then
+			local released = payload
+			self.ReleaseConfirm.Enable = false
+			self.PendingReleaseVersion = 0
+			self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.facility.051") .. tostring(released.releasePayout or 0) .. _PresentationCopyCatalogLogic:Text("ui.facility.048")
+			self:Refresh()
+			return
+		end
+		local claimedScoutJobId = operation == "ClaimLifecycleJob" and self.PendingScoutClaimJobId or ""
+		self.PendingScoutClaimJobId = ""
+		self.Snapshot = payload
+		self:RebuildCharacterIds()
+		self:Render()
+		if operation == "SetScoutPreference" then
+			self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.facility.052")
+			return
+		end
+		if claimedScoutJobId ~= "" then
+			self:ShowClaimedScout(self.Snapshot, claimedScoutJobId)
+			self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.facility.043")
+		end
 	end
 
 end

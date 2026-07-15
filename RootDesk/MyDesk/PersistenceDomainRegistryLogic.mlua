@@ -1,8 +1,6 @@
 @Logic
 script PersistenceDomainRegistryLogic extends Logic
 
-	-- Compatibility-only aliases used by existing callers. Descriptor metadata and order
-	-- are authored exclusively in M2PersistenceDomainData.
 	property string PlayerCoreKey = "PlayerCore"
 
 	property string CharactersKey = "Characters"
@@ -19,6 +17,12 @@ script PersistenceDomainRegistryLogic extends Logic
 
 	property string RunHistoryKey = "RunHistory"
 
+	property string PassThroughCodecId = "PASS_THROUGH"
+
+	property string JsonPackedCodecId = "JSON_PACKED_1"
+
+	property string ActiveRunPackedCodecId = "ACTIVE_RUN_PACKED_1"
+
 	property table CachedDescriptors = nil
 
 	property table CachedDescriptorsByKey = nil
@@ -34,7 +38,7 @@ script PersistenceDomainRegistryLogic extends Logic
 		local result = self:ValidateRegistry()
 		if result.ok then
 			log("DE-PERSIST DOMAIN_REGISTRY_OK domains=" .. tostring(result.count)
-				.. " source=M2PersistenceDomainData")
+				.. " source=PersistenceDomainData")
 		else
 			log_error("DE-PERSIST DOMAIN_REGISTRY_INVALID code=" .. tostring(result.code))
 		end
@@ -68,18 +72,22 @@ script PersistenceDomainRegistryLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method boolean IsComponentType(string value)
-		-- ComponentType is a foreign-key string consumed by Entity:GetComponent.
 		return value ~= nil and value ~= "" and string.len(value) <= 128
 			and string.match(value, "^script%.[A-Z][A-Za-z0-9_]*Component$") ~= nil
 	end
 
 	@ExecSpace("ServerOnly")
+	method boolean IsCodecId(string value)
+		return _PersistencePayloadCodecLogic:IsSupported(value or "")
+	end
+
+	@ExecSpace("ServerOnly")
 	method integer GetDeclaredMinimum()
-		local manifest = _DataService:GetTable("M2DataSetManifestData")
+		local manifest = _DataService:GetTable("DataSetManifestData")
 		if manifest == nil then return -1 end
 		local minimum = -1
 		for row = 1, manifest:GetRowCount() do
-			if manifest:GetCell(row, "dataSetName") == "M2PersistenceDomainData" then
+			if manifest:GetCell(row, "dataSetName") == "PersistenceDomainData" then
 				if minimum >= 0 then return -1 end
 				minimum = tonumber(manifest:GetCell(row, "minRows")) or -1
 			end
@@ -92,17 +100,21 @@ script PersistenceDomainRegistryLogic extends Logic
 	method boolean EnsureLoaded()
 		if self.IsReady and self.CachedDescriptors ~= nil and self.CachedDescriptorsByKey ~= nil
 			and self.CachedStorageKeys ~= nil then return true end
-		local dataSet = _DataService:GetTable("M2PersistenceDomainData")
+		local dataSet = _DataService:GetTable("PersistenceDomainData")
 		if dataSet == nil or dataSet:GetRowCount() < 1 then return self:FailLoad("DATASET_MISSING_OR_EMPTY") end
 		local declaredMinimum = self:GetDeclaredMinimum()
 		if declaredMinimum < 1 then return self:FailLoad("MANIFEST_DECLARATION_INVALID") end
 		if dataSet:GetRowCount() < declaredMinimum then return self:FailLoad("ROW_COUNT_BELOW_MANIFEST") end
-
+		
 		local descriptors = {}
 		local descriptorsByKey = {}
 		local seenDomainKeys = {}
 		local seenComponentTypes = {}
 		local seenSortOrders = {}
+		local platformSetMaxBytes = _PersistenceRuntimePolicyCatalogLogic:GetDataStorageSetMaxBytes()
+		if platformSetMaxBytes < 30720 or platformSetMaxBytes > 300000 then
+			return self:FailLoad("PLATFORM_BYTE_LIMIT_INVALID")
+		end
 		local rowCount = dataSet:GetRowCount()
 		for row = 1, rowCount do
 			local sortOrder = tonumber(dataSet:GetCell(row, "sortOrder"))
@@ -113,9 +125,10 @@ script PersistenceDomainRegistryLogic extends Logic
 			local validateRaw = dataSet:GetCell(row, "validate")
 			local warnBytes = tonumber(dataSet:GetCell(row, "warnBytes"))
 			local maxBytes = tonumber(dataSet:GetCell(row, "maxBytes"))
+			local codecId = dataSet:GetCell(row, "codecId") or ""
 			local enabledRaw = dataSet:GetCell(row, "enabled")
 			local maintainerNote = dataSet:GetCell(row, "maintainerNote") or ""
-
+		
 			if not self:IsDomainKey(domainKey) or seenDomainKeys[domainKey] then
 				return self:FailLoad("DOMAIN_KEY_INVALID_OR_DUPLICATE")
 			end
@@ -123,52 +136,38 @@ script PersistenceDomainRegistryLogic extends Logic
 				return self:FailLoad("COMPONENT_FK_INVALID_OR_DUPLICATE")
 			end
 			if sortOrder == nil or sortOrder ~= math.floor(sortOrder) or sortOrder < 1
-				or sortOrder > rowCount or seenSortOrders[sortOrder] then
-				return self:FailLoad("SORT_ORDER_INVALID")
-			end
+				or sortOrder > rowCount or seenSortOrders[sortOrder] then return self:FailLoad("SORT_ORDER_INVALID") end
 			if schemaVersion == nil or schemaVersion ~= math.floor(schemaVersion)
-				or schemaVersion < 1 or schemaVersion > 10000 then
-				return self:FailLoad("SCHEMA_VERSION_INVALID")
-			end
+				or schemaVersion < 1 or schemaVersion > 10000 then return self:FailLoad("SCHEMA_VERSION_INVALID") end
 			if not self:IsStrictBoolean(legacyRaw) or not self:IsStrictBoolean(validateRaw)
-				or not self:IsStrictBoolean(enabledRaw) then
-				return self:FailLoad("BOOLEAN_INVALID")
-			end
+				or not self:IsStrictBoolean(enabledRaw) then return self:FailLoad("BOOLEAN_INVALID") end
 			if warnBytes == nil or warnBytes ~= math.floor(warnBytes) or warnBytes < 1
 				or maxBytes == nil or maxBytes ~= math.floor(maxBytes)
-				or maxBytes <= warnBytes or maxBytes > 30720 then
-				return self:FailLoad("BYTE_LIMIT_INVALID")
-			end
+				or maxBytes <= warnBytes or maxBytes > platformSetMaxBytes then return self:FailLoad("BYTE_LIMIT_INVALID") end
+			if not self:IsCodecId(codecId) then return self:FailLoad("CODEC_ID_INVALID") end
 			if maintainerNote == "" then return self:FailLoad("MAINTAINER_NOTE_MISSING") end
-
+		
 			seenDomainKeys[domainKey] = true
 			seenComponentTypes[componentType] = true
 			seenSortOrders[sortOrder] = true
 			if enabledRaw == "true" then
 				local descriptor = {
-					key = domainKey,
-					domainKey = domainKey,
-					componentType = componentType,
-					schemaVersion = math.floor(schemaVersion),
-					legacy = legacyRaw == "true",
-					validate = validateRaw == "true",
-					warnBytes = math.floor(warnBytes),
-					maxBytes = math.floor(maxBytes),
-					sortOrder = math.floor(sortOrder),
-					maintainerNote = maintainerNote
+					key = domainKey, domainKey = domainKey, componentType = componentType,
+					schemaVersion = math.floor(schemaVersion), legacy = legacyRaw == "true",
+					validate = validateRaw == "true", warnBytes = math.floor(warnBytes),
+					maxBytes = math.floor(maxBytes), codecId = codecId,
+					sortOrder = math.floor(sortOrder), maintainerNote = maintainerNote
 				}
 				descriptorsByKey[domainKey] = descriptor
 				table.insert(descriptors, descriptor)
 			end
 		end
-
+		
 		for expectedOrder = 1, rowCount do
 			if seenSortOrders[expectedOrder] ~= true then return self:FailLoad("SORT_ORDER_NOT_CONTIGUOUS") end
 		end
 		table.sort(descriptors, function(a, b) return a.sortOrder < b.sortOrder end)
 		if #descriptors < 1 then return self:FailLoad("NO_ENABLED_DOMAIN") end
-
-		-- Persisted keys cannot be removed or disabled without an explicit migration.
 		local compatibilityKeys = {
 			self.PlayerCoreKey, self.CharactersKey, self.SquadsKey, self.ActiveRunKey,
 			self.ResourcesKey, self.InventoryKey, self.PendingJobsKey, self.RunHistoryKey
@@ -176,7 +175,6 @@ script PersistenceDomainRegistryLogic extends Logic
 		for _, key in ipairs(compatibilityKeys) do
 			if descriptorsByKey[key] == nil then return self:FailLoad("COMPATIBILITY_DOMAIN_MISSING") end
 		end
-
 		local storageKeys = {}
 		for _, descriptor in ipairs(descriptors) do table.insert(storageKeys, descriptor.key) end
 		self.CachedDescriptors = descriptors
@@ -189,7 +187,6 @@ script PersistenceDomainRegistryLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table GetDescriptors()
-		-- Returns a detached ordered DTO; callers cannot mutate the registry cache.
 		return self:EnsureLoaded() and self:CopyValue(self.CachedDescriptors) or {}
 	end
 
@@ -221,17 +218,20 @@ script PersistenceDomainRegistryLogic extends Logic
 		end
 		local seenKeys = {}
 		local seenComponents = {}
+		local platformSetMaxBytes = _PersistenceRuntimePolicyCatalogLogic:GetDataStorageSetMaxBytes()
+		if platformSetMaxBytes < 30720 or platformSetMaxBytes > 300000 then
+			return { ok = false, code = "PLATFORM_BYTE_LIMIT_INVALID" }
+		end
 		for index, descriptor in ipairs(self.CachedDescriptors) do
 			if not self:IsDomainKey(descriptor.key) or descriptor.domainKey ~= descriptor.key
 				or seenKeys[descriptor.key] or not self:IsComponentType(descriptor.componentType)
 				or seenComponents[descriptor.componentType] or descriptor.sortOrder == nil
-				or descriptor.sortOrder < 1 or (index > 1
-					and self.CachedDescriptors[index - 1].sortOrder >= descriptor.sortOrder)
+				or descriptor.sortOrder < 1 or (index > 1 and self.CachedDescriptors[index - 1].sortOrder >= descriptor.sortOrder)
 				or descriptor.schemaVersion == nil or descriptor.schemaVersion < 1
 				or type(descriptor.legacy) ~= "boolean" or type(descriptor.validate) ~= "boolean"
 				or descriptor.warnBytes == nil or descriptor.warnBytes < 1
 				or descriptor.maxBytes == nil or descriptor.maxBytes <= descriptor.warnBytes
-				or descriptor.maxBytes > 30720 then
+				or descriptor.maxBytes > platformSetMaxBytes or not self:IsCodecId(descriptor.codecId) then
 				return { ok = false, code = "PERSISTENCE_DESCRIPTOR_INVALID", key = descriptor.key or "" }
 			end
 			seenKeys[descriptor.key] = true
@@ -241,12 +241,49 @@ script PersistenceDomainRegistryLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method table EncodePayloads(table payloads, table keys)
+		local values = {}
+		if not self:EnsureLoaded() or payloads == nil then
+			return { ok = false, code = "PERSIST_CODEC_REGISTRY", values = values }
+		end
+		for _, key in ipairs(keys or self.CachedStorageKeys) do
+			local encoded = _PersistencePayloadCodecLogic:EncodePayload(payloads[key], self.CachedDescriptorsByKey[key])
+			if not encoded.ok then return { ok = false, code = encoded.code, key = key, values = values } end
+			values[key] = encoded.storedJson
+		end
+		return { ok = true, code = "OK", values = values }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table DecodePayloads(table payloads, table keys)
+		local values = {}
+		local rewriteKeys = {}
+		if not self:EnsureLoaded() or payloads == nil then
+			return { ok = false, code = "PERSIST_CODEC_REGISTRY", values = values, rewriteKeys = rewriteKeys }
+		end
+		for _, key in ipairs(keys or self.CachedStorageKeys) do
+			local decoded = _PersistencePayloadCodecLogic:DecodePayload(payloads[key], self.CachedDescriptorsByKey[key])
+			if not decoded.ok then
+				return { ok = false, code = decoded.code, key = key, values = values, rewriteKeys = rewriteKeys }
+			end
+			values[key] = decoded.logicalJson
+			if decoded.needsRewrite then table.insert(rewriteKeys, key) end
+		end
+		return { ok = true, code = "OK", values = values, rewriteKeys = rewriteKeys }
+	end
+
+	@ExecSpace("ServerOnly")
 	method boolean Hydrate(Entity owner, table payloads)
 		if not self:EnsureLoaded() or owner == nil or payloads == nil then return false end
 		for _, descriptor in ipairs(self.CachedDescriptors) do
 			local component = owner:GetComponent(descriptor.componentType)
 			if component == nil or payloads[descriptor.key] == nil then return false end
-			component:Hydrate(payloads[descriptor.key])
+			local decoded = _PersistencePayloadCodecLogic:DecodePayload(payloads[descriptor.key], descriptor)
+			if not decoded.ok then
+				log_error("DE-PERSIST CODEC_DECODE_FAILED key=" .. descriptor.key .. " code=" .. decoded.code)
+				return false
+			end
+			component:Hydrate(decoded.logicalJson)
 			if descriptor.validate and not component:ValidatePayload() then
 				log_error("DE-PERSIST PAYLOAD_INVALID key=" .. descriptor.key
 					.. " component=" .. descriptor.componentType .. " schema=" .. tostring(descriptor.schemaVersion))
@@ -257,14 +294,33 @@ script PersistenceDomainRegistryLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method table CollectPayloads(Entity owner)
+	method table CollectPayloadsResult(Entity owner, table keys)
 		local values = {}
-		if not self:EnsureLoaded() or owner == nil then return values end
-		for _, descriptor in ipairs(self.CachedDescriptors) do
-			local component = owner:GetComponent(descriptor.componentType)
-			if component ~= nil then values[descriptor.key] = component.PayloadJson end
+		if not self:EnsureLoaded() or owner == nil then
+			return { ok = false, code = "PERSIST_CODEC_REGISTRY", values = values }
 		end
-		return values
+		for _, key in ipairs(keys or self.CachedStorageKeys) do
+			local descriptor = self.CachedDescriptorsByKey[key]
+			if descriptor == nil then
+				return { ok = false, code = "PERSIST_CODEC_DESCRIPTOR", key = key, values = values }
+			end
+			local component = owner:GetComponent(descriptor.componentType)
+			if component == nil then
+				return { ok = false, code = "PERSIST_CODEC_COMPONENT", key = descriptor.key, values = values }
+			end
+			local encoded = _PersistencePayloadCodecLogic:EncodePayload(component.PayloadJson, descriptor)
+			if not encoded.ok then
+				return { ok = false, code = encoded.code, key = descriptor.key, values = values }
+			end
+			values[descriptor.key] = encoded.storedJson
+		end
+		return { ok = true, code = "OK", values = values }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table CollectPayloads(Entity owner)
+		local result = self:CollectPayloadsResult(owner, self.CachedStorageKeys)
+		return result.ok and result.values or {}
 	end
 
 end

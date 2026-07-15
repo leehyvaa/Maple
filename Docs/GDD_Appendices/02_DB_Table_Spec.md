@@ -36,7 +36,7 @@ key 이름은 서비스 중 유지하고 구조 변경은 payload 내부 `schema
 
 ### 2.1 영속성 도메인 레지스트리 유지보수
 
-위 표의 실행 원본은 `RootDesk/MyDesk/Data/M2/M2PersistenceDomainData.csv`다. `PersistenceDomainRegistryLogic`에는 디스크립터 행을 복사하지 않으며, 시작 시 이 데이터셋을 검증하고 내부 cache로 만든다. 기존 코드가 쓰는 `PlayerCoreKey` 등의 공개 프로퍼티는 하위 호환 별칭일 뿐, 순서·컴포넌트·스키마·용량 정책의 원본이 아니다.
+위 표의 실행 원본은 `RootDesk/MyDesk/Data/Catalogs/PersistenceDomainData.csv`다. `PersistenceDomainRegistryLogic`에는 디스크립터 행을 복사하지 않으며, 시작 시 이 데이터셋을 검증하고 내부 cache로 만든다. 기존 코드가 쓰는 `PlayerCoreKey` 등의 공개 프로퍼티는 하위 호환 별칭일 뿐, 순서·컴포넌트·스키마·용량 정책의 원본이 아니다.
 
 | 열 | 의미와 수정 규칙 |
 |---|---|
@@ -50,7 +50,7 @@ key 이름은 서비스 중 유지하고 구조 변경은 payload 내부 `schema
 | `enabled` | 레지스트리 포함 여부. 기존 영구 key를 비활성화하려면 먼저 명시적 데이터 migration이 필요하다. |
 | `maintainerNote` | 사람이 도메인 소유 범위와 변경 위험을 바로 판단할 수 있는 설명. 비워 두지 않는다. |
 
-새 도메인을 추가할 때는 payload 컴포넌트와 migration·validation, 플레이어 모델 부착, 이 CSV 행, `M2DataSetManifestData.csv` 선언을 한 변경으로 적용한다. CSV의 `componentType`은 형식과 중복을 시작 시 검사하고, 실제 플레이어 엔티티 FK는 hydrate/collect 및 Play 검증에서 최종 확인한다.
+새 도메인을 추가할 때는 payload 컴포넌트와 migration·validation, 플레이어 모델 부착, 이 CSV 행, `DataSetManifestData.csv` 선언을 한 변경으로 적용한다. CSV의 `componentType`은 형식과 중복을 시작 시 검사하고, 실제 플레이어 엔티티 FK는 hydrate/collect 및 Play 검증에서 최종 확인한다.
 
 ## 3. 공통 payload 규칙
 
@@ -71,7 +71,7 @@ payload는 DataStorage Credit 경계를 고려해 작게 유지한다. replay �
 ### 4.1 최초 계정
 
 - 시작 대원 3명을 한 번만 생성한다.
-- `M2SquadRuleData`의 현재 정책에 따라 일반 소대 슬롯 3개를 만든다.
+- `SquadRuleData`의 현재 정책에 따라 일반 소대 슬롯 3개를 만든다.
 - 첫 활성 소대에는 현재 정책의 완성 인원인 시작 대원 3명을 편성한다.
 - 나머지 소대는 빈 편성으로 시작할 수 있으며 안정 ID는 `SquadRuleCatalogLogic`이 순서대로 만든다.
 - ActiveRun은 `NONE`, PendingJobs는 빈 상태로 시작한다.
@@ -92,12 +92,12 @@ payload는 DataStorage Credit 경계를 고려해 작게 유지한다. replay �
 - 대원은 레벨, 경험치, 잠재력, 어빌리티, 6대 스탯, 스킬, 장비, 부상과 관계 상태를 가진다.
 - 탐험·치료·승급·은퇴·방출 작업에 잠긴 대원은 충돌하는 mutation에 사용할 수 없다.
 - 다른 소대 탐험에서 사용 중인지는 저장 원본과 PendingJobs·ActiveRun으로 계산한다.
-- 관계 레벨 임계값, 원정·상호작용 획득량, 쿨다운, 처리 이력 보존량, 명예의 전당 조건·상한과 특수 대사 템플릿은 `M2CharacterRelationshipRuleData`에서 관리한다.
+- 관계 레벨 임계값, 원정·상호작용 획득량, 쿨다운, 처리 이력 보존량, 명예의 전당 조건·상한과 특수 대사 템플릿은 `CharacterRelationshipRuleData`에서 관리한다.
 - `CharacterMetaDomainLogic`은 디코딩된 aggregate만 변경하고, 엔티티 조회·권한 확인·저장과 rollback은 `CharacterMetaApplicationLogic`의 `PersistenceUnitOfWorkLogic` 경계가 담당한다.
 
 ### 5.2 Squads
 
-- 일반 소대 슬롯 수·정원·완성 인원은 `M2SquadRuleData`가 소유하며 현재 값은 각각 3이다. 각 출전 편성의 대원은 서로 달라야 한다.
+- 일반 소대 슬롯 수·정원·완성 인원은 `SquadRuleData`가 소유하며 현재 값은 각각 3이다. 각 출전 편성의 대원은 서로 달라야 한다.
 - 소대마다 독립 version을 가진다.
 - 자동 탐험 상태는 소대 ID로 연결한다.
 - 레이드와 챔피언십의 현재 4인 편성은 일반 소대 배열과 분리하며 정확 인원은 같은 소대 정책 표에서 읽는다.
@@ -142,59 +142,59 @@ payload는 DataStorage Credit 경계를 고려해 작게 유지한다. replay �
 
 | 수정하려는 내용 | 단일 원본 | 핵심 열 |
 |---|---|---|
-| 인원·채팅·공지·기록·전쟁 제한 | `M2AllianceRuleData.csv` | `ruleId`, `valueType`, `numberValue`/`boolValue` |
-| 연맹·시즌·챔피언 등이 공유하는 UTC 일·주 단위 | `M2CalendarRuleData.csv` | `ruleId`, `integerValue`, `sortOrder` |
-| 일일·주간 임무 | `M2AllianceMissionData.csv` | `missionId`, `cadence`, `canonicalPrefix`, `score` |
-| 공헌도 상점 | `M2AllianceShopData.csv` | `itemId`, `contributionCost`, `grantJson`, `grantVersion` |
-| 문장·회관·트로피·기념물 | `M2AllianceIdentityData.csv` | `itemId`, `category`, 비용·업적 요구, `defaultOwned` |
-| 전쟁 경로 목표와 난이도 | `M2AllianceWarObjectiveData.csv` | `objectiveId`, `difficultyMin`, `difficultyMax` |
-| 전쟁 점수와 보상 환산 | `M2AllianceWarScoringData.csv` | `ruleId`, `numberValue` |
+| 인원·채팅·공지·기록·전쟁 제한 | `AllianceRuleData.csv` | `ruleId`, `valueType`, `numberValue`/`boolValue` |
+| 연맹·시즌·챔피언 등이 공유하는 UTC 일·주 단위 | `CalendarRuleData.csv` | `ruleId`, `integerValue`, `sortOrder` |
+| 일일·주간 임무 | `AllianceMissionData.csv` | `missionId`, `cadence`, `canonicalPrefix`, `score` |
+| 공헌도 상점 | `AllianceShopData.csv` | `itemId`, `contributionCost`, `grantJson`, `grantVersion` |
+| 문장·회관·트로피·기념물 | `AllianceIdentityData.csv` | `itemId`, `category`, 비용·업적 요구, `defaultOwned` |
+| 전쟁 경로 목표와 난이도 | `AllianceWarObjectiveData.csv` | `objectiveId`, `difficultyMin`, `difficultyMax` |
+| 전쟁 점수와 보상 환산 | `AllianceWarScoringData.csv` | `ruleId`, `numberValue` |
 
-모든 `sortOrder`는 1부터 끊김 없이 유지한다. boolean은 소문자 `true`/`false`만 허용한다. 상점 `grantJson`의 key는 활성 `M2WalletCurrencyData.walletKey`를 참조하며 수량은 양의 정수여야 한다. 카탈로그는 `itemId`, `grantVersion`, 비용, key 정렬된 grant로 멱등성 fingerprint를 자동 생성한다. 비용이나 보상이 바뀌면 `grantVersion`도 올리고, 기존 `missionId`, `itemId`, `objectiveId`는 출시 후 다른 의미로 재사용하지 않는다.
+모든 `sortOrder`는 1부터 끊김 없이 유지한다. boolean은 소문자 `true`/`false`만 허용한다. 상점 `grantJson`의 key는 활성 `WalletCurrencyData.walletKey`를 참조하며 수량은 양의 정수여야 한다. 카탈로그는 `itemId`, `grantVersion`, 비용, key 정렬된 grant로 멱등성 fingerprint를 자동 생성한다. 비용이나 보상이 바뀌면 `grantVersion`도 올리고, 기존 `missionId`, `itemId`, `objectiveId`는 출시 후 다른 의미로 재사용하지 않는다.
 
 아이덴티티는 `emblem`, `hallBackground`, `trophy`, `monument`마다 활성 `defaultOwned=true` 행이 정확히 하나 필요하다. 보스 가중치 세 항목의 합은 항상 100이어야 한다. 새 전쟁 목표는 점수 처리 방식도 필요하므로 데이터 행만 추가하지 말고 `AllianceLogic.SimulateWar`의 명시적 처리와 검증 allow-list를 함께 확장한다.
 
 ### 6.2 정적 DB 소유권과 Catalog 계약
 
-운영 데이터의 전체 목록은 `RootDesk/MyDesk/Data/M2/M2DataSetManifestData.csv`가 소유한다. 새 UserDataSet을 추가할 때는 같은 basename의 `.csv`와 `.userdataset`, 고유 UUID, manifest의 category·복합 PK·최소 행 수·설명을 한 변경으로 추가한다. manifest 자신의 `minRows`는 실제 manifest 행 수와 항상 같아야 한다.
+운영 데이터의 전체 목록은 `RootDesk/MyDesk/Data/Catalogs/DataSetManifestData.csv`가 소유한다. 새 UserDataSet을 추가할 때는 같은 basename의 `.csv`와 `.userdataset`, 고유 UUID, manifest의 category·복합 PK·최소 행 수·설명을 한 변경으로 추가한다. manifest 자신의 `minRows`는 실제 manifest 행 수와 항상 같아야 한다.
 
 | 영역 | 단일 원본 | 소비 경계 |
 |---|---|---|
-| 캐릭터 생성·관계·부상·승급·은퇴 | `M2Character*` (`M2CharacterRelationshipLevelData` 포함), `M2InjuryOutcomeData`, `M2PromotionProgressionData`, `M2Retirement*` | `CharacterGenerationCatalogLogic`, `CharacterRelationshipCatalogLogic`, `CharacterLifecycleCatalogLogic` |
-| 일반 소대·특수 편성 cardinality와 초기 소대 ID 생성 | `M2SquadRuleData` | `SquadRuleCatalogLogic` → `SquadDataComponent`, `SpecialFormationRulesLogic`, 최초 로그인 bootstrap |
-| 상점·trusted entitlement 검증 | `M2ShopProductData`, `M2EntitlementProductData`, `M2EntitlementPolicyData`, `M2SeasonPassRuleData` | `MonetizationCatalogLogic` → `CommerceEntitlementDomainLogic` |
-| 스킬 정의·등급 roll·전투력 환산 | `M2SkillCatalogData`, `M2SkillGradeRollData`, `M2SkillPowerScoreData`, `M2SkillSystemRuleData` | `SkillCatalogLogic` 호환 파사드와 하위 typed catalog/policy |
-| 수동 탐험 규칙 | `M2Exploration*Data` | `ExplorationRuleCatalogLogic` |
-| 자동 탐험 결정 | `M2AutoExplorationScalarRuleData`, `M2AutoExplorationBandRuleData`, `M2AutoExplorationScoreRuleData` | `AutoExplorationPolicyCatalogLogic` |
-| 비동기 상대 매칭·생성형 소대 | `M2SnapshotMatchRuleData`, `M2SnapshotBandScaleData`, `M2SnapshotBandSlotData`, `M2SnapshotNpcMemberData` | `SnapshotMatchCatalogLogic` → `AsyncSnapshotLogic` |
-| 탐험 리플레이 배치·속도·타이밍·공통 popup/toast·몬스터 fallback 에셋·선택 색상 | `M2ExpeditionPresentationRuleData`, `M2ExpeditionUnitLayoutData`, `M2ExpeditionPresentationColorData` | `ExpeditionPresentationRuleCatalogLogic` → Formation/Motion/Cue/공통 UI presenter |
-| 수동 탐험 화면 테마·배치·미니게임 패턴·연출 수치·색상 | `M2ManualPresentationRuleData`, `M2ManualThemeColorData`, `M2ManualActorLayoutData`, `M2ManualMiniGamePatternData`, `M2ManualStyleColorData` | `ManualExplorationPresentationCatalogLogic` → MapView/Activity presenter → `ManualExplorationUILogic` facade |
-| 시설 화면 아바타 공개 대기·정찰 카운트다운 갱신 주기 | `M2FacilityPresentationRuleData` | `FacilityPresentationRuleCatalogLogic` → `FacilityManagementUILogic` |
-| 여러 화면의 로컬 타이밍·표시 행 수·빠른 실행 기본량 | `M2UIPresentationRuleData` | `UIPresentationRuleCatalogLogic` → Dispatch/Auto/HQ/Maintenance/Character UI facade |
-| 장비 분해 보상·인벤토리 작업 보존 정책 | `M2EquipmentDismantleRewardData`, `M2InventoryOperationRuleData` | `InventoryOperationCatalogLogic` → `PlayerInventoryComponent` |
-| 전투 런타임·장비 투영·피해 공식·snapshot 기본 스탯·던전/월드 몬스터·월드 공격·역할 분류 | `M2CombatRuntimeRuleData`, `M2CombatRoleAliasData` | `CombatRuntimeCatalogLogic` → headless/world combat, equipment, dungeon catalogs |
-| 챔피언십 일정·리그·변이·대진·점수 | `M2Champions*Data` | `ChampionsLeagueCatalogLogic` → Policy/Domain |
-| 이적시장 시간·가격·입찰·NPC 생성 | `M2MarketRuleData`, `M2MarketNpcArchetypeData` | `MarketCatalogLogic` |
-| 에셋·표현 | `M2PresentationAssetData`, `M2*VisualData`, `M2AvatarPart*Data` | 전용 presentation/visual catalog |
-| UI 문구·번역 | `M2LocaleData`, `M2ContentLocaleKeys` | `PresentationCopyCatalogLogic` |
-| 서버 생성 문구 | `M2SystemTextData` | `SystemTextCatalogLogic` |
-| 공유·이적시장 GlobalDataStorage 이름, 상태 key·안전 한도 | `M2SharedStoragePolicyData` | `SharedStoragePolicyCatalogLogic` → `SharedEndgameStorageLogic`, `TransferMarketStorageLogic` |
-| 자동 저장·로드 retry/polling·자동 탐험 snapshot 보존 | `M2PersistenceRuntimePolicyData` | `PersistenceRuntimePolicyCatalogLogic` → server persistence와 client-safe retry DTO |
-| 캐릭터 이름 금칙어 | `M2CharacterReservedNameData` | `CharacterGenerationCatalogLogic` |
+| 캐릭터 생성·관계·부상·승급·은퇴 | `Character*` (`CharacterRelationshipLevelData` 포함), `InjuryOutcomeData`, `PromotionProgressionData`, `Retirement*` | `CharacterGenerationCatalogLogic`, `CharacterRelationshipCatalogLogic`, `CharacterLifecycleCatalogLogic` |
+| 일반 소대·특수 편성 cardinality와 초기 소대 ID 생성 | `SquadRuleData` | `SquadRuleCatalogLogic` → `SquadDataComponent`, `SpecialFormationRulesLogic`, 최초 로그인 bootstrap |
+| 상점·trusted entitlement 검증 | `ShopProductData`, `EntitlementProductData`, `EntitlementPolicyData`, `SeasonPassRuleData` | `MonetizationCatalogLogic` → `CommerceEntitlementDomainLogic` |
+| 스킬 정의·등급 roll·전투력 환산 | `SkillCatalogData`, `SkillGradeRollData`, `SkillPowerScoreData`, `SkillSystemRuleData` | `SkillCatalogLogic` 호환 파사드와 하위 typed catalog/policy |
+| 수동 탐험 규칙 | `Exploration*Data` | `ExplorationRuleCatalogLogic` |
+| 자동 탐험 결정 | `AutoExplorationScalarRuleData`, `AutoExplorationBandRuleData`, `AutoExplorationScoreRuleData` | `AutoExplorationPolicyCatalogLogic` |
+| 비동기 상대 매칭·생성형 소대 | `SnapshotMatchRuleData`, `SnapshotBandScaleData`, `SnapshotBandSlotData`, `SnapshotNpcMemberData` | `SnapshotMatchCatalogLogic` → `AsyncSnapshotLogic` |
+| 탐험 리플레이 배치·속도·타이밍·공통 popup/toast·몬스터 fallback 에셋·선택 색상 | `ExpeditionPresentationRuleData`, `ExpeditionUnitLayoutData`, `ExpeditionPresentationColorData` | `ExpeditionPresentationRuleCatalogLogic` → Formation/Motion/Cue/공통 UI presenter |
+| 수동 탐험 화면 테마·배치·미니게임 패턴·연출 수치·색상 | `ManualPresentationRuleData`, `ManualThemeColorData`, `ManualActorLayoutData`, `ManualMiniGamePatternData`, `ManualStyleColorData` | `ManualExplorationPresentationCatalogLogic` → MapView/Activity presenter → `ManualExplorationUILogic` facade |
+| 시설 화면 아바타 공개 대기·정찰 카운트다운 갱신 주기 | `FacilityPresentationRuleData` | `FacilityPresentationRuleCatalogLogic` → `FacilityManagementUILogic` |
+| 여러 화면의 로컬 타이밍·표시 행 수·빠른 실행 기본량 | `UIPresentationRuleData` | `UIPresentationRuleCatalogLogic` → Dispatch/Auto/HQ/Maintenance/Character UI facade |
+| 장비 분해 보상·인벤토리 작업 보존 정책 | `EquipmentDismantleRewardData`, `InventoryOperationRuleData` | `InventoryOperationCatalogLogic` → `PlayerInventoryComponent` |
+| 전투 런타임·장비 투영·피해 공식·snapshot 기본 스탯·던전/월드 몬스터·월드 공격·역할 분류 | `CombatRuntimeRuleData`, `CombatRoleAliasData` | `CombatRuntimeCatalogLogic` → headless/world combat, equipment, dungeon catalogs |
+| 챔피언십 일정·리그·변이·대진·점수 | `Champions*Data` | `ChampionsLeagueCatalogLogic` → Policy/Domain |
+| 이적시장 시간·가격·입찰·NPC 생성 | `MarketRuleData`, `MarketNpcArchetypeData` | `MarketCatalogLogic` |
+| 에셋·표현 | `PresentationAssetData`, `*VisualData`, `AvatarPart*Data` | 전용 presentation/visual catalog |
+| UI 문구·번역 | `LocaleData`, `ContentLocaleKeys` | `PresentationCopyCatalogLogic` |
+| 서버 생성 문구 | `SystemTextData` | `SystemTextCatalogLogic` |
+| 공유·이적시장 GlobalDataStorage 이름, 상태 key·안전 한도 | `SharedStoragePolicyData` | `SharedStoragePolicyCatalogLogic` → `SharedEndgameStorageLogic`, `TransferMarketStorageLogic` |
+| 자동 저장·로드 retry/polling·자동 탐험 snapshot 보존 | `PersistenceRuntimePolicyData` | `PersistenceRuntimePolicyCatalogLogic` → server persistence와 client-safe retry DTO |
+| 캐릭터 이름 금칙어 | `CharacterReservedNameData` | `CharacterGenerationCatalogLogic` |
 
-`M2EquipmentDismantleRewardData.rewardId`는 인벤토리 stackable ID가 아니라 활성 `M2WalletCurrencyData.walletKey`를 참조하는 FK이며, `InventoryOperationCatalogLogic`이 게시 전에 전 행을 검증한다.
+`EquipmentDismantleRewardData.rewardId`는 인벤토리 stackable ID가 아니라 활성 `WalletCurrencyData.walletKey`를 참조하는 FK이며, `InventoryOperationCatalogLogic`이 게시 전에 전 행을 검증한다.
 
-`M2CharacterGenerationRuleData`는 캐릭터 생성 확률·스탯·용량뿐 아니라 외형과 스카우트 생성 단계별 `*_SALT`, `*_SEED_OFFSET`, 확률 분모, 이름 suffix modulus, 명시 outfit index stride를 typed 정수 rule로 소유한다. 각 행은 `minValue`, `maxValue`, `ruleKind`를 가지며 잠긴 schema/호환 행은 min=value=max여야 한다. Catalog는 필수 행·정수 타입·범위·확률 상한·`DETERMINISTIC_GENERATION_VERSION`과 정렬된 `COMPATIBILITY_LOCKED` payload fingerprint를 원자 검증한 뒤 게시한다. seed mixer 자체의 계수와 modulus는 저장 replay를 위한 versioned 알고리즘 계약이므로 versioned deterministic strategy에만 있으며 운영 DB에서 조정하지 않는다.
+`CharacterGenerationRuleData`는 캐릭터 생성 확률·스탯·용량뿐 아니라 외형과 스카우트 생성 단계별 `*_SALT`, `*_SEED_OFFSET`, 확률 분모, 이름 suffix modulus, 명시 outfit index stride를 typed 정수 rule로 소유한다. 각 행은 `minValue`, `maxValue`, `ruleKind`를 가지며 잠긴 schema/호환 행은 min=value=max여야 한다. Catalog는 필수 행·정수 타입·범위·확률 상한·`DETERMINISTIC_GENERATION_VERSION`과 정렬된 `COMPATIBILITY_LOCKED` payload fingerprint를 원자 검증한 뒤 게시한다. seed mixer 자체의 계수와 modulus는 저장 replay를 위한 versioned 알고리즘 계약이므로 versioned deterministic strategy에만 있으며 운영 DB에서 조정하지 않는다.
 
 이적시장의 `MARKET_MAX_CAS_RETRIES`는 운영 조정값이지만 `MARKET_STORAGE_NAME`과 `MARKET_STATE_KEY`는 영구 주소·스키마 계약이다. 후자 둘을 출시 후 변경하려면 기존 GlobalDataStorage 데이터를 새 주소로 이관한 뒤 같은 배포에서 정책 행을 교체한다. `SharedStoragePolicyCatalogLogic`은 필수 key, 정확한 행 수와 `sortOrder`, 문자열/정수 타입, 저장소 이름 중복, `namespace:version` 형태의 시장 상태 key를 원자적으로 검증한다. 점검용 DTO는 방어적 복사이며, `TransferMarketStorageLogic`과 `MarketCatalogLogic` 사이에는 참조가 없다.
 
 Catalog는 전체 표를 임시 table에 먼저 읽어 필수 열, 엄격한 타입, PK·FK, `sortOrder`, 확률 합, min/max를 모두 검증한 뒤 cache를 한 번에 교체한다. 실패한 부분 로드는 이전 정상 cache를 오염시키지 않는다. getter는 재귀 복사한 DTO만 반환하며 소비자가 내부 cache를 수정할 수 없다. UI와 Domain은 `_DataService`를 직접 호출하지 않고 Catalog/Repository를 통해서만 읽는다.
 
-수동 탐험 presentation DB는 모두 `serverOnly=false`인 클라이언트 안전 데이터다. 각 PK는 `ruleId`, `themeId`, `(layoutId, slotId)`, `(patternId, itemOrder)`, `styleId`이며, Catalog는 필수 행·범위·RGBA·우선순위·연속 순서·경로 중복을 전부 검증한 뒤 다섯 cache를 한 번에 게시한다. 공통 avatar motion 값은 `M2ExpeditionPresentationRuleData`를 위임 조회하고, 포트·붕괴·보급 같은 도메인 기본값은 서버 projector가 채우므로 presentation 표에 복제하지 않는다.
+수동 탐험 presentation DB는 모두 `serverOnly=false`인 클라이언트 안전 데이터다. 각 PK는 `ruleId`, `themeId`, `(layoutId, slotId)`, `(patternId, itemOrder)`, `styleId`이며, Catalog는 필수 행·범위·RGBA·우선순위·연속 순서·경로 중복을 전부 검증한 뒤 다섯 cache를 한 번에 게시한다. 공통 avatar motion 값은 `ExpeditionPresentationRuleData`를 위임 조회하고, 포트·붕괴·보급 같은 도메인 기본값은 서버 projector가 채우므로 presentation 표에 복제하지 않는다.
 
 시설 presentation DB는 `serverOnly=false`이며 화면 전용 reveal settle과 countdown refresh 두 값만 소유한다. `FacilityPresentationRuleCatalogLogic`은 정확한 필수 행·엄격한 boolean·범위·정수 여부를 모두 검증한 뒤 cache를 원자 교체한다. 정찰 선호 해금 레벨·선호 순서·소요 시간·잠재력 구간·확률은 기존 server-only 시설/정찰 Catalog가 단독 소유하고 snapshot projector가 typed DTO로 내린다. 시간·basis-point 표시 단위도 DTO에 포함하므로 클라이언트 표나 UI에 도메인 숫자를 복제하지 않는다.
 
-공용 UI presentation DB도 `serverOnly=false`이지만 화면에만 의미가 있는 14개 값만 소유한다. 소대 인원은 `snapshot.squadRules`, 입찰 증가율은 market listing DTO, 은퇴 최소 레벨은 `skillRules`, 수동 미니게임 점수 상한은 `ActiveActivity.displayUnits`, 챔피언십 예선 수는 season DTO가 제공한다. 이 서버 규칙은 `M2UIPresentationRuleData`에 복제하지 않는다. 밀리초·분·시간·일과 basis-point 변환은 조정값이 아닌 측정 단위 계약이므로 `PresentationUnitConversionLogic` 한 곳에 이름 있는 연산으로 둔다.
+공용 UI presentation DB도 `serverOnly=false`이지만 화면에만 의미가 있는 14개 값만 소유한다. 소대 인원은 `snapshot.squadRules`, 입찰 증가율은 market listing DTO, 은퇴 최소 레벨은 `skillRules`, 수동 미니게임 점수 상한은 `ActiveActivity.displayUnits`, 챔피언십 예선 수는 season DTO가 제공한다. 이 서버 규칙은 `UIPresentationRuleData`에 복제하지 않는다. 밀리초·분·시간·일과 basis-point 변환은 조정값이 아닌 측정 단위 계약이므로 `PresentationUnitConversionLogic` 한 곳에 이름 있는 연산으로 둔다.
 
 정적 감사 `node tools/msw/audit_release.cjs`는 CSV 열 수, wrapper/CSV pair, UUID·declared name, manifest 등록·PK·최소 행 수, LocaleDataSet key, 문구 key의 누락·고아, 코드의 한국어 문자열 리터럴과 클래스 의존 방향을 검사한다. 이 검사를 통과시키기 위해 `minRows`를 낮추거나 기존 안정 ID를 삭제하지 않는다.
 

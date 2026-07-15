@@ -1,0 +1,254 @@
+@Logic
+script FacilityJobDomainLogic extends Logic
+
+	@ExecSpace("ServerOnly")
+	method table GetJobRule(string kind)
+		-- Returns a base lifecycle job rule from UserDataSet.
+		if not _CharacterProgressionRepositoryLogic:EnsureLoaded() then return nil end
+		return _CharacterProgressionRepositoryLogic:GetLifecycleJob(kind)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GetJobRuleForState(string kind, table state, table character)
+		-- Executes the preserved GetJobRuleForState contract inside this bounded service.
+		state = _FacilityStatePolicyLogic:NormalizeState(state)
+		if kind == "SCOUT" then
+			local config = _FacilityScoutPolicyLogic:GetScoutConfig(state.facilities.scout)
+			local base = self:GetJobRule("SCOUT")
+			return { durationMs = config.durationMs, costs = base.costs, refundRate = base.refundRate }
+		end
+		if kind == "HEAL_LIGHT" or kind == "HEAL_HEAVY" then
+			local light = kind == "HEAL_LIGHT"
+			local base = self:GetJobRule(kind)
+			local baseDuration = base.durationMs
+			local baseToken = base.costs.expedition_token
+			local oreKey = light and "low_ore" or "high_ore"
+			local oreAmount = base.costs[oreKey]
+			local lv = state.facilities.clinic
+		local config = _CharacterProgressionRepositoryLogic:GetLifecycleFacility(lv)
+			if config == nil then return nil end
+			local basisPoints = _CharacterLifecycleCatalogLogic:GetProbabilityScale()
+			if basisPoints <= 0 then return nil end
+			local duration = math.ceil((baseDuration * config.clinicDurationBp / basisPoints) / config.clinicRoundMs)
+				* config.clinicRoundMs
+			local costs = { expedition_token = math.ceil(baseToken * config.clinicCostBp / basisPoints) }
+			costs[oreKey] = math.ceil(oreAmount * config.clinicCostBp / basisPoints)
+			return { durationMs = duration, costs = costs, refundRate = base.refundRate }
+		end
+		if kind == "PROMOTE" then
+			if character == nil then return nil end
+			return _FacilityPromotionCatalogLogic:GetPromotionRule(character.promotion or character.rank or 0)
+		end
+		if kind == "RETIRE" then return self:GetJobRule("RETIRE") end
+		return nil
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer CountActiveScoutJobs(table state)
+		-- Executes the preserved CountActiveScoutJobs contract inside this bounded service.
+		local count = 0
+		for id, job in pairs(state.jobs) do
+			if id ~= "schemaVersion" and job.kind == "SCOUT" and (job.state == "RUNNING" or job.state == "READY") then count += 1 end
+		end
+		return count
+	end
+
+	@ExecSpace("ServerOnly")
+	method table StartJob(table state, table characters, string kind, string characterId, integer nowUtcMs, string operationId)
+		-- Executes the preserved StartJob contract inside this bounded service.
+		state = _FacilityStatePolicyLogic:NormalizeState(state)
+		if state.appliedOps[operationId] == true then return { ok = true, code = "OK", duplicate = true, state = state } end
+		local character = characters[characterId]
+		if kind ~= "SCOUT" then
+			character = _FacilityTrainingPolicyLogic:NormalizeCharacter(character)
+			if character == nil then return { ok = false, code = "CHARACTER_NOT_FOUND", state = state } end
+			if character.retired then return { ok = false, code = "CHARACTER_RETIRED", state = state } end
+			if character.pendingLevelUps ~= nil and (character.pendingLevelUps.count or 0) > 0 then
+				return { ok = false, code = "CHARACTER_LEVELUP_PENDING", state = state }
+			end
+			if character.runLockId ~= "" then return { ok = false, code = "RUN_LOCKED", state = state } end
+		end
+		for id, job in pairs(state.jobs) do
+			if id ~= "schemaVersion" and characterId ~= "" and job.characterId == characterId
+				and (job.state == "RUNNING" or job.state == "READY") then return { ok = false, code = "CHARACTER_BUSY", state = state } end
+		end
+		local scoutSlotIndex = 0
+		if kind == "SCOUT" then
+			local config = _FacilityScoutPolicyLogic:GetScoutConfig(state.facilities.scout)
+			if self:CountActiveScoutJobs(state) >= config.slots then return { ok = false, code = "SCOUT_SLOTS_FULL", state = state } end
+			local usedSlots = {}
+			for id, activeJob in pairs(state.jobs) do
+				if id ~= "schemaVersion" and activeJob.kind == "SCOUT" and (activeJob.state == "RUNNING" or activeJob.state == "READY") then
+					usedSlots[activeJob.scoutSlotIndex or 0] = true
+				end
+			end
+			local requestedSlot = math.floor(tonumber(characterId) or 0)
+			if requestedSlot >= 1 and requestedSlot <= config.slots and usedSlots[requestedSlot] ~= true then scoutSlotIndex = requestedSlot end
+			if scoutSlotIndex == 0 then
+				for candidate = 1, config.slots do if usedSlots[candidate] ~= true then scoutSlotIndex = candidate break end end
+			end
+			if scoutSlotIndex == 0 then return { ok = false, code = "SCOUT_SLOTS_FULL", state = state } end
+		elseif kind == "HEAL_LIGHT" and character.injury.severity ~= "LIGHT" then return { ok = false, code = "INJURY_MISMATCH", state = state }
+		elseif kind == "HEAL_HEAVY" and character.injury.severity ~= "HEAVY" then return { ok = false, code = "INJURY_MISMATCH", state = state }
+		elseif kind == "PROMOTE" then
+		if character.level < _CharacterProgressionRepositoryLogic:GetMaxLevel() then return { ok = false, code = "LEVEL_REQUIRED", state = state } end
+			if character.promotion >= _CharacterLifecycleCatalogLogic:GetMaxPromotion() then
+				return { ok = false, code = "PROMOTION_MAX", state = state }
+			end
+		elseif kind == "RETIRE" and character.level < _CharacterProgressionRepositoryLogic:GetMaxLevel() then return { ok = false, code = "RETIRE_LEVEL_REQUIRED", state = state } end
+		local rule = self:GetJobRuleForState(kind, state, character)
+		if rule == nil then return { ok = false, code = "JOB_KIND_INVALID", state = state } end
+		state.nextSequence += 1
+		local jobId = "JOB_" .. tostring(state.nextSequence)
+		state.jobs[jobId] = { jobId = jobId, kind = kind, characterId = kind == "SCOUT" and "" or characterId,
+			state = rule.durationMs == 0 and "READY" or "RUNNING", costSnapshot = rule.costs, refundRate = rule.refundRate,
+			startedAtUtcMs = nowUtcMs, completeAtUtcMs = nowUtcMs + rule.durationMs,
+			claimOperationId = "", cancelOperationId = "",
+			seed = _DeterministicRandomLogic:LegacyFacilityJobSeedV1(nowUtcMs, state.nextSequence),
+			scoutSlotIndex = scoutSlotIndex }
+		state.appliedOps[operationId] = true
+		return { ok = true, code = "OK", duplicate = false, state = state, job = state.jobs[jobId] }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table RefreshJob(table state, string jobId, integer nowUtcMs)
+		-- Executes the preserved RefreshJob contract inside this bounded service.
+		state = _FacilityStatePolicyLogic:NormalizeState(state)
+		local job = state.jobs[jobId]
+		if job == nil then return { ok = false, code = "JOB_NOT_FOUND", state = state } end
+		if job.state == "RUNNING" and nowUtcMs >= job.completeAtUtcMs then job.state = "READY" end
+		return { ok = true, code = "OK", state = state, job = job }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table CancelJob(table state, string jobId, string operationId)
+		-- Executes the preserved CancelJob contract inside this bounded service.
+		state = _FacilityStatePolicyLogic:NormalizeState(state)
+		local job = state.jobs[jobId]
+		if job == nil then return { ok = false, code = "JOB_NOT_FOUND", state = state } end
+		if job.cancelOperationId == operationId or job.state == "CANCELLED" then
+			return { ok = true, code = "OK", duplicate = true, refund = job.refundSnapshot or { schemaVersion = 1 }, job = job, state = state }
+		end
+		if job.state ~= "RUNNING" and job.state ~= "READY" then return { ok = false, code = "JOB_NOT_CANCELLABLE", state = state, job = job } end
+		local refund = { schemaVersion = 1 }
+		for key, amount in pairs(job.costSnapshot or {}) do
+			if key ~= "schemaVersion" then refund[key] = math.floor(amount * (job.refundRate or 0)) end
+		end
+		job.state = "CANCELLED"
+		job.cancelOperationId = operationId
+		job.refundSnapshot = refund
+		return { ok = true, code = "OK", duplicate = false, refund = refund, job = job, state = state }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ClaimJob(table state, table characters, string jobId, integer nowUtcMs, string operationId)
+		-- Executes the preserved ClaimJob contract inside this bounded service.
+		local refreshed = self:RefreshJob(state, jobId, nowUtcMs)
+		if not refreshed.ok then return refreshed end
+		local job = refreshed.job
+		if job.claimOperationId == operationId or job.state == "CLAIMED" then return { ok = true, code = "OK", duplicate = true, state = state, job = job } end
+		if job.state ~= "READY" then return { ok = false, code = "JOB_NOT_READY", state = state, job = job } end
+		local character = _FacilityTrainingPolicyLogic:NormalizeCharacter(characters[job.characterId])
+		if job.kind == "SCOUT" then
+			local created = _FacilityScoutPolicyLogic:BuildScoutCharacter(state, characters, job.seed, job.jobId)
+			if created == nil then return { ok = false, code = "SCOUT_GENERATION_DATA_INVALID", state = state, job = job } end
+			characters[created.characterId] = created
+			job.characterId = created.characterId
+			job.result = { characterId = created.characterId, displayName = created.displayName,
+				templateId = created.templateId, appearance = created.appearance, stats = created.stats,
+				potential = created.potential, ability = created.ability, growthPolicy = created.growthPolicy.kind,
+				personalityTag = created.personalityTag, roleTag = created.roleTag,
+				uniqueSkillId = created.uniqueSkillId, uniqueSkillGrade = created.uniqueSkillGrade,
+				uniqueSkillLevel = created.uniqueSkillLevel }
+			log("DE-SCOUT RECRUIT_CREATED job=" .. job.jobId .. " character=" .. created.characterId
+				.. " name=" .. created.displayName .. " potential=" .. tostring(created.potential))
+		elseif job.kind == "HEAL_LIGHT" or job.kind == "HEAL_HEAVY" then
+			if character == nil then return { ok = false, code = "CHARACTER_NOT_FOUND", state = state, job = job } end
+			character.injury = { severity = "NONE", healCompleteAtUtcMs = 0 }
+		elseif job.kind == "PROMOTE" then
+			if character == nil then return { ok = false, code = "CHARACTER_NOT_FOUND", state = state, job = job } end
+			local lifecycleRule = _CharacterLifecycleCatalogLogic:GetLifecycleRule()
+		local maximumUniqueSkillLevel = _SkillGrowthRuleCatalogLogic:GetMaximumPowerScoreLevel("UNIQUE_LEVEL")
+			if lifecycleRule == nil or maximumUniqueSkillLevel < 1 then
+				return { ok = false, code = "LIFECYCLE_RULE_INVALID", state = state, job = job }
+			end
+			local carriedExp = character.overflowExp or 0
+			character.promotion += 1
+			character.potential = math.min(lifecycleRule.promotionPotentialCap,
+				character.potential + _FacilityTrainingPolicyLogic:GetPotentialGain(character.potential))
+			character.level = 1
+			character.exp = carriedExp
+			character.overflowExp = 0
+			local requiredExp = _FacilityPromotionCatalogLogic:GetPromotionRequiredExp(1, character.promotion)
+			if requiredExp > 0 and character.exp >= requiredExp then
+				character.exp -= requiredExp
+				character.level = 2
+				character.pendingLevelUps = character.pendingLevelUps or { schemaVersion = 1, count = 0, offersById = { schemaVersion = 1 } }
+				character.pendingLevelUps.offersById = character.pendingLevelUps.offersById or { schemaVersion = 1 }
+				local offerId = "promotion-overflow:" .. job.jobId .. ":2"
+				if character.pendingLevelUps.offersById[offerId] == nil then
+					character.pendingLevelUps.offersById[offerId] = { offerId = offerId, level = 2, state = "PENDING",
+						choices = { "BALANCED", "OFFENSE", "DEFENSE" } }
+					character.pendingLevelUps.count = (character.pendingLevelUps.count or 0) + 1
+				end
+			end
+			character.uniqueSkillLevel = math.min(maximumUniqueSkillLevel, character.uniqueSkillLevel + 1)
+			local candidateTag = _FacilityScoutPolicyLogic:RollPersonalityTag(
+				_DeterministicRandomLogic:LegacyFacilityPersonalitySeedV1(job.seed, 1))
+			if candidateTag == (character.personalityTag or "") then
+				candidateTag = _FacilityScoutPolicyLogic:RollPersonalityTag(
+					_DeterministicRandomLogic:LegacyFacilityPersonalitySeedV1(job.seed, 2))
+			end
+			character.pendingPersonalityChoice = { schemaVersion = 1, state = "PENDING", promotion = character.promotion,
+				currentTag = character.personalityTag or "", candidateTag = candidateTag, operationId = "" }
+			job.result = { promotion = character.promotion, personalityCandidate = candidateTag }
+		elseif job.kind == "RETIRE" then
+			if character == nil then return { ok = false, code = "CHARACTER_NOT_FOUND", state = state, job = job } end
+			local assignedInstructorId = state.assignments[character.characterId] or character.instructorId or ""
+			if assignedInstructorId ~= "" and state.instructors[assignedInstructorId] ~= nil
+				and state.instructors[assignedInstructorId].assignedCharacterId == character.characterId then
+				state.instructors[assignedInstructorId].assignedCharacterId = ""
+			end
+			state.assignments[character.characterId] = nil
+			character.instructorId = ""
+			character.runLockId = ""
+			character.retired = true
+			local rewardKind = _CharacterLifecycleCatalogLogic:NormalizeRetirementRewardKind(job.retirementRewardKind)
+			local reward = _FacilityTrainingPolicyLogic:BuildRetirementReward(character, rewardKind)
+			if rewardKind == "INSTRUCTOR" then
+				local instructorId = "INST_" .. character.characterId
+				local tendencyCandidates = _FacilityTrainingPolicyLogic:FindInstructorTendencies(character)
+				state.instructors[instructorId] = { instructorId = instructorId, sourceCharacterId = character.characterId,
+					grade = _FacilityTrainingPolicyLogic:GetInstructorGrade(character.ability), tendency = tendencyCandidates[1], tendencyCandidates = tendencyCandidates,
+					inheritedSkillId = job.legacySkillId or "",
+					inheritedSkillLevel = job.legacySkillLevel or 0,
+					inheritedOriginInstructorId = job.legacyOriginInstructorId or "",
+					assignedCharacterId = "", retiredAtUtcMs = nowUtcMs }
+				state.retirementRewardTotals.instructorClaims += 1
+			elseif rewardKind == "FACILITY" then
+				state.retirementContributions.totalPoints += reward.contributionPoints or 0
+				state.retirementRewardTotals.facilityClaims += 1
+			elseif rewardKind == "CURRENCY" then
+				state.retirementRewardTotals.currencyClaims += 1
+			else
+				state.retirementRecords[character.characterId] = { schemaVersion = 1,
+					characterId = character.characterId, displayName = character.displayName or "",
+					level = character.level or 1, promotion = character.promotion or 0,
+					ability = character.ability or 0, potential = character.potential or 0,
+					recordPoints = reward.recordPoints or 0, retiredAtUtcMs = nowUtcMs }
+				state.retirementRewardTotals.recordClaims += 1
+			end
+			job.retirementRewardKind = rewardKind
+			job.result = reward
+			state.retired[character.characterId] = true
+			-- The full immutable retirement snapshot was captured before ClaimJob.
+			-- Keep only the bounded Hall/record/instructor projections after claim;
+			-- retired combat records must not accumulate in the active roster payload.
+			characters[character.characterId] = nil
+		end
+		job.state = "CLAIMED"
+		job.claimOperationId = operationId
+		return { ok = true, code = "OK", duplicate = false, state = state, job = job, characters = characters }
+	end
+
+end

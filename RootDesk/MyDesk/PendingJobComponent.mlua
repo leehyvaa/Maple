@@ -23,6 +23,7 @@ script PendingJobComponent extends Component
 		            autoSnapshotArchive = { schemaVersion = 1 },
 		            autoResultHistory = { schemaVersion = 1 },
 		            appliedOps = { schemaVersion = 1, entries = { schemaVersion = 1 } },
+				appliedOpOrder = { "__ORDER_SENTINEL__" },
 		            marketReleaseOutbox = { schemaVersion = 1 },
 		            lifecycle = _FacilityLogic:CreateState()
 		        })
@@ -68,20 +69,114 @@ script PendingJobComponent extends Component
 	end
 
 	@ExecSpace("ServerOnly")
+	method boolean NormalizeAppliedOperations(table data)
+		if data == nil then return false end
+		local changed = false
+		data.appliedOps = data.appliedOps or { schemaVersion = 1, entries = { schemaVersion = 1 } }
+		data.appliedOps.entries = data.appliedOps.entries or { schemaVersion = 1 }
+		local sourceOrder = type(data.appliedOpOrder) == "table" and data.appliedOpOrder or {}
+		local order = { "__ORDER_SENTINEL__" }
+		local retained = {}
+		for _, operationId in ipairs(sourceOrder) do
+			if operationId ~= "__ORDER_SENTINEL__" and type(operationId) == "string"
+				and operationId ~= "" and data.appliedOps.entries[operationId] ~= nil
+				and retained[operationId] ~= true then
+				retained[operationId] = true table.insert(order, operationId)
+			end
+		end
+		local missing = {}
+		for operationId, _ in pairs(data.appliedOps.entries) do
+			if operationId ~= "schemaVersion" and retained[operationId] ~= true then table.insert(missing, operationId) end
+		end
+		table.sort(missing)
+		for _, operationId in ipairs(missing) do retained[operationId] = true table.insert(order, operationId) end
+		local limit = _PersistenceRuntimePolicyCatalogLogic:GetInteger("CHARACTER_OPERATION_HISTORY_MAX")
+		while limit > 0 and #order > limit + 1 do
+			local expired = table.remove(order, 2)
+			data.appliedOps.entries[expired] = nil changed = true
+		end
+		if _HttpService:JSONEncode(data.appliedOpOrder or {}) ~= _HttpService:JSONEncode(order) then
+			data.appliedOpOrder = order changed = true
+		end
+		return changed
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean HasAppliedOperation(table data, string operationId)
+		self:NormalizeAppliedOperations(data)
+		return data ~= nil and data.appliedOps ~= nil and data.appliedOps.entries ~= nil
+			and data.appliedOps.entries[operationId] == true
+	end
+
+	@ExecSpace("ServerOnly")
+	method void MarkAppliedOperation(table data, string operationId)
+		if data == nil or operationId == nil or operationId == "" then return end
+		self:NormalizeAppliedOperations(data)
+		if data.appliedOps.entries[operationId] == true then return end
+		data.appliedOps.entries[operationId] = true
+		table.insert(data.appliedOpOrder, operationId)
+		local limit = _PersistenceRuntimePolicyCatalogLogic:GetInteger("CHARACTER_OPERATION_HISTORY_MAX")
+		while limit > 0 and #data.appliedOpOrder > limit + 1 do
+			local expired = table.remove(data.appliedOpOrder, 2)
+			data.appliedOps.entries[expired] = nil
+		end
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ProjectAutoJobForClient(table job, boolean includeReplay)
+		if job == nil then return nil end
+		local projected = self:CopyJsonSafe(job)
+		if projected == nil then return nil end
+		local snapshot = projected.snapshot or {}
+		projected.snapshot = { schemaVersion = 1, squadId = snapshot.squadId or projected.squadId or "",
+			memberIds = snapshot.memberIds or {} }
+		if not includeReplay and projected.result ~= nil then projected.result.replay = nil end
+		return projected
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean NormalizePersistedSquadIds(any value)
+		-- Recursively updates persisted squad ID values without changing unrelated strings or table keys.
+		if type(value) ~= "table" then return false end
+		local changed = false
+		for key, child in pairs(value) do
+			if type(child) == "string" then
+				local normalized = _SquadRuleCatalogLogic:NormalizePersistedSquadId(child)
+				if normalized ~= child then value[key] = normalized changed = true end
+			elseif type(child) == "table" and self:NormalizePersistedSquadIds(child) then
+				changed = true
+			end
+		end
+		return changed
+	end
+
+	@ExecSpace("ServerOnly")
 	method table MigrateToCurrent()
 		local data = self:GetData()
 		if data == nil then return { ok = false, changed = false } end
 		data.jobs = data.jobs or { schemaVersion = 1 }
-		local changed = false
+		local changed = self:NormalizeAppliedOperations(data)
 		if data.autoSnapshotArchive == nil then data.autoSnapshotArchive = { schemaVersion = 1 } changed = true end
 		if data.autoResultHistory == nil then data.autoResultHistory = { schemaVersion = 1 } changed = true end
 		if data.jobs.AUTO ~= nil then
 			local legacy = data.jobs.AUTO
-			local squadId = legacy.snapshot ~= nil and legacy.snapshot.squadId or "squad-m1-default"
+			local squadId = legacy.snapshot ~= nil and legacy.snapshot.squadId
+				or _SquadRuleCatalogLogic:BuildRegularSquadId(1)
 			data.jobs[self:AutoJobKey(squadId)] = legacy
 			data.jobs.AUTO = nil
 			changed = true
 		end
+		local legacyAutoKey = self:AutoJobKey(_SquadRuleCatalogLogic:GetPrototypeDefaultSquadId())
+		local currentAutoKey = self:AutoJobKey(_SquadRuleCatalogLogic:BuildRegularSquadId(1))
+		if data.jobs[legacyAutoKey] ~= nil then
+			if data.jobs[currentAutoKey] ~= nil then
+				return { ok = false, changed = false, code = "SQUAD_ID_MIGRATION_CONFLICT" }
+			end
+			data.jobs[currentAutoKey] = data.jobs[legacyAutoKey]
+			data.jobs[legacyAutoKey] = nil
+			changed = true
+		end
+		if self:NormalizePersistedSquadIds(data) then changed = true end
 		local lifecycleBefore = data.lifecycle ~= nil and _HttpService:JSONEncode(data.lifecycle) or ""
 		if data.lifecycle == nil then
 			data.lifecycle = _FacilityLogic:CreateState()
@@ -185,16 +280,60 @@ script PendingJobComponent extends Component
 	end
 
 	@ExecSpace("ServerOnly")
+	method table PreflightAutoExploration(string squadId, string dungeonId, string directive,
+		string clientActionId, any squadComponent, any characterData, any inventory, any resources)
+		-- Performs read-only authority checks before querying the shared rival pool.
+		local data = self:GetData()
+		if data == nil then return { ok = false, code = "LOAD_NOT_READY" } end
+		if _AutoExplorationLogic:GetDirectiveCatalog()[directive] == nil then
+			return { ok = false, code = "DIRECTIVE_INVALID" }
+		end
+		local dungeon = _DungeonCatalogLogic:GetDungeon(dungeonId)
+		if dungeon == nil or not dungeon.enabled then return { ok = false, code = "DUNGEON_INVALID" } end
+		local jobKey = self:AutoJobKey(squadId)
+		if self:HasAppliedOperation(data, clientActionId) then
+			return { ok = true, code = "OK", duplicate = true, selectedPower = 0 }
+		end
+		local old = data.jobs ~= nil and data.jobs[jobKey] or nil
+		if old ~= nil and (old.state == "DISPATCHED" or old.state == "CLAIMABLE" or old.state == "SIMULATING") then
+			return { ok = false, code = "AUTO_JOB_ACTIVE" }
+		end
+		if resources == nil then return { ok = false, code = "RESOURCE_COMPONENT_MISSING" } end
+		local slotStatus = _SeasonPassEntitlementLogic:GetAutoSlotStatus(
+			data, resources:GetData(), DateTime.UtcNow.Elapsed)
+		if slotStatus.available <= 0 then return { ok = false, code = "AUTO_SLOT_FULL" } end
+		local squadData = squadComponent ~= nil and squadComponent:GetData() or nil
+		local active = nil
+		for _, squad in ipairs(squadData ~= nil and squadData.squads or {}) do
+			if squad.squadId == squadId then active = squad break end
+		end
+		local memberIds = active ~= nil and active.memberIds or nil
+		if memberIds == nil or #memberIds
+			~= _ExplorationRuleCatalogLogic:GetInteger("MANUAL_RUN_SQUAD_MEMBER_COUNT") then
+			return { ok = false, code = "SQUAD_INVALID" }
+		end
+		local selectedPower = 0
+		for _, characterId in ipairs(memberIds) do
+			local eligibility = characterData:GetEligibility(characterId, self)
+			if not eligibility.ok then return { ok = false, code = eligibility.code } end
+			local snapshot = characterData:BuildCombatantSnapshot(characterId, inventory)
+			if snapshot == nil then return { ok = false, code = "SNAPSHOT_FAILED" } end
+			selectedPower += snapshot.power or 0
+		end
+		return { ok = true, code = "OK", duplicate = false, selectedPower = selectedPower }
+	end
+
+	@ExecSpace("ServerOnly")
 	method table StartAutoExploration(string squadId, string dungeonId, string directive, string clientActionId, any squadComponent, any characterData, any inventory, any resources, string requestedRewardMode, table rivalSnapshotCandidates)
 		-- Builds and commits an auto job from injected read-only rival data; external publication stays in the application layer.
 		local data = self:GetData()
 		if data == nil then return { ok = false, code = "LOAD_NOT_READY", mutated = false } end
-		_AutoSnapshotRetentionLogic:Cleanup(data, DateTime.UtcNow.Elapsed)
+		_AutoSnapshotRetentionLogic:Cleanup(self.Entity, data, DateTime.UtcNow.Elapsed)
 		if _AutoExplorationLogic:GetDirectiveCatalog()[directive] == nil then return { ok = false, code = "DIRECTIVE_INVALID", mutated = false } end
 		local dungeon = _DungeonCatalogLogic:GetDungeon(dungeonId)
 		if dungeon == nil or not dungeon.enabled then return { ok = false, code = "DUNGEON_INVALID", mutated = false } end
 		local jobKey = self:AutoJobKey(squadId)
-		if data.appliedOps.entries[clientActionId] == true then return { ok = true, code = "OK", mutated = false, job = data.jobs[jobKey] } end
+		if self:HasAppliedOperation(data, clientActionId) then return { ok = true, code = "OK", mutated = false, job = data.jobs[jobKey] } end
 		local old = data.jobs[jobKey]
 		if old ~= nil and (old.state == "DISPATCHED" or old.state == "CLAIMABLE" or old.state == "SIMULATING") then return { ok = false, code = "AUTO_JOB_ACTIVE", mutated = false } end
 		local nowUtcMs = DateTime.UtcNow.Elapsed
@@ -272,7 +411,7 @@ script PendingJobComponent extends Component
 			directive = directive, rewardMode = rewardMode, rewardChargeOperationId = chargeOperationId, seed = jobSeed,
 			startedAtUtcMs = nowUtcMs, completeAtUtcMs = nowUtcMs + boundedDuration, version = 1,
 			snapshotStorageKey = "auto-snapshot:" .. jobId,
-			snapshot = { schemaVersion = 1, snapshotRuleVersion = "m2-auto-snapshot-v2",
+			snapshot = { schemaVersion = 1, snapshotRuleVersion = "auto-snapshot-v2",
 				userId = publicOwnerId, squadId = active.squadId, memberIds = activeMemberIds, combatants = snapshots,
 				partyCount = partyCount, rivalRoster = matchedRivals.parties, rivalMatchSummary = { userCount = matchedRivals.userCount,
 					generatedCount = matchedRivals.npcCount, bandCounts = matchedRivals.bandCounts },
@@ -283,13 +422,13 @@ script PendingJobComponent extends Component
 				consumableBuffSnapshot = { schemaVersion = 1, dungeonConvenience = dungeonConvenience },
 				simulationVersions = { schemaVersion = 1, manualRule = _ManualExplorationLogic.RunRuleVersion,
 					graphSchema = _ManualExplorationLogic.GraphSchemaVersion, eventRule = "gdd10-event-v1",
-					autoRule = "m2-auto-node-simulation-v2", combatRule = "m2-headless-shared" } },
+					autoRule = "auto-node-simulation-v2", combatRule = "headless-shared" } },
 			transitionTrace = { { state = "DISPATCHED", atUtcMs = nowUtcMs } }, result = { status = "PENDING" } }
 		log("DE-AUTO ROSTER_FROZEN squad=" .. tostring(squadId) .. " users=" .. tostring(matchedRivals.userCount)
 			.. " generated=" .. tostring(matchedRivals.npcCount) .. " injectedCandidates=" .. tostring(#eligibleRivals))
 		local jsonSafeJob = self:CopyJsonSafe(job)
 		data.jobs[jobKey] = jsonSafeJob
-		data.appliedOps.entries[clientActionId] = true
+		self:MarkAppliedOperation(data, clientActionId)
 		data.dataVersion += 1
 		self.PayloadJson = _HttpService:JSONEncode(data)
 		return { ok = true, code = "OK", mutated = true, job = jsonSafeJob, publicSnapshot = publicSnapshot }
@@ -299,7 +438,7 @@ script PendingJobComponent extends Component
 	method table RefreshAutoExploration(string squadId, string jobId, integer nowUtcMs)
 		local data = self:GetData()
 		if data == nil then return { ok = false, code = "LOAD_NOT_READY", mutated = false } end
-		local cleanup = _AutoSnapshotRetentionLogic:Cleanup(data, nowUtcMs)
+		local cleanup = _AutoSnapshotRetentionLogic:Cleanup(self.Entity, data, nowUtcMs)
 		local job = self:GetAutoJobFromData(data, squadId)
 		if job == nil or job.jobId ~= jobId then return { ok = false, code = "JOB_NOT_FOUND", mutated = false } end
 		local mutated = cleanup.changed == true
@@ -350,13 +489,13 @@ script PendingJobComponent extends Component
 		local data = self:GetData()
 		local cleared = { state = "NONE", jobId = "", squadId = squadId, completeAtUtcMs = 0 }
 		if data == nil then return { ok = false, code = "LOAD_NOT_READY", mutated = false, job = cleared } end
-		if data.appliedOps.entries[clientActionId] == true then
+		if self:HasAppliedOperation(data, clientActionId) then
 			return { ok = true, code = "OK", mutated = false, duplicate = true, job = cleared }
 		end
 		local jobKey = self:AutoJobKey(squadId)
 		local job = data.jobs[jobKey]
 		if job == nil then
-			data.appliedOps.entries[clientActionId] = true
+			self:MarkAppliedOperation(data, clientActionId)
 			data.dataVersion += 1
 			self.PayloadJson = _HttpService:JSONEncode(data)
 			return { ok = true, code = "OK", mutated = true, duplicate = true, job = cleared }
@@ -368,7 +507,7 @@ script PendingJobComponent extends Component
 		local cancelledChargeOperationId = job.rewardChargeOperationId or ""
 		local cancelledAcceleratorConsumed = job.acceleratorConsumed == true
 		data.jobs[jobKey] = nil
-		data.appliedOps.entries[clientActionId] = true
+		self:MarkAppliedOperation(data, clientActionId)
 		data.dataVersion += 1
 		self.PayloadJson = _HttpService:JSONEncode(data)
 		return { ok = true, code = "OK", mutated = true, duplicate = false, job = cleared,
@@ -380,7 +519,7 @@ script PendingJobComponent extends Component
 	method table GetAutoExploration(string squadId, integer nowUtcMs)
 		local data = self:GetData()
 		if data == nil then return { ok = false, code = "LOAD_NOT_READY", mutated = false } end
-		local cleanup = _AutoSnapshotRetentionLogic:Cleanup(data, nowUtcMs)
+		local cleanup = _AutoSnapshotRetentionLogic:Cleanup(self.Entity, data, nowUtcMs)
 		if cleanup.changed == true then
 			data.dataVersion += 1
 			self.PayloadJson = _HttpService:JSONEncode(data)

@@ -103,7 +103,7 @@ function indexBy(rows, keyName, label) {
 }
 
 function readManifest(dataDir) {
-  const table = readCsv(path.join(dataDir, "M2DataSetManifestData.csv"));
+  const table = readCsv(path.join(dataDir, "DataSetManifestData.csv"));
   for (const column of ["dataSetName", "category", "primaryKey", "minRows", "cardinalityMode", "maintainerNote"]) {
     invariant(table.headers.includes(column), `dataset manifest: missing required column ${column}`);
   }

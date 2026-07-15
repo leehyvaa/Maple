@@ -46,7 +46,7 @@ script CharacterDataComponent extends Component
 			or not self:IsNonNegativeInteger(character.skillFailStreak)
 			or not self:IsNonNegativeInteger(character.skillFragments)
 			or type(character.retired) ~= "boolean" then return false end
-
+		
 		local ability = 0
 		for _, key in ipairs({ "str", "agi", "int", "vit", "sense", "luck" }) do
 			local stat = character.stats[key]
@@ -124,11 +124,22 @@ script CharacterDataComponent extends Component
 			if _CharacterDomainLogic:BackfillCharacter(character) then changed = true end
 			if missingUniqueSkill and character.uniqueSkillId ~= nil and character.uniqueSkillId ~= "" then uniqueSkillBackfills += 1 end
 		end
+		local removedRetired = 0
+		for index = #data.characters, 1, -1 do
+			if data.characters[index].retired == true then
+				table.remove(data.characters, index)
+				removedRetired += 1
+				changed = true
+			end
+		end
+		if _CharacterPersistencePolicyLogic:Normalize(data) then changed = true end
 		if changed then data.dataVersion = (data.dataVersion or 1) + 1 end
 		self.PayloadJson = _HttpService:JSONEncode(data)
 		if uniqueSkillBackfills > 0 then log("DE-GROWTH CHARACTER_BACKFILL uniqueSkills=" .. tostring(uniqueSkillBackfills)
 			.. " schema=" .. tostring(data.schemaVersion) .. " version=" .. tostring(data.dataVersion)) end
-		return { ok = true, changed = changed, uniqueSkillBackfills = uniqueSkillBackfills }
+		if removedRetired > 0 then log("DE-PERSIST RETIRED_ROSTER_COMPACTED count=" .. tostring(removedRetired)) end
+		return { ok = true, changed = changed, uniqueSkillBackfills = uniqueSkillBackfills,
+			removedRetired = removedRetired }
 	end
 
 	@ExecSpace("ServerOnly")

@@ -1,7 +1,7 @@
 @Logic
 script SettlementLogic extends Logic
 
-	property string SettlementRuleVersion = "m2-settlement-v4-progression-drops"
+	property string SettlementRuleVersion = "settlement-v4-progression-drops"
 
 	@ExecSpace("ServerOnly")
 	method table GetExplorationParty(table run)
@@ -460,9 +460,9 @@ script SettlementLogic extends Logic
 	method void GrantExperience(table run, table settlement, any characters)
 		-- Applies XP once, supporting several level-ups in one settlement.
 		local data = characters:GetData()
-		data.appliedOps = data.appliedOps or { schemaVersion = 1 }
+		_CharacterPersistencePolicyLogic:NormalizeOperationLedger(data)
 		local operationId = settlement.settlementId .. ":experience"
-		if data.appliedOps[operationId] == true then return end
+		if _CharacterPersistencePolicyLogic:HasOperation(data, operationId) then return end
 		for _, character in ipairs(data.characters) do
 			if self:Contains(run.memberIds, character.characterId) then
 				local applied = self:ApplyExperienceToCharacter(character, settlement.cargo.expPerCharacter, operationId)
@@ -470,7 +470,7 @@ script SettlementLogic extends Logic
 				if gained > 0 then self:AddFact(settlement, "report.levelup", { characterId = character.characterId, levels = gained }) end
 			end
 		end
-		data.appliedOps[operationId] = true
+		_CharacterPersistencePolicyLogic:MarkOperation(data, operationId)
 		data.dataVersion += 1
 		characters.PayloadJson = _HttpService:JSONEncode(data)
 		self:AddFact(settlement, "report.experience", { amount = settlement.cargo.expPerCharacter })
@@ -568,11 +568,11 @@ script SettlementLogic extends Logic
 	method void ApplyInjuries(table run, table settlement, any characters)
 		-- Resolves each deployed character independently from cause, VIT resistance, and deterministic rolls.
 		local data = characters:GetData()
-		data.appliedOps = data.appliedOps or { schemaVersion = 1 }
+		_CharacterPersistencePolicyLogic:NormalizeOperationLedger(data)
 		local operationId = settlement.settlementId .. ":injuries"
-		if data.appliedOps[operationId] == true then return end
+		if _CharacterPersistencePolicyLogic:HasOperation(data, operationId) then return end
 		if run.rewardMode == "PRACTICE" then
-			data.appliedOps[operationId] = true
+			_CharacterPersistencePolicyLogic:MarkOperation(data, operationId)
 			data.dataVersion += 1
 			characters.PayloadJson = _HttpService:JSONEncode(data)
 			self:AddFact(settlement, "report.practice_no_injury", {})
@@ -586,11 +586,12 @@ script SettlementLogic extends Logic
 		if party ~= nil and (party.exhaustionCount or 0) >= injuryRule.exhaustionTriggerCount then
 			baseBp = math.min(injuryRule.probabilityScale, baseBp + injuryRule.exhaustionBonusBp)
 		end
+		local combatantSnapshots = party ~= nil and (party.snapshots or {}) or {}
 		for characterIndex, character in ipairs(data.characters) do
 			if self:Contains(run.memberIds, character.characterId) then
 				local vit = character.stats ~= nil and (character.stats.vit or injuryRule.vitBaseline) or injuryRule.vitBaseline
 				local skillResistanceBp = 0
-				for _, snapshot in ipairs(run.combatantSnapshots or {}) do
+				for _, snapshot in ipairs(combatantSnapshots) do
 					if snapshot.characterId == character.characterId then
 						vit = snapshot.stats ~= nil and (snapshot.stats.vit or vit) or vit
 						skillResistanceBp = snapshot.injuryResistBp or 0
@@ -622,7 +623,7 @@ script SettlementLogic extends Logic
 					.. " finalBp=" .. tostring(finalBp) .. " roll=" .. tostring(roll) .. " injured=" .. tostring(injured))
 			end
 		end
-		data.appliedOps[operationId] = true
+		_CharacterPersistencePolicyLogic:MarkOperation(data, operationId)
 		data.dataVersion += 1
 		characters.PayloadJson = _HttpService:JSONEncode(data)
 	end

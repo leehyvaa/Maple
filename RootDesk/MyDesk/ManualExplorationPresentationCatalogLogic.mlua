@@ -2,13 +2,21 @@
 script ManualExplorationPresentationCatalogLogic extends Logic
 
 	property table NumberRules = nil
+
 	property table Themes = nil
+
 	property table OrderedThemes = nil
+
 	property table Layouts = nil
+
 	property table LayoutItems = nil
+
 	property table Patterns = nil
+
 	property table PatternItems = nil
+
 	property table Colors = nil
+
 	property boolean IsReady = false
 
 	method void OnBeginPlay()
@@ -70,13 +78,13 @@ script ManualExplorationPresentationCatalogLogic extends Logic
 		if self.IsReady and self.NumberRules ~= nil and self.Themes ~= nil
 			and self.Layouts ~= nil and self.Patterns ~= nil and self.Colors ~= nil then return true end
 		if not _ExpeditionPresentationRuleCatalogLogic:EnsureLoaded() then return false end
-		local ruleData = _DataService:GetTable("M2ManualPresentationRuleData")
-		local themeData = _DataService:GetTable("M2ManualThemeColorData")
-		local layoutData = _DataService:GetTable("M2ManualActorLayoutData")
-		local patternData = _DataService:GetTable("M2ManualMiniGamePatternData")
-		local colorData = _DataService:GetTable("M2ManualStyleColorData")
+		local ruleData = _DataService:GetTable("ManualPresentationRuleData")
+		local themeData = _DataService:GetTable("ManualThemeColorData")
+		local layoutData = _DataService:GetTable("ManualActorLayoutData")
+		local patternData = _DataService:GetTable("ManualMiniGamePatternData")
+		local colorData = _DataService:GetTable("ManualStyleColorData")
 		if ruleData == nil or themeData == nil or layoutData == nil or patternData == nil or colorData == nil then return false end
-
+		
 		local numberRules = {}
 		for row = 1, ruleData:GetRowCount() do
 			local enabled = self:ParseBoolean(ruleData:GetCell(row, "enabled"))
@@ -127,7 +135,7 @@ script ManualExplorationPresentationCatalogLogic extends Logic
 			or numberRules.EDGE_DEFAULT_WIDTH > numberRules.EDGE_REVEALED_RISK_WIDTH
 			or numberRules.EDGE_REVEALED_RISK_WIDTH > numberRules.EDGE_CONNECTED_WIDTH
 			or numberRules.RIVAL_MOVE_TICK_SECONDS > numberRules.RIVAL_MOVE_DURATION_SECONDS then return false end
-
+		
 		local themes = {}
 		local orderedThemes = {}
 		local themePriorities = {}
@@ -174,7 +182,7 @@ script ManualExplorationPresentationCatalogLogic extends Logic
 		for themeId, labelKey in pairs(requiredThemes) do
 			if themes[themeId] == nil or themes[themeId].labelKey ~= labelKey then return false end
 		end
-
+		
 		local layouts = {}
 		local layoutItems = {}
 		local layoutOrders = {}
@@ -212,7 +220,7 @@ script ManualExplorationPresentationCatalogLogic extends Logic
 				if rows[index].sortOrder ~= index or rows[index].slotId ~= slotId then return false end
 			end
 		end
-
+		
 		local patterns = {}
 		local patternItems = {}
 		local patternOrders = {}
@@ -264,7 +272,7 @@ script ManualExplorationPresentationCatalogLogic extends Logic
 				or spikeRoute[index].cellIndex > spikeCellMax or spikeCells[spikeRoute[index].cellIndex] then return false end
 			spikeCells[spikeRoute[index].cellIndex] = true
 		end
-
+		
 		local colors = {}
 		for row = 1, colorData:GetRowCount() do
 			local enabled = self:ParseBoolean(colorData:GetCell(row, "enabled"))
@@ -283,7 +291,7 @@ script ManualExplorationPresentationCatalogLogic extends Logic
 			"RIVAL_USER", "RIVAL_GENERATED", "SPIKE_HIDDEN", "SPIKE_SAFE", "SPIKE_DANGER" }) do
 			if colors[styleId] == nil then return false end
 		end
-
+		
 		self.NumberRules = numberRules
 		self.Themes = themes
 		self.OrderedThemes = orderedThemes

@@ -79,7 +79,7 @@ script CharacterDetailUILogic extends Logic
 
 	property integer AvatarApplySerial = 0
 
-	property number AvatarSettleElapsed = 0
+	property integer AvatarSettleTimerId = 0
 
 	@ExecSpace("ClientOnly")
 	method void OnBeginPlay()
@@ -107,6 +107,19 @@ script CharacterDetailUILogic extends Logic
 		self.InstantScoutButton.Entity.Enable = false
 		self.AvatarPreview.Entity.Enable = false
 		self.ScreenRoot.Enable = false
+		self:SyncScreenState()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SyncScreenState()
+		local homeVisible = _UIScreenStateLogic.CurrentLayer == "MODAL"
+			and _UIScreenStateLogic.CurrentScreen == "PRODUCT_HOME"
+			and _UIScreenStateLogic.CurrentProductSection == "HOME" and not self.ScreenRoot.Enable
+		self.OpenButton.Entity.Enable = homeVisible
+		if self.ScreenRoot.Enable and (_UIScreenStateLogic.CurrentLayer ~= "MODAL"
+			or _UIScreenStateLogic.CurrentScreen ~= "CHARACTER_META") then
+			self.ScreenRoot.Enable = false
+		end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -149,6 +162,7 @@ script CharacterDetailUILogic extends Logic
 		-- Returns through the coordinator to product home without exposing legacy base screens.
 		self.SnapshotLoadSerial += 1
 		self.AvatarApplySerial += 1
+		if self.AvatarSettleTimerId > 0 then _TimerService:ClearTimer(self.AvatarSettleTimerId) self.AvatarSettleTimerId = 0 end
 		self.AvatarPreview.Entity.Enable = false
 		self.ScreenRoot.Enable = false
 		_UIScreenStateLogic:Navigate("OPEN_PRODUCT_HOME", "")
@@ -235,7 +249,12 @@ script CharacterDetailUILogic extends Logic
 				return
 			end
 			_AvatarAppearanceUILogic:Apply(self.AvatarPreview.Entity, appearance)
-			self.AvatarSettleElapsed = _UIPresentationRuleCatalogLogic:GetNumber("CHARACTER_AVATAR_SETTLE_SECONDS")
+			if self.AvatarSettleTimerId > 0 then _TimerService:ClearTimer(self.AvatarSettleTimerId) end
+			local settleSeconds = _UIPresentationRuleCatalogLogic:GetNumber("CHARACTER_AVATAR_SETTLE_SECONDS")
+			self.AvatarSettleTimerId = _TimerService:SetTimerOnce(function()
+				self.AvatarSettleTimerId = 0
+				if requestSerial == self.AvatarApplySerial and self.ScreenRoot.Enable then self.AvatarPreview.Entity.Enable = true end
+			end, math.max(0, settleSeconds))
 		end)
 	end
 
@@ -520,31 +539,9 @@ script CharacterDetailUILogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	@EventSender("LocalPlayer")
-	handler OnCharacterDetailMetaResult(UIPresentationEvent event)
-		local envelope = _UIPresentationEventBusLogic:DecodePresentationEnvelope(event.Topic, event.Action, event.PayloadJson, "CHARACTER_META_RESULT")
-		if envelope == nil or not self.ScreenRoot.Enable then return end
-		self:ApplyCharacterMetaResult(event.Action, envelope)
-	end
-
-	@ExecSpace("ClientOnly")
-	method void OnUpdate(number delta)
-		-- Maintains launcher visibility, modal ownership, and avatar settling only.
-		if self.AvatarSettleElapsed > 0 then
-			self.AvatarSettleElapsed -= delta
-			if self.AvatarSettleElapsed <= 0 and self.ScreenRoot.Enable then self.AvatarPreview.Entity.Enable = true end
-		end
-		local homeVisible = _UIScreenStateLogic.CurrentLayer == "MODAL" and _UIScreenStateLogic.CurrentScreen == "PRODUCT_HOME"
-			and _UIScreenStateLogic.CurrentProductSection == "HOME" and not self.ScreenRoot.Enable
-		self.OpenButton.Entity.Enable = homeVisible
-		if self.ScreenRoot.Enable and (_UIScreenStateLogic.CurrentLayer ~= "MODAL" or _UIScreenStateLogic.CurrentScreen ~= "CHARACTER_META") then
-			self.ScreenRoot.Enable = false
-		end
-	end
-
-	@ExecSpace("ClientOnly")
 	method void OnEndPlay()
 		-- Disconnects every UI event handler when the world session ends.
+		if self.AvatarSettleTimerId > 0 then _TimerService:ClearTimer(self.AvatarSettleTimerId) self.AvatarSettleTimerId = 0 end
 		if self.Handlers == nil then return end
 		self.OpenButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.open)
 		self.CloseButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.close)
@@ -564,6 +561,21 @@ script CharacterDetailUILogic extends Logic
 		self.PersonalityApplyButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.personalityApply)
 		self.InstructorCycleButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.instructorCycle)
 		self.InstructorConfirmButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.instructorConfirm)
+	end
+
+	@ExecSpace("ClientOnly")
+	@EventSender("LocalPlayer")
+	handler OnCharacterDetailMetaResult(UIPresentationEvent event)
+		local envelope = _UIPresentationEventBusLogic:DecodePresentationEnvelope(event.Topic, event.Action, event.PayloadJson, "CHARACTER_META_RESULT")
+		if envelope == nil or not self.ScreenRoot.Enable then return end
+		self:ApplyCharacterMetaResult(event.Action, envelope)
+	end
+
+	@ExecSpace("ClientOnly")
+	@EventSender("LocalPlayer")
+	handler OnCharacterDetailScreenState(UIPresentationEvent event)
+		if event.Topic ~= "SCREEN_STATE" or event.Action ~= "CHANGED" then return end
+		self:SyncScreenState()
 	end
 
 end

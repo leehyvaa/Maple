@@ -16,33 +16,33 @@ const {
 } = require("./dataset_generation_support.cjs");
 
 const ROOT = path.resolve(__dirname, "../..");
-const DATA_DIR = path.join(ROOT, "RootDesk/MyDesk/Data/M2");
+const DATA_DIR = path.join(ROOT, "RootDesk/MyDesk/Data/Catalogs");
 const PLAIN_RUID = /^[0-9a-f]{32}$/;
 
 const HEADERS = Object.freeze({
-  M2SkillCatalogData: ["sortOrder", "skillId", "legacyAlias", "skillClass", "displayName", "grade", "kind", "targetSelector", "cooldownSec", "targetConditionJson", "targetParamsJson", "triggerJson", "tagsJson", "requirementsJson", "effectsJson", "enabled"],
-  M2SkillAliasData: ["alias", "skillId", "skillClass", "enabled"],
-  M2EquipmentCatalogData: ["sortOrder", "templateId", "legacyAlias", "slot", "displayName", "level", "powerScore", "damageType", "element", "elementRatio", "attack", "attackIntervalSec", "range", "criticalRate", "physicalReduction", "magicReduction", "elementResistJson", "optionsJson", "enabled"],
-  M2MonsterFullData: ["monsterId", "displayName", "sourceGrade", "sourceGradeOrder", "themeId", "monsterKind", "hp", "attack", "damageType", "attackIntervalMs", "physicalReductionBp", "magicReductionBp", "dodgeBp", "elementDefenseJson", "basicAttackJson", "patternsJson", "dropTableId", "localeKey"],
-  M2EventData: ["eventId", "displayName", "poolKind", "themeId", "weight", "localeKey"],
-  M2EventChoiceData: ["choiceId", "eventId", "actionId", "displayName", "sortOrder", "nature", "stat", "basis", "aggregation", "difficulty", "majorFailEnabled", "costJson", "successJson", "failureJson", "majorFailureJson", "localeKey"],
-  M2ContentLocaleKeys: ["localeKey"],
-  M2LocaleData: ["Key", "Source", "Note", "ko", "en"],
-  M2SkillVisualData: ["skillId", "legacyAlias", "stateKey", "bodyActionStateName", "coreActionCandidate", "effectRuid", "projectileRuid", "rendererContract"],
-  M2MonsterVisualData: ["monsterId", "standRuid", "moveRuid", "hitRuid", "dieRuid", "authoredFacing", "rendererContract", "localeKey"],
-  M2AvatarVisualData: ["templateId", "bodyRuid", "hairRuid", "faceRuid", "coatRuid", "pantsRuid", "longcoatRuid", "shoesRuid", "oneHandWeaponRuid", "twoHandWeaponRuid", "attackCoreAction"],
-  M2EquipmentVisualData: ["templateId", "legacyAlias", "avatarItemRuid", "avatarSlot", "iconImageRuid", "rendererContract"],
-  M2StarterRosterData: ["sortOrder", "characterId", "templateId", "scoutTemplateId", "uniqueSkillId", "roleTag", "attackType", "scoutPolicyTagsCsv", "squadId", "isActive"],
-  M2BalanceTargetData: ["metricId", "minValue", "maxValue", "unit", "adjustmentPriority", "hardGate"],
+  SkillCatalogData: ["sortOrder", "skillId", "legacyAlias", "skillClass", "displayName", "grade", "kind", "targetSelector", "cooldownSec", "targetConditionJson", "targetParamsJson", "triggerJson", "tagsJson", "requirementsJson", "effectsJson", "enabled"],
+  SkillAliasData: ["alias", "skillId", "skillClass", "enabled"],
+  EquipmentCatalogData: ["sortOrder", "templateId", "legacyAlias", "slot", "displayName", "level", "powerScore", "damageType", "element", "elementRatio", "attack", "attackIntervalSec", "range", "criticalRate", "physicalReduction", "magicReduction", "elementResistJson", "optionsJson", "enabled"],
+  MonsterFullData: ["monsterId", "displayName", "sourceGrade", "sourceGradeOrder", "themeId", "monsterKind", "hp", "attack", "damageType", "attackIntervalMs", "physicalReductionBp", "magicReductionBp", "dodgeBp", "elementDefenseJson", "basicAttackJson", "patternsJson", "dropTableId", "localeKey"],
+  EventData: ["eventId", "displayName", "poolKind", "themeId", "weight", "localeKey"],
+  EventChoiceData: ["choiceId", "eventId", "actionId", "displayName", "sortOrder", "nature", "stat", "basis", "aggregation", "difficulty", "majorFailEnabled", "costJson", "successJson", "failureJson", "majorFailureJson", "localeKey"],
+  ContentLocaleKeys: ["localeKey"],
+  LocaleData: ["Key", "Source", "Note", "ko", "en"],
+  SkillVisualData: ["skillId", "legacyAlias", "stateKey", "bodyActionStateName", "coreActionCandidate", "effectRuid", "projectileRuid", "rendererContract"],
+  MonsterVisualData: ["monsterId", "standRuid", "moveRuid", "hitRuid", "dieRuid", "authoredFacing", "rendererContract", "localeKey"],
+  AvatarVisualData: ["templateId", "bodyRuid", "hairRuid", "faceRuid", "coatRuid", "pantsRuid", "longcoatRuid", "shoesRuid", "oneHandWeaponRuid", "twoHandWeaponRuid", "attackCoreAction"],
+  EquipmentVisualData: ["templateId", "legacyAlias", "avatarItemRuid", "avatarSlot", "iconImageRuid", "rendererContract"],
+  StarterRosterData: ["sortOrder", "characterId", "templateId", "scoutTemplateId", "uniqueSkillId", "roleTag", "attackType", "scoutPolicyTagsCsv", "squadId", "isActive"],
+  BalanceTargetData: ["metricId", "minValue", "maxValue", "unit", "adjustmentPriority", "hardGate"],
 });
 
 const OUTPUT_NAMES = [
-  "M2LocaleData",
-  "M2ContentLocaleKeys",
-  "M2SkillVisualData",
-  "M2MonsterVisualData",
-  "M2AvatarVisualData",
-  "M2EquipmentVisualData",
+  "LocaleData",
+  "ContentLocaleKeys",
+  "SkillVisualData",
+  "MonsterVisualData",
+  "AvatarVisualData",
+  "EquipmentVisualData",
 ];
 
 const ALLOWED_AVATAR_SLOTS = new Set([
@@ -88,26 +88,26 @@ function validateAliasOwnership(rows, idKey, label, requiresAlias = () => true) 
 }
 
 function validateAvatarRows(rows, starterRows) {
-  const avatars = indexBy(rows, "templateId", "M2AvatarVisualData");
+  const avatars = indexBy(rows, "templateId", "AvatarVisualData");
   for (const row of rows) {
     for (const column of ["bodyRuid", "hairRuid", "faceRuid", "shoesRuid"]) {
-      assertPlainRuid(row[column], `M2AvatarVisualData ${row.templateId}.${column}`);
+      assertPlainRuid(row[column], `AvatarVisualData ${row.templateId}.${column}`);
     }
     for (const column of ["coatRuid", "pantsRuid", "longcoatRuid"]) {
-      if (row[column] !== "") assertPlainRuid(row[column], `M2AvatarVisualData ${row.templateId}.${column}`);
+      if (row[column] !== "") assertPlainRuid(row[column], `AvatarVisualData ${row.templateId}.${column}`);
     }
     const longcoat = row.longcoatRuid !== "";
     invariant(longcoat ? row.coatRuid === "" && row.pantsRuid === "" : row.coatRuid !== "" && row.pantsRuid !== "",
-      `M2AvatarVisualData ${row.templateId}: outfit occupancy is invalid`);
+      `AvatarVisualData ${row.templateId}: outfit occupancy is invalid`);
     const weaponCount = Number(row.oneHandWeaponRuid !== "") + Number(row.twoHandWeaponRuid !== "");
-    invariant(weaponCount === 1, `M2AvatarVisualData ${row.templateId}: exactly one fallback weapon is required`);
+    invariant(weaponCount === 1, `AvatarVisualData ${row.templateId}: exactly one fallback weapon is required`);
     if (row.oneHandWeaponRuid !== "") assertPlainRuid(row.oneHandWeaponRuid, `${row.templateId}.oneHandWeaponRuid`);
     if (row.twoHandWeaponRuid !== "") assertPlainRuid(row.twoHandWeaponRuid, `${row.templateId}.twoHandWeaponRuid`);
-    invariant(row.attackCoreAction !== "", `M2AvatarVisualData ${row.templateId}: attackCoreAction is required`);
+    invariant(row.attackCoreAction !== "", `AvatarVisualData ${row.templateId}: attackCoreAction is required`);
   }
   for (const starter of starterRows) {
     invariant(avatars.has(starter.scoutTemplateId),
-      `M2StarterRosterData ${starter.scoutTemplateId}: fallback avatar visual is missing`);
+      `StarterRosterData ${starter.scoutTemplateId}: fallback avatar visual is missing`);
   }
 }
 
@@ -123,13 +123,13 @@ function buildCanonicalPhase10Plan() {
     if (manifest.has(name)) requireMinimum(manifest, name, table.rows);
   }
 
-  const skills = sortedByOrder(tables.M2SkillCatalogData.rows, "M2SkillCatalogData");
-  const equipment = sortedByOrder(tables.M2EquipmentCatalogData.rows, "M2EquipmentCatalogData");
-  indexBy(skills, "skillId", "M2SkillCatalogData");
-  indexBy(equipment, "templateId", "M2EquipmentCatalogData");
-  validateAliasOwnership(skills, "skillId", "M2SkillCatalogData", (row) => row.skillClass === "SLOT");
-  validateAliasOwnership(equipment, "templateId", "M2EquipmentCatalogData");
-  const skillById = indexBy(skills, "skillId", "M2SkillCatalogData");
+  const skills = sortedByOrder(tables.SkillCatalogData.rows, "SkillCatalogData");
+  const equipment = sortedByOrder(tables.EquipmentCatalogData.rows, "EquipmentCatalogData");
+  indexBy(skills, "skillId", "SkillCatalogData");
+  indexBy(equipment, "templateId", "EquipmentCatalogData");
+  validateAliasOwnership(skills, "skillId", "SkillCatalogData", (row) => row.skillClass === "SLOT");
+  validateAliasOwnership(equipment, "templateId", "EquipmentCatalogData");
+  const skillById = indexBy(skills, "skillId", "SkillCatalogData");
   const aliasesBySkill = new Map(skills.map((row) => [row.skillId, new Set()]));
   const aliasOwners = new Map();
   for (const skill of skills) {
@@ -137,15 +137,15 @@ function buildCanonicalPhase10Plan() {
     aliasesBySkill.get(skill.skillId).add(skill.legacyAlias);
     aliasOwners.set(skill.legacyAlias, skill.skillId);
   }
-  const skillAliasRows = tables.M2SkillAliasData.rows.filter((row) => row.enabled === "true");
-  indexBy(skillAliasRows, "alias", "M2SkillAliasData");
+  const skillAliasRows = tables.SkillAliasData.rows.filter((row) => row.enabled === "true");
+  indexBy(skillAliasRows, "alias", "SkillAliasData");
   for (const row of skillAliasRows) {
     const definition = skillById.get(row.skillId);
-    invariant(definition, `M2SkillAliasData ${row.alias}: missing canonical skill ${row.skillId}`);
+    invariant(definition, `SkillAliasData ${row.alias}: missing canonical skill ${row.skillId}`);
     invariant(row.skillClass === definition.skillClass,
-      `M2SkillAliasData ${row.alias}: skillClass drift for ${row.skillId}`);
+      `SkillAliasData ${row.alias}: skillClass drift for ${row.skillId}`);
     invariant(!aliasOwners.has(row.alias) || aliasOwners.get(row.alias) === row.skillId,
-      `M2SkillAliasData ${row.alias}: alias is owned by both ${aliasOwners.get(row.alias)} and ${row.skillId}`);
+      `SkillAliasData ${row.alias}: alias is owned by both ${aliasOwners.get(row.alias)} and ${row.skillId}`);
     aliasOwners.set(row.alias, row.skillId);
     aliasesBySkill.get(row.skillId).add(row.alias);
   }
@@ -154,85 +154,85 @@ function buildCanonicalPhase10Plan() {
       `canonical skill ${skill.skillId}: no persisted compatibility alias is registered`);
   }
 
-  const localeRows = tables.M2LocaleData.rows;
-  const localeByKey = indexBy(localeRows, "Key", "M2LocaleData");
-  const localeContract = indexBy(tables.M2ContentLocaleKeys.rows, "localeKey", "M2ContentLocaleKeys");
-  for (const key of localeByKey.keys()) invariant(localeContract.has(key), `M2ContentLocaleKeys: missing ${key}`);
-  for (const key of localeContract.keys()) invariant(localeByKey.has(key), `M2ContentLocaleKeys: orphan ${key}`);
-  for (const source of [tables.M2MonsterFullData, tables.M2EventData, tables.M2EventChoiceData]) {
+  const localeRows = tables.LocaleData.rows;
+  const localeByKey = indexBy(localeRows, "Key", "LocaleData");
+  const localeContract = indexBy(tables.ContentLocaleKeys.rows, "localeKey", "ContentLocaleKeys");
+  for (const key of localeByKey.keys()) invariant(localeContract.has(key), `ContentLocaleKeys: missing ${key}`);
+  for (const key of localeContract.keys()) invariant(localeByKey.has(key), `ContentLocaleKeys: orphan ${key}`);
+  for (const source of [tables.MonsterFullData, tables.EventData, tables.EventChoiceData]) {
     for (const row of source.rows) {
       invariant(row.localeKey !== "" && localeByKey.has(row.localeKey), `${source.source}: missing locale ${row.localeKey}`);
     }
   }
 
-  const skillVisualById = indexBy(tables.M2SkillVisualData.rows, "skillId", "M2SkillVisualData");
+  const skillVisualById = indexBy(tables.SkillVisualData.rows, "skillId", "SkillVisualData");
   const skillVisualRows = skills.map((skill) => {
     const row = skillVisualById.get(skill.skillId);
-    invariant(row, `M2SkillVisualData: missing ${skill.skillId}`);
+    invariant(row, `SkillVisualData: missing ${skill.skillId}`);
     invariant(aliasesBySkill.get(skill.skillId).has(row.legacyAlias),
-      `M2SkillVisualData ${skill.skillId}: legacyAlias drift`);
+      `SkillVisualData ${skill.skillId}: legacyAlias drift`);
     invariant(row.stateKey !== "" && row.bodyActionStateName !== "" && row.coreActionCandidate !== "",
-      `M2SkillVisualData ${skill.skillId}: avatar action layers are incomplete`);
-    assertPlainRuid(row.effectRuid, `M2SkillVisualData ${skill.skillId}.effectRuid`);
-    assertPlainRuid(row.projectileRuid, `M2SkillVisualData ${skill.skillId}.projectileRuid`);
-    invariant(row.rendererContract === "PLAIN_RUID", `M2SkillVisualData ${skill.skillId}: rendererContract must be PLAIN_RUID`);
+      `SkillVisualData ${skill.skillId}: avatar action layers are incomplete`);
+    assertPlainRuid(row.effectRuid, `SkillVisualData ${skill.skillId}.effectRuid`);
+    assertPlainRuid(row.projectileRuid, `SkillVisualData ${skill.skillId}.projectileRuid`);
+    invariant(row.rendererContract === "PLAIN_RUID", `SkillVisualData ${skill.skillId}: rendererContract must be PLAIN_RUID`);
     return row;
   });
-  assertExactCoverage(skills, "skillId", tables.M2SkillVisualData.rows, "skillId", "M2SkillVisualData");
+  assertExactCoverage(skills, "skillId", tables.SkillVisualData.rows, "skillId", "SkillVisualData");
 
-  const monsterRows = tables.M2MonsterFullData.rows;
-  const monsterVisualById = indexBy(tables.M2MonsterVisualData.rows, "monsterId", "M2MonsterVisualData");
+  const monsterRows = tables.MonsterFullData.rows;
+  const monsterVisualById = indexBy(tables.MonsterVisualData.rows, "monsterId", "MonsterVisualData");
   const monsterVisualRows = monsterRows.map((monster) => {
     const row = monsterVisualById.get(monster.monsterId);
-    invariant(row, `M2MonsterVisualData: missing ${monster.monsterId}`);
+    invariant(row, `MonsterVisualData: missing ${monster.monsterId}`);
     for (const column of ["standRuid", "moveRuid", "hitRuid", "dieRuid"]) {
-      assertPlainRuid(row[column], `M2MonsterVisualData ${monster.monsterId}.${column}`);
+      assertPlainRuid(row[column], `MonsterVisualData ${monster.monsterId}.${column}`);
     }
     invariant(row.authoredFacing === "LEFT" || row.authoredFacing === "RIGHT",
-      `M2MonsterVisualData ${monster.monsterId}: authoredFacing must be LEFT or RIGHT`);
+      `MonsterVisualData ${monster.monsterId}: authoredFacing must be LEFT or RIGHT`);
     invariant(row.rendererContract === "ANIMATIONCLIP_DIRECT",
-      `M2MonsterVisualData ${monster.monsterId}: rendererContract must be ANIMATIONCLIP_DIRECT`);
-    invariant(row.localeKey === monster.localeKey, `M2MonsterVisualData ${monster.monsterId}: localeKey drift`);
+      `MonsterVisualData ${monster.monsterId}: rendererContract must be ANIMATIONCLIP_DIRECT`);
+    invariant(row.localeKey === monster.localeKey, `MonsterVisualData ${monster.monsterId}: localeKey drift`);
     return row;
   });
-  assertExactCoverage(monsterRows, "monsterId", tables.M2MonsterVisualData.rows, "monsterId", "M2MonsterVisualData");
+  assertExactCoverage(monsterRows, "monsterId", tables.MonsterVisualData.rows, "monsterId", "MonsterVisualData");
 
-  validateAvatarRows(tables.M2AvatarVisualData.rows, tables.M2StarterRosterData.rows);
+  validateAvatarRows(tables.AvatarVisualData.rows, tables.StarterRosterData.rows);
 
-  const equipmentVisualById = indexBy(tables.M2EquipmentVisualData.rows, "templateId", "M2EquipmentVisualData");
+  const equipmentVisualById = indexBy(tables.EquipmentVisualData.rows, "templateId", "EquipmentVisualData");
   const equipmentVisualRows = equipment.map((definition) => {
     const row = equipmentVisualById.get(definition.templateId);
-    invariant(row, `M2EquipmentVisualData: missing ${definition.templateId}`);
+    invariant(row, `EquipmentVisualData: missing ${definition.templateId}`);
     invariant(row.legacyAlias === definition.legacyAlias,
-      `M2EquipmentVisualData ${definition.templateId}: legacyAlias drift`);
-    assertPlainRuid(row.avatarItemRuid, `M2EquipmentVisualData ${definition.templateId}.avatarItemRuid`);
+      `EquipmentVisualData ${definition.templateId}: legacyAlias drift`);
+    assertPlainRuid(row.avatarItemRuid, `EquipmentVisualData ${definition.templateId}.avatarItemRuid`);
     invariant(ALLOWED_AVATAR_SLOTS.has(row.avatarSlot),
-      `M2EquipmentVisualData ${definition.templateId}: invalid avatarSlot ${row.avatarSlot}`);
+      `EquipmentVisualData ${definition.templateId}: invalid avatarSlot ${row.avatarSlot}`);
     invariant(row.iconImageRuid === `thumbnail://${row.avatarItemRuid}`,
-      `M2EquipmentVisualData ${definition.templateId}: iconImageRuid must thumbnail the avatar item`);
+      `EquipmentVisualData ${definition.templateId}: iconImageRuid must thumbnail the avatar item`);
     invariant(row.rendererContract === "EQUIP_AND_ICON" || row.rendererContract === "ICON_ONLY",
-      `M2EquipmentVisualData ${definition.templateId}: invalid rendererContract ${row.rendererContract}`);
+      `EquipmentVisualData ${definition.templateId}: invalid rendererContract ${row.rendererContract}`);
     return row;
   });
-  assertExactCoverage(equipment, "templateId", tables.M2EquipmentVisualData.rows, "templateId", "M2EquipmentVisualData");
+  assertExactCoverage(equipment, "templateId", tables.EquipmentVisualData.rows, "templateId", "EquipmentVisualData");
 
-  const balanceIds = indexBy(tables.M2BalanceTargetData.rows, "metricId", "M2BalanceTargetData");
+  const balanceIds = indexBy(tables.BalanceTargetData.rows, "metricId", "BalanceTargetData");
   for (const metricId of ["START_SAFE_COMPLETION", "SAFE_PATH_BREAKDOWN", "LOW_BOSS_LV1_WIN", "LOW_BOSS_LV45_WIN", "SAME_LEVEL_BASIC_DPS_SPREAD", "DAILY_NORMAL_REWARD_RUNS"]) {
-    invariant(balanceIds.has(metricId), `M2BalanceTargetData: missing ${metricId}`);
+    invariant(balanceIds.has(metricId), `BalanceTargetData: missing ${metricId}`);
   }
 
   const outputRows = {
-    M2LocaleData: localeRows,
-    M2ContentLocaleKeys: localeRows.map((row) => ({ localeKey: row.Key })),
-    M2SkillVisualData: skillVisualRows,
-    M2MonsterVisualData: monsterVisualRows,
-    M2AvatarVisualData: tables.M2AvatarVisualData.rows,
-    M2EquipmentVisualData: equipmentVisualRows,
+    LocaleData: localeRows,
+    ContentLocaleKeys: localeRows.map((row) => ({ localeKey: row.Key })),
+    SkillVisualData: skillVisualRows,
+    MonsterVisualData: monsterVisualRows,
+    AvatarVisualData: tables.AvatarVisualData.rows,
+    EquipmentVisualData: equipmentVisualRows,
   };
   const outputs = new Map(OUTPUT_NAMES.map((name) => [
     `${name}.csv`,
-    name === "M2LocaleData"
-      ? fs.readFileSync(path.join(DATA_DIR, "M2LocaleData.csv"))
+    name === "LocaleData"
+      ? fs.readFileSync(path.join(DATA_DIR, "LocaleData.csv"))
       : serializeForLive(name, outputRows[name]),
   ]));
   return {

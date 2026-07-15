@@ -61,8 +61,8 @@ const localeDataSets = walk(dataRoot, ".localedataset").map((file) => {
   };
 }).sort((left, right) => left.name.localeCompare(right.name));
 
-const manifestFile = csvByName.get("M2DataSetManifestData.csv");
-if (!manifestFile) throw new Error("M2DataSetManifestData.csv is missing");
+const manifestFile = csvByName.get("DataSetManifestData.csv");
+if (!manifestFile) throw new Error("DataSetManifestData.csv is missing");
 const manifest = parseCsv(fs.readFileSync(manifestFile, "utf8"));
 const header = manifest[0];
 const columns = Object.fromEntries(header.map((name, index) => [name, index]));
@@ -71,7 +71,7 @@ const requiredManifestColumns = [
 ];
 for (const column of requiredManifestColumns) {
   if (columns[column] === undefined) {
-    throw new Error(`M2DataSetManifestData.csv is missing required column: ${column}`);
+    throw new Error(`DataSetManifestData.csv is missing required column: ${column}`);
   }
 }
 const allowedCardinalityModes = new Set(["MINIMUM", "EXACT"]);
@@ -88,26 +88,26 @@ for (const row of manifest.slice(1)) {
   const minimumRows = Number(minimumRowsRaw);
   const cardinalityMode = row[columns.cardinalityMode];
   if (!name || seenDataSetNames.has(name)) {
-    throw new Error(`M2DataSetManifestData.csv has an empty or duplicate dataSetName: ${name}`);
+    throw new Error(`DataSetManifestData.csv has an empty or duplicate dataSetName: ${name}`);
   }
   seenDataSetNames.add(name);
   if (!allowedCategories.has(category)) {
-    throw new Error(`M2DataSetManifestData.csv has invalid category for ${name}: ${category}`);
+    throw new Error(`DataSetManifestData.csv has invalid category for ${name}: ${category}`);
   }
   if (!primaryKey) {
-    throw new Error(`M2DataSetManifestData.csv has empty primaryKey for ${name}`);
+    throw new Error(`DataSetManifestData.csv has empty primaryKey for ${name}`);
   }
   if (!maintainerNote) {
-    throw new Error(`M2DataSetManifestData.csv has empty maintainerNote for ${name}`);
+    throw new Error(`DataSetManifestData.csv has empty maintainerNote for ${name}`);
   }
   if (minimumRowsRaw === undefined || minimumRowsRaw.trim() === "" ||
       !Number.isInteger(minimumRows) || minimumRows < 0) {
-    throw new Error(`M2DataSetManifestData.csv has invalid minRows for ${name}: ${minimumRowsRaw}`);
+    throw new Error(`DataSetManifestData.csv has invalid minRows for ${name}: ${minimumRowsRaw}`);
   }
   if (!allowedCardinalityModes.has(cardinalityMode)) {
-    throw new Error(`M2DataSetManifestData.csv has invalid cardinalityMode for ${name}: ${cardinalityMode}`);
+    throw new Error(`DataSetManifestData.csv has invalid cardinalityMode for ${name}: ${cardinalityMode}`);
   }
-  if (name === "M2DataSetManifestData" &&
+  if (name === "DataSetManifestData" &&
       (cardinalityMode !== "EXACT" || minimumRows !== manifest.length - 1)) {
     throw new Error(
       `Manifest self cardinality must be EXACT ${manifest.length - 1}, got ${cardinalityMode} ${minimumRows}`

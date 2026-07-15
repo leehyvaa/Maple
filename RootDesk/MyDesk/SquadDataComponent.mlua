@@ -85,10 +85,18 @@ script SquadDataComponent extends Component
 		local changed = false
 		local usedIds = {}
 		for index, squad in ipairs(data.squads) do
+			local normalizedSquadId = _SquadRuleCatalogLogic:NormalizePersistedSquadId(squad.squadId or "")
+			if normalizedSquadId ~= (squad.squadId or "") then
+				squad.squadId = normalizedSquadId
+				changed = true
+			end
 			if squad.squadId == nil or squad.squadId == "" then
 				squad.squadId = _SquadRuleCatalogLogic:BuildRegularSquadId(index)
 				if squad.squadId == "" then return { ok = false, changed = false, code = "SQUAD_ID_POLICY_INVALID" } end
 				changed = true
+			end
+			if usedIds[squad.squadId] == true then
+				return { ok = false, changed = false, code = "SQUAD_ID_MIGRATION_CONFLICT" }
 			end
 			usedIds[squad.squadId] = true
 			if squad.memberIds ~= nil and #squad.memberIds == 0 then
@@ -114,10 +122,26 @@ script SquadDataComponent extends Component
 		if data.activeSquadId == nil or data.activeSquadId == "" then
 			data.activeSquadId = data.squads[1].squadId
 			changed = true
+		else
+			local normalizedActiveSquadId = _SquadRuleCatalogLogic:NormalizePersistedSquadId(data.activeSquadId)
+			if normalizedActiveSquadId ~= data.activeSquadId then
+				data.activeSquadId = normalizedActiveSquadId
+				changed = true
+			end
 		end
 		local specialMigration = _SpecialFormationRulesLogic:EnsureSchema(data)
 		if not specialMigration.ok then return { ok = false, changed = false, code = specialMigration.code } end
 		if specialMigration.changed then changed = true end
+		for _, formationKind in ipairs({ "RAID", "CHAMPIONS_A", "CHAMPIONS_B" }) do
+			local formation = data.specialFormations[formationKind]
+			if formation ~= nil then
+				local normalizedSourceSquadId = _SquadRuleCatalogLogic:NormalizePersistedSquadId(formation.sourceSquadId or "")
+				if normalizedSourceSquadId ~= (formation.sourceSquadId or "") then
+					formation.sourceSquadId = normalizedSourceSquadId
+					changed = true
+				end
+			end
+		end
 		for _, formationKind in ipairs({ "CHAMPIONS_A", "CHAMPIONS_B" }) do
 			local formation = data.specialFormations[formationKind]
 			if formation ~= nil and formation.memberIds ~= nil and (formation.sourceSquadId or "") == "" then

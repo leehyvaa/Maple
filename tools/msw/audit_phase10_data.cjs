@@ -6,13 +6,13 @@ const { buildCanonicalPhase10Plan } = require("./generate_phase10_locale_visual_
 const { readManifest } = require("./dataset_generation_support.cjs");
 
 const ROOT = path.resolve(__dirname, "../..");
-const DATA_DIR = path.join(ROOT, "RootDesk/MyDesk/Data/M2");
+const DATA_DIR = path.join(ROOT, "RootDesk/MyDesk/Data/Catalogs");
 const failures = [];
 let counts = {};
 
 try {
   const manifest = readManifest(DATA_DIR);
-  for (const legacyName of ["M2SkillData", "M2EquipmentData"]) {
+  for (const legacyName of ["SkillData", "EquipmentData"]) {
     const entry = manifest.get(legacyName);
     if (!entry || entry.category !== "COMPATIBILITY") {
       failures.push(`${legacyName}: legacy snapshot must be declared COMPATIBILITY`);
@@ -22,7 +22,7 @@ try {
   const plan = buildCanonicalPhase10Plan();
   counts = plan.counts;
   for (const [relativePath, generatedText] of plan.outputs) {
-    if (relativePath === "M2SkillData.csv" || relativePath === "M2EquipmentData.csv") {
+    if (relativePath === "SkillData.csv" || relativePath === "EquipmentData.csv") {
       failures.push(`${relativePath}: canonical generator must not own legacy compatibility snapshots`);
       continue;
     }

@@ -1,0 +1,197 @@
+@Logic
+script PersonalityCatalogLogic extends Logic
+
+	property table DefinitionsByTag = nil
+
+	property table WeightedDefinitions = nil
+
+	property integer TotalWeight = 0
+
+	property boolean IsReady = false
+
+	property string LastErrorCode = ""
+
+	@ExecSpace("ServerOnly")
+	method void OnBeginPlay()
+		-- Loads and validates the operator-authored personality catalog before gameplay policy consumes it.
+		if self:EnsureLoaded() then
+			log("DE-DATA PERSONALITY_CATALOG_READY traits=" .. tostring(#self.WeightedDefinitions)
+				.. " totalWeight=" .. tostring(self.TotalWeight) .. " source=PersonalityData")
+		else
+			log_error("DE-DATA PERSONALITY_CATALOG_INVALID code=" .. tostring(self.LastErrorCode))
+		end
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean FailLoad(string code)
+		-- Records one stable validation code without exposing a partially built catalog.
+		self.LastErrorCode = code or "PERSONALITY_CATALOG_INVALID"
+		return false
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean IsInteger(any value)
+		-- Accepts only finite whole numbers for deterministic ordering, weights, and modifiers.
+		return type(value) == "number" and value == value and value == math.floor(value)
+	end
+
+	@ExecSpace("ServerOnly")
+	method any CopyValue(any value)
+		-- Recursively detaches public snapshots from the catalog's mutable backing tables.
+		if type(value) ~= "table" then return value end
+		local result = {}
+		for key, child in pairs(value) do result[key] = self:CopyValue(child) end
+		return result
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer GetDeclaredMinimum()
+		-- Resolves the single manifest declaration that protects the personality dataset from accidental truncation.
+		local manifest = _DataService:GetTable("DataSetManifestData")
+		if manifest == nil then return -1 end
+		local minimum = -1
+		for row = 1, manifest:GetRowCount() do
+			if manifest:GetCell(row, "dataSetName") == "PersonalityData" then
+				if minimum >= 0 then return -1 end
+				minimum = tonumber(manifest:GetCell(row, "minRows")) or -1
+			end
+		end
+		if not self:IsInteger(minimum) or minimum < 1 then return -1 end
+		return minimum
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildModifierSpecs()
+		-- Declares the modifier schema and safety envelopes while leaving live balance values in the dataset.
+		return {
+			healingDoneBp = { minimum = -10000, maximum = 10000 },
+			ambushDamageBp = { minimum = -10000, maximum = 10000 },
+			partyLuckCalcFlat = { minimum = -1000, maximum = 1000 },
+			luckySkillEffectBp = { minimum = -10000, maximum = 10000 },
+			damageDoneBp = { minimum = -10000, maximum = 10000 },
+			firstStrikeDamageBp = { minimum = -10000, maximum = 10000 },
+			attackScoreFlat = { minimum = -1000, maximum = 1000 },
+			retreatScoreFlat = { minimum = -1000, maximum = 1000 },
+			traceCheckBonusBp = { minimum = -10000, maximum = 10000 },
+			trapCheckBonusBp = { minimum = -10000, maximum = 10000 },
+			mobilityFlat = { minimum = -1000, maximum = 1000 },
+			charismaAuraFlat = { minimum = 0, maximum = 1000 }
+		}
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildRequiredTags()
+		-- Lists the semantic personality contracts referenced by gameplay rules while still allowing additive authored tags.
+		return { "BOLD", "CAUTIOUS", "COMPASSIONATE", "CUNNING", "LUCKY", "CHARISMATIC" }
+	end
+
+	@ExecSpace("ServerOnly")
+	method any DecodeModifiers(any data, integer row)
+		-- Converts malformed JSON into a deterministic readiness failure instead of an uncaught loader error.
+		local raw = data:GetCell(row, "modifiersJson") or ""
+		local ok, modifiers = pcall(function() return _HttpService:JSONDecode(raw) end)
+		if not ok or type(modifiers) ~= "table" then return nil end
+		return modifiers
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean ValidateModifiers(table modifiers, table specs)
+		-- Rejects unknown keys, fractional values, and values outside the declared gameplay-safe envelopes.
+		for key, value in pairs(modifiers or {}) do
+			local spec = type(key) == "string" and specs[key] or nil
+			if spec == nil or not self:IsInteger(value)
+				or value < spec.minimum or value > spec.maximum then return false end
+		end
+		return true
+	end
+
+	@ExecSpace("ServerOnly")
+	method any LoadDefinitions()
+		-- Builds a complete ordered catalog locally and returns it only after all rows and relationships pass validation.
+		local data = _DataService:GetTable("PersonalityData")
+		local declaredMinimum = self:GetDeclaredMinimum()
+		if data == nil or declaredMinimum < 1 or data:GetRowCount() < declaredMinimum then return nil end
+		local definitionsByTag = {}
+		local weightedDefinitions = {}
+		local seenTags = {}
+		local seenSortOrders = {}
+		local modifierSpecs = self:BuildModifierSpecs()
+		local totalWeight = 0
+		for row = 1, data:GetRowCount() do
+			local enabledRaw = data:GetCell(row, "enabled") or ""
+			local tag = data:GetCell(row, "personalityTag") or ""
+			local sortOrder = tonumber(data:GetCell(row, "sortOrder"))
+			local weight = tonumber(data:GetCell(row, "weight"))
+			local modifiers = self:DecodeModifiers(data, row)
+			if (enabledRaw ~= "true" and enabledRaw ~= "false") or tag == ""
+				or tag ~= string.upper(tag) or string.match(tag, "^[A-Z][A-Z0-9_]*$") ~= tag
+				or seenTags[tag] or not self:IsInteger(sortOrder) or sortOrder < 1
+				or seenSortOrders[sortOrder] or not self:IsInteger(weight) or weight < 0
+				or modifiers == nil or not self:ValidateModifiers(modifiers, modifierSpecs) then return nil end
+			seenTags[tag] = true
+			seenSortOrders[sortOrder] = true
+			if enabledRaw == "true" then
+				if weight < 1 then return nil end
+				local definition = self:CopyValue(modifiers)
+				definition.tag = tag
+				definition.weight = weight
+				definition.sortOrder = sortOrder
+				definitionsByTag[tag] = definition
+				totalWeight += weight
+				table.insert(weightedDefinitions, definition)
+			end
+		end
+		for sortOrder = 1, data:GetRowCount() do if not seenSortOrders[sortOrder] then return nil end end
+		for _, tag in ipairs(self:BuildRequiredTags()) do
+			if definitionsByTag[tag] == nil then return nil end
+		end
+		if #weightedDefinitions < 1 or totalWeight < 1 then return nil end
+		table.sort(weightedDefinitions, function(a, b) return a.sortOrder < b.sortOrder end)
+		return { definitionsByTag = definitionsByTag,
+			weightedDefinitions = weightedDefinitions, totalWeight = totalWeight }
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean EnsureLoaded()
+		-- Atomically publishes the personality catalog only after strict validation succeeds.
+		if self.IsReady and self.DefinitionsByTag ~= nil and self.WeightedDefinitions ~= nil
+			and self.TotalWeight > 0 then return true end
+		local loaded = self:LoadDefinitions()
+		if loaded == nil then return self:FailLoad("PERSONALITY_DATA_INVALID") end
+		self.DefinitionsByTag = loaded.definitionsByTag
+		self.WeightedDefinitions = loaded.weightedDefinitions
+		self.TotalWeight = loaded.totalWeight
+		self.IsReady = true
+		self.LastErrorCode = "OK"
+		return true
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GetDefinition(string personalityTag)
+		-- Returns one recursively detached modifier definition for a persisted personality tag.
+		if not self:EnsureLoaded() then return { tag = "" } end
+		local tag = string.upper(personalityTag or "")
+		return self:CopyValue(self.DefinitionsByTag[tag] or { tag = "" })
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GetWeightedDefinitionSnapshot()
+		-- Returns one coherent detached definition array and total weight for deterministic selection.
+		if not self:EnsureLoaded() then return { definitions = {}, totalWeight = 0 } end
+		return { definitions = self:CopyValue(self.WeightedDefinitions), totalWeight = self.TotalWeight }
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer GetDefinitionCount()
+		-- Reports the number of enabled validated traits without exposing the backing array.
+		if not self:EnsureLoaded() then return 0 end
+		return #self.WeightedDefinitions
+	end
+
+	@ExecSpace("ServerOnly")
+	method string GetLastErrorCode()
+		-- Exposes the stable loader result for readiness diagnostics and maintenance probes.
+		return self.LastErrorCode or ""
+	end
+
+end

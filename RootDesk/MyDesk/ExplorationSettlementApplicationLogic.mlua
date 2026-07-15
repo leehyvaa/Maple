@@ -8,12 +8,86 @@ script ExplorationSettlementApplicationLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table AutoEnvelope(table result, string payloadJson)
+		-- Projects the auto-settlement response without exposing its persistence unit of work.
 		return { ok = result.ok, code = result.code, payloadJson = payloadJson or "",
 			version = result.job ~= nil and (result.job.version or 0) or 0 }
 	end
 
 	@ExecSpace("ServerOnly")
+	method boolean ApplyManualCharacterMeta(Entity owner, any characters, any runState, table runData, string ownerProfileCode)
+		-- Applies claimed-run career and relationship facts inside the existing atomic settlement transaction.
+		if characters == nil or runState == nil or runData == nil then return false end
+		local characterData = characters:GetData()
+		if characterData == nil then return false end
+		local normalized = _CharacterMetaDomainLogic:NormalizeMeta(characterData, ownerProfileCode or "")
+		local facts = _CharacterMetaDomainLogic:BuildManualFacts(runData)
+		local characterChanged = normalized ~= nil and normalized.changed == true
+		if facts ~= nil and characterData.characterMeta.lastClaimedManualRunId ~= facts.runId then
+			if _CharacterMetaDomainLogic:ProcessExpedition(characterData, facts) then characterChanged = true end
+			characterData.characterMeta.lastClaimedManualRunId = facts.runId
+			characterChanged = true
+		end
+		local reportChanged = false
+		if facts ~= nil and runData.run ~= nil and runData.run.resultReport ~= nil then
+			local attached = _DungeonResultReportLogic:AttachBondDialogues(runData.run.resultReport,
+				characterData.characterMeta, facts.runId)
+			reportChanged = attached.changed == true
+		end
+		if characterChanged then
+			characterData.dataVersion = (characterData.dataVersion or 1) + 1
+			characters.PayloadJson = _HttpService:JSONEncode(characterData)
+		end
+		if reportChanged then
+			runData.dataVersion = (runData.dataVersion or 1) + 1
+			runState.PayloadJson = runState:EncodeData(runData, "META_MANUAL_REPORT")
+		end
+		if characterChanged or reportChanged then
+			log("DE-OPT META_EVENT_APPLIED kind=MANUAL run="
+				.. tostring(facts ~= nil and facts.runId or ""))
+		end
+		return characterChanged or reportChanged
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean ApplyAutoCharacterMeta(Entity owner, any characters, any pending, table pendingData, table job)
+		-- Applies settled-job career and relationship facts once, using the same atomic save as rewards.
+		if characters == nil or pending == nil or pendingData == nil or job == nil then return false end
+		local characterData = characters:GetData()
+		if characterData == nil then return false end
+		local player = owner.PlayerComponent
+		local ownerProfileCode = player ~= nil and (player.ProfileCode or "") or ""
+		local normalized = _CharacterMetaDomainLogic:NormalizeMeta(characterData, ownerProfileCode)
+		local facts = _CharacterMetaDomainLogic:BuildAutoFacts(job)
+		local characterChanged = normalized ~= nil and normalized.changed == true
+		if facts ~= nil and characterData.characterMeta.lastSettledAutoRunIds[job.jobId] ~= facts.runId then
+			if _CharacterMetaDomainLogic:ProcessExpedition(characterData, facts) then characterChanged = true end
+			characterData.characterMeta.lastSettledAutoRunIds[job.jobId] = facts.runId
+			characterChanged = true
+		end
+		local reportChanged = false
+		if facts ~= nil and job.result ~= nil and job.result.report ~= nil then
+			local attached = _DungeonResultReportLogic:AttachBondDialogues(job.result.report,
+				characterData.characterMeta, facts.runId)
+			reportChanged = attached.changed == true
+		end
+		if characterChanged then
+			characterData.dataVersion = (characterData.dataVersion or 1) + 1
+			characters.PayloadJson = _HttpService:JSONEncode(characterData)
+		end
+		if reportChanged then
+			pendingData.dataVersion = (pendingData.dataVersion or 1) + 1
+			pending.PayloadJson = _HttpService:JSONEncode(pendingData)
+		end
+		if characterChanged or reportChanged then
+			log("DE-OPT META_EVENT_APPLIED kind=AUTO run="
+				.. tostring(facts ~= nil and facts.runId or ""))
+		end
+		return characterChanged or reportChanged
+	end
+
+	@ExecSpace("ServerOnly")
 	method table ClaimManual(Entity owner, string ownerProfileCode, string runId, integer expectedVersion, string clientActionId)
+		-- Claims rewards and character progression through one server-authoritative transaction.
 		local runState = owner:GetComponent("script.PlayerRunStateComponent")
 		local resources = owner:GetComponent("script.PlayerResourceComponent")
 		local characters = owner:GetComponent("script.CharacterDataComponent")
@@ -62,6 +136,9 @@ script ExplorationSettlementApplicationLogic extends Logic
 				end
 			end
 		end
+		if result ~= nil and result.ok then
+			self:ApplyManualCharacterMeta(owner, characters, runState, data, ownerProfileCode)
+		end
 		local commit = _PersistenceUnitOfWorkLogic:Commit(unitOfWork, "SETTLEMENT_ACK", true, false)
 		result.saveOk = commit.ok
 		if not commit.ok then
@@ -80,6 +157,7 @@ script ExplorationSettlementApplicationLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table ClaimAuto(Entity owner, string squadId, string jobId, string clientActionId)
+		-- Claims an automatic expedition and its character progression through one transaction.
 		local pending = owner:GetComponent("script.PendingJobComponent")
 		local resources = owner:GetComponent("script.PlayerResourceComponent")
 		local inventory = owner:GetComponent("script.PlayerInventoryComponent")
@@ -147,33 +225,63 @@ script ExplorationSettlementApplicationLogic extends Logic
 					end
 				else
 					local completedAtUtcMs = DateTime.UtcNow.Elapsed
-					local archive = _AutoSnapshotRetentionLogic:Archive(data, job, simulation, completedAtUtcMs)
-					job.state = "SETTLEMENT"
-					job.version += 1
-					job.result = { status = "COMPLETE", code = settled.code,
-					signature = simulation.signature, traceCount = simulation.traceCount,
-					settlement = settled.settlement, report = simulation.report,
-					snapshotStorageKey = archive.storageKey, snapshotPurgeAtUtcMs = archive.purgeAtUtcMs,
-					replay = { schemaVersion = 1, dungeonId = job.dungeonId, dungeonName = job.dungeonName,
-						memberIds = job.snapshot.memberIds, decisionTrace = simulation.run.decisionTrace,
-						parties = simulation.run.parties, playerPartyId = simulation.run.playerPartyId,
-						graph = simulation.run.graph, environment = simulation.run.environment } }
-					table.insert(job.transitionTrace, { state = "SETTLEMENT", atUtcMs = completedAtUtcMs })
-					data.appliedOps.entries[clientActionId] = true
-					data.dataVersion += 1
-					pending.PayloadJson = _HttpService:JSONEncode(data)
-					result = { ok = true, code = settled.code, mutated = true, job = job }
-					if (job.rewardMode or "STANDARD") ~= "PRACTICE" then
-						local resourceData = resources:GetData()
-						result.seasonPassXp = _SeasonPassEntitlementLogic:GrantSeasonXpState(resourceData,
-						"auto:" .. jobId,
-						_SeasonPassEntitlementLogic:GetRuleInteger("AUTO_EXPLORATION_SETTLEMENT_XP"),
-						DateTime.UtcNow.Elapsed)
-						if result.seasonPassXp.ok and result.seasonPassXp.mutated then
-							resources.PayloadJson = _HttpService:JSONEncode(resourceData)
+					local archive = _AutoSnapshotRetentionLogic:Archive(owner, data, job, simulation, completedAtUtcMs)
+					if not archive.ok then
+						-- Reward and progression mutations are still only staged, so an archive failure
+						-- rolls the whole settlement back to the claimable checkpoint.
+						_PersistenceUnitOfWorkLogic:Rollback(unitOfWork)
+						refreshed = pending:RefreshAutoExploration(squadId, jobId, DateTime.UtcNow.Elapsed)
+						local retryData = pending:GetData()
+						local retryJob = pending:GetAutoJobFromData(retryData, squadId)
+						result = { ok = false, code = archive.code, mutated = false, job = retryJob }
+					else
+						job.state = "SETTLEMENT"
+						job.version += 1
+						job.result = { status = "COMPLETE", code = settled.code,
+						signature = simulation.signature, traceCount = simulation.traceCount,
+						settlement = settled.settlement, report = simulation.report,
+						snapshotStorageKey = archive.storageKey, snapshotPurgeAtUtcMs = archive.purgeAtUtcMs,
+						replay = { schemaVersion = 1, dungeonId = job.dungeonId, dungeonName = job.dungeonName,
+							memberIds = job.snapshot.memberIds, decisionTrace = simulation.run.decisionTrace,
+							parties = simulation.run.parties, playerPartyId = simulation.run.playerPartyId,
+							graph = simulation.run.graph, environment = simulation.run.environment } }
+						table.insert(job.transitionTrace, { state = "SETTLEMENT", atUtcMs = completedAtUtcMs })
+						pending:MarkAppliedOperation(data, clientActionId)
+						data.dataVersion += 1
+						pending.PayloadJson = _HttpService:JSONEncode(data)
+						result = { ok = true, code = settled.code, mutated = true, job = job }
+						if (job.rewardMode or "STANDARD") ~= "PRACTICE" then
+							local resourceData = resources:GetData()
+							result.seasonPassXp = _SeasonPassEntitlementLogic:GrantSeasonXpState(resourceData,
+							"auto:" .. jobId,
+							_SeasonPassEntitlementLogic:GetRuleInteger("AUTO_EXPLORATION_SETTLEMENT_XP"),
+							DateTime.UtcNow.Elapsed)
+							if result.seasonPassXp.ok and result.seasonPassXp.mutated then
+								resources.PayloadJson = _HttpService:JSONEncode(resourceData)
+							end
 						end
 					end
 				end
+			end
+		end
+		if result ~= nil and result.ok and result.job ~= nil then
+			self:ApplyAutoCharacterMeta(owner, characters, pending, data, result.job)
+		end
+		local responseJob = nil
+		if result ~= nil and result.ok and result.job ~= nil then
+			responseJob = pending:ProjectAutoJobForClient(result.job, true)
+			if responseJob ~= nil and responseJob.result ~= nil and responseJob.result.replay == nil
+				and (responseJob.snapshotStorageKey or "") ~= "" then
+				local archived = _AutoSnapshotRetentionLogic:LoadArchive(owner, responseJob.snapshotStorageKey)
+				if archived ~= nil then responseJob.result.replay = archived.replay end
+			end
+			if result.job.result ~= nil and result.job.result.replay ~= nil then
+				-- Persist only the archive reference and settlement summary. The replay and frozen
+				-- simulation input now have exactly one durable copy in their separate storage key.
+				result.job.result.replay = nil
+				result.job.snapshot = { schemaVersion = 1, archived = true,
+					storageKey = result.job.snapshotStorageKey or "" }
+				pending.PayloadJson = _HttpService:JSONEncode(data)
 			end
 		end
 		local payloadChanged = #_PersistenceUnitOfWorkLogic:ChangedEntries(unitOfWork) > 0
@@ -191,7 +299,9 @@ script ExplorationSettlementApplicationLogic extends Logic
 		elseif payloadChanged then
 			_PersistenceUnitOfWorkLogic:Rollback(unitOfWork)
 		end
-		local payloadJson = result.job ~= nil and _HttpService:JSONEncode({ job = result.job }) or ""
+		if result.saveOk == false then responseJob = nil end
+		local payloadJson = responseJob ~= nil and _HttpService:JSONEncode({ job = responseJob })
+			or (result.job ~= nil and _HttpService:JSONEncode({ job = result.job }) or "")
 		log("DE-APP EXPLORATION_SETTLEMENT_AUTO job=" .. jobId .. " code=" .. result.code)
 		return self:AutoEnvelope(result, payloadJson)
 	end

@@ -36,8 +36,7 @@ script EndgameApplicationLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method table ApplyAllianceCommand(table alliance, string memberProfileCode, string action, any argument,
-		integer amount, string operationId)
+	method table ApplyAllianceCommand(table alliance, string memberProfileCode, string action, any argument, integer amount, string operationId)
 		-- This is the domain-command adapter. The persistence port never imports AllianceLogic.
 		_AllianceLogic:EnsureSchema(alliance)
 		alliance.warDispatches = alliance.warDispatches or { schemaVersion = 1 }
@@ -104,8 +103,7 @@ script EndgameApplicationLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method table ExecuteAllianceCommand(string allianceId, string memberProfileCode, string action, any argument,
-		integer amount, string operationId)
+	method table ExecuteAllianceCommand(string allianceId, string memberProfileCode, string action, any argument, integer amount, string operationId)
 		-- Re-applies the same idempotent command after every CAS conflict. This keeps
 		-- retry policy above storage while preserving the original aggregate semantics.
 		local trusted = self:ResolveAllianceCommandArgument(action, argument)
@@ -482,7 +480,8 @@ script EndgameApplicationLogic extends Logic
 	method table QueryEndgame(Entity owner)
 		local owned = self:BuildOwnedPublicSnapshot(owner) local excludeId = owned ~= nil and owned.snapshotId or ""
 		local result = _SharedEndgameStorageLogic:QuerySnapshots(DateTime.UtcNow.Elapsed, excludeId,
-			_ChampionsLeagueCatalogLogic:GetRuleInteger("PUBLIC_SNAPSHOT_QUERY_LIMIT"))
+			_ChampionsLeagueCatalogLogic:GetRuleInteger("PUBLIC_SNAPSHOT_QUERY_LIMIT"),
+			owned ~= nil and (owned.power or 0) or 0)
 		result.releaseEnvironment = Environment:IsPublishedPlay() result.snapshotCount = result.snapshots ~= nil and #result.snapshots or 0 if result.snapshotCount == 0 then result.snapshots = nil end return result
 	end
 

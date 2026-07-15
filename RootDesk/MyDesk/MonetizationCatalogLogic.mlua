@@ -36,19 +36,19 @@ script MonetizationCatalogLogic extends Logic
 	method boolean EnsureLoaded()
 		-- Atomically loads and validates monetization content plus trusted-entitlement policy.
 		if self.CatalogReady then return true end
-		local entitlementData = _DataService:GetTable("M2EntitlementProductData")
-		local entitlementPolicyData = _DataService:GetTable("M2EntitlementPolicyData")
-		local shopData = _DataService:GetTable("M2ShopProductData")
-		local ruleData = _DataService:GetTable("M2SeasonPassRuleData")
-		local rewardData = _DataService:GetTable("M2SeasonRewardData")
-		local cosmeticData = _DataService:GetTable("M2HomeCosmeticData")
-		local championsData = _DataService:GetTable("M2ChampionsRewardData")
+		local entitlementData = _DataService:GetTable("EntitlementProductData")
+		local entitlementPolicyData = _DataService:GetTable("EntitlementPolicyData")
+		local shopData = _DataService:GetTable("ShopProductData")
+		local ruleData = _DataService:GetTable("SeasonPassRuleData")
+		local rewardData = _DataService:GetTable("SeasonRewardData")
+		local cosmeticData = _DataService:GetTable("HomeCosmeticData")
+		local championsData = _DataService:GetTable("ChampionsRewardData")
 		if entitlementData == nil or entitlementPolicyData == nil or shopData == nil or ruleData == nil or rewardData == nil
 			or cosmeticData == nil or championsData == nil then
 			log_error("DE-MONETIZATION-CATALOG DATASET_MISSING")
 			return false
 		end
-
+		
 		local rules = {}
 		for row = 1, ruleData:GetRowCount() do
 			local ruleId = ruleData:GetCell(row, "ruleId") or ""
@@ -80,7 +80,7 @@ script MonetizationCatalogLogic extends Logic
 			log_error("DE-MONETIZATION-CATALOG DEFAULT_HOME_COSMETIC_RULE_INVALID")
 			return false
 		end
-
+		
 		local entitlementPolicy = {}
 		for row = 1, entitlementPolicyData:GetRowCount() do
 			local ruleId = entitlementPolicyData:GetCell(row, "ruleId") or ""
@@ -114,7 +114,7 @@ script MonetizationCatalogLogic extends Logic
 			cosmeticIdMinLength = entitlementPolicy.COSMETIC_ID_MIN_LENGTH,
 			cosmeticIdMaxLength = entitlementPolicy.COSMETIC_ID_MAX_LENGTH
 		}
-
+		
 		local walletDefaults = {}
 		local walletDisplayOrder = {}
 		local entitlementProducts = {}
@@ -162,7 +162,7 @@ script MonetizationCatalogLogic extends Logic
 			end
 		end
 		table.sort(walletDisplayOrder, function(a, b) return a.sortOrder < b.sortOrder end)
-
+		
 		local shopProducts = {}
 		local shopProductById = {}
 		local seenShopOrder = {}
@@ -227,7 +227,7 @@ script MonetizationCatalogLogic extends Logic
 			if a.category == b.category then return a.sortOrder < b.sortOrder end
 			return a.category < b.category
 		end)
-
+		
 		local seasonRewards = {}
 		local rewardCoverage = {}
 		local seenSeasonReward = {}
@@ -256,7 +256,7 @@ script MonetizationCatalogLogic extends Logic
 				return false
 			end
 		end
-
+		
 		local homeCosmetics = {}
 		local homeCosmeticOrder = {}
 		local seenCosmeticOrder = {}
@@ -297,7 +297,7 @@ script MonetizationCatalogLogic extends Logic
 			log_error("DE-MONETIZATION-CATALOG DEFAULT_HOME_COSMETIC_MISSING id=" .. defaultHomeId)
 			return false
 		end
-
+		
 		local championsRewards = {}
 		local seenChampionsReward = {}
 		local seenChampionsOrder = {}
@@ -324,7 +324,7 @@ script MonetizationCatalogLogic extends Logic
 				championsRewards[rewardTier][walletKey] = math.floor(quantity)
 			end
 		end
-
+		
 		self.Rules = rules
 		self.EntitlementPolicy = entitlementPolicySnapshot
 		self.EntitlementProducts = entitlementProducts

@@ -48,7 +48,7 @@ script SnapshotMatchCatalogLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method integer GetDeclaredMinimum(string dataSetName)
-		local manifest = _DataService:GetTable("M2DataSetManifestData")
+		local manifest = _DataService:GetTable("DataSetManifestData")
 		if manifest == nil then return -1 end
 		local minimum = -1
 		for row = 1, manifest:GetRowCount() do
@@ -101,8 +101,8 @@ script SnapshotMatchCatalogLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table LoadRules()
-		local data = _DataService:GetTable("M2SnapshotMatchRuleData")
-		if not self:HasDeclaredRows(data, "M2SnapshotMatchRuleData") then return nil end
+		local data = _DataService:GetTable("SnapshotMatchRuleData")
+		if not self:HasDeclaredRows(data, "SnapshotMatchRuleData") then return nil end
 		local specs = self:BuildRuleSpecs()
 		local rules = {}
 		local seenOrder = {}
@@ -138,8 +138,8 @@ script SnapshotMatchCatalogLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table LoadBandScales(table rules)
-		local data = _DataService:GetTable("M2SnapshotBandScaleData")
-		if not self:HasDeclaredRows(data, "M2SnapshotBandScaleData") then return nil end
+		local data = _DataService:GetTable("SnapshotBandScaleData")
+		if not self:HasDeclaredRows(data, "SnapshotBandScaleData") then return nil end
 		local byId = { LOW = {}, SIMILAR = {}, HIGH = {} }
 		local seen = {}
 		for row = 1, data:GetRowCount() do
@@ -170,8 +170,8 @@ script SnapshotMatchCatalogLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table LoadBandPattern(table rules)
-		local data = _DataService:GetTable("M2SnapshotBandSlotData")
-		if not self:HasDeclaredRows(data, "M2SnapshotBandSlotData") then return nil end
+		local data = _DataService:GetTable("SnapshotBandSlotData")
+		if not self:HasDeclaredRows(data, "SnapshotBandSlotData") then return nil end
 		local pattern = {}
 		local counts = { LOW = 0, SIMILAR = 0, HIGH = 0 }
 		for row = 1, data:GetRowCount() do
@@ -195,8 +195,8 @@ script SnapshotMatchCatalogLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table LoadNpcMembers(table rules)
-		local data = _DataService:GetTable("M2SnapshotNpcMemberData")
-		if not self:HasDeclaredRows(data, "M2SnapshotNpcMemberData") then return nil end
+		local data = _DataService:GetTable("SnapshotNpcMemberData")
+		if not self:HasDeclaredRows(data, "SnapshotNpcMemberData") then return nil end
 		local members = {}
 		for row = 1, data:GetRowCount() do
 			local item = { memberIndex = tonumber(data:GetCell(row, "memberIndex")),

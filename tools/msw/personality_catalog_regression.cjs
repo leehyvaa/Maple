@@ -5,7 +5,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 
 const root = path.resolve(__dirname, "../..");
-const csvPath = path.join(root, "RootDesk/MyDesk/Data/M2/M2PersonalityData.csv");
+const csvPath = path.join(root, "RootDesk/MyDesk/Data/Catalogs/PersonalityData.csv");
 const policyPath = path.join(root, "RootDesk/MyDesk/PersonalityPolicyLogic.mlua");
 const catalogPath = path.join(root, "RootDesk/MyDesk/Data/PersonalityCatalogLogic.mlua");
 

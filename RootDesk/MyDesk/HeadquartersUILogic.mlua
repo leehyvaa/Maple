@@ -527,8 +527,54 @@ script HeadquartersUILogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method void OnUpdate(number delta)
-		-- Kept as a lifecycle contract; authoritative responses are event-driven.
+	method void OnEndPlay()
+		if self.ToastTimerId > 0 then _TimerService:ClearTimer(self.ToastTimerId) self.ToastTimerId = 0 end
+		if self.Handlers == nil then return end
+		self.OpenButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.open)
+		self.CloseButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.close)
+		self.BackButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.back)
+		self.PrimaryButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.primary)
+		self.ManagementButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.management)
+		self.ManualButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.manual)
+		self.TransferMarketButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.transferMarket)
+		self.ShopButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.shop)
+		self.MailboxButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.mailbox)
+		if self.Handlers.convenience ~= nil and isvalid(self.Handlers.convenienceEntity) then
+			self.Handlers.convenienceEntity:DisconnectEvent(ButtonClickEvent, self.Handlers.convenience)
+		end
+		self.AllianceButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.alliance)
+		self.ChampionsButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.champions)
+		self.HistoryButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.history)
+		self.OperationsButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.operations)
+		if isvalid(self.Handlers.scoutEntity) and self.Handlers.scout ~= nil then
+			self.Handlers.scoutEntity:DisconnectEvent(ButtonClickEvent, self.Handlers.scout)
+		end
+		self.ReportPreviousButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.reportPrevious)
+		self.ReportNextButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.reportNext)
+		self.CreateAllianceButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.createAlliance)
+		self.AllianceRefreshButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.allianceRefresh)
+		self.JoinAllianceButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.joinAlliance)
+		self.LeaveAllianceButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.leaveAlliance)
+		self.AttendAllianceButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.attendAlliance)
+		self.MissionAllianceButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.missionAlliance)
+		self.ShopAllianceButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.shopAlliance)
+		self.WarDispatchButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.warDispatch)
+		self.WarClaimButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.warClaim)
+		self.DonateAllianceButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.donateAlliance)
+		self.SocialOpenButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.socialOpen)
+		self.SendChatButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.sendChat)
+		self.RefreshSocialButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.refreshSocial)
+		self.SetNoticeButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.setNotice)
+		self.IdentityEmblemButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.identityEmblem)
+		self.IdentityHallButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.identityHall)
+		self.IdentityTrophyButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.identityTrophy)
+		self.IdentityMonumentButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.identityMonument)
+		self.RegisterSeasonButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.registerSeason)
+		self.ChampionsRefreshButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.championsRefresh)
+		self.MajorLeagueButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.majorLeague)
+		self.MinorLeagueButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.minorLeague)
+		self.SeasonCosmeticButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.seasonCosmetic)
+		self.Handlers = "00000000-0000-0000-0000-000000000000"
 	end
 
 	@ExecSpace("ClientOnly")
@@ -606,57 +652,6 @@ script HeadquartersUILogic extends Logic
 			if operation == "SeasonCosmetic" then self.HomeCosmeticText.Text = _PresentationCopyCatalogLogic:Text("ui.headquarters.109") end
 		end
 		self:SetState("CONTENT", _PresentationCopyCatalogLogic:Text("ui.headquarters.011"))
-	end
-
-	@ExecSpace("ClientOnly")
-	method void OnEndPlay()
-		if self.ToastTimerId > 0 then _TimerService:ClearTimer(self.ToastTimerId) self.ToastTimerId = 0 end
-		if self.Handlers == nil then return end
-		self.OpenButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.open)
-		self.CloseButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.close)
-		self.BackButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.back)
-		self.PrimaryButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.primary)
-		self.ManagementButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.management)
-		self.ManualButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.manual)
-		self.TransferMarketButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.transferMarket)
-		self.ShopButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.shop)
-		self.MailboxButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.mailbox)
-		if self.Handlers.convenience ~= nil and isvalid(self.Handlers.convenienceEntity) then
-			self.Handlers.convenienceEntity:DisconnectEvent(ButtonClickEvent, self.Handlers.convenience)
-		end
-		self.AllianceButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.alliance)
-		self.ChampionsButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.champions)
-		self.HistoryButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.history)
-		self.OperationsButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.operations)
-		if isvalid(self.Handlers.scoutEntity) and self.Handlers.scout ~= nil then
-			self.Handlers.scoutEntity:DisconnectEvent(ButtonClickEvent, self.Handlers.scout)
-		end
-		self.ReportPreviousButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.reportPrevious)
-		self.ReportNextButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.reportNext)
-		self.CreateAllianceButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.createAlliance)
-		self.AllianceRefreshButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.allianceRefresh)
-		self.JoinAllianceButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.joinAlliance)
-		self.LeaveAllianceButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.leaveAlliance)
-		self.AttendAllianceButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.attendAlliance)
-		self.MissionAllianceButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.missionAlliance)
-		self.ShopAllianceButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.shopAlliance)
-		self.WarDispatchButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.warDispatch)
-		self.WarClaimButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.warClaim)
-		self.DonateAllianceButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.donateAlliance)
-		self.SocialOpenButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.socialOpen)
-		self.SendChatButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.sendChat)
-		self.RefreshSocialButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.refreshSocial)
-		self.SetNoticeButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.setNotice)
-		self.IdentityEmblemButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.identityEmblem)
-		self.IdentityHallButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.identityHall)
-		self.IdentityTrophyButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.identityTrophy)
-		self.IdentityMonumentButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.identityMonument)
-		self.RegisterSeasonButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.registerSeason)
-		self.ChampionsRefreshButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.championsRefresh)
-		self.MajorLeagueButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.majorLeague)
-		self.MinorLeagueButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.minorLeague)
-		self.SeasonCosmeticButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.seasonCosmetic)
-		self.Handlers = "00000000-0000-0000-0000-000000000000"
 	end
 
 end

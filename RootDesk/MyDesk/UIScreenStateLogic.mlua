@@ -11,6 +11,14 @@ script UIScreenStateLogic extends Logic
 	method void SetProductSection(string section)
 		-- Stores product-home navigation state without exposing a concrete UI controller.
 		self.CurrentProductSection = section ~= nil and section ~= "" and section or "HOME"
+		self:PublishStateChanged()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void PublishStateChanged()
+		_UIPresentationEventBusLogic:Publish("SCREEN_STATE", "CHANGED", _HttpService:JSONEncode({
+			layer = self.CurrentLayer, screen = self.CurrentScreen,
+			productSection = self.CurrentProductSection }))
 	end
 
 	@ExecSpace("ClientOnly")
@@ -67,6 +75,7 @@ script UIScreenStateLogic extends Logic
 		self:SetEnabled("/ui/ExpeditionPresentationUI/SafeArea/NodeScreen", screen == "NODE")
 		self:SetEnabled("/ui/ExpeditionPresentationUI/SafeArea/ResultScreen", screen == "RESULT")
 		log("DE-UI OWNER layer=BASE screen=" .. screen .. " modalCount=0")
+		self:PublishStateChanged()
 	end
 
 	@ExecSpace("ClientOnly")
@@ -91,6 +100,7 @@ script UIScreenStateLogic extends Logic
 		self.CurrentLayer = "MODAL"
 		self.CurrentScreen = screen
 		log("DE-UI OWNER layer=MODAL screen=" .. screen .. " modalCount=1")
+		self:PublishStateChanged()
 	end
 
 	@ExecSpace("ClientOnly")

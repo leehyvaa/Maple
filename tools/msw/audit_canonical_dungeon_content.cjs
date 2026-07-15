@@ -2,7 +2,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 
 const root = path.resolve(__dirname, "../..");
-const dataDir = path.join(root, "RootDesk/MyDesk/Data/M2");
+const dataDir = path.join(root, "RootDesk/MyDesk/Data/Catalogs");
 const failures = [];
 const check = (condition, message) => { if (!condition) failures.push(message); };
 
@@ -65,18 +65,18 @@ function parseJson(value, label) {
 }
 
 const expectedCounts = {
-  M2MonsterFullData: 32,
-  M2MonsterEncounterPoolData: 14,
-  M2DungeonCatalogData: 20,
-  M2DungeonMonsterPoolData: 128,
-  M2EventData: 18,
-  M2EventChoiceData: 22,
-  M2EventPoolData: 50,
-  M2TrapData: 4,
-  M2TrapPoolData: 20,
-  M2DungeonNodeData: 21,
-  M2DungeonEdgeData: 44,
-  M2DungeonEncounterData: 9,
+  MonsterFullData: 32,
+  MonsterEncounterPoolData: 14,
+  DungeonCatalogData: 20,
+  DungeonMonsterPoolData: 128,
+  EventData: 18,
+  EventChoiceData: 22,
+  EventPoolData: 50,
+  TrapData: 4,
+  TrapPoolData: 20,
+  DungeonNodeData: 21,
+  DungeonEdgeData: 44,
+  DungeonEncounterData: 9,
 };
 const data = {};
 for (const [name, count] of Object.entries(expectedCounts)) {
@@ -84,7 +84,7 @@ for (const [name, count] of Object.entries(expectedCounts)) {
   check(data[name].length === count, `${name} expected ${count}, got ${data[name].length}`);
 }
 
-const monsters = data.M2MonsterFullData;
+const monsters = data.MonsterFullData;
 const monsterIds = unique(monsters, "monsterId", "monster");
 const validThemes = new Set(["FOREST", "LAVA", "SNOW", "RUINS", "UNDERWATER"]);
 const validRoles = new Set(["NORMAL", "ELITE", "BOSS"]);
@@ -101,7 +101,7 @@ for (const monster of monsters) {
   parseJson(monster.patternsJson, `${monster.monsterId}.patternsJson`);
 }
 
-const dungeons = data.M2DungeonCatalogData;
+const dungeons = data.DungeonCatalogData;
 const dungeonIds = unique(dungeons, "dungeonId", "dungeon");
 const gradeCoverage = new Map();
 const themeCoverage = new Map();
@@ -122,7 +122,7 @@ const monsterById = new Map(monsters.map((row) => [row.monsterId, row]));
 const dungeonById = new Map(dungeons.map((row) => [row.dungeonId, row]));
 const dungeonPools = new Map();
 const dungeonPoolKeys = new Set();
-for (const row of data.M2DungeonMonsterPoolData) {
+for (const row of data.DungeonMonsterPoolData) {
   check(dungeonIds.has(row.dungeonId), `dungeon pool missing dungeon ${row.dungeonId}`);
   check(monsterIds.has(row.monsterId), `dungeon pool missing monster ${row.monsterId}`);
   check(validRoles.has(row.monsterRole), `dungeon pool invalid role ${row.monsterRole}`);
@@ -145,7 +145,7 @@ for (const dungeon of dungeons) {
 }
 
 const encounterSlots = new Set();
-for (const row of data.M2MonsterEncounterPoolData) {
+for (const row of data.MonsterEncounterPoolData) {
   check(monsterIds.has(row.monsterId), `${row.encounterId} missing monster ${row.monsterId}`);
   strictNumber(row.encounterWeight, `${row.encounterId}.weight`, { integer: true, min: 1 });
   strictNumber(row.slotOrder, `${row.encounterId}.slotOrder`, { integer: true, min: 1 });
@@ -157,7 +157,7 @@ for (const row of data.M2MonsterEncounterPoolData) {
   encounterSlots.add(key);
 }
 
-const events = data.M2EventData;
+const events = data.EventData;
 const eventIds = unique(events, "eventId", "event");
 const eventById = new Map(events.map((row) => [row.eventId, row]));
 for (const event of events) {
@@ -165,9 +165,9 @@ for (const event of events) {
   check(event.themeId === "COMMON" || validThemes.has(event.themeId), `${event.eventId} invalid theme`);
   strictNumber(event.weight, `${event.eventId}.weight`, { integer: true, min: 1 });
 }
-unique(data.M2EventChoiceData, "choiceId", "event choice");
+unique(data.EventChoiceData, "choiceId", "event choice");
 const choiceCount = new Map();
-for (const choice of data.M2EventChoiceData) {
+for (const choice of data.EventChoiceData) {
   check(eventIds.has(choice.eventId), `${choice.choiceId} missing event ${choice.eventId}`);
   strictNumber(choice.sortOrder, `${choice.choiceId}.sortOrder`, { integer: true, min: 1 });
   strictBoolean(choice.majorFailEnabled, `${choice.choiceId}.majorFailEnabled`);
@@ -181,7 +181,7 @@ for (const event of events) check((choiceCount.get(event.eventId) || 0) >= 1, `$
 
 const eventPoolKeys = new Set();
 const eventPoolCoverage = new Map();
-for (const row of data.M2EventPoolData) {
+for (const row of data.EventPoolData) {
   check(validThemes.has(row.themeId), `${row.poolId} invalid theme ${row.themeId}`);
   check(row.scope === "COMMON" || row.scope === "THEME", `${row.poolId} invalid scope ${row.scope}`);
   strictNumber(row.scopeWeight, `${row.poolId}.scopeWeight`, { integer: true, min: 1, max: 100 });
@@ -202,8 +202,8 @@ for (const theme of validThemes) {
   check(coverage.commonWeight === 60 && coverage.themeWeight === 40, `${theme} event pool weights must be 60:40`);
 }
 
-const trapIds = unique(data.M2TrapData, "trapId", "trap");
-for (const trap of data.M2TrapData) {
+const trapIds = unique(data.TrapData, "trapId", "trap");
+for (const trap of data.TrapData) {
   strictNumber(trap.weight, `${trap.trapId}.weight`, { integer: true, min: 1 });
   strictBoolean(trap.majorFailEnabled, `${trap.trapId}.majorFailEnabled`);
   check(Array.isArray(parseJson(trap.failureJson, `${trap.trapId}.failureJson`)), `${trap.trapId}.failureJson must be array`);
@@ -211,7 +211,7 @@ for (const trap of data.M2TrapData) {
 }
 const trapPoolKeys = new Set();
 const trapPoolCoverage = new Map();
-for (const row of data.M2TrapPoolData) {
+for (const row of data.TrapPoolData) {
   check(trapIds.has(row.trapId), `${row.poolId} missing trap ${row.trapId}`);
   strictNumber(row.weight, `${row.poolId}:${row.trapId}.weight`, { integer: true, min: 1 });
   const key = `${row.poolId}:${row.trapId}`;
@@ -221,7 +221,7 @@ for (const row of data.M2TrapPoolData) {
 }
 for (const theme of validThemes) check(trapPoolCoverage.get(theme) === 4, `${theme} trap pool must contain four canonical traps`);
 
-const nodes = data.M2DungeonNodeData;
+const nodes = data.DungeonNodeData;
 const nodeIds = unique(nodes, "nodeId", "node");
 const nodeById = new Map(nodes.map((row) => [row.nodeId, row]));
 const startSlots = new Set();
@@ -239,7 +239,7 @@ for (const node of nodes) {
 check(startSlots.size === 8, "canonical graph must have 8 unique start slots");
 check(bossCount === 1, "canonical graph must have exactly one BOSS node");
 
-const encounters = data.M2DungeonEncounterData;
+const encounters = data.DungeonEncounterData;
 const encounterIds = unique(encounters, "encounterId", "encounter");
 const encounterById = new Map(encounters.map((row) => [row.encounterId, row]));
 for (const encounter of encounters) {
@@ -257,7 +257,7 @@ for (const node of nodes) {
   }
 }
 
-const edges = data.M2DungeonEdgeData;
+const edges = data.DungeonEdgeData;
 const edgeIds = unique(edges, "edgeId", "edge");
 const edgePairs = new Set();
 for (const edge of edges) {

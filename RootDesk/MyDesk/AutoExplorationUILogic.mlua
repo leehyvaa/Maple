@@ -63,7 +63,7 @@ script AutoExplorationUILogic extends Logic
 
 	property string SelectedDungeonName = ""
 
-	property string SelectedSquadId = "squad-m1-default"
+	property string SelectedSquadId = "squad-01"
 
 	property any ReplayTrace = nil
 
@@ -95,9 +95,20 @@ script AutoExplorationUILogic extends Logic
 		self.Handlers.replaySpeed1 = self.ReplaySpeed1Button.Entity:ConnectEvent(ButtonClickEvent, function() self:SetReplaySpeed(1) end)
 		self.Handlers.replaySpeed2 = self.ReplaySpeed2Button.Entity:ConnectEvent(ButtonClickEvent, function() self:SetReplaySpeed(2) end)
 		self.Handlers.replaySpeed4 = self.ReplaySpeed4Button.Entity:ConnectEvent(ButtonClickEvent, function() self:SetReplaySpeed(4) end)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void EnsureTimer()
+		if self.TimerId > 0 then return end
 		self.TimerId = _TimerService:SetTimerRepeat(self.Poll,
 			_UIPresentationRuleCatalogLogic:GetNumber("AUTO_POLL_INTERVAL_SECONDS"), 0)
 		if self.TimerId == 0 then log_error("DE-AUTO POLL_TIMER_FAILED") end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ClearTimer()
+		if self.TimerId > 0 then _TimerService:ClearTimer(self.TimerId) end
+		self.TimerId = 0
 	end
 
 	@ExecSpace("ClientOnly")
@@ -179,12 +190,14 @@ script AutoExplorationUILogic extends Logic
 			self.SelectedSquadId = selection.squadId or self.SelectedSquadId
 		end
 		self.ScreenRoot.Enable = true
+		self:EnsureTimer()
 		self.DirectiveText.Text = self.SelectedDungeonName .. _PresentationCopyCatalogLogic:Text("ui.auto.047") .. self:DirectiveLabel(self.SelectedDirective)
 		self:Refresh()
 	end
 
 	@ExecSpace("ClientOnly")
 	method void Close()
+		self:ClearTimer()
 		self.ScreenRoot.Enable = false
 		_UIScreenStateLogic:Navigate("OPEN_DUNGEON_EXPEDITION", "")
 	end
@@ -229,47 +242,6 @@ script AutoExplorationUILogic extends Logic
 	method void Poll()
 		if self.ReplayActive then self:UpdateReplay() end
 		self:UpdateCountdown()
-	end
-
-	@ExecSpace("ClientOnly")
-	@EventSender("LocalPlayer")
-	handler OnAutoExplorationRequestResult(UIPresentationEvent event)
-		local envelope = _UIPresentationEventBusLogic:DecodePresentationEnvelope(event.Topic, event.Action, event.PayloadJson, "REQUEST_RESULT")
-		if envelope == nil then return end
-		local operation = event.Action
-		if operation ~= "StartAuto" and operation ~= "GetAuto"
-			and operation ~= "ClaimAuto" and operation ~= "CancelAuto" then return end
-		if envelope.ok ~= true then
-			self.DirectiveText.Text = self:FormatRequestError(envelope.code or "")
-			log("DE-AUTO START_BLOCKED code=" .. tostring(envelope.code)
-				.. " squad=" .. tostring(self.SelectedSquadId))
-			return
-		end
-		local payload = _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson, operation)
-		if payload == nil then
-			self.DirectiveText.Text = self:FormatRequestError("INVALID_PAYLOAD")
-			return
-		end
-		self.Job = payload.job
-		if operation == "CancelAuto" then
-			log("DE-AUTO CANCEL_COMPLETE squad=" .. tostring(self.SelectedSquadId)
-				.. " state=" .. tostring(self.Job ~= nil and self.Job.state or "NONE")
-				.. " saveOk=" .. tostring(payload.saveOk == true))
-			self.ScreenRoot.Enable = false
-			_UIScreenStateLogic:Navigate("OPEN_DUNGEON_EXPEDITION", "")
-			return
-		end
-		if self.Job ~= nil and self.Job.dungeonId ~= nil then
-			self.SelectedDungeonId = self.Job.dungeonId
-			self.SelectedDungeonName = self.Job.dungeonName or self.SelectedDungeonName
-		end
-		if operation == "ClaimAuto" and self.Job ~= nil and self.Job.result ~= nil and self.Job.result.replay ~= nil then
-			self.ReplayTrace = self.Job.result.replay.decisionTrace or {}
-			self.ReplayIndex = 1
-			self.ReplayElapsed = 0
-			self.ReplayActive = #self.ReplayTrace > 0
-		end
-		self:Render()
 	end
 
 	@ExecSpace("ClientOnly")
@@ -388,13 +360,14 @@ script AutoExplorationUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void ReturnToSquad()
+		self:ClearTimer()
 		self.ScreenRoot.Enable = false
 		_UIScreenStateLogic:Navigate("OPEN_DUNGEON_EXPEDITION", "")
 	end
 
 	@ExecSpace("ClientOnly")
 	method void OnEndPlay()
-		if self.TimerId > 0 then _TimerService:ClearTimer(self.TimerId) self.TimerId = 0 end
+		self:ClearTimer()
 		if self.Handlers == nil then return end
 		self.OpenButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.open)
 		self.CloseButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.close)
@@ -413,6 +386,48 @@ script AutoExplorationUILogic extends Logic
 		self.ReplaySpeed2Button.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.replaySpeed2)
 		self.ReplaySpeed4Button.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.replaySpeed4)
 		self.Handlers = nil
+	end
+
+	@ExecSpace("ClientOnly")
+	@EventSender("LocalPlayer")
+	handler OnAutoExplorationRequestResult(UIPresentationEvent event)
+		local envelope = _UIPresentationEventBusLogic:DecodePresentationEnvelope(event.Topic, event.Action, event.PayloadJson, "REQUEST_RESULT")
+		if envelope == nil then return end
+		local operation = event.Action
+		if operation ~= "StartAuto" and operation ~= "GetAuto"
+			and operation ~= "ClaimAuto" and operation ~= "CancelAuto" then return end
+		if envelope.ok ~= true then
+			self.DirectiveText.Text = self:FormatRequestError(envelope.code or "")
+			log("DE-AUTO START_BLOCKED code=" .. tostring(envelope.code)
+				.. " squad=" .. tostring(self.SelectedSquadId))
+			return
+		end
+		local payload = _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson, operation)
+		if payload == nil then
+			self.DirectiveText.Text = self:FormatRequestError("INVALID_PAYLOAD")
+			return
+		end
+		self.Job = payload.job
+		if operation == "CancelAuto" then
+			self:ClearTimer()
+			log("DE-AUTO CANCEL_COMPLETE squad=" .. tostring(self.SelectedSquadId)
+				.. " state=" .. tostring(self.Job ~= nil and self.Job.state or "NONE")
+				.. " saveOk=" .. tostring(payload.saveOk == true))
+			self.ScreenRoot.Enable = false
+			_UIScreenStateLogic:Navigate("OPEN_DUNGEON_EXPEDITION", "")
+			return
+		end
+		if self.Job ~= nil and self.Job.dungeonId ~= nil then
+			self.SelectedDungeonId = self.Job.dungeonId
+			self.SelectedDungeonName = self.Job.dungeonName or self.SelectedDungeonName
+		end
+		if operation == "ClaimAuto" and self.Job ~= nil and self.Job.result ~= nil and self.Job.result.replay ~= nil then
+			self.ReplayTrace = self.Job.result.replay.decisionTrace or {}
+			self.ReplayIndex = 1
+			self.ReplayElapsed = 0
+			self.ReplayActive = #self.ReplayTrace > 0
+		end
+		self:Render()
 	end
 
 end

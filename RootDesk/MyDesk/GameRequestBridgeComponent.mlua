@@ -25,9 +25,19 @@ script GameRequestBridgeComponent extends Component
 
 	property integer LoadRetryTimerId = 0
 
+	property boolean SnapshotCacheValid = false
+
+	property string CachedSnapshotJson = ""
+
+	property integer CachedSnapshotVersion = 0
+
+	property boolean StaticBundleDelivered = false
+
+	property string CachedStaticContentJson = ""
+
 	@ExecSpace("ClientOnly")
 	method void OnBeginPlay()
-		        local readyText = _LocalizationService:GetText("m1.foundation.ready")
+		        local readyText = _LocalizationService:GetText("foundation.ready")
 		        if readyText == nil or readyText == "" then
 		            log_error("DE-PH1 LOCALE_INVALID")
 		            return
@@ -57,9 +67,43 @@ script GameRequestBridgeComponent extends Component
 		        local runState = self.Entity:GetComponent("script.PlayerRunStateComponent"):GetData()
 		        self.LoadComplete = true
 		        self.ActiveRunVersion = runState.version
-		        local payloadJson = manager:BuildClientSnapshotJson()
+		        local payloadJson = self.StaticBundleDelivered
+				and manager:BuildClientSnapshotJson() or manager:BuildBootstrapClientSnapshotJson()
+			if payloadJson ~= "" then self.StaticBundleDelivered = true end
 		        log("DE-PH1 RPC_OK operation=Load")
 		        self:ReceiveTrackedResult("Load", true, "OK", "", payloadJson, runState.version, requestId, userId)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RequestLoadCached(string requestId, boolean requireFresh)
+		-- Reuses one server-authored snapshot for presentation-only screen changes and falls back after every mutation.
+		if not requireFresh and self.SnapshotCacheValid and self.CachedSnapshotJson ~= "" then
+			log("DE-OPT CLIENT_SNAPSHOT_CACHE_HIT action=" .. tostring(requestId)
+				.. " version=" .. tostring(self.CachedSnapshotVersion))
+			self:ApplyResult("Load", true, "OK", "", self.CachedSnapshotJson,
+				self.CachedSnapshotVersion, requestId)
+			return
+		end
+		log("DE-OPT CLIENT_SNAPSHOT_CACHE_MISS action=" .. tostring(requestId)
+			.. " fresh=" .. tostring(requireFresh))
+		self:RequestLoad(requestId)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void InvalidateSnapshotCache(string reason)
+		-- Drops presentation cache after a mutation delivered through a non-bridge response channel.
+		self.SnapshotCacheValid = false
+		self.CachedSnapshotJson = ""
+		self.CachedSnapshotVersion = 0
+		log("DE-OPT CLIENT_SNAPSHOT_CACHE_INVALIDATED reason=" .. tostring(reason or ""))
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean IsSnapshotCacheSafeRead(string operation)
+		-- Classifies read-only feature snapshots that cannot change the player-domain snapshot cached here.
+		return operation == "GetConvenience" or operation == "GetRunHistory"
+			or operation == "ManualRunDetail" or operation == "GetShop"
+			or operation == "GetAlliance" or operation == "GetAllianceSocial" or operation == "GetSeason"
 	end
 
 	@ExecSpace("Server")
@@ -319,8 +363,7 @@ script GameRequestBridgeComponent extends Component
 	end
 
 	@ExecSpace("Server")
-	method void RequestSetCustomGrowthPolicy(string characterId, string primaryKey, string secondaryKeyA,
-		string secondaryKeyB, integer expectedVersion, string clientActionId)
+	method void RequestSetCustomGrowthPolicy(string characterId, string primaryKey, string secondaryKeyA, string secondaryKeyB, integer expectedVersion, string clientActionId)
 		-- Routes the scalar one-primary/two-secondary custom-policy request to the server application boundary.
 		local userId = senderUserId
 		local authCode = self:ValidateCaller(userId, clientActionId, true)
@@ -487,7 +530,26 @@ script GameRequestBridgeComponent extends Component
 		if authCode ~= "OK" then self:ReceiveResult("GetRunHistory", false, authCode, "error.auth_invalid", "", 0, userId) return end
 		local manager = self.Entity:GetComponent("script.PlayerDBManagerComponent")
 		if manager == nil or not manager.LoadComplete then self:ReceiveResult("GetRunHistory", false, "LOAD_NOT_READY", "error.load_not_ready", "", 0, userId) return end
-		self:ReceiveResult("GetRunHistory", true, "OK", "", manager:BuildClientSnapshotJson(), 0, userId)
+		self:ReceiveResult("GetRunHistory", true, "OK", "", manager:BuildRunHistoryJson(), 0, userId)
+	end
+
+	@ExecSpace("Server")
+	method void RequestGetManualRunDetail(string requestId)
+		local userId = senderUserId
+		local authCode = self:ValidateCaller(userId, requestId, true)
+		if authCode ~= "OK" then
+			self:ReceiveTrackedResult("ManualRunDetail", false, authCode, "error.auth_invalid", "", 0, requestId, userId)
+			return
+		end
+		local manager = self.Entity:GetComponent("script.PlayerDBManagerComponent")
+		local runState = self.Entity:GetComponent("script.PlayerRunStateComponent"):GetData()
+		local payloadJson = manager ~= nil and manager:BuildManualRunDetailJson() or ""
+		if payloadJson == "" then
+			self:ReceiveTrackedResult("ManualRunDetail", false, "LOAD_NOT_READY", "error.load_not_ready", "", 0, requestId, userId)
+			return
+		end
+		self:ReceiveTrackedResult("ManualRunDetail", true, "OK", "", payloadJson,
+			runState ~= nil and (runState.version or 0) or 0, requestId, userId)
 	end
 
 	@ExecSpace("Server")
@@ -857,6 +919,9 @@ script GameRequestBridgeComponent extends Component
 	@ExecSpace("ClientOnly")
 	method void ApplyResult(string operation, boolean ok, string code, string messageKey, string payloadJson, integer currentVersion, string clientActionId)
 		-- Commits one RPC result locally and preserves its exact request identity for screen ownership checks.
+		if ok and payloadJson ~= nil and payloadJson ~= "" then
+			payloadJson = self:MergeSnapshotStaticContent(payloadJson)
+		end
 		log("DE-PH1 CLIENT_RESULT operation=" .. operation .. " ok=" .. tostring(ok) .. " code=" .. code
 			.. " version=" .. tostring(currentVersion) .. " action=" .. tostring(clientActionId))
 		local retryPolicy = nil
@@ -877,7 +942,17 @@ script GameRequestBridgeComponent extends Component
 			end, retryPolicy.delayMs / retryPolicy.millisecondsPerSecond)
 			return
 		end
-		if operation == "Load" and ok then self.LoadRetryCount = 0 end
+		if operation == "Load" and ok then
+			self.LoadRetryCount = 0
+			self.SnapshotCacheValid = true
+			self.CachedSnapshotJson = payloadJson or ""
+			self.CachedSnapshotVersion = currentVersion
+		elseif operation ~= "Load" and not self:IsSnapshotCacheSafeRead(operation) then
+			-- A failed mutation can still reflect a server-side version change, so invalidate conservatively.
+			self.SnapshotCacheValid = false
+			self.CachedSnapshotJson = ""
+			self.CachedSnapshotVersion = 0
+		end
 		self.LastOperation = operation
 		self.LastPayloadJson = payloadJson
 		self.LastClientActionId = clientActionId or ""
@@ -890,11 +965,36 @@ script GameRequestBridgeComponent extends Component
 			requestContext = self.LastRequestContext or "",
 			sequence = self.ResultSequence }))
 		if not ok then return end
-
+		
 		if operation == "Load" then
 			local snapshot = _HttpService:JSONDecode(payloadJson)
 			log("DE-PH1 HOME_READY gold=" .. tostring(snapshot.gold) .. " productFlow=true")
 		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method string MergeSnapshotStaticContent(string payloadJson)
+		-- Static catalogue DTOs are sent once per session and reattached locally for legacy screens
+		-- that still consume the unified snapshot shape.
+		local payload = _HttpService:JSONDecode(payloadJson)
+		if type(payload) ~= "table" or payload.characters == nil or payload.activeRun == nil then
+			return payloadJson
+		end
+		if payload.dungeons ~= nil and payload.skillRules ~= nil
+			and payload.growthPolicyRules ~= nil and payload.squadRules ~= nil then
+			self.CachedStaticContentJson = _HttpService:JSONEncode({ dungeons = payload.dungeons,
+				skillRules = payload.skillRules, growthPolicyRules = payload.growthPolicyRules,
+				squadRules = payload.squadRules })
+			return payloadJson
+		end
+		if self.CachedStaticContentJson == "" then return payloadJson end
+		local staticContent = _HttpService:JSONDecode(self.CachedStaticContentJson)
+		if type(staticContent) ~= "table" then return payloadJson end
+		payload.dungeons = staticContent.dungeons
+		payload.skillRules = staticContent.skillRules
+		payload.growthPolicyRules = staticContent.growthPolicyRules
+		payload.squadRules = staticContent.squadRules
+		return _HttpService:JSONEncode(payload)
 	end
 
 	@ExecSpace("Client")

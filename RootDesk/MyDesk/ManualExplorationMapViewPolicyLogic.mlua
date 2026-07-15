@@ -1,6 +1,37 @@
 @Logic
 script ManualExplorationMapViewPolicyLogic extends Logic
 
+	property string RivalPresentationRunId = ""
+
+	property table RivalPresentationCache = nil
+
+	@ExecSpace("ClientOnly")
+	method table BuildLocalRivalPresentation(string runId, string partyId, string sourceKind)
+		-- Generates and caches cosmetic-only rival identity locally for the lifetime of one dungeon run.
+		local sessionId = runId or ""
+		if self.RivalPresentationCache == nil or self.RivalPresentationRunId ~= sessionId then
+			self.RivalPresentationRunId = sessionId
+			self.RivalPresentationCache = {}
+			log("DE-OPT RIVAL_PRESENTATION_SESSION_RESET run=" .. sessionId)
+		end
+		local cacheKey = tostring(partyId or "") .. ":" .. tostring(sourceKind or "GENERATED")
+		local cached = self.RivalPresentationCache[cacheKey]
+		if cached ~= nil then return cached end
+		local seedText = sessionId .. ":" .. cacheKey
+		local hash = 17
+		for index = 1, string.len(seedText) do hash = (hash * 131 + string.byte(seedText, index)) % 2147483647 end
+		local prefix = _PresentationCopyCatalogLogic:Text("ui.manual.058")
+		cached = {
+			displayName = prefix .. " " .. tostring((hash % 100) + 1),
+			appearance = { hairIndex = (hash % 100) + 1,
+				faceIndex = (math.floor(hash / 101) % 100) + 1,
+				outfitIndex = (math.floor(hash / 10007) % 100) + 1,
+				accessoryIndex = (math.floor(hash / 1000003) % 100) + 1 }
+		}
+		self.RivalPresentationCache[cacheKey] = cached
+		return cached
+	end
+
 	@ExecSpace("ClientOnly")
 	method table BuildTheme(string dungeonId)
 		local theme = _ManualExplorationPresentationCatalogLogic:GetThemeForDungeon(dungeonId)
@@ -213,7 +244,8 @@ script ManualExplorationMapViewPolicyLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method table BuildRivalDTOs(table manual)
+	method table BuildRivalDTOs(table manual, string runId)
+		-- Builds local rival markers and attaches session-stable cosmetic identity without a server payload.
 		local result = { markers = {}, mutationName = _PresentationCopyCatalogLogic:Text("ui.manual.052") }
 		if manual == nil or manual.parties == nil then return result end
 		local userRgba = _ManualExplorationPresentationCatalogLogic:GetColor("RIVAL_USER")
@@ -226,9 +258,11 @@ script ManualExplorationMapViewPolicyLogic extends Logic
 			local rival = manual.parties[partyId]
 			local visible = rival ~= nil and rival.state == "ACTIVE"
 			local isUser = visible and rival.sourceKind == "USER_SNAPSHOT"
+			local presentation = visible and self:BuildLocalRivalPresentation(runId, partyId, rival.sourceKind) or nil
 			table.insert(result.markers, { partyId = partyId, visible = visible, position = visible and self:GetRivalMarkerPosition(manual, partyId, rival.nodeId) or Vector2(0, 0),
 				color = isUser and userColor or generatedColor,
-				tag = (isUser and _PresentationCopyCatalogLogic:Text("ui.manual.050") or _PresentationCopyCatalogLogic:Text("ui.manual.051")) .. tostring(index - 1), isUser = isUser })
+				tag = presentation ~= nil and presentation.displayName or "", appearance = presentation ~= nil and presentation.appearance or nil,
+				isUser = isUser })
 		end
 		local mutation = manual.environment.weeklyMutation
 		result.mutationName = mutation ~= nil and (mutation.displayName or mutation.id) or result.mutationName
@@ -236,9 +270,11 @@ script ManualExplorationMapViewPolicyLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method table BuildEncounter(table playerParty)
+	method table BuildEncounter(table playerParty, string runId)
+		-- Builds encounter copy from server combat intel plus client-only cosmetic identity.
 		local encounter = playerParty ~= nil and playerParty.pendingEncounter or nil
 		if encounter == nil or encounter.kind ~= "SQUAD" then return { visible = false } end
+		local presentation = self:BuildLocalRivalPresentation(runId, encounter.otherPartyId, encounter.otherSourceKind)
 		local sourceLabel = encounter.otherSourceKind == "USER_SNAPSHOT" and _PresentationCopyCatalogLogic:Text("ui.manual.056") or _PresentationCopyCatalogLogic:Text("ui.manual.057")
 		local powerText = encounter.exactPowerVisible == true and tostring(encounter.otherPower or 0)
 			or (_PresentationCopyCatalogLogic:Text("ui.manual.060") .. tostring(encounter.otherPowerBand or _PresentationCopyCatalogLogic:Text("ui.manual.061")))
@@ -250,10 +286,11 @@ script ManualExplorationMapViewPolicyLogic extends Logic
 		local equipmentText = encounter.equipmentSummaryVisible == true
 			and (_PresentationCopyCatalogLogic:Text("ui.manual.068") .. table.concat(equipmentLabels, ", ")) or ""
 		return { visible = true,
-			title = tostring(encounter.otherDisplayName or _PresentationCopyCatalogLogic:Text("ui.manual.058")) .. _PresentationCopyCatalogLogic:Text("ui.manual.059"),
+			title = tostring(presentation.displayName or _PresentationCopyCatalogLogic:Text("ui.manual.058")) .. _PresentationCopyCatalogLogic:Text("ui.manual.059"),
 			body = sourceLabel .. _PresentationCopyCatalogLogic:Text("ui.manual.069") .. powerText
 				.. _PresentationCopyCatalogLogic:Text("ui.manual.070") .. tostring(encounter.intelTier or "PRESENCE_ONLY") .. equipmentText
-				.. _PresentationCopyCatalogLogic:Text("ui.manual.071"), encounter = encounter }
+				.. _PresentationCopyCatalogLogic:Text("ui.manual.071"), encounter = encounter,
+			appearance = presentation.appearance }
 	end
 
 	@ExecSpace("ClientOnly")
@@ -313,8 +350,7 @@ script ManualExplorationMapViewPolicyLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method table PlanMove(table run, table manual, boolean startPending, string awaitingLoadKind,
-		string pendingCommand, table moveTargets, string targetNodeId)
+	method table PlanMove(table run, table manual, boolean startPending, string awaitingLoadKind, string pendingCommand, table moveTargets, string targetNodeId)
 		if manual == nil or run == nil then
 			return { accepted = false, status = _PresentationCopyCatalogLogic:Text("ui.manual.099"), reason = "RUN_NOT_READY" }
 		end

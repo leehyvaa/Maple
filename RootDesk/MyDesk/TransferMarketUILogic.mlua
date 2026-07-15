@@ -209,8 +209,17 @@ script TransferMarketUILogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method void OnUpdate(number delta)
-		-- Kept as a lifecycle contract; authoritative responses are event-driven.
+	method void OnEndPlay()
+		if self.Handlers == nil then return end
+		self.CloseButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.close)
+		self.RefreshButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.refresh)
+		self.PreviousButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.previous)
+		self.NextButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.next)
+		self.BidMinusButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.minus)
+		self.BidPlusButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.plus)
+		self.BidButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.bid)
+		for slot, button in ipairs(self:GetRowButtons()) do button.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.rows[slot]) end
+		self.Handlers = nil
 	end
 
 	@ExecSpace("ClientOnly")
@@ -231,20 +240,6 @@ script TransferMarketUILogic extends Logic
 			math.max(1, math.ceil(#self.Listings / #self:GetRowButtons()))))
 		self.SelectedIndex = 0
 		self:Render()
-	end
-
-	@ExecSpace("ClientOnly")
-	method void OnEndPlay()
-		if self.Handlers == nil then return end
-		self.CloseButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.close)
-		self.RefreshButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.refresh)
-		self.PreviousButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.previous)
-		self.NextButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.next)
-		self.BidMinusButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.minus)
-		self.BidPlusButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.plus)
-		self.BidButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.bid)
-		for slot, button in ipairs(self:GetRowButtons()) do button.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.rows[slot]) end
-		self.Handlers = nil
 	end
 
 end

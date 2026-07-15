@@ -18,7 +18,7 @@ script EquipmentCatalogLogic extends Logic
 				.. " weapons=" .. tostring(#self.BySlot.WEAPON)
 				.. " armor=" .. tostring(#self.BySlot.ARMOR)
 				.. " accessories=" .. tostring(#self.BySlot.ACCESSORY)
-				.. " source=M2EquipmentCatalogData+M2EquipmentAliasData")
+				.. " source=EquipmentCatalogData+EquipmentAliasData")
 		else
 			log_error("DE-GDD09 EQUIPMENT_DATA_INVALID")
 		end
@@ -31,11 +31,11 @@ script EquipmentCatalogLogic extends Logic
 		-- their canonical id so persisted inventory data never stores a compatibility id.
 		if self.IsReady then return true end
 		if not _CombatRuntimeCatalogLogic:EnsureLoaded() then return false end
-		local dataSet = _DataService:GetTable("M2EquipmentCatalogData")
-		local aliasDataSet = _DataService:GetTable("M2EquipmentAliasData")
+		local dataSet = _DataService:GetTable("EquipmentCatalogData")
+		local aliasDataSet = _DataService:GetTable("EquipmentAliasData")
 		if dataSet == nil or dataSet:GetRowCount() < 1
 			or aliasDataSet == nil or aliasDataSet:GetRowCount() < 1 then return false end
-
+		
 		local templates = {}
 		local entries = {}
 		local bySlot = { WEAPON = {}, ARMOR = {}, ACCESSORY = {} }
@@ -83,7 +83,7 @@ script EquipmentCatalogLogic extends Logic
 				table.insert(entries, entry)
 			end
 		end
-
+		
 		local seenAliases = {}
 		for row = 1, aliasDataSet:GetRowCount() do
 			local enabled = aliasDataSet:GetCell(row, "enabled")
@@ -97,7 +97,7 @@ script EquipmentCatalogLogic extends Logic
 			seenAliases[alias] = true
 			if enabled == "true" then templates[alias] = templates[templateId] end
 		end
-
+		
 		local slotOrder = { WEAPON = "A", ARMOR = "B", ACCESSORY = "C" }
 		table.sort(entries, function(a, b)
 			if slotOrder[a.slot] ~= slotOrder[b.slot] then return slotOrder[a.slot] < slotOrder[b.slot] end
@@ -110,7 +110,7 @@ script EquipmentCatalogLogic extends Logic
 		end
 		if #templateOrder < 1 or #bySlot.WEAPON < 1 or #bySlot.ARMOR < 1
 			or #bySlot.ACCESSORY < 1 then return false end
-
+		
 		self.Templates = templates
 		self.TemplateOrder = templateOrder
 		self.BySlot = bySlot

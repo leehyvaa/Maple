@@ -65,7 +65,8 @@ script PersistenceUnitOfWorkLogic extends Logic
 		unitOfWork.manager:MarkDomainsDirty(keys)
 		local saved = false
 		if saveAll then
-			saved = unitOfWork.manager:SaveAllAndWait(reason)
+			-- Atomic means every participant in this unit, not every unrelated account aggregate.
+			saved = unitOfWork.manager:SaveDomainsAtomicAndWait(keys, reason)
 		else
 			saved = unitOfWork.manager:SaveDirtyAndWait(reason)
 		end

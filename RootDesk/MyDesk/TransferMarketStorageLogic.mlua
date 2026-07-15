@@ -1,6 +1,16 @@
 @Logic
 script TransferMarketStorageLogic extends Logic
 
+	property string StorageName = ""
+
+	property string StateKey = ""
+
+	property integer MaxCasRetries = 0
+
+	property any MakerState = nil
+
+	property integer MakerRevision = 0
+
 	@ExecSpace("ServerOnly")
 	method integer DataStorageMissingCode()
 		-- MSW DataStorage protocol: requested global key does not exist.
@@ -12,16 +22,6 @@ script TransferMarketStorageLogic extends Logic
 		-- MSW DataStorage protocol: conditional write conflict/already initialized.
 		return 2000000
 	end
-
-	property string StorageName = ""
-
-	property string StateKey = ""
-
-	property integer MaxCasRetries = 0
-
-	property any MakerState = nil
-
-	property integer MakerRevision = 0
 
 	@ExecSpace("ServerOnly")
 	method void OnInitialize()
@@ -86,7 +86,7 @@ script TransferMarketStorageLogic extends Logic
 			return { ok = true, code = "OK", state = self:CloneJsonTable(self.MakerState),
 				token = tostring(self.MakerRevision), durable = false }
 		end
-
+		
 		local storage = _DataStorageService:GetGlobalDataStorage(self.StorageName)
 		local code, raw = storage:GetAndWait(self.StateKey)
 		local missingCode = self:DataStorageMissingCode()

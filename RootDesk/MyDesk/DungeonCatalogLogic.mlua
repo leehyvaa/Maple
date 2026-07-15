@@ -1,19 +1,19 @@
 @Logic
 script DungeonCatalogLogic extends Logic
 
-	property string NodeDataSetName = "M2DungeonNodeData"
+	property string NodeDataSetName = "DungeonNodeData"
 
-	property string EdgeDataSetName = "M2DungeonEdgeData"
+	property string EdgeDataSetName = "DungeonEdgeData"
 
-	property string EncounterDataSetName = "M2DungeonEncounterData"
+	property string EncounterDataSetName = "DungeonEncounterData"
 
-	property string DungeonDataSetName = "M2DungeonCatalogData"
+	property string DungeonDataSetName = "DungeonCatalogData"
 
-	property string GraphDataSetName = "M2DungeonGraphData"
+	property string GraphDataSetName = "DungeonGraphData"
 
-	property string GraphNodeDataSetName = "M2DungeonGraphNodeData"
+	property string GraphNodeDataSetName = "DungeonGraphNodeData"
 
-	property string EnvironmentRuleDataSetName = "M2DungeonEnvironmentRuleData"
+	property string EnvironmentRuleDataSetName = "DungeonEnvironmentRuleData"
 
 	property boolean IsReady = false
 
@@ -294,7 +294,7 @@ script DungeonCatalogLogic extends Logic
 		self.EdgeOrder = edgeOrder
 		self.PresentationNodes = presentationNodes
 		self.PresentationEdges = presentationEdges
-
+		
 		self.GraphsById = {}
 		self.GraphOrder = {}
 		local seenGraphSortOrders = {}
@@ -336,7 +336,7 @@ script DungeonCatalogLogic extends Logic
 			if graph.maxPartyCount <= previousMaxPartyCount then return { ok = false, code = "GRAPH_PARTY_THRESHOLD_INVALID" } end
 			previousMaxPartyCount = graph.maxPartyCount
 		end
-
+		
 		local graphNodeSeen = {}
 		for row = 1, graphNodeData:GetRowCount() do
 			local enabled = _DungeonContentRepositoryLogic:ReadRequiredBoolean(graphNodeData, row, "enabled")
@@ -365,7 +365,7 @@ script DungeonCatalogLogic extends Logic
 				end
 			end
 		end
-
+		
 		for _, graph in ipairs(self.GraphOrder) do
 			table.sort(graph.nodeOrder, function(a, b) return nodesById[a].presentationOrder < nodesById[b].presentationOrder end)
 			if graph.hiddenBossNodeId == "" then return { ok = false, code = "GRAPH_HIDDEN_BOSS_ANCHOR_MISSING:" .. graph.graphId } end
@@ -391,7 +391,7 @@ script DungeonCatalogLogic extends Logic
 			graph.nodeCount = #graph.nodeOrder
 			graph.startSlots = nil
 		end
-
+		
 		self.EnvironmentRules = {}
 		for row = 1, environmentData:GetRowCount() do
 			local enabled = _DungeonContentRepositoryLogic:ReadRequiredBoolean(environmentData, row, "enabled")
@@ -425,7 +425,7 @@ script DungeonCatalogLogic extends Logic
 		for _, theme in ipairs(_DungeonContentRepositoryLogic:GetContentThemeOrder()) do
 			if self.EnvironmentRules[theme.themeId] == nil then return { ok = false, code = "ENVIRONMENT_THEME_MISSING:" .. theme.themeId } end
 		end
-
+		
 		for graphId, graph in pairs(self.GraphsById) do
 			local graphError = self:ValidateGraphSpec(graph)
 			if graphError ~= "" then return { ok = false, code = graphError .. ":" .. graphId } end

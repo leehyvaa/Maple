@@ -5,7 +5,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 
 const ROOT = path.resolve(__dirname, "../..");
-const DATA = path.join(ROOT, "RootDesk", "MyDesk", "Data", "M2");
+const DATA = path.join(ROOT, "RootDesk", "MyDesk", "Data", "Catalogs");
 
 function parseCsv(text) {
   const source = text.replace(/^\uFEFF/, "");
@@ -46,17 +46,17 @@ function records(name) {
     Object.fromEntries(header.map((column, index) => [column, row[index] ?? ""])));
 }
 
-const skills = records("M2SkillCatalogData");
-const presentation = new Map(records("M2SkillPresentationData").map((row) => [row.skillId, row]));
-const visuals = new Map(records("M2SkillVisualData").map((row) => [row.skillId, row]));
-const aliases = records("M2SkillAliasData");
+const skills = records("SkillCatalogData");
+const presentation = new Map(records("SkillPresentationData").map((row) => [row.skillId, row]));
+const visuals = new Map(records("SkillVisualData").map((row) => [row.skillId, row]));
+const aliases = records("SkillAliasData");
 const aliasesBySkill = new Map();
 for (const row of aliases) {
   if (!aliasesBySkill.has(row.skillId)) aliasesBySkill.set(row.skillId, []);
   aliasesBySkill.get(row.skillId).push(row.alias);
 }
-const combatSkills = records("M2CombatSkillData");
-const combatEffects = records("M2CombatEffectData");
+const combatSkills = records("CombatSkillData");
+const combatEffects = records("CombatEffectData");
 const combatBySkill = new Map();
 for (const row of combatSkills) {
   if (!combatBySkill.has(row.skillId)) combatBySkill.set(row.skillId, []);
@@ -118,12 +118,12 @@ for (const row of rows) {
 
 const report = {
   sourceOfTruth: {
-    definition: "RootDesk/MyDesk/Data/M2/M2SkillCatalogData.csv",
-    presentation: "RootDesk/MyDesk/Data/M2/M2SkillPresentationData.csv",
-    visual: "RootDesk/MyDesk/Data/M2/M2SkillVisualData.csv",
-    compatibilityAliases: "RootDesk/MyDesk/Data/M2/M2SkillAliasData.csv",
-    realTimeCombatTiming: "RootDesk/MyDesk/Data/M2/M2CombatSkillData.csv",
-    realTimeCombatEffects: "RootDesk/MyDesk/Data/M2/M2CombatEffectData.csv",
+    definition: "RootDesk/MyDesk/Data/Catalogs/SkillCatalogData.csv",
+    presentation: "RootDesk/MyDesk/Data/Catalogs/SkillPresentationData.csv",
+    visual: "RootDesk/MyDesk/Data/Catalogs/SkillVisualData.csv",
+    compatibilityAliases: "RootDesk/MyDesk/Data/Catalogs/SkillAliasData.csv",
+    realTimeCombatTiming: "RootDesk/MyDesk/Data/Catalogs/CombatSkillData.csv",
+    realTimeCombatEffects: "RootDesk/MyDesk/Data/Catalogs/CombatEffectData.csv",
   },
   counts: { selected: rows.length, byGrade: gradeCounts, byClass: classCounts },
   issues,

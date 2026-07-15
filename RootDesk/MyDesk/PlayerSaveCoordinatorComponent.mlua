@@ -67,21 +67,22 @@ script PlayerSaveCoordinatorComponent extends Component
 		local totalBytes = 0
 		local parts = {}
 		local warningKeys = {}
-		local overLimitKey = ""
+		local overLimitKeys = {}
 		for _, key in ipairs(keys) do
 			local bytes = string.len(values[key] or "")
 			local descriptor = _PersistenceDomainRegistryLogic:GetDescriptor(key)
 			totalBytes += bytes
 			table.insert(parts, key .. ":" .. tostring(bytes))
 			if descriptor == nil then
-				overLimitKey = key
+				table.insert(overLimitKeys, key)
 			else
-				if bytes > descriptor.maxBytes then overLimitKey = key end
+				if bytes > descriptor.maxBytes then table.insert(overLimitKeys, key) end
 				if bytes > descriptor.warnBytes then table.insert(warningKeys, key) end
 			end
 		end
 		return { totalBytes = totalBytes, byKey = table.concat(parts, ","),
-			warningKeys = warningKeys, overLimitKey = overLimitKey }
+			warningKeys = warningKeys, overLimitKeys = overLimitKeys,
+			overLimitKey = overLimitKeys[1] or "" }
 	end
 
 	@ExecSpace("ServerOnly")
@@ -92,10 +93,30 @@ script PlayerSaveCoordinatorComponent extends Component
 	@ExecSpace("ServerOnly")
 	method boolean SaveAtomicAndWait(string reason)
 		if not self:IsDirty() then return true end
-		local keys = self:GetStorageKeys() local values = _PersistenceDomainRegistryLogic:CollectPayloads(self.Entity)
+		return self:SaveAtomicKeysAndWait(self:GetStorageKeys(), reason)
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean SaveAtomicKeysAndWait(table keys, string reason)
+		if keys == nil or #keys == 0 then return true end
+		local collected = _PersistenceDomainRegistryLogic:CollectPayloadsResult(self.Entity, keys)
+		if not collected.ok then
+			log_error("DE-PH3 PAYLOAD_CODEC_FAILED key=" .. tostring(collected.key)
+				.. " code=" .. tostring(collected.code))
+			return false
+		end
+		local values = {}
+		for _, key in ipairs(keys) do
+			if collected.values[key] == nil then
+				log_error("DE-PH3 PAYLOAD_VALUE_MISSING key=" .. tostring(key))
+				return false
+			end
+			values[key] = collected.values[key]
+		end
 		local savedGenerations = self:SnapshotGenerations(keys) local report = self:BuildByteReport(values, keys)
 		if report.overLimitKey ~= "" then
-			log_error("DE-PH3 PAYLOAD_LIMIT_EXCEEDED key=" .. report.overLimitKey .. " byKey=" .. report.byKey)
+			log_error("DE-PH3 PAYLOAD_LIMIT_EXCEEDED keys=" .. table.concat(report.overLimitKeys, ",")
+				.. " byKey=" .. report.byKey)
 			return false
 		end
 		if #report.warningKeys > 0 then log_warning("DE-PH3 PAYLOAD_SIZE_WARNING keys=" .. table.concat(report.warningKeys, ",")) end
@@ -109,10 +130,17 @@ script PlayerSaveCoordinatorComponent extends Component
 	@ExecSpace("ServerOnly")
 	method boolean SaveDirtyAndWait(string reason)
 		local keys = self:GetDirtyKeys() if #keys == 0 then return true end
-		local allValues = _PersistenceDomainRegistryLogic:CollectPayloads(self.Entity) local values = {} for _, key in ipairs(keys) do values[key] = allValues[key] end
+		local collected = _PersistenceDomainRegistryLogic:CollectPayloadsResult(self.Entity, keys)
+		if not collected.ok then
+			log_error("DE-PH3 PAYLOAD_CODEC_FAILED key=" .. tostring(collected.key)
+				.. " code=" .. tostring(collected.code))
+			return false
+		end
+		local values = {} for _, key in ipairs(keys) do values[key] = collected.values[key] end
 		local report = self:BuildByteReport(values, keys)
 		if report.overLimitKey ~= "" then
-			log_error("DE-PH3 PAYLOAD_LIMIT_EXCEEDED key=" .. report.overLimitKey .. " byKey=" .. report.byKey)
+			log_error("DE-PH3 PAYLOAD_LIMIT_EXCEEDED keys=" .. table.concat(report.overLimitKeys, ",")
+				.. " byKey=" .. report.byKey)
 			return false
 		end
 		if #report.warningKeys > 0 then log_warning("DE-PH3 PAYLOAD_SIZE_WARNING keys=" .. table.concat(report.warningKeys, ",")) end

@@ -2,7 +2,7 @@
 
 이 문서는 현재 프로젝트의 객체 책임, 의존 방향, 영속성, 정적 DB, 디자인 패턴과 사람이 직접 관리할
 콘텐츠·에셋 경로를 전수 감사한 결과입니다. 구현 규칙은 `Architecture_Guide.md`, 실제 편집 절차는
-`Asset_Management_Guide.md`와 `RootDesk/MyDesk/Data/M2/{DATA,ASSET}_EDIT_HERE.md`를 기준으로 합니다.
+`Asset_Management_Guide.md`와 `RootDesk/MyDesk/Data/Catalogs/{DATA,ASSET}_EDIT_HERE.md`를 기준으로 합니다.
 
 ## 1. 감사 범위와 판정 방법
 
@@ -10,7 +10,7 @@
 - UI → Bridge → Application → Domain/Policy → Catalog/Repository/Storage 방향
 - 직접 상호참조, Tarjan SCC 순환, Application peer 호출, facade 역참조
 - 플레이어 aggregate, Unit of Work, 공유 저장소 CAS, saga/outbox와 operation idempotency
-- 모든 M2 UserDataSet/LocaleDataSet의 pair, UUID, manifest, PK, 최소 행, FK와 방어적 복사
+- 모든 UserDataSet/LocaleDataSet의 pair, UUID, manifest, PK, 최소 행, FK와 방어적 복사
 - 코드의 표시 문구, RUID, 콘텐츠 ID 목록, 수치·확률·시간·비용·좌표 하드코딩
 - 클래스 줄 수·메서드 수·fan-in/fan-out과 God object 재발 가능성
 - 스킬·장비·몬스터·아바타·던전·월드 맵 에셋을 사람이 찾고 교체하는 절차
@@ -82,7 +82,7 @@ release gate에는 역할별 줄·메서드 예산이 있습니다. 호환 facad
 - **Strategy/Policy**: 성장, 성격, 탐험, 전투 선택과 결정론 random 정책을 교체 가능한 작은 역할로 둡니다.
 - **Observer/Event Bus**: UI 응답은 sequence polling 대신 topic+operation id를 구독합니다.
 - **Projector/Presenter**: aggregate나 Entity를 Client로 넘기지 않고 화면에 필요한 DTO만 만듭니다.
-- **Registry**: 저장 domain key·component·schema·크기 정책은 `M2PersistenceDomainData.csv`가 소유합니다.
+- **Registry**: 저장 domain key·component·schema·크기 정책은 `PersistenceDomainData.csv`가 소유합니다.
 
 ### 등록 경계와 공통 단위 감사
 
@@ -101,7 +101,7 @@ MSW `Logic`은 `.mlua`와 Maker가 생성한 `.codeblock` 쌍이 있어야 런�
 등록 Catalog는 자신을 사용하는 Component/Application/Domain을 역참조하지 않으며, 제거된 명칭을 향하는
 호환 wrapper도 두지 않습니다.
 
-`EquipmentCatalogLogic`은 별도의 데이터 오류가 아니라 **Maker active registry가 stale한 등록 문제**도 실제로 겪었습니다. 당시 디스크의 `.mlua`/`.codeblock` 쌍과 metadata는 정상이었고 build Error/Warning도 0이었지만, 런타임의 `_EquipmentCatalogLogic`이 `nil`이어서 `OnBeginPlay` positive log가 나오지 않았습니다. 해결할 때 기존 property와 method 이름·signature·`@ExecSpace`를 그대로 보존하고, 52개 인라인 장비 정의만 `M2EquipmentCatalogData`/`M2EquipmentAliasData` 로더로 바꾼 뒤 Maker Stop → Refresh Workspace로 codeblock을 재등록했습니다. `.codeblock`은 직접 편집하지 않았습니다. 최신 Play에서는 `DE-GDD09 EQUIPMENT_DATA_OK templates=52 weapons=20 armor=15 accessories=17 source=M2EquipmentCatalogData+M2EquipmentAliasData`가 확인되어 singleton 등록과 실제 데이터 로드를 함께 입증합니다.
+`EquipmentCatalogLogic`은 별도의 데이터 오류가 아니라 **Maker active registry가 stale한 등록 문제**도 실제로 겪었습니다. 당시 디스크의 `.mlua`/`.codeblock` 쌍과 metadata는 정상이었고 build Error/Warning도 0이었지만, 런타임의 `_EquipmentCatalogLogic`이 `nil`이어서 `OnBeginPlay` positive log가 나오지 않았습니다. 해결할 때 기존 property와 method 이름·signature·`@ExecSpace`를 그대로 보존하고, 52개 인라인 장비 정의만 `EquipmentCatalogData`/`EquipmentAliasData` 로더로 바꾼 뒤 Maker Stop → Refresh Workspace로 codeblock을 재등록했습니다. `.codeblock`은 직접 편집하지 않았습니다. 최신 Play에서는 `DE-GDD09 EQUIPMENT_DATA_OK templates=52 weapons=20 armor=15 accessories=17 source=EquipmentCatalogData+EquipmentAliasData`가 확인되어 singleton 등록과 실제 데이터 로드를 함께 입증합니다.
 
 이 사례를 release 규칙으로 고정했습니다. method body만 바꾸고 선언 표면을 유지한 변경은 기존 등록 identity를 보존하는 body-only 변경이며 정상 Refresh로 충분합니다. property/method 추가·삭제·rename, 타입·signature·`@ExecSpace`, script 종류·상속 변경은 공개 표면 변경이므로 Maker가 해당 `.mlua`를 다시 import해 `.codeblock`을 재등록한 뒤 실제 조회·호출 로그를 확인해야 합니다. 디스크 pair 존재만으로 등록 성공이라 판정하지 않습니다.
 
@@ -115,7 +115,7 @@ Match의 `BASIS_POINTS_DENOMINATOR`를 비교합니다. canonical이 유효하�
 
 ## 5. DB·데이터 구조 판정
 
-M2 정적 DB는 한 표당 한 책임을 지며 `M2DataSetManifestData.csv`가 전체 디렉터리 역할을 합니다.
+정적 DB는 한 표당 한 책임을 지며 `DataSetManifestData.csv`가 전체 디렉터리 역할을 합니다.
 새 표는 CSV와 동일 basename의 UserDataSet, 고유 UUID, manifest 행, strict Catalog, readiness gate를
 동시에 추가해야 합니다.
 
@@ -123,19 +123,19 @@ M2 정적 DB는 한 표당 한 책임을 지며 `M2DataSetManifestData.csv`가 �
 
 | 변경 종류 | 단일 진실 원천 |
 |---|---|
-| 캐릭터 이름·외형·생성·관계 레벨 | `M2CharacterNamePoolData`, `M2CharacterGenerationRuleData`, `M2CharacterRelationshipLevelData`, `M2AvatarPart*Data` |
-| 성장·스킬 | `M2Growth*Data`, `M2SkillCatalog/Presentation/Visual/SystemRuleData` |
-| 공용 UTC 일·주 단위 | `M2CalendarRuleData` |
-| 장비 | `M2EquipmentCatalog/Visual/AliasData`, 분해는 `M2EquipmentDismantleRewardData` |
-| 던전·탐험 | `M2Dungeon*Data`, `M2Exploration*Data`, `M2AutoDirectiveData`, `M2AutoExploration*Data` |
-| 전투 | `M2CombatFormulaData`, `M2CombatRuntimeRuleData`, `M2CombatSkill/EffectData` |
-| 시설·생명주기 | `M2Lifecycle*Data`, `M2CharacterLifecycleRuleData`, 승급·은퇴 typed data |
-| 플레이어 저장 런타임 정책 | `M2PersistenceRuntimePolicyData` |
-| 공유 저장 정책 | `M2SharedStoragePolicyData` |
-| entitlement·상점·시장 | `M2Entitlement*Data`, `M2ShopProductData`, `M2Market*Data` |
-| 클라이언트 화면 튜닝 | `M2UIPresentationRuleData`, `M2FacilityPresentationRuleData`, `M2ManualPresentation*Data`, `M2ExpeditionPresentation*Data` |
-| UI·서버 문구 | `M2LocaleData`, `M2SystemTextData`, `M2ContentLocaleKeys` |
-| RUID | `*VisualData` 또는 `M2PresentationAssetData` |
+| 캐릭터 이름·외형·생성·관계 레벨 | `CharacterNamePoolData`, `CharacterGenerationRuleData`, `CharacterRelationshipLevelData`, `AvatarPart*Data` |
+| 성장·스킬 | `Growth*Data`, `SkillCatalog/Presentation/Visual/SystemRuleData` |
+| 공용 UTC 일·주 단위 | `CalendarRuleData` |
+| 장비 | `EquipmentCatalog/Visual/AliasData`, 분해는 `EquipmentDismantleRewardData` |
+| 던전·탐험 | `Dungeon*Data`, `Exploration*Data`, `AutoDirectiveData`, `AutoExploration*Data` |
+| 전투 | `CombatFormulaData`, `CombatRuntimeRuleData`, `CombatSkill/EffectData` |
+| 시설·생명주기 | `Lifecycle*Data`, `CharacterLifecycleRuleData`, 승급·은퇴 typed data |
+| 플레이어 저장 런타임 정책 | `PersistenceRuntimePolicyData` |
+| 공유 저장 정책 | `SharedStoragePolicyData` |
+| entitlement·상점·시장 | `Entitlement*Data`, `ShopProductData`, `Market*Data` |
+| 클라이언트 화면 튜닝 | `UIPresentationRuleData`, `FacilityPresentationRuleData`, `ManualPresentation*Data`, `ExpeditionPresentation*Data` |
+| UI·서버 문구 | `LocaleData`, `SystemTextData`, `ContentLocaleKeys` |
+| RUID | `*VisualData` 또는 `PresentationAssetData` |
 
 코드에 있던 정찰/전투/탐험/시설/시즌/연맹/시장/정산/캐릭터 수치와 프레젠테이션 좌표·색상은
 도메인별 typed rule로 이동했습니다. basis-point와 percent 단위처럼 persisted schema를 정의하는 행은
@@ -143,9 +143,9 @@ M2 정적 DB는 한 표당 한 책임을 지며 `M2DataSetManifestData.csv`가 �
 
 장비·인벤토리 경계도 다음과 같이 정리했습니다.
 
-- `M2EquipmentCatalogData`가 52개 canonical 장비를, `M2EquipmentAliasData`가 구버전 alias → `templateId` 호환 FK를 소유합니다. 조회 결과는 alias로 접근해도 항상 canonical `id`를 유지하므로 저장 payload에 호환 alias가 새로 기록되지 않습니다.
-- `M2InventoryStackableData`는 인벤토리 내부 stackable 24종과 최초 수량만 소유합니다. 장비 분해 산출물은 이 표의 stackable이 아니라 지갑 재화입니다.
-- 기존 `EQUIPMENT_DISMANTLE_REWARD_DATA_INVALID`의 원인은 `M2EquipmentDismantleRewardData.rewardId`를 stackable ID로 검증한 잘못된 FK였습니다. 현재 `InventoryOperationCatalogLogic`은 `_ResourceEconomyCatalogLogic:GetWalletDefinition(rewardId)`로 `M2WalletCurrencyData.walletKey`를 검증하고, 레벨 1~10의 연속성·동일 reward 집합·레벨별 양수 보상·복합 key 중복도 함께 검사합니다. 최신 Play의 `DE-DATA INVENTORY_OPERATION_CATALOG_READY dismantleLevels=1-10 stackables=24 source=UserDataSet`가 수정 후 원자 로드를 입증합니다.
+- `EquipmentCatalogData`가 52개 canonical 장비를, `EquipmentAliasData`가 구버전 alias → `templateId` 호환 FK를 소유합니다. 조회 결과는 alias로 접근해도 항상 canonical `id`를 유지하므로 저장 payload에 호환 alias가 새로 기록되지 않습니다.
+- `InventoryStackableData`는 인벤토리 내부 stackable 24종과 최초 수량만 소유합니다. 장비 분해 산출물은 이 표의 stackable이 아니라 지갑 재화입니다.
+- 기존 `EQUIPMENT_DISMANTLE_REWARD_DATA_INVALID`의 원인은 `EquipmentDismantleRewardData.rewardId`를 stackable ID로 검증한 잘못된 FK였습니다. 현재 `InventoryOperationCatalogLogic`은 `_ResourceEconomyCatalogLogic:GetWalletDefinition(rewardId)`로 `WalletCurrencyData.walletKey`를 검증하고, 레벨 1~10의 연속성·동일 reward 집합·레벨별 양수 보상·복합 key 중복도 함께 검사합니다. 최신 Play의 `DE-DATA INVENTORY_OPERATION_CATALOG_READY dismantleLevels=1-10 stackables=24 source=UserDataSet`가 수정 후 원자 로드를 입증합니다.
 
 성장방침 저장 계약은 CUSTOM을 **주력 1개 + 서로 다른 보조 2개**로 고정했습니다. 구버전 payload가 여러 주력/보조를 갖거나 중복·무효 stat을 포함하면 `CharacterDataComponent.MigrateToCurrent()`가 모든 지원 schema에서 `CharacterDomainLogic.BackfillCharacter()`를 호출합니다. `GrowthPolicyRulesLogic.NormalizeCustomPolicy()`는 유효한 기존 주력의 첫 값을 주력으로 보존하고, 남은 기존 주력 → 기존 보조 → canonical stat 순서로 보조 2개를 결정론적으로 채워 초기화나 무작위 재선택 없이 이관합니다. 실제 이관 시 `DE-GROWTH CUSTOM_POLICY_MIGRATED character=<id>`를 남깁니다.
 
@@ -202,7 +202,7 @@ release audit가 발견 즉시 실패합니다.
 - build: Error 0, Warning 0; runtime: Error 0, Warning 0
 - `DE-GDD09 EQUIPMENT_DATA_OK templates=52 weapons=20 armor=15 accessories=17 ...`
 - `DE-DATA INVENTORY_OPERATION_CATALOG_READY dismantleLevels=1-10 stackables=24 ...`
-- `DE-ARCH PROJECT_READY source=M2_MANIFEST_AND_TYPED_CATALOGS`
+- `DE-ARCH PROJECT_READY source=MANIFEST_AND_TYPED_CATALOGS`
 - `DE-PH10 CONTENT_OK datasets=141 rows=5789 ... refs=true ruids=true actionLayers=true`
 - `DE-PH3 LOAD_OK keys=8 migratedKeys=0 schemaMigrated=0 ...`
 - 동일 로그 버킷에서 `LEA-3001`, `LuaTableToJsonType.UnknownType`는 0건

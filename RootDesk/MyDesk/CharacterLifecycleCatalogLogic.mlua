@@ -42,15 +42,15 @@ script CharacterLifecycleCatalogLogic extends Logic
 		if self.IsReady and self.InjuryOutcomes ~= nil and self.LifecycleRule ~= nil
 			and self.Promotions ~= nil and self.RetirementGrowthRule ~= nil
 			and self.RetirementRewardRules ~= nil then return true end
-
-		local lifecycleData = _DataService:GetTable("M2CharacterLifecycleRuleData")
-		local injuryData = _DataService:GetTable("M2InjuryOutcomeData")
-		local promotionData = _DataService:GetTable("M2PromotionProgressionData")
-		local retirementGrowthData = _DataService:GetTable("M2RetirementGrowthRuleData")
-		local retirementRewardData = _DataService:GetTable("M2RetirementRewardRuleData")
+		
+		local lifecycleData = _DataService:GetTable("CharacterLifecycleRuleData")
+		local injuryData = _DataService:GetTable("InjuryOutcomeData")
+		local promotionData = _DataService:GetTable("PromotionProgressionData")
+		local retirementGrowthData = _DataService:GetTable("RetirementGrowthRuleData")
+		local retirementRewardData = _DataService:GetTable("RetirementRewardRuleData")
 		if lifecycleData == nil or injuryData == nil or promotionData == nil
 			or retirementGrowthData == nil or retirementRewardData == nil then return false end
-
+		
 		local lifecycleRule = nil
 		local lifecycleIds = {}
 		for row = 1, lifecycleData:GetRowCount() do
@@ -84,7 +84,7 @@ script CharacterLifecycleCatalogLogic extends Logic
 			end
 		end
 		if lifecycleRule == nil then return false end
-
+		
 		local injuryOutcomes = {}
 		local requiredCauses = { "NONE", "TRAP_FAILURE", "EVENT_MAJOR_FAILURE", "RIVAL_DEFEAT",
 			"EMERGENCY_ESCAPE", "SUPPLY_EXHAUSTION", "BOSS_FAILURE", "HIDDEN_BOSS_FAILURE", "DUNGEON_TIMEOUT" }
@@ -107,7 +107,7 @@ script CharacterLifecycleCatalogLogic extends Logic
 			if type(injuryOutcomes[cause]) ~= "table" then return false end
 		end
 		if injuryOutcomes.NONE.injuryRiskBp ~= 0 or injuryOutcomes.NONE.severeChanceBp ~= 0 then return false end
-
+		
 		local promotions = {}
 		local maxPromotion = -1
 		for row = 1, promotionData:GetRowCount() do
@@ -126,7 +126,7 @@ script CharacterLifecycleCatalogLogic extends Logic
 		end
 		if maxPromotion < 0 then return false end
 		for promotion = 0, maxPromotion do if type(promotions[promotion]) ~= "table" then return false end end
-
+		
 		local retirementGrowthRule = nil
 		local growthRuleIds = {}
 		for row = 1, retirementGrowthData:GetRowCount() do
@@ -148,7 +148,7 @@ script CharacterLifecycleCatalogLogic extends Logic
 			end
 		end
 		if retirementGrowthRule == nil then return false end
-
+		
 		local retirementRewardRules = {}
 		local retirementRewardOrder = {}
 		local seenSortOrders = {}
@@ -201,7 +201,7 @@ script CharacterLifecycleCatalogLogic extends Logic
 		for index = 1, #retirementRewardOrder do
 			if retirementRewardRules[retirementRewardOrder[index]].sortOrder ~= index then return false end
 		end
-
+		
 		self.InjuryOutcomes = injuryOutcomes
 		self.LifecycleRule = lifecycleRule
 		self.Promotions = promotions

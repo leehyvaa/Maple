@@ -187,8 +187,16 @@ script SeasonPassUILogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method void OnUpdate(number delta)
-		-- Kept as a lifecycle contract; authoritative responses are event-driven.
+	method void OnEndPlay()
+		if self.Handlers == nil then return end
+		self.CloseButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.close)
+		self.RefreshButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.refresh)
+		self.SelectAutoButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.selectAuto)
+		self.AccelerateButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.accelerate)
+		self.FreeClaimButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.freeClaim)
+		self.PremiumClaimButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.premiumClaim)
+		self.CosmeticButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.cosmetic)
+		self.Handlers = nil
 	end
 
 	@ExecSpace("ClientOnly")
@@ -208,19 +216,6 @@ script SeasonPassUILogic extends Logic
 			or (operation == "ClaimSeasonPass" and _PresentationCopyCatalogLogic:Text("ui.season.040")
 				or (operation == "SetHomeCosmetic" and _PresentationCopyCatalogLogic:Text("ui.season.041") or _PresentationCopyCatalogLogic:Text("ui.season.042")))
 		self:Render()
-	end
-
-	@ExecSpace("ClientOnly")
-	method void OnEndPlay()
-		if self.Handlers == nil then return end
-		self.CloseButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.close)
-		self.RefreshButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.refresh)
-		self.SelectAutoButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.selectAuto)
-		self.AccelerateButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.accelerate)
-		self.FreeClaimButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.freeClaim)
-		self.PremiumClaimButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.premiumClaim)
-		self.CosmeticButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.cosmetic)
-		self.Handlers = nil
 	end
 
 end

@@ -1,9 +1,6 @@
 @Logic
 script CommerceEntitlementDomainLogic extends Logic
 
-	-- Pure server-side entitlement mutations. Catalog ownership and persistence
-	-- orchestration deliberately remain outside this domain boundary.
-
 	@ExecSpace("ServerOnly")
 	method table GetDungeonModifiers(table data, integer nowUtcMs, boolean isLeague)
 		if isLeague or not _EntitlementStateDomainLogic:IsMonthlyPassActive(data, nowUtcMs) then
@@ -260,7 +257,7 @@ script CommerceEntitlementDomainLogic extends Logic
 		local totalGrantQuantity = (product.quantity or 1) * orderQuantity
 		local balance = resourceData.wallet[product.currencyKey] or 0
 		if balance < totalPrice then return { ok = false, code = "RESOURCE_LOW_" .. product.currencyKey, mutated = false } end
-
+		
 		-- One debit and one grant mutation make the whole batch a single atomic order.
 		resourceData.wallet[product.currencyKey] = balance - totalPrice
 		local characterMutated = false

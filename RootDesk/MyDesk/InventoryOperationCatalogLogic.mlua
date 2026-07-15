@@ -17,7 +17,6 @@ script InventoryOperationCatalogLogic extends Logic
 
 	property table StackableOrder = nil
 
-
 	@ExecSpace("ServerOnly")
 	method void OnBeginPlay()
 		if self:EnsureLoaded() then
@@ -54,7 +53,7 @@ script InventoryOperationCatalogLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method integer GetDeclaredMinimum(string dataSetName)
-		local manifest = _DataService:GetTable("M2DataSetManifestData")
+		local manifest = _DataService:GetTable("DataSetManifestData")
 		if manifest == nil then return -1 end
 		local minimum = -1
 		for row = 1, manifest:GetRowCount() do
@@ -76,8 +75,8 @@ script InventoryOperationCatalogLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table LoadRules()
-		local data = _DataService:GetTable("M2InventoryOperationRuleData")
-		if not self:HasDeclaredRows(data, "M2InventoryOperationRuleData") then return nil end
+		local data = _DataService:GetTable("InventoryOperationRuleData")
+		if not self:HasDeclaredRows(data, "InventoryOperationRuleData") then return nil end
 		local specs = { DISMANTLE_RECEIPT_HISTORY_MAX = { unit = "COUNT", minimum = 1, maximum = 10000 } }
 		local rules = {}
 		local seenOrder = {}
@@ -102,7 +101,7 @@ script InventoryOperationCatalogLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table LoadStackables()
 		-- Loads the authoritative stackable inventory definitions used by defaults and reward foreign keys.
-		local dataSetName = "M2InventoryStackableData"
+		local dataSetName = "InventoryStackableData"
 		local data = _DataService:GetTable(dataSetName)
 		if not self:HasDeclaredRows(data, dataSetName) then return nil end
 		local entries = {}
@@ -142,8 +141,8 @@ script InventoryOperationCatalogLogic extends Logic
 		-- foreign key pointed at the authoritative resource-economy catalog so the two
 		-- persistence domains cannot silently drift apart. The stackable argument is
 		-- retained as the registered internal method contract and only guards load order.
-		local data = _DataService:GetTable("M2EquipmentDismantleRewardData")
-		if not self:HasDeclaredRows(data, "M2EquipmentDismantleRewardData")
+		local data = _DataService:GetTable("EquipmentDismantleRewardData")
+		if not self:HasDeclaredRows(data, "EquipmentDismantleRewardData")
 			or stackablesById == nil or not _ResourceEconomyCatalogLogic:EnsureLoaded() then return nil end
 		local byLevel = {}
 		local seen = {}

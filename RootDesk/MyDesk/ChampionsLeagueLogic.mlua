@@ -1,274 +1,274 @@
 @Logic
 script ChampionsLeagueLogic extends Logic
 
-    @ExecSpace("ServerOnly")
-    method integer StableHash(string value)
-        -- Preserves the public Champions API while delegating deterministic hashing to the domain boundary.
-        return _ChampionsLeaguePolicyLogic:StableHash(value)
-    end
+	@ExecSpace("ServerOnly")
+	method integer StableHash(string value)
+		        -- Preserves the public Champions API while delegating deterministic hashing to the domain boundary.
+		        return _ChampionsLeaguePolicyLogic:StableHash(value)
+	end
 
-    @ExecSpace("ServerOnly")
-    method string CompactId(string prefix, string value)
-        -- Preserves the public Champions API while delegating compact-id generation to the domain boundary.
-        return _ChampionsLeaguePolicyLogic:CompactId(prefix, value)
-    end
+	@ExecSpace("ServerOnly")
+	method string CompactId(string prefix, string value)
+		        -- Preserves the public Champions API while delegating compact-id generation to the domain boundary.
+		        return _ChampionsLeaguePolicyLogic:CompactId(prefix, value)
+	end
 
-    @ExecSpace("ServerOnly")
-    method string OperationKey(string ownerToken, string operationKind, string clientActionId)
-        -- Preserves the public Champions API while delegating idempotency-key generation to the domain boundary.
-        return _ChampionsLeaguePolicyLogic:OperationKey(ownerToken, operationKind, clientActionId)
-    end
+	@ExecSpace("ServerOnly")
+	method string OperationKey(string ownerToken, string operationKind, string clientActionId)
+		        -- Preserves the public Champions API while delegating idempotency-key generation to the domain boundary.
+		        return _ChampionsLeaguePolicyLogic:OperationKey(ownerToken, operationKind, clientActionId)
+	end
 
-    @ExecSpace("ServerOnly")
-    method table BuildWeek(integer nowUtcMs)
-        -- Delegates week projection without exposing catalog or policy implementations to callers.
-        return _ChampionsLeaguePolicyLogic:BuildWeek(nowUtcMs)
-    end
+	@ExecSpace("ServerOnly")
+	method table BuildWeek(integer nowUtcMs)
+		        -- Delegates week projection without exposing catalog or policy implementations to callers.
+		        return _ChampionsLeaguePolicyLogic:BuildWeek(nowUtcMs)
+	end
 
-    @ExecSpace("ServerOnly")
-    method table BuildSchedule(string seasonId)
-        -- Delegates season-schedule projection through the stable facade.
-        return _ChampionsLeaguePolicyLogic:BuildSchedule(seasonId)
-    end
+	@ExecSpace("ServerOnly")
+	method table BuildSchedule(string seasonId)
+		        -- Delegates season-schedule projection through the stable facade.
+		        return _ChampionsLeaguePolicyLogic:BuildSchedule(seasonId)
+	end
 
-    @ExecSpace("ServerOnly")
-    method table GetWeeklyConditions(string seasonId)
-        -- Delegates deterministic weekly-condition selection through the stable facade.
-        return _ChampionsLeaguePolicyLogic:GetWeeklyConditions(seasonId)
-    end
+	@ExecSpace("ServerOnly")
+	method table GetWeeklyConditions(string seasonId)
+		        -- Delegates deterministic weekly-condition selection through the stable facade.
+		        return _ChampionsLeaguePolicyLogic:GetWeeklyConditions(seasonId)
+	end
 
-    @ExecSpace("ServerOnly")
-    method table BuildChampionSnapshot(table source)
-        -- Delegates legacy champion snapshot projection to the domain service.
-        return _ChampionsRegistrationDomainLogic:BuildChampionSnapshot(source)
-    end
+	@ExecSpace("ServerOnly")
+	method table BuildChampionSnapshot(table source)
+		        -- Delegates legacy champion snapshot projection to the domain service.
+		        return _ChampionsRegistrationDomainLogic:BuildChampionSnapshot(source)
+	end
 
-    @ExecSpace("ServerOnly")
-    method table CompactCombatant(table source, integer slotIndex)
-        -- Delegates compact combatant projection to the domain service.
-        return _ChampionsRegistrationDomainLogic:CompactCombatant(source, slotIndex)
-    end
+	@ExecSpace("ServerOnly")
+	method table CompactCombatant(table source, integer slotIndex)
+		        -- Delegates compact combatant projection to the domain service.
+		        return _ChampionsRegistrationDomainLogic:CompactCombatant(source, slotIndex)
+	end
 
-    @ExecSpace("ServerOnly")
-    method table NormalizePersistedCombatant(table source, string teamId, integer slotIndex)
-        -- Delegates persisted combatant normalization to the domain service.
-        return _ChampionsRegistrationDomainLogic:NormalizePersistedCombatant(source, teamId, slotIndex)
-    end
+	@ExecSpace("ServerOnly")
+	method table NormalizePersistedCombatant(table source, string teamId, integer slotIndex)
+		        -- Delegates persisted combatant normalization to the domain service.
+		        return _ChampionsRegistrationDomainLogic:NormalizePersistedCombatant(source, teamId, slotIndex)
+	end
 
-    @ExecSpace("ServerOnly")
-    method table BuildLeagueSquadSnapshot(table source, string registrationId, integer teamIndex)
-        -- Delegates immutable tournament squad snapshot creation to the domain service.
-        return _ChampionsRegistrationDomainLogic:BuildLeagueSquadSnapshot(source, registrationId, teamIndex)
-    end
+	@ExecSpace("ServerOnly")
+	method table BuildLeagueSquadSnapshot(table source, string registrationId, integer teamIndex)
+		        -- Delegates immutable tournament squad snapshot creation to the domain service.
+		        return _ChampionsRegistrationDomainLogic:BuildLeagueSquadSnapshot(source, registrationId, teamIndex)
+	end
 
-    @ExecSpace("ServerOnly")
-    method table BuildRegistration(string ownerToken, string league, table sourceSquads, integer nowUtcMs)
-        -- Delegates registration command construction to the domain service.
-        return _ChampionsRegistrationDomainLogic:BuildRegistration(ownerToken, league, sourceSquads, nowUtcMs)
-    end
+	@ExecSpace("ServerOnly")
+	method table BuildRegistration(string ownerToken, string league, table sourceSquads, integer nowUtcMs)
+		        -- Delegates registration command construction to the domain service.
+		        return _ChampionsRegistrationDomainLogic:BuildRegistration(ownerToken, league, sourceSquads, nowUtcMs)
+	end
 
-    @ExecSpace("ServerOnly")
-    method table NewLeagueState()
-        -- Delegates empty league-state construction to the domain service.
-        return _ChampionsSeasonDomainLogic:NewLeagueState()
-    end
+	@ExecSpace("ServerOnly")
+	method table NewLeagueState()
+		        -- Delegates empty league-state construction to the domain service.
+		        return _ChampionsSeasonDomainLogic:NewLeagueState()
+	end
 
-    @ExecSpace("ServerOnly")
-    method table CreateSeasonState(string seasonId)
-        -- Delegates aggregate season construction to the domain service.
-        return _ChampionsSeasonDomainLogic:CreateSeasonState(seasonId)
-    end
+	@ExecSpace("ServerOnly")
+	method table CreateSeasonState(string seasonId)
+		        -- Delegates aggregate season construction to the domain service.
+		        return _ChampionsSeasonDomainLogic:CreateSeasonState(seasonId)
+	end
 
-    @ExecSpace("ServerOnly")
-    method table EnsureSeasonSchema(table season, string seasonId)
-        -- Delegates aggregate migration and invariant repair to the domain service.
-        return _ChampionsSeasonDomainLogic:EnsureSeasonSchema(season, seasonId)
-    end
+	@ExecSpace("ServerOnly")
+	method table EnsureSeasonSchema(table season, string seasonId)
+		        -- Delegates aggregate migration and invariant repair to the domain service.
+		        return _ChampionsSeasonDomainLogic:EnsureSeasonSchema(season, seasonId)
+	end
 
-    @ExecSpace("ServerOnly")
-    method integer CountLeagueRegistrations(table season, string league)
-        -- Delegates league registration counting to the domain service.
-        return _ChampionsRegistrationDomainLogic:CountLeagueRegistrations(season, league)
-    end
+	@ExecSpace("ServerOnly")
+	method integer CountLeagueRegistrations(table season, string league)
+		        -- Delegates league registration counting to the domain service.
+		        return _ChampionsRegistrationDomainLogic:CountLeagueRegistrations(season, league)
+	end
 
-    @ExecSpace("ServerOnly")
-    method table GetLeagueEntrants(table season, string league)
-        -- Delegates deterministic entrant projection to the domain service.
-        return _ChampionsRegistrationDomainLogic:GetLeagueEntrants(season, league)
-    end
+	@ExecSpace("ServerOnly")
+	method table GetLeagueEntrants(table season, string league)
+		        -- Delegates deterministic entrant projection to the domain service.
+		        return _ChampionsRegistrationDomainLogic:GetLeagueEntrants(season, league)
+	end
 
-    @ExecSpace("ServerOnly")
-    method table Register(table season, table registration, string operationId, integer nowUtcMs)
-        -- Delegates idempotent registration mutation to the domain service.
-        return _ChampionsSeasonDomainLogic:Register(season, registration, operationId, nowUtcMs)
-    end
+	@ExecSpace("ServerOnly")
+	method table Register(table season, table registration, string operationId, integer nowUtcMs)
+		        -- Delegates idempotent registration mutation to the domain service.
+		        return _ChampionsSeasonDomainLogic:Register(season, registration, operationId, nowUtcMs)
+	end
 
-    @ExecSpace("ServerOnly")
-    method integer ComputeFairPower(table squad)
-        -- Delegates fairness-only power calculation to the domain service.
-        return _ChampionsSimulationDomainLogic:ComputeFairPower(squad)
-    end
+	@ExecSpace("ServerOnly")
+	method integer ComputeFairPower(table squad)
+		        -- Delegates fairness-only power calculation to the domain service.
+		        return _ChampionsSimulationDomainLogic:ComputeFairPower(squad)
+	end
 
-    @ExecSpace("ServerOnly")
-    method string GetChampionsDungeonTheme(string terrainId)
-        -- Delegates data-backed terrain theme resolution to the domain service.
-        return _ChampionsSimulationDomainLogic:GetChampionsDungeonTheme(terrainId)
-    end
+	@ExecSpace("ServerOnly")
+	method string GetChampionsDungeonTheme(string terrainId)
+		        -- Delegates data-backed terrain theme resolution to the domain service.
+		        return _ChampionsSimulationDomainLogic:GetChampionsDungeonTheme(terrainId)
+	end
 
-    @ExecSpace("ServerOnly")
-    method table BuildChampionsWeeklyMutation(integer periodSeed, string dungeonId, table conditions)
-        -- Delegates mutation snapshot construction to the domain service.
-        return _ChampionsSimulationDomainLogic:BuildChampionsWeeklyMutation(periodSeed, dungeonId, conditions)
-    end
+	@ExecSpace("ServerOnly")
+	method table BuildChampionsWeeklyMutation(integer periodSeed, string dungeonId, table conditions)
+		        -- Delegates mutation snapshot construction to the domain service.
+		        return _ChampionsSimulationDomainLogic:BuildChampionsWeeklyMutation(periodSeed, dungeonId, conditions)
+	end
 
-    @ExecSpace("ServerOnly")
-    method table BuildChampionsDungeonContext(integer seed, string league, table conditions)
-        -- Delegates frozen dungeon-context construction to the domain service.
-        return _ChampionsSimulationDomainLogic:BuildChampionsDungeonContext(seed, league, conditions)
-    end
+	@ExecSpace("ServerOnly")
+	method table BuildChampionsDungeonContext(integer seed, string league, table conditions)
+		        -- Delegates frozen dungeon-context construction to the domain service.
+		        return _ChampionsSimulationDomainLogic:BuildChampionsDungeonContext(seed, league, conditions)
+	end
 
-    @ExecSpace("ServerOnly")
-    method table BuildChampionsRivalRoster(table entrants, string playerTeamId)
-        -- Delegates fair rival-roster construction to the domain service.
-        return _ChampionsSimulationDomainLogic:BuildChampionsRivalRoster(entrants, playerTeamId)
-    end
+	@ExecSpace("ServerOnly")
+	method table BuildChampionsRivalRoster(table entrants, string playerTeamId)
+		        -- Delegates fair rival-roster construction to the domain service.
+		        return _ChampionsSimulationDomainLogic:BuildChampionsRivalRoster(entrants, playerTeamId)
+	end
 
-    @ExecSpace("ServerOnly")
-    method string BuildChampionsEntrantSignature(table entrants)
-        -- Delegates deterministic entrant signature generation to the domain service.
-        return _ChampionsSimulationDomainLogic:BuildChampionsEntrantSignature(entrants)
-    end
+	@ExecSpace("ServerOnly")
+	method string BuildChampionsEntrantSignature(table entrants)
+		        -- Delegates deterministic entrant signature generation to the domain service.
+		        return _ChampionsSimulationDomainLogic:BuildChampionsEntrantSignature(entrants)
+	end
 
-    @ExecSpace("ServerOnly")
-    method table GetChampionsSimulationCache(string cacheKey)
-        -- Delegates detached simulation-cache lookup to the domain service.
-        return _ChampionsSimulationDomainLogic:GetChampionsSimulationCache(cacheKey)
-    end
+	@ExecSpace("ServerOnly")
+	method table GetChampionsSimulationCache(string cacheKey)
+		        -- Delegates detached simulation-cache lookup to the domain service.
+		        return _ChampionsSimulationDomainLogic:GetChampionsSimulationCache(cacheKey)
+	end
 
-    @ExecSpace("ServerOnly")
-    method void PutChampionsSimulationCache(string cacheKey, table result)
-        -- Delegates bounded simulation-cache publication to the domain service.
-        _ChampionsSimulationDomainLogic:PutChampionsSimulationCache(cacheKey, result)
-    end
+	@ExecSpace("ServerOnly")
+	method void PutChampionsSimulationCache(string cacheKey, table result)
+		        -- Delegates bounded simulation-cache publication to the domain service.
+		        _ChampionsSimulationDomainLogic:PutChampionsSimulationCache(cacheKey, result)
+	end
 
-    @ExecSpace("ServerOnly")
-    method table ScoreChampionsDungeonResult(table simulation, table squad, table conditions)
-        -- Delegates data-backed tournament scoring to the domain service.
-        return _ChampionsSimulationDomainLogic:ScoreChampionsDungeonResult(simulation, squad, conditions)
-    end
+	@ExecSpace("ServerOnly")
+	method table ScoreChampionsDungeonResult(table simulation, table squad, table conditions)
+		        -- Delegates data-backed tournament scoring to the domain service.
+		        return _ChampionsSimulationDomainLogic:ScoreChampionsDungeonResult(simulation, squad, conditions)
+	end
 
-    @ExecSpace("ServerOnly")
-    method table SimulateDungeon(table squad, string league, string stageId, integer roundIndex, integer runIndex, table conditions, table entrants)
-        -- Delegates one authoritative frozen-snapshot simulation to the domain service.
-        return _ChampionsSimulationDomainLogic:SimulateDungeon(squad, league, stageId, roundIndex, runIndex, conditions, entrants)
-    end
+	@ExecSpace("ServerOnly")
+	method table SimulateDungeon(table squad, string league, string stageId, integer roundIndex, integer runIndex, table conditions, table entrants)
+		        -- Delegates one authoritative frozen-snapshot simulation to the domain service.
+		        return _ChampionsSimulationDomainLogic:SimulateDungeon(squad, league, stageId, roundIndex, runIndex, conditions, entrants)
+	end
 
-    @ExecSpace("ServerOnly")
-    method table RunSeries(table squad, string league, string stageId, integer roundIndex, integer minimumRuns, integer maximumRuns, table conditions, table entrants)
-        -- Delegates deterministic multi-run series projection to the domain service.
-        return _ChampionsSimulationDomainLogic:RunSeries(squad, league, stageId, roundIndex, minimumRuns, maximumRuns, conditions, entrants)
-    end
+	@ExecSpace("ServerOnly")
+	method table RunSeries(table squad, string league, string stageId, integer roundIndex, integer minimumRuns, integer maximumRuns, table conditions, table entrants)
+		        -- Delegates deterministic multi-run series projection to the domain service.
+		        return _ChampionsSimulationDomainLogic:RunSeries(squad, league, stageId, roundIndex, minimumRuns, maximumRuns, conditions, entrants)
+	end
 
-    @ExecSpace("ServerOnly")
-    method table EnsureRankingRow(table season, string league, table squad)
-        -- Delegates ranking-row aggregate creation to the domain service.
-        return _ChampionsBracketDomainLogic:EnsureRankingRow(season, league, squad)
-    end
+	@ExecSpace("ServerOnly")
+	method table EnsureRankingRow(table season, string league, table squad)
+		        -- Delegates ranking-row aggregate creation to the domain service.
+		        return _ChampionsBracketDomainLogic:EnsureRankingRow(season, league, squad)
+	end
 
-    @ExecSpace("ServerOnly")
-    method table FindEntrant(table entrants, string teamId)
-        -- Delegates entrant lookup to the domain service.
-        return _ChampionsBracketDomainLogic:FindEntrant(entrants, teamId)
-    end
+	@ExecSpace("ServerOnly")
+	method table FindEntrant(table entrants, string teamId)
+		        -- Delegates entrant lookup to the domain service.
+		        return _ChampionsBracketDomainLogic:FindEntrant(entrants, teamId)
+	end
 
-    @ExecSpace("ServerOnly")
-    method void RunPreliminaryRound(table season, string league, integer roundIndex)
-        -- Delegates one configured preliminary round to the domain service.
-        _ChampionsBracketDomainLogic:RunPreliminaryRound(season, league, roundIndex)
-    end
+	@ExecSpace("ServerOnly")
+	method void RunPreliminaryRound(table season, string league, integer roundIndex)
+		        -- Delegates one configured preliminary round to the domain service.
+		        _ChampionsBracketDomainLogic:RunPreliminaryRound(season, league, roundIndex)
+	end
 
-    @ExecSpace("ServerOnly")
-    method table GetLeagueRanking(table season, string league, integer limit)
-        -- Delegates deterministic league ranking projection to the domain service.
-        return _ChampionsBracketDomainLogic:GetLeagueRanking(season, league, limit)
-    end
+	@ExecSpace("ServerOnly")
+	method table GetLeagueRanking(table season, string league, integer limit)
+		        -- Delegates deterministic league ranking projection to the domain service.
+		        return _ChampionsBracketDomainLogic:GetLeagueRanking(season, league, limit)
+	end
 
-    @ExecSpace("ServerOnly")
-    method void SeedBracket(table season, string league)
-        -- Delegates configured bracket seeding to the domain service.
-        _ChampionsBracketDomainLogic:SeedBracket(season, league)
-    end
+	@ExecSpace("ServerOnly")
+	method void SeedBracket(table season, string league)
+		        -- Delegates configured bracket seeding to the domain service.
+		        _ChampionsBracketDomainLogic:SeedBracket(season, league)
+	end
 
-    @ExecSpace("ServerOnly")
-    method table RunMatch(table season, string league, string stageId, string firstTeamId, string secondTeamId, integer matchIndex)
-        -- Delegates one fair bracket match to the domain service.
-        return _ChampionsBracketDomainLogic:RunMatch(season, league, stageId, firstTeamId, secondTeamId, matchIndex)
-    end
+	@ExecSpace("ServerOnly")
+	method table RunMatch(table season, string league, string stageId, string firstTeamId, string secondTeamId, integer matchIndex)
+		        -- Delegates one fair bracket match to the domain service.
+		        return _ChampionsBracketDomainLogic:RunMatch(season, league, stageId, firstTeamId, secondTeamId, matchIndex)
+	end
 
-    @ExecSpace("ServerOnly")
-    method void ResolveBracketStage(table season, string league)
-        -- Delegates the data-authored opening bracket phase to the domain service.
-        _ChampionsBracketDomainLogic:ResolveBracketStage(season, league)
-    end
+	@ExecSpace("ServerOnly")
+	method void ResolveBracketStage(table season, string league)
+		        -- Delegates the data-authored opening bracket phase to the domain service.
+		        _ChampionsBracketDomainLogic:ResolveBracketStage(season, league)
+	end
 
-    @ExecSpace("ServerOnly")
-    method void ResolveLowerFinal(table season, string league)
-        -- Delegates the data-authored lower-final phase to the domain service.
-        _ChampionsBracketDomainLogic:ResolveLowerFinal(season, league)
-    end
+	@ExecSpace("ServerOnly")
+	method void ResolveLowerFinal(table season, string league)
+		        -- Delegates the data-authored lower-final phase to the domain service.
+		        _ChampionsBracketDomainLogic:ResolveLowerFinal(season, league)
+	end
 
-    @ExecSpace("ServerOnly")
-    method string GetRewardTier(string league, integer rank)
-        -- Delegates rank-to-reward-tier resolution to the domain service.
-        return _ChampionsLeaguePolicyLogic:GetRewardTier(league, rank)
-    end
+	@ExecSpace("ServerOnly")
+	method string GetRewardTier(string league, integer rank)
+		        -- Delegates rank-to-reward-tier resolution to the domain service.
+		        return _ChampionsLeaguePolicyLogic:GetRewardTier(league, rank)
+	end
 
-    @ExecSpace("ServerOnly")
-    method void ResolveGrandFinal(table season, string league)
-        -- Delegates the data-authored final phase and placement scoring to the domain service.
-        _ChampionsBracketDomainLogic:ResolveGrandFinal(season, league)
-    end
+	@ExecSpace("ServerOnly")
+	method void ResolveGrandFinal(table season, string league)
+		        -- Delegates the data-authored final phase and placement scoring to the domain service.
+		        _ChampionsBracketDomainLogic:ResolveGrandFinal(season, league)
+	end
 
-    @ExecSpace("ServerOnly")
-    method table AdvanceLeague(table season, string league, integer nowUtcMs, boolean makerMode)
-        -- Delegates one league's time-driven state transition to the domain service.
-        return _ChampionsSeasonDomainLogic:AdvanceLeague(season, league, nowUtcMs, makerMode)
-    end
+	@ExecSpace("ServerOnly")
+	method table AdvanceLeague(table season, string league, integer nowUtcMs, boolean makerMode)
+		        -- Delegates one league's time-driven state transition to the domain service.
+		        return _ChampionsSeasonDomainLogic:AdvanceLeague(season, league, nowUtcMs, makerMode)
+	end
 
-    @ExecSpace("ServerOnly")
-    method table AdvanceSchedule(table season, integer nowUtcMs, boolean makerMode)
-        -- Delegates aggregate schedule advancement to the domain service.
-        return _ChampionsSeasonDomainLogic:AdvanceSchedule(season, nowUtcMs, makerMode)
-    end
+	@ExecSpace("ServerOnly")
+	method table AdvanceSchedule(table season, integer nowUtcMs, boolean makerMode)
+		        -- Delegates aggregate schedule advancement to the domain service.
+		        return _ChampionsSeasonDomainLogic:AdvanceSchedule(season, nowUtcMs, makerMode)
+	end
 
-    @ExecSpace("ServerOnly")
-    method table GetRanking(table season, integer limit)
-        -- Delegates cross-league ranking projection to the domain service.
-        return _ChampionsBracketDomainLogic:GetRanking(season, limit)
-    end
+	@ExecSpace("ServerOnly")
+	method table GetRanking(table season, integer limit)
+		        -- Delegates cross-league ranking projection to the domain service.
+		        return _ChampionsBracketDomainLogic:GetRanking(season, limit)
+	end
 
-    @ExecSpace("ServerOnly")
-    method table PurchaseCosmetic(table season, string profileId, string cosmeticId, string operationId)
-        -- Delegates the explicit personal-entitlement rejection contract to the domain service.
-        return _ChampionsSeasonDomainLogic:PurchaseCosmetic(season, profileId, cosmeticId, operationId)
-    end
+	@ExecSpace("ServerOnly")
+	method table PurchaseCosmetic(table season, string profileId, string cosmeticId, string operationId)
+		        -- Delegates the explicit personal-entitlement rejection contract to the domain service.
+		        return _ChampionsSeasonDomainLogic:PurchaseCosmetic(season, profileId, cosmeticId, operationId)
+	end
 
-    @ExecSpace("ServerOnly")
-    method table BuildClientRanking(table season, string league)
-        -- Delegates privacy-safe client ranking projection to the domain service.
-        return _ChampionsBracketDomainLogic:BuildClientRanking(season, league)
-    end
+	@ExecSpace("ServerOnly")
+	method table BuildClientRanking(table season, string league)
+		        -- Delegates privacy-safe client ranking projection to the domain service.
+		        return _ChampionsBracketDomainLogic:BuildClientRanking(season, league)
+	end
 
-    @ExecSpace("ServerOnly")
-    method table BuildClientView(table season, string ownerToken)
-        -- Delegates the complete privacy-safe client season view to the domain service.
-        return _ChampionsSeasonDomainLogic:BuildClientView(season, ownerToken)
-    end
+	@ExecSpace("ServerOnly")
+	method table BuildClientView(table season, string ownerToken)
+		        -- Delegates the complete privacy-safe client season view to the domain service.
+		        return _ChampionsSeasonDomainLogic:BuildClientView(season, ownerToken)
+	end
 
-    @ExecSpace("ServerOnly")
-    method table GetFairnessRules()
-        -- Delegates data-backed competitive fairness invariants to the domain service.
-        return _ChampionsLeaguePolicyLogic:GetFairnessRules()
-    end
+	@ExecSpace("ServerOnly")
+	method table GetFairnessRules()
+		        -- Delegates data-backed competitive fairness invariants to the domain service.
+		        return _ChampionsLeaguePolicyLogic:GetFairnessRules()
+	end
 
 end

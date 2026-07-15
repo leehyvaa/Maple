@@ -1,0 +1,100 @@
+@Logic
+script PersistenceTextKeyCodecLogic extends Logic
+
+	@ExecSpace("ServerOnly")
+	method boolean IsInteger(any value)
+		return type(value) == "number" and value == value and value == math.floor(value)
+	end
+
+	@ExecSpace("ServerOnly")
+	method string ChooseAliasPrefix(string raw)
+		for _, candidate in ipairs({ "$", "~", "@", "!", "`" }) do
+			if string.find(raw or "", candidate, 1, true) == nil then return candidate end
+		end
+		local candidate = "$$"
+		while string.len(candidate) <= 16 do
+			if string.find(raw or "", candidate, 1, true) == nil then return candidate end
+			candidate = candidate .. "$"
+		end
+		return ""
+	end
+
+	@ExecSpace("ServerOnly")
+	method table EncodePayload(string raw, table descriptor)
+		if raw == nil or raw == "" or descriptor == nil then
+			return { ok = false, code = "PERSIST_CODEC_INPUT", storedJson = "" }
+		end
+		local aliases = _PersistenceCodecAliasCatalogLogic:GetAliases(descriptor.codecId or "")
+		local aliasFingerprint = _PersistenceCodecAliasCatalogLogic:GetFingerprint(descriptor.codecId or "")
+		if aliases == nil or aliasFingerprint < 1 then
+			return { ok = false, code = "PERSIST_CODEC_ALIAS_CATALOG", storedJson = "" }
+		end
+		local data = _HttpService:JSONDecode(raw)
+		if type(data) ~= "table" or not self:IsInteger(data.schemaVersion)
+			or data.schemaVersion < 1 or data.schemaVersion > descriptor.schemaVersion
+			or data.storageCodec ~= nil then
+			return { ok = false, code = "PERSIST_CODEC_SCHEMA", storedJson = "" }
+		end
+		local logicalJson = _HttpService:JSONEncode(data)
+		local aliasPrefix = self:ChooseAliasPrefix(logicalJson)
+		if aliasPrefix == "" then
+			return { ok = false, code = "PERSIST_CODEC_ALIAS_COLLISION", storedJson = "" }
+		end
+		local aliasedJson = logicalJson
+		for aliasIndex = 1, #aliases do
+			local alias = aliases[aliasIndex]
+			local nextJson, replacementCount = string.gsub(aliasedJson,
+				"\"" .. alias.propertyName .. "\":",
+				"\"" .. aliasPrefix .. tostring(alias.aliasOrder) .. "\":")
+			if replacementCount >= 0 then aliasedJson = nextJson end
+		end
+		local storedJson = "{\"schemaVersion\":" .. tostring(data.schemaVersion)
+			.. ",\"storageCodec\":\"" .. descriptor.codecId
+			.. "\",\"aliasFingerprint\":" .. tostring(aliasFingerprint)
+			.. ",\"aliasPrefix\":\"" .. aliasPrefix .. "\""
+			.. ",\"payload\":" .. aliasedJson .. "}"
+		return { ok = true, code = "OK", storedJson = storedJson,
+			logicalBytes = string.len(logicalJson), storedBytes = string.len(storedJson) }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table DecodePayload(string raw, table descriptor)
+		if raw == nil or raw == "" or descriptor == nil then
+			return { ok = false, code = "PERSIST_CODEC_INPUT", logicalJson = "", needsRewrite = false }
+		end
+		local wrapper = _HttpService:JSONDecode(raw)
+		if type(wrapper) ~= "table" or wrapper.storageCodec ~= descriptor.codecId
+			or not self:IsInteger(wrapper.schemaVersion) or wrapper.schemaVersion < 1
+			or wrapper.schemaVersion > descriptor.schemaVersion
+			or not self:IsInteger(wrapper.aliasFingerprint)
+			or type(wrapper.aliasPrefix) ~= "string" or wrapper.aliasPrefix == ""
+			or string.len(wrapper.aliasPrefix) > 16
+			or string.match(wrapper.aliasPrefix, "^[%$~@!`]+$") ~= wrapper.aliasPrefix
+			or type(wrapper.payload) ~= "table" then
+			return { ok = false, code = "PERSIST_CODEC_WRAPPER", logicalJson = "", needsRewrite = false }
+		end
+		local aliases = _PersistenceCodecAliasCatalogLogic:GetAliases(descriptor.codecId or "")
+		local aliasFingerprint = _PersistenceCodecAliasCatalogLogic:GetFingerprint(descriptor.codecId or "")
+		if aliases == nil or aliasFingerprint < 1 or wrapper.aliasFingerprint ~= aliasFingerprint then
+			return { ok = false, code = "PERSIST_CODEC_ALIAS_CATALOG", logicalJson = "", needsRewrite = false }
+		end
+		local logicalJson = _HttpService:JSONEncode(wrapper.payload)
+		for aliasIndex = 1, #aliases do
+			local alias = aliases[aliasIndex]
+			local nextJson, replacementCount = string.gsub(logicalJson,
+				"\"" .. wrapper.aliasPrefix .. tostring(alias.aliasOrder) .. "\":",
+				"\"" .. alias.propertyName .. "\":")
+			if replacementCount >= 0 then logicalJson = nextJson end
+		end
+		if string.find(logicalJson, wrapper.aliasPrefix, 1, true) ~= nil then
+			return { ok = false, code = "PERSIST_CODEC_ALIAS_TOKEN", logicalJson = "", needsRewrite = false }
+		end
+		local data = _HttpService:JSONDecode(logicalJson)
+		if type(data) ~= "table" or data.schemaVersion ~= wrapper.schemaVersion then
+			return { ok = false, code = "PERSIST_CODEC_SCHEMA", logicalJson = "", needsRewrite = false }
+		end
+		return { ok = true, code = "OK", logicalJson = logicalJson, needsRewrite = false,
+			storedBytes = string.len(raw), logicalBytes = string.len(logicalJson) }
+	end
+
+end

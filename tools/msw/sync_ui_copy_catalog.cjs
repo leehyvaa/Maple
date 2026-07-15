@@ -13,9 +13,9 @@ const {
 } = require("./dataset_generation_support.cjs");
 
 const ROOT = path.resolve(__dirname, "../..");
-const DATA_DIR = path.join(ROOT, "RootDesk", "MyDesk", "Data", "M2");
-const LOCALE_PATH = path.join(DATA_DIR, "M2LocaleData.csv");
-const KEY_PATH = path.join(DATA_DIR, "M2ContentLocaleKeys.csv");
+const DATA_DIR = path.join(ROOT, "RootDesk", "MyDesk", "Data", "Catalogs");
+const LOCALE_PATH = path.join(DATA_DIR, "LocaleData.csv");
+const KEY_PATH = path.join(DATA_DIR, "ContentLocaleKeys.csv");
 const TARGETS = {
   ManualExplorationUILogic: "manual",
   ExpeditionMaintenanceUILogic: "maintenance",
@@ -88,10 +88,10 @@ function buildOutputs() {
   const koIndex = localeHeader.indexOf("ko");
   const enIndex = localeHeader.indexOf("en");
   invariant(![keyIndex, sourceIndex, noteIndex, koIndex, enIndex].some((index) => index < 0),
-    "M2LocaleData.csv must contain Key, Source, Note, ko, and en columns");
+    "LocaleData.csv must contain Key, Source, Note, ko, and en columns");
 
   const existingKeys = new Set(localeEntries.map((row) => row[keyIndex]));
-  invariant(existingKeys.size === localeEntries.length, "M2LocaleData.csv contains duplicate keys");
+  invariant(existingKeys.size === localeEntries.length, "LocaleData.csv contains duplicate keys");
   const files = walk(path.join(ROOT, "RootDesk", "MyDesk"));
   const outputs = new Map();
   const changedFiles = [];
@@ -159,12 +159,12 @@ function buildOutputs() {
     newline: "\r\n",
     finalNewline: true,
   }));
-  assertCsvSemantics(localeOutput, plannedLocaleRows, "M2LocaleData.csv");
+  assertCsvSemantics(localeOutput, plannedLocaleRows, "LocaleData.csv");
   outputs.set(relativeToRoot(LOCALE_PATH), localeOutput);
 
   const keyRows = parseCsv(fs.readFileSync(KEY_PATH, "utf8"), KEY_PATH);
   const keyHeader = keyRows[0];
-  invariant(keyHeader.length === 1 && keyHeader[0] === "localeKey", "Unexpected M2ContentLocaleKeys schema");
+  invariant(keyHeader.length === 1 && keyHeader[0] === "localeKey", "Unexpected ContentLocaleKeys schema");
   const allLocaleKeys = [...new Set(localeEntries.map((row) => row[keyIndex]))]
     .sort((left, right) => left.localeCompare(right, "en"));
   invariant(allLocaleKeys.length === localeEntries.length, "The locale-key contract cannot contain duplicate keys");
@@ -174,7 +174,7 @@ function buildOutputs() {
     newline: "\r\n",
     finalNewline: true,
   }));
-  assertCsvSemantics(keyOutput, plannedKeyRows, "M2ContentLocaleKeys.csv");
+  assertCsvSemantics(keyOutput, plannedKeyRows, "ContentLocaleKeys.csv");
   outputs.set(relativeToRoot(KEY_PATH), keyOutput);
 
   return { outputs, changedFiles, appendedRows: appended.length, totalLocaleRows: localeEntries.length };

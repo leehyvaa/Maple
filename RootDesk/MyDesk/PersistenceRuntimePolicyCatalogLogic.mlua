@@ -16,7 +16,7 @@ script PersistenceRuntimePolicyCatalogLogic extends Logic
 		if self:EnsureLoaded() then
 			log("DE-DATA PERSISTENCE_RUNTIME_POLICY_READY requestRateLimits="
 				.. tostring(#self.RequestRateLimitOrderedFunctions)
-				.. " source=M2PersistenceRuntimePolicyData,M2RequestRateLimitData")
+				.. " source=PersistenceRuntimePolicyData,RequestRateLimitData")
 		else
 			log_error("DE-DATA PERSISTENCE_RUNTIME_POLICY_INVALID code=" .. tostring(self.LastErrorCode))
 		end
@@ -39,7 +39,7 @@ script PersistenceRuntimePolicyCatalogLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method integer GetDeclaredMinimum(string dataSetName)
-		local manifest = _DataService:GetTable("M2DataSetManifestData")
+		local manifest = _DataService:GetTable("DataSetManifestData")
 		if manifest == nil then return -1 end
 		local minimum = -1
 		for row = 1, manifest:GetRowCount() do
@@ -75,6 +75,15 @@ script PersistenceRuntimePolicyCatalogLogic extends Logic
 			},
 			CLIENT_LOAD_POLL_DELAY_MS = {
 				sortOrder = 7, unit = "MILLISECONDS", minimum = 1, maximum = 60000
+			},
+			CHARACTER_OPERATION_HISTORY_MAX = {
+				sortOrder = 8, unit = "COUNT", minimum = 1, maximum = 10000
+			},
+			CHARACTER_RESOLVED_OFFER_HISTORY_MAX = {
+				sortOrder = 9, unit = "COUNT", minimum = 1, maximum = 1000
+			},
+			DATASTORAGE_SET_MAX_BYTES = {
+				sortOrder = 10, unit = "BYTES", minimum = 30720, maximum = 300000
 			}
 		}
 	end
@@ -88,7 +97,7 @@ script PersistenceRuntimePolicyCatalogLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table LoadRequestRateLimitSpecs()
 		-- Loads the DB-driven server RPC rate limits as part of the registered runtime-policy catalog.
-		local dataSetName = "M2RequestRateLimitData"
+		local dataSetName = "RequestRateLimitData"
 		local data = _DataService:GetTable(dataSetName)
 		local declaredMinimum = self:GetDeclaredMinimum(dataSetName)
 		if data == nil or declaredMinimum < 1 or data:GetRowCount() < declaredMinimum then
@@ -130,7 +139,7 @@ script PersistenceRuntimePolicyCatalogLogic extends Logic
 		if self.CatalogReady and self.ValuesByKey ~= nil
 			and self.RequestRateLimitSpecsByFunction ~= nil
 			and self.RequestRateLimitOrderedFunctions ~= nil then return true end
-		local dataSetName = "M2PersistenceRuntimePolicyData"
+		local dataSetName = "PersistenceRuntimePolicyData"
 		local data = _DataService:GetTable(dataSetName)
 		local minimumRows = self:GetDeclaredMinimum(dataSetName)
 		local specs = self:BuildSpecs()
@@ -139,7 +148,7 @@ script PersistenceRuntimePolicyCatalogLogic extends Logic
 		if data == nil or minimumRows ~= specCount or data:GetRowCount() ~= specCount then
 			return self:FailLoad("PERSISTENCE_RUNTIME_POLICY_ROW_COUNT_INVALID")
 		end
-
+		
 		local values = {}
 		local seenOrder = {}
 		for row = 1, data:GetRowCount() do
@@ -186,6 +195,11 @@ script PersistenceRuntimePolicyCatalogLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method integer GetAutosaveIntervalSeconds()
 		return self:GetInteger("AUTOSAVE_INTERVAL_SECONDS")
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer GetDataStorageSetMaxBytes()
+		return self:GetInteger("DATASTORAGE_SET_MAX_BYTES")
 	end
 
 	@ExecSpace("ServerOnly")

@@ -25,8 +25,8 @@ script ManualExplorationApplicationLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method table StartRun(Entity owner, integer expectedVersion, string clientActionId,
-		string requestContext, string dungeonId, string squadId)
+	method table StartRun(Entity owner, integer expectedVersion, string clientActionId, string requestContext, string dungeonId, string squadId)
+		-- Reconciles character locks from canonical ActiveRun inside the same dispatch transaction.
 		if not _HeadlessCombatLogic.IsReady then
 			return self:Failure("SIM_NOT_READY", "error.internal_error", expectedVersion)
 		end
@@ -49,15 +49,36 @@ script ManualExplorationApplicationLogic extends Logic
 			{ target = resources, domainKey = _PersistenceDomainRegistryLogic.ResourcesKey }
 		})
 		if not unitOfWork.ok then return self:Failure(unitOfWork.code, "", expectedVersion) end
-		local rivalQuery = _SharedEndgameStorageLogic:QuerySnapshots(DateTime.UtcNow.Elapsed, "",
-			_SharedStoragePolicyCatalogLogic:GetInteger("SNAPSHOT_QUERY_LIMIT_MAX"))
+		local lockRepair = characters:ReconcileRunLocks(runState:GetData())
+		if not lockRepair.ok then
+			_PersistenceUnitOfWorkLogic:Rollback(unitOfWork)
+			return self:Failure(lockRepair.code, "", expectedVersion)
+		end
+		if lockRepair.changed then
+			log("DE-RUN_LOCK PRE_START_RECONCILED count=" .. tostring(lockRepair.count)
+				.. " runId=" .. tostring(lockRepair.runId))
+		end
+		local preflight = runState:PreflightStartRun(expectedVersion, clientActionId, dungeonId,
+			squadId, squads, characters, inventory, pending)
+		if not preflight.ok then
+			_PersistenceUnitOfWorkLogic:Rollback(unitOfWork)
+			return self:Failure(preflight.code, "", preflight.version or expectedVersion)
+		end
+		local rivalQuery = { ok = true, code = "SKIPPED_DUPLICATE", snapshots = {} }
+		if preflight.duplicate ~= true then
+			rivalQuery = _SharedEndgameStorageLogic:QuerySnapshots(DateTime.UtcNow.Elapsed, "",
+				_SharedStoragePolicyCatalogLogic:GetInteger("SNAPSHOT_QUERY_LIMIT_MAX"),
+				preflight.selectedPower or 0)
+		end
 		local rivalCandidates = rivalQuery.ok and (rivalQuery.snapshots or {}) or {}
 		local result = runState:StartRun(player.ProfileCode, expectedVersion, clientActionId,
 			dungeonId, squadId, squads, characters, inventory, pending, resources,
 			requestContext == "PRACTICE" and "PRACTICE" or "STANDARD", rivalCandidates)
 		local publicSnapshot = result.publicSnapshot
 		result.publicSnapshot = nil
-		if result.ok and result.mutated then
+		if not result.ok then
+			_PersistenceUnitOfWorkLogic:Rollback(unitOfWork)
+		elseif result.mutated or lockRepair.changed then
 			local committed = _PersistenceUnitOfWorkLogic:Commit(unitOfWork, "MANUAL_DISPATCH", true, false)
 			if not committed.ok then
 				result.ok = false
@@ -81,8 +102,7 @@ script ManualExplorationApplicationLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method table ChooseNode(Entity owner, string runId, string targetNodeId,
-		integer expectedVersion, string clientActionId)
+	method table ChooseNode(Entity owner, string runId, string targetNodeId, integer expectedVersion, string clientActionId)
 		local player = owner.PlayerComponent
 		local runState = owner:GetComponent("script.PlayerRunStateComponent")
 		if player == nil or runState == nil then return self:Failure("DOMAIN_MISSING", "", expectedVersion) end
@@ -109,8 +129,7 @@ script ManualExplorationApplicationLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method table ManualCommand(Entity owner, string runId, string command, string argument,
-		integer expectedVersion, string clientActionId)
+	method table ManualCommand(Entity owner, string runId, string command, string argument, integer expectedVersion, string clientActionId)
 		if command == nil or #command < 1 or #command > _CoreSchemaLogic:ManualCommandMaximumLength()
 			or argument == nil or #argument > _CoreSchemaLogic:ManualArgumentMaximumLength() then
 			return self:Failure("INVALID_PAYLOAD", "", expectedVersion)

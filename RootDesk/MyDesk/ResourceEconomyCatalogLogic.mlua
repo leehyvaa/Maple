@@ -75,8 +75,8 @@ script ResourceEconomyCatalogLogic extends Logic
 		if self.SettlementReady and self.SettlementGrades ~= nil
 			and self.SettlementGradeOrder ~= nil and self.SettlementGradeAliases ~= nil
 			and self.SettlementNumberRules ~= nil and self.SettlementJsonRules ~= nil then return true end
-		local gradeData = _DataService:GetTable("M2SettlementProgressionGradeData")
-		local ruleData = _DataService:GetTable("M2SettlementRuleData")
+		local gradeData = _DataService:GetTable("SettlementProgressionGradeData")
+		local ruleData = _DataService:GetTable("SettlementRuleData")
 		if gradeData == nil or ruleData == nil or gradeData:GetRowCount() < 1
 			or ruleData:GetRowCount() < 1 then return false end
 		local grades = {}
@@ -135,7 +135,7 @@ script ResourceEconomyCatalogLogic extends Logic
 				if grades[targetGrade] == nil then return false end
 			end
 		end
-
+		
 		local numberRules = {}
 		local jsonRules = {}
 		for row = 1, ruleData:GetRowCount() do
@@ -176,13 +176,13 @@ script ResourceEconomyCatalogLogic extends Logic
 		-- Stages wallet, offer, and settlement data so malformed authoring cannot publish a partial catalog.
 		if self.IsReady and self.WalletEntries ~= nil and self.NumberRules ~= nil
 			and self.RewardChoices ~= nil and self.SettlementReady then return true end
-		local walletData = _DataService:GetTable("M2WalletCurrencyData")
-		local ruleData = _DataService:GetTable("M2PlayerResourceRuleData")
-		local choiceData = _DataService:GetTable("M2RewardChoiceData")
+		local walletData = _DataService:GetTable("WalletCurrencyData")
+		local ruleData = _DataService:GetTable("PlayerResourceRuleData")
+		local choiceData = _DataService:GetTable("RewardChoiceData")
 		if walletData == nil or ruleData == nil or choiceData == nil
 			or walletData:GetRowCount() < 1 or ruleData:GetRowCount() < 1
 			or choiceData:GetRowCount() < 1 then return false end
-
+		
 		local walletEntries = {}
 		local walletOrder = {}
 		local seenSortOrders = {}
@@ -215,7 +215,7 @@ script ResourceEconomyCatalogLogic extends Logic
 		end
 		table.sort(walletOrder, function(a, b) return walletEntries[a].sortOrder < walletEntries[b].sortOrder end)
 		if #walletOrder < 1 then return false end
-
+		
 		local numberRules = {}
 		for row = 1, ruleData:GetRowCount() do
 			local enabled = ruleData:GetCell(row, "enabled")
@@ -233,7 +233,7 @@ script ResourceEconomyCatalogLogic extends Logic
 			or numberRules.REWARD_RECHARGE_INTERVAL_MS < 1000
 			or numberRules.HIGH_ASCENSION_CORE_PITY_FAILURES == nil
 			or numberRules.HIGH_ASCENSION_CORE_PITY_FAILURES < 1 then return false end
-
+		
 		if not _SkillDefinitionCatalogLogic:EnsureLoaded() then return false end
 		local rewardChoices = {}
 		local seenChoiceKeys = {}
@@ -261,7 +261,7 @@ script ResourceEconomyCatalogLogic extends Logic
 		end
 		if self:CountTable(rewardChoices) < 1 then return false end
 		if not self:EnsureSettlementLoaded() then return false end
-
+		
 		self.WalletEntries = walletEntries
 		self.WalletOrder = walletOrder
 		self.NumberRules = numberRules

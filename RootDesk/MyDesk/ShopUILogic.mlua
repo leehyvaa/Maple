@@ -409,8 +409,25 @@ script ShopUILogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method void OnUpdate(number delta)
-		-- Kept as a lifecycle contract; authoritative responses are event-driven.
+	method void OnEndPlay()
+		if self.Handlers == nil then return end
+		self.CloseButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.close)
+		self.RefreshButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.refresh)
+		self.CashTabButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.cash)
+		self.SupplyTabButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.supply)
+		self.PreviousPageButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.previous)
+		self.NextPageButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.next)
+		self.PurchaseButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.purchase)
+		if isvalid(self.QuantityMinusEntity) and self.Handlers.quantityMinus ~= nil then
+			self.QuantityMinusEntity:DisconnectEvent(ButtonClickEvent, self.Handlers.quantityMinus)
+		end
+		if isvalid(self.QuantityPlusEntity) and self.Handlers.quantityPlus ~= nil then
+			self.QuantityPlusEntity:DisconnectEvent(ButtonClickEvent, self.Handlers.quantityPlus)
+		end
+		for index = 1, 6 do
+			self:GetProductButton(index).Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.products[index])
+		end
+		self.Handlers = nil
 	end
 
 	@ExecSpace("ClientOnly")
@@ -447,28 +464,6 @@ script ShopUILogic extends Logic
 			self.StatusText.Text = self.Snapshot.makerTestBalance and _PresentationCopyCatalogLogic:Text("ui.shop.036") or _PresentationCopyCatalogLogic:Text("ui.shop.037")
 		end
 		self:Render()
-	end
-
-	@ExecSpace("ClientOnly")
-	method void OnEndPlay()
-		if self.Handlers == nil then return end
-		self.CloseButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.close)
-		self.RefreshButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.refresh)
-		self.CashTabButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.cash)
-		self.SupplyTabButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.supply)
-		self.PreviousPageButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.previous)
-		self.NextPageButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.next)
-		self.PurchaseButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.purchase)
-		if isvalid(self.QuantityMinusEntity) and self.Handlers.quantityMinus ~= nil then
-			self.QuantityMinusEntity:DisconnectEvent(ButtonClickEvent, self.Handlers.quantityMinus)
-		end
-		if isvalid(self.QuantityPlusEntity) and self.Handlers.quantityPlus ~= nil then
-			self.QuantityPlusEntity:DisconnectEvent(ButtonClickEvent, self.Handlers.quantityPlus)
-		end
-		for index = 1, 6 do
-			self:GetProductButton(index).Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.products[index])
-		end
-		self.Handlers = nil
 	end
 
 end

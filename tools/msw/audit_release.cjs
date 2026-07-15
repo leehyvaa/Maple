@@ -22,6 +22,22 @@ const csv=walk(path.join(root,"RootDesk","MyDesk","Data"),[".csv"]);
 const mswTools=walk(path.join(root,"tools","msw"),[".cjs",".js",".mjs"]);
 const failures=[];
 
+// Milestone labels are not part of the production naming contract. The only
+// allowed old value is the read-time squad alias required to migrate existing saves.
+const milestoneSources=[...mlua,...datasets,...localeDatasets,...csv,...mswTools];
+for(const file of milestoneSources){
+  const relative=path.relative(root,file).replaceAll("\\","/");
+  if(/^M[12](?=[A-Z_]|$)/i.test(path.basename(file)))failures.push(`MILESTONE_PREFIX_PATH:${relative}`);
+  let text=fs.readFileSync(file,"utf8");
+  if(relative==="RootDesk/MyDesk/Data/SquadRuleCatalogLogic.mlua"){
+    const prototypeAlias="squad-"+"m"+"1-default";
+    text=text.replaceAll(prototypeAlias,"squad-prototype-default");
+  }
+  if(/(^|[^A-Za-z0-9_])m[12](?=[A-Z_]|[-_.][A-Za-z0-9_-]*|[^A-Za-z0-9_]|$)/i.test(text)){
+    failures.push(`MILESTONE_PREFIX_REFERENCE:${relative}`);
+  }
+}
+
 // Dataset generators/synchronizers must plan in memory and delegate every live
 // mutation to the reviewed staging/publish transaction implementation.
 const directWriterWhitelist=new Set(["tools/msw/dataset_generation_support.cjs"]);
@@ -134,20 +150,20 @@ for(const file of localeDatasets){
     keys.add(key);
   }
 }
-const m2LocaleCsv=csv.find(file=>path.basename(file)==="M2LocaleData.csv");
-const m2LocaleContractCsv=csv.find(file=>path.basename(file)==="M2ContentLocaleKeys.csv");
+const localeCsv=csv.find(file=>path.basename(file)==="LocaleData.csv");
+const localeContractCsv=csv.find(file=>path.basename(file)==="ContentLocaleKeys.csv");
 const localizedKeys=new Set();
 const generatedUiKeys=new Set();
-if(m2LocaleCsv&&m2LocaleContractCsv){
-  for(const row of (csvRows.get(m2LocaleCsv)||[]).slice(1)){
+if(localeCsv&&localeContractCsv){
+  for(const row of (csvRows.get(localeCsv)||[]).slice(1)){
     const key=row[0]||"";
     if(key!=="")localizedKeys.add(key);
     if((row[1]||"").startsWith("UI_"))generatedUiKeys.add(key);
   }
-  const contractRows=csvRows.get(m2LocaleContractCsv)||[];
+  const contractRows=csvRows.get(localeContractCsv)||[];
   const contractHeader=contractRows[0]||[];
   const keyIndex=contractHeader.indexOf("localeKey");
-  if(keyIndex<0)failures.push("LOCALE_CONTRACT_COLUMN:M2ContentLocaleKeys:localeKey");
+  if(keyIndex<0)failures.push("LOCALE_CONTRACT_COLUMN:ContentLocaleKeys:localeKey");
   else{
     const contractKeys=new Set();
     for(let index=1;index<contractRows.length;index+=1){
@@ -175,7 +191,7 @@ for(const file of mlua){
 // presentation rows extensible without adding a code branch for every new key.
 for(const file of csv){
   const name=path.basename(file);
-  if(name==="M2LocaleData.csv"||name==="M2ContentLocaleKeys.csv")continue;
+  if(name==="LocaleData.csv"||name==="ContentLocaleKeys.csv")continue;
   const rows=csvRows.get(file)||[];
   const header=rows[0]||[];
   const keyColumns=[];
@@ -190,7 +206,7 @@ for(const file of csv){
   }
 }
 for(const key of generatedUiKeys)if(!presentationCopyReferences.has(key))failures.push(`PRESENTATION_COPY_ORPHAN:${key}`);
-const systemTextCsv=csv.find(file=>path.basename(file)==="M2SystemTextData.csv");
+const systemTextCsv=csv.find(file=>path.basename(file)==="SystemTextData.csv");
 if(systemTextCsv){
   const rows=csvRows.get(systemTextCsv)||[];
   const keys=new Set(rows.slice(1).map(row=>row[0]).filter(Boolean));
@@ -198,16 +214,16 @@ if(systemTextCsv){
   for(const key of keys)if(!systemTextReferences.has(key))failures.push(`SYSTEM_TEXT_ORPHAN:${key}`);
 }
 for(const file of ui){const text=fs.readFileSync(file,"utf8");if(!text.includes("ContentProto"))failures.push(`UI_WRAPPER:${path.relative(root,file)}`);}
-const contentNames=["M2SkillCatalogData","M2EquipmentCatalogData","M2MonsterFullData","M2EventData","M2EventChoiceData","M2AutoDirectiveData","M2ContentLocaleKeys"];
+const contentNames=["SkillCatalogData","EquipmentCatalogData","MonsterFullData","EventData","EventChoiceData","AutoDirectiveData","ContentLocaleKeys"];
 for(const name of contentNames){if(!datasets.some(f=>path.basename(f)===`${name}.userdataset`)||!csv.some(f=>path.basename(f)===`${name}.csv`))failures.push(`CONTENT_DATASET:${name}`);}
-const autoDirectiveCsv=csv.find(file=>path.basename(file)==="M2AutoDirectiveData.csv");
+const autoDirectiveCsv=csv.find(file=>path.basename(file)==="AutoDirectiveData.csv");
 if(autoDirectiveCsv){
   const header=(csvRows.get(autoDirectiveCsv)||[])[0]||[];
   const expected=["directiveId","scoreProfile","target","nodeScore"];
   if(JSON.stringify(header)!==JSON.stringify(expected))failures.push(`AUTO_DIRECTIVE_SCHEMA:${header.join("|")}`);
 }
-const inventoryBootstrapCsv=csv.find(file=>path.basename(file)==="M2InventoryBootstrapData.csv");
-if(!inventoryBootstrapCsv)failures.push("INVENTORY_BOOTSTRAP_MISSING:M2InventoryBootstrapData");
+const inventoryBootstrapCsv=csv.find(file=>path.basename(file)==="InventoryBootstrapData.csv");
+if(!inventoryBootstrapCsv)failures.push("INVENTORY_BOOTSTRAP_MISSING:InventoryBootstrapData");
 else{
   const rows=csvRows.get(inventoryBootstrapCsv)||[];
   const header=rows[0]||[];
@@ -221,11 +237,11 @@ else{
   }
 }
 
-// Typed dataset manifest: every M2 UserDataSet must be discoverable, minimally
+// Typed dataset manifest: every project UserDataSet must be discoverable, minimally
 // populated and keyed without requiring a maintainer to inspect runtime code.
-const manifestFile=csv.find(file=>path.basename(file)==="M2DataSetManifestData.csv");
+const manifestFile=csv.find(file=>path.basename(file)==="DataSetManifestData.csv");
 let manifestRows=0;
-if(!manifestFile)failures.push("MANIFEST_MISSING:M2DataSetManifestData");
+if(!manifestFile)failures.push("MANIFEST_MISSING:DataSetManifestData");
 else{
   const rows=csvRows.get(manifestFile)||[];
   const header=rows[0]||[];
@@ -280,12 +296,12 @@ else{
     }
   }
   manifestRows=entries.size;
-  const selfEntry=entries.get("M2DataSetManifestData");
-  if(!selfEntry)failures.push("MANIFEST_SELF_MISSING:M2DataSetManifestData");
+  const selfEntry=entries.get("DataSetManifestData");
+  if(!selfEntry)failures.push("MANIFEST_SELF_MISSING:DataSetManifestData");
   if(selfEntry&&selfEntry.cardinalityMode!=="EXACT")failures.push(`MANIFEST_SELF_MODE:declared=${selfEntry.cardinalityMode}:required=EXACT`);
   if(selfEntry&&selfEntry.minimum!==manifestRows)failures.push(`MANIFEST_SELF_COUNT:declared=${selfEntry.minimum}:actual=${manifestRows}`);
   for(const file of datasets){
-    if(path.basename(path.dirname(file))!=="M2")continue;
+    if(path.basename(path.dirname(file))!=="Catalogs")continue;
     const name=path.basename(file,".userdataset");
     if(!entries.has(name))failures.push(`MANIFEST_UNREGISTERED_DATASET:${name}`);
   }

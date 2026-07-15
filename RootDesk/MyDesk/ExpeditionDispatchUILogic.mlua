@@ -210,7 +210,7 @@ script ExpeditionDispatchUILogic extends Logic
 		self:SetStep("SQUADS")
 		local bridge = self:GetBridge()
 		if bridge ~= nil then
-			bridge:RequestLoad("squad-overview-" .. _UtilLogic:NewGuid())
+			bridge:RequestLoadCached("squad-overview-" .. _UtilLogic:NewGuid(), false)
 		else
 			self.AwaitingInitialLoad = false
 			self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.dispatch.002")
@@ -477,7 +477,7 @@ script ExpeditionDispatchUILogic extends Logic
 		self.DetailAvatarSerial += 1
 		local requestSerial = self.DetailAvatarSerial
 		self.DetailAvatarEntity.Enable = false
-		if character == nil or character.appearance == nil then return end
+		if character == nil or (character.renderAppearance == nil and character.appearance == nil) then return end
 		local appearance = character.renderAppearance or character.appearance
 		_AvatarAppearanceUILogic:PreloadAppearance(appearance, function(loaded)
 			if requestSerial ~= self.DetailAvatarSerial or not self.SessionActive then return end
@@ -540,7 +540,7 @@ script ExpeditionDispatchUILogic extends Logic
 		self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.dispatch.065")
 		local bridge = self:GetBridge()
 		if bridge == nil then self.AwaitingRefreshLoad = false return end
-		bridge:RequestLoad("dispatch-equipment-refresh-" .. _UtilLogic:NewGuid())
+		bridge:RequestLoadCached("dispatch-equipment-refresh-" .. _UtilLogic:NewGuid(), false)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -685,6 +685,62 @@ script ExpeditionDispatchUILogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method void Close()
+		self.SessionActive = false
+		self.AwaitingInitialLoad = false
+		self.AwaitingSetSquad = false
+		self.AwaitingRefreshLoad = false
+		self.AvatarWarmSerial += 1
+		self.DetailAvatarSerial += 1
+		self.ScreenRoot.Enable = false
+		_UIScreenStateLogic:Navigate("OPEN_PRODUCT_HOME", "")
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SetButtonText(ButtonComponent button, string value)
+		button.Entity.TextGUIRendererComponent.Text = value
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnEndPlay()
+		self.SessionActive = false
+		if self.AvatarRevealTimerId > 0 then _TimerService:ClearTimer(self.AvatarRevealTimerId) end
+		if self.DetailAvatarTimerId > 0 then _TimerService:ClearTimer(self.DetailAvatarTimerId) end
+		self.AvatarRevealTimerId = 0
+		self.DetailAvatarTimerId = 0
+		if self.Handlers == nil then return end
+		self.CloseButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.close)
+		self.BackButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.back)
+		self.LowerButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.lower)
+		self.IntermediateButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.intermediate)
+		self.UpperButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.upper)
+		self.HighestButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.highest)
+		self.Dungeon1Button.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.dungeon1)
+		self.Dungeon2Button.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.dungeon2)
+		self.Dungeon3Button.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.dungeon3)
+		self.Squad1Button.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.squad1)
+		self.Squad2Button.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.squad2)
+		self.Squad3Button.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.squad3)
+		self.Formation1Button.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.formation1)
+		self.Formation2Button.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.formation2)
+		self.Formation3Button.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.formation3)
+		self.ManualButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.manual)
+		self.AutoButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.auto)
+		for index, entity in pairs(self.MemberButtons or {}) do
+			if isvalid(entity) and self.Handlers.members ~= nil and self.Handlers.members[index] ~= nil then
+				entity:DisconnectEvent(ButtonClickEvent, self.Handlers.members[index])
+			end
+		end
+		if isvalid(self.ConfirmMembersEntity) and self.Handlers.confirmMembers ~= nil then
+			self.ConfirmMembersEntity:DisconnectEvent(ButtonClickEvent, self.Handlers.confirmMembers)
+		end
+		if isvalid(self.EquipmentChangeEntity) and self.Handlers.equipmentChange ~= nil then
+			self.EquipmentChangeEntity:DisconnectEvent(ButtonClickEvent, self.Handlers.equipmentChange)
+		end
+		self.Handlers = nil
+	end
+
+	@ExecSpace("ClientOnly")
 	@EventSender("LocalPlayer")
 	handler OnDispatchRequestResult(UIPresentationEvent event)
 		local envelope = _UIPresentationEventBusLogic:DecodePresentationEnvelope(event.Topic, event.Action, event.PayloadJson, "REQUEST_RESULT")
@@ -743,62 +799,6 @@ script ExpeditionDispatchUILogic extends Logic
 			self:WarmRosterAvatars()
 			self:SetStep("SQUADS")
 		end
-	end
-
-	@ExecSpace("ClientOnly")
-	method void Close()
-		self.SessionActive = false
-		self.AwaitingInitialLoad = false
-		self.AwaitingSetSquad = false
-		self.AwaitingRefreshLoad = false
-		self.AvatarWarmSerial += 1
-		self.DetailAvatarSerial += 1
-		self.ScreenRoot.Enable = false
-		_UIScreenStateLogic:Navigate("OPEN_PRODUCT_HOME", "")
-	end
-
-	@ExecSpace("ClientOnly")
-	method void SetButtonText(ButtonComponent button, string value)
-		button.Entity.TextGUIRendererComponent.Text = value
-	end
-
-	@ExecSpace("ClientOnly")
-	method void OnEndPlay()
-		self.SessionActive = false
-		if self.AvatarRevealTimerId > 0 then _TimerService:ClearTimer(self.AvatarRevealTimerId) end
-		if self.DetailAvatarTimerId > 0 then _TimerService:ClearTimer(self.DetailAvatarTimerId) end
-		self.AvatarRevealTimerId = 0
-		self.DetailAvatarTimerId = 0
-		if self.Handlers == nil then return end
-		self.CloseButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.close)
-		self.BackButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.back)
-		self.LowerButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.lower)
-		self.IntermediateButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.intermediate)
-		self.UpperButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.upper)
-		self.HighestButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.highest)
-		self.Dungeon1Button.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.dungeon1)
-		self.Dungeon2Button.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.dungeon2)
-		self.Dungeon3Button.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.dungeon3)
-		self.Squad1Button.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.squad1)
-		self.Squad2Button.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.squad2)
-		self.Squad3Button.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.squad3)
-		self.Formation1Button.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.formation1)
-		self.Formation2Button.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.formation2)
-		self.Formation3Button.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.formation3)
-		self.ManualButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.manual)
-		self.AutoButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.auto)
-		for index, entity in pairs(self.MemberButtons or {}) do
-			if isvalid(entity) and self.Handlers.members ~= nil and self.Handlers.members[index] ~= nil then
-				entity:DisconnectEvent(ButtonClickEvent, self.Handlers.members[index])
-			end
-		end
-		if isvalid(self.ConfirmMembersEntity) and self.Handlers.confirmMembers ~= nil then
-			self.ConfirmMembersEntity:DisconnectEvent(ButtonClickEvent, self.Handlers.confirmMembers)
-		end
-		if isvalid(self.EquipmentChangeEntity) and self.Handlers.equipmentChange ~= nil then
-			self.EquipmentChangeEntity:DisconnectEvent(ButtonClickEvent, self.Handlers.equipmentChange)
-		end
-		self.Handlers = nil
 	end
 
 end

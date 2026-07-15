@@ -1,0 +1,305 @@
+@Logic
+script ManualExplorationEncounterDomainLogic extends Logic
+
+	@ExecSpace("ServerOnly")
+	method table BuildSquadEncounterIntel(table party, table other)
+		-- Implements the BuildSquadEncounterIntel responsibility behind the manual exploration facade.
+		local percentFull = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_PERCENT_FULL")
+		local weakMax = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_ENCOUNTER_POWER_WEAK_MAX_PERCENT")
+		local similarMax = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_ENCOUNTER_POWER_SIMILAR_MAX_PERCENT")
+		local advantageMax = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_ENCOUNTER_POWER_ADVANTAGE_MAX_PERCENT")
+		local playerPower = _ExplorationRunQueryLogic:PartyPower(party)
+		local otherPower = _ExplorationRunQueryLogic:PartyPower(other)
+		local senseDifference = _ExplorationRunQueryLogic:GetBestSense(party) - _ExplorationRunQueryLogic:GetBestSense(other)
+		local powerRatio = math.floor(otherPower * percentFull / math.max(1, playerPower))
+		local intelTier = "NOT_FOUND"
+		local powerBand = _SystemTextCatalogLogic:Get("encounter.power.unknown")
+		local exactPowerVisible = false
+		local scoutEntries = nil
+		if senseDifference >= _ExplorationRuleCatalogLogic:GetInteger("MANUAL_ENCOUNTER_INTEL_PRESENCE_MIN") then intelTier = "PRESENCE_ONLY" end
+		if senseDifference >= _ExplorationRuleCatalogLogic:GetInteger("MANUAL_ENCOUNTER_INTEL_BROAD_MIN") then
+			intelTier = "BROAD_POWER"
+			if powerRatio <= weakMax then powerBand = _SystemTextCatalogLogic:Get("encounter.power.weak_looks")
+			elseif powerRatio <= similarMax then powerBand = _SystemTextCatalogLogic:Get("encounter.power.similar_looks")
+			else powerBand = _SystemTextCatalogLogic:Get("encounter.power.strong_looks") end
+		end
+		if senseDifference >= _ExplorationRuleCatalogLogic:GetInteger("MANUAL_ENCOUNTER_INTEL_DETAILED_MIN") then
+			intelTier = "DETAILED_POWER"
+			if powerRatio <= weakMax then powerBand = _SystemTextCatalogLogic:Get("encounter.power.weak")
+			elseif powerRatio <= similarMax then powerBand = _SystemTextCatalogLogic:Get("encounter.power.similar")
+			elseif powerRatio <= advantageMax then powerBand = _SystemTextCatalogLogic:Get("encounter.power.advantage")
+			else powerBand = _SystemTextCatalogLogic:Get("encounter.power.dangerous") end
+		end
+		if senseDifference >= _ExplorationRuleCatalogLogic:GetInteger("MANUAL_ENCOUNTER_INTEL_EXACT_MIN") then
+			intelTier = "EXACT_POWER_EQUIPMENT"
+			exactPowerVisible = true
+			local candidates = {}
+			for _, snapshot in ipairs(other.snapshots or {}) do
+				local equipment = snapshot.equipmentBonuses or {}
+				for _, entry in ipairs(equipment.scoutEntries or {}) do
+					table.insert(candidates, { slot = entry.slot or "UNKNOWN",
+						level = entry.level or _ExplorationRuleCatalogLogic:GetInteger("MANUAL_ENCOUNTER_EQUIPMENT_DEFAULT_LEVEL") })
+				end
+			end
+			local priority = {
+				WEAPON = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_ENCOUNTER_EQUIPMENT_PRIORITY_WEAPON"),
+				ACCESSORY = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_ENCOUNTER_EQUIPMENT_PRIORITY_ACCESSORY"),
+				ARMOR = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_ENCOUNTER_EQUIPMENT_PRIORITY_ARMOR") }
+			local unknownPriority = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_ENCOUNTER_EQUIPMENT_PRIORITY_UNKNOWN")
+			table.sort(candidates, function(a, b)
+				if a.level ~= b.level then return a.level > b.level end
+				return (priority[a.slot] or unknownPriority) < (priority[b.slot] or unknownPriority)
+			end)
+			for index = 1, math.min(_ExplorationRuleCatalogLogic:GetInteger("MANUAL_ENCOUNTER_SCOUT_ENTRY_LIMIT"), #candidates) do
+				scoutEntries = scoutEntries or {}
+				table.insert(scoutEntries, candidates[index])
+			end
+		end
+		return { intelTier = intelTier, senseDifference = senseDifference, powerRatio = powerRatio,
+			otherPower = otherPower, otherPowerBand = powerBand, exactPowerVisible = exactPowerVisible,
+			equipmentSummaryVisible = exactPowerVisible and scoutEntries ~= nil and #scoutEntries > 0, scoutEntries = scoutEntries }
+	end
+
+	@ExecSpace("ServerOnly")
+	method string PrepareSquadEncounter(table run, table party, table other, string postStop)
+		-- Persists one user decision boundary when two active squads share a node.
+		local intel = self:BuildSquadEncounterIntel(party, other)
+		party.pendingEncounter = { kind = "SQUAD", otherPartyId = other.partyId,
+			otherSourceKind = other.sourceKind or other.ownerKind,
+			otherPower = intel.otherPower, otherPowerBand = intel.otherPowerBand, intelTier = intel.intelTier,
+			senseDifference = intel.senseDifference, powerRatio = intel.powerRatio,
+			exactPowerVisible = intel.exactPowerVisible, equipmentSummaryVisible = intel.equipmentSummaryVisible,
+			scoutEntries = intel.scoutEntries,
+			postStop = postStop or "NONE" }
+		log("DE-MANUAL SQUAD_ENCOUNTER player=" .. party.partyId .. " other=" .. other.partyId
+			.. " source=" .. tostring(other.sourceKind) .. " node=" .. tostring(party.nodeId))
+		return "SQUAD_ENCOUNTER"
+	end
+
+	@ExecSpace("ServerOnly")
+	method string ResolveEncounterChoice(table run, table party, string choice)
+		-- Resolves a rival choice using optional policy output supplied by the upper orchestration layer.
+		local bpFull = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_BP_FULL")
+		local percentCap = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_PARTY_PERCENT_CAP")
+		local supplyDefault = _ExplorationRuleCatalogLogic:GetInteger("START_MAX_SUPPLY_BASE")
+		local mobilityDefault = _ExplorationRuleCatalogLogic:GetInteger("MOBILITY_BASE")
+		local cooperationContext = run.cooperationResponseContext
+		run.cooperationResponseContext = nil
+		local pending = party.pendingEncounter
+		if pending == nil or pending.kind ~= "SQUAD" then return "NONE" end
+		local other = run.parties[pending.otherPartyId]
+		local postStop = pending.postStop or "NONE"
+		if other == nil or other.state ~= "ACTIVE" then
+			party.pendingEncounter = { kind = "NONE" }
+			return postStop
+		end
+		if choice == "COOPERATE" then
+			local responderDirective = cooperationContext ~= nil
+				and (cooperationContext.responderDirective or "SAFE") or "SAFE"
+			local responseScores = cooperationContext ~= nil
+				and (cooperationContext.scores or { ATTACK = 0, COOPERATE = 0, RETREAT = 0 })
+				or { ATTACK = 0, COOPERATE = 0, RETREAT = 0 }
+			local strongestAlternative = math.max(responseScores.ATTACK or 0, responseScores.RETREAT or 0)
+			local baseChanceBp = math.max(_ExplorationRuleCatalogLogic:GetInteger("MANUAL_COOPERATION_CHANCE_MIN_BP"),
+				math.min(_ExplorationRuleCatalogLogic:GetInteger("MANUAL_COOPERATION_CHANCE_MAX_BP"),
+					_ExplorationRuleCatalogLogic:GetInteger("MANUAL_COOPERATION_CHANCE_BASE_BP")
+					+ ((responseScores.COOPERATE or 0) - strongestAlternative)
+						* _ExplorationRuleCatalogLogic:GetInteger("MANUAL_COOPERATION_SCORE_STEP_BP")))
+			local playerProposalBonusBp = 0
+			if run.autoMode ~= true and party.partyId == run.playerPartyId then
+				playerProposalBonusBp = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_COOPERATION_PLAYER_BONUS_BP")
+				baseChanceBp = math.min(bpFull, baseChanceBp + playerProposalBonusBp)
+			end
+			local chanceBp = _DungeonExplorationRulesLogic:GetCollapseCooperationChanceBp(baseChanceBp,
+				run.environment.collapseActive == true)
+			local responseRoll = _DungeonExplorationRulesLogic:HashDeterministic(run.seed + run.turn,
+				"COOPERATE:" .. party.partyId .. ":" .. other.partyId) % bpFull
+			local accepted = responseRoll < chanceBp
+			if run.environment.cooperationTrace == nil then run.environment.cooperationTrace = {} end
+			table.insert(run.environment.cooperationTrace, { turn = run.turn, proposerPartyId = party.partyId,
+				responderPartyId = other.partyId, chanceBp = chanceBp, roll = responseRoll,
+				collapseActive = run.environment.collapseActive == true, accepted = accepted,
+				responderDirective = responderDirective, attackScore = responseScores.ATTACK or 0,
+				cooperateScore = responseScores.COOPERATE or 0, retreatScore = responseScores.RETREAT or 0,
+				playerProposalBonusBp = playerProposalBonusBp })
+			if not accepted then
+				party.pendingEncounter = { kind = "NONE" }
+				other.supply = math.max(0, other.supply
+					- _ExplorationRuleCatalogLogic:GetInteger("MANUAL_COOPERATION_DECLINE_SUPPLY_LOSS"))
+				log("DE-GDD10 COOPERATION_DECLINED chanceBp=" .. tostring(chanceBp) .. " roll=" .. tostring(responseRoll))
+				return "COOPERATION_DECLINED"
+			end
+			local low = party.partyId < other.partyId and party.partyId or other.partyId
+			local high = party.partyId < other.partyId and other.partyId or party.partyId
+			local allianceId = "A:" .. low .. ":" .. high
+			if run.alliances[allianceId] ~= nil then
+				party.pendingEncounter = { kind = "NONE" }
+				return "COOPERATION_ALREADY_RESOLVED"
+			end
+			party.allianceId = allianceId
+			other.allianceId = allianceId
+			run.alliances[allianceId] = { allianceId = allianceId, state = "ACTIVE", partyA = low, partyB = high,
+				remainingPlayerActions = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_ALLIANCE_ACTION_LIMIT"),
+				startedTurn = run.turn, reason = "" }
+			party.supply = math.min(party.maxSupply or supplyDefault, party.supply
+				+ _ExplorationRuleCatalogLogic:GetInteger("MANUAL_ALLIANCE_SUPPLY_GAIN"))
+			other.supply = math.min(other.maxSupply or supplyDefault, other.supply
+				+ _ExplorationRuleCatalogLogic:GetInteger("MANUAL_ALLIANCE_SUPPLY_GAIN"))
+			party.knowledge = math.min(percentCap, party.knowledge
+				+ _ExplorationRuleCatalogLogic:GetInteger("MANUAL_ALLIANCE_KNOWLEDGE_GAIN"))
+			self:ShareAllianceIntel(run, party, other)
+			party.pendingEncounter = { kind = "NONE" }
+			return postStop
+		elseif choice == "RETREAT" then
+			party.pendingEncounter = { kind = "NONE" }
+			local retreatMobility = _DungeonExplorationRulesLogic:GetRetreatMobility(
+				party.snapshots or {}, run.dungeonTheme or "", party.mobility or mobilityDefault)
+			local pursuitMobility = _DungeonExplorationRulesLogic:GetRetreatMobility(
+				other.snapshots or {}, run.dungeonTheme or "", other.mobility or mobilityDefault)
+			if retreatMobility > pursuitMobility and party.lastNodeId ~= nil and party.lastNodeId ~= "" then
+				party.nodeId = party.lastNodeId
+				party.deferredNodeFunction = false
+				party.deferredNodeId = ""
+				party.trace = math.min(percentCap, party.trace
+					+ _ExplorationRuleCatalogLogic:GetInteger("MANUAL_RETREAT_TRACE_GAIN"))
+				party.supply = math.max(0, party.supply - _DungeonExplorationRulesLogic:GetRetreatSupplyCost(
+					party.snapshots or {}, run.dungeonTheme or "",
+					_ExplorationRuleCatalogLogic:GetInteger("MANUAL_RETREAT_BASE_SUPPLY_COST")))
+				return "RETREAT_SUCCESS"
+			end
+			run.pendingRivalBattle = { attackerPartyId = other.partyId, defenderPartyId = other.partyId,
+				defenderSnapshots = _AsyncSnapshotLogic:CopyValue(other.snapshots or {}) }
+			return "RIVAL_REPLAY"
+		elseif choice == "ATTACK" then
+			run.pendingRivalBattle = { attackerPartyId = party.partyId, defenderPartyId = other.partyId,
+				defenderSnapshots = _AsyncSnapshotLogic:CopyValue(other.snapshots or {}) }
+			party.pendingEncounter = { kind = "NONE" }
+			return "RIVAL_REPLAY"
+		end
+		return "SQUAD_ENCOUNTER"
+	end
+
+	@ExecSpace("ServerOnly")
+	method void ShareAllianceIntel(table run, table party, table other)
+		-- Implements the ShareAllianceIntel responsibility behind the manual exploration facade.
+		for nodeId, nodeType in pairs(party.discoveredNodeTypes or {}) do
+			if nodeId ~= "schemaVersion" and other.discoveredNodeTypes[nodeId] == nil then other.discoveredNodeTypes[nodeId] = nodeType end
+		end
+		for nodeId, nodeType in pairs(other.discoveredNodeTypes or {}) do
+			if nodeId ~= "schemaVersion" and party.discoveredNodeTypes[nodeId] == nil then party.discoveredNodeTypes[nodeId] = nodeType end
+		end
+		for nodeId, value in pairs(party.knownPortNodes or {}) do if nodeId ~= "schemaVersion" and value == true then other.knownPortNodes[nodeId] = true end end
+		for nodeId, value in pairs(other.knownPortNodes or {}) do if nodeId ~= "schemaVersion" and value == true then party.knownPortNodes[nodeId] = true end end
+	end
+
+	@ExecSpace("ServerOnly")
+	method void UpdateAlliances(table run, string actingPartyId)
+		-- Implements the UpdateAlliances responsibility behind the manual exploration facade.
+		if actingPartyId ~= run.playerPartyId then return end
+		for _, alliance in pairs(run.alliances or {}) do
+			if type(alliance) == "table" and alliance.state == "ACTIVE" then
+				alliance.remainingPlayerActions = math.max(0, (alliance.remainingPlayerActions or 0) - 1)
+				if alliance.remainingPlayerActions == 0 then
+					alliance.state = "EXPIRED"
+					alliance.reason = "ACTION_LIMIT"
+					local a = run.parties[alliance.partyA]
+					local b = run.parties[alliance.partyB]
+					if a ~= nil then a.allianceId = "" end
+					if b ~= nil then b.allianceId = "" end
+				end
+			end
+		end
+	end
+
+	@ExecSpace("ServerOnly")
+	method void ResolveNpcSquadCollision(table run, table entrant)
+		-- Implements the ResolveNpcSquadCollision responsibility behind the manual exploration facade.
+		local bpFull = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_BP_FULL")
+		local other = _ExplorationRunQueryLogic:FindOtherPartyAtNode(run, entrant)
+		if other == nil or other.partyId == run.playerPartyId then return end
+		local roll = _DungeonExplorationRulesLogic:HashDeterministic(run.seed + run.turn,
+			"NPC_COLLISION:" .. entrant.partyId .. ":" .. other.partyId) % bpFull
+		local cooperationChanceBp = _DungeonExplorationRulesLogic:GetCollapseCooperationChanceBp(
+			_ExplorationRuleCatalogLogic:GetInteger("MANUAL_NPC_COOPERATION_BASE_BP"),
+			run.environment.collapseActive == true)
+		if run.environment.cooperationTrace == nil then run.environment.cooperationTrace = {} end
+		if roll < cooperationChanceBp then
+			local low = entrant.partyId < other.partyId and entrant.partyId or other.partyId
+			local high = entrant.partyId < other.partyId and other.partyId or entrant.partyId
+			local allianceId = "A:" .. low .. ":" .. high
+			if run.alliances[allianceId] == nil then
+				run.alliances[allianceId] = { allianceId = allianceId, state = "ACTIVE", partyA = low, partyB = high,
+					remainingPlayerActions = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_ALLIANCE_ACTION_LIMIT"),
+					startedTurn = run.turn, reason = "NPC_POLICY" }
+				entrant.allianceId = allianceId
+				other.allianceId = allianceId
+			end
+			table.insert(run.environment.cooperationTrace, { turn = run.turn, proposerPartyId = entrant.partyId,
+				responderPartyId = other.partyId, chanceBp = cooperationChanceBp, roll = roll,
+				collapseActive = run.environment.collapseActive == true, accepted = true })
+		elseif roll < cooperationChanceBp + math.floor((bpFull - cooperationChanceBp)
+			/ _ExplorationRuleCatalogLogic:GetInteger("MANUAL_NPC_NEUTRAL_SPLIT_DIVISOR")) then
+			entrant.nodeId = entrant.lastNodeId
+			entrant.deferredNodeFunction = false
+		else
+			local scoreRange = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_NPC_SCORE_ROLL_RANGE")
+			local entrantScore = _ExplorationRunQueryLogic:PartyPower(entrant) + ((run.seed + run.turn
+				* _ExplorationRuleCatalogLogic:GetInteger("MANUAL_NPC_SCORE_ENTRANT_TURN_WEIGHT")) % scoreRange)
+			local otherScore = _ExplorationRunQueryLogic:PartyPower(other) + ((run.seed + run.turn
+				* _ExplorationRuleCatalogLogic:GetInteger("MANUAL_NPC_SCORE_OTHER_TURN_WEIGHT")) % scoreRange)
+			local loser = entrantScore >= otherScore and other or entrant
+			local winner = loser == entrant and other or entrant
+			loser.state = "DEFEATED"
+			winner.resourceScore = (winner.resourceScore or 0)
+				+ _ExplorationRuleCatalogLogic:GetInteger("MANUAL_NPC_COLLISION_WIN_RESOURCE")
+		end
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildRivalCombatEncounter(table rivalSnapshots)
+		-- Adapts immutable rival combatants to the existing deterministic PARTY-vs-MONSTER simulator boundary
+		-- while preserving their selected skills, equipment-derived values, role range, and remaining HP.
+		local bpFull = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_BP_FULL")
+		local defaultStat = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_RIVAL_DEFAULT_STAT")
+		local monsters = {}
+		for index, snapshot in ipairs(rivalSnapshots or {}) do
+			local stats = snapshot.stats or {}
+			local equipment = snapshot.equipmentBonuses or {}
+			local profile = _HeadlessCombatLogic:ResolvePartyProfile(snapshot, index)
+			local skillChoice = _HeadlessCombatLogic:ResolvePartySkill(snapshot, index, profile.ownerIndex)
+			local fullMaxHp = snapshot.maxHp or (_CombatFormulaLogic:ComputeMaxHp(snapshot) + (equipment.maxHp or 0))
+			local currentHpBp = math.max(0, math.min(bpFull, snapshot.currentHpBp or bpFull))
+			local currentMaxHp = math.max(_ExplorationRuleCatalogLogic:GetInteger("MANUAL_RIVAL_MIN_CURRENT_HP"),
+				math.floor(fullMaxHp * currentHpBp / bpFull))
+			table.insert(monsters, { id = "R0" .. tostring(index), monsterId = "RIVAL_CHARACTER_" .. tostring(index),
+				maxHp = currentMaxHp, fullMaxHp = fullMaxHp, currentHpBp = currentHpBp,
+				attack = math.max(_ExplorationRuleCatalogLogic:GetInteger("MANUAL_RIVAL_MIN_ATTACK"),
+					snapshot.attack or (_CombatFormulaLogic:ComputeAttack(snapshot) + (equipment.attack or 0))),
+				magic = math.max(_ExplorationRuleCatalogLogic:GetInteger("MANUAL_RIVAL_MIN_MAGIC"),
+					snapshot.magic or (_CombatFormulaLogic:ComputeMagic(snapshot) + (equipment.magic or 0))),
+				defense = snapshot.defense or (_ExplorationRuleCatalogLogic:GetInteger("MANUAL_RIVAL_DEFENSE_BASE")
+					+ (stats.vit or defaultStat) + (equipment.defense or 0)),
+				resist = snapshot.resist or (_ExplorationRuleCatalogLogic:GetInteger("MANUAL_RIVAL_DEFENSE_BASE")
+					+ (stats.sense or defaultStat) + (equipment.resist or 0)),
+				dodgeBp = snapshot.dodgeBp or ((stats.agi or defaultStat)
+					* _ExplorationRuleCatalogLogic:GetInteger("MANUAL_RIVAL_DODGE_PER_AGI_BP") + (equipment.dodgeBp or 0)),
+				criticalBp = snapshot.criticalBp or (_ExplorationRuleCatalogLogic:GetInteger("MANUAL_RIVAL_CRITICAL_BASE_BP")
+					+ (equipment.criticalBp or 0)),
+				positionMilli = snapshot.positionMilli or (_ExplorationRuleCatalogLogic:GetInteger("MANUAL_RIVAL_POSITION_BASE_MILLI")
+					+ (index - 1) * _ExplorationRuleCatalogLogic:GetInteger("MANUAL_RIVAL_POSITION_STEP_MILLI")),
+				speedPerTick = profile.speedPerTick,
+				rangeMilli = profile.rangeMilli, preferredRangeMilli = profile.preferredRangeMilli,
+				statusReductionBp = snapshot.statusReductionBp or ((stats.sense or defaultStat)
+					* _ExplorationRuleCatalogLogic:GetInteger("MANUAL_RIVAL_STATUS_REDUCTION_PER_SENSE_BP")
+					+ (equipment.statusReductionBp or 0)),
+				attackIntervalMs = equipment.attackIntervalMs
+					or _ExplorationRuleCatalogLogic:GetInteger("MANUAL_RIVAL_ATTACK_INTERVAL_MS"),
+				attackType = equipment.attackType or "",
+				boss = false, element = profile.defenseElement or "", attackElement = profile.attackElement,
+				elementShareBp = profile.elementShareBp, skill = skillChoice.skill, skillSource = skillChoice.source,
+				aiProfile = snapshot.aiProfile })
+		end
+		return { kind = "RIVAL", monsters = monsters }
+	end
+
+end

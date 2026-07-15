@@ -109,8 +109,13 @@ script MailboxUILogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method void OnUpdate(number delta)
-		-- Kept as a lifecycle contract; authoritative responses are event-driven.
+	method void OnEndPlay()
+		if self.Handlers == nil then return end
+		self.CloseButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.close)
+		self.RefreshButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.refresh)
+		self.ReadButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.read)
+		for slot, button in ipairs(self:GetMailButtons()) do button.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.rows[slot]) end
+		self.Handlers = nil
 	end
 
 	@ExecSpace("ClientOnly")
@@ -128,16 +133,6 @@ script MailboxUILogic extends Logic
 		self.SelectedIndex = 0
 		self.StatusText.Text = #self.Mails > 0 and (_PresentationCopyCatalogLogic:Text("ui.mailbox.008") .. tostring(#self.Mails) .. _PresentationCopyCatalogLogic:Text("ui.mailbox.009")) or _PresentationCopyCatalogLogic:Text("ui.mailbox.010")
 		self:Render()
-	end
-
-	@ExecSpace("ClientOnly")
-	method void OnEndPlay()
-		if self.Handlers == nil then return end
-		self.CloseButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.close)
-		self.RefreshButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.refresh)
-		self.ReadButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.read)
-		for slot, button in ipairs(self:GetMailButtons()) do button.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.rows[slot]) end
-		self.Handlers = nil
 	end
 
 end

@@ -72,7 +72,7 @@ script SharedEndgameStorageLogic extends Logic
 		if depth > self.MaxJsonDepth then return { ok = false, code = "PAYLOAD_DEPTH_INVALID", path = path } end
 		if ancestors[value] == true then return { ok = false, code = "PAYLOAD_CYCLE_INVALID", path = path } end
 		ancestors[value] = true
-
+		
 		local keyCount = 0
 		local numericCount = 0
 		local stringCount = 0
@@ -102,7 +102,7 @@ script SharedEndgameStorageLogic extends Logic
 			ancestors[value] = nil
 			return { ok = false, code = "PAYLOAD_SPARSE_ARRAY", path = path }
 		end
-
+		
 		local result = {}
 		local resultCount = 0
 		if numericCount > 0 then
@@ -220,11 +220,41 @@ script SharedEndgameStorageLogic extends Logic
 		local keyInfo = DataStorageKeyInfo(safeSnapshot.snapshotId, tostring(safeSnapshot.version), "PublicSnapshot")
 		local code = storage:SetByInfoAndWait(keyInfo, valid.raw)
 		if code ~= 0 then return { ok = false, code = "SNAPSHOT_SAVE_" .. tostring(code), durable = true } end
+		-- The sortable index contains only public snapshot id -> combat power. Full combat facts remain
+		-- in GlobalDataStorage and are batch-read only for the bounded power range selected below.
+		local powerIndex = _DataStorageService:GetSortableDataStorage(self.SnapshotStorageName .. ":PowerIndex")
+		local indexCode = powerIndex:SetAndWait(safeSnapshot.snapshotId, math.max(0, safeSnapshot.power or 0))
+		if indexCode ~= 0 then
+			return { ok = false, code = "SNAPSHOT_INDEX_SAVE_" .. tostring(indexCode), durable = true }
+		end
 		return { ok = true, code = "OK", durable = true, snapshot = safeSnapshot }
 	end
 
 	@ExecSpace("ServerOnly")
-	method table QuerySnapshots(integer nowUtcMs, string excludeSnapshotId, integer limit)
+	method void AppendIndexedSnapshotKeys(any powerIndex, integer minimumPower, integer maximumPower,
+		integer maximumCount, table keys, table seen)
+		if maximumCount <= 0 or maximumPower < minimumPower then return end
+		local code, pages = powerIndex:GetSortedAndWait(SortDirection.Ascending,
+			math.max(0, minimumPower), math.max(0, maximumPower))
+		if code ~= 0 or pages == nil then return end
+		while #keys < maximumCount do
+			for _, item in pairs(pages:GetCurrentPageDatas() or {}) do
+				local key = item.KeyInfo ~= nil and item.KeyInfo.Key or ""
+				if key ~= "" and seen[key] ~= true then
+					seen[key] = true
+					table.insert(keys, key)
+					if #keys >= maximumCount then break end
+				end
+			end
+			if #keys >= maximumCount or pages.IsLastPage then break end
+			local pageCode = pages:LoadNextPageAndWait()
+			if pageCode ~= 0 then break end
+			pages:MoveToNextPageAndWait()
+		end
+	end
+
+	@ExecSpace("ServerOnly")
+	method table QuerySnapshots(integer nowUtcMs, string excludeSnapshotId, integer limit, integer targetPower)
 		if not self:EnsurePolicy() then return { ok = false, code = "STORAGE_POLICY_NOT_READY", snapshots = {} } end
 		self:EnsureMakerCaches()
 		local rows = {}
@@ -235,21 +265,52 @@ script SharedEndgameStorageLogic extends Logic
 				if id ~= excludeSnapshotId and usable then table.insert(rows, snapshot) end
 			end
 		else
-			local storage = _DataStorageService:GetGlobalDataStorage(self.SnapshotStorageName)
-			local code, pages = storage:GetPagesAndWait("PublicSnapshot")
-			if code ~= 0 or pages == nil then return { ok = false, code = "SNAPSHOT_QUERY_" .. tostring(code), snapshots = {} } end
-			while true do
-				local items = pages:GetCurrentPageDatas()
-				for _, item in pairs(items) do
-					local snapshot = _HttpService:JSONDecode(item.Value)
-					local usable = snapshot ~= nil and (snapshot.version or 0) >= 1
-						and (snapshot.expiresAtUtcMs or 0) > nowUtcMs and (snapshot.privateUserId or "") == ""
-					if usable and snapshot.snapshotId ~= excludeSnapshotId then table.insert(rows, snapshot) end
+			local targetCount = math.max(1, math.min(limit, self.SnapshotQueryLimitMax))
+			local scale = _SnapshotMatchCatalogLogic:GetRuleInteger("POWER_RATIO_SCALE")
+			local minPercent = _SnapshotMatchCatalogLogic:GetRuleInteger("MIN_MATCH_PERCENT")
+			local similarMinPercent = _SnapshotMatchCatalogLogic:GetRuleInteger("SIMILAR_MIN_PERCENT")
+			local similarMaxPercent = _SnapshotMatchCatalogLogic:GetRuleInteger("SIMILAR_MAX_PERCENT")
+			local highMaxPercent = _SnapshotMatchCatalogLogic:GetRuleInteger("HIGH_MAX_PERCENT")
+			if targetPower <= 0 or scale <= 0 or minPercent <= 0 or highMaxPercent <= 0 then
+				return { ok = true, code = "OK", durable = true, snapshots = {} }
+			end
+			local powerIndex = _DataStorageService:GetSortableDataStorage(self.SnapshotStorageName .. ":PowerIndex")
+			local keys = {}
+			local seen = {}
+			-- Query each authored matchmaking band independently. This keeps I/O bounded while
+			-- retaining lower/similar/stronger candidates for the existing match policy.
+			self:AppendIndexedSnapshotKeys(powerIndex,
+				math.floor(targetPower * similarMinPercent / scale),
+				math.floor(targetPower * similarMaxPercent / scale), targetCount, keys, seen)
+			self:AppendIndexedSnapshotKeys(powerIndex,
+				math.floor(targetPower * minPercent / scale),
+				math.max(0, math.floor(targetPower * similarMinPercent / scale) - 1), targetCount * 2, keys, seen)
+			self:AppendIndexedSnapshotKeys(powerIndex,
+				math.floor(targetPower * similarMaxPercent / scale) + 1,
+				math.floor(targetPower * highMaxPercent / scale), targetCount * 3, keys, seen)
+			if #keys > 0 then
+				local storage = _DataStorageService:GetGlobalDataStorage(self.SnapshotStorageName)
+				local code, pages = storage:BatchGetAndWait(keys)
+				if code ~= 0 or pages == nil then
+					return { ok = false, code = "SNAPSHOT_QUERY_" .. tostring(code), snapshots = {} }
 				end
-				if pages.IsLastPage then break end
-				local pageCode = pages:LoadNextPageAndWait()
-				if pageCode ~= 0 then return { ok = false, code = "SNAPSHOT_PAGE_" .. tostring(pageCode), snapshots = {} } end
-				pages:MoveToNextPageAndWait()
+				local staleKeys = {}
+				while true do
+					for _, item in pairs(pages:GetCurrentPageDatas() or {}) do
+						local snapshot = _HttpService:JSONDecode(item.Value)
+						local usable = snapshot ~= nil and (snapshot.version or 0) >= 1
+							and (snapshot.expiresAtUtcMs or 0) > nowUtcMs and (snapshot.privateUserId or "") == ""
+						if usable and snapshot.snapshotId ~= excludeSnapshotId then table.insert(rows, snapshot)
+						elseif snapshot ~= nil and (snapshot.expiresAtUtcMs or 0) <= nowUtcMs then
+							table.insert(staleKeys, snapshot.snapshotId)
+						end
+					end
+					if pages.IsLastPage then break end
+					local pageCode = pages:LoadNextPageAndWait()
+					if pageCode ~= 0 then return { ok = false, code = "SNAPSHOT_PAGE_" .. tostring(pageCode), snapshots = {} } end
+					pages:MoveToNextPageAndWait()
+				end
+				if #staleKeys > 0 then powerIndex:BatchDeleteAndWait(staleKeys) end
 			end
 		end
 		table.sort(rows, function(a, b) if a.power ~= b.power then return a.power < b.power end return a.snapshotId < b.snapshotId end)

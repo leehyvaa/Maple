@@ -13,7 +13,8 @@ script GrowthApplicationLogic extends Logic
 		return {
 			ok = domainResult.ok,
 			code = domainResult.code,
-			payloadJson = owner:GetComponent("script.PlayerDBManagerComponent"):BuildClientSnapshotJson(),
+			payloadJson = domainResult.ok
+				and owner:GetComponent("script.PlayerDBManagerComponent"):BuildClientSnapshotJson() or "",
 			version = version or 0
 		}
 	end
@@ -29,8 +30,7 @@ script GrowthApplicationLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method table SetCustomPolicy(Entity owner, string characterId, string primaryKey, string secondaryKeyA,
-		string secondaryKeyB, integer expectedVersion, string clientActionId)
+	method table SetCustomPolicy(Entity owner, string characterId, string primaryKey, string secondaryKeyA, string secondaryKeyB, integer expectedVersion, string clientActionId)
 		-- Validates and applies the scalar one-primary/two-secondary custom growth-policy contract.
 		local component = owner:GetComponent("script.CharacterDataComponent")
 		if component == nil then return { ok = false, code = "DOMAIN_MISSING", payloadJson = "", version = 0 } end
@@ -162,6 +162,7 @@ script GrowthApplicationLogic extends Logic
 			if not boosterSpent.ok then return self:Result(owner, { ok = false, code = boosterSpent.code }, 0) end
 		end
 		if result.ok and not result.duplicate then
+			_CharacterPersistencePolicyLogic:NormalizeResolvedOffers(data)
 			data.dataVersion += 1
 			component.PayloadJson = _HttpService:JSONEncode(data)
 			local boosterMutated = boosterSpent ~= nil and boosterSpent.mutated
@@ -187,8 +188,10 @@ script GrowthApplicationLogic extends Logic
 		local component = owner:GetComponent("script.CharacterDataComponent")
 		local data = component:GetData()
 		local versionBefore = data ~= nil and data.dataVersion or 0
-		data.appliedOps = data.appliedOps or { schemaVersion = 1 }
-		if data.appliedOps[clientActionId] == true then return self:Result(owner, { ok = true, code = "OK" }, data.dataVersion) end
+		_CharacterPersistencePolicyLogic:NormalizeOperationLedger(data)
+		if _CharacterPersistencePolicyLogic:HasOperation(data, clientActionId) then
+			return self:Result(owner, { ok = true, code = "OK" }, data.dataVersion)
+		end
 		local character = self:FindCharacterInData(data, characterId)
 		if character == nil then return self:Result(owner, { ok = false, code = "CHARACTER_NOT_FOUND" }, data.dataVersion) end
 		local unitOfWork = _PersistenceUnitOfWorkLogic:Begin(owner, {
@@ -199,7 +202,8 @@ script GrowthApplicationLogic extends Logic
 		end
 		local result = _GrowthChoiceLogic:ResolveSkillChoice(character, offerId, selectedSkillId, replaceSlot, fragmentOther)
 		if result.ok and not result.duplicate then
-			data.appliedOps[clientActionId] = true
+			_CharacterPersistencePolicyLogic:MarkOperation(data, clientActionId)
+			_CharacterPersistencePolicyLogic:NormalizeResolvedOffers(data)
 			data.dataVersion += 1
 			component.PayloadJson = _HttpService:JSONEncode(data)
 			local committed = _PersistenceUnitOfWorkLogic:Commit(unitOfWork, "GROWTH_SKILL_CHOICE", false, false)
@@ -217,8 +221,10 @@ script GrowthApplicationLogic extends Logic
 		local component = owner:GetComponent("script.CharacterDataComponent")
 		local data = component:GetData()
 		local versionBefore = data ~= nil and data.dataVersion or 0
-		data.appliedOps = data.appliedOps or { schemaVersion = 1 }
-		if data.appliedOps[clientActionId] == true then return self:Result(owner, { ok = true, code = "OK" }, data.dataVersion) end
+		_CharacterPersistencePolicyLogic:NormalizeOperationLedger(data)
+		if _CharacterPersistencePolicyLogic:HasOperation(data, clientActionId) then
+			return self:Result(owner, { ok = true, code = "OK" }, data.dataVersion)
+		end
 		local character = self:FindCharacterInData(data, characterId)
 		if character == nil then return self:Result(owner, { ok = false, code = "CHARACTER_NOT_FOUND" }, data.dataVersion) end
 		local unitOfWork = _PersistenceUnitOfWorkLogic:Begin(owner, {
@@ -229,7 +235,8 @@ script GrowthApplicationLogic extends Logic
 		end
 		local result = _GrowthChoiceLogic:RejectSkillChoice(character, offerId, rejectedSkillId)
 		if result.ok and not result.duplicate then
-			data.appliedOps[clientActionId] = true
+			_CharacterPersistencePolicyLogic:MarkOperation(data, clientActionId)
+			_CharacterPersistencePolicyLogic:NormalizeResolvedOffers(data)
 			data.dataVersion += 1
 			component.PayloadJson = _HttpService:JSONEncode(data)
 			local committed = _PersistenceUnitOfWorkLogic:Commit(unitOfWork, "GROWTH_SKILL_REJECT", false, false)
@@ -243,8 +250,7 @@ script GrowthApplicationLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method table SetPresetPolicy(Entity owner, string characterId, string policyKind,
-		integer expectedVersion, string clientActionId)
+	method table SetPresetPolicy(Entity owner, string characterId, string policyKind, integer expectedVersion, string clientActionId)
 		local characters = owner:GetComponent("script.CharacterDataComponent")
 		if characters == nil then
 			return { ok = false, code = "DOMAIN_MISSING", payloadJson = "", version = expectedVersion }
