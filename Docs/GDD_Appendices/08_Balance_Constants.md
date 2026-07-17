@@ -270,15 +270,17 @@
 | 보스 실패 | 45% | 55% |
 | 던전 폐쇄 | 40% | 60% |
 
-## 보상 충전
+## 수동 탐험 보상 충전 / 자동 탐험 대기
 
 | 키 | 값 |
 |----|---:|
 | `REWARD_CHARGE_MAX` | 4 |
 | `REWARD_CHARGE_REGEN_SEC` | 21,600초(6시간) |
-| `REWARDED_RUN_CHARGE_COST` | 1 |
+| `MANUAL_REWARDED_RUN_CHARGE_COST` | 1 |
+| `AUTO_REWARDED_RUN_CHARGE_COST` | 0 |
 | `PRACTICE_RUN_PERSISTENT_REWARD_RATE` | 0% |
-| `AUTO_SLOT_BONUS_AFFECTS_CHARGE` | false |
+| `AUTO_QA_DURATION_SEC` | 60초 |
+| `AUTO_RELEASE_DURATION_POLICY` | 던전별 수시간, 출시 밸런스에서 확정 |
 
 ## 보급품
 
@@ -381,7 +383,8 @@
 | 7일 주요 재화 순저축률 | 8~20% | 비용보다 먼저 과다 드롭 원인 확인 |
 | 수동 탐험 평균 보상 우위 | 자동 대비 5~15% | 미니게임 배율·위험 선택 보상 |
 | 같은 레벨 무속성 무기 30초 평타 DPS 편차 | 15% 이하 | 무기 기본 공격력 우선 조정 |
-| 지속 가능한 정상 보상 탐험 공급 | 계정당 하루 4회 | 충전 회복/중복 소비 원장 확인 |
+| 지속 가능한 수동 정상 보상 공급 | 계정당 하루 4회 | 수동 충전 회복/중복 소비 원장 확인 |
+| 지속 가능한 자동 정상 보상 공급 | `슬롯 수 × 24시간 ÷ 던전 대기시간` | 60초 QA 값은 경제 검증에서 제외 |
 | 2차 승급 인장 6개 | 중급 보스 약 9~14회 | 40% 드롭과 2실패 보호 확인 |
 | 3차 승급 초월 핵 3개 | 상급 보스 약 14~20회 | 12% 드롭과 7실패 보호 확인 |
 
@@ -415,6 +418,7 @@ AI_SCORE_TIE_EPSILON = 1.0
 BOSS_RECOMMENDED_POWER_BY_GRADE
 REWARD_CHARGE_MAX = 4
 REWARD_CHARGE_REGEN_SEC = 21600
+AUTO_REWARDED_RUN_CHARGE_COST = 0
 LUCK_MAX_ADDED_RATE_PP = 15
 REST_PORT_OPEN_TURN_BY_GRADE
 INJURY_SEVERITY_RATE_BY_CAUSE

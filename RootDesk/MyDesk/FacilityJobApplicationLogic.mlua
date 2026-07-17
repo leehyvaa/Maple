@@ -81,8 +81,7 @@ script FacilityJobApplicationLogic extends Logic
 		end
 		local rivalCandidates = rivalQuery.ok and (rivalQuery.snapshots or {}) or {}
 		local unitOfWork = _PersistenceUnitOfWorkLogic:Begin(owner, {
-			{ target = pending, domainKey = _PersistenceDomainRegistryLogic.PendingJobsKey },
-			{ target = resources, domainKey = _PersistenceDomainRegistryLogic.ResourcesKey }
+			{ target = pending, domainKey = _PersistenceDomainRegistryLogic.PendingJobsKey }
 		})
 		if not unitOfWork.ok then
 			return self:Result({ ok = false, code = unitOfWork.code, mutated = false }, "", 0)
@@ -98,7 +97,8 @@ script FacilityJobApplicationLogic extends Logic
 			log("DE-APP AUTO_SNAPSHOT_PUBLISH query=" .. tostring(rivalQuery.code) .. " publish=" .. tostring(publish.code))
 		end
 		local clientJob = result.job ~= nil and pending:ProjectAutoJobForClient(result.job, false) or nil
-		local payloadJson = clientJob ~= nil and _HttpService:JSONEncode({ job = clientJob }) or ""
+		local payload = clientJob ~= nil and pending:CopyJsonSafe({ job = clientJob }) or nil
+		local payloadJson = payload ~= nil and _HttpService:JSONEncode(payload) or ""
 		log("DE-APP JOB_START squad=" .. squadId .. " dungeon=" .. dungeonId .. " directive=" .. directive .. " code=" .. result.code)
 		return self:Result(result, payloadJson, result.job ~= nil and result.job.version or 0)
 	end
@@ -118,7 +118,8 @@ script FacilityJobApplicationLogic extends Logic
 		self:FinalizeUnitOfWork(unitOfWork, result, "AUTO_LAZY_READY", false, "PendingJobs")
 		if result.saveOk == false then result.job = nil end
 		local clientJob = result.job ~= nil and pending:ProjectAutoJobForClient(result.job, false) or nil
-		local payloadJson = clientJob ~= nil and _HttpService:JSONEncode({ job = clientJob, serverNowUtcMs = nowUtcMs }) or ""
+		local payload = clientJob ~= nil and pending:CopyJsonSafe({ job = clientJob, serverNowUtcMs = nowUtcMs }) or nil
+		local payloadJson = payload ~= nil and _HttpService:JSONEncode(payload) or ""
 		return self:Result(result, payloadJson, result.job ~= nil and result.job.version or 0)
 	end
 
@@ -137,13 +138,6 @@ script FacilityJobApplicationLogic extends Logic
 		local result = pending:CancelAutoExploration(
 			squadId, jobId, clientActionId)
 		if result.ok and result.mutated then
-			if result.cancelledRewardMode == "STANDARD" then
-				result.chargeRefund = resources:RefundRewardCharge(
-					"auto-charge-refund:" .. clientActionId, DateTime.UtcNow.Elapsed)
-				if not result.chargeRefund.ok then
-					result.ok = false result.code = result.chargeRefund.code result.mutated = false
-				end
-			end
 			if result.ok and result.cancelledAcceleratorConsumed == true then
 				result.acceleratorRefund = resources:AddWalletOnce(
 					"auto-accelerator-refund:" .. clientActionId, { exploration_accelerator = 1 })
@@ -158,6 +152,21 @@ script FacilityJobApplicationLogic extends Logic
 			job = pending:ProjectAutoJobForClient(result.job, false), saveOk = result.saveOk == true })
 		log("DE-APP JOB_CANCEL squad=" .. squadId .. " job=" .. jobId .. " code=" .. result.code
 			.. " saveOk=" .. tostring(result.saveOk == true))
+		return self:Result(result, payloadJson, 0)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table AcknowledgeAutoExploration(Entity owner, string squadId, string jobId, string clientActionId)
+		-- Commits removal of a viewed terminal auto-job without touching its archived result.
+		local pending = owner:GetComponent("script.PendingJobComponent")
+		if pending == nil then return self:Result({ ok = false, code = "DOMAIN_MISSING", mutated = false }, "", 0) end
+		local unitOfWork = _PersistenceUnitOfWorkLogic:Begin(owner, {
+			{ target = pending, domainKey = _PersistenceDomainRegistryLogic.PendingJobsKey }
+		})
+		if not unitOfWork.ok then return self:Result({ ok = false, code = unitOfWork.code, mutated = false }, "", 0) end
+		local result = pending:AcknowledgeAutoExploration(squadId, jobId, clientActionId)
+		self:FinalizeUnitOfWork(unitOfWork, result, "AUTO_SETTLEMENT_ACK", false, "PendingJobs")
+		local payloadJson = _HttpService:JSONEncode({ job = result.job, saveOk = result.saveOk == true })
 		return self:Result(result, payloadJson, 0)
 	end
 

@@ -605,10 +605,10 @@ login/query/claim
 
 ### 11.1 계정·재화
 
-- PlayerCoreData와 PlayerResourceData를 Player Entity의 서버 Component가 소유한다. 보상 충전·재화·캐시샵/아이템샵 편의권·월정액·시즌 상태는 현재 `Resources` stable key 안의 bounded 하위 구조다.
+- PlayerCoreData와 PlayerResourceData를 Player Entity의 서버 Component가 소유한다. 수동 탐험 보상 충전·재화·캐시샵/아이템샵 편의권·월정액·시즌 상태는 현재 `Resources` stable key 안의 bounded 하위 구조다. 자동 탐험은 보상 충전 원장을 읽거나 변경하지 않는다.
 - 재화 증감은 ServerOnly다.
 - 음수 잔액을 허용하지 않는다.
-- 충전 회복은 UTC deadline으로 계산한다.
+- 수동 탐험 충전 회복은 UTC deadline으로 계산한다.
 - operationId로 중복 지급·차감을 막는다.
 - 일반 재화·충전은 공식 Resource package를 우선 검토한다.
 

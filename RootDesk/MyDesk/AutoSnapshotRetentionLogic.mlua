@@ -25,14 +25,15 @@ script AutoSnapshotRetentionLogic extends Logic
 	method table BuildArchiveRecord(table job, table simulation, integer completedAtUtcMs)
 		self:EnsurePolicy()
 		local report = simulation.report or (simulation.run ~= nil and simulation.run.resultReport or {})
+		local frozen = job.dispatchSnapshot or job.snapshot or {}
 		local detailedInput = { schemaVersion = 1, explorationId = job.jobId, userPartyId = job.snapshot.squadId,
 			dungeonId = job.dungeonId, nodeMapId = job.nodeMapId, directive = job.directive,
 			startedAtUtcMs = job.startedAtUtcMs, completeAtUtcMs = job.completeAtUtcMs, seed = job.seed,
-			partySnapshot = job.snapshot.combatants, rivalRoster = job.snapshot.rivalRoster,
-			dungeonLayout = job.snapshot.dungeonLayout, equipmentSkillSummary = job.snapshot.equipmentSkillSummary,
-			environmentSnapshot = job.snapshot.environmentSnapshot,
-			weeklySeed = job.snapshot.weeklySeed, weeklyMutation = job.snapshot.weeklyMutation,
-			consumableBuffSnapshot = job.snapshot.consumableBuffSnapshot }
+			partySnapshot = frozen.combatants, rivalRoster = frozen.rivalRoster,
+			dungeonLayout = frozen.dungeonLayout, equipmentSkillSummary = frozen.equipmentSkillSummary,
+			environmentSnapshot = frozen.environmentSnapshot,
+			weeklySeed = frozen.weeklySeed, weeklyMutation = frozen.weeklyMutation,
+			consumableBuffSnapshot = frozen.consumableBuffSnapshot }
 		local simulationRun = simulation.run or {}
 		return { schemaVersion = 2, explorationId = job.jobId,
 			storageKey = job.snapshotStorageKey or ("auto-snapshot:" .. tostring(job.jobId)),
@@ -41,7 +42,9 @@ script AutoSnapshotRetentionLogic extends Logic
 				dungeonId = job.dungeonId, dungeonName = job.dungeonName,
 				memberIds = job.snapshot.memberIds, decisionTrace = simulationRun.decisionTrace or {},
 				parties = simulationRun.parties or {}, playerPartyId = simulationRun.playerPartyId or "",
-				graph = simulationRun.graph or {}, environment = simulationRun.environment or {} },
+				graph = simulationRun.graph or {}, environment = simulationRun.environment or {},
+				nodeStates = simulationRun.nodeStates or {},
+				battleReplays = simulationRun.autoBattleReplays or {} },
 			resultSummary = report.summary or {}, report = report }
 	end
 
@@ -52,16 +55,22 @@ script AutoSnapshotRetentionLogic extends Logic
 		local player = owner ~= nil and owner.PlayerComponent or nil
 		local profileCode = player ~= nil and (player.ProfileCode or "") or ""
 		if profileCode == "" then return { ok = false, code = "AUTO_ARCHIVE_OWNER_MISSING" } end
+		-- A replay run contains runtime-only tables produced by the manual simulation.
+		-- Persist the same JSON-safe projection used for a dispatch snapshot so replay
+		-- archival never fails after rewards have already been staged.
+		local pending = owner:GetComponent("script.PendingJobComponent")
+		local jsonSafeRecord = pending ~= nil and pending:CopyJsonSafe(record) or nil
+		if jsonSafeRecord == nil then return { ok = false, code = "AUTO_ARCHIVE_SERIALIZATION_INVALID" } end
 		local storage = _DataStorageService:GetUserDataStorage(profileCode)
-		local code = storage:SetAndWait(record.storageKey, _HttpService:JSONEncode(record))
+		local code = storage:SetAndWait(jsonSafeRecord.storageKey, _HttpService:JSONEncode(jsonSafeRecord))
 		if code ~= 0 then return { ok = false, code = "AUTO_ARCHIVE_SAVE_" .. tostring(code) } end
-		job.snapshotStorageKey = record.storageKey
-		job.snapshotPurgeAtUtcMs = record.purgeAtUtcMs
+		job.snapshotStorageKey = jsonSafeRecord.storageKey
+		job.snapshotPurgeAtUtcMs = jsonSafeRecord.purgeAtUtcMs
 		job.snapshotRetained = true
 		log("DE-GDD10 AUTO_SNAPSHOT_ARCHIVED storage=separate-key job=" .. tostring(job.jobId)
-			.. " purgeAt=" .. tostring(record.purgeAtUtcMs))
-		return { ok = true, code = "OK", record = record, storageKey = record.storageKey,
-			purgeAtUtcMs = record.purgeAtUtcMs }
+			.. " purgeAt=" .. tostring(jsonSafeRecord.purgeAtUtcMs))
+		return { ok = true, code = "OK", record = jsonSafeRecord, storageKey = jsonSafeRecord.storageKey,
+			purgeAtUtcMs = jsonSafeRecord.purgeAtUtcMs }
 	end
 
 	@ExecSpace("ServerOnly")

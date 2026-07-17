@@ -193,9 +193,19 @@ script ExplorationSettlementApplicationLogic extends Logic
 			job.state = "SIMULATING"
 			job.version += 1
 			table.insert(job.transitionTrace, { state = "SIMULATING", atUtcMs = DateTime.UtcNow.Elapsed })
-			local rivalRoster = job.snapshot.rivalRoster or _AutoExplorationLogic:BuildLegacyNpcRivalRoster(job.seed)
+			local frozenSnapshot = nil
+			if (job.dispatchStorageKey or "") ~= "" then
+				frozenSnapshot = _AutoSnapshotRetentionLogic:LoadArchive(owner, job.dispatchStorageKey)
+			end
+			if frozenSnapshot == nil then
+				job.state = "CLAIMABLE"
+				job.version = claimableVersion
+				while #(job.transitionTrace or {}) > transitionCount do table.remove(job.transitionTrace) end
+				result = { ok = false, code = "AUTO_DISPATCH_SNAPSHOT_MISSING", mutated = false, job = job }
+			else
+			local rivalRoster = frozenSnapshot.rivalRoster or _AutoExplorationLogic:BuildLegacyNpcRivalRoster(job.seed)
 			local simulation = _AutoExplorationLogic:SimulateWithFrozenSnapshot(job.seed,
-				job.snapshot.combatants, job.directive, rivalRoster, job.dungeonId, job.snapshot)
+				frozenSnapshot.combatants, job.directive, rivalRoster, job.dungeonId, frozenSnapshot)
 			if not simulation.ok then
 				job.state = "CLAIMABLE"
 				job.version = claimableVersion
@@ -205,7 +215,7 @@ script ExplorationSettlementApplicationLogic extends Logic
 				local run = { schemaVersion = 1, runId = job.jobId, seed = job.seed,
 				winner = simulation.winner, state = "FINISHED_UNCLAIMED",
 				rewardMode = job.rewardMode or "STANDARD", memberIds = job.snapshot.memberIds,
-				combatantSnapshots = job.snapshot.combatants,
+				combatantSnapshots = frozenSnapshot.combatants,
 				combat = { status = "COMPLETE", endTick = simulation.run.turn }, autoSimulation = simulation }
 				local settled = _SettlementLogic:ResumeAll(run, resources, inventory, characters, history)
 				if not settled.ok then
@@ -225,7 +235,9 @@ script ExplorationSettlementApplicationLogic extends Logic
 					end
 				else
 					local completedAtUtcMs = DateTime.UtcNow.Elapsed
+					job.dispatchSnapshot = frozenSnapshot
 					local archive = _AutoSnapshotRetentionLogic:Archive(owner, data, job, simulation, completedAtUtcMs)
+					job.dispatchSnapshot = nil
 					if not archive.ok then
 						-- Reward and progression mutations are still only staged, so an archive failure
 						-- rolls the whole settlement back to the claimable checkpoint.
@@ -239,12 +251,12 @@ script ExplorationSettlementApplicationLogic extends Logic
 						job.version += 1
 						job.result = { status = "COMPLETE", code = settled.code,
 						signature = simulation.signature, traceCount = simulation.traceCount,
-						settlement = settled.settlement, report = simulation.report,
+						settlement = settled.settlement, report = archive.record.report or simulation.report,
 						snapshotStorageKey = archive.storageKey, snapshotPurgeAtUtcMs = archive.purgeAtUtcMs,
-						replay = { schemaVersion = 1, dungeonId = job.dungeonId, dungeonName = job.dungeonName,
-							memberIds = job.snapshot.memberIds, decisionTrace = simulation.run.decisionTrace,
-							parties = simulation.run.parties, playerPartyId = simulation.run.playerPartyId,
-							graph = simulation.run.graph, environment = simulation.run.environment } }
+						-- Archive already projects replay data to JSON-safe values. Reusing that
+						-- projection keeps both persisted job data and the client replay payload valid.
+						replay = archive.record.replay or { schemaVersion = 1,
+							dungeonId = job.dungeonId, dungeonName = job.dungeonName } }
 						table.insert(job.transitionTrace, { state = "SETTLEMENT", atUtcMs = completedAtUtcMs })
 						pending:MarkAppliedOperation(data, clientActionId)
 						data.dataVersion += 1
@@ -262,6 +274,7 @@ script ExplorationSettlementApplicationLogic extends Logic
 						end
 					end
 				end
+			end
 			end
 		end
 		if result ~= nil and result.ok and result.job ~= nil then

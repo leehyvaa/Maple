@@ -535,6 +535,10 @@ script ExpeditionPresentationUILogic extends Logic
 		            _UIScreenStateLogic:Navigate("RESUME_MANUAL", "")
 		            return
 		        end
+		        if self.ReplayOwner == "AUTO" then
+		            _UIScreenStateLogic:Navigate("RESUME_AUTO_REPLAY", "")
+		            return
+		        end
 		        if self.CurrentNodeId ~= "N02" or not self.ReplayComplete then return end
 		        self:GetBridge():RequestChooseNode(
 		            self.CurrentRunId,
@@ -599,14 +603,14 @@ script ExpeditionPresentationUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void SetCombatPresentation(boolean active)
-		        -- Combat reveals the imported Ellinia world directly. Synthetic full-screen
-		        -- backdrops and fake ground strips stay disabled.
+		        -- Combat reveals the imported Ellinia world while retaining the authored
+		        -- window that owns BattlePanel, AvatarStage, unit HUDs, and replay captions.
 		        self.Backdrop.Enable = not active
 		        self.BackdropForest.Enable = false
 		        self.BattleSceneBackdrop.Enable = false
 		        self.BattleSky.Enable = false
 		        self.BattleGround.Enable = false
-		        self.MainWindow.Enable = false
+		        self.MainWindow.Enable = active
 		        self.NodeHeader.Enable = not active
 		        self.SkillEffectEntity.Enable = false
 		        if not active then self:StopMotionInterpolation() end
@@ -690,10 +694,15 @@ script ExpeditionPresentationUILogic extends Logic
 		self.RoutePanel.Enable = false
 		self.BattlePanel.Enable = true
 		self.AvatarStage.Enable = true
+		self.ReplayExitButton.Entity.Enable = self.ReplayOwner ~= "AUTO"
+		self.SpeedButton.Entity.Enable = self.ReplayOwner ~= "AUTO"
 		local context = self:BuildReplayContext()
 		_ExpeditionReplayCuePresenterLogic:PrepareReplay(context, replay)
 		self:SyncReplayContext(context)
 		self:StartMotionInterpolation()
+		log("DE-PRESENTATION BATTLE_VIEW_VISIBLE mainWindow=" .. tostring(self.MainWindow.Enable)
+			.. " battlePanel=" .. tostring(self.BattlePanel.Enable)
+			.. " avatarStage=" .. tostring(self.AvatarStage.Enable))
 	end
 
 	@ExecSpace("ClientOnly")
@@ -913,6 +922,16 @@ script ExpeditionPresentationUILogic extends Logic
 		local context = self:BuildReplayContext()
 		_ExpeditionReplayCuePresenterLogic:CompleteCombatReplay(context, winner, tick)
 		self:SyncReplayContext(context)
+		if self.ReplayOwner == "AUTO" then
+			-- Automatic combat releases every battle-owned layer before the observer
+			-- map resumes; otherwise the completed battle covers the map/settlement.
+			self.BattlePanel.Enable = false
+			self.AvatarStage.Enable = false
+			self.MainWindow.Enable = false
+			self.NodeScreen.Enable = false
+			log("DE-PRESENTATION AUTO_BATTLE_VIEW_RELEASED")
+			_UIScreenStateLogic:Navigate("RESUME_AUTO_REPLAY", "")
+		end
 	end
 
 	@ExecSpace("ClientOnly")

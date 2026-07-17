@@ -665,7 +665,12 @@ script SettlementLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method void AddFact(table settlement, string messageKey, table values)
 		-- Appends a locale-independent report fact.
-		table.insert(settlement.reportFacts, { messageKey = messageKey, values = values })
+		local safeValues = values
+		if safeValues == nil or next(safeValues) == nil then
+			-- MSW cannot infer whether a completely empty Lua table is a JSON array or object.
+			safeValues = { schemaVersion = 1 }
+		end
+		table.insert(settlement.reportFacts, { messageKey = messageKey, values = safeValues })
 	end
 
 	@ExecSpace("ServerOnly")

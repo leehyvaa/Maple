@@ -281,6 +281,16 @@ script GameRequestBridgeComponent extends Component
 	end
 
 	@ExecSpace("Server")
+	method void RequestAcknowledgeAutoExploration(string squadId, string jobId, string clientActionId)
+		-- Releases a viewed automatic settlement from the selected squad.
+		local userId = senderUserId
+		local authCode = self:ValidateCaller(userId, clientActionId, true)
+		if authCode ~= "OK" then self:ReceiveResult("AcknowledgeAuto", false, authCode, "", "", 0, userId) return end
+		self:SendApplicationResult("AcknowledgeAuto", _FacilityJobApplicationLogic:AcknowledgeAutoExploration(
+			self.Entity, squadId, jobId, clientActionId), userId)
+	end
+
+	@ExecSpace("Server")
 	method void RequestAccelerateAutoExploration(string squadId, string jobId, string clientActionId)
 		-- Consumes an already-owned accelerator through the server application boundary.
 		local userId = senderUserId

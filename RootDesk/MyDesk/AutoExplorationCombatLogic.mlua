@@ -116,6 +116,12 @@ script AutoExplorationCombatLogic extends Logic
 		encounter.themeId = run.dungeonTheme or ""
 		local battle = _HeadlessCombatLogic:RunBattle(self:BuildContinuousCombatSnapshots(party),
 			encounter, battleSeed)
+		-- Keeps the already-resolved cue stream for the later no-input viewing pass.
+		if party.partyId == run.playerPartyId then
+			if run.autoBattleReplays == nil then run.autoBattleReplays = {} end
+			table.insert(run.autoBattleReplays, { turn = run.turn, partyId = party.partyId,
+				nodeId = party.nodeId, encounterKind = encounterKind, replay = battle })
+		end
 		self:ApplyContinuousBattleResult(party, battle)
 		if battle.winner == "PARTY" then
 			party.lastBattleMonsterDefeated = pendingBattleKind == "MONSTER"

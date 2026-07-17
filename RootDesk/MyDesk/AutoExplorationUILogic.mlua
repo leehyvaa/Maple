@@ -183,6 +183,7 @@ script AutoExplorationUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void Open(string payloadJson)
+		-- Opens ordinary auto-exploration state, including an in-progress timer or settlement report.
 		if payloadJson ~= nil and payloadJson ~= "" then
 			local selection = _HttpService:JSONDecode(payloadJson)
 			self.SelectedDungeonId = selection.dungeonId or self.SelectedDungeonId
@@ -210,6 +211,7 @@ script AutoExplorationUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void Dispatch()
+		-- Sends the authoritative dispatch; success returns immediately to the squad board.
 		local bridge = self:GetBridge()
 		if bridge == nil then return end
 		bridge:RequestStartAutoExploration(self.SelectedSquadId, self.SelectedDungeonId, self.SelectedDirective, "auto-start-" .. _UtilLogic:NewGuid())
@@ -360,6 +362,13 @@ script AutoExplorationUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void ReturnToSquad()
+		-- Leaves this modal and restores the squad overview.
+		if self.Job ~= nil and self.Job.state == "SETTLEMENT" and (self.Job.jobId or "") ~= "" then
+			self:GetBridge():RequestAcknowledgeAutoExploration(self.SelectedSquadId, self.Job.jobId,
+				"auto-ack-" .. _UtilLogic:NewGuid())
+			self.WaitingText.Text = "정산을 확인했습니다. 소대를 복귀시키는 중입니다."
+			return
+		end
 		self:ClearTimer()
 		self.ScreenRoot.Enable = false
 		_UIScreenStateLogic:Navigate("OPEN_DUNGEON_EXPEDITION", "")
@@ -389,13 +398,40 @@ script AutoExplorationUILogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method void OpenAndClaim(string payloadJson)
+		-- Starts the server-side completion transaction for a ready squad card immediately.
+		local selection = _HttpService:JSONDecode(payloadJson)
+		if selection == nil or (selection.jobId or "") == "" then return end
+		self.SelectedSquadId = selection.squadId or self.SelectedSquadId
+		self.SelectedDungeonId = selection.dungeonId or self.SelectedDungeonId
+		self.SelectedDungeonName = selection.dungeonName or self.SelectedDungeonName
+		self.ScreenRoot.Enable = true
+		self.Job = { jobId = selection.jobId, squadId = selection.squadId,
+			dungeonId = selection.dungeonId, dungeonName = selection.dungeonName, state = "CLAIMABLE" }
+		self.WaitingText.Text = "탐험 기록을 불러오는 중입니다."
+		self:Claim()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ShowSettlement(string payloadJson)
+		-- Renders settlement only after the automatic observation replay ends.
+		local payload = _HttpService:JSONDecode(payloadJson)
+		if payload == nil or payload.job == nil then return end
+		self.Job = payload.job
+		if self.Job.snapshot ~= nil then self.SelectedSquadId = self.Job.snapshot.squadId or self.SelectedSquadId end
+		self.ReplayActive = false
+		self.ScreenRoot.Enable = true
+		self:Render()
+	end
+
+	@ExecSpace("ClientOnly")
 	@EventSender("LocalPlayer")
 	handler OnAutoExplorationRequestResult(UIPresentationEvent event)
 		local envelope = _UIPresentationEventBusLogic:DecodePresentationEnvelope(event.Topic, event.Action, event.PayloadJson, "REQUEST_RESULT")
 		if envelope == nil then return end
 		local operation = event.Action
 		if operation ~= "StartAuto" and operation ~= "GetAuto"
-			and operation ~= "ClaimAuto" and operation ~= "CancelAuto" then return end
+			and operation ~= "ClaimAuto" and operation ~= "CancelAuto" and operation ~= "AcknowledgeAuto" then return end
 		if envelope.ok ~= true then
 			self.DirectiveText.Text = self:FormatRequestError(envelope.code or "")
 			log("DE-AUTO START_BLOCKED code=" .. tostring(envelope.code)
@@ -408,9 +444,18 @@ script AutoExplorationUILogic extends Logic
 			return
 		end
 		self.Job = payload.job
-		if operation == "CancelAuto" then
+		if operation == "StartAuto" and self.Job ~= nil then
+			-- Keep the acknowledgement short-lived so all three squad timers are visible.
+			log("DE-AUTO DISPATCHED squad=" .. tostring(self.SelectedSquadId)
+				.. " completeAt=" .. tostring(self.Job.completeAtUtcMs))
 			self:ClearTimer()
-			log("DE-AUTO CANCEL_COMPLETE squad=" .. tostring(self.SelectedSquadId)
+			self.ScreenRoot.Enable = false
+			_UIScreenStateLogic:Navigate("OPEN_DUNGEON_EXPEDITION", "")
+			return
+		end
+		if operation == "CancelAuto" or operation == "AcknowledgeAuto" then
+			self:ClearTimer()
+			log("DE-AUTO SLOT_RELEASED squad=" .. tostring(self.SelectedSquadId)
 				.. " state=" .. tostring(self.Job ~= nil and self.Job.state or "NONE")
 				.. " saveOk=" .. tostring(payload.saveOk == true))
 			self.ScreenRoot.Enable = false
@@ -422,10 +467,11 @@ script AutoExplorationUILogic extends Logic
 			self.SelectedDungeonName = self.Job.dungeonName or self.SelectedDungeonName
 		end
 		if operation == "ClaimAuto" and self.Job ~= nil and self.Job.result ~= nil and self.Job.result.replay ~= nil then
-			self.ReplayTrace = self.Job.result.replay.decisionTrace or {}
-			self.ReplayIndex = 1
-			self.ReplayElapsed = 0
-			self.ReplayActive = #self.ReplayTrace > 0
+			-- Completed jobs are watched on the expedition map before settlement appears.
+			self:ClearTimer()
+			self.ScreenRoot.Enable = false
+			_UIScreenStateLogic:Navigate("OPEN_AUTO_REPLAY", _HttpService:JSONEncode({ job = self.Job }))
+			return
 		end
 		self:Render()
 	end

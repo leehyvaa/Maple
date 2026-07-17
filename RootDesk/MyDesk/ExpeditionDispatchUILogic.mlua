@@ -121,6 +121,8 @@ script ExpeditionDispatchUILogic extends Logic
 
 	property integer DetailAvatarTimerId = 0
 
+	property integer AutoCountdownTimerId = 0
+
 	@ExecSpace("ClientOnly")
 	method void OnBeginPlay()
 		self.ScreenRoot.Enable = false
@@ -191,6 +193,7 @@ script ExpeditionDispatchUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void Open()
+		-- Opens the dispatch flow and keeps visible automatic-job countdowns live.
 		self.SessionActive = true
 		self.ScreenRoot.Enable = true
 		self.SelectedSquadId = ""
@@ -208,6 +211,18 @@ script ExpeditionDispatchUILogic extends Logic
 		if isvalid(self.DetailAvatarEntity) then self.DetailAvatarEntity.Enable = false end
 		self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.dispatch.001")
 		self:SetStep("SQUADS")
+		if self.AutoCountdownTimerId > 0 then _TimerService:ClearTimer(self.AutoCountdownTimerId) end
+		self.AutoCountdownTimerId = _TimerService:SetTimerRepeat(function()
+			if not self.SessionActive or self.CurrentStep ~= "SQUADS" or self.Snapshot == nil then return end
+			local nowUtcMs = DateTime.UtcNow.Elapsed
+			for key, job in pairs(self.Snapshot.pendingJobs or {}) do
+				if key ~= "schemaVersion" and job.jobType == "AUTO_EXPLORATION"
+					and job.state == "DISPATCHED" and nowUtcMs >= (job.completeAtUtcMs or 0) then
+					job.state = "CLAIMABLE"
+				end
+			end
+			self:RenderSquadOverview()
+		end, 1.0)
 		local bridge = self:GetBridge()
 		if bridge ~= nil then
 			bridge:RequestLoadCached("squad-overview-" .. _UtilLogic:NewGuid(), false)
@@ -251,7 +266,7 @@ script ExpeditionDispatchUILogic extends Logic
 		if self.Snapshot == nil then return nil end
 		for key, job in pairs(self.Snapshot.pendingJobs or {}) do
 			if key ~= "schemaVersion" and job.jobType == "AUTO_EXPLORATION" and job.snapshot ~= nil
-				and job.snapshot.squadId == squadId and job.state ~= "SETTLEMENT" then return job end
+				and job.snapshot.squadId == squadId then return job end
 		end
 		return nil
 	end
@@ -266,10 +281,12 @@ script ExpeditionDispatchUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method string FormatRemain(integer completeAtUtcMs)
+		-- Formats the authoritative real-time deadline as a live MM:SS countdown.
 		local remain = math.max(0, completeAtUtcMs - DateTime.UtcNow.Elapsed)
-		local minutes = _PresentationUnitConversionLogic:MillisecondsToCeilMinutes(remain)
-		if minutes <= 0 then return _PresentationCopyCatalogLogic:Text("ui.dispatch.003") end
-		return _PresentationCopyCatalogLogic:Text("ui.dispatch.004") .. tostring(minutes) .. _PresentationCopyCatalogLogic:Text("ui.dispatch.005")
+		local totalSeconds = math.ceil(remain / 1000)
+		local minutes = math.floor(totalSeconds / 60)
+		local seconds = totalSeconds % 60
+		return string.format("%02d:%02d", minutes, seconds)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -310,7 +327,13 @@ script ExpeditionDispatchUILogic extends Logic
 					status = _PresentationCopyCatalogLogic:Text("ui.dispatch.010")
 				elseif self:FindAutoJob(squad.squadId) ~= nil then
 					local job = self:FindAutoJob(squad.squadId)
-					status = _PresentationCopyCatalogLogic:Text("ui.dispatch.011") .. self:FormatRemain(job.completeAtUtcMs)
+					if job.state == "SETTLEMENT" then
+						status = "탐험 완료! 성과를 확인하세요"
+					elseif job.state == "CLAIMABLE" then
+						status = "탐험 완료! 관람을 시작하세요"
+					else
+						status = _PresentationCopyCatalogLogic:Text("ui.dispatch.011") .. self:FormatRemain(job.completeAtUtcMs)
+					end
 				elseif lockReason ~= "" then
 					status = _PresentationCopyCatalogLogic:Text("ui.dispatch.012")
 				end
@@ -335,6 +358,12 @@ script ExpeditionDispatchUILogic extends Logic
 		if auto ~= nil then
 			self.SessionActive = false
 			self.ScreenRoot.Enable = false
+			if auto.state == "CLAIMABLE" then
+				-- A completed squad card immediately begins its no-input observation replay.
+				_UIScreenStateLogic:Navigate("OPEN_AUTO_CLAIM", _HttpService:JSONEncode({ squadId = squad.squadId,
+					dungeonId = auto.dungeonId, dungeonName = auto.dungeonName, jobId = auto.jobId }))
+				return
+			end
 			_UIScreenStateLogic:Navigate("OPEN_AUTO", _HttpService:JSONEncode({ squadId = squad.squadId,
 				dungeonId = auto.dungeonId, dungeonName = auto.dungeonName }))
 			return
@@ -686,12 +715,15 @@ script ExpeditionDispatchUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void Close()
+		-- Closes the dispatch flow and releases its countdown timer.
 		self.SessionActive = false
 		self.AwaitingInitialLoad = false
 		self.AwaitingSetSquad = false
 		self.AwaitingRefreshLoad = false
 		self.AvatarWarmSerial += 1
 		self.DetailAvatarSerial += 1
+		if self.AutoCountdownTimerId > 0 then _TimerService:ClearTimer(self.AutoCountdownTimerId) end
+		self.AutoCountdownTimerId = 0
 		self.ScreenRoot.Enable = false
 		_UIScreenStateLogic:Navigate("OPEN_PRODUCT_HOME", "")
 	end
@@ -703,11 +735,14 @@ script ExpeditionDispatchUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void OnEndPlay()
+		-- Releases timers and all UI event handlers owned by this screen.
 		self.SessionActive = false
 		if self.AvatarRevealTimerId > 0 then _TimerService:ClearTimer(self.AvatarRevealTimerId) end
 		if self.DetailAvatarTimerId > 0 then _TimerService:ClearTimer(self.DetailAvatarTimerId) end
+		if self.AutoCountdownTimerId > 0 then _TimerService:ClearTimer(self.AutoCountdownTimerId) end
 		self.AvatarRevealTimerId = 0
 		self.DetailAvatarTimerId = 0
+		self.AutoCountdownTimerId = 0
 		if self.Handlers == nil then return end
 		self.CloseButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.close)
 		self.BackButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.back)

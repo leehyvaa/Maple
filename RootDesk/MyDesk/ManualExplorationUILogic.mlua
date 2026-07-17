@@ -179,6 +179,20 @@ script ManualExplorationUILogic extends Logic
 
 	property string SelectedSquadId = "squad-01"
 
+	property boolean AutoReplayActive = false
+
+	property boolean AutoReplayWaitingForBattle = false
+
+	property any AutoReplayJob = nil
+
+	property any AutoReplayTrace = nil
+
+	property any AutoReplayBattles = nil
+
+	property integer AutoReplayIndex = 0
+
+	property integer AutoReplayTimerId = 0
+
 	@ExecSpace("ClientOnly")
 	method void OnBeginPlay()
 		self.RequestTimeoutSeconds = _ManualExplorationPresentationCatalogLogic:GetNumber("REQUEST_TIMEOUT_SECONDS") self.MaxStartAttempts = _ManualExplorationPresentationCatalogLogic:GetInteger("MAX_START_ATTEMPTS")
@@ -261,6 +275,158 @@ script ManualExplorationUILogic extends Logic
 		local requestId = "manual-open-" .. _UtilLogic:NewGuid()
 		self.PendingRequestId = requestId
 		bridge:RequestLoadCached(requestId, false)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OpenAutoReplay(string payloadJson)
+		-- Opens the completed automatic run on the manual map with every control disabled.
+		local payload = _HttpService:JSONDecode(payloadJson)
+		local job = payload ~= nil and payload.job or nil
+		local replay = job ~= nil and job.result ~= nil and job.result.replay or nil
+		if replay == nil or replay.graph == nil then
+			log_error("DE-AUTO REPLAY_MAP_MISSING")
+			_UIScreenStateLogic:Navigate("OPEN_DUNGEON_EXPEDITION", "")
+			return
+		end
+		self:ClearPresentationTimers()
+		self:ClearPollTimer()
+		self.AutoReplayActive = true
+		self.AutoReplayWaitingForBattle = false
+		self.AutoReplayJob = job
+		self.AutoReplayTrace = replay.decisionTrace or {}
+		self.AutoReplayBattles = replay.battleReplays or {}
+		self.AutoReplayIndex = 0
+		self.SelectedDungeonId = replay.dungeonId or job.dungeonId or self.SelectedDungeonId
+		self.SelectedDungeonName = replay.dungeonName or job.dungeonName or self.SelectedDungeonName
+		self.SelectedSquadId = job.snapshot ~= nil and (job.snapshot.squadId or self.SelectedSquadId)
+			or self.SelectedSquadId
+		local startNodeId = "N01"
+		for _, node in ipairs(replay.graph.presentationNodes or {}) do
+			if node.nodeId ~= nil and node.nodeId ~= "" then startNodeId = node.nodeId break end
+		end
+		local partyId = replay.playerPartyId or "P01"
+		self.Run = { runId = "auto:" .. tostring(job.jobId or "replay"), dungeonId = self.SelectedDungeonId,
+			dungeonName = self.SelectedDungeonName }
+		self.Manual = { graph = replay.graph, nodeStates = replay.nodeStates or {},
+			environment = replay.environment or { collapseTurn = 0, portOpenTurn = 0, closedEdges = {},
+				portsUsed = {}, weeklyMutation = {} }, playerPartyId = partyId, turn = 0,
+			parties = {} }
+		self.Manual.parties[partyId] = { partyId = partyId, state = "ACTIVE", nodeId = startNodeId,
+			visited = { [startNodeId] = true }, discoveredNodeTypes = {}, hpPercent = 100,
+			supply = 0, maxSupply = 0, mobility = 0, actionGauge = 0, knowledge = 0,
+			exhaustionCount = 0 }
+		self.SessionActive = true
+		self.ScreenRoot.Enable = true
+		self.CloseButton.Entity.Enable = false
+		if isvalid(self.ActivityRoot) then self.ActivityRoot.Enable = false end
+		if isvalid(self.EventRoot) then self.EventRoot.Enable = false end
+		if isvalid(self.EncounterRoot) then self.EncounterRoot.Enable = false end
+		self:Render()
+		self:SetRunInteractionEnabled(false)
+		self.StatusText.Text = "자동 탐험 기록을 재생합니다. 조작은 필요하지 않습니다."
+		self:StartAutoReplayTimer()
+		log("DE-AUTO REPLAY_MAP_OPEN job=" .. tostring(job.jobId) .. " trace=" .. tostring(#self.AutoReplayTrace))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void StartAutoReplayTimer()
+		-- Advances one persisted player-visible trace row at a fixed viewing cadence.
+		if self.AutoReplayTimerId > 0 then _TimerService:ClearTimer(self.AutoReplayTimerId) end
+		self.AutoReplayTimerId = _TimerService:SetTimerRepeat(self.AdvanceAutoReplay,
+			_UIPresentationRuleCatalogLogic:GetNumber("AUTO_REPLAY_EVENT_SECONDS"), 0)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void StopAutoReplayTimer()
+		-- Releases the automatic viewing clock before a battle or final settlement.
+		if self.AutoReplayTimerId > 0 then _TimerService:ClearTimer(self.AutoReplayTimerId) end
+		self.AutoReplayTimerId = 0
+	end
+
+	@ExecSpace("ClientOnly")
+	method table FindAutoBattle(table row)
+		-- Finds the immutable combat cue stream that belongs to this trace row.
+		for _, entry in ipairs(self.AutoReplayBattles or {}) do
+			if entry.turn == row.turn and entry.partyId == row.partyId then return entry end
+		end
+		return nil
+	end
+
+	@ExecSpace("ClientOnly")
+	method string AutoReplayLabel(table row)
+		-- Converts deterministic commands into concise observation captions.
+		local command = row.command or ""
+		if command == "MOVE_PARTY" then return "소대 이동: " .. tostring(row.argument or "") end
+		if command == "AUTO_MINIGAME" then return "자동 미니게임 결과: " .. tostring(row.argument or "") end
+		if command == "AUTO_MONSTER_BATTLE" then return "전투 시작: " .. tostring(row.argument or "") end
+		if command == "AUTO_ENCOUNTER" then return "다른 소대와 조우: " .. tostring(row.argument or "") end
+		if command == "AUTO_EVENT" or command == "EVENT_CHOICE" then return "탐험 이벤트: " .. tostring(row.argument or "") end
+		if command == "OPEN_REST_PORTS" or command == "EMERGENCY_ESCAPE" or command == "USE_CENTRAL_GATE" then
+			return "탐험 종료 행동: " .. command
+		end
+		return command ~= "" and ("행동 지침 실행: " .. command) or "탐험 기록을 정리하고 있습니다."
+	end
+
+	@ExecSpace("ClientOnly")
+	method void AdvanceAutoReplay()
+		-- Replays the owning squad only; rival choices remain visible as narrated encounter events.
+		if not self.AutoReplayActive or self.AutoReplayWaitingForBattle then return end
+		self.AutoReplayIndex += 1
+		local row = self.AutoReplayTrace[self.AutoReplayIndex]
+		if row == nil then self:FinishAutoReplay() return end
+		local party = self:GetPlayerParty()
+		if party == nil then self:FinishAutoReplay() return end
+		self.Manual.turn = row.turn or self.Manual.turn
+		if row.partyId == party.partyId and row.command == "MOVE_PARTY" and row.argument ~= nil and row.argument ~= "" then
+			local fromNodeId = party.nodeId
+			party.nodeId = row.argument
+			party.visited[row.argument] = true
+			party.discoveredNodeTypes[row.argument] = self:GetCanonicalNodeType(row.argument)
+			self:Render()
+			self:AnimatePartyMarker(fromNodeId, row.argument)
+		end
+		self:SetRunInteractionEnabled(false)
+		self.StatusText.Text = self:AutoReplayLabel(row)
+		if row.partyId == party.partyId and row.command == "AUTO_MONSTER_BATTLE" then
+			local battle = self:FindAutoBattle(row)
+			if battle ~= nil and battle.replay ~= nil and battle.replay.cues ~= nil then
+				self.AutoReplayWaitingForBattle = true
+				self:StopAutoReplayTimer()
+				-- The combat replay owns the screen until its terminal cue. Leaving the
+				-- observer map visible here covers the battle stage and looks frozen.
+				self.ScreenRoot.Enable = false
+				log("DE-AUTO REPLAY_MAP_SUSPENDED battleCues=" .. tostring(#battle.replay.cues))
+				_UIScreenStateLogic:Navigate("START_AUTO_BATTLE_REPLAY", _HttpService:JSONEncode({ replay = battle.replay }))
+				return
+			end
+		end
+		log("DE-AUTO REPLAY_STEP index=" .. tostring(self.AutoReplayIndex)
+			.. " command=" .. tostring(row.command) .. " turn=" .. tostring(row.turn))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ResumeAutoReplayAfterBattle()
+		-- Restores the map after the battle cue director has reached its terminal event.
+		if not self.AutoReplayActive then return end
+		self.ScreenRoot.Enable = true
+		self.AutoReplayWaitingForBattle = false
+		self:Render()
+		self:SetRunInteractionEnabled(false)
+		self.StatusText.Text = "전투가 종료되었습니다. 탐험 기록을 계속 재생합니다."
+		self:StartAutoReplayTimer()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void FinishAutoReplay()
+		-- Hands the completed viewed run to the existing settlement presentation.
+		self:StopAutoReplayTimer()
+		self.AutoReplayActive = false
+		self.AutoReplayWaitingForBattle = false
+		self.SessionActive = false
+		self.ScreenRoot.Enable = false
+		self.CloseButton.Entity.Enable = true
+		log("DE-AUTO REPLAY_FINISHED job=" .. tostring(self.AutoReplayJob ~= nil and self.AutoReplayJob.jobId or ""))
+		_UIScreenStateLogic:Navigate("SHOW_AUTO_SETTLEMENT", _HttpService:JSONEncode({ job = self.AutoReplayJob }))
 	end
 
 	@ExecSpace("ClientOnly")
@@ -1045,8 +1211,10 @@ script ManualExplorationUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void OnEndPlay()
+		-- Clears the automatic observer timer as well as ordinary manual presentation timers.
 		self:ClearPresentationTimers()
 		self:ClearPollTimer()
+		self:StopAutoReplayTimer()
 		self.SessionActive = false self.StartRequestPending = false self.AwaitingLoadKind = ""
 		self.PendingRequestId = "" self.RequestDeadline = 0
 		self.StartAttemptCount = 0 self.ConflictReloadPending = false

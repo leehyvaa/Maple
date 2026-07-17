@@ -102,7 +102,7 @@
 ## M2 Phase 4 character/inventory/resource domain — 2026-07-11
 
 - Characters/Resources/Inventory를 schema v2로 migration하고 8-key 저장에 통합했다.
-- 장비 3슬롯, binding, 버전·operation ID, Run lock, 소대 eligibility, 보상 충전 4/4 및 UTC 6시간 lazy recharge를 ServerOnly로 검증했다.
+- 장비 3슬롯, binding, 버전·operation ID, Run lock, 소대 eligibility, 수동 탐험 보상 충전 4/4 및 UTC 6시간 lazy recharge를 ServerOnly로 검증했다. 2026-07-17 기획 변경으로 자동 탐험은 충전을 소비·환불·검증하지 않고 소대 슬롯과 실시간 대기만 적용한다.
 - Run 시작 시 장비 보너스를 포함한 Combatant snapshot을 고정한다. 장착 전후 power +3, Run snapshot power 45를 확인했다.
 - style-3 wood 기반 43-entity 관리 UI를 UIBuilder로 생성했다. 캐릭터 전체상·상세, 장비, 성장방침 탭과 Client→Server RPC를 연결했다.
 - UI에서 `starter-weapon` 장착과 `BALANCED→OFFENSE` 변경을 수행하고 재접속 후 모두 복원됨을 확인했다.

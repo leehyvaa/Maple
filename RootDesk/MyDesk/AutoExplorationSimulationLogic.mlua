@@ -385,8 +385,23 @@ script AutoExplorationSimulationLogic extends Logic
 			local partyId = party.partyId
 			local partyDirective = _AutoExplorationEncounterLogic:GetPartyDirective(
 				partyId, run.playerPartyId, directive)
-			local choice = nil
-			if party.bossEngaged == true then
+			-- A previous squad's movement can leave this party at the same node with a
+			-- pending encounter. Manual commands quite correctly require player input in
+			-- that state; an auto replay must resolve it before it asks for another move.
+			local pendingEncounter = party.pendingEncounter
+			if pendingEncounter ~= nil and pendingEncounter.kind == "SQUAD" then
+				local resolvedEncounter = _AutoExplorationEncounterLogic:ResolveAutoEncounter(
+					run, party, partyDirective, summary)
+				_AutoExplorationTraceLogic:AppendAutoTrace(run, partyId, "AUTO_PENDING_ENCOUNTER",
+					pendingEncounter.otherPartyId or "", resolvedEncounter, partyDirective)
+				log("DE-AUTO PENDING_ENCOUNTER_RESOLVED party=" .. tostring(partyId)
+					.. " result=" .. tostring(resolvedEncounter))
+				if resolvedEncounter == "SQUAD_ENCOUNTER" then
+					return { ok = false, code = "AUTO_ENCOUNTER_RESOLVE_FAILED", run = run }
+				end
+			else
+				local choice = nil
+				if party.bossEngaged == true then
 				choice = { nodeId = "", command = "RESOLVE_BOSS_TICK", reason = "BOSS_SESSION",
 					score = _AutoExplorationPolicyCatalogLogic:GetInteger("TRACE_SCORE_CEILING"),
 					topCandidates = {} }
@@ -422,6 +437,7 @@ script AutoExplorationSimulationLogic extends Logic
 			if resolvedStop == "MINIGAME_FAILED" or resolvedStop == "EVENT_FAILED"
 				or resolvedStop == "PORT_FAILED" then
 				return { ok = false, code = resolvedStop, run = run }
+			end
 			end
 		end
 		local player = run.parties[run.playerPartyId]
