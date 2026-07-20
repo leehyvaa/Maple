@@ -54,7 +54,7 @@ script FacilityJobApplicationLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table StartAutoExplorationMode(Entity owner, string squadId, string dungeonId, string directive, string clientActionId, string rewardMode)
-		-- Executes the auto-exploration dispatch use case and commits its dirty domain.
+		-- Executes auto exploration: spend energy, freeze snapshot as claimable, then simulate immediately.
 		local core = owner:GetComponent("script.PlayerCoreDataComponent")
 		if core == nil or core:GetOrCreatePublicOwnerId() == "" then
 			return self:Result({ ok = false, code = "SAVE_FAILED", mutated = false }, "", 0)
@@ -81,7 +81,8 @@ script FacilityJobApplicationLogic extends Logic
 		end
 		local rivalCandidates = rivalQuery.ok and (rivalQuery.snapshots or {}) or {}
 		local unitOfWork = _PersistenceUnitOfWorkLogic:Begin(owner, {
-			{ target = pending, domainKey = _PersistenceDomainRegistryLogic.PendingJobsKey }
+			{ target = pending, domainKey = _PersistenceDomainRegistryLogic.PendingJobsKey },
+			{ target = resources, domainKey = _PersistenceDomainRegistryLogic.ResourcesKey }
 		})
 		if not unitOfWork.ok then
 			return self:Result({ ok = false, code = unitOfWork.code, mutated = false }, "", 0)
@@ -96,11 +97,36 @@ script FacilityJobApplicationLogic extends Logic
 			local publish = _SharedEndgameStorageLogic:PublishSnapshot(publicSnapshot)
 			log("DE-APP AUTO_SNAPSHOT_PUBLISH query=" .. tostring(rivalQuery.code) .. " publish=" .. tostring(publish.code))
 		end
-		local clientJob = result.job ~= nil and pending:ProjectAutoJobForClient(result.job, false) or nil
-		local payload = clientJob ~= nil and pending:CopyJsonSafe({ job = clientJob }) or nil
-		local payloadJson = payload ~= nil and _HttpService:JSONEncode(payload) or ""
-		log("DE-APP JOB_START squad=" .. squadId .. " dungeon=" .. dungeonId .. " directive=" .. directive .. " code=" .. result.code)
-		return self:Result(result, payloadJson, result.job ~= nil and result.job.version or 0)
+		if not result.ok or result.saveOk == false or result.job == nil then
+			local clientJob = result.job ~= nil and pending:ProjectAutoJobForClient(result.job, false) or nil
+			local payload = clientJob ~= nil and pending:CopyJsonSafe({ job = clientJob }) or nil
+			local payloadJson = payload ~= nil and _HttpService:JSONEncode(payload) or ""
+			log("DE-APP JOB_START squad=" .. squadId .. " dungeon=" .. dungeonId .. " directive=" .. directive .. " code=" .. result.code)
+			return self:Result(result, payloadJson, result.job ~= nil and result.job.version or 0)
+		end
+		-- Immediate simulation: ClaimAuto reuses the existing settlement pipeline.
+		local claimActionId = "auto-claim-immediate:" .. clientActionId
+		local claimEnvelope = _ExplorationSettlementApplicationLogic:ClaimAuto(
+			owner, squadId, result.job.jobId, claimActionId)
+		if claimEnvelope == nil or claimEnvelope.ok ~= true then
+			local energyOperationId = result.job.entryEnergyOperationId or ("auto-energy:" .. clientActionId)
+			if rewardMode ~= "PRACTICE" and energyOperationId ~= "" then
+				local refundWork = _PersistenceUnitOfWorkLogic:Begin(owner, {
+					{ target = resources, domainKey = _PersistenceDomainRegistryLogic.ResourcesKey }
+				})
+				if refundWork.ok then
+					local refund = resources:RefundConsumedEnergy(energyOperationId,
+						"auto-energy-claim-fail:" .. clientActionId, DateTime.UtcNow.Elapsed)
+					self:FinalizeUnitOfWork(refundWork, refund, "AUTO_ENERGY_REFUND", true, "Resources")
+				end
+			end
+			log("DE-APP AUTO_IMMEDIATE_CLAIM_FAIL code=" .. tostring(claimEnvelope ~= nil and claimEnvelope.code or "NIL"))
+			return claimEnvelope ~= nil and claimEnvelope
+				or self:Result({ ok = false, code = "AUTO_CLAIM_FAILED", mutated = false }, "", 0)
+		end
+		log("DE-APP JOB_START_IMMEDIATE squad=" .. squadId .. " dungeon=" .. dungeonId
+			.. " directive=" .. directive .. " claimCode=" .. tostring(claimEnvelope.code))
+		return claimEnvelope
 	end
 
 	@ExecSpace("ServerOnly")
@@ -143,6 +169,13 @@ script FacilityJobApplicationLogic extends Logic
 					"auto-accelerator-refund:" .. clientActionId, { exploration_accelerator = 1 })
 				if not result.acceleratorRefund.ok then
 					result.ok = false result.code = result.acceleratorRefund.code result.mutated = false
+				end
+			end
+			if result.ok and (result.entryEnergyOperationId or "") ~= "" then
+				result.energyRefund = resources:RefundConsumedEnergy(result.entryEnergyOperationId,
+					"auto-energy-cancel:" .. clientActionId, DateTime.UtcNow.Elapsed)
+				if not result.energyRefund.ok and result.energyRefund.code ~= "ORIGINAL_ENERGY_NOT_FOUND" then
+					result.ok = false result.code = result.energyRefund.code result.mutated = false
 				end
 			end
 		end

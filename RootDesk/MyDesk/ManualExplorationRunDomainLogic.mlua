@@ -193,10 +193,13 @@ script ManualExplorationRunDomainLogic extends Logic
 		for memberIndex = 1, memberCount do
 			local value = powerBase + ((seed + teamIndex * powerTeamWeight
 				+ memberIndex * powerMemberWeight) % powerRange)
+			local appearanceSeed = math.max(1, math.abs(seed + teamIndex * 7919 + memberIndex * 104729))
+			local appearance = _CharacterGenerationCatalogLogic:BuildAppearance(appearanceSeed, nil, nil, nil)
 			table.insert(result, { schemaVersion = 1, characterId = "npc-" .. tostring(teamIndex) .. "-" .. tostring(memberIndex),
 				level = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_NPC_LEVEL_BASE")
 					+ ((teamIndex + memberIndex) % _ExplorationRuleCatalogLogic:GetInteger("MANUAL_NPC_LEVEL_RANGE")),
 				power = value,
+				appearanceCode = _AppearanceCodeLogic:Encode(appearance),
 				stats = { str = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_NPC_STR_BASE") + memberIndex,
 					agi = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_NPC_AGI_BASE")
 						+ teamIndex % _ExplorationRuleCatalogLogic:GetInteger("MANUAL_NPC_AGI_TEAM_RANGE"),

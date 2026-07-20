@@ -10,11 +10,12 @@ script HeadlessCombatActionLogic extends Logic
 		local stepMs = _CombatRuntimeCatalogLogic:GetInteger("STEP_MS")
 		local decisionIntervalTicks = math.max(1,
 			math.ceil(_CombatRuntimeCatalogLogic:GetInteger("AI_DECISION_INTERVAL_MS") / stepMs))
-		local rangedThreshold = _CombatRuntimeCatalogLogic:GetInteger("RANGED_THRESHOLD_MILLI")
 		local activePadding = _CombatRuntimeCatalogLogic:GetInteger("ACTIVE_COOLDOWN_RECOVERY_PADDING_TICKS")
 		local activeFloorBp = _CombatRuntimeCatalogLogic:GetInteger("ACTIVE_COOLDOWN_FLOOR_BP")
 		local milliPerWorldUnit = _CombatRuntimeCatalogLogic:GetInteger("MILLI_PER_WORLD_UNIT")
 		local maxCues = _CombatRuntimeCatalogLogic:GetInteger("MAX_CUES")
+		local arenaMin = _CombatRuntimeCatalogLogic:GetInteger("ARENA_MIN_POSITION_MILLI")
+		local arenaMax = _CombatRuntimeCatalogLogic:GetInteger("ARENA_MAX_POSITION_MILLI")
 		local movementChanged = false
 		local function pushCue(cue)
 			if #cues < maxCues - 1 or cue.type == "END" then
@@ -125,6 +126,54 @@ script HeadlessCombatActionLogic extends Logic
 			end
 			return nil
 		end
+		local function clampPosition(positionMilli)
+			if positionMilli < arenaMin then return arenaMin end
+			if positionMilli > arenaMax then return arenaMax end
+			return positionMilli
+		end
+		local function canRetreat(unit, direction)
+			if direction < 0 then return unit.positionMilli > arenaMin end
+			return unit.positionMilli < arenaMax
+		end
+		local function applyMovement(unit, direction, maxDistance)
+			if maxDistance <= 0 then return false end
+			local before = unit.positionMilli
+			local nextPosition = clampPosition(before + direction * maxDistance)
+			if nextPosition == before then return false end
+			unit.positionMilli = nextPosition
+			movementChanged = true
+			return true
+		end
+		local function resolveMovementTarget(unit)
+			local target = findUnitById(unit.pendingTargetId)
+			if target ~= nil and target.alive then return target end
+			target = findUnitById(unit.decisionTargetId)
+			if target ~= nil and target.alive then return target end
+			return selectTarget(unit, "NEAREST")
+		end
+		local function tryApproach(unit, target)
+			local distance = math.abs(target.positionMilli - unit.positionMilli)
+			if distance <= unit.rangeMilli then return false end
+			if unit.state ~= "RECOVERY" then setState(unit, "MOVING", tick) end
+			local elapsedTicks = math.max(1, tick - (unit.lastMovementTick or tick - decisionIntervalTicks))
+			local direction = target.positionMilli >= unit.positionMilli and 1 or -1
+			applyMovement(unit, direction, math.min(moveSpeed(unit) * elapsedTicks, distance - unit.rangeMilli))
+			unit.lastMovementTick = tick
+			return true
+		end
+		local function tryRetreat(unit, target)
+			-- Ranged party units only: kite while not at the arena edge.
+			if unit.team ~= "PARTY" or unit.ranged ~= true then return false end
+			local distance = math.abs(target.positionMilli - unit.positionMilli)
+			if distance >= unit.preferredRangeMilli then return false end
+			local direction = target.positionMilli >= unit.positionMilli and -1 or 1
+			if not canRetreat(unit, direction) then return false end
+			if unit.state ~= "RECOVERY" then setState(unit, "MOVING", tick) end
+			local elapsedTicks = math.max(1, tick - (unit.lastMovementTick or tick - decisionIntervalTicks))
+			applyMovement(unit, direction, math.min(moveSpeed(unit) * elapsedTicks, unit.preferredRangeMilli - distance))
+			unit.lastMovementTick = tick
+			return true
+		end
 		local function step(unit)
 			if unit.statuses["STUN"] ~= nil then
 				if unit.state ~= "STUNNED" then setState(unit, "STUNNED", tick) end
@@ -185,11 +234,32 @@ script HeadlessCombatActionLogic extends Logic
 				return
 			end
 			if unit.state == "RECOVERY" then
-				if tick >= unit.stateUntil then setState(unit, "IDLE", tick) end
+				local recoveryTarget = resolveMovementTarget(unit)
+				if recoveryTarget ~= nil then
+					if not tryApproach(unit, recoveryTarget) then tryRetreat(unit, recoveryTarget) end
+				end
+				if tick >= unit.stateUntil then
+					setState(unit, "IDLE", tick)
+				else
+					return
+				end
+			end
+			if tick < unit.nextActionTick then
+				-- Discrete-event wakeups may land on cooldown ticks; use them for approach/kite only.
+				local waitTarget = resolveMovementTarget(unit)
+				if waitTarget ~= nil then
+					if not tryApproach(unit, waitTarget) then tryRetreat(unit, waitTarget) end
+				end
+				unit.nextDecisionTick = math.max(unit.nextDecisionTick or 1, tick + decisionIntervalTicks)
 				return
 			end
-			if tick < unit.nextActionTick then return end
-			if unit.state == "MOVING" and tick < (unit.nextDecisionTick or 1) then return end
+			if unit.state == "MOVING" and tick < (unit.nextDecisionTick or 1) then
+				local moveTarget = resolveMovementTarget(unit)
+				if moveTarget ~= nil then
+					if not tryApproach(unit, moveTarget) then tryRetreat(unit, moveTarget) end
+				end
+				return
+			end
 			local actionSkill = unit.decisionSkill
 			local target = findUnitById(unit.decisionTargetId)
 			local decisionDue = tick >= (unit.nextDecisionTick or 1)
@@ -204,29 +274,10 @@ script HeadlessCombatActionLogic extends Logic
 			if target == nil then return end
 			local distance = math.abs(target.positionMilli - unit.positionMilli)
 			if distance > unit.rangeMilli then
-				local wasMoving = unit.state == "MOVING"
-				setState(unit, "MOVING", tick)
-				if wasMoving then
-					local elapsedTicks = math.max(1, tick - (unit.lastMovementTick or tick - decisionIntervalTicks))
-					local direction = target.positionMilli >= unit.positionMilli and 1 or -1
-					unit.positionMilli += direction * math.min(moveSpeed(unit) * elapsedTicks, distance - unit.rangeMilli)
-					movementChanged = true
-				end
-				unit.lastMovementTick = tick
+				tryApproach(unit, target)
 				return
 			end
-			if unit.team == "PARTY" and unit.rangeMilli > rangedThreshold and distance < unit.preferredRangeMilli then
-				local wasMoving = unit.state == "MOVING"
-				setState(unit, "MOVING", tick)
-				if wasMoving then
-					local elapsedTicks = math.max(1, tick - (unit.lastMovementTick or tick - decisionIntervalTicks))
-					local direction = target.positionMilli >= unit.positionMilli and -1 or 1
-					unit.positionMilli += direction * math.min(moveSpeed(unit) * elapsedTicks, unit.preferredRangeMilli - distance)
-					movementChanged = true
-				end
-				unit.lastMovementTick = tick
-				return
-			end
+			-- In attack range: always attack when ready. Kiting happens only during recovery / wait.
 			unit.pendingTargetId = target.id
 			unit.pendingSkill = actionSkill
 			unit.decisionSkill = nil

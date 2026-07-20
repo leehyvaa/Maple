@@ -139,17 +139,7 @@ script GrowthApplicationLogic extends Logic
 		local seed = useInheritanceBooster
 			and _SeasonPassEntitlementLogic:StableOperationSeed(clientActionId, characterId .. ":" .. offerId)
 			or _FacilityRandomPolicyLogic:LegacySequenceSeedV1(DateTime.UtcNow.Elapsed, character.level)
-		-- Skill conditions use practical stats and the currently equipped weapon. Keep the
-		-- context transient so it never becomes part of the character persistence schema.
-		local inventory = owner:GetComponent("script.PlayerInventoryComponent")
-		local statBonuses = inventory:GetEquippedStatBonuses(characterId)
-		local combatBonuses = inventory:GetEquippedCombatBonuses(characterId)
-		local previousEquipmentContext = character.equipmentBonuses
-		character.equipmentBonuses = {
-			str = statBonuses.str or 0, agi = statBonuses.agi or 0, int = statBonuses.int or 0,
-			vit = statBonuses.vit or 0, sense = statBonuses.sense or 0, luck = statBonuses.luck or 0,
-			attackType = combatBonuses.attackType or "", rangeMilli = combatBonuses.rangeMilli or 0
-		}
+		local previousEquipmentContext = self:AttachEquipmentContext(owner, character)
 		local inheritanceBonusBp = _MonetizationCatalogLogic:GetRuleInteger("INHERITANCE_BOOSTER_BONUS_BP")
 		local result = useInheritanceBooster
 			and _GrowthLogic:ResolvePendingOfferWithInheritanceBonus(character, lifecycle, offerId, policyKind,
@@ -183,6 +173,24 @@ script GrowthApplicationLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method table AttachEquipmentContext(Entity owner, table character)
+		-- Skill conditions use practical stats and the currently equipped weapon. Keep the
+		-- context transient so it never becomes part of the character persistence schema.
+		local inventory = owner:GetComponent("script.PlayerInventoryComponent")
+		if inventory == nil or character == nil then return character ~= nil and character.equipmentBonuses or nil end
+		local characterId = character.characterId or ""
+		local previousEquipmentContext = character.equipmentBonuses
+		local statBonuses = inventory:GetEquippedStatBonuses(characterId)
+		local combatBonuses = inventory:GetEquippedCombatBonuses(characterId)
+		character.equipmentBonuses = {
+			str = statBonuses.str or 0, agi = statBonuses.agi or 0, int = statBonuses.int or 0,
+			vit = statBonuses.vit or 0, sense = statBonuses.sense or 0, luck = statBonuses.luck or 0,
+			attackType = combatBonuses.attackType or "", rangeMilli = combatBonuses.rangeMilli or 0
+		}
+		return previousEquipmentContext
+	end
+
+	@ExecSpace("ServerOnly")
 	method table ResolveSkillChoice(Entity owner, string characterId, string offerId, string selectedSkillId, string replaceSlot, boolean fragmentOther, string clientActionId)
 		-- Applies an idempotent skill choice through the growth application boundary.
 		local component = owner:GetComponent("script.CharacterDataComponent")
@@ -200,7 +208,13 @@ script GrowthApplicationLogic extends Logic
 		if not unitOfWork.ok then
 			return { ok = false, code = unitOfWork.code, payloadJson = "", version = versionBefore }
 		end
+		local previousEquipmentContext = self:AttachEquipmentContext(owner, character)
+		local context = _SkillLoadoutPolicyLogic:BuildCharacterContext(character)
+		log("DE-APP SKILL_CHOICE_CONTEXT character=" .. tostring(characterId)
+			.. " weapon=" .. tostring(context.weaponDamageType)
+			.. " skill=" .. tostring(selectedSkillId) .. " slot=" .. tostring(replaceSlot))
 		local result = _GrowthChoiceLogic:ResolveSkillChoice(character, offerId, selectedSkillId, replaceSlot, fragmentOther)
+		character.equipmentBonuses = previousEquipmentContext
 		if result.ok and not result.duplicate then
 			_CharacterPersistencePolicyLogic:MarkOperation(data, clientActionId)
 			_CharacterPersistencePolicyLogic:NormalizeResolvedOffers(data)

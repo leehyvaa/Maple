@@ -544,21 +544,13 @@ script CharacterGenerationCatalogLogic extends Logic
 		local modeCount = math.max(1, self:GetRuleInteger("APPEARANCE_MODE_VARIANT_COUNT", 1))
 		local longcoatMode = self:MixedRoll(outfitSeed,
 			self:GetRuleInteger("LONGCOAT_MODE_ROLL_SALT", 0), modeCount) == 0
-		local twoHandMode = self:MixedRoll(outfitSeed,
-			self:GetRuleInteger("TWO_HAND_MODE_ROLL_SALT", 0), modeCount) == 0
 		local coatRuid = longcoatMode and "" or self:PickRuid("coat", 0,
 			self:MixedRoll(outfitSeed, self:GetRuleInteger("COAT_INDEX_ROLL_SALT", 0), #self.Pools.coat) + 1)
 		local pantsRuid = longcoatMode and "" or self:PickRuid("pants", 0,
 			self:MixedRoll(outfitSeed, self:GetRuleInteger("PANTS_INDEX_ROLL_SALT", 0), #self.Pools.pants) + 1)
 		local longcoatRuid = longcoatMode and self:PickRuid("longcoat", 0,
 			self:MixedRoll(outfitSeed, self:GetRuleInteger("LONGCOAT_INDEX_ROLL_SALT", 0), #self.Pools.longcoat) + 1) or ""
-		local oneHandRuid = twoHandMode and "" or self:PickRuid("weapon", 0,
-			self:MixedRoll(outfitSeed, self:GetRuleInteger("ONE_HAND_INDEX_ROLL_SALT", 0), #self.Pools.weapon) + 1)
-		local twoHandRuid = twoHandMode and self:PickRuid("twohandweapon", 0,
-			self:MixedRoll(outfitSeed, self:GetRuleInteger("TWO_HAND_INDEX_ROLL_SALT", 0), #self.Pools.twohandweapon) + 1) or ""
-		local subWeaponSeed = outfitSeed + self:GetRuleInteger("SUBWEAPON_OPTIONAL_SEED_OFFSET", 0)
-		local subWeaponRuid = not twoHandMode and self:PickOptionalRuid("subweapon", subWeaponSeed,
-			self:GetOptionalPartChance("subweapon")) or ""
+		-- Weapons are owned by equipment items (EquipmentVisualData), not base character appearance.
 		return {
 			schemaVersion = self:GetRuleInteger("APPEARANCE_SCHEMA_VERSION", 1),
 			poolVersion = self:GetRuleInteger("APPEARANCE_POOL_VERSION", 1),
@@ -585,12 +577,12 @@ script CharacterGenerationCatalogLogic extends Logic
 				self:MixedRoll(outfitSeed, self:GetRuleInteger("GLOVE_INDEX_ROLL_SALT", 0), #self.Pools.glove) + 1),
 			hairRuid = self:PickRuid("hair", 0, resolvedHairIndex),
 			longcoatRuid = longcoatRuid,
-			oneHandRuid = oneHandRuid,
+			oneHandRuid = "",
 			pantsRuid = pantsRuid,
 			shoesRuid = self:PickRuid("shoes", 0,
 				self:MixedRoll(outfitSeed, self:GetRuleInteger("SHOES_INDEX_ROLL_SALT", 0), #self.Pools.shoes) + 1),
-			subWeaponRuid = subWeaponRuid,
-			twoHandRuid = twoHandRuid
+			subWeaponRuid = "",
+			twoHandRuid = ""
 		}
 	end
 

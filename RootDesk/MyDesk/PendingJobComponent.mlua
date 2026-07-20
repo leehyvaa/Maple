@@ -398,13 +398,15 @@ script PendingJobComponent extends Component
 			bossHp = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_BOSS_INITIAL_HP"),
 			portOpenTurn = _DungeonExplorationRulesLogic:GetPortOpenTurn(dungeon.grade),
 			weeklySeed = weeklySeed, weeklyMutation = _AsyncSnapshotLogic:CopyValue(weeklyMutation) }
-		-- Auto exploration is intentionally a one-minute real-time dispatch.  The server
-		-- stores the absolute completion timestamp, so reconnects and other clients cannot
-		-- reset or accelerate this countdown locally.
-		local requestedDurationMs = 60000
-		local boundedDuration = math.max(_AutoExplorationPolicyCatalogLogic:GetInteger("AUTO_DURATION_MIN_MS"),
-			math.min(requestedDurationMs, _AutoExplorationPolicyCatalogLogic:GetInteger("AUTO_DURATION_MAX_MS")))
+		-- Auto exploration starts claimable immediately: energy is spent up front and the
+		-- frozen snapshot is ready for ClaimAuto without a real-time wait window.
 		local rewardMode = requestedRewardMode == "PRACTICE" and "PRACTICE" or "STANDARD"
+		local energyOperationId = ""
+		if rewardMode == "STANDARD" then
+			energyOperationId = "auto-energy:" .. clientActionId
+			local energy = resources:ConsumeEnergy(energyOperationId, nowUtcMs)
+			if not energy.ok then return { ok = false, code = energy.code, mutated = false } end
+		end
 		local jobId = "auto:" .. _UtilLogic:NewGuid()
 		local dispatchStorageKey = "auto-dispatch:" .. jobId
 		local frozenSnapshot = { schemaVersion = 1, snapshotRuleVersion = "auto-snapshot-v2",
@@ -420,25 +422,42 @@ script PendingJobComponent extends Component
 				graphSchema = _ManualExplorationLogic.GraphSchemaVersion, eventRule = "gdd10-event-v1",
 				autoRule = "auto-node-simulation-v2", combatRule = "headless-shared" } }
 		local profileCode = self.Entity.PlayerComponent ~= nil and (self.Entity.PlayerComponent.ProfileCode or "") or ""
-		if profileCode == "" then return { ok = false, code = "AUTO_DISPATCH_OWNER_MISSING", mutated = false } end
+		if profileCode == "" then
+			if energyOperationId ~= "" then
+				resources:RefundConsumedEnergy(energyOperationId, "auto-energy-owner-missing:" .. clientActionId, nowUtcMs)
+			end
+			return { ok = false, code = "AUTO_DISPATCH_OWNER_MISSING", mutated = false }
+		end
 		local jsonSafeFrozenSnapshot = self:CopyJsonSafe(frozenSnapshot)
 		if jsonSafeFrozenSnapshot == nil then
+			if energyOperationId ~= "" then
+				resources:RefundConsumedEnergy(energyOperationId, "auto-energy-snapshot-invalid:" .. clientActionId, nowUtcMs)
+			end
 			return { ok = false, code = "AUTO_DISPATCH_SNAPSHOT_INVALID", mutated = false }
 		end
 		local storageCode = _DataStorageService:GetUserDataStorage(profileCode):SetAndWait(
 			dispatchStorageKey, _HttpService:JSONEncode(jsonSafeFrozenSnapshot))
-		if storageCode ~= 0 then return { ok = false, code = "AUTO_DISPATCH_SNAPSHOT_SAVE_" .. tostring(storageCode), mutated = false } end
-		local job = { schemaVersion = 1, jobId = jobId, jobType = "AUTO_EXPLORATION", state = "DISPATCHED",
+		if storageCode ~= 0 then
+			if energyOperationId ~= "" then
+				resources:RefundConsumedEnergy(energyOperationId, "auto-energy-snapshot-save:" .. clientActionId, nowUtcMs)
+			end
+			return { ok = false, code = "AUTO_DISPATCH_SNAPSHOT_SAVE_" .. tostring(storageCode), mutated = false }
+		end
+		local job = { schemaVersion = 1, jobId = jobId, jobType = "AUTO_EXPLORATION", state = "CLAIMABLE",
 			dungeonId = dungeon.dungeonId, dungeonName = dungeon.displayName, dungeonGrade = dungeon.grade,
 			dungeonTheme = dungeon.themeId, nodeMapId = dungeon.nodeMapId,
 			directive = directive, rewardMode = rewardMode, seed = jobSeed,
-			startedAtUtcMs = nowUtcMs, completeAtUtcMs = nowUtcMs + boundedDuration, version = 1,
+			startedAtUtcMs = nowUtcMs, completeAtUtcMs = nowUtcMs, version = 1,
+			entryEnergyOperationId = energyOperationId,
 			snapshotStorageKey = "auto-snapshot:" .. jobId, dispatchStorageKey = dispatchStorageKey,
 			snapshot = { schemaVersion = 1, squadId = active.squadId, memberIds = activeMemberIds },
-			transitionTrace = { { state = "DISPATCHED", atUtcMs = nowUtcMs } }, result = { status = "PENDING" } }
+			transitionTrace = {
+				{ state = "DISPATCHED", atUtcMs = nowUtcMs },
+				{ state = "CLAIMABLE", atUtcMs = nowUtcMs }
+			}, result = { status = "PENDING" } }
 		log("DE-AUTO ROSTER_FROZEN squad=" .. tostring(squadId) .. " users=" .. tostring(matchedRivals.userCount)
 			.. " generated=" .. tostring(matchedRivals.npcCount) .. " injectedCandidates=" .. tostring(#eligibleRivals))
-		log("DE-AUTO DISPATCH_SNAPSHOT_STORED key=" .. dispatchStorageKey)
+		log("DE-AUTO DISPATCH_SNAPSHOT_STORED key=" .. dispatchStorageKey .. " immediateClaimable=true")
 		local jsonSafeJob = self:CopyJsonSafe(job)
 		data.jobs[jobKey] = jsonSafeJob
 		self:MarkAppliedOperation(data, clientActionId)
@@ -517,12 +536,14 @@ script PendingJobComponent extends Component
 		if job.state == "SETTLEMENT" then return { ok = false, code = "AUTO_JOB_SETTLED", mutated = false, job = job } end
 		if job.state == "SIMULATING" then return { ok = false, code = "AUTO_JOB_BUSY", mutated = false, job = job } end
 		local cancelledAcceleratorConsumed = job.acceleratorConsumed == true
+		local entryEnergyOperationId = job.entryEnergyOperationId or ""
 		data.jobs[jobKey] = nil
 		self:MarkAppliedOperation(data, clientActionId)
 		data.dataVersion += 1
 		self.PayloadJson = _HttpService:JSONEncode(data)
 		return { ok = true, code = "OK", mutated = true, duplicate = false, job = cleared,
-			cancelledAcceleratorConsumed = cancelledAcceleratorConsumed }
+			cancelledAcceleratorConsumed = cancelledAcceleratorConsumed,
+			entryEnergyOperationId = entryEnergyOperationId }
 	end
 
 	@ExecSpace("ServerOnly")

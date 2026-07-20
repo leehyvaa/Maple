@@ -220,3 +220,10 @@
 - 초기 DB load 경쟁은 `LOAD_NOT_READY` 제한 재시도로 보완했다. Maker 실동작에서 `RPC_OK operation=Load`, `CLIENT_RESULT ... OK`, `HOME_READY`를 확인했다.
 - 전투 패널의 미사용 `Sky`/`Ground` 대형 sprite가 실제 엘리니아 맵 위에 흰 실루엣과 막대로 남던 원인을 UIBuilder snapshot으로 특정해 전투 진입 시 비활성화했다. 재촬영 `maker_play_20260712_111158_799.png`에서 대형 흰 오버레이가 제거됐다.
 - 최종 검증: build Error 0, runtime Error/Warning 0, `MASTER_READY rules=24`, `CONTENT_OK`, `GOLDEN_OK`, `BUDGET_OK`, `GROWTH_OK`, `LIFECYCLE_OK`, `LOAD_OK keys=8`.
+
+### 2026-07-21 — Energy currency + instant auto exploration
+
+- Legacy `rewardCharge` (max 4 / 6h) migrated to `energy` (max 100, +1 / 6min, cost 10 per STANDARD expedition).
+- Manual and auto starts spend energy; PRACTICE still skips. Maker-only refill keeps playtests unblocked.
+- Auto no longer waits 60s: Start creates CLAIMABLE, Application chains ClaimAuto, client opens replay then settlement then `OPEN_DUNGEON_EXPEDITION`.
+- Plan note: `Docs/DungeonExplorers-Energy-Auto-Revision.md`.

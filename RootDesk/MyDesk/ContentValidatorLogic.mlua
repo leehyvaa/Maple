@@ -227,9 +227,10 @@ script ContentValidatorLogic extends Logic
 				or (longcoat == "" and (coat == "" or pants == "")) then
 				return { ok = false, code = "AVATAR_OUTFIT_OCCUPANCY", id = templateId }
 			end
-			local one = avatars:GetCell(row, "oneHandWeaponRuid")
-			local two = avatars:GetCell(row, "twoHandWeaponRuid")
-			if (one == "" and two == "") or (one ~= "" and two ~= "") then return { ok = false, code = "AVATAR_WEAPON_OCCUPANCY", id = templateId } end
+			local one = avatars:GetCell(row, "oneHandWeaponRuid") or ""
+			local two = avatars:GetCell(row, "twoHandWeaponRuid") or ""
+			-- Both empty = bare-handed base template; weapons come from EquipmentVisualData.
+			if one ~= "" and two ~= "" then return { ok = false, code = "AVATAR_WEAPON_OCCUPANCY", id = templateId } end
 			if one ~= "" and not self:IsPlainRuid(one) then return { ok = false, code = "AVATAR_WEAPON_RUID" } end
 			if two ~= "" and not self:IsPlainRuid(two) then return { ok = false, code = "AVATAR_WEAPON_RUID" } end
 			if avatars:GetCell(row, "attackCoreAction") == nil or avatars:GetCell(row, "attackCoreAction") == "" then

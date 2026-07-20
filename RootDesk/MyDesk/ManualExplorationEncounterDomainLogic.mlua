@@ -271,7 +271,12 @@ script ManualExplorationEncounterDomainLogic extends Logic
 			local currentHpBp = math.max(0, math.min(bpFull, snapshot.currentHpBp or bpFull))
 			local currentMaxHp = math.max(_ExplorationRuleCatalogLogic:GetInteger("MANUAL_RIVAL_MIN_CURRENT_HP"),
 				math.floor(fullMaxHp * currentHpBp / bpFull))
-			table.insert(monsters, { id = "R0" .. tostring(index), monsterId = "RIVAL_CHARACTER_" .. tostring(index),
+			local appearanceCode = _AppearanceCodeLogic:EnsureCode(snapshot)
+			local appearance = _AvatarEquipmentAppearanceLogic:BuildWithWeaponTemplate(
+				_AppearanceCodeLogic:Decode(appearanceCode),
+				snapshot.templateId or "",
+				equipment.weaponTemplateId or snapshot.weaponTemplateId or "")
+			table.insert(monsters, { id = "M0" .. tostring(index), monsterId = "RIVAL_CHARACTER_" .. tostring(index),
 				maxHp = currentMaxHp, fullMaxHp = fullMaxHp, currentHpBp = currentHpBp,
 				attack = math.max(_ExplorationRuleCatalogLogic:GetInteger("MANUAL_RIVAL_MIN_ATTACK"),
 					snapshot.attack or (_CombatFormulaLogic:ComputeAttack(snapshot) + (equipment.attack or 0))),
@@ -297,6 +302,7 @@ script ManualExplorationEncounterDomainLogic extends Logic
 				attackType = equipment.attackType or "",
 				boss = false, element = profile.defenseElement or "", attackElement = profile.attackElement,
 				elementShareBp = profile.elementShareBp, skill = skillChoice.skill, skillSource = skillChoice.source,
+				appearanceCode = appearanceCode, appearance = appearance,
 				aiProfile = snapshot.aiProfile })
 		end
 		return { kind = "RIVAL", monsters = monsters }

@@ -263,6 +263,8 @@ script AutoExplorationUILogic extends Logic
 			return _PresentationCopyCatalogLogic:Text("ui.auto.056")
 		elseif code == "VERSION_CONFLICT" then
 			return _PresentationCopyCatalogLogic:Text("ui.auto.057")
+		elseif code == "ENERGY_EMPTY" or code == "REWARD_CHARGE_EMPTY" then
+			return _PresentationCopyCatalogLogic:Text("ui.manual.152")
 		end
 		return _PresentationCopyCatalogLogic:Text("ui.auto.058") .. tostring(code) .. ")"
 	end
@@ -445,9 +447,17 @@ script AutoExplorationUILogic extends Logic
 		end
 		self.Job = payload.job
 		if operation == "StartAuto" and self.Job ~= nil then
-			-- Keep the acknowledgement short-lived so all three squad timers are visible.
-			log("DE-AUTO DISPATCHED squad=" .. tostring(self.SelectedSquadId)
-				.. " completeAt=" .. tostring(self.Job.completeAtUtcMs))
+			-- Immediate auto: start already simulated; watch the map replay before settlement.
+			if self.Job.state == "SETTLEMENT" and self.Job.result ~= nil and self.Job.result.replay ~= nil then
+				log("DE-AUTO IMMEDIATE_REPLAY squad=" .. tostring(self.SelectedSquadId)
+					.. " job=" .. tostring(self.Job.jobId))
+				self:ClearTimer()
+				self.ScreenRoot.Enable = false
+				_UIScreenStateLogic:Navigate("OPEN_AUTO_REPLAY", _HttpService:JSONEncode({ job = self.Job }))
+				return
+			end
+			log("DE-AUTO START_UNEXPECTED_STATE squad=" .. tostring(self.SelectedSquadId)
+				.. " state=" .. tostring(self.Job.state))
 			self:ClearTimer()
 			self.ScreenRoot.Enable = false
 			_UIScreenStateLogic:Navigate("OPEN_DUNGEON_EXPEDITION", "")

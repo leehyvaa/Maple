@@ -33,6 +33,8 @@ script SkillChoiceUILogic extends Logic
 
 	property string Mode = "SKILL"
 
+	property string SkillStep = "ASK"
+
 	property string CharacterId = ""
 
 	property string OfferId = ""
@@ -46,6 +48,10 @@ script SkillChoiceUILogic extends Logic
 	property string InheritedSkillId = ""
 
 	property string SelectedSkillId = ""
+
+	property table PendingSkillQueue = nil
+
+	property integer PendingSkillIndex = 1
 
 	property table CharacterSkillSlots = nil
 
@@ -87,6 +93,26 @@ script SkillChoiceUILogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method void BuildPendingSkillQueue()
+		-- One offer may contain several newly learned candidates; the player decides each in order.
+		self.PendingSkillQueue = {}
+		local seen = {}
+		for _, skillId in ipairs(self.GeneralSkillIds or {}) do
+			if skillId ~= "" and not seen[skillId] then
+				table.insert(self.PendingSkillQueue, skillId)
+				seen[skillId] = true
+			end
+		end
+		if self.InheritedSkillId ~= "" and not seen[self.InheritedSkillId] then
+			table.insert(self.PendingSkillQueue, self.InheritedSkillId)
+			seen[self.InheritedSkillId] = true
+		end
+		self.PendingSkillIndex = 1
+		self.SkillStep = "ASK"
+		self.SelectedSkillId = self.PendingSkillQueue[1] or ""
+	end
+
+	@ExecSpace("ClientOnly")
 	method void Open(table payload)
 		self.Mode = "SKILL"
 		self.CharacterId = payload.characterId or ""
@@ -105,15 +131,18 @@ script SkillChoiceUILogic extends Logic
 		self.CharacterSkillSlots = payload.skillSlots or {}
 		self.SkillRules = payload.skillRules
 		self.UnlockedSlotCount = math.max(0, math.min(#self:GetSlotButtons(), payload.unlockedSlotCount or 0))
-		self.SelectedSkillId = self.GeneralSkillId ~= "" and self.GeneralSkillId or self.InheritedSkillId
+		self:BuildPendingSkillQueue()
 		self.ScreenRoot.Enable = true
+		self.StatusText.Text = ""
 		self:Render()
-		log("DE-UI SKILL_CHOICE_OPEN character=" .. self.CharacterId .. " offer=" .. self.OfferId .. " generalCandidates=" .. tostring(#self.GeneralSkillIds))
+		log("DE-UI SKILL_CHOICE_OPEN character=" .. self.CharacterId .. " offer=" .. self.OfferId
+			.. " queue=" .. tostring(#(self.PendingSkillQueue or {})) .. " step=" .. self.SkillStep)
 	end
 
 	@ExecSpace("ClientOnly")
 	method void OpenFirstEscape(table payload)
 		self.Mode = "FIRST_ESCAPE"
+		self.SkillStep = "ASK"
 		self.CharacterId = ""
 		self.OfferId = payload.offerId or ""
 		self.GeneralSkillIds = {}
@@ -125,6 +154,8 @@ script SkillChoiceUILogic extends Logic
 		self.GeneralSkillId = self.GeneralSkillIds[1] or ""
 		self.InheritedSkillId = self.GeneralSkillIds[2] or ""
 		self.SelectedSkillId = self.GeneralSkillId
+		self.PendingSkillQueue = {}
+		self.PendingSkillIndex = 1
 		self.CharacterSkillSlots = {}
 		self.SkillRules = nil
 		self.UnlockedSlotCount = 0
@@ -151,6 +182,17 @@ script SkillChoiceUILogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method string SlotSkillLabel(integer index)
+		local skillId = self.CharacterSkillSlots ~= nil and (self.CharacterSkillSlots["slot" .. tostring(index)] or "") or ""
+		if skillId == "" then
+			return _PresentationCopyCatalogLogic:Text("ui.skillchoice.024") .. tostring(index)
+				.. _PresentationCopyCatalogLogic:Text("ui.skillchoice.051")
+		end
+		return _PresentationCopyCatalogLogic:Text("ui.skillchoice.024") .. tostring(index)
+			.. _PresentationCopyCatalogLogic:Text("ui.skillchoice.052") .. self:DisplaySkillName(skillId)
+	end
+
+	@ExecSpace("ClientOnly")
 	method void AddRetirementCandidate(string skillId, boolean allowed, string reason)
 		if skillId == nil or skillId == "" then return end
 		table.insert(self.RetirementCandidates, { skillId = skillId, allowed = allowed, reason = reason })
@@ -160,6 +202,7 @@ script SkillChoiceUILogic extends Logic
 	method void OpenRetirement(table payload)
 		local character = payload.character or payload
 		self.Mode = "RETIREMENT"
+		self.SkillStep = "ASK"
 		self.SkillRules = payload.character ~= nil and payload.skillRules or nil
 		self.CharacterId = character.characterId
 		self.CharacterSkillSlots = character.skillSlots or {}
@@ -193,22 +236,64 @@ script SkillChoiceUILogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method void AdvancePendingSkill()
+		-- Moves to the next newly learned skill, or finishes when the queue is exhausted.
+		self.PendingSkillIndex += 1
+		self.SkillStep = "ASK"
+		if self.PendingSkillQueue == nil or self.PendingSkillIndex > #self.PendingSkillQueue then
+			self.SelectedSkillId = ""
+			if self:AreUnlockedSlotsFull() then
+				self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.skillchoice.053")
+			else
+				self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.skillchoice.054")
+				self.PendingSkillIndex = 1
+				self.SelectedSkillId = self.PendingSkillQueue[1] or ""
+			end
+			self:Render()
+			return
+		end
+		self.SelectedSkillId = self.PendingSkillQueue[self.PendingSkillIndex] or ""
+		self.StatusText.Text = ""
+		self:Render()
+		log("DE-UI SKILL_CHOICE_NEXT index=" .. tostring(self.PendingSkillIndex)
+			.. "/" .. tostring(#self.PendingSkillQueue) .. " skill=" .. tostring(self.SelectedSkillId))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnAcceptEquip()
+		if self.SelectedSkillId == "" then return end
+		self.SkillStep = "SLOT"
+		self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.skillchoice.055")
+		self:Render()
+		log("DE-UI SKILL_CHOICE_SLOT_PICK skill=" .. tostring(self.SelectedSkillId))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnDeclineEquip()
+		log("DE-UI SKILL_CHOICE_DECLINE skill=" .. tostring(self.SelectedSkillId)
+			.. " index=" .. tostring(self.PendingSkillIndex))
+		self:AdvancePendingSkill()
+	end
+
+	@ExecSpace("ClientOnly")
 	method void OnGeneral()
 		if self.Mode == "FIRST_ESCAPE" then self:SelectCandidate(self.GeneralSkillIds[1] or "") return end
-		if self.Mode ~= "SKILL" then self:CycleRetirement(-1) return end
-		if self.GeneralSkillIds == nil or #self.GeneralSkillIds == 0 then return end
-		if self.SelectedSkillId == self.GeneralSkillId and #self.GeneralSkillIds > 1 then
-			self.GeneralSkillIndex += 1
-			if self.GeneralSkillIndex > #self.GeneralSkillIds then self.GeneralSkillIndex = 1 end
-			self.GeneralSkillId = self.GeneralSkillIds[self.GeneralSkillIndex]
-		end
-		self:SelectCandidate(self.GeneralSkillId)
+		if self.Mode == "RETIREMENT" then self:CycleRetirement(-1) return end
+		if self.Mode ~= "SKILL" then return end
+		if self.SkillStep == "ASK" then self:OnAcceptEquip() end
 	end
 
 	@ExecSpace("ClientOnly")
 	method void OnInherited()
-		if self.Mode == "FIRST_ESCAPE" then self:SelectCandidate(self.GeneralSkillIds[2] or "")
-		elseif self.Mode == "SKILL" then self:SelectCandidate(self.InheritedSkillId) else self:CycleRetirement(1) end
+		if self.Mode == "FIRST_ESCAPE" then self:SelectCandidate(self.GeneralSkillIds[2] or "") return end
+		if self.Mode == "RETIREMENT" then self:CycleRetirement(1) return end
+		if self.Mode ~= "SKILL" then return end
+		if self.SkillStep == "ASK" then self:OnDeclineEquip()
+		elseif self.SkillStep == "SLOT" then
+			self.SkillStep = "ASK"
+			self.StatusText.Text = ""
+			self:Render()
+		end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -230,12 +315,18 @@ script SkillChoiceUILogic extends Logic
 	method void OnReject()
 		if self.Mode == "FIRST_ESCAPE" then self:SelectCandidate(self.GeneralSkillIds[3] or "") return end
 		if self.Mode == "RETIREMENT" then self:CycleRetirementReward() return end
-		if self.Mode ~= "SKILL" or self.SelectedSkillId == "" then return end
-		if not self:AreUnlockedSlotsFull() then self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.skillchoice.007") return end
+		if self.Mode ~= "SKILL" then return end
+		local rejectId = self.SelectedSkillId
+		if rejectId == "" and self.PendingSkillQueue ~= nil then rejectId = self.PendingSkillQueue[1] or "" end
+		if rejectId == "" then return end
+		if not self:AreUnlockedSlotsFull() then
+			self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.skillchoice.007")
+			return
+		end
 		local bridge = self:GetBridge()
 		if bridge == nil then return end
 		self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.skillchoice.008")
-		bridge:RequestRejectSkillChoice(self.CharacterId, self.OfferId, self.SelectedSkillId, "skill-reject-" .. _UtilLogic:NewGuid())
+		bridge:RequestRejectSkillChoice(self.CharacterId, self.OfferId, rejectId, "skill-reject-" .. _UtilLogic:NewGuid())
 	end
 
 	@ExecSpace("ClientOnly")
@@ -267,20 +358,63 @@ script SkillChoiceUILogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method void RenderSkillMode()
+		local slots = self:GetSlotButtons()
+		local queueCount = self.PendingSkillQueue ~= nil and #self.PendingSkillQueue or 0
+		local progress = queueCount > 0
+			and (_PresentationCopyCatalogLogic:Text("ui.skillchoice.056") .. tostring(self.PendingSkillIndex)
+				.. "/" .. tostring(queueCount)) or ""
+		self.TitleText.Text = _PresentationCopyCatalogLogic:Text("ui.skillchoice.016")
+		if self.SkillStep == "SLOT" then
+			self.GuideText.Text = _PresentationCopyCatalogLogic:Text("ui.skillchoice.057")
+				.. self:DisplaySkillName(self.SelectedSkillId) .. _PresentationCopyCatalogLogic:Text("ui.skillchoice.058")
+			self.GeneralButton.Entity.Enable = false
+			self.InheritedButton.Entity.Enable = true
+			self.RejectButton.Entity.Enable = false
+			self.GeneralButton.Entity.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.skillchoice.059")
+			self.InheritedButton.Entity.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.skillchoice.060")
+			self.RejectButton.Entity.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.skillchoice.022")
+			for i, button in ipairs(slots) do
+				local unlocked = i <= self.UnlockedSlotCount
+				button.Entity.Enable = unlocked
+				button.Entity.TextGUIRendererComponent.Text = unlocked and self:SlotSkillLabel(i)
+					or (_PresentationCopyCatalogLogic:Text("ui.skillchoice.024") .. tostring(i)
+						.. _PresentationCopyCatalogLogic:Text("ui.skillchoice.026"))
+			end
+			self.SelectedText.Text = progress .. "  ·  " .. _PresentationCopyCatalogLogic:Text("ui.skillchoice.027")
+				.. self:DisplaySkillName(self.SelectedSkillId)
+		else
+			local skillName = self:DisplaySkillName(self.SelectedSkillId)
+			self.GuideText.Text = self.SelectedSkillId ~= ""
+				and (_PresentationCopyCatalogLogic:Text("ui.skillchoice.061") .. skillName
+					.. _PresentationCopyCatalogLogic:Text("ui.skillchoice.062"))
+				or _PresentationCopyCatalogLogic:Text("ui.skillchoice.053")
+			self.GeneralButton.Entity.Enable = self.SelectedSkillId ~= ""
+			self.InheritedButton.Entity.Enable = self.SelectedSkillId ~= ""
+			self.RejectButton.Entity.Enable = self:AreUnlockedSlotsFull() and queueCount > 0
+				and (self.PendingSkillIndex > queueCount or self.SelectedSkillId == "")
+			self.GeneralButton.Entity.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.skillchoice.059")
+			self.InheritedButton.Entity.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.skillchoice.063")
+			self.RejectButton.Entity.TextGUIRendererComponent.Text = self:AreUnlockedSlotsFull()
+				and _PresentationCopyCatalogLogic:Text("ui.skillchoice.022")
+				or _PresentationCopyCatalogLogic:Text("ui.skillchoice.023")
+			for i, button in ipairs(slots) do
+				button.Entity.Enable = false
+				button.Entity.TextGUIRendererComponent.Text = i <= self.UnlockedSlotCount and self:SlotSkillLabel(i)
+					or (_PresentationCopyCatalogLogic:Text("ui.skillchoice.024") .. tostring(i)
+						.. _PresentationCopyCatalogLogic:Text("ui.skillchoice.026"))
+			end
+			self.SelectedText.Text = self.SelectedSkillId ~= ""
+				and (progress .. "  ·  " .. _PresentationCopyCatalogLogic:Text("ui.skillchoice.064") .. skillName)
+				or (_PresentationCopyCatalogLogic:Text("ui.skillchoice.053"))
+		end
+	end
+
+	@ExecSpace("ClientOnly")
 	method void Render()
 		local slots = self:GetSlotButtons()
 		if self.Mode == "SKILL" then
-			self.TitleText.Text = _PresentationCopyCatalogLogic:Text("ui.skillchoice.016")
-			self.GuideText.Text = _PresentationCopyCatalogLogic:Text("ui.skillchoice.017")
-			self.GeneralButton.Entity.Enable = self.GeneralSkillId ~= ""
-			self.InheritedButton.Entity.Enable = self.InheritedSkillId ~= ""
-			self.RejectButton.Entity.Enable = self.SelectedSkillId ~= "" and self:AreUnlockedSlotsFull()
-			local generalCount = self.GeneralSkillIds ~= nil and #self.GeneralSkillIds or 0
-			self.GeneralButton.Entity.TextGUIRendererComponent.Text = self.GeneralSkillId ~= "" and (_PresentationCopyCatalogLogic:Text("ui.skillchoice.018") .. tostring(self.GeneralSkillIndex) .. "/" .. tostring(generalCount) .. " · " .. self:DisplaySkillName(self.GeneralSkillId)) or _PresentationCopyCatalogLogic:Text("ui.skillchoice.019")
-			self.InheritedButton.Entity.TextGUIRendererComponent.Text = self.InheritedSkillId ~= "" and (_PresentationCopyCatalogLogic:Text("ui.skillchoice.020") .. self:DisplaySkillName(self.InheritedSkillId)) or _PresentationCopyCatalogLogic:Text("ui.skillchoice.021")
-			self.RejectButton.Entity.TextGUIRendererComponent.Text = self:AreUnlockedSlotsFull() and _PresentationCopyCatalogLogic:Text("ui.skillchoice.022") or _PresentationCopyCatalogLogic:Text("ui.skillchoice.023")
-			for i, button in ipairs(slots) do button.Entity.Enable = i <= self.UnlockedSlotCount button.Entity.TextGUIRendererComponent.Text = i <= self.UnlockedSlotCount and (_PresentationCopyCatalogLogic:Text("ui.skillchoice.024") .. tostring(i) .. _PresentationCopyCatalogLogic:Text("ui.skillchoice.025")) or (_PresentationCopyCatalogLogic:Text("ui.skillchoice.024") .. tostring(i) .. _PresentationCopyCatalogLogic:Text("ui.skillchoice.026")) end
-			self.SelectedText.Text = self.SelectedSkillId ~= "" and (_PresentationCopyCatalogLogic:Text("ui.skillchoice.027") .. self:DisplaySkillName(self.SelectedSkillId)) or _PresentationCopyCatalogLogic:Text("ui.skillchoice.028")
+			self:RenderSkillMode()
 		elseif self.Mode == "FIRST_ESCAPE" then
 			self.TitleText.Text = _PresentationCopyCatalogLogic:Text("ui.skillchoice.029")
 			self.GuideText.Text = #self.GeneralSkillIds > 0
@@ -315,6 +449,10 @@ script SkillChoiceUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void Submit(string slot)
+		if self.Mode == "SKILL" and self.SkillStep ~= "SLOT" then
+			self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.skillchoice.065")
+			return
+		end
 		if self.Mode ~= "RETIREMENT" and self.SelectedSkillId == "" then self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.skillchoice.045") return end
 		if self.Mode == "RETIREMENT" and self.RetirementRewardKind == "INSTRUCTOR" and self.SelectedSkillId == "" then
 			self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.skillchoice.046") return
@@ -333,6 +471,7 @@ script SkillChoiceUILogic extends Logic
 				self.RetirementRewardKind, "retire-" .. _UtilLogic:NewGuid())
 		else
 			self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.skillchoice.049")
+			log("DE-UI SKILL_CHOICE_SUBMIT skill=" .. tostring(self.SelectedSkillId) .. " slot=" .. tostring(slot))
 			bridge:RequestResolveSkillChoice(self.CharacterId, self.OfferId, self.SelectedSkillId, slot, true, "skill-choice-" .. _UtilLogic:NewGuid())
 		end
 	end

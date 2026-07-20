@@ -2,6 +2,15 @@
 script SkillLoadoutPolicyLogic extends Logic
 
 	@ExecSpace("ServerOnly")
+	method string NormalizeWeaponDamageType(string value)
+		-- Starter attackType uses MAGICAL/PHYSICAL; skill requirements and equipment use magic/physical.
+		local lower = string.lower(value or "")
+		if lower == "magical" or lower == "magic" then return "magic" end
+		if lower == "physical" or lower == "phys" then return "physical" end
+		return lower
+	end
+
+	@ExecSpace("ServerOnly")
 	method table BuildCharacterContext(table character)
 		-- Builds one normalized eligibility context from character, equipment, and growth policy data.
 		local stats = character ~= nil and character.stats or {}
@@ -10,20 +19,23 @@ script SkillLoadoutPolicyLogic extends Logic
 				str = stats.str or 0, agi = stats.agi or 0, int = stats.int or 0,
 				vit = stats.vit or 0, sense = stats.sense or 0, luck = stats.luck or 0
 			},
-			weaponDamageType = string.lower(character ~= nil and (character.weaponDamageType or character.attackType or "") or ""),
+			weaponDamageType = self:NormalizeWeaponDamageType(
+				character ~= nil and (character.weaponDamageType or character.attackType or "") or ""),
 			weaponRange = character ~= nil and (character.weaponRange or 0) or 0,
 			primaryStats = {}
 		}
 		local equipment = character ~= nil and character.equipmentBonuses or nil
 		if equipment ~= nil then
-			context.weaponDamageType = string.lower(equipment.attackType or context.weaponDamageType)
+			local equipmentType = self:NormalizeWeaponDamageType(equipment.attackType or "")
+			if equipmentType ~= "" then context.weaponDamageType = equipmentType end
 			context.weaponRange = (equipment.rangeMilli or 0)
 				/ _CombatRuntimeCatalogLogic:GetInteger("MILLI_PER_WORLD_UNIT")
 			for _, key in ipairs({ "str", "agi", "int", "vit", "sense", "luck" }) do
 				context.stats[key] = context.stats[key] + (equipment[key] or 0)
 			end
 		end
-		local role = string.lower(character ~= nil and ((character.roleLabel or "") .. " " .. (character.templateId or "")) or "")
+		local role = string.lower(character ~= nil and ((character.roleLabel or "") .. " " .. (character.templateId or "")
+			.. " " .. (character.characterId or "") .. " " .. (character.roleTag or "")) or "")
 		if context.weaponDamageType == "" then
 			if string.find(role, "mage") ~= nil or string.find(role, "magic") ~= nil then
 				context.weaponDamageType = "magic"

@@ -189,6 +189,8 @@ script ExpeditionMaintenanceUILogic extends Logic
 
 	property string PendingDismantleItemId = ""
 
+	property string EquipmentBrowseSlot = ""
+
 	property any RosterButtons = nil
 
 	property Entity CharacterAvatar = nil
@@ -245,9 +247,9 @@ script ExpeditionMaintenanceUILogic extends Logic
 		self.Handlers.guardian = self.GuardianButton.Entity:ConnectEvent(ButtonClickEvent, function() self:CycleCharacter(-1) end)
 		self.Handlers.scout = self.ScoutButton.Entity:ConnectEvent(ButtonClickEvent, function() self:CycleCharacter(0) end)
 		self.Handlers.mage = self.MageButton.Entity:ConnectEvent(ButtonClickEvent, function() self:CycleCharacter(1) end)
-		self.Handlers.weapon = self.WeaponItemButton.Entity:ConnectEvent(ButtonClickEvent, function() self:CycleItemForSlot("WEAPON") end)
-		self.Handlers.armor = self.ArmorItemButton.Entity:ConnectEvent(ButtonClickEvent, function() self:CycleItemForSlot("ARMOR") end)
-		self.Handlers.accessory = self.AccessoryItemButton.Entity:ConnectEvent(ButtonClickEvent, function() self:CycleItemForSlot("ACCESSORY") end)
+		self.Handlers.weapon = self.WeaponItemButton.Entity:ConnectEvent(ButtonClickEvent, function() self:OpenEquipmentBrowser("WEAPON") end)
+		self.Handlers.armor = self.ArmorItemButton.Entity:ConnectEvent(ButtonClickEvent, function() self:OpenEquipmentBrowser("ARMOR") end)
+		self.Handlers.accessory = self.AccessoryItemButton.Entity:ConnectEvent(ButtonClickEvent, function() self:OpenEquipmentBrowser("ACCESSORY") end)
 		self.Handlers.equip = self.EquipButton.Entity:ConnectEvent(ButtonClickEvent, self.EquipSelected)
 		self.Handlers.unequip = self.UnequipButton.Entity:ConnectEvent(ButtonClickEvent, self.UnequipSelected)
 		self.Handlers.dismantle = self.DismantleButton.Entity:ConnectEvent(ButtonClickEvent, self.DismantleSelected)
@@ -324,6 +326,7 @@ script ExpeditionMaintenanceUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void SelectTab(string tab)
 		-- Switches one management content page and hides the character rail on the full-width special page.
+		if tab ~= "EQUIPMENT" then self.EquipmentBrowseSlot = "" end
 		self:SetTabVisual(self.CharacterTabButton, tab == "CHARACTER")
 		self:SetTabVisual(self.EquipmentTabButton, tab == "EQUIPMENT")
 		self:SetTabVisual(self.GrowthTabButton, tab == "GROWTH")
@@ -335,6 +338,7 @@ script ExpeditionMaintenanceUILogic extends Logic
 		self.GrowthItemsTab.Enable = tab == "GROWTH_ITEMS"
 		self.SpecialTab.Enable = tab == "SPECIAL"
 		self.CharacterRail.Enable = tab ~= "SPECIAL"
+		if tab == "EQUIPMENT" then self:RefreshRosterButtons() end
 		if tab == "GROWTH" then self:RenderGrowth() end
 		if tab == "GROWTH_ITEMS" then self:RenderGrowthItems() end
 		if tab == "SPECIAL" then self:RenderSpecialFormations() end
@@ -408,6 +412,7 @@ script ExpeditionMaintenanceUILogic extends Logic
 		for index, id in ipairs(self.CharacterIds or {}) do if id == characterId then self.CharacterIndex = index break end end
 		self.CustomCharacterId = ""
 		self.PolicyEditorMode = "PRESET"
+		self.EquipmentBrowseSlot = ""
 		self:Render()
 	end
 
@@ -428,6 +433,13 @@ script ExpeditionMaintenanceUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void SelectRosterIndex(integer index)
+		if self.EquipmentBrowseSlot ~= "" then
+			local ids = self.ItemIdsBySlot ~= nil and self.ItemIdsBySlot[self.EquipmentBrowseSlot] or nil
+			local itemId = ids ~= nil and ids[index] or nil
+			if itemId == nil or itemId == "" then return end
+			self:SelectItem(itemId, self.EquipmentBrowseSlot)
+			return
+		end
 		if self.CharacterIds == nil or self.CharacterIds[index] == nil then return end
 		self.CharacterIndex = index
 		self:SelectCharacter(self.CharacterIds[index])
@@ -435,6 +447,13 @@ script ExpeditionMaintenanceUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void RefreshRosterButtons()
+		if self.EquipmentBrowseSlot ~= "" then
+			local ids = self.ItemIdsBySlot ~= nil and self.ItemIdsBySlot[self.EquipmentBrowseSlot] or {}
+			local entries = _ExpeditionMaintenanceRosterPolicyLogic:BuildItemRosterEntries(
+				self.Snapshot, ids, self.SelectedItemId, #self.RosterButtons)
+			_ExpeditionMaintenancePresenterLogic:ApplyRosterEntries(entries, self.RosterButtons)
+			return
+		end
 		local entries = _ExpeditionMaintenanceRosterPolicyLogic:BuildRosterEntries(
 			self.Snapshot, self.CharacterIds, self.SelectedCharacterId, #self.RosterButtons)
 		_ExpeditionMaintenancePresenterLogic:ApplyRosterEntries(entries, self.RosterButtons)
@@ -443,28 +462,53 @@ script ExpeditionMaintenanceUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void CycleCharacter(integer direction)
 		if self.CharacterIds == nil or #self.CharacterIds == 0 then return end
+		self.EquipmentBrowseSlot = ""
 		self.CharacterIndex = _ExpeditionMaintenanceRosterPolicyLogic:CycleCharacterIndex(
 			self.CharacterIds, self.CharacterIndex, direction)
 		self:SelectCharacter(self.CharacterIds[self.CharacterIndex])
 	end
 
 	@ExecSpace("ClientOnly")
-	method void CycleItemForSlot(string slot)
-		local result = _ExpeditionMaintenanceRosterPolicyLogic:CycleItemForSlot(
-			self.ItemIdsBySlot, self.ItemIndexBySlot, self.SelectedSlot, slot)
-		if not result.ok then
+	method void OpenEquipmentBrowser(string slot)
+		-- Opens the left rail as an inventory list for one equipment slot.
+		local ids = self.ItemIdsBySlot ~= nil and self.ItemIdsBySlot[slot] or nil
+		if ids == nil or #ids == 0 then
 			self.StatusText.Text = self:SlotLabel(slot) .. _PresentationCopyCatalogLogic:Text("ui.maintenance.021")
+			self.EquipmentBrowseSlot = ""
+			self:RefreshRosterButtons()
 			return
 		end
-		self.ItemIndexBySlot[slot] = result.index
+		self.EquipmentBrowseSlot = slot
+		self.SelectedSlot = slot
 		self.PendingDismantleItemId = ""
-		self:SelectItem(result.itemId, result.slot)
+		local equippedField = slot == "WEAPON" and "weapon" or (slot == "ARMOR" and "armor" or "accessory")
+		local slots = self.Snapshot ~= nil and self.Snapshot.inventory ~= nil
+			and self.Snapshot.inventory.equippedByCharacter ~= nil
+			and self.Snapshot.inventory.equippedByCharacter[self.SelectedCharacterId] or nil
+		local equippedId = slots ~= nil and (slots[equippedField] or "") or ""
+		local selectedId = self.SelectedItemId
+		local selectedItem = self.Snapshot ~= nil and self.Snapshot.inventory ~= nil
+			and self.Snapshot.inventory.items ~= nil and self.Snapshot.inventory.items[selectedId] or nil
+		if selectedItem == nil or selectedItem.slot ~= slot then
+			selectedId = equippedId ~= "" and equippedId or ids[1]
+		end
+		self.SelectedItemId = selectedId
+		self.StatusText.Text = self:SlotLabel(slot) .. " · " .. _PresentationCopyCatalogLogic:Text("ui.maintenance.133")
+		self:SelectTab("EQUIPMENT")
+		self:Render()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void CycleItemForSlot(string slot)
+		-- Compatibility shim: slot clicks now open the inventory browser.
+		self:OpenEquipmentBrowser(slot)
 	end
 
 	@ExecSpace("ClientOnly")
 	method void SelectItem(string itemId, string slot)
 		self.SelectedItemId = itemId
 		self.SelectedSlot = slot
+		self.EquipmentBrowseSlot = slot
 		self.PendingDismantleItemId = ""
 		self:Render()
 	end

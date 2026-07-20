@@ -12,6 +12,7 @@ script HeadlessCombatUnitTargetLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table ResolvePartyProfile(table snapshot, integer fallbackIndex)
+		-- Classifies melee vs ranged from equipped weapon only (no role/unit-type flag).
 		local equipment = snapshot.equipmentBonuses or {}
 		local profile = snapshot.combatProfile or {}
 		local weapon = snapshot.weapon or snapshot.equippedWeapon or {}
@@ -20,12 +21,11 @@ script HeadlessCombatUnitTargetLogic extends Logic
 			or snapshot.combatProfile ~= nil or snapshot.weapon ~= nil or snapshot.equippedWeapon ~= nil
 			or equipment.roleLabel ~= nil or equipment.rangeMilli ~= nil or equipment.weaponType ~= nil or equipment.attackType ~= nil
 		if not hasProfileMetadata then
-			local ranged = fallbackIndex >= _CombatRuntimeCatalogLogic:GetInteger("RANGED_ROLE_MIN_INDEX")
-			local rangeMilli = ranged and _CombatRuntimeCatalogLogic:GetInteger("RANGED_RANGE_MILLI") or _CombatRuntimeCatalogLogic:GetInteger("MELEE_RANGE_MILLI")
-			return { ownerIndex = math.max(1, math.min(_CombatRuntimeCatalogLogic:GetInteger("DEFAULT_ROLE_COUNT"), fallbackIndex)), roleLabel = "", ranged = ranged,
+			local rangeMilli = _CombatRuntimeCatalogLogic:GetInteger("MELEE_RANGE_MILLI")
+			return { ownerIndex = math.max(1, math.min(_CombatRuntimeCatalogLogic:GetInteger("DEFAULT_ROLE_COUNT"), fallbackIndex)), roleLabel = "", ranged = false,
 				rangeMilli = rangeMilli,
-				preferredRangeMilli = ranged and _CombatRuntimeCatalogLogic:GetInteger("RANGED_PREFERRED_RANGE_MILLI") or _CombatRuntimeCatalogLogic:GetInteger("MELEE_PREFERRED_RANGE_MILLI"),
-				speedPerTick = ranged and _CombatRuntimeCatalogLogic:GetInteger("RANGED_SPEED_PER_TICK") or _CombatRuntimeCatalogLogic:GetInteger("MELEE_SPEED_PER_TICK"),
+				preferredRangeMilli = _CombatRuntimeCatalogLogic:GetInteger("MELEE_PREFERRED_RANGE_MILLI"),
+				speedPerTick = _CombatRuntimeCatalogLogic:GetInteger("MELEE_SPEED_PER_TICK"),
 				attackElement = "", elementShareBp = 0, defenseElement = "" }
 		end
 		local roleLabel = snapshot.roleLabel or snapshot.role or snapshot.roleTag or profile.roleLabel or equipment.roleLabel or ""
@@ -33,18 +33,22 @@ script HeadlessCombatUnitTargetLogic extends Logic
 		local attackType = snapshot.attackType or profile.attackType or equipment.attackType or weapon.attackType or ""
 		local ownerIndex = _CombatRuntimeCatalogLogic:ResolveRoleOwnerIndex(roleLabel, snapshot.templateId or "", attackType, fallbackIndex)
 		ownerIndex = math.max(1, math.min(_CombatRuntimeCatalogLogic:GetInteger("DEFAULT_ROLE_COUNT"), snapshot.combatOwnerIndex or profile.ownerIndex or ownerIndex))
-		local defaultRanged = ownerIndex >= _CombatRuntimeCatalogLogic:GetInteger("RANGED_ROLE_MIN_INDEX")
 		local rangeMilli = snapshot.rangeMilli or snapshot.attackRangeMilli or profile.rangeMilli or equipment.rangeMilli or weapon.rangeMilli or 0
 		if rangeMilli <= 0 and snapshot.attackRange ~= nil then rangeMilli = math.floor(snapshot.attackRange * _CombatRuntimeCatalogLogic:GetInteger("MILLI_PER_WORLD_UNIT")) end
-		local ranged = defaultRanged
-		if snapshot.isRanged ~= nil then ranged = snapshot.isRanged == true
-		elseif rangeMilli > 0 then ranged = rangeMilli > _CombatRuntimeCatalogLogic:GetInteger("RANGED_THRESHOLD_MILLI")
-		elseif _CombatRuntimeCatalogLogic:IsRangedWeaponType(weaponType) then ranged = true end
+		local normalizedWeaponType = string.upper(weaponType or "")
+		local hasWeapon = normalizedWeaponType ~= "" or rangeMilli > 0 or (weapon.rangeMilli or 0) > 0
+			or (equipment.rangeMilli or 0) > 0
+		local ranged = false
+		if hasWeapon then
+			if _CombatRuntimeCatalogLogic:IsRangedWeaponType(weaponType) or normalizedWeaponType == "RANGED" then ranged = true
+			elseif rangeMilli > _CombatRuntimeCatalogLogic:GetInteger("RANGED_THRESHOLD_MILLI") then ranged = true end
+		end
 		if rangeMilli <= 0 then rangeMilli = ranged and _CombatRuntimeCatalogLogic:GetInteger("RANGED_RANGE_MILLI") or _CombatRuntimeCatalogLogic:GetInteger("MELEE_RANGE_MILLI") end
 		local preferredRangeMilli = snapshot.preferredRangeMilli or profile.preferredRangeMilli or equipment.preferredRangeMilli or 0
 		if preferredRangeMilli <= 0 then
 			preferredRangeMilli = ranged and math.floor(rangeMilli * _CombatRuntimeCatalogLogic:GetInteger("RANGED_PREFERRED_BP") / _CombatRuntimeCatalogLogic:GetInteger("BASIS_POINTS")) or rangeMilli
 		end
+		if not ranged then preferredRangeMilli = rangeMilli end
 		local speedPerTick = snapshot.speedPerTick or profile.speedPerTick or equipment.speedPerTick or 0
 		if speedPerTick <= 0 then speedPerTick = ranged and _CombatRuntimeCatalogLogic:GetInteger("RANGED_SPEED_PER_TICK") or _CombatRuntimeCatalogLogic:GetInteger("MELEE_SPEED_PER_TICK") end
 		return { ownerIndex = ownerIndex, roleLabel = roleLabel, ranged = ranged,
@@ -95,14 +99,23 @@ script HeadlessCombatUnitTargetLogic extends Logic
 				attackElement = profile.attackElement, elementShareBp = profile.elementShareBp,
 				positionMilli = snapshot.positionMilli or starts[index] or (-(index - 1) * _CombatRuntimeCatalogLogic:GetInteger("PARTY_FALLBACK_SPACING_MILLI")),
 				speedPerTick = profile.speedPerTick, rangeMilli = profile.rangeMilli, preferredRangeMilli = profile.preferredRangeMilli,
-				roleLabel = profile.roleLabel, state = "IDLE", stateUntil = 0, nextActionTick = 1,
+				ranged = profile.ranged == true, roleLabel = profile.roleLabel, state = "IDLE", stateUntil = 0, nextActionTick = 1,
 				nextDecisionTick = 1, decisionTargetId = "", aiDecisionCount = 0,
 				alive = startingHp > 0, threat = 0, damageDealt = 0, damageTaken = 0, prevented = 0, healingDone = 0,
 				statuses = {}, shieldStacks = {}, skill = skillChoice.skill, skillSource = skillChoice.source,
 				skills = skillLoadout.skills, skillSources = skillLoadout.sources, cooldownUntil = {},
 				attackIntervalMs = equipment.attackIntervalMs or _CombatRuntimeCatalogLogic:GetInteger("BASIC_ATTACK_DEFAULT_INTERVAL_MS"),
-				basicSkill = _HeadlessCombatLoadoutCatalogLogic:BuildBasicSkill((equipment.attackType or "") == "MAGICAL", equipment.attackIntervalMs or _CombatRuntimeCatalogLogic:GetInteger("BASIC_ATTACK_DEFAULT_INTERVAL_MS"))
+				basicSkill = _HeadlessCombatLoadoutCatalogLogic:BuildBasicSkill((equipment.attackType or "") == "MAGICAL", equipment.attackIntervalMs or _CombatRuntimeCatalogLogic:GetInteger("BASIC_ATTACK_DEFAULT_INTERVAL_MS")),
+				appearanceCode = snapshot.appearanceCode,
+				appearance = snapshot.appearance
+					or _AvatarEquipmentAppearanceLogic:BuildWithWeaponTemplate(
+						_AppearanceCodeLogic:ResolveAppearance(snapshot),
+						snapshot.templateId or "",
+						equipment.weaponTemplateId or "")
 			})
+			log("HC-AI PROFILE id=" .. snapshot.characterId .. " ranged=" .. tostring(profile.ranged == true)
+				.. " range=" .. tostring(profile.rangeMilli) .. " preferred=" .. tostring(profile.preferredRangeMilli)
+				.. " weaponType=" .. tostring(equipment.weaponType or snapshot.weaponType or ""))
 		end
 		for index, spec in ipairs(encounter.monsters) do
 			local maxHp = spec.maxHp
@@ -126,7 +139,8 @@ script HeadlessCombatUnitTargetLogic extends Logic
 				damageDealt = 0, damageTaken = 0, prevented = 0, healingDone = 0, statuses = {}, shieldStacks = {},
 				skill = spec.skill, skills = monsterSkills, skillSources = monsterSkillSources, cooldownUntil = {},
 				attackIntervalMs = spec.attackIntervalMs or _CombatRuntimeCatalogLogic:GetInteger("BASIC_ATTACK_DEFAULT_INTERVAL_MS"),
-				basicSkill = _HeadlessCombatLoadoutCatalogLogic:BuildMonsterBasicSkill(spec), boss = spec.boss == true
+				basicSkill = _HeadlessCombatLoadoutCatalogLogic:BuildMonsterBasicSkill(spec), boss = spec.boss == true,
+				appearanceCode = spec.appearanceCode, appearance = spec.appearance
 			})
 		end
 		table.sort(units, function(a, b) return a.stableIndex < b.stableIndex end)

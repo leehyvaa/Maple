@@ -8,6 +8,14 @@ script AvatarEquipmentAppearanceLogic extends Logic
 		return result
 	end
 
+	method void ClearWeaponSlots(table appearance)
+		-- Base character appearance is bare-handed; weapon slots come only from equipped items.
+		if appearance == nil then return end
+		appearance.oneHandRuid = ""
+		appearance.twoHandRuid = ""
+		appearance.subWeaponRuid = ""
+	end
+
 	method void ApplyVisual(table appearance, table visual)
 		-- Slot metadata is authored beside each equipment RUID. Mutually exclusive
 		-- costume slots are cleared before assignment to prevent LEA-3005 category bleed.
@@ -35,6 +43,7 @@ script AvatarEquipmentAppearanceLogic extends Logic
 		elseif slot == "ONE_HANDED_WEAPON" then
 			appearance.oneHandRuid = ruid
 			appearance.twoHandRuid = ""
+			appearance.subWeaponRuid = ""
 		elseif slot == "PANTS" then
 			appearance.pantsRuid = ruid
 			appearance.longcoatRuid = ""
@@ -43,12 +52,21 @@ script AvatarEquipmentAppearanceLogic extends Logic
 		elseif slot == "TWO_HANDED_WEAPON" then
 			appearance.twoHandRuid = ruid
 			appearance.oneHandRuid = ""
+			appearance.subWeaponRuid = ""
 		end
+	end
+
+	method void ApplyWeaponTemplate(table appearance, string weaponTemplateId)
+		-- Applies one weapon catalog visual onto an already bare-handed appearance.
+		if appearance == nil or weaponTemplateId == nil or weaponTemplateId == "" then return end
+		self:ApplyVisual(appearance,
+			_PresentationAssetCatalogLogic:GetEquipmentVisual(weaponTemplateId))
 	end
 
 	method table Build(table baseAppearance, string characterId, table inventory, string templateId)
 		-- Template visuals are an explicit legacy/failure fallback; persisted randomized
-		-- appearance fields override them one by one.
+		-- appearance fields override them one by one. Weapon slots always start empty and
+		-- are filled only from currently equipped EQUIP_AND_ICON items.
 		local fallback = _PresentationAssetCatalogLogic:GetAvatarVisual(templateId or "")
 		local appearance = {}
 		if fallback ~= nil then
@@ -59,10 +77,9 @@ script AvatarEquipmentAppearanceLogic extends Logic
 			appearance.pantsRuid = fallback.pantsRuid or ""
 			appearance.longcoatRuid = fallback.longcoatRuid or ""
 			appearance.shoesRuid = fallback.shoesRuid or ""
-			appearance.oneHandRuid = fallback.oneHandWeaponRuid or ""
-			appearance.twoHandRuid = fallback.twoHandWeaponRuid or ""
 		end
 		for key, value in pairs(baseAppearance or {}) do appearance[key] = self:CopyValue(value) end
+		self:ClearWeaponSlots(appearance)
 		if type(inventory) ~= "table" or type(inventory.items) ~= "table"
 			or type(inventory.equippedByCharacter) ~= "table" then return appearance end
 		local equipped = inventory.equippedByCharacter[characterId or ""] or {}
@@ -73,6 +90,13 @@ script AvatarEquipmentAppearanceLogic extends Logic
 					_PresentationAssetCatalogLogic:GetEquipmentVisual(item.templateId or ""))
 			end
 		end
+		return appearance
+	end
+
+	method table BuildWithWeaponTemplate(table baseAppearance, string templateId, string weaponTemplateId)
+		-- Snapshot / rival path: no live inventory, but an optional equipped weapon template id.
+		local appearance = self:Build(baseAppearance, "", nil, templateId)
+		self:ApplyWeaponTemplate(appearance, weaponTemplateId or "")
 		return appearance
 	end
 

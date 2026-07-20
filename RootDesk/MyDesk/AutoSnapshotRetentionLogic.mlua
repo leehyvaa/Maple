@@ -22,6 +22,37 @@ script AutoSnapshotRetentionLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method table ProjectReplayNodeLayout(table graph, table frozen, table simulationRun)
+		-- Manual client projection needs nodeLayout x/y. Auto sim graphs omit it, so archive
+		-- must attach the same layout the manual map presenter consumes.
+		local nodeLayout = { schemaVersion = 1 }
+		local frozenLayout = simulationRun ~= nil and simulationRun.frozenNodeLayout or nil
+		local byId = {}
+		local dungeonLayout = frozen ~= nil and frozen.dungeonLayout or nil
+		for _, node in ipairs(dungeonLayout ~= nil and (dungeonLayout.nodes or {}) or {}) do
+			if node ~= nil and node.nodeId ~= nil and node.nodeId ~= "" then byId[node.nodeId] = node end
+		end
+		local nodeOrder = graph ~= nil and (graph.nodeOrder or {}) or {}
+		if #nodeOrder == 0 then
+			for _, presentation in ipairs(graph ~= nil and (graph.presentationNodes or {}) or {}) do
+				if presentation ~= nil and presentation.nodeId ~= nil then table.insert(nodeOrder, presentation.nodeId) end
+			end
+		end
+		for _, nodeId in ipairs(nodeOrder) do
+			local source = frozenLayout ~= nil and frozenLayout[nodeId] or nil
+			if source == nil then source = byId[nodeId] end
+			if source == nil then source = _DungeonCatalogLogic:GetNode(nodeId) end
+			if source ~= nil then
+				nodeLayout[nodeId] = { nodeId = nodeId, nodeType = source.nodeType or "UNKNOWN",
+					x = source.x or 0, y = source.y or 0,
+					presentationOrder = source.presentationOrder or 0,
+					presentationKey = source.presentationKey or nodeId }
+			end
+		end
+		return nodeLayout
+	end
+
+	@ExecSpace("ServerOnly")
 	method table BuildArchiveRecord(table job, table simulation, integer completedAtUtcMs)
 		self:EnsurePolicy()
 		local report = simulation.report or (simulation.run ~= nil and simulation.run.resultReport or {})
@@ -35,6 +66,15 @@ script AutoSnapshotRetentionLogic extends Logic
 			weeklySeed = frozen.weeklySeed, weeklyMutation = frozen.weeklyMutation,
 			consumableBuffSnapshot = frozen.consumableBuffSnapshot }
 		local simulationRun = simulation.run or {}
+		local graph = simulationRun.graph or {}
+		local projectedGraph = _AsyncSnapshotLogic:CopyValue(graph) or { schemaVersion = 1 }
+		projectedGraph.nodeLayout = self:ProjectReplayNodeLayout(projectedGraph, frozen, simulationRun)
+		local layoutCount = 0
+		for key, _ in pairs(projectedGraph.nodeLayout) do
+			if key ~= "schemaVersion" then layoutCount += 1 end
+		end
+		log("DE-AUTO REPLAY_GRAPH_LAYOUT nodes=" .. tostring(layoutCount)
+			.. " graphId=" .. tostring(projectedGraph.graphId or ""))
 		return { schemaVersion = 2, explorationId = job.jobId,
 			storageKey = job.snapshotStorageKey or ("auto-snapshot:" .. tostring(job.jobId)),
 			completedAtUtcMs = completedAtUtcMs, purgeAtUtcMs = completedAtUtcMs + self.DetailRetentionMs,
@@ -42,7 +82,7 @@ script AutoSnapshotRetentionLogic extends Logic
 				dungeonId = job.dungeonId, dungeonName = job.dungeonName,
 				memberIds = job.snapshot.memberIds, decisionTrace = simulationRun.decisionTrace or {},
 				parties = simulationRun.parties or {}, playerPartyId = simulationRun.playerPartyId or "",
-				graph = simulationRun.graph or {}, environment = simulationRun.environment or {},
+				graph = projectedGraph, environment = simulationRun.environment or {},
 				nodeStates = simulationRun.nodeStates or {},
 				battleReplays = simulationRun.autoBattleReplays or {} },
 			resultSummary = report.summary or {}, report = report }

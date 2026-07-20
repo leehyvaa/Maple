@@ -29,6 +29,7 @@ script ExpeditionReplayCuePresenterLogic extends Logic
 		context.unitTargetX = {}
 		context.unitMaxHp = {}
 		context.monsterContentIds = {}
+		context.unitVisualMode = {}
 		for _, definition in ipairs(_ExpeditionPresentationRuleCatalogLogic:GetUnits()) do
 			context.unitMaxHp[definition.unitId] = definition.initialMaxHp
 		end
@@ -36,6 +37,13 @@ script ExpeditionReplayCuePresenterLogic extends Logic
 		self:ClearAllProjectileTimers(context)
 		self:ClearAllDeathHideTimers(context)
 		for _, unitId in ipairs(_ExpeditionReplayMotionPresenterLogic:GetReplayUnitIds()) do
+			local definition = _ExpeditionPresentationRuleCatalogLogic:GetUnit(unitId)
+			local sprite = definition ~= nil and context.spriteEntities ~= nil
+				and context.spriteEntities[definition.entitySlot] or nil
+			local rivalAvatar = definition ~= nil and context.rivalAvatarEntities ~= nil
+				and context.rivalAvatarEntities[definition.entitySlot] or nil
+			if isvalid(sprite) then sprite.Enable = false end
+			if isvalid(rivalAvatar) then rivalAvatar.Enable = false end
 			local unit = _ExpeditionReplayMotionPresenterLogic:GetUnitEntity(context, unitId)
 			local hp = _ExpeditionReplayMotionPresenterLogic:GetUnitHPBar(context, unitId)
 			local active = not _ExpeditionReplayMotionPresenterLogic:IsMonsterUnit(unitId)
@@ -79,23 +87,100 @@ script ExpeditionReplayCuePresenterLogic extends Logic
 	method void ApplySpawnCue(table context, table cue)
 		-- Reveals one spawned unit and initializes its local position and HP.
 		if _ExpeditionReplayMotionPresenterLogic:IsMonsterUnit(cue.unitId) then
-			self:ConfigureMonsterSpawn(context, cue)
+			if self:IsRivalCharacterCue(cue) then self:ConfigureRivalAvatarSpawn(context, cue)
+			else self:ConfigureMonsterSpawn(context, cue) end
+		else
+			self:ConfigurePartyAvatarSpawn(context, cue)
 		end
 		context.unitMaxHp[cue.unitId] = cue.maxHp or context.unitMaxHp[cue.unitId] or 1
 		context.unitPositions[cue.unitId] = cue.positionMilli
 		_ExpeditionReplayMotionPresenterLogic:PlaceUnitInstant(context, cue.unitId, cue.positionMilli)
-		_ExpeditionReplayMotionPresenterLogic:UpdateUnitHP(context, cue.unitId,
-			cue.currentHp or cue.maxHp or 1)
+		local currentHp = cue.currentHp or cue.maxHp or 1
+		_ExpeditionReplayMotionPresenterLogic:UpdateUnitHP(context, cue.unitId, currentHp)
+		log("DE-PRESENTATION HP_SPAWN unit=" .. tostring(cue.unitId)
+			.. " current=" .. tostring(currentHp) .. " max=" .. tostring(context.unitMaxHp[cue.unitId]))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ConfigurePartyAvatarSpawn(table context, table cue)
+		-- Applies equipment-merged party appearance carried on the SPAWN cue.
+		local avatar = _ExpeditionReplayMotionPresenterLogic:GetUnitEntity(context, cue.unitId)
+		local appearance = cue.appearance
+		if not isvalid(avatar) or appearance == nil then return end
+		_AvatarAppearanceUILogic:PreloadAppearance(appearance, function(loaded)
+			if loaded ~= true then
+				log_error("DE-PRESENTATION PARTY_APPEARANCE_PRELOAD_FAILED unit=" .. tostring(cue.unitId))
+			end
+			_AvatarAppearanceUILogic:Apply(avatar, appearance)
+			local hasWeapon = (appearance.oneHandRuid or "") ~= "" or (appearance.twoHandRuid or "") ~= ""
+			log("DE-PRESENTATION PARTY_WEAPON unit=" .. tostring(cue.unitId)
+				.. " hasWeapon=" .. tostring(hasWeapon)
+				.. " oneHand=" .. tostring((appearance.oneHandRuid or "") ~= "")
+				.. " twoHand=" .. tostring((appearance.twoHandRuid or "") ~= ""))
+		end)
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean IsRivalCharacterCue(table cue)
+		-- Rival expedition combatants reuse monster slots but render as avatars.
+		local monsterId = cue ~= nil and (cue.monsterId or "") or ""
+		return string.sub(monsterId, 1, string.len("RIVAL_CHARACTER_")) == "RIVAL_CHARACTER_"
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ConfigureRivalAvatarSpawn(table context, table cue)
+		-- Binds one rival combatant appearance onto the AvatarGUI slot for its monster unit id.
+		local definition = _ExpeditionPresentationRuleCatalogLogic:GetUnit(cue.unitId)
+		if definition == nil then return end
+		context.unitVisualMode = context.unitVisualMode or {}
+		context.unitVisualMode[cue.unitId] = "AVATAR"
+		local sprite = context.spriteEntities ~= nil and context.spriteEntities[definition.entitySlot] or nil
+		local avatar = context.rivalAvatarEntities ~= nil and context.rivalAvatarEntities[definition.entitySlot] or nil
+		local hp = _ExpeditionReplayMotionPresenterLogic:GetUnitHPBar(context, cue.unitId)
+		if isvalid(sprite) then sprite.Enable = false end
+		if not isvalid(avatar) then
+			log_error("DE-PRESENTATION RIVAL_AVATAR_MISSING unit=" .. tostring(cue.unitId))
+			return
+		end
+		local appearance = cue.appearance
+		if appearance == nil then
+			log_error("DE-PRESENTATION RIVAL_APPEARANCE_MISSING unit=" .. tostring(cue.unitId))
+			return
+		end
+		local size = Vector2(self:Rule("REPLAY_AVATAR_WIDTH"), self:Rule("REPLAY_AVATAR_HEIGHT"))
+		_ExpeditionReplayMotionPresenterLogic:SetAvatarTransform(avatar,
+			Vector2(0, context.battleGroundY), size)
+		_AvatarAppearanceUILogic:PreloadAppearance(appearance, function(loaded)
+			if loaded ~= true then
+				log_error("DE-PRESENTATION RIVAL_APPEARANCE_PRELOAD_FAILED unit=" .. tostring(cue.unitId))
+			end
+			_AvatarAppearanceUILogic:Apply(avatar, appearance)
+			avatar.Enable = true
+			if isvalid(hp) then hp.Enable = true end
+			_ExpeditionReplayMotionPresenterLogic:SetFacing(context, cue.unitId, false)
+			_ExpeditionReplayMotionPresenterLogic:PlayIdleMotion(context, cue.unitId)
+			_ExpeditionReplayMotionPresenterLogic:PositionUnitHUD(context, cue.unitId)
+			log("DE-PRESENTATION RIVAL_AVATAR_VISIBLE unit=" .. tostring(cue.unitId)
+				.. " hair=" .. tostring(appearance.hairIndex or 0)
+				.. " face=" .. tostring(appearance.faceIndex or 0)
+				.. " outfit=" .. tostring(appearance.outfitIndex or 0)
+				.. " hp=" .. tostring(cue.maxHp or 0))
+		end)
 	end
 
 	@ExecSpace("ClientOnly")
 	method void ConfigureMonsterSpawn(table context, table cue)
 		-- Binds one monster cue to its catalog-authored visual and localized display name.
+		local definition = _ExpeditionPresentationRuleCatalogLogic:GetUnit(cue.unitId)
+		if definition == nil then return end
+		context.unitVisualMode = context.unitVisualMode or {}
+		context.unitVisualMode[cue.unitId] = "SPRITE"
+		local avatar = context.rivalAvatarEntities ~= nil and context.rivalAvatarEntities[definition.entitySlot] or nil
+		if isvalid(avatar) then avatar.Enable = false end
 		local entity = _ExpeditionReplayMotionPresenterLogic:GetUnitEntity(context, cue.unitId)
 		local hp = _ExpeditionReplayMotionPresenterLogic:GetUnitHPBar(context, cue.unitId)
 		if not isvalid(entity) then return end
-		local definition = _ExpeditionPresentationRuleCatalogLogic:GetUnit(cue.unitId)
-		local fallbackMonsterId = definition ~= nil and definition.fallbackMonsterId or ""
+		local fallbackMonsterId = definition.fallbackMonsterId or ""
 		local monsterId = cue.monsterId or ""
 		if monsterId == "" then monsterId = fallbackMonsterId end
 		local visual = _PresentationAssetCatalogLogic:GetMonsterVisual(monsterId)
@@ -150,11 +235,28 @@ script ExpeditionReplayCuePresenterLogic extends Logic
 		context.unitMotionStates[cue.sourceId] = "ATTACK"
 		local definition = _ExpeditionPresentationRuleCatalogLogic:GetUnit(cue.sourceId)
 		if (definition ~= nil and definition.entitySlot == "GUARDIAN")
-			or _ExpeditionReplayMotionPresenterLogic:IsMonsterUnit(cue.sourceId) then
+			or (_ExpeditionReplayMotionPresenterLogic:IsMonsterUnit(cue.sourceId)
+				and not _ExpeditionReplayMotionPresenterLogic:IsAvatarCombatUnit(context, cue.sourceId)) then
 			_ExpeditionReplayMotionPresenterLogic:ApplyAttackLunge(context, cue.sourceId, cue.targetId)
+		end
+		if _ExpeditionReplayMotionPresenterLogic:IsMonsterUnit(cue.sourceId)
+			and _ExpeditionReplayMotionPresenterLogic:IsAvatarCombatUnit(context, cue.sourceId) then
+			_ExpeditionReplayMotionPresenterLogic:ApplyAttackLunge(context, cue.sourceId, cue.targetId)
+			_ExpeditionReplayMotionPresenterLogic:PlayAvatarAction(source, "alert", "alert",
+				SpriteAnimClipPlayType.Onetime, self:Rule("AVATAR_ATTACK_PLAY_RATE"))
+			_TimerService:SetTimerOnce(function()
+				if context.deadUnits[cue.sourceId] ~= true and context.unitMotionStates[cue.sourceId] == "ATTACK" then
+					_ExpeditionReplayMotionPresenterLogic:PlayIdleMotion(context, cue.sourceId)
+				end
+			end, self:Rule("AVATAR_ATTACK_RETURN_SECONDS"))
+			log("DE-PRESENTATION RIVAL_ATTACK source=" .. tostring(cue.sourceId)
+				.. " target=" .. tostring(cue.targetId))
+			return
 		end
 		if _ExpeditionReplayMotionPresenterLogic:IsMonsterUnit(cue.sourceId) then
 			_ExpeditionReplayMotionPresenterLogic:SetMonsterVisualState(context, cue.sourceId, "move")
+			log("DE-PRESENTATION MONSTER_ATTACK source=" .. tostring(cue.sourceId)
+				.. " target=" .. tostring(cue.targetId) .. " skill=" .. tostring(cue.skillId or ""))
 			_TimerService:SetTimerOnce(function()
 				if context.deadUnits[cue.sourceId] ~= true and context.unitMotionStates[cue.sourceId] == "ATTACK" then
 					_ExpeditionReplayMotionPresenterLogic:PlayIdleMotion(context, cue.sourceId)
@@ -311,7 +413,10 @@ script ExpeditionReplayCuePresenterLogic extends Logic
 			end
 			return
 		end
-		if _ExpeditionReplayMotionPresenterLogic:IsMonsterUnit(targetId) then
+		if _ExpeditionReplayMotionPresenterLogic:IsAvatarCombatUnit(context, targetId) then
+			_ExpeditionReplayMotionPresenterLogic:PlayAvatarAction(target, "alert", "alert",
+				SpriteAnimClipPlayType.Onetime, self:Rule("HIT_PLAY_RATE"))
+		elseif _ExpeditionReplayMotionPresenterLogic:IsMonsterUnit(targetId) then
 			_ExpeditionReplayMotionPresenterLogic:SetMonsterVisualState(context, targetId, "hit")
 		else
 			_ExpeditionReplayMotionPresenterLogic:PlayAvatarAction(target, "alert", "alert",
@@ -342,7 +447,15 @@ script ExpeditionReplayCuePresenterLogic extends Logic
 		local hp = _ExpeditionReplayMotionPresenterLogic:GetUnitHPBar(context, cue.unitId)
 		if isvalid(hp) then hp.Enable = false end
 		local hideDelay = self:Rule("PARTY_DEATH_HIDE_SECONDS")
-		if _ExpeditionReplayMotionPresenterLogic:IsMonsterUnit(cue.unitId) then
+		if _ExpeditionReplayMotionPresenterLogic:IsAvatarCombatUnit(context, cue.unitId) then
+			if isvalid(target) then
+				_ExpeditionReplayMotionPresenterLogic:PlayAvatarAction(target, "dead", "stand1",
+					SpriteAnimClipPlayType.Onetime, self:Rule("DEATH_PLAY_RATE"))
+			end
+			if _ExpeditionReplayMotionPresenterLogic:IsMonsterUnit(cue.unitId) then
+				hideDelay = self:Rule("MONSTER_DEATH_HIDE_SECONDS")
+			end
+		elseif _ExpeditionReplayMotionPresenterLogic:IsMonsterUnit(cue.unitId) then
 			hideDelay = self:Rule("MONSTER_DEATH_HIDE_SECONDS")
 			_ExpeditionReplayMotionPresenterLogic:SetMonsterVisualState(context, cue.unitId, "die")
 		elseif isvalid(target) then

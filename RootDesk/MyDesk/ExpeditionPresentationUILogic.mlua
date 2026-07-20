@@ -35,6 +35,12 @@ script ExpeditionPresentationUILogic extends Logic
 
 	property Entity MageAvatar = "9acdfd8c-b4b0-41f8-856e-edf4d1f13428"
 
+	property Entity Rival1Avatar = "0ff21020-140b-49f8-aa3d-b2c0d2095142"
+
+	property Entity Rival2Avatar = "df8377ad-9185-45c3-9dfa-8d88dd40d89b"
+
+	property Entity Rival3Avatar = "2dca1abf-d868-4946-a911-00c08a6a77ab"
+
 	property Entity GuardianPortrait = "39230541-dbaa-4b77-b61f-48141b4410db"
 
 	property Entity ScoutPortrait = "a074fead-f2ee-4a87-acac-00e99a3eecc0"
@@ -142,6 +148,8 @@ script ExpeditionPresentationUILogic extends Logic
 	property any UnitMaxHp = nil
 
 	property any MonsterContentIds = nil
+
+	property any UnitVisualMode = nil
 
 	property any ProjectileTimerIds = nil
 
@@ -312,6 +320,26 @@ script ExpeditionPresentationUILogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method void ApplyResourceHud(any gold, any energy, any wallet)
+		-- Keeps the home resource strip in sync: gold, energy, and premium cash.
+		local energyCurrent = 0
+		local energyMax = 0
+		if type(energy) == "table" then
+			energyCurrent = energy.current or 0
+			energyMax = energy.max or 0
+		end
+		local cash = 0
+		if type(wallet) == "table" then cash = wallet.premium_cash or 0 end
+		self.GoldText.Text = _PresentationCopyCatalogLogic:Text("ui.expedition.001") .. tostring(gold or 0)
+			.. _PresentationCopyCatalogLogic:Text("ui.expedition.030")
+			.. tostring(energyCurrent) .. "/" .. tostring(energyMax)
+			.. _PresentationCopyCatalogLogic:Text("ui.expedition.031") .. tostring(cash)
+		log("DE-PRESENTATION RESOURCE_HUD gold=" .. tostring(gold or 0)
+			.. " energy=" .. tostring(energyCurrent) .. "/" .. tostring(energyMax)
+			.. " cash=" .. tostring(cash))
+	end
+
+	@ExecSpace("ClientOnly")
 	method void ApplyExpeditionRequestEnvelope(string operation, table envelope)
 		        if envelope == nil then return end
 		        if operation == "SetSquad" and self.FormationSquadId == "" then
@@ -333,7 +361,7 @@ script ExpeditionPresentationUILogic extends Logic
 		            self.SnapshotJson = envelope.payloadJson or ""
 		            local snapshot = _UIPresentationEventBusLogic:DecodeObject(self.SnapshotJson, operation)
 		            if snapshot == nil then self:SetUiState("ERROR", "INVALID_PAYLOAD") return end
-		            self.GoldText.Text = _PresentationCopyCatalogLogic:Text("ui.expedition.001") .. tostring(snapshot.gold)
+		            self:ApplyResourceHud(snapshot.gold, snapshot.energy, snapshot.wallet)
 		            local activeRun = snapshot.activeRun
 		            if activeRun ~= nil and activeRun.state == "ACTIVE_WAITING_INPUT" then
 		                self.HomeStartButton.Entity.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.expedition.002")
@@ -383,8 +411,12 @@ script ExpeditionPresentationUILogic extends Logic
 		        elseif operation == "ClaimResult" then
 		            local result = _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson, operation)
 		            if result == nil then self:SetUiState("ERROR", "INVALID_PAYLOAD") return end
-		            if result.snapshot ~= nil then self.SnapshotJson = _HttpService:JSONEncode(result.snapshot) end
-		            self.GoldText.Text = _PresentationCopyCatalogLogic:Text("ui.expedition.001") .. tostring(result.gold)
+		            if result.snapshot ~= nil then
+				self.SnapshotJson = _HttpService:JSONEncode(result.snapshot)
+				self:ApplyResourceHud(result.snapshot.gold, result.snapshot.energy, result.snapshot.wallet)
+			else
+				self:ApplyResourceHud(result.gold, nil, nil)
+			end
 			self.ResultText.Text = _ReportProjectorLogic:Project(result.reportFacts, result.cargo)
 			self.SettlementShown = true
 			self.ResultClaimButton.Entity.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.expedition.008")
@@ -633,6 +665,12 @@ script ExpeditionPresentationUILogic extends Logic
 				GUARDIAN = self.GuardianAvatar, SCOUT = self.ScoutAvatar, MAGE = self.MageAvatar,
 				MONSTER1 = self.SlimeEntity, MONSTER2 = self.Monster2Entity, MONSTER3 = self.Monster3Entity
 			},
+			spriteEntities = {
+				MONSTER1 = self.SlimeEntity, MONSTER2 = self.Monster2Entity, MONSTER3 = self.Monster3Entity
+			},
+			rivalAvatarEntities = {
+				MONSTER1 = self.Rival1Avatar, MONSTER2 = self.Rival2Avatar, MONSTER3 = self.Rival3Avatar
+			},
 			hpBars = {
 				GUARDIAN = self.GuardianHP, SCOUT = self.ScoutHP, MAGE = self.MageHP,
 				MONSTER1 = self.SlimeHP, MONSTER2 = self.Monster2HP, MONSTER3 = self.Monster3HP
@@ -654,6 +692,7 @@ script ExpeditionPresentationUILogic extends Logic
 			attackCounts = self.AttackCounts or {}, unitMotionStates = self.UnitMotionStates or {},
 			unitMotionTimerIds = self.UnitMotionTimerIds or {}, unitTargetX = self.UnitTargetX or {},
 			unitMaxHp = self.UnitMaxHp or {}, monsterContentIds = self.MonsterContentIds or {},
+			unitVisualMode = self.UnitVisualMode or {},
 			projectileTimerIds = self.ProjectileTimerIds or {}, deathHideTimerIds = self.DeathHideTimerIds or {},
 			transientTimerId = self.TransientTimerId, replayComplete = self.ReplayComplete,
 			replayOwner = self.ReplayOwner, replaySpeed = self.ReplaySpeed,
@@ -673,6 +712,7 @@ script ExpeditionPresentationUILogic extends Logic
 		self.UnitTargetX = context.unitTargetX
 		self.UnitMaxHp = context.unitMaxHp
 		self.MonsterContentIds = context.monsterContentIds
+		self.UnitVisualMode = context.unitVisualMode
 		self.ProjectileTimerIds = context.projectileTimerIds
 		self.DeathHideTimerIds = context.deathHideTimerIds
 		self.TransientTimerId = context.transientTimerId or 0

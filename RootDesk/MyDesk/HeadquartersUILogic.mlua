@@ -7,6 +7,8 @@ script HeadquartersUILogic extends Logic
 
 	property TextGUIRendererComponent HeaderText = "bb3d72de-770c-468a-93a4-1d27a7676eb7"
 
+	property TextGUIRendererComponent ResourceHudText = "72836aa0-d404-4017-a256-6e5b3becbd40"
+
 	property TextGUIRendererComponent StateText = "711a66b1-8fc1-4daa-ac33-02a28793a104"
 
 	property TextGUIRendererComponent ToastText = "f4eacb93-1939-4bcb-96d0-7360698d6189"
@@ -205,12 +207,41 @@ script HeadquartersUILogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method void ApplyResourceHud(any gold, any energy, any wallet)
+		-- Always-on product-home strip: gold, energy, and premium cash.
+		if not isvalid(self.ResourceHudText) then return end
+		local energyCurrent = 0
+		local energyMax = 0
+		if type(energy) == "table" then
+			energyCurrent = energy.current or 0
+			energyMax = energy.max or 0
+		end
+		local cash = 0
+		if type(wallet) == "table" then cash = wallet.premium_cash or 0 end
+		self.ResourceHudText.Text = _PresentationCopyCatalogLogic:Text("ui.expedition.001") .. tostring(gold or 0)
+			.. _PresentationCopyCatalogLogic:Text("ui.expedition.030")
+			.. tostring(energyCurrent) .. "/" .. tostring(energyMax)
+			.. _PresentationCopyCatalogLogic:Text("ui.expedition.031") .. tostring(cash)
+		log("DE-HQ RESOURCE_HUD gold=" .. tostring(gold or 0)
+			.. " energy=" .. tostring(energyCurrent) .. "/" .. tostring(energyMax)
+			.. " cash=" .. tostring(cash))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RefreshResourceHud()
+		local bridge = self:GetBridge()
+		if bridge == nil then return end
+		bridge:RequestLoadCached("hq-resource-load-" .. _UtilLogic:NewGuid(), false)
+	end
+
+	@ExecSpace("ClientOnly")
 	method void Open(string screenId)
 		self.ScreenRoot.Enable = true
 		if screenId == "HOME" then
 			self.History = {}
 			local bridge = self:GetBridge()
 			if bridge ~= nil then bridge:RequestGetConvenience("home-cosmetic-get-" .. _UtilLogic:NewGuid()) end
+			self:RefreshResourceHud()
 		end
 		self:Navigate(screenId, "CONTENT", false)
 	end
@@ -591,10 +622,14 @@ script HeadquartersUILogic extends Logic
 			and operation ~= "AllianceIdentity"
 			and operation ~= "DonateAlliance" and operation ~= "RegisterSeason" and operation ~= "GetSeason"
 			and operation ~= "SeasonCosmetic" and operation ~= "GetConvenience"
-			and operation ~= "SetHomeCosmetic" then return end
+			and operation ~= "SetHomeCosmetic" and operation ~= "Load" then return end
 		if envelope.ok ~= true then self:SetState("ERROR", self:FormatErrorMessage(envelope.code or "")) return end
 		local result = _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson, operation)
 		if result == nil then self:SetState("ERROR", self:FormatErrorMessage("INVALID_PAYLOAD")) return end
+		if operation == "Load" then
+			self:ApplyResourceHud(result.gold, result.energy, result.wallet)
+			return
+		end
 		if operation == "GetConvenience" or operation == "SetHomeCosmetic" then
 			local home = result.convenience ~= nil and result.convenience.homeCosmetic or nil
 			self.HomeCosmeticText.Text = home ~= nil and (_PresentationCopyCatalogLogic:Text("ui.headquarters.077") .. home.selectedName)

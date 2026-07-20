@@ -236,14 +236,20 @@ script SkillEquipmentApplicationLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table EquipmentResult(Entity owner, table result, string characterId)
-		local inventory = owner:GetComponent("script.PlayerInventoryComponent")
-		local characters = owner:GetComponent("script.CharacterDataComponent")
-		result.snapshot = result.ok and characters ~= nil and inventory ~= nil
-			and characters:BuildCombatantSnapshot(characterId, inventory) or nil
+		-- Equip/Unequip clients reload via RequestLoadCached; omit combat snapshot from the
+		-- RPC envelope so empty Lua tables inside bonuses cannot trip LEA-3001 JSON encode.
+		local bridge = owner:GetComponent("script.GameRequestBridgeComponent")
+		local payload = {
+			ok = result.ok == true,
+			code = result.code or "",
+			version = result.version or 0,
+			characterId = characterId or "",
+			mutated = result.mutated == true
+		}
 		return {
 			ok = result.ok,
 			code = result.code,
-			payloadJson = _HttpService:JSONEncode(result),
+			payloadJson = bridge ~= nil and bridge:EncodeJsonSafe(payload) or _HttpService:JSONEncode(payload),
 			version = result.version or 0
 		}
 	end

@@ -418,6 +418,19 @@ script CharacterDataComponent extends Component
 			uniqueSkillScore = uniqueSkillScore, equipmentScore = equipmentPowerScore,
 			injuryBp = matchingInjuryBp }
 		snapshot.injuryResistBp = equipment.injuryResistBp or 0
+		snapshot.appearanceCode = _AppearanceCodeLogic:Encode(character.appearance)
+		local inventoryData = inventory ~= nil and inventory:GetData() or nil
+		snapshot.appearance = _AvatarEquipmentAppearanceLogic:Build(character.appearance,
+			character.characterId, inventoryData, character.templateId)
+		if not Environment:IsPublishedPlay() then
+			local weaponVisual = (snapshot.appearance.oneHandRuid or "") ~= ""
+				or (snapshot.appearance.twoHandRuid or "") ~= ""
+			log("DE-VERIFY APPEARANCE_WEAPON character=" .. tostring(character.characterId)
+				.. " weaponTemplate=" .. tostring(equipment.weaponTemplateId or "")
+				.. " hasWeaponVisual=" .. tostring(weaponVisual)
+				.. " oneHand=" .. tostring((snapshot.appearance.oneHandRuid or "") ~= "")
+				.. " twoHand=" .. tostring((snapshot.appearance.twoHandRuid or "") ~= ""))
+		end
 		-- Injury affects current combat output and max HP, but never rewrites base stats or equipment.
 		local uninjured = { level = character.level, stats = stats, power = uninjuredMatchingPower }
 		snapshot.maxHp = math.max(1, math.floor((_CombatFormulaLogic:ComputeMaxHp(uninjured) + (equipment.maxHp or 0))

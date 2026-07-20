@@ -278,6 +278,27 @@ script ManualExplorationUILogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method void EnsureAutoReplayNodeLayout(table graph)
+		-- Older archives omit nodeLayout; without x/y every node stacks at (0,0).
+		-- Catalog node queries are server-only, so this path only accepts layout already on the graph.
+		if graph == nil then return end
+		local layout = graph.nodeLayout
+		local hasPosition = false
+		if layout ~= nil then
+			for key, node in pairs(layout) do
+				if key ~= "schemaVersion" and type(node) == "table"
+					and ((node.x or 0) ~= 0 or (node.y or 0) ~= 0) then
+					hasPosition = true
+					break
+				end
+			end
+		end
+		if hasPosition then return end
+		log_error("DE-AUTO REPLAY_LAYOUT_MISSING presentation="
+			.. tostring(#(graph.presentationNodes or {})))
+	end
+
+	@ExecSpace("ClientOnly")
 	method void OpenAutoReplay(string payloadJson)
 		-- Opens the completed automatic run on the manual map with every control disabled.
 		local payload = _HttpService:JSONDecode(payloadJson)
@@ -300,6 +321,7 @@ script ManualExplorationUILogic extends Logic
 		self.SelectedDungeonName = replay.dungeonName or job.dungeonName or self.SelectedDungeonName
 		self.SelectedSquadId = job.snapshot ~= nil and (job.snapshot.squadId or self.SelectedSquadId)
 			or self.SelectedSquadId
+		self:EnsureAutoReplayNodeLayout(replay.graph)
 		local startNodeId = "N01"
 		for _, node in ipairs(replay.graph.presentationNodes or {}) do
 			if node.nodeId ~= nil and node.nodeId ~= "" then startNodeId = node.nodeId break end
@@ -307,10 +329,14 @@ script ManualExplorationUILogic extends Logic
 		local partyId = replay.playerPartyId or "P01"
 		self.Run = { runId = "auto:" .. tostring(job.jobId or "replay"), dungeonId = self.SelectedDungeonId,
 			dungeonName = self.SelectedDungeonName }
+		local parties = {}
+		for rivalId, rival in pairs(replay.parties or {}) do
+			if rivalId ~= partyId and type(rival) == "table" then parties[rivalId] = rival end
+		end
 		self.Manual = { graph = replay.graph, nodeStates = replay.nodeStates or {},
 			environment = replay.environment or { collapseTurn = 0, portOpenTurn = 0, closedEdges = {},
 				portsUsed = {}, weeklyMutation = {} }, playerPartyId = partyId, turn = 0,
-			parties = {} }
+			parties = parties }
 		self.Manual.parties[partyId] = { partyId = partyId, state = "ACTIVE", nodeId = startNodeId,
 			visited = { [startNodeId] = true }, discoveredNodeTypes = {}, hpPercent = 100,
 			supply = 0, maxSupply = 0, mobility = 0, actionGauge = 0, knowledge = 0,
@@ -325,7 +351,8 @@ script ManualExplorationUILogic extends Logic
 		self:SetRunInteractionEnabled(false)
 		self.StatusText.Text = "자동 탐험 기록을 재생합니다. 조작은 필요하지 않습니다."
 		self:StartAutoReplayTimer()
-		log("DE-AUTO REPLAY_MAP_OPEN job=" .. tostring(job.jobId) .. " trace=" .. tostring(#self.AutoReplayTrace))
+		log("DE-AUTO REPLAY_MAP_OPEN job=" .. tostring(job.jobId) .. " trace=" .. tostring(#self.AutoReplayTrace)
+			.. " presentation=" .. tostring(#(replay.graph.presentationNodes or {})))
 	end
 
 	@ExecSpace("ClientOnly")

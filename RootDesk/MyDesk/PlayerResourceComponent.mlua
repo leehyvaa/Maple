@@ -41,13 +41,13 @@ script PlayerResourceComponent extends Component
 			or not self:ValidateVersionedTable(data.pendingRewards)
 			or not self:ValidateVersionedTable(data.progressionPity) then return false end
 		
-		local charge = data.rewardCharge
-		if type(charge) ~= "table" or not self:IsNonNegativeInteger(charge.current)
-			or not self:IsNonNegativeInteger(charge.max) or charge.max < 1 or charge.current > charge.max
-			or not self:IsNonNegativeInteger(charge.rechargeIntervalMs) or charge.rechargeIntervalMs < 1
-			or not self:IsNonNegativeInteger(charge.nextRechargeAtUtcMs)
-			or charge.max ~= _ResourceEconomyCatalogLogic:GetNumber("REWARD_CHARGE_MAX")
-			or charge.rechargeIntervalMs ~= _ResourceEconomyCatalogLogic:GetNumber("REWARD_RECHARGE_INTERVAL_MS") then return false end
+		local energy = data.energy
+		if type(energy) ~= "table" or not self:IsNonNegativeInteger(energy.current)
+			or not self:IsNonNegativeInteger(energy.max) or energy.max < 1 or energy.current > energy.max
+			or not self:IsNonNegativeInteger(energy.rechargeIntervalMs) or energy.rechargeIntervalMs < 1
+			or not self:IsNonNegativeInteger(energy.nextRechargeAtUtcMs)
+			or energy.max ~= _ResourceEconomyCatalogLogic:GetNumber("ENERGY_MAX")
+			or energy.rechargeIntervalMs ~= _ResourceEconomyCatalogLogic:GetNumber("ENERGY_RECHARGE_INTERVAL_MS") then return false end
 		if not self:IsNonNegativeInteger(data.progressionPity.midPromotionSealFailures)
 			or not self:IsNonNegativeInteger(data.progressionPity.highAscensionCoreFailures) then return false end
 		
@@ -79,11 +79,12 @@ script PlayerResourceComponent extends Component
 		if not _ResourceEconomyCatalogLogic:EnsureLoaded() then
 			return { ok = false, code = "RESOURCE_ECONOMY_CATALOG_INVALID" }
 		end
-		local chargeMax = _ResourceEconomyCatalogLogic:GetNumber("REWARD_CHARGE_MAX")
-		local rechargeIntervalMs = _ResourceEconomyCatalogLogic:GetNumber("REWARD_RECHARGE_INTERVAL_MS")
+		local energyMax = _ResourceEconomyCatalogLogic:GetNumber("ENERGY_MAX")
+		local rechargeIntervalMs = _ResourceEconomyCatalogLogic:GetNumber("ENERGY_RECHARGE_INTERVAL_MS")
+		local energyCost = _ResourceEconomyCatalogLogic:GetNumber("ENERGY_COST_PER_EXPEDITION")
 		local changed = false
 		if data.schemaVersion == 1 then
-			data.rewardCharge = { current = chargeMax, max = chargeMax,
+			data.energy = { current = energyMax, max = energyMax,
 				rechargeIntervalMs = rechargeIntervalMs, nextRechargeAtUtcMs = 0 }
 			data.appliedOps = data.appliedOps or { schemaVersion = 1 }
 			data.schemaVersion = 2
@@ -100,20 +101,30 @@ script PlayerResourceComponent extends Component
 		if defaults == nil then return { ok = false, code = "RESOURCE_WALLET_CATALOG_INVALID" } end
 		data.wallet = data.wallet or defaults
 		for key, amount in pairs(defaults) do if data.wallet[key] == nil then data.wallet[key] = amount changed = true end end
-		if data.rewardCharge == nil then
-			data.rewardCharge = { current = chargeMax, max = chargeMax,
-				rechargeIntervalMs = rechargeIntervalMs, nextRechargeAtUtcMs = 0 }
+		-- One-time rename: legacy rewardCharge (1 charge = 1 run) → energy (cost points per run).
+		if data.energy == nil then
+			if type(data.rewardCharge) == "table" then
+				local legacyCurrent = data.rewardCharge.current or 0
+				data.energy = {
+					current = math.min(energyMax, math.max(0, legacyCurrent * energyCost)),
+					max = energyMax, rechargeIntervalMs = rechargeIntervalMs, nextRechargeAtUtcMs = 0 }
+				data.rewardCharge = nil
+			else
+				data.energy = { current = energyMax, max = energyMax,
+					rechargeIntervalMs = rechargeIntervalMs, nextRechargeAtUtcMs = 0 }
+			end
 			changed = true
 		else
-			if data.rewardCharge.max ~= chargeMax then
-				data.rewardCharge.max = chargeMax
-				data.rewardCharge.current = math.min(data.rewardCharge.current or 0, chargeMax)
+			if data.energy.max ~= energyMax then
+				data.energy.max = energyMax
+				data.energy.current = math.min(data.energy.current or 0, energyMax)
 				changed = true
 			end
-			if data.rewardCharge.rechargeIntervalMs ~= rechargeIntervalMs then
-				data.rewardCharge.rechargeIntervalMs = rechargeIntervalMs
+			if data.energy.rechargeIntervalMs ~= rechargeIntervalMs then
+				data.energy.rechargeIntervalMs = rechargeIntervalMs
 				changed = true
 			end
+			if data.rewardCharge ~= nil then data.rewardCharge = nil changed = true end
 		end
 		if data.financialOps == nil then
 			data.financialOps = { schemaVersion = 1 }
@@ -137,6 +148,15 @@ script PlayerResourceComponent extends Component
 			if testMinimums.changed then
 				changed = true
 				log("DE-SHOP TEST_WALLET_READY currencies=" .. tostring(testMinimums.count)
+					.. " scope=maker-only")
+			end
+			-- Maker playtests refill energy so repeated expeditions are not blocked by the real-time clock.
+			if data.energy ~= nil and (data.energy.current or 0) < energyMax then
+				data.energy.current = energyMax
+				data.energy.max = energyMax
+				data.energy.nextRechargeAtUtcMs = 0
+				changed = true
+				log("DE-SHOP TEST_ENERGY_READY current=" .. tostring(energyMax)
 					.. " scope=maker-only")
 			end
 		end
@@ -225,94 +245,129 @@ script PlayerResourceComponent extends Component
 	end
 
 	@ExecSpace("ServerOnly")
-	method table RefreshRewardCharge(integer nowUtcMs)
+	method table RefreshEnergy(integer nowUtcMs)
 		local data = self:GetData()
-		if data == nil or data.rewardCharge == nil then return { ok = false, code = "LOAD_NOT_READY", changed = false } end
-		local charge = data.rewardCharge
-		if charge.current >= charge.max then
-			if charge.nextRechargeAtUtcMs ~= 0 then
-				charge.nextRechargeAtUtcMs = 0
+		if data == nil or data.energy == nil then return { ok = false, code = "LOAD_NOT_READY", changed = false } end
+		local energy = data.energy
+		if energy.current >= energy.max then
+			if energy.nextRechargeAtUtcMs ~= 0 then
+				energy.nextRechargeAtUtcMs = 0
 				self.PayloadJson = _HttpService:JSONEncode(data)
-				return { ok = true, code = "OK", changed = true, current = charge.current }
+				return { ok = true, code = "OK", changed = true, current = energy.current }
 			end
-			return { ok = true, code = "OK", changed = false, current = charge.current }
+			return { ok = true, code = "OK", changed = false, current = energy.current }
 		end
-		if charge.nextRechargeAtUtcMs == 0 then
-			charge.nextRechargeAtUtcMs = nowUtcMs + charge.rechargeIntervalMs
+		if energy.nextRechargeAtUtcMs == 0 then
+			energy.nextRechargeAtUtcMs = nowUtcMs + energy.rechargeIntervalMs
 			self.PayloadJson = _HttpService:JSONEncode(data)
-			return { ok = true, code = "OK", changed = true, current = charge.current }
+			return { ok = true, code = "OK", changed = true, current = energy.current }
 		end
-		if nowUtcMs < charge.nextRechargeAtUtcMs then return { ok = true, code = "OK", changed = false, current = charge.current } end
-		local cycles = math.floor((nowUtcMs - charge.nextRechargeAtUtcMs) / charge.rechargeIntervalMs) + 1
-		charge.current = math.min(charge.max, charge.current + cycles)
-		charge.nextRechargeAtUtcMs = charge.current >= charge.max and 0 or charge.nextRechargeAtUtcMs + cycles * charge.rechargeIntervalMs
+		if nowUtcMs < energy.nextRechargeAtUtcMs then return { ok = true, code = "OK", changed = false, current = energy.current } end
+		local cycles = math.floor((nowUtcMs - energy.nextRechargeAtUtcMs) / energy.rechargeIntervalMs) + 1
+		energy.current = math.min(energy.max, energy.current + cycles)
+		energy.nextRechargeAtUtcMs = energy.current >= energy.max and 0 or energy.nextRechargeAtUtcMs + cycles * energy.rechargeIntervalMs
 		data.dataVersion += 1
 		self.PayloadJson = _HttpService:JSONEncode(data)
-		return { ok = true, code = "OK", changed = true, current = charge.current }
+		return { ok = true, code = "OK", changed = true, current = energy.current }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ConsumeEnergy(string operationId, integer nowUtcMs)
+		-- Spends ENERGY_COST_PER_EXPEDITION for one standard manual or auto expedition start.
+		local refresh = self:RefreshEnergy(nowUtcMs)
+		if not refresh.ok then return refresh end
+		local data = self:GetData()
+		local cost = _ResourceEconomyCatalogLogic:GetNumber("ENERGY_COST_PER_EXPEDITION")
+		if cost < 1 then return { ok = false, code = "ENERGY_COST_INVALID", mutated = false } end
+		if data.appliedOps[operationId] == true then
+			return { ok = true, code = "OK", mutated = false, current = data.energy.current, cost = cost }
+		end
+		if data.energy.current < cost then
+			return { ok = false, code = "ENERGY_EMPTY", mutated = false, current = data.energy.current, cost = cost }
+		end
+		data.energy.current -= cost
+		if data.energy.nextRechargeAtUtcMs == 0 then
+			data.energy.nextRechargeAtUtcMs = nowUtcMs + data.energy.rechargeIntervalMs
+		end
+		data.energySpendAmounts = data.energySpendAmounts or { schemaVersion = 1 }
+		data.energySpendAmounts[operationId] = cost
+		data.appliedOps[operationId] = true
+		data.dataVersion += 1
+		self.PayloadJson = _HttpService:JSONEncode(data)
+		log("DE-ECON ENERGY_SPEND cost=" .. tostring(cost) .. " current=" .. tostring(data.energy.current)
+			.. " op=" .. tostring(operationId))
+		return { ok = true, code = "OK", mutated = true, current = data.energy.current, cost = cost }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table RefundConsumedEnergy(string consumeOperationId, string refundOperationId, integer nowUtcMs)
+		-- Refunds only a proven energy spend and binds the refund to that consume.
+		local refresh = self:RefreshEnergy(nowUtcMs)
+		if not refresh.ok then return refresh end
+		local data = self:GetData()
+		if data == nil or data.energy == nil then
+			return { ok = false, code = "LOAD_NOT_READY", mutated = false }
+		end
+		data.appliedOps = data.appliedOps or { schemaVersion = 1 }
+		data.energyRefunds = data.energyRefunds or { schemaVersion = 1 }
+		data.energySpendAmounts = data.energySpendAmounts or { schemaVersion = 1 }
+		local cost = data.energySpendAmounts[consumeOperationId]
+			or _ResourceEconomyCatalogLogic:GetNumber("ENERGY_COST_PER_EXPEDITION")
+		if refundOperationId == nil or refundOperationId == "" then
+			return { ok = false, code = "REFUND_OPERATION_INVALID", mutated = false,
+				current = data.energy.current }
+		end
+		if consumeOperationId == nil or consumeOperationId == "" or data.appliedOps[consumeOperationId] ~= true then
+			return { ok = false, code = "ORIGINAL_ENERGY_NOT_FOUND", mutated = false,
+				current = data.energy.current }
+		end
+		if data.energyRefunds[consumeOperationId] ~= nil or data.appliedOps[refundOperationId] == true then
+			return { ok = true, code = "OK", mutated = false, duplicate = true,
+				current = data.energy.current }
+		end
+		data.energy.current = math.min(data.energy.max, data.energy.current + cost)
+		if data.energy.current >= data.energy.max then data.energy.nextRechargeAtUtcMs = 0 end
+		data.energyRefunds[consumeOperationId] = refundOperationId
+		data.appliedOps[refundOperationId] = true
+		data.dataVersion += 1
+		self.PayloadJson = _HttpService:JSONEncode(data)
+		log("DE-ECON ENERGY_REFUND consume=" .. tostring(consumeOperationId)
+			.. " refund=" .. tostring(refundOperationId) .. " cost=" .. tostring(cost)
+			.. " current=" .. tostring(data.energy.current))
+		return { ok = true, code = "OK", mutated = true, current = data.energy.current, cost = cost }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table RefreshRewardCharge(integer nowUtcMs)
+		return self:RefreshEnergy(nowUtcMs)
 	end
 
 	@ExecSpace("ServerOnly")
 	method table ConsumeRewardCharge(string operationId, integer nowUtcMs)
-		local refresh = self:RefreshRewardCharge(nowUtcMs)
-		if not refresh.ok then return refresh end
-		local data = self:GetData()
-		if data.appliedOps[operationId] == true then return { ok = true, code = "OK", mutated = false, current = data.rewardCharge.current } end
-		if data.rewardCharge.current <= 0 then return { ok = false, code = "REWARD_CHARGE_EMPTY", mutated = false, current = 0 } end
-		data.rewardCharge.current -= 1
-		if data.rewardCharge.nextRechargeAtUtcMs == 0 then data.rewardCharge.nextRechargeAtUtcMs = nowUtcMs + data.rewardCharge.rechargeIntervalMs end
-		data.appliedOps[operationId] = true
-		data.dataVersion += 1
-		self.PayloadJson = _HttpService:JSONEncode(data)
-		return { ok = true, code = "OK", mutated = true, current = data.rewardCharge.current }
-	end
-
-	@ExecSpace("ServerOnly")
-	method table RefundRewardCharge(string operationId, integer nowUtcMs)
-		-- Restores a standard exploration charge exactly once when a dispatch is cancelled as if it never started.
-		local refresh = self:RefreshRewardCharge(nowUtcMs)
-		if not refresh.ok then return refresh end
-		local data = self:GetData()
-		if data.appliedOps[operationId] == true then return { ok = true, code = "OK", mutated = false, current = data.rewardCharge.current } end
-		data.rewardCharge.current = math.min(data.rewardCharge.max, data.rewardCharge.current + 1)
-		if data.rewardCharge.current >= data.rewardCharge.max then data.rewardCharge.nextRechargeAtUtcMs = 0 end
-		data.appliedOps[operationId] = true
-		data.dataVersion += 1
-		self.PayloadJson = _HttpService:JSONEncode(data)
-		return { ok = true, code = "OK", mutated = true, current = data.rewardCharge.current }
+		return self:ConsumeEnergy(operationId, nowUtcMs)
 	end
 
 	@ExecSpace("ServerOnly")
 	method table RefundConsumedRewardCharge(string consumeOperationId, string refundOperationId, integer nowUtcMs)
-		-- Refunds only a proven consume and binds the refund to that consume, making retries and new action IDs harmless.
-		local refresh = self:RefreshRewardCharge(nowUtcMs)
+		return self:RefundConsumedEnergy(consumeOperationId, refundOperationId, nowUtcMs)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table RefundRewardCharge(string operationId, integer nowUtcMs)
+		-- Restores one expedition energy cost when a dispatch is cancelled as if it never started.
+		local refresh = self:RefreshEnergy(nowUtcMs)
 		if not refresh.ok then return refresh end
 		local data = self:GetData()
-		if data == nil or data.rewardCharge == nil then
-			return { ok = false, code = "LOAD_NOT_READY", mutated = false }
+		local cost = _ResourceEconomyCatalogLogic:GetNumber("ENERGY_COST_PER_EXPEDITION")
+		if data.appliedOps[operationId] == true then
+			return { ok = true, code = "OK", mutated = false, current = data.energy.current }
 		end
-		data.appliedOps = data.appliedOps or { schemaVersion = 1 }
-		data.rewardChargeRefunds = data.rewardChargeRefunds or { schemaVersion = 1 }
-		if refundOperationId == nil or refundOperationId == "" then
-			return { ok = false, code = "REFUND_OPERATION_INVALID", mutated = false,
-				current = data.rewardCharge.current }
-		end
-		if consumeOperationId == nil or consumeOperationId == "" or data.appliedOps[consumeOperationId] ~= true then
-			return { ok = false, code = "ORIGINAL_CHARGE_NOT_FOUND", mutated = false,
-				current = data.rewardCharge.current }
-		end
-		if data.rewardChargeRefunds[consumeOperationId] ~= nil or data.appliedOps[refundOperationId] == true then
-			return { ok = true, code = "OK", mutated = false, duplicate = true,
-				current = data.rewardCharge.current }
-		end
-		data.rewardCharge.current = math.min(data.rewardCharge.max, data.rewardCharge.current + 1)
-		if data.rewardCharge.current >= data.rewardCharge.max then data.rewardCharge.nextRechargeAtUtcMs = 0 end
-		data.rewardChargeRefunds[consumeOperationId] = refundOperationId
-		data.appliedOps[refundOperationId] = true
+		data.energy.current = math.min(data.energy.max, data.energy.current + cost)
+		if data.energy.current >= data.energy.max then data.energy.nextRechargeAtUtcMs = 0 end
+		data.appliedOps[operationId] = true
 		data.dataVersion += 1
 		self.PayloadJson = _HttpService:JSONEncode(data)
-		log("DE-MANUAL ENTRY_REFUND consume=" .. tostring(consumeOperationId)
-			.. " refund=" .. tostring(refundOperationId) .. " current=" .. tostring(data.rewardCharge.current))
-		return { ok = true, code = "OK", mutated = true, current = data.rewardCharge.current }
+		return { ok = true, code = "OK", mutated = true, current = data.energy.current, cost = cost }
 	end
 
 	@ExecSpace("ServerOnly")

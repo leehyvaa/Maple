@@ -193,12 +193,61 @@ script ExpeditionMaintenanceRosterPolicyLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method table CycleItemForSlot(table itemIdsBySlot, table itemIndexBySlot, string selectedSlot, string slot)
+		-- Legacy rotation helper retained for callers that still need sequential stepping.
 		local ids = itemIdsBySlot ~= nil and itemIdsBySlot[slot] or nil
 		if ids == nil or #ids == 0 then return { ok = false, code = "EMPTY" } end
 		local index = itemIndexBySlot[slot] or 1
 		if selectedSlot == slot then index += 1 end
 		if index > #ids then index = 1 end
 		return { ok = true, index = index, itemId = ids[index], slot = slot }
+	end
+
+	@ExecSpace("ClientOnly")
+	method table BuildItemRosterEntries(table snapshot, table itemIds, string selectedItemId, integer buttonCount)
+		local entries = {}
+		local items = snapshot ~= nil and snapshot.inventory ~= nil and snapshot.inventory.items or {}
+		for index = 1, buttonCount do
+			local itemId = itemIds ~= nil and itemIds[index] or nil
+			local item = itemId ~= nil and items[itemId] or nil
+			local entry = { visible = item ~= nil, text = "", selected = false }
+			if item ~= nil then
+				local mark = itemId == selectedItemId and "▶ " or ""
+				local bound = ""
+				if item.boundCharacterId ~= nil and item.boundCharacterId ~= "" then
+					bound = "\n[" .. self:CharacterNameById(snapshot, item.boundCharacterId) .. "]"
+				end
+				entry.text = mark .. self:EquipmentDisplayName(item)
+					.. "\nLv." .. tostring(item.minLevel or item.equipmentLevel or 1) .. bound
+				entry.selected = itemId == selectedItemId
+			end
+			entries[index] = entry
+		end
+		return entries
+	end
+
+	@ExecSpace("ClientOnly")
+	method string FormatItemSpec(table snapshot, table item)
+		if item == nil then return _PresentationCopyCatalogLogic:Text("ui.maintenance.133") end
+		local bonuses = item.bonuses or {}
+		return self:EquipmentDisplayName(item)
+			.. _PresentationCopyCatalogLogic:Text("ui.maintenance.083") .. self:SlotLabel(item.slot or "")
+			.. _PresentationCopyCatalogLogic:Text("ui.maintenance.084") .. tostring(item.minLevel or item.equipmentLevel or 1)
+			.. "\n" .. _PresentationCopyCatalogLogic:Text("ui.maintenance.136") .. " " .. tostring(bonuses.attack or 0)
+			.. "\n" .. _PresentationCopyCatalogLogic:Text("ui.maintenance.138") .. " " .. tostring(bonuses.attackType or bonuses.weaponType or "-")
+			.. "\n" .. _PresentationCopyCatalogLogic:Text("ui.maintenance.137") .. " " .. tostring(bonuses.rangeMilli or 0)
+			.. _PresentationCopyCatalogLogic:Text("ui.maintenance.085") .. self:DisplayItem(snapshot, item.boundCharacterId or "")
+	end
+
+	@ExecSpace("ClientOnly")
+	method string EquippedSlotLabel(table snapshot, string selectedCharacterId, string slot)
+		local inventory = snapshot ~= nil and snapshot.inventory or nil
+		local slots = inventory ~= nil and inventory.equippedByCharacter ~= nil
+			and inventory.equippedByCharacter[selectedCharacterId or ""] or nil
+		local field = slot == "WEAPON" and "weapon" or (slot == "ARMOR" and "armor" or "accessory")
+		local equippedId = slots ~= nil and (slots[field] or "") or ""
+		local equippedName = self:DisplayItem(snapshot, equippedId)
+		return self:SlotLabel(slot) .. "\n" .. _PresentationCopyCatalogLogic:Text("ui.maintenance.134")
+			.. " " .. equippedName
 	end
 
 	@ExecSpace("ClientOnly")
@@ -309,17 +358,19 @@ script ExpeditionMaintenanceRosterPolicyLogic extends Logic
 			.. _PresentationCopyCatalogLogic:Text("ui.maintenance.082") .. self:DisplayItem(snapshot, slots.accessory)
 		local item = inventory.items[selectedItemId]
 		if item ~= nil then
-			dto.itemInfo = self:EquipmentDisplayName(item) .. _PresentationCopyCatalogLogic:Text("ui.maintenance.083") .. self:SlotLabel(item.slot)
-				.. _PresentationCopyCatalogLogic:Text("ui.maintenance.084") .. tostring(item.minLevel)
-				.. _PresentationCopyCatalogLogic:Text("ui.maintenance.085") .. self:DisplayItem(snapshot, item.boundCharacterId)
+			dto.itemInfo = self:FormatItemSpec(snapshot, item)
+		else
+			dto.itemInfo = _PresentationCopyCatalogLogic:Text("ui.maintenance.133")
 		end
 		for _, slot in ipairs({ "WEAPON", "ARMOR", "ACCESSORY" }) do
 			local ids = itemIdsBySlot ~= nil and itemIdsBySlot[slot] or {}
-			local index = itemIndexBySlot ~= nil and (itemIndexBySlot[slot] or 1) or 1
-			local candidate = ids[index] ~= nil and inventory.items[ids[index]] or nil
-			dto.itemButtons[slot] = candidate ~= nil
-				and (self:SlotLabel(slot) .. " " .. tostring(index) .. "/" .. tostring(#ids) .. "\n" .. self:EquipmentDisplayName(candidate))
-				or (self:SlotLabel(slot) .. _PresentationCopyCatalogLogic:Text("ui.maintenance.086"))
+			if #ids <= 0 then
+				dto.itemButtons[slot] = self:SlotLabel(slot) .. "\n"
+					.. _PresentationCopyCatalogLogic:Text("ui.maintenance.135")
+			else
+				dto.itemButtons[slot] = self:EquippedSlotLabel(snapshot, selectedCharacterId, slot)
+					.. "\n(" .. tostring(#ids) .. ")"
+			end
 		end
 		return dto
 	end

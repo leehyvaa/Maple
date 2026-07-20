@@ -55,7 +55,23 @@ script ExpeditionReplayMotionPresenterLogic extends Logic
 		-- Maps a data-authored unit slot to the facade-provided bound entity.
 		local definition = self:GetDefinition(unitId)
 		if definition == nil then return nil end
+		if definition.kind == "MONSTER" and context ~= nil and context.unitVisualMode ~= nil
+			and context.unitVisualMode[unitId] == "AVATAR"
+			and context.rivalAvatarEntities ~= nil then
+			return context.rivalAvatarEntities[definition.entitySlot]
+		end
+		if definition.kind == "MONSTER" and context ~= nil and context.spriteEntities ~= nil then
+			return context.spriteEntities[definition.entitySlot] or context.unitEntities[definition.entitySlot]
+		end
 		return context.unitEntities[definition.entitySlot]
+	end
+
+	method boolean IsAvatarCombatUnit(table context, string unitId)
+		-- Party units and rival-avatar monster slots share the AvatarGUI motion path.
+		local definition = self:GetDefinition(unitId)
+		if definition == nil then return false end
+		if definition.kind == "PARTY" then return true end
+		return context ~= nil and context.unitVisualMode ~= nil and context.unitVisualMode[unitId] == "AVATAR"
 	end
 
 	@ExecSpace("ClientOnly")
@@ -200,8 +216,8 @@ script ExpeditionReplayMotionPresenterLogic extends Logic
 		-- Applies facing to the renderer type declared by the unit definition.
 		local entity = self:GetUnitEntity(context, unitId)
 		if not isvalid(entity) then return end
-		if self:IsMonsterUnit(unitId) then entity.SpriteGUIRendererComponent.FlipX = faceRight
-		else entity.AvatarGUIRendererComponent.FlipX = faceRight end
+		if self:IsAvatarCombatUnit(context, unitId) then entity.AvatarGUIRendererComponent.FlipX = faceRight
+		else entity.SpriteGUIRendererComponent.FlipX = faceRight end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -253,9 +269,10 @@ script ExpeditionReplayMotionPresenterLogic extends Logic
 		if context.deadUnits[unitId] == true then return end
 		self:ClearUnitMotionTimer(context, unitId)
 		context.unitMotionStates[unitId] = "WALK"
-		if self:IsMonsterUnit(unitId) then self:SetMonsterVisualState(context, unitId, "move")
-		else self:PlayAvatarAction(self:GetUnitEntity(context, unitId), "walk1", "walk1",
-			SpriteAnimClipPlayType.Loop, self:Rule("WALK_PLAY_RATE")) end
+		if self:IsAvatarCombatUnit(context, unitId) then
+			self:PlayAvatarAction(self:GetUnitEntity(context, unitId), "walk1", "walk1",
+				SpriteAnimClipPlayType.Loop, self:Rule("WALK_PLAY_RATE"))
+		else self:SetMonsterVisualState(context, unitId, "move") end
 		context.unitMotionTimerIds[unitId] = _TimerService:SetTimerOnce(function()
 			if context.unitMotionStates[unitId] == "WALK" and context.deadUnits[unitId] ~= true then
 				self:PlayIdleMotion(context, unitId)
@@ -267,9 +284,10 @@ script ExpeditionReplayMotionPresenterLogic extends Logic
 	method void PlayIdleMotion(table context, string unitId)
 		-- Restores the renderer-specific idle state for one living unit.
 		context.unitMotionStates[unitId] = "IDLE"
-		if self:IsMonsterUnit(unitId) then self:SetMonsterVisualState(context, unitId, "stand")
-		else self:PlayAvatarAction(self:GetUnitEntity(context, unitId), "stand1", "stand1",
-			SpriteAnimClipPlayType.ZigzagLoop, self:Rule("IDLE_PLAY_RATE")) end
+		if self:IsAvatarCombatUnit(context, unitId) then
+			self:PlayAvatarAction(self:GetUnitEntity(context, unitId), "stand1", "stand1",
+				SpriteAnimClipPlayType.ZigzagLoop, self:Rule("IDLE_PLAY_RATE"))
+		else self:SetMonsterVisualState(context, unitId, "stand") end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -311,18 +329,25 @@ script ExpeditionReplayMotionPresenterLogic extends Logic
 		if not isvalid(fill) or maximum <= 0 then return end
 		local ratio = math.max(0, math.min(1, current / maximum))
 		local size = fill.UITransformComponent.RectSize
-		fill.UITransformComponent.RectSize = Vector2(self:Rule("HP_FILL_WIDTH") * ratio, size.y)
+		local fullWidth = self:Rule("HP_FILL_WIDTH")
+		fill.UITransformComponent.RectSize = Vector2(fullWidth * ratio, size.y)
 	end
 
 	@ExecSpace("ClientOnly")
 	method void UpdateUnitHP(table context, string unitId, integer current)
-		-- Applies current HP using catalog max HP for party and cue max HP for monsters.
+		-- Applies current HP against the battle cue max HP (not the static layout placeholder).
 		local definition = self:GetDefinition(unitId)
 		local fill = self:GetUnitHPFill(context, unitId)
 		if definition == nil or not isvalid(fill) then return end
-		local maximum = definition.kind == "PARTY" and definition.initialMaxHp
-			or (context.unitMaxHp[unitId] or definition.initialMaxHp)
+		local maximum = context.unitMaxHp[unitId] or definition.initialMaxHp
 		self:SetHPWidth(fill, current, maximum)
+		if not Environment:IsPublishedPlay() then
+			local ratio = maximum > 0 and math.max(0, math.min(1, current / maximum)) or 0
+			log("DE-PRESENTATION HP_FILL unit=" .. tostring(unitId)
+				.. " current=" .. tostring(current) .. " max=" .. tostring(maximum)
+				.. " ratio=" .. tostring(ratio)
+				.. " width=" .. tostring(self:Rule("HP_FILL_WIDTH") * ratio))
+		end
 	end
 
 end
