@@ -56,7 +56,12 @@ script AllianceWarDomainLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table CreateWarDispatch(table alliance, string warId, integer nowUtcMs)
 		-- Creates one deterministic shared-dungeon record inside the existing alliance aggregate.
-		local seed = _AllianceAggregatePolicyLogic:HashString("alliance-war:" .. alliance.allianceId .. ":" .. warId .. ":" .. tostring(nowUtcMs))
+		local seed = _AllianceAggregatePolicyLogic:HashString("alliance-war:"
+			.. alliance.allianceId
+			.. ":"
+			.. warId
+			.. ":"
+			.. tostring(nowUtcMs))
 		return {
 			schemaVersion = 2, warId = warId, allianceId = alliance.allianceId,
 			seed = seed, routeNodes = self:BuildWarRoute(seed), resourceOwners = {},
@@ -76,7 +81,9 @@ script AllianceWarDomainLogic extends Logic
 			value = value, nodeIndex = nodeIndex
 		})
 		local retained = _AllianceCatalogLogic:GetRuleInteger("EVENT_LOG_RETAINED")
-		while #dispatch.eventLog > retained do table.remove(dispatch.eventLog, 1) end
+		while #dispatch.eventLog > retained do
+			table.remove(dispatch.eventLog, 1)
+		end
 	end
 
 	@ExecSpace("ServerOnly")
@@ -156,7 +163,9 @@ script AllianceWarDomainLogic extends Logic
 				math.floor(party.healMetric / scoring.BOSS_HEAL_SCORE_DIVISOR))
 		local bossWeightTotal = scoring.BOSS_DAMAGE_WEIGHT_PERCENT
 			+ scoring.BOSS_TANK_WEIGHT_PERCENT + scoring.BOSS_HEAL_WEIGHT_PERCENT
-		if bossWeightTotal <= 0 then return { ok = false, code = "ALLIANCE_SCORING_INVALID" } end
+		if bossWeightTotal <= 0 then
+			return { ok = false, code = "ALLIANCE_SCORING_INVALID" }
+		end
 		local bossScore = math.floor(damageScore * scoring.BOSS_DAMAGE_WEIGHT_PERCENT / bossWeightTotal
 			+ tankScore * scoring.BOSS_TANK_WEIGHT_PERCENT / bossWeightTotal
 			+ healScore * scoring.BOSS_HEAL_WEIGHT_PERCENT / bossWeightTotal)
@@ -165,7 +174,11 @@ script AllianceWarDomainLogic extends Logic
 				_AllianceWarSeedPolicyLogic:EscapeHpSaltV1(partyIndex)) % scoring.ESCAPE_CURRENT_HP_ROLL_MODULO
 			survivalScore += escaped and scoring.ESCAPE_SURVIVAL_SUCCESS_SCORE or scoring.ESCAPE_SURVIVAL_FAILURE_SCORE
 			table.insert(party.nodeProgress, { nodeIndex = bossNodeIndex, kind = "BOSS", score = bossScore, escaped = escaped })
-			self:AddWarEvent(dispatch, escaped and "BOSS_ESCAPE" or "BOSS_RETREAT", party.memberPublicId, bossScore, bossNodeIndex)
+			self:AddWarEvent(dispatch,
+				escaped and "BOSS_ESCAPE" or "BOSS_RETREAT",
+				party.memberPublicId,
+				bossScore,
+				bossNodeIndex)
 			dispatch.personalScores[party.memberPublicId] = {
 				resource = resourceScore, boss = bossScore, exploration = explorationScore,
 				survival = survivalScore, cooperation = 0,
@@ -203,20 +216,31 @@ script AllianceWarDomainLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method table DispatchWarParty(table alliance, string memberId, table snapshot, string warId, integer nowUtcMs, string operationId)
+	method table DispatchWarParty(table alliance,
+		string memberId,
+		table snapshot,
+		string warId,
+		integer nowUtcMs,
+		string operationId)
 		-- Adds one member's frozen RAID snapshot and recomputes the shared dungeon without client score input.
 		_AllianceAggregatePolicyLogic:EnsureSchema(alliance)
 		local existing = alliance.warDispatches[warId]
-		if _AllianceAggregatePolicyLogic:HasOperation(alliance, operationId) then return { ok = true, duplicate = true, dispatch = existing } end
+		if _AllianceAggregatePolicyLogic:HasOperation(alliance, operationId) then
+			return { ok = true, duplicate = true, dispatch = existing }
+		end
 		local memberRecord = alliance.members[memberId]
-		if memberRecord == nil then return { ok = false, code = "MEMBER_NOT_FOUND" } end
+		if memberRecord == nil then
+			return { ok = false, code = "MEMBER_NOT_FOUND" }
+		end
 		if snapshot == nil or snapshot.snapshotFrozen ~= true or snapshot.formationKind ~= "RAID"
 			or snapshot.combatants == nil or #snapshot.combatants
 				~= _AllianceCatalogLogic:GetRuleInteger("WAR_SNAPSHOT_COMBATANT_COUNT") then
 			return { ok = false, code = "RAID_SNAPSHOT_INVALID" }
 		end
 		if warId == nil or warId == "" or string.len(warId)
-			> _AllianceCatalogLogic:GetRuleInteger("WAR_ID_MAX_CHARACTERS") then return { ok = false, code = "WAR_ID_INVALID" } end
+			> _AllianceCatalogLogic:GetRuleInteger("WAR_ID_MAX_CHARACTERS") then
+			return { ok = false, code = "WAR_ID_INVALID" }
+		end
 		local dispatch = existing
 		if dispatch == nil or (dispatch.schemaVersion or 0) < 2 then
 			dispatch = self:CreateWarDispatch(alliance, warId, nowUtcMs)
@@ -228,7 +252,9 @@ script AllianceWarDomainLogic extends Logic
 			return { ok = true, duplicate = true, dispatch = dispatch }
 		end
 		for claimKey, claimValue in pairs(dispatch.personalClaims or {}) do
-			if claimKey ~= "schemaVersion" and claimValue ~= nil then return { ok = false, code = "WAR_ROSTER_LOCKED" } end
+			if claimKey ~= "schemaVersion" and claimValue ~= nil then
+				return { ok = false, code = "WAR_ROSTER_LOCKED" }
+			end
 		end
 		if #dispatch.parties >= _AllianceCatalogLogic:GetRuleInteger("WAR_PARTY_LIMIT") then
 			return { ok = false, code = "WAR_PARTY_LIMIT" }
@@ -242,7 +268,9 @@ script AllianceWarDomainLogic extends Logic
 		local retained = _AllianceCatalogLogic:GetRuleInteger("WAR_RETAINED")
 		while #alliance.warOrder > retained do
 			local expiredWarId = table.remove(alliance.warOrder, 1)
-			if expiredWarId ~= warId then alliance.warDispatches[expiredWarId] = nil end
+			if expiredWarId ~= warId then
+				alliance.warDispatches[expiredWarId] = nil
+			end
 		end
 		log("DE-ALLIANCE WAR_RESOLVED war=" .. warId .. " parties=" .. tostring(#dispatch.parties)
 			.. " score=" .. tostring(dispatch.sharedScore) .. " routeNodes=" .. tostring(#dispatch.routeNodes))
@@ -254,41 +282,72 @@ script AllianceWarDomainLogic extends Logic
 		-- Preserves the server-only probe helper by assigning frozen snapshots to current members before simulation.
 		_AllianceAggregatePolicyLogic:EnsureSchema(alliance)
 		local memberIds = {}
-		for memberId, _ in pairs(alliance.members) do if memberId ~= "schemaVersion" then table.insert(memberIds, memberId) end end
+		for memberId, _ in pairs(alliance.members) do
+			if memberId ~= "schemaVersion" then
+				table.insert(memberIds, memberId)
+			end
+		end
 		table.sort(memberIds)
 		local dispatch = nil
 		for index, snapshot in ipairs(publicSnapshots or {}) do
-			if index > #memberIds then break end
-			local result = self:DispatchWarParty(alliance, memberIds[index], snapshot, warId, 0, "probe-dispatch:" .. warId .. ":" .. tostring(index))
-			if result.ok then dispatch = result.dispatch end
+			if index > #memberIds then
+				break
+			end
+			local result = self:DispatchWarParty(alliance,
+				memberIds[index],
+				snapshot,
+				warId,
+				0,
+				"probe-dispatch:" .. warId .. ":" .. tostring(index))
+			if result.ok then
+				dispatch = result.dispatch
+			end
 		end
 		return dispatch or self:CreateWarDispatch(alliance, warId, 0)
 	end
 
 	@ExecSpace("ServerOnly")
-	method table ClaimWarResult(table dispatch, string memberId, integer ignoredClientContribution, string operationId, boolean simulateSaveFailure)
+	method table ClaimWarResult(table dispatch,
+		string memberId,
+		integer ignoredClientContribution,
+		string operationId,
+		boolean simulateSaveFailure)
 		-- Claims only the stored server-computed personal score; the legacy numeric argument is intentionally ignored.
-		if dispatch == nil or dispatch.partiesByMember == nil then return { ok = false, code = "WAR_NOT_FOUND" } end
+		if dispatch == nil or dispatch.partiesByMember == nil then
+			return { ok = false, code = "WAR_NOT_FOUND" }
+		end
 		dispatch.personalClaims = dispatch.personalClaims or {}
 		dispatch.personalScores = dispatch.personalScores or {}
 		local partyReference = dispatch.partiesByMember[memberId]
-		if partyReference == nil then return { ok = false, code = "WAR_NOT_PARTICIPANT" } end
+		if partyReference == nil then
+			return { ok = false, code = "WAR_NOT_PARTICIPANT" }
+		end
 		local publicId = type(partyReference) == "table" and partyReference.memberPublicId or tostring(partyReference)
 		local existing = dispatch.personalClaims[publicId]
-		if existing ~= nil then return { ok = true, duplicate = true, reward = existing.reward, score = existing.score,
-			scoreBreakdown = dispatch.personalScores[publicId] } end
-		if simulateSaveFailure then return { ok = false, code = "PARTIAL_SAVE", retryable = true } end
+		if existing ~= nil then
+		return { ok = true, duplicate = true, reward = existing.reward, score = existing.score,
+			scoreBreakdown = dispatch.personalScores[publicId] }
+		end
+		if simulateSaveFailure then
+			return { ok = false, code = "PARTIAL_SAVE", retryable = true }
+		end
 		local score = dispatch.personalScores[publicId]
-		if score == nil then return { ok = false, code = "WAR_SCORE_MISSING" } end
+		if score == nil then
+			return { ok = false, code = "WAR_SCORE_MISSING" }
+		end
 		local scoring = _AllianceCatalogLogic:GetWarScoringSnapshot()
 		local reward = math.max(1, math.floor(score.total / scoring.WAR_REWARD_DIVISOR))
 		dispatch.personalClaims[publicId] = { operationId = operationId, reward = reward, score = score.total }
 		dispatch.status = "CLAIMING"
 		local claimedCount = 0
 		for claimKey, claimValue in pairs(dispatch.personalClaims) do
-			if claimKey ~= "schemaVersion" and claimValue ~= nil then claimedCount += 1 end
+			if claimKey ~= "schemaVersion" and claimValue ~= nil then
+				claimedCount += 1
+			end
 		end
-		if claimedCount >= #(dispatch.parties or {}) then dispatch.status = "COMPLETE" end
+		if claimedCount >= #(dispatch.parties or {}) then
+			dispatch.status = "COMPLETE"
+		end
 		log("DE-ALLIANCE WAR_CLAIM war=" .. dispatch.warId .. " member=" .. publicId
 			.. " serverScore=" .. tostring(score.total) .. " reward=" .. tostring(reward))
 		return { ok = true, duplicate = false, reward = reward, score = score.total, scoreBreakdown = score }

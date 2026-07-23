@@ -12,16 +12,30 @@ script ManualExplorationCommandDomainLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method table ApplyCommand(table run, string partyId, string command, string argument, integer graphSchemaVersion, string runRuleVersion, string runRulesVersion)
+	method table ApplyCommand(table run,
+		string partyId,
+		string command,
+		string argument,
+		integer graphSchemaVersion,
+		string runRuleVersion,
+		string runRulesVersion)
 		-- Validates and applies one command to exactly one RunPartyState.
 		local percentCap = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_PARTY_PERCENT_CAP")
 		local gaugeReady = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_ACTION_GAUGE_READY")
 		_ManualExplorationRunDomainLogic:EnsureGraphSchema(run, graphSchemaVersion, runRuleVersion, runRulesVersion)
-		if self:GetCommandAllowList()[command] ~= true then return self:Failure("COMMAND_NOT_ALLOWED", run) end
+		if self:GetCommandAllowList()[command] ~= true then
+			return self:Failure("COMMAND_NOT_ALLOWED", run)
+		end
 		local party = run.parties[partyId]
-		if party == nil then return self:Failure("PARTY_NOT_FOUND", run) end
-		if party.state ~= "ACTIVE" then return self:Failure("PARTY_STATE_INVALID", run) end
-		if party.bossEngaged == true and command ~= "RESOLVE_BOSS_TICK" then return self:Failure("BOSS_SESSION_ACTIVE", run) end
+		if party == nil then
+			return self:Failure("PARTY_NOT_FOUND", run)
+		end
+		if party.state ~= "ACTIVE" then
+			return self:Failure("PARTY_STATE_INVALID", run)
+		end
+		if party.bossEngaged == true and command ~= "RESOLVE_BOSS_TICK" then
+			return self:Failure("BOSS_SESSION_ACTIVE", run)
+		end
 		_ManualExplorationPartyDomainLogic:EnsureDiscoveredNodeTypes(party, run)
 		local currentNode = _ExplorationRunQueryLogic:GetNodeForRun(run, party.nodeId)
 		local bossNodeId = _ExplorationRunQueryLogic:GetBossNodeId(run)
@@ -34,28 +48,47 @@ script ManualExplorationCommandDomainLogic extends Logic
 		if party.pendingActivity ~= nil and party.pendingActivity.kind == "EVENT" and command ~= "EVENT_CHOICE" then
 			return self:Failure("EVENT_CHOICE_REQUIRED", run)
 		end
-		if command == "REST" and (currentNode == nil or (currentNode.nodeType ~= "REST" and currentNode.nodeType ~= "PORT")) then
+		if command == "REST"
+			and (currentNode == nil
+			or (currentNode.nodeType ~= "REST"
+			and currentNode.nodeType ~= "PORT")) then
 			return self:Failure("REST_NODE_REQUIRED", run)
 		end
 		if command == "OPEN_REST_PORTS" then
-			if currentNode == nil or currentNode.nodeType ~= "PORT" then return self:Failure("PORT_REQUIRED", run) end
+			if currentNode == nil or currentNode.nodeType ~= "PORT" then
+				return self:Failure("PORT_REQUIRED", run)
+			end
 			if run.turn < (run.environment.portOpenTurn
 				or _ExplorationRuleCatalogLogic:GetInteger("MANUAL_DEFAULT_PORT_OPEN_TURN")) then
 				return self:Failure("PORT_NOT_OPEN_YET", run)
 			end
-			if run.environment.portsUsed[party.nodeId] == true then return self:Failure("PORT_ALREADY_USED", run) end
+			if run.environment.portsUsed[party.nodeId] == true then
+				return self:Failure("PORT_ALREADY_USED", run)
+			end
 		end
 		if command == "EMERGENCY_ESCAPE" then
-			if currentNode == nil or currentNode.nodeType ~= "PORT" then return self:Failure("CLOSED_PORT_REQUIRED", run) end
-			if run.environment.portsUsed[party.nodeId] ~= true then return self:Failure("PORT_STILL_AVAILABLE", run) end
+			if currentNode == nil or currentNode.nodeType ~= "PORT" then
+				return self:Failure("CLOSED_PORT_REQUIRED", run)
+			end
+			if run.environment.portsUsed[party.nodeId] ~= true then
+				return self:Failure("PORT_STILL_AVAILABLE", run)
+			end
 		end
 		if command == "USE_CENTRAL_GATE" then
-			if party.nodeId ~= bossNodeId or run.environment.centralGateOpen ~= true then return self:Failure("CENTRAL_GATE_CLOSED", run) end
+			if party.nodeId ~= bossNodeId or run.environment.centralGateOpen ~= true then
+				return self:Failure("CENTRAL_GATE_CLOSED", run)
+			end
 		end
-		if command == "RESOLVE_BOSS_TICK" and (party.nodeId ~= bossNodeId or party.bossEngaged ~= true) then return self:Failure("BOSS_SESSION_REQUIRED", run) end
+		if command == "RESOLVE_BOSS_TICK" and (party.nodeId ~= bossNodeId or party.bossEngaged ~= true) then
+			return self:Failure("BOSS_SESSION_REQUIRED", run)
+		end
 		if command == "MOVE_PARTY" then
-			if not _ExplorationRunQueryLogic:AreAdjacentForRun(run, party.nodeId, argument) then return self:Failure("EDGE_NOT_ALLOWED", run) end
-			if _ExplorationRunQueryLogic:IsEdgeClosed(run, party.nodeId, argument) then return self:Failure("EDGE_CLOSED", run) end
+			if not _ExplorationRunQueryLogic:AreAdjacentForRun(run, party.nodeId, argument) then
+				return self:Failure("EDGE_NOT_ALLOWED", run)
+			end
+			if _ExplorationRunQueryLogic:IsEdgeClosed(run, party.nodeId, argument) then
+				return self:Failure("EDGE_CLOSED", run)
+			end
 		end
 		local consumesTurn = command ~= "MINIGAME_COMPLETE" and command ~= "EVENT_CHOICE"
 			and command ~= "ENCOUNTER_CHOICE" and command ~= "OPEN_REST_PORTS" and command ~= "USE_CENTRAL_GATE"
@@ -71,7 +104,9 @@ script ManualExplorationCommandDomainLogic extends Logic
 			party.deferredNodeFunction = false
 			party.deferredNodeId = ""
 			local requestedNodeId = argument
-			local destinationNodeId = _ManualExplorationEnvironmentDomainLogic:ResolveMoveDestination(run, party, requestedNodeId)
+			local destinationNodeId = _ManualExplorationEnvironmentDomainLogic:ResolveMoveDestination(run,
+				party,
+				requestedNodeId)
 			local nodeCapacity = destinationNodeId == bossNodeId
 				and (run.environment.bossDefeated == true
 					and _ExplorationRuleCatalogLogic:GetInteger("MANUAL_BOSS_NODE_CAPACITY_DEFEATED")
@@ -91,7 +126,9 @@ script ManualExplorationCommandDomainLogic extends Logic
 					.. " capacity=" .. tostring(nodeCapacity))
 			else
 				local remainingTurns = math.max(0, (run.environment.collapseTurn or 0) - run.turn)
-				local moveCost = _DungeonExplorationRulesLogic:GetMoveSupplyCost(party.snapshots or {}, run.dungeonTheme or "", remainingTurns)
+				local moveCost = _DungeonExplorationRulesLogic:GetMoveSupplyCost(party.snapshots or {},
+					run.dungeonTheme or "",
+					remainingTurns)
 				party.supply = math.max(0, party.supply - moveCost)
 				party.trace = math.min(percentCap, party.trace
 					+ _ExplorationRuleCatalogLogic:GetInteger("MANUAL_MOVE_TRACE_GAIN"))
@@ -103,7 +140,9 @@ script ManualExplorationCommandDomainLogic extends Logic
 				local arrivedNode = _ExplorationRunQueryLogic:GetNodeForRun(run, destinationNodeId)
 				party.discoveredNodeTypes[destinationNodeId] = arrivedNode ~= nil and arrivedNode.nodeType or "UNKNOWN"
 				_ManualExplorationPartyDomainLogic:RecordPartyTrace(run, party, "MOVE")
-				if run.environment.collapseActive == true then _ManualExplorationEnvironmentDomainLogic:RecordCollapseMove(run, party, requestedNodeId, destinationNodeId) end
+				if run.environment.collapseActive == true then
+					_ManualExplorationEnvironmentDomainLogic:RecordCollapseMove(run, party, requestedNodeId, destinationNodeId)
+				end
 				local other = _ExplorationRunQueryLogic:FindOtherPartyAtNode(run, party)
 				if other ~= nil then
 					-- A squad collision always precedes the destination node function. Boss nodes are exempt.
@@ -153,12 +192,18 @@ script ManualExplorationCommandDomainLogic extends Logic
 			stop = _ManualExplorationEncounterDomainLogic:ResolveEncounterChoice(run, party, argument)
 		elseif command == "EVENT_CHOICE" then
 			local eventResult = _ManualExplorationActivityDomainLogic:ResolveEventActivity(run, party, argument)
-			if not eventResult.ok then return self:Failure(eventResult.code, run) end
+			if not eventResult.ok then
+				return self:Failure(eventResult.code, run)
+			end
 			stop = eventResult.stopReason or "NONE"
 		elseif command == "MINIGAME_COMPLETE" then
 			local miniResult = _ManualExplorationActivityDomainLogic:ResolveMiniGameActivity(run, party, argument)
-			if not miniResult.ok then return self:Failure(miniResult.code, run) end
-			if miniResult.continueMiniGame then stop = "MINIGAME" end
+			if not miniResult.ok then
+				return self:Failure(miniResult.code, run)
+			end
+			if miniResult.continueMiniGame then
+				stop = "MINIGAME"
+			end
 		elseif command == "EMERGENCY_ESCAPE" then
 			party.state = "FINISHED_ESCAPE"
 			party.retainedRewardBp = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_ESCAPE_RETAINED_REWARD_BP")
@@ -195,7 +240,9 @@ script ManualExplorationCommandDomainLogic extends Logic
 		if string.sub(party.state or "", 1, string.len(finishedStatePrefix)) == finishedStatePrefix then
 			stop = "SETTLEMENT"
 		end
-		if run.state == "TIMEOUT" or party.state == "FORCED_RETIRED" then stop = "SETTLEMENT" end
+		if run.state == "TIMEOUT" or party.state == "FORCED_RETIRED" then
+			stop = "SETTLEMENT"
+		end
 		self:AppendTrace(run, partyId, command, argument, stop)
 		run.stopReason = stop
 		return { ok = true, code = "OK", run = run, stopReason = stop }
@@ -204,8 +251,15 @@ script ManualExplorationCommandDomainLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method void AppendTrace(table run, string partyId, string command, string argument, string stop)
 		-- Stores a bounded compact command trace.
-		if #run.decisionTrace >= _ExplorationRuleCatalogLogic:GetInteger("MANUAL_DECISION_TRACE_MAX_ROWS") then return end
-		table.insert(run.decisionTrace, { turn = run.turn, partyId = partyId, command = command, argument = argument, stop = stop })
+		if #run.decisionTrace >= _ExplorationRuleCatalogLogic:GetInteger("MANUAL_DECISION_TRACE_MAX_ROWS") then
+			return
+		end
+		table.insert(run.decisionTrace,
+			{ turn = run.turn,
+			partyId = partyId,
+			command = command,
+			argument = argument,
+			stop = stop })
 	end
 
 	@ExecSpace("ServerOnly")

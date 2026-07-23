@@ -5,12 +5,16 @@ script PlayerCoreDataComponent extends Component
 
 	@ExecSpace("ServerOnly")
 	method void Hydrate(string payloadJson)
-		        self.PayloadJson = payloadJson or ""
+		-- Loads validated persisted data into the owning component cache.
+		self.PayloadJson = payloadJson or ""
 	end
 
 	@ExecSpace("ServerOnly")
 	method table GetData()
-		if self.PayloadJson == "" then return nil end
+		-- Returns data for the current caller.
+		if self.PayloadJson == "" then
+			return nil
+		end
 		return _HttpService:JSONDecode(self.PayloadJson)
 	end
 
@@ -31,7 +35,9 @@ script PlayerCoreDataComponent extends Component
 	method string GetOrCreatePublicOwnerId()
 		-- Returns the identifier created by the upper bootstrap/migration unit of work.
 		local data = self:GetData()
-		if data == nil then return "" end
+		if data == nil then
+			return ""
+		end
 		return data.publicOwnerId or ""
 	end
 

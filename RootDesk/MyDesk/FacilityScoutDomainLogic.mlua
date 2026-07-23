@@ -35,11 +35,17 @@ script FacilityScoutDomainLogic extends Logic
 	method table SetScoutPreference(table state, string preference)
 		-- Executes the preserved SetScoutPreference contract inside this bounded service.
 		local normalized = string.upper(preference or "")
-		if not _FacilityScoutPolicyLogic:IsScoutPreference(normalized) then return { ok = false, code = "SCOUT_PREFERENCE_INVALID", mutated = false } end
-		if state.facilities == nil or (state.facilities.scout or 1) < _FacilityScoutPolicyLogic:GetScoutPreferenceUnlockLevel() then
+		if not _FacilityScoutPolicyLogic:IsScoutPreference(normalized) then
+			return { ok = false, code = "SCOUT_PREFERENCE_INVALID", mutated = false }
+		end
+		if state.facilities == nil
+			or (state.facilities.scout
+			or 1) < _FacilityScoutPolicyLogic:GetScoutPreferenceUnlockLevel() then
 			return { ok = false, code = "SCOUT_PREFERENCE_LOCKED", mutated = false }
 		end
-		if state.scoutPreference == normalized then return { ok = true, code = "OK", mutated = false, preference = normalized } end
+		if state.scoutPreference == normalized then
+			return { ok = true, code = "OK", mutated = false, preference = normalized }
+		end
 		state.scoutPreference = normalized
 		return { ok = true, code = "OK", mutated = true, preference = normalized }
 	end

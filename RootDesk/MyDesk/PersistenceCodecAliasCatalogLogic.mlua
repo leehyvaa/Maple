@@ -17,6 +17,7 @@ script PersistenceCodecAliasCatalogLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method void OnBeginPlay()
+		-- Initializes persistence codec alias catalog logic and its owned runtime resources.
 		if self:EnsureLoaded() then
 			log("DE-DATA PERSISTENCE_CODEC_ALIASES_READY characters="
 				.. tostring(#self.OrderedByCodec[self.CharactersCodecId])
@@ -31,26 +32,35 @@ script PersistenceCodecAliasCatalogLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method boolean IsInteger(any value)
+		-- Returns whether the current state satisfies the integer condition.
 		return type(value) == "number" and value == value and value == math.floor(value)
 	end
 
 	@ExecSpace("ServerOnly")
 	method integer GetDeclaredRowCount()
+		-- Returns declared row count for the current caller.
 		local manifest = _DataService:GetTable("DataSetManifestData")
-		if manifest == nil then return -1 end
+		if manifest == nil then
+			return -1
+		end
 		local result = -1
 		for row = 1, manifest:GetRowCount() do
 			if manifest:GetCell(row, "dataSetName") == "PersistenceCodecAliasData" then
-				if result >= 0 or manifest:GetCell(row, "cardinalityMode") ~= "EXACT" then return -1 end
+				if result >= 0 or manifest:GetCell(row, "cardinalityMode") ~= "EXACT" then
+					return -1
+				end
 				result = tonumber(manifest:GetCell(row, "minRows")) or -1
 			end
 		end
-		if not self:IsInteger(result) or result < 1 then return -1 end
+		if not self:IsInteger(result) or result < 1 then
+			return -1
+		end
 		return result
 	end
 
 	@ExecSpace("ServerOnly")
 	method boolean FailLoad(string code)
+		-- Performs fail load within the script's declared authority.
 		self.CatalogReady = false
 		self.LastErrorCode = code
 		self.OrderedByCodec = nil
@@ -60,7 +70,10 @@ script PersistenceCodecAliasCatalogLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method boolean EnsureLoaded()
-		if self.CatalogReady and self.OrderedByCodec ~= nil then return true end
+		-- Ensures the loaded contract is loaded and valid before use.
+		if self.CatalogReady and self.OrderedByCodec ~= nil then
+			return true
+		end
 		local data = _DataService:GetTable("PersistenceCodecAliasData")
 		local declared = self:GetDeclaredRowCount()
 		if data == nil or declared < 1 or data:GetRowCount() ~= declared then
@@ -116,7 +129,9 @@ script PersistenceCodecAliasCatalogLogic extends Logic
 			local fingerprint = 17
 			for index = 1, maximumOrders[codecId] do
 				local alias = rows[index]
-				if alias == nil or alias.aliasOrder ~= index then return self:FailLoad("PERSIST_CODEC_ALIAS_ORDER_GAP") end
+				if alias == nil or alias.aliasOrder ~= index then
+					return self:FailLoad("PERSIST_CODEC_ALIAS_ORDER_GAP")
+				end
 				local fingerprintSource = tostring(index) .. ":" .. alias.propertyName .. ";"
 				for characterIndex = 1, string.len(fingerprintSource) do
 					fingerprint = (fingerprint * 131 + string.byte(fingerprintSource, characterIndex)) % 2147483647
@@ -133,27 +148,39 @@ script PersistenceCodecAliasCatalogLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method boolean IsCurrentCodec(string codecId)
+		-- Returns whether the current state satisfies the current codec condition.
 		return codecId == self.CharactersCodecId or codecId == self.ActiveRunCodecId
 			or codecId == self.CharactersPackedCodecId
 	end
 
 	@ExecSpace("ServerOnly")
 	method table GetAliases(string codecId)
-		if not self:EnsureLoaded() then return nil end
+		-- Returns aliases for the current caller.
+		if not self:EnsureLoaded() then
+			return nil
+		end
 		-- Hot persistence path: callers receive the immutable catalog-owned ordering.
-		if codecId == self.CharactersPackedCodecId then codecId = self.CharactersCodecId end
+		if codecId == self.CharactersPackedCodecId then
+			codecId = self.CharactersCodecId
+		end
 		return self.OrderedByCodec[codecId or ""]
 	end
 
 	@ExecSpace("ServerOnly")
 	method integer GetFingerprint(string codecId)
-		if not self:EnsureLoaded() then return 0 end
-		if codecId == self.CharactersPackedCodecId then codecId = self.CharactersCodecId end
+		-- Returns fingerprint for the current caller.
+		if not self:EnsureLoaded() then
+			return 0
+		end
+		if codecId == self.CharactersPackedCodecId then
+			codecId = self.CharactersCodecId
+		end
 		return self.FingerprintsByCodec[codecId or ""] or 0
 	end
 
 	@ExecSpace("ServerOnly")
 	method string GetLastErrorCode()
+		-- Returns last error code for the current caller.
 		return self.LastErrorCode or ""
 	end
 

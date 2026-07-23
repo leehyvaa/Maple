@@ -6,7 +6,9 @@ script FacilityStatePolicyLogic extends Logic
 		-- Validates a persisted preference against the authored growth-policy catalog.
 		local normalized = string.upper(preference or "")
 		for _, row in ipairs(_CharacterProgressionRepositoryLogic:GetGrowthPolicyCatalog()) do
-			if row.scoutSelectable == true and row.policyId == normalized then return true end
+			if row.scoutSelectable == true and row.policyId == normalized then
+				return true
+			end
 		end
 		return false
 	end
@@ -14,7 +16,9 @@ script FacilityStatePolicyLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table GetScoutConfig(integer level)
 		-- Resolves the facility row needed while normalizing persisted scout slots.
-		if not _CharacterProgressionRepositoryLogic:EnsureLoaded() then return nil end
+		if not _CharacterProgressionRepositoryLogic:EnsureLoaded() then
+			return nil
+		end
 		local lv = math.max(1, math.min(_CharacterProgressionRepositoryLogic:GetLifecycleFacilityCount(), level or 1))
 		return _CharacterProgressionRepositoryLogic:GetLifecycleFacility(lv)
 	end
@@ -35,7 +39,9 @@ script FacilityStatePolicyLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table NormalizeState(table state)
 		-- Executes the preserved NormalizeState contract inside this bounded service.
-		if state == nil then return self:CreateState() end
+		if state == nil then
+			return self:CreateState()
+		end
 		state.schemaVersion = 4
 		state.facilities = state.facilities or { scout = 1, clinic = 1, academy = 1 }
 		state.facilities.scout = state.facilities.scout or 1
@@ -102,11 +108,15 @@ script FacilityStatePolicyLogic extends Logic
 			end
 		end
 		table.sort(scoutJobs, function(a, b)
-			if (a.startedAtUtcMs or 0) == (b.startedAtUtcMs or 0) then return (a.jobId or "") < (b.jobId or "") end
+			if (a.startedAtUtcMs or 0) == (b.startedAtUtcMs or 0) then
+				return (a.jobId or "") < (b.jobId or "")
+			end
 			return (a.startedAtUtcMs or 0) < (b.startedAtUtcMs or 0)
 		end)
 		local scoutConfig = self:GetScoutConfig(state.facilities.scout)
-		if scoutConfig == nil then return state end
+		if scoutConfig == nil then
+			return state
+		end
 		local scoutSlotCapacity = scoutConfig ~= nil and (scoutConfig.slots or 0) or 0
 		local usedScoutSlots = {}
 		for _, job in ipairs(scoutJobs) do
@@ -114,11 +124,16 @@ script FacilityStatePolicyLogic extends Logic
 			if slot < 1 or slot > scoutSlotCapacity or usedScoutSlots[slot] == true then
 				slot = 0
 				for candidate = 1, scoutSlotCapacity do
-					if usedScoutSlots[candidate] ~= true then slot = candidate break end
+					if usedScoutSlots[candidate] ~= true then
+						slot = candidate
+						break
+					end
 				end
 				job.scoutSlotIndex = slot
 			end
-			if slot > 0 then usedScoutSlots[slot] = true end
+			if slot > 0 then
+				usedScoutSlots[slot] = true
+			end
 		end
 		return state
 	end

@@ -20,18 +20,22 @@ script UIPresentationEventBusLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void Navigate(string action, string payloadJson)
+		-- Performs navigate within the script's declared authority.
 		self:Publish("NAVIGATION", action, payloadJson)
 	end
 
 	@ExecSpace("ClientOnly")
 	method void Replay(string action, string payloadJson)
+		-- Performs replay within the script's declared authority.
 		self:Publish("REPLAY", action, payloadJson)
 	end
 
 	@ExecSpace("ClientOnly")
 	method table DecodePresentationEnvelope(string topic, string action, string payloadJson, string expectedTopic)
 		-- Keeps malformed presentation messages from breaking every event subscriber.
-		if topic ~= expectedTopic then return nil end
+		if topic ~= expectedTopic then
+			return nil
+		end
 		local decodeOk, envelope = pcall(function()
 			return _HttpService:JSONDecode(payloadJson or "")
 		end)

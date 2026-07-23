@@ -15,7 +15,10 @@ script ManualExplorationLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method integer ResolveMaxAdvanceSteps()
-		if self.MaxAdvanceSteps > 0 then return self.MaxAdvanceSteps end
+		-- Performs resolve max advance steps within the script's declared authority.
+		if self.MaxAdvanceSteps > 0 then
+			return self.MaxAdvanceSteps
+		end
 		return _ExplorationRuleCatalogLogic:GetInteger("MANUAL_RUN_ADVANCE_MAX_STEPS")
 	end
 
@@ -28,7 +31,11 @@ script ManualExplorationLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table CreateRun(integer seed, table playerSnapshots)
 		-- Preserves the public API while delegating to the run responsibility.
-		return _ManualExplorationRunDomainLogic:CreateRun(seed, playerSnapshots, self.GraphSchemaVersion, self.RunRuleVersion, self.RunRulesVersion)
+		return _ManualExplorationRunDomainLogic:CreateRun(seed,
+			playerSnapshots,
+			self.GraphSchemaVersion,
+			self.RunRuleVersion,
+			self.RunRulesVersion)
 	end
 
 	@ExecSpace("ServerOnly")
@@ -44,9 +51,18 @@ script ManualExplorationLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method table CreateRunWithRivals(integer seed, table playerSnapshots, table rivalSnapshots, integer requestedPartyCount)
+	method table CreateRunWithRivals(integer seed,
+		table playerSnapshots,
+		table rivalSnapshots,
+		integer requestedPartyCount)
 		-- Preserves the public API while delegating to the run responsibility.
-		return _ManualExplorationRunDomainLogic:CreateRunWithRivals(seed, playerSnapshots, rivalSnapshots, requestedPartyCount, self.GraphSchemaVersion, self.RunRuleVersion, self.RunRulesVersion)
+		return _ManualExplorationRunDomainLogic:CreateRunWithRivals(seed,
+			playerSnapshots,
+			rivalSnapshots,
+			requestedPartyCount,
+			self.GraphSchemaVersion,
+			self.RunRuleVersion,
+			self.RunRulesVersion)
 	end
 
 	@ExecSpace("ServerOnly")
@@ -64,7 +80,13 @@ script ManualExplorationLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table ApplyCommand(table run, string partyId, string command, string argument)
 		-- Preserves the public API while delegating to the command responsibility.
-		return _ManualExplorationCommandDomainLogic:ApplyCommand(run, partyId, command, argument, self.GraphSchemaVersion, self.RunRuleVersion, self.RunRulesVersion)
+		return _ManualExplorationCommandDomainLogic:ApplyCommand(run,
+			partyId,
+			command,
+			argument,
+			self.GraphSchemaVersion,
+			self.RunRuleVersion,
+			self.RunRulesVersion)
 	end
 
 	@ExecSpace("ServerOnly")
@@ -160,7 +182,10 @@ script ManualExplorationLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method void EnsureGraphSchema(table run)
 		-- Preserves the public API while delegating to the run responsibility.
-		_ManualExplorationRunDomainLogic:EnsureGraphSchema(run, self.GraphSchemaVersion, self.RunRuleVersion, self.RunRulesVersion)
+		_ManualExplorationRunDomainLogic:EnsureGraphSchema(run,
+			self.GraphSchemaVersion,
+			self.RunRuleVersion,
+			self.RunRulesVersion)
 	end
 
 	@ExecSpace("ServerOnly")

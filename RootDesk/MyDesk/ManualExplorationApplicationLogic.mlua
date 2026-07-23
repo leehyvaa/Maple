@@ -3,17 +3,20 @@ script ManualExplorationApplicationLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method void OnBeginPlay()
+		-- Initializes manual exploration application logic and its owned runtime resources.
 		log("DE-ARCH MANUAL_EXPLORATION_APPLICATION_READY pattern=ApplicationService")
 	end
 
 	@ExecSpace("ServerOnly")
 	method table Failure(string code, string messageKey, integer version)
+		-- Executes failure and returns a stable operation result.
 		return { ok = false, code = code, messageKey = messageKey or "", payloadJson = "",
 			version = version or 0, updateActiveVersion = false }
 	end
 
 	@ExecSpace("ServerOnly")
 	method table Result(table domainResult)
+		-- Executes result and returns a stable operation result.
 		return {
 			ok = domainResult.ok,
 			code = domainResult.code,
@@ -25,7 +28,12 @@ script ManualExplorationApplicationLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method table StartRun(Entity owner, integer expectedVersion, string clientActionId, string requestContext, string dungeonId, string squadId)
+	method table StartRun(Entity owner,
+		integer expectedVersion,
+		string clientActionId,
+		string requestContext,
+		string dungeonId,
+		string squadId)
 		-- Reconciles character locks from canonical ActiveRun inside the same dispatch transaction.
 		if not _HeadlessCombatLogic.IsReady then
 			return self:Failure("SIM_NOT_READY", "error.internal_error", expectedVersion)
@@ -42,13 +50,17 @@ script ManualExplorationApplicationLogic extends Logic
 			or inventory == nil or pending == nil or resources == nil then
 			return self:Failure("DOMAIN_MISSING", "", expectedVersion)
 		end
-		if core:GetOrCreatePublicOwnerId() == "" then return self:Failure("SAVE_FAILED", "", expectedVersion) end
+		if core:GetOrCreatePublicOwnerId() == "" then
+			return self:Failure("SAVE_FAILED", "", expectedVersion)
+		end
 		local unitOfWork = _PersistenceUnitOfWorkLogic:Begin(owner, {
 			{ target = runState, domainKey = _PersistenceDomainRegistryLogic.ActiveRunKey },
 			{ target = characters, domainKey = _PersistenceDomainRegistryLogic.CharactersKey },
 			{ target = resources, domainKey = _PersistenceDomainRegistryLogic.ResourcesKey }
 		})
-		if not unitOfWork.ok then return self:Failure(unitOfWork.code, "", expectedVersion) end
+		if not unitOfWork.ok then
+			return self:Failure(unitOfWork.code, "", expectedVersion)
+		end
 		local lockRepair = characters:ReconcileRunLocks(runState:GetData())
 		if not lockRepair.ok then
 			_PersistenceUnitOfWorkLogic:Rollback(unitOfWork)
@@ -102,14 +114,23 @@ script ManualExplorationApplicationLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method table ChooseNode(Entity owner, string runId, string targetNodeId, integer expectedVersion, string clientActionId)
+	method table ChooseNode(Entity owner,
+		string runId,
+		string targetNodeId,
+		integer expectedVersion,
+		string clientActionId)
+		-- Executes choose node and returns a stable operation result.
 		local player = owner.PlayerComponent
 		local runState = owner:GetComponent("script.PlayerRunStateComponent")
-		if player == nil or runState == nil then return self:Failure("DOMAIN_MISSING", "", expectedVersion) end
+		if player == nil or runState == nil then
+			return self:Failure("DOMAIN_MISSING", "", expectedVersion)
+		end
 		local unitOfWork = _PersistenceUnitOfWorkLogic:Begin(owner, {
 			{ target = runState, domainKey = _PersistenceDomainRegistryLogic.ActiveRunKey }
 		})
-		if not unitOfWork.ok then return self:Failure(unitOfWork.code, "", expectedVersion) end
+		if not unitOfWork.ok then
+			return self:Failure(unitOfWork.code, "", expectedVersion)
+		end
 		local result = runState:ChooseNode(player.ProfileCode, runId, targetNodeId, expectedVersion, clientActionId)
 		if result.ok and result.mutated then
 			local committed = _PersistenceUnitOfWorkLogic:Commit(unitOfWork, "LEGACY_CHOOSE_NODE", false, false)
@@ -129,7 +150,13 @@ script ManualExplorationApplicationLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method table ManualCommand(Entity owner, string runId, string command, string argument, integer expectedVersion, string clientActionId)
+	method table ManualCommand(Entity owner,
+		string runId,
+		string command,
+		string argument,
+		integer expectedVersion,
+		string clientActionId)
+		-- Executes manual command and returns a stable operation result.
 		if command == nil or #command < 1 or #command > _CoreSchemaLogic:ManualCommandMaximumLength()
 			or argument == nil or #argument > _CoreSchemaLogic:ManualArgumentMaximumLength() then
 			return self:Failure("INVALID_PAYLOAD", "", expectedVersion)
@@ -147,7 +174,9 @@ script ManualExplorationApplicationLogic extends Logic
 			table.insert(participants, { target = resources, domainKey = _PersistenceDomainRegistryLogic.ResourcesKey })
 		end
 		local unitOfWork = _PersistenceUnitOfWorkLogic:Begin(owner, participants)
-		if not unitOfWork.ok then return self:Failure(unitOfWork.code, "", expectedVersion) end
+		if not unitOfWork.ok then
+			return self:Failure(unitOfWork.code, "", expectedVersion)
+		end
 		local result = nil
 		if command == "CANCEL_RUN" then
 			result = runState:CancelBeforeFirstAction(player.ProfileCode, runId, expectedVersion,

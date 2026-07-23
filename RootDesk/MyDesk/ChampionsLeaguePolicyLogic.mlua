@@ -3,233 +3,253 @@ script ChampionsLeaguePolicyLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method boolean EnsureReady()
-		        -- Gates every policy decision on one validated, atomically published catalog.
-		        return _ChampionsLeagueCatalogLogic:EnsureLoaded()
+		-- Gates every policy decision on one validated, atomically published catalog.
+		return _ChampionsLeagueCatalogLogic:EnsureLoaded()
 	end
 
 	@ExecSpace("ServerOnly")
 	method integer StableHash(string value)
-		        -- Produces the legacy deterministic hash used by persisted tournament identifiers and seeded selections.
-		        local hash = 5381
-		        local text = value or ""
-		        for index = 1, string.len(text) do hash = (hash * 33 + string.byte(text, index)) % 2147483647 end
-		        return hash
+		-- Produces the legacy deterministic hash used by persisted tournament identifiers and seeded selections.
+		local hash = 5381
+		local text = value or ""
+		for index = 1, string.len(text) do
+			hash = (hash * 33 + string.byte(text, index)) % 2147483647
+		end
+		return hash
 	end
 
 	@ExecSpace("ServerOnly")
 	method string CompactId(string prefix, string value)
-		        -- Combines two independent legacy hashes into a short identifier without exposing account ids.
-		        return prefix .. tostring(self:StableHash(value)) .. "_" .. tostring(self:StableHash("salt:" .. value))
+		-- Combines two independent legacy hashes into a short identifier without exposing account ids.
+		return prefix .. tostring(self:StableHash(value)) .. "_" .. tostring(self:StableHash("salt:" .. value))
 	end
 
 	@ExecSpace("ServerOnly")
 	method string OperationKey(string ownerToken, string operationKind, string clientActionId)
-		        -- Builds an idempotency key only when both ownership and client action identity are present.
-		        if ownerToken == nil or ownerToken == "" or clientActionId == nil or clientActionId == "" then return "" end
-		        return self:CompactId("O", ownerToken .. ":" .. operationKind .. ":" .. clientActionId)
+		-- Builds an idempotency key only when both ownership and client action identity are present.
+		if ownerToken == nil or ownerToken == "" or clientActionId == nil or clientActionId == "" then
+			return ""
+		end
+		return self:CompactId("O", ownerToken .. ":" .. operationKind .. ":" .. clientActionId)
 	end
 
 	@ExecSpace("ServerOnly")
 	method integer GetRuleInteger(string ruleKey)
-		        -- Reads one validated operator integer through the catalog boundary.
-		        return _ChampionsLeagueCatalogLogic:GetRuleInteger(ruleKey)
+		-- Reads one validated operator integer through the catalog boundary.
+		return _ChampionsLeagueCatalogLogic:GetRuleInteger(ruleKey)
 	end
 
 	@ExecSpace("ServerOnly")
 	method table BuildSchedule(string seasonId)
-		        -- Projects the ordered BP schedule table into the persisted season timestamp contract.
-		        if not self:EnsureReady() then return nil end
+		-- Projects the ordered BP schedule table into the persisted season timestamp contract.
+		if not self:EnsureReady() then
+			return nil
+		end
 		local weekMs = math.max(1, _CalendarRuleCatalogLogic:GetInteger("UTC_WEEK_MILLISECONDS"))
-		        local weekIndex = tonumber(string.sub(seasonId or "", 2)) or 0
-		        local startsAt = weekIndex * weekMs
-		        local denominator = self:GetRuleInteger("BASIS_POINTS_DENOMINATOR")
-		        local result = { schemaVersion = 4 }
-		        for _, phase in ipairs(_ChampionsLeagueCatalogLogic:GetSchedulePhases()) do
-		            result[phase.fieldName] = startsAt + math.floor(weekMs * phase.offsetBp / denominator)
-		        end
-		        return result
+		local weekIndex = tonumber(string.sub(seasonId or "", 2)) or 0
+		local startsAt = weekIndex * weekMs
+		local denominator = self:GetRuleInteger("BASIS_POINTS_DENOMINATOR")
+		local result = { schemaVersion = 4 }
+		for _, phase in ipairs(_ChampionsLeagueCatalogLogic:GetSchedulePhases()) do
+			result[phase.fieldName] = startsAt + math.floor(weekMs * phase.offsetBp / denominator)
+		end
+		return result
 	end
 
 	@ExecSpace("ServerOnly")
 	method table GetWeeklyConditions(string seasonId)
-		        -- Deterministically selects one authored mutation and terrain without embedding content arrays in code.
-		        if not self:EnsureReady() then return nil end
-		        local seed = self:StableHash(seasonId or "")
-		        local mutationCount = _ChampionsLeagueCatalogLogic:GetMutationCount()
-		        local terrainCount = _ChampionsLeagueCatalogLogic:GetTerrainCount()
-		        if mutationCount < 1 or terrainCount < 1 then return nil end
-		        local mutationIndex = (seed % mutationCount) + 1
-		        local terrainIndex = (math.floor(seed / self:GetRuleInteger("TERRAIN_SEED_DIVISOR")) % terrainCount) + 1
-		        local mutation = _ChampionsLeagueCatalogLogic:GetMutationByIndex(mutationIndex)
-		        local terrain = _ChampionsLeagueCatalogLogic:GetTerrainByIndex(terrainIndex)
-		        if mutation == nil or terrain == nil then return nil end
-		        return { schemaVersion = 4, mutationId = mutation.mutationId, terrainId = terrain.terrainId,
-		            focusStat = terrain.focusStat, difficultyBp = mutation.difficultyBp,
-		            mutationIndex = mutationIndex, terrainIndex = terrainIndex, periodSeed = seed }
+		-- Deterministically selects one authored mutation and terrain without embedding content arrays in code.
+		if not self:EnsureReady() then
+			return nil
+		end
+		local seed = self:StableHash(seasonId or "")
+		local mutationCount = _ChampionsLeagueCatalogLogic:GetMutationCount()
+		local terrainCount = _ChampionsLeagueCatalogLogic:GetTerrainCount()
+		if mutationCount < 1 or terrainCount < 1 then
+			return nil
+		end
+		local mutationIndex = (seed % mutationCount) + 1
+		local terrainIndex = (math.floor(seed / self:GetRuleInteger("TERRAIN_SEED_DIVISOR")) % terrainCount) + 1
+		local mutation = _ChampionsLeagueCatalogLogic:GetMutationByIndex(mutationIndex)
+		local terrain = _ChampionsLeagueCatalogLogic:GetTerrainByIndex(terrainIndex)
+		if mutation == nil or terrain == nil then
+			return nil
+		end
+		return { schemaVersion = 4, mutationId = mutation.mutationId, terrainId = terrain.terrainId,
+			focusStat = terrain.focusStat, difficultyBp = mutation.difficultyBp,
+			mutationIndex = mutationIndex, terrainIndex = terrainIndex, periodSeed = seed }
 	end
 
 	@ExecSpace("ServerOnly")
 	method table BuildWeek(integer nowUtcMs)
-		        -- Builds the current week identity, exact operator schedule bounds, and selected conditions.
-		        if not self:EnsureReady() then return nil end
+		-- Builds the current week identity, exact operator schedule bounds, and selected conditions.
+		if not self:EnsureReady() then
+			return nil
+		end
 		local index = _CalendarRuleCatalogLogic:GetUtcWeekIndex(nowUtcMs)
-		        local weekId = "W" .. tostring(index)
-		        local schedule = self:BuildSchedule(weekId)
-		        local conditions = self:GetWeeklyConditions(weekId)
-		        if schedule == nil or conditions == nil then return nil end
-		        return { weekId = weekId, startsAtUtcMs = schedule.startsAtUtcMs, endsAtUtcMs = schedule.endsAtUtcMs,
-		            mutationId = conditions.mutationId, terrainId = conditions.terrainId }
+		local weekId = "W" .. tostring(index)
+		local schedule = self:BuildSchedule(weekId)
+		local conditions = self:GetWeeklyConditions(weekId)
+		if schedule == nil or conditions == nil then
+			return nil
+		end
+		return { weekId = weekId, startsAtUtcMs = schedule.startsAtUtcMs, endsAtUtcMs = schedule.endsAtUtcMs,
+			mutationId = conditions.mutationId, terrainId = conditions.terrainId }
 	end
 
 	@ExecSpace("ServerOnly")
 	method table GetLeagueOrder()
-		        -- Returns configured leagues in stable operator order.
-		        return _ChampionsLeagueCatalogLogic:GetLeagueOrder()
+		-- Returns configured leagues in stable operator order.
+		return _ChampionsLeagueCatalogLogic:GetLeagueOrder()
 	end
 
 	@ExecSpace("ServerOnly")
 	method boolean IsLeague(string leagueId)
-		        -- Validates a public league identifier against catalog data.
-		        return _ChampionsLeagueCatalogLogic:GetLeague(leagueId or "") ~= nil
+		-- Validates a public league identifier against catalog data.
+		return _ChampionsLeagueCatalogLogic:GetLeague(leagueId or "") ~= nil
 	end
 
 	@ExecSpace("ServerOnly")
 	method table GetLeague(string leagueId)
-		        -- Returns the dungeon grade, prefix, and difficulty for one league.
-		        return _ChampionsLeagueCatalogLogic:GetLeague(leagueId or "")
+		-- Returns the dungeon grade, prefix, and difficulty for one league.
+		return _ChampionsLeagueCatalogLogic:GetLeague(leagueId or "")
 	end
 
 	@ExecSpace("ServerOnly")
 	method table GetSquadSlot(integer slotIndex)
-		        -- Returns the stable team suffix and human-readable label for a registration slot.
-		        return _ChampionsLeagueCatalogLogic:GetSquadSlot(slotIndex)
+		-- Returns the stable team suffix and human-readable label for a registration slot.
+		return _ChampionsLeagueCatalogLogic:GetSquadSlot(slotIndex)
 	end
 
 	@ExecSpace("ServerOnly")
 	method string GetChampionsDungeonTheme(string terrainId)
-		        -- Maps an authored weekly terrain to the shared dungeon theme contract.
-		        local terrain = _ChampionsLeagueCatalogLogic:GetTerrain(string.upper(terrainId or ""))
-		        return terrain ~= nil and terrain.dungeonTheme or ""
+		-- Maps an authored weekly terrain to the shared dungeon theme contract.
+		local terrain = _ChampionsLeagueCatalogLogic:GetTerrain(string.upper(terrainId or ""))
+		return terrain ~= nil and terrain.dungeonTheme or ""
 	end
 
 	@ExecSpace("ServerOnly")
 	method table GetMutationPolicy(string mutationId)
-		        -- Returns one mutation's explicit supply, trap, monster, closure, and rest effects.
-		        return _ChampionsLeagueCatalogLogic:GetMutation(string.upper(mutationId or ""))
+		-- Returns one mutation's explicit supply, trap, monster, closure, and rest effects.
+		return _ChampionsLeagueCatalogLogic:GetMutation(string.upper(mutationId or ""))
 	end
 
 	@ExecSpace("ServerOnly")
 	method table BuildDungeonPolicy(string leagueId, string terrainId)
-		        -- Combines league and terrain catalogs into one dungeon-selection policy DTO.
-		        local league = self:GetLeague(leagueId)
-		        local theme = self:GetChampionsDungeonTheme(terrainId)
-		        if league == nil or theme == "" then return nil end
-		        return { leagueId = league.leagueId, grade = league.dungeonGrade, theme = theme,
-		            dungeonId = "DUN_" .. league.dungeonPrefix .. "_" .. theme,
-		            leagueDifficultyBp = league.difficultyBp }
+		-- Combines league and terrain catalogs into one dungeon-selection policy DTO.
+		local league = self:GetLeague(leagueId)
+		local theme = self:GetChampionsDungeonTheme(terrainId)
+		if league == nil or theme == "" then
+			return nil
+		end
+		return { leagueId = league.leagueId, grade = league.dungeonGrade, theme = theme,
+			dungeonId = "DUN_" .. league.dungeonPrefix .. "_" .. theme,
+			leagueDifficultyBp = league.difficultyBp }
 	end
 
 	@ExecSpace("ServerOnly")
 	method string GetDirective(integer seed)
-		        -- Selects one operator-authored automatic-exploration directive by deterministic seed.
-		        return _ChampionsLeagueCatalogLogic:GetDirective(seed)
+		-- Selects one operator-authored automatic-exploration directive by deterministic seed.
+		return _ChampionsLeagueCatalogLogic:GetDirective(seed)
 	end
 
 	@ExecSpace("ServerOnly")
 	method table GetPreliminaryRuns()
-		        -- Returns the configured inclusive run-count bounds for preliminary series.
-		        return { minimumRuns = self:GetRuleInteger("PRELIMINARY_MIN_RUNS"),
-		            maximumRuns = self:GetRuleInteger("PRELIMINARY_MAX_RUNS") }
+		-- Returns the configured inclusive run-count bounds for preliminary series.
+		return { minimumRuns = self:GetRuleInteger("PRELIMINARY_MIN_RUNS"),
+			maximumRuns = self:GetRuleInteger("PRELIMINARY_MAX_RUNS") }
 	end
 
 	@ExecSpace("ServerOnly")
 	method table GetMatchRuns()
-		        -- Returns the configured inclusive run-count bounds for bracket matches.
-		        return { minimumRuns = self:GetRuleInteger("MATCH_MIN_RUNS"),
-		            maximumRuns = self:GetRuleInteger("MATCH_MAX_RUNS") }
+		-- Returns the configured inclusive run-count bounds for bracket matches.
+		return { minimumRuns = self:GetRuleInteger("MATCH_MIN_RUNS"),
+			maximumRuns = self:GetRuleInteger("MATCH_MAX_RUNS") }
 	end
 
 	@ExecSpace("ServerOnly")
 	method table GetBracketMatches(string phaseId)
-		        -- Returns the ordered dependency graph for one bracket phase.
-		        return _ChampionsLeagueCatalogLogic:GetBracketMatches(phaseId)
+		-- Returns the ordered dependency graph for one bracket phase.
+		return _ChampionsLeagueCatalogLogic:GetBracketMatches(phaseId)
 	end
 
 	@ExecSpace("ServerOnly")
 	method table GetPlacement(string placementKey)
-		        -- Returns one final-placement bonus and order policy.
-		        return _ChampionsLeagueCatalogLogic:GetPlacement(placementKey)
+		-- Returns one final-placement bonus and order policy.
+		return _ChampionsLeagueCatalogLogic:GetPlacement(placementKey)
 	end
 
 	@ExecSpace("ServerOnly")
 	method string GetRewardTier(string league, integer rank)
-		        -- Resolves the authored league rank range to its entitlement reward tier.
-		        return _ChampionsLeagueCatalogLogic:GetRewardTier(league, rank)
+		-- Resolves the authored league rank range to its entitlement reward tier.
+		return _ChampionsLeagueCatalogLogic:GetRewardTier(league, rank)
 	end
 
 	@ExecSpace("ServerOnly")
 	method table ScoreChampionsDungeonResult(table simulation, table squad, table conditions)
-		        -- Applies operator-authored scoring coefficients to one immutable exploration result.
-		        local scoreMinimum = self:GetRuleInteger("SCORE_MIN")
-		        if simulation == nil or simulation.ok ~= true then
-		            return { score = scoreMinimum, escaped = false,
-		                outcomeCode = simulation ~= nil and (simulation.code or "SIMULATION_FAILED") or "SIMULATION_FAILED" }
-		        end
-		        local reportSummary = simulation.report ~= nil and (simulation.report.summary or {}) or {}
-		        local autoSummary = simulation.summary or {}
-		        local escaped = simulation.winner == "PARTY" and reportSummary.outcomeCode == "SUCCESS"
-		        local baseRule = _ChampionsLeagueCatalogLogic:GetScoreRule(escaped and "ESCAPED_BASE" or "FAILED_BASE")
-		        local score = baseRule.coefficient
-		        local metrics = {
-		            RESOURCE_SCORE = tonumber(reportSummary.resourceScore) or 0,
-		            KNOWLEDGE = tonumber(reportSummary.knowledge) or 0,
-		            EVENT_COUNT = tonumber(reportSummary.eventCount) or 0,
-		            COMBAT_COUNT = tonumber(reportSummary.combatCount) or 0,
-		            RIVAL_ENCOUNTER_COUNT = tonumber(reportSummary.rivalEncounterCount) or 0,
-		            COOPERATION_COUNT = tonumber(reportSummary.cooperationCount) or 0,
-		            MINI_GAME_COUNT = tonumber(reportSummary.miniGameCount) or 0,
-		            HP_PERCENT = tonumber(reportSummary.hpPercent) or 0,
-		            SUPPLY = tonumber(reportSummary.supply) or 0
-		        }
-		        for metricKey, rawValue in pairs(metrics) do
-		            local rule = _ChampionsLeagueCatalogLogic:GetScoreRule(metricKey)
-		            local value = math.max(0, rawValue)
-		            if rule.cap > 0 then value = math.min(value, rule.cap) end
-		            score += value * rule.coefficient
-		        end
-		        local turnRule = _ChampionsLeagueCatalogLogic:GetScoreRule("TURN_EFFICIENCY")
-		        score += math.max(0, turnRule.cap - (tonumber(reportSummary.turns) or turnRule.cap)) * turnRule.coefficient
-		        if reportSummary.hiddenBossDefeated == true then
-		            score += _ChampionsLeagueCatalogLogic:GetScoreRule("HIDDEN_BOSS").coefficient
-		        end
-		        if autoSummary.bossSessionStatus == "VICTORY" then
-		            score += _ChampionsLeagueCatalogLogic:GetScoreRule("BOSS_SESSION_VICTORY").coefficient
-		        end
-		        local focusTotal = 0
-		        for _, combatant in ipairs(squad ~= nil and (squad.combatants or {}) or {}) do
-		            focusTotal += tonumber((combatant.stats or {})[conditions ~= nil and conditions.focusStat or "sense"]) or 0
-		        end
-		        score += focusTotal * _ChampionsLeagueCatalogLogic:GetScoreRule("FOCUS_STAT").coefficient
-		        local difficultyBp = math.max(self:GetRuleInteger("DIFFICULTY_MIN_BP"),
-		            tonumber(conditions ~= nil and conditions.difficultyBp or nil)
-		                or self:GetRuleInteger("BASIS_POINTS_DENOMINATOR"))
-		        score = math.max(scoreMinimum, math.floor(score * self:GetRuleInteger("BASIS_POINTS_DENOMINATOR") / difficultyBp))
-		        return { score = score, escaped = escaped, outcomeCode = reportSummary.outcomeCode or "FAILED",
-		            exitCode = reportSummary.exitCode or "UNKNOWN", turns = reportSummary.turns or 0,
-		            combatCount = reportSummary.combatCount or 0, miniGameCount = reportSummary.miniGameCount or 0,
-		            rivalEncounterCount = reportSummary.rivalEncounterCount or 0,
-		            cooperationCount = reportSummary.cooperationCount or 0 }
+		-- Applies operator-authored scoring coefficients to one immutable exploration result.
+		local scoreMinimum = self:GetRuleInteger("SCORE_MIN")
+		if simulation == nil or simulation.ok ~= true then
+			return { score = scoreMinimum, escaped = false,
+				outcomeCode = simulation ~= nil and (simulation.code or "SIMULATION_FAILED") or "SIMULATION_FAILED" }
+		end
+		local reportSummary = simulation.report ~= nil and (simulation.report.summary or {}) or {}
+		local autoSummary = simulation.summary or {}
+		local escaped = simulation.winner == "PARTY" and reportSummary.outcomeCode == "SUCCESS"
+		local baseRule = _ChampionsLeagueCatalogLogic:GetScoreRule(escaped and "ESCAPED_BASE" or "FAILED_BASE")
+		local score = baseRule.coefficient
+		local metrics = {
+			RESOURCE_SCORE = tonumber(reportSummary.resourceScore) or 0,
+			KNOWLEDGE = tonumber(reportSummary.knowledge) or 0,
+			EVENT_COUNT = tonumber(reportSummary.eventCount) or 0,
+			COMBAT_COUNT = tonumber(reportSummary.combatCount) or 0,
+			RIVAL_ENCOUNTER_COUNT = tonumber(reportSummary.rivalEncounterCount) or 0,
+			COOPERATION_COUNT = tonumber(reportSummary.cooperationCount) or 0,
+			MINI_GAME_COUNT = tonumber(reportSummary.miniGameCount) or 0,
+			HP_PERCENT = tonumber(reportSummary.hpPercent) or 0,
+			SUPPLY = tonumber(reportSummary.supply) or 0
+		}
+		for metricKey, rawValue in pairs(metrics) do
+			local rule = _ChampionsLeagueCatalogLogic:GetScoreRule(metricKey)
+			local value = math.max(0, rawValue)
+			if rule.cap > 0 then
+				value = math.min(value, rule.cap)
+			end
+			score += value * rule.coefficient
+		end
+		local turnRule = _ChampionsLeagueCatalogLogic:GetScoreRule("TURN_EFFICIENCY")
+		score += math.max(0, turnRule.cap - (tonumber(reportSummary.turns) or turnRule.cap)) * turnRule.coefficient
+		if reportSummary.hiddenBossDefeated == true then
+			score += _ChampionsLeagueCatalogLogic:GetScoreRule("HIDDEN_BOSS").coefficient
+		end
+		if autoSummary.bossSessionStatus == "VICTORY" then
+			score += _ChampionsLeagueCatalogLogic:GetScoreRule("BOSS_SESSION_VICTORY").coefficient
+		end
+		local focusTotal = 0
+		for _, combatant in ipairs(squad ~= nil and (squad.combatants or {}) or {}) do
+			focusTotal += tonumber((combatant.stats or {})[conditions ~= nil and conditions.focusStat or "sense"]) or 0
+		end
+		score += focusTotal * _ChampionsLeagueCatalogLogic:GetScoreRule("FOCUS_STAT").coefficient
+		local difficultyBp = math.max(self:GetRuleInteger("DIFFICULTY_MIN_BP"),
+			tonumber(conditions ~= nil and conditions.difficultyBp or nil)
+				or self:GetRuleInteger("BASIS_POINTS_DENOMINATOR"))
+		score = math.max(scoreMinimum, math.floor(score * self:GetRuleInteger("BASIS_POINTS_DENOMINATOR") / difficultyBp))
+		return { score = score, escaped = escaped, outcomeCode = reportSummary.outcomeCode or "FAILED",
+			exitCode = reportSummary.exitCode or "UNKNOWN", turns = reportSummary.turns or 0,
+			combatCount = reportSummary.combatCount or 0, miniGameCount = reportSummary.miniGameCount or 0,
+			rivalEncounterCount = reportSummary.rivalEncounterCount or 0,
+			cooperationCount = reportSummary.cooperationCount or 0 }
 	end
 
 	@ExecSpace("ServerOnly")
 	method table GetFairnessRules()
-		        -- Exposes data-backed competitive invariants without monetization-derived combat power.
-		        return { paidPower = 0, allianceBuff = 0, monthlyPassPower = 0, cosmeticOnly = true,
-		            serverSimulationOnly = true, clientScoreAccepted = false,
-		            exactSquadsPerUser = self:GetRuleInteger("EXACT_SQUADS_PER_USER"),
-		            exactMembersPerSquad = self:GetRuleInteger("EXACT_MEMBERS_PER_SQUAD"),
-		            selectedRegularSquadsPerUser = self:GetRuleInteger("EXACT_SQUADS_PER_USER"),
-		            realUserTeamsOnly = true, npcFallback = false, idempotentRegistration = true }
+		-- Exposes data-backed competitive invariants without monetization-derived combat power.
+		return { paidPower = 0, allianceBuff = 0, monthlyPassPower = 0, cosmeticOnly = true,
+			serverSimulationOnly = true, clientScoreAccepted = false,
+			exactSquadsPerUser = self:GetRuleInteger("EXACT_SQUADS_PER_USER"),
+			exactMembersPerSquad = self:GetRuleInteger("EXACT_MEMBERS_PER_SQUAD"),
+			selectedRegularSquadsPerUser = self:GetRuleInteger("EXACT_SQUADS_PER_USER"),
+			realUserTeamsOnly = true, npcFallback = false, idempotentRegistration = true }
 	end
 
 end

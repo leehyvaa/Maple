@@ -3,23 +3,34 @@ script ExpeditionMaintenanceGrowthItemPolicyLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method table GetSkillRuleSnapshot(table snapshot)
+		-- Returns skill rule snapshot for the current caller.
 		return snapshot ~= nil and snapshot.skillRules or nil
 	end
 
 	@ExecSpace("ClientOnly")
 	method integer ResolveUnlockedSkillSlotCount(table snapshot, integer level)
+		-- Evaluates resolve unlocked skill slot count without presentation side effects.
 		local rules = self:GetSkillRuleSnapshot(snapshot)
-		if rules == nil then return 0 end
+		if rules == nil then
+			return 0
+		end
 		local unlocked = 0
 		for _, row in ipairs(rules.slotUnlocks or {}) do
-			if level >= (row.minLevel or math.huge) then unlocked = row.slotCount or unlocked else break end
+			if level >= (row.minLevel or math.huge) then
+				unlocked = row.slotCount or unlocked
+			else
+			break
+		end
 		end
 		return math.max(0, math.min(unlocked, rules.maxSkillSlots or unlocked))
 	end
 
 	@ExecSpace("ClientOnly")
 	method integer FragmentBalance(table snapshot, table character, table rule)
-		if rule == nil or rule.fragmentId == nil or rule.fragmentId == "" then return 0 end
+		-- Evaluates fragment balance without presentation side effects.
+		if rule == nil or rule.fragmentId == nil or rule.fragmentId == "" then
+			return 0
+		end
 		local account = _ExpeditionMaintenanceRosterPolicyLogic:StackableCount(snapshot, rule.fragmentId)
 		local balances = character ~= nil and character.skillFragmentBalances or nil
 		local personal = balances ~= nil and (balances[rule.characterBalanceKey or ""] or 0) or 0
@@ -28,27 +39,38 @@ script ExpeditionMaintenanceGrowthItemPolicyLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method string FindOwnedSkillStone(table snapshot)
+		-- Returns owned skill stone for the current caller.
 		local stackables = snapshot ~= nil and snapshot.inventory ~= nil and snapshot.inventory.stackables or {}
 		local rules = self:GetSkillRuleSnapshot(snapshot)
 		for _, option in ipairs(rules ~= nil and rules.skillStoneOptions or {}) do
-			if (stackables[option.itemId or ""] or 0) > 0 then return option.skillId or "" end
+			if (stackables[option.itemId or ""] or 0) > 0 then
+				return option.skillId or ""
+			end
 		end
 		return ""
 	end
 
 	@ExecSpace("ClientOnly")
 	method string SkillStoneReplaceSlot(table snapshot, table character)
+		-- Evaluates skill stone replace slot without presentation side effects.
 		local rules = self:GetSkillRuleSnapshot(snapshot)
 		local unlocked = self:ResolveUnlockedSkillSlotCount(snapshot, character.level or 1)
 		local slots = character.skillSlots or {}
-		for index = 1, unlocked do if (slots["slot" .. tostring(index)] or "") == "" then return "" end end
+		for index = 1, unlocked do
+			if (slots["slot" .. tostring(index)] or "") == "" then
+				return ""
+			end
+		end
 		local replacementIndex = rules ~= nil and (rules.defaultReplacementSlotIndex or 0) or 0
-		if replacementIndex < 1 or replacementIndex > unlocked then return "" end
+		if replacementIndex < 1 or replacementIndex > unlocked then
+			return ""
+		end
 		return "slot" .. tostring(replacementIndex)
 	end
 
 	@ExecSpace("ClientOnly")
 	method table FindFragmentExchange(table snapshot, table character)
+		-- Returns fragment exchange for the current caller.
 		local rules = self:GetSkillRuleSnapshot(snapshot)
 		for _, rule in ipairs(rules ~= nil and rules.fragmentExchangeRules or {}) do
 			local count = self:FragmentBalance(snapshot, character, rule)
@@ -61,13 +83,21 @@ script ExpeditionMaintenanceGrowthItemPolicyLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method table FindEngravingCandidate(table snapshot, string selectedCharacterId, string selectedItemId)
-		if snapshot == nil or snapshot.inventory == nil then return nil end
+		-- Returns engraving candidate for the current caller.
+		if snapshot == nil or snapshot.inventory == nil then
+			return nil
+		end
 		local itemId = ""
 		local slots = snapshot.inventory.equippedByCharacter[selectedCharacterId] or {}
 		for _, candidate in ipairs({ slots.weapon or "", slots.armor or "", slots.accessory or "", selectedItemId }) do
-			if candidate ~= "" and snapshot.inventory.items[candidate] ~= nil then itemId = candidate break end
+			if candidate ~= "" and snapshot.inventory.items[candidate] ~= nil then
+				itemId = candidate
+				break
+			end
 		end
-		if itemId == "" then return nil end
+		if itemId == "" then
+			return nil
+		end
 		local rules = self:GetSkillRuleSnapshot(snapshot)
 		for _, option in ipairs(rules ~= nil and rules.engravingScrollOptions or {}) do
 			if _ExpeditionMaintenanceRosterPolicyLogic:StackableCount(snapshot, option.itemId or "") > 0 then
@@ -79,22 +109,35 @@ script ExpeditionMaintenanceGrowthItemPolicyLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method string FindAwakeningTier(table snapshot, table character)
+		-- Returns awakening tier for the current caller.
 		local rules = self:GetSkillRuleSnapshot(snapshot)
 		for _, rule in ipairs(rules ~= nil and rules.awakeningRules or {}) do
 			if _ExpeditionMaintenanceRosterPolicyLogic:StackableCount(snapshot, rule.stoneId or "") > 0
-				and (character.potential or 0) < (rule.potentialCap or 0) then return rule.grade or "" end
+				and (character.potential or 0) < (rule.potentialCap or 0) then
+				return rule.grade or ""
+			end
 		end
 		return ""
 	end
 
 	@ExecSpace("ClientOnly")
 	method string BuildDamageReductionText(table snapshot, string selectedCharacterId)
-		local detail = snapshot ~= nil and snapshot.combatDetails ~= nil and snapshot.combatDetails[selectedCharacterId] or nil
-		if detail == nil then return _PresentationCopyCatalogLogic:Text("ui.maintenance.045") end
+		-- Builds damage reduction text from validated input without changing authority.
+		local detail = snapshot ~= nil
+			and snapshot.combatDetails ~= nil
+			and snapshot.combatDetails[selectedCharacterId]
+			or nil
+		if detail == nil then
+			return _PresentationCopyCatalogLogic:Text("ui.maintenance.045")
+		end
 		local rules = self:GetSkillRuleSnapshot(snapshot)
 		local basisPointsPerPercent = rules ~= nil and (rules.basisPointsPerPercent or 0) or 0
-		if basisPointsPerPercent <= 0 then return _PresentationCopyCatalogLogic:Text("ui.maintenance.045") end
-		local function percent(bp) return string.format("%.1f%%", (bp or 0) / basisPointsPerPercent) end
+		if basisPointsPerPercent <= 0 then
+			return _PresentationCopyCatalogLogic:Text("ui.maintenance.045")
+		end
+		local function percent(bp)
+		return string.format("%.1f%%", (bp or 0) / basisPointsPerPercent)
+	end
 		return _PresentationCopyCatalogLogic:Text("ui.maintenance.046") .. percent(detail.equipmentPhysicalReductionBp)
 			.. _PresentationCopyCatalogLogic:Text("ui.maintenance.047") .. percent(detail.equipmentMagicReductionBp)
 			.. _PresentationCopyCatalogLogic:Text("ui.maintenance.048") .. percent(detail.buffIncludedPhysicalReductionBp)
@@ -105,34 +148,52 @@ script ExpeditionMaintenanceGrowthItemPolicyLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method string GrowthItemGradeLabel(string grade)
-		if grade == "LOW" then return "하급"
-		elseif grade == "MID" then return "중급"
-		elseif grade == "HIGH" then return "상급"
-		elseif grade == "TOP" then return "최상급"
+		-- Evaluates growth item grade label without presentation side effects.
+		if grade == "LOW" then
+		return "하급"
+		elseif grade == "MID" then
+		return "중급"
+		elseif grade == "HIGH" then
+		return "상급"
+		elseif grade == "TOP" then
+		return "최상급"
 		end
 		return tostring(grade or "?")
 	end
 
 	@ExecSpace("ClientOnly")
 	method string GrowthItemTierLabel(string tier)
+		-- Evaluates growth item tier label without presentation side effects.
 		local normalized = string.lower(tier or "")
-		if normalized == "low" then return "하급"
-		elseif normalized == "mid" then return "중급"
-		elseif normalized == "high" then return "상급"
+		if normalized == "low" then
+		return "하급"
+		elseif normalized == "mid" then
+		return "중급"
+		elseif normalized == "high" then
+		return "상급"
 		end
 		return tostring(tier or "?")
 	end
 
 	@ExecSpace("ClientOnly")
 	method string GrowthItemStackableLabel(string itemId)
-		if itemId == "skill_fragment_low" then return "하급 파편"
-		elseif itemId == "skill_fragment_mid" then return "중급 파편"
-		elseif itemId == "skill_fragment_high" then return "상급 파편"
-		elseif itemId == "awakening_stone_low" then return "하급 각성석"
-		elseif itemId == "awakening_stone_mid" then return "중급 각성석"
-		elseif itemId == "awakening_stone_high" then return "상급 각성석"
-		elseif itemId == "minor_remedy" then return "경상 회복제"
-		elseif itemId == "major_remedy" then return "중상 회복제"
+		-- Evaluates growth item stackable label without presentation side effects.
+		if itemId == "skill_fragment_low" then
+		return "하급 파편"
+		elseif itemId == "skill_fragment_mid" then
+		return "중급 파편"
+		elseif itemId == "skill_fragment_high" then
+		return "상급 파편"
+		elseif itemId == "awakening_stone_low" then
+		return "하급 각성석"
+		elseif itemId == "awakening_stone_mid" then
+		return "중급 각성석"
+		elseif itemId == "awakening_stone_high" then
+		return "상급 각성석"
+		elseif itemId == "minor_remedy" then
+		return "경상 회복제"
+		elseif itemId == "major_remedy" then
+		return "중상 회복제"
 		end
 		local engravingBody = string.match(itemId or "", "^engraving_scroll_(.+)$")
 		if engravingBody ~= nil and engravingBody ~= "" then
@@ -152,41 +213,61 @@ script ExpeditionMaintenanceGrowthItemPolicyLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method string FindEngravingTargetItemId(table snapshot, string selectedCharacterId, string selectedItemId)
-		if snapshot == nil or snapshot.inventory == nil then return "" end
+		-- Returns engraving target item id for the current caller.
+		if snapshot == nil or snapshot.inventory == nil then
+			return ""
+		end
 		local slots = snapshot.inventory.equippedByCharacter[selectedCharacterId] or {}
 		for _, candidate in ipairs({ slots.weapon or "", slots.armor or "", slots.accessory or "", selectedItemId }) do
-			if candidate ~= "" and snapshot.inventory.items[candidate] ~= nil then return candidate end
+			if candidate ~= "" and snapshot.inventory.items[candidate] ~= nil then
+				return candidate
+			end
 		end
 		return ""
 	end
 
 	@ExecSpace("ClientOnly")
-	method boolean CanUseEngravingScroll(table snapshot, string selectedCharacterId, string selectedItemId, string scrollItemId)
-		if _ExpeditionMaintenanceRosterPolicyLogic:StackableCount(snapshot, scrollItemId or "") <= 0 then return false end
+	method boolean CanUseEngravingScroll(table snapshot,
+		string selectedCharacterId,
+		string selectedItemId,
+		string scrollItemId)
+		-- Returns whether the current state satisfies the use engraving scroll condition.
+		if _ExpeditionMaintenanceRosterPolicyLogic:StackableCount(snapshot, scrollItemId or "") <= 0 then
+			return false
+		end
 		return self:FindEngravingTargetItemId(snapshot, selectedCharacterId, selectedItemId) ~= ""
 	end
 
 	@ExecSpace("ClientOnly")
 	method table FindFragmentRuleByFragmentId(table snapshot, string fragmentId)
+		-- Returns fragment rule by fragment id for the current caller.
 		local rules = self:GetSkillRuleSnapshot(snapshot)
 		for _, rule in ipairs(rules ~= nil and rules.fragmentExchangeRules or {}) do
-			if rule.fragmentId == fragmentId then return rule end
+			if rule.fragmentId == fragmentId then
+				return rule
+			end
 		end
 		return nil
 	end
 
 	@ExecSpace("ClientOnly")
 	method table FindAwakeningRuleByStoneId(table snapshot, string stoneId)
+		-- Returns awakening rule by stone id for the current caller.
 		local rules = self:GetSkillRuleSnapshot(snapshot)
 		for _, rule in ipairs(rules ~= nil and rules.awakeningRules or {}) do
-			if rule.stoneId == stoneId then return rule end
+			if rule.stoneId == stoneId then
+				return rule
+			end
 		end
 		return nil
 	end
 
 	@ExecSpace("ClientOnly")
 	method table BuildGrowthItemView(table snapshot, table character, string selectedCharacterId, string selectedItemId)
-		if snapshot == nil or character == nil then return nil end
+		-- Builds growth item view from validated input without changing authority.
+		if snapshot == nil or character == nil then
+			return nil
+		end
 		local skillRules = self:GetSkillRuleSnapshot(snapshot)
 		local skillId = self:FindOwnedSkillStone(snapshot)
 		local exchange = self:FindFragmentExchange(snapshot, character)
@@ -216,9 +297,13 @@ script ExpeditionMaintenanceGrowthItemPolicyLogic extends Logic
 			local usable = cost > 0 and (rule.targetSkillId or "") ~= "" and count >= cost
 			local disabledReason = ""
 			if not usable then
-				if count <= 0 then disabledReason = "보유 파편이 없습니다."
-				elseif cost <= 0 or (rule.targetSkillId or "") == "" then disabledReason = "교환 규칙이 없습니다."
-				else disabledReason = "파편이 부족합니다. (" .. tostring(count) .. "/" .. tostring(cost) .. ")" end
+				if count <= 0 then
+					disabledReason = "보유 파편이 없습니다."
+				elseif cost <= 0 or (rule.targetSkillId or "") == "" then
+					disabledReason = "교환 규칙이 없습니다."
+				else
+					disabledReason = "파편이 부족합니다. (" .. tostring(count) .. "/" .. tostring(cost) .. ")"
+				end
 			end
 			pushSlot({
 				kind = "FRAGMENT", itemId = itemId, name = self:GrowthItemStackableLabel(itemId),
@@ -237,8 +322,11 @@ script ExpeditionMaintenanceGrowthItemPolicyLogic extends Logic
 			local usable = count > 0 and potential < cap
 			local disabledReason = ""
 			if not usable then
-				if count <= 0 then disabledReason = "각성석이 없습니다."
-				else disabledReason = "잠재력 한도(" .. tostring(cap) .. ")에 도달했습니다." end
+				if count <= 0 then
+					disabledReason = "각성석이 없습니다."
+				else
+					disabledReason = "잠재력 한도(" .. tostring(cap) .. ")에 도달했습니다."
+				end
 			end
 			pushSlot({
 				kind = "AWAKENING", itemId = itemId, name = self:GrowthItemStackableLabel(itemId),
@@ -256,8 +344,11 @@ script ExpeditionMaintenanceGrowthItemPolicyLogic extends Logic
 			local usable = self:CanUseEngravingScroll(snapshot, selectedCharacterId, selectedItemId, itemId)
 			local disabledReason = ""
 			if not usable then
-				if count <= 0 then disabledReason = "각인 주문서가 없습니다."
-				else disabledReason = "각인할 장비가 없습니다." end
+				if count <= 0 then
+					disabledReason = "각인 주문서가 없습니다."
+				else
+					disabledReason = "각인할 장비가 없습니다."
+				end
 			end
 			pushSlot({
 				kind = "ENGRAVING", itemId = itemId, name = self:GrowthItemStackableLabel(itemId),
@@ -275,8 +366,10 @@ script ExpeditionMaintenanceGrowthItemPolicyLogic extends Logic
 			local usable = count > 0 and severity == remedyEntry.severity
 			local disabledReason = ""
 			if not usable then
-				if count <= 0 then disabledReason = "회복제가 없습니다."
-				elseif severity == "NONE" then disabledReason = "치료할 부상이 없습니다."
+				if count <= 0 then
+					disabledReason = "회복제가 없습니다."
+				elseif severity == "NONE" then
+					disabledReason = "치료할 부상이 없습니다."
 				elseif severity ~= remedyEntry.severity then
 					disabledReason = remedyEntry.severity == "LIGHT" and "경상 부상이 아닙니다." or "중상 부상이 아닙니다."
 				end

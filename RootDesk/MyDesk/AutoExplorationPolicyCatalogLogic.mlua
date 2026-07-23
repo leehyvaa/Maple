@@ -30,7 +30,9 @@ script AutoExplorationPolicyCatalogLogic extends Logic
 	method integer Count(table values)
 		-- Counts dictionary entries without exposing catalog ownership.
 		local count = 0
-		for _, _ in pairs(values or {}) do count += 1 end
+		for _, _ in pairs(values or {}) do
+			count += 1
+		end
 		return count
 	end
 
@@ -38,32 +40,46 @@ script AutoExplorationPolicyCatalogLogic extends Logic
 	method integer CountBandRows(table bands)
 		-- Counts every ordered band row across all groups.
 		local count = 0
-		for _, rows in pairs(bands or {}) do count += #rows end
+		for _, rows in pairs(bands or {}) do
+			count += #rows
+		end
 		return count
 	end
 
 	@ExecSpace("ServerOnly")
 	method any CopyValue(any value)
 		-- Returns detached policy values so callers cannot mutate the catalog.
-		if type(value) ~= "table" then return value end
+		if type(value) ~= "table" then
+			return value
+		end
 		local result = {}
-		for key, child in pairs(value) do result[key] = self:CopyValue(child) end
+		for key, child in pairs(value) do
+			result[key] = self:CopyValue(child)
+		end
 		return result
 	end
 
 	@ExecSpace("ServerOnly")
 	method any ParseInteger(string raw)
 		-- Parses one strict integer cell and rejects blank or fractional input.
-		if raw == nil or raw == "" then return nil end
+		if raw == nil or raw == "" then
+			return nil
+		end
 		local value = tonumber(raw)
-		if value == nil or value ~= math.floor(value) then return nil end
+		if value == nil or value ~= math.floor(value) then
+			return nil
+		end
 		return value
 	end
 
 	@ExecSpace("ServerOnly")
 	method boolean ValidateContinuousSort(table used, integer expectedCount)
 		-- Requires the exact contiguous sort-order range 1 through expectedCount.
-		for sortOrder = 1, expectedCount do if used[sortOrder] ~= true then return false end end
+		for sortOrder = 1, expectedCount do
+			if used[sortOrder] ~= true then
+				return false
+			end
+		end
 		return self:Count(used) == expectedCount
 	end
 
@@ -332,7 +348,9 @@ script AutoExplorationPolicyCatalogLogic extends Logic
 	method boolean EnsureLoaded()
 		-- Atomically loads typed scalar rules, ordered bands, and the complete score matrix.
 		if self.IsReady and self.Scalars ~= nil and self.Bands ~= nil
-			and self.Scores ~= nil and self.Directives ~= nil then return true end
+			and self.Scores ~= nil and self.Directives ~= nil then
+			return true
+		end
 		local scalarData = _DataService:GetTable("AutoExplorationScalarRuleData")
 		local bandData = _DataService:GetTable("AutoExplorationBandRuleData")
 		local scoreData = _DataService:GetTable("AutoExplorationScoreRuleData")
@@ -340,11 +358,15 @@ script AutoExplorationPolicyCatalogLogic extends Logic
 		if scalarData == nil or bandData == nil or scoreData == nil or directiveData == nil then
 			return self:FailLoad("DATASET_MISSING")
 		end
-		
+
 		local requiredScalarIds = self:GetRequiredScalarIds()
 		local requiredScalarSet = {}
-		for _, ruleId in ipairs(requiredScalarIds) do requiredScalarSet[ruleId] = true end
-		if scalarData:GetRowCount() ~= #requiredScalarIds then return self:FailLoad("SCALAR_ROW_COUNT_MISMATCH") end
+		for _, ruleId in ipairs(requiredScalarIds) do
+			requiredScalarSet[ruleId] = true
+		end
+		if scalarData:GetRowCount() ~= #requiredScalarIds then
+			return self:FailLoad("SCALAR_ROW_COUNT_MISMATCH")
+		end
 		local scalars = {}
 		local scalarSort = {}
 		for row = 1, scalarData:GetRowCount() do
@@ -366,14 +388,18 @@ script AutoExplorationPolicyCatalogLogic extends Logic
 				maxValue = maximum, sortOrder = sortOrder, description = description }
 			scalarSort[sortOrder] = true
 		end
-		if not self:ValidateContinuousSort(scalarSort, #requiredScalarIds) then return self:FailLoad("SCALAR_SORT_INVALID") end
+		if not self:ValidateContinuousSort(scalarSort, #requiredScalarIds) then
+			return self:FailLoad("SCALAR_SORT_INVALID")
+		end
 		if scalars.AUTO_DURATION_MIN_MS.integerValue > scalars.AUTO_DURATION_MAX_MS.integerValue then
 			return self:FailLoad("AUTO_DURATION_RANGE_INVALID")
 		end
-		
+
 		local expectedBandCounts = self:GetExpectedBandCounts()
 		local expectedBandRowCount = 0
-		for _, count in pairs(expectedBandCounts) do expectedBandRowCount += count end
+		for _, count in pairs(expectedBandCounts) do
+			expectedBandRowCount += count
+		end
 		if bandData:GetRowCount() ~= expectedBandRowCount then
 			return self:FailLoad("BAND_ROW_COUNT_MISMATCH")
 		end
@@ -392,14 +418,18 @@ script AutoExplorationPolicyCatalogLogic extends Logic
 				or string.match(bandGroup, "^[A-Z0-9_]+$") == nil or bandPrimaryKeys[primaryKey]
 				or sortOrder == nil or sortOrder < 1 or maximum == nil or maximum < 0
 				or maximum > 2147483647 or value == nil or value < -1000000 or value > 1000000
-				or description == "" then return self:FailLoad("BAND_ROW_INVALID:" .. tostring(row)) end
+				or description == "" then
+				return self:FailLoad("BAND_ROW_INVALID:" .. tostring(row))
+			end
 			if bandGroup == "ENCOUNTER_POWER_BAND" and value ~= sortOrder then
 				return self:FailLoad("ENCOUNTER_POWER_BAND_VALUE_INVALID:" .. tostring(row))
 			end
 			bandPrimaryKeys[primaryKey] = true
 			bands[bandGroup] = bands[bandGroup] or {}
 			bandSort[bandGroup] = bandSort[bandGroup] or {}
-			if bandSort[bandGroup][sortOrder] then return self:FailLoad("BAND_SORT_DUPLICATE:" .. bandGroup) end
+			if bandSort[bandGroup][sortOrder] then
+				return self:FailLoad("BAND_SORT_DUPLICATE:" .. bandGroup)
+			end
 			bandSort[bandGroup][sortOrder] = true
 			table.insert(bands[bandGroup], { bandGroup = bandGroup, sortOrder = sortOrder,
 				maxInclusive = maximum, integerValue = value, description = description })
@@ -412,15 +442,21 @@ script AutoExplorationPolicyCatalogLogic extends Logic
 			table.sort(rows, function(a, b) return a.sortOrder < b.sortOrder end)
 			local previousMaximum = -1
 			for _, entry in ipairs(rows) do
-				if entry.maxInclusive <= previousMaximum then return self:FailLoad("BAND_MAX_NOT_ASCENDING:" .. bandGroup) end
+				if entry.maxInclusive <= previousMaximum then
+					return self:FailLoad("BAND_MAX_NOT_ASCENDING:" .. bandGroup)
+				end
 				previousMaximum = entry.maxInclusive
 			end
-			if previousMaximum ~= 2147483647 then return self:FailLoad("BAND_INFINITY_MISSING:" .. bandGroup) end
+			if previousMaximum ~= 2147483647 then
+				return self:FailLoad("BAND_INFINITY_MISSING:" .. bandGroup)
+			end
 		end
-		
+
 		local requiredDirectiveIds = self:GetRequiredDirectiveIds()
 		local expectedScores = self:BuildExpectedScoreKeys()
-		if scoreData:GetRowCount() ~= expectedScores.count then return self:FailLoad("SCORE_ROW_COUNT_MISMATCH") end
+		if scoreData:GetRowCount() ~= expectedScores.count then
+			return self:FailLoad("SCORE_ROW_COUNT_MISMATCH")
+		end
 		local scores = {}
 		local scoreSort = {}
 		for row = 1, scoreData:GetRowCount() do
@@ -467,12 +503,14 @@ script AutoExplorationPolicyCatalogLogic extends Logic
 			or not self:ValidateContinuousSort(directiveOrderUsed, directiveCount) then
 			return self:FailLoad("RIVAL_DIRECTIVE_ORDER_INCOMPLETE")
 		end
-		
+
 		if directiveData:GetRowCount() ~= #requiredDirectiveIds then
 			return self:FailLoad("DIRECTIVE_ROW_COUNT_MISMATCH")
 		end
 		local requiredDirectiveSet = {}
-		for _, directiveId in ipairs(requiredDirectiveIds) do requiredDirectiveSet[directiveId] = true end
+		for _, directiveId in ipairs(requiredDirectiveIds) do
+			requiredDirectiveSet[directiveId] = true
+		end
 		local directives = {}
 		local scoreProfiles = {}
 		local allowedScoreProfiles = { SURVIVAL = true, PATH_COST = true, EVENT_VALUE = true, BOSS_DAMAGE = true }
@@ -494,7 +532,7 @@ script AutoExplorationPolicyCatalogLogic extends Logic
 			directives[directiveId] = entry
 			scoreProfiles[entry.scoreProfile] = true
 		end
-		
+
 		self.Scalars = scalars
 		self.Bands = bands
 		self.Scores = scores
@@ -507,7 +545,9 @@ script AutoExplorationPolicyCatalogLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method integer GetInteger(string ruleId)
 		-- Returns one validated scalar primitive without exposing catalog state.
-		if not self:EnsureLoaded() then return 0 end
+		if not self:EnsureLoaded() then
+			return 0
+		end
 		local entry = self.Scalars[ruleId or ""]
 		return entry ~= nil and entry.integerValue or 0
 	end
@@ -515,16 +555,22 @@ script AutoExplorationPolicyCatalogLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table GetScalarRule(string ruleId)
 		-- Returns a defensive scalar-row copy for diagnostics and operator tooling.
-		if not self:EnsureLoaded() then return nil end
+		if not self:EnsureLoaded() then
+			return nil
+		end
 		return self:CopyValue(self.Scalars[ruleId or ""])
 	end
 
 	@ExecSpace("ServerOnly")
 	method integer ResolveBand(string bandGroup, integer inputValue)
 		-- Resolves the first inclusive ordered band for one integer input.
-		if not self:EnsureLoaded() then return 0 end
+		if not self:EnsureLoaded() then
+			return 0
+		end
 		for _, entry in ipairs(self.Bands[bandGroup or ""] or {}) do
-			if inputValue <= entry.maxInclusive then return entry.integerValue end
+			if inputValue <= entry.maxInclusive then
+				return entry.integerValue
+			end
 		end
 		return 0
 	end
@@ -532,14 +578,18 @@ script AutoExplorationPolicyCatalogLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table GetBandRules(string bandGroup)
 		-- Returns a detached ordered band list for diagnostics and maintenance UI.
-		if not self:EnsureLoaded() then return nil end
+		if not self:EnsureLoaded() then
+			return nil
+		end
 		return self:CopyValue(self.Bands[bandGroup or ""])
 	end
 
 	@ExecSpace("ServerOnly")
 	method integer GetScore(string scoreKind, string policyKey, string nodeKind, string variant)
 		-- Resolves one validated composite score cell.
-		if not self:EnsureLoaded() then return 0 end
+		if not self:EnsureLoaded() then
+			return 0
+		end
 		local key = self:BuildScoreKey(scoreKind, policyKey, nodeKind, variant)
 		local entry = self.Scores[key]
 		return entry ~= nil and entry.integerValue or 0
@@ -548,7 +598,9 @@ script AutoExplorationPolicyCatalogLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table GetScoreRule(string scoreKind, string policyKey, string nodeKind, string variant)
 		-- Returns a defensive score-row copy for diagnostics and operator tooling.
-		if not self:EnsureLoaded() then return nil end
+		if not self:EnsureLoaded() then
+			return nil
+		end
 		return self:CopyValue(self.Scores[self:BuildScoreKey(scoreKind, policyKey, nodeKind, variant)])
 	end
 
@@ -570,9 +622,16 @@ script AutoExplorationPolicyCatalogLogic extends Logic
 	method integer GetBaseNodeValue(string nodeKind, integer stage, boolean portOpen)
 		-- Resolves the base target utility variant for one normalized node state.
 		local variant = "DEFAULT"
-		if nodeKind == "PORT" then variant = portOpen and "OPEN" or "CLOSED"
+		if nodeKind == "PORT" then
+			variant = portOpen and "OPEN" or "CLOSED"
 		elseif nodeKind == "FARMING" then
-			if stage <= 0 then variant = "STAGE0" elseif stage == 1 then variant = "STAGE1" else variant = "STAGE2_PLUS" end
+			if stage <= 0 then
+				variant = "STAGE0"
+			elseif stage == 1 then
+			variant = "STAGE1"
+		else
+			variant = "STAGE2_PLUS"
+		end
 		end
 		return self:GetScore("BASE_NODE", "ANY", nodeKind, variant)
 	end
@@ -606,18 +665,24 @@ script AutoExplorationPolicyCatalogLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table GetRivalDirectiveOrder()
 		-- Orders IDs loaded from AutoDirectiveData solely through designer-authored score rows.
-		if not self:EnsureLoaded() then return {} end
+		if not self:EnsureLoaded() then
+			return {}
+		end
 		local ordered = {}
 		for directive, _ in pairs(self.Directives or {}) do
 			table.insert(ordered, { directive = directive,
 				order = self:GetScore("RIVAL_DIRECTIVE_ORDER", directive, "ANY", "DEFAULT") })
 		end
 		table.sort(ordered, function(a, b)
-			if a.order ~= b.order then return a.order < b.order end
+			if a.order ~= b.order then
+				return a.order < b.order
+			end
 			return a.directive < b.directive
 		end)
 		local result = {}
-		for _, row in ipairs(ordered) do table.insert(result, row.directive) end
+		for _, row in ipairs(ordered) do
+			table.insert(result, row.directive)
+		end
 		return result
 	end
 
@@ -632,7 +697,9 @@ script AutoExplorationPolicyCatalogLogic extends Logic
 		-- Resolves a directive identifier through its authored score profile.
 		local catalog = self:GetDirectiveCatalog()
 		for directiveId, row in pairs(catalog or {}) do
-			if row.scoreProfile == scoreProfile then return directiveId end
+			if row.scoreProfile == scoreProfile then
+				return directiveId
+			end
 		end
 		local ordered = self:GetRivalDirectiveOrder()
 		return ordered[1] or ""
@@ -672,20 +739,28 @@ script AutoExplorationPolicyCatalogLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table GetDirectiveCatalog()
-		if not self:EnsureLoaded() then return {} end
+		-- Returns directive catalog for the current caller.
+		if not self:EnsureLoaded() then
+			return {}
+		end
 		return self:CopyValue(self.Directives)
 	end
 
 	@ExecSpace("ServerOnly")
 	method integer GetDirectiveCount()
-		if not self:EnsureLoaded() then return 0 end
+		-- Returns directive count for the current caller.
+		if not self:EnsureLoaded() then
+			return 0
+		end
 		return self:Count(self.Directives)
 	end
 
 	@ExecSpace("ServerOnly")
 	method table GetPolicySnapshot()
 		-- Returns a full defensive snapshot for readiness probes and operator inspection.
-		if not self:EnsureLoaded() then return nil end
+		if not self:EnsureLoaded() then
+			return nil
+		end
 		return { scalars = self:CopyValue(self.Scalars), bands = self:CopyValue(self.Bands),
 			scores = self:CopyValue(self.Scores), directives = self:CopyValue(self.Directives) }
 	end

@@ -35,7 +35,9 @@ script ManualExplorationPresentationCatalogLogic extends Logic
 	method integer Count(table values)
 		-- Counts dictionary entries without exposing catalog ownership.
 		local count = 0
-		for _, _ in pairs(values or {}) do count += 1 end
+		for _, _ in pairs(values or {}) do
+			count += 1
+		end
 		return count
 	end
 
@@ -47,22 +49,32 @@ script ManualExplorationPresentationCatalogLogic extends Logic
 
 	method any ParseBoolean(string value)
 		-- Parses strict boolean cells so malformed edits fail catalog publication.
-		if value == "true" then return true end
-		if value == "false" then return false end
+		if value == "true" then
+			return true
+		end
+		if value == "false" then
+			return false
+		end
 		return nil
 	end
 
 	method any ParseOptionalNumber(string value)
 		-- Converts a blank optional numeric cell to nil.
-		if value == nil or value == "" then return nil end
+		if value == nil or value == "" then
+			return nil
+		end
 		return tonumber(value)
 	end
 
 	method any Copy(any value)
 		-- Returns caller-owned nested tables and protects the validated cache.
-		if type(value) ~= "table" then return value end
+		if type(value) ~= "table" then
+			return value
+		end
 		local result = {}
-		for key, child in pairs(value) do result[key] = self:Copy(child) end
+		for key, child in pairs(value) do
+			result[key] = self:Copy(child)
+		end
 		return result
 	end
 
@@ -76,20 +88,28 @@ script ManualExplorationPresentationCatalogLogic extends Logic
 	method boolean EnsureLoaded()
 		-- Atomically validates all manual presentation datasets before publishing any cache.
 		if self.IsReady and self.NumberRules ~= nil and self.Themes ~= nil
-			and self.Layouts ~= nil and self.Patterns ~= nil and self.Colors ~= nil then return true end
-		if not _ExpeditionPresentationRuleCatalogLogic:EnsureLoaded() then return false end
+			and self.Layouts ~= nil and self.Patterns ~= nil and self.Colors ~= nil then
+			return true
+		end
+		if not _ExpeditionPresentationRuleCatalogLogic:EnsureLoaded() then
+			return false
+		end
 		local ruleData = _DataService:GetTable("ManualPresentationRuleData")
 		local themeData = _DataService:GetTable("ManualThemeColorData")
 		local layoutData = _DataService:GetTable("ManualActorLayoutData")
 		local patternData = _DataService:GetTable("ManualMiniGamePatternData")
 		local colorData = _DataService:GetTable("ManualStyleColorData")
-		if ruleData == nil or themeData == nil or layoutData == nil or patternData == nil or colorData == nil then return false end
-		
+		if ruleData == nil or themeData == nil or layoutData == nil or patternData == nil or colorData == nil then
+			return false
+		end
+
 		local numberRules = {}
 		for row = 1, ruleData:GetRowCount() do
 			local enabled = self:ParseBoolean(ruleData:GetCell(row, "enabled"))
 			local integerOnly = self:ParseBoolean(ruleData:GetCell(row, "integerOnly"))
-			if enabled == nil or integerOnly == nil then return false end
+			if enabled == nil or integerOnly == nil then
+				return false
+			end
 			if enabled then
 				local ruleId = self:Upper(ruleData:GetCell(row, "ruleId"))
 				local value = tonumber(ruleData:GetCell(row, "value"))
@@ -97,7 +117,9 @@ script ManualExplorationPresentationCatalogLogic extends Logic
 				local maximum = tonumber(ruleData:GetCell(row, "maxValue"))
 				if ruleId == "" or numberRules[ruleId] ~= nil or value == nil or minimum == nil or maximum == nil
 					or minimum > maximum or value < minimum or value > maximum
-					or (integerOnly and value ~= math.floor(value)) then return false end
+					or (integerOnly and value ~= math.floor(value)) then
+					return false
+				end
 				numberRules[ruleId] = value
 			end
 		end
@@ -121,7 +143,11 @@ script ManualExplorationPresentationCatalogLogic extends Logic
 			"RESULT_ORE1_HIDE_SECONDS", "RESULT_ORE2_HIDE_SECONDS", "RESULT_ORE3_HIDE_SECONDS",
 			"RESULT_LOCK_HIDE_SECONDS", "RESULT_SUBMIT_SECONDS"
 		}
-		for _, ruleId in ipairs(requiredRules) do if numberRules[ruleId] == nil then return false end end
+		for _, ruleId in ipairs(requiredRules) do
+			if numberRules[ruleId] == nil then
+				return false
+			end
+		end
 		if numberRules.MINIGAME_REVEAL_MIN_SECONDS > numberRules.MINIGAME_REVEAL_BASE_SECONDS
 			or numberRules.MINIGAME_REVEAL_BASE_SECONDS > numberRules.MINIGAME_REVEAL_MAX_SECONDS
 			or numberRules.NEEDLE_SPEED_RATE_MIN > numberRules.NEEDLE_SPEED_RATE_MAX
@@ -134,15 +160,19 @@ script ManualExplorationPresentationCatalogLogic extends Logic
 			or numberRules.RESULT_LOCK_HIDE_SECONDS > numberRules.RESULT_SUBMIT_SECONDS
 			or numberRules.EDGE_DEFAULT_WIDTH > numberRules.EDGE_REVEALED_RISK_WIDTH
 			or numberRules.EDGE_REVEALED_RISK_WIDTH > numberRules.EDGE_CONNECTED_WIDTH
-			or numberRules.RIVAL_MOVE_TICK_SECONDS > numberRules.RIVAL_MOVE_DURATION_SECONDS then return false end
-		
+			or numberRules.RIVAL_MOVE_TICK_SECONDS > numberRules.RIVAL_MOVE_DURATION_SECONDS then
+			return false
+		end
+
 		local themes = {}
 		local orderedThemes = {}
 		local themePriorities = {}
 		local themeTokens = {}
 		for row = 1, themeData:GetRowCount() do
 			local enabled = self:ParseBoolean(themeData:GetCell(row, "enabled"))
-			if enabled == nil then return false end
+			if enabled == nil then
+				return false
+			end
 			if enabled then
 				local themeId = self:Upper(themeData:GetCell(row, "themeId"))
 				local matchToken = self:Upper(themeData:GetCell(row, "matchToken"))
@@ -166,9 +196,13 @@ script ManualExplorationPresentationCatalogLogic extends Logic
 					or (themeId ~= "DEFAULT" and (matchToken == "" or themeTokens[matchToken]))
 					or not self:IsRgba(mapR, mapG, mapB, mapA)
 					or not self:IsRgba(badgeR, badgeG, badgeB, badgeA)
-					or not self:IsRgba(sceneR, sceneG, sceneB, sceneA) then return false end
+					or not self:IsRgba(sceneR, sceneG, sceneB, sceneA) then
+					return false
+				end
 				themePriorities[priority] = true
-				if matchToken ~= "" then themeTokens[matchToken] = true end
+				if matchToken ~= "" then
+					themeTokens[matchToken] = true
+				end
 				local entry = { themeId = themeId, matchToken = matchToken, matchPriority = priority,
 					labelKey = labelKey, map = { r = mapR, g = mapG, b = mapB, a = mapA },
 					badge = { r = badgeR, g = badgeG, b = badgeB, a = badgeA },
@@ -180,15 +214,19 @@ script ManualExplorationPresentationCatalogLogic extends Logic
 		table.sort(orderedThemes, function(a, b) return a.matchPriority < b.matchPriority end)
 		local requiredThemes = { DEFAULT = "ui.manual.028", LAVA = "ui.manual.029", SNOW = "ui.manual.030" }
 		for themeId, labelKey in pairs(requiredThemes) do
-			if themes[themeId] == nil or themes[themeId].labelKey ~= labelKey then return false end
+			if themes[themeId] == nil or themes[themeId].labelKey ~= labelKey then
+				return false
+			end
 		end
-		
+
 		local layouts = {}
 		local layoutItems = {}
 		local layoutOrders = {}
 		for row = 1, layoutData:GetRowCount() do
 			local enabled = self:ParseBoolean(layoutData:GetCell(row, "enabled"))
-			if enabled == nil then return false end
+			if enabled == nil then
+				return false
+			end
 			if enabled then
 				local layoutId = self:Upper(layoutData:GetCell(row, "layoutId"))
 				local slotId = self:Upper(layoutData:GetCell(row, "slotId"))
@@ -199,7 +237,9 @@ script ManualExplorationPresentationCatalogLogic extends Logic
 				local orderKey = layoutId .. ":" .. tostring(sortOrder)
 				if layoutId == "" or slotId == "" or layoutItems[itemKey] ~= nil or layoutOrders[orderKey]
 					or sortOrder == nil or sortOrder < 1 or sortOrder ~= math.floor(sortOrder)
-					or x == nil or y == nil then return false end
+					or x == nil or y == nil then
+					return false
+				end
 				layoutOrders[orderKey] = true
 				local entry = { layoutId = layoutId, slotId = slotId, sortOrder = sortOrder, x = x, y = y }
 				layoutItems[itemKey] = entry
@@ -214,19 +254,25 @@ script ManualExplorationPresentationCatalogLogic extends Logic
 			SPIKE_CURSOR_START = { "CURSOR" }, ARROW_PLAYER_START = { "PLAYER" } }
 		for layoutId, slots in pairs(requiredLayouts) do
 			local rows = layouts[layoutId]
-			if rows == nil or #rows ~= #slots then return false end
+			if rows == nil or #rows ~= #slots then
+				return false
+			end
 			table.sort(rows, function(a, b) return a.sortOrder < b.sortOrder end)
 			for index, slotId in ipairs(slots) do
-				if rows[index].sortOrder ~= index or rows[index].slotId ~= slotId then return false end
+				if rows[index].sortOrder ~= index or rows[index].slotId ~= slotId then
+					return false
+				end
 			end
 		end
-		
+
 		local patterns = {}
 		local patternItems = {}
 		local patternOrders = {}
 		for row = 1, patternData:GetRowCount() do
 			local enabled = self:ParseBoolean(patternData:GetCell(row, "enabled"))
-			if enabled == nil then return false end
+			if enabled == nil then
+				return false
+			end
 			if enabled then
 				local patternId = self:Upper(patternData:GetCell(row, "patternId"))
 				local itemId = self:Upper(patternData:GetCell(row, "itemId"))
@@ -241,13 +287,19 @@ script ManualExplorationPresentationCatalogLogic extends Logic
 				local orderKey = patternId .. ":" .. tostring(itemOrder)
 				if (patternId ~= "SPIKE_ROUTE" and patternId ~= "ARROW") or itemId == ""
 					or patternItems[itemKey] ~= nil or patternOrders[orderKey]
-					or itemOrder == nil or itemOrder < 1 or itemOrder ~= math.floor(itemOrder) then return false end
+					or itemOrder == nil or itemOrder < 1 or itemOrder ~= math.floor(itemOrder) then
+					return false
+				end
 				if patternId == "SPIKE_ROUTE" then
 					if cellIndex == nil or cellIndex < 1 or cellIndex ~= math.floor(cellIndex)
-						or initialX ~= nil or initialY ~= nil or speed ~= nil or respawnPhase ~= nil then return false end
+						or initialX ~= nil or initialY ~= nil or speed ~= nil or respawnPhase ~= nil then
+						return false
+					end
 				else
 					if cellRaw ~= "" or initialX == nil or initialY == nil or speed == nil or speed <= 0
-						or respawnPhase == nil or respawnPhase < 0 or respawnPhase ~= math.floor(respawnPhase) then return false end
+						or respawnPhase == nil or respawnPhase < 0 or respawnPhase ~= math.floor(respawnPhase) then
+						return false
+					end
 				end
 				patternOrders[orderKey] = true
 				local entry = { patternId = patternId, itemId = itemId, itemOrder = itemOrder,
@@ -260,7 +312,9 @@ script ManualExplorationPresentationCatalogLogic extends Logic
 		end
 		local spikeRoute = patterns.SPIKE_ROUTE
 		local arrows = patterns.ARROW
-		if spikeRoute == nil or arrows == nil or #spikeRoute ~= 6 or #arrows ~= 6 then return false end
+		if spikeRoute == nil or arrows == nil or #spikeRoute ~= 6 or #arrows ~= 6 then
+			return false
+		end
 		table.sort(spikeRoute, function(a, b) return a.itemOrder < b.itemOrder end)
 		table.sort(arrows, function(a, b) return a.itemOrder < b.itemOrder end)
 		local spikeCells = {}
@@ -269,29 +323,37 @@ script ManualExplorationPresentationCatalogLogic extends Logic
 			if spikeRoute[index].itemOrder ~= index or arrows[index].itemOrder ~= index
 				or spikeRoute[index].itemId ~= "STEP" .. tostring(index)
 				or arrows[index].itemId ~= "ARROW" .. tostring(index)
-				or spikeRoute[index].cellIndex > spikeCellMax or spikeCells[spikeRoute[index].cellIndex] then return false end
+				or spikeRoute[index].cellIndex > spikeCellMax or spikeCells[spikeRoute[index].cellIndex] then
+				return false
+			end
 			spikeCells[spikeRoute[index].cellIndex] = true
 		end
-		
+
 		local colors = {}
 		for row = 1, colorData:GetRowCount() do
 			local enabled = self:ParseBoolean(colorData:GetCell(row, "enabled"))
-			if enabled == nil then return false end
+			if enabled == nil then
+				return false
+			end
 			if enabled then
 				local styleId = self:Upper(colorData:GetCell(row, "styleId"))
 				local red = tonumber(colorData:GetCell(row, "r"))
 				local green = tonumber(colorData:GetCell(row, "g"))
 				local blue = tonumber(colorData:GetCell(row, "b"))
 				local alpha = tonumber(colorData:GetCell(row, "a"))
-				if styleId == "" or colors[styleId] ~= nil or not self:IsRgba(red, green, blue, alpha) then return false end
+				if styleId == "" or colors[styleId] ~= nil or not self:IsRgba(red, green, blue, alpha) then
+					return false
+				end
 				colors[styleId] = { r = red, g = green, b = blue, a = alpha }
 			end
 		end
 		for _, styleId in ipairs({ "EDGE_CONNECTED", "EDGE_REVEALED_RISK", "EDGE_DEFAULT",
 			"RIVAL_USER", "RIVAL_GENERATED", "SPIKE_HIDDEN", "SPIKE_SAFE", "SPIKE_DANGER" }) do
-			if colors[styleId] == nil then return false end
+			if colors[styleId] == nil then
+				return false
+			end
 		end
-		
+
 		self.NumberRules = numberRules
 		self.Themes = themes
 		self.OrderedThemes = orderedThemes
@@ -306,10 +368,15 @@ script ManualExplorationPresentationCatalogLogic extends Logic
 
 	method number GetNumber(string ruleId)
 		-- Returns one validated manual presentation scalar.
-		if not self:EnsureLoaded() then return 0 end
+		if not self:EnsureLoaded() then
+			return 0
+		end
 		local normalized = self:Upper(ruleId)
 		local value = self.NumberRules[normalized]
-		if value == nil then log_error("DE-DATA MANUAL_PRESENTATION_RULE_MISSING id=" .. tostring(ruleId)) return 0 end
+		if value == nil then
+			log_error("DE-DATA MANUAL_PRESENTATION_RULE_MISSING id=" .. tostring(ruleId))
+			return 0
+		end
 		return value
 	end
 
@@ -320,7 +387,9 @@ script ManualExplorationPresentationCatalogLogic extends Logic
 
 	method table GetThemeForDungeon(string dungeonId)
 		-- Resolves a caller-owned palette by authored substring priority.
-		if not self:EnsureLoaded() then return nil end
+		if not self:EnsureLoaded() then
+			return nil
+		end
 		local source = self:Upper(dungeonId)
 		for _, theme in ipairs(self.OrderedThemes) do
 			if theme.matchToken ~= "" and string.find(source, theme.matchToken, 1, true) ~= nil then
@@ -332,62 +401,82 @@ script ManualExplorationPresentationCatalogLogic extends Logic
 
 	method table GetLayout(string layoutId)
 		-- Returns one ordered caller-owned actor layout.
-		if not self:EnsureLoaded() then return {} end
+		if not self:EnsureLoaded() then
+			return {}
+		end
 		return self:Copy(self.Layouts[self:Upper(layoutId)] or {})
 	end
 
 	method table GetLayoutItem(string layoutId, string slotId)
 		-- Returns one caller-owned layout slot by stable IDs.
-		if not self:EnsureLoaded() then return nil end
+		if not self:EnsureLoaded() then
+			return nil
+		end
 		return self:Copy(self.LayoutItems[self:Upper(layoutId) .. ":" .. self:Upper(slotId)])
 	end
 
 	method table GetPattern(string patternId)
 		-- Returns one ordered caller-owned minigame pattern.
-		if not self:EnsureLoaded() then return {} end
+		if not self:EnsureLoaded() then
+			return {}
+		end
 		return self:Copy(self.Patterns[self:Upper(patternId)] or {})
 	end
 
 	method table GetPatternItem(string patternId, integer itemOrder)
 		-- Returns one pattern row by its contiguous authored order.
-		if not self:EnsureLoaded() then return nil end
+		if not self:EnsureLoaded() then
+			return nil
+		end
 		local rows = self.Patterns[self:Upper(patternId)] or {}
 		return self:Copy(rows[itemOrder])
 	end
 
 	method integer GetPatternCount(string patternId)
 		-- Returns the validated row count for one minigame pattern.
-		if not self:EnsureLoaded() then return 0 end
+		if not self:EnsureLoaded() then
+			return 0
+		end
 		return #(self.Patterns[self:Upper(patternId)] or {})
 	end
 
 	method table GetColor(string styleId)
 		-- Returns one caller-owned RGBA style row.
-		if not self:EnsureLoaded() then return nil end
+		if not self:EnsureLoaded() then
+			return nil
+		end
 		return self:Copy(self.Colors[self:Upper(styleId)])
 	end
 
 	method number GetSharedMotionTickSeconds()
 		-- Reuses the canonical client-safe expedition motion timer interval.
-		if not self:EnsureLoaded() then return 0 end
+		if not self:EnsureLoaded() then
+			return 0
+		end
 		return _ExpeditionPresentationRuleCatalogLogic:GetNumber("MOTION_TICK_SECONDS")
 	end
 
 	method number GetSharedWalkPlayRate()
 		-- Reuses the canonical client-safe avatar walk animation rate.
-		if not self:EnsureLoaded() then return 0 end
+		if not self:EnsureLoaded() then
+			return 0
+		end
 		return _ExpeditionPresentationRuleCatalogLogic:GetNumber("WALK_PLAY_RATE")
 	end
 
 	method number GetSharedIdlePlayRate()
 		-- Reuses the canonical client-safe avatar idle animation rate.
-		if not self:EnsureLoaded() then return 0 end
+		if not self:EnsureLoaded() then
+			return 0
+		end
 		return _ExpeditionPresentationRuleCatalogLogic:GetNumber("IDLE_PLAY_RATE")
 	end
 
 	method number GetSharedWalkReturnSeconds()
 		-- Reuses the canonical client-safe avatar walk return duration.
-		if not self:EnsureLoaded() then return 0 end
+		if not self:EnsureLoaded() then
+			return 0
+		end
 		return _ExpeditionPresentationRuleCatalogLogic:GetNumber("WALK_RETURN_SECONDS")
 	end
 

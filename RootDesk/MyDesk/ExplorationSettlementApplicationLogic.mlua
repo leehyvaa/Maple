@@ -3,6 +3,7 @@ script ExplorationSettlementApplicationLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method void OnBeginPlay()
+		-- Initializes exploration settlement application logic and its owned runtime resources.
 		log("DE-ARCH EXPLORATION_SETTLEMENT_APPLICATION_READY pattern=ApplicationService+UnitOfWork")
 	end
 
@@ -14,16 +15,26 @@ script ExplorationSettlementApplicationLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method boolean ApplyManualCharacterMeta(Entity owner, any characters, any runState, table runData, string ownerProfileCode)
+	method boolean ApplyManualCharacterMeta(Entity owner,
+		any characters,
+		any runState,
+		table runData,
+		string ownerProfileCode)
 		-- Applies claimed-run career and relationship facts inside the existing atomic settlement transaction.
-		if characters == nil or runState == nil or runData == nil then return false end
+		if characters == nil or runState == nil or runData == nil then
+			return false
+		end
 		local characterData = characters:GetData()
-		if characterData == nil then return false end
+		if characterData == nil then
+			return false
+		end
 		local normalized = _CharacterMetaDomainLogic:NormalizeMeta(characterData, ownerProfileCode or "")
 		local facts = _CharacterMetaDomainLogic:BuildManualFacts(runData)
 		local characterChanged = normalized ~= nil and normalized.changed == true
 		if facts ~= nil and characterData.characterMeta.lastClaimedManualRunId ~= facts.runId then
-			if _CharacterMetaDomainLogic:ProcessExpedition(characterData, facts) then characterChanged = true end
+			if _CharacterMetaDomainLogic:ProcessExpedition(characterData, facts) then
+				characterChanged = true
+			end
 			characterData.characterMeta.lastClaimedManualRunId = facts.runId
 			characterChanged = true
 		end
@@ -51,16 +62,22 @@ script ExplorationSettlementApplicationLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method boolean ApplyAutoCharacterMeta(Entity owner, any characters, any pending, table pendingData, table job)
 		-- Applies settled-job career and relationship facts once, using the same atomic save as rewards.
-		if characters == nil or pending == nil or pendingData == nil or job == nil then return false end
+		if characters == nil or pending == nil or pendingData == nil or job == nil then
+			return false
+		end
 		local characterData = characters:GetData()
-		if characterData == nil then return false end
+		if characterData == nil then
+			return false
+		end
 		local player = owner.PlayerComponent
 		local ownerProfileCode = player ~= nil and (player.ProfileCode or "") or ""
 		local normalized = _CharacterMetaDomainLogic:NormalizeMeta(characterData, ownerProfileCode)
 		local facts = _CharacterMetaDomainLogic:BuildAutoFacts(job)
 		local characterChanged = normalized ~= nil and normalized.changed == true
 		if facts ~= nil and characterData.characterMeta.lastSettledAutoRunIds[job.jobId] ~= facts.runId then
-			if _CharacterMetaDomainLogic:ProcessExpedition(characterData, facts) then characterChanged = true end
+			if _CharacterMetaDomainLogic:ProcessExpedition(characterData, facts) then
+				characterChanged = true
+			end
 			characterData.characterMeta.lastSettledAutoRunIds[job.jobId] = facts.runId
 			characterChanged = true
 		end
@@ -86,7 +103,11 @@ script ExplorationSettlementApplicationLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method table ClaimManual(Entity owner, string ownerProfileCode, string runId, integer expectedVersion, string clientActionId)
+	method table ClaimManual(Entity owner,
+		string ownerProfileCode,
+		string runId,
+		integer expectedVersion,
+		string clientActionId)
 		-- Claims rewards and character progression through one server-authoritative transaction.
 		local runState = owner:GetComponent("script.PlayerRunStateComponent")
 		local resources = owner:GetComponent("script.PlayerResourceComponent")
@@ -104,9 +125,13 @@ script ExplorationSettlementApplicationLogic extends Logic
 			{ target = inventory, domainKey = _PersistenceDomainRegistryLogic.InventoryKey },
 			{ target = history, domainKey = _PersistenceDomainRegistryLogic.RunHistoryKey }
 		})
-		if not unitOfWork.ok then return runState:Failure(unitOfWork.code, expectedVersion) end
+		if not unitOfWork.ok then
+			return runState:Failure(unitOfWork.code, expectedVersion)
+		end
 		local prepared = runState:PrepareRunClaim(ownerProfileCode, runId, expectedVersion)
-		if not prepared.ok then return runState:Failure(prepared.code, prepared.version or expectedVersion) end
+		if not prepared.ok then
+			return runState:Failure(prepared.code, prepared.version or expectedVersion)
+		end
 		local data = prepared.data
 		local result = nil
 		if prepared.duplicate then
@@ -174,9 +199,13 @@ script ExplorationSettlementApplicationLogic extends Logic
 			{ target = characters, domainKey = _PersistenceDomainRegistryLogic.CharactersKey },
 			{ target = history, domainKey = _PersistenceDomainRegistryLogic.RunHistoryKey }
 		})
-		if not unitOfWork.ok then return self:AutoEnvelope({ ok = false, code = unitOfWork.code }, "") end
+		if not unitOfWork.ok then
+			return self:AutoEnvelope({ ok = false, code = unitOfWork.code }, "")
+		end
 		local refreshed = pending:RefreshAutoExploration(squadId, jobId, DateTime.UtcNow.Elapsed)
-		if not refreshed.ok then return self:AutoEnvelope(refreshed, "") end
+		if not refreshed.ok then
+			return self:AutoEnvelope(refreshed, "")
+		end
 		local data = pending:GetData()
 		local job = pending:GetAutoJobFromData(data, squadId)
 		if job == nil or job.jobId ~= jobId then
@@ -200,7 +229,9 @@ script ExplorationSettlementApplicationLogic extends Logic
 			if frozenSnapshot == nil then
 				job.state = "CLAIMABLE"
 				job.version = claimableVersion
-				while #(job.transitionTrace or {}) > transitionCount do table.remove(job.transitionTrace) end
+				while #(job.transitionTrace or {}) > transitionCount do
+					table.remove(job.transitionTrace)
+				end
 				result = { ok = false, code = "AUTO_DISPATCH_SNAPSHOT_MISSING", mutated = false, job = job }
 			else
 			local rivalRoster = frozenSnapshot.rivalRoster or _AutoExplorationLogic:BuildLegacyNpcRivalRoster(job.seed)
@@ -209,7 +240,9 @@ script ExplorationSettlementApplicationLogic extends Logic
 			if not simulation.ok then
 				job.state = "CLAIMABLE"
 				job.version = claimableVersion
-				while #(job.transitionTrace or {}) > transitionCount do table.remove(job.transitionTrace) end
+				while #(job.transitionTrace or {}) > transitionCount do
+					table.remove(job.transitionTrace)
+				end
 				result = { ok = false, code = simulation.code, mutated = false, job = job }
 			else
 				local run = { schemaVersion = 1, runId = job.jobId, seed = job.seed,
@@ -221,7 +254,9 @@ script ExplorationSettlementApplicationLogic extends Logic
 				if not settled.ok then
 					job.state = "CLAIMABLE"
 					job.version = claimableVersion
-					while #(job.transitionTrace or {}) > transitionCount do table.remove(job.transitionTrace) end
+					while #(job.transitionTrace or {}) > transitionCount do
+						table.remove(job.transitionTrace)
+					end
 					if settled.code == "BLOCKED_USER_CHOICE" then
 						-- Preserve the idempotent XP/offer checkpoint so the player can resolve the choice, then retry.
 						result = { ok = false, code = settled.code, mutated = true, job = job }
@@ -286,7 +321,9 @@ script ExplorationSettlementApplicationLogic extends Logic
 			if responseJob ~= nil and responseJob.result ~= nil and responseJob.result.replay == nil
 				and (responseJob.snapshotStorageKey or "") ~= "" then
 				local archived = _AutoSnapshotRetentionLogic:LoadArchive(owner, responseJob.snapshotStorageKey)
-				if archived ~= nil then responseJob.result.replay = archived.replay end
+				if archived ~= nil then
+					responseJob.result.replay = archived.replay
+				end
 			end
 			if result.job.result ~= nil and result.job.result.replay ~= nil then
 				-- Persist only the archive reference and settlement summary. The replay and frozen
@@ -312,7 +349,9 @@ script ExplorationSettlementApplicationLogic extends Logic
 		elseif payloadChanged then
 			_PersistenceUnitOfWorkLogic:Rollback(unitOfWork)
 		end
-		if result.saveOk == false then responseJob = nil end
+		if result.saveOk == false then
+			responseJob = nil
+		end
 		local payloadJson = responseJob ~= nil and _HttpService:JSONEncode({ job = responseJob })
 			or (result.job ~= nil and _HttpService:JSONEncode({ job = result.job }) or "")
 		log("DE-APP EXPLORATION_SETTLEMENT_AUTO job=" .. jobId .. " code=" .. result.code)

@@ -67,6 +67,7 @@ script TransferMarketUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method any GetBridge()
+		-- Returns bridge for the current caller.
 		local player = _UserService.LocalPlayer
 		return isvalid(player) and player:GetComponent("script.GameRequestBridgeComponent") or nil
 	end
@@ -78,7 +79,12 @@ script TransferMarketUILogic extends Logic
 			return { self.ListingRow1, self.ListingRow2, self.ListingRow3, self.ListingRow4,
 				self.ListingRow5, self.ListingRow6, self.ListingRow7, self.ListingRow8 }
 		end
-		return { self.ListingButton1, self.ListingButton2, self.ListingButton3, self.ListingButton4, self.ListingButton5, self.ListingButton6 }
+		return { self.ListingButton1,
+			self.ListingButton2,
+			self.ListingButton3,
+			self.ListingButton4,
+			self.ListingButton5,
+			self.ListingButton6 }
 	end
 
 	@ExecSpace("ClientOnly")
@@ -93,7 +99,9 @@ script TransferMarketUILogic extends Logic
 			+ (stats.str or 0) + (stats.agi or 0) + (stats.int or 0) + (stats.vit or 0)
 			+ (stats.sense or 0) + (stats.luck or 0))
 		local name = tostring(character.displayName or character.characterId or "?")
-		if string.len(name) > 8 then name = string.sub(name, 1, 8) end
+		if string.len(name) > 8 then
+			name = string.sub(name, 1, 8)
+		end
 		return source .. " " .. name
 			.. " Lv" .. tostring(character.level or 1)
 			.. " " .. tostring(stats.str or 0) .. "/" .. tostring(stats.agi or 0) .. "/" .. tostring(stats.int or 0)
@@ -105,13 +113,16 @@ script TransferMarketUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void Render()
+		-- Updates client presentation state for render.
 		local rows = self:GetRowButtons()
 		local pageSize = #rows
 		local start = (self.PageIndex - 1) * pageSize + 1
 		local pages = math.max(1, math.ceil(#self.Listings / pageSize))
 		self.PageText.Text = tostring(self.PageIndex) .. " / " .. tostring(pages)
 		for slot, button in ipairs(rows) do
-			if not isvalid(button) then continue end
+			if not isvalid(button) then
+				continue
+			end
 			local listing = self.Listings[start + slot - 1]
 			button.Entity.Enable = listing ~= nil
 			if listing ~= nil then
@@ -125,6 +136,7 @@ script TransferMarketUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void OnBeginPlay()
+		-- Initializes transfer market ui logic and its owned runtime resources.
 		self.Handlers = {}
 		self.Listings = {}
 		self.Handlers.close = self.CloseButton.Entity:ConnectEvent(ButtonClickEvent, self.Close)
@@ -136,7 +148,9 @@ script TransferMarketUILogic extends Logic
 		self.Handlers.bid = self.BidButton.Entity:ConnectEvent(ButtonClickEvent, self.PlaceBid)
 		self.Handlers.rows = {}
 		for slot, button in ipairs(self:GetRowButtons()) do
-			if not isvalid(button) then continue end
+			if not isvalid(button) then
+				continue
+			end
 			local captured = slot
 			self.Handlers.rows[slot] = button.Entity:ConnectEvent(ButtonClickEvent, function() self:SelectRow(captured) end)
 		end
@@ -145,6 +159,7 @@ script TransferMarketUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void Open()
+		-- Opens the owning client UI surface.
 		self.ScreenRoot.Enable = true
 		self.PageIndex = 1
 		self.SelectedIndex = 0
@@ -153,27 +168,33 @@ script TransferMarketUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void Close()
+		-- Closes the owning client UI surface.
 		self.ScreenRoot.Enable = false
 		_UIScreenStateLogic:Navigate("OPEN_PRODUCT_HOME", "")
 	end
 
 	@ExecSpace("ClientOnly")
 	method void Refresh()
+		-- Updates client presentation state for refresh.
 		local bridge = self:GetBridge()
-		if bridge == nil then return end
+		if bridge == nil then
+			return
+		end
 		self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.market.001")
 		bridge:RequestQueryTransferMarket("market-query-" .. _UtilLogic:NewGuid())
 	end
 
 	@ExecSpace("ClientOnly")
 	method string FormatRemaining(integer remainingMs)
+		-- Updates client presentation state for format remaining.
 		local minutes = _PresentationUnitConversionLogic:MillisecondsToFloorMinutes(remainingMs)
 		local hours = _PresentationUnitConversionLogic:MinutesToFloorHours(minutes)
 		if _PresentationUnitConversionLogic:ContainsCompleteDay(hours) then
 			return tostring(_PresentationUnitConversionLogic:HoursToFloorDays(hours))
 			.. _PresentationCopyCatalogLogic:Text("ui.market.002")
 			.. tostring(_PresentationUnitConversionLogic:RemainingHours(hours))
-			.. _PresentationCopyCatalogLogic:Text("ui.market.003") end
+			.. _PresentationCopyCatalogLogic:Text("ui.market.003")
+		end
 		return tostring(hours) .. _PresentationCopyCatalogLogic:Text("ui.market.004")
 			.. tostring(_PresentationUnitConversionLogic:RemainingMinutes(minutes))
 			.. _PresentationCopyCatalogLogic:Text("ui.market.005")
@@ -190,7 +211,9 @@ script TransferMarketUILogic extends Logic
 			return
 		end
 		local c = listing.character
-		local source = listing.sourceType == "SYSTEM_DAILY" and _PresentationCopyCatalogLogic:Text("ui.market.012") or _PresentationCopyCatalogLogic:Text("ui.market.007")
+		local source = listing.sourceType == "SYSTEM_DAILY"
+			and _PresentationCopyCatalogLogic:Text("ui.market.012")
+			or _PresentationCopyCatalogLogic:Text("ui.market.007")
 		local skills = {}
 		for _, skillId in pairs(c.skillSlots or {}) do
 			if skillId ~= "" and skillId ~= "schemaVersion" then
@@ -200,20 +223,42 @@ script TransferMarketUILogic extends Logic
 		end
 		table.sort(skills)
 		self.DetailText.Text = tostring(c.displayName or c.characterId) .. "  ·  " .. source
-			.. "\nLv." .. tostring(c.level) .. _PresentationCopyCatalogLogic:Text("ui.market.014") .. tostring(c.promotion or 0) .. _PresentationCopyCatalogLogic:Text("ui.market.015") .. tostring(c.potential or 0) .. _PresentationCopyCatalogLogic:Text("ui.market.016") .. tostring(c.ability or 0)
+				.. "\nLv."
+				.. tostring(c.level)
+				.. _PresentationCopyCatalogLogic:Text("ui.market.014")
+				.. tostring(c.promotion
+				or 0)
+				.. _PresentationCopyCatalogLogic:Text("ui.market.015")
+				.. tostring(c.potential
+				or 0)
+				.. _PresentationCopyCatalogLogic:Text("ui.market.016")
+				.. tostring(c.ability
+				or 0)
 			.. "\nSTR " .. tostring(c.stats.str) .. "  AGI " .. tostring(c.stats.agi) .. "  INT " .. tostring(c.stats.int)
-			.. "  VIT " .. tostring(c.stats.vit) .. _PresentationCopyCatalogLogic:Text("ui.market.017") .. tostring(c.stats.sense) .. _PresentationCopyCatalogLogic:Text("ui.market.018") .. tostring(c.stats.luck)
-			.. _PresentationCopyCatalogLogic:Text("ui.market.019") .. (#skills > 0 and table.concat(skills, ", ") or _PresentationCopyCatalogLogic:Text("ui.market.020"))
+				.. "  VIT "
+				.. tostring(c.stats.vit)
+				.. _PresentationCopyCatalogLogic:Text("ui.market.017")
+				.. tostring(c.stats.sense)
+				.. _PresentationCopyCatalogLogic:Text("ui.market.018")
+				.. tostring(c.stats.luck)
+			.. _PresentationCopyCatalogLogic:Text("ui.market.019") .. (#skills > 0 and table.concat(skills,
+				", ") or _PresentationCopyCatalogLogic:Text("ui.market.020"))
 			.. _PresentationCopyCatalogLogic:Text("ui.market.021") .. self:FormatRemaining(listing.remainingMs)
 			.. (listing.myHighestBid and _PresentationCopyCatalogLogic:Text("ui.market.022") or "")
-		self.BidText.Text = _PresentationCopyCatalogLogic:Text("ui.market.023") .. tostring(self.BidAmount) .. _PresentationCopyCatalogLogic:Text("ui.market.024") .. tostring(listing.minimumBid)
+		self.BidText.Text = _PresentationCopyCatalogLogic:Text("ui.market.023")
+			.. tostring(self.BidAmount)
+			.. _PresentationCopyCatalogLogic:Text("ui.market.024")
+			.. tostring(listing.minimumBid)
 		self.BidButton.Entity.Enable = true
 	end
 
 	@ExecSpace("ClientOnly")
 	method void SelectRow(integer slot)
+		-- Updates client presentation state for select row.
 		local index = (self.PageIndex - 1) * #self:GetRowButtons() + slot
-		if self.Listings[index] == nil then return end
+		if self.Listings[index] == nil then
+			return
+		end
 		self.SelectedIndex = index
 		self.BidAmount = self.Listings[index].minimumBid
 		self:RenderDetail()
@@ -221,6 +266,7 @@ script TransferMarketUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void ChangePage(integer direction)
+		-- Updates client presentation state for change page.
 		local pages = math.max(1, math.ceil(#self.Listings / #self:GetRowButtons()))
 		self.PageIndex = math.max(1, math.min(pages, self.PageIndex + direction))
 		self.SelectedIndex = 0
@@ -229,11 +275,16 @@ script TransferMarketUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void ChangeBid(integer direction)
+		-- Updates client presentation state for change bid.
 		local listing = self.SelectedIndex > 0 and self.Listings[self.SelectedIndex] or nil
-		if listing == nil then return end
+		if listing == nil then
+			return
+		end
 		local minimum = listing.bidIncrementMinimum or 0
 		local basisPoints = listing.bidIncrementBasisPoints or 0
-		if minimum <= 0 or basisPoints <= 0 then return end
+		if minimum <= 0 or basisPoints <= 0 then
+			return
+		end
 		local step = math.max(minimum,
 			_FixedPointMathLogic:MultiplyBasisPointsFloor(math.max(1, self.BidAmount), basisPoints))
 		self.BidAmount = math.max(listing.minimumBid, self.BidAmount + direction * step)
@@ -242,18 +293,27 @@ script TransferMarketUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void PlaceBid()
+		-- Updates client presentation state for place bid.
 		local listing = self.SelectedIndex > 0 and self.Listings[self.SelectedIndex] or nil
-		if listing == nil then return end
+		if listing == nil then
+			return
+		end
 		self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.market.025")
 		self.BidButton.Entity.Enable = false
 		local bridge = self:GetBridge()
-		if bridge == nil then self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.market.026") return end
+		if bridge == nil then
+			self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.market.026")
+			return
+		end
 		bridge:RequestPlaceTransferBid(listing.listingId, self.BidAmount, "market-bid-" .. _UtilLogic:NewGuid())
 	end
 
 	@ExecSpace("ClientOnly")
 	method void OnEndPlay()
-		if self.Handlers == nil then return end
+		-- Releases runtime resources owned by transfer market ui logic.
+		if self.Handlers == nil then
+			return
+		end
 		self.CloseButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.close)
 		self.RefreshButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.refresh)
 		self.PreviousButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.previous)
@@ -272,17 +332,37 @@ script TransferMarketUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	@EventSender("LocalPlayer")
 	handler OnTransferMarketRequestResult(UIPresentationEvent event)
-		local envelope = _UIPresentationEventBusLogic:DecodePresentationEnvelope(event.Topic, event.Action, event.PayloadJson, "REQUEST_RESULT")
-		if envelope == nil then return end
-		if not self.ScreenRoot.Enable then return end
+		-- Handles the on transfer market request result event for the owning runtime object.
+		local envelope = _UIPresentationEventBusLogic:DecodePresentationEnvelope(event.Topic,
+			event.Action,
+			event.PayloadJson,
+			"REQUEST_RESULT")
+		if envelope == nil then
+			return
+		end
+		if not self.ScreenRoot.Enable then
+			return
+		end
 		local operation = event.Action
-		if operation ~= "QueryTransferMarket" and operation ~= "PlaceTransferBid" then return end
-		if envelope.ok ~= true then self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.market.027") .. tostring(envelope.code) self.BidButton.Entity.Enable = true return end
+		if operation ~= "QueryTransferMarket" and operation ~= "PlaceTransferBid" then
+			return
+		end
+		if envelope.ok ~= true then
+			self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.market.027") .. tostring(envelope.code)
+			self.BidButton.Entity.Enable = true
+			return
+		end
 		local payload = _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson, operation)
-		if payload == nil then self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.market.027") .. "INVALID_PAYLOAD" self.BidButton.Entity.Enable = true return end
+		if payload == nil then
+			self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.market.027") .. "INVALID_PAYLOAD"
+			self.BidButton.Entity.Enable = true
+			return
+		end
 		self.Listings = payload.market ~= nil and (payload.market.listings or {}) or {}
 		self.BalanceText.Text = _PresentationCopyCatalogLogic:Text("ui.market.028") .. tostring(payload.gold or 0)
-		self.StatusText.Text = operation == "PlaceTransferBid" and _PresentationCopyCatalogLogic:Text("ui.market.029") or _PresentationCopyCatalogLogic:Text("ui.market.030")
+		self.StatusText.Text = operation == "PlaceTransferBid"
+			and _PresentationCopyCatalogLogic:Text("ui.market.029")
+			or _PresentationCopyCatalogLogic:Text("ui.market.030")
 		self.PageIndex = math.max(1, math.min(self.PageIndex,
 			math.max(1, math.ceil(#self.Listings / #self:GetRowButtons()))))
 		self.SelectedIndex = 0

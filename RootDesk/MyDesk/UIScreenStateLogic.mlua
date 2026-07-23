@@ -16,6 +16,7 @@ script UIScreenStateLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void PublishStateChanged()
+		-- Performs publish state changed within the script's declared authority.
 		_UIPresentationEventBusLogic:Publish("SCREEN_STATE", "CHANGED", _HttpService:JSONEncode({
 			layer = self.CurrentLayer, screen = self.CurrentScreen,
 			productSection = self.CurrentProductSection }))
@@ -31,7 +32,9 @@ script UIScreenStateLogic extends Logic
 	method void SetEnabled(string path, boolean enabled)
 		-- Applies visibility to a UI root through the presentation-state boundary.
 		local entity = self:Find(path)
-		if isvalid(entity) then entity.Enable = enabled end
+		if isvalid(entity) then
+			entity.Enable = enabled
+		end
 	end
 
 	@ExecSpace("ClientOnly")

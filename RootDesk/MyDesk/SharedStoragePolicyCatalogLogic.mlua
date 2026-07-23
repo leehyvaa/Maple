@@ -9,6 +9,7 @@ script SharedStoragePolicyCatalogLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method void OnBeginPlay()
+		-- Initializes shared storage policy catalog logic and its owned runtime resources.
 		if self:EnsureLoaded() then
 			log("DE-DATA SHARED_STORAGE_POLICY_READY source=SharedStoragePolicyData")
 		else
@@ -18,11 +19,13 @@ script SharedStoragePolicyCatalogLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method boolean IsInteger(any value)
+		-- Returns whether the current state satisfies the integer condition.
 		return type(value) == "number" and value == value and value == math.floor(value)
 	end
 
 	@ExecSpace("ServerOnly")
 	method boolean FailLoad(string code)
+		-- Performs fail load within the script's declared authority.
 		self.LastErrorCode = code
 		self.CatalogReady = false
 		return false
@@ -30,21 +33,29 @@ script SharedStoragePolicyCatalogLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method integer GetDeclaredMinimum(string dataSetName)
+		-- Returns declared minimum for the current caller.
 		local manifest = _DataService:GetTable("DataSetManifestData")
-		if manifest == nil then return -1 end
+		if manifest == nil then
+			return -1
+		end
 		local minimum = -1
 		for row = 1, manifest:GetRowCount() do
 			if manifest:GetCell(row, "dataSetName") == dataSetName then
-				if minimum >= 0 then return -1 end
+				if minimum >= 0 then
+					return -1
+				end
 				minimum = tonumber(manifest:GetCell(row, "minRows")) or -1
 			end
 		end
-		if not self:IsInteger(minimum) or minimum < 1 then return -1 end
+		if not self:IsInteger(minimum) or minimum < 1 then
+			return -1
+		end
 		return minimum
 	end
 
 	@ExecSpace("ServerOnly")
 	method table BuildSpecs()
+		-- Builds specs from validated input without changing authority.
 		return {
 			SNAPSHOT_STORAGE_NAME = { sortOrder = 1, valueType = "STRING", unit = "NAME" },
 			ALLIANCE_STORAGE_NAME = { sortOrder = 2, valueType = "STRING", unit = "NAME" },
@@ -72,18 +83,25 @@ script SharedStoragePolicyCatalogLogic extends Logic
 		}
 		local seenNames = {}
 		for _, name in ipairs(names) do
-			if seenNames[name] then return false end
+			if seenNames[name] then
+				return false
+			end
 			seenNames[name] = true
 		end
 		local stateKey = values.MARKET_STATE_KEY.value
 		local separator, separatorEnd = string.find(stateKey, ":", 1, true)
-		if separator == nil or separator <= 1 or separator >= string.len(stateKey) then return false end
+		if separator == nil or separator <= 1 or separator >= string.len(stateKey) then
+			return false
+		end
 		return values.PAYLOAD_WARNING_PERCENT.value < values.PERCENT_DENOMINATOR.value
 	end
 
 	@ExecSpace("ServerOnly")
 	method boolean EnsureLoaded()
-		if self.CatalogReady then return true end
+		-- Ensures the loaded contract is loaded and valid before use.
+		if self.CatalogReady then
+			return true
+		end
 		local data = _DataService:GetTable("SharedStoragePolicyData")
 		local minimumRows = self:GetDeclaredMinimum("SharedStoragePolicyData")
 		if data == nil or minimumRows < 1 or data:GetRowCount() < minimumRows then
@@ -91,7 +109,11 @@ script SharedStoragePolicyCatalogLogic extends Logic
 		end
 		local specs = self:BuildSpecs()
 		local specCount = 0
-		for _, spec in pairs(specs) do if spec ~= nil then specCount += 1 end end
+		for _, spec in pairs(specs) do
+			if spec ~= nil then
+				specCount += 1
+			end
+		end
 		if minimumRows ~= specCount or data:GetRowCount() ~= specCount then
 			return self:FailLoad("SHARED_STORAGE_POLICY_ROW_COUNT_INVALID")
 		end
@@ -108,11 +130,15 @@ script SharedStoragePolicyCatalogLogic extends Logic
 			local spec = specs[key]
 			if spec == nil or values[key] ~= nil or valueType ~= spec.valueType or unit ~= spec.unit
 				or not self:IsInteger(sortOrder) or sortOrder ~= spec.sortOrder or seenOrder[sortOrder] or note == ""
-				or data:GetCell(row, "enabled") ~= "true" then return self:FailLoad("SHARED_STORAGE_POLICY_ROW_INVALID") end
+				or data:GetCell(row, "enabled") ~= "true" then
+				return self:FailLoad("SHARED_STORAGE_POLICY_ROW_INVALID")
+			end
 			local value = nil
 			if valueType == "INTEGER" then
 				if not self:IsInteger(numberValue) or numberValue < spec.minimum or numberValue > spec.maximum
-					or stringValue ~= "" then return self:FailLoad("SHARED_STORAGE_POLICY_INTEGER_INVALID") end
+					or stringValue ~= "" then
+					return self:FailLoad("SHARED_STORAGE_POLICY_INTEGER_INVALID")
+				end
 				value = numberValue
 			else
 				if stringValue == "" or string.len(stringValue) > 128 or numberValue ~= nil
@@ -124,7 +150,11 @@ script SharedStoragePolicyCatalogLogic extends Logic
 			seenOrder[sortOrder] = true
 			values[key] = { value = value, valueType = valueType, unit = unit, operatorNote = note }
 		end
-		for key, _ in pairs(specs) do if values[key] == nil then return self:FailLoad("SHARED_STORAGE_POLICY_REQUIRED_MISSING") end end
+		for key, _ in pairs(specs) do
+			if values[key] == nil then
+				return self:FailLoad("SHARED_STORAGE_POLICY_REQUIRED_MISSING")
+			end
+		end
 		if not self:ValidateRelationships(values) then
 			return self:FailLoad("SHARED_STORAGE_POLICY_RELATIONSHIP_INVALID")
 		end
@@ -136,7 +166,10 @@ script SharedStoragePolicyCatalogLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method integer GetInteger(string policyKey)
-		if not self:EnsureLoaded() then return 0 end
+		-- Returns integer for the current caller.
+		if not self:EnsureLoaded() then
+			return 0
+		end
 		local item = self.ValuesByKey[policyKey or ""]
 		return item ~= nil and item.valueType == "INTEGER" and item.value or 0
 	end
@@ -144,28 +177,38 @@ script SharedStoragePolicyCatalogLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method any CopyValue(any value)
 		-- Maintenance snapshots never expose the catalog's mutable cache.
-		if type(value) ~= "table" then return value end
+		if type(value) ~= "table" then
+			return value
+		end
 		local result = {}
-		for key, child in pairs(value) do result[key] = self:CopyValue(child) end
+		for key, child in pairs(value) do
+			result[key] = self:CopyValue(child)
+		end
 		return result
 	end
 
 	@ExecSpace("ServerOnly")
 	method table GetPolicySnapshot(string policyKey)
 		-- Primitive consumers use GetInteger/GetString; diagnostics receive a detached typed DTO.
-		if not self:EnsureLoaded() then return nil end
+		if not self:EnsureLoaded() then
+			return nil
+		end
 		return self:CopyValue(self.ValuesByKey[policyKey or ""])
 	end
 
 	@ExecSpace("ServerOnly")
 	method string GetString(string policyKey)
-		if not self:EnsureLoaded() then return "" end
+		-- Returns string for the current caller.
+		if not self:EnsureLoaded() then
+			return ""
+		end
 		local item = self.ValuesByKey[policyKey or ""]
 		return item ~= nil and item.valueType == "STRING" and item.value or ""
 	end
 
 	@ExecSpace("ServerOnly")
 	method string GetLastErrorCode()
+		-- Returns last error code for the current caller.
 		return self.LastErrorCode or ""
 	end
 

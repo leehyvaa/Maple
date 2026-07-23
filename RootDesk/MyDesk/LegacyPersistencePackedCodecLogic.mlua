@@ -11,28 +11,39 @@ script LegacyPersistencePackedCodecLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method boolean IsInteger(any value)
+		-- Returns whether the current state satisfies the integer condition.
 		return type(value) == "number" and value == value and value == math.floor(value)
 	end
 
 	@ExecSpace("ServerOnly")
 	method boolean IsArrayTable(table value)
+		-- Returns whether the current state satisfies the array table condition.
 		local count = 0
 		local maximum = 0
 		for key, _ in pairs(value) do
-			if not self:IsInteger(key) or key < 1 then return false end
+			if not self:IsInteger(key) or key < 1 then
+				return false
+			end
 			count += 1
 			maximum = math.max(maximum, key)
 		end
-		if count == 0 then return _HttpService:JSONEncode(value) == "[]" end
+		if count == 0 then
+			return _HttpService:JSONEncode(value) == "[]"
+		end
 		return count == maximum
 	end
 
 	@ExecSpace("ServerOnly")
 	method boolean ValidateDictionary(table dictionary)
-		if type(dictionary) ~= "table" or not self:IsArrayTable(dictionary) then return false end
+		-- Validates dictionary before dependent work continues.
+		if type(dictionary) ~= "table" or not self:IsArrayTable(dictionary) then
+			return false
+		end
 		local seen = {}
 		for _, value in ipairs(dictionary) do
-			if type(value) ~= "string" or seen[value] == true then return false end
+			if type(value) ~= "string" or seen[value] == true then
+				return false
+			end
 			seen[value] = true
 		end
 		return true
@@ -40,6 +51,7 @@ script LegacyPersistencePackedCodecLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table DecodePayload(string raw, table descriptor)
+		-- Builds payload from validated input without changing authority.
 		if raw == nil or raw == "" or descriptor == nil then
 			return { ok = false, code = "PERSIST_CODEC_INPUT", logicalJson = "", needsRewrite = false }
 		end
@@ -62,7 +74,7 @@ script LegacyPersistencePackedCodecLogic extends Logic
 			or type(wrapper.payload) ~= "table" then
 			return { ok = false, code = "PERSIST_CODEC_WRAPPER", logicalJson = "", needsRewrite = false }
 		end
-		
+
 		-- Legacy migration is deliberately iterative. Old recursive decoding took more
 		-- than ten seconds for a normal roster and could outlive the client load poll.
 		local holder = {}
@@ -157,7 +169,9 @@ script LegacyPersistencePackedCodecLogic extends Logic
 							depth = frame.depth + 1
 						}
 					end
-					if code ~= "OK" then break end
+					if code ~= "OK" then
+						break
+					end
 				end
 			end
 		end

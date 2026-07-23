@@ -3,21 +3,31 @@ script ExpeditionDispatchSelectionPolicyLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method string CharacterName(table character)
-		if character == nil then return _PresentationCopyCatalogLogic:Text("ui.dispatch.033") end
-		if character.displayName ~= nil and character.displayName ~= "" then return character.displayName end
+		-- Evaluates character name without presentation side effects.
+		if character == nil then
+			return _PresentationCopyCatalogLogic:Text("ui.dispatch.033")
+		end
+		if character.displayName ~= nil and character.displayName ~= "" then
+			return character.displayName
+		end
 		return character.characterId or _PresentationCopyCatalogLogic:Text("ui.dispatch.033")
 	end
 
 	@ExecSpace("ClientOnly")
 	method table BuildRosterCharacters(table snapshot)
+		-- Builds roster characters from validated input without changing authority.
 		local result = {}
 		for _, character in ipairs(snapshot ~= nil and snapshot.characters or {}) do
-			if character.retired ~= true then table.insert(result, character) end
+			if character.retired ~= true then
+				table.insert(result, character)
+			end
 		end
 		table.sort(result, function(a, b)
 			local left = self:CharacterName(a)
 			local right = self:CharacterName(b)
-			if left == right then return (a.characterId or "") < (b.characterId or "") end
+			if left == right then
+				return (a.characterId or "") < (b.characterId or "")
+			end
 			return left < right
 		end)
 		return result
@@ -25,23 +35,32 @@ script ExpeditionDispatchSelectionPolicyLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method table FindRosterCharacter(table snapshot, string characterId)
+		-- Returns roster character for the current caller.
 		for _, character in ipairs(snapshot ~= nil and snapshot.characters or {}) do
-			if character.characterId == characterId then return character end
+			if character.characterId == characterId then
+				return character
+			end
 		end
 		return nil
 	end
 
 	@ExecSpace("ClientOnly")
 	method boolean ContainsMember(table selectedMemberIds, string characterId)
+		-- Evaluates contains member without presentation side effects.
 		for _, selectedId in ipairs(selectedMemberIds or {}) do
-			if selectedId == characterId then return true end
+			if selectedId == characterId then
+				return true
+			end
 		end
 		return false
 	end
 
 	@ExecSpace("ClientOnly")
 	method boolean IsCharacterLockingJob(table job)
-		if job == nil then return false end
+		-- Returns whether the current state satisfies the character locking job condition.
+		if job == nil then
+			return false
+		end
 		return job.state == "RUNNING" or job.state == "READY" or job.state == "DISPATCHED"
 			or job.state == "CLAIMABLE" or job.state == "SIMULATING"
 	end
@@ -49,23 +68,36 @@ script ExpeditionDispatchSelectionPolicyLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method boolean IsCanonicalManualRunLock(table snapshot, table character)
 		-- Treats ActiveRun as the canonical owner so terminal or orphaned runLockId values cannot block dispatch.
-		if character == nil or character.runLockId == nil or character.runLockId == "" then return false end
+		if character == nil or character.runLockId == nil or character.runLockId == "" then
+			return false
+		end
 		local activeRun = snapshot ~= nil and snapshot.activeRun or nil
 		if activeRun == nil or (activeRun.state ~= "ACTIVE_WAITING_INPUT"
-			and activeRun.state ~= "FINISHED_UNCLAIMED") then return false end
+			and activeRun.state ~= "FINISHED_UNCLAIMED") then
+			return false
+		end
 		local run = activeRun.run
-		if run == nil or run.runId ~= character.runLockId then return false end
+		if run == nil or run.runId ~= character.runLockId then
+			return false
+		end
 		for _, memberId in ipairs(run.memberIds or {}) do
-			if memberId == character.characterId then return true end
+			if memberId == character.characterId then
+				return true
+			end
 		end
 		return false
 	end
 
 	@ExecSpace("ClientOnly")
 	method string GetSquadJobLockReason(table snapshot, table squad)
-		if snapshot == nil or squad == nil then return "" end
+		-- Returns squad job lock reason for the current caller.
+		if snapshot == nil or squad == nil then
+			return ""
+		end
 		local members = {}
-		for _, characterId in ipairs(squad.memberIds or {}) do members[characterId] = true end
+		for _, characterId in ipairs(squad.memberIds or {}) do
+			members[characterId] = true
+		end
 		for key, job in pairs(snapshot.pendingJobs or {}) do
 			if key ~= "schemaVersion" and job.jobType == "AUTO_EXPLORATION" and job.snapshot ~= nil
 				and job.snapshot.squadId ~= squad.squadId and self:IsCharacterLockingJob(job) then
@@ -81,15 +113,26 @@ script ExpeditionDispatchSelectionPolicyLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method string CharacterLockLabel(table snapshot, table character)
-		if character == nil or character.retired == true then return _PresentationCopyCatalogLogic:Text("ui.dispatch.034") end
-		if character.injury ~= nil and character.injury.severity == "HEAVY" then return _PresentationCopyCatalogLogic:Text("ui.dispatch.035") end
-		if self:IsCanonicalManualRunLock(snapshot, character) then return _PresentationCopyCatalogLogic:Text("ui.dispatch.036") end
-		if character.pendingLevelUps ~= nil and (character.pendingLevelUps.count or 0) > 0 then return _PresentationCopyCatalogLogic:Text("ui.dispatch.037") end
+		-- Evaluates character lock label without presentation side effects.
+		if character == nil or character.retired == true then
+			return _PresentationCopyCatalogLogic:Text("ui.dispatch.034")
+		end
+		if character.injury ~= nil and character.injury.severity == "HEAVY" then
+			return _PresentationCopyCatalogLogic:Text("ui.dispatch.035")
+		end
+		if self:IsCanonicalManualRunLock(snapshot, character) then
+			return _PresentationCopyCatalogLogic:Text("ui.dispatch.036")
+		end
+		if character.pendingLevelUps ~= nil and (character.pendingLevelUps.count or 0) > 0 then
+			return _PresentationCopyCatalogLogic:Text("ui.dispatch.037")
+		end
 		for key, job in pairs(snapshot ~= nil and snapshot.pendingJobs or {}) do
 			if key ~= "schemaVersion" and self:IsCharacterLockingJob(job) then
 				if job.snapshot ~= nil then
 					for _, memberId in ipairs(job.snapshot.memberIds or {}) do
-						if memberId == character.characterId then return _PresentationCopyCatalogLogic:Text("ui.dispatch.036") end
+						if memberId == character.characterId then
+							return _PresentationCopyCatalogLogic:Text("ui.dispatch.036")
+						end
 					end
 				elseif job.characterId == character.characterId then
 					return _PresentationCopyCatalogLogic:Text("ui.dispatch.038")
@@ -108,6 +151,7 @@ script ExpeditionDispatchSelectionPolicyLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method string InjuryLabel(string severity)
+		-- Evaluates injury label without presentation side effects.
 		local labels = {
 			NONE = _PresentationCopyCatalogLogic:Text("ui.dispatch.039"),
 			LIGHT = _PresentationCopyCatalogLogic:Text("ui.dispatch.040"),
@@ -118,40 +162,64 @@ script ExpeditionDispatchSelectionPolicyLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method string EquipmentDisplayName(table item)
-		if item ~= nil and item.displayName ~= nil and item.displayName ~= "" then return item.displayName end
+		-- Evaluates equipment display name without presentation side effects.
+		if item ~= nil and item.displayName ~= nil and item.displayName ~= "" then
+			return item.displayName
+		end
 		local templateId = item ~= nil and (item.templateId or "") or ""
-		if templateId == nil or templateId == "" then return _PresentationCopyCatalogLogic:Text("ui.dispatch.042") end
+		if templateId == nil or templateId == "" then
+			return _PresentationCopyCatalogLogic:Text("ui.dispatch.042")
+		end
 		return _PresentationCopyCatalogLogic:Text("ui.dispatch.043") .. string.gsub(templateId, "_", " ")
 	end
 
 	@ExecSpace("ClientOnly")
 	method string DisplayEquippedItem(table snapshot, string itemId)
-		if itemId == nil or itemId == "" then return _PresentationCopyCatalogLogic:Text("ui.dispatch.039") end
+		-- Evaluates display equipped item without presentation side effects.
+		if itemId == nil or itemId == "" then
+			return _PresentationCopyCatalogLogic:Text("ui.dispatch.039")
+		end
 		local inventory = snapshot ~= nil and snapshot.inventory or nil
 		local item = inventory ~= nil and inventory.items ~= nil and inventory.items[itemId] or nil
-		if item == nil then return _PresentationCopyCatalogLogic:Text("ui.dispatch.041") end
+		if item == nil then
+			return _PresentationCopyCatalogLogic:Text("ui.dispatch.041")
+		end
 		return self:EquipmentDisplayName(item)
 	end
 
 	@ExecSpace("ClientOnly")
 	method string ToggleMember(table snapshot, table selectedMemberIds, string characterId, string lockLabel)
-		if lockLabel ~= "" then return "LOCKED" end
+		-- Evaluates toggle member without presentation side effects.
+		if lockLabel ~= "" then
+			return "LOCKED"
+		end
 		local squadRules = snapshot ~= nil and snapshot.squadRules or nil
 		local memberRequired = squadRules ~= nil and (squadRules.regularMemberRequired or 0) or 0
-		if memberRequired <= 0 then return "RULES_UNAVAILABLE" end
+		if memberRequired <= 0 then
+			return "RULES_UNAVAILABLE"
+		end
 		if self:ContainsMember(selectedMemberIds, characterId) then
 			for selectedIndex, selectedId in ipairs(selectedMemberIds) do
-				if selectedId == characterId then table.remove(selectedMemberIds, selectedIndex) break end
+				if selectedId == characterId then
+					table.remove(selectedMemberIds, selectedIndex)
+					break
+				end
 			end
 			return "CHANGED"
 		end
-		if #selectedMemberIds >= memberRequired then return "LIMIT_REACHED" end
+		if #selectedMemberIds >= memberRequired then
+			return "LIMIT_REACHED"
+		end
 		table.insert(selectedMemberIds, characterId)
 		return "CHANGED"
 	end
 
 	@ExecSpace("ClientOnly")
-	method table BuildMemberSelection(table snapshot, table rosterCharacters, table selectedMemberIds, string selectedDetailCharacterId)
+	method table BuildMemberSelection(table snapshot,
+		table rosterCharacters,
+		table selectedMemberIds,
+		string selectedDetailCharacterId)
+		-- Builds member selection from validated input without changing authority.
 		local squadRules = snapshot ~= nil and snapshot.squadRules or nil
 		local memberRequired = squadRules ~= nil and (squadRules.regularMemberRequired or 0) or 0
 		local entries = {}
@@ -180,7 +248,11 @@ script ExpeditionDispatchSelectionPolicyLogic extends Logic
 			entries = entries,
 			detailCharacter = detailCharacter,
 			selectedDetailCharacterId = detailCharacter ~= nil and detailCharacter.characterId or selectedDetailCharacterId,
-			selectionText = _PresentationCopyCatalogLogic:Text("ui.dispatch.069") .. tostring(#(selectedMemberIds or {})) .. " / " .. tostring(memberRequired)
+			selectionText = _PresentationCopyCatalogLogic:Text("ui.dispatch.069")
+				.. tostring(#(selectedMemberIds
+				or {}))
+				.. " / "
+				.. tostring(memberRequired)
 				.. (#selectedNames > 0 and (" · " .. table.concat(selectedNames, ", ")) or ""),
 			confirmEnabled = memberRequired > 0 and #(selectedMemberIds or {}) == memberRequired,
 			detailText = _PresentationCopyCatalogLogic:Text("ui.dispatch.070")
@@ -189,6 +261,7 @@ script ExpeditionDispatchSelectionPolicyLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method table BuildCharacterDetail(table snapshot, table character)
+		-- Builds character detail from validated input without changing authority.
 		if character == nil then
 			return { hasCharacter = false, name = _PresentationCopyCatalogLogic:Text("ui.dispatch.045") }
 		end
@@ -202,7 +275,10 @@ script ExpeditionDispatchSelectionPolicyLogic extends Logic
 			hasCharacter = true,
 			character = character,
 			name = self:CharacterName(character) .. "  Lv." .. tostring(character.level or 1),
-			status = _PresentationCopyCatalogLogic:Text("ui.dispatch.046") .. (lock ~= "" and lock or _PresentationCopyCatalogLogic:Text("ui.dispatch.047"))
+			status = _PresentationCopyCatalogLogic:Text("ui.dispatch.046")
+				.. (lock ~= ""
+				and lock
+				or _PresentationCopyCatalogLogic:Text("ui.dispatch.047"))
 				.. _PresentationCopyCatalogLogic:Text("ui.dispatch.048") .. self:InjuryLabel(injury)
 				.. _PresentationCopyCatalogLogic:Text("ui.dispatch.049") .. tostring(character.promotion or 0)
 				.. _PresentationCopyCatalogLogic:Text("ui.dispatch.050") .. tostring(character.potential or 0)

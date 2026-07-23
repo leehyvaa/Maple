@@ -10,7 +10,9 @@ script ManualExplorationBossDomainLogic extends Logic
 		local skillBonusBp = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_HIDDEN_BOSS_SKILL_STONE_BONUS_BP")
 		local equipmentBonusBp = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_HIDDEN_BOSS_EQUIPMENT_BONUS_BP")
 		local hidden = run.environment.hiddenBoss
-		if hidden == nil then return end
+		if hidden == nil then
+			return
+		end
 		if won then
 			hidden.active = false
 			hidden.defeated = true
@@ -52,9 +54,15 @@ script ManualExplorationBossDomainLogic extends Logic
 				participants = { schemaVersion = 1 } }
 			run.environment.bossSession = session
 		end
-		if session.status ~= "IDLE" and session.status ~= "ENGAGED" then return false end
-		if session.participants[party.partyId] ~= nil then return true end
-		if #(session.participantOrder or {}) >= (session.maxParties or maxParties) then return false end
+		if session.status ~= "IDLE" and session.status ~= "ENGAGED" then
+			return false
+		end
+		if session.participants[party.partyId] ~= nil then
+			return true
+		end
+		if #(session.participantOrder or {}) >= (session.maxParties or maxParties) then
+			return false
+		end
 		if session.status == "IDLE" then
 			session.status = "ENGAGED"
 			session.startTurn = run.turn
@@ -62,7 +70,9 @@ script ManualExplorationBossDomainLogic extends Logic
 			session.sharedBossHp = run.environment.bossHp
 		end
 		local entry = { partyId = party.partyId, joinedTurn = run.turn, state = "ENGAGED",
-			power = _ExplorationRunQueryLogic:PartyPower(party), actionGauge = party.actionGauge or 0, mobility = party.mobility or 0,
+			power = _ExplorationRunQueryLogic:PartyPower(party),
+				actionGauge = party.actionGauge or 0,
+				mobility = party.mobility or 0,
 			joinedElapsedTicks = math.max(0, run.turn - (session.startTurn or run.turn)),
 			contributionBp = 0, rewardEligible = false, battleResolved = false, battleWon = false }
 		session.participants[party.partyId] = entry
@@ -107,7 +117,9 @@ script ManualExplorationBossDomainLogic extends Logic
 		self:RegisterBossParticipant(run, resolvingParty)
 		local session = run.environment.bossSession
 		local entry = session.participants[resolvingParty.partyId]
-		if entry == nil then return end
+		if entry == nil then
+			return
+		end
 		entry.battleResolved = true
 		entry.battleWon = won
 		entry.metrics = self:GetBossContributionMetrics(resolvingParty)
@@ -115,7 +127,9 @@ script ManualExplorationBossDomainLogic extends Logic
 		resolvingParty.bossEngaged = true
 		resolvingParty.bossBattleWon = won
 		session.battleResolvedCount = (session.battleResolvedCount or 0) + 1
-		if won then session.battleSuccessCount = (session.battleSuccessCount or 0) + 1 end
+		if won then
+			session.battleSuccessCount = (session.battleSuccessCount or 0) + 1
+		end
 		local damageProxy = math.max(_ExplorationRuleCatalogLogic:GetInteger("MANUAL_BOSS_MIN_DAMAGE"),
 			math.floor((entry.metrics.damage or entry.power or 0)
 				/ _ExplorationRuleCatalogLogic:GetInteger("MANUAL_BOSS_DAMAGE_PROXY_DIVISOR")))
@@ -132,10 +146,14 @@ script ManualExplorationBossDomainLogic extends Logic
 	method void AdvanceBossSession(table run)
 		-- Implements the AdvanceBossSession responsibility behind the manual exploration facade.
 		local session = run.environment ~= nil and run.environment.bossSession or nil
-		if session == nil or session.status ~= "ENGAGED" then return end
+		if session == nil or session.status ~= "ENGAGED" then
+			return
+		end
 		session.elapsedTicks = math.max(0, run.turn - (session.startTurn or run.turn))
 		session.remainingTicks = math.max(0, (session.endTurn or run.turn) - run.turn)
-		if session.remainingTicks > 0 then return end
+		if session.remainingTicks > 0 then
+			return
+		end
 		self:FinalizeSharedBossSession(run, (session.battleSuccessCount or 0) > 0)
 	end
 
@@ -148,7 +166,9 @@ script ManualExplorationBossDomainLogic extends Logic
 		local healingWeight = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_BOSS_CONTRIBUTION_HEALING_WEIGHT")
 		local durationDefault = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_BOSS_SESSION_DURATION_TICKS")
 		local session = run.environment.bossSession
-		if session == nil or session.status ~= "ENGAGED" then return end
+		if session == nil or session.status ~= "ENGAGED" then
+			return
+		end
 		local totalDamage = 0
 		local totalTanking = 0
 		local totalHealing = 0
@@ -176,9 +196,15 @@ script ManualExplorationBossDomainLogic extends Logic
 			local metrics = entry.metrics
 			local scoreBp = 0
 			if activeWeight > 0 then
-				if totalDamage > 0 then scoreBp += math.floor(metrics.damage * damageWeight * bpFull / (totalDamage * activeWeight)) end
-				if totalTanking > 0 then scoreBp += math.floor(metrics.tanking * tankingWeight * bpFull / (totalTanking * activeWeight)) end
-				if totalHealing > 0 then scoreBp += math.floor(metrics.healing * healingWeight * bpFull / (totalHealing * activeWeight)) end
+				if totalDamage > 0 then
+					scoreBp += math.floor(metrics.damage * damageWeight * bpFull / (totalDamage * activeWeight))
+				end
+				if totalTanking > 0 then
+					scoreBp += math.floor(metrics.tanking * tankingWeight * bpFull / (totalTanking * activeWeight))
+				end
+				if totalHealing > 0 then
+					scoreBp += math.floor(metrics.healing * healingWeight * bpFull / (totalHealing * activeWeight))
+				end
 			end
 			entry.preliminaryContributionBp = scoreBp
 			preliminaryTotal += scoreBp

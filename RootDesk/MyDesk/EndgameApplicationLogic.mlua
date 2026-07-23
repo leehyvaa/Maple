@@ -3,7 +3,8 @@ script EndgameApplicationLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table ToAllianceClientResult(table result, string viewerProfileCode)
-		-- Projects a storage/application result into an RPC-safe DTO without ProfileCode, seeds, raw snapshots, or operation maps.
+		-- Projects a storage/application result into an RPC-safe DTO without ProfileCode or seeds.
+		-- Raw snapshots and operation maps never cross this boundary.
 		local safe = {
 			ok = result.ok, code = result.code or "OK", duplicate = result.duplicate == true,
 			retryable = result.retryable == true, durable = result.durable == true,
@@ -11,21 +12,29 @@ script EndgameApplicationLogic extends Logic
 			itemId = result.itemId, newlyUnlocked = result.newlyUnlocked == true,
 			deliveryStatus = result.deliveryStatus, personalSaveOk = result.personalSaveOk
 		}
-		if result.alliance ~= nil then safe.alliance = _AllianceLogic:BuildClientDto(result.alliance, viewerProfileCode) end
-		if result.dispatch ~= nil then safe.dispatch = _AllianceLogic:BuildWarDto(result.dispatch, viewerProfileCode) end
+		if result.alliance ~= nil then
+			safe.alliance = _AllianceLogic:BuildClientDto(result.alliance, viewerProfileCode)
+		end
+		if result.dispatch ~= nil then
+			safe.dispatch = _AllianceLogic:BuildWarDto(result.dispatch, viewerProfileCode)
+		end
 		return safe
 	end
 
 	@ExecSpace("ServerOnly")
 	method table ReadAllianceAggregate(string allianceId)
+		-- Executes read alliance aggregate and returns a stable operation result.
 		local loaded = _SharedEndgameStorageLogic:GetAlliance(allianceId)
-		if not loaded.ok then return loaded end
+		if not loaded.ok then
+			return loaded
+		end
 		_AllianceLogic:EnsureSchema(loaded.alliance)
 		return loaded
 	end
 
 	@ExecSpace("ServerOnly")
 	method table AllianceCommandResult(table command, table alliance, boolean durable, integer attempts)
+		-- Executes alliance command result and returns a stable operation result.
 		return { ok = true, code = "OK", duplicate = command.duplicate == true,
 			alliance = alliance, dispatch = command.dispatch, reward = command.reward,
 			score = command.score, scoreBreakdown = command.scoreBreakdown,
@@ -36,16 +45,27 @@ script EndgameApplicationLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method table ApplyAllianceCommand(table alliance, string memberProfileCode, string action, any argument, integer amount, string operationId)
+	method table ApplyAllianceCommand(table alliance,
+		string memberProfileCode,
+		string action,
+		any argument,
+		integer amount,
+		string operationId)
 		-- This is the domain-command adapter. The persistence port never imports AllianceLogic.
 		_AllianceLogic:EnsureSchema(alliance)
 		alliance.warDispatches = alliance.warDispatches or { schemaVersion = 1 }
 		if action == "DONATE_COMMIT" then
 			return _AllianceLogic:Donate(alliance, memberProfileCode, amount, operationId)
 		end
-		if action == "JOIN" then return _AllianceLogic:Join(alliance, memberProfileCode, tostring(argument)) end
-		if action == "LEAVE" then return _AllianceLogic:Leave(alliance, memberProfileCode) end
-		if action == "ATTEND" then return _AllianceLogic:Attend(alliance, memberProfileCode, argument.dayId) end
+		if action == "JOIN" then
+			return _AllianceLogic:Join(alliance, memberProfileCode, tostring(argument))
+		end
+		if action == "LEAVE" then
+			return _AllianceLogic:Leave(alliance, memberProfileCode)
+		end
+		if action == "ATTEND" then
+			return _AllianceLogic:Attend(alliance, memberProfileCode, argument.dayId)
+		end
 		if action == "MISSION" then
 			return _AllianceLogic:CompleteMission(alliance, memberProfileCode, argument.canonicalId, argument.score)
 		end
@@ -65,7 +85,9 @@ script EndgameApplicationLogic extends Logic
 		end
 		if action == "WAR_CLAIM" then
 			local dispatch = alliance.warDispatches[argument.warId]
-			if dispatch == nil then return { ok = false, code = "WAR_NOT_FOUND" } end
+			if dispatch == nil then
+				return { ok = false, code = "WAR_NOT_FOUND" }
+			end
 			return _AllianceLogic:ClaimWarResult(dispatch, memberProfileCode, 0, operationId, false)
 		end
 		if action == "CHAT_SEND" then
@@ -85,33 +107,48 @@ script EndgameApplicationLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table ResolveAllianceCommandArgument(string action, any argument)
+		-- Executes resolve alliance command argument and returns a stable operation result.
 		if action == "ATTEND" then
 			return { ok = true, value = { dayId = "D" .. tostring(math.floor(DateTime.UtcNow.Elapsed
 				/ _AllianceCatalogLogic:GetRuleInteger("UTC_DAY_MILLISECONDS"))) } }
 		end
 		if action == "MISSION" then
 			local definition = _AllianceLogic:ResolveMissionDefinition(tostring(argument), DateTime.UtcNow.Elapsed)
-			if not definition.ok then return definition end
+			if not definition.ok then
+				return definition
+			end
 			return { ok = true, value = definition }
 		end
 		if action == "SHOP" then
 			local definition = _AllianceLogic:GetShopDefinition(tostring(argument))
-			if not definition.ok then return definition end
+			if not definition.ok then
+				return definition
+			end
 			return { ok = true, value = definition }
 		end
 		return { ok = true, value = argument }
 	end
 
 	@ExecSpace("ServerOnly")
-	method table ExecuteAllianceCommand(string allianceId, string memberProfileCode, string action, any argument, integer amount, string operationId)
+	method table ExecuteAllianceCommand(string allianceId,
+		string memberProfileCode,
+		string action,
+		any argument,
+		integer amount,
+		string operationId)
 		-- Re-applies the same idempotent command after every CAS conflict. This keeps
 		-- retry policy above storage while preserving the original aggregate semantics.
 		local trusted = self:ResolveAllianceCommandArgument(action, argument)
-		if not trusted.ok then trusted.durable = _SharedEndgameStorageLogic:IsDurableRelease() return trusted end
+		if not trusted.ok then
+			trusted.durable = _SharedEndgameStorageLogic:IsDurableRelease()
+			return trusted
+		end
 		local maxAttempts = _SharedEndgameStorageLogic:GetMaxCasRetries()
 		for attempt = 1, maxAttempts do
 			local loaded = self:ReadAllianceAggregate(allianceId)
-			if not loaded.ok then return loaded end
+			if not loaded.ok then
+				return loaded
+			end
 			local command = self:ApplyAllianceCommand(loaded.alliance, memberProfileCode,
 				action, trusted.value, amount, operationId)
 			if not command.ok then
@@ -126,7 +163,9 @@ script EndgameApplicationLogic extends Logic
 			if saved.ok then
 				return self:AllianceCommandResult(command, loaded.alliance, saved.durable == true, attempt)
 			end
-			if not saved.conflict then return saved end
+			if not saved.conflict then
+				return saved
+			end
 		end
 		return { ok = false, code = "CAS_RETRY_EXHAUSTED", retryable = true,
 			durable = _SharedEndgameStorageLogic:IsDurableRelease() }
@@ -152,7 +191,12 @@ script EndgameApplicationLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method table MutateAlliance(Entity owner, string allianceId, string action, string argument, integer amount, string clientActionId)
+	method table MutateAlliance(Entity owner,
+		string allianceId,
+		string action,
+		string argument,
+		integer amount,
+		string clientActionId)
 		-- Applies one alliance command while hiding global-storage details from callers.
 		local profileCode = owner.PlayerComponent.ProfileCode
 		local result = self:ExecuteAllianceCommand(allianceId, profileCode,
@@ -168,19 +212,31 @@ script EndgameApplicationLogic extends Logic
 		end
 		local profileCode = owner.PlayerComponent.ProfileCode
 		local current = self:ReadAllianceAggregate(allianceId)
-		if not current.ok then return self:ToAllianceClientResult(current, profileCode) end
-		if current.alliance.members[profileCode] == nil then return { ok = false, code = "MEMBER_NOT_FOUND" } end
+		if not current.ok then
+			return self:ToAllianceClientResult(current, profileCode)
+		end
+		if current.alliance.members[profileCode] == nil then
+			return { ok = false, code = "MEMBER_NOT_FOUND" }
+		end
 		local resources = owner:GetComponent("script.PlayerResourceComponent")
-		if resources == nil then return { ok = false, code = "ALLIANCE_RESOURCE_DOMAIN_MISSING", retryable = true } end
+		if resources == nil then
+			return { ok = false, code = "ALLIANCE_RESOURCE_DOMAIN_MISSING", retryable = true }
+		end
 		local debitUnitOfWork = _PersistenceUnitOfWorkLogic:Begin(owner, {
 			{ target = resources, domainKey = _PersistenceDomainRegistryLogic.ResourcesKey }
 		})
-		if not debitUnitOfWork.ok then return { ok = false, code = "ALLIANCE_RESOURCE_DOMAIN_MISSING", retryable = true } end
+		if not debitUnitOfWork.ok then
+			return { ok = false, code = "ALLIANCE_RESOURCE_DOMAIN_MISSING", retryable = true }
+		end
 		local financialOperationId = "alliance-donate:" .. clientActionId
 		local fingerprint = "DONATE|" .. allianceId .. "|" .. profileCode .. "|" .. tostring(amount)
 		local debit = resources:BeginWalletDebit(financialOperationId, fingerprint, { expedition_token = amount })
-		if not debit.ok then return { ok = false, code = debit.code, retryable = false } end
-		if debit.status == "COMPENSATED" then return { ok = false, code = "DONATION_COMPENSATED", retryable = false } end
+		if not debit.ok then
+			return { ok = false, code = debit.code, retryable = false }
+		end
+		if debit.status == "COMPENSATED" then
+			return { ok = false, code = "DONATION_COMPENSATED", retryable = false }
+		end
 		if debit.mutated then
 			local debitCommitted = _PersistenceUnitOfWorkLogic:Commit(debitUnitOfWork,
 				"ALLIANCE_DONATION_DEBIT", true, false)
@@ -207,7 +263,10 @@ script EndgameApplicationLogic extends Logic
 			end
 			local safeFailure = self:ToAllianceClientResult(rawResult, profileCode)
 			safeFailure.personalSaveOk = compensationSaved
-			if not compensationSaved then safeFailure.code = "DONATION_COMPENSATION_SAVE_FAILED" safeFailure.retryable = true end
+			if not compensationSaved then
+				safeFailure.code = "DONATION_COMPENSATION_SAVE_FAILED"
+				safeFailure.retryable = true
+			end
 			return safeFailure
 		end
 		local commitUnitOfWork = _PersistenceUnitOfWorkLogic:Begin(owner, {
@@ -217,7 +276,9 @@ script EndgameApplicationLogic extends Logic
 			return { ok = false, code = commitUnitOfWork.code, retryable = true, personalSaveOk = false }
 		end
 		local commit = resources:CommitWalletDebit(financialOperationId, fingerprint)
-		if not commit.ok then return { ok = false, code = commit.code, retryable = true, personalSaveOk = false } end
+		if not commit.ok then
+			return { ok = false, code = commit.code, retryable = true, personalSaveOk = false }
+		end
 		local commitSaved = true
 		if commit.mutated then
 			local committed = _PersistenceUnitOfWorkLogic:Commit(commitUnitOfWork,
@@ -226,7 +287,11 @@ script EndgameApplicationLogic extends Logic
 		end
 		local safe = self:ToAllianceClientResult(rawResult, profileCode)
 		safe.personalSaveOk = commitSaved
-		if not commitSaved then safe.ok = false safe.code = "DONATION_COMMIT_SAVE_FAILED" safe.retryable = true end
+		if not commitSaved then
+			safe.ok = false
+			safe.code = "DONATION_COMMIT_SAVE_FAILED"
+			safe.retryable = true
+		end
 		log("DE-ALLIANCE DONATION amount=" .. tostring(amount) .. " duplicate=" .. tostring(rawResult.duplicate == true)
 			.. " walletSaved=" .. tostring(commitSaved))
 		return safe
@@ -255,7 +320,11 @@ script EndgameApplicationLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method table FailAllianceShopReservation(string profileCode, string allianceId, string itemId, string clientActionId, string failureCode)
+	method table FailAllianceShopReservation(string profileCode,
+		string allianceId,
+		string itemId,
+		string clientActionId,
+		string failureCode)
 		-- Refunds contribution for an in-request Resources failure while retaining the cancelled operation fingerprint.
 		local cancellation = self:ExecuteAllianceCommand(allianceId, profileCode,
 			"SHOP_CANCEL", itemId, 0, clientActionId)
@@ -272,24 +341,40 @@ script EndgameApplicationLogic extends Logic
 		-- Reserves the server-catalogued claim, saves its real wallet grant, then acknowledges delivery.
 		local profileCode = owner.PlayerComponent.ProfileCode
 		local reservation = self:ExecuteAllianceCommand(allianceId, profileCode, "SHOP", itemId, 0, clientActionId)
-		if not reservation.ok then return self:ToAllianceClientResult(reservation, profileCode) end
+		if not reservation.ok then
+			return self:ToAllianceClientResult(reservation, profileCode)
+		end
 		if reservation.grant == nil or reservation.shopFingerprint == nil or reservation.shopFingerprint == "" then
-			return self:FailAllianceShopReservation(profileCode, allianceId, itemId, clientActionId, "ALLIANCE_SHOP_GRANT_INVALID")
+			return self:FailAllianceShopReservation(profileCode,
+				allianceId,
+				itemId,
+				clientActionId,
+				"ALLIANCE_SHOP_GRANT_INVALID")
 		end
 		local resources = owner:GetComponent("script.PlayerResourceComponent")
 		if resources == nil then
-			return self:FailAllianceShopReservation(profileCode, allianceId, itemId, clientActionId, "ALLIANCE_RESOURCE_DOMAIN_MISSING")
+			return self:FailAllianceShopReservation(profileCode,
+				allianceId,
+				itemId,
+				clientActionId,
+				"ALLIANCE_RESOURCE_DOMAIN_MISSING")
 		end
 		local grantUnitOfWork = _PersistenceUnitOfWorkLogic:Begin(owner, {
 			{ target = resources, domainKey = _PersistenceDomainRegistryLogic.ResourcesKey }
 		})
 		if not grantUnitOfWork.ok then
-			return self:FailAllianceShopReservation(profileCode, allianceId, itemId, clientActionId, "ALLIANCE_RESOURCE_DOMAIN_MISSING")
+			return self:FailAllianceShopReservation(profileCode,
+				allianceId,
+				itemId,
+				clientActionId,
+				"ALLIANCE_RESOURCE_DOMAIN_MISSING")
 		end
 		local financialOperationId = "alliance-shop:" .. clientActionId
 		local fingerprint = "SHOP|" .. allianceId .. "|" .. profileCode .. "|" .. reservation.shopFingerprint
 		local grant = resources:GrantWalletOperation(financialOperationId, fingerprint, reservation.grant)
-		if not grant.ok then return self:FailAllianceShopReservation(profileCode, allianceId, itemId, clientActionId, grant.code) end
+		if not grant.ok then
+			return self:FailAllianceShopReservation(profileCode, allianceId, itemId, clientActionId, grant.code)
+		end
 		local grantSaved = true
 		if grant.mutated then
 			local grantCommitted = _PersistenceUnitOfWorkLogic:Commit(grantUnitOfWork,
@@ -304,7 +389,10 @@ script EndgameApplicationLogic extends Logic
 			"SHOP_ACK", itemId, 0, clientActionId)
 		local safe = self:ToAllianceClientResult(acknowledgement, profileCode)
 		safe.personalSaveOk = grantSaved
-		if not acknowledgement.ok then safe.ok = false safe.retryable = true end
+		if not acknowledgement.ok then
+			safe.ok = false
+			safe.retryable = true
+		end
 		log("DE-ALLIANCE SHOP item=" .. itemId .. " reservedDuplicate=" .. tostring(reservation.duplicate == true)
 			.. " grantDuplicate=" .. tostring(grant.duplicate == true) .. " walletSaved=" .. tostring(grantSaved)
 			.. " delivery=" .. tostring(acknowledgement.deliveryStatus or "PENDING"))
@@ -316,8 +404,12 @@ script EndgameApplicationLogic extends Logic
 		-- Returns the bounded chat, notice, identity, and war DTO only to an authenticated alliance member.
 		local profileCode = owner.PlayerComponent.ProfileCode
 		local result = self:ReadAllianceAggregate(allianceId)
-		if not result.ok then return self:ToAllianceClientResult(result, profileCode) end
-		if result.alliance.members[profileCode] == nil then return { ok = false, code = "MEMBER_NOT_FOUND" } end
+		if not result.ok then
+			return self:ToAllianceClientResult(result, profileCode)
+		end
+		if result.alliance.members[profileCode] == nil then
+			return { ok = false, code = "MEMBER_NOT_FOUND" }
+		end
 		return self:ToAllianceClientResult(result, profileCode)
 	end
 
@@ -341,7 +433,8 @@ script EndgameApplicationLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table UnlockAndSelectAllianceIdentity(Entity owner, string allianceId, string itemId, string clientActionId)
-		-- Requests one allow-listed non-combat identity unlock/selection while all costs and prerequisites remain server-owned.
+		-- Requests one allow-listed non-combat identity unlock or selection.
+		-- All costs and prerequisites remain server-owned.
 		local profileCode = owner.PlayerComponent.ProfileCode
 		local result = self:ExecuteAllianceCommand(allianceId, profileCode, "IDENTITY_UNLOCK_SELECT",
 			{ itemId = itemId, nowUtcMs = DateTime.UtcNow.Elapsed }, 0, clientActionId)
@@ -356,11 +449,26 @@ script EndgameApplicationLogic extends Logic
 		local characters = owner:GetComponent("script.CharacterDataComponent")
 		local characterData = characters:GetData()
 		local inventory = owner:GetComponent("script.PlayerInventoryComponent")
-		local active = nil for _, squad in ipairs(squads.squads) do if squad.squadId == squads.activeSquadId then active = squad break end end
+		local active = nil
+		for _, squad in ipairs(squads.squads) do
+		if squad.squadId == squads.activeSquadId then
+		active = squad
+		break
+	end
+end
 		if active == nil or active.memberIds == nil
-			or #active.memberIds ~= _ChampionsLeagueCatalogLogic:GetRuleInteger("SOURCE_SQUAD_MEMBER_COUNT") then return nil end
-		local combatants = {} local power = 0
-		for _, characterId in ipairs(active.memberIds) do local snapshot = characters:BuildCombatantSnapshot(characterId, inventory) if snapshot == nil then return nil end table.insert(combatants, snapshot) power += snapshot.power end
+			or #active.memberIds ~= _ChampionsLeagueCatalogLogic:GetRuleInteger("SOURCE_SQUAD_MEMBER_COUNT") then
+			return nil
+		end
+		local combatants = {}
+		local power = 0
+		for _, characterId in ipairs(active.memberIds) do
+			local snapshot = characters:BuildCombatantSnapshot(characterId, inventory)
+			if snapshot == nil then
+			return nil
+		end table.insert(combatants, snapshot)
+			power += snapshot.power
+		end
 		local core = owner:GetComponent("script.PlayerCoreDataComponent")
 		local publicOwnerId = core ~= nil and core:GetOrCreatePublicOwnerId() or ""
 		return _AsyncSnapshotLogic:Publish({ publicOwnerId = publicOwnerId, squadName = active.squadId,
@@ -371,29 +479,43 @@ script EndgameApplicationLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table BuildSpecialFormationSnapshot(Entity owner, string formationKind)
 		-- Revalidates and freezes exactly four selected characters for RAID or CHAMPIONS consumption.
-		if not _SpecialFormationRulesLogic:IsFormationKind(formationKind) then return nil end
+		if not _SpecialFormationRulesLogic:IsFormationKind(formationKind) then
+			return nil
+		end
 		local squads = owner:GetComponent("script.SquadDataComponent")
 		local characters = owner:GetComponent("script.CharacterDataComponent")
 		local inventory = owner:GetComponent("script.PlayerInventoryComponent")
 		local pendingJobs = owner:GetComponent("script.PendingJobComponent")
 		local core = owner:GetComponent("script.PlayerCoreDataComponent")
-		if squads == nil or characters == nil or inventory == nil or pendingJobs == nil or core == nil then return nil end
+		if squads == nil or characters == nil or inventory == nil or pendingJobs == nil or core == nil then
+			return nil
+		end
 		local squadData = squads:GetData()
 		local characterData = characters:GetData()
-		if squadData == nil or characterData == nil then return nil end
+		if squadData == nil or characterData == nil then
+			return nil
+		end
 		local migration = _SpecialFormationRulesLogic:EnsureSchema(squadData)
-		if not migration.ok then return nil end
+		if not migration.ok then
+			return nil
+		end
 		local formation = squadData.specialFormations[formationKind]
 		local shape = _SpecialFormationRulesLogic:ValidateMemberIds(formationKind,
 			formation ~= nil and formation.memberIds or nil)
-		if not shape.ok then return nil end
+		if not shape.ok then
+			return nil
+		end
 		local combatants = {}
 		local power = 0
 		for _, characterId in ipairs(formation.memberIds) do
 			local eligibility = characters:GetEligibility(characterId, pendingJobs)
-			if not eligibility.ok then return nil end
+			if not eligibility.ok then
+				return nil
+			end
 			local snapshot = characters:BuildCombatantSnapshot(characterId, inventory)
-			if snapshot == nil then return nil end
+			if snapshot == nil then
+				return nil
+			end
 			table.insert(combatants, snapshot)
 			power += snapshot.power or 0
 		end
@@ -413,7 +535,9 @@ script EndgameApplicationLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table BuildSeasonRegistration(Entity owner, string league, integer nowUtcMs)
 		-- Freezes CHAMPIONS_A/B: two distinct selected regular squads, each expanded to four with one reserve.
-		if league ~= "MAJOR" and league ~= "MINOR" then return { ok = false, code = "CHAMPIONS_LEAGUE_INVALID" } end
+		if league ~= "MAJOR" and league ~= "MINOR" then
+			return { ok = false, code = "CHAMPIONS_LEAGUE_INVALID" }
+		end
 		local squads = owner:GetComponent("script.SquadDataComponent")
 		local characters = owner:GetComponent("script.CharacterDataComponent")
 		local inventory = owner:GetComponent("script.PlayerInventoryComponent")
@@ -423,9 +547,13 @@ script EndgameApplicationLogic extends Logic
 			return { ok = false, code = "CHAMPIONS_DOMAIN_MISSING" }
 		end
 		local squadData = squads:GetData()
-		if squadData == nil then return { ok = false, code = "LOAD_NOT_READY" } end
+		if squadData == nil then
+			return { ok = false, code = "LOAD_NOT_READY" }
+		end
 		local migrated = _SpecialFormationRulesLogic:EnsureSchema(squadData)
-		if not migrated.ok then return { ok = false, code = migrated.code or "CHAMPIONS_FORMATION_INVALID" } end
+		if not migrated.ok then
+			return { ok = false, code = migrated.code or "CHAMPIONS_FORMATION_INVALID" }
+		end
 		local selected = {}
 		local usedCharacters = {}
 		local usedSources = {}
@@ -438,23 +566,38 @@ script EndgameApplicationLogic extends Logic
 				return { ok = false, code = "CHAMPIONS_TWO_FORMATIONS_REQUIRED" }
 			end
 			local sourceSquad = nil
-			for _, squad in ipairs(squadData.squads or {}) do if squad.squadId == formation.sourceSquadId then sourceSquad = squad break end end
+			for _, squad in ipairs(squadData.squads or {}) do
+				if squad.squadId == formation.sourceSquadId then
+					sourceSquad = squad
+					break
+				end
+			end
 			if sourceSquad == nil or #(sourceSquad.memberIds or {})
 				~= _ChampionsLeagueCatalogLogic:GetRuleInteger("SOURCE_SQUAD_MEMBER_COUNT") then
 				return { ok = false, code = "CHAMPIONS_SOURCE_SQUAD_INVALID" }
 			end
 			local memberSet = {}
-			for _, characterId in ipairs(memberIds) do memberSet[characterId] = true end
+			for _, characterId in ipairs(memberIds) do
+				memberSet[characterId] = true
+			end
 			for _, characterId in ipairs(sourceSquad.memberIds) do
-				if memberSet[characterId] ~= true then return { ok = false, code = "CHAMPIONS_SOURCE_MEMBERS_CHANGED" } end
+				if memberSet[characterId] ~= true then
+					return { ok = false, code = "CHAMPIONS_SOURCE_MEMBERS_CHANGED" }
+				end
 			end
 			local combatants = {}
 			for _, characterId in ipairs(memberIds) do
-				if usedCharacters[characterId] == true then return { ok = false, code = "CHAMPIONS_CHARACTER_DUPLICATED" } end
+				if usedCharacters[characterId] == true then
+					return { ok = false, code = "CHAMPIONS_CHARACTER_DUPLICATED" }
+				end
 				local status = characters:GetEligibility(characterId, pendingJobs)
-				if not status.ok then return { ok = false, code = status.code or "CHAMPIONS_CHARACTER_INELIGIBLE" } end
+				if not status.ok then
+					return { ok = false, code = status.code or "CHAMPIONS_CHARACTER_INELIGIBLE" }
+				end
 				local combatant = characters:BuildCombatantSnapshot(characterId, inventory)
-				if combatant == nil then return { ok = false, code = "CHAMPIONS_SNAPSHOT_INVALID" } end
+				if combatant == nil then
+					return { ok = false, code = "CHAMPIONS_SNAPSHOT_INVALID" }
+				end
 				usedCharacters[characterId] = true
 				table.insert(combatants, combatant)
 			end
@@ -462,27 +605,43 @@ script EndgameApplicationLogic extends Logic
 			table.insert(selected, { snapshotFrozen = true, sourceVersion = squadData.dataVersion or 1,
 				formationVersion = formation.version or 1, sourceSquadId = formation.sourceSquadId, combatants = combatants })
 		end
-		if #selected ~= 2 then return { ok = false, code = "CHAMPIONS_TWO_SQUADS_REQUIRED" } end
+		if #selected ~= 2 then
+			return { ok = false, code = "CHAMPIONS_TWO_SQUADS_REQUIRED" }
+		end
 		local ownerToken = core:GetOrCreatePublicOwnerId()
 		local registration = _ChampionsLeagueLogic:BuildRegistration(ownerToken, league, selected, nowUtcMs)
-		if registration == nil then return { ok = false, code = "CHAMPIONS_REGISTRATION_INVALID" } end
+		if registration == nil then
+			return { ok = false, code = "CHAMPIONS_REGISTRATION_INVALID" }
+		end
 		return { ok = true, code = "OK", registration = registration, ownerToken = ownerToken }
 	end
 
 	@ExecSpace("ServerOnly")
 	method table PublishSnapshot(Entity owner)
+		-- Executes publish snapshot and returns a stable operation result.
 		local snapshot = self:BuildOwnedPublicSnapshot(owner)
-		if snapshot == nil then return { ok = false, code = "SQUAD_INVALID", version = 0 } end
-		local result = _SharedEndgameStorageLogic:PublishSnapshot(snapshot) result.version = snapshot.version return result
+		if snapshot == nil then
+			return { ok = false, code = "SQUAD_INVALID", version = 0 }
+		end
+		local result = _SharedEndgameStorageLogic:PublishSnapshot(snapshot)
+		result.version = snapshot.version
+		return result
 	end
 
 	@ExecSpace("ServerOnly")
 	method table QueryEndgame(Entity owner)
-		local owned = self:BuildOwnedPublicSnapshot(owner) local excludeId = owned ~= nil and owned.snapshotId or ""
+		-- Executes query endgame and returns a stable operation result.
+		local owned = self:BuildOwnedPublicSnapshot(owner)
+		local excludeId = owned ~= nil and owned.snapshotId or ""
 		local result = _SharedEndgameStorageLogic:QuerySnapshots(DateTime.UtcNow.Elapsed, excludeId,
 			_ChampionsLeagueCatalogLogic:GetRuleInteger("PUBLIC_SNAPSHOT_QUERY_LIMIT"),
 			owned ~= nil and (owned.power or 0) or 0)
-		result.releaseEnvironment = Environment:IsPublishedPlay() result.snapshotCount = result.snapshots ~= nil and #result.snapshots or 0 if result.snapshotCount == 0 then result.snapshots = nil end return result
+		result.releaseEnvironment = Environment:IsPublishedPlay()
+		result.snapshotCount = result.snapshots ~= nil and #result.snapshots or 0
+		if result.snapshotCount == 0 then
+		result.snapshots = nil
+	end
+		return result
 	end
 
 	@ExecSpace("ServerOnly")
@@ -496,7 +655,9 @@ script EndgameApplicationLogic extends Logic
 		-- Dispatches only this member's frozen RAID snapshot; the aggregate derives seed, nodes, and scores on the server.
 		local formationKind = _SpecialFormationRulesLogic:GetFormationKindForConsumer("ALLIANCE_WAR")
 		local owned = self:BuildSpecialFormationSnapshot(owner, formationKind)
-		if owned == nil then return { ok = false, code = "RAID_FORMATION_INVALID" } end
+		if owned == nil then
+			return { ok = false, code = "RAID_FORMATION_INVALID" }
+		end
 		local profileCode = owner.PlayerComponent.ProfileCode
 		local warId = self:CurrentAllianceWarId()
 		local result = self:ExecuteAllianceCommand(allianceId, profileCode, "WAR_DISPATCH",
@@ -512,41 +673,68 @@ script EndgameApplicationLogic extends Logic
 		local rawResult = self:ExecuteAllianceCommand(allianceId, profileCode,
 			"WAR_CLAIM", { warId = warId }, 0, clientActionId)
 		local result = self:ToAllianceClientResult(rawResult, profileCode)
-		if not result.ok then return result end
+		if not result.ok then
+			return result
+		end
 		local resources = owner:GetComponent("script.PlayerResourceComponent")
-		if resources == nil then return { ok = false, code = "ALLIANCE_REWARD_DOMAIN_MISSING", retryable = true } end
+		if resources == nil then
+			return { ok = false, code = "ALLIANCE_REWARD_DOMAIN_MISSING", retryable = true }
+		end
 		local unitOfWork = _PersistenceUnitOfWorkLogic:Begin(owner, {
 			{ target = resources, domainKey = _PersistenceDomainRegistryLogic.ResourcesKey }
 		})
-		if not unitOfWork.ok then return { ok = false, code = "ALLIANCE_REWARD_DOMAIN_MISSING", retryable = true } end
+		if not unitOfWork.ok then
+			return { ok = false, code = "ALLIANCE_REWARD_DOMAIN_MISSING", retryable = true }
+		end
 		local rewardOperationId = "alliance-war:" .. allianceId .. ":" .. warId
 		local grant = resources:AddWalletOnce(rewardOperationId, { expedition_token = result.reward or 1 })
-		if not grant.ok then result.ok = false result.code = grant.code or "ALLIANCE_REWARD_FAILED" result.retryable = true return result end
+		if not grant.ok then
+			result.ok = false
+			result.code = grant.code or "ALLIANCE_REWARD_FAILED"
+			result.retryable = true
+			return result
+		end
 		result.personalSaveOk = true
 		if grant.mutated then
 			local committed = _PersistenceUnitOfWorkLogic:Commit(unitOfWork, "ALLIANCE_WAR_CLAIM", true, false)
 			result.personalSaveOk = committed.ok
 		end
-		if not result.personalSaveOk then result.ok = false result.code = "PARTIAL_SAVE" result.retryable = true end
+		if not result.personalSaveOk then
+			result.ok = false
+			result.code = "PARTIAL_SAVE"
+			result.retryable = true
+		end
 		return result
 	end
 
 	@ExecSpace("ServerOnly")
 	method table TryGrantChampionsReward(Entity owner, table season, integer nowUtcMs)
-		if owner == nil or season == nil then return { ok = false, code = "CHAMPIONS_REWARD_CONTEXT_INVALID" } end
+		-- Executes try grant champions reward and returns a stable operation result.
+		if owner == nil or season == nil then
+			return { ok = false, code = "CHAMPIONS_REWARD_CONTEXT_INVALID" }
+		end
 		local core = owner:GetComponent("script.PlayerCoreDataComponent")
 		local resources = owner:GetComponent("script.PlayerResourceComponent")
-		if core == nil or resources == nil then return { ok = false, code = "CHAMPIONS_REWARD_DOMAIN_MISSING" } end
+		if core == nil or resources == nil then
+			return { ok = false, code = "CHAMPIONS_REWARD_DOMAIN_MISSING" }
+		end
 		local unitOfWork = _PersistenceUnitOfWorkLogic:Begin(owner, {
 			{ target = resources, domainKey = _PersistenceDomainRegistryLogic.ResourcesKey }
 		})
-		if not unitOfWork.ok then return { ok = false, code = "CHAMPIONS_REWARD_DOMAIN_MISSING" } end
+		if not unitOfWork.ok then
+			return { ok = false, code = "CHAMPIONS_REWARD_DOMAIN_MISSING" }
+		end
 		local ownerToken = core:GetOrCreatePublicOwnerId()
 		local registration = nil
 		for id, candidate in pairs(season.registrations or {}) do
-			if id ~= "schemaVersion" and candidate.ownerToken == ownerToken then registration = candidate break end
+			if id ~= "schemaVersion" and candidate.ownerToken == ownerToken then
+				registration = candidate
+				break
+			end
 		end
-		if registration == nil then return { ok = true, code = "NOT_REGISTERED", mutated = false } end
+		if registration == nil then
+			return { ok = true, code = "NOT_REGISTERED", mutated = false }
+		end
 		local leagueState = season.leagueStates ~= nil and season.leagueStates[registration.league] or nil
 		if leagueState == nil or leagueState.completedStages == nil or leagueState.completedStages.GRAND_FINAL ~= true then
 			return { ok = true, code = "RESULTS_PENDING", mutated = false }
@@ -554,7 +742,9 @@ script EndgameApplicationLogic extends Logic
 		local best = nil
 		for _, squad in ipairs(registration.squads or {}) do
 			local row = season.rankings[registration.league][squad.teamId]
-			if row ~= nil and (row.rank or 0) > 0 and (best == nil or row.rank < best.rank) then best = row end
+			if row ~= nil and (row.rank or 0) > 0 and (best == nil or row.rank < best.rank) then
+				best = row
+			end
 		end
 		if best == nil or best.rewardTier == nil or best.rewardTier == "PENDING" then
 			return { ok = true, code = "RESULTS_PENDING", mutated = false }
@@ -563,13 +753,19 @@ script EndgameApplicationLogic extends Logic
 		local operationId = _ChampionsLeagueLogic:OperationKey(ownerToken, "REWARD", season.seasonId)
 		local grant = _SeasonPassEntitlementLogic:GrantChampionsRewardState(resourceData, season.seasonId,
 			registration.league, best.rank, best.rewardTier, operationId, nowUtcMs)
-		if not grant.ok then return grant end
+		if not grant.ok then
+			return grant
+		end
 		grant.saveOk = true
 		if grant.mutated == true then
 			resources.PayloadJson = _HttpService:JSONEncode(resourceData)
 			local committed = _PersistenceUnitOfWorkLogic:Commit(unitOfWork, "CHAMPIONS_REWARD", true, false)
 			grant.saveOk = committed.ok
-			if not grant.saveOk then grant.ok = false grant.code = "CHAMPIONS_REWARD_SAVE_FAILED" grant.retryable = true end
+			if not grant.saveOk then
+				grant.ok = false
+				grant.code = "CHAMPIONS_REWARD_SAVE_FAILED"
+				grant.retryable = true
+			end
 		end
 		log("DE-CHAMPIONS REWARD season=" .. tostring(season.seasonId) .. " league=" .. registration.league
 			.. " rank=" .. tostring(best.rank) .. " tier=" .. tostring(best.rewardTier)
@@ -584,11 +780,15 @@ script EndgameApplicationLogic extends Logic
 		for attempt = 1, maxAttempts do
 			local loaded = _SharedEndgameStorageLogic:LoadSeasonRecord(seasonId)
 			local existed = loaded.ok
-			if not existed and (not loaded.missing or not createIfMissing) then return loaded end
+			if not existed and (not loaded.missing or not createIfMissing) then
+				return loaded
+			end
 			local season = existed and loaded.season or _ChampionsLeagueLogic:CreateSeasonState(seasonId)
 			local advanced = _ChampionsLeagueLogic:AdvanceSchedule(season, nowUtcMs,
 				not _SharedEndgameStorageLogic:IsDurableRelease())
-			if not advanced.ok then return advanced end
+			if not advanced.ok then
+				return advanced
+			end
 			if existed and not advanced.changed then
 				return { ok = true, code = "OK", season = season,
 			ranking = _ChampionsLeagueLogic:GetRanking(season,
@@ -603,7 +803,9 @@ script EndgameApplicationLogic extends Logic
 				_ChampionsLeagueCatalogLogic:GetRuleInteger("RANKING_LIMIT_MAX")), durable = saved.durable == true,
 					scheduleChanged = true, attempts = attempt }
 			end
-			if not saved.conflict then return saved end
+			if not saved.conflict then
+				return saved
+			end
 		end
 		return { ok = false, code = "CAS_RETRY_EXHAUSTED", retryable = true,
 			durable = _SharedEndgameStorageLogic:IsDurableRelease() }
@@ -616,13 +818,19 @@ script EndgameApplicationLogic extends Logic
 		for attempt = 1, maxAttempts do
 			local loaded = _SharedEndgameStorageLogic:LoadSeasonRecord(seasonId)
 			local existed = loaded.ok
-			if not existed and not loaded.missing then return loaded end
+			if not existed and not loaded.missing then
+				return loaded
+			end
 			local season = existed and loaded.season or _ChampionsLeagueLogic:CreateSeasonState(seasonId)
 			local advanced = _ChampionsLeagueLogic:AdvanceSchedule(season, nowUtcMs,
 				not _SharedEndgameStorageLogic:IsDurableRelease())
-			if not advanced.ok then return advanced end
+			if not advanced.ok then
+				return advanced
+			end
 			local command = _ChampionsLeagueLogic:Register(season, registration, operationId, nowUtcMs)
-			if not command.ok then return command end
+			if not command.ok then
+				return command
+			end
 			if command.duplicate and (loaded.durable == true or not advanced.changed) then
 				return { ok = true, code = "OK", duplicate = true, season = season,
 			ranking = _ChampionsLeagueLogic:GetRanking(season,
@@ -639,7 +847,9 @@ script EndgameApplicationLogic extends Logic
 				_ChampionsLeagueCatalogLogic:GetRuleInteger("RANKING_LIMIT_MAX")), durable = saved.durable == true,
 					attempts = attempt }
 			end
-			if not saved.conflict then return saved end
+			if not saved.conflict then
+				return saved
+			end
 		end
 		return { ok = false, code = "CAS_RETRY_EXHAUSTED", retryable = true,
 			durable = _SharedEndgameStorageLogic:IsDurableRelease() }
@@ -647,22 +857,29 @@ script EndgameApplicationLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table GetSeason(Entity owner)
+		-- Returns season for the current caller.
 		local nowUtcMs = DateTime.UtcNow.Elapsed
 		local week = _ChampionsLeagueLogic:BuildWeek(nowUtcMs)
 		local result = self:LoadAndAdvanceSeason(week.weekId, nowUtcMs, true)
-		if not result.ok then return result end
+		if not result.ok then
+			return result
+		end
 		local previousReward = nil
 		local weekIndex = tonumber(string.sub(week.weekId, 2)) or 0
 		if weekIndex > 0 then
 			local previous = self:LoadAndAdvanceSeason("W" .. tostring(weekIndex - 1), nowUtcMs, false)
-			if previous.ok then previousReward = self:TryGrantChampionsReward(owner, previous.season, nowUtcMs) end
+			if previous.ok then
+				previousReward = self:TryGrantChampionsReward(owner, previous.season, nowUtcMs)
+			end
 		end
 		local currentReward = self:TryGrantChampionsReward(owner, result.season, nowUtcMs)
 		local core = owner ~= nil and owner:GetComponent("script.PlayerCoreDataComponent") or nil
 		local ownerToken = core ~= nil and core:GetOrCreatePublicOwnerId() or ""
 		result.season = _ChampionsLeagueLogic:BuildClientView(result.season, ownerToken)
 		result.ranking = nil
-		result.week = { weekId = week.weekId, startsAtUtcMs = tostring(week.startsAtUtcMs), endsAtUtcMs = tostring(week.endsAtUtcMs),
+		result.week = { weekId = week.weekId,
+			startsAtUtcMs = tostring(week.startsAtUtcMs),
+			endsAtUtcMs = tostring(week.endsAtUtcMs),
 			mutationId = week.mutationId, terrainId = week.terrainId }
 		result.fairness = _ChampionsLeagueLogic:GetFairnessRules()
 		result.personalReward = currentReward
@@ -675,31 +892,46 @@ script EndgameApplicationLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table MutateSeason(Entity owner, string action, string argument, string clientActionId)
-		if action ~= "COSMETIC" then return { ok = false, code = "SEASON_SERVER_SCHEDULED_ONLY" } end
+		-- Executes mutate season and returns a stable operation result.
+		if action ~= "COSMETIC" then
+			return { ok = false, code = "SEASON_SERVER_SCHEDULED_ONLY" }
+		end
 		local profileCode = owner.PlayerComponent.ProfileCode
 		local operationId = _ChampionsLeagueLogic:OperationKey(profileCode, "COSMETIC", clientActionId)
-		if operationId == "" then return { ok = false, code = "OPERATION_ID_INVALID" } end
+		if operationId == "" then
+			return { ok = false, code = "OPERATION_ID_INVALID" }
+		end
 		-- Apply the lower entitlement policy inside this use case's own transaction;
 		-- peer application services never call one another.
 		local resources = owner:GetComponent("script.PlayerResourceComponent")
-		if resources == nil then return { ok = false, code = "SEASON_RESOURCE_DOMAIN_MISSING" } end
+		if resources == nil then
+			return { ok = false, code = "SEASON_RESOURCE_DOMAIN_MISSING" }
+		end
 		local unitOfWork = _PersistenceUnitOfWorkLogic:Begin(owner, {
 			{ target = resources, domainKey = _PersistenceDomainRegistryLogic.ResourcesKey }
 		})
-		if not unitOfWork.ok then return { ok = false, code = "SEASON_RESOURCE_DOMAIN_MISSING" } end
+		if not unitOfWork.ok then
+			return { ok = false, code = "SEASON_RESOURCE_DOMAIN_MISSING" }
+		end
 		local resourceData = resources:GetData()
 		local cosmetic = _SeasonPassEntitlementLogic:SetHomeCosmeticState(resourceData, argument,
 			operationId, DateTime.UtcNow.Elapsed)
-		if not cosmetic.ok then return cosmetic end
+		if not cosmetic.ok then
+			return cosmetic
+		end
 		if cosmetic.mutated then
 			resources.PayloadJson = _HttpService:JSONEncode(resourceData)
 			local committed = _PersistenceUnitOfWorkLogic:Commit(unitOfWork,
 				"CHAMPIONS_HOME_COSMETIC", true, false)
 			cosmetic.saveOk = committed.ok
-			if not cosmetic.saveOk then return { ok = false, code = "HOME_COSMETIC_SAVE_FAILED", retryable = true } end
+			if not cosmetic.saveOk then
+				return { ok = false, code = "HOME_COSMETIC_SAVE_FAILED", retryable = true }
+			end
 		end
 		local result = self:GetSeason(owner)
-		if not result.ok then return result end
+		if not result.ok then
+			return result
+		end
 		result.cosmeticApplied = argument
 		result.competitivePower = 0
 		return result
@@ -707,12 +939,17 @@ script EndgameApplicationLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table RegisterSeason(Entity owner, string league, string clientActionId)
+		-- Executes register season and returns a stable operation result.
 		local nowUtcMs = DateTime.UtcNow.Elapsed
 		local built = self:BuildSeasonRegistration(owner, league, nowUtcMs)
-		if not built.ok then return built end
+		if not built.ok then
+			return built
+		end
 		local week = _ChampionsLeagueLogic:BuildWeek(nowUtcMs)
 		local result = self:PersistSeasonRegistration(week.weekId, built.registration, clientActionId, nowUtcMs)
-		if not result.ok then return result end
+		if not result.ok then
+			return result
+		end
 		result.personalReward = self:TryGrantChampionsReward(owner, result.season, nowUtcMs)
 		result.season = _ChampionsLeagueLogic:BuildClientView(result.season, built.ownerToken)
 		result.ranking = nil

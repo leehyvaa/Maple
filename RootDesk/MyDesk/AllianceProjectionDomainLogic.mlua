@@ -4,7 +4,9 @@ script AllianceProjectionDomainLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table BuildWarDto(table dispatch, string viewerMemberId)
 		-- Projects one shared-dungeon result without private profile codes, raw snapshots, or storage metadata.
-		if dispatch == nil then return nil end
+		if dispatch == nil then
+			return nil
+		end
 		local publicId = ""
 		if dispatch.partiesByMember ~= nil and dispatch.partiesByMember[viewerMemberId] ~= nil then
 			local partyReference = dispatch.partiesByMember[viewerMemberId]
@@ -51,17 +53,25 @@ script AllianceProjectionDomainLogic extends Logic
 			- _AllianceCatalogLogic:GetRuleInteger("CHAT_RETAINED") + 1)
 			for index = firstChat, #alliance.chat.messages do
 				local message = alliance.chat.messages[index]
-				if message ~= nil then table.insert(chatRows, _AsyncSnapshotLogic:CopyValue(message)) end
+				if message ~= nil then
+					table.insert(chatRows, _AsyncSnapshotLogic:CopyValue(message))
+				end
 			end
 		end
 		local unlocked = {}
-		for itemId, enabled in pairs(alliance.identity.unlocked) do if enabled == true then table.insert(unlocked, itemId) end end
+		for itemId, enabled in pairs(alliance.identity.unlocked) do
+			if enabled == true then
+				table.insert(unlocked, itemId)
+			end
+		end
 		table.sort(unlocked)
 		local wars = {}
 		if viewer ~= nil then
 			for _, warId in ipairs(alliance.warOrder or {}) do
 				local dto = self:BuildWarDto(alliance.warDispatches[warId], viewerMemberId)
-				if dto ~= nil then table.insert(wars, dto) end
+				if dto ~= nil then
+					table.insert(wars, dto)
+				end
 			end
 		end
 		local owner = alliance.members[alliance.ownerId]

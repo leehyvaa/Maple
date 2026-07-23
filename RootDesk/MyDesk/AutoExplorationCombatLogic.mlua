@@ -36,7 +36,9 @@ script AutoExplorationCombatLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method void ApplyContinuousBattleResult(table party, table battle)
 		-- Writes authoritative per-member HP and compact combat metrics back to the run party state.
-		if party.memberHpBp == nil then party.memberHpBp = { schemaVersion = 1 } end
+		if party.memberHpBp == nil then
+			party.memberHpBp = { schemaVersion = 1 }
+		end
 		local totalBp = 0
 		local count = 0
 		for _, state in ipairs(battle.partyStates or {}) do
@@ -60,18 +62,24 @@ script AutoExplorationCombatLogic extends Logic
 		-- Completes trap and site phases using deterministic bounded scores.
 		for phase = 1, _AutoExplorationPolicyCatalogLogic:GetInteger("MINIGAME_MAX_PHASES") do
 			local activity = party.pendingActivity
-			if activity == nil or activity.kind ~= "FARMING" then break end
+			if activity == nil or activity.kind ~= "FARMING" then
+				break
+			end
 			local kind = activity.miniGameKind or "MINING_TIMING"
 			local score = self:BuildMiniGameScore(run, party, kind)
 			_ManualExplorationLogic:EnsureActivityToken(activity)
 			local result = _ManualExplorationLogic:ResolveMiniGameActivity(run, party,
 				tostring(activity.activityToken) .. ":" .. kind .. ":" .. tostring(score))
-			if not result.ok then return "MINIGAME_FAILED" end
+			if not result.ok then
+				return "MINIGAME_FAILED"
+			end
 			summary.miniGameCount += 1
 			_AutoExplorationTraceLogic:AppendAutoTrace(run, party.partyId, "AUTO_MINIGAME",
 				kind .. ":" .. tostring(score), result.continueMiniGame and "MINIGAME" or "NONE",
 				"DETERMINISTIC_SCORE")
-			if not result.continueMiniGame then break end
+			if not result.continueMiniGame then
+				break
+			end
 		end
 		return "NONE"
 	end
@@ -118,7 +126,9 @@ script AutoExplorationCombatLogic extends Logic
 			encounter, battleSeed)
 		-- Keeps the already-resolved cue stream for the later no-input viewing pass.
 		if party.partyId == run.playerPartyId then
-			if run.autoBattleReplays == nil then run.autoBattleReplays = {} end
+			if run.autoBattleReplays == nil then
+				run.autoBattleReplays = {}
+			end
 			table.insert(run.autoBattleReplays, { turn = run.turn, partyId = party.partyId,
 				nodeId = party.nodeId, encounterKind = encounterKind, replay = battle })
 		end
@@ -140,7 +150,9 @@ script AutoExplorationCombatLogic extends Logic
 			party.retainedRewardBp = _AutoExplorationPolicyCatalogLogic:GetInteger("DEFEAT_RETAINED_REWARD_BP")
 			return "SETTLEMENT"
 		end
-		if encounterKind == "BOSS" then return "BOSS_SESSION_WAITING" end
+		if encounterKind == "BOSS" then
+			return "BOSS_SESSION_WAITING"
+		end
 		return "NONE"
 	end
 

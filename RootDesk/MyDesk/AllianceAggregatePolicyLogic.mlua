@@ -4,7 +4,9 @@ script AllianceAggregatePolicyLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table EnsureSchema(table alliance)
 		-- Migrates legacy alliance records in memory without changing their storage key or public contract.
-		if alliance == nil then return nil end
+		if alliance == nil then
+			return nil
+		end
 		local warRetained = _AllianceCatalogLogic:GetRuleInteger("WAR_RETAINED")
 		local chatRetained = _AllianceCatalogLogic:GetRuleInteger("CHAT_RETAINED")
 		local identityHistoryRetained = _AllianceCatalogLogic:GetRuleInteger("IDENTITY_HISTORY_RETAINED")
@@ -25,7 +27,9 @@ script AllianceAggregatePolicyLogic extends Logic
 		alliance.warOrder = alliance.warOrder or {}
 		if #alliance.warOrder == 0 then
 			for warId, dispatch in pairs(alliance.warDispatches) do
-				if warId ~= "schemaVersion" and type(dispatch) == "table" then table.insert(alliance.warOrder, warId) end
+				if warId ~= "schemaVersion" and type(dispatch) == "table" then
+					table.insert(alliance.warOrder, warId)
+				end
 			end
 			table.sort(alliance.warOrder)
 		end
@@ -37,7 +41,9 @@ script AllianceAggregatePolicyLogic extends Logic
 		alliance.chat.schemaVersion = 1
 		alliance.chat.nextMessageSerial = alliance.chat.nextMessageSerial or (#(alliance.chat.messages or {}) + 1)
 		alliance.chat.messages = alliance.chat.messages or {}
-		while #alliance.chat.messages > chatRetained do table.remove(alliance.chat.messages, 1) end
+		while #alliance.chat.messages > chatRetained do
+			table.remove(alliance.chat.messages, 1)
+		end
 		alliance.chat.notice = alliance.chat.notice or { revision = 0, message = "", editorPublicId = "", updatedAtUtcMs = 0 }
 		local identityDefaults = _AllianceCatalogLogic:GetDefaultIdentityByCategory() or {}
 		alliance.identity = alliance.identity or _AllianceCatalogLogic:BuildDefaultIdentity() or {}
@@ -49,10 +55,14 @@ script AllianceAggregatePolicyLogic extends Logic
 			alliance.identity.unlocked[itemId] = true
 		end
 		alliance.identity.unlockHistory = alliance.identity.unlockHistory or {}
-		while #alliance.identity.unlockHistory > identityHistoryRetained do table.remove(alliance.identity.unlockHistory, 1) end
+		while #alliance.identity.unlockHistory > identityHistoryRetained do
+			table.remove(alliance.identity.unlockHistory, 1)
+		end
 		if #alliance.socialOpOrder == 0 then
 			for operationId, applied in pairs(alliance.socialOps) do
-				if operationId ~= "schemaVersion" and applied == true then table.insert(alliance.socialOpOrder, operationId) end
+				if operationId ~= "schemaVersion" and applied == true then
+					table.insert(alliance.socialOpOrder, operationId)
+				end
 			end
 			table.sort(alliance.socialOpOrder)
 		end
@@ -62,7 +72,9 @@ script AllianceAggregatePolicyLogic extends Logic
 		end
 		if #alliance.missionWeekOrder == 0 then
 			for weekId, weekClaims in pairs(alliance.weeklyMissionClaims) do
-				if weekId ~= "schemaVersion" and type(weekClaims) == "table" then table.insert(alliance.missionWeekOrder, weekId) end
+				if weekId ~= "schemaVersion" and type(weekClaims) == "table" then
+					table.insert(alliance.missionWeekOrder, weekId)
+				end
 			end
 			table.sort(alliance.missionWeekOrder, function(a, b)
 				return (tonumber(string.sub(a, 2)) or 0) < (tonumber(string.sub(b, 2)) or 0)
@@ -73,7 +85,11 @@ script AllianceAggregatePolicyLogic extends Logic
 			alliance.weeklyMissionClaims[expiredWeekId] = nil
 		end
 		local memberIds = {}
-		for memberId, _ in pairs(alliance.members) do if memberId ~= "schemaVersion" then table.insert(memberIds, memberId) end end
+		for memberId, _ in pairs(alliance.members) do
+			if memberId ~= "schemaVersion" then
+				table.insert(memberIds, memberId)
+			end
+		end
 		table.sort(memberIds)
 		local usedPublicIds = {}
 		local nextSerial = math.max(1, alliance.nextMemberSerial or 1)
@@ -89,7 +105,10 @@ script AllianceAggregatePolicyLogic extends Logic
 			local memberRecord = alliance.members[memberId]
 			if memberRecord.publicId == nil or memberRecord.publicId == "" then
 				local candidate = string.format("M%03d", nextSerial)
-				while usedPublicIds[candidate] == true do nextSerial += 1 candidate = string.format("M%03d", nextSerial) end
+				while usedPublicIds[candidate] == true do
+					nextSerial += 1
+					candidate = string.format("M%03d", nextSerial)
+				end
 				memberRecord.publicId = candidate
 				usedPublicIds[candidate] = true
 				nextSerial += 1
@@ -114,7 +133,9 @@ script AllianceAggregatePolicyLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method void RememberOperation(table alliance, string operationId)
 		-- Preserves the existing durable idempotency set for financial and progression mutations.
-		if operationId == nil or operationId == "" or alliance.appliedOps[operationId] == true then return end
+		if operationId == nil or operationId == "" or alliance.appliedOps[operationId] == true then
+			return
+		end
 		alliance.appliedOps[operationId] = true
 	end
 
@@ -122,18 +143,28 @@ script AllianceAggregatePolicyLogic extends Logic
 	method string CheckOperationFingerprint(table alliance, string operationId, string fingerprint)
 		-- Distinguishes an exact retry from an attempt to reuse one id with different authoritative inputs.
 		self:EnsureSchema(alliance)
-		if operationId == nil or operationId == "" or fingerprint == nil or fingerprint == "" then return "INVALID" end
+		if operationId == nil or operationId == "" or fingerprint == nil or fingerprint == "" then
+			return "INVALID"
+		end
 		local existing = alliance.operationFingerprints[operationId]
-		if existing == nil then return "NEW" end
-		if existing == fingerprint then return "DUPLICATE" end
+		if existing == nil then
+			return "NEW"
+		end
+		if existing == fingerprint then
+			return "DUPLICATE"
+		end
 		return "CONFLICT"
 	end
 
 	@ExecSpace("ServerOnly")
 	method void RememberOperationFingerprint(table alliance, string operationId, string fingerprint)
 		-- Financial fingerprints are retained with the aggregate so an old request cannot be replayed with new values.
-		if operationId == nil or operationId == "" or fingerprint == nil or fingerprint == "" then return end
-		if alliance.operationFingerprints[operationId] == nil then alliance.operationFingerprints[operationId] = fingerprint end
+		if operationId == nil or operationId == "" or fingerprint == nil or fingerprint == "" then
+			return
+		end
+		if alliance.operationFingerprints[operationId] == nil then
+			alliance.operationFingerprints[operationId] = fingerprint
+		end
 	end
 
 	@ExecSpace("ServerOnly")
@@ -145,7 +176,9 @@ script AllianceAggregatePolicyLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method void RememberSocialOperation(table alliance, string operationId)
 		-- Retains only the newest social operation ids while leaving financial idempotency unchanged.
-		if operationId == nil or operationId == "" or alliance.socialOps[operationId] == true then return end
+		if operationId == nil or operationId == "" or alliance.socialOps[operationId] == true then
+			return
+		end
 		alliance.socialOps[operationId] = true
 		table.insert(alliance.socialOpOrder, operationId)
 		local retained = _AllianceCatalogLogic:GetRuleInteger("SOCIAL_OPERATION_RETAINED")
@@ -171,7 +204,9 @@ script AllianceAggregatePolicyLogic extends Logic
 		local count = 0
 		for index = 1, string.len(value or "") do
 			local byteValue = string.byte(value, index)
-			if byteValue < 128 or byteValue >= 192 then count += 1 end
+			if byteValue < 128 or byteValue >= 192 then
+				count += 1
+			end
 		end
 		return count
 	end
@@ -180,7 +215,9 @@ script AllianceAggregatePolicyLogic extends Logic
 	method integer HashString(string value)
 		-- Produces a stable positive server seed from identifiers that clients cannot override through score fields.
 		local hash = 216613626
-		for index = 1, string.len(value or "") do hash = (hash * 16777619 + string.byte(value, index)) % 2147483647 end
+		for index = 1, string.len(value or "") do
+			hash = (hash * 16777619 + string.byte(value, index)) % 2147483647
+		end
 		return math.max(1, hash)
 	end
 

@@ -3,20 +3,40 @@ script DungeonCombatCatalogLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method string MapMonsterSelector(string selector)
-		if selector == "FRONTMOST_ENEMY" then return "FRONTMOST" end
-		if selector == "FARTHEST_ENEMY" then return "BACKMOST" end
-		if selector == "RANDOM_ENEMY" then return "RANDOM_STABLE" end
-		if selector == "ALL_ENEMIES" then return "ALL_ENEMIES" end
-		if selector == "LOWEST_HP_ALLY" then return "ALLY_LOWEST_HP" end
-		if selector == "MOST_ACTIVE_SKILLS_ENEMY" then return "MOST_ACTIVE_SKILLS" end
-		if selector == "HIGHEST_ATTACK_ENEMY" then return "HIGHEST_ATTACK" end
-		if selector == "SELF" then return "SELF" end
+		-- Performs map monster selector within the script's declared authority.
+		if selector == "FRONTMOST_ENEMY" then
+			return "FRONTMOST"
+		end
+		if selector == "FARTHEST_ENEMY" then
+			return "BACKMOST"
+		end
+		if selector == "RANDOM_ENEMY" then
+			return "RANDOM_STABLE"
+		end
+		if selector == "ALL_ENEMIES" then
+			return "ALL_ENEMIES"
+		end
+		if selector == "LOWEST_HP_ALLY" then
+			return "ALLY_LOWEST_HP"
+		end
+		if selector == "MOST_ACTIVE_SKILLS_ENEMY" then
+			return "MOST_ACTIVE_SKILLS"
+		end
+		if selector == "HIGHEST_ATTACK_ENEMY" then
+			return "HIGHEST_ATTACK"
+		end
+		if selector == "SELF" then
+			return "SELF"
+		end
 		return "NEAREST"
 	end
 
 	@ExecSpace("ServerOnly")
 	method any BuildCanonicalMonsterEffect(table definition, table operation)
-		if not _CombatRuntimeCatalogLogic:EnsureLoaded() then return nil end
+		-- Builds canonical monster effect from validated input without changing authority.
+		if not _CombatRuntimeCatalogLogic:EnsureLoaded() then
+			return nil
+		end
 		local basisPoints = _CombatRuntimeCatalogLogic:GetInteger("BASIS_POINTS")
 		local percentagePointBp = _CombatRuntimeCatalogLogic:GetInteger("PERCENTAGE_POINT_BP")
 		local ticksPerSecond = _CombatRuntimeCatalogLogic:GetInteger("DUNGEON_AUTHORED_TICKS_PER_SECOND")
@@ -126,7 +146,10 @@ script DungeonCombatCatalogLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table BuildCanonicalMonsterSkill(table definition, integer seed)
-		if not _CombatRuntimeCatalogLogic:EnsureLoaded() then return nil end
+		-- Builds canonical monster skill from validated input without changing authority.
+		if not _CombatRuntimeCatalogLogic:EnsureLoaded() then
+			return nil
+		end
 		local patterns = definition.patterns or {}
 		if #patterns < 1 then
 			return _CombatDefinitionRepositoryLogic:GetCombatSkill("MONSTER", definition.attackKind == "RANGED" and 2 or 1)
@@ -135,7 +158,9 @@ script DungeonCombatCatalogLogic extends Logic
 		local effects = {}
 		for _, operation in ipairs(pattern.effects or {}) do
 			local effect = self:BuildCanonicalMonsterEffect(definition, operation)
-			if effect ~= nil then table.insert(effects, effect) end
+			if effect ~= nil then
+				table.insert(effects, effect)
+			end
 		end
 		if #effects < 1 then
 			return _CombatDefinitionRepositoryLogic:GetCombatSkill("MONSTER", definition.attackKind == "RANGED" and 2 or 1)
@@ -157,31 +182,45 @@ script DungeonCombatCatalogLogic extends Logic
 			effect = effect,
 			canonicalTrigger = trigger
 		}
-		if hpRateBelow ~= nil then skill.targetCondition = { hp_rate_below = hpRateBelow } end
+		if hpRateBelow ~= nil then
+			skill.targetCondition = { hp_rate_below = hpRateBelow }
+		end
 		return skill
 	end
 
 	@ExecSpace("ServerOnly")
 	method table BuildCanonicalMonsterSkills(table definition)
-		if not _CombatRuntimeCatalogLogic:EnsureLoaded() then return {} end
+		-- Builds canonical monster skills from validated input without changing authority.
+		if not _CombatRuntimeCatalogLogic:EnsureLoaded() then
+			return {}
+		end
 		local skills = {}
 		for index = 1, #(definition.patterns or {}) do
 			table.insert(skills, self:BuildCanonicalMonsterSkill(definition, index - 1))
 		end
-		if #skills < 1 then table.insert(skills, self:BuildCanonicalMonsterSkill(definition, 0)) end
+		if #skills < 1 then
+			table.insert(skills, self:BuildCanonicalMonsterSkill(definition, 0))
+		end
 		return skills
 	end
 
 	@ExecSpace("ServerOnly")
 	method table BuildCanonicalElementResists(table definition)
-		if not _CombatRuntimeCatalogLogic:EnsureLoaded() then return {} end
+		-- Builds canonical element resists from validated input without changing authority.
+		if not _CombatRuntimeCatalogLogic:EnsureLoaded() then
+			return {}
+		end
 		local result = {}
 		local relationBp = _CombatRuntimeCatalogLogic:GetInteger("DUNGEON_ELEMENT_RELATION_BP")
 		for element, relation in pairs(definition.elementDefense or {}) do
 			local value = 0
-			if relation == "resist" then value = relationBp
-			elseif relation == "weak" then value = -relationBp
-			elseif relation == "immune" then value = _CombatDefinitionRepositoryLogic:GetCombatInteger("ELEMENT_IMMUNE_BP") end
+			if relation == "resist" then
+				value = relationBp
+			elseif relation == "weak" then
+				value = -relationBp
+			elseif relation == "immune" then
+				value = _CombatDefinitionRepositoryLogic:GetCombatInteger("ELEMENT_IMMUNE_BP")
+			end
 			result[string.upper(element)] = value
 		end
 		return result
@@ -189,20 +228,32 @@ script DungeonCombatCatalogLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table PickWeightedMonster(table pool, integer seed, string salt)
-		if pool == nil or #pool < 1 then return nil end
+		-- Performs pick weighted monster within the script's declared authority.
+		if pool == nil or #pool < 1 then
+			return nil
+		end
 		local totalWeight = 0
-		for _, entry in ipairs(pool) do totalWeight += entry.weight end
+		for _, entry in ipairs(pool) do
+			totalWeight += entry.weight
+		end
 		local roll = _DeterministicRandomLogic:HashV1(seed, salt) % math.max(1, totalWeight)
 		local cursor = 0
 		for _, entry in ipairs(pool) do
 			cursor += entry.weight
-			if roll < cursor then return entry end
+			if roll < cursor then
+				return entry
+			end
 		end
 		return pool[#pool]
 	end
 
 	@ExecSpace("ServerOnly")
-	method table BuildDungeonCombatEncounter(string dungeonId, string encounterKind, integer seed, integer gradeOrder, string themeId)
+	method table BuildDungeonCombatEncounter(string dungeonId,
+		string encounterKind,
+		integer seed,
+		integer gradeOrder,
+		string themeId)
+		-- Builds dungeon combat encounter from validated input without changing authority.
 		if not _CombatRuntimeCatalogLogic:EnsureLoaded() or not _CombatDefinitionRepositoryLogic:EnsureLoaded()
 			or not _DungeonContentRepositoryLogic:EnsureLoaded() then
 			return { kind = encounterKind, monsters = {} }
@@ -233,7 +284,10 @@ script DungeonCombatCatalogLogic extends Logic
 			local normalCount = minimumCount + (math.abs(seed) % countRange)
 			for index = 1, normalCount do
 				-- The stride is part of the deterministic encounter algorithm/version, not live balance data.
-				table.insert(selections, self:PickWeightedMonster(normalPool, seed + index * 31, "ELITE_MINION:" .. tostring(index)))
+				table.insert(selections,
+					self:PickWeightedMonster(normalPool,
+					seed + index * 31,
+					"ELITE_MINION:" .. tostring(index)))
 			end
 		else
 			local minimumCount = _CombatRuntimeCatalogLogic:GetInteger("DUNGEON_NORMAL_MONSTER_COUNT_MIN")
@@ -244,7 +298,7 @@ script DungeonCombatCatalogLogic extends Logic
 				table.insert(selections, self:PickWeightedMonster(normalPool, seed + index * 31, "NORMAL:" .. tostring(index)))
 			end
 		end
-		
+
 		local monsters = {}
 		local selected = {}
 		local themeElement = themeRule.combatElement or ""

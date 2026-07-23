@@ -47,13 +47,22 @@ script FacilityJobApplicationLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method table StartAutoExploration(Entity owner, string squadId, string dungeonId, string directive, string clientActionId)
+	method table StartAutoExploration(Entity owner,
+		string squadId,
+		string dungeonId,
+		string directive,
+		string clientActionId)
 		-- Starts a standard-reward auto exploration through the shared application transaction.
 		return self:StartAutoExplorationMode(owner, squadId, dungeonId, directive, clientActionId, "STANDARD")
 	end
 
 	@ExecSpace("ServerOnly")
-	method table StartAutoExplorationMode(Entity owner, string squadId, string dungeonId, string directive, string clientActionId, string rewardMode)
+	method table StartAutoExplorationMode(Entity owner,
+		string squadId,
+		string dungeonId,
+		string directive,
+		string clientActionId,
+		string rewardMode)
 		-- Executes auto exploration: spend energy, freeze snapshot as claimable, then simulate immediately.
 		local core = owner:GetComponent("script.PlayerCoreDataComponent")
 		if core == nil or core:GetOrCreatePublicOwnerId() == "" then
@@ -92,7 +101,9 @@ script FacilityJobApplicationLogic extends Logic
 		local publicSnapshot = result.publicSnapshot
 		result.publicSnapshot = nil
 		self:FinalizeUnitOfWork(unitOfWork, result, "AUTO_DISPATCH", true, "PendingJobs")
-		if result.saveOk == false then result.job = nil end
+		if result.saveOk == false then
+			result.job = nil
+		end
 		if result.ok and result.saveOk and publicSnapshot ~= nil then
 			local publish = _SharedEndgameStorageLogic:PublishSnapshot(publicSnapshot)
 			log("DE-APP AUTO_SNAPSHOT_PUBLISH query=" .. tostring(rivalQuery.code) .. " publish=" .. tostring(publish.code))
@@ -101,7 +112,14 @@ script FacilityJobApplicationLogic extends Logic
 			local clientJob = result.job ~= nil and pending:ProjectAutoJobForClient(result.job, false) or nil
 			local payload = clientJob ~= nil and pending:CopyJsonSafe({ job = clientJob }) or nil
 			local payloadJson = payload ~= nil and _HttpService:JSONEncode(payload) or ""
-			log("DE-APP JOB_START squad=" .. squadId .. " dungeon=" .. dungeonId .. " directive=" .. directive .. " code=" .. result.code)
+			log("DE-APP JOB_START squad="
+				.. squadId
+				.. " dungeon="
+				.. dungeonId
+				.. " directive="
+				.. directive
+				.. " code="
+				.. result.code)
 			return self:Result(result, payloadJson, result.job ~= nil and result.job.version or 0)
 		end
 		-- Immediate simulation: ClaimAuto reuses the existing settlement pipeline.
@@ -142,7 +160,9 @@ script FacilityJobApplicationLogic extends Logic
 		end
 		local result = pending:GetAutoExploration(squadId, nowUtcMs)
 		self:FinalizeUnitOfWork(unitOfWork, result, "AUTO_LAZY_READY", false, "PendingJobs")
-		if result.saveOk == false then result.job = nil end
+		if result.saveOk == false then
+			result.job = nil
+		end
 		local clientJob = result.job ~= nil and pending:ProjectAutoJobForClient(result.job, false) or nil
 		local payload = clientJob ~= nil and pending:CopyJsonSafe({ job = clientJob, serverNowUtcMs = nowUtcMs }) or nil
 		local payloadJson = payload ~= nil and _HttpService:JSONEncode(payload) or ""
@@ -168,19 +188,25 @@ script FacilityJobApplicationLogic extends Logic
 				result.acceleratorRefund = resources:AddWalletOnce(
 					"auto-accelerator-refund:" .. clientActionId, { exploration_accelerator = 1 })
 				if not result.acceleratorRefund.ok then
-					result.ok = false result.code = result.acceleratorRefund.code result.mutated = false
+					result.ok = false
+					result.code = result.acceleratorRefund.code
+					result.mutated = false
 				end
 			end
 			if result.ok and (result.entryEnergyOperationId or "") ~= "" then
 				result.energyRefund = resources:RefundConsumedEnergy(result.entryEnergyOperationId,
 					"auto-energy-cancel:" .. clientActionId, DateTime.UtcNow.Elapsed)
 				if not result.energyRefund.ok and result.energyRefund.code ~= "ORIGINAL_ENERGY_NOT_FOUND" then
-					result.ok = false result.code = result.energyRefund.code result.mutated = false
+					result.ok = false
+					result.code = result.energyRefund.code
+					result.mutated = false
 				end
 			end
 		end
 		self:FinalizeUnitOfWork(unitOfWork, result, "AUTO_CANCEL", true, "PendingJobs")
-		if result.saveOk == false then result.job = nil end
+		if result.saveOk == false then
+			result.job = nil
+		end
 		local payloadJson = _HttpService:JSONEncode({
 			job = pending:ProjectAutoJobForClient(result.job, false), saveOk = result.saveOk == true })
 		log("DE-APP JOB_CANCEL squad=" .. squadId .. " job=" .. jobId .. " code=" .. result.code
@@ -192,11 +218,15 @@ script FacilityJobApplicationLogic extends Logic
 	method table AcknowledgeAutoExploration(Entity owner, string squadId, string jobId, string clientActionId)
 		-- Commits removal of a viewed terminal auto-job without touching its archived result.
 		local pending = owner:GetComponent("script.PendingJobComponent")
-		if pending == nil then return self:Result({ ok = false, code = "DOMAIN_MISSING", mutated = false }, "", 0) end
+		if pending == nil then
+			return self:Result({ ok = false, code = "DOMAIN_MISSING", mutated = false }, "", 0)
+		end
 		local unitOfWork = _PersistenceUnitOfWorkLogic:Begin(owner, {
 			{ target = pending, domainKey = _PersistenceDomainRegistryLogic.PendingJobsKey }
 		})
-		if not unitOfWork.ok then return self:Result({ ok = false, code = unitOfWork.code, mutated = false }, "", 0) end
+		if not unitOfWork.ok then
+			return self:Result({ ok = false, code = unitOfWork.code, mutated = false }, "", 0)
+		end
 		local result = pending:AcknowledgeAutoExploration(squadId, jobId, clientActionId)
 		self:FinalizeUnitOfWork(unitOfWork, result, "AUTO_SETTLEMENT_ACK", false, "PendingJobs")
 		local payloadJson = _HttpService:JSONEncode({ job = result.job, saveOk = result.saveOk == true })
@@ -388,13 +418,21 @@ script FacilityJobApplicationLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method table StartRetirementWithReward(Entity owner, string characterId, string legacySkillId, string rewardKind, string clientActionId)
+	method table StartRetirementWithReward(Entity owner,
+		string characterId,
+		string legacySkillId,
+		string rewardKind,
+		string clientActionId)
 		-- Starts retirement with the requested data-driven reward kind.
 		return self:StartRetirementMode(owner, characterId, legacySkillId, rewardKind, clientActionId)
 	end
 
 	@ExecSpace("ServerOnly")
-	method table StartRetirementMode(Entity owner, string characterId, string legacySkillId, string rewardKind, string clientActionId)
+	method table StartRetirementMode(Entity owner,
+		string characterId,
+		string legacySkillId,
+		string rewardKind,
+		string clientActionId)
 		-- Commits the retirement job and its resource cost as one transaction.
 		local pending = owner:GetComponent("script.PendingJobComponent")
 		local resources = owner:GetComponent("script.PlayerResourceComponent")

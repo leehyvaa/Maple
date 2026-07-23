@@ -51,19 +51,25 @@ script PresentationEffectCatalogLogic extends Logic
 
 	method boolean EnsureLoaded()
 		-- Builds the validated effect dictionary and adapts legacy per-skill RUIDs to replaceable profiles.
-		if self.IsReady and self.Definitions ~= nil and self.ProfileBySourceRuid ~= nil then return true end
+		if self.IsReady and self.Definitions ~= nil and self.ProfileBySourceRuid ~= nil then
+			return true
+		end
 		local definitions = self:BuildDefinitions()
 		local profileBySourceRuid = {}
 		for effectKey, definition in pairs(definitions) do
 			if effectKey == nil or effectKey == "" or type(definition) ~= "table"
 				or not self:IsPlainRuid(definition.ruid)
 				or (definition.playRate or 0) <= 0
-				or (definition.scaleX or 0) <= 0 or (definition.scaleY or 0) <= 0 then return false end
+				or (definition.scaleX or 0) <= 0 or (definition.scaleY or 0) <= 0 then
+				return false
+			end
 			definition.effectKey = effectKey
 			if definition.sourceSkillId ~= nil and definition.sourceSkillId ~= "" then
 				local sourceVisual = _PresentationAssetCatalogLogic:GetSkillVisual(definition.sourceSkillId)
 				if sourceVisual == nil or not self:IsPlainRuid(sourceVisual.effectRuid)
-					or profileBySourceRuid[sourceVisual.effectRuid] ~= nil then return false end
+					or profileBySourceRuid[sourceVisual.effectRuid] ~= nil then
+					return false
+				end
 				profileBySourceRuid[sourceVisual.effectRuid] = effectKey
 			end
 		end
@@ -75,7 +81,9 @@ script PresentationEffectCatalogLogic extends Logic
 
 	method table Get(string effectKey)
 		-- Returns a defensive copy so callers cannot mutate the canonical effect profile.
-		if not self:EnsureLoaded() then return nil end
+		if not self:EnsureLoaded() then
+			return nil
+		end
 		return self:CopyValue(self.Definitions[effectKey])
 	end
 
@@ -91,11 +99,15 @@ script PresentationEffectCatalogLogic extends Logic
 
 	method table GetSkillEffect(string skillId, string entitySlot)
 		-- Resolves an authored skill to a replaceable profile while preserving genuinely unique visuals.
-		if not self:EnsureLoaded() then return nil end
+		if not self:EnsureLoaded() then
+			return nil
+		end
 		local visual = _PresentationAssetCatalogLogic:GetSkillVisual(skillId or "")
 		if visual ~= nil and self:IsPlainRuid(visual.effectRuid) then
 			local profileKey = self.ProfileBySourceRuid[visual.effectRuid]
-			if profileKey ~= nil then return self:Get(profileKey) end
+			if profileKey ~= nil then
+				return self:Get(profileKey)
+			end
 			return {
 				effectKey = "SKILL.CUSTOM." .. tostring(skillId),
 				ruid = visual.effectRuid,
@@ -107,16 +119,24 @@ script PresentationEffectCatalogLogic extends Logic
 
 	method string DefaultSkillEffectKey(string entitySlot)
 		-- Maps replay actor slots to stable fallback effect profiles.
-		if entitySlot == "SCOUT" then return "SKILL.SCOUT" end
-		if entitySlot == "MAGE" then return "SKILL.MAGE" end
+		if entitySlot == "SCOUT" then
+			return "SKILL.SCOUT"
+		end
+		if entitySlot == "MAGE" then
+			return "SKILL.MAGE"
+		end
 		return "SKILL.GUARDIAN"
 	end
 
 	method any CopyValue(any value)
 		-- Copies nested tables used by effect definitions.
-		if type(value) ~= "table" then return value end
+		if type(value) ~= "table" then
+			return value
+		end
 		local result = {}
-		for key, child in pairs(value) do result[key] = self:CopyValue(child) end
+		for key, child in pairs(value) do
+			result[key] = self:CopyValue(child)
+		end
 		return result
 	end
 
@@ -128,7 +148,9 @@ script PresentationEffectCatalogLogic extends Logic
 	method integer Count()
 		-- Counts validated effect definitions for maintenance and runtime evidence.
 		local count = 0
-		for _, _ in pairs(self.Definitions or {}) do count += 1 end
+		for _, _ in pairs(self.Definitions or {}) do
+			count += 1
+		end
 		return count
 	end
 

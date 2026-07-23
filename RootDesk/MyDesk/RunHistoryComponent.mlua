@@ -5,33 +5,39 @@ script RunHistoryComponent extends Component
 
 	@ExecSpace("ServerOnly")
 	method void Hydrate(string payloadJson)
-		        self.PayloadJson = payloadJson or ""
+		-- Loads validated persisted data into the owning component cache.
+		self.PayloadJson = payloadJson or ""
 	end
 
 	@ExecSpace("ServerOnly")
 	method table GetData()
-		        if self.PayloadJson == "" then return nil end
-		        return _HttpService:JSONDecode(self.PayloadJson)
+		-- Returns data for the current caller.
+		if self.PayloadJson == "" then
+			return nil
+		end
+		return _HttpService:JSONDecode(self.PayloadJson)
 	end
 
 	@ExecSpace("ServerOnly")
 	method string BuildDefaultPayload()
-		        local lifecycleRule = _CharacterLifecycleCatalogLogic:GetLifecycleRule()
-		        local historyMaxEntries = lifecycleRule ~= nil and lifecycleRule.historyMaxEntries or 0
-		        return _HttpService:JSONEncode({
-		            schemaVersion = 1,
-		            dataVersion = 1,
-		            maxEntries = historyMaxEntries,
-		            entries = { schemaVersion = 1 }
-		        })
+		-- Builds default payload from validated input without changing authority.
+		local lifecycleRule = _CharacterLifecycleCatalogLogic:GetLifecycleRule()
+		local historyMaxEntries = lifecycleRule ~= nil and lifecycleRule.historyMaxEntries or 0
+		return _HttpService:JSONEncode({
+			schemaVersion = 1,
+			dataVersion = 1,
+			maxEntries = historyMaxEntries,
+			entries = { schemaVersion = 1 }
+		})
 	end
 
 	@ExecSpace("ServerOnly")
 	method boolean ValidatePayload()
-		        local data = self:GetData()
-		        return data ~= nil and data.schemaVersion == 1
-		            and type(data.maxEntries) == "number" and data.maxEntries >= 1
-		            and data.maxEntries == math.floor(data.maxEntries) and data.entries ~= nil
+		-- Validates payload before dependent work continues.
+		local data = self:GetData()
+		return data ~= nil and data.schemaVersion == 1
+			and type(data.maxEntries) == "number" and data.maxEntries >= 1
+			and data.maxEntries == math.floor(data.maxEntries) and data.entries ~= nil
 	end
 
 end

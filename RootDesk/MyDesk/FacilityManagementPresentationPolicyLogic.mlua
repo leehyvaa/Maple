@@ -12,7 +12,9 @@ script FacilityManagementPresentationPolicyLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method string FormatScoutRemaining(integer remainMs, table units)
 		-- Formats a real-world countdown through the server-projected unit contract.
-		if not self:HasDisplayUnits(units) then return "-" end
+		if not self:HasDisplayUnits(units) then
+			return "-"
+		end
 		local totalSeconds = math.max(0, math.floor(remainMs / units.millisecondsPerSecond))
 		local secondsPerHour = units.secondsPerMinute * units.minutesPerHour
 		local hours = math.floor(totalSeconds / secondsPerHour)
@@ -24,13 +26,19 @@ script FacilityManagementPresentationPolicyLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method string FormatReduction(integer durationMs, table units)
 		-- Formats a duration through projected units and returns a neutral marker if they are absent.
-		if not self:HasDisplayUnits(units) then return "-" end
+		if not self:HasDisplayUnits(units) then
+			return "-"
+		end
 		local totalMinutes = math.max(0, math.floor((durationMs or 0)
 			/ units.millisecondsPerSecond / units.secondsPerMinute))
 		local hours = math.floor(totalMinutes / units.minutesPerHour)
 		local minutes = totalMinutes % units.minutesPerHour
-		if minutes == 0 then return tostring(hours) .. _PresentationCopyCatalogLogic:Text("ui.facility.001") end
-		if hours == 0 then return tostring(minutes) .. _PresentationCopyCatalogLogic:Text("ui.facility.002") end
+		if minutes == 0 then
+			return tostring(hours) .. _PresentationCopyCatalogLogic:Text("ui.facility.001")
+		end
+		if hours == 0 then
+			return tostring(minutes) .. _PresentationCopyCatalogLogic:Text("ui.facility.002")
+		end
 		return tostring(hours) .. _PresentationCopyCatalogLogic:Text("ui.facility.003")
 			.. tostring(minutes) .. _PresentationCopyCatalogLogic:Text("ui.facility.002")
 	end
@@ -38,7 +46,9 @@ script FacilityManagementPresentationPolicyLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method string FormatHours(integer durationMs, table units)
 		-- Formats milliseconds as fractional hours without owning a duplicate conversion divisor.
-		if not self:HasDisplayUnits(units) then return "-" end
+		if not self:HasDisplayUnits(units) then
+			return "-"
+		end
 		local millisecondsPerHour = units.millisecondsPerSecond * units.secondsPerMinute * units.minutesPerHour
 		return string.format("%.1f", (durationMs or 0) / millisecondsPerHour)
 	end
@@ -46,7 +56,9 @@ script FacilityManagementPresentationPolicyLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method string FormatBasisPoints(integer basisPoints, table units)
 		-- Formats server-normalized basis points as a percentage through the projected unit contract.
-		if not self:HasDisplayUnits(units) then return "-" end
+		if not self:HasDisplayUnits(units) then
+			return "-"
+		end
 		return string.format("%.1f", (basisPoints or 0) / units.basisPointsPerPercent)
 	end
 
@@ -64,8 +76,12 @@ script FacilityManagementPresentationPolicyLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method string FormatPotentialRange(table band)
 		-- Formats the server-authored potential interval without embedding band thresholds in code.
-		if band == nil or band.potentialMin == nil or band.potentialMax == nil then return "-" end
-		if band.potentialMin == band.potentialMax then return tostring(band.potentialMin) end
+		if band == nil or band.potentialMin == nil or band.potentialMax == nil then
+			return "-"
+		end
+		if band.potentialMin == band.potentialMax then
+			return tostring(band.potentialMin)
+		end
 		return tostring(band.potentialMin) .. "~" .. tostring(band.potentialMax)
 	end
 
@@ -100,9 +116,16 @@ script FacilityManagementPresentationPolicyLogic extends Logic
 		local bandText = _PresentationCopyCatalogLogic:Text("ui.facility.090")
 			.. (#bandParts > 0 and table.concat(bandParts, _PresentationCopyCatalogLogic:Text("ui.facility.091")) or "-")
 		local acceleration = scoutRules ~= nil and (scoutRules.promotionAcceleration or {}) or {}
-		local facilityText = _PresentationCopyCatalogLogic:Text("ui.facility.089") .. tostring(scoutLevel) .. " (" .. scoutInfo .. ")"
+		local facilityText = _PresentationCopyCatalogLogic:Text("ui.facility.089")
+			.. tostring(scoutLevel)
+			.. " ("
+			.. scoutInfo
+			.. ")"
 			.. bandText
-			.. _PresentationCopyCatalogLogic:Text("ui.facility.092") .. self:ScoutPreferenceLabel(preference) .. " · " .. preferenceInfo
+				.. _PresentationCopyCatalogLogic:Text("ui.facility.092")
+				.. self:ScoutPreferenceLabel(preference)
+				.. " · "
+				.. preferenceInfo
 			.. _PresentationCopyCatalogLogic:Text("ui.facility.093") .. tostring(facilities.clinic or 0)
 			.. _PresentationCopyCatalogLogic:Text("ui.facility.094") .. tostring(safeWallet.expedition_token or 0)
 			.. _PresentationCopyCatalogLogic:Text("ui.facility.095") .. tostring(safeWallet.low_ore or 0)

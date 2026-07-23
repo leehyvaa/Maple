@@ -27,7 +27,9 @@ script PresentationEffectPlayerLogic extends Logic
 			return false
 		end
 		effectEntity.Enable = false
-		if not self:ApplyStaticEffect(effectEntity, effectKey) then return false end
+		if not self:ApplyStaticEffect(effectEntity, effectKey) then
+			return false
+		end
 		effectEntity.Enable = true
 		log("DE-EFFECT STATIC_PLAY key=" .. effectKey)
 		return true
@@ -60,8 +62,12 @@ script PresentationEffectPlayerLogic extends Logic
 		effectEntity.Enable = true
 		local timerId = 0
 		timerId = _TimerService:SetTimerOnce(function()
-			if context.effectTimerId ~= timerId then return end
-			if isvalid(effectEntity) then effectEntity.Enable = false end
+			if context.effectTimerId ~= timerId then
+				return
+			end
+			if isvalid(effectEntity) then
+				effectEntity.Enable = false
+			end
 			context.skillText.Text = ""
 			context.effectTimerId = 0
 			if not Environment:IsPublishedPlay() then
@@ -84,12 +90,16 @@ script PresentationEffectPlayerLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void ClearSkillEffect(table context)
 		-- Cancels the owned timer before hiding the shared replay effect slot.
-		if context == nil then return end
+		if context == nil then
+			return
+		end
 		if context.effectTimerId ~= nil and context.effectTimerId > 0 then
 			_TimerService:ClearTimer(context.effectTimerId)
 		end
 		context.effectTimerId = 0
-		if isvalid(context.skillEffectEntity) then context.skillEffectEntity.Enable = false end
+		if isvalid(context.skillEffectEntity) then
+			context.skillEffectEntity.Enable = false
+		end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -135,7 +145,9 @@ script PresentationEffectPlayerLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void StopWorldEffect(integer serial)
 		-- Removes a looped or manually managed EffectService instance by its returned serial.
-		if serial <= 0 then return end
+		if serial <= 0 then
+			return
+		end
 		_EffectService:RemoveEffect(serial)
 		log("DE-EFFECT WORLD_STOP serial=" .. tostring(serial))
 	end
@@ -144,7 +156,9 @@ script PresentationEffectPlayerLogic extends Logic
 	method boolean ConfigureRenderer(Entity effectEntity, table definition)
 		-- Applies the catalog's renderer contract without exposing raw RUIDs to feature presenters.
 		if not isvalid(effectEntity) or effectEntity.SpriteGUIRendererComponent == nil
-			or definition == nil or definition.ruid == nil or definition.ruid == "" then return false end
+			or definition == nil or definition.ruid == nil or definition.ruid == "" then
+			return false
+		end
 		local renderer = effectEntity.SpriteGUIRendererComponent
 		renderer.ImageRUID = DataRef(definition.ruid)
 		renderer.AnimClipPlayType = definition.loop == true

@@ -5,16 +5,22 @@ script SkillProjectionDomainLogic extends Logic
 	method table GetFragmentYield(string skillId)
 		-- Returns the authored dismantle currency and quantity for a skill grade.
 		local skill = _SkillDefinitionCatalogLogic:GetSkill(skillId)
-		if skill == nil then return { id = "", amount = 0 } end
+		if skill == nil then
+			return { id = "", amount = 0 }
+		end
 		local rule = _SkillEconomyCatalogLogic:GetGradeEconomyRule(skill.grade)
-		if rule == nil then return { id = "", amount = 0 } end
+		if rule == nil then
+			return { id = "", amount = 0 }
+		end
 		return { id = rule.fragmentId, amount = rule.dismantleYield }
 	end
 
 	@ExecSpace("ServerOnly")
 	method boolean NormalizeSkillStoneStackables(table stackables)
 		-- Migrates legacy alias-keyed stones in place while preserving their full quantity.
-		if not _SkillDefinitionCatalogLogic:EnsureLoaded() or stackables == nil then return false end
+		if not _SkillDefinitionCatalogLogic:EnsureLoaded() or stackables == nil then
+			return false
+		end
 		local changed = false
 		for _, skillId in ipairs(_SkillDefinitionCatalogLogic:GetSlotSkillIds()) do
 			local alias = _SkillDefinitionCatalogLogic:LegacyAlias(skillId)
@@ -40,7 +46,9 @@ script SkillProjectionDomainLogic extends Logic
 		-- Projects only client-safe rules and excludes server-only dataset handles.
 		if not _SkillDefinitionCatalogLogic:EnsureLoaded()
 			or not _SkillGrowthRuleCatalogLogic:EnsureLoaded()
-			or not _SkillEconomyCatalogLogic:EnsureLoaded() then return nil end
+			or not _SkillEconomyCatalogLogic:EnsureLoaded() then
+			return nil
+		end
 		local slotUnlocks = {}
 		for _, rule in ipairs(_SkillGrowthRuleCatalogLogic:GetSlotUnlocks()) do
 			table.insert(slotUnlocks, { minLevel = rule.minLevel, slotCount = rule.slotCount })
@@ -69,13 +77,15 @@ script SkillProjectionDomainLogic extends Logic
 		end
 		table.sort(fragmentExchangeRules, function(a, b) return a.priority < b.priority end)
 		table.sort(awakeningRules, function(a, b) return a.priority < b.priority end)
-		
+
 		local engravingTiers = {}
 		for tier, rule in pairs(_SkillEconomyCatalogLogic:GetAllEngravingRules()) do
 			table.insert(engravingTiers, { tier = tier, amount = rule.amount })
 		end
 		table.sort(engravingTiers, function(a, b)
-			if a.amount ~= b.amount then return a.amount > b.amount end
+			if a.amount ~= b.amount then
+				return a.amount > b.amount
+			end
 			return a.tier < b.tier
 		end)
 		local engravingScrollOptions = {}
@@ -85,9 +95,11 @@ script SkillProjectionDomainLogic extends Logic
 					itemId = "engraving_scroll_" .. string.lower(tier.tier) .. "_" .. stat })
 			end
 		end
+		local defaultReplacementSlotIndex =
+			math.floor(_SkillGrowthRuleCatalogLogic:GetSystemNumber("DEFAULT_REPLACEMENT_SLOT_INDEX"))
 		return { schemaVersion = 1,
 			maxSkillSlots = _SkillGrowthRuleCatalogLogic:GetMaximumSlotCount(),
-			defaultReplacementSlotIndex = math.floor(_SkillGrowthRuleCatalogLogic:GetSystemNumber("DEFAULT_REPLACEMENT_SLOT_INDEX")),
+			defaultReplacementSlotIndex = defaultReplacementSlotIndex,
 			retirementMinimumSkillLevel = math.floor(_SkillGrowthRuleCatalogLogic:GetSystemNumber("RETIREMENT_MIN_SKILL_LEVEL")),
 			slotUnlocks = slotUnlocks, fragmentExchangeRules = fragmentExchangeRules,
 			awakeningRules = awakeningRules, skillStoneOptions = skillStoneOptions,

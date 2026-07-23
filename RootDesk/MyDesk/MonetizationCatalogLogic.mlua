@@ -27,6 +27,7 @@ script MonetizationCatalogLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method void OnBeginPlay()
+		-- Initializes monetization catalog logic and its owned runtime resources.
 		if not self:EnsureLoaded() then
 			log_error("DE-MONETIZATION-CATALOG INVALID purchases_and_rewards_blocked")
 		end
@@ -35,7 +36,9 @@ script MonetizationCatalogLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method boolean EnsureLoaded()
 		-- Atomically loads and validates monetization content plus trusted-entitlement policy.
-		if self.CatalogReady then return true end
+		if self.CatalogReady then
+			return true
+		end
 		local entitlementData = _DataService:GetTable("EntitlementProductData")
 		local entitlementPolicyData = _DataService:GetTable("EntitlementPolicyData")
 		local shopData = _DataService:GetTable("ShopProductData")
@@ -48,7 +51,7 @@ script MonetizationCatalogLogic extends Logic
 			log_error("DE-MONETIZATION-CATALOG DATASET_MISSING")
 			return false
 		end
-		
+
 		local rules = {}
 		for row = 1, ruleData:GetRowCount() do
 			local ruleId = ruleData:GetCell(row, "ruleId") or ""
@@ -80,7 +83,7 @@ script MonetizationCatalogLogic extends Logic
 			log_error("DE-MONETIZATION-CATALOG DEFAULT_HOME_COSMETIC_RULE_INVALID")
 			return false
 		end
-		
+
 		local entitlementPolicy = {}
 		for row = 1, entitlementPolicyData:GetRowCount() do
 			local ruleId = entitlementPolicyData:GetCell(row, "ruleId") or ""
@@ -114,7 +117,7 @@ script MonetizationCatalogLogic extends Logic
 			cosmeticIdMinLength = entitlementPolicy.COSMETIC_ID_MIN_LENGTH,
 			cosmeticIdMaxLength = entitlementPolicy.COSMETIC_ID_MAX_LENGTH
 		}
-		
+
 		local walletDefaults = {}
 		local walletDisplayOrder = {}
 		local entitlementProducts = {}
@@ -150,7 +153,9 @@ script MonetizationCatalogLogic extends Logic
 					walletKey = walletKey ~= "" and walletKey or nil, entitlementKind = entitlementKind,
 					maxQuantity = math.floor(maxQuantity), displayName = displayName,
 					sortOrder = math.floor(sortOrder) }
-				if walletKey ~= "" then walletDefaults[walletKey] = 0 end
+				if walletKey ~= "" then
+					walletDefaults[walletKey] = 0
+				end
 				if showInConvenience == "true" then
 					if walletKey == "" then
 						log_error("DE-MONETIZATION-CATALOG CONVENIENCE_WALLET_MISSING id=" .. productKind)
@@ -162,7 +167,7 @@ script MonetizationCatalogLogic extends Logic
 			end
 		end
 		table.sort(walletDisplayOrder, function(a, b) return a.sortOrder < b.sortOrder end)
-		
+
 		local shopProducts = {}
 		local shopProductById = {}
 		local seenShopOrder = {}
@@ -220,14 +225,18 @@ script MonetizationCatalogLogic extends Logic
 				table.insert(shopProducts, product)
 				shopProductById[productId] = product
 				walletDefaults[currencyKey] = 0
-				if walletKey ~= "" then walletDefaults[walletKey] = 0 end
+				if walletKey ~= "" then
+					walletDefaults[walletKey] = 0
+				end
 			end
 		end
 		table.sort(shopProducts, function(a, b)
-			if a.category == b.category then return a.sortOrder < b.sortOrder end
+			if a.category == b.category then
+				return a.sortOrder < b.sortOrder
+			end
 			return a.category < b.category
 		end)
-		
+
 		local seasonRewards = {}
 		local rewardCoverage = {}
 		local seenSeasonReward = {}
@@ -256,7 +265,7 @@ script MonetizationCatalogLogic extends Logic
 				return false
 			end
 		end
-		
+
 		local homeCosmetics = {}
 		local homeCosmeticOrder = {}
 		local seenCosmeticOrder = {}
@@ -297,7 +306,7 @@ script MonetizationCatalogLogic extends Logic
 			log_error("DE-MONETIZATION-CATALOG DEFAULT_HOME_COSMETIC_MISSING id=" .. defaultHomeId)
 			return false
 		end
-		
+
 		local championsRewards = {}
 		local seenChampionsReward = {}
 		local seenChampionsOrder = {}
@@ -324,7 +333,7 @@ script MonetizationCatalogLogic extends Logic
 				championsRewards[rewardTier][walletKey] = math.floor(quantity)
 			end
 		end
-		
+
 		self.Rules = rules
 		self.EntitlementPolicy = entitlementPolicySnapshot
 		self.EntitlementProducts = entitlementProducts
@@ -346,82 +355,122 @@ script MonetizationCatalogLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method any CopyValue(any value)
-		if type(value) ~= "table" then return value end
+		-- Builds value from validated input without changing authority.
+		if type(value) ~= "table" then
+			return value
+		end
 		local result = {}
-		for key, child in pairs(value) do result[key] = self:CopyValue(child) end
+		for key, child in pairs(value) do
+			result[key] = self:CopyValue(child)
+		end
 		return result
 	end
 
 	@ExecSpace("ServerOnly")
 	method integer GetRuleInteger(string ruleId)
-		if not self:EnsureLoaded() or self.Rules[ruleId] == nil then return 0 end
+		-- Returns rule integer for the current caller.
+		if not self:EnsureLoaded() or self.Rules[ruleId] == nil then
+			return 0
+		end
 		return self.Rules[ruleId].integerValue
 	end
 
 	@ExecSpace("ServerOnly")
 	method table GetEntitlementPolicy()
 		-- Returns a defensive copy of validated trusted-entitlement limits and numeric scale.
-		if not self:EnsureLoaded() then return nil end
+		if not self:EnsureLoaded() then
+			return nil
+		end
 		return self:CopyValue(self.EntitlementPolicy)
 	end
 
 	@ExecSpace("ServerOnly")
 	method string GetRuleString(string ruleId)
-		if not self:EnsureLoaded() or self.Rules[ruleId] == nil then return "" end
+		-- Returns rule string for the current caller.
+		if not self:EnsureLoaded() or self.Rules[ruleId] == nil then
+			return ""
+		end
 		return self.Rules[ruleId].stringValue
 	end
 
 	@ExecSpace("ServerOnly")
 	method table GetEntitlementProducts()
-		if not self:EnsureLoaded() then return {} end
+		-- Returns entitlement products for the current caller.
+		if not self:EnsureLoaded() then
+			return {}
+		end
 		return self:CopyValue(self.EntitlementProducts)
 	end
 
 	@ExecSpace("ServerOnly")
 	method table GetShopProducts()
-		if not self:EnsureLoaded() then return {} end
+		-- Returns shop products for the current caller.
+		if not self:EnsureLoaded() then
+			return {}
+		end
 		return self:CopyValue(self.ShopProducts)
 	end
 
 	@ExecSpace("ServerOnly")
 	method table FindShopProduct(string productId)
-		if not self:EnsureLoaded() then return nil end
+		-- Returns shop product for the current caller.
+		if not self:EnsureLoaded() then
+			return nil
+		end
 		return self:CopyValue(self.ShopProductById[productId or ""])
 	end
 
 	@ExecSpace("ServerOnly")
 	method table GetSeasonReward(string track, integer tier)
-		if not self:EnsureLoaded() then return nil end
+		-- Returns season reward for the current caller.
+		if not self:EnsureLoaded() then
+			return nil
+		end
 		return self:CopyValue(self.SeasonRewards[(track or "") .. ":" .. tostring(tier)])
 	end
 
 	@ExecSpace("ServerOnly")
 	method table GetHomeCosmetics()
-		if not self:EnsureLoaded() then return {} end
+		-- Returns home cosmetics for the current caller.
+		if not self:EnsureLoaded() then
+			return {}
+		end
 		return self:CopyValue(self.HomeCosmetics)
 	end
 
 	@ExecSpace("ServerOnly")
 	method table GetHomeCosmeticOrder()
-		if not self:EnsureLoaded() then return {} end
+		-- Returns home cosmetic order for the current caller.
+		if not self:EnsureLoaded() then
+			return {}
+		end
 		return self:CopyValue(self.HomeCosmeticOrder)
 	end
 
 	@ExecSpace("ServerOnly")
 	method table GetChampionsReward(string rewardTier)
-		if not self:EnsureLoaded() then return nil end
+		-- Returns champions reward for the current caller.
+		if not self:EnsureLoaded() then
+			return nil
+		end
 		return self:CopyValue(self.ChampionsRewards[rewardTier or ""])
 	end
 
 	@ExecSpace("ServerOnly")
 	method table GetWalletDefaults()
-		if not self:EnsureLoaded() then return {} end
+		-- Returns wallet defaults for the current caller.
+		if not self:EnsureLoaded() then
+			return {}
+		end
 		return self:CopyValue(self.WalletDefaults)
 	end
 
 	@ExecSpace("ServerOnly")
 	method table GetWalletDisplayOrder()
-		if not self:EnsureLoaded() then return {} end
+		-- Returns wallet display order for the current caller.
+		if not self:EnsureLoaded() then
+			return {}
+		end
 		return self:CopyValue(self.WalletDisplayOrder)
 	end
 

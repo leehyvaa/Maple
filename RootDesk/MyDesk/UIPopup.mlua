@@ -32,6 +32,7 @@ script UIPopup extends Logic
 	property any cancelHandler = nil
 
 	method void EnsurePresentationRules()
+		-- Ensures the presentation rules contract is loaded and valid before use.
 		if self.duration <= 0 then
 			self.duration = _ExpeditionPresentationRuleCatalogLogic:GetNumber("COMMON_POPUP_TWEEN_SECONDS")
 		end
@@ -41,6 +42,7 @@ script UIPopup extends Logic
 	end
 
 	method void Open(string message, any onOk, any onCancel)
+		-- Opens the owning client UI surface.
 		self:EnsurePresentationRules()
 		if self.isOpen == true then
 			return
@@ -50,14 +52,15 @@ script UIPopup extends Logic
 		self.message.Text = message
 		self.onOk = onOk
 		self.onCancel = onCancel
-		
-		
+
+
 		self.okHandler = self.btnOk.Entity:ConnectEvent(ButtonClickEvent,self.OnClickOk)
 		self.cancelHandler = self.btnCancel.Entity:ConnectEvent(ButtonClickEvent,self.OnClickCancel)
 		self:StartTween(true)
 	end
 
 	method void OnClickOk()
+		-- Handles the click ok lifecycle or interaction event.
 		if self.isTweenPlaying == true then
 			return
 		end
@@ -69,6 +72,7 @@ script UIPopup extends Logic
 	end
 
 	method void OnClickCancel()
+		-- Handles the click cancel lifecycle or interaction event.
 		if self.isTweenPlaying == true then
 			return
 		end
@@ -80,15 +84,17 @@ script UIPopup extends Logic
 	end
 
 	method void Close()
+		-- Closes the owning client UI surface.
 		self.btnOk.Entity:DisconnectEvent(ButtonClickEvent,self.okHandler)
 		self.btnCancel.Entity:DisconnectEvent(ButtonClickEvent,self.cancelHandler)
 		self:StartTween(false)
 	end
 
 	method void StartTween(boolean open)
-		
+
+		-- Starts tween and records its owned runtime state.
 		local transform = self.popup.UITransformComponent
-		local canvasGroup = self.popupGroup.CanvasGroupComponent 
+		local canvasGroup = self.popupGroup.CanvasGroupComponent
 		if open == true then
 			canvasGroup.GroupAlpha = 0
 			transform.UIScale = Vector3(self.from,self.from,1)
@@ -97,16 +103,16 @@ script UIPopup extends Logic
 		end
 		self.isTweenPlaying = true
 		local time = 0
-		
-		
+
+
 		local preTime = _UtilLogic.ElapsedSeconds
-		
+
 		local tween = function()
 			local delta = _UtilLogic.ElapsedSeconds - preTime
 			time = time + delta
-			local timeValue = time	
+			local timeValue = time
 			preTime = _UtilLogic.ElapsedSeconds
-		
+
 			if time >= self.duration then
 				timeValue = self.duration
 				if open == false then
@@ -115,19 +121,19 @@ script UIPopup extends Logic
 				end
 				self.isTweenPlaying = false
 				_TimerService:ClearTimer(self.tweenEventId)
-		
+
 			end
 			if open == false then
 				timeValue = self.duration - timeValue
 			end
-			local tweenValue = _TweenLogic:Ease(self.from, self.to, 
+			local tweenValue = _TweenLogic:Ease(self.from, self.to,
 				self.duration, EaseType.SineEaseIn, timeValue)
 			transform.UIScale = Vector3(tweenValue,tweenValue,1)
 			canvasGroup.GroupAlpha = timeValue / self.duration
 		end
 		self.tweenEventId = _TimerService:SetTimerRepeat(tween,
 			1 / _ExpeditionPresentationRuleCatalogLogic:GetInteger("COMMON_UI_TWEEN_TICKS_PER_SECOND"))
-		
+
 	end
 
 end

@@ -7,24 +7,26 @@ script PlayerIdentityComponent extends Component
 
 	@ExecSpace("ServerOnly")
 	method void OnBeginPlay()
-		        -- Captures this Player Entity's server-owned identity without exposing ProfileCode to Client or logs.
-		        local player = self.Entity.PlayerComponent
-		        if player == nil or player.ProfileCode == nil or player.ProfileCode == "" then
-		            log_error("DE-PH0 OWNER_INVALID player component or profile code is missing")
-		            return
-		        end
-		
-		        self.OwnerProfileCode = player.ProfileCode
-		        self.OwnershipProbeRunId = _UtilLogic:NewGuid()
-		        log("DE-PH0 OWNER_READY entity=" .. self.Entity.Id .. " runScope=profile+runId")
+		-- Captures this Player Entity's server-owned identity without exposing ProfileCode to Client or logs.
+		local player = self.Entity.PlayerComponent
+		if player == nil or player.ProfileCode == nil or player.ProfileCode == "" then
+			log_error("DE-PH0 OWNER_INVALID player component or profile code is missing")
+			return
+		end
+
+		self.OwnerProfileCode = player.ProfileCode
+		self.OwnershipProbeRunId = _UtilLogic:NewGuid()
+		log("DE-PH0 OWNER_READY entity=" .. self.Entity.Id .. " runScope=profile+runId")
 	end
 
 	@ExecSpace("ServerOnly")
 	method boolean MatchesCurrentPlayer()
-		        -- Confirms that the cached owner still matches the authoritative PlayerComponent profile.
-		        local player = self.Entity.PlayerComponent
-		        if player == nil then return false end
-		        return self.OwnerProfileCode ~= "" and self.OwnerProfileCode == player.ProfileCode
+		-- Confirms that the cached owner still matches the authoritative PlayerComponent profile.
+		local player = self.Entity.PlayerComponent
+		if player == nil then
+			return false
+		end
+		return self.OwnerProfileCode ~= "" and self.OwnerProfileCode == player.ProfileCode
 	end
 
 end

@@ -3,15 +3,21 @@ script SeasonRewardDomainLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table GetSeasonReward(string track, integer tier)
+		-- Returns season reward for the current caller.
 		local tierCount = _MonetizationCatalogLogic:GetRuleInteger("SEASON_TIER_COUNT")
-		if tier < 1 or tier > tierCount then return nil end
+		if tier < 1 or tier > tierCount then
+			return nil
+		end
 		return _MonetizationCatalogLogic:GetSeasonReward(track, tier)
 	end
 
 	@ExecSpace("ServerOnly")
 	method table GrantSeasonXpState(table data, string operationId, integer amount, integer nowUtcMs)
+		-- Evaluates grant season xp state without presentation side effects.
 		local ensured = _EntitlementStateDomainLogic:EnsureData(data, nowUtcMs)
-		if not ensured.ok then return { ok = false, code = ensured.code, mutated = false } end
+		if not ensured.ok then
+			return { ok = false, code = ensured.code, mutated = false }
+		end
 		local key = "season-xp:" .. operationId
 		if data.appliedOps[key] == true then
 			return { ok = true, code = "OK", mutated = false, duplicate = true,
@@ -19,7 +25,9 @@ script SeasonRewardDomainLogic extends Logic
 		end
 		local grantMaximum = _MonetizationCatalogLogic:GetRuleInteger("SEASON_XP_GRANT_MAX")
 		local bounded = math.max(0, math.min(amount or 0, grantMaximum))
-		if bounded <= 0 then return { ok = false, code = "SEASON_XP_INVALID", mutated = false } end
+		if bounded <= 0 then
+			return { ok = false, code = "SEASON_XP_INVALID", mutated = false }
+		end
 		local tierXp = _MonetizationCatalogLogic:GetRuleInteger("SEASON_TIER_XP")
 		local tierCount = _MonetizationCatalogLogic:GetRuleInteger("SEASON_TIER_COUNT")
 		data.convenience.seasonPass.xp = math.min(tierXp * tierCount,
@@ -34,19 +42,31 @@ script SeasonRewardDomainLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table GetChampionsReward(string rewardTier)
+		-- Returns champions reward for the current caller.
 		return _MonetizationCatalogLogic:GetChampionsReward(rewardTier)
 	end
 
 	@ExecSpace("ServerOnly")
-	method table GrantChampionsRewardState(table data, string seasonId, string league, integer rank, string rewardTier, string ownerOperationId, integer nowUtcMs)
+	method table GrantChampionsRewardState(table data,
+		string seasonId,
+		string league,
+		integer rank,
+		string rewardTier,
+		string ownerOperationId,
+		integer nowUtcMs)
+		-- Evaluates grant champions reward state without presentation side effects.
 		local ensured = _EntitlementStateDomainLogic:EnsureData(data, nowUtcMs)
-		if not ensured.ok then return { ok = false, code = ensured.code, mutated = false } end
+		if not ensured.ok then
+			return { ok = false, code = ensured.code, mutated = false }
+		end
 		if seasonId == nil or seasonId == "" or (league ~= "MAJOR" and league ~= "MINOR")
 			or not _CoreSchemaLogic:IsOperationId(ownerOperationId) then
 			return { ok = false, code = "CHAMPIONS_REWARD_ARGUMENT_INVALID", mutated = false }
 		end
 		local reward = self:GetChampionsReward(rewardTier)
-		if reward == nil then return { ok = false, code = "CHAMPIONS_REWARD_TIER_INVALID", mutated = false } end
+		if reward == nil then
+			return { ok = false, code = "CHAMPIONS_REWARD_TIER_INVALID", mutated = false }
+		end
 		local champions = ensured.convenience.champions
 		if champions.claims[seasonId] ~= nil then
 			return { ok = true, code = "OK", mutated = false, duplicate = true,
@@ -75,15 +95,22 @@ script SeasonRewardDomainLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table ClaimSeasonRewardState(table data, string track, integer tier, string operationId, integer nowUtcMs)
+		-- Evaluates claim season reward state without presentation side effects.
 		local ensured = _EntitlementStateDomainLogic:EnsureData(data, nowUtcMs)
-		if not ensured.ok then return { ok = false, code = ensured.code, mutated = false } end
+		if not ensured.ok then
+			return { ok = false, code = ensured.code, mutated = false }
+		end
 		local reward = self:GetSeasonReward(track, tier)
-		if reward == nil then return { ok = false, code = "SEASON_REWARD_INVALID", mutated = false } end
+		if reward == nil then
+			return { ok = false, code = "SEASON_REWARD_INVALID", mutated = false }
+		end
 		local season = data.convenience.seasonPass
 		local tierXp = _MonetizationCatalogLogic:GetRuleInteger("SEASON_TIER_XP")
 		local tierCount = _MonetizationCatalogLogic:GetRuleInteger("SEASON_TIER_COUNT")
 		local unlockedTier = math.min(tierCount, math.floor(season.xp / tierXp))
-		if tier > unlockedTier then return { ok = false, code = "SEASON_TIER_LOCKED", mutated = false } end
+		if tier > unlockedTier then
+			return { ok = false, code = "SEASON_TIER_LOCKED", mutated = false }
+		end
 		if track == "PREMIUM" and season.premiumUnlocked ~= true then
 			return { ok = false, code = "SEASON_PREMIUM_LOCKED", mutated = false }
 		end
@@ -108,15 +135,20 @@ script SeasonRewardDomainLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method integer NextClaimableTier(table data, string track, integer nowUtcMs)
+		-- Evaluates next claimable tier without presentation side effects.
 		local ensured = _EntitlementStateDomainLogic:EnsureData(data, nowUtcMs)
-		if not ensured.ok then return 0 end
+		if not ensured.ok then
+			return 0
+		end
 		local season = data.convenience.seasonPass
 		local tierXp = _MonetizationCatalogLogic:GetRuleInteger("SEASON_TIER_XP")
 		local tierCount = _MonetizationCatalogLogic:GetRuleInteger("SEASON_TIER_COUNT")
 		local unlocked = math.min(tierCount, math.floor(season.xp / tierXp))
 		local claimed = track == "PREMIUM" and season.premiumClaimed or season.freeClaimed
 		for tier = 1, unlocked do
-			if claimed[tostring(tier)] ~= true then return tier end
+			if claimed[tostring(tier)] ~= true then
+				return tier
+			end
 		end
 		return 0
 	end

@@ -3,6 +3,7 @@ script PersistenceUnitOfWorkLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method void OnBeginPlay()
+		-- Initializes persistence unit of work logic and its owned runtime resources.
 		log("DE-ARCH PERSISTENCE_UNIT_OF_WORK_READY pattern=UnitOfWork")
 	end
 
@@ -10,7 +11,9 @@ script PersistenceUnitOfWorkLogic extends Logic
 	method table Begin(Entity owner, table participants)
 		-- Captures aggregate payloads before an application service starts a multi-domain mutation.
 		local manager = owner ~= nil and owner:GetComponent("script.PlayerDBManagerComponent") or nil
-		if manager == nil then return { ok = false, code = "PERSISTENCE_MANAGER_MISSING", entries = {} } end
+		if manager == nil then
+			return { ok = false, code = "PERSISTENCE_MANAGER_MISSING", entries = {} }
+		end
 		local entries = {}
 		for _, participant in ipairs(participants or {}) do
 			local target = participant.target
@@ -29,13 +32,17 @@ script PersistenceUnitOfWorkLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method void Rollback(table unitOfWork)
+		-- Performs rollback within the script's declared authority.
 		for _, entry in ipairs(unitOfWork ~= nil and unitOfWork.entries or {}) do
-			if entry.target ~= nil then entry.target.PayloadJson = entry.payloadJson or "" end
+			if entry.target ~= nil then
+				entry.target.PayloadJson = entry.payloadJson or ""
+			end
 		end
 	end
 
 	@ExecSpace("ServerOnly")
 	method table ChangedEntries(table unitOfWork)
+		-- Performs changed entries within the script's declared authority.
 		local changed = {}
 		for _, entry in ipairs(unitOfWork ~= nil and unitOfWork.entries or {}) do
 			if entry.target ~= nil and (entry.target.PayloadJson or "") ~= (entry.payloadJson or "") then
@@ -61,7 +68,9 @@ script PersistenceUnitOfWorkLogic extends Logic
 				table.insert(keys, entry.domainKey)
 			end
 		end
-		if #keys == 0 then return { ok = true, code = "OK", mutated = false, changedEntries = changed } end
+		if #keys == 0 then
+			return { ok = true, code = "OK", mutated = false, changedEntries = changed }
+		end
 		unitOfWork.manager:MarkDomainsDirty(keys)
 		local saved = false
 		if saveAll then

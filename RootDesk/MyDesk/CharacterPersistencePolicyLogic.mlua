@@ -5,34 +5,48 @@ script CharacterPersistencePolicyLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method void OnBeginPlay()
+		-- Initializes character persistence policy logic and its owned runtime resources.
 		log("DE-ARCH CHARACTER_PERSISTENCE_POLICY_READY receipts=ordered-bounded")
 	end
 
 	@ExecSpace("ServerOnly")
 	method integer GetOperationLimit()
+		-- Returns operation limit for the current caller.
 		return _PersistenceRuntimePolicyCatalogLogic:GetInteger("CHARACTER_OPERATION_HISTORY_MAX")
 	end
 
 	@ExecSpace("ServerOnly")
 	method integer GetResolvedOfferLimit()
+		-- Returns resolved offer limit for the current caller.
 		return _PersistenceRuntimePolicyCatalogLogic:GetInteger("CHARACTER_RESOLVED_OFFER_HISTORY_MAX")
 	end
 
 	@ExecSpace("ServerOnly")
 	method boolean SameOrder(table first, table second)
-		if #first ~= #second then return false end
-		for index, value in ipairs(first) do if second[index] ~= value then return false end end
+		-- Evaluates same order without presentation side effects.
+		if #first ~= #second then
+			return false
+		end
+		for index, value in ipairs(first) do
+			if second[index] ~= value then
+				return false
+			end
+		end
 		return true
 	end
 
 	@ExecSpace("ServerOnly")
 	method boolean NormalizeOperationLedger(table data)
+		-- Builds operation ledger from validated input without changing authority.
 		local changed = false
 		if type(data.appliedOps) ~= "table" then
 			data.appliedOps = { schemaVersion = 1 }
 			changed = true
 		end
-		if data.appliedOps.schemaVersion ~= 1 then data.appliedOps.schemaVersion = 1 changed = true end
+		if data.appliedOps.schemaVersion ~= 1 then
+			data.appliedOps.schemaVersion = 1
+			changed = true
+		end
 		local sourceOrder = type(data.appliedOpOrder) == "table" and data.appliedOpOrder or {}
 		local normalizedOrder = { self.OrderSentinel }
 		local retained = {}
@@ -55,10 +69,16 @@ script CharacterPersistencePolicyLogic extends Logic
 			table.insert(normalizedOrder, operationId)
 		end
 		local limit = self:GetOperationLimit()
-		if limit < 1 then return changed end
+		if limit < 1 then
+			return changed
+		end
 		while #normalizedOrder > limit + 1 do
 			local expired = table.remove(normalizedOrder, 2)
-			if expired ~= nil then retained[expired] = nil data.appliedOps[expired] = nil changed = true end
+			if expired ~= nil then
+				retained[expired] = nil
+				data.appliedOps[expired] = nil
+				changed = true
+			end
 		end
 		for operationId, _ in pairs(data.appliedOps) do
 			if operationId ~= "schemaVersion" and retained[operationId] ~= true then
@@ -75,32 +95,42 @@ script CharacterPersistencePolicyLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method boolean HasOperation(table data, string operationId)
+		-- Returns whether the current state satisfies the operation condition.
 		return data ~= nil and data.appliedOps ~= nil and operationId ~= nil
 			and operationId ~= "" and data.appliedOps[operationId] == true
 	end
 
 	@ExecSpace("ServerOnly")
 	method boolean MarkOperation(table data, string operationId)
-		if data == nil or operationId == nil or operationId == "" then return false end
+		-- Evaluates mark operation without presentation side effects.
+		if data == nil or operationId == nil or operationId == "" then
+			return false
+		end
 		self:NormalizeOperationLedger(data)
-		if data.appliedOps[operationId] == true then return false end
+		if data.appliedOps[operationId] == true then
+			return false
+		end
 		data.appliedOps[operationId] = true
 		table.insert(data.appliedOpOrder, operationId)
 		local limit = self:GetOperationLimit()
 		while #data.appliedOpOrder > limit + 1 do
 			local expired = table.remove(data.appliedOpOrder, 2)
-			if expired ~= nil then data.appliedOps[expired] = nil end
+			if expired ~= nil then
+				data.appliedOps[expired] = nil
+			end
 		end
 		return true
 	end
 
 	@ExecSpace("ServerOnly")
 	method string OfferReceiptKey(string characterId, string offerId)
+		-- Evaluates offer receipt key without presentation side effects.
 		return (characterId or "") .. "|" .. (offerId or "")
 	end
 
 	@ExecSpace("ServerOnly")
 	method boolean NormalizeResolvedOffers(table data)
+		-- Builds resolved offers from validated input without changing authority.
 		local changed = false
 		local offersByReceipt = {}
 		local missing = {}
@@ -125,10 +155,14 @@ script CharacterPersistencePolicyLogic extends Logic
 			end
 		end
 		for receiptKey, receipt in pairs(offersByReceipt) do
-			if retained[receiptKey] ~= true then table.insert(missing, receipt) end
+			if retained[receiptKey] ~= true then
+				table.insert(missing, receipt)
+			end
 		end
 		table.sort(missing, function(a, b)
-			if a.level ~= b.level then return a.level < b.level end
+			if a.level ~= b.level then
+				return a.level < b.level
+			end
 			return a.receiptKey < b.receiptKey
 		end)
 		for _, receipt in ipairs(missing) do
@@ -136,10 +170,15 @@ script CharacterPersistencePolicyLogic extends Logic
 			table.insert(normalizedOrder, receipt.receiptKey)
 		end
 		local limit = self:GetResolvedOfferLimit()
-		if limit < 1 then return changed end
+		if limit < 1 then
+			return changed
+		end
 		while #normalizedOrder > limit + 1 do
 			local expired = table.remove(normalizedOrder, 2)
-			if expired ~= nil then retained[expired] = nil changed = true end
+			if expired ~= nil then
+				retained[expired] = nil
+				changed = true
+			end
 		end
 		for receiptKey, receipt in pairs(offersByReceipt) do
 			if retained[receiptKey] ~= true then
@@ -157,9 +196,14 @@ script CharacterPersistencePolicyLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method boolean Normalize(table data)
-		if data == nil then return false end
+		-- Builds normalize from validated input without changing authority.
+		if data == nil then
+			return false
+		end
 		local changed = self:NormalizeOperationLedger(data)
-		if self:NormalizeResolvedOffers(data) then changed = true end
+		if self:NormalizeResolvedOffers(data) then
+			changed = true
+		end
 		return changed
 	end
 

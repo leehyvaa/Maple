@@ -34,14 +34,18 @@ script CharacterGenerationCatalogLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method boolean IsValidRuid(string value)
 		-- Accepts only canonical lower-case 32-character resource identifiers.
-		if value == nil or #value ~= 32 then return false end
+		if value == nil or #value ~= 32 then
+			return false
+		end
 		return string.match(value, "^[0-9a-f]+$") ~= nil
 	end
 
 	@ExecSpace("ServerOnly")
 	method boolean EnsureLoaded()
 		-- Loads and validates names, avatar parts, and generation rules exactly once.
-		if self.IsReady then return true end
+		if self.IsReady then
+			return true
+		end
 		local nameData = _DataService:GetTable("CharacterNamePoolData")
 		local partData = _DataService:GetTable("AvatarPartPoolData")
 		local categoryData = _DataService:GetTable("AvatarPartCategoryData")
@@ -53,7 +57,7 @@ script CharacterGenerationCatalogLogic extends Logic
 			log_error("DE-ASSET CHARACTER_GENERATION_DATASET_MISSING")
 			return false
 		end
-		
+
 		local rules = {}
 		local compatibilityRuleIds = {}
 		for row = 1, ruleData:GetRowCount() do
@@ -73,7 +77,9 @@ script CharacterGenerationCatalogLogic extends Logic
 				return false
 			end
 			rules[ruleId] = math.floor(value)
-			if ruleKind == "COMPATIBILITY_LOCKED" then table.insert(compatibilityRuleIds, ruleId) end
+			if ruleKind == "COMPATIBILITY_LOCKED" then
+				table.insert(compatibilityRuleIds, ruleId)
+			end
 		end
 		local requiredRules = {
 			"APPEARANCE_SCHEMA_VERSION", "APPEARANCE_POOL_VERSION", "MIN_GENERATED_NAME_COUNT",
@@ -117,7 +123,9 @@ script CharacterGenerationCatalogLogic extends Logic
 		table.sort(compatibilityRuleIds)
 		local compatibilityPayload = ""
 		for index, ruleId in ipairs(compatibilityRuleIds) do
-			if index > 1 then compatibilityPayload = compatibilityPayload .. "|" end
+			if index > 1 then
+				compatibilityPayload = compatibilityPayload .. "|"
+			end
 			compatibilityPayload = compatibilityPayload .. ruleId .. "=" .. tostring(rules[ruleId])
 		end
 		local compatibilityFingerprint = _DeterministicRandomLogic:LegacyCharacterHashV1(compatibilityPayload)
@@ -131,7 +139,9 @@ script CharacterGenerationCatalogLogic extends Logic
 		local chanceScale = rules.OPTIONAL_PART_CHANCE_SCALE_PERCENT
 		for _, ruleId in ipairs({ "CAP_CHANCE_PERCENT", "EYE_ACCESSORY_CHANCE_PERCENT",
 			"FACE_ACCESSORY_CHANCE_PERCENT", "SUBWEAPON_CHANCE_PERCENT" }) do
-			if rules[ruleId] < 0 or rules[ruleId] > chanceScale then return false end
+			if rules[ruleId] < 0 or rules[ruleId] > chanceScale then
+				return false
+			end
 		end
 		if rules.DETERMINISTIC_GENERATION_VERSION
 			~= _DeterministicRandomLogic:GetLegacyCharacterGenerationVersion()
@@ -141,7 +151,7 @@ script CharacterGenerationCatalogLogic extends Logic
 			or rules.DISPLAY_NAME_MIN_LENGTH < 1 or rules.DISPLAY_NAME_MAX_LENGTH < rules.DISPLAY_NAME_MIN_LENGTH then
 			return false
 		end
-		
+
 		local reservedNameRules = {}
 		local seenReservedNameKeys = {}
 		for row = 1, reservedNameData:GetRowCount() do
@@ -153,14 +163,18 @@ script CharacterGenerationCatalogLogic extends Logic
 			local reservedKey = matchMode .. "\30" .. normalizedToken
 			if token == "" or note == "" or seenReservedNameKeys[reservedKey]
 				or (enabled ~= "true" and enabled ~= "false")
-				or (matchMode ~= "CONTAINS" and matchMode ~= "CONTAINS_CASE_INSENSITIVE") then return false end
+				or (matchMode ~= "CONTAINS" and matchMode ~= "CONTAINS_CASE_INSENSITIVE") then
+				return false
+			end
 			seenReservedNameKeys[reservedKey] = true
 			if enabled == "true" then
 				table.insert(reservedNameRules, { token = token, matchMode = matchMode })
 			end
 		end
-		if #reservedNameRules < 1 then return false end
-		
+		if #reservedNameRules < 1 then
+			return false
+		end
+
 		local scoutBands = {}
 		local scoutBandOrder = {}
 		local seenBandSortOrders = {}
@@ -168,7 +182,9 @@ script CharacterGenerationCatalogLogic extends Logic
 			local enabled = scoutBandData:GetCell(row, "enabled")
 			local bandId = string.upper(scoutBandData:GetCell(row, "bandId") or "")
 			local sortOrder = tonumber(scoutBandData:GetCell(row, "sortOrder"))
-			if enabled ~= "true" and enabled ~= "false" then return false end
+			if enabled ~= "true" and enabled ~= "false" then
+				return false
+			end
 			if enabled == "true" then
 				local entry = { bandId = bandId, sortOrder = sortOrder,
 					potentialMin = tonumber(scoutBandData:GetCell(row, "potentialMin")),
@@ -179,13 +195,19 @@ script CharacterGenerationCatalogLogic extends Logic
 				if bandId == "" or sortOrder == nil or sortOrder ~= math.floor(sortOrder) or seenBandSortOrders[sortOrder]
 					or scoutBands[bandId] ~= nil or entry.potentialMin == nil or entry.potentialMax == nil
 					or entry.abilityMin == nil or entry.abilityMax == nil or entry.potentialMax < entry.potentialMin
-					or entry.abilityMax < entry.abilityMin or type(entry.uniqueGradeWeights) ~= "table" then return false end
+					or entry.abilityMax < entry.abilityMin or type(entry.uniqueGradeWeights) ~= "table" then
+					return false
+				end
 				local totalGradeWeight = 0
 				for grade, weight in pairs(entry.uniqueGradeWeights) do
-					if (grade ~= "LOW" and grade ~= "MID" and grade ~= "HIGH") or type(weight) ~= "number" or weight < 0 then return false end
+					if (grade ~= "LOW" and grade ~= "MID" and grade ~= "HIGH") or type(weight) ~= "number" or weight < 0 then
+						return false
+					end
 					totalGradeWeight += weight
 				end
-				if totalGradeWeight < 1 then return false end
+				if totalGradeWeight < 1 then
+					return false
+				end
 				entry.totalGradeWeight = totalGradeWeight
 				seenBandSortOrders[sortOrder] = true
 				scoutBands[bandId] = entry
@@ -193,8 +215,10 @@ script CharacterGenerationCatalogLogic extends Logic
 			end
 		end
 		table.sort(scoutBandOrder, function(a, b) return a.sortOrder < b.sortOrder end)
-		if #scoutBandOrder < 1 then return false end
-		
+		if #scoutBandOrder < 1 then
+			return false
+		end
+
 		local nameEntries = {}
 		local seenNames = {}
 		local seenNameOrder = {}
@@ -226,14 +250,17 @@ script CharacterGenerationCatalogLogic extends Logic
 		local legacyNameSet = {}
 		for _, entry in ipairs(nameEntries) do
 			table.insert(names, entry.displayName)
-			if entry.legacyGenerated then legacyNameSet[entry.displayName] = true
-			else table.insert(nonLegacyNames, entry.displayName) end
+			if entry.legacyGenerated then
+				legacyNameSet[entry.displayName] = true
+			else
+				table.insert(nonLegacyNames, entry.displayName)
+			end
 		end
 		if #nonLegacyNames < rules.MIN_GENERATED_NAME_COUNT then
 			log_error("DE-ASSET CHARACTER_NAME_POOL_TOO_SMALL count=" .. tostring(#nonLegacyNames))
 			return false
 		end
-		
+
 		local categoryPolicies = {}
 		local categoryOrder = {}
 		local seenCategoryOrders = {}
@@ -253,20 +280,26 @@ script CharacterGenerationCatalogLogic extends Logic
 				exclusiveGroup = categoryData:GetCell(row, "exclusiveGroup") or ""
 			}
 			if enabledRaw ~= "true" and enabledRaw ~= "false" or generationRaw ~= "true" and generationRaw ~= "false"
-				or cashOnlyRaw ~= "true" and cashOnlyRaw ~= "false" then return false end
+				or cashOnlyRaw ~= "true" and cashOnlyRaw ~= "false" then
+				return false
+			end
 			if enabledRaw == "true" then
 				if category == "" or sortOrder == nil or sortOrder ~= math.floor(sortOrder)
 					or minimum == nil or minimum < 0 or minimum ~= math.floor(minimum)
 					or policy.appearanceField == "" or categoryPolicies[category] ~= nil
 					or seenCategoryOrders[sortOrder] or (policy.cashOnly and policy.generationEligible)
-					or (policy.optionalChanceRuleId ~= "" and rules[policy.optionalChanceRuleId] == nil) then return false end
+					or (policy.optionalChanceRuleId ~= "" and rules[policy.optionalChanceRuleId] == nil) then
+					return false
+				end
 				categoryPolicies[category] = policy
 				seenCategoryOrders[sortOrder] = true
 				table.insert(categoryOrder, category)
 			end
 		end
 		table.sort(categoryOrder, function(a, b) return categoryPolicies[a].sortOrder < categoryPolicies[b].sortOrder end)
-		if #categoryOrder < 1 or categoryPolicies.body == nil then return false end
+		if #categoryOrder < 1 or categoryPolicies.body == nil then
+			return false
+		end
 		local pools = {}
 		local seenRuid = {}
 		local seenPartOrder = {}
@@ -293,7 +326,9 @@ script CharacterGenerationCatalogLogic extends Logic
 		for category, entries in pairs(pools) do
 			table.sort(entries, function(a, b) return a.sortOrder < b.sortOrder end)
 			local values = {}
-			for _, entry in ipairs(entries) do table.insert(values, entry.ruid) end
+			for _, entry in ipairs(entries) do
+				table.insert(values, entry.ruid)
+			end
 			pools[category] = values
 			partCount = partCount + #values
 		end
@@ -308,7 +343,7 @@ script CharacterGenerationCatalogLogic extends Logic
 				return false
 			end
 		end
-		
+
 		self.Names = names
 		self.NonLegacyNames = nonLegacyNames
 		self.LegacyNameSet = legacyNameSet
@@ -328,9 +363,13 @@ script CharacterGenerationCatalogLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method integer GetRuleInteger(string ruleId, integer fallback)
 		-- Returns one validated generation rule without exposing the backing table.
-		if not self:EnsureLoaded() then return fallback end
+		if not self:EnsureLoaded() then
+			return fallback
+		end
 		local value = self.Rules[ruleId]
-		if value == nil then return fallback end
+		if value == nil then
+			return fallback
+		end
 		return value
 	end
 
@@ -348,60 +387,83 @@ script CharacterGenerationCatalogLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method boolean IsReservedDisplayName(string displayName)
-		if not self:EnsureLoaded() then return true end
+		-- Returns whether the current state satisfies the reserved display name condition.
+		if not self:EnsureLoaded() then
+			return true
+		end
 		local value = displayName or ""
 		local lower = string.lower(value)
 		for _, rule in ipairs(self.ReservedNameRules or {}) do
 			local source = rule.matchMode == "CONTAINS_CASE_INSENSITIVE" and lower or value
 			local token = rule.matchMode == "CONTAINS_CASE_INSENSITIVE" and string.lower(rule.token) or rule.token
-			if string.find(source, token, 1, true) ~= nil then return true end
+			if string.find(source, token, 1, true) ~= nil then
+				return true
+			end
 		end
 		return false
 	end
 
 	@ExecSpace("ServerOnly")
 	method any CopyValue(any value)
-		if type(value) ~= "table" then return value end
+		-- Builds value from validated input without changing authority.
+		if type(value) ~= "table" then
+			return value
+		end
 		local result = {}
-		for key, child in pairs(value) do result[key] = self:CopyValue(child) end
+		for key, child in pairs(value) do
+			result[key] = self:CopyValue(child)
+		end
 		return result
 	end
 
 	@ExecSpace("ServerOnly")
 	method table GetCategoryPolicy(string category)
-		if not self:EnsureLoaded() then return nil end
+		-- Returns category policy for the current caller.
+		if not self:EnsureLoaded() then
+			return nil
+		end
 		return self:CopyValue(self.CategoryPolicies[string.lower(category or "")])
 	end
 
 	@ExecSpace("ServerOnly")
 	method integer GetOptionalPartChance(string category)
+		-- Returns optional part chance for the current caller.
 		local policy = self:GetCategoryPolicy(category)
 		if policy == nil or not policy.generationEligible or policy.cashOnly
-			or policy.optionalChanceRuleId == "" then return 0 end
+			or policy.optionalChanceRuleId == "" then
+			return 0
+		end
 		return self:GetRuleInteger(policy.optionalChanceRuleId, 0)
 	end
 
 	@ExecSpace("ServerOnly")
 	method table GetScoutBand(integer index)
 		-- Returns one ordered scout generation band selected by facility weight position.
-		if not self:EnsureLoaded() or index == nil or index < 1 or index > #self.ScoutBandOrder then return nil end
+		if not self:EnsureLoaded() or index == nil or index < 1 or index > #self.ScoutBandOrder then
+			return nil
+		end
 		return self:CopyValue(self.ScoutBandOrder[index])
 	end
 
 	@ExecSpace("ServerOnly")
 	method integer GetScoutBandCount()
+		-- Returns scout band count for the current caller.
 		return self:EnsureLoaded() and #self.ScoutBandOrder or 0
 	end
 
 	@ExecSpace("ServerOnly")
 	method string RollScoutUniqueGrade(table band, integer seed)
 		-- Draws a unique-skill grade from the selected band's authored weights.
-		if band == nil or type(band.uniqueGradeWeights) ~= "table" or (band.totalGradeWeight or 0) < 1 then return "LOW" end
+		if band == nil or type(band.uniqueGradeWeights) ~= "table" or (band.totalGradeWeight or 0) < 1 then
+			return "LOW"
+		end
 		local roll = self:Roll(seed, band.totalGradeWeight)
 		local cumulative = 0
 		for _, grade in ipairs({ "LOW", "MID", "HIGH" }) do
 			cumulative += band.uniqueGradeWeights[grade] or 0
-			if roll < cumulative then return grade end
+			if roll < cumulative then
+				return grade
+			end
 		end
 		return "LOW"
 	end
@@ -409,7 +471,9 @@ script CharacterGenerationCatalogLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method boolean IsLegacyGeneratedName(string displayName)
 		-- Identifies historical starter names through data rather than positional assumptions.
-		if not self:EnsureLoaded() then return false end
+		if not self:EnsureLoaded() then
+			return false
+		end
 		return self.LegacyNameSet[displayName or ""] == true
 	end
 
@@ -434,25 +498,35 @@ script CharacterGenerationCatalogLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method integer WrapIndex(integer value, integer count)
 		-- Wraps explicit customization indices into the available validated pool.
-		if count <= 0 then return 1 end
+		if count <= 0 then
+			return 1
+		end
 		return ((math.max(1, value or 1) - 1) % count) + 1
 	end
 
 	@ExecSpace("ServerOnly")
 	method integer PoolCount(string category)
 		-- Exposes a pool size for validation and deterministic customization controls.
-		if not self:EnsureLoaded() then return 0 end
+		if not self:EnsureLoaded() then
+			return 0
+		end
 		local pool = self.Pools[string.lower(category or "")]
-		if pool == nil then return 0 end
+		if pool == nil then
+			return 0
+		end
 		return #pool
 	end
 
 	@ExecSpace("ServerOnly")
 	method string PickRuid(string category, integer seed, integer explicitIndex)
 		-- Picks one validated official avatar-item RUID from a named body-part pool.
-		if not self:EnsureLoaded() then return "" end
+		if not self:EnsureLoaded() then
+			return ""
+		end
 		local pool = self.Pools[string.lower(category or "")]
-		if pool == nil or #pool == 0 then return "" end
+		if pool == nil or #pool == 0 then
+			return ""
+		end
 		local index = explicitIndex ~= nil and self:WrapIndex(explicitIndex, #pool)
 			or (self:MixedRoll(seed, self:GetRuleInteger("POOL_PICK_ROLL_SALT", 0), #pool) + 1)
 		return pool[index]
@@ -462,11 +536,15 @@ script CharacterGenerationCatalogLogic extends Logic
 	method string PickOptionalRuid(string category, integer seed, integer chancePercent)
 		-- Leaves accessories optional so random avatars remain readable instead of overloaded.
 		local chanceScale = self:GetRuleInteger("OPTIONAL_PART_CHANCE_SCALE_PERCENT", 0)
-		if chanceScale < 1 then return "" end
+		if chanceScale < 1 then
+			return ""
+		end
 		local chanceSalt = self:GetRuleInteger("OPTIONAL_PART_CHANCE_ROLL_SALT", 0)
 		local selectionSalt = self:GetRuleInteger("OPTIONAL_PART_SEED_ROLL_SALT", 0)
 		if self:MixedRoll(seed, chanceSalt, chanceScale)
-			>= math.max(0, math.min(chanceScale, chancePercent or 0)) then return "" end
+			>= math.max(0, math.min(chanceScale, chancePercent or 0)) then
+			return ""
+		end
 		return self:PickRuid(category,
 			_DeterministicRandomLogic:LegacyCharacterDerivedSeedV1(seed, selectionSalt), nil)
 	end
@@ -474,42 +552,54 @@ script CharacterGenerationCatalogLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method integer NameCount()
 		-- Exposes all enabled names, including legacy names needed for save migration.
-		if not self:EnsureLoaded() then return 0 end
+		if not self:EnsureLoaded() then
+			return 0
+		end
 		return #self.Names
 	end
 
 	@ExecSpace("ServerOnly")
 	method integer NonLegacyNameCount()
 		-- Exposes only names eligible for newly generated characters.
-		if not self:EnsureLoaded() then return 0 end
+		if not self:EnsureLoaded() then
+			return 0
+		end
 		return #self.NonLegacyNames
 	end
 
 	@ExecSpace("ServerOnly")
 	method string GetNameAt(integer index)
 		-- Returns one wrapped enabled name for compatibility and migration work.
-		if not self:EnsureLoaded() or #self.Names == 0 then return "" end
+		if not self:EnsureLoaded() or #self.Names == 0 then
+			return ""
+		end
 		return self.Names[self:WrapIndex(index, #self.Names)]
 	end
 
 	@ExecSpace("ServerOnly")
 	method string GetNonLegacyNameAt(integer index)
 		-- Returns one wrapped name that is eligible for new generation.
-		if not self:EnsureLoaded() or #self.NonLegacyNames == 0 then return "" end
+		if not self:EnsureLoaded() or #self.NonLegacyNames == 0 then
+			return ""
+		end
 		return self.NonLegacyNames[self:WrapIndex(index, #self.NonLegacyNames)]
 	end
 
 	@ExecSpace("ServerOnly")
 	method string GetNameBySeed(integer seed)
 		-- Selects a stable random-looking non-legacy display name for one seed.
-		if not self:EnsureLoaded() or #self.NonLegacyNames == 0 then return "" end
+		if not self:EnsureLoaded() or #self.NonLegacyNames == 0 then
+			return ""
+		end
 		return self.NonLegacyNames[self:Roll(seed, #self.NonLegacyNames) + 1]
 	end
 
 	@ExecSpace("ServerOnly")
 	method string GetUniqueName(table characterMap, integer seed)
 		-- Probes eligible names so a newly scouted member does not duplicate the current roster.
-		if not self:EnsureLoaded() or #self.NonLegacyNames == 0 then return "" end
+		if not self:EnsureLoaded() or #self.NonLegacyNames == 0 then
+			return ""
+		end
 		local used = {}
 		for key, character in pairs(characterMap or {}) do
 			if key ~= "schemaVersion" and character ~= nil and character.retired ~= true
@@ -520,17 +610,23 @@ script CharacterGenerationCatalogLogic extends Logic
 		local first = self:Roll(seed, #self.NonLegacyNames) + 1
 		for offset = 0, #self.NonLegacyNames - 1 do
 			local candidate = self.NonLegacyNames[self:WrapIndex(first + offset, #self.NonLegacyNames)]
-			if used[candidate] ~= true then return candidate end
+			if used[candidate] ~= true then
+				return candidate
+			end
 		end
 		local suffixModulus = self:GetRuleInteger("DUPLICATE_NAME_SUFFIX_MODULUS", 0)
-		if suffixModulus < 1 then return self.NonLegacyNames[first] end
+		if suffixModulus < 1 then
+			return self.NonLegacyNames[first]
+		end
 		return self.NonLegacyNames[first] .. " " .. tostring((math.abs(seed) % suffixModulus) + 1)
 	end
 
 	@ExecSpace("ServerOnly")
 	method table BuildAppearance(integer seed, integer hairIndex, integer faceIndex, integer outfitIndex)
 		-- Builds one coherent avatar while excluding cash-only wings and unsupported ear categories.
-		if not self:EnsureLoaded() then return nil end
+		if not self:EnsureLoaded() then
+			return nil
+		end
 		local safeSeed = math.max(1, math.abs(seed or 1))
 		local outfitCount = math.max(1, self:GetRuleInteger("OUTFIT_VARIANT_COUNT", 1))
 		local resolvedHairIndex = hairIndex ~= nil and self:WrapIndex(hairIndex, #self.Pools.hair)

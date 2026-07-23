@@ -5,8 +5,12 @@ script SkillLoadoutPolicyLogic extends Logic
 	method string NormalizeWeaponDamageType(string value)
 		-- Starter attackType uses MAGICAL/PHYSICAL; skill requirements and equipment use magic/physical.
 		local lower = string.lower(value or "")
-		if lower == "magical" or lower == "magic" then return "magic" end
-		if lower == "physical" or lower == "phys" then return "physical" end
+		if lower == "magical" or lower == "magic" then
+			return "magic"
+		end
+		if lower == "physical" or lower == "phys" then
+			return "physical"
+		end
 		return lower
 	end
 
@@ -27,7 +31,9 @@ script SkillLoadoutPolicyLogic extends Logic
 		local equipment = character ~= nil and character.equipmentBonuses or nil
 		if equipment ~= nil then
 			local equipmentType = self:NormalizeWeaponDamageType(equipment.attackType or "")
-			if equipmentType ~= "" then context.weaponDamageType = equipmentType end
+			if equipmentType ~= "" then
+				context.weaponDamageType = equipmentType
+			end
 			context.weaponRange = (equipment.rangeMilli or 0)
 				/ _CombatRuntimeCatalogLogic:GetInteger("MILLI_PER_WORLD_UNIT")
 			for _, key in ipairs({ "str", "agi", "int", "vit", "sense", "luck" }) do
@@ -40,7 +46,9 @@ script SkillLoadoutPolicyLogic extends Logic
 			if string.find(role, "mage") ~= nil or string.find(role, "magic") ~= nil then
 				context.weaponDamageType = "magic"
 			elseif string.find(role, "guardian") ~= nil or string.find(role, "scout") ~= nil
-				or string.find(role, "physical") ~= nil then context.weaponDamageType = "physical" end
+				or string.find(role, "physical") ~= nil then
+				context.weaponDamageType = "physical"
+			end
 		end
 		if context.weaponRange <= 0 then
 			local milliPerWorldUnit = _CombatRuntimeCatalogLogic:GetInteger("MILLI_PER_WORLD_UNIT")
@@ -49,15 +57,20 @@ script SkillLoadoutPolicyLogic extends Logic
 			elseif context.weaponDamageType == "magic" then
 				context.weaponRange = _CombatRuntimeCatalogLogic:GetInteger("SKILL_MAGIC_FALLBACK_RANGE_MILLI") / milliPerWorldUnit
 			elseif context.weaponDamageType == "physical" then
-				context.weaponRange = _CombatRuntimeCatalogLogic:GetInteger("SKILL_PHYSICAL_FALLBACK_RANGE_MILLI") / milliPerWorldUnit
+				context.weaponRange = _CombatRuntimeCatalogLogic:GetInteger("SKILL_PHYSICAL_FALLBACK_RANGE_MILLI")
+					/ milliPerWorldUnit
 			end
 		end
 		local policy = character ~= nil and character.growthPolicy or nil
 		if type(policy) == "table" and policy.primary ~= nil then
-			for _, key in ipairs(policy.primary) do table.insert(context.primaryStats, key) end
+			for _, key in ipairs(policy.primary) do
+				table.insert(context.primaryStats, key)
+			end
 		elseif type(policy) == "table" and policy.kind ~= nil and _CharacterProgressionRepositoryLogic:EnsureLoaded() then
 			local preset = _CharacterProgressionRepositoryLogic:GetGrowthPolicy(policy.kind)
-			for _, key in ipairs(preset ~= nil and preset.primary or {}) do table.insert(context.primaryStats, key) end
+			for _, key in ipairs(preset ~= nil and preset.primary or {}) do
+				table.insert(context.primaryStats, key)
+			end
 		end
 		return context
 	end
@@ -75,7 +88,9 @@ script SkillLoadoutPolicyLogic extends Logic
 	method table MeetsRequirements(table character, string skillId, table context)
 		-- Evaluates weapon and stat requirements for one slot skill.
 		local skill = _SkillDefinitionCatalogLogic:GetSkill(skillId)
-		if skill == nil then return { ok = false, code = "SKILL_NOT_FOUND" } end
+		if skill == nil then
+			return { ok = false, code = "SKILL_NOT_FOUND" }
+		end
 		context = context or self:BuildCharacterContext(character)
 		local requirements = skill.requirements or {}
 		if requirements.weapon_damage_type ~= nil
@@ -97,9 +112,14 @@ script SkillLoadoutPolicyLogic extends Logic
 		if requirements.any_stat_min ~= nil then
 			local passed = false
 			for stat, minimum in pairs(requirements.any_stat_min) do
-				if self:GetContextStat(character, context, stat) >= minimum then passed = true break end
+				if self:GetContextStat(character, context, stat) >= minimum then
+					passed = true
+					break
+				end
 			end
-			if not passed then return { ok = false, code = "SKILL_ANY_STAT_REQUIRED" } end
+			if not passed then
+				return { ok = false, code = "SKILL_ANY_STAT_REQUIRED" }
+			end
 		end
 		return { ok = true, code = "OK", skill = skill, context = context }
 	end
@@ -108,11 +128,15 @@ script SkillLoadoutPolicyLogic extends Logic
 	method boolean HasSkill(table character, string skillId, string ignoredSlot)
 		-- Checks equipped slots using the data-authored maximum slot contract.
 		local canonical = _SkillDefinitionCatalogLogic:CanonicalSkillId(skillId)
-		if canonical == "" or character == nil then return false end
+		if canonical == "" or character == nil then
+			return false
+		end
 		for index = 1, _SkillGrowthRuleCatalogLogic:GetMaximumSlotCount() do
 			local slot = "slot" .. tostring(index)
 			local raw = character.skillSlots ~= nil and (character.skillSlots[slot] or "") or ""
-			if slot ~= ignoredSlot and _SkillDefinitionCatalogLogic:CanonicalSkillId(raw) == canonical then return true end
+			if slot ~= ignoredSlot and _SkillDefinitionCatalogLogic:CanonicalSkillId(raw) == canonical then
+				return true
+			end
 		end
 		return false
 	end
@@ -120,7 +144,9 @@ script SkillLoadoutPolicyLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method integer SlotIndex(string slot)
 		-- Converts one slot key to its one-based numeric position.
-		if slot == nil or string.sub(slot, 1, 4) ~= "slot" then return 0 end
+		if slot == nil or string.sub(slot, 1, 4) ~= "slot" then
+			return 0
+		end
 		return tonumber(string.sub(slot, 5)) or 0
 	end
 
@@ -129,13 +155,17 @@ script SkillLoadoutPolicyLogic extends Logic
 		-- Counts equipped skills by active or passive kind.
 		local count = 0
 		if not _SkillDefinitionCatalogLogic:EnsureLoaded()
-			or not _SkillGrowthRuleCatalogLogic:EnsureLoaded() then return count end
+			or not _SkillGrowthRuleCatalogLogic:EnsureLoaded() then
+			return count
+		end
 		for index = 1, _SkillGrowthRuleCatalogLogic:GetMaximumSlotCount() do
 			local slot = "slot" .. tostring(index)
 			if slot ~= ignoredSlot then
 				local raw = character ~= nil and character.skillSlots ~= nil and (character.skillSlots[slot] or "") or ""
 				local skill = _SkillDefinitionCatalogLogic:GetSkill(raw)
-				if skill ~= nil and skill.kind == kind then count += 1 end
+				if skill ~= nil and skill.kind == kind then
+					count += 1
+				end
 			end
 		end
 		return count
@@ -146,13 +176,17 @@ script SkillLoadoutPolicyLogic extends Logic
 		-- Counts equipped skills by authored grade.
 		local count = 0
 		if not _SkillDefinitionCatalogLogic:EnsureLoaded()
-			or not _SkillGrowthRuleCatalogLogic:EnsureLoaded() then return count end
+			or not _SkillGrowthRuleCatalogLogic:EnsureLoaded() then
+			return count
+		end
 		for index = 1, _SkillGrowthRuleCatalogLogic:GetMaximumSlotCount() do
 			local slot = "slot" .. tostring(index)
 			if slot ~= ignoredSlot then
 				local raw = character ~= nil and character.skillSlots ~= nil and (character.skillSlots[slot] or "") or ""
 				local skill = _SkillDefinitionCatalogLogic:GetSkill(raw)
-				if skill ~= nil and skill.grade == grade then count += 1 end
+				if skill ~= nil and skill.grade == grade then
+					count += 1
+				end
 			end
 		end
 		return count
@@ -167,14 +201,20 @@ script SkillLoadoutPolicyLogic extends Logic
 		end
 		local index = self:SlotIndex(slot)
 		local maximumSlots = _SkillGrowthRuleCatalogLogic:GetMaximumSlotCount()
-		if index < 1 or index > maximumSlots then return { ok = false, code = "SKILL_SLOT_INVALID" } end
+		if index < 1 or index > maximumSlots then
+			return { ok = false, code = "SKILL_SLOT_INVALID" }
+		end
 		if index > _SkillGrowthRuleCatalogLogic:GetUnlockedSlotCount(character ~= nil and (character.level or 1) or 1) then
 			return { ok = false, code = "SKILL_SLOT_LOCKED" }
 		end
 		local requirement = self:MeetsRequirements(character, skillId, context)
-		if not requirement.ok then return requirement end
+		if not requirement.ok then
+			return requirement
+		end
 		local skill = requirement.skill
-		if self:HasSkill(character, skillId, slot) then return { ok = false, code = "SKILL_DUPLICATE" } end
+		if self:HasSkill(character, skillId, slot) then
+			return { ok = false, code = "SKILL_DUPLICATE" }
+		end
 		local activeLimit = _SkillGrowthRuleCatalogLogic:GetSystemNumber("MAX_EQUIPPED_ACTIVE")
 		local topLimit = _SkillGrowthRuleCatalogLogic:GetSystemNumber("MAX_EQUIPPED_TOP")
 		if skill.kind == "ACTIVE" and self:CountEquippedKind(character, "ACTIVE", slot) >= activeLimit then
@@ -196,7 +236,9 @@ script SkillLoadoutPolicyLogic extends Logic
 			local occupied = character ~= nil and character.skillSlots ~= nil and character.skillSlots[slot] or nil
 			if occupied == nil or occupied == "" then
 				local result = self:CanPlaceSkill(character, skillId, slot, context)
-				if result.ok then return slot end
+				if result.ok then
+					return slot
+				end
 			end
 		end
 		return ""
@@ -223,14 +265,20 @@ script SkillLoadoutPolicyLogic extends Logic
 			local rawId = character ~= nil and character.skillSlots ~= nil
 				and (character.skillSlots["slot" .. tostring(index)] or "") or ""
 			local id = _SkillDefinitionCatalogLogic:CanonicalSkillId(rawId)
-			if rawId ~= "" and id == "" then return { ok = false, code = "SKILL_NOT_FOUND", skillId = rawId } end
+			if rawId ~= "" and id == "" then
+				return { ok = false, code = "SKILL_NOT_FOUND", skillId = rawId }
+			end
 			if id ~= "" and index > unlocked then
 				return { ok = false, code = "SKILL_SLOT_LOCKED", slot = "slot" .. tostring(index) }
 			end
-			if id ~= "" and seen[id] then return { ok = false, code = "SKILL_DUPLICATE", skillId = id } end
+			if id ~= "" and seen[id] then
+				return { ok = false, code = "SKILL_DUPLICATE", skillId = id }
+			end
 			if id ~= "" then
 				local requirement = self:MeetsRequirements(character, id, context)
-				if not requirement.ok then return requirement end
+				if not requirement.ok then
+					return requirement
+				end
 				seen[id] = true
 			end
 		end

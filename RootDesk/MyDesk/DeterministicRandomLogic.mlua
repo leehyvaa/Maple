@@ -19,13 +19,20 @@ script DeterministicRandomLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method integer WeightedIndexV1(integer seed, string salt, table weights)
+		-- Performs weighted index v1 within the script's declared authority.
 		local total = 0
-		for _, weight in ipairs(weights or {}) do total += math.max(0, weight or 0) end
-		if total <= 0 then return 0 end
+		for _, weight in ipairs(weights or {}) do
+			total += math.max(0, weight or 0)
+		end
+		if total <= 0 then
+			return 0
+		end
 		local roll = self:HashV1(seed, salt) % total
 		for index, weight in ipairs(weights) do
 			roll -= math.max(0, weight or 0)
-			if roll < 0 then return index end
+			if roll < 0 then
+				return index
+			end
 		end
 		return #weights
 	end
@@ -56,6 +63,7 @@ script DeterministicRandomLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method integer Djb2HashV1(string value)
+		-- Performs djb2 hash v1 within the script's declared authority.
 		local initialState = 5381
 		return math.max(1, self:Djb2HashFromSeedV1(initialState, value))
 	end
@@ -69,7 +77,9 @@ script DeterministicRandomLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method integer LegacyCharacterRollV1(integer seed, integer maxValue)
 		-- Immutable v1 algorithm contract. These are sequence coefficients, not balance values.
-		if maxValue <= 0 then return 0 end
+		if maxValue <= 0 then
+			return 0
+		end
 		local multiplier = 48271
 		local increment = 12820163
 		local positive = math.abs(seed or 1)
@@ -79,7 +89,9 @@ script DeterministicRandomLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method integer LegacyCharacterMixedRollV1(integer seed, integer salt, integer maxValue)
 		-- Immutable v1 algorithm contract. Named locals make the persisted-seed mixer auditable.
-		if maxValue <= 0 then return 0 end
+		if maxValue <= 0 then
+			return 0
+		end
 		local seedDomainPrime = 1000003
 		local saltMultiplierA = 7919
 		local initialOffset = 104729
@@ -109,7 +121,9 @@ script DeterministicRandomLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method integer LegacyFacilityRollV1(integer seed, integer maxValue)
 		-- Immutable facility/personality LCG. Changing it would reroll persisted jobs and generated traits.
-		if maxValue <= 0 then return 0 end
+		if maxValue <= 0 then
+			return 0
+		end
 		local multiplier = 1103515245
 		local increment = 12345
 		return math.abs(seed * multiplier + increment) % maxValue
@@ -127,14 +141,18 @@ script DeterministicRandomLogic extends Logic
 		-- The two stable domains prevent a promotion reroll from repeating its first personality candidate.
 		local firstCandidateSalt = 131
 		local secondCandidateSalt = 132
-		if attemptIndex <= 1 then return jobSeed + firstCandidateSalt end
+		if attemptIndex <= 1 then
+			return jobSeed + firstCandidateSalt
+		end
 		return jobSeed + secondCandidateSalt
 	end
 
 	@ExecSpace("ServerOnly")
 	method integer LegacySettlementInjuryRollV1(integer seed, string characterId, integer salt, integer maximum)
 		-- Immutable injury stream used by already settled/retried runs.
-		if maximum <= 0 then return 0 end
+		if maximum <= 0 then
+			return 0
+		end
 		local saltMultiplier = 977
 		local byteMultiplier = 131
 		local primeModulus = 2147483647
@@ -147,6 +165,7 @@ script DeterministicRandomLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method integer LegacySettlementSevereSaltV1(integer characterIndex)
+		-- Performs legacy settlement severe salt v1 within the script's declared authority.
 		local severeDomainOffset = 101
 		return characterIndex + severeDomainOffset
 	end

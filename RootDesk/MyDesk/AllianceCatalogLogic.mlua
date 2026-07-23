@@ -27,6 +27,7 @@ script AllianceCatalogLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method void OnBeginPlay()
+		-- Initializes alliance catalog logic and its owned runtime resources.
 		if self:EnsureLoaded() then
 			log("DE-DATA ALLIANCE_CATALOG_OK missions=" .. tostring(#self.MissionOrder)
 				.. " shop=" .. tostring(#self.ShopOrder) .. " identities=" .. tostring(#self.IdentityOrder)
@@ -38,48 +39,70 @@ script AllianceCatalogLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method boolean FailLoad(string code)
+		-- Performs fail load within the script's declared authority.
 		self.LastErrorCode = code
 		return false
 	end
 
 	@ExecSpace("ServerOnly")
 	method any CopyValue(any value)
-		if type(value) ~= "table" then return value end
+		-- Builds value from validated input without changing authority.
+		if type(value) ~= "table" then
+			return value
+		end
 		local result = {}
-		for key, child in pairs(value) do result[key] = self:CopyValue(child) end
+		for key, child in pairs(value) do
+			result[key] = self:CopyValue(child)
+		end
 		return result
 	end
 
 	@ExecSpace("ServerOnly")
 	method integer GetDeclaredMinimum(string dataSetName)
+		-- Returns declared minimum for the current caller.
 		local manifest = _DataService:GetTable("DataSetManifestData")
-		if manifest == nil then return -1 end
+		if manifest == nil then
+			return -1
+		end
 		local minimum = -1
 		for row = 1, manifest:GetRowCount() do
 			if manifest:GetCell(row, "dataSetName") == dataSetName then
-				if minimum >= 0 then return -1 end
+				if minimum >= 0 then
+					return -1
+				end
 				minimum = tonumber(manifest:GetCell(row, "minRows")) or -1
 			end
 		end
-		if minimum < 1 or minimum ~= math.floor(minimum) then return -1 end
+		if minimum < 1 or minimum ~= math.floor(minimum) then
+			return -1
+		end
 		return minimum
 	end
 
 	@ExecSpace("ServerOnly")
 	method boolean ValidateDataSetMinimum(string dataSetName, any data)
+		-- Validates data set minimum before dependent work continues.
 		local minimum = self:GetDeclaredMinimum(dataSetName)
 		return minimum > 0 and data ~= nil and data:GetRowCount() >= minimum
 	end
 
 	@ExecSpace("ServerOnly")
 	method boolean ValidateContinuousSort(table seen, integer count)
-		for sortOrder = 1, count do if seen[sortOrder] ~= true then return false end end
+		-- Validates continuous sort before dependent work continues.
+		for sortOrder = 1, count do
+			if seen[sortOrder] ~= true then
+				return false
+			end
+		end
 		return true
 	end
 
 	@ExecSpace("ServerOnly")
 	method boolean EnsureLoaded()
-		if self.IsReady then return true end
+		-- Ensures the loaded contract is loaded and valid before use.
+		if self.IsReady then
+			return true
+		end
 		local ruleData = _DataService:GetTable("AllianceRuleData")
 		local missionData = _DataService:GetTable("AllianceMissionData")
 		local shopData = _DataService:GetTable("AllianceShopData")
@@ -87,7 +110,9 @@ script AllianceCatalogLogic extends Logic
 		local objectiveData = _DataService:GetTable("AllianceWarObjectiveData")
 		local scoringData = _DataService:GetTable("AllianceWarScoringData")
 		if ruleData == nil or missionData == nil or shopData == nil or identityData == nil
-			or objectiveData == nil or scoringData == nil then return self:FailLoad("DATASET_MISSING") end
+			or objectiveData == nil or scoringData == nil then
+			return self:FailLoad("DATASET_MISSING")
+		end
 		local declaredDataSets = {
 			{ name = "AllianceRuleData", data = ruleData },
 			{ name = "AllianceMissionData", data = missionData },
@@ -101,7 +126,7 @@ script AllianceCatalogLogic extends Logic
 				return self:FailLoad("MANIFEST_DECLARATION_INVALID:" .. declaration.name)
 			end
 		end
-		
+
 		local rules = {}
 		local ruleSort = {}
 		for row = 1, ruleData:GetRowCount() do
@@ -131,7 +156,9 @@ script AllianceCatalogLogic extends Logic
 			rules[ruleId] = { ruleId = ruleId, valueType = valueType, value = value, sortOrder = sortOrder }
 			ruleSort[sortOrder] = true
 		end
-		if not self:ValidateContinuousSort(ruleSort, ruleData:GetRowCount()) then return self:FailLoad("RULE_SORT_NOT_CONTINUOUS") end
+		if not self:ValidateContinuousSort(ruleSort, ruleData:GetRowCount()) then
+			return self:FailLoad("RULE_SORT_NOT_CONTINUOUS")
+		end
 		local requiredNumbers = {
 			"MEMBER_LIMIT", "CHAT_MESSAGE_MAX_CHARACTERS", "NOTICE_MAX_CHARACTERS", "CHAT_RETAINED",
 			"SOCIAL_OPERATION_RETAINED", "EVENT_LOG_RETAINED", "IDENTITY_HISTORY_RETAINED",
@@ -154,7 +181,7 @@ script AllianceCatalogLogic extends Logic
 		if rules.WAR_BOSS_NODE_INDEX.value <= rules.WAR_ROUTE_NODE_COUNT.value then
 			return self:FailLoad("RULE_RELATION_INVALID")
 		end
-		
+
 		local missions = {}
 		local missionOrder = {}
 		local missionSort = {}
@@ -166,7 +193,9 @@ script AllianceCatalogLogic extends Logic
 			local canonicalPrefix = missionData:GetCell(row, "canonicalPrefix") or ""
 			local score = tonumber(missionData:GetCell(row, "score"))
 			local sortOrder = tonumber(missionData:GetCell(row, "sortOrder"))
-			if enabledRaw ~= "true" and enabledRaw ~= "false" then return self:FailLoad("MISSION_BOOLEAN_INVALID") end
+			if enabledRaw ~= "true" and enabledRaw ~= "false" then
+				return self:FailLoad("MISSION_BOOLEAN_INVALID")
+			end
 			if missionId == "" or string.match(missionId, "^[A-Z0-9_]+$") == nil or missions[missionId] ~= nil
 				or cadence ~= "DAILY" or canonicalPrefix == "" or canonicalPrefixes[canonicalPrefix]
 				or score == nil or score ~= math.floor(score) or score < 1
@@ -178,20 +207,28 @@ script AllianceCatalogLogic extends Logic
 			missions[missionId] = entry
 			canonicalPrefixes[canonicalPrefix] = true
 			missionSort[sortOrder] = true
-			if entry.enabled then table.insert(missionOrder, missionId) end
+			if entry.enabled then
+				table.insert(missionOrder, missionId)
+			end
 		end
 		if not self:ValidateContinuousSort(missionSort, missionData:GetRowCount()) or #missionOrder < 1 then
 			return self:FailLoad("MISSION_SORT_OR_ENABLED_INVALID")
 		end
 		table.sort(missionOrder, function(a, b) return missions[a].sortOrder < missions[b].sortOrder end)
-		
+
 		local walletData = _DataService:GetTable("WalletCurrencyData")
-		if walletData == nil then return self:FailLoad("WALLET_FK_DATASET_MISSING") end
+		if walletData == nil then
+			return self:FailLoad("WALLET_FK_DATASET_MISSING")
+		end
 		local walletKeys = {}
 		for row = 1, walletData:GetRowCount() do
 			local enabledRaw = walletData:GetCell(row, "enabled") or ""
-			if enabledRaw ~= "true" and enabledRaw ~= "false" then return self:FailLoad("WALLET_FK_BOOLEAN_INVALID") end
-			if enabledRaw == "true" then walletKeys[walletData:GetCell(row, "walletKey") or ""] = true end
+			if enabledRaw ~= "true" and enabledRaw ~= "false" then
+				return self:FailLoad("WALLET_FK_BOOLEAN_INVALID")
+			end
+			if enabledRaw == "true" then
+				walletKeys[walletData:GetCell(row, "walletKey") or ""] = true
+			end
 		end
 		local shopItems = {}
 		local shopOrder = {}
@@ -205,12 +242,16 @@ script AllianceCatalogLogic extends Logic
 			local decodeOk, grant = pcall(function()
 				return _HttpService:JSONDecode(shopData:GetCell(row, "grantJson") or "")
 			end)
-			if enabledRaw ~= "true" and enabledRaw ~= "false" then return self:FailLoad("SHOP_BOOLEAN_INVALID") end
+			if enabledRaw ~= "true" and enabledRaw ~= "false" then
+				return self:FailLoad("SHOP_BOOLEAN_INVALID")
+			end
 			if itemId == "" or string.match(itemId, "^[A-Z0-9_]+$") == nil or shopItems[itemId] ~= nil
 				or cost == nil or cost ~= math.floor(cost) or cost < 0
 				or grantVersion == nil or grantVersion ~= math.floor(grantVersion) or grantVersion < 1
 				or sortOrder == nil or sortOrder ~= math.floor(sortOrder) or sortOrder < 1 or shopSort[sortOrder]
-				or not decodeOk or type(grant) ~= "table" then return self:FailLoad("SHOP_ROW_INVALID:" .. tostring(row)) end
+				or not decodeOk or type(grant) ~= "table" then
+				return self:FailLoad("SHOP_ROW_INVALID:" .. tostring(row))
+			end
 			local grantCount = 0
 			local grantKeys = {}
 			for walletKey, amount in pairs(grant) do
@@ -220,7 +261,9 @@ script AllianceCatalogLogic extends Logic
 				grantCount += 1
 				table.insert(grantKeys, walletKey)
 			end
-			if grantCount < 1 then return self:FailLoad("SHOP_GRANT_EMPTY:" .. itemId) end
+			if grantCount < 1 then
+				return self:FailLoad("SHOP_GRANT_EMPTY:" .. itemId)
+			end
 			table.sort(grantKeys)
 			local fingerprintParts = { itemId .. ":v" .. tostring(grantVersion), tostring(cost) }
 			for _, walletKey in ipairs(grantKeys) do
@@ -231,13 +274,15 @@ script AllianceCatalogLogic extends Logic
 				sortOrder = sortOrder, enabled = enabledRaw == "true" }
 			shopItems[itemId] = entry
 			shopSort[sortOrder] = true
-			if entry.enabled then table.insert(shopOrder, itemId) end
+			if entry.enabled then
+				table.insert(shopOrder, itemId)
+			end
 		end
 		if not self:ValidateContinuousSort(shopSort, shopData:GetRowCount()) or #shopOrder < 1 then
 			return self:FailLoad("SHOP_SORT_OR_ENABLED_INVALID")
 		end
 		table.sort(shopOrder, function(a, b) return shopItems[a].sortOrder < shopItems[b].sortOrder end)
-		
+
 		local categories = { emblem = true, hallBackground = true, trophy = true, monument = true }
 		local identityItems = {}
 		local identityOrder = {}
@@ -256,7 +301,10 @@ script AllianceCatalogLogic extends Logic
 				return self:FailLoad("IDENTITY_BOOLEAN_INVALID")
 			end
 			if itemId == "" or string.match(itemId, "^[A-Z0-9_]+$") == nil or identityItems[itemId] ~= nil
-				or categories[category] ~= true or treasuryCost == nil or treasuryCost ~= math.floor(treasuryCost) or treasuryCost < 0
+					or categories[category] ~= true
+					or treasuryCost == nil
+					or treasuryCost ~= math.floor(treasuryCost)
+					or treasuryCost < 0
 				or bossRequired == nil or bossRequired ~= math.floor(bossRequired) or bossRequired < 0
 				or cooperationRequired == nil or cooperationRequired ~= math.floor(cooperationRequired) or cooperationRequired < 0
 				or sortOrder == nil or sortOrder ~= math.floor(sortOrder) or sortOrder < 1 or identitySort[sortOrder] then
@@ -266,19 +314,31 @@ script AllianceCatalogLogic extends Logic
 				bossRequired = bossRequired, cooperationRequired = cooperationRequired,
 				defaultOwned = defaultRaw == "true", enabled = enabledRaw == "true", sortOrder = sortOrder }
 			if entry.defaultOwned then
-				if not entry.enabled or defaults[category] ~= nil or treasuryCost ~= 0 or bossRequired ~= 0 or cooperationRequired ~= 0 then
+				if not entry.enabled
+					or defaults[category] ~= nil
+					or treasuryCost ~= 0
+					or bossRequired ~= 0
+					or cooperationRequired ~= 0 then
 					return self:FailLoad("IDENTITY_DEFAULT_INVALID:" .. category)
 				end
 				defaults[category] = itemId
 			end
 			identityItems[itemId] = entry
 			identitySort[sortOrder] = true
-			if entry.enabled then table.insert(identityOrder, itemId) end
+			if entry.enabled then
+				table.insert(identityOrder, itemId)
+			end
 		end
-		if not self:ValidateContinuousSort(identitySort, identityData:GetRowCount()) then return self:FailLoad("IDENTITY_SORT_NOT_CONTINUOUS") end
-		for category, _ in pairs(categories) do if defaults[category] == nil then return self:FailLoad("IDENTITY_DEFAULT_MISSING:" .. category) end end
+		if not self:ValidateContinuousSort(identitySort, identityData:GetRowCount()) then
+			return self:FailLoad("IDENTITY_SORT_NOT_CONTINUOUS")
+		end
+		for category, _ in pairs(categories) do
+			if defaults[category] == nil then
+				return self:FailLoad("IDENTITY_DEFAULT_MISSING:" .. category)
+			end
+		end
 		table.sort(identityOrder, function(a, b) return identityItems[a].sortOrder < identityItems[b].sortOrder end)
-		
+
 		local allowedObjectives = {
 			RESOURCE = true, REST_DISCOVERY = true, ESCAPE_PORT_DISCOVERY = true,
 			HIDDEN_ROUTE_DISCOVERY = true, TRAP_INFO = true
@@ -291,7 +351,9 @@ script AllianceCatalogLogic extends Logic
 			local sortOrder = tonumber(objectiveData:GetCell(row, "sortOrder"))
 			local difficultyMin = tonumber(objectiveData:GetCell(row, "difficultyMin"))
 			local difficultyMax = tonumber(objectiveData:GetCell(row, "difficultyMax"))
-			if enabledRaw ~= "true" and enabledRaw ~= "false" then return self:FailLoad("WAR_OBJECTIVE_BOOLEAN_INVALID") end
+			if enabledRaw ~= "true" and enabledRaw ~= "false" then
+				return self:FailLoad("WAR_OBJECTIVE_BOOLEAN_INVALID")
+			end
 			if allowedObjectives[objectiveId] ~= true or objectiveIds[objectiveId]
 				or sortOrder == nil or sortOrder ~= math.floor(sortOrder) or sortOrder < 1 or objectiveByOrder[sortOrder] ~= nil
 				or difficultyMin == nil or difficultyMin ~= math.floor(difficultyMin) or difficultyMin < 0
@@ -299,19 +361,25 @@ script AllianceCatalogLogic extends Logic
 				return self:FailLoad("WAR_OBJECTIVE_ROW_INVALID:" .. tostring(row))
 			end
 			objectiveIds[objectiveId] = true
-			if enabledRaw == "true" then objectiveByOrder[sortOrder] = {
+			if enabledRaw == "true" then
+				objectiveByOrder[sortOrder] = {
 				objectiveId = objectiveId, sortOrder = sortOrder,
 				difficultyMin = difficultyMin, difficultyMax = difficultyMax
-			} end
+			}
+		end
 		end
 		local objectiveCount = rules.WAR_ROUTE_NODE_COUNT.value
 		local objectives = {}
 		for sortOrder = 1, objectiveCount do
-			if objectiveByOrder[sortOrder] == nil then return self:FailLoad("WAR_OBJECTIVE_SORT_NOT_CONTINUOUS") end
+			if objectiveByOrder[sortOrder] == nil then
+				return self:FailLoad("WAR_OBJECTIVE_SORT_NOT_CONTINUOUS")
+			end
 			table.insert(objectives, objectiveByOrder[sortOrder])
 		end
-		if objectiveData:GetRowCount() ~= objectiveCount then return self:FailLoad("WAR_OBJECTIVE_COUNT_MISMATCH") end
-		
+		if objectiveData:GetRowCount() ~= objectiveCount then
+			return self:FailLoad("WAR_OBJECTIVE_COUNT_MISMATCH")
+		end
+
 		local scoring = {}
 		local scoringSort = {}
 		for row = 1, scoringData:GetRowCount() do
@@ -326,7 +394,9 @@ script AllianceCatalogLogic extends Logic
 			scoring[ruleId] = value
 			scoringSort[sortOrder] = true
 		end
-		if not self:ValidateContinuousSort(scoringSort, scoringData:GetRowCount()) then return self:FailLoad("WAR_SCORING_SORT_NOT_CONTINUOUS") end
+		if not self:ValidateContinuousSort(scoringSort, scoringData:GetRowCount()) then
+			return self:FailLoad("WAR_SCORING_SORT_NOT_CONTINUOUS")
+		end
 		local requiredScoring = {
 			"PARTY_METRIC_MINIMUM", "PARTY_TANK_VIT_WEIGHT", "PARTY_HEAL_INT_WEIGHT", "CURRENT_HP_BP_MAXIMUM",
 			"RESOURCE_SENSE_WEIGHT", "RESOURCE_LUCK_WEIGHT", "RESOURCE_ROLL_MODULO", "RESOURCE_SCORE_DIVISOR",
@@ -341,7 +411,11 @@ script AllianceCatalogLogic extends Logic
 			"ESCAPE_SURVIVAL_SUCCESS_SCORE", "ESCAPE_SURVIVAL_FAILURE_SCORE", "COOPERATION_MINIMUM_PARTIES",
 			"COOPERATION_SCORE_CAP", "COOPERATION_PARTY_WEIGHT", "COOPERATION_SOURCE_DIVISOR", "WAR_REWARD_DIVISOR"
 		}
-		for _, ruleId in ipairs(requiredScoring) do if scoring[ruleId] == nil then return self:FailLoad("WAR_SCORING_RULE_MISSING:" .. ruleId) end end
+		for _, ruleId in ipairs(requiredScoring) do
+			if scoring[ruleId] == nil then
+				return self:FailLoad("WAR_SCORING_RULE_MISSING:" .. ruleId)
+			end
+		end
 		for _, ruleId in ipairs({
 			"PARTY_METRIC_MINIMUM", "CURRENT_HP_BP_MAXIMUM", "RESOURCE_ROLL_MODULO", "RESOURCE_SCORE_DIVISOR",
 			"REST_ROLL_MODULO", "REST_SCORE_DIVISOR", "ESCAPE_PORT_ROLL_MODULO", "ESCAPE_PORT_SCORE_DIVISOR",
@@ -349,11 +423,18 @@ script AllianceCatalogLogic extends Logic
 			"TRAP_DETECTED_SCORE_DIVISOR", "BOSS_DAMAGE_SCORE_DIVISOR", "BOSS_TANK_SCORE_DIVISOR",
 			"BOSS_HEAL_SCORE_DIVISOR", "ESCAPE_CURRENT_HP_ROLL_MODULO", "COOPERATION_MINIMUM_PARTIES",
 			"COOPERATION_SOURCE_DIVISOR", "WAR_REWARD_DIVISOR"
-		}) do if scoring[ruleId] < 1 then return self:FailLoad("WAR_SCORING_POSITIVE_REQUIRED:" .. ruleId) end end
-		if scoring.BOSS_DAMAGE_WEIGHT_PERCENT + scoring.BOSS_TANK_WEIGHT_PERCENT + scoring.BOSS_HEAL_WEIGHT_PERCENT ~= 100 then
+		}) do
+		if scoring[ruleId] < 1 then
+		return self:FailLoad("WAR_SCORING_POSITIVE_REQUIRED:" .. ruleId)
+	end
+end
+		if scoring.BOSS_DAMAGE_WEIGHT_PERCENT
+			+ scoring.BOSS_TANK_WEIGHT_PERCENT
+			+ scoring.BOSS_HEAL_WEIGHT_PERCENT
+			~= 100 then
 			return self:FailLoad("WAR_BOSS_WEIGHT_SUM_INVALID")
 		end
-		
+
 		self.Rules = rules
 		self.Missions = missions
 		self.MissionOrder = missionOrder
@@ -371,27 +452,39 @@ script AllianceCatalogLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method string GetLastErrorCode()
+		-- Returns last error code for the current caller.
 		return self.LastErrorCode or ""
 	end
 
 	@ExecSpace("ServerOnly")
 	method integer GetRuleInteger(string ruleId)
-		if not self:EnsureLoaded() then return 0 end
+		-- Returns rule integer for the current caller.
+		if not self:EnsureLoaded() then
+			return 0
+		end
 		local rule = self.Rules[ruleId or ""]
-		if rule == nil or rule.valueType ~= "NUMBER" then return 0 end
+		if rule == nil or rule.valueType ~= "NUMBER" then
+			return 0
+		end
 		return rule.value
 	end
 
 	@ExecSpace("ServerOnly")
 	method boolean GetRuleBoolean(string ruleId)
-		if not self:EnsureLoaded() then return false end
+		-- Returns rule boolean for the current caller.
+		if not self:EnsureLoaded() then
+			return false
+		end
 		local rule = self.Rules[ruleId or ""]
 		return rule ~= nil and rule.valueType == "BOOLEAN" and rule.value == true
 	end
 
 	@ExecSpace("ServerOnly")
 	method table ResolveMissionDefinition(string requestedMissionId, integer nowUtcMs)
-		if not self:EnsureLoaded() then return { ok = false, code = "MISSION_CATALOG_UNAVAILABLE" } end
+		-- Performs resolve mission definition within the script's declared authority.
+		if not self:EnsureLoaded() then
+			return { ok = false, code = "MISSION_CATALOG_UNAVAILABLE" }
+		end
 		local dayIndex = _CalendarRuleCatalogLogic:GetUtcDayIndex(nowUtcMs)
 		local weekId = "W" .. tostring(_CalendarRuleCatalogLogic:GetUtcWeekIndex(nowUtcMs))
 		for _, missionId in ipairs(self.MissionOrder) do
@@ -407,30 +500,45 @@ script AllianceCatalogLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table GetMissionByCanonicalId(string canonicalId)
-		if not self:EnsureLoaded() or canonicalId == nil or canonicalId == "" then return nil end
+		-- Returns mission by canonical id for the current caller.
+		if not self:EnsureLoaded() or canonicalId == nil or canonicalId == "" then
+			return nil
+		end
 		for _, missionId in ipairs(self.MissionOrder) do
 			local definition = self.Missions[missionId]
 			local suffix = string.sub(canonicalId, #definition.canonicalPrefix + 1)
 			if string.sub(canonicalId, 1, #definition.canonicalPrefix) == definition.canonicalPrefix
-				and suffix ~= "" and string.match(suffix, "^%d+$") ~= nil then return self:CopyValue(definition) end
+				and suffix ~= "" and string.match(suffix, "^%d+$") ~= nil then
+				return self:CopyValue(definition)
+			end
 		end
 		return nil
 	end
 
 	@ExecSpace("ServerOnly")
 	method table GetShopDefinition(string itemId)
-		if not self:EnsureLoaded() then return { ok = false, code = "ALLIANCE_SHOP_ITEM_NOT_FOUND" } end
+		-- Returns shop definition for the current caller.
+		if not self:EnsureLoaded() then
+			return { ok = false, code = "ALLIANCE_SHOP_ITEM_NOT_FOUND" }
+		end
 		local source = self.ShopItems[itemId or ""]
-		if source == nil or not source.enabled then return { ok = false, code = "ALLIANCE_SHOP_ITEM_NOT_FOUND" } end
+		if source == nil or not source.enabled then
+			return { ok = false, code = "ALLIANCE_SHOP_ITEM_NOT_FOUND" }
+		end
 		return { ok = true, code = "OK", itemId = source.itemId, contributionCost = source.contributionCost,
 			grant = self:CopyValue(source.grant), grantFingerprint = source.grantFingerprint }
 	end
 
 	@ExecSpace("ServerOnly")
 	method table GetIdentityDefinition(string itemId)
-		if not self:EnsureLoaded() then return nil end
+		-- Returns identity definition for the current caller.
+		if not self:EnsureLoaded() then
+			return nil
+		end
 		local source = self.IdentityItems[itemId or ""]
-		if source == nil or not source.enabled then return nil end
+		if source == nil or not source.enabled then
+			return nil
+		end
 		return {
 			category = source.category,
 			treasuryCost = source.treasuryCost,
@@ -441,7 +549,10 @@ script AllianceCatalogLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table BuildDefaultIdentity()
-		if not self:EnsureLoaded() then return nil end
+		-- Builds default identity from validated input without changing authority.
+		if not self:EnsureLoaded() then
+			return nil
+		end
 		local selected = {}
 		local unlocked = {}
 		for category, itemId in pairs(self.DefaultIdentityByCategory) do
@@ -453,25 +564,37 @@ script AllianceCatalogLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table GetDefaultIdentityByCategory()
-		if not self:EnsureLoaded() then return nil end
+		-- Returns default identity by category for the current caller.
+		if not self:EnsureLoaded() then
+			return nil
+		end
 		return self:CopyValue(self.DefaultIdentityByCategory)
 	end
 
 	@ExecSpace("ServerOnly")
 	method table GetWarObjectives()
-		if not self:EnsureLoaded() then return nil end
+		-- Returns war objectives for the current caller.
+		if not self:EnsureLoaded() then
+			return nil
+		end
 		return self:CopyValue(self.WarObjectives)
 	end
 
 	@ExecSpace("ServerOnly")
 	method table GetWarScoringSnapshot()
-		if not self:EnsureLoaded() then return nil end
+		-- Returns war scoring snapshot for the current caller.
+		if not self:EnsureLoaded() then
+			return nil
+		end
 		return self:CopyValue(self.WarScoring)
 	end
 
 	@ExecSpace("ServerOnly")
 	method table GetOperationPolicy()
-		if not self:EnsureLoaded() then return nil end
+		-- Returns operation policy for the current caller.
+		if not self:EnsureLoaded() then
+			return nil
+		end
 		return {
 			chatRatePerMinute = self:GetRuleInteger("CHAT_RATE_PER_MINUTE"),
 			donationRatePerMinute = self:GetRuleInteger("DONATION_RATE_PER_MINUTE"),

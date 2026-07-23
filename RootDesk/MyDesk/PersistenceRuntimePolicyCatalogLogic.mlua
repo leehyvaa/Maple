@@ -13,6 +13,7 @@ script PersistenceRuntimePolicyCatalogLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method void OnBeginPlay()
+		-- Initializes persistence runtime policy catalog logic and its owned runtime resources.
 		if self:EnsureLoaded() then
 			log("DE-DATA PERSISTENCE_RUNTIME_POLICY_READY requestRateLimits="
 				.. tostring(#self.RequestRateLimitOrderedFunctions)
@@ -24,11 +25,13 @@ script PersistenceRuntimePolicyCatalogLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method boolean IsInteger(any value)
+		-- Returns whether the current state satisfies the integer condition.
 		return type(value) == "number" and value == value and value == math.floor(value)
 	end
 
 	@ExecSpace("ServerOnly")
 	method boolean FailLoad(string code)
+		-- Performs fail load within the script's declared authority.
 		self.LastErrorCode = code
 		self.CatalogReady = false
 		self.ValuesByKey = nil
@@ -39,21 +42,29 @@ script PersistenceRuntimePolicyCatalogLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method integer GetDeclaredMinimum(string dataSetName)
+		-- Returns declared minimum for the current caller.
 		local manifest = _DataService:GetTable("DataSetManifestData")
-		if manifest == nil then return -1 end
+		if manifest == nil then
+			return -1
+		end
 		local minimum = -1
 		for row = 1, manifest:GetRowCount() do
 			if manifest:GetCell(row, "dataSetName") == dataSetName then
-				if minimum >= 0 then return -1 end
+				if minimum >= 0 then
+					return -1
+				end
 				minimum = tonumber(manifest:GetCell(row, "minRows")) or -1
 			end
 		end
-		if not self:IsInteger(minimum) or minimum < 1 then return -1 end
+		if not self:IsInteger(minimum) or minimum < 1 then
+			return -1
+		end
 		return minimum
 	end
 
 	@ExecSpace("ServerOnly")
 	method table BuildSpecs()
+		-- Builds specs from validated input without changing authority.
 		return {
 			AUTOSAVE_INTERVAL_SECONDS = {
 				sortOrder = 1, unit = "SECONDS", minimum = 30, maximum = 86400
@@ -90,6 +101,7 @@ script PersistenceRuntimePolicyCatalogLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method boolean ValidateRelationships(table values)
+		-- Validates relationships before dependent work continues.
 		return values.LOAD_RETRY_DELAY_SECONDS < values.AUTOSAVE_INTERVAL_SECONDS
 			and values.LOAD_RETRY_MAX_ATTEMPTS >= 1
 	end
@@ -114,12 +126,20 @@ script PersistenceRuntimePolicyCatalogLogic extends Logic
 			local maintainerNote = data:GetCell(row, "maintainerNote") or ""
 			if functionName == "" or #functionName > 96 or maintainerNote == ""
 				or string.match(functionName, "^Request[%w_]+$") == nil
-				or specs[functionName] ~= nil then return nil end
-			if not self:IsInteger(maxCalls) or maxCalls < 1 or maxCalls > 100 then return nil end
+				or specs[functionName] ~= nil then
+				return nil
+			end
+			if not self:IsInteger(maxCalls) or maxCalls < 1 or maxCalls > 100 then
+				return nil
+			end
 			if type(refillPerSecond) ~= "number" or refillPerSecond ~= refillPerSecond
-				or refillPerSecond < 0.001 or refillPerSecond > 100 then return nil end
+				or refillPerSecond < 0.001 or refillPerSecond > 100 then
+				return nil
+			end
 			if not self:IsInteger(sortOrder) or sortOrder < 1 or sortOrder > 10000
-				or seenSortOrders[sortOrder] then return nil end
+				or seenSortOrders[sortOrder] then
+				return nil
+			end
 			seenSortOrders[sortOrder] = true
 			specs[functionName] = {
 				functionName = functionName,
@@ -130,25 +150,34 @@ script PersistenceRuntimePolicyCatalogLogic extends Logic
 			table.insert(order, functionName)
 		end
 		table.sort(order, function(a, b) return specs[a].sortOrder < specs[b].sortOrder end)
-		if #order < declaredMinimum then return nil end
+		if #order < declaredMinimum then
+			return nil
+		end
 		return { byFunction = specs, order = order }
 	end
 
 	@ExecSpace("ServerOnly")
 	method boolean EnsureLoaded()
+		-- Ensures the loaded contract is loaded and valid before use.
 		if self.CatalogReady and self.ValuesByKey ~= nil
 			and self.RequestRateLimitSpecsByFunction ~= nil
-			and self.RequestRateLimitOrderedFunctions ~= nil then return true end
+			and self.RequestRateLimitOrderedFunctions ~= nil then
+			return true
+		end
 		local dataSetName = "PersistenceRuntimePolicyData"
 		local data = _DataService:GetTable(dataSetName)
 		local minimumRows = self:GetDeclaredMinimum(dataSetName)
 		local specs = self:BuildSpecs()
 		local specCount = 0
-		for _, spec in pairs(specs) do if spec ~= nil then specCount += 1 end end
+		for _, spec in pairs(specs) do
+			if spec ~= nil then
+				specCount += 1
+			end
+		end
 		if data == nil or minimumRows ~= specCount or data:GetRowCount() ~= specCount then
 			return self:FailLoad("PERSISTENCE_RUNTIME_POLICY_ROW_COUNT_INVALID")
 		end
-		
+
 		local values = {}
 		local seenOrder = {}
 		for row = 1, data:GetRowCount() do
@@ -169,7 +198,9 @@ script PersistenceRuntimePolicyCatalogLogic extends Logic
 			values[key] = value
 		end
 		for key, _ in pairs(specs) do
-			if values[key] == nil then return self:FailLoad("PERSISTENCE_RUNTIME_POLICY_REQUIRED_MISSING") end
+			if values[key] == nil then
+				return self:FailLoad("PERSISTENCE_RUNTIME_POLICY_REQUIRED_MISSING")
+			end
 		end
 		if not self:ValidateRelationships(values) then
 			return self:FailLoad("PERSISTENCE_RUNTIME_POLICY_RELATIONSHIP_INVALID")
@@ -188,43 +219,55 @@ script PersistenceRuntimePolicyCatalogLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method integer GetInteger(string policyKey)
-		if not self:EnsureLoaded() then return 0 end
+		-- Returns integer for the current caller.
+		if not self:EnsureLoaded() then
+			return 0
+		end
 		return self.ValuesByKey[policyKey or ""] or 0
 	end
 
 	@ExecSpace("ServerOnly")
 	method integer GetAutosaveIntervalSeconds()
+		-- Returns autosave interval seconds for the current caller.
 		return self:GetInteger("AUTOSAVE_INTERVAL_SECONDS")
 	end
 
 	@ExecSpace("ServerOnly")
 	method integer GetDataStorageSetMaxBytes()
+		-- Returns data storage set max bytes for the current caller.
 		return self:GetInteger("DATASTORAGE_SET_MAX_BYTES")
 	end
 
 	@ExecSpace("ServerOnly")
 	method integer GetLoadRetryMaxAttempts()
+		-- Returns load retry max attempts for the current caller.
 		return self:GetInteger("LOAD_RETRY_MAX_ATTEMPTS")
 	end
 
 	@ExecSpace("ServerOnly")
 	method integer GetLoadRetryDelaySeconds()
+		-- Returns load retry delay seconds for the current caller.
 		return self:GetInteger("LOAD_RETRY_DELAY_SECONDS")
 	end
 
 	@ExecSpace("ServerOnly")
 	method integer GetAutoSnapshotDetailRetentionMs()
+		-- Returns auto snapshot detail retention ms for the current caller.
 		return self:GetInteger("AUTO_SNAPSHOT_DETAIL_RETENTION_MS")
 	end
 
 	@ExecSpace("ServerOnly")
 	method integer GetAutoSnapshotSummaryHistoryMax()
+		-- Returns auto snapshot summary history max for the current caller.
 		return self:GetInteger("AUTO_SNAPSHOT_SUMMARY_HISTORY_MAX")
 	end
 
 	@ExecSpace("ServerOnly")
 	method table GetClientLoadPollPolicy()
-		if not self:EnsureLoaded() then return nil end
+		-- Returns client load poll policy for the current caller.
+		if not self:EnsureLoaded() then
+			return nil
+		end
 		return { maxAttempts = self:GetInteger("CLIENT_LOAD_POLL_MAX_ATTEMPTS"),
 			delayMs = self:GetInteger("CLIENT_LOAD_POLL_DELAY_MS"),
 			millisecondsPerSecond = _CombatRuntimeCatalogLogic:GetInteger("MILLISECONDS_PER_SECOND") }
@@ -232,16 +275,23 @@ script PersistenceRuntimePolicyCatalogLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table GetPolicySnapshot()
-		if not self:EnsureLoaded() then return nil end
+		-- Returns policy snapshot for the current caller.
+		if not self:EnsureLoaded() then
+			return nil
+		end
 		local result = {}
-		for key, value in pairs(self.ValuesByKey) do result[key] = value end
+		for key, value in pairs(self.ValuesByKey) do
+			result[key] = value
+		end
 		return result
 	end
 
 	@ExecSpace("ServerOnly")
 	method table GetRequestRateLimitSpecs()
 		-- Returns ordered defensive copies for per-player bridge registration.
-		if not self:EnsureLoaded() then return nil end
+		if not self:EnsureLoaded() then
+			return nil
+		end
 		local result = {}
 		for _, functionName in ipairs(self.RequestRateLimitOrderedFunctions) do
 			local source = self.RequestRateLimitSpecsByFunction[functionName]
@@ -258,9 +308,13 @@ script PersistenceRuntimePolicyCatalogLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table GetRequestRateLimitSpec(string functionName)
 		-- Returns one defensive rate-limit specification by bridge method name.
-		if not self:EnsureLoaded() then return nil end
+		if not self:EnsureLoaded() then
+			return nil
+		end
 		local source = self.RequestRateLimitSpecsByFunction[functionName or ""]
-		if source == nil then return nil end
+		if source == nil then
+			return nil
+		end
 		return {
 			functionName = source.functionName,
 			maxCalls = source.maxCalls,
@@ -271,6 +325,7 @@ script PersistenceRuntimePolicyCatalogLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method string GetLastErrorCode()
+		-- Returns last error code for the current caller.
 		return self.LastErrorCode or ""
 	end
 

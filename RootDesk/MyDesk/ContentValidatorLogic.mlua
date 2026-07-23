@@ -15,23 +15,33 @@ script ContentValidatorLogic extends Logic
 	method table BuildIdSet(string dataSetName, string column)
 		-- Builds a unique simple or comma-delimited composite key set and rejects incomplete or duplicate rows.
 		local dataSet = _DataService:GetTable(dataSetName)
-		if dataSet == nil or column == nil or column == "" then return nil end
+		if dataSet == nil or column == nil or column == "" then
+			return nil
+		end
 		local columns = {}
 		for rawColumn in string.gmatch(column, "[^,]+") do
 			local normalized = string.match(rawColumn, "^%s*(.-)%s*$")
-			if normalized ~= nil and normalized ~= "" then table.insert(columns, normalized) end
+			if normalized ~= nil and normalized ~= "" then
+				table.insert(columns, normalized)
+			end
 		end
-		if #columns <= 0 then return nil end
+		if #columns <= 0 then
+			return nil
+		end
 		local ids = {}
 		for row = 1, dataSet:GetRowCount() do
 			local parts = {}
 			for _, keyColumn in ipairs(columns) do
 				local value = dataSet:GetCell(row, keyColumn)
-				if value == nil or value == "" then return nil end
+				if value == nil or value == "" then
+					return nil
+				end
 				table.insert(parts, tostring(value))
 			end
 			local id = table.concat(parts, "\30")
-			if ids[id] then return nil end
+			if ids[id] then
+				return nil
+			end
 			ids[id] = true
 		end
 		return ids
@@ -41,8 +51,12 @@ script ContentValidatorLogic extends Logic
 	method table ValidateDataSetManifest()
 		-- Treats the manifest as the source of truth for required tables, row cardinality, and primary keys.
 		local manifest = _DataService:GetTable("DataSetManifestData")
-		if manifest == nil then return { ok = false, code = "DATASET_MANIFEST_MISSING", dataSetName = "DataSetManifestData" } end
-		if manifest:GetRowCount() <= 0 then return { ok = false, code = "DATASET_MANIFEST_EMPTY", dataSetName = "DataSetManifestData" } end
+		if manifest == nil then
+			return { ok = false, code = "DATASET_MANIFEST_MISSING", dataSetName = "DataSetManifestData" }
+		end
+		if manifest:GetRowCount() <= 0 then
+			return { ok = false, code = "DATASET_MANIFEST_EMPTY", dataSetName = "DataSetManifestData" }
+		end
 		local declared = {}
 		local total = 0
 		local categoryCounts = {}
@@ -83,7 +97,9 @@ script ContentValidatorLogic extends Logic
 					expected = manifest:GetRowCount(), actual = minRows }
 			end
 			local dataSet = _DataService:GetTable(dataSetName)
-			if dataSet == nil then return { ok = false, code = "DATASET_MISSING", dataSetName = dataSetName } end
+			if dataSet == nil then
+				return { ok = false, code = "DATASET_MISSING", dataSetName = dataSetName }
+			end
 			local count = dataSet:GetRowCount()
 			if cardinalityMode == "EXACT" and count ~= minRows then
 				return { ok = false, code = "ROW_COUNT_NOT_EXACT", dataSetName = dataSetName,
@@ -112,7 +128,9 @@ script ContentValidatorLogic extends Logic
 	method table ValidateLocaleReferences()
 		-- Confirms canonical runtime content locale references resolve without consulting immutable legacy snapshots.
 		local catalog = self:BuildIdSet("ContentLocaleKeys", "localeKey")
-		if catalog == nil then return { ok = false, code = "LOCALE_CATALOG_DUPLICATE" } end
+		if catalog == nil then
+			return { ok = false, code = "LOCALE_CATALOG_DUPLICATE" }
+		end
 		local sources = {
 			{ "MonsterFullData", "localeKey" }, { "EventData", "localeKey" },
 			{ "EventChoiceData", "localeKey" }
@@ -122,7 +140,9 @@ script ContentValidatorLogic extends Logic
 			local dataSet = _DataService:GetTable(source[1])
 			for row = 1, dataSet:GetRowCount() do
 				local key = dataSet:GetCell(row, source[2])
-				if catalog[key] ~= true then return { ok = false, code = "LOCALE_REF_MISSING", key = key } end
+				if catalog[key] ~= true then
+					return { ok = false, code = "LOCALE_REF_MISSING", key = key }
+				end
 				referenced += 1
 			end
 		end
@@ -160,7 +180,11 @@ script ContentValidatorLogic extends Logic
 			end
 			mappedPresentationIds[id] = true
 		end
-		for id, _ in pairs(skillIds) do if mappedPresentationIds[id] ~= true then return { ok = false, code = "SKILL_PRESENTATION_MISSING", id = id } end end
+		for id, _ in pairs(skillIds) do
+			if mappedPresentationIds[id] ~= true then
+				return { ok = false, code = "SKILL_PRESENTATION_MISSING", id = id }
+			end
+		end
 		local skills = _DataService:GetTable("SkillVisualData")
 		local mappedSkillIds = {}
 		for row = 1, skills:GetRowCount() do
@@ -169,19 +193,31 @@ script ContentValidatorLogic extends Logic
 			local stateKey = skills:GetCell(row, "stateKey")
 			local bodyActionStateName = skills:GetCell(row, "bodyActionStateName")
 			local coreActionCandidate = skills:GetCell(row, "coreActionCandidate")
-			if skillIds[id] ~= true or contract == nil then return { ok = false, code = "SKILL_VISUAL_REF", id = id } end
+			if skillIds[id] ~= true or contract == nil then
+				return { ok = false, code = "SKILL_VISUAL_REF", id = id }
+			end
 			if stateKey == nil or stateKey == "" or bodyActionStateName == nil or bodyActionStateName == "" then
 				return { ok = false, code = "AVATAR_STATE_LAYER_INVALID", id = id }
 			end
-			if coreActionCandidate == nil or coreActionCandidate == "" then return { ok = false, code = "AVATAR_ACTION_EMPTY", id = id } end
-			if not self:IsPlainRuid(skills:GetCell(row, "effectRuid")) or not self:IsPlainRuid(skills:GetCell(row, "projectileRuid"))
-				or skills:GetCell(row, "rendererContract") ~= "PLAIN_RUID" then return { ok = false, code = "SKILL_RUID_INVALID", id = id } end
+			if coreActionCandidate == nil or coreActionCandidate == "" then
+				return { ok = false, code = "AVATAR_ACTION_EMPTY", id = id }
+			end
+			if not self:IsPlainRuid(skills:GetCell(row,
+				"effectRuid")) or not self:IsPlainRuid(skills:GetCell(row,
+				"projectileRuid"))
+				or skills:GetCell(row, "rendererContract") ~= "PLAIN_RUID" then
+				return { ok = false, code = "SKILL_RUID_INVALID", id = id }
+			end
 			if contract.skillClass == "SLOT" and (skills:GetCell(row, "legacyAlias") or "") ~= contract.legacyAlias then
 				return { ok = false, code = "SKILL_VISUAL_ALIAS_DRIFT", id = id }
 			end
 			mappedSkillIds[id] = true
 		end
-		for id, _ in pairs(skillIds) do if mappedSkillIds[id] ~= true then return { ok = false, code = "SKILL_VISUAL_MISSING", id = id } end end
+		for id, _ in pairs(skillIds) do
+			if mappedSkillIds[id] ~= true then
+				return { ok = false, code = "SKILL_VISUAL_MISSING", id = id }
+			end
+		end
 		local monsterContracts = {}
 		local monsterDefinitions = _DataService:GetTable("MonsterFullData")
 		for row = 1, monsterDefinitions:GetRowCount() do
@@ -192,9 +228,13 @@ script ContentValidatorLogic extends Logic
 		local mappedMonsterIds = {}
 		for row = 1, monsters:GetRowCount() do
 			local id = monsters:GetCell(row, "monsterId")
-			if monsterIds[id] ~= true then return { ok = false, code = "MONSTER_VISUAL_REF", id = id } end
+			if monsterIds[id] ~= true then
+				return { ok = false, code = "MONSTER_VISUAL_REF", id = id }
+			end
 			for _, column in ipairs({ "standRuid", "moveRuid", "hitRuid", "dieRuid" }) do
-				if not self:IsPlainRuid(monsters:GetCell(row, column)) then return { ok = false, code = "MONSTER_RUID_INVALID", id = id } end
+				if not self:IsPlainRuid(monsters:GetCell(row, column)) then
+					return { ok = false, code = "MONSTER_RUID_INVALID", id = id }
+				end
 			end
 			local authoredFacing = string.upper(monsters:GetCell(row, "authoredFacing") or "")
 			if (authoredFacing ~= "LEFT" and authoredFacing ~= "RIGHT")
@@ -206,13 +246,19 @@ script ContentValidatorLogic extends Logic
 			end
 			mappedMonsterIds[id] = true
 		end
-		for id, _ in pairs(monsterIds) do if mappedMonsterIds[id] ~= true then return { ok = false, code = "MONSTER_VISUAL_MISSING", id = id } end end
+		for id, _ in pairs(monsterIds) do
+			if mappedMonsterIds[id] ~= true then
+				return { ok = false, code = "MONSTER_VISUAL_MISSING", id = id }
+			end
+		end
 		local avatars = _DataService:GetTable("AvatarVisualData")
 		local mappedAvatarIds = {}
 		for row = 1, avatars:GetRowCount() do
 			local templateId = avatars:GetCell(row, "templateId")
 			for _, column in ipairs({ "bodyRuid", "hairRuid", "faceRuid", "shoesRuid" }) do
-				if not self:IsPlainRuid(avatars:GetCell(row, column)) then return { ok = false, code = "AVATAR_RUID_INVALID", id = templateId } end
+				if not self:IsPlainRuid(avatars:GetCell(row, column)) then
+					return { ok = false, code = "AVATAR_RUID_INVALID", id = templateId }
+				end
 			end
 			for _, column in ipairs({ "coatRuid", "pantsRuid", "longcoatRuid" }) do
 				local optionalRuid = avatars:GetCell(row, column) or ""
@@ -230,15 +276,25 @@ script ContentValidatorLogic extends Logic
 			local one = avatars:GetCell(row, "oneHandWeaponRuid") or ""
 			local two = avatars:GetCell(row, "twoHandWeaponRuid") or ""
 			-- Both empty = bare-handed base template; weapons come from EquipmentVisualData.
-			if one ~= "" and two ~= "" then return { ok = false, code = "AVATAR_WEAPON_OCCUPANCY", id = templateId } end
-			if one ~= "" and not self:IsPlainRuid(one) then return { ok = false, code = "AVATAR_WEAPON_RUID" } end
-			if two ~= "" and not self:IsPlainRuid(two) then return { ok = false, code = "AVATAR_WEAPON_RUID" } end
+			if one ~= "" and two ~= "" then
+				return { ok = false, code = "AVATAR_WEAPON_OCCUPANCY", id = templateId }
+			end
+			if one ~= "" and not self:IsPlainRuid(one) then
+				return { ok = false, code = "AVATAR_WEAPON_RUID" }
+			end
+			if two ~= "" and not self:IsPlainRuid(two) then
+				return { ok = false, code = "AVATAR_WEAPON_RUID" }
+			end
 			if avatars:GetCell(row, "attackCoreAction") == nil or avatars:GetCell(row, "attackCoreAction") == "" then
 				return { ok = false, code = "AVATAR_ATTACK_ACTION_EMPTY", id = templateId }
 			end
 			mappedAvatarIds[templateId] = true
 		end
-		for id, _ in pairs(starterAvatarIds) do if mappedAvatarIds[id] ~= true then return { ok = false, code = "STARTER_AVATAR_VISUAL_MISSING", id = id } end end
+		for id, _ in pairs(starterAvatarIds) do
+			if mappedAvatarIds[id] ~= true then
+				return { ok = false, code = "STARTER_AVATAR_VISUAL_MISSING", id = id }
+			end
+		end
 		local equipment = _DataService:GetTable("EquipmentVisualData")
 		local mappedEquipmentIds = {}
 		local allowedAvatarSlots = { BODY = true, CAP = true, CAPE = true, COAT = true,
@@ -258,12 +314,22 @@ script ContentValidatorLogic extends Logic
 			end
 			mappedEquipmentIds[id] = true
 		end
-		for id, _ in pairs(equipmentIds) do if mappedEquipmentIds[id] ~= true then return { ok = false, code = "EQUIPMENT_VISUAL_MISSING", id = id } end end
+		for id, _ in pairs(equipmentIds) do
+			if mappedEquipmentIds[id] ~= true then
+				return { ok = false, code = "EQUIPMENT_VISUAL_MISSING", id = id }
+			end
+		end
 		if not _PresentationAssetCatalogLogic:EnsureLoaded() or _PresentationAssetCatalogLogic:Count() <= 0 then
 			return { ok = false, code = "PRESENTATION_ASSET_CATALOG_INVALID" }
 		end
-		return { ok = true, skill = skills:GetRowCount(), monster = monsters:GetRowCount(), avatar = avatars:GetRowCount(),
-			 equipment = equipment:GetRowCount(), presentation = _PresentationAssetCatalogLogic:Count() }
+		return {
+			ok = true,
+			skill = skills:GetRowCount(),
+			monster = monsters:GetRowCount(),
+			avatar = avatars:GetRowCount(),
+			equipment = equipment:GetRowCount(),
+			presentation = _PresentationAssetCatalogLogic:Count()
+		}
 	end
 
 	@ExecSpace("ServerOnly")
@@ -300,13 +366,23 @@ script ContentValidatorLogic extends Logic
 			local maxValue = tonumber(dataSet:GetCell(row, "maxValue"))
 			local hardGate = dataSet:GetCell(row, "hardGate")
 			local priority = dataSet:GetCell(row, "adjustmentPriority")
-			if id == nil or id == "" or ids[id] or minValue == nil or maxValue == nil or minValue > maxValue then return { ok = false, code = "BALANCE_TARGET_INVALID", id = id } end
-			if priority == nil or priority == "" then return { ok = false, code = "BALANCE_PRIORITY_EMPTY", id = id } end
-			if hardGate ~= "true" and hardGate ~= "false" then return { ok = false, code = "BALANCE_HARD_GATE_INVALID", id = id } end
-			if hardGate == "true" then hardGateCount += 1 end
+			if id == nil or id == "" or ids[id] or minValue == nil or maxValue == nil or minValue > maxValue then
+				return { ok = false, code = "BALANCE_TARGET_INVALID", id = id }
+			end
+			if priority == nil or priority == "" then
+				return { ok = false, code = "BALANCE_PRIORITY_EMPTY", id = id }
+			end
+			if hardGate ~= "true" and hardGate ~= "false" then
+				return { ok = false, code = "BALANCE_HARD_GATE_INVALID", id = id }
+			end
+			if hardGate == "true" then
+				hardGateCount += 1
+			end
 			ids[id] = true
 		end
-		if hardGateCount <= 0 then return { ok = false, code = "BALANCE_HARD_GATE_MISSING" } end
+		if hardGateCount <= 0 then
+			return { ok = false, code = "BALANCE_HARD_GATE_MISSING" }
+		end
 		return { ok = true, count = dataSet:GetRowCount(), hardGateCount = hardGateCount }
 	end
 
@@ -314,7 +390,9 @@ script ContentValidatorLogic extends Logic
 	method table ValidateMonetizationPolicy()
 		-- Enforces zero paid competitive power and validates the operator-facing grant contract.
 		local dataSet = _DataService:GetTable("MonetizationPolicyData")
-		if dataSet == nil then return { ok = false, code = "MONETIZATION_POLICY_MISSING" } end
+		if dataSet == nil then
+			return { ok = false, code = "MONETIZATION_POLICY_MISSING" }
+		end
 		local seenIds = {}
 		for row = 1, dataSet:GetRowCount() do
 			local id = dataSet:GetCell(row, "policyId") or ""
@@ -327,8 +405,12 @@ script ContentValidatorLogic extends Logic
 				return { ok = false, code = "MONETIZATION_POLICY_ROW_INVALID", row = row }
 			end
 			seenIds[id] = true
-			if tonumber(dataSet:GetCell(row, "competitivePowerDelta")) ~= 0 then return { ok = false, code = "PAID_POWER_FORBIDDEN", id = id } end
-			if category ~= "CONTRIBUTION" and enabled == "true" then return { ok = false, code = "PAID_PRODUCT_REQUIRES_EXTERNAL_DECISION", id = id } end
+			if tonumber(dataSet:GetCell(row, "competitivePowerDelta")) ~= 0 then
+				return { ok = false, code = "PAID_POWER_FORBIDDEN", id = id }
+			end
+			if category ~= "CONTRIBUTION" and enabled == "true" then
+				return { ok = false, code = "PAID_PRODUCT_REQUIRES_EXTERNAL_DECISION", id = id }
+			end
 			if category == "CONTRIBUTION" and externalRequirement ~= "None" then
 				return { ok = false, code = "CONTRIBUTION_EXTERNAL_REQUIREMENT_INVALID", id = id }
 			end
@@ -365,20 +447,30 @@ script ContentValidatorLogic extends Logic
 		end
 		local choices = _DataService:GetTable("EventChoiceData")
 		for row = 1, choices:GetRowCount() do
-			if eventIds[choices:GetCell(row, "eventId")] ~= true then return { ok = false, code = "EVENT_CHOICE_REF_INVALID" } end
+			if eventIds[choices:GetCell(row, "eventId")] ~= true then
+				return { ok = false, code = "EVENT_CHOICE_REF_INVALID" }
+			end
 		end
 		local eventPools = _DataService:GetTable("EventPoolData")
 		for row = 1, eventPools:GetRowCount() do
-			if eventIds[eventPools:GetCell(row, "eventId")] ~= true then return { ok = false, code = "EVENT_POOL_REF_INVALID" } end
+			if eventIds[eventPools:GetCell(row, "eventId")] ~= true then
+				return { ok = false, code = "EVENT_POOL_REF_INVALID" }
+			end
 		end
 		local trapPools = _DataService:GetTable("TrapPoolData")
 		for row = 1, trapPools:GetRowCount() do
-			if trapIds[trapPools:GetCell(row, "trapId")] ~= true then return { ok = false, code = "TRAP_POOL_REF_INVALID" } end
+			if trapIds[trapPools:GetCell(row, "trapId")] ~= true then
+				return { ok = false, code = "TRAP_POOL_REF_INVALID" }
+			end
 		end
 		local catalogResult = _DungeonCatalogLogic:ReloadAndValidate()
-		if not catalogResult.ok then return { ok = false, code = catalogResult.code } end
+		if not catalogResult.ok then
+			return { ok = false, code = catalogResult.code }
+		end
 		local graphCount = _DungeonCatalogLogic:GetGraphCount()
-		if graphCount <= 0 then return { ok = false, code = "DUNGEON_GRAPH_CATALOG_EMPTY" } end
+		if graphCount <= 0 then
+			return { ok = false, code = "DUNGEON_GRAPH_CATALOG_EMPTY" }
+		end
 		return { ok = true, dungeons = catalogResult.dungeonCount, graphs = graphCount }
 	end
 
@@ -386,24 +478,46 @@ script ContentValidatorLogic extends Logic
 	method table ValidateAll()
 		-- Validates manifest-declared cardinality, structural references, assets, and centralized operational repositories.
 		local manifest = self:ValidateDataSetManifest()
-		if not manifest.ok then return manifest end
+		if not manifest.ok then
+			return manifest
+		end
 		local choices = _DataService:GetTable("EventChoiceData")
 		local eventIds = self:BuildIdSet("EventData", "eventId")
-		if eventIds == nil then return { ok = false, code = "EVENT_ID_DUPLICATE" } end
-		for row = 1, choices:GetRowCount() do if eventIds[choices:GetCell(row, "eventId")] ~= true then return { ok = false, code = "EVENT_REF_INVALID" } end end
+		if eventIds == nil then
+			return { ok = false, code = "EVENT_ID_DUPLICATE" }
+		end
+		for row = 1, choices:GetRowCount() do
+			if eventIds[choices:GetCell(row, "eventId")] ~= true then
+				return { ok = false, code = "EVENT_REF_INVALID" }
+			end
+		end
 		local locale = self:ValidateLocaleReferences()
-		if not locale.ok then return locale end
+		if not locale.ok then
+			return locale
+		end
 		local visual = self:ValidateVisualMappings()
-		if not visual.ok then return visual end
+		if not visual.ok then
+			return visual
+		end
 		local characterGeneration = self:ValidateCharacterGenerationData()
-		if not characterGeneration.ok then return characterGeneration end
+		if not characterGeneration.ok then
+			return characterGeneration
+		end
 		local balance = self:ValidateBalanceTargets()
-		if not balance.ok then return balance end
+		if not balance.ok then
+			return balance
+		end
 		local monetization = self:ValidateMonetizationPolicy()
-		if not monetization.ok then return monetization end
-		if not _DungeonContentRepositoryLogic:EnsureLoaded() then return { ok = false, code = "MASTER_REPOSITORY_INVALID" } end
+		if not monetization.ok then
+			return monetization
+		end
+		if not _DungeonContentRepositoryLogic:EnsureLoaded() then
+			return { ok = false, code = "MASTER_REPOSITORY_INVALID" }
+		end
 		local dungeonContent = self:ValidateCanonicalDungeonContent()
-		if not dungeonContent.ok then return dungeonContent end
+		if not dungeonContent.ok then
+			return dungeonContent
+		end
 		return { ok = true, code = "OK", total = manifest.total, dataSetCount = manifest.dataSetCount,
 			localeKeys = locale.count, visual = visual, characterGeneration = characterGeneration,
 			balanceTargets = balance.count, balanceHardGates = balance.hardGateCount, monetization = monetization.count,
@@ -413,31 +527,46 @@ script ContentValidatorLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table ValidateAutoDecisionContract(table result)
 		-- Verifies that at least one scored decision retains a bounded top-three component breakdown.
-		if result == nil or result.ok ~= true or result.run == nil then return { ok = false, code = "AUTO_RESULT_INVALID" } end
+		if result == nil or result.ok ~= true or result.run == nil then
+			return { ok = false, code = "AUTO_RESULT_INVALID" }
+		end
 		local scoredDecisionCount = 0
 		local firstTargetNodeId = ""
 		for _, row in ipairs(result.run.decisionTrace or {}) do
 			if row.traceKind == "AUTO_DECISION" and #(row.topCandidates or {}) > 0 then
 				scoredDecisionCount += 1
-				if firstTargetNodeId == "" then firstTargetNodeId = row.targetNodeId or "" end
-				if #row.topCandidates > 3 then return { ok = false, code = "AUTO_TOP3_OVERFLOW" } end
+				if firstTargetNodeId == "" then
+					firstTargetNodeId = row.targetNodeId or ""
+				end
+				if #row.topCandidates > 3 then
+					return { ok = false, code = "AUTO_TOP3_OVERFLOW" }
+				end
 				for _, candidate in ipairs(row.topCandidates) do
 					local components = candidate.components or {}
 					for _, key in ipairs({ "base", "directive", "reward", "survival", "tactical",
 						"path", "competition", "uncertainty", "closure", "total" }) do
-						if components[key] == nil then return { ok = false, code = "AUTO_COMPONENT_MISSING", key = key } end
+						if components[key] == nil then
+							return { ok = false, code = "AUTO_COMPONENT_MISSING", key = key }
+						end
 					end
 				end
 			end
 		end
-		if scoredDecisionCount <= 0 then return { ok = false, code = "AUTO_DECISION_TRACE_MISSING" } end
+		if scoredDecisionCount <= 0 then
+			return { ok = false, code = "AUTO_DECISION_TRACE_MISSING" }
+		end
 		return { ok = true, scoredDecisionCount = scoredDecisionCount, firstTargetNodeId = firstTargetNodeId }
 	end
 
 	@ExecSpace("ServerOnly")
 	method table RunExplorationBatch()
 		-- Runs deterministic smoke samples plus one same-seed replay and explainable-trace contract check.
-		local snapshots = { { characterId = "C001", power = 120 }, { characterId = "C002", power = 100 }, { characterId = "C003", power = 90 } }
+		local snapshots = { { characterId = "C001",
+			power = 120 },
+			{ characterId = "C002",
+			power = 100 },
+			{ characterId = "C003",
+			power = 90 } }
 		local states = { schemaVersion = 1 }
 		local traceTotal = 0
 		local firstSignature = ""
@@ -445,16 +574,25 @@ script ContentValidatorLogic extends Logic
 		for seed = 1, self.ExplorationBatchSamples do
 			local directive = seed <= math.floor(self.ExplorationBatchSamples / 2) and "SAFE" or "BOSS"
 			local result = _AutoExplorationLogic:Simulate(seed, snapshots, directive)
-			if not result.ok then return { ok = false, code = result.code } end
+			if not result.ok then
+				return { ok = false, code = result.code }
+			end
 			local contract = self:ValidateAutoDecisionContract(result)
-			if not contract.ok then return contract end
-			if seed == 1 then firstSignature = result.signature firstTargetNodeId = contract.firstTargetNodeId end
+			if not contract.ok then
+				return contract
+			end
+			if seed == 1 then
+				firstSignature = result.signature
+				firstTargetNodeId = contract.firstTargetNodeId
+			end
 			local party = result.run.parties[result.run.playerPartyId]
 			states[directive .. ":" .. party.state] = (states[directive .. ":" .. party.state] or 0) + 1
 			traceTotal += result.traceCount
 		end
 		local replay = _AutoExplorationLogic:Simulate(1, snapshots, "SAFE")
-		if not replay.ok or replay.signature ~= firstSignature then return { ok = false, code = "AUTO_REPLAY_SIGNATURE_MISMATCH" } end
+		if not replay.ok or replay.signature ~= firstSignature then
+			return { ok = false, code = "AUTO_REPLAY_SIGNATURE_MISMATCH" }
+		end
 		local replayContract = self:ValidateAutoDecisionContract(replay)
 		if not replayContract.ok or replayContract.firstTargetNodeId ~= firstTargetNodeId then
 			return { ok = false, code = "AUTO_REPLAY_DECISION_MISMATCH" }
@@ -468,11 +606,13 @@ script ContentValidatorLogic extends Logic
 		-- Keep startup validation bounded. The deterministic exploration batch is an explicit
 		-- QA operation because running seventeen full simulations here blocks live requests.
 		-- Logic singleton registration order is not guaranteed, so defer the catalog probe one tick.
+		-- CONVENTION-EXCEPTION: The one-shot belongs to this world-lifetime Logic and cannot outlive it.
 		_TimerService:SetTimerOnce(self.RunStartupValidation, 0.2)
 	end
 
 	@ExecSpace("ServerOnly")
 	method void RunStartupValidation()
+		-- Performs run startup validation within the script's declared authority.
 		local result = self:ValidateAll()
 		if not result.ok then
 			log_error("DE-PH10 STARTUP_CONTENT_FAILED code=" .. result.code
@@ -487,9 +627,20 @@ script ContentValidatorLogic extends Logic
 	method void RunValidationSuite()
 		-- Runs static master validation followed by deterministic automatic-exploration smoke probes.
 		local result = self:ValidateAll()
-		if not result.ok then log_error("DE-PH10 CONTENT_FAILED code=" .. result.code .. " data=" .. tostring(result.dataSetName or result.id or result.key)) return end
+		if not result.ok then
+			log_error("DE-PH10 CONTENT_FAILED code="
+				.. result.code
+				.. " data="
+				.. tostring(result.dataSetName
+				or result.id
+				or result.key))
+			return
+		end
 		local batch = self:RunExplorationBatch()
-		if not batch.ok then log_error("DE-PH10 BATCH_FAILED code=" .. batch.code) return end
+		if not batch.ok then
+			log_error("DE-PH10 BATCH_FAILED code=" .. batch.code)
+			return
+		end
 		local visual = result.visual or {}
 		local generation = result.characterGeneration or {}
 		local visualTotal = (visual.skill or 0) + (visual.monster or 0) + (visual.avatar or 0)

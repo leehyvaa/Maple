@@ -22,22 +22,28 @@ script Monster extends Component
 
 	property string DamageSkinRUID = ""
 
+	property integer HideTimerId = 0
+
+	property integer RespawnTimerId = 0
+
 	@ExecSpace("ServerOnly")
 	method void OnBeginPlay()
-		-- Initialize HP and apply the project-wide attacker damage skin for any
-		-- monster that has a DamageSkinSettingComponent. DamageSkinId is a
-		-- DataRef, not a string — must wrap with DataRef(...).
+		-- Initializes HP and applies the project-wide attacker damage skin.
 		local millisecondsPerSecond = _CombatRuntimeCatalogLogic:GetInteger("MILLISECONDS_PER_SECOND")
-		if self.MaxHp <= 0 then self.MaxHp = _CombatRuntimeCatalogLogic:GetInteger("WORLD_MONSTER_DEFAULT_HP") end
+		if self.MaxHp <= 0 then
+			self.MaxHp = _CombatRuntimeCatalogLogic:GetInteger("WORLD_MONSTER_DEFAULT_HP")
+		end
 		if self.RespawnDelay <= 0 then
-			self.RespawnDelay = _CombatRuntimeCatalogLogic:GetInteger("WORLD_MONSTER_RESPAWN_DELAY_MS") / millisecondsPerSecond
+			self.RespawnDelay =
+				_CombatRuntimeCatalogLogic:GetInteger("WORLD_MONSTER_RESPAWN_DELAY_MS") / millisecondsPerSecond
 		end
 		if self.DestroyDelay <= 0 then
-			self.DestroyDelay = _CombatRuntimeCatalogLogic:GetInteger("WORLD_MONSTER_DESTROY_DELAY_MS") / millisecondsPerSecond
+			self.DestroyDelay =
+				_CombatRuntimeCatalogLogic:GetInteger("WORLD_MONSTER_DESTROY_DELAY_MS") / millisecondsPerSecond
 		end
 		self.Hp = self.MaxHp
 		self.DamageSkinRUID = _PresentationAssetCatalogLogic:GetRuid("COMBAT.DEFAULT_DAMAGE_SKIN")
-		
+
 		local skinSetting = self.Entity.DamageSkinSettingComponent
 		if isvalid(skinSetting) and self.DamageSkinRUID ~= "" then
 			skinSetting.DamageSkinId = DataRef(self.DamageSkinRUID)
@@ -46,32 +52,46 @@ script Monster extends Component
 
 	@ExecSpace("ServerOnly")
 	method void Dead()
+		-- Schedules the owned hide or destroy transition after authoritative death.
 		self.IsDead = true
 		local stateComponent = self.Entity.StateComponent
 		if stateComponent then
 			stateComponent:ChangeState("DEAD")
 			log("monster change state to DEAD")
 		end
-		
+
+		if self.HideTimerId > 0 then
+			_TimerService:ClearTimer(self.HideTimerId)
+			self.HideTimerId = 0
+		end
 		local delayHide = function()
+			-- Completes the delayed visibility transition only while the monster remains valid.
+			self.HideTimerId = 0
+			if not isvalid(self.Entity) then
+				return
+			end
 			self.Entity:SetVisible(false)
 			self.Entity:SetEnable(false)
-		
+
 			if self.RespawnOn == false then
 				self.Entity:Destroy()
 			end
 		end
-		
-		_TimerService:SetTimerOnce(delayHide, self.DestroyDelay)
+
+		self.HideTimerId = _TimerService:SetTimerOnce(delayHide, self.DestroyDelay)
+		if self.HideTimerId == 0 then
+			log_error("DE-MONSTER HIDE_TIMER_FAILED")
+		end
 	end
 
 	@ExecSpace("ServerOnly")
 	method void Respawn()
+		-- Restores authoritative HP, visibility, and idle state after the respawn delay.
 		log("Respawn")
 		self.IsDead = false
 		self.Entity:SetVisible(true)
 		self.Entity:SetEnable(true)
-		
+
 		self.Hp = self.MaxHp
 		local stateComponent = self.Entity.StateComponent
 		if stateComponent then
@@ -82,7 +102,7 @@ script Monster extends Component
 	@ExecSpace("ServerOnly")
 	@EventSender("Self")
 	handler HandleHitEvent(HitEvent event)
-		-- Parameters
+		-- Applies authoritative hit damage and schedules a single death transition.
 		-- local AttackCenter = event.AttackCenter
 		-- local AttackerEntity = event.AttackerEntity
 		-- local Damages = event.Damages
@@ -90,19 +110,45 @@ script Monster extends Component
 		-- local IsCritical = event.IsCritical
 		local TotalDamage = event.TotalDamage
 		--------------------------------------------------------
-		
+
 		local originalHp = self.Hp
 		self.Hp = self.Hp - TotalDamage
-		
+
 		if self.Hp > 0 or originalHp <= 0 then
 			return
 		end
-		
+
 		self:Dead()
-		local timerFunc = function() self:Respawn() end
-		
 		if self.RespawnOn then
-			_TimerService:SetTimerOnce(timerFunc, self.RespawnDelay)
+			if self.RespawnTimerId > 0 then
+				_TimerService:ClearTimer(self.RespawnTimerId)
+				self.RespawnTimerId = 0
+			end
+			local timerFunc = function()
+				-- Respawns only if the owning monster still exists when the timer fires.
+				self.RespawnTimerId = 0
+				if not isvalid(self.Entity) then
+					return
+				end
+				self:Respawn()
+			end
+			self.RespawnTimerId = _TimerService:SetTimerOnce(timerFunc, self.RespawnDelay)
+			if self.RespawnTimerId == 0 then
+				log_error("DE-MONSTER RESPAWN_TIMER_FAILED")
+			end
+		end
+	end
+
+	@ExecSpace("ServerOnly")
+	method void OnEndPlay()
+		-- Clears every timer owned by the monster before its Entity is released.
+		if self.HideTimerId > 0 then
+			_TimerService:ClearTimer(self.HideTimerId)
+			self.HideTimerId = 0
+		end
+		if self.RespawnTimerId > 0 then
+			_TimerService:ClearTimer(self.RespawnTimerId)
+			self.RespawnTimerId = 0
 		end
 	end
 

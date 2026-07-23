@@ -4,21 +4,27 @@ script ManualExplorationEnvironmentDomainLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method string ResolveMoveDestination(table run, table party, string requestedNodeId)
 		-- Implements the ResolveMoveDestination responsibility behind the manual exploration facade.
-		if run.environment == nil or run.environment.collapseActive ~= true then return requestedNodeId end
+		if run.environment == nil or run.environment.collapseActive ~= true then
+			return requestedNodeId
+		end
 		local nodeIds = run.graph ~= nil and (run.graph.nodeOrder or {}) or {}
 		if #nodeIds == 0 then
 			nodeIds = _DungeonCatalogLogic:GetNodeIds()
 			table.sort(nodeIds)
 		end
 		local destination = _DungeonExplorationRulesLogic:GetCollapseDestination(run.seed, run.turn, party.partyId, nodeIds)
-		if destination == "" then return requestedNodeId end
+		if destination == "" then
+			return requestedNodeId
+		end
 		return destination
 	end
 
 	@ExecSpace("ServerOnly")
 	method void RecordCollapseMove(table run, table party, string requestedNodeId, string actualNodeId)
 		-- Implements the RecordCollapseMove responsibility behind the manual exploration facade.
-		if run.environment.collapseHistory == nil then run.environment.collapseHistory = {} end
+		if run.environment.collapseHistory == nil then
+			run.environment.collapseHistory = {}
+		end
 		local row = { turn = run.turn, partyId = party.partyId, requestedNodeId = requestedNodeId,
 			actualNodeId = actualNodeId, sourceNodeId = party.lastNodeId }
 		table.insert(run.environment.collapseHistory, row)
@@ -29,10 +35,18 @@ script ManualExplorationEnvironmentDomainLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method string ChooseNpcNextNode(table run, table party)
 		-- Chooses a stable neighbor using seed, command index, and party ID.
-		if party.bossEngaged == true then return "" end
+		if party.bossEngaged == true then
+			return ""
+		end
 		local options = {}
-		for _, nodeId in ipairs(_ExplorationRunQueryLogic:GetRunNeighbors(run, party.nodeId)) do if not _ExplorationRunQueryLogic:IsEdgeClosed(run, party.nodeId, nodeId) then table.insert(options, nodeId) end end
-		if #options == 0 then return "" end
+		for _, nodeId in ipairs(_ExplorationRunQueryLogic:GetRunNeighbors(run, party.nodeId)) do
+			if not _ExplorationRunQueryLogic:IsEdgeClosed(run, party.nodeId, nodeId) then
+				table.insert(options, nodeId)
+			end
+		end
+		if #options == 0 then
+			return ""
+		end
 		table.sort(options)
 		-- Derive the PNN party-ID field bounds from its persisted serialization shape.
 		local partyIdPrefix = "P"
@@ -49,9 +63,14 @@ script ManualExplorationEnvironmentDomainLogic extends Logic
 	method void UpdateEarthquake(table run)
 		-- Implements the UpdateEarthquake responsibility behind the manual exploration facade.
 		local declaration = run.environment.gimmicks ~= nil and run.environment.gimmicks.earthquake or nil
-		if declaration == nil or declaration.enabled ~= true then return end
+		if declaration == nil or declaration.enabled ~= true then
+			return
+		end
 		local state = run.environment.earthquakeState
-		if state == nil then state = { schemaVersion = 1, cycle = 0, overrides = { schemaVersion = 1 } } run.environment.earthquakeState = state end
+		if state == nil then
+			state = { schemaVersion = 1, cycle = 0, overrides = { schemaVersion = 1 } }
+			run.environment.earthquakeState = state
+		end
 		state.overrides = state.overrides or { schemaVersion = 1 }
 		if state.activeEdgeId ~= nil and state.activeEdgeId ~= "" and run.turn >= (state.restoreTurn or 0) then
 			state.overrides[state.activeEdgeId] = nil
@@ -62,9 +81,13 @@ script ManualExplorationEnvironmentDomainLogic extends Logic
 			or _ExplorationRuleCatalogLogic:GetInteger("MANUAL_EARTHQUAKE_ACTIVATION_TURN")
 		local period = math.max(1, declaration.periodTurns
 			or _ExplorationRuleCatalogLogic:GetInteger("MANUAL_EARTHQUAKE_PERIOD_TURNS"))
-		if run.turn < activationTurn or (run.turn - activationTurn) % period ~= 0 or state.lastActivationTurn == run.turn then return end
+		if run.turn < activationTurn or (run.turn - activationTurn) % period ~= 0 or state.lastActivationTurn == run.turn then
+			return
+		end
 		local edgeIds = declaration.edgeIds or {}
-		if #edgeIds == 0 then return end
+		if #edgeIds == 0 then
+			return
+		end
 		state.cycle = (state.cycle or 0) + 1
 		local edgeId = edgeIds[((run.seed + state.cycle
 			* _ExplorationRuleCatalogLogic:GetInteger("MANUAL_EARTHQUAKE_SEED_WEIGHT")) % #edgeIds) + 1]
@@ -83,7 +106,9 @@ script ManualExplorationEnvironmentDomainLogic extends Logic
 		-- Implements the UpdateFog responsibility behind the manual exploration facade.
 		local declaration = run.environment.gimmicks ~= nil and run.environment.gimmicks.fog or nil
 		local active = declaration ~= nil and declaration.enabled == true and run.turn >= (declaration.activationTurn or 0)
-		if run.environment.fogState == nil then run.environment.fogState = { schemaVersion = 1, active = false } end
+		if run.environment.fogState == nil then
+			run.environment.fogState = { schemaVersion = 1, active = false }
+		end
 		if active and run.environment.fogState.active ~= true then
 			run.environment.fogState.active = true
 			run.environment.fogState.activatedTurn = run.turn
@@ -91,7 +116,9 @@ script ManualExplorationEnvironmentDomainLogic extends Logic
 		end
 		for _, partyId in ipairs(run.partyOrder or {}) do
 			local party = run.parties[partyId]
-			if party ~= nil then party.visionRadius = _ManualExplorationPartyDomainLogic:GetPartyVisionRadius(run, party) end
+			if party ~= nil then
+				party.visionRadius = _ManualExplorationPartyDomainLogic:GetPartyVisionRadius(run, party)
+			end
 		end
 	end
 
@@ -111,28 +138,38 @@ script ManualExplorationEnvironmentDomainLogic extends Logic
 		end
 		run.environment.unstable = remainingTurns
 			<= _ExplorationRuleCatalogLogic:GetInteger("MANUAL_CLOSURE_UNSTABLE_TURNS")
-		if run.turn > 0 and run.turn % _ExplorationRuleCatalogLogic:GetInteger("MANUAL_EDGE_CLOSE_INTERVAL") == 0 then self:CloseDeterministicEdge(run) end
+		if run.turn > 0 and run.turn % _ExplorationRuleCatalogLogic:GetInteger("MANUAL_EDGE_CLOSE_INTERVAL") == 0 then
+			self:CloseDeterministicEdge(run)
+		end
 		self:UpdateEarthquake(run)
 		self:UpdateFog(run)
 		_ManualExplorationBossDomainLogic:AdvanceBossSession(run)
 		for traceNodeId, nodeTraces in pairs(run.traces or {}) do
 			if type(nodeTraces) == "table" then
 				for traceIndex = #nodeTraces, 1, -1 do
-					if (nodeTraces[traceIndex].expiresTurn or 0) <= run.turn then table.remove(nodeTraces, traceIndex) end
+					if (nodeTraces[traceIndex].expiresTurn or 0) <= run.turn then
+						table.remove(nodeTraces, traceIndex)
+					end
 				end
 				-- Do not persist an ambiguous empty nested collection after the last trace expires.
-				if #nodeTraces == 0 then run.traces[traceNodeId] = nil end
+				if #nodeTraces == 0 then
+					run.traces[traceNodeId] = nil
+				end
 			end
 		end
 		if run.environment.hiddenBoss ~= nil and _DungeonExplorationRulesLogic:ShouldActivateHiddenBoss(run) then
 			local usesDataAuthoredSemantics = (run.nodeSemanticVersion or 0) >= 1
 			local hiddenBossNodeId = run.environment.hiddenBoss.nodeId or ""
-			if hiddenBossNodeId == "" and usesDataAuthoredSemantics then hiddenBossNodeId = _ExplorationRunQueryLogic:GetHiddenBossNodeId(run) end
+			if hiddenBossNodeId == "" and usesDataAuthoredSemantics then
+				hiddenBossNodeId = _ExplorationRunQueryLogic:GetHiddenBossNodeId(run)
+			end
 			if hiddenBossNodeId == "" and usesDataAuthoredSemantics then
 				log_error("DE-MANUAL HIDDEN_BOSS_ANCHOR_MISSING graph=" .. tostring(run.graph ~= nil and run.graph.graphId or ""))
 			else
 				run.environment.hiddenBoss.active = true
-				if usesDataAuthoredSemantics and (run.environment.hiddenBoss.nodeId == nil or run.environment.hiddenBoss.nodeId == "") then
+				if usesDataAuthoredSemantics
+					and (run.environment.hiddenBoss.nodeId == nil
+					or run.environment.hiddenBoss.nodeId == "") then
 					run.environment.hiddenBoss.nodeId = hiddenBossNodeId
 				end
 				if run.environment.hiddenBoss.fieldEffectApplied ~= true then
@@ -179,9 +216,13 @@ script ManualExplorationEnvironmentDomainLogic extends Logic
 		-- Closes only an edge authored into the active graph variant.
 		local candidates = {}
 		for _, edge in ipairs(run.graph ~= nil and (run.graph.edgeOrder or {}) or {}) do
-			if edge.closeable == true then table.insert(candidates, edge.edgeId) end
+			if edge.closeable == true then
+				table.insert(candidates, edge.edgeId)
+			end
 		end
-		if #candidates == 0 then return end
+		if #candidates == 0 then
+			return
+		end
 		local edgeId = candidates[((run.seed + run.turn
 			* _ExplorationRuleCatalogLogic:GetInteger("MANUAL_EDGE_CLOSE_SEED_WEIGHT")) % #candidates) + 1]
 		run.environment.closedEdges[edgeId] = true

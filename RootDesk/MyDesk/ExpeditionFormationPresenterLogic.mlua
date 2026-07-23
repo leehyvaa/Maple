@@ -4,7 +4,9 @@ script ExpeditionFormationPresenterLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method boolean IsFormationLockingAutoJob(table job)
 		-- Mirrors the server states that reserve a character for auto exploration.
-		if job == nil then return false end
+		if job == nil then
+			return false
+		end
 		return job.state == "RUNNING" or job.state == "READY" or job.state == "DISPATCHED"
 			or job.state == "CLAIMABLE" or job.state == "SIMULATING"
 	end
@@ -12,7 +14,9 @@ script ExpeditionFormationPresenterLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method string FindFormationBusySquad(table snapshot, string formationSquadId, string characterId)
 		-- Returns the other squad label currently using one character.
-		if snapshot == nil then return "" end
+		if snapshot == nil then
+			return ""
+		end
 		local activeRun = snapshot.activeRun
 		if activeRun ~= nil and activeRun.run ~= nil and activeRun.run.squadId ~= formationSquadId
 			and string.sub(tostring(activeRun.state or ""), 1, string.len("ACTIVE_")) == "ACTIVE_" then
@@ -49,12 +53,19 @@ script ExpeditionFormationPresenterLogic extends Logic
 	method Color ResolveColor(string styleId)
 		-- Converts one typed RGBA row to the native UI color value.
 		local color = _ExpeditionPresentationRuleCatalogLogic:GetColor(styleId)
-		if color == nil then return Color(1, 1, 1, 1) end
+		if color == nil then
+			return Color(1, 1, 1, 1)
+		end
 		return Color(color.r, color.g, color.b, color.a)
 	end
 
 	@ExecSpace("ClientOnly")
-	method boolean RenderFormationCharacterState(table snapshot, string formationSquadId, string characterId, string cardName, string displayName, string defaultDesc)
+	method boolean RenderFormationCharacterState(table snapshot,
+		string formationSquadId,
+		string characterId,
+		string cardName,
+		string displayName,
+		string defaultDesc)
 		-- Projects cross-squad occupancy and catalog-authored colors onto one card.
 		local busySquad = self:FindFormationBusySquad(snapshot, formationSquadId, characterId)
 		local basePath = "/ui/ExpeditionPresentationUI/SafeArea/SquadScreen/" .. cardName .. "Card/"
@@ -79,23 +90,33 @@ script ExpeditionFormationPresenterLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void RenderFormationBusyState(string snapshotJson, string formationSquadId)
 		-- Projects the selected authored roster onto the data-authored party cards.
-		if snapshotJson == "" then return end
+		if snapshotJson == "" then
+			return
+		end
 		local snapshot = _HttpService:JSONDecode(snapshotJson)
 		local memberIds = {}
 		for _, squad in ipairs(snapshot.squads or {}) do
 			if squad.squadId == formationSquadId then
-				for _, memberId in ipairs(squad.memberIds or {}) do table.insert(memberIds, memberId) end
+				for _, memberId in ipairs(squad.memberIds or {}) do
+					table.insert(memberIds, memberId)
+				end
 				break
 			end
 		end
 		local partyDefinitions = {}
 		for _, definition in ipairs(_ExpeditionPresentationRuleCatalogLogic:GetUnits()) do
-			if definition.kind == "PARTY" then table.insert(partyDefinitions, definition) end
+			if definition.kind == "PARTY" then
+				table.insert(partyDefinitions, definition)
+			end
 		end
 		local selected = {}
-		for _, memberId in ipairs(memberIds) do selected[memberId] = true end
+		for _, memberId in ipairs(memberIds) do
+			selected[memberId] = true
+		end
 		for _, character in ipairs(snapshot.characters or {}) do
-			if #memberIds >= #partyDefinitions then break end
+			if #memberIds >= #partyDefinitions then
+				break
+			end
 			if character.retired ~= true and not selected[character.characterId] then
 				table.insert(memberIds, character.characterId)
 				selected[character.characterId] = true
@@ -107,14 +128,19 @@ script ExpeditionFormationPresenterLogic extends Logic
 			if characterId ~= "" then
 				local character = nil
 				for _, candidate in ipairs(snapshot.characters or {}) do
-					if candidate.characterId == characterId then character = candidate break end
+					if candidate.characterId == characterId then
+						character = candidate
+						break
+					end
 				end
 				local displayName = character ~= nil and (character.displayName or characterId) or characterId
 				local description = character ~= nil
 					and (character.roleTag or _PresentationCopyCatalogLogic:Text("ui.expedition.015"))
 					or _PresentationCopyCatalogLogic:Text("ui.expedition.015")
 				if self:RenderFormationCharacterState(snapshot, formationSquadId, characterId,
-					definition.cardName, displayName, description) then busyCount += 1 end
+					definition.cardName, displayName, description) then
+					busyCount += 1
+				end
 			end
 		end
 		log("DE-DUNGEON FORMATION_BUSY squad=" .. tostring(formationSquadId)

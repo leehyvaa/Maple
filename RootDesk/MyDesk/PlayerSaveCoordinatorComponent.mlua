@@ -19,46 +19,95 @@ script PlayerSaveCoordinatorComponent extends Component
 
 	@ExecSpace("ServerOnly")
 	method void Initialize()
-		self.DomainGenerations = {} self.SavedDomainGenerations = {}
-		for _, key in ipairs(self:GetStorageKeys()) do self.DomainGenerations[key] = 0 self.SavedDomainGenerations[key] = 0 end
-		self.DataGeneration = 0 self.SavedGeneration = 0 self.AsyncSaveInFlight = false
+		-- Performs initialize within the script's declared authority.
+		self.DomainGenerations = {}
+		self.SavedDomainGenerations = {}
+		for _, key in ipairs(self:GetStorageKeys()) do
+			self.DomainGenerations[key] = 0
+			self.SavedDomainGenerations[key] = 0
+		end
+		self.DataGeneration = 0
+		self.SavedGeneration = 0
+		self.AsyncSaveInFlight = false
 	end
 
 	@ExecSpace("ServerOnly")
 	method void MarkDomainDirty(string key)
-		if self.DomainGenerations == nil then self:Initialize() end
-		if self.DomainGenerations[key] == nil then log_error("DE-PH3 DIRTY_KEY_UNKNOWN key=" .. tostring(key)) return end
-		self.DomainGenerations[key] += 1 self.DataGeneration += 1
+		-- Performs mark domain dirty within the script's declared authority.
+		if self.DomainGenerations == nil then
+			self:Initialize()
+		end
+		if self.DomainGenerations[key] == nil then
+			log_error("DE-PH3 DIRTY_KEY_UNKNOWN key=" .. tostring(key))
+			return
+		end
+		self.DomainGenerations[key] += 1
+		self.DataGeneration += 1
 	end
 
 	@ExecSpace("ServerOnly")
 	method void MarkDomainsDirty(table keys)
-		for _, key in ipairs(keys) do self:MarkDomainDirty(key) end
+		-- Performs mark domains dirty within the script's declared authority.
+		for _, key in ipairs(keys) do
+			self:MarkDomainDirty(key)
+		end
 	end
 
 	@ExecSpace("ServerOnly")
 	method boolean IsDirty()
-		if self.DomainGenerations == nil then return false end
-		for _, key in ipairs(self:GetStorageKeys()) do if self.DomainGenerations[key] ~= self.SavedDomainGenerations[key] then return true end end return false
+		-- Returns whether the current state satisfies the dirty condition.
+		if self.DomainGenerations == nil then
+			return false
+		end
+		for _, key in ipairs(self:GetStorageKeys()) do
+		if self.DomainGenerations[key] ~= self.SavedDomainGenerations[key] then
+		return true
+	end
+end
+		return false
 	end
 
 	@ExecSpace("ServerOnly")
 	method table GetDirtyKeys()
-		local keys = {} if self.DomainGenerations == nil then return keys end
-		for _, key in ipairs(self:GetStorageKeys()) do if self.DomainGenerations[key] ~= self.SavedDomainGenerations[key] then table.insert(keys, key) end end return keys
+		-- Returns dirty keys for the current caller.
+		local keys = {}
+		if self.DomainGenerations == nil then
+		return keys
+	end
+		for _, key in ipairs(self:GetStorageKeys()) do
+		if self.DomainGenerations[key] ~= self.SavedDomainGenerations[key] then
+			table.insert(keys, key)
+		end
+		end
+		return keys
 	end
 
 	@ExecSpace("ServerOnly")
 	method table SnapshotGenerations(table keys)
-		local result = {} for _, key in ipairs(keys) do result[key] = self.DomainGenerations[key] or 0 end return result
+		-- Performs snapshot generations within the script's declared authority.
+		local result = {}
+		for _, key in ipairs(keys) do
+		result[key] = self.DomainGenerations[key] or 0
+	end
+		return result
 	end
 
 	@ExecSpace("ServerOnly")
 	method void AcknowledgeSaved(any successKeys, table savedGenerations)
-		if successKeys == nil then return end
-		for _, key in pairs(successKeys) do local snapshot = savedGenerations[key] if snapshot ~= nil and self.DomainGenerations[key] == snapshot then self.SavedDomainGenerations[key] = snapshot end end
+		-- Performs acknowledge saved within the script's declared authority.
+		if successKeys == nil then
+			return
+		end
+		for _, key in pairs(successKeys) do
+			local snapshot = savedGenerations[key]
+			if snapshot ~= nil and self.DomainGenerations[key] == snapshot then
+			self.SavedDomainGenerations[key] = snapshot
+		end
+		end
 		self.SavedGeneration = self.DataGeneration
-		if self:IsDirty() then self.SavedGeneration = math.max(0, self.DataGeneration - 1) end
+		if self:IsDirty() then
+			self.SavedGeneration = math.max(0, self.DataGeneration - 1)
+		end
 	end
 
 	@ExecSpace("ServerOnly")
@@ -76,8 +125,12 @@ script PlayerSaveCoordinatorComponent extends Component
 			if descriptor == nil then
 				table.insert(overLimitKeys, key)
 			else
-				if bytes > descriptor.maxBytes then table.insert(overLimitKeys, key) end
-				if bytes > descriptor.warnBytes then table.insert(warningKeys, key) end
+				if bytes > descriptor.maxBytes then
+					table.insert(overLimitKeys, key)
+				end
+				if bytes > descriptor.warnBytes then
+					table.insert(warningKeys, key)
+				end
 			end
 		end
 		return { totalBytes = totalBytes, byKey = table.concat(parts, ","),
@@ -87,18 +140,37 @@ script PlayerSaveCoordinatorComponent extends Component
 
 	@ExecSpace("ServerOnly")
 	method boolean ContainsEveryKey(any savedKeys, table expectedKeys)
-		if savedKeys == nil then return false end local found = {} for _, key in pairs(savedKeys) do found[key] = true end for _, key in ipairs(expectedKeys) do if not found[key] then return false end end return true
+		-- Performs contains every key within the script's declared authority.
+		if savedKeys == nil then
+		return false
+	end
+		local found = {}
+		for _, key in pairs(savedKeys) do
+		found[key] = true
+	end
+		for _, key in ipairs(expectedKeys) do
+		if not found[key] then
+		return false
+	end
+end
+		return true
 	end
 
 	@ExecSpace("ServerOnly")
 	method boolean SaveAtomicAndWait(string reason)
-		if not self:IsDirty() then return true end
+		-- Performs save atomic and wait within the script's declared authority.
+		if not self:IsDirty() then
+			return true
+		end
 		return self:SaveAtomicKeysAndWait(self:GetStorageKeys(), reason)
 	end
 
 	@ExecSpace("ServerOnly")
 	method boolean SaveAtomicKeysAndWait(table keys, string reason)
-		if keys == nil or #keys == 0 then return true end
+		-- Performs save atomic keys and wait within the script's declared authority.
+		if keys == nil or #keys == 0 then
+			return true
+		end
 		local collected = _PersistenceDomainRegistryLogic:CollectPayloadsResult(self.Entity, keys)
 		if not collected.ok then
 			log_error("DE-PH3 PAYLOAD_CODEC_FAILED key=" .. tostring(collected.key)
@@ -113,41 +185,74 @@ script PlayerSaveCoordinatorComponent extends Component
 			end
 			values[key] = collected.values[key]
 		end
-		local savedGenerations = self:SnapshotGenerations(keys) local report = self:BuildByteReport(values, keys)
-		if report.overLimitKey ~= "" then
-			log_error("DE-PH3 PAYLOAD_LIMIT_EXCEEDED keys=" .. table.concat(report.overLimitKeys, ",")
-				.. " byKey=" .. report.byKey)
-			return false
-		end
-		if #report.warningKeys > 0 then log_warning("DE-PH3 PAYLOAD_SIZE_WARNING keys=" .. table.concat(report.warningKeys, ",")) end
-		log("DE-PH3 ATOMIC_SAVE_ATTEMPT reason=" .. reason .. " bytes=" .. tostring(report.totalBytes) .. " byKey=" .. report.byKey)
-		local storage = _DataStorageService:GetUserDataStorage(self.Entity.PlayerComponent.ProfileCode)
-		local code, successKeys = storage:TransactSetAndWait(values) self:AcknowledgeSaved(successKeys, savedGenerations)
-		if code ~= 0 or not self:ContainsEveryKey(successKeys, keys) then log_error("DE-PH3 ATOMIC_SAVE_FAILED reason=" .. reason .. " code=" .. tostring(code)) return false end
-		log("DE-PH3 ATOMIC_SAVE_OK reason=" .. reason .. " keys=" .. tostring(#keys) .. " dirtyAfter=" .. tostring(self:IsDirty())) return true
-	end
-
-	@ExecSpace("ServerOnly")
-	method boolean SaveDirtyAndWait(string reason)
-		local keys = self:GetDirtyKeys() if #keys == 0 then return true end
-		local collected = _PersistenceDomainRegistryLogic:CollectPayloadsResult(self.Entity, keys)
-		if not collected.ok then
-			log_error("DE-PH3 PAYLOAD_CODEC_FAILED key=" .. tostring(collected.key)
-				.. " code=" .. tostring(collected.code))
-			return false
-		end
-		local values = {} for _, key in ipairs(keys) do values[key] = collected.values[key] end
+		local savedGenerations = self:SnapshotGenerations(keys)
 		local report = self:BuildByteReport(values, keys)
 		if report.overLimitKey ~= "" then
 			log_error("DE-PH3 PAYLOAD_LIMIT_EXCEEDED keys=" .. table.concat(report.overLimitKeys, ",")
 				.. " byKey=" .. report.byKey)
 			return false
 		end
-		if #report.warningKeys > 0 then log_warning("DE-PH3 PAYLOAD_SIZE_WARNING keys=" .. table.concat(report.warningKeys, ",")) end
-		local savedGenerations = self:SnapshotGenerations(keys) local storage = _DataStorageService:GetUserDataStorage(self.Entity.PlayerComponent.ProfileCode)
-		local code, successKeys = storage:BatchSetAndWait(values) self:AcknowledgeSaved(successKeys, savedGenerations)
-		if code ~= 0 or not self:ContainsEveryKey(successKeys, keys) then log_error("DE-PH3 BATCH_SAVE_FAILED reason=" .. reason .. " code=" .. tostring(code)) return false end
-		log("DE-PH3 BATCH_SAVE_OK reason=" .. reason .. " keys=" .. tostring(#keys)) return true
+		if #report.warningKeys > 0 then
+			log_warning("DE-PH3 PAYLOAD_SIZE_WARNING keys=" .. table.concat(report.warningKeys, ","))
+		end
+		log("DE-PH3 ATOMIC_SAVE_ATTEMPT reason="
+			.. reason
+			.. " bytes="
+			.. tostring(report.totalBytes)
+			.. " byKey="
+			.. report.byKey)
+		local storage = _DataStorageService:GetUserDataStorage(self.Entity.PlayerComponent.ProfileCode)
+		local code, successKeys = storage:TransactSetAndWait(values)
+		self:AcknowledgeSaved(successKeys, savedGenerations)
+		if code ~= 0 or not self:ContainsEveryKey(successKeys, keys) then
+			log_error("DE-PH3 ATOMIC_SAVE_FAILED reason=" .. reason .. " code=" .. tostring(code))
+			return false
+		end
+		log("DE-PH3 ATOMIC_SAVE_OK reason="
+			.. reason
+			.. " keys="
+			.. tostring(#keys)
+			.. " dirtyAfter="
+			.. tostring(self:IsDirty()))
+		return true
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean SaveDirtyAndWait(string reason)
+		-- Performs save dirty and wait within the script's declared authority.
+		local keys = self:GetDirtyKeys()
+		if #keys == 0 then
+		return true
+	end
+		local collected = _PersistenceDomainRegistryLogic:CollectPayloadsResult(self.Entity, keys)
+		if not collected.ok then
+			log_error("DE-PH3 PAYLOAD_CODEC_FAILED key=" .. tostring(collected.key)
+				.. " code=" .. tostring(collected.code))
+			return false
+		end
+		local values = {}
+		for _, key in ipairs(keys) do
+		values[key] = collected.values[key]
+	end
+		local report = self:BuildByteReport(values, keys)
+		if report.overLimitKey ~= "" then
+			log_error("DE-PH3 PAYLOAD_LIMIT_EXCEEDED keys=" .. table.concat(report.overLimitKeys, ",")
+				.. " byKey=" .. report.byKey)
+			return false
+		end
+		if #report.warningKeys > 0 then
+			log_warning("DE-PH3 PAYLOAD_SIZE_WARNING keys=" .. table.concat(report.warningKeys, ","))
+		end
+		local savedGenerations = self:SnapshotGenerations(keys)
+		local storage = _DataStorageService:GetUserDataStorage(self.Entity.PlayerComponent.ProfileCode)
+		local code, successKeys = storage:BatchSetAndWait(values)
+		self:AcknowledgeSaved(successKeys, savedGenerations)
+		if code ~= 0 or not self:ContainsEveryKey(successKeys, keys) then
+			log_error("DE-PH3 BATCH_SAVE_FAILED reason=" .. reason .. " code=" .. tostring(code))
+			return false
+		end
+		log("DE-PH3 BATCH_SAVE_OK reason=" .. reason .. " keys=" .. tostring(#keys))
+		return true
 	end
 
 	@ExecSpace("ServerOnly")
@@ -156,7 +261,9 @@ script PlayerSaveCoordinatorComponent extends Component
 		self.AsyncSaveInFlight = true
 		local ok = self:SaveDirtyAndWait(reason .. "_SERIALIZED")
 		self.AsyncSaveInFlight = false
-		if not ok then log_warning("DE-PH3 SERIALIZED_SAVE_FAILED reason=" .. reason) end
+		if not ok then
+			log_warning("DE-PH3 SERIALIZED_SAVE_FAILED reason=" .. reason)
+		end
 	end
 
 end

@@ -5,9 +5,14 @@ script SettlementLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table GetExplorationParty(table run)
+		-- Returns exploration party for the current caller.
 		local manual = run.manual
-		if manual == nil and run.autoSimulation ~= nil then manual = run.autoSimulation.run end
-		if manual == nil or manual.parties == nil then return nil end
+		if manual == nil and run.autoSimulation ~= nil then
+			manual = run.autoSimulation.run
+		end
+		if manual == nil or manual.parties == nil then
+			return nil
+		end
 		return manual.parties[manual.playerPartyId]
 	end
 
@@ -15,7 +20,9 @@ script SettlementLogic extends Logic
 	method integer StableRewardRoll(table run, string salt, integer maximum)
 		-- Derives every settlement drop from immutable run facts so retries rebuild the
 		-- exact same cargo and never depend on process-global randomness.
-		if maximum <= 0 then return 0 end
+		if maximum <= 0 then
+			return 0
+		end
 		local value = (run ~= nil and (run.runId or "") or "") .. ":" .. (salt or "")
 		local hash = _DeterministicRandomLogic:Djb2HashFromSeedV1(
 			math.max(1, run ~= nil and (run.seed or 1) or 1), value)
@@ -24,18 +31,26 @@ script SettlementLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method string NormalizeProgressionGrade(string grade)
+		-- Builds progression grade from validated input without changing authority.
 		return _ResourceEconomyCatalogLogic:NormalizeSettlementGrade(grade)
 	end
 
 	@ExecSpace("ServerOnly")
 	method string RollSkillStoneGrade(table run, string dungeonGrade, string salt, boolean bossDrop)
+		-- Performs roll skill stone grade within the script's declared authority.
 		local grade = self:NormalizeProgressionGrade(dungeonGrade)
 		local gradeRule = _ResourceEconomyCatalogLogic:GetSettlementGrade(grade)
-		if gradeRule == nil then return "" end
+		if gradeRule == nil then
+			return ""
+		end
 		local gradeOrder = _ResourceEconomyCatalogLogic:GetSettlementGradeOrder()
-		if #gradeOrder < 1 then return "" end
+		if #gradeOrder < 1 then
+			return ""
+		end
 		local weights = {}
-		for candidate, weight in pairs(gradeRule.skillStoneWeights) do weights[candidate] = weight end
+		for candidate, weight in pairs(gradeRule.skillStoneWeights) do
+			weights[candidate] = weight
+		end
 		if bossDrop then
 			local divisor = math.max(1, _ResourceEconomyCatalogLogic:GetSettlementNumber("BOSS_SKILL_GRADE_BOOST_DIVISOR"))
 			for index = #gradeOrder, 2, -1 do
@@ -45,11 +60,15 @@ script SettlementLogic extends Logic
 			end
 		end
 		local total = 0
-		for _, candidate in ipairs(gradeOrder) do total += weights[candidate] or 0 end
+		for _, candidate in ipairs(gradeOrder) do
+			total += weights[candidate] or 0
+		end
 		local roll = self:StableRewardRoll(run, salt .. ":grade", total)
 		for _, candidate in ipairs(gradeOrder) do
 			local weight = weights[candidate] or 0
-			if roll < weight then return candidate end
+			if roll < weight then
+				return candidate
+			end
 			roll -= weight
 		end
 		return gradeOrder[1]
@@ -57,12 +76,17 @@ script SettlementLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method string SelectDroppedSkillId(table run, string grade, string salt)
+		-- Performs select dropped skill id within the script's declared authority.
 		if not _SkillDefinitionCatalogLogic:EnsureLoaded()
-			or not _SkillEconomyCatalogLogic:EnsureLoaded() then return "" end
+			or not _SkillEconomyCatalogLogic:EnsureLoaded() then
+			return ""
+		end
 		local current = string.upper(grade or "LOW")
 		while current ~= "" do
 			local pool = _SkillDefinitionCatalogLogic:GetSkillIdsByGrade(current)
-			if #pool > 0 then return pool[self:StableRewardRoll(run, salt .. ":skill", #pool) + 1] end
+			if #pool > 0 then
+				return pool[self:StableRewardRoll(run, salt .. ":skill", #pool) + 1]
+			end
 			current = _SkillEconomyCatalogLogic:LowerGrade(current)
 		end
 		return ""
@@ -70,13 +94,20 @@ script SettlementLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method integer RollEquipmentLevel(table run, string dungeonGrade, string salt)
+		-- Performs roll equipment level within the script's declared authority.
 		local gradeRule = _ResourceEconomyCatalogLogic:GetSettlementGrade(dungeonGrade)
-		if gradeRule == nil then return 0 end
+		if gradeRule == nil then
+			return 0
+		end
 		local total = 0
-		for _, row in ipairs(gradeRule.equipmentLevelWeights) do total += row.weight end
+		for _, row in ipairs(gradeRule.equipmentLevelWeights) do
+			total += row.weight
+		end
 		local roll = self:StableRewardRoll(run, salt .. ":level", total)
 		for _, row in ipairs(gradeRule.equipmentLevelWeights) do
-			if roll < row.weight then return row.level end
+			if roll < row.weight then
+				return row.level
+			end
 			roll -= row.weight
 		end
 		return gradeRule.equipmentLevelWeights[#gradeRule.equipmentLevelWeights].level
@@ -84,46 +115,80 @@ script SettlementLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method string SelectDroppedEquipmentTemplate(table run, string dungeonGrade, string salt)
-		if not _EquipmentCatalogLogic:EnsureLoaded() then return "" end
+		-- Performs select dropped equipment template within the script's declared authority.
+		if not _EquipmentCatalogLogic:EnsureLoaded() then
+			return ""
+		end
 		local gradeRule = _ResourceEconomyCatalogLogic:GetSettlementGrade(dungeonGrade)
-		if gradeRule == nil then return "" end
+		if gradeRule == nil then
+			return ""
+		end
 		local slotWeightTotal = 0
-		for _, row in ipairs(gradeRule.equipmentSlotWeights) do slotWeightTotal += row.weight end
+		for _, row in ipairs(gradeRule.equipmentSlotWeights) do
+			slotWeightTotal += row.weight
+		end
 		local slotRoll = self:StableRewardRoll(run, salt .. ":slot", slotWeightTotal)
 		local slot = ""
 		for _, row in ipairs(gradeRule.equipmentSlotWeights) do
-			if slotRoll < row.weight then slot = row.slot break end
+			if slotRoll < row.weight then
+				slot = row.slot
+				break
+			end
 			slotRoll -= row.weight
 		end
-		if slot == "" then slot = gradeRule.equipmentSlotWeights[#gradeRule.equipmentSlotWeights].slot end
+		if slot == "" then
+			slot = gradeRule.equipmentSlotWeights[#gradeRule.equipmentSlotWeights].slot
+		end
 		local wantedLevel = self:RollEquipmentLevel(run, dungeonGrade, salt)
 		local bestLevel = 0
 		local pool = {}
 		for _, templateId in ipairs(_EquipmentCatalogLogic.TemplateOrder) do
 			local entry = _EquipmentCatalogLogic:Get(templateId)
 			if entry ~= nil and entry.slot == slot and entry.level <= wantedLevel then
-				if entry.level > bestLevel then bestLevel = entry.level pool = {} end
-				if entry.level == bestLevel then table.insert(pool, templateId) end
+				if entry.level > bestLevel then
+					bestLevel = entry.level
+					pool = {}
+				end
+				if entry.level == bestLevel then
+					table.insert(pool, templateId)
+				end
 			end
 		end
-		if #pool == 0 then return "" end
+		if #pool == 0 then
+			return ""
+		end
 		return pool[self:StableRewardRoll(run, salt .. ":template", #pool) + 1]
 	end
 
 	@ExecSpace("ServerOnly")
 	method boolean RetainDiscreteDrop(table run, integer retainedBp, string salt)
+		-- Performs retain discrete drop within the script's declared authority.
 		local basisPoints = _ResourceEconomyCatalogLogic:GetSettlementNumber("BASIS_POINTS")
-		if retainedBp >= basisPoints then return true end
-		if retainedBp <= 0 then return false end
+		if retainedBp >= basisPoints then
+			return true
+		end
+		if retainedBp <= 0 then
+			return false
+		end
 		return self:StableRewardRoll(run, salt .. ":retention", basisPoints) < retainedBp
 	end
 
 	@ExecSpace("ServerOnly")
-	method boolean AppendSkillStoneDrop(table items, table run, string grade, integer retainedBp, string salt, boolean bossDrop)
-		if not self:RetainDiscreteDrop(run, retainedBp, salt) then return false end
+	method boolean AppendSkillStoneDrop(table items,
+		table run,
+		string grade,
+		integer retainedBp,
+		string salt,
+		boolean bossDrop)
+		-- Performs append skill stone drop within the script's declared authority.
+		if not self:RetainDiscreteDrop(run, retainedBp, salt) then
+			return false
+		end
 		local stoneGrade = self:RollSkillStoneGrade(run, grade, salt, bossDrop)
 		local skillId = self:SelectDroppedSkillId(run, stoneGrade, salt)
-		if skillId == "" then return false end
+		if skillId == "" then
+			return false
+		end
 		table.insert(items, { templateId = "skill_stone." .. skillId,
 			skillId = skillId, kind = "SKILL_STONE", grade = stoneGrade, quantity = 1 })
 		return true
@@ -131,10 +196,15 @@ script SettlementLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method boolean AppendEquipmentDrop(table items, table run, string grade, integer retainedBp, string salt)
-		if not self:RetainDiscreteDrop(run, retainedBp, salt) then return false end
+		-- Performs append equipment drop within the script's declared authority.
+		if not self:RetainDiscreteDrop(run, retainedBp, salt) then
+			return false
+		end
 		local templateId = self:SelectDroppedEquipmentTemplate(run, grade, salt)
 		local entry = templateId ~= "" and _EquipmentCatalogLogic:Get(templateId) or nil
-		if entry == nil then return false end
+		if entry == nil then
+			return false
+		end
 		table.insert(items, { templateId = templateId, kind = "EQUIPMENT", itemLevel = entry.level, quantity = 1 })
 		return true
 	end
@@ -144,11 +214,16 @@ script SettlementLogic extends Logic
 		-- Materializes event promises plus normal/boss skill-stone and equipment rolls.
 		-- The resulting rows are real inventory contracts, not presentation-only counters.
 		local items = {}
-		if party == nil then return items end
+		if party == nil then
+			return items
+		end
 		local grade = self:NormalizeProgressionGrade(run.dungeonGrade or (run.manual ~= nil and run.manual.dungeonGrade
 			or (run.autoSimulation ~= nil and run.autoSimulation.run ~= nil and run.autoSimulation.run.dungeonGrade or "LOW")))
 		local gradeRule = _ResourceEconomyCatalogLogic:GetSettlementGrade(grade)
-		if gradeRule == nil then log_error("DE-DATA SETTLEMENT_GRADE_MISSING grade=" .. tostring(grade)) return items end
+		if gradeRule == nil then
+			log_error("DE-DATA SETTLEMENT_GRADE_MISSING grade=" .. tostring(grade))
+			return items
+		end
 		local basisPoints = _ResourceEconomyCatalogLogic:GetSettlementNumber("BASIS_POINTS")
 		for index = 1, math.max(0, party.pendingSkillStoneRewards or 0) do
 			self:AppendSkillStoneDrop(items, run, grade, retainedBp, "event-stone:" .. tostring(index), false)
@@ -164,7 +239,9 @@ script SettlementLogic extends Logic
 		-- New runs separate first-clear monster kills from repeat clears. Repeat clears keep their
 		-- reduced common resources but can never roll rare resources, skill stones, or equipment.
 		local dropEligibleKills = party.rewardEligibleMonsterKills
-		if dropEligibleKills == nil then dropEligibleKills = party.monsterKills or 0 end
+		if dropEligibleKills == nil then
+			dropEligibleKills = party.monsterKills or 0
+		end
 		local killCap = _ResourceEconomyCatalogLogic:GetSettlementNumber("NORMAL_DROP_KILL_CAP")
 		for index = 1, math.min(killCap, math.max(0, dropEligibleKills)) do
 			if self:StableRewardRoll(run, "normal-stone:" .. tostring(index), basisPoints) < stoneChance then
@@ -176,10 +253,14 @@ script SettlementLogic extends Logic
 		end
 		local environment = run.manual ~= nil and run.manual.environment or (run.autoSimulation ~= nil
 			and run.autoSimulation.run ~= nil and run.autoSimulation.run.environment or nil)
-		local bossDefeated = environment ~= nil and (environment.bossDefeated == true or environment.hiddenBossDefeated == true)
+		local bossDefeated = environment ~= nil
+			and (environment.bossDefeated == true
+			or environment.hiddenBossDefeated == true)
 		local contributionBp = party.bossContributionBp or 0
-		if bossDefeated and contributionBp >= _ResourceEconomyCatalogLogic:GetSettlementNumber("BOSS_MIN_CONTRIBUTION_BP") then
-			local chanceRateBp = _ResourceEconomyCatalogLogic:ResolveSettlementContributionRateBp("BOSS_DROP_RATE_BANDS", contributionBp)
+		if bossDefeated
+			and contributionBp >= _ResourceEconomyCatalogLogic:GetSettlementNumber("BOSS_MIN_CONTRIBUTION_BP") then
+			local chanceRateBp = _ResourceEconomyCatalogLogic:ResolveSettlementContributionRateBp("BOSS_DROP_RATE_BANDS",
+				contributionBp)
 			if self:StableRewardRoll(run, "boss-stone", basisPoints)
 				< math.floor(gradeRule.bossSkillStoneChanceBp * chanceRateBp / basisPoints) then
 				self:AppendSkillStoneDrop(items, run, grade, retainedBp, "boss-stone", true)
@@ -204,40 +285,56 @@ script SettlementLogic extends Logic
 		end
 		local outcome = run.winner == "PARTY" and "PARTY" or "DEFEAT"
 		local reward = _CharacterProgressionRepositoryLogic:GetSettlementReward(outcome)
-		if reward == nil then return { schemaVersion = 1, settlementRuleVersion = self.SettlementRuleVersion, cargoId = "cargo:" .. run.runId,
+		if reward == nil then
+		return { schemaVersion = 1, settlementRuleVersion = self.SettlementRuleVersion, cargoId = "cargo:" .. run.runId,
 			gold = 0, expPerCharacter = 0, retainedBp = 0,
 			walletRewards = { schemaVersion = 1, expedition_token = 0, low_ore = 0, high_ore = 0, rare_resource = 0,
-				promotion_seal = 0, ascension_core = 0 } } end
+				promotion_seal = 0, ascension_core = 0 } }
+			end
 		local party = self:GetExplorationParty(run)
 		local retainedBp = party ~= nil and (party.retainedRewardBp or reward.retainedBp) or reward.retainedBp
 		local explorationScore = party ~= nil and ((party.resourceScore or 0) + (party.knowledge or 0)) or 0
 		local basisPoints = _ResourceEconomyCatalogLogic:GetSettlementNumber("BASIS_POINTS")
 		local quantity = math.floor((reward.quantityBase + (run.seed % reward.quantityModulo)) * retainedBp / basisPoints)
 		local items = {}
-		if reward.itemTemplateId ~= "" and quantity > 0 then table.insert(items, { templateId = reward.itemTemplateId, quantity = quantity, kind = reward.itemKind }) end
-		for _, progressionItem in ipairs(self:BuildProgressionDropItems(run, party, retainedBp)) do table.insert(items, progressionItem) end
+		if reward.itemTemplateId ~= "" and quantity > 0 then
+			table.insert(items, { templateId = reward.itemTemplateId, quantity = quantity, kind = reward.itemKind })
+		end
+		for _, progressionItem in ipairs(self:BuildProgressionDropItems(run, party, retainedBp)) do
+			table.insert(items, progressionItem)
+		end
 		local walletRewards = self:BuildRecoveredWallet(run, party, retainedBp)
-		local cargo = { schemaVersion = 1, settlementRuleVersion = self.SettlementRuleVersion, cargoId = "cargo:" .. run.runId,
+		local cargo = { schemaVersion = 1,
+			settlementRuleVersion = self.SettlementRuleVersion,
+			cargoId = "cargo:" .. run.runId,
 			gold = math.floor((reward.baseGold + explorationScore) * retainedBp / basisPoints),
 			expPerCharacter = 0, retainedBp = retainedBp, explorationScore = explorationScore,
 			walletRewards = walletRewards }
-		if #items > 0 then cargo.items = items end
+		if #items > 0 then
+			cargo.items = items
+		end
 		cargo.expPerCharacter = self:ComputeCargoExperience(run, cargo, party)
 		return cargo
 	end
 
 	@ExecSpace("ServerOnly")
 	method table BuildRecoveredWallet(table run, table party, integer retainedBp)
+		-- Builds recovered wallet from validated input without changing authority.
 		local result = { schemaVersion = 1, expedition_token = 0, low_ore = 0, high_ore = 0, rare_resource = 0,
 			promotion_seal = 0, ascension_core = 0 }
-		if party == nil then return result end
+		if party == nil then
+			return result
+		end
 		local recovered = party.recoveredResources or {}
 		local resourceScore = math.max(0, party.resourceScore or 0)
 		local grade = string.upper(run.dungeonGrade or (run.manual ~= nil and run.manual.dungeonGrade
 			or (run.autoSimulation ~= nil and run.autoSimulation.run ~= nil and run.autoSimulation.run.dungeonGrade or "LOWER")))
 		local gradeRule = _ResourceEconomyCatalogLogic:GetSettlementGrade(grade)
 		local basisPoints = _ResourceEconomyCatalogLogic:GetSettlementNumber("BASIS_POINTS")
-		if gradeRule == nil then log_error("DE-DATA SETTLEMENT_GRADE_MISSING grade=" .. tostring(grade)) return result end
+		if gradeRule == nil then
+			log_error("DE-DATA SETTLEMENT_GRADE_MISSING grade=" .. tostring(grade))
+			return result
+		end
 		local lowOre = recovered.low_ore
 		local highOre = recovered.high_ore
 		if lowOre == nil or highOre == nil then
@@ -246,33 +343,45 @@ script SettlementLogic extends Logic
 		end
 		result.low_ore = math.floor(math.max(0, lowOre or 0) * retainedBp / basisPoints)
 		result.high_ore = math.floor(math.max(0, highOre or 0) * retainedBp / basisPoints)
-		result.rare_resource = math.floor(math.max(0, recovered.rare_resource or party.rareResourceCount or 0) * retainedBp / basisPoints)
-		result.expedition_token = math.floor(math.max(0, recovered.expedition_token or party.knowledge or 0) * retainedBp / basisPoints)
+		result.rare_resource = math.floor(math.max(0,
+			recovered.rare_resource or party.rareResourceCount or 0) * retainedBp / basisPoints)
+		result.expedition_token = math.floor(math.max(0,
+			recovered.expedition_token or party.knowledge or 0) * retainedBp / basisPoints)
 		local environment = run.manual ~= nil and run.manual.environment or (run.autoSimulation ~= nil
 			and run.autoSimulation.run ~= nil and run.autoSimulation.run.environment or nil)
 		local contributionBp = party.bossContributionBp or 0
 		if environment ~= nil and (environment.bossDefeated == true or environment.hiddenBossDefeated == true)
 			and contributionBp >= _ResourceEconomyCatalogLogic:GetSettlementNumber("BOSS_MIN_CONTRIBUTION_BP") then
 			if self:StableRewardRoll(run, "boss-promotion-seal", basisPoints) < gradeRule.promotionSealChanceBp
-				and self:RetainDiscreteDrop(run, retainedBp, "boss-promotion-seal") then result.promotion_seal = 1 end
+				and self:RetainDiscreteDrop(run, retainedBp, "boss-promotion-seal") then
+				result.promotion_seal = 1
+			end
 			if self:StableRewardRoll(run, "boss-promotion-seal-extra", basisPoints) < gradeRule.extraPromotionSealChanceBp
-				and self:RetainDiscreteDrop(run, retainedBp, "boss-promotion-seal-extra") then result.promotion_seal += 1 end
+				and self:RetainDiscreteDrop(run, retainedBp, "boss-promotion-seal-extra") then
+				result.promotion_seal += 1
+			end
 			if self:StableRewardRoll(run, "boss-ascension-core", basisPoints) < gradeRule.ascensionCoreChanceBp
-				and self:RetainDiscreteDrop(run, retainedBp, "boss-ascension-core") then result.ascension_core = 1 end
+				and self:RetainDiscreteDrop(run, retainedBp, "boss-ascension-core") then
+				result.ascension_core = 1
+			end
 		end
 		return result
 	end
 
 	@ExecSpace("ServerOnly")
 	method integer ComputeCargoExperience(table run, table cargo, table party)
+		-- Performs compute cargo experience within the script's declared authority.
 		local wallet = cargo.walletRewards or {}
 		local resourceWeights = _ResourceEconomyCatalogLogic:GetSettlementJson("RESOURCE_EXP_WEIGHTS") or {}
 		local equipmentExp = _ResourceEconomyCatalogLogic:GetSettlementJson("EQUIPMENT_EXP_BY_LEVEL") or {}
 		local experience = 0
-		for resourceId, weight in pairs(resourceWeights) do experience += (wallet[resourceId] or 0) * weight end
+		for resourceId, weight in pairs(resourceWeights) do
+			experience += (wallet[resourceId] or 0) * weight
+		end
 		for _, item in ipairs(cargo.items or {}) do
 			local quantity = math.max(0, item.quantity or 1)
-			if item.experienceValue ~= nil then experience += item.experienceValue * quantity
+			if item.experienceValue ~= nil then
+				experience += item.experienceValue * quantity
 			elseif item.kind == "SKILL_STONE" then
 				local gradeRule = _ResourceEconomyCatalogLogic:GetSettlementGrade(item.grade)
 				experience += (gradeRule ~= nil and gradeRule.skillStoneExperience or 0) * quantity
@@ -281,15 +390,25 @@ script SettlementLogic extends Logic
 				experience += (equipmentExp[level] or 0) * quantity
 			end
 		end
-		local environment = run.manual ~= nil and run.manual.environment or (run.autoSimulation ~= nil and run.autoSimulation.run ~= nil and run.autoSimulation.run.environment or nil)
+		local environment = run.manual ~= nil
+			and run.manual.environment
+			or (run.autoSimulation ~= nil
+			and run.autoSimulation.run ~= nil
+			and run.autoSimulation.run.environment
+			or nil)
 		if environment ~= nil and (environment.bossDefeated == true or environment.hiddenBossDefeated == true) then
 			local grade = run.dungeonGrade or (run.manual ~= nil and run.manual.dungeonGrade
 				or (run.autoSimulation ~= nil and run.autoSimulation.run ~= nil and run.autoSimulation.run.dungeonGrade or "LOWER"))
-			local tier = environment.hiddenBossDefeated == true and "HIDDEN" or (environment.empoweredBossDefeated == true and "EMPOWERED" or "STANDARD")
+			local tier = environment.hiddenBossDefeated == true
+				and "HIDDEN"
+				or (environment.empoweredBossDefeated == true
+				and "EMPOWERED"
+				or "STANDARD")
 			local gradeRule = _ResourceEconomyCatalogLogic:GetSettlementGrade(grade)
 			local contributionBp = party ~= nil and (party.bossContributionBp
 				or _ResourceEconomyCatalogLogic:GetSettlementNumber("BASIS_POINTS")) or 0
-			local contributionRateBp = _ResourceEconomyCatalogLogic:ResolveSettlementContributionRateBp("BOSS_EXP_RATE_BANDS", contributionBp)
+			local contributionRateBp = _ResourceEconomyCatalogLogic:ResolveSettlementContributionRateBp("BOSS_EXP_RATE_BANDS",
+				contributionBp)
 			local basisPoints = _ResourceEconomyCatalogLogic:GetSettlementNumber("BASIS_POINTS")
 			local bossValue = gradeRule ~= nil and (tier == "HIDDEN" and gradeRule.bossExpHidden
 				or (tier == "EMPOWERED" and gradeRule.bossExpEmpowered or gradeRule.bossExpStandard)) or 0
@@ -320,16 +439,24 @@ script SettlementLogic extends Logic
 		-- Advances every idempotent stage; a saved intermediate state can resume safely.
 		local settlement = self:EnsureSettlement(run)
 		local guard = 0
-		while settlement.state ~= "COMPLETE" and settlement.state ~= "BLOCKED_USER_CHOICE" and settlement.state ~= "BLOCKED_INVENTORY" do
+		while settlement.state ~= "COMPLETE"
+			and settlement.state ~= "BLOCKED_USER_CHOICE"
+			and settlement.state ~= "BLOCKED_INVENTORY" do
 			guard += 1
 			if guard > _ResourceEconomyCatalogLogic:GetSettlementNumber("SETTLEMENT_GUARD_LIMIT") then
 				return { ok = false, code = "SETTLEMENT_GUARD", settlement = settlement }
 			end
 			local result = self:ApplyCurrentStage(run, settlement, resources, inventory, characters, history)
-			if not result.ok then return result end
+			if not result.ok then
+				return result
+			end
 		end
-		if settlement.state == "BLOCKED_USER_CHOICE" then return { ok = false, code = "BLOCKED_USER_CHOICE", settlement = settlement } end
-		if settlement.state == "BLOCKED_INVENTORY" then return { ok = false, code = "INVENTORY_FULL", settlement = settlement } end
+		if settlement.state == "BLOCKED_USER_CHOICE" then
+			return { ok = false, code = "BLOCKED_USER_CHOICE", settlement = settlement }
+		end
+		if settlement.state == "BLOCKED_INVENTORY" then
+			return { ok = false, code = "INVENTORY_FULL", settlement = settlement }
+		end
 		return { ok = true, code = "OK", settlement = settlement }
 	end
 
@@ -344,7 +471,11 @@ script SettlementLogic extends Logic
 			and (environment.bossDefeated == true or environment.hiddenBossDefeated == true)
 			and (party.bossContributionBp or 0) >= _ResourceEconomyCatalogLogic:GetSettlementNumber("BOSS_MIN_CONTRIBUTION_BP")
 		local rawGrade = run ~= nil and (run.dungeonGrade or (run.manual ~= nil and run.manual.dungeonGrade
-			or (run.autoSimulation ~= nil and run.autoSimulation.run ~= nil and run.autoSimulation.run.dungeonGrade or "LOW"))) or "LOW"
+				or (run.autoSimulation ~= nil
+				and run.autoSimulation.run ~= nil
+				and run.autoSimulation.run.dungeonGrade
+				or "LOW")))
+				or "LOW"
 		return { eligible = eligible, grade = self:NormalizeProgressionGrade(rawGrade) }
 	end
 
@@ -358,20 +489,36 @@ script SettlementLogic extends Logic
 			self:FinishStage(settlement, stage, "GRANT_INVENTORY")
 		elseif stage == "GRANT_INVENTORY" then
 			local result = self:GrantInventory(settlement, inventory)
-			if not result.ok then settlement.state = "BLOCKED_INVENTORY" return { ok = false, code = result.code, settlement = settlement } end
+			if not result.ok then
+				settlement.state = "BLOCKED_INVENTORY"
+				return { ok = false, code = result.code, settlement = settlement }
+			end
 			self:FinishStage(settlement, stage, "GRANT_RESOURCES")
 		elseif stage == "GRANT_RESOURCES" then
 			local pityContext = self:BuildBossMaterialPityContext(run)
-			local pityResult = resources:ResolveBossMaterialPityOnce(settlement.settlementId, pityContext.eligible, pityContext.grade,
+			local pityResult = resources:ResolveBossMaterialPityOnce(settlement.settlementId,
+				pityContext.eligible,
+				pityContext.grade,
 				settlement.cargo.walletRewards or { schemaVersion = 1 })
-			if not pityResult.ok then return { ok = false, code = pityResult.code, settlement = settlement } end
-			local walletResult = resources:AddWalletOnce(settlement.settlementId .. ":wallet", settlement.cargo.walletRewards or { schemaVersion = 1 })
-			if not walletResult.ok then return { ok = false, code = walletResult.code, settlement = settlement } end
+			if not pityResult.ok then
+				return { ok = false, code = pityResult.code, settlement = settlement }
+			end
+			local walletResult = resources:AddWalletOnce(settlement.settlementId .. ":wallet",
+				settlement.cargo.walletRewards or { schemaVersion = 1 })
+			if not walletResult.ok then
+				return { ok = false, code = walletResult.code, settlement = settlement }
+			end
 			local result = resources:AddGoldOnce(settlement.settlementId .. ":resources", settlement.cargo.gold)
-			if not result.ok then return { ok = false, code = result.code, settlement = settlement } end
+			if not result.ok then
+				return { ok = false, code = result.code, settlement = settlement }
+			end
 			local firstEscape = resources:OfferFirstNormalEscapeRewardOnce(settlement.settlementId, run)
-			if not firstEscape.ok then return { ok = false, code = firstEscape.code, settlement = settlement } end
-			if firstEscape.mutated then self:AddFact(settlement, "report.first_escape_choice_ready", {}) end
+			if not firstEscape.ok then
+				return { ok = false, code = firstEscape.code, settlement = settlement }
+			end
+			if firstEscape.mutated then
+				self:AddFact(settlement, "report.first_escape_choice_ready", {})
+			end
 			if pityResult.guaranteed ~= nil and pityResult.guaranteed ~= "" then
 				self:AddFact(settlement, "report.boss_pity_guaranteed", { itemId = pityResult.guaranteed })
 			end
@@ -382,7 +529,10 @@ script SettlementLogic extends Logic
 			self:GrantExperience(run, settlement, characters)
 			self:FinishStage(settlement, stage, "CREATE_LEVELUP_OFFERS")
 		elseif stage == "CREATE_LEVELUP_OFFERS" then
-			if run.rewardMode ~= "PRACTICE" and self:HasBlockedSkillChoice(run, characters) then settlement.state = "BLOCKED_USER_CHOICE" return { ok = false, code = "BLOCKED_USER_CHOICE", settlement = settlement } end
+			if run.rewardMode ~= "PRACTICE" and self:HasBlockedSkillChoice(run, characters) then
+				settlement.state = "BLOCKED_USER_CHOICE"
+				return { ok = false, code = "BLOCKED_USER_CHOICE", settlement = settlement }
+			end
 			self:FinishStage(settlement, stage, "APPLY_INJURIES")
 		elseif stage == "APPLY_INJURIES" then
 			self:ApplyInjuries(run, settlement, characters)
@@ -402,7 +552,9 @@ script SettlementLogic extends Logic
 		local data = inventory:GetData()
 		local operationId = settlement.settlementId .. ":inventory"
 		local result = self:GrantInventoryData(data, settlement.cargo, operationId)
-		if not result.ok or result.duplicate then return result end
+		if not result.ok or result.duplicate then
+			return result
+		end
 		inventory.PayloadJson = _HttpService:JSONEncode(data)
 		self:AddFact(settlement, "report.items", { count = result.itemCount or 0, skillStones = result.skillStoneCount or 0 })
 		return result
@@ -411,30 +563,52 @@ script SettlementLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table GrantInventoryData(table data, table cargo, string operationId)
 		-- Pure table boundary used by runtime settlement and deterministic probes alike.
-		if data == nil or data.items == nil then return { ok = false, code = "INVENTORY_NOT_READY", duplicate = false } end
+		if data == nil or data.items == nil then
+			return { ok = false, code = "INVENTORY_NOT_READY", duplicate = false }
+		end
 		data.stackables = data.stackables or { schemaVersion = 1 }
 		data.appliedOps = data.appliedOps or { schemaVersion = 1 }
-		if data.appliedOps[operationId] == true then return { ok = true, code = "OK", duplicate = true, itemCount = 0, skillStoneCount = 0 } end
+		if data.appliedOps[operationId] == true then
+			return { ok = true, code = "OK", duplicate = true, itemCount = 0, skillStoneCount = 0 }
+		end
 		local itemCount = 0
-		for key, _ in pairs(data.items) do if key ~= "schemaVersion" then itemCount += 1 end end
+		for key, _ in pairs(data.items) do
+			if key ~= "schemaVersion" then
+				itemCount += 1
+			end
+		end
 		local neededSlots = 0
 		for _, reward in ipairs(cargo.items or {}) do
 			if reward.kind == "EQUIPMENT" then
-				if _EquipmentCatalogLogic:Get(reward.templateId or "") == nil then return { ok = false, code = "EQUIPMENT_TEMPLATE_INVALID", duplicate = false } end
+				if _EquipmentCatalogLogic:Get(reward.templateId or "") == nil then
+					return { ok = false, code = "EQUIPMENT_TEMPLATE_INVALID", duplicate = false }
+				end
 				neededSlots += math.max(1, reward.quantity or 1)
 			elseif reward.kind == "SKILL_STONE" then
-		local skillId = _SkillDefinitionCatalogLogic:CanonicalSkillId(reward.skillId or string.gsub(reward.templateId or "", "^skill_stone%.", ""))
-				if skillId == "" then return { ok = false, code = "SKILL_STONE_INVALID", duplicate = false } end
-			else neededSlots += 1 end
+		local skillId = _SkillDefinitionCatalogLogic:CanonicalSkillId(reward.skillId or string.gsub(reward.templateId or "",
+			"^skill_stone%.",
+			""))
+				if skillId == "" then
+					return { ok = false, code = "SKILL_STONE_INVALID", duplicate = false }
+				end
+			else
+				neededSlots += 1
+			end
 		end
-		if itemCount + neededSlots > (data.capacity or 0) then return { ok = false, code = "INVENTORY_FULL", duplicate = false } end
+		if itemCount + neededSlots > (data.capacity or 0) then
+			return { ok = false, code = "INVENTORY_FULL", duplicate = false }
+		end
 		local grantedItems = 0
 		local grantedStones = 0
 		for index, reward in ipairs(cargo.items or {}) do
 			local quantity = math.max(1, reward.quantity or 1)
 			if reward.kind == "SKILL_STONE" then
-		local skillId = _SkillDefinitionCatalogLogic:CanonicalSkillId(reward.skillId or string.gsub(reward.templateId or "", "^skill_stone%.", ""))
-				if skillId == "" then return { ok = false, code = "SKILL_STONE_INVALID", duplicate = false } end
+		local skillId = _SkillDefinitionCatalogLogic:CanonicalSkillId(reward.skillId or string.gsub(reward.templateId or "",
+			"^skill_stone%.",
+			""))
+				if skillId == "" then
+					return { ok = false, code = "SKILL_STONE_INVALID", duplicate = false }
+				end
 				local stackableId = "skill_stone." .. skillId
 				data.stackables[stackableId] = (data.stackables[stackableId] or 0) + quantity
 				grantedStones += quantity
@@ -462,12 +636,16 @@ script SettlementLogic extends Logic
 		local data = characters:GetData()
 		_CharacterPersistencePolicyLogic:NormalizeOperationLedger(data)
 		local operationId = settlement.settlementId .. ":experience"
-		if _CharacterPersistencePolicyLogic:HasOperation(data, operationId) then return end
+		if _CharacterPersistencePolicyLogic:HasOperation(data, operationId) then
+			return
+		end
 		for _, character in ipairs(data.characters) do
 			if self:Contains(run.memberIds, character.characterId) then
 				local applied = self:ApplyExperienceToCharacter(character, settlement.cargo.expPerCharacter, operationId)
 				local gained = applied.gainedLevels
-				if gained > 0 then self:AddFact(settlement, "report.levelup", { characterId = character.characterId, levels = gained }) end
+				if gained > 0 then
+					self:AddFact(settlement, "report.levelup", { characterId = character.characterId, levels = gained })
+				end
 			end
 		end
 		_CharacterPersistencePolicyLogic:MarkOperation(data, operationId)
@@ -484,7 +662,9 @@ script SettlementLogic extends Logic
 		character.promotion = character.promotion or 0
 		character.exp = character.exp or 0
 		character.overflowExp = character.overflowExp or 0
-		character.pendingLevelUps = character.pendingLevelUps or { schemaVersion = 1, count = 0, offersById = { schemaVersion = 1 } }
+		character.pendingLevelUps = character.pendingLevelUps or { schemaVersion = 1,
+			count = 0,
+			offersById = { schemaVersion = 1 } }
 		character.pendingLevelUps.offersById = character.pendingLevelUps.offersById or { schemaVersion = 1 }
 		character.pendingLevelUps.count = character.pendingLevelUps.count or 0
 		local gained = 0
@@ -501,7 +681,9 @@ script SettlementLogic extends Logic
 		character.exp += math.max(0, expAmount)
 		while character.level < maxLevel do
 			local requiredExp = self:RequiredExpForPromotion(character.level, character.promotion)
-			if requiredExp <= 0 or character.exp < requiredExp then break end
+			if requiredExp <= 0 or character.exp < requiredExp then
+				break
+			end
 			character.exp -= requiredExp
 			character.level += 1
 			gained += 1
@@ -529,9 +711,12 @@ script SettlementLogic extends Logic
 		-- A full five-slot skill bar blocks settlement for an explicit replacement choice.
 		local data = characters:GetData()
 		for _, character in ipairs(data.characters) do
-			if self:Contains(run.memberIds, character.characterId) and character.pendingLevelUps ~= nil and character.pendingLevelUps.count > 0 then
+			if self:Contains(run.memberIds,
+				character.characterId) and character.pendingLevelUps ~= nil and character.pendingLevelUps.count > 0 then
 				local slots = character.skillSlots
-				if slots.slot1 ~= "" and slots.slot2 ~= "" and slots.slot3 ~= "" and slots.slot4 ~= "" and slots.slot5 ~= "" then return true end
+				if slots.slot1 ~= "" and slots.slot2 ~= "" and slots.slot3 ~= "" and slots.slot4 ~= "" and slots.slot5 ~= "" then
+					return true
+				end
 			end
 		end
 		return false
@@ -539,26 +724,36 @@ script SettlementLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method string GetInjuryCause(table run, table party)
-		if run.injuryCause ~= nil and run.injuryCause ~= "" and run.injuryCause ~= "NONE" then return run.injuryCause end
-		if party ~= nil and party.injuryCause ~= nil and party.injuryCause ~= "" then return party.injuryCause end
-		if run.winner ~= "PARTY" then return "RIVAL_DEFEAT" end
+		-- Returns injury cause for the current caller.
+		if run.injuryCause ~= nil and run.injuryCause ~= "" and run.injuryCause ~= "NONE" then
+			return run.injuryCause
+		end
+		if party ~= nil and party.injuryCause ~= nil and party.injuryCause ~= "" then
+			return party.injuryCause
+		end
+		if run.winner ~= "PARTY" then
+			return "RIVAL_DEFEAT"
+		end
 		return "NONE"
 	end
 
 	@ExecSpace("ServerOnly")
 	method integer GetInjuryBaseBp(string cause)
+		-- Returns injury base bp for the current caller.
 		local outcome = _CharacterLifecycleCatalogLogic:GetInjuryOutcome(cause)
 		return outcome ~= nil and outcome.injuryRiskBp or 0
 	end
 
 	@ExecSpace("ServerOnly")
 	method integer GetInjuryHeavyBp(string cause)
+		-- Returns injury heavy bp for the current caller.
 		local outcome = _CharacterLifecycleCatalogLogic:GetInjuryOutcome(cause)
 		return outcome ~= nil and outcome.severeChanceBp or 0
 	end
 
 	@ExecSpace("ServerOnly")
 	method integer BuildInjuryRoll(integer seed, string characterId, integer salt)
+		-- Builds injury roll from validated input without changing authority.
 		local probabilityScale = _CharacterLifecycleCatalogLogic:GetProbabilityScale()
 		return _DeterministicRandomLogic:LegacySettlementInjuryRollV1(
 			seed, characterId, salt, probabilityScale)
@@ -570,7 +765,9 @@ script SettlementLogic extends Logic
 		local data = characters:GetData()
 		_CharacterPersistencePolicyLogic:NormalizeOperationLedger(data)
 		local operationId = settlement.settlementId .. ":injuries"
-		if _CharacterPersistencePolicyLogic:HasOperation(data, operationId) then return end
+		if _CharacterPersistencePolicyLogic:HasOperation(data, operationId) then
+			return
+		end
 		if run.rewardMode == "PRACTICE" then
 			_CharacterPersistencePolicyLogic:MarkOperation(data, operationId)
 			data.dataVersion += 1
@@ -581,7 +778,10 @@ script SettlementLogic extends Logic
 		local party = self:GetExplorationParty(run)
 		local cause = self:GetInjuryCause(run, party)
 		local injuryRule = _CharacterLifecycleCatalogLogic:GetLifecycleRule()
-		if injuryRule == nil then log_error("DE-DATA CHARACTER_LIFECYCLE_RULE_MISSING") return end
+		if injuryRule == nil then
+			log_error("DE-DATA CHARACTER_LIFECYCLE_RULE_MISSING")
+			return
+		end
 		local baseBp = self:GetInjuryBaseBp(cause)
 		if party ~= nil and (party.exhaustionCount or 0) >= injuryRule.exhaustionTriggerCount then
 			baseBp = math.min(injuryRule.probabilityScale, baseBp + injuryRule.exhaustionBonusBp)
@@ -608,14 +808,19 @@ script SettlementLogic extends Logic
 				local injured = cause ~= "NONE" and roll < finalBp
 				local severity = character.injury ~= nil and (character.injury.severity or "NONE") or "NONE"
 				if injured then
-					if severity == "LIGHT" then severity = "HEAVY"
+					if severity == "LIGHT" then
+						severity = "HEAVY"
 					elseif severity ~= "HEAVY" then
 						local severityRoll = self:BuildInjuryRoll(run.seed or 0, character.characterId,
 							_DeterministicRandomLogic:LegacySettlementSevereSaltV1(characterIndex))
 						severity = severityRoll < self:GetInjuryHeavyBp(cause) and "HEAVY" or "LIGHT"
 					end
 					character.injury = { severity = severity, healCompleteAtUtcMs = 0 }
-					self:AddFact(settlement, "report.injury", { characterId = character.characterId, severity = severity, cause = cause,
+					self:AddFact(settlement,
+						"report.injury",
+						{ characterId = character.characterId,
+						severity = severity,
+						cause = cause,
 						baseBp = baseBp, resistanceBp = resistanceBp, finalBp = finalBp, roll = roll })
 				end
 				log("DE-SETTLEMENT INJURY_ROLL character=" .. character.characterId .. " cause=" .. cause
@@ -633,24 +838,36 @@ script SettlementLogic extends Logic
 		-- Stores bounded report facts rather than localized sentences.
 		local data = history:GetData()
 		data.entries = data.entries or { schemaVersion = 1 }
-		if data.entries[settlement.settlementId] ~= nil then return end
+		if data.entries[settlement.settlementId] ~= nil then
+			return
+		end
 		data.nextSequence = (data.nextSequence or 0) + 1
 		local endTick = run.combat ~= nil and (run.combat.endTick or 0) or (run.manual ~= nil and (run.manual.turn or 0) or 0)
-		data.entries[settlement.settlementId] = { sequence = data.nextSequence, settlementId = settlement.settlementId, runId = run.runId,
-			winner = run.winner, settlementOutcome = run.settlementOutcome or "", endTick = endTick, reportFacts = settlement.reportFacts }
+		data.entries[settlement.settlementId] = { sequence = data.nextSequence,
+			settlementId = settlement.settlementId,
+			runId = run.runId,
+			winner = run.winner,
+				settlementOutcome = run.settlementOutcome or "",
+				endTick = endTick,
+				reportFacts = settlement.reportFacts }
 		local count = 0
 		local oldestId = ""
 		local oldestSequence = 2147483647
 		for id, entry in pairs(data.entries) do
 			if id ~= "schemaVersion" then
 				count += 1
-				if (entry.sequence or 0) < oldestSequence then oldestSequence = entry.sequence or 0 oldestId = id end
+				if (entry.sequence or 0) < oldestSequence then
+					oldestSequence = entry.sequence or 0
+					oldestId = id
+				end
 			end
 		end
 		local lifecycleRule = _CharacterLifecycleCatalogLogic:GetLifecycleRule()
 		local historyMaxEntries = lifecycleRule ~= nil and lifecycleRule.historyMaxEntries or 0
 		data.maxEntries = historyMaxEntries
-		if historyMaxEntries > 0 and count > historyMaxEntries and oldestId ~= "" then data.entries[oldestId] = nil end
+		if historyMaxEntries > 0 and count > historyMaxEntries and oldestId ~= "" then
+			data.entries[oldestId] = nil
+		end
 		data.dataVersion += 1
 		history.PayloadJson = _HttpService:JSONEncode(data)
 	end
@@ -682,16 +899,24 @@ script SettlementLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method integer RequiredExpForPromotion(integer level, integer promotion)
 		-- A single typed lifecycle policy owns the multiplier and rounding contract.
-		if not _CharacterProgressionRepositoryLogic:EnsureLoaded() then return 0 end
+		if not _CharacterProgressionRepositoryLogic:EnsureLoaded() then
+			return 0
+		end
 		local row = _CharacterProgressionRepositoryLogic:GetLevelGrowth(level)
-		if row == nil then return 0 end
+		if row == nil then
+			return 0
+		end
 		return _CharacterLifecycleCatalogLogic:ComputeRequiredExp(row.requiredExp, promotion)
 	end
 
 	@ExecSpace("ServerOnly")
 	method boolean Contains(table values, string target)
 		-- Checks a stable ID list.
-		for _, value in ipairs(values) do if value == target then return true end end
+		for _, value in ipairs(values) do
+			if value == target then
+				return true
+			end
+		end
 		return false
 	end
 

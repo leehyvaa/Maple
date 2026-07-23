@@ -5,7 +5,9 @@ script ScoutPreferenceApplicationLogic extends Logic
 	method table SetScoutPreference(Entity owner, string preference)
 		-- The bridge owns RPC authentication. This application service owns only
 		-- the server use case and its persistence transaction.
-		if not isvalid(owner) then return { ok = false, code = "OWNER_NOT_FOUND", payloadJson = "", version = 0 } end
+		if not isvalid(owner) then
+			return { ok = false, code = "OWNER_NOT_FOUND", payloadJson = "", version = 0 }
+		end
 		local manager = owner:GetComponent("script.PlayerDBManagerComponent")
 		local pending = owner:GetComponent("script.PendingJobComponent")
 		if manager == nil or pending == nil or manager.LoadComplete ~= true then
@@ -14,10 +16,14 @@ script ScoutPreferenceApplicationLogic extends Logic
 		local unitOfWork = _PersistenceUnitOfWorkLogic:Begin(owner, {
 			{ target = pending, domainKey = _PersistenceDomainRegistryLogic.PendingJobsKey }
 		})
-		if not unitOfWork.ok then return { ok = false, code = unitOfWork.code, payloadJson = "", version = 0 } end
-		
+		if not unitOfWork.ok then
+			return { ok = false, code = unitOfWork.code, payloadJson = "", version = 0 }
+		end
+
 		local lifecycle = pending:EnsureLifecycle()
-		if lifecycle == nil then return { ok = false, code = "LOAD_NOT_READY", payloadJson = "", version = 0 } end
+		if lifecycle == nil then
+			return { ok = false, code = "LOAD_NOT_READY", payloadJson = "", version = 0 }
+		end
 		local result = _FacilityLogic:SetScoutPreference(lifecycle, preference)
 		if result.ok and result.mutated then
 			local data = pending:GetData()

@@ -16,19 +16,30 @@ script ManualExplorationEncounterDomainLogic extends Logic
 		local powerBand = _SystemTextCatalogLogic:Get("encounter.power.unknown")
 		local exactPowerVisible = false
 		local scoutEntries = nil
-		if senseDifference >= _ExplorationRuleCatalogLogic:GetInteger("MANUAL_ENCOUNTER_INTEL_PRESENCE_MIN") then intelTier = "PRESENCE_ONLY" end
+		if senseDifference >= _ExplorationRuleCatalogLogic:GetInteger("MANUAL_ENCOUNTER_INTEL_PRESENCE_MIN") then
+			intelTier = "PRESENCE_ONLY"
+		end
 		if senseDifference >= _ExplorationRuleCatalogLogic:GetInteger("MANUAL_ENCOUNTER_INTEL_BROAD_MIN") then
 			intelTier = "BROAD_POWER"
-			if powerRatio <= weakMax then powerBand = _SystemTextCatalogLogic:Get("encounter.power.weak_looks")
-			elseif powerRatio <= similarMax then powerBand = _SystemTextCatalogLogic:Get("encounter.power.similar_looks")
-			else powerBand = _SystemTextCatalogLogic:Get("encounter.power.strong_looks") end
+			if powerRatio <= weakMax then
+				powerBand = _SystemTextCatalogLogic:Get("encounter.power.weak_looks")
+			elseif powerRatio <= similarMax then
+				powerBand = _SystemTextCatalogLogic:Get("encounter.power.similar_looks")
+			else
+				powerBand = _SystemTextCatalogLogic:Get("encounter.power.strong_looks")
+			end
 		end
 		if senseDifference >= _ExplorationRuleCatalogLogic:GetInteger("MANUAL_ENCOUNTER_INTEL_DETAILED_MIN") then
 			intelTier = "DETAILED_POWER"
-			if powerRatio <= weakMax then powerBand = _SystemTextCatalogLogic:Get("encounter.power.weak")
-			elseif powerRatio <= similarMax then powerBand = _SystemTextCatalogLogic:Get("encounter.power.similar")
-			elseif powerRatio <= advantageMax then powerBand = _SystemTextCatalogLogic:Get("encounter.power.advantage")
-			else powerBand = _SystemTextCatalogLogic:Get("encounter.power.dangerous") end
+			if powerRatio <= weakMax then
+				powerBand = _SystemTextCatalogLogic:Get("encounter.power.weak")
+			elseif powerRatio <= similarMax then
+				powerBand = _SystemTextCatalogLogic:Get("encounter.power.similar")
+			elseif powerRatio <= advantageMax then
+				powerBand = _SystemTextCatalogLogic:Get("encounter.power.advantage")
+			else
+				powerBand = _SystemTextCatalogLogic:Get("encounter.power.dangerous")
+			end
 		end
 		if senseDifference >= _ExplorationRuleCatalogLogic:GetInteger("MANUAL_ENCOUNTER_INTEL_EXACT_MIN") then
 			intelTier = "EXACT_POWER_EQUIPMENT"
@@ -47,17 +58,22 @@ script ManualExplorationEncounterDomainLogic extends Logic
 				ARMOR = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_ENCOUNTER_EQUIPMENT_PRIORITY_ARMOR") }
 			local unknownPriority = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_ENCOUNTER_EQUIPMENT_PRIORITY_UNKNOWN")
 			table.sort(candidates, function(a, b)
-				if a.level ~= b.level then return a.level > b.level end
+				if a.level ~= b.level then
+					return a.level > b.level
+				end
 				return (priority[a.slot] or unknownPriority) < (priority[b.slot] or unknownPriority)
 			end)
-			for index = 1, math.min(_ExplorationRuleCatalogLogic:GetInteger("MANUAL_ENCOUNTER_SCOUT_ENTRY_LIMIT"), #candidates) do
+			for index = 1,
+				math.min(_ExplorationRuleCatalogLogic:GetInteger("MANUAL_ENCOUNTER_SCOUT_ENTRY_LIMIT"),
+				#candidates) do
 				scoutEntries = scoutEntries or {}
 				table.insert(scoutEntries, candidates[index])
 			end
 		end
 		return { intelTier = intelTier, senseDifference = senseDifference, powerRatio = powerRatio,
 			otherPower = otherPower, otherPowerBand = powerBand, exactPowerVisible = exactPowerVisible,
-			equipmentSummaryVisible = exactPowerVisible and scoutEntries ~= nil and #scoutEntries > 0, scoutEntries = scoutEntries }
+			equipmentSummaryVisible = exactPowerVisible and scoutEntries ~= nil and #scoutEntries > 0,
+				scoutEntries = scoutEntries }
 	end
 
 	@ExecSpace("ServerOnly")
@@ -86,7 +102,9 @@ script ManualExplorationEncounterDomainLogic extends Logic
 		local cooperationContext = run.cooperationResponseContext
 		run.cooperationResponseContext = nil
 		local pending = party.pendingEncounter
-		if pending == nil or pending.kind ~= "SQUAD" then return "NONE" end
+		if pending == nil or pending.kind ~= "SQUAD" then
+			return "NONE"
+		end
 		local other = run.parties[pending.otherPartyId]
 		local postStop = pending.postStop or "NONE"
 		if other == nil or other.state ~= "ACTIVE" then
@@ -115,7 +133,9 @@ script ManualExplorationEncounterDomainLogic extends Logic
 			local responseRoll = _DungeonExplorationRulesLogic:HashDeterministic(run.seed + run.turn,
 				"COOPERATE:" .. party.partyId .. ":" .. other.partyId) % bpFull
 			local accepted = responseRoll < chanceBp
-			if run.environment.cooperationTrace == nil then run.environment.cooperationTrace = {} end
+			if run.environment.cooperationTrace == nil then
+				run.environment.cooperationTrace = {}
+			end
 			table.insert(run.environment.cooperationTrace, { turn = run.turn, proposerPartyId = party.partyId,
 				responderPartyId = other.partyId, chanceBp = chanceBp, roll = responseRoll,
 				collapseActive = run.environment.collapseActive == true, accepted = accepted,
@@ -183,19 +203,33 @@ script ManualExplorationEncounterDomainLogic extends Logic
 	method void ShareAllianceIntel(table run, table party, table other)
 		-- Implements the ShareAllianceIntel responsibility behind the manual exploration facade.
 		for nodeId, nodeType in pairs(party.discoveredNodeTypes or {}) do
-			if nodeId ~= "schemaVersion" and other.discoveredNodeTypes[nodeId] == nil then other.discoveredNodeTypes[nodeId] = nodeType end
+			if nodeId ~= "schemaVersion" and other.discoveredNodeTypes[nodeId] == nil then
+				other.discoveredNodeTypes[nodeId] = nodeType
+			end
 		end
 		for nodeId, nodeType in pairs(other.discoveredNodeTypes or {}) do
-			if nodeId ~= "schemaVersion" and party.discoveredNodeTypes[nodeId] == nil then party.discoveredNodeTypes[nodeId] = nodeType end
+			if nodeId ~= "schemaVersion" and party.discoveredNodeTypes[nodeId] == nil then
+				party.discoveredNodeTypes[nodeId] = nodeType
+			end
 		end
-		for nodeId, value in pairs(party.knownPortNodes or {}) do if nodeId ~= "schemaVersion" and value == true then other.knownPortNodes[nodeId] = true end end
-		for nodeId, value in pairs(other.knownPortNodes or {}) do if nodeId ~= "schemaVersion" and value == true then party.knownPortNodes[nodeId] = true end end
+		for nodeId, value in pairs(party.knownPortNodes or {}) do
+			if nodeId ~= "schemaVersion" and value == true then
+				other.knownPortNodes[nodeId] = true
+			end
+		end
+		for nodeId, value in pairs(other.knownPortNodes or {}) do
+			if nodeId ~= "schemaVersion" and value == true then
+				party.knownPortNodes[nodeId] = true
+			end
+		end
 	end
 
 	@ExecSpace("ServerOnly")
 	method void UpdateAlliances(table run, string actingPartyId)
 		-- Implements the UpdateAlliances responsibility behind the manual exploration facade.
-		if actingPartyId ~= run.playerPartyId then return end
+		if actingPartyId ~= run.playerPartyId then
+			return
+		end
 		for _, alliance in pairs(run.alliances or {}) do
 			if type(alliance) == "table" and alliance.state == "ACTIVE" then
 				alliance.remainingPlayerActions = math.max(0, (alliance.remainingPlayerActions or 0) - 1)
@@ -204,8 +238,12 @@ script ManualExplorationEncounterDomainLogic extends Logic
 					alliance.reason = "ACTION_LIMIT"
 					local a = run.parties[alliance.partyA]
 					local b = run.parties[alliance.partyB]
-					if a ~= nil then a.allianceId = "" end
-					if b ~= nil then b.allianceId = "" end
+					if a ~= nil then
+						a.allianceId = ""
+					end
+					if b ~= nil then
+						b.allianceId = ""
+					end
 				end
 			end
 		end
@@ -216,13 +254,17 @@ script ManualExplorationEncounterDomainLogic extends Logic
 		-- Implements the ResolveNpcSquadCollision responsibility behind the manual exploration facade.
 		local bpFull = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_BP_FULL")
 		local other = _ExplorationRunQueryLogic:FindOtherPartyAtNode(run, entrant)
-		if other == nil or other.partyId == run.playerPartyId then return end
+		if other == nil or other.partyId == run.playerPartyId then
+			return
+		end
 		local roll = _DungeonExplorationRulesLogic:HashDeterministic(run.seed + run.turn,
 			"NPC_COLLISION:" .. entrant.partyId .. ":" .. other.partyId) % bpFull
 		local cooperationChanceBp = _DungeonExplorationRulesLogic:GetCollapseCooperationChanceBp(
 			_ExplorationRuleCatalogLogic:GetInteger("MANUAL_NPC_COOPERATION_BASE_BP"),
 			run.environment.collapseActive == true)
-		if run.environment.cooperationTrace == nil then run.environment.cooperationTrace = {} end
+		if run.environment.cooperationTrace == nil then
+			run.environment.cooperationTrace = {}
+		end
 		if roll < cooperationChanceBp then
 			local low = entrant.partyId < other.partyId and entrant.partyId or other.partyId
 			local high = entrant.partyId < other.partyId and other.partyId or entrant.partyId
@@ -290,7 +332,8 @@ script ManualExplorationEncounterDomainLogic extends Logic
 					* _ExplorationRuleCatalogLogic:GetInteger("MANUAL_RIVAL_DODGE_PER_AGI_BP") + (equipment.dodgeBp or 0)),
 				criticalBp = snapshot.criticalBp or (_ExplorationRuleCatalogLogic:GetInteger("MANUAL_RIVAL_CRITICAL_BASE_BP")
 					+ (equipment.criticalBp or 0)),
-				positionMilli = snapshot.positionMilli or (_ExplorationRuleCatalogLogic:GetInteger("MANUAL_RIVAL_POSITION_BASE_MILLI")
+				positionMilli = snapshot.positionMilli
+					or (_ExplorationRuleCatalogLogic:GetInteger("MANUAL_RIVAL_POSITION_BASE_MILLI")
 					+ (index - 1) * _ExplorationRuleCatalogLogic:GetInteger("MANUAL_RIVAL_POSITION_STEP_MILLI")),
 				speedPerTick = profile.speedPerTick,
 				rangeMilli = profile.rangeMilli, preferredRangeMilli = profile.preferredRangeMilli,

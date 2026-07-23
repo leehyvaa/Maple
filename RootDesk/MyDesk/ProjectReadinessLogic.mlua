@@ -7,6 +7,7 @@ script ProjectReadinessLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method void OnBeginPlay()
+		-- Initializes project readiness logic and its owned runtime resources.
 		if self:EnsureReady() then
 			log("DE-ARCH PROJECT_READY source=MANIFEST_AND_TYPED_CATALOGS")
 		else
@@ -16,7 +17,10 @@ script ProjectReadinessLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method boolean Require(boolean condition, string code)
-		if condition then return true end
+		-- Performs require within the script's declared authority.
+		if condition then
+			return true
+		end
 		self.LastCode = code
 		return false
 	end
@@ -49,41 +53,110 @@ script ProjectReadinessLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method boolean EnsureReady()
-		if self.IsReady then return true end
-		if not self:Require(_PersistenceRuntimePolicyCatalogLogic:EnsureLoaded(), "PERSISTENCE_RUNTIME_POLICY_INVALID") then return false end
+		-- Ensures the ready contract is loaded and valid before use.
+		if self.IsReady then
+			return true
+		end
+		if not self:Require(_PersistenceRuntimePolicyCatalogLogic:EnsureLoaded(), "PERSISTENCE_RUNTIME_POLICY_INVALID") then
+			return false
+		end
 		local registry = _PersistenceDomainRegistryLogic:ValidateRegistry()
-		if not self:Require(registry.ok == true, registry.code or "PERSISTENCE_REGISTRY_INVALID") then return false end
-		if not self:Require(_CharacterTemplateCatalogLogic:EnsureLoaded(), "CHARACTER_TEMPLATE_INVALID") then return false end
-		if not self:Require(_CharacterGenerationCatalogLogic:EnsureLoaded(), "CHARACTER_GENERATION_INVALID") then return false end
-		if not self:Require(_SystemTextCatalogLogic:EnsureLoaded(), "SYSTEM_TEXT_CATALOG_INVALID") then return false end
-		if not self:Require(_CharacterRelationshipCatalogLogic:EnsureLoaded(), "CHARACTER_RELATIONSHIP_INVALID") then return false end
-		if not self:Require(_PersonalityCatalogLogic:EnsureLoaded(), "PERSONALITY_CATALOG_INVALID") then return false end
-		if not self:Require(_CharacterLifecycleCatalogLogic:EnsureLoaded(), "CHARACTER_LIFECYCLE_CATALOG_INVALID") then return false end
-		if not self:Require(_MasterDataRepositoryLogic:EnsureLoaded(), "MASTER_REPOSITORY_INVALID") then return false end
-		if not self:Require(_CombatRuntimeCatalogLogic:EnsureLoaded(), "COMBAT_RUNTIME_CATALOG_INVALID") then return false end
-		if not self:Require(_SkillCatalogLogic:EnsureLoaded(), "SKILL_CATALOG_INVALID") then return false end
-		if not self:Require(_GrowthPolicyRulesLogic:BuildRuleSnapshot() ~= nil, "GROWTH_POLICY_RULES_INVALID") then return false end
-		if not self:Require(_ResourceEconomyCatalogLogic:EnsureLoaded(), "RESOURCE_ECONOMY_INVALID") then return false end
-		if not self:Require(_AllianceCatalogLogic:EnsureLoaded(), "ALLIANCE_CATALOG_INVALID") then return false end
-		if not self:Require(_MarketCatalogLogic:EnsureLoaded(), "MARKET_CATALOG_INVALID") then return false end
-		if not self:Require(_EquipmentCatalogLogic:EnsureLoaded(), "EQUIPMENT_CATALOG_INVALID") then return false end
-		if not self:Require(_CharacterDomainLogic ~= nil, "CHARACTER_DOMAIN_MISSING") then return false end
-		if not self:Require(_InventoryOperationCatalogLogic:EnsureLoaded(), "INVENTORY_OPERATION_CATALOG_INVALID") then return false end
-		if not self:Require(_ExplorationRuleCatalogLogic:EnsureLoaded(), "EXPLORATION_RULE_CATALOG_INVALID") then return false end
-		if not self:Require(_AutoExplorationPolicyCatalogLogic:EnsureLoaded(), "AUTO_EXPLORATION_POLICY_INVALID") then return false end
-		if not self:Require(_ChampionsLeagueCatalogLogic:EnsureLoaded(), "CHAMPIONS_LEAGUE_CATALOG_INVALID") then return false end
-		if not self:Require(_SnapshotMatchCatalogLogic:EnsureLoaded(), "SNAPSHOT_MATCH_CATALOG_INVALID") then return false end
-		if not self:ValidateBasisPointConvention() then return false end
-		if not self:Require(_SharedStoragePolicyCatalogLogic:EnsureLoaded(), "SHARED_STORAGE_POLICY_INVALID") then return false end
-		if not self:Require(_SquadRuleCatalogLogic:EnsureLoaded(), "SQUAD_RULE_CATALOG_INVALID") then return false end
-		if not self:Require(_MonetizationCatalogLogic:EnsureLoaded(), "MONETIZATION_CATALOG_INVALID") then return false end
-		if not self:Require(_PresentationAssetCatalogLogic:EnsureLoaded(), "PRESENTATION_CATALOG_INVALID") then return false end
-		if not self:Require(_ExpeditionPresentationRuleCatalogLogic:EnsureLoaded(), "EXPEDITION_PRESENTATION_RULES_INVALID") then return false end
-		if not self:Require(_ManualExplorationPresentationCatalogLogic:EnsureLoaded(), "MANUAL_PRESENTATION_RULES_INVALID") then return false end
-		if not self:Require(_FacilityPresentationRuleCatalogLogic:EnsureLoaded(), "FACILITY_PRESENTATION_RULES_INVALID") then return false end
-		if not self:Require(_UIPresentationRuleCatalogLogic:EnsureLoaded(), "UI_PRESENTATION_RULES_INVALID") then return false end
+		if not self:Require(registry.ok == true, registry.code or "PERSISTENCE_REGISTRY_INVALID") then
+			return false
+		end
+		if not self:Require(_CharacterTemplateCatalogLogic:EnsureLoaded(), "CHARACTER_TEMPLATE_INVALID") then
+			return false
+		end
+		if not self:Require(_CharacterGenerationCatalogLogic:EnsureLoaded(), "CHARACTER_GENERATION_INVALID") then
+			return false
+		end
+		if not self:Require(_SystemTextCatalogLogic:EnsureLoaded(), "SYSTEM_TEXT_CATALOG_INVALID") then
+			return false
+		end
+		if not self:Require(_CharacterRelationshipCatalogLogic:EnsureLoaded(), "CHARACTER_RELATIONSHIP_INVALID") then
+			return false
+		end
+		if not self:Require(_PersonalityCatalogLogic:EnsureLoaded(), "PERSONALITY_CATALOG_INVALID") then
+			return false
+		end
+		if not self:Require(_CharacterLifecycleCatalogLogic:EnsureLoaded(), "CHARACTER_LIFECYCLE_CATALOG_INVALID") then
+			return false
+		end
+		if not self:Require(_MasterDataRepositoryLogic:EnsureLoaded(), "MASTER_REPOSITORY_INVALID") then
+			return false
+		end
+		if not self:Require(_CombatRuntimeCatalogLogic:EnsureLoaded(), "COMBAT_RUNTIME_CATALOG_INVALID") then
+			return false
+		end
+		if not self:Require(_SkillCatalogLogic:EnsureLoaded(), "SKILL_CATALOG_INVALID") then
+			return false
+		end
+		if not self:Require(_GrowthPolicyRulesLogic:BuildRuleSnapshot() ~= nil, "GROWTH_POLICY_RULES_INVALID") then
+			return false
+		end
+		if not self:Require(_ResourceEconomyCatalogLogic:EnsureLoaded(), "RESOURCE_ECONOMY_INVALID") then
+			return false
+		end
+		if not self:Require(_AllianceCatalogLogic:EnsureLoaded(), "ALLIANCE_CATALOG_INVALID") then
+			return false
+		end
+		if not self:Require(_MarketCatalogLogic:EnsureLoaded(), "MARKET_CATALOG_INVALID") then
+			return false
+		end
+		if not self:Require(_EquipmentCatalogLogic:EnsureLoaded(), "EQUIPMENT_CATALOG_INVALID") then
+			return false
+		end
+		if not self:Require(_CharacterDomainLogic ~= nil, "CHARACTER_DOMAIN_MISSING") then
+			return false
+		end
+		if not self:Require(_InventoryOperationCatalogLogic:EnsureLoaded(), "INVENTORY_OPERATION_CATALOG_INVALID") then
+			return false
+		end
+		if not self:Require(_ExplorationRuleCatalogLogic:EnsureLoaded(), "EXPLORATION_RULE_CATALOG_INVALID") then
+			return false
+		end
+		if not self:Require(_AutoExplorationPolicyCatalogLogic:EnsureLoaded(), "AUTO_EXPLORATION_POLICY_INVALID") then
+			return false
+		end
+		if not self:Require(_ChampionsLeagueCatalogLogic:EnsureLoaded(), "CHAMPIONS_LEAGUE_CATALOG_INVALID") then
+			return false
+		end
+		if not self:Require(_SnapshotMatchCatalogLogic:EnsureLoaded(), "SNAPSHOT_MATCH_CATALOG_INVALID") then
+			return false
+		end
+		if not self:ValidateBasisPointConvention() then
+			return false
+		end
+		if not self:Require(_SharedStoragePolicyCatalogLogic:EnsureLoaded(), "SHARED_STORAGE_POLICY_INVALID") then
+			return false
+		end
+		if not self:Require(_SquadRuleCatalogLogic:EnsureLoaded(), "SQUAD_RULE_CATALOG_INVALID") then
+			return false
+		end
+		if not self:Require(_MonetizationCatalogLogic:EnsureLoaded(), "MONETIZATION_CATALOG_INVALID") then
+			return false
+		end
+		if not self:Require(_PresentationAssetCatalogLogic:EnsureLoaded(), "PRESENTATION_CATALOG_INVALID") then
+			return false
+		end
+		if not self:Require(_ExpeditionPresentationRuleCatalogLogic:EnsureLoaded(),
+			"EXPEDITION_PRESENTATION_RULES_INVALID") then
+			return false
+		end
+		if not self:Require(_ManualExplorationPresentationCatalogLogic:EnsureLoaded(),
+			"MANUAL_PRESENTATION_RULES_INVALID") then
+			return false
+		end
+		if not self:Require(_FacilityPresentationRuleCatalogLogic:EnsureLoaded(), "FACILITY_PRESENTATION_RULES_INVALID") then
+			return false
+		end
+		if not self:Require(_UIPresentationRuleCatalogLogic:EnsureLoaded(), "UI_PRESENTATION_RULES_INVALID") then
+			return false
+		end
 		local validation = _ContentValidatorLogic:ValidateAll()
-		if not self:Require(validation.ok == true, validation.code or "CONTENT_VALIDATION_FAILED") then return false end
+		if not self:Require(validation.ok == true, validation.code or "CONTENT_VALIDATION_FAILED") then
+			return false
+		end
 		self.IsReady = true
 		self.LastCode = "OK"
 		return true

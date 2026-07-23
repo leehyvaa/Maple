@@ -13,7 +13,9 @@ script AvatarAppearanceUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void CollectAppearanceRuids(table appearance, table seen, table ruids)
 		-- Collects only slots that are valid for the preview costume manager.
-		if appearance == nil then return end
+		if appearance == nil then
+			return
+		end
 		local candidates = {
 			appearance.bodyRuid, appearance.capRuid, appearance.capeRuid,
 			appearance.coatRuid, appearance.eyeAccessoryRuid, appearance.faceAccessoryRuid,
@@ -32,12 +34,18 @@ script AvatarAppearanceUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void PreloadAppearances(table appearances, any completeCallback)
 		-- Preloads a deduplicated appearance batch before any visible costume mutation occurs.
-		if self.CachedRuids == nil then self.CachedRuids = {} end
+		if self.CachedRuids == nil then
+			self.CachedRuids = {}
+		end
 		local seen = {}
 		local ruids = {}
-		for _, appearance in ipairs(appearances or {}) do self:CollectAppearanceRuids(appearance, seen, ruids) end
+		for _, appearance in ipairs(appearances or {}) do
+			self:CollectAppearanceRuids(appearance, seen, ruids)
+		end
 		if #ruids == 0 then
-			if completeCallback ~= nil then completeCallback(true) end
+			if completeCallback ~= nil then
+				completeCallback(true)
+			end
 			return
 		end
 		_ResourceService:PreloadAsync(ruids, function(statuses)
@@ -47,7 +55,9 @@ script AvatarAppearanceUILogic extends Logic
 				if status == PreloadResultStatus.Success then self.CachedRuids[ruid] = true else failed += 1 end
 			end
 			log("DE-AVATAR PRELOAD_DONE count=" .. tostring(#ruids) .. " failed=" .. tostring(failed))
-			if completeCallback ~= nil then completeCallback(failed == 0) end
+			if completeCallback ~= nil then
+				completeCallback(failed == 0)
+			end
 		end)
 	end
 
@@ -73,7 +83,9 @@ script AvatarAppearanceUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void Apply(Entity avatarEntity, table appearance)
 		-- Applies one sanitized server-owned appearance after its resources have been preloaded.
-		if not isvalid(avatarEntity) or avatarEntity.CostumeManagerComponent == nil or appearance == nil then return end
+		if not isvalid(avatarEntity) or avatarEntity.CostumeManagerComponent == nil or appearance == nil then
+			return
+		end
 		local costume = avatarEntity.CostumeManagerComponent
 		costume.UseCustomEquipOnly = true
 		costume.DefaultEquipUserId = ""

@@ -6,7 +6,9 @@ script SkillSelectionPolicyLogic extends Logic
 		-- Matches a skill against the data-authored tag affinities of primary growth stats.
 		for _, stat in ipairs(context ~= nil and context.primaryStats or {}) do
 			for _, tag in ipairs(_SkillGrowthRuleCatalogLogic:GetTagsForStat(stat)) do
-				if _SkillDefinitionCatalogLogic:HasTag(skill, tag) then return true end
+				if _SkillDefinitionCatalogLogic:HasTag(skill, tag) then
+					return true
+				end
 			end
 		end
 		return false
@@ -16,7 +18,9 @@ script SkillSelectionPolicyLogic extends Logic
 	method integer CandidateWeight(table skill, table context)
 		-- Scores a candidate with data-authored weapon and growth affinity multipliers.
 		if not _SkillDefinitionCatalogLogic:EnsureLoaded()
-			or not _SkillGrowthRuleCatalogLogic:EnsureLoaded() then return 0 end
+			or not _SkillGrowthRuleCatalogLogic:EnsureLoaded() then
+			return 0
+		end
 		local weight = _SkillGrowthRuleCatalogLogic:GetSystemNumber("CANDIDATE_BASE_WEIGHT_BP")
 		local weapon = string.lower(context ~= nil and (context.weaponDamageType or "") or "")
 		if (weapon == "physical" and _SkillDefinitionCatalogLogic:HasTag(skill, "physical"))
@@ -34,9 +38,13 @@ script SkillSelectionPolicyLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method integer DeterministicRoll(integer seed, integer maximum)
 		-- Normalizes a deterministic seed to a non-negative weighted-roll position.
-		if maximum <= 0 then return 0 end
+		if maximum <= 0 then
+			return 0
+		end
 		local value = seed % maximum
-		if value < 0 then value += maximum end
+		if value < 0 then
+			value += maximum
+		end
 		return value
 	end
 
@@ -45,7 +53,9 @@ script SkillSelectionPolicyLogic extends Logic
 		-- Builds and draws an eligible weighted offer while following authored grade fallback links.
 		if not _SkillDefinitionCatalogLogic:EnsureLoaded()
 			or not _SkillGrowthRuleCatalogLogic:EnsureLoaded()
-			or not _SkillEconomyCatalogLogic:EnsureLoaded() then return {} end
+			or not _SkillEconomyCatalogLogic:EnsureLoaded() then
+			return {}
+		end
 		context = context or _SkillLoadoutPolicyLogic:BuildCharacterContext(character)
 		local pool = {}
 		local currentGrade = grade
@@ -68,12 +78,17 @@ script SkillSelectionPolicyLogic extends Logic
 		local draws = math.min(maximum, #pool)
 		for draw = 1, draws do
 			local total = 0
-			for _, candidate in ipairs(pool) do total += candidate.weight end
+			for _, candidate in ipairs(pool) do
+				total += candidate.weight
+			end
 			local roll = self:DeterministicRoll(seed + draw
 				* _SkillGrowthRuleCatalogLogic:GetSystemNumber("GENERAL_SKILL_CANDIDATE_DRAW_STRIDE"), total)
 			local selectedIndex = 1
 			for index, candidate in ipairs(pool) do
-				if roll < candidate.weight then selectedIndex = index break end
+				if roll < candidate.weight then
+					selectedIndex = index
+					break
+				end
 				roll -= candidate.weight
 			end
 			table.insert(chosen, pool[selectedIndex].alias)

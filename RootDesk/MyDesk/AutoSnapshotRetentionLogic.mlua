@@ -7,6 +7,7 @@ script AutoSnapshotRetentionLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method void EnsurePolicy()
+		-- Ensures the policy contract is loaded and valid before use.
 		if self.DetailRetentionMs <= 0 then
 			self.DetailRetentionMs = _PersistenceRuntimePolicyCatalogLogic:GetAutoSnapshotDetailRetentionMs()
 		end
@@ -17,8 +18,13 @@ script AutoSnapshotRetentionLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method void EnsureBuckets(table data)
-		if data.autoSnapshotArchive == nil then data.autoSnapshotArchive = { schemaVersion = 1 } end
-		if data.autoResultHistory == nil then data.autoResultHistory = { schemaVersion = 1 } end
+		-- Ensures the buckets contract is loaded and valid before use.
+		if data.autoSnapshotArchive == nil then
+			data.autoSnapshotArchive = { schemaVersion = 1 }
+		end
+		if data.autoResultHistory == nil then
+			data.autoResultHistory = { schemaVersion = 1 }
+		end
 	end
 
 	@ExecSpace("ServerOnly")
@@ -30,18 +36,26 @@ script AutoSnapshotRetentionLogic extends Logic
 		local byId = {}
 		local dungeonLayout = frozen ~= nil and frozen.dungeonLayout or nil
 		for _, node in ipairs(dungeonLayout ~= nil and (dungeonLayout.nodes or {}) or {}) do
-			if node ~= nil and node.nodeId ~= nil and node.nodeId ~= "" then byId[node.nodeId] = node end
+			if node ~= nil and node.nodeId ~= nil and node.nodeId ~= "" then
+				byId[node.nodeId] = node
+			end
 		end
 		local nodeOrder = graph ~= nil and (graph.nodeOrder or {}) or {}
 		if #nodeOrder == 0 then
 			for _, presentation in ipairs(graph ~= nil and (graph.presentationNodes or {}) or {}) do
-				if presentation ~= nil and presentation.nodeId ~= nil then table.insert(nodeOrder, presentation.nodeId) end
+				if presentation ~= nil and presentation.nodeId ~= nil then
+					table.insert(nodeOrder, presentation.nodeId)
+				end
 			end
 		end
 		for _, nodeId in ipairs(nodeOrder) do
 			local source = frozenLayout ~= nil and frozenLayout[nodeId] or nil
-			if source == nil then source = byId[nodeId] end
-			if source == nil then source = _DungeonCatalogLogic:GetNode(nodeId) end
+			if source == nil then
+				source = byId[nodeId]
+			end
+			if source == nil then
+				source = _DungeonCatalogLogic:GetNode(nodeId)
+			end
 			if source ~= nil then
 				nodeLayout[nodeId] = { nodeId = nodeId, nodeType = source.nodeType or "UNKNOWN",
 					x = source.x or 0, y = source.y or 0,
@@ -54,6 +68,7 @@ script AutoSnapshotRetentionLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table BuildArchiveRecord(table job, table simulation, integer completedAtUtcMs)
+		-- Builds archive record from validated input without changing authority.
 		self:EnsurePolicy()
 		local report = simulation.report or (simulation.run ~= nil and simulation.run.resultReport or {})
 		local frozen = job.dispatchSnapshot or job.snapshot or {}
@@ -71,7 +86,9 @@ script AutoSnapshotRetentionLogic extends Logic
 		projectedGraph.nodeLayout = self:ProjectReplayNodeLayout(projectedGraph, frozen, simulationRun)
 		local layoutCount = 0
 		for key, _ in pairs(projectedGraph.nodeLayout) do
-			if key ~= "schemaVersion" then layoutCount += 1 end
+			if key ~= "schemaVersion" then
+				layoutCount += 1
+			end
 		end
 		log("DE-AUTO REPLAY_GRAPH_LAYOUT nodes=" .. tostring(layoutCount)
 			.. " graphId=" .. tostring(projectedGraph.graphId or ""))
@@ -90,20 +107,27 @@ script AutoSnapshotRetentionLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table Archive(Entity owner, table data, table job, table simulation, integer completedAtUtcMs)
+		-- Performs archive within the script's declared authority.
 		self:EnsureBuckets(data)
 		local record = self:BuildArchiveRecord(job, simulation, completedAtUtcMs)
 		local player = owner ~= nil and owner.PlayerComponent or nil
 		local profileCode = player ~= nil and (player.ProfileCode or "") or ""
-		if profileCode == "" then return { ok = false, code = "AUTO_ARCHIVE_OWNER_MISSING" } end
+		if profileCode == "" then
+			return { ok = false, code = "AUTO_ARCHIVE_OWNER_MISSING" }
+		end
 		-- A replay run contains runtime-only tables produced by the manual simulation.
 		-- Persist the same JSON-safe projection used for a dispatch snapshot so replay
 		-- archival never fails after rewards have already been staged.
 		local pending = owner:GetComponent("script.PendingJobComponent")
 		local jsonSafeRecord = pending ~= nil and pending:CopyJsonSafe(record) or nil
-		if jsonSafeRecord == nil then return { ok = false, code = "AUTO_ARCHIVE_SERIALIZATION_INVALID" } end
+		if jsonSafeRecord == nil then
+			return { ok = false, code = "AUTO_ARCHIVE_SERIALIZATION_INVALID" }
+		end
 		local storage = _DataStorageService:GetUserDataStorage(profileCode)
 		local code = storage:SetAndWait(jsonSafeRecord.storageKey, _HttpService:JSONEncode(jsonSafeRecord))
-		if code ~= 0 then return { ok = false, code = "AUTO_ARCHIVE_SAVE_" .. tostring(code) } end
+		if code ~= 0 then
+			return { ok = false, code = "AUTO_ARCHIVE_SAVE_" .. tostring(code) }
+		end
 		job.snapshotStorageKey = jsonSafeRecord.storageKey
 		job.snapshotPurgeAtUtcMs = jsonSafeRecord.purgeAtUtcMs
 		job.snapshotRetained = true
@@ -115,28 +139,41 @@ script AutoSnapshotRetentionLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table LoadArchive(Entity owner, string storageKey)
+		-- Performs load archive within the script's declared authority.
 		local player = owner ~= nil and owner.PlayerComponent or nil
 		local profileCode = player ~= nil and (player.ProfileCode or "") or ""
-		if profileCode == "" or storageKey == nil or storageKey == "" then return nil end
+		if profileCode == "" or storageKey == nil or storageKey == "" then
+			return nil
+		end
 		local code, raw = _DataStorageService:GetUserDataStorage(profileCode):GetAndWait(storageKey)
-		if code ~= 0 or raw == nil or raw == "" then return nil end
+		if code ~= 0 or raw == nil or raw == "" then
+			return nil
+		end
 		return _HttpService:JSONDecode(raw)
 	end
 
 	@ExecSpace("ServerOnly")
 	method void TrimSummaryHistory(table history)
+		-- Performs trim summary history within the script's declared authority.
 		self:EnsurePolicy()
 		local rows = {}
 		for jobId, entry in pairs(history or {}) do
-			if jobId ~= "schemaVersion" then table.insert(rows, { jobId = jobId, completedAtUtcMs = entry.completedAtUtcMs or 0 }) end
+			if jobId ~= "schemaVersion" then
+				table.insert(rows, { jobId = jobId, completedAtUtcMs = entry.completedAtUtcMs or 0 })
+			end
 		end
-		if #rows <= self.MaxSummaryHistory then return end
+		if #rows <= self.MaxSummaryHistory then
+			return
+		end
 		table.sort(rows, function(a, b) return a.completedAtUtcMs < b.completedAtUtcMs end)
-		for index = 1, #rows - self.MaxSummaryHistory do history[rows[index].jobId] = nil end
+		for index = 1, #rows - self.MaxSummaryHistory do
+			history[rows[index].jobId] = nil
+		end
 	end
 
 	@ExecSpace("ServerOnly")
 	method table Cleanup(Entity owner, table data, integer nowUtcMs)
+		-- Performs cleanup within the script's declared authority.
 		self:EnsureBuckets(data)
 		local purged = 0
 		for jobId, record in pairs(data.autoSnapshotArchive) do
@@ -162,7 +199,9 @@ script AutoSnapshotRetentionLogic extends Logic
 			end
 		end
 		self:TrimSummaryHistory(data.autoResultHistory)
-		if purged > 0 then log("DE-GDD10 AUTO_SNAPSHOT_PURGED count=" .. tostring(purged) .. " now=" .. tostring(nowUtcMs)) end
+		if purged > 0 then
+			log("DE-GDD10 AUTO_SNAPSHOT_PURGED count=" .. tostring(purged) .. " now=" .. tostring(nowUtcMs))
+		end
 		return { schemaVersion = 1, changed = purged > 0, purgedCount = purged }
 	end
 

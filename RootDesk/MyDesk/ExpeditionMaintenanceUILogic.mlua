@@ -298,69 +298,125 @@ script ExpeditionMaintenanceUILogic extends Logic
 		self.Handlers = {}
 		self.RosterButtons = {}
 		self.Handlers.roster = {}
-		self.CharacterAvatar = _EntityService:GetEntityByPath("/ui/ExpeditionMaintenanceUI/ScreenRoot/Window/CharacterTab/AvatarPanel/CharacterAvatar")
-		if isvalid(self.CharacterAvatar) then self.CharacterAvatar.Enable = false end
+		local characterAvatarPath =
+			"/ui/ExpeditionMaintenanceUI/ScreenRoot/Window/CharacterTab/AvatarPanel/CharacterAvatar"
+		self.CharacterAvatar = _EntityService:GetEntityByPath(characterAvatarPath)
+		if isvalid(self.CharacterAvatar) then
+			self.CharacterAvatar.Enable = false
+		end
 		for index = 1, 30 do
-			local path = "/ui/ExpeditionMaintenanceUI/ScreenRoot/Window/CharacterRail/RosterScroll/RosterButton" .. string.format("%02d", index)
+			local path = "/ui/ExpeditionMaintenanceUI/ScreenRoot/Window/CharacterRail/RosterScroll/RosterButton"
+				.. string.format("%02d",
+				index)
 			local entity = _EntityService:GetEntityByPath(path)
 			if isvalid(entity) then
 				local rosterIndex = index
 				self.RosterButtons[index] = entity
-				self.Handlers.roster[index] = entity:ConnectEvent(ButtonClickEvent, function() self:SelectRosterIndex(rosterIndex) end)
+				self.Handlers.roster[index] = entity:ConnectEvent(ButtonClickEvent,
+					function() self:SelectRosterIndex(rosterIndex) end)
 			end
 		end
 		log("DE-MAINT UI_READY rosterButtons=" .. tostring(#self.RosterButtons))
 		self.Handlers.open = self.OpenButton.Entity:ConnectEvent(ButtonClickEvent, self.Open)
 		self.Handlers.close = self.CloseButton.Entity:ConnectEvent(ButtonClickEvent, self.Close)
-		self.Handlers.charTab = self.CharacterTabButton.Entity:ConnectEvent(ButtonClickEvent, function() self:SelectTab("CHARACTER") end)
-		self.Handlers.equipTab = self.EquipmentTabButton.Entity:ConnectEvent(ButtonClickEvent, function() self:SelectTab("EQUIPMENT") end)
-		self.Handlers.growthTab = self.GrowthTabButton.Entity:ConnectEvent(ButtonClickEvent, function() self:SelectTab("GROWTH") end)
-		self.Handlers.growthItemsTab = self.GrowthItemsTabButton.Entity:ConnectEvent(ButtonClickEvent, function() self:SelectTab("GROWTH_ITEMS") end)
-		self.Handlers.specialTab = self.SpecialTabButton.Entity:ConnectEvent(ButtonClickEvent, function() self:SelectTab("SPECIAL") end)
-		self.Handlers.raidSlot1 = self.RaidSlot1Button.Entity:ConnectEvent(ButtonClickEvent, function() self:CycleSpecialSlot("RAID", 1) end)
-		self.Handlers.raidSlot2 = self.RaidSlot2Button.Entity:ConnectEvent(ButtonClickEvent, function() self:CycleSpecialSlot("RAID", 2) end)
-		self.Handlers.raidSlot3 = self.RaidSlot3Button.Entity:ConnectEvent(ButtonClickEvent, function() self:CycleSpecialSlot("RAID", 3) end)
-		self.Handlers.raidSlot4 = self.RaidSlot4Button.Entity:ConnectEvent(ButtonClickEvent, function() self:CycleSpecialSlot("RAID", 4) end)
-		self.Handlers.championsASlot1 = self.ChampionsASlot1Button.Entity:ConnectEvent(ButtonClickEvent, function() self:CycleSpecialSlot("CHAMPIONS_A", 1) end)
-		self.Handlers.championsASlot2 = self.ChampionsASlot2Button.Entity:ConnectEvent(ButtonClickEvent, function() self:CycleSpecialSlot("CHAMPIONS_A", 2) end)
-		self.Handlers.championsASlot3 = self.ChampionsASlot3Button.Entity:ConnectEvent(ButtonClickEvent, function() self:CycleSpecialSlot("CHAMPIONS_A", 3) end)
-		self.Handlers.championsASlot4 = self.ChampionsASlot4Button.Entity:ConnectEvent(ButtonClickEvent, function() self:CycleSpecialSlot("CHAMPIONS_A", 4) end)
-		self.Handlers.championsBSlot1 = self.ChampionsBSlot1Button.Entity:ConnectEvent(ButtonClickEvent, function() self:CycleSpecialSlot("CHAMPIONS_B", 1) end)
-		self.Handlers.championsBSlot2 = self.ChampionsBSlot2Button.Entity:ConnectEvent(ButtonClickEvent, function() self:CycleSpecialSlot("CHAMPIONS_B", 2) end)
-		self.Handlers.championsBSlot3 = self.ChampionsBSlot3Button.Entity:ConnectEvent(ButtonClickEvent, function() self:CycleSpecialSlot("CHAMPIONS_B", 3) end)
-		self.Handlers.championsBSlot4 = self.ChampionsBSlot4Button.Entity:ConnectEvent(ButtonClickEvent, function() self:CycleSpecialSlot("CHAMPIONS_B", 4) end)
-		self.Handlers.raidSave = self.RaidSaveButton.Entity:ConnectEvent(ButtonClickEvent, function() self:SaveSpecialFormation("RAID") end)
-		self.Handlers.championsASave = self.ChampionsASaveButton.Entity:ConnectEvent(ButtonClickEvent, function() self:SaveSpecialFormation("CHAMPIONS_A") end)
-		self.Handlers.championsBSave = self.ChampionsBSaveButton.Entity:ConnectEvent(ButtonClickEvent, function() self:SaveSpecialFormation("CHAMPIONS_B") end)
-		self.Handlers.guardian = self.GuardianButton.Entity:ConnectEvent(ButtonClickEvent, function() self:CycleCharacter(-1) end)
+		self.Handlers.charTab = self.CharacterTabButton.Entity:ConnectEvent(ButtonClickEvent,
+			function() self:SelectTab("CHARACTER") end)
+		self.Handlers.equipTab = self.EquipmentTabButton.Entity:ConnectEvent(ButtonClickEvent,
+			function() self:SelectTab("EQUIPMENT") end)
+		self.Handlers.growthTab = self.GrowthTabButton.Entity:ConnectEvent(ButtonClickEvent,
+			function() self:SelectTab("GROWTH") end)
+		self.Handlers.growthItemsTab = self.GrowthItemsTabButton.Entity:ConnectEvent(ButtonClickEvent,
+			function() self:SelectTab("GROWTH_ITEMS") end)
+		self.Handlers.specialTab = self.SpecialTabButton.Entity:ConnectEvent(ButtonClickEvent,
+			function() self:SelectTab("SPECIAL") end)
+		self.Handlers.raidSlot1 = self.RaidSlot1Button.Entity:ConnectEvent(ButtonClickEvent,
+			function() self:CycleSpecialSlot("RAID",
+			1) end)
+		self.Handlers.raidSlot2 = self.RaidSlot2Button.Entity:ConnectEvent(ButtonClickEvent,
+			function() self:CycleSpecialSlot("RAID",
+			2) end)
+		self.Handlers.raidSlot3 = self.RaidSlot3Button.Entity:ConnectEvent(ButtonClickEvent,
+			function() self:CycleSpecialSlot("RAID",
+			3) end)
+		self.Handlers.raidSlot4 = self.RaidSlot4Button.Entity:ConnectEvent(ButtonClickEvent,
+			function() self:CycleSpecialSlot("RAID",
+			4) end)
+		self.Handlers.championsASlot1 = self.ChampionsASlot1Button.Entity:ConnectEvent(ButtonClickEvent,
+			function() self:CycleSpecialSlot("CHAMPIONS_A",
+			1) end)
+		self.Handlers.championsASlot2 = self.ChampionsASlot2Button.Entity:ConnectEvent(ButtonClickEvent,
+			function() self:CycleSpecialSlot("CHAMPIONS_A",
+			2) end)
+		self.Handlers.championsASlot3 = self.ChampionsASlot3Button.Entity:ConnectEvent(ButtonClickEvent,
+			function() self:CycleSpecialSlot("CHAMPIONS_A",
+			3) end)
+		self.Handlers.championsASlot4 = self.ChampionsASlot4Button.Entity:ConnectEvent(ButtonClickEvent,
+			function() self:CycleSpecialSlot("CHAMPIONS_A",
+			4) end)
+		self.Handlers.championsBSlot1 = self.ChampionsBSlot1Button.Entity:ConnectEvent(ButtonClickEvent,
+			function() self:CycleSpecialSlot("CHAMPIONS_B",
+			1) end)
+		self.Handlers.championsBSlot2 = self.ChampionsBSlot2Button.Entity:ConnectEvent(ButtonClickEvent,
+			function() self:CycleSpecialSlot("CHAMPIONS_B",
+			2) end)
+		self.Handlers.championsBSlot3 = self.ChampionsBSlot3Button.Entity:ConnectEvent(ButtonClickEvent,
+			function() self:CycleSpecialSlot("CHAMPIONS_B",
+			3) end)
+		self.Handlers.championsBSlot4 = self.ChampionsBSlot4Button.Entity:ConnectEvent(ButtonClickEvent,
+			function() self:CycleSpecialSlot("CHAMPIONS_B",
+			4) end)
+		self.Handlers.raidSave = self.RaidSaveButton.Entity:ConnectEvent(ButtonClickEvent,
+			function() self:SaveSpecialFormation("RAID") end)
+		self.Handlers.championsASave = self.ChampionsASaveButton.Entity:ConnectEvent(ButtonClickEvent,
+			function() self:SaveSpecialFormation("CHAMPIONS_A") end)
+		self.Handlers.championsBSave = self.ChampionsBSaveButton.Entity:ConnectEvent(ButtonClickEvent,
+			function() self:SaveSpecialFormation("CHAMPIONS_B") end)
+		self.Handlers.guardian = self.GuardianButton.Entity:ConnectEvent(ButtonClickEvent,
+			function() self:CycleCharacter(-1) end)
 		self.Handlers.scout = self.ScoutButton.Entity:ConnectEvent(ButtonClickEvent, function() self:CycleCharacter(0) end)
 		self.Handlers.mage = self.MageButton.Entity:ConnectEvent(ButtonClickEvent, function() self:CycleCharacter(1) end)
-		self.Handlers.weapon = self.WeaponItemButton.Entity:ConnectEvent(ButtonClickEvent, function() self:OpenEquipmentBrowser("WEAPON") end)
-		self.Handlers.armor = self.ArmorItemButton.Entity:ConnectEvent(ButtonClickEvent, function() self:OpenEquipmentBrowser("ARMOR") end)
-		self.Handlers.accessory = self.AccessoryItemButton.Entity:ConnectEvent(ButtonClickEvent, function() self:OpenEquipmentBrowser("ACCESSORY") end)
+		self.Handlers.weapon = self.WeaponItemButton.Entity:ConnectEvent(ButtonClickEvent,
+			function() self:OpenEquipmentBrowser("WEAPON") end)
+		self.Handlers.armor = self.ArmorItemButton.Entity:ConnectEvent(ButtonClickEvent,
+			function() self:OpenEquipmentBrowser("ARMOR") end)
+		self.Handlers.accessory = self.AccessoryItemButton.Entity:ConnectEvent(ButtonClickEvent,
+			function() self:OpenEquipmentBrowser("ACCESSORY") end)
 		self.Handlers.equip = self.EquipButton.Entity:ConnectEvent(ButtonClickEvent, self.EquipSelected)
 		self.Handlers.unequip = self.UnequipButton.Entity:ConnectEvent(ButtonClickEvent, self.UnequipSelected)
 		self.Handlers.dismantle = self.DismantleButton.Entity:ConnectEvent(ButtonClickEvent, self.DismantleSelected)
 		self.Handlers.growthPolicy = self.GrowthPolicyButton.Entity:ConnectEvent(ButtonClickEvent, self.ResolvePendingGrowth)
-		self.Handlers.balancedPolicy = self.BalancedPolicyButton.Entity:ConnectEvent(ButtonClickEvent, function() self:SelectPresetPolicy("BALANCED") end)
-		self.Handlers.offensePolicy = self.OffensePolicyButton.Entity:ConnectEvent(ButtonClickEvent, function() self:SelectPresetPolicy("OFFENSE") end)
-		self.Handlers.survivalPolicy = self.SurvivalPolicyButton.Entity:ConnectEvent(ButtonClickEvent, function() self:SelectPresetPolicy("SURVIVAL") end)
-		self.Handlers.explorationPolicy = self.ExplorationPolicyButton.Entity:ConnectEvent(ButtonClickEvent, function() self:SelectPresetPolicy("EXPLORATION") end)
-		self.Handlers.farmingPolicy = self.FarmingPolicyButton.Entity:ConnectEvent(ButtonClickEvent, function() self:SelectPresetPolicy("FARMING") end)
-		self.Handlers.inheritanceBooster = self.InheritanceBoosterButton.Entity:ConnectEvent(ButtonClickEvent, self.ToggleInheritanceBooster)
+		self.Handlers.balancedPolicy = self.BalancedPolicyButton.Entity:ConnectEvent(ButtonClickEvent,
+			function() self:SelectPresetPolicy("BALANCED") end)
+		self.Handlers.offensePolicy = self.OffensePolicyButton.Entity:ConnectEvent(ButtonClickEvent,
+			function() self:SelectPresetPolicy("OFFENSE") end)
+		self.Handlers.survivalPolicy = self.SurvivalPolicyButton.Entity:ConnectEvent(ButtonClickEvent,
+			function() self:SelectPresetPolicy("SURVIVAL") end)
+		self.Handlers.explorationPolicy = self.ExplorationPolicyButton.Entity:ConnectEvent(ButtonClickEvent,
+			function() self:SelectPresetPolicy("EXPLORATION") end)
+		self.Handlers.farmingPolicy = self.FarmingPolicyButton.Entity:ConnectEvent(ButtonClickEvent,
+			function() self:SelectPresetPolicy("FARMING") end)
+		self.Handlers.inheritanceBooster = self.InheritanceBoosterButton.Entity:ConnectEvent(ButtonClickEvent,
+			self.ToggleInheritanceBooster)
 		self.Handlers.customSave = self.CustomSaveButton.Entity:ConnectEvent(ButtonClickEvent, self.HandleCustomPolicyButton)
 		self.Handlers.customBack = self.CustomBackButton.Entity:ConnectEvent(ButtonClickEvent, self.CloseCustomPolicyEditor)
-		self.Handlers.strPolicy = self.StrPolicyButton.Entity:ConnectEvent(ButtonClickEvent, function() self:SelectCustomStat("str") end)
-		self.Handlers.agiPolicy = self.AgiPolicyButton.Entity:ConnectEvent(ButtonClickEvent, function() self:SelectCustomStat("agi") end)
-		self.Handlers.intPolicy = self.IntPolicyButton.Entity:ConnectEvent(ButtonClickEvent, function() self:SelectCustomStat("int") end)
-		self.Handlers.vitPolicy = self.VitPolicyButton.Entity:ConnectEvent(ButtonClickEvent, function() self:SelectCustomStat("vit") end)
-		self.Handlers.sensePolicy = self.SensePolicyButton.Entity:ConnectEvent(ButtonClickEvent, function() self:SelectCustomStat("sense") end)
-		self.Handlers.luckPolicy = self.LuckPolicyButton.Entity:ConnectEvent(ButtonClickEvent, function() self:SelectCustomStat("luck") end)
+		self.Handlers.strPolicy = self.StrPolicyButton.Entity:ConnectEvent(ButtonClickEvent,
+			function() self:SelectCustomStat("str") end)
+		self.Handlers.agiPolicy = self.AgiPolicyButton.Entity:ConnectEvent(ButtonClickEvent,
+			function() self:SelectCustomStat("agi") end)
+		self.Handlers.intPolicy = self.IntPolicyButton.Entity:ConnectEvent(ButtonClickEvent,
+			function() self:SelectCustomStat("int") end)
+		self.Handlers.vitPolicy = self.VitPolicyButton.Entity:ConnectEvent(ButtonClickEvent,
+			function() self:SelectCustomStat("vit") end)
+		self.Handlers.sensePolicy = self.SensePolicyButton.Entity:ConnectEvent(ButtonClickEvent,
+			function() self:SelectCustomStat("sense") end)
+		self.Handlers.luckPolicy = self.LuckPolicyButton.Entity:ConnectEvent(ButtonClickEvent,
+			function() self:SelectCustomStat("luck") end)
 		if isvalid(self.SkillStoneButton) then
 			self.Handlers.skillStone = self.SkillStoneButton.Entity:ConnectEvent(ButtonClickEvent, self.UseAvailableSkillStone)
 		end
 		if isvalid(self.FragmentExchangeButton) then
-			self.Handlers.fragmentExchange = self.FragmentExchangeButton.Entity:ConnectEvent(ButtonClickEvent, self.ExchangeAvailableFragments)
+			self.Handlers.fragmentExchange = self.FragmentExchangeButton.Entity:ConnectEvent(ButtonClickEvent,
+				self.ExchangeAvailableFragments)
 		end
 		if isvalid(self.EngravingButton) then
 			self.Handlers.engraving = self.EngravingButton.Entity:ConnectEvent(ButtonClickEvent, self.ApplyAvailableEngraving)
@@ -369,7 +425,8 @@ script ExpeditionMaintenanceUILogic extends Logic
 			self.Handlers.awakening = self.AwakeningButton.Entity:ConnectEvent(ButtonClickEvent, self.UseAvailableAwakeningStone)
 		end
 		if isvalid(self.InjuryRemedyButton) then
-			self.Handlers.injuryRemedy = self.InjuryRemedyButton.Entity:ConnectEvent(ButtonClickEvent, self.UseAvailableInjuryRemedy)
+			self.Handlers.injuryRemedy = self.InjuryRemedyButton.Entity:ConnectEvent(ButtonClickEvent,
+				self.UseAvailableInjuryRemedy)
 		end
 		self.Handlers.growthItemSlots = {}
 		for index = 1, 40 do
@@ -395,12 +452,19 @@ script ExpeditionMaintenanceUILogic extends Logic
 		self.ScreenRoot.Enable = true
 		self.SnapshotLoadSerial += 1
 		self.AvatarApplySerial += 1
-		if self.AvatarSettleTimerId > 0 then _TimerService:ClearTimer(self.AvatarSettleTimerId) self.AvatarSettleTimerId = 0 end
-		if isvalid(self.CharacterAvatar) then self.CharacterAvatar.Enable = false end
+		if self.AvatarSettleTimerId > 0 then
+			_TimerService:ClearTimer(self.AvatarSettleTimerId)
+			self.AvatarSettleTimerId = 0
+		end
+		if isvalid(self.CharacterAvatar) then
+			self.CharacterAvatar.Enable = false
+		end
 		self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.maintenance.005")
 		if self.Bridge == nil then
 			local player = _UserService.LocalPlayer
-			if isvalid(player) then self.Bridge = player:GetComponent("script.GameRequestBridgeComponent") end
+			if isvalid(player) then
+				self.Bridge = player:GetComponent("script.GameRequestBridgeComponent")
+			end
 		end
 		if self.Bridge ~= nil then
 			self.Bridge:RequestLoadCached("ui-open-" .. _UtilLogic:NewGuid(), false)
@@ -424,8 +488,13 @@ script ExpeditionMaintenanceUILogic extends Logic
 		self.ReturnRoute = "PRODUCT_HOME"
 		self.SnapshotLoadSerial += 1
 		self.AvatarApplySerial += 1
-		if self.AvatarSettleTimerId > 0 then _TimerService:ClearTimer(self.AvatarSettleTimerId) self.AvatarSettleTimerId = 0 end
-		if isvalid(self.CharacterAvatar) then self.CharacterAvatar.Enable = false end
+		if self.AvatarSettleTimerId > 0 then
+			_TimerService:ClearTimer(self.AvatarSettleTimerId)
+			self.AvatarSettleTimerId = 0
+		end
+		if isvalid(self.CharacterAvatar) then
+			self.CharacterAvatar.Enable = false
+		end
 		self.ScreenRoot.Enable = false
 		if returnRoute == "DISPATCH" then
 			_UIScreenStateLogic:Navigate("RETURN_DUNGEON_EXPEDITION", "")
@@ -437,7 +506,9 @@ script ExpeditionMaintenanceUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void SelectTab(string tab)
 		-- Switches one management content page and hides the character rail on the full-width special page.
-		if tab ~= "EQUIPMENT" then self.EquipmentBrowseSlot = "" end
+		if tab ~= "EQUIPMENT" then
+			self.EquipmentBrowseSlot = ""
+		end
 		self:SetTabVisual(self.CharacterTabButton, tab == "CHARACTER")
 		self:SetTabVisual(self.EquipmentTabButton, tab == "EQUIPMENT")
 		self:SetTabVisual(self.GrowthTabButton, tab == "GROWTH")
@@ -449,32 +520,48 @@ script ExpeditionMaintenanceUILogic extends Logic
 		self.GrowthItemsTab.Enable = tab == "GROWTH_ITEMS"
 		self.SpecialTab.Enable = tab == "SPECIAL"
 		self.CharacterRail.Enable = tab ~= "SPECIAL"
-		if tab == "EQUIPMENT" then self:RefreshRosterButtons() end
-		if tab == "GROWTH" then self:RenderGrowth() end
-		if tab == "GROWTH_ITEMS" then self:RenderGrowthItems() end
-		if tab == "SPECIAL" then self:RenderSpecialFormations() end
+		if tab == "EQUIPMENT" then
+			self:RefreshRosterButtons()
+		end
+		if tab == "GROWTH" then
+			self:RenderGrowth()
+		end
+		if tab == "GROWTH_ITEMS" then
+			self:RenderGrowthItems()
+		end
+		if tab == "SPECIAL" then
+			self:RenderSpecialFormations()
+		end
 	end
 
 	@ExecSpace("ClientOnly")
 	method void SetTabVisual(ButtonComponent button, boolean selected)
+		-- Updates client presentation state for set tab visual.
 		_ExpeditionMaintenancePresenterLogic:SetSelectionVisual(button, selected)
 	end
 
 	@ExecSpace("ClientOnly")
 	method table GetSpecialFormation(string formationKind)
+		-- Returns special formation for the current caller.
 		return _ExpeditionMaintenanceRosterPolicyLogic:GetSpecialFormation(self.Snapshot, formationKind)
 	end
 
 	@ExecSpace("ClientOnly")
 	method void InitializeSpecialSelections()
-		if self.SpecialSelections ~= nil or self.Snapshot == nil then return end
+		-- Updates client presentation state for initialize special selections.
+		if self.SpecialSelections ~= nil or self.Snapshot == nil then
+			return
+		end
 		self.SpecialSelections = _ExpeditionMaintenanceRosterPolicyLogic:InitializeSpecialSelections(self.Snapshot)
 	end
 
 	@ExecSpace("ClientOnly")
 	method void CycleSpecialSlot(string formationKind, integer slotIndex)
+		-- Updates client presentation state for cycle special slot.
 		self:InitializeSpecialSelections()
-		if self.SpecialSelections == nil then return end
+		if self.SpecialSelections == nil then
+			return
+		end
 		local result = _ExpeditionMaintenanceRosterPolicyLogic:CycleSpecialSlot(
 			self.Snapshot, self.SpecialSelections, formationKind, slotIndex)
 		if result.changed then
@@ -488,6 +575,7 @@ script ExpeditionMaintenanceUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void SetSpecialSlotLabels(string formationKind, table buttons)
+		-- Updates client presentation state for set special slot labels.
 		local labels = _ExpeditionMaintenanceRosterPolicyLogic:BuildSpecialSlotLabels(
 			self.Snapshot, self.SpecialSelections, formationKind)
 		_ExpeditionMaintenancePresenterLogic:ApplySpecialSlotLabels(labels, buttons)
@@ -495,9 +583,14 @@ script ExpeditionMaintenanceUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void RenderSpecialFormations()
-		if self.Snapshot == nil then return end
+		-- Updates client presentation state for render special formations.
+		if self.Snapshot == nil then
+			return
+		end
 		self:InitializeSpecialSelections()
-		if self.SpecialSelections == nil then return end
+		if self.SpecialSelections == nil then
+			return
+		end
 		local dto = _ExpeditionMaintenanceRosterPolicyLogic:BuildSpecialView(self.Snapshot, self.SpecialSelections)
 		_ExpeditionMaintenancePresenterLogic:ApplySpecialView(dto, {
 			raidButtons = { self.RaidSlot1Button, self.RaidSlot2Button, self.RaidSlot3Button, self.RaidSlot4Button },
@@ -512,6 +605,7 @@ script ExpeditionMaintenanceUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void SaveSpecialFormation(string formationKind)
+		-- Updates client presentation state for save special formation.
 		self:InitializeSpecialSelections()
 		local result = _ExpeditionMaintenanceActionControllerLogic:SaveSpecialFormation(
 			self.Bridge, self.Snapshot, self.SpecialSelections, formationKind, self.StatusText)
@@ -519,8 +613,14 @@ script ExpeditionMaintenanceUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void SelectCharacter(string characterId)
+		-- Updates client presentation state for select character.
 		self.SelectedCharacterId = characterId
-		for index, id in ipairs(self.CharacterIds or {}) do if id == characterId then self.CharacterIndex = index break end end
+		for index, id in ipairs(self.CharacterIds or {}) do
+			if id == characterId then
+				self.CharacterIndex = index
+				break
+			end
+		end
 		self.CustomCharacterId = ""
 		self.PolicyEditorMode = "PRESET"
 		self.EquipmentBrowseSlot = ""
@@ -529,6 +629,7 @@ script ExpeditionMaintenanceUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void RefreshDynamicSelections()
+		-- Updates client presentation state for refresh dynamic selections.
 		local selection = _ExpeditionMaintenanceRosterPolicyLogic:BuildDynamicSelections(
 			self.Snapshot, self.SelectedCharacterId, self.SelectedItemId, self.SelectedSlot)
 		self.CharacterIds = selection.characterIds
@@ -544,20 +645,26 @@ script ExpeditionMaintenanceUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void SelectRosterIndex(integer index)
+		-- Updates client presentation state for select roster index.
 		if self.EquipmentBrowseSlot ~= "" then
 			local ids = self.ItemIdsBySlot ~= nil and self.ItemIdsBySlot[self.EquipmentBrowseSlot] or nil
 			local itemId = ids ~= nil and ids[index] or nil
-			if itemId == nil or itemId == "" then return end
+			if itemId == nil or itemId == "" then
+				return
+			end
 			self:SelectItem(itemId, self.EquipmentBrowseSlot)
 			return
 		end
-		if self.CharacterIds == nil or self.CharacterIds[index] == nil then return end
+		if self.CharacterIds == nil or self.CharacterIds[index] == nil then
+			return
+		end
 		self.CharacterIndex = index
 		self:SelectCharacter(self.CharacterIds[index])
 	end
 
 	@ExecSpace("ClientOnly")
 	method void RefreshRosterButtons()
+		-- Updates client presentation state for refresh roster buttons.
 		if self.EquipmentBrowseSlot ~= "" then
 			local ids = self.ItemIdsBySlot ~= nil and self.ItemIdsBySlot[self.EquipmentBrowseSlot] or {}
 			local entries = _ExpeditionMaintenanceRosterPolicyLogic:BuildItemRosterEntries(
@@ -572,7 +679,10 @@ script ExpeditionMaintenanceUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void CycleCharacter(integer direction)
-		if self.CharacterIds == nil or #self.CharacterIds == 0 then return end
+		-- Updates client presentation state for cycle character.
+		if self.CharacterIds == nil or #self.CharacterIds == 0 then
+			return
+		end
 		self.EquipmentBrowseSlot = ""
 		self.CharacterIndex = _ExpeditionMaintenanceRosterPolicyLogic:CycleCharacterIndex(
 			self.CharacterIds, self.CharacterIndex, direction)
@@ -617,6 +727,7 @@ script ExpeditionMaintenanceUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void SelectItem(string itemId, string slot)
+		-- Updates client presentation state for select item.
 		self.SelectedItemId = itemId
 		self.SelectedSlot = slot
 		self.EquipmentBrowseSlot = slot
@@ -626,154 +737,217 @@ script ExpeditionMaintenanceUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method table FindCharacter()
+		-- Returns character for the current caller.
 		return _ExpeditionMaintenanceRosterPolicyLogic:FindCharacter(self.Snapshot, self.SelectedCharacterId)
 	end
 
 	@ExecSpace("ClientOnly")
 	method string CharacterDisplayName(table character)
+		-- Updates client presentation state for character display name.
 		return _ExpeditionMaintenanceRosterPolicyLogic:CharacterDisplayName(character)
 	end
 
 	@ExecSpace("ClientOnly")
 	method string CharacterNameById(string characterId)
+		-- Updates client presentation state for character name by id.
 		return _ExpeditionMaintenanceRosterPolicyLogic:CharacterNameById(self.Snapshot, characterId)
 	end
 
 	@ExecSpace("ClientOnly")
 	method string InjuryLabel(string injury)
+		-- Updates client presentation state for injury label.
 		return _ExpeditionMaintenanceRosterPolicyLogic:InjuryLabel(injury)
 	end
 
 	@ExecSpace("ClientOnly")
 	method string SlotLabel(string slot)
+		-- Updates client presentation state for slot label.
 		return _ExpeditionMaintenanceRosterPolicyLogic:SlotLabel(slot)
 	end
 
 	@ExecSpace("ClientOnly")
 	method string EquipmentDisplayName(table item)
+		-- Updates client presentation state for equipment display name.
 		return _ExpeditionMaintenanceRosterPolicyLogic:EquipmentDisplayName(item)
 	end
 
 	@ExecSpace("ClientOnly")
 	method string PolicyLabel(string policy)
+		-- Updates client presentation state for policy label.
 		return _ExpeditionMaintenanceRosterPolicyLogic:PolicyLabel(policy)
 	end
 
 	@ExecSpace("ClientOnly")
 	method string StatLabel(string stat)
+		-- Updates client presentation state for stat label.
 		return _ExpeditionMaintenanceRosterPolicyLogic:StatLabel(stat)
 	end
 
 	@ExecSpace("ClientOnly")
 	method integer StackableCount(string itemId)
+		-- Updates client presentation state for stackable count.
 		return _ExpeditionMaintenanceRosterPolicyLogic:StackableCount(self.Snapshot, itemId)
 	end
 
 	@ExecSpace("ClientOnly")
 	method table GetSkillRuleSnapshot()
+		-- Returns skill rule snapshot for the current caller.
 		return _ExpeditionMaintenanceGrowthItemPolicyLogic:GetSkillRuleSnapshot(self.Snapshot)
 	end
 
 	@ExecSpace("ClientOnly")
 	method integer ResolveUnlockedSkillSlotCount(integer level)
+		-- Updates client presentation state for resolve unlocked skill slot count.
 		return _ExpeditionMaintenanceGrowthItemPolicyLogic:ResolveUnlockedSkillSlotCount(self.Snapshot, level)
 	end
 
 	@ExecSpace("ClientOnly")
 	method integer FragmentBalance(table character, table rule)
+		-- Updates client presentation state for fragment balance.
 		return _ExpeditionMaintenanceGrowthItemPolicyLogic:FragmentBalance(self.Snapshot, character, rule)
 	end
 
 	@ExecSpace("ClientOnly")
 	method string FindOwnedSkillStone()
+		-- Returns owned skill stone for the current caller.
 		return _ExpeditionMaintenanceGrowthItemPolicyLogic:FindOwnedSkillStone(self.Snapshot)
 	end
 
 	@ExecSpace("ClientOnly")
 	method string SkillStoneReplaceSlot(table character)
+		-- Updates client presentation state for skill stone replace slot.
 		return _ExpeditionMaintenanceGrowthItemPolicyLogic:SkillStoneReplaceSlot(self.Snapshot, character)
 	end
 
 	@ExecSpace("ClientOnly")
 	method table FindFragmentExchange(table character)
+		-- Returns fragment exchange for the current caller.
 		return _ExpeditionMaintenanceGrowthItemPolicyLogic:FindFragmentExchange(self.Snapshot, character)
 	end
 
 	@ExecSpace("ClientOnly")
 	method table FindEngravingCandidate()
+		-- Returns engraving candidate for the current caller.
 		return _ExpeditionMaintenanceGrowthItemPolicyLogic:FindEngravingCandidate(
 			self.Snapshot, self.SelectedCharacterId, self.SelectedItemId)
 	end
 
 	@ExecSpace("ClientOnly")
 	method string FindAwakeningTier(table character)
+		-- Returns awakening tier for the current caller.
 		return _ExpeditionMaintenanceGrowthItemPolicyLogic:FindAwakeningTier(self.Snapshot, character)
 	end
 
 	@ExecSpace("ClientOnly")
 	method void RenderDamageReduction()
+		-- Updates client presentation state for render damage reduction.
 		self.DamageReductionText.Text = _ExpeditionMaintenanceGrowthItemPolicyLogic:BuildDamageReductionText(
 			self.Snapshot, self.SelectedCharacterId)
 	end
 
 	@ExecSpace("ClientOnly")
 	method ButtonComponent GetGrowthItemSlotButton(integer index)
-		if index == 1 then return self.GrowthItemSlot1
-		elseif index == 2 then return self.GrowthItemSlot2
-		elseif index == 3 then return self.GrowthItemSlot3
-		elseif index == 4 then return self.GrowthItemSlot4
-		elseif index == 5 then return self.GrowthItemSlot5
-		elseif index == 6 then return self.GrowthItemSlot6
-		elseif index == 7 then return self.GrowthItemSlot7
-		elseif index == 8 then return self.GrowthItemSlot8
-		elseif index == 9 then return self.GrowthItemSlot9
-		elseif index == 10 then return self.GrowthItemSlot10
-		elseif index == 11 then return self.GrowthItemSlot11
-		elseif index == 12 then return self.GrowthItemSlot12
-		elseif index == 13 then return self.GrowthItemSlot13
-		elseif index == 14 then return self.GrowthItemSlot14
-		elseif index == 15 then return self.GrowthItemSlot15
-		elseif index == 16 then return self.GrowthItemSlot16
-		elseif index == 17 then return self.GrowthItemSlot17
-		elseif index == 18 then return self.GrowthItemSlot18
-		elseif index == 19 then return self.GrowthItemSlot19
-		elseif index == 20 then return self.GrowthItemSlot20
-		elseif index == 21 then return self.GrowthItemSlot21
-		elseif index == 22 then return self.GrowthItemSlot22
-		elseif index == 23 then return self.GrowthItemSlot23
-		elseif index == 24 then return self.GrowthItemSlot24
-		elseif index == 25 then return self.GrowthItemSlot25
-		elseif index == 26 then return self.GrowthItemSlot26
-		elseif index == 27 then return self.GrowthItemSlot27
-		elseif index == 28 then return self.GrowthItemSlot28
-		elseif index == 29 then return self.GrowthItemSlot29
-		elseif index == 30 then return self.GrowthItemSlot30
-		elseif index == 31 then return self.GrowthItemSlot31
-		elseif index == 32 then return self.GrowthItemSlot32
-		elseif index == 33 then return self.GrowthItemSlot33
-		elseif index == 34 then return self.GrowthItemSlot34
-		elseif index == 35 then return self.GrowthItemSlot35
-		elseif index == 36 then return self.GrowthItemSlot36
-		elseif index == 37 then return self.GrowthItemSlot37
-		elseif index == 38 then return self.GrowthItemSlot38
-		elseif index == 39 then return self.GrowthItemSlot39
-		elseif index == 40 then return self.GrowthItemSlot40
+		-- Returns growth item slot button for the current caller.
+		if index == 1 then
+		return self.GrowthItemSlot1
+		elseif index == 2 then
+		return self.GrowthItemSlot2
+		elseif index == 3 then
+		return self.GrowthItemSlot3
+		elseif index == 4 then
+		return self.GrowthItemSlot4
+		elseif index == 5 then
+		return self.GrowthItemSlot5
+		elseif index == 6 then
+		return self.GrowthItemSlot6
+		elseif index == 7 then
+		return self.GrowthItemSlot7
+		elseif index == 8 then
+		return self.GrowthItemSlot8
+		elseif index == 9 then
+		return self.GrowthItemSlot9
+		elseif index == 10 then
+		return self.GrowthItemSlot10
+		elseif index == 11 then
+		return self.GrowthItemSlot11
+		elseif index == 12 then
+		return self.GrowthItemSlot12
+		elseif index == 13 then
+		return self.GrowthItemSlot13
+		elseif index == 14 then
+		return self.GrowthItemSlot14
+		elseif index == 15 then
+		return self.GrowthItemSlot15
+		elseif index == 16 then
+		return self.GrowthItemSlot16
+		elseif index == 17 then
+		return self.GrowthItemSlot17
+		elseif index == 18 then
+		return self.GrowthItemSlot18
+		elseif index == 19 then
+		return self.GrowthItemSlot19
+		elseif index == 20 then
+		return self.GrowthItemSlot20
+		elseif index == 21 then
+		return self.GrowthItemSlot21
+		elseif index == 22 then
+		return self.GrowthItemSlot22
+		elseif index == 23 then
+		return self.GrowthItemSlot23
+		elseif index == 24 then
+		return self.GrowthItemSlot24
+		elseif index == 25 then
+		return self.GrowthItemSlot25
+		elseif index == 26 then
+		return self.GrowthItemSlot26
+		elseif index == 27 then
+		return self.GrowthItemSlot27
+		elseif index == 28 then
+		return self.GrowthItemSlot28
+		elseif index == 29 then
+		return self.GrowthItemSlot29
+		elseif index == 30 then
+		return self.GrowthItemSlot30
+		elseif index == 31 then
+		return self.GrowthItemSlot31
+		elseif index == 32 then
+		return self.GrowthItemSlot32
+		elseif index == 33 then
+		return self.GrowthItemSlot33
+		elseif index == 34 then
+		return self.GrowthItemSlot34
+		elseif index == 35 then
+		return self.GrowthItemSlot35
+		elseif index == 36 then
+		return self.GrowthItemSlot36
+		elseif index == 37 then
+		return self.GrowthItemSlot37
+		elseif index == 38 then
+		return self.GrowthItemSlot38
+		elseif index == 39 then
+		return self.GrowthItemSlot39
+		elseif index == 40 then
+		return self.GrowthItemSlot40
 		end
 		return nil
 	end
 
 	@ExecSpace("ClientOnly")
 	method table GetGrowthItemSlotButtons()
+		-- Returns growth item slot buttons for the current caller.
 		local buttons = {}
 		for index = 1, 40 do
 			local button = self:GetGrowthItemSlotButton(index)
-			if isvalid(button) then table.insert(buttons, button) end
+			if isvalid(button) then
+				table.insert(buttons, button)
+			end
 		end
 		return buttons
 	end
 
 	@ExecSpace("ClientOnly")
 	method table BuildGrowthItemsPresenterView()
+		-- Builds growth items presenter view from validated input without changing authority.
 		return {
 			inventoryText = self.GrowthItemsInventoryText, detailText = self.GrowthItemsDetailText,
 			skillStoneButton = self.SkillStoneButton, fragmentButton = self.FragmentExchangeButton,
@@ -787,12 +961,19 @@ script ExpeditionMaintenanceUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void RenderGrowthItems()
-		if self.Snapshot == nil then return end
+		-- Updates client presentation state for render growth items.
+		if self.Snapshot == nil then
+			return
+		end
 		local character = self:FindCharacter()
-		if character == nil then return end
+		if character == nil then
+			return
+		end
 		local dto = _ExpeditionMaintenanceGrowthItemPolicyLogic:BuildGrowthItemView(
 			self.Snapshot, character, self.SelectedCharacterId, self.SelectedItemId)
-		if dto == nil then return end
+		if dto == nil then
+			return
+		end
 		if dto.slots ~= nil and #dto.slots > 0 then
 			self.SelectedGrowthSlotIndex = math.max(1, math.min(self.SelectedGrowthSlotIndex, #dto.slots))
 		else
@@ -805,6 +986,7 @@ script ExpeditionMaintenanceUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void SelectGrowthSlot(integer index)
+		-- Updates client presentation state for select growth slot.
 		self.SelectedGrowthSlotIndex = index
 		if self.GrowthSlotDtos ~= nil then
 			self.GrowthSlotDtos.selectedSlotIndex = index
@@ -816,6 +998,7 @@ script ExpeditionMaintenanceUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void UseSelectedGrowthItem()
+		-- Updates client presentation state for use selected growth item.
 		local slots = self.GrowthSlotDtos ~= nil and self.GrowthSlotDtos.slots or nil
 		local slot = slots ~= nil and slots[self.SelectedGrowthSlotIndex] or nil
 		local result = _ExpeditionMaintenanceActionControllerLogic:UseSelectedGrowthSlot(
@@ -825,39 +1008,49 @@ script ExpeditionMaintenanceUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void UseAvailableSkillStone()
+		-- Updates client presentation state for use available skill stone.
 		local result = _ExpeditionMaintenanceActionControllerLogic:UseAvailableSkillStone(
 			self.Bridge, self.Snapshot, self:FindCharacter(), self.StatusText)
 	end
 
 	@ExecSpace("ClientOnly")
 	method void ExchangeAvailableFragments()
+		-- Updates client presentation state for exchange available fragments.
 		local result = _ExpeditionMaintenanceActionControllerLogic:ExchangeAvailableFragments(
 			self.Bridge, self.Snapshot, self:FindCharacter(), self.StatusText)
 	end
 
 	@ExecSpace("ClientOnly")
 	method void ApplyAvailableEngraving()
+		-- Updates client presentation state for apply available engraving.
 		local result = _ExpeditionMaintenanceActionControllerLogic:ApplyAvailableEngraving(
 			self.Bridge, self.Snapshot, self.SelectedCharacterId, self.SelectedItemId, self.StatusText)
 	end
 
 	@ExecSpace("ClientOnly")
 	method void UseAvailableAwakeningStone()
+		-- Updates client presentation state for use available awakening stone.
 		local result = _ExpeditionMaintenanceActionControllerLogic:UseAvailableAwakeningStone(
 			self.Bridge, self.Snapshot, self:FindCharacter(), self.StatusText)
 	end
 
 	@ExecSpace("ClientOnly")
 	method void UseAvailableInjuryRemedy()
+		-- Updates client presentation state for use available injury remedy.
 		local result = _ExpeditionMaintenanceActionControllerLogic:UseAvailableInjuryRemedy(
 			self.Bridge, self:FindCharacter(), self.StatusText)
 	end
 
 	@ExecSpace("ClientOnly")
 	method void Render()
-		if self.Snapshot == nil then return end
+		-- Updates client presentation state for render.
+		if self.Snapshot == nil then
+			return
+		end
 		local character = self:FindCharacter()
-		if character == nil then return end
+		if character == nil then
+			return
+		end
 		local dto = _ExpeditionMaintenanceRosterPolicyLogic:BuildMainView(
 			self.Snapshot, self.SelectedCharacterId, self.SelectedItemId,
 			self.CharacterIds, self.CharacterIndex, self.ItemIdsBySlot, self.ItemIndexBySlot)
@@ -882,18 +1075,25 @@ script ExpeditionMaintenanceUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void PrepareCharacterAvatar(table appearance)
-		if not isvalid(self.CharacterAvatar) or appearance == nil then return end
+		-- Updates client presentation state for prepare character avatar.
+		if not isvalid(self.CharacterAvatar) or appearance == nil then
+			return
+		end
 		self.AvatarApplySerial += 1
 		local requestSerial = self.AvatarApplySerial
 		_AvatarAppearanceUILogic:PreloadAppearance(appearance, function(loaded)
-			if requestSerial ~= self.AvatarApplySerial or not self.ScreenRoot.Enable then return end
+			if requestSerial ~= self.AvatarApplySerial or not self.ScreenRoot.Enable then
+				return
+			end
 			self.CharacterAvatar.Enable = false
 			if not loaded then
 				self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.maintenance.087")
 				return
 			end
 			_AvatarAppearanceUILogic:Apply(self.CharacterAvatar, appearance)
-			if self.AvatarSettleTimerId > 0 then _TimerService:ClearTimer(self.AvatarSettleTimerId) end
+			if self.AvatarSettleTimerId > 0 then
+				_TimerService:ClearTimer(self.AvatarSettleTimerId)
+			end
 			local settleSeconds = _UIPresentationRuleCatalogLogic:GetNumber("MAINTENANCE_AVATAR_SETTLE_SECONDS")
 			self.AvatarSettleTimerId = _TimerService:SetTimerOnce(function()
 				self.AvatarSettleTimerId = 0
@@ -906,18 +1106,23 @@ script ExpeditionMaintenanceUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method string DisplayItem(string value)
+		-- Updates client presentation state for display item.
 		return _ExpeditionMaintenanceRosterPolicyLogic:DisplayItem(self.Snapshot, value)
 	end
 
 	@ExecSpace("ClientOnly")
 	method string GetSelectedWeaponAttackType()
+		-- Returns selected weapon attack type for the current caller.
 		return _ExpeditionMaintenanceRosterPolicyLogic:GetSelectedWeaponAttackType(
 			self.Snapshot, self.SelectedCharacterId)
 	end
 
 	@ExecSpace("ClientOnly")
 	method void EnsureCustomGroups(table character)
-		if self.CustomCharacterId == character.characterId and self.CustomGroups ~= nil then return end
+		-- Ensures the custom groups contract is loaded and valid before use.
+		if self.CustomCharacterId == character.characterId and self.CustomGroups ~= nil then
+			return
+		end
 		self.CustomCharacterId = character.characterId
 		self.CustomGroups = _ExpeditionMaintenanceGrowthPolicyLogic:ResolveCustomGroups(
 			self.Snapshot, character, self:GetSelectedWeaponAttackType())
@@ -925,18 +1130,23 @@ script ExpeditionMaintenanceUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method string GroupLabel(string group)
+		-- Updates client presentation state for group label.
 		return _ExpeditionMaintenanceGrowthPolicyLogic:GroupLabel(group)
 	end
 
 	@ExecSpace("ClientOnly")
 	method void SetPolicyButtonText(ButtonComponent button, string label, string key)
+		-- Updates client presentation state for set policy button text.
 		button.Entity.TextGUIRendererComponent.Text = label .. " · " .. self:GroupLabel(self.CustomGroups[key])
 	end
 
 	@ExecSpace("ClientOnly")
 	method void RenderGrowth()
+		-- Updates client presentation state for render growth.
 		local character = self:FindCharacter()
-		if character == nil then return end
+		if character == nil then
+			return
+		end
 		self:EnsureCustomGroups(character)
 		local dto = _ExpeditionMaintenanceGrowthPolicyLogic:BuildGrowthView(
 			self.Snapshot, character, self.CharacterIds, self.CharacterIndex,
@@ -959,28 +1169,41 @@ script ExpeditionMaintenanceUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void ToggleInheritanceBooster()
+		-- Updates client presentation state for toggle inheritance booster.
 		local result = _ExpeditionMaintenanceGrowthPolicyLogic:ToggleInheritanceBooster(
 			self.Snapshot, self.UseInheritanceBooster)
-		if not result.ok then self.StatusText.Text = result.status return end
+		if not result.ok then
+			self.StatusText.Text = result.status
+			return
+		end
 		self.UseInheritanceBooster = result.value
 		self:RenderGrowth()
 	end
 
 	@ExecSpace("ClientOnly")
 	method void RenderProbability(table character)
+		-- Updates client presentation state for render probability.
 		self.ProbabilityText.Text = _ExpeditionMaintenanceGrowthPolicyLogic:BuildProbabilityText(
 			self.Snapshot, character, self.CustomGroups)
 	end
 
 	@ExecSpace("ClientOnly")
 	method void HandleCustomPolicyButton()
-		if self.PolicyEditorMode == "PRESET" then self:OpenCustomPolicyEditor() else self:SaveCustomPolicy() end
+		-- Handles the custom policy button event for the owning runtime object.
+		if self.PolicyEditorMode == "PRESET" then
+			self:OpenCustomPolicyEditor()
+		else
+			self:SaveCustomPolicy()
+		end
 	end
 
 	@ExecSpace("ClientOnly")
 	method void OpenCustomPolicyEditor()
+		-- Opens custom policy editor in the owning client UI surface.
 		local plan = _ExpeditionMaintenanceGrowthPolicyLogic:OpenCustomPolicyEditor(self:FindCharacter())
-		if plan == nil then return end
+		if plan == nil then
+			return
+		end
 		self.CustomCharacterId = plan.customCharacterId
 		self.CustomPrimaryKey = plan.customPrimaryKey
 		self.CustomSecondaryKeys = plan.customSecondaryKeys
@@ -992,6 +1215,7 @@ script ExpeditionMaintenanceUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void CloseCustomPolicyEditor()
+		-- Closes custom policy editor in the owning client UI surface.
 		local plan = _ExpeditionMaintenanceGrowthPolicyLogic:CloseCustomPolicyEditor()
 		self.PolicyEditorMode = plan.policyEditorMode
 		self.CustomCharacterId = plan.customCharacterId
@@ -1003,19 +1227,27 @@ script ExpeditionMaintenanceUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void SelectCustomStat(string key)
+		-- Updates client presentation state for select custom stat.
 		local plan = _ExpeditionMaintenanceGrowthPolicyLogic:SelectCustomStat(
 			self.PolicyEditorMode, self.CustomGroups, self.CustomPrimaryKey, self.CustomSecondaryKeys, key)
-		if not plan.handled then return end
+		if not plan.handled then
+			return
+		end
 		self.PolicyEditorMode = plan.policyEditorMode
 		self.CustomGroups = plan.customGroups
 		self.CustomPrimaryKey = plan.customPrimaryKey
 		self.CustomSecondaryKeys = plan.customSecondaryKeys
-		if plan.status ~= nil then self.StatusText.Text = plan.status end
-		if plan.render then self:RenderGrowth() end
+		if plan.status ~= nil then
+			self.StatusText.Text = plan.status
+		end
+		if plan.render then
+			self:RenderGrowth()
+		end
 	end
 
 	@ExecSpace("ClientOnly")
 	method void SaveCustomPolicy()
+		-- Updates client presentation state for save custom policy.
 		local result = _ExpeditionMaintenanceActionControllerLogic:SaveCustomPolicy(
 			self.Bridge, self.Snapshot, self.SelectedCharacterId,
 			self.CustomPrimaryKey, self.CustomSecondaryKeys, self.StatusText)
@@ -1023,6 +1255,7 @@ script ExpeditionMaintenanceUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void SelectPresetPolicy(string policyKind)
+		-- Updates client presentation state for select preset policy.
 		local result = _ExpeditionMaintenanceActionControllerLogic:SelectPresetPolicy(
 			self.Bridge, self.Snapshot, self.SelectedCharacterId,
 			self.PolicyEditorMode, policyKind, self.StatusText)
@@ -1030,30 +1263,38 @@ script ExpeditionMaintenanceUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void EquipSelected()
+		-- Updates client presentation state for equip selected.
 		local result = _ExpeditionMaintenanceActionControllerLogic:EquipSelected(
 			self.Bridge, self.Snapshot, self.SelectedCharacterId, self.SelectedItemId, self.StatusText)
 	end
 
 	@ExecSpace("ClientOnly")
 	method void UnequipSelected()
+		-- Updates client presentation state for unequip selected.
 		local result = _ExpeditionMaintenanceActionControllerLogic:UnequipSelected(
 			self.Bridge, self.Snapshot, self.SelectedCharacterId, self.SelectedSlot, self.StatusText)
 	end
 
 	@ExecSpace("ClientOnly")
 	method void DismantleSelected()
+		-- Updates client presentation state for dismantle selected.
 		local result = _ExpeditionMaintenanceActionControllerLogic:DismantleSelected(
 			self.Bridge, self.Snapshot, self.SelectedItemId, self.PendingDismantleItemId, self.StatusText)
-		if not result.handled then return end
+		if not result.handled then
+			return
+		end
 		self.PendingDismantleItemId = result.pendingItemId
 	end
 
 	@ExecSpace("ClientOnly")
 	method void ResolvePendingGrowth()
+		-- Updates client presentation state for resolve pending growth.
 		local result = _ExpeditionMaintenanceActionControllerLogic:ResolvePendingGrowth(
 			self.Bridge, self.Snapshot, self:FindCharacter(),
 			self.SelectedCharacterId, self.UseInheritanceBooster, self.StatusText)
-		if not result.handled then return end
+		if not result.handled then
+			return
+		end
 		if result.kind == "STATUS" then
 			self.StatusText.Text = result.status
 			return
@@ -1071,8 +1312,13 @@ script ExpeditionMaintenanceUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void OnEndPlay()
 		-- Disconnects every management control so UI reloads cannot accumulate duplicate callbacks.
-		if self.AvatarSettleTimerId > 0 then _TimerService:ClearTimer(self.AvatarSettleTimerId) self.AvatarSettleTimerId = 0 end
-		if self.Handlers == nil then return end
+		if self.AvatarSettleTimerId > 0 then
+			_TimerService:ClearTimer(self.AvatarSettleTimerId)
+			self.AvatarSettleTimerId = 0
+		end
+		if self.Handlers == nil then
+			return
+		end
 		self.OpenButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.open)
 		self.CloseButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.close)
 		self.CharacterTabButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.charTab)
@@ -1141,7 +1387,9 @@ script ExpeditionMaintenanceUILogic extends Logic
 		end
 		for index, slotHandler in pairs(self.Handlers.growthItemSlots or {}) do
 			local button = self:GetGrowthItemSlotButton(index)
-			if isvalid(button) then button.Entity:DisconnectEvent(ButtonClickEvent, slotHandler) end
+			if isvalid(button) then
+				button.Entity:DisconnectEvent(ButtonClickEvent, slotHandler)
+			end
 		end
 		if isvalid(self.UseActionButton) and self.Handlers.useAction ~= nil then
 			self.UseActionButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.useAction)
@@ -1151,12 +1399,22 @@ script ExpeditionMaintenanceUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	@EventSender("LocalPlayer")
 	handler OnMaintenanceRequestResult(UIPresentationEvent event)
-		local envelope = _UIPresentationEventBusLogic:DecodePresentationEnvelope(event.Topic, event.Action, event.PayloadJson, "REQUEST_RESULT")
-		if envelope == nil or not self.ScreenRoot.Enable then return end
+		-- Handles the on maintenance request result event for the owning runtime object.
+		local envelope = _UIPresentationEventBusLogic:DecodePresentationEnvelope(event.Topic,
+			event.Action,
+			event.PayloadJson,
+			"REQUEST_RESULT")
+		if envelope == nil or not self.ScreenRoot.Enable then
+			return
+		end
 		if self.Bridge == nil then
 			local player = _UserService.LocalPlayer
-			if isvalid(player) then self.Bridge = player:GetComponent("script.GameRequestBridgeComponent") end
-			if self.Bridge == nil then return end
+			if isvalid(player) then
+				self.Bridge = player:GetComponent("script.GameRequestBridgeComponent")
+			end
+			if self.Bridge == nil then
+				return
+			end
 		end
 		local operation = event.Action
 		if envelope.ok ~= true then
@@ -1165,16 +1423,25 @@ script ExpeditionMaintenanceUILogic extends Logic
 		end
 		if operation == "Load" and envelope.payloadJson ~= "" then
 			local nextSnapshot = _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson, operation)
-			if nextSnapshot == nil then self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.maintenance.001") .. "INVALID_PAYLOAD" return end
+			if nextSnapshot == nil then
+				self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.maintenance.001") .. "INVALID_PAYLOAD"
+				return
+			end
 			self.SnapshotLoadSerial += 1
 			local requestSerial = self.SnapshotLoadSerial
-			if isvalid(self.CharacterAvatar) then self.CharacterAvatar.Enable = false end
+			if isvalid(self.CharacterAvatar) then
+				self.CharacterAvatar.Enable = false
+			end
 			_AvatarAppearanceUILogic:PreloadCharacters(nextSnapshot.characters, function(loaded)
-				if requestSerial ~= self.SnapshotLoadSerial or not self.ScreenRoot.Enable then return end
+				if requestSerial ~= self.SnapshotLoadSerial or not self.ScreenRoot.Enable then
+					return
+				end
 				self.Snapshot = nextSnapshot
 				self:RefreshDynamicSelections()
 				self.SpecialSelections = nil
-				self.StatusText.Text = loaded and _PresentationCopyCatalogLogic:Text("ui.maintenance.002") or _PresentationCopyCatalogLogic:Text("ui.maintenance.003")
+				self.StatusText.Text = loaded
+					and _PresentationCopyCatalogLogic:Text("ui.maintenance.002")
+					or _PresentationCopyCatalogLogic:Text("ui.maintenance.003")
 				self:Render()
 			end)
 		elseif operation == "EquipItem" or operation == "UnequipItem"

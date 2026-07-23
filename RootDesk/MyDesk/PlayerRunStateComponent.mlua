@@ -5,62 +5,76 @@ script PlayerRunStateComponent extends Component
 
 	@ExecSpace("ServerOnly")
 	method void Hydrate(string payloadJson)
-		        self.PayloadJson = payloadJson or ""
-		        if self.PayloadJson == "" then return end
-		        local data = _HttpService:JSONDecode(self.PayloadJson)
-		        -- Activity-token compatibility runs before registry validation. Guard every
-		        -- branch so a malformed payload is rejected by ValidatePayload, not indexed here.
-		        if type(data) ~= "table" or type(data.run) ~= "table" then return end
-		        local manual = type(data.run.manual) == "table" and data.run.manual or nil
-		        local changed = false
-		        if manual ~= nil and type(data.run.combatantSnapshots) == "table" then
-		            local parties = type(manual.parties) == "table" and manual.parties or {}
-		            local playerParty = parties[manual.playerPartyId or ""]
-		            if playerParty ~= nil then
-		                if type(playerParty.snapshots) ~= "table" then
-		                    playerParty.snapshots = data.run.combatantSnapshots
-		                end
-		                data.run.combatantSnapshots = nil
-		                changed = true
-		                log("DE-PERSIST ACTIVE_RUN_DUPLICATE_SNAPSHOTS_MIGRATED run=" .. tostring(data.run.runId))
-		            end
-		        end
-		        if manual ~= nil then
-		            local parties = type(manual.parties) == "table" and manual.parties or {}
-		            for _, party in pairs(parties) do
-		                local activity = type(party) == "table" and party.pendingActivity or nil
-		                if (activity == nil or type(activity) == "table")
+		-- Loads validated persisted data into the owning component cache.
+		self.PayloadJson = payloadJson or ""
+		if self.PayloadJson == "" then
+			return
+		end
+		local data = _HttpService:JSONDecode(self.PayloadJson)
+		-- Activity-token compatibility runs before registry validation. Guard every
+		-- branch so a malformed payload is rejected by ValidatePayload, not indexed here.
+		if type(data) ~= "table" or type(data.run) ~= "table" then
+			return
+		end
+		local manual = type(data.run.manual) == "table" and data.run.manual or nil
+		local changed = false
+		if manual ~= nil and type(data.run.combatantSnapshots) == "table" then
+			local parties = type(manual.parties) == "table" and manual.parties or {}
+			local playerParty = parties[manual.playerPartyId or ""]
+			if playerParty ~= nil then
+				if type(playerParty.snapshots) ~= "table" then
+					playerParty.snapshots = data.run.combatantSnapshots
+				end
+				data.run.combatantSnapshots = nil
+				changed = true
+				log("DE-PERSIST ACTIVE_RUN_DUPLICATE_SNAPSHOTS_MIGRATED run=" .. tostring(data.run.runId))
+			end
+		end
+		if manual ~= nil then
+			local parties = type(manual.parties) == "table" and manual.parties or {}
+			for _, party in pairs(parties) do
+				local activity = type(party) == "table" and party.pendingActivity or nil
+				if (activity == nil or type(activity) == "table")
 					and _ManualExplorationLogic:EnsureActivityToken(activity) then
-		                    changed = true
-		                end
-		            end
-		        end
-		        if changed then
-		            self.PayloadJson = _HttpService:JSONEncode(data)
-		            log("DE-MANUAL ACTIVITY_TOKEN_MIGRATED run=" .. tostring(data.run.runId))
-		        end
+					changed = true
+				end
+			end
+		end
+		if changed then
+			self.PayloadJson = _HttpService:JSONEncode(data)
+			log("DE-MANUAL ACTIVITY_TOKEN_MIGRATED run=" .. tostring(data.run.runId))
+		end
 	end
 
 	@ExecSpace("ServerOnly")
 	method table GetData()
-		        if self.PayloadJson == "" then return nil end
-		        return _HttpService:JSONDecode(self.PayloadJson)
+		-- Returns data for the current caller.
+		if self.PayloadJson == "" then
+			return nil
+		end
+		return _HttpService:JSONDecode(self.PayloadJson)
 	end
 
 	@ExecSpace("ServerOnly")
 	method boolean IsNonNegativeInteger(any value)
+		-- Returns whether the current state satisfies the non negative integer condition.
 		return type(value) == "number" and value >= 0 and math.floor(value) == value
 	end
 
 	@ExecSpace("ServerOnly")
 	method boolean ValidateRunMemberIds(any memberIds)
+		-- Validates run member ids before dependent work continues.
 		if type(memberIds) ~= "table" or #memberIds
-			~= _ExplorationRuleCatalogLogic:GetInteger("MANUAL_RUN_SQUAD_MEMBER_COUNT") then return false end
+			~= _ExplorationRuleCatalogLogic:GetInteger("MANUAL_RUN_SQUAD_MEMBER_COUNT") then
+			return false
+		end
 		local seen = {}
 		local count = 0
 		for index, characterId in pairs(memberIds) do
 			if type(index) ~= "number" or index < 1 or math.floor(index) ~= index
-				or type(characterId) ~= "string" or characterId == "" or seen[characterId] == true then return false end
+				or type(characterId) ~= "string" or characterId == "" or seen[characterId] == true then
+				return false
+			end
 			seen[characterId] = true
 			count += 1
 		end
@@ -69,28 +83,39 @@ script PlayerRunStateComponent extends Component
 
 	@ExecSpace("ServerOnly")
 	method boolean ValidatePayload()
+		-- Validates payload before dependent work continues.
 		local data = self:GetData()
 		if type(data) ~= "table" or data.schemaVersion ~= 1
 			or not self:IsNonNegativeInteger(data.dataVersion) or data.dataVersion < 1
 			or type(data.ownerProfileCode) ~= "string" or data.ownerProfileCode == ""
 			or not self:IsNonNegativeInteger(data.version) or type(data.state) ~= "string"
-			or type(data.run) ~= "table" or type(data.run.runId) ~= "string" then return false end
-		
+			or type(data.run) ~= "table" or type(data.run.runId) ~= "string" then
+			return false
+		end
+
 		local allowedStates = { NONE = true, ACTIVE = true, ACTIVE_WAITING_INPUT = true,
 			FINISHED_UNCLAIMED = true, CLAIMED = true }
-		if allowedStates[data.state] ~= true then return false end
-		if data.state == "NONE" then return data.run.runId == "" end
-		
+		if allowedStates[data.state] ~= true then
+			return false
+		end
+		if data.state == "NONE" then
+			return data.run.runId == ""
+		end
+
 		local run = data.run
 		if run.runId == "" or run.schemaVersion ~= 1 or type(run.ownerProfileCode) ~= "string"
 			or run.ownerProfileCode == "" or run.ownerProfileCode ~= data.ownerProfileCode
 			or run.state ~= data.state or not self:IsNonNegativeInteger(run.version)
 			or run.version ~= data.version or type(run.dungeonId) ~= "string" or run.dungeonId == ""
 			or type(run.squadId) ~= "string" or run.squadId == ""
-			or not self:ValidateRunMemberIds(run.memberIds) or type(run.manual) ~= "table" then return false end
+			or not self:ValidateRunMemberIds(run.memberIds) or type(run.manual) ~= "table" then
+			return false
+		end
 		local playerParty = run.manual.parties ~= nil
 			and run.manual.parties[run.manual.playerPartyId or ""] or nil
-		if playerParty == nil or type(playerParty.snapshots) ~= "table" then return false end
+		if playerParty == nil or type(playerParty.snapshots) ~= "table" then
+			return false
+		end
 		return run.rewardMode == "STANDARD" or run.rewardMode == "PRACTICE"
 	end
 
@@ -102,27 +127,44 @@ script PlayerRunStateComponent extends Component
 		-- the hot save path while preserving the exact filtering contract.
 		local function copy(current)
 			local valueType = type(current)
-			if valueType == "string" or valueType == "number" or valueType == "boolean" then return current end
-			if valueType ~= "table" then return nil end
+			if valueType == "string" or valueType == "number" or valueType == "boolean" then
+				return current
+			end
+			if valueType ~= "table" then
+				return nil
+			end
 			local result = {}
 			local count = 0
 			local hasNumericKey = false
 			for key, _ in pairs(current) do
-				if type(key) == "number" then hasNumericKey = true break end
+				if type(key) == "number" then
+					hasNumericKey = true
+					break
+				end
 			end
 			if hasNumericKey then
 				for index = 1, #current do
 					local safeChild = copy(current[index])
-					if safeChild ~= nil then table.insert(result, safeChild) count += 1 end
+					if safeChild ~= nil then
+						table.insert(result, safeChild)
+						count += 1
+					end
 				end
-				if count == 0 then return nil end
+				if count == 0 then
+					return nil
+				end
 				return result
 			end
 			for key, child in pairs(current) do
 				local safeChild = type(key) == "string" and copy(child) or nil
-				if safeChild ~= nil then result[key] = safeChild count += 1 end
+				if safeChild ~= nil then
+					result[key] = safeChild
+					count += 1
+				end
 			end
-			if count == 0 then return nil end
+			if count == 0 then
+				return nil
+			end
 			return result
 		end
 		return copy(value)
@@ -149,10 +191,18 @@ script PlayerRunStateComponent extends Component
 	method boolean IsPrivateClientField(string key)
 		-- Blocks deterministic inputs, persistence ownership, raw snapshots, settlement internals, and trace state.
 		local normalized = string.lower(key or "")
-		if normalized == "ownerprofilecode" or normalized == "settlement" or normalized == "settlementid" then return true end
-		if string.find(normalized, "seed", 1, true) ~= nil then return true end
-		if string.find(normalized, "snapshot", 1, true) ~= nil then return true end
-		if string.find(normalized, "trace", 1, true) ~= nil then return true end
+		if normalized == "ownerprofilecode" or normalized == "settlement" or normalized == "settlementid" then
+			return true
+		end
+		if string.find(normalized, "seed", 1, true) ~= nil then
+			return true
+		end
+		if string.find(normalized, "snapshot", 1, true) ~= nil then
+			return true
+		end
+		if string.find(normalized, "trace", 1, true) ~= nil then
+			return true
+		end
 		return false
 	end
 
@@ -161,37 +211,62 @@ script PlayerRunStateComponent extends Component
 		-- Copies JSON-safe response details while recursively removing fields that are never client-authoritative.
 		local function isPrivate(key)
 			local normalized = string.lower(key or "")
-			if normalized == "ownerprofilecode" or normalized == "settlement" or normalized == "settlementid" then return true end
-			if string.find(normalized, "seed", 1, true) ~= nil then return true end
-			if string.find(normalized, "snapshot", 1, true) ~= nil then return true end
-			if string.find(normalized, "trace", 1, true) ~= nil then return true end
+			if normalized == "ownerprofilecode" or normalized == "settlement" or normalized == "settlementid" then
+				return true
+			end
+			if string.find(normalized, "seed", 1, true) ~= nil then
+				return true
+			end
+			if string.find(normalized, "snapshot", 1, true) ~= nil then
+				return true
+			end
+			if string.find(normalized, "trace", 1, true) ~= nil then
+				return true
+			end
 			return false
 		end
 		local function copy(current)
 			local valueType = type(current)
-			if valueType == "string" or valueType == "number" or valueType == "boolean" then return current end
-			if valueType ~= "table" then return nil end
+			if valueType == "string" or valueType == "number" or valueType == "boolean" then
+				return current
+			end
+			if valueType ~= "table" then
+				return nil
+			end
 			local result = {}
 			local count = 0
 			local hasNumericKey = false
 			for key, _ in pairs(current) do
-				if type(key) == "number" then hasNumericKey = true break end
+				if type(key) == "number" then
+					hasNumericKey = true
+					break
+				end
 			end
 			if hasNumericKey then
 				for index = 1, #current do
 					local safeChild = copy(current[index])
-					if safeChild ~= nil then table.insert(result, safeChild) count += 1 end
+					if safeChild ~= nil then
+						table.insert(result, safeChild)
+						count += 1
+					end
 				end
-				if count == 0 then return nil end
+				if count == 0 then
+					return nil
+				end
 				return result
 			end
 			for key, child in pairs(current) do
 				if type(key) == "string" and not isPrivate(key) then
 					local safeChild = copy(child)
-					if safeChild ~= nil then result[key] = safeChild count += 1 end
+					if safeChild ~= nil then
+						result[key] = safeChild
+						count += 1
+					end
 				end
 			end
-			if count == 0 then return nil end
+			if count == 0 then
+				return nil
+			end
 			return result
 		end
 		return copy(value)
@@ -200,7 +275,9 @@ script PlayerRunStateComponent extends Component
 	@ExecSpace("ServerOnly")
 	method table ProjectClientPendingActivity(table activity)
 		-- Exposes only the current presentation prompt, never its hidden resolution inputs or future outcome.
-		if activity == nil then return { kind = "NONE" } end
+		if activity == nil then
+			return { kind = "NONE" }
+		end
 		return {
 			kind = activity.kind or "NONE", nodeId = activity.nodeId or "", phase = activity.phase or "",
 			siteKind = activity.siteKind or "", miniGameKind = activity.miniGameKind or "",
@@ -216,28 +293,39 @@ script PlayerRunStateComponent extends Component
 	@ExecSpace("ServerOnly")
 	method table ProjectClientEncounter(table encounter)
 		-- Keeps server-derived scouting disclosure while withholding the rival's underlying combat build.
-		if encounter == nil or encounter.kind ~= "SQUAD" then return { kind = "NONE" } end
+		if encounter == nil or encounter.kind ~= "SQUAD" then
+			return { kind = "NONE" }
+		end
 		local result = {
 			kind = "SQUAD", otherPartyId = encounter.otherPartyId or "",
 			otherSourceKind = encounter.otherSourceKind or "GENERATED",
-			otherPowerBand = encounter.otherPowerBand or _SystemTextCatalogLogic:Get("encounter.power.unknown"), intelTier = encounter.intelTier or "PRESENCE_ONLY",
+			otherPowerBand = encounter.otherPowerBand or _SystemTextCatalogLogic:Get("encounter.power.unknown"),
+				intelTier = encounter.intelTier or "PRESENCE_ONLY",
 			exactPowerVisible = encounter.exactPowerVisible == true,
 			equipmentSummaryVisible = encounter.equipmentSummaryVisible == true
 		}
-		if result.exactPowerVisible then result.otherPower = encounter.otherPower or 0 end
-		if result.equipmentSummaryVisible then result.scoutEntries = self:CopyClientSafe(encounter.scoutEntries or {}) end
+		if result.exactPowerVisible then
+			result.otherPower = encounter.otherPower or 0
+		end
+		if result.equipmentSummaryVisible then
+			result.scoutEntries = self:CopyClientSafe(encounter.scoutEntries or {})
+		end
 		return result
 	end
 
 	@ExecSpace("ServerOnly")
 	method table ProjectClientTraceIntel(table intel)
 		-- Trace-only detection never discloses a rival marker, identity, or exact route below the authored tier.
-		if intel == nil or intel.tier == nil or intel.tier == "NOT_FOUND" then return { kind = "NONE" } end
+		if intel == nil or intel.tier == nil or intel.tier == "NOT_FOUND" then
+			return { kind = "NONE" }
+		end
 		local tier = intel.tier
 		local result = { kind = "TRACE", tier = tier,
 			noticeKey = tier .. ":" .. tostring(intel.age or 0) .. ":" .. tostring(intel.toNodeId or "") }
 		if tier == "APPROXIMATE_AGE" or tier == "EXACT_AGE_AND_DIRECTION"
-			or tier == "DIRECTION_AGE_AND_INJURY" then result.age = intel.age or 0 end
+			or tier == "DIRECTION_AGE_AND_INJURY" then
+			result.age = intel.age or 0
+		end
 		if tier == "EXACT_AGE_AND_DIRECTION" or tier == "DIRECTION_AGE_AND_INJURY" then
 			result.fromNodeId = intel.fromNodeId or ""
 			result.toNodeId = intel.toNodeId or ""
@@ -250,7 +338,9 @@ script PlayerRunStateComponent extends Component
 	method table ProjectClientDiscoveredNodeTypes(table party)
 		-- Only visited nodes may carry a type across the server/client boundary.
 		local result = { schemaVersion = 1 }
-		if party == nil then return result end
+		if party == nil then
+			return result
+		end
 		for nodeId, visited in pairs(party.visited or {}) do
 			if nodeId ~= "schemaVersion" and visited == true then
 				result[nodeId] = party.discoveredNodeTypes ~= nil
@@ -267,7 +357,9 @@ script PlayerRunStateComponent extends Component
 	@ExecSpace("ServerOnly")
 	method table ProjectClientPlayerParty(table party)
 		-- Projects the local squad fields consumed by map, activity, and command presentation.
-		if party == nil then return nil end
+		if party == nil then
+			return nil
+		end
 		local percentCap = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_PARTY_PERCENT_CAP")
 		local supplyDefault = _ExplorationRuleCatalogLogic:GetInteger("START_MAX_SUPPLY_BASE")
 		return {
@@ -294,7 +386,9 @@ script PlayerRunStateComponent extends Component
 	@ExecSpace("ServerOnly")
 	method table ProjectClientRivalParty(table party)
 		-- Exposes only the rival marker identity and movement state required by the dungeon map.
-		if party == nil then return nil end
+		if party == nil then
+			return nil
+		end
 		return {
 			partyId = party.partyId or "", ownerKind = party.ownerKind or "GENERATED",
 			sourceKind = party.sourceKind or "GENERATED",
@@ -304,12 +398,19 @@ script PlayerRunStateComponent extends Component
 
 	@ExecSpace("ServerOnly")
 	method table BuildClientVisitedNodeSet(table playerParty)
+		-- Builds client visited node set from validated input without changing authority.
 		local result = {}
-		if playerParty == nil then return result end
-		for nodeId, visited in pairs(playerParty.visited or {}) do
-			if nodeId ~= "schemaVersion" and visited == true then result[nodeId] = true end
+		if playerParty == nil then
+			return result
 		end
-		if playerParty.nodeId ~= nil and playerParty.nodeId ~= "" then result[playerParty.nodeId] = true end
+		for nodeId, visited in pairs(playerParty.visited or {}) do
+			if nodeId ~= "schemaVersion" and visited == true then
+				result[nodeId] = true
+			end
+		end
+		if playerParty.nodeId ~= nil and playerParty.nodeId ~= "" then
+			result[playerParty.nodeId] = true
+		end
 		return result
 	end
 
@@ -330,9 +431,14 @@ script PlayerRunStateComponent extends Component
 
 	@ExecSpace("ServerOnly")
 	method boolean IsManualNodeAdjacent(table manual, string fromNodeId, string toNodeId)
-		if manual == nil or manual.graph == nil or manual.graph.adjacency == nil then return false end
+		-- Returns whether the current state satisfies the manual node adjacent condition.
+		if manual == nil or manual.graph == nil or manual.graph.adjacency == nil then
+			return false
+		end
 		for _, neighborId in ipairs(manual.graph.adjacency[fromNodeId] or {}) do
-			if neighborId == toNodeId then return true end
+			if neighborId == toNodeId then
+				return true
+			end
 		end
 		return false
 	end
@@ -341,9 +447,15 @@ script PlayerRunStateComponent extends Component
 	method boolean CanProjectRivalMarker(table manual, table playerParty, table rivalParty)
 		-- Same-node contact is always known. Adjacent markers require the appendix's +8 directional tier.
 		if playerParty == nil or rivalParty == nil or rivalParty.state ~= "ACTIVE"
-			or playerParty.nodeId == nil or rivalParty.nodeId == nil then return false end
-		if playerParty.nodeId == rivalParty.nodeId then return true end
-		if not self:IsManualNodeAdjacent(manual, playerParty.nodeId, rivalParty.nodeId) then return false end
+			or playerParty.nodeId == nil or rivalParty.nodeId == nil then
+			return false
+		end
+		if playerParty.nodeId == rivalParty.nodeId then
+			return true
+		end
+		if not self:IsManualNodeAdjacent(manual, playerParty.nodeId, rivalParty.nodeId) then
+			return false
+		end
 		local difference = _ExplorationRunQueryLogic:GetBestSense(playerParty)
 			- _ExplorationRunQueryLogic:GetBestSense(rivalParty)
 		local tier = _ExplorationRuleCatalogLogic:GetTraceTierForDifference(difference)
@@ -354,15 +466,23 @@ script PlayerRunStateComponent extends Component
 	method table ProjectClientNodeStates(table manual, table playerParty)
 		-- Publishes only minimal state for nodes the local squad has already visited.
 		local result = { schemaVersion = 1 }
-		if manual == nil or playerParty == nil then return result end
+		if manual == nil or playerParty == nil then
+			return result
+		end
 		local visibleNodes = {}
 		for nodeId, visited in pairs(playerParty.visited or {}) do
-			if nodeId ~= "schemaVersion" and visited == true then visibleNodes[nodeId] = true end
+			if nodeId ~= "schemaVersion" and visited == true then
+				visibleNodes[nodeId] = true
+			end
 		end
-		if playerParty.nodeId ~= nil and playerParty.nodeId ~= "" then visibleNodes[playerParty.nodeId] = true end
+		if playerParty.nodeId ~= nil and playerParty.nodeId ~= "" then
+			visibleNodes[playerParty.nodeId] = true
+		end
 		for nodeId, _ in pairs(visibleNodes) do
 			local state = (manual.nodeStates or {})[nodeId]
-			if state ~= nil then result[nodeId] = { uses = state.uses or 0, consumed = state.consumed == true } end
+			if state ~= nil then
+				result[nodeId] = { uses = state.uses or 0, consumed = state.consumed == true }
+			end
 		end
 		return result
 	end
@@ -381,7 +501,8 @@ script PlayerRunStateComponent extends Component
 				or _ExplorationRuleCatalogLogic:GetInteger("MANUAL_DEFAULT_PORT_OPEN_TURN"),
 			portsUsed = source.portsUsed or { schemaVersion = 1 },
 			closedEdges = source.closedEdges or { schemaVersion = 1 },
-			weeklyMutation = { id = weekly.id or "NONE", displayName = weekly.displayName or _SystemTextCatalogLogic:Get("dungeon.no_mutation") },
+			weeklyMutation = { id = weekly.id or "NONE",
+				displayName = weekly.displayName or _SystemTextCatalogLogic:Get("dungeon.no_mutation") },
 			earthquakeState = { schemaVersion = earthquake.schemaVersion or 1,
 				overrides = earthquake.overrides or { schemaVersion = 1 } },
 			fogState = { schemaVersion = fog.schemaVersion or 1, active = fog.active == true }
@@ -391,12 +512,16 @@ script PlayerRunStateComponent extends Component
 	@ExecSpace("ServerOnly")
 	method table ProjectClientManual(table manual)
 		-- Builds a reconnect-safe fog-of-war view without hidden topology or rival-private simulation state.
-		if manual == nil then return nil end
+		if manual == nil then
+			return nil
+		end
 		local playerPartyId = manual.playerPartyId or "P01"
 		local sourceParties = manual.parties or {}
 		local playerParty = sourceParties[playerPartyId]
 		local parties = { schemaVersion = sourceParties.schemaVersion or 1 }
-		if playerParty ~= nil then parties[playerPartyId] = self:ProjectClientPlayerParty(playerParty) end
+		if playerParty ~= nil then
+			parties[playerPartyId] = self:ProjectClientPlayerParty(playerParty)
+		end
 		for partyId, party in pairs(sourceParties) do
 			if partyId ~= "schemaVersion" and partyId ~= playerPartyId and type(party) == "table"
 				and self:CanProjectRivalMarker(manual, playerParty, party) then
@@ -407,9 +532,13 @@ script PlayerRunStateComponent extends Component
 		local visitedNodes = self:BuildClientVisitedNodeSet(playerParty)
 		local visibleNodes = self:BuildClientVisibleNodeSet(manual, playerParty)
 		local presentationNodes = graph.presentationNodes
-		if presentationNodes == nil or #presentationNodes == 0 then presentationNodes = _DungeonCatalogLogic:GetPresentationNodes() end
+		if presentationNodes == nil or #presentationNodes == 0 then
+			presentationNodes = _DungeonCatalogLogic:GetPresentationNodes()
+		end
 		local presentationEdges = graph.presentationEdges
-		if presentationEdges == nil or #presentationEdges == 0 then presentationEdges = _DungeonCatalogLogic:GetPresentationEdges() end
+		if presentationEdges == nil or #presentationEdges == 0 then
+			presentationEdges = _DungeonCatalogLogic:GetPresentationEdges()
+		end
 		local clientNodeOrder = {}
 		local clientActiveNodes = { schemaVersion = 1 }
 		local clientAdjacency = { schemaVersion = 1 }
@@ -422,11 +551,15 @@ script PlayerRunStateComponent extends Component
 				if visitedNodes[nodeId] == true then
 					clientAdjacency[nodeId] = {}
 					for _, neighborId in ipairs(graph.adjacency ~= nil and (graph.adjacency[nodeId] or {}) or {}) do
-						if visibleNodes[neighborId] == true then table.insert(clientAdjacency[nodeId], neighborId) end
+						if visibleNodes[neighborId] == true then
+							table.insert(clientAdjacency[nodeId], neighborId)
+						end
 					end
 				end
 				local source = manual.frozenNodeLayout ~= nil and manual.frozenNodeLayout[nodeId] or nil
-				if source == nil then source = _DungeonCatalogLogic:GetNode(nodeId) end
+				if source == nil then
+					source = _DungeonCatalogLogic:GetNode(nodeId)
+				end
 				if source ~= nil then
 					nodeLayout[nodeId] = { nodeId = nodeId,
 						nodeType = visitedNodes[nodeId] == true and (source.nodeType or "UNKNOWN") or "UNKNOWN",
@@ -463,12 +596,18 @@ script PlayerRunStateComponent extends Component
 		end
 		local clientPartyOrder = {}
 		for _, partyId in ipairs(manual.partyOrder or {}) do
-			if parties[partyId] ~= nil then table.insert(clientPartyOrder, partyId) end
+			if parties[partyId] ~= nil then
+				table.insert(clientPartyOrder, partyId)
+			end
 		end
-		if #clientPartyOrder == 0 and parties[playerPartyId] ~= nil then table.insert(clientPartyOrder, playerPartyId) end
+		if #clientPartyOrder == 0 and parties[playerPartyId] ~= nil then
+			table.insert(clientPartyOrder, playerPartyId)
+		end
 		return {
 			schemaVersion = manual.schemaVersion or 1, graphSchemaVersion = manual.graphSchemaVersion or 1,
-			runRuleVersion = manual.runRuleVersion or "", runRulesVersion = manual.runRulesVersion or "", turn = manual.turn or 0,
+			runRuleVersion = manual.runRuleVersion or "",
+				runRulesVersion = manual.runRulesVersion or "",
+				turn = manual.turn or 0,
 			elapsedTicks = manual.elapsedTicks or 0, state = manual.state or "ACTIVE",
 			playerPartyId = playerPartyId, parties = parties,
 			partyOrder = clientPartyOrder,
@@ -519,7 +658,9 @@ script PlayerRunStateComponent extends Component
 	method table BuildClientData()
 		-- Projects the persisted ActiveRun wrapper without its account owner or idempotency metadata.
 		local data = self:GetData()
-		if data == nil then return nil end
+		if data == nil then
+			return nil
+		end
 		log("DE-SEC ACTIVE_RUN_CLIENT_PROJECTED source=SNAPSHOT state=" .. tostring(data.state)
 			.. " version=" .. tostring(data.version))
 		return { schemaVersion = data.schemaVersion or 1, dataVersion = data.dataVersion or 1,
@@ -531,7 +672,9 @@ script PlayerRunStateComponent extends Component
 		-- Ordinary screens only need resumability and settlement state. The large manual graph is
 		-- fetched explicitly by the manual-exploration screen when it actually opens.
 		local data = self:GetData()
-		if data == nil then return nil end
+		if data == nil then
+			return nil
+		end
 		local run = data.run or {}
 		local summaryRun = { schemaVersion = run.schemaVersion or 1,
 			runId = run.runId or "", state = run.state or data.state or "NONE",
@@ -555,12 +698,23 @@ script PlayerRunStateComponent extends Component
 	end
 
 	@ExecSpace("ServerOnly")
-	method table PreflightStartRun(integer expectedVersion, string clientActionId, string dungeonId, string squadId, any squadComponent, any characterData, any inventory, any pendingJobs)
+	method table PreflightStartRun(integer expectedVersion,
+		string clientActionId,
+		string dungeonId,
+		string squadId,
+		any squadComponent,
+		any characterData,
+		any inventory,
+		any pendingJobs)
 		-- Rejects invalid dispatches before shared-storage I/O. StartRun repeats these authority
 		-- checks at mutation time so the preflight is an optimization, never a trust boundary.
 		local data = self:GetData()
-		if data == nil then return { ok = false, code = "LOAD_NOT_READY", version = 0 } end
-		if data.version ~= expectedVersion then return { ok = false, code = "VERSION_CONFLICT", version = data.version } end
+		if data == nil then
+			return { ok = false, code = "LOAD_NOT_READY", version = 0 }
+		end
+		if data.version ~= expectedVersion then
+			return { ok = false, code = "VERSION_CONFLICT", version = data.version }
+		end
 		if data.lastActionId == clientActionId then
 			return { ok = true, code = "OK", version = data.version, duplicate = true, selectedPower = 0 }
 		end
@@ -574,7 +728,10 @@ script PlayerRunStateComponent extends Component
 		local squadData = squadComponent ~= nil and squadComponent:GetData() or nil
 		local activeSquad = nil
 		for _, squad in ipairs(squadData ~= nil and squadData.squads or {}) do
-			if squad.squadId == squadId then activeSquad = squad break end
+			if squad.squadId == squadId then
+				activeSquad = squad
+				break
+			end
 		end
 		local memberIds = activeSquad ~= nil and activeSquad.memberIds or nil
 		if memberIds == nil or #memberIds
@@ -584,9 +741,13 @@ script PlayerRunStateComponent extends Component
 		local selectedPower = 0
 		for _, characterId in ipairs(memberIds) do
 			local eligibility = characterData:GetEligibility(characterId, pendingJobs)
-			if not eligibility.ok then return { ok = false, code = eligibility.code, version = data.version } end
+			if not eligibility.ok then
+				return { ok = false, code = eligibility.code, version = data.version }
+			end
 			local snapshot = characterData:BuildCombatantSnapshot(characterId, inventory)
-			if snapshot == nil then return { ok = false, code = "SNAPSHOT_FAILED", version = data.version } end
+			if snapshot == nil then
+				return { ok = false, code = "SNAPSHOT_FAILED", version = data.version }
+			end
 			selectedPower += snapshot.power or 0
 		end
 		return { ok = true, code = "OK", version = data.version, duplicate = false,
@@ -594,57 +755,89 @@ script PlayerRunStateComponent extends Component
 	end
 
 	@ExecSpace("ServerOnly")
-	method table StartRun(string ownerProfileCode, integer expectedVersion, string clientActionId, string dungeonId, string squadId, any squadComponent, any characterData, any inventory, any pendingJobs, any resources, string requestedRewardMode, table rivalSnapshotCandidates)
-		        -- Builds local run state from injected rival snapshots; the transport/application layer owns external I/O.
-		        local data = self:GetData()
-		        if data == nil then return self:Failure("LOAD_NOT_READY", 0) end
-		        if data.version ~= expectedVersion then return self:Failure("VERSION_CONFLICT", data.version) end
-		        if data.lastActionId == clientActionId then return self:Success(data.run, data.version, false) end
-		        if data.state ~= "NONE" and data.state ~= "CLAIMED" then return self:Failure("STATE_INVALID", data.version) end
-		
-		        local dungeon = _DungeonCatalogLogic:GetDungeon(dungeonId)
-		        if dungeon == nil or not dungeon.enabled then return self:Failure("DUNGEON_INVALID", data.version) end
-		        local squadData = squadComponent:GetData()
-		        local activeSquad = nil
-		        for _, squad in ipairs(squadData.squads) do
-		            if squad.squadId == squadId then activeSquad = squad break end
-		        end
-		        local activeMemberIds = activeSquad ~= nil and activeSquad.memberIds or nil
-		        if activeMemberIds == nil or #activeMemberIds
+	method table StartRun(string ownerProfileCode,
+		integer expectedVersion,
+		string clientActionId,
+		string dungeonId,
+		string squadId,
+		any squadComponent,
+		any characterData,
+		any inventory,
+		any pendingJobs,
+		any resources,
+		string requestedRewardMode,
+		table rivalSnapshotCandidates)
+		-- Builds local run state from injected rival snapshots; the transport/application layer owns external I/O.
+		local data = self:GetData()
+		if data == nil then
+			return self:Failure("LOAD_NOT_READY", 0)
+		end
+		if data.version ~= expectedVersion then
+			return self:Failure("VERSION_CONFLICT", data.version)
+		end
+		if data.lastActionId == clientActionId then
+			return self:Success(data.run, data.version, false)
+		end
+		if data.state ~= "NONE" and data.state ~= "CLAIMED" then
+			return self:Failure("STATE_INVALID", data.version)
+		end
+
+		local dungeon = _DungeonCatalogLogic:GetDungeon(dungeonId)
+		if dungeon == nil or not dungeon.enabled then
+			return self:Failure("DUNGEON_INVALID", data.version)
+		end
+		local squadData = squadComponent:GetData()
+		local activeSquad = nil
+		for _, squad in ipairs(squadData.squads) do
+			if squad.squadId == squadId then
+				activeSquad = squad
+				break
+			end
+		end
+		local activeMemberIds = activeSquad ~= nil and activeSquad.memberIds or nil
+		if activeMemberIds == nil or #activeMemberIds
 				~= _ExplorationRuleCatalogLogic:GetInteger("MANUAL_RUN_SQUAD_MEMBER_COUNT") then
 			return self:Failure("SQUAD_INVALID", data.version)
 		end
-		        local snapshots = {}
-		        for _, characterId in ipairs(activeMemberIds) do
-		            local eligibility = characterData:GetEligibility(characterId, pendingJobs)
-		            if not eligibility.ok then return self:Failure(eligibility.code, data.version) end
-		            local snapshot = characterData:BuildCombatantSnapshot(characterId, inventory)
-		            if snapshot == nil then return self:Failure("SNAPSHOT_FAILED", data.version) end
-		            table.insert(snapshots, snapshot)
-		        end
-		
-		        local rewardMode = requestedRewardMode == "PRACTICE" and "PRACTICE" or "STANDARD"
-		        local nextVersion = data.version + 1
+		local snapshots = {}
+		for _, characterId in ipairs(activeMemberIds) do
+			local eligibility = characterData:GetEligibility(characterId, pendingJobs)
+			if not eligibility.ok then
+				return self:Failure(eligibility.code, data.version)
+			end
+			local snapshot = characterData:BuildCombatantSnapshot(characterId, inventory)
+			if snapshot == nil then
+				return self:Failure("SNAPSHOT_FAILED", data.version)
+			end
+			table.insert(snapshots, snapshot)
+		end
+
+		local rewardMode = requestedRewardMode == "PRACTICE" and "PRACTICE" or "STANDARD"
+		local nextVersion = data.version + 1
 		local manualSeed = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_RIVAL_SELECTION_SEED_OFFSET") + nextVersion
-		        local runId = _UtilLogic:NewGuid()
-		        local selectedPower = 0
-		        for _, selectedSnapshot in ipairs(snapshots) do selectedPower += selectedSnapshot.power or 0 end
-		        local nowUtcMs = DateTime.UtcNow.Elapsed
-		        local core = self.Entity:GetComponent("script.PlayerCoreDataComponent")
-		        local publicOwnerId = core ~= nil and core:GetOrCreatePublicOwnerId() or ""
-		        local ownedPublic = _AsyncSnapshotLogic:Publish({ publicOwnerId = publicOwnerId, squadName = activeSquad.squadId,
-		            combatants = snapshots, power = selectedPower }, nowUtcMs,
+		local runId = _UtilLogic:NewGuid()
+		local selectedPower = 0
+		for _, selectedSnapshot in ipairs(snapshots) do
+			selectedPower += selectedSnapshot.power or 0
+		end
+		local nowUtcMs = DateTime.UtcNow.Elapsed
+		local core = self.Entity:GetComponent("script.PlayerCoreDataComponent")
+		local publicOwnerId = core ~= nil and core:GetOrCreatePublicOwnerId() or ""
+		local ownedPublic = _AsyncSnapshotLogic:Publish({ publicOwnerId = publicOwnerId, squadName = activeSquad.squadId,
+			combatants = snapshots, power = selectedPower }, nowUtcMs,
 			_CalendarRuleCatalogLogic:GetInteger("UTC_WEEK_MILLISECONDS"), nextVersion)
-		        local partyCount = _ManualExplorationLogic:GetPartyCountForDungeon(dungeon)
-		        local eligibleRivals = {}
-		        for _, candidate in ipairs(rivalSnapshotCandidates or {}) do
-		            if candidate ~= nil and candidate.publicOwnerId ~= publicOwnerId and candidate.snapshotId ~= ownedPublic.snapshotId then
-		                table.insert(eligibleRivals, candidate)
-		            end
-		        end
+		local partyCount = _ManualExplorationLogic:GetPartyCountForDungeon(dungeon)
+		local eligibleRivals = {}
+		for _, candidate in ipairs(rivalSnapshotCandidates or {}) do
+			if candidate ~= nil
+				and candidate.publicOwnerId ~= publicOwnerId
+				and candidate.snapshotId ~= ownedPublic.snapshotId then
+				table.insert(eligibleRivals, candidate)
+			end
+		end
 		local generatedRivals = _ManualExplorationLogic:BuildGeneratedRivalSnapshots(manualSeed, partyCount - 1)
 		local matched = _AsyncSnapshotLogic:BuildPowerMatchedMatch(eligibleRivals, generatedRivals,
-		            nowUtcMs, partyCount - 1,
+			nowUtcMs, partyCount - 1,
 			_ExplorationRuleCatalogLogic:GetInteger("MANUAL_PUBLIC_RIVAL_LIMIT"), selectedPower)
 		for _, matchedParty in ipairs(matched.parties or {}) do
 			-- General-dungeon runtime persists combat facts only; presentation identity is generated on the client.
@@ -652,79 +845,89 @@ script PlayerRunStateComponent extends Component
 			matchedParty.displayName = nil
 			matchedParty.appearance = nil
 		end
-		        log("DE-MANUAL MATCH_READY parties=" .. tostring(partyCount) .. " userRivals=" .. tostring(matched.userCount)
-		            .. " generatedRivals=" .. tostring(matched.npcCount) .. " injectedCandidates=" .. tostring(#eligibleRivals)
-		            .. " lower=" .. tostring(matched.bandCounts.LOW)
-		            .. " similar=" .. tostring(matched.bandCounts.SIMILAR) .. " stronger=" .. tostring(matched.bandCounts.HIGH))
-		        local dungeonConvenience = _SeasonPassEntitlementLogic:GetDungeonModifiers(resources:GetData(), nowUtcMs, false)
-		        for _, snapshot in ipairs(snapshots) do snapshot.dungeonConvenience = dungeonConvenience end
-		        local manualRun = _ManualExplorationLogic:CreateRunWithRivals(
+		log("DE-MANUAL MATCH_READY parties=" .. tostring(partyCount) .. " userRivals=" .. tostring(matched.userCount)
+			.. " generatedRivals=" .. tostring(matched.npcCount) .. " injectedCandidates=" .. tostring(#eligibleRivals)
+			.. " lower=" .. tostring(matched.bandCounts.LOW)
+			.. " similar=" .. tostring(matched.bandCounts.SIMILAR) .. " stronger=" .. tostring(matched.bandCounts.HIGH))
+		local dungeonConvenience = _SeasonPassEntitlementLogic:GetDungeonModifiers(resources:GetData(), nowUtcMs, false)
+		for _, snapshot in ipairs(snapshots) do
+			snapshot.dungeonConvenience = dungeonConvenience
+		end
+		local manualRun = _ManualExplorationLogic:CreateRunWithRivals(
 			manualSeed, snapshots, matched.parties, partyCount)
-		        _ManualExplorationLogic:ConfigureDungeon(manualRun, dungeon.dungeonId, dungeon.themeId, dungeon.grade)
-		        local chargeOperationId = ""
-		        if rewardMode == "STANDARD" then
-		            if resources == nil then return self:Failure("RESOURCE_COMPONENT_MISSING", data.version) end
-		            chargeOperationId = "manual-charge:" .. clientActionId
-		            local charge = resources:ConsumeRewardCharge(chargeOperationId, nowUtcMs)
-		            if not charge.ok then return self:Failure(charge.code, data.version) end
-		        end
-		        if not characterData:SetRunLock(activeSquad.memberIds, runId) then
-		            if rewardMode == "STANDARD" then
-		                resources:RefundConsumedRewardCharge(chargeOperationId,
-		                    "manual-charge-lock-failure:" .. runId, nowUtcMs)
-		            end
-		            return self:Failure("RUN_LOCK_FAILED", data.version)
-		        end
-		        local run = {
-		            schemaVersion = 1,
-		            simRuleVersion = _HeadlessCombatLogic.SimRuleVersion,
-		            runRulesVersion = _ManualExplorationLogic.RunRulesVersion,
-		            balanceVersion = _ManualExplorationLogic.BalanceVersion,
-		            contentVersion = _ManualExplorationLogic.ContentVersion,
-		            runId = runId,
-		            startActionId = clientActionId,
-		            entryChargeOperationId = chargeOperationId,
-		            ownerProfileCode = ownerProfileCode,
-		            state = "ACTIVE_WAITING_INPUT",
-		            currentNodeId = manualRun.parties[manualRun.playerPartyId].nodeId,
-		            version = nextVersion,
-		            seed = manualSeed,
-		            rewardAmount = 0,
-		            rewardMode = rewardMode,
-		            winner = "PENDING",
-		            settlementId = "claim:" .. runId,
-		            dungeonId = dungeon.dungeonId,
-		            dungeonName = dungeon.displayName,
-		            dungeonGrade = dungeon.grade,
-		            dungeonTheme = dungeon.themeId,
-		            nodeMapId = dungeon.nodeMapId,
-		            squadId = activeSquad.squadId,
-		            memberIds = activeMemberIds,
-		            combat = { status = "PENDING" },
-		            manual = manualRun
-		        }
-		        run.manual.currentNodeType = "START"
-		        data.state = run.state
-		        data.version = nextVersion
-		        data.lastActionId = clientActionId
-		        data.lastActionKind = "START_RUN"
-		        data.run = run
-		        self.PayloadJson = self:EncodeData(data, "START_RUN")
-		        log("DE-MANUAL RUN_SNAPSHOT run=" .. tostring(runId) .. " rules=" .. tostring(run.runRulesVersion)
-		            .. " balance=" .. tostring(run.balanceVersion) .. " content=" .. tostring(run.contentVersion)
-		            .. " collapseTurn=" .. tostring(run.manual.environment.collapseTurn))
-		        local persisted = self:GetData()
-		        local result = self:Success(persisted.run, nextVersion, true)
-		        result.publicSnapshot = ownedPublic
-		        return result
+		_ManualExplorationLogic:ConfigureDungeon(manualRun, dungeon.dungeonId, dungeon.themeId, dungeon.grade)
+		local chargeOperationId = ""
+		if rewardMode == "STANDARD" then
+			if resources == nil then
+				return self:Failure("RESOURCE_COMPONENT_MISSING", data.version)
+			end
+			chargeOperationId = "manual-charge:" .. clientActionId
+			local charge = resources:ConsumeRewardCharge(chargeOperationId, nowUtcMs)
+			if not charge.ok then
+				return self:Failure(charge.code, data.version)
+			end
+		end
+		if not characterData:SetRunLock(activeSquad.memberIds, runId) then
+			if rewardMode == "STANDARD" then
+				resources:RefundConsumedRewardCharge(chargeOperationId,
+					"manual-charge-lock-failure:" .. runId, nowUtcMs)
+			end
+			return self:Failure("RUN_LOCK_FAILED", data.version)
+		end
+		local run = {
+			schemaVersion = 1,
+			simRuleVersion = _HeadlessCombatLogic.SimRuleVersion,
+			runRulesVersion = _ManualExplorationLogic.RunRulesVersion,
+			balanceVersion = _ManualExplorationLogic.BalanceVersion,
+			contentVersion = _ManualExplorationLogic.ContentVersion,
+			runId = runId,
+			startActionId = clientActionId,
+			entryChargeOperationId = chargeOperationId,
+			ownerProfileCode = ownerProfileCode,
+			state = "ACTIVE_WAITING_INPUT",
+			currentNodeId = manualRun.parties[manualRun.playerPartyId].nodeId,
+			version = nextVersion,
+			seed = manualSeed,
+			rewardAmount = 0,
+			rewardMode = rewardMode,
+			winner = "PENDING",
+			settlementId = "claim:" .. runId,
+			dungeonId = dungeon.dungeonId,
+			dungeonName = dungeon.displayName,
+			dungeonGrade = dungeon.grade,
+			dungeonTheme = dungeon.themeId,
+			nodeMapId = dungeon.nodeMapId,
+			squadId = activeSquad.squadId,
+			memberIds = activeMemberIds,
+			combat = { status = "PENDING" },
+			manual = manualRun
+		}
+		run.manual.currentNodeType = "START"
+		data.state = run.state
+		data.version = nextVersion
+		data.lastActionId = clientActionId
+		data.lastActionKind = "START_RUN"
+		data.run = run
+		self.PayloadJson = self:EncodeData(data, "START_RUN")
+		log("DE-MANUAL RUN_SNAPSHOT run=" .. tostring(runId) .. " rules=" .. tostring(run.runRulesVersion)
+			.. " balance=" .. tostring(run.balanceVersion) .. " content=" .. tostring(run.contentVersion)
+			.. " collapseTurn=" .. tostring(run.manual.environment.collapseTurn))
+		local persisted = self:GetData()
+		local result = self:Success(persisted.run, nextVersion, true)
+		result.publicSnapshot = ownedPublic
+		return result
 	end
 
 	@ExecSpace("ServerOnly")
-	method table ChooseNode(string ownerProfileCode, string runId, string targetNodeId, integer expectedVersion, string clientActionId)
-		        -- Retires the prototype N01→N02→N03 route while preserving the legacy RPC as a canonical move delegate.
-		        log("DE-MANUAL LEGACY_CHOOSE_NODE_DELEGATED target=" .. tostring(targetNodeId))
-		        return self:ApplyManualCommand(ownerProfileCode, runId, "MOVE_PARTY", targetNodeId,
-		            expectedVersion, clientActionId)
+	method table ChooseNode(string ownerProfileCode,
+		string runId,
+		string targetNodeId,
+		integer expectedVersion,
+		string clientActionId)
+		-- Retires the prototype N01→N02→N03 route while preserving the legacy RPC as a canonical move delegate.
+		log("DE-MANUAL LEGACY_CHOOSE_NODE_DELEGATED target=" .. tostring(targetNodeId))
+		return self:ApplyManualCommand(ownerProfileCode, runId, "MOVE_PARTY", targetNodeId,
+			expectedVersion, clientActionId)
 	end
 
 	@ExecSpace("ServerOnly")
@@ -736,9 +939,11 @@ script PlayerRunStateComponent extends Component
 		for _, snapshot in ipairs(snapshots) do
 			local characterId = snapshot.characterId or ""
 			local hpBp = party.memberHpBp[characterId]
-			if hpBp == nil then hpBp = math.floor((party.hpPercent
+			if hpBp == nil then
+				hpBp = math.floor((party.hpPercent
 				or _ExplorationRuleCatalogLogic:GetInteger("MANUAL_PARTY_PERCENT_CAP"))
-				* _ExplorationRuleCatalogLogic:GetInteger("ROLL_PERCENT_TO_BP")) end
+				* _ExplorationRuleCatalogLogic:GetInteger("ROLL_PERCENT_TO_BP"))
+			end
 			snapshot.currentHpBp = math.max(0, math.min(bpFull, hpBp))
 			snapshot.modifiers = snapshot.modifiers or {}
 			snapshot.modifiers.firstStrikeDamageBp = (snapshot.modifiers.firstStrikeDamageBp or 0)
@@ -750,6 +955,7 @@ script PlayerRunStateComponent extends Component
 
 	@ExecSpace("ServerOnly")
 	method void ApplyBattleResultToParty(table party, table replay)
+		-- Performs apply battle result to party within the script's declared authority.
 		party.memberHpBp = party.memberHpBp or { schemaVersion = 1 }
 		local sumBp = 0
 		local count = 0
@@ -760,8 +966,10 @@ script PlayerRunStateComponent extends Component
 				count += 1
 			end
 		end
-		if count > 0 then party.hpPercent = math.floor(sumBp / count)
-			/ _ExplorationRuleCatalogLogic:GetInteger("ROLL_PERCENT_TO_BP") end
+		if count > 0 then
+			party.hpPercent = math.floor(sumBp / count)
+			/ _ExplorationRuleCatalogLogic:GetInteger("ROLL_PERCENT_TO_BP")
+		end
 		party.combatContribution = party.combatContribution or { damage = 0, tanking = 0, healing = 0 }
 		party.combatContribution.damage += replay.partyDamageDealt or 0
 		party.combatContribution.tanking += (replay.partyDamageTaken or 0) + (replay.partyPrevented or 0)
@@ -769,21 +977,36 @@ script PlayerRunStateComponent extends Component
 	end
 
 	@ExecSpace("ServerOnly")
-	method table ApplyManualCommand(string ownerProfileCode, string runId, string command, string argument, integer expectedVersion, string clientActionId)
+	method table ApplyManualCommand(string ownerProfileCode,
+		string runId,
+		string command,
+		string argument,
+		integer expectedVersion,
+		string clientActionId)
 		-- Applies a versioned Phase 7 command to the Player-owned ActiveRun only.
 		local percentCap = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_PARTY_PERCENT_CAP")
 		local percentFull = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_PERCENT_FULL")
 		local bpFull = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_BP_FULL")
 		local data = self:GetData()
-		if data == nil then return self:Failure("LOAD_NOT_READY", 0) end
-		if data.lastActionId == clientActionId then return self:Success(data.run, data.version, false) end
-		if data.version ~= expectedVersion then return self:Failure("VERSION_CONFLICT", data.version) end
-		if data.state ~= "ACTIVE_WAITING_INPUT" then return self:Failure("STATE_INVALID", data.version) end
+		if data == nil then
+			return self:Failure("LOAD_NOT_READY", 0)
+		end
+		if data.lastActionId == clientActionId then
+			return self:Success(data.run, data.version, false)
+		end
+		if data.version ~= expectedVersion then
+			return self:Failure("VERSION_CONFLICT", data.version)
+		end
+		if data.state ~= "ACTIVE_WAITING_INPUT" then
+			return self:Failure("STATE_INVALID", data.version)
+		end
 		if data.run.ownerProfileCode ~= ownerProfileCode or data.run.runId ~= runId then
 			return self:Failure("NOT_OWNER", data.version)
 		end
-		if data.run.manual == nil then return self:Failure("MANUAL_RUN_MISSING", data.version) end
-		
+		if data.run.manual == nil then
+			return self:Failure("MANUAL_RUN_MISSING", data.version)
+		end
+
 		local cooperationContext = nil
 		if command == "ENCOUNTER_CHOICE" and argument == "COOPERATE" then
 			local proposer = data.run.manual.parties[data.run.manual.playerPartyId]
@@ -796,7 +1019,9 @@ script PlayerRunStateComponent extends Component
 		local applied = _ManualExplorationLogic:ApplyCommand(
 			data.run.manual, data.run.manual.playerPartyId, command, argument)
 		data.run.manual.cooperationResponseContext = nil
-		if not applied.ok then return self:Failure(applied.code, data.version) end
+		if not applied.ok then
+			return self:Failure(applied.code, data.version)
+		end
 		if applied.stopReason == "NONE" or applied.stopReason == "BOSS_SESSION_WAITING" then
 			applied = _ManualExplorationLogic:AdvanceUntilStop(data.run.manual, data.run.manual.playerPartyId,
 				_ExplorationRuleCatalogLogic:GetInteger("MANUAL_RUN_ADVANCE_MAX_STEPS"))
@@ -810,17 +1035,22 @@ script PlayerRunStateComponent extends Component
 			local encounterKind = "NORMAL"
 			local pendingBattleKind = playerParty.pendingNodeBattle ~= nil
 				and (playerParty.pendingNodeBattle.encounterKind or "") or ""
-			if pendingBattleKind == "HIDDEN_BOSS" then encounterKind = "HIDDEN_BOSS" end
+			if pendingBattleKind == "HIDDEN_BOSS" then
+				encounterKind = "HIDDEN_BOSS"
+			end
 			if currentNode ~= nil and currentNode.encounterId ~= nil and currentNode.encounterId ~= "" then
 				local encounter = _ManualExplorationLogic:GetEncounterForRun(data.run.manual, currentNode.encounterId)
 				if encounter ~= nil and encounter.mobTier ~= nil and encounter.mobTier ~= "" and encounter.mobTier ~= "NONE" then
-					if pendingBattleKind ~= "HIDDEN_BOSS" then encounterKind = encounter.mobTier end
+					if pendingBattleKind ~= "HIDDEN_BOSS" then
+						encounterKind = encounter.mobTier
+					end
 				end
 			end
 			local battleSeed = data.run.seed + data.run.manual.turn
 			local combatEncounter = nil
 			if applied.stopReason == "RIVAL_REPLAY" and data.run.manual.pendingRivalBattle ~= nil then
-				combatEncounter = _ManualExplorationLogic:BuildRivalCombatEncounter(data.run.manual.pendingRivalBattle.defenderSnapshots)
+				local defenderSnapshots = data.run.manual.pendingRivalBattle.defenderSnapshots
+				combatEncounter = _ManualExplorationLogic:BuildRivalCombatEncounter(defenderSnapshots)
 			else
 				local repositoryKind = encounterKind == "HIDDEN_BOSS" and "BOSS" or encounterKind
 				local dungeonId = data.run.dungeonId or "DUN_LOW_FOREST"
@@ -829,7 +1059,9 @@ script PlayerRunStateComponent extends Component
 					dungeonId, repositoryKind, battleSeed,
 					dungeon ~= nil and dungeon.gradeOrder or 0,
 					dungeon ~= nil and dungeon.themeId or "")
-				if encounterKind == "HIDDEN_BOSS" then combatEncounter = _DungeonExplorationRulesLogic:ApplyHiddenBossTier(combatEncounter) end
+				if encounterKind == "HIDDEN_BOSS" then
+					combatEncounter = _DungeonExplorationRulesLogic:ApplyHiddenBossTier(combatEncounter)
+				end
 				local mutation = data.run.manual.environment.weeklyMutation
 				if mutation ~= nil and mutation.monsterAttackIncreased == true then
 					for _, monster in ipairs(combatEncounter.monsters or {}) do
@@ -852,7 +1084,9 @@ script PlayerRunStateComponent extends Component
 			if applied.stopReason == "RIVAL_REPLAY" and data.run.manual.pendingRivalBattle ~= nil then
 				local rivalParty = data.run.manual.parties[data.run.manual.pendingRivalBattle.defenderPartyId]
 				if replay.winner == "PARTY" then
-					if rivalParty ~= nil then rivalParty.state = "DEFEATED" end
+					if rivalParty ~= nil then
+						rivalParty.state = "DEFEATED"
+					end
 					playerParty.knowledge = math.min(percentCap, playerParty.knowledge
 						+ _ExplorationRuleCatalogLogic:GetInteger("MANUAL_RIVAL_WIN_KNOWLEDGE_GAIN"))
 					playerParty.resourceScore = (playerParty.resourceScore or 0)
@@ -924,7 +1158,7 @@ script PlayerRunStateComponent extends Component
 			data.run.rewardAmount = math.floor(grossReward * (settledParty.retainedRewardBp or bpFull) / bpFull)
 			data.run.resultReport = _DungeonResultReportLogic:Build(data.run.manual, "MANUAL")
 		end
-		
+
 		local nextVersion = data.version + 1
 		data.version = nextVersion
 		data.lastActionId = clientActionId
@@ -933,15 +1167,24 @@ script PlayerRunStateComponent extends Component
 		self.PayloadJson = self:EncodeData(data, "MANUAL_COMMAND")
 		local result = self:Success(data.run, nextVersion, true)
 		result.stopReason = applied.stopReason
-		if replay ~= nil then result.replay = self:CopyClientSafe(replay) end
+		if replay ~= nil then
+			result.replay = self:CopyClientSafe(replay)
+		end
 		return result
 	end
 
 	@ExecSpace("ServerOnly")
-	method table CancelBeforeFirstAction(string ownerProfileCode, string runId, integer expectedVersion, string clientActionId, any resources, any characterData)
+	method table CancelBeforeFirstAction(string ownerProfileCode,
+		string runId,
+		integer expectedVersion,
+		string clientActionId,
+		any resources,
+		any characterData)
 		-- Restores the exact pre-dispatch account state only while the local squad has taken no action.
 		local data = self:GetData()
-		if data == nil then return self:Failure("LOAD_NOT_READY", 0) end
+		if data == nil then
+			return self:Failure("LOAD_NOT_READY", 0)
+		end
 		if data.lastActionId == clientActionId then
 			if data.lastActionKind ~= "CANCEL_BEFORE_FIRST_ACTION" then
 				return self:Failure("ACTION_ID_REUSED", data.version)
@@ -951,15 +1194,23 @@ script PlayerRunStateComponent extends Component
 			duplicate.requiresSave = true
 			return duplicate
 		end
-		if data.version ~= expectedVersion then return self:Failure("VERSION_CONFLICT", data.version) end
-		if data.state ~= "ACTIVE_WAITING_INPUT" then return self:Failure("STATE_INVALID", data.version) end
+		if data.version ~= expectedVersion then
+			return self:Failure("VERSION_CONFLICT", data.version)
+		end
+		if data.state ~= "ACTIVE_WAITING_INPUT" then
+			return self:Failure("STATE_INVALID", data.version)
+		end
 		if data.run == nil or data.run.ownerProfileCode ~= ownerProfileCode or data.run.runId ~= runId then
 			return self:Failure("NOT_OWNER", data.version)
 		end
 		local manual = data.run.manual
-		if manual == nil then return self:Failure("MANUAL_RUN_MISSING", data.version) end
+		if manual == nil then
+			return self:Failure("MANUAL_RUN_MISSING", data.version)
+		end
 		local party = manual.parties ~= nil and manual.parties[manual.playerPartyId] or nil
-		if party == nil then return self:Failure("PARTY_NOT_FOUND", data.version) end
+		if party == nil then
+			return self:Failure("PARTY_NOT_FOUND", data.version)
+		end
 		local pendingActivity = party.pendingActivity
 		local pendingEncounter = party.pendingEncounter
 		if (manual.turn or 0) ~= 0 or (party.commandIndex or 0) ~= 0 or #(manual.decisionTrace or {}) > 1
@@ -967,10 +1218,14 @@ script PlayerRunStateComponent extends Component
 			or (pendingEncounter ~= nil and pendingEncounter.kind ~= "NONE") then
 			return self:Failure("FIRST_ACTION_ALREADY_TAKEN", data.version)
 		end
-		if characterData == nil then return self:Failure("CHARACTER_COMPONENT_MISSING", data.version) end
+		if characterData == nil then
+			return self:Failure("CHARACTER_COMPONENT_MISSING", data.version)
+		end
 		local refundMutated = false
 		if data.run.rewardMode == "STANDARD" then
-			if resources == nil then return self:Failure("RESOURCE_COMPONENT_MISSING", data.version) end
+			if resources == nil then
+				return self:Failure("RESOURCE_COMPONENT_MISSING", data.version)
+			end
 			local consumeOperationId = data.run.entryChargeOperationId or ""
 			if consumeOperationId == "" then
 				local startActionId = data.run.startActionId or data.lastActionId or ""
@@ -978,7 +1233,9 @@ script PlayerRunStateComponent extends Component
 			end
 			local refund = resources:RefundConsumedRewardCharge(consumeOperationId,
 				"manual-charge-cancel:" .. data.run.runId, DateTime.UtcNow.Elapsed)
-			if not refund.ok then return self:Failure(refund.code, data.version) end
+			if not refund.ok then
+				return self:Failure(refund.code, data.version)
+			end
 			refundMutated = refund.mutated == true
 		end
 		characterData:ClearRunLock(data.run.runId)
@@ -1002,6 +1259,7 @@ script PlayerRunStateComponent extends Component
 
 	@ExecSpace("ServerOnly")
 	method table BuildManualStateDelta(table manual)
+		-- Builds manual state delta from validated input without changing authority.
 		local party = manual.parties[manual.playerPartyId]
 		return { schemaVersion = 1, turn = manual.turn, elapsedTicks = manual.elapsedTicks or 0,
 			nodeId = party.nodeId, state = party.state, supply = party.supply,
@@ -1012,11 +1270,20 @@ script PlayerRunStateComponent extends Component
 
 	@ExecSpace("ServerOnly")
 	method table BuildManualNextOptions(table manual, string stopReason)
+		-- Builds manual next options from validated input without changing authority.
 		local party = manual.parties[manual.playerPartyId]
-		if stopReason == "SETTLEMENT" then return { "CLAIM" } end
-		if party.pendingEncounter ~= nil and party.pendingEncounter.kind == "SQUAD" then return { "ATTACK", "COOPERATE", "RETREAT" } end
-		if party.pendingActivity ~= nil and party.pendingActivity.kind == "FARMING" then return { "MINIGAME_COMPLETE" } end
-		if party.pendingActivity ~= nil and party.pendingActivity.kind == "EVENT" then return { "EVENT_CHOICE" } end
+		if stopReason == "SETTLEMENT" then
+			return { "CLAIM" }
+		end
+		if party.pendingEncounter ~= nil and party.pendingEncounter.kind == "SQUAD" then
+			return { "ATTACK", "COOPERATE", "RETREAT" }
+		end
+		if party.pendingActivity ~= nil and party.pendingActivity.kind == "FARMING" then
+			return { "MINIGAME_COMPLETE" }
+		end
+		if party.pendingActivity ~= nil and party.pendingActivity.kind == "EVENT" then
+			return { "EVENT_CHOICE" }
+		end
 		local options = { "SCOUT_NODE", "WAIT" }
 		for _, nodeId in ipairs(_ManualExplorationLogic:GetRunNeighbors(manual, party.nodeId)) do
 			table.insert(options, "MOVE:" .. nodeId)
@@ -1026,12 +1293,15 @@ script PlayerRunStateComponent extends Component
 
 	@ExecSpace("ServerOnly")
 	method table BuildRecentAiLogs(table manual, integer maxCount)
+		-- Builds recent ai logs from validated input without changing authority.
 		local result = {}
 		local trace = manual.decisionTrace or {}
 		local startIndex = math.max(1, #trace - math.max(1, maxCount) + 1)
 		for index = startIndex, #trace do
 			local row = trace[index]
-			if row.partyId ~= manual.playerPartyId then table.insert(result, row) end
+			if row.partyId ~= manual.playerPartyId then
+				table.insert(result, row)
+			end
 		end
 		return result
 	end
@@ -1041,15 +1311,21 @@ script PlayerRunStateComponent extends Component
 		-- Validates only this aggregate's claim invariant. Cross-domain settlement belongs
 		-- to ExplorationSettlementApplicationLogic.
 		local data = self:GetData()
-		if data == nil then return { ok = false, code = "LOAD_NOT_READY", version = 0 } end
+		if data == nil then
+			return { ok = false, code = "LOAD_NOT_READY", version = 0 }
+		end
 		if data.run.ownerProfileCode ~= ownerProfileCode or data.run.runId ~= runId then
 			return { ok = false, code = "NOT_OWNER", version = data.version }
 		end
 		if data.state == "CLAIMED" and data.run.settlement ~= nil and data.run.settlement.state == "COMPLETE" then
 			return { ok = true, code = "OK", version = data.version, duplicate = true, data = data }
 		end
-		if data.version ~= expectedVersion then return { ok = false, code = "VERSION_CONFLICT", version = data.version } end
-		if data.state ~= "FINISHED_UNCLAIMED" then return { ok = false, code = "STATE_INVALID", version = data.version } end
+		if data.version ~= expectedVersion then
+			return { ok = false, code = "VERSION_CONFLICT", version = data.version }
+		end
+		if data.state ~= "FINISHED_UNCLAIMED" then
+			return { ok = false, code = "STATE_INVALID", version = data.version }
+		end
 		return { ok = true, code = "OK", version = data.version, duplicate = false, data = data }
 	end
 
@@ -1077,26 +1353,28 @@ script PlayerRunStateComponent extends Component
 
 	@ExecSpace("ServerOnly")
 	method table Success(table run, integer version, boolean mutated)
-		        log("DE-SEC ACTIVE_RUN_CLIENT_PROJECTED source=RESPONSE state="
-		            .. tostring(run ~= nil and run.state or "NONE") .. " version=" .. tostring(version))
-		        return {
-		            ok = true,
-		            code = "OK",
-		            version = version,
-		            mutated = mutated,
-		            run = self:BuildClientRun(run)
-		        }
+		-- Performs success within the script's declared authority.
+		log("DE-SEC ACTIVE_RUN_CLIENT_PROJECTED source=RESPONSE state="
+			.. tostring(run ~= nil and run.state or "NONE") .. " version=" .. tostring(version))
+		return {
+			ok = true,
+			code = "OK",
+			version = version,
+			mutated = mutated,
+			run = self:BuildClientRun(run)
+		}
 	end
 
 	@ExecSpace("ServerOnly")
 	method table Failure(string code, integer version)
-		        return {
-		            ok = false,
-		            code = code,
-		            version = version,
-		            mutated = false,
-		            run = { runId = "" }
-		        }
+		-- Performs failure within the script's declared authority.
+		return {
+			ok = false,
+			code = code,
+			version = version,
+			mutated = false,
+			run = { runId = "" }
+		}
 	end
 
 end

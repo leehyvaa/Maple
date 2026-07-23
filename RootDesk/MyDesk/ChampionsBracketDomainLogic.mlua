@@ -18,7 +18,11 @@ script ChampionsBracketDomainLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table FindEntrant(table entrants, string teamId)
 		-- Finds one frozen squad by its tournament-local team identifier.
-		for _, squad in ipairs(entrants or {}) do if squad.teamId == teamId then return squad end end
+		for _, squad in ipairs(entrants or {}) do
+			if squad.teamId == teamId then
+				return squad
+			end
+		end
 		return nil
 	end
 
@@ -42,23 +46,39 @@ script ChampionsBracketDomainLogic extends Logic
 	method table GetLeagueRanking(table season, string league, integer limit)
 		-- Sorts one league with placement, score, win, and stable team-id tie breakers.
 		local rows = {}
-		for id, row in pairs((season.rankings or {})[league] or {}) do if id ~= "schemaVersion" then table.insert(rows, row) end end
+		for id, row in pairs((season.rankings or {})[league] or {}) do
+			if id ~= "schemaVersion" then
+				table.insert(rows, row)
+			end
+		end
 		local missingPlacementOrder = math.huge
 		table.sort(rows, function(a, b)
 			local aPlacement = a.placementOrder or missingPlacementOrder
 			local bPlacement = b.placementOrder or missingPlacementOrder
-			if aPlacement ~= bPlacement then return aPlacement < bPlacement end
+			if aPlacement ~= bPlacement then
+				return aPlacement < bPlacement
+			end
 			local aScore = a.score or 0
 			local bScore = b.score or 0
-			if aScore <= 0 then aScore = (a.preliminaryScore or 0) + (a.bracketScore or 0) + (a.placementBonus or 0) end
-			if bScore <= 0 then bScore = (b.preliminaryScore or 0) + (b.bracketScore or 0) + (b.placementBonus or 0) end
-			if aScore ~= bScore then return aScore > bScore end
-			if (a.wins or 0) ~= (b.wins or 0) then return (a.wins or 0) > (b.wins or 0) end
+			if aScore <= 0 then
+				aScore = (a.preliminaryScore or 0) + (a.bracketScore or 0) + (a.placementBonus or 0)
+			end
+			if bScore <= 0 then
+				bScore = (b.preliminaryScore or 0) + (b.bracketScore or 0) + (b.placementBonus or 0)
+			end
+			if aScore ~= bScore then
+				return aScore > bScore
+			end
+			if (a.wins or 0) ~= (b.wins or 0) then
+				return (a.wins or 0) > (b.wins or 0)
+			end
 			return a.teamId < b.teamId
 		end)
 		local bounded = {}
 		local maximum = _ChampionsLeaguePolicyLogic:GetRuleInteger("RANKING_LIMIT_MAX")
-		for index = 1, math.min(math.max(1, math.min(limit, maximum)), #rows) do table.insert(bounded, rows[index]) end
+		for index = 1, math.min(math.max(1, math.min(limit, maximum)), #rows) do
+			table.insert(bounded, rows[index])
+		end
 		return bounded
 	end
 
@@ -68,29 +88,52 @@ script ChampionsBracketDomainLogic extends Logic
 		local seedCount = _ChampionsLeaguePolicyLogic:GetRuleInteger("BRACKET_SEED_COUNT")
 		local ranking = self:GetLeagueRanking(season, league, seedCount)
 		local seeds = {}
-		for index, row in ipairs(ranking) do seeds[index] = row.teamId end
+		for index, row in ipairs(ranking) do
+			seeds[index] = row.teamId
+		end
 		local half = math.floor(seedCount / 2)
 		local upper = {}
 		local lower = {}
-		for index = 1, half do upper[index] = seeds[index] lower[index] = seeds[index + half] end
+		for index = 1, half do
+			upper[index] = seeds[index]
+			lower[index] = seeds[index + half]
+		end
 		season.brackets[league] = { schemaVersion = 4, state = "SEEDED",
 			upper = upper, lower = lower }
 		season.leagueStates[league].completedStages.SEEDED = true
 	end
 
 	@ExecSpace("ServerOnly")
-	method table RunMatch(table season, string league, string stageId, string firstTeamId, string secondTeamId, integer matchIndex)
+	method table RunMatch(table season,
+		string league,
+		string stageId,
+		string firstTeamId,
+		string secondTeamId,
+		integer matchIndex)
 		-- Runs one configured bracket match with identical series length for both teams.
 		local entrants = _ChampionsRegistrationDomainLogic:GetLeagueEntrants(season, league)
 		local first = self:FindEntrant(entrants, firstTeamId)
 		local second = self:FindEntrant(entrants, secondTeamId)
-		if first == nil or second == nil then return nil end
+		if first == nil or second == nil then
+			return nil
+		end
 		local runs = _ChampionsLeaguePolicyLogic:GetMatchRuns()
 		local firstSeries = _ChampionsSimulationDomainLogic:RunSeries(first, league, stageId, matchIndex,
 			runs.minimumRuns, runs.maximumRuns, season.conditions, entrants)
-		local secondSeries = _ChampionsSimulationDomainLogic:RunSeries(second, league, stageId, matchIndex, firstSeries.runCount, firstSeries.runCount, season.conditions, entrants)
+		local secondSeries = _ChampionsSimulationDomainLogic:RunSeries(second,
+			league,
+			stageId,
+			matchIndex,
+			firstSeries.runCount,
+			firstSeries.runCount,
+			season.conditions,
+			entrants)
 		local winnerId = firstTeamId
-		if secondSeries.score > firstSeries.score or (secondSeries.score == firstSeries.score and secondTeamId < firstTeamId) then winnerId = secondTeamId end
+		if secondSeries.score > firstSeries.score
+			or (secondSeries.score == firstSeries.score
+			and secondTeamId < firstTeamId) then
+			winnerId = secondTeamId
+		end
 		local loserId = winnerId == firstTeamId and secondTeamId or firstTeamId
 		local firstRow = self:EnsureRankingRow(season, league, first)
 		local secondRow = self:EnsureRankingRow(season, league, second)
@@ -117,7 +160,9 @@ script ChampionsBracketDomainLogic extends Logic
 				return { ok = false, code = "CHAMPIONS_BRACKET_SOURCE_INVALID", matchId = matchRule.matchId }
 			end
 			local result = self:RunMatch(season, league, matchRule.stageId, firstTeamId, secondTeamId, matchRule.matchIndex)
-			if result == nil then return { ok = false, code = "CHAMPIONS_BRACKET_MATCH_INVALID", matchId = matchRule.matchId } end
+			if result == nil then
+				return { ok = false, code = "CHAMPIONS_BRACKET_MATCH_INVALID", matchId = matchRule.matchId }
+			end
 			references[matchRule.winnerTarget] = result.winnerTeamId
 			references[matchRule.loserTarget] = result.loserTeamId
 		end
@@ -127,17 +172,28 @@ script ChampionsBracketDomainLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method void ResolveBracketStage(table season, string league)
 		-- Resolves the opening bracket from the authored match dependency graph.
-		if season.brackets[league] == nil then self:SeedBracket(season, league) end
+		if season.brackets[league] == nil then
+			self:SeedBracket(season, league)
+		end
 		local bracket = season.brackets[league]
 		local references = {}
-		for index, teamId in ipairs(bracket.upper or {}) do references["UPPER_SEED_" .. tostring(index)] = teamId end
-		for index, teamId in ipairs(bracket.lower or {}) do references["LOWER_SEED_" .. tostring(index)] = teamId end
+		for index, teamId in ipairs(bracket.upper or {}) do
+			references["UPPER_SEED_" .. tostring(index)] = teamId
+		end
+		for index, teamId in ipairs(bracket.lower or {}) do
+			references["LOWER_SEED_" .. tostring(index)] = teamId
+		end
 		local phase = self:RunBracketPhase(season, league, "BRACKET", references)
-		if not phase.ok then log_error("DE-CHAMPIONS BRACKET_INVALID code=" .. tostring(phase.code)) return end
+		if not phase.ok then
+			log_error("DE-CHAMPIONS BRACKET_INVALID code=" .. tostring(phase.code))
+			return
+		end
 		bracket.upperFinalists = { references.UPPER_FINALIST_1, references.UPPER_FINALIST_2 }
 		bracket.lowerPool = {}
 		local poolSize = math.floor(_ChampionsLeaguePolicyLogic:GetRuleInteger("BRACKET_SEED_COUNT") / 2)
-		for index = 1, poolSize do table.insert(bracket.lowerPool, references["LOWER_POOL_" .. tostring(index)]) end
+		for index = 1, poolSize do
+			table.insert(bracket.lowerPool, references["LOWER_POOL_" .. tostring(index)])
+		end
 		bracket.state = "BRACKET_COMPLETE"
 		season.leagueStates[league].completedStages.BRACKET = true
 	end
@@ -147,9 +203,14 @@ script ChampionsBracketDomainLogic extends Logic
 		-- Resolves the lower-final dependency graph authored in the bracket dataset.
 		local bracket = season.brackets[league]
 		local references = {}
-		for index, teamId in ipairs(bracket.lowerPool or {}) do references["LOWER_POOL_" .. tostring(index)] = teamId end
+		for index, teamId in ipairs(bracket.lowerPool or {}) do
+			references["LOWER_POOL_" .. tostring(index)] = teamId
+		end
 		local phase = self:RunBracketPhase(season, league, "LOWER_FINAL", references)
-		if not phase.ok then log_error("DE-CHAMPIONS LOWER_FINAL_INVALID code=" .. tostring(phase.code)) return end
+		if not phase.ok then
+			log_error("DE-CHAMPIONS LOWER_FINAL_INVALID code=" .. tostring(phase.code))
+			return
+		end
 		bracket.lowerChampion = references.LOWER_CHAMPION
 		bracket.lowerRunnerUp = references.LOWER_RUNNER_UP
 		bracket.state = "LOWER_FINAL_COMPLETE"
@@ -161,7 +222,9 @@ script ChampionsBracketDomainLogic extends Logic
 		-- Applies one named placement policy with explicit set-or-max combination semantics.
 		local row = rows[teamId or ""]
 		local policy = _ChampionsLeaguePolicyLogic:GetPlacement(placementKey)
-		if row == nil or policy == nil then return end
+		if row == nil or policy == nil then
+			return
+		end
 		if policy.combineMode == "MAX" then
 			row.placementBonus = math.max(row.placementBonus or 0, policy.baseBonus)
 			row.placementOrder = math.min(row.placementOrder or policy.placementOrder, policy.placementOrder)
@@ -178,7 +241,10 @@ script ChampionsBracketDomainLogic extends Logic
 		local references = { UPPER_FINALIST_1 = bracket.upperFinalists[1],
 			UPPER_FINALIST_2 = bracket.upperFinalists[2], LOWER_CHAMPION = bracket.lowerChampion }
 		local phase = self:RunBracketPhase(season, league, "GRAND_FINAL", references)
-		if not phase.ok then log_error("DE-CHAMPIONS GRAND_FINAL_INVALID code=" .. tostring(phase.code)) return end
+		if not phase.ok then
+			log_error("DE-CHAMPIONS GRAND_FINAL_INVALID code=" .. tostring(phase.code))
+			return
+		end
 		bracket.champion = references.CHAMPION
 		bracket.runnerUp = references.RUNNER_UP
 		bracket.state = "FINALS_COMPLETE"
@@ -211,11 +277,15 @@ script ChampionsBracketDomainLogic extends Logic
 		-- Combines configured league rankings while retaining stable league and team ordering.
 		local combined = {}
 		for _, league in ipairs(_ChampionsLeaguePolicyLogic:GetLeagueOrder()) do
-			for _, row in ipairs(self:GetLeagueRanking(season, league.leagueId, limit)) do table.insert(combined, row) end
+			for _, row in ipairs(self:GetLeagueRanking(season, league.leagueId, limit)) do
+				table.insert(combined, row)
+			end
 		end
 		local missingRank = math.huge
 		table.sort(combined, function(a, b)
-			if a.league ~= b.league then return a.league < b.league end
+			if a.league ~= b.league then
+				return a.league < b.league
+			end
 			if (a.rank or missingRank) ~= (b.rank or missingRank) then
 				return (a.rank or missingRank) < (b.rank or missingRank)
 			end
@@ -223,7 +293,9 @@ script ChampionsBracketDomainLogic extends Logic
 		end)
 		local result = {}
 		local maximum = _ChampionsLeaguePolicyLogic:GetRuleInteger("RANKING_LIMIT_MAX")
-		for index = 1, math.min(math.max(1, math.min(limit, maximum)), #combined) do table.insert(result, combined[index]) end
+		for index = 1, math.min(math.max(1, math.min(limit, maximum)), #combined) do
+			table.insert(result, combined[index])
+		end
 		return result
 	end
 
@@ -237,7 +309,9 @@ script ChampionsBracketDomainLogic extends Logic
 			table.insert(result, { teamId = row.teamId,
 				displayName = slot ~= nil and slot.displayName or "",
 				league = league, rank = row.rank or 0,
-				score = row.score > 0 and row.score or (row.preliminaryScore + row.bracketScore), wins = row.wins, losses = row.losses,
+				score = row.score > 0 and row.score or (row.preliminaryScore + row.bracketScore),
+					wins = row.wins,
+					losses = row.losses,
 				rewardTier = row.rewardTier or "PENDING" })
 		end
 		return result

@@ -13,27 +13,59 @@ script RunHistoryPresenterLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void SetEntries(table records)
-		self.Entries = {} for id, entry in pairs(records or {}) do if id ~= "schemaVersion" then table.insert(self.Entries, entry) end end
-		table.sort(self.Entries, function(a, b) return (a.sequence or 0) > (b.sequence or 0) end) self.Index = 1
+		-- Updates client presentation state for set entries.
+		self.Entries = {}
+		for id, entry in pairs(records or {}) do
+		if id ~= "schemaVersion" then
+			table.insert(self.Entries, entry)
+		end
+		end
+		table.sort(self.Entries, function(a, b) return (a.sequence or 0) > (b.sequence or 0) end)
+		self.Index = 1
 	end
 
 	@ExecSpace("ClientOnly")
 	method table Render()
+		-- Updates client presentation state for render.
 		local count = self.Entries ~= nil and #self.Entries or 0
-		if count == 0 then self.ReportBody.Text = _PresentationCopyCatalogLogic:Text("ui.runhistory.001") self.PreviousButton.Entity.Enable = false self.NextButton.Entity.Enable = false return { state = "EMPTY", message = _PresentationCopyCatalogLogic:Text("ui.runhistory.002") } end
-		self.Index = math.max(1, math.min(count, self.Index)) local entry = self.Entries[self.Index]
-		self.ReportBody.Text = tostring(self.Index) .. " / " .. tostring(count) .. "  ·  " .. tostring(entry.settlementId) .. "\n" .. _ReportProjectorLogic:Project(entry.reportFacts or {}, nil)
-		self.PreviousButton.Entity.Enable = self.Index > 1 self.NextButton.Entity.Enable = self.Index < count return { state = "CONTENT", message = _PresentationCopyCatalogLogic:Text("ui.runhistory.003") }
+		if count == 0 then
+			self.ReportBody.Text = _PresentationCopyCatalogLogic:Text("ui.runhistory.001")
+			self.PreviousButton.Entity.Enable = false
+			self.NextButton.Entity.Enable = false
+			return { state = "EMPTY", message = _PresentationCopyCatalogLogic:Text("ui.runhistory.002") }
+		end
+		self.Index = math.max(1, math.min(count, self.Index))
+		local entry = self.Entries[self.Index]
+		self.ReportBody.Text = tostring(self.Index)
+			.. " / "
+			.. tostring(count)
+			.. "  ·  "
+			.. tostring(entry.settlementId)
+			.. "\n"
+			.. _ReportProjectorLogic:Project(entry.reportFacts
+			or {},
+			nil)
+		self.PreviousButton.Entity.Enable = self.Index > 1
+		self.NextButton.Entity.Enable = self.Index < count
+		return { state = "CONTENT", message = _PresentationCopyCatalogLogic:Text("ui.runhistory.003") }
 	end
 
 	@ExecSpace("ClientOnly")
 	method table Previous()
-		if self.Index > 1 then self.Index -= 1 end return self:Render()
+		-- Updates client presentation state for previous.
+		if self.Index > 1 then
+			self.Index -= 1
+		end
+		return self:Render()
 	end
 
 	@ExecSpace("ClientOnly")
 	method table Next()
-		if self.Entries ~= nil and self.Index < #self.Entries then self.Index += 1 end return self:Render()
+		-- Updates client presentation state for next.
+		if self.Entries ~= nil and self.Index < #self.Entries then
+			self.Index += 1
+		end
+		return self:Render()
 	end
 
 end

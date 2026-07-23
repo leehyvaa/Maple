@@ -15,11 +15,14 @@ script PersistencePayloadCodecLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method void OnBeginPlay()
-		log("DE-ARCH PERSISTENCE_CODEC_READY pattern=Strategy characters=TEXT_KEYS_2 activeRun=TEXT_KEYS_2 legacy=PACKED_1,PACKED_3")
+		-- Initializes persistence payload codec logic and its owned runtime resources.
+		log("DE-ARCH PERSISTENCE_CODEC_READY pattern=Strategy characters=TEXT_KEYS_2 activeRun=TEXT_KEYS_2"
+			.. " legacy=PACKED_1,PACKED_3")
 	end
 
 	@ExecSpace("ServerOnly")
 	method boolean IsSupported(string codecId)
+		-- Returns whether the current state satisfies the supported condition.
 		return codecId == self.PassThroughCodecId
 			or codecId == self.CharactersCodecId
 			or codecId == self.ActiveRunCodecId
@@ -27,12 +30,14 @@ script PersistencePayloadCodecLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method boolean IsLegacyCodecForDomain(string codecId, string domainKey)
+		-- Returns whether the current state satisfies the legacy codec for domain condition.
 		return (codecId == self.CharactersLegacyCodecId and domainKey == "Characters")
 			or (codecId == self.ActiveRunLegacyCodecId and domainKey == "ActiveRun")
 	end
 
 	@ExecSpace("ServerOnly")
 	method table EncodePayload(string raw, table descriptor)
+		-- Builds payload from validated input without changing authority.
 		if raw == nil or raw == "" or descriptor == nil then
 			return { ok = false, code = "PERSIST_CODEC_INPUT", storedJson = "" }
 		end
@@ -46,7 +51,9 @@ script PersistencePayloadCodecLogic extends Logic
 		local parsed = _HttpService:JSONDecode(raw)
 		if type(parsed) == "table" and parsed.storageCodec ~= nil then
 			local decoded = self:DecodePayload(raw, descriptor)
-			if not decoded.ok then return { ok = false, code = decoded.code, storedJson = "" } end
+			if not decoded.ok then
+				return { ok = false, code = decoded.code, storedJson = "" }
+			end
 			raw = decoded.logicalJson
 		end
 		return _PersistenceTextKeyCodecLogic:EncodePayload(raw, descriptor)
@@ -54,6 +61,7 @@ script PersistencePayloadCodecLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table DecodePayload(string raw, table descriptor)
+		-- Builds payload from validated input without changing authority.
 		if raw == nil or raw == "" or descriptor == nil then
 			return { ok = false, code = "PERSIST_CODEC_INPUT", logicalJson = "", needsRewrite = false }
 		end
@@ -79,7 +87,9 @@ script PersistencePayloadCodecLogic extends Logic
 				codecId = self.CharactersPackedLegacyCodecId
 			}
 			local decoded = _PersistenceIterativePackedCodecLogic:DecodePayload(raw, legacyDescriptor)
-			if decoded.ok then decoded.needsRewrite = true end
+			if decoded.ok then
+				decoded.needsRewrite = true
+			end
 			return decoded
 		end
 		return { ok = false, code = "PERSIST_CODEC_UNSUPPORTED", logicalJson = "", needsRewrite = false }

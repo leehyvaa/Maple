@@ -19,6 +19,7 @@ script InventoryOperationCatalogLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method void OnBeginPlay()
+		-- Initializes inventory operation catalog logic and its owned runtime resources.
 		if self:EnsureLoaded() then
 			log("DE-DATA INVENTORY_OPERATION_CATALOG_READY dismantleLevels="
 				.. tostring(self.DismantleLevelMin) .. "-" .. tostring(self.DismantleLevelMax)
@@ -31,11 +32,13 @@ script InventoryOperationCatalogLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method boolean IsInteger(any value)
+		-- Returns whether the current state satisfies the integer condition.
 		return type(value) == "number" and value == value and value == math.floor(value)
 	end
 
 	@ExecSpace("ServerOnly")
 	method boolean FailLoad(string code)
+		-- Performs fail load within the script's declared authority.
 		self.LastErrorCode = code
 		self.CatalogReady = false
 		self.StackablesById = nil
@@ -45,38 +48,56 @@ script InventoryOperationCatalogLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method any CopyValue(any value)
-		if type(value) ~= "table" then return value end
+		-- Builds value from validated input without changing authority.
+		if type(value) ~= "table" then
+			return value
+		end
 		local result = {}
-		for key, child in pairs(value) do result[key] = self:CopyValue(child) end
+		for key, child in pairs(value) do
+			result[key] = self:CopyValue(child)
+		end
 		return result
 	end
 
 	@ExecSpace("ServerOnly")
 	method integer GetDeclaredMinimum(string dataSetName)
+		-- Returns declared minimum for the current caller.
 		local manifest = _DataService:GetTable("DataSetManifestData")
-		if manifest == nil then return -1 end
+		if manifest == nil then
+			return -1
+		end
 		local minimum = -1
 		for row = 1, manifest:GetRowCount() do
 			if manifest:GetCell(row, "dataSetName") == dataSetName then
-				if minimum >= 0 then return -1 end
+				if minimum >= 0 then
+					return -1
+				end
 				minimum = tonumber(manifest:GetCell(row, "minRows")) or -1
 			end
 		end
-		if not self:IsInteger(minimum) or minimum < 1 then return -1 end
+		if not self:IsInteger(minimum) or minimum < 1 then
+			return -1
+		end
 		return minimum
 	end
 
 	@ExecSpace("ServerOnly")
 	method boolean HasDeclaredRows(any data, string dataSetName)
-		if data == nil then return false end
+		-- Returns whether the current state satisfies the declared rows condition.
+		if data == nil then
+			return false
+		end
 		local minimum = self:GetDeclaredMinimum(dataSetName)
 		return minimum >= 1 and data:GetRowCount() >= minimum
 	end
 
 	@ExecSpace("ServerOnly")
 	method table LoadRules()
+		-- Performs load rules within the script's declared authority.
 		local data = _DataService:GetTable("InventoryOperationRuleData")
-		if not self:HasDeclaredRows(data, "InventoryOperationRuleData") then return nil end
+		if not self:HasDeclaredRows(data, "InventoryOperationRuleData") then
+			return nil
+		end
 		local specs = { DISMANTLE_RECEIPT_HISTORY_MAX = { unit = "COUNT", minimum = 1, maximum = 10000 } }
 		local rules = {}
 		local seenOrder = {}
@@ -90,11 +111,17 @@ script InventoryOperationCatalogLogic extends Logic
 			if spec == nil or rules[key] ~= nil or not self:IsInteger(value)
 				or value < spec.minimum or value > spec.maximum or unit ~= spec.unit or note == ""
 				or not self:IsInteger(sortOrder) or sortOrder < 1 or seenOrder[sortOrder]
-				or data:GetCell(row, "enabled") ~= "true" then return nil end
+				or data:GetCell(row, "enabled") ~= "true" then
+				return nil
+			end
 			seenOrder[sortOrder] = true
 			rules[key] = { value = value, unit = unit, operatorNote = note }
 		end
-		for key, _ in pairs(specs) do if rules[key] == nil then return nil end end
+		for key, _ in pairs(specs) do
+			if rules[key] == nil then
+				return nil
+			end
+		end
 		return rules
 	end
 
@@ -103,13 +130,17 @@ script InventoryOperationCatalogLogic extends Logic
 		-- Loads the authoritative stackable inventory definitions used by defaults and reward foreign keys.
 		local dataSetName = "InventoryStackableData"
 		local data = _DataService:GetTable(dataSetName)
-		if not self:HasDeclaredRows(data, dataSetName) then return nil end
+		if not self:HasDeclaredRows(data, dataSetName) then
+			return nil
+		end
 		local entries = {}
 		local order = {}
 		local seenSortOrders = {}
 		for row = 1, data:GetRowCount() do
 			local enabled = data:GetCell(row, "enabled")
-			if enabled ~= "true" and enabled ~= "false" then return nil end
+			if enabled ~= "true" and enabled ~= "false" then
+				return nil
+			end
 			if enabled == "true" then
 				local stackableId = data:GetCell(row, "stackableId") or ""
 				local category = string.upper(data:GetCell(row, "category") or "")
@@ -119,7 +150,9 @@ script InventoryOperationCatalogLogic extends Logic
 				if stackableId == "" or category == "" or maintainerNote == ""
 					or not self:IsInteger(initialAmount) or initialAmount < 0
 					or not self:IsInteger(sortOrder) or sortOrder < 1
-					or entries[stackableId] ~= nil or seenSortOrders[sortOrder] then return nil end
+					or entries[stackableId] ~= nil or seenSortOrders[sortOrder] then
+					return nil
+				end
 				seenSortOrders[sortOrder] = true
 				entries[stackableId] = {
 					stackableId = stackableId,
@@ -131,7 +164,9 @@ script InventoryOperationCatalogLogic extends Logic
 			end
 		end
 		table.sort(order, function(a, b) return entries[a].sortOrder < entries[b].sortOrder end)
-		if #order < 1 then return nil end
+		if #order < 1 then
+			return nil
+		end
 		return { byId = entries, order = order }
 	end
 
@@ -143,7 +178,9 @@ script InventoryOperationCatalogLogic extends Logic
 		-- retained as the registered internal method contract and only guards load order.
 		local data = _DataService:GetTable("EquipmentDismantleRewardData")
 		if not self:HasDeclaredRows(data, "EquipmentDismantleRewardData")
-			or stackablesById == nil or not _ResourceEconomyCatalogLogic:EnsureLoaded() then return nil end
+			or stackablesById == nil or not _ResourceEconomyCatalogLogic:EnsureLoaded() then
+			return nil
+		end
 		local byLevel = {}
 		local seen = {}
 		local minimumLevel = nil
@@ -157,42 +194,68 @@ script InventoryOperationCatalogLogic extends Logic
 			if not self:IsInteger(level) or level < 1 or level > 1000
 				or rewardId == "" or _ResourceEconomyCatalogLogic:GetWalletDefinition(rewardId) == nil or seen[key]
 				or not self:IsInteger(amount) or amount < 0 or note == ""
-				or data:GetCell(row, "enabled") ~= "true" then return nil end
+				or data:GetCell(row, "enabled") ~= "true" then
+				return nil
+			end
 			seen[key] = true
 			byLevel[level] = byLevel[level] or {}
 			byLevel[level][rewardId] = amount
 			minimumLevel = minimumLevel == nil and level or math.min(minimumLevel, level)
 			maximumLevel = math.max(maximumLevel, level)
 		end
-		if minimumLevel == nil or maximumLevel < minimumLevel then return nil end
+		if minimumLevel == nil or maximumLevel < minimumLevel then
+			return nil
+		end
 		local canonicalIds = {}
 		local canonicalCount = 0
-		for rewardId, _ in pairs(byLevel[minimumLevel] or {}) do canonicalIds[rewardId] = true canonicalCount += 1 end
-		if canonicalCount < 1 then return nil end
+		for rewardId, _ in pairs(byLevel[minimumLevel] or {}) do
+			canonicalIds[rewardId] = true
+			canonicalCount += 1
+		end
+		if canonicalCount < 1 then
+			return nil
+		end
 		for level = minimumLevel, maximumLevel do
 			local rewards = byLevel[level]
-			if rewards == nil then return nil end
+			if rewards == nil then
+				return nil
+			end
 			local count = 0
 			local positive = false
 			for rewardId, amount in pairs(rewards) do
-				if not canonicalIds[rewardId] then return nil end
+				if not canonicalIds[rewardId] then
+					return nil
+				end
 				count += 1
-				if amount > 0 then positive = true end
+				if amount > 0 then
+					positive = true
+				end
 			end
-			if count ~= canonicalCount or not positive then return nil end
+			if count ~= canonicalCount or not positive then
+				return nil
+			end
 		end
 		return { byLevel = byLevel, minimumLevel = minimumLevel, maximumLevel = maximumLevel }
 	end
 
 	@ExecSpace("ServerOnly")
 	method boolean EnsureLoaded()
-		if self.CatalogReady and self.StackablesById ~= nil and self.StackableOrder ~= nil then return true end
+		-- Ensures the loaded contract is loaded and valid before use.
+		if self.CatalogReady and self.StackablesById ~= nil and self.StackableOrder ~= nil then
+			return true
+		end
 		local rules = self:LoadRules()
-		if rules == nil then return self:FailLoad("INVENTORY_OPERATION_RULE_DATA_INVALID") end
+		if rules == nil then
+			return self:FailLoad("INVENTORY_OPERATION_RULE_DATA_INVALID")
+		end
 		local stackables = self:LoadStackables()
-		if stackables == nil then return self:FailLoad("INVENTORY_STACKABLE_DATA_INVALID") end
+		if stackables == nil then
+			return self:FailLoad("INVENTORY_STACKABLE_DATA_INVALID")
+		end
 		local dismantle = self:LoadDismantleRewards(stackables.byId)
-		if dismantle == nil then return self:FailLoad("EQUIPMENT_DISMANTLE_REWARD_DATA_INVALID") end
+		if dismantle == nil then
+			return self:FailLoad("EQUIPMENT_DISMANTLE_REWARD_DATA_INVALID")
+		end
 		self.RulesByKey = rules
 		self.StackablesById = stackables.byId
 		self.StackableOrder = stackables.order
@@ -207,7 +270,9 @@ script InventoryOperationCatalogLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table BuildDefaultStackables()
 		-- Builds a new persisted stackable payload from the authoritative catalog defaults.
-		if not self:EnsureLoaded() then return nil end
+		if not self:EnsureLoaded() then
+			return nil
+		end
 		local values = { schemaVersion = 1 }
 		for _, stackableId in ipairs(self.StackableOrder) do
 			values[stackableId] = self.StackablesById[stackableId].initialAmount
@@ -223,7 +288,10 @@ script InventoryOperationCatalogLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method integer GetRuleInteger(string ruleKey)
-		if not self:EnsureLoaded() then return 0 end
+		-- Returns rule integer for the current caller.
+		if not self:EnsureLoaded() then
+			return 0
+		end
 		local rule = self.RulesByKey[ruleKey or ""]
 		return rule ~= nil and rule.value or 0
 	end
@@ -231,7 +299,9 @@ script InventoryOperationCatalogLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table GetDismantleReward(integer equipmentLevel)
 		-- Out-of-range legacy item levels intentionally reuse the nearest configured row.
-		if not self:EnsureLoaded() then return nil end
+		if not self:EnsureLoaded() then
+			return nil
+		end
 		local normalized = math.floor(tonumber(equipmentLevel) or self.DismantleLevelMin)
 		normalized = math.max(self.DismantleLevelMin, math.min(self.DismantleLevelMax, normalized))
 		return { equipmentLevel = normalized, rewards = self:CopyValue(self.DismantleRewardsByLevel[normalized]) }
@@ -239,6 +309,7 @@ script InventoryOperationCatalogLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method string GetLastErrorCode()
+		-- Returns last error code for the current caller.
 		return self.LastErrorCode or ""
 	end
 

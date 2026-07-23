@@ -2,15 +2,22 @@
 script AvatarEquipmentAppearanceLogic extends Logic
 
 	method any CopyValue(any value)
-		if type(value) ~= "table" then return value end
+		-- Builds value from validated input without changing authority.
+		if type(value) ~= "table" then
+			return value
+		end
 		local result = {}
-		for key, child in pairs(value) do result[key] = self:CopyValue(child) end
+		for key, child in pairs(value) do
+			result[key] = self:CopyValue(child)
+		end
 		return result
 	end
 
 	method void ClearWeaponSlots(table appearance)
 		-- Base character appearance is bare-handed; weapon slots come only from equipped items.
-		if appearance == nil then return end
+		if appearance == nil then
+			return
+		end
 		appearance.oneHandRuid = ""
 		appearance.twoHandRuid = ""
 		appearance.subWeaponRuid = ""
@@ -19,23 +26,35 @@ script AvatarEquipmentAppearanceLogic extends Logic
 	method void ApplyVisual(table appearance, table visual)
 		-- Slot metadata is authored beside each equipment RUID. Mutually exclusive
 		-- costume slots are cleared before assignment to prevent LEA-3005 category bleed.
-		if appearance == nil or visual == nil then return end
+		if appearance == nil or visual == nil then
+			return
+		end
 		-- ICON_ONLY accessories provide inventory thumbnails but must never replace
 		-- body costume slots such as HAIR or SHOES on the rendered avatar.
-		if visual.rendererContract ~= "EQUIP_AND_ICON" then return end
+		if visual.rendererContract ~= "EQUIP_AND_ICON" then
+			return
+		end
 		local slot = visual.avatarSlot or ""
 		local ruid = visual.avatarItemRuid or ""
-		if slot == "BODY" then appearance.bodyRuid = ruid
-		elseif slot == "CAP" then appearance.capRuid = ruid
-		elseif slot == "CAPE" then appearance.capeRuid = ruid
+		if slot == "BODY" then
+			appearance.bodyRuid = ruid
+		elseif slot == "CAP" then
+			appearance.capRuid = ruid
+		elseif slot == "CAPE" then
+			appearance.capeRuid = ruid
 		elseif slot == "COAT" then
 			appearance.coatRuid = ruid
 			appearance.longcoatRuid = ""
-		elseif slot == "EYE_ACCESSORY" then appearance.eyeAccessoryRuid = ruid
-		elseif slot == "FACE_ACCESSORY" then appearance.faceAccessoryRuid = ruid
-		elseif slot == "FACE" then appearance.faceRuid = ruid
-		elseif slot == "GLOVE" then appearance.gloveRuid = ruid
-		elseif slot == "HAIR" then appearance.hairRuid = ruid
+		elseif slot == "EYE_ACCESSORY" then
+			appearance.eyeAccessoryRuid = ruid
+		elseif slot == "FACE_ACCESSORY" then
+			appearance.faceAccessoryRuid = ruid
+		elseif slot == "FACE" then
+			appearance.faceRuid = ruid
+		elseif slot == "GLOVE" then
+			appearance.gloveRuid = ruid
+		elseif slot == "HAIR" then
+			appearance.hairRuid = ruid
 		elseif slot == "LONGCOAT" then
 			appearance.longcoatRuid = ruid
 			appearance.coatRuid = ""
@@ -47,8 +66,10 @@ script AvatarEquipmentAppearanceLogic extends Logic
 		elseif slot == "PANTS" then
 			appearance.pantsRuid = ruid
 			appearance.longcoatRuid = ""
-		elseif slot == "SHOES" then appearance.shoesRuid = ruid
-		elseif slot == "SUB_WEAPON" then appearance.subWeaponRuid = ruid
+		elseif slot == "SHOES" then
+			appearance.shoesRuid = ruid
+		elseif slot == "SUB_WEAPON" then
+			appearance.subWeaponRuid = ruid
 		elseif slot == "TWO_HANDED_WEAPON" then
 			appearance.twoHandRuid = ruid
 			appearance.oneHandRuid = ""
@@ -58,7 +79,9 @@ script AvatarEquipmentAppearanceLogic extends Logic
 
 	method void ApplyWeaponTemplate(table appearance, string weaponTemplateId)
 		-- Applies one weapon catalog visual onto an already bare-handed appearance.
-		if appearance == nil or weaponTemplateId == nil or weaponTemplateId == "" then return end
+		if appearance == nil or weaponTemplateId == nil or weaponTemplateId == "" then
+			return
+		end
 		self:ApplyVisual(appearance,
 			_PresentationAssetCatalogLogic:GetEquipmentVisual(weaponTemplateId))
 	end
@@ -78,10 +101,14 @@ script AvatarEquipmentAppearanceLogic extends Logic
 			appearance.longcoatRuid = fallback.longcoatRuid or ""
 			appearance.shoesRuid = fallback.shoesRuid or ""
 		end
-		for key, value in pairs(baseAppearance or {}) do appearance[key] = self:CopyValue(value) end
+		for key, value in pairs(baseAppearance or {}) do
+			appearance[key] = self:CopyValue(value)
+		end
 		self:ClearWeaponSlots(appearance)
 		if type(inventory) ~= "table" or type(inventory.items) ~= "table"
-			or type(inventory.equippedByCharacter) ~= "table" then return appearance end
+			or type(inventory.equippedByCharacter) ~= "table" then
+			return appearance
+		end
 		local equipped = inventory.equippedByCharacter[characterId or ""] or {}
 		for _, field in ipairs({ "weapon", "armor", "accessory" }) do
 			local item = inventory.items[equipped[field] or ""]

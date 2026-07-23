@@ -52,8 +52,12 @@ script ExplorationRunQueryLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method string GetResourceSiteKind(table run, table node)
 		-- New Runs freeze the semantic role; old snapshots resolve the same node through the current validated catalog.
-		if node == nil then return "NONE" end
-		if node.resourceSiteKind ~= nil and node.resourceSiteKind ~= "" then return node.resourceSiteKind end
+		if node == nil then
+			return "NONE"
+		end
+		if node.resourceSiteKind ~= nil and node.resourceSiteKind ~= "" then
+			return node.resourceSiteKind
+		end
 		local authored = _DungeonCatalogLogic:GetNode(node.nodeId)
 		if authored ~= nil and authored.resourceSiteKind ~= nil and authored.resourceSiteKind ~= "" then
 			return authored.resourceSiteKind
@@ -73,14 +77,20 @@ script ExplorationRunQueryLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table GetRunNeighbors(table run, string nodeId)
 		-- Provides the shared exploration query contract for GetRunNeighbors.
-		if run ~= nil and run.graph ~= nil and run.graph.adjacency ~= nil then return run.graph.adjacency[nodeId] or {} end
+		if run ~= nil and run.graph ~= nil and run.graph.adjacency ~= nil then
+			return run.graph.adjacency[nodeId] or {}
+		end
 		return _DungeonCatalogLogic:GetNeighbors(nodeId)
 	end
 
 	@ExecSpace("ServerOnly")
 	method boolean AreAdjacentForRun(table run, string fromNodeId, string toNodeId)
 		-- Provides the shared exploration query contract for AreAdjacentForRun.
-		for _, candidate in ipairs(self:GetRunNeighbors(run, fromNodeId)) do if candidate == toNodeId then return true end end
+		for _, candidate in ipairs(self:GetRunNeighbors(run, fromNodeId)) do
+			if candidate == toNodeId then
+				return true
+			end
+		end
 		return false
 	end
 
@@ -89,7 +99,9 @@ script ExplorationRunQueryLogic extends Logic
 		-- Provides the shared exploration query contract for GetObstacleDefinition.
 		local gimmicks = run.environment ~= nil and run.environment.gimmicks or nil
 		for _, definition in ipairs(gimmicks ~= nil and (gimmicks.obstacles or {}) or {}) do
-			if definition.nodeId == nodeId then return definition end
+			if definition.nodeId == nodeId then
+				return definition
+			end
 		end
 		return nil
 	end
@@ -112,7 +124,9 @@ script ExplorationRunQueryLogic extends Logic
 		for _, partyId in ipairs(run.partyOrder or {}) do
 			local candidate = run.parties[partyId]
 			if candidate ~= nil and candidate.partyId ~= excludedPartyId and candidate.state == "ACTIVE"
-				and candidate.nodeId == nodeId then count += 1 end
+				and candidate.nodeId == nodeId then
+				count += 1
+			end
 		end
 		return count
 	end
@@ -125,7 +139,9 @@ script ExplorationRunQueryLogic extends Logic
 			local b = edge.toNodeId
 			if (a == fromId and b == toId) or (a == toId and b == fromId) then
 				local overrides = run.environment.earthquakeState ~= nil and run.environment.earthquakeState.overrides or nil
-				if overrides ~= nil and overrides[edge.edgeId] ~= nil then return overrides[edge.edgeId] == true end
+				if overrides ~= nil and overrides[edge.edgeId] ~= nil then
+					return overrides[edge.edgeId] == true
+				end
 				return run.environment.closedEdges[edge.edgeId] == true
 			end
 		end
@@ -136,11 +152,15 @@ script ExplorationRunQueryLogic extends Logic
 	method table FindOtherPartyAtNode(table run, table party)
 		-- Finds the lowest stable party ID sharing the node.
 		-- The central boss node is a shared PvE session and never opens a PvP encounter.
-		if party.nodeId == self:GetBossNodeId(run) then return nil end
+		if party.nodeId == self:GetBossNodeId(run) then
+			return nil
+		end
 		for _, partyId in ipairs(run.partyOrder) do
 			local other = run.parties[partyId]
 			local allied = party.allianceId ~= nil and party.allianceId ~= "" and party.allianceId == other.allianceId
-			if other.partyId ~= party.partyId and other.state == "ACTIVE" and other.nodeId == party.nodeId and not allied then return other end
+			if other.partyId ~= party.partyId and other.state == "ACTIVE" and other.nodeId == party.nodeId and not allied then
+				return other
+			end
 		end
 		return nil
 	end
@@ -149,7 +169,9 @@ script ExplorationRunQueryLogic extends Logic
 	method integer PartyPower(table party)
 		-- Sums immutable combatant snapshot power.
 		local result = 0
-		for _, snapshot in ipairs(party.snapshots) do result += snapshot.power or 0 end
+		for _, snapshot in ipairs(party.snapshots) do
+			result += snapshot.power or 0
+		end
 		return result
 	end
 

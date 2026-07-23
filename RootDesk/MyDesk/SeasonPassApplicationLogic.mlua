@@ -3,11 +3,13 @@ script SeasonPassApplicationLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method void OnBeginPlay()
+		-- Initializes season pass application logic and its owned runtime resources.
 		log("DE-ARCH CONVENIENCE_APPLICATION_READY trust=server-only-entitlements")
 	end
 
 	@ExecSpace("ServerOnly")
 	method table BuildClientSnapshot(table snapshot)
+		-- Builds client snapshot from validated input without changing authority.
 		local autoRows = {}
 		for _, job in ipairs(snapshot.autoJobs or {}) do
 			table.insert(autoRows, { squadId = tostring(job.squadId or ""), jobId = tostring(job.jobId or ""),
@@ -31,12 +33,16 @@ script SeasonPassApplicationLogic extends Logic
 				label = tostring(row.label or ""), amount = tonumber(tostring(row.amount or 0)) or 0 })
 		end
 		local cosmeticFlags = { schemaVersion = 1 }
-		for _, row in ipairs(homeRows) do cosmeticFlags[row.cosmeticId] = row.unlocked == true end
+		for _, row in ipairs(homeRows) do
+			cosmeticFlags[row.cosmeticId] = row.unlocked == true
+		end
 		local firstEscape = snapshot.firstEscapeReward
 		local firstEscapeChoices = {}
 		for _, skillId in ipairs(firstEscape ~= nil and firstEscape.choices or {}) do
 			local safeId = tostring(skillId or "")
-			if safeId ~= "" then table.insert(firstEscapeChoices, safeId) end
+			if safeId ~= "" then
+				table.insert(firstEscapeChoices, safeId)
+			end
 		end
 		return {
 			ok = snapshot.ok == true, code = tostring(snapshot.code or ""),
@@ -75,6 +81,7 @@ script SeasonPassApplicationLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table BuildClientResult(table result)
+		-- Builds client result from validated input without changing authority.
 		return { ok = result.ok == true, code = tostring(result.code or ""),
 			mutated = result.mutated == true, duplicate = result.duplicate == true, saveOk = result.saveOk == true,
 			cost = tonumber(tostring(result.cost or 0)) or 0, tier = tonumber(tostring(result.tier or 0)) or 0,
@@ -97,6 +104,7 @@ script SeasonPassApplicationLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table BuildClientShopSnapshot(table snapshot)
+		-- Builds client shop snapshot from validated input without changing authority.
 		local rows = {}
 		for _, product in ipairs(snapshot.products or {}) do
 			table.insert(rows, { productId = tostring(product.productId or ""),
@@ -138,6 +146,7 @@ script SeasonPassApplicationLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table Result(Entity owner, table result)
+		-- Executes result and returns a stable operation result.
 		local resources = owner:GetComponent("script.PlayerResourceComponent")
 		local pending = owner:GetComponent("script.PendingJobComponent")
 		local characters = owner:GetComponent("script.CharacterDataComponent")
@@ -150,6 +159,7 @@ script SeasonPassApplicationLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table GetSnapshot(Entity owner)
+		-- Returns snapshot for the current caller.
 		local resources = owner:GetComponent("script.PlayerResourceComponent")
 		local pending = owner:GetComponent("script.PendingJobComponent")
 		local characters = owner:GetComponent("script.CharacterDataComponent")
@@ -162,6 +172,7 @@ script SeasonPassApplicationLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table GetShopSnapshot(Entity owner)
+		-- Returns shop snapshot for the current caller.
 		local resources = owner:GetComponent("script.PlayerResourceComponent")
 		local characters = owner:GetComponent("script.CharacterDataComponent")
 		local snapshot = _SeasonPassEntitlementLogic:BuildShopSnapshot(resources:GetData(),
@@ -173,6 +184,7 @@ script SeasonPassApplicationLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table PurchaseShopProduct(Entity owner, string productId, integer orderQuantity, string clientActionId)
+		-- Executes purchase shop product and returns a stable operation result.
 		local resources = owner:GetComponent("script.PlayerResourceComponent")
 		local characters = owner:GetComponent("script.CharacterDataComponent")
 		local unitOfWork = _PersistenceUnitOfWorkLogic:Begin(owner, {
@@ -188,7 +200,9 @@ script SeasonPassApplicationLogic extends Logic
 			productId, orderQuantity, clientActionId, DateTime.UtcNow.Elapsed)
 		if result.ok and result.mutated then
 			resources.PayloadJson = _HttpService:JSONEncode(resourceData)
-			if result.characterMutated then characters.PayloadJson = _HttpService:JSONEncode(characterData) end
+			if result.characterMutated then
+				characters.PayloadJson = _HttpService:JSONEncode(characterData)
+			end
 			local committed = _PersistenceUnitOfWorkLogic:Commit(unitOfWork, "SHOP_PURCHASE", true, false)
 			result.saveOk = committed.ok
 			if not result.saveOk then
@@ -210,13 +224,16 @@ script SeasonPassApplicationLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table ClaimFirstEscapeReward(Entity owner, string offerId, string skillId, string clientActionId)
+		-- Executes claim first escape reward and returns a stable operation result.
 		local resources = owner:GetComponent("script.PlayerResourceComponent")
 		local inventory = owner:GetComponent("script.PlayerInventoryComponent")
 		local unitOfWork = _PersistenceUnitOfWorkLogic:Begin(owner, {
 			{ target = resources, domainKey = _PersistenceDomainRegistryLogic.ResourcesKey },
 			{ target = inventory, domainKey = _PersistenceDomainRegistryLogic.InventoryKey }
 		})
-		if not unitOfWork.ok then return self:Result(owner, { ok = false, code = unitOfWork.code }) end
+		if not unitOfWork.ok then
+			return self:Result(owner, { ok = false, code = unitOfWork.code })
+		end
 		local resourceData = resources:GetData()
 		local inventoryData = inventory:GetData()
 		local result = _SeasonPassEntitlementLogic:ClaimFirstEscapeRewardState(resourceData, inventoryData,
@@ -227,7 +244,9 @@ script SeasonPassApplicationLogic extends Logic
 			local committed = _PersistenceUnitOfWorkLogic:Commit(unitOfWork, "FIRST_ESCAPE_REWARD", true, false)
 			result.saveOk = committed.ok
 			if not result.saveOk then
-				result.ok = false result.code = "SAVE_FAILED" result.mutated = false
+				result.ok = false
+				result.code = "SAVE_FAILED"
+				result.mutated = false
 			end
 			log("DE-ECON FIRST_ESCAPE_CLAIM skill=" .. skillId .. " code=" .. result.code
 				.. " saveOk=" .. tostring(result.saveOk == true))
@@ -237,13 +256,16 @@ script SeasonPassApplicationLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table AccelerateAutoExploration(Entity owner, string squadId, string jobId, string clientActionId)
+		-- Executes accelerate auto exploration and returns a stable operation result.
 		local pending = owner:GetComponent("script.PendingJobComponent")
 		local resources = owner:GetComponent("script.PlayerResourceComponent")
 		local unitOfWork = _PersistenceUnitOfWorkLogic:Begin(owner, {
 			{ target = pending, domainKey = _PersistenceDomainRegistryLogic.PendingJobsKey },
 			{ target = resources, domainKey = _PersistenceDomainRegistryLogic.ResourcesKey }
 		})
-		if not unitOfWork.ok then return self:Result(owner, { ok = false, code = unitOfWork.code }) end
+		if not unitOfWork.ok then
+			return self:Result(owner, { ok = false, code = unitOfWork.code })
+		end
 		local result = pending:AccelerateAutoExploration(squadId, jobId, clientActionId, resources)
 		if result.ok and result.mutated then
 			local committed = _PersistenceUnitOfWorkLogic:Commit(unitOfWork, "AUTO_ACCELERATE", true, false)
@@ -256,11 +278,14 @@ script SeasonPassApplicationLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table ClaimSeasonReward(Entity owner, string track, integer tier, string clientActionId)
+		-- Executes claim season reward and returns a stable operation result.
 		local resources = owner:GetComponent("script.PlayerResourceComponent")
 		local unitOfWork = _PersistenceUnitOfWorkLogic:Begin(owner, {
 			{ target = resources, domainKey = _PersistenceDomainRegistryLogic.ResourcesKey }
 		})
-		if not unitOfWork.ok then return self:Result(owner, { ok = false, code = unitOfWork.code }) end
+		if not unitOfWork.ok then
+			return self:Result(owner, { ok = false, code = unitOfWork.code })
+		end
 		local resourceData = resources:GetData()
 		local result = _SeasonPassEntitlementLogic:ClaimSeasonRewardState(resourceData, track, tier,
 			clientActionId, DateTime.UtcNow.Elapsed)
@@ -276,11 +301,14 @@ script SeasonPassApplicationLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table SetHomeCosmetic(Entity owner, string cosmeticId, string clientActionId)
+		-- Executes set home cosmetic and returns a stable operation result.
 		local resources = owner:GetComponent("script.PlayerResourceComponent")
 		local unitOfWork = _PersistenceUnitOfWorkLogic:Begin(owner, {
 			{ target = resources, domainKey = _PersistenceDomainRegistryLogic.ResourcesKey }
 		})
-		if not unitOfWork.ok then return self:Result(owner, { ok = false, code = unitOfWork.code }) end
+		if not unitOfWork.ok then
+			return self:Result(owner, { ok = false, code = unitOfWork.code })
+		end
 		local resourceData = resources:GetData()
 		local result = _SeasonPassEntitlementLogic:SetHomeCosmeticState(resourceData, cosmeticId,
 			clientActionId, DateTime.UtcNow.Elapsed)
@@ -301,7 +329,9 @@ script SeasonPassApplicationLogic extends Logic
 		local unitOfWork = _PersistenceUnitOfWorkLogic:Begin(owner, {
 			{ target = resources, domainKey = _PersistenceDomainRegistryLogic.ResourcesKey }
 		})
-		if not unitOfWork.ok then return { ok = false, code = unitOfWork.code, mutated = false } end
+		if not unitOfWork.ok then
+			return { ok = false, code = unitOfWork.code, mutated = false }
+		end
 		local resourceData = resources:GetData()
 		local result = _SeasonPassEntitlementLogic:GrantSeasonXpState(resourceData, sourceId, amount,
 			DateTime.UtcNow.Elapsed)
@@ -314,7 +344,12 @@ script SeasonPassApplicationLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method table ApplyTrustedEntitlement(Entity owner, string entitlementId, string productKind, integer quantity, integer expiresAtUtcMs, string cosmeticId)
+	method table ApplyTrustedEntitlement(Entity owner,
+		string entitlementId,
+		string productKind,
+		integer quantity,
+		integer expiresAtUtcMs,
+		string cosmeticId)
 		-- Receipt validation/ownership delivery invokes this server-only boundary. Deliberately
 		-- absent from GameRequestBridge so a client cannot grant paid inventory or subscriptions.
 		local resources = owner:GetComponent("script.PlayerResourceComponent")
@@ -323,7 +358,9 @@ script SeasonPassApplicationLogic extends Logic
 			{ target = resources, domainKey = _PersistenceDomainRegistryLogic.ResourcesKey },
 			{ target = characters, domainKey = _PersistenceDomainRegistryLogic.CharactersKey }
 		})
-		if not unitOfWork.ok then return { ok = false, code = unitOfWork.code, mutated = false } end
+		if not unitOfWork.ok then
+			return { ok = false, code = unitOfWork.code, mutated = false }
+		end
 		local resourceData = resources:GetData()
 		local characterData = characters:GetData()
 		local result = _SeasonPassEntitlementLogic:ApplyTrustedEntitlementState(resourceData,
@@ -331,7 +368,9 @@ script SeasonPassApplicationLogic extends Logic
 			DateTime.UtcNow.Elapsed)
 		if result.ok and result.mutated then
 			resources.PayloadJson = _HttpService:JSONEncode(resourceData)
-			if result.characterMutated then characters.PayloadJson = _HttpService:JSONEncode(characterData) end
+			if result.characterMutated then
+				characters.PayloadJson = _HttpService:JSONEncode(characterData)
+			end
 			local committed = _PersistenceUnitOfWorkLogic:Commit(unitOfWork, "TRUSTED_ENTITLEMENT", true, false)
 			result.saveOk = committed.ok
 			log("DE-GDD09 ENTITLEMENT_APPLIED product=" .. productKind

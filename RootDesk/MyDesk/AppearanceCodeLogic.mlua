@@ -4,7 +4,9 @@ script AppearanceCodeLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table Encode(table appearance)
 		-- Compact wire/DB form: schema + pool revision + generation indices (no RUID strings).
-		if appearance == nil then return nil end
+		if appearance == nil then
+			return nil
+		end
 		local schemaVersion = appearance.schemaVersion
 			or _CharacterGenerationCatalogLogic:GetRuleInteger("APPEARANCE_SCHEMA_VERSION", 1)
 		local poolVersion = appearance.poolVersion
@@ -22,7 +24,9 @@ script AppearanceCodeLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table Decode(table appearanceCode)
 		-- Rebuilds the full 17-slot RUID appearance from the compact code on the local catalog.
-		if appearanceCode == nil then return nil end
+		if appearanceCode == nil then
+			return nil
+		end
 		local expectedSchema = _CharacterGenerationCatalogLogic:GetRuleInteger("APPEARANCE_SCHEMA_VERSION", 1)
 		local expectedPool = _CharacterGenerationCatalogLogic:GetRuleInteger("APPEARANCE_POOL_VERSION", 1)
 		if (appearanceCode.schemaVersion or expectedSchema) ~= expectedSchema then
@@ -43,9 +47,15 @@ script AppearanceCodeLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table EnsureCode(table snapshot)
 		-- Returns an existing appearanceCode, or builds one from appearance / deterministic seed.
-		if snapshot == nil then return nil end
-		if type(snapshot.appearanceCode) == "table" then return self:Encode(snapshot.appearanceCode) end
-		if type(snapshot.appearance) == "table" then return self:Encode(snapshot.appearance) end
+		if snapshot == nil then
+			return nil
+		end
+		if type(snapshot.appearanceCode) == "table" then
+			return self:Encode(snapshot.appearanceCode)
+		end
+		if type(snapshot.appearance) == "table" then
+			return self:Encode(snapshot.appearance)
+		end
 		local seed = math.max(1, math.abs((snapshot.characterId ~= nil and #snapshot.characterId or 0)
 			+ (snapshot.power or 0) * 17 + (snapshot.level or 1) * 131))
 		local appearance = _CharacterGenerationCatalogLogic:BuildAppearance(seed, nil, nil, nil)
@@ -56,7 +66,9 @@ script AppearanceCodeLogic extends Logic
 	method table ResolveAppearance(table snapshot)
 		-- Expands snapshot appearanceCode (or appearance) into renderable RUID slots,
 		-- then overlays any equipped weapon template carried on the snapshot.
-		if snapshot == nil then return nil end
+		if snapshot == nil then
+			return nil
+		end
 		local appearance = nil
 		if type(snapshot.appearance) == "table" and (snapshot.appearance.bodyRuid or "") ~= "" then
 			appearance = snapshot.appearance

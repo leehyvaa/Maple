@@ -3,40 +3,76 @@ script DungeonResultReportLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method string ResolveExitCode(table run, table party)
+		-- Performs resolve exit code within the script's declared authority.
 		local state = party ~= nil and (party.state or "") or ""
-		if state == "FINISHED_PORT" then return "FORMAL_PORT" end
-		if state == "FINISHED_ESCAPE" then return "EMERGENCY_ESCAPE" end
-		if state == "FINISHED_CENTRAL_GATE" then return "CENTRAL_GATE" end
-		if party ~= nil and party.bossExitReady == true then return "BOSS_DIRECT_EXIT" end
-		if state == "RETIRED" or state == "FORCED_RETIRED" or state == "DEFEATED" then return "RETIRED" end
-		if run.state == "TIMEOUT" then return "TIMEOUT" end
+		if state == "FINISHED_PORT" then
+			return "FORMAL_PORT"
+		end
+		if state == "FINISHED_ESCAPE" then
+			return "EMERGENCY_ESCAPE"
+		end
+		if state == "FINISHED_CENTRAL_GATE" then
+			return "CENTRAL_GATE"
+		end
+		if party ~= nil and party.bossExitReady == true then
+			return "BOSS_DIRECT_EXIT"
+		end
+		if state == "RETIRED" or state == "FORCED_RETIRED" or state == "DEFEATED" then
+			return "RETIRED"
+		end
+		if run.state == "TIMEOUT" then
+			return "TIMEOUT"
+		end
 		return "IN_PROGRESS"
 	end
 
 	@ExecSpace("ServerOnly")
 	method string TimelineCode(table row)
+		-- Performs timeline code within the script's declared authority.
 		local command = string.upper(row.command or "")
 		local stop = string.upper(row.stop or "")
-		if command == "RUN_START" or command == "AUTO_START" then return "EXPEDITION_STARTED" end
-		if command == "AUTO_MONSTER_BATTLE" or stop == "REPLAY" then return "MONSTER_BATTLE" end
-		if stop == "RIVAL_REPLAY" or stop == "SQUAD_ENCOUNTER" then return "SQUAD_ENCOUNTER" end
-		if command == "AUTO_MINIGAME" or stop == "MINIGAME" then return "MINIGAME" end
-		if command == "EVENT_CHOICE" or command == "AUTO_EVENT" or stop == "EVENT_PRESENTATION" then return "EVENT" end
-		if command == "OPEN_REST_PORTS" then return "FORMAL_PORT" end
-		if command == "EMERGENCY_ESCAPE" then return "EMERGENCY_ESCAPE" end
-		if command == "USE_CENTRAL_GATE" then return "CENTRAL_GATE" end
-		if command == "RETIRE" or stop == "SETTLEMENT" then return "EXPEDITION_ENDED" end
-		if command == "MOVE_PARTY" or command == "AI_DECISION" then return "NODE_MOVEMENT" end
+		if command == "RUN_START" or command == "AUTO_START" then
+			return "EXPEDITION_STARTED"
+		end
+		if command == "AUTO_MONSTER_BATTLE" or stop == "REPLAY" then
+			return "MONSTER_BATTLE"
+		end
+		if stop == "RIVAL_REPLAY" or stop == "SQUAD_ENCOUNTER" then
+			return "SQUAD_ENCOUNTER"
+		end
+		if command == "AUTO_MINIGAME" or stop == "MINIGAME" then
+			return "MINIGAME"
+		end
+		if command == "EVENT_CHOICE" or command == "AUTO_EVENT" or stop == "EVENT_PRESENTATION" then
+			return "EVENT"
+		end
+		if command == "OPEN_REST_PORTS" then
+			return "FORMAL_PORT"
+		end
+		if command == "EMERGENCY_ESCAPE" then
+			return "EMERGENCY_ESCAPE"
+		end
+		if command == "USE_CENTRAL_GATE" then
+			return "CENTRAL_GATE"
+		end
+		if command == "RETIRE" or stop == "SETTLEMENT" then
+			return "EXPEDITION_ENDED"
+		end
+		if command == "MOVE_PARTY" or command == "AI_DECISION" then
+			return "NODE_MOVEMENT"
+		end
 		return "ACTION"
 	end
 
 	@ExecSpace("ServerOnly")
 	method boolean IsKeyTimelineCode(string code)
+		-- Returns whether the current state satisfies the key timeline code condition.
 		return code ~= "ACTION" and code ~= "NODE_MOVEMENT"
 	end
 
 	@ExecSpace("ServerOnly")
 	method table BuildTimeline(table run)
+		-- Builds timeline from validated input without changing authority.
 		local result = {}
 		local source = run.decisionTrace or {}
 		local timelineMax = _ExplorationRuleCatalogLogic:GetInteger("REPORT_TIMELINE_MAX")
@@ -47,14 +83,18 @@ script DungeonResultReportLogic extends Logic
 					command = row.command or "", argument = row.argument or "", outcome = row.stop or "",
 					reason = row.reason or "" })
 			end
-			if #result >= timelineMax then break end
+			if #result >= timelineMax then
+				break
+			end
 		end
 		if #source > 0 and #result < timelineMax then
 			local last = source[#source]
 			local duplicate = #result > 0 and result[#result].turn == last.turn and result[#result].command == last.command
-			if not duplicate then table.insert(result, { turn = last.turn or 0, code = self:TimelineCode(last),
+			if not duplicate then
+				table.insert(result, { turn = last.turn or 0, code = self:TimelineCode(last),
 				partyId = last.partyId or "", command = last.command or "", argument = last.argument or "",
-				outcome = last.stop or "", reason = last.reason or "" }) end
+				outcome = last.stop or "", reason = last.reason or "" })
+			end
 		end
 		if #result == 0 then
 			table.insert(result, { turn = 0, code = "EXPEDITION_STARTED", partyId = "SYSTEM",
@@ -77,31 +117,59 @@ script DungeonResultReportLogic extends Logic
 				and (stop == "REPLAY" or stop == "RIVAL_REPLAY")) then
 				result.combatCount += 1
 			end
-			if stop == "SQUAD_ENCOUNTER" then result.rivalEncounterCount += 1 end
+			if stop == "SQUAD_ENCOUNTER" then
+				result.rivalEncounterCount += 1
+			end
 			if command == "ENCOUNTER_CHOICE" and argument == "COOPERATE"
-				and stop ~= "COOPERATION_DECLINED" then result.cooperationCount += 1 end
-			if command == "AUTO_MINIGAME" or command == "MINIGAME_COMPLETE" then result.miniGameCount += 1 end
-			if command == "EVENT_CHOICE" or command == "AUTO_EVENT" then result.eventCount += 1 end
+				and stop ~= "COOPERATION_DECLINED" then
+				result.cooperationCount += 1
+			end
+			if command == "AUTO_MINIGAME" or command == "MINIGAME_COMPLETE" then
+				result.miniGameCount += 1
+			end
+			if command == "EVENT_CHOICE" or command == "AUTO_EVENT" then
+				result.eventCount += 1
+			end
 		end
-		if run.eventHistory ~= nil then result.eventCount = math.max(result.eventCount, #(run.eventHistory.rows or {})) end
+		if run.eventHistory ~= nil then
+			result.eventCount = math.max(result.eventCount, #(run.eventHistory.rows or {}))
+		end
 		return result
 	end
 
 	@ExecSpace("ServerOnly")
 	method table BuildHints(table run, table party, table summary)
+		-- Builds hints from validated input without changing authority.
 		local result = {}
 		local lowSupply = _ExplorationRuleCatalogLogic:GetInteger("REPORT_LOW_SUPPLY_THRESHOLD")
 		local defaultHpPercent = _ExplorationRuleCatalogLogic:GetInteger("PERCENT_FULL")
 		local lowHpPercent = _ExplorationRuleCatalogLogic:GetInteger("REPORT_LOW_HP_PERCENT")
 		local hintMax = _ExplorationRuleCatalogLogic:GetInteger("REPORT_HINT_MAX")
-		if party == nil then table.insert(result, "PARTY_DATA_MISSING") return result end
-		if (party.supply or 0) <= lowSupply or (party.exhaustionCount or 0) > 0 then table.insert(result, "IMPROVE_SUPPLY_PLAN") end
-		if (party.hpPercent or defaultHpPercent) <= lowHpPercent or party.injuryCause ~= nil and party.injuryCause ~= "" then table.insert(result, "IMPROVE_SURVIVABILITY") end
-		if (summary.eventCount or 0) == 0 then table.insert(result, "IMPROVE_EVENT_EXPLORATION") end
-		if run.environment ~= nil and run.environment.bossDefeated ~= true and summary.exitCode ~= "RETIRED" then table.insert(result, "IMPROVE_BOSS_ROUTE") end
-		if (summary.rivalEncounterCount or 0) > 0 and (summary.cooperationCount or 0) == 0 then table.insert(result, "CONSIDER_COOPERATION") end
-		if #result == 0 then table.insert(result, "KEEP_CURRENT_STRATEGY") end
-		while #result > hintMax do table.remove(result) end
+		if party == nil then
+			table.insert(result, "PARTY_DATA_MISSING")
+			return result
+		end
+		if (party.supply or 0) <= lowSupply or (party.exhaustionCount or 0) > 0 then
+			table.insert(result, "IMPROVE_SUPPLY_PLAN")
+		end
+		if (party.hpPercent or defaultHpPercent) <= lowHpPercent or party.injuryCause ~= nil and party.injuryCause ~= "" then
+			table.insert(result, "IMPROVE_SURVIVABILITY")
+		end
+		if (summary.eventCount or 0) == 0 then
+			table.insert(result, "IMPROVE_EVENT_EXPLORATION")
+		end
+		if run.environment ~= nil and run.environment.bossDefeated ~= true and summary.exitCode ~= "RETIRED" then
+			table.insert(result, "IMPROVE_BOSS_ROUTE")
+		end
+		if (summary.rivalEncounterCount or 0) > 0 and (summary.cooperationCount or 0) == 0 then
+			table.insert(result, "CONSIDER_COOPERATION")
+		end
+		if #result == 0 then
+			table.insert(result, "KEEP_CURRENT_STRATEGY")
+		end
+		while #result > hintMax do
+			table.remove(result)
+		end
 		return result
 	end
 
@@ -114,12 +182,16 @@ script DungeonResultReportLogic extends Logic
 		end
 		if report.bondHighlights ~= nil and report.bondHighlights.schemaVersion ~= nil then
 			local migratedHighlights = {}
-			for _, row in ipairs(report.bondHighlights) do table.insert(migratedHighlights, row) end
+			for _, row in ipairs(report.bondHighlights) do
+				table.insert(migratedHighlights, row)
+			end
 			report.bondHighlights = #migratedHighlights > 0 and migratedHighlights or nil
 		end
 		if report.keyTimeline ~= nil and report.keyTimeline.schemaVersion ~= nil then
 			local migratedTimeline = {}
-			for _, row in ipairs(report.keyTimeline) do table.insert(migratedTimeline, row) end
+			for _, row in ipairs(report.keyTimeline) do
+				table.insert(migratedTimeline, row)
+			end
 			report.keyTimeline = #migratedTimeline > 0 and migratedTimeline or nil
 		end
 		local known = {}
@@ -144,7 +216,9 @@ script DungeonResultReportLogic extends Logic
 						argument = source.pairKey or "", outcome = source.context or "",
 						reason = source.dialogue, dialogue = source.dialogue })
 					local timelineMax = _ExplorationRuleCatalogLogic:GetInteger("REPORT_TIMELINE_MAX")
-					while #report.keyTimeline > timelineMax do table.remove(report.keyTimeline, #report.keyTimeline) end
+					while #report.keyTimeline > timelineMax do
+						table.remove(report.keyTimeline, #report.keyTimeline)
+					end
 					known[key] = true
 					changed = true
 				end
@@ -160,12 +234,16 @@ script DungeonResultReportLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table Build(table run, string directive)
+		-- Builds build from validated input without changing authority.
 		local party = run.parties ~= nil and run.parties[run.playerPartyId] or nil
 		local autoSummary = run.autoSummary or {}
 		local traceStats = self:BuildTraceStats(run)
 		local hasAutoSummary = run.autoSummary ~= nil
 		local eventCount = hasAutoSummary and (autoSummary.eventCount or 0) or traceStats.eventCount
-		local summary = { schemaVersion = 1, outcomeCode = party ~= nil and string.sub(party.state or "", 1, 8) == "FINISHED" and "SUCCESS" or "FAILED",
+		local summary = { schemaVersion = 1,
+			outcomeCode = party ~= nil and string.sub(party.state or "",
+			1,
+			8) == "FINISHED" and "SUCCESS" or "FAILED",
 			exitCode = self:ResolveExitCode(run, party), directive = directive or "MANUAL",
 			turns = run.turn or 0, supply = party ~= nil and (party.supply or 0) or 0,
 			hpPercent = party ~= nil and (party.hpPercent or 0) or 0,

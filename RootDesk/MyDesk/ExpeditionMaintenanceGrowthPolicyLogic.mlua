@@ -3,44 +3,66 @@ script ExpeditionMaintenanceGrowthPolicyLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method table ResolveCustomGroups(table snapshot, table character, string weaponAttackType)
+		-- Evaluates resolve custom groups without presentation side effects.
 		local groups = {}
 		local rules = snapshot ~= nil and snapshot.growthPolicyRules or nil
-		for _, key in ipairs(rules ~= nil and (rules.statKeys or {}) or {}) do groups[key] = "OTHER" end
+		for _, key in ipairs(rules ~= nil and (rules.statKeys or {}) or {}) do
+			groups[key] = "OTHER"
+		end
 		local policy = character.growthPolicy or {}
 		if policy.kind == "CUSTOM" then
-			for _, key in ipairs(policy.primary or {}) do groups[key] = "PRIMARY" end
-			for _, key in ipairs(policy.secondary or {}) do groups[key] = "SECONDARY" end
+			for _, key in ipairs(policy.primary or {}) do
+				groups[key] = "PRIMARY"
+			end
+			for _, key in ipairs(policy.secondary or {}) do
+				groups[key] = "SECONDARY"
+			end
 		else
 			local resolved = _GrowthPolicyRulesLogic:ResolvePolicyWithRules(
 				character, policy.kind, weaponAttackType, rules) or { primary = {}, secondary = {} }
-			for _, key in ipairs(resolved.primary or {}) do groups[key] = "PRIMARY" end
-			for _, key in ipairs(resolved.secondary or {}) do groups[key] = "SECONDARY" end
+			for _, key in ipairs(resolved.primary or {}) do
+				groups[key] = "PRIMARY"
+			end
+			for _, key in ipairs(resolved.secondary or {}) do
+				groups[key] = "SECONDARY"
+			end
 		end
 		return groups
 	end
 
 	@ExecSpace("ClientOnly")
 	method string GroupLabel(string group)
-		if group == "PRIMARY" then return _PresentationCopyCatalogLogic:Text("ui.maintenance.088") end
-		if group == "SECONDARY" then return _PresentationCopyCatalogLogic:Text("ui.maintenance.089") end
+		-- Evaluates group label without presentation side effects.
+		if group == "PRIMARY" then
+			return _PresentationCopyCatalogLogic:Text("ui.maintenance.088")
+		end
+		if group == "SECONDARY" then
+			return _PresentationCopyCatalogLogic:Text("ui.maintenance.089")
+		end
 		return _PresentationCopyCatalogLogic:Text("ui.maintenance.090")
 	end
 
 	@ExecSpace("ClientOnly")
 	method string BuildProbabilityText(table snapshot, table character, table customGroups)
+		-- Builds probability text from validated input without changing authority.
 		local rules = snapshot ~= nil and snapshot.growthPolicyRules or nil
 		local keys = rules ~= nil and (rules.statKeys or {}) or {}
 		local primary = {}
 		local secondary = {}
 		for _, key in ipairs(keys) do
 			local group = customGroups[key]
-			if group == "PRIMARY" then table.insert(primary, key)
-			elseif group == "SECONDARY" then table.insert(secondary, key) end
+			if group == "PRIMARY" then
+				table.insert(primary, key)
+			elseif group == "SECONDARY" then
+				table.insert(secondary, key)
+			end
 		end
 		local probabilities = _GrowthPolicyRulesLogic:BuildProbabilityTableWithRules(
 			character.stats or {}, primary, secondary, rules)
 		local basisPointsPerPercent = rules ~= nil and (rules.basisPointsPerPercent or 0) or 0
-		if basisPointsPerPercent <= 0 then return "" end
+		if basisPointsPerPercent <= 0 then
+			return ""
+		end
 		local values = {}
 		local assignedBp = 0
 		for _, key in ipairs(keys) do
@@ -62,6 +84,7 @@ script ExpeditionMaintenanceGrowthPolicyLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method table FindNextOffer(table character)
+		-- Returns next offer for the current caller.
 		local nextOfferState = ""
 		local nextOfferLevel = 2147483647
 		local nextOfferId = ""
@@ -84,8 +107,20 @@ script ExpeditionMaintenanceGrowthPolicyLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method table BuildGrowthView(table snapshot, table character, table characterIds, integer characterIndex, string policyEditorMode, table customGroups, string customPrimaryKey, table customSecondaryKeys, boolean useInheritanceBooster, string weaponAttackType)
-		if character == nil then return nil end
+	method table BuildGrowthView(table snapshot,
+		table character,
+		table characterIds,
+		integer characterIndex,
+		string policyEditorMode,
+		table customGroups,
+		string customPrimaryKey,
+		table customSecondaryKeys,
+		boolean useInheritanceBooster,
+		string weaponAttackType)
+		-- Builds growth view from validated input without changing authority.
+		if character == nil then
+			return nil
+		end
 		local pendingCount = character.pendingLevelUps ~= nil and character.pendingLevelUps.count or 0
 		local pendingByCharacter = {}
 		local totalPending = 0
@@ -194,6 +229,7 @@ script ExpeditionMaintenanceGrowthPolicyLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method table ToggleInheritanceBooster(table snapshot, boolean currentValue)
+		-- Evaluates toggle inheritance booster without presentation side effects.
 		local count = snapshot ~= nil and snapshot.wallet ~= nil
 			and (snapshot.wallet.inheritance_booster or 0) or 0
 		if count <= 0 then
@@ -204,7 +240,10 @@ script ExpeditionMaintenanceGrowthPolicyLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method table OpenCustomPolicyEditor(table character)
-		if character == nil then return nil end
+		-- Evaluates open custom policy editor without presentation side effects.
+		if character == nil then
+			return nil
+		end
 		return {
 			customCharacterId = character.characterId,
 			customPrimaryKey = "",
@@ -217,6 +256,7 @@ script ExpeditionMaintenanceGrowthPolicyLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method table CloseCustomPolicyEditor()
+		-- Evaluates close custom policy editor without presentation side effects.
 		return {
 			policyEditorMode = "PRESET", customCharacterId = "", customPrimaryKey = "",
 			customSecondaryKeys = {}, customGroups = nil
@@ -224,8 +264,15 @@ script ExpeditionMaintenanceGrowthPolicyLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method table SelectCustomStat(string policyEditorMode, table customGroups, string customPrimaryKey, table customSecondaryKeys, string key)
-		if policyEditorMode == "PRESET" or customGroups == nil then return { handled = false } end
+	method table SelectCustomStat(string policyEditorMode,
+		table customGroups,
+		string customPrimaryKey,
+		table customSecondaryKeys,
+		string key)
+		-- Evaluates select custom stat without presentation side effects.
+		if policyEditorMode == "PRESET" or customGroups == nil then
+			return { handled = false }
+		end
 		if policyEditorMode == "CUSTOM_PRIMARY" then
 			customPrimaryKey = key
 			customGroups[key] = "PRIMARY"
@@ -247,7 +294,10 @@ script ExpeditionMaintenanceGrowthPolicyLogic extends Logic
 		customSecondaryKeys = customSecondaryKeys or {}
 		if customGroups[key] == "SECONDARY" then
 			for index, selectedKey in ipairs(customSecondaryKeys) do
-				if selectedKey == key then table.remove(customSecondaryKeys, index) break end
+				if selectedKey == key then
+					table.remove(customSecondaryKeys, index)
+					break
+				end
 			end
 			customGroups[key] = "OTHER"
 		elseif #customSecondaryKeys >= 2 then
@@ -270,8 +320,14 @@ script ExpeditionMaintenanceGrowthPolicyLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method table BuildPendingGrowthPlan(table snapshot, table character, string selectedCharacterId, boolean useInheritanceBooster)
-		if snapshot == nil or character == nil then return { kind = "NOOP" } end
+	method table BuildPendingGrowthPlan(table snapshot,
+		table character,
+		string selectedCharacterId,
+		boolean useInheritanceBooster)
+		-- Builds pending growth plan from validated input without changing authority.
+		if snapshot == nil or character == nil then
+			return { kind = "NOOP" }
+		end
 		if character.pendingLevelUps ~= nil and character.pendingLevelUps.count > 0 then
 			local nextOffer = self:FindNextOffer(character)
 			local selectedOffer = nextOffer.offer
@@ -302,7 +358,9 @@ script ExpeditionMaintenanceGrowthPolicyLogic extends Logic
 					unlockedSlotCount = unlockedSlotCount
 				}
 				local candidates = result.generalSkillCandidates
-				if candidates ~= nil and #candidates > 0 then payload.generalSkillCandidates = candidates end
+				if candidates ~= nil and #candidates > 0 then
+					payload.generalSkillCandidates = candidates
+				end
 				return { kind = "SKILL_CHOICE", payload = payload }
 			end
 			if selectedOffer ~= nil and selectedOffer.state == "PENDING" then

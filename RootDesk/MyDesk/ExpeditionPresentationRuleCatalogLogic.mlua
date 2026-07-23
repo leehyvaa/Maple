@@ -28,47 +28,65 @@ script ExpeditionPresentationRuleCatalogLogic extends Logic
 	method integer Count(table values)
 		-- Counts dictionary entries for readiness evidence.
 		local count = 0
-		for _, _ in pairs(values or {}) do count += 1 end
+		for _, _ in pairs(values or {}) do
+			count += 1
+		end
 		return count
 	end
 
 	method any ParseBoolean(string value)
 		-- Parses strict boolean cells so malformed edits fail closed.
-		if value == "true" then return true end
-		if value == "false" then return false end
+		if value == "true" then
+			return true
+		end
+		if value == "false" then
+			return false
+		end
 		return nil
 	end
 
 	method any ParseOptionalNumber(string value)
 		-- Converts blank optional numeric cells to nil.
-		if value == nil or value == "" then return nil end
+		if value == nil or value == "" then
+			return nil
+		end
 		return tonumber(value)
 	end
 
 	method any Copy(any value)
 		-- Returns caller-owned data and protects the catalog cache from mutation.
-		if type(value) ~= "table" then return value end
+		if type(value) ~= "table" then
+			return value
+		end
 		local result = {}
-		for key, child in pairs(value) do result[key] = self:Copy(child) end
+		for key, child in pairs(value) do
+			result[key] = self:Copy(child)
+		end
 		return result
 	end
 
 	method boolean EnsureLoaded()
 		-- Atomically validates scalar, unit-layout, and color datasets before publication.
 		if self.IsReady and self.NumberRules ~= nil and self.UnitDefinitions ~= nil
-			and self.Colors ~= nil and self.ReplaySpeeds ~= nil then return true end
+			and self.Colors ~= nil and self.ReplaySpeeds ~= nil then
+			return true
+		end
 		local ruleData = _DataService:GetTable("ExpeditionPresentationRuleData")
 		local unitData = _DataService:GetTable("ExpeditionUnitLayoutData")
 		local colorData = _DataService:GetTable("ExpeditionPresentationColorData")
-		if ruleData == nil or unitData == nil or colorData == nil then return false end
-		
+		if ruleData == nil or unitData == nil or colorData == nil then
+			return false
+		end
+
 		local numberRules = {}
 		local speedRows = {}
 		local speedOrders = {}
 		for row = 1, ruleData:GetRowCount() do
 			local enabled = self:ParseBoolean(ruleData:GetCell(row, "enabled"))
 			local integerOnly = self:ParseBoolean(ruleData:GetCell(row, "integerOnly"))
-			if enabled == nil or integerOnly == nil then return false end
+			if enabled == nil or integerOnly == nil then
+				return false
+			end
 			if enabled then
 				local ruleId = string.upper(ruleData:GetCell(row, "ruleId") or "")
 				local value = tonumber(ruleData:GetCell(row, "value"))
@@ -79,10 +97,14 @@ script ExpeditionPresentationRuleCatalogLogic extends Logic
 				if ruleId == "" or numberRules[ruleId] ~= nil or value == nil or minimum == nil or maximum == nil
 					or minimum > maximum or value < minimum or value > maximum
 					or (integerOnly and value ~= math.floor(value))
-					or (sortOrder ~= nil and sortOrder ~= math.floor(sortOrder)) then return false end
+					or (sortOrder ~= nil and sortOrder ~= math.floor(sortOrder)) then
+					return false
+				end
 				numberRules[ruleId] = value
 				if groupId == "REPLAY_SPEED" then
-					if sortOrder == nil or speedOrders[sortOrder] then return false end
+					if sortOrder == nil or speedOrders[sortOrder] then
+						return false
+					end
 					speedOrders[sortOrder] = true
 					table.insert(speedRows, { sortOrder = sortOrder, value = value })
 				elseif groupId ~= "" or sortOrder ~= nil then
@@ -110,15 +132,23 @@ script ExpeditionPresentationRuleCatalogLogic extends Logic
 			"COMMON_POPUP_START_SCALE", "COMMON_UI_TWEEN_TICKS_PER_SECOND",
 			"COMMON_TOAST_TWEEN_SECONDS", "COMMON_TOAST_VISIBLE_SECONDS", "REPORT_NOTIFICATION_LIMIT"
 		}
-		for _, ruleId in ipairs(requiredRules) do if numberRules[ruleId] == nil then return false end end
+		for _, ruleId in ipairs(requiredRules) do
+			if numberRules[ruleId] == nil then
+				return false
+			end
+		end
 		table.sort(speedRows, function(a, b) return a.sortOrder < b.sortOrder end)
-		if #speedRows ~= 3 then return false end
+		if #speedRows ~= 3 then
+			return false
+		end
 		local replaySpeeds = {}
 		for index, row in ipairs(speedRows) do
-			if row.sortOrder ~= index or row.value <= 0 then return false end
+			if row.sortOrder ~= index or row.value <= 0 then
+				return false
+			end
 			table.insert(replaySpeeds, row.value)
 		end
-		
+
 		local allowedKinds = { PARTY = true, MONSTER = true }
 		local allowedEntitySlots = { GUARDIAN = true, SCOUT = true, MAGE = true,
 			MONSTER1 = true, MONSTER2 = true, MONSTER3 = true }
@@ -130,7 +160,9 @@ script ExpeditionPresentationRuleCatalogLogic extends Logic
 		local nameSlots = {}
 		for row = 1, unitData:GetRowCount() do
 			local enabled = self:ParseBoolean(unitData:GetCell(row, "enabled"))
-			if enabled == nil then return false end
+			if enabled == nil then
+				return false
+			end
 			if enabled then
 				local unitId = string.upper(unitData:GetCell(row, "unitId") or "")
 				local sortOrder = tonumber(unitData:GetCell(row, "sortOrder"))
@@ -153,13 +185,19 @@ script ExpeditionPresentationRuleCatalogLogic extends Logic
 					or initialMaxHp == nil or initialMaxHp < 1 or initialMaxHp ~= math.floor(initialMaxHp)
 					or skillCadence == nil or skillCadence < 0 or skillCadence ~= math.floor(skillCadence)
 					or (formationX ~= nil and formationX ~= math.floor(formationX))
-					or (replayX ~= nil and replayX ~= math.floor(replayX)) then return false end
+					or (replayX ~= nil and replayX ~= math.floor(replayX)) then
+					return false
+				end
 				if kind == "PARTY" then
 					if formationX == nil or replayX == nil or skillCadence < 1 or nameSlot ~= ""
-						or cardName == "" or fallbackMonsterId ~= "" then return false end
+						or cardName == "" or fallbackMonsterId ~= "" then
+						return false
+					end
 				else
 					if formationX ~= nil or replayX ~= nil or skillCadence ~= 0 or nameSlot == ""
-						or nameSlots[nameSlot] or cardName ~= "" or fallbackMonsterId == "" then return false end
+						or nameSlots[nameSlot] or cardName ~= "" or fallbackMonsterId == "" then
+						return false
+					end
 					nameSlots[nameSlot] = true
 				end
 				unitOrders[sortOrder] = true
@@ -175,23 +213,35 @@ script ExpeditionPresentationRuleCatalogLogic extends Logic
 			end
 		end
 		table.sort(orderedUnits, function(a, b) return a.sortOrder < b.sortOrder end)
-		if #orderedUnits ~= 6 then return false end
-		for index, entry in ipairs(orderedUnits) do if entry.sortOrder ~= index then return false end end
-		for _, unitId in ipairs({ "C01", "C02", "C03", "M01", "M02", "M03" }) do
-			if unitDefinitions[unitId] == nil then return false end
+		if #orderedUnits ~= 6 then
+			return false
 		end
-		if not _PresentationAssetCatalogLogic:EnsureLoaded() then return false end
+		for index, entry in ipairs(orderedUnits) do
+			if entry.sortOrder ~= index then
+				return false
+			end
+		end
+		for _, unitId in ipairs({ "C01", "C02", "C03", "M01", "M02", "M03" }) do
+			if unitDefinitions[unitId] == nil then
+				return false
+			end
+		end
+		if not _PresentationAssetCatalogLogic:EnsureLoaded() then
+			return false
+		end
 		for _, entry in ipairs(orderedUnits) do
 			if entry.kind == "MONSTER"
 				and _PresentationAssetCatalogLogic:GetMonsterVisual(entry.fallbackMonsterId) == nil then
 				return false
 			end
 		end
-		
+
 		local colors = {}
 		for row = 1, colorData:GetRowCount() do
 			local enabled = self:ParseBoolean(colorData:GetCell(row, "enabled"))
-			if enabled == nil then return false end
+			if enabled == nil then
+				return false
+			end
 			if enabled then
 				local styleId = string.upper(colorData:GetCell(row, "styleId") or "")
 				local red = tonumber(colorData:GetCell(row, "r"))
@@ -200,7 +250,9 @@ script ExpeditionPresentationRuleCatalogLogic extends Logic
 				local alpha = tonumber(colorData:GetCell(row, "a"))
 				if styleId == "" or colors[styleId] ~= nil or red == nil or green == nil
 					or blue == nil or alpha == nil or red < 0 or red > 1 or green < 0 or green > 1
-					or blue < 0 or blue > 1 or alpha < 0 or alpha > 1 then return false end
+					or blue < 0 or blue > 1 or alpha < 0 or alpha > 1 then
+					return false
+				end
 				colors[styleId] = { r = red, g = green, b = blue, a = alpha }
 			end
 		end
@@ -209,9 +261,11 @@ script ExpeditionPresentationRuleCatalogLogic extends Logic
 			"DISPATCH_AVAILABLE_NAME", "DISPATCH_SELECTED_STATE", "DISPATCH_LOCKED_STATE",
 			"DISPATCH_AVAILABLE_STATE", "DISPATCH_LOCKED_CARD", "MAINTENANCE_SELECTED_TEXT",
 			"MAINTENANCE_AVAILABLE_TEXT" }) do
-			if colors[styleId] == nil then return false end
+			if colors[styleId] == nil then
+				return false
+			end
 		end
-		
+
 		self.NumberRules = numberRules
 		self.UnitDefinitions = unitDefinitions
 		self.OrderedUnits = orderedUnits
@@ -223,9 +277,14 @@ script ExpeditionPresentationRuleCatalogLogic extends Logic
 
 	method number GetNumber(string ruleId)
 		-- Returns one validated designer-authored scalar.
-		if not self:EnsureLoaded() then return 0 end
+		if not self:EnsureLoaded() then
+			return 0
+		end
 		local value = self.NumberRules[string.upper(ruleId or "")]
-		if value == nil then log_error("DE-DATA EXPEDITION_PRESENTATION_RULE_MISSING id=" .. tostring(ruleId)) return 0 end
+		if value == nil then
+			log_error("DE-DATA EXPEDITION_PRESENTATION_RULE_MISSING id=" .. tostring(ruleId))
+			return 0
+		end
 		return value
 	end
 
@@ -236,41 +295,59 @@ script ExpeditionPresentationRuleCatalogLogic extends Logic
 
 	method table GetRuleSnapshot()
 		-- Returns a caller-owned scalar snapshot for hot presentation loops.
-		if not self:EnsureLoaded() then return {} end
+		if not self:EnsureLoaded() then
+			return {}
+		end
 		return self:Copy(self.NumberRules)
 	end
 
 	method table GetUnit(string unitId)
 		-- Returns one caller-owned replay unit definition.
-		if not self:EnsureLoaded() then return nil end
+		if not self:EnsureLoaded() then
+			return nil
+		end
 		return self:Copy(self.UnitDefinitions[string.upper(unitId or "")])
 	end
 
 	method table GetUnits()
 		-- Returns the six replay units in authored display order.
-		if not self:EnsureLoaded() then return {} end
+		if not self:EnsureLoaded() then
+			return {}
+		end
 		return self:Copy(self.OrderedUnits)
 	end
 
 	method table GetColor(string styleId)
 		-- Returns one caller-owned RGBA style row.
-		if not self:EnsureLoaded() then return nil end
+		if not self:EnsureLoaded() then
+			return nil
+		end
 		return self:Copy(self.Colors[string.upper(styleId or "")])
 	end
 
 	method number GetNextReplaySpeed(number current)
 		-- Advances through the authored replay-speed cycle and falls back to its first entry.
-		if not self:EnsureLoaded() then return 1 end
+		if not self:EnsureLoaded() then
+			return 1
+		end
 		for index, value in ipairs(self.ReplaySpeeds) do
-			if math.abs(current - value) < 0.000001 then return self.ReplaySpeeds[index % #self.ReplaySpeeds + 1] end
+			if math.abs(current - value) < 0.000001 then
+				return self.ReplaySpeeds[index % #self.ReplaySpeeds + 1]
+			end
 		end
 		return self.ReplaySpeeds[1]
 	end
 
 	method boolean IsReplaySpeedSupported(number speed)
 		-- Keeps the replay director independent from concrete speed options.
-		if not self:EnsureLoaded() then return false end
-		for _, value in ipairs(self.ReplaySpeeds) do if speed == value then return true end end
+		if not self:EnsureLoaded() then
+			return false
+		end
+		for _, value in ipairs(self.ReplaySpeeds) do
+			if speed == value then
+				return true
+			end
+		end
 		return false
 	end
 

@@ -4,7 +4,9 @@ script FacilityScoutPolicyLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table GetScoutConfig(integer level)
 		-- Reads scout capacity, duration, and grade weights from the facility master.
-		if not _CharacterProgressionRepositoryLogic:EnsureLoaded() then return nil end
+		if not _CharacterProgressionRepositoryLogic:EnsureLoaded() then
+			return nil
+		end
 		local lv = math.max(1, math.min(_CharacterProgressionRepositoryLogic:GetLifecycleFacilityCount(), level or 1))
 		return _CharacterProgressionRepositoryLogic:GetLifecycleFacility(lv)
 	end
@@ -14,7 +16,9 @@ script FacilityScoutPolicyLogic extends Logic
 		-- Executes the preserved GetScoutPolicyOrder contract inside this bounded service.
 		local result = {}
 		for _, row in ipairs(_CharacterProgressionRepositoryLogic:GetGrowthPolicyCatalog()) do
-			if row.scoutSelectable == true then table.insert(result, row.policyId) end
+			if row.scoutSelectable == true then
+				table.insert(result, row.policyId)
+			end
 		end
 		return result
 	end
@@ -23,7 +27,11 @@ script FacilityScoutPolicyLogic extends Logic
 	method boolean IsScoutPreference(string preference)
 		-- Executes the preserved IsScoutPreference contract inside this bounded service.
 		local normalized = string.upper(preference or "")
-		for _, policyId in ipairs(self:GetScoutPolicyOrder()) do if policyId == normalized then return true end end
+		for _, policyId in ipairs(self:GetScoutPolicyOrder()) do
+			if policyId == normalized then
+				return true
+			end
+		end
 		return false
 	end
 
@@ -32,7 +40,9 @@ script FacilityScoutPolicyLogic extends Logic
 		-- Executes the preserved GetScoutPreferenceUnlockLevel contract inside this bounded service.
 		for level = 1, _CharacterProgressionRepositoryLogic:GetLifecycleFacilityCount() do
 			local row = _CharacterProgressionRepositoryLogic:GetLifecycleFacility(level)
-			if row ~= nil and (row.preferenceBoost or 0) > 0 then return level end
+			if row ~= nil and (row.preferenceBoost or 0) > 0 then
+				return level
+			end
 		end
 		return math.huge
 	end
@@ -59,17 +69,26 @@ script FacilityScoutPolicyLogic extends Logic
 	method table GetScoutPublicProfile(integer level)
 		-- Mirrors the read-only facility master for client presentation without a client-side DataSet access.
 		local config = self:GetScoutConfig(level or 1)
-		if config == nil then return nil end
+		if config == nil then
+			return nil
+		end
 		local weights = {}
 		local totalWeight = 0
-		for _, value in ipairs(config.weights or {}) do table.insert(weights, value) totalWeight += value end
+		for _, value in ipairs(config.weights or {}) do
+			table.insert(weights, value)
+			totalWeight += value
+		end
 		local bandCount = _CharacterGenerationCatalogLogic:GetScoutBandCount()
 		local probabilityScale = _CharacterLifecycleCatalogLogic:GetProbabilityScale()
-		if bandCount < 1 or #weights ~= bandCount or totalWeight < 1 or probabilityScale < 1 then return nil end
+		if bandCount < 1 or #weights ~= bandCount or totalWeight < 1 or probabilityScale < 1 then
+			return nil
+		end
 		local bands = {}
 		for index = 1, bandCount do
 			local band = _CharacterGenerationCatalogLogic:GetScoutBand(index)
-			if band == nil then return nil end
+			if band == nil then
+				return nil
+			end
 			table.insert(bands, { bandId = band.bandId, potentialMin = band.potentialMin,
 				potentialMax = band.potentialMax,
 				chanceBp = math.floor((weights[index] or 0) * probabilityScale / totalWeight) })
@@ -83,7 +102,9 @@ script FacilityScoutPolicyLogic extends Logic
 		-- Adds the facility boost as a relative weight, never as a forced-result percentage.
 		local order = self:GetScoutPolicyOrder()
 		local profile = self:GetScoutPublicProfile(level)
-		if profile == nil or #order < 1 then return nil end
+		if profile == nil or #order < 1 then
+			return nil
+		end
 		local selected = self:IsScoutPreference(preference) and string.upper(preference) or "BALANCED"
 		local result = { order = order, weights = {}, preference = selected,
 			preferenceBoost = profile.preferenceBoost, totalWeight = 0, preferredChanceBp = 0 }
@@ -103,7 +124,9 @@ script FacilityScoutPolicyLogic extends Logic
 		-- Executes the preserved BuildClientScoutRuleSnapshot contract inside this bounded service.
 		local profile = self:GetScoutPublicProfile(level)
 		local distribution = self:BuildScoutPolicyWeights(level, preference)
-		if profile == nil or distribution == nil then return nil end
+		if profile == nil or distribution == nil then
+			return nil
+		end
 		local slotUnlockLevels = {}
 		local priorSlots = 0
 		for candidateLevel = 1, _CharacterProgressionRepositoryLogic:GetLifecycleFacilityCount() do
@@ -111,11 +134,15 @@ script FacilityScoutPolicyLogic extends Logic
 			for slot = priorSlots + 1, config ~= nil and (config.slots or 0) or priorSlots do
 				slotUnlockLevels[slot] = candidateLevel
 			end
-			if config ~= nil then priorSlots = math.max(priorSlots, config.slots or 0) end
+			if config ~= nil then
+				priorSlots = math.max(priorSlots, config.slots or 0)
+			end
 		end
 		local promotionAcceleration = _FacilityPromotionCatalogLogic:GetPromotionAccelerationRule()
 		local millisecondsPerSecond = _CombatRuntimeCatalogLogic:GetInteger("MILLISECONDS_PER_SECOND")
-		if promotionAcceleration == nil or millisecondsPerSecond < 1 then return nil end
+		if promotionAcceleration == nil or millisecondsPerSecond < 1 then
+			return nil
+		end
 		-- Minute/hour and basis-point ratios are fixed wire-unit protocol, not facility balance.
 		local displayUnits = { millisecondsPerSecond = millisecondsPerSecond,
 			secondsPerMinute = self:SecondsPerMinute(), minutesPerHour = self:MinutesPerHour(),
@@ -135,7 +162,9 @@ script FacilityScoutPolicyLogic extends Logic
 		local cumulative = 0
 		for _, policy in ipairs(distribution.order) do
 			cumulative += distribution.weights[policy]
-			if roll < cumulative then return policy end
+			if roll < cumulative then
+				return policy
+			end
 		end
 		return "BALANCED"
 	end
@@ -151,17 +180,26 @@ script FacilityScoutPolicyLogic extends Logic
 		-- Composes a recruit from generation bands, roster archetypes, and policy weights owned by datasets.
 		local config = self:GetScoutConfig(state.facilities.scout)
 		local totalBandWeight = 0
-		for _, weight in ipairs(config.weights or {}) do totalBandWeight += weight end
-		if totalBandWeight <= 0 then return nil end
+		for _, weight in ipairs(config.weights or {}) do
+			totalBandWeight += weight
+		end
+		if totalBandWeight <= 0 then
+			return nil
+		end
 		local roll = _FacilityRandomPolicyLogic:Roll(seed, totalBandWeight)
 		local cumulative = 0
 		local bandIndex = 1
 		for index = 1, _CharacterGenerationCatalogLogic:GetScoutBandCount() do
 			cumulative += config.weights[index] or 0
-			if roll < cumulative then bandIndex = index break end
+			if roll < cumulative then
+				bandIndex = index
+				break
+			end
 		end
 		local band = _CharacterGenerationCatalogLogic:GetScoutBand(bandIndex)
-		if band == nil then return nil end
+		if band == nil then
+			return nil
+		end
 		local potential = band.potentialMin + _FacilityRandomPolicyLogic:Roll(seed
 			+ _CharacterGenerationCatalogLogic:GetRuleInteger("SCOUT_POTENTIAL_SEED_OFFSET", 0),
 			band.potentialMax - band.potentialMin + 1)
@@ -173,12 +211,18 @@ script FacilityScoutPolicyLogic extends Logic
 		local templates = _CharacterProgressionRepositoryLogic:GetStarterRoster()
 		local candidates = {}
 		for _, template in ipairs(templates or {}) do
-			if _GrowthPolicyRulesLogic:Contains(template.scoutPolicyTags, policy) then table.insert(candidates, template) end
+			if _GrowthPolicyRulesLogic:Contains(template.scoutPolicyTags, policy) then
+				table.insert(candidates, template)
+			end
 		end
-		if #candidates < 1 then candidates = templates end
+		if #candidates < 1 then
+			candidates = templates
+		end
 		local template = candidates[_FacilityRandomPolicyLogic:Roll(seed
 			+ _CharacterGenerationCatalogLogic:GetRuleInteger("SCOUT_TEMPLATE_SEED_OFFSET", 0), #candidates) + 1]
-		if template == nil then return nil end
+		if template == nil then
+			return nil
+		end
 		local attackType = template.attackType
 		local resolvedPolicy = _GrowthPolicyRulesLogic:ResolvePolicy({ skillSlots = {} }, policy, attackType)
 		local keys = { "str", "agi", "int", "vit", "sense", "luck" }
@@ -197,18 +241,26 @@ script FacilityScoutPolicyLogic extends Logic
 			for _, key in ipairs(keys) do
 				local weight = _GrowthPolicyRulesLogic:Contains(resolvedPolicy.primary, key) and primaryWeight
 					or (_GrowthPolicyRulesLogic:Contains(resolvedPolicy.secondary, key) and secondaryWeight or otherWeight)
-				if stats[key] >= statCap then weight = 0 end
+				if stats[key] >= statCap then
+					weight = 0
+				end
 				weights[key] = weight
 				totalWeight += weight
 			end
-			if totalWeight <= 0 then break end
+			if totalWeight <= 0 then
+				break
+			end
 			local statRoll = _FacilityRandomPolicyLogic:Roll(seed
 				+ _CharacterGenerationCatalogLogic:GetRuleInteger("SCOUT_STAT_ROLL_BASE_OFFSET", 0)
 				+ point * _CharacterGenerationCatalogLogic:GetRuleInteger("SCOUT_STAT_ROLL_STRIDE", 0), totalWeight)
 			local cumulativeWeight = 0
 			for _, key in ipairs(keys) do
 				cumulativeWeight += weights[key]
-				if statRoll < cumulativeWeight then stats[key] += 1 remaining -= 1 break end
+				if statRoll < cumulativeWeight then
+					stats[key] += 1
+					remaining -= 1
+					break
+				end
 			end
 		end
 		local grade = _CharacterGenerationCatalogLogic:RollScoutUniqueGrade(band, seed

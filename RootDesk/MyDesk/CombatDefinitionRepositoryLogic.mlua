@@ -15,13 +15,18 @@ script CombatDefinitionRepositoryLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method boolean EnsureLoaded()
-		if self.IsReady then return true end
+		-- Ensures the loaded contract is loaded and valid before use.
+		if self.IsReady then
+			return true
+		end
 		local combatSkills = _DataService:GetTable("CombatSkillData")
 		local combatEffects = _DataService:GetTable("CombatEffectData")
 		local combatEncounters = _DataService:GetTable("CombatEncounterData")
 		local combatRules = _DataService:GetTable("CombatFormulaData")
-		if combatSkills == nil or combatEffects == nil or combatEncounters == nil or combatRules == nil then return false end
-		
+		if combatSkills == nil or combatEffects == nil or combatEncounters == nil or combatRules == nil then
+			return false
+		end
+
 		self.CombatEffectNodes = {}
 		self.CombatEffectChildren = {}
 		for row = 1, combatEffects:GetRowCount() do
@@ -29,7 +34,9 @@ script CombatDefinitionRepositoryLogic extends Logic
 			local nodeId = combatEffects:GetCell(row, "nodeId")
 			local parentNodeId = combatEffects:GetCell(row, "parentNodeId")
 			local key = skillId .. ":" .. nodeId
-			if skillId == "" or nodeId == "" or self.CombatEffectNodes[key] ~= nil then return false end
+			if skillId == "" or nodeId == "" or self.CombatEffectNodes[key] ~= nil then
+				return false
+			end
 			local node = {
 				skillId = skillId,
 				nodeId = nodeId,
@@ -53,7 +60,9 @@ script CombatDefinitionRepositoryLogic extends Logic
 				distanceMilli = _MasterDataValueLogic:OptionalNumber(combatEffects:GetCell(row, "distanceMilli")),
 				element = combatEffects:GetCell(row, "element")
 			}
-			if node.sortOrder == nil or node.kind == "" then return false end
+			if node.sortOrder == nil or node.kind == "" then
+				return false
+			end
 			self.CombatEffectNodes[key] = node
 			if parentNodeId ~= "" then
 				local parentKey = skillId .. ":" .. parentNodeId
@@ -64,13 +73,15 @@ script CombatDefinitionRepositoryLogic extends Logic
 		for _, children in pairs(self.CombatEffectChildren) do
 			table.sort(children, function(a, b) return a.sortOrder < b.sortOrder end)
 		end
-		
+
 		self.CombatSkills = { PARTY = {}, MONSTER = {} }
 		for row = 1, combatSkills:GetRowCount() do
 			local ownerKind = combatSkills:GetCell(row, "ownerKind")
 			local ownerIndex = tonumber(combatSkills:GetCell(row, "ownerIndex"))
 			local skillId = combatSkills:GetCell(row, "skillId")
-			if self.CombatSkills[ownerKind] == nil or ownerIndex == nil or skillId == "" then return false end
+			if self.CombatSkills[ownerKind] == nil or ownerIndex == nil or skillId == "" then
+				return false
+			end
 			local effect = self:BuildCombatEffectNode(skillId, "root")
 			local entry = {
 				id = skillId,
@@ -80,19 +91,26 @@ script CombatDefinitionRepositoryLogic extends Logic
 				cooldownTicks = tonumber(combatSkills:GetCell(row, "cooldownTicks")),
 				effect = effect
 			}
-			if entry.windupTicks == nil or effect == nil then return false end
+			if entry.windupTicks == nil or effect == nil then
+				return false
+			end
 			self.CombatSkills[ownerKind][ownerIndex] = entry
 		end
-		
+
 		self.CombatEncounters = {}
 		for row = 1, combatEncounters:GetRowCount() do
 			local encounterKind = combatEncounters:GetCell(row, "encounterKind")
 			local skillId = combatEncounters:GetCell(row, "skillId")
 			local skill = nil
 			for _, candidate in pairs(self.CombatSkills.MONSTER) do
-				if candidate.id == skillId then skill = candidate break end
+				if candidate.id == skillId then
+					skill = candidate
+					break
+				end
 			end
-			if encounterKind == "" or skill == nil then return false end
+			if encounterKind == "" or skill == nil then
+				return false
+			end
 			self.CombatEncounters[encounterKind] = self.CombatEncounters[encounterKind] or {}
 			table.insert(self.CombatEncounters[encounterKind], {
 				sortOrder = tonumber(combatEncounters:GetCell(row, "sortOrder")),
@@ -114,34 +132,45 @@ script CombatDefinitionRepositoryLogic extends Logic
 		for _, encounter in pairs(self.CombatEncounters) do
 			table.sort(encounter, function(a, b) return a.sortOrder < b.sortOrder end)
 		end
-		
+
 		self.CombatRules = {}
 		for row = 1, combatRules:GetRowCount() do
 			local id = combatRules:GetCell(row, "ruleId")
 			local value = tonumber(combatRules:GetCell(row, "numberValue"))
-			if id == "" or value == nil or self.CombatRules[id] ~= nil then return false end
+			if id == "" or value == nil or self.CombatRules[id] ~= nil then
+				return false
+			end
 			self.CombatRules[id] = value
 		end
-		if self.CombatRules.BASE_CRITICAL_BP == nil then return false end
-		
+		if self.CombatRules.BASE_CRITICAL_BP == nil then
+			return false
+		end
+
 		self.IsReady = true
 		return true
 	end
 
 	@ExecSpace("ServerOnly")
 	method table GetCombatSkill(string ownerKind, integer ownerIndex)
-		if not self:EnsureLoaded() or self.CombatSkills[ownerKind] == nil then return nil end
+		-- Returns combat skill for the current caller.
+		if not self:EnsureLoaded() or self.CombatSkills[ownerKind] == nil then
+			return nil
+		end
 		return _MasterDataValueLogic:CopyValue(self.CombatSkills[ownerKind][ownerIndex])
 	end
 
 	@ExecSpace("ServerOnly")
 	method table GetCombatSkillsForOwner(string ownerKind)
-		if not self:EnsureLoaded() then return {} end
+		-- Returns combat skills for owner for the current caller.
+		if not self:EnsureLoaded() then
+			return {}
+		end
 		return _MasterDataValueLogic:CopyValue(self.CombatSkills[ownerKind or ""] or {})
 	end
 
 	@ExecSpace("ServerOnly")
 	method table BuildCombatEncounter(string encounterKind)
+		-- Builds combat encounter from validated input without changing authority.
 		if not self:EnsureLoaded() or self.CombatEncounters[encounterKind] == nil then
 			return { kind = encounterKind, monsters = {} }
 		end
@@ -150,6 +179,7 @@ script CombatDefinitionRepositoryLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method integer GetCombatInteger(string ruleId)
+		-- Returns combat integer for the current caller.
 		if not self:EnsureLoaded() or self.CombatRules[ruleId] == nil then
 			log_error("DE-DATA COMBAT_RULE_MISSING id=" .. ruleId)
 			return 0
@@ -159,23 +189,46 @@ script CombatDefinitionRepositoryLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table BuildCombatEffectNode(string skillId, string nodeId)
+		-- Builds combat effect node from validated input without changing authority.
 		local node = self.CombatEffectNodes[skillId .. ":" .. nodeId]
-		if node == nil then return nil end
+		if node == nil then
+			return nil
+		end
 		local effect = { kind = node.kind }
 		for _, key in ipairs({ "damageType", "statusId", "projectileKind", "condition", "targetRule", "element" }) do
-			if node[key] ~= nil and node[key] ~= "" then effect[key] = node[key] end
+			if node[key] ~= nil and node[key] ~= "" then
+				effect[key] = node[key]
+			end
 		end
-		for _, key in ipairs({ "coefficientBp", "durationTicks", "magnitudeBp", "criticalBonusBp", "speedMilliPerTick", "amount", "tickInterval", "count", "distanceMilli" }) do
-			if node[key] ~= nil then effect[key] = node[key] end
+		for _,
+			key in ipairs({ "coefficientBp",
+			"durationTicks",
+			"magnitudeBp",
+			"criticalBonusBp",
+			"speedMilliPerTick",
+			"amount",
+			"tickInterval",
+			"count",
+			"distanceMilli" }) do
+			if node[key] ~= nil then
+				effect[key] = node[key]
+			end
 		end
 		for _, child in ipairs(self.CombatEffectChildren[skillId .. ":" .. nodeId] or {}) do
 			local built = self:BuildCombatEffectNode(skillId, child.nodeId)
-			if child.branch == "effects" then effect.effects = effect.effects or {} table.insert(effect.effects, built)
-			elseif child.branch == "impact" then effect.impact = built
-			elseif child.branch == "whenTrue" then effect.whenTrue = built
-			elseif child.branch == "whenFalse" then effect.whenFalse = built
-			elseif child.branch == "effect" then effect.effect = built
-			else return nil end
+			if child.branch == "effects" then
+				effect.effects = effect.effects or {} table.insert(effect.effects, built)
+			elseif child.branch == "impact" then
+				effect.impact = built
+			elseif child.branch == "whenTrue" then
+				effect.whenTrue = built
+			elseif child.branch == "whenFalse" then
+				effect.whenFalse = built
+			elseif child.branch == "effect" then
+				effect.effect = built
+			else
+			return nil
+		end
 		end
 		return effect
 	end

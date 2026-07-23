@@ -5,35 +5,56 @@ script PublicSnapshotPoolLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method void OnInitialize()
+		-- Initializes local defaults before public snapshot pool logic begins play.
 		self.Records = { schemaVersion = 1 }
 	end
 
 	@ExecSpace("ServerOnly")
 	method table Upsert(table snapshot)
-		if self.Records == nil then self.Records = { schemaVersion = 1 } end
+		-- Performs upsert within the script's declared authority.
+		if self.Records == nil then
+			self.Records = { schemaVersion = 1 }
+		end
 		local old = self.Records[snapshot.snapshotId]
-		if old ~= nil and old.version > snapshot.version then return { ok = false, code = "STALE_VERSION" } end
+		if old ~= nil and old.version > snapshot.version then
+			return { ok = false, code = "STALE_VERSION" }
+		end
 		self.Records[snapshot.snapshotId] = snapshot
 		return { ok = true, code = "OK", replaced = old ~= nil }
 	end
 
 	@ExecSpace("ServerOnly")
 	method table Query(integer nowUtcMs, string excludeSnapshotId, integer limit)
-		if self.Records == nil then self.Records = { schemaVersion = 1 } end
+		-- Performs query within the script's declared authority.
+		if self.Records == nil then
+			self.Records = { schemaVersion = 1 }
+		end
 		local candidates = {}
 		for id, snapshot in pairs(self.Records) do
-			if id ~= "schemaVersion" and id ~= excludeSnapshotId and _AsyncSnapshotLogic:IsUsable(snapshot, nowUtcMs, 1) then table.insert(candidates, snapshot) end
+			if id ~= "schemaVersion" and id ~= excludeSnapshotId and _AsyncSnapshotLogic:IsUsable(snapshot, nowUtcMs, 1) then
+				table.insert(candidates, snapshot)
+			end
 		end
-		table.sort(candidates, function(a, b) if a.power ~= b.power then return a.power < b.power end return a.snapshotId < b.snapshotId end)
+		table.sort(candidates,
+			function(a,
+			b) if a.power ~= b.power then return a.power < b.power end return a.snapshotId < b.snapshotId end)
 		local result = {}
-		for index = 1, math.min(limit, #candidates) do table.insert(result, candidates[index]) end
+		for index = 1, math.min(limit, #candidates) do
+			table.insert(result, candidates[index])
+		end
 		return result
 	end
 
 	@ExecSpace("ServerOnly")
 	method integer PurgeExpired(integer nowUtcMs)
+		-- Performs purge expired within the script's declared authority.
 		local count = 0
-		for id, snapshot in pairs(self.Records) do if id ~= "schemaVersion" and snapshot.expiresAtUtcMs <= nowUtcMs then self.Records[id] = nil count += 1 end end
+		for id, snapshot in pairs(self.Records) do
+			if id ~= "schemaVersion" and snapshot.expiresAtUtcMs <= nowUtcMs then
+				self.Records[id] = nil
+				count += 1
+			end
+		end
 		return count
 	end
 

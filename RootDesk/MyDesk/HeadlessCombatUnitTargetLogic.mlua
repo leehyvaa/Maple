@@ -3,10 +3,35 @@ script HeadlessCombatUnitTargetLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table BuildReadinessSnapshots()
+		-- Builds readiness snapshots from validated input without changing authority.
 		return {
-			{ characterId = "READY_GUARDIAN", level = 3, power = 45, stats = { str = 14, agi = 6, int = 4, vit = 12, sense = 5, luck = 4 } },
-			{ characterId = "READY_SCOUT", level = 3, power = 42, stats = { str = 6, agi = 14, int = 5, vit = 6, sense = 7, luck = 4 } },
-			{ characterId = "READY_MAGE", level = 3, power = 43, stats = { str = 4, agi = 6, int = 15, vit = 7, sense = 7, luck = 4 } }
+			{ characterId = "READY_GUARDIAN",
+				level = 3,
+				power = 45,
+				stats = { str = 14,
+				agi = 6,
+				int = 4,
+				vit = 12,
+				sense = 5,
+				luck = 4 } },
+			{ characterId = "READY_SCOUT",
+				level = 3,
+				power = 42,
+				stats = { str = 6,
+				agi = 14,
+				int = 5,
+				vit = 6,
+				sense = 7,
+				luck = 4 } },
+			{ characterId = "READY_MAGE",
+				level = 3,
+				power = 43,
+				stats = { str = 4,
+				agi = 6,
+				int = 15,
+				vit = 7,
+				sense = 7,
+				luck = 4 } }
 		}
 	end
 
@@ -17,53 +42,116 @@ script HeadlessCombatUnitTargetLogic extends Logic
 		local profile = snapshot.combatProfile or {}
 		local weapon = snapshot.weapon or snapshot.equippedWeapon or {}
 		local hasProfileMetadata = snapshot.roleLabel ~= nil or snapshot.role ~= nil or snapshot.roleTag ~= nil
-			or snapshot.templateId ~= nil or snapshot.rangeMilli ~= nil or snapshot.attackRangeMilli ~= nil or snapshot.attackRange ~= nil
+				or snapshot.templateId ~= nil
+				or snapshot.rangeMilli ~= nil
+				or snapshot.attackRangeMilli ~= nil
+				or snapshot.attackRange ~= nil
 			or snapshot.combatProfile ~= nil or snapshot.weapon ~= nil or snapshot.equippedWeapon ~= nil
-			or equipment.roleLabel ~= nil or equipment.rangeMilli ~= nil or equipment.weaponType ~= nil or equipment.attackType ~= nil
+				or equipment.roleLabel ~= nil
+				or equipment.rangeMilli ~= nil
+				or equipment.weaponType ~= nil
+				or equipment.attackType ~= nil
 		if not hasProfileMetadata then
 			local rangeMilli = _CombatRuntimeCatalogLogic:GetInteger("MELEE_RANGE_MILLI")
-			return { ownerIndex = math.max(1, math.min(_CombatRuntimeCatalogLogic:GetInteger("DEFAULT_ROLE_COUNT"), fallbackIndex)), roleLabel = "", ranged = false,
+			return { ownerIndex = math.max(1,
+				math.min(_CombatRuntimeCatalogLogic:GetInteger("DEFAULT_ROLE_COUNT"),
+				fallbackIndex)),
+				roleLabel = "",
+				ranged = false,
 				rangeMilli = rangeMilli,
 				preferredRangeMilli = _CombatRuntimeCatalogLogic:GetInteger("MELEE_PREFERRED_RANGE_MILLI"),
 				speedPerTick = _CombatRuntimeCatalogLogic:GetInteger("MELEE_SPEED_PER_TICK"),
 				attackElement = "", elementShareBp = 0, defenseElement = "" }
 		end
-		local roleLabel = snapshot.roleLabel or snapshot.role or snapshot.roleTag or profile.roleLabel or equipment.roleLabel or ""
-		local weaponType = snapshot.weaponType or profile.weaponType or equipment.weaponType or weapon.weaponType or weapon.type or ""
+		local roleLabel = snapshot.roleLabel
+			or snapshot.role
+			or snapshot.roleTag
+			or profile.roleLabel
+			or equipment.roleLabel
+			or ""
+		local weaponType = snapshot.weaponType
+			or profile.weaponType
+			or equipment.weaponType
+			or weapon.weaponType
+			or weapon.type
+			or ""
 		local attackType = snapshot.attackType or profile.attackType or equipment.attackType or weapon.attackType or ""
-		local ownerIndex = _CombatRuntimeCatalogLogic:ResolveRoleOwnerIndex(roleLabel, snapshot.templateId or "", attackType, fallbackIndex)
-		ownerIndex = math.max(1, math.min(_CombatRuntimeCatalogLogic:GetInteger("DEFAULT_ROLE_COUNT"), snapshot.combatOwnerIndex or profile.ownerIndex or ownerIndex))
-		local rangeMilli = snapshot.rangeMilli or snapshot.attackRangeMilli or profile.rangeMilli or equipment.rangeMilli or weapon.rangeMilli or 0
-		if rangeMilli <= 0 and snapshot.attackRange ~= nil then rangeMilli = math.floor(snapshot.attackRange * _CombatRuntimeCatalogLogic:GetInteger("MILLI_PER_WORLD_UNIT")) end
+		local ownerIndex = _CombatRuntimeCatalogLogic:ResolveRoleOwnerIndex(roleLabel,
+			snapshot.templateId or "",
+			attackType,
+			fallbackIndex)
+		ownerIndex = math.max(1,
+			math.min(_CombatRuntimeCatalogLogic:GetInteger("DEFAULT_ROLE_COUNT"),
+			snapshot.combatOwnerIndex or profile.ownerIndex or ownerIndex))
+		local rangeMilli = snapshot.rangeMilli
+			or snapshot.attackRangeMilli
+			or profile.rangeMilli
+			or equipment.rangeMilli
+			or weapon.rangeMilli
+			or 0
+		if rangeMilli <= 0 and snapshot.attackRange ~= nil then
+			rangeMilli = math.floor(snapshot.attackRange * _CombatRuntimeCatalogLogic:GetInteger("MILLI_PER_WORLD_UNIT"))
+		end
 		local normalizedWeaponType = string.upper(weaponType or "")
 		local hasWeapon = normalizedWeaponType ~= "" or rangeMilli > 0 or (weapon.rangeMilli or 0) > 0
 			or (equipment.rangeMilli or 0) > 0
 		local ranged = false
 		if hasWeapon then
-			if _CombatRuntimeCatalogLogic:IsRangedWeaponType(weaponType) or normalizedWeaponType == "RANGED" then ranged = true
-			elseif rangeMilli > _CombatRuntimeCatalogLogic:GetInteger("RANGED_THRESHOLD_MILLI") then ranged = true end
+			if _CombatRuntimeCatalogLogic:IsRangedWeaponType(weaponType) or normalizedWeaponType == "RANGED" then
+				ranged = true
+			elseif rangeMilli > _CombatRuntimeCatalogLogic:GetInteger("RANGED_THRESHOLD_MILLI") then
+				ranged = true
+			end
 		end
-		if rangeMilli <= 0 then rangeMilli = ranged and _CombatRuntimeCatalogLogic:GetInteger("RANGED_RANGE_MILLI") or _CombatRuntimeCatalogLogic:GetInteger("MELEE_RANGE_MILLI") end
-		local preferredRangeMilli = snapshot.preferredRangeMilli or profile.preferredRangeMilli or equipment.preferredRangeMilli or 0
+		if rangeMilli <= 0 then
+			rangeMilli = ranged
+				and _CombatRuntimeCatalogLogic:GetInteger("RANGED_RANGE_MILLI")
+				or _CombatRuntimeCatalogLogic:GetInteger("MELEE_RANGE_MILLI")
+		end
+		local preferredRangeMilli = snapshot.preferredRangeMilli
+			or profile.preferredRangeMilli
+			or equipment.preferredRangeMilli
+			or 0
 		if preferredRangeMilli <= 0 then
-			preferredRangeMilli = ranged and math.floor(rangeMilli * _CombatRuntimeCatalogLogic:GetInteger("RANGED_PREFERRED_BP") / _CombatRuntimeCatalogLogic:GetInteger("BASIS_POINTS")) or rangeMilli
+			preferredRangeMilli = ranged
+				and math.floor(rangeMilli
+					* _CombatRuntimeCatalogLogic:GetInteger("RANGED_PREFERRED_BP")
+					/ _CombatRuntimeCatalogLogic:GetInteger("BASIS_POINTS"))
+				or rangeMilli
 		end
-		if not ranged then preferredRangeMilli = rangeMilli end
+		if not ranged then
+			preferredRangeMilli = rangeMilli
+		end
 		local speedPerTick = snapshot.speedPerTick or profile.speedPerTick or equipment.speedPerTick or 0
-		if speedPerTick <= 0 then speedPerTick = ranged and _CombatRuntimeCatalogLogic:GetInteger("RANGED_SPEED_PER_TICK") or _CombatRuntimeCatalogLogic:GetInteger("MELEE_SPEED_PER_TICK") end
+		if speedPerTick <= 0 then
+			speedPerTick = ranged
+				and _CombatRuntimeCatalogLogic:GetInteger("RANGED_SPEED_PER_TICK")
+				or _CombatRuntimeCatalogLogic:GetInteger("MELEE_SPEED_PER_TICK")
+		end
 		return { ownerIndex = ownerIndex, roleLabel = roleLabel, ranged = ranged,
 			rangeMilli = rangeMilli, preferredRangeMilli = preferredRangeMilli, speedPerTick = speedPerTick,
-			attackElement = snapshot.attackElement or profile.attackElement or equipment.attackElement or weapon.attackElement or "",
-			elementShareBp = snapshot.elementShareBp or profile.elementShareBp or equipment.elementShareBp or weapon.elementShareBp or 0,
+			attackElement = snapshot.attackElement
+				or profile.attackElement
+				or equipment.attackElement
+				or weapon.attackElement
+				or "",
+			elementShareBp = snapshot.elementShareBp
+				or profile.elementShareBp
+				or equipment.elementShareBp
+				or weapon.elementShareBp
+				or 0,
 			defenseElement = snapshot.defenseElement or profile.defenseElement or "" }
 	end
 
 	@ExecSpace("ServerOnly")
 	method table BuildUnits(table snapshots, table encounter)
+		-- Builds units from validated input without changing authority.
 		local units = {}
 		local basisPoints = _CombatRuntimeCatalogLogic:GetInteger("BASIS_POINTS")
 		local adjustedSnapshots = _PersonalityPolicyLogic:BuildPartyAdjustedSnapshots(snapshots or {})
-		local starts = { _CombatRuntimeCatalogLogic:GetInteger("PARTY_START_1"), _CombatRuntimeCatalogLogic:GetInteger("PARTY_START_2"), _CombatRuntimeCatalogLogic:GetInteger("PARTY_START_3") }
+		local starts = { _CombatRuntimeCatalogLogic:GetInteger("PARTY_START_1"),
+			_CombatRuntimeCatalogLogic:GetInteger("PARTY_START_2"),
+			_CombatRuntimeCatalogLogic:GetInteger("PARTY_START_3") }
 		for index, snapshot in ipairs(adjustedSnapshots) do
 			local stats = snapshot.stats or {}
 			local equipment = snapshot.equipmentBonuses or {}
@@ -71,7 +159,9 @@ script HeadlessCombatUnitTargetLogic extends Logic
 			local skillChoice = _HeadlessCombatLoadoutCatalogLogic:ResolvePartySkill(snapshot, index, profile.ownerIndex)
 			local skillLoadout = _HeadlessCombatLoadoutCatalogLogic:ResolvePartySkillLoadout(snapshot, index, profile.ownerIndex)
 			local maxHp = snapshot.maxHp or (_CombatFormulaLogic:ComputeMaxHp(snapshot) + (equipment.maxHp or 0))
-			local startingHp = snapshot.currentHp or math.floor(maxHp * math.max(0, math.min(basisPoints, snapshot.currentHpBp or basisPoints)) / basisPoints)
+			local startingHp = snapshot.currentHp or math.floor(maxHp * math.max(0,
+				math.min(basisPoints,
+				snapshot.currentHpBp or basisPoints)) / basisPoints)
 			local directElementResists = snapshot.elementResistBp or {}
 			local equipmentElementResists = equipment.elementResistBp or {}
 			table.insert(units, {
@@ -79,33 +169,80 @@ script HeadlessCombatUnitTargetLogic extends Logic
 				hp = math.max(0, math.min(maxHp, startingHp)), maxHp = maxHp,
 				attack = snapshot.attack or (_CombatFormulaLogic:ComputeAttack(snapshot) + (equipment.attack or 0)),
 				magic = snapshot.magic or (_CombatFormulaLogic:ComputeMagic(snapshot) + (equipment.magic or 0)),
-				intStat = stats.int or _CombatRuntimeCatalogLogic:GetInteger("DEFAULT_UNIT_STAT"), stats = stats, modifiers = snapshot.modifiers or {},
+				intStat = stats.int or _CombatRuntimeCatalogLogic:GetInteger("DEFAULT_UNIT_STAT"),
+					stats = stats,
+					modifiers = snapshot.modifiers or {},
 				dungeonTheme = encounter.themeId or "",
-				defense = snapshot.defense or (_CombatRuntimeCatalogLogic:GetInteger("MONSTER_DEFAULT_DEFENSE") + (stats.vit or _CombatRuntimeCatalogLogic:GetInteger("DEFAULT_UNIT_STAT")) + (equipment.defense or 0)),
-				resist = snapshot.resist or (_CombatRuntimeCatalogLogic:GetInteger("MONSTER_DEFAULT_RESIST") + (stats.sense or _CombatRuntimeCatalogLogic:GetInteger("DEFAULT_UNIT_STAT")) + (equipment.resist or 0)),
-				dodgeBp = snapshot.dodgeBp or (math.min(_CombatRuntimeCatalogLogic:GetInteger("PARTY_DODGE_CAP_BP"), (stats.agi or _CombatRuntimeCatalogLogic:GetInteger("DEFAULT_UNIT_STAT")) * _CombatRuntimeCatalogLogic:GetInteger("PARTY_AGI_DODGE_PER_POINT_BP")) + (equipment.dodgeBp or 0)),
+				defense = snapshot.defense
+					or (_CombatRuntimeCatalogLogic:GetInteger("MONSTER_DEFAULT_DEFENSE") + (stats.vit
+					or _CombatRuntimeCatalogLogic:GetInteger("DEFAULT_UNIT_STAT")) + (equipment.defense
+					or 0)),
+				resist = snapshot.resist
+					or (_CombatRuntimeCatalogLogic:GetInteger("MONSTER_DEFAULT_RESIST") + (stats.sense
+					or _CombatRuntimeCatalogLogic:GetInteger("DEFAULT_UNIT_STAT")) + (equipment.resist
+					or 0)),
+				dodgeBp = snapshot.dodgeBp or (math.min(_CombatRuntimeCatalogLogic:GetInteger("PARTY_DODGE_CAP_BP"),
+					(stats.agi
+						or _CombatRuntimeCatalogLogic:GetInteger("DEFAULT_UNIT_STAT"))
+							* _CombatRuntimeCatalogLogic:GetInteger("PARTY_AGI_DODGE_PER_POINT_BP"))
+							+ (equipment.dodgeBp
+						or 0)),
 				criticalBp = snapshot.criticalBp or (equipment.criticalBp or 0),
-				criticalDamageBp = snapshot.criticalDamageBp or (_CombatRuntimeCatalogLogic:GetInteger("DEFAULT_CRITICAL_DAMAGE_BP") + (equipment.criticalDamageBp or 0)),
+				criticalDamageBp = snapshot.criticalDamageBp
+					or (_CombatRuntimeCatalogLogic:GetInteger("DEFAULT_CRITICAL_DAMAGE_BP") + (equipment.criticalDamageBp
+					or 0)),
 				physicalReductionBp = (snapshot.physicalReductionBp or 0) + (equipment.physicalReductionBp or 0),
 				magicReductionBp = (snapshot.magicReductionBp or 0) + (equipment.magicReductionBp or 0),
 				elementResistBp = {
-					FIRE = (directElementResists.FIRE or snapshot.fireResistBp or 0) + (equipmentElementResists.FIRE or equipment.fireResistBp or 0),
-					ICE = (directElementResists.ICE or snapshot.iceResistBp or 0) + (equipmentElementResists.ICE or equipment.iceResistBp or 0),
-					ELECTRIC = (directElementResists.ELECTRIC or snapshot.electricResistBp or 0) + (equipmentElementResists.ELECTRIC or equipment.electricResistBp or 0),
-					POISON = (directElementResists.POISON or snapshot.poisonResistBp or 0) + (equipmentElementResists.POISON or equipment.poisonResistBp or 0)
+					FIRE = (directElementResists.FIRE
+						or snapshot.fireResistBp
+						or 0) + (equipmentElementResists.FIRE
+						or equipment.fireResistBp
+						or 0),
+					ICE = (directElementResists.ICE
+						or snapshot.iceResistBp
+						or 0) + (equipmentElementResists.ICE
+						or equipment.iceResistBp
+						or 0),
+					ELECTRIC = (directElementResists.ELECTRIC
+						or snapshot.electricResistBp
+						or 0) + (equipmentElementResists.ELECTRIC
+						or equipment.electricResistBp
+						or 0),
+					POISON = (directElementResists.POISON
+						or snapshot.poisonResistBp
+						or 0) + (equipmentElementResists.POISON
+						or equipment.poisonResistBp
+						or 0)
 				},
-				statusReductionBp = snapshot.statusReductionBp or ((stats.sense or _CombatRuntimeCatalogLogic:GetInteger("DEFAULT_UNIT_STAT")) * _CombatRuntimeCatalogLogic:GetInteger("SENSE_STATUS_MULTIPLIER") + (equipment.statusReductionBp or 0)),
-				vulnerableBp = basisPoints, element = profile.defenseElement ~= "" and profile.defenseElement or (index == _CombatRuntimeCatalogLogic:GetInteger("DEFAULT_ROLE_COUNT") and "LIGHT" or ""),
+				statusReductionBp = snapshot.statusReductionBp
+					or ((stats.sense
+					or _CombatRuntimeCatalogLogic:GetInteger("DEFAULT_UNIT_STAT"))
+						* _CombatRuntimeCatalogLogic:GetInteger("SENSE_STATUS_MULTIPLIER")
+						+ (equipment.statusReductionBp
+					or 0)),
+				vulnerableBp = basisPoints,
+					element = profile.defenseElement ~= ""
+						and profile.defenseElement
+						or (index == _CombatRuntimeCatalogLogic:GetInteger("DEFAULT_ROLE_COUNT")
+						and "LIGHT"
+						or ""),
 				attackElement = profile.attackElement, elementShareBp = profile.elementShareBp,
-				positionMilli = snapshot.positionMilli or starts[index] or (-(index - 1) * _CombatRuntimeCatalogLogic:GetInteger("PARTY_FALLBACK_SPACING_MILLI")),
-				speedPerTick = profile.speedPerTick, rangeMilli = profile.rangeMilli, preferredRangeMilli = profile.preferredRangeMilli,
+				positionMilli = snapshot.positionMilli
+					or starts[index]
+					or (-(index - 1) * _CombatRuntimeCatalogLogic:GetInteger("PARTY_FALLBACK_SPACING_MILLI")),
+				speedPerTick = profile.speedPerTick,
+					rangeMilli = profile.rangeMilli,
+					preferredRangeMilli = profile.preferredRangeMilli,
 				ranged = profile.ranged == true, roleLabel = profile.roleLabel, state = "IDLE", stateUntil = 0, nextActionTick = 1,
 				nextDecisionTick = 1, decisionTargetId = "", aiDecisionCount = 0,
 				alive = startingHp > 0, threat = 0, damageDealt = 0, damageTaken = 0, prevented = 0, healingDone = 0,
 				statuses = {}, shieldStacks = {}, skill = skillChoice.skill, skillSource = skillChoice.source,
 				skills = skillLoadout.skills, skillSources = skillLoadout.sources, cooldownUntil = {},
-				attackIntervalMs = equipment.attackIntervalMs or _CombatRuntimeCatalogLogic:GetInteger("BASIC_ATTACK_DEFAULT_INTERVAL_MS"),
-				basicSkill = _HeadlessCombatLoadoutCatalogLogic:BuildBasicSkill((equipment.attackType or "") == "MAGICAL", equipment.attackIntervalMs or _CombatRuntimeCatalogLogic:GetInteger("BASIC_ATTACK_DEFAULT_INTERVAL_MS")),
+				attackIntervalMs = equipment.attackIntervalMs
+					or _CombatRuntimeCatalogLogic:GetInteger("BASIC_ATTACK_DEFAULT_INTERVAL_MS"),
+				basicSkill = _HeadlessCombatLoadoutCatalogLogic:BuildBasicSkill((equipment.attackType or "") == "MAGICAL",
+					equipment.attackIntervalMs or _CombatRuntimeCatalogLogic:GetInteger("BASIC_ATTACK_DEFAULT_INTERVAL_MS")),
 				appearanceCode = snapshot.appearanceCode,
 				appearance = snapshot.appearance
 					or _AvatarEquipmentAppearanceLogic:BuildWithWeaponTemplate(
@@ -121,24 +258,38 @@ script HeadlessCombatUnitTargetLogic extends Logic
 			local maxHp = spec.maxHp
 			local monsterSkills = spec.skills or { spec.skill }
 			local monsterSkillSources = {}
-			for skillIndex = 1, #monsterSkills do table.insert(monsterSkillSources, "MONSTER") end
+			for skillIndex = 1, #monsterSkills do
+				table.insert(monsterSkillSources, "MONSTER")
+			end
 			table.insert(units, {
-				id = spec.id, monsterId = spec.monsterId or spec.id, team = "MONSTER", stableIndex = _CombatRuntimeCatalogLogic:GetInteger("MONSTER_STABLE_INDEX_OFFSET") + index,
+				id = spec.id,
+					monsterId = spec.monsterId or spec.id,
+					team = "MONSTER",
+					stableIndex = _CombatRuntimeCatalogLogic:GetInteger("MONSTER_STABLE_INDEX_OFFSET") + index,
 				hp = maxHp, maxHp = maxHp, attack = spec.attack, magic = spec.magic or spec.attack,
-				defense = spec.defense or _CombatRuntimeCatalogLogic:GetInteger("MONSTER_DEFAULT_DEFENSE"), resist = spec.resist or _CombatRuntimeCatalogLogic:GetInteger("MONSTER_DEFAULT_RESIST"), dodgeBp = spec.dodgeBp or 0,
+				defense = spec.defense or _CombatRuntimeCatalogLogic:GetInteger("MONSTER_DEFAULT_DEFENSE"),
+					resist = spec.resist or _CombatRuntimeCatalogLogic:GetInteger("MONSTER_DEFAULT_RESIST"),
+					dodgeBp = spec.dodgeBp or 0,
 				physicalReductionBp = spec.physicalReductionBp or 0, magicReductionBp = spec.magicReductionBp or 0,
 				elementResistBp = spec.elementResistBp or {},
-				criticalBp = spec.criticalBp or 0, criticalDamageBp = _CombatRuntimeCatalogLogic:GetInteger("DEFAULT_CRITICAL_DAMAGE_BP"), statusReductionBp = spec.statusReductionBp or 0,
+				criticalBp = spec.criticalBp or 0,
+					criticalDamageBp = _CombatRuntimeCatalogLogic:GetInteger("DEFAULT_CRITICAL_DAMAGE_BP"),
+					statusReductionBp = spec.statusReductionBp or 0,
 				vulnerableBp = basisPoints, element = spec.element or "",
-				attackElement = spec.attackElement or "", elementShareBp = spec.elementShareBp or 0, positionMilli = spec.positionMilli,
+				attackElement = spec.attackElement or "",
+					elementShareBp = spec.elementShareBp or 0,
+					positionMilli = spec.positionMilli,
 				dungeonTheme = encounter.themeId or "",
-				speedPerTick = spec.speedPerTick or _CombatRuntimeCatalogLogic:GetInteger("MONSTER_DEFAULT_SPEED"), rangeMilli = spec.rangeMilli or _CombatRuntimeCatalogLogic:GetInteger("MONSTER_DEFAULT_RANGE_MILLI"), preferredRangeMilli = spec.rangeMilli or _CombatRuntimeCatalogLogic:GetInteger("MONSTER_DEFAULT_RANGE_MILLI"),
+				speedPerTick = spec.speedPerTick or _CombatRuntimeCatalogLogic:GetInteger("MONSTER_DEFAULT_SPEED"),
+					rangeMilli = spec.rangeMilli or _CombatRuntimeCatalogLogic:GetInteger("MONSTER_DEFAULT_RANGE_MILLI"),
+					preferredRangeMilli = spec.rangeMilli or _CombatRuntimeCatalogLogic:GetInteger("MONSTER_DEFAULT_RANGE_MILLI"),
 				state = "IDLE", stateUntil = 0, nextActionTick = 1,
 				nextDecisionTick = 1, decisionTargetId = "", aiDecisionCount = 0,
 				alive = true, threat = 0,
 				damageDealt = 0, damageTaken = 0, prevented = 0, healingDone = 0, statuses = {}, shieldStacks = {},
 				skill = spec.skill, skills = monsterSkills, skillSources = monsterSkillSources, cooldownUntil = {},
-				attackIntervalMs = spec.attackIntervalMs or _CombatRuntimeCatalogLogic:GetInteger("BASIC_ATTACK_DEFAULT_INTERVAL_MS"),
+				attackIntervalMs = spec.attackIntervalMs
+					or _CombatRuntimeCatalogLogic:GetInteger("BASIC_ATTACK_DEFAULT_INTERVAL_MS"),
 				basicSkill = _HeadlessCombatLoadoutCatalogLogic:BuildMonsterBasicSkill(spec), boss = spec.boss == true,
 				appearanceCode = spec.appearanceCode, appearance = spec.appearance
 			})
@@ -149,7 +300,10 @@ script HeadlessCombatUnitTargetLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method boolean IsFrontmostForTeam(table target, table units)
-		if target == nil then return false end
+		-- Returns whether the current state satisfies the frontmost for team condition.
+		if target == nil then
+			return false
+		end
 		local best = nil
 		local bestDistance = 2147483647
 		for _, ally in ipairs(units or {}) do
@@ -172,38 +326,85 @@ script HeadlessCombatUnitTargetLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table SelectTarget(table units, table source, string rule, table rng)
+		-- Performs select target within the script's declared authority.
 		local candidates = {}
 		local desiredTeam = source.team == "PARTY" and "MONSTER" or "PARTY"
-		if rule == "SELF" then return source end
-		if rule == "ALLY_LOWEST_HP" or rule == "ALL_ALLIES" then desiredTeam = source.team end
-		for _, unit in ipairs(units) do if unit.alive and unit.team == desiredTeam then table.insert(candidates, unit) end end
-		if #candidates == 0 then return nil end
+		if rule == "SELF" then
+			return source
+		end
+		if rule == "ALLY_LOWEST_HP" or rule == "ALL_ALLIES" then
+			desiredTeam = source.team
+		end
+		for _, unit in ipairs(units) do
+			if unit.alive and unit.team == desiredTeam then
+				table.insert(candidates, unit)
+			end
+		end
+		if #candidates == 0 then
+			return nil
+		end
 		table.sort(candidates, function(a, b) return a.stableIndex < b.stableIndex end)
-		if rule == "RANDOM_STABLE" then return candidates[(_HeadlessCombatResultLogic:NextRandom(rng) % #candidates) + 1] end
+		if rule == "RANDOM_STABLE" then
+			return candidates[(_HeadlessCombatResultLogic:NextRandom(rng) % #candidates) + 1]
+		end
 		local best = candidates[1]
 		for index = 2, #candidates do
 			local candidate = candidates[index]
 			if rule == "LOWEST_HP" or rule == "ALLY_LOWEST_HP" then
-				if candidate.hp * best.maxHp < best.hp * candidate.maxHp then best = candidate end
+				if candidate.hp * best.maxHp < best.hp * candidate.maxHp then
+					best = candidate
+				end
 			elseif rule == "FRONTMOST" then
-				if math.abs(candidate.positionMilli - source.positionMilli) < math.abs(best.positionMilli - source.positionMilli) then best = candidate end
+				if math.abs(candidate.positionMilli
+					- source.positionMilli)
+					< math.abs(best.positionMilli
+					- source.positionMilli) then
+					best = candidate
+				end
 			elseif rule == "BACKMOST" then
-				if math.abs(candidate.positionMilli - source.positionMilli) > math.abs(best.positionMilli - source.positionMilli) then best = candidate end
+				if math.abs(candidate.positionMilli
+					- source.positionMilli)
+					> math.abs(best.positionMilli
+					- source.positionMilli) then
+					best = candidate
+				end
 			elseif rule == "HIGHEST_ATTACK" then
-				if math.max(candidate.attack or 0, candidate.magic or 0) > math.max(best.attack or 0, best.magic or 0) then best = candidate end
+				if math.max(candidate.attack or 0, candidate.magic or 0) > math.max(best.attack or 0, best.magic or 0) then
+					best = candidate
+				end
 			elseif rule == "HIGHEST_MAX_HP" then
-				if candidate.maxHp > best.maxHp then best = candidate end
+				if candidate.maxHp > best.maxHp then
+					best = candidate
+				end
 			elseif rule == "HIGHEST_EVASION" then
-				if (candidate.dodgeBp or 0) > (best.dodgeBp or 0) then best = candidate end
+				if (candidate.dodgeBp or 0) > (best.dodgeBp or 0) then
+					best = candidate
+				end
 			elseif rule == "MOST_ACTIVE_SKILLS" then
-				if #(candidate.skills or {}) > #(best.skills or {}) then best = candidate end
+				if #(candidate.skills or {}) > #(best.skills or {}) then
+					best = candidate
+				end
 			elseif rule == "AIRBORNE_FIRST" then
-				if candidate.airborne == true and best.airborne ~= true then best = candidate
-				elseif candidate.airborne == best.airborne and math.abs(candidate.positionMilli - source.positionMilli) < math.abs(best.positionMilli - source.positionMilli) then best = candidate end
+				if candidate.airborne == true and best.airborne ~= true then
+					best = candidate
+				elseif candidate.airborne == best.airborne
+					and math.abs(candidate.positionMilli
+						- source.positionMilli)
+						< math.abs(best.positionMilli
+						- source.positionMilli) then
+					best = candidate
+				end
 			elseif rule == "HIGHEST_THREAT" then
-				if candidate.threat > best.threat then best = candidate end
+				if candidate.threat > best.threat then
+					best = candidate
+				end
 			else
-				if math.abs(candidate.positionMilli - source.positionMilli) < math.abs(best.positionMilli - source.positionMilli) then best = candidate end
+				if math.abs(candidate.positionMilli
+					- source.positionMilli)
+					< math.abs(best.positionMilli
+					- source.positionMilli) then
+					best = candidate
+				end
 			end
 		end
 		return best
@@ -211,33 +412,53 @@ script HeadlessCombatUnitTargetLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method integer GetMoveSpeed(table unit)
+		-- Returns move speed for the current caller.
 		local slow = unit.statuses["SLOW"]
-		if slow == nil then return unit.speedPerTick end
-		return _CombatFormulaLogic:MulBp(unit.speedPerTick, _CombatRuntimeCatalogLogic:GetInteger("BASIS_POINTS") - slow.magnitudeBp)
+		if slow == nil then
+			return unit.speedPerTick
+		end
+		return _CombatFormulaLogic:MulBp(unit.speedPerTick,
+			_CombatRuntimeCatalogLogic:GetInteger("BASIS_POINTS") - slow.magnitudeBp)
 	end
 
 	@ExecSpace("ServerOnly")
 	method boolean HasStatus(table unit, string statusId)
+		-- Returns whether the current state satisfies the status condition.
 		return unit.statuses[statusId] ~= nil
 	end
 
 	@ExecSpace("ServerOnly")
 	method boolean HasAllyBelow(table units, string team, integer hpBp)
+		-- Returns whether the current state satisfies the ally below condition.
 		local basisPoints = _CombatRuntimeCatalogLogic:GetInteger("BASIS_POINTS")
-		for _, unit in ipairs(units) do if unit.alive and unit.team == team and unit.hp * basisPoints < unit.maxHp * hpBp then return true end end
+		for _, unit in ipairs(units) do
+			if unit.alive and unit.team == team and unit.hp * basisPoints < unit.maxHp * hpBp then
+				return true
+			end
+		end
 		return false
 	end
 
 	@ExecSpace("ServerOnly")
 	method table GetUnitById(table units, string unitId)
-		for _, unit in ipairs(units) do if unit.id == unitId then return unit end end
+		-- Returns unit by id for the current caller.
+		for _, unit in ipairs(units) do
+			if unit.id == unitId then
+				return unit
+			end
+		end
 		return nil
 	end
 
 	@ExecSpace("ServerOnly")
 	method integer CountAlive(table units, string team)
+		-- Returns alive for the current caller.
 		local count = 0
-		for _, unit in ipairs(units) do if unit.alive and unit.team == team then count += 1 end end
+		for _, unit in ipairs(units) do
+			if unit.alive and unit.team == team then
+				count += 1
+			end
+		end
 		return count
 	end
 

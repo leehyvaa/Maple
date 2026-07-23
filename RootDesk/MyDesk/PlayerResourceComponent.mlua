@@ -5,32 +5,40 @@ script PlayerResourceComponent extends Component
 
 	@ExecSpace("ServerOnly")
 	method void Hydrate(string payloadJson)
+		-- Loads validated persisted data into the owning component cache.
 		self.PayloadJson = payloadJson or ""
 	end
 
 	@ExecSpace("ServerOnly")
 	method table GetData()
-		if self.PayloadJson == "" then return nil end
+		-- Returns data for the current caller.
+		if self.PayloadJson == "" then
+			return nil
+		end
 		return _HttpService:JSONDecode(self.PayloadJson)
 	end
 
 	@ExecSpace("ServerOnly")
 	method boolean IsNonNegativeInteger(any value)
+		-- Returns whether the current state satisfies the non negative integer condition.
 		return type(value) == "number" and value >= 0 and math.floor(value) == value
 	end
 
 	@ExecSpace("ServerOnly")
 	method boolean ValidateVersionedTable(any value)
+		-- Validates versioned table before dependent work continues.
 		return type(value) == "table" and value.schemaVersion == 1
 	end
 
 	@ExecSpace("ServerOnly")
 	method boolean ValidateWallet(any wallet)
+		-- Validates wallet before dependent work continues.
 		return _ResourceEconomyCatalogLogic:ValidateWallet(wallet)
 	end
 
 	@ExecSpace("ServerOnly")
 	method boolean ValidatePayload()
+		-- Validates payload before dependent work continues.
 		local data = self:GetData()
 		if type(data) ~= "table" or data.schemaVersion ~= 3
 			or not self:IsNonNegativeInteger(data.dataVersion) or data.dataVersion < 1
@@ -39,18 +47,24 @@ script PlayerResourceComponent extends Component
 			or not self:ValidateVersionedTable(data.financialOps)
 			or not self:ValidateVersionedTable(data.rewardClaims)
 			or not self:ValidateVersionedTable(data.pendingRewards)
-			or not self:ValidateVersionedTable(data.progressionPity) then return false end
-		
+			or not self:ValidateVersionedTable(data.progressionPity) then
+			return false
+		end
+
 		local energy = data.energy
 		if type(energy) ~= "table" or not self:IsNonNegativeInteger(energy.current)
 			or not self:IsNonNegativeInteger(energy.max) or energy.max < 1 or energy.current > energy.max
 			or not self:IsNonNegativeInteger(energy.rechargeIntervalMs) or energy.rechargeIntervalMs < 1
 			or not self:IsNonNegativeInteger(energy.nextRechargeAtUtcMs)
 			or energy.max ~= _ResourceEconomyCatalogLogic:GetNumber("ENERGY_MAX")
-			or energy.rechargeIntervalMs ~= _ResourceEconomyCatalogLogic:GetNumber("ENERGY_RECHARGE_INTERVAL_MS") then return false end
+			or energy.rechargeIntervalMs ~= _ResourceEconomyCatalogLogic:GetNumber("ENERGY_RECHARGE_INTERVAL_MS") then
+			return false
+		end
 		if not self:IsNonNegativeInteger(data.progressionPity.midPromotionSealFailures)
-			or not self:IsNonNegativeInteger(data.progressionPity.highAscensionCoreFailures) then return false end
-		
+			or not self:IsNonNegativeInteger(data.progressionPity.highAscensionCoreFailures) then
+			return false
+		end
+
 		local convenience = data.convenience
 		if not self:ValidateVersionedTable(convenience) or type(convenience.monthlyPass) ~= "table"
 			or not self:IsNonNegativeInteger(convenience.monthlyPass.expiresAtUtcMs)
@@ -58,7 +72,9 @@ script PlayerResourceComponent extends Component
 			or not self:ValidateVersionedTable(convenience.champions)
 			or not self:ValidateVersionedTable(convenience.champions.titles)
 			or not self:ValidateVersionedTable(convenience.champions.claims)
-			or not self:ValidateVersionedTable(convenience.seasonPass) then return false end
+			or not self:ValidateVersionedTable(convenience.seasonPass) then
+			return false
+		end
 		local season = convenience.seasonPass
 		return type(season.seasonId) == "string" and season.seasonId ~= ""
 			and self:IsNonNegativeInteger(season.xp) and type(season.premiumUnlocked) == "boolean"
@@ -68,14 +84,20 @@ script PlayerResourceComponent extends Component
 
 	@ExecSpace("ServerOnly")
 	method table BuildInitialWallet()
+		-- Builds initial wallet from validated input without changing authority.
 		return _ResourceEconomyCatalogLogic:BuildInitialWallet()
 	end
 
 	@ExecSpace("ServerOnly")
 	method table MigrateToCurrent()
+		-- Performs migrate to current within the script's declared authority.
 		local data = self:GetData()
-		if data == nil or data.schemaVersion == nil then return { ok = false, code = "RESOURCE_SCHEMA_MISSING" } end
-		if data.schemaVersion > 3 then return { ok = false, code = "RESOURCE_SCHEMA_FUTURE" } end
+		if data == nil or data.schemaVersion == nil then
+			return { ok = false, code = "RESOURCE_SCHEMA_MISSING" }
+		end
+		if data.schemaVersion > 3 then
+			return { ok = false, code = "RESOURCE_SCHEMA_FUTURE" }
+		end
 		if not _ResourceEconomyCatalogLogic:EnsureLoaded() then
 			return { ok = false, code = "RESOURCE_ECONOMY_CATALOG_INVALID" }
 		end
@@ -98,9 +120,16 @@ script PlayerResourceComponent extends Component
 			changed = true
 		end
 		local defaults = self:BuildInitialWallet()
-		if defaults == nil then return { ok = false, code = "RESOURCE_WALLET_CATALOG_INVALID" } end
+		if defaults == nil then
+			return { ok = false, code = "RESOURCE_WALLET_CATALOG_INVALID" }
+		end
 		data.wallet = data.wallet or defaults
-		for key, amount in pairs(defaults) do if data.wallet[key] == nil then data.wallet[key] = amount changed = true end end
+		for key, amount in pairs(defaults) do
+			if data.wallet[key] == nil then
+				data.wallet[key] = amount
+				changed = true
+			end
+		end
 		-- One-time rename: legacy rewardCharge (1 charge = 1 run) → energy (cost points per run).
 		if data.energy == nil then
 			if type(data.rewardCharge) == "table" then
@@ -124,14 +153,23 @@ script PlayerResourceComponent extends Component
 				data.energy.rechargeIntervalMs = rechargeIntervalMs
 				changed = true
 			end
-			if data.rewardCharge ~= nil then data.rewardCharge = nil changed = true end
+			if data.rewardCharge ~= nil then
+				data.rewardCharge = nil
+				changed = true
+			end
 		end
 		if data.financialOps == nil then
 			data.financialOps = { schemaVersion = 1 }
 			changed = true
 		end
-		if data.rewardClaims == nil then data.rewardClaims = { schemaVersion = 1 } changed = true end
-		if data.pendingRewards == nil then data.pendingRewards = { schemaVersion = 1 } changed = true end
+		if data.rewardClaims == nil then
+			data.rewardClaims = { schemaVersion = 1 }
+			changed = true
+		end
+		if data.pendingRewards == nil then
+			data.pendingRewards = { schemaVersion = 1 }
+			changed = true
+		end
 		if data.progressionPity == nil then
 			data.progressionPity = { schemaVersion = 1, midPromotionSealFailures = 0, highAscensionCoreFailures = 0 }
 			changed = true
@@ -139,12 +177,18 @@ script PlayerResourceComponent extends Component
 		data.progressionPity.midPromotionSealFailures = math.max(0, data.progressionPity.midPromotionSealFailures or 0)
 		data.progressionPity.highAscensionCoreFailures = math.max(0, data.progressionPity.highAscensionCoreFailures or 0)
 		local convenience = _SeasonPassEntitlementLogic:EnsureData(data, DateTime.UtcNow.Elapsed)
-		if not convenience.ok then return { ok = false, changed = false } end
-		if convenience.changed then changed = true end
+		if not convenience.ok then
+			return { ok = false, changed = false }
+		end
+		if convenience.changed then
+			changed = true
+		end
 		-- Maker-only floors are authored beside each currency and never affect published balances.
 		if not Environment:IsPublishedPlay() then
 			local testMinimums = _ResourceEconomyCatalogLogic:ApplyMakerTestMinimums(data.wallet)
-			if not testMinimums.ok then return { ok = false, code = "RESOURCE_TEST_WALLET_INVALID" } end
+			if not testMinimums.ok then
+				return { ok = false, code = "RESOURCE_TEST_WALLET_INVALID" }
+			end
 			if testMinimums.changed then
 				changed = true
 				log("DE-SHOP TEST_WALLET_READY currencies=" .. tostring(testMinimums.count)
@@ -172,7 +216,9 @@ script PlayerResourceComponent extends Component
 		-- Opens the account-once starter skill-stone choice only after a charged,
 		-- successful normal expedition. Practice and every failed/emergency exit are excluded.
 		local data = self:GetData()
-		if data == nil then return { ok = false, code = "LOAD_NOT_READY", mutated = false } end
+		if data == nil then
+			return { ok = false, code = "LOAD_NOT_READY", mutated = false }
+		end
 		data.rewardClaims = data.rewardClaims or { schemaVersion = 1 }
 		data.pendingRewards = data.pendingRewards or { schemaVersion = 1 }
 		if data.rewardClaims.FIRST_NORMAL_ESCAPE == true then
@@ -205,10 +251,14 @@ script PlayerResourceComponent extends Component
 	method table ResolveBossMaterialPityOnce(string settlementId, boolean eligible, string grade, table walletRewards)
 		-- Applies an injected settlement decision while owning only persisted pity mutation.
 		local data = self:GetData()
-		if data == nil then return { ok = false, code = "LOAD_NOT_READY", mutated = false } end
+		if data == nil then
+			return { ok = false, code = "LOAD_NOT_READY", mutated = false }
+		end
 		data.appliedOps = data.appliedOps or { schemaVersion = 1 }
 		local operationId = "boss-material-pity:" .. settlementId
-		if data.appliedOps[operationId] == true then return { ok = true, code = "OK", mutated = false } end
+		if data.appliedOps[operationId] == true then
+			return { ok = true, code = "OK", mutated = false }
+		end
 		if not eligible then
 			return { ok = true, code = "NOT_ELIGIBLE", mutated = false }
 		end
@@ -218,20 +268,26 @@ script PlayerResourceComponent extends Component
 		grade = string.upper(grade or "")
 		local guaranteed = ""
 		if grade == "MID" then
-			if (walletRewards.promotion_seal or 0) > 0 then pity.midPromotionSealFailures = 0
+			if (walletRewards.promotion_seal or 0) > 0 then
+				pity.midPromotionSealFailures = 0
 			elseif (pity.midPromotionSealFailures or 0) >= 2 then
 				walletRewards.promotion_seal = 1
 				pity.midPromotionSealFailures = 0
 				guaranteed = "promotion_seal"
-			else pity.midPromotionSealFailures = (pity.midPromotionSealFailures or 0) + 1 end
+			else
+				pity.midPromotionSealFailures = (pity.midPromotionSealFailures or 0) + 1
+			end
 		elseif grade == "HIGH" then
-			if (walletRewards.ascension_core or 0) > 0 then pity.highAscensionCoreFailures = 0
+			if (walletRewards.ascension_core or 0) > 0 then
+				pity.highAscensionCoreFailures = 0
 		elseif (pity.highAscensionCoreFailures or 0)
 			>= _ResourceEconomyCatalogLogic:GetNumber("HIGH_ASCENSION_CORE_PITY_FAILURES") then
 				walletRewards.ascension_core = 1
 				pity.highAscensionCoreFailures = 0
 				guaranteed = "ascension_core"
-			else pity.highAscensionCoreFailures = (pity.highAscensionCoreFailures or 0) + 1 end
+			else
+				pity.highAscensionCoreFailures = (pity.highAscensionCoreFailures or 0) + 1
+			end
 		else
 			return { ok = true, code = "NOT_ELIGIBLE", mutated = false }
 		end
@@ -246,8 +302,11 @@ script PlayerResourceComponent extends Component
 
 	@ExecSpace("ServerOnly")
 	method table RefreshEnergy(integer nowUtcMs)
+		-- Performs refresh energy within the script's declared authority.
 		local data = self:GetData()
-		if data == nil or data.energy == nil then return { ok = false, code = "LOAD_NOT_READY", changed = false } end
+		if data == nil or data.energy == nil then
+			return { ok = false, code = "LOAD_NOT_READY", changed = false }
+		end
 		local energy = data.energy
 		if energy.current >= energy.max then
 			if energy.nextRechargeAtUtcMs ~= 0 then
@@ -262,10 +321,14 @@ script PlayerResourceComponent extends Component
 			self.PayloadJson = _HttpService:JSONEncode(data)
 			return { ok = true, code = "OK", changed = true, current = energy.current }
 		end
-		if nowUtcMs < energy.nextRechargeAtUtcMs then return { ok = true, code = "OK", changed = false, current = energy.current } end
+		if nowUtcMs < energy.nextRechargeAtUtcMs then
+			return { ok = true, code = "OK", changed = false, current = energy.current }
+		end
 		local cycles = math.floor((nowUtcMs - energy.nextRechargeAtUtcMs) / energy.rechargeIntervalMs) + 1
 		energy.current = math.min(energy.max, energy.current + cycles)
-		energy.nextRechargeAtUtcMs = energy.current >= energy.max and 0 or energy.nextRechargeAtUtcMs + cycles * energy.rechargeIntervalMs
+		energy.nextRechargeAtUtcMs = energy.current >= energy.max
+			and 0
+			or energy.nextRechargeAtUtcMs + cycles * energy.rechargeIntervalMs
 		data.dataVersion += 1
 		self.PayloadJson = _HttpService:JSONEncode(data)
 		return { ok = true, code = "OK", changed = true, current = energy.current }
@@ -275,10 +338,14 @@ script PlayerResourceComponent extends Component
 	method table ConsumeEnergy(string operationId, integer nowUtcMs)
 		-- Spends ENERGY_COST_PER_EXPEDITION for one standard manual or auto expedition start.
 		local refresh = self:RefreshEnergy(nowUtcMs)
-		if not refresh.ok then return refresh end
+		if not refresh.ok then
+			return refresh
+		end
 		local data = self:GetData()
 		local cost = _ResourceEconomyCatalogLogic:GetNumber("ENERGY_COST_PER_EXPEDITION")
-		if cost < 1 then return { ok = false, code = "ENERGY_COST_INVALID", mutated = false } end
+		if cost < 1 then
+			return { ok = false, code = "ENERGY_COST_INVALID", mutated = false }
+		end
 		if data.appliedOps[operationId] == true then
 			return { ok = true, code = "OK", mutated = false, current = data.energy.current, cost = cost }
 		end
@@ -303,7 +370,9 @@ script PlayerResourceComponent extends Component
 	method table RefundConsumedEnergy(string consumeOperationId, string refundOperationId, integer nowUtcMs)
 		-- Refunds only a proven energy spend and binds the refund to that consume.
 		local refresh = self:RefreshEnergy(nowUtcMs)
-		if not refresh.ok then return refresh end
+		if not refresh.ok then
+			return refresh
+		end
 		local data = self:GetData()
 		if data == nil or data.energy == nil then
 			return { ok = false, code = "LOAD_NOT_READY", mutated = false }
@@ -326,7 +395,9 @@ script PlayerResourceComponent extends Component
 				current = data.energy.current }
 		end
 		data.energy.current = math.min(data.energy.max, data.energy.current + cost)
-		if data.energy.current >= data.energy.max then data.energy.nextRechargeAtUtcMs = 0 end
+		if data.energy.current >= data.energy.max then
+			data.energy.nextRechargeAtUtcMs = 0
+		end
 		data.energyRefunds[consumeOperationId] = refundOperationId
 		data.appliedOps[refundOperationId] = true
 		data.dataVersion += 1
@@ -339,16 +410,19 @@ script PlayerResourceComponent extends Component
 
 	@ExecSpace("ServerOnly")
 	method table RefreshRewardCharge(integer nowUtcMs)
+		-- Performs refresh reward charge within the script's declared authority.
 		return self:RefreshEnergy(nowUtcMs)
 	end
 
 	@ExecSpace("ServerOnly")
 	method table ConsumeRewardCharge(string operationId, integer nowUtcMs)
+		-- Performs consume reward charge within the script's declared authority.
 		return self:ConsumeEnergy(operationId, nowUtcMs)
 	end
 
 	@ExecSpace("ServerOnly")
 	method table RefundConsumedRewardCharge(string consumeOperationId, string refundOperationId, integer nowUtcMs)
+		-- Performs refund consumed reward charge within the script's declared authority.
 		return self:RefundConsumedEnergy(consumeOperationId, refundOperationId, nowUtcMs)
 	end
 
@@ -356,14 +430,18 @@ script PlayerResourceComponent extends Component
 	method table RefundRewardCharge(string operationId, integer nowUtcMs)
 		-- Restores one expedition energy cost when a dispatch is cancelled as if it never started.
 		local refresh = self:RefreshEnergy(nowUtcMs)
-		if not refresh.ok then return refresh end
+		if not refresh.ok then
+			return refresh
+		end
 		local data = self:GetData()
 		local cost = _ResourceEconomyCatalogLogic:GetNumber("ENERGY_COST_PER_EXPEDITION")
 		if data.appliedOps[operationId] == true then
 			return { ok = true, code = "OK", mutated = false, current = data.energy.current }
 		end
 		data.energy.current = math.min(data.energy.max, data.energy.current + cost)
-		if data.energy.current >= data.energy.max then data.energy.nextRechargeAtUtcMs = 0 end
+		if data.energy.current >= data.energy.max then
+			data.energy.nextRechargeAtUtcMs = 0
+		end
 		data.appliedOps[operationId] = true
 		data.dataVersion += 1
 		self.PayloadJson = _HttpService:JSONEncode(data)
@@ -372,17 +450,28 @@ script PlayerResourceComponent extends Component
 
 	@ExecSpace("ServerOnly")
 	method table SpendWalletOnce(string operationId, table costs)
+		-- Performs spend wallet once within the script's declared authority.
 		local data = self:GetData()
-		if data == nil or data.wallet == nil then return { ok = false, code = "LOAD_NOT_READY", mutated = false } end
-		if data.appliedOps[operationId] == true then return { ok = true, code = "OK", mutated = false, wallet = data.wallet } end
+		if data == nil or data.wallet == nil then
+			return { ok = false, code = "LOAD_NOT_READY", mutated = false }
+		end
+		if data.appliedOps[operationId] == true then
+			return { ok = true, code = "OK", mutated = false, wallet = data.wallet }
+		end
 		for key, amount in pairs(costs or {}) do
 			if key ~= "schemaVersion" then
-				if amount < 0 then return { ok = false, code = "AMOUNT_INVALID", mutated = false } end
-				if (data.wallet[key] or 0) < amount then return { ok = false, code = "RESOURCE_LOW_" .. key, mutated = false, wallet = data.wallet } end
+				if amount < 0 then
+					return { ok = false, code = "AMOUNT_INVALID", mutated = false }
+				end
+				if (data.wallet[key] or 0) < amount then
+					return { ok = false, code = "RESOURCE_LOW_" .. key, mutated = false, wallet = data.wallet }
+				end
 			end
 		end
 		for key, amount in pairs(costs or {}) do
-			if key ~= "schemaVersion" then data.wallet[key] = (data.wallet[key] or 0) - amount end
+			if key ~= "schemaVersion" then
+				data.wallet[key] = (data.wallet[key] or 0) - amount
+			end
 		end
 		data.appliedOps[operationId] = true
 		data.dataVersion += 1
@@ -392,12 +481,19 @@ script PlayerResourceComponent extends Component
 
 	@ExecSpace("ServerOnly")
 	method table AddWalletOnce(string operationId, table amounts)
+		-- Performs add wallet once within the script's declared authority.
 		local data = self:GetData()
-		if data == nil or data.wallet == nil then return { ok = false, code = "LOAD_NOT_READY", mutated = false } end
-		if data.appliedOps[operationId] == true then return { ok = true, code = "OK", mutated = false, wallet = data.wallet } end
+		if data == nil or data.wallet == nil then
+			return { ok = false, code = "LOAD_NOT_READY", mutated = false }
+		end
+		if data.appliedOps[operationId] == true then
+			return { ok = true, code = "OK", mutated = false, wallet = data.wallet }
+		end
 		for key, amount in pairs(amounts or {}) do
 			if key ~= "schemaVersion" then
-				if amount < 0 then return { ok = false, code = "AMOUNT_INVALID", mutated = false } end
+				if amount < 0 then
+					return { ok = false, code = "AMOUNT_INVALID", mutated = false }
+				end
 				data.wallet[key] = (data.wallet[key] or 0) + amount
 			end
 		end
@@ -411,7 +507,9 @@ script PlayerResourceComponent extends Component
 	method table BeginWalletDebit(string operationId, string fingerprint, table costs)
 		-- Starts one durable financial operation. A reused id must carry the exact same server-built fingerprint.
 		local data = self:GetData()
-		if data == nil or data.wallet == nil then return { ok = false, code = "LOAD_NOT_READY", mutated = false } end
+		if data == nil or data.wallet == nil then
+			return { ok = false, code = "LOAD_NOT_READY", mutated = false }
+		end
 		if operationId == nil or operationId == "" or fingerprint == nil or fingerprint == "" then
 			return { ok = false, code = "OPERATION_INVALID", mutated = false }
 		end
@@ -426,14 +524,18 @@ script PlayerResourceComponent extends Component
 		end
 		for key, amount in pairs(costs or {}) do
 			if key ~= "schemaVersion" then
-				if amount < 0 then return { ok = false, code = "AMOUNT_INVALID", mutated = false } end
+				if amount < 0 then
+					return { ok = false, code = "AMOUNT_INVALID", mutated = false }
+				end
 				if (data.wallet[key] or 0) < amount then
 					return { ok = false, code = "RESOURCE_LOW_" .. key, mutated = false, wallet = data.wallet }
 				end
 			end
 		end
 		for key, amount in pairs(costs or {}) do
-			if key ~= "schemaVersion" then data.wallet[key] = (data.wallet[key] or 0) - amount end
+			if key ~= "schemaVersion" then
+				data.wallet[key] = (data.wallet[key] or 0) - amount
+			end
 		end
 		data.financialOps[operationId] = { fingerprint = fingerprint, status = "DEBITED" }
 		data.dataVersion = (data.dataVersion or 0) + 1
@@ -445,14 +547,22 @@ script PlayerResourceComponent extends Component
 	method table CommitWalletDebit(string operationId, string fingerprint)
 		-- Finalizes a debit only after the shared alliance aggregate accepted the matching operation.
 		local data = self:GetData()
-		if data == nil or data.financialOps == nil then return { ok = false, code = "OPERATION_NOT_FOUND", mutated = false } end
+		if data == nil or data.financialOps == nil then
+			return { ok = false, code = "OPERATION_NOT_FOUND", mutated = false }
+		end
 		local existing = data.financialOps[operationId]
-		if existing == nil then return { ok = false, code = "OPERATION_NOT_FOUND", mutated = false } end
+		if existing == nil then
+			return { ok = false, code = "OPERATION_NOT_FOUND", mutated = false }
+		end
 		if type(existing) ~= "table" or existing.fingerprint ~= fingerprint then
 			return { ok = false, code = "OPERATION_FINGERPRINT_CONFLICT", mutated = false }
 		end
-		if existing.status == "COMMITTED" then return { ok = true, code = "OK", mutated = false, duplicate = true, status = "COMMITTED" } end
-		if existing.status ~= "DEBITED" then return { ok = false, code = "OPERATION_STATE_INVALID", mutated = false, status = existing.status } end
+		if existing.status == "COMMITTED" then
+			return { ok = true, code = "OK", mutated = false, duplicate = true, status = "COMMITTED" }
+		end
+		if existing.status ~= "DEBITED" then
+			return { ok = false, code = "OPERATION_STATE_INVALID", mutated = false, status = existing.status }
+		end
 		existing.status = "COMMITTED"
 		data.dataVersion = (data.dataVersion or 0) + 1
 		self.PayloadJson = _HttpService:JSONEncode(data)
@@ -467,17 +577,23 @@ script PlayerResourceComponent extends Component
 			return { ok = false, code = "OPERATION_NOT_FOUND", mutated = false }
 		end
 		local existing = data.financialOps[operationId]
-		if existing == nil then return { ok = false, code = "OPERATION_NOT_FOUND", mutated = false } end
+		if existing == nil then
+			return { ok = false, code = "OPERATION_NOT_FOUND", mutated = false }
+		end
 		if type(existing) ~= "table" or existing.fingerprint ~= fingerprint then
 			return { ok = false, code = "OPERATION_FINGERPRINT_CONFLICT", mutated = false }
 		end
 		if existing.status == "COMPENSATED" then
 			return { ok = true, code = "OK", mutated = false, duplicate = true, status = "COMPENSATED", wallet = data.wallet }
 		end
-		if existing.status ~= "DEBITED" then return { ok = false, code = "OPERATION_STATE_INVALID", mutated = false, status = existing.status } end
+		if existing.status ~= "DEBITED" then
+			return { ok = false, code = "OPERATION_STATE_INVALID", mutated = false, status = existing.status }
+		end
 		for key, amount in pairs(amounts or {}) do
 			if key ~= "schemaVersion" then
-				if amount < 0 then return { ok = false, code = "AMOUNT_INVALID", mutated = false } end
+				if amount < 0 then
+					return { ok = false, code = "AMOUNT_INVALID", mutated = false }
+				end
 				data.wallet[key] = (data.wallet[key] or 0) + amount
 			end
 		end
@@ -491,7 +607,9 @@ script PlayerResourceComponent extends Component
 	method table GrantWalletOperation(string operationId, string fingerprint, table amounts)
 		-- Grants one server-catalogued reward and records its fingerprint in the same Resources payload.
 		local data = self:GetData()
-		if data == nil or data.wallet == nil then return { ok = false, code = "LOAD_NOT_READY", mutated = false } end
+		if data == nil or data.wallet == nil then
+			return { ok = false, code = "LOAD_NOT_READY", mutated = false }
+		end
 		if operationId == nil or operationId == "" or fingerprint == nil or fingerprint == "" then
 			return { ok = false, code = "OPERATION_INVALID", mutated = false }
 		end
@@ -501,12 +619,16 @@ script PlayerResourceComponent extends Component
 			if type(existing) ~= "table" or existing.fingerprint ~= fingerprint then
 				return { ok = false, code = "OPERATION_FINGERPRINT_CONFLICT", mutated = false }
 			end
-			if existing.status ~= "GRANTED" then return { ok = false, code = "OPERATION_STATE_INVALID", mutated = false, status = existing.status } end
+			if existing.status ~= "GRANTED" then
+				return { ok = false, code = "OPERATION_STATE_INVALID", mutated = false, status = existing.status }
+			end
 			return { ok = true, code = "OK", mutated = false, duplicate = true, status = "GRANTED", wallet = data.wallet }
 		end
 		for key, amount in pairs(amounts or {}) do
 			if key ~= "schemaVersion" then
-				if amount < 0 then return { ok = false, code = "AMOUNT_INVALID", mutated = false } end
+				if amount < 0 then
+					return { ok = false, code = "AMOUNT_INVALID", mutated = false }
+				end
 				data.wallet[key] = (data.wallet[key] or 0) + amount
 			end
 		end
@@ -518,10 +640,17 @@ script PlayerResourceComponent extends Component
 
 	@ExecSpace("ServerOnly")
 	method table AddGoldOnce(string operationId, integer amount)
+		-- Performs add gold once within the script's declared authority.
 		local data = self:GetData()
-		if data == nil then return { ok = false, code = "LOAD_NOT_READY", mutated = false } end
-		if amount < 0 then return { ok = false, code = "AMOUNT_INVALID", mutated = false } end
-		if data.appliedOps[operationId] == true then return { ok = true, code = "OK", mutated = false, gold = data.gold } end
+		if data == nil then
+			return { ok = false, code = "LOAD_NOT_READY", mutated = false }
+		end
+		if amount < 0 then
+			return { ok = false, code = "AMOUNT_INVALID", mutated = false }
+		end
+		if data.appliedOps[operationId] == true then
+			return { ok = true, code = "OK", mutated = false, gold = data.gold }
+		end
 		data.gold += amount
 		data.appliedOps[operationId] = true
 		data.dataVersion += 1
@@ -531,11 +660,20 @@ script PlayerResourceComponent extends Component
 
 	@ExecSpace("ServerOnly")
 	method table SpendGoldOnce(string operationId, integer amount)
+		-- Performs spend gold once within the script's declared authority.
 		local data = self:GetData()
-		if data == nil then return { ok = false, code = "LOAD_NOT_READY", mutated = false } end
-		if amount < 0 then return { ok = false, code = "AMOUNT_INVALID", mutated = false } end
-		if data.appliedOps[operationId] == true then return { ok = true, code = "OK", mutated = false, gold = data.gold } end
-		if data.gold < amount then return { ok = false, code = "GOLD_LOW", mutated = false, gold = data.gold } end
+		if data == nil then
+			return { ok = false, code = "LOAD_NOT_READY", mutated = false }
+		end
+		if amount < 0 then
+			return { ok = false, code = "AMOUNT_INVALID", mutated = false }
+		end
+		if data.appliedOps[operationId] == true then
+			return { ok = true, code = "OK", mutated = false, gold = data.gold }
+		end
+		if data.gold < amount then
+			return { ok = false, code = "GOLD_LOW", mutated = false, gold = data.gold }
+		end
 		data.gold -= amount
 		data.appliedOps[operationId] = true
 		data.dataVersion += 1

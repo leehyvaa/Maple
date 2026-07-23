@@ -5,18 +5,22 @@ script CharacterDataComponent extends Component
 
 	@ExecSpace("ServerOnly")
 	method void Hydrate(string payloadJson)
+		-- Loads validated persisted data into the owning component cache.
 		self.PayloadJson = payloadJson or ""
 	end
 
 	@ExecSpace("ServerOnly")
 	method table GetData()
 		-- Decodes the authoritative character-domain payload for server-side rules.
-		if self.PayloadJson == "" then return nil end
+		if self.PayloadJson == "" then
+			return nil
+		end
 		return _HttpService:JSONDecode(self.PayloadJson)
 	end
 
 	@ExecSpace("ServerOnly")
 	method boolean IsNonNegativeInteger(any value)
+		-- Returns whether the current state satisfies the non negative integer condition.
 		return type(value) == "number" and value >= 0 and math.floor(value) == value
 	end
 
@@ -25,7 +29,9 @@ script CharacterDataComponent extends Component
 		-- Validate only aggregate invariants guaranteed by CharacterDomain backfill.
 		-- Presentation-era fields remain optional so supported v1/v2 saves stay loadable.
 		local lifecycleRule = _CharacterLifecycleCatalogLogic:GetLifecycleRule()
-		if lifecycleRule == nil then return false end
+		if lifecycleRule == nil then
+			return false
+		end
 		if type(character.characterId) ~= "string" or character.characterId == ""
 			or type(character.templateId) ~= "string" or character.templateId == ""
 			or not self:IsNonNegativeInteger(character.level) or character.level < 1
@@ -45,41 +51,62 @@ script CharacterDataComponent extends Component
 			or not self:IsNonNegativeInteger(character.equipmentVersion)
 			or not self:IsNonNegativeInteger(character.skillFailStreak)
 			or not self:IsNonNegativeInteger(character.skillFragments)
-			or type(character.retired) ~= "boolean" then return false end
-		
+			or type(character.retired) ~= "boolean" then
+			return false
+		end
+
 		local ability = 0
 		for _, key in ipairs({ "str", "agi", "int", "vit", "sense", "luck" }) do
 			local stat = character.stats[key]
-			if not self:IsNonNegativeInteger(stat) then return false end
+			if not self:IsNonNegativeInteger(stat) then
+				return false
+			end
 			ability += stat
 		end
-		if not self:IsNonNegativeInteger(character.ability) or character.ability ~= ability then return false end
-		for index = 1, 5 do
-			if type(character.skillSlots["slot" .. tostring(index)]) ~= "string" then return false end
+		if not self:IsNonNegativeInteger(character.ability) or character.ability ~= ability then
+			return false
 		end
-		if character.displayName ~= nil and type(character.displayName) ~= "string" then return false end
-		if character.appearance ~= nil and type(character.appearance) ~= "table" then return false end
-		if character.marketAssetId ~= nil and type(character.marketAssetId) ~= "string" then return false end
+		for index = 1, 5 do
+			if type(character.skillSlots["slot" .. tostring(index)]) ~= "string" then
+				return false
+			end
+		end
+		if character.displayName ~= nil and type(character.displayName) ~= "string" then
+			return false
+		end
+		if character.appearance ~= nil and type(character.appearance) ~= "table" then
+			return false
+		end
+		if character.marketAssetId ~= nil and type(character.marketAssetId) ~= "string" then
+			return false
+		end
 		return true
 	end
 
 	@ExecSpace("ServerOnly")
 	method boolean ValidatePayload()
+		-- Validates payload before dependent work continues.
 		local data = self:GetData()
 		if type(data) ~= "table" or data.schemaVersion ~= 2
 			or not self:IsNonNegativeInteger(data.dataVersion) or data.dataVersion < 1
-			or type(data.characters) ~= "table" then return false end
+			or type(data.characters) ~= "table" then
+			return false
+		end
 		local characterIds = {}
 		local marketAssetIds = {}
 		local arrayCount = 0
 		for index, character in pairs(data.characters) do
 			if type(index) ~= "number" or index < 1 or math.floor(index) ~= index
 				or type(character) ~= "table" or not self:ValidateCharacter(character)
-				or characterIds[character.characterId] == true then return false end
+				or characterIds[character.characterId] == true then
+				return false
+			end
 			characterIds[character.characterId] = true
 			local marketAssetId = character.marketAssetId or ""
 			if marketAssetId ~= "" then
-				if marketAssetIds[marketAssetId] == true then return false end
+				if marketAssetIds[marketAssetId] == true then
+					return false
+				end
 				marketAssetIds[marketAssetId] = true
 			end
 			arrayCount += 1
@@ -91,7 +118,9 @@ script CharacterDataComponent extends Component
 	method table ValidateRosterCapacity(integer incomingCount)
 		-- Enforces data-driven roster limits without calling an upper application or persistence service.
 		local data = self:GetData()
-		if data == nil then return { ok = false, code = "LOAD_NOT_READY", current = 0, capacity = 0 } end
+		if data == nil then
+			return { ok = false, code = "LOAD_NOT_READY", current = 0, capacity = 0 }
+		end
 		local baseCapacity = _CharacterGenerationCatalogLogic:GetRosterBaseCapacity()
 		local maxExtraSlots = _CharacterGenerationCatalogLogic:GetRosterMaxExtraSlots()
 		local meta = data.characterMeta or {}
@@ -99,7 +128,9 @@ script CharacterDataComponent extends Component
 		local capacity = (meta.rosterBaseCapacity or baseCapacity) + extraSlots
 		local current = 0
 		for _, character in ipairs(data.characters or {}) do
-			if character.retired ~= true then current += 1 end
+			if character.retired ~= true then
+				current += 1
+			end
 		end
 		if current + math.max(0, incomingCount or 0) > capacity then
 			return { ok = false, code = "ROSTER_CAPACITY_FULL", current = current, capacity = capacity }
@@ -109,9 +140,14 @@ script CharacterDataComponent extends Component
 
 	@ExecSpace("ServerOnly")
 	method table MigrateToCurrent()
+		-- Performs migrate to current within the script's declared authority.
 		local data = self:GetData()
-		if data == nil or data.schemaVersion == nil then return { ok = false, code = "CHAR_SCHEMA_MISSING" } end
-		if data.schemaVersion > 2 then return { ok = false, code = "CHAR_SCHEMA_FUTURE" } end
+		if data == nil or data.schemaVersion == nil then
+			return { ok = false, code = "CHAR_SCHEMA_MISSING" }
+		end
+		if data.schemaVersion > 2 then
+			return { ok = false, code = "CHAR_SCHEMA_FUTURE" }
+		end
 		local changed = false
 		if data.schemaVersion == 1 then
 			data.schemaVersion = 2
@@ -121,8 +157,12 @@ script CharacterDataComponent extends Component
 		local uniqueSkillBackfills = 0
 		for _, character in ipairs(data.characters) do
 			local missingUniqueSkill = character.uniqueSkillId == nil or character.uniqueSkillId == ""
-			if _CharacterDomainLogic:BackfillCharacter(character) then changed = true end
-			if missingUniqueSkill and character.uniqueSkillId ~= nil and character.uniqueSkillId ~= "" then uniqueSkillBackfills += 1 end
+			if _CharacterDomainLogic:BackfillCharacter(character) then
+				changed = true
+			end
+			if missingUniqueSkill and character.uniqueSkillId ~= nil and character.uniqueSkillId ~= "" then
+				uniqueSkillBackfills += 1
+			end
 		end
 		local removedRetired = 0
 		for index = #data.characters, 1, -1 do
@@ -132,22 +172,35 @@ script CharacterDataComponent extends Component
 				changed = true
 			end
 		end
-		if _CharacterPersistencePolicyLogic:Normalize(data) then changed = true end
-		if changed then data.dataVersion = (data.dataVersion or 1) + 1 end
+		if _CharacterPersistencePolicyLogic:Normalize(data) then
+			changed = true
+		end
+		if changed then
+			data.dataVersion = (data.dataVersion or 1) + 1
+		end
 		self.PayloadJson = _HttpService:JSONEncode(data)
-		if uniqueSkillBackfills > 0 then log("DE-GROWTH CHARACTER_BACKFILL uniqueSkills=" .. tostring(uniqueSkillBackfills)
-			.. " schema=" .. tostring(data.schemaVersion) .. " version=" .. tostring(data.dataVersion)) end
-		if removedRetired > 0 then log("DE-PERSIST RETIRED_ROSTER_COMPACTED count=" .. tostring(removedRetired)) end
+		if uniqueSkillBackfills > 0 then
+			log("DE-GROWTH CHARACTER_BACKFILL uniqueSkills=" .. tostring(uniqueSkillBackfills)
+			.. " schema=" .. tostring(data.schemaVersion) .. " version=" .. tostring(data.dataVersion))
+		end
+		if removedRetired > 0 then
+			log("DE-PERSIST RETIRED_ROSTER_COMPACTED count=" .. tostring(removedRetired))
+		end
 		return { ok = true, changed = changed, uniqueSkillBackfills = uniqueSkillBackfills,
 			removedRetired = removedRetired }
 	end
 
 	@ExecSpace("ServerOnly")
 	method table FindCharacter(string characterId)
+		-- Returns character for the current caller.
 		local data = self:GetData()
-		if data == nil or data.characters == nil then return nil end
+		if data == nil or data.characters == nil then
+			return nil
+		end
 		for _, character in ipairs(data.characters) do
-			if character.characterId == characterId then return character end
+			if character.characterId == characterId then
+				return character
+			end
 		end
 		return nil
 	end
@@ -156,40 +209,68 @@ script CharacterDataComponent extends Component
 	method table FindMarketCharacterByAssetId(string listingId)
 		-- Resolves an already imported entitlement so retries can be acknowledged even when the roster is now full.
 		local data = self:GetData()
-		if data == nil or data.characters == nil then return nil end
+		if data == nil or data.characters == nil then
+			return nil
+		end
 		for _, character in ipairs(data.characters) do
-			if character.marketAssetId == listingId then return character end
+			if character.marketAssetId == listingId then
+				return character
+			end
 		end
 		return nil
 	end
 
 	@ExecSpace("ServerOnly")
 	method table BuildMarketSnapshot(string characterId)
+		-- Builds market snapshot from validated input without changing authority.
 		local character = self:FindCharacter(characterId)
-		if character == nil then return nil end
+		if character == nil then
+			return nil
+		end
 		return _CharacterDomainLogic:SanitizeTransferCharacter(character)
 	end
 
 	@ExecSpace("ServerOnly")
 	method table RemoveForMarket(string characterId, integer expectedVersion, string clientActionId, any pendingJobs)
+		-- Performs remove for market within the script's declared authority.
 		local data = self:GetData()
-		if data == nil then return { ok = false, code = "LOAD_NOT_READY", mutated = false, version = 0 } end
-		if data.lastActionId == clientActionId then return { ok = true, code = "OK", mutated = false, duplicate = true, version = data.dataVersion } end
-		if data.dataVersion ~= expectedVersion then return { ok = false, code = "VERSION_CONFLICT", mutated = false, version = data.dataVersion } end
+		if data == nil then
+			return { ok = false, code = "LOAD_NOT_READY", mutated = false, version = 0 }
+		end
+		if data.lastActionId == clientActionId then
+			return { ok = true, code = "OK", mutated = false, duplicate = true, version = data.dataVersion }
+		end
+		if data.dataVersion ~= expectedVersion then
+			return { ok = false, code = "VERSION_CONFLICT", mutated = false, version = data.dataVersion }
+		end
 		local activeCount = 0
-		for _, candidate in ipairs(data.characters or {}) do if candidate.retired ~= true then activeCount += 1 end end
-		if activeCount <= 1 then return { ok = false, code = "CHARACTER_MIN_ROSTER", mutated = false, version = data.dataVersion } end
+		for _, candidate in ipairs(data.characters or {}) do
+			if candidate.retired ~= true then
+				activeCount += 1
+			end
+		end
+		if activeCount <= 1 then
+			return { ok = false, code = "CHARACTER_MIN_ROSTER", mutated = false, version = data.dataVersion }
+		end
 		local targetIndex = 0
 		for index, character in ipairs(data.characters or {}) do
 			if character.characterId == characterId then
-				if character.retired == true then return { ok = false, code = "CHARACTER_RETIRED", mutated = false, version = data.dataVersion } end
-				if character.runLockId ~= nil and character.runLockId ~= "" then return { ok = false, code = "CHARACTER_RUN_LOCKED", mutated = false, version = data.dataVersion } end
-				if pendingJobs ~= nil and pendingJobs:HasActiveJobForCharacter(characterId) then return { ok = false, code = "CHARACTER_JOB_LOCKED", mutated = false, version = data.dataVersion } end
+				if character.retired == true then
+					return { ok = false, code = "CHARACTER_RETIRED", mutated = false, version = data.dataVersion }
+				end
+				if character.runLockId ~= nil and character.runLockId ~= "" then
+					return { ok = false, code = "CHARACTER_RUN_LOCKED", mutated = false, version = data.dataVersion }
+				end
+				if pendingJobs ~= nil and pendingJobs:HasActiveJobForCharacter(characterId) then
+					return { ok = false, code = "CHARACTER_JOB_LOCKED", mutated = false, version = data.dataVersion }
+				end
 				targetIndex = index
 				break
 			end
 		end
-		if targetIndex == 0 then return { ok = false, code = "CHARACTER_NOT_FOUND", mutated = false, version = data.dataVersion } end
+		if targetIndex == 0 then
+			return { ok = false, code = "CHARACTER_NOT_FOUND", mutated = false, version = data.dataVersion }
+		end
 		table.remove(data.characters, targetIndex)
 		data.dataVersion += 1
 		data.lastActionId = clientActionId
@@ -201,12 +282,18 @@ script CharacterDataComponent extends Component
 	method table ImportFromMarket(table marketCharacter, string listingId, string clientActionId)
 		-- Imports one sanitized market character while preserving the stable market-ID contract.
 		local data = self:GetData()
-		if data == nil then return { ok = false, code = "LOAD_NOT_READY", mutated = false } end
+		if data == nil then
+			return { ok = false, code = "LOAD_NOT_READY", mutated = false }
+		end
 		local existing = self:FindMarketCharacterByAssetId(listingId)
-		if existing ~= nil then return { ok = true, code = "OK", mutated = false, duplicate = true, characterId = existing.characterId } end
+		if existing ~= nil then
+			return { ok = true, code = "OK", mutated = false, duplicate = true, characterId = existing.characterId }
+		end
 		local capacity = self:ValidateRosterCapacity(1)
-		if not capacity.ok then return { ok = false, code = capacity.code, mutated = false,
-			current = capacity.current or 0, capacity = capacity.capacity or 0 } end
+		if not capacity.ok then
+		return { ok = false, code = capacity.code, mutated = false,
+			current = capacity.current or 0, capacity = capacity.capacity or 0 }
+		end
 		local character = _CharacterDomainLogic:SanitizeTransferCharacter(marketCharacter)
 		local compact, replacedCharacters = string.gsub(listingId, "[^%w]", "")
 		-- The 18-character suffix is a persisted MARKET_ identifier compatibility contract.
@@ -227,6 +314,7 @@ script CharacterDataComponent extends Component
 
 	@ExecSpace("ServerOnly")
 	method table GetEligibility(string characterId, any pendingJobs)
+		-- Returns eligibility for the current caller.
 		local character = self:FindCharacter(characterId)
 		local hasActiveJob = pendingJobs ~= nil and pendingJobs:HasActiveJobForCharacter(characterId)
 		return _CharacterDomainLogic:GetExpeditionEligibility(character, hasActiveJob)
@@ -234,15 +322,22 @@ script CharacterDataComponent extends Component
 
 	@ExecSpace("ServerOnly")
 	method boolean SetRunLock(table memberIds, string runId)
+		-- Performs set run lock within the script's declared authority.
 		local data = self:GetData()
-		if data == nil then return false end
+		if data == nil then
+			return false
+		end
 		for _, characterId in ipairs(memberIds) do
 			local character = self:FindCharacter(characterId)
-			if character == nil or (character.runLockId ~= nil and character.runLockId ~= "") then return false end
+			if character == nil or (character.runLockId ~= nil and character.runLockId ~= "") then
+				return false
+			end
 		end
 		for _, characterId in ipairs(memberIds) do
 			for _, character in ipairs(data.characters) do
-				if character.characterId == characterId then character.runLockId = runId end
+				if character.characterId == characterId then
+					character.runLockId = runId
+				end
 			end
 		end
 		data.dataVersion += 1
@@ -252,8 +347,11 @@ script CharacterDataComponent extends Component
 
 	@ExecSpace("ServerOnly")
 	method void ClearRunLock(string runId)
+		-- Stops run lock and releases its owned runtime state.
 		local data = self:GetData()
-		if data == nil then return end
+		if data == nil then
+			return
+		end
 		local changed = false
 		for _, character in ipairs(data.characters) do
 			if character.runLockId == runId then
@@ -271,14 +369,18 @@ script CharacterDataComponent extends Component
 	method table ReconcileRunLocks(table activeRun)
 		-- Repairs the independently persisted Characters lock view from the canonical ActiveRun.
 		local data = self:GetData()
-		if data == nil then return { ok = false, code = "LOAD_NOT_READY", changed = false, count = 0 } end
+		if data == nil then
+			return { ok = false, code = "LOAD_NOT_READY", changed = false, count = 0 }
+		end
 		local expectedRunId = ""
 		local expectedMembers = {}
 		if activeRun ~= nil and activeRun.run ~= nil
 			and (activeRun.state == "ACTIVE_WAITING_INPUT" or activeRun.state == "FINISHED_UNCLAIMED")
 			and activeRun.run.runId ~= nil and activeRun.run.runId ~= "" then
 			expectedRunId = activeRun.run.runId
-			for _, characterId in ipairs(activeRun.run.memberIds or {}) do expectedMembers[characterId] = true end
+			for _, characterId in ipairs(activeRun.run.memberIds or {}) do
+				expectedMembers[characterId] = true
+			end
 		end
 		local changedCount = 0
 		for _, character in ipairs(data.characters or {}) do
@@ -300,9 +402,15 @@ script CharacterDataComponent extends Component
 	method table SetGrowthPolicy(string characterId, string policyKind, integer expectedVersion, string clientActionId)
 		-- Applies one validated preset policy and clears any stale custom-policy arrays.
 		local data = self:GetData()
-		if data == nil then return { ok = false, code = "LOAD_NOT_READY", version = 0, mutated = false } end
-		if data.lastActionId == clientActionId then return { ok = true, code = "OK", version = data.dataVersion, mutated = false } end
-		if data.dataVersion ~= expectedVersion then return { ok = false, code = "VERSION_CONFLICT", version = data.dataVersion, mutated = false } end
+		if data == nil then
+			return { ok = false, code = "LOAD_NOT_READY", version = 0, mutated = false }
+		end
+		if data.lastActionId == clientActionId then
+			return { ok = true, code = "OK", version = data.dataVersion, mutated = false }
+		end
+		if data.dataVersion ~= expectedVersion then
+			return { ok = false, code = "VERSION_CONFLICT", version = data.dataVersion, mutated = false }
+		end
 		local policyRules = _GrowthPolicyRulesLogic:BuildRuleSnapshot()
 		local normalizedPolicy = string.upper(policyKind or "")
 		if policyRules == nil or policyRules.presets == nil or policyRules.presets[normalizedPolicy] == nil then
@@ -325,8 +433,11 @@ script CharacterDataComponent extends Component
 
 	@ExecSpace("ServerOnly")
 	method void BumpEquipmentVersion(string characterId)
+		-- Performs bump equipment version within the script's declared authority.
 		local data = self:GetData()
-		if data == nil then return end
+		if data == nil then
+			return
+		end
 		for _, character in ipairs(data.characters) do
 			if character.characterId == characterId then
 				character.equipmentVersion = (character.equipmentVersion or 0) + 1
@@ -341,9 +452,13 @@ script CharacterDataComponent extends Component
 	method table BuildCombatantSnapshot(string characterId, any inventory)
 		-- Builds practical combat values and the separately specified matching-power heuristic.
 		local probabilityScale = _CharacterLifecycleCatalogLogic:GetProbabilityScale()
-		if probabilityScale < 1 then return nil end
+		if probabilityScale < 1 then
+			return nil
+		end
 		local character = self:FindCharacter(characterId)
-		if character == nil then return nil end
+		if character == nil then
+			return nil
+		end
 		character = _CharacterDomainLogic:NormalizeCharacter(character)
 		local bonus = inventory:GetEquippedStatBonuses(characterId)
 		local stats = _PersonalityPolicyLogic:ClampPracticalStats({
@@ -366,12 +481,15 @@ script CharacterDataComponent extends Component
 				table.insert(generalSkillIds, skillSlots[key])
 				local metadata = character.skillSlotMetadata ~= nil and character.skillSlotMetadata[key] or nil
 		local inheritedMaximum = _SkillGrowthRuleCatalogLogic:GetMaximumPowerScoreLevel("INHERITED_LEVEL")
-				local inheritedLevel = metadata ~= nil and math.max(0, math.min(inheritedMaximum, metadata.inheritedLevel or 0)) or 0
+				local inheritedLevel = metadata ~= nil and math.max(0,
+					math.min(inheritedMaximum,
+					metadata.inheritedLevel or 0)) or 0
 				if inheritedLevel > 0 then
 			slotSkillScore += _SkillGrowthRuleCatalogLogic:GetPowerScore("INHERITED_LEVEL", tostring(inheritedLevel))
 				else
 			local definition = _SkillDefinitionCatalogLogic:GetSkill(skillSlots[key])
-			slotSkillScore += definition ~= nil and _SkillGrowthRuleCatalogLogic:GetPowerScore("SLOT_GRADE", definition.grade) or 0
+			slotSkillScore += definition ~= nil and _SkillGrowthRuleCatalogLogic:GetPowerScore("SLOT_GRADE",
+				definition.grade) or 0
 				end
 			end
 		end
@@ -409,7 +527,11 @@ script CharacterDataComponent extends Component
 		local equipment = snapshot.equipmentBonuses or {}
 		local equipmentPowerScore = equipment.powerScore or 0
 		local statPointScore = _SkillGrowthRuleCatalogLogic:GetPowerScore("STAT_POINT", "ANY")
-		local uninjuredMatchingPower = matchingStatSum * statPointScore + slotSkillScore + uniqueSkillScore + equipmentPowerScore
+		local uninjuredMatchingPower = matchingStatSum
+			* statPointScore
+			+ slotSkillScore
+			+ uniqueSkillScore
+			+ equipmentPowerScore
 		snapshot.uninjuredPower = uninjuredMatchingPower
 		snapshot.power = math.floor((uninjuredMatchingPower * matchingInjuryBp
 			+ math.floor(probabilityScale / 2)) / probabilityScale)

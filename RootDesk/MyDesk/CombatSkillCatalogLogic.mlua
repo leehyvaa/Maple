@@ -7,6 +7,7 @@ script CombatSkillCatalogLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method void OnBeginPlay()
+		-- Initializes combat skill catalog logic and its owned runtime resources.
 		if self:EnsureLoaded() and self:ValidateAllEffects() then
 			log("DE-GDD09 COMBAT_SKILL_DATA_OK slot=38 unique=18 operators=" .. tostring(self:Count(self.SupportedOps)))
 		else
@@ -16,9 +17,14 @@ script CombatSkillCatalogLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method boolean EnsureLoaded()
-		if self.IsReady then return true end
+		-- Ensures the loaded contract is loaded and valid before use.
+		if self.IsReady then
+			return true
+		end
 		if not _SkillDefinitionCatalogLogic:EnsureLoaded()
-			or not _SkillGrowthRuleCatalogLogic:EnsureLoaded() then return false end
+			or not _SkillGrowthRuleCatalogLogic:EnsureLoaded() then
+			return false
+		end
 		self.SupportedOps = {
 			DAMAGE = true, HEAL = true, SHIELD = true, CHAIN_DAMAGE = true, MULTI_HIT_DAMAGE = true,
 			APPLY_STATUS = true, DISPEL_ONE_STATUS = true,
@@ -44,126 +50,203 @@ script CombatSkillCatalogLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method string NormalizeUniqueSkillId(string uniqueSkillId)
-		if not self:EnsureLoaded() or uniqueSkillId == nil or uniqueSkillId == "" then return "" end
+		-- Builds unique skill id from validated input without changing authority.
+		if not self:EnsureLoaded() or uniqueSkillId == nil or uniqueSkillId == "" then
+			return ""
+		end
 		return _SkillDefinitionCatalogLogic:CanonicalUniqueSkillId(uniqueSkillId)
 	end
 
 	@ExecSpace("ServerOnly")
 	method string SelectUniqueSkillId(string generationGrade, integer deterministicSeed)
-		if not self:EnsureLoaded() then return "" end
+		-- Performs select unique skill id within the script's declared authority.
+		if not self:EnsureLoaded() then
+			return ""
+		end
 		generationGrade = string.upper(generationGrade or "")
 		local pool = {}
 		for _, uniqueSkillId in ipairs(_SkillDefinitionCatalogLogic:GetUniqueSkillIds()) do
 			local skill = _SkillDefinitionCatalogLogic:GetUniqueSkill(uniqueSkillId)
-			if skill ~= nil and skill.generation_grade == generationGrade then table.insert(pool, uniqueSkillId) end
+			if skill ~= nil and skill.generation_grade == generationGrade then
+				table.insert(pool, uniqueSkillId)
+			end
 		end
-		if #pool == 0 then return "" end
+		if #pool == 0 then
+			return ""
+		end
 		local index = deterministicSeed % #pool
-		if index < 0 then index += #pool end
+		if index < 0 then
+			index += #pool
+		end
 		return pool[index + 1]
 	end
 
 	@ExecSpace("ServerOnly")
 	method integer Count(table values)
+		-- Returns count for the current caller.
 		local count = 0
-		for _, _ in pairs(values or {}) do count += 1 end
+		for _, _ in pairs(values or {}) do
+			count += 1
+		end
 		return count
 	end
 
 	@ExecSpace("ServerOnly")
 	method integer RuntimeInteger(string ruleId)
+		-- Performs runtime integer within the script's declared authority.
 		return _CombatRuntimeCatalogLogic:GetInteger(ruleId)
 	end
 
 	@ExecSpace("ServerOnly")
 	method integer RateToBasisPoints(number value)
+		-- Performs rate to basis points within the script's declared authority.
 		return math.floor((value or 0) * self:RuntimeInteger("BASIS_POINTS"))
 	end
 
 	@ExecSpace("ServerOnly")
 	method integer PercentagePointsToBasisPoints(number value)
+		-- Performs percentage points to basis points within the script's declared authority.
 		return math.floor((value or 0) * self:RuntimeInteger("PERCENTAGE_POINT_BP"))
 	end
 
 	@ExecSpace("ServerOnly")
 	method integer DurationSecondsToTicks(number durationSec)
+		-- Performs duration seconds to ticks within the script's declared authority.
 		return math.max(1, math.ceil((durationSec or 1)
 			* self:RuntimeInteger("MILLISECONDS_PER_SECOND") / self:RuntimeInteger("DEFAULT_HEADLESS_TICK_MS")))
 	end
 
 	@ExecSpace("ServerOnly")
 	method boolean ValidateEffect(table effect)
-		if effect == nil or self.SupportedOps[effect.op or ""] ~= true then return false end
-		if effect.op == "DAMAGE" and effect.basis == nil then return false end
-		if effect.op == "HEAL" and effect.int_scale == nil then return false end
-		if effect.op == "SHIELD" and effect.max_hp_rate == nil then return false end
+		-- Validates effect before dependent work continues.
+		if effect == nil or self.SupportedOps[effect.op or ""] ~= true then
+			return false
+		end
+		if effect.op == "DAMAGE" and effect.basis == nil then
+			return false
+		end
+		if effect.op == "HEAL" and effect.int_scale == nil then
+			return false
+		end
+		if effect.op == "SHIELD" and effect.max_hp_rate == nil then
+			return false
+		end
 		return true
 	end
 
 	@ExecSpace("ServerOnly")
 	method boolean ValidateAllEffects()
-		if not self:EnsureLoaded() then return false end
+		-- Validates all effects before dependent work continues.
+		if not self:EnsureLoaded() then
+			return false
+		end
 		for _, skillId in ipairs(_SkillDefinitionCatalogLogic:GetSlotSkillIds()) do
 			local skill = _SkillDefinitionCatalogLogic:GetSkill(skillId)
-			for _, effect in ipairs(skill.effects or {}) do if not self:ValidateEffect(effect) then return false end end
+			for _, effect in ipairs(skill.effects or {}) do
+				if not self:ValidateEffect(effect) then
+					return false
+				end
+			end
 		end
 		for _, skillId in ipairs(_SkillDefinitionCatalogLogic:GetUniqueSkillIds()) do
 			local skill = _SkillDefinitionCatalogLogic:GetUniqueSkill(skillId)
-			for _, effect in ipairs(skill.effects or {}) do if not self:ValidateEffect(effect) then return false end end
+			for _, effect in ipairs(skill.effects or {}) do
+				if not self:ValidateEffect(effect) then
+					return false
+				end
+			end
 		end
 		return true
 	end
 
 	@ExecSpace("ServerOnly")
 	method number Stat(table actor, string key)
-		if actor == nil then return 0 end
-		if actor.stats ~= nil and actor.stats[key] ~= nil then return actor.stats[key] end
+		-- Performs stat within the script's declared authority.
+		if actor == nil then
+			return 0
+		end
+		if actor.stats ~= nil and actor.stats[key] ~= nil then
+			return actor.stats[key]
+		end
 		return actor[key] or 0
 	end
 
 	@ExecSpace("ServerOnly")
 	method number Basis(table actor, string basis)
-		if basis == "PHYSICAL_ATTACK" then return actor ~= nil and (actor.physicalAttack or actor.attack or 0) or 0 end
-		if basis == "MAGIC_ATTACK" then return actor ~= nil and (actor.magicAttack or actor.magic or 0) or 0 end
-		if basis == "ATTACK" then return actor ~= nil and math.max(actor.physicalAttack or actor.attack or 0, actor.magicAttack or actor.magic or 0) or 0 end
+		-- Performs basis within the script's declared authority.
+		if basis == "PHYSICAL_ATTACK" then
+			return actor ~= nil and (actor.physicalAttack or actor.attack or 0) or 0
+		end
+		if basis == "MAGIC_ATTACK" then
+			return actor ~= nil and (actor.magicAttack or actor.magic or 0) or 0
+		end
+		if basis == "ATTACK" then
+			return actor ~= nil and math.max(actor.physicalAttack or actor.attack or 0,
+				actor.magicAttack or actor.magic or 0) or 0
+		end
 		return 0
 	end
 
 	@ExecSpace("ServerOnly")
 	method number BonusStats(table actor, table scales)
+		-- Performs bonus stats within the script's declared authority.
 		local amount = 0
 		for stat, scale in pairs(scales or {}) do
-			if stat ~= "party_luck_sum" then amount += self:Stat(actor, stat) * scale end
+			if stat ~= "party_luck_sum" then
+				amount += self:Stat(actor, stat) * scale
+			end
 		end
 		return amount
 	end
 
 	@ExecSpace("ServerOnly")
 	method table CombatBonusStats(table scales)
+		-- Performs combat bonus stats within the script's declared authority.
 		local result = {}
-		for stat, scale in pairs(scales or {}) do if stat ~= "party_luck_sum" then result[stat] = scale end end
+		for stat, scale in pairs(scales or {}) do
+			if stat ~= "party_luck_sum" then
+				result[stat] = scale
+			end
+		end
 		return result
 	end
 
 	@ExecSpace("ServerOnly")
 	method table ResolvePrimaryAmount(table effect, table actor, table party)
+		-- Performs resolve primary amount within the script's declared authority.
 		if effect.op == "DAMAGE" then
-			local amount = self:Basis(actor, effect.basis) * (effect.multiplier or 1) + self:BonusStats(actor, effect.bonus_stats)
+			local amount = self:Basis(actor,
+				effect.basis) * (effect.multiplier or 1) + self:BonusStats(actor,
+				effect.bonus_stats)
 			return { ok = true, amount = math.max(0, amount), kind = "DAMAGE" }
 		end
 		if effect.op == "MULTI_HIT_DAMAGE" then
-			local total = self:Basis(actor, effect.total_basis) * (effect.total_multiplier or 1) + self:BonusStats(actor, effect.bonus_stats)
-			return { ok = true, amount = math.max(0, total), perHit = math.max(0, total) / math.max(1, effect.hits or 1), hits = effect.hits or 1, kind = "DAMAGE" }
+			local total = self:Basis(actor,
+				effect.total_basis) * (effect.total_multiplier or 1) + self:BonusStats(actor,
+				effect.bonus_stats)
+			return { ok = true,
+				amount = math.max(0,
+				total),
+				perHit = math.max(0,
+				total) / math.max(1,
+				effect.hits or 1),
+				hits = effect.hits or 1,
+				kind = "DAMAGE" }
 		end
 		if effect.op == "CHAIN_DAMAGE" then
 			local amounts = {}
-			for _, multiplier in ipairs(effect.multipliers or {}) do table.insert(amounts, math.max(0, self:Basis(actor, effect.basis) * multiplier)) end
+			for _, multiplier in ipairs(effect.multipliers or {}) do
+				table.insert(amounts, math.max(0, self:Basis(actor, effect.basis) * multiplier))
+			end
 			return { ok = true, amounts = amounts, amount = amounts[1] or 0, kind = "DAMAGE" }
 		end
 		if effect.op == "HEAL" then
 			local amount = ((effect.base or 0) + self:Stat(actor, "int") * (effect.int_scale or 0)) * (effect.multiplier or 1)
 			amount += self:BonusStats(actor, effect.bonus_stats)
-			local partyLuckScale = effect.party_luck_sum or (effect.bonus_stats ~= nil and effect.bonus_stats.party_luck_sum or 0)
+			local partyLuckScale = effect.party_luck_sum
+				or (effect.bonus_stats ~= nil
+				and effect.bonus_stats.party_luck_sum
+				or 0)
 			amount += (party ~= nil and (party.luckSum or 0) or 0) * partyLuckScale
 			return { ok = true, amount = math.max(0, amount), kind = "HEAL" }
 		end
@@ -179,14 +262,20 @@ script CombatSkillCatalogLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table BuildRuntimeSkill(string skillId, integer tickMs)
+		-- Builds runtime skill from validated input without changing authority.
 		local skill = _SkillDefinitionCatalogLogic:GetSkill(skillId)
-		if skill == nil then return nil end
+		if skill == nil then
+			return nil
+		end
 		tickMs = math.max(1, tickMs)
 		local defaults = _SkillGrowthRuleCatalogLogic:GetDefaults()
 		local millisecondsPerSecond = self:RuntimeInteger("MILLISECONDS_PER_SECOND")
 		return {
 			id = skill.id, legacyAlias = skill.legacyAlias, name = skill.name, grade = skill.grade,
-			kind = skill.kind, targetRule = skill.target_selector, targetCondition = skill.target_condition, targetParams = skill.target_params,
+			kind = skill.kind,
+				targetRule = skill.target_selector,
+				targetCondition = skill.target_condition,
+				targetParams = skill.target_params,
 			trigger = skill.trigger,
 			tags = skill.tags, requirements = skill.requirements, effects = skill.effects,
 			windupTicks = math.max(1, math.ceil((defaults.active_cast_sec or 0) * millisecondsPerSecond / tickMs)),
@@ -198,26 +287,58 @@ script CombatSkillCatalogLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method string HeadlessTargetRule(string selector)
-		if selector == "SELF" then return "SELF" end
-		if selector == "LOWEST_HP_RATE_ALLY" then return "ALLY_LOWEST_HP" end
-		if selector == "ALL_ALLIES" then return "ALL_ALLIES" end
-		if selector == "LOWEST_HP_RATE_ENEMY" then return "LOWEST_HP" end
-		if selector == "FRONTMOST_ENEMY" then return "FRONTMOST" end
-		if selector == "BACKMOST_ENEMY" then return "BACKMOST" end
-		if selector == "HIGHEST_ATTACK_ENEMY" then return "HIGHEST_ATTACK" end
-		if selector == "HIGHEST_MAX_HP_ENEMY" then return "HIGHEST_MAX_HP" end
-		if selector == "HIGHEST_EVASION_ENEMY" then return "HIGHEST_EVASION" end
-		if selector == "MOST_ACTIVE_SKILLS_ENEMY" then return "MOST_ACTIVE_SKILLS" end
-		if selector == "AIRBORNE_FIRST_THEN_NEAREST" then return "AIRBORNE_FIRST" end
-		if selector == "ALL_ENEMIES" then return "ALL_ENEMIES" end
-		if selector == "CHAIN_NEAREST_ENEMIES" then return "CHAIN_NEAREST" end
-		if selector == "RANDOM_STABLE" then return "RANDOM_STABLE" end
+		-- Performs headless target rule within the script's declared authority.
+		if selector == "SELF" then
+			return "SELF"
+		end
+		if selector == "LOWEST_HP_RATE_ALLY" then
+			return "ALLY_LOWEST_HP"
+		end
+		if selector == "ALL_ALLIES" then
+			return "ALL_ALLIES"
+		end
+		if selector == "LOWEST_HP_RATE_ENEMY" then
+			return "LOWEST_HP"
+		end
+		if selector == "FRONTMOST_ENEMY" then
+			return "FRONTMOST"
+		end
+		if selector == "BACKMOST_ENEMY" then
+			return "BACKMOST"
+		end
+		if selector == "HIGHEST_ATTACK_ENEMY" then
+			return "HIGHEST_ATTACK"
+		end
+		if selector == "HIGHEST_MAX_HP_ENEMY" then
+			return "HIGHEST_MAX_HP"
+		end
+		if selector == "HIGHEST_EVASION_ENEMY" then
+			return "HIGHEST_EVASION"
+		end
+		if selector == "MOST_ACTIVE_SKILLS_ENEMY" then
+			return "MOST_ACTIVE_SKILLS"
+		end
+		if selector == "AIRBORNE_FIRST_THEN_NEAREST" then
+			return "AIRBORNE_FIRST"
+		end
+		if selector == "ALL_ENEMIES" then
+			return "ALL_ENEMIES"
+		end
+		if selector == "CHAIN_NEAREST_ENEMIES" then
+			return "CHAIN_NEAREST"
+		end
+		if selector == "RANDOM_STABLE" then
+			return "RANDOM_STABLE"
+		end
 		return "NEAREST"
 	end
 
 	@ExecSpace("ServerOnly")
 	method table ApplyEffectTargetRule(table converted, table sourceEffect)
-		if converted == nil or sourceEffect == nil then return converted end
+		-- Performs apply effect target rule within the script's declared authority.
+		if converted == nil or sourceEffect == nil then
+			return converted
+		end
 		if sourceEffect.target ~= nil and sourceEffect.target ~= "" then
 			converted.targetRule = self:HeadlessTargetRule(sourceEffect.target)
 		end
@@ -226,12 +347,16 @@ script CombatSkillCatalogLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method string HeadlessDamageType(string basis)
-		if basis == "MAGIC_ATTACK" then return "MAGICAL" end
+		-- Performs headless damage type within the script's declared authority.
+		if basis == "MAGIC_ATTACK" then
+			return "MAGICAL"
+		end
 		return "PHYSICAL"
 	end
 
 	@ExecSpace("ServerOnly")
 	method table HeadlessDamageEffect(string basis, number multiplier, table sourceEffect)
+		-- Performs headless damage effect within the script's declared authority.
 		local conditional = sourceEffect.conditional_final_rate
 		local result = {
 			kind = "DAMAGE", damageType = self:HeadlessDamageType(basis),
@@ -247,19 +372,29 @@ script CombatSkillCatalogLogic extends Logic
 			conditionalFinalRateBp = self:RateToBasisPoints(conditional ~= nil and conditional.value or 0),
 			conditionalCondition = conditional ~= nil and (conditional.condition or "") or ""
 		}
-		if sourceEffect.element ~= nil then result.element = string.upper(sourceEffect.element) end
-		if sourceEffect.element_ratio ~= nil then result.elementShareBp = self:RateToBasisPoints(sourceEffect.element_ratio) end
+		if sourceEffect.element ~= nil then
+			result.element = string.upper(sourceEffect.element)
+		end
+		if sourceEffect.element_ratio ~= nil then
+			result.elementShareBp = self:RateToBasisPoints(sourceEffect.element_ratio)
+		end
 		return result
 	end
 
 	@ExecSpace("ServerOnly")
 	method table BuildHeadlessEffect(table sourceEffect)
+		-- Builds headless effect from validated input without changing authority.
 		if sourceEffect.op == "DAMAGE" then
-			return self:ApplyEffectTargetRule(self:HeadlessDamageEffect(sourceEffect.basis, sourceEffect.multiplier, sourceEffect), sourceEffect)
+			return self:ApplyEffectTargetRule(self:HeadlessDamageEffect(sourceEffect.basis,
+				sourceEffect.multiplier,
+				sourceEffect),
+				sourceEffect)
 		end
 		if sourceEffect.op == "MULTI_HIT_DAMAGE" then
 			local hits = math.max(1, sourceEffect.hits or 1)
-			local child = self:HeadlessDamageEffect(sourceEffect.total_basis, (sourceEffect.total_multiplier or 1) / hits, sourceEffect)
+			local child = self:HeadlessDamageEffect(sourceEffect.total_basis,
+				(sourceEffect.total_multiplier or 1) / hits,
+				sourceEffect)
 			child.bonusStatsScale = 1 / hits
 			return self:ApplyEffectTargetRule({ kind = "REPEAT", count = hits, effect = child }, sourceEffect)
 		end
@@ -273,10 +408,14 @@ script CombatSkillCatalogLogic extends Logic
 			return self:ApplyEffectTargetRule(converted, sourceEffect)
 		end
 		if sourceEffect.op == "HEAL" then
-			local partyLuckScale = sourceEffect.party_luck_sum or (sourceEffect.bonus_stats ~= nil and sourceEffect.bonus_stats.party_luck_sum or 0)
+			local partyLuckScale = sourceEffect.party_luck_sum
+				or (sourceEffect.bonus_stats ~= nil
+				and sourceEffect.bonus_stats.party_luck_sum
+				or 0)
 			return self:ApplyEffectTargetRule({
 				kind = "HEAL", baseHeal = sourceEffect.base or 0, intScale = sourceEffect.int_scale or 0,
-				coefficientBp = self:RateToBasisPoints(sourceEffect.multiplier or 1), bonusStats = self:CombatBonusStats(sourceEffect.bonus_stats),
+				coefficientBp = self:RateToBasisPoints(sourceEffect.multiplier or 1),
+					bonusStats = self:CombatBonusStats(sourceEffect.bonus_stats),
 				partyLuckScaleBp = self:RateToBasisPoints(partyLuckScale)
 			}, sourceEffect)
 		end
@@ -288,7 +427,9 @@ script CombatSkillCatalogLogic extends Logic
 		end
 		if sourceEffect.op == "APPLY_STATUS" then
 			return self:ApplyEffectTargetRule({
-				kind = "APPLY_STATUS", statusId = sourceEffect.status or "", magnitudeBp = self:RateToBasisPoints(sourceEffect.magnitude or 0),
+				kind = "APPLY_STATUS",
+					statusId = sourceEffect.status or "",
+					magnitudeBp = self:RateToBasisPoints(sourceEffect.magnitude or 0),
 				durationTicks = self:DurationSecondsToTicks(sourceEffect.duration_sec or 1)
 			}, sourceEffect)
 		end
@@ -304,7 +445,8 @@ script CombatSkillCatalogLogic extends Logic
 				durationTicks = self:DurationSecondsToTicks(sourceEffect.duration_sec or 1)
 			}, sourceEffect)
 		end
-		if sourceEffect.op == "MODIFY_SELF_DAMAGE_REDUCTION_PP" or sourceEffect.op == "MODIFY_BACKLINE_ALLY_DAMAGE_REDUCTION_PP"
+		if sourceEffect.op == "MODIFY_SELF_DAMAGE_REDUCTION_PP"
+			or sourceEffect.op == "MODIFY_BACKLINE_ALLY_DAMAGE_REDUCTION_PP"
 			or sourceEffect.op == "MODIFY_DAMAGE_REDUCTION_PP" then
 			local commonValue = sourceEffect.value or 0
 			local converted = {
@@ -314,26 +456,39 @@ script CombatSkillCatalogLogic extends Logic
 				durationTicks = self:DurationSecondsToTicks(sourceEffect.duration_sec or 1),
 				condition = sourceEffect.condition or ""
 			}
-			if sourceEffect.op == "MODIFY_SELF_DAMAGE_REDUCTION_PP" then converted.targetRule = "SELF" end
-			if sourceEffect.op == "MODIFY_BACKLINE_ALLY_DAMAGE_REDUCTION_PP" then converted.targetRule = "BACKLINE_ALLIES" end
+			if sourceEffect.op == "MODIFY_SELF_DAMAGE_REDUCTION_PP" then
+				converted.targetRule = "SELF"
+			end
+			if sourceEffect.op == "MODIFY_BACKLINE_ALLY_DAMAGE_REDUCTION_PP" then
+				converted.targetRule = "BACKLINE_ALLIES"
+			end
 			return self:ApplyEffectTargetRule(converted, sourceEffect)
 		end
 		if sourceEffect.op == "DISPEL_ONE_STATUS" then
-			return self:ApplyEffectTargetRule({ kind = "DISPEL_ONE", rateBp = self:RateToBasisPoints(sourceEffect.rate or 1) }, sourceEffect)
+			return self:ApplyEffectTargetRule({ kind = "DISPEL_ONE",
+				rateBp = self:RateToBasisPoints(sourceEffect.rate or 1) },
+				sourceEffect)
 		end
 		return nil
 	end
 
 	@ExecSpace("ServerOnly")
 	method table GetHeadlessSkill(string skillId)
+		-- Returns headless skill for the current caller.
 		local definition = _SkillDefinitionCatalogLogic:GetSkill(skillId)
-		if definition == nil or definition.kind ~= "ACTIVE" then return nil end
+		if definition == nil or definition.kind ~= "ACTIVE" then
+			return nil
+		end
 		local children = {}
 		for _, sourceEffect in ipairs(definition.effects or {}) do
 			local converted = self:BuildHeadlessEffect(sourceEffect)
-			if converted ~= nil then table.insert(children, converted) end
+			if converted ~= nil then
+				table.insert(children, converted)
+			end
 		end
-		if #children == 0 then return nil end
+		if #children == 0 then
+			return nil
+		end
 		local runtime = self:BuildRuntimeSkill(definition.id, self:RuntimeInteger("DEFAULT_HEADLESS_TICK_MS"))
 		runtime.targetRule = self:HeadlessTargetRule(definition.target_selector)
 		runtime.effect = #children == 1 and children[1] or { kind = "SEQUENCE", effects = children }
@@ -342,16 +497,22 @@ script CombatSkillCatalogLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table GetSkill(string skillId)
+		-- Returns skill for the current caller.
 		local slot = _SkillDefinitionCatalogLogic:GetSkill(skillId)
 		if slot ~= nil then
 			local runtime = self:BuildRuntimeSkill(slot.id, self:RuntimeInteger("DEFAULT_HEADLESS_TICK_MS"))
 			local headless = self:GetHeadlessSkill(slot.id)
-			if headless ~= nil then runtime.targetRule = headless.targetRule runtime.effect = headless.effect end
+			if headless ~= nil then
+				runtime.targetRule = headless.targetRule
+				runtime.effect = headless.effect
+			end
 			return runtime
 		end
 		local uniqueId = self:NormalizeUniqueSkillId(skillId)
 		local unique = _SkillDefinitionCatalogLogic:GetUniqueSkill(uniqueId)
-		if unique == nil then return nil end
+		if unique == nil then
+			return nil
+		end
 		return {
 			id = unique.id, name = unique.name, grade = unique.generation_grade, kind = "UNIQUE",
 			effects = self:ResolveUniqueEffects(unique.id, 1), effectsByLevel = unique.effects
@@ -360,28 +521,44 @@ script CombatSkillCatalogLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table GetSkillAtLevel(string skillId, integer level, integer tickMs)
+		-- Returns skill at level for the current caller.
 		local normalizedUniqueId = self:NormalizeUniqueSkillId(skillId)
 		if normalizedUniqueId ~= "" then
 		local unique = _SkillDefinitionCatalogLogic:GetUniqueSkill(normalizedUniqueId)
-			return { id = unique.id, name = unique.name, grade = unique.generation_grade, kind = "UNIQUE", effects = self:ResolveUniqueEffects(unique.id, level) }
+			return { id = unique.id,
+				name = unique.name,
+				grade = unique.generation_grade,
+				kind = "UNIQUE",
+				effects = self:ResolveUniqueEffects(unique.id,
+				level) }
 		end
 		local slot = _SkillDefinitionCatalogLogic:GetSkill(skillId)
-		if slot ~= nil then return self:BuildRuntimeSkill(slot.id, math.max(1, tickMs)) end
+		if slot ~= nil then
+			return self:BuildRuntimeSkill(slot.id, math.max(1, tickMs))
+		end
 		return nil
 	end
 
 	@ExecSpace("ServerOnly")
 	method any CopyValue(any value)
-		if type(value) ~= "table" then return value end
+		-- Builds value from validated input without changing authority.
+		if type(value) ~= "table" then
+			return value
+		end
 		local result = {}
-		for key, child in pairs(value) do result[key] = self:CopyValue(child) end
+		for key, child in pairs(value) do
+			result[key] = self:CopyValue(child)
+		end
 		return result
 	end
 
 	@ExecSpace("ServerOnly")
 	method table ResolveUniqueEffects(string uniqueSkillId, integer level)
+		-- Performs resolve unique effects within the script's declared authority.
 		local skill = _SkillDefinitionCatalogLogic:GetUniqueSkill(self:NormalizeUniqueSkillId(uniqueSkillId))
-		if skill == nil then return {} end
+		if skill == nil then
+			return {}
+		end
 		local maximumLevel = 1
 		for _, source in ipairs(skill.effects or {}) do
 			maximumLevel = math.max(maximumLevel, #(source.values_by_level or {}), #(source.values_pp_by_level or {}))
@@ -390,8 +567,12 @@ script CombatSkillCatalogLogic extends Logic
 		local result = {}
 		for _, source in ipairs(skill.effects or {}) do
 			local effect = self:CopyValue(source)
-			if source.values_by_level ~= nil then effect.value = source.values_by_level[level] end
-			if source.values_pp_by_level ~= nil then effect.value_pp = source.values_pp_by_level[level] end
+			if source.values_by_level ~= nil then
+				effect.value = source.values_by_level[level]
+			end
+			if source.values_pp_by_level ~= nil then
+				effect.value_pp = source.values_pp_by_level[level]
+			end
 			table.insert(result, effect)
 		end
 		return result
@@ -399,6 +580,7 @@ script CombatSkillCatalogLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table EnsureModifierBuckets(table snapshot)
+		-- Ensures the modifier buckets contract is loaded and valid before use.
 		snapshot.stats = snapshot.stats or { str = 0, agi = 0, int = 0, vit = 0, sense = 0, luck = 0 }
 		snapshot.modifiers = snapshot.modifiers or {}
 		snapshot.explorationModifiers = snapshot.explorationModifiers or {}
@@ -407,9 +589,14 @@ script CombatSkillCatalogLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method void AddExplorationModifier(table snapshot, table effect)
+		-- Performs add exploration modifier within the script's declared authority.
 		local key = effect.op or ""
-		if key == "" then return end
-		if type(snapshot.explorationModifiers[key]) ~= "table" then snapshot.explorationModifiers[key] = { total = snapshot.explorationModifiers[key] or 0, effects = {} } end
+		if key == "" then
+			return
+		end
+		if type(snapshot.explorationModifiers[key]) ~= "table" then
+			snapshot.explorationModifiers[key] = { total = snapshot.explorationModifiers[key] or 0, effects = {} }
+		end
 		local bucket = snapshot.explorationModifiers[key]
 		bucket.total += effect.value or effect.value_pp or 0
 		table.insert(bucket.effects, self:CopyValue(effect))
@@ -417,13 +604,19 @@ script CombatSkillCatalogLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method void ApplyPassiveEffect(table snapshot, table effect)
+		-- Performs apply passive effect within the script's declared authority.
 		if effect.op == "MODIFY_DAMAGE_REDUCTION" then
-			snapshot.physicalReductionBp = (snapshot.physicalReductionBp or 0) + self:PercentagePointsToBasisPoints(effect.physical_pp or 0)
-			snapshot.magicReductionBp = (snapshot.magicReductionBp or 0) + self:PercentagePointsToBasisPoints(effect.magic_pp or 0)
+			snapshot.physicalReductionBp = (snapshot.physicalReductionBp
+				or 0) + self:PercentagePointsToBasisPoints(effect.physical_pp
+				or 0)
+			snapshot.magicReductionBp = (snapshot.magicReductionBp
+				or 0) + self:PercentagePointsToBasisPoints(effect.magic_pp
+				or 0)
 		elseif effect.op == "MODIFY_EVASION_PP" then
 			snapshot.dodgeBp = (snapshot.dodgeBp or 0) + self:PercentagePointsToBasisPoints(effect.value or 0)
 		elseif effect.op == "MODIFY_STATUS_DURATION_RATE" then
-			snapshot.statusReductionBp = (snapshot.statusReductionBp or 0) + self:RateToBasisPoints(math.max(0, -(effect.value or 0)))
+			snapshot.statusReductionBp = (snapshot.statusReductionBp or 0) + self:RateToBasisPoints(math.max(0,
+				-(effect.value or 0)))
 		elseif effect.op == "MODIFY_ELEMENT_RESIST_PP" then
 			local key = string.upper(effect.element or "")
 			snapshot.elementResistBp = snapshot.elementResistBp or { FIRE = 0, ICE = 0, ELECTRIC = 0, POISON = 0 }
@@ -431,15 +624,21 @@ script CombatSkillCatalogLogic extends Logic
 				snapshot.elementResistBp[key] += self:PercentagePointsToBasisPoints(effect.value or 0)
 			end
 		elseif effect.op == "REDIRECT_ALLY_DAMAGE_RATE" then
-			snapshot.modifiers.redirectBacklineBp = (snapshot.modifiers.redirectBacklineBp or 0) + self:RateToBasisPoints(effect.value or 0)
-		else self:AddExplorationModifier(snapshot, effect) end
+			snapshot.modifiers.redirectBacklineBp = (snapshot.modifiers.redirectBacklineBp
+				or 0) + self:RateToBasisPoints(effect.value
+				or 0)
+		else
+			self:AddExplorationModifier(snapshot, effect)
+		end
 	end
 
 	@ExecSpace("ServerOnly")
 	method table ScalePassiveEffect(table effect, integer effectBonusBp)
 		-- Scales the effect magnitude only; party caps and rule limits remain authoritative.
 		local result = {}
-		for key, value in pairs(effect or {}) do result[key] = value end
+		for key, value in pairs(effect or {}) do
+			result[key] = value
+		end
 		local basisPoints = self:RuntimeInteger("BASIS_POINTS")
 		for _, key in ipairs({ "value", "value_pp", "physical_pp", "magic_pp" }) do
 			if type(result[key]) == "number" then
@@ -451,8 +650,15 @@ script CombatSkillCatalogLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method table ApplyEquippedPassives(table snapshot, table skillIds, string uniqueId, integer uniqueLevel, integer luckySkillEffectBp)
-		if snapshot == nil then return nil end
+	method table ApplyEquippedPassives(table snapshot,
+		table skillIds,
+		string uniqueId,
+		integer uniqueLevel,
+		integer luckySkillEffectBp)
+		-- Performs apply equipped passives within the script's declared authority.
+		if snapshot == nil then
+			return nil
+		end
 		self:EnsureModifierBuckets(snapshot)
 		snapshot.appliedPassiveSkillIds = {}
 		for _, skillId in ipairs(skillIds or {}) do
@@ -465,7 +671,9 @@ script CombatSkillCatalogLogic extends Logic
 				table.insert(snapshot.appliedPassiveSkillIds, skill.id)
 			end
 		end
-		if uniqueId ~= nil and uniqueId ~= "" then self:ApplyUniqueToSnapshot(snapshot, uniqueId, uniqueLevel) end
+		if uniqueId ~= nil and uniqueId ~= "" then
+			self:ApplyUniqueToSnapshot(snapshot, uniqueId, uniqueLevel)
+		end
 		snapshot.physicalReductionBp = math.min(
 			_CombatDefinitionRepositoryLogic:GetCombatInteger("DAMAGE_REDUCTION_CAP_BP"), snapshot.physicalReductionBp or 0)
 		snapshot.magicReductionBp = math.min(
@@ -482,28 +690,47 @@ script CombatSkillCatalogLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table ApplyUniqueToSnapshot(table snapshot, string uniqueSkillId, integer level)
-		if snapshot == nil then return nil end
+		-- Performs apply unique to snapshot within the script's declared authority.
+		if snapshot == nil then
+			return nil
+		end
 		self:EnsureModifierBuckets(snapshot)
 		local resolved = self:ResolveUniqueEffects(uniqueSkillId, level)
 		for _, effect in ipairs(resolved) do
 			local value = effect.value or effect.value_pp or 0
-			if effect.op == "MODIFY_MAX_HP_RATE" then snapshot.maxHp = math.floor((snapshot.maxHp or 0) * (1 + value))
-			elseif effect.op == "EFFECTIVE_STAT_FLAT" then snapshot.stats[effect.stat] = (snapshot.stats[effect.stat] or 0) + value
-			elseif effect.op == "PHYSICAL_DAMAGE_RATE" then snapshot.modifiers.physicalDamageBp = (snapshot.modifiers.physicalDamageBp or 0) + self:RateToBasisPoints(value)
-			elseif effect.op == "MAGIC_DAMAGE_RATE" then snapshot.modifiers.magicDamageBp = (snapshot.modifiers.magicDamageBp or 0) + self:RateToBasisPoints(value)
-			elseif effect.op == "HEALING_DONE_RATE" then snapshot.modifiers.healingDoneBp = (snapshot.modifiers.healingDoneBp or 0) + self:RateToBasisPoints(value)
-			elseif effect.op == "ACTIVE_COOLDOWN_RATE" then snapshot.modifiers.activeCooldownBp = (snapshot.modifiers.activeCooldownBp or 0) + self:RateToBasisPoints(value)
-			elseif effect.op == "EVASION_PP" then snapshot.dodgeBp = (snapshot.dodgeBp or 0) + self:PercentagePointsToBasisPoints(value)
+			if effect.op == "MODIFY_MAX_HP_RATE" then
+				snapshot.maxHp = math.floor((snapshot.maxHp or 0) * (1 + value))
+			elseif effect.op == "EFFECTIVE_STAT_FLAT" then
+				snapshot.stats[effect.stat] = (snapshot.stats[effect.stat] or 0) + value
+			elseif effect.op == "PHYSICAL_DAMAGE_RATE" then
+				snapshot.modifiers.physicalDamageBp = (snapshot.modifiers.physicalDamageBp or 0) + self:RateToBasisPoints(value)
+			elseif effect.op == "MAGIC_DAMAGE_RATE" then
+				snapshot.modifiers.magicDamageBp = (snapshot.modifiers.magicDamageBp or 0) + self:RateToBasisPoints(value)
+			elseif effect.op == "HEALING_DONE_RATE" then
+				snapshot.modifiers.healingDoneBp = (snapshot.modifiers.healingDoneBp or 0) + self:RateToBasisPoints(value)
+			elseif effect.op == "ACTIVE_COOLDOWN_RATE" then
+				snapshot.modifiers.activeCooldownBp = (snapshot.modifiers.activeCooldownBp or 0) + self:RateToBasisPoints(value)
+			elseif effect.op == "EVASION_PP" then
+				snapshot.dodgeBp = (snapshot.dodgeBp or 0) + self:PercentagePointsToBasisPoints(value)
 			elseif effect.op == "ALL_DAMAGE_REDUCTION_PP" then
 				snapshot.physicalReductionBp = (snapshot.physicalReductionBp or 0) + self:PercentagePointsToBasisPoints(value)
 				snapshot.magicReductionBp = (snapshot.magicReductionBp or 0) + self:PercentagePointsToBasisPoints(value)
-			elseif effect.op == "STATUS_DURATION_REDUCTION_RATE" then snapshot.statusReductionBp = (snapshot.statusReductionBp or 0) + self:RateToBasisPoints(value)
-			elseif effect.op == "PRECISION_HIT_PP" then snapshot.modifiers.precisionHitBp = (snapshot.modifiers.precisionHitBp or 0) + self:PercentagePointsToBasisPoints(value)
-			elseif effect.op == "PARTY_LUCK_CALC_FLAT" then snapshot.modifiers.partyLuckCalcFlat = (snapshot.modifiers.partyLuckCalcFlat or 0) + value
-			elseif effect.op == "INJURY_RESIST_PP" then snapshot.injuryResistBp = (snapshot.injuryResistBp or 0) + self:PercentagePointsToBasisPoints(value)
-			elseif effect.op == "AMBUSH_DAMAGE_RATE" then snapshot.modifiers.ambushDamageBp = (snapshot.modifiers.ambushDamageBp or 0) + self:RateToBasisPoints(value)
-			elseif effect.op == "OVERHEAL_TO_SHIELD_RATE" then snapshot.modifiers.overhealToShieldBp = (snapshot.modifiers.overhealToShieldBp or 0) + self:RateToBasisPoints(value)
-			else self:AddExplorationModifier(snapshot, effect) end
+			elseif effect.op == "STATUS_DURATION_REDUCTION_RATE" then
+				snapshot.statusReductionBp = (snapshot.statusReductionBp or 0) + self:RateToBasisPoints(value)
+			elseif effect.op == "PRECISION_HIT_PP" then
+				snapshot.modifiers.precisionHitBp = (snapshot.modifiers.precisionHitBp
+					or 0) + self:PercentagePointsToBasisPoints(value)
+			elseif effect.op == "PARTY_LUCK_CALC_FLAT" then
+				snapshot.modifiers.partyLuckCalcFlat = (snapshot.modifiers.partyLuckCalcFlat or 0) + value
+			elseif effect.op == "INJURY_RESIST_PP" then
+				snapshot.injuryResistBp = (snapshot.injuryResistBp or 0) + self:PercentagePointsToBasisPoints(value)
+			elseif effect.op == "AMBUSH_DAMAGE_RATE" then
+				snapshot.modifiers.ambushDamageBp = (snapshot.modifiers.ambushDamageBp or 0) + self:RateToBasisPoints(value)
+			elseif effect.op == "OVERHEAL_TO_SHIELD_RATE" then
+				snapshot.modifiers.overhealToShieldBp = (snapshot.modifiers.overhealToShieldBp or 0) + self:RateToBasisPoints(value)
+			else
+				self:AddExplorationModifier(snapshot, effect)
+			end
 		end
 		snapshot.uniqueSkillEffects = resolved
 		return snapshot

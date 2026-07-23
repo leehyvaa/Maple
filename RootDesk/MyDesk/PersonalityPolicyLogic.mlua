@@ -7,56 +7,77 @@ script PersonalityPolicyLogic extends Logic
 	method void OnBeginPlay()
 		-- Confirms that personality data and cross-catalog policy inputs are ready for composition.
 		self.IsReady = self:EnsureLoaded()
-		if self.IsReady then log("DE-GDD09 PERSONALITY_READY traits="
+		if self.IsReady then
+			log("DE-GDD09 PERSONALITY_READY traits="
 			.. tostring(_PersonalityCatalogLogic:GetDefinitionCount())
 			.. " practicalCap=" .. tostring(_CharacterLifecycleCatalogLogic:GetPracticalStatCap())
 			.. " source=PersonalityCatalogLogic")
-		else log_error("DE-GDD09 PERSONALITY_DATA_INVALID") end
+		else
+			log_error("DE-GDD09 PERSONALITY_DATA_INVALID")
+		end
 	end
 
 	@ExecSpace("ServerOnly")
 	method boolean EnsureLoaded()
 		-- Gates pure policy operations on their catalog dependencies without loading data directly.
-		if self.IsReady then return true end
+		if self.IsReady then
+			return true
+		end
 		if not _PersonalityCatalogLogic:EnsureLoaded()
 			or not _CharacterLifecycleCatalogLogic:EnsureLoaded()
-			or _CharacterLifecycleCatalogLogic:GetPracticalStatCap() < 1 then return false end
+			or _CharacterLifecycleCatalogLogic:GetPracticalStatCap() < 1 then
+			return false
+		end
 		self.IsReady = true
 		return true
 	end
 
 	method any CopyValue(any value)
 		-- Recursively detaches composed gameplay snapshots before mutation.
-		if type(value) ~= "table" then return value end
+		if type(value) ~= "table" then
+			return value
+		end
 		local result = {}
-		for key, child in pairs(value) do result[key] = self:CopyValue(child) end
+		for key, child in pairs(value) do
+			result[key] = self:CopyValue(child)
+		end
 		return result
 	end
 
 	method table GetDefinition(string personalityTag)
 		-- Returns one authored modifier package for a persisted personality tag.
-		if not self:EnsureLoaded() then return { tag = "" } end
+		if not self:EnsureLoaded() then
+			return { tag = "" }
+		end
 		return _PersonalityCatalogLogic:GetDefinition(personalityTag)
 	end
 
 	@ExecSpace("ServerOnly")
 	method string SelectTag(integer seed)
 		-- Selects a weighted personality with the same stable facility PRNG contract.
-		if not self:EnsureLoaded() then return "" end
+		if not self:EnsureLoaded() then
+			return ""
+		end
 		local weighted = _PersonalityCatalogLogic:GetWeightedDefinitionSnapshot()
-		if weighted.totalWeight < 1 or #weighted.definitions < 1 then return "" end
+		if weighted.totalWeight < 1 or #weighted.definitions < 1 then
+			return ""
+		end
 		local roll = _DeterministicRandomLogic:LegacyFacilityRollV1(seed, weighted.totalWeight)
 		local cumulative = 0
 		for _, definition in ipairs(weighted.definitions) do
 			cumulative += definition.weight
-			if roll < cumulative then return definition.tag end
+			if roll < cumulative then
+				return definition.tag
+			end
 		end
 		return weighted.definitions[1].tag
 	end
 
 	method integer ClampPracticalStat(number value)
 		-- Keeps equipment, passive, and aura-inclusive practical stats inside the GDD cap.
-		if not self:EnsureLoaded() then return 0 end
+		if not self:EnsureLoaded() then
+			return 0
+		end
 		local floorTolerance = 0.00001
 		local practicalStatCap = _CharacterLifecycleCatalogLogic:GetPracticalStatCap()
 		return math.max(0, math.min(practicalStatCap, math.floor((value or 0) + floorTolerance)))
@@ -75,13 +96,17 @@ script PersonalityPolicyLogic extends Logic
 	method table CopyFlatTable(table source)
 		-- Copies one flat runtime table before personality modifiers are merged into it.
 		local result = {}
-		for key, value in pairs(source or {}) do result[key] = value end
+		for key, value in pairs(source or {}) do
+			result[key] = value
+		end
 		return result
 	end
 
 	method table ApplyToCombatSnapshot(table character, table snapshot)
 		-- Projects one character personality into combat and exploration modifier buckets.
-		if snapshot == nil then return nil end
+		if snapshot == nil then
+			return nil
+		end
 		local definition = self:GetDefinition(character ~= nil and character.personalityTag or snapshot.personalityTag)
 		snapshot.personalityTag = definition.tag
 		snapshot.personalityApplied = true
@@ -90,11 +115,15 @@ script PersonalityPolicyLogic extends Logic
 		snapshot.personalityModifiers = self:CopyFlatTable(definition)
 		for _, key in ipairs({ "healingDoneBp", "ambushDamageBp", "partyLuckCalcFlat", "luckySkillEffectBp",
 			"damageDoneBp", "firstStrikeDamageBp", "attackScoreFlat", "retreatScoreFlat" }) do
-			if definition[key] ~= nil then snapshot.modifiers[key] = (snapshot.modifiers[key] or 0) + definition[key] end
+			if definition[key] ~= nil then
+				snapshot.modifiers[key] = (snapshot.modifiers[key] or 0) + definition[key]
+			end
 		end
 		snapshot.explorationModifiers = snapshot.explorationModifiers or {}
 		for _, key in ipairs({ "traceCheckBonusBp", "trapCheckBonusBp", "mobilityFlat", "charismaAuraFlat" }) do
-			if definition[key] ~= nil then snapshot.explorationModifiers[key] = (snapshot.explorationModifiers[key] or 0) + definition[key] end
+			if definition[key] ~= nil then
+				snapshot.explorationModifiers[key] = (snapshot.explorationModifiers[key] or 0) + definition[key]
+			end
 		end
 		return snapshot
 	end
@@ -109,15 +138,21 @@ script PersonalityPolicyLogic extends Logic
 		for _, candidate in ipairs(snapshots or {}) do
 			local sameCharacter = candidate == snapshot
 			if not sameCharacter and snapshot ~= nil and candidate.characterId ~= nil and snapshot.characterId ~= nil
-				and candidate.characterId ~= "" and candidate.characterId == snapshot.characterId then sameCharacter = true end
-			if not sameCharacter and self:HasPersonality(candidate, "CHARISMATIC") then return true end
+				and candidate.characterId ~= "" and candidate.characterId == snapshot.characterId then
+				sameCharacter = true
+			end
+			if not sameCharacter and self:HasPersonality(candidate, "CHARISMATIC") then
+				return true
+			end
 		end
 		return false
 	end
 
 	method table BuildPartyAdjustedSnapshot(table snapshot, table snapshots)
 		-- Builds one detached snapshot with the highest charisma aura and the practical cap applied.
-		if snapshot == nil then return nil end
+		if snapshot == nil then
+			return nil
+		end
 		local adjusted = self:CopyFlatTable(snapshot)
 		local originalStats = self:ClampPracticalStats(snapshot.stats)
 		local stats = self:ClampPracticalStats(originalStats)
@@ -135,9 +170,15 @@ script PersonalityPolicyLogic extends Logic
 		-- which made personality-neutral fixtures spawn dead on tick 1.
 		local offenseMultiplier = _CombatRuntimeCatalogLogic:GetInteger("SNAPSHOT_OFFENSE_STAT_MULTIPLIER")
 		local hpMultiplier = _CombatRuntimeCatalogLogic:GetInteger("SNAPSHOT_HP_VIT_MULTIPLIER")
-		if snapshot.attack ~= nil then adjusted.attack = snapshot.attack + (stats.str - originalStats.str) * offenseMultiplier end
-		if snapshot.magic ~= nil then adjusted.magic = snapshot.magic + (stats.int - originalStats.int) * offenseMultiplier end
-		if snapshot.maxHp ~= nil then adjusted.maxHp = snapshot.maxHp + (stats.vit - originalStats.vit) * hpMultiplier end
+		if snapshot.attack ~= nil then
+			adjusted.attack = snapshot.attack + (stats.str - originalStats.str) * offenseMultiplier
+		end
+		if snapshot.magic ~= nil then
+			adjusted.magic = snapshot.magic + (stats.int - originalStats.int) * offenseMultiplier
+		end
+		if snapshot.maxHp ~= nil then
+			adjusted.maxHp = snapshot.maxHp + (stats.vit - originalStats.vit) * hpMultiplier
+		end
 		return adjusted
 	end
 
@@ -154,7 +195,9 @@ script PersonalityPolicyLogic extends Logic
 			table.insert(prepared, candidate)
 		end
 		local result = {}
-		for _, snapshot in ipairs(prepared) do table.insert(result, self:BuildPartyAdjustedSnapshot(snapshot, prepared)) end
+		for _, snapshot in ipairs(prepared) do
+			table.insert(result, self:BuildPartyAdjustedSnapshot(snapshot, prepared))
+		end
 		return result
 	end
 
@@ -192,7 +235,9 @@ script PersonalityPolicyLogic extends Logic
 		-- Matches lower-case master-data tags on the currently resolving skill.
 		local expected = string.lower(tag or "")
 		for _, value in ipairs(skill ~= nil and (skill.tags or {}) or {}) do
-			if string.lower(value or "") == expected then return true end
+			if string.lower(value or "") == expected then
+				return true
+			end
 		end
 		return false
 	end

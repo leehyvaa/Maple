@@ -6,7 +6,9 @@ script ExpeditionReplayCuePresenterLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method number Rule(string ruleId)
 		-- Reads one cached timing or sizing rule for replay cue presentation.
-		if self.Rules == nil then self.Rules = _ExpeditionPresentationRuleCatalogLogic:GetRuleSnapshot() end
+		if self.Rules == nil then
+			self.Rules = _ExpeditionPresentationRuleCatalogLogic:GetRuleSnapshot()
+		end
 		return self.Rules[ruleId] or 0
 	end
 
@@ -43,18 +45,31 @@ script ExpeditionReplayCuePresenterLogic extends Logic
 				and context.spriteEntities[definition.entitySlot] or nil
 			local rivalAvatar = definition ~= nil and context.rivalAvatarEntities ~= nil
 				and context.rivalAvatarEntities[definition.entitySlot] or nil
-			if isvalid(sprite) then sprite.Enable = false end
-			if isvalid(rivalAvatar) then rivalAvatar.Enable = false end
+			if isvalid(sprite) then
+				sprite.Enable = false
+			end
+			if isvalid(rivalAvatar) then
+				rivalAvatar.Enable = false
+			end
 			local unit = _ExpeditionReplayMotionPresenterLogic:GetUnitEntity(context, unitId)
 			local hp = _ExpeditionReplayMotionPresenterLogic:GetUnitHPBar(context, unitId)
 			local active = not _ExpeditionReplayMotionPresenterLogic:IsMonsterUnit(unitId)
-			if isvalid(unit) then unit.Enable = active end
-			if isvalid(hp) then hp.Enable = active end
+			if isvalid(unit) then
+				unit.Enable = active
+			end
+			if isvalid(hp) then
+				hp.Enable = active
+			end
 			local nameText = _ExpeditionReplayMotionPresenterLogic:GetMonsterNameText(context, unitId)
-			if nameText ~= nil then nameText.Entity.Enable = false nameText.Text = "" end
+			if nameText ~= nil then
+				nameText.Entity.Enable = false
+				nameText.Text = ""
+			end
 		end
 		for _, projectile in pairs(context.projectileEntities) do
-			if isvalid(projectile) then projectile.Enable = false end
+			if isvalid(projectile) then
+				projectile.Enable = false
+			end
 		end
 		local size = Vector2(self:Rule("REPLAY_AVATAR_WIDTH"), self:Rule("REPLAY_AVATAR_HEIGHT"))
 		for _, definition in ipairs(_ExpeditionPresentationRuleCatalogLogic:GetUnits()) do
@@ -88,8 +103,11 @@ script ExpeditionReplayCuePresenterLogic extends Logic
 	method void ApplySpawnCue(table context, table cue)
 		-- Reveals one spawned unit and initializes its local position and HP.
 		if _ExpeditionReplayMotionPresenterLogic:IsMonsterUnit(cue.unitId) then
-			if self:IsRivalCharacterCue(cue) then self:ConfigureRivalAvatarSpawn(context, cue)
-			else self:ConfigureMonsterSpawn(context, cue) end
+			if self:IsRivalCharacterCue(cue) then
+				self:ConfigureRivalAvatarSpawn(context, cue)
+			else
+				self:ConfigureMonsterSpawn(context, cue)
+			end
 		else
 			self:ConfigurePartyAvatarSpawn(context, cue)
 		end
@@ -107,7 +125,9 @@ script ExpeditionReplayCuePresenterLogic extends Logic
 		-- Applies equipment-merged party appearance carried on the SPAWN cue.
 		local avatar = _ExpeditionReplayMotionPresenterLogic:GetUnitEntity(context, cue.unitId)
 		local appearance = cue.appearance
-		if not isvalid(avatar) or appearance == nil then return end
+		if not isvalid(avatar) or appearance == nil then
+			return
+		end
 		_AvatarAppearanceUILogic:PreloadAppearance(appearance, function(loaded)
 			if loaded ~= true then
 				log_error("DE-PRESENTATION PARTY_APPEARANCE_PRELOAD_FAILED unit=" .. tostring(cue.unitId))
@@ -132,13 +152,17 @@ script ExpeditionReplayCuePresenterLogic extends Logic
 	method void ConfigureRivalAvatarSpawn(table context, table cue)
 		-- Binds one rival combatant appearance onto the AvatarGUI slot for its monster unit id.
 		local definition = _ExpeditionPresentationRuleCatalogLogic:GetUnit(cue.unitId)
-		if definition == nil then return end
+		if definition == nil then
+			return
+		end
 		context.unitVisualMode = context.unitVisualMode or {}
 		context.unitVisualMode[cue.unitId] = "AVATAR"
 		local sprite = context.spriteEntities ~= nil and context.spriteEntities[definition.entitySlot] or nil
 		local avatar = context.rivalAvatarEntities ~= nil and context.rivalAvatarEntities[definition.entitySlot] or nil
 		local hp = _ExpeditionReplayMotionPresenterLogic:GetUnitHPBar(context, cue.unitId)
-		if isvalid(sprite) then sprite.Enable = false end
+		if isvalid(sprite) then
+			sprite.Enable = false
+		end
 		if not isvalid(avatar) then
 			log_error("DE-PRESENTATION RIVAL_AVATAR_MISSING unit=" .. tostring(cue.unitId))
 			return
@@ -157,7 +181,9 @@ script ExpeditionReplayCuePresenterLogic extends Logic
 			end
 			_AvatarAppearanceUILogic:Apply(avatar, appearance)
 			avatar.Enable = true
-			if isvalid(hp) then hp.Enable = true end
+			if isvalid(hp) then
+				hp.Enable = true
+			end
 			_ExpeditionReplayMotionPresenterLogic:SetFacing(context, cue.unitId, false)
 			_ExpeditionReplayMotionPresenterLogic:PlayIdleMotion(context, cue.unitId)
 			_ExpeditionReplayMotionPresenterLogic:PositionUnitHUD(context, cue.unitId)
@@ -173,28 +199,42 @@ script ExpeditionReplayCuePresenterLogic extends Logic
 	method void ConfigureMonsterSpawn(table context, table cue)
 		-- Binds one monster cue to its catalog-authored visual and localized display name.
 		local definition = _ExpeditionPresentationRuleCatalogLogic:GetUnit(cue.unitId)
-		if definition == nil then return end
+		if definition == nil then
+			return
+		end
 		context.unitVisualMode = context.unitVisualMode or {}
 		context.unitVisualMode[cue.unitId] = "SPRITE"
 		local avatar = context.rivalAvatarEntities ~= nil and context.rivalAvatarEntities[definition.entitySlot] or nil
-		if isvalid(avatar) then avatar.Enable = false end
+		if isvalid(avatar) then
+			avatar.Enable = false
+		end
 		local entity = _ExpeditionReplayMotionPresenterLogic:GetUnitEntity(context, cue.unitId)
 		local hp = _ExpeditionReplayMotionPresenterLogic:GetUnitHPBar(context, cue.unitId)
-		if not isvalid(entity) then return end
+		if not isvalid(entity) then
+			return
+		end
 		local fallbackMonsterId = definition.fallbackMonsterId or ""
 		local monsterId = cue.monsterId or ""
-		if monsterId == "" then monsterId = fallbackMonsterId end
+		if monsterId == "" then
+			monsterId = fallbackMonsterId
+		end
 		local visual = _PresentationAssetCatalogLogic:GetMonsterVisual(monsterId)
 		if visual == nil and fallbackMonsterId ~= "" then
 			monsterId = fallbackMonsterId
 			visual = _PresentationAssetCatalogLogic:GetMonsterVisual(monsterId)
 		end
-		if visual == nil then return end
+		if visual == nil then
+			return
+		end
 		context.monsterContentIds[cue.unitId] = monsterId
 		entity.SpriteGUIRendererComponent.Color = Color(1, 1, 1, 1)
-		if visual ~= nil then entity.SpriteGUIRendererComponent.ImageRUID = DataRef(visual.stand) end
+		if visual ~= nil then
+			entity.SpriteGUIRendererComponent.ImageRUID = DataRef(visual.stand)
+		end
 		entity.Enable = true
-		if isvalid(hp) then hp.Enable = true end
+		if isvalid(hp) then
+			hp.Enable = true
+		end
 		local nameText = _ExpeditionReplayMotionPresenterLogic:GetMonsterNameText(context, cue.unitId)
 		if nameText ~= nil then
 			local localeKey = _PresentationAssetCatalogLogic:GetMonsterLocaleKey(monsterId)
@@ -211,7 +251,9 @@ script ExpeditionReplayCuePresenterLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void ApplyMoveCue(table context, table cue)
 		-- Queues all unit positions present in one sampled movement cue.
-		if cue.positions == nil then return end
+		if cue.positions == nil then
+			return
+		end
 		for _, unitId in ipairs(_ExpeditionReplayMotionPresenterLogic:GetReplayUnitIds()) do
 			if cue.positions[unitId] ~= nil then
 				_ExpeditionReplayMotionPresenterLogic:QueueUnitMove(context, unitId, cue.positions[unitId])
@@ -222,7 +264,9 @@ script ExpeditionReplayCuePresenterLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void ApplyAttackCue(table context, table cue)
 		-- Presents one deterministic attack without changing authoritative combat state.
-		if context.replayComplete then return end
+		if context.replayComplete then
+			return
+		end
 		if context.deadUnits[cue.sourceId] == true or context.deadUnits[cue.targetId] == true then
 			if not Environment:IsPublishedPlay() then
 				log("DE-PRESENTATION ATTACK_DROPPED terminalOrDead source=" .. tostring(cue.sourceId)
@@ -265,7 +309,9 @@ script ExpeditionReplayCuePresenterLogic extends Logic
 			end, self:Rule("MONSTER_ATTACK_RETURN_SECONDS"))
 			return
 		end
-		if not isvalid(source) or definition == nil then return end
+		if not isvalid(source) or definition == nil then
+			return
+		end
 		context.attackCounts[cue.sourceId] = (context.attackCounts[cue.sourceId] or 0) + 1
 		local action = "alert"
 		local partsAction = "alert"
@@ -273,8 +319,13 @@ script ExpeditionReplayCuePresenterLogic extends Logic
 		if skillVisual ~= nil then
 			action = skillVisual.coreActionCandidate
 			partsAction = skillVisual.coreActionCandidate
-		elseif definition.entitySlot == "SCOUT" then action = "shoot1" partsAction = "shoot1"
-		elseif definition.entitySlot == "MAGE" then action = "alert" partsAction = "alert" end
+		elseif definition.entitySlot == "SCOUT" then
+			action = "shoot1"
+		partsAction = "shoot1"
+		elseif definition.entitySlot == "MAGE" then
+			action = "alert"
+		partsAction = "alert"
+	end
 		_ExpeditionReplayMotionPresenterLogic:PlayAvatarAction(source, action, partsAction,
 			SpriteAnimClipPlayType.Onetime, self:Rule("AVATAR_ATTACK_PLAY_RATE"))
 		_TimerService:SetTimerOnce(function()
@@ -284,12 +335,16 @@ script ExpeditionReplayCuePresenterLogic extends Logic
 		end, self:Rule("AVATAR_ATTACK_RETURN_SECONDS"))
 		local isSkill = cue.skillId ~= nil and cue.skillId ~= ""
 		if definition.skillCadence > 0
-			and context.attackCounts[cue.sourceId] % definition.skillCadence == 0 then isSkill = true end
+			and context.attackCounts[cue.sourceId] % definition.skillCadence == 0 then
+			isSkill = true
+		end
 		if isSkill then
 			local effectDefinition = _PresentationEffectCatalogLogic:GetSkillEffect(
 				cue.skillId or "", definition.entitySlot)
 			local skillName = _PresentationAssetCatalogLogic:GetSkillDisplayName(cue.skillId or "")
-			if skillName == "" then skillName = _PresentationCopyCatalogLogic:Text("ui.expedition.021") end
+			if skillName == "" then
+				skillName = _PresentationCopyCatalogLogic:Text("ui.expedition.021")
+			end
 			local actorName = _ExpeditionReplayMotionPresenterLogic:GetReplayUnitDisplayName(context, cue.sourceId)
 			local label = actorName ~= "" and (actorName .. " · " .. skillName) or skillName
 			self:ShowSkillEffect(context, cue.targetId, effectDefinition, label)
@@ -300,14 +355,20 @@ script ExpeditionReplayCuePresenterLogic extends Logic
 	method void ApplyProjectileCue(table context, table cue)
 		-- Animates one local projectile between the current source and target positions.
 		if context.replayComplete or context.deadUnits[cue.sourceId] == true
-			or context.deadUnits[cue.targetId] == true then return end
+			or context.deadUnits[cue.targetId] == true then
+			return
+		end
 		local projectile = context.projectileEntities[cue.projectileKind]
 		local source = _ExpeditionReplayMotionPresenterLogic:GetUnitEntity(context, cue.sourceId)
 		local target = _ExpeditionReplayMotionPresenterLogic:GetUnitEntity(context, cue.targetId)
-		if not isvalid(projectile) or not isvalid(source) or not isvalid(target) then return end
+		if not isvalid(projectile) or not isvalid(source) or not isvalid(target) then
+			return
+		end
 		self:ClearProjectileTimer(context, cue.projectileKind)
 		local projectileRuid = _PresentationAssetCatalogLogic:FindRuid("PROJECTILE", cue.projectileKind, "PROJECTILE")
-		if projectileRuid == "" then projectileRuid = context.projectileRuids[cue.projectileKind] or "" end
+		if projectileRuid == "" then
+			projectileRuid = context.projectileRuids[cue.projectileKind] or ""
+		end
 		projectile.SpriteGUIRendererComponent.ImageRUID = projectileRuid
 		projectile.SpriteGUIRendererComponent.AnimClipPlayType = SpriteAnimClipPlayType.Loop
 		local sourcePosition = source.UITransformComponent.anchoredPosition
@@ -324,7 +385,9 @@ script ExpeditionReplayCuePresenterLogic extends Logic
 		local timerId = 0
 		timerId = _TimerService:SetTimerRepeat(function()
 			if not isvalid(projectile) or not isvalid(target) then
-				if timerId > 0 then _TimerService:ClearTimer(timerId) end
+				if timerId > 0 then
+					_TimerService:ClearTimer(timerId)
+				end
 				return
 			end
 			local ratio = math.min(1, (_UtilLogic.ElapsedSeconds - startTime) / duration)
@@ -349,17 +412,23 @@ script ExpeditionReplayCuePresenterLogic extends Logic
 	method void ClearProjectileTimer(table context, string projectileKind)
 		-- Cancels and clears one local projectile timer.
 		local timerId = context.projectileTimerIds[projectileKind]
-		if timerId ~= nil and timerId > 0 then _TimerService:ClearTimer(timerId) end
+		if timerId ~= nil and timerId > 0 then
+			_TimerService:ClearTimer(timerId)
+		end
 		context.projectileTimerIds[projectileKind] = 0
 	end
 
 	@ExecSpace("ClientOnly")
 	method void ClearAllProjectileTimers(table context)
 		-- Cancels every configured projectile kind and hides its entity.
-		if context.projectileTimerIds == nil then context.projectileTimerIds = {} end
+		if context.projectileTimerIds == nil then
+			context.projectileTimerIds = {}
+		end
 		for projectileKind, projectile in pairs(context.projectileEntities) do
 			self:ClearProjectileTimer(context, projectileKind)
-			if isvalid(projectile) then projectile.Enable = false end
+			if isvalid(projectile) then
+				projectile.Enable = false
+			end
 		end
 	end
 
@@ -367,16 +436,23 @@ script ExpeditionReplayCuePresenterLogic extends Logic
 	method void ClearDeathHideTimer(table context, string unitId)
 		-- Cancels the pending hide transition for one dead unit.
 		local timerId = context.deathHideTimerIds[unitId]
-		if timerId ~= nil and timerId > 0 then _TimerService:ClearTimer(timerId) end
+		if timerId ~= nil and timerId > 0 then
+			_TimerService:ClearTimer(timerId)
+		end
 		context.deathHideTimerIds[unitId] = 0
 	end
 
 	@ExecSpace("ClientOnly")
 	method void ClearAllDeathHideTimers(table context)
 		-- Cancels all pending death-hide transitions.
-		if context.deathHideTimerIds == nil then context.deathHideTimerIds = {} return end
+		if context.deathHideTimerIds == nil then
+			context.deathHideTimerIds = {}
+			return
+		end
 		for unitId, timerId in pairs(context.deathHideTimerIds) do
-			if timerId ~= nil and timerId > 0 then _TimerService:ClearTimer(timerId) end
+			if timerId ~= nil and timerId > 0 then
+				_TimerService:ClearTimer(timerId)
+			end
 			context.deathHideTimerIds[unitId] = 0
 		end
 	end
@@ -384,7 +460,9 @@ script ExpeditionReplayCuePresenterLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void ApplyDamageCue(table context, table cue)
 		-- Updates HP, shows transient damage copy, and starts a non-staggering hit reaction.
-		if context.replayComplete or context.deadUnits[cue.targetId] == true then return end
+		if context.replayComplete or context.deadUnits[cue.targetId] == true then
+			return
+		end
 		_ExpeditionReplayMotionPresenterLogic:UpdateUnitHP(context, cue.targetId, cue.remainingHp)
 		local target = _ExpeditionReplayMotionPresenterLogic:GetUnitEntity(context, cue.targetId)
 		if isvalid(target) then
@@ -393,7 +471,9 @@ script ExpeditionReplayCuePresenterLogic extends Logic
 				p.y + self:Rule("DAMAGE_TEXT_Y_OFFSET"))
 		end
 		context.damageText.Text = "-" .. tostring(cue.amount)
-		if context.transientTimerId > 0 then _TimerService:ClearTimer(context.transientTimerId) end
+		if context.transientTimerId > 0 then
+			_TimerService:ClearTimer(context.transientTimerId)
+		end
 		context.transientTimerId = _TimerService:SetTimerOnce(function() context.damageText.Text = "" end,
 			self:Rule("DAMAGE_TEXT_SECONDS"))
 		self:ApplyHitReaction(context, cue.targetId, cue.sourceId)
@@ -403,7 +483,9 @@ script ExpeditionReplayCuePresenterLogic extends Logic
 	method void ApplyHitReaction(table context, string targetId, string sourceId)
 		-- Plays a local reaction while preserving attack and death state.
 		local target = _ExpeditionReplayMotionPresenterLogic:GetUnitEntity(context, targetId)
-		if not isvalid(target) then return end
+		if not isvalid(target) then
+			return
+		end
 		_ExpeditionReplayMotionPresenterLogic:FaceUnitTowards(context, targetId, sourceId)
 		local previousState = context.unitMotionStates[targetId]
 		if previousState == "ATTACK" or previousState == "DEAD" then
@@ -445,7 +527,9 @@ script ExpeditionReplayCuePresenterLogic extends Logic
 		context.unitMotionStates[cue.unitId] = "DEAD"
 		local target = _ExpeditionReplayMotionPresenterLogic:GetUnitEntity(context, cue.unitId)
 		local hp = _ExpeditionReplayMotionPresenterLogic:GetUnitHPBar(context, cue.unitId)
-		if isvalid(hp) then hp.Enable = false end
+		if isvalid(hp) then
+			hp.Enable = false
+		end
 		local hideDelay = self:Rule("PARTY_DEATH_HIDE_SECONDS")
 		if _ExpeditionReplayMotionPresenterLogic:IsAvatarCombatUnit(context, cue.unitId) then
 			if isvalid(target) then
@@ -463,9 +547,13 @@ script ExpeditionReplayCuePresenterLogic extends Logic
 				SpriteAnimClipPlayType.Onetime, self:Rule("DEATH_PLAY_RATE"))
 		end
 		context.deathHideTimerIds[cue.unitId] = _TimerService:SetTimerOnce(function()
-			if context.deadUnits[cue.unitId] == true and isvalid(target) then target.Enable = false end
+			if context.deadUnits[cue.unitId] == true and isvalid(target) then
+				target.Enable = false
+			end
 			local nameText = _ExpeditionReplayMotionPresenterLogic:GetMonsterNameText(context, cue.unitId)
-			if nameText ~= nil then nameText.Entity.Enable = false end
+			if nameText ~= nil then
+				nameText.Entity.Enable = false
+			end
 			context.deathHideTimerIds[cue.unitId] = 0
 			if not Environment:IsPublishedPlay() then
 				log("DE-PRESENTATION DEATH_ONCE_HIDE unit=" .. cue.unitId)
@@ -480,7 +568,9 @@ script ExpeditionReplayCuePresenterLogic extends Logic
 		_ExpeditionReplayMotionPresenterLogic:ClearAllUnitMotionTimers(context)
 		self:ClearAllProjectileTimers(context)
 		_PresentationEffectPlayerLogic:ClearSkillEffect(context)
-		if context.transientTimerId > 0 then _TimerService:ClearTimer(context.transientTimerId) end
+		if context.transientTimerId > 0 then
+			_TimerService:ClearTimer(context.transientTimerId)
+		end
 		context.transientTimerId = 0
 		context.damageText.Text = ""
 		context.skillText.Text = ""

@@ -29,7 +29,10 @@ script DungeonContentRepositoryLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method boolean EnsureLoaded()
-		if self.DungeonContentReady then return true end
+		-- Ensures the loaded contract is loaded and valid before use.
+		if self.DungeonContentReady then
+			return true
+		end
 		return self:LoadDungeonContent()
 	end
 
@@ -37,7 +40,9 @@ script DungeonContentRepositoryLogic extends Logic
 	method string ReadRequiredString(any data, integer row, string column)
 		-- Reads a required non-empty CSV cell without substituting a default.
 		local value = data:GetCell(row, column)
-		if value == nil or value == "" or string.match(value, "^%s*$") ~= nil then return "" end
+		if value == nil or value == "" or string.match(value, "^%s*$") ~= nil then
+			return ""
+		end
 		return value
 	end
 
@@ -45,10 +50,16 @@ script DungeonContentRepositoryLogic extends Logic
 	method any ReadRequiredNumber(any data, integer row, string column, number minimum, number maximum)
 		-- Parses a finite required number and rejects malformed or out-of-range cells.
 		local raw = data:GetCell(row, column)
-		if raw == nil or raw == "" then return nil end
-		if string.match(raw, "^%-?%d+$") == nil and string.match(raw, "^%-?%d+%.%d+$") == nil then return nil end
+		if raw == nil or raw == "" then
+			return nil
+		end
+		if string.match(raw, "^%-?%d+$") == nil and string.match(raw, "^%-?%d+%.%d+$") == nil then
+			return nil
+		end
 		local value = tonumber(raw)
-		if value == nil or value ~= value or value < minimum or value > maximum then return nil end
+		if value == nil or value ~= value or value < minimum or value > maximum then
+			return nil
+		end
 		return value
 	end
 
@@ -56,7 +67,9 @@ script DungeonContentRepositoryLogic extends Logic
 	method any ReadRequiredInteger(any data, integer row, string column, integer minimum, integer maximum)
 		-- Parses a required integer and rejects decimal, malformed, and out-of-range cells.
 		local value = self:ReadRequiredNumber(data, row, column, minimum, maximum)
-		if value == nil or value ~= math.floor(value) then return nil end
+		if value == nil or value ~= math.floor(value) then
+			return nil
+		end
 		return math.floor(value)
 	end
 
@@ -64,8 +77,12 @@ script DungeonContentRepositoryLogic extends Logic
 	method any ReadRequiredBoolean(any data, integer row, string column)
 		-- Accepts only canonical lower-case CSV booleans.
 		local raw = data:GetCell(row, column)
-		if raw == "true" then return true end
-		if raw == "false" then return false end
+		if raw == "true" then
+			return true
+		end
+		if raw == "false" then
+			return false
+		end
 		return nil
 	end
 
@@ -73,23 +90,31 @@ script DungeonContentRepositoryLogic extends Logic
 	method any DecodeRequiredJson(any data, integer row, string column)
 		-- Decodes a required canonical JSON cell; malformed JSON fails the repository load.
 		local raw = data:GetCell(row, column)
-		if raw == nil or raw == "" then return nil end
+		if raw == nil or raw == "" then
+			return nil
+		end
 		local decoded = _HttpService:JSONDecode(raw)
-		if type(decoded) ~= "table" then return nil end
+		if type(decoded) ~= "table" then
+			return nil
+		end
 		return decoded
 	end
 
 	@ExecSpace("ServerOnly")
 	method boolean LoadContentThemes(any data)
 		-- Builds the canonical theme and alias registry from its maintainer-facing dataset.
-		if data == nil or data:GetRowCount() < 1 then return false end
+		if data == nil or data:GetRowCount() < 1 then
+			return false
+		end
 		self.ContentThemes = {}
 		self.ContentThemeAliases = {}
 		self.ContentThemeOrder = {}
 		local seenSortOrders = {}
 		for row = 1, data:GetRowCount() do
 			local enabled = data:GetCell(row, "enabled")
-			if enabled ~= "true" and enabled ~= "false" then return false end
+			if enabled ~= "true" and enabled ~= "false" then
+				return false
+			end
 			if enabled == "true" then
 				local themeId = string.upper(data:GetCell(row, "themeId") or "")
 				local sortOrder = tonumber(data:GetCell(row, "sortOrder"))
@@ -98,7 +123,9 @@ script DungeonContentRepositoryLogic extends Logic
 				local themeWeight = tonumber(data:GetCell(row, "eventThemeWeight"))
 				if themeId == "" or sortOrder == nil or sortOrder ~= math.floor(sortOrder)
 					or seenSortOrders[sortOrder] or self.ContentThemes[themeId] ~= nil
-					or commonWeight == nil or commonWeight < 1 or themeWeight == nil or themeWeight < 1 then return false end
+					or commonWeight == nil or commonWeight < 1 or themeWeight == nil or themeWeight < 1 then
+					return false
+				end
 				seenSortOrders[sortOrder] = true
 				local entry = { themeId = themeId, sortOrder = sortOrder, combatElement = combatElement,
 					eventCommonWeight = commonWeight, eventThemeWeight = themeWeight }
@@ -106,7 +133,9 @@ script DungeonContentRepositoryLogic extends Logic
 				self.ContentThemeAliases[themeId] = themeId
 				for _, alias in ipairs(_MasterDataValueLogic:SplitList(data:GetCell(row, "aliasesCsv") or "")) do
 					alias = string.upper(alias)
-					if alias == "" or self.ContentThemeAliases[alias] ~= nil or self.ContentThemes[alias] ~= nil then return false end
+					if alias == "" or self.ContentThemeAliases[alias] ~= nil or self.ContentThemes[alias] ~= nil then
+						return false
+					end
 					self.ContentThemeAliases[alias] = themeId
 				end
 				table.insert(self.ContentThemeOrder, entry)
@@ -126,7 +155,9 @@ script DungeonContentRepositoryLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method boolean IsKnownContentTheme(string themeId, boolean allowCommon)
 		-- Checks the data-authored theme registry and optional shared-event scope.
-		if allowCommon and themeId == "COMMON" then return true end
+		if allowCommon and themeId == "COMMON" then
+			return true
+		end
 		return self.ContentThemes ~= nil and self.ContentThemes[themeId] ~= nil
 	end
 
@@ -147,13 +178,21 @@ script DungeonContentRepositoryLogic extends Logic
 			TARGET_MAX_HP_DAMAGE_RATE = true, WEIGHTED_REWARD = true
 		}
 		for _, operation in ipairs(operations or {}) do
-			if type(operation) ~= "table" or supported[operation.op or ""] ~= true then return false end
-			if operation.op == "START_MONSTER_ENCOUNTER" and self.MonsterEncounterPools[operation.pool_id or ""] == nil then return false end
+			if type(operation) ~= "table" or supported[operation.op or ""] ~= true then
+				return false
+			end
+			if operation.op == "START_MONSTER_ENCOUNTER" and self.MonsterEncounterPools[operation.pool_id or ""] == nil then
+				return false
+			end
 			if operation.op == "WEIGHTED_REWARD" then
-				if type(operation.entries) ~= "table" or #operation.entries < 1 then return false end
+				if type(operation.entries) ~= "table" or #operation.entries < 1 then
+					return false
+				end
 				for _, entry in ipairs(operation.entries) do
 					if type(entry) ~= "table" or type(entry.weight) ~= "number" or entry.weight <= 0
-						or not self:ValidateCanonicalOperations(entry.effects or {}) then return false end
+						or not self:ValidateCanonicalOperations(entry.effects or {}) then
+						return false
+					end
 				end
 			end
 		end
@@ -163,7 +202,9 @@ script DungeonContentRepositoryLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method boolean LoadDungeonContent()
 		-- Loads the canonical monster, encounter, event, and trap authority once per session.
-		if self.DungeonContentReady then return true end
+		if self.DungeonContentReady then
+			return true
+		end
 		local monsterData = _DataService:GetTable("MonsterFullData")
 		local dungeonPoolData = _DataService:GetTable("DungeonMonsterPoolData")
 		local encounterPoolData = _DataService:GetTable("MonsterEncounterPoolData")
@@ -186,7 +227,7 @@ script DungeonContentRepositoryLogic extends Logic
 			log_error("DE-DATA DUNGEON_CONTENT_EMPTY_OR_THEME_INVALID")
 			return false
 		end
-		
+
 		self.Monsters = {}
 		for row = 1, monsterData:GetRowCount() do
 			local monsterId = self:ReadRequiredString(monsterData, row, "monsterId")
@@ -207,7 +248,12 @@ script DungeonContentRepositoryLogic extends Logic
 			local patterns = self:DecodeRequiredJson(monsterData, row, "patternsJson")
 			local dropTableId = self:ReadRequiredString(monsterData, row, "dropTableId")
 			local localeKey = self:ReadRequiredString(monsterData, row, "localeKey")
-			if monsterId == "" or displayName == "" or sourceGrade == "" or sourceGradeOrder == nil or not self:IsKnownContentTheme(themeId, false)
+			if monsterId == ""
+				or displayName == ""
+				or sourceGrade == ""
+				or sourceGradeOrder == nil
+				or not self:IsKnownContentTheme(themeId,
+				false)
 				or (monsterKind ~= "NORMAL" and monsterKind ~= "ELITE" and monsterKind ~= "BOSS")
 				or hp == nil or attack == nil or damageType == "" or attackIntervalMs == nil
 				or physicalReductionBp == nil or magicReductionBp == nil or dodgeBp == nil
@@ -224,7 +270,7 @@ script DungeonContentRepositoryLogic extends Logic
 				dodgeBp = dodgeBp, elementDefense = elementDefense, basicAttack = basicAttack,
 				patterns = patterns, dropTableId = dropTableId, localeKey = localeKey }
 		end
-		
+
 		self.DungeonMonsterPools = {}
 		local dungeonPoolSeen = {}
 		for row = 1, dungeonPoolData:GetRowCount() do
@@ -240,12 +286,17 @@ script DungeonContentRepositoryLogic extends Logic
 			end
 			dungeonPoolSeen[duplicateKey] = true
 			local pool = self.DungeonMonsterPools[dungeonId]
-			if pool == nil then pool = { NORMAL = {}, ELITE = {}, BOSS = {}, ALL = {} } self.DungeonMonsterPools[dungeonId] = pool end
+			if pool == nil then
+				pool = { NORMAL = {}, ELITE = {}, BOSS = {}, ALL = {} }
+				self.DungeonMonsterPools[dungeonId] = pool
+			end
 			local entry = { monsterId = monsterId, weight = weight }
 			table.insert(pool[role], entry)
 			table.insert(pool.ALL, entry)
 		end
-		if _MasterDataValueLogic:Count(self.DungeonMonsterPools) < 1 then return false end
+		if _MasterDataValueLogic:Count(self.DungeonMonsterPools) < 1 then
+			return false
+		end
 		for dungeonId, pool in pairs(self.DungeonMonsterPools) do
 			if #pool.NORMAL < _CombatRuntimeCatalogLogic:GetInteger("DUNGEON_NORMAL_POOL_MIN_ROWS")
 				or #pool.ELITE < 1 or #pool.BOSS < 1 then
@@ -253,7 +304,7 @@ script DungeonContentRepositoryLogic extends Logic
 				return false
 			end
 		end
-		
+
 		self.MonsterEncounterPools = {}
 		local encounterSlotSeen = {}
 		for row = 1, encounterPoolData:GetRowCount() do
@@ -267,19 +318,34 @@ script DungeonContentRepositoryLogic extends Logic
 			local slotKey = poolId .. ":" .. encounterId .. ":" .. tostring(slotOrder)
 			if poolId == "" or encounterId == "" or encounterWeight == nil or slotOrder == nil
 				or self.Monsters[monsterId] == nil or minCount == nil or maxCount == nil or maxCount < minCount
-				or encounterSlotSeen[slotKey] then return false end
+				or encounterSlotSeen[slotKey] then
+				return false
+			end
 			encounterSlotSeen[slotKey] = true
 			local pool = self.MonsterEncounterPools[poolId]
-			if pool == nil then pool = { encounterOrder = {}, encounters = {} } self.MonsterEncounterPools[poolId] = pool end
+			if pool == nil then
+				pool = { encounterOrder = {}, encounters = {} }
+				self.MonsterEncounterPools[poolId] = pool
+			end
 			local encounter = pool.encounters[encounterId]
-			if encounter == nil then encounter = { encounterId = encounterId, weight = encounterWeight, members = {} } pool.encounters[encounterId] = encounter table.insert(pool.encounterOrder, encounter)
-			elseif encounter.weight ~= encounterWeight then return false end
-			table.insert(encounter.members, { slotOrder = slotOrder, monsterId = monsterId, minCount = minCount, maxCount = maxCount })
+			if encounter == nil then
+				encounter = { encounterId = encounterId, weight = encounterWeight, members = {} }
+			pool.encounters[encounterId] = encounter table.insert(pool.encounterOrder, encounter)
+			elseif encounter.weight ~= encounterWeight then
+			return false
+		end
+			table.insert(encounter.members,
+				{ slotOrder = slotOrder,
+				monsterId = monsterId,
+				minCount = minCount,
+				maxCount = maxCount })
 		end
 		for _, pool in pairs(self.MonsterEncounterPools) do
-			for _, encounter in ipairs(pool.encounterOrder) do table.sort(encounter.members, function(a, b) return a.slotOrder < b.slotOrder end) end
+			for _, encounter in ipairs(pool.encounterOrder) do
+				table.sort(encounter.members, function(a, b) return a.slotOrder < b.slotOrder end)
+			end
 		end
-		
+
 		self.Events = {}
 		self.EventOrder = {}
 		self.EventChoicesByEvent = {}
@@ -291,8 +357,13 @@ script DungeonContentRepositoryLogic extends Logic
 			local weight = self:ReadRequiredInteger(eventData, row, "weight", 1, 1000000)
 			local localeKey = self:ReadRequiredString(eventData, row, "localeKey")
 			if eventId == "" or displayName == "" or (poolKind ~= "COMMON" and poolKind ~= "THEME")
-				or not self:IsKnownContentTheme(themeId, true) or weight == nil or localeKey == "" or self.Events[eventId] ~= nil then return false end
-			if (poolKind == "COMMON" and themeId ~= "COMMON") or (poolKind == "THEME" and themeId == "COMMON") then return false end
+				or not self:IsKnownContentTheme(themeId,
+					true) or weight == nil or localeKey == "" or self.Events[eventId] ~= nil then
+				return false
+			end
+			if (poolKind == "COMMON" and themeId ~= "COMMON") or (poolKind == "THEME" and themeId == "COMMON") then
+				return false
+			end
 			self.Events[eventId] = { eventId = eventId, id = eventId, displayName = displayName, name = displayName,
 				poolKind = poolKind, themeId = themeId, theme = themeId, weight = weight, localeKey = localeKey, choices = {} }
 			table.insert(self.EventOrder, self.Events[eventId])
@@ -319,9 +390,13 @@ script DungeonContentRepositoryLogic extends Logic
 			if choiceId == "" or self.Events[eventId] == nil or actionId == "" or displayName == "" or sortOrder == nil
 				or nature == "" or aggregation == "" or difficulty == "" or majorFailEnabled == nil
 				or cost == nil or success == nil or failure == nil or majorFailure == nil or localeKey == ""
-				or choiceSeen[choiceId] then return false end
+				or choiceSeen[choiceId] then
+				return false
+			end
 			if not self:ValidateCanonicalOperations(cost) or not self:ValidateCanonicalOperations(success)
-				or not self:ValidateCanonicalOperations(failure) or not self:ValidateCanonicalOperations(majorFailure) then return false end
+				or not self:ValidateCanonicalOperations(failure) or not self:ValidateCanonicalOperations(majorFailure) then
+				return false
+			end
 			choiceSeen[choiceId] = true
 			table.insert(self.Events[eventId].choices, { choiceId = choiceId, eventId = eventId, actionId = actionId,
 				displayName = displayName, sortOrder = sortOrder, nature = nature, stat = stat, basis = basis,
@@ -329,10 +404,12 @@ script DungeonContentRepositoryLogic extends Logic
 				cost = cost, success = success, failure = failure, majorFailure = majorFailure, localeKey = localeKey })
 		end
 		for eventId, event in pairs(self.Events) do
-			if #event.choices < 1 then return false end
+			if #event.choices < 1 then
+				return false
+			end
 			table.sort(event.choices, function(a, b) return a.sortOrder < b.sortOrder end)
 		end
-		
+
 		self.EventPools = {}
 		local eventPoolSeen = {}
 		local eventPoolThemes = {}
@@ -344,24 +421,42 @@ script DungeonContentRepositoryLogic extends Logic
 			local eventId = self:ReadRequiredString(eventPoolData, row, "eventId")
 			local event = self.Events[eventId]
 			local duplicateKey = themeId .. ":" .. scope .. ":" .. eventId
-			if poolId == "" or not self:IsKnownContentTheme(themeId, false) or (scope ~= "COMMON" and scope ~= "THEME") or scopeWeight == nil
-				or event == nil or eventPoolSeen[duplicateKey] then return false end
-			if eventPoolThemes[poolId] ~= nil and eventPoolThemes[poolId] ~= themeId then return false end
+			if poolId == "" or not self:IsKnownContentTheme(themeId,
+				false) or (scope ~= "COMMON" and scope ~= "THEME") or scopeWeight == nil
+				or event == nil or eventPoolSeen[duplicateKey] then
+				return false
+			end
+			if eventPoolThemes[poolId] ~= nil and eventPoolThemes[poolId] ~= themeId then
+				return false
+			end
 			eventPoolThemes[poolId] = themeId
 			if (scope == "COMMON" and event.poolKind ~= "COMMON")
-				or (scope == "THEME" and (event.poolKind ~= "THEME" or event.themeId ~= themeId)) then return false end
+				or (scope == "THEME" and (event.poolKind ~= "THEME" or event.themeId ~= themeId)) then
+				return false
+			end
 			local themeRule = self.ContentThemes[themeId]
 			local expectedScopeWeight = scope == "COMMON" and themeRule.eventCommonWeight or themeRule.eventThemeWeight
-			if scopeWeight ~= expectedScopeWeight then return false end
+			if scopeWeight ~= expectedScopeWeight then
+				return false
+			end
 			eventPoolSeen[duplicateKey] = true
 			local pool = self.EventPools[themeId]
-			if pool == nil then pool = { poolId = poolId, COMMON = {}, THEME = {}, commonWeight = 0, themeWeight = 0 } self.EventPools[themeId] = pool end
-			if pool.poolId ~= poolId then return false end
+			if pool == nil then
+				pool = { poolId = poolId, COMMON = {}, THEME = {}, commonWeight = 0, themeWeight = 0 }
+				self.EventPools[themeId] = pool
+			end
+			if pool.poolId ~= poolId then
+				return false
+			end
 			if scope == "COMMON" then
-				if pool.commonWeight ~= 0 and pool.commonWeight ~= scopeWeight then return false end
+				if pool.commonWeight ~= 0 and pool.commonWeight ~= scopeWeight then
+					return false
+				end
 				pool.commonWeight = scopeWeight
 			else
-				if pool.themeWeight ~= 0 and pool.themeWeight ~= scopeWeight then return false end
+				if pool.themeWeight ~= 0 and pool.themeWeight ~= scopeWeight then
+					return false
+				end
 				pool.themeWeight = scopeWeight
 			end
 			table.insert(pool[scope], { eventId = eventId, weight = event.weight, data = event })
@@ -372,8 +467,10 @@ script DungeonContentRepositoryLogic extends Logic
 				return false
 			end
 		end
-		if _MasterDataValueLogic:Count(self.EventPools) ~= #self.ContentThemeOrder then return false end
-		
+		if _MasterDataValueLogic:Count(self.EventPools) ~= #self.ContentThemeOrder then
+			return false
+		end
+
 		self.Traps = {}
 		for row = 1, trapData:GetRowCount() do
 			local trapId = self:ReadRequiredString(trapData, row, "trapId")
@@ -387,8 +484,16 @@ script DungeonContentRepositoryLogic extends Logic
 			local failure = self:DecodeRequiredJson(trapData, row, "failureJson")
 			local majorFailure = self:DecodeRequiredJson(trapData, row, "majorFailureJson")
 			if trapId == "" or displayName == "" or weight == nil or stat == "" or basis == "" or aggregation == ""
-				or difficulty == "" or majorFailEnabled == nil or failure == nil or majorFailure == nil or self.Traps[trapId] ~= nil then return false end
-			if not self:ValidateCanonicalOperations(failure) or not self:ValidateCanonicalOperations(majorFailure) then return false end
+					or difficulty == ""
+					or majorFailEnabled == nil
+					or failure == nil
+					or majorFailure == nil
+					or self.Traps[trapId] ~= nil then
+				return false
+			end
+			if not self:ValidateCanonicalOperations(failure) or not self:ValidateCanonicalOperations(majorFailure) then
+				return false
+			end
 			self.Traps[trapId] = { trapId = trapId, displayName = displayName, weight = weight,
 				stat = stat, basis = basis, aggregation = aggregation, difficulty = difficulty,
 				majorFailEnabled = majorFailEnabled, failure = failure, majorFailure = majorFailure }
@@ -402,18 +507,34 @@ script DungeonContentRepositoryLogic extends Logic
 			local trapId = self:ReadRequiredString(trapPoolData, row, "trapId")
 			local weight = self:ReadRequiredInteger(trapPoolData, row, "weight", 1, 1000000)
 			local key = poolId .. ":" .. trapId
-			if poolId == "" or not self:IsKnownContentTheme(themeId, false) or self.Traps[trapId] == nil or weight == nil or trapPoolSeen[key] then return false end
-			if trapPoolThemes[poolId] ~= nil and trapPoolThemes[poolId] ~= themeId then return false end
+			if poolId == "" or not self:IsKnownContentTheme(themeId,
+				false) or self.Traps[trapId] == nil or weight == nil or trapPoolSeen[key] then
+				return false
+			end
+			if trapPoolThemes[poolId] ~= nil and trapPoolThemes[poolId] ~= themeId then
+				return false
+			end
 			trapPoolThemes[poolId] = themeId
 			trapPoolSeen[key] = true
 			local pool = self.TrapPools[themeId]
-			if pool == nil then pool = { poolId = poolId, entries = {} } self.TrapPools[themeId] = pool end
-			if pool.poolId ~= poolId then return false end
+			if pool == nil then
+				pool = { poolId = poolId, entries = {} }
+				self.TrapPools[themeId] = pool
+			end
+			if pool.poolId ~= poolId then
+				return false
+			end
 			table.insert(pool.entries, { trapId = trapId, weight = weight, data = self.Traps[trapId] })
 		end
-		if _MasterDataValueLogic:Count(self.TrapPools) ~= #self.ContentThemeOrder then return false end
-		for themeId, pool in pairs(self.TrapPools) do if #pool.entries < 1 then return false end end
-		
+		if _MasterDataValueLogic:Count(self.TrapPools) ~= #self.ContentThemeOrder then
+			return false
+		end
+		for themeId, pool in pairs(self.TrapPools) do
+			if #pool.entries < 1 then
+				return false
+			end
+		end
+
 		self.DungeonContentReady = true
 		log("DE-DATA DUNGEON_CONTENT_READY monsters=" .. tostring(_MasterDataValueLogic:Count(self.Monsters))
 			.. " dungeonPools=" .. tostring(_MasterDataValueLogic:Count(self.DungeonMonsterPools))
@@ -425,16 +546,22 @@ script DungeonContentRepositoryLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table GetMonsterDefinition(string monsterId)
 		-- Returns one cached canonical monster definition.
-		if not self:EnsureLoaded() then return nil end
+		if not self:EnsureLoaded() then
+			return nil
+		end
 		return _MasterDataValueLogic:CopyValue(self.Monsters[monsterId])
 	end
 
 	@ExecSpace("ServerOnly")
 	method table GetDungeonMonsterPool(string dungeonId, string role)
 		-- Returns the cached weighted monster pool for one dungeon and role.
-		if not self:EnsureLoaded() then return {} end
+		if not self:EnsureLoaded() then
+			return {}
+		end
 		local pool = self.DungeonMonsterPools[dungeonId]
-		if pool == nil then return {} end
+		if pool == nil then
+			return {}
+		end
 		local key = (role == nil or role == "") and "ALL" or role
 		return _MasterDataValueLogic:CopyValue(pool[key] or {})
 	end
@@ -442,37 +569,49 @@ script DungeonContentRepositoryLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table GetMonsterEncounterPool(string poolId)
 		-- Returns an authored multi-monster encounter pool.
-		if not self:EnsureLoaded() then return nil end
+		if not self:EnsureLoaded() then
+			return nil
+		end
 		return _MasterDataValueLogic:CopyValue(self.MonsterEncounterPools[poolId])
 	end
 
 	@ExecSpace("ServerOnly")
 	method table GetEventDefinition(string eventId)
 		-- Returns one cached canonical event with its ordered choices.
-		if not self:EnsureLoaded() then return nil end
+		if not self:EnsureLoaded() then
+			return nil
+		end
 		return _MasterDataValueLogic:CopyValue(self.Events[eventId])
 	end
 
 	@ExecSpace("ServerOnly")
 	method table GetEventCatalog()
 		-- Returns the stable canonical event order from the dataset.
-		if not self:EnsureLoaded() then return {} end
+		if not self:EnsureLoaded() then
+			return {}
+		end
 		return _MasterDataValueLogic:CopyValue(self.EventOrder)
 	end
 
 	@ExecSpace("ServerOnly")
 	method table GetEventPool(string themeId, string scope)
 		-- Returns the weighted canonical event candidates for a theme and scope.
-		if not self:EnsureLoaded() then return {} end
+		if not self:EnsureLoaded() then
+			return {}
+		end
 		local pool = self.EventPools[self:NormalizeContentTheme(themeId)]
-		if pool == nil then return {} end
+		if pool == nil then
+			return {}
+		end
 		return _MasterDataValueLogic:CopyValue(pool[scope] or {})
 	end
 
 	@ExecSpace("ServerOnly")
 	method table GetEventPoolWeights(string themeId)
 		-- Returns the canonical common-versus-theme event split.
-		if not self:EnsureLoaded() then return { commonWeight = 0, themeWeight = 0 } end
+		if not self:EnsureLoaded() then
+			return { commonWeight = 0, themeWeight = 0 }
+		end
 		local normalized = self:NormalizeContentTheme(themeId)
 		local pool = self.EventPools[normalized]
 		if pool == nil then
@@ -485,34 +624,49 @@ script DungeonContentRepositoryLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table GetTrapPool(string themeId)
 		-- Returns only the requested canonical theme trap pool; missing content fails closed.
-		if not self:EnsureLoaded() then return {} end
+		if not self:EnsureLoaded() then
+			return {}
+		end
 		local normalized = self:NormalizeContentTheme(themeId)
 		local pool = self.TrapPools[normalized]
-		if pool == nil then log_error("DE-DATA TRAP_POOL_MISSING theme=" .. tostring(normalized)) return {} end
+		if pool == nil then
+			log_error("DE-DATA TRAP_POOL_MISSING theme=" .. tostring(normalized))
+			return {}
+		end
 		return _MasterDataValueLogic:CopyValue(pool.entries)
 	end
 
 	@ExecSpace("ServerOnly")
 	method table GetContentThemeOrder()
-		if not self:EnsureLoaded() then return {} end
+		-- Returns content theme order for the current caller.
+		if not self:EnsureLoaded() then
+			return {}
+		end
 		return _MasterDataValueLogic:CopyValue(self.ContentThemeOrder)
 	end
 
 	@ExecSpace("ServerOnly")
 	method table GetContentTheme(string themeId)
-		if not self:EnsureLoaded() then return nil end
+		-- Returns content theme for the current caller.
+		if not self:EnsureLoaded() then
+			return nil
+		end
 		local normalized = self:NormalizeContentTheme(themeId)
 		return _MasterDataValueLogic:CopyValue(self.ContentThemes[normalized])
 	end
 
 	@ExecSpace("ServerOnly")
 	method table GetMonsterDefinitions()
-		if not self:EnsureLoaded() then return {} end
+		-- Returns monster definitions for the current caller.
+		if not self:EnsureLoaded() then
+			return {}
+		end
 		return _MasterDataValueLogic:CopyValue(self.Monsters)
 	end
 
 	@ExecSpace("ServerOnly")
 	method boolean IsDungeonContentCatalogReady()
+		-- Returns whether the current state satisfies the dungeon content catalog ready condition.
 		return self:EnsureLoaded() and self.DungeonContentReady == true
 	end
 

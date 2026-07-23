@@ -9,6 +9,7 @@ script SquadRuleCatalogLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method void OnBeginPlay()
+		-- Initializes squad rule catalog logic and its owned runtime resources.
 		if self:EnsureLoaded() then
 			log("DE-DATA SQUAD_RULE_CATALOG_READY source=SquadRuleData")
 		else
@@ -18,11 +19,13 @@ script SquadRuleCatalogLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method boolean IsInteger(any value)
+		-- Returns whether the current state satisfies the integer condition.
 		return type(value) == "number" and value == value and value == math.floor(value)
 	end
 
 	@ExecSpace("ServerOnly")
 	method boolean FailLoad(string code)
+		-- Performs fail load within the script's declared authority.
 		self.LastErrorCode = code
 		self.CatalogReady = false
 		return false
@@ -30,21 +33,29 @@ script SquadRuleCatalogLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method integer GetDeclaredMinimum(string dataSetName)
+		-- Returns declared minimum for the current caller.
 		local manifest = _DataService:GetTable("DataSetManifestData")
-		if manifest == nil then return -1 end
+		if manifest == nil then
+			return -1
+		end
 		local minimum = -1
 		for row = 1, manifest:GetRowCount() do
 			if manifest:GetCell(row, "dataSetName") == dataSetName then
-				if minimum >= 0 then return -1 end
+				if minimum >= 0 then
+					return -1
+				end
 				minimum = tonumber(manifest:GetCell(row, "minRows")) or -1
 			end
 		end
-		if not self:IsInteger(minimum) or minimum < 1 then return -1 end
+		if not self:IsInteger(minimum) or minimum < 1 then
+			return -1
+		end
 		return minimum
 	end
 
 	@ExecSpace("ServerOnly")
 	method table BuildSpecs()
+		-- Builds specs from validated input without changing authority.
 		return {
 			REGULAR_SQUAD_COUNT = { sortOrder = 1, unit = "COUNT", minimum = 1, maximum = 12 },
 			REGULAR_MEMBER_MAX = { sortOrder = 2, unit = "COUNT", minimum = 1, maximum = 12 },
@@ -56,6 +67,7 @@ script SquadRuleCatalogLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method boolean ValidateRelationships(table rules)
+		-- Validates relationships before dependent work continues.
 		local regularMaximum = rules.REGULAR_MEMBER_MAX.value
 		local regularRequired = rules.REGULAR_MEMBER_REQUIRED.value
 		local championsSourceRequired = rules.CHAMPIONS_SOURCE_MEMBER_REQUIRED.value
@@ -67,7 +79,10 @@ script SquadRuleCatalogLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method boolean EnsureLoaded()
-		if self.CatalogReady then return true end
+		-- Ensures the loaded contract is loaded and valid before use.
+		if self.CatalogReady then
+			return true
+		end
 		local data = _DataService:GetTable("SquadRuleData")
 		local minimumRows = self:GetDeclaredMinimum("SquadRuleData")
 		if data == nil or minimumRows < 1 or data:GetRowCount() < minimumRows then
@@ -75,7 +90,11 @@ script SquadRuleCatalogLogic extends Logic
 		end
 		local specs = self:BuildSpecs()
 		local specCount = 0
-		for _, spec in pairs(specs) do if spec ~= nil then specCount += 1 end end
+		for _, spec in pairs(specs) do
+			if spec ~= nil then
+				specCount += 1
+			end
+		end
 		if minimumRows ~= specCount or data:GetRowCount() ~= specCount then
 			return self:FailLoad("SQUAD_RULE_ROW_COUNT_INVALID")
 		end
@@ -103,7 +122,9 @@ script SquadRuleCatalogLogic extends Logic
 				unit = unit, operatorNote = note }
 		end
 		for ruleId, _ in pairs(specs) do
-			if rules[ruleId] == nil then return self:FailLoad("SQUAD_RULE_REQUIRED_MISSING") end
+			if rules[ruleId] == nil then
+				return self:FailLoad("SQUAD_RULE_REQUIRED_MISSING")
+			end
 		end
 		if not self:ValidateRelationships(rules) then
 			return self:FailLoad("SQUAD_RULE_RELATIONSHIP_INVALID")
@@ -116,29 +137,42 @@ script SquadRuleCatalogLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method integer GetInteger(string ruleId)
-		if not self:EnsureLoaded() then return 0 end
+		-- Returns integer for the current caller.
+		if not self:EnsureLoaded() then
+			return 0
+		end
 		local rule = self.RulesById[ruleId or ""]
 		return rule ~= nil and rule.value or 0
 	end
 
 	@ExecSpace("ServerOnly")
 	method any CopyValue(any value)
-		if type(value) ~= "table" then return value end
+		-- Builds value from validated input without changing authority.
+		if type(value) ~= "table" then
+			return value
+		end
 		local result = {}
-		for key, child in pairs(value) do result[key] = self:CopyValue(child) end
+		for key, child in pairs(value) do
+			result[key] = self:CopyValue(child)
+		end
 		return result
 	end
 
 	@ExecSpace("ServerOnly")
 	method table GetRuleSnapshot(string ruleId)
-		if not self:EnsureLoaded() then return nil end
+		-- Returns rule snapshot for the current caller.
+		if not self:EnsureLoaded() then
+			return nil
+		end
 		return self:CopyValue(self.RulesById[ruleId or ""])
 	end
 
 	@ExecSpace("ServerOnly")
 	method table BuildClientRuleSnapshot()
 		-- The read model receives a detached DTO; client code never reaches the server-only catalog.
-		if not self:EnsureLoaded() then return nil end
+		if not self:EnsureLoaded() then
+			return nil
+		end
 		return self:CopyValue({ schemaVersion = 1,
 			regularSquadCount = self:GetInteger("REGULAR_SQUAD_COUNT"),
 			regularMemberMax = self:GetInteger("REGULAR_MEMBER_MAX"),
@@ -150,7 +184,9 @@ script SquadRuleCatalogLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method string BuildRegularSquadId(integer slotIndex)
 		-- ID shape is a persistence contract; cardinality policy decides which generated slots are active.
-		if not self:EnsureLoaded() or not self:IsInteger(slotIndex) or slotIndex < 1 then return "" end
+		if not self:EnsureLoaded() or not self:IsInteger(slotIndex) or slotIndex < 1 then
+			return ""
+		end
 		return "squad-" .. string.format("%02d", slotIndex)
 	end
 
@@ -163,12 +199,15 @@ script SquadRuleCatalogLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method string NormalizePersistedSquadId(string squadId)
 		-- Converts the prototype default ID while preserving all other persisted IDs verbatim.
-		if squadId == self:GetPrototypeDefaultSquadId() then return self:BuildRegularSquadId(1) end
+		if squadId == self:GetPrototypeDefaultSquadId() then
+			return self:BuildRegularSquadId(1)
+		end
 		return squadId or ""
 	end
 
 	@ExecSpace("ServerOnly")
 	method string GetLastErrorCode()
+		-- Returns last error code for the current caller.
 		return self.LastErrorCode or ""
 	end
 

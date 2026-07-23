@@ -38,9 +38,13 @@ script PersonalityCatalogLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method any CopyValue(any value)
 		-- Recursively detaches public snapshots from the catalog's mutable backing tables.
-		if type(value) ~= "table" then return value end
+		if type(value) ~= "table" then
+			return value
+		end
 		local result = {}
-		for key, child in pairs(value) do result[key] = self:CopyValue(child) end
+		for key, child in pairs(value) do
+			result[key] = self:CopyValue(child)
+		end
 		return result
 	end
 
@@ -48,15 +52,21 @@ script PersonalityCatalogLogic extends Logic
 	method integer GetDeclaredMinimum()
 		-- Resolves the single manifest declaration that protects the personality dataset from accidental truncation.
 		local manifest = _DataService:GetTable("DataSetManifestData")
-		if manifest == nil then return -1 end
+		if manifest == nil then
+			return -1
+		end
 		local minimum = -1
 		for row = 1, manifest:GetRowCount() do
 			if manifest:GetCell(row, "dataSetName") == "PersonalityData" then
-				if minimum >= 0 then return -1 end
+				if minimum >= 0 then
+					return -1
+				end
 				minimum = tonumber(manifest:GetCell(row, "minRows")) or -1
 			end
 		end
-		if not self:IsInteger(minimum) or minimum < 1 then return -1 end
+		if not self:IsInteger(minimum) or minimum < 1 then
+			return -1
+		end
 		return minimum
 	end
 
@@ -90,7 +100,9 @@ script PersonalityCatalogLogic extends Logic
 		-- Converts malformed JSON into a deterministic readiness failure instead of an uncaught loader error.
 		local raw = data:GetCell(row, "modifiersJson") or ""
 		local ok, modifiers = pcall(function() return _HttpService:JSONDecode(raw) end)
-		if not ok or type(modifiers) ~= "table" then return nil end
+		if not ok or type(modifiers) ~= "table" then
+			return nil
+		end
 		return modifiers
 	end
 
@@ -100,7 +112,9 @@ script PersonalityCatalogLogic extends Logic
 		for key, value in pairs(modifiers or {}) do
 			local spec = type(key) == "string" and specs[key] or nil
 			if spec == nil or not self:IsInteger(value)
-				or value < spec.minimum or value > spec.maximum then return false end
+				or value < spec.minimum or value > spec.maximum then
+				return false
+			end
 		end
 		return true
 	end
@@ -110,7 +124,9 @@ script PersonalityCatalogLogic extends Logic
 		-- Builds a complete ordered catalog locally and returns it only after all rows and relationships pass validation.
 		local data = _DataService:GetTable("PersonalityData")
 		local declaredMinimum = self:GetDeclaredMinimum()
-		if data == nil or declaredMinimum < 1 or data:GetRowCount() < declaredMinimum then return nil end
+		if data == nil or declaredMinimum < 1 or data:GetRowCount() < declaredMinimum then
+			return nil
+		end
 		local definitionsByTag = {}
 		local weightedDefinitions = {}
 		local seenTags = {}
@@ -127,11 +143,15 @@ script PersonalityCatalogLogic extends Logic
 				or tag ~= string.upper(tag) or string.match(tag, "^[A-Z][A-Z0-9_]*$") ~= tag
 				or seenTags[tag] or not self:IsInteger(sortOrder) or sortOrder < 1
 				or seenSortOrders[sortOrder] or not self:IsInteger(weight) or weight < 0
-				or modifiers == nil or not self:ValidateModifiers(modifiers, modifierSpecs) then return nil end
+				or modifiers == nil or not self:ValidateModifiers(modifiers, modifierSpecs) then
+				return nil
+			end
 			seenTags[tag] = true
 			seenSortOrders[sortOrder] = true
 			if enabledRaw == "true" then
-				if weight < 1 then return nil end
+				if weight < 1 then
+					return nil
+				end
 				local definition = self:CopyValue(modifiers)
 				definition.tag = tag
 				definition.weight = weight
@@ -141,11 +161,19 @@ script PersonalityCatalogLogic extends Logic
 				table.insert(weightedDefinitions, definition)
 			end
 		end
-		for sortOrder = 1, data:GetRowCount() do if not seenSortOrders[sortOrder] then return nil end end
-		for _, tag in ipairs(self:BuildRequiredTags()) do
-			if definitionsByTag[tag] == nil then return nil end
+		for sortOrder = 1, data:GetRowCount() do
+			if not seenSortOrders[sortOrder] then
+				return nil
+			end
 		end
-		if #weightedDefinitions < 1 or totalWeight < 1 then return nil end
+		for _, tag in ipairs(self:BuildRequiredTags()) do
+			if definitionsByTag[tag] == nil then
+				return nil
+			end
+		end
+		if #weightedDefinitions < 1 or totalWeight < 1 then
+			return nil
+		end
 		table.sort(weightedDefinitions, function(a, b) return a.sortOrder < b.sortOrder end)
 		return { definitionsByTag = definitionsByTag,
 			weightedDefinitions = weightedDefinitions, totalWeight = totalWeight }
@@ -155,9 +183,13 @@ script PersonalityCatalogLogic extends Logic
 	method boolean EnsureLoaded()
 		-- Atomically publishes the personality catalog only after strict validation succeeds.
 		if self.IsReady and self.DefinitionsByTag ~= nil and self.WeightedDefinitions ~= nil
-			and self.TotalWeight > 0 then return true end
+			and self.TotalWeight > 0 then
+			return true
+		end
 		local loaded = self:LoadDefinitions()
-		if loaded == nil then return self:FailLoad("PERSONALITY_DATA_INVALID") end
+		if loaded == nil then
+			return self:FailLoad("PERSONALITY_DATA_INVALID")
+		end
 		self.DefinitionsByTag = loaded.definitionsByTag
 		self.WeightedDefinitions = loaded.weightedDefinitions
 		self.TotalWeight = loaded.totalWeight
@@ -169,7 +201,9 @@ script PersonalityCatalogLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table GetDefinition(string personalityTag)
 		-- Returns one recursively detached modifier definition for a persisted personality tag.
-		if not self:EnsureLoaded() then return { tag = "" } end
+		if not self:EnsureLoaded() then
+			return { tag = "" }
+		end
 		local tag = string.upper(personalityTag or "")
 		return self:CopyValue(self.DefinitionsByTag[tag] or { tag = "" })
 	end
@@ -177,14 +211,18 @@ script PersonalityCatalogLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table GetWeightedDefinitionSnapshot()
 		-- Returns one coherent detached definition array and total weight for deterministic selection.
-		if not self:EnsureLoaded() then return { definitions = {}, totalWeight = 0 } end
+		if not self:EnsureLoaded() then
+			return { definitions = {}, totalWeight = 0 }
+		end
 		return { definitions = self:CopyValue(self.WeightedDefinitions), totalWeight = self.TotalWeight }
 	end
 
 	@ExecSpace("ServerOnly")
 	method integer GetDefinitionCount()
 		-- Reports the number of enabled validated traits without exposing the backing array.
-		if not self:EnsureLoaded() then return 0 end
+		if not self:EnsureLoaded() then
+			return 0
+		end
 		return #self.WeightedDefinitions
 	end
 

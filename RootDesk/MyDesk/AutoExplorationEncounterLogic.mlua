@@ -4,9 +4,13 @@ script AutoExplorationEncounterLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method string GetPartyDirective(string partyId, string playerPartyId, string playerDirective)
 		-- Assigns every rival a stable designer-authored AI personality while preserving the player's directive.
-		if partyId == playerPartyId then return playerDirective end
+		if partyId == playerPartyId then
+			return playerDirective
+		end
 		local directives = _AutoExplorationPolicyCatalogLogic:GetRivalDirectiveOrder()
-		if #directives == 0 then return playerDirective end
+		if #directives == 0 then
+			return playerDirective
+		end
 		return directives[_AutoExplorationPartyIdentityLogic:GetRivalDirectiveIndex(
 			partyId, #directives)]
 	end
@@ -14,7 +18,9 @@ script AutoExplorationEncounterLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table BuildCooperationResponseContext(table run, table proposer, table responder, string playerDirective)
 		-- Computes responder policy above the manual exploration engine to preserve dependency direction.
-		if run == nil or proposer == nil or responder == nil then return nil end
+		if run == nil or proposer == nil or responder == nil then
+			return nil
+		end
 		local fallback = _AutoExplorationPolicyCatalogLogic:GetSurvivalDirective()
 		local responderDirective = self:GetPartyDirective(responder.partyId,
 			run.playerPartyId, playerDirective or fallback)
@@ -87,10 +93,14 @@ script AutoExplorationEncounterLogic extends Logic
 			and #_AutoExplorationPathfindingLogic:GetAvailableNeighbors(run, party.nodeId) > 0
 		local eligible = {}
 		for _, action in ipairs(_AutoExplorationPolicyCatalogLogic:GetEncounterActions()) do
-			if action ~= "RETREAT" or retreatAvailable then table.insert(eligible, action) end
+			if action ~= "RETREAT" or retreatAvailable then
+				table.insert(eligible, action)
+			end
 		end
 		local highest = _AutoExplorationPolicyCatalogLogic:GetInteger("TRACE_SCORE_FLOOR")
-		for _, action in ipairs(eligible) do highest = math.max(highest, scores[action]) end
+		for _, action in ipairs(eligible) do
+			highest = math.max(highest, scores[action])
+		end
 		local near = {}
 		local lowest = _AutoExplorationPolicyCatalogLogic:GetInteger("TRACE_SCORE_CEILING")
 		local tieWindow = _AutoExplorationPolicyCatalogLogic:GetInteger("ENCOUNTER_SCORE_TIE_WINDOW")
@@ -114,7 +124,10 @@ script AutoExplorationEncounterLogic extends Logic
 		local cursor = 0
 		for _, action in ipairs(near) do
 			cursor += weights[action]
-			if roll < cursor then selected = action break end
+			if roll < cursor then
+				selected = action
+				break
+			end
 		end
 		return { action = selected, scores = scores, eligibleActions = eligible, weights = weights,
 			roll = roll, totalWeight = totalWeight, powerRatio = powerRatio,
@@ -132,7 +145,9 @@ script AutoExplorationEncounterLogic extends Logic
 	method string ResolveAutoEncounter(table run, table party, string directive, table summary)
 		-- Resolves same-node competition or cooperation, including deterministic rival headless combat.
 		local pending = party.pendingEncounter
-		if pending == nil or pending.kind ~= "SQUAD" then return "NONE" end
+		if pending == nil or pending.kind ~= "SQUAD" then
+			return "NONE"
+		end
 		local other = run.parties[pending.otherPartyId]
 		if other == nil or other.state ~= "ACTIVE" then
 			party.pendingEncounter = { kind = "NONE" }
@@ -153,7 +168,9 @@ script AutoExplorationEncounterLogic extends Logic
 			summary.cooperationCount += 1
 		end
 		_AutoExplorationTraceLogic:AppendAutoEncounterTrace(run, party, other, detail, resolvedStop)
-		if resolvedStop ~= "RIVAL_REPLAY" or run.pendingRivalBattle == nil then return resolvedStop end
+		if resolvedStop ~= "RIVAL_REPLAY" or run.pendingRivalBattle == nil then
+			return resolvedStop
+		end
 		local encounter = _ManualExplorationLogic:BuildRivalCombatEncounter(
 			run.pendingRivalBattle.defenderSnapshots)
 		encounter.themeId = run.dungeonTheme or ""

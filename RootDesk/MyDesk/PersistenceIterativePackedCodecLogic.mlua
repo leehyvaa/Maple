@@ -9,38 +9,53 @@ script PersistenceIterativePackedCodecLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method string ChooseEmptySentinel(string raw)
+		-- Performs choose empty sentinel within the script's declared authority.
 		for index = 1, 999 do
 			local candidate = "__DE_CODEC_EMPTY_" .. tostring(index) .. "__"
-			if string.find(raw or "", candidate, 1, true) == nil then return candidate end
+			if string.find(raw or "", candidate, 1, true) == nil then
+				return candidate
+			end
 		end
 		return ""
 	end
 
 	@ExecSpace("ServerOnly")
 	method string EncodeJsonString(string value)
+		-- Builds json string from validated input without changing authority.
 		local wrapped = _HttpService:JSONEncode({ value })
-		if wrapped == nil or string.len(wrapped) < 2 then return "" end
+		if wrapped == nil or string.len(wrapped) < 2 then
+			return ""
+		end
 		return string.sub(wrapped, 2, string.len(wrapped) - 1)
 	end
 
 	@ExecSpace("ServerOnly")
 	method string ProtectEmptyContainers(string raw, string sentinel, table collisionStrings)
-		if raw == nil or raw == "" or sentinel == "" then return "" end
+		-- Performs protect empty containers within the script's declared authority.
+		if raw == nil or raw == "" or sentinel == "" then
+			return ""
+		end
 		local protected = raw
 		local replacements = {}
 		for index, value in ipairs(collisionStrings or {}) do
 			local encodedOriginal = self:EncodeJsonString(value)
 			local encodedToken = self:EncodeJsonString(sentinel .. "S" .. tostring(index))
-			if encodedOriginal == "" or encodedToken == "" then return "" end
+			if encodedOriginal == "" or encodedToken == "" then
+				return ""
+			end
 			protected = self:ReplacePlainAll(protected, encodedOriginal, encodedToken)
 			replacements[index] = { token = encodedToken, original = encodedOriginal }
 		end
 		local arrayProtected, arrayCount = string.gsub(protected, "%[%s*%]",
 			"[\"" .. sentinel .. "A\"]")
-		if arrayCount >= 0 then protected = arrayProtected end
+		if arrayCount >= 0 then
+			protected = arrayProtected
+		end
 		local objectProtected, objectCount = string.gsub(protected, "%{%s*%}",
 			"{\"" .. sentinel .. "O\":true}")
-		if objectCount >= 0 then protected = objectProtected end
+		if objectCount >= 0 then
+			protected = objectProtected
+		end
 		for _, replacement in ipairs(replacements) do
 			protected = self:ReplacePlainAll(protected, replacement.token, replacement.original)
 		end
@@ -49,7 +64,10 @@ script PersistenceIterativePackedCodecLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method string ReplacePlainAll(string source, string target, string replacement)
-		if source == nil or target == nil or target == "" then return source or "" end
+		-- Performs replace plain all within the script's declared authority.
+		if source == nil or target == nil or target == "" then
+			return source or ""
+		end
 		local output = {}
 		local outputCount = 0
 		local cursor = 1
@@ -71,34 +89,44 @@ script PersistenceIterativePackedCodecLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method string RestoreEmptyContainers(string raw, string sentinel)
+		-- Performs restore empty containers within the script's declared authority.
 		local restored = self:ReplacePlainAll(raw, "[\"" .. sentinel .. "A\"]", "[]")
 		return self:ReplacePlainAll(restored, "{\"" .. sentinel .. "O\":true}", "{}")
 	end
 
 	@ExecSpace("ServerOnly")
 	method boolean IsInteger(any value)
+		-- Returns whether the current state satisfies the integer condition.
 		return type(value) == "number" and value == value and value == math.floor(value)
 	end
 
 	@ExecSpace("ServerOnly")
 	method boolean ValidateDictionary(table dictionary)
-		if type(dictionary) ~= "table" then return false end
+		-- Validates dictionary before dependent work continues.
+		if type(dictionary) ~= "table" then
+			return false
+		end
 		local count = 0
 		local maximum = 0
 		local seen = {}
 		for key, value in pairs(dictionary) do
 			if type(key) ~= "number" or key < 1 or key ~= math.floor(key)
-				or type(value) ~= "string" or seen[value] == true then return false end
+				or type(value) ~= "string" or seen[value] == true then
+				return false
+			end
 			count += 1
 			maximum = math.max(maximum, key)
 			seen[value] = true
 		end
-		if count == 0 then return false end
+		if count == 0 then
+			return false
+		end
 		return count == maximum
 	end
 
 	@ExecSpace("ServerOnly")
 	method table EncodePayload(string raw, table descriptor)
+		-- Builds payload from validated input without changing authority.
 		if raw == nil or raw == "" or descriptor == nil or descriptor.codecId ~= self.CharactersCodecId then
 			return { ok = false, code = "PERSIST_CODEC_INPUT", storedJson = "" }
 		end
@@ -108,7 +136,9 @@ script PersistenceIterativePackedCodecLogic extends Logic
 			return { ok = false, code = "PERSIST_CODEC_ALIAS_CATALOG", storedJson = "" }
 		end
 		local keyIndexes = {}
-		for index = 1, #aliases do keyIndexes[aliases[index].propertyName] = index end
+		for index = 1, #aliases do
+			keyIndexes[aliases[index].propertyName] = index
+		end
 		local emptySentinel = self:ChooseEmptySentinel(raw)
 		local data = _HttpService:JSONDecode(raw)
 		if type(data) ~= "table" or not self:IsInteger(data.schemaVersion)
@@ -116,7 +146,7 @@ script PersistenceIterativePackedCodecLogic extends Logic
 			or data.storageCodec ~= nil then
 			return { ok = false, code = "PERSIST_CODEC_SCHEMA", storedJson = "" }
 		end
-		
+
 		local stringCounts = {}
 		local stringOrder = {}
 		local collisionStrings = {}
@@ -132,7 +162,10 @@ script PersistenceIterativePackedCodecLogic extends Logic
 				return { ok = false, code = "PERSIST_CODEC_BOUNDS", storedJson = "" }
 			end
 			if type(value) == "string" then
-				if stringCounts[value] == nil then table.insert(stringOrder, value) stringCounts[value] = 0 end
+				if stringCounts[value] == nil then
+					table.insert(stringOrder, value)
+					stringCounts[value] = 0
+				end
 				stringCounts[value] += 1
 				if collisionSeen[value] ~= true
 					and (string.find(value, "%[%s*%]") ~= nil
@@ -179,7 +212,7 @@ script PersistenceIterativePackedCodecLogic extends Logic
 		if type(data) ~= "table" or data.schemaVersion == nil then
 			return { ok = false, code = "PERSIST_CODEC_EMPTY_SHAPE", storedJson = "" }
 		end
-		
+
 		-- A reserved entry keeps the dictionary JSON-encodable even when the payload
 		-- has no repeated strings; MSW cannot infer a standalone empty table shape.
 		local stringDictionary = { emptySentinel .. "R" }
@@ -198,7 +231,7 @@ script PersistenceIterativePackedCodecLogic extends Logic
 				stringIndexes[value] = #stringDictionary
 			end
 		end
-		
+
 		local holder = {}
 		local packStack = { { value = data, parent = holder, key = "root", depth = 0 } }
 		local packNodes = 0
@@ -245,7 +278,9 @@ script PersistenceIterativePackedCodecLogic extends Logic
 				elseif arrayShape then
 					local packedArray = { -1 }
 					frame.parent[frame.key] = packedArray
-					for index = 1, entryCount do packedArray[index + 1] = false end
+					for index = 1, entryCount do
+						packedArray[index + 1] = false
+					end
 					for index = entryCount, 1, -1 do
 						packStack[#packStack + 1] = { value = value[index], parent = packedArray,
 							key = index + 1, depth = frame.depth + 1 }
@@ -279,6 +314,7 @@ script PersistenceIterativePackedCodecLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table DecodePayload(string raw, table descriptor)
+		-- Builds payload from validated input without changing authority.
 		if raw == nil or raw == "" or descriptor == nil or descriptor.codecId ~= self.CharactersCodecId then
 			return { ok = false, code = "PERSIST_CODEC_INPUT", logicalJson = "", needsRewrite = false }
 		end
@@ -293,7 +329,7 @@ script PersistenceIterativePackedCodecLogic extends Logic
 			or type(wrapper.payload) ~= "table" then
 			return { ok = false, code = "PERSIST_CODEC_WRAPPER", logicalJson = "", needsRewrite = false }
 		end
-		
+
 		local emptySentinel = self:ChooseEmptySentinel(raw)
 		if emptySentinel == "" then
 			return { ok = false, code = "PERSIST_CODEC_EMPTY_SHAPE", logicalJson = "", needsRewrite = false }
@@ -357,7 +393,9 @@ script PersistenceIterativePackedCodecLogic extends Logic
 						local propertyName = nil
 						if type(token) == "number" and token > 0 and token == math.floor(token) then
 							propertyName = aliases[token] ~= nil and aliases[token].propertyName or nil
-						elseif type(token) == "string" then propertyName = token end
+						elseif type(token) == "string" then
+							propertyName = token
+						end
 						if propertyName == nil or seenProperties[propertyName] == true then
 							return { ok = false, code = "PERSIST_CODEC_KEY_TOKEN", logicalJson = "", needsRewrite = false }
 						end

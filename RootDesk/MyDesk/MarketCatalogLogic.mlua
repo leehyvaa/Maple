@@ -38,9 +38,13 @@ script MarketCatalogLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method any CopyValue(any value)
 		-- Recursively detaches public DTOs from the catalog's mutable backing tables.
-		if type(value) ~= "table" then return value end
+		if type(value) ~= "table" then
+			return value
+		end
 		local result = {}
-		for key, child in pairs(value) do result[key] = self:CopyValue(child) end
+		for key, child in pairs(value) do
+			result[key] = self:CopyValue(child)
+		end
 		return result
 	end
 
@@ -48,15 +52,21 @@ script MarketCatalogLogic extends Logic
 	method integer GetDeclaredMinimum(string dataSetName)
 		-- Reads one unambiguous minimum-row declaration from the central dataset manifest.
 		local manifest = _DataService:GetTable("DataSetManifestData")
-		if manifest == nil then return -1 end
+		if manifest == nil then
+			return -1
+		end
 		local minimum = -1
 		for row = 1, manifest:GetRowCount() do
 			if manifest:GetCell(row, "dataSetName") == dataSetName then
-				if minimum >= 0 then return -1 end
+				if minimum >= 0 then
+					return -1
+				end
 				minimum = tonumber(manifest:GetCell(row, "minRows")) or -1
 			end
 		end
-		if not self:IsInteger(minimum) or minimum < 1 then return -1 end
+		if not self:IsInteger(minimum) or minimum < 1 then
+			return -1
+		end
 		return minimum
 	end
 
@@ -107,12 +117,24 @@ script MarketCatalogLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method boolean ValidateRuleRelationships(table rules)
 		-- Rejects individually legal values whose combined economy or seed configuration is contradictory.
-		if rules.RELEASE_PAYOUT_MIN.value > rules.RELEASE_PAYOUT_MAX.value then return false end
-		if rules.AUCTION_PRICE_MIN.value > rules.AUCTION_PRICE_MAX.value then return false end
-		if rules.RELEASE_PAYOUT_BASE.value > rules.RELEASE_PAYOUT_MAX.value then return false end
-		if rules.AUCTION_PRICE_BASE.value > rules.AUCTION_PRICE_MAX.value then return false end
-		if rules.BID_INCREMENT_MIN.value > rules.BID_AMOUNT_MAX.value then return false end
-		if rules.DAILY_LISTING_COUNT.value > rules.PUBLIC_LISTING_MAX_ROWS.value then return false end
+		if rules.RELEASE_PAYOUT_MIN.value > rules.RELEASE_PAYOUT_MAX.value then
+			return false
+		end
+		if rules.AUCTION_PRICE_MIN.value > rules.AUCTION_PRICE_MAX.value then
+			return false
+		end
+		if rules.RELEASE_PAYOUT_BASE.value > rules.RELEASE_PAYOUT_MAX.value then
+			return false
+		end
+		if rules.AUCTION_PRICE_BASE.value > rules.AUCTION_PRICE_MAX.value then
+			return false
+		end
+		if rules.BID_INCREMENT_MIN.value > rules.BID_AMOUNT_MAX.value then
+			return false
+		end
+		if rules.DAILY_LISTING_COUNT.value > rules.PUBLIC_LISTING_MAX_ROWS.value then
+			return false
+		end
 		return true
 	end
 
@@ -120,9 +142,13 @@ script MarketCatalogLogic extends Logic
 	method table LoadRules()
 		-- Loads the exact typed rule set with strict key, unit, order, duplicate, and range checks.
 		local data = _DataService:GetTable("MarketRuleData")
-		if data == nil then return nil end
+		if data == nil then
+			return nil
+		end
 		local specs = self:BuildRuleSpecs()
-		if self:GetDeclaredMinimum("MarketRuleData") ~= #specs or data:GetRowCount() ~= #specs then return nil end
+		if self:GetDeclaredMinimum("MarketRuleData") ~= #specs or data:GetRowCount() ~= #specs then
+			return nil
+		end
 		local specByKey = {}
 		for sortOrder, spec in ipairs(specs) do
 			spec.sortOrder = sortOrder
@@ -148,8 +174,14 @@ script MarketCatalogLogic extends Logic
 			rules[ruleKey] = { ruleKey = ruleKey, value = value, unit = unit,
 				operatorNote = note, sortOrder = sortOrder }
 		end
-		for _, spec in ipairs(specs) do if rules[spec.key] == nil then return nil end end
-		if not self:ValidateRuleRelationships(rules) then return nil end
+		for _, spec in ipairs(specs) do
+			if rules[spec.key] == nil then
+				return nil
+			end
+		end
+		if not self:ValidateRuleRelationships(rules) then
+			return nil
+		end
 		return rules
 	end
 
@@ -158,7 +190,9 @@ script MarketCatalogLogic extends Logic
 		-- Decodes one authored JSON cell while converting malformed maintenance data into a readiness failure.
 		local raw = dataSet:GetCell(row, column) or ""
 		local ok, value = pcall(function() return _HttpService:JSONDecode(raw) end)
-		if not ok or type(value) ~= "table" then return nil end
+		if not ok or type(value) ~= "table" then
+			return nil
+		end
 		return value
 	end
 
@@ -171,28 +205,40 @@ script MarketCatalogLogic extends Logic
 		for key, grade in pairs(entry.uniqueGradeByPromotion) do
 			local promotion = tonumber(key)
 			if not self:IsInteger(promotion) or promotion < entry.promotionMin or promotion > entry.promotionMax
-				or (grade ~= "LOW" and grade ~= "MID" and grade ~= "HIGH") then return false end
+				or (grade ~= "LOW" and grade ~= "MID" and grade ~= "HIGH") then
+				return false
+			end
 			gradeCount += 1
 		end
 		for key, levelValue in pairs(entry.uniqueLevelByPromotion) do
 			local promotion = tonumber(key)
 			local level = tonumber(levelValue)
 			if not self:IsInteger(promotion) or promotion < entry.promotionMin or promotion > entry.promotionMax
-				or not self:IsInteger(level) or level < 1 or level > 100 then return false end
+				or not self:IsInteger(level) or level < 1 or level > 100 then
+				return false
+			end
 			levelCount += 1
 		end
-		if gradeCount ~= expectedCount or levelCount ~= expectedCount then return false end
+		if gradeCount ~= expectedCount or levelCount ~= expectedCount then
+			return false
+		end
 		for promotion = entry.promotionMin, entry.promotionMax do
 			local key = tostring(promotion)
 			local grade = entry.uniqueGradeByPromotion[key]
 			local skillId = entry.uniqueSkillByGrade[grade or ""]
 		local uniqueSkill = skillId ~= nil and _SkillDefinitionCatalogLogic:GetUniqueSkill(skillId) or nil
-			if uniqueSkill == nil or uniqueSkill.generation_grade ~= grade then return false end
+			if uniqueSkill == nil or uniqueSkill.generation_grade ~= grade then
+				return false
+			end
 		end
 		for grade, skillId in pairs(entry.uniqueSkillByGrade) do
-			if grade ~= "LOW" and grade ~= "MID" and grade ~= "HIGH" then return false end
+			if grade ~= "LOW" and grade ~= "MID" and grade ~= "HIGH" then
+				return false
+			end
 		local uniqueSkill = _SkillDefinitionCatalogLogic:GetUniqueSkill(skillId or "")
-			if uniqueSkill == nil or uniqueSkill.generation_grade ~= grade then return false end
+			if uniqueSkill == nil or uniqueSkill.generation_grade ~= grade then
+				return false
+			end
 		end
 		return true
 	end
@@ -200,13 +246,17 @@ script MarketCatalogLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table LoadNpcArchetypes()
 		-- Loads enabled NPC archetypes after validating identifiers, ranges, JSON maps, and dataset foreign keys.
-		if not _SkillDefinitionCatalogLogic:EnsureLoaded() then return nil end
+		if not _SkillDefinitionCatalogLogic:EnsureLoaded() then
+			return nil
+		end
 		local data = _DataService:GetTable("MarketNpcArchetypeData")
 		local avatarVisualData = _DataService:GetTable("AvatarVisualData")
 		local growthPolicyData = _DataService:GetTable("GrowthPolicyData")
 		local declaredMinimum = self:GetDeclaredMinimum("MarketNpcArchetypeData")
 		if data == nil or avatarVisualData == nil or growthPolicyData == nil
-			or declaredMinimum < 1 or data:GetRowCount() < declaredMinimum then return nil end
+			or declaredMinimum < 1 or data:GetRowCount() < declaredMinimum then
+			return nil
+		end
 		local entries = {}
 		local seenIds = {}
 		local seenSortOrders = {}
@@ -217,7 +267,9 @@ script MarketCatalogLogic extends Logic
 			local archetypeId = data:GetCell(row, "archetypeId") or ""
 			if (enabledRaw ~= "true" and enabledRaw ~= "false") or archetypeId == ""
 				or seenIds[archetypeId] or not self:IsInteger(sortOrder) or sortOrder < 1
-				or seenSortOrders[sortOrder] then return nil end
+				or seenSortOrders[sortOrder] then
+				return nil
+			end
 			seenIds[archetypeId] = true
 			seenSortOrders[sortOrder] = true
 			if enabledRaw == "true" then
@@ -232,12 +284,24 @@ script MarketCatalogLogic extends Logic
 					skillCandidateGrade = string.upper(data:GetCell(row, "skillCandidateGrade") or ""),
 					weight = tonumber(data:GetCell(row, "weight")),
 					levelMin = tonumber(data:GetCell(row, "levelMin")), levelMax = tonumber(data:GetCell(row, "levelMax")),
-					promotionMin = tonumber(data:GetCell(row, "promotionMin")), promotionMax = tonumber(data:GetCell(row, "promotionMax")),
-					potentialMin = tonumber(data:GetCell(row, "potentialMin")), potentialMax = tonumber(data:GetCell(row, "potentialMax")),
-					abilityBase = tonumber(data:GetCell(row, "abilityBase")), abilityPerLevel = tonumber(data:GetCell(row, "abilityPerLevel")),
+					promotionMin = tonumber(data:GetCell(row,
+						"promotionMin")),
+						promotionMax = tonumber(data:GetCell(row,
+						"promotionMax")),
+					potentialMin = tonumber(data:GetCell(row,
+						"potentialMin")),
+						potentialMax = tonumber(data:GetCell(row,
+						"potentialMax")),
+					abilityBase = tonumber(data:GetCell(row,
+						"abilityBase")),
+						abilityPerLevel = tonumber(data:GetCell(row,
+						"abilityPerLevel")),
 					abilityPerPromotion = tonumber(data:GetCell(row, "abilityPerPromotion")),
 					abilityVarianceMax = tonumber(data:GetCell(row, "abilityVarianceMax")),
-					skillCountMin = tonumber(data:GetCell(row, "skillCountMin")), skillCountMax = tonumber(data:GetCell(row, "skillCountMax")),
+					skillCountMin = tonumber(data:GetCell(row,
+						"skillCountMin")),
+						skillCountMax = tonumber(data:GetCell(row,
+						"skillCountMax")),
 					uniqueGradeByPromotion = self:DecodeJson(data, row, "uniqueGradeByPromotionJson"),
 					uniqueLevelByPromotion = self:DecodeJson(data, row, "uniqueLevelByPromotionJson")
 				}
@@ -254,12 +318,18 @@ script MarketCatalogLogic extends Logic
 					{ name = "skillCountMin", value = entry.skillCountMin },
 					{ name = "skillCountMax", value = entry.skillCountMax }
 				}
-				for _, field in ipairs(integerFields) do if not self:IsInteger(field.value) then return nil end end
+				for _, field in ipairs(integerFields) do
+					if not self:IsInteger(field.value) then
+						return nil
+					end
+				end
 				if entry.templateId == "" or entry.roleTag == "" or entry.growthPolicyId == ""
 					or avatarVisualData:FindRow("templateId", entry.templateId) == nil
 					or growthPolicyData:FindRow("policyId", entry.growthPolicyId) == nil
 					or (entry.attackType ~= "physical" and entry.attackType ~= "magic")
-					or (entry.skillCandidateGrade ~= "LOW" and entry.skillCandidateGrade ~= "MID" and entry.skillCandidateGrade ~= "HIGH")
+						or (entry.skillCandidateGrade ~= "LOW"
+						and entry.skillCandidateGrade ~= "MID"
+						and entry.skillCandidateGrade ~= "HIGH")
 					or entry.weaponRangeMilli < 0 or entry.weight < 1 or entry.levelMin < 1 or entry.levelMax < entry.levelMin
 					or entry.promotionMin < 0 or entry.promotionMax < entry.promotionMin
 					or entry.potentialMin < 6 or entry.potentialMax < entry.potentialMin
@@ -267,12 +337,16 @@ script MarketCatalogLogic extends Logic
 					or entry.abilityVarianceMax < 0 or entry.skillCountMin < 0
 					or entry.skillCountMax < entry.skillCountMin or entry.skillCountMax > 5
 					or type(entry.uniqueSkillByGrade) ~= "table" or type(entry.uniqueGradeByPromotion) ~= "table"
-					or type(entry.uniqueLevelByPromotion) ~= "table" or not self:ValidatePromotionMaps(entry) then return nil end
+					or type(entry.uniqueLevelByPromotion) ~= "table" or not self:ValidatePromotionMaps(entry) then
+					return nil
+				end
 				totalWeight += entry.weight
 				table.insert(entries, entry)
 			end
 		end
-		if #entries < 1 or totalWeight < 1 then return nil end
+		if #entries < 1 or totalWeight < 1 then
+			return nil
+		end
 		table.sort(entries, function(a, b) return a.sortOrder < b.sortOrder end)
 		return { entries = entries, totalWeight = totalWeight }
 	end
@@ -280,11 +354,17 @@ script MarketCatalogLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method boolean EnsureLoaded()
 		-- Atomically publishes the rule and archetype catalogs only after every validation succeeds.
-		if self.IsReady and self.RulesByKey ~= nil and self.MarketNpcArchetypes ~= nil then return true end
+		if self.IsReady and self.RulesByKey ~= nil and self.MarketNpcArchetypes ~= nil then
+			return true
+		end
 		local rules = self:LoadRules()
-		if rules == nil then return self:FailLoad("MARKET_RULE_DATA_INVALID") end
+		if rules == nil then
+			return self:FailLoad("MARKET_RULE_DATA_INVALID")
+		end
 		local npc = self:LoadNpcArchetypes()
-		if npc == nil then return self:FailLoad("MARKET_NPC_DATA_INVALID") end
+		if npc == nil then
+			return self:FailLoad("MARKET_NPC_DATA_INVALID")
+		end
 		self.RulesByKey = rules
 		self.MarketNpcArchetypes = npc.entries
 		self.MarketNpcTotalWeight = npc.totalWeight
@@ -296,9 +376,15 @@ script MarketCatalogLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method integer RuleCount()
 		-- Reports the number of loaded operator rules for readiness evidence.
-		if self.RulesByKey == nil then return 0 end
+		if self.RulesByKey == nil then
+			return 0
+		end
 		local count = 0
-		for _, rule in pairs(self.RulesByKey) do if rule ~= nil then count += 1 end end
+		for _, rule in pairs(self.RulesByKey) do
+			if rule ~= nil then
+				count += 1
+			end
+		end
 		return count
 	end
 
@@ -311,7 +397,9 @@ script MarketCatalogLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method integer GetRuleInteger(string ruleKey)
 		-- Returns one validated integral rule value; callers must gate commands on EnsureLoaded.
-		if not self:EnsureLoaded() then return 0 end
+		if not self:EnsureLoaded() then
+			return 0
+		end
 		local rule = self.RulesByKey[ruleKey or ""]
 		if rule == nil then
 			log_error("DE-DATA MARKET_RULE_UNKNOWN key=" .. tostring(ruleKey))
@@ -323,21 +411,27 @@ script MarketCatalogLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table GetRuleSnapshot(string ruleKey)
 		-- Returns a detached rule DTO for maintenance tooling and diagnostics.
-		if not self:EnsureLoaded() then return nil end
+		if not self:EnsureLoaded() then
+			return nil
+		end
 		return self:CopyValue(self.RulesByKey[ruleKey or ""])
 	end
 
 	@ExecSpace("ServerOnly")
 	method table GetNpcArchetypes()
 		-- Returns the ordered NPC archetypes as a recursively detached array.
-		if not self:EnsureLoaded() then return {} end
+		if not self:EnsureLoaded() then
+			return {}
+		end
 		return self:CopyValue(self.MarketNpcArchetypes)
 	end
 
 	@ExecSpace("ServerOnly")
 	method integer GetNpcTotalWeight()
 		-- Returns the validated positive sum used for deterministic weighted selection.
-		if not self:EnsureLoaded() then return 0 end
+		if not self:EnsureLoaded() then
+			return 0
+		end
 		return self.MarketNpcTotalWeight
 	end
 

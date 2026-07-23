@@ -3,9 +3,14 @@ script PlayerClientSnapshotProjectorLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method any CopyValue(any value)
-		if type(value) ~= "table" then return value end
+		-- Builds value from validated input without changing authority.
+		if type(value) ~= "table" then
+			return value
+		end
 		local result = {}
-		for key, child in pairs(value) do result[key] = self:CopyValue(child) end
+		for key, child in pairs(value) do
+			result[key] = self:CopyValue(child)
+		end
 		return result
 	end
 
@@ -35,7 +40,9 @@ script PlayerClientSnapshotProjectorLogic extends Logic
 				if type(snapshot.memberIds) == "table" and #snapshot.memberIds > 0 then
 					job.snapshot.memberIds = snapshot.memberIds
 				end
-				if job.result ~= nil then job.result.replay = nil end
+				if job.result ~= nil then
+					job.result.replay = nil
+				end
 			end
 		end
 		return projected
@@ -82,7 +89,9 @@ script PlayerClientSnapshotProjectorLogic extends Logic
 			-- Persisted appearance is only an input to the authoritative render projection. Sending both
 			-- shapes doubled avatar payload size and exposed an implementation detail to presentation.
 			for key, value in pairs(character) do
-				if key ~= "appearance" then projected[key] = value end
+				if key ~= "appearance" then
+					projected[key] = value
+				end
 			end
 			projected.renderAppearance = _AvatarEquipmentAppearanceLogic:Build(
 				character.appearance, character.characterId, inventoryData, character.templateId)
@@ -116,7 +125,9 @@ script PlayerClientSnapshotProjectorLogic extends Logic
 			pendingJobs = self:ProjectPendingJobs(pendingJobData.jobs or {}),
 			lifecycle = self:CopyValue(pendingJobData.lifecycle or {}),
 		}
-		if result.lifecycle ~= nil then result.lifecycle.appliedOps = nil end
+		if result.lifecycle ~= nil then
+			result.lifecycle.appliedOps = nil
+		end
 		if includeStaticContent then
 			result.dungeons = _DungeonCatalogLogic:GetDungeons()
 			result.skillRules = _SkillCatalogLogic:BuildClientRuleSnapshot()
@@ -138,18 +149,24 @@ script PlayerClientSnapshotProjectorLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method string BuildRunHistoryJson(Entity owner)
+		-- Builds run history json from validated input without changing authority.
 		local historyComponent = owner:GetComponent("script.RunHistoryComponent")
 		local history = historyComponent ~= nil and historyComponent:GetData() or nil
-		if history == nil then return "" end
+		if history == nil then
+			return ""
+		end
 		return _HttpService:JSONEncode({ runHistory = self:CopyValue(history.entries or {}),
 			runHistoryDataVersion = history.dataVersion or 0 })
 	end
 
 	@ExecSpace("ServerOnly")
 	method string BuildManualRunDetailJson(Entity owner)
+		-- Builds manual run detail json from validated input without changing authority.
 		local runComponent = owner:GetComponent("script.PlayerRunStateComponent")
 		local activeRun = runComponent ~= nil and runComponent:BuildClientData() or nil
-		if activeRun == nil then return "" end
+		if activeRun == nil then
+			return ""
+		end
 		return _HttpService:JSONEncode({ activeRun = activeRun })
 	end
 

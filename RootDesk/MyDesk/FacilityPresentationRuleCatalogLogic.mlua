@@ -7,21 +7,31 @@ script FacilityPresentationRuleCatalogLogic extends Logic
 
 	method any ParseBoolean(string value)
 		-- Parses strict boolean cells so malformed operator edits fail closed.
-		if value == "true" then return true end
-		if value == "false" then return false end
+		if value == "true" then
+			return true
+		end
+		if value == "false" then
+			return false
+		end
 		return nil
 	end
 
 	method boolean EnsureLoaded()
 		-- Stages and validates every client-safe facility presentation rule before publication.
-		if self.IsReady and self.Rules ~= nil then return true end
+		if self.IsReady and self.Rules ~= nil then
+			return true
+		end
 		local data = _DataService:GetTable("FacilityPresentationRuleData")
-		if data == nil then return false end
+		if data == nil then
+			return false
+		end
 		local rules = {}
 		for row = 1, data:GetRowCount() do
 			local enabled = self:ParseBoolean(data:GetCell(row, "enabled"))
 			local integerOnly = self:ParseBoolean(data:GetCell(row, "integerOnly"))
-			if enabled == nil or integerOnly == nil then return false end
+			if enabled == nil or integerOnly == nil then
+				return false
+			end
 			if enabled then
 				local ruleId = string.upper(data:GetCell(row, "ruleId") or "")
 				local value = tonumber(data:GetCell(row, "value"))
@@ -29,12 +39,16 @@ script FacilityPresentationRuleCatalogLogic extends Logic
 				local maximum = tonumber(data:GetCell(row, "maxValue"))
 				if ruleId == "" or rules[ruleId] ~= nil or value == nil or minimum == nil or maximum == nil
 					or minimum > maximum or value < minimum or value > maximum
-					or (integerOnly and value ~= math.floor(value)) then return false end
+					or (integerOnly and value ~= math.floor(value)) then
+					return false
+				end
 				rules[ruleId] = value
 			end
 		end
 		for _, ruleId in ipairs({ "SCOUT_REVEAL_SETTLE_SECONDS", "SCOUT_CLOCK_REFRESH_SECONDS" }) do
-			if rules[ruleId] == nil or rules[ruleId] <= 0 then return false end
+			if rules[ruleId] == nil or rules[ruleId] <= 0 then
+				return false
+			end
 		end
 		self.Rules = rules
 		self.IsReady = true
@@ -43,17 +57,25 @@ script FacilityPresentationRuleCatalogLogic extends Logic
 
 	method number GetNumber(string ruleId)
 		-- Returns one validated presentation scalar and fails closed when unavailable.
-		if not self:EnsureLoaded() then return 0 end
+		if not self:EnsureLoaded() then
+			return 0
+		end
 		local normalized = string.upper(ruleId or "")
 		local value = self.Rules[normalized]
-		if value == nil then log_error("DE-DATA FACILITY_PRESENTATION_RULE_MISSING id=" .. tostring(ruleId)) return 0 end
+		if value == nil then
+			log_error("DE-DATA FACILITY_PRESENTATION_RULE_MISSING id=" .. tostring(ruleId))
+			return 0
+		end
 		return value
 	end
 
 	method void OnBeginPlay()
 		-- Verifies the facility presentation dataset on both execution sides at startup.
-		if self:EnsureLoaded() then log("DE-DATA FACILITY_PRESENTATION_RULES_OK")
-		else log_error("DE-DATA FACILITY_PRESENTATION_RULES_INVALID") end
+		if self:EnsureLoaded() then
+			log("DE-DATA FACILITY_PRESENTATION_RULES_OK")
+		else
+			log_error("DE-DATA FACILITY_PRESENTATION_RULES_INVALID")
+		end
 	end
 
 end

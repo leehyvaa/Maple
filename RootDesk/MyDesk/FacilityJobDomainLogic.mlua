@@ -4,7 +4,9 @@ script FacilityJobDomainLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table GetJobRule(string kind)
 		-- Returns a base lifecycle job rule from UserDataSet.
-		if not _CharacterProgressionRepositoryLogic:EnsureLoaded() then return nil end
+		if not _CharacterProgressionRepositoryLogic:EnsureLoaded() then
+			return nil
+		end
 		return _CharacterProgressionRepositoryLogic:GetLifecycleJob(kind)
 	end
 
@@ -26,9 +28,13 @@ script FacilityJobDomainLogic extends Logic
 			local oreAmount = base.costs[oreKey]
 			local lv = state.facilities.clinic
 		local config = _CharacterProgressionRepositoryLogic:GetLifecycleFacility(lv)
-			if config == nil then return nil end
+			if config == nil then
+				return nil
+			end
 			local basisPoints = _CharacterLifecycleCatalogLogic:GetProbabilityScale()
-			if basisPoints <= 0 then return nil end
+			if basisPoints <= 0 then
+				return nil
+			end
 			local duration = math.ceil((baseDuration * config.clinicDurationBp / basisPoints) / config.clinicRoundMs)
 				* config.clinicRoundMs
 			local costs = { expedition_token = math.ceil(baseToken * config.clinicCostBp / basisPoints) }
@@ -36,10 +42,14 @@ script FacilityJobDomainLogic extends Logic
 			return { durationMs = duration, costs = costs, refundRate = base.refundRate }
 		end
 		if kind == "PROMOTE" then
-			if character == nil then return nil end
+			if character == nil then
+				return nil
+			end
 			return _FacilityPromotionCatalogLogic:GetPromotionRule(character.promotion or character.rank or 0)
 		end
-		if kind == "RETIRE" then return self:GetJobRule("RETIRE") end
+		if kind == "RETIRE" then
+			return self:GetJobRule("RETIRE")
+		end
 		return nil
 	end
 
@@ -48,56 +58,95 @@ script FacilityJobDomainLogic extends Logic
 		-- Executes the preserved CountActiveScoutJobs contract inside this bounded service.
 		local count = 0
 		for id, job in pairs(state.jobs) do
-			if id ~= "schemaVersion" and job.kind == "SCOUT" and (job.state == "RUNNING" or job.state == "READY") then count += 1 end
+			if id ~= "schemaVersion" and job.kind == "SCOUT" and (job.state == "RUNNING" or job.state == "READY") then
+				count += 1
+			end
 		end
 		return count
 	end
 
 	@ExecSpace("ServerOnly")
-	method table StartJob(table state, table characters, string kind, string characterId, integer nowUtcMs, string operationId)
+	method table StartJob(table state,
+		table characters,
+		string kind,
+		string characterId,
+		integer nowUtcMs,
+		string operationId)
 		-- Executes the preserved StartJob contract inside this bounded service.
 		state = _FacilityStatePolicyLogic:NormalizeState(state)
-		if state.appliedOps[operationId] == true then return { ok = true, code = "OK", duplicate = true, state = state } end
+		if state.appliedOps[operationId] == true then
+			return { ok = true, code = "OK", duplicate = true, state = state }
+		end
 		local character = characters[characterId]
 		if kind ~= "SCOUT" then
 			character = _FacilityTrainingPolicyLogic:NormalizeCharacter(character)
-			if character == nil then return { ok = false, code = "CHARACTER_NOT_FOUND", state = state } end
-			if character.retired then return { ok = false, code = "CHARACTER_RETIRED", state = state } end
+			if character == nil then
+				return { ok = false, code = "CHARACTER_NOT_FOUND", state = state }
+			end
+			if character.retired then
+				return { ok = false, code = "CHARACTER_RETIRED", state = state }
+			end
 			if character.pendingLevelUps ~= nil and (character.pendingLevelUps.count or 0) > 0 then
 				return { ok = false, code = "CHARACTER_LEVELUP_PENDING", state = state }
 			end
-			if character.runLockId ~= "" then return { ok = false, code = "RUN_LOCKED", state = state } end
+			if character.runLockId ~= "" then
+				return { ok = false, code = "RUN_LOCKED", state = state }
+			end
 		end
 		for id, job in pairs(state.jobs) do
 			if id ~= "schemaVersion" and characterId ~= "" and job.characterId == characterId
-				and (job.state == "RUNNING" or job.state == "READY") then return { ok = false, code = "CHARACTER_BUSY", state = state } end
+				and (job.state == "RUNNING" or job.state == "READY") then
+				return { ok = false, code = "CHARACTER_BUSY", state = state }
+			end
 		end
 		local scoutSlotIndex = 0
 		if kind == "SCOUT" then
 			local config = _FacilityScoutPolicyLogic:GetScoutConfig(state.facilities.scout)
-			if self:CountActiveScoutJobs(state) >= config.slots then return { ok = false, code = "SCOUT_SLOTS_FULL", state = state } end
+			if self:CountActiveScoutJobs(state) >= config.slots then
+				return { ok = false, code = "SCOUT_SLOTS_FULL", state = state }
+			end
 			local usedSlots = {}
 			for id, activeJob in pairs(state.jobs) do
-				if id ~= "schemaVersion" and activeJob.kind == "SCOUT" and (activeJob.state == "RUNNING" or activeJob.state == "READY") then
+				if id ~= "schemaVersion"
+					and activeJob.kind == "SCOUT"
+					and (activeJob.state == "RUNNING"
+					or activeJob.state == "READY") then
 					usedSlots[activeJob.scoutSlotIndex or 0] = true
 				end
 			end
 			local requestedSlot = math.floor(tonumber(characterId) or 0)
-			if requestedSlot >= 1 and requestedSlot <= config.slots and usedSlots[requestedSlot] ~= true then scoutSlotIndex = requestedSlot end
-			if scoutSlotIndex == 0 then
-				for candidate = 1, config.slots do if usedSlots[candidate] ~= true then scoutSlotIndex = candidate break end end
+			if requestedSlot >= 1 and requestedSlot <= config.slots and usedSlots[requestedSlot] ~= true then
+				scoutSlotIndex = requestedSlot
 			end
-			if scoutSlotIndex == 0 then return { ok = false, code = "SCOUT_SLOTS_FULL", state = state } end
-		elseif kind == "HEAL_LIGHT" and character.injury.severity ~= "LIGHT" then return { ok = false, code = "INJURY_MISMATCH", state = state }
-		elseif kind == "HEAL_HEAVY" and character.injury.severity ~= "HEAVY" then return { ok = false, code = "INJURY_MISMATCH", state = state }
+			if scoutSlotIndex == 0 then
+				for candidate = 1, config.slots do
+					if usedSlots[candidate] ~= true then
+						scoutSlotIndex = candidate
+						break
+					end
+				end
+			end
+			if scoutSlotIndex == 0 then
+				return { ok = false, code = "SCOUT_SLOTS_FULL", state = state }
+			end
+		elseif kind == "HEAL_LIGHT" and character.injury.severity ~= "LIGHT" then
+		return { ok = false, code = "INJURY_MISMATCH", state = state }
+		elseif kind == "HEAL_HEAVY" and character.injury.severity ~= "HEAVY" then
+		return { ok = false, code = "INJURY_MISMATCH", state = state }
 		elseif kind == "PROMOTE" then
-		if character.level < _CharacterProgressionRepositoryLogic:GetMaxLevel() then return { ok = false, code = "LEVEL_REQUIRED", state = state } end
+		if character.level < _CharacterProgressionRepositoryLogic:GetMaxLevel() then
+			return { ok = false, code = "LEVEL_REQUIRED", state = state }
+		end
 			if character.promotion >= _CharacterLifecycleCatalogLogic:GetMaxPromotion() then
 				return { ok = false, code = "PROMOTION_MAX", state = state }
 			end
-		elseif kind == "RETIRE" and character.level < _CharacterProgressionRepositoryLogic:GetMaxLevel() then return { ok = false, code = "RETIRE_LEVEL_REQUIRED", state = state } end
+		elseif kind == "RETIRE" and character.level < _CharacterProgressionRepositoryLogic:GetMaxLevel() then
+		return { ok = false, code = "RETIRE_LEVEL_REQUIRED", state = state }
+	end
 		local rule = self:GetJobRuleForState(kind, state, character)
-		if rule == nil then return { ok = false, code = "JOB_KIND_INVALID", state = state } end
+		if rule == nil then
+			return { ok = false, code = "JOB_KIND_INVALID", state = state }
+		end
 		state.nextSequence += 1
 		local jobId = "JOB_" .. tostring(state.nextSequence)
 		state.jobs[jobId] = { jobId = jobId, kind = kind, characterId = kind == "SCOUT" and "" or characterId,
@@ -115,8 +164,12 @@ script FacilityJobDomainLogic extends Logic
 		-- Executes the preserved RefreshJob contract inside this bounded service.
 		state = _FacilityStatePolicyLogic:NormalizeState(state)
 		local job = state.jobs[jobId]
-		if job == nil then return { ok = false, code = "JOB_NOT_FOUND", state = state } end
-		if job.state == "RUNNING" and nowUtcMs >= job.completeAtUtcMs then job.state = "READY" end
+		if job == nil then
+			return { ok = false, code = "JOB_NOT_FOUND", state = state }
+		end
+		if job.state == "RUNNING" and nowUtcMs >= job.completeAtUtcMs then
+			job.state = "READY"
+		end
 		return { ok = true, code = "OK", state = state, job = job }
 	end
 
@@ -125,14 +178,25 @@ script FacilityJobDomainLogic extends Logic
 		-- Executes the preserved CancelJob contract inside this bounded service.
 		state = _FacilityStatePolicyLogic:NormalizeState(state)
 		local job = state.jobs[jobId]
-		if job == nil then return { ok = false, code = "JOB_NOT_FOUND", state = state } end
-		if job.cancelOperationId == operationId or job.state == "CANCELLED" then
-			return { ok = true, code = "OK", duplicate = true, refund = job.refundSnapshot or { schemaVersion = 1 }, job = job, state = state }
+		if job == nil then
+			return { ok = false, code = "JOB_NOT_FOUND", state = state }
 		end
-		if job.state ~= "RUNNING" and job.state ~= "READY" then return { ok = false, code = "JOB_NOT_CANCELLABLE", state = state, job = job } end
+		if job.cancelOperationId == operationId or job.state == "CANCELLED" then
+			return { ok = true,
+				code = "OK",
+				duplicate = true,
+				refund = job.refundSnapshot or { schemaVersion = 1 },
+				job = job,
+				state = state }
+		end
+		if job.state ~= "RUNNING" and job.state ~= "READY" then
+			return { ok = false, code = "JOB_NOT_CANCELLABLE", state = state, job = job }
+		end
 		local refund = { schemaVersion = 1 }
 		for key, amount in pairs(job.costSnapshot or {}) do
-			if key ~= "schemaVersion" then refund[key] = math.floor(amount * (job.refundRate or 0)) end
+			if key ~= "schemaVersion" then
+				refund[key] = math.floor(amount * (job.refundRate or 0))
+			end
 		end
 		job.state = "CANCELLED"
 		job.cancelOperationId = operationId
@@ -144,14 +208,22 @@ script FacilityJobDomainLogic extends Logic
 	method table ClaimJob(table state, table characters, string jobId, integer nowUtcMs, string operationId)
 		-- Executes the preserved ClaimJob contract inside this bounded service.
 		local refreshed = self:RefreshJob(state, jobId, nowUtcMs)
-		if not refreshed.ok then return refreshed end
+		if not refreshed.ok then
+			return refreshed
+		end
 		local job = refreshed.job
-		if job.claimOperationId == operationId or job.state == "CLAIMED" then return { ok = true, code = "OK", duplicate = true, state = state, job = job } end
-		if job.state ~= "READY" then return { ok = false, code = "JOB_NOT_READY", state = state, job = job } end
+		if job.claimOperationId == operationId or job.state == "CLAIMED" then
+			return { ok = true, code = "OK", duplicate = true, state = state, job = job }
+		end
+		if job.state ~= "READY" then
+			return { ok = false, code = "JOB_NOT_READY", state = state, job = job }
+		end
 		local character = _FacilityTrainingPolicyLogic:NormalizeCharacter(characters[job.characterId])
 		if job.kind == "SCOUT" then
 			local created = _FacilityScoutPolicyLogic:BuildScoutCharacter(state, characters, job.seed, job.jobId)
-			if created == nil then return { ok = false, code = "SCOUT_GENERATION_DATA_INVALID", state = state, job = job } end
+			if created == nil then
+				return { ok = false, code = "SCOUT_GENERATION_DATA_INVALID", state = state, job = job }
+			end
 			characters[created.characterId] = created
 			job.characterId = created.characterId
 			job.result = { characterId = created.characterId, displayName = created.displayName,
@@ -163,10 +235,14 @@ script FacilityJobDomainLogic extends Logic
 			log("DE-SCOUT RECRUIT_CREATED job=" .. job.jobId .. " character=" .. created.characterId
 				.. " name=" .. created.displayName .. " potential=" .. tostring(created.potential))
 		elseif job.kind == "HEAL_LIGHT" or job.kind == "HEAL_HEAVY" then
-			if character == nil then return { ok = false, code = "CHARACTER_NOT_FOUND", state = state, job = job } end
+			if character == nil then
+				return { ok = false, code = "CHARACTER_NOT_FOUND", state = state, job = job }
+			end
 			character.injury = { severity = "NONE", healCompleteAtUtcMs = 0 }
 		elseif job.kind == "PROMOTE" then
-			if character == nil then return { ok = false, code = "CHARACTER_NOT_FOUND", state = state, job = job } end
+			if character == nil then
+				return { ok = false, code = "CHARACTER_NOT_FOUND", state = state, job = job }
+			end
 			local lifecycleRule = _CharacterLifecycleCatalogLogic:GetLifecycleRule()
 		local maximumUniqueSkillLevel = _SkillGrowthRuleCatalogLogic:GetMaximumPowerScoreLevel("UNIQUE_LEVEL")
 			if lifecycleRule == nil or maximumUniqueSkillLevel < 1 then
@@ -183,7 +259,9 @@ script FacilityJobDomainLogic extends Logic
 			if requiredExp > 0 and character.exp >= requiredExp then
 				character.exp -= requiredExp
 				character.level = 2
-				character.pendingLevelUps = character.pendingLevelUps or { schemaVersion = 1, count = 0, offersById = { schemaVersion = 1 } }
+				character.pendingLevelUps = character.pendingLevelUps or { schemaVersion = 1,
+					count = 0,
+					offersById = { schemaVersion = 1 } }
 				character.pendingLevelUps.offersById = character.pendingLevelUps.offersById or { schemaVersion = 1 }
 				local offerId = "promotion-overflow:" .. job.jobId .. ":2"
 				if character.pendingLevelUps.offersById[offerId] == nil then
@@ -203,7 +281,9 @@ script FacilityJobDomainLogic extends Logic
 				currentTag = character.personalityTag or "", candidateTag = candidateTag, operationId = "" }
 			job.result = { promotion = character.promotion, personalityCandidate = candidateTag }
 		elseif job.kind == "RETIRE" then
-			if character == nil then return { ok = false, code = "CHARACTER_NOT_FOUND", state = state, job = job } end
+			if character == nil then
+				return { ok = false, code = "CHARACTER_NOT_FOUND", state = state, job = job }
+			end
 			local assignedInstructorId = state.assignments[character.characterId] or character.instructorId or ""
 			if assignedInstructorId ~= "" and state.instructors[assignedInstructorId] ~= nil
 				and state.instructors[assignedInstructorId].assignedCharacterId == character.characterId then
@@ -219,7 +299,9 @@ script FacilityJobDomainLogic extends Logic
 				local instructorId = "INST_" .. character.characterId
 				local tendencyCandidates = _FacilityTrainingPolicyLogic:FindInstructorTendencies(character)
 				state.instructors[instructorId] = { instructorId = instructorId, sourceCharacterId = character.characterId,
-					grade = _FacilityTrainingPolicyLogic:GetInstructorGrade(character.ability), tendency = tendencyCandidates[1], tendencyCandidates = tendencyCandidates,
+					grade = _FacilityTrainingPolicyLogic:GetInstructorGrade(character.ability),
+						tendency = tendencyCandidates[1],
+						tendencyCandidates = tendencyCandidates,
 					inheritedSkillId = job.legacySkillId or "",
 					inheritedSkillLevel = job.legacySkillLevel or 0,
 					inheritedOriginInstructorId = job.legacyOriginInstructorId or "",

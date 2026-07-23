@@ -33,14 +33,19 @@ script TransferMarketStorageLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method boolean IsDurableRelease()
+		-- Returns whether the current state satisfies the durable release condition.
 		return Environment:IsPublishedPlay()
 	end
 
 	@ExecSpace("ServerOnly")
 	method boolean EnsurePolicy()
 		-- Storage addressing and retry tuning are infrastructure data, not market-domain balance rules.
-		if self.StorageName ~= "" and self.StateKey ~= "" and self.MaxCasRetries > 0 then return true end
-		if not _SharedStoragePolicyCatalogLogic:EnsureLoaded() then return false end
+		if self.StorageName ~= "" and self.StateKey ~= "" and self.MaxCasRetries > 0 then
+			return true
+		end
+		if not _SharedStoragePolicyCatalogLogic:EnsureLoaded() then
+			return false
+		end
 		self.StorageName = _SharedStoragePolicyCatalogLogic:GetString("MARKET_STORAGE_NAME")
 		self.StateKey = _SharedStoragePolicyCatalogLogic:GetString("MARKET_STATE_KEY")
 		self.MaxCasRetries = _SharedStoragePolicyCatalogLogic:GetInteger("MARKET_MAX_CAS_RETRIES")
@@ -49,14 +54,20 @@ script TransferMarketStorageLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method integer GetMaxCasRetries()
+		-- Returns max cas retries for the current caller.
 		return self:EnsurePolicy() and self.MaxCasRetries or 0
 	end
 
 	@ExecSpace("ServerOnly")
 	method any CopyValue(any value)
-		if type(value) ~= "table" then return value end
+		-- Builds value from validated input without changing authority.
+		if type(value) ~= "table" then
+			return value
+		end
 		local result = {}
-		for key, child in pairs(value) do result[key] = self:CopyValue(child) end
+		for key, child in pairs(value) do
+			result[key] = self:CopyValue(child)
+		end
 		return result
 	end
 
@@ -65,7 +76,9 @@ script TransferMarketStorageLogic extends Logic
 		-- A storage read never leaks its mutable backing object to a domain service.
 		-- Structural copy also preserves empty tables in Maker, where JSON round-trips are unsafe.
 		local result = {}
-		for key, child in pairs(value) do result[key] = self:CopyValue(child) end
+		for key, child in pairs(value) do
+			result[key] = self:CopyValue(child)
+		end
 		return result
 	end
 
@@ -79,14 +92,16 @@ script TransferMarketStorageLogic extends Logic
 		end
 		if not self:IsDurableRelease() then
 			if self.MakerState == nil then
-				if initialState == nil then return { ok = false, code = "MARKET_STORAGE_MISSING", durable = false } end
+				if initialState == nil then
+					return { ok = false, code = "MARKET_STORAGE_MISSING", durable = false }
+				end
 				self.MakerState = self:CloneJsonTable(initialState)
 				self.MakerRevision += 1
 			end
 			return { ok = true, code = "OK", state = self:CloneJsonTable(self.MakerState),
 				token = tostring(self.MakerRevision), durable = false }
 		end
-		
+
 		local storage = _DataStorageService:GetGlobalDataStorage(self.StorageName)
 		local code, raw = storage:GetAndWait(self.StateKey)
 		local missingCode = self:DataStorageMissingCode()
@@ -95,7 +110,9 @@ script TransferMarketStorageLogic extends Logic
 			return { ok = false, code = "MARKET_STORAGE_LOAD_" .. tostring(code), retryable = true, durable = true }
 		end
 		if code == missingCode then
-			if initialState == nil then return { ok = false, code = "MARKET_STORAGE_MISSING", durable = true } end
+			if initialState == nil then
+				return { ok = false, code = "MARKET_STORAGE_MISSING", durable = true }
+			end
 			local encoded = _HttpService:JSONEncode(initialState)
 			local initCode = storage:SetAndWait(self.StateKey, encoded)
 			if initCode ~= 0 and initCode ~= conflictCode then
@@ -107,9 +124,13 @@ script TransferMarketStorageLogic extends Logic
 			end
 			raw = readRaw
 		end
-		if raw == nil or raw == "" then return { ok = false, code = "MARKET_STORAGE_EMPTY", durable = true } end
+		if raw == nil or raw == "" then
+			return { ok = false, code = "MARKET_STORAGE_EMPTY", durable = true }
+		end
 		local decoded = _HttpService:JSONDecode(raw)
-		if type(decoded) ~= "table" then return { ok = false, code = "MARKET_STORAGE_INVALID", durable = true } end
+		if type(decoded) ~= "table" then
+			return { ok = false, code = "MARKET_STORAGE_INVALID", durable = true }
+		end
 		return { ok = true, code = "OK", state = decoded, token = raw, durable = true }
 	end
 
@@ -121,7 +142,9 @@ script TransferMarketStorageLogic extends Logic
 			return { ok = false, code = "MARKET_STORAGE_POLICY_NOT_READY", retryable = false,
 				durable = self:IsDurableRelease() }
 		end
-		if nextState == nil then return { ok = false, code = "MARKET_STORAGE_STATE_INVALID", durable = self:IsDurableRelease() } end
+		if nextState == nil then
+			return { ok = false, code = "MARKET_STORAGE_STATE_INVALID", durable = self:IsDurableRelease() }
+		end
 		if not self:IsDurableRelease() then
 			if expectedToken ~= tostring(self.MakerRevision) then
 				return { ok = false, code = "MARKET_STORAGE_CONFLICT", conflict = true, retryable = true, durable = false }
@@ -131,8 +154,13 @@ script TransferMarketStorageLogic extends Logic
 			return { ok = true, code = "OK", token = tostring(self.MakerRevision), durable = false }
 		end
 		local storage = _DataStorageService:GetGlobalDataStorage(self.StorageName)
-		local updateCode, updateToken = storage:UpdateAndWait(self.StateKey, expectedToken, _HttpService:JSONEncode(nextState))
-		if updateCode == 0 then return { ok = true, code = "OK", durable = true } end
+		local updateCode,
+			updateToken = storage:UpdateAndWait(self.StateKey,
+			expectedToken,
+			_HttpService:JSONEncode(nextState))
+		if updateCode == 0 then
+			return { ok = true, code = "OK", durable = true }
+		end
 		if updateCode == self:DataStorageConflictCode() then
 			return { ok = false, code = "MARKET_STORAGE_CONFLICT", conflict = true, retryable = true, durable = true }
 		end

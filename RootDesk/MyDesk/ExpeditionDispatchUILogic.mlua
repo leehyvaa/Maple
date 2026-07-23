@@ -125,6 +125,7 @@ script ExpeditionDispatchUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void OnBeginPlay()
+		-- Initializes expedition dispatch ui logic and its owned runtime resources.
 		self.ScreenRoot.Enable = false
 		self.Handlers = {}
 		self.MemberButtons = {}
@@ -133,9 +134,10 @@ script ExpeditionDispatchUILogic extends Logic
 		self.MemberStateEntities = {}
 		self.RosterCharacters = {}
 		self.SelectedMemberIds = {}
-		self.MembersStep = _EntityService:GetEntityByPath("/ui/ExpeditionDispatchUI/ScreenRoot/Window/Content/MembersStep")
-		self.SelectionTextEntity = _EntityService:GetEntityByPath("/ui/ExpeditionDispatchUI/ScreenRoot/Window/Content/MembersStep/SelectionText")
-		self.ConfirmMembersEntity = _EntityService:GetEntityByPath("/ui/ExpeditionDispatchUI/ScreenRoot/Window/Content/MembersStep/ConfirmMembersButton")
+		local membersStepPath = "/ui/ExpeditionDispatchUI/ScreenRoot/Window/Content/MembersStep"
+		self.MembersStep = _EntityService:GetEntityByPath(membersStepPath)
+		self.SelectionTextEntity = _EntityService:GetEntityByPath(membersStepPath .. "/SelectionText")
+		self.ConfirmMembersEntity = _EntityService:GetEntityByPath(membersStepPath .. "/ConfirmMembersButton")
 		local detailPath = "/ui/ExpeditionDispatchUI/ScreenRoot/Window/Content/MembersStep/SelectedDetailPanel"
 		self.DetailAvatarEntity = _EntityService:GetEntityByPath(detailPath .. "/DetailAvatar")
 		self.DetailNameEntity = _EntityService:GetEntityByPath(detailPath .. "/NameLevelText")
@@ -143,10 +145,14 @@ script ExpeditionDispatchUILogic extends Logic
 		self.DetailStatsEntity = _EntityService:GetEntityByPath(detailPath .. "/StatsText")
 		self.DetailEquipmentEntity = _EntityService:GetEntityByPath(detailPath .. "/EquipmentText")
 		self.EquipmentChangeEntity = _EntityService:GetEntityByPath(detailPath .. "/EquipmentChangeButton")
-		if isvalid(self.DetailAvatarEntity) then self.DetailAvatarEntity.Enable = false end
+		if isvalid(self.DetailAvatarEntity) then
+			self.DetailAvatarEntity.Enable = false
+		end
 		self.Handlers.members = {}
 		for index = 1, 30 do
-			local path = "/ui/ExpeditionDispatchUI/ScreenRoot/Window/Content/MembersStep/MemberScroll/MemberButton" .. string.format("%02d", index)
+			local path = "/ui/ExpeditionDispatchUI/ScreenRoot/Window/Content/MembersStep/MemberScroll/MemberButton"
+				.. string.format("%02d",
+				index)
 			local entity = _EntityService:GetEntityByPath(path)
 			if isvalid(entity) then
 				local memberIndex = index
@@ -154,7 +160,9 @@ script ExpeditionDispatchUILogic extends Logic
 				self.MemberAvatarEntities[index] = _EntityService:GetEntityByPath(path .. "/Avatar")
 				self.MemberNameEntities[index] = _EntityService:GetEntityByPath(path .. "/NameLevelText")
 				self.MemberStateEntities[index] = _EntityService:GetEntityByPath(path .. "/StateBadge")
-				if isvalid(self.MemberAvatarEntities[index]) then self.MemberAvatarEntities[index].Enable = false end
+				if isvalid(self.MemberAvatarEntities[index]) then
+					self.MemberAvatarEntities[index].Enable = false
+				end
 				self.Handlers.members[index] = entity:ConnectEvent(ButtonClickEvent, function() self:ToggleMember(memberIndex) end)
 			end
 		end
@@ -162,18 +170,26 @@ script ExpeditionDispatchUILogic extends Logic
 		self.Handlers.close = self.CloseButton.Entity:ConnectEvent(ButtonClickEvent, self.Close)
 		self.Handlers.back = self.BackButton.Entity:ConnectEvent(ButtonClickEvent, self.Back)
 		self.Handlers.lower = self.LowerButton.Entity:ConnectEvent(ButtonClickEvent, function() self:SelectGrade("LOWER") end)
-		self.Handlers.intermediate = self.IntermediateButton.Entity:ConnectEvent(ButtonClickEvent, function() self:SelectGrade("INTERMEDIATE") end)
+		self.Handlers.intermediate = self.IntermediateButton.Entity:ConnectEvent(ButtonClickEvent,
+			function() self:SelectGrade("INTERMEDIATE") end)
 		self.Handlers.upper = self.UpperButton.Entity:ConnectEvent(ButtonClickEvent, function() self:SelectGrade("UPPER") end)
-		self.Handlers.highest = self.HighestButton.Entity:ConnectEvent(ButtonClickEvent, function() self:SelectGrade("HIGHEST") end)
-		self.Handlers.dungeon1 = self.Dungeon1Button.Entity:ConnectEvent(ButtonClickEvent, function() self:SelectDungeon(1) end)
-		self.Handlers.dungeon2 = self.Dungeon2Button.Entity:ConnectEvent(ButtonClickEvent, function() self:SelectDungeon(2) end)
-		self.Handlers.dungeon3 = self.Dungeon3Button.Entity:ConnectEvent(ButtonClickEvent, function() self:SelectDungeon(3) end)
+		self.Handlers.highest = self.HighestButton.Entity:ConnectEvent(ButtonClickEvent,
+			function() self:SelectGrade("HIGHEST") end)
+		self.Handlers.dungeon1 = self.Dungeon1Button.Entity:ConnectEvent(ButtonClickEvent,
+			function() self:SelectDungeon(1) end)
+		self.Handlers.dungeon2 = self.Dungeon2Button.Entity:ConnectEvent(ButtonClickEvent,
+			function() self:SelectDungeon(2) end)
+		self.Handlers.dungeon3 = self.Dungeon3Button.Entity:ConnectEvent(ButtonClickEvent,
+			function() self:SelectDungeon(3) end)
 		self.Handlers.squad1 = self.Squad1Button.Entity:ConnectEvent(ButtonClickEvent, function() self:SelectSquad(1) end)
 		self.Handlers.squad2 = self.Squad2Button.Entity:ConnectEvent(ButtonClickEvent, function() self:SelectSquad(2) end)
 		self.Handlers.squad3 = self.Squad3Button.Entity:ConnectEvent(ButtonClickEvent, function() self:SelectSquad(3) end)
-		self.Handlers.formation1 = self.Formation1Button.Entity:ConnectEvent(ButtonClickEvent, function() self:OpenFormation(1) end)
-		self.Handlers.formation2 = self.Formation2Button.Entity:ConnectEvent(ButtonClickEvent, function() self:OpenFormation(2) end)
-		self.Handlers.formation3 = self.Formation3Button.Entity:ConnectEvent(ButtonClickEvent, function() self:OpenFormation(3) end)
+		self.Handlers.formation1 = self.Formation1Button.Entity:ConnectEvent(ButtonClickEvent,
+			function() self:OpenFormation(1) end)
+		self.Handlers.formation2 = self.Formation2Button.Entity:ConnectEvent(ButtonClickEvent,
+			function() self:OpenFormation(2) end)
+		self.Handlers.formation3 = self.Formation3Button.Entity:ConnectEvent(ButtonClickEvent,
+			function() self:OpenFormation(3) end)
 		self.Handlers.manual = self.ManualButton.Entity:ConnectEvent(ButtonClickEvent, self.StartManual)
 		self.Handlers.auto = self.AutoButton.Entity:ConnectEvent(ButtonClickEvent, self.StartAuto)
 		if isvalid(self.ConfirmMembersEntity) then
@@ -186,8 +202,11 @@ script ExpeditionDispatchUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method any GetBridge()
+		-- Returns bridge for the current caller.
 		local player = _UserService.LocalPlayer
-		if not isvalid(player) then return nil end
+		if not isvalid(player) then
+			return nil
+		end
 		return player:GetComponent("script.GameRequestBridgeComponent")
 	end
 
@@ -208,12 +227,18 @@ script ExpeditionDispatchUILogic extends Logic
 		self.AwaitingRefreshLoad = false
 		self.AvatarWarmSerial += 1
 		self.DetailAvatarSerial += 1
-		if isvalid(self.DetailAvatarEntity) then self.DetailAvatarEntity.Enable = false end
+		if isvalid(self.DetailAvatarEntity) then
+			self.DetailAvatarEntity.Enable = false
+		end
 		self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.dispatch.001")
 		self:SetStep("SQUADS")
-		if self.AutoCountdownTimerId > 0 then _TimerService:ClearTimer(self.AutoCountdownTimerId) end
+		if self.AutoCountdownTimerId > 0 then
+			_TimerService:ClearTimer(self.AutoCountdownTimerId)
+		end
 		self.AutoCountdownTimerId = _TimerService:SetTimerRepeat(function()
-			if not self.SessionActive or self.CurrentStep ~= "SQUADS" or self.Snapshot == nil then return end
+			if not self.SessionActive or self.CurrentStep ~= "SQUADS" or self.Snapshot == nil then
+				return
+			end
 			local nowUtcMs = DateTime.UtcNow.Elapsed
 			for key, job in pairs(self.Snapshot.pendingJobs or {}) do
 				if key ~= "schemaVersion" and job.jobType == "AUTO_EXPLORATION"
@@ -237,8 +262,11 @@ script ExpeditionDispatchUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method boolean LoadCatalog()
+		-- Updates client presentation state for load catalog.
 		local rows = self.Snapshot ~= nil and self.Snapshot.dungeons or nil
-		if rows == nil or #rows < 1 then return false end
+		if rows == nil or #rows < 1 then
+			return false
+		end
 		self.CatalogByGrade = { LOWER = {}, INTERMEDIATE = {}, UPPER = {}, HIGHEST = {} }
 		for _, dungeon in ipairs(rows) do
 			local grade = dungeon.grade
@@ -257,25 +285,38 @@ script ExpeditionDispatchUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method table GetSquad(integer index)
-		if self.Snapshot == nil then return nil end
+		-- Returns squad for the current caller.
+		if self.Snapshot == nil then
+			return nil
+		end
 		return (self.Snapshot.squads or {})[index]
 	end
 
 	@ExecSpace("ClientOnly")
 	method table FindAutoJob(string squadId)
-		if self.Snapshot == nil then return nil end
+		-- Returns auto job for the current caller.
+		if self.Snapshot == nil then
+			return nil
+		end
 		for key, job in pairs(self.Snapshot.pendingJobs or {}) do
 			if key ~= "schemaVersion" and job.jobType == "AUTO_EXPLORATION" and job.snapshot ~= nil
-				and job.snapshot.squadId == squadId then return job end
+				and job.snapshot.squadId == squadId then
+				return job
+			end
 		end
 		return nil
 	end
 
 	@ExecSpace("ClientOnly")
 	method table GetManualRun()
+		-- Returns manual run for the current caller.
 		local active = self.Snapshot ~= nil and self.Snapshot.activeRun or nil
-		if active == nil or active.run == nil then return nil end
-		if active.state ~= "ACTIVE_WAITING_INPUT" and active.state ~= "FINISHED_UNCLAIMED" then return nil end
+		if active == nil or active.run == nil then
+			return nil
+		end
+		if active.state ~= "ACTIVE_WAITING_INPUT" and active.state ~= "FINISHED_UNCLAIMED" then
+			return nil
+		end
 		return active.run
 	end
 
@@ -292,24 +333,31 @@ script ExpeditionDispatchUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method string MemberSummary(table squad)
 		-- Summarizes the number of characters assigned to a squad.
-		if squad == nil then return _PresentationCopyCatalogLogic:Text("ui.dispatch.006") end
+		if squad == nil then
+			return _PresentationCopyCatalogLogic:Text("ui.dispatch.006")
+		end
 		local members = squad.memberIds or {}
-		if #members == 0 then return _PresentationCopyCatalogLogic:Text("ui.dispatch.006") end
+		if #members == 0 then
+			return _PresentationCopyCatalogLogic:Text("ui.dispatch.006")
+		end
 		return tostring(#members) .. _PresentationCopyCatalogLogic:Text("ui.dispatch.007")
 	end
 
 	@ExecSpace("ClientOnly")
 	method boolean IsCharacterLockingJob(table job)
+		-- Returns whether the current state satisfies the character locking job condition.
 		return _ExpeditionDispatchSelectionPolicyLogic:IsCharacterLockingJob(job)
 	end
 
 	@ExecSpace("ClientOnly")
 	method string GetSquadJobLockReason(table squad)
+		-- Returns squad job lock reason for the current caller.
 		return _ExpeditionDispatchSelectionPolicyLogic:GetSquadJobLockReason(self.Snapshot, squad)
 	end
 
 	@ExecSpace("ClientOnly")
 	method void RenderSquadOverview()
+		-- Updates client presentation state for render squad overview.
 		local manual = self:GetManualRun()
 		self.ManualOccupied = manual ~= nil
 		self.ManualSquadId = manual ~= nil and (manual.squadId or self.Snapshot.activeSquadId) or ""
@@ -337,17 +385,27 @@ script ExpeditionDispatchUILogic extends Logic
 				elseif lockReason ~= "" then
 					status = _PresentationCopyCatalogLogic:Text("ui.dispatch.012")
 				end
-				self:SetButtonText(button, tostring(index) .. _PresentationCopyCatalogLogic:Text("ui.dispatch.013") .. status .. "\n" .. self:MemberSummary(squad))
+				self:SetButtonText(button,
+					tostring(index)
+						.. _PresentationCopyCatalogLogic:Text("ui.dispatch.013")
+						.. status
+						.. "\n"
+						.. self:MemberSummary(squad))
 			end
 		end
 		self.DetailText.Text = _PresentationCopyCatalogLogic:Text("ui.dispatch.014")
-		self.StatusText.Text = self.ManualOccupied and _PresentationCopyCatalogLogic:Text("ui.dispatch.015") or _PresentationCopyCatalogLogic:Text("ui.dispatch.016")
+		self.StatusText.Text = self.ManualOccupied
+			and _PresentationCopyCatalogLogic:Text("ui.dispatch.015")
+			or _PresentationCopyCatalogLogic:Text("ui.dispatch.016")
 	end
 
 	@ExecSpace("ClientOnly")
 	method void SelectSquad(integer index)
+		-- Updates client presentation state for select squad.
 		local squad = self:GetSquad(index)
-		if squad == nil then return end
+		if squad == nil then
+			return
+		end
 		self.SelectedSquadId = squad.squadId
 		if self.ManualSquadId == squad.squadId then
 			local run = self:GetManualRun()
@@ -374,8 +432,11 @@ script ExpeditionDispatchUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void OpenFormation(integer index)
+		-- Opens formation in the owning client UI surface.
 		local squad = self:GetSquad(index)
-		if squad == nil then return end
+		if squad == nil then
+			return
+		end
 		self.SessionActive = false
 		self.ScreenRoot.Enable = false
 		_UIScreenStateLogic:Navigate("OPEN_SQUAD_FORMATION", _HttpService:JSONEncode({ squadId = squad.squadId }))
@@ -383,51 +444,94 @@ script ExpeditionDispatchUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void OpenManualForRun(table run)
-		if run == nil then return end
+		-- Opens manual for run in the owning client UI surface.
+		if run == nil then
+			return
+		end
 		self.SessionActive = false
 		self.ScreenRoot.Enable = false
 		_UIScreenStateLogic:Navigate("OPEN_MANUAL", _HttpService:JSONEncode({ squadId = self.SelectedSquadId,
-			dungeonId = run.dungeonId or "DUN_LOW_FOREST", dungeonName = run.dungeonName or _PresentationCopyCatalogLogic:Text("ui.dispatch.017") }))
+			dungeonId = run.dungeonId or "DUN_LOW_FOREST",
+				dungeonName = run.dungeonName or _PresentationCopyCatalogLogic:Text("ui.dispatch.017") }))
 	end
 
 	@ExecSpace("ClientOnly")
 	method void SelectGrade(string grade)
-		if self.CatalogByGrade == nil or self.CatalogByGrade[grade] == nil then return end
+		-- Updates client presentation state for select grade.
+		if self.CatalogByGrade == nil or self.CatalogByGrade[grade] == nil then
+			return
+		end
 		local changedGrade = self.SelectedGrade ~= grade or self.VisibleDungeons == nil
 		self.SelectedGrade = grade
 		local bucket = self.CatalogByGrade[grade]
 		local dungeonButtons = { self.Dungeon1Button, self.Dungeon2Button, self.Dungeon3Button }
 		local pageSize = #dungeonButtons
 		self.DungeonPageCount = math.max(1, math.ceil(#bucket / pageSize))
-		if changedGrade then self.DungeonPage = 1
-		else self.DungeonPage = (self.DungeonPage % self.DungeonPageCount) + 1 end
+		if changedGrade then
+			self.DungeonPage = 1
+		else
+			self.DungeonPage = (self.DungeonPage % self.DungeonPageCount) + 1
+		end
 		self.VisibleDungeons = {}
 		local firstIndex = (self.DungeonPage - 1) * pageSize + 1
-		for index = firstIndex, math.min(#bucket, firstIndex + pageSize - 1) do table.insert(self.VisibleDungeons, bucket[index]) end
+		for index = firstIndex, math.min(#bucket, firstIndex + pageSize - 1) do
+			table.insert(self.VisibleDungeons, bucket[index])
+		end
 		self.SelectedDungeon = nil
 		local pageSuffix = " " .. tostring(self.DungeonPage) .. "/" .. tostring(self.DungeonPageCount)
-		self:SetButtonText(self.LowerButton, grade == "LOWER" and (_PresentationCopyCatalogLogic:Text("ui.dispatch.018") .. pageSuffix) or _PresentationCopyCatalogLogic:Text("ui.dispatch.019"))
-		self:SetButtonText(self.IntermediateButton, grade == "INTERMEDIATE" and (_PresentationCopyCatalogLogic:Text("ui.dispatch.020") .. pageSuffix) or _PresentationCopyCatalogLogic:Text("ui.dispatch.021"))
-		self:SetButtonText(self.UpperButton, grade == "UPPER" and (_PresentationCopyCatalogLogic:Text("ui.dispatch.022") .. pageSuffix) or _PresentationCopyCatalogLogic:Text("ui.dispatch.023"))
-		self:SetButtonText(self.HighestButton, grade == "HIGHEST" and (_PresentationCopyCatalogLogic:Text("ui.dispatch.024") .. pageSuffix) or _PresentationCopyCatalogLogic:Text("ui.dispatch.025"))
-		for index, button in ipairs(dungeonButtons) do self:RenderDungeonButton(button, index) end
+		self:SetButtonText(self.LowerButton,
+			grade == "LOWER"
+				and (_PresentationCopyCatalogLogic:Text("ui.dispatch.018")
+				.. pageSuffix)
+				or _PresentationCopyCatalogLogic:Text("ui.dispatch.019"))
+		self:SetButtonText(self.IntermediateButton,
+			grade == "INTERMEDIATE"
+				and (_PresentationCopyCatalogLogic:Text("ui.dispatch.020")
+				.. pageSuffix)
+				or _PresentationCopyCatalogLogic:Text("ui.dispatch.021"))
+		self:SetButtonText(self.UpperButton,
+			grade == "UPPER"
+				and (_PresentationCopyCatalogLogic:Text("ui.dispatch.022")
+				.. pageSuffix)
+				or _PresentationCopyCatalogLogic:Text("ui.dispatch.023"))
+		self:SetButtonText(self.HighestButton,
+			grade == "HIGHEST"
+				and (_PresentationCopyCatalogLogic:Text("ui.dispatch.024")
+				.. pageSuffix)
+				or _PresentationCopyCatalogLogic:Text("ui.dispatch.025"))
+		for index, button in ipairs(dungeonButtons) do
+			self:RenderDungeonButton(button, index)
+		end
 		self.DetailText.Text = _PresentationCopyCatalogLogic:Text("ui.dispatch.026")
 	end
 
 	@ExecSpace("ClientOnly")
 	method void RenderDungeonButton(ButtonComponent button, integer index)
+		-- Updates client presentation state for render dungeon button.
 		local dungeon = self.VisibleDungeons[index]
 		button.Entity.Enable = dungeon ~= nil
-		if dungeon == nil then return end
-		local themes = { FOREST = _PresentationCopyCatalogLogic:Text("ui.dispatch.027"), LAVA = _PresentationCopyCatalogLogic:Text("ui.dispatch.028"), SNOW = _PresentationCopyCatalogLogic:Text("ui.dispatch.029"), RUINS = _PresentationCopyCatalogLogic:Text("ui.dispatch.030"), UNDERWATER = _PresentationCopyCatalogLogic:Text("ui.dispatch.031") }
+		if dungeon == nil then
+			return
+		end
+		local themes = { FOREST = _PresentationCopyCatalogLogic:Text("ui.dispatch.027"),
+			LAVA = _PresentationCopyCatalogLogic:Text("ui.dispatch.028"),
+			SNOW = _PresentationCopyCatalogLogic:Text("ui.dispatch.029"),
+			RUINS = _PresentationCopyCatalogLogic:Text("ui.dispatch.030"),
+			UNDERWATER = _PresentationCopyCatalogLogic:Text("ui.dispatch.031") }
 		self:SetButtonText(button, dungeon.dungeonName .. "\n" .. tostring(themes[dungeon.themeId] or dungeon.themeId)
-			.. " · " .. tostring(dungeon.nodeCount) .. _PresentationCopyCatalogLogic:Text("ui.dispatch.032") .. tostring(dungeon.recommendedPower))
+				.. " · "
+				.. tostring(dungeon.nodeCount)
+				.. _PresentationCopyCatalogLogic:Text("ui.dispatch.032")
+				.. tostring(dungeon.recommendedPower))
 	end
 
 	@ExecSpace("ClientOnly")
 	method void SelectDungeon(integer index)
+		-- Updates client presentation state for select dungeon.
 		local dungeon = self.VisibleDungeons ~= nil and self.VisibleDungeons[index] or nil
-		if dungeon == nil then return end
+		if dungeon == nil then
+			return
+		end
 		self.SelectedDungeon = dungeon
 		self.SelectedMemberIds = {}
 		self:SetStep("MEMBERS")
@@ -435,46 +539,55 @@ script ExpeditionDispatchUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void RebuildRosterCharacters()
+		-- Updates client presentation state for rebuild roster characters.
 		self.RosterCharacters = _ExpeditionDispatchSelectionPolicyLogic:BuildRosterCharacters(self.Snapshot)
 	end
 
 	@ExecSpace("ClientOnly")
 	method table FindRosterCharacter(string characterId)
+		-- Returns roster character for the current caller.
 		return _ExpeditionDispatchSelectionPolicyLogic:FindRosterCharacter(self.Snapshot, characterId)
 	end
 
 	@ExecSpace("ClientOnly")
 	method string CharacterName(table character)
+		-- Updates client presentation state for character name.
 		return _ExpeditionDispatchSelectionPolicyLogic:CharacterName(character)
 	end
 
 	@ExecSpace("ClientOnly")
 	method boolean ContainsMember(string characterId)
+		-- Updates client presentation state for contains member.
 		return _ExpeditionDispatchSelectionPolicyLogic:ContainsMember(self.SelectedMemberIds, characterId)
 	end
 
 	@ExecSpace("ClientOnly")
 	method string CharacterLockLabel(table character)
+		-- Updates client presentation state for character lock label.
 		return _ExpeditionDispatchSelectionPolicyLogic:CharacterLockLabel(self.Snapshot, character)
 	end
 
 	@ExecSpace("ClientOnly")
 	method string InjuryLabel(string severity)
+		-- Updates client presentation state for injury label.
 		return _ExpeditionDispatchSelectionPolicyLogic:InjuryLabel(severity)
 	end
 
 	@ExecSpace("ClientOnly")
 	method string EquipmentDisplayName(table item)
+		-- Updates client presentation state for equipment display name.
 		return _ExpeditionDispatchSelectionPolicyLogic:EquipmentDisplayName(item)
 	end
 
 	@ExecSpace("ClientOnly")
 	method string DisplayEquippedItem(string itemId)
+		-- Updates client presentation state for display equipped item.
 		return _ExpeditionDispatchSelectionPolicyLogic:DisplayEquippedItem(self.Snapshot, itemId)
 	end
 
 	@ExecSpace("ClientOnly")
 	method void ApplyRosterAvatars()
+		-- Updates client presentation state for apply roster avatars.
 		self:RebuildRosterCharacters()
 		_ExpeditionDispatchRosterPresenterLogic:ApplyRosterAvatars(
 			self.RosterCharacters, self.MemberAvatarEntities)
@@ -482,18 +595,29 @@ script ExpeditionDispatchUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void WarmRosterAvatars()
-		if self.Snapshot == nil then return end
+		-- Updates client presentation state for warm roster avatars.
+		if self.Snapshot == nil then
+			return
+		end
 		self.AvatarWarmSerial += 1
 		local requestSerial = self.AvatarWarmSerial
 		_ExpeditionDispatchRosterPresenterLogic:HideRosterAvatars(self.MemberAvatarEntities)
 		_AvatarAppearanceUILogic:PreloadCharacters(self.Snapshot.characters, function(loaded)
-			if requestSerial ~= self.AvatarWarmSerial or not self.SessionActive then return end
+			if requestSerial ~= self.AvatarWarmSerial or not self.SessionActive then
+				return
+			end
 			self:ApplyRosterAvatars()
-			if not loaded then self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.dispatch.044") end
-			if self.AvatarRevealTimerId > 0 then _TimerService:ClearTimer(self.AvatarRevealTimerId) end
+			if not loaded then
+				self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.dispatch.044")
+			end
+			if self.AvatarRevealTimerId > 0 then
+				_TimerService:ClearTimer(self.AvatarRevealTimerId)
+			end
 			self.AvatarRevealTimerId = _TimerService:SetTimerOnce(function()
 				self.AvatarRevealTimerId = 0
-				if requestSerial ~= self.AvatarWarmSerial or not self.SessionActive then return end
+				if requestSerial ~= self.AvatarWarmSerial or not self.SessionActive then
+					return
+				end
 				_ExpeditionDispatchRosterPresenterLogic:RevealRosterAvatars(
 					self.RosterCharacters, self.MemberAvatarEntities)
 			end, _UIPresentationRuleCatalogLogic:GetNumber("DISPATCH_AVATAR_SETTLE_SECONDS"))
@@ -502,17 +626,28 @@ script ExpeditionDispatchUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void PrepareDetailAvatar(table character)
-		if not isvalid(self.DetailAvatarEntity) then return end
+		-- Updates client presentation state for prepare detail avatar.
+		if not isvalid(self.DetailAvatarEntity) then
+			return
+		end
 		self.DetailAvatarSerial += 1
 		local requestSerial = self.DetailAvatarSerial
 		self.DetailAvatarEntity.Enable = false
-		if character == nil or (character.renderAppearance == nil and character.appearance == nil) then return end
+		if character == nil or (character.renderAppearance == nil and character.appearance == nil) then
+			return
+		end
 		local appearance = character.renderAppearance or character.appearance
 		_AvatarAppearanceUILogic:PreloadAppearance(appearance, function(loaded)
-			if requestSerial ~= self.DetailAvatarSerial or not self.SessionActive then return end
-			if not loaded then return end
+			if requestSerial ~= self.DetailAvatarSerial or not self.SessionActive then
+				return
+			end
+			if not loaded then
+				return
+			end
 			_ExpeditionDispatchRosterPresenterLogic:ApplyDetailAvatar(self.DetailAvatarEntity, appearance)
-			if self.DetailAvatarTimerId > 0 then _TimerService:ClearTimer(self.DetailAvatarTimerId) end
+			if self.DetailAvatarTimerId > 0 then
+				_TimerService:ClearTimer(self.DetailAvatarTimerId)
+			end
 			self.DetailAvatarTimerId = _TimerService:SetTimerOnce(function()
 				self.DetailAvatarTimerId = 0
 				if requestSerial == self.DetailAvatarSerial and self.SessionActive and self.CurrentStep == "MEMBERS" then
@@ -524,6 +659,7 @@ script ExpeditionDispatchUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void RenderSelectedCharacterDetail(table character)
+		-- Updates client presentation state for render selected character detail.
 		local dto = _ExpeditionDispatchSelectionPolicyLogic:BuildCharacterDetail(self.Snapshot, character)
 		_ExpeditionDispatchRosterPresenterLogic:ApplyCharacterDetail(dto, {
 			detailAvatarEntity = self.DetailAvatarEntity,
@@ -541,11 +677,19 @@ script ExpeditionDispatchUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void OpenEquipmentChange()
+		-- Opens equipment change in the owning client UI surface.
 		local character = self:FindRosterCharacter(self.SelectedDetailCharacterId)
-		if character == nil then self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.dispatch.062") return end
+		if character == nil then
+			self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.dispatch.062")
+			return
+		end
 		local lock = self:CharacterLockLabel(character)
-		if lock == _PresentationCopyCatalogLogic:Text("ui.dispatch.036") or lock == _PresentationCopyCatalogLogic:Text("ui.dispatch.038") then
-			self.StatusText.Text = self:CharacterName(character) .. _PresentationCopyCatalogLogic:Text("ui.dispatch.063") .. lock .. _PresentationCopyCatalogLogic:Text("ui.dispatch.064")
+		if lock == _PresentationCopyCatalogLogic:Text("ui.dispatch.036")
+			or lock == _PresentationCopyCatalogLogic:Text("ui.dispatch.038") then
+			self.StatusText.Text = self:CharacterName(character)
+				.. _PresentationCopyCatalogLogic:Text("ui.dispatch.063")
+				.. lock
+				.. _PresentationCopyCatalogLogic:Text("ui.dispatch.064")
 			return
 		end
 		self.SessionActive = false
@@ -568,20 +712,29 @@ script ExpeditionDispatchUILogic extends Logic
 		self:SetStep("MEMBERS")
 		self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.dispatch.065")
 		local bridge = self:GetBridge()
-		if bridge == nil then self.AwaitingRefreshLoad = false return end
+		if bridge == nil then
+			self.AwaitingRefreshLoad = false
+			return
+		end
 		bridge:RequestLoadCached("dispatch-equipment-refresh-" .. _UtilLogic:NewGuid(), false)
 	end
 
 	@ExecSpace("ClientOnly")
 	method void ToggleMember(integer index)
+		-- Updates client presentation state for toggle member.
 		local character = self.RosterCharacters ~= nil and self.RosterCharacters[index] or nil
-		if character == nil then return end
+		if character == nil then
+			return
+		end
 		self:RenderSelectedCharacterDetail(character)
 		local lock = self:CharacterLockLabel(character)
 		local transition = _ExpeditionDispatchSelectionPolicyLogic:ToggleMember(
 			self.Snapshot, self.SelectedMemberIds, character.characterId, lock)
 		if transition == "LOCKED" then
-			self.StatusText.Text = self:CharacterName(character) .. " · " .. lock .. _PresentationCopyCatalogLogic:Text("ui.dispatch.066")
+			self.StatusText.Text = self:CharacterName(character)
+				.. " · "
+				.. lock
+				.. _PresentationCopyCatalogLogic:Text("ui.dispatch.066")
 			return
 		end
 		if transition == "LIMIT_REACHED" or transition == "RULES_UNAVAILABLE" then
@@ -593,6 +746,7 @@ script ExpeditionDispatchUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void RenderMemberSelection()
+		-- Updates client presentation state for render member selection.
 		self:RebuildRosterCharacters()
 		local dto = _ExpeditionDispatchSelectionPolicyLogic:BuildMemberSelection(
 			self.Snapshot, self.RosterCharacters, self.SelectedMemberIds, self.SelectedDetailCharacterId)
@@ -620,27 +774,53 @@ script ExpeditionDispatchUILogic extends Logic
 			return
 		end
 		local squad = nil
-		for _, candidate in ipairs(self.Snapshot.squads or {}) do if candidate.squadId == self.SelectedSquadId then squad = candidate break end end
-		if squad == nil then self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.dispatch.072") return end
+		for _, candidate in ipairs(self.Snapshot.squads or {}) do
+			if candidate.squadId == self.SelectedSquadId then
+				squad = candidate
+				break
+			end
+		end
+		if squad == nil then
+			self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.dispatch.072")
+			return
+		end
 		local bridge = self:GetBridge()
-		if bridge == nil then return end
+		if bridge == nil then
+			return
+		end
 		self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.dispatch.073")
 		self.AwaitingSetSquad = true
-		if isvalid(self.ConfirmMembersEntity) then self.ConfirmMembersEntity.ButtonComponent.Enable = false end
+		if isvalid(self.ConfirmMembersEntity) then
+			self.ConfirmMembersEntity.ButtonComponent.Enable = false
+		end
 		bridge:RequestSetSquad(self.SelectedSquadId, self.SelectedMemberIds[1], self.SelectedMemberIds[2],
 			self.SelectedMemberIds[memberRequired], squad.version or 1, "dispatch-set-squad-" .. _UtilLogic:NewGuid())
 	end
 
 	@ExecSpace("ClientOnly")
 	method void StartManual()
-		if self.SelectedDungeon == nil or self.SelectedSquadId == "" then return end
+		-- Starts manual and records its owned runtime state.
+		if self.SelectedDungeon == nil or self.SelectedSquadId == "" then
+			return
+		end
 		local squad = nil
-		for _, candidate in ipairs(self.Snapshot.squads or {}) do if candidate.squadId == self.SelectedSquadId then squad = candidate break end end
+		for _, candidate in ipairs(self.Snapshot.squads or {}) do
+			if candidate.squadId == self.SelectedSquadId then
+				squad = candidate
+				break
+			end
+		end
 		local members = squad ~= nil and (squad.memberIds or {}) or {}
 		local squadRules = self.Snapshot ~= nil and self.Snapshot.squadRules or nil
 		local memberRequired = squadRules ~= nil and (squadRules.regularMemberRequired or 0) or 0
-		if squad == nil or memberRequired <= 0 or #members ~= memberRequired then self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.dispatch.074") return end
-		if self.ManualOccupied and self.ManualSquadId ~= self.SelectedSquadId then self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.dispatch.075") return end
+		if squad == nil or memberRequired <= 0 or #members ~= memberRequired then
+			self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.dispatch.074")
+			return
+		end
+		if self.ManualOccupied and self.ManualSquadId ~= self.SelectedSquadId then
+			self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.dispatch.075")
+			return
+		end
 		local lockReason = self:GetSquadJobLockReason(squad)
 		if lockReason ~= "" then
 			self.StatusText.Text = lockReason
@@ -657,13 +837,24 @@ script ExpeditionDispatchUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void StartAuto()
-		if self.SelectedDungeon == nil or self.SelectedSquadId == "" then return end
+		-- Starts auto and records its owned runtime state.
+		if self.SelectedDungeon == nil or self.SelectedSquadId == "" then
+			return
+		end
 		local squad = nil
-		for _, candidate in ipairs(self.Snapshot.squads or {}) do if candidate.squadId == self.SelectedSquadId then squad = candidate break end end
+		for _, candidate in ipairs(self.Snapshot.squads or {}) do
+			if candidate.squadId == self.SelectedSquadId then
+				squad = candidate
+				break
+			end
+		end
 		local members = squad ~= nil and (squad.memberIds or {}) or {}
 		local squadRules = self.Snapshot ~= nil and self.Snapshot.squadRules or nil
 		local memberRequired = squadRules ~= nil and (squadRules.regularMemberRequired or 0) or 0
-		if squad == nil or memberRequired <= 0 or #members ~= memberRequired then self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.dispatch.074") return end
+		if squad == nil or memberRequired <= 0 or #members ~= memberRequired then
+			self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.dispatch.074")
+			return
+		end
 		local lockReason = self:GetSquadJobLockReason(squad)
 		if lockReason ~= "" then
 			self.StatusText.Text = lockReason
@@ -680,32 +871,58 @@ script ExpeditionDispatchUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void SetStep(string step)
+		-- Updates client presentation state for set step.
 		self.CurrentStep = step
 		self.SquadStep.Enable = step == "SQUADS"
 		self.DungeonStep.Enable = step == "DUNGEON"
-		if isvalid(self.MembersStep) then self.MembersStep.Enable = step == "MEMBERS" end
+		if isvalid(self.MembersStep) then
+			self.MembersStep.Enable = step == "MEMBERS"
+		end
 		self.ModeStep.Enable = step == "MODE"
 		self.BackButton.Entity.Enable = step ~= "SQUADS"
 		self.DetailText.Entity.Enable = step ~= "MEMBERS"
-		self.StepText.Text = step == "SQUADS" and _PresentationCopyCatalogLogic:Text("ui.dispatch.076") or step == "DUNGEON" and _PresentationCopyCatalogLogic:Text("ui.dispatch.077")
-			or step == "MEMBERS" and _PresentationCopyCatalogLogic:Text("ui.dispatch.078") or _PresentationCopyCatalogLogic:Text("ui.dispatch.079")
-		if step == "SQUADS" and self.Snapshot ~= nil then self:RenderSquadOverview() end
-		if step == "DUNGEON" then self.DetailText.Text = _PresentationCopyCatalogLogic:Text("ui.dispatch.080") end
-		if step == "MEMBERS" then self:RenderMemberSelection() end
+		self.StepText.Text = step == "SQUADS"
+			and _PresentationCopyCatalogLogic:Text("ui.dispatch.076")
+			or step == "DUNGEON"
+			and _PresentationCopyCatalogLogic:Text("ui.dispatch.077")
+				or step == "MEMBERS"
+				and _PresentationCopyCatalogLogic:Text("ui.dispatch.078")
+				or _PresentationCopyCatalogLogic:Text("ui.dispatch.079")
+		if step == "SQUADS" and self.Snapshot ~= nil then
+			self:RenderSquadOverview()
+		end
+		if step == "DUNGEON" then
+			self.DetailText.Text = _PresentationCopyCatalogLogic:Text("ui.dispatch.080")
+		end
+		if step == "MEMBERS" then
+			self:RenderMemberSelection()
+		end
 		if step == "MODE" then
 			local blocked = self.ManualOccupied and self.ManualSquadId ~= self.SelectedSquadId
 			self.ManualButton.Entity.Enable = not blocked
-			self:SetButtonText(self.ManualButton, blocked and _PresentationCopyCatalogLogic:Text("ui.dispatch.081") or _PresentationCopyCatalogLogic:Text("ui.dispatch.082"))
+			self:SetButtonText(self.ManualButton,
+				blocked
+					and _PresentationCopyCatalogLogic:Text("ui.dispatch.081")
+					or _PresentationCopyCatalogLogic:Text("ui.dispatch.082"))
 			self.AutoButton.Entity.Enable = true
-			self.DetailText.Text = self.SelectedDungeon.dungeonName .. "\n" .. (blocked and _PresentationCopyCatalogLogic:Text("ui.dispatch.083") or _PresentationCopyCatalogLogic:Text("ui.dispatch.084"))
+			self.DetailText.Text = self.SelectedDungeon.dungeonName
+				.. "\n"
+				.. (blocked
+				and _PresentationCopyCatalogLogic:Text("ui.dispatch.083")
+				or _PresentationCopyCatalogLogic:Text("ui.dispatch.084"))
 		end
 	end
 
 	@ExecSpace("ClientOnly")
 	method void Back()
-		if self.CurrentStep == "MODE" then self:SetStep("MEMBERS")
-		elseif self.CurrentStep == "MEMBERS" then self:SetStep("DUNGEON")
-		else self:SetStep("SQUADS") end
+		-- Updates client presentation state for back.
+		if self.CurrentStep == "MODE" then
+			self:SetStep("MEMBERS")
+		elseif self.CurrentStep == "MEMBERS" then
+			self:SetStep("DUNGEON")
+		else
+			self:SetStep("SQUADS")
+		end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -722,7 +939,9 @@ script ExpeditionDispatchUILogic extends Logic
 		self.AwaitingRefreshLoad = false
 		self.AvatarWarmSerial += 1
 		self.DetailAvatarSerial += 1
-		if self.AutoCountdownTimerId > 0 then _TimerService:ClearTimer(self.AutoCountdownTimerId) end
+		if self.AutoCountdownTimerId > 0 then
+			_TimerService:ClearTimer(self.AutoCountdownTimerId)
+		end
 		self.AutoCountdownTimerId = 0
 		self.ScreenRoot.Enable = false
 		_UIScreenStateLogic:Navigate("OPEN_PRODUCT_HOME", "")
@@ -730,6 +949,7 @@ script ExpeditionDispatchUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void SetButtonText(ButtonComponent button, string value)
+		-- Updates client presentation state for set button text.
 		button.Entity.TextGUIRendererComponent.Text = value
 	end
 
@@ -737,13 +957,21 @@ script ExpeditionDispatchUILogic extends Logic
 	method void OnEndPlay()
 		-- Releases timers and all UI event handlers owned by this screen.
 		self.SessionActive = false
-		if self.AvatarRevealTimerId > 0 then _TimerService:ClearTimer(self.AvatarRevealTimerId) end
-		if self.DetailAvatarTimerId > 0 then _TimerService:ClearTimer(self.DetailAvatarTimerId) end
-		if self.AutoCountdownTimerId > 0 then _TimerService:ClearTimer(self.AutoCountdownTimerId) end
+		if self.AvatarRevealTimerId > 0 then
+			_TimerService:ClearTimer(self.AvatarRevealTimerId)
+		end
+		if self.DetailAvatarTimerId > 0 then
+			_TimerService:ClearTimer(self.DetailAvatarTimerId)
+		end
+		if self.AutoCountdownTimerId > 0 then
+			_TimerService:ClearTimer(self.AutoCountdownTimerId)
+		end
 		self.AvatarRevealTimerId = 0
 		self.DetailAvatarTimerId = 0
 		self.AutoCountdownTimerId = 0
-		if self.Handlers == nil then return end
+		if self.Handlers == nil then
+			return
+		end
 		self.CloseButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.close)
 		self.BackButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.back)
 		self.LowerButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.lower)
@@ -778,20 +1006,38 @@ script ExpeditionDispatchUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	@EventSender("LocalPlayer")
 	handler OnDispatchRequestResult(UIPresentationEvent event)
-		local envelope = _UIPresentationEventBusLogic:DecodePresentationEnvelope(event.Topic, event.Action, event.PayloadJson, "REQUEST_RESULT")
-		if envelope == nil then return end
-		if not self.SessionActive then return end
+		-- Handles the on dispatch request result event for the owning runtime object.
+		local envelope = _UIPresentationEventBusLogic:DecodePresentationEnvelope(event.Topic,
+			event.Action,
+			event.PayloadJson,
+			"REQUEST_RESULT")
+		if envelope == nil then
+			return
+		end
+		if not self.SessionActive then
+			return
+		end
 		local operation = event.Action
 		local ownsInitialLoad = operation == "Load" and self.AwaitingInitialLoad
 		local ownsRefreshLoad = operation == "Load" and self.AwaitingRefreshLoad
 		local ownsSetSquad = operation == "SetSquad" and self.AwaitingSetSquad
-		if not ownsInitialLoad and not ownsRefreshLoad and not ownsSetSquad then return end
+		if not ownsInitialLoad and not ownsRefreshLoad and not ownsSetSquad then
+			return
+		end
 		if envelope.ok ~= true then
-			if ownsInitialLoad then self.AwaitingInitialLoad = false end
-			if ownsRefreshLoad then self.AwaitingRefreshLoad = false end
-			if ownsSetSquad then self.AwaitingSetSquad = false end
+			if ownsInitialLoad then
+				self.AwaitingInitialLoad = false
+			end
+			if ownsRefreshLoad then
+				self.AwaitingRefreshLoad = false
+			end
+			if ownsSetSquad then
+				self.AwaitingSetSquad = false
+			end
 			self.StatusText.Text = ownsSetSquad
-				and (_PresentationCopyCatalogLogic:Text("ui.dispatch.085") .. tostring(envelope.code) .. _PresentationCopyCatalogLogic:Text("ui.dispatch.086"))
+					and (_PresentationCopyCatalogLogic:Text("ui.dispatch.085")
+					.. tostring(envelope.code)
+					.. _PresentationCopyCatalogLogic:Text("ui.dispatch.086"))
 				or (_PresentationCopyCatalogLogic:Text("ui.dispatch.087") .. tostring(envelope.code))
 			if ownsSetSquad and isvalid(self.ConfirmMembersEntity) then
 				local squadRules = self.Snapshot ~= nil and self.Snapshot.squadRules or nil
@@ -815,7 +1061,9 @@ script ExpeditionDispatchUILogic extends Logic
 			self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.dispatch.088")
 			return
 		end
-		if self.SelectedGrade == "" then self:SelectGrade("LOWER") end
+		if self.SelectedGrade == "" then
+			self:SelectGrade("LOWER")
+		end
 		if ownsSetSquad then
 			self.AwaitingSetSquad = false
 			self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.dispatch.089")

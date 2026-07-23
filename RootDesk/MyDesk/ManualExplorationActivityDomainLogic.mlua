@@ -4,8 +4,12 @@ script ManualExplorationActivityDomainLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method boolean EnsureActivityToken(table activity)
 		-- Gives every persisted farming phase a one-use capability that binds the next client submission.
-		if activity == nil or activity.kind ~= "FARMING" then return false end
-		if activity.activityToken ~= nil and activity.activityToken ~= "" then return false end
+		if activity == nil or activity.kind ~= "FARMING" then
+			return false
+		end
+		if activity.activityToken ~= nil and activity.activityToken ~= "" then
+			return false
+		end
 		activity.activityToken = _UtilLogic:NewGuid()
 		return true
 	end
@@ -15,11 +19,17 @@ script ManualExplorationActivityDomainLogic extends Logic
 		-- Failed retries are persisted per party/node; returning through USE_NODE costs a fresh action.
 		local rewardPenaltyMaxBp = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_OBSTACLE_REWARD_PENALTY_MAX_BP")
 		local definition = _ExplorationRunQueryLogic:GetObstacleDefinition(run, nodeId)
-		if definition == nil then return "" end
-		if run.environment.obstacleStates == nil then run.environment.obstacleStates = { schemaVersion = 1 } end
+		if definition == nil then
+			return ""
+		end
+		if run.environment.obstacleStates == nil then
+			run.environment.obstacleStates = { schemaVersion = 1 }
+		end
 		local key = party.partyId .. ":" .. nodeId
 		local state = run.environment.obstacleStates[key]
-		if state ~= nil and state.cleared == true then return "" end
+		if state ~= nil and state.cleared == true then
+			return ""
+		end
 		state = state or { schemaVersion = 1, attempts = 0, cleared = false }
 		state.attempts += 1
 		local stat = _ExplorationRunQueryLogic:GetObstacleStat(party, definition.kind or "PHYSICAL_OBSTACLE")
@@ -69,7 +79,9 @@ script ManualExplorationActivityDomainLogic extends Logic
 		local nodeWeight = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_TRAP_KIND_NODE_WEIGHT")
 		local stageWeight = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_TRAP_KIND_STAGE_WEIGHT")
 		local variantCount = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_TRAP_KIND_VARIANT_COUNT")
-		if run.resourceStages == nil then run.resourceStages = { schemaVersion = 1 } end
+		if run.resourceStages == nil then
+			run.resourceStages = { schemaVersion = 1 }
+		end
 		local stage = (run.resourceStages[node.nodeId] or 0) + 1
 		local siteKind = _ExplorationRunQueryLogic:GetResourceSiteKind(run, node)
 		local bestSense = 0
@@ -80,24 +92,36 @@ script ManualExplorationActivityDomainLogic extends Logic
 			bestSense = math.max(bestSense, sense)
 			totalSense += sense
 		end
-		if party.trapChecks == nil then party.trapChecks = { schemaVersion = 1 } end
+		if party.trapChecks == nil then
+			party.trapChecks = { schemaVersion = 1 }
+		end
 		local trapRoll = _DungeonExplorationRulesLogic:HashDeterministic(run.seed,
 			"TRAP_EXISTS:" .. node.nodeId .. ":" .. party.partyId) % trapRollRange
 		local trapPool = _DungeonContentRepositoryLogic:GetTrapPool(run.dungeonTheme or "FOREST")
 		local trapDefinition = nil
 		local totalTrapWeight = 0
-		for _, entry in ipairs(trapPool) do totalTrapWeight += entry.weight end
+		for _, entry in ipairs(trapPool) do
+			totalTrapWeight += entry.weight
+		end
 		if totalTrapWeight > 0 then
 			local selectRoll = _DungeonExplorationRulesLogic:HashDeterministic(run.seed + run.turn,
 				"TRAP_PICK:" .. node.nodeId .. ":" .. party.partyId) % totalTrapWeight
 			local cursor = 0
-			for _, entry in ipairs(trapPool) do cursor += entry.weight if selectRoll < cursor then trapDefinition = entry.data break end end
+			for _, entry in ipairs(trapPool) do
+				cursor += entry.weight
+				if selectRoll < cursor then
+				trapDefinition = entry.data
+				break
+			end
+			end
 		end
 		local trapTriggered = trapRoll < trapTriggerThreshold and trapDefinition ~= nil
 		if trapTriggered and party.trapChecks[node.nodeId] == nil then
 			local trapBonusBp = _PersonalityPolicyLogic:GetDungeonPartyModifiers(
 				party.snapshots or {}).trapCheckBonusBp or 0
-			local trapStat = _DungeonEventLogic:GetEffectiveStat(party.snapshots or {}, trapDefinition.stat, trapDefinition.aggregation)
+			local trapStat = _DungeonEventLogic:GetEffectiveStat(party.snapshots or {},
+				trapDefinition.stat,
+				trapDefinition.aggregation)
 			party.trapChecks[node.nodeId] = _DungeonExplorationRulesLogic:ResolveExplorationCheck(run.seed, run.turn,
 				"TRAP_DETECT:" .. node.nodeId .. ":" .. party.partyId, trapStat, run.dungeonGrade or "LOWER",
 				trapDefinition.difficulty, run.dungeonTheme or "FOREST", trapBonusBp)
@@ -125,12 +149,18 @@ script ManualExplorationActivityDomainLogic extends Logic
 			or _DungeonExplorationRulesLogic:GetMiniGameSenseModifierBp(party.snapshots or {}, requiredStat, false)
 		local percentFull = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_PERCENT_FULL")
 		local bpFull = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_BP_FULL")
-		if percentFull < 1 or bpFull < 1 then return nil end
+		if percentFull < 1 or bpFull < 1 then
+			return nil
+		end
 		local displayUnits = {
 			basisPointsPerPercent = math.floor(bpFull / percentFull),
 			minigameScoreMax = _ExplorationRuleCatalogLogic:GetInteger("MINIGAME_SCORE_MAX")
 		}
-		return { kind = "FARMING", activityToken = _UtilLogic:NewGuid(), nodeId = node.nodeId, stage = stage, siteKind = siteKind,
+		return { kind = "FARMING",
+			activityToken = _UtilLogic:NewGuid(),
+			nodeId = node.nodeId,
+			stage = stage,
+			siteKind = siteKind,
 			phase = needsTrapEscape and "TRAP" or "SITE", miniGameKind = miniGameKind,
 			baseMiniGameKind = baseMiniGameKind, trapMiniGameKind = trapMiniGameKind, trapScore = 0,
 			trapTriggered = trapTriggered, trapDetected = trapDetected,
@@ -144,8 +174,12 @@ script ManualExplorationActivityDomainLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method string SelectFarmingMiniGameKind(string siteKind, boolean needsTrapEscape, string trapMiniGameKind)
 		-- Maps the current gathering situation to exactly one minigame kind.
-		if needsTrapEscape then return trapMiniGameKind end
-		if siteKind == "SEALED_CHEST" then return "LOCKPICK" end
+		if needsTrapEscape then
+			return trapMiniGameKind
+		end
+		if siteKind == "SEALED_CHEST" then
+			return "LOCKPICK"
+		end
 		return "MINING"
 	end
 
@@ -158,7 +192,9 @@ script ManualExplorationActivityDomainLogic extends Logic
 		local minReward = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_MIN_REWARD_UNITS")
 		-- Both return values of string.find are captured to keep the Maker analyzer balanced.
 		local activity = party.pendingActivity
-		if activity == nil or activity.kind ~= "FARMING" then return { ok = false, code = "MINIGAME_NOT_PENDING" } end
+		if activity == nil or activity.kind ~= "FARMING" then
+			return { ok = false, code = "MINIGAME_NOT_PENDING" }
+		end
 		self:EnsureActivityToken(activity)
 		local firstSeparator, firstSeparatorEnd = string.find(argument or "", ":", 1, true)
 		local secondSeparator = nil
@@ -166,7 +202,9 @@ script ManualExplorationActivityDomainLogic extends Logic
 		if firstSeparator ~= nil then
 			secondSeparator, secondSeparatorEnd = string.find(argument or "", ":", firstSeparator + 1, true)
 		end
-		if firstSeparator == nil or secondSeparator == nil then return { ok = false, code = "MINIGAME_RESULT_INVALID" } end
+		if firstSeparator == nil or secondSeparator == nil then
+			return { ok = false, code = "MINIGAME_RESULT_INVALID" }
+		end
 		local activityToken = string.sub(argument, 1, firstSeparator - 1)
 		if activityToken == "" or activityToken ~= activity.activityToken then
 			return { ok = false, code = "MINIGAME_ACTIVITY_TOKEN_INVALID" }
@@ -195,7 +233,9 @@ script ManualExplorationActivityDomainLogic extends Logic
 				party.trapChecks[activity.nodeId].miniGameScore = score
 			end
 			activity.phase = "SITE"
-			activity.miniGameKind = activity.baseMiniGameKind or self:SelectFarmingMiniGameKind(activity.siteKind or "ORE", false, activity.trapMiniGameKind or "SPIKE_PATH")
+			activity.miniGameKind = activity.baseMiniGameKind or self:SelectFarmingMiniGameKind(activity.siteKind or "ORE",
+				false,
+				activity.trapMiniGameKind or "SPIKE_PATH")
 			activity.activityToken = _UtilLogic:NewGuid()
 			local siteRequiredThemeId = (activity.miniGameKind == "MINING" or activity.miniGameKind == "MINING_TIMING")
 				and "" or (run.dungeonTheme or "FOREST")
@@ -227,13 +267,17 @@ script ManualExplorationActivityDomainLogic extends Logic
 			end
 		end
 		local encounter = _ExplorationRunQueryLogic:GetEncounterForRun(run, "E_FARM")
-		if encounter == nil then encounter = { supplyDelta = 0, knowledgeDelta = 0, traceDelta = 0 } end
-		party.supply = math.max(0, math.min(party.maxSupply or _ExplorationRuleCatalogLogic:GetInteger("START_MAX_SUPPLY_BASE"),
+		if encounter == nil then
+			encounter = { supplyDelta = 0, knowledgeDelta = 0, traceDelta = 0 }
+		end
+		party.supply = math.max(0,
+			math.min(party.maxSupply or _ExplorationRuleCatalogLogic:GetInteger("START_MAX_SUPPLY_BASE"),
 			party.supply + encounter.supplyDelta))
 		party.knowledge = math.max(0, math.min(percentCap, party.knowledge + encounter.knowledgeDelta
 			+ math.floor(score / _ExplorationRuleCatalogLogic:GetInteger("MANUAL_FARM_SCORE_KNOWLEDGE_DIVISOR"))))
 		party.trace = math.max(0, math.min(percentCap, party.trace + encounter.traceDelta))
-		local stageRewardBp = _DungeonExplorationRulesLogic:GetResourceStageRewardBp(run.dungeonGrade or "LOWER", activity.stage or 1)
+		local stageRewardBp = _DungeonExplorationRulesLogic:GetResourceStageRewardBp(run.dungeonGrade or "LOWER",
+			activity.stage or 1)
 		local baseReward = _DungeonExplorationRulesLogic:GetFarmingBaseReward(run.dungeonGrade or "LOWER")
 		local skillReward = math.floor(score * stageRewardBp / bpFull)
 		local stagedReward = math.max(minReward, math.floor(baseReward * stageRewardBp / bpFull) + skillReward)
@@ -247,8 +291,12 @@ script ManualExplorationActivityDomainLogic extends Logic
 			fractionalMiningBp = miningNumerator % bpFull
 			fractionalMiningRoll = _DungeonExplorationRulesLogic:HashDeterministic(run.seed + run.turn,
 				"FARM_FRACTION:" .. tostring(activity.nodeId) .. ":" .. tostring(activity.stage)) % bpFull
-			if fractionalMiningRoll < fractionalMiningBp then stagedReward += 1 end
-		else stagedReward = math.max(minReward, math.floor(stagedReward * miningEfficiencyBp / bpFull)) end
+			if fractionalMiningRoll < fractionalMiningBp then
+				stagedReward += 1
+			end
+		else
+			stagedReward = math.max(minReward, math.floor(stagedReward * miningEfficiencyBp / bpFull))
+		end
 		if activity.siteKind == "SEALED_CHEST" then
 			stagedReward += math.max(_ExplorationRuleCatalogLogic:GetInteger("MANUAL_SEALED_CHEST_BONUS_MIN"),
 				math.floor(baseReward / _ExplorationRuleCatalogLogic:GetInteger("MANUAL_SEALED_CHEST_BONUS_DIVISOR")))
@@ -257,7 +305,8 @@ script ManualExplorationActivityDomainLogic extends Logic
 		if obstaclePenaltyBp > 0 then
 			stagedReward = math.max(minReward, math.floor(stagedReward * (bpFull - obstaclePenaltyBp) / bpFull))
 		end
-		local rareBaseChanceBp = _DungeonExplorationRulesLogic:GetFarmingRareBaseChanceBp(run.dungeonGrade or "LOWER", activity.stage or 1)
+		local rareBaseChanceBp = _DungeonExplorationRulesLogic:GetFarmingRareBaseChanceBp(run.dungeonGrade or "LOWER",
+			activity.stage or 1)
 		local rareChanceBp = _DungeonExplorationRulesLogic:GetRareRewardChanceBp(party.snapshots or {}, rareBaseChanceBp)
 		local rareRoll = _DungeonExplorationRulesLogic:HashDeterministic(run.seed + run.turn,
 			"FARM_RARE:" .. tostring(activity.nodeId) .. ":" .. tostring(activity.stage)) % bpFull
@@ -266,9 +315,13 @@ script ManualExplorationActivityDomainLogic extends Logic
 		local extraBundleRoll = _DungeonExplorationRulesLogic:HashDeterministic(run.seed + run.turn,
 			"FARM_BUNDLE:" .. tostring(activity.nodeId) .. ":" .. tostring(activity.stage)) % bpFull
 		local extraBundleAwarded = extraBundleRoll < extraBundleChanceBp
-		if extraBundleAwarded then stagedReward += math.max(minReward, math.floor(baseReward * stageRewardBp / bpFull)) end
+		if extraBundleAwarded then
+			stagedReward += math.max(minReward, math.floor(baseReward * stageRewardBp / bpFull))
+		end
 		party.resourceScore += stagedReward
-		if rareAwarded then party.rareResourceCount = (party.rareResourceCount or 0) + 1 end
+		if rareAwarded then
+			party.rareResourceCount = (party.rareResourceCount or 0) + 1
+		end
 		party.resourceClears += 1
 		party.lastFarmingReward = { nodeId = activity.nodeId, stage = activity.stage, stageRewardBp = stageRewardBp,
 			baseReward = baseReward, miniGameScore = score, clientScore = reportedScore, awarded = stagedReward,
@@ -278,7 +331,9 @@ script ManualExplorationActivityDomainLogic extends Logic
 			rareAwarded = rareAwarded, extraBundleChanceBp = extraBundleChanceBp,
 			extraBundleRoll = extraBundleRoll, extraBundleAwarded = extraBundleAwarded }
 		if activity.siteKind == "SEALED_CHEST" then
-			if run.nodeStates[activity.nodeId] == nil then run.nodeStates[activity.nodeId] = { uses = 0 } end
+			if run.nodeStates[activity.nodeId] == nil then
+				run.nodeStates[activity.nodeId] = { uses = 0 }
+			end
 			run.nodeStates[activity.nodeId].uses = (run.nodeStates[activity.nodeId].uses or 0) + 1
 			run.nodeStates[activity.nodeId].consumed = true
 			run.resourceStages[activity.nodeId] = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_RESOURCE_FINAL_STAGE")
@@ -301,7 +356,9 @@ script ManualExplorationActivityDomainLogic extends Logic
 		local percentCap = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_PARTY_PERCENT_CAP")
 		local bpFull = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_BP_FULL")
 		local activity = party.pendingActivity
-		if activity == nil or activity.kind ~= "EVENT" then return { ok = false, code = "EVENT_NOT_PENDING" } end
+		if activity == nil or activity.kind ~= "EVENT" then
+			return { ok = false, code = "EVENT_NOT_PENDING" }
+		end
 		local investigate = choice == "INVESTIGATE" or choice == "ACTIVATE_TRIGGER" or choice == "AUTO"
 		local explicitActivation = activity.triggerAvailable == true
 			and (choice == "ACTIVATE_TRIGGER" or choice == "INVESTIGATE")
@@ -318,7 +375,9 @@ script ManualExplorationActivityDomainLogic extends Logic
 			party.resourceScore = (party.resourceScore or 0) - math.floor(eventResourceDelta * obstaclePenaltyBp / bpFull)
 		end
 		party.pendingActivity = { kind = "NONE" }
-		if run.nodeStates[activity.nodeId] == nil then run.nodeStates[activity.nodeId] = { uses = 0 } end
+		if run.nodeStates[activity.nodeId] == nil then
+			run.nodeStates[activity.nodeId] = { uses = 0 }
+		end
 		run.nodeStates[activity.nodeId].uses = (run.nodeStates[activity.nodeId].uses or 0) + 1
 		run.nodeStates[activity.nodeId].consumed = true
 		local activated = _DungeonExplorationRulesLogic:RegisterExplicitHiddenBossTrigger(run, activity.nodeId,
@@ -331,7 +390,8 @@ script ManualExplorationActivityDomainLogic extends Logic
 			hidden.engagedPartyId = party.partyId
 			hidden.engagedTurn = run.turn
 			party.pendingNodeBattle = { nodeId = activity.nodeId, encounterKind = "HIDDEN_BOSS",
-				bossTier = "HIDDEN", repeatRewardBp = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_HIDDEN_BOSS_REPEAT_REWARD_BP") }
+				bossTier = "HIDDEN",
+					repeatRewardBp = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_HIDDEN_BOSS_REPEAT_REWARD_BP") }
 			stopReason = "REPLAY"
 			log("DE-GDD10 HIDDEN_BOSS_ENCOUNTER party=" .. tostring(party.partyId)
 				.. " node=" .. tostring(activity.nodeId) .. " source=THIRD_TRIGGER")

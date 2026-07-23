@@ -9,11 +9,21 @@ script UIScreenCoordinatorLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method string ManualReportCodeLabel(string code)
-		local labels = { SUCCESS = _PresentationCopyCatalogLogic:Text("ui.coordinator.001"), FAILED = _PresentationCopyCatalogLogic:Text("ui.coordinator.002"), FORMAL_PORT = _PresentationCopyCatalogLogic:Text("ui.coordinator.003"),
-			EMERGENCY_ESCAPE = _PresentationCopyCatalogLogic:Text("ui.coordinator.004"), CENTRAL_GATE = _PresentationCopyCatalogLogic:Text("ui.coordinator.005"), BOSS_DIRECT_EXIT = _PresentationCopyCatalogLogic:Text("ui.coordinator.006"),
-			RETIRED = _PresentationCopyCatalogLogic:Text("ui.coordinator.007"), TIMEOUT = _PresentationCopyCatalogLogic:Text("ui.coordinator.008"), EXPEDITION_STARTED = _PresentationCopyCatalogLogic:Text("ui.coordinator.009"),
-			MONSTER_BATTLE = _PresentationCopyCatalogLogic:Text("ui.coordinator.010"), SQUAD_ENCOUNTER = _PresentationCopyCatalogLogic:Text("ui.coordinator.011"), MINIGAME = _PresentationCopyCatalogLogic:Text("ui.coordinator.012"),
-			EVENT = _PresentationCopyCatalogLogic:Text("ui.coordinator.013"), EXPEDITION_ENDED = _PresentationCopyCatalogLogic:Text("ui.coordinator.014"),
+		-- Performs manual report code label within the script's declared authority.
+		local labels = { SUCCESS = _PresentationCopyCatalogLogic:Text("ui.coordinator.001"),
+			FAILED = _PresentationCopyCatalogLogic:Text("ui.coordinator.002"),
+			FORMAL_PORT = _PresentationCopyCatalogLogic:Text("ui.coordinator.003"),
+			EMERGENCY_ESCAPE = _PresentationCopyCatalogLogic:Text("ui.coordinator.004"),
+				CENTRAL_GATE = _PresentationCopyCatalogLogic:Text("ui.coordinator.005"),
+				BOSS_DIRECT_EXIT = _PresentationCopyCatalogLogic:Text("ui.coordinator.006"),
+			RETIRED = _PresentationCopyCatalogLogic:Text("ui.coordinator.007"),
+				TIMEOUT = _PresentationCopyCatalogLogic:Text("ui.coordinator.008"),
+				EXPEDITION_STARTED = _PresentationCopyCatalogLogic:Text("ui.coordinator.009"),
+			MONSTER_BATTLE = _PresentationCopyCatalogLogic:Text("ui.coordinator.010"),
+				SQUAD_ENCOUNTER = _PresentationCopyCatalogLogic:Text("ui.coordinator.011"),
+				MINIGAME = _PresentationCopyCatalogLogic:Text("ui.coordinator.012"),
+			EVENT = _PresentationCopyCatalogLogic:Text("ui.coordinator.013"),
+				EXPEDITION_ENDED = _PresentationCopyCatalogLogic:Text("ui.coordinator.014"),
 			IMPROVE_SUPPLY_PLAN = _PresentationCopyCatalogLogic:Text("ui.coordinator.015"),
 			IMPROVE_SURVIVABILITY = _PresentationCopyCatalogLogic:Text("ui.coordinator.016"),
 			IMPROVE_EVENT_EXPLORATION = _PresentationCopyCatalogLogic:Text("ui.coordinator.017"),
@@ -25,31 +35,62 @@ script UIScreenCoordinatorLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method string BuildManualReportText(table report)
-		if report == nil or report.summary == nil then return _PresentationCopyCatalogLogic:Text("ui.coordinator.021") end
+		-- Builds manual report text from validated input without changing authority.
+		if report == nil or report.summary == nil then
+			return _PresentationCopyCatalogLogic:Text("ui.coordinator.021")
+		end
 		local summary = report.summary
 		local lines = { _PresentationCopyCatalogLogic:Text("ui.coordinator.022"),
 			_PresentationCopyCatalogLogic:Text("ui.coordinator.023") .. self:ManualReportCodeLabel(summary.outcomeCode) .. " · "
-				.. self:ManualReportCodeLabel(summary.exitCode) .. " · " .. tostring(summary.turns or 0) .. _PresentationCopyCatalogLogic:Text("ui.coordinator.024"),
-			_PresentationCopyCatalogLogic:Text("ui.coordinator.025") .. tostring(summary.supply or 0) .. " · HP " .. tostring(summary.hpPercent or 0)
+					.. self:ManualReportCodeLabel(summary.exitCode)
+					.. " · "
+					.. tostring(summary.turns
+					or 0)
+					.. _PresentationCopyCatalogLogic:Text("ui.coordinator.024"),
+			_PresentationCopyCatalogLogic:Text("ui.coordinator.025")
+				.. tostring(summary.supply
+				or 0)
+				.. " · HP "
+				.. tostring(summary.hpPercent
+				or 0)
 				.. _PresentationCopyCatalogLogic:Text("ui.coordinator.026") .. tostring(summary.resourceScore or 0),
-			_PresentationCopyCatalogLogic:Text("ui.coordinator.027") .. tostring(summary.combatCount or 0) .. _PresentationCopyCatalogLogic:Text("ui.coordinator.028")
-				.. tostring(summary.rivalEncounterCount or 0) .. _PresentationCopyCatalogLogic:Text("ui.coordinator.029") .. tostring(summary.cooperationCount or 0),
+			_PresentationCopyCatalogLogic:Text("ui.coordinator.027")
+				.. tostring(summary.combatCount
+				or 0)
+				.. _PresentationCopyCatalogLogic:Text("ui.coordinator.028")
+					.. tostring(summary.rivalEncounterCount
+					or 0)
+					.. _PresentationCopyCatalogLogic:Text("ui.coordinator.029")
+					.. tostring(summary.cooperationCount
+					or 0),
 			_PresentationCopyCatalogLogic:Text("ui.coordinator.030") }
 		local shown = 0
 		for _, row in ipairs(report.keyTimeline or {}) do
-			if shown >= _ExpeditionPresentationRuleCatalogLogic:GetInteger("REPORT_NOTIFICATION_LIMIT") then break end
-			table.insert(lines, tostring(row.turn or 0) .. _PresentationCopyCatalogLogic:Text("ui.coordinator.031") .. self:ManualReportCodeLabel(row.code))
+			if shown >= _ExpeditionPresentationRuleCatalogLogic:GetInteger("REPORT_NOTIFICATION_LIMIT") then
+				break
+			end
+			table.insert(lines,
+				tostring(row.turn
+					or 0)
+					.. _PresentationCopyCatalogLogic:Text("ui.coordinator.031")
+					.. self:ManualReportCodeLabel(row.code))
 			shown += 1
 		end
-		if shown == 0 then table.insert(lines, _PresentationCopyCatalogLogic:Text("ui.coordinator.032")) end
+		if shown == 0 then
+			table.insert(lines, _PresentationCopyCatalogLogic:Text("ui.coordinator.032"))
+		end
 		table.insert(lines, _PresentationCopyCatalogLogic:Text("ui.coordinator.033"))
 		local hintCount = 0
 		for _, code in ipairs(report.improvementHints or {}) do
-			if hintCount >= 2 then break end
+			if hintCount >= 2 then
+				break
+			end
 			table.insert(lines, "· " .. self:ManualReportCodeLabel(code))
 			hintCount += 1
 		end
-		if hintCount == 0 then table.insert(lines, _PresentationCopyCatalogLogic:Text("ui.coordinator.034")) end
+		if hintCount == 0 then
+			table.insert(lines, _PresentationCopyCatalogLogic:Text("ui.coordinator.034"))
+		end
 		return table.concat(lines, "\n")
 	end
 
@@ -164,7 +205,9 @@ script UIScreenCoordinatorLogic extends Logic
 	@EventSender("LocalPlayer")
 	handler OnNavigationPresentationEvent(UIPresentationEvent event)
 		-- Routes navigation intents while leaving replay messages to expedition presentation.
-		if event.Topic ~= "NAVIGATION" then return end
+		if event.Topic ~= "NAVIGATION" then
+			return
+		end
 		self:Route(event.Action, event.PayloadJson)
 	end
 

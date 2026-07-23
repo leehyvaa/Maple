@@ -3,196 +3,256 @@ script AllianceLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table Create(string allianceId, string ownerId)
+		-- Builds create from validated input without changing authority.
 		return _AllianceMemberIdentityDomainLogic:Create(allianceId, ownerId)
 	end
 
 	@ExecSpace("ServerOnly")
 	method table EnsureSchema(table alliance)
+		-- Ensures the schema contract is loaded and valid before use.
 		return _AllianceAggregatePolicyLogic:EnsureSchema(alliance)
 	end
 
 	@ExecSpace("ServerOnly")
 	method boolean HasOperation(table alliance, string operationId)
+		-- Returns whether the current state satisfies the operation condition.
 		return _AllianceAggregatePolicyLogic:HasOperation(alliance, operationId)
 	end
 
 	@ExecSpace("ServerOnly")
 	method void RememberOperation(table alliance, string operationId)
+		-- Performs remember operation within the script's declared authority.
 		_AllianceAggregatePolicyLogic:RememberOperation(alliance, operationId)
 	end
 
 	@ExecSpace("ServerOnly")
 	method string CheckOperationFingerprint(table alliance, string operationId, string fingerprint)
+		-- Validates operation fingerprint before dependent work continues.
 		return _AllianceAggregatePolicyLogic:CheckOperationFingerprint(alliance, operationId, fingerprint)
 	end
 
 	@ExecSpace("ServerOnly")
 	method void RememberOperationFingerprint(table alliance, string operationId, string fingerprint)
+		-- Performs remember operation fingerprint within the script's declared authority.
 		_AllianceAggregatePolicyLogic:RememberOperationFingerprint(alliance, operationId, fingerprint)
 	end
 
 	@ExecSpace("ServerOnly")
 	method boolean HasSocialOperation(table alliance, string operationId)
+		-- Returns whether the current state satisfies the social operation condition.
 		return _AllianceAggregatePolicyLogic:HasSocialOperation(alliance, operationId)
 	end
 
 	@ExecSpace("ServerOnly")
 	method void RememberSocialOperation(table alliance, string operationId)
+		-- Performs remember social operation within the script's declared authority.
 		_AllianceAggregatePolicyLogic:RememberSocialOperation(alliance, operationId)
 	end
 
 	@ExecSpace("ServerOnly")
 	method string AllocateMemberPublicId(table alliance)
+		-- Performs allocate member public id within the script's declared authority.
 		return _AllianceMemberIdentityDomainLogic:AllocateMemberPublicId(alliance)
 	end
 
 	@ExecSpace("ServerOnly")
 	method table Donate(table alliance, string memberId, integer amount, string operationId)
+		-- Performs donate within the script's declared authority.
 		return _AllianceEconomyDomainLogic:Donate(alliance, memberId, amount, operationId)
 	end
 
 	@ExecSpace("ServerOnly")
 	method table Join(table alliance, string memberId, string role)
+		-- Performs join within the script's declared authority.
 		return _AllianceMemberIdentityDomainLogic:Join(alliance, memberId, role)
 	end
 
 	@ExecSpace("ServerOnly")
 	method table Leave(table alliance, string memberId)
+		-- Performs leave within the script's declared authority.
 		return _AllianceMemberIdentityDomainLogic:Leave(alliance, memberId)
 	end
 
 	@ExecSpace("ServerOnly")
 	method table Attend(table alliance, string memberId, string dayId)
+		-- Performs attend within the script's declared authority.
 		return _AllianceSocialDomainLogic:Attend(alliance, memberId, dayId)
 	end
 
 	@ExecSpace("ServerOnly")
 	method table ResolveMissionDefinition(string requestedMissionId, integer nowUtcMs)
+		-- Performs resolve mission definition within the script's declared authority.
 		return _AllianceSocialDomainLogic:ResolveMissionDefinition(requestedMissionId, nowUtcMs)
 	end
 
 	@ExecSpace("ServerOnly")
 	method table CompleteMission(table alliance, string memberId, string missionId, integer score)
+		-- Performs complete mission within the script's declared authority.
 		return _AllianceSocialDomainLogic:CompleteMission(alliance, memberId, missionId, score)
 	end
 
 	@ExecSpace("ServerOnly")
 	method table GetShopDefinition(string itemId)
+		-- Returns shop definition for the current caller.
 		return _AllianceEconomyDomainLogic:GetShopDefinition(itemId)
 	end
 
 	@ExecSpace("ServerOnly")
-	method table PurchaseShop(table alliance, string memberId, string itemId, integer ignoredClientCost, string operationId)
+	method table PurchaseShop(table alliance,
+		string memberId,
+		string itemId,
+		integer ignoredClientCost,
+		string operationId)
+		-- Performs purchase shop within the script's declared authority.
 		return _AllianceEconomyDomainLogic:PurchaseShop(alliance, memberId, itemId, ignoredClientCost, operationId)
 	end
 
 	@ExecSpace("ServerOnly")
 	method table CancelShopReservation(table alliance, string memberId, string itemId, string operationId)
+		-- Returns whether the current state satisfies the cel shop reservation condition.
 		return _AllianceEconomyDomainLogic:CancelShopReservation(alliance, memberId, itemId, operationId)
 	end
 
 	@ExecSpace("ServerOnly")
 	method table AcknowledgeShopDelivery(table alliance, string memberId, string itemId, string operationId)
+		-- Performs acknowledge shop delivery within the script's declared authority.
 		return _AllianceEconomyDomainLogic:AcknowledgeShopDelivery(alliance, memberId, itemId, operationId)
 	end
 
 	@ExecSpace("ServerOnly")
 	method string NormalizeSocialText(string value)
+		-- Builds social text from validated input without changing authority.
 		return _AllianceAggregatePolicyLogic:NormalizeSocialText(value)
 	end
 
 	@ExecSpace("ServerOnly")
 	method integer Utf8Length(string value)
+		-- Performs utf8 length within the script's declared authority.
 		return _AllianceAggregatePolicyLogic:Utf8Length(value)
 	end
 
 	@ExecSpace("ServerOnly")
 	method table SendChat(table alliance, string memberId, string message, integer nowUtcMs, string operationId)
+		-- Performs send chat within the script's declared authority.
 		return _AllianceSocialDomainLogic:SendChat(alliance, memberId, message, nowUtcMs, operationId)
 	end
 
 	@ExecSpace("ServerOnly")
 	method table SetNotice(table alliance, string memberId, string message, integer nowUtcMs, string operationId)
+		-- Performs set notice within the script's declared authority.
 		return _AllianceSocialDomainLogic:SetNotice(alliance, memberId, message, nowUtcMs, operationId)
 	end
 
 	@ExecSpace("ServerOnly")
 	method integer HashString(string value)
+		-- Returns whether the current state satisfies the h string condition.
 		return _AllianceAggregatePolicyLogic:HashString(value)
 	end
 
 	@ExecSpace("ServerOnly")
 	method integer DeterministicRoll(integer seed, integer salt)
+		-- Performs deterministic roll within the script's declared authority.
 		return _AllianceAggregatePolicyLogic:DeterministicRoll(seed, salt)
 	end
 
 	@ExecSpace("ServerOnly")
 	method table BuildWarRoute(integer seed)
+		-- Builds war route from validated input without changing authority.
 		return _AllianceWarDomainLogic:BuildWarRoute(seed)
 	end
 
 	@ExecSpace("ServerOnly")
 	method table BuildWarParty(table memberRecord, table snapshot)
+		-- Builds war party from validated input without changing authority.
 		return _AllianceWarDomainLogic:BuildWarParty(memberRecord, snapshot)
 	end
 
 	@ExecSpace("ServerOnly")
 	method table CreateWarDispatch(table alliance, string warId, integer nowUtcMs)
+		-- Builds war dispatch from validated input without changing authority.
 		return _AllianceWarDomainLogic:CreateWarDispatch(alliance, warId, nowUtcMs)
 	end
 
 	@ExecSpace("ServerOnly")
 	method void AddWarEvent(table dispatch, string code, string actorPublicId, integer value, integer nodeIndex)
+		-- Performs add war event within the script's declared authority.
 		_AllianceWarDomainLogic:AddWarEvent(dispatch, code, actorPublicId, value, nodeIndex)
 	end
 
 	@ExecSpace("ServerOnly")
 	method table SimulateWar(table dispatch)
+		-- Performs simulate war within the script's declared authority.
 		return _AllianceWarDomainLogic:SimulateWar(dispatch)
 	end
 
 	@ExecSpace("ServerOnly")
-	method table DispatchWarParty(table alliance, string memberId, table snapshot, string warId, integer nowUtcMs, string operationId)
+	method table DispatchWarParty(table alliance,
+		string memberId,
+		table snapshot,
+		string warId,
+		integer nowUtcMs,
+		string operationId)
+		-- Performs dispatch war party within the script's declared authority.
 		return _AllianceWarDomainLogic:DispatchWarParty(alliance, memberId, snapshot, warId, nowUtcMs, operationId)
 	end
 
 	@ExecSpace("ServerOnly")
 	method table BuildWarDispatch(table alliance, table publicSnapshots, string warId)
+		-- Builds war dispatch from validated input without changing authority.
 		return _AllianceWarDomainLogic:BuildWarDispatch(alliance, publicSnapshots, warId)
 	end
 
 	@ExecSpace("ServerOnly")
-	method table ClaimWarResult(table dispatch, string memberId, integer ignoredClientContribution, string operationId, boolean simulateSaveFailure)
-		return _AllianceWarDomainLogic:ClaimWarResult(dispatch, memberId, ignoredClientContribution, operationId, simulateSaveFailure)
+	method table ClaimWarResult(table dispatch,
+		string memberId,
+		integer ignoredClientContribution,
+		string operationId,
+		boolean simulateSaveFailure)
+		-- Performs claim war result within the script's declared authority.
+		return _AllianceWarDomainLogic:ClaimWarResult(dispatch,
+			memberId,
+			ignoredClientContribution,
+			operationId,
+			simulateSaveFailure)
 	end
 
 	@ExecSpace("ServerOnly")
 	method table GetIdentityDefinition(string itemId)
+		-- Returns identity definition for the current caller.
 		return _AllianceMemberIdentityDomainLogic:GetIdentityDefinition(itemId)
 	end
 
 	@ExecSpace("ServerOnly")
 	method table GetAllianceWarAchievements(table alliance)
+		-- Returns alliance war achievements for the current caller.
 		return _AllianceMemberIdentityDomainLogic:GetAllianceWarAchievements(alliance)
 	end
 
 	@ExecSpace("ServerOnly")
-	method table UnlockAndSelectIdentity(table alliance, string memberId, string itemId, integer nowUtcMs, string operationId)
+	method table UnlockAndSelectIdentity(table alliance,
+		string memberId,
+		string itemId,
+		integer nowUtcMs,
+		string operationId)
+		-- Performs unlock and select identity within the script's declared authority.
 		return _AllianceMemberIdentityDomainLogic:UnlockAndSelectIdentity(alliance, memberId, itemId, nowUtcMs, operationId)
 	end
 
 	@ExecSpace("ServerOnly")
 	method table BuildWarDto(table dispatch, string viewerMemberId)
+		-- Builds war dto from validated input without changing authority.
 		return _AllianceProjectionDomainLogic:BuildWarDto(dispatch, viewerMemberId)
 	end
 
 	@ExecSpace("ServerOnly")
 	method table BuildClientDto(table alliance, string viewerMemberId)
+		-- Builds client dto from validated input without changing authority.
 		return _AllianceProjectionDomainLogic:BuildClientDto(alliance, viewerMemberId)
 	end
 
 	@ExecSpace("ServerOnly")
 	method table GetOperationPolicy()
+		-- Returns operation policy for the current caller.
 		return _AllianceAggregatePolicyLogic:GetOperationPolicy()
 	end
 

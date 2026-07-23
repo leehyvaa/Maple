@@ -3,16 +3,25 @@ script SquadApplicationLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method void OnBeginPlay()
+		-- Initializes squad application logic and its owned runtime resources.
 		log("DE-ARCH SQUAD_APPLICATION_READY pattern=ApplicationService")
 	end
 
 	@ExecSpace("ServerOnly")
 	method table Failure(string code, integer version)
+		-- Executes failure and returns a stable operation result.
 		return { ok = false, code = code, payloadJson = "", version = version or 0 }
 	end
 
 	@ExecSpace("ServerOnly")
-	method table SetSquad(Entity owner, string squadId, string firstCharacterId, string secondCharacterId, string thirdCharacterId, integer expectedVersion, string clientActionId)
+	method table SetSquad(Entity owner,
+		string squadId,
+		string firstCharacterId,
+		string secondCharacterId,
+		string thirdCharacterId,
+		integer expectedVersion,
+		string clientActionId)
+		-- Executes set squad and returns a stable operation result.
 		local squads = owner:GetComponent("script.SquadDataComponent")
 		local characters = owner:GetComponent("script.CharacterDataComponent")
 		local pending = owner:GetComponent("script.PendingJobComponent")
@@ -23,7 +32,9 @@ script SquadApplicationLogic extends Logic
 		local unitOfWork = _PersistenceUnitOfWorkLogic:Begin(owner, {
 			{ target = squads, domainKey = _PersistenceDomainRegistryLogic.SquadsKey }
 		})
-		if not unitOfWork.ok then return self:Failure(unitOfWork.code, expectedVersion) end
+		if not unitOfWork.ok then
+			return self:Failure(unitOfWork.code, expectedVersion)
+		end
 		local result = squads:SetSquad(squadId, firstCharacterId, secondCharacterId, thirdCharacterId,
 			expectedVersion, clientActionId, characters, pending)
 		if result.ok and result.mutated then
@@ -42,7 +53,15 @@ script SquadApplicationLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method table SetSpecialFormation(Entity owner, string formationKind, string firstCharacterId, string secondCharacterId, string thirdCharacterId, string fourthCharacterId, integer expectedVersion, string clientActionId)
+	method table SetSpecialFormation(Entity owner,
+		string formationKind,
+		string firstCharacterId,
+		string secondCharacterId,
+		string thirdCharacterId,
+		string fourthCharacterId,
+		integer expectedVersion,
+		string clientActionId)
+		-- Executes set special formation and returns a stable operation result.
 		local squads = owner:GetComponent("script.SquadDataComponent")
 		local characters = owner:GetComponent("script.CharacterDataComponent")
 		local pending = owner:GetComponent("script.PendingJobComponent")
@@ -53,7 +72,9 @@ script SquadApplicationLogic extends Logic
 		local unitOfWork = _PersistenceUnitOfWorkLogic:Begin(owner, {
 			{ target = squads, domainKey = _PersistenceDomainRegistryLogic.SquadsKey }
 		})
-		if not unitOfWork.ok then return self:Failure(unitOfWork.code, expectedVersion) end
+		if not unitOfWork.ok then
+			return self:Failure(unitOfWork.code, expectedVersion)
+		end
 		local result = squads:SetSpecialFormation(formationKind, firstCharacterId, secondCharacterId,
 			thirdCharacterId, fourthCharacterId, expectedVersion, clientActionId, characters, pending)
 		if result.ok and result.mutated then

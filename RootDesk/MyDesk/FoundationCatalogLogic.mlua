@@ -21,11 +21,13 @@ script FoundationCatalogLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table ValidateStorageKeys()
+		-- Validates storage keys before dependent work continues.
 		return _PersistenceDomainRegistryLogic:ValidateRegistry()
 	end
 
 	@ExecSpace("ServerOnly")
 	method boolean ValidateFoundationDataSets()
+		-- Validates foundation data sets before dependent work continues.
 		local storage = self:ValidateStorageKeys()
 		if storage.ok ~= true then
 			self.LastValidationCode = storage.code or "PERSISTENCE_REGISTRY_INVALID"

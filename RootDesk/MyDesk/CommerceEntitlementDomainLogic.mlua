@@ -3,6 +3,7 @@ script CommerceEntitlementDomainLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table GetDungeonModifiers(table data, integer nowUtcMs, boolean isLeague)
+		-- Returns dungeon modifiers for the current caller.
 		if isLeague or not _EntitlementStateDomainLogic:IsMonthlyPassActive(data, nowUtcMs) then
 			return { supplyStartFlat = 0, supplyMaxFlat = 0, autoSlotBonus = 0 }
 		end
@@ -13,16 +14,20 @@ script CommerceEntitlementDomainLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method integer CountActiveAutoJobs(table pendingData)
+		-- Returns active auto jobs for the current caller.
 		local count = 0
 		for key, job in pairs(pendingData ~= nil and pendingData.jobs or {}) do
 			if key ~= "schemaVersion" and job.jobType == "AUTO_EXPLORATION"
-				and (job.state == "DISPATCHED" or job.state == "CLAIMABLE" or job.state == "SIMULATING") then count += 1 end
+				and (job.state == "DISPATCHED" or job.state == "CLAIMABLE" or job.state == "SIMULATING") then
+				count += 1
+			end
 		end
 		return count
 	end
 
 	@ExecSpace("ServerOnly")
 	method table GetAutoSlotStatus(table pendingData, table resourceData, integer nowUtcMs)
+		-- Returns auto slot status for the current caller.
 		local modifiers = self:GetDungeonModifiers(resourceData, nowUtcMs, false)
 		local used = self:CountActiveAutoJobs(pendingData)
 		-- Three squad-scoped auto jobs are the product baseline. Monthly pass adds one
@@ -32,8 +37,16 @@ script CommerceEntitlementDomainLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method table AccelerateAutoJobState(table pendingData, table resourceData, string squadId, string jobId, string operationId, integer nowUtcMs)
-		if pendingData == nil or resourceData == nil then return { ok = false, code = "LOAD_NOT_READY", mutated = false } end
+	method table AccelerateAutoJobState(table pendingData,
+		table resourceData,
+		string squadId,
+		string jobId,
+		string operationId,
+		integer nowUtcMs)
+		-- Evaluates accelerate auto job state without presentation side effects.
+		if pendingData == nil or resourceData == nil then
+			return { ok = false, code = "LOAD_NOT_READY", mutated = false }
+		end
 		pendingData.appliedOps = pendingData.appliedOps or { schemaVersion = 1, entries = { schemaVersion = 1 } }
 		pendingData.appliedOps.entries = pendingData.appliedOps.entries or { schemaVersion = 1 }
 		resourceData.appliedOps = resourceData.appliedOps or { schemaVersion = 1 }
@@ -42,9 +55,15 @@ script CommerceEntitlementDomainLogic extends Logic
 		if pendingData.appliedOps.entries[operationId] == true then
 			return { ok = true, code = "OK", mutated = false, duplicate = true, job = job }
 		end
-		if job == nil or job.jobId ~= jobId then return { ok = false, code = "JOB_NOT_FOUND", mutated = false } end
-		if job.state == "CLAIMABLE" then return { ok = true, code = "OK", mutated = false, duplicate = true, job = job } end
-		if job.state ~= "DISPATCHED" then return { ok = false, code = "AUTO_JOB_NOT_ACCELERATABLE", mutated = false, job = job } end
+		if job == nil or job.jobId ~= jobId then
+			return { ok = false, code = "JOB_NOT_FOUND", mutated = false }
+		end
+		if job.state == "CLAIMABLE" then
+			return { ok = true, code = "OK", mutated = false, duplicate = true, job = job }
+		end
+		if job.state ~= "DISPATCHED" then
+			return { ok = false, code = "AUTO_JOB_NOT_ACCELERATABLE", mutated = false, job = job }
+		end
 		_EntitlementStateDomainLogic:EnsureData(resourceData, nowUtcMs)
 		if (resourceData.wallet.exploration_accelerator or 0) < 1 then
 			return { ok = false, code = "RESOURCE_LOW_exploration_accelerator", mutated = false, job = job }
@@ -68,7 +87,9 @@ script CommerceEntitlementDomainLogic extends Logic
 	method integer ApplyInheritanceBoosterChance(integer baseChanceBp)
 		-- Applies the authored booster bonus within the validated commerce probability scale.
 		local policy = _MonetizationCatalogLogic:GetEntitlementPolicy()
-		if policy == nil then return 0 end
+		if policy == nil then
+			return 0
+		end
 		local bonusBp = _MonetizationCatalogLogic:GetRuleInteger("INHERITANCE_BOOSTER_BONUS_BP")
 		return math.max(0, math.min(policy.probabilityScaleBp, (baseChanceBp or 0) + bonusBp))
 	end
@@ -89,6 +110,7 @@ script CommerceEntitlementDomainLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table FindShopProduct(string productId)
+		-- Returns shop product for the current caller.
 		return _MonetizationCatalogLogic:FindShopProduct(productId)
 	end
 
@@ -112,7 +134,9 @@ script CommerceEntitlementDomainLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table EnsureRosterMeta(table characterData)
 		-- Creates only the roster-limit envelope required by entitlement mutations.
-		if characterData == nil then return nil end
+		if characterData == nil then
+			return nil
+		end
 		local limits = self:ResolveRosterLimits(characterData)
 		if characterData.characterMeta == nil then
 			characterData.characterMeta = {
@@ -130,10 +154,17 @@ script CommerceEntitlementDomainLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method integer MaxShopOrderQuantity(table product, table characterData)
-		if product == nil then return 0 end
+		-- Evaluates max shop order quantity without presentation side effects.
+		if product == nil then
+			return 0
+		end
 		local authoredMaximum = math.max(1, product.maxOrderQuantity or 1)
-		if product.grantKind ~= "ROSTER_SLOT" then return authoredMaximum end
-		if characterData == nil then return 0 end
+		if product.grantKind ~= "ROSTER_SLOT" then
+			return authoredMaximum
+		end
+		if characterData == nil then
+			return 0
+		end
 		local limits = self:ResolveRosterLimits(characterData)
 		local perOrder = math.max(1, product.quantity or 1)
 		return math.min(authoredMaximum, math.max(0, math.floor((limits.maximum - limits.capacity) / perOrder)))
@@ -142,7 +173,9 @@ script CommerceEntitlementDomainLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method string ShopGrantLabel(table product, integer orderQuantity, integer totalGrantQuantity)
 		-- Result labels describe the actual aggregate grant rather than the catalog unit.
-		if orderQuantity <= 1 then return product.grantLabel end
+		if orderQuantity <= 1 then
+			return product.grantLabel
+		end
 		if product.grantKind == "ROSTER_SLOT" then
 			return _SystemTextCatalogLogic:Format("commerce.roster_capacity", { quantity = totalGrantQuantity })
 		end
@@ -157,7 +190,9 @@ script CommerceEntitlementDomainLogic extends Logic
 	method table BuildShopSnapshot(table resourceData, table characterData, integer nowUtcMs)
 		-- Projects the server-authoritative shop, balances, roster capacity, and pass state.
 		local ensured = _EntitlementStateDomainLogic:EnsureData(resourceData, nowUtcMs)
-		if not ensured.ok then return { ok = false, code = ensured.code } end
+		if not ensured.ok then
+			return { ok = false, code = ensured.code }
+		end
 		local products = {}
 		local balances = {}
 		local balanceRows = {}
@@ -198,13 +233,24 @@ script CommerceEntitlementDomainLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method table PurchaseShopProductState(table resourceData, table characterData, string productId, integer orderQuantity, string operationId, integer nowUtcMs)
+	method table PurchaseShopProductState(table resourceData,
+		table characterData,
+		string productId,
+		integer orderQuantity,
+		string operationId,
+		integer nowUtcMs)
 		-- Validates, debits, and grants one server-owned shop order atomically and idempotently.
 		local ensured = _EntitlementStateDomainLogic:EnsureData(resourceData, nowUtcMs)
-		if not ensured.ok then return { ok = false, code = ensured.code, mutated = false } end
+		if not ensured.ok then
+			return { ok = false, code = ensured.code, mutated = false }
+		end
 		local product = self:FindShopProduct(productId)
-		if product == nil then return { ok = false, code = "SHOP_PRODUCT_INVALID", mutated = false } end
-		if orderQuantity < 1 then return { ok = false, code = "SHOP_QUANTITY_INVALID", mutated = false } end
+		if product == nil then
+			return { ok = false, code = "SHOP_PRODUCT_INVALID", mutated = false }
+		end
+		if orderQuantity < 1 then
+			return { ok = false, code = "SHOP_QUANTITY_INVALID", mutated = false }
+		end
 		local opKey = "shop-purchase:" .. operationId
 		local fingerprint = productId .. ":" .. tostring(orderQuantity)
 		local priorFingerprint = resourceData.appliedOps[opKey]
@@ -240,7 +286,9 @@ script CommerceEntitlementDomainLogic extends Logic
 		end
 		local rosterMeta = nil
 		if product.grantKind == "ROSTER_SLOT" then
-			if characterData == nil then return { ok = false, code = "CHARACTER_DATA_MISSING", mutated = false } end
+			if characterData == nil then
+				return { ok = false, code = "CHARACTER_DATA_MISSING", mutated = false }
+			end
 			rosterMeta = self:EnsureRosterMeta(characterData)
 			local limits = self:ResolveRosterLimits(characterData)
 			local requestedSlots = (product.quantity or 1) * orderQuantity
@@ -256,8 +304,10 @@ script CommerceEntitlementDomainLogic extends Logic
 		local totalPrice = product.price * orderQuantity
 		local totalGrantQuantity = (product.quantity or 1) * orderQuantity
 		local balance = resourceData.wallet[product.currencyKey] or 0
-		if balance < totalPrice then return { ok = false, code = "RESOURCE_LOW_" .. product.currencyKey, mutated = false } end
-		
+		if balance < totalPrice then
+			return { ok = false, code = "RESOURCE_LOW_" .. product.currencyKey, mutated = false }
+		end
+
 		-- One debit and one grant mutation make the whole batch a single atomic order.
 		resourceData.wallet[product.currencyKey] = balance - totalPrice
 		local characterMutated = false
@@ -294,16 +344,25 @@ script CommerceEntitlementDomainLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method string GetWingCosmeticRuid(string cosmeticId)
 		-- Resolves only server-approved cash wing cosmetics to their validated cape resources.
-		if cosmeticId == nil or cosmeticId == "" then return "" end
+		if cosmeticId == nil or cosmeticId == "" then
+			return ""
+		end
 		return _PresentationAssetCatalogLogic:GetRuid("COSMETIC." .. cosmeticId)
 	end
 
 	@ExecSpace("ServerOnly")
-	method table ClaimFirstEscapeRewardState(table resourceData, table inventoryData, string offerId, string skillId, string operationId, integer nowUtcMs)
+	method table ClaimFirstEscapeRewardState(table resourceData,
+		table inventoryData,
+		string offerId,
+		string skillId,
+		string operationId,
+		integer nowUtcMs)
 		-- Claims one of the three server-owned starter stones. The client supplies IDs
 		-- only; eligibility, choices, quantity, and reward destination remain authoritative.
 		local ensured = _EntitlementStateDomainLogic:EnsureData(resourceData, nowUtcMs)
-		if not ensured.ok then return { ok = false, code = ensured.code, mutated = false } end
+		if not ensured.ok then
+			return { ok = false, code = ensured.code, mutated = false }
+		end
 		if inventoryData == nil or inventoryData.stackables == nil then
 			return { ok = false, code = "INVENTORY_NOT_READY", mutated = false }
 		end
@@ -314,7 +373,9 @@ script CommerceEntitlementDomainLogic extends Logic
 		local operationKey = "first-escape-claim:" .. operationId
 		local priorSkillId = resourceData.appliedOps[operationKey]
 		if priorSkillId ~= nil and priorSkillId ~= false then
-			if priorSkillId ~= skillId then return { ok = false, code = "OPERATION_ID_REUSED", mutated = false } end
+			if priorSkillId ~= skillId then
+				return { ok = false, code = "OPERATION_ID_REUSED", mutated = false }
+			end
 			return { ok = true, code = "OK", mutated = false, duplicate = true, selectedSkillId = skillId }
 		end
 		if resourceData.rewardClaims.FIRST_NORMAL_ESCAPE == true then
@@ -322,13 +383,26 @@ script CommerceEntitlementDomainLogic extends Logic
 				selectedSkillId = resourceData.rewardClaims.firstNormalEscapeSkillId or "" }
 		end
 		local pending = resourceData.pendingRewards.firstNormalEscape
-		if pending == nil or pending.state ~= "PENDING" then return { ok = false, code = "FIRST_ESCAPE_REWARD_NOT_PENDING", mutated = false } end
-		if pending.offerId ~= offerId then return { ok = false, code = "FIRST_ESCAPE_OFFER_MISMATCH", mutated = false } end
+		if pending == nil or pending.state ~= "PENDING" then
+			return { ok = false, code = "FIRST_ESCAPE_REWARD_NOT_PENDING", mutated = false }
+		end
+		if pending.offerId ~= offerId then
+			return { ok = false, code = "FIRST_ESCAPE_OFFER_MISMATCH", mutated = false }
+		end
 		local allowed = false
-		for _, candidate in ipairs(pending.choices or {}) do if candidate == skillId then allowed = true break end end
-		if not allowed then return { ok = false, code = "FIRST_ESCAPE_CHOICE_INVALID", mutated = false } end
+		for _, candidate in ipairs(pending.choices or {}) do
+			if candidate == skillId then
+				allowed = true
+				break
+			end
+		end
+		if not allowed then
+			return { ok = false, code = "FIRST_ESCAPE_CHOICE_INVALID", mutated = false }
+		end
 		local canonical = _SkillDefinitionCatalogLogic:CanonicalSkillId(skillId)
-		if canonical == "" then return { ok = false, code = "SKILL_NOT_FOUND", mutated = false } end
+		if canonical == "" then
+			return { ok = false, code = "SKILL_NOT_FOUND", mutated = false }
+		end
 		local inventoryOperation = "first-escape-inventory:" .. pending.offerId
 		if inventoryData.appliedOps[inventoryOperation] ~= true then
 			local stackableId = "skill_stone." .. canonical
@@ -349,26 +423,43 @@ script CommerceEntitlementDomainLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method table ApplyTrustedEntitlementState(table resourceData, table characterData, string entitlementId, string productKind, integer quantity, integer expiresAtUtcMs, string cosmeticId, integer nowUtcMs)
+	method table ApplyTrustedEntitlementState(table resourceData,
+		table characterData,
+		string entitlementId,
+		string productKind,
+		integer quantity,
+		integer expiresAtUtcMs,
+		string cosmeticId,
+		integer nowUtcMs)
 		-- Validates one trusted platform entitlement against authored policy before granting it.
 		local policy = _MonetizationCatalogLogic:GetEntitlementPolicy()
-		if policy == nil then return { ok = false, code = "ENTITLEMENT_PRODUCT_INVALID", mutated = false } end
+		if policy == nil then
+			return { ok = false, code = "ENTITLEMENT_PRODUCT_INVALID", mutated = false }
+		end
 		if entitlementId == nil or #entitlementId < policy.entitlementIdMinLength
 			or #entitlementId > policy.entitlementIdMaxLength then
 			return { ok = false, code = "ENTITLEMENT_ID_INVALID", mutated = false }
 		end
 		local product = _MonetizationCatalogLogic:GetEntitlementProducts()[productKind]
-		if product == nil then return { ok = false, code = "ENTITLEMENT_PRODUCT_INVALID", mutated = false } end
+		if product == nil then
+			return { ok = false, code = "ENTITLEMENT_PRODUCT_INVALID", mutated = false }
+		end
 		local ensured = _EntitlementStateDomainLogic:EnsureData(resourceData, nowUtcMs)
-		if not ensured.ok then return { ok = false, code = ensured.code, mutated = false } end
+		if not ensured.ok then
+			return { ok = false, code = ensured.code, mutated = false }
+		end
 		local operationId = "trusted-entitlement:" .. entitlementId
-		if resourceData.appliedOps[operationId] == true then return { ok = true, code = "OK", mutated = false, duplicate = true } end
+		if resourceData.appliedOps[operationId] == true then
+			return { ok = true, code = "OK", mutated = false, duplicate = true }
+		end
 		local amount = math.max(1, math.min(quantity or 1, product.maxQuantity or 1))
 		local characterMutated = false
 		if product.walletKey ~= nil then
 			resourceData.wallet[product.walletKey] = (resourceData.wallet[product.walletKey] or 0) + amount
 		elseif product.entitlementKind == "MONTHLY" then
-			if expiresAtUtcMs <= nowUtcMs then return { ok = false, code = "ENTITLEMENT_EXPIRY_INVALID", mutated = false } end
+			if expiresAtUtcMs <= nowUtcMs then
+				return { ok = false, code = "ENTITLEMENT_EXPIRY_INVALID", mutated = false }
+			end
 			resourceData.convenience.monthlyPass.expiresAtUtcMs = math.max(
 				resourceData.convenience.monthlyPass.expiresAtUtcMs or 0, expiresAtUtcMs)
 		elseif product.entitlementKind == "SEASON_PREMIUM" then
@@ -380,7 +471,9 @@ script CommerceEntitlementDomainLogic extends Logic
 			end
 			resourceData.convenience.cosmetics[cosmeticId] = true
 		elseif product.entitlementKind == "ROSTER_SLOTS" then
-			if characterData == nil then return { ok = false, code = "CHARACTER_DATA_MISSING", mutated = false } end
+			if characterData == nil then
+				return { ok = false, code = "CHARACTER_DATA_MISSING", mutated = false }
+			end
 			local rosterMeta = self:EnsureRosterMeta(characterData)
 			local oldSlots = rosterMeta.rosterExtraSlots or 0
 			local maxExtra = _CharacterGenerationCatalogLogic:GetRosterMaxExtraSlots()
@@ -389,28 +482,40 @@ script CommerceEntitlementDomainLogic extends Logic
 		end
 		resourceData.appliedOps[operationId] = true
 		resourceData.dataVersion = (resourceData.dataVersion or 1) + 1
-		if characterMutated then characterData.dataVersion = (characterData.dataVersion or 1) + 1 end
+		if characterMutated then
+			characterData.dataVersion = (characterData.dataVersion or 1) + 1
+		end
 		return { ok = true, code = "OK", mutated = true, duplicate = false,
 			characterMutated = characterMutated, productKind = productKind }
 	end
 
 	@ExecSpace("ServerOnly")
 	method table GetHomeCosmeticCatalog()
+		-- Returns home cosmetic catalog for the current caller.
 		return _MonetizationCatalogLogic:GetHomeCosmetics()
 	end
 
 	@ExecSpace("ServerOnly")
 	method table SetHomeCosmeticState(table data, string cosmeticId, string operationId, integer nowUtcMs)
+		-- Evaluates set home cosmetic state without presentation side effects.
 		local ensured = _EntitlementStateDomainLogic:EnsureData(data, nowUtcMs)
-		if not ensured.ok then return { ok = false, code = ensured.code, mutated = false } end
+		if not ensured.ok then
+			return { ok = false, code = ensured.code, mutated = false }
+		end
 		local item = self:GetHomeCosmeticCatalog()[cosmeticId]
-		if item == nil then return { ok = false, code = "HOME_COSMETIC_INVALID", mutated = false } end
+		if item == nil then
+			return { ok = false, code = "HOME_COSMETIC_INVALID", mutated = false }
+		end
 		local key = "home-cosmetic:" .. operationId
-		if data.appliedOps[key] == true then return { ok = true, code = "OK", mutated = false, duplicate = true,
-			selectedId = data.convenience.selectedHomeCosmeticId } end
+		if data.appliedOps[key] == true then
+		return { ok = true, code = "OK", mutated = false, duplicate = true,
+			selectedId = data.convenience.selectedHomeCosmeticId }
+		end
 		local unlocked = data.convenience.cosmetics[cosmeticId] == true
 		if not unlocked then
-			if (data.wallet.base_decor_token or 0) < item.cost then return { ok = false, code = "RESOURCE_LOW_base_decor_token", mutated = false } end
+			if (data.wallet.base_decor_token or 0) < item.cost then
+				return { ok = false, code = "RESOURCE_LOW_base_decor_token", mutated = false }
+			end
 			data.wallet.base_decor_token -= item.cost
 			data.convenience.cosmetics[cosmeticId] = true
 		end
@@ -423,6 +528,7 @@ script CommerceEntitlementDomainLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table BuildHomeCosmeticSnapshot(table data, integer nowUtcMs)
+		-- Builds home cosmetic snapshot from validated input without changing authority.
 		_EntitlementStateDomainLogic:EnsureData(data, nowUtcMs)
 		local catalog = self:GetHomeCosmeticCatalog()
 		local rows = {}

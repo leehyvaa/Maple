@@ -117,8 +117,11 @@ script FacilityManagementUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method any GetBridge()
+		-- Returns bridge for the current caller.
 		local player = _UserService.LocalPlayer
-		if not isvalid(player) then return nil end
+		if not isvalid(player) then
+			return nil
+		end
 		return player:GetComponent("script.GameRequestBridgeComponent")
 	end
 
@@ -167,12 +170,22 @@ script FacilityManagementUILogic extends Logic
 		-- Keeps the dedicated scout screen and the full maintenance screen mutually exclusive.
 		self.OpenMode = mode == "SCOUT" and "SCOUT" or "ALL"
 		local scoutOpen = self.OpenMode == "SCOUT"
-		if isvalid(self.WindowTitleEntity) then self.WindowTitleEntity.Enable = not scoutOpen end
-		if isvalid(self.FacilityPanelEntity) then self.FacilityPanelEntity.Enable = not scoutOpen end
-		if isvalid(self.JobPanelEntity) then self.JobPanelEntity.Enable = not scoutOpen end
-		if isvalid(self.ScoutFocusPanelEntity) then self.ScoutFocusPanelEntity.Enable = scoutOpen end
+		if isvalid(self.WindowTitleEntity) then
+			self.WindowTitleEntity.Enable = not scoutOpen
+		end
+		if isvalid(self.FacilityPanelEntity) then
+			self.FacilityPanelEntity.Enable = not scoutOpen
+		end
+		if isvalid(self.JobPanelEntity) then
+			self.JobPanelEntity.Enable = not scoutOpen
+		end
+		if isvalid(self.ScoutFocusPanelEntity) then
+			self.ScoutFocusPanelEntity.Enable = scoutOpen
+		end
 		self.StatusText.Entity.Enable = not scoutOpen
-		if not scoutOpen and isvalid(self.ScoutRevealOverlayEntity) then self.ScoutRevealOverlayEntity.Enable = false end
+		if not scoutOpen and isvalid(self.ScoutRevealOverlayEntity) then
+			self.ScoutRevealOverlayEntity.Enable = false
+		end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -192,6 +205,7 @@ script FacilityManagementUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method string FormatReduction(integer durationMs)
+		-- Updates client presentation state for format reduction.
 		local units = self.Snapshot ~= nil and self.Snapshot.facilityRules ~= nil
 			and self.Snapshot.facilityRules.displayUnits or nil
 		return _FacilityManagementPresentationPolicyLogic:FormatReduction(durationMs, units)
@@ -205,10 +219,18 @@ script FacilityManagementUILogic extends Logic
 			self:StartJob("SCOUT", tostring(slotIndex))
 			return
 		end
-		local ready = job.state == "READY" or (job.state == "RUNNING" and DateTime.UtcNow.Elapsed >= (job.completeAtUtcMs or 0))
-		if not ready then self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.facility.004") return end
+		local ready = job.state == "READY"
+			or (job.state == "RUNNING"
+			and DateTime.UtcNow.Elapsed >= (job.completeAtUtcMs
+			or 0))
+		if not ready then
+			self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.facility.004")
+			return
+		end
 		local bridge = self:GetBridge()
-		if bridge == nil then return end
+		if bridge == nil then
+			return
+		end
 		self.PendingScoutClaimJobId = job.jobId or ""
 		self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.facility.005")
 		bridge:RequestClaimLifecycleJob(self.PendingScoutClaimJobId, "scout-claim-" .. _UtilLogic:NewGuid())
@@ -218,11 +240,18 @@ script FacilityManagementUILogic extends Logic
 	method void HandleScoutSlotInstant(integer slotIndex)
 		-- Spends one instant-completion ticket and claims the recruit atomically.
 		local job = self.ScoutJobsBySlot ~= nil and self.ScoutJobsBySlot[slotIndex] or nil
-		if job == nil or job.state ~= "RUNNING" then return end
+		if job == nil or job.state ~= "RUNNING" then
+			return
+		end
 		local wallet = self.Snapshot ~= nil and self.Snapshot.wallet or {}
-		if (wallet.scout_instant_ticket or 0) <= 0 then self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.facility.006") return end
+		if (wallet.scout_instant_ticket or 0) <= 0 then
+			self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.facility.006")
+			return
+		end
 		local bridge = self:GetBridge()
-		if bridge == nil then return end
+		if bridge == nil then
+			return
+		end
 		self.PendingInstantScoutJobId = job.jobId or ""
 		self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.facility.007")
 		bridge:RequestCharacterMetaInstantScout(self.PendingInstantScoutJobId, "scout-instant-" .. _UtilLogic:NewGuid())
@@ -232,22 +261,35 @@ script FacilityManagementUILogic extends Logic
 	method void CloseScoutReveal()
 		-- Closes the reveal, keeps the locally reset slot visible, and silently reconciles with the server.
 		self.ScoutRevealSerial += 1
-		if self.ScoutRevealTimerId > 0 then _TimerService:ClearTimer(self.ScoutRevealTimerId) self.ScoutRevealTimerId = 0 end
-		if isvalid(self.ScoutRevealAvatarEntity) then self.ScoutRevealAvatarEntity.Enable = false end
-		if isvalid(self.ScoutRevealOverlayEntity) then self.ScoutRevealOverlayEntity.Enable = false end
+		if self.ScoutRevealTimerId > 0 then
+			_TimerService:ClearTimer(self.ScoutRevealTimerId)
+			self.ScoutRevealTimerId = 0
+		end
+		if isvalid(self.ScoutRevealAvatarEntity) then
+			self.ScoutRevealAvatarEntity.Enable = false
+		end
+		if isvalid(self.ScoutRevealOverlayEntity) then
+			self.ScoutRevealOverlayEntity.Enable = false
+		end
 		self:RenderScoutSlots()
 		local bridge = self:GetBridge()
-		if bridge ~= nil then bridge:RequestGetLifecycle("scout-reveal-close-" .. _UtilLogic:NewGuid()) end
+		if bridge ~= nil then
+			bridge:RequestGetLifecycle("scout-reveal-close-" .. _UtilLogic:NewGuid())
+		end
 	end
 
 	@ExecSpace("ClientOnly")
 	method void ShowScoutReveal(table reveal)
 		-- Preloads the recruit before exposing the gacha-style result popup.
-		if reveal == nil or not isvalid(self.ScoutRevealOverlayEntity) then return end
+		if reveal == nil or not isvalid(self.ScoutRevealOverlayEntity) then
+			return
+		end
 		self.ScoutRevealSerial += 1
 		local requestSerial = self.ScoutRevealSerial
 		self.ScoutRevealOverlayEntity.Enable = false
-		if isvalid(self.ScoutRevealAvatarEntity) then self.ScoutRevealAvatarEntity.Enable = false end
+		if isvalid(self.ScoutRevealAvatarEntity) then
+			self.ScoutRevealAvatarEntity.Enable = false
+		end
 		_AvatarAppearanceUILogic:PreloadAppearance(reveal.appearance, function(loaded)
 			self:PresentScoutReveal(reveal, requestSerial, loaded)
 		end)
@@ -256,13 +298,20 @@ script FacilityManagementUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void PresentScoutReveal(table reveal, integer requestSerial, boolean loaded)
 		-- Reveals only the latest fully cached recruit and never exposes a partially dressed avatar.
-		if requestSerial ~= self.ScoutRevealSerial or not self.ScreenRoot.Enable then return end
-		if not loaded then self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.facility.008") return end
+		if requestSerial ~= self.ScoutRevealSerial or not self.ScreenRoot.Enable then
+			return
+		end
+		if not loaded then
+			self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.facility.008")
+			return
+		end
 		self.ScoutRevealOverlayEntity.Enable = true
 		if isvalid(self.ScoutRevealAvatarEntity) then
 			self.ScoutRevealAvatarEntity.Enable = false
 			_AvatarAppearanceUILogic:Apply(self.ScoutRevealAvatarEntity, reveal.appearance)
-			if self.ScoutRevealTimerId > 0 then _TimerService:ClearTimer(self.ScoutRevealTimerId) end
+			if self.ScoutRevealTimerId > 0 then
+				_TimerService:ClearTimer(self.ScoutRevealTimerId)
+			end
 			local settleSeconds = _FacilityPresentationRuleCatalogLogic:GetNumber("SCOUT_REVEAL_SETTLE_SECONDS")
 			self.ScoutRevealTimerId = _TimerService:SetTimerOnce(function()
 				self.ScoutRevealTimerId = 0
@@ -282,20 +331,37 @@ script FacilityManagementUILogic extends Logic
 			"INT " .. tostring(stats.int or 0) .. "   VIT " .. tostring(stats.vit or 0),
 			"SENSE " .. tostring(stats.sense or 0) .. "   LUCK " .. tostring(stats.luck or 0),
 			_PresentationCopyCatalogLogic:Text("ui.facility.012") .. tostring(reveal.growthPolicy or "BALANCED"),
-			_PresentationCopyCatalogLogic:Text("ui.facility.013") .. tostring(reveal.personalityTag or "-") .. _PresentationCopyCatalogLogic:Text("ui.facility.014") .. tostring(reveal.roleTag or "-"),
-			_PresentationCopyCatalogLogic:Text("ui.facility.015") .. tostring(reveal.uniqueSkillId or "-") .. "  [" .. tostring(reveal.uniqueSkillGrade or "-") .. "]",
+			_PresentationCopyCatalogLogic:Text("ui.facility.013")
+				.. tostring(reveal.personalityTag
+				or "-")
+				.. _PresentationCopyCatalogLogic:Text("ui.facility.014")
+				.. tostring(reveal.roleTag
+				or "-"),
+			_PresentationCopyCatalogLogic:Text("ui.facility.015")
+				.. tostring(reveal.uniqueSkillId
+				or "-")
+				.. "  ["
+				.. tostring(reveal.uniqueSkillGrade
+				or "-")
+				.. "]",
 			_PresentationCopyCatalogLogic:Text("ui.facility.016") .. tostring(reveal.uniqueSkillLevel or 1)
 		}
-		if isvalid(self.ScoutRevealStatsEntity) then self.ScoutRevealStatsEntity.TextGUIRendererComponent.Text = table.concat(lines, "\n") end
+		if isvalid(self.ScoutRevealStatsEntity) then
+			self.ScoutRevealStatsEntity.TextGUIRendererComponent.Text = table.concat(lines, "\n")
+		end
 		log("DE-SCOUT REVEAL_OPEN character=" .. tostring(reveal.characterId or "") .. " name=" .. name)
 	end
 
 	@ExecSpace("ClientOnly")
 	method void ShowClaimedScout(table snapshot, string jobId)
 		-- Extracts the persisted recruit result from a normal completed-job claim snapshot.
-		if snapshot == nil or snapshot.lifecycle == nil or jobId == "" then return end
+		if snapshot == nil or snapshot.lifecycle == nil or jobId == "" then
+			return
+		end
 		local job = snapshot.lifecycle.jobs ~= nil and snapshot.lifecycle.jobs[jobId] or nil
-		if job ~= nil and job.kind == "SCOUT" and job.result ~= nil then self:ShowScoutReveal(job.result) end
+		if job ~= nil and job.kind == "SCOUT" and job.result ~= nil then
+			self:ShowScoutReveal(job.result)
+		end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -308,20 +374,34 @@ script FacilityManagementUILogic extends Logic
 		self.ScoutSlotStatusEntities = {}
 		self.ScoutJobsBySlot = {}
 		self:BindScoutRuntimeUI()
-		if isvalid(self.ScoutRevealAvatarEntity) then self.ScoutRevealAvatarEntity.Enable = false end
+		if isvalid(self.ScoutRevealAvatarEntity) then
+			self.ScoutRevealAvatarEntity.Enable = false
+		end
 		self.ScoutJobButton.Entity.Enable = false
 		log("DE-SCOUT UI_READY slots=3")
 		self.Handlers.close = self.CloseButton.Entity:ConnectEvent(ButtonClickEvent, self.Close)
 		self.Handlers.refresh = self.RefreshButton.Entity:ConnectEvent(ButtonClickEvent, self.Refresh)
-		self.Handlers.scoutUpgrade = self.ScoutUpgradeButton.Entity:ConnectEvent(ButtonClickEvent, function() self:Upgrade("scout") end)
-		self.Handlers.clinicUpgrade = self.ClinicUpgradeButton.Entity:ConnectEvent(ButtonClickEvent, function() self:Upgrade("clinic") end)
+		self.Handlers.scoutUpgrade = self.ScoutUpgradeButton.Entity:ConnectEvent(ButtonClickEvent,
+			function() self:Upgrade("scout") end)
+		self.Handlers.clinicUpgrade = self.ClinicUpgradeButton.Entity:ConnectEvent(ButtonClickEvent,
+			function() self:Upgrade("clinic") end)
 		self.Handlers.rules = self.AcademyUpgradeButton.Entity:ConnectEvent(ButtonClickEvent, self.CycleScoutPreference)
-		self.Handlers.promotionSpeed = self.PromotionSpeedButton.Entity:ConnectEvent(ButtonClickEvent, self.AccelerateActiveJob)
-		self.Handlers.selectCharacter = self.SelectCharacterButton.Entity:ConnectEvent(ButtonClickEvent, self.SelectNextCharacter)
-		self.Handlers.scout = self.ScoutJobButton.Entity:ConnectEvent(ButtonClickEvent, function() self:StartJob("SCOUT", "") end)
-		self.Handlers.healLight = self.HealJobButton.Entity:ConnectEvent(ButtonClickEvent, function() self:StartJob("HEAL_LIGHT", self.SelectedCharacterId) end)
-		self.Handlers.healHeavy = self.TrainJobButton.Entity:ConnectEvent(ButtonClickEvent, function() self:StartJob("HEAL_HEAVY", self.SelectedCharacterId) end)
-		self.Handlers.promote = self.PromoteJobButton.Entity:ConnectEvent(ButtonClickEvent, function() self:StartJob("PROMOTE", self.SelectedCharacterId) end)
+		self.Handlers.promotionSpeed = self.PromotionSpeedButton.Entity:ConnectEvent(ButtonClickEvent,
+			self.AccelerateActiveJob)
+		self.Handlers.selectCharacter = self.SelectCharacterButton.Entity:ConnectEvent(ButtonClickEvent,
+			self.SelectNextCharacter)
+		self.Handlers.scout = self.ScoutJobButton.Entity:ConnectEvent(ButtonClickEvent,
+			function() self:StartJob("SCOUT",
+			"") end)
+		self.Handlers.healLight = self.HealJobButton.Entity:ConnectEvent(ButtonClickEvent,
+			function() self:StartJob("HEAL_LIGHT",
+			self.SelectedCharacterId) end)
+		self.Handlers.healHeavy = self.TrainJobButton.Entity:ConnectEvent(ButtonClickEvent,
+			function() self:StartJob("HEAL_HEAVY",
+			self.SelectedCharacterId) end)
+		self.Handlers.promote = self.PromoteJobButton.Entity:ConnectEvent(ButtonClickEvent,
+			function() self:StartJob("PROMOTE",
+			self.SelectedCharacterId) end)
 		self.Handlers.retire = self.RetireButton.Entity:ConnectEvent(ButtonClickEvent, self.OpenRetirement)
 		self.Handlers.release = self.ReleaseButton.Entity:ConnectEvent(ButtonClickEvent, self.OpenReleaseQuote)
 		self.Handlers.releaseConfirm = self.ReleaseConfirmButton.Entity:ConnectEvent(ButtonClickEvent, self.ConfirmRelease)
@@ -346,11 +426,21 @@ script FacilityManagementUILogic extends Logic
 	method void Close()
 		-- Invalidates pending reveal callbacks before closing the facility modal.
 		self.ScoutRevealSerial += 1
-		if self.ScoutRevealTimerId > 0 then _TimerService:ClearTimer(self.ScoutRevealTimerId) self.ScoutRevealTimerId = 0 end
-		if self.ScoutClockTimerId > 0 then _TimerService:ClearTimer(self.ScoutClockTimerId) self.ScoutClockTimerId = 0 end
+		if self.ScoutRevealTimerId > 0 then
+			_TimerService:ClearTimer(self.ScoutRevealTimerId)
+			self.ScoutRevealTimerId = 0
+		end
+		if self.ScoutClockTimerId > 0 then
+			_TimerService:ClearTimer(self.ScoutClockTimerId)
+			self.ScoutClockTimerId = 0
+		end
 		self.ReleaseConfirm.Enable = false
-		if isvalid(self.ScoutRevealAvatarEntity) then self.ScoutRevealAvatarEntity.Enable = false end
-		if isvalid(self.ScoutRevealOverlayEntity) then self.ScoutRevealOverlayEntity.Enable = false end
+		if isvalid(self.ScoutRevealAvatarEntity) then
+			self.ScoutRevealAvatarEntity.Enable = false
+		end
+		if isvalid(self.ScoutRevealOverlayEntity) then
+			self.ScoutRevealOverlayEntity.Enable = false
+		end
 		self.ScreenRoot.Enable = false
 		_UIScreenStateLogic:Navigate("OPEN_PRODUCT_HOME", "")
 	end
@@ -358,69 +448,110 @@ script FacilityManagementUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void StartScoutClockTimer()
 		-- Refreshes only the visible scout countdown at the catalog-defined cadence instead of every frame.
-		if self.ScoutClockTimerId > 0 then _TimerService:ClearTimer(self.ScoutClockTimerId) self.ScoutClockTimerId = 0 end
-		if not self.ScreenRoot.Enable or self.OpenMode ~= "SCOUT" then return end
+		if self.ScoutClockTimerId > 0 then
+			_TimerService:ClearTimer(self.ScoutClockTimerId)
+			self.ScoutClockTimerId = 0
+		end
+		if not self.ScreenRoot.Enable or self.OpenMode ~= "SCOUT" then
+			return
+		end
 		local refreshSeconds = _FacilityPresentationRuleCatalogLogic:GetNumber("SCOUT_CLOCK_REFRESH_SECONDS")
-		if refreshSeconds <= 0 then return end
+		if refreshSeconds <= 0 then
+			return
+		end
 		self.ScoutClockTimerId = _TimerService:SetTimerRepeat(function()
-			if self.ScreenRoot.Enable and self.OpenMode == "SCOUT" and self.Snapshot ~= nil then self:RenderScoutSlots() end
+			if self.ScreenRoot.Enable and self.OpenMode == "SCOUT" and self.Snapshot ~= nil then
+				self:RenderScoutSlots()
+			end
 		end, refreshSeconds)
 	end
 
 	@ExecSpace("ClientOnly")
 	method void Refresh()
+		-- Updates client presentation state for refresh.
 		local bridge = self:GetBridge()
-		if bridge == nil then return end
+		if bridge == nil then
+			return
+		end
 		self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.facility.017")
 		bridge:RequestGetLifecycle("lifecycle-get-" .. _UtilLogic:NewGuid())
 	end
 
 	@ExecSpace("ClientOnly")
 	method string ScoutPreferenceLabel(string preference)
+		-- Updates client presentation state for scout preference label.
 		return _FacilityManagementPresentationPolicyLogic:ScoutPreferenceLabel(preference)
 	end
 
 	@ExecSpace("ClientOnly")
 	method void CycleScoutPreference()
-		if self.Snapshot == nil or self.Snapshot.lifecycle == nil then self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.facility.023") return end
+		-- Updates client presentation state for cycle scout preference.
+		if self.Snapshot == nil or self.Snapshot.lifecycle == nil then
+			self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.facility.023")
+			return
+		end
 		local scoutRules = self.Snapshot.facilityRules or {}
 		local unlockLevel = scoutRules.preferenceUnlockLevel
 		local order = scoutRules.distribution ~= nil and (scoutRules.distribution.order or {}) or {}
-		if unlockLevel == nil or #order < 1 then self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.facility.023") return end
+		if unlockLevel == nil or #order < 1 then
+			self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.facility.023")
+			return
+		end
 		if (self.Snapshot.lifecycle.facilities.scout or 0) < unlockLevel then
 			self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.facility.024")
 			return
 		end
 		local current = string.upper(self.Snapshot.lifecycle.scoutPreference or order[1])
 		local nextPreference = order[1]
-		for index, value in ipairs(order) do if value == current then nextPreference = order[index % #order + 1] break end end
+		for index, value in ipairs(order) do
+			if value == current then
+				nextPreference = order[index % #order + 1]
+				break
+			end
+		end
 		self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.facility.025")
 		local bridge = self:GetBridge()
-		if bridge == nil then self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.facility.026") return end
+		if bridge == nil then
+			self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.facility.026")
+			return
+		end
 		bridge:RequestSetScoutPreference(nextPreference, "scout-preference-" .. _UtilLogic:NewGuid())
 	end
 
 	@ExecSpace("ClientOnly")
 	method void Upgrade(string facility)
+		-- Updates client presentation state for upgrade.
 		local bridge = self:GetBridge()
-		if bridge == nil then return end
+		if bridge == nil then
+			return
+		end
 		self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.facility.027")
 		bridge:RequestUpgradeLifecycleFacility(facility, "facility-" .. facility .. "-" .. _UtilLogic:NewGuid())
 	end
 
 	@ExecSpace("ClientOnly")
 	method void StartJob(string kind, string characterId)
-		if kind ~= "SCOUT" and characterId == "" then self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.facility.028") return end
+		-- Starts job and records its owned runtime state.
+		if kind ~= "SCOUT" and characterId == "" then
+			self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.facility.028")
+			return
+		end
 		local bridge = self:GetBridge()
-		if bridge == nil then return end
+		if bridge == nil then
+			return
+		end
 		self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.facility.029")
 		bridge:RequestStartLifecycleJob(kind, characterId, "lifecycle-start-" .. _UtilLogic:NewGuid())
 	end
 
 	@ExecSpace("ClientOnly")
 	method void OpenRetirement()
+		-- Opens retirement in the owning client UI surface.
 		local character = self:FindSelectedCharacter()
-		if character == nil then self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.facility.028") return end
+		if character == nil then
+			self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.facility.028")
+			return
+		end
 		self.ScreenRoot.Enable = false
 		_UIScreenStateLogic:Navigate("OPEN_RETIREMENT", _HttpService:JSONEncode({
 			character = character, skillRules = self.Snapshot ~= nil and self.Snapshot.skillRules or nil }))
@@ -428,10 +559,17 @@ script FacilityManagementUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void OpenReleaseQuote()
+		-- Opens release quote in the owning client UI surface.
 		local character = self:FindSelectedCharacter()
-		if character == nil then self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.facility.028") return end
+		if character == nil then
+			self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.facility.028")
+			return
+		end
 		local bridge = self:GetBridge()
-		if bridge == nil then self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.facility.030") return end
+		if bridge == nil then
+			self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.facility.030")
+			return
+		end
 		self.PendingReleaseVersion = 0
 		self.ReleaseQuoteText.Text = _PresentationCopyCatalogLogic:Text("ui.facility.031")
 		self.ReleaseConfirm.Enable = true
@@ -441,43 +579,65 @@ script FacilityManagementUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void ConfirmRelease()
-		if self.PendingReleaseVersion <= 0 or self.SelectedCharacterId == "" then return end
+		-- Updates client presentation state for confirm release.
+		if self.PendingReleaseVersion <= 0 or self.SelectedCharacterId == "" then
+			return
+		end
 		local bridge = self:GetBridge()
-		if bridge == nil then return end
+		if bridge == nil then
+			return
+		end
 		self.ReleaseConfirmButton.Entity.Enable = false
 		self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.facility.032")
-		bridge:RequestReleaseCharacter(self.SelectedCharacterId, self.PendingReleaseVersion, "market-release-" .. _UtilLogic:NewGuid())
+		bridge:RequestReleaseCharacter(self.SelectedCharacterId,
+			self.PendingReleaseVersion,
+			"market-release-" .. _UtilLogic:NewGuid())
 	end
 
 	@ExecSpace("ClientOnly")
 	method void CancelRelease()
+		-- Returns whether the current state satisfies the cel release condition.
 		self.ReleaseConfirm.Enable = false
 		self.PendingReleaseVersion = 0
 	end
 
 	@ExecSpace("ClientOnly")
 	method void ClaimReady()
-		if self.ReadyJobId == "" then self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.facility.033") return end
+		-- Updates client presentation state for claim ready.
+		if self.ReadyJobId == "" then
+			self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.facility.033")
+			return
+		end
 		self:GetBridge():RequestClaimLifecycleJob(self.ReadyJobId, "lifecycle-claim-" .. _UtilLogic:NewGuid())
 		self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.facility.034")
 	end
 
 	@ExecSpace("ClientOnly")
 	method void CancelActive()
-		if self.ActiveJobId == "" then self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.facility.035") return end
+		-- Returns whether the current state satisfies the cel active condition.
+		if self.ActiveJobId == "" then
+			self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.facility.035")
+			return
+		end
 		self:GetBridge():RequestCancelLifecycleJob(self.ActiveJobId, "lifecycle-cancel-" .. _UtilLogic:NewGuid())
 		self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.facility.036")
 	end
 
 	@ExecSpace("ClientOnly")
 	method void AccelerateActiveJob()
+		-- Updates client presentation state for accelerate active job.
 		local wallet = self.Snapshot ~= nil and self.Snapshot.wallet or {}
 		local acceleration = self.Snapshot ~= nil and self.Snapshot.facilityRules ~= nil
 			and self.Snapshot.facilityRules.promotionAcceleration or {}
 		local bridge = self:GetBridge()
-		if bridge == nil then return end
+		if bridge == nil then
+			return
+		end
 		if self.ActivePromotionJobId ~= "" and (wallet[acceleration.itemId or ""] or 0) >= (acceleration.itemAmount or 1) then
-			self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.facility.037") .. self:FormatReduction(acceleration.reductionMs or 0) .. _PresentationCopyCatalogLogic:Text("ui.facility.038")
+			self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.facility.037")
+				.. self:FormatReduction(acceleration.reductionMs
+				or 0)
+				.. _PresentationCopyCatalogLogic:Text("ui.facility.038")
 			bridge:RequestAcceleratePromotionJob(self.ActivePromotionJobId,
 				"promotion-speed-" .. _UtilLogic:NewGuid())
 			return
@@ -487,35 +647,58 @@ script FacilityManagementUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void AssignFirstInstructor()
-		if self.Snapshot == nil or self.Snapshot.lifecycle == nil or self.SelectedCharacterId == "" then return end
+		-- Updates client presentation state for assign first instructor.
+		if self.Snapshot == nil or self.Snapshot.lifecycle == nil or self.SelectedCharacterId == "" then
+			return
+		end
 		local instructorId = ""
 		for id, instructor in pairs(self.Snapshot.lifecycle.instructors or {}) do
-			if id ~= "schemaVersion" and (instructor.assignedCharacterId or "") == "" then instructorId = id break end
+			if id ~= "schemaVersion" and (instructor.assignedCharacterId or "") == "" then
+				instructorId = id
+				break
+			end
 		end
-		if instructorId == "" then self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.facility.040") return end
-		self:GetBridge():RequestAssignLifecycleInstructor(instructorId, self.SelectedCharacterId, "instructor-assign-" .. _UtilLogic:NewGuid())
+		if instructorId == "" then
+			self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.facility.040")
+			return
+		end
+		self:GetBridge():RequestAssignLifecycleInstructor(instructorId,
+			self.SelectedCharacterId,
+			"instructor-assign-" .. _UtilLogic:NewGuid())
 		self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.facility.041")
 	end
 
 	@ExecSpace("ClientOnly")
 	method void UnassignInstructor()
-		if self.SelectedCharacterId == "" then return end
-		self:GetBridge():RequestUnassignLifecycleInstructor(self.SelectedCharacterId, "instructor-unassign-" .. _UtilLogic:NewGuid())
+		-- Updates client presentation state for unassign instructor.
+		if self.SelectedCharacterId == "" then
+			return
+		end
+		self:GetBridge():RequestUnassignLifecycleInstructor(self.SelectedCharacterId,
+			"instructor-unassign-" .. _UtilLogic:NewGuid())
 		self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.facility.042")
 	end
 
 	@ExecSpace("ClientOnly")
 	method void SelectNextCharacter()
-		if self.CharacterIds == nil or #self.CharacterIds == 0 then return end
+		-- Updates client presentation state for select next character.
+		if self.CharacterIds == nil or #self.CharacterIds == 0 then
+			return
+		end
 		self.SelectedIndex += 1
-		if self.SelectedIndex > #self.CharacterIds then self.SelectedIndex = 1 end
+		if self.SelectedIndex > #self.CharacterIds then
+			self.SelectedIndex = 1
+		end
 		self.SelectedCharacterId = self.CharacterIds[self.SelectedIndex]
 		self:Render()
 	end
 
 	@ExecSpace("ClientOnly")
 	method void ApplyFacilityCharacterMetaEnvelope(string action, table envelope)
-		if envelope == nil or action ~= "InstantScout" or not self.ScreenRoot.Enable then return end
+		-- Updates client presentation state for apply facility character meta envelope.
+		if envelope == nil or action ~= "InstantScout" or not self.ScreenRoot.Enable then
+			return
+		end
 		if envelope.ok == true then
 			local instantSnapshot = _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson, action)
 			if instantSnapshot == nil then
@@ -526,7 +709,9 @@ script FacilityManagementUILogic extends Logic
 			local completedJobId = self.PendingInstantScoutJobId
 			self.PendingInstantScoutJobId = ""
 			if self.Snapshot ~= nil and self.Snapshot.lifecycle ~= nil and self.Snapshot.lifecycle.jobs ~= nil
-				and completedJobId ~= "" then self.Snapshot.lifecycle.jobs[completedJobId] = nil end
+				and completedJobId ~= "" then
+				self.Snapshot.lifecycle.jobs[completedJobId] = nil
+			end
 			if self.Snapshot ~= nil then
 				self.Snapshot.characters = instantSnapshot.characters or self.Snapshot.characters
 				self.Snapshot.wallet = self.Snapshot.wallet or {}
@@ -546,51 +731,91 @@ script FacilityManagementUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void RebuildCharacterIds()
+		-- Updates client presentation state for rebuild character ids.
 		self.CharacterIds = {}
-		for _, character in ipairs(self.Snapshot.characters or {}) do if not character.retired then table.insert(self.CharacterIds, character.characterId) end end
+		for _, character in ipairs(self.Snapshot.characters or {}) do
+			if not character.retired then
+				table.insert(self.CharacterIds, character.characterId)
+			end
+		end
 		table.sort(self.CharacterIds)
-		if #self.CharacterIds == 0 then self.SelectedCharacterId = "" return end
+		if #self.CharacterIds == 0 then
+			self.SelectedCharacterId = ""
+			return
+		end
 		local found = false
-		for i, id in ipairs(self.CharacterIds) do if id == self.SelectedCharacterId then self.SelectedIndex = i found = true break end end
-		if not found then self.SelectedIndex = 1 self.SelectedCharacterId = self.CharacterIds[1] end
+		for i, id in ipairs(self.CharacterIds) do
+			if id == self.SelectedCharacterId then
+				self.SelectedIndex = i
+				found = true
+				break
+			end
+		end
+		if not found then
+			self.SelectedIndex = 1
+			self.SelectedCharacterId = self.CharacterIds[1]
+		end
 	end
 
 	@ExecSpace("ClientOnly")
 	method table FindSelectedCharacter()
-		if self.Snapshot == nil then return nil end
-		for _, character in ipairs(self.Snapshot.characters or {}) do if character.characterId == self.SelectedCharacterId then return character end end
+		-- Returns selected character for the current caller.
+		if self.Snapshot == nil then
+			return nil
+		end
+		for _, character in ipairs(self.Snapshot.characters or {}) do
+			if character.characterId == self.SelectedCharacterId then
+				return character
+			end
+		end
 		return nil
 	end
 
 	@ExecSpace("ClientOnly")
 	method string CharacterDisplayName(table character)
-		if character.displayName ~= nil and character.displayName ~= "" then return character.displayName end
+		-- Updates client presentation state for character display name.
+		if character.displayName ~= nil and character.displayName ~= "" then
+			return character.displayName
+		end
 		local id = character.characterId or ""
 		return id ~= "" and id or _PresentationCopyCatalogLogic:Text("ui.facility.053")
 	end
 
 	@ExecSpace("ClientOnly")
 	method string InjuryLabel(string injury)
-		local names = { NONE = _PresentationCopyCatalogLogic:Text("ui.facility.054"), LIGHT = _PresentationCopyCatalogLogic:Text("ui.facility.055"), HEAVY = _PresentationCopyCatalogLogic:Text("ui.facility.056") }
+		-- Updates client presentation state for injury label.
+		local names = { NONE = _PresentationCopyCatalogLogic:Text("ui.facility.054"),
+			LIGHT = _PresentationCopyCatalogLogic:Text("ui.facility.055"),
+			HEAVY = _PresentationCopyCatalogLogic:Text("ui.facility.056") }
 		return names[injury] or _PresentationCopyCatalogLogic:Text("ui.facility.057")
 	end
 
 	@ExecSpace("ClientOnly")
 	method string JobKindLabel(string kind)
-		local names = { SCOUT = _PresentationCopyCatalogLogic:Text("ui.facility.058"), HEAL_LIGHT = _PresentationCopyCatalogLogic:Text("ui.facility.059"), HEAL_HEAVY = _PresentationCopyCatalogLogic:Text("ui.facility.060"), PROMOTE = _PresentationCopyCatalogLogic:Text("ui.facility.061") }
+		-- Updates client presentation state for job kind label.
+		local names = { SCOUT = _PresentationCopyCatalogLogic:Text("ui.facility.058"),
+			HEAL_LIGHT = _PresentationCopyCatalogLogic:Text("ui.facility.059"),
+			HEAL_HEAVY = _PresentationCopyCatalogLogic:Text("ui.facility.060"),
+			PROMOTE = _PresentationCopyCatalogLogic:Text("ui.facility.061") }
 		return names[kind] or _PresentationCopyCatalogLogic:Text("ui.facility.062")
 	end
 
 	@ExecSpace("ClientOnly")
 	method string JobStateLabel(string state)
-		local names = { RUNNING = _PresentationCopyCatalogLogic:Text("ui.facility.063"), READY = _PresentationCopyCatalogLogic:Text("ui.facility.064"), CLAIMED = _PresentationCopyCatalogLogic:Text("ui.facility.065"), CANCELLED = _PresentationCopyCatalogLogic:Text("ui.facility.066") }
+		-- Updates client presentation state for job state label.
+		local names = { RUNNING = _PresentationCopyCatalogLogic:Text("ui.facility.063"),
+			READY = _PresentationCopyCatalogLogic:Text("ui.facility.064"),
+			CLAIMED = _PresentationCopyCatalogLogic:Text("ui.facility.065"),
+			CANCELLED = _PresentationCopyCatalogLogic:Text("ui.facility.066") }
 		return names[state] or _PresentationCopyCatalogLogic:Text("ui.facility.067")
 	end
 
 	@ExecSpace("ClientOnly")
 	method void RenderScoutSlots()
 		-- Renders three stable scout slots from authoritative jobs and a real-world countdown.
-		if self.Snapshot == nil or self.Snapshot.lifecycle == nil then return end
+		if self.Snapshot == nil or self.Snapshot.lifecycle == nil then
+			return
+		end
 		local lifecycle = self.Snapshot.lifecycle
 		local wallet = self.Snapshot.wallet or {}
 		local scoutLevel = lifecycle.facilities ~= nil and (lifecycle.facilities.scout or 1) or 1
@@ -601,15 +826,21 @@ script FacilityManagementUILogic extends Logic
 		for id, job in pairs(lifecycle.jobs or {}) do
 			if id ~= "schemaVersion" and job.kind == "SCOUT" and job.state ~= "CLAIMED" and job.state ~= "CANCELLED" then
 				local slot = job.scoutSlotIndex or 0
-				if slot >= 1 and slot <= 3 then self.ScoutJobsBySlot[slot] = job end
+				if slot >= 1 and slot <= 3 then
+					self.ScoutJobsBySlot[slot] = job
+				end
 			end
 		end
 		if isvalid(self.ScoutWalletTextEntity) then
-			self.ScoutWalletTextEntity.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.facility.068") .. tostring(wallet.scout_ticket or 0)
+			self.ScoutWalletTextEntity.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.facility.068")
+				.. tostring(wallet.scout_ticket
+				or 0)
 				.. _PresentationCopyCatalogLogic:Text("ui.facility.069") .. tostring(wallet.scout_instant_ticket or 0)
 				.. _PresentationCopyCatalogLogic:Text("ui.facility.070") .. tostring(scoutLevel)
 		end
-		if isvalid(self.ScoutMessageTextEntity) then self.ScoutMessageTextEntity.TextGUIRendererComponent.Text = self.StatusText.Text end
+		if isvalid(self.ScoutMessageTextEntity) then
+			self.ScoutMessageTextEntity.TextGUIRendererComponent.Text = self.StatusText.Text
+		end
 		for slot = 1, 3 do
 			local action = self.ScoutSlotActionEntities[slot]
 			local instant = self.ScoutSlotInstantEntities[slot]
@@ -622,7 +853,9 @@ script FacilityManagementUILogic extends Logic
 			if not unlocked then
 				state = "LOCKED"
 				local requiredLevel = (scoutRules.slotUnlockLevels or {})[slot] or 0
-				statusText = _PresentationCopyCatalogLogic:Text("ui.facility.073") .. tostring(requiredLevel) .. _PresentationCopyCatalogLogic:Text("ui.facility.074")
+				statusText = _PresentationCopyCatalogLogic:Text("ui.facility.073")
+					.. tostring(requiredLevel)
+					.. _PresentationCopyCatalogLogic:Text("ui.facility.074")
 				actionText = _PresentationCopyCatalogLogic:Text("ui.facility.075")
 			elseif job ~= nil then
 				local remain = math.max(0, (job.completeAtUtcMs or 0) - DateTime.UtcNow.Elapsed)
@@ -636,14 +869,18 @@ script FacilityManagementUILogic extends Logic
 					actionText = _PresentationCopyCatalogLogic:Text("ui.facility.079")
 				end
 			end
-			if isvalid(status) then status.TextGUIRendererComponent.Text = statusText end
+			if isvalid(status) then
+				status.TextGUIRendererComponent.Text = statusText
+			end
 			if isvalid(action) then
 				action.TextGUIRendererComponent.Text = actionText
 				action.ButtonComponent.Enable = state == "EMPTY" or state == "READY"
 			end
 			if isvalid(instant) then
 				instant.Enable = state == "RUNNING"
-				instant.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.facility.080") .. tostring(wallet.scout_instant_ticket or 0)
+				instant.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.facility.080")
+					.. tostring(wallet.scout_instant_ticket
+					or 0)
 				instant.ButtonComponent.Enable = state == "RUNNING" and (wallet.scout_instant_ticket or 0) > 0
 			end
 		end
@@ -651,7 +888,11 @@ script FacilityManagementUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void Render()
-		if self.Snapshot == nil or self.Snapshot.lifecycle == nil then self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.facility.081") return end
+		-- Updates client presentation state for render.
+		if self.Snapshot == nil or self.Snapshot.lifecycle == nil then
+			self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.facility.081")
+			return
+		end
 		local lifecycle = self.Snapshot.lifecycle
 		local wallet = self.Snapshot.wallet or {}
 		local scoutRules = self.Snapshot.facilityRules or {}
@@ -662,10 +903,21 @@ script FacilityManagementUILogic extends Logic
 		self.AcademyUpgradeButton.Entity.TextGUIRendererComponent.Text = summary.preferenceButtonText
 		self.FacilityText.Text = summary.facilityText
 		local selected = self:FindSelectedCharacter()
-		if selected == nil then self.SelectedText.Text = _PresentationCopyCatalogLogic:Text("ui.facility.105") else
+		if selected == nil then
+			self.SelectedText.Text = _PresentationCopyCatalogLogic:Text("ui.facility.105")
+		else
 			local injury = selected.injury ~= nil and selected.injury.severity or "NONE"
-			self.SelectedText.Text = _PresentationCopyCatalogLogic:Text("ui.facility.106") .. self:CharacterDisplayName(selected) .. "  Lv." .. tostring(selected.level)
-				.. _PresentationCopyCatalogLogic:Text("ui.facility.107") .. tostring(selected.promotion or 0) .. _PresentationCopyCatalogLogic:Text("ui.facility.108") .. tostring(selected.potential) .. _PresentationCopyCatalogLogic:Text("ui.facility.109") .. self:InjuryLabel(injury)
+			self.SelectedText.Text = _PresentationCopyCatalogLogic:Text("ui.facility.106")
+				.. self:CharacterDisplayName(selected)
+				.. "  Lv."
+				.. tostring(selected.level)
+					.. _PresentationCopyCatalogLogic:Text("ui.facility.107")
+					.. tostring(selected.promotion
+					or 0)
+					.. _PresentationCopyCatalogLogic:Text("ui.facility.108")
+					.. tostring(selected.potential)
+					.. _PresentationCopyCatalogLogic:Text("ui.facility.109")
+					.. self:InjuryLabel(injury)
 		end
 		local rows = {}
 		self.ReadyJobId = ""
@@ -675,8 +927,12 @@ script FacilityManagementUILogic extends Logic
 		for id, job in pairs(lifecycle.jobs or {}) do
 			if id ~= "schemaVersion" and job.state ~= "CLAIMED" and job.state ~= "CANCELLED" then
 				table.insert(rows, { id = id, text = self:JobKindLabel(job.kind) .. " · " .. self:JobStateLabel(job.state) })
-				if job.kind ~= "SCOUT" and job.state == "READY" and self.ReadyJobId == "" then self.ReadyJobId = id end
-				if job.kind ~= "SCOUT" and self.ActiveJobId == "" then self.ActiveJobId = id end
+				if job.kind ~= "SCOUT" and job.state == "READY" and self.ReadyJobId == "" then
+					self.ReadyJobId = id
+				end
+				if job.kind ~= "SCOUT" and self.ActiveJobId == "" then
+					self.ActiveJobId = id
+				end
 				if job.kind == "PROMOTE" and job.state == "RUNNING" and self.ActivePromotionJobId == "" then
 					self.ActivePromotionJobId = id
 				end
@@ -687,24 +943,41 @@ script FacilityManagementUILogic extends Logic
 		end
 		table.sort(rows, function(a, b) return a.id < b.id end)
 		local lines = {}
-		for _, row in ipairs(rows) do table.insert(lines, row.text) end
-		if #lines == 0 then table.insert(lines, _PresentationCopyCatalogLogic:Text("ui.facility.110")) end
+		for _, row in ipairs(rows) do
+			table.insert(lines, row.text)
+		end
+		if #lines == 0 then
+			table.insert(lines, _PresentationCopyCatalogLogic:Text("ui.facility.110"))
+		end
 		self.JobText.Text = table.concat(lines, "\n")
 		local canAcceleratePromotion = self.ActivePromotionJobId ~= ""
 			and acceleratorOwned >= (acceleration.itemAmount or 1) and (acceleration.reductionMs or 0) > 0
 		self.PromotionSpeedButton.Entity.Enable = canAcceleratePromotion
 		self.PromotionSpeedButton.Entity.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.facility.111")
-			.. self:FormatReduction(acceleration.reductionMs or 0) .. _PresentationCopyCatalogLogic:Text("ui.facility.112") .. tostring(acceleratorOwned)
+				.. self:FormatReduction(acceleration.reductionMs
+				or 0)
+				.. _PresentationCopyCatalogLogic:Text("ui.facility.112")
+				.. tostring(acceleratorOwned)
 		self:RenderScoutSlots()
-		self.StatusText.Text = self.ReadyJobId ~= "" and _PresentationCopyCatalogLogic:Text("ui.facility.113") or _PresentationCopyCatalogLogic:Text("ui.facility.114")
+		self.StatusText.Text = self.ReadyJobId ~= ""
+			and _PresentationCopyCatalogLogic:Text("ui.facility.113")
+			or _PresentationCopyCatalogLogic:Text("ui.facility.114")
 	end
 
 	@ExecSpace("ClientOnly")
 	method void OnEndPlay()
 		-- Clears client timers and disconnects every facility handler at session end.
-		if self.ScoutRevealTimerId > 0 then _TimerService:ClearTimer(self.ScoutRevealTimerId) self.ScoutRevealTimerId = 0 end
-		if self.ScoutClockTimerId > 0 then _TimerService:ClearTimer(self.ScoutClockTimerId) self.ScoutClockTimerId = 0 end
-		if self.Handlers == nil then return end
+		if self.ScoutRevealTimerId > 0 then
+			_TimerService:ClearTimer(self.ScoutRevealTimerId)
+			self.ScoutRevealTimerId = 0
+		end
+		if self.ScoutClockTimerId > 0 then
+			_TimerService:ClearTimer(self.ScoutClockTimerId)
+			self.ScoutClockTimerId = 0
+		end
+		if self.Handlers == nil then
+			return
+		end
 		self.CloseButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.close)
 		self.RefreshButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.refresh)
 		self.ScoutUpgradeButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.scoutUpgrade)
@@ -729,8 +1002,12 @@ script FacilityManagementUILogic extends Logic
 			local instant = self.ScoutSlotInstantEntities ~= nil and self.ScoutSlotInstantEntities[slot] or nil
 			local actionHandler = self.Handlers["scoutAction" .. tostring(slot)]
 			local instantHandler = self.Handlers["scoutInstant" .. tostring(slot)]
-			if isvalid(action) and actionHandler ~= nil then action:DisconnectEvent(ButtonClickEvent, actionHandler) end
-			if isvalid(instant) and instantHandler ~= nil then instant:DisconnectEvent(ButtonClickEvent, instantHandler) end
+			if isvalid(action) and actionHandler ~= nil then
+				action:DisconnectEvent(ButtonClickEvent, actionHandler)
+			end
+			if isvalid(instant) and instantHandler ~= nil then
+				instant:DisconnectEvent(ButtonClickEvent, instantHandler)
+			end
 		end
 		if isvalid(self.OpenFacilitiesEntity) and self.Handlers.openFacilities ~= nil then
 			self.OpenFacilitiesEntity:DisconnectEvent(ButtonClickEvent, self.Handlers.openFacilities)
@@ -744,13 +1021,22 @@ script FacilityManagementUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	@EventSender("LocalPlayer")
 	handler OnFacilityPresentationResult(UIPresentationEvent event)
+		-- Handles the on facility presentation result event for the owning runtime object.
 		if event.Topic == "CHARACTER_META_RESULT" then
-			local characterEnvelope = _UIPresentationEventBusLogic:DecodePresentationEnvelope(event.Topic, event.Action, event.PayloadJson, "CHARACTER_META_RESULT")
+			local characterEnvelope = _UIPresentationEventBusLogic:DecodePresentationEnvelope(event.Topic,
+				event.Action,
+				event.PayloadJson,
+				"CHARACTER_META_RESULT")
 			self:ApplyFacilityCharacterMetaEnvelope(event.Action, characterEnvelope)
 			return
 		end
-		local envelope = _UIPresentationEventBusLogic:DecodePresentationEnvelope(event.Topic, event.Action, event.PayloadJson, "REQUEST_RESULT")
-		if envelope == nil or not self.ScreenRoot.Enable then return end
+		local envelope = _UIPresentationEventBusLogic:DecodePresentationEnvelope(event.Topic,
+			event.Action,
+			event.PayloadJson,
+			"REQUEST_RESULT")
+		if envelope == nil or not self.ScreenRoot.Enable then
+			return
+		end
 		local operation = event.Action
 		local watched = operation == "GetLifecycle" or operation == "StartLifecycleJob"
 			or operation == "ClaimLifecycleJob" or operation == "CancelLifecycleJob"
@@ -758,10 +1044,14 @@ script FacilityManagementUILogic extends Logic
 			or operation == "UpgradeLifecycleFacility" or operation == "AssignLifecycleInstructor"
 			or operation == "UnassignLifecycleInstructor" or operation == "MarketReleaseQuote"
 			or operation == "ReleaseCharacter" or operation == "SetScoutPreference"
-		if not watched then return end
+		if not watched then
+			return
+		end
 		if envelope.ok ~= true then
 			self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.facility.045") .. tostring(envelope.code)
-			if operation == "MarketReleaseQuote" or operation == "ReleaseCharacter" then self.ReleaseConfirmButton.Entity.Enable = true end
+			if operation == "MarketReleaseQuote" or operation == "ReleaseCharacter" then
+				self.ReleaseConfirmButton.Entity.Enable = true
+			end
 			return
 		end
 		local payload = _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson, operation)
@@ -773,8 +1063,12 @@ script FacilityManagementUILogic extends Logic
 			local quote = payload
 			self.PendingReleaseVersion = quote.characterDataVersion or 0
 			self.ReleaseQuoteText.Text = tostring(quote.characterName) .. _PresentationCopyCatalogLogic:Text("ui.facility.046")
-				.. _PresentationCopyCatalogLogic:Text("ui.facility.047") .. tostring(quote.releasePayout) .. _PresentationCopyCatalogLogic:Text("ui.facility.048")
-				.. _PresentationCopyCatalogLogic:Text("ui.facility.049") .. tostring(quote.startPrice) .. _PresentationCopyCatalogLogic:Text("ui.facility.048")
+					.. _PresentationCopyCatalogLogic:Text("ui.facility.047")
+					.. tostring(quote.releasePayout)
+					.. _PresentationCopyCatalogLogic:Text("ui.facility.048")
+					.. _PresentationCopyCatalogLogic:Text("ui.facility.049")
+					.. tostring(quote.startPrice)
+					.. _PresentationCopyCatalogLogic:Text("ui.facility.048")
 				.. _PresentationCopyCatalogLogic:Text("ui.facility.050")
 			self.ReleaseConfirmButton.Entity.Enable = true
 			return
@@ -783,7 +1077,10 @@ script FacilityManagementUILogic extends Logic
 			local released = payload
 			self.ReleaseConfirm.Enable = false
 			self.PendingReleaseVersion = 0
-			self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.facility.051") .. tostring(released.releasePayout or 0) .. _PresentationCopyCatalogLogic:Text("ui.facility.048")
+			self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.facility.051")
+				.. tostring(released.releasePayout
+				or 0)
+				.. _PresentationCopyCatalogLogic:Text("ui.facility.048")
 			self:Refresh()
 			return
 		end

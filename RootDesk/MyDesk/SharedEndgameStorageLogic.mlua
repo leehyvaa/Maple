@@ -31,6 +31,7 @@ script SharedEndgameStorageLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method void OnInitialize()
+		-- Initializes local defaults before shared endgame storage logic begins play.
 		self.MakerSnapshots = {}
 		self.MakerAlliances = {}
 		self.MakerSeasons = {}
@@ -40,22 +41,36 @@ script SharedEndgameStorageLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method void EnsureMakerCaches()
-		if self.MakerSnapshots == nil then self.MakerSnapshots = {} end
-		if self.MakerAlliances == nil then self.MakerAlliances = {} end
-		if self.MakerSeasons == nil then self.MakerSeasons = {} end
-		if self.MakerAllianceRevisions == nil then self.MakerAllianceRevisions = {} end
-		if self.MakerSeasonRevisions == nil then self.MakerSeasonRevisions = {} end
+		-- Ensures the maker caches contract is loaded and valid before use.
+		if self.MakerSnapshots == nil then
+			self.MakerSnapshots = {}
+		end
+		if self.MakerAlliances == nil then
+			self.MakerAlliances = {}
+		end
+		if self.MakerSeasons == nil then
+			self.MakerSeasons = {}
+		end
+		if self.MakerAllianceRevisions == nil then
+			self.MakerAllianceRevisions = {}
+		end
+		if self.MakerSeasonRevisions == nil then
+			self.MakerSeasonRevisions = {}
+		end
 	end
 
 	@ExecSpace("ServerOnly")
 	method boolean IsDurableRelease()
+		-- Returns whether the current state satisfies the durable release condition.
 		return Environment:IsPublishedPlay()
 	end
 
 	@ExecSpace("ServerOnly")
 	method table NormalizePublicJsonValue(any value, string path, integer depth, table ancestors)
 		-- Converts one public payload branch into JSON primitives, pure arrays, or string-keyed objects.
-		if not self:EnsurePolicy() then return { ok = false, code = "STORAGE_POLICY_NOT_READY", path = path } end
+		if not self:EnsurePolicy() then
+			return { ok = false, code = "STORAGE_POLICY_NOT_READY", path = path }
+		end
 		local valueType = type(value)
 		if valueType == "string" or valueType == "boolean" then
 			return { ok = true, code = "OK", value = value, omitted = false }
@@ -69,10 +84,14 @@ script SharedEndgameStorageLogic extends Logic
 		if valueType ~= "table" then
 			return { ok = false, code = "PAYLOAD_UNSUPPORTED_TYPE", path = path, valueType = valueType }
 		end
-		if depth > self.MaxJsonDepth then return { ok = false, code = "PAYLOAD_DEPTH_INVALID", path = path } end
-		if ancestors[value] == true then return { ok = false, code = "PAYLOAD_CYCLE_INVALID", path = path } end
+		if depth > self.MaxJsonDepth then
+			return { ok = false, code = "PAYLOAD_DEPTH_INVALID", path = path }
+		end
+		if ancestors[value] == true then
+			return { ok = false, code = "PAYLOAD_CYCLE_INVALID", path = path }
+		end
 		ancestors[value] = true
-		
+
 		local keyCount = 0
 		local numericCount = 0
 		local stringCount = 0
@@ -102,12 +121,15 @@ script SharedEndgameStorageLogic extends Logic
 			ancestors[value] = nil
 			return { ok = false, code = "PAYLOAD_SPARSE_ARRAY", path = path }
 		end
-		
+
 		local result = {}
 		local resultCount = 0
 		if numericCount > 0 then
 			for index = 1, maxIndex do
-				local normalized = self:NormalizePublicJsonValue(value[index], path .. "[" .. tostring(index) .. "]", depth + 1, ancestors)
+				local normalized = self:NormalizePublicJsonValue(value[index],
+					path .. "[" .. tostring(index) .. "]",
+					depth + 1,
+					ancestors)
 				if not normalized.ok then
 					ancestors[value] = nil
 					return normalized
@@ -133,7 +155,9 @@ script SharedEndgameStorageLogic extends Logic
 			end
 		end
 		ancestors[value] = nil
-		if resultCount == 0 then return { ok = true, code = "OK", omitted = true } end
+		if resultCount == 0 then
+			return { ok = true, code = "OK", omitted = true }
+		end
 		return { ok = true, code = "OK", value = result, omitted = false }
 	end
 
@@ -143,8 +167,12 @@ script SharedEndgameStorageLogic extends Logic
 		if self.SnapshotStorageName ~= "" and self.AllianceStorageName ~= "" and self.SeasonStorageName ~= ""
 			and self.MaxPayloadBytes > 0 and self.MaxCasRetries > 0 and self.MaxJsonDepth > 0
 			and self.SnapshotQueryLimitMax > 0 and self.PayloadWarningPercent > 0
-			and self.PercentDenominator > 0 then return true end
-		if not _SharedStoragePolicyCatalogLogic:EnsureLoaded() then return false end
+			and self.PercentDenominator > 0 then
+			return true
+		end
+		if not _SharedStoragePolicyCatalogLogic:EnsureLoaded() then
+			return false
+		end
 		self.SnapshotStorageName = _SharedStoragePolicyCatalogLogic:GetString("SNAPSHOT_STORAGE_NAME")
 		self.AllianceStorageName = _SharedStoragePolicyCatalogLogic:GetString("ALLIANCE_STORAGE_NAME")
 		self.SeasonStorageName = _SharedStoragePolicyCatalogLogic:GetString("SEASON_STORAGE_NAME")
@@ -163,8 +191,12 @@ script SharedEndgameStorageLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table ValidatePublicPayload(table snapshot)
 		-- Validates one anonymous public expedition snapshot before shared persistence.
-		if snapshot == nil or snapshot.snapshotId == nil or snapshot.snapshotId == "" then return { ok = false, code = "SNAPSHOT_INVALID" } end
-		if snapshot.privateUserId ~= "" or snapshot.storageKey ~= "" then return { ok = false, code = "PRIVACY_INVALID" } end
+		if snapshot == nil or snapshot.snapshotId == nil or snapshot.snapshotId == "" then
+			return { ok = false, code = "SNAPSHOT_INVALID" }
+		end
+		if snapshot.privateUserId ~= "" or snapshot.storageKey ~= "" then
+			return { ok = false, code = "PRIVACY_INVALID" }
+		end
 		local publicPrefix = "snapshot:"
 		if string.find(snapshot.snapshotId, ":", 1, true) == nil
 			or string.sub(snapshot.snapshotId, 1, #publicPrefix) ~= publicPrefix then
@@ -187,7 +219,9 @@ script SharedEndgameStorageLogic extends Logic
 			log_warning("DE-PUBLIC SNAPSHOT_ENCODE_REJECTED error=" .. tostring(raw))
 			return { ok = false, code = "PAYLOAD_ENCODE_FAILED", path = "$" }
 		end
-		if string.len(raw) > self.MaxPayloadBytes then return { ok = false, code = "PAYLOAD_TOO_LARGE" } end
+		if string.len(raw) > self.MaxPayloadBytes then
+			return { ok = false, code = "PAYLOAD_TOO_LARGE" }
+		end
 		log("DE-PUBLIC SNAPSHOT_VALIDATED id=" .. tostring(safeSnapshot.snapshotId)
 			.. " bytes=" .. tostring(string.len(raw)))
 		return { ok = true, code = "OK", raw = raw, snapshot = safeSnapshot }
@@ -196,8 +230,12 @@ script SharedEndgameStorageLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table ValidateAlliancePayload(table alliance)
 		-- Enforces the shared alliance aggregate's single-record payload budget before any CAS write.
-		if not self:EnsurePolicy() then return { ok = false, code = "STORAGE_POLICY_NOT_READY" } end
-		if alliance == nil then return { ok = false, code = "ALLIANCE_PAYLOAD_INVALID" } end
+		if not self:EnsurePolicy() then
+			return { ok = false, code = "STORAGE_POLICY_NOT_READY" }
+		end
+		if alliance == nil then
+			return { ok = false, code = "ALLIANCE_PAYLOAD_INVALID" }
+		end
 		local raw = _HttpService:JSONEncode(alliance)
 		if string.len(raw) > self.MaxPayloadBytes then
 			return { ok = false, code = "ALLIANCE_PAYLOAD_TOO_LARGE", payloadBytes = string.len(raw) }
@@ -210,7 +248,9 @@ script SharedEndgameStorageLogic extends Logic
 		-- Stores only the normalized public projection so Maker and durable paths share one schema.
 		self:EnsureMakerCaches()
 		local valid = self:ValidatePublicPayload(snapshot)
-		if not valid.ok then return valid end
+		if not valid.ok then
+			return valid
+		end
 		local safeSnapshot = valid.snapshot
 		if not self:IsDurableRelease() then
 			self.MakerSnapshots[safeSnapshot.snapshotId] = safeSnapshot
@@ -219,7 +259,9 @@ script SharedEndgameStorageLogic extends Logic
 		local storage = _DataStorageService:GetGlobalDataStorage(self.SnapshotStorageName)
 		local keyInfo = DataStorageKeyInfo(safeSnapshot.snapshotId, tostring(safeSnapshot.version), "PublicSnapshot")
 		local code = storage:SetByInfoAndWait(keyInfo, valid.raw)
-		if code ~= 0 then return { ok = false, code = "SNAPSHOT_SAVE_" .. tostring(code), durable = true } end
+		if code ~= 0 then
+			return { ok = false, code = "SNAPSHOT_SAVE_" .. tostring(code), durable = true }
+		end
 		-- The sortable index contains only public snapshot id -> combat power. Full combat facts remain
 		-- in GlobalDataStorage and are batch-read only for the bounded power range selected below.
 		local powerIndex = _DataStorageService:GetSortableDataStorage(self.SnapshotStorageName .. ":PowerIndex")
@@ -231,37 +273,58 @@ script SharedEndgameStorageLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method void AppendIndexedSnapshotKeys(any powerIndex, integer minimumPower, integer maximumPower, integer maximumCount, table keys, table seen)
-		if maximumCount <= 0 or maximumPower < minimumPower then return end
+	method void AppendIndexedSnapshotKeys(any powerIndex,
+		integer minimumPower,
+		integer maximumPower,
+		integer maximumCount,
+		table keys,
+		table seen)
+		-- Performs append indexed snapshot keys within the script's declared authority.
+		if maximumCount <= 0 or maximumPower < minimumPower then
+			return
+		end
 		local code, pages = powerIndex:GetSortedAndWait(SortDirection.Ascending,
 			math.max(0, minimumPower), math.max(0, maximumPower))
-		if code ~= 0 or pages == nil then return end
+		if code ~= 0 or pages == nil then
+			return
+		end
 		while #keys < maximumCount do
 			for _, item in pairs(pages:GetCurrentPageDatas() or {}) do
 				local key = item.KeyInfo ~= nil and item.KeyInfo.Key or ""
 				if key ~= "" and seen[key] ~= true then
 					seen[key] = true
 					table.insert(keys, key)
-					if #keys >= maximumCount then break end
+					if #keys >= maximumCount then
+						break
+					end
 				end
 			end
-			if #keys >= maximumCount or pages.IsLastPage then break end
+			if #keys >= maximumCount or pages.IsLastPage then
+				break
+			end
 			local pageCode = pages:LoadNextPageAndWait()
-			if pageCode ~= 0 then break end
+			if pageCode ~= 0 then
+				break
+			end
 			pages:MoveToNextPageAndWait()
 		end
 	end
 
 	@ExecSpace("ServerOnly")
 	method table QuerySnapshots(integer nowUtcMs, string excludeSnapshotId, integer limit, integer targetPower)
-		if not self:EnsurePolicy() then return { ok = false, code = "STORAGE_POLICY_NOT_READY", snapshots = {} } end
+		-- Performs query snapshots within the script's declared authority.
+		if not self:EnsurePolicy() then
+			return { ok = false, code = "STORAGE_POLICY_NOT_READY", snapshots = {} }
+		end
 		self:EnsureMakerCaches()
 		local rows = {}
 		if not self:IsDurableRelease() then
 			for id, snapshot in pairs(self.MakerSnapshots) do
 				local usable = snapshot ~= nil and (snapshot.version or 0) >= 1
 					and (snapshot.expiresAtUtcMs or 0) > nowUtcMs and (snapshot.privateUserId or "") == ""
-				if id ~= excludeSnapshotId and usable then table.insert(rows, snapshot) end
+				if id ~= excludeSnapshotId and usable then
+					table.insert(rows, snapshot)
+				end
 			end
 		else
 			local targetCount = math.max(1, math.min(limit, self.SnapshotQueryLimitMax))
@@ -299,24 +362,35 @@ script SharedEndgameStorageLogic extends Logic
 						local snapshot = _HttpService:JSONDecode(item.Value)
 						local usable = snapshot ~= nil and (snapshot.version or 0) >= 1
 							and (snapshot.expiresAtUtcMs or 0) > nowUtcMs and (snapshot.privateUserId or "") == ""
-						if usable and snapshot.snapshotId ~= excludeSnapshotId then table.insert(rows, snapshot)
+						if usable and snapshot.snapshotId ~= excludeSnapshotId then
+							table.insert(rows, snapshot)
 						elseif snapshot ~= nil and (snapshot.expiresAtUtcMs or 0) <= nowUtcMs then
 							table.insert(staleKeys, snapshot.snapshotId)
 						end
 					end
-					if pages.IsLastPage then break end
+					if pages.IsLastPage then
+						break
+					end
 					local pageCode = pages:LoadNextPageAndWait()
-					if pageCode ~= 0 then return { ok = false, code = "SNAPSHOT_PAGE_" .. tostring(pageCode), snapshots = {} } end
+					if pageCode ~= 0 then
+						return { ok = false, code = "SNAPSHOT_PAGE_" .. tostring(pageCode), snapshots = {} }
+					end
 					pages:MoveToNextPageAndWait()
 				end
-				if #staleKeys > 0 then powerIndex:BatchDeleteAndWait(staleKeys) end
+				if #staleKeys > 0 then
+					powerIndex:BatchDeleteAndWait(staleKeys)
+				end
 			end
 		end
-		table.sort(rows, function(a, b) if a.power ~= b.power then return a.power < b.power end return a.snapshotId < b.snapshotId end)
+		table.sort(rows,
+			function(a,
+			b) if a.power ~= b.power then return a.power < b.power end return a.snapshotId < b.snapshotId end)
 		local bounded = {}
 		local targetCount = math.min(math.max(1, math.min(limit, self.SnapshotQueryLimitMax)), #rows)
 		if targetCount == #rows then
-			for _, snapshot in ipairs(rows) do table.insert(bounded, snapshot) end
+			for _, snapshot in ipairs(rows) do
+				table.insert(bounded, snapshot)
+			end
 		elseif targetCount > 0 then
 			-- Evenly sample the sorted global pool instead of returning only its weakest prefix.
 			for sampleIndex = 1, targetCount do
@@ -330,14 +404,20 @@ script SharedEndgameStorageLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method integer GetMaxCasRetries()
+		-- Returns max cas retries for the current caller.
 		return self:EnsurePolicy() and self.MaxCasRetries or 0
 	end
 
 	@ExecSpace("ServerOnly")
 	method any CopyValue(any value)
-		if type(value) ~= "table" then return value end
+		-- Builds value from validated input without changing authority.
+		if type(value) ~= "table" then
+			return value
+		end
 		local result = {}
-		for key, child in pairs(value) do result[key] = self:CopyValue(child) end
+		for key, child in pairs(value) do
+			result[key] = self:CopyValue(child)
+		end
 		return result
 	end
 
@@ -346,7 +426,9 @@ script SharedEndgameStorageLogic extends Logic
 		-- Persistence returns detached values so upper-layer mutations cannot modify
 		-- Maker cache without CAS. Structural copy preserves empty Maker tables.
 		local result = {}
-		for key, child in pairs(value) do result[key] = self:CopyValue(child) end
+		for key, child in pairs(value) do
+			result[key] = self:CopyValue(child)
+		end
 		return result
 	end
 
@@ -358,9 +440,14 @@ script SharedEndgameStorageLogic extends Logic
 			return { ok = false, code = "ALLIANCE_ID_INVALID", durable = self:IsDurableRelease() }
 		end
 		local payload = self:ValidateAlliancePayload(alliance)
-		if not payload.ok then payload.durable = self:IsDurableRelease() return payload end
+		if not payload.ok then
+			payload.durable = self:IsDurableRelease()
+			return payload
+		end
 		if not self:IsDurableRelease() then
-			if self.MakerAlliances[allianceId] ~= nil then return { ok = false, code = "ALLIANCE_EXISTS", durable = false } end
+			if self.MakerAlliances[allianceId] ~= nil then
+				return { ok = false, code = "ALLIANCE_EXISTS", durable = false }
+			end
 			self.MakerAlliances[allianceId] = self:CloneJsonTable(alliance)
 			self.MakerAllianceRevisions[allianceId] = 1
 			return { ok = true, code = "OK", durable = false, alliance = self:CloneJsonTable(alliance), token = "1" }
@@ -377,28 +464,42 @@ script SharedEndgameStorageLogic extends Logic
 		local values = {}
 		values[key] = payload.raw
 		local code, keys = storage:TransactSetAndWait(values)
-		if code ~= 0 or keys == nil then return { ok = false, code = "ALLIANCE_CREATE_" .. tostring(code), durable = true } end
+		if code ~= 0 or keys == nil then
+			return { ok = false, code = "ALLIANCE_CREATE_" .. tostring(code), durable = true }
+		end
 		return { ok = true, code = "OK", durable = true, alliance = alliance, token = payload.raw }
 	end
 
 	@ExecSpace("ServerOnly")
 	method table GetAlliance(string allianceId)
 		-- Pure aggregate load. Schema migration and every domain mutation happen above this port.
-		if not self:EnsurePolicy() then return { ok = false, code = "STORAGE_POLICY_NOT_READY", durable = self:IsDurableRelease() } end
+		if not self:EnsurePolicy() then
+			return { ok = false, code = "STORAGE_POLICY_NOT_READY", durable = self:IsDurableRelease() }
+		end
 		self:EnsureMakerCaches()
 		if not self:IsDurableRelease() then
 			local value = self.MakerAlliances[allianceId]
-			if value == nil then return { ok = false, code = "ALLIANCE_NOT_FOUND", durable = false } end
+			if value == nil then
+				return { ok = false, code = "ALLIANCE_NOT_FOUND", durable = false }
+			end
 			return { ok = true, code = "OK", alliance = self:CloneJsonTable(value),
 				token = tostring(self.MakerAllianceRevisions[allianceId] or 0), durable = false }
 		end
 		local storage = _DataStorageService:GetGlobalDataStorage(self.AllianceStorageName)
 		local code, raw = storage:GetAndWait("alliance:" .. allianceId)
-		if code == 1000002 then return { ok = false, code = "ALLIANCE_NOT_FOUND", durable = true } end
-		if code ~= 0 then return { ok = false, code = "ALLIANCE_LOAD_" .. tostring(code), retryable = true, durable = true } end
-		if raw == nil or raw == "" then return { ok = false, code = "ALLIANCE_PAYLOAD_EMPTY", durable = true } end
+		if code == 1000002 then
+			return { ok = false, code = "ALLIANCE_NOT_FOUND", durable = true }
+		end
+		if code ~= 0 then
+			return { ok = false, code = "ALLIANCE_LOAD_" .. tostring(code), retryable = true, durable = true }
+		end
+		if raw == nil or raw == "" then
+			return { ok = false, code = "ALLIANCE_PAYLOAD_EMPTY", durable = true }
+		end
 		local alliance = _HttpService:JSONDecode(raw)
-		if type(alliance) ~= "table" then return { ok = false, code = "ALLIANCE_PAYLOAD_INVALID", durable = true } end
+		if type(alliance) ~= "table" then
+			return { ok = false, code = "ALLIANCE_PAYLOAD_INVALID", durable = true }
+		end
 		return { ok = true, code = "OK", alliance = alliance, token = raw, durable = true }
 	end
 
@@ -407,7 +508,10 @@ script SharedEndgameStorageLogic extends Logic
 		-- Commits an application-mutated aggregate only when the loaded token is still current.
 		self:EnsureMakerCaches()
 		local payload = self:ValidateAlliancePayload(nextAlliance)
-		if not payload.ok then payload.durable = self:IsDurableRelease() return payload end
+		if not payload.ok then
+			payload.durable = self:IsDurableRelease()
+			return payload
+		end
 		if not self:IsDurableRelease() then
 			local revision = self.MakerAllianceRevisions[allianceId] or 0
 			if expectedToken ~= tostring(revision) then
@@ -419,7 +523,9 @@ script SharedEndgameStorageLogic extends Logic
 		end
 		local storage = _DataStorageService:GetGlobalDataStorage(self.AllianceStorageName)
 		local updateCode, updateToken = storage:UpdateAndWait("alliance:" .. allianceId, expectedToken, payload.raw)
-		if updateCode == 0 then return { ok = true, code = "OK", durable = true } end
+		if updateCode == 0 then
+			return { ok = true, code = "OK", durable = true }
+		end
 		if updateCode == 2000000 then
 			return { ok = false, code = "ALLIANCE_STORAGE_CONFLICT", conflict = true, retryable = true, durable = true }
 		end
@@ -428,8 +534,13 @@ script SharedEndgameStorageLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table EncodeSeason(table season)
-		if not self:EnsurePolicy() then return { ok = false, code = "STORAGE_POLICY_NOT_READY" } end
-		if season == nil then return { ok = false, code = "SEASON_PAYLOAD_INVALID" } end
+		-- Builds season from validated input without changing authority.
+		if not self:EnsurePolicy() then
+			return { ok = false, code = "STORAGE_POLICY_NOT_READY" }
+		end
+		if season == nil then
+			return { ok = false, code = "SEASON_PAYLOAD_INVALID" }
+		end
 		local encoded = _HttpService:JSONEncode(season)
 		local payloadBytes = #encoded
 		if payloadBytes > self.MaxPayloadBytes then
@@ -445,22 +556,34 @@ script SharedEndgameStorageLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table LoadSeasonRecord(string seasonId)
 		-- Loads a raw season and its CAS token; a missing season is reported without constructing one.
-		if not self:EnsurePolicy() then return { ok = false, code = "STORAGE_POLICY_NOT_READY", durable = self:IsDurableRelease() } end
+		if not self:EnsurePolicy() then
+			return { ok = false, code = "STORAGE_POLICY_NOT_READY", durable = self:IsDurableRelease() }
+		end
 		self:EnsureMakerCaches()
 		local key = "season:" .. seasonId
 		if not self:IsDurableRelease() then
 			local season = self.MakerSeasons[key]
-			if season == nil then return { ok = false, code = "SEASON_NOT_FOUND", missing = true, durable = false } end
+			if season == nil then
+				return { ok = false, code = "SEASON_NOT_FOUND", missing = true, durable = false }
+			end
 			return { ok = true, code = "OK", season = self:CloneJsonTable(season),
 				token = tostring(self.MakerSeasonRevisions[key] or 0), durable = false }
 		end
 		local storage = _DataStorageService:GetGlobalDataStorage(self.SeasonStorageName)
 		local code, raw = storage:GetAndWait(key)
-		if code == 1000002 then return { ok = false, code = "SEASON_NOT_FOUND", missing = true, durable = true } end
-		if code ~= 0 then return { ok = false, code = "SEASON_LOAD_" .. tostring(code), retryable = true, durable = true } end
-		if raw == nil or raw == "" then return { ok = false, code = "SEASON_PAYLOAD_EMPTY", durable = true } end
+		if code == 1000002 then
+			return { ok = false, code = "SEASON_NOT_FOUND", missing = true, durable = true }
+		end
+		if code ~= 0 then
+			return { ok = false, code = "SEASON_LOAD_" .. tostring(code), retryable = true, durable = true }
+		end
+		if raw == nil or raw == "" then
+			return { ok = false, code = "SEASON_PAYLOAD_EMPTY", durable = true }
+		end
 		local season = _HttpService:JSONDecode(raw)
-		if type(season) ~= "table" then return { ok = false, code = "SEASON_PAYLOAD_INVALID", durable = true } end
+		if type(season) ~= "table" then
+			return { ok = false, code = "SEASON_PAYLOAD_INVALID", durable = true }
+		end
 		return { ok = true, code = "OK", season = season, token = raw, durable = true }
 	end
 
@@ -469,7 +592,10 @@ script SharedEndgameStorageLogic extends Logic
 		-- Empty expectedToken means create-if-absent; all non-empty tokens perform CAS replacement.
 		self:EnsureMakerCaches()
 		local payload = self:EncodeSeason(nextSeason)
-		if not payload.ok then payload.durable = self:IsDurableRelease() return payload end
+		if not payload.ok then
+			payload.durable = self:IsDurableRelease()
+			return payload
+		end
 		local key = "season:" .. seasonId
 		if not self:IsDurableRelease() then
 			local exists = self.MakerSeasons[key] ~= nil
@@ -484,7 +610,9 @@ script SharedEndgameStorageLogic extends Logic
 		local storage = _DataStorageService:GetGlobalDataStorage(self.SeasonStorageName)
 		local saveCode = expectedToken == "" and storage:SetAndWait(key, payload.raw)
 			or storage:UpdateAndWait(key, expectedToken, payload.raw)
-		if saveCode == 0 then return { ok = true, code = "OK", durable = true } end
+		if saveCode == 0 then
+			return { ok = true, code = "OK", durable = true }
+		end
 		if saveCode == 2000000 then
 			return { ok = false, code = "SEASON_STORAGE_CONFLICT", conflict = true, retryable = true, durable = true }
 		end

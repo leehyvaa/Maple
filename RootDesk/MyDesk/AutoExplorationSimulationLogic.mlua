@@ -29,19 +29,27 @@ script AutoExplorationSimulationLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table NormalizeRivalRoster(integer seed, table roster)
 		-- Copies a persisted roster and fills only missing legacy slots without re-querying shared storage.
-		if roster == nil or roster.parties == nil then return self:BuildLegacyNpcRivalRoster(seed) end
+		if roster == nil or roster.parties == nil then
+			return self:BuildLegacyNpcRivalRoster(seed)
+		end
 		local targetCount = _AutoExplorationPolicyCatalogLogic:GetInteger("RIVAL_ROSTER_TARGET_COUNT")
 		local parties = _AsyncSnapshotLogic:CopyValue(roster.parties or {})
 		local generated = _ManualExplorationLogic:BuildGeneratedRivalSnapshots(seed, targetCount)
 		local userCount = 0
 		for _, rival in ipairs(parties) do
-			if rival.sourceKind == "USER_SNAPSHOT" then userCount += 1 end
+			if rival.sourceKind == "USER_SNAPSHOT" then
+				userCount += 1
+			end
 		end
 		for _, rival in ipairs(generated) do
-			if #parties >= targetCount then break end
+			if #parties >= targetCount then
+				break
+			end
 			table.insert(parties, rival)
 		end
-		while #parties > targetCount do table.remove(parties) end
+		while #parties > targetCount do
+			table.remove(parties)
+		end
 		return { schemaVersion = 1, parties = parties, userCount = userCount,
 			npcCount = math.max(0, #parties - userCount), targetCount = targetCount }
 	end
@@ -66,7 +74,9 @@ script AutoExplorationSimulationLogic extends Logic
 	method string ChooseCurrentExitCommand(table run, table party, string directive)
 		-- Chooses a formal, emergency, or central exit only when survival policy permits it.
 		local node = _ManualExplorationLogic:GetNodeForRun(run, party.nodeId)
-		if node == nil then return "" end
+		if node == nil then
+			return ""
+		end
 		local forced = _AutoExplorationDecisionLogic:GetForcedSurvivalTarget(run, party)
 		local forcedHere = forced.forced == true and forced.target ~= nil
 			and forced.target.nodeId == party.nodeId
@@ -76,13 +86,19 @@ script AutoExplorationSimulationLogic extends Logic
 			and run.environment.centralGateOpen == true then
 			if forcedHere or directive == survivalDirective
 				and _AutoExplorationDecisionLogic:ShouldVoluntarilyEscape(run, party, risk, false)
-				or run.environment.bossDefeated == true then return "USE_CENTRAL_GATE" end
+				or run.environment.bossDefeated == true then
+				return "USE_CENTRAL_GATE"
+			end
 		end
-		if node.nodeType ~= "PORT" then return "" end
+		if node.nodeType ~= "PORT" then
+			return ""
+		end
 		local used = run.environment.portsUsed ~= nil and run.environment.portsUsed[party.nodeId] == true
 		local opened = (run.turn or 0) >= (run.environment.portOpenTurn
 			or _AutoExplorationPolicyCatalogLogic:GetInteger("DEFAULT_PORT_OPEN_TURN"))
-		if not opened and not used then return "" end
+		if not opened and not used then
+			return ""
+		end
 		local voluntary = directive == survivalDirective
 			and _AutoExplorationDecisionLogic:ShouldVoluntarilyEscape(run, party, risk, false)
 		local defaultHp = _AutoExplorationPolicyCatalogLogic:GetInteger("DEFAULT_HP_PERCENT")
@@ -90,8 +106,12 @@ script AutoExplorationSimulationLogic extends Logic
 			or risk >= _AutoExplorationPolicyCatalogLogic:GetInteger("EXIT_EMERGENCY_MIN_RISK")
 			or (party.supply or 0) <= _AutoExplorationPolicyCatalogLogic:GetInteger("SURVIVAL_LOW_SUPPLY_MAX")
 			or (party.hpPercent or defaultHp) <= _AutoExplorationPolicyCatalogLogic:GetInteger("SURVIVAL_LOW_HP_MAX")
-		if used and not forcedHere and not emergencyPressure then return "" end
-		if not used and not forcedHere and not voluntary and not emergencyPressure then return "" end
+		if used and not forcedHere and not emergencyPressure then
+			return ""
+		end
+		if not used and not forcedHere and not voluntary and not emergencyPressure then
+			return ""
+		end
 		return used and "EMERGENCY_ESCAPE" or "OPEN_REST_PORTS"
 	end
 
@@ -124,7 +144,9 @@ script AutoExplorationSimulationLogic extends Logic
 			local eventChoice = party.pendingActivity ~= nil and party.pendingActivity.triggerAvailable == true
 				and "ACTIVATE_TRIGGER" or "AUTO"
 			local eventResult = _ManualExplorationLogic:ResolveEventActivity(run, party, eventChoice)
-			if not eventResult.ok then return "EVENT_FAILED" end
+			if not eventResult.ok then
+				return "EVENT_FAILED"
+			end
 			summary.eventCount += 1
 			summary.nodeResolutionCount += 1
 			_AutoExplorationTraceLogic:AppendAutoTrace(run, party.partyId, "AUTO_EVENT", party.nodeId,
@@ -214,7 +236,9 @@ script AutoExplorationSimulationLogic extends Logic
 			activeNodes[node.nodeId] = true
 			adjacency[node.nodeId] = {}
 			table.insert(nodeOrder, node.nodeId)
-			if bossNodeId == "" and node.nodeType == "BOSS" then bossNodeId = node.nodeId end
+			if bossNodeId == "" and node.nodeType == "BOSS" then
+				bossNodeId = node.nodeId
+			end
 			local authored = _DungeonCatalogLogic:GetNode(node.nodeId)
 			if hiddenBossNodeId == "" and (node.hiddenBossAnchor == true
 				or authored ~= nil and authored.hiddenBossAnchor == true) then
@@ -229,7 +253,9 @@ script AutoExplorationSimulationLogic extends Logic
 				table.insert(adjacency[edge.toNodeId], edge.fromNodeId)
 			end
 		end
-		for _, nodeId in ipairs(nodeOrder) do table.sort(adjacency[nodeId]) end
+		for _, nodeId in ipairs(nodeOrder) do
+			table.sort(adjacency[nodeId])
+		end
 		local startOrder = _AsyncSnapshotLogic:CopyValue(layout ~= nil and (layout.startOrder or {}) or {})
 		return { schemaVersion = 1,
 			graphId = layout ~= nil and (layout.nodeMapId or "FROZEN_GRAPH") or "FROZEN_GRAPH",
@@ -247,7 +273,9 @@ script AutoExplorationSimulationLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method void ApplyFrozenDispatchSnapshot(table run, table frozenInput)
 		-- Rehydrates a dispatch-time dungeon snapshot without querying mutable live content.
-		if frozenInput == nil or frozenInput.dungeonLayout == nil then return end
+		if frozenInput == nil or frozenInput.dungeonLayout == nil then
+			return
+		end
 		local layout = frozenInput.dungeonLayout
 		run.graph = self:BuildGraphFromLayoutSnapshot(layout)
 		run.frozenNodeLayout = { schemaVersion = 1 }
@@ -337,11 +365,18 @@ script AutoExplorationSimulationLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method table SimulateWithFrozenSnapshot(integer seed, table snapshots, string directive, table rivalRoster, string dungeonId, table frozenInput)
+	method table SimulateWithFrozenSnapshot(integer seed,
+		table snapshots,
+		string directive,
+		table rivalRoster,
+		string dungeonId,
+		table frozenInput)
 		-- Advances all frozen squads through deterministic movement, node resolution, encounters, and combat.
 		if not _DungeonCatalogLogic:HasLoadedCatalog() then
 			local catalog = _DungeonCatalogLogic:LoadAndValidate()
-			if not catalog.ok then return { ok = false, code = catalog.code } end
+			if not catalog.ok then
+				return { ok = false, code = catalog.code }
+			end
 		end
 		if self:GetDirectiveCatalog()[directive] == nil then
 			return { ok = false, code = "DIRECTIVE_INVALID" }
@@ -377,11 +412,17 @@ script AutoExplorationSimulationLogic extends Logic
 			obstacleRetryCount = 0, partyCount = partyCount, graphId = run.graph.graphId }
 		local maxSteps = _AutoExplorationPolicyCatalogLogic:GetInteger("AUTO_MAX_STEPS")
 		for actionIndex = 1, maxSteps do
-			if run.state == "TIMEOUT" then break end
+			if run.state == "TIMEOUT" then
+				break
+			end
 			local player = run.parties[run.playerPartyId]
-			if player == nil or player.state ~= "ACTIVE" then break end
+			if player == nil or player.state ~= "ACTIVE" then
+				break
+			end
 			local party = _ManualExplorationLogic:SelectNextActingParty(run)
-			if party == nil then break end
+			if party == nil then
+				break
+			end
 			local partyId = party.partyId
 			local partyDirective = _AutoExplorationEncounterLogic:GetPartyDirective(
 				partyId, run.playerPartyId, directive)

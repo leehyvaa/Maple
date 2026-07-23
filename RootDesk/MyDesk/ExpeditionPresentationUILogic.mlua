@@ -204,47 +204,47 @@ script ExpeditionPresentationUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void OnBeginPlay()
 		-- Initializes the expedition presenter after its declarative replay event binding is registered.
-		        self.Handlers = {}
-		        self.UnitPositions = {}
-		        self.DeadUnits = {}
-		        self.AttackCounts = {}
-		        self.UnitMotionStates = {}
-		        self.UnitMotionTimerIds = {}
-		        self.UnitTargetX = {}
-		        self.UnitMaxHp = {}
-		        self.MonsterContentIds = {}
-		        self.ProjectileTimerIds = {}
-		        self.DeathHideTimerIds = {}
-		        if not _ExpeditionPresentationRuleCatalogLogic:EnsureLoaded() then
-		            self:SetUiState("ERROR", "PRESENTATION_RULE_CATALOG_INVALID")
-		            return
-		        end
-		        self.BattleGroundY = _ExpeditionPresentationRuleCatalogLogic:GetNumber("BATTLE_GROUND_Y")
-		        self.ReplaySpeed = _ExpeditionPresentationRuleCatalogLogic:GetNumber("REPLAY_SPEED_NORMAL")
-		        if not self:ApplyAssetCatalog() then
-		            self:SetUiState("ERROR", "ASSET_CATALOG_INVALID")
-		            return
-		        end
-		        self:ConnectButton(self.HomeStartButton, self.OnHomeStart)
-		        self:ConnectButton(self.SystemMenuButton, self.OnSystemMenu)
-		        self:ConnectButton(self.SquadConfirmButton, self.OnSquadConfirm)
-		        self:ConnectButton(self.SquadBackButton, self.OnSquadBack)
-		        self:ConnectButton(self.NodeMonsterButton, self.OnNodeMonster)
-		        self:ConnectButton(self.NodeExitButton, self.OnNodeExit)
-		        self:ConnectButton(self.ReplayExitButton, self.OnNodeExit)
-		        self:ConnectButton(self.SpeedButton, self.OnReplaySpeed)
-		        self:ConnectButton(self.ResultClaimButton, self.OnResultClaim)
-		        self:ConnectButton(self.ErrorDismissButton, self.OnErrorDismiss)
-		        self:SetScreen("HOME")
-		        self.HomeScreen.Enable = false
-		        self.Backdrop.Enable = false
-		        self:SetUiState("LOADING", "")
-		        self:ConfigurePortraitHead(self.GuardianPortrait)
-		        self:ConfigurePortraitHead(self.ScoutPortrait)
-		        self:ConfigurePortraitHead(self.MagePortrait)
-		        _TimerService:SetTimerOnce(self.PlayPortraitEmotions,
-		            _ExpeditionPresentationRuleCatalogLogic:GetNumber("PORTRAIT_DELAY_SECONDS"))
-		        log("DE-PRESENTATION UI_READY screens=4 avatarPool=3 portraits=3")
+		self.Handlers = {}
+		self.UnitPositions = {}
+		self.DeadUnits = {}
+		self.AttackCounts = {}
+		self.UnitMotionStates = {}
+		self.UnitMotionTimerIds = {}
+		self.UnitTargetX = {}
+		self.UnitMaxHp = {}
+		self.MonsterContentIds = {}
+		self.ProjectileTimerIds = {}
+		self.DeathHideTimerIds = {}
+		if not _ExpeditionPresentationRuleCatalogLogic:EnsureLoaded() then
+			self:SetUiState("ERROR", "PRESENTATION_RULE_CATALOG_INVALID")
+			return
+		end
+		self.BattleGroundY = _ExpeditionPresentationRuleCatalogLogic:GetNumber("BATTLE_GROUND_Y")
+		self.ReplaySpeed = _ExpeditionPresentationRuleCatalogLogic:GetNumber("REPLAY_SPEED_NORMAL")
+		if not self:ApplyAssetCatalog() then
+			self:SetUiState("ERROR", "ASSET_CATALOG_INVALID")
+			return
+		end
+		self:ConnectButton(self.HomeStartButton, self.OnHomeStart)
+		self:ConnectButton(self.SystemMenuButton, self.OnSystemMenu)
+		self:ConnectButton(self.SquadConfirmButton, self.OnSquadConfirm)
+		self:ConnectButton(self.SquadBackButton, self.OnSquadBack)
+		self:ConnectButton(self.NodeMonsterButton, self.OnNodeMonster)
+		self:ConnectButton(self.NodeExitButton, self.OnNodeExit)
+		self:ConnectButton(self.ReplayExitButton, self.OnNodeExit)
+		self:ConnectButton(self.SpeedButton, self.OnReplaySpeed)
+		self:ConnectButton(self.ResultClaimButton, self.OnResultClaim)
+		self:ConnectButton(self.ErrorDismissButton, self.OnErrorDismiss)
+		self:SetScreen("HOME")
+		self.HomeScreen.Enable = false
+		self.Backdrop.Enable = false
+		self:SetUiState("LOADING", "")
+		self:ConfigurePortraitHead(self.GuardianPortrait)
+		self:ConfigurePortraitHead(self.ScoutPortrait)
+		self:ConfigurePortraitHead(self.MagePortrait)
+		_TimerService:SetTimerOnce(self.PlayPortraitEmotions,
+			_ExpeditionPresentationRuleCatalogLogic:GetNumber("PORTRAIT_DELAY_SECONDS"))
+		log("DE-PRESENTATION UI_READY screens=4 avatarPool=3 portraits=3")
 	end
 
 	@ExecSpace("ClientOnly")
@@ -261,13 +261,18 @@ script ExpeditionPresentationUILogic extends Logic
 			and self.SlimeHitRUID ~= "" and self.SlimeDieRUID ~= "" and self.ArrowProjectileRUID ~= ""
 			and self.MagicProjectileRUID ~= ""
 			and _PresentationEffectPlayerLogic:ApplyStaticEffect(self.RewardEffectEntity, "RESULT.REWARD")
-		if valid then log("DE-ASSET PRESENTATION_BOUND keys=8 effectSource=PresentationEffectCatalogLogic") end
+		if valid then
+			log("DE-ASSET PRESENTATION_BOUND keys=8 effectSource=PresentationEffectCatalogLogic")
+		end
 		return valid
 	end
 
 	@ExecSpace("ClientOnly")
 	method void ConfigurePortraitHead(Entity portrait)
-		if not isvalid(portrait) or portrait.AvatarGUIRendererComponent == nil then return end
+		-- Configures portrait head from the current validated project rules.
+		if not isvalid(portrait) or portrait.AvatarGUIRendererComponent == nil then
+			return
+		end
 		local renderer = portrait.AvatarGUIRendererComponent
 		renderer:SetAvatarPartColor(MapleAvatarItemCategory.Body, 1, 1, 1, 0)
 		renderer:SetAvatarPartColor(MapleAvatarItemCategory.Cape, 1, 1, 1, 0)
@@ -284,34 +289,44 @@ script ExpeditionPresentationUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void ConnectButton(ButtonComponent button, any callback)
-		        if button == nil then return end
-		        local connection = button.Entity:ConnectEvent(ButtonClickEvent, callback)
-		        table.insert(self.Handlers, { button = button, connection = connection })
+		-- Updates client presentation state for connect button.
+		if button == nil then
+			return
+		end
+		local connection = button.Entity:ConnectEvent(ButtonClickEvent, callback)
+		table.insert(self.Handlers, { button = button, connection = connection })
 	end
 
 	@ExecSpace("ClientOnly")
 	method void PlayPortraitEmotions()
-		        if isvalid(self.GuardianPortrait) then
-		            self.GuardianPortrait.AvatarGUIRendererComponent:PlayEmotion(EmotionalType.Shine, _ExpeditionPresentationRuleCatalogLogic:GetNumber("PORTRAIT_EMOTION_SECONDS"))
-		        end
-		        if isvalid(self.ScoutPortrait) then
-		            self.ScoutPortrait.AvatarGUIRendererComponent:PlayEmotion(EmotionalType.Glitter, _ExpeditionPresentationRuleCatalogLogic:GetNumber("PORTRAIT_EMOTION_SECONDS"))
-		        end
-		        if isvalid(self.MagePortrait) then
-		            self.MagePortrait.AvatarGUIRendererComponent:PlayEmotion(EmotionalType.Hum, _ExpeditionPresentationRuleCatalogLogic:GetNumber("PORTRAIT_EMOTION_SECONDS"))
-		        end
+		-- Updates client presentation state for play portrait emotions.
+		if isvalid(self.GuardianPortrait) then
+			self.GuardianPortrait.AvatarGUIRendererComponent:PlayEmotion(EmotionalType.Shine,
+				_ExpeditionPresentationRuleCatalogLogic:GetNumber("PORTRAIT_EMOTION_SECONDS"))
+		end
+		if isvalid(self.ScoutPortrait) then
+			self.ScoutPortrait.AvatarGUIRendererComponent:PlayEmotion(EmotionalType.Glitter,
+				_ExpeditionPresentationRuleCatalogLogic:GetNumber("PORTRAIT_EMOTION_SECONDS"))
+		end
+		if isvalid(self.MagePortrait) then
+			self.MagePortrait.AvatarGUIRendererComponent:PlayEmotion(EmotionalType.Hum,
+				_ExpeditionPresentationRuleCatalogLogic:GetNumber("PORTRAIT_EMOTION_SECONDS"))
+		end
 	end
 
 	@ExecSpace("ClientOnly")
 	method any GetBridge()
-		        local player = _UserService.LocalPlayer
-		        if not isvalid(player) then return nil end
-		        return player:GetComponent("script.GameRequestBridgeComponent")
+		-- Returns bridge for the current caller.
+		local player = _UserService.LocalPlayer
+		if not isvalid(player) then
+			return nil
+		end
+		return player:GetComponent("script.GameRequestBridgeComponent")
 	end
 
 	@ExecSpace("ClientOnly")
 	method void PollBridgeResult()
-		        -- Kept for compatibility; authoritative responses are event-driven.
+		-- Kept for compatibility; authoritative responses are event-driven.
 	end
 
 	@ExecSpace("ClientOnly")
@@ -324,7 +339,9 @@ script ExpeditionPresentationUILogic extends Logic
 			energyMax = energy.max or 0
 		end
 		local cash = 0
-		if type(wallet) == "table" then cash = wallet.premium_cash or 0 end
+		if type(wallet) == "table" then
+			cash = wallet.premium_cash or 0
+		end
 		self.GoldText.Text = _PresentationCopyCatalogLogic:Text("ui.expedition.001") .. tostring(gold or 0)
 			.. _PresentationCopyCatalogLogic:Text("ui.expedition.030")
 			.. tostring(energyCurrent) .. "/" .. tostring(energyMax)
@@ -336,77 +353,97 @@ script ExpeditionPresentationUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void ApplyExpeditionRequestEnvelope(string operation, table envelope)
-		        if envelope == nil then return end
-		        if operation == "SetSquad" and self.FormationSquadId == "" then
-		            -- The dispatch screen owns its own SetSquad response. Reopening the dungeon
-		            -- screen here would reset its dungeon/member selections back to step one.
-		            log("DE-PRESENTATION SET_SQUAD_IGNORED owner=dispatch")
-		            return
-		        end
-		        local watched = operation == "Load" or operation == "SetSquad" or operation == "StartRun"
-		            or operation == "ChooseNode" or operation == "ClaimResult"
-		        if not watched then return end
-		        if operation == "StartRun" and envelope.requestContext ~= "LEGACY_ROUTE" then return end
-		        if envelope.ok ~= true then
-		            self:SetUiState("ERROR", envelope.code or "")
-		            return
-		        end
-		        self:SetUiState("CONTENT", "")
-		        if operation == "Load" then
-		            self.SnapshotJson = envelope.payloadJson or ""
-		            local snapshot = _UIPresentationEventBusLogic:DecodeObject(self.SnapshotJson, operation)
-		            if snapshot == nil then self:SetUiState("ERROR", "INVALID_PAYLOAD") return end
-		            self:ApplyResourceHud(snapshot.gold, snapshot.energy, snapshot.wallet)
-		            local activeRun = snapshot.activeRun
-		            if activeRun ~= nil and activeRun.state == "ACTIVE_WAITING_INPUT" then
-		                self.HomeStartButton.Entity.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.expedition.002")
-		            elseif activeRun ~= nil and activeRun.state == "FINISHED_UNCLAIMED" then
-		                self.HomeStartButton.Entity.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.expedition.003")
-		            else
-		                self.HomeStartButton.Entity.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.expedition.004")
-		            end
-		            if self.FormationSquadId ~= "" then
-		                self:SetScreen("SQUAD")
-		            elseif not self.InitialMenuOpened then
-		                self.InitialMenuOpened = true
-		                _UIScreenStateLogic:Navigate("OPEN_PRODUCT_HOME", "")
-		            end
-		        elseif operation == "SetSquad" then
-		            self.SnapshotJson = envelope.payloadJson or ""
-		            self.FormationSquadId = ""
-		            self.AvatarStage.Enable = false
-		            self.SquadScreen.Enable = false
-		            _UIScreenStateLogic:Navigate("OPEN_DUNGEON_EXPEDITION", "")
-		        elseif operation == "StartRun" then
-		            local result = _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson, operation)
-		            if result == nil then self:SetUiState("ERROR", "INVALID_PAYLOAD") return end
-		            self.ReplayOwner = "LEGACY_ROUTE"
-		            self.ReplayComplete = false
-		            self.CurrentRunId = result.run.runId
-		            self.CurrentRunVersion = result.version
-		            self.CurrentNodeId = result.run.currentNodeId
-		            self.NodeStatusText.Text = _PresentationCopyCatalogLogic:Text("ui.expedition.005")
-		            self:SetScreen("NODE")
-		            self:ShowRoute()
-		        elseif operation == "ChooseNode" then
-		            local result = _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson, operation)
-		            if result == nil then self:SetUiState("ERROR", "INVALID_PAYLOAD") return end
-		            self.CurrentRunVersion = result.version
-		            self.CurrentNodeId = result.run.currentNodeId
-		            if self.CurrentNodeId == "N02" and result.replay ~= nil then
-		                self.ReplayOwner = "LEGACY_ROUTE"
-		                self.ReplayComplete = false
-		                _CombatReplayDirectorLogic:StartReplay(envelope.payloadJson or "")
-		            elseif self.CurrentNodeId == "N03" then
-		                self.SettlementShown = false
-				self.ResultClaimButton.Entity.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.expedition.006")
+		-- Updates client presentation state for apply expedition request envelope.
+		if envelope == nil then
+			return
+		end
+		if operation == "SetSquad" and self.FormationSquadId == "" then
+			-- The dispatch screen owns its own SetSquad response. Reopening the dungeon
+			-- screen here would reset its dungeon/member selections back to step one.
+			log("DE-PRESENTATION SET_SQUAD_IGNORED owner=dispatch")
+			return
+		end
+		local watched = operation == "Load" or operation == "SetSquad" or operation == "StartRun"
+			or operation == "ChooseNode" or operation == "ClaimResult"
+		if not watched then
+			return
+		end
+		if operation == "StartRun" and envelope.requestContext ~= "LEGACY_ROUTE" then
+			return
+		end
+		if envelope.ok ~= true then
+			self:SetUiState("ERROR", envelope.code or "")
+			return
+		end
+		self:SetUiState("CONTENT", "")
+		if operation == "Load" then
+			self.SnapshotJson = envelope.payloadJson or ""
+			local snapshot = _UIPresentationEventBusLogic:DecodeObject(self.SnapshotJson, operation)
+			if snapshot == nil then
+				self:SetUiState("ERROR", "INVALID_PAYLOAD")
+				return
+			end
+			self:ApplyResourceHud(snapshot.gold, snapshot.energy, snapshot.wallet)
+			local activeRun = snapshot.activeRun
+			if activeRun ~= nil and activeRun.state == "ACTIVE_WAITING_INPUT" then
+				self.HomeStartButton.Entity.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.expedition.002")
+			elseif activeRun ~= nil and activeRun.state == "FINISHED_UNCLAIMED" then
+				self.HomeStartButton.Entity.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.expedition.003")
+			else
+				self.HomeStartButton.Entity.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.expedition.004")
+			end
+			if self.FormationSquadId ~= "" then
+				self:SetScreen("SQUAD")
+			elseif not self.InitialMenuOpened then
+				self.InitialMenuOpened = true
+				_UIScreenStateLogic:Navigate("OPEN_PRODUCT_HOME", "")
+			end
+		elseif operation == "SetSquad" then
+			self.SnapshotJson = envelope.payloadJson or ""
+			self.FormationSquadId = ""
+			self.AvatarStage.Enable = false
+			self.SquadScreen.Enable = false
+			_UIScreenStateLogic:Navigate("OPEN_DUNGEON_EXPEDITION", "")
+		elseif operation == "StartRun" then
+			local result = _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson, operation)
+			if result == nil then
+				self:SetUiState("ERROR", "INVALID_PAYLOAD")
+				return
+			end
+			self.ReplayOwner = "LEGACY_ROUTE"
+			self.ReplayComplete = false
+			self.CurrentRunId = result.run.runId
+			self.CurrentRunVersion = result.version
+			self.CurrentNodeId = result.run.currentNodeId
+			self.NodeStatusText.Text = _PresentationCopyCatalogLogic:Text("ui.expedition.005")
+			self:SetScreen("NODE")
+			self:ShowRoute()
+		elseif operation == "ChooseNode" then
+			local result = _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson, operation)
+			if result == nil then
+				self:SetUiState("ERROR", "INVALID_PAYLOAD")
+				return
+			end
+			self.CurrentRunVersion = result.version
+			self.CurrentNodeId = result.run.currentNodeId
+			if self.CurrentNodeId == "N02" and result.replay ~= nil then
+				self.ReplayOwner = "LEGACY_ROUTE"
+				self.ReplayComplete = false
+				_CombatReplayDirectorLogic:StartReplay(envelope.payloadJson or "")
+			elseif self.CurrentNodeId == "N03" then
+				self.SettlementShown = false
+				local resultClaimLabel = _PresentationCopyCatalogLogic:Text("ui.expedition.006")
+				self.ResultClaimButton.Entity.TextGUIRendererComponent.Text = resultClaimLabel
 				self.ResultText.Text = _PresentationCopyCatalogLogic:Text("ui.expedition.007")
-		                self:SetScreen("RESULT")
-		            end
-		        elseif operation == "ClaimResult" then
-		            local result = _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson, operation)
-		            if result == nil then self:SetUiState("ERROR", "INVALID_PAYLOAD") return end
-		            if result.snapshot ~= nil then
+				self:SetScreen("RESULT")
+			end
+		elseif operation == "ClaimResult" then
+			local result = _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson, operation)
+			if result == nil then
+				self:SetUiState("ERROR", "INVALID_PAYLOAD")
+				return
+			end
+			if result.snapshot ~= nil then
 				self.SnapshotJson = _HttpService:JSONEncode(result.snapshot)
 				self:ApplyResourceHud(result.snapshot.gold, result.snapshot.energy, result.snapshot.wallet)
 			else
@@ -417,65 +454,68 @@ script ExpeditionPresentationUILogic extends Logic
 			self.ResultClaimButton.Entity.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.expedition.008")
 			self:SetScreen("RESULT")
 			log("DE-PH6 SETTLEMENT_PRESENTED facts=" .. tostring(#result.reportFacts) .. " next=SQUAD")
-		        end
+		end
 	end
 
 	@ExecSpace("ClientOnly")
 	method void RestoreSavedRun(table activeRun)
-		        local run = activeRun.run
-		        if run == nil or run.runId == nil or run.runId == "" then
-		            self:SetUiState("ERROR", "RUN_DATA_INVALID")
-		            return
-		        end
-		        self.CurrentRunId = run.runId
-		        self.CurrentRunVersion = activeRun.version
-		        self.CurrentNodeId = run.currentNodeId
-		        if run.manual ~= nil then
-		            _UIScreenStateLogic:Navigate("OPEN_MANUAL", _HttpService:JSONEncode({ dungeonId = run.dungeonId or "DUN_LOW_FOREST", dungeonName = run.dungeonName or _PresentationCopyCatalogLogic:Text("ui.expedition.009") }))
-		            log("DE-PRESENTATION MANUAL_RUN_RESUME runId=" .. tostring(run.runId))
-		            return
-		        end
-		        if activeRun.state == "FINISHED_UNCLAIMED" then
-		            self.SettlementShown = false
+		-- Updates client presentation state for restore saved run.
+		local run = activeRun.run
+		if run == nil or run.runId == nil or run.runId == "" then
+			self:SetUiState("ERROR", "RUN_DATA_INVALID")
+			return
+		end
+		self.CurrentRunId = run.runId
+		self.CurrentRunVersion = activeRun.version
+		self.CurrentNodeId = run.currentNodeId
+		if run.manual ~= nil then
+			_UIScreenStateLogic:Navigate("OPEN_MANUAL",
+				_HttpService:JSONEncode({ dungeonId = run.dungeonId or "DUN_LOW_FOREST",
+				dungeonName = run.dungeonName or _PresentationCopyCatalogLogic:Text("ui.expedition.009") }))
+			log("DE-PRESENTATION MANUAL_RUN_RESUME runId=" .. tostring(run.runId))
+			return
+		end
+		if activeRun.state == "FINISHED_UNCLAIMED" then
+			self.SettlementShown = false
 			self.ResultClaimButton.Entity.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.expedition.006")
 			self.ResultText.Text = _PresentationCopyCatalogLogic:Text("ui.expedition.007")
-		            self:SetScreen("RESULT")
-		            log("DE-PRESENTATION RUN_RESTORED state=FINISHED_UNCLAIMED node=" .. tostring(run.currentNodeId))
-		            return
-		        end
-		        if activeRun.state ~= "ACTIVE_WAITING_INPUT" then
-		            self:SetUiState("ERROR", "RUN_STATE_UNSUPPORTED")
-		            return
-		        end
-		        self:SetScreen("NODE")
-		        self:ShowRoute()
-		        if run.currentNodeId == "N01" then
-		            self.NodeStatusText.Text = _PresentationCopyCatalogLogic:Text("ui.expedition.005")
-		        elseif run.currentNodeId == "N02" then
-		            self.NodeStatusText.Text = _PresentationCopyCatalogLogic:Text("ui.expedition.010")
-		            if run.combat ~= nil and run.combat.status == "COMPLETE" then
-		                self.ReplayComplete = true
-		            end
-		        else
-		            self:SetUiState("ERROR", "RUN_NODE_INVALID")
-		            return
-		        end
-		        log("DE-PRESENTATION RUN_RESTORED state=ACTIVE_WAITING_INPUT node=" .. tostring(run.currentNodeId)
-		            .. " version=" .. tostring(activeRun.version))
+			self:SetScreen("RESULT")
+			log("DE-PRESENTATION RUN_RESTORED state=FINISHED_UNCLAIMED node=" .. tostring(run.currentNodeId))
+			return
+		end
+		if activeRun.state ~= "ACTIVE_WAITING_INPUT" then
+			self:SetUiState("ERROR", "RUN_STATE_UNSUPPORTED")
+			return
+		end
+		self:SetScreen("NODE")
+		self:ShowRoute()
+		if run.currentNodeId == "N01" then
+			self.NodeStatusText.Text = _PresentationCopyCatalogLogic:Text("ui.expedition.005")
+		elseif run.currentNodeId == "N02" then
+			self.NodeStatusText.Text = _PresentationCopyCatalogLogic:Text("ui.expedition.010")
+			if run.combat ~= nil and run.combat.status == "COMPLETE" then
+				self.ReplayComplete = true
+			end
+		else
+			self:SetUiState("ERROR", "RUN_NODE_INVALID")
+			return
+		end
+		log("DE-PRESENTATION RUN_RESTORED state=ACTIVE_WAITING_INPUT node=" .. tostring(run.currentNodeId)
+			.. " version=" .. tostring(activeRun.version))
 	end
 
 	@ExecSpace("ClientOnly")
 	method void OnSystemMenu()
 		-- Requests product-home navigation through the presentation boundary.
-		        self:PlayClick()
-		        _UIScreenStateLogic:Navigate("OPEN_PRODUCT_HOME", "")
+		self:PlayClick()
+		_UIScreenStateLogic:Navigate("OPEN_PRODUCT_HOME", "")
 	end
 
 	@ExecSpace("ClientOnly")
 	method void OnHomeStart()
 		-- The expedition launcher owns all resume/dispatch decisions for the three squads.
-		        self:PlayClick()
-		        _UIScreenStateLogic:Navigate("OPEN_DUNGEON_EXPEDITION", "")
+		self:PlayClick()
+		_UIScreenStateLogic:Navigate("OPEN_DUNGEON_EXPEDITION", "")
 	end
 
 	@ExecSpace("ClientOnly")
@@ -486,7 +526,9 @@ script ExpeditionPresentationUILogic extends Logic
 		self:SetScreen("SQUAD")
 		self:SetUiState("LOADING", "")
 		local bridge = self:GetBridge()
-		if bridge ~= nil then bridge:RequestLoadCached("formation-load-" .. _UtilLogic:NewGuid(), false) end
+		if bridge ~= nil then
+			bridge:RequestLoadCached("formation-load-" .. _UtilLogic:NewGuid(), false)
+		end
 		log("DE-DUNGEON FORMATION_OPEN squad=" .. self.FormationSquadId)
 	end
 
@@ -503,9 +545,18 @@ script ExpeditionPresentationUILogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method boolean RenderFormationCharacterState(table snapshot, string characterId, string cardName, string displayName, string defaultDesc)
+	method boolean RenderFormationCharacterState(table snapshot,
+		string characterId,
+		string cardName,
+		string displayName,
+		string defaultDesc)
 		-- Delegates one formation-card projection to the leaf presenter.
-		return _ExpeditionFormationPresenterLogic:RenderFormationCharacterState(snapshot, self.FormationSquadId, characterId, cardName, displayName, defaultDesc)
+		return _ExpeditionFormationPresenterLogic:RenderFormationCharacterState(snapshot,
+			self.FormationSquadId,
+			characterId,
+			cardName,
+			displayName,
+			defaultDesc)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -516,67 +567,90 @@ script ExpeditionPresentationUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void OnSquadBack()
-		        self:PlayClick()
-		        self.FormationSquadId = ""
-		        self.AvatarStage.Enable = false
-		        self.SquadScreen.Enable = false
-		        _UIScreenStateLogic:Navigate("OPEN_DUNGEON_EXPEDITION", "")
+		-- Handles the squad back lifecycle or interaction event.
+		self:PlayClick()
+		self.FormationSquadId = ""
+		self.AvatarStage.Enable = false
+		self.SquadScreen.Enable = false
+		_UIScreenStateLogic:Navigate("OPEN_DUNGEON_EXPEDITION", "")
 	end
 
 	@ExecSpace("ClientOnly")
 	method void OnSquadConfirm()
-		        self:PlayClick()
-		        if self.FormationSquadId == "" or self.SnapshotJson == "" then return end
-		        local snapshot = _HttpService:JSONDecode(self.SnapshotJson)
-		        local selected = nil
-		        for _, squad in ipairs(snapshot.squads or {}) do if squad.squadId == self.FormationSquadId then selected = squad break end end
-		        if selected == nil then self:SetUiState("ERROR", "SQUAD_NOT_FOUND") return end
-		        local members = selected.memberIds or {}
-		        local expectedCount = 0
-		        for _, definition in ipairs(_ExpeditionPresentationRuleCatalogLogic:GetUnits()) do
-		            if definition.kind == "PARTY" then expectedCount += 1 end
-		        end
-		        if #members ~= expectedCount then self:SetUiState("ERROR", "SQUAD_MEMBER_COUNT_INVALID") return end
-		        self:GetBridge():RequestSetSquad(self.FormationSquadId, members[1], members[2], members[expectedCount],
-		            selected.version, "formation-save-" .. _UtilLogic:NewGuid())
-		        self:SetUiState("SUBMITTING", "")
+		-- Handles the squad confirm lifecycle or interaction event.
+		self:PlayClick()
+		if self.FormationSquadId == "" or self.SnapshotJson == "" then
+			return
+		end
+		local snapshot = _HttpService:JSONDecode(self.SnapshotJson)
+		local selected = nil
+		for _, squad in ipairs(snapshot.squads or {}) do
+			if squad.squadId == self.FormationSquadId then
+				selected = squad
+				break
+			end
+		end
+		if selected == nil then
+			self:SetUiState("ERROR", "SQUAD_NOT_FOUND")
+			return
+		end
+		local members = selected.memberIds or {}
+		local expectedCount = 0
+		for _, definition in ipairs(_ExpeditionPresentationRuleCatalogLogic:GetUnits()) do
+			if definition.kind == "PARTY" then
+				expectedCount += 1
+			end
+		end
+		if #members ~= expectedCount then
+			self:SetUiState("ERROR", "SQUAD_MEMBER_COUNT_INVALID")
+			return
+		end
+		self:GetBridge():RequestSetSquad(self.FormationSquadId, members[1], members[2], members[expectedCount],
+			selected.version, "formation-save-" .. _UtilLogic:NewGuid())
+		self:SetUiState("SUBMITTING", "")
 	end
 
 	@ExecSpace("ClientOnly")
 	method void OnNodeMonster()
-		        self:PlayClick()
-		        if self.CurrentNodeId ~= "N01" then return end
-		        self:GetBridge():RequestChooseNode(
-		            self.CurrentRunId,
-		            "N02",
-		            self.CurrentRunVersion,
-		            "ui-node2-" .. _UtilLogic:NewGuid())
-		        self:SetUiState("SUBMITTING", "")
+		-- Handles the node monster lifecycle or interaction event.
+		self:PlayClick()
+		if self.CurrentNodeId ~= "N01" then
+			return
+		end
+		self:GetBridge():RequestChooseNode(
+			self.CurrentRunId,
+			"N02",
+			self.CurrentRunVersion,
+			"ui-node2-" .. _UtilLogic:NewGuid())
+		self:SetUiState("SUBMITTING", "")
 	end
 
 	@ExecSpace("ClientOnly")
 	method void OnNodeExit()
 		-- Returns a manual replay to its owner; only the legacy route advances to N03.
-		        self:PlayClick()
-		        if self.ReplayOwner == "MANUAL" then
-		            _UIScreenStateLogic:Navigate("RESUME_MANUAL", "")
-		            return
-		        end
-		        if self.ReplayOwner == "AUTO" then
-		            _UIScreenStateLogic:Navigate("RESUME_AUTO_REPLAY", "")
-		            return
-		        end
-		        if self.CurrentNodeId ~= "N02" or not self.ReplayComplete then return end
-		        self:GetBridge():RequestChooseNode(
-		            self.CurrentRunId,
-		            "N03",
-		            self.CurrentRunVersion,
-		            "ui-node3-" .. _UtilLogic:NewGuid())
-		        self:SetUiState("SUBMITTING", "")
+		self:PlayClick()
+		if self.ReplayOwner == "MANUAL" then
+			_UIScreenStateLogic:Navigate("RESUME_MANUAL", "")
+			return
+		end
+		if self.ReplayOwner == "AUTO" then
+			_UIScreenStateLogic:Navigate("RESUME_AUTO_REPLAY", "")
+			return
+		end
+		if self.CurrentNodeId ~= "N02" or not self.ReplayComplete then
+			return
+		end
+		self:GetBridge():RequestChooseNode(
+			self.CurrentRunId,
+			"N03",
+			self.CurrentRunVersion,
+			"ui-node3-" .. _UtilLogic:NewGuid())
+		self:SetUiState("SUBMITTING", "")
 	end
 
 	@ExecSpace("ClientOnly")
 	method void OnResultClaim()
+		-- Handles the result claim lifecycle or interaction event.
 		if self.SettlementShown then
 			self.SettlementShown = false
 			self.ResultClaimButton.Entity.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.expedition.006")
@@ -584,18 +658,19 @@ script ExpeditionPresentationUILogic extends Logic
 			log("DE-PH6 FLOW_COMPLETE ProductHome-SquadOverview-Explore-Replay-Settlement-SquadOverview")
 			return
 		end
-		        self:PlayClick()
-		        self:GetBridge():RequestClaimResult(
-		            self.CurrentRunId,
-		            self.CurrentRunVersion,
-		            "ui-claim-" .. _UtilLogic:NewGuid())
-		        self:SetUiState("SUBMITTING", "")
+		self:PlayClick()
+		self:GetBridge():RequestClaimResult(
+			self.CurrentRunId,
+			self.CurrentRunVersion,
+			"ui-claim-" .. _UtilLogic:NewGuid())
+		self:SetUiState("SUBMITTING", "")
 	end
 
 	@ExecSpace("ClientOnly")
 	method void OnErrorDismiss()
-		        self:PlayClick()
-		        self:SetUiState("CONTENT", "")
+		-- Handles the error dismiss lifecycle or interaction event.
+		self:PlayClick()
+		self:SetUiState("CONTENT", "")
 	end
 
 	@ExecSpace("ClientOnly")
@@ -609,17 +684,17 @@ script ExpeditionPresentationUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void SetScreen(string screen)
-		        -- Applies a base screen through the lower-level presentation state service.
-		        if _UIScreenStateLogic.CurrentLayer == "MODAL" then
-		            log("DE-UI BASE_APPLY_SUPPRESSED requested=" .. screen .. " owner=" .. _UIScreenStateLogic.CurrentScreen)
-		            return
-		        end
-		        _UIScreenStateLogic:ShowBase(screen)
-		        self:SetCombatPresentation(false)
-		        self.HomeScreen.Enable = screen == "HOME"
-		        self.SquadScreen.Enable = screen == "SQUAD"
-		        self.NodeScreen.Enable = screen == "NODE"
-		        self.ResultScreen.Enable = screen == "RESULT"
+		-- Applies a base screen through the lower-level presentation state service.
+		if _UIScreenStateLogic.CurrentLayer == "MODAL" then
+			log("DE-UI BASE_APPLY_SUPPRESSED requested=" .. screen .. " owner=" .. _UIScreenStateLogic.CurrentScreen)
+			return
+		end
+		_UIScreenStateLogic:ShowBase(screen)
+		self:SetCombatPresentation(false)
+		self.HomeScreen.Enable = screen == "HOME"
+		self.SquadScreen.Enable = screen == "SQUAD"
+		self.NodeScreen.Enable = screen == "NODE"
+		self.ResultScreen.Enable = screen == "RESULT"
 		if screen == "RESULT" then
 			_PresentationEffectPlayerLogic:RestartStaticEffect(self.RewardEffectEntity, "RESULT.REWARD")
 		end
@@ -627,32 +702,35 @@ script ExpeditionPresentationUILogic extends Logic
 			self:PlaceSquadAvatars()
 			self:RenderFormationBusyState()
 		elseif screen ~= "NODE" then
-		            self.AvatarStage.Enable = false
-		        end
+			self.AvatarStage.Enable = false
+		end
 	end
 
 	@ExecSpace("ClientOnly")
 	method void SetCombatPresentation(boolean active)
-		        -- Combat reveals the imported Ellinia world while retaining the authored
-		        -- window that owns BattlePanel, AvatarStage, unit HUDs, and replay captions.
-		        self.Backdrop.Enable = not active
-		        self.BackdropForest.Enable = false
-		        self.BattleSceneBackdrop.Enable = false
-		        self.BattleSky.Enable = false
-		        self.BattleGround.Enable = false
-		        self.MainWindow.Enable = active
-		        self.NodeHeader.Enable = not active
-		        self.SkillEffectEntity.Enable = false
-		        if not active then self:StopMotionInterpolation() end
+		-- Combat reveals the imported Ellinia world while retaining the authored
+		-- window that owns BattlePanel, AvatarStage, unit HUDs, and replay captions.
+		self.Backdrop.Enable = not active
+		self.BackdropForest.Enable = false
+		self.BattleSceneBackdrop.Enable = false
+		self.BattleSky.Enable = false
+		self.BattleGround.Enable = false
+		self.MainWindow.Enable = active
+		self.NodeHeader.Enable = not active
+		self.SkillEffectEntity.Enable = false
+		if not active then
+			self:StopMotionInterpolation()
+		end
 	end
 
 	@ExecSpace("ClientOnly")
 	method void ShowRoute()
-		        self:SetCombatPresentation(false)
-		        self.RoutePanel.Enable = true
-		        self.BattlePanel.Enable = false
-		        self.AvatarStage.Enable = false
-		        self.ReplayComplete = false
+		-- Shows route in the owning client UI surface.
+		self:SetCombatPresentation(false)
+		self.RoutePanel.Enable = true
+		self.BattlePanel.Enable = false
+		self.AvatarStage.Enable = false
+		self.ReplayComplete = false
 	end
 
 	@ExecSpace("ClientOnly")
@@ -795,14 +873,18 @@ script ExpeditionPresentationUILogic extends Logic
 		self.MotionLastTime = _UtilLogic.ElapsedSeconds
 		self.MotionTimerId = _TimerService:SetTimerRepeat(self.UpdateMotionInterpolation,
 			_ExpeditionPresentationRuleCatalogLogic:GetNumber("MOTION_TICK_SECONDS"), 0)
-		if self.MotionTimerId == 0 then log_error("DE-PRESENTATION MOTION_TIMER_FAILED") end
+		if self.MotionTimerId == 0 then
+			log_error("DE-PRESENTATION MOTION_TIMER_FAILED")
+		end
 		log("DE-PRESENTATION MOTION_INTERPOLATION source=ExpeditionPresentationRuleData")
 	end
 
 	@ExecSpace("ClientOnly")
 	method void StopMotionInterpolation()
 		-- Cancels the facade-owned interpolation timer.
-		if self.MotionTimerId > 0 then _TimerService:ClearTimer(self.MotionTimerId) end
+		if self.MotionTimerId > 0 then
+			_TimerService:ClearTimer(self.MotionTimerId)
+		end
 		self.MotionTimerId = 0
 		self.MotionLastTime = 0
 	end
@@ -1013,49 +1095,57 @@ script ExpeditionPresentationUILogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method void PlayAvatarAction(Entity entity, string coreAction, string partsAction, SpriteAnimClipPlayType playType, number playRate)
+	method void PlayAvatarAction(Entity entity,
+		string coreAction,
+		string partsAction,
+		SpriteAnimClipPlayType playType,
+		number playRate)
 		-- Delegates AvatarGUI action events to the motion presenter.
 		_ExpeditionReplayMotionPresenterLogic:PlayAvatarAction(entity, coreAction, partsAction, playType, playRate)
 	end
 
 	@ExecSpace("ClientOnly")
 	method void SetUiState(string state, string code)
-		        self.LoadingOverlay.Enable = state == "LOADING"
-		        self.ErrorOverlay.Enable = state == "ERROR"
-		        self.SubmittingOverlay.Enable = state == "SUBMITTING"
-		        if state == "ERROR" then
-		            local message = _PresentationCopyCatalogLogic:Text("ui.expedition.025")
-		            if code == "VERSION_CONFLICT" then
-		                message = _PresentationCopyCatalogLogic:Text("ui.expedition.026")
-		            elseif code == "STATE_INVALID" then
-		                message = _PresentationCopyCatalogLogic:Text("ui.expedition.027")
-		            elseif code == "LOAD_NOT_READY" then
-		                message = _PresentationCopyCatalogLogic:Text("ui.expedition.028")
-		            elseif code == "RUN_DATA_INVALID" or code == "RUN_STATE_UNSUPPORTED" or code == "RUN_NODE_INVALID" then
-		                message = _PresentationCopyCatalogLogic:Text("ui.expedition.029")
-		            end
-		            self.ErrorText.Text = message .. "\n" .. code
-		        end
+		-- Updates client presentation state for set ui state.
+		self.LoadingOverlay.Enable = state == "LOADING"
+		self.ErrorOverlay.Enable = state == "ERROR"
+		self.SubmittingOverlay.Enable = state == "SUBMITTING"
+		if state == "ERROR" then
+			local message = _PresentationCopyCatalogLogic:Text("ui.expedition.025")
+			if code == "VERSION_CONFLICT" then
+				message = _PresentationCopyCatalogLogic:Text("ui.expedition.026")
+			elseif code == "STATE_INVALID" then
+				message = _PresentationCopyCatalogLogic:Text("ui.expedition.027")
+			elseif code == "LOAD_NOT_READY" then
+				message = _PresentationCopyCatalogLogic:Text("ui.expedition.028")
+			elseif code == "RUN_DATA_INVALID" or code == "RUN_STATE_UNSUPPORTED" or code == "RUN_NODE_INVALID" then
+				message = _PresentationCopyCatalogLogic:Text("ui.expedition.029")
+			end
+			self.ErrorText.Text = message .. "\n" .. code
+		end
 	end
 
 	@ExecSpace("ClientOnly")
 	method void PlayClick()
-		        _SoundService:PlaySound(self.ClickSoundRUID, _ExpeditionPresentationRuleCatalogLogic:GetNumber("CLICK_VOLUME"))
+		-- Updates client presentation state for play click.
+		_SoundService:PlaySound(self.ClickSoundRUID, _ExpeditionPresentationRuleCatalogLogic:GetNumber("CLICK_VOLUME"))
 	end
 
 	@ExecSpace("ClientOnly")
 	method void OnEndPlay()
-		        -- Releases timers, buttons, and the replay subscription.
-		        self:StopMotionInterpolation()
-		        self:ClearAllUnitMotionTimers()
-		        self:ClearAllProjectileTimers()
-		        self:ClearAllDeathHideTimers()
-		        if self.TransientTimerId > 0 then _TimerService:ClearTimer(self.TransientTimerId) end
-		        if self.Handlers ~= nil then
-		            for _, item in ipairs(self.Handlers) do
-		                item.button.Entity:DisconnectEvent(ButtonClickEvent, item.connection)
-		            end
-		        end
+		-- Releases timers, buttons, and the replay subscription.
+		self:StopMotionInterpolation()
+		self:ClearAllUnitMotionTimers()
+		self:ClearAllProjectileTimers()
+		self:ClearAllDeathHideTimers()
+		if self.TransientTimerId > 0 then
+			_TimerService:ClearTimer(self.TransientTimerId)
+		end
+		if self.Handlers ~= nil then
+			for _, item in ipairs(self.Handlers) do
+				item.button.Entity:DisconnectEvent(ButtonClickEvent, item.connection)
+			end
+		end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -1063,26 +1153,43 @@ script ExpeditionPresentationUILogic extends Logic
 	handler OnReplayPresentationEvent(UIPresentationEvent event)
 		-- Routes the two presentation topics through one LocalPlayer subscription.
 		if event.Topic == "REQUEST_RESULT" then
-			local requestEnvelope = _UIPresentationEventBusLogic:DecodePresentationEnvelope(event.Topic, event.Action, event.PayloadJson, "REQUEST_RESULT")
+			local requestEnvelope = _UIPresentationEventBusLogic:DecodePresentationEnvelope(event.Topic,
+				event.Action,
+				event.PayloadJson,
+				"REQUEST_RESULT")
 			self:ApplyExpeditionRequestEnvelope(event.Action, requestEnvelope)
 			return
 		end
-		local payload = _UIPresentationEventBusLogic:DecodePresentationEnvelope(event.Topic, event.Action, event.PayloadJson, "REPLAY")
-		if payload == nil then return end
+		local payload = _UIPresentationEventBusLogic:DecodePresentationEnvelope(event.Topic,
+			event.Action,
+			event.PayloadJson,
+			"REPLAY")
+		if payload == nil then
+			return
+		end
 		if event.Action == "BEGIN" then
 			self:BeginCombatReplay(payload)
 			return
 		end
-		if event.Action ~= "CUE" then return end
+		if event.Action ~= "CUE" then
+			return
+		end
 		local cue = payload
 		local cueType = string.lower(cue.type or "")
-		if cueType == "spawn" then self:ApplySpawnCue(cue)
-		elseif cueType == "move" or cueType == "move_sample" then self:ApplyMoveCue(cue)
-		elseif cueType == "attack" or cueType == "windup" then self:ApplyAttackCue(cue)
-		elseif cueType == "projectile" then self:ApplyProjectileCue(cue)
-		elseif cueType == "damage" or cueType == "status_tick" then self:ApplyDamageCue(cue)
-		elseif cueType == "death" then self:ApplyDeathCue(cue)
-		elseif cueType == "end" then self:CompleteCombatReplay(cue.winner or "UNKNOWN", cue.tick or 0)
+		if cueType == "spawn" then
+			self:ApplySpawnCue(cue)
+		elseif cueType == "move" or cueType == "move_sample" then
+			self:ApplyMoveCue(cue)
+		elseif cueType == "attack" or cueType == "windup" then
+			self:ApplyAttackCue(cue)
+		elseif cueType == "projectile" then
+			self:ApplyProjectileCue(cue)
+		elseif cueType == "damage" or cueType == "status_tick" then
+			self:ApplyDamageCue(cue)
+		elseif cueType == "death" then
+			self:ApplyDeathCue(cue)
+		elseif cueType == "end" then
+			self:CompleteCombatReplay(cue.winner or "UNKNOWN", cue.tick or 0)
 		end
 	end
 

@@ -3,6 +3,7 @@ script ManualExplorationRequestViewPolicyLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method table RecoverTimeout(table state)
+		-- Evaluates recover timeout without presentation side effects.
 		local timedOutCommand = state.pendingCommand
 		local timedOutOperation = state.startRequestPending and "StartRun"
 			or (state.pendingCommand ~= "" and "ManualCommand" or "Load")
@@ -43,6 +44,7 @@ script ManualExplorationRequestViewPolicyLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method table ProcessOwnedResult(string operation, table envelope, table state)
+		-- Evaluates process owned result without presentation side effects.
 		local plan = { state = state, action = "NONE" }
 		local resultOk = envelope.ok == true
 		local resultCode = envelope.code or ""
@@ -50,8 +52,12 @@ script ManualExplorationRequestViewPolicyLogic extends Logic
 		state.pendingRequestId = ""
 		state.requestDeadline = 0
 		if not resultOk then
-			if operation == "Load" or operation == "ManualRunDetail" then state.awaitingLoadKind = "" end
-			if operation == "StartRun" then state.startRequestPending = false end
+			if operation == "Load" or operation == "ManualRunDetail" then
+				state.awaitingLoadKind = ""
+			end
+			if operation == "StartRun" then
+				state.startRequestPending = false
+			end
 			if resultCode == "VERSION_CONFLICT" and (operation == "StartRun" or operation == "ManualCommand") then
 				state.pendingCommand = ""
 				state.pendingMoveFrom = ""
@@ -95,7 +101,7 @@ script ManualExplorationRequestViewPolicyLogic extends Logic
 			end
 			return plan
 		end
-		
+
 		if operation == "Load" or operation == "ManualRunDetail" then
 			local loadKind = state.awaitingLoadKind
 			state.awaitingLoadKind = ""
@@ -140,7 +146,10 @@ script ManualExplorationRequestViewPolicyLogic extends Logic
 			end
 			if active.state == "CLAIMED" or active.state == "NONE" then
 				if state.startRequestPending then
-					log("DE-MANUAL START_DUPLICATE_IGNORED version=" .. tostring(active.version) .. " squad=" .. tostring(state.selectedSquadId))
+					log("DE-MANUAL START_DUPLICATE_IGNORED version="
+						.. tostring(active.version)
+						.. " squad="
+						.. tostring(state.selectedSquadId))
 					return plan
 				end
 				if state.startAttemptCount >= state.maxStartAttempts then
@@ -177,8 +186,10 @@ script ManualExplorationRequestViewPolicyLogic extends Logic
 			end
 			return plan
 		end
-		
-		if operation ~= "StartRun" and operation ~= "ManualCommand" then return plan end
+
+		if operation ~= "StartRun" and operation ~= "ManualCommand" then
+			return plan
+		end
 		if operation == "StartRun" then
 			state.startRequestPending = false
 			state.startAttemptCount = 0
@@ -228,7 +239,11 @@ script ManualExplorationRequestViewPolicyLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method table PlanCommandPresentation(table result, string payloadJson, string pendingCommand, table activeActivity, table playerParty)
+	method table PlanCommandPresentation(table result,
+		string payloadJson,
+		string pendingCommand,
+		table activeActivity,
+		table playerParty)
 		-- Separates completed request ownership from the presentation that follows its response.
 		if result.replay ~= nil then
 			return { action = "REPLAY", payloadJson = payloadJson, clearPendingCommand = true }
@@ -246,8 +261,13 @@ script ManualExplorationRequestViewPolicyLogic extends Logic
 				clearPendingCommand = true }
 		end
 		local plan = { action = "NONE", clearPendingCommand = true }
-		if pendingCommand == "MINIGAME_COMPLETE" then plan.hideActivity = true plan.hideMiniGame = true plan.showMap = true
-		elseif pendingCommand == "EVENT_CHOICE" then plan.hideEvent = true end
+		if pendingCommand == "MINIGAME_COMPLETE" then
+			plan.hideActivity = true
+		plan.hideMiniGame = true
+		plan.showMap = true
+		elseif pendingCommand == "EVENT_CHOICE" then
+			plan.hideEvent = true
+		end
 		local settlementReady = result.stopReason == "SETTLEMENT"
 			or (result.run ~= nil and result.run.state == "FINISHED_UNCLAIMED")
 		if settlementReady then

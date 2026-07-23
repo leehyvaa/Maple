@@ -28,7 +28,9 @@ script ChampionsSimulationDomainLogic extends Logic
 		local mutation = _DungeonExplorationRulesLogic:BuildWeeklyMutation(periodSeed, dungeonId)
 		local mutationId = string.upper(conditions ~= nil and (conditions.mutationId or "") or "")
 		local policy = _ChampionsLeaguePolicyLogic:GetMutationPolicy(mutationId)
-		if policy == nil then return nil end
+		if policy == nil then
+			return nil
+		end
 		mutation.modifiers = { { id = mutationId, displayName = mutationId } }
 		mutation.modifierCount = 1
 		mutation.startingSupply = policy.startingSupply
@@ -48,21 +50,29 @@ script ChampionsSimulationDomainLogic extends Logic
 		-- Builds one frozen simulation input from catalog-selected league, terrain, and mutation policies.
 		if not _DungeonCatalogLogic:HasLoadedCatalog() then
 			local catalog = _DungeonCatalogLogic:LoadAndValidate()
-			if not catalog.ok then return { ok = false, code = catalog.code or "DUNGEON_CATALOG_INVALID" } end
+			if not catalog.ok then
+				return { ok = false, code = catalog.code or "DUNGEON_CATALOG_INVALID" }
+			end
 		end
 		local dungeonPolicy = _ChampionsLeaguePolicyLogic:BuildDungeonPolicy(league,
 			conditions ~= nil and conditions.terrainId or "")
-		if dungeonPolicy == nil then return { ok = false, code = "CHAMPIONS_LEAGUE_OR_TERRAIN_INVALID" } end
+		if dungeonPolicy == nil then
+			return { ok = false, code = "CHAMPIONS_LEAGUE_OR_TERRAIN_INVALID" }
+		end
 		local theme = dungeonPolicy.theme
 		local grade = dungeonPolicy.grade
 		local dungeonId = dungeonPolicy.dungeonId
 		local dungeon = _DungeonCatalogLogic:GetDungeon(dungeonId)
-		if dungeon == nil then return { ok = false, code = "CHAMPIONS_DUNGEON_INVALID" } end
+		if dungeon == nil then
+			return { ok = false, code = "CHAMPIONS_DUNGEON_INVALID" }
+		end
 		local periodSeed = math.max(1, tonumber(conditions ~= nil and conditions.periodSeed or nil)
 			or _ChampionsLeaguePolicyLogic:StableHash((conditions ~= nil and (conditions.mutationId or "") or "")
 				.. ":" .. (conditions ~= nil and (conditions.terrainId or "") or "")))
 		local mutation = self:BuildChampionsWeeklyMutation(periodSeed, dungeonId, conditions)
-		if mutation == nil then return { ok = false, code = "CHAMPIONS_MUTATION_INVALID" } end
+		if mutation == nil then
+			return { ok = false, code = "CHAMPIONS_MUTATION_INVALID" }
+		end
 		local gimmicks = _AsyncSnapshotLogic:CopyValue(_DungeonCatalogLogic:BuildEnvironmentDeclaration(dungeon))
 		local mutationPolicy = _ChampionsLeaguePolicyLogic:GetMutationPolicy(
 			conditions ~= nil and (conditions.mutationId or "") or "")
@@ -101,7 +111,9 @@ script ChampionsSimulationDomainLogic extends Logic
 			end
 		end
 		local rivalCount = _ChampionsLeaguePolicyLogic:GetRuleInteger("RIVAL_COUNT")
-		if #parties ~= rivalCount then return { ok = false, code = "CHAMPIONS_RIVAL_ROSTER_INVALID" } end
+		if #parties ~= rivalCount then
+			return { ok = false, code = "CHAMPIONS_RIVAL_ROSTER_INVALID" }
+		end
 		return { ok = true, code = "OK", roster = { schemaVersion = 1, parties = parties,
 			userCount = rivalCount, npcCount = 0, targetCount = rivalCount } }
 	end
@@ -123,7 +135,9 @@ script ChampionsSimulationDomainLogic extends Logic
 		-- Returns a detached cached score result so callers cannot mutate shared state.
 		self.SimulationScoreCache = self.SimulationScoreCache or {}
 		local cached = self.SimulationScoreCache[cacheKey]
-		if cached == nil then return nil end
+		if cached == nil then
+			return nil
+		end
 		local result = _AsyncSnapshotLogic:CopyValue(cached)
 		result.cacheHit = true
 		return result
@@ -134,7 +148,9 @@ script ChampionsSimulationDomainLogic extends Logic
 		-- Publishes a detached result into the catalog-bounded FIFO cache.
 		self.SimulationScoreCache = self.SimulationScoreCache or {}
 		self.SimulationScoreCacheOrder = self.SimulationScoreCacheOrder or {}
-		if self.SimulationScoreCache[cacheKey] == nil then table.insert(self.SimulationScoreCacheOrder, cacheKey) end
+		if self.SimulationScoreCache[cacheKey] == nil then
+			table.insert(self.SimulationScoreCacheOrder, cacheKey)
+		end
 		self.SimulationScoreCache[cacheKey] = _AsyncSnapshotLogic:CopyValue(result)
 		while #self.SimulationScoreCacheOrder > _ChampionsLeaguePolicyLogic:GetRuleInteger("SIMULATION_CACHE_MAX") do
 			local expiredKey = table.remove(self.SimulationScoreCacheOrder, 1)
@@ -149,14 +165,23 @@ script ChampionsSimulationDomainLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method table SimulateDungeon(table squad, string league, string stageId, integer roundIndex, integer runIndex, table conditions, table entrants)
+	method table SimulateDungeon(table squad,
+		string league,
+		string stageId,
+		integer roundIndex,
+		integer runIndex,
+		table conditions,
+		table entrants)
 		-- Runs one authoritative frozen-snapshot dungeon simulation with only catalog-selected policy inputs.
 		local seedText = squad.teamId .. ":" .. league .. ":" .. stageId .. ":" .. tostring(roundIndex)
 			.. ":" .. tostring(conditions.periodSeed or 0) .. ":" .. (conditions.mutationId or "")
 			.. ":" .. (conditions.terrainId or "") .. ":" .. self:BuildChampionsEntrantSignature(entrants)
 		local cacheKey = _ChampionsLeaguePolicyLogic:CompactId("SIM", seedText)
 		local cached = self:GetChampionsSimulationCache(cacheKey)
-		if cached ~= nil then cached.runIndex = runIndex return cached end
+		if cached ~= nil then
+			cached.runIndex = runIndex
+			return cached
+		end
 		local seed = _ChampionsLeaguePolicyLogic:StableHash(seedText)
 		local context = self:BuildChampionsDungeonContext(seed, league, conditions)
 		if not context.ok then
@@ -183,7 +208,8 @@ script ChampionsSimulationDomainLogic extends Logic
 		local scored = self:ScoreChampionsDungeonResult(simulation, squad, conditions)
 		local result = { runIndex = runIndex, score = scored.score, escaped = scored.escaped,
 			fairPower = self:ComputeFairPower(squad), mutationId = conditions.mutationId, terrainId = conditions.terrainId,
-			dungeonId = context.dungeonId, simulationCode = simulation ~= nil and (simulation.code or "UNKNOWN") or "SIMULATION_FAILED",
+			dungeonId = context.dungeonId,
+				simulationCode = simulation ~= nil and (simulation.code or "UNKNOWN") or "SIMULATION_FAILED",
 			outcomeCode = scored.outcomeCode, exitCode = scored.exitCode, turns = scored.turns or 0,
 			combatCount = scored.combatCount or 0, miniGameCount = scored.miniGameCount or 0,
 			rivalEncounterCount = scored.rivalEncounterCount or 0, cooperationCount = scored.cooperationCount or 0,
@@ -198,10 +224,21 @@ script ChampionsSimulationDomainLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method table RunSeries(table squad, string league, string stageId, integer roundIndex, integer minimumRuns, integer maximumRuns, table conditions, table entrants)
+	method table RunSeries(table squad,
+		string league,
+		string stageId,
+		integer roundIndex,
+		integer minimumRuns,
+		integer maximumRuns,
+		table conditions,
+		table entrants)
 		-- Expands one authoritative simulation into the requested deterministic score-only series.
 		local span = math.max(1, maximumRuns - minimumRuns + 1)
-		local runCount = minimumRuns + (_ChampionsLeaguePolicyLogic:StableHash(squad.teamId .. ":" .. stageId .. ":" .. tostring(roundIndex)) % span)
+		local runCount = minimumRuns + (_ChampionsLeaguePolicyLogic:StableHash(squad.teamId
+			.. ":"
+			.. stageId
+			.. ":"
+			.. tostring(roundIndex)) % span)
 		local runs = {}
 		local total = 0
 		local escapes = 0
@@ -209,7 +246,16 @@ script ChampionsSimulationDomainLogic extends Logic
 		-- map/node/minigame/combat rules real without multiplying the heavy run on CAS retries.
 		local base = self:SimulateDungeon(squad, league, stageId, roundIndex, 1, conditions, entrants)
 		for runIndex = 1, runCount do
-			local varianceSeed = _ChampionsLeaguePolicyLogic:StableHash((base.signature or "") .. ":" .. squad.teamId .. ":" .. stageId .. ":" .. tostring(roundIndex) .. ":" .. tostring(runIndex))
+			local varianceSeed = _ChampionsLeaguePolicyLogic:StableHash((base.signature
+				or "")
+				.. ":"
+				.. squad.teamId
+				.. ":"
+				.. stageId
+				.. ":"
+				.. tostring(roundIndex)
+				.. ":"
+				.. tostring(runIndex))
 			local varianceBp = _ChampionsLeaguePolicyLogic:GetRuleInteger("SERIES_VARIANCE_MIN_BP")
 				+ (varianceSeed % _ChampionsLeaguePolicyLogic:GetRuleInteger("SERIES_VARIANCE_RANGE"))
 			local run = { runIndex = runIndex,
@@ -218,7 +264,9 @@ script ChampionsSimulationDomainLogic extends Logic
 				escaped = base.escaped, outcomeCode = base.outcomeCode, simulationCode = base.simulationCode }
 			table.insert(runs, run)
 			total += run.score
-			if run.escaped then escapes += 1 end
+			if run.escaped then
+				escapes += 1
+			end
 		end
 		return { runCount = runCount, score = total, escapes = escapes, runs = runs,
 			fullSimulationCount = base.cacheHit == true and 0 or 1, cacheHit = base.cacheHit == true }

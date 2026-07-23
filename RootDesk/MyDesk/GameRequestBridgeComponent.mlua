@@ -37,41 +37,45 @@ script GameRequestBridgeComponent extends Component
 
 	@ExecSpace("ClientOnly")
 	method void OnBeginPlay()
-		        local readyText = _LocalizationService:GetText("foundation.ready")
-		        if readyText == nil or readyText == "" then
-		            log_error("DE-PH1 LOCALE_INVALID")
-		            return
-		        end
-		        log("DE-PH1 LOCALE_OK")
-		        self:RequestLoad("load-" .. _UtilLogic:NewGuid())
+		-- Initializes game request bridge component and its owned runtime resources.
+		local readyText = _LocalizationService:GetText("foundation.ready")
+		if readyText == nil or readyText == "" then
+			log_error("DE-PH1 LOCALE_INVALID")
+			return
+		end
+		log("DE-PH1 LOCALE_OK")
+		self:RequestLoad("load-" .. _UtilLogic:NewGuid())
 	end
 
 	@ExecSpace("Server")
 	method void RequestLoad(string requestId)
-		        local userId = senderUserId
-		        local authCode = self:ValidateCaller(userId, requestId, false)
-		        if authCode ~= "OK" then
-		            self:ReceiveTrackedResult("Load", false, authCode, "error.auth_invalid", "", 0, requestId, userId)
-		            return
-		        end
-		
-		        local manager = self.Entity:GetComponent("script.PlayerDBManagerComponent")
-		        if manager == nil or not manager.LoadComplete then
-		            local retryPolicy = _PersistenceRuntimePolicyCatalogLogic:GetClientLoadPollPolicy()
-		            local retryPayload = retryPolicy ~= nil and _HttpService:JSONEncode({ retryPolicy = retryPolicy }) or ""
-		            self:ReceiveTrackedResult("Load", false, "LOAD_NOT_READY", "error.load_not_ready",
+		-- Routes the load request through the authoritative player boundary.
+		local userId = senderUserId
+		local authCode = self:ValidateCaller(userId, requestId, false)
+		if authCode ~= "OK" then
+			self:ReceiveTrackedResult("Load", false, authCode, "error.auth_invalid", "", 0, requestId, userId)
+			return
+		end
+
+		local manager = self.Entity:GetComponent("script.PlayerDBManagerComponent")
+		if manager == nil or not manager.LoadComplete then
+			local retryPolicy = _PersistenceRuntimePolicyCatalogLogic:GetClientLoadPollPolicy()
+			local retryPayload = retryPolicy ~= nil and _HttpService:JSONEncode({ retryPolicy = retryPolicy }) or ""
+			self:ReceiveTrackedResult("Load", false, "LOAD_NOT_READY", "error.load_not_ready",
 					retryPayload, 0, requestId, userId)
-		            return
-		        end
-		
-		        local runState = self.Entity:GetComponent("script.PlayerRunStateComponent"):GetData()
-		        self.LoadComplete = true
-		        self.ActiveRunVersion = runState.version
-		        local payloadJson = self.StaticBundleDelivered
+			return
+		end
+
+		local runState = self.Entity:GetComponent("script.PlayerRunStateComponent"):GetData()
+		self.LoadComplete = true
+		self.ActiveRunVersion = runState.version
+		local payloadJson = self.StaticBundleDelivered
 				and manager:BuildClientSnapshotJson() or manager:BuildBootstrapClientSnapshotJson()
-			if payloadJson ~= "" then self.StaticBundleDelivered = true end
-		        log("DE-PH1 RPC_OK operation=Load")
-		        self:ReceiveTrackedResult("Load", true, "OK", "", payloadJson, runState.version, requestId, userId)
+			if payloadJson ~= "" then
+				self.StaticBundleDelivered = true
+			end
+		log("DE-PH1 RPC_OK operation=Load")
+		self:ReceiveTrackedResult("Load", true, "OK", "", payloadJson, runState.version, requestId, userId)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -107,7 +111,13 @@ script GameRequestBridgeComponent extends Component
 	end
 
 	@ExecSpace("Server")
-	method void RequestSetSquad(string squadId, string firstCharacterId, string secondCharacterId, string thirdCharacterId, integer expectedVersion, string clientActionId)
+	method void RequestSetSquad(string squadId,
+		string firstCharacterId,
+		string secondCharacterId,
+		string thirdCharacterId,
+		integer expectedVersion,
+		string clientActionId)
+		-- Routes the set squad request through the authoritative player boundary.
 		local userId = senderUserId
 		local authCode = self:ValidateCaller(userId, clientActionId, true)
 		if authCode ~= "OK" then
@@ -120,7 +130,14 @@ script GameRequestBridgeComponent extends Component
 	end
 
 	@ExecSpace("Server")
-	method void RequestSetSpecialFormation(string formationKind, string firstCharacterId, string secondCharacterId, string thirdCharacterId, string fourthCharacterId, integer expectedVersion, string clientActionId)
+	method void RequestSetSpecialFormation(string formationKind,
+		string firstCharacterId,
+		string secondCharacterId,
+		string thirdCharacterId,
+		string fourthCharacterId,
+		integer expectedVersion,
+		string clientActionId)
+		-- Routes the set special formation request through the authoritative player boundary.
 		local userId = senderUserId
 		local authCode = self:ValidateCaller(userId, clientActionId, true)
 		if authCode ~= "OK" then
@@ -135,6 +152,7 @@ script GameRequestBridgeComponent extends Component
 
 	@ExecSpace("Server")
 	method void RequestEquipItem(string characterId, string itemInstanceId, integer expectedVersion, string clientActionId)
+		-- Routes the equip item request through the authoritative player boundary.
 		local userId = senderUserId
 		local authCode = self:ValidateCaller(userId, clientActionId, true)
 		if authCode ~= "OK" then
@@ -148,6 +166,7 @@ script GameRequestBridgeComponent extends Component
 
 	@ExecSpace("Server")
 	method void RequestUnequipItem(string characterId, string slot, integer expectedVersion, string clientActionId)
+		-- Routes the unequip item request through the authoritative player boundary.
 		local userId = senderUserId
 		local authCode = self:ValidateCaller(userId, clientActionId, true)
 		if authCode ~= "OK" then
@@ -160,7 +179,11 @@ script GameRequestBridgeComponent extends Component
 	end
 
 	@ExecSpace("Server")
-	method void RequestSetGrowthPolicy(string characterId, string policyKind, integer expectedVersion, string clientActionId)
+	method void RequestSetGrowthPolicy(string characterId,
+		string policyKind,
+		integer expectedVersion,
+		string clientActionId)
+		-- Routes the set growth policy request through the authoritative player boundary.
 		local userId = senderUserId
 		local authCode = self:ValidateCaller(userId, clientActionId, true)
 		if authCode ~= "OK" then
@@ -173,23 +196,38 @@ script GameRequestBridgeComponent extends Component
 	end
 
 	@ExecSpace("Server")
-	method void RequestStartRun(integer expectedVersion, string clientActionId, string requestContext, string dungeonId, string squadId)
+	method void RequestStartRun(integer expectedVersion,
+		string clientActionId,
+		string requestContext,
+		string dungeonId,
+		string squadId)
+		-- Routes the start run request through the authoritative player boundary.
 		local userId = senderUserId
 		self.LastRequestContext = requestContext
 		local authCode = self:ValidateCaller(userId, clientActionId, true)
 		if authCode ~= "OK" then
-			self:ReceiveTrackedResult("StartRun", false, authCode, "error.auth_invalid", "", expectedVersion, clientActionId, userId)
+			self:ReceiveTrackedResult("StartRun",
+				false,
+				authCode,
+				"error.auth_invalid",
+				"",
+				expectedVersion,
+				clientActionId,
+				userId)
 			return
 		end
 		local result = _ManualExplorationApplicationLogic:StartRun(self.Entity, expectedVersion,
 			clientActionId, requestContext, dungeonId, squadId)
-		if result.updateActiveVersion ~= false then self.ActiveRunVersion = result.version end
+		if result.updateActiveVersion ~= false then
+			self.ActiveRunVersion = result.version
+		end
 		self:ReceiveTrackedResult("StartRun", result.ok, result.code, result.messageKey or "",
 			result.payloadJson or "", result.version, clientActionId, userId)
 	end
 
 	@ExecSpace("Server")
 	method void RequestChooseNode(string runId, string targetNodeId, integer expectedVersion, string clientActionId)
+		-- Routes the choose node request through the authoritative player boundary.
 		local userId = senderUserId
 		local authCode = self:ValidateCaller(userId, clientActionId, true)
 		if authCode ~= "OK" then
@@ -198,24 +236,44 @@ script GameRequestBridgeComponent extends Component
 		end
 		local result = _ManualExplorationApplicationLogic:ChooseNode(self.Entity, runId,
 			targetNodeId, expectedVersion, clientActionId)
-		if result.updateActiveVersion ~= false then self.ActiveRunVersion = result.version end
+		if result.updateActiveVersion ~= false then
+			self.ActiveRunVersion = result.version
+		end
 		self:SendApplicationResult("ChooseNode", result, userId)
 	end
 
 	@ExecSpace("Server")
-	method void RequestManualCommand(string runId, string command, string argument, integer expectedVersion, string clientActionId)
+	method void RequestManualCommand(string runId,
+		string command,
+		string argument,
+		integer expectedVersion,
+		string clientActionId)
+		-- Routes the manual command request through the authoritative player boundary.
 		local userId = senderUserId
 		local authCode = self:ValidateCaller(userId, clientActionId, true)
-		if authCode ~= "OK" then self:ReceiveTrackedResult("ManualCommand", false, authCode, "error.auth_invalid", "", expectedVersion, clientActionId, userId) return end
+		if authCode ~= "OK" then
+			self:ReceiveTrackedResult("ManualCommand",
+				false,
+				authCode,
+				"error.auth_invalid",
+				"",
+				expectedVersion,
+				clientActionId,
+				userId)
+			return
+		end
 		local result = _ManualExplorationApplicationLogic:ManualCommand(self.Entity, runId,
 			command, argument, expectedVersion, clientActionId)
-		if result.updateActiveVersion ~= false then self.ActiveRunVersion = result.version end
+		if result.updateActiveVersion ~= false then
+			self.ActiveRunVersion = result.version
+		end
 		self:ReceiveTrackedResult("ManualCommand", result.ok, result.code, result.messageKey or "",
 			result.payloadJson or "", result.version, clientActionId, userId)
 	end
 
 	@ExecSpace("Server")
 	method void RequestClaimResult(string runId, integer expectedVersion, string clientActionId)
+		-- Routes the claim result request through the authoritative player boundary.
 		local userId = senderUserId
 		local authCode = self:ValidateCaller(userId, clientActionId, true)
 		if authCode ~= "OK" then
@@ -237,35 +295,54 @@ script GameRequestBridgeComponent extends Component
 
 	@ExecSpace("Server")
 	method void RequestStartAutoExploration(string squadId, string dungeonId, string directive, string clientActionId)
+		-- Routes the start auto exploration request through the authoritative player boundary.
 		local userId = senderUserId
 		local authCode = self:ValidateCaller(userId, clientActionId, true)
-		if authCode ~= "OK" then self:ReceiveResult("StartAuto", false, authCode, "", "", 0, userId) return end
+		if authCode ~= "OK" then
+			self:ReceiveResult("StartAuto", false, authCode, "", "", 0, userId)
+			return
+		end
 		self:SendApplicationResult("StartAuto", _FacilityJobApplicationLogic:StartAutoExploration(
 			self.Entity, squadId, dungeonId, directive, clientActionId), userId)
 	end
 
 	@ExecSpace("Server")
-	method void RequestStartPracticeAutoExploration(string squadId, string dungeonId, string directive, string clientActionId)
+	method void RequestStartPracticeAutoExploration(string squadId,
+		string dungeonId,
+		string directive,
+		string clientActionId)
+		-- Routes the start practice auto exploration request through the authoritative player boundary.
 		local userId = senderUserId
 		local authCode = self:ValidateCaller(userId, clientActionId, true)
-		if authCode ~= "OK" then self:ReceiveResult("StartAuto", false, authCode, "", "", 0, userId) return end
+		if authCode ~= "OK" then
+			self:ReceiveResult("StartAuto", false, authCode, "", "", 0, userId)
+			return
+		end
 		self:SendApplicationResult("StartAuto", _FacilityJobApplicationLogic:StartAutoExplorationMode(
 			self.Entity, squadId, dungeonId, directive, clientActionId, "PRACTICE"), userId)
 	end
 
 	@ExecSpace("Server")
 	method void RequestGetAutoExploration(string squadId, string requestId)
+		-- Routes the get auto exploration request through the authoritative player boundary.
 		local userId = senderUserId
 		local authCode = self:ValidateCaller(userId, requestId, true)
-		if authCode ~= "OK" then self:ReceiveResult("GetAuto", false, authCode, "", "", 0, userId) return end
+		if authCode ~= "OK" then
+			self:ReceiveResult("GetAuto", false, authCode, "", "", 0, userId)
+			return
+		end
 		self:SendApplicationResult("GetAuto", _FacilityJobApplicationLogic:GetAutoExploration(self.Entity, squadId), userId)
 	end
 
 	@ExecSpace("Server")
 	method void RequestClaimAutoExploration(string squadId, string jobId, string clientActionId)
+		-- Routes the claim auto exploration request through the authoritative player boundary.
 		local userId = senderUserId
 		local authCode = self:ValidateCaller(userId, clientActionId, true)
-		if authCode ~= "OK" then self:ReceiveResult("ClaimAuto", false, authCode, "", "", 0, userId) return end
+		if authCode ~= "OK" then
+			self:ReceiveResult("ClaimAuto", false, authCode, "", "", 0, userId)
+			return
+		end
 		self:SendApplicationResult("ClaimAuto", _ExplorationSettlementApplicationLogic:ClaimAuto(
 			self.Entity, squadId, jobId, clientActionId), userId)
 	end
@@ -275,7 +352,10 @@ script GameRequestBridgeComponent extends Component
 		-- Cancels an unsettled auto exploration through the application boundary.
 		local userId = senderUserId
 		local authCode = self:ValidateCaller(userId, clientActionId, true)
-		if authCode ~= "OK" then self:ReceiveResult("CancelAuto", false, authCode, "", "", 0, userId) return end
+		if authCode ~= "OK" then
+			self:ReceiveResult("CancelAuto", false, authCode, "", "", 0, userId)
+			return
+		end
 		self:SendApplicationResult("CancelAuto", _FacilityJobApplicationLogic:CancelAutoExploration(
 			self.Entity, squadId, jobId, clientActionId), userId)
 	end
@@ -285,7 +365,10 @@ script GameRequestBridgeComponent extends Component
 		-- Releases a viewed automatic settlement from the selected squad.
 		local userId = senderUserId
 		local authCode = self:ValidateCaller(userId, clientActionId, true)
-		if authCode ~= "OK" then self:ReceiveResult("AcknowledgeAuto", false, authCode, "", "", 0, userId) return end
+		if authCode ~= "OK" then
+			self:ReceiveResult("AcknowledgeAuto", false, authCode, "", "", 0, userId)
+			return
+		end
 		self:SendApplicationResult("AcknowledgeAuto", _FacilityJobApplicationLogic:AcknowledgeAutoExploration(
 			self.Entity, squadId, jobId, clientActionId), userId)
 	end
@@ -295,16 +378,23 @@ script GameRequestBridgeComponent extends Component
 		-- Consumes an already-owned accelerator through the server application boundary.
 		local userId = senderUserId
 		local authCode = self:ValidateCaller(userId, clientActionId, true)
-		if authCode ~= "OK" then self:ReceiveResult("AccelerateAuto", false, authCode, "", "", 0, userId) return end
+		if authCode ~= "OK" then
+			self:ReceiveResult("AccelerateAuto", false, authCode, "", "", 0, userId)
+			return
+		end
 		self:SendApplicationResult("AccelerateAuto", _SeasonPassApplicationLogic:AccelerateAutoExploration(
 			self.Entity, squadId, jobId, clientActionId), userId)
 	end
 
 	@ExecSpace("Server")
 	method void RequestGetLifecycle(string requestId)
+		-- Routes the get lifecycle request through the authoritative player boundary.
 		local userId = senderUserId
 		local authCode = self:ValidateCaller(userId, requestId, true)
-		if authCode ~= "OK" then self:ReceiveResult("GetLifecycle", false, authCode, "", "", 0, userId) return end
+		if authCode ~= "OK" then
+			self:ReceiveResult("GetLifecycle", false, authCode, "", "", 0, userId)
+			return
+		end
 		self:SendApplicationResult("GetLifecycle", _FacilityJobApplicationLogic:GetLifecycle(self.Entity), userId)
 	end
 
@@ -313,238 +403,372 @@ script GameRequestBridgeComponent extends Component
 		-- Keeps every client mutation behind the player-owned bridge and its common auth/rate-limit contract.
 		local userId = senderUserId
 		local authCode = self:ValidateCaller(userId, clientActionId, true)
-		if authCode ~= "OK" then self:ReceiveResult("SetScoutPreference", false, authCode, "", "", 0, userId) return end
+		if authCode ~= "OK" then
+			self:ReceiveResult("SetScoutPreference", false, authCode, "", "", 0, userId)
+			return
+		end
 		self:SendApplicationResult("SetScoutPreference",
 			_ScoutPreferenceApplicationLogic:SetScoutPreference(self.Entity, preference), userId)
 	end
 
 	@ExecSpace("Server")
 	method void RequestStartLifecycleJob(string kind, string characterId, string clientActionId)
+		-- Routes the start lifecycle job request through the authoritative player boundary.
 		local userId = senderUserId
 		local authCode = self:ValidateCaller(userId, clientActionId, true)
-		if authCode ~= "OK" then self:ReceiveResult("StartLifecycleJob", false, authCode, "", "", 0, userId) return end
+		if authCode ~= "OK" then
+			self:ReceiveResult("StartLifecycleJob", false, authCode, "", "", 0, userId)
+			return
+		end
 		self:SendApplicationResult("StartLifecycleJob", _FacilityJobApplicationLogic:StartLifecycleJob(
 			self.Entity, kind, characterId, clientActionId), userId)
 	end
 
 	@ExecSpace("Server")
 	method void RequestClaimLifecycleJob(string jobId, string clientActionId)
+		-- Routes the claim lifecycle job request through the authoritative player boundary.
 		local userId = senderUserId
 		local authCode = self:ValidateCaller(userId, clientActionId, true)
-		if authCode ~= "OK" then self:ReceiveResult("ClaimLifecycleJob", false, authCode, "", "", 0, userId) return end
+		if authCode ~= "OK" then
+			self:ReceiveResult("ClaimLifecycleJob", false, authCode, "", "", 0, userId)
+			return
+		end
 		self:SendApplicationResult("ClaimLifecycleJob", _FacilityJobApplicationLogic:ClaimLifecycleJob(
 			self.Entity, jobId, clientActionId), userId)
 	end
 
 	@ExecSpace("Server")
 	method void RequestUpgradeLifecycleFacility(string facility, string clientActionId)
+		-- Routes the upgrade lifecycle facility request through the authoritative player boundary.
 		local userId = senderUserId
 		local authCode = self:ValidateCaller(userId, clientActionId, true)
-		if authCode ~= "OK" then self:ReceiveResult("UpgradeLifecycleFacility", false, authCode, "", "", 0, userId) return end
+		if authCode ~= "OK" then
+			self:ReceiveResult("UpgradeLifecycleFacility", false, authCode, "", "", 0, userId)
+			return
+		end
 		self:SendApplicationResult("UpgradeLifecycleFacility", _FacilityJobApplicationLogic:UpgradeLifecycleFacility(
 			self.Entity, facility, clientActionId), userId)
 	end
 
 	@ExecSpace("Server")
 	method void RequestCancelLifecycleJob(string jobId, string clientActionId)
+		-- Routes the cancel lifecycle job request through the authoritative player boundary.
 		local userId = senderUserId
 		local authCode = self:ValidateCaller(userId, clientActionId, true)
-		if authCode ~= "OK" then self:ReceiveResult("CancelLifecycleJob", false, authCode, "", "", 0, userId) return end
+		if authCode ~= "OK" then
+			self:ReceiveResult("CancelLifecycleJob", false, authCode, "", "", 0, userId)
+			return
+		end
 		self:SendApplicationResult("CancelLifecycleJob", _FacilityJobApplicationLogic:CancelLifecycleJob(
 			self.Entity, jobId, clientActionId), userId)
 	end
 
 	@ExecSpace("Server")
 	method void RequestAssignLifecycleInstructor(string instructorId, string characterId, string clientActionId)
+		-- Routes the assign lifecycle instructor request through the authoritative player boundary.
 		local userId = senderUserId
 		local authCode = self:ValidateCaller(userId, clientActionId, true)
-		if authCode ~= "OK" then self:ReceiveResult("AssignLifecycleInstructor", false, authCode, "", "", 0, userId) return end
+		if authCode ~= "OK" then
+			self:ReceiveResult("AssignLifecycleInstructor", false, authCode, "", "", 0, userId)
+			return
+		end
 		self:SendApplicationResult("AssignLifecycleInstructor", _FacilityJobApplicationLogic:AssignInstructor(
 			self.Entity, instructorId, characterId, clientActionId), userId)
 	end
 
 	@ExecSpace("Server")
 	method void RequestUnassignLifecycleInstructor(string characterId, string clientActionId)
+		-- Routes the unassign lifecycle instructor request through the authoritative player boundary.
 		local userId = senderUserId
 		local authCode = self:ValidateCaller(userId, clientActionId, true)
-		if authCode ~= "OK" then self:ReceiveResult("UnassignLifecycleInstructor", false, authCode, "", "", 0, userId) return end
+		if authCode ~= "OK" then
+			self:ReceiveResult("UnassignLifecycleInstructor", false, authCode, "", "", 0, userId)
+			return
+		end
 		self:SendApplicationResult("UnassignLifecycleInstructor", _FacilityJobApplicationLogic:UnassignInstructor(
 			self.Entity, characterId, clientActionId), userId)
 	end
 
 	@ExecSpace("Server")
-	method void RequestSetCustomGrowthPolicy(string characterId, string primaryKey, string secondaryKeyA, string secondaryKeyB, integer expectedVersion, string clientActionId)
+	method void RequestSetCustomGrowthPolicy(string characterId,
+		string primaryKey,
+		string secondaryKeyA,
+		string secondaryKeyB,
+		integer expectedVersion,
+		string clientActionId)
 		-- Routes the scalar one-primary/two-secondary custom-policy request to the server application boundary.
 		local userId = senderUserId
 		local authCode = self:ValidateCaller(userId, clientActionId, true)
-		if authCode ~= "OK" then self:ReceiveResult("SetCustomGrowthPolicy", false, authCode, "", "", expectedVersion, userId) return end
+		if authCode ~= "OK" then
+			self:ReceiveResult("SetCustomGrowthPolicy", false, authCode, "", "", expectedVersion, userId)
+			return
+		end
 		self:SendApplicationResult("SetCustomGrowthPolicy", _GrowthApplicationLogic:SetCustomPolicy(
 			self.Entity, characterId, primaryKey, secondaryKeyA, secondaryKeyB, expectedVersion, clientActionId), userId)
 	end
 
 	@ExecSpace("Server")
 	method void RequestResolveLevelUp(string characterId, string offerId, string policyKind, string clientActionId)
+		-- Routes the resolve level up request through the authoritative player boundary.
 		local userId = senderUserId
 		local authCode = self:ValidateCaller(userId, clientActionId, true)
-		if authCode ~= "OK" then self:ReceiveResult("ResolveLevelUp", false, authCode, "", "", 0, userId) return end
+		if authCode ~= "OK" then
+			self:ReceiveResult("ResolveLevelUp", false, authCode, "", "", 0, userId)
+			return
+		end
 		self:SendApplicationResult("ResolveLevelUp", _GrowthApplicationLogic:ResolveLevelUp(
 			self.Entity, characterId, offerId, policyKind), userId)
 	end
 
 	@ExecSpace("Server")
-	method void RequestResolveLevelUpWithBooster(string characterId, string offerId, string policyKind, string clientActionId)
+	method void RequestResolveLevelUpWithBooster(string characterId,
+		string offerId,
+		string policyKind,
+		string clientActionId)
+		-- Routes the resolve level up with booster request through the authoritative player boundary.
 		local userId = senderUserId
 		local authCode = self:ValidateCaller(userId, clientActionId, true)
-		if authCode ~= "OK" then self:ReceiveResult("ResolveLevelUp", false, authCode, "", "", 0, userId) return end
+		if authCode ~= "OK" then
+			self:ReceiveResult("ResolveLevelUp", false, authCode, "", "", 0, userId)
+			return
+		end
 		self:SendApplicationResult("ResolveLevelUp", _GrowthApplicationLogic:ResolveLevelUpWithBooster(
 			self.Entity, characterId, offerId, policyKind, clientActionId), userId)
 	end
 
 	@ExecSpace("Server")
 	method void RequestGetConvenience(string requestId)
+		-- Routes the get convenience request through the authoritative player boundary.
 		local userId = senderUserId
 		local authCode = self:ValidateCaller(userId, requestId, true)
-		if authCode ~= "OK" then self:ReceiveResult("GetConvenience", false, authCode, "", "", 0, userId) return end
+		if authCode ~= "OK" then
+			self:ReceiveResult("GetConvenience", false, authCode, "", "", 0, userId)
+			return
+		end
 		self:SendApplicationResult("GetConvenience", _SeasonPassApplicationLogic:GetSnapshot(self.Entity), userId)
 	end
 
 	@ExecSpace("Server")
 	method void RequestAcceleratePromotionJob(string jobId, string clientActionId)
+		-- Routes the accelerate promotion job request through the authoritative player boundary.
 		local userId = senderUserId
 		local authCode = self:ValidateCaller(userId, clientActionId, true)
-		if authCode ~= "OK" then self:ReceiveResult("AcceleratePromotion", false, authCode, "", "", 0, userId) return end
+		if authCode ~= "OK" then
+			self:ReceiveResult("AcceleratePromotion", false, authCode, "", "", 0, userId)
+			return
+		end
 		self:SendApplicationResult("AcceleratePromotion", _FacilityJobApplicationLogic:AcceleratePromotionJob(
 			self.Entity, jobId, clientActionId), userId)
 	end
 
 	@ExecSpace("Server")
 	method void RequestGetShop(string requestId)
+		-- Routes the get shop request through the authoritative player boundary.
 		local userId = senderUserId
 		local authCode = self:ValidateCaller(userId, requestId, true)
-		if authCode ~= "OK" then self:ReceiveResult("GetShop", false, authCode, "", "", 0, userId) return end
+		if authCode ~= "OK" then
+			self:ReceiveResult("GetShop", false, authCode, "", "", 0, userId)
+			return
+		end
 		self:SendApplicationResult("GetShop", _SeasonPassApplicationLogic:GetShopSnapshot(self.Entity), userId)
 	end
 
 	@ExecSpace("Server")
 	method void RequestPurchaseShopProduct(string productId, integer orderQuantity, string clientActionId)
+		-- Routes the purchase shop product request through the authoritative player boundary.
 		local userId = senderUserId
 		local authCode = self:ValidateCaller(userId, clientActionId, true)
-		if authCode ~= "OK" then self:ReceiveResult("PurchaseShop", false, authCode, "", "", 0, userId) return end
+		if authCode ~= "OK" then
+			self:ReceiveResult("PurchaseShop", false, authCode, "", "", 0, userId)
+			return
+		end
 		self:SendApplicationResult("PurchaseShop", _SeasonPassApplicationLogic:PurchaseShopProduct(
 			self.Entity, productId, orderQuantity, clientActionId), userId)
 	end
 
 	@ExecSpace("Server")
 	method void RequestClaimFirstEscapeReward(string offerId, string skillId, string clientActionId)
+		-- Routes the claim first escape reward request through the authoritative player boundary.
 		local userId = senderUserId
 		local authCode = self:ValidateCaller(userId, clientActionId, true)
-		if authCode ~= "OK" then self:ReceiveResult("ClaimFirstEscapeReward", false, authCode, "", "", 0, userId) return end
+		if authCode ~= "OK" then
+			self:ReceiveResult("ClaimFirstEscapeReward", false, authCode, "", "", 0, userId)
+			return
+		end
 		self:SendApplicationResult("ClaimFirstEscapeReward", _SeasonPassApplicationLogic:ClaimFirstEscapeReward(
 			self.Entity, offerId, skillId, clientActionId), userId)
 	end
 
 	@ExecSpace("Server")
 	method void RequestClaimSeasonPass(string track, integer tier, string clientActionId)
+		-- Routes the claim season pass request through the authoritative player boundary.
 		local userId = senderUserId
 		local authCode = self:ValidateCaller(userId, clientActionId, true)
-		if authCode ~= "OK" then self:ReceiveResult("ClaimSeasonPass", false, authCode, "", "", 0, userId) return end
+		if authCode ~= "OK" then
+			self:ReceiveResult("ClaimSeasonPass", false, authCode, "", "", 0, userId)
+			return
+		end
 		self:SendApplicationResult("ClaimSeasonPass", _SeasonPassApplicationLogic:ClaimSeasonReward(
 			self.Entity, track, tier, clientActionId), userId)
 	end
 
 	@ExecSpace("Server")
 	method void RequestSetHomeCosmetic(string cosmeticId, string clientActionId)
+		-- Routes the set home cosmetic request through the authoritative player boundary.
 		local userId = senderUserId
 		local authCode = self:ValidateCaller(userId, clientActionId, true)
-		if authCode ~= "OK" then self:ReceiveResult("SetHomeCosmetic", false, authCode, "", "", 0, userId) return end
+		if authCode ~= "OK" then
+			self:ReceiveResult("SetHomeCosmetic", false, authCode, "", "", 0, userId)
+			return
+		end
 		self:SendApplicationResult("SetHomeCosmetic", _SeasonPassApplicationLogic:SetHomeCosmetic(
 			self.Entity, cosmeticId, clientActionId), userId)
 	end
 
 	@ExecSpace("Server")
-	method void RequestResolveSkillChoice(string characterId, string offerId, string selectedSkillId, string replaceSlot, boolean fragmentOther, string clientActionId)
+	method void RequestResolveSkillChoice(string characterId,
+		string offerId,
+		string selectedSkillId,
+		string replaceSlot,
+		boolean fragmentOther,
+		string clientActionId)
+		-- Routes the resolve skill choice request through the authoritative player boundary.
 		local userId = senderUserId
 		local authCode = self:ValidateCaller(userId, clientActionId, true)
-		if authCode ~= "OK" then self:ReceiveResult("ResolveSkillChoice", false, authCode, "", "", 0, userId) return end
+		if authCode ~= "OK" then
+			self:ReceiveResult("ResolveSkillChoice", false, authCode, "", "", 0, userId)
+			return
+		end
 		self:SendApplicationResult("ResolveSkillChoice", _GrowthApplicationLogic:ResolveSkillChoice(
 			self.Entity, characterId, offerId, selectedSkillId, replaceSlot, fragmentOther, clientActionId), userId)
 	end
 
 	@ExecSpace("Server")
 	method void RequestRejectSkillChoice(string characterId, string offerId, string rejectedSkillId, string clientActionId)
+		-- Routes the reject skill choice request through the authoritative player boundary.
 		local userId = senderUserId
 		local authCode = self:ValidateCaller(userId, clientActionId, true)
-		if authCode ~= "OK" then self:ReceiveResult("RejectSkillChoice", false, authCode, "", "", 0, userId) return end
+		if authCode ~= "OK" then
+			self:ReceiveResult("RejectSkillChoice", false, authCode, "", "", 0, userId)
+			return
+		end
 		self:SendApplicationResult("RejectSkillChoice", _GrowthApplicationLogic:RejectSkillChoice(
 			self.Entity, characterId, offerId, rejectedSkillId, clientActionId), userId)
 	end
 
 	@ExecSpace("Server")
-	method void RequestUseSkillStone(string characterId, string skillId, string replaceSlot, integer expectedInventoryVersion, string clientActionId)
+	method void RequestUseSkillStone(string characterId,
+		string skillId,
+		string replaceSlot,
+		integer expectedInventoryVersion,
+		string clientActionId)
+		-- Routes the use skill stone request through the authoritative player boundary.
 		local userId = senderUserId
 		local authCode = self:ValidateCaller(userId, clientActionId, true)
-		if authCode ~= "OK" then self:ReceiveResult("UseSkillStone", false, authCode, "", "", expectedInventoryVersion, userId) return end
+		if authCode ~= "OK" then
+			self:ReceiveResult("UseSkillStone", false, authCode, "", "", expectedInventoryVersion, userId)
+			return
+		end
 		self:SendApplicationResult("UseSkillStone", _SkillEquipmentApplicationLogic:UseSkillStone(
 			self.Entity, characterId, skillId, replaceSlot, expectedInventoryVersion, clientActionId), userId)
 	end
 
 	@ExecSpace("Server")
-	method void RequestExchangeSkillFragments(string characterId, string grade, string targetSkillId, integer expectedInventoryVersion, string clientActionId)
+	method void RequestExchangeSkillFragments(string characterId,
+		string grade,
+		string targetSkillId,
+		integer expectedInventoryVersion,
+		string clientActionId)
+		-- Routes the exchange skill fragments request through the authoritative player boundary.
 		local userId = senderUserId
 		local authCode = self:ValidateCaller(userId, clientActionId, true)
-		if authCode ~= "OK" then self:ReceiveResult("ExchangeSkillFragments", false, authCode, "", "", expectedInventoryVersion, userId) return end
+		if authCode ~= "OK" then
+			self:ReceiveResult("ExchangeSkillFragments", false, authCode, "", "", expectedInventoryVersion, userId)
+			return
+		end
 		self:SendApplicationResult("ExchangeSkillFragments", _SkillEquipmentApplicationLogic:ExchangeSkillFragments(
 			self.Entity, characterId, grade, targetSkillId, expectedInventoryVersion, clientActionId), userId)
 	end
 
 	@ExecSpace("Server")
-	method void RequestApplyMagicEngraving(string itemInstanceId, string tier, string stat, integer expectedInventoryVersion, string clientActionId)
+	method void RequestApplyMagicEngraving(string itemInstanceId,
+		string tier,
+		string stat,
+		integer expectedInventoryVersion,
+		string clientActionId)
+		-- Routes the apply magic engraving request through the authoritative player boundary.
 		local userId = senderUserId
 		local authCode = self:ValidateCaller(userId, clientActionId, true)
-		if authCode ~= "OK" then self:ReceiveResult("ApplyMagicEngraving", false, authCode, "", "", expectedInventoryVersion, userId) return end
+		if authCode ~= "OK" then
+			self:ReceiveResult("ApplyMagicEngraving", false, authCode, "", "", expectedInventoryVersion, userId)
+			return
+		end
 		self:SendApplicationResult("ApplyMagicEngraving", _SkillEquipmentApplicationLogic:ApplyMagicEngraving(
 			self.Entity, itemInstanceId, tier, stat, expectedInventoryVersion, clientActionId), userId)
 	end
 
 	@ExecSpace("Server")
-	method void RequestUseAwakeningStone(string characterId, string tier, integer expectedInventoryVersion, string clientActionId)
+	method void RequestUseAwakeningStone(string characterId,
+		string tier,
+		integer expectedInventoryVersion,
+		string clientActionId)
+		-- Routes the use awakening stone request through the authoritative player boundary.
 		local userId = senderUserId
 		local authCode = self:ValidateCaller(userId, clientActionId, true)
-		if authCode ~= "OK" then self:ReceiveResult("UseAwakeningStone", false, authCode, "", "", expectedInventoryVersion, userId) return end
+		if authCode ~= "OK" then
+			self:ReceiveResult("UseAwakeningStone", false, authCode, "", "", expectedInventoryVersion, userId)
+			return
+		end
 		self:SendApplicationResult("UseAwakeningStone", _SkillEquipmentApplicationLogic:UseAwakeningStone(
 			self.Entity, characterId, tier, expectedInventoryVersion, clientActionId), userId)
 	end
 
 	@ExecSpace("Server")
 	method void RequestUseInjuryRemedy(string characterId, string remedyId, string clientActionId)
+		-- Routes the use injury remedy request through the authoritative player boundary.
 		local userId = senderUserId
 		local authCode = self:ValidateCaller(userId, clientActionId, true)
-		if authCode ~= "OK" then self:ReceiveResult("UseInjuryRemedy", false, authCode, "", "", 0, userId) return end
+		if authCode ~= "OK" then
+			self:ReceiveResult("UseInjuryRemedy", false, authCode, "", "", 0, userId)
+			return
+		end
 		self:SendApplicationResult("UseInjuryRemedy", _SkillEquipmentApplicationLogic:UseInjuryRemedy(
 			self.Entity, characterId, remedyId, clientActionId), userId)
 	end
 
 	@ExecSpace("Server")
 	method void RequestDismantleEquipment(string itemInstanceId, integer expectedInventoryVersion, string clientActionId)
+		-- Routes the dismantle equipment request through the authoritative player boundary.
 		local userId = senderUserId
 		local authCode = self:ValidateCaller(userId, clientActionId, true)
-		if authCode ~= "OK" then self:ReceiveResult("DismantleEquipment", false, authCode, "", "", 0, userId) return end
+		if authCode ~= "OK" then
+			self:ReceiveResult("DismantleEquipment", false, authCode, "", "", 0, userId)
+			return
+		end
 		self:SendApplicationResult("DismantleEquipment", _SkillEquipmentApplicationLogic:DismantleEquipment(
 			self.Entity, itemInstanceId, expectedInventoryVersion, clientActionId), userId)
 	end
 
 	@ExecSpace("Server")
 	method void RequestGetRunHistory(string requestId)
+		-- Routes the get run history request through the authoritative player boundary.
 		local userId = senderUserId
 		local authCode = self:ValidateCaller(userId, requestId, false)
-		if authCode ~= "OK" then self:ReceiveResult("GetRunHistory", false, authCode, "error.auth_invalid", "", 0, userId) return end
+		if authCode ~= "OK" then
+			self:ReceiveResult("GetRunHistory", false, authCode, "error.auth_invalid", "", 0, userId)
+			return
+		end
 		local manager = self.Entity:GetComponent("script.PlayerDBManagerComponent")
-		if manager == nil or not manager.LoadComplete then self:ReceiveResult("GetRunHistory", false, "LOAD_NOT_READY", "error.load_not_ready", "", 0, userId) return end
+		if manager == nil or not manager.LoadComplete then
+			self:ReceiveResult("GetRunHistory", false, "LOAD_NOT_READY", "error.load_not_ready", "", 0, userId)
+			return
+		end
 		self:ReceiveResult("GetRunHistory", true, "OK", "", manager:BuildRunHistoryJson(), 0, userId)
 	end
 
 	@ExecSpace("Server")
 	method void RequestGetManualRunDetail(string requestId)
+		-- Routes the get manual run detail request through the authoritative player boundary.
 		local userId = senderUserId
 		local authCode = self:ValidateCaller(userId, requestId, true)
 		if authCode ~= "OK" then
@@ -555,7 +779,14 @@ script GameRequestBridgeComponent extends Component
 		local runState = self.Entity:GetComponent("script.PlayerRunStateComponent"):GetData()
 		local payloadJson = manager ~= nil and manager:BuildManualRunDetailJson() or ""
 		if payloadJson == "" then
-			self:ReceiveTrackedResult("ManualRunDetail", false, "LOAD_NOT_READY", "error.load_not_ready", "", 0, requestId, userId)
+			self:ReceiveTrackedResult("ManualRunDetail",
+				false,
+				"LOAD_NOT_READY",
+				"error.load_not_ready",
+				"",
+				0,
+				requestId,
+				userId)
 			return
 		end
 		self:ReceiveTrackedResult("ManualRunDetail", true, "OK", "", payloadJson,
@@ -564,61 +795,95 @@ script GameRequestBridgeComponent extends Component
 
 	@ExecSpace("Server")
 	method void RequestStartRetirement(string characterId, string legacySkillId, string clientActionId)
+		-- Routes the start retirement request through the authoritative player boundary.
 		local userId = senderUserId
 		local authCode = self:ValidateCaller(userId, clientActionId, true)
-		if authCode ~= "OK" then self:ReceiveResult("StartRetirement", false, authCode, "", "", 0, userId) return end
+		if authCode ~= "OK" then
+			self:ReceiveResult("StartRetirement", false, authCode, "", "", 0, userId)
+			return
+		end
 		self:SendApplicationResult("StartRetirement", _FacilityJobApplicationLogic:StartRetirement(
 			self.Entity, characterId, legacySkillId, clientActionId), userId)
 	end
 
 	@ExecSpace("Server")
 	method void RequestGetMarketReleaseQuote(string characterId, string requestId)
+		-- Routes the get market release quote request through the authoritative player boundary.
 		local userId = senderUserId
 		local authCode = self:ValidateCaller(userId, requestId, true)
-		if authCode ~= "OK" then self:ReceiveResult("MarketReleaseQuote", false, authCode, "", "", 0, userId) return end
-		self:SendApplicationResult("MarketReleaseQuote", _TransferMarketApplicationLogic:GetReleaseQuote(self.Entity, characterId), userId)
+		if authCode ~= "OK" then
+			self:ReceiveResult("MarketReleaseQuote", false, authCode, "", "", 0, userId)
+			return
+		end
+		self:SendApplicationResult("MarketReleaseQuote",
+			_TransferMarketApplicationLogic:GetReleaseQuote(self.Entity,
+			characterId),
+			userId)
 	end
 
 	@ExecSpace("Server")
 	method void RequestReleaseCharacter(string characterId, integer expectedVersion, string clientActionId)
+		-- Routes the release character request through the authoritative player boundary.
 		local userId = senderUserId
 		local authCode = self:ValidateCaller(userId, clientActionId, true)
-		if authCode ~= "OK" then self:ReceiveResult("ReleaseCharacter", false, authCode, "", "", expectedVersion, userId) return end
+		if authCode ~= "OK" then
+			self:ReceiveResult("ReleaseCharacter", false, authCode, "", "", expectedVersion, userId)
+			return
+		end
 		self:SendApplicationResult("ReleaseCharacter", _TransferMarketApplicationLogic:ReleaseCharacter(
 			self.Entity, characterId, expectedVersion, clientActionId), userId)
 	end
 
 	@ExecSpace("Server")
 	method void RequestQueryTransferMarket(string requestId)
+		-- Routes the query transfer market request through the authoritative player boundary.
 		local userId = senderUserId
 		local authCode = self:ValidateCaller(userId, requestId, true)
-		if authCode ~= "OK" then self:ReceiveResult("QueryTransferMarket", false, authCode, "", "", 0, userId) return end
+		if authCode ~= "OK" then
+			self:ReceiveResult("QueryTransferMarket", false, authCode, "", "", 0, userId)
+			return
+		end
 		self:SendApplicationResult("QueryTransferMarket", _TransferMarketApplicationLogic:QueryMarket(self.Entity), userId)
 	end
 
 	@ExecSpace("Server")
 	method void RequestPlaceTransferBid(string listingId, integer amount, string clientActionId)
+		-- Routes the place transfer bid request through the authoritative player boundary.
 		local userId = senderUserId
 		local authCode = self:ValidateCaller(userId, clientActionId, true)
-		if authCode ~= "OK" then self:ReceiveResult("PlaceTransferBid", false, authCode, "", "", 0, userId) return end
+		if authCode ~= "OK" then
+			self:ReceiveResult("PlaceTransferBid", false, authCode, "", "", 0, userId)
+			return
+		end
 		self:SendApplicationResult("PlaceTransferBid", _TransferMarketApplicationLogic:PlaceBid(
 			self.Entity, listingId, math.max(0, amount), clientActionId), userId)
 	end
 
 	@ExecSpace("Server")
 	method void RequestGetMarketMailbox(string requestId)
+		-- Routes the get market mailbox request through the authoritative player boundary.
 		local userId = senderUserId
 		local authCode = self:ValidateCaller(userId, requestId, true)
-		if authCode ~= "OK" then self:ReceiveResult("GetMarketMailbox", false, authCode, "", "", 0, userId) return end
+		if authCode ~= "OK" then
+			self:ReceiveResult("GetMarketMailbox", false, authCode, "", "", 0, userId)
+			return
+		end
 		self:SendApplicationResult("GetMarketMailbox", _TransferMarketApplicationLogic:QueryMailbox(self.Entity), userId)
 	end
 
 	@ExecSpace("Server")
 	method void RequestReadMarketMail(string mailId, string clientActionId)
+		-- Routes the read market mail request through the authoritative player boundary.
 		local userId = senderUserId
 		local authCode = self:ValidateCaller(userId, clientActionId, true)
-		if authCode ~= "OK" then self:ReceiveResult("ReadMarketMail", false, authCode, "", "", 0, userId) return end
-		self:SendApplicationResult("ReadMarketMail", _TransferMarketApplicationLogic:MarkMailRead(self.Entity, mailId), userId)
+		if authCode ~= "OK" then
+			self:ReceiveResult("ReadMarketMail", false, authCode, "", "", 0, userId)
+			return
+		end
+		self:SendApplicationResult("ReadMarketMail",
+			_TransferMarketApplicationLogic:MarkMailRead(self.Entity,
+			mailId),
+			userId)
 	end
 
 	@ExecSpace("ServerOnly")
@@ -632,72 +897,117 @@ script GameRequestBridgeComponent extends Component
 		-- RPC DTOs may contain optional empty collections or schema-tagged Lua arrays.
 		-- Convert them to pure JSON shapes before crossing the client boundary.
 		local valueType = type(value)
-		if valueType == "string" or valueType == "number" or valueType == "boolean" then return value end
-		if valueType ~= "table" then return nil end
+		if valueType == "string" or valueType == "number" or valueType == "boolean" then
+			return value
+		end
+		if valueType ~= "table" then
+			return nil
+		end
 		local result = {}
 		local count = 0
 		local hasNumericKey = false
-		for key, _ in pairs(value) do if type(key) == "number" then hasNumericKey = true break end end
+		for key, _ in pairs(value) do
+			if type(key) == "number" then
+				hasNumericKey = true
+				break
+			end
+		end
 		if hasNumericKey then
 			for index = 1, #value do
 				local safeChild = self:CopyJsonSafe(value[index])
-				if safeChild ~= nil then table.insert(result, safeChild) count += 1 end
+				if safeChild ~= nil then
+					table.insert(result, safeChild)
+					count += 1
+				end
 			end
-			if count == 0 then return nil end
+			if count == 0 then
+				return nil
+			end
 			return result
 		end
 		for key, child in pairs(value) do
 			local safeChild = type(key) == "string" and self:CopyJsonSafe(child) or nil
-			if safeChild ~= nil then result[key] = safeChild count += 1 end
+			if safeChild ~= nil then
+				result[key] = safeChild
+				count += 1
+			end
 		end
-		if count == 0 then return nil end
+		if count == 0 then
+			return nil
+		end
 		return result
 	end
 
 	@ExecSpace("ServerOnly")
 	method string EncodeJsonSafe(any value)
+		-- Builds json safe from validated input without changing authority.
 		local safe = self:CopyJsonSafe(value)
-		if safe == nil then safe = { schemaVersion = 1 } end
+		if safe == nil then
+			safe = { schemaVersion = 1 }
+		end
 		return _HttpService:JSONEncode(safe)
 	end
 
 	@ExecSpace("ServerOnly")
 	method table BuildOwnedPublicSnapshot()
+		-- Builds owned public snapshot from validated input without changing authority.
 		return _EndgameApplicationLogic:BuildOwnedPublicSnapshot(self.Entity)
 	end
 
 	@ExecSpace("Server")
 	method void RequestPublishPublicSnapshot(string clientActionId)
+		-- Routes the publish public snapshot request through the authoritative player boundary.
 		local userId = senderUserId
 		local authCode = self:ValidateCaller(userId, clientActionId, true)
-		if authCode ~= "OK" then self:ReceiveResult("PublishSnapshot", false, authCode, "", "", 0, userId) return end
+		if authCode ~= "OK" then
+			self:ReceiveResult("PublishSnapshot", false, authCode, "", "", 0, userId)
+			return
+		end
 		local result = _EndgameApplicationLogic:PublishSnapshot(self.Entity)
-		self:ReceiveResult("PublishSnapshot", result.ok, result.code, "", self:EncodeJsonSafe(result), result.version or 0, userId)
+		self:ReceiveResult("PublishSnapshot",
+			result.ok,
+			result.code,
+			"",
+			self:EncodeJsonSafe(result),
+			result.version or 0,
+			userId)
 	end
 
 	@ExecSpace("Server")
 	method void RequestQueryEndgame(string requestId)
+		-- Routes the query endgame request through the authoritative player boundary.
 		local userId = senderUserId
 		local authCode = self:ValidateCaller(userId, requestId, true)
-		if authCode ~= "OK" then self:ReceiveResult("QueryEndgame", false, authCode, "", "", 0, userId) return end
+		if authCode ~= "OK" then
+			self:ReceiveResult("QueryEndgame", false, authCode, "", "", 0, userId)
+			return
+		end
 		local result = _EndgameApplicationLogic:QueryEndgame(self.Entity)
 		self:ReceiveResult("QueryEndgame", result.ok, result.code, "", self:EncodeJsonSafe(result), 0, userId)
 	end
 
 	@ExecSpace("Server")
 	method void RequestCreateAlliance(string allianceId, string clientActionId)
+		-- Routes the create alliance request through the authoritative player boundary.
 		local userId = senderUserId
 		local authCode = self:ValidateCaller(userId, clientActionId, true)
-		if authCode ~= "OK" then self:ReceiveResult("CreateAlliance", false, authCode, "", "", 0, userId) return end
+		if authCode ~= "OK" then
+			self:ReceiveResult("CreateAlliance", false, authCode, "", "", 0, userId)
+			return
+		end
 		local result = _EndgameApplicationLogic:CreateAlliance(self.Entity, allianceId)
 		self:ReceiveResult("CreateAlliance", result.ok, result.code, "", self:EncodeJsonSafe(result), 0, userId)
 	end
 
 	@ExecSpace("Server")
 	method void RequestDonateAlliance(string allianceId, integer amount, string clientActionId)
+		-- Routes the donate alliance request through the authoritative player boundary.
 		local userId = senderUserId
 		local authCode = self:ValidateCaller(userId, clientActionId, true)
-		if authCode ~= "OK" then self:ReceiveResult("DonateAlliance", false, authCode, "", "", 0, userId) return end
+		if authCode ~= "OK" then
+			self:ReceiveResult("DonateAlliance", false, authCode, "", "", 0, userId)
+			return
+		end
 		local result = _EndgameApplicationLogic:DonateAlliance(self.Entity, allianceId, amount, clientActionId)
 		self:ReceiveResult("DonateAlliance", result.ok, result.code, "", self:EncodeJsonSafe(result), 0, userId)
 	end
@@ -707,7 +1017,10 @@ script GameRequestBridgeComponent extends Component
 		-- Returns a membership-filtered alliance DTO for the authenticated caller.
 		local userId = senderUserId
 		local authCode = self:ValidateCaller(userId, requestId, true)
-		if authCode ~= "OK" then self:ReceiveResult("GetAlliance", false, authCode, "", "", 0, userId) return end
+		if authCode ~= "OK" then
+			self:ReceiveResult("GetAlliance", false, authCode, "", "", 0, userId)
+			return
+		end
 		local result = _EndgameApplicationLogic:GetAlliance(self.Entity, allianceId)
 		self:ReceiveResult("GetAlliance", result.ok, result.code, "", self:EncodeJsonSafe(result), 0, userId)
 	end
@@ -717,7 +1030,10 @@ script GameRequestBridgeComponent extends Component
 		-- Queries bounded chat, notice, identity, and war summaries only for an authenticated member.
 		local userId = senderUserId
 		local authCode = self:ValidateCaller(userId, requestId, true)
-		if authCode ~= "OK" then self:ReceiveResult("GetAllianceSocial", false, authCode, "", "", 0, userId) return end
+		if authCode ~= "OK" then
+			self:ReceiveResult("GetAllianceSocial", false, authCode, "", "", 0, userId)
+			return
+		end
 		local result = _EndgameApplicationLogic:GetAllianceSocial(self.Entity, allianceId)
 		self:ReceiveResult("GetAllianceSocial", result.ok, result.code, "", self:EncodeJsonSafe(result), 0, userId)
 	end
@@ -727,7 +1043,10 @@ script GameRequestBridgeComponent extends Component
 		-- Sends one authenticated message through the server-side length and rate-limit policy.
 		local userId = senderUserId
 		local authCode = self:ValidateCaller(userId, clientActionId, true)
-		if authCode ~= "OK" then self:ReceiveResult("AllianceChatSend", false, authCode, "", "", 0, userId) return end
+		if authCode ~= "OK" then
+			self:ReceiveResult("AllianceChatSend", false, authCode, "", "", 0, userId)
+			return
+		end
 		local result = _EndgameApplicationLogic:SendAllianceChat(self.Entity, allianceId, message, clientActionId)
 		self:ReceiveResult("AllianceChatSend", result.ok, result.code, "", self:EncodeJsonSafe(result), 0, userId)
 	end
@@ -737,7 +1056,10 @@ script GameRequestBridgeComponent extends Component
 		-- Applies an authenticated OWNER/OFFICER notice update without exposing private member identifiers.
 		local userId = senderUserId
 		local authCode = self:ValidateCaller(userId, clientActionId, true)
-		if authCode ~= "OK" then self:ReceiveResult("AllianceNoticeSet", false, authCode, "", "", 0, userId) return end
+		if authCode ~= "OK" then
+			self:ReceiveResult("AllianceNoticeSet", false, authCode, "", "", 0, userId)
+			return
+		end
 		local result = _EndgameApplicationLogic:SetAllianceNotice(self.Entity, allianceId, message, clientActionId)
 		self:ReceiveResult("AllianceNoticeSet", result.ok, result.code, "", self:EncodeJsonSafe(result), 0, userId)
 	end
@@ -747,31 +1069,52 @@ script GameRequestBridgeComponent extends Component
 		-- Unlocks or selects one server-catalogued noncombat alliance identity item.
 		local userId = senderUserId
 		local authCode = self:ValidateCaller(userId, clientActionId, true)
-		if authCode ~= "OK" then self:ReceiveResult("AllianceIdentity", false, authCode, "", "", 0, userId) return end
-		local result = _EndgameApplicationLogic:UnlockAndSelectAllianceIdentity(self.Entity, allianceId, itemId, clientActionId)
+		if authCode ~= "OK" then
+			self:ReceiveResult("AllianceIdentity", false, authCode, "", "", 0, userId)
+			return
+		end
+		local result = _EndgameApplicationLogic:UnlockAndSelectAllianceIdentity(self.Entity,
+			allianceId,
+			itemId,
+			clientActionId)
 		self:ReceiveResult("AllianceIdentity", result.ok, result.code, "", self:EncodeJsonSafe(result), 0, userId)
 	end
 
 	@ExecSpace("Server")
 	method void RequestJoinAlliance(string allianceId, string role, string clientActionId)
-		local userId = senderUserId local authCode = self:ValidateCaller(userId, clientActionId, true)
-		if authCode ~= "OK" then self:ReceiveResult("JoinAlliance", false, authCode, "", "", 0, userId) return end
+		-- Routes the join alliance request through the authoritative player boundary.
+		local userId = senderUserId
+		local authCode = self:ValidateCaller(userId, clientActionId, true)
+		if authCode ~= "OK" then
+			self:ReceiveResult("JoinAlliance", false, authCode, "", "", 0, userId)
+			return
+		end
 		local result = _EndgameApplicationLogic:MutateAlliance(self.Entity, allianceId, "JOIN", role, 0, clientActionId)
 		self:ReceiveResult("JoinAlliance", result.ok, result.code, "", self:EncodeJsonSafe(result), 0, userId)
 	end
 
 	@ExecSpace("Server")
 	method void RequestLeaveAlliance(string allianceId, string clientActionId)
-		local userId = senderUserId local authCode = self:ValidateCaller(userId, clientActionId, true)
-		if authCode ~= "OK" then self:ReceiveResult("LeaveAlliance", false, authCode, "", "", 0, userId) return end
+		-- Routes the leave alliance request through the authoritative player boundary.
+		local userId = senderUserId
+		local authCode = self:ValidateCaller(userId, clientActionId, true)
+		if authCode ~= "OK" then
+			self:ReceiveResult("LeaveAlliance", false, authCode, "", "", 0, userId)
+			return
+		end
 		local result = _EndgameApplicationLogic:MutateAlliance(self.Entity, allianceId, "LEAVE", "", 0, clientActionId)
 		self:ReceiveResult("LeaveAlliance", result.ok, result.code, "", self:EncodeJsonSafe(result), 0, userId)
 	end
 
 	@ExecSpace("Server")
 	method void RequestAttendAlliance(string allianceId, string dayId, string clientActionId)
-		local userId = senderUserId local authCode = self:ValidateCaller(userId, clientActionId, true)
-		if authCode ~= "OK" then self:ReceiveResult("AttendAlliance", false, authCode, "", "", 0, userId) return end
+		-- Routes the attend alliance request through the authoritative player boundary.
+		local userId = senderUserId
+		local authCode = self:ValidateCaller(userId, clientActionId, true)
+		if authCode ~= "OK" then
+			self:ReceiveResult("AttendAlliance", false, authCode, "", "", 0, userId)
+			return
+		end
 		-- Keep the legacy dayId parameter for UI compatibility, but never use it as an authority value.
 		local result = _EndgameApplicationLogic:AttendAlliance(self.Entity, allianceId, clientActionId)
 		self:ReceiveResult("AttendAlliance", result.ok, result.code, "", self:EncodeJsonSafe(result), 0, userId)
@@ -779,8 +1122,13 @@ script GameRequestBridgeComponent extends Component
 
 	@ExecSpace("Server")
 	method void RequestCompleteAllianceMission(string allianceId, string missionId, integer score, string clientActionId)
-		local userId = senderUserId local authCode = self:ValidateCaller(userId, clientActionId, true)
-		if authCode ~= "OK" then self:ReceiveResult("AllianceMission", false, authCode, "", "", 0, userId) return end
+		-- Routes the complete alliance mission request through the authoritative player boundary.
+		local userId = senderUserId
+		local authCode = self:ValidateCaller(userId, clientActionId, true)
+		if authCode ~= "OK" then
+			self:ReceiveResult("AllianceMission", false, authCode, "", "", 0, userId)
+			return
+		end
 		-- score remains in the RPC signature only for compatibility; the server catalogue owns the awarded score.
 		local result = _EndgameApplicationLogic:CompleteAllianceMission(self.Entity, allianceId, missionId, clientActionId)
 		self:ReceiveResult("AllianceMission", result.ok, result.code, "", self:EncodeJsonSafe(result), 0, userId)
@@ -788,8 +1136,13 @@ script GameRequestBridgeComponent extends Component
 
 	@ExecSpace("Server")
 	method void RequestPurchaseAllianceShop(string allianceId, string itemId, integer cost, string clientActionId)
-		local userId = senderUserId local authCode = self:ValidateCaller(userId, clientActionId, true)
-		if authCode ~= "OK" then self:ReceiveResult("AllianceShop", false, authCode, "", "", 0, userId) return end
+		-- Routes the purchase alliance shop request through the authoritative player boundary.
+		local userId = senderUserId
+		local authCode = self:ValidateCaller(userId, clientActionId, true)
+		if authCode ~= "OK" then
+			self:ReceiveResult("AllianceShop", false, authCode, "", "", 0, userId)
+			return
+		end
 		-- cost remains in the RPC signature only for compatibility; the server catalogue owns cost and grant.
 		local result = _EndgameApplicationLogic:PurchaseAllianceShop(self.Entity, allianceId, itemId, clientActionId)
 		self:ReceiveResult("AllianceShop", result.ok, result.code, "", self:EncodeJsonSafe(result), 0, userId)
@@ -798,8 +1151,12 @@ script GameRequestBridgeComponent extends Component
 	@ExecSpace("Server")
 	method void RequestDispatchAllianceWar(string allianceId, string clientActionId)
 		-- Dispatches to the server-selected active war; clients cannot choose a seed namespace.
-		local userId = senderUserId local authCode = self:ValidateCaller(userId, clientActionId, true)
-		if authCode ~= "OK" then self:ReceiveResult("AllianceWarDispatch", false, authCode, "", "", 0, userId) return end
+		local userId = senderUserId
+		local authCode = self:ValidateCaller(userId, clientActionId, true)
+		if authCode ~= "OK" then
+			self:ReceiveResult("AllianceWarDispatch", false, authCode, "", "", 0, userId)
+			return
+		end
 		local result = _EndgameApplicationLogic:DispatchAllianceWar(self.Entity, allianceId, clientActionId)
 		self:ReceiveResult("AllianceWarDispatch", result.ok, result.code, "", self:EncodeJsonSafe(result), 0, userId)
 	end
@@ -807,34 +1164,55 @@ script GameRequestBridgeComponent extends Component
 	@ExecSpace("Server")
 	method void RequestClaimAllianceWar(string allianceId, string clientActionId)
 		-- Claims the server-computed personal war score; no client score or contribution is accepted.
-		local userId = senderUserId local authCode = self:ValidateCaller(userId, clientActionId, true)
-		if authCode ~= "OK" then self:ReceiveResult("AllianceWarClaim", false, authCode, "", "", 0, userId) return end
+		local userId = senderUserId
+		local authCode = self:ValidateCaller(userId, clientActionId, true)
+		if authCode ~= "OK" then
+			self:ReceiveResult("AllianceWarClaim", false, authCode, "", "", 0, userId)
+			return
+		end
 		local result = _EndgameApplicationLogic:ClaimAllianceWar(self.Entity, allianceId, clientActionId)
 		self:ReceiveResult("AllianceWarClaim", result.ok, result.code, "", self:EncodeJsonSafe(result), 0, userId)
 	end
 
 	@ExecSpace("Server")
 	method void RequestGetSeason(string requestId)
-		local userId = senderUserId local authCode = self:ValidateCaller(userId, requestId, true)
-		if authCode ~= "OK" then self:ReceiveResult("GetSeason", false, authCode, "", "", 0, userId) return end
+		-- Routes the get season request through the authoritative player boundary.
+		local userId = senderUserId
+		local authCode = self:ValidateCaller(userId, requestId, true)
+		if authCode ~= "OK" then
+			self:ReceiveResult("GetSeason", false, authCode, "", "", 0, userId)
+			return
+		end
 		local result = _EndgameApplicationLogic:GetSeason(self.Entity)
 		self:ReceiveResult("GetSeason", result.ok, result.code, "", self:EncodeJsonSafe(result), 0, userId)
 	end
 
 	@ExecSpace("Server")
 	method void RequestPurchaseSeasonCosmetic(string cosmeticId, string clientActionId)
-		local userId = senderUserId local authCode = self:ValidateCaller(userId, clientActionId, true)
-		if authCode ~= "OK" then self:ReceiveResult("SeasonCosmetic", false, authCode, "", "", 0, userId) return end
+		-- Routes the purchase season cosmetic request through the authoritative player boundary.
+		local userId = senderUserId
+		local authCode = self:ValidateCaller(userId, clientActionId, true)
+		if authCode ~= "OK" then
+			self:ReceiveResult("SeasonCosmetic", false, authCode, "", "", 0, userId)
+			return
+		end
 		local result = _EndgameApplicationLogic:MutateSeason(self.Entity, "COSMETIC", cosmeticId, clientActionId)
 		self:ReceiveResult("SeasonCosmetic", result.ok, result.code, "", self:EncodeJsonSafe(result), 0, userId)
 	end
 
 	@ExecSpace("Server")
 	method void RequestRegisterSeason(string league, string clientActionId)
+		-- Routes the register season request through the authoritative player boundary.
 		local userId = senderUserId
 		local authCode = self:ValidateCaller(userId, clientActionId, true)
-		if authCode ~= "OK" then self:ReceiveResult("RegisterSeason", false, authCode, "", "", 0, userId) return end
-		if league ~= "MAJOR" and league ~= "MINOR" then self:ReceiveResult("RegisterSeason", false, "CHAMPIONS_LEAGUE_INVALID", "", "", 0, userId) return end
+		if authCode ~= "OK" then
+			self:ReceiveResult("RegisterSeason", false, authCode, "", "", 0, userId)
+			return
+		end
+		if league ~= "MAJOR" and league ~= "MINOR" then
+			self:ReceiveResult("RegisterSeason", false, "CHAMPIONS_LEAGUE_INVALID", "", "", 0, userId)
+			return
+		end
 		local result = _EndgameApplicationLogic:RegisterSeason(self.Entity, league, clientActionId)
 		self:ReceiveResult("RegisterSeason", result.ok, result.code, "", self:EncodeJsonSafe(result), 0, userId)
 	end
@@ -844,15 +1222,25 @@ script GameRequestBridgeComponent extends Component
 		-- Authenticates and forwards the character-meta snapshot RPC to its feature authority.
 		local userId = senderUserId
 		local authCode = self:ValidateCaller(userId, clientActionId, true)
-		if authCode ~= "OK" then _CharacterMetaLogic:ReceiveMetaResult("Snapshot", false, authCode, "", userId) return end
+		if authCode ~= "OK" then
+			_CharacterMetaLogic:ReceiveMetaResult("Snapshot", false, authCode, "", userId)
+			return
+		end
 		_CharacterMetaLogic:HandleSnapshot(userId, clientActionId)
 	end
 
 	@ExecSpace("Server")
-	method void RequestStartRetirementWithReward(string characterId, string legacySkillId, string rewardKind, string clientActionId)
+	method void RequestStartRetirementWithReward(string characterId,
+		string legacySkillId,
+		string rewardKind,
+		string clientActionId)
+		-- Routes the start retirement with reward request through the authoritative player boundary.
 		local userId = senderUserId
 		local authCode = self:ValidateCaller(userId, clientActionId, true)
-		if authCode ~= "OK" then self:ReceiveResult("StartRetirement", false, authCode, "", "", 0, userId) return end
+		if authCode ~= "OK" then
+			self:ReceiveResult("StartRetirement", false, authCode, "", "", 0, userId)
+			return
+		end
 		self:SendApplicationResult("StartRetirement", _FacilityJobApplicationLogic:StartRetirementWithReward(
 			self.Entity, characterId, legacySkillId, rewardKind, clientActionId), userId)
 	end
@@ -862,17 +1250,34 @@ script GameRequestBridgeComponent extends Component
 		-- Authenticates and forwards an own-roster display-name mutation.
 		local userId = senderUserId
 		local authCode = self:ValidateCaller(userId, clientActionId, true)
-		if authCode ~= "OK" then _CharacterMetaLogic:ReceiveMetaResult("Rename", false, authCode, "", userId) return end
+		if authCode ~= "OK" then
+			_CharacterMetaLogic:ReceiveMetaResult("Rename", false, authCode, "", userId)
+			return
+		end
 		_CharacterMetaLogic:HandleRename(userId, characterId, displayName, clientActionId)
 	end
 
 	@ExecSpace("Server")
-	method void RequestCharacterMetaCustomize(string characterId, integer hairIndex, integer faceIndex, integer outfitIndex, string wingCosmeticId, string clientActionId)
+	method void RequestCharacterMetaCustomize(string characterId,
+		integer hairIndex,
+		integer faceIndex,
+		integer outfitIndex,
+		string wingCosmeticId,
+		string clientActionId)
 		-- Authenticates and forwards an appearance-token customization mutation.
 		local userId = senderUserId
 		local authCode = self:ValidateCaller(userId, clientActionId, true)
-		if authCode ~= "OK" then _CharacterMetaLogic:ReceiveMetaResult("Customize", false, authCode, "", userId) return end
-		_CharacterMetaLogic:HandleCustomize(userId, characterId, hairIndex, faceIndex, outfitIndex, wingCosmeticId, clientActionId)
+		if authCode ~= "OK" then
+			_CharacterMetaLogic:ReceiveMetaResult("Customize", false, authCode, "", userId)
+			return
+		end
+		_CharacterMetaLogic:HandleCustomize(userId,
+			characterId,
+			hairIndex,
+			faceIndex,
+			outfitIndex,
+			wingCosmeticId,
+			clientActionId)
 	end
 
 	@ExecSpace("Server")
@@ -880,7 +1285,10 @@ script GameRequestBridgeComponent extends Component
 		-- Authenticates and forwards the daily favorability interaction.
 		local userId = senderUserId
 		local authCode = self:ValidateCaller(userId, clientActionId, true)
-		if authCode ~= "OK" then _CharacterMetaLogic:ReceiveMetaResult("Interact", false, authCode, "", userId) return end
+		if authCode ~= "OK" then
+			_CharacterMetaLogic:ReceiveMetaResult("Interact", false, authCode, "", userId)
+			return
+		end
 		_CharacterMetaLogic:HandleInteract(userId, characterId, clientActionId)
 	end
 
@@ -889,7 +1297,10 @@ script GameRequestBridgeComponent extends Component
 		-- Authenticates and forwards the pending promotion-personality resolution.
 		local userId = senderUserId
 		local authCode = self:ValidateCaller(userId, clientActionId, true)
-		if authCode ~= "OK" then _CharacterMetaLogic:ReceiveMetaResult("Personality", false, authCode, "", userId) return end
+		if authCode ~= "OK" then
+			_CharacterMetaLogic:ReceiveMetaResult("Personality", false, authCode, "", userId)
+			return
+		end
 		_CharacterMetaLogic:HandleResolvePersonality(userId, characterId, applyCandidate, clientActionId)
 	end
 
@@ -898,7 +1309,10 @@ script GameRequestBridgeComponent extends Component
 		-- Authenticates and forwards an instructor tied-stat tendency selection.
 		local userId = senderUserId
 		local authCode = self:ValidateCaller(userId, clientActionId, true)
-		if authCode ~= "OK" then _CharacterMetaLogic:ReceiveMetaResult("InstructorTendency", false, authCode, "", userId) return end
+		if authCode ~= "OK" then
+			_CharacterMetaLogic:ReceiveMetaResult("InstructorTendency", false, authCode, "", userId)
+			return
+		end
 		_CharacterMetaLogic:HandleResolveInstructorTendency(userId, instructorId, tendency, clientActionId)
 	end
 
@@ -907,27 +1321,47 @@ script GameRequestBridgeComponent extends Component
 		-- Authenticates and forwards a scout instant-complete ticket mutation.
 		local userId = senderUserId
 		local authCode = self:ValidateCaller(userId, clientActionId, true)
-		if authCode ~= "OK" then _CharacterMetaLogic:ReceiveMetaResult("InstantScout", false, authCode, "", userId) return end
+		if authCode ~= "OK" then
+			_CharacterMetaLogic:ReceiveMetaResult("InstantScout", false, authCode, "", userId)
+			return
+		end
 		_CharacterMetaLogic:HandleInstantScout(userId, jobId, clientActionId)
 	end
 
 	@ExecSpace("ServerOnly")
 	method string ValidateCaller(string userId, string clientActionId, boolean requireLoad)
-		        local player = self.Entity.PlayerComponent
-		        if player == nil or player.UserId ~= userId then return "AUTH_INVALID" end
-		        if not _CoreSchemaLogic:IsOperationId(clientActionId) then return "INVALID_PAYLOAD" end
-		        if not _ProjectReadinessLogic:EnsureReady() then return "DATA_RULE_INVALID" end
-		        local owner = self.Entity:GetComponent("script.PlayerIdentityComponent")
-		        if owner == nil or not owner:MatchesCurrentPlayer() then return "NOT_OWNER" end
-		        if requireLoad then
-		            local manager = self.Entity:GetComponent("script.PlayerDBManagerComponent")
-		            if manager == nil or not manager.LoadComplete then return "LOAD_NOT_READY" end
-		        end
-		        return "OK"
+		-- Validates caller before dependent work continues.
+		local player = self.Entity.PlayerComponent
+		if player == nil or player.UserId ~= userId then
+			return "AUTH_INVALID"
+		end
+		if not _CoreSchemaLogic:IsOperationId(clientActionId) then
+			return "INVALID_PAYLOAD"
+		end
+		if not _ProjectReadinessLogic:EnsureReady() then
+			return "DATA_RULE_INVALID"
+		end
+		local owner = self.Entity:GetComponent("script.PlayerIdentityComponent")
+		if owner == nil or not owner:MatchesCurrentPlayer() then
+			return "NOT_OWNER"
+		end
+		if requireLoad then
+			local manager = self.Entity:GetComponent("script.PlayerDBManagerComponent")
+			if manager == nil or not manager.LoadComplete then
+				return "LOAD_NOT_READY"
+			end
+		end
+		return "OK"
 	end
 
 	@ExecSpace("ClientOnly")
-	method void ApplyResult(string operation, boolean ok, string code, string messageKey, string payloadJson, integer currentVersion, string clientActionId)
+	method void ApplyResult(string operation,
+		boolean ok,
+		string code,
+		string messageKey,
+		string payloadJson,
+		integer currentVersion,
+		string clientActionId)
 		-- Commits one RPC result locally and preserves its exact request identity for screen ownership checks.
 		if ok and payloadJson ~= nil and payloadJson ~= "" then
 			payloadJson = self:MergeSnapshotStaticContent(payloadJson)
@@ -943,9 +1377,13 @@ script GameRequestBridgeComponent extends Component
 			and (retryPolicy.delayMs or 0) > 0 and (retryPolicy.millisecondsPerSecond or 0) > 0
 			and self.LoadRetryCount < retryPolicy.maxAttempts then
 			self.LoadRetryCount += 1
-			if self.LoadRetryTimerId > 0 then _TimerService:ClearTimer(self.LoadRetryTimerId) end
+			if self.LoadRetryTimerId > 0 then
+				_TimerService:ClearTimer(self.LoadRetryTimerId)
+			end
 			local retryActionId = clientActionId
-			if retryActionId == nil or retryActionId == "" then retryActionId = "load-retry-" .. _UtilLogic:NewGuid() end
+			if retryActionId == nil or retryActionId == "" then
+				retryActionId = "load-retry-" .. _UtilLogic:NewGuid()
+			end
 			self.LoadRetryTimerId = _TimerService:SetTimerOnce(function()
 				self.LoadRetryTimerId = 0
 				self:RequestLoad(retryActionId)
@@ -974,8 +1412,10 @@ script GameRequestBridgeComponent extends Component
 			currentVersion = currentVersion, clientActionId = clientActionId or "",
 			requestContext = self.LastRequestContext or "",
 			sequence = self.ResultSequence }))
-		if not ok then return end
-		
+		if not ok then
+			return
+		end
+
 		if operation == "Load" then
 			local snapshot = _HttpService:JSONDecode(payloadJson)
 			log("DE-PH1 HOME_READY gold=" .. tostring(snapshot.gold) .. " productFlow=true")
@@ -997,9 +1437,13 @@ script GameRequestBridgeComponent extends Component
 				squadRules = payload.squadRules })
 			return payloadJson
 		end
-		if self.CachedStaticContentJson == "" then return payloadJson end
+		if self.CachedStaticContentJson == "" then
+			return payloadJson
+		end
 		local staticContent = _HttpService:JSONDecode(self.CachedStaticContentJson)
-		if type(staticContent) ~= "table" then return payloadJson end
+		if type(staticContent) ~= "table" then
+			return payloadJson
+		end
 		payload.dungeons = staticContent.dungeons
 		payload.skillRules = staticContent.skillRules
 		payload.growthPolicyRules = staticContent.growthPolicyRules
@@ -1008,13 +1452,24 @@ script GameRequestBridgeComponent extends Component
 	end
 
 	@ExecSpace("Client")
-	method void ReceiveTrackedResult(string operation, boolean ok, string code, string messageKey, string payloadJson, integer currentVersion, string clientActionId)
+	method void ReceiveTrackedResult(string operation,
+		boolean ok,
+		string code,
+		string messageKey,
+		string payloadJson,
+		integer currentVersion,
+		string clientActionId)
 		-- Receives a response whose clientActionId must round-trip to the owning UI request.
 		self:ApplyResult(operation, ok, code, messageKey, payloadJson, currentVersion, clientActionId)
 	end
 
 	@ExecSpace("Client")
-	method void ReceiveResult(string operation, boolean ok, string code, string messageKey, string payloadJson, integer currentVersion)
+	method void ReceiveResult(string operation,
+		boolean ok,
+		string code,
+		string messageKey,
+		string payloadJson,
+		integer currentVersion)
 		-- Keeps legacy callers compatible while explicitly marking their result as untracked.
 		self:ApplyResult(operation, ok, code, messageKey, payloadJson, currentVersion, "")
 	end

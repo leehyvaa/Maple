@@ -9,17 +9,25 @@ script ManualExplorationNodeDomainLogic extends Logic
 		local percentCap = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_PARTY_PERCENT_CAP")
 		local bpFull = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_BP_FULL")
 		local node = _ExplorationRunQueryLogic:GetNodeForRun(run, party.nodeId)
-		if node == nil or node.encounterId == nil or node.encounterId == "" then return "NONE" end
+		if node == nil or node.encounterId == nil or node.encounterId == "" then
+			return "NONE"
+		end
 		local encounter = _ExplorationRunQueryLogic:GetEncounterForRun(run, node.encounterId)
-		if encounter == nil then return "NONE" end
-		if run.nodeStates == nil then run.nodeStates = { schemaVersion = 1 } end
+		if encounter == nil then
+			return "NONE"
+		end
+		if run.nodeStates == nil then
+			run.nodeStates = { schemaVersion = 1 }
+		end
 		if run.nodeStates[node.nodeId] == nil then
 			run.nodeStates[node.nodeId] = { uses = 0, consumed = false,
 				lastMonsterClearTurn = sentinelTurn, lastClearPartyId = "" }
 		end
 		local nodeState = run.nodeStates[node.nodeId]
 		local obstacleStop = _ManualExplorationActivityDomainLogic:ResolveObstacleGate(run, party, node.nodeId)
-		if obstacleStop ~= "" then return obstacleStop end
+		if obstacleStop ~= "" then
+			return obstacleStop
+		end
 		local hidden = run.environment.hiddenBoss
 		if hidden ~= nil and hidden.active == true and hidden.defeated ~= true
 			and hidden.nodeId == node.nodeId and hidden.encounterState ~= "ENGAGED" then
@@ -32,16 +40,24 @@ script ManualExplorationNodeDomainLogic extends Logic
 			return "REPLAY"
 		end
 		if encounter.handlerKind == "FARMING" then
-			if _ExplorationRunQueryLogic:GetResourceSiteKind(run, node) == "SEALED_CHEST" and nodeState.consumed == true then return "NODE_CONSUMED" end
+			if _ExplorationRunQueryLogic:GetResourceSiteKind(run, node) == "SEALED_CHEST" and nodeState.consumed == true then
+				return "NODE_CONSUMED"
+			end
 			if (run.resourceStages[node.nodeId] or 0)
-				>= _ExplorationRuleCatalogLogic:GetInteger("MANUAL_RESOURCE_FINAL_STAGE") then return "RESOURCE_DEPLETED" end
+				>= _ExplorationRuleCatalogLogic:GetInteger("MANUAL_RESOURCE_FINAL_STAGE") then
+				return "RESOURCE_DEPLETED"
+			end
 			party.pendingActivity = _ManualExplorationActivityDomainLogic:CreateFarmingActivity(run, party, node)
 			return "MINIGAME"
 		end
 		if encounter.handlerKind == "EVENT" then
-			if nodeState.consumed == true then return "NODE_CONSUMED" end
+			if nodeState.consumed == true then
+				return "NODE_CONSUMED"
+			end
 			party.pendingActivity = _DungeonEventLogic:CreateActivity(run, party, node.nodeId)
-			if party.pendingActivity == nil then return "EVENT_POOL_EXHAUSTED" end
+			if party.pendingActivity == nil then
+				return "EVENT_POOL_EXHAUSTED"
+			end
 			log("DE-GDD10 EVENT_SELECTED id=" .. tostring(party.pendingActivity.eventId)
 				.. " pool=" .. tostring(party.pendingActivity.poolKind)
 				.. " goodRateBp=" .. tostring(party.pendingActivity.goodEventWeightRateBp))
@@ -51,20 +67,26 @@ script ManualExplorationNodeDomainLogic extends Logic
 			and run.turn - (nodeState.lastMonsterClearTurn or sentinelTurn) < respawnTurns then
 			return "MONSTER_DORMANT"
 		end
-		if encounter.handlerKind == "BOSS" and run.environment.bossDefeated == true then return "USER_CHOICE" end
+		if encounter.handlerKind == "BOSS" and run.environment.bossDefeated == true then
+			return "USER_CHOICE"
+		end
 		party.supply = math.max(0, math.min(party.maxSupply
 			or _ExplorationRuleCatalogLogic:GetInteger("START_MAX_SUPPLY_BASE"), party.supply + encounter.supplyDelta))
 		party.knowledge = math.max(0, math.min(percentCap, party.knowledge + encounter.knowledgeDelta))
 		party.trace = math.max(0, math.min(percentCap, party.trace + encounter.traceDelta))
 		if encounter.handlerKind == "MONSTER" then
-			if run.turn - (nodeState.lastMonsterClearTurn or sentinelTurn) < respawnTurns then return "MONSTER_DORMANT" end
+			if run.turn - (nodeState.lastMonsterClearTurn or sentinelTurn) < respawnTurns then
+				return "MONSTER_DORMANT"
+			end
 			party.pendingNodeBattle = { nodeId = node.nodeId, encounterKind = "MONSTER",
 				repeatRewardBp = nodeState.lastClearPartyId == party.partyId
 					and _ExplorationRuleCatalogLogic:GetInteger("MANUAL_MONSTER_REPEAT_REWARD_BP") or bpFull }
 			return "REPLAY"
 		end
 		if encounter.handlerKind == "BOSS" then
-			if run.environment.bossDefeated == true then return "USER_CHOICE" end
+			if run.environment.bossDefeated == true then
+				return "USER_CHOICE"
+			end
 			if not _ManualExplorationBossDomainLogic:RegisterBossParticipant(run, party) then
 				party.nodeId = party.lastNodeId or party.nodeId
 				party.supply = math.max(0, party.supply
@@ -72,11 +94,15 @@ script ManualExplorationNodeDomainLogic extends Logic
 				return "BOSS_NODE_CONGESTED"
 			end
 			local bossEntry = run.environment.bossSession.participants[party.partyId]
-			if bossEntry ~= nil and bossEntry.battleResolved == true then return "BOSS_SESSION_WAITING" end
+			if bossEntry ~= nil and bossEntry.battleResolved == true then
+				return "BOSS_SESSION_WAITING"
+			end
 			party.pendingNodeBattle = { nodeId = node.nodeId, encounterKind = "BOSS", repeatRewardBp = bpFull }
 			return "REPLAY"
 		end
-		if encounter.handlerKind == "REST" then return "USER_CHOICE" end
+		if encounter.handlerKind == "REST" then
+			return "USER_CHOICE"
+		end
 		if encounter.handlerKind == "PORT" then
 			if party.portArrivalRested[party.nodeId] ~= true then
 				_ManualExplorationPartyDomainLogic:ApplyRest(run, party, "REST_NODE")
@@ -86,7 +112,9 @@ script ManualExplorationNodeDomainLogic extends Logic
 			end
 			return "USER_CHOICE"
 		end
-		if encounter.handlerKind == "BOSS_GATE" then return "USER_CHOICE" end
+		if encounter.handlerKind == "BOSS_GATE" then
+			return "USER_CHOICE"
+		end
 		return "NONE"
 	end
 
@@ -95,7 +123,9 @@ script ManualExplorationNodeDomainLogic extends Logic
 		-- Implements the ResolveNodeBattle responsibility behind the manual exploration facade.
 		local bpFull = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_BP_FULL")
 		local pending = party.pendingNodeBattle
-		if pending == nil then return end
+		if pending == nil then
+			return
+		end
 		if pending.encounterKind == "HIDDEN_BOSS" then
 			_ManualExplorationBossDomainLogic:ResolveHiddenBossBattle(run, party, won)
 			party.pendingNodeBattle = nil
@@ -107,7 +137,9 @@ script ManualExplorationNodeDomainLogic extends Logic
 			return
 		end
 		if won then
-			if run.nodeStates[pending.nodeId] == nil then run.nodeStates[pending.nodeId] = { uses = 0 } end
+			if run.nodeStates[pending.nodeId] == nil then
+				run.nodeStates[pending.nodeId] = { uses = 0 }
+			end
 			local nodeState = run.nodeStates[pending.nodeId]
 			local defeatedCount = math.max(0, party.lastBattleMonsterDefeated or 0)
 			if pending.encounterKind == "MONSTER" and defeatedCount > 0 then

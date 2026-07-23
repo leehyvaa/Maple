@@ -10,31 +10,46 @@ script SpecialFormationRulesLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method string NormalizeFormationKind(string formationKind)
-		if formationKind == "CHAMPIONS" then return "CHAMPIONS_A" end
+		-- Builds formation kind from validated input without changing authority.
+		if formationKind == "CHAMPIONS" then
+			return "CHAMPIONS_A"
+		end
 		return formationKind
 	end
 
 	@ExecSpace("ServerOnly")
 	method string GetFormationKindForConsumer(string consumerKind)
 		-- Maps each competitive consumer to its separately persisted four-character formation.
-		if consumerKind == "ALLIANCE_WAR" or consumerKind == "RAID" then return "RAID" end
-		if consumerKind == "SEASON" or consumerKind == "CHAMPIONS" then return "CHAMPIONS_A" end
+		if consumerKind == "ALLIANCE_WAR" or consumerKind == "RAID" then
+			return "RAID"
+		end
+		if consumerKind == "SEASON" or consumerKind == "CHAMPIONS" then
+			return "CHAMPIONS_A"
+		end
 		return ""
 	end
 
 	@ExecSpace("ServerOnly")
 	method table ValidateMemberIds(string formationKind, table memberIds)
 		-- Validates the content kind and policy-defined exact, non-empty, duplicate-free shape.
-		if not self:IsFormationKind(formationKind) then return { ok = false, code = "FORMATION_KIND_INVALID" } end
-		if not _SquadRuleCatalogLogic:EnsureLoaded() then return { ok = false, code = "SQUAD_RULE_NOT_READY" } end
+		if not self:IsFormationKind(formationKind) then
+			return { ok = false, code = "FORMATION_KIND_INVALID" }
+		end
+		if not _SquadRuleCatalogLogic:EnsureLoaded() then
+			return { ok = false, code = "SQUAD_RULE_NOT_READY" }
+		end
 		if memberIds == nil
 			or #memberIds ~= _SquadRuleCatalogLogic:GetInteger("SPECIAL_MEMBER_REQUIRED") then
 			return { ok = false, code = "FORMATION_MEMBER_COUNT" }
 		end
 		local seen = {}
 		for _, characterId in ipairs(memberIds) do
-			if characterId == nil or characterId == "" then return { ok = false, code = "FORMATION_MEMBER_EMPTY" } end
-			if seen[characterId] == true then return { ok = false, code = "CHARACTER_DUPLICATED" } end
+			if characterId == nil or characterId == "" then
+				return { ok = false, code = "FORMATION_MEMBER_EMPTY" }
+			end
+			if seen[characterId] == true then
+				return { ok = false, code = "CHARACTER_DUPLICATED" }
+			end
 			seen[characterId] = true
 		end
 		return { ok = true, code = "OK" }
@@ -50,21 +65,29 @@ script SpecialFormationRulesLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table EnsureSchema(table data)
 		-- Migrates legacy squad payloads while preserving every regular squad unchanged.
-		if data == nil then return { ok = false, code = "LOAD_NOT_READY", changed = false } end
+		if data == nil then
+			return { ok = false, code = "LOAD_NOT_READY", changed = false }
+		end
 		local changed = false
 		if data.specialFormations == nil then
 			data.specialFormations = { schemaVersion = 2 }
 			changed = true
 		end
 		local special = data.specialFormations
-		if special.schemaVersion ~= 2 then special.schemaVersion = 2 changed = true end
+		if special.schemaVersion ~= 2 then
+			special.schemaVersion = 2
+			changed = true
+		end
 		-- A previously persisted CHAMPIONS record becomes slot A. Slot B remains explicitly empty.
 		if special.CHAMPIONS_A == nil and special.CHAMPIONS ~= nil then
 			special.CHAMPIONS_A = special.CHAMPIONS
 			special.CHAMPIONS_A.formationKind = "CHAMPIONS_A"
 			changed = true
 		end
-		if special.CHAMPIONS ~= nil then special.CHAMPIONS = nil changed = true end
+		if special.CHAMPIONS ~= nil then
+			special.CHAMPIONS = nil
+			changed = true
+		end
 		for _, formationKind in ipairs({ "RAID", "CHAMPIONS_A", "CHAMPIONS_B" }) do
 			local record = special[formationKind]
 			if record == nil then
@@ -72,26 +95,51 @@ script SpecialFormationRulesLogic extends Logic
 				special[formationKind] = record
 				changed = true
 			end
-			if record.schemaVersion ~= 2 then record.schemaVersion = 2 changed = true end
-			if record.formationKind ~= formationKind then record.formationKind = formationKind changed = true end
-			if record.version == nil or record.version < 1 then record.version = 1 changed = true end
-			if record.lastActionId == nil then record.lastActionId = "" changed = true end
-			if record.sourceSquadId == nil then record.sourceSquadId = "" changed = true end
+			if record.schemaVersion ~= 2 then
+				record.schemaVersion = 2
+				changed = true
+			end
+			if record.formationKind ~= formationKind then
+				record.formationKind = formationKind
+				changed = true
+			end
+			if record.version == nil or record.version < 1 then
+				record.version = 1
+				changed = true
+			end
+			if record.lastActionId == nil then
+				record.lastActionId = ""
+				changed = true
+			end
+			if record.sourceSquadId == nil then
+				record.sourceSquadId = ""
+				changed = true
+			end
 			if record.memberIds ~= nil then
 				local shape = self:ValidateMemberIds(formationKind, record.memberIds)
-				if not shape.ok then record.memberIds = nil record.version += 1 changed = true end
+				if not shape.ok then
+					record.memberIds = nil
+					record.version += 1
+					changed = true
+				end
 			end
 		end
 		-- Accepts the two narrow pre-release aliases if they ever reached a local Maker save.
 		if data.raidMemberIds ~= nil and special.RAID.memberIds == nil then
 			local shape = self:ValidateMemberIds("RAID", data.raidMemberIds)
-			if shape.ok then special.RAID.memberIds = data.raidMemberIds special.RAID.version += 1 end
+			if shape.ok then
+				special.RAID.memberIds = data.raidMemberIds
+				special.RAID.version += 1
+			end
 			data.raidMemberIds = nil
 			changed = true
 		end
 		if data.championsMemberIds ~= nil and special.CHAMPIONS_A.memberIds == nil then
 			local shape = self:ValidateMemberIds("CHAMPIONS_A", data.championsMemberIds)
-			if shape.ok then special.CHAMPIONS_A.memberIds = data.championsMemberIds special.CHAMPIONS_A.version += 1 end
+			if shape.ok then
+				special.CHAMPIONS_A.memberIds = data.championsMemberIds
+				special.CHAMPIONS_A.version += 1
+			end
 			data.championsMemberIds = nil
 			changed = true
 		end
@@ -102,7 +150,9 @@ script SpecialFormationRulesLogic extends Logic
 	method table RemoveCharacter(table data, string characterId)
 		-- Invalidates an affected four-person record instead of leaving an illegal three-person remainder.
 		local migrated = self:EnsureSchema(data)
-		if not migrated.ok then return { ok = false, code = migrated.code, changed = false, clearedCount = 0 } end
+		if not migrated.ok then
+			return { ok = false, code = migrated.code, changed = false, clearedCount = 0 }
+		end
 		local changed = migrated.changed
 		local clearedCount = 0
 		for _, formationKind in ipairs({ "RAID", "CHAMPIONS_A", "CHAMPIONS_B" }) do
