@@ -451,11 +451,11 @@ script EndgameApplicationLogic extends Logic
 		local inventory = owner:GetComponent("script.PlayerInventoryComponent")
 		local active = nil
 		for _, squad in ipairs(squads.squads) do
-		if squad.squadId == squads.activeSquadId then
-		active = squad
-		break
-	end
-end
+			if squad.squadId == squads.activeSquadId then
+				active = squad
+				break
+			end
+		end
 		if active == nil or active.memberIds == nil
 			or #active.memberIds ~= _ChampionsLeagueCatalogLogic:GetRuleInteger("SOURCE_SQUAD_MEMBER_COUNT") then
 			return nil
@@ -465,8 +465,9 @@ end
 		for _, characterId in ipairs(active.memberIds) do
 			local snapshot = characters:BuildCombatantSnapshot(characterId, inventory)
 			if snapshot == nil then
-			return nil
-		end table.insert(combatants, snapshot)
+				return nil
+			end
+			table.insert(combatants, snapshot)
 			power += snapshot.power
 		end
 		local core = owner:GetComponent("script.PlayerCoreDataComponent")
@@ -639,8 +640,8 @@ end
 		result.releaseEnvironment = Environment:IsPublishedPlay()
 		result.snapshotCount = result.snapshots ~= nil and #result.snapshots or 0
 		if result.snapshotCount == 0 then
-		result.snapshots = nil
-	end
+			result.snapshots = nil
+		end
 		return result
 	end
 
@@ -791,7 +792,7 @@ end
 			end
 			if existed and not advanced.changed then
 				return { ok = true, code = "OK", season = season,
-			ranking = _ChampionsLeagueLogic:GetRanking(season,
+				ranking = _ChampionsLeagueLogic:GetRanking(season,
 				_ChampionsLeagueCatalogLogic:GetRuleInteger("RANKING_LIMIT_MAX")), durable = loaded.durable == true,
 					scheduleChanged = false, attempts = attempt }
 			end
@@ -799,7 +800,7 @@ end
 				existed and loaded.token or "", season)
 			if saved.ok then
 				return { ok = true, code = "OK", season = season,
-			ranking = _ChampionsLeagueLogic:GetRanking(season,
+				ranking = _ChampionsLeagueLogic:GetRanking(season,
 				_ChampionsLeagueCatalogLogic:GetRuleInteger("RANKING_LIMIT_MAX")), durable = saved.durable == true,
 					scheduleChanged = true, attempts = attempt }
 			end
@@ -833,7 +834,7 @@ end
 			end
 			if command.duplicate and (loaded.durable == true or not advanced.changed) then
 				return { ok = true, code = "OK", duplicate = true, season = season,
-			ranking = _ChampionsLeagueLogic:GetRanking(season,
+				ranking = _ChampionsLeagueLogic:GetRanking(season,
 				_ChampionsLeagueCatalogLogic:GetRuleInteger("RANKING_LIMIT_MAX")), durable = loaded.durable == true,
 					attempts = attempt }
 			end
@@ -843,7 +844,7 @@ end
 				existed and loaded.token or "", season)
 			if saved.ok then
 				return { ok = true, code = "OK", duplicate = command.duplicate == true, season = season,
-			ranking = _ChampionsLeagueLogic:GetRanking(season,
+				ranking = _ChampionsLeagueLogic:GetRanking(season,
 				_ChampionsLeagueCatalogLogic:GetRuleInteger("RANKING_LIMIT_MAX")), durable = saved.durable == true,
 					attempts = attempt }
 			end

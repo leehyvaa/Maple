@@ -8,13 +8,13 @@ script AllianceWarDomainLogic extends Logic
 		local route = {}
 		local nodeCount = _AllianceCatalogLogic:GetRuleInteger("WAR_ROUTE_NODE_COUNT")
 		for nodeIndex = 1, nodeCount do
-		local pick = _AllianceAggregatePolicyLogic:DeterministicRoll(
-		seed, _AllianceWarSeedPolicyLogic:ObjectivePickSaltV1(nodeIndex)) % #candidates + 1
+			local pick = _AllianceAggregatePolicyLogic:DeterministicRoll(
+			seed, _AllianceWarSeedPolicyLogic:ObjectivePickSaltV1(nodeIndex)) % #candidates + 1
 			local objective = candidates[pick]
 			table.remove(candidates, pick)
 			table.insert(route, {
 				nodeIndex = nodeIndex, kind = objective.objectiveId,
-		difficulty = objective.difficultyMin + _AllianceAggregatePolicyLogic:DeterministicRoll(
+			difficulty = objective.difficultyMin + _AllianceAggregatePolicyLogic:DeterministicRoll(
 			seed, _AllianceWarSeedPolicyLogic:ObjectiveDifficultySaltV1(nodeIndex))
 					% (objective.difficultyMax - objective.difficultyMin + 1)
 			})
@@ -107,8 +107,8 @@ script AllianceWarDomainLogic extends Logic
 			party.nodeProgress = {}
 			for _, routeNode in ipairs(dispatch.routeNodes) do
 				local nodeIndex = routeNode.nodeIndex
-		local roll = _AllianceAggregatePolicyLogic:DeterministicRoll(dispatch.seed,
-			_AllianceWarSeedPolicyLogic:PartyNodeSaltV1(partyIndex, nodeIndex))
+				local roll = _AllianceAggregatePolicyLogic:DeterministicRoll(dispatch.seed,
+				_AllianceWarSeedPolicyLogic:PartyNodeSaltV1(partyIndex, nodeIndex))
 				local nodeKind = routeNode.kind
 				local nodeScore = 0
 				if nodeKind == "RESOURCE" then
@@ -161,12 +161,12 @@ script AllianceWarDomainLogic extends Logic
 				math.floor(party.tankMetric / scoring.BOSS_TANK_SCORE_DIVISOR))
 			local healScore = math.max(scoring.PARTY_METRIC_MINIMUM,
 				math.floor(party.healMetric / scoring.BOSS_HEAL_SCORE_DIVISOR))
-		local bossWeightTotal = scoring.BOSS_DAMAGE_WEIGHT_PERCENT
+			local bossWeightTotal = scoring.BOSS_DAMAGE_WEIGHT_PERCENT
 			+ scoring.BOSS_TANK_WEIGHT_PERCENT + scoring.BOSS_HEAL_WEIGHT_PERCENT
-		if bossWeightTotal <= 0 then
-			return { ok = false, code = "ALLIANCE_SCORING_INVALID" }
-		end
-		local bossScore = math.floor(damageScore * scoring.BOSS_DAMAGE_WEIGHT_PERCENT / bossWeightTotal
+			if bossWeightTotal <= 0 then
+				return { ok = false, code = "ALLIANCE_SCORING_INVALID" }
+			end
+			local bossScore = math.floor(damageScore * scoring.BOSS_DAMAGE_WEIGHT_PERCENT / bossWeightTotal
 			+ tankScore * scoring.BOSS_TANK_WEIGHT_PERCENT / bossWeightTotal
 			+ healScore * scoring.BOSS_HEAL_WEIGHT_PERCENT / bossWeightTotal)
 			local escaped = party.currentHpBp >= scoring.ESCAPE_CURRENT_HP_BASE_BP
@@ -325,7 +325,7 @@ script AllianceWarDomainLogic extends Logic
 		local publicId = type(partyReference) == "table" and partyReference.memberPublicId or tostring(partyReference)
 		local existing = dispatch.personalClaims[publicId]
 		if existing ~= nil then
-		return { ok = true, duplicate = true, reward = existing.reward, score = existing.score,
+			return { ok = true, duplicate = true, reward = existing.reward, score = existing.score,
 			scoreBreakdown = dispatch.personalScores[publicId] }
 		end
 		if simulateSaveFailure then

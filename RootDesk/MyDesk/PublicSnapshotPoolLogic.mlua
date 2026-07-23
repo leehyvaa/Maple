@@ -35,9 +35,13 @@ script PublicSnapshotPoolLogic extends Logic
 				table.insert(candidates, snapshot)
 			end
 		end
-		table.sort(candidates,
-			function(a,
-			b) if a.power ~= b.power then return a.power < b.power end return a.snapshotId < b.snapshotId end)
+		table.sort(candidates, function(a, b)
+			-- Orders lower-power snapshots first and uses the stable id as a tie breaker.
+			if a.power ~= b.power then
+				return a.power < b.power
+			end
+			return a.snapshotId < b.snapshotId
+		end)
 		local result = {}
 		for index = 1, math.min(limit, #candidates) do
 			table.insert(result, candidates[index])

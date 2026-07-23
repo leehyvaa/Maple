@@ -173,9 +173,10 @@ script AutoSnapshotRetentionLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table Cleanup(Entity owner, table data, integer nowUtcMs)
-		-- Performs cleanup within the script's declared authority.
+		-- Purges expired summaries and confirms detail deletion before clearing retention state.
 		self:EnsureBuckets(data)
 		local purged = 0
+		local failedDeletes = 0
 		for jobId, record in pairs(data.autoSnapshotArchive) do
 			if jobId ~= "schemaVersion" and (record.purgeAtUtcMs or 0) <= nowUtcMs then
 				data.autoResultHistory[jobId] = { schemaVersion = 1, explorationId = jobId,
@@ -190,19 +191,35 @@ script AutoSnapshotRetentionLogic extends Logic
 				and job.snapshotRetained == true and (job.snapshotPurgeAtUtcMs or 0) <= nowUtcMs then
 				local player = owner ~= nil and owner.PlayerComponent or nil
 				local profileCode = player ~= nil and (player.ProfileCode or "") or ""
-				if profileCode ~= "" and (job.snapshotStorageKey or "") ~= "" then
-					_DataStorageService:GetUserDataStorage(profileCode):DeleteAndWait(job.snapshotStorageKey)
+				local storageKey = job.snapshotStorageKey or ""
+				local deleteSucceeded = false
+				if profileCode ~= "" and storageKey ~= "" then
+					local errorCode = _DataStorageService:GetUserDataStorage(profileCode):DeleteAndWait(storageKey)
+					deleteSucceeded = errorCode == 0 or errorCode == 1000002
+					if not deleteSucceeded then
+						log_warning("DE-GDD10 AUTO_SNAPSHOT_PURGE_FAILED job=" .. tostring(job.jobId)
+							.. " key=" .. storageKey .. " errorCode=" .. tostring(errorCode))
+					end
+				else
+					log_warning("DE-GDD10 AUTO_SNAPSHOT_PURGE_BLOCKED job=" .. tostring(job.jobId)
+						.. " profileMissing=" .. tostring(profileCode == "")
+						.. " keyMissing=" .. tostring(storageKey == ""))
 				end
-				job.snapshot = { schemaVersion = 1, purged = true, storageKey = job.snapshotStorageKey or "" }
-				job.snapshotRetained = false
-				purged += 1
+				if deleteSucceeded then
+					job.snapshot = { schemaVersion = 1, purged = true, storageKey = storageKey }
+					job.snapshotRetained = false
+					purged += 1
+				else
+					failedDeletes += 1
+				end
 			end
 		end
 		self:TrimSummaryHistory(data.autoResultHistory)
 		if purged > 0 then
 			log("DE-GDD10 AUTO_SNAPSHOT_PURGED count=" .. tostring(purged) .. " now=" .. tostring(nowUtcMs))
 		end
-		return { schemaVersion = 1, changed = purged > 0, purgedCount = purged }
+		return { schemaVersion = 1, changed = purged > 0, purgedCount = purged,
+			failedDeleteCount = failedDeletes }
 	end
 
 end

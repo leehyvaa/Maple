@@ -60,10 +60,10 @@ script PlayerSaveCoordinatorComponent extends Component
 			return false
 		end
 		for _, key in ipairs(self:GetStorageKeys()) do
-		if self.DomainGenerations[key] ~= self.SavedDomainGenerations[key] then
-		return true
-	end
-end
+			if self.DomainGenerations[key] ~= self.SavedDomainGenerations[key] then
+				return true
+			end
+		end
 		return false
 	end
 
@@ -72,12 +72,12 @@ end
 		-- Returns dirty keys for the current caller.
 		local keys = {}
 		if self.DomainGenerations == nil then
-		return keys
-	end
-		for _, key in ipairs(self:GetStorageKeys()) do
-		if self.DomainGenerations[key] ~= self.SavedDomainGenerations[key] then
-			table.insert(keys, key)
+			return keys
 		end
+		for _, key in ipairs(self:GetStorageKeys()) do
+			if self.DomainGenerations[key] ~= self.SavedDomainGenerations[key] then
+				table.insert(keys, key)
+			end
 		end
 		return keys
 	end
@@ -87,8 +87,8 @@ end
 		-- Performs snapshot generations within the script's declared authority.
 		local result = {}
 		for _, key in ipairs(keys) do
-		result[key] = self.DomainGenerations[key] or 0
-	end
+			result[key] = self.DomainGenerations[key] or 0
+		end
 		return result
 	end
 
@@ -101,8 +101,8 @@ end
 		for _, key in pairs(successKeys) do
 			local snapshot = savedGenerations[key]
 			if snapshot ~= nil and self.DomainGenerations[key] == snapshot then
-			self.SavedDomainGenerations[key] = snapshot
-		end
+				self.SavedDomainGenerations[key] = snapshot
+			end
 		end
 		self.SavedGeneration = self.DataGeneration
 		if self:IsDirty() then
@@ -142,17 +142,17 @@ end
 	method boolean ContainsEveryKey(any savedKeys, table expectedKeys)
 		-- Performs contains every key within the script's declared authority.
 		if savedKeys == nil then
-		return false
-	end
+			return false
+		end
 		local found = {}
 		for _, key in pairs(savedKeys) do
-		found[key] = true
-	end
+			found[key] = true
+		end
 		for _, key in ipairs(expectedKeys) do
-		if not found[key] then
-		return false
-	end
-end
+			if not found[key] then
+				return false
+			end
+		end
 		return true
 	end
 
@@ -222,8 +222,8 @@ end
 		-- Performs save dirty and wait within the script's declared authority.
 		local keys = self:GetDirtyKeys()
 		if #keys == 0 then
-		return true
-	end
+			return true
+		end
 		local collected = _PersistenceDomainRegistryLogic:CollectPayloadsResult(self.Entity, keys)
 		if not collected.ok then
 			log_error("DE-PH3 PAYLOAD_CODEC_FAILED key=" .. tostring(collected.key)
@@ -232,8 +232,8 @@ end
 		end
 		local values = {}
 		for _, key in ipairs(keys) do
-		values[key] = collected.values[key]
-	end
+			values[key] = collected.values[key]
+		end
 		local report = self:BuildByteReport(values, keys)
 		if report.overLimitKey ~= "" then
 			log_error("DE-PH3 PAYLOAD_LIMIT_EXCEEDED keys=" .. table.concat(report.overLimitKeys, ",")

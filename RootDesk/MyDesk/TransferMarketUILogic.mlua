@@ -141,10 +141,22 @@ script TransferMarketUILogic extends Logic
 		self.Listings = {}
 		self.Handlers.close = self.CloseButton.Entity:ConnectEvent(ButtonClickEvent, self.Close)
 		self.Handlers.refresh = self.RefreshButton.Entity:ConnectEvent(ButtonClickEvent, self.Refresh)
-		self.Handlers.previous = self.PreviousButton.Entity:ConnectEvent(ButtonClickEvent, function() self:ChangePage(-1) end)
-		self.Handlers.next = self.NextButton.Entity:ConnectEvent(ButtonClickEvent, function() self:ChangePage(1) end)
-		self.Handlers.minus = self.BidMinusButton.Entity:ConnectEvent(ButtonClickEvent, function() self:ChangeBid(-1) end)
-		self.Handlers.plus = self.BidPlusButton.Entity:ConnectEvent(ButtonClickEvent, function() self:ChangeBid(1) end)
+		self.Handlers.previous = self.PreviousButton.Entity:ConnectEvent(ButtonClickEvent, function()
+			-- Moves the market list by the captured page offset.
+			self:ChangePage(-1)
+		end)
+		self.Handlers.next = self.NextButton.Entity:ConnectEvent(ButtonClickEvent, function()
+			-- Moves the market list by the captured page offset.
+			self:ChangePage(1)
+		end)
+		self.Handlers.minus = self.BidMinusButton.Entity:ConnectEvent(ButtonClickEvent, function()
+			-- Adjusts the bid by the captured step.
+			self:ChangeBid(-1)
+		end)
+		self.Handlers.plus = self.BidPlusButton.Entity:ConnectEvent(ButtonClickEvent, function()
+			-- Adjusts the bid by the captured step.
+			self:ChangeBid(1)
+		end)
 		self.Handlers.bid = self.BidButton.Entity:ConnectEvent(ButtonClickEvent, self.PlaceBid)
 		self.Handlers.rows = {}
 		for slot, button in ipairs(self:GetRowButtons()) do
@@ -152,7 +164,10 @@ script TransferMarketUILogic extends Logic
 				continue
 			end
 			local captured = slot
-			self.Handlers.rows[slot] = button.Entity:ConnectEvent(ButtonClickEvent, function() self:SelectRow(captured) end)
+			self.Handlers.rows[slot] = button.Entity:ConnectEvent(ButtonClickEvent, function()
+				-- Selects the market row captured for this button.
+				self:SelectRow(captured)
+			end)
 		end
 		self:Render()
 	end

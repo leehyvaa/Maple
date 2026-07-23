@@ -349,28 +349,8 @@ script DungeonCatalogLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method table LoadAndValidate()
-		-- Builds strict lookup caches from the canonical datasets and rejects every malformed reference.
-		if not _DungeonContentRepositoryLogic:EnsureLoaded() then
-			return { ok = false, code = "MASTER_DATA_INVALID" }
-		end
-		local nodes = _DataService:GetTable(self.NodeDataSetName)
-		local edges = _DataService:GetTable(self.EdgeDataSetName)
-		local encounters = _DataService:GetTable(self.EncounterDataSetName)
-		local dungeons = _DataService:GetTable(self.DungeonDataSetName)
-		local graphData = _DataService:GetTable(self.GraphDataSetName)
-		local graphNodeData = _DataService:GetTable(self.GraphNodeDataSetName)
-		local environmentData = _DataService:GetTable(self.EnvironmentRuleDataSetName)
-		if nodes == nil or edges == nil or encounters == nil or dungeons == nil or graphData == nil
-			or graphNodeData == nil or environmentData == nil then
-			return { ok = false, code = "DATASET_MISSING" }
-		end
-		if nodes:GetRowCount() < 1 or edges:GetRowCount() < 1 or encounters:GetRowCount() < 1
-			or dungeons:GetRowCount() < 1 or graphData:GetRowCount() < 1 or graphNodeData:GetRowCount() < 1
-			or environmentData:GetRowCount() < 1 then
-			return { ok = false, code = "DATASET_EMPTY" }
-		end
-
+	method table ParseDungeons(any dungeons)
+		-- Builds the enabled dungeon cache and validates grade/theme coverage.
 		local dungeonsById = {}
 		local dungeonOrder = {}
 		local seenDungeonIds = {}
@@ -446,6 +426,130 @@ script DungeonCatalogLogic extends Logic
 			end
 			return left.dungeonId < right.dungeonId
 		end)
+		return { ok = true, DungeonsById = dungeonsById, DungeonOrder = dungeonOrder }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ParseEncounters(any encounters, table nodesById, table adjacency, table presentationNodes)
+		-- Parses encounter rows, adds runtime nodes, and validates every node handler.
+		local encountersById = {}
+		for row = 1, encounters:GetRowCount() do
+			local id = _DungeonContentRepositoryLogic:ReadRequiredString(encounters, row, "encounterId")
+			local handlerKind = _DungeonContentRepositoryLogic:ReadRequiredString(encounters, row, "handlerKind")
+			local supplyDelta = _DungeonContentRepositoryLogic:ReadRequiredInteger(encounters,
+				row,
+				"supplyDelta",
+				-1000000,
+				1000000)
+			local knowledgeDelta = _DungeonContentRepositoryLogic:ReadRequiredInteger(encounters,
+				row,
+				"knowledgeDelta",
+				-1000000,
+				1000000)
+			local traceDelta = _DungeonContentRepositoryLogic:ReadRequiredInteger(encounters,
+				row,
+				"traceDelta",
+				-1000000,
+				1000000)
+			local mobTier = _DungeonContentRepositoryLogic:ReadRequiredString(encounters, row, "mobTier")
+			local requiresChoice = _DungeonContentRepositoryLogic:ReadRequiredBoolean(encounters, row, "requiresChoice")
+			if id == "" or encountersById[id] ~= nil or handlerKind == "" or supplyDelta == nil
+				or knowledgeDelta == nil or traceDelta == nil or mobTier == "" or requiresChoice == nil then
+				return { ok = false, code = "ENCOUNTER_ROW_INVALID" }
+			end
+			encountersById[id] = { encounterId = id, handlerKind = handlerKind, supplyDelta = supplyDelta,
+				knowledgeDelta = knowledgeDelta, traceDelta = traceDelta, mobTier = mobTier, requiresChoice = requiresChoice }
+		end
+		self:AddRuntimeExplorationNodes(nodesById, adjacency, presentationNodes)
+		for _, node in pairs(nodesById) do
+			local encounter = node.encounterId ~= "" and encountersById[node.encounterId] or nil
+			if not self:ValidateNodeHandler(node, encounter) then
+				return { ok = false, code = "NODE_HANDLER_INVALID:" .. node.nodeId }
+			end
+		end
+		return { ok = true, EncountersById = encountersById }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ParseEdges(any edges, table nodesById, table adjacency)
+		-- Builds the bidirectional adjacency and deterministic presentation order.
+		local edgeRowsByOrder = {}
+		local edgeIdSeen = {}
+		local edgePairSeen = {}
+		local presentationEdgeKeys = {}
+		for row = 1, edges:GetRowCount() do
+			local edgeId = _DungeonContentRepositoryLogic:ReadRequiredString(edges, row, "edgeId")
+			local from = _DungeonContentRepositoryLogic:ReadRequiredString(edges, row, "fromNodeId")
+			local to = _DungeonContentRepositoryLogic:ReadRequiredString(edges, row, "toNodeId")
+			local cost = _DungeonContentRepositoryLogic:ReadRequiredNumber(edges, row, "cost", 0.000001, 1000000)
+			local closeable = _DungeonContentRepositoryLogic:ReadRequiredBoolean(edges, row, "closeable")
+			local presentationOrder = _DungeonContentRepositoryLogic:ReadRequiredInteger(edges,
+				row,
+				"presentationOrder",
+				1,
+				edges:GetRowCount())
+			local presentationKey = _DungeonContentRepositoryLogic:ReadRequiredString(edges, row, "presentationKey")
+			local pairKey = from < to and (from .. ":" .. to) or (to .. ":" .. from)
+			if edgeId == "" or edgeIdSeen[edgeId] or from == to or nodesById[from] == nil or nodesById[to] == nil
+				or cost == nil or closeable == nil or edgePairSeen[pairKey] or presentationOrder == nil
+				or presentationKey == "" or string.match(presentationKey, "^[%w_-]+$") == nil
+				or edgeRowsByOrder[presentationOrder] ~= nil or presentationEdgeKeys[presentationKey] then
+				return { ok = false, code = "EDGE_ROW_INVALID" }
+			end
+			edgeIdSeen[edgeId] = true
+			edgePairSeen[pairKey] = true
+			presentationEdgeKeys[presentationKey] = true
+			edgeRowsByOrder[presentationOrder] = { edgeId = edgeId, fromNodeId = from, toNodeId = to,
+				cost = cost, closeable = closeable, presentationOrder = presentationOrder, presentationKey = presentationKey }
+			table.insert(adjacency[from], to)
+			table.insert(adjacency[to], from)
+		end
+		local edgeOrder = {}
+		local presentationEdges = {}
+		for order = 1, edges:GetRowCount() do
+			local edge = edgeRowsByOrder[order]
+			if edge == nil then
+				return { ok = false, code = "EDGE_PRESENTATION_ORDER_GAP" }
+			end
+			table.insert(edgeOrder, edge)
+			table.insert(presentationEdges, { edgeId = edge.edgeId, fromNodeId = edge.fromNodeId,
+				toNodeId = edge.toNodeId, presentationOrder = edge.presentationOrder, presentationKey = edge.presentationKey })
+		end
+		for _, neighbors in pairs(adjacency) do
+			table.sort(neighbors)
+		end
+		return { ok = true, EdgeOrder = edgeOrder, PresentationEdges = presentationEdges }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table LoadAndValidate()
+		-- Builds strict lookup caches from the canonical datasets and rejects every malformed reference.
+		if not _DungeonContentRepositoryLogic:EnsureLoaded() then
+			return { ok = false, code = "MASTER_DATA_INVALID" }
+		end
+		local nodes = _DataService:GetTable(self.NodeDataSetName)
+		local edges = _DataService:GetTable(self.EdgeDataSetName)
+		local encounters = _DataService:GetTable(self.EncounterDataSetName)
+		local dungeons = _DataService:GetTable(self.DungeonDataSetName)
+		local graphData = _DataService:GetTable(self.GraphDataSetName)
+		local graphNodeData = _DataService:GetTable(self.GraphNodeDataSetName)
+		local environmentData = _DataService:GetTable(self.EnvironmentRuleDataSetName)
+		if nodes == nil or edges == nil or encounters == nil or dungeons == nil or graphData == nil
+			or graphNodeData == nil or environmentData == nil then
+			return { ok = false, code = "DATASET_MISSING" }
+		end
+		if nodes:GetRowCount() < 1 or edges:GetRowCount() < 1 or encounters:GetRowCount() < 1
+			or dungeons:GetRowCount() < 1 or graphData:GetRowCount() < 1 or graphNodeData:GetRowCount() < 1
+			or environmentData:GetRowCount() < 1 then
+			return { ok = false, code = "DATASET_EMPTY" }
+		end
+
+		local dungeonResult = self:ParseDungeons(dungeons)
+		if dungeonResult.ok ~= true then
+			return dungeonResult
+		end
+		local dungeonsById = dungeonResult.DungeonsById
+		local dungeonOrder = dungeonResult.DungeonOrder
 
 		local nodesById = {}
 		local adjacency = {}
@@ -504,8 +608,8 @@ script DungeonCatalogLogic extends Logic
 					return { ok = false, code = "FARMING_SITE_KIND_REQUIRED" }
 				end
 			elseif resourceSiteKind ~= "NONE" then
-			return { ok = false, code = "NON_FARMING_SITE_KIND_FORBIDDEN" }
-		end
+				return { ok = false, code = "NON_FARMING_SITE_KIND_FORBIDDEN" }
+			end
 			if nodeType == "START" then
 				if startSlot < 1 or startSlots[startSlot] then
 					return { ok = false, code = "START_SLOT_INVALID" }
@@ -513,8 +617,8 @@ script DungeonCatalogLogic extends Logic
 				startSlots[startSlot] = id
 				startCount += 1
 			elseif startSlot ~= 0 then
-			return { ok = false, code = "NON_START_SLOT_INVALID" }
-		end
+				return { ok = false, code = "NON_START_SLOT_INVALID" }
+			end
 			if nodeType == "BOSS" then
 				bossCount += 1
 				bossNodeId = id
@@ -555,87 +659,18 @@ script DungeonCatalogLogic extends Logic
 			table.insert(presentationNodes, presentationNodeRows[order])
 		end
 
-		local encountersById = {}
-		for row = 1, encounters:GetRowCount() do
-			local id = _DungeonContentRepositoryLogic:ReadRequiredString(encounters, row, "encounterId")
-			local handlerKind = _DungeonContentRepositoryLogic:ReadRequiredString(encounters, row, "handlerKind")
-			local supplyDelta = _DungeonContentRepositoryLogic:ReadRequiredInteger(encounters,
-				row,
-				"supplyDelta",
-				-1000000,
-				1000000)
-			local knowledgeDelta = _DungeonContentRepositoryLogic:ReadRequiredInteger(encounters,
-				row,
-				"knowledgeDelta",
-				-1000000,
-				1000000)
-			local traceDelta = _DungeonContentRepositoryLogic:ReadRequiredInteger(encounters,
-				row,
-				"traceDelta",
-				-1000000,
-				1000000)
-			local mobTier = _DungeonContentRepositoryLogic:ReadRequiredString(encounters, row, "mobTier")
-			local requiresChoice = _DungeonContentRepositoryLogic:ReadRequiredBoolean(encounters, row, "requiresChoice")
-			if id == "" or encountersById[id] ~= nil or handlerKind == "" or supplyDelta == nil
-				or knowledgeDelta == nil or traceDelta == nil or mobTier == "" or requiresChoice == nil then
-				return { ok = false, code = "ENCOUNTER_ROW_INVALID" }
-			end
-			encountersById[id] = { encounterId = id, handlerKind = handlerKind, supplyDelta = supplyDelta,
-				knowledgeDelta = knowledgeDelta, traceDelta = traceDelta, mobTier = mobTier, requiresChoice = requiresChoice }
+		local encounterResult = self:ParseEncounters(encounters, nodesById, adjacency, presentationNodes)
+		if encounterResult.ok ~= true then
+			return encounterResult
 		end
-		self:AddRuntimeExplorationNodes(nodesById, adjacency, presentationNodes)
-		for _, node in pairs(nodesById) do
-			local encounter = node.encounterId ~= "" and encountersById[node.encounterId] or nil
-			if not self:ValidateNodeHandler(node, encounter) then
-				return { ok = false, code = "NODE_HANDLER_INVALID:" .. node.nodeId }
-			end
-		end
+		local encountersById = encounterResult.EncountersById
 
-		local edgeRowsByOrder = {}
-		local edgeIdSeen = {}
-		local edgePairSeen = {}
-		local presentationEdgeKeys = {}
-		for row = 1, edges:GetRowCount() do
-			local edgeId = _DungeonContentRepositoryLogic:ReadRequiredString(edges, row, "edgeId")
-			local from = _DungeonContentRepositoryLogic:ReadRequiredString(edges, row, "fromNodeId")
-			local to = _DungeonContentRepositoryLogic:ReadRequiredString(edges, row, "toNodeId")
-			local cost = _DungeonContentRepositoryLogic:ReadRequiredNumber(edges, row, "cost", 0.000001, 1000000)
-			local closeable = _DungeonContentRepositoryLogic:ReadRequiredBoolean(edges, row, "closeable")
-			local presentationOrder = _DungeonContentRepositoryLogic:ReadRequiredInteger(edges,
-				row,
-				"presentationOrder",
-				1,
-				edges:GetRowCount())
-			local presentationKey = _DungeonContentRepositoryLogic:ReadRequiredString(edges, row, "presentationKey")
-			local pairKey = from < to and (from .. ":" .. to) or (to .. ":" .. from)
-			if edgeId == "" or edgeIdSeen[edgeId] or from == to or nodesById[from] == nil or nodesById[to] == nil
-				or cost == nil or closeable == nil or edgePairSeen[pairKey] or presentationOrder == nil
-				or presentationKey == "" or string.match(presentationKey, "^[%w_-]+$") == nil
-				or edgeRowsByOrder[presentationOrder] ~= nil or presentationEdgeKeys[presentationKey] then
-				return { ok = false, code = "EDGE_ROW_INVALID" }
-			end
-			edgeIdSeen[edgeId] = true
-			edgePairSeen[pairKey] = true
-			presentationEdgeKeys[presentationKey] = true
-			edgeRowsByOrder[presentationOrder] = { edgeId = edgeId, fromNodeId = from, toNodeId = to,
-				cost = cost, closeable = closeable, presentationOrder = presentationOrder, presentationKey = presentationKey }
-			table.insert(adjacency[from], to)
-			table.insert(adjacency[to], from)
+		local edgeResult = self:ParseEdges(edges, nodesById, adjacency)
+		if edgeResult.ok ~= true then
+			return edgeResult
 		end
-		local edgeOrder = {}
-		local presentationEdges = {}
-		for order = 1, edges:GetRowCount() do
-			local edge = edgeRowsByOrder[order]
-			if edge == nil then
-				return { ok = false, code = "EDGE_PRESENTATION_ORDER_GAP" }
-			end
-			table.insert(edgeOrder, edge)
-			table.insert(presentationEdges, { edgeId = edge.edgeId, fromNodeId = edge.fromNodeId,
-				toNodeId = edge.toNodeId, presentationOrder = edge.presentationOrder, presentationKey = edge.presentationKey })
-		end
-		for nodeId, neighbors in pairs(adjacency) do
-			table.sort(neighbors)
-		end
+		local edgeOrder = edgeResult.EdgeOrder
+		local presentationEdges = edgeResult.PresentationEdges
 
 		local monsterPoolsByDungeon = {}
 		for _, dungeonId in ipairs(dungeonOrder) do
@@ -741,8 +776,8 @@ script DungeonCatalogLogic extends Logic
 					end
 					graph.startSlots[startOrder] = nodeId
 				elseif startOrder ~= 0 then
-				return { ok = false, code = "GRAPH_NON_START_ORDER_INVALID" }
-			end
+					return { ok = false, code = "GRAPH_NON_START_ORDER_INVALID" }
+				end
 				graphNodeSeen[key] = true
 				graph.activeNodes[nodeId] = true
 				table.insert(graph.nodeOrder, nodeId)

@@ -66,7 +66,10 @@ script MailboxUILogic extends Logic
 		self.Handlers.rows = {}
 		for slot, button in ipairs(self:GetMailButtons()) do
 			local captured = slot
-			self.Handlers.rows[slot] = button.Entity:ConnectEvent(ButtonClickEvent, function() self:SelectMail(captured) end)
+			self.Handlers.rows[slot] = button.Entity:ConnectEvent(ButtonClickEvent, function()
+				-- Selects the mailbox row captured for this button.
+				self:SelectMail(captured)
+			end)
 		end
 		self:Render()
 	end
@@ -116,15 +119,15 @@ script MailboxUILogic extends Logic
 		local mail = self.SelectedIndex > 0 and self.Mails[self.SelectedIndex] or nil
 		if mail == nil then
 			self.DetailText.Text = _PresentationCopyCatalogLogic:Text("ui.mailbox.005")
-		self.ReadButton.Entity.Enable = false
+			self.ReadButton.Entity.Enable = false
 		else
 			self.DetailText.Text = mail.title
 				.. "\n\n"
 				.. mail.message
 				.. _PresentationCopyCatalogLogic:Text("ui.mailbox.006")
 				.. mail.sender
-		self.ReadButton.Entity.Enable = not mail.isRead
-	end
+			self.ReadButton.Entity.Enable = not mail.isRead
+		end
 	end
 
 	@ExecSpace("ClientOnly")

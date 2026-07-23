@@ -15,6 +15,7 @@ script ExpeditionReplayCuePresenterLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void PrepareReplay(table context, table replay)
 		-- Resets the battle stage and positions all authored party slots for a new replay.
+		context.replayGeneration = (context.replayGeneration or 0) + 1
 		context.replayComplete = false
 		context.replaySpeed = self:Rule("REPLAY_SPEED_NORMAL")
 		context.speedText.Text = _PresentationCopyCatalogLogic:Text("ui.expedition.017")
@@ -262,6 +263,14 @@ script ExpeditionReplayCuePresenterLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method boolean IsReplayGenerationCurrent(table context, integer replayGeneration)
+		-- Rejects delayed callbacks created by a completed or replaced replay.
+		return context ~= nil
+			and context.replayComplete ~= true
+			and context.replayGeneration == replayGeneration
+	end
+
+	@ExecSpace("ClientOnly")
 	method void ApplyAttackCue(table context, table cue)
 		-- Presents one deterministic attack without changing authoritative combat state.
 		if context.replayComplete then
@@ -274,6 +283,7 @@ script ExpeditionReplayCuePresenterLogic extends Logic
 			end
 			return
 		end
+		local replayGeneration = context.replayGeneration or 0
 		local source = _ExpeditionReplayMotionPresenterLogic:GetUnitEntity(context, cue.sourceId)
 		_ExpeditionReplayMotionPresenterLogic:FaceUnitTowards(context, cue.sourceId, cue.targetId)
 		_ExpeditionReplayMotionPresenterLogic:ClearUnitMotionTimer(context, cue.sourceId)
@@ -290,7 +300,10 @@ script ExpeditionReplayCuePresenterLogic extends Logic
 			_ExpeditionReplayMotionPresenterLogic:PlayAvatarAction(source, "alert", "alert",
 				SpriteAnimClipPlayType.Onetime, self:Rule("AVATAR_ATTACK_PLAY_RATE"))
 			_TimerService:SetTimerOnce(function()
-				if context.deadUnits[cue.sourceId] ~= true and context.unitMotionStates[cue.sourceId] == "ATTACK" then
+				-- Returns the rival to idle only while the originating replay is still active.
+				if self:IsReplayGenerationCurrent(context, replayGeneration)
+					and context.deadUnits[cue.sourceId] ~= true
+					and context.unitMotionStates[cue.sourceId] == "ATTACK" then
 					_ExpeditionReplayMotionPresenterLogic:PlayIdleMotion(context, cue.sourceId)
 				end
 			end, self:Rule("AVATAR_ATTACK_RETURN_SECONDS"))
@@ -303,7 +316,10 @@ script ExpeditionReplayCuePresenterLogic extends Logic
 			log("DE-PRESENTATION MONSTER_ATTACK source=" .. tostring(cue.sourceId)
 				.. " target=" .. tostring(cue.targetId) .. " skill=" .. tostring(cue.skillId or ""))
 			_TimerService:SetTimerOnce(function()
-				if context.deadUnits[cue.sourceId] ~= true and context.unitMotionStates[cue.sourceId] == "ATTACK" then
+				-- Returns the monster to idle only while the originating replay is still active.
+				if self:IsReplayGenerationCurrent(context, replayGeneration)
+					and context.deadUnits[cue.sourceId] ~= true
+					and context.unitMotionStates[cue.sourceId] == "ATTACK" then
 					_ExpeditionReplayMotionPresenterLogic:PlayIdleMotion(context, cue.sourceId)
 				end
 			end, self:Rule("MONSTER_ATTACK_RETURN_SECONDS"))
@@ -321,15 +337,18 @@ script ExpeditionReplayCuePresenterLogic extends Logic
 			partsAction = skillVisual.coreActionCandidate
 		elseif definition.entitySlot == "SCOUT" then
 			action = "shoot1"
-		partsAction = "shoot1"
+			partsAction = "shoot1"
 		elseif definition.entitySlot == "MAGE" then
 			action = "alert"
-		partsAction = "alert"
-	end
+			partsAction = "alert"
+		end
 		_ExpeditionReplayMotionPresenterLogic:PlayAvatarAction(source, action, partsAction,
 			SpriteAnimClipPlayType.Onetime, self:Rule("AVATAR_ATTACK_PLAY_RATE"))
 		_TimerService:SetTimerOnce(function()
-			if context.deadUnits[cue.sourceId] ~= true and context.unitMotionStates[cue.sourceId] == "ATTACK" then
+			-- Returns the party avatar to idle only while the originating replay is still active.
+			if self:IsReplayGenerationCurrent(context, replayGeneration)
+				and context.deadUnits[cue.sourceId] ~= true
+				and context.unitMotionStates[cue.sourceId] == "ATTACK" then
 				_ExpeditionReplayMotionPresenterLogic:PlayIdleMotion(context, cue.sourceId)
 			end
 		end, self:Rule("AVATAR_ATTACK_RETURN_SECONDS"))
@@ -474,7 +493,13 @@ script ExpeditionReplayCuePresenterLogic extends Logic
 		if context.transientTimerId > 0 then
 			_TimerService:ClearTimer(context.transientTimerId)
 		end
-		context.transientTimerId = _TimerService:SetTimerOnce(function() context.damageText.Text = "" end,
+		local replayGeneration = context.replayGeneration or 0
+		context.transientTimerId = _TimerService:SetTimerOnce(function()
+			-- Clears transient copy only for the replay that displayed it.
+			if self:IsReplayGenerationCurrent(context, replayGeneration) then
+				context.damageText.Text = ""
+			end
+		end,
 			self:Rule("DAMAGE_TEXT_SECONDS"))
 		self:ApplyHitReaction(context, cue.targetId, cue.sourceId)
 	end
@@ -482,6 +507,7 @@ script ExpeditionReplayCuePresenterLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void ApplyHitReaction(table context, string targetId, string sourceId)
 		-- Plays a local reaction while preserving attack and death state.
+		local replayGeneration = context.replayGeneration or 0
 		local target = _ExpeditionReplayMotionPresenterLogic:GetUnitEntity(context, targetId)
 		if not isvalid(target) then
 			return
@@ -505,11 +531,16 @@ script ExpeditionReplayCuePresenterLogic extends Logic
 				SpriteAnimClipPlayType.Onetime, self:Rule("HIT_PLAY_RATE"))
 		end
 		_TimerService:SetTimerOnce(function()
-			if isvalid(target) and context.deadUnits[targetId] ~= true
+			-- Restores motion only if the delayed hit reaction still belongs to this replay.
+			if self:IsReplayGenerationCurrent(context, replayGeneration)
+				and isvalid(target)
+				and context.deadUnits[targetId] ~= true
 				and context.unitMotionStates[targetId] == previousState then
 				if previousState == "WALK" then
 					_ExpeditionReplayMotionPresenterLogic:PlayWalkMotion(context, targetId)
-				else _ExpeditionReplayMotionPresenterLogic:PlayIdleMotion(context, targetId) end
+				else
+					_ExpeditionReplayMotionPresenterLogic:PlayIdleMotion(context, targetId)
+				end
 			end
 		end, self:Rule("HIT_RETURN_SECONDS"))
 		if not Environment:IsPublishedPlay() then
@@ -521,6 +552,7 @@ script ExpeditionReplayCuePresenterLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void ApplyDeathCue(table context, table cue)
 		-- Plays a single death state and hides the unit after its authored delay.
+		local replayGeneration = context.replayGeneration or 0
 		context.deadUnits[cue.unitId] = true
 		_ExpeditionReplayMotionPresenterLogic:ClearUnitMotionTimer(context, cue.unitId)
 		self:ClearDeathHideTimer(context, cue.unitId)
@@ -547,6 +579,10 @@ script ExpeditionReplayCuePresenterLogic extends Logic
 				SpriteAnimClipPlayType.Onetime, self:Rule("DEATH_PLAY_RATE"))
 		end
 		context.deathHideTimerIds[cue.unitId] = _TimerService:SetTimerOnce(function()
+			-- Ignores the hide callback after the replay has completed or been replaced.
+			if not self:IsReplayGenerationCurrent(context, replayGeneration) then
+				return
+			end
 			if context.deadUnits[cue.unitId] == true and isvalid(target) then
 				target.Enable = false
 			end

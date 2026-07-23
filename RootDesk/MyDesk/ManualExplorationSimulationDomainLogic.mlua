@@ -27,31 +27,31 @@ script ManualExplorationSimulationDomainLogic extends Logic
 			end
 			local target = _ManualExplorationEnvironmentDomainLogic:ChooseNpcNextNode(run, npc)
 			local result = nil
-		if npc.bossEngaged == true then
-			result = _ManualExplorationCommandDomainLogic:ApplyCommand(run,
+			if npc.bossEngaged == true then
+				result = _ManualExplorationCommandDomainLogic:ApplyCommand(run,
 				npc.partyId,
 				"RESOLVE_BOSS_TICK",
 				"",
 				graphSchemaVersion,
 				runRuleVersion,
 				runRulesVersion)
-		elseif target == "" then
-			result = _ManualExplorationCommandDomainLogic:ApplyCommand(run,
+			elseif target == "" then
+				result = _ManualExplorationCommandDomainLogic:ApplyCommand(run,
 				npc.partyId,
 				"WAIT",
 				"",
 				graphSchemaVersion,
 				runRuleVersion,
 				runRulesVersion)
-		else
-			result = _ManualExplorationCommandDomainLogic:ApplyCommand(run,
+			else
+				result = _ManualExplorationCommandDomainLogic:ApplyCommand(run,
 				npc.partyId,
 				"MOVE_PARTY",
 				target,
 				graphSchemaVersion,
 				runRuleVersion,
 				runRulesVersion)
-		end
+			end
 			if not result.ok then
 				run.stopReason = "SIMULATION_ERROR"
 				return { ok = false, code = result.code, run = run, stopReason = run.stopReason }

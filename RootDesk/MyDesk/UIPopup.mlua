@@ -1,139 +1,188 @@
 @Logic
 script UIPopup extends Logic
 
-	property TextComponent message = "3606e39d-32de-427e-8d23-b38af810a3b4"
+	property TextComponent Message = "3606e39d-32de-427e-8d23-b38af810a3b4"
 
-	property ButtonComponent btnOk = "94a274e4-4111-40f1-924d-c95a3a1f14d5"
+	property ButtonComponent OkButton = "94a274e4-4111-40f1-924d-c95a3a1f14d5"
 
-	property ButtonComponent btnCancel = "0f5de49b-2adc-409a-816d-15aa43df8e0d"
+	property ButtonComponent CancelButton = "0f5de49b-2adc-409a-816d-15aa43df8e0d"
 
-	property Entity popupGroup = "fb7a3b06-7026-4590-8efe-bb33416dd8f9"
+	property Entity PopupGroup = "fb7a3b06-7026-4590-8efe-bb33416dd8f9"
 
-	property Entity popup = "aa954759-0e39-430f-85fa-80bf2e5fe31d"
+	property Entity Popup = "aa954759-0e39-430f-85fa-80bf2e5fe31d"
 
-	property any onOk = nil
+	property any OnOkCallback = nil
 
-	property any onCancel = nil
+	property any OnCancelCallback = nil
 
-	property number duration = 0
+	property number Duration = 0
 
-	property number from = 0
+	property number StartScale = 0
 
-	property number to = 1
+	property number EndScale = 1
 
-	property boolean isOpen = false
+	property boolean IsOpen = false
 
-	property boolean isTweenPlaying = false
+	property boolean IsTweenPlaying = false
 
-	property number tweenEventId = 0
+	property number TweenTimerId = 0
 
-	property any okHandler = nil
+	property any OkHandler = nil
 
-	property any cancelHandler = nil
+	property any CancelHandler = nil
 
+	@ExecSpace("ClientOnly")
 	method void EnsurePresentationRules()
-		-- Ensures the presentation rules contract is loaded and valid before use.
-		if self.duration <= 0 then
-			self.duration = _ExpeditionPresentationRuleCatalogLogic:GetNumber("COMMON_POPUP_TWEEN_SECONDS")
+		-- Loads popup animation values once on the client before they are used.
+		if self.Duration <= 0 then
+			self.Duration = _ExpeditionPresentationRuleCatalogLogic:GetNumber("COMMON_POPUP_TWEEN_SECONDS")
 		end
-		if self.from <= 0 then
-			self.from = _ExpeditionPresentationRuleCatalogLogic:GetNumber("COMMON_POPUP_START_SCALE")
+		if self.StartScale <= 0 then
+			self.StartScale = _ExpeditionPresentationRuleCatalogLogic:GetNumber("COMMON_POPUP_START_SCALE")
 		end
 	end
 
+	@ExecSpace("ClientOnly")
 	method void Open(string message, any onOk, any onCancel)
-		-- Opens the owning client UI surface.
+		-- Opens the popup once and owns the two button subscriptions until it closes.
 		self:EnsurePresentationRules()
-		if self.isOpen == true then
+		if self.IsOpen == true or not isvalid(self.PopupGroup) then
 			return
 		end
-		self.isOpen = true
-		self.popupGroup.Enable = true
-		self.message.Text = message
-		self.onOk = onOk
-		self.onCancel = onCancel
-
-
-		self.okHandler = self.btnOk.Entity:ConnectEvent(ButtonClickEvent,self.OnClickOk)
-		self.cancelHandler = self.btnCancel.Entity:ConnectEvent(ButtonClickEvent,self.OnClickCancel)
+		self.IsOpen = true
+		self.PopupGroup.Enable = true
+		self.Message.Text = message
+		self.OnOkCallback = onOk
+		self.OnCancelCallback = onCancel
+		self.OkHandler = self.OkButton.Entity:ConnectEvent(ButtonClickEvent, self.OnClickOk)
+		self.CancelHandler = self.CancelButton.Entity:ConnectEvent(ButtonClickEvent, self.OnClickCancel)
 		self:StartTween(true)
 	end
 
+	@ExecSpace("ClientOnly")
 	method void OnClickOk()
-		-- Handles the click ok lifecycle or interaction event.
-		if self.isTweenPlaying == true then
+		-- Invokes the accepted action after the opening animation has completed.
+		if self.IsTweenPlaying == true then
 			return
 		end
-		if self.onOk ~= nil then
-			self.onOk()
-			self.onOk = nil
+		local callback = self.OnOkCallback
+		self.OnOkCallback = nil
+		if callback ~= nil then
+			callback()
 		end
 		self:Close()
 	end
 
+	@ExecSpace("ClientOnly")
 	method void OnClickCancel()
-		-- Handles the click cancel lifecycle or interaction event.
-		if self.isTweenPlaying == true then
+		-- Invokes the cancelled action after the opening animation has completed.
+		if self.IsTweenPlaying == true then
 			return
 		end
-		if self.onCancel ~= nil then
-			self.onCancel()
-			self.onCancel = nil
+		local callback = self.OnCancelCallback
+		self.OnCancelCallback = nil
+		if callback ~= nil then
+			callback()
 		end
 		self:Close()
 	end
 
+	@ExecSpace("ClientOnly")
 	method void Close()
-		-- Closes the owning client UI surface.
-		self.btnOk.Entity:DisconnectEvent(ButtonClickEvent,self.okHandler)
-		self.btnCancel.Entity:DisconnectEvent(ButtonClickEvent,self.cancelHandler)
+		-- Releases button subscriptions before starting the closing animation.
+		if self.IsOpen == false then
+			return
+		end
+		self:DisconnectButtonHandlers()
+		self.OnOkCallback = nil
+		self.OnCancelCallback = nil
 		self:StartTween(false)
 	end
 
-	method void StartTween(boolean open)
+	@ExecSpace("ClientOnly")
+	method void DisconnectButtonHandlers()
+		-- Disconnects each owned button handler at most once.
+		if self.OkHandler ~= nil and isvalid(self.OkButton) then
+			self.OkButton.Entity:DisconnectEvent(ButtonClickEvent, self.OkHandler)
+			self.OkHandler = nil
+		end
+		if self.CancelHandler ~= nil and isvalid(self.CancelButton) then
+			self.CancelButton.Entity:DisconnectEvent(ButtonClickEvent, self.CancelHandler)
+			self.CancelHandler = nil
+		end
+	end
 
-		-- Starts tween and records its owned runtime state.
-		local transform = self.popup.UITransformComponent
-		local canvasGroup = self.popupGroup.CanvasGroupComponent
+	@ExecSpace("ClientOnly")
+	method void ClearTweenTimer()
+		-- Stops the active tween timer and resets its ownership state.
+		if self.TweenTimerId > 0 then
+			_TimerService:ClearTimer(self.TweenTimerId)
+			self.TweenTimerId = 0
+		end
+		self.IsTweenPlaying = false
+	end
+
+	@ExecSpace("ClientOnly")
+	method void StartTween(boolean open)
+		-- Replaces any active tween with one animation for the requested popup state.
+		self:ClearTweenTimer()
+		if not isvalid(self.Popup) or not isvalid(self.PopupGroup) then
+			self.IsOpen = false
+			return
+		end
+		local transform = self.Popup.UITransformComponent
+		local canvasGroup = self.PopupGroup.CanvasGroupComponent
 		if open == true then
 			canvasGroup.GroupAlpha = 0
-			transform.UIScale = Vector3(self.from,self.from,1)
+			transform.UIScale = Vector3(self.StartScale, self.StartScale, 1)
 		else
-			transform.UIScale = Vector3(self.to,self.to,1)
+			transform.UIScale = Vector3(self.EndScale, self.EndScale, 1)
 		end
-		self.isTweenPlaying = true
+		self.IsTweenPlaying = true
 		local time = 0
-
-
 		local preTime = _UtilLogic.ElapsedSeconds
-
 		local tween = function()
 			local delta = _UtilLogic.ElapsedSeconds - preTime
 			time = time + delta
 			local timeValue = time
 			preTime = _UtilLogic.ElapsedSeconds
 
-			if time >= self.duration then
-				timeValue = self.duration
+			if time >= self.Duration then
+				timeValue = self.Duration
 				if open == false then
-					self.popupGroup.Enable = false
-					self.isOpen = false
+					self.PopupGroup.Enable = false
+					self.IsOpen = false
 				end
-				self.isTweenPlaying = false
-				_TimerService:ClearTimer(self.tweenEventId)
-
+				self:ClearTweenTimer()
 			end
 			if open == false then
-				timeValue = self.duration - timeValue
+				timeValue = self.Duration - timeValue
 			end
-			local tweenValue = _TweenLogic:Ease(self.from, self.to,
-				self.duration, EaseType.SineEaseIn, timeValue)
-			transform.UIScale = Vector3(tweenValue,tweenValue,1)
-			canvasGroup.GroupAlpha = timeValue / self.duration
+			local tweenValue = _TweenLogic:Ease(
+				self.StartScale,
+				self.EndScale,
+				self.Duration,
+				EaseType.SineEaseIn,
+				timeValue
+			)
+			transform.UIScale = Vector3(tweenValue, tweenValue, 1)
+			canvasGroup.GroupAlpha = timeValue / self.Duration
 		end
-		self.tweenEventId = _TimerService:SetTimerRepeat(tween,
+		self.TweenTimerId = _TimerService:SetTimerRepeat(tween,
 			1 / _ExpeditionPresentationRuleCatalogLogic:GetInteger("COMMON_UI_TWEEN_TICKS_PER_SECOND"))
+	end
 
+	@ExecSpace("ClientOnly")
+	method void OnEndPlay()
+		-- Releases popup-owned runtime resources without starting another animation.
+		self:DisconnectButtonHandlers()
+		self:ClearTweenTimer()
+		self.OnOkCallback = nil
+		self.OnCancelCallback = nil
+		self.IsOpen = false
+		if isvalid(self.PopupGroup) then
+			self.PopupGroup.Enable = false
+		end
 	end
 
 end

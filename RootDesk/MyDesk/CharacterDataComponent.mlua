@@ -291,7 +291,7 @@ script CharacterDataComponent extends Component
 		end
 		local capacity = self:ValidateRosterCapacity(1)
 		if not capacity.ok then
-		return { ok = false, code = capacity.code, mutated = false,
+			return { ok = false, code = capacity.code, mutated = false,
 			current = capacity.current or 0, capacity = capacity.capacity or 0 }
 		end
 		local character = _CharacterDomainLogic:SanitizeTransferCharacter(marketCharacter)
@@ -480,16 +480,16 @@ script CharacterDataComponent extends Component
 			if skillSlots[key] ~= "" then
 				table.insert(generalSkillIds, skillSlots[key])
 				local metadata = character.skillSlotMetadata ~= nil and character.skillSlotMetadata[key] or nil
-		local inheritedMaximum = _SkillGrowthRuleCatalogLogic:GetMaximumPowerScoreLevel("INHERITED_LEVEL")
+				local inheritedMaximum = _SkillGrowthRuleCatalogLogic:GetMaximumPowerScoreLevel("INHERITED_LEVEL")
 				local inheritedLevel = metadata ~= nil and math.max(0,
 					math.min(inheritedMaximum,
 					metadata.inheritedLevel or 0)) or 0
 				if inheritedLevel > 0 then
-			slotSkillScore += _SkillGrowthRuleCatalogLogic:GetPowerScore("INHERITED_LEVEL", tostring(inheritedLevel))
+					slotSkillScore += _SkillGrowthRuleCatalogLogic:GetPowerScore("INHERITED_LEVEL", tostring(inheritedLevel))
 				else
-			local definition = _SkillDefinitionCatalogLogic:GetSkill(skillSlots[key])
-			slotSkillScore += definition ~= nil and _SkillGrowthRuleCatalogLogic:GetPowerScore("SLOT_GRADE",
-				definition.grade) or 0
+					local definition = _SkillDefinitionCatalogLogic:GetSkill(skillSlots[key])
+					slotSkillScore += definition ~= nil and _SkillGrowthRuleCatalogLogic:GetPowerScore("SLOT_GRADE",
+					definition.grade) or 0
 				end
 			end
 		end

@@ -524,7 +524,7 @@ script CombatSkillCatalogLogic extends Logic
 		-- Returns skill at level for the current caller.
 		local normalizedUniqueId = self:NormalizeUniqueSkillId(skillId)
 		if normalizedUniqueId ~= "" then
-		local unique = _SkillDefinitionCatalogLogic:GetUniqueSkill(normalizedUniqueId)
+			local unique = _SkillDefinitionCatalogLogic:GetUniqueSkill(normalizedUniqueId)
 			return { id = unique.id,
 				name = unique.name,
 				grade = unique.generation_grade,
@@ -642,7 +642,7 @@ script CombatSkillCatalogLogic extends Logic
 		local basisPoints = self:RuntimeInteger("BASIS_POINTS")
 		for _, key in ipairs({ "value", "value_pp", "physical_pp", "magic_pp" }) do
 			if type(result[key]) == "number" then
-			result[key] = _FixedPointMathLogic:RoundHalfUp(
+				result[key] = _FixedPointMathLogic:RoundHalfUp(
 				result[key] * (basisPoints + effectBonusBp)) / basisPoints
 			end
 		end
@@ -662,7 +662,7 @@ script CombatSkillCatalogLogic extends Logic
 		self:EnsureModifierBuckets(snapshot)
 		snapshot.appliedPassiveSkillIds = {}
 		for _, skillId in ipairs(skillIds or {}) do
-		local skill = _SkillDefinitionCatalogLogic:GetSkill(skillId)
+			local skill = _SkillDefinitionCatalogLogic:GetSkill(skillId)
 			if skill ~= nil and skill.kind == "PASSIVE" then
 				local effectBonusBp = _PersonalityPolicyLogic:SkillHasTag(skill, "lucky") and luckySkillEffectBp or 0
 				for _, effect in ipairs(skill.effects or {}) do

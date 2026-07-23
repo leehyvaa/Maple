@@ -382,9 +382,13 @@ script SharedEndgameStorageLogic extends Logic
 				end
 			end
 		end
-		table.sort(rows,
-			function(a,
-			b) if a.power ~= b.power then return a.power < b.power end return a.snapshotId < b.snapshotId end)
+		table.sort(rows, function(a, b)
+			-- Orders lower-power snapshots first and uses the stable id as a tie breaker.
+			if a.power ~= b.power then
+				return a.power < b.power
+			end
+			return a.snapshotId < b.snapshotId
+		end)
 		local bounded = {}
 		local targetCount = math.min(math.max(1, math.min(limit, self.SnapshotQueryLimitMax)), #rows)
 		if targetCount == #rows then

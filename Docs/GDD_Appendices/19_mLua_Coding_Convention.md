@@ -42,21 +42,23 @@
 | 항목 | 현재 상태 | 목표 |
 |---|---:|---:|
 | mLua 파일 | 202개 | 기능 증가에 따라 변동 |
-| 총 코드 | 약 71,632줄 | 기능 증가에 따라 변동 |
+| 총 코드 | 약 72,118줄 | 기능 증가에 따라 변동 |
 | 파일명과 script명 일치 | 202/202 | 100% 유지 |
-| PascalCase method | 3,191/3,191 | 100% 유지 |
-| `@ExecSpace` 명시 | 약 95.7% | 경계 method 100% |
-| method 첫 줄 설명 | 3,191/3,191 | 100% 유지 |
+| PascalCase method | 3,187/3,187 | 100% 유지 |
+| `@ExecSpace` 명시 | 3,075/3,187, 약 96.5% | 경계 method 100% |
+| method 첫 줄 설명 | 3,187/3,187 | 100% 유지 |
 | 120자 초과 행 | 0개 | 0개 유지 |
 | 500줄 초과 파일 | 43개 | 새 책임 금지, 수정 시 분리 검토 |
+| 1000줄 / 1500줄 초과 파일 | 12개 / 2개 | 독립 책임이 확인될 때 점진 분리 |
+| 60줄 초과 method | 188개 | 수정 시 단계별 helper 분리 검토 |
 | `MyDesk` 루트의 mLua | 200개 | 새 파일 0개 |
 | `@Logic` / `@Component` | 185개 / 16개 | 새 책임은 수명 기준으로 선택 |
 | Maker build Error / Warning | 0 / 0 | 항상 0 |
-| Maker build Info | 2,636개 | 실제 결함과 분석 한계를 분류해 감소 |
+| Maker build Info | refresh 시점에 따라 변동 | 실제 결함과 분석 한계를 분류해 감소 |
 
-현재 코드는 역할 접미사, 서버 권위, Catalog/Application/Presenter 분리가 비교적 잘 되어 있습니다. method 설명, 긴 행, 압축문과 혼합 들여쓰기는 전수 정리했습니다. 다음 구조 개선 대상은 **폴더 구조, 독립 책임이 확인된 대형 파일과 빌드 진단 노이즈**입니다.
+현재 코드는 역할 접미사, 서버 권위, Catalog/Application/Presenter 분리가 비교적 잘 되어 있습니다. method 설명, 긴 행, 압축문과 혼합 들여쓰기, project property casing은 전수 정리했습니다. `ConnectEvent` 동적 callback도 캡처 값과 동작이 드러나는 여러 행 형태로 정리했습니다. 다음 구조 개선 대상은 **폴더 구조, 독립 책임이 확인된 대형 파일과 빌드 진단 노이즈**입니다.
 
-같은 시점의 Info 구성은 `LIA-1113` 2,223개, `LIA-1114` 190개, `LIA-1115` 223개이며 `LIA-1116`은 0개입니다. 앞의 세 종류는 cross-script·동적 table 분석 한계가 많지만, `LIA-1116` 같은 shadowing은 실제 코드 품질 문제로 취급합니다.
+Maker build Info 개수는 전체 refresh 여부와 Analyzer cache 상태에 따라 달라지므로 고정 품질 지표로 사용하지 않습니다. `LIA-1113`, `LIA-1114`, `LIA-1115`는 cross-script·동적 table 분석 한계가 많지만, `LIA-1116` 같은 shadowing은 실제 코드 품질 문제로 취급합니다.
 
 ---
 
@@ -267,7 +269,7 @@ return {
 
 ### 6.1 본문 첫 줄 설명
 
-모든 `method`와 동적 event callback은 본문 첫 줄에 영어 설명 주석을 둡니다. 주석을 method 선언 위에 두지 않습니다. 본문 첫 줄 위치는 MSW authoring 계약이며, 영어 사용은 프로젝트의 검색·AI 유지보수 일관성을 위한 선택입니다.
+모든 `method`는 본문 첫 줄에 영어 설명 주석을 둡니다. 주석을 method 선언 위에 두지 않습니다. 본문 첫 줄 위치는 MSW authoring 계약이며, 영어 사용은 프로젝트의 검색·AI 유지보수 일관성을 위한 선택입니다.
 
 ```lua
 @ExecSpace("ServerOnly")
@@ -285,6 +287,14 @@ end
 - 비직관적인 이유
 
 `-- Gets value.`처럼 이름을 반복하는 주석은 피합니다.
+
+주석은 코드를 동결하는 계약이 아닙니다. 새 요구나 더 나은 구조 때문에 구현을 바꿔야 한다면 다음 순서를 지킵니다.
+
+1. 현재 제품 요구와 권위·수명·오류 계약에 맞게 코드를 변경합니다.
+2. 변경된 코드의 실제 책임과 보장 사항을 기준으로 인접 주석을 갱신하거나 삭제합니다.
+3. 예전 구현을 설명하는 낡은 주석을 보존하기 위해 새 코드를 왜곡하지 않습니다.
+
+기존 주석의 문장 스타일만 통일하려는 대규모 변경은 하지 않습니다. 동적 event callback은 캡처 값, 지연 실행 또는 여러 부작용이 있을 때 짧은 설명을 두고, 단순 위임은 이름이 분명한 method callback을 우선합니다.
 
 ### 6.2 크기와 인수
 
@@ -457,6 +467,8 @@ end
 - 반복 Timer는 id를 저장하고 해제합니다.
 - Timer 생성 결과가 0이면 예약 실패로 처리하고 필요한 log·fallback을 남깁니다.
 - one-shot Timer도 소유 객체가 먼저 사라질 수 있으면 callback에서 validity를 확인합니다.
+- replay·요청처럼 이전 작업의 callback이 다음 작업에 섞일 수 있으면 generation 또는 request ID를 캡처해 최신 작업인지 확인합니다.
+- `ClearTimer`만으로 이미 실행 대기 중인 callback의 무효화를 보장한다고 가정하지 않습니다.
 - session timer를 raw `ElapsedSeconds` deadline에 고정하지 않습니다.
 
 ---
@@ -526,6 +538,8 @@ Presentation 계층은 권위 결과를 바꾸지 않습니다.
 - raw RUID를 feature code와 UI code에 분산하지 않습니다.
 - stable key는 배포 후 이름을 바꾸지 않습니다.
 - Catalog 반환 table은 호출자가 원본을 변경하지 못하게 복사합니다.
+- 여러 DataSet을 읽는 Catalog는 각 책임별 parser가 임시 결과를 반환하게 하고, 모든 검증이 성공한 뒤에만 공개 cache를 한 번에 교체합니다.
+- parser 분리는 기존 stable 오류 code와 정렬·중복·참조 검증을 보존해야 하며, 줄 수를 줄이기 위해 오류를 하나의 일반 code로 합치지 않습니다.
 
 ### 13.2 저장
 
@@ -533,6 +547,8 @@ Presentation 계층은 권위 결과를 바꾸지 않습니다.
 - load → cache → dirty → debounce/batch save 순서를 지킵니다.
 - load 실패 뒤 default 값으로 덮어쓰지 않습니다.
 - callback success key와 save generation을 함께 확인합니다.
+- `SetAndWait`, `DeleteAndWait` 같은 동기 API도 반환 code를 확인합니다.
+- 삭제의 `NotFound`처럼 계약상 멱등 성공으로 취급할 code만 명시적으로 허용하고, 나머지 실패에서는 보존 상태를 먼저 지우지 않습니다.
 - `clientActionId`와 stable operation ID로 mutation을 멱등 처리합니다.
 - 저장 payload 전체나 ProfileCode를 로그에 출력하지 않습니다.
 

@@ -234,82 +234,82 @@ script ExplorationSettlementApplicationLogic extends Logic
 				end
 				result = { ok = false, code = "AUTO_DISPATCH_SNAPSHOT_MISSING", mutated = false, job = job }
 			else
-			local rivalRoster = frozenSnapshot.rivalRoster or _AutoExplorationLogic:BuildLegacyNpcRivalRoster(job.seed)
-			local simulation = _AutoExplorationLogic:SimulateWithFrozenSnapshot(job.seed,
+				local rivalRoster = frozenSnapshot.rivalRoster or _AutoExplorationLogic:BuildLegacyNpcRivalRoster(job.seed)
+				local simulation = _AutoExplorationLogic:SimulateWithFrozenSnapshot(job.seed,
 				frozenSnapshot.combatants, job.directive, rivalRoster, job.dungeonId, frozenSnapshot)
-			if not simulation.ok then
-				job.state = "CLAIMABLE"
-				job.version = claimableVersion
-				while #(job.transitionTrace or {}) > transitionCount do
-					table.remove(job.transitionTrace)
-				end
-				result = { ok = false, code = simulation.code, mutated = false, job = job }
-			else
-				local run = { schemaVersion = 1, runId = job.jobId, seed = job.seed,
-				winner = simulation.winner, state = "FINISHED_UNCLAIMED",
-				rewardMode = job.rewardMode or "STANDARD", memberIds = job.snapshot.memberIds,
-				combatantSnapshots = frozenSnapshot.combatants,
-				combat = { status = "COMPLETE", endTick = simulation.run.turn }, autoSimulation = simulation }
-				local settled = _SettlementLogic:ResumeAll(run, resources, inventory, characters, history)
-				if not settled.ok then
+				if not simulation.ok then
 					job.state = "CLAIMABLE"
 					job.version = claimableVersion
 					while #(job.transitionTrace or {}) > transitionCount do
 						table.remove(job.transitionTrace)
 					end
-					if settled.code == "BLOCKED_USER_CHOICE" then
-						-- Preserve the idempotent XP/offer checkpoint so the player can resolve the choice, then retry.
-						result = { ok = false, code = settled.code, mutated = true, job = job }
-					else
-						-- Every other retryable failure must expose no partial rewards or terminal job transition.
-						_PersistenceUnitOfWorkLogic:Rollback(unitOfWork)
-						refreshed = pending:RefreshAutoExploration(squadId, jobId, DateTime.UtcNow.Elapsed)
-						local retryData = pending:GetData()
-						local retryJob = pending:GetAutoJobFromData(retryData, squadId)
-						result = { ok = false, code = settled.code, mutated = false, job = retryJob }
-					end
+					result = { ok = false, code = simulation.code, mutated = false, job = job }
 				else
-					local completedAtUtcMs = DateTime.UtcNow.Elapsed
-					job.dispatchSnapshot = frozenSnapshot
-					local archive = _AutoSnapshotRetentionLogic:Archive(owner, data, job, simulation, completedAtUtcMs)
-					job.dispatchSnapshot = nil
-					if not archive.ok then
+					local run = { schemaVersion = 1, runId = job.jobId, seed = job.seed,
+					winner = simulation.winner, state = "FINISHED_UNCLAIMED",
+					rewardMode = job.rewardMode or "STANDARD", memberIds = job.snapshot.memberIds,
+					combatantSnapshots = frozenSnapshot.combatants,
+					combat = { status = "COMPLETE", endTick = simulation.run.turn }, autoSimulation = simulation }
+					local settled = _SettlementLogic:ResumeAll(run, resources, inventory, characters, history)
+					if not settled.ok then
+						job.state = "CLAIMABLE"
+						job.version = claimableVersion
+						while #(job.transitionTrace or {}) > transitionCount do
+							table.remove(job.transitionTrace)
+						end
+						if settled.code == "BLOCKED_USER_CHOICE" then
+						-- Preserve the idempotent XP/offer checkpoint so the player can resolve the choice, then retry.
+							result = { ok = false, code = settled.code, mutated = true, job = job }
+						else
+						-- Every other retryable failure must expose no partial rewards or terminal job transition.
+							_PersistenceUnitOfWorkLogic:Rollback(unitOfWork)
+							refreshed = pending:RefreshAutoExploration(squadId, jobId, DateTime.UtcNow.Elapsed)
+							local retryData = pending:GetData()
+							local retryJob = pending:GetAutoJobFromData(retryData, squadId)
+							result = { ok = false, code = settled.code, mutated = false, job = retryJob }
+						end
+					else
+						local completedAtUtcMs = DateTime.UtcNow.Elapsed
+						job.dispatchSnapshot = frozenSnapshot
+						local archive = _AutoSnapshotRetentionLogic:Archive(owner, data, job, simulation, completedAtUtcMs)
+						job.dispatchSnapshot = nil
+						if not archive.ok then
 						-- Reward and progression mutations are still only staged, so an archive failure
 						-- rolls the whole settlement back to the claimable checkpoint.
-						_PersistenceUnitOfWorkLogic:Rollback(unitOfWork)
-						refreshed = pending:RefreshAutoExploration(squadId, jobId, DateTime.UtcNow.Elapsed)
-						local retryData = pending:GetData()
-						local retryJob = pending:GetAutoJobFromData(retryData, squadId)
-						result = { ok = false, code = archive.code, mutated = false, job = retryJob }
-					else
-						job.state = "SETTLEMENT"
-						job.version += 1
-						job.result = { status = "COMPLETE", code = settled.code,
-						signature = simulation.signature, traceCount = simulation.traceCount,
-						settlement = settled.settlement, report = archive.record.report or simulation.report,
-						snapshotStorageKey = archive.storageKey, snapshotPurgeAtUtcMs = archive.purgeAtUtcMs,
+							_PersistenceUnitOfWorkLogic:Rollback(unitOfWork)
+							refreshed = pending:RefreshAutoExploration(squadId, jobId, DateTime.UtcNow.Elapsed)
+							local retryData = pending:GetData()
+							local retryJob = pending:GetAutoJobFromData(retryData, squadId)
+							result = { ok = false, code = archive.code, mutated = false, job = retryJob }
+						else
+							job.state = "SETTLEMENT"
+							job.version += 1
+							job.result = { status = "COMPLETE", code = settled.code,
+							signature = simulation.signature, traceCount = simulation.traceCount,
+							settlement = settled.settlement, report = archive.record.report or simulation.report,
+							snapshotStorageKey = archive.storageKey, snapshotPurgeAtUtcMs = archive.purgeAtUtcMs,
 						-- Archive already projects replay data to JSON-safe values. Reusing that
 						-- projection keeps both persisted job data and the client replay payload valid.
-						replay = archive.record.replay or { schemaVersion = 1,
+							replay = archive.record.replay or { schemaVersion = 1,
 							dungeonId = job.dungeonId, dungeonName = job.dungeonName } }
-						table.insert(job.transitionTrace, { state = "SETTLEMENT", atUtcMs = completedAtUtcMs })
-						pending:MarkAppliedOperation(data, clientActionId)
-						data.dataVersion += 1
-						pending.PayloadJson = _HttpService:JSONEncode(data)
-						result = { ok = true, code = settled.code, mutated = true, job = job }
-						if (job.rewardMode or "STANDARD") ~= "PRACTICE" then
-							local resourceData = resources:GetData()
-							result.seasonPassXp = _SeasonPassEntitlementLogic:GrantSeasonXpState(resourceData,
-							"auto:" .. jobId,
-							_SeasonPassEntitlementLogic:GetRuleInteger("AUTO_EXPLORATION_SETTLEMENT_XP"),
-							DateTime.UtcNow.Elapsed)
-							if result.seasonPassXp.ok and result.seasonPassXp.mutated then
-								resources.PayloadJson = _HttpService:JSONEncode(resourceData)
+							table.insert(job.transitionTrace, { state = "SETTLEMENT", atUtcMs = completedAtUtcMs })
+							pending:MarkAppliedOperation(data, clientActionId)
+							data.dataVersion += 1
+							pending.PayloadJson = _HttpService:JSONEncode(data)
+							result = { ok = true, code = settled.code, mutated = true, job = job }
+							if (job.rewardMode or "STANDARD") ~= "PRACTICE" then
+								local resourceData = resources:GetData()
+								result.seasonPassXp = _SeasonPassEntitlementLogic:GrantSeasonXpState(resourceData,
+								"auto:" .. jobId,
+								_SeasonPassEntitlementLogic:GetRuleInteger("AUTO_EXPLORATION_SETTLEMENT_XP"),
+								DateTime.UtcNow.Elapsed)
+								if result.seasonPassXp.ok and result.seasonPassXp.mutated then
+									resources.PayloadJson = _HttpService:JSONEncode(resourceData)
+								end
 							end
 						end
 					end
 				end
-			end
 			end
 		end
 		if result ~= nil and result.ok and result.job ~= nil then

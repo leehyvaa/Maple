@@ -122,6 +122,216 @@ script ExplorationRuleCatalogLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method table ParseThemeRules(any themeData)
+		-- Parses theme values and their deterministic token-matching order.
+		local themes = {}
+		local themeMatchers = {}
+		local matcherOwners = {}
+		local themePriorities = {}
+		local themeFields = { "mobilityBp", "moveSupplyBase", "ambushBonusBp", "guardedAmbushBonusBp",
+			"restHealingBp", "traceBonusTurns", "actionMaxHpDamageBp", "postCombatSupplyCost",
+			"gimmickDifficultyBp", "failedGimmickRewardQualityBp", "fireEffectBp", "electricEffectBp", "iceEffectBp" }
+		for row = 1, themeData:GetRowCount() do
+			local enabled = self:ParseBoolean(themeData:GetCell(row, "enabled"))
+			if enabled == nil then
+				return nil
+			end
+			if enabled then
+				local themeId = self:Upper(themeData:GetCell(row, "themeId"))
+				local priority = tonumber(themeData:GetCell(row, "matchPriority"))
+				if themeId == "" or themes[themeId] ~= nil or priority == nil or priority ~= math.floor(priority)
+					or themePriorities[priority] then
+					return nil
+				end
+				themePriorities[priority] = true
+				local entry = {}
+				for _, field in ipairs(themeFields) do
+					local value = tonumber(themeData:GetCell(row, field))
+					if value == nil or value ~= math.floor(value) or value < 0 or value > 50000 then
+						return nil
+					end
+					entry[field] = value
+				end
+				themes[themeId] = entry
+				for _, token in ipairs(self:SplitPipe(themeData:GetCell(row, "matchTokens"))) do
+					if matcherOwners[token] ~= nil and matcherOwners[token] ~= themeId then
+						return nil
+					end
+					matcherOwners[token] = themeId
+					table.insert(themeMatchers, { token = token, themeId = themeId, priority = priority })
+				end
+			end
+		end
+		table.sort(themeMatchers, function(a, b)
+			return a.priority < b.priority
+		end)
+		for _, themeId in ipairs({ "DEFAULT", "FOREST", "LAVA", "RUINS", "SNOW", "GLACIER", "UNDERWATER" }) do
+			if themes[themeId] == nil then
+				return nil
+			end
+		end
+		return { Themes = themes, ThemeMatchers = themeMatchers }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ParseElementRules(any elementData)
+		-- Builds canonical element identifiers and validates every alias.
+		local elements = {}
+		local elementAliases = {}
+		local allowedThemeValueFields = { fireEffectBp = true, electricEffectBp = true, iceEffectBp = true }
+		for row = 1, elementData:GetRowCount() do
+			local enabled = self:ParseBoolean(elementData:GetCell(row, "enabled"))
+			if enabled == nil then
+				return nil
+			end
+			if enabled then
+				local elementId = self:Upper(elementData:GetCell(row, "elementId"))
+				local themeValueField = elementData:GetCell(row, "themeValueField") or ""
+				if elementId == "" or elements[elementId] ~= nil
+					or allowedThemeValueFields[themeValueField] ~= true then
+					return nil
+				end
+				elements[elementId] = { elementId = elementId, themeValueField = themeValueField }
+				elementAliases[elementId] = elementId
+				for _, alias in ipairs(self:SplitPipe(elementData:GetCell(row, "aliasesPipe"))) do
+					if elementAliases[alias] ~= nil then
+						return nil
+					end
+					elementAliases[alias] = elementId
+				end
+			end
+		end
+		for _, elementId in ipairs({ "FIRE", "ELECTRIC", "ICE" }) do
+			if elements[elementId] == nil then
+				return nil
+			end
+		end
+		return { Elements = elements, ElementAliases = elementAliases }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ParseTerrainRules(any terrainData)
+		-- Builds canonical terrain identifiers and movement costs.
+		local terrains = {}
+		local terrainAliases = {}
+		for row = 1, terrainData:GetRowCount() do
+			local enabled = self:ParseBoolean(terrainData:GetCell(row, "enabled"))
+			if enabled == nil then
+				return nil
+			end
+			if enabled then
+				local terrainId = self:Upper(terrainData:GetCell(row, "terrainId"))
+				local moveSupplyBase = tonumber(terrainData:GetCell(row, "moveSupplyBase"))
+				if terrainId == "" or terrains[terrainId] ~= nil or moveSupplyBase == nil
+					or moveSupplyBase < 0 or moveSupplyBase ~= math.floor(moveSupplyBase) then
+					return nil
+				end
+				terrains[terrainId] = { terrainId = terrainId, moveSupplyBase = moveSupplyBase }
+				terrainAliases[terrainId] = terrainId
+				for _, alias in ipairs(self:SplitPipe(terrainData:GetCell(row, "aliasesPipe"))) do
+					if terrainAliases[alias] ~= nil then
+						return nil
+					end
+					terrainAliases[alias] = terrainId
+				end
+			end
+		end
+		for _, terrainId in ipairs({ "SAFE", "ROUGH", "DESERT" }) do
+			if terrains[terrainId] == nil then
+				return nil
+			end
+		end
+		return { Terrains = terrains, TerrainAliases = terrainAliases }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ParseGradeRules(any gradeData, any contentThemeData, any dungeonCatalogData, table themes)
+		-- Validates grade progression and its references from content datasets.
+		local grades = {}
+		local gradeAliases = {}
+		local gradeSortOrders = {}
+		local gradeIntegerFields = { "portOpenTurn", "collapseTurn", "stage1RewardBp", "stage2RewardBp",
+			"stage3RewardBp", "farmingBaseReward", "requiredStat", "rareBaseChanceBp" }
+		for row = 1, gradeData:GetRowCount() do
+			local enabled = self:ParseBoolean(gradeData:GetCell(row, "enabled"))
+			if enabled == nil then
+				return nil
+			end
+			if enabled then
+				local gradeId = self:Upper(gradeData:GetCell(row, "gradeId"))
+				local sortOrder = tonumber(gradeData:GetCell(row, "sortOrder"))
+				if gradeId == "" or grades[gradeId] ~= nil or sortOrder == nil or sortOrder ~= math.floor(sortOrder)
+					or gradeSortOrders[sortOrder] then
+					return nil
+				end
+				gradeSortOrders[sortOrder] = true
+				local entry = { gradeId = gradeId, sortOrder = sortOrder }
+				for _, field in ipairs(gradeIntegerFields) do
+					local value = tonumber(gradeData:GetCell(row, field))
+					if value == nil or value < 0 or value ~= math.floor(value) then
+						return nil
+					end
+					entry[field] = value
+				end
+				grades[gradeId] = entry
+				gradeAliases[gradeId] = gradeId
+				for _, alias in ipairs(self:SplitPipe(gradeData:GetCell(row, "aliasesPipe"))) do
+					if gradeAliases[alias] ~= nil then
+						return nil
+					end
+					gradeAliases[alias] = gradeId
+				end
+			end
+		end
+		for _, gradeId in ipairs({ "LOWER", "MIDDLE", "UPPER", "HIGHEST" }) do
+			if grades[gradeId] == nil then
+				return nil
+			end
+		end
+		local previousGrade = nil
+		for _, gradeId in ipairs({ "LOWER", "MIDDLE", "UPPER", "HIGHEST" }) do
+			local current = grades[gradeId]
+			if previousGrade ~= nil and (current.sortOrder <= previousGrade.sortOrder
+				or current.portOpenTurn <= previousGrade.portOpenTurn
+				or current.collapseTurn <= previousGrade.collapseTurn
+				or current.farmingBaseReward <= previousGrade.farmingBaseReward
+				or current.requiredStat <= previousGrade.requiredStat
+				or current.rareBaseChanceBp <= previousGrade.rareBaseChanceBp) then
+				return nil
+			end
+			previousGrade = current
+		end
+		for row = 1, contentThemeData:GetRowCount() do
+			local enabled = contentThemeData:GetCell(row, "enabled")
+			if enabled ~= "true" and enabled ~= "false" then
+				return nil
+			end
+			if enabled == "true" then
+				local themeId = self:Upper(contentThemeData:GetCell(row, "themeId"))
+				if themeId == "" or themes[themeId] == nil then
+					return nil
+				end
+			end
+		end
+		for row = 1, dungeonCatalogData:GetRowCount() do
+			local enabled = dungeonCatalogData:GetCell(row, "enabled")
+			if enabled ~= "true" and enabled ~= "false" then
+				return nil
+			end
+			if enabled == "true" then
+				local gradeId = gradeAliases[self:Upper(dungeonCatalogData:GetCell(row, "grade"))]
+				local themeId = self:Upper(dungeonCatalogData:GetCell(row, "themeId"))
+				local gradeOrder = tonumber(dungeonCatalogData:GetCell(row, "gradeOrder"))
+				if gradeId == nil or themes[themeId] == nil or gradeOrder == nil
+					or gradeOrder ~= grades[gradeId].sortOrder then
+					return nil
+				end
+			end
+		end
+		return { Grades = grades, GradeAliases = gradeAliases }
+	end
+
+	@ExecSpace("ServerOnly")
 	method boolean EnsureLoaded()
 		-- Atomically parses and validates every exploration dataset before publishing it.
 		if self.IsReady and self.Themes ~= nil and self.NumberRules ~= nil then
@@ -149,193 +359,25 @@ script ExplorationRuleCatalogLogic extends Logic
 			return false
 		end
 
-		local themes = {}
-		local themeMatchers = {}
-		local matcherOwners = {}
-		local themePriorities = {}
-		local themeFields = { "mobilityBp", "moveSupplyBase", "ambushBonusBp", "guardedAmbushBonusBp",
-			"restHealingBp", "traceBonusTurns", "actionMaxHpDamageBp", "postCombatSupplyCost",
-			"gimmickDifficultyBp", "failedGimmickRewardQualityBp", "fireEffectBp", "electricEffectBp", "iceEffectBp" }
-		for row = 1, themeData:GetRowCount() do
-			local enabled = self:ParseBoolean(themeData:GetCell(row, "enabled"))
-			if enabled == nil then
-				return false
-			end
-			if enabled then
-				local themeId = self:Upper(themeData:GetCell(row, "themeId"))
-				local priority = tonumber(themeData:GetCell(row, "matchPriority"))
-				if themeId == "" or themes[themeId] ~= nil or priority == nil or priority ~= math.floor(priority)
-					or themePriorities[priority] then
-					return false
-				end
-				themePriorities[priority] = true
-				local entry = {}
-				for _, field in ipairs(themeFields) do
-					local value = tonumber(themeData:GetCell(row, field))
-					if value == nil or value ~= math.floor(value) or value < 0 or value > 50000 then
-						return false
-					end
-					entry[field] = value
-				end
-				themes[themeId] = entry
-				for _, token in ipairs(self:SplitPipe(themeData:GetCell(row, "matchTokens"))) do
-					if matcherOwners[token] ~= nil and matcherOwners[token] ~= themeId then
-						return false
-					end
-					matcherOwners[token] = themeId
-					table.insert(themeMatchers, { token = token, themeId = themeId, priority = priority })
-				end
-			end
+		local themeResult = self:ParseThemeRules(themeData)
+		local elementResult = self:ParseElementRules(elementData)
+		local terrainResult = self:ParseTerrainRules(terrainData)
+		if themeResult == nil or elementResult == nil or terrainResult == nil then
+			return false
 		end
-		table.sort(themeMatchers, function(a, b) return a.priority < b.priority end)
-		for _, themeId in ipairs({ "DEFAULT", "FOREST", "LAVA", "RUINS", "SNOW", "GLACIER", "UNDERWATER" }) do
-			if themes[themeId] == nil then
-				return false
-			end
-		end
+		local themes = themeResult.Themes
+		local themeMatchers = themeResult.ThemeMatchers
+		local elements = elementResult.Elements
+		local elementAliases = elementResult.ElementAliases
+		local terrains = terrainResult.Terrains
+		local terrainAliases = terrainResult.TerrainAliases
 
-		local elements = {}
-		local elementAliases = {}
-		local allowedThemeValueFields = { fireEffectBp = true, electricEffectBp = true, iceEffectBp = true }
-		for row = 1, elementData:GetRowCount() do
-			local enabled = self:ParseBoolean(elementData:GetCell(row, "enabled"))
-			if enabled == nil then
-				return false
-			end
-			if enabled then
-				local elementId = self:Upper(elementData:GetCell(row, "elementId"))
-				local themeValueField = elementData:GetCell(row, "themeValueField") or ""
-				if elementId == "" or elements[elementId] ~= nil
-					or allowedThemeValueFields[themeValueField] ~= true then
-					return false
-				end
-				elements[elementId] = { elementId = elementId, themeValueField = themeValueField }
-				elementAliases[elementId] = elementId
-				for _, alias in ipairs(self:SplitPipe(elementData:GetCell(row, "aliasesPipe"))) do
-					if elementAliases[alias] ~= nil then
-						return false
-					end
-					elementAliases[alias] = elementId
-				end
-			end
+		local gradeResult = self:ParseGradeRules(gradeData, contentThemeData, dungeonCatalogData, themes)
+		if gradeResult == nil then
+			return false
 		end
-		for _, elementId in ipairs({ "FIRE", "ELECTRIC", "ICE" }) do
-			if elements[elementId] == nil then
-				return false
-			end
-		end
-
-		local terrains = {}
-		local terrainAliases = {}
-		for row = 1, terrainData:GetRowCount() do
-			local enabled = self:ParseBoolean(terrainData:GetCell(row, "enabled"))
-			if enabled == nil then
-				return false
-			end
-			if enabled then
-				local terrainId = self:Upper(terrainData:GetCell(row, "terrainId"))
-				local moveSupplyBase = tonumber(terrainData:GetCell(row, "moveSupplyBase"))
-				if terrainId == "" or terrains[terrainId] ~= nil or moveSupplyBase == nil
-					or moveSupplyBase < 0 or moveSupplyBase ~= math.floor(moveSupplyBase) then
-					return false
-				end
-				terrains[terrainId] = { terrainId = terrainId, moveSupplyBase = moveSupplyBase }
-				terrainAliases[terrainId] = terrainId
-				for _, alias in ipairs(self:SplitPipe(terrainData:GetCell(row, "aliasesPipe"))) do
-					if terrainAliases[alias] ~= nil then
-						return false
-					end
-					terrainAliases[alias] = terrainId
-				end
-			end
-		end
-		for _, terrainId in ipairs({ "SAFE", "ROUGH", "DESERT" }) do
-			if terrains[terrainId] == nil then
-				return false
-			end
-		end
-
-		local grades = {}
-		local gradeAliases = {}
-		local gradeSortOrders = {}
-		local gradeIntegerFields = { "portOpenTurn", "collapseTurn", "stage1RewardBp", "stage2RewardBp",
-			"stage3RewardBp", "farmingBaseReward", "requiredStat", "rareBaseChanceBp" }
-		for row = 1, gradeData:GetRowCount() do
-			local enabled = self:ParseBoolean(gradeData:GetCell(row, "enabled"))
-			if enabled == nil then
-				return false
-			end
-			if enabled then
-				local gradeId = self:Upper(gradeData:GetCell(row, "gradeId"))
-				local sortOrder = tonumber(gradeData:GetCell(row, "sortOrder"))
-				if gradeId == "" or grades[gradeId] ~= nil or sortOrder == nil or sortOrder ~= math.floor(sortOrder)
-					or gradeSortOrders[sortOrder] then
-					return false
-				end
-				gradeSortOrders[sortOrder] = true
-				local entry = { gradeId = gradeId, sortOrder = sortOrder }
-				for _, field in ipairs(gradeIntegerFields) do
-					local value = tonumber(gradeData:GetCell(row, field))
-					if value == nil or value < 0 or value ~= math.floor(value) then
-						return false
-					end
-					entry[field] = value
-				end
-				grades[gradeId] = entry
-				gradeAliases[gradeId] = gradeId
-				for _, alias in ipairs(self:SplitPipe(gradeData:GetCell(row, "aliasesPipe"))) do
-					if gradeAliases[alias] ~= nil then
-						return false
-					end
-					gradeAliases[alias] = gradeId
-				end
-			end
-		end
-		for _, gradeId in ipairs({ "LOWER", "MIDDLE", "UPPER", "HIGHEST" }) do
-			if grades[gradeId] == nil then
-				return false
-			end
-		end
-		local previousGrade = nil
-		for _, gradeId in ipairs({ "LOWER", "MIDDLE", "UPPER", "HIGHEST" }) do
-			local current = grades[gradeId]
-			if previousGrade ~= nil and (current.sortOrder <= previousGrade.sortOrder
-				or current.portOpenTurn <= previousGrade.portOpenTurn
-				or current.collapseTurn <= previousGrade.collapseTurn
-				or current.farmingBaseReward <= previousGrade.farmingBaseReward
-				or current.requiredStat <= previousGrade.requiredStat
-				or current.rareBaseChanceBp <= previousGrade.rareBaseChanceBp) then
-				return false
-			end
-			previousGrade = current
-		end
-		for row = 1, contentThemeData:GetRowCount() do
-			local enabled = contentThemeData:GetCell(row, "enabled")
-			if enabled ~= "true" and enabled ~= "false" then
-				return false
-			end
-			if enabled == "true" then
-				local themeId = self:Upper(contentThemeData:GetCell(row, "themeId"))
-				if themeId == "" or themes[themeId] == nil then
-					return false
-				end
-			end
-		end
-		for row = 1, dungeonCatalogData:GetRowCount() do
-			local enabled = dungeonCatalogData:GetCell(row, "enabled")
-			if enabled ~= "true" and enabled ~= "false" then
-				return false
-			end
-			if enabled == "true" then
-				local gradeId = gradeAliases[self:Upper(dungeonCatalogData:GetCell(row, "grade"))]
-				local themeId = self:Upper(dungeonCatalogData:GetCell(row, "themeId"))
-				local gradeOrder = tonumber(dungeonCatalogData:GetCell(row, "gradeOrder"))
-				if gradeId == nil or themes[themeId] == nil or gradeOrder == nil
-					or gradeOrder ~= grades[gradeId].sortOrder then
-					return false
-				end
-			end
-		end
+		local grades = gradeResult.Grades
+		local gradeAliases = gradeResult.GradeAliases
 
 		local exhaustionBands = {}
 		local exhaustionThresholds = {}
@@ -817,7 +859,7 @@ script ExplorationRuleCatalogLogic extends Logic
 				return false
 			end
 			table.sort(bands, function(a, b) return a.minStat < b.minStat end)
-		local previousMinimum = -math.huge
+			local previousMinimum = -math.huge
 			for _, entry in ipairs(bands) do
 				if entry.minStat <= previousMinimum then
 					return false
@@ -943,8 +985,8 @@ script ExplorationRuleCatalogLogic extends Logic
 			if math.max(0, count) >= entry.minimumCount then
 				selected = entry
 			else
-			break
-		end
+				break
+			end
 		end
 		local result = self:Copy(selected)
 		result.minimumCount = nil
@@ -1037,8 +1079,8 @@ script ExplorationRuleCatalogLogic extends Logic
 			if statValue >= entry.minStat then
 				selected = entry.numericValue
 			else
-			break
-		end
+				break
+			end
 		end
 		return selected
 	end

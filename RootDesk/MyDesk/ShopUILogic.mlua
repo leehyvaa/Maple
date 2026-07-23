@@ -111,26 +111,41 @@ script ShopUILogic extends Logic
 		self.QuantityTextEntity = _EntityService:GetEntityByPath("/ui/ShopUI/ScreenRoot/Window/BottomBar/QuantityText")
 		self.Handlers.close = self.CloseButton.Entity:ConnectEvent(ButtonClickEvent, self.Close)
 		self.Handlers.refresh = self.RefreshButton.Entity:ConnectEvent(ButtonClickEvent, self.Refresh)
-		self.Handlers.cash = self.CashTabButton.Entity:ConnectEvent(ButtonClickEvent, function() self:SetCategory("CASH") end)
+		self.Handlers.cash = self.CashTabButton.Entity:ConnectEvent(ButtonClickEvent, function()
+			-- Selects the shop category assigned to this tab.
+			self:SetCategory("CASH")
+		end)
 		self.Handlers.supply = self.SupplyTabButton.Entity:ConnectEvent(ButtonClickEvent,
-			function() self:SetCategory("SUPPLY") end)
+			function()
+				-- Invokes SetCategory with the value captured for this button.
+				self:SetCategory("SUPPLY")
+			end)
 		self.Handlers.previous = self.PreviousPageButton.Entity:ConnectEvent(ButtonClickEvent, self.PreviousPage)
 		self.Handlers.next = self.NextPageButton.Entity:ConnectEvent(ButtonClickEvent, self.NextPage)
 		self.Handlers.purchase = self.PurchaseButton.Entity:ConnectEvent(ButtonClickEvent, self.PurchaseSelected)
 		if isvalid(self.QuantityMinusEntity) then
 			self.Handlers.quantityMinus = self.QuantityMinusEntity:ConnectEvent(ButtonClickEvent,
-				function() self:AdjustQuantity(-1) end)
+				function()
+					-- Invokes AdjustQuantity with the value captured for this button.
+					self:AdjustQuantity(-1)
+				end)
 		end
 		if isvalid(self.QuantityPlusEntity) then
 			self.Handlers.quantityPlus = self.QuantityPlusEntity:ConnectEvent(ButtonClickEvent,
-				function() self:AdjustQuantity(1) end)
+				function()
+					-- Invokes AdjustQuantity with the value captured for this button.
+					self:AdjustQuantity(1)
+				end)
 		end
 		self.Handlers.products = {}
 		for index = 1, 6 do
 			local productIndex = index
 			local button = self:GetProductButton(index)
 			self.Handlers.products[index] = button.Entity:ConnectEvent(ButtonClickEvent,
-				function() self:SelectProduct(productIndex) end)
+				function()
+					-- Invokes SelectProduct with the value captured for this button.
+					self:SelectProduct(productIndex)
+				end)
 		end
 	end
 
