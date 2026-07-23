@@ -21,6 +21,12 @@ script ManualExplorationMapPresenterLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void RenderNodes(table nodeDTOs)
+		-- Clear the full authored pool first so previously revealed nodes cannot survive a fog-of-war refresh.
+		for index = 1, 59 do
+			local pooled = _EntityService:GetEntityByPath("/ui/ManualExplorationUI/ScreenRoot/Window/MapPanel/NodeLayer/N"
+				.. string.format("%02d", index))
+			if isvalid(pooled) then pooled.Enable = false end
+		end
 		for _, dto in ipairs(nodeDTOs or {}) do
 			local nodePath = "/ui/ManualExplorationUI/ScreenRoot/Window/MapPanel/NodeLayer/" .. dto.key
 			local node = _EntityService:GetEntityByPath(nodePath)
@@ -50,6 +56,12 @@ script ManualExplorationMapPresenterLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void RenderEdges(table edgeDTOs)
+		-- Hidden topology must be disabled even when it is absent from the current server projection.
+		for index = 1, 120 do
+			local pooled = _EntityService:GetEntityByPath("/ui/ManualExplorationUI/ScreenRoot/Window/MapPanel/EdgeLayer/Edge"
+				.. string.format("%02d", index))
+			if isvalid(pooled) then pooled.Enable = false end
+		end
 		for _, dto in ipairs(edgeDTOs or {}) do
 			local segment = _EntityService:GetEntityByPath("/ui/ManualExplorationUI/ScreenRoot/Window/MapPanel/EdgeLayer/" .. dto.key)
 			if isvalid(segment) then

@@ -47,26 +47,13 @@ script ManualExplorationPartyDomainLogic extends Logic
 		-- Implements the ScoutNearby responsibility behind the manual exploration facade.
 		local radius = self:GetPartyVisionRadius(run, party)
 		party.visionRadius = radius
-		local queue = { { nodeId = party.nodeId, distance = 0 } }
-		local seen = { [party.nodeId] = true }
-		local cursor = 1
-		while cursor <= #queue do
-			local item = queue[cursor]
-			local node = _ExplorationRunQueryLogic:GetNodeForRun(run, item.nodeId)
-			if node ~= nil then
-				party.discoveredNodeTypes[item.nodeId] = node.nodeType or "UNKNOWN"
-				if node.nodeType == "PORT" then party.knownPortNodes[item.nodeId] = true end
-			end
-			if item.distance < radius then
-				for _, neighbor in ipairs(_ExplorationRunQueryLogic:GetRunNeighbors(run, item.nodeId)) do
-					if seen[neighbor] ~= true then
-						seen[neighbor] = true
-						table.insert(queue, { nodeId = neighbor, distance = item.distance + 1 })
-					end
-				end
-			end
-			cursor += 1
+		-- Manual exploration never identifies an unvisited node type, regardless of vision radius.
+		local currentNode = _ExplorationRunQueryLogic:GetNodeForRun(run, party.nodeId)
+		if currentNode ~= nil then
+			party.discoveredNodeTypes[party.nodeId] = currentNode.nodeType or "UNKNOWN"
+			if currentNode.nodeType == "PORT" then party.knownPortNodes[party.nodeId] = true end
 		end
+		party.lastTraceIntel = nil
 		local traces = run.traces ~= nil and run.traces[party.nodeId] or nil
 		if traces ~= nil then
 			for _, trace in ipairs(traces) do

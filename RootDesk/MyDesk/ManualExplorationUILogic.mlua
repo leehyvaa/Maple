@@ -153,6 +153,8 @@ script ManualExplorationUILogic extends Logic
 
 	property any PendingRivalOrigins = nil
 
+	property string LastTraceNoticeKey = ""
+
 	property integer ActivityTimerId = 0
 
 	property integer MiniGameTimerId = 0
@@ -649,7 +651,7 @@ script ManualExplorationUILogic extends Logic
 		_ManualExplorationMapPresenterLogic:ApplyHeader(header, self.TitleText, self.StatusText, self.GaugeText)
 		self:RenderContextActions(header.currentNodeType)
 		if self.MarkerTimerId == 0 and isvalid(self.PartyMarker) then
-			self.PartyMarker.UITransformComponent.anchoredPosition = self:GetNodePosition(party.nodeId)
+			self:ApplyMapCamera(self:GetNodePosition(party.nodeId))
 		end
 		local moveSet = {}
 		for _, nodeId in ipairs(self.MoveTargets) do moveSet[nodeId] = true end
@@ -657,6 +659,7 @@ script ManualExplorationUILogic extends Logic
 		_ManualExplorationMapPresenterLogic:RenderNodes(nodeDTOs)
 		self:RenderConnectedEdges(party.nodeId, moveSet)
 		self:RenderRivalParties()
+		self:RenderTraceIntel(party)
 		self:RenderSquadEncounter(party)
 		log("DE-MANUAL NODE_INPUT_READY current=" .. party.nodeId .. " type=" .. tostring(self.Manual.currentNodeType) .. " targets=" .. table.concat(self.MoveTargets, ","))
 	end
@@ -711,6 +714,39 @@ script ManualExplorationUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method Vector2 GetNodePosition(string nodeId)
 		return _ManualExplorationMapViewPolicyLogic:GetNodePosition(self.Manual, nodeId)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ApplyMapCamera(Vector2 focusPosition)
+		-- The map layers move opposite the focused squad while the player marker remains centered.
+		local offset = Vector2(-focusPosition.x, -focusPosition.y)
+		local layerNames = { "EdgeLayer", "NodeLayer", "RivalLayer" }
+		for _, layerName in ipairs(layerNames) do
+			local layer = _EntityService:GetEntityByPath("/ui/ManualExplorationUI/ScreenRoot/Window/MapPanel/" .. layerName)
+			if isvalid(layer) then layer.UITransformComponent.anchoredPosition = offset end
+		end
+		if isvalid(self.PartyMarker) then self.PartyMarker.UITransformComponent.anchoredPosition = Vector2(0, 0) end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RenderTraceIntel(table party)
+		-- Trace intel is presented as text only; it never creates a rival marker.
+		local intel = party ~= nil and party.traceIntel or nil
+		if intel == nil or intel.kind ~= "TRACE" then return end
+		local message = "[흔적] 다른 탐험대의 흔적을 발견했습니다."
+		if intel.tier == "APPROXIMATE_AGE" then
+			message = "[흔적] 약 " .. tostring(intel.age or 0) .. "턴 전의 탐험대 흔적입니다."
+		elseif intel.tier == "EXACT_AGE_AND_DIRECTION" or intel.tier == "DIRECTION_AGE_AND_INJURY" then
+			message = "[흔적] " .. tostring(intel.age or 0) .. "턴 전 · "
+				.. tostring(intel.fromNodeId or "?") .. " → " .. tostring(intel.toNodeId or "?")
+			if intel.injuryVisible == true then message = message .. " · 부상 흔적 식별" end
+		end
+		if isvalid(self.RivalSummaryText) then self.RivalSummaryText.Text = message end
+		if self.LastTraceNoticeKey ~= tostring(intel.noticeKey or "") then
+			self.LastTraceNoticeKey = tostring(intel.noticeKey or "")
+			log("DE-MANUAL TRACE_NOTICE tier=" .. tostring(intel.tier)
+				.. " age=" .. tostring(intel.age or -1))
+		end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -869,7 +905,7 @@ script ManualExplorationUILogic extends Logic
 		if self.MarkerTimerId > 0 then _TimerService:ClearTimer(self.MarkerTimerId) end
 		local fromPosition = self:GetNodePosition(fromNodeId)
 		local toPosition = self:GetNodePosition(toNodeId)
-		self.PartyMarker.UITransformComponent.anchoredPosition = fromPosition
+		self:ApplyMapCamera(fromPosition)
 		self:PlayAvatarAction(self:GetPartyMarkerAvatar(), "walk1", "walk1", SpriteAnimClipPlayType.Loop,
 			_ManualExplorationPresentationCatalogLogic:GetNumber("PARTY_MARKER_WALK_PLAY_RATE"))
 		local startedAt = _UtilLogic.ElapsedSeconds
@@ -877,9 +913,10 @@ script ManualExplorationUILogic extends Logic
 		self.MarkerTimerId = _TimerService:SetTimerRepeat(function()
 			local progress = math.min(1, (_UtilLogic.ElapsedSeconds - startedAt) / moveSeconds)
 			local eased = progress * progress * (3 - 2 * progress)
-			self.PartyMarker.UITransformComponent.anchoredPosition = Vector2(
+			local focusPosition = Vector2(
 				fromPosition.x + (toPosition.x - fromPosition.x) * eased,
 				fromPosition.y + (toPosition.y - fromPosition.y) * eased)
+			self:ApplyMapCamera(focusPosition)
 			if progress >= 1 then
 				_TimerService:ClearTimer(self.MarkerTimerId)
 				self.MarkerTimerId = 0
@@ -890,7 +927,7 @@ script ManualExplorationUILogic extends Logic
 				if result ~= nil then self:PresentCommandResult(result, _HttpService:JSONEncode(result)) end
 			end
 		end, _ManualExplorationPresentationCatalogLogic:GetSharedMotionTickSeconds(), 0)
-		log("DE-MANUAL MARKER_MOVE from=" .. fromNodeId .. " to=" .. toNodeId)
+		log("DE-MANUAL CAMERA_FOLLOW from=" .. fromNodeId .. " to=" .. toNodeId)
 	end
 
 	@ExecSpace("ClientOnly")

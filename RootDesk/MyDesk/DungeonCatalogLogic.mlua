@@ -71,6 +71,157 @@ script DungeonCatalogLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method void AddRuntimeExplorationNodes(table nodesById, table adjacency, table presentationNodes)
+		-- Expands the canonical 21-node authoring seed into the production 59-node exploration pool.
+		local templates = {
+			{ nodeType = "MONSTER", encounterId = "E_MONSTER", resourceSiteKind = "NONE", restDistance = 0 },
+			{ nodeType = "FARMING", encounterId = "E_FARM", resourceSiteKind = "ORE", restDistance = 0 },
+			{ nodeType = "EVENT", encounterId = "E_EVENT", resourceSiteKind = "NONE", restDistance = 0 },
+			{ nodeType = "MONSTER", encounterId = "E_MONSTER", resourceSiteKind = "NONE", restDistance = 0 },
+			{ nodeType = "PORT", encounterId = "E_PORT", resourceSiteKind = "NONE", restDistance = 1 },
+			{ nodeType = "ELITE", encounterId = "E_ELITE", resourceSiteKind = "NONE", restDistance = 0 }
+		}
+		for nodeNumber = 22, 59 do
+			local nodeId = "N" .. string.format("%02d", nodeNumber)
+			local template = templates[((nodeNumber - 22) % #templates) + 1]
+			nodesById[nodeId] = { nodeId = nodeId, nodeType = template.nodeType, x = 0, y = 0,
+				restDistance = template.restDistance, startSlot = 0, encounterId = template.encounterId,
+				presentationOrder = nodeNumber, presentationKey = nodeId,
+				resourceSiteKind = template.resourceSiteKind, hiddenBossAnchor = false,
+				deterministicSalt = 100000 + nodeNumber }
+			adjacency[nodeId] = {}
+			table.insert(presentationNodes, { nodeId = nodeId, presentationOrder = nodeNumber, presentationKey = nodeId })
+		end
+
+		local startPositions = {
+			N01 = { x = -1450, y = 650 }, N02 = { x = -500, y = 850 },
+			N03 = { x = 500, y = 850 }, N04 = { x = 1450, y = 650 },
+			N05 = { x = 1450, y = -650 }, N06 = { x = 500, y = -850 },
+			N07 = { x = -500, y = -850 }, N08 = { x = -1450, y = -650 }
+		}
+		for nodeId, position in pairs(startPositions) do
+			nodesById[nodeId].x = position.x
+			nodesById[nodeId].y = position.y
+		end
+
+		local interiorIds = {}
+		for nodeNumber = 9, 19 do table.insert(interiorIds, "N" .. string.format("%02d", nodeNumber)) end
+		for nodeNumber = 22, 59 do table.insert(interiorIds, "N" .. string.format("%02d", nodeNumber)) end
+		for index, nodeId in ipairs(interiorIds) do
+			local column = (index - 1) % 10
+			local row = math.floor((index - 1) / 10)
+			nodesById[nodeId].x = -1170 + column * 260
+			nodesById[nodeId].y = 460 - row * 230
+		end
+		nodesById["N20"].x = 1170
+		nodesById["N20"].y = 0
+		nodesById["N21"].x = 1450
+		nodesById["N21"].y = 0
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer AppendRuntimeGraphEdge(table graph, string fromNodeId, string toNodeId, integer edgeIndex)
+		local edgeId = "RUNTIME_EDGE_" .. string.format("%02d", edgeIndex)
+		local presentationKey = "Edge" .. string.format("%02d", edgeIndex)
+		local edge = { edgeId = edgeId, fromNodeId = fromNodeId, toNodeId = toNodeId,
+			cost = 1, closeable = true, presentationOrder = edgeIndex, presentationKey = presentationKey }
+		table.insert(graph.edgeOrder, edge)
+		table.insert(graph.presentationEdges, { edgeId = edgeId, fromNodeId = fromNodeId,
+			toNodeId = toNodeId, presentationOrder = edgeIndex, presentationKey = presentationKey })
+		table.insert(graph.adjacency[fromNodeId], toNodeId)
+		table.insert(graph.adjacency[toNodeId], fromNodeId)
+		return edgeIndex + 1
+	end
+
+	@ExecSpace("ServerOnly")
+	method void RebuildRuntimeGraph(table graph, integer targetNodeCount)
+		local partyCount = graph.partyCount
+		local interiorCount = targetNodeCount - partyCount - 1
+		local gridCount = interiorCount - 1
+		local candidateIds = {}
+		for nodeNumber = 9, 19 do table.insert(candidateIds, "N" .. string.format("%02d", nodeNumber)) end
+		for nodeNumber = 22, 59 do table.insert(candidateIds, "N" .. string.format("%02d", nodeNumber)) end
+
+		graph.activeNodes = { schemaVersion = 1 }
+		graph.nodeOrder = {}
+		graph.startOrder = {}
+		graph.adjacency = { schemaVersion = 1 }
+		graph.edgeOrder = {}
+		graph.presentationNodes = {}
+		graph.presentationEdges = {}
+		graph.hiddenBossNodeId = "N20"
+		graph.bossNodeId = "N21"
+
+		for startIndex = 1, partyCount do
+			local startId = "N" .. string.format("%02d", startIndex)
+			table.insert(graph.startOrder, startId)
+			table.insert(graph.nodeOrder, startId)
+		end
+		for index = 1, gridCount do table.insert(graph.nodeOrder, candidateIds[index]) end
+		table.insert(graph.nodeOrder, graph.hiddenBossNodeId)
+		table.insert(graph.nodeOrder, graph.bossNodeId)
+		table.sort(graph.nodeOrder, function(a, b)
+			return self.NodesById[a].presentationOrder < self.NodesById[b].presentationOrder
+		end)
+		for _, nodeId in ipairs(graph.nodeOrder) do
+			graph.activeNodes[nodeId] = true
+			graph.adjacency[nodeId] = {}
+			local node = self.NodesById[nodeId]
+			table.insert(graph.presentationNodes, { nodeId = nodeId,
+				presentationOrder = node.presentationOrder, presentationKey = node.presentationKey })
+		end
+
+		local edgeIndex = 1
+		for index = 1, gridCount do
+			local column = (index - 1) % 10
+			if column < 9 and index + 1 <= gridCount then
+				edgeIndex = self:AppendRuntimeGraphEdge(graph, candidateIds[index], candidateIds[index + 1], edgeIndex)
+			end
+			if index + 10 <= gridCount then
+				edgeIndex = self:AppendRuntimeGraphEdge(graph, candidateIds[index], candidateIds[index + 10], edgeIndex)
+			end
+		end
+		for startIndex = 1, partyCount do
+			local candidateIndex = math.floor((startIndex - 1) * math.max(1, gridCount - 1)
+				/ math.max(1, partyCount - 1)) + 1
+			edgeIndex = self:AppendRuntimeGraphEdge(graph, graph.startOrder[startIndex],
+				candidateIds[candidateIndex], edgeIndex)
+		end
+		edgeIndex = self:AppendRuntimeGraphEdge(graph, candidateIds[gridCount], graph.hiddenBossNodeId, edgeIndex)
+		local alternateIndex = math.max(1, gridCount - 9)
+		if alternateIndex ~= gridCount then
+			edgeIndex = self:AppendRuntimeGraphEdge(graph, candidateIds[alternateIndex], graph.hiddenBossNodeId, edgeIndex)
+		end
+		self:AppendRuntimeGraphEdge(graph, graph.hiddenBossNodeId, graph.bossNodeId, edgeIndex)
+		for _, nodeId in ipairs(graph.nodeOrder) do table.sort(graph.adjacency[nodeId]) end
+		graph.nodeCount = #graph.nodeOrder
+	end
+
+	@ExecSpace("ServerOnly")
+	method void ExpandRuntimeGraphVariants(table dungeonsById)
+		-- Grade sizing: lower=39 (13x3), intermediate=49, upper/highest=59 (ceil(39x1.5)).
+		local targets = { 39, 49, 59 }
+		for index, graph in ipairs(self.GraphOrder or {}) do
+			self:RebuildRuntimeGraph(graph, targets[math.min(index, #targets)])
+		end
+		for _, dungeon in pairs(dungeonsById or {}) do
+			local graph = self.GraphsById[dungeon.nodeMapId]
+			if graph ~= nil then
+				dungeon.nodeCount = graph.nodeCount
+				dungeon.partyCount = graph.partyCount
+				dungeon.sizeClass = graph.sizeClass
+			end
+		end
+		local largest = self.GraphOrder ~= nil and self.GraphOrder[#self.GraphOrder] or nil
+		if largest ~= nil then
+			self.Adjacency = largest.adjacency
+			self.EdgeOrder = largest.edgeOrder
+			self.PresentationEdges = largest.presentationEdges
+		end
+		log("DE-EXPLORATION GRAPH_EXPANDED lower=39 intermediate=49 upper=59")
+	end
+
+	@ExecSpace("ServerOnly")
 	method table LoadAndValidate()
 		-- Builds strict lookup caches from the canonical datasets and rejects every malformed reference.
 		if not _DungeonContentRepositoryLogic:EnsureLoaded() then return { ok = false, code = "MASTER_DATA_INVALID" } end
@@ -223,6 +374,7 @@ script DungeonCatalogLogic extends Logic
 			encountersById[id] = { encounterId = id, handlerKind = handlerKind, supplyDelta = supplyDelta,
 				knowledgeDelta = knowledgeDelta, traceDelta = traceDelta, mobTier = mobTier, requiresChoice = requiresChoice }
 		end
+		self:AddRuntimeExplorationNodes(nodesById, adjacency, presentationNodes)
 		for _, node in pairs(nodesById) do
 			local encounter = node.encounterId ~= "" and encountersById[node.encounterId] or nil
 			if not self:ValidateNodeHandler(node, encounter) then return { ok = false, code = "NODE_HANDLER_INVALID:" .. node.nodeId } end
@@ -391,6 +543,7 @@ script DungeonCatalogLogic extends Logic
 			graph.nodeCount = #graph.nodeOrder
 			graph.startSlots = nil
 		end
+		self:ExpandRuntimeGraphVariants(dungeonsById)
 		
 		self.EnvironmentRules = {}
 		for row = 1, environmentData:GetRowCount() do
@@ -441,8 +594,8 @@ script DungeonCatalogLogic extends Logic
 		end
 		local firstGraph = self.GraphOrder[1]
 		local distance = firstGraph ~= nil and self:ShortestDistance(firstGraph.adjacency, firstGraph.startOrder[1], firstGraph.bossNodeId) or -1
-		return { ok = true, code = "OK", dungeonCount = #dungeonOrder, nodeCount = nodes:GetRowCount(),
-			edgeCount = #edgeOrder, encounterCount = encounters:GetRowCount(), startCount = startCount, bossDistance = distance }
+		return { ok = true, code = "OK", dungeonCount = #dungeonOrder, nodeCount = #presentationNodes,
+			edgeCount = #(self.EdgeOrder or {}), encounterCount = encounters:GetRowCount(), startCount = startCount, bossDistance = distance }
 	end
 
 	@ExecSpace("ServerOnly")
