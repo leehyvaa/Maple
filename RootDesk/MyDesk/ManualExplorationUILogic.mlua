@@ -99,6 +99,8 @@ script ManualExplorationUILogic extends Logic
 
 	property Entity EventRoot = "db98dd67-3405-4a2f-801e-1e45db8f0fb0"
 
+	property Entity EventEffectEntity = "ceffdfc3-0f41-446c-a2eb-660cf68f909a"
+
 	property TextGUIRendererComponent EventTitle = "ddaed52b-e7ed-4180-8472-3281ea806eb5"
 
 	property TextGUIRendererComponent EventLog = "d448ecec-f86b-44b1-a61c-9229b6ea8c05"
@@ -197,6 +199,7 @@ script ManualExplorationUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void OnBeginPlay()
+		-- Initializes manual exploration bindings and applies the centralized event effect profile.
 		self.RequestTimeoutSeconds = _ManualExplorationPresentationCatalogLogic:GetNumber("REQUEST_TIMEOUT_SECONDS") self.MaxStartAttempts = _ManualExplorationPresentationCatalogLogic:GetInteger("MAX_START_ATTEMPTS")
 		self.MiniGameValue = 0 - _ManualExplorationPresentationCatalogLogic:GetNumber("NEEDLE_BOUND_X")
 		self.SelectedDungeonName = _PresentationCopyCatalogLogic:Text("ui.manual.151")
@@ -206,6 +209,9 @@ script ManualExplorationUILogic extends Logic
 		self.ScreenRoot.Enable = false
 		if isvalid(self.ActivityRoot) then self.ActivityRoot.Enable = false end
 		if isvalid(self.EventRoot) then self.EventRoot.Enable = false end
+		if not _PresentationEffectPlayerLogic:ApplyStaticEffect(self.EventEffectEntity, "MANUAL.EVENT") then
+			log_error("DE-MANUAL EVENT_EFFECT_BIND_FAILED")
+		end
 		if isvalid(self.EncounterRoot) then self.EncounterRoot.Enable = false end
 		if isvalid(self.MiniGamePopup) then self.MiniGamePopup.Enable = false end
 		self.Handlers.open = self.OpenButton.Entity:ConnectEvent(ButtonClickEvent, function() self:Open("") end)
@@ -1208,12 +1214,14 @@ script ManualExplorationUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void StartEventPresentation(table activity)
+		-- Opens the event view and restarts its catalog-backed visual effect.
 		self:ClearPresentationTimers()
 		self.ActiveActivity = activity
 		local mapWindow = self:GetMapWindow()
 		if isvalid(mapWindow) then mapWindow.Enable = true end
 		self.ActivityRoot.Enable = false
 		self.EventRoot.Enable = true
+		_PresentationEffectPlayerLogic:RestartStaticEffect(self.EventEffectEntity, "MANUAL.EVENT")
 		self.EventContinueButton.Entity.Enable = true
 		local dto = _ManualExplorationActivityPresenterLogic:BuildEventView(activity)
 		_ManualExplorationActivityPresenterLogic:ApplyEventView(dto, self.EventTitle, self.EventLog)

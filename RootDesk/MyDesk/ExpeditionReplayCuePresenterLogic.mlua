@@ -36,6 +36,7 @@ script ExpeditionReplayCuePresenterLogic extends Logic
 		_ExpeditionReplayMotionPresenterLogic:ClearAllUnitMotionTimers(context)
 		self:ClearAllProjectileTimers(context)
 		self:ClearAllDeathHideTimers(context)
+		_PresentationEffectPlayerLogic:ClearSkillEffect(context)
 		for _, unitId in ipairs(_ExpeditionReplayMotionPresenterLogic:GetReplayUnitIds()) do
 			local definition = _ExpeditionPresentationRuleCatalogLogic:GetUnit(unitId)
 			local sprite = definition ~= nil and context.spriteEntities ~= nil
@@ -285,14 +286,13 @@ script ExpeditionReplayCuePresenterLogic extends Logic
 		if definition.skillCadence > 0
 			and context.attackCounts[cue.sourceId] % definition.skillCadence == 0 then isSkill = true end
 		if isSkill then
-			local fx = skillVisual ~= nil and skillVisual.effectRuid or context.guardianFxRuid
-			if skillVisual == nil and definition.entitySlot == "SCOUT" then fx = context.scoutFxRuid
-			elseif skillVisual == nil and definition.entitySlot == "MAGE" then fx = context.mageFxRuid end
+			local effectDefinition = _PresentationEffectCatalogLogic:GetSkillEffect(
+				cue.skillId or "", definition.entitySlot)
 			local skillName = _PresentationAssetCatalogLogic:GetSkillDisplayName(cue.skillId or "")
 			if skillName == "" then skillName = _PresentationCopyCatalogLogic:Text("ui.expedition.021") end
 			local actorName = _ExpeditionReplayMotionPresenterLogic:GetReplayUnitDisplayName(context, cue.sourceId)
 			local label = actorName ~= "" and (actorName .. " · " .. skillName) or skillName
-			self:ShowSkillEffect(context, cue.targetId, fx, label)
+			self:ShowSkillEffect(context, cue.targetId, effectDefinition, label)
 		end
 	end
 
@@ -479,6 +479,7 @@ script ExpeditionReplayCuePresenterLogic extends Logic
 		context.replayComplete = true
 		_ExpeditionReplayMotionPresenterLogic:ClearAllUnitMotionTimers(context)
 		self:ClearAllProjectileTimers(context)
+		_PresentationEffectPlayerLogic:ClearSkillEffect(context)
 		if context.transientTimerId > 0 then _TimerService:ClearTimer(context.transientTimerId) end
 		context.transientTimerId = 0
 		context.damageText.Text = ""
@@ -497,17 +498,10 @@ script ExpeditionReplayCuePresenterLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method void ShowSkillEffect(table context, string targetId, string ruid, string label)
-		-- Shows and clears one catalog-backed skill overlay.
-		context.skillText.Text = label
-		if isvalid(context.skillEffectEntity) and ruid ~= nil and ruid ~= "" then
-			context.skillEffectEntity.SpriteGUIRendererComponent.ImageRUID = DataRef(ruid)
-			context.skillEffectEntity.Enable = true
-		end
-		_TimerService:SetTimerOnce(function()
-			context.skillEffectEntity.Enable = false
-			context.skillText.Text = ""
-		end, self:Rule("SKILL_EFFECT_SECONDS"))
+	method void ShowSkillEffect(table context, string targetId, table definition, string label)
+		-- Delegates target placement, renderer setup, restart, and timer ownership to the shared effect player.
+		_PresentationEffectPlayerLogic:PlaySkillEffect(context, targetId, definition, label,
+			self:Rule("SKILL_EFFECT_SECONDS"))
 	end
 
 end

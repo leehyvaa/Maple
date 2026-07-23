@@ -55,6 +55,8 @@ script ExpeditionPresentationUILogic extends Logic
 
 	property Entity SkillEffectEntity = "5b27e512-3d5a-45d0-b8b6-9ae525670f97"
 
+	property Entity RewardEffectEntity = "d17673dd-d0ff-479d-a605-5f1264350382"
+
 	property Entity ArrowProjectileEntity = "2042b720-0419-47f4-908b-065b55f6e2aa"
 
 	property Entity MagicProjectileEntity = "afd0113f-d538-4fc6-b0cd-a6861cb36155"
@@ -157,6 +159,8 @@ script ExpeditionPresentationUILogic extends Logic
 
 	property integer TransientTimerId = 0
 
+	property integer EffectTimerId = 0
+
 	property integer MotionTimerId = 0
 
 	property number MotionLastTime = 0
@@ -188,12 +192,6 @@ script ExpeditionPresentationUILogic extends Logic
 	property string SlimeHitRUID = ""
 
 	property string SlimeDieRUID = ""
-
-	property string GuardianFxRUID = ""
-
-	property string ScoutFxRUID = ""
-
-	property string MageFxRUID = ""
 
 	property string ArrowProjectileRUID = ""
 
@@ -251,22 +249,19 @@ script ExpeditionPresentationUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method boolean ApplyAssetCatalog()
-		-- Resolves frequently replaced presentation assets from one human-editable CSV.
+		-- Resolves non-effect assets while effect assets remain isolated behind the effect catalog.
 		self.ClickSoundRUID = _PresentationAssetCatalogLogic:GetRuid("UI.CLICK_PRIMARY")
 		self.SlimeStandRUID = _PresentationAssetCatalogLogic:GetRuid("MONSTER.SLIME.STAND")
 		self.SlimeMoveRUID = _PresentationAssetCatalogLogic:GetRuid("MONSTER.SLIME.MOVE")
 		self.SlimeHitRUID = _PresentationAssetCatalogLogic:GetRuid("MONSTER.SLIME.HIT")
 		self.SlimeDieRUID = _PresentationAssetCatalogLogic:GetRuid("MONSTER.SLIME.DIE")
-		self.GuardianFxRUID = _PresentationAssetCatalogLogic:GetRuid("SKILL.GUARDIAN.PRIMARY_FX")
-		self.ScoutFxRUID = _PresentationAssetCatalogLogic:GetRuid("SKILL.SCOUT.PRIMARY_FX")
-		self.MageFxRUID = _PresentationAssetCatalogLogic:GetRuid("SKILL.MAGE.PRIMARY_FX")
 		self.ArrowProjectileRUID = _PresentationAssetCatalogLogic:GetRuid("PROJECTILE.ARROW.DEFAULT")
 		self.MagicProjectileRUID = _PresentationAssetCatalogLogic:GetRuid("PROJECTILE.MAGIC.DEFAULT")
 		local valid = self.ClickSoundRUID ~= "" and self.SlimeStandRUID ~= "" and self.SlimeMoveRUID ~= ""
-			and self.SlimeHitRUID ~= "" and self.SlimeDieRUID ~= "" and self.GuardianFxRUID ~= ""
-			and self.ScoutFxRUID ~= "" and self.MageFxRUID ~= "" and self.ArrowProjectileRUID ~= ""
+			and self.SlimeHitRUID ~= "" and self.SlimeDieRUID ~= "" and self.ArrowProjectileRUID ~= ""
 			and self.MagicProjectileRUID ~= ""
-		if valid then log("DE-ASSET PRESENTATION_BOUND keys=10 source=PresentationAssetData") end
+			and _PresentationEffectPlayerLogic:ApplyStaticEffect(self.RewardEffectEntity, "RESULT.REWARD")
+		if valid then log("DE-ASSET PRESENTATION_BOUND keys=8 effectSource=PresentationEffectCatalogLogic") end
 		return valid
 	end
 
@@ -625,6 +620,9 @@ script ExpeditionPresentationUILogic extends Logic
 		        self.SquadScreen.Enable = screen == "SQUAD"
 		        self.NodeScreen.Enable = screen == "NODE"
 		        self.ResultScreen.Enable = screen == "RESULT"
+		if screen == "RESULT" then
+			_PresentationEffectPlayerLogic:RestartStaticEffect(self.RewardEffectEntity, "RESULT.REWARD")
+		end
 		if screen == "SQUAD" then
 			self:PlaceSquadAvatars()
 			self:RenderFormationBusyState()
@@ -694,10 +692,10 @@ script ExpeditionPresentationUILogic extends Logic
 			unitMaxHp = self.UnitMaxHp or {}, monsterContentIds = self.MonsterContentIds or {},
 			unitVisualMode = self.UnitVisualMode or {},
 			projectileTimerIds = self.ProjectileTimerIds or {}, deathHideTimerIds = self.DeathHideTimerIds or {},
-			transientTimerId = self.TransientTimerId, replayComplete = self.ReplayComplete,
+			transientTimerId = self.TransientTimerId, effectTimerId = self.EffectTimerId,
+			replayComplete = self.ReplayComplete,
 			replayOwner = self.ReplayOwner, replaySpeed = self.ReplaySpeed,
-			battleGroundY = self.BattleGroundY, snapshotJson = self.SnapshotJson,
-			guardianFxRuid = self.GuardianFxRUID, scoutFxRuid = self.ScoutFxRUID, mageFxRuid = self.MageFxRUID
+			battleGroundY = self.BattleGroundY, snapshotJson = self.SnapshotJson
 		}
 	end
 
@@ -716,6 +714,7 @@ script ExpeditionPresentationUILogic extends Logic
 		self.ProjectileTimerIds = context.projectileTimerIds
 		self.DeathHideTimerIds = context.deathHideTimerIds
 		self.TransientTimerId = context.transientTimerId or 0
+		self.EffectTimerId = context.effectTimerId or 0
 		self.ReplayComplete = context.replayComplete == true
 		self.ReplaySpeed = context.replaySpeed or self.ReplaySpeed
 	end
@@ -975,9 +974,12 @@ script ExpeditionPresentationUILogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method void ShowSkillEffect(string targetId, string ruid, string label)
-		-- Delegates transient skill overlay presentation to the cue presenter.
-		_ExpeditionReplayCuePresenterLogic:ShowSkillEffect(self:BuildReplayContext(), targetId, ruid, label)
+	method void ShowSkillEffect(string targetId, string effectKey, string label)
+		-- Resolves a semantic effect key before delegating transient replay presentation.
+		local context = self:BuildReplayContext()
+		local definition = _PresentationEffectCatalogLogic:Get(effectKey)
+		_ExpeditionReplayCuePresenterLogic:ShowSkillEffect(context, targetId, definition, label)
+		self:SyncReplayContext(context)
 	end
 
 	@ExecSpace("ClientOnly")
