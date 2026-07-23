@@ -93,34 +93,44 @@ script DungeonCatalogLogic extends Logic
 			table.insert(presentationNodes, { nodeId = nodeId, presentationOrder = nodeNumber, presentationKey = nodeId })
 		end
 
-		local startPositions = {
-			N01 = { x = -1450, y = 650 }, N02 = { x = -500, y = 850 },
-			N03 = { x = 500, y = 850 }, N04 = { x = 1450, y = 650 },
-			N05 = { x = 1450, y = -650 }, N06 = { x = 500, y = -850 },
-			N07 = { x = -500, y = -850 }, N08 = { x = -1450, y = -650 }
-		}
-		for nodeId, position in pairs(startPositions) do
-			nodesById[nodeId].x = position.x
-			nodesById[nodeId].y = position.y
+		local startRadius = 760
+		for nodeNumber = 1, 8 do
+			local nodeId = "N" .. string.format("%02d", nodeNumber)
+			local angle = -math.pi / 2 + (nodeNumber - 1) * math.pi / 4
+			nodesById[nodeId].x = math.floor(math.cos(angle) * startRadius + 0.5)
+			nodesById[nodeId].y = math.floor(math.sin(angle) * startRadius + 0.5)
 		end
 
 		local interiorIds = {}
 		for nodeNumber = 9, 19 do table.insert(interiorIds, "N" .. string.format("%02d", nodeNumber)) end
 		for nodeNumber = 22, 59 do table.insert(interiorIds, "N" .. string.format("%02d", nodeNumber)) end
 		for index, nodeId in ipairs(interiorIds) do
-			local column = (index - 1) % 10
-			local row = math.floor((index - 1) / 10)
-			nodesById[nodeId].x = -1170 + column * 260
-			nodesById[nodeId].y = 460 - row * 230
+			if index <= 32 then
+				local ringIndex = ((index - 1) % 16) + 1
+				local radius = index <= 16 and 600 or 450
+				local angle = -math.pi / 2 + (ringIndex - 1) * math.pi / 8
+				nodesById[nodeId].x = math.floor(math.cos(angle) * radius + 0.5)
+				nodesById[nodeId].y = math.floor(math.sin(angle) * radius + 0.5)
+			elseif index <= 48 then
+				local ringIndex = ((index - 33) % 8) + 1
+				local radius = index <= 40 and 300 or 190
+				local angle = -math.pi / 2 + math.pi / 8 + (ringIndex - 1) * math.pi / 4
+				nodesById[nodeId].x = math.floor(math.cos(angle) * radius + 0.5)
+				nodesById[nodeId].y = math.floor(math.sin(angle) * radius + 0.5)
+			else
+				nodesById[nodeId].x = 0
+				nodesById[nodeId].y = -280
+			end
 		end
-		nodesById["N20"].x = 1170
-		nodesById["N20"].y = 0
-		nodesById["N21"].x = 1450
-		nodesById["N21"].y = 0
+		nodesById["N20"].x = 0
+		nodesById["N20"].y = -100
+		nodesById["N21"].x = 0
+		nodesById["N21"].y = 80
 	end
 
 	@ExecSpace("ServerOnly")
 	method integer AppendRuntimeGraphEdge(table graph, string fromNodeId, string toNodeId, integer edgeIndex)
+		-- Adds one undirected presentation edge to the runtime graph.
 		local edgeId = "RUNTIME_EDGE_" .. string.format("%02d", edgeIndex)
 		local presentationKey = "Edge" .. string.format("%02d", edgeIndex)
 		local edge = { edgeId = edgeId, fromNodeId = fromNodeId, toNodeId = toNodeId,
@@ -134,13 +144,60 @@ script DungeonCatalogLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method integer AppendRuntimeRingEdges(table graph, table ringIds, integer edgeIndex)
+		-- Connects a concentric ring only to its immediate clockwise neighbors.
+		if #ringIds < 2 then return edgeIndex end
+		for index = 1, #ringIds do
+			local nextIndex = index + 1
+			if nextIndex > #ringIds then nextIndex = 1 end
+			edgeIndex = self:AppendRuntimeGraphEdge(graph, ringIds[index], ringIds[nextIndex], edgeIndex)
+		end
+		return edgeIndex
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer AppendRuntimeRadialEdges(table graph, table outerRing, table innerRing, integer edgeIndex)
+		-- Connects each inner-ring node to the angularly nearest node on the next outer ring.
+		if #outerRing == 0 or #innerRing == 0 then return edgeIndex end
+		for innerIndex = 1, #innerRing do
+			local outerIndex = math.floor((innerIndex - 1) * #outerRing / #innerRing) + 1
+			edgeIndex = self:AppendRuntimeGraphEdge(graph, outerRing[outerIndex], innerRing[innerIndex], edgeIndex)
+		end
+		return edgeIndex
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GetRuntimeStartIds(integer partyCount)
+		-- Selects rotationally balanced start nodes for each supported party count.
+		if partyCount == 4 then return { "N01", "N03", "N05", "N07" } end
+		if partyCount == 6 then return { "N01", "N02", "N03", "N05", "N06", "N07" } end
+		local result = {}
+		for index = 1, math.min(8, partyCount) do
+			table.insert(result, "N" .. string.format("%02d", index))
+		end
+		return result
+	end
+
+	@ExecSpace("ServerOnly")
 	method void RebuildRuntimeGraph(table graph, integer targetNodeCount)
+		-- Builds a round symmetric graph whose edges stay between neighboring radial layers.
 		local partyCount = graph.partyCount
-		local interiorCount = targetNodeCount - partyCount - 1
-		local gridCount = interiorCount - 1
+		local candidateCount = targetNodeCount - partyCount - 2
 		local candidateIds = {}
 		for nodeNumber = 9, 19 do table.insert(candidateIds, "N" .. string.format("%02d", nodeNumber)) end
 		for nodeNumber = 22, 59 do table.insert(candidateIds, "N" .. string.format("%02d", nodeNumber)) end
+		local outerRing = {}
+		local middleRing = {}
+		local innerRing = {}
+		local coreRing = {}
+		for index = 1, 16 do table.insert(outerRing, candidateIds[index]) end
+		for index = 17, 32 do table.insert(middleRing, candidateIds[index]) end
+		local remainingRingCount = math.max(0, candidateCount - 33)
+		for index = 1, math.min(8, remainingRingCount) do table.insert(innerRing, candidateIds[32 + index]) end
+		for index = 1, math.min(8, math.max(0, remainingRingCount - 8)) do
+			table.insert(coreRing, candidateIds[40 + index])
+		end
+		local centerApproachId = candidateIds[49]
 
 		graph.activeNodes = { schemaVersion = 1 }
 		graph.nodeOrder = {}
@@ -152,12 +209,16 @@ script DungeonCatalogLogic extends Logic
 		graph.hiddenBossNodeId = "N20"
 		graph.bossNodeId = "N21"
 
-		for startIndex = 1, partyCount do
-			local startId = "N" .. string.format("%02d", startIndex)
+		local selectedStarts = self:GetRuntimeStartIds(partyCount)
+		for _, startId in ipairs(selectedStarts) do
 			table.insert(graph.startOrder, startId)
 			table.insert(graph.nodeOrder, startId)
 		end
-		for index = 1, gridCount do table.insert(graph.nodeOrder, candidateIds[index]) end
+		for _, nodeId in ipairs(outerRing) do table.insert(graph.nodeOrder, nodeId) end
+		for _, nodeId in ipairs(middleRing) do table.insert(graph.nodeOrder, nodeId) end
+		for _, nodeId in ipairs(innerRing) do table.insert(graph.nodeOrder, nodeId) end
+		for _, nodeId in ipairs(coreRing) do table.insert(graph.nodeOrder, nodeId) end
+		table.insert(graph.nodeOrder, centerApproachId)
 		table.insert(graph.nodeOrder, graph.hiddenBossNodeId)
 		table.insert(graph.nodeOrder, graph.bossNodeId)
 		table.sort(graph.nodeOrder, function(a, b)
@@ -172,29 +233,41 @@ script DungeonCatalogLogic extends Logic
 		end
 
 		local edgeIndex = 1
-		for index = 1, gridCount do
-			local column = (index - 1) % 10
-			if column < 9 and index + 1 <= gridCount then
-				edgeIndex = self:AppendRuntimeGraphEdge(graph, candidateIds[index], candidateIds[index + 1], edgeIndex)
-			end
-			if index + 10 <= gridCount then
-				edgeIndex = self:AppendRuntimeGraphEdge(graph, candidateIds[index], candidateIds[index + 10], edgeIndex)
-			end
+		edgeIndex = self:AppendRuntimeRingEdges(graph, outerRing, edgeIndex)
+		edgeIndex = self:AppendRuntimeRingEdges(graph, middleRing, edgeIndex)
+		edgeIndex = self:AppendRuntimeRadialEdges(graph, outerRing, middleRing, edgeIndex)
+		if #innerRing > 0 then
+			edgeIndex = self:AppendRuntimeRingEdges(graph, innerRing, edgeIndex)
+			edgeIndex = self:AppendRuntimeRadialEdges(graph, middleRing, innerRing, edgeIndex)
 		end
-		for startIndex = 1, partyCount do
-			local candidateIndex = math.floor((startIndex - 1) * math.max(1, gridCount - 1)
-				/ math.max(1, partyCount - 1)) + 1
-			edgeIndex = self:AppendRuntimeGraphEdge(graph, graph.startOrder[startIndex],
-				candidateIds[candidateIndex], edgeIndex)
+		if #coreRing > 0 then
+			edgeIndex = self:AppendRuntimeRingEdges(graph, coreRing, edgeIndex)
+			edgeIndex = self:AppendRuntimeRadialEdges(graph, innerRing, coreRing, edgeIndex)
 		end
-		edgeIndex = self:AppendRuntimeGraphEdge(graph, candidateIds[gridCount], graph.hiddenBossNodeId, edgeIndex)
-		local alternateIndex = math.max(1, gridCount - 9)
-		if alternateIndex ~= gridCount then
-			edgeIndex = self:AppendRuntimeGraphEdge(graph, candidateIds[alternateIndex], graph.hiddenBossNodeId, edgeIndex)
+		for _, startId in ipairs(graph.startOrder) do
+			local startSlot = tonumber(string.sub(startId, 2)) or 1
+			local outerIndex = ((startSlot - 1) * 2) % #outerRing + 1
+			edgeIndex = self:AppendRuntimeGraphEdge(graph, startId, outerRing[outerIndex], edgeIndex)
 		end
+		local innermostRing = middleRing
+		if #innerRing > 0 then innermostRing = innerRing end
+		if #coreRing > 0 then innermostRing = coreRing end
+		edgeIndex = self:AppendRuntimeGraphEdge(graph, innermostRing[1], centerApproachId, edgeIndex)
+		edgeIndex = self:AppendRuntimeGraphEdge(graph, centerApproachId, graph.hiddenBossNodeId, edgeIndex)
 		self:AppendRuntimeGraphEdge(graph, graph.hiddenBossNodeId, graph.bossNodeId, edgeIndex)
 		for _, nodeId in ipairs(graph.nodeOrder) do table.sort(graph.adjacency[nodeId]) end
 		graph.nodeCount = #graph.nodeOrder
+
+		local maxEdgeDistance = 0
+		for _, edge in ipairs(graph.edgeOrder) do
+			local fromNode = self.NodesById[edge.fromNodeId]
+			local toNode = self.NodesById[edge.toNodeId]
+			local dx = fromNode.x - toNode.x
+			local dy = fromNode.y - toNode.y
+			maxEdgeDistance = math.max(maxEdgeDistance, math.sqrt(dx * dx + dy * dy))
+		end
+		log("DE-GRAPH_LAYOUT graph=" .. graph.graphId .. " nodes=" .. tostring(graph.nodeCount)
+			.. " edges=" .. tostring(#graph.edgeOrder) .. " maxEdgeDistance=" .. string.format("%.1f", maxEdgeDistance))
 	end
 
 	@ExecSpace("ServerOnly")
