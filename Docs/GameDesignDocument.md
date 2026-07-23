@@ -1,9 +1,10 @@
 # 던전 탐험대 운영 게임 — 상위 기획서 v0.8
 
 > **문서 역할**: 전체 게임 흐름과 핵심 의도를 빠르게 파악하는 상위 기획서
-> **최종 수정**: 2026-07-14
+> **최종 수정**: 2026-07-24
 > **현재 단계**: 정식 제품 동선·성장·탐험·소셜·이적시장 구현 완료 후 UX와 기획 커버리지 마감
 > **MSW 기술 최우선 계약**: [부록 18. MapleStory Worlds / mLua 기술 설계서](GDD_Appendices/18_Technical_Design_Document.md)
+> **mLua 작성·리뷰 기준**: [부록 19. Dungeon Explorers mLua 코딩 컨벤션](GDD_Appendices/19_mLua_Coding_Convention.md)
 > **상세 규칙 위치**: 세부 수치, 공식, AI 의사결정, 성장·경제·콘텐츠 데이터, 던전 데이터와 화면 흐름은 `Docs/GDD_Appendices/`의 부록 문서를 기준으로 합니다.
 
 ---
@@ -18,6 +19,7 @@
 2. [부록 01. 현재 제품 범위](GDD_Appendices/01_MVP_Scope.md)에서 현재 플레이 가능한 범위와 완료 기준을 확인합니다.
 3. `## 8. 구현 부록 색인`에서 필요한 게임 규칙과 수치 부록을 찾습니다.
 4. MSW 실행 공간, mLua, 저장, RPC, 데이터셋, UI, 전투 표현과 검증 방식은 **부록 18을 최우선 기술 계약**으로 적용합니다.
+5. mLua 파일의 폴더, 이름, 서식, 설명 주석과 AI 에이전트 리뷰 기준은 **부록 19**를 적용합니다.
 
 문서가 충돌할 때의 우선순위는 다음과 같습니다.
 
@@ -360,6 +362,7 @@ AI 에이전트가 구현 작업을 맡을 때는 이 색인을 기준으로 필
 | 16 | [UI 구현 상세 명세](GDD_Appendices/16_UI_Implementation_Spec.md) | 완성 목표 화면의 상태·버튼·모달·오류. 실제 연결은 mLua RPC로 변환 |
 | 17 | [런타임 · 데이터 구현 계약](GDD_Appendices/17_Runtime_Implementation_Contract.md) | 20Hz 전투 엔진, 타기팅 enum, 수동 세계 진행의 게임 규칙 참고 |
 | 18 | [MSW / mLua 기술 설계서](GDD_Appendices/18_Technical_Design_Document.md) | **MSW 기술 최우선 계약**: ExecSpace, UserDataSet, DataStorage, mLua RPC, UIBuilder, 검증 |
+| 19 | [Dungeon Explorers mLua 코딩 컨벤션](GDD_Appendices/19_mLua_Coding_Convention.md) | mLua 폴더·이름·서식·수명·ExecSpace·리뷰·AI 에이전트 점진 적용 기준 |
 
 ---
 

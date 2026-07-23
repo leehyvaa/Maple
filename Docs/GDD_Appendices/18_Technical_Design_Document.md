@@ -3,8 +3,9 @@
 > 문서 상태: MSW 네이티브 기준 전면 개정본
 > 대상 프로젝트: DungeonExplorers
 > 기준 맵: map/map01.map
-> 최종 갱신: 2026-07-12
+> 최종 갱신: 2026-07-24
 > 현재 제품 기준: 20개 던전(4등급×5테마) 선택 → 대원 3명 → 수동/자동 탐험. 수동 Run은 던전 규모별 13·18·21노드 그래프를 사용하고 자동 완료는 동일 규칙의 결정 trace를 Client에서 요약 재생한다. 이전 3노드 요청은 별도 판정이 아니라 실제 `MOVE_PARTY` 검증 경로로 위임한다.
+> mLua 작성·리뷰 기준: [부록 19. Dungeon Explorers mLua 코딩 컨벤션](19_mLua_Coding_Convention.md)
 
 ## 0. 문서 목적과 최종 결정
 
@@ -17,6 +18,7 @@
 | 영역 | 최종 결정 |
 |---|---|
 | 기술 구현 최우선 원본 | 본 문서 `18_Technical_Design_Document.md` |
+| 코드 작성·리뷰 기준 | [부록 19](19_mLua_Coding_Convention.md)의 점진 적용 컨벤션 |
 | 언어 | .mlua 기반 mLua |
 | 런타임 | MSW World Instance의 Client/Server 실행 공간 |
 | 영구 저장 | UserDataStorage 중심, 필요 시 GlobalDataStorage와 SortableDataStorage |

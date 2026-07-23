@@ -1,0 +1,810 @@
+# 부록 19. Dungeon Explorers mLua 코딩 컨벤션
+
+> **문서 역할**: Dungeon Explorers의 mLua 작성·리뷰·AI 에이전트 작업 기준
+> **적용 대상**: `RootDesk/MyDesk/**/*.mlua`와 해당 스크립트가 접근하는 `.model`, `.map`, `.ui`, DataSet
+> **최종 수정**: 2026-07-24
+> **상위 기술 계약**: [부록 18. MapleStory Worlds / mLua 기술 설계서](18_Technical_Design_Document.md)
+
+---
+
+## 0. 문서 사용 원칙
+
+이 문서는 취향을 통일하기 위한 스타일 가이드가 아니라, 동적 테이블과 실행 공간을 사용하는 mLua 코드를 사람이 읽고 AI 에이전트가 반복 수정해도 안전하게 유지하기 위한 **프로젝트 구현 계약**입니다.
+
+규칙이 충돌할 때의 우선순위는 다음과 같습니다.
+
+1. 최신 사용자 요구와 실제 Maker에서 검증된 제품 동작
+2. 공식 MSW API·Maker 동작과 프로젝트 `AGENTS.md`
+3. [부록 18](18_Technical_Design_Document.md)의 기술 설계
+4. 이 문서의 코딩 컨벤션
+5. 기존 코드의 관성적 작성 방식
+
+기존 코드가 이 문서와 다르다는 이유만으로 대규모 포맷 변경이나 파일 이동을 수행하지 않습니다. 새 코드에는 즉시 적용하고, 기존 코드는 기능 수정 범위 안에서 점진적으로 개선합니다.
+
+### 0.1 규칙의 출처와 강도
+
+이 문서의 규칙은 모두 같은 종류가 아닙니다. 리뷰에서 다음 세 범주를 구분합니다.
+
+| 범주 | 의미 | 예시 |
+|---|---|---|
+| MSW 필수 | 어기면 compile·runtime 오류 또는 silent failure가 날 수 있는 플랫폼 계약 | `ExecSpace`, Logic/Component 수명, UI ClientOnly, Builder, `.codeblock`, `SpawnByModelId` parent |
+| 프로젝트 필수 | Dungeon Explorers의 권위·저장·결정성·유지보수 계약 | Bridge 검증, stable result code, snapshot, semantic asset key, 의존 방향 |
+| 점진 목표 | 기존 56K 줄을 안전하게 개선하기 위한 품질 목표 | 탭, 120자, 500줄 검토, method 길이, 폴더 이전 |
+
+탭·120자·파일 크기 기준을 MSW 문법 제약처럼 설명하지 않습니다. 반대로 `ExecSpace`, UI Entity 제약, 수명과 API signature를 단순 스타일 취향으로 완화하지 않습니다.
+
+---
+
+## 1. 현재 프로젝트 기준선
+
+2026-07-24 정적 점검 기준:
+
+| 항목 | 현재 상태 | 목표 |
+|---|---:|---:|
+| mLua 파일 | 202개 | 기능 증가에 따라 변동 |
+| 총 코드 | 약 56,485줄 | 기능 증가에 따라 변동 |
+| 파일명과 script명 일치 | 202/202 | 100% 유지 |
+| PascalCase method | 3,190/3,190 | 100% 유지 |
+| `@ExecSpace` 명시 | 약 95.7% | 경계 method 100% |
+| method 첫 줄 설명 | 약 50.1% | 100% |
+| 120자 초과 행 | 1,462개 | 수정 파일부터 감소 |
+| 500줄 초과 파일 | 29개 | 새 파일 금지, 수정 시 분리 검토 |
+| `MyDesk` 루트의 mLua | 200개 | 새 파일 0개 |
+| `@Logic` / `@Component` | 185개 / 16개 | 새 책임은 수명 기준으로 선택 |
+| Maker build Error / Warning | 0 / 0 | 항상 0 |
+| Maker build Info | 2,915개 | 실제 결함과 분석 한계를 분류해 감소 |
+
+현재 코드는 역할 접미사, 서버 권위, Catalog/Application/Presenter 분리가 비교적 잘 되어 있습니다. 우선 개선 대상은 기능 재작성보다 **폴더 구조, method 설명, 긴 행, 압축문, 대형 파일과 빌드 진단 노이즈**입니다.
+
+같은 시점의 Info 구성은 `LIA-1113` 2,501개, `LIA-1114` 190개, `LIA-1115` 223개, `LIA-1116` 1개입니다. 앞의 세 종류는 cross-script·동적 table 분석 한계가 많지만, `LIA-1116` 같은 shadowing은 실제 코드 품질 문제로 취급합니다.
+
+---
+
+## 2. C# 개발자를 위한 대응표
+
+| C#에서 익숙한 개념 | mLua/MSW 대응 | 핵심 차이 |
+|---|---|---|
+| 클래스 | `script Name extends ...` | 파일명과 script명이 같아야 함 |
+| DI singleton/service | `@Logic` | 엔진이 만든 세계 수명 singleton. 직접 생성하지 않음 |
+| Entity에 붙는 behavior | `@Component` | `self.Entity`는 Component에서만 사용 |
+| 직렬화 field/property | `property` | Inspector·동기화·Entity binding에 사용 |
+| attribute | `@ExecSpace`, `@Sync`, `@EventSender` | 실행 위치와 네트워크 의미를 바꿈 |
+| DTO/record | Lua `table` | 정적 타입 보장이 약하므로 경계 검증 필수 |
+| event subscription | `ConnectEvent` | 반환 handler를 저장하고 반드시 해제 |
+| Task/async workflow | Service callback·Timer·RPC | coroutine 사용 금지 |
+| server endpoint | `@ExecSpace("Server")` method | `senderUserId`로 호출자 검증 |
+| client callback | `@ExecSpace("Client")` method | 호출부 마지막 인수로 대상 UserId 전달 |
+| analyzer warning | Maker build log/LSP | cross-script 참조는 `LIA-1113/1114/1115` Info 노이즈가 많음 |
+
+`@Logic`를 Unity `GameObject`의 manager처럼 생각하면 안 됩니다. `@Logic`에는 `self.Entity`가 없고 `OnMapEnter`·`OnMapLeave`도 호출되지 않습니다.
+
+---
+
+## 3. 파일과 폴더
+
+### 3.1 새 mLua 파일
+
+새 `.mlua`는 반드시 기능 폴더 아래에 둡니다.
+
+```text
+RootDesk/MyDesk/
+├─ Exploration/
+│  ├─ Domain/
+│  ├─ Application/
+│  ├─ Presentation/
+│  └─ UI/
+├─ Combat/
+├─ Character/
+├─ Settlement/
+├─ Persistence/
+├─ Social/
+├─ Market/
+└─ Effects/
+```
+
+규칙:
+
+- 최상위 폴더는 기술 종류가 아니라 기능 영역으로 정합니다.
+- 필요할 때만 `Domain`, `Application`, `Presentation`, `UI` 하위 폴더를 만듭니다.
+- `Scripts`, `Common`, `Misc`, `New`, `Temp` 같은 catch-all 폴더는 금지합니다.
+- 같은 목적의 script가 있는지 먼저 검색하고, 가능하면 기존 script를 확장합니다.
+- 파일명과 `script` 이름은 정확히 같아야 합니다.
+- 폴더가 달라도 runtime typename은 `script.<FileBaseName>`입니다.
+
+### 3.2 기존 루트 파일
+
+기존 `RootDesk/MyDesk/*.mlua`는 다음 정책을 적용합니다.
+
+- 스타일 개선만을 위한 일괄 이동은 금지합니다.
+- 기능 분할이나 책임 재설계가 필요한 작업에서만 관련 파일을 함께 이동합니다.
+- 이동 시 `.mlua`만 옮기고 `.codeblock`은 직접 수정·이동하지 않습니다.
+- 이동 후 Maker `refresh`로 `.codeblock`과 `.directory`를 재생성합니다.
+- `.model`, `.map`, `.ui`의 script typename과 Entity binding을 다시 확인합니다.
+
+### 3.3 파일 크기
+
+| 기준 | 처리 |
+|---|---|
+| 500줄 이하 | 권장 |
+| 501~1000줄 | 허용. 책임이 하나인지 검토 |
+| 1001~1500줄 | 경고. 다음 기능 추가 전에 분리 계획 작성 |
+| 1500줄 초과 | 새 파일 금지. 수정 시 Facade/Policy/Presenter 등으로 분리 |
+
+기존 대형 파일을 작은 파일로 나누는 것 자체가 목표는 아닙니다. **독립적으로 설명할 수 있는 책임**이 있을 때만 분리합니다.
+
+현재 `GameRequestBridgeComponent`처럼 많은 RPC를 한 Player Entity 경계에서 제공하는 thin facade나, UUID binding과 화면 조립이 큰 비중을 차지하는 `...UILogic`는 줄 수만으로 분해하지 않습니다. 다음 중 하나가 생길 때 분리합니다.
+
+- Bridge가 인증·rate limit·result routing을 넘어 도메인 판정을 수행함
+- UI facade가 서버 권위 계산이나 영구 상태를 소유함
+- 서로 독립적으로 배포·검증할 수 있는 기능 책임이 두 개 이상 섞임
+- 한 기능 수정이 무관한 기능의 회귀 위험을 반복해서 만듦
+
+분리 뒤에도 기존 공개 method가 필요하면 기존 파일은 얇은 호환 facade로 남기고 새 구현에 위임합니다.
+
+---
+
+## 4. 이름 규칙
+
+### 4.1 기본 casing
+
+| 대상 | 규칙 | 예시 |
+|---|---|---|
+| script·type | PascalCase | `ManualExplorationLogic` |
+| method·handler | PascalCase | `BuildVisibleNodeDTOs` |
+| project property | PascalCase | `CurrentRun`, `PollTimerId` |
+| parameter·local | camelCase | `runId`, `visibleNodes` |
+| boolean | `Is`, `Has`, `Can`, `Should` | `IsReady`, `HasReward` |
+| stable data key | UPPER_SNAKE_CASE | `MANUAL_RUN_NODE_COUNT_LOW` |
+| semantic asset key | `DOMAIN.NAME` | `SKILL.GUARDIAN`, `RESULT.REWARD` |
+
+UIBuilder 예제나 외부 package의 camelCase property는 원본 계약을 유지할 수 있습니다. 프로젝트 자체 script에서는 PascalCase property를 기본으로 합니다.
+
+### 4.2 역할 접미사
+
+| 접미사 | 책임 |
+|---|---|
+| `...Logic` | 세계 수명 singleton 또는 순수 공유 기능 |
+| `...Component` | Entity 수명 상태·행동 |
+| `...Event` | typed event payload |
+| `...CatalogLogic` | 안정 key 기반 정적 정의와 조회 |
+| `...RepositoryLogic` | DataSet·저장소 읽기와 변환 경계 |
+| `...ApplicationLogic` | use case 조정과 권위 workflow |
+| `...DomainLogic` | 순수 규칙·불변식·상태 전이 |
+| `...PolicyLogic` | 선택·우선순위·표시 정책 |
+| `...PresenterLogic` | 권위 결과를 Client 표현 DTO·cue로 변환 |
+| `...UILogic` | UI binding, 입력과 화면 상태 |
+| `...BridgeComponent` | Client↔Server RPC 경계 |
+
+접미사만으로 책임이 생기지는 않습니다. `UILogic`가 보상 판정을 하거나 `CatalogLogic`가 저장을 변경하면 이름과 무관하게 잘못된 구조입니다.
+
+### 4.3 의존 방향
+
+새 의존은 아래 방향을 따릅니다.
+
+```text
+UI → Player Bridge → Application → Domain/Policy/Formula
+                            ├────→ Persistence Adapter
+                            └────→ Repository/Catalog
+
+Server Result → Projector/Presenter → Client-safe DTO/Cue → UI/VFX/SFX
+```
+
+- UI는 Player Entity의 Bridge와 Client-safe presentation catalog만 호출합니다.
+- Bridge는 sender·소유권·상태·version·action ID·rate limit을 검증하고 Application 결과를 전달합니다. 보상·전투·탐험 판정을 직접 구현하지 않습니다.
+- Application은 use case와 저장 단위를 조정하되 UI Entity를 참조하지 않습니다.
+- Domain·Policy·Formula는 가능하면 Entity, UI, DataStorage와 분리된 pure mLua 입력·출력을 사용합니다.
+- Repository는 외부 데이터를 읽고 변환하며, Catalog는 검증 완료 cache와 defensive copy를 제공합니다.
+- Presenter·Projector는 권위 결과를 축소·가공할 수 있지만 결과 자체를 다시 판정하지 않습니다.
+- 하위 계층에서 UI·Bridge로 역참조하거나 순환 의존을 만들지 않습니다.
+- 기존 호환 facade는 위임만 수행하며 새 도메인 규칙의 원본이 되지 않습니다.
+
+---
+
+## 5. 서식
+
+### 5.1 들여쓰기와 행
+
+- 들여쓰기는 탭을 사용합니다.
+- 탭 뒤에 정렬용 공백을 추가하지 않습니다.
+- 한 행에 한 statement만 작성합니다.
+- 권장 최대 길이는 120자입니다.
+- 120자를 넘으면 인수, 조건식, 문자열 조립 또는 table field를 여러 행으로 나눕니다.
+- trailing whitespace를 남기지 않습니다.
+- 파일 끝에는 개행 하나를 둡니다.
+
+허용되는 한 줄 조건은 부작용이 없는 단순 guard뿐입니다.
+
+```lua
+if run == nil then return nil end
+if self.IsReady then return true end
+```
+
+다음 형태는 금지합니다.
+
+```lua
+if not result.ok then self:Rollback() log_error(result.code) return end
+for _, item in ipairs(items) do if item.id == id then found = item break end end
+self.Timeout = 3 self.MaxAttempts = 2
+```
+
+권장 형태:
+
+```lua
+if not result.ok then
+	self:Rollback()
+	log_error(result.code)
+	return
+end
+
+for _, item in ipairs(items) do
+	if item.id == id then
+		found = item
+		break
+	end
+end
+```
+
+### 5.2 table
+
+- 반환 DTO와 설정 행은 한 field당 한 줄을 기본으로 합니다.
+- 3개 이하의 짧은 scalar field이고 전체가 120자 이하일 때만 한 줄 table을 허용합니다.
+- array 순서가 계약이면 `ipairs`를 사용합니다.
+- `pairs` 순서에 게임 결과나 replay 순서를 의존하지 않습니다.
+- 외부로 반환하는 Catalog 정의는 defensive copy를 사용합니다.
+
+```lua
+return {
+	runId = run.runId,
+	state = run.state,
+	version = run.version,
+	visibleNodes = self:CopyValue(visibleNodes)
+}
+```
+
+---
+
+## 6. method
+
+### 6.1 본문 첫 줄 설명
+
+모든 `method`와 동적 event callback은 본문 첫 줄에 영어 설명 주석을 둡니다. 주석을 method 선언 위에 두지 않습니다. 본문 첫 줄 위치는 MSW authoring 계약이며, 영어 사용은 프로젝트의 검색·AI 유지보수 일관성을 위한 선택입니다.
+
+```lua
+@ExecSpace("ServerOnly")
+method table BuildRunSnapshot(table request)
+	-- Builds an immutable run snapshot from validated dispatch input.
+	...
+end
+```
+
+주석은 구현을 번역하지 않고 다음 중 하나를 설명합니다.
+
+- method가 보장하는 결과
+- 권위 또는 보안 경계
+- 부작용과 소유권
+- 비직관적인 이유
+
+`-- Gets value.`처럼 이름을 반복하는 주석은 피합니다.
+
+### 6.2 크기와 인수
+
+- method는 40줄 이하를 권장합니다.
+- 60줄을 넘으면 단계별 private method 분리를 검토합니다.
+- 인수는 6개 이하를 권장합니다.
+- RPC와 저장 adapter처럼 명시적 필드가 보안 검증에 유리한 경계는 예외로 할 수 있습니다.
+- 긴 인수 목록을 table로 바꿀 때는 method 진입 즉시 필수 key와 type을 검증합니다.
+- 같은 method 안에서 local 이름을 shadowing하지 않습니다.
+
+### 6.3 반환 계약
+
+Application과 Bridge 경계는 성공 여부와 stable code를 명시합니다.
+
+```lua
+return {
+	ok = false,
+	code = "RUN_VERSION_CONFLICT",
+	version = currentVersion
+}
+```
+
+- UI가 임의의 오류 문자열을 판정에 사용하지 않습니다.
+- `nil`, 빈 문자열, 0이 서로 다른 의미라면 문서화하고 혼용하지 않습니다.
+- mutation은 실패 시 부분 변경을 남기지 않거나 명시적 recovery 상태를 남깁니다.
+
+---
+
+## 7. script 유형과 수명
+
+| 수명 | 유형 | 예시 |
+|---|---|---|
+| 세계 세션 전체 | `@Logic` | Catalog, global event bus, presentation service |
+| 특정 map | map Entity의 `@Component` | map quest, wave, puzzle controller |
+| 특정 actor | actor의 `@Component` | monster AI, player state, pickup |
+| typed message | `@Event` | request result, state change payload |
+
+금지:
+
+- `@Logic`에서 `self.Entity` 사용
+- `@Logic`에 `OnMapEnter`·`OnMapLeave` 선언
+- map 전용 mutable state를 세계 수명 `@Logic`에 보관
+- 직접 singleton을 만들어 `@Logic`을 이중 singleton으로 감싸기
+
+`@Logic` 호출은 파일명과 동일한 전체 이름을 사용합니다.
+
+```lua
+_PresentationEffectCatalogLogic:Get("RESULT.REWARD")
+```
+
+### 7.1 초기화 순서
+
+MSW는 `OnBeginPlay` 시점에 다른 Entity와 Component의 존재를 보장하지만, 서로 다른 Component·Logic의 `OnBeginPlay` 호출 순서는 보장하지 않습니다.
+
+- 다른 script가 자신의 `OnBeginPlay`에서 채울 property를 같은 시점에 바로 읽지 않습니다.
+- 자기 script의 단순 기본값은 선언부 또는 안전한 `OnInitialize`에서 준비합니다. `OnInitialize`에서는 다른 Entity·Component가 아직 nil일 수 있습니다.
+- Catalog·Repository는 여러 번 호출해도 같은 결과를 내는 `EnsureLoaded()`를 제공하고, 소비자는 필요 시 이를 먼저 호출합니다.
+- 시작 검증은 모든 의존 singleton이 등록된 뒤 실행되도록 bounded deferred callback을 사용할 수 있습니다.
+- 임의 지연 시간만으로 correctness를 보장하지 않습니다. deferred callback 안에서도 `EnsureLoaded()` 결과와 실패 code를 확인합니다.
+- 초기화 순환이 생기면 Timer를 늘리지 말고 의존 방향을 끊습니다.
+
+---
+
+## 8. ExecSpace와 권위
+
+### 8.1 기본 선택
+
+| 목적 | ExecSpace |
+|---|---|
+| 판정, 저장, 보상, spawn, 권위 상태 변경 | `ServerOnly` |
+| Client가 서버에 보내는 요청 | `Server` |
+| 서버가 특정 Client에 보내는 결과 | `Client` |
+| UI, 입력, 사운드, 이펙트, replay | `ClientOnly` |
+| 모든 Client에 전달할 연출 이벤트 | `Multicast` |
+| 양쪽에서 같은 순수 계산을 호출 | 생략 가능하나 첫 줄 주석에 의도 명시 |
+
+경계 method에는 `@ExecSpace`를 반드시 명시합니다. annotation을 생략한 helper는 호출자의 실행 공간에서 동작하므로, 양쪽에서 호출할 수 있는 pure 계산을 기본으로 합니다. 같은 side에서만 쓰는 helper가 Service나 mutable 상태에 접근한다면 이름·첫 줄 주석·call site로 side를 분명히 하고, ClientOnly/ServerOnly Service가 반대 side에서 실행될 경로를 만들지 않습니다.
+
+`@ExecSpace`는 각 method·handler에 붙입니다. script 선언 위에 붙인 annotation이 `OnBeginPlay`·`OnUpdate`·`OnEndPlay`나 다른 method로 전파된다고 가정하지 않습니다.
+
+### 8.2 Server 요청
+
+모든 `@ExecSpace("Server")` mutation은 다음 순서로 검증합니다.
+
+1. `senderUserId`와 소유 Player의 UserId
+2. 대상 Entity·ProfileCode 소유권
+3. 현재 상태와 허용 command
+4. `expectedVersion`
+5. `clientActionId` 중복
+6. rate limit
+7. payload type·범위
+
+Client가 보낸 ProfileCode, 보상, seed, 계산 결과를 신뢰하지 않습니다.
+
+### 8.3 RPC 타입
+
+- RPC parameter에 `any`를 사용하지 않습니다.
+- engine enum을 RPC로 넘기지 않고 stable string key로 변환합니다.
+- `self`, `senderUserId`, `targetUserId`, `messageOwnerEntity`를 사용자 parameter 이름으로 사용하지 않습니다.
+- `@ExecSpace("Client")` 대상 UserId는 선언에 추가하지 않고 호출부 마지막 인수로 전달합니다.
+- `self:IsServer()`와 `self:IsClient()`는 반드시 method로 호출합니다.
+
+### 8.4 override
+
+부모 method를 override할 때 annotation 유무까지 `.d.mlua`와 일치시킵니다. 부모에 `@ExecSpace`가 없으면 자식에도 추가하지 않습니다.
+
+---
+
+## 9. property, Sync와 임시 상태
+
+- `integer`와 `number`를 구분합니다.
+- Inspector·binding·sync가 필요 없는 값은 local 또는 `self._T`를 사용합니다.
+- `@Sync`는 Server→Client 단방향입니다.
+- `table`과 `any`에는 `@Sync`를 사용하지 않습니다.
+- 동기화 collection은 `SyncTable`을 사용하고 default literal을 쓰지 않습니다.
+- 개인 정보는 Player Entity에 붙은 Component의 `@TargetUserSync` 또는 대상 Client RPC를 사용합니다.
+- `@TargetUserSync`는 Player Entity Component에서만 사용합니다. `@Logic`, `@Struct`, `@Event`나 일반 월드 Entity에서는 개인 동기화 수단으로 취급하지 않습니다.
+- `OnSyncProperty`는 `ClientOnly`입니다.
+- map 전환 뒤에도 필요한 참조만 `EntityRef`·`ComponentRef`로 둡니다.
+- 삭제 가능한 Entity·Component 접근 전에는 `isvalid()`를 사용합니다.
+
+`self._T`는 편리하지만 이름과 구조가 숨겨지므로 다음 경우에만 사용합니다.
+
+- 선언할 필요가 없는 Client animation cache
+- callback 내부 임시 상태
+- sync·Inspector·저장이 필요 없는 derived cache
+
+도메인 권위 상태와 영구 저장 대상에는 사용하지 않습니다.
+
+---
+
+## 10. Event, Timer와 lifecycle
+
+`OnBeginPlay`에서 연결하거나 시작한 것은 `OnEndPlay`에서 정리합니다.
+
+```lua
+@ExecSpace("ClientOnly")
+method void OnBeginPlay()
+	-- Connects the screen input handlers and starts the bounded poll timer.
+	self.OpenHandler = self.OpenButton.Entity:ConnectEvent(
+		ButtonClickEvent,
+		self.Open
+	)
+	self.PollTimerId = _TimerService:SetTimerRepeat(self.Poll, 0.25)
+end
+
+@ExecSpace("ClientOnly")
+method void OnEndPlay()
+	-- Disconnects every owned handler and timer before the screen is released.
+	if self.OpenHandler ~= nil then
+		self.OpenButton.Entity:DisconnectEvent(
+			ButtonClickEvent,
+			self.OpenHandler
+		)
+		self.OpenHandler = nil
+	end
+	if self.PollTimerId > 0 then
+		_TimerService:ClearTimer(self.PollTimerId)
+		self.PollTimerId = 0
+	end
+end
+```
+
+규칙:
+
+- `ConnectEvent`는 Entity, Logic 또는 Service에서 호출합니다.
+- 공식 API 반환형은 `EventHandlerBase`입니다. 프로젝트에서는 이를 `property any` 또는 소유 table에 저장하되, 해제할 때 같은 event type·sender·handler 조합을 사용합니다.
+- 정적 `handler` 선언에는 `@EventSender`가 필수입니다. runtime 조건에 따라 연결해야 할 때만 `ConnectEvent`와 method/function callback을 사용합니다.
+- closure에서 loop 변수를 직접 캡처하지 않고 별도 local로 복사합니다.
+- 반복 Timer는 id를 저장하고 해제합니다.
+- Timer 생성 결과가 0이면 예약 실패로 처리하고 필요한 log·fallback을 남깁니다.
+- one-shot Timer도 소유 객체가 먼저 사라질 수 있으면 callback에서 validity를 확인합니다.
+- session timer를 raw `ElapsedSeconds` deadline에 고정하지 않습니다.
+
+---
+
+## 11. API와 Entity 접근
+
+- API 이름, 인수와 반환형은 `Environment/NativeScripts/*.d.mlua`에서 먼저 확인합니다.
+- 선언만으로 의미가 부족할 때 공식 MSW 검색 문서를 사용합니다.
+- user Component는 `entity:GetComponent("script.Name")`로 가져옵니다.
+- 정적 분석이 필요하면 `---@type Name`으로 구체 type을 복원합니다.
+- `@Logic`은 Entity를 property injection 또는 `_EntityService`로 찾습니다.
+- `SpawnByModelId`의 parent에는 `self.Entity.CurrentMap` 등 유효한 map Entity를 전달합니다.
+- `SpawnByModelId` 반환값은 nil 검사합니다.
+- Body가 있는 Entity의 위치는 Transform 직접 대입보다 matching Body 또는 `MovementComponent` API를 사용합니다.
+
+현재 `map01`은 `TileMapMode = 0` MapleTile입니다.
+
+- 동적 월드 Entity의 Body는 `RigidbodyComponent`입니다.
+- 좌표는 world unit이며 1 unit은 100px입니다.
+- foothold 기반 이동과 gravity를 전제로 합니다.
+
+---
+
+## 12. UI와 Presentation
+
+- `.ui`는 UIBuilder로만 읽고 수정합니다.
+- UI access는 `ClientOnly`입니다.
+- UI를 만지는 lifecycle·handler·helper 각각에 method-level `@ExecSpace("ClientOnly")`를 붙입니다.
+- UI Entity에 `Server`, `ServerOnly`, `Multicast`, `@Sync`를 두지 않습니다.
+- UI는 권위 상태를 소유하지 않고 server DTO를 표시합니다.
+- UI mutation 요청은 Local Player의 `...BridgeComponent`를 통해 보냅니다. Bridge는 UI Entity가 아니라 Player Entity에 붙습니다.
+- 화면 root는 `UIGroup → ScreenRoot → Window/Dim → Content` 구조를 기본으로 합니다.
+- 숨김은 `Visible`보다 `Enable`을 사용합니다.
+- `DefaultShow=false`인 UI 내부 controller의 lifecycle이 자동으로 다시 실행될 것이라 가정하지 않습니다.
+- button event handler는 화면 종료 시 해제합니다.
+- UUID binding은 UIBuilder가 `.mlua` property default에 주입합니다.
+- 월드 좌표와 UI 좌표를 혼용하지 않습니다.
+
+Presentation 계층은 권위 결과를 바꾸지 않습니다.
+
+- Presenter는 server cue·DTO를 Client 표현으로 변환합니다.
+- replay 속도 변경은 결과에 영향을 주지 않습니다.
+- RUID와 renderer tuning은 Catalog에 둡니다.
+- feature code는 raw RUID 대신 semantic effect key를 사용합니다.
+- 이펙트 교체는 `PresentationEffectCatalogLogic`의 정의 변경으로 끝나야 합니다.
+- 수동 탐험 Projector는 방문·인접 공개·감각 판정으로 허용된 정보만 DTO에 넣습니다. 미발견 node type·전체 graph·seed·trace·상대 원본 snapshot을 Client에 보내고 UI에서 숨기는 방식은 금지합니다.
+- 응답 DTO의 `clientActionId`와 화면의 pending request가 다르면 stale 응답으로 무시하거나 최신 snapshot을 다시 요청합니다.
+
+---
+
+## 13. Data, RUID와 문구
+
+### 13.1 배치 위치
+
+| 값 | 위치 |
+|---|---|
+| 운영 중 바뀌는 밸런스 | UserDataSet CSV |
+| 화면 문구 | LocaleDataSet |
+| 안정적인 algorithm | mLua Domain/Policy |
+| RUID와 renderer tuning | Presentation Catalog/DataSet |
+| 영구 플레이어 상태 | DataStorage stable key |
+| 화면 표시용 derived state | Client DTO/cache |
+
+- 동일한 balance 숫자를 여러 Logic에 복제하지 않습니다.
+- DataSet row는 중앙 Repository가 읽고 type·중복·참조를 검증합니다.
+- server에서 번역 완료 문장을 만들지 않고 locale key를 Client에 전달합니다.
+- raw RUID를 feature code와 UI code에 분산하지 않습니다.
+- stable key는 배포 후 이름을 바꾸지 않습니다.
+- Catalog 반환 table은 호출자가 원본을 변경하지 못하게 복사합니다.
+
+### 13.2 저장
+
+- DataStorage를 `OnUpdate`, 전투 step, 짧은 Timer에서 호출하지 않습니다.
+- load → cache → dirty → debounce/batch save 순서를 지킵니다.
+- load 실패 뒤 default 값으로 덮어쓰지 않습니다.
+- callback success key와 save generation을 함께 확인합니다.
+- `clientActionId`와 stable operation ID로 mutation을 멱등 처리합니다.
+- 저장 payload 전체나 ProfileCode를 로그에 출력하지 않습니다.
+
+### 13.3 version, snapshot과 결정성
+
+- 영구 key 이름은 유지하고 payload 내부 `schemaVersion`을 순차 pure migration합니다.
+- migration은 같은 payload에 반복 적용해도 두 번 생성·지급하지 않아야 합니다.
+- 권위 mutation은 도메인 `version` 또는 `dataVersion`을 올리고 응답에 현재 version을 포함합니다.
+- Run·자동 탐험 시작 시 rule version과 필요한 최소 snapshot을 고정합니다. 진행 중 DataSet hot reload가 기존 결과를 바꾸지 않게 합니다.
+- 결정적 core는 integer tick·명시적 PRNG state·안정 comparator를 사용합니다.
+- 권위 결과가 `pairs()`의 비보장 순서, `math.randomseed`, Client FPS, native physics 또는 VFX 성공 여부에 의존하지 않게 합니다.
+- Maker와 Published 구현이 다른 저장 adapter를 쓰더라도 Domain·Application result 계약은 같게 유지합니다.
+
+---
+
+## 14. 오류, 로그와 진단
+
+### 14.1 로그 형식
+
+```text
+DE-<DOMAIN> <EVENT> key=value key=value
+```
+
+예시:
+
+```lua
+log("DE-MANUAL NODE_REVEALED run=" .. runId .. " node=" .. nodeId)
+log_warning("DE-PERSIST SAVE_RETRY domain=ActiveRun attempt=" .. tostring(attempt))
+log_error("DE-EFFECT KEY_MISSING key=" .. tostring(effectKey))
+```
+
+규칙:
+
+- domain과 event는 대문자 stable token을 사용합니다.
+- 정상 경로의 핵심 checkpoint에는 positive log를 둡니다.
+- 매 frame·tick 로그는 금지합니다.
+- password, ProfileCode, raw 저장 payload, 다른 사용자의 비공개 snapshot, seed를 출력하지 않습니다.
+- 오류 코드는 UI 문구가 아니라 stable machine code입니다.
+
+### 14.2 Maker Info
+
+`LIA-1113`, `LIA-1114`, `LIA-1115`는 user Logic·Component의 cross-script type을 분석하지 못해 발생하는 경우가 많습니다.
+
+- Error와 Warning은 반드시 0으로 만듭니다.
+- Info를 무조건 무시하지 않습니다.
+- `---@type`으로 해소 가능한 user Component 진단은 해소합니다.
+- shadowing, unused value, 잘못된 이름처럼 실제 개선 가능한 Info는 수정합니다.
+- false positive를 우회하기 위해 runtime 구조를 왜곡하지 않습니다.
+- positive runtime log로 실제 호출과 값을 검증합니다.
+
+---
+
+## 15. 성능
+
+- `OnUpdate`에는 frame마다 필요한 최소 작업만 둡니다.
+- DataSet lookup, JSON encode/decode, 정렬, 큰 table 복사는 simulation loop 밖에서 수행합니다.
+- static master는 시작 시 읽고 cache합니다.
+- `pairs` 결과를 매번 정렬해야 한다면 한 번 정렬한 stable array를 cache합니다.
+- 반복 RPC, DataStorage, resource load를 frame/tick마다 수행하지 않습니다.
+- animation clip과 반복 사용하는 resource는 preload/cache합니다.
+- headless 전투는 20Hz fixed step과 bounded replay 계약을 유지합니다.
+- 대형 table을 RPC·DataStorage로 무제한 전달하지 않습니다.
+
+성능 최적화는 profiler와 측정값을 근거로 합니다. 읽기 어려운 micro-optimization을 기본 스타일로 사용하지 않습니다.
+
+---
+
+## 16. AI 에이전트 작업 규칙
+
+AI 에이전트는 구현 전에 다음을 수행합니다.
+
+1. `AGENTS.md`와 해당 MSW Foundation/domain skill을 읽습니다.
+2. 기존 script와 같은 목적의 구현이 있는지 찾습니다.
+3. 실제 `.d.mlua`에서 API signature를 확인합니다.
+4. 선언만으로 동작 의미가 부족하면 공식 MSW Guide/API 검색을 추가로 수행합니다.
+5. 수정할 책임, 의존 방향, 실행 공간, 수명과 저장 소유자를 먼저 정합니다.
+6. 다른 script의 `OnBeginPlay` 완료 순서에 의존하는지 확인합니다.
+7. 새 script는 기능 폴더에 둡니다.
+8. `.model`, `.map`, `.ui`는 해당 Builder만 사용합니다.
+9. `.codeblock`, `.directory`, `Global`, `Environment`를 직접 수정하지 않습니다.
+
+변경 중에는 다음을 지킵니다.
+
+- 사용자 요청과 직접 관련 없는 대규모 refactor를 하지 않습니다.
+- 기존 변경과 dirty worktree를 보존합니다.
+- 수정한 method는 이 문서의 형식으로 정리합니다.
+- 인접한 명백한 포맷 문제는 작은 범위에서만 함께 정리합니다.
+- 기능 변경과 전역 포맷 변경을 같은 diff에 섞지 않습니다.
+- raw RUID·balance 숫자·문구를 새로 분산시키지 않습니다.
+- 위험한 fallback이나 silent no-op을 추가하지 않습니다.
+- 확신할 수 없는 API를 추측하지 않습니다.
+
+예외가 필요하면 가까운 위치에 이유를 남깁니다.
+
+```lua
+-- CONVENTION-EXCEPTION: The RPC keeps explicit scalar fields for tamper validation.
+```
+
+---
+
+## 17. 점진 적용 정책
+
+### 17.1 새 코드
+
+이 문서를 전부 적용합니다. 특히 다음은 예외가 없습니다.
+
+- 기능 폴더
+- 파일명/script명 일치
+- method 첫 줄 설명
+- 경계 `@ExecSpace`
+- 한 행 한 statement
+- lifecycle cleanup
+- Builder 사용
+- runtime 검증
+
+### 17.2 기존 코드 수정
+
+수정하는 method와 직접 연관된 helper에 적용합니다.
+
+- method 설명 추가
+- 혼합 들여쓰기 제거
+- 여러 statement를 여러 행으로 분리
+- 120자 초과 표현 분리
+- local shadowing 제거
+- 명백한 Event/Timer cleanup 보강
+
+단순 버그 수정 중 파일 전체를 포맷하지 않습니다.
+
+### 17.3 구조 개선 작업
+
+별도 작업으로 승인받아 수행합니다.
+
+- 루트 파일의 기능 폴더 이동
+- 1000줄 초과 파일의 책임 분리
+- Bridge/Application/Domain/Presenter 재배치
+- raw RUID·balance·문구의 중앙화
+- LIA Info 노이즈 감소
+
+---
+
+## 18. 리뷰 심각도
+
+| 등급 | 의미 | 예시 |
+|---|---|---|
+| P0 | 보안·데이터 손상·권위 위반 | Client 보상 판정, sender 미검증, load 실패 후 저장 |
+| P1 | runtime 오류·silent failure | 잘못된 ExecSpace, `@Logic.self.Entity`, nil spawn parent |
+| P2 | 유지보수 위험 | Event 해제 누락, raw RUID 분산, 대형 파일에 새 책임 추가 |
+| P3 | 가독성·형식 | 긴 행, 혼합 들여쓰기, 설명 주석 누락 |
+
+P0·P1은 merge 전에 반드시 해결합니다. P2는 같은 기능 범위에서 해결하거나 추적 항목을 남깁니다. P3는 수정한 영역부터 점진적으로 해결합니다.
+
+---
+
+## 19. 구현 완료 체크리스트
+
+### 구조
+
+- [ ] 같은 목적의 기존 script를 먼저 확인했다.
+- [ ] 새 `.mlua`가 기능 폴더 아래 있다.
+- [ ] 파일명과 script명이 같다.
+- [ ] 수명에 맞는 `@Logic` 또는 `@Component`를 선택했다.
+- [ ] 다른 script의 `OnBeginPlay` 실행 순서를 가정하지 않는다.
+- [ ] UI → Bridge → Application → Domain/Repository 의존 방향을 지킨다.
+- [ ] 500줄 초과 파일에 새 책임을 추가하지 않았다.
+
+### 코드
+
+- [ ] method 본문 첫 줄에 목적 설명이 있다.
+- [ ] 경계 method의 `@ExecSpace`가 명시되어 있다.
+- [ ] 한 행에 statement가 하나다.
+- [ ] 120자 초과 행을 검토했다.
+- [ ] local shadowing이 없다.
+- [ ] table 반환과 입력을 경계에서 검증한다.
+- [ ] `pairs` 순서에 결과를 의존하지 않는다.
+
+### MSW
+
+- [ ] `@Logic`에서 `self.Entity`를 사용하지 않는다.
+- [ ] `OnMapEnter`·`OnMapLeave`는 Component에만 있다.
+- [ ] Event·Timer·Tween을 소유자가 해제한다.
+- [ ] RPC mutation이 sender·ownership·state·version·action ID를 검증한다.
+- [ ] Client 응답의 `clientActionId`가 요청 화면 소유권과 일치한다.
+- [ ] UI·사운드·이펙트는 Client에서 처리한다.
+- [ ] Client DTO에 공개 범위 밖 node·미공개 node type·seed·상대 원본 정보가 없다.
+- [ ] `SpawnByModelId` parent가 유효한 map Entity다.
+- [ ] map의 TileMapMode와 동적 Entity Body가 일치한다.
+- [ ] RUID, 문구와 balance가 중앙 source를 사용한다.
+- [ ] `.model`, `.map`, `.ui`를 Builder로 변경했다.
+- [ ] `.codeblock`, `.directory`, `Global`, `Environment`를 직접 수정하지 않았다.
+
+### 검증
+
+- [ ] mLua 변경이면 LSP error가 0이다.
+- [ ] runtime 파일 변경이면 Maker refresh 뒤 build Error·Warning이 0이다.
+- [ ] 동작 변경이면 실제 변경 경로를 Play mode에서 실행했다.
+- [ ] 의도한 branch의 positive log가 있다.
+- [ ] runtime error가 0이다.
+- [ ] 시각 변경은 실제 화면에서 확인했다.
+- [ ] Play 검증을 했다면 Maker를 Edit mode로 종료했다.
+
+문서만 바꾼 경우에는 링크·heading·code fence·공백과 diff를 검증합니다. 문서 변경만으로 runtime PASS를 새로 주장하지 않으며, Maker refresh·play는 runtime 인식 대상 파일이 바뀐 경우에만 수행합니다.
+
+---
+
+## 20. 최소 권장 예제
+
+```lua
+@Component
+script ExpeditionRequestBridgeComponent extends Component
+
+	property string LastAcceptedActionId = ""
+
+	@ExecSpace("Server")
+	method void RequestStart(
+		string runId,
+		integer expectedVersion,
+		string clientActionId
+	)
+		-- Validates the caller and request contract before accepting a player mutation.
+		if senderUserId ~= self.Entity.PlayerComponent.UserId then
+			return
+		end
+		local validation = self:ValidateStart(
+			runId,
+			expectedVersion,
+			clientActionId
+		)
+		if not validation.ok then
+			return
+		end
+		self.LastAcceptedActionId = clientActionId
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ValidateStart(
+		string runId,
+		integer expectedVersion,
+		string clientActionId
+	)
+		-- Rejects empty identifiers and stale versions before the application workflow runs.
+		if runId == "" or clientActionId == "" then
+			return {
+				ok = false,
+				code = "INVALID_REQUEST"
+			}
+		end
+		if expectedVersion < 0 then
+			return {
+				ok = false,
+				code = "INVALID_VERSION"
+			}
+		end
+		return {
+			ok = true,
+			code = "OK"
+		}
+	end
+end
+```
+
+이 예제의 Component는 UI Entity가 아니라 Player Entity에 붙는 Bridge를 가정합니다. 전체 아키텍처가 아니라 이름, 설명 주석, ExecSpace, 줄 분리와 요청 검증의 최소 형태를 보여줍니다.
+
+---
+
+## 21. 관련 문서
+
+- [부록 16. UI 구현 상세 명세](16_UI_Implementation_Spec.md)
+- [부록 17. 런타임 탐험·전투·검증 계약](17_Runtime_Implementation_Contract.md)
+- [부록 18. MapleStory Worlds / mLua 기술 설계서](18_Technical_Design_Document.md)
+- 프로젝트 루트 `AGENTS.md`
+- `Environment/NativeScripts/**/*.d.mlua`
+- MSW 공식 Guide: `MSW Default Event Functions`, `ExtendedScriptFormat`, `LocalWorkspace`, `Optimizing Property Synchronization with TargetUserSync`
+- MSW 공식 API: `Logic`, `Entity`, `TimerService`, `SpawnService`
+
+이 문서는 코드가 진화할 때 함께 갱신합니다. 규칙을 바꿀 때는 단순 취향이 아니라 실제 장애, 반복되는 리뷰 비용 또는 측정된 생산성 개선 근거를 남깁니다.
