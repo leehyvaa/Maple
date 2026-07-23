@@ -23,6 +23,22 @@ script TransferMarketUILogic extends Logic
 
 	property ButtonComponent ListingButton6 = "452ed28c-3717-47e7-99b2-563b82c89fee"
 
+	property ButtonComponent ListingRow1 = "c9bab940-8b09-41dd-9e03-207cd163789a"
+
+	property ButtonComponent ListingRow2 = "fd9aeae0-9dc9-42d7-8d13-ecfd60632eee"
+
+	property ButtonComponent ListingRow3 = "72b7b989-307c-495d-b43b-32199d5e3cae"
+
+	property ButtonComponent ListingRow4 = "139bb84f-c0e5-433c-9b01-cba31881d282"
+
+	property ButtonComponent ListingRow5 = "9fb064d3-1074-4be8-b20c-5a38d5ce4a1d"
+
+	property ButtonComponent ListingRow6 = "f72585a1-329f-405b-a3f4-dd1d1a8acbf3"
+
+	property ButtonComponent ListingRow7 = "d6ea69b3-57dd-4944-8f44-bfa11ff933e1"
+
+	property ButtonComponent ListingRow8 = "5a144c03-fae5-42c7-ae5f-ad0c1f8a4a68"
+
 	property ButtonComponent BidMinusButton = "36e5d32f-abcc-43c3-8113-f8e9a56aa1e4"
 
 	property ButtonComponent BidPlusButton = "6c060cdc-b47f-46e6-9cd2-71d6f503279f"
@@ -57,7 +73,54 @@ script TransferMarketUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method table GetRowButtons()
+		-- Prefer the redesigned row list; fall back to legacy boxes if rows are unbound.
+		if isvalid(self.ListingRow1) then
+			return { self.ListingRow1, self.ListingRow2, self.ListingRow3, self.ListingRow4,
+				self.ListingRow5, self.ListingRow6, self.ListingRow7, self.ListingRow8 }
+		end
 		return { self.ListingButton1, self.ListingButton2, self.ListingButton3, self.ListingButton4, self.ListingButton5, self.ListingButton6 }
+	end
+
+	@ExecSpace("ClientOnly")
+	method string FormatListingRow(table listing)
+		-- One auction-style row: source/name/level/six stats/power/price/time.
+		local source = listing.sourceType == "SYSTEM_DAILY" and _PresentationCopyCatalogLogic:Text("ui.market.006")
+			or _PresentationCopyCatalogLogic:Text("ui.market.007")
+		local character = listing.character or {}
+		local stats = character.stats or {}
+		local price = listing.currentBid > 0 and listing.currentBid or listing.startPrice
+		local power = character.powerScore or character.power or ((character.level or 1) * 10
+			+ (stats.str or 0) + (stats.agi or 0) + (stats.int or 0) + (stats.vit or 0)
+			+ (stats.sense or 0) + (stats.luck or 0))
+		local name = tostring(character.displayName or character.characterId or "?")
+		if string.len(name) > 8 then name = string.sub(name, 1, 8) end
+		return source .. " " .. name
+			.. " Lv" .. tostring(character.level or 1)
+			.. " " .. tostring(stats.str or 0) .. "/" .. tostring(stats.agi or 0) .. "/" .. tostring(stats.int or 0)
+			.. "/" .. tostring(stats.vit or 0) .. "/" .. tostring(stats.sense or 0) .. "/" .. tostring(stats.luck or 0)
+			.. " P" .. tostring(power)
+			.. " " .. tostring(price)
+			.. " " .. self:FormatRemaining(listing.remainingMs)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Render()
+		local rows = self:GetRowButtons()
+		local pageSize = #rows
+		local start = (self.PageIndex - 1) * pageSize + 1
+		local pages = math.max(1, math.ceil(#self.Listings / pageSize))
+		self.PageText.Text = tostring(self.PageIndex) .. " / " .. tostring(pages)
+		for slot, button in ipairs(rows) do
+			if not isvalid(button) then continue end
+			local listing = self.Listings[start + slot - 1]
+			button.Entity.Enable = listing ~= nil
+			if listing ~= nil then
+				button.Entity.TextGUIRendererComponent.Text = self:FormatListingRow(listing)
+			else
+				button.Entity.TextGUIRendererComponent.Text = ""
+			end
+		end
+		self:RenderDetail()
 	end
 
 	@ExecSpace("ClientOnly")
@@ -73,6 +136,7 @@ script TransferMarketUILogic extends Logic
 		self.Handlers.bid = self.BidButton.Entity:ConnectEvent(ButtonClickEvent, self.PlaceBid)
 		self.Handlers.rows = {}
 		for slot, button in ipairs(self:GetRowButtons()) do
+			if not isvalid(button) then continue end
 			local captured = slot
 			self.Handlers.rows[slot] = button.Entity:ConnectEvent(ButtonClickEvent, function() self:SelectRow(captured) end)
 		end
@@ -113,27 +177,6 @@ script TransferMarketUILogic extends Logic
 		return tostring(hours) .. _PresentationCopyCatalogLogic:Text("ui.market.004")
 			.. tostring(_PresentationUnitConversionLogic:RemainingMinutes(minutes))
 			.. _PresentationCopyCatalogLogic:Text("ui.market.005")
-	end
-
-	@ExecSpace("ClientOnly")
-	method void Render()
-		local rows = self:GetRowButtons()
-		local pageSize = #rows
-		local start = (self.PageIndex - 1) * pageSize + 1
-		local pages = math.max(1, math.ceil(#self.Listings / pageSize))
-		self.PageText.Text = tostring(self.PageIndex) .. " / " .. tostring(pages)
-		for slot, button in ipairs(rows) do
-			local listing = self.Listings[start + slot - 1]
-			button.Entity.Enable = listing ~= nil
-			if listing ~= nil then
-				local source = listing.sourceType == "SYSTEM_DAILY" and _PresentationCopyCatalogLogic:Text("ui.market.006") or _PresentationCopyCatalogLogic:Text("ui.market.007")
-				local character = listing.character or {}
-				local price = listing.currentBid > 0 and listing.currentBid or listing.startPrice
-				button.Entity.TextGUIRendererComponent.Text = source .. " · " .. tostring(character.displayName or character.characterId)
-					.. "  Lv." .. tostring(character.level or 1) .. _PresentationCopyCatalogLogic:Text("ui.market.008") .. tostring(price) .. _PresentationCopyCatalogLogic:Text("ui.market.009") .. self:FormatRemaining(listing.remainingMs)
-			end
-		end
-		self:RenderDetail()
 	end
 
 	@ExecSpace("ClientOnly")
@@ -218,7 +261,11 @@ script TransferMarketUILogic extends Logic
 		self.BidMinusButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.minus)
 		self.BidPlusButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.plus)
 		self.BidButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.bid)
-		for slot, button in ipairs(self:GetRowButtons()) do button.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.rows[slot]) end
+		for slot, button in ipairs(self:GetRowButtons()) do
+			if isvalid(button) and self.Handlers.rows ~= nil and self.Handlers.rows[slot] ~= nil then
+				button.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.rows[slot])
+			end
+		end
 		self.Handlers = nil
 	end
 

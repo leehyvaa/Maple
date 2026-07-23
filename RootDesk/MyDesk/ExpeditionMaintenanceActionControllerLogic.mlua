@@ -71,10 +71,66 @@ script ExpeditionMaintenanceActionControllerLogic extends Logic
 		local severity = character.injury ~= nil and character.injury.severity or "NONE"
 		local remedyId = severity == "LIGHT" and "minor_remedy" or (severity == "HEAVY" and "major_remedy" or "")
 		if remedyId == "" then return { handled = false } end
+		return self:UseInjuryRemedyExplicit(bridge, character, remedyId, statusText)
+	end
+
+	@ExecSpace("ClientOnly")
+	method table UseInjuryRemedyExplicit(any bridge, table character, string remedyId, TextGUIRendererComponent statusText)
+		if bridge == nil or character == nil or remedyId == "" then return { handled = false } end
 		statusText.Text = _PresentationCopyCatalogLogic:Text("ui.maintenance.069")
 		bridge:RequestUseInjuryRemedy(character.characterId, remedyId,
 			"ui-remedy-" .. _UtilLogic:NewGuid())
 		return { handled = true }
+	end
+
+	@ExecSpace("ClientOnly")
+	method table UseSelectedGrowthSlot(any bridge, table snapshot, table character, string selectedCharacterId, string selectedItemId, table slot, TextGUIRendererComponent statusText)
+		if bridge == nil or snapshot == nil or character == nil or slot == nil or slot.usable ~= true then
+			return { handled = false }
+		end
+		local kind = slot.kind or ""
+		if kind == "SKILL_STONE" then
+			local payload = slot.actionPayload or {}
+			local skillId = payload.skillId or ""
+			if skillId == "" then return { handled = false } end
+			statusText.Text = _PresentationCopyCatalogLogic:Text("ui.maintenance.065")
+			bridge:RequestUseSkillStone(character.characterId, skillId,
+				payload.replaceSlot or _ExpeditionMaintenanceGrowthItemPolicyLogic:SkillStoneReplaceSlot(snapshot, character),
+				snapshot.inventory.dataVersion, "ui-skill-stone-" .. _UtilLogic:NewGuid())
+			return { handled = true }
+		elseif kind == "FRAGMENT" then
+			local payload = slot.actionPayload or {}
+			if (payload.grade or "") == "" or (payload.skillId or "") == "" then return { handled = false } end
+			statusText.Text = _PresentationCopyCatalogLogic:Text("ui.maintenance.066")
+			bridge:RequestExchangeSkillFragments(character.characterId, payload.grade, payload.skillId,
+				snapshot.inventory.dataVersion, "ui-fragment-" .. _UtilLogic:NewGuid())
+			return { handled = true }
+		elseif kind == "ENGRAVING" then
+			local payload = slot.actionPayload or {}
+			local targetItemId = payload.itemId or ""
+			if targetItemId == "" then
+				local candidate = _ExpeditionMaintenanceGrowthItemPolicyLogic:FindEngravingCandidate(
+					snapshot, selectedCharacterId, selectedItemId)
+				targetItemId = candidate ~= nil and candidate.itemId or ""
+			end
+			if targetItemId == "" or (payload.tier or "") == "" or (payload.stat or "") == "" then
+				return { handled = false }
+			end
+			statusText.Text = _PresentationCopyCatalogLogic:Text("ui.maintenance.067")
+			bridge:RequestApplyMagicEngraving(targetItemId, payload.tier, payload.stat,
+				snapshot.inventory.dataVersion, "ui-engraving-" .. _UtilLogic:NewGuid())
+			return { handled = true }
+		elseif kind == "AWAKENING" then
+			local payload = slot.actionPayload or {}
+			if (payload.grade or "") == "" then return { handled = false } end
+			statusText.Text = _PresentationCopyCatalogLogic:Text("ui.maintenance.068")
+			bridge:RequestUseAwakeningStone(character.characterId, payload.grade,
+				snapshot.inventory.dataVersion, "ui-awakening-" .. _UtilLogic:NewGuid())
+			return { handled = true }
+		elseif kind == "REMEDY" then
+			return self:UseInjuryRemedyExplicit(bridge, character, slot.itemId or "", statusText)
+		end
+		return { handled = false }
 	end
 
 	@ExecSpace("ClientOnly")

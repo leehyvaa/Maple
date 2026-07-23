@@ -53,18 +53,54 @@ script ExpeditionMaintenancePresenterLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void ApplyGrowthItems(table dto, table view)
 		if dto == nil or view == nil then return end
-		view.inventoryText.Text = dto.inventoryText
-		view.detailText.Text = dto.detailText
-		view.skillStoneButton.Entity.Enable = dto.skillStoneEnabled
-		view.skillStoneButton.Entity.TextGUIRendererComponent.Text = dto.skillStoneText
-		view.fragmentButton.Entity.Enable = dto.fragmentEnabled
-		view.fragmentButton.Entity.TextGUIRendererComponent.Text = dto.fragmentText
-		view.engravingButton.Entity.Enable = dto.engravingEnabled
-		view.engravingButton.Entity.TextGUIRendererComponent.Text = dto.engravingText
-		view.awakeningButton.Entity.Enable = dto.awakeningEnabled
-		view.awakeningButton.Entity.TextGUIRendererComponent.Text = dto.awakeningText
-		view.remedyButton.Entity.Enable = dto.remedyEnabled
-		view.remedyButton.Entity.TextGUIRendererComponent.Text = dto.remedyText
+		if view.inventoryText ~= nil and isvalid(view.inventoryText) and dto.inventoryText ~= nil then
+			view.inventoryText.Text = dto.inventoryText
+		end
+		if view.detailText ~= nil and isvalid(view.detailText) and dto.detailText ~= nil then
+			view.detailText.Text = dto.detailText
+		end
+		if view.skillStoneButton ~= nil and isvalid(view.skillStoneButton) and dto.skillStoneEnabled ~= nil then
+			view.skillStoneButton.Entity.Enable = dto.skillStoneEnabled
+			view.skillStoneButton.Entity.TextGUIRendererComponent.Text = dto.skillStoneText or ""
+		end
+		if view.fragmentButton ~= nil and isvalid(view.fragmentButton) and dto.fragmentEnabled ~= nil then
+			view.fragmentButton.Entity.Enable = dto.fragmentEnabled
+			view.fragmentButton.Entity.TextGUIRendererComponent.Text = dto.fragmentText or ""
+		end
+		if view.engravingButton ~= nil and isvalid(view.engravingButton) and dto.engravingEnabled ~= nil then
+			view.engravingButton.Entity.Enable = dto.engravingEnabled
+			view.engravingButton.Entity.TextGUIRendererComponent.Text = dto.engravingText or ""
+		end
+		if view.awakeningButton ~= nil and isvalid(view.awakeningButton) and dto.awakeningEnabled ~= nil then
+			view.awakeningButton.Entity.Enable = dto.awakeningEnabled
+			view.awakeningButton.Entity.TextGUIRendererComponent.Text = dto.awakeningText or ""
+		end
+		if view.remedyButton ~= nil and isvalid(view.remedyButton) and dto.remedyEnabled ~= nil then
+			view.remedyButton.Entity.Enable = dto.remedyEnabled
+			view.remedyButton.Entity.TextGUIRendererComponent.Text = dto.remedyText or ""
+		end
+		if view.slotButtons == nil or dto.slots == nil then return end
+		for i, button in ipairs(view.slotButtons) do
+			local slot = dto.slots[i]
+			if not isvalid(button) then continue end
+			if slot == nil then
+				button.Entity.Enable = false
+				button.Entity.TextGUIRendererComponent.Text = ""
+			else
+				button.Entity.Enable = true
+				local label = slot.name .. "\n×" .. tostring(slot.count)
+				if not slot.usable then label = label .. "\n-" end
+				button.Entity.TextGUIRendererComponent.Text = label
+			end
+		end
+		local selectedIndex = view.selectedSlotIndex or dto.selectedSlotIndex or 1
+		local selected = dto.slots[selectedIndex]
+		if view.useDetailText ~= nil and isvalid(view.useDetailText) then
+			view.useDetailText.Text = selected ~= nil and (selected.detail or selected.disabledReason or "") or "소모품을 선택하세요."
+		end
+		if view.useActionButton ~= nil and isvalid(view.useActionButton) then
+			view.useActionButton.Entity.Enable = selected ~= nil and selected.usable == true
+		end
 	end
 
 	@ExecSpace("ClientOnly")
