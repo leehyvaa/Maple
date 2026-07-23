@@ -315,43 +315,14 @@ script PlayerRunStateComponent extends Component
 
 	@ExecSpace("ServerOnly")
 	method table ProjectClientTraceIntel(table intel)
-		-- Trace-only detection never discloses a rival marker, identity, or exact route below the authored tier.
-		if intel == nil or intel.tier == nil or intel.tier == "NOT_FOUND" then
-			return { kind = "NONE" }
-		end
-		local tier = intel.tier
-		local result = { kind = "TRACE", tier = tier,
-			noticeKey = tier .. ":" .. tostring(intel.age or 0) .. ":" .. tostring(intel.toNodeId or "") }
-		if tier == "APPROXIMATE_AGE" or tier == "EXACT_AGE_AND_DIRECTION"
-			or tier == "DIRECTION_AGE_AND_INJURY" then
-			result.age = intel.age or 0
-		end
-		if tier == "EXACT_AGE_AND_DIRECTION" or tier == "DIRECTION_AGE_AND_INJURY" then
-			result.fromNodeId = intel.fromNodeId or ""
-			result.toNodeId = intel.toNodeId or ""
-		end
-		result.injuryVisible = tier == "DIRECTION_AGE_AND_INJURY"
-		return result
+		-- Keeps the component API stable while the disclosure policy owns its projection.
+		return _ManualExplorationProjectionPolicyLogic:ProjectClientTraceIntel(intel)
 	end
 
 	@ExecSpace("ServerOnly")
 	method table ProjectClientDiscoveredNodeTypes(table party)
-		-- Only visited nodes may carry a type across the server/client boundary.
-		local result = { schemaVersion = 1 }
-		if party == nil then
-			return result
-		end
-		for nodeId, visited in pairs(party.visited or {}) do
-			if nodeId ~= "schemaVersion" and visited == true then
-				result[nodeId] = party.discoveredNodeTypes ~= nil
-					and (party.discoveredNodeTypes[nodeId] or "UNKNOWN") or "UNKNOWN"
-			end
-		end
-		if party.nodeId ~= nil and party.nodeId ~= "" then
-			result[party.nodeId] = party.discoveredNodeTypes ~= nil
-				and (party.discoveredNodeTypes[party.nodeId] or "UNKNOWN") or "UNKNOWN"
-		end
-		return result
+		-- Keeps the component API stable while the disclosure policy owns its projection.
+		return _ManualExplorationProjectionPolicyLogic:ProjectClientDiscoveredNodeTypes(party)
 	end
 
 	@ExecSpace("ServerOnly")
@@ -398,68 +369,26 @@ script PlayerRunStateComponent extends Component
 
 	@ExecSpace("ServerOnly")
 	method table BuildClientVisitedNodeSet(table playerParty)
-		-- Builds client visited node set from validated input without changing authority.
-		local result = {}
-		if playerParty == nil then
-			return result
-		end
-		for nodeId, visited in pairs(playerParty.visited or {}) do
-			if nodeId ~= "schemaVersion" and visited == true then
-				result[nodeId] = true
-			end
-		end
-		if playerParty.nodeId ~= nil and playerParty.nodeId ~= "" then
-			result[playerParty.nodeId] = true
-		end
-		return result
+		-- Keeps the component API stable while the disclosure policy owns its projection.
+		return _ManualExplorationProjectionPolicyLogic:BuildClientVisitedNodeSet(playerParty)
 	end
 
 	@ExecSpace("ServerOnly")
 	method table BuildClientVisibleNodeSet(table manual, table playerParty)
-		-- Manual fog-of-war reveals visited nodes plus their direct neighbors only.
-		local visited = self:BuildClientVisitedNodeSet(playerParty)
-		local visible = {}
-		for nodeId, _ in pairs(visited) do
-			visible[nodeId] = true
-			for _, neighborId in ipairs(manual ~= nil and manual.graph ~= nil
-				and manual.graph.adjacency ~= nil and (manual.graph.adjacency[nodeId] or {}) or {}) do
-				visible[neighborId] = true
-			end
-		end
-		return visible
+		-- Keeps the component API stable while the disclosure policy owns its projection.
+		return _ManualExplorationProjectionPolicyLogic:BuildClientVisibleNodeSet(manual, playerParty)
 	end
 
 	@ExecSpace("ServerOnly")
 	method boolean IsManualNodeAdjacent(table manual, string fromNodeId, string toNodeId)
-		-- Returns whether the current state satisfies the manual node adjacent condition.
-		if manual == nil or manual.graph == nil or manual.graph.adjacency == nil then
-			return false
-		end
-		for _, neighborId in ipairs(manual.graph.adjacency[fromNodeId] or {}) do
-			if neighborId == toNodeId then
-				return true
-			end
-		end
-		return false
+		-- Keeps the component API stable while the disclosure policy owns its projection.
+		return _ManualExplorationProjectionPolicyLogic:IsManualNodeAdjacent(manual, fromNodeId, toNodeId)
 	end
 
 	@ExecSpace("ServerOnly")
 	method boolean CanProjectRivalMarker(table manual, table playerParty, table rivalParty)
-		-- Same-node contact is always known. Adjacent markers require the appendix's +8 directional tier.
-		if playerParty == nil or rivalParty == nil or rivalParty.state ~= "ACTIVE"
-			or playerParty.nodeId == nil or rivalParty.nodeId == nil then
-			return false
-		end
-		if playerParty.nodeId == rivalParty.nodeId then
-			return true
-		end
-		if not self:IsManualNodeAdjacent(manual, playerParty.nodeId, rivalParty.nodeId) then
-			return false
-		end
-		local difference = _ExplorationRunQueryLogic:GetBestSense(playerParty)
-			- _ExplorationRunQueryLogic:GetBestSense(rivalParty)
-		local tier = _ExplorationRuleCatalogLogic:GetTraceTierForDifference(difference)
-		return tier == "EXACT_AGE_AND_DIRECTION" or tier == "DIRECTION_AGE_AND_INJURY"
+		-- Keeps the component API stable while the disclosure policy owns its projection.
+		return _ManualExplorationProjectionPolicyLogic:CanProjectRivalMarker(manual, playerParty, rivalParty)
 	end
 
 	@ExecSpace("ServerOnly")
@@ -511,121 +440,8 @@ script PlayerRunStateComponent extends Component
 
 	@ExecSpace("ServerOnly")
 	method table ProjectClientManual(table manual)
-		-- Builds a reconnect-safe fog-of-war view without hidden topology or rival-private simulation state.
-		if manual == nil then
-			return nil
-		end
-		local playerPartyId = manual.playerPartyId or "P01"
-		local sourceParties = manual.parties or {}
-		local playerParty = sourceParties[playerPartyId]
-		local parties = { schemaVersion = sourceParties.schemaVersion or 1 }
-		if playerParty ~= nil then
-			parties[playerPartyId] = self:ProjectClientPlayerParty(playerParty)
-		end
-		for partyId, party in pairs(sourceParties) do
-			if partyId ~= "schemaVersion" and partyId ~= playerPartyId and type(party) == "table"
-				and self:CanProjectRivalMarker(manual, playerParty, party) then
-				parties[partyId] = self:ProjectClientRivalParty(party)
-			end
-		end
-		local graph = manual.graph or {}
-		local visitedNodes = self:BuildClientVisitedNodeSet(playerParty)
-		local visibleNodes = self:BuildClientVisibleNodeSet(manual, playerParty)
-		local presentationNodes = graph.presentationNodes
-		if presentationNodes == nil or #presentationNodes == 0 then
-			presentationNodes = _DungeonCatalogLogic:GetPresentationNodes()
-		end
-		local presentationEdges = graph.presentationEdges
-		if presentationEdges == nil or #presentationEdges == 0 then
-			presentationEdges = _DungeonCatalogLogic:GetPresentationEdges()
-		end
-		local clientNodeOrder = {}
-		local clientActiveNodes = { schemaVersion = 1 }
-		local clientAdjacency = { schemaVersion = 1 }
-		local clientPresentationNodes = {}
-		local nodeLayout = { schemaVersion = 1 }
-		for _, nodeId in ipairs(graph.nodeOrder or {}) do
-			if visibleNodes[nodeId] == true then
-				table.insert(clientNodeOrder, nodeId)
-				clientActiveNodes[nodeId] = true
-				if visitedNodes[nodeId] == true then
-					clientAdjacency[nodeId] = {}
-					for _, neighborId in ipairs(graph.adjacency ~= nil and (graph.adjacency[nodeId] or {}) or {}) do
-						if visibleNodes[neighborId] == true then
-							table.insert(clientAdjacency[nodeId], neighborId)
-						end
-					end
-				end
-				local source = manual.frozenNodeLayout ~= nil and manual.frozenNodeLayout[nodeId] or nil
-				if source == nil then
-					source = _DungeonCatalogLogic:GetNode(nodeId)
-				end
-				if source ~= nil then
-					nodeLayout[nodeId] = { nodeId = nodeId,
-						nodeType = visitedNodes[nodeId] == true and (source.nodeType or "UNKNOWN") or "UNKNOWN",
-						x = source.x or 0, y = source.y or 0, presentationOrder = source.presentationOrder or 0,
-						presentationKey = source.presentationKey or nodeId }
-				end
-			end
-		end
-		for _, presentation in ipairs(presentationNodes or {}) do
-			if visibleNodes[presentation.nodeId] == true then
-				table.insert(clientPresentationNodes, { nodeId = presentation.nodeId,
-					presentationOrder = presentation.presentationOrder,
-					presentationKey = presentation.presentationKey or presentation.nodeId })
-			end
-		end
-		local clientEdgeOrder = {}
-		local clientEdgeIds = {}
-		for _, edge in ipairs(graph.edgeOrder or {}) do
-			local revealEdge = visibleNodes[edge.fromNodeId] == true and visibleNodes[edge.toNodeId] == true
-				and (visitedNodes[edge.fromNodeId] == true or visitedNodes[edge.toNodeId] == true)
-			if revealEdge then
-				table.insert(clientEdgeOrder, self:CopyClientSafe(edge))
-				clientEdgeIds[edge.edgeId] = true
-			end
-		end
-		local clientPresentationEdges = {}
-		for _, presentation in ipairs(presentationEdges or {}) do
-			if clientEdgeIds[presentation.edgeId] == true then
-				table.insert(clientPresentationEdges, { edgeId = presentation.edgeId,
-					fromNodeId = presentation.fromNodeId, toNodeId = presentation.toNodeId,
-					presentationOrder = presentation.presentationOrder,
-					presentationKey = presentation.presentationKey })
-			end
-		end
-		local clientPartyOrder = {}
-		for _, partyId in ipairs(manual.partyOrder or {}) do
-			if parties[partyId] ~= nil then
-				table.insert(clientPartyOrder, partyId)
-			end
-		end
-		if #clientPartyOrder == 0 and parties[playerPartyId] ~= nil then
-			table.insert(clientPartyOrder, playerPartyId)
-		end
-		return {
-			schemaVersion = manual.schemaVersion or 1, graphSchemaVersion = manual.graphSchemaVersion or 1,
-			runRuleVersion = manual.runRuleVersion or "",
-				runRulesVersion = manual.runRulesVersion or "",
-				turn = manual.turn or 0,
-			elapsedTicks = manual.elapsedTicks or 0, state = manual.state or "ACTIVE",
-			playerPartyId = playerPartyId, parties = parties,
-			partyOrder = clientPartyOrder,
-			graph = { schemaVersion = graph.schemaVersion or 1, graphId = graph.graphId or "",
-				nodeCount = graph.nodeCount or 0,
-				bossNodeId = visibleNodes[graph.bossNodeId] == true and (graph.bossNodeId or "") or "",
-				hiddenBossNodeId = visibleNodes[graph.hiddenBossNodeId] == true and (graph.hiddenBossNodeId or "") or "",
-				nodeOrder = clientNodeOrder, nodeLayout = nodeLayout,
-				activeNodes = clientActiveNodes, adjacency = clientAdjacency,
-				edgeOrder = clientEdgeOrder,
-				presentationNodes = clientPresentationNodes,
-				presentationEdges = clientPresentationEdges },
-			matchSummary = manual.matchSummary or {},
-			nodeStates = self:ProjectClientNodeStates(manual, playerParty),
-			dungeonId = manual.dungeonId or "", dungeonTheme = manual.dungeonTheme or "",
-			dungeonGrade = manual.dungeonGrade or "", environment = self:ProjectClientEnvironment(manual.environment),
-			currentNodeType = manual.currentNodeType or "START", stopReason = manual.stopReason or "NONE"
-		}
+		-- Keeps persistence ownership here while the exploration policy owns the disclosure projection.
+		return _ManualExplorationProjectionPolicyLogic:ProjectClientManual(self, manual)
 	end
 
 	@ExecSpace("ServerOnly")

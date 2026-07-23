@@ -41,22 +41,22 @@
 
 | 항목 | 현재 상태 | 목표 |
 |---|---:|---:|
-| mLua 파일 | 202개 | 기능 증가에 따라 변동 |
-| 총 코드 | 약 72,118줄 | 기능 증가에 따라 변동 |
-| 파일명과 script명 일치 | 202/202 | 100% 유지 |
-| PascalCase method | 3,187/3,187 | 100% 유지 |
-| `@ExecSpace` 명시 | 3,075/3,187, 약 96.5% | 경계 method 100% |
-| method 첫 줄 설명 | 3,187/3,187 | 100% 유지 |
+| mLua 파일 | 203개 | 기능 증가에 따라 변동 |
+| 총 코드 | 약 72,363줄 | 기능 증가에 따라 변동 |
+| 파일명과 script명 일치 | 203/203 | 100% 유지 |
+| PascalCase method | 3,194/3,194 | 100% 유지 |
+| `@ExecSpace` 명시 | 3,082/3,194, 약 96.5% | 경계 method 100% |
+| method 첫 줄 설명 | 3,194/3,194 | 100% 유지 |
 | 120자 초과 행 | 0개 | 0개 유지 |
 | 500줄 초과 파일 | 43개 | 새 책임 금지, 수정 시 분리 검토 |
 | 1000줄 / 1500줄 초과 파일 | 12개 / 2개 | 독립 책임이 확인될 때 점진 분리 |
 | 60줄 초과 method | 188개 | 수정 시 단계별 helper 분리 검토 |
-| `MyDesk` 루트의 mLua | 200개 | 새 파일 0개 |
-| `@Logic` / `@Component` | 185개 / 16개 | 새 책임은 수명 기준으로 선택 |
+| `MyDesk` 루트의 mLua | 183개 | 새 파일 0개, 기능 수정 시 점진 이전 |
+| `@Logic` / `@Component` | 186개 / 16개 | 새 책임은 수명 기준으로 선택 |
 | Maker build Error / Warning | 0 / 0 | 항상 0 |
 | Maker build Info | refresh 시점에 따라 변동 | 실제 결함과 분석 한계를 분류해 감소 |
 
-현재 코드는 역할 접미사, 서버 권위, Catalog/Application/Presenter 분리가 비교적 잘 되어 있습니다. method 설명, 긴 행, 압축문과 혼합 들여쓰기, project property casing은 전수 정리했습니다. `ConnectEvent` 동적 callback도 캡처 값과 동작이 드러나는 여러 행 형태로 정리했습니다. 다음 구조 개선 대상은 **폴더 구조, 독립 책임이 확인된 대형 파일과 빌드 진단 노이즈**입니다.
+현재 코드는 역할 접미사, 서버 권위, Catalog/Application/Presenter 분리가 비교적 잘 되어 있습니다. method 설명, 긴 행, 압축문과 혼합 들여쓰기, project property casing은 전수 정리했습니다. `ConnectEvent` 동적 callback도 캡처 값과 동작이 드러나는 여러 행 형태로 정리했습니다. 수동 탐험 묶음은 `Exploration/{Application,Domain,Presentation,UI}`로 이전했고, 저장 컴포넌트에서 안개·감각·경쟁대 공개 정책을 `ManualExplorationProjectionPolicyLogic`으로 분리했습니다. 다음 구조 개선 대상은 **다른 기능 묶음의 점진 이전, 독립 책임이 확인된 대형 파일과 빌드 진단 노이즈**입니다.
 
 Maker build Info 개수는 전체 refresh 여부와 Analyzer cache 상태에 따라 달라지므로 고정 품질 지표로 사용하지 않습니다. `LIA-1113`, `LIA-1114`, `LIA-1115`는 cross-script·동적 table 분석 한계가 많지만, `LIA-1116` 같은 shadowing은 실제 코드 품질 문제로 취급합니다.
 
@@ -122,6 +122,8 @@ RootDesk/MyDesk/
 - 이동 시 `.mlua`만 옮기고 `.codeblock`은 직접 수정·이동하지 않습니다.
 - 이동 후 Maker `refresh`로 `.codeblock`과 `.directory`를 재생성합니다.
 - `.model`, `.map`, `.ui`의 script typename과 Entity binding을 다시 확인합니다.
+
+2026-07-24에 수동 탐험 묶음을 위 절차로 `Exploration/` 아래로 이전해 Maker가 기존 위치의 `.codeblock`을 제거하고 새 위치에 동일 typename의 metadata를 재생성하는 것을 확인했습니다. 다른 기능도 한 묶음씩 이동하고, 각 묶음마다 build Error·Warning 0과 실제 진입 화면을 다시 검증합니다.
 
 ### 3.3 파일 크기
 
@@ -305,6 +307,8 @@ end
 - 긴 인수 목록을 table로 바꿀 때는 method 진입 즉시 필수 key와 type을 검증합니다.
 - 같은 method 안에서 local 이름을 shadowing하지 않습니다.
 
+고정 tick의 hot loop처럼 cross-Logic 호출 비용이 측정된 경로는 줄 수만을 줄이려고 helper를 다른 Logic으로 분리하지 않습니다. 같은 script 안의 local function 또는 단일 method가 더 빠르고 결정적인 경우, 상단 주석에 측정 근거와 유지 이유를 남기고 책임 혼합 여부만 별도로 검토합니다.
+
 ### 6.3 반환 계약
 
 Application과 Bridge 경계는 성공 여부와 stable code를 명시합니다.
@@ -400,6 +404,8 @@ Client가 보낸 ProfileCode, 보상, seed, 계산 결과를 신뢰하지 않습
 ### 8.4 override
 
 부모 method를 override할 때 annotation 유무까지 `.d.mlua`와 일치시킵니다. 부모에 `@ExecSpace`가 없으면 자식에도 추가하지 않습니다.
+
+2026-07-24 의미 감사에서 annotation이 없는 112개 method는 양쪽에서 사용하는 순수 Catalog·Policy·수학 helper 또는 부모 계약상 annotation이 없는 공격·피격 override로 확인했습니다. 이 수치는 자체적으로 결함 개수가 아니며, 새 side-specific Service·UI·저장 접근이 추가될 때만 실제 누락으로 다시 분류합니다.
 
 ---
 
