@@ -92,7 +92,7 @@ script PlayerRunStateComponent extends Component
 			or type(data.run) ~= "table" or type(data.run.runId) ~= "string" then
 			return false
 		end
-
+		
 		local allowedStates = { NONE = true, ACTIVE = true, ACTIVE_WAITING_INPUT = true,
 			FINISHED_UNCLAIMED = true, CLAIMED = true }
 		if allowedStates[data.state] ~= true then
@@ -101,7 +101,7 @@ script PlayerRunStateComponent extends Component
 		if data.state == "NONE" then
 			return data.run.runId == ""
 		end
-
+		
 		local run = data.run
 		if run.runId == "" or run.schemaVersion ~= 1 or type(run.ownerProfileCode) ~= "string"
 			or run.ownerProfileCode == "" or run.ownerProfileCode ~= data.ownerProfileCode
@@ -514,14 +514,7 @@ script PlayerRunStateComponent extends Component
 	end
 
 	@ExecSpace("ServerOnly")
-	method table PreflightStartRun(integer expectedVersion,
-		string clientActionId,
-		string dungeonId,
-		string squadId,
-		any squadComponent,
-		any characterData,
-		any inventory,
-		any pendingJobs)
+	method table PreflightStartRun(integer expectedVersion, string clientActionId, string dungeonId, string squadId, any squadComponent, any characterData, any inventory, any pendingJobs)
 		-- Rejects invalid dispatches before shared-storage I/O. StartRun repeats these authority
 		-- checks at mutation time so the preflight is an optimization, never a trust boundary.
 		local data = self:GetData()
@@ -571,18 +564,7 @@ script PlayerRunStateComponent extends Component
 	end
 
 	@ExecSpace("ServerOnly")
-	method table StartRun(string ownerProfileCode,
-		integer expectedVersion,
-		string clientActionId,
-		string dungeonId,
-		string squadId,
-		any squadComponent,
-		any characterData,
-		any inventory,
-		any pendingJobs,
-		any resources,
-		string requestedRewardMode,
-		table rivalSnapshotCandidates)
+	method table StartRun(string ownerProfileCode, integer expectedVersion, string clientActionId, string dungeonId, string squadId, any squadComponent, any characterData, any inventory, any pendingJobs, any resources, string requestedRewardMode, table rivalSnapshotCandidates)
 		-- Delegates StartRun while this class preserves its public compatibility boundary.
 		return _PlayerRunStateSupportLogic:SupportStartRun(
 			self,
@@ -601,11 +583,7 @@ script PlayerRunStateComponent extends Component
 	end
 
 	@ExecSpace("ServerOnly")
-	method table ChooseNode(string ownerProfileCode,
-		string runId,
-		string targetNodeId,
-		integer expectedVersion,
-		string clientActionId)
+	method table ChooseNode(string ownerProfileCode, string runId, string targetNodeId, integer expectedVersion, string clientActionId)
 		-- Retires the prototype N01→N02→N03 route while preserving the legacy RPC as a canonical move delegate.
 		log("DE-MANUAL LEGACY_CHOOSE_NODE_DELEGATED target=" .. tostring(targetNodeId))
 		return self:ApplyManualCommand(ownerProfileCode, runId, "MOVE_PARTY", targetNodeId,
@@ -659,12 +637,7 @@ script PlayerRunStateComponent extends Component
 	end
 
 	@ExecSpace("ServerOnly")
-	method table ApplyManualCommand(string ownerProfileCode,
-		string runId,
-		string command,
-		string argument,
-		integer expectedVersion,
-		string clientActionId)
+	method table ApplyManualCommand(string ownerProfileCode, string runId, string command, string argument, integer expectedVersion, string clientActionId)
 		-- Delegates ApplyManualCommand while this class preserves its public compatibility boundary.
 		return _PlayerRunStateSupportLogic:SupportApplyManualCommand(
 			self,
@@ -677,12 +650,7 @@ script PlayerRunStateComponent extends Component
 	end
 
 	@ExecSpace("ServerOnly")
-	method table CancelBeforeFirstAction(string ownerProfileCode,
-		string runId,
-		integer expectedVersion,
-		string clientActionId,
-		any resources,
-		any characterData)
+	method table CancelBeforeFirstAction(string ownerProfileCode, string runId, integer expectedVersion, string clientActionId, any resources, any characterData)
 		-- Delegates CancelBeforeFirstAction while this class preserves its public compatibility boundary.
 		return _PlayerRunStateSupportLogic:SupportCancelBeforeFirstAction(
 			self,

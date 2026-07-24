@@ -195,7 +195,7 @@ b.patch("ScreenRoot/Window/Title",{display_order:900});
 b.patch("ScreenRoot/Window/CloseButton",{display_order:1000});
 b.patch("ScreenRoot/Window/CloseButton/Icon",{display_order:1001});
 
-b.write("ui/ManualExplorationUI.ui",{lint:true,strict:true,lint_verbose:true,bind:{mlua:"RootDesk/MyDesk/ManualExplorationUILogic.mlua",props:{
+b.write("ui/ManualExplorationUI.ui",{lint:true,strict:true,lint_verbose:true,bind:{mlua:"RootDesk/MyDesk/Exploration/UI/ManualExplorationUILogic.mlua",props:{
   ScreenRoot:"ScreenRoot",OpenButton:"OpenButton",CloseButton:"ScreenRoot/Window/CloseButton",TitleText:"ScreenRoot/Window/Title",
   ThemeBackdrop:"ScreenRoot/Window/MapPanel/ThemeBackdrop",ThemeBadge:"ScreenRoot/Window/MapPanel/ThemeBadge",ThemeBadgeText:"ScreenRoot/Window/MapPanel/ThemeBadge/Text",
   ActivityForest:"ScreenRoot/ActivityRoot/Forest",EventForest:"ScreenRoot/EventRoot/Window/Forest",

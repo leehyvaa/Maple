@@ -306,7 +306,7 @@ b.write(UI_PATH, {
   strict: true,
   lint_verbose: true,
   bind: {
-    mlua: "RootDesk/MyDesk/FacilityManagementUILogic.mlua",
+      mlua: "RootDesk/MyDesk/UI/FacilityManagementUILogic.mlua",
     props: {
       ScreenRoot: "ScreenRoot",
       CloseButton: "ScreenRoot/Window/CloseButton",

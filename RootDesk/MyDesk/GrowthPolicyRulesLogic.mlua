@@ -89,10 +89,7 @@ script GrowthPolicyRulesLogic extends Logic
 		return self:Contains(rules ~= nil and rules.statKeys or {}, key)
 	end
 
-	method table ValidateCustomSelectionWithRules(string primaryKey,
-		string secondaryKeyA,
-		string secondaryKeyB,
-		table rules)
+	method table ValidateCustomSelectionWithRules(string primaryKey, string secondaryKeyA, string secondaryKeyB, table rules)
 		-- Validates the scalar custom-policy contract: one primary and two distinct secondary stats.
 		if not self:IsCustomStatKeyWithRules(primaryKey, rules) or not self:IsCustomStatKeyWithRules(secondaryKeyA, rules)
 			or not self:IsCustomStatKeyWithRules(secondaryKeyB, rules) then
@@ -110,12 +107,7 @@ script GrowthPolicyRulesLogic extends Logic
 		return self:ValidateCustomSelectionWithRules(primaryKey, secondaryKeyA, secondaryKeyB, self:BuildRuleSnapshot())
 	end
 
-	method void AppendMigrationStatsWithRules(table source,
-		table output,
-		table seen,
-		string excludedKey,
-		integer limit,
-		table rules)
+	method void AppendMigrationStatsWithRules(table source, table output, table seen, string excludedKey, integer limit, table rules)
 		-- Appends valid legacy stat keys in source order without duplicates until the requested limit.
 		if type(source) ~= "table" then
 			return

@@ -3,7 +3,7 @@ script DungeonCatalogLoaderLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method void OnBeginPlay()
-		-- Confirms that the catalog loading collaborator is registered before catalog validation starts.
+		-- Confirms that the catalog loader is registered before catalog validation starts.
 		log("DE-ARCH DUNGEON_CATALOG_LOADER_READY")
 	end
 
@@ -29,14 +29,14 @@ script DungeonCatalogLoaderLogic extends Logic
 			or environmentData:GetRowCount() < 1 then
 			return { ok = false, code = "DATASET_EMPTY" }
 		end
-
+		
 		local dungeonResult = s:ParseDungeons(dungeons)
 		if dungeonResult.ok ~= true then
 			return dungeonResult
 		end
 		local dungeonsById = dungeonResult.DungeonsById
 		local dungeonOrder = dungeonResult.DungeonOrder
-
+		
 		local nodesById = {}
 		local adjacency = {}
 		local startSlots = {}
@@ -144,20 +144,20 @@ script DungeonCatalogLoaderLogic extends Logic
 			end
 			table.insert(presentationNodes, presentationNodeRows[order])
 		end
-
+		
 		local encounterResult = s:ParseEncounters(encounters, nodesById, adjacency, presentationNodes)
 		if encounterResult.ok ~= true then
 			return encounterResult
 		end
 		local encountersById = encounterResult.EncountersById
-
+		
 		local edgeResult = s:ParseEdges(edges, nodesById, adjacency)
 		if edgeResult.ok ~= true then
 			return edgeResult
 		end
 		local edgeOrder = edgeResult.EdgeOrder
 		local presentationEdges = edgeResult.PresentationEdges
-
+		
 		local monsterPoolsByDungeon = {}
 		for _, dungeonId in ipairs(dungeonOrder) do
 			local dungeon = dungeonsById[dungeonId]
@@ -177,7 +177,7 @@ script DungeonCatalogLoaderLogic extends Logic
 			end
 			monsterPoolsByDungeon[dungeonId] = ids
 		end
-
+		
 		s.NodesById = nodesById
 		s.Adjacency = adjacency
 		s.EncountersById = encountersById
@@ -188,7 +188,7 @@ script DungeonCatalogLoaderLogic extends Logic
 		s.EdgeOrder = edgeOrder
 		s.PresentationNodes = presentationNodes
 		s.PresentationEdges = presentationEdges
-
+		
 		s.GraphsById = {}
 		s.GraphOrder = {}
 		local seenGraphSortOrders = {}
@@ -239,7 +239,7 @@ script DungeonCatalogLoaderLogic extends Logic
 			end
 			previousMaxPartyCount = graph.maxPartyCount
 		end
-
+		
 		local graphNodeSeen = {}
 		for row = 1, graphNodeData:GetRowCount() do
 			local enabled = _DungeonContentRepositoryLogic:ReadRequiredBoolean(graphNodeData, row, "enabled")
@@ -276,7 +276,7 @@ script DungeonCatalogLoaderLogic extends Logic
 				end
 			end
 		end
-
+		
 		for _, graph in ipairs(s.GraphOrder) do
 			table.sort(graph.nodeOrder,
 				function(a,
@@ -313,7 +313,7 @@ script DungeonCatalogLoaderLogic extends Logic
 			graph.startSlots = nil
 		end
 		s:ExpandRuntimeGraphVariants(dungeonsById)
-
+		
 		s.EnvironmentRules = {}
 		for row = 1, environmentData:GetRowCount() do
 			local enabled = _DungeonContentRepositoryLogic:ReadRequiredBoolean(environmentData, row, "enabled")
@@ -400,7 +400,7 @@ script DungeonCatalogLoaderLogic extends Logic
 				return { ok = false, code = "ENVIRONMENT_THEME_MISSING:" .. theme.themeId }
 			end
 		end
-
+		
 		for graphId, graph in pairs(s.GraphsById) do
 			local graphError = s:ValidateGraphSpec(graph)
 			if graphError ~= "" then
@@ -457,7 +457,7 @@ script DungeonCatalogLoaderLogic extends Logic
 			table.insert(coreRing, candidateIds[40 + index])
 		end
 		local centerApproachId = candidateIds[49]
-
+		
 		graph.activeNodes = { schemaVersion = 1 }
 		graph.nodeOrder = {}
 		graph.startOrder = {}
@@ -467,7 +467,7 @@ script DungeonCatalogLoaderLogic extends Logic
 		graph.presentationEdges = {}
 		graph.hiddenBossNodeId = "N20"
 		graph.bossNodeId = "N21"
-
+		
 		local selectedStarts = s:GetRuntimeStartIds(partyCount)
 		for _, startId in ipairs(selectedStarts) do
 			table.insert(graph.startOrder, startId)
@@ -498,7 +498,7 @@ script DungeonCatalogLoaderLogic extends Logic
 			table.insert(graph.presentationNodes, { nodeId = nodeId,
 				presentationOrder = node.presentationOrder, presentationKey = node.presentationKey })
 		end
-
+		
 		local edgeIndex = 1
 		edgeIndex = s:AppendRuntimeRingEdges(graph, outerRing, edgeIndex)
 		edgeIndex = s:AppendRuntimeRingEdges(graph, middleRing, edgeIndex)
@@ -530,7 +530,7 @@ script DungeonCatalogLoaderLogic extends Logic
 			table.sort(graph.adjacency[nodeId])
 		end
 		graph.nodeCount = #graph.nodeOrder
-
+		
 		local maxEdgeDistance = 0
 		for _, edge in ipairs(graph.edgeOrder) do
 			local fromNode = s.NodesById[edge.fromNodeId]

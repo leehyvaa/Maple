@@ -304,15 +304,7 @@ script SquadDataComponent extends Component
 	end
 
 	@ExecSpace("ServerOnly")
-	method table SetSpecialFormation(string formationKind,
-		string firstCharacterId,
-		string secondCharacterId,
-		string thirdCharacterId,
-		string fourthCharacterId,
-		integer expectedVersion,
-		string clientActionId,
-		any characterData,
-		any pendingJobs)
+	method table SetSpecialFormation(string formationKind, string firstCharacterId, string secondCharacterId, string thirdCharacterId, string fourthCharacterId, integer expectedVersion, string clientActionId, any characterData, any pendingJobs)
 		-- Commits one exact-size RAID or CHAMPIONS formation after server-side ownership and availability checks.
 		local data = self:GetData()
 		if data == nil then
@@ -382,14 +374,7 @@ script SquadDataComponent extends Component
 	end
 
 	@ExecSpace("ServerOnly")
-	method table SetSquad(string squadId,
-		string firstCharacterId,
-		string secondCharacterId,
-		string thirdCharacterId,
-		integer expectedVersion,
-		string clientActionId,
-		any characterData,
-		any pendingJobs)
+	method table SetSquad(string squadId, string firstCharacterId, string secondCharacterId, string thirdCharacterId, integer expectedVersion, string clientActionId, any characterData, any pendingJobs)
 		-- Performs set squad within the script's declared authority.
 		local data = self:GetData()
 		if data == nil or data.squads == nil then
@@ -411,7 +396,7 @@ script SquadDataComponent extends Component
 		if squad.version ~= expectedVersion then
 			return { ok = false, code = "VERSION_CONFLICT", version = squad.version, mutated = false }
 		end
-
+		
 		local memberIds = { firstCharacterId, secondCharacterId, thirdCharacterId }
 		if not _SquadRuleCatalogLogic:EnsureLoaded()
 			or #memberIds ~= _SquadRuleCatalogLogic:GetInteger("REGULAR_MEMBER_REQUIRED") then

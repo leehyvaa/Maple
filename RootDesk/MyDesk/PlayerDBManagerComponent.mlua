@@ -102,7 +102,7 @@ script PlayerDBManagerComponent extends Component
 		self.IsLoading = true
 		self.LoadComplete = false
 		self.LoadSucceeded = false
-
+		
 		local player = self.Entity.PlayerComponent
 		if player == nil or player.ProfileCode == nil or player.ProfileCode == "" then
 			self:FailLoad("PLAYER_ID_MISSING")
@@ -112,7 +112,7 @@ script PlayerDBManagerComponent extends Component
 			self:FailLoad("CATALOG_NOT_READY")
 			return
 		end
-
+		
 		local keys = self:GetStorageKeys()
 		local legacyKeys = self:GetLegacyStorageKeys()
 		local storage = _DataStorageService:GetUserDataStorage(player.ProfileCode)
@@ -121,7 +121,7 @@ script PlayerDBManagerComponent extends Component
 			self:FailLoad("BATCH_GET_" .. tostring(errorCode))
 			return
 		end
-
+		
 		local payloads = {}
 		while true do
 			local items = pages:GetCurrentPageDatas() or {}
@@ -138,7 +138,7 @@ script PlayerDBManagerComponent extends Component
 			end
 			pages:MoveToNextPageAndWait()
 		end
-
+		
 		local foundCount = self:CountPayloads(payloads, keys)
 		local migratedKeyCount = 0
 		if foundCount == 0 and player.UserId ~= nil and player.UserId ~= "" and player.UserId ~= player.ProfileCode then
@@ -202,7 +202,7 @@ script PlayerDBManagerComponent extends Component
 				self:FailLoad("PARTIAL_LEGACY_PROFILE_" .. tostring(legacyFound))
 				return
 			end
-
+		
 			local expansion = self:BuildExpansionPayloads()
 			local missingValues = {}
 			local missingKeys = {}
@@ -227,7 +227,7 @@ script PlayerDBManagerComponent extends Component
 					.. " targetKeys=" .. tostring(#keys))
 			end
 		end
-
+		
 		if self:CountPayloads(payloads, keys) ~= #keys then
 			self:FailLoad("PROFILE_KEY_COUNT_INVALID")
 			return
@@ -264,7 +264,7 @@ script PlayerDBManagerComponent extends Component
 		end
 		local lockRepair = self.Entity:GetComponent("script.CharacterDataComponent"):ReconcileRunLocks(
 			self.Entity:GetComponent("script.PlayerRunStateComponent"):GetData())
-
+		
 		self.Entity:GetComponent("script.PlayerSaveCoordinatorComponent"):Initialize()
 		self.LoadSucceeded = true
 		self.LoadComplete = true
@@ -363,7 +363,7 @@ script PlayerDBManagerComponent extends Component
 				squadId = starter.squadId
 			end
 		end
-
+		
 		if not _SquadRuleCatalogLogic:EnsureLoaded()
 			or squadId == ""
 			or #memberIds ~= _SquadRuleCatalogLogic:GetInteger("REGULAR_MEMBER_REQUIRED") then

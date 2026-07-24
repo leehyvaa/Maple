@@ -54,13 +54,13 @@ script CombatFormulaLogic extends Logic
 		if hitRoll < dodgeBp then
 			return { hit = false, critical = false, amount = 0, absorbed = 0 }
 		end
-
+		
 		local damageType = effect.damageType or "PHYSICAL"
 		local offense = attacker.attack
 		if damageType == "MAGICAL" then
 			offense = attacker.magic
 		end
-
+		
 		local coefficientBp = effect.coefficientBp or basisPoints
 		local flatDamage = effect.flatDamage or 0
 		local scaled = self:MulBp(offense, coefficientBp) + flatDamage
@@ -92,7 +92,7 @@ script CombatFormulaLogic extends Logic
 		local varianceBp = varianceMinBp
 			+ ((math.abs(hitRoll) * index.hitSalt + math.abs(critRoll) * index.criticalSalt) % varianceRange)
 		amount = self:MulBp(amount, varianceBp)
-
+		
 		local criticalBp = self:Clamp((attacker.criticalBp
 			or _CombatDefinitionRepositoryLogic:GetCombatInteger("BASE_CRITICAL_BP")) + (effect.criticalBonusBp
 			or 0),

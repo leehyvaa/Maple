@@ -333,7 +333,7 @@ b.write("ui/AutoExplorationUI.ui", {
   strict: true,
   lint_verbose: true,
   bind: {
-    mlua: "RootDesk/MyDesk/AutoExplorationUILogic.mlua",
+      mlua: "RootDesk/MyDesk/Exploration/Auto/AutoExplorationUILogic.mlua",
     props: {
       ScreenRoot: "ScreenRoot",
       DispatchPanel: "ScreenRoot/Window/DispatchPanel",

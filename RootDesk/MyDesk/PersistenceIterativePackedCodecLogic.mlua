@@ -146,7 +146,7 @@ script PersistenceIterativePackedCodecLogic extends Logic
 			or data.storageCodec ~= nil then
 			return { ok = false, code = "PERSIST_CODEC_SCHEMA", storedJson = "" }
 		end
-
+		
 		local stringCounts = {}
 		local stringOrder = {}
 		local collisionStrings = {}
@@ -212,7 +212,7 @@ script PersistenceIterativePackedCodecLogic extends Logic
 		if type(data) ~= "table" or data.schemaVersion == nil then
 			return { ok = false, code = "PERSIST_CODEC_EMPTY_SHAPE", storedJson = "" }
 		end
-
+		
 		-- A reserved entry keeps the dictionary JSON-encodable even when the payload
 		-- has no repeated strings; MSW cannot infer a standalone empty table shape.
 		local stringDictionary = { emptySentinel .. "R" }
@@ -231,7 +231,7 @@ script PersistenceIterativePackedCodecLogic extends Logic
 				stringIndexes[value] = #stringDictionary
 			end
 		end
-
+		
 		local holder = {}
 		local packStack = { { value = data, parent = holder, key = "root", depth = 0 } }
 		local packNodes = 0
@@ -329,7 +329,7 @@ script PersistenceIterativePackedCodecLogic extends Logic
 			or type(wrapper.payload) ~= "table" then
 			return { ok = false, code = "PERSIST_CODEC_WRAPPER", logicalJson = "", needsRewrite = false }
 		end
-
+		
 		local emptySentinel = self:ChooseEmptySentinel(raw)
 		if emptySentinel == "" then
 			return { ok = false, code = "PERSIST_CODEC_EMPTY_SHAPE", logicalJson = "", needsRewrite = false }

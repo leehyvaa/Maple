@@ -179,7 +179,7 @@ b.write(UI_PATH, {
   lint: true,
   strict: true,
   lint_verbose: true,
-  bind: { mlua: "RootDesk/MyDesk/MailboxUILogic.mlua", props },
+    bind: { mlua: "RootDesk/MyDesk/UI/MailboxUILogic.mlua", props },
 });
 console.log(
   JSON.stringify({

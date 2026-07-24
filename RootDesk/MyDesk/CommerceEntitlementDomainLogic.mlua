@@ -37,12 +37,7 @@ script CommerceEntitlementDomainLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method table AccelerateAutoJobState(table pendingData,
-		table resourceData,
-		string squadId,
-		string jobId,
-		string operationId,
-		integer nowUtcMs)
+	method table AccelerateAutoJobState(table pendingData, table resourceData, string squadId, string jobId, string operationId, integer nowUtcMs)
 		-- Evaluates accelerate auto job state without presentation side effects.
 		if pendingData == nil or resourceData == nil then
 			return { ok = false, code = "LOAD_NOT_READY", mutated = false }
@@ -233,12 +228,7 @@ script CommerceEntitlementDomainLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method table PurchaseShopProductState(table resourceData,
-		table characterData,
-		string productId,
-		integer orderQuantity,
-		string operationId,
-		integer nowUtcMs)
+	method table PurchaseShopProductState(table resourceData, table characterData, string productId, integer orderQuantity, string operationId, integer nowUtcMs)
 		-- Validates, debits, and grants one server-owned shop order atomically and idempotently.
 		local ensured = _EntitlementStateDomainLogic:EnsureData(resourceData, nowUtcMs)
 		if not ensured.ok then
@@ -307,7 +297,7 @@ script CommerceEntitlementDomainLogic extends Logic
 		if balance < totalPrice then
 			return { ok = false, code = "RESOURCE_LOW_" .. product.currencyKey, mutated = false }
 		end
-
+		
 		-- One debit and one grant mutation make the whole batch a single atomic order.
 		resourceData.wallet[product.currencyKey] = balance - totalPrice
 		local characterMutated = false
@@ -351,12 +341,7 @@ script CommerceEntitlementDomainLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method table ClaimFirstEscapeRewardState(table resourceData,
-		table inventoryData,
-		string offerId,
-		string skillId,
-		string operationId,
-		integer nowUtcMs)
+	method table ClaimFirstEscapeRewardState(table resourceData, table inventoryData, string offerId, string skillId, string operationId, integer nowUtcMs)
 		-- Claims one of the three server-owned starter stones. The client supplies IDs
 		-- only; eligibility, choices, quantity, and reward destination remain authoritative.
 		local ensured = _EntitlementStateDomainLogic:EnsureData(resourceData, nowUtcMs)
@@ -423,14 +408,7 @@ script CommerceEntitlementDomainLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method table ApplyTrustedEntitlementState(table resourceData,
-		table characterData,
-		string entitlementId,
-		string productKind,
-		integer quantity,
-		integer expiresAtUtcMs,
-		string cosmeticId,
-		integer nowUtcMs)
+	method table ApplyTrustedEntitlementState(table resourceData, table characterData, string entitlementId, string productKind, integer quantity, integer expiresAtUtcMs, string cosmeticId, integer nowUtcMs)
 		-- Validates one trusted platform entitlement against authored policy before granting it.
 		local policy = _MonetizationCatalogLogic:GetEntitlementPolicy()
 		if policy == nil then

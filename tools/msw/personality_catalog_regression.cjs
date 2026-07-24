@@ -6,8 +6,8 @@ const path = require("node:path");
 
 const root = path.resolve(__dirname, "../..");
 const csvPath = path.join(root, "RootDesk/MyDesk/Data/Catalogs/PersonalityData.csv");
-const policyPath = path.join(root, "RootDesk/MyDesk/PersonalityPolicyLogic.mlua");
-const catalogPath = path.join(root, "RootDesk/MyDesk/Data/PersonalityCatalogLogic.mlua");
+const policyPath = path.join(root, "RootDesk/MyDesk/Character/PersonalityPolicyLogic.mlua");
+const catalogPath = path.join(root, "RootDesk/MyDesk/Character/PersonalityCatalogLogic.mlua");
 
 function parseRow(line) {
   const match = line.match(/^(\d+),([^,]+),(\d+),"(.*)",(true|false)$/);

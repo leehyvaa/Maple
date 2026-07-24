@@ -19,12 +19,12 @@ script ScoutPreferenceApplicationLogic extends Logic
 		if not unitOfWork.ok then
 			return { ok = false, code = unitOfWork.code, payloadJson = "", version = 0 }
 		end
-
+		
 		local lifecycle = pending:EnsureLifecycle()
 		if lifecycle == nil then
 			return { ok = false, code = "LOAD_NOT_READY", payloadJson = "", version = 0 }
 		end
-		local result = _FacilityLogic:SetScoutPreference(lifecycle, preference)
+		local result = _FacilityScoutDomainLogic:SetScoutPreference(lifecycle, preference)
 		if result.ok and result.mutated then
 			local data = pending:GetData()
 			data.lifecycle = lifecycle

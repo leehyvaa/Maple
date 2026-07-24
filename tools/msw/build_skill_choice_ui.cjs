@@ -40,7 +40,7 @@ button("ScreenRoot/Window/Body/RejectButton","파편으로 전환",{anchor:"bott
 text("ScreenRoot/Window/Body/SelectedText","후보를 선택하세요.",{anchor:"top-center",pivot:[0.5,1],pos:[0,-260],rect_size:[1080,54],size:28,bold:true,color:"#6A3518",best_fit:true,min_size:24});
 for(let i=1;i<=5;i++) button(`ScreenRoot/Window/Body/Slot${i}Button`,`슬롯 ${i} 교체`,{pos:[-444+(i-1)*222,-60],rect_size:[205,96],font_size:25,min_size:22,image_ruid:R.ok});
 text("ScreenRoot/Window/Body/StatusText","서버 확정 전에는 능력치와 스킬이 변경되지 않습니다.",{anchor:"bottom-center",pos:[0,35],rect_size:[1080,54],size:25,color:"#55351B",best_fit:true,min_size:23});
-b.write(UI_PATH,{lint:true,strict:true,lint_verbose:true,bind:{mlua:"RootDesk/MyDesk/SkillChoiceUILogic.mlua",props:{
+b.write(UI_PATH,{lint:true,strict:true,lint_verbose:true,bind:{mlua:"RootDesk/MyDesk/UI/SkillChoiceUILogic.mlua",props:{
 ScreenRoot:"ScreenRoot",TitleText:"ScreenRoot/Window/Title",GuideText:"ScreenRoot/Window/Body/GuideText",CloseButton:"ScreenRoot/Window/CloseButton",GeneralButton:"ScreenRoot/Window/Body/GeneralButton",InheritedButton:"ScreenRoot/Window/Body/InheritedButton",RejectButton:"ScreenRoot/Window/Body/RejectButton",
 Slot1Button:"ScreenRoot/Window/Body/Slot1Button",Slot2Button:"ScreenRoot/Window/Body/Slot2Button",Slot3Button:"ScreenRoot/Window/Body/Slot3Button",Slot4Button:"ScreenRoot/Window/Body/Slot4Button",Slot5Button:"ScreenRoot/Window/Body/Slot5Button",
 SelectedText:"ScreenRoot/Window/Body/SelectedText",StatusText:"ScreenRoot/Window/Body/StatusText"}}});

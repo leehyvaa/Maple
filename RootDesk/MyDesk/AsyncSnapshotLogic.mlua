@@ -66,11 +66,7 @@ script AsyncSnapshotLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method table BuildScaledMatch(table snapshots,
-		table npcSnapshots,
-		integer nowUtcMs,
-		integer rivalCount,
-		integer userLimit)
+	method table BuildScaledMatch(table snapshots, table npcSnapshots, integer nowUtcMs, integer rivalCount, integer userLimit)
 		-- Copies only valid public snapshots, then fills every remaining rival slot with generated squads.
 		local result = {}
 		local userCount = 0
@@ -208,11 +204,7 @@ script AsyncSnapshotLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method table BuildGeneratedBandSnapshot(any template,
-		integer playerPower,
-		string band,
-		integer bandOrdinal,
-		integer slotIndex)
+	method table BuildGeneratedBandSnapshot(any template, integer playerPower, string band, integer bandOrdinal, integer slotIndex)
 		-- Reprojects a generated template to the requested growth band without mutating or cloning a user's identity.
 		local copy = template ~= nil and self:CopyValue(template) or {}
 		local targetPower = self:GetBandTargetPower(playerPower, band, bandOrdinal)
@@ -326,12 +318,7 @@ script AsyncSnapshotLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method table BuildPowerMatchedMatch(table snapshots,
-		table npcSnapshots,
-		integer nowUtcMs,
-		integer rivalCount,
-		integer userLimit,
-		integer playerPower)
+	method table BuildPowerMatchedMatch(table snapshots, table npcSnapshots, integer nowUtcMs, integer rivalCount, integer userLimit, integer playerPower)
 		-- Freezes user slots first, then derives generated growth profiles from those selected public squads.
 		local target = math.max(_SnapshotMatchCatalogLogic:GetRuleInteger("RIVAL_COUNT_MIN"),
 			math.min(_SnapshotMatchCatalogLogic:GetRuleInteger("RIVAL_COUNT_MAX"), rivalCount))

@@ -1,0 +1,159 @@
+@Logic
+script PresentationEffectCatalogLogic extends Logic
+
+	property table Definitions = nil
+
+	property table ProfileBySourceRuid = nil
+
+	property boolean IsReady = false
+
+	method void OnBeginPlay()
+		-- Validates the single runtime source of truth used by every authored presentation effect.
+		self.IsReady = self:EnsureLoaded()
+		local side = self:IsServer() and "SERVER" or "CLIENT"
+		if self.IsReady then
+			log("DE-EFFECT CATALOG_READY side=" .. side .. " count=" .. tostring(self:Count())
+				.. " swapPoint=PresentationEffectCatalogLogic.BuildDefinitions")
+		else
+			log_error("DE-EFFECT CATALOG_INVALID side=" .. side)
+		end
+	end
+
+	method table BuildDefinitions()
+		-- Keeps replaceable semantic asset keys and renderer tuning in one intentionally small edit surface.
+		-- RUID replacement remains centralized in PresentationAssetData through PresentationAssetCatalogLogic.
+		return {
+			["SKILL.GUARDIAN"] = {
+				assetKey = "SKILL.GUARDIAN.PRIMARY_FX",
+				sourceSkillId = "skill_power_strike",
+				playRate = 1.35, scaleX = 1, scaleY = 1, offsetX = 0, offsetY = 0, loop = false
+			},
+			["SKILL.SCOUT"] = {
+				assetKey = "SKILL.SCOUT.PRIMARY_FX",
+				sourceSkillId = "skill_guard",
+				playRate = 1.35, scaleX = 1, scaleY = 1, offsetX = 0, offsetY = 0, loop = false
+			},
+			["SKILL.MAGE"] = {
+				assetKey = "SKILL.MAGE.PRIMARY_FX",
+				sourceSkillId = "skill_arc_bolt",
+				playRate = 1.35, scaleX = 1, scaleY = 1, offsetX = 0, offsetY = 0, loop = false
+			},
+			["MANUAL.EVENT"] = {
+				assetKey = "SKILL.MAGE.PRIMARY_FX",
+				playRate = 1, scaleX = 1, scaleY = 1, offsetX = 0, offsetY = 0, loop = false
+			},
+			["RESULT.REWARD"] = {
+				assetKey = "SKILL.GUARDIAN.PRIMARY_FX",
+				playRate = 1, scaleX = 1, scaleY = 1, offsetX = 0, offsetY = 0, loop = false
+			}
+		}
+	end
+
+	method boolean EnsureLoaded()
+		-- Builds the validated effect dictionary and adapts legacy per-skill RUIDs to replaceable profiles.
+		if self.IsReady and self.Definitions ~= nil and self.ProfileBySourceRuid ~= nil then
+			return true
+		end
+		local definitions = self:BuildDefinitions()
+		local profileBySourceRuid = {}
+		for effectKey, definition in pairs(definitions) do
+			definition.ruid = _PresentationAssetCatalogLogic:GetRuid(definition.assetKey or "")
+			if effectKey == nil or effectKey == "" or type(definition) ~= "table"
+				or definition.assetKey == nil or definition.assetKey == ""
+				or not self:IsPlainRuid(definition.ruid)
+				or (definition.playRate or 0) <= 0
+				or (definition.scaleX or 0) <= 0 or (definition.scaleY or 0) <= 0 then
+				return false
+			end
+			definition.effectKey = effectKey
+			if definition.sourceSkillId ~= nil and definition.sourceSkillId ~= "" then
+				local sourceVisual = _PresentationAssetCatalogLogic:GetSkillVisual(definition.sourceSkillId)
+				if sourceVisual == nil or not self:IsPlainRuid(sourceVisual.effectRuid)
+					or profileBySourceRuid[sourceVisual.effectRuid] ~= nil then
+					return false
+				end
+				profileBySourceRuid[sourceVisual.effectRuid] = effectKey
+			end
+		end
+		self.Definitions = definitions
+		self.ProfileBySourceRuid = profileBySourceRuid
+		self.IsReady = true
+		return true
+	end
+
+	method table Get(string effectKey)
+		-- Returns a defensive copy so callers cannot mutate the canonical effect profile.
+		if not self:EnsureLoaded() then
+			return nil
+		end
+		return self:CopyValue(self.Definitions[effectKey])
+	end
+
+	method string GetRuid(string effectKey)
+		-- Resolves a replaceable effect RUID and reports missing semantic keys.
+		local definition = self:Get(effectKey)
+		if definition == nil then
+			log_error("DE-EFFECT KEY_MISSING key=" .. tostring(effectKey))
+			return ""
+		end
+		return definition.ruid
+	end
+
+	method table GetSkillEffect(string skillId, string entitySlot)
+		-- Resolves an authored skill to a replaceable profile while preserving genuinely unique visuals.
+		if not self:EnsureLoaded() then
+			return nil
+		end
+		local visual = _PresentationAssetCatalogLogic:GetSkillVisual(skillId or "")
+		if visual ~= nil and self:IsPlainRuid(visual.effectRuid) then
+			local profileKey = self.ProfileBySourceRuid[visual.effectRuid]
+			if profileKey ~= nil then
+				return self:Get(profileKey)
+			end
+			return {
+				effectKey = "SKILL.CUSTOM." .. tostring(skillId),
+				ruid = visual.effectRuid,
+				playRate = 1.35, scaleX = 1, scaleY = 1, offsetX = 0, offsetY = 0, loop = false
+			}
+		end
+		return self:Get(self:DefaultSkillEffectKey(entitySlot))
+	end
+
+	method string DefaultSkillEffectKey(string entitySlot)
+		-- Maps replay actor slots to stable fallback effect profiles.
+		if entitySlot == "SCOUT" then
+			return "SKILL.SCOUT"
+		end
+		if entitySlot == "MAGE" then
+			return "SKILL.MAGE"
+		end
+		return "SKILL.GUARDIAN"
+	end
+
+	method any CopyValue(any value)
+		-- Copies nested tables used by effect definitions.
+		if type(value) ~= "table" then
+			return value
+		end
+		local result = {}
+		for key, child in pairs(value) do
+			result[key] = self:CopyValue(child)
+		end
+		return result
+	end
+
+	method boolean IsPlainRuid(string value)
+		-- Validates the plain 32-character hexadecimal RUID contract.
+		return value ~= nil and string.len(value) == 32 and string.match(value, "^[0-9a-f]+$") ~= nil
+	end
+
+	method integer Count()
+		-- Counts validated effect definitions for maintenance and runtime evidence.
+		local count = 0
+		for _, _ in pairs(self.Definitions or {}) do
+			count += 1
+		end
+		return count
+	end
+
+end

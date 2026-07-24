@@ -216,12 +216,7 @@ script AllianceWarDomainLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method table DispatchWarParty(table alliance,
-		string memberId,
-		table snapshot,
-		string warId,
-		integer nowUtcMs,
-		string operationId)
+	method table DispatchWarParty(table alliance, string memberId, table snapshot, string warId, integer nowUtcMs, string operationId)
 		-- Adds one member's frozen RAID snapshot and recomputes the shared dungeon without client score input.
 		_AllianceAggregatePolicyLogic:EnsureSchema(alliance)
 		local existing = alliance.warDispatches[warId]
@@ -307,11 +302,7 @@ script AllianceWarDomainLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method table ClaimWarResult(table dispatch,
-		string memberId,
-		integer ignoredClientContribution,
-		string operationId,
-		boolean simulateSaveFailure)
+	method table ClaimWarResult(table dispatch, string memberId, integer ignoredClientContribution, string operationId, boolean simulateSaveFailure)
 		-- Claims only the stored server-computed personal score; the legacy numeric argument is intentionally ignored.
 		if dispatch == nil or dispatch.partiesByMember == nil then
 			return { ok = false, code = "WAR_NOT_FOUND" }

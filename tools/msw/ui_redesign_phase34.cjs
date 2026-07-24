@@ -67,7 +67,7 @@ function redesignTransferMarket() {
   b.write(ui("TransferMarketUI.ui"), {
     lint: true,
     strict: false,
-    bind: { mlua: path.join(ROOT, "RootDesk/MyDesk/TransferMarketUILogic.mlua"), props },
+      bind: { mlua: path.join(ROOT, "RootDesk/MyDesk/UI/TransferMarketUILogic.mlua"), props },
   });
   console.log("  TransferMarket written");
 }
@@ -167,7 +167,7 @@ function redesignGrowthItems() {
     lint: true,
     strict: false,
     bind: {
-      mlua: path.join(ROOT, "RootDesk/MyDesk/ExpeditionMaintenanceUILogic.mlua"),
+        mlua: path.join(ROOT, "RootDesk/MyDesk/UI/ExpeditionMaintenanceUILogic.mlua"),
       props,
     },
   });

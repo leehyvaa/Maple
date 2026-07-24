@@ -80,7 +80,7 @@ script HeadlessCombatLogic extends Logic
 					skillSource = unit.skillSource or "",
 				appearanceCode = unit.appearanceCode, appearance = unit.appearance })
 		end
-
+		
 		local maxTicks = encounter.kind == "BOSS" and self.BossMaxTicks or self.NormalMaxTicks
 		local movementCueInterval = _CombatRuntimeCatalogLogic:GetInteger("MOVEMENT_CUE_INTERVAL_TICKS")
 		local function findNextRelevantTick(currentTick)
@@ -162,7 +162,7 @@ script HeadlessCombatLogic extends Logic
 				endTick = tick
 				break
 			end
-
+		
 			if isActionStepDue(tick) then
 				_HeadlessCombatActionLogic:StepUnits(units, units, projectiles, cues, tick, rng, coverage)
 				_HeadlessCombatResultLogic:MarkDeaths(units, cues, tick)
@@ -174,7 +174,7 @@ script HeadlessCombatLogic extends Logic
 			appendSkippedMovementCues(tick, nextTick)
 			tick = nextTick
 		end
-
+		
 		if winner == "TIMEOUT" then
 			winner = _CombatRuntimeCatalogLogic:GetString("TIMEOUT_WINNER")
 		end
@@ -329,16 +329,7 @@ script HeadlessCombatLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method void ApplyEffect(table source,
-		table primaryTarget,
-		table effect,
-		table units,
-		table projectiles,
-		table cues,
-		integer tick,
-		table rng,
-		table coverage,
-		integer depth)
+	method void ApplyEffect(table source, table primaryTarget, table effect, table units, table projectiles, table cues, integer tick, table rng, table coverage, integer depth)
 		-- Performs apply effect within the script's declared authority.
 		_HeadlessCombatEffectLogic:ApplyEffect(source,
 			primaryTarget,

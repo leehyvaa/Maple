@@ -165,13 +165,7 @@ script ChampionsSimulationDomainLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method table SimulateDungeon(table squad,
-		string league,
-		string stageId,
-		integer roundIndex,
-		integer runIndex,
-		table conditions,
-		table entrants)
+	method table SimulateDungeon(table squad, string league, string stageId, integer roundIndex, integer runIndex, table conditions, table entrants)
 		-- Runs one authoritative frozen-snapshot dungeon simulation with only catalog-selected policy inputs.
 		local seedText = squad.teamId .. ":" .. league .. ":" .. stageId .. ":" .. tostring(roundIndex)
 			.. ":" .. tostring(conditions.periodSeed or 0) .. ":" .. (conditions.mutationId or "")
@@ -224,14 +218,7 @@ script ChampionsSimulationDomainLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method table RunSeries(table squad,
-		string league,
-		string stageId,
-		integer roundIndex,
-		integer minimumRuns,
-		integer maximumRuns,
-		table conditions,
-		table entrants)
+	method table RunSeries(table squad, string league, string stageId, integer roundIndex, integer minimumRuns, integer maximumRuns, table conditions, table entrants)
 		-- Expands one authoritative simulation into the requested deterministic score-only series.
 		local span = math.max(1, maximumRuns - minimumRuns + 1)
 		local runCount = minimumRuns + (_ChampionsLeaguePolicyLogic:StableHash(squad.teamId

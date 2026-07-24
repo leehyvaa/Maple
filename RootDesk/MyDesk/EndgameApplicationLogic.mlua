@@ -45,12 +45,7 @@ script EndgameApplicationLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method table ApplyAllianceCommand(table alliance,
-		string memberProfileCode,
-		string action,
-		any argument,
-		integer amount,
-		string operationId)
+	method table ApplyAllianceCommand(table alliance, string memberProfileCode, string action, any argument, integer amount, string operationId)
 		-- This is the domain-command adapter. The persistence port never imports AllianceLogic.
 		_AllianceLogic:EnsureSchema(alliance)
 		alliance.warDispatches = alliance.warDispatches or { schemaVersion = 1 }
@@ -130,12 +125,7 @@ script EndgameApplicationLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method table ExecuteAllianceCommand(string allianceId,
-		string memberProfileCode,
-		string action,
-		any argument,
-		integer amount,
-		string operationId)
+	method table ExecuteAllianceCommand(string allianceId, string memberProfileCode, string action, any argument, integer amount, string operationId)
 		-- Re-applies the same idempotent command after every CAS conflict. This keeps
 		-- retry policy above storage while preserving the original aggregate semantics.
 		local trusted = self:ResolveAllianceCommandArgument(action, argument)
@@ -191,12 +181,7 @@ script EndgameApplicationLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method table MutateAlliance(Entity owner,
-		string allianceId,
-		string action,
-		string argument,
-		integer amount,
-		string clientActionId)
+	method table MutateAlliance(Entity owner, string allianceId, string action, string argument, integer amount, string clientActionId)
 		-- Applies one alliance command while hiding global-storage details from callers.
 		local profileCode = owner.PlayerComponent.ProfileCode
 		local result = self:ExecuteAllianceCommand(allianceId, profileCode,
@@ -233,11 +218,7 @@ script EndgameApplicationLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method table FailAllianceShopReservation(string profileCode,
-		string allianceId,
-		string itemId,
-		string clientActionId,
-		string failureCode)
+	method table FailAllianceShopReservation(string profileCode, string allianceId, string itemId, string clientActionId, string failureCode)
 		-- Refunds contribution for an in-request Resources failure while retaining the cancelled operation fingerprint.
 		local cancellation = self:ExecuteAllianceCommand(allianceId, profileCode,
 			"SHOP_CANCEL", itemId, 0, clientActionId)

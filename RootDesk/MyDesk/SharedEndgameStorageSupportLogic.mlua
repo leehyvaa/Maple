@@ -1,0 +1,241 @@
+@Logic
+script SharedEndgameStorageSupportLogic extends Logic
+
+	@ExecSpace("ServerOnly")
+	method void OnBeginPlay()
+		-- Confirms that shared endgame storage support is registered before persistence begins.
+		log("DE-ARCH SHARED_ENDGAME_STORAGE_SUPPORT_READY")
+	end
+
+	@ExecSpace("ServerOnly")
+	method table SupportNormalizePublicJsonValue(any s, any value, string path, integer depth, table ancestors)
+		-- Converts one public payload branch into JSON primitives, pure arrays, or string-keyed objects.
+		if not s:EnsurePolicy() then
+			return { ok = false, code = "STORAGE_POLICY_NOT_READY", path = path }
+		end
+		local valueType = type(value)
+		if valueType == "string" or valueType == "boolean" then
+			return { ok = true, code = "OK", value = value, omitted = false }
+		end
+		if valueType == "number" then
+			if value ~= value or value == math.huge or value == -math.huge then
+				return { ok = false, code = "PAYLOAD_NUMBER_INVALID", path = path }
+			end
+			return { ok = true, code = "OK", value = value, omitted = false }
+		end
+		if valueType ~= "table" then
+			return { ok = false, code = "PAYLOAD_UNSUPPORTED_TYPE", path = path, valueType = valueType }
+		end
+		if depth > s.MaxJsonDepth then
+			return { ok = false, code = "PAYLOAD_DEPTH_INVALID", path = path }
+		end
+		if ancestors[value] == true then
+			return { ok = false, code = "PAYLOAD_CYCLE_INVALID", path = path }
+		end
+		ancestors[value] = true
+		
+		local keyCount = 0
+		local numericCount = 0
+		local stringCount = 0
+		local maxIndex = 0
+		for key, _ in pairs(value) do
+			keyCount += 1
+			local keyType = type(key)
+			if keyType == "number" and key >= 1 and key == math.floor(key) then
+				numericCount += 1
+				maxIndex = math.max(maxIndex, key)
+			elseif keyType == "string" then
+				stringCount += 1
+			else
+				ancestors[value] = nil
+				return { ok = false, code = "PAYLOAD_KEY_TYPE_INVALID", path = path }
+			end
+		end
+		if keyCount == 0 then
+			ancestors[value] = nil
+			return { ok = true, code = "OK", omitted = true }
+		end
+		if numericCount > 0 and stringCount > 0 then
+			ancestors[value] = nil
+			return { ok = false, code = "PAYLOAD_MIXED_TABLE", path = path }
+		end
+		if numericCount > 0 and maxIndex ~= numericCount then
+			ancestors[value] = nil
+			return { ok = false, code = "PAYLOAD_SPARSE_ARRAY", path = path }
+		end
+		
+		local result = {}
+		local resultCount = 0
+		if numericCount > 0 then
+			for index = 1, maxIndex do
+				local normalized = s:NormalizePublicJsonValue(value[index],
+					path .. "[" .. tostring(index) .. "]",
+					depth + 1,
+					ancestors)
+				if not normalized.ok then
+					ancestors[value] = nil
+					return normalized
+				end
+				if normalized.omitted then
+					ancestors[value] = nil
+					return { ok = false, code = "PAYLOAD_EMPTY_ARRAY_ITEM", path = path .. "[" .. tostring(index) .. "]" }
+				end
+				table.insert(result, normalized.value)
+				resultCount += 1
+			end
+		else
+			for key, child in pairs(value) do
+				local normalized = s:NormalizePublicJsonValue(child, path .. "." .. key, depth + 1, ancestors)
+				if not normalized.ok then
+					ancestors[value] = nil
+					return normalized
+				end
+				if not normalized.omitted then
+					result[key] = normalized.value
+					resultCount += 1
+				end
+			end
+		end
+		ancestors[value] = nil
+		if resultCount == 0 then
+			return { ok = true, code = "OK", omitted = true }
+		end
+		return { ok = true, code = "OK", value = result, omitted = false }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table SupportQuerySnapshots(any s, integer nowUtcMs, string excludeSnapshotId, integer limit, integer targetPower)
+		-- Performs query snapshots within the script's declared authority.
+		if not s:EnsurePolicy() then
+			return { ok = false, code = "STORAGE_POLICY_NOT_READY", snapshots = {} }
+		end
+		s:EnsureMakerCaches()
+		local rows = {}
+		if not s:IsDurableRelease() then
+			for id, snapshot in pairs(s.MakerSnapshots) do
+				local usable = snapshot ~= nil and (snapshot.version or 0) >= 1
+					and (snapshot.expiresAtUtcMs or 0) > nowUtcMs and (snapshot.privateUserId or "") == ""
+				if id ~= excludeSnapshotId and usable then
+					table.insert(rows, snapshot)
+				end
+			end
+		else
+			local targetCount = math.max(1, math.min(limit, s.SnapshotQueryLimitMax))
+			local scale = _SnapshotMatchCatalogLogic:GetRuleInteger("POWER_RATIO_SCALE")
+			local minPercent = _SnapshotMatchCatalogLogic:GetRuleInteger("MIN_MATCH_PERCENT")
+			local similarMinPercent = _SnapshotMatchCatalogLogic:GetRuleInteger("SIMILAR_MIN_PERCENT")
+			local similarMaxPercent = _SnapshotMatchCatalogLogic:GetRuleInteger("SIMILAR_MAX_PERCENT")
+			local highMaxPercent = _SnapshotMatchCatalogLogic:GetRuleInteger("HIGH_MAX_PERCENT")
+			if targetPower <= 0 or scale <= 0 or minPercent <= 0 or highMaxPercent <= 0 then
+				return { ok = true, code = "OK", durable = true, snapshots = {} }
+			end
+			local powerIndex = _EndgameSnapshotStorageLogic:GetPowerIndex(s.SnapshotStorageName)
+			local keys = {}
+			local seen = {}
+			-- Query each authored matchmaking band independently. This keeps I/O bounded while
+			-- retaining lower/similar/stronger candidates for the existing match policy.
+			s:AppendIndexedSnapshotKeys(powerIndex,
+				math.floor(targetPower * similarMinPercent / scale),
+				math.floor(targetPower * similarMaxPercent / scale), targetCount, keys, seen)
+			s:AppendIndexedSnapshotKeys(powerIndex,
+				math.floor(targetPower * minPercent / scale),
+				math.max(0, math.floor(targetPower * similarMinPercent / scale) - 1), targetCount * 2, keys, seen)
+			s:AppendIndexedSnapshotKeys(powerIndex,
+				math.floor(targetPower * similarMaxPercent / scale) + 1,
+				math.floor(targetPower * highMaxPercent / scale), targetCount * 3, keys, seen)
+			if #keys > 0 then
+				local storage = _EndgameSnapshotStorageLogic:GetSnapshotStorage(s.SnapshotStorageName)
+				local code, pages = storage:BatchGetAndWait(keys)
+				if code ~= 0 or pages == nil then
+					return { ok = false, code = "SNAPSHOT_QUERY_" .. tostring(code), snapshots = {} }
+				end
+				local staleKeys = {}
+				while true do
+					for _, item in pairs(pages:GetCurrentPageDatas() or {}) do
+						local snapshot = _HttpService:JSONDecode(item.Value)
+						local usable = snapshot ~= nil and (snapshot.version or 0) >= 1
+							and (snapshot.expiresAtUtcMs or 0) > nowUtcMs and (snapshot.privateUserId or "") == ""
+						if usable and snapshot.snapshotId ~= excludeSnapshotId then
+							table.insert(rows, snapshot)
+						elseif snapshot ~= nil and (snapshot.expiresAtUtcMs or 0) <= nowUtcMs then
+							table.insert(staleKeys, snapshot.snapshotId)
+						end
+					end
+					if pages.IsLastPage then
+						break
+					end
+					local pageCode = pages:LoadNextPageAndWait()
+					if pageCode ~= 0 then
+						return { ok = false, code = "SNAPSHOT_PAGE_" .. tostring(pageCode), snapshots = {} }
+					end
+					pages:MoveToNextPageAndWait()
+				end
+				if #staleKeys > 0 then
+					powerIndex:BatchDeleteAndWait(staleKeys)
+				end
+			end
+		end
+		table.sort(rows, function(a, b)
+			-- Orders lower-power snapshots first and uses the stable id as a tie breaker.
+			if a.power ~= b.power then
+				return a.power < b.power
+			end
+			return a.snapshotId < b.snapshotId
+		end)
+		local bounded = {}
+		local targetCount = math.min(math.max(1, math.min(limit, s.SnapshotQueryLimitMax)), #rows)
+		if targetCount == #rows then
+			for _, snapshot in ipairs(rows) do
+				table.insert(bounded, snapshot)
+			end
+		elseif targetCount > 0 then
+			-- Evenly sample the sorted global pool instead of returning only its weakest prefix.
+			for sampleIndex = 1, targetCount do
+				local rowIndex = targetCount == 1 and math.max(1, math.floor((#rows + 1) / 2))
+					or 1 + math.floor((sampleIndex - 1) * (#rows - 1) / (targetCount - 1))
+				table.insert(bounded, rows[rowIndex])
+			end
+		end
+		return { ok = true, code = "OK", durable = s:IsDurableRelease(), snapshots = bounded }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table SupportValidatePublicPayload(any s, table snapshot)
+		-- Validates one anonymous public expedition snapshot before shared persistence.
+		if snapshot == nil or snapshot.snapshotId == nil or snapshot.snapshotId == "" then
+			return { ok = false, code = "SNAPSHOT_INVALID" }
+		end
+		if snapshot.privateUserId ~= "" or snapshot.storageKey ~= "" then
+			return { ok = false, code = "PRIVACY_INVALID" }
+		end
+		local publicPrefix = "snapshot:"
+		if string.find(snapshot.snapshotId, ":", 1, true) == nil
+			or string.sub(snapshot.snapshotId, 1, #publicPrefix) ~= publicPrefix then
+			return { ok = false, code = "PUBLIC_ID_INVALID" }
+		end
+		for _, combatant in ipairs(snapshot.combatants or {}) do
+			if combatant.characterId ~= nil or combatant.ownerProfileCode ~= nil or combatant.userId ~= nil then
+				return { ok = false, code = "PRIVACY_INVALID" }
+			end
+		end
+		local normalized = s:NormalizePublicJsonValue(snapshot, "$", 0, {})
+		if not normalized.ok or normalized.omitted or normalized.value == nil then
+			log_warning("DE-PUBLIC SNAPSHOT_REJECTED code=" .. tostring(normalized.code)
+				.. " path=" .. tostring(normalized.path or "$"))
+			return { ok = false, code = normalized.code or "PAYLOAD_INVALID", path = normalized.path or "$" }
+		end
+		local safeSnapshot = normalized.value
+		local encodeOk, raw = pcall(function() return _HttpService:JSONEncode(safeSnapshot) end)
+		if not encodeOk or type(raw) ~= "string" or raw == "" then
+			log_warning("DE-PUBLIC SNAPSHOT_ENCODE_REJECTED error=" .. tostring(raw))
+			return { ok = false, code = "PAYLOAD_ENCODE_FAILED", path = "$" }
+		end
+		if string.len(raw) > s.MaxPayloadBytes then
+			return { ok = false, code = "PAYLOAD_TOO_LARGE" }
+		end
+		log("DE-PUBLIC SNAPSHOT_VALIDATED id=" .. tostring(safeSnapshot.snapshotId)
+			.. " bytes=" .. tostring(string.len(raw)))
+		return { ok = true, code = "OK", raw = raw, snapshot = safeSnapshot }
+	end
+
+end

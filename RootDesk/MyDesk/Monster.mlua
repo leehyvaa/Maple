@@ -43,7 +43,7 @@ script Monster extends Component
 		end
 		self.Hp = self.MaxHp
 		self.DamageSkinRUID = _PresentationAssetCatalogLogic:GetRuid("COMBAT.DEFAULT_DAMAGE_SKIN")
-
+		
 		local skinSetting = self.Entity.DamageSkinSettingComponent
 		if isvalid(skinSetting) and self.DamageSkinRUID ~= "" then
 			skinSetting.DamageSkinId = DataRef(self.DamageSkinRUID)
@@ -59,7 +59,7 @@ script Monster extends Component
 			stateComponent:ChangeState("DEAD")
 			log("monster change state to DEAD")
 		end
-
+		
 		if self.HideTimerId > 0 then
 			_TimerService:ClearTimer(self.HideTimerId)
 			self.HideTimerId = 0
@@ -72,12 +72,12 @@ script Monster extends Component
 			end
 			self.Entity:SetVisible(false)
 			self.Entity:SetEnable(false)
-
+		
 			if self.RespawnOn == false then
 				self.Entity:Destroy()
 			end
 		end
-
+		
 		self.HideTimerId = _TimerService:SetTimerOnce(delayHide, self.DestroyDelay)
 		if self.HideTimerId == 0 then
 			log_error("DE-MONSTER HIDE_TIMER_FAILED")
@@ -91,11 +91,24 @@ script Monster extends Component
 		self.IsDead = false
 		self.Entity:SetVisible(true)
 		self.Entity:SetEnable(true)
-
+		
 		self.Hp = self.MaxHp
 		local stateComponent = self.Entity.StateComponent
 		if stateComponent then
 			stateComponent:ChangeState("IDLE")
+		end
+	end
+
+	@ExecSpace("ServerOnly")
+	method void OnEndPlay()
+		-- Clears every timer owned by the monster before its Entity is released.
+		if self.HideTimerId > 0 then
+			_TimerService:ClearTimer(self.HideTimerId)
+			self.HideTimerId = 0
+		end
+		if self.RespawnTimerId > 0 then
+			_TimerService:ClearTimer(self.RespawnTimerId)
+			self.RespawnTimerId = 0
 		end
 	end
 
@@ -110,14 +123,14 @@ script Monster extends Component
 		-- local IsCritical = event.IsCritical
 		local TotalDamage = event.TotalDamage
 		--------------------------------------------------------
-
+		
 		local originalHp = self.Hp
 		self.Hp = self.Hp - TotalDamage
-
+		
 		if self.Hp > 0 or originalHp <= 0 then
 			return
 		end
-
+		
 		self:Dead()
 		if self.RespawnOn then
 			if self.RespawnTimerId > 0 then
@@ -136,19 +149,6 @@ script Monster extends Component
 			if self.RespawnTimerId == 0 then
 				log_error("DE-MONSTER RESPAWN_TIMER_FAILED")
 			end
-		end
-	end
-
-	@ExecSpace("ServerOnly")
-	method void OnEndPlay()
-		-- Clears every timer owned by the monster before its Entity is released.
-		if self.HideTimerId > 0 then
-			_TimerService:ClearTimer(self.HideTimerId)
-			self.HideTimerId = 0
-		end
-		if self.RespawnTimerId > 0 then
-			_TimerService:ClearTimer(self.RespawnTimerId)
-			self.RespawnTimerId = 0
 		end
 	end
 

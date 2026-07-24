@@ -29,7 +29,7 @@ for(const file of milestoneSources){
   const relative=path.relative(root,file).replaceAll("\\","/");
   if(/^M[12](?=[A-Z_]|$)/i.test(path.basename(file)))failures.push(`MILESTONE_PREFIX_PATH:${relative}`);
   let text=fs.readFileSync(file,"utf8");
-  if(relative==="RootDesk/MyDesk/Data/SquadRuleCatalogLogic.mlua"){
+  if(path.basename(file)==="SquadRuleCatalogLogic.mlua"){
     const prototypeAlias="squad-"+"m"+"1-default";
     text=text.replaceAll(prototypeAlias,"squad-prototype-default");
   }
@@ -89,7 +89,9 @@ for(const file of csv){
     if(rows[index].length!==header.length)failures.push(`CSV_WIDTH:${label}:row=${index+1}:expected=${header.length}:actual=${rows[index].length}`);
   }
 }
-const bridge=fs.readFileSync(path.join(root,"RootDesk","MyDesk","GameRequestBridgeComponent.mlua"),"utf8");
+const bridgeFile=mlua.find(file=>path.basename(file)==="GameRequestBridgeComponent.mlua");
+if(!bridgeFile)failures.push("RPC_BRIDGE_MISSING");
+const bridge=bridgeFile?fs.readFileSync(bridgeFile,"utf8"):"";
 const serverMethods=[...bridge.matchAll(/@ExecSpace\("Server"\)\s+method void ([A-Za-z0-9_]+)\([^)]*\)([\s\S]*?)(?=\n\s*@ExecSpace|\nend\s*$)/g)];
 for(const [,name,body] of serverMethods){if(!body.includes("ValidateCaller"))failures.push(`RPC_AUTH:${name}`);}
 for(const file of mlua){
@@ -363,12 +365,12 @@ const facadeLowerLayerRules=[
     ]).has(name)
   },
   {facade:"AllianceLogic",matches:(name)=>/^Alliance.*(?:Domain|Policy|Catalog)Logic$/.test(name)},
-  {facade:"ChampionsLeagueLogic",matches:(_name,file)=>file.includes("RootDesk/MyDesk/ChampionsLeague/")},
+  {facade:"ChampionsLeagueLogic",matches:(_name,file)=>file.includes("RootDesk/MyDesk/Champions/")},
   {facade:"FacilityLogic",matches:(_name,file)=>file.includes("RootDesk/MyDesk/Facility/")},
   {facade:"HeadlessCombatLogic",matches:(_name,file)=>file.includes("RootDesk/MyDesk/Combat/HeadlessCombat")},
-  {facade:"AutoExplorationLogic",matches:(_name,file)=>file.includes("RootDesk/MyDesk/Dungeon/AutoExploration")},
-  {facade:"ManualExplorationLogic",matches:(_name,file)=>file.includes("RootDesk/MyDesk/Dungeon/ManualExploration")},
-  {facade:"SkillCatalogLogic",matches:(_name,file)=>file.includes("RootDesk/MyDesk/Data/Skill")||file.includes("RootDesk/MyDesk/Domain/Skill")},
+  {facade:"AutoExplorationLogic",matches:(_name,file)=>file.includes("RootDesk/MyDesk/Exploration/Auto/")},
+  {facade:"ManualExplorationLogic",matches:(_name,file)=>/RootDesk\/MyDesk\/Exploration\/(?:Application|Domain|Presentation)\//.test(file)},
+  {facade:"SkillCatalogLogic",matches:(_name,file)=>file.includes("RootDesk/MyDesk/Skill/")},
   {facade:"ExpeditionPresentationUILogic",matches:(_name,file)=>file.includes("RootDesk/MyDesk/Replay/Expedition")},
   {facade:"ExpeditionMaintenanceUILogic",matches:(name)=>new Set([
     "ExpeditionMaintenanceRosterPolicyLogic","ExpeditionMaintenanceGrowthItemPolicyLogic",

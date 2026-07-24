@@ -315,7 +315,7 @@ b.write("ui/ExpeditionDispatchUI.ui", {
   strict: true,
   lint_verbose: true,
   bind: {
-    mlua: "RootDesk/MyDesk/ExpeditionDispatchUILogic.mlua",
+      mlua: "RootDesk/MyDesk/UI/ExpeditionDispatchUILogic.mlua",
     props: {
       ScreenRoot: "ScreenRoot",
       DungeonStep: "ScreenRoot/Window/Content/DungeonStep",

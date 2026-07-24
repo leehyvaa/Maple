@@ -1,0 +1,193 @@
+@Logic
+script ManualExplorationMapPresenterLogic extends Logic
+
+	@ExecSpace("ClientOnly")
+	method void ApplyTheme(table theme, Entity backdrop, Entity badge, TextGUIRendererComponent badgeText, Entity activityScene, Entity eventScene)
+		-- Updates client presentation state for apply theme.
+		if theme == nil then
+			return
+		end
+		if isvalid(backdrop) then
+			backdrop.SpriteGUIRendererComponent.Color = theme.mapColor
+		end
+		if isvalid(badge) then
+			badge.SpriteGUIRendererComponent.Color = theme.badgeColor
+		end
+		if isvalid(badgeText) then
+			badgeText.Text = theme.label
+		end
+		if isvalid(activityScene) then
+			activityScene.SpriteGUIRendererComponent.Color = theme.sceneColor
+		end
+		if isvalid(eventScene) then
+			eventScene.SpriteGUIRendererComponent.Color = theme.sceneColor
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ApplyHeader(table header, TextGUIRendererComponent titleText, TextGUIRendererComponent statusText, TextGUIRendererComponent gaugeText)
+		-- Updates client presentation state for apply header.
+		if header == nil then
+			return
+		end
+		titleText.Text = header.title
+		statusText.Text = header.status
+		gaugeText.Text = header.gauge
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RenderNodes(table nodeDTOs)
+		-- Clear the full authored pool first so previously revealed nodes cannot survive a fog-of-war refresh.
+		for index = 1, 59 do
+			local pooled = _EntityService:GetEntityByPath("/ui/ManualExplorationUI/ScreenRoot/Window/MapPanel/NodeLayer/N"
+				.. string.format("%02d", index))
+			if isvalid(pooled) then
+				pooled.Enable = false
+			end
+		end
+		for _, dto in ipairs(nodeDTOs or {}) do
+			local nodePath = "/ui/ManualExplorationUI/ScreenRoot/Window/MapPanel/NodeLayer/" .. dto.key
+			local node = _EntityService:GetEntityByPath(nodePath)
+			if isvalid(node) then
+				node.Enable = dto.active
+				if dto.active then
+					node.UITransformComponent.anchoredPosition = dto.position
+				end
+				node.ButtonComponent.Enable = dto.active and dto.canMove
+				local visual = _EntityService:GetEntityByPath(nodePath .. "/Visual")
+				local visited = _EntityService:GetEntityByPath(nodePath .. "/Visited")
+				local ready = _EntityService:GetEntityByPath(nodePath .. "/Ready")
+				local current = _EntityService:GetEntityByPath(nodePath .. "/Current")
+				local label = _EntityService:GetEntityByPath(nodePath .. "/Label")
+				local typeBadge = _EntityService:GetEntityByPath(nodePath .. "/TypeBadge")
+				if isvalid(visual) then
+					visual.Enable = not dto.canMove and not dto.isCurrent and not dto.wasVisited
+				end
+				if isvalid(visited) then
+					visited.Enable = dto.wasVisited and not dto.canMove and not dto.isCurrent
+				end
+				if isvalid(ready) then
+					ready.Enable = dto.canMove and not dto.isCurrent
+				end
+				if isvalid(current) then
+					current.Enable = dto.isCurrent
+				end
+				if isvalid(label) then
+					label.TextGUIRendererComponent.Text = dto.nodeId
+				end
+				if isvalid(typeBadge) then
+					typeBadge.Enable = dto.discoveredType ~= nil and dto.discoveredType ~= "" and (dto.wasVisited or dto.isCurrent)
+					local typeText = _EntityService:GetEntityByPath(nodePath .. "/TypeBadge/TypeText")
+					if isvalid(typeText) then
+						typeText.TextGUIRendererComponent.Text = dto.typeLabel
+					end
+				end
+			end
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RenderEdges(table edgeDTOs)
+		-- Hidden topology must be disabled even when it is absent from the current server projection.
+		for index = 1, 120 do
+			local pooled = _EntityService:GetEntityByPath("/ui/ManualExplorationUI/ScreenRoot/Window/MapPanel/EdgeLayer/Edge"
+				.. string.format("%02d", index))
+			if isvalid(pooled) then
+				pooled.Enable = false
+			end
+		end
+		for _, dto in ipairs(edgeDTOs or {}) do
+			local segment = _EntityService:GetEntityByPath("/ui/ManualExplorationUI/ScreenRoot/Window/MapPanel/EdgeLayer/"
+				.. dto.key)
+			if isvalid(segment) then
+				segment.Enable = dto.active
+				segment.SpriteGUIRendererComponent.Color = dto.color
+				segment.UITransformComponent.anchoredPosition = dto.position
+				segment.UITransformComponent.UIRotation = dto.rotation
+				segment.UITransformComponent.RectSize = dto.size
+			end
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method table RenderRivals(table rivalDTOs, TextGUIRendererComponent summaryText)
+		-- Updates client presentation state for render rivals.
+		local counts = { userCount = 0, generatedCount = 0 }
+		if rivalDTOs == nil then
+			return counts
+		end
+		for _, dto in ipairs(rivalDTOs.markers or {}) do
+			local markerPath = "/ui/ManualExplorationUI/ScreenRoot/Window/MapPanel/RivalLayer/" .. dto.partyId
+			local marker = _EntityService:GetEntityByPath(markerPath)
+			if isvalid(marker) then
+				marker.Enable = dto.visible
+				if dto.visible then
+					if dto.isUser then
+						counts.userCount += 1
+					else
+						counts.generatedCount += 1
+					end
+					marker.UITransformComponent.anchoredPosition = dto.position
+					local badge = _EntityService:GetEntityByPath(markerPath .. "/Badge")
+					local tag = _EntityService:GetEntityByPath(markerPath .. "/Tag")
+					if isvalid(badge) then
+						badge.SpriteGUIRendererComponent.Color = dto.color
+					end
+					if isvalid(tag) then
+						tag.TextGUIRendererComponent.Text = dto.tag
+					end
+				end
+			end
+		end
+		if isvalid(summaryText) then
+			summaryText.Text = _PresentationCopyCatalogLogic:Text("ui.manual.053") .. tostring(counts.userCount)
+				.. _PresentationCopyCatalogLogic:Text("ui.manual.054") .. tostring(counts.generatedCount)
+				.. _PresentationCopyCatalogLogic:Text("ui.manual.055") .. tostring(rivalDTOs.mutationName)
+		end
+		return counts
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ApplyEncounter(table dto, Entity encounterRoot, TextGUIRendererComponent titleText, TextGUIRendererComponent bodyText)
+		-- Updates client presentation state for apply encounter.
+		if not isvalid(encounterRoot) or dto == nil then
+			return
+		end
+		encounterRoot.Enable = dto.visible == true
+		if dto.visible ~= true then
+			return
+		end
+		titleText.Text = dto.title
+		bodyText.Text = dto.body
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ApplyContextActions(table dto, ButtonComponent firstButton, ButtonComponent secondButton)
+		-- Updates client presentation state for apply context actions.
+		if dto == nil then
+			return
+		end
+		firstButton.Entity.TextGUIRendererComponent.Text = dto.first
+		secondButton.Entity.TextGUIRendererComponent.Text = dto.second
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SetNodeButtonsEnabled(table manual, table moveTargets, boolean enabled)
+		-- Updates client presentation state for set node buttons enabled.
+		local moveSet = {}
+		if enabled then
+			for _, nodeId in ipairs(moveTargets or {}) do
+				moveSet[nodeId] = true
+			end
+		end
+		for _, presentation in ipairs(_ManualExplorationMapViewPolicyLogic:GetPresentationNodes(manual)) do
+			local nodeId = presentation.nodeId
+			local key = presentation.presentationKey or nodeId
+			local node = _EntityService:GetEntityByPath("/ui/ManualExplorationUI/ScreenRoot/Window/MapPanel/NodeLayer/" .. key)
+			if isvalid(node) then
+				node.ButtonComponent.Enable = enabled and node.Enable and moveSet[nodeId] == true
+			end
+		end
+	end
+
+end

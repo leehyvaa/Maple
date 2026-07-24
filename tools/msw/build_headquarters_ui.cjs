@@ -635,7 +635,7 @@ b.write("ui/HeadquartersUI.ui", {
   strict: true,
   lint_verbose: true,
   bind: {
-    mlua: "RootDesk/MyDesk/HeadquartersUILogic.mlua",
+      mlua: "RootDesk/MyDesk/UI/HeadquartersUILogic.mlua",
     props: {
       ScreenRoot: "ScreenRoot",
       ContentRoot: "ScreenRoot/Window/ContentRoot",

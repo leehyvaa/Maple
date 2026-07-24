@@ -46,7 +46,7 @@ script CharacterProgressionRepositoryLogic extends Logic
 			or grades == nil or potentials == nil or settlements == nil or inventory == nil then
 			return false
 		end
-
+		
 		self.GrowthPolicies = {}
 		self.GrowthPolicyOrder = {}
 		for row = 1, policies:GetRowCount() do
@@ -69,7 +69,7 @@ script CharacterProgressionRepositoryLogic extends Logic
 			table.insert(self.GrowthPolicyOrder, { sortOrder = sortOrder, policyId = id })
 		end
 		table.sort(self.GrowthPolicyOrder, function(a, b) return a.sortOrder < b.sortOrder end)
-
+		
 		self.LifecycleFacilities = {}
 		for row = 1, facilities:GetRowCount() do
 			local level = tonumber(facilities:GetCell(row, "level"))
@@ -106,7 +106,7 @@ script CharacterProgressionRepositoryLogic extends Logic
 			end
 			self.LifecycleFacilities[level] = entry
 		end
-
+		
 		self.LifecycleJobs = {}
 		for row = 1, jobs:GetRowCount() do
 			local id = jobs:GetCell(row, "ruleId")
@@ -132,7 +132,7 @@ script CharacterProgressionRepositoryLogic extends Logic
 				costs = costs
 			}
 		end
-
+		
 		self.LevelGrowth = {}
 		local maximumLevel = 0
 		local levelCount = 0
@@ -168,7 +168,7 @@ script CharacterProgressionRepositoryLogic extends Logic
 			return false
 		end
 		self.MaxLevel = maximumLevel
-
+		
 		self.StarterRoster = {}
 		local seen = {}
 		for row = 1, roster:GetRowCount() do
@@ -193,7 +193,7 @@ script CharacterProgressionRepositoryLogic extends Logic
 			table.insert(self.StarterRoster, entry)
 		end
 		table.sort(self.StarterRoster, function(a, b) return a.sortOrder < b.sortOrder end)
-
+		
 		self.GrowthGrades = {}
 		self.GrowthGradeOrder = {}
 		for row = 1, grades:GetRowCount() do
@@ -212,7 +212,7 @@ script CharacterProgressionRepositoryLogic extends Logic
 			table.insert(self.GrowthGradeOrder, entry)
 		end
 		table.sort(self.GrowthGradeOrder, function(a, b) return a.minAbility > b.minAbility end)
-
+		
 		self.PotentialGrowth = {}
 		for row = 1, potentials:GetRowCount() do
 			local entry = {
@@ -227,7 +227,7 @@ script CharacterProgressionRepositoryLogic extends Logic
 			table.insert(self.PotentialGrowth, entry)
 		end
 		table.sort(self.PotentialGrowth, function(a, b) return a.minPotential < b.minPotential end)
-
+		
 		self.SettlementRewards = {}
 		for row = 1, settlements:GetRowCount() do
 			local outcome = settlements:GetCell(row, "outcome")
@@ -246,7 +246,7 @@ script CharacterProgressionRepositoryLogic extends Logic
 			end
 			self.SettlementRewards[outcome] = entry
 		end
-
+		
 		self.InventoryBootstrap = { capacity = 0, items = {}, characterIds = {} }
 		for _, starter in ipairs(self.StarterRoster) do
 			table.insert(self.InventoryBootstrap.characterIds, starter.characterId)
@@ -261,7 +261,7 @@ script CharacterProgressionRepositoryLogic extends Logic
 		if self.InventoryBootstrap.capacity < 1 then
 			return false
 		end
-
+		
 		self.IsReady = true
 		return true
 	end

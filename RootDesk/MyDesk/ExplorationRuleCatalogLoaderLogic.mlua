@@ -1,0 +1,570 @@
+@Logic
+script ExplorationRuleCatalogLoaderLogic extends Logic
+
+	@ExecSpace("ServerOnly")
+	method void OnBeginPlay()
+		-- Confirms that exploration-rule catalog loading support is registered.
+		log("DE-ARCH EXPLORATION_RULE_CATALOG_LOADER_READY")
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean SupportEnsureLoaded(any s)
+		-- Atomically parses and validates every exploration dataset before publishing it.
+		if s.IsReady and s.Themes ~= nil and s.NumberRules ~= nil then
+			return true
+		end
+		local themeData = _GameDataRepositoryLogic:GetTable("ExplorationThemeRuleData")
+		local terrainData = _GameDataRepositoryLogic:GetTable("ExplorationTerrainRuleData")
+		local elementData = _GameDataRepositoryLogic:GetTable("ExplorationElementRuleData")
+		local gradeData = _GameDataRepositoryLogic:GetTable("ExplorationGradeRuleData")
+		local exhaustionData = _GameDataRepositoryLogic:GetTable("ExplorationExhaustionRuleData")
+		local weeklyData = _GameDataRepositoryLogic:GetTable("ExplorationWeeklyModifierData")
+		local numberData = _GameDataRepositoryLogic:GetTable("ExplorationNumericRuleData")
+		local difficultyData = _GameDataRepositoryLogic:GetTable("ExplorationDifficultyRuleData")
+		local miniGameData = _GameDataRepositoryLogic:GetTable("ExplorationMiniGameRuleData")
+		local closureData = _GameDataRepositoryLogic:GetTable("ExplorationClosureStateData")
+		local actionData = _GameDataRepositoryLogic:GetTable("ExplorationActionRuleData")
+		local traceData = _GameDataRepositoryLogic:GetTable("ExplorationTraceTierData")
+		local statBandData = _GameDataRepositoryLogic:GetTable("ExplorationStatBandData")
+		local contentThemeData = _GameDataRepositoryLogic:GetTable("ContentThemeData")
+		local dungeonCatalogData = _GameDataRepositoryLogic:GetTable("DungeonCatalogData")
+		if themeData == nil or terrainData == nil or elementData == nil or gradeData == nil or exhaustionData == nil
+			or weeklyData == nil or numberData == nil or difficultyData == nil or miniGameData == nil
+			or closureData == nil or actionData == nil or traceData == nil or statBandData == nil
+			or contentThemeData == nil or dungeonCatalogData == nil then
+			return false
+		end
+		
+		local themeResult = s:ParseThemeRules(themeData)
+		local elementResult = s:ParseElementRules(elementData)
+		local terrainResult = s:ParseTerrainRules(terrainData)
+		if themeResult == nil or elementResult == nil or terrainResult == nil then
+			return false
+		end
+		local themes = themeResult.Themes
+		local themeMatchers = themeResult.ThemeMatchers
+		local elements = elementResult.Elements
+		local elementAliases = elementResult.ElementAliases
+		local terrains = terrainResult.Terrains
+		local terrainAliases = terrainResult.TerrainAliases
+		
+		local gradeResult = s:ParseGradeRules(gradeData, contentThemeData, dungeonCatalogData, themes)
+		if gradeResult == nil then
+			return false
+		end
+		local grades = gradeResult.Grades
+		local gradeAliases = gradeResult.GradeAliases
+		
+		local exhaustionBands = {}
+		local exhaustionThresholds = {}
+		for row = 1, exhaustionData:GetRowCount() do
+			local enabled = s:ParseBoolean(exhaustionData:GetCell(row, "enabled"))
+			if enabled == nil then
+				return false
+			end
+			if enabled then
+				local minimumCount = tonumber(exhaustionData:GetCell(row, "minimumCount"))
+				local powerBp = tonumber(exhaustionData:GetCell(row, "powerBp"))
+				local healingBp = tonumber(exhaustionData:GetCell(row, "healingBp"))
+				local injury = s:ParseBoolean(exhaustionData:GetCell(row, "injuryRiskIncreased"))
+				local severe = s:ParseBoolean(exhaustionData:GetCell(row, "severeRestPenalty"))
+				local forced = s:ParseBoolean(exhaustionData:GetCell(row, "forcedRetire"))
+				if minimumCount == nil or minimumCount < 0 or minimumCount ~= math.floor(minimumCount)
+					or exhaustionThresholds[minimumCount] or powerBp == nil or powerBp < 0 or powerBp > 10000
+					or healingBp == nil or healingBp < 0 or healingBp > 10000
+					or injury == nil or severe == nil or forced == nil then
+					return false
+				end
+				exhaustionThresholds[minimumCount] = true
+				table.insert(exhaustionBands, { minimumCount = minimumCount, powerBp = powerBp, healingBp = healingBp,
+					injuryRiskIncreased = injury, severeRestPenalty = severe, forcedRetire = forced })
+			end
+		end
+		table.sort(exhaustionBands, function(a, b) return a.minimumCount < b.minimumCount end)
+		if #exhaustionBands < 1 or exhaustionBands[1].minimumCount ~= 0 then
+			return false
+		end
+		
+		local weeklyModifiers = {}
+		local weeklyIds = {}
+		local weeklySortOrders = {}
+		for row = 1, weeklyData:GetRowCount() do
+			local enabled = s:ParseBoolean(weeklyData:GetCell(row, "enabled"))
+			if enabled == nil then
+				return false
+			end
+			if enabled then
+				local modifierId = s:Upper(weeklyData:GetCell(row, "modifierId"))
+				local displayName = weeklyData:GetCell(row, "displayName") or ""
+				local sortOrder = tonumber(weeklyData:GetCell(row, "sortOrder"))
+				local startingSupply = s:ParseOptionalInteger(weeklyData:GetCell(row, "startingSupply"))
+				local trapDamageBp = s:ParseOptionalInteger(weeklyData:GetCell(row, "trapDamageBp"))
+				local attack = s:ParseBoolean(weeklyData:GetCell(row, "monsterAttackIncreased"))
+				local reward = s:ParseBoolean(weeklyData:GetCell(row, "monsterRewardIncreased"))
+				local closure = s:ParseBoolean(weeklyData:GetCell(row, "closureAccelerated"))
+				local healing = s:ParseBoolean(weeklyData:GetCell(row, "restHealingReduced"))
+				if modifierId == "" or displayName == "" or weeklyIds[modifierId] or sortOrder == nil
+					or sortOrder ~= math.floor(sortOrder) or weeklySortOrders[sortOrder]
+					or attack == nil or reward == nil or closure == nil or healing == nil then
+					return false
+				end
+				if (weeklyData:GetCell(row, "startingSupply") or "") ~= "" and startingSupply == nil then
+					return false
+				end
+				if (weeklyData:GetCell(row, "trapDamageBp") or "") ~= "" and trapDamageBp == nil then
+					return false
+				end
+				if startingSupply ~= nil and startingSupply < 0 then
+					return false
+				end
+				if trapDamageBp ~= nil and (trapDamageBp < 0 or trapDamageBp > 50000) then
+					return false
+				end
+				weeklyIds[modifierId] = true
+				weeklySortOrders[sortOrder] = true
+				local modifier = { id = modifierId, displayName = displayName, sortOrder = sortOrder }
+				if startingSupply ~= nil then
+					modifier.startingSupply = startingSupply
+				end
+				if trapDamageBp ~= nil then
+					modifier.trapDamageBp = trapDamageBp
+				end
+				if attack then
+					modifier.monsterAttackIncreased = true
+				end
+				if reward then
+					modifier.monsterRewardIncreased = true
+				end
+				if closure then
+					modifier.closureAccelerated = true
+				end
+				if healing then
+					modifier.restHealingReduced = true
+				end
+				table.insert(weeklyModifiers, modifier)
+			end
+		end
+		table.sort(weeklyModifiers, function(a, b) return a.sortOrder < b.sortOrder end)
+		if #weeklyModifiers < 1 then
+			return false
+		end
+		
+		local numberRules = {}
+		for row = 1, numberData:GetRowCount() do
+			local enabled = s:ParseBoolean(numberData:GetCell(row, "enabled"))
+			if enabled == nil then
+				return false
+			end
+			if enabled then
+				local ruleId = s:Upper(numberData:GetCell(row, "ruleId"))
+				local value = tonumber(numberData:GetCell(row, "value"))
+				local minimum = tonumber(numberData:GetCell(row, "minValue"))
+				local maximum = tonumber(numberData:GetCell(row, "maxValue"))
+				local integerOnly = s:ParseBoolean(numberData:GetCell(row, "integerOnly"))
+				if ruleId == "" or numberRules[ruleId] ~= nil or value == nil or minimum == nil or maximum == nil
+					or minimum > maximum or value < minimum or value > maximum or integerOnly == nil
+					or (integerOnly and value ~= math.floor(value)) then
+					return false
+				end
+				numberRules[ruleId] = value
+			end
+		end
+		local requiredNumbers = {
+			"BASIS_POINTS_FULL", "PERCENT_FULL",
+			"MOBILITY_BASE", "MOBILITY_AGI_OFFSET", "MOBILITY_AGI_STEP", "MOBILITY_STEP_GAIN",
+			"MOBILITY_BASE_MIN", "MOBILITY_BASE_MAX", "MOBILITY_RATIO_MIN_BP", "MOBILITY_RATIO_MAX_BP",
+			"MOBILITY_FINAL_MIN", "MOBILITY_FINAL_MAX", "START_MAX_SUPPLY_BASE", "START_MAX_SUPPLY_MIN",
+			"START_MAX_SUPPLY_MAX", "RETREAT_MOBILITY_MIN", "RETREAT_MOBILITY_MAX", "MOVE_SUPPLY_MIN",
+			"UNSTABLE_REMAINING_TURNS_MAX", "UNSTABLE_MOVE_SUPPLY_BASE", "PORT_RADIUS_MIN", "PORT_RADIUS_MAX",
+			"TRACE_BASE_TURNS", "TRACE_MIN_TURNS", "EXHAUSTED_TRACE_BONUS_TURNS", "WARDING_AMBUSH_REDUCTION_BP",
+			"DEFAULT_ELEMENT_EFFECT_BP", "WEEKLY_MODIFIER_MIN_COUNT", "WEEKLY_MODIFIER_MAX_COUNT",
+			"WEEKLY_DEFAULT_STARTING_SUPPLY", "WEEKLY_DEFAULT_TRAP_DAMAGE_BP", "HIDDEN_BOSS_TRIGGER_COUNT",
+			"HIDDEN_BOSS_HP_BP", "HIDDEN_BOSS_ATTACK_BP", "HIDDEN_BOSS_MAGIC_BP", "HIDDEN_BOSS_DEFENSE_FLAT",
+			"HIDDEN_BOSS_RESIST_FLAT", "HIDDEN_BOSS_PHYSICAL_REDUCTION_BONUS_BP",
+			"HIDDEN_BOSS_MAGIC_REDUCTION_BONUS_BP", "HIDDEN_BOSS_DODGE_BONUS_BP", "HIDDEN_BOSS_DODGE_MAX_BP",
+			"HIDDEN_BOSS_PATTERN_COOLDOWN_BP", "COLLAPSE_COOP_BONUS_BP", "COLLAPSE_COOP_MIN_BP",
+			"COLLAPSE_COOP_MAX_BP", "MINIGAME_SENSE_PER_STAT_BP", "MINIGAME_SENSE_MIN_BP",
+			"MINIGAME_SENSE_MAX_BP", "CHECK_SUCCESS_BASE_BP", "CHECK_SUCCESS_PER_STAT_BP",
+			"CHECK_SUCCESS_MIN_BP", "CHECK_SUCCESS_MAX_BP", "DETERMINISTIC_TURN_SALT", "MINIGAME_ROLL_SIDES",
+			"MINIGAME_INPUT_BASE", "MINIGAME_INPUT_PER_STAT", "MINIGAME_INPUT_MIN", "MINIGAME_INPUT_MAX",
+			"MINIGAME_SCORE_MIN", "MINIGAME_SCORE_MAX", "ROLL_PERCENT_TO_BP", "MAJOR_FAIL_ROLL",
+			"MINING_EFFICIENCY_BASE_BP", "MINING_EFFICIENCY_PER_STAT_BP",
+			"MINING_EFFICIENCY_MIN_BP", "MINING_EFFICIENCY_MAX_BP", "LUCK_BASELINE",
+			"LUCK_BONUS_PER_POINT_BP", "LUCK_BONUS_MAX_BP", "RARE_LUCK_EXTRA_MAX_BP",
+			"EXTRA_BUNDLE_PER_LUCK_BP", "EXTRA_BUNDLE_MAX_BP", "COLLAPSE_CHANCE_INPUT_MAX_BP",
+			"COLLAPSE_TRIGGER_TURN_RANGE", "REPORT_TIMELINE_MAX", "REPORT_LOW_SUPPLY_THRESHOLD",
+			"REPORT_LOW_HP_PERCENT", "REPORT_HINT_MAX" }
+		for _, ruleId in ipairs(requiredNumbers) do
+			if numberRules[ruleId] == nil then
+				return false
+			end
+		end
+		-- Manual exploration runtime contracts are explicit here so a missing maintainer row
+		-- fails catalog publication instead of silently becoming a zero-valued balance rule.
+		local manualRuntimeRequiredNumbers = {
+			"MANUAL_BP_FULL", "MANUAL_PERCENT_FULL", "MANUAL_PARTY_PERCENT_CAP",
+			"MANUAL_ACTION_GAUGE_READY", "MANUAL_ACTION_GAUGE_MAX", "MANUAL_ACTION_GAUGE_GUARD",
+			"MANUAL_DEFAULT_PORT_OPEN_TURN", "MANUAL_SUCCESS_RETAINED_REWARD_BP", "MANUAL_FORCED_RETIRE_RETAINED_REWARD_BP",
+			"MANUAL_ESCAPE_RETAINED_REWARD_BP", "MANUAL_MIN_REWARD_UNITS", "MANUAL_OBSTACLE_REWARD_PENALTY_MAX_BP",
+			"MANUAL_TRAP_ROLL_RANGE", "MANUAL_TRAP_TRIGGER_THRESHOLD", "MANUAL_TRAP_KIND_TURN_WEIGHT",
+			"MANUAL_TRAP_KIND_NODE_WEIGHT", "MANUAL_TRAP_KIND_STAGE_WEIGHT", "MANUAL_TRAP_KIND_VARIANT_COUNT",
+			"MANUAL_TRAP_ESCAPE_SCORE_THRESHOLD", "MANUAL_TRAP_FALLBACK_SUPPLY_LOSS", "MANUAL_TRAP_FALLBACK_HP_DAMAGE_BP",
+			"MANUAL_FARM_SCORE_KNOWLEDGE_DIVISOR", "MANUAL_SEALED_CHEST_BONUS_MIN", "MANUAL_SEALED_CHEST_BONUS_DIVISOR",
+			"MANUAL_RESOURCE_FINAL_STAGE", "MANUAL_EVENT_INVESTIGATE_KNOWLEDGE_GAIN", "MANUAL_EVENT_DEFAULT_KNOWLEDGE_GAIN",
+			"MANUAL_EVENT_INVESTIGATE_TRACE_GAIN", "MANUAL_HIDDEN_BOSS_REPEAT_REWARD_BP", "MANUAL_HIDDEN_BOSS_RESOURCE_SCORE",
+			"MANUAL_HIDDEN_BOSS_RARE_RESOURCE",
+				"MANUAL_HIDDEN_BOSS_SKILL_STONE_BONUS_BP",
+				"MANUAL_HIDDEN_BOSS_EQUIPMENT_BONUS_BP",
+			"MANUAL_BOSS_SESSION_MAX_PARTIES", "MANUAL_BOSS_SESSION_DURATION_TICKS", "MANUAL_BOSS_DAMAGE_PROXY_DIVISOR",
+			"MANUAL_BOSS_CONTRIBUTION_DAMAGE_WEIGHT",
+				"MANUAL_BOSS_CONTRIBUTION_TANKING_WEIGHT",
+				"MANUAL_BOSS_CONTRIBUTION_HEALING_WEIGHT",
+			"MANUAL_BOSS_REWARD_ELIGIBILITY_MIN_BP", "MANUAL_BOSS_REWARD_ELIGIBLE_MIN_SCORE", "MANUAL_BOSS_REWARD_FULL_SCORE",
+			"MANUAL_BOSS_REWARD_INELIGIBLE_SCORE", "MANUAL_BOSS_MIN_SHARED_HP", "MANUAL_NODE_CAPACITY_NORMAL",
+			"MANUAL_BOSS_NODE_CAPACITY_ACTIVE", "MANUAL_BOSS_NODE_CAPACITY_DEFEATED", "MANUAL_CONGESTION_SUPPLY_LOSS",
+			"MANUAL_CONGESTION_TRACE_GAIN", "MANUAL_MOVE_TRACE_GAIN", "MANUAL_SCOUT_KNOWLEDGE_GAIN",
+			"MANUAL_WAIT_TRACE_REDUCTION", "MANUAL_REMOVE_TRACE_TURN_REDUCTION", "MANUAL_REMOVE_TRACE_IMMEDIATE_REDUCTION",
+			"MANUAL_DECISION_TRACE_MAX_ROWS", "MANUAL_ENCOUNTER_INTEL_PRESENCE_MIN", "MANUAL_ENCOUNTER_INTEL_BROAD_MIN",
+			"MANUAL_ENCOUNTER_INTEL_DETAILED_MIN", "MANUAL_ENCOUNTER_INTEL_EXACT_MIN", "MANUAL_ENCOUNTER_POWER_WEAK_MAX_PERCENT",
+			"MANUAL_ENCOUNTER_POWER_SIMILAR_MAX_PERCENT",
+				"MANUAL_ENCOUNTER_POWER_ADVANTAGE_MAX_PERCENT",
+				"MANUAL_ENCOUNTER_EQUIPMENT_PRIORITY_WEAPON",
+			"MANUAL_ENCOUNTER_EQUIPMENT_PRIORITY_ACCESSORY",
+				"MANUAL_ENCOUNTER_EQUIPMENT_PRIORITY_ARMOR",
+				"MANUAL_ENCOUNTER_EQUIPMENT_PRIORITY_UNKNOWN",
+			"MANUAL_ENCOUNTER_SCOUT_ENTRY_LIMIT", "MANUAL_ENCOUNTER_EQUIPMENT_DEFAULT_LEVEL", "MANUAL_COOPERATION_CHANCE_MIN_BP",
+			"MANUAL_COOPERATION_CHANCE_MAX_BP", "MANUAL_COOPERATION_CHANCE_BASE_BP", "MANUAL_COOPERATION_SCORE_STEP_BP",
+			"MANUAL_COOPERATION_PLAYER_BONUS_BP", "MANUAL_COOPERATION_DECLINE_SUPPLY_LOSS", "MANUAL_ALLIANCE_ACTION_LIMIT",
+			"MANUAL_ALLIANCE_SUPPLY_GAIN", "MANUAL_ALLIANCE_KNOWLEDGE_GAIN", "MANUAL_RETREAT_TRACE_GAIN",
+			"MANUAL_RETREAT_BASE_SUPPLY_COST", "MANUAL_NPC_COOPERATION_BASE_BP", "MANUAL_NPC_NEUTRAL_SPLIT_DIVISOR",
+			"MANUAL_NPC_SCORE_ENTRANT_TURN_WEIGHT", "MANUAL_NPC_SCORE_OTHER_TURN_WEIGHT", "MANUAL_NPC_SCORE_ROLL_RANGE",
+			"MANUAL_NPC_COLLISION_WIN_RESOURCE", "MANUAL_RIVAL_MIN_ATTACK", "MANUAL_RIVAL_MIN_MAGIC",
+			"MANUAL_RIVAL_DEFENSE_BASE", "MANUAL_RIVAL_DEFAULT_STAT", "MANUAL_RIVAL_DODGE_PER_AGI_BP",
+			"MANUAL_RIVAL_CRITICAL_BASE_BP", "MANUAL_RIVAL_POSITION_BASE_MILLI", "MANUAL_RIVAL_POSITION_STEP_MILLI",
+			"MANUAL_RIVAL_STATUS_REDUCTION_PER_SENSE_BP", "MANUAL_RIVAL_ATTACK_INTERVAL_MS", "MANUAL_NPC_ROUTE_PARTY_WEIGHT",
+			"MANUAL_NPC_ROUTE_COMMAND_WEIGHT", "MANUAL_EARTHQUAKE_ACTIVATION_TURN", "MANUAL_EARTHQUAKE_PERIOD_TURNS",
+			"MANUAL_EARTHQUAKE_SEED_WEIGHT", "MANUAL_EARTHQUAKE_DURATION_TURNS", "MANUAL_DETECTION_KNOWLEDGE_DIVISOR",
+			"MANUAL_CLOSURE_WARNING_TURNS", "MANUAL_CLOSURE_UNSTABLE_TURNS", "MANUAL_HIDDEN_BOSS_TRACE_GAIN",
+			"MANUAL_EDGE_CLOSE_SEED_WEIGHT", "MANUAL_MONSTER_CLEAR_SENTINEL_TURN", "MANUAL_MONSTER_RESPAWN_TURNS",
+			"MANUAL_MONSTER_REPEAT_REWARD_BP", "MANUAL_MONSTER_CLEAR_RESOURCE_SCORE", "MANUAL_FOG_BASE_VISION_RADIUS",
+			"MANUAL_FOG_SENSE_STEP", "MANUAL_FOG_PENALTY_RADIUS", "MANUAL_TRACE_PERSONALITY_ROLL_TURN_WEIGHT",
+			"MANUAL_WEEKLY_REST_HEALING_PERCENT", "MANUAL_REST_NODE_SUPPLY_GAIN", "MANUAL_REST_NODE_TRACE_REDUCTION",
+			"MANUAL_EXHAUSTION_INJURY_THRESHOLD",
+				"MANUAL_EXHAUSTION_FORCE_RETIRE_THRESHOLD",
+				"MANUAL_EXHAUSTION_RETAINED_REWARD_BP",
+			"MANUAL_PARTY_COUNT_MIN", "MANUAL_PARTY_COUNT_MAX", "MANUAL_GENERATED_RIVAL_COUNT_MAX",
+			"MANUAL_GENERATED_SNAPSHOT_EXPIRY_UTC_MS", "MANUAL_NPC_MEMBER_COUNT", "MANUAL_NPC_POWER_BASE",
+			"MANUAL_NPC_POWER_TEAM_WEIGHT", "MANUAL_NPC_POWER_MEMBER_WEIGHT", "MANUAL_NPC_POWER_RANGE",
+			"MANUAL_NPC_LEVEL_BASE", "MANUAL_NPC_LEVEL_RANGE", "MANUAL_NPC_STR_BASE",
+			"MANUAL_NPC_AGI_BASE", "MANUAL_NPC_AGI_TEAM_RANGE", "MANUAL_NPC_INT_BASE",
+			"MANUAL_NPC_INT_RANGE", "MANUAL_NPC_VIT_BASE", "MANUAL_NPC_SENSE_BASE",
+			"MANUAL_NPC_SENSE_TEAM_RANGE", "MANUAL_NPC_LUCK", "MANUAL_COLLAPSE_ACCELERATED_MIN_TURN",
+			"MANUAL_COLLAPSE_ACCELERATED_TURN_REDUCTION", "MANUAL_NPC_MINIGAME_PHASE_LIMIT", "MANUAL_NPC_MINIGAME_SCORE",
+			"MANUAL_NPC_SURVIVAL_TURN_WEIGHT", "MANUAL_NPC_SURVIVAL_ROLL_RANGE", "MANUAL_NPC_SURVIVAL_THRESHOLD",
+			"MANUAL_EVENT_GOOD_RATE_BASE_BP", "MANUAL_EVENT_GOOD_RATE_MAX_BP", "MANUAL_EVENT_POOL_TURN_SALT",
+			"MANUAL_EVENT_PICK_TURN_SALT", "MANUAL_HIDDEN_TRIGGER_NODE_SALT", "MANUAL_HIDDEN_TRIGGER_THRESHOLD_BP",
+			"MANUAL_EVENT_ACTION_GAUGE_UNIT", "MANUAL_RUN_SQUAD_MEMBER_COUNT", "MANUAL_RIVAL_SELECTION_SEED_OFFSET",
+			"MANUAL_PUBLIC_RIVAL_LIMIT", "MANUAL_RUN_ADVANCE_MAX_STEPS", "MANUAL_WEEKLY_MONSTER_POWER_PERCENT",
+			"MANUAL_RIVAL_WIN_KNOWLEDGE_GAIN", "MANUAL_RIVAL_WIN_RESOURCE_GAIN", "MANUAL_RIVAL_LOSS_SUPPLY_LOSS",
+			"MANUAL_RIVAL_LOSS_HP_PERCENT", "MANUAL_WEEKLY_REWARD_PERCENT", "MANUAL_WEEKLY_REWARD_RESOURCE_BONUS",
+			"MANUAL_CLIENT_DEFAULT_VISION_RADIUS", "MANUAL_TRACE_INTEL_UPGRADE_STEPS",
+			"MANUAL_RIVAL_MIN_CURRENT_HP", "MANUAL_BOSS_INITIAL_HP", "MANUAL_BOSS_MIN_DAMAGE",
+			"MANUAL_EDGE_CLOSE_INTERVAL"
+		}
+		for _, ruleId in ipairs(manualRuntimeRequiredNumbers) do
+			if numberRules[ruleId] == nil then
+				return false
+			end
+		end
+		if numberRules.BASIS_POINTS_FULL ~= 10000 or numberRules.PERCENT_FULL ~= 100
+			or numberRules.MANUAL_BP_FULL ~= numberRules.BASIS_POINTS_FULL
+			or numberRules.MANUAL_PERCENT_FULL ~= numberRules.PERCENT_FULL
+			or numberRules.MOBILITY_BASE_MIN > numberRules.MOBILITY_BASE_MAX
+			or numberRules.MOBILITY_RATIO_MIN_BP > numberRules.MOBILITY_RATIO_MAX_BP
+			or numberRules.MOBILITY_FINAL_MIN > numberRules.MOBILITY_FINAL_MAX
+			or numberRules.START_MAX_SUPPLY_MIN > numberRules.START_MAX_SUPPLY_MAX
+			or numberRules.RETREAT_MOBILITY_MIN > numberRules.RETREAT_MOBILITY_MAX
+			or numberRules.WEEKLY_MODIFIER_MIN_COUNT > numberRules.WEEKLY_MODIFIER_MAX_COUNT
+			or numberRules.WEEKLY_MODIFIER_MAX_COUNT > #weeklyModifiers
+			or numberRules.COLLAPSE_COOP_MIN_BP > numberRules.COLLAPSE_COOP_MAX_BP
+			or numberRules.MINIGAME_SENSE_MIN_BP > numberRules.MINIGAME_SENSE_MAX_BP
+			or numberRules.CHECK_SUCCESS_MIN_BP > numberRules.CHECK_SUCCESS_MAX_BP
+			or numberRules.MINIGAME_INPUT_MIN > numberRules.MINIGAME_INPUT_MAX
+			or numberRules.MINING_EFFICIENCY_MIN_BP > numberRules.MINING_EFFICIENCY_MAX_BP
+			or numberRules.MANUAL_ACTION_GAUGE_READY > numberRules.MANUAL_ACTION_GAUGE_MAX
+			or numberRules.MANUAL_COOPERATION_CHANCE_MIN_BP > numberRules.MANUAL_COOPERATION_CHANCE_MAX_BP
+			or numberRules.MANUAL_ENCOUNTER_INTEL_PRESENCE_MIN > numberRules.MANUAL_ENCOUNTER_INTEL_BROAD_MIN
+			or numberRules.MANUAL_ENCOUNTER_INTEL_BROAD_MIN > numberRules.MANUAL_ENCOUNTER_INTEL_DETAILED_MIN
+			or numberRules.MANUAL_ENCOUNTER_INTEL_DETAILED_MIN > numberRules.MANUAL_ENCOUNTER_INTEL_EXACT_MIN
+			or numberRules.MANUAL_ENCOUNTER_POWER_WEAK_MAX_PERCENT > numberRules.MANUAL_ENCOUNTER_POWER_SIMILAR_MAX_PERCENT
+			or numberRules.MANUAL_ENCOUNTER_POWER_SIMILAR_MAX_PERCENT > numberRules.MANUAL_ENCOUNTER_POWER_ADVANTAGE_MAX_PERCENT
+			or numberRules.MANUAL_PARTY_COUNT_MIN > numberRules.MANUAL_PARTY_COUNT_MAX
+			or numberRules.MANUAL_TRAP_TRIGGER_THRESHOLD > numberRules.MANUAL_TRAP_ROLL_RANGE
+			or numberRules.MANUAL_BOSS_CONTRIBUTION_DAMAGE_WEIGHT
+				+ numberRules.MANUAL_BOSS_CONTRIBUTION_TANKING_WEIGHT
+				+ numberRules.MANUAL_BOSS_CONTRIBUTION_HEALING_WEIGHT ~= numberRules.MANUAL_BP_FULL then
+				return false
+			end
+		
+		local difficulties = {}
+		local difficultyAliases = {}
+		for row = 1, difficultyData:GetRowCount() do
+			local enabled = s:ParseBoolean(difficultyData:GetCell(row, "enabled"))
+			if enabled == nil then
+				return false
+			end
+			if enabled then
+				local difficultyId = s:Upper(difficultyData:GetCell(row, "difficultyId"))
+				local statDelta = tonumber(difficultyData:GetCell(row, "statDelta"))
+				local majorFailMinRoll = tonumber(difficultyData:GetCell(row, "majorFailMinRoll"))
+				if difficultyId == "" or difficulties[difficultyId] ~= nil or statDelta == nil
+					or statDelta ~= math.floor(statDelta) or majorFailMinRoll == nil
+					or majorFailMinRoll < 1 or majorFailMinRoll ~= math.floor(majorFailMinRoll) then
+					return false
+				end
+				difficulties[difficultyId] = { difficultyId = difficultyId, statDelta = statDelta,
+					majorFailMinRoll = majorFailMinRoll }
+				difficultyAliases[difficultyId] = difficultyId
+				for _, alias in ipairs(s:SplitPipe(difficultyData:GetCell(row, "aliasesPipe"))) do
+					if difficultyAliases[alias] ~= nil then
+						return false
+					end
+					difficultyAliases[alias] = difficultyId
+				end
+			end
+		end
+		for _, difficultyId in ipairs({ "EASY", "NORMAL", "HARD", "SPECIAL" }) do
+			if difficulties[difficultyId] == nil then
+				return false
+			end
+		end
+		
+		local miniGames = {}
+		local miniGameAliases = {}
+		local miniGameSortOrders = {}
+		local allowedMiniGameStats = { str = true, agi = true, int = true, sense = true }
+		local allowedCheckTargets = { EVENT = true, RESOURCE = true, RUIN = true, TRAP = true }
+		for row = 1, miniGameData:GetRowCount() do
+			local enabled = s:ParseBoolean(miniGameData:GetCell(row, "enabled"))
+			if enabled == nil then
+				return false
+			end
+			if enabled then
+				local miniGameId = s:Upper(miniGameData:GetCell(row, "miniGameId"))
+				local sortOrder = tonumber(miniGameData:GetCell(row, "sortOrder"))
+				local aggregation = s:Upper(miniGameData:GetCell(row, "aggregation"))
+				local statId = string.lower(miniGameData:GetCell(row, "statId") or "")
+				local appliesTheme = s:ParseBoolean(miniGameData:GetCell(row, "appliesThemeDifficulty"))
+				local sensePrimary = s:ParseBoolean(miniGameData:GetCell(row, "senseIsPrimary"))
+				local senseRelevant = s:ParseBoolean(miniGameData:GetCell(row, "senseRelevant"))
+				local checkTarget = s:Upper(miniGameData:GetCell(row, "checkTarget"))
+				if miniGameId == "" or miniGames[miniGameId] ~= nil or sortOrder == nil
+					or sortOrder ~= math.floor(sortOrder) or miniGameSortOrders[sortOrder]
+					or (aggregation ~= "AVERAGE" and aggregation ~= "HIGHEST" and aggregation ~= "PARTY_SENSE")
+					or allowedMiniGameStats[statId] ~= true or appliesTheme == nil
+					or sensePrimary == nil or senseRelevant == nil
+					or allowedCheckTargets[checkTarget] ~= true then
+					return false
+				end
+				miniGameSortOrders[sortOrder] = true
+				miniGames[miniGameId] = { miniGameId = miniGameId, aggregation = aggregation, statId = statId,
+					appliesThemeDifficulty = appliesTheme, senseIsPrimary = sensePrimary,
+					senseRelevant = senseRelevant, checkTarget = checkTarget }
+				miniGameAliases[miniGameId] = miniGameId
+				for _, alias in ipairs(s:SplitPipe(miniGameData:GetCell(row, "aliasesPipe"))) do
+					if miniGameAliases[alias] ~= nil then
+						return false
+					end
+					miniGameAliases[alias] = miniGameId
+				end
+			end
+		end
+		for _, miniGameId in ipairs({ "DEFAULT", "MINING", "LOCKPICK", "RUIN_DEVICE", "TRAP_AGILITY" }) do
+			if miniGames[miniGameId] == nil then
+				return false
+			end
+		end
+		
+		local closureStates = {}
+		local closureIds = {}
+		local closureSortOrders = {}
+		for row = 1, closureData:GetRowCount() do
+			local enabled = s:ParseBoolean(closureData:GetCell(row, "enabled"))
+			if enabled == nil then
+				return false
+			end
+			if enabled then
+				local state = s:Upper(closureData:GetCell(row, "state"))
+				local sortOrder = tonumber(closureData:GetCell(row, "sortOrder"))
+				local maxTurns = tonumber(closureData:GetCell(row, "maxRemainingTurns"))
+				local warning = s:ParseBoolean(closureData:GetCell(row, "warning"))
+				local unstable = s:ParseBoolean(closureData:GetCell(row, "unstable"))
+				local forcedRetire = s:ParseBoolean(closureData:GetCell(row, "forcedRetire"))
+				local moveSupplyBp = tonumber(closureData:GetCell(row, "moveSupplyBp"))
+				if state == "" or closureIds[state] or sortOrder == nil or sortOrder ~= math.floor(sortOrder)
+					or closureSortOrders[sortOrder] or maxTurns == nil or maxTurns ~= math.floor(maxTurns)
+					or warning == nil or unstable == nil or forcedRetire == nil or moveSupplyBp == nil
+					or moveSupplyBp < 0 or moveSupplyBp > 50000 then
+					return false
+				end
+				closureIds[state] = true
+				closureSortOrders[sortOrder] = true
+				table.insert(closureStates, { state = state, sortOrder = sortOrder, maxRemainingTurns = maxTurns,
+					warning = warning, unstable = unstable, forcedRetire = forcedRetire, moveSupplyBp = moveSupplyBp })
+			end
+		end
+		table.sort(closureStates, function(a, b) return a.sortOrder < b.sortOrder end)
+		if #closureStates ~= 4 then
+			return false
+		end
+		local previousClosureMax = -math.huge
+		for _, entry in ipairs(closureStates) do
+			if entry.maxRemainingTurns <= previousClosureMax then
+				return false
+			end
+			previousClosureMax = entry.maxRemainingTurns
+		end
+		for _, state in ipairs({ "CLOSED", "UNSTABLE", "WARNING", "NORMAL" }) do
+			if not closureIds[state] then
+				return false
+			end
+		end
+		
+		local actions = {}
+		local allowedThemeEffects = { POST_COMBAT_SUPPLY = true, REST_HEAL = true,
+			REWARD_QUALITY = true, TRACE_DURATION = true }
+		for row = 1, actionData:GetRowCount() do
+			local enabled = s:ParseBoolean(actionData:GetCell(row, "enabled"))
+			if enabled == nil then
+				return false
+			end
+			if enabled then
+				local actionId = s:Upper(actionData:GetCell(row, "actionId"))
+				local consumesAction = s:ParseBoolean(actionData:GetCell(row, "consumesAction"))
+				local traceBonusTurns = tonumber(actionData:GetCell(row, "traceBonusTurns"))
+				local restHealingDivisor = tonumber(actionData:GetCell(row, "restHealingDivisor"))
+				local themeEffect = s:Upper(actionData:GetCell(row, "themeEffect"))
+				if actionId == "" or actions[actionId] ~= nil or consumesAction == nil or traceBonusTurns == nil
+					or traceBonusTurns < 0 or traceBonusTurns ~= math.floor(traceBonusTurns)
+					or restHealingDivisor == nil or restHealingDivisor < 1
+					or restHealingDivisor ~= math.floor(restHealingDivisor)
+					or (themeEffect ~= "" and allowedThemeEffects[themeEffect] ~= true) then
+					return false
+				end
+				actions[actionId] = { actionId = actionId, consumesAction = consumesAction,
+					traceBonusTurns = traceBonusTurns, restHealingDivisor = restHealingDivisor,
+					themeEffect = themeEffect }
+			end
+		end
+		for _, actionId in ipairs({ "ACTION", "MOVE", "MOVE_PARTY", "SCOUT", "SCOUT_NODE", "USE_NODE",
+			"REST", "REST_NODE", "GUARDED_REST", "WATCH_REST", "FULL_REST", "WAIT", "AMBUSH", "DEFEND",
+			"AMBUSH_DEFEND", "REMOVE_TRACE", "FARM", "FARMING", "GATHER", "EMERGENCY_ESCAPE",
+			"OPEN_REST_PORTS", "USE_CENTRAL_GATE", "CLOSE_DUNGEON", "RESOLVE_BOSS_TICK", "RETIRE",
+			"COMBAT", "BATTLE", "PVP", "MINING", "COMBAT_END", "GIMMICK_FAIL", "TRACE_CREATED" }) do
+			if actions[actionId] == nil then
+				return false
+			end
+		end
+		
+		local traceTiers = {}
+		local traceIds = {}
+		local traceSortOrders = {}
+		for row = 1, traceData:GetRowCount() do
+			local enabled = s:ParseBoolean(traceData:GetCell(row, "enabled"))
+			if enabled == nil then
+				return false
+			end
+			if enabled then
+				local tierId = s:Upper(traceData:GetCell(row, "tierId"))
+				local sortOrder = tonumber(traceData:GetCell(row, "sortOrder"))
+				local maxRaw = traceData:GetCell(row, "maxDifferenceInclusive") or ""
+				local maximum = s:ParseOptionalInteger(maxRaw)
+				if tierId == "" or traceIds[tierId] or sortOrder == nil or sortOrder ~= math.floor(sortOrder)
+					or traceSortOrders[sortOrder] or (maxRaw ~= "" and maximum == nil) then
+					return false
+				end
+				traceIds[tierId] = true
+				traceSortOrders[sortOrder] = true
+				table.insert(traceTiers, { tierId = tierId, sortOrder = sortOrder, maxDifferenceInclusive = maximum })
+			end
+		end
+		table.sort(traceTiers, function(a, b) return a.sortOrder < b.sortOrder end)
+		if #traceTiers < 1 or traceTiers[#traceTiers].maxDifferenceInclusive ~= nil then
+			return false
+		end
+		local previousTraceMax = -math.huge
+		for index, entry in ipairs(traceTiers) do
+			if index < #traceTiers and (entry.maxDifferenceInclusive == nil
+				or entry.maxDifferenceInclusive <= previousTraceMax) then
+				return false
+			end
+			if entry.maxDifferenceInclusive ~= nil then
+				previousTraceMax = entry.maxDifferenceInclusive
+			end
+		end
+		
+		local statBands = {}
+		local statBandKeys = {}
+		local statBandSortOrders = {}
+		for row = 1, statBandData:GetRowCount() do
+			local enabled = s:ParseBoolean(statBandData:GetCell(row, "enabled"))
+			if enabled == nil then
+				return false
+			end
+			if enabled then
+				local bandGroup = s:Upper(statBandData:GetCell(row, "bandGroup"))
+				local minStat = tonumber(statBandData:GetCell(row, "minStat"))
+				local numericValue = tonumber(statBandData:GetCell(row, "numericValue"))
+				local sortOrder = tonumber(statBandData:GetCell(row, "sortOrder"))
+				local key = bandGroup .. ":" .. tostring(minStat)
+				local orderKey = bandGroup .. ":" .. tostring(sortOrder)
+				if bandGroup == "" or minStat == nil or minStat ~= math.floor(minStat) or numericValue == nil
+					or numericValue ~= math.floor(numericValue) or sortOrder == nil or sortOrder ~= math.floor(sortOrder)
+					or statBandKeys[key] or statBandSortOrders[orderKey] then
+					return false
+				end
+				statBandKeys[key] = true
+				statBandSortOrders[orderKey] = true
+				statBands[bandGroup] = statBands[bandGroup] or {}
+				table.insert(statBands[bandGroup], { minStat = minStat, numericValue = numericValue, sortOrder = sortOrder })
+			end
+		end
+		for _, bandGroup in ipairs({ "VIT_SUPPLY_BP", "PORT_SENSE_RADIUS", "TRACE_CONCEALMENT" }) do
+			local bands = statBands[bandGroup]
+			if bands == nil or #bands < 1 then
+				return false
+			end
+			table.sort(bands, function(a, b) return a.minStat < b.minStat end)
+			local previousMinimum = -math.huge
+			for _, entry in ipairs(bands) do
+				if entry.minStat <= previousMinimum then
+					return false
+				end
+				previousMinimum = entry.minStat
+			end
+		end
+		
+		s.Themes = themes
+		s.ThemeMatchers = themeMatchers
+		s.Elements = elements
+		s.ElementAliases = elementAliases
+		s.Terrains = terrains
+		s.TerrainAliases = terrainAliases
+		s.Grades = grades
+		s.GradeAliases = gradeAliases
+		s.ExhaustionBands = exhaustionBands
+		s.WeeklyModifiers = weeklyModifiers
+		s.NumberRules = numberRules
+		s.Difficulties = difficulties
+		s.DifficultyAliases = difficultyAliases
+		s.MiniGames = miniGames
+		s.MiniGameAliases = miniGameAliases
+		s.ClosureStates = closureStates
+		s.Actions = actions
+		s.TraceTiers = traceTiers
+		s.StatBands = statBands
+		s.IsReady = true
+		return true
+	end
+
+end

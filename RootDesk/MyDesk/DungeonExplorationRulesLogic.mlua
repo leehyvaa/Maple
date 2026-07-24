@@ -408,10 +408,7 @@ script DungeonExplorationRulesLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method boolean RegisterExplicitHiddenBossTrigger(table run,
-		string nodeId,
-		boolean explicitlyActivated,
-		string nodeType)
+	method boolean RegisterExplicitHiddenBossTrigger(table run, string nodeId, boolean explicitlyActivated, string nodeType)
 		-- Hidden-boss progress is accepted only from an explicit activation on an event node.
 		-- Callers must not reuse farming clears or passive event visits as trigger progress.
 		if explicitlyActivated ~= true or string.upper(nodeType or "") ~= "EVENT" or nodeId == nil or nodeId == "" then
@@ -551,14 +548,7 @@ script DungeonExplorationRulesLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method table ResolveMiniGameEnvelope(integer seed,
-		integer turn,
-		string nodeId,
-		string miniGameKind,
-		table snapshots,
-		string grade,
-		string themeId,
-		integer reportedClientScore)
+	method table ResolveMiniGameEnvelope(integer seed, integer turn, string nodeId, string miniGameKind, table snapshots, string grade, string themeId, integer reportedClientScore)
 		-- Delegates ResolveMiniGameEnvelope while this class preserves its public compatibility boundary.
 		return _DungeonExplorationRulesSupportLogic:SupportResolveMiniGameEnvelope(
 			self,
@@ -573,14 +563,7 @@ script DungeonExplorationRulesLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method table ResolveExplorationCheck(integer seed,
-		integer turn,
-		string checkKey,
-		integer effectiveStat,
-		string grade,
-		string difficulty,
-		string themeId,
-		integer externalModifierBp)
+	method table ResolveExplorationCheck(integer seed, integer turn, string checkKey, integer effectiveStat, string grade, string difficulty, string themeId, integer externalModifierBp)
 		-- Performs resolve exploration check within the script's declared authority.
 		local requiredStat = self:GetExplorationRequiredStat(grade, difficulty, themeId)
 		local successChanceBp = self:ClampInteger(_ExplorationRuleCatalogLogic:GetInteger("CHECK_SUCCESS_BASE_BP")

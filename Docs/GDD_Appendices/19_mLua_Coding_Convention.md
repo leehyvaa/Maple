@@ -41,22 +41,22 @@
 
 | 항목 | 현재 상태 | 목표 |
 |---|---:|---:|
-| mLua 파일 | 203개 | 기능 증가에 따라 변동 |
-| 총 코드 | 약 72,363줄 | 기능 증가에 따라 변동 |
-| 파일명과 script명 일치 | 203/203 | 100% 유지 |
-| PascalCase method | 3,194/3,194 | 100% 유지 |
-| `@ExecSpace` 명시 | 3,082/3,194, 약 96.5% | 경계 method 100% |
-| method 첫 줄 설명 | 3,194/3,194 | 100% 유지 |
+| mLua 파일 | 234개 | 기능 증가에 따라 변동 |
+| 총 코드 | 74,241줄 | 기능 증가에 따라 변동 |
+| 파일명과 script명 일치 | 234/234 | 100% 유지 |
+| PascalCase method | 3,428/3,428 | 100% 유지 |
+| `@ExecSpace` 명시 | 3,316/3,428, 약 96.7% | 경계 method 100% |
+| method 첫 줄 설명 | 3,428/3,428 | 100% 유지 |
 | 120자 초과 행 | 0개 | 0개 유지 |
-| 500줄 초과 파일 | 43개 | 새 책임 금지, 수정 시 분리 검토 |
-| 1000줄 / 1500줄 초과 파일 | 12개 / 2개 | 독립 책임이 확인될 때 점진 분리 |
-| 60줄 초과 method | 188개 | 수정 시 단계별 helper 분리 검토 |
-| `MyDesk` 루트의 mLua | 183개 | 새 파일 0개, 기능 수정 시 점진 이전 |
-| `@Logic` / `@Component` | 186개 / 16개 | 새 책임은 수명 기준으로 선택 |
+| 500줄 초과 파일 | 44개 | 새 책임 금지, 수정 시 분리 검토 |
+| 1000줄 / 1500줄 초과 파일 | 0개 / 0개 | 0개 유지 |
+| 60줄 초과 method | 168개 | 수정 시 단계별 helper 분리 검토 |
+| `MyDesk` 루트의 mLua | 0개 | 0개 유지 |
+| `@Logic` / `@Component` / `@Event` | 217개 / 16개 / 1개 | 새 책임은 수명 기준으로 선택 |
 | Maker build Error / Warning | 0 / 0 | 항상 0 |
 | Maker build Info | refresh 시점에 따라 변동 | 실제 결함과 분석 한계를 분류해 감소 |
 
-현재 코드는 역할 접미사, 서버 권위, Catalog/Application/Presenter 분리가 비교적 잘 되어 있습니다. method 설명, 긴 행, 압축문과 혼합 들여쓰기, project property casing은 전수 정리했습니다. `ConnectEvent` 동적 callback도 캡처 값과 동작이 드러나는 여러 행 형태로 정리했습니다. 수동 탐험 묶음은 `Exploration/{Application,Domain,Presentation,UI}`로 이전했고, 저장 컴포넌트에서 안개·감각·경쟁대 공개 정책을 `ManualExplorationProjectionPolicyLogic`으로 분리했습니다. 다음 구조 개선 대상은 **다른 기능 묶음의 점진 이전, 독립 책임이 확인된 대형 파일과 빌드 진단 노이즈**입니다.
+현재 코드는 역할 접미사, 서버 권위, Catalog/Application/Presenter 분리가 비교적 잘 되어 있습니다. method 설명, 긴 행, 압축문과 혼합 들여쓰기, project property casing은 전수 정리했습니다. `ConnectEvent` 동적 callback도 캡처 값과 동작이 드러나는 여러 행 형태로 정리했습니다. 수동 탐험 묶음은 `Exploration/{Application,Domain,Presentation,UI}`로 이전했고, 저장 컴포넌트에서 안개·감각·경쟁대 공개 정책을 `ManualExplorationProjectionPolicyLogic`으로 분리했습니다. 2026-07-24 구조 정리에서 루트의 모든 mLua를 기능 폴더로 이전했고 Maker가 234개 `.codeblock`을 동일 위치에 재생성한 것을 확인했습니다. 다음 구조 개선 대상은 **독립 책임이 확인된 대형 method와 빌드 진단 노이즈**입니다.
 
 Maker build Info 개수는 전체 refresh 여부와 Analyzer cache 상태에 따라 달라지므로 고정 품질 지표로 사용하지 않습니다. `LIA-1113`, `LIA-1114`, `LIA-1115`는 cross-script·동적 table 분석 한계가 많지만, `LIA-1116` 같은 shadowing은 실제 코드 품질 문제로 취급합니다.
 
@@ -97,10 +97,25 @@ RootDesk/MyDesk/
 │  └─ UI/
 ├─ Combat/
 ├─ Character/
+├─ Facility/
 ├─ Settlement/
 ├─ Persistence/
-├─ Social/
+├─ Storage/
+├─ Alliance/
+├─ Champions/
+├─ Season/
 ├─ Market/
+├─ Skill/
+├─ Squad/
+├─ Catalog/
+├─ UI/
+├─ Presentation/
+├─ Replay/
+├─ Networking/
+├─ Player/
+├─ Inventory/
+├─ Endgame/
+├─ Common/
 └─ Effects/
 ```
 
@@ -108,7 +123,8 @@ RootDesk/MyDesk/
 
 - 최상위 폴더는 기술 종류가 아니라 기능 영역으로 정합니다.
 - 필요할 때만 `Domain`, `Application`, `Presentation`, `UI` 하위 폴더를 만듭니다.
-- `Scripts`, `Common`, `Misc`, `New`, `Temp` 같은 catch-all 폴더는 금지합니다.
+- `Scripts`, `Misc`, `New`, `Temp` 같은 catch-all 폴더는 금지합니다.
+- `Common`은 `DeterministicRandom`, `FixedPointMath`처럼 기능 하나에 귀속되지 않는 순수 기반 유틸리티만 허용하며, 분류가 어려운 script를 임시로 넣는 폴더로 사용하지 않습니다.
 - 같은 목적의 script가 있는지 먼저 검색하고, 가능하면 기존 script를 확장합니다.
 - 파일명과 `script` 이름은 정확히 같아야 합니다.
 - 폴더가 달라도 runtime typename은 `script.<FileBaseName>`입니다.
@@ -123,7 +139,15 @@ RootDesk/MyDesk/
 - 이동 후 Maker `refresh`로 `.codeblock`과 `.directory`를 재생성합니다.
 - `.model`, `.map`, `.ui`의 script typename과 Entity binding을 다시 확인합니다.
 
-2026-07-24에 수동 탐험 묶음을 위 절차로 `Exploration/` 아래로 이전해 Maker가 기존 위치의 `.codeblock`을 제거하고 새 위치에 동일 typename의 metadata를 재생성하는 것을 확인했습니다. 다른 기능도 한 묶음씩 이동하고, 각 묶음마다 build Error·Warning 0과 실제 진입 화면을 다시 검증합니다.
+2026-07-24에 먼저 수동 탐험 묶음으로 이동 절차를 검증한 뒤, 나머지 루트 mLua 184개를 기능별로 배치 이동했습니다. Maker가 기존 위치의 `.codeblock`을 제거하고 새 위치에 동일 typename의 metadata를 재생성한 결과는 다음과 같습니다.
+
+- `RootDesk/MyDesk/*.mlua`: 184개 → 0개
+- 전체 `.mlua` / `.codeblock`: 234 / 234
+- 누락·고아 metadata: 0건
+- 중복 파일명·파일명/script명 불일치: 0건
+- 이동 후 architecture audit: mutual dependency, SCC, application peer, layer violation, facade back-reference 모두 0건
+
+앞으로도 새 mLua는 처음부터 기능 폴더에 두고, 이미 배치된 파일의 책임이 달라질 때만 같은 검증 절차로 이동합니다.
 
 ### 3.3 파일 크기
 
@@ -713,7 +737,7 @@ P0·P1은 merge 전에 반드시 해결합니다. P2는 같은 기능 범위에�
 ### 구조
 
 - [x] 같은 목적의 기존 script를 먼저 확인했다. — 기존 facade, application, domain, repository와 호출자를 전수 분석한 뒤 분리했다.
-- [x] 새 `.mlua`가 기능 폴더 아래 있다. — `Catalog`, `Character`, `Endgame`, `Exploration`, `Inventory`, `Networking`, `Persistence`, `Replay`, `Settlement`, `Storage`, `UI`로 배치했다.
+- [x] 새 `.mlua`가 기능 폴더 아래 있다. — 루트 0개를 유지하며 `Alliance`, `Catalog`, `Champions`, `Character`, `Combat`, `Common`, `Effects`, `Endgame`, `Exploration`, `Facility`, `Inventory`, `Market`, `Networking`, `Persistence`, `Player`, `Presentation`, `Replay`, `Season`, `Settlement`, `Skill`, `Squad`, `Storage`, `UI`로 배치했다.
 - [x] 파일명과 script명이 같다. — 234개 `.mlua` 전수 검사 결과 불일치 0건이다.
 - [x] 수명에 맞는 `@Logic` 또는 `@Component`를 선택했다. — 무상태 지원·카탈로그·저장 경계는 `@Logic`, 플레이어 RPC 경계는 기존 `@Component`를 유지했다.
 - [x] 다른 script의 `OnBeginPlay` 실행 순서를 가정하지 않는다. — 로더는 `EnsureLoaded` 또는 호출 시점 초기화를 사용하고, 준비 로그는 순서 의존 없이 진단에만 사용한다.
@@ -742,26 +766,29 @@ P0·P1은 merge 전에 반드시 해결합니다. P2는 같은 기능 범위에�
 - [x] `SpawnByModelId` parent가 유효한 map Entity다. — nil parent 호출 0건이다.
 - [x] map의 TileMapMode와 동적 Entity Body가 일치한다. — `map01`은 MapleTile(0)이며 기존 동적 Entity의 Rigidbody 구성을 유지했다.
 - [x] RUID, 문구와 balance가 중앙 source를 사용한다. — raw RUID, code text literal, presentation copy 누락·고아, system text 누락·고아가 모두 0건이다.
-- [x] `.model`, `.map`, `.ui`를 Builder로 변경했다. — 이번 정리는 `.mlua`와 문서만 변경해 structured file 직접 편집이 없었다.
+- [x] `.model`, `.map`, `.ui`를 Builder로 변경했다. — UI QA 수정은 16개 `.ui`를 UIBuilder로 읽고 UUID를 보존해 기록했다. `.model`과 `.map`은 변경하지 않았다.
 - [x] `.codeblock`, `.directory`, `Global`, `Environment`를 직접 수정하지 않았다. — 새 metadata와 feature directory는 Maker refresh가 생성했으며 수동 편집하지 않았다.
 
 ### 검증
 
 - [x] mLua 변경이면 LSP error가 0이다. — Maker refresh의 mLua language/build diagnostics에서 Error 0건을 확인했다.
-- [x] runtime 파일 변경이면 Maker refresh 뒤 build Error·Warning이 0이다. — 최종 Build Console은 Info 124, Warning 0, Error 0이다.
+- [x] runtime 파일 변경이면 Maker refresh 뒤 build Error·Warning이 0이다. — 전체 refresh 기준 최종 Build Console은 Info 3,706, Warning 0, Error 0이다.
 - [x] 동작 변경이면 실제 변경 경로를 Play mode에서 실행했다. — 본부 로드 → 탐험하기 → 1소대 → 하급 던전 선택 경로를 실행했다.
-- [x] 의도한 branch의 positive log가 있다. — 39개 support 준비 로그, catalog/data 준비 로그, RPC Load OK, client snapshot cache hit를 확인했다.
+- [x] 의도한 branch의 positive log가 있다. — catalog/data 준비, RPC Load OK, 본부 HUD, dungeon UI 진입, client snapshot cache hit 로그를 확인했다.
 - [x] runtime error가 0이다. — 최종 Play Console은 Error 0, Warning 0이다.
-- [x] 시각 변경은 실제 화면에서 확인했다. — 본부 화면과 하급 던전 39-node 선택 화면을 Maker screenshot으로 확인했다.
+- [x] 시각 변경은 실제 화면에서 확인했다. — 본부, 원정대 관리, 소대 선택, 하급 던전 39-node 선택 화면을 Maker screenshot으로 확인했다.
 - [x] Play 검증을 했다면 Maker를 Edit mode로 종료했다. — 최종 검증 뒤 `maker_stop`으로 Edit mode 복귀를 확인한다.
 
 ### 2026-07-24 적용 결과
 
 - `node tools/msw/audit_release.cjs`: PASS
 - script metadata: `.mlua` 234 / `.codeblock` 234
+- root scripts: `RootDesk/MyDesk/*.mlua` 0
 - architecture: mutual dependency 0 / SCC 0 / application peer 0 / layer violation 0 / facade back-reference 0
 - size budget: oversized class 0 / method budget failure 0
 - source hygiene: 파일명 불일치 0 / 첫 줄 설명 누락 0 / 120자 초과 0 / `@Logic self.Entity` 0 / nil spawn parent 0 / raw RUID 0
+- UI QA: 16개 UI / failure 0 / warning 0
+- visual data: `AvatarVisualData` 3개 포함 phase 10 data audit failure 0
 - Maker Build Console: Error 0 / Warning 0
 - Maker Play Console: Error 0 / Warning 0
 - Play 확인 화면: 본부 정상 로드, 탐험 UI 정상 전환, 하급 던전 39-node 표기
