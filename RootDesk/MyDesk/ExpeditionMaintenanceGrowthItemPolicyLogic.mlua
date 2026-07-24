@@ -150,13 +150,13 @@ script ExpeditionMaintenanceGrowthItemPolicyLogic extends Logic
 	method string GrowthItemGradeLabel(string grade)
 		-- Evaluates growth item grade label without presentation side effects.
 		if grade == "LOW" then
-			return "하급"
+			return _PresentationCopyCatalogLogic:Text("ui.dispatch.019")
 		elseif grade == "MID" then
-			return "중급"
+			return _PresentationCopyCatalogLogic:Text("ui.dispatch.021")
 		elseif grade == "HIGH" then
-			return "상급"
+			return _PresentationCopyCatalogLogic:Text("ui.dispatch.023")
 		elseif grade == "TOP" then
-			return "최상급"
+			return _PresentationCopyCatalogLogic:Text("ui.dispatch.025")
 		end
 		return tostring(grade or "?")
 	end
@@ -166,11 +166,11 @@ script ExpeditionMaintenanceGrowthItemPolicyLogic extends Logic
 		-- Evaluates growth item tier label without presentation side effects.
 		local normalized = string.lower(tier or "")
 		if normalized == "low" then
-			return "하급"
+			return _PresentationCopyCatalogLogic:Text("ui.dispatch.019")
 		elseif normalized == "mid" then
-			return "중급"
+			return _PresentationCopyCatalogLogic:Text("ui.dispatch.021")
 		elseif normalized == "high" then
-			return "상급"
+			return _PresentationCopyCatalogLogic:Text("ui.dispatch.023")
 		end
 		return tostring(tier or "?")
 	end
@@ -179,21 +179,26 @@ script ExpeditionMaintenanceGrowthItemPolicyLogic extends Logic
 	method string GrowthItemStackableLabel(string itemId)
 		-- Evaluates growth item stackable label without presentation side effects.
 		if itemId == "skill_fragment_low" then
-			return "하급 파편"
+			return self:GrowthItemGradeLabel("LOW") .. _PresentationCopyCatalogLogic:Text("ui.maintenance.050")
 		elseif itemId == "skill_fragment_mid" then
-			return "중급 파편"
+			return self:GrowthItemGradeLabel("MID") .. _PresentationCopyCatalogLogic:Text("ui.maintenance.050")
 		elseif itemId == "skill_fragment_high" then
-			return "상급 파편"
+			return self:GrowthItemGradeLabel("HIGH") .. _PresentationCopyCatalogLogic:Text("ui.maintenance.050")
 		elseif itemId == "awakening_stone_low" then
-			return "하급 각성석"
+			return self:GrowthItemGradeLabel("LOW") .. " "
+				.. _PresentationCopyCatalogLogic:Text("ui.maintenance.061")
 		elseif itemId == "awakening_stone_mid" then
-			return "중급 각성석"
+			return self:GrowthItemGradeLabel("MID") .. " "
+				.. _PresentationCopyCatalogLogic:Text("ui.maintenance.061")
 		elseif itemId == "awakening_stone_high" then
-			return "상급 각성석"
+			return self:GrowthItemGradeLabel("HIGH") .. " "
+				.. _PresentationCopyCatalogLogic:Text("ui.maintenance.061")
 		elseif itemId == "minor_remedy" then
-			return "경상 회복제"
+			return _PresentationCopyCatalogLogic:Text("ui.maintenance.024") .. " "
+				.. _PresentationCopyCatalogLogic:Text("ui.maintenance.063")
 		elseif itemId == "major_remedy" then
-			return "중상 회복제"
+			return _PresentationCopyCatalogLogic:Text("ui.maintenance.025") .. " "
+				.. _PresentationCopyCatalogLogic:Text("ui.maintenance.063")
 		end
 		local engravingBody = string.match(itemId or "", "^engraving_scroll_(.+)$")
 		if engravingBody ~= nil and engravingBody ~= "" then
@@ -201,12 +206,14 @@ script ExpeditionMaintenanceGrowthItemPolicyLogic extends Logic
 			local stat = string.match(engravingBody, "_(%w+)$")
 			if tier ~= nil and stat ~= nil then
 				return self:GrowthItemTierLabel(tier) .. " "
-					.. _ExpeditionMaintenanceRosterPolicyLogic:StatLabel(stat) .. "각인"
+					.. _ExpeditionMaintenanceRosterPolicyLogic:StatLabel(stat) .. " "
+					.. _PresentationCopyCatalogLogic:Text("ui.maintenance.059")
 			end
 		end
 		local skillId = string.match(itemId or "", "^skill_stone%.(.+)$")
 		if skillId ~= nil and skillId ~= "" then
-			return _PresentationAssetCatalogLogic:GetSkillDisplayName(skillId) .. " 스킬석"
+			return _PresentationAssetCatalogLogic:GetSkillDisplayName(skillId) .. " "
+				.. _PresentationCopyCatalogLogic:Text("ui.maintenance.055")
 		end
 		return itemId or "?"
 	end
@@ -298,18 +305,20 @@ script ExpeditionMaintenanceGrowthItemPolicyLogic extends Logic
 			local disabledReason = ""
 			if not usable then
 				if count <= 0 then
-					disabledReason = "보유 파편이 없습니다."
+					disabledReason = _PresentationCopyCatalogLogic:Text("ui.maintenance.058")
 				elseif cost <= 0 or (rule.targetSkillId or "") == "" then
-					disabledReason = "교환 규칙이 없습니다."
+					disabledReason = _PresentationCopyCatalogLogic:Text("ui.maintenance.051")
 				else
-					disabledReason = "파편이 부족합니다. (" .. tostring(count) .. "/" .. tostring(cost) .. ")"
+					disabledReason = _PresentationCopyCatalogLogic:Text("ui.maintenance.058")
+						.. " (" .. tostring(count) .. "/" .. tostring(cost) .. ")"
 				end
 			end
 			pushSlot({
 				kind = "FRAGMENT", itemId = itemId, name = self:GrowthItemStackableLabel(itemId),
 				count = count, usable = usable, disabledReason = disabledReason,
 				grade = rule.grade,
-				detail = usable and ("스킬 파편을 교환합니다. 필요 " .. tostring(cost) .. "개.")
+				detail = usable and (self:GrowthItemStackableLabel(itemId)
+					.. _PresentationCopyCatalogLogic:Text("ui.maintenance.057") .. tostring(cost))
 					or disabledReason,
 				actionPayload = { grade = rule.grade, skillId = rule.targetSkillId, cost = cost }
 			})
@@ -323,16 +332,18 @@ script ExpeditionMaintenanceGrowthItemPolicyLogic extends Logic
 			local disabledReason = ""
 			if not usable then
 				if count <= 0 then
-					disabledReason = "각성석이 없습니다."
+					disabledReason = _PresentationCopyCatalogLogic:Text("ui.maintenance.062")
 				else
-					disabledReason = "잠재력 한도(" .. tostring(cap) .. ")에 도달했습니다."
+					disabledReason = _PresentationCopyCatalogLogic:Text("ui.maintenance.054")
+						.. " (" .. tostring(potential) .. "/" .. tostring(cap) .. ")"
 				end
 			end
 			pushSlot({
 				kind = "AWAKENING", itemId = itemId, name = self:GrowthItemStackableLabel(itemId),
 				count = count, usable = usable, disabledReason = disabledReason,
 				grade = rule.grade,
-				detail = usable and ("잠재력을 올립니다. 현재 " .. tostring(potential) .. "/" .. tostring(cap) .. ".")
+				detail = usable and (_PresentationCopyCatalogLogic:Text("ui.maintenance.061")
+					.. tostring(potential) .. "/" .. tostring(cap))
 					or disabledReason,
 				actionPayload = { grade = rule.grade }
 			})
@@ -345,16 +356,17 @@ script ExpeditionMaintenanceGrowthItemPolicyLogic extends Logic
 			local disabledReason = ""
 			if not usable then
 				if count <= 0 then
-					disabledReason = "각인 주문서가 없습니다."
+					disabledReason = _PresentationCopyCatalogLogic:Text("ui.maintenance.060")
 				else
-					disabledReason = "각인할 장비가 없습니다."
+					disabledReason = _PresentationCopyCatalogLogic:Text("ui.maintenance.021")
 				end
 			end
 			pushSlot({
 				kind = "ENGRAVING", itemId = itemId, name = self:GrowthItemStackableLabel(itemId),
 				count = count, usable = usable, disabledReason = disabledReason,
 				tier = option.tier, stat = option.stat,
-				detail = usable and ("장착 장비에 " .. self:GrowthItemStackableLabel(itemId) .. "을 적용합니다.")
+				detail = usable and (_PresentationCopyCatalogLogic:Text("ui.maintenance.059")
+					.. self:GrowthItemStackableLabel(itemId))
 					or disabledReason,
 				actionPayload = { itemId = targetItemId, tier = option.tier, stat = option.stat }
 			})
@@ -367,17 +379,18 @@ script ExpeditionMaintenanceGrowthItemPolicyLogic extends Logic
 			local disabledReason = ""
 			if not usable then
 				if count <= 0 then
-					disabledReason = "회복제가 없습니다."
+					disabledReason = _PresentationCopyCatalogLogic:Text("ui.maintenance.063") .. "0"
 				elseif severity == "NONE" then
-					disabledReason = "치료할 부상이 없습니다."
+					disabledReason = _PresentationCopyCatalogLogic:Text("ui.maintenance.064")
 				elseif severity ~= remedyEntry.severity then
-					disabledReason = remedyEntry.severity == "LIGHT" and "경상 부상이 아닙니다." or "중상 부상이 아닙니다."
+					disabledReason = _PresentationCopyCatalogLogic:Text("ui.maintenance.064")
 				end
 			end
 			pushSlot({
 				kind = "REMEDY", itemId = itemId, name = self:GrowthItemStackableLabel(itemId),
 				count = count, usable = usable, disabledReason = disabledReason,
-				detail = usable and "부상을 치료합니다." or disabledReason,
+				detail = usable and (_PresentationCopyCatalogLogic:Text("ui.maintenance.063") .. tostring(count))
+					or disabledReason,
 				actionPayload = { remedyId = itemId }
 			})
 		end
@@ -389,7 +402,8 @@ script ExpeditionMaintenanceGrowthItemPolicyLogic extends Logic
 				pushSlot({
 					kind = "SKILL_STONE", itemId = itemId, name = self:GrowthItemStackableLabel(itemId),
 					count = count, usable = true, disabledReason = "",
-					detail = "스킬 슬롯에 스킬석을 사용합니다.",
+					detail = _PresentationCopyCatalogLogic:Text("ui.maintenance.055")
+						.. _PresentationAssetCatalogLogic:GetSkillDisplayName(stoneSkillId),
 					actionPayload = {
 						skillId = stoneSkillId,
 						replaceSlot = self:SkillStoneReplaceSlot(snapshot, character)

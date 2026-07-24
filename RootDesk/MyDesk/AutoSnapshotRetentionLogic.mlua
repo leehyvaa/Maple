@@ -110,24 +110,11 @@ script AutoSnapshotRetentionLogic extends Logic
 		-- Performs archive within the script's declared authority.
 		self:EnsureBuckets(data)
 		local record = self:BuildArchiveRecord(job, simulation, completedAtUtcMs)
-		local player = owner ~= nil and owner.PlayerComponent or nil
-		local profileCode = player ~= nil and (player.ProfileCode or "") or ""
-		if profileCode == "" then
-			return { ok = false, code = "AUTO_ARCHIVE_OWNER_MISSING" }
+		local save = _SharedEndgameStorageLogic:SaveUserJson(owner, record.storageKey, record)
+		if not save.ok then
+			return { ok = false, code = "AUTO_ARCHIVE_SAVE_" .. tostring(save.code) }
 		end
-		-- A replay run contains runtime-only tables produced by the manual simulation.
-		-- Persist the same JSON-safe projection used for a dispatch snapshot so replay
-		-- archival never fails after rewards have already been staged.
-		local pending = owner:GetComponent("script.PendingJobComponent")
-		local jsonSafeRecord = pending ~= nil and pending:CopyJsonSafe(record) or nil
-		if jsonSafeRecord == nil then
-			return { ok = false, code = "AUTO_ARCHIVE_SERIALIZATION_INVALID" }
-		end
-		local storage = _DataStorageService:GetUserDataStorage(profileCode)
-		local code = storage:SetAndWait(jsonSafeRecord.storageKey, _HttpService:JSONEncode(jsonSafeRecord))
-		if code ~= 0 then
-			return { ok = false, code = "AUTO_ARCHIVE_SAVE_" .. tostring(code) }
-		end
+		local jsonSafeRecord = save.value
 		job.snapshotStorageKey = jsonSafeRecord.storageKey
 		job.snapshotPurgeAtUtcMs = jsonSafeRecord.purgeAtUtcMs
 		job.snapshotRetained = true
@@ -140,16 +127,11 @@ script AutoSnapshotRetentionLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table LoadArchive(Entity owner, string storageKey)
 		-- Performs load archive within the script's declared authority.
-		local player = owner ~= nil and owner.PlayerComponent or nil
-		local profileCode = player ~= nil and (player.ProfileCode or "") or ""
-		if profileCode == "" or storageKey == nil or storageKey == "" then
+		if storageKey == nil or storageKey == "" then
 			return nil
 		end
-		local code, raw = _DataStorageService:GetUserDataStorage(profileCode):GetAndWait(storageKey)
-		if code ~= 0 or raw == nil or raw == "" then
-			return nil
-		end
-		return _HttpService:JSONDecode(raw)
+		local load = _SharedEndgameStorageLogic:LoadUserJson(owner, storageKey)
+		return load.ok and load.value or nil
 	end
 
 	@ExecSpace("ServerOnly")
@@ -189,21 +171,18 @@ script AutoSnapshotRetentionLogic extends Logic
 		for key, job in pairs(data.jobs or {}) do
 			if key ~= "schemaVersion" and job.jobType == "AUTO_EXPLORATION" and job.state == "SETTLEMENT"
 				and job.snapshotRetained == true and (job.snapshotPurgeAtUtcMs or 0) <= nowUtcMs then
-				local player = owner ~= nil and owner.PlayerComponent or nil
-				local profileCode = player ~= nil and (player.ProfileCode or "") or ""
 				local storageKey = job.snapshotStorageKey or ""
 				local deleteSucceeded = false
-				if profileCode ~= "" and storageKey ~= "" then
-					local errorCode = _DataStorageService:GetUserDataStorage(profileCode):DeleteAndWait(storageKey)
-					deleteSucceeded = errorCode == 0 or errorCode == 1000002
+				if storageKey ~= "" then
+					local deleted = _SharedEndgameStorageLogic:DeleteUserJson(owner, storageKey)
+					deleteSucceeded = deleted.ok
 					if not deleteSucceeded then
 						log_warning("DE-GDD10 AUTO_SNAPSHOT_PURGE_FAILED job=" .. tostring(job.jobId)
-							.. " key=" .. storageKey .. " errorCode=" .. tostring(errorCode))
+							.. " key=" .. storageKey .. " code=" .. tostring(deleted.code))
 					end
 				else
 					log_warning("DE-GDD10 AUTO_SNAPSHOT_PURGE_BLOCKED job=" .. tostring(job.jobId)
-						.. " profileMissing=" .. tostring(profileCode == "")
-						.. " keyMissing=" .. tostring(storageKey == ""))
+						.. " keyMissing=true")
 				end
 				if deleteSucceeded then
 					job.snapshot = { schemaVersion = 1, purged = true, storageKey = storageKey }

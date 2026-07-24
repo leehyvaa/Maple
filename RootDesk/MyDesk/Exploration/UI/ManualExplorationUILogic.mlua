@@ -199,68 +199,8 @@ script ManualExplorationUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void OnBeginPlay()
-		-- Initializes manual exploration bindings and applies the centralized event effect profile.
-		self.RequestTimeoutSeconds = _ManualExplorationPresentationCatalogLogic:GetNumber("REQUEST_TIMEOUT_SECONDS")
-		self.MaxStartAttempts = _ManualExplorationPresentationCatalogLogic:GetInteger("MAX_START_ATTEMPTS")
-		self.MiniGameValue = 0 - _ManualExplorationPresentationCatalogLogic:GetNumber("NEEDLE_BOUND_X")
-		self.SelectedDungeonName = _PresentationCopyCatalogLogic:Text("ui.manual.151")
-		if not isvalid(self.ScreenRoot) then
-			log_error("DE-MANUAL UI_BINDING_MISSING ScreenRoot")
-			return
-		end
-		self.Handlers = {}
-		self.MoveTargets = {}
-		self.ScreenRoot.Enable = false
-		if isvalid(self.ActivityRoot) then
-			self.ActivityRoot.Enable = false
-		end
-		if isvalid(self.EventRoot) then
-			self.EventRoot.Enable = false
-		end
-		if not _PresentationEffectPlayerLogic:ApplyStaticEffect(self.EventEffectEntity, "MANUAL.EVENT") then
-			log_error("DE-MANUAL EVENT_EFFECT_BIND_FAILED")
-		end
-		if isvalid(self.EncounterRoot) then
-			self.EncounterRoot.Enable = false
-		end
-		if isvalid(self.MiniGamePopup) then
-			self.MiniGamePopup.Enable = false
-		end
-		self.Handlers.open = self.OpenButton.Entity:ConnectEvent(ButtonClickEvent, function()
-			-- Opens the screen from its launcher button.
-			self:Open("")
-		end)
-		self.Handlers.close = self.CloseButton.Entity:ConnectEvent(ButtonClickEvent, self.Close)
-		self.Handlers.nodes = {}
-		self.Handlers.escape = self.EscapeButton.Entity:ConnectEvent(ButtonClickEvent,
-			function() self:SendCommand("EMERGENCY_ESCAPE",
-			"") end)
-		self.Handlers.action1 = self.Action1Button.Entity:ConnectEvent(ButtonClickEvent, self.ContextAction1)
-		self.Handlers.action2 = self.Action2Button.Entity:ConnectEvent(ButtonClickEvent, self.ContextAction2)
-		self.Handlers.miniAction = self.MiniGameActionButton.Entity:ConnectEvent(ButtonClickEvent, self.OnMiniGameAction)
-		self.Handlers.eventContinue = self.EventContinueButton.Entity:ConnectEvent(ButtonClickEvent,
-			self.CompleteEventPresentation)
-		self.Handlers.encounterAttack = self.EncounterAttackButton.Entity:ConnectEvent(ButtonClickEvent,
-			function()
-				-- Invokes ChooseSquadEncounter with the value captured for this button.
-				self:ChooseSquadEncounter("ATTACK")
-			end)
-		self.Handlers.encounterCooperate = self.EncounterCooperateButton.Entity:ConnectEvent(ButtonClickEvent,
-			function()
-				-- Invokes ChooseSquadEncounter with the value captured for this button.
-				self:ChooseSquadEncounter("COOPERATE")
-			end)
-		self.Handlers.encounterRetreat = self.EncounterRetreatButton.Entity:ConnectEvent(ButtonClickEvent,
-			function()
-				-- Invokes ChooseSquadEncounter with the value captured for this button.
-				self:ChooseSquadEncounter("RETREAT")
-			end)
-		self.Handlers.spikeDown = self.SpikeDragSurface:ConnectEvent(UITouchDownEvent, self.OnSpikeTouchDown)
-		self.Handlers.spikeDrag = self.SpikeDragSurface:ConnectEvent(UITouchDragEvent, self.OnSpikeDrag)
-		self.Handlers.spikeUp = self.SpikeDragSurface:ConnectEvent(UITouchUpEvent, self.OnSpikeTouchUp)
-		self.Handlers.arrowDown = self.ArrowDragSurface:ConnectEvent(UITouchDownEvent, self.OnArrowTouchDown)
-		self.Handlers.arrowDrag = self.ArrowDragSurface:ConnectEvent(UITouchDragEvent, self.OnArrowDrag)
-		self.Handlers.arrowUp = self.ArrowDragSurface:ConnectEvent(UITouchUpEvent, self.OnArrowTouchUp)
+		-- Delegates OnBeginPlay while this class preserves its public compatibility boundary.
+		_ManualExplorationUISupportBLogic:SupportOnBeginPlay(self)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -297,140 +237,20 @@ script ManualExplorationUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void Open(string payloadJson)
-		-- Opens the owning client UI surface.
-		local bridge = self:GetBridge()
-		if bridge == nil then
-			return
-		end
-		if self.SessionActive and self.ScreenRoot.Enable then
-			log("DE-MANUAL OPEN_DUPLICATE_IGNORED squad=" .. tostring(self.SelectedSquadId))
-			return
-		end
-		if payloadJson ~= nil and payloadJson ~= "" then
-			local selection = _HttpService:JSONDecode(payloadJson)
-			self.SelectedDungeonId = selection.dungeonId or self.SelectedDungeonId
-			self.SelectedDungeonName = selection.dungeonName or self.SelectedDungeonName
-			self.SelectedSquadId = selection.squadId or self.SelectedSquadId
-		end
-		self:ApplyDungeonTheme()
-		self.SessionActive = true
-		self.Run = nil
-		self.Manual = nil
-		self.MoveTargets = {}
-		self:EnsurePollTimer()
-		self.PendingCommand = ""
-		self.PendingMoveFrom = ""
-		self.PendingMoveTo = ""
-		self.PendingCommandResult = nil
-		self.StartRequestPending = false
-		self.AwaitingLoadKind = "INITIAL"
-		self.PendingRequestId = ""
-		self.StartAttemptCount = 0
-		self.ConflictReloadPending = false
-		self.ScreenRoot.Enable = true
-		local mapWindow = self:GetMapWindow()
-		if isvalid(mapWindow) then
-			mapWindow.Enable = true
-		end
-		self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.manual.001")
-		self:SetRunInteractionEnabled(false)
-		self.RequestDeadline = _UtilLogic.ElapsedSeconds + self.RequestTimeoutSeconds
-		local requestId = "manual-open-" .. _UtilLogic:NewGuid()
-		self.PendingRequestId = requestId
-		bridge:RequestLoadCached(requestId, false)
+		-- Delegates Open while this class preserves its public compatibility boundary.
+		_ManualExplorationUISupportALogic:SupportOpen(self, payloadJson)
 	end
 
 	@ExecSpace("ClientOnly")
 	method void EnsureAutoReplayNodeLayout(table graph)
-		-- Older archives omit nodeLayout; without x/y every node stacks at (0,0).
-		-- Catalog node queries are server-only, so this path only accepts layout already on the graph.
-		if graph == nil then
-			return
-		end
-		local layout = graph.nodeLayout
-		local hasPosition = false
-		if layout ~= nil then
-			for key, node in pairs(layout) do
-				if key ~= "schemaVersion" and type(node) == "table"
-					and ((node.x or 0) ~= 0 or (node.y or 0) ~= 0) then
-					hasPosition = true
-					break
-				end
-			end
-		end
-		if hasPosition then
-			return
-		end
-		log_error("DE-AUTO REPLAY_LAYOUT_MISSING presentation="
-			.. tostring(#(graph.presentationNodes or {})))
+		-- Delegates EnsureAutoReplayNodeLayout while this class preserves its public compatibility boundary.
+		_ManualExplorationUISupportALogic:SupportEnsureAutoReplayNodeLayout(self, graph)
 	end
 
 	@ExecSpace("ClientOnly")
 	method void OpenAutoReplay(string payloadJson)
-		-- Opens the completed automatic run on the manual map with every control disabled.
-		local payload = _HttpService:JSONDecode(payloadJson)
-		local job = payload ~= nil and payload.job or nil
-		local replay = job ~= nil and job.result ~= nil and job.result.replay or nil
-		if replay == nil or replay.graph == nil then
-			log_error("DE-AUTO REPLAY_MAP_MISSING")
-			_UIScreenStateLogic:Navigate("OPEN_DUNGEON_EXPEDITION", "")
-			return
-		end
-		self:ClearPresentationTimers()
-		self:ClearPollTimer()
-		self.AutoReplayActive = true
-		self.AutoReplayWaitingForBattle = false
-		self.AutoReplayJob = job
-		self.AutoReplayTrace = replay.decisionTrace or {}
-		self.AutoReplayBattles = replay.battleReplays or {}
-		self.AutoReplayIndex = 0
-		self.SelectedDungeonId = replay.dungeonId or job.dungeonId or self.SelectedDungeonId
-		self.SelectedDungeonName = replay.dungeonName or job.dungeonName or self.SelectedDungeonName
-		self.SelectedSquadId = job.snapshot ~= nil and (job.snapshot.squadId or self.SelectedSquadId)
-			or self.SelectedSquadId
-		self:EnsureAutoReplayNodeLayout(replay.graph)
-		local startNodeId = "N01"
-		for _, node in ipairs(replay.graph.presentationNodes or {}) do
-			if node.nodeId ~= nil and node.nodeId ~= "" then
-				startNodeId = node.nodeId
-				break
-			end
-		end
-		local partyId = replay.playerPartyId or "P01"
-		self.Run = { runId = "auto:" .. tostring(job.jobId or "replay"), dungeonId = self.SelectedDungeonId,
-			dungeonName = self.SelectedDungeonName }
-		local parties = {}
-		for rivalId, rival in pairs(replay.parties or {}) do
-			if rivalId ~= partyId and type(rival) == "table" then
-				parties[rivalId] = rival
-			end
-		end
-		self.Manual = { graph = replay.graph, nodeStates = replay.nodeStates or {},
-			environment = replay.environment or { collapseTurn = 0, portOpenTurn = 0, closedEdges = {},
-				portsUsed = {}, weeklyMutation = {} }, playerPartyId = partyId, turn = 0,
-			parties = parties }
-		self.Manual.parties[partyId] = { partyId = partyId, state = "ACTIVE", nodeId = startNodeId,
-			visited = { [startNodeId] = true }, discoveredNodeTypes = {}, hpPercent = 100,
-			supply = 0, maxSupply = 0, mobility = 0, actionGauge = 0, knowledge = 0,
-			exhaustionCount = 0 }
-		self.SessionActive = true
-		self.ScreenRoot.Enable = true
-		self.CloseButton.Entity.Enable = false
-		if isvalid(self.ActivityRoot) then
-			self.ActivityRoot.Enable = false
-		end
-		if isvalid(self.EventRoot) then
-			self.EventRoot.Enable = false
-		end
-		if isvalid(self.EncounterRoot) then
-			self.EncounterRoot.Enable = false
-		end
-		self:Render()
-		self:SetRunInteractionEnabled(false)
-		self.StatusText.Text = "자동 탐험 기록을 재생합니다. 조작은 필요하지 않습니다."
-		self:StartAutoReplayTimer()
-		log("DE-AUTO REPLAY_MAP_OPEN job=" .. tostring(job.jobId) .. " trace=" .. tostring(#self.AutoReplayTrace)
-			.. " presentation=" .. tostring(#(replay.graph.presentationNodes or {})))
+		-- Delegates OpenAutoReplay while this class preserves its public compatibility boundary.
+		_ManualExplorationUISupportBLogic:SupportOpenAutoReplay(self, payloadJson)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -465,72 +285,14 @@ script ManualExplorationUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method string AutoReplayLabel(table row)
-		-- Converts deterministic commands into concise observation captions.
-		local command = row.command or ""
-		if command == "MOVE_PARTY" then
-			return "소대 이동: " .. tostring(row.argument or "")
-		end
-		if command == "AUTO_MINIGAME" then
-			return "자동 미니게임 결과: " .. tostring(row.argument or "")
-		end
-		if command == "AUTO_MONSTER_BATTLE" then
-			return "전투 시작: " .. tostring(row.argument or "")
-		end
-		if command == "AUTO_ENCOUNTER" then
-			return "다른 소대와 조우: " .. tostring(row.argument or "")
-		end
-		if command == "AUTO_EVENT" or command == "EVENT_CHOICE" then
-			return "탐험 이벤트: " .. tostring(row.argument or "")
-		end
-		if command == "OPEN_REST_PORTS" or command == "EMERGENCY_ESCAPE" or command == "USE_CENTRAL_GATE" then
-			return "탐험 종료 행동: " .. command
-		end
-		return command ~= "" and ("행동 지침 실행: " .. command) or "탐험 기록을 정리하고 있습니다."
+		-- Delegates AutoReplayLabel while this class preserves its public compatibility boundary.
+		return _ManualExplorationUISupportBLogic:SupportAutoReplayLabel(self, row)
 	end
 
 	@ExecSpace("ClientOnly")
 	method void AdvanceAutoReplay()
-		-- Replays the owning squad only; rival choices remain visible as narrated encounter events.
-		if not self.AutoReplayActive or self.AutoReplayWaitingForBattle then
-			return
-		end
-		self.AutoReplayIndex += 1
-		local row = self.AutoReplayTrace[self.AutoReplayIndex]
-		if row == nil then
-			self:FinishAutoReplay()
-			return
-		end
-		local party = self:GetPlayerParty()
-		if party == nil then
-			self:FinishAutoReplay()
-			return
-		end
-		self.Manual.turn = row.turn or self.Manual.turn
-		if row.partyId == party.partyId and row.command == "MOVE_PARTY" and row.argument ~= nil and row.argument ~= "" then
-			local fromNodeId = party.nodeId
-			party.nodeId = row.argument
-			party.visited[row.argument] = true
-			party.discoveredNodeTypes[row.argument] = self:GetCanonicalNodeType(row.argument)
-			self:Render()
-			self:AnimatePartyMarker(fromNodeId, row.argument)
-		end
-		self:SetRunInteractionEnabled(false)
-		self.StatusText.Text = self:AutoReplayLabel(row)
-		if row.partyId == party.partyId and row.command == "AUTO_MONSTER_BATTLE" then
-			local battle = self:FindAutoBattle(row)
-			if battle ~= nil and battle.replay ~= nil and battle.replay.cues ~= nil then
-				self.AutoReplayWaitingForBattle = true
-				self:StopAutoReplayTimer()
-				-- The combat replay owns the screen until its terminal cue. Leaving the
-				-- observer map visible here covers the battle stage and looks frozen.
-				self.ScreenRoot.Enable = false
-				log("DE-AUTO REPLAY_MAP_SUSPENDED battleCues=" .. tostring(#battle.replay.cues))
-				_UIScreenStateLogic:Navigate("START_AUTO_BATTLE_REPLAY", _HttpService:JSONEncode({ replay = battle.replay }))
-				return
-			end
-		end
-		log("DE-AUTO REPLAY_STEP index=" .. tostring(self.AutoReplayIndex)
-			.. " command=" .. tostring(row.command) .. " turn=" .. tostring(row.turn))
+		-- Delegates AdvanceAutoReplay while this class preserves its public compatibility boundary.
+		_ManualExplorationUISupportBLogic:SupportAdvanceAutoReplay(self)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -543,7 +305,7 @@ script ManualExplorationUILogic extends Logic
 		self.AutoReplayWaitingForBattle = false
 		self:Render()
 		self:SetRunInteractionEnabled(false)
-		self.StatusText.Text = "전투가 종료되었습니다. 탐험 기록을 계속 재생합니다."
+		self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.auto.008")
 		self:StartAutoReplayTimer()
 	end
 
@@ -562,227 +324,26 @@ script ManualExplorationUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void Close()
-		-- Closes the owning client UI surface.
-		self:ClearPresentationTimers()
-		self:ClearPollTimer()
-		self.SessionActive = false
-		self.StartRequestPending = false
-		self.AwaitingLoadKind = ""
-		self.PendingRequestId = ""
-		self.RequestDeadline = 0
-		self.StartAttemptCount = 0
-		self.ConflictReloadPending = false
-		self.ScreenRoot.Enable = false
-		if isvalid(self.ActivityRoot) then
-			self.ActivityRoot.Enable = false
-		end
-		if isvalid(self.EventRoot) then
-			self.EventRoot.Enable = false
-		end
-		if isvalid(self.EncounterRoot) then
-			self.EncounterRoot.Enable = false
-		end
-		local bridge = self:GetBridge()
-		if bridge ~= nil then
-			bridge:RequestLoadCached("manual-close-" .. _UtilLogic:NewGuid(), false)
-		end
-		_UIScreenStateLogic:Navigate("OPEN_DUNGEON_EXPEDITION", "")
+		-- Delegates Close while this class preserves its public compatibility boundary.
+		_ManualExplorationUISupportBLogic:SupportClose(self)
 	end
 
 	@ExecSpace("ClientOnly")
 	method void Poll()
-		-- Updates client presentation state for poll.
-		if not self.SessionActive then
-			return
-		end
-		local bridge = self:GetBridge()
-		if bridge == nil then
-			return
-		end
-		local now = _UtilLogic.ElapsedSeconds
-		if self.RequestDeadline <= 0 or now < self.RequestDeadline then
-			return
-		end
-		local plan = _ManualExplorationRequestViewPolicyLogic:RecoverTimeout({ now = now,
-			requestTimeoutSeconds = self.RequestTimeoutSeconds, startRequestPending = self.StartRequestPending,
-			pendingCommand = self.PendingCommand, pendingMoveFrom = self.PendingMoveFrom, pendingMoveTo = self.PendingMoveTo,
-			pendingCommandResult = self.PendingCommandResult, awaitingLoadKind = self.AwaitingLoadKind,
-			pendingRequestId = self.PendingRequestId, conflictReloadPending = self.ConflictReloadPending,
-			requestDeadline = self.RequestDeadline })
-		local state = plan.state
-		self.StartRequestPending = state.startRequestPending
-		self.PendingCommand = state.pendingCommand
-		self.PendingMoveFrom = state.pendingMoveFrom
-		self.PendingMoveTo = state.pendingMoveTo
-		self.PendingCommandResult = state.pendingCommandResult
-		self.AwaitingLoadKind = state.awaitingLoadKind
-		self.PendingRequestId = state.pendingRequestId
-		self.ConflictReloadPending = state.conflictReloadPending
-		self.RequestDeadline = state.requestDeadline
-		self.StatusText.Text = plan.status
-		self:SetRunInteractionEnabled(false)
-		if plan.request ~= nil then
-			self.PendingRequestId = plan.request.prefix .. _UtilLogic:NewGuid()
-			bridge:RequestLoadCached(self.PendingRequestId, true)
-		end
+		-- Delegates Poll while this class preserves its public compatibility boundary.
+		_ManualExplorationUISupportBLogic:SupportPoll(self)
 	end
 
 	@ExecSpace("ClientOnly")
 	method void HandleRequestResult(string operation, table resultEnvelope)
-		-- The facade owns request identity and timeout clocks; the leaf plans only an owned result.
-		if not self.SessionActive or resultEnvelope == nil then
-			return
-		end
-		local bridge = self:GetBridge()
-		if bridge == nil then
-			return
-		end
-		local clientActionId = resultEnvelope.clientActionId or ""
-		local actionMatches = self.PendingRequestId ~= "" and clientActionId == self.PendingRequestId
-		local ownsResult = actionMatches and (((operation == "Load" or operation == "ManualRunDetail")
-			and self.AwaitingLoadKind ~= "")
-			or (operation == "StartRun" and self.StartRequestPending)
-			or (operation == "ManualCommand" and self.PendingCommand ~= ""))
-		if not ownsResult then
-			log("DE-MANUAL RESULT_IGNORED operation="
-				.. tostring(operation)
-				.. " expectedAction="
-				.. tostring(self.PendingRequestId)
-				.. " receivedAction="
-				.. tostring(clientActionId))
-			return
-		end
-		local state = {
-			now = _UtilLogic.ElapsedSeconds, requestTimeoutSeconds = self.RequestTimeoutSeconds,
-			sessionActive = self.SessionActive, startRequestPending = self.StartRequestPending,
-			awaitingLoadKind = self.AwaitingLoadKind, pendingRequestId = self.PendingRequestId,
-			requestDeadline = self.RequestDeadline, startAttemptCount = self.StartAttemptCount,
-			maxStartAttempts = self.MaxStartAttempts, conflictReloadPending = self.ConflictReloadPending,
-			pendingCommand = self.PendingCommand, pendingMoveFrom = self.PendingMoveFrom,
-			pendingMoveTo = self.PendingMoveTo, pendingCommandResult = self.PendingCommandResult,
-			pendingRivalOrigins = self.PendingRivalOrigins, run = self.Run, manual = self.Manual,
-			moveTargets = self.MoveTargets, activeActivity = self.ActiveActivity,
-			selectedDungeonId = self.SelectedDungeonId, selectedSquadId = self.SelectedSquadId
-		}
-		local plan = _ManualExplorationRequestViewPolicyLogic:ProcessOwnedResult(operation, resultEnvelope, state)
-		state = plan.state
-		self.SessionActive = state.sessionActive
-		self.StartRequestPending = state.startRequestPending
-		self.AwaitingLoadKind = state.awaitingLoadKind
-		self.PendingRequestId = state.pendingRequestId
-		self.RequestDeadline = state.requestDeadline
-		self.StartAttemptCount = state.startAttemptCount
-		self.ConflictReloadPending = state.conflictReloadPending
-		self.PendingCommand = state.pendingCommand
-		self.PendingMoveFrom = state.pendingMoveFrom
-		self.PendingMoveTo = state.pendingMoveTo
-		self.PendingCommandResult = state.pendingCommandResult
-		self.PendingRivalOrigins = state.pendingRivalOrigins
-		self.Run = state.run
-		self.Manual = state.manual
-		self.MoveTargets = state.moveTargets
-		self.ActiveActivity = state.activeActivity
-		if plan.clearTimers == true then
-			self:ClearPresentationTimers()
-		end
-		if plan.screenEnabled ~= nil then
-			self.ScreenRoot.Enable = plan.screenEnabled
-		end
-		if plan.activityEnabled ~= nil and isvalid(self.ActivityRoot) then
-			self.ActivityRoot.Enable = plan.activityEnabled
-		end
-		if plan.eventEnabled ~= nil and isvalid(self.EventRoot) then
-			self.EventRoot.Enable = plan.eventEnabled
-		end
-		if plan.action == "RENDER" then
-			self:Render()
-		elseif plan.action == "RENDER_AND_PENDING" then
-			self:Render()
-			self:PresentPendingActivityIfNeeded()
-		elseif plan.action == "ANIMATE_MOVE" then
-			self:AnimatePartyMarker(plan.fromNodeId, plan.toNodeId)
-		elseif plan.action == "PRESENT_COMMAND" then
-			self:PresentCommandResult(plan.result, plan.payloadJson)
-		end
-		if plan.status ~= nil then
-			self.StatusText.Text = plan.status
-		end
-		if plan.appendStatus ~= nil then
-			self.StatusText.Text = self.StatusText.Text .. plan.appendStatus
-		end
-		if plan.interactionEnabled ~= nil then
-			self:SetRunInteractionEnabled(plan.interactionEnabled)
-		end
-		if plan.request ~= nil then
-			self.PendingRequestId = plan.request.prefix .. _UtilLogic:NewGuid()
-			if plan.request.kind == "LOAD" then
-				bridge:RequestLoadCached(self.PendingRequestId, true)
-			elseif plan.request.kind == "DETAIL" then
-				bridge:RequestGetManualRunDetail(self.PendingRequestId)
-			else
-				bridge.LastRequestContext = "MANUAL" bridge:RequestStartRun(plan.request.version,
-				self.PendingRequestId, "MANUAL", plan.request.dungeonId, plan.request.squadId)
-			end
-		end
-		if plan.navigateAction ~= nil then
-			_UIScreenStateLogic:Navigate(plan.navigateAction, plan.navigatePayload or "")
-		end
+		-- Delegates HandleRequestResult while this class preserves its public compatibility boundary.
+		_ManualExplorationUISupportALogic:SupportHandleRequestResult(self, operation, resultEnvelope)
 	end
 
 	@ExecSpace("ClientOnly")
 	method void PresentCommandResult(table result, string payloadJson)
-		-- Releases the completed request before entering replay, gathering, event, or settlement presentation.
-		self:Render()
-		self:AnimateRivalMarkers(self.PendingRivalOrigins)
-		self.PendingRivalOrigins = nil
-		local plan = _ManualExplorationRequestViewPolicyLogic:PlanCommandPresentation(result, payloadJson,
-			self.PendingCommand, self.ActiveActivity, self:GetPlayerParty())
-		if plan.clearPendingCommand == true then
-			local completedCommand = self.PendingCommand
-			self.PendingCommand = ""
-			self.PendingRequestId = ""
-			self.RequestDeadline = 0
-			log("DE-MANUAL REQUEST_RELEASED command=" .. tostring(completedCommand)
-				.. " presentation=" .. tostring(plan.action))
-		end
-		if plan.action == "REPLAY" then
-			self.ScreenRoot.Enable = false
-			_UIScreenStateLogic:Navigate("START_MANUAL_REPLAY", plan.payloadJson)
-			return
-		end
-		if plan.action == "CONTINUE_GATHERING" or plan.action == "START_GATHERING" then
-			self.PendingCommand = ""
-			if plan.action == "CONTINUE_GATHERING" then
-				self:ContinueGatheringAfterTrap(plan.activity)
-			else
-				self:StartGatheringPresentation(plan.activity)
-			end
-			return
-		elseif plan.action == "START_EVENT" then
-			self:StartEventPresentation(plan.activity)
-			return
-		end
-		if plan.hideActivity == true and isvalid(self.ActivityRoot) then
-			self.ActivityRoot.Enable = false
-		end
-		if plan.hideMiniGame == true then
-			self.MiniGamePopup.Enable = false
-		end
-		if plan.showMap == true then
-			local mapWindow = self:GetMapWindow()
-			if isvalid(mapWindow) then
-				mapWindow.Enable = true
-			end
-		end
-		if plan.hideEvent == true and isvalid(self.EventRoot) then
-			self.EventRoot.Enable = false
-		end
-		if plan.action == "SETTLEMENT" then
-			self:ClearPollTimer()
-			self.SessionActive = false
-			self.ScreenRoot.Enable = false
-			_UIScreenStateLogic:Navigate("SHOW_MANUAL_SETTLEMENT", plan.payloadJson)
-		end
+		-- Delegates PresentCommandResult while this class preserves its public compatibility boundary.
+		_ManualExplorationUISupportALogic:SupportPresentCommandResult(self, result, payloadJson)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -793,24 +354,8 @@ script ManualExplorationUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void ResumeAfterReplay()
-		-- Updates client presentation state for resume after replay.
-		if not self.SessionActive or self.Run == nil then
-			return
-		end
-		if self.Run.state == "FINISHED_UNCLAIMED"
-			or (self.Manual ~= nil and self.Manual.stopReason == "SETTLEMENT") then
-			self:ClearPollTimer()
-			self.SessionActive = false
-			self.ScreenRoot.Enable = false
-			_UIScreenStateLogic:Navigate("SHOW_MANUAL_SETTLEMENT", _HttpService:JSONEncode({
-				runId = self.Run.runId, version = self.Run.version, report = self.Run.resultReport or {} }))
-			log("DE-PH7 MANUAL_REPLAY_SETTLEMENT runId=" .. tostring(self.Run.runId))
-			return
-		end
-		self.ScreenRoot.Enable = true
-		self:Render()
-		log("DE-PH7 MANUAL_REPLAY_RETURN runId=" .. tostring(self.Run.runId)
-			.. " turn=" .. tostring(self.Manual ~= nil and self.Manual.turn or 0))
+		-- Delegates ResumeAfterReplay while this class preserves its public compatibility boundary.
+		_ManualExplorationUISupportALogic:SupportResumeAfterReplay(self)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -827,45 +372,8 @@ script ManualExplorationUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void Render()
-		-- Updates client presentation state for render.
-		self:ApplyDungeonTheme()
-		if self.Manual == nil then
-			self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.manual.031")
-			return
-		end
-		self:EnsureNodeHandlers()
-		self.Action1Button.Enable = true
-		self.Action2Button.Enable = true
-		self.EscapeButton.Enable = true
-		local header = _ManualExplorationMapViewPolicyLogic:BuildHeader(self.Run, self.Manual, self.SelectedDungeonName)
-		if header == nil then
-			return
-		end
-		local party = header.party
-		self.Manual.currentNodeType = header.currentNodeType
-		self.MoveTargets = header.moves
-		_ManualExplorationMapPresenterLogic:ApplyHeader(header, self.TitleText, self.StatusText, self.GaugeText)
-		self:RenderContextActions(header.currentNodeType)
-		if self.MarkerTimerId == 0 and isvalid(self.PartyMarker) then
-			self:ApplyMapCamera(self:GetNodePosition(party.nodeId))
-		end
-		local moveSet = {}
-		for _, nodeId in ipairs(self.MoveTargets) do
-			moveSet[nodeId] = true
-		end
-		local nodeDTOs = _ManualExplorationMapViewPolicyLogic:BuildNodeDTOs(self.Manual, party, moveSet)
-		_ManualExplorationMapPresenterLogic:RenderNodes(nodeDTOs)
-		self:RenderConnectedEdges(party.nodeId, moveSet)
-		self:RenderRivalParties()
-		self:RenderTraceIntel(party)
-		self:RenderSquadEncounter(party)
-		log("DE-MANUAL NODE_INPUT_READY current="
-			.. party.nodeId
-			.. " type="
-			.. tostring(self.Manual.currentNodeType)
-			.. " targets="
-			.. table.concat(self.MoveTargets,
-			","))
+		-- Delegates Render while this class preserves its public compatibility boundary.
+		_ManualExplorationUISupportALogic:SupportRender(self)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -900,25 +408,8 @@ script ManualExplorationUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void EnsureNodeHandlers()
-		-- Ensures the node handlers contract is loaded and valid before use.
-		if self.Handlers == nil then
-			return
-		end
-		self.Handlers.nodes = self.Handlers.nodes or {}
-		for _, presentation in ipairs(self:GetPresentationNodes()) do
-			local nodeId = presentation.nodeId
-			if nodeId ~= nil and nodeId ~= "" and self.Handlers.nodes[nodeId] == nil then
-				local capturedNodeId = nodeId
-				local node = self:GetNodeEntity(nodeId)
-				if isvalid(node) then
-					self.Handlers.nodes[nodeId] = node:ConnectEvent(ButtonClickEvent,
-						function()
-							-- Invokes MoveToNode with the value captured for this button.
-							self:MoveToNode(capturedNodeId)
-						end)
-				end
-			end
-		end
+		-- Delegates EnsureNodeHandlers while this class preserves its public compatibility boundary.
+		_ManualExplorationUISupportBLogic:SupportEnsureNodeHandlers(self)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -951,29 +442,8 @@ script ManualExplorationUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void RenderTraceIntel(table party)
-		-- Trace intel is presented as text only; it never creates a rival marker.
-		local intel = party ~= nil and party.traceIntel or nil
-		if intel == nil or intel.kind ~= "TRACE" then
-			return
-		end
-		local message = "[흔적] 다른 탐험대의 흔적을 발견했습니다."
-		if intel.tier == "APPROXIMATE_AGE" then
-			message = "[흔적] 약 " .. tostring(intel.age or 0) .. "턴 전의 탐험대 흔적입니다."
-		elseif intel.tier == "EXACT_AGE_AND_DIRECTION" or intel.tier == "DIRECTION_AGE_AND_INJURY" then
-			message = "[흔적] " .. tostring(intel.age or 0) .. "턴 전 · "
-				.. tostring(intel.fromNodeId or "?") .. " → " .. tostring(intel.toNodeId or "?")
-			if intel.injuryVisible == true then
-				message = message .. " · 부상 흔적 식별"
-			end
-		end
-		if isvalid(self.RivalSummaryText) then
-			self.RivalSummaryText.Text = message
-		end
-		if self.LastTraceNoticeKey ~= tostring(intel.noticeKey or "") then
-			self.LastTraceNoticeKey = tostring(intel.noticeKey or "")
-			log("DE-MANUAL TRACE_NOTICE tier=" .. tostring(intel.tier)
-				.. " age=" .. tostring(intel.age or -1))
-		end
+		-- Delegates RenderTraceIntel while this class preserves its public compatibility boundary.
+		_ManualExplorationUISupportALogic:SupportRenderTraceIntel(self, party)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -1011,44 +481,8 @@ script ManualExplorationUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void AnimateRivalMarkers(table origins)
-		-- Updates client presentation state for animate rival markers.
-		if origins == nil or self.Manual == nil then
-			return
-		end
-		if self.RivalAnimationTimerId > 0 then
-			_TimerService:ClearTimer(self.RivalAnimationTimerId)
-		end
-		local moves = {}
-		for partyId, fromNodeId in pairs(origins) do
-			local rival = self.Manual.parties[partyId]
-			local marker = self:GetRivalMarker(partyId)
-			if rival ~= nil and rival.state == "ACTIVE" and fromNodeId ~= rival.nodeId and isvalid(marker) then
-				table.insert(moves, { marker = marker, partyId = partyId,
-					from = self:GetRivalMarkerPosition(partyId, fromNodeId), to = self:GetRivalMarkerPosition(partyId, rival.nodeId) })
-				marker.UITransformComponent.anchoredPosition = self:GetRivalMarkerPosition(partyId, fromNodeId)
-			end
-		end
-		if #moves == 0 then
-			return
-		end
-		self.RivalAnimationMoves = moves
-		self.RivalAnimationElapsed = 0
-		local tickSeconds = _ManualExplorationPresentationCatalogLogic:GetNumber("RIVAL_MOVE_TICK_SECONDS")
-		local durationSeconds = _ManualExplorationPresentationCatalogLogic:GetNumber("RIVAL_MOVE_DURATION_SECONDS")
-		self.RivalAnimationTimerId = _TimerService:SetTimerRepeat(function()
-			self.RivalAnimationElapsed += tickSeconds
-			local progress = math.min(1, self.RivalAnimationElapsed / durationSeconds)
-			for _, move in ipairs(self.RivalAnimationMoves or {}) do
-				if isvalid(move.marker) then
-					move.marker.UITransformComponent.anchoredPosition = move.from + (move.to - move.from) * progress
-				end
-			end
-			if progress >= 1 then
-				_TimerService:ClearTimer(self.RivalAnimationTimerId)
-				self.RivalAnimationTimerId = 0
-				log("DE-MANUAL RIVALS_MOVED count=" .. tostring(#moves))
-			end
-		end, tickSeconds, 0)
+		-- Delegates AnimateRivalMarkers while this class preserves its public compatibility boundary.
+		_ManualExplorationUISupportBLogic:SupportAnimateRivalMarkers(self, origins)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -1168,37 +602,8 @@ script ManualExplorationUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void AnimatePartyMarker(string fromNodeId, string toNodeId)
-		-- Updates client presentation state for animate party marker.
-		if self.MarkerTimerId > 0 then
-			_TimerService:ClearTimer(self.MarkerTimerId)
-		end
-		local fromPosition = self:GetNodePosition(fromNodeId)
-		local toPosition = self:GetNodePosition(toNodeId)
-		self:ApplyMapCamera(fromPosition)
-		self:PlayAvatarAction(self:GetPartyMarkerAvatar(), "walk1", "walk1", SpriteAnimClipPlayType.Loop,
-			_ManualExplorationPresentationCatalogLogic:GetNumber("PARTY_MARKER_WALK_PLAY_RATE"))
-		local startedAt = _UtilLogic.ElapsedSeconds
-		local moveSeconds = _ManualExplorationPresentationCatalogLogic:GetSharedWalkReturnSeconds()
-		self.MarkerTimerId = _TimerService:SetTimerRepeat(function()
-			local progress = math.min(1, (_UtilLogic.ElapsedSeconds - startedAt) / moveSeconds)
-			local eased = progress * progress * (3 - 2 * progress)
-			local focusPosition = Vector2(
-				fromPosition.x + (toPosition.x - fromPosition.x) * eased,
-				fromPosition.y + (toPosition.y - fromPosition.y) * eased)
-			self:ApplyMapCamera(focusPosition)
-			if progress >= 1 then
-				_TimerService:ClearTimer(self.MarkerTimerId)
-				self.MarkerTimerId = 0
-				self:PlayAvatarAction(self:GetPartyMarkerAvatar(), "stand1", "stand1", SpriteAnimClipPlayType.ZigzagLoop,
-					_ManualExplorationPresentationCatalogLogic:GetSharedIdlePlayRate())
-				local result = self.PendingCommandResult
-				self.PendingCommandResult = nil
-				if result ~= nil then
-					self:PresentCommandResult(result, _HttpService:JSONEncode(result))
-				end
-			end
-		end, _ManualExplorationPresentationCatalogLogic:GetSharedMotionTickSeconds(), 0)
-		log("DE-MANUAL CAMERA_FOLLOW from=" .. fromNodeId .. " to=" .. toNodeId)
+		-- Delegates AnimatePartyMarker while this class preserves its public compatibility boundary.
+		_ManualExplorationUISupportALogic:SupportAnimatePartyMarker(self, fromNodeId, toNodeId)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -1233,34 +638,8 @@ script ManualExplorationUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void StartGatheringPresentation(table activity)
-		-- Starts gathering presentation and records its owned runtime state.
-		self:ClearPresentationTimers()
-		self.ActiveActivity = activity
-		local gatheringView = { mapWindow = self:GetMapWindow(), activityRoot = self.ActivityRoot,
-			eventRoot = self.EventRoot, miniGamePopup = self.MiniGamePopup, trapNotice = self.TrapNotice,
-			titleText = self.ActivityTitle, logText = self.ActivityLog, ore1 = self.Ore1, ore2 = self.Ore2,
-			ore3 = self.Ore3, sealedChest = self.SealedChest, guardian = self.GatherGuardian,
-			scout = self.GatherScout, mage = self.GatherMage }
-		_ManualExplorationActivityPresenterLogic:ApplyGatheringSceneStart(activity, gatheringView)
-		local startedAt = _UtilLogic.ElapsedSeconds
-		local trapShown = false
-		self.ActivityTimerId = _TimerService:SetTimerRepeat(function()
-			local elapsed = _UtilLogic.ElapsedSeconds - startedAt
-			local frame = _ManualExplorationActivityPresenterLogic:BuildGatheringFrame(activity, elapsed, trapShown)
-			if frame.showTrap then
-				trapShown = true
-			end
-			_ManualExplorationActivityPresenterLogic:ApplyGatheringFrame(activity, frame, gatheringView)
-			if frame.complete then
-				_TimerService:ClearTimer(self.ActivityTimerId)
-				self.ActivityTimerId = 0
-				self.TrapNotice.Enable = false
-				self.ActivityLog.Text = frame.completeText
-				self:OpenMiniGame(activity.miniGameKind)
-			end
-		end, _ManualExplorationPresentationCatalogLogic:GetSharedMotionTickSeconds(), 0)
-		log("DE-GATHER SCENE_START node=" .. tostring(activity.nodeId) .. " minigame=" .. tostring(activity.miniGameKind)
-			.. " trap=" .. tostring(activity.trapTriggered) .. " detected=" .. tostring(activity.trapDetected))
+		-- Delegates StartGatheringPresentation while this class preserves its public compatibility boundary.
+		_ManualExplorationUISupportALogic:SupportStartGatheringPresentation(self, activity)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -1273,26 +652,8 @@ script ManualExplorationUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void ContinueGatheringAfterTrap(table activity)
-		-- Updates client presentation state for continue gathering after trap.
-		self:ClearPresentationTimers()
-		self.ActiveActivity = activity
-		local mapWindow = self:GetMapWindow()
-		if isvalid(mapWindow) then
-			mapWindow.Enable = false
-		end
-		self.ActivityRoot.Enable = true
-		self.MiniGamePopup.Enable = false
-		self.TrapNotice.Enable = false
-		self:ConfigureGatheringSite(activity)
-		self.ActivityLog.Text = activity.siteKind == "SEALED_CHEST"
-			and _PresentationCopyCatalogLogic:Text("ui.manual.114")
-			or _PresentationCopyCatalogLogic:Text("ui.manual.115")
-		self.ActivityTimerId = _TimerService:SetTimerOnce(function()
-			self.ActivityTimerId = 0
-			self:OpenMiniGame(activity.miniGameKind)
-		end, _ManualExplorationPresentationCatalogLogic:GetNumber("GATHER_CONTINUE_DELAY_SECONDS"))
-		log("DE-GATHER TRAP_CONTINUE node=" .. tostring(activity.nodeId)
-			.. " next=" .. tostring(activity.miniGameKind))
+		-- Delegates ContinueGatheringAfterTrap while this class preserves its public compatibility boundary.
+		_ManualExplorationUISupportALogic:SupportContinueGatheringAfterTrap(self, activity)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -1307,50 +668,8 @@ script ManualExplorationUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void OpenMiniGame(string miniGameKind)
-		-- Opens mini game in the owning client UI surface.
-		self.MiniGameKind = miniGameKind
-		self.MiniGameElapsed = 0
-		self.MiniGameHits = 0
-		self.MiniGameDragLogged = false
-		self.MiniGameValue = 0 - _ManualExplorationPresentationCatalogLogic:GetNumber("NEEDLE_BOUND_X")
-		self.MiniGameDirection = 1
-		local dto = _ManualExplorationActivityPresenterLogic:BuildMiniGameView(self.ActiveActivity, miniGameKind)
-		_ManualExplorationActivityPresenterLogic:ApplyMiniGameView(dto, self.MiniGamePopup, self.MiningPanel, self.LockPanel,
-			self.SpikePanel,
-				self.ArrowPanel,
-				self.MiniGameActionButton,
-				self.MiniGameTitle,
-				self.MiniGameInstruction,
-				self.MiniGameScore)
-		local actionRate = _ManualExplorationPresentationCatalogLogic:GetNumber("MINIGAME_ACTION_PLAY_RATE")
-		self:PlayAvatarAction(self.GatherGuardian, "swingO1", "swingO1", SpriteAnimClipPlayType.Loop, actionRate)
-		self:PlayAvatarAction(self.GatherScout, "swingO1", "swingO1", SpriteAnimClipPlayType.Loop, actionRate)
-		self:PlayAvatarAction(self.GatherMage, "swingT1", "swingT1", SpriteAnimClipPlayType.Loop, actionRate)
-		if miniGameKind == "MINING" then
-			self:StartNeedleTimer(self.MiningNeedle)
-		elseif miniGameKind == "LOCKPICK" then
-			self:StartNeedleTimer(self.LockNeedle)
-		elseif miniGameKind == "SPIKE_PATH" then
-			self.SpikePathStep = 1
-			local cursorStart = _ManualExplorationPresentationCatalogLogic:GetLayoutItem("SPIKE_CURSOR_START", "CURSOR")
-			if cursorStart == nil then
-				return
-			end
-			self.SpikeCursor.UITransformComponent.anchoredPosition = Vector2(cursorStart.x, cursorStart.y)
-			self:SetSpikeCellsRevealed(true)
-			self.MiniGameTimerId = _TimerService:SetTimerOnce(function()
-				self.MiniGameTimerId = 0
-				self:SetSpikeCellsRevealed(false)
-				self.MiniGameInstruction.Text = _PresentationCopyCatalogLogic:Text("ui.manual.124")
-			end, dto.revealSeconds)
-		elseif miniGameKind == "ARROW_DODGE" then
-			local playerStart = _ManualExplorationPresentationCatalogLogic:GetLayoutItem("ARROW_PLAYER_START", "PLAYER")
-			if playerStart == nil then
-				return
-			end
-			self.ArrowPlayer.UITransformComponent.anchoredPosition = Vector2(playerStart.x, playerStart.y)
-			self:StartArrowTimer()
-		end
+		-- Delegates OpenMiniGame while this class preserves its public compatibility boundary.
+		_ManualExplorationUISupportBLogic:SupportOpenMiniGame(self, miniGameKind)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -1398,28 +717,8 @@ script ManualExplorationUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void OnSpikeDrag(UITouchDragEvent event)
-		-- Handles the spike drag lifecycle or interaction event.
-		if self.MiniGameKind ~= "SPIKE_PATH" or self.MiniGameTimerId > 0 then
-			return
-		end
-		if not self.MiniGameDragLogged then
-			self.MiniGameDragLogged = true
-			log("DE-MINIGAME DRAG_START kind=SPIKE_PATH touchId=" .. tostring(event.TouchId))
-		end
-		local projection = _ManualExplorationActivityPresenterLogic:ProjectSpikeDrag(event.TouchPoint,
-			self.SpikePanel.UITransformComponent, self.SpikePathStep)
-		self.SpikeCursor.UITransformComponent.anchoredPosition = projection.position
-		self.SpikePathStep = projection.step
-		if projection.text ~= "" then
-			self.MiniGameScore.Text = projection.text
-		end
-		if projection.complete then
-			self:CompleteMiniGame(math.floor(self.ActiveActivity ~= nil
-				and self.ActiveActivity.displayUnits ~= nil
-				and (self.ActiveActivity.displayUnits.minigameScoreMax
-				or 0)
-				or 0))
-		end
+		-- Delegates OnSpikeDrag while this class preserves its public compatibility boundary.
+		_ManualExplorationUISupportBLogic:SupportOnSpikeDrag(self, event)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -1476,42 +775,8 @@ script ManualExplorationUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void StartArrowTimer()
-		-- Starts arrow timer and records its owned runtime state.
-		local round = _ManualExplorationActivityPresenterLogic:BuildArrowRound(self.ActiveActivity)
-		local previous = _UtilLogic.ElapsedSeconds
-		self.MiniGameElapsed = 0
-		for index = 1, round.arrowCount do
-			local arrow = self:GetArrowEntity(index)
-			arrow.UITransformComponent.anchoredPosition = _ManualExplorationActivityPresenterLogic:ArrowInitialPosition(index)
-		end
-		self.MiniGameTimerId = _TimerService:SetTimerRepeat(function()
-			local now = _UtilLogic.ElapsedSeconds
-			local delta = now - previous
-			previous = now
-			self.MiniGameElapsed += delta
-			local playerPosition = self.ArrowPlayer.UITransformComponent.anchoredPosition
-			for index = 1, round.arrowCount do
-				local arrow = self:GetArrowEntity(index)
-				local frame = _ManualExplorationActivityPresenterLogic:StepArrow(index,
-					arrow.UITransformComponent.anchoredPosition, self.MiniGameElapsed, round.speedRate, delta, playerPosition)
-				if frame.hit then
-					self.MiniGameHits += 1
-					self.MiniGameScore.Text = _PresentationCopyCatalogLogic:Text("ui.manual.129")
-						.. tostring(self.MiniGameHits)
-						.. _PresentationCopyCatalogLogic:Text("ui.manual.130")
-				end
-				arrow.UITransformComponent.anchoredPosition = frame.position
-			end
-			if self.MiniGameElapsed >= round.duration then
-				local scoreMax = math.max(0,
-					math.floor(self.ActiveActivity ~= nil
-						and self.ActiveActivity.displayUnits ~= nil
-						and (self.ActiveActivity.displayUnits.minigameScoreMax
-						or 0)
-						or 0))
-				self:CompleteMiniGame(math.max(0, scoreMax - self.MiniGameHits * round.hitPenalty))
-			end
-		end, _ManualExplorationPresentationCatalogLogic:GetSharedMotionTickSeconds(), 0)
+		-- Delegates StartArrowTimer while this class preserves its public compatibility boundary.
+		_ManualExplorationUISupportALogic:SupportStartArrowTimer(self)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -1523,41 +788,8 @@ script ManualExplorationUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void CompleteMiniGame(integer score)
-		-- Updates client presentation state for complete mini game.
-		if self.MiniGameKind == "" then
-			return
-		end
-		local resultKind = self.MiniGameKind
-		self.MiniGameKind = ""
-		if self.MiniGameTimerId > 0 then
-			_TimerService:ClearTimer(self.MiniGameTimerId)
-		end
-		self.MiniGameTimerId = 0
-		self.MiniGameActionButton.Entity.Enable = false
-		local dto = _ManualExplorationActivityPresenterLogic:BuildMiniGameResult(resultKind, score)
-		_ManualExplorationActivityPresenterLogic:ApplyMiniGameResult(dto, self.MiniGameTitle,
-			self.MiniGameInstruction, self.MiniGameScore)
-		local startedAt = _UtilLogic.ElapsedSeconds
-		local resultView = { ore1 = self.Ore1, ore2 = self.Ore2, ore3 = self.Ore3, sealedChest = self.SealedChest }
-		self.ActivityTimerId = _TimerService:SetTimerRepeat(function()
-			local elapsed = _UtilLogic.ElapsedSeconds - startedAt
-			_ManualExplorationActivityPresenterLogic:ApplyMiniGameResultProgress(resultKind, elapsed, dto, resultView)
-			if elapsed >= dto.submitSeconds then
-				_TimerService:ClearTimer(self.ActivityTimerId)
-				self.ActivityTimerId = 0
-				local activityToken = self.ActiveActivity ~= nil and (self.ActiveActivity.activityToken or "") or ""
-				local scoreMax = math.max(0,
-					math.floor(self.ActiveActivity ~= nil
-						and self.ActiveActivity.displayUnits ~= nil
-						and (self.ActiveActivity.displayUnits.minigameScoreMax
-						or 0)
-						or 0))
-				self:SendCommand("MINIGAME_COMPLETE",
-					activityToken .. ":" .. resultKind .. ":" .. tostring(math.max(0,
-					math.min(scoreMax,
-					score))))
-			end
-		end, _ManualExplorationPresentationCatalogLogic:GetSharedMotionTickSeconds(), 0)
+		-- Delegates CompleteMiniGame while this class preserves its public compatibility boundary.
+		_ManualExplorationUISupportALogic:SupportCompleteMiniGame(self, score)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -1590,23 +822,8 @@ script ManualExplorationUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void ClearPresentationTimers()
-		-- Stops presentation timers and releases its owned runtime state.
-		if self.MarkerTimerId > 0 then
-			_TimerService:ClearTimer(self.MarkerTimerId)
-		end
-		if self.RivalAnimationTimerId > 0 then
-			_TimerService:ClearTimer(self.RivalAnimationTimerId)
-		end
-		if self.ActivityTimerId > 0 then
-			_TimerService:ClearTimer(self.ActivityTimerId)
-		end
-		if self.MiniGameTimerId > 0 then
-			_TimerService:ClearTimer(self.MiniGameTimerId)
-		end
-		self.MarkerTimerId = 0
-		self.RivalAnimationTimerId = 0
-		self.ActivityTimerId = 0
-		self.MiniGameTimerId = 0
+		-- Delegates ClearPresentationTimers while this class preserves its public compatibility boundary.
+		_ManualExplorationUISupportBLogic:SupportClearPresentationTimers(self)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -1626,67 +843,14 @@ script ManualExplorationUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void SendCommand(string command, string argument)
-		-- Updates client presentation state for send command.
-		if self.Run == nil or self.Manual == nil then
-			self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.manual.099")
-			return
-		end
-		if self.PendingCommand ~= "" or self.StartRequestPending or self.AwaitingLoadKind ~= "" then
-			self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.manual.148")
-			return
-		end
-		local bridge = self:GetBridge()
-		if bridge == nil then
-			self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.manual.149")
-			return
-		end
-		self.PendingCommand = command
-		self:SetRunInteractionEnabled(false)
-		self.RequestDeadline = _UtilLogic.ElapsedSeconds + self.RequestTimeoutSeconds
-		local requestId = "manual-ui-" .. _UtilLogic:NewGuid()
-		self.PendingRequestId = requestId
-		bridge:RequestManualCommand(self.Run.runId, command, argument, self.Run.version, requestId)
-		self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.manual.150")
+		-- Delegates SendCommand while this class preserves its public compatibility boundary.
+		_ManualExplorationUISupportBLogic:SupportSendCommand(self, command, argument)
 	end
 
 	@ExecSpace("ClientOnly")
 	method void OnEndPlay()
-		-- Clears the automatic observer timer as well as ordinary manual presentation timers.
-		self:ClearPresentationTimers()
-		self:ClearPollTimer()
-		self:StopAutoReplayTimer()
-		self.SessionActive = false
-		self.StartRequestPending = false
-		self.AwaitingLoadKind = ""
-		self.PendingRequestId = ""
-		self.RequestDeadline = 0
-		self.StartAttemptCount = 0
-		self.ConflictReloadPending = false
-		if self.Handlers == nil then
-			return
-		end
-		self.OpenButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.open)
-		self.CloseButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.close)
-		for nodeId, nodeHandler in pairs(self.Handlers.nodes or {}) do
-			local node = self:GetNodeEntity(nodeId)
-			if isvalid(node) then
-				node:DisconnectEvent(ButtonClickEvent, nodeHandler)
-			end
-		end
-		self.EscapeButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.escape)
-		self.Action1Button.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.action1)
-		self.Action2Button.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.action2)
-		self.MiniGameActionButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.miniAction)
-		self.EventContinueButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.eventContinue)
-		self.EncounterAttackButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.encounterAttack)
-		self.EncounterCooperateButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.encounterCooperate)
-		self.EncounterRetreatButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.encounterRetreat)
-		self.SpikeDragSurface:DisconnectEvent(UITouchDownEvent, self.Handlers.spikeDown)
-		self.SpikeDragSurface:DisconnectEvent(UITouchDragEvent, self.Handlers.spikeDrag)
-		self.SpikeDragSurface:DisconnectEvent(UITouchUpEvent, self.Handlers.spikeUp)
-		self.ArrowDragSurface:DisconnectEvent(UITouchDownEvent, self.Handlers.arrowDown)
-		self.ArrowDragSurface:DisconnectEvent(UITouchDragEvent, self.Handlers.arrowDrag)
-		self.ArrowDragSurface:DisconnectEvent(UITouchUpEvent, self.Handlers.arrowUp)
+		-- Delegates OnEndPlay while this class preserves its public compatibility boundary.
+		_ManualExplorationUISupportBLogic:SupportOnEndPlay(self)
 	end
 
 	@ExecSpace("ClientOnly")

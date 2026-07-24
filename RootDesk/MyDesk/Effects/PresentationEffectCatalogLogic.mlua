@@ -20,30 +20,30 @@ script PresentationEffectCatalogLogic extends Logic
 	end
 
 	method table BuildDefinitions()
-		-- Keeps all replaceable visual RUIDs and renderer tuning in one intentionally small edit surface.
-		-- To replace an effect, change only the ruid and optional tuning fields on the matching row below.
+		-- Keeps replaceable semantic asset keys and renderer tuning in one intentionally small edit surface.
+		-- RUID replacement remains centralized in PresentationAssetData through PresentationAssetCatalogLogic.
 		return {
 			["SKILL.GUARDIAN"] = {
-				ruid = "3c24dba83be3485b9f42f4d1bb55c8f1",
+				assetKey = "SKILL.GUARDIAN.PRIMARY_FX",
 				sourceSkillId = "skill_power_strike",
 				playRate = 1.35, scaleX = 1, scaleY = 1, offsetX = 0, offsetY = 0, loop = false
 			},
 			["SKILL.SCOUT"] = {
-				ruid = "82aa3c1c6fe349f6a91377f4ca40522f",
+				assetKey = "SKILL.SCOUT.PRIMARY_FX",
 				sourceSkillId = "skill_guard",
 				playRate = 1.35, scaleX = 1, scaleY = 1, offsetX = 0, offsetY = 0, loop = false
 			},
 			["SKILL.MAGE"] = {
-				ruid = "7d8a1679d4ae4dc28f1ff9e68a78798a",
+				assetKey = "SKILL.MAGE.PRIMARY_FX",
 				sourceSkillId = "skill_arc_bolt",
 				playRate = 1.35, scaleX = 1, scaleY = 1, offsetX = 0, offsetY = 0, loop = false
 			},
 			["MANUAL.EVENT"] = {
-				ruid = "b0ed201c87ae4babb0b09c424deace8e",
+				assetKey = "SKILL.MAGE.PRIMARY_FX",
 				playRate = 1, scaleX = 1, scaleY = 1, offsetX = 0, offsetY = 0, loop = false
 			},
 			["RESULT.REWARD"] = {
-				ruid = "dae61a53e2bb4037b7fb4b1d72c1e3d5",
+				assetKey = "SKILL.GUARDIAN.PRIMARY_FX",
 				playRate = 1, scaleX = 1, scaleY = 1, offsetX = 0, offsetY = 0, loop = false
 			}
 		}
@@ -57,7 +57,9 @@ script PresentationEffectCatalogLogic extends Logic
 		local definitions = self:BuildDefinitions()
 		local profileBySourceRuid = {}
 		for effectKey, definition in pairs(definitions) do
+			definition.ruid = _PresentationAssetCatalogLogic:GetRuid(definition.assetKey or "")
 			if effectKey == nil or effectKey == "" or type(definition) ~= "table"
+				or definition.assetKey == nil or definition.assetKey == ""
 				or not self:IsPlainRuid(definition.ruid)
 				or (definition.playRate or 0) <= 0
 				or (definition.scaleX or 0) <= 0 or (definition.scaleY or 0) <= 0 then

@@ -25,45 +25,8 @@ script ManualExplorationActivityPresenterLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method string FormatRequestError(string code)
-		-- Updates client presentation state for format request error.
-		if code == "CHARACTER_JOB_LOCKED" then
-			return _PresentationCopyCatalogLogic:Text("ui.manual.010")
-		elseif code == "CHARACTER_RUN_LOCKED" then
-			return _PresentationCopyCatalogLogic:Text("ui.manual.011")
-		elseif code == "CHARACTER_HEAVY_INJURY" then
-			return _PresentationCopyCatalogLogic:Text("ui.manual.012")
-		elseif code == "CHARACTER_LEVELUP_PENDING" then
-			return _PresentationCopyCatalogLogic:Text("ui.manual.013")
-		elseif code == "SQUAD_INVALID" then
-			return _PresentationCopyCatalogLogic:Text("ui.manual.014")
-		elseif code == "VERSION_CONFLICT" then
-			return _PresentationCopyCatalogLogic:Text("ui.manual.015")
-		elseif code == "EDGE_CLOSED" then
-			return _PresentationCopyCatalogLogic:Text("ui.manual.016")
-		elseif code == "EDGE_NOT_ALLOWED" then
-			return _PresentationCopyCatalogLogic:Text("ui.manual.017")
-		elseif code == "PORT_NOT_OPEN_YET" then
-			return _PresentationCopyCatalogLogic:Text("ui.manual.018")
-		elseif code == "PORT_ALREADY_USED" then
-			return _PresentationCopyCatalogLogic:Text("ui.manual.019")
-		elseif code == "PORT_STILL_AVAILABLE" then
-			return _PresentationCopyCatalogLogic:Text("ui.manual.020")
-		elseif code == "CLOSED_PORT_REQUIRED" then
-			return _PresentationCopyCatalogLogic:Text("ui.manual.021")
-		elseif code == "CENTRAL_GATE_CLOSED" then
-			return _PresentationCopyCatalogLogic:Text("ui.manual.022")
-		elseif code == "ENCOUNTER_CHOICE_REQUIRED" then
-			return _PresentationCopyCatalogLogic:Text("ui.manual.023")
-		elseif code == "MINIGAME_REQUIRED" or code == "EVENT_CHOICE_REQUIRED" then
-			return _PresentationCopyCatalogLogic:Text("ui.manual.024")
-		elseif code == "FIRST_ACTION_ALREADY_TAKEN" then
-			return _PresentationCopyCatalogLogic:Text("ui.manual.025")
-		elseif code == "MINIGAME_ACTIVITY_TOKEN_INVALID" then
-			return _PresentationCopyCatalogLogic:Text("ui.manual.026")
-		elseif code == "ENERGY_EMPTY" or code == "REWARD_CHARGE_EMPTY" then
-			return _PresentationCopyCatalogLogic:Text("ui.manual.152")
-		end
-		return _PresentationCopyCatalogLogic:Text("ui.manual.027") .. tostring(code) .. ")"
+		-- Delegates FormatRequestError while this class preserves its public compatibility boundary.
+		return _ManualExplorationActivitySupportLogic:SupportFormatRequestError(self, code)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -160,50 +123,8 @@ script ManualExplorationActivityPresenterLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method table BuildGatheringFrame(table activity, number elapsed, boolean trapShown)
-		-- Builds gathering frame from validated input without changing authority.
-		local totalSeconds = _ManualExplorationPresentationCatalogLogic:GetNumber("GATHER_TOTAL_SECONDS")
-		local noticeSeconds = _ManualExplorationPresentationCatalogLogic:GetNumber("GATHER_TRAP_NOTICE_SECONDS")
-		local pauseEndSeconds = _ManualExplorationPresentationCatalogLogic:GetNumber("GATHER_TRAP_PAUSE_END_SECONDS")
-		local pauseProgress = _ManualExplorationPresentationCatalogLogic:GetNumber("GATHER_TRAP_PAUSE_PROGRESS")
-		local resumeSeconds = _ManualExplorationPresentationCatalogLogic:GetNumber("GATHER_TRAP_RESUME_SECONDS")
-		local progress = math.min(1, elapsed / totalSeconds)
-		local showTrap = false
-		local trapText = ""
-		local activityText = ""
-		local action = ""
-		if activity.trapTriggered == true then
-			if elapsed >= noticeSeconds and not trapShown then
-				showTrap = true
-				if activity.trapDetected == true then
-					trapText = _PresentationCopyCatalogLogic:Text("ui.manual.102")
-						.. tostring(activity.bestSense)
-						.. _PresentationCopyCatalogLogic:Text("ui.manual.103")
-					activityText = _PresentationCopyCatalogLogic:Text("ui.manual.104")
-					action = "swingO1"
-				else
-					trapText = _PresentationCopyCatalogLogic:Text("ui.manual.105")
-					activityText = _PresentationCopyCatalogLogic:Text("ui.manual.106")
-					action = "alert"
-				end
-			end
-			if elapsed >= noticeSeconds and elapsed < pauseEndSeconds then
-				progress = pauseProgress
-			elseif elapsed >= pauseEndSeconds then
-				progress = math.min(1, pauseProgress + (elapsed - pauseEndSeconds) / resumeSeconds * (1 - pauseProgress))
-			end
-		end
-		local completeText = ""
-		if progress >= 1 then
-			if activity.phase == "TRAP" then
-				completeText = _PresentationCopyCatalogLogic:Text("ui.manual.107")
-			elseif activity.siteKind == "SEALED_CHEST" then
-				completeText = _PresentationCopyCatalogLogic:Text("ui.manual.108")
-			else
-				completeText = _PresentationCopyCatalogLogic:Text("ui.manual.109")
-			end
-		end
-		return { progress = progress, showTrap = showTrap, trapText = trapText, activityText = activityText,
-			action = action, complete = progress >= 1, completeText = completeText }
+		-- Delegates BuildGatheringFrame while this class preserves its public compatibility boundary.
+		return _ManualExplorationActivitySupportLogic:SupportBuildGatheringFrame(self, activity, elapsed, trapShown)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -436,37 +357,8 @@ script ManualExplorationActivityPresenterLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method table BuildMiniGameResult(string resultKind, integer score)
-		-- Builds mini game result from validated input without changing authority.
-		local dto = { scoreText = _PresentationCopyCatalogLogic:Text("ui.manual.142") .. tostring(score),
-			ore1HideSeconds = _ManualExplorationPresentationCatalogLogic:GetNumber("RESULT_ORE1_HIDE_SECONDS"),
-			ore2HideSeconds = _ManualExplorationPresentationCatalogLogic:GetNumber("RESULT_ORE2_HIDE_SECONDS"),
-			ore3HideSeconds = _ManualExplorationPresentationCatalogLogic:GetNumber("RESULT_ORE3_HIDE_SECONDS"),
-			lockHideSeconds = _ManualExplorationPresentationCatalogLogic:GetNumber("RESULT_LOCK_HIDE_SECONDS"),
-			submitSeconds = _ManualExplorationPresentationCatalogLogic:GetNumber("RESULT_SUBMIT_SECONDS") }
-		local spikePass = _ManualExplorationPresentationCatalogLogic:GetInteger("RESULT_SPIKE_PASS_SCORE")
-		local good = _ManualExplorationPresentationCatalogLogic:GetInteger("RESULT_GOOD_SCORE")
-		local medium = _ManualExplorationPresentationCatalogLogic:GetInteger("RESULT_MEDIUM_SCORE")
-		if resultKind == "SPIKE_PATH" or resultKind == "ARROW_DODGE" then
-			dto.title = score >= spikePass
-				and _PresentationCopyCatalogLogic:Text("ui.manual.131")
-				or _PresentationCopyCatalogLogic:Text("ui.manual.132")
-			dto.instruction = _PresentationCopyCatalogLogic:Text("ui.manual.133")
-		elseif resultKind == "LOCKPICK" then
-			dto.title = score >= good
-				and _PresentationCopyCatalogLogic:Text("ui.manual.134")
-				or (score >= medium
-				and _PresentationCopyCatalogLogic:Text("ui.manual.135")
-				or _PresentationCopyCatalogLogic:Text("ui.manual.136"))
-			dto.instruction = _PresentationCopyCatalogLogic:Text("ui.manual.137")
-		else
-			dto.title = score >= good
-				and _PresentationCopyCatalogLogic:Text("ui.manual.138")
-				or (score >= medium
-				and _PresentationCopyCatalogLogic:Text("ui.manual.139")
-				or _PresentationCopyCatalogLogic:Text("ui.manual.140"))
-			dto.instruction = _PresentationCopyCatalogLogic:Text("ui.manual.141")
-		end
-		return dto
+		-- Delegates BuildMiniGameResult while this class preserves its public compatibility boundary.
+		return _ManualExplorationActivitySupportLogic:SupportBuildMiniGameResult(self, resultKind, score)
 	end
 
 	@ExecSpace("ClientOnly")

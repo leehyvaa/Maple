@@ -7,16 +7,8 @@ script SkillCatalogLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method void OnBeginPlay()
-		-- Loads the canonical skill facade and reports validated definition counts.
-		if self:EnsureLoaded() and self:ValidateCatalog() then
-			local slotSkillIds = self:GetSlotSkillIds()
-			local uniqueSkillIds = self:GetUniqueSkillIds()
-			log("DE-GDD09 SKILL_DATA_OK slot=" .. tostring(#slotSkillIds)
-				.. " unique=" .. tostring(#uniqueSkillIds) .. " version=" .. self.MasterDataVersion
-				.. " source=SkillCatalogData+SkillAliasData")
-		else
-			log_error("DE-GDD09 SKILL_DATA_INVALID")
-		end
+		-- Delegates OnBeginPlay while this class preserves its public compatibility boundary.
+		_SkillCatalogSupportLogic:SupportOnBeginPlay(self)
 	end
 
 	@ExecSpace("ServerOnly")
@@ -27,68 +19,38 @@ script SkillCatalogLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method boolean LoadSystemConfiguration()
-		-- Coordinates independent growth and economy catalog loading and cross-validation.
-		if not _SkillGrowthRuleCatalogLogic:EnsureLoaded()
-			or not _SkillEconomyCatalogLogic:EnsureLoaded() then
-			return false
-		end
-		return _SkillCatalogIntegrityPolicyLogic:ValidateSystemConfiguration()
+		-- Delegates LoadSystemConfiguration while this class preserves its public compatibility boundary.
+		return _SkillCatalogSupportLogic:SupportLoadSystemConfiguration(self)
 	end
 
 	@ExecSpace("ServerOnly")
 	method boolean EnsureLoaded()
-		-- Exposes the split catalogs only after every catalog and foreign key validates.
-		if self.IsReady then
-			return true
-		end
-		self.IsReady = false
-		if not self:LoadSystemConfiguration() then
-			return false
-		end
-		if not _SkillDefinitionCatalogLogic:EnsureLoaded() then
-			return false
-		end
-		if not _SkillCatalogIntegrityPolicyLogic:ValidateLoadedCatalog() then
-			return false
-		end
-		self.IsReady = true
-		return true
+		-- Delegates EnsureLoaded while this class preserves its public compatibility boundary.
+		return _SkillCatalogSupportLogic:SupportEnsureLoaded(self)
 	end
 
 	@ExecSpace("ServerOnly")
 	method boolean ValidateLoadedCatalog()
-		-- Validates all committed subcatalogs and their cross-catalog foreign keys.
-		if not self.IsReady then
-			return false
-		end
-		return _SkillCatalogIntegrityPolicyLogic:ValidateLoadedCatalog()
+		-- Delegates ValidateLoadedCatalog while this class preserves its public compatibility boundary.
+		return _SkillCatalogSupportLogic:SupportValidateLoadedCatalog(self)
 	end
 
 	@ExecSpace("ServerOnly")
 	method string CanonicalSkillId(string skillId)
-		-- Resolves canonical and explicit compatibility IDs for slot skills only.
-		if not self:EnsureLoaded() then
-			return ""
-		end
-		return _SkillDefinitionCatalogLogic:CanonicalSkillId(skillId)
+		-- Delegates CanonicalSkillId while this class preserves its public compatibility boundary.
+		return _SkillCatalogSupportLogic:SupportCanonicalSkillId(self, skillId)
 	end
 
 	@ExecSpace("ServerOnly")
 	method string CanonicalUniqueSkillId(string skillId)
-		-- Resolves canonical unique-skill IDs and data-authored compatibility aliases.
-		if not self:EnsureLoaded() then
-			return ""
-		end
-		return _SkillDefinitionCatalogLogic:CanonicalUniqueSkillId(skillId)
+		-- Delegates CanonicalUniqueSkillId while this class preserves its public compatibility boundary.
+		return _SkillCatalogSupportLogic:SupportCanonicalUniqueSkillId(self, skillId)
 	end
 
 	@ExecSpace("ServerOnly")
 	method string LegacyAlias(string skillId)
-		-- Returns the explicit persisted compatibility alias.
-		if not self:EnsureLoaded() then
-			return ""
-		end
-		return _SkillDefinitionCatalogLogic:LegacyAlias(skillId)
+		-- Delegates LegacyAlias while this class preserves its public compatibility boundary.
+		return _SkillCatalogSupportLogic:SupportLegacyAlias(self, skillId)
 	end
 
 	@ExecSpace("ServerOnly")
@@ -99,38 +61,26 @@ script SkillCatalogLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table GetSkill(string skillId)
-		-- Returns a detached slot-skill DTO by canonical ID or compatibility alias.
-		if not self:EnsureLoaded() then
-			return nil
-		end
-		return _SkillDefinitionCatalogLogic:GetSkill(skillId)
+		-- Delegates GetSkill while this class preserves its public compatibility boundary.
+		return _SkillCatalogSupportLogic:SupportGetSkill(self, skillId)
 	end
 
 	@ExecSpace("ServerOnly")
 	method table GetUniqueSkill(string skillId)
-		-- Returns a detached unique-skill DTO by canonical ID or compatibility alias.
-		if not self:EnsureLoaded() then
-			return nil
-		end
-		return _SkillDefinitionCatalogLogic:GetUniqueSkill(skillId)
+		-- Delegates GetUniqueSkill while this class preserves its public compatibility boundary.
+		return _SkillCatalogSupportLogic:SupportGetUniqueSkill(self, skillId)
 	end
 
 	@ExecSpace("ServerOnly")
 	method table GetSkillIdsByGrade(string grade)
-		-- Preserves authored skill order while hiding the mutable grade index.
-		if not self:EnsureLoaded() then
-			return {}
-		end
-		return _SkillDefinitionCatalogLogic:GetSkillIdsByGrade(grade)
+		-- Delegates GetSkillIdsByGrade while this class preserves its public compatibility boundary.
+		return _SkillCatalogSupportLogic:SupportGetSkillIdsByGrade(self, grade)
 	end
 
 	@ExecSpace("ServerOnly")
 	method table GetSkillIdsByTag(string tag)
-		-- Selects data-authored skill groups without hard-coded ID lists.
-		if not self:EnsureLoaded() then
-			return {}
-		end
-		return _SkillDefinitionCatalogLogic:GetSkillIdsByTag(tag)
+		-- Delegates GetSkillIdsByTag while this class preserves its public compatibility boundary.
+		return _SkillCatalogSupportLogic:SupportGetSkillIdsByTag(self, tag)
 	end
 
 	@ExecSpace("ServerOnly")

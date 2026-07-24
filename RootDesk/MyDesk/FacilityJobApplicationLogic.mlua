@@ -122,29 +122,40 @@ script FacilityJobApplicationLogic extends Logic
 				.. result.code)
 			return self:Result(result, payloadJson, result.job ~= nil and result.job.version or 0)
 		end
-		-- Immediate simulation: ClaimAuto reuses the existing settlement pipeline.
-		local claimActionId = "auto-claim-immediate:" .. clientActionId
-		local claimEnvelope = _ExplorationSettlementApplicationLogic:ClaimAuto(
-			owner, squadId, result.job.jobId, claimActionId)
-		if claimEnvelope == nil or claimEnvelope.ok ~= true then
-			local energyOperationId = result.job.entryEnergyOperationId or ("auto-energy:" .. clientActionId)
-			if rewardMode ~= "PRACTICE" and energyOperationId ~= "" then
-				local refundWork = _PersistenceUnitOfWorkLogic:Begin(owner, {
-					{ target = resources, domainKey = _PersistenceDomainRegistryLogic.ResourcesKey }
-				})
-				if refundWork.ok then
-					local refund = resources:RefundConsumedEnergy(energyOperationId,
-						"auto-energy-claim-fail:" .. clientActionId, DateTime.UtcNow.Elapsed)
-					self:FinalizeUnitOfWork(refundWork, refund, "AUTO_ENERGY_REFUND", true, "Resources")
-				end
-			end
-			log("DE-APP AUTO_IMMEDIATE_CLAIM_FAIL code=" .. tostring(claimEnvelope ~= nil and claimEnvelope.code or "NIL"))
-			return claimEnvelope ~= nil and claimEnvelope
-				or self:Result({ ok = false, code = "AUTO_CLAIM_FAILED", mutated = false }, "", 0)
+		-- The bridge coordinates the second application use case after this transaction commits.
+		local envelope = self:Result(result, "", result.job.version or 0)
+		envelope.claimRequest = {
+			squadId = squadId,
+			jobId = result.job.jobId,
+			claimActionId = "auto-claim-immediate:" .. clientActionId,
+			rewardMode = rewardMode,
+			energyOperationId = result.job.entryEnergyOperationId or ("auto-energy:" .. clientActionId),
+			clientActionId = clientActionId,
+			dungeonId = dungeonId,
+			directive = directive
+		}
+		return envelope
+	end
+
+	@ExecSpace("ServerOnly")
+	method void CompensateAutoStartFailure(Entity owner, table claimRequest)
+		-- Refunds standard-mode energy if the separately coordinated settlement use case cannot start.
+		if claimRequest == nil or claimRequest.rewardMode == "PRACTICE"
+			or (claimRequest.energyOperationId or "") == "" then
+			return
 		end
-		log("DE-APP JOB_START_IMMEDIATE squad=" .. squadId .. " dungeon=" .. dungeonId
-			.. " directive=" .. directive .. " claimCode=" .. tostring(claimEnvelope.code))
-		return claimEnvelope
+		local resources = owner:GetComponent("script.PlayerResourceComponent")
+		if resources == nil then
+			return
+		end
+		local refundWork = _PersistenceUnitOfWorkLogic:Begin(owner, {
+			{ target = resources, domainKey = _PersistenceDomainRegistryLogic.ResourcesKey }
+		})
+		if refundWork.ok then
+			local refund = resources:RefundConsumedEnergy(claimRequest.energyOperationId,
+				"auto-energy-claim-fail:" .. tostring(claimRequest.clientActionId), DateTime.UtcNow.Elapsed)
+			self:FinalizeUnitOfWork(refundWork, refund, "AUTO_ENERGY_REFUND", true, "Resources")
+		end
 	end
 
 	@ExecSpace("ServerOnly")

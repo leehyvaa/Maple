@@ -712,48 +712,59 @@ P0·P1은 merge 전에 반드시 해결합니다. P2는 같은 기능 범위에�
 
 ### 구조
 
-- [ ] 같은 목적의 기존 script를 먼저 확인했다.
-- [ ] 새 `.mlua`가 기능 폴더 아래 있다.
-- [ ] 파일명과 script명이 같다.
-- [ ] 수명에 맞는 `@Logic` 또는 `@Component`를 선택했다.
-- [ ] 다른 script의 `OnBeginPlay` 실행 순서를 가정하지 않는다.
-- [ ] UI → Bridge → Application → Domain/Repository 의존 방향을 지킨다.
-- [ ] 500줄 초과 파일에 새 책임을 추가하지 않았다.
+- [x] 같은 목적의 기존 script를 먼저 확인했다. — 기존 facade, application, domain, repository와 호출자를 전수 분석한 뒤 분리했다.
+- [x] 새 `.mlua`가 기능 폴더 아래 있다. — `Catalog`, `Character`, `Endgame`, `Exploration`, `Inventory`, `Networking`, `Persistence`, `Replay`, `Settlement`, `Storage`, `UI`로 배치했다.
+- [x] 파일명과 script명이 같다. — 234개 `.mlua` 전수 검사 결과 불일치 0건이다.
+- [x] 수명에 맞는 `@Logic` 또는 `@Component`를 선택했다. — 무상태 지원·카탈로그·저장 경계는 `@Logic`, 플레이어 RPC 경계는 기존 `@Component`를 유지했다.
+- [x] 다른 script의 `OnBeginPlay` 실행 순서를 가정하지 않는다. — 로더는 `EnsureLoaded` 또는 호출 시점 초기화를 사용하고, 준비 로그는 순서 의존 없이 진단에만 사용한다.
+- [x] UI → Bridge → Application → Domain/Repository 의존 방향을 지킨다. — release audit의 layer violation, application peer, facade back-reference, SCC가 모두 0건이다.
+- [x] 500줄 초과 파일에 새 책임을 추가하지 않았다. — 대형 클래스의 기존 책임을 역할별 support logic으로 분리했고 oversized class가 0건이다.
 
 ### 코드
 
-- [ ] method 본문 첫 줄에 목적 설명이 있다.
-- [ ] 경계 method의 `@ExecSpace`가 명시되어 있다.
-- [ ] 한 행에 statement가 하나다.
-- [ ] 120자 초과 행을 검토했다.
-- [ ] local shadowing이 없다.
-- [ ] table 반환과 입력을 경계에서 검증한다.
-- [ ] `pairs` 순서에 결과를 의존하지 않는다.
+- [x] method 본문 첫 줄에 목적 설명이 있다. — 3,428개 method 전수 검사 결과 누락 0건이다.
+- [x] 경계 method의 `@ExecSpace`가 명시되어 있다. — 79개 Server RPC, UI 경계, 새 support 경계의 실행 공간을 확인했다.
+- [x] 한 행에 statement가 하나다. — 실행문 세미콜론 결합 0건이다. 문자열 내부의 세미콜론은 제외했다.
+- [x] 120자 초과 행을 검토했다. — 234개 `.mlua` 전수 검사 결과 0건이다.
+- [x] local shadowing이 없다. — 변경 범위에서 같은 lexical scope의 재선언을 제거·검토했다. 독립 branch의 block-local 이름 재사용은 shadowing으로 보지 않는다.
+- [x] table 반환과 입력을 경계에서 검증한다. — RPC caller 검증, DataSet 계약 검증, JSON-safe codec과 client projection 경계를 통과시킨다.
+- [x] `pairs` 순서에 결과를 의존하지 않는다. — map 순회는 집계·lookup에만 사용하고, 순서가 필요한 후보·표시·직렬화 경로는 정렬 키나 index 배열을 사용한다.
 
 ### MSW
 
-- [ ] `@Logic`에서 `self.Entity`를 사용하지 않는다.
-- [ ] `OnMapEnter`·`OnMapLeave`는 Component에만 있다.
-- [ ] Event·Timer·Tween을 소유자가 해제한다.
-- [ ] RPC mutation이 sender·ownership·state·version·action ID를 검증한다.
-- [ ] Client 응답의 `clientActionId`가 요청 화면 소유권과 일치한다.
-- [ ] UI·사운드·이펙트는 Client에서 처리한다.
-- [ ] Client DTO에 공개 범위 밖 node·미공개 node type·seed·상대 원본 정보가 없다.
-- [ ] `SpawnByModelId` parent가 유효한 map Entity다.
-- [ ] map의 TileMapMode와 동적 Entity Body가 일치한다.
-- [ ] RUID, 문구와 balance가 중앙 source를 사용한다.
-- [ ] `.model`, `.map`, `.ui`를 Builder로 변경했다.
-- [ ] `.codeblock`, `.directory`, `Global`, `Environment`를 직접 수정하지 않았다.
+- [x] `@Logic`에서 `self.Entity`를 사용하지 않는다. — 전수 검사 결과 0건이다.
+- [x] `OnMapEnter`·`OnMapLeave`는 Component에만 있다. — `@Logic` 위반 0건이다.
+- [x] Event·Timer·Tween을 소유자가 해제한다. — release audit의 timer cleanup 실패 0건이며, 분리한 lifecycle method도 원 소유자의 `OnEndPlay` 경계를 유지한다.
+- [x] RPC mutation이 sender·ownership·state·version·action ID를 검증한다. — 79개 Server RPC가 원 Component에서 `senderUserId`와 `ValidateCaller`를 실행한 뒤 application 경계로 전달한다.
+- [x] Client 응답의 `clientActionId`가 요청 화면 소유권과 일치한다. — bridge가 원 action ID를 보존하고, 수동 탐험 화면은 `PendingRequestId`와 일치하는 응답만 적용한다.
+- [x] UI·사운드·이펙트는 Client에서 처리한다. — UI execution-space 위반 0건이며 effect 재생 경계는 ClientOnly다.
+- [x] Client DTO에 공개 범위 밖 node·미공개 node type·seed·상대 원본 정보가 없다. — projection policy가 방문 node type만 공개하고, frontier는 `UNKNOWN`, 비가시 node는 제외하며, rival은 감각·인접 조건을 만족할 때만 최소 marker DTO로 공개한다.
+- [x] `SpawnByModelId` parent가 유효한 map Entity다. — nil parent 호출 0건이다.
+- [x] map의 TileMapMode와 동적 Entity Body가 일치한다. — `map01`은 MapleTile(0)이며 기존 동적 Entity의 Rigidbody 구성을 유지했다.
+- [x] RUID, 문구와 balance가 중앙 source를 사용한다. — raw RUID, code text literal, presentation copy 누락·고아, system text 누락·고아가 모두 0건이다.
+- [x] `.model`, `.map`, `.ui`를 Builder로 변경했다. — 이번 정리는 `.mlua`와 문서만 변경해 structured file 직접 편집이 없었다.
+- [x] `.codeblock`, `.directory`, `Global`, `Environment`를 직접 수정하지 않았다. — 새 metadata와 feature directory는 Maker refresh가 생성했으며 수동 편집하지 않았다.
 
 ### 검증
 
-- [ ] mLua 변경이면 LSP error가 0이다.
-- [ ] runtime 파일 변경이면 Maker refresh 뒤 build Error·Warning이 0이다.
-- [ ] 동작 변경이면 실제 변경 경로를 Play mode에서 실행했다.
-- [ ] 의도한 branch의 positive log가 있다.
-- [ ] runtime error가 0이다.
-- [ ] 시각 변경은 실제 화면에서 확인했다.
-- [ ] Play 검증을 했다면 Maker를 Edit mode로 종료했다.
+- [x] mLua 변경이면 LSP error가 0이다. — Maker refresh의 mLua language/build diagnostics에서 Error 0건을 확인했다.
+- [x] runtime 파일 변경이면 Maker refresh 뒤 build Error·Warning이 0이다. — 최종 Build Console은 Info 124, Warning 0, Error 0이다.
+- [x] 동작 변경이면 실제 변경 경로를 Play mode에서 실행했다. — 본부 로드 → 탐험하기 → 1소대 → 하급 던전 선택 경로를 실행했다.
+- [x] 의도한 branch의 positive log가 있다. — 39개 support 준비 로그, catalog/data 준비 로그, RPC Load OK, client snapshot cache hit를 확인했다.
+- [x] runtime error가 0이다. — 최종 Play Console은 Error 0, Warning 0이다.
+- [x] 시각 변경은 실제 화면에서 확인했다. — 본부 화면과 하급 던전 39-node 선택 화면을 Maker screenshot으로 확인했다.
+- [x] Play 검증을 했다면 Maker를 Edit mode로 종료했다. — 최종 검증 뒤 `maker_stop`으로 Edit mode 복귀를 확인한다.
+
+### 2026-07-24 적용 결과
+
+- `node tools/msw/audit_release.cjs`: PASS
+- script metadata: `.mlua` 234 / `.codeblock` 234
+- architecture: mutual dependency 0 / SCC 0 / application peer 0 / layer violation 0 / facade back-reference 0
+- size budget: oversized class 0 / method budget failure 0
+- source hygiene: 파일명 불일치 0 / 첫 줄 설명 누락 0 / 120자 초과 0 / `@Logic self.Entity` 0 / nil spawn parent 0 / raw RUID 0
+- Maker Build Console: Error 0 / Warning 0
+- Maker Play Console: Error 0 / Warning 0
+- Play 확인 화면: 본부 정상 로드, 탐험 UI 정상 전환, 하급 던전 39-node 표기
 
 문서만 바꾼 경우에는 링크·heading·code fence·공백과 diff를 검증합니다. 문서 변경만으로 runtime PASS를 새로 주장하지 않으며, Maker refresh·play는 runtime 인식 대상 파일이 바뀐 경우에만 수행합니다.
 

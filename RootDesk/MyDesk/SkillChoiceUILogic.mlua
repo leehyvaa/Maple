@@ -476,7 +476,9 @@ script SkillChoiceUILogic extends Logic
 		self.TitleText.Text = _PresentationCopyCatalogLogic:Text("ui.skillchoice.016")
 		if self.SkillStep == "SLOT" then
 			self.GuideText.Text = _PresentationCopyCatalogLogic:Text("ui.skillchoice.057")
-				.. self:DisplaySkillName(self.SelectedSkillId) .. _PresentationCopyCatalogLogic:Text("ui.skillchoice.058")
+				.. self:DisplaySkillName(self.SelectedSkillId)
+				.. _PresentationCopyCatalogLogic:Text("ui.skillchoice.058")
+				.. "\n" .. _PresentationCopyCatalogLogic:Text("ui.skillchoice.017")
 			self.GeneralButton.Entity.Enable = false
 			self.InheritedButton.Entity.Enable = true
 			self.RejectButton.Entity.Enable = false
@@ -486,18 +488,21 @@ script SkillChoiceUILogic extends Logic
 			for i, button in ipairs(slots) do
 				local unlocked = i <= self.UnlockedSlotCount
 				button.Entity.Enable = unlocked
-				button.Entity.TextGUIRendererComponent.Text = unlocked and self:SlotSkillLabel(i)
+				button.Entity.TextGUIRendererComponent.Text = unlocked and (self:SlotSkillLabel(i)
+					.. _PresentationCopyCatalogLogic:Text("ui.skillchoice.025"))
 					or (_PresentationCopyCatalogLogic:Text("ui.skillchoice.024") .. tostring(i)
 						.. _PresentationCopyCatalogLogic:Text("ui.skillchoice.026"))
 			end
 			self.SelectedText.Text = progress .. "  ·  " .. _PresentationCopyCatalogLogic:Text("ui.skillchoice.027")
-				.. self:DisplaySkillName(self.SelectedSkillId)
+				.. (self.SelectedSkillId ~= "" and self:DisplaySkillName(self.SelectedSkillId)
+					or _PresentationCopyCatalogLogic:Text("ui.skillchoice.028"))
 		else
 			local skillName = self:DisplaySkillName(self.SelectedSkillId)
 			self.GuideText.Text = self.SelectedSkillId ~= ""
 				and (_PresentationCopyCatalogLogic:Text("ui.skillchoice.061") .. skillName
-					.. _PresentationCopyCatalogLogic:Text("ui.skillchoice.062"))
-				or _PresentationCopyCatalogLogic:Text("ui.skillchoice.053")
+					.. _PresentationCopyCatalogLogic:Text("ui.skillchoice.062")
+					.. "\n" .. _PresentationCopyCatalogLogic:Text("ui.skillchoice.017"))
+				or _PresentationCopyCatalogLogic:Text("ui.skillchoice.017")
 			self.GeneralButton.Entity.Enable = self.SelectedSkillId ~= ""
 			self.InheritedButton.Entity.Enable = self.SelectedSkillId ~= ""
 			self.RejectButton.Entity.Enable = self:AreUnlockedSlotsFull() and queueCount > 0
@@ -513,9 +518,15 @@ script SkillChoiceUILogic extends Logic
 					or (_PresentationCopyCatalogLogic:Text("ui.skillchoice.024") .. tostring(i)
 						.. _PresentationCopyCatalogLogic:Text("ui.skillchoice.026"))
 			end
-			self.SelectedText.Text = self.SelectedSkillId ~= ""
-				and (progress .. "  ·  " .. _PresentationCopyCatalogLogic:Text("ui.skillchoice.064") .. skillName)
-				or (_PresentationCopyCatalogLogic:Text("ui.skillchoice.053"))
+			self.SelectedText.Text = _PresentationCopyCatalogLogic:Text("ui.skillchoice.018")
+				.. (#self.GeneralSkillIds > 0 and self:DisplaySkillName(self.GeneralSkillIds[1])
+					or _PresentationCopyCatalogLogic:Text("ui.skillchoice.019"))
+				.. "  ·  " .. _PresentationCopyCatalogLogic:Text("ui.skillchoice.020")
+				.. (self.InheritedSkillId ~= "" and self:DisplaySkillName(self.InheritedSkillId)
+					or _PresentationCopyCatalogLogic:Text("ui.skillchoice.021"))
+				.. (self.SelectedSkillId ~= "" and ("  ·  "
+					.. _PresentationCopyCatalogLogic:Text("ui.skillchoice.064") .. skillName)
+					or ("  ·  " .. _PresentationCopyCatalogLogic:Text("ui.skillchoice.028")))
 		end
 	end
 

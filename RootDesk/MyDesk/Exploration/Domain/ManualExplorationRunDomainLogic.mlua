@@ -93,7 +93,12 @@ script ManualExplorationRunDomainLogic extends Logic
 			end
 			local startNodeId = startNodes[index]
 			local partyMobility = _DungeonExplorationRulesLogic:GetPartyMobility(snapshots, "")
+			local displayName = index == 1 and _SystemTextCatalogLogic:Get("dungeon.my_squad")
+				or (sourceKind == "GENERATED"
+					and _SystemTextCatalogLogic:Format("dungeon.generated_squad_name", { index = index - 1 })
+					or _SystemTextCatalogLogic:Get("dungeon.rival_squad"))
 			parties[partyId] = { partyId = partyId, ownerKind = sourceKind, sourceKind = sourceKind,
+				displayName = displayName,
 				nodeId = startNodeId, lastNodeId = startNodeId,
 				state = "ACTIVE", supply = startingSupply, maxSupply = startingSupply,
 				mobility = partyMobility, actionGauge = gaugeReady,

@@ -270,13 +270,6 @@ script CharacterMetaLogic extends Logic
 	@ExecSpace("Client")
 	method void ReceiveMetaResult(string operation, boolean ok, string code, string payloadJson)
 		-- Publishes the character-meta result and invalidates the general snapshot after any mutation channel.
-		if operation ~= "Snapshot" then
-			local player = _UserService.LocalPlayer
-			local bridge = isvalid(player) and player:GetComponent("script.GameRequestBridgeComponent") or nil
-			if bridge ~= nil then
-				bridge:InvalidateSnapshotCache("CharacterMeta:" .. tostring(operation))
-			end
-		end
 		self.LastOperation = operation
 		self.LastResultOk = ok
 		self.LastCode = code

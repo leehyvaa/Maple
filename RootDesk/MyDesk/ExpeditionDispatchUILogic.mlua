@@ -125,121 +125,8 @@ script ExpeditionDispatchUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void OnBeginPlay()
-		-- Initializes expedition dispatch ui logic and its owned runtime resources.
-		self.ScreenRoot.Enable = false
-		self.Handlers = {}
-		self.MemberButtons = {}
-		self.MemberAvatarEntities = {}
-		self.MemberNameEntities = {}
-		self.MemberStateEntities = {}
-		self.RosterCharacters = {}
-		self.SelectedMemberIds = {}
-		local membersStepPath = "/ui/ExpeditionDispatchUI/ScreenRoot/Window/Content/MembersStep"
-		self.MembersStep = _EntityService:GetEntityByPath(membersStepPath)
-		self.SelectionTextEntity = _EntityService:GetEntityByPath(membersStepPath .. "/SelectionText")
-		self.ConfirmMembersEntity = _EntityService:GetEntityByPath(membersStepPath .. "/ConfirmMembersButton")
-		local detailPath = "/ui/ExpeditionDispatchUI/ScreenRoot/Window/Content/MembersStep/SelectedDetailPanel"
-		self.DetailAvatarEntity = _EntityService:GetEntityByPath(detailPath .. "/DetailAvatar")
-		self.DetailNameEntity = _EntityService:GetEntityByPath(detailPath .. "/NameLevelText")
-		self.DetailStatusEntity = _EntityService:GetEntityByPath(detailPath .. "/StatusText")
-		self.DetailStatsEntity = _EntityService:GetEntityByPath(detailPath .. "/StatsText")
-		self.DetailEquipmentEntity = _EntityService:GetEntityByPath(detailPath .. "/EquipmentText")
-		self.EquipmentChangeEntity = _EntityService:GetEntityByPath(detailPath .. "/EquipmentChangeButton")
-		if isvalid(self.DetailAvatarEntity) then
-			self.DetailAvatarEntity.Enable = false
-		end
-		self.Handlers.members = {}
-		for index = 1, 30 do
-			local path = "/ui/ExpeditionDispatchUI/ScreenRoot/Window/Content/MembersStep/MemberScroll/MemberButton"
-				.. string.format("%02d",
-				index)
-			local entity = _EntityService:GetEntityByPath(path)
-			if isvalid(entity) then
-				local memberIndex = index
-				self.MemberButtons[index] = entity
-				self.MemberAvatarEntities[index] = _EntityService:GetEntityByPath(path .. "/Avatar")
-				self.MemberNameEntities[index] = _EntityService:GetEntityByPath(path .. "/NameLevelText")
-				self.MemberStateEntities[index] = _EntityService:GetEntityByPath(path .. "/StateBadge")
-				if isvalid(self.MemberAvatarEntities[index]) then
-					self.MemberAvatarEntities[index].Enable = false
-				end
-				self.Handlers.members[index] = entity:ConnectEvent(ButtonClickEvent, function()
-					-- Toggles the expedition member captured for this slot.
-					self:ToggleMember(memberIndex)
-				end)
-			end
-		end
-		log("DE-DISPATCH UI_READY rosterButtons=" .. tostring(#self.MemberButtons) .. " steps=4")
-		self.Handlers.close = self.CloseButton.Entity:ConnectEvent(ButtonClickEvent, self.Close)
-		self.Handlers.back = self.BackButton.Entity:ConnectEvent(ButtonClickEvent, self.Back)
-		self.Handlers.lower = self.LowerButton.Entity:ConnectEvent(ButtonClickEvent, function()
-			-- Selects the exploration grade assigned to this button.
-			self:SelectGrade("LOWER")
-		end)
-		self.Handlers.intermediate = self.IntermediateButton.Entity:ConnectEvent(ButtonClickEvent,
-			function()
-				-- Invokes SelectGrade with the value captured for this button.
-				self:SelectGrade("INTERMEDIATE")
-			end)
-		self.Handlers.upper = self.UpperButton.Entity:ConnectEvent(ButtonClickEvent, function()
-			-- Selects the exploration grade assigned to this button.
-			self:SelectGrade("UPPER")
-		end)
-		self.Handlers.highest = self.HighestButton.Entity:ConnectEvent(ButtonClickEvent,
-			function()
-				-- Invokes SelectGrade with the value captured for this button.
-				self:SelectGrade("HIGHEST")
-			end)
-		self.Handlers.dungeon1 = self.Dungeon1Button.Entity:ConnectEvent(ButtonClickEvent,
-			function()
-				-- Invokes SelectDungeon with the value captured for this button.
-				self:SelectDungeon(1)
-			end)
-		self.Handlers.dungeon2 = self.Dungeon2Button.Entity:ConnectEvent(ButtonClickEvent,
-			function()
-				-- Invokes SelectDungeon with the value captured for this button.
-				self:SelectDungeon(2)
-			end)
-		self.Handlers.dungeon3 = self.Dungeon3Button.Entity:ConnectEvent(ButtonClickEvent,
-			function()
-				-- Invokes SelectDungeon with the value captured for this button.
-				self:SelectDungeon(3)
-			end)
-		self.Handlers.squad1 = self.Squad1Button.Entity:ConnectEvent(ButtonClickEvent, function()
-			-- Selects the expedition squad assigned to this button.
-			self:SelectSquad(1)
-		end)
-		self.Handlers.squad2 = self.Squad2Button.Entity:ConnectEvent(ButtonClickEvent, function()
-			-- Selects the expedition squad assigned to this button.
-			self:SelectSquad(2)
-		end)
-		self.Handlers.squad3 = self.Squad3Button.Entity:ConnectEvent(ButtonClickEvent, function()
-			-- Selects the expedition squad assigned to this button.
-			self:SelectSquad(3)
-		end)
-		self.Handlers.formation1 = self.Formation1Button.Entity:ConnectEvent(ButtonClickEvent,
-			function()
-				-- Invokes OpenFormation with the value captured for this button.
-				self:OpenFormation(1)
-			end)
-		self.Handlers.formation2 = self.Formation2Button.Entity:ConnectEvent(ButtonClickEvent,
-			function()
-				-- Invokes OpenFormation with the value captured for this button.
-				self:OpenFormation(2)
-			end)
-		self.Handlers.formation3 = self.Formation3Button.Entity:ConnectEvent(ButtonClickEvent,
-			function()
-				-- Invokes OpenFormation with the value captured for this button.
-				self:OpenFormation(3)
-			end)
-		self.Handlers.manual = self.ManualButton.Entity:ConnectEvent(ButtonClickEvent, self.StartManual)
-		self.Handlers.auto = self.AutoButton.Entity:ConnectEvent(ButtonClickEvent, self.StartAuto)
-		if isvalid(self.ConfirmMembersEntity) then
-			self.Handlers.confirmMembers = self.ConfirmMembersEntity:ConnectEvent(ButtonClickEvent, self.ConfirmMembers)
-		end
-		if isvalid(self.EquipmentChangeEntity) then
-			self.Handlers.equipmentChange = self.EquipmentChangeEntity:ConnectEvent(ButtonClickEvent, self.OpenEquipmentChange)
-		end
+		-- Delegates OnBeginPlay while this class preserves its public compatibility boundary.
+		_ExpeditionDispatchLifecycleSupportLogic:SupportOnBeginPlay(self)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -254,52 +141,8 @@ script ExpeditionDispatchUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void Open()
-		-- Opens the dispatch flow and keeps visible automatic-job countdowns live.
-		self.SessionActive = true
-		self.ScreenRoot.Enable = true
-		self.SelectedSquadId = ""
-		self.SelectedDungeon = nil
-		self.SelectedMemberIds = {}
-		self.SelectedDetailCharacterId = ""
-		self.SelectedGrade = ""
-		self.VisibleDungeons = nil
-		self.DungeonPage = 1
-		self.AwaitingInitialLoad = true
-		self.AwaitingSetSquad = false
-		self.AwaitingRefreshLoad = false
-		self.AvatarWarmSerial += 1
-		self.DetailAvatarSerial += 1
-		if isvalid(self.DetailAvatarEntity) then
-			self.DetailAvatarEntity.Enable = false
-		end
-		self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.dispatch.001")
-		self:SetStep("SQUADS")
-		if self.AutoCountdownTimerId > 0 then
-			_TimerService:ClearTimer(self.AutoCountdownTimerId)
-		end
-		self.AutoCountdownTimerId = _TimerService:SetTimerRepeat(function()
-			if not self.SessionActive or self.CurrentStep ~= "SQUADS" or self.Snapshot == nil then
-				return
-			end
-			local nowUtcMs = DateTime.UtcNow.Elapsed
-			for key, job in pairs(self.Snapshot.pendingJobs or {}) do
-				if key ~= "schemaVersion" and job.jobType == "AUTO_EXPLORATION"
-					and job.state == "DISPATCHED" and nowUtcMs >= (job.completeAtUtcMs or 0) then
-					job.state = "CLAIMABLE"
-				end
-			end
-			self:RenderSquadOverview()
-		end, 1.0)
-		local bridge = self:GetBridge()
-		if bridge ~= nil then
-			bridge:RequestLoadCached("squad-overview-" .. _UtilLogic:NewGuid(), false)
-		else
-			self.AwaitingInitialLoad = false
-			self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.dispatch.002")
-		end
-		local squadRules = self.Snapshot ~= nil and self.Snapshot.squadRules or nil
-		log("DE-DUNGEON-UI OPEN flow=SQUADS-DUNGEON-MEMBERS-MODE maxSquads="
-			.. tostring(squadRules ~= nil and (squadRules.regularSquadCount or 0) or 0))
+		-- Delegates Open while this class preserves its public compatibility boundary.
+		_ExpeditionDispatchLifecycleSupportLogic:SupportOpen(self)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -369,7 +212,15 @@ script ExpeditionDispatchUILogic extends Logic
 		local totalSeconds = math.ceil(remain / 1000)
 		local minutes = math.floor(totalSeconds / 60)
 		local seconds = totalSeconds % 60
-		return string.format("%02d:%02d", minutes, seconds)
+		if totalSeconds == 0 then
+			return _PresentationCopyCatalogLogic:Text("ui.dispatch.003")
+		end
+		if seconds == 0 then
+			return _PresentationCopyCatalogLogic:Text("ui.dispatch.004") .. tostring(minutes)
+				.. _PresentationCopyCatalogLogic:Text("ui.dispatch.005")
+		end
+		return _PresentationCopyCatalogLogic:Text("ui.dispatch.004")
+			.. string.format("%02d:%02d", minutes, seconds)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -399,46 +250,8 @@ script ExpeditionDispatchUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void RenderSquadOverview()
-		-- Updates client presentation state for render squad overview.
-		local manual = self:GetManualRun()
-		self.ManualOccupied = manual ~= nil
-		self.ManualSquadId = manual ~= nil and (manual.squadId or self.Snapshot.activeSquadId) or ""
-		local squadButtons = { self.Squad1Button, self.Squad2Button, self.Squad3Button }
-		local formationButtons = { self.Formation1Button, self.Formation2Button, self.Formation3Button }
-		for index, button in ipairs(squadButtons) do
-			local squad = self:GetSquad(index)
-			local formation = formationButtons[index]
-			button.Entity.Enable = squad ~= nil
-			formation.Entity.Enable = false
-			if squad ~= nil then
-				local status = _PresentationCopyCatalogLogic:Text("ui.dispatch.009")
-				local lockReason = self:GetSquadJobLockReason(squad)
-				if self.ManualSquadId == squad.squadId then
-					status = _PresentationCopyCatalogLogic:Text("ui.dispatch.010")
-				elseif self:FindAutoJob(squad.squadId) ~= nil then
-					local job = self:FindAutoJob(squad.squadId)
-					if job.state == "SETTLEMENT" then
-						status = "탐험 완료! 성과를 확인하세요"
-					elseif job.state == "CLAIMABLE" then
-						status = "탐험 완료! 관람을 시작하세요"
-					else
-						status = _PresentationCopyCatalogLogic:Text("ui.dispatch.011") .. self:FormatRemain(job.completeAtUtcMs)
-					end
-				elseif lockReason ~= "" then
-					status = _PresentationCopyCatalogLogic:Text("ui.dispatch.012")
-				end
-				self:SetButtonText(button,
-					tostring(index)
-						.. _PresentationCopyCatalogLogic:Text("ui.dispatch.013")
-						.. status
-						.. "\n"
-						.. self:MemberSummary(squad))
-			end
-		end
-		self.DetailText.Text = _PresentationCopyCatalogLogic:Text("ui.dispatch.014")
-		self.StatusText.Text = self.ManualOccupied
-			and _PresentationCopyCatalogLogic:Text("ui.dispatch.015")
-			or _PresentationCopyCatalogLogic:Text("ui.dispatch.016")
+		-- Delegates RenderSquadOverview while this class preserves its public compatibility boundary.
+		_ExpeditionDispatchLifecycleSupportLogic:SupportRenderSquadOverview(self)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -499,52 +312,8 @@ script ExpeditionDispatchUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void SelectGrade(string grade)
-		-- Updates client presentation state for select grade.
-		if self.CatalogByGrade == nil or self.CatalogByGrade[grade] == nil then
-			return
-		end
-		local changedGrade = self.SelectedGrade ~= grade or self.VisibleDungeons == nil
-		self.SelectedGrade = grade
-		local bucket = self.CatalogByGrade[grade]
-		local dungeonButtons = { self.Dungeon1Button, self.Dungeon2Button, self.Dungeon3Button }
-		local pageSize = #dungeonButtons
-		self.DungeonPageCount = math.max(1, math.ceil(#bucket / pageSize))
-		if changedGrade then
-			self.DungeonPage = 1
-		else
-			self.DungeonPage = (self.DungeonPage % self.DungeonPageCount) + 1
-		end
-		self.VisibleDungeons = {}
-		local firstIndex = (self.DungeonPage - 1) * pageSize + 1
-		for index = firstIndex, math.min(#bucket, firstIndex + pageSize - 1) do
-			table.insert(self.VisibleDungeons, bucket[index])
-		end
-		self.SelectedDungeon = nil
-		local pageSuffix = " " .. tostring(self.DungeonPage) .. "/" .. tostring(self.DungeonPageCount)
-		self:SetButtonText(self.LowerButton,
-			grade == "LOWER"
-				and (_PresentationCopyCatalogLogic:Text("ui.dispatch.018")
-				.. pageSuffix)
-				or _PresentationCopyCatalogLogic:Text("ui.dispatch.019"))
-		self:SetButtonText(self.IntermediateButton,
-			grade == "INTERMEDIATE"
-				and (_PresentationCopyCatalogLogic:Text("ui.dispatch.020")
-				.. pageSuffix)
-				or _PresentationCopyCatalogLogic:Text("ui.dispatch.021"))
-		self:SetButtonText(self.UpperButton,
-			grade == "UPPER"
-				and (_PresentationCopyCatalogLogic:Text("ui.dispatch.022")
-				.. pageSuffix)
-				or _PresentationCopyCatalogLogic:Text("ui.dispatch.023"))
-		self:SetButtonText(self.HighestButton,
-			grade == "HIGHEST"
-				and (_PresentationCopyCatalogLogic:Text("ui.dispatch.024")
-				.. pageSuffix)
-				or _PresentationCopyCatalogLogic:Text("ui.dispatch.025"))
-		for index, button in ipairs(dungeonButtons) do
-			self:RenderDungeonButton(button, index)
-		end
-		self.DetailText.Text = _PresentationCopyCatalogLogic:Text("ui.dispatch.026")
+		-- Delegates SelectGrade while this class preserves its public compatibility boundary.
+		_ExpeditionDispatchLifecycleSupportLogic:SupportSelectGrade(self, grade)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -997,52 +766,8 @@ script ExpeditionDispatchUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void OnEndPlay()
-		-- Releases timers and all UI event handlers owned by this screen.
-		self.SessionActive = false
-		if self.AvatarRevealTimerId > 0 then
-			_TimerService:ClearTimer(self.AvatarRevealTimerId)
-		end
-		if self.DetailAvatarTimerId > 0 then
-			_TimerService:ClearTimer(self.DetailAvatarTimerId)
-		end
-		if self.AutoCountdownTimerId > 0 then
-			_TimerService:ClearTimer(self.AutoCountdownTimerId)
-		end
-		self.AvatarRevealTimerId = 0
-		self.DetailAvatarTimerId = 0
-		self.AutoCountdownTimerId = 0
-		if self.Handlers == nil then
-			return
-		end
-		self.CloseButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.close)
-		self.BackButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.back)
-		self.LowerButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.lower)
-		self.IntermediateButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.intermediate)
-		self.UpperButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.upper)
-		self.HighestButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.highest)
-		self.Dungeon1Button.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.dungeon1)
-		self.Dungeon2Button.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.dungeon2)
-		self.Dungeon3Button.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.dungeon3)
-		self.Squad1Button.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.squad1)
-		self.Squad2Button.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.squad2)
-		self.Squad3Button.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.squad3)
-		self.Formation1Button.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.formation1)
-		self.Formation2Button.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.formation2)
-		self.Formation3Button.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.formation3)
-		self.ManualButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.manual)
-		self.AutoButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.auto)
-		for index, entity in pairs(self.MemberButtons or {}) do
-			if isvalid(entity) and self.Handlers.members ~= nil and self.Handlers.members[index] ~= nil then
-				entity:DisconnectEvent(ButtonClickEvent, self.Handlers.members[index])
-			end
-		end
-		if isvalid(self.ConfirmMembersEntity) and self.Handlers.confirmMembers ~= nil then
-			self.ConfirmMembersEntity:DisconnectEvent(ButtonClickEvent, self.Handlers.confirmMembers)
-		end
-		if isvalid(self.EquipmentChangeEntity) and self.Handlers.equipmentChange ~= nil then
-			self.EquipmentChangeEntity:DisconnectEvent(ButtonClickEvent, self.Handlers.equipmentChange)
-		end
-		self.Handlers = nil
+		-- Delegates OnEndPlay while this class preserves its public compatibility boundary.
+		_ExpeditionDispatchLifecycleSupportLogic:SupportOnEndPlay(self)
 	end
 
 	@ExecSpace("ClientOnly")

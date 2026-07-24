@@ -36,6 +36,45 @@ script PersistencePayloadCodecLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method any CopyJsonSafe(any value)
+		-- Removes engine-only and empty branches before data crosses a JSON persistence boundary.
+		local valueType = type(value)
+		if valueType == "string" or valueType == "number" or valueType == "boolean" then
+			return value
+		end
+		if valueType ~= "table" then
+			return nil
+		end
+		local result = {}
+		local count = 0
+		local hasNumericKey = false
+		for key, _ in pairs(value) do
+			if type(key) == "number" then
+				hasNumericKey = true
+				break
+			end
+		end
+		if hasNumericKey then
+			for index = 1, #value do
+				local safeChild = self:CopyJsonSafe(value[index])
+				if safeChild ~= nil then
+					table.insert(result, safeChild)
+					count += 1
+				end
+			end
+			return count > 0 and result or nil
+		end
+		for key, child in pairs(value) do
+			local safeChild = type(key) == "string" and self:CopyJsonSafe(child) or nil
+			if safeChild ~= nil then
+				result[key] = safeChild
+				count += 1
+			end
+		end
+		return count > 0 and result or nil
+	end
+
+	@ExecSpace("ServerOnly")
 	method table EncodePayload(string raw, table descriptor)
 		-- Builds payload from validated input without changing authority.
 		if raw == nil or raw == "" or descriptor == nil then

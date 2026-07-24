@@ -106,52 +106,13 @@ script DungeonExplorationRulesLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method number GetPartyExplorationModifier(table snapshots, string operationId, string themeId, string targetId)
-		-- Equipment and passive skills share the same immutable snapshot bucket. Resolve
-		-- HIGHEST_ONLY and party caps across the full party here, after theme/target filters.
-		local total = 0
-		local highestOnly = nil
-		local positiveCap = nil
-		local negativeCap = nil
-		for _, snapshot in ipairs(snapshots or {}) do
-			local bucket = (snapshot.explorationModifiers or {})[operationId]
-			if type(bucket) == "number" then
-				total += bucket
-			elseif type(bucket) == "table" then
-				local effects = bucket.effects or {}
-				if #effects == 0 then
-					total += bucket.total or 0
-				else
-					for _, effect in ipairs(effects) do
-						if self:ExplorationEffectMatches(effect, themeId, targetId) then
-							local value = effect.value_pp ~= nil and effect.value_pp or (effect.value or 0)
-							if effect.stacking == "HIGHEST_ONLY" then
-								if highestOnly == nil or value > highestOnly then
-									highestOnly = value
-								end
-							else
-								total += value
-							end
-							local cap = effect.party_cap_pp ~= nil and effect.party_cap_pp or effect.party_cap
-							if cap ~= nil and cap >= 0 then
-								positiveCap = positiveCap == nil and cap or math.min(positiveCap, cap)
-							elseif cap ~= nil then
-								negativeCap = negativeCap == nil and cap or math.max(negativeCap, cap)
-							end
-						end
-					end
-				end
-			end
-		end
-		if highestOnly ~= nil then
-			total += highestOnly
-		end
-		if positiveCap ~= nil then
-			total = math.min(total, positiveCap)
-		end
-		if negativeCap ~= nil then
-			total = math.max(total, negativeCap)
-		end
-		return total
+		-- Delegates GetPartyExplorationModifier while this class preserves its public compatibility boundary.
+		return _DungeonExplorationRulesSupportLogic:SupportGetPartyExplorationModifier(
+			self,
+			snapshots,
+			operationId,
+			themeId,
+			targetId)
 	end
 
 	@ExecSpace("ServerOnly")
@@ -366,74 +327,14 @@ script DungeonExplorationRulesLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method void ApplyPartyHpDeltaBp(table party, integer deltaBp)
-		-- Keep the compact per-member HP map authoritative so the next headless battle starts
-		-- from the HP left by travel, traps, exhaustion, and rest instead of healing to full.
-		local memberTotalBp = 0
-		local memberCount = 0
-		if party.memberHpBp ~= nil then
-			for characterId, hpBp in pairs(party.memberHpBp) do
-				if characterId ~= "schemaVersion" and type(hpBp) == "number" then
-					local nextBp = self:ClampInteger(math.floor(hpBp + deltaBp), 0, self:BasisPoints())
-					party.memberHpBp[characterId] = nextBp
-					memberTotalBp += nextBp
-					memberCount += 1
-				end
-			end
-		end
-		if memberCount > 0 then
-			party.hpPercent = math.floor(memberTotalBp / memberCount) / self:BasisPointsPerPercent()
-		elseif party.hpPercent ~= nil then
-			party.hpPercent = math.max(0,
-			math.min(self:PercentFull(), party.hpPercent + deltaBp / self:BasisPointsPerPercent()))
-		end
-		for _, memberState in ipairs(party.memberStates or {}) do
-			local maximum = math.max(1, memberState.maxHp or 1)
-			local delta = 0
-			if deltaBp < 0 then
-				delta = -math.ceil(maximum * (0 - deltaBp) / self:BasisPoints())
-			else
-				delta = math.floor(maximum * deltaBp / self:BasisPoints())
-			end
-			memberState.hp = math.max(0, math.min(maximum, (memberState.hp or maximum) + delta))
-		end
+		-- Delegates ApplyPartyHpDeltaBp while this class preserves its public compatibility boundary.
+		_DungeonExplorationRulesSupportLogic:SupportApplyPartyHpDeltaBp(self, party, deltaBp)
 	end
 
 	@ExecSpace("ServerOnly")
 	method void ApplyThemeAction(table party, string themeId, string action)
-		-- Performs apply theme action within the script's declared authority.
-		local rules = self:GetThemeRules(themeId)
-		local normalizedAction = string.upper(action or "")
-		local actionPolicy = _ExplorationRuleCatalogLogic:GetAction(normalizedAction)
-		party.themeRules = rules
-		party.themeAmbushBonusBp = rules.ambushBonusBp
-		party.themeGuardedAmbushBonusBp = rules.guardedAmbushBonusBp
-		party.themeTraceBonusTurns = rules.traceBonusTurns
-		party.gimmickDifficultyBp = rules.gimmickDifficultyBp
-		party.failedGimmickRewardQualityBp = rules.failedGimmickRewardQualityBp
-		party.lastThemeAction = normalizedAction
-		if self:IsActionConsumption(normalizedAction) and rules.actionMaxHpDamageBp > 0 then
-			local environmentRate = self:GetPartyExplorationModifier(party.snapshots or {},
-				"ENVIRONMENT_DAMAGE_RATE",
-				themeId,
-				normalizedAction)
-			local adjustedDamageBp = math.max(0, math.floor(rules.actionMaxHpDamageBp * math.max(0, 1 + environmentRate)))
-			self:ApplyPartyHpDeltaBp(party, 0 - adjustedDamageBp)
-		end
-		if actionPolicy.themeEffect == "POST_COMBAT_SUPPLY" and rules.postCombatSupplyCost > 0 then
-			local postCombatFlat = self:GetPartyExplorationModifier(party.snapshots or {},
-				"POST_COMBAT_SUPPLY_FLAT",
-				themeId,
-				"COMBAT_END")
-			party.supply = math.max(0,
-				(party.supply or 0) - math.max(0,
-				rules.postCombatSupplyCost + math.floor(postCombatFlat)))
-		elseif actionPolicy.themeEffect == "REST_HEAL" then
-			self:ApplyPartyHpDeltaBp(party, self:GetThemeRestHealingBp(themeId, normalizedAction))
-		elseif actionPolicy.themeEffect == "REWARD_QUALITY" then
-			party.rewardQualityBp = math.min(party.rewardQualityBp or self:BasisPoints(), rules.failedGimmickRewardQualityBp)
-		elseif actionPolicy.themeEffect == "TRACE_DURATION" then
-			party.traceDuration = math.max(0, (party.traceDuration or 0) + rules.traceBonusTurns)
-		end
+		-- Delegates ApplyThemeAction while this class preserves its public compatibility boundary.
+		_DungeonExplorationRulesSupportLogic:SupportApplyThemeAction(self, party, themeId, action)
 	end
 
 	@ExecSpace("ServerOnly")
@@ -475,83 +376,14 @@ script DungeonExplorationRulesLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table BuildWeeklyMutation(integer seed, string dungeonId)
-		-- The caller supplies the server week key as seed. The result is immutable for that week and dungeon.
-		local state = self:HashDeterministic(seed, dungeonId or "")
-		local minimumCount = _ExplorationRuleCatalogLogic:GetInteger("WEEKLY_MODIFIER_MIN_COUNT")
-		local maximumCount = _ExplorationRuleCatalogLogic:GetInteger("WEEKLY_MODIFIER_MAX_COUNT")
-		local count = minimumCount + (state % (maximumCount - minimumCount + 1))
-		local pool = _ExplorationRuleCatalogLogic:GetWeeklyModifiers()
-		local selected = {}
-		local names = {}
-		local result = { schemaVersion = 1, periodKey = seed, dungeonId = dungeonId or "", modifiers = selected,
-			startingSupply = _ExplorationRuleCatalogLogic:GetInteger("WEEKLY_DEFAULT_STARTING_SUPPLY"),
-			trapDamageBp = _ExplorationRuleCatalogLogic:GetInteger("WEEKLY_DEFAULT_TRAP_DAMAGE_BP"),
-			monsterAttackIncreased = false,
-			monsterRewardIncreased = false, closureAccelerated = false, restHealingReduced = false }
-		for index = 1, count do
-			state = self:NextDeterministic(state, index)
-			local selectedIndex = 1 + (state % #pool)
-			local modifier = table.remove(pool, selectedIndex)
-			table.insert(selected, modifier)
-			table.insert(names, modifier.displayName)
-			if modifier.startingSupply ~= nil then
-				result.startingSupply = modifier.startingSupply
-			end
-			if modifier.trapDamageBp ~= nil then
-				result.trapDamageBp = modifier.trapDamageBp
-			end
-			if modifier.monsterAttackIncreased == true then
-				result.monsterAttackIncreased = true
-			end
-			if modifier.monsterRewardIncreased == true then
-				result.monsterRewardIncreased = true
-			end
-			if modifier.closureAccelerated == true then
-				result.closureAccelerated = true
-			end
-			if modifier.restHealingReduced == true then
-				result.restHealingReduced = true
-			end
-		end
-		result.modifierCount = #selected
-		result.id = "WM-" .. tostring(self:HashDeterministic(seed, (dungeonId or "") .. ":WEEKLY"))
-		result.weeklyModifierId = result.id
-		result.displayName = table.concat(names, " / ")
-		return result
+		-- Delegates BuildWeeklyMutation while this class preserves its public compatibility boundary.
+		return _DungeonExplorationRulesSupportLogic:SupportBuildWeeklyMutation(self, seed, dungeonId)
 	end
 
 	@ExecSpace("ServerOnly")
 	method integer CountHiddenBossTriggerNodes(table run)
-		-- Returns hidden boss trigger nodes for the current caller.
-		local hidden = run.environment ~= nil and run.environment.hiddenBoss or nil
-		local candidates = nil
-		if hidden ~= nil then
-			candidates = hidden.triggerNodes or hidden.triggeredEventNodes
-		end
-		if candidates == nil then
-			candidates = run.hiddenBossTriggerNodes or run.hiddenBossTriggers or {}
-		end
-		local unique = {}
-		for key, value in pairs(candidates or {}) do
-			if key ~= "schemaVersion" then
-				local nodeId = ""
-				if type(key) == "number" then
-					nodeId = tostring(value)
-				elseif value == true then
-					nodeId = tostring(key)
-				elseif type(value) == "string" then
-					nodeId = value
-				end
-				if nodeId ~= "" then
-					unique[nodeId] = true
-				end
-			end
-		end
-		local count = 0
-		for _, _ in pairs(unique) do
-			count += 1
-		end
-		return count
+		-- Delegates CountHiddenBossTriggerNodes while this class preserves its public compatibility boundary.
+		return _DungeonExplorationRulesSupportLogic:SupportCountHiddenBossTriggerNodes(self, run)
 	end
 
 	@ExecSpace("ServerOnly")
@@ -727,59 +559,17 @@ script DungeonExplorationRulesLogic extends Logic
 		string grade,
 		string themeId,
 		integer reportedClientScore)
-		-- Verifies manual and automatic inputs through the same stat-aware authoritative envelope.
-		local kind = string.upper(miniGameKind or "")
-		local miniGameRule = _ExplorationRuleCatalogLogic:GetMiniGame(kind)
-		-- Ruins difficulty belongs to traps, locks, puzzles, and magic devices. A plain ore vein
-		-- keeps its grade requirement even when the surrounding dungeon uses the ruins theme.
-		local requiredThemeId = miniGameRule.appliesThemeDifficulty and themeId or ""
-		local requiredStat = self:GetExplorationRequiredStat(grade, "NORMAL", requiredThemeId)
-		local senseIsPrimary = miniGameRule.senseIsPrimary
-		local primaryStat = self:GetMiniGamePrimaryStat(snapshots, kind)
-		local senseValue = self:GetMiniGameSenseValue(snapshots)
-		local senseIsRelevant = miniGameRule.senseRelevant
-		local senseModifierBp = senseIsRelevant and self:GetMiniGameSenseModifierBp(snapshots,
-			requiredStat,
-			senseIsPrimary) or 0
-		local checkTarget = miniGameRule.checkTarget
-		local equipmentCheckBp = self:PercentagePointsToBasisPoints(
-			self:GetPartyExplorationModifier(snapshots, "EXPLORATION_CHECK_RATE", themeId, checkTarget))
-		local successChanceBp = self:ClampInteger(_ExplorationRuleCatalogLogic:GetInteger("CHECK_SUCCESS_BASE_BP")
-			+ (primaryStat - requiredStat) * _ExplorationRuleCatalogLogic:GetInteger("CHECK_SUCCESS_PER_STAT_BP")
-			+ senseModifierBp + equipmentCheckBp,
-			_ExplorationRuleCatalogLogic:GetInteger("CHECK_SUCCESS_MIN_BP"),
-			_ExplorationRuleCatalogLogic:GetInteger("CHECK_SUCCESS_MAX_BP"))
-		local roll = 1 + (self:HashDeterministic(seed
-			+ turn * _ExplorationRuleCatalogLogic:GetInteger("DETERMINISTIC_TURN_SALT"),
-			"MINIGAME:" .. tostring(nodeId) .. ":" .. kind)
-			% _ExplorationRuleCatalogLogic:GetInteger("MINIGAME_ROLL_SIDES"))
-		-- Manual outcome is driven by the submitted interaction score. Stats alter the safe
-		-- window/required accuracy; they do not replace player input with a server dice roll.
-		-- Automatic exploration submits its deterministic simulated score through the same
-		-- envelope, preserving one authoritative result path.
-		local inputThreshold = self:ClampInteger(_ExplorationRuleCatalogLogic:GetInteger("MINIGAME_INPUT_BASE")
-			- (primaryStat - requiredStat) * _ExplorationRuleCatalogLogic:GetInteger("MINIGAME_INPUT_PER_STAT")
-			- math.floor(senseModifierBp / self:BasisPointsPerPercent())
-			- math.floor(equipmentCheckBp / self:BasisPointsPerPercent()),
-			_ExplorationRuleCatalogLogic:GetInteger("MINIGAME_INPUT_MIN"),
-			_ExplorationRuleCatalogLogic:GetInteger("MINIGAME_INPUT_MAX"))
-		local verifiedScore = self:ClampInteger(reportedClientScore,
-			_ExplorationRuleCatalogLogic:GetInteger("MINIGAME_SCORE_MIN"),
-			_ExplorationRuleCatalogLogic:GetInteger("MINIGAME_SCORE_MAX"))
-		local success = verifiedScore >= inputThreshold
-		local majorFail = not success and roll == _ExplorationRuleCatalogLogic:GetInteger("MAJOR_FAIL_ROLL")
-		local serverBaseScore = inputThreshold
-		local scoreFloor = inputThreshold
-		local scoreCeiling = _ExplorationRuleCatalogLogic:GetInteger("MINIGAME_SCORE_MAX")
-		return { schemaVersion = 1, kind = kind, nodeId = nodeId, primaryStat = primaryStat,
-			senseValue = senseValue, requiredStat = requiredStat, senseModifierBp = senseModifierBp,
-			equipmentCheckBp = equipmentCheckBp, checkTarget = checkTarget,
-			successChanceBp = successChanceBp, roll = roll, success = success, majorFail = majorFail,
-			reportedClientScore = self:ClampInteger(reportedClientScore,
-				_ExplorationRuleCatalogLogic:GetInteger("MINIGAME_SCORE_MIN"),
-				_ExplorationRuleCatalogLogic:GetInteger("MINIGAME_SCORE_MAX")), serverBaseScore = serverBaseScore,
-			scoreFloor = scoreFloor, scoreCeiling = scoreCeiling, verifiedScore = verifiedScore,
-			inputDriven = true, inputThreshold = inputThreshold }
+		-- Delegates ResolveMiniGameEnvelope while this class preserves its public compatibility boundary.
+		return _DungeonExplorationRulesSupportLogic:SupportResolveMiniGameEnvelope(
+			self,
+			seed,
+			turn,
+			nodeId,
+			miniGameKind,
+			snapshots,
+			grade,
+			themeId,
+			reportedClientScore)
 	end
 
 	@ExecSpace("ServerOnly")

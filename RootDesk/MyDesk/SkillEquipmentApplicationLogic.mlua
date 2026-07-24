@@ -337,7 +337,6 @@ script SkillEquipmentApplicationLogic extends Logic
 	method table EquipmentResult(Entity owner, table result, string characterId)
 		-- Equip/Unequip clients reload via RequestLoadCached; omit combat snapshot from the
 		-- RPC envelope so empty Lua tables inside bonuses cannot trip LEA-3001 JSON encode.
-		local bridge = owner:GetComponent("script.GameRequestBridgeComponent")
 		local payload = {
 			ok = result.ok == true,
 			code = result.code or "",
@@ -348,7 +347,7 @@ script SkillEquipmentApplicationLogic extends Logic
 		return {
 			ok = result.ok,
 			code = result.code,
-			payloadJson = bridge ~= nil and bridge:EncodeJsonSafe(payload) or _HttpService:JSONEncode(payload),
+			payloadJson = _HttpService:JSONEncode(payload),
 			version = result.version or 0
 		}
 	end
