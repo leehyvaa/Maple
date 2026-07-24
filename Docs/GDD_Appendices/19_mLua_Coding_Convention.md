@@ -139,12 +139,19 @@ RootDesk/MyDesk/
 - 이동 후 Maker `refresh`로 `.codeblock`과 `.directory`를 재생성합니다.
 - `.model`, `.map`, `.ui`의 script typename과 Entity binding을 다시 확인합니다.
 
-2026-07-24에 먼저 수동 탐험 묶음으로 이동 절차를 검증한 뒤, 나머지 루트 mLua 184개를 기능별로 배치 이동했습니다. Maker가 기존 위치의 `.codeblock`을 제거하고 새 위치에 동일 typename의 metadata를 재생성한 결과는 다음과 같습니다.
+2026-07-24에 수동 탐험 묶음으로 이동 절차를 먼저 검증한 뒤, 당시 루트에 있던 mLua 233개와
+`Mislocated Entries`의 mLua 1개를 기능별 폴더로 이동했습니다. Alliance 9개가 `Reimport All` 뒤 루트로
+되돌아온 사례에서는 해당 `.mlua`만 다시 `Alliance/`로 이동하고 Maker `refresh`가 양쪽
+`.codeblock`을 정리·재생성하도록 했습니다. 이후 Character·Dungeon 등 일부 script가 다시 루트에
+보이는 제보를 재점검했으나, 실제 LocalWorkspace에는 루트 `.mlua`와 `.codeblock`이 모두 0개였고
+234쌍이 이미 기능 폴더에 있었습니다. 이 경우에는 파일을 중복 이동하지 않고 Maker `refresh`로
+Workspace tree cache만 동기화했습니다. 최종 결과는 다음과 같습니다.
 
-- `RootDesk/MyDesk/*.mlua`: 184개 → 0개
+- `RootDesk/MyDesk/*.mlua`: 233개 → 0개
 - 전체 `.mlua` / `.codeblock`: 234 / 234
 - 누락·고아 metadata: 0건
 - 중복 파일명·파일명/script명 불일치: 0건
+- `Alliance/`: `.mlua` 9개 / `.codeblock` 9개, 루트 Alliance script 0개
 - 이동 후 architecture audit: mutual dependency, SCC, application peer, layer violation, facade back-reference 모두 0건
 
 앞으로도 새 mLua는 처음부터 기능 폴더에 두고, 이미 배치된 파일의 책임이 달라질 때만 같은 검증 절차로 이동합니다.
@@ -772,9 +779,9 @@ P0·P1은 merge 전에 반드시 해결합니다. P2는 같은 기능 범위에�
 ### 검증
 
 - [x] mLua 변경이면 LSP error가 0이다. — Maker refresh의 mLua language/build diagnostics에서 Error 0건을 확인했다.
-- [x] runtime 파일 변경이면 Maker refresh 뒤 build Error·Warning이 0이다. — 전체 refresh 기준 최종 Build Console은 Info 3,706, Warning 0, Error 0이다.
+- [x] runtime 파일 변경이면 Maker refresh 뒤 build Error·Warning이 0이다. — 폴더 cache 재동기화 후 최종 Build Console은 Info 3,100, Warning 0, Error 0이다.
 - [x] 동작 변경이면 실제 변경 경로를 Play mode에서 실행했다. — 본부 로드 → 탐험하기 → 1소대 → 하급 던전 선택 경로를 실행했다.
-- [x] 의도한 branch의 positive log가 있다. — catalog/data 준비, RPC Load OK, 본부 HUD, dungeon UI 진입, client snapshot cache hit 로그를 확인했다.
+- [x] 의도한 branch의 positive log가 있다. — `DE-DATA ALLIANCE_CATALOG_OK`, `DE-DATA CHARACTER_TEMPLATE_CATALOG_OK`, `DE-DATA DUNGEON_CONTENT_READY`를 포함한 준비 로그를 확인했다.
 - [x] runtime error가 0이다. — 최종 Play Console은 Error 0, Warning 0이다.
 - [x] 시각 변경은 실제 화면에서 확인했다. — 본부, 원정대 관리, 소대 선택, 하급 던전 39-node 선택 화면을 Maker screenshot으로 확인했다.
 - [x] Play 검증을 했다면 Maker를 Edit mode로 종료했다. — 최종 검증 뒤 `maker_stop`으로 Edit mode 복귀를 확인한다.
@@ -784,13 +791,14 @@ P0·P1은 merge 전에 반드시 해결합니다. P2는 같은 기능 범위에�
 - `node tools/msw/audit_release.cjs`: PASS
 - script metadata: `.mlua` 234 / `.codeblock` 234
 - root scripts: `RootDesk/MyDesk/*.mlua` 0
+- Alliance scripts: `Alliance/*.mlua` 9 / `Alliance/*.codeblock` 9 / MyDesk 루트 0
 - architecture: mutual dependency 0 / SCC 0 / application peer 0 / layer violation 0 / facade back-reference 0
 - size budget: oversized class 0 / method budget failure 0
 - source hygiene: 파일명 불일치 0 / 첫 줄 설명 누락 0 / 120자 초과 0 / `@Logic self.Entity` 0 / nil spawn parent 0 / raw RUID 0
 - UI QA: 16개 UI / failure 0 / warning 0
 - visual data: `AvatarVisualData` 3개 포함 phase 10 data audit failure 0
-- Maker Build Console: Error 0 / Warning 0
-- Maker Play Console: Error 0 / Warning 0
+- Maker Build Console: Info 3,100 / Warning 0 / Error 0
+- Maker Play Console: Info 129 / Warning 0 / Error 0
 - Play 확인 화면: 본부 정상 로드, 탐험 UI 정상 전환, 하급 던전 39-node 표기
 
 문서만 바꾼 경우에는 링크·heading·code fence·공백과 diff를 검증합니다. 문서 변경만으로 runtime PASS를 새로 주장하지 않으며, Maker refresh·play는 runtime 인식 대상 파일이 바뀐 경우에만 수행합니다.
