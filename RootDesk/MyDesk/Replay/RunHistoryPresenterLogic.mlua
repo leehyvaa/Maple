@@ -1,0 +1,71 @@
+@Logic
+script RunHistoryPresenterLogic extends Logic
+
+	property TextGUIRendererComponent ReportBody = "3e7467e5-7c18-4c8e-b24d-b22534fbb003"
+
+	property ButtonComponent PreviousButton = "1684de38-f246-43e7-ad14-354af36b459d"
+
+	property ButtonComponent NextButton = "247b73e0-8bc5-4d5d-b362-92bde92d087e"
+
+	property any Entries = nil
+
+	property integer Index = 1
+
+	@ExecSpace("ClientOnly")
+	method void SetEntries(table records)
+		-- Updates client presentation state for set entries.
+		self.Entries = {}
+		for id, entry in pairs(records or {}) do
+			if id ~= "schemaVersion" then
+				table.insert(self.Entries, entry)
+			end
+		end
+		table.sort(self.Entries, function(a, b) return (a.sequence or 0) > (b.sequence or 0) end)
+		self.Index = 1
+	end
+
+	@ExecSpace("ClientOnly")
+	method table Render()
+		-- Updates client presentation state for render.
+		local count = self.Entries ~= nil and #self.Entries or 0
+		if count == 0 then
+			self.ReportBody.Text = _PresentationCopyCatalogLogic:Text("ui.runhistory.001")
+			self.PreviousButton.Entity.Enable = false
+			self.NextButton.Entity.Enable = false
+			return { state = "EMPTY", message = _PresentationCopyCatalogLogic:Text("ui.runhistory.002") }
+		end
+		self.Index = math.max(1, math.min(count, self.Index))
+		local entry = self.Entries[self.Index]
+		self.ReportBody.Text = tostring(self.Index)
+			.. " / "
+			.. tostring(count)
+			.. "  ·  "
+			.. tostring(entry.settlementId)
+			.. "\n"
+			.. _ReportProjectorLogic:Project(entry.reportFacts
+			or {},
+			nil)
+		self.PreviousButton.Entity.Enable = self.Index > 1
+		self.NextButton.Entity.Enable = self.Index < count
+		return { state = "CONTENT", message = _PresentationCopyCatalogLogic:Text("ui.runhistory.003") }
+	end
+
+	@ExecSpace("ClientOnly")
+	method table Previous()
+		-- Updates client presentation state for previous.
+		if self.Index > 1 then
+			self.Index -= 1
+		end
+		return self:Render()
+	end
+
+	@ExecSpace("ClientOnly")
+	method table Next()
+		-- Updates client presentation state for next.
+		if self.Entries ~= nil and self.Index < #self.Entries then
+			self.Index += 1
+		end
+		return self:Render()
+	end
+
+end

@@ -1,0 +1,419 @@
+@Logic
+script CharacterProgressionRepositoryLogic extends Logic
+
+	property table GrowthPolicies = nil
+
+	property table GrowthPolicyOrder = nil
+
+	property table LifecycleFacilities = nil
+
+	property table LifecycleJobs = nil
+
+	property table LevelGrowth = nil
+
+	property integer MaxLevel = 0
+
+	property table StarterRoster = nil
+
+	property table GrowthGrades = nil
+
+	property table GrowthGradeOrder = nil
+
+	property table PotentialGrowth = nil
+
+	property table SettlementRewards = nil
+
+	property table InventoryBootstrap = nil
+
+	property boolean IsReady = false
+
+	@ExecSpace("ServerOnly")
+	method boolean EnsureLoaded()
+		-- Ensures the loaded contract is loaded and valid before use.
+		if self.IsReady then
+			return true
+		end
+		local policies = _DataService:GetTable("GrowthPolicyData")
+		local facilities = _DataService:GetTable("LifecycleFacilityData")
+		local jobs = _DataService:GetTable("LifecycleJobData")
+		local levels = _DataService:GetTable("LevelGrowthData")
+		local roster = _DataService:GetTable("StarterRosterData")
+		local grades = _DataService:GetTable("GrowthGradeData")
+		local potentials = _DataService:GetTable("PotentialGrowthData")
+		local settlements = _DataService:GetTable("SettlementRewardData")
+		local inventory = _DataService:GetTable("InventoryBootstrapData")
+		if policies == nil or facilities == nil or jobs == nil or levels == nil or roster == nil
+			or grades == nil or potentials == nil or settlements == nil or inventory == nil then
+			return false
+		end
+		
+		self.GrowthPolicies = {}
+		self.GrowthPolicyOrder = {}
+		for row = 1, policies:GetRowCount() do
+			local id = policies:GetCell(row, "policyId")
+			local sortOrder = tonumber(policies:GetCell(row, "sortOrder"))
+			local selectableText = policies:GetCell(row, "scoutSelectable")
+			if id == "" or sortOrder == nil or self.GrowthPolicies[id] ~= nil
+				or (selectableText ~= "true" and selectableText ~= "false") then
+				return false
+			end
+			self.GrowthPolicies[id] = {
+				primary = _MasterDataValueLogic:SplitList(policies:GetCell(row, "primaryStats")),
+				secondary = _MasterDataValueLogic:SplitList(policies:GetCell(row, "secondaryStats")),
+				resolvedMode = policies:GetCell(row, "resolvedMode"),
+				scoutSelectable = selectableText == "true"
+			}
+			if self.GrowthPolicies[id].resolvedMode == "" then
+				return false
+			end
+			table.insert(self.GrowthPolicyOrder, { sortOrder = sortOrder, policyId = id })
+		end
+		table.sort(self.GrowthPolicyOrder, function(a, b) return a.sortOrder < b.sortOrder end)
+		
+		self.LifecycleFacilities = {}
+		for row = 1, facilities:GetRowCount() do
+			local level = tonumber(facilities:GetCell(row, "level"))
+			if level == nil or self.LifecycleFacilities[level] ~= nil then
+				return false
+			end
+			local entry = {
+				slots = tonumber(facilities:GetCell(row, "scoutSlots")),
+				durationMs = tonumber(facilities:GetCell(row, "scoutDurationMs")),
+				weights = {
+					tonumber(facilities:GetCell(row, "weightLow")),
+					tonumber(facilities:GetCell(row, "weightMid")),
+					tonumber(facilities:GetCell(row, "weightHigh")),
+					tonumber(facilities:GetCell(row, "weightRare")),
+					tonumber(facilities:GetCell(row, "weightLegend"))
+				},
+				preferenceBoost = tonumber(facilities:GetCell(row, "preferenceBoost")),
+				upgradeToken = tonumber(facilities:GetCell(row, "upgradeToken")),
+				upgradeLowOre = tonumber(facilities:GetCell(row, "upgradeLowOre")),
+				upgradeHighOre = tonumber(facilities:GetCell(row, "upgradeHighOre")),
+				upgradeRareResource = tonumber(facilities:GetCell(row, "upgradeRareResource")),
+				clinicDurationBp = tonumber(facilities:GetCell(row, "clinicDurationBp")),
+				clinicCostBp = tonumber(facilities:GetCell(row, "clinicCostBp")),
+				clinicRoundMs = tonumber(facilities:GetCell(row, "clinicRoundMs")),
+				clinicUpgradeCostBp = tonumber(facilities:GetCell(row, "clinicUpgradeCostBp"))
+			}
+			if entry.slots == nil or entry.slots < 1 or entry.durationMs == nil or entry.durationMs < 1
+				or entry.clinicDurationBp == nil or entry.clinicDurationBp < 1 or entry.clinicDurationBp > 10000
+				or entry.clinicCostBp == nil or entry.clinicCostBp < 1 or entry.clinicCostBp > 10000
+				or entry.clinicRoundMs == nil or entry.clinicRoundMs < 1
+				or entry.clinicUpgradeCostBp == nil or entry.clinicUpgradeCostBp < 1
+				or entry.clinicUpgradeCostBp > 10000 then
+				return false
+			end
+			self.LifecycleFacilities[level] = entry
+		end
+		
+		self.LifecycleJobs = {}
+		for row = 1, jobs:GetRowCount() do
+			local id = jobs:GetCell(row, "ruleId")
+			if id == "" or self.LifecycleJobs[id] ~= nil then
+				return false
+			end
+			local costs = { schemaVersion = 1 }
+			for index = 1, 5 do
+				local costId = jobs:GetCell(row, "cost" .. tostring(index) .. "Id")
+				local amount = tonumber(jobs:GetCell(row, "cost" .. tostring(index) .. "Amount"))
+				if costId ~= nil and costId ~= "" then
+					if amount == nil then
+						return false
+					end
+					costs[costId] = amount
+				end
+			end
+			self.LifecycleJobs[id] = {
+				jobKind = jobs:GetCell(row, "jobKind"),
+				promotion = tonumber(jobs:GetCell(row, "promotion")),
+				durationMs = tonumber(jobs:GetCell(row, "durationMs")),
+				refundRate = tonumber(jobs:GetCell(row, "refundRate")),
+				costs = costs
+			}
+		end
+		
+		self.LevelGrowth = {}
+		local maximumLevel = 0
+		local levelCount = 0
+		for row = 1, levels:GetRowCount() do
+			local level = tonumber(levels:GetCell(row, "level"))
+			if level == nil or level ~= math.floor(level) or level < 1 or self.LevelGrowth[level] ~= nil then
+				return false
+			end
+			self.LevelGrowth[level] = {
+				requiredExp = tonumber(levels:GetCell(row, "requiredExp")),
+				generalSkillChance = tonumber(levels:GetCell(row, "generalSkillChance"))
+			}
+			maximumLevel = math.max(maximumLevel, level)
+			levelCount += 1
+		end
+		if levelCount ~= maximumLevel then
+			return false
+		end
+		for level = 1, maximumLevel do
+			local entry = self.LevelGrowth[level]
+			if entry == nil then
+				return false
+			end
+			if entry.requiredExp == nil or entry.requiredExp < 0 or entry.generalSkillChance == nil
+				or entry.generalSkillChance < 0 or entry.generalSkillChance > 100 then
+				return false
+			end
+			if level < maximumLevel and entry.requiredExp < 1 then
+				return false
+			end
+		end
+		if self.LevelGrowth[maximumLevel].requiredExp ~= 0 then
+			return false
+		end
+		self.MaxLevel = maximumLevel
+		
+		self.StarterRoster = {}
+		local seen = {}
+		for row = 1, roster:GetRowCount() do
+			local entry = {
+				sortOrder = tonumber(roster:GetCell(row, "sortOrder")),
+				characterId = roster:GetCell(row, "characterId"),
+				templateId = roster:GetCell(row, "templateId"),
+				scoutTemplateId = roster:GetCell(row, "scoutTemplateId"),
+				uniqueSkillId = roster:GetCell(row, "uniqueSkillId"),
+				roleTag = roster:GetCell(row, "roleTag"),
+				attackType = roster:GetCell(row, "attackType"),
+				scoutPolicyTags = _MasterDataValueLogic:SplitList(roster:GetCell(row, "scoutPolicyTagsCsv")),
+				squadId = roster:GetCell(row, "squadId"),
+				isActive = roster:GetCell(row, "isActive") == "true"
+			}
+			if entry.sortOrder == nil or entry.characterId == "" or entry.templateId == ""
+				or entry.scoutTemplateId == "" or entry.uniqueSkillId == "" or entry.roleTag == ""
+				or entry.attackType == "" or #entry.scoutPolicyTags < 1 or seen[entry.characterId] then
+				return false
+			end
+			seen[entry.characterId] = true
+			table.insert(self.StarterRoster, entry)
+		end
+		table.sort(self.StarterRoster, function(a, b) return a.sortOrder < b.sortOrder end)
+		
+		self.GrowthGrades = {}
+		self.GrowthGradeOrder = {}
+		for row = 1, grades:GetRowCount() do
+			local grade = grades:GetCell(row, "grade")
+			local entry = {
+				grade = grade,
+				minAbility = tonumber(grades:GetCell(row, "minAbility")),
+				instructorBonusPercent = tonumber(grades:GetCell(row, "instructorBonusPercent")),
+				inheritedBaseBp = tonumber(grades:GetCell(row, "inheritedBaseBp"))
+			}
+			if grade == "" or entry.minAbility == nil or entry.instructorBonusPercent == nil
+				or entry.inheritedBaseBp == nil or self.GrowthGrades[grade] ~= nil then
+				return false
+			end
+			self.GrowthGrades[grade] = entry
+			table.insert(self.GrowthGradeOrder, entry)
+		end
+		table.sort(self.GrowthGradeOrder, function(a, b) return a.minAbility > b.minAbility end)
+		
+		self.PotentialGrowth = {}
+		for row = 1, potentials:GetRowCount() do
+			local entry = {
+				minPotential = tonumber(potentials:GetCell(row, "minPotential")),
+				maxPotentialExclusive = tonumber(potentials:GetCell(row, "maxPotentialExclusive")),
+				gain = tonumber(potentials:GetCell(row, "gain"))
+			}
+			if entry.minPotential == nil or entry.maxPotentialExclusive == nil or entry.gain == nil
+				or entry.maxPotentialExclusive <= entry.minPotential then
+				return false
+			end
+			table.insert(self.PotentialGrowth, entry)
+		end
+		table.sort(self.PotentialGrowth, function(a, b) return a.minPotential < b.minPotential end)
+		
+		self.SettlementRewards = {}
+		for row = 1, settlements:GetRowCount() do
+			local outcome = settlements:GetCell(row, "outcome")
+			local entry = {
+				retainedBp = tonumber(settlements:GetCell(row, "retainedBp")),
+				baseGold = tonumber(settlements:GetCell(row, "baseGold")),
+				expPerCharacter = tonumber(settlements:GetCell(row, "expPerCharacter")),
+				itemTemplateId = settlements:GetCell(row, "itemTemplateId"),
+				itemKind = settlements:GetCell(row, "itemKind"),
+				quantityBase = tonumber(settlements:GetCell(row, "quantityBase")),
+				quantityModulo = tonumber(settlements:GetCell(row, "quantityModulo"))
+			}
+			if outcome == "" or entry.retainedBp == nil or entry.baseGold == nil or entry.expPerCharacter == nil
+				or entry.quantityBase == nil or entry.quantityModulo == nil or entry.quantityModulo < 1 then
+				return false
+			end
+			self.SettlementRewards[outcome] = entry
+		end
+		
+		self.InventoryBootstrap = { capacity = 0, items = {}, characterIds = {} }
+		for _, starter in ipairs(self.StarterRoster) do
+			table.insert(self.InventoryBootstrap.characterIds, starter.characterId)
+		end
+		for row = 1, inventory:GetRowCount() do
+			local kind = inventory:GetCell(row, "recordKind")
+			if kind ~= "CONFIG" or self.InventoryBootstrap.capacity > 0 then
+				return false
+			end
+			self.InventoryBootstrap.capacity = tonumber(inventory:GetCell(row, "capacity")) or 0
+		end
+		if self.InventoryBootstrap.capacity < 1 then
+			return false
+		end
+		
+		self.IsReady = true
+		return true
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GetGrowthGrade(string grade)
+		-- Returns growth grade for the current caller.
+		if not self:EnsureLoaded() then
+			return nil
+		end
+		return _MasterDataValueLogic:CopyValue(self.GrowthGrades[grade])
+	end
+
+	@ExecSpace("ServerOnly")
+	method string ResolveInstructorGrade(integer ability)
+		-- Performs resolve instructor grade within the script's declared authority.
+		if not self:EnsureLoaded() then
+			return ""
+		end
+		for _, entry in ipairs(self.GrowthGradeOrder) do
+			if ability >= entry.minAbility then
+				return entry.grade
+			end
+		end
+		return ""
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer ResolvePotentialGain(integer potential)
+		-- Performs resolve potential gain within the script's declared authority.
+		if not self:EnsureLoaded() then
+			return 0
+		end
+		for _, entry in ipairs(self.PotentialGrowth) do
+			if potential >= entry.minPotential and potential < entry.maxPotentialExclusive then
+				return entry.gain
+			end
+		end
+		return 0
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GetSettlementReward(string outcome)
+		-- Returns settlement reward for the current caller.
+		if not self:EnsureLoaded() then
+			return nil
+		end
+		return _MasterDataValueLogic:CopyValue(self.SettlementRewards[outcome])
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GetStarterRoster()
+		-- Returns starter roster for the current caller.
+		if not self:EnsureLoaded() then
+			return {}
+		end
+		return _MasterDataValueLogic:CopyValue(self.StarterRoster)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GetInventoryBootstrap()
+		-- Returns inventory bootstrap for the current caller.
+		if not self:EnsureLoaded() then
+			return nil
+		end
+		return _MasterDataValueLogic:CopyValue(self.InventoryBootstrap)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GetLifecycleFacility(integer level)
+		-- Returns lifecycle facility for the current caller.
+		if not self:EnsureLoaded() then
+			return nil
+		end
+		return _MasterDataValueLogic:CopyValue(self.LifecycleFacilities[level])
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer GetLifecycleFacilityCount()
+		-- Returns lifecycle facility count for the current caller.
+		if not self:EnsureLoaded() then
+			return 0
+		end
+		return _MasterDataValueLogic:Count(self.LifecycleFacilities)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GetLifecycleJob(string ruleId)
+		-- Returns lifecycle job for the current caller.
+		if not self:EnsureLoaded() then
+			return nil
+		end
+		return _MasterDataValueLogic:CopyValue(self.LifecycleJobs[ruleId or ""])
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GetLevelGrowth(integer level)
+		-- Returns level growth for the current caller.
+		if not self:EnsureLoaded() then
+			return nil
+		end
+		return _MasterDataValueLogic:CopyValue(self.LevelGrowth[level])
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer GetMaxLevel()
+		-- Returns max level for the current caller.
+		if not self:EnsureLoaded() then
+			return 0
+		end
+		return self.MaxLevel
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GetGrowthPolicy(string kind)
+		-- Returns growth policy for the current caller.
+		if not self:EnsureLoaded() then
+			return nil
+		end
+		return _MasterDataValueLogic:CopyValue(self.GrowthPolicies[kind or ""] or self.GrowthPolicies.BALANCED)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GetGrowthPolicyCatalog()
+		-- Returns growth policy catalog for the current caller.
+		if not self:EnsureLoaded() then
+			return {}
+		end
+		local rows = {}
+		for _, order in ipairs(self.GrowthPolicyOrder or {}) do
+			local policy = self.GrowthPolicies[order.policyId]
+			if policy ~= nil then
+				table.insert(rows, {
+					sortOrder = order.sortOrder,
+					policyId = order.policyId,
+					primary = _MasterDataValueLogic:CopyValue(policy.primary),
+					secondary = _MasterDataValueLogic:CopyValue(policy.secondary),
+					resolvedMode = policy.resolvedMode,
+					scoutSelectable = policy.scoutSelectable == true
+				})
+			end
+		end
+		return rows
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer GetGrowthPolicyCount()
+		-- Returns growth policy count for the current caller.
+		if not self:EnsureLoaded() then
+			return 0
+		end
+		return _MasterDataValueLogic:Count(self.GrowthPolicies)
+	end
+
+end

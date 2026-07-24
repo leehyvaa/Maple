@@ -1,0 +1,391 @@
+@Logic
+script TransferMarketUILogic extends Logic
+
+	property Entity ScreenRoot = "743e340f-f768-4d2b-9bf5-0f05306facaf"
+
+	property ButtonComponent CloseButton = "60ad9926-7823-46ee-963b-60c725bba0f5"
+
+	property ButtonComponent RefreshButton = "69a570f8-df97-4c18-8a42-418c4e3a5a3f"
+
+	property ButtonComponent PreviousButton = "4e454a4e-72a8-4d01-92a2-b383720c8d1c"
+
+	property ButtonComponent NextButton = "5bec9432-9904-4083-bdc6-fa6cbb0dc89b"
+
+	property ButtonComponent ListingButton1 = "80dd2472-7d11-405a-91b8-39892b4d00da"
+
+	property ButtonComponent ListingButton2 = "fafc66e1-e781-4199-9ec2-40afe26aa34a"
+
+	property ButtonComponent ListingButton3 = "fe3c5270-d13c-4e9f-83a8-55cadbfae5e1"
+
+	property ButtonComponent ListingButton4 = "52030227-47b3-4521-b3bf-13cff36fc27e"
+
+	property ButtonComponent ListingButton5 = "0b35008d-5cde-4d13-b2ed-2ffbd3420a06"
+
+	property ButtonComponent ListingButton6 = "452ed28c-3717-47e7-99b2-563b82c89fee"
+
+	property ButtonComponent ListingRow1 = "c9bab940-8b09-41dd-9e03-207cd163789a"
+
+	property ButtonComponent ListingRow2 = "fd9aeae0-9dc9-42d7-8d13-ecfd60632eee"
+
+	property ButtonComponent ListingRow3 = "72b7b989-307c-495d-b43b-32199d5e3cae"
+
+	property ButtonComponent ListingRow4 = "139bb84f-c0e5-433c-9b01-cba31881d282"
+
+	property ButtonComponent ListingRow5 = "9fb064d3-1074-4be8-b20c-5a38d5ce4a1d"
+
+	property ButtonComponent ListingRow6 = "f72585a1-329f-405b-a3f4-dd1d1a8acbf3"
+
+	property ButtonComponent ListingRow7 = "d6ea69b3-57dd-4944-8f44-bfa11ff933e1"
+
+	property ButtonComponent ListingRow8 = "5a144c03-fae5-42c7-ae5f-ad0c1f8a4a68"
+
+	property ButtonComponent BidMinusButton = "36e5d32f-abcc-43c3-8113-f8e9a56aa1e4"
+
+	property ButtonComponent BidPlusButton = "6c060cdc-b47f-46e6-9cd2-71d6f503279f"
+
+	property ButtonComponent BidButton = "9948a89e-8d7f-44d5-a6cd-75d32dc8e631"
+
+	property TextGUIRendererComponent BalanceText = "376a6e00-ce84-48ac-8c43-104ce3b8f309"
+
+	property TextGUIRendererComponent PageText = "a5395811-f177-4075-aabf-c915e50a8d55"
+
+	property TextGUIRendererComponent DetailText = "81a0756c-040d-416e-b4d9-e5feb44670da"
+
+	property TextGUIRendererComponent BidText = "64fd250d-ec11-47f4-9ff3-9967559fb7fa"
+
+	property TextGUIRendererComponent StatusText = "a092cedb-cc90-42f6-9240-877c1105c86a"
+
+	property any Handlers = nil
+
+	property table Listings = nil
+
+	property integer PageIndex = 1
+
+	property integer SelectedIndex = 0
+
+	property integer BidAmount = 0
+
+	@ExecSpace("ClientOnly")
+	method any GetBridge()
+		-- Returns bridge for the current caller.
+		local player = _UserService.LocalPlayer
+		return isvalid(player) and player:GetComponent("script.GameRequestBridgeComponent") or nil
+	end
+
+	@ExecSpace("ClientOnly")
+	method table GetRowButtons()
+		-- Prefer the redesigned row list; fall back to legacy boxes if rows are unbound.
+		if isvalid(self.ListingRow1) then
+			return { self.ListingRow1, self.ListingRow2, self.ListingRow3, self.ListingRow4,
+				self.ListingRow5, self.ListingRow6, self.ListingRow7, self.ListingRow8 }
+		end
+		return { self.ListingButton1,
+			self.ListingButton2,
+			self.ListingButton3,
+			self.ListingButton4,
+			self.ListingButton5,
+			self.ListingButton6 }
+	end
+
+	@ExecSpace("ClientOnly")
+	method string FormatListingRow(table listing)
+		-- One auction-style row: source/name/level/six stats/power/price/time.
+		local source = listing.sourceType == "SYSTEM_DAILY" and _PresentationCopyCatalogLogic:Text("ui.market.006")
+			or _PresentationCopyCatalogLogic:Text("ui.market.007")
+		local character = listing.character or {}
+		local stats = character.stats or {}
+		local price = listing.currentBid > 0 and listing.currentBid or listing.startPrice
+		local power = character.powerScore or character.power or ((character.level or 1) * 10
+			+ (stats.str or 0) + (stats.agi or 0) + (stats.int or 0) + (stats.vit or 0)
+			+ (stats.sense or 0) + (stats.luck or 0))
+		local name = tostring(character.displayName or character.characterId or "?")
+		if string.len(name) > 8 then
+			name = string.sub(name, 1, 8)
+		end
+		return source .. " " .. name
+			.. " Lv" .. tostring(character.level or 1)
+			.. " " .. tostring(stats.str or 0) .. "/" .. tostring(stats.agi or 0) .. "/" .. tostring(stats.int or 0)
+			.. "/" .. tostring(stats.vit or 0) .. "/" .. tostring(stats.sense or 0) .. "/" .. tostring(stats.luck or 0)
+			.. " P" .. tostring(power)
+			.. " " .. tostring(price)
+			.. " " .. self:FormatRemaining(listing.remainingMs)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Render()
+		-- Updates client presentation state for render.
+		local rows = self:GetRowButtons()
+		local pageSize = #rows
+		local start = (self.PageIndex - 1) * pageSize + 1
+		local pages = math.max(1, math.ceil(#self.Listings / pageSize))
+		self.PageText.Text = tostring(self.PageIndex) .. " / " .. tostring(pages)
+		for slot, button in ipairs(rows) do
+			if not isvalid(button) then
+				continue
+			end
+			local listing = self.Listings[start + slot - 1]
+			button.Entity.Enable = listing ~= nil
+			if listing ~= nil then
+				button.Entity.TextGUIRendererComponent.Text = self:FormatListingRow(listing)
+			else
+				button.Entity.TextGUIRendererComponent.Text = ""
+			end
+		end
+		self:RenderDetail()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnBeginPlay()
+		-- Initializes transfer market ui logic and its owned runtime resources.
+		self.Handlers = {}
+		self.Listings = {}
+		self.Handlers.close = self.CloseButton.Entity:ConnectEvent(ButtonClickEvent, self.Close)
+		self.Handlers.refresh = self.RefreshButton.Entity:ConnectEvent(ButtonClickEvent, self.Refresh)
+		self.Handlers.previous = self.PreviousButton.Entity:ConnectEvent(ButtonClickEvent, function()
+			-- Moves the market list by the captured page offset.
+			self:ChangePage(-1)
+		end)
+		self.Handlers.next = self.NextButton.Entity:ConnectEvent(ButtonClickEvent, function()
+			-- Moves the market list by the captured page offset.
+			self:ChangePage(1)
+		end)
+		self.Handlers.minus = self.BidMinusButton.Entity:ConnectEvent(ButtonClickEvent, function()
+			-- Adjusts the bid by the captured step.
+			self:ChangeBid(-1)
+		end)
+		self.Handlers.plus = self.BidPlusButton.Entity:ConnectEvent(ButtonClickEvent, function()
+			-- Adjusts the bid by the captured step.
+			self:ChangeBid(1)
+		end)
+		self.Handlers.bid = self.BidButton.Entity:ConnectEvent(ButtonClickEvent, self.PlaceBid)
+		self.Handlers.rows = {}
+		for slot, button in ipairs(self:GetRowButtons()) do
+			if not isvalid(button) then
+				continue
+			end
+			local captured = slot
+			self.Handlers.rows[slot] = button.Entity:ConnectEvent(ButtonClickEvent, function()
+				-- Selects the market row captured for this button.
+				self:SelectRow(captured)
+			end)
+		end
+		self:Render()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Open()
+		-- Opens the owning client UI surface.
+		self.ScreenRoot.Enable = true
+		self.PageIndex = 1
+		self.SelectedIndex = 0
+		self:Refresh()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Close()
+		-- Closes the owning client UI surface.
+		self.ScreenRoot.Enable = false
+		_UIScreenStateLogic:Navigate("OPEN_PRODUCT_HOME", "")
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Refresh()
+		-- Updates client presentation state for refresh.
+		local bridge = self:GetBridge()
+		if bridge == nil then
+			return
+		end
+		self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.market.001")
+		bridge:RequestQueryTransferMarket("market-query-" .. _UtilLogic:NewGuid())
+	end
+
+	@ExecSpace("ClientOnly")
+	method string FormatRemaining(integer remainingMs)
+		-- Updates client presentation state for format remaining.
+		local minutes = _PresentationUnitConversionLogic:MillisecondsToFloorMinutes(remainingMs)
+		local hours = _PresentationUnitConversionLogic:MinutesToFloorHours(minutes)
+		if _PresentationUnitConversionLogic:ContainsCompleteDay(hours) then
+			return tostring(_PresentationUnitConversionLogic:HoursToFloorDays(hours))
+			.. _PresentationCopyCatalogLogic:Text("ui.market.002")
+			.. tostring(_PresentationUnitConversionLogic:RemainingHours(hours))
+			.. _PresentationCopyCatalogLogic:Text("ui.market.003")
+		end
+		return tostring(hours) .. _PresentationCopyCatalogLogic:Text("ui.market.004")
+			.. tostring(_PresentationUnitConversionLogic:RemainingMinutes(minutes))
+			.. _PresentationCopyCatalogLogic:Text("ui.market.005")
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RenderDetail()
+		-- Renders a selected listing with shared presentation catalogs instead of sibling UI calls.
+		local listing = self.SelectedIndex > 0 and self.Listings[self.SelectedIndex] or nil
+		if listing == nil then
+			self.DetailText.Text = _PresentationCopyCatalogLogic:Text("ui.market.010")
+			self.BidText.Text = _PresentationCopyCatalogLogic:Text("ui.market.011")
+			self.BidButton.Entity.Enable = false
+			return
+		end
+		local c = listing.character
+		local source = listing.sourceType == "SYSTEM_DAILY"
+			and _PresentationCopyCatalogLogic:Text("ui.market.012")
+			or _PresentationCopyCatalogLogic:Text("ui.market.007")
+		local skills = {}
+		for _, skillId in pairs(c.skillSlots or {}) do
+			if skillId ~= "" and skillId ~= "schemaVersion" then
+				local displayName = _PresentationAssetCatalogLogic:GetSkillDisplayName(skillId)
+				table.insert(skills, displayName ~= "" and displayName or _PresentationCopyCatalogLogic:Text("ui.market.013"))
+			end
+		end
+		table.sort(skills)
+		self.DetailText.Text = tostring(c.displayName or c.characterId) .. "  ·  " .. source
+				.. _PresentationCopyCatalogLogic:Text("ui.market.008")
+				.. tostring(listing.currentBid or 0)
+				.. _PresentationCopyCatalogLogic:Text("ui.market.009")
+				.. self:FormatRemaining(listing.remainingMs)
+				.. "\nLv."
+				.. tostring(c.level)
+				.. _PresentationCopyCatalogLogic:Text("ui.market.014")
+				.. tostring(c.promotion
+				or 0)
+				.. _PresentationCopyCatalogLogic:Text("ui.market.015")
+				.. tostring(c.potential
+				or 0)
+				.. _PresentationCopyCatalogLogic:Text("ui.market.016")
+				.. tostring(c.ability
+				or 0)
+			.. "\nSTR " .. tostring(c.stats.str) .. "  AGI " .. tostring(c.stats.agi) .. "  INT " .. tostring(c.stats.int)
+				.. "  VIT "
+				.. tostring(c.stats.vit)
+				.. _PresentationCopyCatalogLogic:Text("ui.market.017")
+				.. tostring(c.stats.sense)
+				.. _PresentationCopyCatalogLogic:Text("ui.market.018")
+				.. tostring(c.stats.luck)
+			.. _PresentationCopyCatalogLogic:Text("ui.market.019") .. (#skills > 0 and table.concat(skills,
+				", ") or _PresentationCopyCatalogLogic:Text("ui.market.020"))
+			.. _PresentationCopyCatalogLogic:Text("ui.market.021") .. self:FormatRemaining(listing.remainingMs)
+			.. (listing.myHighestBid and _PresentationCopyCatalogLogic:Text("ui.market.022") or "")
+		self.BidText.Text = _PresentationCopyCatalogLogic:Text("ui.market.023")
+			.. tostring(self.BidAmount)
+			.. _PresentationCopyCatalogLogic:Text("ui.market.024")
+			.. tostring(listing.minimumBid)
+		self.BidButton.Entity.Enable = true
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SelectRow(integer slot)
+		-- Updates client presentation state for select row.
+		local index = (self.PageIndex - 1) * #self:GetRowButtons() + slot
+		if self.Listings[index] == nil then
+			return
+		end
+		self.SelectedIndex = index
+		self.BidAmount = self.Listings[index].minimumBid
+		self:RenderDetail()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ChangePage(integer direction)
+		-- Updates client presentation state for change page.
+		local pages = math.max(1, math.ceil(#self.Listings / #self:GetRowButtons()))
+		self.PageIndex = math.max(1, math.min(pages, self.PageIndex + direction))
+		self.SelectedIndex = 0
+		self:Render()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ChangeBid(integer direction)
+		-- Updates client presentation state for change bid.
+		local listing = self.SelectedIndex > 0 and self.Listings[self.SelectedIndex] or nil
+		if listing == nil then
+			return
+		end
+		local minimum = listing.bidIncrementMinimum or 0
+		local basisPoints = listing.bidIncrementBasisPoints or 0
+		if minimum <= 0 or basisPoints <= 0 then
+			return
+		end
+		local step = math.max(minimum,
+			_FixedPointMathLogic:MultiplyBasisPointsFloor(math.max(1, self.BidAmount), basisPoints))
+		self.BidAmount = math.max(listing.minimumBid, self.BidAmount + direction * step)
+		self:RenderDetail()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void PlaceBid()
+		-- Updates client presentation state for place bid.
+		local listing = self.SelectedIndex > 0 and self.Listings[self.SelectedIndex] or nil
+		if listing == nil then
+			return
+		end
+		self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.market.025")
+		self.BidButton.Entity.Enable = false
+		local bridge = self:GetBridge()
+		if bridge == nil then
+			self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.market.026")
+			return
+		end
+		bridge:RequestPlaceTransferBid(listing.listingId, self.BidAmount, "market-bid-" .. _UtilLogic:NewGuid())
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnEndPlay()
+		-- Releases runtime resources owned by transfer market ui logic.
+		if self.Handlers == nil then
+			return
+		end
+		self.CloseButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.close)
+		self.RefreshButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.refresh)
+		self.PreviousButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.previous)
+		self.NextButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.next)
+		self.BidMinusButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.minus)
+		self.BidPlusButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.plus)
+		self.BidButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.bid)
+		for slot, button in ipairs(self:GetRowButtons()) do
+			if isvalid(button) and self.Handlers.rows ~= nil and self.Handlers.rows[slot] ~= nil then
+				button.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.rows[slot])
+			end
+		end
+		self.Handlers = nil
+	end
+
+	@ExecSpace("ClientOnly")
+	@EventSender("LocalPlayer")
+	handler OnTransferMarketRequestResult(UIPresentationEvent event)
+		-- Handles the on transfer market request result event for the owning runtime object.
+		local envelope = _UIPresentationEventBusLogic:DecodePresentationEnvelope(event.Topic,
+			event.Action,
+			event.PayloadJson,
+			"REQUEST_RESULT")
+		if envelope == nil then
+			return
+		end
+		if not self.ScreenRoot.Enable then
+			return
+		end
+		local operation = event.Action
+		if operation ~= "QueryTransferMarket" and operation ~= "PlaceTransferBid" then
+			return
+		end
+		if envelope.ok ~= true then
+			self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.market.027") .. tostring(envelope.code)
+			self.BidButton.Entity.Enable = true
+			return
+		end
+		local payload = _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson, operation)
+		if payload == nil then
+			self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.market.027") .. "INVALID_PAYLOAD"
+			self.BidButton.Entity.Enable = true
+			return
+		end
+		self.Listings = payload.market ~= nil and (payload.market.listings or {}) or {}
+		self.BalanceText.Text = _PresentationCopyCatalogLogic:Text("ui.market.028") .. tostring(payload.gold or 0)
+		self.StatusText.Text = operation == "PlaceTransferBid"
+			and _PresentationCopyCatalogLogic:Text("ui.market.029")
+			or _PresentationCopyCatalogLogic:Text("ui.market.030")
+		self.PageIndex = math.max(1, math.min(self.PageIndex,
+			math.max(1, math.ceil(#self.Listings / #self:GetRowButtons()))))
+		self.SelectedIndex = 0
+		self:Render()
+	end
+
+end

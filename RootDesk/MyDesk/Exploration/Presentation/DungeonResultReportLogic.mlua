@@ -1,0 +1,268 @@
+@Logic
+script DungeonResultReportLogic extends Logic
+
+	@ExecSpace("ServerOnly")
+	method string ResolveExitCode(table run, table party)
+		-- Performs resolve exit code within the script's declared authority.
+		local state = party ~= nil and (party.state or "") or ""
+		if state == "FINISHED_PORT" then
+			return "FORMAL_PORT"
+		end
+		if state == "FINISHED_ESCAPE" then
+			return "EMERGENCY_ESCAPE"
+		end
+		if state == "FINISHED_CENTRAL_GATE" then
+			return "CENTRAL_GATE"
+		end
+		if party ~= nil and party.bossExitReady == true then
+			return "BOSS_DIRECT_EXIT"
+		end
+		if state == "RETIRED" or state == "FORCED_RETIRED" or state == "DEFEATED" then
+			return "RETIRED"
+		end
+		if run.state == "TIMEOUT" then
+			return "TIMEOUT"
+		end
+		return "IN_PROGRESS"
+	end
+
+	@ExecSpace("ServerOnly")
+	method string TimelineCode(table row)
+		-- Performs timeline code within the script's declared authority.
+		local command = string.upper(row.command or "")
+		local stop = string.upper(row.stop or "")
+		if command == "RUN_START" or command == "AUTO_START" then
+			return "EXPEDITION_STARTED"
+		end
+		if command == "AUTO_MONSTER_BATTLE" or stop == "REPLAY" then
+			return "MONSTER_BATTLE"
+		end
+		if stop == "RIVAL_REPLAY" or stop == "SQUAD_ENCOUNTER" then
+			return "SQUAD_ENCOUNTER"
+		end
+		if command == "AUTO_MINIGAME" or stop == "MINIGAME" then
+			return "MINIGAME"
+		end
+		if command == "EVENT_CHOICE" or command == "AUTO_EVENT" or stop == "EVENT_PRESENTATION" then
+			return "EVENT"
+		end
+		if command == "OPEN_REST_PORTS" then
+			return "FORMAL_PORT"
+		end
+		if command == "EMERGENCY_ESCAPE" then
+			return "EMERGENCY_ESCAPE"
+		end
+		if command == "USE_CENTRAL_GATE" then
+			return "CENTRAL_GATE"
+		end
+		if command == "RETIRE" or stop == "SETTLEMENT" then
+			return "EXPEDITION_ENDED"
+		end
+		if command == "MOVE_PARTY" or command == "AI_DECISION" then
+			return "NODE_MOVEMENT"
+		end
+		return "ACTION"
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean IsKeyTimelineCode(string code)
+		-- Returns whether the current state satisfies the key timeline code condition.
+		return code ~= "ACTION" and code ~= "NODE_MOVEMENT"
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildTimeline(table run)
+		-- Builds timeline from validated input without changing authority.
+		local result = {}
+		local source = run.decisionTrace or {}
+		local timelineMax = _ExplorationRuleCatalogLogic:GetInteger("REPORT_TIMELINE_MAX")
+		for _, row in ipairs(source) do
+			local code = self:TimelineCode(row)
+			if self:IsKeyTimelineCode(code) or #result < 2 then
+				table.insert(result, { turn = row.turn or 0, code = code, partyId = row.partyId or "",
+					command = row.command or "", argument = row.argument or "", outcome = row.stop or "",
+					reason = row.reason or "" })
+			end
+			if #result >= timelineMax then
+				break
+			end
+		end
+		if #source > 0 and #result < timelineMax then
+			local last = source[#source]
+			local duplicate = #result > 0 and result[#result].turn == last.turn and result[#result].command == last.command
+			if not duplicate then
+				table.insert(result, { turn = last.turn or 0, code = self:TimelineCode(last),
+				partyId = last.partyId or "", command = last.command or "", argument = last.argument or "",
+				outcome = last.stop or "", reason = last.reason or "" })
+			end
+		end
+		if #result == 0 then
+			table.insert(result, { turn = 0, code = "EXPEDITION_STARTED", partyId = "SYSTEM",
+				command = "RUN_START", argument = "", outcome = "", reason = "" })
+		end
+		return result
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildTraceStats(table run)
+		-- Manual runs do not own AutoSummary, so derive the same report counters from the
+		-- authoritative decision trace instead of silently reporting zero.
+		local result = { schemaVersion = 1, combatCount = 0, rivalEncounterCount = 0,
+			cooperationCount = 0, miniGameCount = 0, eventCount = 0 }
+		for _, row in ipairs(run.decisionTrace or {}) do
+			local command = string.upper(row.command or "")
+			local stop = string.upper(row.stop or "")
+			local argument = string.upper(row.argument or "")
+			if command == "AUTO_MONSTER_BATTLE" or (command ~= "AUTO_MONSTER_BATTLE"
+				and (stop == "REPLAY" or stop == "RIVAL_REPLAY")) then
+				result.combatCount += 1
+			end
+			if stop == "SQUAD_ENCOUNTER" then
+				result.rivalEncounterCount += 1
+			end
+			if command == "ENCOUNTER_CHOICE" and argument == "COOPERATE"
+				and stop ~= "COOPERATION_DECLINED" then
+				result.cooperationCount += 1
+			end
+			if command == "AUTO_MINIGAME" or command == "MINIGAME_COMPLETE" then
+				result.miniGameCount += 1
+			end
+			if command == "EVENT_CHOICE" or command == "AUTO_EVENT" then
+				result.eventCount += 1
+			end
+		end
+		if run.eventHistory ~= nil then
+			result.eventCount = math.max(result.eventCount, #(run.eventHistory.rows or {}))
+		end
+		return result
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildHints(table run, table party, table summary)
+		-- Builds hints from validated input without changing authority.
+		local result = {}
+		local lowSupply = _ExplorationRuleCatalogLogic:GetInteger("REPORT_LOW_SUPPLY_THRESHOLD")
+		local defaultHpPercent = _ExplorationRuleCatalogLogic:GetInteger("PERCENT_FULL")
+		local lowHpPercent = _ExplorationRuleCatalogLogic:GetInteger("REPORT_LOW_HP_PERCENT")
+		local hintMax = _ExplorationRuleCatalogLogic:GetInteger("REPORT_HINT_MAX")
+		if party == nil then
+			table.insert(result, "PARTY_DATA_MISSING")
+			return result
+		end
+		if (party.supply or 0) <= lowSupply or (party.exhaustionCount or 0) > 0 then
+			table.insert(result, "IMPROVE_SUPPLY_PLAN")
+		end
+		if (party.hpPercent or defaultHpPercent) <= lowHpPercent or party.injuryCause ~= nil and party.injuryCause ~= "" then
+			table.insert(result, "IMPROVE_SURVIVABILITY")
+		end
+		if (summary.eventCount or 0) == 0 then
+			table.insert(result, "IMPROVE_EVENT_EXPLORATION")
+		end
+		if run.environment ~= nil and run.environment.bossDefeated ~= true and summary.exitCode ~= "RETIRED" then
+			table.insert(result, "IMPROVE_BOSS_ROUTE")
+		end
+		if (summary.rivalEncounterCount or 0) > 0 and (summary.cooperationCount or 0) == 0 then
+			table.insert(result, "CONSIDER_COOPERATION")
+		end
+		if #result == 0 then
+			table.insert(result, "KEEP_CURRENT_STRATEGY")
+		end
+		while #result > hintMax do
+			table.remove(result)
+		end
+		return result
+	end
+
+	@ExecSpace("ServerOnly")
+	method table AttachBondDialogues(table report, table characterMeta, string runId)
+		-- Character bonds are updated only after a settlement is claimed. Enrich the
+		-- already-built three-stage report at that point without rerunning expedition logic.
+		if report == nil or report.summary == nil or characterMeta == nil or runId == nil or runId == "" then
+			return { ok = false, code = "BOND_REPORT_INPUT_INVALID", changed = false, count = 0 }
+		end
+		if report.bondHighlights ~= nil and report.bondHighlights.schemaVersion ~= nil then
+			local migratedHighlights = {}
+			for _, row in ipairs(report.bondHighlights) do
+				table.insert(migratedHighlights, row)
+			end
+			report.bondHighlights = #migratedHighlights > 0 and migratedHighlights or nil
+		end
+		if report.keyTimeline ~= nil and report.keyTimeline.schemaVersion ~= nil then
+			local migratedTimeline = {}
+			for _, row in ipairs(report.keyTimeline) do
+				table.insert(migratedTimeline, row)
+			end
+			report.keyTimeline = #migratedTimeline > 0 and migratedTimeline or nil
+		end
+		local known = {}
+		for _, row in ipairs(report.bondHighlights or {}) do
+			known[(row.pairKey or "") .. ":" .. (row.runId or "") .. ":" .. (row.context or "")] = true
+		end
+		local changed = false
+		for _, source in ipairs(characterMeta.lastSpecialBondDialogues or {}) do
+			if source.runId == runId and (source.dialogue or "") ~= "" then
+				local key = (source.pairKey or "") .. ":" .. runId .. ":" .. (source.context or "")
+				if known[key] ~= true then
+					local highlight = { schemaVersion = 1, pairKey = source.pairKey or "", runId = runId,
+						context = source.context or "", dialogue = source.dialogue }
+					report.bondHighlights = report.bondHighlights or {}
+					table.insert(report.bondHighlights, highlight)
+					-- Place the relationship beat immediately after expedition start so compact
+					-- clients that show only the first three key rows still surface the actual line.
+					report.keyTimeline = report.keyTimeline or {}
+					local insertIndex = math.min(2, #report.keyTimeline + 1)
+					table.insert(report.keyTimeline, insertIndex, { turn = report.summary.turns or 0,
+						code = "BOND_DIALOGUE", partyId = "", command = "BOND_DIALOGUE",
+						argument = source.pairKey or "", outcome = source.context or "",
+						reason = source.dialogue, dialogue = source.dialogue })
+					local timelineMax = _ExplorationRuleCatalogLogic:GetInteger("REPORT_TIMELINE_MAX")
+					while #report.keyTimeline > timelineMax do
+						table.remove(report.keyTimeline, #report.keyTimeline)
+					end
+					known[key] = true
+					changed = true
+				end
+			end
+		end
+		report.summary.specialBondDialogueCount = #(report.bondHighlights or {})
+		if changed then
+			report.reportVersion = "gdd10-report-v2-bonds"
+			log("DE-GDD09 BOND_REPORT_ATTACHED run=" .. runId .. " count=" .. tostring(#(report.bondHighlights or {})))
+		end
+		return { ok = true, code = "OK", changed = changed, count = #(report.bondHighlights or {}), report = report }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table Build(table run, string directive)
+		-- Builds build from validated input without changing authority.
+		local party = run.parties ~= nil and run.parties[run.playerPartyId] or nil
+		local autoSummary = run.autoSummary or {}
+		local traceStats = self:BuildTraceStats(run)
+		local hasAutoSummary = run.autoSummary ~= nil
+		local eventCount = hasAutoSummary and (autoSummary.eventCount or 0) or traceStats.eventCount
+		local summary = { schemaVersion = 1,
+			outcomeCode = party ~= nil and string.sub(party.state or "",
+			1,
+			8) == "FINISHED" and "SUCCESS" or "FAILED",
+			exitCode = self:ResolveExitCode(run, party), directive = directive or "MANUAL",
+			turns = run.turn or 0, supply = party ~= nil and (party.supply or 0) or 0,
+			hpPercent = party ~= nil and (party.hpPercent or 0) or 0,
+			resourceScore = party ~= nil and (party.resourceScore or 0) or 0,
+			knowledge = party ~= nil and (party.knowledge or 0) or 0,
+			eventCount = eventCount,
+			combatCount = hasAutoSummary and (autoSummary.combatCount or 0) or traceStats.combatCount,
+			rivalEncounterCount = hasAutoSummary and (autoSummary.encounterCount or 0) or traceStats.rivalEncounterCount,
+			cooperationCount = hasAutoSummary and (autoSummary.cooperationCount or 0) or traceStats.cooperationCount,
+			miniGameCount = hasAutoSummary and (autoSummary.miniGameCount or 0) or traceStats.miniGameCount,
+			hiddenBossDefeated = run.environment ~= nil and run.environment.hiddenBossDefeated == true,
+			collapseTriggered = run.environment ~= nil and run.environment.collapseActive == true }
+		local timeline = self:BuildTimeline(run)
+		local hints = self:BuildHints(run, party, summary)
+		local report = { schemaVersion = 1, reportVersion = "gdd10-report-v2-bonds",
+			summary = summary, keyTimeline = timeline, improvementHints = hints }
+		log("DE-GDD10 REPORT_OK outcome=" .. tostring(summary.outcomeCode) .. " exit=" .. tostring(summary.exitCode)
+			.. " timeline=" .. tostring(#timeline) .. " hints=" .. tostring(#hints))
+		return report
+	end
+
+end

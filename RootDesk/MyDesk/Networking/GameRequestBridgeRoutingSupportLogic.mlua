@@ -1,0 +1,484 @@
+@Logic
+script GameRequestBridgeRoutingSupportLogic extends Logic
+
+	@ExecSpace("ServerOnly")
+	method void OnBeginPlay()
+		-- Reports availability of the secondary authenticated request-routing support surface.
+		log("DE-CONVENTION BRIDGE_ROUTING_SUPPORT_READY")
+	end
+
+	@ExecSpace("ServerOnly")
+	method void RequestLoad(any s, string requestId, string userId, string authCode)
+		-- Continues the request only after the bridge has authenticated the caller.
+		if authCode ~= "OK" then
+			s:ReceiveTrackedResult("Load", false, authCode, "error.auth_invalid", "", 0, requestId, userId)
+			return
+		end
+		
+		local manager = s.Entity:GetComponent("script.PlayerDBManagerComponent")
+		if manager == nil or not manager.LoadComplete then
+			local retryPolicy = _PersistenceRuntimePolicyCatalogLogic:GetClientLoadPollPolicy()
+			local retryPayload = retryPolicy ~= nil and _HttpService:JSONEncode({ retryPolicy = retryPolicy }) or ""
+			s:ReceiveTrackedResult("Load", false, "LOAD_NOT_READY", "error.load_not_ready",
+					retryPayload, 0, requestId, userId)
+			return
+		end
+		
+		local runState = s.Entity:GetComponent("script.PlayerRunStateComponent"):GetData()
+		s.LoadComplete = true
+		s.ActiveRunVersion = runState.version
+		local payloadJson = s.StaticBundleDelivered
+				and manager:BuildClientSnapshotJson() or manager:BuildBootstrapClientSnapshotJson()
+			if payloadJson ~= "" then
+				s.StaticBundleDelivered = true
+			end
+		log("DE-PH1 RPC_OK operation=Load")
+		s:ReceiveTrackedResult("Load", true, "OK", "", payloadJson, runState.version, requestId, userId)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void RequestEquipItem(any s, string characterId, string itemInstanceId, integer expectedVersion, string clientActionId, string userId, string authCode)
+		-- Continues the request only after the bridge has authenticated the caller.
+		if authCode ~= "OK" then
+			s:ReceiveResult("EquipItem", false, authCode, "error.auth_invalid", "", expectedVersion, userId)
+			return
+		end
+		local result = _SkillEquipmentApplicationLogic:EquipItem(s.Entity, characterId,
+			itemInstanceId, expectedVersion, clientActionId)
+		s:SendApplicationResult("EquipItem", result, userId)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void RequestSetGrowthPolicy(any s, string characterId, string policyKind, integer expectedVersion, string clientActionId, string userId, string authCode)
+		-- Continues the request only after the bridge has authenticated the caller.
+		if authCode ~= "OK" then
+			s:ReceiveResult("SetGrowthPolicy", false, authCode, "error.auth_invalid", "", expectedVersion, userId)
+			return
+		end
+		local result = _GrowthApplicationLogic:SetPresetPolicy(s.Entity, characterId,
+			policyKind, expectedVersion, clientActionId)
+		s:SendApplicationResult("SetGrowthPolicy", result, userId)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void RequestChooseNode(any s, string runId, string targetNodeId, integer expectedVersion, string clientActionId, string userId, string authCode)
+		-- Continues the request only after the bridge has authenticated the caller.
+		if authCode ~= "OK" then
+			s:ReceiveResult("ChooseNode", false, authCode, "error.auth_invalid", "", expectedVersion, userId)
+			return
+		end
+		local result = _ManualExplorationApplicationLogic:ChooseNode(s.Entity, runId,
+			targetNodeId, expectedVersion, clientActionId)
+		if result.updateActiveVersion ~= false then
+			s.ActiveRunVersion = result.version
+		end
+		s:SendApplicationResult("ChooseNode", result, userId)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void RequestManualCommand(any s, string runId, string command, string argument, integer expectedVersion, string clientActionId, string userId, string authCode)
+		-- Continues the request only after the bridge has authenticated the caller.
+		if authCode ~= "OK" then
+			s:ReceiveTrackedResult("ManualCommand",
+				false,
+				authCode,
+				"error.auth_invalid",
+				"",
+				expectedVersion,
+				clientActionId,
+				userId)
+			return
+		end
+		local result = _ManualExplorationApplicationLogic:ManualCommand(s.Entity, runId,
+			command, argument, expectedVersion, clientActionId)
+		if result.updateActiveVersion ~= false then
+			s.ActiveRunVersion = result.version
+		end
+		s:ReceiveTrackedResult("ManualCommand", result.ok, result.code, result.messageKey or "",
+			result.payloadJson or "", result.version, clientActionId, userId)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void RequestStartPracticeAutoExploration(any s, string squadId, string dungeonId, string directive, string clientActionId, string userId, string authCode)
+		-- Continues the request only after the bridge has authenticated the caller.
+		if authCode ~= "OK" then
+			s:ReceiveResult("StartAuto", false, authCode, "", "", 0, userId)
+			return
+		end
+		s:SendApplicationResult("StartAuto", _FacilityJobApplicationLogic:StartAutoExplorationMode(
+			s.Entity, squadId, dungeonId, directive, clientActionId, "PRACTICE"), userId)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void RequestClaimAutoExploration(any s, string squadId, string jobId, string clientActionId, string userId, string authCode)
+		-- Continues the request only after the bridge has authenticated the caller.
+		if authCode ~= "OK" then
+			s:ReceiveResult("ClaimAuto", false, authCode, "", "", 0, userId)
+			return
+		end
+		s:SendApplicationResult("ClaimAuto", _ExplorationSettlementApplicationLogic:ClaimAuto(
+			s.Entity, squadId, jobId, clientActionId), userId)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void RequestAcknowledgeAutoExploration(any s, string squadId, string jobId, string clientActionId, string userId, string authCode)
+		-- Continues the request only after the bridge has authenticated the caller.
+		if authCode ~= "OK" then
+			s:ReceiveResult("AcknowledgeAuto", false, authCode, "", "", 0, userId)
+			return
+		end
+		s:SendApplicationResult("AcknowledgeAuto", _FacilityJobApplicationLogic:AcknowledgeAutoExploration(
+			s.Entity, squadId, jobId, clientActionId), userId)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void RequestGetLifecycle(any s, string requestId, string userId, string authCode)
+		-- Continues the request only after the bridge has authenticated the caller.
+		if authCode ~= "OK" then
+			s:ReceiveResult("GetLifecycle", false, authCode, "", "", 0, userId)
+			return
+		end
+		s:SendApplicationResult("GetLifecycle", _FacilityJobApplicationLogic:GetLifecycle(s.Entity), userId)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void RequestStartLifecycleJob(any s, string kind, string characterId, string clientActionId, string userId, string authCode)
+		-- Continues the request only after the bridge has authenticated the caller.
+		if authCode ~= "OK" then
+			s:ReceiveResult("StartLifecycleJob", false, authCode, "", "", 0, userId)
+			return
+		end
+		s:SendApplicationResult("StartLifecycleJob", _FacilityJobApplicationLogic:StartLifecycleJob(
+			s.Entity, kind, characterId, clientActionId), userId)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void RequestUpgradeLifecycleFacility(any s, string facility, string clientActionId, string userId, string authCode)
+		-- Continues the request only after the bridge has authenticated the caller.
+		if authCode ~= "OK" then
+			s:ReceiveResult("UpgradeLifecycleFacility", false, authCode, "", "", 0, userId)
+			return
+		end
+		s:SendApplicationResult("UpgradeLifecycleFacility", _FacilityJobApplicationLogic:UpgradeLifecycleFacility(
+			s.Entity, facility, clientActionId), userId)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void RequestAssignLifecycleInstructor(any s, string instructorId, string characterId, string clientActionId, string userId, string authCode)
+		-- Continues the request only after the bridge has authenticated the caller.
+		if authCode ~= "OK" then
+			s:ReceiveResult("AssignLifecycleInstructor", false, authCode, "", "", 0, userId)
+			return
+		end
+		s:SendApplicationResult("AssignLifecycleInstructor", _FacilityJobApplicationLogic:AssignInstructor(
+			s.Entity, instructorId, characterId, clientActionId), userId)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void RequestSetCustomGrowthPolicy(any s, string characterId, string primaryKey, string secondaryKeyA, string secondaryKeyB, integer expectedVersion, string clientActionId, string userId, string authCode)
+		-- Continues the request only after the bridge has authenticated the caller.
+		if authCode ~= "OK" then
+			s:ReceiveResult("SetCustomGrowthPolicy", false, authCode, "", "", expectedVersion, userId)
+			return
+		end
+		s:SendApplicationResult("SetCustomGrowthPolicy", _GrowthApplicationLogic:SetCustomPolicy(
+			s.Entity, characterId, primaryKey, secondaryKeyA, secondaryKeyB, expectedVersion, clientActionId), userId)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void RequestGetConvenience(any s, string requestId, string userId, string authCode)
+		-- Continues the request only after the bridge has authenticated the caller.
+		if authCode ~= "OK" then
+			s:ReceiveResult("GetConvenience", false, authCode, "", "", 0, userId)
+			return
+		end
+		s:SendApplicationResult("GetConvenience", _SeasonPassApplicationLogic:GetSnapshot(s.Entity), userId)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void RequestAcceleratePromotionJob(any s, string jobId, string clientActionId, string userId, string authCode)
+		-- Continues the request only after the bridge has authenticated the caller.
+		if authCode ~= "OK" then
+			s:ReceiveResult("AcceleratePromotion", false, authCode, "", "", 0, userId)
+			return
+		end
+		s:SendApplicationResult("AcceleratePromotion", _FacilityJobApplicationLogic:AcceleratePromotionJob(
+			s.Entity, jobId, clientActionId), userId)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void RequestPurchaseShopProduct(any s, string productId, integer orderQuantity, string clientActionId, string userId, string authCode)
+		-- Continues the request only after the bridge has authenticated the caller.
+		if authCode ~= "OK" then
+			s:ReceiveResult("PurchaseShop", false, authCode, "", "", 0, userId)
+			return
+		end
+		s:SendApplicationResult("PurchaseShop", _SeasonPassApplicationLogic:PurchaseShopProduct(
+			s.Entity, productId, orderQuantity, clientActionId), userId)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void RequestClaimSeasonPass(any s, string track, integer tier, string clientActionId, string userId, string authCode)
+		-- Continues the request only after the bridge has authenticated the caller.
+		if authCode ~= "OK" then
+			s:ReceiveResult("ClaimSeasonPass", false, authCode, "", "", 0, userId)
+			return
+		end
+		s:SendApplicationResult("ClaimSeasonPass", _SeasonPassApplicationLogic:ClaimSeasonReward(
+			s.Entity, track, tier, clientActionId), userId)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void RequestRejectSkillChoice(any s, string characterId, string offerId, string rejectedSkillId, string clientActionId, string userId, string authCode)
+		-- Continues the request only after the bridge has authenticated the caller.
+		if authCode ~= "OK" then
+			s:ReceiveResult("RejectSkillChoice", false, authCode, "", "", 0, userId)
+			return
+		end
+		s:SendApplicationResult("RejectSkillChoice", _GrowthApplicationLogic:RejectSkillChoice(
+			s.Entity, characterId, offerId, rejectedSkillId, clientActionId), userId)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void RequestUseSkillStone(any s, string characterId, string skillId, string replaceSlot, integer expectedInventoryVersion, string clientActionId, string userId, string authCode)
+		-- Continues the request only after the bridge has authenticated the caller.
+		if authCode ~= "OK" then
+			s:ReceiveResult("UseSkillStone", false, authCode, "", "", expectedInventoryVersion, userId)
+			return
+		end
+		s:SendApplicationResult("UseSkillStone", _SkillEquipmentApplicationLogic:UseSkillStone(
+			s.Entity, characterId, skillId, replaceSlot, expectedInventoryVersion, clientActionId), userId)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void RequestApplyMagicEngraving(any s, string itemInstanceId, string tier, string stat, integer expectedInventoryVersion, string clientActionId, string userId, string authCode)
+		-- Continues the request only after the bridge has authenticated the caller.
+		if authCode ~= "OK" then
+			s:ReceiveResult("ApplyMagicEngraving", false, authCode, "", "", expectedInventoryVersion, userId)
+			return
+		end
+		s:SendApplicationResult("ApplyMagicEngraving", _SkillEquipmentApplicationLogic:ApplyMagicEngraving(
+			s.Entity, itemInstanceId, tier, stat, expectedInventoryVersion, clientActionId), userId)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void RequestUseInjuryRemedy(any s, string characterId, string remedyId, string clientActionId, string userId, string authCode)
+		-- Continues the request only after the bridge has authenticated the caller.
+		if authCode ~= "OK" then
+			s:ReceiveResult("UseInjuryRemedy", false, authCode, "", "", 0, userId)
+			return
+		end
+		s:SendApplicationResult("UseInjuryRemedy", _SkillEquipmentApplicationLogic:UseInjuryRemedy(
+			s.Entity, characterId, remedyId, clientActionId), userId)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void RequestGetRunHistory(any s, string requestId, string userId, string authCode)
+		-- Continues the request only after the bridge has authenticated the caller.
+		if authCode ~= "OK" then
+			s:ReceiveResult("GetRunHistory", false, authCode, "error.auth_invalid", "", 0, userId)
+			return
+		end
+		local manager = s.Entity:GetComponent("script.PlayerDBManagerComponent")
+		if manager == nil or not manager.LoadComplete then
+			s:ReceiveResult("GetRunHistory", false, "LOAD_NOT_READY", "error.load_not_ready", "", 0, userId)
+			return
+		end
+		s:ReceiveResult("GetRunHistory", true, "OK", "", manager:BuildRunHistoryJson(), 0, userId)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void RequestStartRetirement(any s, string characterId, string legacySkillId, string clientActionId, string userId, string authCode)
+		-- Continues the request only after the bridge has authenticated the caller.
+		if authCode ~= "OK" then
+			s:ReceiveResult("StartRetirement", false, authCode, "", "", 0, userId)
+			return
+		end
+		s:SendApplicationResult("StartRetirement", _FacilityJobApplicationLogic:StartRetirement(
+			s.Entity, characterId, legacySkillId, clientActionId), userId)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void RequestReleaseCharacter(any s, string characterId, integer expectedVersion, string clientActionId, string userId, string authCode)
+		-- Continues the request only after the bridge has authenticated the caller.
+		if authCode ~= "OK" then
+			s:ReceiveResult("ReleaseCharacter", false, authCode, "", "", expectedVersion, userId)
+			return
+		end
+		s:SendApplicationResult("ReleaseCharacter", _TransferMarketApplicationLogic:ReleaseCharacter(
+			s.Entity, characterId, expectedVersion, clientActionId), userId)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void RequestPlaceTransferBid(any s, string listingId, integer amount, string clientActionId, string userId, string authCode)
+		-- Continues the request only after the bridge has authenticated the caller.
+		if authCode ~= "OK" then
+			s:ReceiveResult("PlaceTransferBid", false, authCode, "", "", 0, userId)
+			return
+		end
+		s:SendApplicationResult("PlaceTransferBid", _TransferMarketApplicationLogic:PlaceBid(
+			s.Entity, listingId, math.max(0, amount), clientActionId), userId)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void RequestPublishPublicSnapshot(any s, string clientActionId, string userId, string authCode)
+		-- Continues the request only after the bridge has authenticated the caller.
+		if authCode ~= "OK" then
+			s:ReceiveResult("PublishSnapshot", false, authCode, "", "", 0, userId)
+			return
+		end
+		local result = _EndgameApplicationLogic:PublishSnapshot(s.Entity)
+		s:ReceiveResult("PublishSnapshot",
+			result.ok,
+			result.code,
+			"",
+			s:EncodeJsonSafe(result),
+			result.version or 0,
+			userId)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void RequestCreateAlliance(any s, string allianceId, string clientActionId, string userId, string authCode)
+		-- Continues the request only after the bridge has authenticated the caller.
+		if authCode ~= "OK" then
+			s:ReceiveResult("CreateAlliance", false, authCode, "", "", 0, userId)
+			return
+		end
+		local result = _EndgameApplicationLogic:CreateAlliance(s.Entity, allianceId)
+		s:ReceiveResult("CreateAlliance", result.ok, result.code, "", s:EncodeJsonSafe(result), 0, userId)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void RequestGetAlliance(any s, string allianceId, string requestId, string userId, string authCode)
+		-- Continues the request only after the bridge has authenticated the caller.
+		if authCode ~= "OK" then
+			s:ReceiveResult("GetAlliance", false, authCode, "", "", 0, userId)
+			return
+		end
+		local result = _EndgameApplicationLogic:GetAlliance(s.Entity, allianceId)
+		s:ReceiveResult("GetAlliance", result.ok, result.code, "", s:EncodeJsonSafe(result), 0, userId)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void RequestSendAllianceChat(any s, string allianceId, string message, string clientActionId, string userId, string authCode)
+		-- Continues the request only after the bridge has authenticated the caller.
+		if authCode ~= "OK" then
+			s:ReceiveResult("AllianceChatSend", false, authCode, "", "", 0, userId)
+			return
+		end
+		local result = _EndgameApplicationLogic:SendAllianceChat(s.Entity, allianceId, message, clientActionId)
+		s:ReceiveResult("AllianceChatSend", result.ok, result.code, "", s:EncodeJsonSafe(result), 0, userId)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void RequestUnlockSelectAllianceIdentity(any s, string allianceId, string itemId, string clientActionId, string userId, string authCode)
+		-- Continues the request only after the bridge has authenticated the caller.
+		if authCode ~= "OK" then
+			s:ReceiveResult("AllianceIdentity", false, authCode, "", "", 0, userId)
+			return
+		end
+		local result = _EndgameApplicationLogic:UnlockAndSelectAllianceIdentity(s.Entity,
+			allianceId,
+			itemId,
+			clientActionId)
+		s:ReceiveResult("AllianceIdentity", result.ok, result.code, "", s:EncodeJsonSafe(result), 0, userId)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void RequestLeaveAlliance(any s, string allianceId, string clientActionId, string userId, string authCode)
+		-- Continues the request only after the bridge has authenticated the caller.
+		if authCode ~= "OK" then
+			s:ReceiveResult("LeaveAlliance", false, authCode, "", "", 0, userId)
+			return
+		end
+		local result = _EndgameApplicationLogic:MutateAlliance(s.Entity, allianceId, "LEAVE", "", 0, clientActionId)
+		s:ReceiveResult("LeaveAlliance", result.ok, result.code, "", s:EncodeJsonSafe(result), 0, userId)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void RequestCompleteAllianceMission(any s, string allianceId, string missionId, integer score, string clientActionId, string userId, string authCode)
+		-- Continues the request only after the bridge has authenticated the caller.
+		if authCode ~= "OK" then
+			s:ReceiveResult("AllianceMission", false, authCode, "", "", 0, userId)
+			return
+		end
+		-- score remains in the RPC signature only for compatibility; the server catalogue owns the awarded score.
+		local result = _EndgameApplicationLogic:CompleteAllianceMission(s.Entity, allianceId, missionId, clientActionId)
+		s:ReceiveResult("AllianceMission", result.ok, result.code, "", s:EncodeJsonSafe(result), 0, userId)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void RequestDispatchAllianceWar(any s, string allianceId, string clientActionId, string userId, string authCode)
+		-- Continues the request only after the bridge has authenticated the caller.
+		if authCode ~= "OK" then
+			s:ReceiveResult("AllianceWarDispatch", false, authCode, "", "", 0, userId)
+			return
+		end
+		local result = _EndgameApplicationLogic:DispatchAllianceWar(s.Entity, allianceId, clientActionId)
+		s:ReceiveResult("AllianceWarDispatch", result.ok, result.code, "", s:EncodeJsonSafe(result), 0, userId)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void RequestGetSeason(any s, string requestId, string userId, string authCode)
+		-- Continues the request only after the bridge has authenticated the caller.
+		if authCode ~= "OK" then
+			s:ReceiveResult("GetSeason", false, authCode, "", "", 0, userId)
+			return
+		end
+		local result = _EndgameApplicationLogic:GetSeason(s.Entity)
+		s:ReceiveResult("GetSeason", result.ok, result.code, "", s:EncodeJsonSafe(result), 0, userId)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void RequestRegisterSeason(any s, string league, string clientActionId, string userId, string authCode)
+		-- Continues the request only after the bridge has authenticated the caller.
+		if authCode ~= "OK" then
+			s:ReceiveResult("RegisterSeason", false, authCode, "", "", 0, userId)
+			return
+		end
+		if league ~= "MAJOR" and league ~= "MINOR" then
+			s:ReceiveResult("RegisterSeason", false, "CHAMPIONS_LEAGUE_INVALID", "", "", 0, userId)
+			return
+		end
+		local result = _EndgameApplicationLogic:RegisterSeason(s.Entity, league, clientActionId)
+		s:ReceiveResult("RegisterSeason", result.ok, result.code, "", s:EncodeJsonSafe(result), 0, userId)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void RequestStartRetirementWithReward(any s, string characterId, string legacySkillId, string rewardKind, string clientActionId, string userId, string authCode)
+		-- Continues the request only after the bridge has authenticated the caller.
+		if authCode ~= "OK" then
+			s:ReceiveResult("StartRetirement", false, authCode, "", "", 0, userId)
+			return
+		end
+		s:SendApplicationResult("StartRetirement", _FacilityJobApplicationLogic:StartRetirementWithReward(
+			s.Entity, characterId, legacySkillId, rewardKind, clientActionId), userId)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void RequestCharacterMetaCustomize(any s, string characterId, integer hairIndex, integer faceIndex, integer outfitIndex, string wingCosmeticId, string clientActionId, string userId, string authCode)
+		-- Continues the request only after the bridge has authenticated the caller.
+		if authCode ~= "OK" then
+			_CharacterMetaLogic:ReceiveMetaResult("Customize", false, authCode, "", userId)
+			return
+		end
+		_CharacterMetaLogic:HandleCustomize(userId,
+			characterId,
+			hairIndex,
+			faceIndex,
+			outfitIndex,
+			wingCosmeticId,
+			clientActionId)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void RequestCharacterMetaInstructorTendency(any s, string instructorId, string tendency, string clientActionId, string userId, string authCode)
+		-- Continues the request only after the bridge has authenticated the caller.
+		if authCode ~= "OK" then
+			_CharacterMetaLogic:ReceiveMetaResult("InstructorTendency", false, authCode, "", userId)
+			return
+		end
+		_CharacterMetaLogic:HandleResolveInstructorTendency(userId, instructorId, tendency, clientActionId)
+	end
+
+end

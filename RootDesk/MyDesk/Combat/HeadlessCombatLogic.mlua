@@ -1,0 +1,442 @@
+@Logic
+script HeadlessCombatLogic extends Logic
+
+	property integer StepMs = 0
+
+	property integer NormalMaxTicks = 0
+
+	property integer BossMaxTicks = 0
+
+	property integer MaxCues = 0
+
+	property integer MaxUnits = 0
+
+	property integer MaxProjectiles = 0
+
+	property integer MaxEffectDepth = 0
+
+	property string SimRuleVersion = ""
+
+	property boolean IsReady = false
+
+	@ExecSpace("ServerOnly")
+	method void OnBeginPlay()
+		-- Startup validates only configuration. Full deterministic 3v3 probes belong to explicit QA,
+		-- because running two battles synchronously here blocks every world startup.
+		if not _CombatRuntimeCatalogLogic:EnsureLoaded() then
+			self.IsReady = false
+			log_error("DE-COMBAT RUNTIME_POLICY_INVALID")
+			return
+		end
+		self.IsReady = true
+		log("DE-COMBAT READY mode=CATALOG_ONLY decisionMs="
+			.. tostring(_CombatRuntimeCatalogLogic:GetInteger("AI_DECISION_INTERVAL_MS"))
+			.. " explicitQa=RunBattleTwice")
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildReadinessSnapshots()
+		-- Builds readiness snapshots from validated input without changing authority.
+		return _HeadlessCombatUnitTargetLogic:BuildReadinessSnapshots()
+	end
+
+	@ExecSpace("ServerOnly")
+	method table RunBattle(table combatantSnapshots, table encounter, integer seed)
+		-- Performs run battle within the script's declared authority.
+		if not _CombatRuntimeCatalogLogic:EnsureLoaded() then
+			return { schemaVersion = 1, simRuleVersion = "", winner = "INVALID", endTick = 0,
+				rngDrawIndex = 0, cues = {}, budgetOk = false, effectCoverage = 0 }
+		end
+		self.StepMs = _CombatRuntimeCatalogLogic:GetInteger("STEP_MS")
+		self.NormalMaxTicks = _CombatRuntimeCatalogLogic:GetInteger("NORMAL_MAX_TICKS")
+		self.BossMaxTicks = _CombatRuntimeCatalogLogic:GetInteger("BOSS_MAX_TICKS")
+		self.MaxCues = _CombatRuntimeCatalogLogic:GetInteger("MAX_CUES")
+		self.MaxUnits = _CombatRuntimeCatalogLogic:GetInteger("MAX_UNITS")
+		self.MaxProjectiles = _CombatRuntimeCatalogLogic:GetInteger("MAX_PROJECTILES")
+		self.MaxEffectDepth = _CombatRuntimeCatalogLogic:GetInteger("MAX_EFFECT_DEPTH")
+		self.SimRuleVersion = _CombatRuntimeCatalogLogic:GetString("SIM_RULE_VERSION")
+		local basisPoints = _CombatRuntimeCatalogLogic:GetInteger("BASIS_POINTS")
+		local units = self:BuildUnits(combatantSnapshots, encounter)
+		if #units > self.MaxUnits then
+			return { schemaVersion = 1,
+				simRuleVersion = self.SimRuleVersion,
+				winner = "INVALID",
+				endTick = 0,
+				rngDrawIndex = 0,
+				cues = {},
+				budgetOk = false,
+				effectCoverage = 0 }
+		end
+		local rng = { state = math.max(1, seed), drawIndex = 0 }
+		local cues = {}
+		local projectiles = {}
+		local coverage = {}
+		for _, unit in ipairs(units) do
+			self:PushCue(cues, { type = "SPAWN", tick = 0, unitId = unit.id, team = unit.team,
+				monsterId = unit.monsterId or "", positionMilli = unit.positionMilli, maxHp = unit.maxHp,
+				currentHp = unit.hp,
+				roleLabel = unit.roleLabel or "",
+					skillId = unit.skill ~= nil and unit.skill.id or "",
+					skillSource = unit.skillSource or "",
+				appearanceCode = unit.appearanceCode, appearance = unit.appearance })
+		end
+		
+		local maxTicks = encounter.kind == "BOSS" and self.BossMaxTicks or self.NormalMaxTicks
+		local movementCueInterval = _CombatRuntimeCatalogLogic:GetInteger("MOVEMENT_CUE_INTERVAL_TICKS")
+		local function findNextRelevantTick(currentTick)
+			local nextTick = maxTicks + 1
+			for _, unit in ipairs(units) do
+				if unit.alive then
+					if unit.state == "MOVING" then
+						nextTick = math.min(nextTick, math.max(currentTick + 1, unit.nextDecisionTick or currentTick + 1))
+						nextTick = math.min(nextTick, math.max(currentTick + 1, unit.nextActionTick or currentTick + 1))
+					end
+					if unit.state == "WINDUP" or unit.state == "RECOVERY" then
+						nextTick = math.min(nextTick, math.max(currentTick + 1, unit.stateUntil or currentTick + 1))
+					elseif unit.state == "IDLE" then
+						nextTick = math.min(nextTick, math.max(currentTick + 1, unit.nextDecisionTick or currentTick + 1))
+						nextTick = math.min(nextTick, math.max(currentTick + 1, unit.nextActionTick or currentTick + 1))
+					end
+					for _, status in pairs(unit.statuses or {}) do
+						if (status.tickInterval or 0) > 0 then
+							nextTick = math.min(nextTick, math.max(currentTick + 1, status.nextTick or currentTick + 1))
+						end
+						nextTick = math.min(nextTick, math.max(currentTick + 1, status.expireTick or currentTick + 1))
+					end
+					for _, shield in ipairs(unit.shieldStacks or {}) do
+						nextTick = math.min(nextTick, math.max(currentTick + 1, shield.expireTick or currentTick + 1))
+					end
+				end
+			end
+			for _, projectile in ipairs(projectiles) do
+				nextTick = math.min(nextTick, math.max(currentTick + 1, projectile.landingTick or currentTick + 1))
+			end
+			return math.max(currentTick + 1, nextTick)
+		end
+		local function appendSkippedMovementCues(currentTick, nextTick)
+			if #cues >= self.MaxCues - 1 then
+				return
+			end
+			for _, unit in ipairs(units) do
+				if unit.alive and unit.state == "MOVING" then
+					return
+				end
+			end
+			local remainder = currentTick % movementCueInterval
+			local sampleTick = currentTick + (remainder == 0 and movementCueInterval
+				or movementCueInterval - remainder)
+			local sampleLimit = math.min(maxTicks, nextTick - 1)
+			while sampleTick <= sampleLimit and #cues < self.MaxCues - 1 do
+				self:PushMovementCue(units, cues, sampleTick)
+				sampleTick += movementCueInterval
+			end
+		end
+		local function isActionStepDue(currentTick)
+			for _, unit in ipairs(units) do
+				if unit.alive then
+					local stunned = unit.statuses["STUN"] ~= nil
+					if (stunned and unit.state ~= "STUNNED") or (not stunned and unit.state == "STUNNED") then
+						return true
+					end
+					if (unit.state == "WINDUP" or unit.state == "RECOVERY")
+						and currentTick >= (unit.stateUntil or 0) then
+						return true
+					end
+					if unit.state == "IDLE" or unit.state == "MOVING" then
+						if currentTick >= (unit.nextDecisionTick or 1)
+							or currentTick >= (unit.nextActionTick or 1) then
+							return true
+						end
+					end
+				end
+			end
+			return false
+		end
+		local winner = "TIMEOUT"
+		local endTick = maxTicks
+		local tick = 1
+		while tick <= maxTicks do
+			_HeadlessCombatEffectLogic:AdvanceTick(units, projectiles, cues, tick, rng, coverage)
+			winner = _HeadlessCombatResultLogic:EvaluateWinner(units, cues, tick)
+			if winner ~= "TIMEOUT" then
+				endTick = tick
+				break
+			end
+		
+			if isActionStepDue(tick) then
+				_HeadlessCombatActionLogic:StepUnits(units, units, projectiles, cues, tick, rng, coverage)
+				_HeadlessCombatResultLogic:MarkDeaths(units, cues, tick)
+			end
+			if tick % movementCueInterval == 0 then
+				self:PushMovementCue(units, cues, tick)
+			end
+			local nextTick = findNextRelevantTick(tick)
+			appendSkippedMovementCues(tick, nextTick)
+			tick = nextTick
+		end
+		
+		if winner == "TIMEOUT" then
+			winner = _CombatRuntimeCatalogLogic:GetString("TIMEOUT_WINNER")
+		end
+		self:PushCue(cues, { type = "END", tick = endTick, winner = winner })
+		local partyStates = {}
+		local partyDamageDealt = 0
+		local partyDamageTaken = 0
+		local partyPrevented = 0
+		local partyHealing = 0
+		local aiDecisionCount = 0
+		for _, unit in ipairs(units) do
+			aiDecisionCount += unit.aiDecisionCount or 0
+			if unit.team == "PARTY" then
+				local hpBp = math.floor(math.max(0, unit.hp) * basisPoints / math.max(1, unit.maxHp))
+				table.insert(partyStates, { characterId = unit.characterId, hp = unit.hp, maxHp = unit.maxHp, hpBp = hpBp,
+					damageDealt = unit.damageDealt or 0, damageTaken = unit.damageTaken or 0,
+					prevented = unit.prevented or 0, healing = unit.healingDone or 0 })
+				partyDamageDealt += unit.damageDealt or 0
+				partyDamageTaken += unit.damageTaken or 0
+				partyPrevented += unit.prevented or 0
+				partyHealing += unit.healingDone or 0
+			end
+		end
+		log("DE-COMBAT BATTLE_DONE cues=" .. tostring(#cues) .. " winner=" .. tostring(winner)
+			.. " endTick=" .. tostring(endTick) .. " decisions=" .. tostring(aiDecisionCount))
+		return {
+			schemaVersion = 1,
+			simRuleVersion = self.SimRuleVersion,
+			seed = seed,
+			stepMs = self.StepMs,
+			aiDecisionIntervalMs = _CombatRuntimeCatalogLogic:GetInteger("AI_DECISION_INTERVAL_MS"),
+			aiDecisionIntervalTicks = math.max(1,
+				math.ceil(_CombatRuntimeCatalogLogic:GetInteger("AI_DECISION_INTERVAL_MS") / self.StepMs)),
+			aiDecisionCount = aiDecisionCount,
+			stepSeconds = self.StepMs / _CombatRuntimeCatalogLogic:GetInteger("MILLISECONDS_PER_SECOND"),
+			cueLimit = self.MaxCues,
+			maxTicks = maxTicks,
+			winner = winner,
+			endTick = endTick,
+			rngDrawIndex = rng.drawIndex,
+			partyAlive = self:CountAlive(units, "PARTY"),
+			monsterAlive = self:CountAlive(units, "MONSTER"),
+			monsterDefeated = math.max(0, #(encounter.monsters or {}) - self:CountAlive(units, "MONSTER")),
+			partyStates = partyStates, partyDamageDealt = partyDamageDealt, partyDamageTaken = partyDamageTaken,
+			partyPrevented = partyPrevented, partyHealing = partyHealing,
+			cues = cues,
+			budgetOk = #cues <= self.MaxCues and #projectiles <= self.MaxProjectiles,
+			effectCoverage = self:CountKeys(coverage)
+		}
+	end
+
+	@ExecSpace("ServerOnly")
+	method table FindPartySkillById(string skillId)
+		-- Returns party skill by id for the current caller.
+		return _HeadlessCombatLoadoutCatalogLogic:FindPartySkillById(skillId)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table CloneSkillWithId(table skill, string skillId)
+		-- Performs clone skill with id within the script's declared authority.
+		return _HeadlessCombatLoadoutCatalogLogic:CloneSkillWithId(skill, skillId)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ResolveSkillCandidate(any candidate, table fallback, string source)
+		-- Performs resolve skill candidate within the script's declared authority.
+		return _HeadlessCombatLoadoutCatalogLogic:ResolveSkillCandidate(candidate, fallback, source)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ResolvePartySkill(table snapshot, integer fallbackIndex, integer ownerIndex)
+		-- Performs resolve party skill within the script's declared authority.
+		return _HeadlessCombatLoadoutCatalogLogic:ResolvePartySkill(snapshot, fallbackIndex, ownerIndex)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ResolvePartySkillLoadout(table snapshot, integer fallbackIndex, integer ownerIndex)
+		-- Performs resolve party skill loadout within the script's declared authority.
+		return _HeadlessCombatLoadoutCatalogLogic:ResolvePartySkillLoadout(snapshot, fallbackIndex, ownerIndex)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildBasicSkill(boolean magical, integer attackIntervalMs)
+		-- Builds basic skill from validated input without changing authority.
+		return _HeadlessCombatLoadoutCatalogLogic:BuildBasicSkill(magical, attackIntervalMs)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildMonsterBasicSkill(table spec)
+		-- Builds monster basic skill from validated input without changing authority.
+		return _HeadlessCombatLoadoutCatalogLogic:BuildMonsterBasicSkill(spec)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ResolvePartyProfile(table snapshot, integer fallbackIndex)
+		-- Performs resolve party profile within the script's declared authority.
+		return _HeadlessCombatUnitTargetLogic:ResolvePartyProfile(snapshot, fallbackIndex)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildUnits(table snapshots, table encounter)
+		-- Builds units from validated input without changing authority.
+		return _HeadlessCombatUnitTargetLogic:BuildUnits(snapshots, encounter)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ResolveDamageEffect(table source, table effect)
+		-- Performs resolve damage effect within the script's declared authority.
+		return _HeadlessCombatEffectLogic:ResolveDamageEffect(source, effect)
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer GetTemporaryStatusValueBp(table unit, string statusKind, string damageType)
+		-- Returns temporary status value bp for the current caller.
+		return _HeadlessCombatEffectLogic:GetTemporaryStatusValueBp(unit, statusKind, damageType)
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean IsFrontmostForTeam(table target, table units)
+		-- Returns whether the current state satisfies the frontmost for team condition.
+		return _HeadlessCombatUnitTargetLogic:IsFrontmostForTeam(target, units)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void AddTemporaryStatus(table source, table target, table effect, table cues, integer tick)
+		-- Performs add temporary status within the script's declared authority.
+		_HeadlessCombatEffectLogic:AddTemporaryStatus(source, target, effect, cues, tick)
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer GetShieldCapacityRemaining(table target)
+		-- Returns shield capacity remaining for the current caller.
+		return _HeadlessCombatEffectLogic:GetShieldCapacityRemaining(target)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void StepUnit(table unit, table units, table projectiles, table cues, integer tick, table rng, table coverage)
+		-- Performs step unit within the script's declared authority.
+		_HeadlessCombatActionLogic:StepUnit(unit, units, projectiles, cues, tick, rng, coverage)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table SelectActionSkill(table unit, table units, integer tick)
+		-- Performs select action skill within the script's declared authority.
+		return _HeadlessCombatActionLogic:SelectActionSkill(unit, units, tick)
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean IsSkillConditionMet(table unit, table units, table skill, integer tick)
+		-- Returns whether the current state satisfies the skill condition met condition.
+		return _HeadlessCombatActionLogic:IsSkillConditionMet(unit, units, skill, tick)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void ApplyEffect(table source, table primaryTarget, table effect, table units, table projectiles, table cues, integer tick, table rng, table coverage, integer depth)
+		-- Performs apply effect within the script's declared authority.
+		_HeadlessCombatEffectLogic:ApplyEffect(source,
+			primaryTarget,
+			effect,
+			units,
+			projectiles,
+			cues,
+			tick,
+			rng,
+			coverage,
+			depth)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void LandProjectiles(table units, table projectiles, table cues, integer tick, table rng, table coverage)
+		-- Performs land projectiles within the script's declared authority.
+		_HeadlessCombatEffectLogic:LandProjectiles(units, projectiles, cues, tick, rng, coverage)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void TickStatuses(table units, table cues, integer tick, table coverage)
+		-- Performs tick statuses within the script's declared authority.
+		_HeadlessCombatEffectLogic:TickStatuses(units, cues, tick, coverage)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void TickShields(table units, table cues, integer tick)
+		-- Performs tick shields within the script's declared authority.
+		_HeadlessCombatEffectLogic:TickShields(units, cues, tick)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table SelectTarget(table units, table source, string rule, table rng)
+		-- Performs select target within the script's declared authority.
+		return _HeadlessCombatUnitTargetLogic:SelectTarget(units, source, rule, rng)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void MarkDeaths(table units, table cues, integer tick)
+		-- Performs mark deaths within the script's declared authority.
+		_HeadlessCombatResultLogic:MarkDeaths(units, cues, tick)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void SetState(table unit, string state, integer currentTick, integer untilTick, table cues)
+		-- Performs set state within the script's declared authority.
+		_HeadlessCombatResultLogic:SetState(unit, state, currentTick, untilTick, cues)
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer GetMoveSpeed(table unit)
+		-- Returns move speed for the current caller.
+		return _HeadlessCombatUnitTargetLogic:GetMoveSpeed(unit)
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean HasStatus(table unit, string statusId)
+		-- Returns whether the current state satisfies the status condition.
+		return _HeadlessCombatUnitTargetLogic:HasStatus(unit, statusId)
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean HasAllyBelow(table units, string team, integer hpBp)
+		-- Returns whether the current state satisfies the ally below condition.
+		return _HeadlessCombatUnitTargetLogic:HasAllyBelow(units, team, hpBp)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GetUnitById(table units, string unitId)
+		-- Returns unit by id for the current caller.
+		return _HeadlessCombatUnitTargetLogic:GetUnitById(units, unitId)
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer CountAlive(table units, string team)
+		-- Returns alive for the current caller.
+		return _HeadlessCombatUnitTargetLogic:CountAlive(units, team)
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer NextRandom(table rng)
+		-- Performs next random within the script's declared authority.
+		return _HeadlessCombatResultLogic:NextRandom(rng)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void PushMovementCue(table units, table cues, integer tick)
+		-- Performs push movement cue within the script's declared authority.
+		_HeadlessCombatResultLogic:PushMovementCue(units, cues, tick)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void PushCue(table cues, table cue)
+		-- Performs push cue within the script's declared authority.
+		_HeadlessCombatResultLogic:PushCue(cues, cue)
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer CountKeys(table values)
+		-- Returns keys for the current caller.
+		return _HeadlessCombatResultLogic:CountKeys(values)
+	end
+
+	@ExecSpace("ServerOnly")
+	method string BuildSignature(table result)
+		-- Builds signature from validated input without changing authority.
+		return _HeadlessCombatResultLogic:BuildSignature(result)
+	end
+
+end

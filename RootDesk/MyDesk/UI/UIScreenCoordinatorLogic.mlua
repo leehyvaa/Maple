@@ -1,0 +1,214 @@
+@Logic
+script UIScreenCoordinatorLogic extends Logic
+
+	@ExecSpace("ClientOnly")
+	method void OnBeginPlay()
+		-- Announces the upper coordinator after its declarative event binding is registered.
+		log("DE-UI COORDINATOR_READY dependencyDirection=coordinator-to-screens")
+	end
+
+	@ExecSpace("ClientOnly")
+	method string ManualReportCodeLabel(string code)
+		-- Performs manual report code label within the script's declared authority.
+		local labels = { SUCCESS = _PresentationCopyCatalogLogic:Text("ui.coordinator.001"),
+			FAILED = _PresentationCopyCatalogLogic:Text("ui.coordinator.002"),
+			FORMAL_PORT = _PresentationCopyCatalogLogic:Text("ui.coordinator.003"),
+			EMERGENCY_ESCAPE = _PresentationCopyCatalogLogic:Text("ui.coordinator.004"),
+				CENTRAL_GATE = _PresentationCopyCatalogLogic:Text("ui.coordinator.005"),
+				BOSS_DIRECT_EXIT = _PresentationCopyCatalogLogic:Text("ui.coordinator.006"),
+			RETIRED = _PresentationCopyCatalogLogic:Text("ui.coordinator.007"),
+				TIMEOUT = _PresentationCopyCatalogLogic:Text("ui.coordinator.008"),
+				EXPEDITION_STARTED = _PresentationCopyCatalogLogic:Text("ui.coordinator.009"),
+			MONSTER_BATTLE = _PresentationCopyCatalogLogic:Text("ui.coordinator.010"),
+				SQUAD_ENCOUNTER = _PresentationCopyCatalogLogic:Text("ui.coordinator.011"),
+				MINIGAME = _PresentationCopyCatalogLogic:Text("ui.coordinator.012"),
+			EVENT = _PresentationCopyCatalogLogic:Text("ui.coordinator.013"),
+				EXPEDITION_ENDED = _PresentationCopyCatalogLogic:Text("ui.coordinator.014"),
+			IMPROVE_SUPPLY_PLAN = _PresentationCopyCatalogLogic:Text("ui.coordinator.015"),
+			IMPROVE_SURVIVABILITY = _PresentationCopyCatalogLogic:Text("ui.coordinator.016"),
+			IMPROVE_EVENT_EXPLORATION = _PresentationCopyCatalogLogic:Text("ui.coordinator.017"),
+			IMPROVE_BOSS_ROUTE = _PresentationCopyCatalogLogic:Text("ui.coordinator.018"),
+			CONSIDER_COOPERATION = _PresentationCopyCatalogLogic:Text("ui.coordinator.019"),
+			KEEP_CURRENT_STRATEGY = _PresentationCopyCatalogLogic:Text("ui.coordinator.020") }
+		return labels[code or ""] or tostring(code or "-")
+	end
+
+	@ExecSpace("ClientOnly")
+	method string BuildManualReportText(table report)
+		-- Builds manual report text from validated input without changing authority.
+		if report == nil or report.summary == nil then
+			return _PresentationCopyCatalogLogic:Text("ui.coordinator.021")
+		end
+		local summary = report.summary
+		local lines = { _PresentationCopyCatalogLogic:Text("ui.coordinator.022"),
+			_PresentationCopyCatalogLogic:Text("ui.coordinator.023") .. self:ManualReportCodeLabel(summary.outcomeCode) .. " · "
+					.. self:ManualReportCodeLabel(summary.exitCode)
+					.. " · "
+					.. tostring(summary.turns
+					or 0)
+					.. _PresentationCopyCatalogLogic:Text("ui.coordinator.024"),
+			_PresentationCopyCatalogLogic:Text("ui.coordinator.025")
+				.. tostring(summary.supply
+				or 0)
+				.. " · HP "
+				.. tostring(summary.hpPercent
+				or 0)
+				.. _PresentationCopyCatalogLogic:Text("ui.coordinator.026") .. tostring(summary.resourceScore or 0),
+			_PresentationCopyCatalogLogic:Text("ui.coordinator.027")
+				.. tostring(summary.combatCount
+				or 0)
+				.. _PresentationCopyCatalogLogic:Text("ui.coordinator.028")
+					.. tostring(summary.rivalEncounterCount
+					or 0)
+					.. _PresentationCopyCatalogLogic:Text("ui.coordinator.029")
+					.. tostring(summary.cooperationCount
+					or 0),
+			_PresentationCopyCatalogLogic:Text("ui.coordinator.030") }
+		local shown = 0
+		for _, row in ipairs(report.keyTimeline or {}) do
+			if shown >= _ExpeditionPresentationRuleCatalogLogic:GetInteger("REPORT_NOTIFICATION_LIMIT") then
+				break
+			end
+			table.insert(lines,
+				tostring(row.turn
+					or 0)
+					.. _PresentationCopyCatalogLogic:Text("ui.coordinator.031")
+					.. self:ManualReportCodeLabel(row.code))
+			shown += 1
+		end
+		if shown == 0 then
+			table.insert(lines, _PresentationCopyCatalogLogic:Text("ui.coordinator.032"))
+		end
+		table.insert(lines, _PresentationCopyCatalogLogic:Text("ui.coordinator.033"))
+		local hintCount = 0
+		for _, code in ipairs(report.improvementHints or {}) do
+			if hintCount >= 2 then
+				break
+			end
+			table.insert(lines, "· " .. self:ManualReportCodeLabel(code))
+			hintCount += 1
+		end
+		if hintCount == 0 then
+			table.insert(lines, _PresentationCopyCatalogLogic:Text("ui.coordinator.034"))
+		end
+		return table.concat(lines, "\n")
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Route(string action, string payloadJson)
+		-- Owns every cross-screen transition so child screens never call siblings.
+		if action == "OPEN_PRODUCT_HOME" then
+			_UIScreenStateLogic:OpenExclusive("PRODUCT_HOME")
+			_HeadquartersUILogic:Open("HOME")
+		elseif action == "OPEN_MANAGEMENT" then
+			_UIScreenStateLogic:OpenExclusive("MANAGEMENT")
+			_ExpeditionMaintenanceUILogic:Open()
+		elseif action == "OPEN_MANAGEMENT_FOR_DISPATCH" then
+			local payload = _HttpService:JSONDecode(payloadJson)
+			_UIScreenStateLogic:OpenExclusive("MANAGEMENT")
+			_ExpeditionMaintenanceUILogic:OpenForDispatch(payload.characterId)
+		elseif action == "OPEN_CHARACTER_META" then
+			_UIScreenStateLogic:OpenExclusive("CHARACTER_META")
+			_CharacterDetailUILogic:Open()
+		elseif action == "OPEN_CONVENIENCE" then
+			_UIScreenStateLogic:OpenExclusive("CONVENIENCE")
+			_SeasonPassUILogic:Open()
+		elseif action == "OPEN_SHOP" then
+			_UIScreenStateLogic:OpenExclusive("SHOP")
+			_ShopUILogic:Open()
+		elseif action == "OPEN_DUNGEON_EXPEDITION" then
+			_UIScreenStateLogic:OpenExclusive("DUNGEON_EXPEDITION")
+			_ExpeditionDispatchUILogic:Open()
+		elseif action == "RETURN_DUNGEON_EXPEDITION" then
+			_UIScreenStateLogic:OpenExclusive("DUNGEON_EXPEDITION")
+			_ExpeditionDispatchUILogic:ResumeAfterEquipment()
+		elseif action == "OPEN_SQUAD_FORMATION" then
+			_UIScreenStateLogic:ForceBase("SQUAD")
+			_ExpeditionPresentationUILogic:OpenSquadFormation(payloadJson)
+		elseif action == "OPEN_MANUAL" then
+			_UIScreenStateLogic:OpenExclusive("MANUAL_DUNGEON")
+			_ManualExplorationUILogic:Open(payloadJson)
+		elseif action == "OPEN_AUTO" then
+			_UIScreenStateLogic:OpenExclusive("AUTO_EXPLORATION")
+			_AutoExplorationUILogic:Open(payloadJson)
+		elseif action == "OPEN_AUTO_CLAIM" then
+			_UIScreenStateLogic:OpenExclusive("AUTO_EXPLORATION")
+			_AutoExplorationUILogic:OpenAndClaim(payloadJson)
+		elseif action == "OPEN_AUTO_REPLAY" then
+			_UIScreenStateLogic:OpenExclusive("AUTO_REPLAY")
+			_ManualExplorationUILogic:OpenAutoReplay(payloadJson)
+		elseif action == "START_AUTO_BATTLE_REPLAY" then
+			_UIScreenStateLogic:ForceBase("NODE")
+			_ExpeditionPresentationUILogic.ReplayOwner = "AUTO"
+			_CombatReplayDirectorLogic:StartReplay(payloadJson)
+		elseif action == "RESUME_AUTO_REPLAY" then
+			_UIScreenStateLogic:OpenExclusive("AUTO_REPLAY")
+			_ManualExplorationUILogic:ResumeAutoReplayAfterBattle()
+		elseif action == "SHOW_AUTO_SETTLEMENT" then
+			_UIScreenStateLogic:OpenExclusive("AUTO_EXPLORATION")
+			_AutoExplorationUILogic:ShowSettlement(payloadJson)
+		elseif action == "OPEN_LIFECYCLE" then
+			_UIScreenStateLogic:OpenExclusive("LIFECYCLE")
+			_FacilityManagementUILogic:Open("ALL")
+		elseif action == "OPEN_SCOUT" then
+			_UIScreenStateLogic:OpenExclusive("SCOUT")
+			_FacilityManagementUILogic:Open("SCOUT")
+		elseif action == "OPEN_TRANSFER_MARKET" then
+			_UIScreenStateLogic:OpenExclusive("TRANSFER_MARKET")
+			_TransferMarketUILogic:Open()
+		elseif action == "OPEN_MAILBOX" then
+			_UIScreenStateLogic:OpenExclusive("MAILBOX")
+			_MailboxUILogic:Open()
+		elseif action == "OPEN_SKILL_CHOICE" then
+			local payload = _HttpService:JSONDecode(payloadJson)
+			_UIScreenStateLogic:OpenExclusive("SKILL_CHOICE")
+			_SkillChoiceUILogic:Open(payload)
+		elseif action == "OPEN_FIRST_ESCAPE_REWARD" then
+			local payload = _HttpService:JSONDecode(payloadJson)
+			_UIScreenStateLogic:OpenExclusive("FIRST_ESCAPE_REWARD")
+			_SkillChoiceUILogic:OpenFirstEscape(payload)
+		elseif action == "OPEN_RETIREMENT" then
+			local character = _HttpService:JSONDecode(payloadJson)
+			_UIScreenStateLogic:OpenExclusive("RETIREMENT")
+			_SkillChoiceUILogic:OpenRetirement(character)
+		elseif action == "RETURN_SKILL_PARENT" then
+			if payloadJson == "RETIREMENT" then
+				self:Route("OPEN_LIFECYCLE", "")
+			elseif payloadJson == "FIRST_ESCAPE" then
+				self:Route("OPEN_PRODUCT_HOME", "")
+			else
+				self:Route("OPEN_MANAGEMENT", "")
+			end
+		elseif action == "SHOW_BASE" then
+			_UIScreenStateLogic:ForceBase(payloadJson)
+			_ExpeditionPresentationUILogic:SetScreen(payloadJson)
+		elseif action == "START_MANUAL_REPLAY" then
+			_UIScreenStateLogic:ForceBase("NODE")
+			_ExpeditionPresentationUILogic.ReplayOwner = "MANUAL"
+			_CombatReplayDirectorLogic:StartReplay(payloadJson)
+		elseif action == "SHOW_MANUAL_SETTLEMENT" then
+			local payload = _HttpService:JSONDecode(payloadJson)
+			_UIScreenStateLogic:ForceBase("RESULT")
+			_ExpeditionPresentationUILogic.CurrentRunId = payload.runId
+			_ExpeditionPresentationUILogic.CurrentRunVersion = payload.version
+			_ExpeditionPresentationUILogic.ResultText.Text = self:BuildManualReportText(payload.report)
+			_ExpeditionPresentationUILogic:SetScreen("RESULT")
+		elseif action == "RESUME_MANUAL" then
+			_UIScreenStateLogic:OpenExclusive("MANUAL_DUNGEON")
+			_ManualExplorationUILogic:ResumeAfterReplay()
+		else
+			log_warning("DE-UI ROUTE_UNKNOWN action=" .. action)
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	@EventSender("LocalPlayer")
+	handler OnNavigationPresentationEvent(UIPresentationEvent event)
+		-- Routes navigation intents while leaving replay messages to expedition presentation.
+		if event.Topic ~= "NAVIGATION" then
+			return
+		end
+		self:Route(event.Action, event.PayloadJson)
+	end
+
+end

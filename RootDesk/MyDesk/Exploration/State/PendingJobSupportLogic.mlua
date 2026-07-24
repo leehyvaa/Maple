@@ -1,0 +1,367 @@
+@Logic
+script PendingJobSupportLogic extends Logic
+
+	@ExecSpace("ServerOnly")
+	method void OnBeginPlay()
+		-- Confirms that pending-job support is registered before job mutations begin.
+		log("DE-ARCH PENDING_JOB_SUPPORT_READY")
+	end
+
+	@ExecSpace("ServerOnly")
+	method table SupportStartAutoExploration(any s, string squadId, string dungeonId, string directive, string clientActionId, any squadComponent, any characterData, any inventory, any resources, string requestedRewardMode, table rivalSnapshotCandidates)
+		-- Builds and commits an auto job from injected read-only rival data.
+		-- External publication stays in the application layer.
+		local data = s:GetData()
+		if data == nil then
+			return { ok = false, code = "LOAD_NOT_READY", mutated = false }
+		end
+		_AutoSnapshotRetentionLogic:Cleanup(s.Entity, data, DateTime.UtcNow.Elapsed)
+		if _AutoExplorationLogic:GetDirectiveCatalog()[directive] == nil then
+			return { ok = false, code = "DIRECTIVE_INVALID", mutated = false }
+		end
+		local dungeon = _DungeonCatalogLogic:GetDungeon(dungeonId)
+		if dungeon == nil or not dungeon.enabled then
+			return { ok = false, code = "DUNGEON_INVALID", mutated = false }
+		end
+		local jobKey = s:AutoJobKey(squadId)
+		if s:HasAppliedOperation(data, clientActionId) then
+			return { ok = true, code = "OK", mutated = false, job = data.jobs[jobKey] }
+		end
+		local old = data.jobs[jobKey]
+		if old ~= nil and (old.state == "DISPATCHED" or old.state == "CLAIMABLE" or old.state == "SIMULATING") then
+			return { ok = false, code = "AUTO_JOB_ACTIVE", mutated = false }
+		end
+		local nowUtcMs = DateTime.UtcNow.Elapsed
+		if resources == nil then
+			return { ok = false, code = "RESOURCE_COMPONENT_MISSING", mutated = false }
+		end
+		local slotStatus = _SeasonPassEntitlementLogic:GetAutoSlotStatus(data, resources:GetData(), nowUtcMs)
+		if slotStatus.available <= 0 then
+			return { ok = false, code = "AUTO_SLOT_FULL", mutated = false,
+			autoSlots = slotStatus }
+		end
+		local squadData = squadComponent:GetData()
+		local active = nil
+		for _, squad in ipairs(squadData.squads) do
+			if squad.squadId == squadId then
+				active = squad
+				break
+			end
+		end
+		local activeMemberIds = active ~= nil and active.memberIds or nil
+		if activeMemberIds == nil
+			or #activeMemberIds ~= _ExplorationRuleCatalogLogic:GetInteger("MANUAL_RUN_SQUAD_MEMBER_COUNT") then
+			return { ok = false, code = "SQUAD_INVALID", mutated = false }
+		end
+		local snapshots = {}
+		for _, characterId in ipairs(activeMemberIds) do
+			local eligibility = characterData:GetEligibility(characterId, s)
+			if not eligibility.ok then
+				return { ok = false, code = eligibility.code, mutated = false }
+			end
+			local snapshot = characterData:BuildCombatantSnapshot(characterId, inventory)
+			if snapshot == nil then
+				return { ok = false, code = "SNAPSHOT_FAILED", mutated = false }
+			end
+			table.insert(snapshots, snapshot)
+		end
+		local jobSeed = _AutoExplorationPolicyCatalogLogic:GetInteger("AUTO_JOB_SEED_OFFSET")
+			+ (nowUtcMs % _AutoExplorationPolicyCatalogLogic:GetInteger("AUTO_JOB_SEED_MODULUS"))
+		local selectedPower = 0
+		for _, selectedSnapshot in ipairs(snapshots) do
+			selectedPower += selectedSnapshot.power or 0
+		end
+		local core = s.Entity:GetComponent("script.PlayerCoreDataComponent")
+		local publicOwnerId = core ~= nil and core:GetOrCreatePublicOwnerId() or ""
+		local publicSnapshot = _AsyncSnapshotLogic:Publish({ publicOwnerId = publicOwnerId, squadName = active.squadId,
+			combatants = snapshots, power = selectedPower }, nowUtcMs,
+			_CalendarRuleCatalogLogic:GetInteger("UTC_WEEK_MILLISECONDS"), data.dataVersion + 1)
+		local eligibleRivals = {}
+		for _, candidate in ipairs(rivalSnapshotCandidates or {}) do
+			if candidate ~= nil
+				and candidate.publicOwnerId ~= publicOwnerId
+				and candidate.snapshotId ~= publicSnapshot.snapshotId then
+				table.insert(eligibleRivals, candidate)
+			end
+		end
+		local partyCount = _ManualExplorationLogic:GetPartyCountForDungeon(dungeon)
+		local rivalCount = partyCount - 1
+		local generatedRivals = _ManualExplorationLogic:BuildGeneratedRivalSnapshots(jobSeed, rivalCount)
+		local matchedRivals = _AsyncSnapshotLogic:BuildPowerMatchedMatch(eligibleRivals, generatedRivals,
+			nowUtcMs, rivalCount,
+			math.min(_SnapshotMatchCatalogLogic:GetRuleInteger("USER_LIMIT_MAX"), rivalCount), selectedPower)
+		local dungeonConvenience = _SeasonPassEntitlementLogic:GetDungeonModifiers(resources:GetData(), nowUtcMs, false)
+		for _, snapshot in ipairs(snapshots) do
+			snapshot.dungeonConvenience = dungeonConvenience
+		end
+		local weeklySeed = _CalendarRuleCatalogLogic:GetUtcWeekIndex(nowUtcMs)
+		local weeklyMutation = _DungeonExplorationRulesLogic:BuildWeeklyMutation(weeklySeed, dungeon.dungeonId)
+		local dungeonLayout = _AutoExplorationLogic:BuildDungeonLayoutSnapshot(jobSeed, dungeon)
+		dungeonLayout.weeklySeed = weeklySeed
+		dungeonLayout.weeklyMutation = _AsyncSnapshotLogic:CopyValue(weeklyMutation)
+		local frozenCollapseTurn = _DungeonExplorationRulesLogic:GetCollapseTurn(dungeon.grade)
+		if weeklyMutation.closureAccelerated == true then
+			frozenCollapseTurn = math.max(_AutoExplorationPolicyCatalogLogic:GetInteger("COLLAPSE_MIN_TURN"),
+				frozenCollapseTurn - _AutoExplorationPolicyCatalogLogic:GetInteger("COLLAPSE_ACCELERATION_TURNS"))
+		end
+		local environmentSnapshot = { schemaVersion = 1,
+			gimmicks = _AsyncSnapshotLogic:CopyValue(dungeonLayout.environmentGimmicks),
+			collapseTurn = frozenCollapseTurn,
+			bossHp = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_BOSS_INITIAL_HP"),
+			portOpenTurn = _DungeonExplorationRulesLogic:GetPortOpenTurn(dungeon.grade),
+			weeklySeed = weeklySeed, weeklyMutation = _AsyncSnapshotLogic:CopyValue(weeklyMutation) }
+		-- Auto exploration starts claimable immediately: energy is spent up front and the
+		-- frozen snapshot is ready for ClaimAuto without a real-time wait window.
+		local rewardMode = requestedRewardMode == "PRACTICE" and "PRACTICE" or "STANDARD"
+		local energyOperationId = ""
+		if rewardMode == "STANDARD" then
+			energyOperationId = "auto-energy:" .. clientActionId
+			local energy = resources:ConsumeEnergy(energyOperationId, nowUtcMs)
+			if not energy.ok then
+				return { ok = false, code = energy.code, mutated = false }
+			end
+		end
+		local jobId = "auto:" .. _UtilLogic:NewGuid()
+		local dispatchStorageKey = "auto-dispatch:" .. jobId
+		local frozenSnapshot = { schemaVersion = 1, snapshotRuleVersion = "auto-snapshot-v2",
+			userId = publicOwnerId, squadId = active.squadId, memberIds = activeMemberIds, combatants = snapshots,
+			partyCount = partyCount,
+				rivalRoster = matchedRivals.parties,
+				rivalMatchSummary = { userCount = matchedRivals.userCount,
+				generatedCount = matchedRivals.npcCount, bandCounts = matchedRivals.bandCounts },
+			dungeonTheme = dungeon.themeId, dungeonGrade = dungeon.grade,
+			weeklySeed = weeklySeed, weeklyMutation = _AsyncSnapshotLogic:CopyValue(weeklyMutation),
+			dungeonLayout = dungeonLayout, environmentSnapshot = environmentSnapshot,
+			equipmentSkillSummary = _AutoExplorationLogic:BuildEquipmentSkillSummary(snapshots),
+			consumableBuffSnapshot = { schemaVersion = 1, dungeonConvenience = dungeonConvenience },
+			simulationVersions = { schemaVersion = 1, manualRule = _ManualExplorationLogic.RunRuleVersion,
+				graphSchema = _ManualExplorationLogic.GraphSchemaVersion, eventRule = "gdd10-event-v1",
+				autoRule = "auto-node-simulation-v2", combatRule = "headless-shared" } }
+		local profileCode = s.Entity.PlayerComponent ~= nil and (s.Entity.PlayerComponent.ProfileCode or "") or ""
+		if profileCode == "" then
+			if energyOperationId ~= "" then
+				resources:RefundConsumedEnergy(energyOperationId, "auto-energy-owner-missing:" .. clientActionId, nowUtcMs)
+			end
+			return { ok = false, code = "AUTO_DISPATCH_OWNER_MISSING", mutated = false }
+		end
+		local jsonSafeFrozenSnapshot = s:CopyJsonSafe(frozenSnapshot)
+		if jsonSafeFrozenSnapshot == nil then
+			if energyOperationId ~= "" then
+				resources:RefundConsumedEnergy(energyOperationId, "auto-energy-snapshot-invalid:" .. clientActionId, nowUtcMs)
+			end
+			return { ok = false, code = "AUTO_DISPATCH_SNAPSHOT_INVALID", mutated = false }
+		end
+		local storageResult = _SharedEndgameStorageLogic:SaveUserJson(
+			s.Entity, dispatchStorageKey, jsonSafeFrozenSnapshot)
+		if not storageResult.ok then
+			if energyOperationId ~= "" then
+				resources:RefundConsumedEnergy(energyOperationId, "auto-energy-snapshot-save:" .. clientActionId, nowUtcMs)
+			end
+			return { ok = false, code = "AUTO_DISPATCH_SNAPSHOT_SAVE_" .. tostring(storageResult.code), mutated = false }
+		end
+		local job = { schemaVersion = 1, jobId = jobId, jobType = "AUTO_EXPLORATION", state = "CLAIMABLE",
+			dungeonId = dungeon.dungeonId, dungeonName = dungeon.displayName, dungeonGrade = dungeon.grade,
+			dungeonTheme = dungeon.themeId, nodeMapId = dungeon.nodeMapId,
+			directive = directive, rewardMode = rewardMode, seed = jobSeed,
+			startedAtUtcMs = nowUtcMs, completeAtUtcMs = nowUtcMs, version = 1,
+			entryEnergyOperationId = energyOperationId,
+			snapshotStorageKey = "auto-snapshot:" .. jobId, dispatchStorageKey = dispatchStorageKey,
+			snapshot = { schemaVersion = 1, squadId = active.squadId, memberIds = activeMemberIds },
+			transitionTrace = {
+				{ state = "DISPATCHED", atUtcMs = nowUtcMs },
+				{ state = "CLAIMABLE", atUtcMs = nowUtcMs }
+			}, result = { status = "PENDING" } }
+		log("DE-AUTO ROSTER_FROZEN squad=" .. tostring(squadId) .. " users=" .. tostring(matchedRivals.userCount)
+			.. " generated=" .. tostring(matchedRivals.npcCount) .. " injectedCandidates=" .. tostring(#eligibleRivals))
+		log("DE-AUTO DISPATCH_SNAPSHOT_STORED key=" .. dispatchStorageKey .. " immediateClaimable=true")
+		local jsonSafeJob = s:CopyJsonSafe(job)
+		data.jobs[jobKey] = jsonSafeJob
+		s:MarkAppliedOperation(data, clientActionId)
+		data.dataVersion += 1
+		s.PayloadJson = _HttpService:JSONEncode(data)
+		return { ok = true, code = "OK", mutated = true, job = jsonSafeJob, publicSnapshot = publicSnapshot }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table SupportClaimLifecycleJob(any s, string jobId, string clientActionId, any characterData, any squadData, any inventory, any resources)
+		-- Performs claim lifecycle job within the script's declared authority.
+		if characterData == nil or squadData == nil or inventory == nil or resources == nil
+				or characterData:GetData() == nil
+				or squadData:GetData() == nil
+				or inventory:GetData() == nil
+				or resources:GetData() == nil then
+			return { ok = false, code = "LOAD_NOT_READY", mutated = false }
+		end
+		local lifecycle = s:EnsureLifecycle()
+		if lifecycle == nil then
+			return { ok = false, code = "LOAD_NOT_READY", mutated = false }
+		end
+		local requestedJob = lifecycle.jobs ~= nil and lifecycle.jobs[jobId] or nil
+		local scoutClaimable = requestedJob ~= nil and requestedJob.kind == "SCOUT"
+				and (requestedJob.state == "READY"
+				or (requestedJob.state == "RUNNING"
+				and DateTime.UtcNow.Elapsed >= (requestedJob.completeAtUtcMs
+				or 0)))
+		if scoutClaimable then
+			local capacity = characterData:ValidateRosterCapacity(1)
+			if not capacity.ok then
+				return { ok = false, code = capacity.code, mutated = false,
+				lifecycle = lifecycle, job = requestedJob, rosterCurrent = capacity.current, rosterCapacity = capacity.capacity }
+			end
+		end
+		local characters = s:BuildCharacterMap(characterData)
+		local result = _FacilityLogic:ClaimJob(lifecycle, characters, jobId, DateTime.UtcNow.Elapsed, clientActionId)
+		if not result.ok then
+			return { ok = false, code = result.code, mutated = false, lifecycle = lifecycle, job = result.job }
+		end
+		local retirementCleanup = result.job ~= nil and result.job.kind == "RETIRE"
+		local cleanupMutated = false
+		if retirementCleanup then
+			local cleanupActionId = "retirement-cleanup:" .. result.job.jobId
+			local squadResult = squadData:RemoveCharacterFromAllSquads(result.job.characterId, cleanupActionId)
+			local inventoryResult = inventory:DetachCharacterForMarket(result.job.characterId, cleanupActionId)
+			if not squadResult.ok or not inventoryResult.ok then
+				return { ok = false, code = "RETIREMENT_CLEANUP_FAILED", mutated = false, lifecycle = lifecycle, job = result.job }
+			end
+			cleanupMutated = squadResult.mutated or inventoryResult.mutated
+			local walletReward = result.job.result ~= nil and result.job.result.walletReward or nil
+			if walletReward ~= nil then
+				local rewardResult = resources:AddWalletOnce("retirement-reward:" .. result.job.jobId, walletReward)
+				if not rewardResult.ok then
+					return { ok = false, code = "RETIREMENT_REWARD_FAILED", mutated = false, lifecycle = lifecycle, job = result.job }
+				end
+				result.retirementRewardMutated = rewardResult.mutated
+			end
+		end
+		if not result.duplicate then
+			s:CommitCharacterMap(characterData, characters)
+		end
+		local data = s:GetData()
+		data.lifecycle = lifecycle
+		if not result.duplicate then
+			data.dataVersion += 1
+		end
+		s.PayloadJson = _HttpService:JSONEncode(data)
+		return { ok = true, code = "OK", mutated = not result.duplicate or cleanupMutated, duplicate = result.duplicate,
+			retirementCleanup = retirementCleanup, cleanupMutated = cleanupMutated,
+			retirementRewardMutated = result.retirementRewardMutated == true, lifecycle = lifecycle, job = result.job }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table SupportPreflightAutoExploration(any s, string squadId, string dungeonId, string directive, string clientActionId, any squadComponent, any characterData, any inventory, any resources)
+		-- Performs read-only authority checks before querying the shared rival pool.
+		local data = s:GetData()
+		if data == nil then
+			return { ok = false, code = "LOAD_NOT_READY" }
+		end
+		if _AutoExplorationLogic:GetDirectiveCatalog()[directive] == nil then
+			return { ok = false, code = "DIRECTIVE_INVALID" }
+		end
+		local dungeon = _DungeonCatalogLogic:GetDungeon(dungeonId)
+		if dungeon == nil or not dungeon.enabled then
+			return { ok = false, code = "DUNGEON_INVALID" }
+		end
+		local jobKey = s:AutoJobKey(squadId)
+		if s:HasAppliedOperation(data, clientActionId) then
+			return { ok = true, code = "OK", duplicate = true, selectedPower = 0 }
+		end
+		local old = data.jobs ~= nil and data.jobs[jobKey] or nil
+		if old ~= nil and (old.state == "DISPATCHED" or old.state == "CLAIMABLE" or old.state == "SIMULATING") then
+			return { ok = false, code = "AUTO_JOB_ACTIVE" }
+		end
+		if resources == nil then
+			return { ok = false, code = "RESOURCE_COMPONENT_MISSING" }
+		end
+		local slotStatus = _SeasonPassEntitlementLogic:GetAutoSlotStatus(
+			data, resources:GetData(), DateTime.UtcNow.Elapsed)
+		if slotStatus.available <= 0 then
+			return { ok = false, code = "AUTO_SLOT_FULL" }
+		end
+		local squadData = squadComponent ~= nil and squadComponent:GetData() or nil
+		local active = nil
+		for _, squad in ipairs(squadData ~= nil and squadData.squads or {}) do
+			if squad.squadId == squadId then
+				active = squad
+				break
+			end
+		end
+		local memberIds = active ~= nil and active.memberIds or nil
+		if memberIds == nil or #memberIds
+			~= _ExplorationRuleCatalogLogic:GetInteger("MANUAL_RUN_SQUAD_MEMBER_COUNT") then
+			return { ok = false, code = "SQUAD_INVALID" }
+		end
+		local selectedPower = 0
+		for _, characterId in ipairs(memberIds) do
+			local eligibility = characterData:GetEligibility(characterId, s)
+			if not eligibility.ok then
+				return { ok = false, code = eligibility.code }
+			end
+			local snapshot = characterData:BuildCombatantSnapshot(characterId, inventory)
+			if snapshot == nil then
+				return { ok = false, code = "SNAPSHOT_FAILED" }
+			end
+			selectedPower += snapshot.power or 0
+		end
+		return { ok = true, code = "OK", duplicate = false, selectedPower = selectedPower }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table SupportAcceleratePromotionJob(any s, string jobId, string clientActionId, any resources)
+		-- Performs accelerate promotion job within the script's declared authority.
+		local lifecycle = s:EnsureLifecycle()
+		if lifecycle == nil then
+			return { ok = false, code = "LOAD_NOT_READY", mutated = false }
+		end
+		lifecycle.appliedOps = lifecycle.appliedOps or { schemaVersion = 1 }
+		local operationKey = "promotion-speed:" .. clientActionId
+		local priorJobId = lifecycle.appliedOps[operationKey]
+		if priorJobId ~= nil and priorJobId ~= false then
+			if priorJobId ~= jobId then
+				return { ok = false, code = "OPERATION_ID_REUSED", mutated = false }
+			end
+			return { ok = true, code = "OK", mutated = false, duplicate = true,
+				lifecycle = lifecycle, job = lifecycle.jobs[jobId] }
+		end
+		local job = lifecycle.jobs[jobId]
+		if job == nil then
+			return { ok = false, code = "JOB_NOT_FOUND", mutated = false }
+		end
+		if job.kind ~= "PROMOTE" then
+			return { ok = false, code = "PROMOTION_JOB_REQUIRED", mutated = false, job = job }
+		end
+		if job.state ~= "RUNNING" then
+			return { ok = false, code = "JOB_NOT_ACCELERATABLE", mutated = false, job = job }
+		end
+		local acceleration = _FacilityLogic:GetPromotionAccelerationRule()
+		if acceleration == nil then
+			return { ok = false, code = "PROMOTION_ACCELERATOR_DATA_INVALID", mutated = false, job = job }
+		end
+		local resourceData = resources ~= nil and resources:GetData() or nil
+		if resourceData == nil or resourceData.wallet == nil then
+			return { ok = false, code = "LOAD_NOT_READY", mutated = false }
+		end
+		if (resourceData.wallet[acceleration.itemId] or 0) < acceleration.itemAmount then
+			return { ok = false, code = "RESOURCE_LOW_" .. acceleration.itemId, mutated = false, job = job }
+		end
+		local cost = {}
+		cost[acceleration.itemId] = acceleration.itemAmount
+		local spent = resources:SpendWalletOnce("promotion-speed-cost:" .. clientActionId, cost)
+		if not spent.ok then
+			return { ok = false, code = spent.code, mutated = false, job = job }
+		end
+		local nowUtcMs = DateTime.UtcNow.Elapsed
+		job.completeAtUtcMs = math.max(nowUtcMs, (job.completeAtUtcMs or nowUtcMs) - acceleration.reductionMs)
+		if job.completeAtUtcMs <= nowUtcMs then
+			job.state = "READY"
+		end
+		job.promotionAcceleratorUses = (job.promotionAcceleratorUses or 0) + 1
+		lifecycle.appliedOps[operationKey] = jobId
+		local data = s:GetData()
+		data.lifecycle = lifecycle
+		data.dataVersion = (data.dataVersion or 1) + 1
+		s.PayloadJson = _HttpService:JSONEncode(data)
+		return { ok = true, code = "OK", mutated = true, duplicate = false,
+			lifecycle = lifecycle, job = job, reducedMs = acceleration.reductionMs }
+	end
+
+end

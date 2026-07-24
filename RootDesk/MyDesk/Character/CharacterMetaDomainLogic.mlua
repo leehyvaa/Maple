@@ -1,0 +1,506 @@
+@Logic
+script CharacterMetaDomainLogic extends Logic
+
+	@ExecSpace("ServerOnly")
+	method integer StableHash(string value)
+		-- Preserves the public helper while delegating the shared generation algorithm to its leaf catalog.
+		return _CharacterGenerationCatalogLogic:StableHash(value)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ResolveOutfit(integer index)
+		-- Preserves the legacy helper contract while resolving an outfit from the 100-entry pools.
+		local appearance = _CharacterGenerationCatalogLogic:BuildAppearance(math.max(1, index or 1) * 7919, 1, 1, index)
+		return { coat = appearance.coatRuid, pants = appearance.pantsRuid, longcoat = appearance.longcoatRuid,
+			shoes = appearance.shoesRuid, oneHand = "", twoHand = "" }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildAppearance(string ownerProfileCode, string characterId, integer hairIndex, integer faceIndex, integer outfitIndex)
+		-- Builds a deterministic 17-slot appearance from the validated per-part catalog.
+		local seed = self:StableHash((ownerProfileCode or "") .. ":" .. (characterId or ""))
+		return _CharacterGenerationCatalogLogic:BuildAppearance(seed, hairIndex, faceIndex, outfitIndex)
+	end
+
+	@ExecSpace("ServerOnly")
+	method string DefaultDisplayName(table character, string ownerProfileCode)
+		-- Provides a deterministic fallback from the 100-plus generated-name pool.
+		local seed = self:StableHash((ownerProfileCode or "") .. ":default-name:"
+			.. (character.characterId or character.templateId or "unknown"))
+		local count = _CharacterGenerationCatalogLogic:NonLegacyNameCount()
+		return _CharacterGenerationCatalogLogic:GetNonLegacyNameAt((seed % math.max(1, count)) + 1)
+	end
+
+	@ExecSpace("ServerOnly")
+	method string ResolveRoleTag(table character)
+		-- Resolves persisted role metadata from authored starter/template catalogs.
+		local templateId = character ~= nil and (character.templateId or "") or ""
+		for _, starter in ipairs(_CharacterProgressionRepositoryLogic:GetStarterRoster()) do
+			if starter.templateId == templateId or starter.scoutTemplateId == templateId then
+				return string.upper(starter.roleTag or "")
+			end
+		end
+		local template = _CharacterTemplateCatalogLogic:Get(templateId)
+		if template ~= nil and template.roleKey ~= nil then
+			local roleTag, replaced = string.gsub(template.roleKey, "^role%.", "")
+			if roleTag ~= "" then
+				return string.upper(roleTag)
+			end
+		end
+		return "FLEX"
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean IsStarterCharacterId(string characterId)
+		-- Starter identity belongs to the authored roster, not to three code literals.
+		for _, starter in ipairs(_CharacterProgressionRepositoryLogic:GetStarterRoster()) do
+			if starter.characterId == characterId then
+				return true
+			end
+		end
+		return false
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean NormalizeCharacter(table character, string ownerProfileCode)
+		-- Delegates NormalizeCharacter while this class preserves its public compatibility boundary.
+		return _CharacterMetaDomainSupportLogic:SupportNormalizeCharacter(self, character, ownerProfileCode)
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean RandomizeFreshStarterPotential(table data, string ownerProfileCode)
+		-- Reassigns the single starter potential 75 slot by account seed before any starter has progressed.
+		local starters = {}
+		local starterIds = {}
+		for _, starter in ipairs(_CharacterProgressionRepositoryLogic:GetStarterRoster()) do
+			starterIds[starter.characterId] = true
+		end
+		local baseAbility = _CharacterGenerationCatalogLogic:GetRuleInteger("STARTER_BASE_ABILITY", 0)
+		local standardPotential = _CharacterGenerationCatalogLogic:GetRuleInteger("STARTER_STANDARD_POTENTIAL", 0)
+		local highPotential = _CharacterGenerationCatalogLogic:GetRuleInteger("STARTER_HIGH_POTENTIAL", 0)
+		for _, character in ipairs(data.characters or {}) do
+			local template = string.lower(character.templateId or "")
+			local starterRole = starterIds[character.characterId or ""] == true
+				and string.find(template, "starter_", 1, true) == 1
+				and (string.find(template, "guardian", 1, true) ~= nil
+					or string.find(template, "scout", 1, true) ~= nil
+					or string.find(template, "mage", 1, true) ~= nil)
+			if starterRole and (character.level or 1) == 1 and (character.promotion or 0) == 0
+				and (character.exp or 0) == 0 and (character.ability or 0) == baseAbility
+				and ((character.potential or 0) == standardPotential
+					or (character.potential or 0) == highPotential) then
+					table.insert(starters, character)
+				end
+		end
+		if #starters == 0 then
+			return false
+		end
+		table.sort(starters, function(a, b) return a.characterId < b.characterId end)
+		local selected = (self:StableHash((ownerProfileCode or "") .. ":starter-potential") % #starters) + 1
+		local changed = false
+		for index, character in ipairs(starters) do
+			local potential = index == selected and highPotential or standardPotential
+			if character.potential ~= potential then
+				character.potential = potential
+				changed = true
+			end
+		end
+		if changed then
+			log("DE-GDD09 STARTER_POTENTIAL_READY selected=" .. starters[selected].characterId)
+		end
+		return changed
+	end
+
+	@ExecSpace("ServerOnly")
+	method table NormalizeMeta(table data, string ownerProfileCode)
+		-- Creates the versioned character-meta envelope and normalizes every current roster member.
+		local changed = false
+		local createdMeta = data.characterMeta == nil
+		local baseCapacity = _CharacterGenerationCatalogLogic:GetRosterBaseCapacity()
+		local maxExtraSlots = _CharacterGenerationCatalogLogic:GetRosterMaxExtraSlots()
+		if data.characterMeta == nil then
+			data.characterMeta = { schemaVersion = 1, rosterBaseCapacity = baseCapacity, rosterExtraSlots = 0,
+				processedRuns = { schemaVersion = 1 }, processedRunOrder = { "__ORDER_SENTINEL__" },
+				lastClaimedManualRunId = "", lastSettledAutoRunIds = { schemaVersion = 1 },
+				bonds = { schemaVersion = 1 },
+					hallOfFame = { schemaVersion = 1,
+					entries = { schemaVersion = 1 },
+					order = { "__ORDER_SENTINEL__" },
+					passiveBp = 0 },
+				retirementSnapshots = { schemaVersion = 1 },
+					appliedOps = { schemaVersion = 1 },
+					appliedOpOrder = { "__ORDER_SENTINEL__" } }
+			changed = true
+		end
+		local meta = data.characterMeta
+		meta.schemaVersion = 1
+		meta.rosterBaseCapacity = meta.rosterBaseCapacity or baseCapacity
+		meta.rosterExtraSlots = math.max(0, math.min(maxExtraSlots, meta.rosterExtraSlots or 0))
+		meta.processedRuns = meta.processedRuns or { schemaVersion = 1 }
+		meta.processedRunOrder = meta.processedRunOrder or { "__ORDER_SENTINEL__" }
+		if meta.processedRunOrder[1] ~= "__ORDER_SENTINEL__" then
+			table.insert(meta.processedRunOrder, 1, "__ORDER_SENTINEL__")
+			changed = true
+		end
+		meta.lastClaimedManualRunId = meta.lastClaimedManualRunId or ""
+		meta.lastSettledAutoRunIds = meta.lastSettledAutoRunIds or { schemaVersion = 1 }
+		meta.bonds = meta.bonds or { schemaVersion = 1 }
+		-- Keep an empty dialogue history absent. A freshly-created `{}` has no MSW JSON
+		-- object/array shape metadata and cannot be encoded safely.
+		if meta.lastSpecialBondDialogues ~= nil and #meta.lastSpecialBondDialogues == 0 then
+			meta.lastSpecialBondDialogues = nil
+			changed = true
+		end
+		meta.hallOfFame = meta.hallOfFame or { schemaVersion = 1,
+			entries = { schemaVersion = 1 },
+			order = { "__ORDER_SENTINEL__" },
+			passiveBp = 0 }
+		meta.hallOfFame.entries = meta.hallOfFame.entries or { schemaVersion = 1 }
+		meta.hallOfFame.order = meta.hallOfFame.order or { "__ORDER_SENTINEL__" }
+		if meta.hallOfFame.order[1] ~= "__ORDER_SENTINEL__" then
+			table.insert(meta.hallOfFame.order, 1, "__ORDER_SENTINEL__")
+			changed = true
+		end
+		meta.hallOfFame.passiveBp = meta.hallOfFame.passiveBp or 0
+		meta.retirementSnapshots = meta.retirementSnapshots or { schemaVersion = 1 }
+		meta.appliedOps = meta.appliedOps or { schemaVersion = 1 }
+		meta.appliedOpOrder = meta.appliedOpOrder or { "__ORDER_SENTINEL__" }
+		if meta.appliedOpOrder[1] ~= "__ORDER_SENTINEL__" then
+			table.insert(meta.appliedOpOrder, 1, "__ORDER_SENTINEL__")
+			changed = true
+		end
+		for _, character in ipairs(data.characters or {}) do
+			if self:NormalizeCharacter(character, ownerProfileCode) then
+				changed = true
+			end
+		end
+		local usedNames = {}
+		for _, character in ipairs(data.characters or {}) do
+			local name = character.displayName or ""
+			if character.retired ~= true and usedNames[name] == true and character.nameSource == "GENERATED" then
+				local seed = self:StableHash((ownerProfileCode or "") .. ":unique-name:" .. (character.characterId or ""))
+				for offset = 0, _CharacterGenerationCatalogLogic:NonLegacyNameCount() - 1 do
+					local candidate = _CharacterGenerationCatalogLogic:GetNonLegacyNameAt(seed + offset)
+					if usedNames[candidate] ~= true then
+						character.displayName = candidate
+						name = candidate
+						changed = true
+						break
+					end
+				end
+			end
+			if character.retired ~= true and name ~= "" then
+				usedNames[name] = true
+			end
+		end
+		if createdMeta and self:RandomizeFreshStarterPotential(data, ownerProfileCode) then
+			changed = true
+		end
+		return { meta = meta, changed = changed }
+	end
+
+	@ExecSpace("ServerOnly")
+	method void MarkMetaOperation(table meta, string operationId)
+		-- Records a bounded mutation idempotency key for character-meta RPCs.
+		if meta.appliedOps[operationId] == true then
+			return
+		end
+		meta.appliedOps[operationId] = true
+		table.insert(meta.appliedOpOrder, operationId)
+		local historyLimit = _CharacterRelationshipCatalogLogic:GetInteger("IDEMPOTENCY_HISTORY_LIMIT")
+		while #meta.appliedOpOrder > historyLimit + 1 do
+			local expired = meta.appliedOpOrder[2]
+			table.remove(meta.appliedOpOrder, 2)
+			if expired ~= nil then
+				meta.appliedOps[expired] = nil
+			end
+		end
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer CountActiveCharacters(table data)
+		-- Counts only roster members that have not been retired.
+		local count = 0
+		for _, character in ipairs(data.characters or {}) do
+			if character.retired ~= true then
+				count += 1
+			end
+		end
+		return count
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ValidateRosterCapacityData(table data, integer incomingCount)
+		-- Pure aggregate rule: callers supply decoded state and keep component access in the application layer.
+		if data == nil then
+			return { ok = false, code = "LOAD_NOT_READY", current = 0, capacity = 0 }
+		end
+		local baseCapacity = _CharacterGenerationCatalogLogic:GetRosterBaseCapacity()
+		local maxExtraSlots = _CharacterGenerationCatalogLogic:GetRosterMaxExtraSlots()
+		local meta = data.characterMeta or {}
+		local extraSlots = math.max(0, math.min(maxExtraSlots, meta.rosterExtraSlots or 0))
+		local capacity = (meta.rosterBaseCapacity or baseCapacity) + extraSlots
+		local current = self:CountActiveCharacters(data)
+		if current + math.max(0, incomingCount or 0) > capacity then
+			return { ok = false, code = "ROSTER_CAPACITY_FULL", current = current, capacity = capacity }
+		end
+		return { ok = true, code = "OK", current = current, capacity = capacity }
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer RelationshipLevel(integer points)
+		-- Maps relationship points to the five non-combat story tiers.
+		return _CharacterRelationshipCatalogLogic:RelationshipLevel(points)
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer ApplyRelationshipGain(table record, integer basePoints, integer passiveBp)
+		-- Applies Hall-of-Fame relationship acceleration through a deterministic fractional carry.
+		local scale = _CharacterRelationshipCatalogLogic:GetInteger("RELATIONSHIP_CARRY_SCALE")
+		local passiveDivisor = _CharacterRelationshipCatalogLogic:GetInteger("PASSIVE_BP_TO_MILLI_DIVISOR")
+		if scale < 1 or passiveDivisor < 1 then
+			return 0
+		end
+		local carry = (record.relationshipCarryMilli or 0) + math.max(0, basePoints) * scale
+			+ math.floor(math.max(0, basePoints) * math.max(0, passiveBp) / passiveDivisor)
+		local gained = math.floor(carry / scale)
+		record.relationshipCarryMilli = carry % scale
+		record.points = (record.points or 0) + gained
+		record.level = self:RelationshipLevel(record.points)
+		return gained
+	end
+
+	@ExecSpace("ServerOnly")
+	method string PairKey(string firstId, string secondId)
+		-- Returns one canonical key for a character pair regardless of party order.
+		if firstId < secondId then
+			return firstId .. "|" .. secondId
+		end
+		return secondId .. "|" .. firstId
+	end
+
+	@ExecSpace("ServerOnly")
+	method void MarkRunProcessed(table meta, string runId)
+		-- Records a bounded idempotency key after all career and relationship changes are applied.
+		meta.processedRuns[runId] = true
+		table.insert(meta.processedRunOrder, runId)
+		local historyLimit = _CharacterRelationshipCatalogLogic:GetInteger("PROCESSED_RUN_HISTORY_LIMIT")
+		while #meta.processedRunOrder > historyLimit + 1 do
+			local expired = meta.processedRunOrder[2]
+			table.remove(meta.processedRunOrder, 2)
+			if expired ~= nil then
+				meta.processedRuns[expired] = nil
+			end
+		end
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean ProcessExpedition(table data, table facts)
+		-- Delegates ProcessExpedition while this class preserves its public compatibility boundary.
+		return _CharacterMetaDomainSupportLogic:SupportProcessExpedition(self, data, facts)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildManualFacts(table runData)
+		-- Extracts stable progression facts from the last claimed manual expedition.
+		if runData == nil or runData.state ~= "CLAIMED" or runData.run == nil or runData.run.manual == nil then
+			return nil
+		end
+		local run = runData.run
+		local manual = run.manual
+		local playerPartyId = manual.playerPartyId or "P01"
+		local party = manual.parties ~= nil and manual.parties[playerPartyId] or nil
+		local monsterWins = party ~= nil and (party.monsterKills or 0) or 0
+		local resourceClears = 0
+		for nodeId, stage in pairs(manual.resourceStages or {}) do
+			if nodeId ~= "schemaVersion" and (stage or 0) >= 3 then
+				resourceClears += 1
+			end
+		end
+		local bossWin = manual.environment ~= nil and manual.environment.bossDefeated == true
+			and party ~= nil and ((party.bossContributionBp or 0) > 0 or party.bossRewardEligible == true)
+		local victory = bossWin
+			or (party ~= nil
+			and ((party.retainedRewardBp
+			or 0) >= _CharacterRelationshipCatalogLogic:GetInteger("VICTORY_RETAINED_BP")
+			or party.state == "FINISHED"))
+		return { runId = run.runId, dungeonId = manual.dungeonId or run.dungeonId or "", memberIds = run.memberIds or {},
+			victory = victory, bossWin = bossWin, monsterWins = monsterWins, resourceClears = resourceClears,
+			completedAtUtcMs = DateTime.UtcNow.Elapsed }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildAutoFacts(table job)
+		-- Extracts stable progression facts from one settled automatic expedition replay.
+		if job == nil or job.state ~= "SETTLEMENT" or job.result == nil or job.result.replay == nil then
+			return nil
+		end
+		local replay = job.result.replay
+		local playerParty = replay.parties ~= nil and replay.parties[replay.playerPartyId or "P01"] or nil
+		local monsterWins = playerParty ~= nil and (playerParty.monsterKills or 0) or 0
+		local resourceClears = 0
+		local bossWin = false
+		for _, row in ipairs(replay.decisionTrace or {}) do
+			if row.partyId == "P01" then
+				if row.command == "AUTO_MONSTER_BATTLE" and row.stop == "PARTY" then
+					if row.argument == "BOSS" then
+						bossWin = true
+					end
+				elseif row.command == "AUTO_MINIGAME" and row.stop == "NONE" then
+					resourceClears += 1
+				end
+			end
+		end
+		local retainedBp = job.result.settlement ~= nil and job.result.settlement.cargo ~= nil
+			and (job.result.settlement.cargo.retainedBp or 0) or 0
+		return { runId = job.jobId, dungeonId = replay.dungeonId or job.dungeonId or "", memberIds = replay.memberIds or {},
+			victory = bossWin or retainedBp >= _CharacterRelationshipCatalogLogic:GetInteger("VICTORY_RETAINED_BP"),
+				bossWin = bossWin,
+				monsterWins = monsterWins,
+			resourceClears = resourceClears, completedAtUtcMs = job.completeAtUtcMs or DateTime.UtcNow.Elapsed }
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean CaptureRetirementSnapshots(table data, table pendingData)
+		-- Captures a retiring character before the existing lifecycle claim removes it from the active roster.
+		if pendingData == nil or pendingData.lifecycle == nil then
+			return false
+		end
+		local changed = false
+		local byId = {}
+		for _, character in ipairs(data.characters or {}) do
+			byId[character.characterId] = character
+		end
+		for jobId, job in pairs(pendingData.lifecycle.jobs or {}) do
+			if jobId ~= "schemaVersion" and job.kind == "RETIRE" and job.state ~= "CANCELLED"
+				and data.characterMeta.retirementSnapshots[jobId] == nil and byId[job.characterId] ~= nil then
+				local encodedSnapshot = _HttpService:JSONEncode(byId[job.characterId])
+				data.characterMeta.retirementSnapshots[jobId] = _HttpService:JSONDecode(encodedSnapshot)
+				changed = true
+			end
+		end
+		return changed
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean IsHallEligible(table character)
+		-- Requires meaningful growth or expedition accomplishments before memorial registration.
+		local career = character.career or {}
+		return (character.promotion or 0) >= _CharacterRelationshipCatalogLogic:GetInteger("HALL_MIN_PROMOTION")
+			or (character.level or 1) >= _CharacterRelationshipCatalogLogic:GetInteger("HALL_MIN_LEVEL")
+			or (career.expeditionCount or 0) >= _CharacterRelationshipCatalogLogic:GetInteger("HALL_MIN_EXPEDITIONS")
+			or (career.bossWins or 0) >= _CharacterRelationshipCatalogLogic:GetInteger("HALL_MIN_BOSS_WINS")
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean ReconcileHallOfFame(table data, table pendingData)
+		-- Converts claimed retirement snapshots into immutable Hall-of-Fame entries and recalculates its passive.
+		if pendingData == nil or pendingData.lifecycle == nil then
+			return false
+		end
+		local meta = data.characterMeta
+		local changed = false
+		for jobId, snapshot in pairs(meta.retirementSnapshots or {}) do
+			if jobId ~= "schemaVersion" then
+				local job = pendingData.lifecycle.jobs ~= nil and pendingData.lifecycle.jobs[jobId] or nil
+				if job ~= nil and job.state == "CLAIMED" then
+					if meta.hallOfFame.entries[snapshot.characterId] == nil and self:IsHallEligible(snapshot) then
+						meta.hallOfFame.entries[snapshot.characterId] = {
+							schemaVersion = 1, characterId = snapshot.characterId, displayName = snapshot.displayName,
+							templateId = snapshot.templateId or "", level = snapshot.level or 1, promotion = snapshot.promotion or 0,
+							personalityTag = snapshot.personalityTag or "", appearance = snapshot.appearance,
+							career = snapshot.career, retiredAtUtcMs = job.claimedAtUtcMs or DateTime.UtcNow.Elapsed }
+						table.insert(meta.hallOfFame.order, snapshot.characterId)
+						changed = true
+					end
+					meta.retirementSnapshots[jobId] = nil
+					changed = true
+				elseif job ~= nil and job.state == "CANCELLED" then
+					meta.retirementSnapshots[jobId] = nil
+					changed = true
+				end
+			end
+		end
+		local count = math.max(0, #meta.hallOfFame.order - 1)
+		local passiveBp = math.min(
+			_CharacterRelationshipCatalogLogic:GetInteger("HALL_PASSIVE_MAX_BP"),
+			count * _CharacterRelationshipCatalogLogic:GetInteger("HALL_PASSIVE_PER_CHARACTER_BP"))
+		if passiveBp ~= meta.hallOfFame.passiveBp then
+			meta.hallOfFame.passiveBp = passiveBp
+			changed = true
+		end
+		return changed
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer Utf8Length(string value)
+		-- Counts UTF-8 code points for Korean-aware display-name limits.
+		local count = 0
+		for index = 1, string.len(value or "") do
+			if string.byte(value, index) < 128 or string.byte(value, index) >= 192 then
+				count += 1
+			end
+		end
+		return count
+	end
+
+	@ExecSpace("ServerOnly")
+	method string ValidateDisplayName(table data, string characterId, string displayName)
+		-- Validates length, reserved words, control symbols, and per-roster uniqueness.
+		local normalized, replaced = string.gsub(displayName or "", "^%s*(.-)%s*$", "%1")
+		local length = self:Utf8Length(normalized)
+		local minimumLength = _CharacterGenerationCatalogLogic:GetRuleInteger("DISPLAY_NAME_MIN_LENGTH", 0)
+		local maximumLength = _CharacterGenerationCatalogLogic:GetRuleInteger("DISPLAY_NAME_MAX_LENGTH", 0)
+		if minimumLength < 1 or maximumLength < minimumLength
+			or length < minimumLength or length > maximumLength then
+			return "NAME_LENGTH_INVALID"
+		end
+		if string.find(normalized, "[<>%c]") ~= nil then
+			return "NAME_CHARACTER_INVALID"
+		end
+		if _CharacterGenerationCatalogLogic:IsReservedDisplayName(normalized) then
+			return "NAME_RESERVED"
+		end
+		for _, character in ipairs(data.characters or {}) do
+			if character.characterId ~= characterId and character.displayName == normalized then
+				return "NAME_DUPLICATE"
+			end
+		end
+		return "OK"
+	end
+
+	@ExecSpace("ServerOnly")
+	method table FindCharacter(table data, string characterId)
+		-- Finds one active roster character by stable identifier.
+		for _, character in ipairs(data.characters or {}) do
+			if character.characterId == characterId then
+				return character
+			end
+		end
+		return nil
+	end
+
+	@ExecSpace("ServerOnly")
+	method table PrepareRetirementSnapshot(table data, table pendingData, string jobId, string ownerProfileCode)
+		-- Mutates only supplied aggregate state; persistence remains an application-layer concern.
+		if data == nil or pendingData == nil or pendingData.lifecycle == nil then
+			return { ok = false, code = "LOAD_NOT_READY", changed = false }
+		end
+		local job = pendingData.lifecycle.jobs ~= nil and pendingData.lifecycle.jobs[jobId] or nil
+		if job == nil or job.kind ~= "RETIRE" or job.state == "CLAIMED" then
+			return { ok = true, code = "OK", changed = false }
+		end
+		local normalized = self:NormalizeMeta(data, ownerProfileCode)
+		if normalized.meta.retirementSnapshots[jobId] ~= nil then
+			return { ok = true, code = "OK", changed = normalized.changed }
+		end
+		local character = self:FindCharacter(data, job.characterId)
+		if character == nil then
+			return { ok = false, code = "CHARACTER_NOT_FOUND", changed = normalized.changed }
+		end
+		normalized.meta.retirementSnapshots[jobId] = _HttpService:JSONDecode(_HttpService:JSONEncode(character))
+		log("DE-GDD09 RETIREMENT_SNAPSHOT_READY job=" .. jobId .. " character=" .. character.characterId)
+		return { ok = true, code = "OK", changed = true, characterId = character.characterId }
+	end
+
+end

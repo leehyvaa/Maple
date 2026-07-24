@@ -1,0 +1,785 @@
+@Component
+script PlayerRunStateComponent extends Component
+
+	property string PayloadJson = ""
+
+	@ExecSpace("ServerOnly")
+	method void Hydrate(string payloadJson)
+		-- Loads validated persisted data into the owning component cache.
+		self.PayloadJson = payloadJson or ""
+		if self.PayloadJson == "" then
+			return
+		end
+		local data = _HttpService:JSONDecode(self.PayloadJson)
+		-- Activity-token compatibility runs before registry validation. Guard every
+		-- branch so a malformed payload is rejected by ValidatePayload, not indexed here.
+		if type(data) ~= "table" or type(data.run) ~= "table" then
+			return
+		end
+		local manual = type(data.run.manual) == "table" and data.run.manual or nil
+		local changed = false
+		if manual ~= nil and type(data.run.combatantSnapshots) == "table" then
+			local parties = type(manual.parties) == "table" and manual.parties or {}
+			local playerParty = parties[manual.playerPartyId or ""]
+			if playerParty ~= nil then
+				if type(playerParty.snapshots) ~= "table" then
+					playerParty.snapshots = data.run.combatantSnapshots
+				end
+				data.run.combatantSnapshots = nil
+				changed = true
+				log("DE-PERSIST ACTIVE_RUN_DUPLICATE_SNAPSHOTS_MIGRATED run=" .. tostring(data.run.runId))
+			end
+		end
+		if manual ~= nil then
+			local parties = type(manual.parties) == "table" and manual.parties or {}
+			for _, party in pairs(parties) do
+				local activity = type(party) == "table" and party.pendingActivity or nil
+				if (activity == nil or type(activity) == "table")
+					and _ManualExplorationLogic:EnsureActivityToken(activity) then
+					changed = true
+				end
+			end
+		end
+		if changed then
+			self.PayloadJson = _HttpService:JSONEncode(data)
+			log("DE-MANUAL ACTIVITY_TOKEN_MIGRATED run=" .. tostring(data.run.runId))
+		end
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GetData()
+		-- Returns data for the current caller.
+		if self.PayloadJson == "" then
+			return nil
+		end
+		return _HttpService:JSONDecode(self.PayloadJson)
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean IsNonNegativeInteger(any value)
+		-- Returns whether the current state satisfies the non negative integer condition.
+		return type(value) == "number" and value >= 0 and math.floor(value) == value
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean ValidateRunMemberIds(any memberIds)
+		-- Validates run member ids before dependent work continues.
+		if type(memberIds) ~= "table" or #memberIds
+			~= _ExplorationRuleCatalogLogic:GetInteger("MANUAL_RUN_SQUAD_MEMBER_COUNT") then
+			return false
+		end
+		local seen = {}
+		local count = 0
+		for index, characterId in pairs(memberIds) do
+			if type(index) ~= "number" or index < 1 or math.floor(index) ~= index
+				or type(characterId) ~= "string" or characterId == "" or seen[characterId] == true then
+				return false
+			end
+			seen[characterId] = true
+			count += 1
+		end
+		return count == #memberIds
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean ValidatePayload()
+		-- Validates payload before dependent work continues.
+		local data = self:GetData()
+		if type(data) ~= "table" or data.schemaVersion ~= 1
+			or not self:IsNonNegativeInteger(data.dataVersion) or data.dataVersion < 1
+			or type(data.ownerProfileCode) ~= "string" or data.ownerProfileCode == ""
+			or not self:IsNonNegativeInteger(data.version) or type(data.state) ~= "string"
+			or type(data.run) ~= "table" or type(data.run.runId) ~= "string" then
+			return false
+		end
+		
+		local allowedStates = { NONE = true, ACTIVE = true, ACTIVE_WAITING_INPUT = true,
+			FINISHED_UNCLAIMED = true, CLAIMED = true }
+		if allowedStates[data.state] ~= true then
+			return false
+		end
+		if data.state == "NONE" then
+			return data.run.runId == ""
+		end
+		
+		local run = data.run
+		if run.runId == "" or run.schemaVersion ~= 1 or type(run.ownerProfileCode) ~= "string"
+			or run.ownerProfileCode == "" or run.ownerProfileCode ~= data.ownerProfileCode
+			or run.state ~= data.state or not self:IsNonNegativeInteger(run.version)
+			or run.version ~= data.version or type(run.dungeonId) ~= "string" or run.dungeonId == ""
+			or type(run.squadId) ~= "string" or run.squadId == ""
+			or not self:ValidateRunMemberIds(run.memberIds) or type(run.manual) ~= "table" then
+			return false
+		end
+		local playerParty = run.manual.parties ~= nil
+			and run.manual.parties[run.manual.playerPartyId or ""] or nil
+		if playerParty == nil or type(playerParty.snapshots) ~= "table" then
+			return false
+		end
+		return run.rewardMode == "STANDARD" or run.rewardMode == "PRACTICE"
+	end
+
+	@ExecSpace("ServerOnly")
+	method any CopyJsonSafe(any value)
+		-- Persist only JSON primitives, pure arrays, and string-keyed objects.
+		-- Empty optional branches are restored by their readers with `or {}`.
+		-- A local recursive function avoids thousands of reflected Component method calls on
+		-- the hot save path while preserving the exact filtering contract.
+		local function copy(current)
+			local valueType = type(current)
+			if valueType == "string" or valueType == "number" or valueType == "boolean" then
+				return current
+			end
+			if valueType ~= "table" then
+				return nil
+			end
+			local result = {}
+			local count = 0
+			local hasNumericKey = false
+			for key, _ in pairs(current) do
+				if type(key) == "number" then
+					hasNumericKey = true
+					break
+				end
+			end
+			if hasNumericKey then
+				for index = 1, #current do
+					local safeChild = copy(current[index])
+					if safeChild ~= nil then
+						table.insert(result, safeChild)
+						count += 1
+					end
+				end
+				if count == 0 then
+					return nil
+				end
+				return result
+			end
+			for key, child in pairs(current) do
+				local safeChild = type(key) == "string" and copy(child) or nil
+				if safeChild ~= nil then
+					result[key] = safeChild
+					count += 1
+				end
+			end
+			if count == 0 then
+				return nil
+			end
+			return result
+		end
+		return copy(value)
+	end
+
+	@ExecSpace("ServerOnly")
+	method string EncodeData(table data, string source)
+		-- Normalizes every boundary that can attach runtime-assembled replay or settlement tables.
+		local needsNormalization = source == "START_RUN" or source == "MANUAL_COMMAND"
+			or source == "SETTLEMENT_COMPLETE"
+		if needsNormalization then
+			local safeData = self:CopyJsonSafe(data)
+			if safeData == nil then
+				log_error("DE-PERSIST ACTIVE_RUN_JSON_NORMALIZE_FAILED source=" .. tostring(source))
+				return ""
+			end
+			log("DE-PERSIST ACTIVE_RUN_JSON_NORMALIZED source=" .. tostring(source))
+			return _HttpService:JSONEncode(safeData)
+		end
+		return _HttpService:JSONEncode(data)
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean IsPrivateClientField(string key)
+		-- Blocks deterministic inputs, persistence ownership, raw snapshots, settlement internals, and trace state.
+		local normalized = string.lower(key or "")
+		if normalized == "ownerprofilecode" or normalized == "settlement" or normalized == "settlementid" then
+			return true
+		end
+		if string.find(normalized, "seed", 1, true) ~= nil then
+			return true
+		end
+		if string.find(normalized, "snapshot", 1, true) ~= nil then
+			return true
+		end
+		if string.find(normalized, "trace", 1, true) ~= nil then
+			return true
+		end
+		return false
+	end
+
+	@ExecSpace("ServerOnly")
+	method any CopyClientSafe(any value)
+		-- Copies JSON-safe response details while recursively removing fields that are never client-authoritative.
+		local function isPrivate(key)
+			local normalized = string.lower(key or "")
+			if normalized == "ownerprofilecode" or normalized == "settlement" or normalized == "settlementid" then
+				return true
+			end
+			if string.find(normalized, "seed", 1, true) ~= nil then
+				return true
+			end
+			if string.find(normalized, "snapshot", 1, true) ~= nil then
+				return true
+			end
+			if string.find(normalized, "trace", 1, true) ~= nil then
+				return true
+			end
+			return false
+		end
+		local function copy(current)
+			local valueType = type(current)
+			if valueType == "string" or valueType == "number" or valueType == "boolean" then
+				return current
+			end
+			if valueType ~= "table" then
+				return nil
+			end
+			local result = {}
+			local count = 0
+			local hasNumericKey = false
+			for key, _ in pairs(current) do
+				if type(key) == "number" then
+					hasNumericKey = true
+					break
+				end
+			end
+			if hasNumericKey then
+				for index = 1, #current do
+					local safeChild = copy(current[index])
+					if safeChild ~= nil then
+						table.insert(result, safeChild)
+						count += 1
+					end
+				end
+				if count == 0 then
+					return nil
+				end
+				return result
+			end
+			for key, child in pairs(current) do
+				if type(key) == "string" and not isPrivate(key) then
+					local safeChild = copy(child)
+					if safeChild ~= nil then
+						result[key] = safeChild
+						count += 1
+					end
+				end
+			end
+			if count == 0 then
+				return nil
+			end
+			return result
+		end
+		return copy(value)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ProjectClientPendingActivity(table activity)
+		-- Exposes only the current presentation prompt, never its hidden resolution inputs or future outcome.
+		if activity == nil then
+			return { kind = "NONE" }
+		end
+		return {
+			kind = activity.kind or "NONE", nodeId = activity.nodeId or "", phase = activity.phase or "",
+			siteKind = activity.siteKind or "", miniGameKind = activity.miniGameKind or "",
+			activityToken = activity.kind == "FARMING" and (activity.activityToken or "") or "",
+			trapTriggered = activity.trapTriggered == true, trapDetected = activity.trapDetected == true,
+			bestSense = activity.bestSense or 0, eventId = activity.eventId or "",
+			displayName = activity.displayName or "", description = activity.description or "",
+			choiceLabel = activity.choiceLabel or "", stat = activity.stat or "",
+			difficulty = activity.difficulty or "", triggerAvailable = activity.triggerAvailable == true
+		}
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ProjectClientEncounter(table encounter)
+		-- Keeps server-derived scouting disclosure while withholding the rival's underlying combat build.
+		if encounter == nil or encounter.kind ~= "SQUAD" then
+			return { kind = "NONE" }
+		end
+		local result = {
+			kind = "SQUAD", otherPartyId = encounter.otherPartyId or "",
+			otherSourceKind = encounter.otherSourceKind or "GENERATED",
+			otherPowerBand = encounter.otherPowerBand or _SystemTextCatalogLogic:Get("encounter.power.unknown"),
+				intelTier = encounter.intelTier or "PRESENCE_ONLY",
+			exactPowerVisible = encounter.exactPowerVisible == true,
+			equipmentSummaryVisible = encounter.equipmentSummaryVisible == true
+		}
+		if result.exactPowerVisible then
+			result.otherPower = encounter.otherPower or 0
+		end
+		if result.equipmentSummaryVisible then
+			result.scoutEntries = self:CopyClientSafe(encounter.scoutEntries or {})
+		end
+		return result
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ProjectClientTraceIntel(table intel)
+		-- Keeps the component API stable while the disclosure policy owns its projection.
+		return _ManualExplorationProjectionPolicyLogic:ProjectClientTraceIntel(intel)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ProjectClientDiscoveredNodeTypes(table party)
+		-- Keeps the component API stable while the disclosure policy owns its projection.
+		return _ManualExplorationProjectionPolicyLogic:ProjectClientDiscoveredNodeTypes(party)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ProjectClientPlayerParty(table party)
+		-- Projects the local squad fields consumed by map, activity, and command presentation.
+		if party == nil then
+			return nil
+		end
+		local percentCap = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_PARTY_PERCENT_CAP")
+		local supplyDefault = _ExplorationRuleCatalogLogic:GetInteger("START_MAX_SUPPLY_BASE")
+		return {
+			partyId = party.partyId or "", ownerKind = party.ownerKind or "PLAYER", sourceKind = party.sourceKind or "PLAYER",
+			nodeId = party.nodeId or "", lastNodeId = party.lastNodeId or "",
+			state = party.state or "ACTIVE", supply = party.supply or supplyDefault,
+			maxSupply = party.maxSupply or supplyDefault,
+			mobility = party.mobility or 0,
+			actionGauge = party.actionGauge or _ExplorationRuleCatalogLogic:GetInteger("MANUAL_ACTION_GAUGE_READY"),
+			commandIndex = party.commandIndex or 0,
+			revealAdjacentLinkRisk = party.revealAdjacentLinkRisk == true, hpPercent = party.hpPercent or percentCap,
+			exhaustionCount = party.exhaustionCount or 0, knowledge = party.knowledge or 0,
+			allianceId = party.allianceId or "", visionRadius = party.visionRadius
+				or _ExplorationRuleCatalogLogic:GetInteger("MANUAL_CLIENT_DEFAULT_VISION_RADIUS"),
+			pendingActivity = self:ProjectClientPendingActivity(party.pendingActivity),
+			pendingEncounter = self:ProjectClientEncounter(party.pendingEncounter),
+			deferredNodeFunction = party.deferredNodeFunction == true, bossEngaged = party.bossEngaged == true,
+			visited = party.visited or { schemaVersion = 1 },
+			discoveredNodeTypes = self:ProjectClientDiscoveredNodeTypes(party),
+			traceIntel = self:ProjectClientTraceIntel(party.lastTraceIntel)
+		}
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ProjectClientRivalParty(table party)
+		-- Exposes only the rival marker identity and movement state required by the dungeon map.
+		if party == nil then
+			return nil
+		end
+		return {
+			partyId = party.partyId or "", ownerKind = party.ownerKind or "GENERATED",
+			sourceKind = party.sourceKind or "GENERATED",
+			nodeId = party.nodeId or "", state = party.state or "ACTIVE", allianceId = party.allianceId or ""
+		}
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildClientVisitedNodeSet(table playerParty)
+		-- Keeps the component API stable while the disclosure policy owns its projection.
+		return _ManualExplorationProjectionPolicyLogic:BuildClientVisitedNodeSet(playerParty)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildClientVisibleNodeSet(table manual, table playerParty)
+		-- Keeps the component API stable while the disclosure policy owns its projection.
+		return _ManualExplorationProjectionPolicyLogic:BuildClientVisibleNodeSet(manual, playerParty)
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean IsManualNodeAdjacent(table manual, string fromNodeId, string toNodeId)
+		-- Keeps the component API stable while the disclosure policy owns its projection.
+		return _ManualExplorationProjectionPolicyLogic:IsManualNodeAdjacent(manual, fromNodeId, toNodeId)
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean CanProjectRivalMarker(table manual, table playerParty, table rivalParty)
+		-- Keeps the component API stable while the disclosure policy owns its projection.
+		return _ManualExplorationProjectionPolicyLogic:CanProjectRivalMarker(manual, playerParty, rivalParty)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ProjectClientNodeStates(table manual, table playerParty)
+		-- Publishes only minimal state for nodes the local squad has already visited.
+		local result = { schemaVersion = 1 }
+		if manual == nil or playerParty == nil then
+			return result
+		end
+		local visibleNodes = {}
+		for nodeId, visited in pairs(playerParty.visited or {}) do
+			if nodeId ~= "schemaVersion" and visited == true then
+				visibleNodes[nodeId] = true
+			end
+		end
+		if playerParty.nodeId ~= nil and playerParty.nodeId ~= "" then
+			visibleNodes[playerParty.nodeId] = true
+		end
+		for nodeId, _ in pairs(visibleNodes) do
+			local state = (manual.nodeStates or {})[nodeId]
+			if state ~= nil then
+				result[nodeId] = { uses = state.uses or 0, consumed = state.consumed == true }
+			end
+		end
+		return result
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ProjectClientEnvironment(table environment)
+		-- Limits environment disclosure to values that visibly affect the current map and available actions.
+		local source = environment or {}
+		local weekly = source.weeklyMutation or {}
+		local earthquake = source.earthquakeState or {}
+		local fog = source.fogState or {}
+		return {
+			closureWarning = source.closureWarning == true, unstable = source.unstable == true,
+			collapseTurn = source.collapseTurn or 0, collapseActive = source.collapseActive == true,
+			centralGateOpen = source.centralGateOpen == true, portOpenTurn = source.portOpenTurn
+				or _ExplorationRuleCatalogLogic:GetInteger("MANUAL_DEFAULT_PORT_OPEN_TURN"),
+			portsUsed = source.portsUsed or { schemaVersion = 1 },
+			closedEdges = source.closedEdges or { schemaVersion = 1 },
+			weeklyMutation = { id = weekly.id or "NONE",
+				displayName = weekly.displayName or _SystemTextCatalogLogic:Get("dungeon.no_mutation") },
+			earthquakeState = { schemaVersion = earthquake.schemaVersion or 1,
+				overrides = earthquake.overrides or { schemaVersion = 1 } },
+			fogState = { schemaVersion = fog.schemaVersion or 1, active = fog.active == true }
+		}
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ProjectClientManual(table manual)
+		-- Keeps persistence ownership here while the exploration policy owns the disclosure projection.
+		return _ManualExplorationProjectionPolicyLogic:ProjectClientManual(self, manual)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildClientRun(table run)
+		-- Returns the only ActiveRun shape allowed to cross the server-to-client boundary.
+		if run == nil or run.runId == nil or run.runId == "" then
+			return { runId = "", state = "NONE", version = run ~= nil and (run.version or 0) or 0 }
+		end
+		local combat = run.combat or {}
+		return {
+			schemaVersion = run.schemaVersion or 1, simRuleVersion = run.simRuleVersion or "",
+			runRulesVersion = run.runRulesVersion or (run.manual ~= nil
+				and (run.manual.runRulesVersion or run.manual.runRuleVersion) or ""),
+			balanceVersion = run.balanceVersion or "", contentVersion = run.contentVersion or "",
+			runId = run.runId or "", state = run.state or "NONE",
+			currentNodeId = run.currentNodeId or "", version = run.version or 0,
+			rewardAmount = run.rewardAmount or 0, rewardMode = run.rewardMode or "STANDARD",
+			winner = run.winner or "PENDING", dungeonId = run.dungeonId or "",
+			dungeonName = run.dungeonName or "", dungeonGrade = run.dungeonGrade or "",
+			dungeonTheme = run.dungeonTheme or "", squadId = run.squadId or "",
+			memberIds = run.memberIds or {},
+			combat = { status = combat.status or "PENDING", winner = combat.winner or "",
+				resolutionMode = combat.resolutionMode or "", endTick = combat.endTick or 0 },
+			manual = self:ProjectClientManual(run.manual), settlementOutcome = run.settlementOutcome or "",
+			injuryCause = run.injuryCause or "NONE", resultReport = self:CopyClientSafe(run.resultReport or {})
+		}
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildClientData()
+		-- Projects the persisted ActiveRun wrapper without its account owner or idempotency metadata.
+		local data = self:GetData()
+		if data == nil then
+			return nil
+		end
+		log("DE-SEC ACTIVE_RUN_CLIENT_PROJECTED source=SNAPSHOT state=" .. tostring(data.state)
+			.. " version=" .. tostring(data.version))
+		return { schemaVersion = data.schemaVersion or 1, dataVersion = data.dataVersion or 1,
+			state = data.state or "NONE", version = data.version or 0, run = self:BuildClientRun(data.run) }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildClientSummaryData()
+		-- Ordinary screens only need resumability and settlement state. The large manual graph is
+		-- fetched explicitly by the manual-exploration screen when it actually opens.
+		local data = self:GetData()
+		if data == nil then
+			return nil
+		end
+		local run = data.run or {}
+		local summaryRun = { schemaVersion = run.schemaVersion or 1,
+			runId = run.runId or "", state = run.state or data.state or "NONE",
+			currentNodeId = run.currentNodeId or "", version = run.version or data.version or 0,
+			rewardAmount = run.rewardAmount or 0, rewardMode = run.rewardMode or "STANDARD",
+			winner = run.winner or "PENDING", dungeonId = run.dungeonId or "",
+			dungeonName = run.dungeonName or "", dungeonGrade = run.dungeonGrade or "",
+			dungeonTheme = run.dungeonTheme or "", squadId = run.squadId or "",
+			memberIds = run.memberIds or {}, settlementOutcome = run.settlementOutcome or "",
+			injuryCause = run.injuryCause or "NONE", resultReport = self:CopyClientSafe(run.resultReport or {}) }
+		local combat = run.combat or {}
+		summaryRun.combat = { status = combat.status or "PENDING", winner = combat.winner or "",
+			resolutionMode = combat.resolutionMode or "", endTick = combat.endTick or 0 }
+		if run.manual ~= nil then
+			summaryRun.manual = { schemaVersion = run.manual.schemaVersion or 1,
+				turn = run.manual.turn or 0, currentNodeType = run.manual.currentNodeType or "START",
+				stopReason = run.manual.stopReason or "NONE" }
+		end
+		return { schemaVersion = data.schemaVersion or 1, dataVersion = data.dataVersion or 1,
+			state = data.state or "NONE", version = data.version or 0, run = summaryRun }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table PreflightStartRun(integer expectedVersion, string clientActionId, string dungeonId, string squadId, any squadComponent, any characterData, any inventory, any pendingJobs)
+		-- Rejects invalid dispatches before shared-storage I/O. StartRun repeats these authority
+		-- checks at mutation time so the preflight is an optimization, never a trust boundary.
+		local data = self:GetData()
+		if data == nil then
+			return { ok = false, code = "LOAD_NOT_READY", version = 0 }
+		end
+		if data.version ~= expectedVersion then
+			return { ok = false, code = "VERSION_CONFLICT", version = data.version }
+		end
+		if data.lastActionId == clientActionId then
+			return { ok = true, code = "OK", version = data.version, duplicate = true, selectedPower = 0 }
+		end
+		if data.state ~= "NONE" and data.state ~= "CLAIMED" then
+			return { ok = false, code = "STATE_INVALID", version = data.version }
+		end
+		local dungeon = _DungeonCatalogLogic:GetDungeon(dungeonId)
+		if dungeon == nil or not dungeon.enabled then
+			return { ok = false, code = "DUNGEON_INVALID", version = data.version }
+		end
+		local squadData = squadComponent ~= nil and squadComponent:GetData() or nil
+		local activeSquad = nil
+		for _, squad in ipairs(squadData ~= nil and squadData.squads or {}) do
+			if squad.squadId == squadId then
+				activeSquad = squad
+				break
+			end
+		end
+		local memberIds = activeSquad ~= nil and activeSquad.memberIds or nil
+		if memberIds == nil or #memberIds
+			~= _ExplorationRuleCatalogLogic:GetInteger("MANUAL_RUN_SQUAD_MEMBER_COUNT") then
+			return { ok = false, code = "SQUAD_INVALID", version = data.version }
+		end
+		local selectedPower = 0
+		for _, characterId in ipairs(memberIds) do
+			local eligibility = characterData:GetEligibility(characterId, pendingJobs)
+			if not eligibility.ok then
+				return { ok = false, code = eligibility.code, version = data.version }
+			end
+			local snapshot = characterData:BuildCombatantSnapshot(characterId, inventory)
+			if snapshot == nil then
+				return { ok = false, code = "SNAPSHOT_FAILED", version = data.version }
+			end
+			selectedPower += snapshot.power or 0
+		end
+		return { ok = true, code = "OK", version = data.version, duplicate = false,
+			selectedPower = selectedPower }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table StartRun(string ownerProfileCode, integer expectedVersion, string clientActionId, string dungeonId, string squadId, any squadComponent, any characterData, any inventory, any pendingJobs, any resources, string requestedRewardMode, table rivalSnapshotCandidates)
+		-- Delegates StartRun while this class preserves its public compatibility boundary.
+		return _PlayerRunStateSupportLogic:SupportStartRun(
+			self,
+			ownerProfileCode,
+			expectedVersion,
+			clientActionId,
+			dungeonId,
+			squadId,
+			squadComponent,
+			characterData,
+			inventory,
+			pendingJobs,
+			resources,
+			requestedRewardMode,
+			rivalSnapshotCandidates)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ChooseNode(string ownerProfileCode, string runId, string targetNodeId, integer expectedVersion, string clientActionId)
+		-- Retires the prototype N01→N02→N03 route while preserving the legacy RPC as a canonical move delegate.
+		log("DE-MANUAL LEGACY_CHOOSE_NODE_DELEGATED target=" .. tostring(targetNodeId))
+		return self:ApplyManualCommand(ownerProfileCode, runId, "MOVE_PARTY", targetNodeId,
+			expectedVersion, clientActionId)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildCurrentBattleSnapshots(table party, table fallbackSnapshots)
+		-- Carries continuous HP and consumes the party's one-battle ambush modifier into immutable copies.
+		local bpFull = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_BP_FULL")
+		local snapshots = _AsyncSnapshotLogic:CopyValue(party.snapshots or fallbackSnapshots or {})
+		party.memberHpBp = party.memberHpBp or { schemaVersion = 1 }
+		for _, snapshot in ipairs(snapshots) do
+			local characterId = snapshot.characterId or ""
+			local hpBp = party.memberHpBp[characterId]
+			if hpBp == nil then
+				hpBp = math.floor((party.hpPercent
+				or _ExplorationRuleCatalogLogic:GetInteger("MANUAL_PARTY_PERCENT_CAP"))
+				* _ExplorationRuleCatalogLogic:GetInteger("ROLL_PERCENT_TO_BP"))
+			end
+			snapshot.currentHpBp = math.max(0, math.min(bpFull, hpBp))
+			snapshot.modifiers = snapshot.modifiers or {}
+			snapshot.modifiers.firstStrikeDamageBp = (snapshot.modifiers.firstStrikeDamageBp or 0)
+				+ math.max(0, party.ambushBonusBp or 0)
+		end
+		party.ambushBonusBp = 0
+		return snapshots
+	end
+
+	@ExecSpace("ServerOnly")
+	method void ApplyBattleResultToParty(table party, table replay)
+		-- Performs apply battle result to party within the script's declared authority.
+		party.memberHpBp = party.memberHpBp or { schemaVersion = 1 }
+		local sumBp = 0
+		local count = 0
+		for _, state in ipairs(replay.partyStates or {}) do
+			if state.characterId ~= nil and state.characterId ~= "" then
+				party.memberHpBp[state.characterId] = state.hpBp or 0
+				sumBp += state.hpBp or 0
+				count += 1
+			end
+		end
+		if count > 0 then
+			party.hpPercent = math.floor(sumBp / count)
+			/ _ExplorationRuleCatalogLogic:GetInteger("ROLL_PERCENT_TO_BP")
+		end
+		party.combatContribution = party.combatContribution or { damage = 0, tanking = 0, healing = 0 }
+		party.combatContribution.damage += replay.partyDamageDealt or 0
+		party.combatContribution.tanking += (replay.partyDamageTaken or 0) + (replay.partyPrevented or 0)
+		party.combatContribution.healing += replay.partyHealing or 0
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ApplyManualCommand(string ownerProfileCode, string runId, string command, string argument, integer expectedVersion, string clientActionId)
+		-- Delegates ApplyManualCommand while this class preserves its public compatibility boundary.
+		return _PlayerRunStateSupportLogic:SupportApplyManualCommand(
+			self,
+			ownerProfileCode,
+			runId,
+			command,
+			argument,
+			expectedVersion,
+			clientActionId)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table CancelBeforeFirstAction(string ownerProfileCode, string runId, integer expectedVersion, string clientActionId, any resources, any characterData)
+		-- Delegates CancelBeforeFirstAction while this class preserves its public compatibility boundary.
+		return _PlayerRunStateSupportLogic:SupportCancelBeforeFirstAction(
+			self,
+			ownerProfileCode,
+			runId,
+			expectedVersion,
+			clientActionId,
+			resources,
+			characterData)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildManualStateDelta(table manual)
+		-- Builds manual state delta from validated input without changing authority.
+		local party = manual.parties[manual.playerPartyId]
+		return { schemaVersion = 1, turn = manual.turn, elapsedTicks = manual.elapsedTicks or 0,
+			nodeId = party.nodeId, state = party.state, supply = party.supply,
+			hpPercent = party.hpPercent or _ExplorationRuleCatalogLogic:GetInteger("MANUAL_PARTY_PERCENT_CAP"),
+			actionGauge = party.actionGauge or 0,
+			knowledge = party.knowledge or 0, resourceScore = party.resourceScore or 0 }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildManualNextOptions(table manual, string stopReason)
+		-- Builds manual next options from validated input without changing authority.
+		local party = manual.parties[manual.playerPartyId]
+		if stopReason == "SETTLEMENT" then
+			return { "CLAIM" }
+		end
+		if party.pendingEncounter ~= nil and party.pendingEncounter.kind == "SQUAD" then
+			return { "ATTACK", "COOPERATE", "RETREAT" }
+		end
+		if party.pendingActivity ~= nil and party.pendingActivity.kind == "FARMING" then
+			return { "MINIGAME_COMPLETE" }
+		end
+		if party.pendingActivity ~= nil and party.pendingActivity.kind == "EVENT" then
+			return { "EVENT_CHOICE" }
+		end
+		local options = { "SCOUT_NODE", "WAIT" }
+		for _, nodeId in ipairs(_ManualExplorationLogic:GetRunNeighbors(manual, party.nodeId)) do
+			table.insert(options, "MOVE:" .. nodeId)
+		end
+		return options
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildRecentAiLogs(table manual, integer maxCount)
+		-- Builds recent ai logs from validated input without changing authority.
+		local result = {}
+		local trace = manual.decisionTrace or {}
+		local startIndex = math.max(1, #trace - math.max(1, maxCount) + 1)
+		for index = startIndex, #trace do
+			local row = trace[index]
+			if row.partyId ~= manual.playerPartyId then
+				table.insert(result, row)
+			end
+		end
+		return result
+	end
+
+	@ExecSpace("ServerOnly")
+	method table PrepareRunClaim(string ownerProfileCode, string runId, integer expectedVersion)
+		-- Validates only this aggregate's claim invariant. Cross-domain settlement belongs
+		-- to ExplorationSettlementApplicationLogic.
+		local data = self:GetData()
+		if data == nil then
+			return { ok = false, code = "LOAD_NOT_READY", version = 0 }
+		end
+		if data.run.ownerProfileCode ~= ownerProfileCode or data.run.runId ~= runId then
+			return { ok = false, code = "NOT_OWNER", version = data.version }
+		end
+		if data.state == "CLAIMED" and data.run.settlement ~= nil and data.run.settlement.state == "COMPLETE" then
+			return { ok = true, code = "OK", version = data.version, duplicate = true, data = data }
+		end
+		if data.version ~= expectedVersion then
+			return { ok = false, code = "VERSION_CONFLICT", version = data.version }
+		end
+		if data.state ~= "FINISHED_UNCLAIMED" then
+			return { ok = false, code = "STATE_INVALID", version = data.version }
+		end
+		return { ok = true, code = "OK", version = data.version, duplicate = false, data = data }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table CommitRunClaim(table data, string clientActionId, table settlementResult)
+		-- Commits this aggregate after the application service completed every settlement phase.
+		if data == nil or settlementResult == nil or not settlementResult.ok then
+			return self:Failure(settlementResult ~= nil and settlementResult.code or "SETTLEMENT_INVALID",
+				data ~= nil and (data.version or 0) or 0)
+		end
+		local nextVersion = data.version + 1
+		data.version = nextVersion
+		data.lastActionId = clientActionId
+		data.state = "CLAIMED"
+		data.run.state = "CLAIMED"
+		data.run.version = nextVersion
+		data.run.rewardAmount = settlementResult.settlement.cargo.gold
+		self.PayloadJson = self:EncodeData(data, "SETTLEMENT_COMPLETE")
+		local result = self:Success(data.run, nextVersion, true)
+		result.saveOk = false
+		result.cargo = settlementResult.settlement.cargo
+		result.reportFacts = settlementResult.settlement.reportFacts
+		return result
+	end
+
+	@ExecSpace("ServerOnly")
+	method table Success(table run, integer version, boolean mutated)
+		-- Performs success within the script's declared authority.
+		log("DE-SEC ACTIVE_RUN_CLIENT_PROJECTED source=RESPONSE state="
+			.. tostring(run ~= nil and run.state or "NONE") .. " version=" .. tostring(version))
+		return {
+			ok = true,
+			code = "OK",
+			version = version,
+			mutated = mutated,
+			run = self:BuildClientRun(run)
+		}
+	end
+
+	@ExecSpace("ServerOnly")
+	method table Failure(string code, integer version)
+		-- Performs failure within the script's declared authority.
+		return {
+			ok = false,
+			code = code,
+			version = version,
+			mutated = false,
+			run = { runId = "" }
+		}
+	end
+
+end

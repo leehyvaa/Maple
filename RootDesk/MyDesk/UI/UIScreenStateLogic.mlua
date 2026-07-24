@@ -1,0 +1,135 @@
+@Logic
+script UIScreenStateLogic extends Logic
+
+	property string CurrentLayer = "BASE"
+
+	property string CurrentScreen = "HOME"
+
+	property string CurrentProductSection = "HOME"
+
+	@ExecSpace("ClientOnly")
+	method void SetProductSection(string section)
+		-- Stores product-home navigation state without exposing a concrete UI controller.
+		self.CurrentProductSection = section ~= nil and section ~= "" and section or "HOME"
+		self:PublishStateChanged()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void PublishStateChanged()
+		-- Performs publish state changed within the script's declared authority.
+		_UIPresentationEventBusLogic:Publish("SCREEN_STATE", "CHANGED", _HttpService:JSONEncode({
+			layer = self.CurrentLayer, screen = self.CurrentScreen,
+			productSection = self.CurrentProductSection }))
+	end
+
+	@ExecSpace("ClientOnly")
+	method Entity Find(string path)
+		-- Resolves a UI entity without depending on a concrete screen controller.
+		return _EntityService:GetEntityByPath(path)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SetEnabled(string path, boolean enabled)
+		-- Applies visibility to a UI root through the presentation-state boundary.
+		local entity = self:Find(path)
+		if isvalid(entity) then
+			entity.Enable = enabled
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void HideModalRoots()
+		-- Hides every mutually exclusive modal root.
+		self:SetEnabled("/ui/ExpeditionMaintenanceUI/ScreenRoot", false)
+		self:SetEnabled("/ui/ManualExplorationUI/ScreenRoot", false)
+		self:SetEnabled("/ui/AutoExplorationUI/ScreenRoot", false)
+		self:SetEnabled("/ui/ExpeditionDispatchUI/ScreenRoot", false)
+		self:SetEnabled("/ui/HeadquartersUI/ScreenRoot", false)
+		self:SetEnabled("/ui/FacilityManagementUI/ScreenRoot", false)
+		self:SetEnabled("/ui/SkillChoiceUI/ScreenRoot", false)
+		self:SetEnabled("/ui/TransferMarketUI/ScreenRoot", false)
+		self:SetEnabled("/ui/MailboxUI/ScreenRoot", false)
+		self:SetEnabled("/ui/CharacterDetailUI/ScreenRoot", false)
+		self:SetEnabled("/ui/SeasonPassUI/ScreenRoot", false)
+		self:SetEnabled("/ui/ShopUI/ScreenRoot", false)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void HideLegacyControls()
+		-- Keeps legacy direct-control UI outside the menu and replay presentation.
+		self:SetEnabled("/ui/DefaultGroup", false)
+		self:SetEnabled("/ui/ExpeditionMaintenanceUI/OpenButton", false)
+		self:SetEnabled("/ui/ManualExplorationUI/OpenButton", false)
+		self:SetEnabled("/ui/AutoExplorationUI/OpenButton", false)
+		self:SetEnabled("/ui/HeadquartersUI/OpenButton", false)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ShowBase(string screen)
+		-- Records a base-screen transition unless a modal currently owns presentation.
+		if self.CurrentLayer == "MODAL" then
+			log("DE-UI BASE_TRANSITION_SUPPRESSED requested=" .. screen .. " owner=" .. self.CurrentScreen)
+			return
+		end
+		self.CurrentScreen = screen
+		self:SetEnabled("/ui/ExpeditionPresentationUI/Backdrop", true)
+		self:SetEnabled("/ui/ExpeditionPresentationUI/SafeArea/HomeScreen", screen == "HOME")
+		self:SetEnabled("/ui/ExpeditionPresentationUI/SafeArea/SquadScreen", screen == "SQUAD")
+		self:SetEnabled("/ui/ExpeditionPresentationUI/SafeArea/NodeScreen", screen == "NODE")
+		self:SetEnabled("/ui/ExpeditionPresentationUI/SafeArea/ResultScreen", screen == "RESULT")
+		log("DE-UI OWNER layer=BASE screen=" .. screen .. " modalCount=0")
+		self:PublishStateChanged()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ForceBase(string screen)
+		-- Releases modal ownership before applying a base screen.
+		self.CurrentLayer = "BASE"
+		self:ShowBase(screen)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OpenExclusive(string screen)
+		-- Grants presentation ownership to exactly one modal screen.
+		self:HideModalRoots()
+		self:HideLegacyControls()
+		self:SetEnabled("/ui/ExpeditionPresentationUI/SafeArea/HomeScreen", false)
+		self:SetEnabled("/ui/ExpeditionPresentationUI/SafeArea/SquadScreen", false)
+		self:SetEnabled("/ui/ExpeditionPresentationUI/SafeArea/NodeScreen", false)
+		self:SetEnabled("/ui/ExpeditionPresentationUI/SafeArea/ResultScreen", false)
+		-- The legacy full-screen blue backdrop belongs only to the base layer. Leaving it
+		-- enabled draws above independent modal UI groups and tints every panel.
+		self:SetEnabled("/ui/ExpeditionPresentationUI/Backdrop", false)
+		self.CurrentLayer = "MODAL"
+		self.CurrentScreen = screen
+		log("DE-UI OWNER layer=MODAL screen=" .. screen .. " modalCount=1")
+		self:PublishStateChanged()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Publish(string topic, string action, string payloadJson)
+		-- Delegates event transport to the lower presentation port.
+		_UIPresentationEventBusLogic:Publish(topic, action, payloadJson)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Navigate(string action, string payloadJson)
+		-- Publishes a navigation intent without referencing a parent coordinator.
+		_UIPresentationEventBusLogic:Navigate(action, payloadJson)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Replay(string action, string payloadJson)
+		-- Publishes replay presentation data without referencing a concrete UI.
+		_UIPresentationEventBusLogic:Replay(action, payloadJson)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnBeginPlay()
+		-- Initializes the lower-level screen state before controllers begin routing.
+		self:HideLegacyControls()
+		self:HideModalRoots()
+		log("DE-UI STATE_READY dependencyDirection=controller-to-state")
+	end
+
+end

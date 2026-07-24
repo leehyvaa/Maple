@@ -1,0 +1,352 @@
+@Logic
+script SkillDefinitionCatalogLogic extends Logic
+
+	property table Skills = nil
+
+	property table UniqueSkills = nil
+
+	property table SkillOrder = nil
+
+	property table UniqueSkillOrder = nil
+
+	property table SlotAliasToSkillId = nil
+
+	property table SkillIdToPrimaryAlias = nil
+
+	property table UniqueAliasToSkillId = nil
+
+	property table SkillsByGrade = nil
+
+	property boolean IsReady = false
+
+	@ExecSpace("ServerOnly")
+	method boolean EnsureLoaded()
+		-- Atomically loads skill definitions and compatibility aliases from their datasets.
+		if self.IsReady then
+			return true
+		end
+		local dataSet = _DataService:GetTable("SkillCatalogData")
+		local aliasData = _DataService:GetTable("SkillAliasData")
+		if dataSet == nil or dataSet:GetRowCount() < 1
+			or aliasData == nil or aliasData:GetRowCount() < 1 then
+			return false
+		end
+		
+		local staged = {
+			Skills = {}, UniqueSkills = {}, SkillOrder = {}, UniqueSkillOrder = {},
+			SlotAliasToSkillId = {}, SkillIdToPrimaryAlias = {}, UniqueAliasToSkillId = {},
+			SkillsByGrade = { LOW = {}, MID = {}, HIGH = {}, TOP = {} }
+		}
+		local slotEntries = {}
+		local uniqueEntries = {}
+		local seenSortOrders = {}
+		for row = 1, dataSet:GetRowCount() do
+			local enabled = dataSet:GetCell(row, "enabled")
+			if enabled ~= "true" and enabled ~= "false" then
+				return false
+			end
+			if enabled == "true" then
+				local skillClass = dataSet:GetCell(row, "skillClass")
+				local skillId = dataSet:GetCell(row, "skillId")
+				local sortOrder = tonumber(dataSet:GetCell(row, "sortOrder"))
+				local displayName = dataSet:GetCell(row, "displayName")
+				local grade = dataSet:GetCell(row, "grade")
+				if (skillClass ~= "SLOT" and skillClass ~= "UNIQUE")
+					or skillId == nil or skillId == "" or displayName == nil or displayName == ""
+					or sortOrder == nil or sortOrder ~= math.floor(sortOrder) then
+					return false
+				end
+				local sortKey = skillClass .. ":" .. tostring(sortOrder)
+				if seenSortOrders[sortKey] or staged.Skills[skillId] ~= nil
+					or staged.UniqueSkills[skillId] ~= nil then
+					return false
+				end
+				seenSortOrders[sortKey] = true
+				local effects = _SkillCatalogCodecLogic:DecodeOptionalJsonCell(dataSet, row, "effectsJson")
+				if type(effects) ~= "table" or #effects < 1 then
+					return false
+				end
+				if skillClass == "SLOT" then
+					local alias = dataSet:GetCell(row, "legacyAlias")
+					local kind = dataSet:GetCell(row, "kind")
+					local targetSelector = dataSet:GetCell(row, "targetSelector")
+					if alias == nil or alias == "" or staged.SlotAliasToSkillId[alias] ~= nil
+						or staged.SkillsByGrade[grade] == nil or (kind ~= "ACTIVE" and kind ~= "PASSIVE")
+						or targetSelector == nil or targetSelector == "" then
+						return false
+					end
+					local entry = { id = skillId, name = displayName, grade = grade, kind = kind,
+						target_selector = targetSelector,
+						tags = _SkillCatalogCodecLogic:DecodeOptionalJsonCell(dataSet, row, "tagsJson") or {},
+						requirements = _SkillCatalogCodecLogic:DecodeOptionalJsonCell(dataSet, row, "requirementsJson") or {},
+						effects = effects, legacyAlias = alias, sortOrder = math.floor(sortOrder) }
+					local cooldown = tonumber(dataSet:GetCell(row, "cooldownSec"))
+					if cooldown ~= nil then
+						entry.cooldown_sec = cooldown
+					end
+					local targetCondition = _SkillCatalogCodecLogic:DecodeOptionalJsonCell(dataSet, row, "targetConditionJson")
+					local targetParams = _SkillCatalogCodecLogic:DecodeOptionalJsonCell(dataSet, row, "targetParamsJson")
+					local trigger = _SkillCatalogCodecLogic:DecodeOptionalJsonCell(dataSet, row, "triggerJson")
+					if targetCondition ~= nil then
+						entry.target_condition = targetCondition
+					end
+					if targetParams ~= nil then
+						entry.target_params = targetParams
+					end
+					if trigger ~= nil then
+						entry.trigger = trigger
+					end
+					staged.Skills[skillId] = entry
+					staged.SlotAliasToSkillId[alias] = skillId
+					staged.SkillIdToPrimaryAlias[skillId] = alias
+					table.insert(slotEntries, entry)
+				else
+					if grade ~= "LOW" and grade ~= "MID" and grade ~= "HIGH" then
+						return false
+					end
+					local entry = { id = skillId, name = displayName, generation_grade = grade,
+						effects = effects, sortOrder = math.floor(sortOrder) }
+					staged.UniqueSkills[skillId] = entry
+					table.insert(uniqueEntries, entry)
+				end
+			end
+		end
+		table.sort(slotEntries, function(a, b) return a.sortOrder < b.sortOrder end)
+		table.sort(uniqueEntries, function(a, b) return a.sortOrder < b.sortOrder end)
+		for _, entry in ipairs(slotEntries) do
+			table.insert(staged.SkillOrder, entry.id)
+			table.insert(staged.SkillsByGrade[entry.grade], entry.id)
+		end
+		for _, entry in ipairs(uniqueEntries) do
+			table.insert(staged.UniqueSkillOrder, entry.id)
+		end
+		
+		for row = 1, aliasData:GetRowCount() do
+			local alias = aliasData:GetCell(row, "alias") or ""
+			local skillId = aliasData:GetCell(row, "skillId") or ""
+			local skillClass = string.upper(aliasData:GetCell(row, "skillClass") or "")
+			local enabled = aliasData:GetCell(row, "enabled")
+			if enabled ~= "true" and enabled ~= "false" then
+				return false
+			end
+			if alias == "" or skillId == "" or (skillClass ~= "SLOT" and skillClass ~= "UNIQUE")
+				or alias == skillId or skillClass == "SLOT" and staged.Skills[alias] ~= nil
+				or skillClass == "UNIQUE" and staged.UniqueSkills[alias] ~= nil then
+				return false
+			end
+			local targetExists = skillClass == "SLOT" and staged.Skills[skillId] ~= nil
+				or skillClass == "UNIQUE" and staged.UniqueSkills[skillId] ~= nil
+			if not targetExists then
+				return false
+			end
+			if enabled == "true" then
+				local targetMap = skillClass == "SLOT" and staged.SlotAliasToSkillId or staged.UniqueAliasToSkillId
+				if targetMap[alias] ~= nil then
+					return false
+				end
+				targetMap[alias] = skillId
+			end
+		end
+		if not self:ValidateState(staged) then
+			return false
+		end
+		
+		self.Skills = staged.Skills
+		self.UniqueSkills = staged.UniqueSkills
+		self.SkillOrder = staged.SkillOrder
+		self.UniqueSkillOrder = staged.UniqueSkillOrder
+		self.SlotAliasToSkillId = staged.SlotAliasToSkillId
+		self.SkillIdToPrimaryAlias = staged.SkillIdToPrimaryAlias
+		self.UniqueAliasToSkillId = staged.UniqueAliasToSkillId
+		self.SkillsByGrade = staged.SkillsByGrade
+		self.IsReady = true
+		return true
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean ValidateState(table state)
+		-- Validates one complete staged definition graph before cache replacement.
+		if state == nil or state.Skills == nil or state.UniqueSkills == nil
+			or state.SkillOrder == nil or state.UniqueSkillOrder == nil or state.SkillsByGrade == nil
+			or state.SlotAliasToSkillId == nil or state.SkillIdToPrimaryAlias == nil
+			or state.UniqueAliasToSkillId == nil then
+			return false
+		end
+		if #state.SkillOrder < 1 or #state.UniqueSkillOrder < 1
+			or #state.SkillsByGrade.LOW < 1 or #state.SkillsByGrade.MID < 1
+			or #state.SkillsByGrade.HIGH < 1 or #state.SkillsByGrade.TOP < 1 then
+			return false
+		end
+		local uniqueGrades = { LOW = 0, MID = 0, HIGH = 0 }
+		for _, skillId in ipairs(state.UniqueSkillOrder) do
+			local skill = state.UniqueSkills[skillId]
+			if skill == nil or uniqueGrades[skill.generation_grade] == nil
+				or type(skill.effects) ~= "table" or #skill.effects < 1 then
+				return false
+			end
+			for _, effect in ipairs(skill.effects) do
+				if type(effect) ~= "table" or type(effect.op) ~= "string" or effect.op == "" then
+					return false
+				end
+			end
+			uniqueGrades[skill.generation_grade] += 1
+		end
+		if uniqueGrades.LOW < 1 or uniqueGrades.MID < 1 or uniqueGrades.HIGH < 1 then
+			return false
+		end
+		for _, skillId in ipairs(state.SkillOrder) do
+			local skill = state.Skills[skillId]
+			local alias = state.SkillIdToPrimaryAlias[skillId]
+			if skill == nil or alias == nil or alias == "" or state.SlotAliasToSkillId[alias] ~= skillId
+				or state.Skills[alias] ~= nil or state.UniqueSkills[alias] ~= nil
+				or type(skill.tags) ~= "table" or #skill.tags < 1
+				or type(skill.requirements) ~= "table" or type(skill.effects) ~= "table" or #skill.effects < 1
+				or (skill.target_condition ~= nil and type(skill.target_condition) ~= "table")
+				or (skill.target_params ~= nil and type(skill.target_params) ~= "table")
+				or (skill.trigger ~= nil and type(skill.trigger) ~= "table") then
+				return false
+			end
+			for _, tag in ipairs(skill.tags) do
+				if type(tag) ~= "string" or tag == "" then
+					return false
+				end
+			end
+			for _, effect in ipairs(skill.effects) do
+				if type(effect) ~= "table" or type(effect.op) ~= "string" or effect.op == "" then
+					return false
+				end
+			end
+			if skill.kind == "ACTIVE" and (skill.cooldown_sec or 0) <= 0 then
+				return false
+			end
+		end
+		for alias, skillId in pairs(state.SlotAliasToSkillId) do
+			if type(alias) ~= "string" or alias == "" or type(skillId) ~= "string" or skillId == ""
+				or state.Skills[alias] ~= nil or state.Skills[skillId] == nil then
+				return false
+			end
+		end
+		for alias, skillId in pairs(state.UniqueAliasToSkillId) do
+			if type(alias) ~= "string" or alias == "" or type(skillId) ~= "string" or skillId == ""
+				or state.UniqueSkills[alias] ~= nil or state.UniqueSkills[skillId] == nil then
+				return false
+			end
+		end
+		return true
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GetValidationSnapshot()
+		-- Returns a detached aggregate used only by cross-catalog integrity validation.
+		if not self:EnsureLoaded() then
+			return nil
+		end
+		return _SkillCatalogCodecLogic:CopyValue({ Skills = self.Skills, UniqueSkills = self.UniqueSkills,
+			SkillOrder = self.SkillOrder, UniqueSkillOrder = self.UniqueSkillOrder,
+			SlotAliasToSkillId = self.SlotAliasToSkillId, SkillIdToPrimaryAlias = self.SkillIdToPrimaryAlias,
+			UniqueAliasToSkillId = self.UniqueAliasToSkillId, SkillsByGrade = self.SkillsByGrade })
+	end
+
+	@ExecSpace("ServerOnly")
+	method string CanonicalSkillId(string skillId)
+		-- Resolves canonical and explicit compatibility IDs for slot skills only.
+		if not self:EnsureLoaded() or skillId == nil then
+			return ""
+		end
+		if self.Skills[skillId] ~= nil then
+			return skillId
+		end
+		return self.SlotAliasToSkillId[skillId] or ""
+	end
+
+	@ExecSpace("ServerOnly")
+	method string CanonicalUniqueSkillId(string skillId)
+		-- Resolves canonical unique-skill IDs and data-authored compatibility aliases.
+		if not self:EnsureLoaded() or skillId == nil then
+			return ""
+		end
+		if self.UniqueSkills[skillId] ~= nil then
+			return skillId
+		end
+		return self.UniqueAliasToSkillId[skillId] or ""
+	end
+
+	@ExecSpace("ServerOnly")
+	method string LegacyAlias(string skillId)
+		-- Returns the explicit persisted compatibility alias for one canonical slot skill.
+		local canonical = self:CanonicalSkillId(skillId)
+		return canonical ~= "" and (self.SkillIdToPrimaryAlias[canonical] or "") or ""
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GetSkill(string skillId)
+		-- Returns a detached slot-skill DTO by canonical ID or compatibility alias.
+		local canonical = self:CanonicalSkillId(skillId)
+		return canonical ~= "" and _SkillCatalogCodecLogic:CopyValue(self.Skills[canonical]) or nil
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GetUniqueSkill(string skillId)
+		-- Returns a detached unique-skill DTO by canonical ID or compatibility alias.
+		local canonical = self:CanonicalUniqueSkillId(skillId)
+		return canonical ~= "" and _SkillCatalogCodecLogic:CopyValue(self.UniqueSkills[canonical]) or nil
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GetSkillIdsByGrade(string grade)
+		-- Preserves authored skill order while hiding the mutable grade index.
+		if not self:EnsureLoaded() then
+			return {}
+		end
+		return _SkillCatalogCodecLogic:CopyValue(self.SkillsByGrade[string.upper(grade or "")] or {})
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GetSkillIdsByTag(string tag)
+		-- Selects a data-authored skill group without a hard-coded ID list.
+		if not self:EnsureLoaded() then
+			return {}
+		end
+		local normalized = string.lower(tag or "")
+		if normalized == "" then
+			return {}
+		end
+		local result = {}
+		for _, skillId in ipairs(self.SkillOrder) do
+			if self:HasTag(self.Skills[skillId], normalized) then
+				table.insert(result, skillId)
+			end
+		end
+		return result
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GetSlotSkillIds()
+		-- Returns the canonical slot-skill order as a detached array.
+		if not self:EnsureLoaded() then
+			return {}
+		end
+		return _SkillCatalogCodecLogic:CopyValue(self.SkillOrder)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GetUniqueSkillIds()
+		-- Returns the canonical unique-skill order as a detached array.
+		if not self:EnsureLoaded() then
+			return {}
+		end
+		return _SkillCatalogCodecLogic:CopyValue(self.UniqueSkillOrder)
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean HasTag(table skill, string tag)
+		-- Checks a detached or internal definition for one normalized tag.
+		for _, candidate in ipairs(skill ~= nil and skill.tags or {}) do
+			if candidate == tag then
+				return true
+			end
+		end
+		return false
+	end
+
+end

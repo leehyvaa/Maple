@@ -1,0 +1,169 @@
+@Logic
+script ChampionsRegistrationDomainLogic extends Logic
+
+	@ExecSpace("ServerOnly")
+	method table BuildChampionSnapshot(table source)
+		-- Legacy exact-four special-formation projection is retained for migration and raid-adjacent callers.
+		local combatants = _AsyncSnapshotLogic:CopyValue(source ~= nil and source.combatants or {})
+		return { snapshotId = source ~= nil and source.snapshotId or "", combatants = combatants,
+			power = source ~= nil and source.power or 0, formationKind = source ~= nil and source.formationKind or "CHAMPIONS",
+			formationVersion = source ~= nil and source.formationVersion or 0, memberCount = #combatants,
+			snapshotFrozen = source ~= nil and source.snapshotFrozen == true,
+			allianceBuff = 0, paidPower = 0, cosmetic = source ~= nil and (source.cosmetic or "") or "", ruleVersion = 3 }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table CompactCombatant(table source, integer slotIndex)
+		-- Projects the minimum fair-play combatant state using catalog-owned cardinality limits.
+		local stats = source ~= nil and source.stats or {}
+		local power = tonumber(source ~= nil and source.power or nil)
+		if power == nil then
+			local rawPower = tonumber(source ~= nil and source.uninjuredPower or nil)
+				or ((tonumber(stats.str) or 0) + (tonumber(stats.agi) or 0) + (tonumber(stats.int) or 0)
+					+ (tonumber(stats.vit) or 0) + (tonumber(stats.sense) or 0) + (tonumber(stats.luck) or 0))
+			local denominator = _ChampionsLeaguePolicyLogic:GetRuleInteger("BASIS_POINTS_DENOMINATOR")
+			power = math.floor(rawPower * math.max(0, math.min(denominator,
+				tonumber(source ~= nil and source.injuryPowerBp or denominator) or denominator)) / denominator)
+		end
+		local row = { combatantVersion = 1, power = math.max(0, math.floor(power or 0)),
+			stats = { str = tonumber(stats.str) or 0, agi = tonumber(stats.agi) or 0, int = tonumber(stats.int) or 0,
+				vit = tonumber(stats.vit) or 0, sense = tonumber(stats.sense) or 0, luck = tonumber(stats.luck) or 0 },
+			level = math.max(_ChampionsLeaguePolicyLogic:GetRuleInteger("COMBATANT_LEVEL_MIN"),
+				math.floor(tonumber(source ~= nil and source.level or nil) or 1)),
+			templateId = source ~= nil and (source.templateId or "") or "",
+			roleTag = source ~= nil and (source.roleTag or "") or "", rangeTag = source ~= nil and (source.rangeTag or "") or "",
+			personalityTag = source ~= nil and (source.personalityTag or "") or "",
+			rangeMilli = math.max(0, math.floor(tonumber(source ~= nil and source.rangeMilli or nil) or 0)),
+			uniqueSkillId = source ~= nil and (source.uniqueSkillId or "") or "" }
+		for _, field in ipairs({ "maxHp", "attack", "magic" }) do
+			local value = tonumber(source ~= nil and source[field] or nil)
+			if value ~= nil and value > 0 then
+				row[field] = math.floor(value)
+			end
+		end
+		local skills = {}
+		local skillLimit = _ChampionsLeaguePolicyLogic:GetRuleInteger("GENERAL_SKILL_LIMIT")
+		for _, skillId in ipairs(source ~= nil and (source.generalSkillIds or {}) or {}) do
+			if skillId ~= nil and skillId ~= "" and #skills < skillLimit then
+				table.insert(skills, skillId)
+			end
+		end
+		if #skills == 0 and source ~= nil and source.skillSlots ~= nil then
+			for index = 1, skillLimit do
+				local skillId = source.skillSlots["slot" .. tostring(index)] or ""
+				if skillId ~= "" then
+					table.insert(skills, skillId)
+				end
+			end
+		end
+		if #skills > 0 then
+			row.generalSkillIds = skills
+		end
+		return row
+	end
+
+	@ExecSpace("ServerOnly")
+	method table NormalizePersistedCombatant(table source, string teamId, integer slotIndex)
+		-- Rebuilds derived combat fields while preserving only the compact persistence contract.
+		local row = self:CompactCombatant(source, slotIndex)
+		row.characterId = teamId .. ":" .. tostring(slotIndex)
+		if row.maxHp == nil then
+			row.maxHp = math.max(1, _CombatFormulaLogic:ComputeMaxHp(row))
+		end
+		if row.attack == nil then
+			row.attack = math.max(1, _CombatFormulaLogic:ComputeAttack(row))
+		end
+		if row.magic == nil then
+			row.magic = math.max(1, _CombatFormulaLogic:ComputeMagic(row))
+		end
+		return row
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildLeagueSquadSnapshot(table source, string registrationId, integer teamIndex)
+		-- Freezes one regular squad into a privacy-safe tournament-local identity.
+		local memberCount = _ChampionsLeaguePolicyLogic:GetRuleInteger("EXACT_MEMBERS_PER_SQUAD")
+		local slot = _ChampionsLeaguePolicyLogic:GetSquadSlot(teamIndex)
+		if slot == nil or source == nil or source.snapshotFrozen ~= true
+			or source.combatants == nil or #source.combatants ~= memberCount then
+			return nil
+		end
+		local compact = {}
+		local fairPower = 0
+		local teamId = registrationId .. slot.teamSuffix
+		for slotIndex, combatant in ipairs(source.combatants) do
+			local row = self:NormalizePersistedCombatant(combatant, teamId, slotIndex)
+			-- Shared storage must not expose the account's real character id. The deterministic
+			-- tournament-local id is sufficient for multi-battle HP carry-over.
+			table.insert(compact, row)
+			fairPower += row.power
+		end
+		return { teamId = teamId, teamSlot = teamIndex,
+			combatants = compact, formationVersion = source.formationVersion or 1,
+			sourceSquadId = source.sourceSquadId or "", power = fairPower }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildRegistration(string ownerToken, string league, table sourceSquads, integer nowUtcMs)
+		-- Builds a validated registration from the configured league and exact squad cardinality.
+		if not _ChampionsLeaguePolicyLogic:EnsureReady() then
+			return nil
+		end
+		if ownerToken == nil or ownerToken == "" then
+			return nil
+		end
+		if not _ChampionsLeaguePolicyLogic:IsLeague(league) then
+			return nil
+		end
+		local squadCount = _ChampionsLeaguePolicyLogic:GetRuleInteger("EXACT_SQUADS_PER_USER")
+		if sourceSquads == nil or #sourceSquads ~= squadCount then
+			return nil
+		end
+		local registrationId = _ChampionsLeaguePolicyLogic:CompactId("R", ownerToken .. ":" .. league)
+		local squads = {}
+		for index = 1, squadCount do
+			local squad = self:BuildLeagueSquadSnapshot(sourceSquads[index], registrationId, index)
+			if squad == nil then
+				return nil
+			end
+			table.insert(squads, squad)
+		end
+		local sourceIds = {}
+		for _, squad in ipairs(squads) do
+			if squad.sourceSquadId == "" or sourceIds[squad.sourceSquadId] then
+				return nil
+			end
+			sourceIds[squad.sourceSquadId] = true
+		end
+		return { schemaVersion = 4, registrationId = registrationId, ownerToken = ownerToken, league = league,
+			squads = squads, squadCount = squadCount, registeredAtUtcMs = nowUtcMs }
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer CountLeagueRegistrations(table season, string league)
+		-- Counts account registrations for one configured league.
+		local count = 0
+		for id, registration in pairs(season.registrations or {}) do
+			if id ~= "schemaVersion" and registration.league == league then
+				count += 1
+			end
+		end
+		return count
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GetLeagueEntrants(table season, string league)
+		-- Flattens registered squads into deterministic team-id order.
+		local entrants = {}
+		for id, registration in pairs(season.registrations or {}) do
+			if id ~= "schemaVersion" and registration.league == league then
+				for _, squad in ipairs(registration.squads or {}) do
+					table.insert(entrants, squad)
+				end
+			end
+		end
+		table.sort(entrants, function(a, b) return a.teamId < b.teamId end)
+		return entrants
+	end
+
+end

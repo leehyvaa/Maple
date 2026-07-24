@@ -1,0 +1,42 @@
+@Logic
+script FoundationCatalogLogic extends Logic
+
+	property boolean IsReady = false
+
+	property string LastValidationCode = ""
+
+	property table ValidationCounts = nil
+
+	@ExecSpace("ServerOnly")
+	method void OnBeginPlay()
+		-- Compatibility facade for older scenes. Typed catalogs and the project
+		-- readiness service are the only authoritative validation pipeline.
+		self.IsReady = self:ValidateFoundationDataSets()
+		if self.IsReady then
+			log("DE-ARCH LEGACY_FOUNDATION_FACADE_OK source=ProjectReadinessLogic")
+		else
+			log_error("DE-ARCH LEGACY_FOUNDATION_FACADE_BLOCKED code=" .. tostring(self.LastValidationCode))
+		end
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ValidateStorageKeys()
+		-- Validates storage keys before dependent work continues.
+		return _PersistenceDomainRegistryLogic:ValidateRegistry()
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean ValidateFoundationDataSets()
+		-- Validates foundation data sets before dependent work continues.
+		local storage = self:ValidateStorageKeys()
+		if storage.ok ~= true then
+			self.LastValidationCode = storage.code or "PERSISTENCE_REGISTRY_INVALID"
+			return false
+		end
+		self.IsReady = _ProjectReadinessLogic:EnsureReady()
+		self.LastValidationCode = self.IsReady and "OK" or (_ProjectReadinessLogic.LastCode or "PROJECT_NOT_READY")
+		self.ValidationCounts = { persistenceDomains = storage.count or 0 }
+		return self.IsReady
+	end
+
+end

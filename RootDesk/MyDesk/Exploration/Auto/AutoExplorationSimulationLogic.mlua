@@ -1,0 +1,513 @@
+@Logic
+script AutoExplorationSimulationLogic extends Logic
+
+	@ExecSpace("ServerOnly")
+	method table GetDirectiveCatalog()
+		-- Returns the validated directive master rather than a duplicated code table.
+		return _AutoExplorationPolicyCatalogLogic:GetDirectiveCatalog()
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildRivalRoster(integer seed, table publicSnapshots, integer nowUtcMs)
+		-- Freezes usable public squads and deterministic generated squads for one dispatched job.
+		local targetCount = _AutoExplorationPolicyCatalogLogic:GetInteger("RIVAL_ROSTER_TARGET_COUNT")
+		local generated = _ManualExplorationLogic:BuildGeneratedRivalSnapshots(seed, targetCount)
+		local match = _AsyncSnapshotLogic:BuildMatch(publicSnapshots or {}, generated, nowUtcMs)
+		local roster = { schemaVersion = 1, parties = match.parties,
+			userCount = match.userCount, npcCount = match.npcCount, targetCount = match.targetCount }
+		log("DE-AUTO ROSTER_FIXED users=" .. tostring(roster.userCount)
+			.. " npcs=" .. tostring(roster.npcCount) .. " total=" .. tostring(#roster.parties))
+		return roster
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildLegacyNpcRivalRoster(integer seed)
+		-- Supplies a deterministic NPC roster for jobs created before rival snapshots were persisted.
+		return self:BuildRivalRoster(seed, {}, 0)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table NormalizeRivalRoster(integer seed, table roster)
+		-- Copies a persisted roster and fills only missing legacy slots without re-querying shared storage.
+		if roster == nil or roster.parties == nil then
+			return self:BuildLegacyNpcRivalRoster(seed)
+		end
+		local targetCount = _AutoExplorationPolicyCatalogLogic:GetInteger("RIVAL_ROSTER_TARGET_COUNT")
+		local parties = _AsyncSnapshotLogic:CopyValue(roster.parties or {})
+		local generated = _ManualExplorationLogic:BuildGeneratedRivalSnapshots(seed, targetCount)
+		local userCount = 0
+		for _, rival in ipairs(parties) do
+			if rival.sourceKind == "USER_SNAPSHOT" then
+				userCount += 1
+			end
+		end
+		for _, rival in ipairs(generated) do
+			if #parties >= targetCount then
+				break
+			end
+			table.insert(parties, rival)
+		end
+		while #parties > targetCount do
+			table.remove(parties)
+		end
+		return { schemaVersion = 1, parties = parties, userCount = userCount,
+			npcCount = math.max(0, #parties - userCount), targetCount = targetCount }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildBlackboard(table run, table party, string directive)
+		-- Builds one immutable decision input from current party and authoritative run gauges.
+		return { schemaVersion = 2, directive = directive, nodeId = party.nodeId,
+			supply = party.supply or 0, mobility = math.max(1, party.mobility or 1),
+			actionGauge = party.actionGauge or 0, knowledge = party.knowledge or 0,
+			trace = party.trace or 0, averageHp = party.hpPercent
+				or _AutoExplorationPolicyCatalogLogic:GetInteger("DEFAULT_HP_PERCENT"),
+			exhaustionCount = party.exhaustionCount or 0,
+			remainingTurns = _AutoExplorationPathfindingLogic:GetRemainingTurns(run),
+			closureWarning = run.environment.closureWarning == true,
+			bossHp = run.environment.bossHp or 0, nodeLayout = run.frozenNodeLayout,
+			discoveredNodeTypes = party.discoveredNodeTypes or { schemaVersion = 1 },
+			run = run, party = party }
+	end
+
+	@ExecSpace("ServerOnly")
+	method string ChooseCurrentExitCommand(table run, table party, string directive)
+		-- Chooses a formal, emergency, or central exit only when survival policy permits it.
+		local node = _ManualExplorationLogic:GetNodeForRun(run, party.nodeId)
+		if node == nil then
+			return ""
+		end
+		local forced = _AutoExplorationDecisionLogic:GetForcedSurvivalTarget(run, party)
+		local forcedHere = forced.forced == true and forced.target ~= nil
+			and forced.target.nodeId == party.nodeId
+		local risk = _AutoExplorationPathfindingLogic:GetCurrentRisk(run, party)
+		local survivalDirective = _AutoExplorationPolicyCatalogLogic:GetSurvivalDirective()
+		if party.nodeId == _AutoExplorationPathfindingLogic:GetBossNodeId(run)
+			and run.environment.centralGateOpen == true then
+			if forcedHere or directive == survivalDirective
+				and _AutoExplorationDecisionLogic:ShouldVoluntarilyEscape(run, party, risk, false)
+				or run.environment.bossDefeated == true then
+				return "USE_CENTRAL_GATE"
+			end
+		end
+		if node.nodeType ~= "PORT" then
+			return ""
+		end
+		local used = run.environment.portsUsed ~= nil and run.environment.portsUsed[party.nodeId] == true
+		local opened = (run.turn or 0) >= (run.environment.portOpenTurn
+			or _AutoExplorationPolicyCatalogLogic:GetInteger("DEFAULT_PORT_OPEN_TURN"))
+		if not opened and not used then
+			return ""
+		end
+		local voluntary = directive == survivalDirective
+			and _AutoExplorationDecisionLogic:ShouldVoluntarilyEscape(run, party, risk, false)
+		local defaultHp = _AutoExplorationPolicyCatalogLogic:GetInteger("DEFAULT_HP_PERCENT")
+		local emergencyPressure = run.environment.closureWarning == true
+			or risk >= _AutoExplorationPolicyCatalogLogic:GetInteger("EXIT_EMERGENCY_MIN_RISK")
+			or (party.supply or 0) <= _AutoExplorationPolicyCatalogLogic:GetInteger("SURVIVAL_LOW_SUPPLY_MAX")
+			or (party.hpPercent or defaultHp) <= _AutoExplorationPolicyCatalogLogic:GetInteger("SURVIVAL_LOW_HP_MAX")
+		if used and not forcedHere and not emergencyPressure then
+			return ""
+		end
+		if not used and not forcedHere and not voluntary and not emergencyPressure then
+			return ""
+		end
+		return used and "EMERGENCY_ESCAPE" or "OPEN_REST_PORTS"
+	end
+
+	@ExecSpace("ServerOnly")
+	method string ResolveAutoStop(table run, table party, string stop, string directive, string dungeonId, table summary)
+		-- Consumes every non-interactive stop so a claimed job can finish without client input.
+		local currentStop = stop
+		if currentStop == "SQUAD_ENCOUNTER" then
+			currentStop = _AutoExplorationEncounterLogic:ResolveAutoEncounter(run, party, directive, summary)
+		end
+		if currentStop == "NPC_SQUAD_COLLISION" then
+			local other = _ManualExplorationLogic:FindOtherPartyAtNode(run, party)
+			if other ~= nil then
+				_ManualExplorationLogic:PrepareSquadEncounter(run, party, other, "NONE")
+				currentStop = _AutoExplorationEncounterLogic:ResolveAutoEncounter(run, party, directive, summary)
+			else
+				currentStop = "NONE"
+			end
+		end
+		if currentStop == "MINIGAME" then
+			currentStop = _AutoExplorationCombatLogic:ResolveAutoMiniGame(run, party, summary)
+			summary.nodeResolutionCount += 1
+		elseif currentStop == "OBSTACLE_FAILED" then
+			summary.obstacleRetryCount = (summary.obstacleRetryCount or 0) + 1
+			_AutoExplorationTraceLogic:AppendAutoTrace(run, party.partyId, "AUTO_OBSTACLE_RETRY",
+				party.nodeId, currentStop,
+				tostring(party.lastObstacle ~= nil and party.lastObstacle.kind or "UNKNOWN"))
+			currentStop = "NONE"
+		elseif currentStop == "EVENT_PRESENTATION" then
+			local eventChoice = party.pendingActivity ~= nil and party.pendingActivity.triggerAvailable == true
+				and "ACTIVATE_TRIGGER" or "AUTO"
+			local eventResult = _ManualExplorationLogic:ResolveEventActivity(run, party, eventChoice)
+			if not eventResult.ok then
+				return "EVENT_FAILED"
+			end
+			summary.eventCount += 1
+			summary.nodeResolutionCount += 1
+			_AutoExplorationTraceLogic:AppendAutoTrace(run, party.partyId, "AUTO_EVENT", party.nodeId,
+				eventResult.stopReason or "NONE", eventChoice)
+			currentStop = eventResult.stopReason or "NONE"
+			if currentStop == "REPLAY" then
+				currentStop = _AutoExplorationCombatLogic:ResolveAutoMonsterBattle(
+					run, party, dungeonId, summary)
+			end
+		elseif currentStop == "REPLAY" then
+			summary.nodeResolutionCount += 1
+			currentStop = _AutoExplorationCombatLogic:ResolveAutoMonsterBattle(
+				run, party, dungeonId, summary)
+		elseif currentStop == "USER_CHOICE" then
+			local escapeCommand = self:ChooseCurrentExitCommand(run, party, directive)
+			if escapeCommand ~= "" then
+				local escaped = _ManualExplorationLogic:ApplyCommand(run, party.partyId, escapeCommand, "")
+				currentStop = escaped.ok and escaped.stopReason or "PORT_FAILED"
+				_AutoExplorationTraceLogic:AppendAutoTrace(run, party.partyId, "AUTO_EXIT",
+					escapeCommand, currentStop, escaped.ok and "DYNAMIC_EXIT" or escaped.code)
+			else
+				currentStop = "NONE"
+			end
+		end
+		if party.state == "ACTIVE" and currentStop == "NONE" then
+			local other = _ManualExplorationLogic:FindOtherPartyAtNode(run, party)
+			if other ~= nil and (party.allianceId == "" or party.allianceId ~= other.allianceId) then
+				_ManualExplorationLogic:PrepareSquadEncounter(run, party, other, "NONE")
+				currentStop = _AutoExplorationEncounterLogic:ResolveAutoEncounter(
+					run, party, directive, summary)
+			end
+		end
+		return currentStop
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildDungeonLayoutSnapshot(integer seed, table dungeon)
+		-- Freezes the authored graph, nodes, encounters, and rule versions into one dispatch payload.
+		local selectedDungeon = dungeon or _DungeonCatalogLogic:GetDungeon("")
+		local nodes = {}
+		local graph = selectedDungeon ~= nil
+			and _DungeonCatalogLogic:GetGraph(selectedDungeon.nodeMapId or "") or nil
+		if graph == nil then
+			return { schemaVersion = 1, invalid = true, nodes = {}, edges = {}, startOrder = {} }
+		end
+		local encounters = { schemaVersion = 1 }
+		local nodeIds = graph.nodeOrder or {}
+		for _, nodeId in ipairs(nodeIds) do
+			local node = _DungeonCatalogLogic:GetNode(nodeId)
+			table.insert(nodes, { nodeId = nodeId, nodeType = node.nodeType or "UNKNOWN",
+				encounterId = node.encounterId or "", startSlot = node.startSlot or 0,
+				x = node.x or 0, y = node.y or 0, presentationOrder = node.presentationOrder or 0,
+				presentationKey = node.presentationKey or "", resourceSiteKind = node.resourceSiteKind or "NONE",
+				hiddenBossAnchor = node.hiddenBossAnchor == true,
+				deterministicSalt = node.deterministicSalt or 0 })
+			if node.encounterId ~= nil and node.encounterId ~= ""
+				and encounters[node.encounterId] == nil then
+				encounters[node.encounterId] = _DungeonCatalogLogic:GetEncounter(node.encounterId) or {}
+			end
+		end
+		return { schemaVersion = 1, layoutRuleVersion = _ManualExplorationLogic.RunRuleVersion,
+			graphSchemaVersion = _ManualExplorationLogic.GraphSchemaVersion,
+			dungeonId = selectedDungeon ~= nil and selectedDungeon.dungeonId or "",
+			nodeMapId = selectedDungeon ~= nil and selectedDungeon.nodeMapId or "", seed = seed,
+			sizeClass = graph.sizeClass or "", partyCount = graph.partyCount or #(graph.startOrder or {}),
+			nodes = nodes, edges = graph.edgeOrder or {}, startOrder = graph.startOrder or {},
+			bossNodeId = graph.bossNodeId or "", hiddenBossNodeId = graph.hiddenBossNodeId or "",
+			presentationNodes = graph.presentationNodes or {}, presentationEdges = graph.presentationEdges or {},
+			graph = _AsyncSnapshotLogic:CopyValue(graph), encounters = encounters,
+			environmentGimmicks = _DungeonCatalogLogic:BuildEnvironmentDeclaration(selectedDungeon),
+			eventRuleVersion = "gdd10-event-v1", combatRuleVersion = "headless-shared",
+			aiRuleVersion = "auto-node-simulation-v2" }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildGraphFromLayoutSnapshot(table layout)
+		-- Rehydrates an authored graph only from the dispatch payload.
+		if layout ~= nil and layout.graph ~= nil and layout.graph.adjacency ~= nil then
+			return _AsyncSnapshotLogic:CopyValue(layout.graph)
+		end
+		local activeNodes = { schemaVersion = 1 }
+		local adjacency = { schemaVersion = 1 }
+		local nodeOrder = {}
+		local bossNodeId = layout ~= nil and (layout.bossNodeId or "") or ""
+		local hiddenBossNodeId = layout ~= nil and (layout.hiddenBossNodeId or "") or ""
+		for _, node in ipairs(layout ~= nil and (layout.nodes or {}) or {}) do
+			activeNodes[node.nodeId] = true
+			adjacency[node.nodeId] = {}
+			table.insert(nodeOrder, node.nodeId)
+			if bossNodeId == "" and node.nodeType == "BOSS" then
+				bossNodeId = node.nodeId
+			end
+			local authored = _DungeonCatalogLogic:GetNode(node.nodeId)
+			if hiddenBossNodeId == "" and (node.hiddenBossAnchor == true
+				or authored ~= nil and authored.hiddenBossAnchor == true) then
+				hiddenBossNodeId = node.nodeId
+			end
+		end
+		table.sort(nodeOrder)
+		local edgeOrder = _AsyncSnapshotLogic:CopyValue(layout ~= nil and (layout.edges or {}) or {})
+		for _, edge in ipairs(edgeOrder) do
+			if adjacency[edge.fromNodeId] ~= nil and adjacency[edge.toNodeId] ~= nil then
+				table.insert(adjacency[edge.fromNodeId], edge.toNodeId)
+				table.insert(adjacency[edge.toNodeId], edge.fromNodeId)
+			end
+		end
+		for _, nodeId in ipairs(nodeOrder) do
+			table.sort(adjacency[nodeId])
+		end
+		local startOrder = _AsyncSnapshotLogic:CopyValue(layout ~= nil and (layout.startOrder or {}) or {})
+		return { schemaVersion = 1,
+			graphId = layout ~= nil and (layout.nodeMapId or "FROZEN_GRAPH") or "FROZEN_GRAPH",
+			nodeCount = #nodeOrder,
+			partyCount = layout ~= nil and (layout.partyCount or #startOrder) or #startOrder,
+			bossNodeId = bossNodeId, hiddenBossNodeId = hiddenBossNodeId,
+			activeNodes = activeNodes, nodeOrder = nodeOrder, startOrder = startOrder,
+			adjacency = adjacency, edgeOrder = edgeOrder,
+			presentationNodes = _AsyncSnapshotLogic:CopyValue(
+				layout ~= nil and (layout.presentationNodes or {}) or {}),
+			presentationEdges = _AsyncSnapshotLogic:CopyValue(
+				layout ~= nil and (layout.presentationEdges or {}) or {}) }
+	end
+
+	@ExecSpace("ServerOnly")
+	method void ApplyFrozenDispatchSnapshot(table run, table frozenInput)
+		-- Rehydrates a dispatch-time dungeon snapshot without querying mutable live content.
+		if frozenInput == nil or frozenInput.dungeonLayout == nil then
+			return
+		end
+		local layout = frozenInput.dungeonLayout
+		run.graph = self:BuildGraphFromLayoutSnapshot(layout)
+		run.frozenNodeLayout = { schemaVersion = 1 }
+		for _, node in ipairs(layout.nodes or {}) do
+			run.frozenNodeLayout[node.nodeId] = _AsyncSnapshotLogic:CopyValue(node)
+		end
+		run.frozenEncounterLayout = _AsyncSnapshotLogic:CopyValue(
+			layout.encounters or { schemaVersion = 1 })
+		run.dungeonTheme = frozenInput.dungeonTheme or run.dungeonTheme
+		run.dungeonGrade = frozenInput.dungeonGrade or run.dungeonGrade
+		local environmentSnapshot = frozenInput.environmentSnapshot or {}
+		run.weeklySeed = environmentSnapshot.weeklySeed or frozenInput.weeklySeed
+			or layout.weeklySeed or run.weeklySeed
+		run.environment.gimmicks = _AsyncSnapshotLogic:CopyValue(
+			environmentSnapshot.gimmicks or layout.environmentGimmicks or run.environment.gimmicks)
+		local mutation = environmentSnapshot.weeklyMutation or frozenInput.weeklyMutation
+			or layout.weeklyMutation
+		if mutation ~= nil then
+			run.environment.weeklyMutation = _AsyncSnapshotLogic:CopyValue(mutation)
+		end
+		run.environment.collapseTurn = environmentSnapshot.collapseTurn
+			or _DungeonExplorationRulesLogic:GetCollapseTurn(run.dungeonGrade or "LOWER")
+		if environmentSnapshot.collapseTurn == nil and run.environment.weeklyMutation ~= nil
+			and run.environment.weeklyMutation.closureAccelerated == true then
+			run.environment.collapseTurn = math.max(
+				_AutoExplorationPolicyCatalogLogic:GetInteger("COLLAPSE_MIN_TURN"),
+				run.environment.collapseTurn
+					- _AutoExplorationPolicyCatalogLogic:GetInteger("COLLAPSE_ACCELERATION_TURNS"))
+		end
+		run.environment.bossHp = environmentSnapshot.bossHp or run.environment.bossHp
+		run.environment.portOpenTurn = environmentSnapshot.portOpenTurn or run.environment.portOpenTurn
+		for index, partyId in ipairs(run.partyOrder or {}) do
+			local party = run.parties[partyId]
+			local startNodeId = run.graph.startOrder ~= nil and run.graph.startOrder[index] or nil
+			if party ~= nil and startNodeId ~= nil and startNodeId ~= "" then
+				party.nodeId = startNodeId
+				party.lastNodeId = startNodeId
+				party.visited = { schemaVersion = 1, [startNodeId] = true }
+				party.discoveredNodeTypes = { schemaVersion = 1, [startNodeId] = "START" }
+				local convenience = #(party.snapshots or {}) > 0
+					and (party.snapshots[1].dungeonConvenience or {}) or {}
+				local equipmentStart = _DungeonExplorationRulesLogic:GetPartyExplorationModifier(
+					party.snapshots or {}, "START_MAX_SUPPLY_FLAT", run.dungeonTheme or "", "")
+				local defaultStart = _AutoExplorationPolicyCatalogLogic:GetInteger("DEFAULT_START_SUPPLY")
+				local weeklyStart = run.environment.weeklyMutation ~= nil
+					and (run.environment.weeklyMutation.startingSupply or defaultStart) or defaultStart
+				party.supply = math.min(party.maxSupply
+					or _AutoExplorationPolicyCatalogLogic:GetInteger("DEFAULT_MAX_SUPPLY"),
+					weeklyStart + math.floor(equipmentStart)
+						+ math.max(0, convenience.supplyStartFlat or 0))
+			end
+		end
+		log("DE-AUTO FROZEN_INPUT_APPLIED graph=" .. tostring(run.graph.graphId)
+			.. " week=" .. tostring(run.weeklySeed) .. " mutation="
+			.. tostring(run.environment.weeklyMutation ~= nil
+				and run.environment.weeklyMutation.id or "NONE"))
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildEquipmentSkillSummary(table snapshots)
+		-- Copies equipment, skill, and AI fields required for deterministic replay diagnostics.
+		local result = { schemaVersion = 1 }
+		for _, snapshot in ipairs(snapshots or {}) do
+			table.insert(result, { characterId = snapshot.characterId or "", stats = snapshot.stats or {},
+				equipmentBonuses = snapshot.equipmentBonuses or {},
+				equipmentSummary = snapshot.equipmentSummary or {},
+				skillSlots = snapshot.skillSlots or snapshot.skills or {},
+				uniqueSkill = snapshot.uniqueSkill or snapshot.uniqueSkillId or "",
+				aiProfile = snapshot.aiProfile or {} })
+		end
+		return result
+	end
+
+	@ExecSpace("ServerOnly")
+	method table Simulate(integer seed, table snapshots, string directive)
+		-- Preserves the original API while giving legacy callers a deterministic NPC-only match.
+		local defaultDungeon = _DungeonCatalogLogic:GetDungeon("")
+		local defaultDungeonId = defaultDungeon ~= nil and defaultDungeon.dungeonId or ""
+		return self:SimulateWithRoster(seed, snapshots, directive,
+			self:BuildLegacyNpcRivalRoster(seed), defaultDungeonId)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table SimulateWithRoster(integer seed, table snapshots, string directive, table rivalRoster, string dungeonId)
+		-- Preserves the roster API while forwarding to the frozen-input simulation entry point.
+		return self:SimulateWithFrozenSnapshot(seed, snapshots, directive, rivalRoster, dungeonId, nil)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table SimulateWithFrozenSnapshot(integer seed, table snapshots, string directive, table rivalRoster, string dungeonId, table frozenInput)
+		-- Advances all frozen squads through deterministic movement, node resolution, encounters, and combat.
+		if not _DungeonCatalogLogic:HasLoadedCatalog() then
+			local catalog = _DungeonCatalogLogic:LoadAndValidate()
+			if not catalog.ok then
+				return { ok = false, code = catalog.code }
+			end
+		end
+		if self:GetDirectiveCatalog()[directive] == nil then
+			return { ok = false, code = "DIRECTIVE_INVALID" }
+		end
+		local normalized = self:NormalizeRivalRoster(seed, rivalRoster)
+		local defaultDungeon = _DungeonCatalogLogic:GetDungeon("")
+		local dungeon = _DungeonCatalogLogic:GetDungeon(dungeonId or "")
+		local selectedDungeonId = dungeon ~= nil and dungeon.dungeonId or (dungeonId or "")
+		local fallbackTheme = defaultDungeon ~= nil and defaultDungeon.themeId or ""
+		local fallbackGrade = defaultDungeon ~= nil and defaultDungeon.grade or ""
+		local frozenLayout = frozenInput ~= nil and frozenInput.dungeonLayout or nil
+		local partyCount = frozenLayout ~= nil
+			and (frozenLayout.partyCount
+				or _AutoExplorationPolicyCatalogLogic:GetInteger("DEFAULT_EXPEDITION_PARTY_COUNT"))
+			or _ManualExplorationLogic:GetPartyCountForDungeon(dungeon)
+		local run = _ManualExplorationLogic:CreateRunWithRivals(
+			seed, snapshots, normalized.parties, partyCount)
+		run.autoMode = true
+		run.autoDirective = directive
+		_ManualExplorationLogic:ConfigureDungeon(run, selectedDungeonId,
+			frozenInput ~= nil and (frozenInput.dungeonTheme
+				or (dungeon ~= nil and dungeon.themeId or fallbackTheme))
+				or (dungeon ~= nil and dungeon.themeId or fallbackTheme),
+			frozenInput ~= nil and (frozenInput.dungeonGrade
+				or (dungeon ~= nil and dungeon.grade or fallbackGrade))
+				or (dungeon ~= nil and dungeon.grade or fallbackGrade))
+		self:ApplyFrozenDispatchSnapshot(run, frozenInput)
+		run.decisionTrace = { { turn = 0, partyId = "SYSTEM", command = "AUTO_START",
+			argument = directive, stop = "NONE", reason = "FROZEN_RIVALS" } }
+		local summary = { schemaVersion = 1, playerMoveCount = 0, rivalMoveCount = 0,
+			nodeResolutionCount = 0, miniGameCount = 0, eventCount = 0, combatCount = 0,
+			encounterCount = 0, cooperationCount = 0, rivalBattleCount = 0,
+			obstacleRetryCount = 0, partyCount = partyCount, graphId = run.graph.graphId }
+		local maxSteps = _AutoExplorationPolicyCatalogLogic:GetInteger("AUTO_MAX_STEPS")
+		for actionIndex = 1, maxSteps do
+			if run.state == "TIMEOUT" then
+				break
+			end
+			local player = run.parties[run.playerPartyId]
+			if player == nil or player.state ~= "ACTIVE" then
+				break
+			end
+			local party = _ManualExplorationLogic:SelectNextActingParty(run)
+			if party == nil then
+				break
+			end
+			local partyId = party.partyId
+			local partyDirective = _AutoExplorationEncounterLogic:GetPartyDirective(
+				partyId, run.playerPartyId, directive)
+			-- A previous squad's movement can leave this party at the same node with a
+			-- pending encounter. Manual commands quite correctly require player input in
+			-- that state; an auto replay must resolve it before it asks for another move.
+			local pendingEncounter = party.pendingEncounter
+			if pendingEncounter ~= nil and pendingEncounter.kind == "SQUAD" then
+				local resolvedEncounter = _AutoExplorationEncounterLogic:ResolveAutoEncounter(
+					run, party, partyDirective, summary)
+				_AutoExplorationTraceLogic:AppendAutoTrace(run, partyId, "AUTO_PENDING_ENCOUNTER",
+					pendingEncounter.otherPartyId or "", resolvedEncounter, partyDirective)
+				log("DE-AUTO PENDING_ENCOUNTER_RESOLVED party=" .. tostring(partyId)
+					.. " result=" .. tostring(resolvedEncounter))
+				if resolvedEncounter == "SQUAD_ENCOUNTER" then
+					return { ok = false, code = "AUTO_ENCOUNTER_RESOLVE_FAILED", run = run }
+				end
+			else
+				local choice = nil
+				if party.bossEngaged == true then
+					choice = { nodeId = "", command = "RESOLVE_BOSS_TICK", reason = "BOSS_SESSION",
+					score = _AutoExplorationPolicyCatalogLogic:GetInteger("TRACE_SCORE_CEILING"),
+					topCandidates = {} }
+				elseif party.deferredNodeFunction == true then
+					choice = { nodeId = "", command = "USE_NODE", reason = "DEFERRED_NODE_FUNCTION",
+					targetNodeId = party.nodeId,
+					score = _AutoExplorationPolicyCatalogLogic:GetInteger("TRACE_SCORE_CEILING"),
+					topCandidates = {} }
+				else
+					choice = _AutoExplorationDecisionLogic:ChooseNextNode(run, party, partyDirective)
+				end
+				choice = _AutoExplorationTraceLogic:AttachDecisionContext(run, party, choice)
+				local command = choice.command or (choice.nodeId ~= "" and "MOVE_PARTY" or "WAIT")
+				local argument = command == "MOVE_PARTY" and (choice.nodeId or "") or ""
+				local applied = _ManualExplorationLogic:ApplyCommand(run, partyId, command, argument)
+				if not applied.ok then
+					_AutoExplorationTraceLogic:AppendAutoTrace(run, partyId, "AI_DECISION_FAILED",
+					command .. ":" .. argument, applied.code or "FAILED",
+					partyDirective .. ":" .. (choice.reason or ""))
+					return { ok = false, code = applied.code or "AUTO_COMMAND_FAILED", run = run }
+				end
+				if command == "MOVE_PARTY" then
+					if partyId == run.playerPartyId then
+						summary.playerMoveCount += 1
+					else
+						summary.rivalMoveCount += 1
+					end
+				end
+				_AutoExplorationTraceLogic:AppendAutoDecisionTrace(run, party, command,
+				argument, applied.stopReason, partyDirective, choice)
+				local resolvedStop = self:ResolveAutoStop(run, party, applied.stopReason,
+				partyDirective, run.dungeonId, summary)
+				if resolvedStop == "MINIGAME_FAILED" or resolvedStop == "EVENT_FAILED"
+					or resolvedStop == "PORT_FAILED" then
+					return { ok = false, code = resolvedStop, run = run }
+				end
+			end
+		end
+		local player = run.parties[run.playerPartyId]
+		local finishedStatePrefix = "FINISHED"
+		local winner = player ~= nil and string.sub(player.state or "", 1,
+			string.len(finishedStatePrefix)) == finishedStatePrefix
+			and "PARTY" or "MONSTER"
+		summary.playerState = player ~= nil and player.state or "MISSING"
+		summary.winner = winner
+		summary.collapseTriggered = run.environment.collapseActive == true
+		summary.collapseMoveCount = run.environment.collapseHistory ~= nil
+			and #run.environment.collapseHistory or 0
+		local bossSession = run.environment.bossSession or {}
+		summary.bossSessionStatus = bossSession.status or "IDLE"
+		summary.bossParticipantCount = bossSession.participantOrder ~= nil
+			and #bossSession.participantOrder or 0
+		summary.bossElapsedTicks = bossSession.elapsedTicks or 0
+		summary.earthquakeCycles = run.environment.earthquakeState ~= nil
+			and (run.environment.earthquakeState.cycle or 0) or 0
+		summary.fogActive = run.environment.fogState ~= nil
+			and run.environment.fogState.active == true
+		run.autoSummary = summary
+		run.resultReport = _DungeonResultReportLogic:Build(run, directive)
+		local signature = _ManualExplorationLogic:BuildSignature(run)
+		log("DE-AUTO SIM_OK winner=" .. winner
+			.. " users=" .. tostring(run.matchSummary.userRivalCount)
+			.. " npcs=" .. tostring(run.matchSummary.generatedRivalCount)
+			.. " playerMoves=" .. tostring(summary.playerMoveCount)
+			.. " rivalMoves=" .. tostring(summary.rivalMoveCount)
+			.. " combat=" .. tostring(summary.combatCount)
+			.. " encounters=" .. tostring(summary.encounterCount))
+		return { ok = true, code = "OK", directive = directive, run = run,
+			signature = signature, traceCount = #run.decisionTrace, summary = summary,
+			report = run.resultReport, rivalRoster = normalized }
+	end
+
+end

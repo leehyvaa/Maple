@@ -1,0 +1,685 @@
+@Logic
+script CharacterGenerationCatalogLogic extends Logic
+
+	property table Names = nil
+
+	property table NonLegacyNames = nil
+
+	property table LegacyNameSet = nil
+
+	property table Pools = nil
+
+	property table CategoryPolicies = nil
+
+	property table CategoryOrder = nil
+
+	property table Rules = nil
+
+	property table ScoutBands = nil
+
+	property table ScoutBandOrder = nil
+
+	property table ReservedNameRules = nil
+
+	property boolean IsReady = false
+
+	@ExecSpace("ServerOnly")
+	method void OnBeginPlay()
+		-- Loads the human-maintained character-generation datasets at world start.
+		if not self:EnsureLoaded() then
+			log_error("DE-ASSET CHARACTER_GENERATION_CATALOG_INVALID generation is blocked")
+		end
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean IsValidRuid(string value)
+		-- Accepts only canonical lower-case 32-character resource identifiers.
+		if value == nil or #value ~= 32 then
+			return false
+		end
+		return string.match(value, "^[0-9a-f]+$") ~= nil
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean EnsureLoaded()
+		-- Loads and validates names, avatar parts, and generation rules exactly once.
+		if self.IsReady then
+			return true
+		end
+		local nameData = _DataService:GetTable("CharacterNamePoolData")
+		local partData = _DataService:GetTable("AvatarPartPoolData")
+		local categoryData = _DataService:GetTable("AvatarPartCategoryData")
+		local ruleData = _DataService:GetTable("CharacterGenerationRuleData")
+		local scoutBandData = _DataService:GetTable("ScoutGenerationBandData")
+		local reservedNameData = _DataService:GetTable("CharacterReservedNameData")
+		if nameData == nil or partData == nil or categoryData == nil or ruleData == nil or scoutBandData == nil
+			or reservedNameData == nil then
+			log_error("DE-ASSET CHARACTER_GENERATION_DATASET_MISSING")
+			return false
+		end
+		
+		local rules = {}
+		local compatibilityRuleIds = {}
+		for row = 1, ruleData:GetRowCount() do
+			local ruleId = ruleData:GetCell(row, "ruleId")
+			local value = tonumber(ruleData:GetCell(row, "numberValue"))
+			local minValue = tonumber(ruleData:GetCell(row, "minValue"))
+			local maxValue = tonumber(ruleData:GetCell(row, "maxValue"))
+			local ruleKind = ruleData:GetCell(row, "ruleKind") or ""
+			local isLocked = ruleKind == "SCHEMA_LOCKED" or ruleKind == "COMPATIBILITY_LOCKED"
+			if ruleId == nil or ruleId == "" or value == nil or value ~= math.floor(value)
+				or minValue == nil or minValue ~= math.floor(minValue)
+				or maxValue == nil or maxValue ~= math.floor(maxValue) or minValue > maxValue
+				or value < minValue or value > maxValue or rules[ruleId] ~= nil
+				or (ruleKind ~= "BALANCE" and ruleKind ~= "OPERATIONAL" and not isLocked)
+				or (isLocked and (value ~= minValue or value ~= maxValue)) then
+				log_error("DE-ASSET CHARACTER_GENERATION_RULE_INVALID row=" .. tostring(row))
+				return false
+			end
+			rules[ruleId] = math.floor(value)
+			if ruleKind == "COMPATIBILITY_LOCKED" then
+				table.insert(compatibilityRuleIds, ruleId)
+			end
+		end
+		local requiredRules = {
+			"APPEARANCE_SCHEMA_VERSION", "APPEARANCE_POOL_VERSION", "MIN_GENERATED_NAME_COUNT",
+			"MIN_VARIANTS_PER_AVATAR_PART", "OUTFIT_VARIANT_COUNT", "CAP_CHANCE_PERCENT",
+			"EYE_ACCESSORY_CHANCE_PERCENT", "FACE_ACCESSORY_CHANCE_PERCENT",
+			"SUBWEAPON_CHANCE_PERCENT", "ROSTER_BASE_CAPACITY", "ROSTER_MAX_EXTRA_SLOTS",
+			"STARTER_STANDARD_POTENTIAL", "STARTER_HIGH_POTENTIAL", "STARTER_BASE_ABILITY",
+			"LEGACY_DEFAULT_POTENTIAL",
+			"SCOUT_BASE_STAT", "SCOUT_STAT_CAP", "SCOUT_PRIMARY_WEIGHT", "SCOUT_SECONDARY_WEIGHT", "SCOUT_OTHER_WEIGHT",
+			"SCOUT_PREFERENCE_BASE_WEIGHT", "DISPLAY_NAME_MIN_LENGTH", "DISPLAY_NAME_MAX_LENGTH"
+		}
+		for _, ruleId in ipairs(requiredRules) do
+			if rules[ruleId] == nil then
+				log_error("DE-ASSET CHARACTER_GENERATION_RULE_MISSING id=" .. ruleId)
+				return false
+			end
+		end
+		local positiveGenerationRules = {
+			"DETERMINISTIC_GENERATION_VERSION", "OPTIONAL_PART_CHANCE_SCALE_PERCENT",
+			"DUPLICATE_NAME_SUFFIX_MODULUS", "APPEARANCE_MODE_VARIANT_COUNT",
+			"OUTFIT_EXPLICIT_INDEX_SEED_STRIDE", "POOL_PICK_ROLL_SALT",
+			"OPTIONAL_PART_CHANCE_ROLL_SALT", "OPTIONAL_PART_SEED_ROLL_SALT",
+			"HAIR_INDEX_ROLL_SALT", "FACE_INDEX_ROLL_SALT", "OUTFIT_INDEX_ROLL_SALT",
+			"LONGCOAT_MODE_ROLL_SALT", "TWO_HAND_MODE_ROLL_SALT", "COAT_INDEX_ROLL_SALT",
+			"PANTS_INDEX_ROLL_SALT", "LONGCOAT_INDEX_ROLL_SALT", "ONE_HAND_INDEX_ROLL_SALT",
+			"TWO_HAND_INDEX_ROLL_SALT", "SUBWEAPON_OPTIONAL_SEED_OFFSET", "BODY_SEED_ROLL_SALT",
+			"CAP_OPTIONAL_SEED_OFFSET", "EYE_ACCESSORY_OPTIONAL_SEED_OFFSET",
+			"FACE_ACCESSORY_OPTIONAL_SEED_OFFSET", "GLOVE_INDEX_ROLL_SALT", "SHOES_INDEX_ROLL_SALT",
+			"SCOUT_POTENTIAL_SEED_OFFSET", "SCOUT_ABILITY_SEED_OFFSET",
+			"SCOUT_GROWTH_POLICY_SEED_OFFSET", "SCOUT_TEMPLATE_SEED_OFFSET",
+			"SCOUT_STAT_ROLL_BASE_OFFSET", "SCOUT_STAT_ROLL_STRIDE",
+			"SCOUT_UNIQUE_GRADE_SEED_OFFSET", "SCOUT_UNIQUE_SKILL_SEED_OFFSET",
+			"SCOUT_PERSONALITY_SEED_OFFSET"
+		}
+		for _, ruleId in ipairs(positiveGenerationRules) do
+			if rules[ruleId] == nil or rules[ruleId] < 1 then
+				log_error("DE-ASSET CHARACTER_GENERATION_POLICY_MISSING_OR_INVALID id=" .. ruleId)
+				return false
+			end
+		end
+		table.sort(compatibilityRuleIds)
+		local compatibilityPayload = ""
+		for index, ruleId in ipairs(compatibilityRuleIds) do
+			if index > 1 then
+				compatibilityPayload = compatibilityPayload .. "|"
+			end
+			compatibilityPayload = compatibilityPayload .. ruleId .. "=" .. tostring(rules[ruleId])
+		end
+		local compatibilityFingerprint = _DeterministicRandomLogic:LegacyCharacterHashV1(compatibilityPayload)
+		local expectedCompatibilityFingerprint = _DeterministicRandomLogic:GetLegacyCharacterGenerationPolicyFingerprintV1()
+		if compatibilityFingerprint ~= expectedCompatibilityFingerprint then
+			log_error("DE-ASSET CHARACTER_GENERATION_COMPATIBILITY_FINGERPRINT_MISMATCH actual="
+				.. tostring(compatibilityFingerprint) .. " expected=" .. tostring(expectedCompatibilityFingerprint)
+				.. " lockedRules=" .. tostring(#compatibilityRuleIds))
+			return false
+		end
+		local chanceScale = rules.OPTIONAL_PART_CHANCE_SCALE_PERCENT
+		for _, ruleId in ipairs({ "CAP_CHANCE_PERCENT", "EYE_ACCESSORY_CHANCE_PERCENT",
+			"FACE_ACCESSORY_CHANCE_PERCENT", "SUBWEAPON_CHANCE_PERCENT" }) do
+			if rules[ruleId] < 0 or rules[ruleId] > chanceScale then
+				return false
+			end
+		end
+		if rules.DETERMINISTIC_GENERATION_VERSION
+			~= _DeterministicRandomLogic:GetLegacyCharacterGenerationVersion()
+			or rules.OUTFIT_VARIANT_COUNT < 1
+			or rules.APPEARANCE_MODE_VARIANT_COUNT < 1
+			or rules.ROSTER_BASE_CAPACITY < 1 or rules.ROSTER_MAX_EXTRA_SLOTS < 0
+			or rules.DISPLAY_NAME_MIN_LENGTH < 1 or rules.DISPLAY_NAME_MAX_LENGTH < rules.DISPLAY_NAME_MIN_LENGTH then
+			return false
+		end
+		
+		local reservedNameRules = {}
+		local seenReservedNameKeys = {}
+		for row = 1, reservedNameData:GetRowCount() do
+			local token = reservedNameData:GetCell(row, "token") or ""
+			local matchMode = reservedNameData:GetCell(row, "matchMode") or ""
+			local note = reservedNameData:GetCell(row, "operatorNote") or ""
+			local enabled = reservedNameData:GetCell(row, "enabled")
+			local normalizedToken = matchMode == "CONTAINS_CASE_INSENSITIVE" and string.lower(token) or token
+			local reservedKey = matchMode .. "\30" .. normalizedToken
+			if token == "" or note == "" or seenReservedNameKeys[reservedKey]
+				or (enabled ~= "true" and enabled ~= "false")
+				or (matchMode ~= "CONTAINS" and matchMode ~= "CONTAINS_CASE_INSENSITIVE") then
+				return false
+			end
+			seenReservedNameKeys[reservedKey] = true
+			if enabled == "true" then
+				table.insert(reservedNameRules, { token = token, matchMode = matchMode })
+			end
+		end
+		if #reservedNameRules < 1 then
+			return false
+		end
+		
+		local scoutBands = {}
+		local scoutBandOrder = {}
+		local seenBandSortOrders = {}
+		for row = 1, scoutBandData:GetRowCount() do
+			local enabled = scoutBandData:GetCell(row, "enabled")
+			local bandId = string.upper(scoutBandData:GetCell(row, "bandId") or "")
+			local sortOrder = tonumber(scoutBandData:GetCell(row, "sortOrder"))
+			if enabled ~= "true" and enabled ~= "false" then
+				return false
+			end
+			if enabled == "true" then
+				local entry = { bandId = bandId, sortOrder = sortOrder,
+					potentialMin = tonumber(scoutBandData:GetCell(row, "potentialMin")),
+					potentialMax = tonumber(scoutBandData:GetCell(row, "potentialMax")),
+					abilityMin = tonumber(scoutBandData:GetCell(row, "abilityMin")),
+					abilityMax = tonumber(scoutBandData:GetCell(row, "abilityMax")),
+					uniqueGradeWeights = _HttpService:JSONDecode(scoutBandData:GetCell(row, "uniqueGradeWeightsJson") or "") }
+				if bandId == "" or sortOrder == nil or sortOrder ~= math.floor(sortOrder) or seenBandSortOrders[sortOrder]
+					or scoutBands[bandId] ~= nil or entry.potentialMin == nil or entry.potentialMax == nil
+					or entry.abilityMin == nil or entry.abilityMax == nil or entry.potentialMax < entry.potentialMin
+					or entry.abilityMax < entry.abilityMin or type(entry.uniqueGradeWeights) ~= "table" then
+					return false
+				end
+				local totalGradeWeight = 0
+				for grade, weight in pairs(entry.uniqueGradeWeights) do
+					if (grade ~= "LOW" and grade ~= "MID" and grade ~= "HIGH") or type(weight) ~= "number" or weight < 0 then
+						return false
+					end
+					totalGradeWeight += weight
+				end
+				if totalGradeWeight < 1 then
+					return false
+				end
+				entry.totalGradeWeight = totalGradeWeight
+				seenBandSortOrders[sortOrder] = true
+				scoutBands[bandId] = entry
+				table.insert(scoutBandOrder, entry)
+			end
+		end
+		table.sort(scoutBandOrder, function(a, b) return a.sortOrder < b.sortOrder end)
+		if #scoutBandOrder < 1 then
+			return false
+		end
+		
+		local nameEntries = {}
+		local seenNames = {}
+		local seenNameOrder = {}
+		for row = 1, nameData:GetRowCount() do
+			local displayName = nameData:GetCell(row, "displayName")
+			local sortOrder = tonumber(nameData:GetCell(row, "sortOrder"))
+			local legacyRaw = nameData:GetCell(row, "legacyGenerated")
+			local enabledRaw = nameData:GetCell(row, "enabled")
+			if displayName == nil or displayName == "" or sortOrder == nil or sortOrder ~= math.floor(sortOrder)
+				or seenNames[displayName] or seenNameOrder[sortOrder]
+				or (legacyRaw ~= "true" and legacyRaw ~= "false")
+				or (enabledRaw ~= "true" and enabledRaw ~= "false") then
+				log_error("DE-ASSET CHARACTER_NAME_ROW_INVALID row=" .. tostring(row))
+				return false
+			end
+			seenNames[displayName] = true
+			seenNameOrder[sortOrder] = true
+			if enabledRaw == "true" then
+				table.insert(nameEntries, {
+					sortOrder = math.floor(sortOrder),
+					displayName = displayName,
+					legacyGenerated = legacyRaw == "true"
+				})
+			end
+		end
+		table.sort(nameEntries, function(a, b) return a.sortOrder < b.sortOrder end)
+		local names = {}
+		local nonLegacyNames = {}
+		local legacyNameSet = {}
+		for _, entry in ipairs(nameEntries) do
+			table.insert(names, entry.displayName)
+			if entry.legacyGenerated then
+				legacyNameSet[entry.displayName] = true
+			else
+				table.insert(nonLegacyNames, entry.displayName)
+			end
+		end
+		if #nonLegacyNames < rules.MIN_GENERATED_NAME_COUNT then
+			log_error("DE-ASSET CHARACTER_NAME_POOL_TOO_SMALL count=" .. tostring(#nonLegacyNames))
+			return false
+		end
+		
+		local categoryPolicies = {}
+		local categoryOrder = {}
+		local seenCategoryOrders = {}
+		for row = 1, categoryData:GetRowCount() do
+			local enabledRaw = categoryData:GetCell(row, "enabled")
+			local generationRaw = categoryData:GetCell(row, "generationEligible")
+			local cashOnlyRaw = categoryData:GetCell(row, "cashOnly")
+			local category = string.lower(categoryData:GetCell(row, "category") or "")
+			local sortOrder = tonumber(categoryData:GetCell(row, "sortOrder"))
+			local minimum = tonumber(categoryData:GetCell(row, "minimumEnabledCount"))
+			local policy = {
+				category = category, sortOrder = sortOrder,
+				appearanceField = categoryData:GetCell(row, "appearanceField") or "",
+				generationEligible = generationRaw == "true", cashOnly = cashOnlyRaw == "true",
+				minimumEnabledCount = minimum,
+				optionalChanceRuleId = categoryData:GetCell(row, "optionalChanceRuleId") or "",
+				exclusiveGroup = categoryData:GetCell(row, "exclusiveGroup") or ""
+			}
+			if enabledRaw ~= "true" and enabledRaw ~= "false" or generationRaw ~= "true" and generationRaw ~= "false"
+				or cashOnlyRaw ~= "true" and cashOnlyRaw ~= "false" then
+				return false
+			end
+			if enabledRaw == "true" then
+				if category == "" or sortOrder == nil or sortOrder ~= math.floor(sortOrder)
+					or minimum == nil or minimum < 0 or minimum ~= math.floor(minimum)
+					or policy.appearanceField == "" or categoryPolicies[category] ~= nil
+					or seenCategoryOrders[sortOrder] or (policy.cashOnly and policy.generationEligible)
+					or (policy.optionalChanceRuleId ~= "" and rules[policy.optionalChanceRuleId] == nil) then
+					return false
+				end
+				categoryPolicies[category] = policy
+				seenCategoryOrders[sortOrder] = true
+				table.insert(categoryOrder, category)
+			end
+		end
+		table.sort(categoryOrder, function(a, b) return categoryPolicies[a].sortOrder < categoryPolicies[b].sortOrder end)
+		if #categoryOrder < 1 or categoryPolicies.body == nil then
+			return false
+		end
+		local pools = {}
+		local seenRuid = {}
+		local seenPartOrder = {}
+		for row = 1, partData:GetRowCount() do
+			local category = string.lower(partData:GetCell(row, "category") or "")
+			local sortOrder = tonumber(partData:GetCell(row, "sortOrder"))
+			local ruid = partData:GetCell(row, "ruid")
+			local enabledRaw = partData:GetCell(row, "enabled")
+			local orderKey = category .. ":" .. tostring(sortOrder)
+			if categoryPolicies[category] == nil or sortOrder == nil or sortOrder ~= math.floor(sortOrder)
+				or not self:IsValidRuid(ruid) or seenRuid[ruid] or seenPartOrder[orderKey]
+				or (enabledRaw ~= "true" and enabledRaw ~= "false") then
+				log_error("DE-ASSET AVATAR_PART_ROW_INVALID row=" .. tostring(row))
+				return false
+			end
+			seenRuid[ruid] = true
+			seenPartOrder[orderKey] = true
+			if enabledRaw == "true" then
+				pools[category] = pools[category] or {}
+				table.insert(pools[category], { sortOrder = math.floor(sortOrder), ruid = ruid })
+			end
+		end
+		local partCount = 0
+		for category, entries in pairs(pools) do
+			table.sort(entries, function(a, b) return a.sortOrder < b.sortOrder end)
+			local values = {}
+			for _, entry in ipairs(entries) do
+				table.insert(values, entry.ruid)
+			end
+			pools[category] = values
+			partCount = partCount + #values
+		end
+		for _, category in ipairs(categoryOrder) do
+			local policy = categoryPolicies[category]
+			local minimum = policy.minimumEnabledCount
+			if policy.generationEligible and category ~= "body" then
+				minimum = math.max(minimum, rules.MIN_VARIANTS_PER_AVATAR_PART)
+			end
+			if minimum > 0 and (pools[category] == nil or #pools[category] < minimum) then
+				log_error("DE-ASSET AVATAR_PART_POOL_TOO_SMALL category=" .. category)
+				return false
+			end
+		end
+		
+		self.Names = names
+		self.NonLegacyNames = nonLegacyNames
+		self.LegacyNameSet = legacyNameSet
+		self.Pools = pools
+		self.CategoryPolicies = categoryPolicies
+		self.CategoryOrder = categoryOrder
+		self.Rules = rules
+		self.ScoutBands = scoutBands
+		self.ScoutBandOrder = scoutBandOrder
+		self.ReservedNameRules = reservedNameRules
+		self.IsReady = true
+		log("DE-ASSET CHARACTER_GENERATION_CATALOG_READY names=" .. tostring(#nonLegacyNames)
+			.. " parts=" .. tostring(partCount) .. " source=UserDataSet")
+		return true
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer GetRuleInteger(string ruleId, integer fallback)
+		-- Returns one validated generation rule without exposing the backing table.
+		if not self:EnsureLoaded() then
+			return fallback
+		end
+		local value = self.Rules[ruleId]
+		if value == nil then
+			return fallback
+		end
+		return value
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer GetRosterBaseCapacity()
+		-- Returns the required base roster capacity and fails closed when the catalog is unavailable.
+		return self:GetRuleInteger("ROSTER_BASE_CAPACITY", 0)
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer GetRosterMaxExtraSlots()
+		-- Returns the required purchased-slot ceiling and fails closed when the catalog is unavailable.
+		return self:GetRuleInteger("ROSTER_MAX_EXTRA_SLOTS", 0)
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean IsReservedDisplayName(string displayName)
+		-- Returns whether the current state satisfies the reserved display name condition.
+		if not self:EnsureLoaded() then
+			return true
+		end
+		local value = displayName or ""
+		local lower = string.lower(value)
+		for _, rule in ipairs(self.ReservedNameRules or {}) do
+			local source = rule.matchMode == "CONTAINS_CASE_INSENSITIVE" and lower or value
+			local token = rule.matchMode == "CONTAINS_CASE_INSENSITIVE" and string.lower(rule.token) or rule.token
+			if string.find(source, token, 1, true) ~= nil then
+				return true
+			end
+		end
+		return false
+	end
+
+	@ExecSpace("ServerOnly")
+	method any CopyValue(any value)
+		-- Builds value from validated input without changing authority.
+		if type(value) ~= "table" then
+			return value
+		end
+		local result = {}
+		for key, child in pairs(value) do
+			result[key] = self:CopyValue(child)
+		end
+		return result
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GetCategoryPolicy(string category)
+		-- Returns category policy for the current caller.
+		if not self:EnsureLoaded() then
+			return nil
+		end
+		return self:CopyValue(self.CategoryPolicies[string.lower(category or "")])
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer GetOptionalPartChance(string category)
+		-- Returns optional part chance for the current caller.
+		local policy = self:GetCategoryPolicy(category)
+		if policy == nil or not policy.generationEligible or policy.cashOnly
+			or policy.optionalChanceRuleId == "" then
+			return 0
+		end
+		return self:GetRuleInteger(policy.optionalChanceRuleId, 0)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GetScoutBand(integer index)
+		-- Returns one ordered scout generation band selected by facility weight position.
+		if not self:EnsureLoaded() or index == nil or index < 1 or index > #self.ScoutBandOrder then
+			return nil
+		end
+		return self:CopyValue(self.ScoutBandOrder[index])
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer GetScoutBandCount()
+		-- Returns scout band count for the current caller.
+		return self:EnsureLoaded() and #self.ScoutBandOrder or 0
+	end
+
+	@ExecSpace("ServerOnly")
+	method string RollScoutUniqueGrade(table band, integer seed)
+		-- Draws a unique-skill grade from the selected band's authored weights.
+		if band == nil or type(band.uniqueGradeWeights) ~= "table" or (band.totalGradeWeight or 0) < 1 then
+			return "LOW"
+		end
+		local roll = self:Roll(seed, band.totalGradeWeight)
+		local cumulative = 0
+		for _, grade in ipairs({ "LOW", "MID", "HIGH" }) do
+			cumulative += band.uniqueGradeWeights[grade] or 0
+			if roll < cumulative then
+				return grade
+			end
+		end
+		return "LOW"
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean IsLegacyGeneratedName(string displayName)
+		-- Identifies historical starter names through data rather than positional assumptions.
+		if not self:EnsureLoaded() then
+			return false
+		end
+		return self.LegacyNameSet[displayName or ""] == true
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer StableHash(string value)
+		-- Preserves the public seed API while delegating sequence ownership to the shared strategy.
+		return _DeterministicRandomLogic:LegacyCharacterHashV1(value)
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer Roll(integer seed, integer maxValue)
+		-- Preserves the public bounded-roll API through the shared legacy strategy.
+		return _DeterministicRandomLogic:LegacyCharacterRollV1(seed, maxValue)
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer MixedRoll(integer seed, integer salt, integer maxValue)
+		-- Preserves the public nonlinear mixer API through the shared legacy strategy.
+		return _DeterministicRandomLogic:LegacyCharacterMixedRollV1(seed, salt, maxValue)
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer WrapIndex(integer value, integer count)
+		-- Wraps explicit customization indices into the available validated pool.
+		if count <= 0 then
+			return 1
+		end
+		return ((math.max(1, value or 1) - 1) % count) + 1
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer PoolCount(string category)
+		-- Exposes a pool size for validation and deterministic customization controls.
+		if not self:EnsureLoaded() then
+			return 0
+		end
+		local pool = self.Pools[string.lower(category or "")]
+		if pool == nil then
+			return 0
+		end
+		return #pool
+	end
+
+	@ExecSpace("ServerOnly")
+	method string PickRuid(string category, integer seed, integer explicitIndex)
+		-- Picks one validated official avatar-item RUID from a named body-part pool.
+		if not self:EnsureLoaded() then
+			return ""
+		end
+		local pool = self.Pools[string.lower(category or "")]
+		if pool == nil or #pool == 0 then
+			return ""
+		end
+		local index = explicitIndex ~= nil and self:WrapIndex(explicitIndex, #pool)
+			or (self:MixedRoll(seed, self:GetRuleInteger("POOL_PICK_ROLL_SALT", 0), #pool) + 1)
+		return pool[index]
+	end
+
+	@ExecSpace("ServerOnly")
+	method string PickOptionalRuid(string category, integer seed, integer chancePercent)
+		-- Leaves accessories optional so random avatars remain readable instead of overloaded.
+		local chanceScale = self:GetRuleInteger("OPTIONAL_PART_CHANCE_SCALE_PERCENT", 0)
+		if chanceScale < 1 then
+			return ""
+		end
+		local chanceSalt = self:GetRuleInteger("OPTIONAL_PART_CHANCE_ROLL_SALT", 0)
+		local selectionSalt = self:GetRuleInteger("OPTIONAL_PART_SEED_ROLL_SALT", 0)
+		if self:MixedRoll(seed, chanceSalt, chanceScale)
+			>= math.max(0, math.min(chanceScale, chancePercent or 0)) then
+			return ""
+		end
+		return self:PickRuid(category,
+			_DeterministicRandomLogic:LegacyCharacterDerivedSeedV1(seed, selectionSalt), nil)
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer NameCount()
+		-- Exposes all enabled names, including legacy names needed for save migration.
+		if not self:EnsureLoaded() then
+			return 0
+		end
+		return #self.Names
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer NonLegacyNameCount()
+		-- Exposes only names eligible for newly generated characters.
+		if not self:EnsureLoaded() then
+			return 0
+		end
+		return #self.NonLegacyNames
+	end
+
+	@ExecSpace("ServerOnly")
+	method string GetNameAt(integer index)
+		-- Returns one wrapped enabled name for compatibility and migration work.
+		if not self:EnsureLoaded() or #self.Names == 0 then
+			return ""
+		end
+		return self.Names[self:WrapIndex(index, #self.Names)]
+	end
+
+	@ExecSpace("ServerOnly")
+	method string GetNonLegacyNameAt(integer index)
+		-- Returns one wrapped name that is eligible for new generation.
+		if not self:EnsureLoaded() or #self.NonLegacyNames == 0 then
+			return ""
+		end
+		return self.NonLegacyNames[self:WrapIndex(index, #self.NonLegacyNames)]
+	end
+
+	@ExecSpace("ServerOnly")
+	method string GetNameBySeed(integer seed)
+		-- Selects a stable random-looking non-legacy display name for one seed.
+		if not self:EnsureLoaded() or #self.NonLegacyNames == 0 then
+			return ""
+		end
+		return self.NonLegacyNames[self:Roll(seed, #self.NonLegacyNames) + 1]
+	end
+
+	@ExecSpace("ServerOnly")
+	method string GetUniqueName(table characterMap, integer seed)
+		-- Probes eligible names so a newly scouted member does not duplicate the current roster.
+		if not self:EnsureLoaded() or #self.NonLegacyNames == 0 then
+			return ""
+		end
+		local used = {}
+		for key, character in pairs(characterMap or {}) do
+			if key ~= "schemaVersion" and character ~= nil and character.retired ~= true
+				and character.displayName ~= nil and character.displayName ~= "" then
+				used[character.displayName] = true
+			end
+		end
+		local first = self:Roll(seed, #self.NonLegacyNames) + 1
+		for offset = 0, #self.NonLegacyNames - 1 do
+			local candidate = self.NonLegacyNames[self:WrapIndex(first + offset, #self.NonLegacyNames)]
+			if used[candidate] ~= true then
+				return candidate
+			end
+		end
+		local suffixModulus = self:GetRuleInteger("DUPLICATE_NAME_SUFFIX_MODULUS", 0)
+		if suffixModulus < 1 then
+			return self.NonLegacyNames[first]
+		end
+		return self.NonLegacyNames[first] .. " " .. tostring((math.abs(seed) % suffixModulus) + 1)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildAppearance(integer seed, integer hairIndex, integer faceIndex, integer outfitIndex)
+		-- Builds one coherent avatar while excluding cash-only wings and unsupported ear categories.
+		if not self:EnsureLoaded() then
+			return nil
+		end
+		local safeSeed = math.max(1, math.abs(seed or 1))
+		local outfitCount = math.max(1, self:GetRuleInteger("OUTFIT_VARIANT_COUNT", 1))
+		local resolvedHairIndex = hairIndex ~= nil and self:WrapIndex(hairIndex, #self.Pools.hair)
+			or (self:MixedRoll(safeSeed, self:GetRuleInteger("HAIR_INDEX_ROLL_SALT", 0), #self.Pools.hair) + 1)
+		local resolvedFaceIndex = faceIndex ~= nil and self:WrapIndex(faceIndex, #self.Pools.face)
+			or (self:MixedRoll(safeSeed, self:GetRuleInteger("FACE_INDEX_ROLL_SALT", 0), #self.Pools.face) + 1)
+		local resolvedOutfitIndex = outfitIndex ~= nil and self:WrapIndex(outfitIndex, outfitCount)
+			or (self:MixedRoll(safeSeed, self:GetRuleInteger("OUTFIT_INDEX_ROLL_SALT", 0), outfitCount) + 1)
+		local outfitStride = self:GetRuleInteger("OUTFIT_EXPLICIT_INDEX_SEED_STRIDE", 0)
+		local outfitSeed = outfitIndex ~= nil and (safeSeed + resolvedOutfitIndex * outfitStride) or safeSeed
+		local modeCount = math.max(1, self:GetRuleInteger("APPEARANCE_MODE_VARIANT_COUNT", 1))
+		local longcoatMode = self:MixedRoll(outfitSeed,
+			self:GetRuleInteger("LONGCOAT_MODE_ROLL_SALT", 0), modeCount) == 0
+		local coatRuid = longcoatMode and "" or self:PickRuid("coat", 0,
+			self:MixedRoll(outfitSeed, self:GetRuleInteger("COAT_INDEX_ROLL_SALT", 0), #self.Pools.coat) + 1)
+		local pantsRuid = longcoatMode and "" or self:PickRuid("pants", 0,
+			self:MixedRoll(outfitSeed, self:GetRuleInteger("PANTS_INDEX_ROLL_SALT", 0), #self.Pools.pants) + 1)
+		local longcoatRuid = longcoatMode and self:PickRuid("longcoat", 0,
+			self:MixedRoll(outfitSeed, self:GetRuleInteger("LONGCOAT_INDEX_ROLL_SALT", 0), #self.Pools.longcoat) + 1) or ""
+		-- Weapons are owned by equipment items (EquipmentVisualData), not base character appearance.
+		return {
+			schemaVersion = self:GetRuleInteger("APPEARANCE_SCHEMA_VERSION", 1),
+			poolVersion = self:GetRuleInteger("APPEARANCE_POOL_VERSION", 1),
+			seed = safeSeed,
+			hairIndex = resolvedHairIndex,
+			faceIndex = resolvedFaceIndex,
+			outfitIndex = resolvedOutfitIndex,
+			bodyRuid = self:PickRuid("body", _DeterministicRandomLogic:LegacyCharacterDerivedSeedV1(safeSeed,
+				self:GetRuleInteger("BODY_SEED_ROLL_SALT", 0)), nil),
+			capRuid = self:PickOptionalRuid("cap",
+				outfitSeed + self:GetRuleInteger("CAP_OPTIONAL_SEED_OFFSET", 0), self:GetOptionalPartChance("cap")),
+			capeRuid = "",
+			coatRuid = coatRuid,
+			earAccessoryRuid = "",
+			earRuid = "",
+			eyeAccessoryRuid = self:PickOptionalRuid("eyeaccessory",
+				outfitSeed + self:GetRuleInteger("EYE_ACCESSORY_OPTIONAL_SEED_OFFSET", 0),
+				self:GetOptionalPartChance("eyeaccessory")),
+			faceAccessoryRuid = self:PickOptionalRuid("faceaccessory",
+				outfitSeed + self:GetRuleInteger("FACE_ACCESSORY_OPTIONAL_SEED_OFFSET", 0),
+				self:GetOptionalPartChance("faceaccessory")),
+			faceRuid = self:PickRuid("face", 0, resolvedFaceIndex),
+			gloveRuid = self:PickRuid("glove", 0,
+				self:MixedRoll(outfitSeed, self:GetRuleInteger("GLOVE_INDEX_ROLL_SALT", 0), #self.Pools.glove) + 1),
+			hairRuid = self:PickRuid("hair", 0, resolvedHairIndex),
+			longcoatRuid = longcoatRuid,
+			oneHandRuid = "",
+			pantsRuid = pantsRuid,
+			shoesRuid = self:PickRuid("shoes", 0,
+				self:MixedRoll(outfitSeed, self:GetRuleInteger("SHOES_INDEX_ROLL_SALT", 0), #self.Pools.shoes) + 1),
+			subWeaponRuid = "",
+			twoHandRuid = ""
+		}
+	end
+
+end

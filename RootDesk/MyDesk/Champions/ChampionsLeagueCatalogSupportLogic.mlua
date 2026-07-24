@@ -1,0 +1,83 @@
+@Logic
+script ChampionsLeagueCatalogSupportLogic extends Logic
+
+	@ExecSpace("ServerOnly")
+	method void OnBeginPlay()
+		-- Confirms that champions-league catalog support is registered.
+		log("DE-ARCH CHAMPIONS_LEAGUE_CATALOG_SUPPORT_READY")
+	end
+
+	@ExecSpace("ServerOnly")
+	method table SupportLoadBracketMatches(any s, table rules)
+		-- Loads an ordered dependency-safe match graph for each tournament phase.
+		local data = _GameDataRepositoryLogic:GetTable("ChampionsBracketMatchData")
+		if not s:HasDeclaredRows(data, "ChampionsBracketMatchData") then
+			return nil
+		end
+		local phases = { BRACKET = {}, LOWER_FINAL = {}, GRAND_FINAL = {} }
+		local seenIds = {}
+		local seenPhaseOrder = {}
+		for row = 1, data:GetRowCount() do
+			local item = { phaseId = data:GetCell(row, "phaseId") or "", matchId = data:GetCell(row, "matchId") or "",
+				stageId = data:GetCell(row, "stageId") or "", matchIndex = tonumber(data:GetCell(row, "matchIndex")),
+				firstSource = data:GetCell(row, "firstSource") or "", secondSource = data:GetCell(row, "secondSource") or "",
+				winnerTarget = data:GetCell(row, "winnerTarget") or "", loserTarget = data:GetCell(row, "loserTarget") or "",
+				sortOrder = tonumber(data:GetCell(row, "sortOrder")), operatorNote = data:GetCell(row, "operatorNote") or "" }
+			local orderKey = item.phaseId .. ":" .. tostring(item.sortOrder)
+			if phases[item.phaseId] == nil or item.matchId == "" or item.stageId == "" or item.operatorNote == ""
+				or item.firstSource == "" or item.secondSource == "" or item.winnerTarget == "" or item.loserTarget == ""
+				or seenIds[item.matchId] or not s:IsInteger(item.matchIndex) or item.matchIndex < 1
+				or not s:IsInteger(item.sortOrder) or item.sortOrder < 1 or seenPhaseOrder[orderKey]
+				or data:GetCell(row, "enabled") ~= "true" then
+				return nil
+			end
+			seenIds[item.matchId] = true
+			seenPhaseOrder[orderKey] = true
+			table.insert(phases[item.phaseId], item)
+		end
+		local poolSize = math.floor(rules.BRACKET_SEED_COUNT.value / 2)
+		if #phases.BRACKET ~= poolSize or #phases.LOWER_FINAL ~= poolSize - 1
+			or #phases.GRAND_FINAL ~= 2 then
+			return nil
+		end
+		for _, rows in pairs(phases) do
+			table.sort(rows, function(a, b) return a.sortOrder < b.sortOrder end)
+		end
+		local availableByPhase = {
+			BRACKET = {}, LOWER_FINAL = {},
+			GRAND_FINAL = { UPPER_FINALIST_1 = true, UPPER_FINALIST_2 = true, LOWER_CHAMPION = true }
+		}
+		for index = 1, poolSize do
+			availableByPhase.BRACKET["UPPER_SEED_" .. tostring(index)] = true
+			availableByPhase.BRACKET["LOWER_SEED_" .. tostring(index)] = true
+			availableByPhase.LOWER_FINAL["LOWER_POOL_" .. tostring(index)] = true
+		end
+		for phaseId, rows in pairs(phases) do
+			local available = availableByPhase[phaseId]
+			for _, item in ipairs(rows) do
+				if not available[item.firstSource] or not available[item.secondSource]
+					or available[item.winnerTarget] or available[item.loserTarget] then
+					return nil
+				end
+				available[item.winnerTarget] = true
+				available[item.loserTarget] = true
+			end
+		end
+		if not availableByPhase.BRACKET.UPPER_FINALIST_1
+			or not availableByPhase.BRACKET.UPPER_FINALIST_2
+			or not availableByPhase.LOWER_FINAL.LOWER_CHAMPION
+			or not availableByPhase.LOWER_FINAL.LOWER_RUNNER_UP
+			or not availableByPhase.GRAND_FINAL.UPPER_FINAL_LOSER
+			or not availableByPhase.GRAND_FINAL.CHAMPION
+			or not availableByPhase.GRAND_FINAL.RUNNER_UP then
+			return nil
+		end
+		for index = 1, poolSize do
+			if not availableByPhase.BRACKET["LOWER_POOL_" .. tostring(index)] then
+				return nil
+			end
+		end
+		return phases
+	end
+
+end

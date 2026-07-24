@@ -1,0 +1,385 @@
+@Logic
+script ChampionsSeasonDomainLogic extends Logic
+
+	@ExecSpace("ServerOnly")
+	method table NewLeagueState()
+		-- Creates the compact state machine payload shared by every configured league.
+		return { schemaVersion = 4, state = "REGISTRATION", entrantCount = 0, completedStages = { schemaVersion = 4 },
+			preliminaryRoundsCompleted = 0, devFallback = "" }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table CreateSeasonState(string seasonId)
+		-- Creates a season aggregate whose league branches come from the catalog rather than fixed code keys.
+		local rankings = { schemaVersion = 4 }
+		local leagueStates = { schemaVersion = 4 }
+		for _, league in ipairs(_ChampionsLeaguePolicyLogic:GetLeagueOrder()) do
+			rankings[league.leagueId] = { schemaVersion = 4 }
+			leagueStates[league.leagueId] = self:NewLeagueState()
+		end
+		return { schemaVersion = 4, seasonId = seasonId, schedule = _ChampionsLeaguePolicyLogic:BuildSchedule(seasonId),
+			conditions = _ChampionsLeaguePolicyLogic:GetWeeklyConditions(seasonId), registrations = { schemaVersion = 4 },
+			rankings = rankings, brackets = { schemaVersion = 4 }, leagueStates = leagueStates,
+			appliedOps = { schemaVersion = 4 }, state = "REGISTRATION", migrationDroppedCount = 0 }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table EnsureSeasonSchema(table season, string seasonId)
+		-- Migrates and repairs the compact tournament aggregate using catalog-owned cardinality and league rules.
+		if not _ChampionsLeaguePolicyLogic:EnsureReady() then
+			return { ok = false, code = "CHAMPIONS_CATALOG_INVALID", changed = false }
+		end
+		if season == nil then
+			return { ok = false, code = "SEASON_INVALID", changed = false }
+		end
+		local changed = false
+		local squadCount = _ChampionsLeaguePolicyLogic:GetRuleInteger("EXACT_SQUADS_PER_USER")
+		local memberCount = _ChampionsLeaguePolicyLogic:GetRuleInteger("EXACT_MEMBERS_PER_SQUAD")
+		if season.schemaVersion ~= 4 then
+			local droppedCount = 0
+			for id, _ in pairs(season.registrations or {}) do
+				if id ~= "schemaVersion" then
+					droppedCount += 1
+				end
+			end
+			local replacement = self:CreateSeasonState(seasonId ~= "" and seasonId or (season.seasonId or ""))
+			replacement.migrationDroppedCount = droppedCount
+			for key, _ in pairs(season) do
+				season[key] = nil
+			end
+			for key, value in pairs(replacement) do
+				season[key] = value
+			end
+			log("DE-CHAMPIONS MIGRATE_COMPACT_V4 droppedLegacyRegistrations=" .. tostring(droppedCount))
+			return { ok = true, code = "OK", changed = true, season = season }
+		end
+		season.seasonId = season.seasonId or seasonId
+		if season.schedule == nil or season.schedule.schemaVersion ~= 4 then
+			season.schedule = _ChampionsLeaguePolicyLogic:BuildSchedule(season.seasonId)
+			changed = true
+		end
+		if season.conditions == nil or season.conditions.schemaVersion ~= 4 then
+			season.conditions = _ChampionsLeaguePolicyLogic:GetWeeklyConditions(season.seasonId)
+			changed = true
+		end
+		if season.conditions.periodSeed == nil then
+			season.conditions.periodSeed = _ChampionsLeaguePolicyLogic:StableHash(season.seasonId or "")
+			changed = true
+		end
+		if season.registrations == nil or season.registrations.schemaVersion ~= 4 then
+			season.registrations = { schemaVersion = 4 }
+			changed = true
+		end
+		for id, registration in pairs(season.registrations) do
+			if id ~= "schemaVersion" then
+				local valid = type(registration) == "table" and registration.schemaVersion == 4
+					and registration.registrationId == id and registration.ownerToken ~= nil and registration.ownerToken ~= ""
+					and _ChampionsLeaguePolicyLogic:IsLeague(registration.league)
+					and registration.squads ~= nil and #registration.squads == squadCount
+				if valid then
+					local sourceIds = {}
+					for _, squad in ipairs(registration.squads) do
+						if squad == nil or squad.combatants == nil or #squad.combatants ~= memberCount
+							or squad.teamId == nil or squad.teamId == "" or squad.sourceSquadId == nil
+							or squad.sourceSquadId == "" or sourceIds[squad.sourceSquadId] then
+							valid = false
+							break
+						end
+						sourceIds[squad.sourceSquadId] = true
+					end
+					if valid then
+						for _, squad in ipairs(registration.squads) do
+							for slotIndex, combatant in ipairs(squad.combatants) do
+								local expectedId = squad.teamId .. ":" .. tostring(slotIndex)
+								if combatant.combatantVersion ~= 1 or combatant.characterId ~= expectedId
+									or combatant.maxHp == nil or combatant.attack == nil or combatant.magic == nil
+									or combatant.injuryPowerBp ~= nil or combatant.uninjuredPower ~= nil
+									or combatant.equipmentBonuses ~= nil or combatant.skillSlots ~= nil then
+									squad.combatants[slotIndex] = _ChampionsRegistrationDomainLogic:NormalizePersistedCombatant(combatant,
+										squad.teamId,
+										slotIndex)
+									changed = true
+								end
+							end
+						end
+					end
+				end
+				if not valid then
+					season.registrations[id] = nil
+					changed = true
+				end
+			end
+		end
+		if season.rankings == nil or season.rankings.schemaVersion ~= 4 then
+			season.rankings = { schemaVersion = 4 }
+			changed = true
+		end
+		for _, league in ipairs(_ChampionsLeaguePolicyLogic:GetLeagueOrder()) do
+			local leagueId = league.leagueId
+			if season.rankings[leagueId] == nil then
+				season.rankings[leagueId] = { schemaVersion = 4 }
+				changed = true
+			end
+			for id, row in pairs(season.rankings[leagueId]) do
+				if id ~= "schemaVersion" and row.league ~= leagueId then
+					row.league = leagueId
+					changed = true
+				end
+			end
+		end
+		if season.brackets == nil or season.brackets.schemaVersion ~= 4 then
+			season.brackets = { schemaVersion = 4 }
+			changed = true
+		end
+		if season.leagueStates == nil or season.leagueStates.schemaVersion ~= 4 then
+			season.leagueStates = { schemaVersion = 4 }
+			changed = true
+		end
+		for _, league in ipairs(_ChampionsLeaguePolicyLogic:GetLeagueOrder()) do
+			local leagueId = league.leagueId
+			if season.leagueStates[leagueId] == nil then
+				season.leagueStates[leagueId] = self:NewLeagueState()
+				changed = true
+			end
+			local state = season.leagueStates[leagueId]
+			if state.schemaVersion ~= 4 then
+				state.schemaVersion = 4
+				changed = true
+			end
+			if state.state == nil or state.state == "" then
+				state.state = "REGISTRATION"
+				changed = true
+			end
+			if state.completedStages == nil then
+				state.completedStages = { schemaVersion = 4 }
+				changed = true
+			end
+			state.preliminaryRoundsCompleted = state.preliminaryRoundsCompleted or 0
+			state.entrantCount = state.entrantCount or 0
+			state.devFallback = state.devFallback or ""
+		end
+		if season.appliedOps == nil or season.appliedOps.schemaVersion ~= 4 then
+			season.appliedOps = { schemaVersion = 4 }
+			changed = true
+		end
+		season.state = season.state or "REGISTRATION"
+		season.migrationDroppedCount = season.migrationDroppedCount or 0
+		-- Never retain bulky v1-v3 snapshots in the active 32 KB record.
+		if season.legacyRegistrations ~= nil then
+			season.legacyRegistrations = nil
+			changed = true
+		end
+		if season.legacyRankings ~= nil then
+			season.legacyRankings = nil
+			changed = true
+		end
+		if season.bracket ~= nil then
+			season.bracket = nil
+			changed = true
+		end
+		if season.cosmetics ~= nil then
+			season.cosmetics = nil
+			changed = true
+		end
+		return { ok = true, code = "OK", changed = changed, season = season }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table Register(table season, table registration, string operationId, integer nowUtcMs)
+		-- Applies one idempotent registration after aggregate migration and catalog-owned invariant checks.
+		local migration = self:EnsureSeasonSchema(season, season ~= nil and season.seasonId or "")
+		if not migration.ok then
+			return migration
+		end
+		if operationId == nil or operationId == "" then
+			return { ok = false, code = "OPERATION_ID_INVALID" }
+		end
+		local squadCount = _ChampionsLeaguePolicyLogic:GetRuleInteger("EXACT_SQUADS_PER_USER")
+		local memberCount = _ChampionsLeaguePolicyLogic:GetRuleInteger("EXACT_MEMBERS_PER_SQUAD")
+		if registration == nil or registration.schemaVersion ~= 4
+			or registration.squadCount ~= squadCount or registration.squads == nil or #registration.squads ~= squadCount
+			or not _ChampionsLeaguePolicyLogic:IsLeague(registration.league) then
+			return { ok = false, code = "CHAMPIONS_TWO_SQUADS_REQUIRED" }
+		end
+		local operationKey = _ChampionsLeaguePolicyLogic:OperationKey(registration.ownerToken, "REGISTER", operationId)
+		if operationKey == "" then
+			return { ok = false, code = "OPERATION_ID_INVALID" }
+		end
+		if season.appliedOps[operationKey] == true then
+			return { ok = true, code = "OK", duplicate = true }
+		end
+		local sourceSquads = {}
+		for _, squad in ipairs(registration.squads) do
+			if squad.combatants == nil
+				or #squad.combatants ~= memberCount
+				or squad.sourceSquadId == nil
+				or squad.sourceSquadId == ""
+				or sourceSquads[squad.sourceSquadId] == true then
+				return { ok = false, code = "CHAMPIONS_SQUAD_INVALID" }
+			end
+			sourceSquads[squad.sourceSquadId] = true
+		end
+		for id, existing in pairs(season.registrations) do
+			if id ~= "schemaVersion" and existing.ownerToken == registration.ownerToken then
+				if existing.registrationId == registration.registrationId then
+					return { ok = true, code = "OK", duplicate = true, alreadyRegistered = true }
+				end
+				return { ok = false, code = "CHAMPIONS_ALREADY_REGISTERED" }
+			end
+		end
+		if _ChampionsRegistrationDomainLogic:CountLeagueRegistrations(season, registration.league)
+			>= _ChampionsLeaguePolicyLogic:GetRuleInteger("REGISTRATION_CAP") then
+			return { ok = false, code = "CHAMPIONS_LEAGUE_FULL" }
+		end
+		local state = season.leagueStates[registration.league]
+		if state.state == "COMPLETE" or state.state == "SETTLED" then
+			return { ok = false, code = "CHAMPIONS_REGISTRATION_CLOSED" }
+		end
+		if season.registrations[registration.registrationId] ~= nil
+			and season.registrations[registration.registrationId].ownerToken ~= registration.ownerToken then
+			return { ok = false, code = "CHAMPIONS_ID_COLLISION" }
+		end
+		season.registrations[registration.registrationId] = _AsyncSnapshotLogic:CopyValue(registration)
+		season.appliedOps[operationKey] = true
+		local entrants = _ChampionsRegistrationDomainLogic:GetLeagueEntrants(season, registration.league)
+		state.entrantCount = #entrants
+		log("DE-CHAMPIONS REGISTER league=" .. registration.league .. " squads=" .. tostring(squadCount)
+			.. " members=" .. tostring(memberCount) .. " entrants=" .. tostring(state.entrantCount)
+			.. " paidPower=0 allianceBuff=0")
+		return { ok = true, code = "OK", duplicate = false, registrationId = registration.registrationId }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table AdvanceLeague(table season, string league, integer nowUtcMs, boolean makerMode)
+		-- Advances one league through data-timed registration, preliminary, bracket, and result states.
+		local state = season.leagueStates[league]
+		local before = state.state .. ":" .. tostring(state.preliminaryRoundsCompleted or 0)
+		local entrants = _ChampionsRegistrationDomainLogic:GetLeagueEntrants(season, league)
+		state.entrantCount = #entrants
+		local requiredEntrants = _ChampionsLeaguePolicyLogic:GetRuleInteger("REQUIRED_ENTRANTS")
+		if #entrants < requiredEntrants then
+			state.state = nowUtcMs >= season.schedule.registrationEndsAtUtcMs and "WAITING_FOR_PLAYERS" or "REGISTRATION"
+			state.devFallback = makerMode
+				and #entrants <= _ChampionsLeaguePolicyLogic:GetRuleInteger("MAKER_FALLBACK_MAX_ENTRANTS")
+				and "MAKER_SINGLE_ACCOUNT_WAITING_REAL_TEAMS" or ""
+			return { changed = before ~= state.state .. ":" .. tostring(state.preliminaryRoundsCompleted or 0), waiting = true }
+		end
+		state.devFallback = ""
+		if nowUtcMs < season.schedule.registrationEndsAtUtcMs then
+			state.state = "REGISTRATION"
+			return { changed = before ~= state.state .. ":0" }
+		end
+		state.state = "PRELIMINARY"
+		local preliminaryRoundCount = _ChampionsLeaguePolicyLogic:GetRuleInteger("PRELIMINARY_ROUND_COUNT")
+		local roundTimes = {}
+		for roundIndex = 1, preliminaryRoundCount do
+			roundTimes[roundIndex] = season.schedule["preliminaryRound" .. tostring(roundIndex) .. "AtUtcMs"]
+		end
+		for roundIndex = 1, preliminaryRoundCount do
+			local key = "PRELIMINARY_" .. tostring(roundIndex)
+			if nowUtcMs >= roundTimes[roundIndex] and state.completedStages[key] ~= true then
+				_ChampionsBracketDomainLogic:RunPreliminaryRound(season, league, roundIndex)
+			end
+		end
+		if state.preliminaryRoundsCompleted >= preliminaryRoundCount and state.completedStages.SEEDED ~= true then
+			_ChampionsBracketDomainLogic:SeedBracket(season, league)
+		end
+		if nowUtcMs >= season.schedule.bracketAtUtcMs
+			and state.completedStages.SEEDED == true
+			and state.completedStages.BRACKET ~= true then
+			state.state = "BRACKET"
+			_ChampionsBracketDomainLogic:ResolveBracketStage(season, league)
+		end
+		if nowUtcMs >= season.schedule.lowerFinalAtUtcMs
+			and state.completedStages.BRACKET == true
+			and state.completedStages.LOWER_FINAL ~= true then
+			state.state = "LOWER_FINAL"
+			_ChampionsBracketDomainLogic:ResolveLowerFinal(season, league)
+		end
+		if nowUtcMs >= season.schedule.grandFinalAtUtcMs
+			and state.completedStages.LOWER_FINAL == true
+			and state.completedStages.GRAND_FINAL ~= true then
+			state.state = "GRAND_FINAL"
+			_ChampionsBracketDomainLogic:ResolveGrandFinal(season, league)
+		end
+		if state.completedStages.GRAND_FINAL == true then
+			state.state = nowUtcMs >= season.schedule.settlementAtUtcMs and "COMPLETE" or "RESULTS_READY"
+		end
+		return { changed = before ~= state.state .. ":" .. tostring(state.preliminaryRoundsCompleted or 0), waiting = false }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table AdvanceSchedule(table season, integer nowUtcMs, boolean makerMode)
+		-- Advances every configured league and derives the aggregate season state without fixed league keys.
+		local migration = self:EnsureSeasonSchema(season, season ~= nil and season.seasonId or "")
+		if not migration.ok then
+			return migration
+		end
+		local previous = season.state
+		local changed = migration.changed
+		local allComplete = true
+		local allRegistration = true
+		local anyWaiting = false
+		local stateParts = {}
+		for _, league in ipairs(_ChampionsLeaguePolicyLogic:GetLeagueOrder()) do
+			local leagueId = league.leagueId
+			local advanced = self:AdvanceLeague(season, leagueId, nowUtcMs, makerMode)
+			changed = changed or advanced.changed
+			local leagueState = season.leagueStates[leagueId].state
+			allComplete = allComplete and leagueState == "COMPLETE"
+			allRegistration = allRegistration and leagueState == "REGISTRATION"
+			anyWaiting = anyWaiting or leagueState == "WAITING_FOR_PLAYERS"
+			table.insert(stateParts, leagueId .. "=" .. leagueState)
+		end
+		if allComplete then
+			season.state = "COMPLETE"
+		elseif allRegistration then
+			season.state = "REGISTRATION"
+		elseif anyWaiting then
+			season.state = "WAITING_FOR_PLAYERS"
+		else
+			season.state = "IN_PROGRESS"
+		end
+		changed = changed or previous ~= season.state
+		if changed then
+			log("DE-CHAMPIONS SCHEDULE_ADVANCE season=" .. tostring(season.seasonId)
+			.. " state=" .. season.state .. " leagues=" .. table.concat(stateParts, ","))
+		end
+		return { ok = true, code = "OK", changed = changed, season = season }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table PurchaseCosmetic(table season, string profileId, string cosmeticId, string operationId)
+		-- Cosmetics are personal entitlements and must never consume the shared tournament payload.
+		return { ok = false, code = "SEASON_COSMETIC_PERSONAL_ONLY", competitivePower = 0 }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildClientView(table season, string ownerToken)
+		-- Projects the complete privacy-safe client view for all configured leagues.
+		local view = { schemaVersion = 4, seasonId = season.seasonId, state = season.state,
+			schedule = _AsyncSnapshotLogic:CopyValue(season.schedule),
+				conditions = _AsyncSnapshotLogic:CopyValue(season.conditions),
+			leagues = { schemaVersion = 4 }, playerRegistration = { registered = false, league = "", squadCount = 0 } }
+		for _, league in ipairs(_ChampionsLeaguePolicyLogic:GetLeagueOrder()) do
+			local leagueId = league.leagueId
+			local state = season.leagueStates[leagueId]
+			view.leagues[leagueId] = { state = state.state,
+				registrationCount = _ChampionsRegistrationDomainLogic:CountLeagueRegistrations(season, leagueId),
+				entrantCount = state.entrantCount, preliminaryRoundsCompleted = state.preliminaryRoundsCompleted,
+				preliminaryRoundCount = _ChampionsLeaguePolicyLogic:GetRuleInteger("PRELIMINARY_ROUND_COUNT"),
+				devFallback = state.devFallback, ranking = _ChampionsBracketDomainLogic:BuildClientRanking(season, leagueId),
+				bracketState = season.brackets[leagueId] ~= nil and season.brackets[leagueId].state or "NOT_READY" }
+		end
+		for id, registration in pairs(season.registrations or {}) do
+			if id ~= "schemaVersion" and registration.ownerToken == ownerToken then
+				view.playerRegistration = { registered = true,
+					league = registration.league,
+					squadCount = #(registration.squads or {}),
+					registeredAtUtcMs = registration.registeredAtUtcMs }
+			end
+		end
+		return view
+	end
+
+end

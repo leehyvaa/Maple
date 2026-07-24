@@ -1,0 +1,331 @@
+@Logic
+script CombatRuntimeCatalogLogic extends Logic
+
+	property table Integers = nil
+
+	property table Strings = nil
+
+	property table RoleAliases = nil
+
+	property table RangedWeaponAliases = nil
+
+	property boolean IsReady = false
+
+	@ExecSpace("ServerOnly")
+	method boolean EnsureLoaded()
+		-- Ensures the loaded contract is loaded and valid before use.
+		if self.IsReady then
+			return true
+		end
+		local data = _DataService:GetTable("CombatRuntimeRuleData")
+		if data == nil or data:GetRowCount() < 1 then
+			return false
+		end
+		local manifest = _DataService:GetTable("DataSetManifestData")
+		if manifest == nil then
+			return false
+		end
+		local declaredMinimum = -1
+		local declarationCount = 0
+		for row = 1, manifest:GetRowCount() do
+			if manifest:GetCell(row, "dataSetName") == "CombatRuntimeRuleData" then
+				declaredMinimum = tonumber(manifest:GetCell(row, "minRows")) or -1
+				declarationCount += 1
+			end
+		end
+		if declarationCount ~= 1 or declaredMinimum ~= data:GetRowCount() then
+			return false
+		end
+		local integers = {}
+		local strings = {}
+		for row = 1, data:GetRowCount() do
+			local ruleId = data:GetCell(row, "ruleId") or ""
+			local valueType = data:GetCell(row, "valueType") or ""
+			local description = data:GetCell(row, "description") or ""
+			if ruleId == "" or description == "" or integers[ruleId] ~= nil or strings[ruleId] ~= nil then
+				return false
+			end
+			if valueType == "INTEGER" then
+				local raw = data:GetCell(row, "integerValue") or ""
+				local minimum = tonumber(data:GetCell(row, "minInteger"))
+				local maximum = tonumber(data:GetCell(row, "maxInteger"))
+				local value = tonumber(raw)
+				if string.match(raw, "^%-?%d+$") == nil or value == nil or value ~= math.floor(value)
+					or minimum == nil or maximum == nil or minimum > maximum
+					or value < minimum or value > maximum
+					or (data:GetCell(row, "stringValue") or "") ~= "" then
+					return false
+				end
+				integers[ruleId] = math.floor(value)
+			elseif valueType == "STRING" then
+				local value = data:GetCell(row, "stringValue") or ""
+				if value == "" or (data:GetCell(row, "integerValue") or "") ~= ""
+					or (data:GetCell(row, "minInteger") or "") ~= ""
+					or (data:GetCell(row, "maxInteger") or "") ~= "" then
+					return false
+				end
+				strings[ruleId] = value
+			else
+				return false
+			end
+		end
+		local requiredIntegers = {
+			"STEP_MS", "AI_DECISION_INTERVAL_MS", "NORMAL_MAX_TICKS", "BOSS_MAX_TICKS", "MAX_CUES", "MAX_UNITS",
+			"MAX_PROJECTILES", "MAX_EFFECT_DEPTH", "MOVEMENT_CUE_INTERVAL_TICKS",
+			"BASIC_ATTACK_MIN_INTERVAL_MS", "BASIC_ATTACK_MAX_INTERVAL_MS",
+			"BASIC_ATTACK_DEFAULT_INTERVAL_MS", "BASIC_DAMAGE_BP_PER_INTERVAL_MS",
+			"DEFAULT_WINDUP_TICKS", "DEFAULT_RECOVERY_TICKS", "DEFAULT_COOLDOWN_TICKS",
+			"ACTIVE_COOLDOWN_RECOVERY_PADDING_TICKS", "MAX_LOADOUT_SKILLS", "DEFAULT_ROLE_COUNT",
+			"RANGED_ROLE_MIN_INDEX", "RANGED_PREFERRED_BP", "PARTY_FALLBACK_SPACING_MILLI",
+			"MILLI_PER_WORLD_UNIT", "MILLISECONDS_PER_SECOND", "MONSTER_STABLE_INDEX_OFFSET",
+			"DEFAULT_UNIT_STAT", "PARTY_DODGE_CAP_BP", "PARTY_AGI_DODGE_PER_POINT_BP",
+			"TEMP_STATUS_MIN_BP", "TEMP_STATUS_MAX_BP", "SHIELD_MAX_HP_BP",
+			"OVERHEAL_SHIELD_DURATION_TICKS", "MAX_REPEAT_COUNT", "EXECUTE_TARGET_HP_BP",
+			"CONDITIONAL_ALLY_HP_BP", "ACTIVE_COOLDOWN_FLOOR_BP", "DEFAULT_PRECISION_STAT_CAP_BP",
+			"DEFAULT_HEAL_COEFFICIENT_BP", "DEFAULT_HEAL_INT_SCALE", "READINESS_SEED",
+			"READINESS_MIN_EFFECT_COVERAGE", "PERCENTAGE_POINT_BP",
+			"DEFAULT_PRECISION_STAT_RATE_BP_PER_POINT", "DEFAULT_HEADLESS_TICK_MS",
+			"ELEMENT_RESIST_CAP_BP", "DUNGEON_AUTHORED_TICKS_PER_SECOND",
+			"DUNGEON_DEFAULT_PATTERN_DURATION_SECONDS", "DUNGEON_DEFAULT_PATTERN_COOLDOWN_SECONDS",
+			"DUNGEON_DEFAULT_MAX_HP_HEAL_BP", "DUNGEON_DEFAULT_SELF_HEAL_FROM_DAMAGE_BP",
+			"DUNGEON_ONE_USE_COOLDOWN_TICKS", "DUNGEON_ELEMENT_RELATION_BP",
+			"DUNGEON_PRIMARY_POOL_MIN_ROWS", "DUNGEON_NORMAL_POOL_MIN_ROWS",
+			"DUNGEON_ELITE_MINION_COUNT_MIN", "DUNGEON_ELITE_MINION_COUNT_MAX",
+			"DUNGEON_NORMAL_MONSTER_COUNT_MIN", "DUNGEON_NORMAL_MONSTER_COUNT_MAX",
+			"DUNGEON_GRADE_SCALE_MIN_BP", "DUNGEON_GRADE_SCALE_MAX_BP",
+			"DUNGEON_GRADE_SCALE_STEP_BP", "DUNGEON_MAGIC_ATTACK_RATIO_BP",
+			"DUNGEON_DEFENSE_RESIST_GRADE_FACTOR", "DUNGEON_FORMATION_START_MILLI",
+			"DUNGEON_FORMATION_SPACING_MILLI", "DUNGEON_RANGED_SPEED_PER_TICK",
+			"DUNGEON_RANGED_RANGE_MILLI", "DUNGEON_MELEE_RANGE_MILLI",
+			"DUNGEON_ELITE_STATUS_REDUCTION_BP", "DUNGEON_BOSS_STATUS_REDUCTION_BP",
+			"DUNGEON_THEME_ELEMENT_SHARE_BP", "EQUIPMENT_RANGED_THRESHOLD_MILLI",
+			"EQUIPMENT_PREFERRED_RANGE_MILLI_PER_WORLD", "DAMAGE_ELEMENT_SAME_BP",
+			"DAMAGE_ELEMENT_WEAK_BP", "DAMAGE_DODGE_CAP_BP", "DAMAGE_VARIANCE_MIN_BP",
+			"DAMAGE_VARIANCE_MAX_BP", "SNAPSHOT_HP_VIT_MULTIPLIER",
+			"SNAPSHOT_OFFENSE_STAT_MULTIPLIER", "SKILL_SCOUT_FALLBACK_RANGE_MILLI",
+			"SKILL_MAGIC_FALLBACK_RANGE_MILLI", "SKILL_PHYSICAL_FALLBACK_RANGE_MILLI",
+			"WORLD_PLAYER_ATTACK_OFFSET_X_MILLI", "WORLD_PLAYER_ATTACK_OFFSET_Y_MILLI",
+			"WORLD_PLAYER_NORMAL_DAMAGE", "WORLD_PLAYER_CRITICAL_CHANCE_BP",
+			"WORLD_MONSTER_DEFAULT_HP", "WORLD_MONSTER_RESPAWN_DELAY_MS",
+			"WORLD_MONSTER_DESTROY_DELAY_MS", "WORLD_MONSTER_ATTACK_INTERVAL_MS"
+		}
+		local requiredStrings = { "SIM_RULE_VERSION", "TIMEOUT_WINNER" }
+		if data:GetRowCount() ~= #requiredIntegers + #requiredStrings then
+			return false
+		end
+		for _, ruleId in ipairs(requiredIntegers) do
+			if integers[ruleId] == nil then
+				return false
+			end
+		end
+		for _, ruleId in ipairs(requiredStrings) do
+			if strings[ruleId] == nil then
+				return false
+			end
+		end
+		if integers.AI_DECISION_INTERVAL_MS < integers.STEP_MS
+			or integers.AI_DECISION_INTERVAL_MS % integers.STEP_MS ~= 0
+			or integers.BASIC_ATTACK_MIN_INTERVAL_MS > integers.BASIC_ATTACK_DEFAULT_INTERVAL_MS
+			or integers.BASIC_ATTACK_DEFAULT_INTERVAL_MS > integers.BASIC_ATTACK_MAX_INTERVAL_MS
+			or integers.TEMP_STATUS_MIN_BP > integers.TEMP_STATUS_MAX_BP then
+			return false
+		end
+		if not _CombatDefinitionRepositoryLogic:EnsureLoaded() then
+			return false
+		end
+		for _, ruleId in ipairs({
+			"BASIS_POINTS", "DEFAULT_CRITICAL_DAMAGE_BP", "SENSE_STATUS_MULTIPLIER",
+			"STATUS_REDUCTION_CAP_BP", "DODGE_CAP_BP",
+			"PARTY_START_1", "PARTY_START_2", "PARTY_START_3",
+			"MELEE_SPEED_PER_TICK", "RANGED_SPEED_PER_TICK", "MELEE_RANGE_MILLI",
+			"RANGED_RANGE_MILLI", "MELEE_PREFERRED_RANGE_MILLI", "RANGED_PREFERRED_RANGE_MILLI",
+			"MONSTER_DEFAULT_DEFENSE", "MONSTER_DEFAULT_RESIST", "MONSTER_DEFAULT_SPEED",
+			"MONSTER_DEFAULT_RANGE_MILLI", "RANGED_THRESHOLD_MILLI",
+			"ARENA_MIN_POSITION_MILLI", "ARENA_MAX_POSITION_MILLI"
+			}) do
+			if integers[ruleId] ~= nil then
+				return false
+			end
+			integers[ruleId] = _CombatDefinitionRepositoryLogic:GetCombatInteger(ruleId)
+		end
+		local basisPoints = integers.BASIS_POINTS
+		if basisPoints <= 0
+			or integers.DEFAULT_CRITICAL_DAMAGE_BP < 0
+			or integers.SENSE_STATUS_MULTIPLIER < 0
+			or integers.PARTY_START_1 > integers.PARTY_START_2
+			or integers.PARTY_START_2 > integers.PARTY_START_3
+			or integers.MELEE_SPEED_PER_TICK <= 0
+			or integers.RANGED_SPEED_PER_TICK <= 0
+			or integers.MELEE_RANGE_MILLI <= 0
+			or integers.RANGED_RANGE_MILLI <= 0
+			or integers.MELEE_PREFERRED_RANGE_MILLI < 0
+			or integers.RANGED_PREFERRED_RANGE_MILLI < 0
+			or integers.MONSTER_DEFAULT_DEFENSE < 0
+			or integers.MONSTER_DEFAULT_RESIST < 0
+			or integers.MONSTER_DEFAULT_SPEED <= 0
+			or integers.MONSTER_DEFAULT_RANGE_MILLI <= 0
+			or integers.RANGED_THRESHOLD_MILLI < 0
+			or integers.ARENA_MIN_POSITION_MILLI > integers.PARTY_START_1
+			or integers.ARENA_MAX_POSITION_MILLI < integers.PARTY_START_3
+			or integers.ARENA_MIN_POSITION_MILLI >= integers.ARENA_MAX_POSITION_MILLI
+			or integers.RANGED_PREFERRED_BP > basisPoints
+			or integers.PARTY_DODGE_CAP_BP > basisPoints
+			or integers.SHIELD_MAX_HP_BP > basisPoints
+			or integers.EXECUTE_TARGET_HP_BP > basisPoints
+			or integers.CONDITIONAL_ALLY_HP_BP > basisPoints
+			or integers.ACTIVE_COOLDOWN_FLOOR_BP > basisPoints
+			or integers.DEFAULT_PRECISION_STAT_CAP_BP > basisPoints
+			or integers.PERCENTAGE_POINT_BP > basisPoints
+			or integers.DEFAULT_PRECISION_STAT_RATE_BP_PER_POINT > basisPoints
+			or integers.ELEMENT_RESIST_CAP_BP > basisPoints
+			or integers.DUNGEON_DEFAULT_MAX_HP_HEAL_BP > basisPoints
+			or integers.DUNGEON_DEFAULT_SELF_HEAL_FROM_DAMAGE_BP > basisPoints
+			or integers.DUNGEON_ELEMENT_RELATION_BP > integers.ELEMENT_RESIST_CAP_BP
+			or integers.DUNGEON_GRADE_SCALE_MIN_BP > basisPoints
+			or integers.DUNGEON_GRADE_SCALE_MAX_BP < basisPoints
+			or integers.DUNGEON_GRADE_SCALE_MIN_BP > integers.DUNGEON_GRADE_SCALE_MAX_BP
+			or integers.DUNGEON_ELITE_MINION_COUNT_MIN > integers.DUNGEON_ELITE_MINION_COUNT_MAX
+			or integers.DUNGEON_NORMAL_MONSTER_COUNT_MIN > integers.DUNGEON_NORMAL_MONSTER_COUNT_MAX
+			or integers.DUNGEON_ELITE_MINION_COUNT_MAX + 1 > integers.MAX_UNITS
+			or integers.DUNGEON_NORMAL_MONSTER_COUNT_MAX > integers.MAX_UNITS
+			or integers.DUNGEON_NORMAL_POOL_MIN_ROWS < integers.DUNGEON_PRIMARY_POOL_MIN_ROWS
+			or integers.DUNGEON_ELITE_STATUS_REDUCTION_BP > integers.DUNGEON_BOSS_STATUS_REDUCTION_BP
+			or integers.DUNGEON_BOSS_STATUS_REDUCTION_BP > integers.STATUS_REDUCTION_CAP_BP
+			or integers.DUNGEON_MAGIC_ATTACK_RATIO_BP > basisPoints
+			or integers.DUNGEON_THEME_ELEMENT_SHARE_BP > basisPoints
+			or basisPoints % integers.PERCENTAGE_POINT_BP ~= 0
+			or integers.DUNGEON_ONE_USE_COOLDOWN_TICKS <= integers.DUNGEON_DEFAULT_PATTERN_COOLDOWN_SECONDS
+				* integers.DUNGEON_AUTHORED_TICKS_PER_SECOND
+			or integers.EQUIPMENT_PREFERRED_RANGE_MILLI_PER_WORLD > integers.MILLI_PER_WORLD_UNIT
+			or integers.DAMAGE_ELEMENT_SAME_BP > basisPoints
+			or integers.DAMAGE_ELEMENT_WEAK_BP < basisPoints
+			or integers.DAMAGE_DODGE_CAP_BP > integers.DODGE_CAP_BP
+			or integers.DAMAGE_VARIANCE_MIN_BP > basisPoints
+			or integers.DAMAGE_VARIANCE_MAX_BP < basisPoints
+			or integers.DAMAGE_VARIANCE_MIN_BP > integers.DAMAGE_VARIANCE_MAX_BP then
+			return false
+		end
+		local aliasData = _DataService:GetTable("CombatRoleAliasData")
+		if aliasData == nil or aliasData:GetRowCount() < 1 then
+			return false
+		end
+		local roleAliases = {}
+		local rangedWeaponAliases = {}
+		local seenAliasIds = {}
+		for row = 1, aliasData:GetRowCount() do
+			local aliasId = aliasData:GetCell(row, "aliasId") or ""
+			local ruleKind = aliasData:GetCell(row, "ruleKind") or ""
+			local sourceField = aliasData:GetCell(row, "sourceField") or ""
+			local matchMode = aliasData:GetCell(row, "matchMode") or ""
+			local alias = string.lower(aliasData:GetCell(row, "alias") or "")
+			local ownerRaw = aliasData:GetCell(row, "ownerIndex") or ""
+			local priorityRaw = aliasData:GetCell(row, "priority") or ""
+			local ownerIndex = tonumber(ownerRaw)
+			local priority = tonumber(priorityRaw)
+			if aliasId == "" or seenAliasIds[aliasId] == true or alias == ""
+				or string.match(ownerRaw, "^%d+$") == nil or ownerIndex == nil or ownerIndex ~= math.floor(ownerIndex)
+				or string.match(priorityRaw, "^%d+$") == nil or priority == nil or priority ~= math.floor(priority)
+				or priority < 1 or (matchMode ~= "CONTAINS" and matchMode ~= "EQUALS") then
+				return false
+			end
+			seenAliasIds[aliasId] = true
+			local rule = { aliasId = aliasId, sourceField = sourceField, matchMode = matchMode,
+				alias = alias, ownerIndex = ownerIndex, priority = priority }
+			if ruleKind == "ROLE_OWNER" then
+				if (sourceField ~= "ROLE_LABEL" and sourceField ~= "TEMPLATE_ID" and sourceField ~= "ATTACK_TYPE")
+					or ownerIndex < 1 or ownerIndex > integers.DEFAULT_ROLE_COUNT then
+					return false
+				end
+				table.insert(roleAliases, rule)
+			elseif ruleKind == "RANGED_WEAPON" then
+				if sourceField ~= "WEAPON_TYPE" or ownerIndex ~= 0 then
+					return false
+				end
+				table.insert(rangedWeaponAliases, rule)
+			else
+				return false
+			end
+		end
+		if #roleAliases < 1 or #rangedWeaponAliases < 1 then
+			return false
+		end
+		table.sort(roleAliases, function(a, b)
+			if a.priority == b.priority then
+				return a.aliasId < b.aliasId
+			end
+			return a.priority < b.priority
+		end)
+		table.sort(rangedWeaponAliases, function(a, b)
+			if a.priority == b.priority then
+				return a.aliasId < b.aliasId
+			end
+			return a.priority < b.priority
+		end)
+		self.Integers = integers
+		self.Strings = strings
+		self.RoleAliases = roleAliases
+		self.RangedWeaponAliases = rangedWeaponAliases
+		self.IsReady = true
+		return true
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer GetInteger(string ruleId)
+		-- Returns integer for the current caller.
+		if not self:EnsureLoaded() or self.Integers[ruleId or ""] == nil then
+			log_error("DE-COMBAT RUNTIME_INTEGER_MISSING id=" .. tostring(ruleId))
+			return 0
+		end
+		return self.Integers[ruleId]
+	end
+
+	@ExecSpace("ServerOnly")
+	method string GetString(string ruleId)
+		-- Returns string for the current caller.
+		if not self:EnsureLoaded() or self.Strings[ruleId or ""] == nil then
+			log_error("DE-COMBAT RUNTIME_STRING_MISSING id=" .. tostring(ruleId))
+			return ""
+		end
+		return self.Strings[ruleId]
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean MatchesAlias(string sourceValue, table rule)
+		-- Performs matches alias within the script's declared authority.
+		local value = string.lower(sourceValue or "")
+		if rule.matchMode == "EQUALS" then
+			return value == rule.alias
+		end
+		return string.find(value, rule.alias) ~= nil
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer ResolveRoleOwnerIndex(string roleLabel, string templateId, string attackType, integer fallbackIndex)
+		-- Performs resolve role owner index within the script's declared authority.
+		if not self:EnsureLoaded() then
+			return fallbackIndex
+		end
+		local values = { ROLE_LABEL = roleLabel or "", TEMPLATE_ID = templateId or "", ATTACK_TYPE = attackType or "" }
+		for _, rule in ipairs(self.RoleAliases) do
+			if self:MatchesAlias(values[rule.sourceField] or "", rule) then
+				return rule.ownerIndex
+			end
+		end
+		return fallbackIndex
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean IsRangedWeaponType(string weaponType)
+		-- Returns whether the current state satisfies the ranged weapon type condition.
+		if not self:EnsureLoaded() then
+			return false
+		end
+		for _, rule in ipairs(self.RangedWeaponAliases) do
+			if self:MatchesAlias(weaponType or "", rule) then
+				return true
+			end
+		end
+		return false
+	end
+
+end

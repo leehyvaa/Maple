@@ -1,0 +1,694 @@
+@Logic
+script CharacterMetaApplicationLogic extends Logic
+
+	@ExecSpace("ServerOnly")
+	method Entity FindOwner(string userId)
+		-- Returns owner for the current caller.
+		for _, candidate in ipairs(_UserService.UserEntities.Values) do
+			if isvalid(candidate) and candidate.PlayerComponent ~= nil
+				and candidate.PlayerComponent.UserId == userId then
+				return candidate
+			end
+		end
+		return nil
+	end
+
+	@ExecSpace("ServerOnly")
+	method string ValidateRequest(string userId, string operationId)
+		-- Validates request before dependent work continues.
+		if userId == nil or userId == "" then
+			return "AUTH_INVALID"
+		end
+		if not _CoreSchemaLogic:IsOperationId(operationId) then
+			return "INVALID_PAYLOAD"
+		end
+		local owner = self:FindOwner(userId)
+		if not isvalid(owner) then
+			return "AUTH_INVALID"
+		end
+		local foundation = owner:GetComponent("script.PlayerIdentityComponent")
+		if foundation == nil or not foundation:MatchesCurrentPlayer() then
+			return "NOT_OWNER"
+		end
+		local manager = owner:GetComponent("script.PlayerDBManagerComponent")
+		if manager == nil or not manager.LoadComplete or not manager.LoadSucceeded then
+			return "LOAD_NOT_READY"
+		end
+		if not _CharacterRelationshipCatalogLogic:EnsureLoaded() then
+			return "CONTENT_NOT_READY"
+		end
+		return "OK"
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ValidateRosterCapacity(any characterData, integer incomingCount)
+		-- Validates roster capacity before dependent work continues.
+		if characterData == nil then
+			return { ok = false, code = "LOAD_NOT_READY", current = 0, capacity = 0 }
+		end
+		return _CharacterMetaDomainLogic:ValidateRosterCapacityData(characterData:GetData(), incomingCount)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table CommitUnitOfWork(table unitOfWork, string reason, boolean saveAll)
+		-- Executes commit unit of work and returns a stable operation result.
+		local committed = _PersistenceUnitOfWorkLogic:Commit(unitOfWork, reason, saveAll, false)
+		if not committed.ok then
+			return { ok = false, code = committed.code, mutated = false }
+		end
+		return { ok = true, code = "OK", mutated = committed.mutated == true }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table PrepareLifecycleClaim(Entity owner, string jobId)
+		-- Compatibility use case; normal lifecycle claims invoke the pure domain helper inside their own UoW.
+		if not isvalid(owner) then
+			return { ok = false, code = "OWNER_INVALID", changed = false }
+		end
+		local characters = owner:GetComponent("script.CharacterDataComponent")
+		local pending = owner:GetComponent("script.PendingJobComponent")
+		if characters == nil or pending == nil then
+			return { ok = false, code = "DOMAIN_MISSING", changed = false }
+		end
+		local unitOfWork = _PersistenceUnitOfWorkLogic:Begin(owner, {
+			{ target = characters, domainKey = _PersistenceDomainRegistryLogic.CharactersKey }
+		})
+		if not unitOfWork.ok then
+			return { ok = false, code = unitOfWork.code, changed = false }
+		end
+		local data = characters:GetData()
+		local pendingData = pending:GetData()
+		local prepared = _CharacterMetaDomainLogic:PrepareRetirementSnapshot(data, pendingData, jobId,
+			owner.PlayerComponent.ProfileCode)
+		if not prepared.ok then
+			_PersistenceUnitOfWorkLogic:Rollback(unitOfWork)
+			return prepared
+		end
+		if prepared.changed then
+			data.dataVersion = (data.dataVersion or 1) + 1
+			characters.PayloadJson = _HttpService:JSONEncode(data)
+		end
+		local committed = self:CommitUnitOfWork(unitOfWork, "RETIREMENT_SNAPSHOT", false)
+		if not committed.ok then
+			return { ok = false, code = committed.code, changed = false }
+		end
+		prepared.changed = committed.mutated
+		return prepared
+	end
+
+	@ExecSpace("ServerOnly")
+	method table RefreshOwner(Entity owner)
+		-- One application transaction normalizes metadata and consumes completed run facts.
+		if not isvalid(owner) then
+			return { ok = false, code = "OWNER_INVALID", changed = false }
+		end
+		local manager = owner:GetComponent("script.PlayerDBManagerComponent")
+		if manager == nil or not manager.LoadComplete or not manager.LoadSucceeded then
+			return { ok = false, code = "LOAD_NOT_READY", changed = false }
+		end
+		if not _CharacterRelationshipCatalogLogic:EnsureLoaded() then
+			return { ok = false, code = "CONTENT_NOT_READY", changed = false }
+		end
+		local characters = owner:GetComponent("script.CharacterDataComponent")
+		local resources = owner:GetComponent("script.PlayerResourceComponent")
+		local pending = owner:GetComponent("script.PendingJobComponent")
+		local runState = owner:GetComponent("script.PlayerRunStateComponent")
+		if characters == nil or resources == nil or pending == nil or runState == nil then
+			return { ok = false, code = "DOMAIN_MISSING", changed = false }
+		end
+		local unitOfWork = _PersistenceUnitOfWorkLogic:Begin(owner, {
+			{ target = characters, domainKey = _PersistenceDomainRegistryLogic.CharactersKey },
+			{ target = resources, domainKey = _PersistenceDomainRegistryLogic.ResourcesKey },
+			{ target = pending, domainKey = _PersistenceDomainRegistryLogic.PendingJobsKey },
+			{ target = runState, domainKey = _PersistenceDomainRegistryLogic.ActiveRunKey }
+		})
+		if not unitOfWork.ok then
+			return { ok = false, code = unitOfWork.code, changed = false }
+		end
+		local data = characters:GetData()
+		local resourceData = resources:GetData()
+		local pendingData = pending:GetData()
+		local runData = runState:GetData()
+		if data == nil or resourceData == nil or pendingData == nil then
+			_PersistenceUnitOfWorkLogic:Rollback(unitOfWork)
+			return { ok = false, code = "LOAD_NOT_READY", changed = false }
+		end
+		local normalized = _CharacterMetaDomainLogic:NormalizeMeta(data, owner.PlayerComponent.ProfileCode)
+		local characterChanged = normalized.changed
+		local resourceChanged = false
+		if resourceData.wallet.appearance_token == nil then
+			resourceData.wallet.appearance_token = 0
+			resourceChanged = true
+		end
+		if _CharacterMetaDomainLogic:CaptureRetirementSnapshots(data, pendingData) then
+			characterChanged = true
+		end
+		local runReportChanged = false
+		local pendingReportChanged = false
+		local manualFacts = _CharacterMetaDomainLogic:BuildManualFacts(runData)
+		if manualFacts ~= nil and data.characterMeta.lastClaimedManualRunId ~= manualFacts.runId then
+			if _CharacterMetaDomainLogic:ProcessExpedition(data, manualFacts) then
+				characterChanged = true
+			end
+			data.characterMeta.lastClaimedManualRunId = manualFacts.runId
+			characterChanged = true
+		end
+		if manualFacts ~= nil and runData ~= nil and runData.run ~= nil and runData.run.resultReport ~= nil then
+			local attached = _DungeonResultReportLogic:AttachBondDialogues(runData.run.resultReport,
+				data.characterMeta, manualFacts.runId)
+			if attached.changed then
+				runReportChanged = true
+			end
+		end
+		for key, job in pairs(pendingData.jobs or {}) do
+			if key ~= "schemaVersion" then
+				local autoFacts = _CharacterMetaDomainLogic:BuildAutoFacts(job)
+				if autoFacts ~= nil and data.characterMeta.lastSettledAutoRunIds[key] ~= autoFacts.runId then
+					if _CharacterMetaDomainLogic:ProcessExpedition(data, autoFacts) then
+						characterChanged = true
+					end
+					data.characterMeta.lastSettledAutoRunIds[key] = autoFacts.runId
+					characterChanged = true
+				end
+				if autoFacts ~= nil and job.result ~= nil and job.result.report ~= nil then
+					local attached = _DungeonResultReportLogic:AttachBondDialogues(job.result.report,
+						data.characterMeta, autoFacts.runId)
+					if attached.changed then
+						pendingReportChanged = true
+					end
+				end
+			end
+		end
+		if _CharacterMetaDomainLogic:ReconcileHallOfFame(data, pendingData) then
+			characterChanged = true
+		end
+		if characterChanged then
+			data.dataVersion = (data.dataVersion or 1) + 1
+			characters.PayloadJson = _HttpService:JSONEncode(data)
+		end
+		if resourceChanged then
+			resourceData.dataVersion = (resourceData.dataVersion or 1) + 1
+			resources.PayloadJson = _HttpService:JSONEncode(resourceData)
+		end
+		if runReportChanged then
+			runData.dataVersion = (runData.dataVersion or 1) + 1
+			runState.PayloadJson = _HttpService:JSONEncode(runData)
+		end
+		if pendingReportChanged then
+			pendingData.dataVersion = (pendingData.dataVersion or 1) + 1
+			pending.PayloadJson = _HttpService:JSONEncode(pendingData)
+		end
+		local committed = self:CommitUnitOfWork(unitOfWork, "CHARACTER_META_REFRESH", false)
+		if not committed.ok then
+			return { ok = false, code = committed.code, changed = false }
+		end
+		return { ok = true, code = "OK", changed = committed.mutated, data = data,
+			pendingData = pendingData, resourceData = resourceData }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildSnapshot(Entity owner)
+		-- Builds snapshot from validated input without changing authority.
+		local refreshed = self:RefreshOwner(owner)
+		if not refreshed.ok then
+			return { ok = false, code = refreshed.code }
+		end
+		local data = refreshed.data
+		local meta = data.characterMeta
+		local inventoryComponent = owner:GetComponent("script.PlayerInventoryComponent")
+		local inventoryData = inventoryComponent ~= nil and inventoryComponent:GetData() or nil
+		local characters = _HttpService:JSONDecode("[]")
+		for _, character in ipairs(data.characters or {}) do
+			table.insert(characters, { characterId = character.characterId, displayName = character.displayName,
+				templateId = character.templateId or "", level = character.level or 1, promotion = character.promotion or 0,
+				ability = character.ability or 0, potential = character.potential or 0, stats = character.stats,
+				uniqueSkillId = character.uniqueSkillId or "", uniqueSkillGrade = character.uniqueSkillGrade or "",
+				uniqueSkillLevel = character.uniqueSkillLevel or 1, growthPolicy = character.growthPolicy,
+				injury = character.injury, personalityTag = character.personalityTag or "", roleTag = character.roleTag or "",
+				appearance = character.appearance,
+				renderAppearance = _AvatarEquipmentAppearanceLogic:Build(character.appearance,
+					character.characterId, inventoryData, character.templateId),
+				career = character.career, favorability = character.favorability,
+				pendingPersonalityChoice = character.pendingPersonalityChoice,
+				runLocked = character.runLockId ~= nil and character.runLockId ~= "" })
+		end
+		local bonds = _HttpService:JSONDecode("[]")
+		for key, bond in pairs(meta.bonds or {}) do
+			if key ~= "schemaVersion" then
+				table.insert(bonds, bond)
+			end
+		end
+		table.sort(bonds, function(a, b) return a.pairKey < b.pairKey end)
+		local hall = _HttpService:JSONDecode("[]")
+		for index = 2, #meta.hallOfFame.order do
+			local entry = meta.hallOfFame.entries[meta.hallOfFame.order[index]]
+			if entry ~= nil then
+				table.insert(hall, entry)
+			end
+		end
+		local instructors = _HttpService:JSONDecode("[]")
+		local scoutJobs = _HttpService:JSONDecode("[]")
+		local scoutSlotCount = 1
+		local serverNowUtcMs = DateTime.UtcNow.Elapsed
+		if refreshed.pendingData.lifecycle ~= nil then
+			local lifecycle = _FacilityLogic:NormalizeState(refreshed.pendingData.lifecycle)
+			local scoutConfig = _FacilityLogic:GetScoutConfig(lifecycle.facilities.scout or 1)
+			if scoutConfig ~= nil then
+				scoutSlotCount = scoutConfig.slots or 1
+			end
+			for instructorId, instructor in pairs(refreshed.pendingData.lifecycle.instructors or {}) do
+				if instructorId ~= "schemaVersion" and instructor.tendencyResolved ~= true
+					and #(instructor.tendencyCandidates or {}) > 1 then
+					table.insert(instructors, { instructorId = instructorId,
+						sourceCharacterId = instructor.sourceCharacterId or "",
+						tendency = instructor.tendency or "", candidates = instructor.tendencyCandidates })
+				end
+			end
+			for jobId, job in pairs(lifecycle.jobs or {}) do
+				if jobId ~= "schemaVersion" and job.kind == "SCOUT"
+					and (job.state == "RUNNING" or job.state == "READY") then
+					table.insert(scoutJobs, { jobId = jobId, slotIndex = job.scoutSlotIndex or 1,
+						state = job.state, startedAtUtcMs = job.startedAtUtcMs or 0,
+						completeAtUtcMs = job.completeAtUtcMs or 0 })
+				end
+			end
+		end
+		table.sort(scoutJobs, function(a, b) return (a.slotIndex or 1) < (b.slotIndex or 1) end)
+		if #bonds == 0 then
+			bonds = nil
+		end
+		if #hall == 0 then
+			hall = nil
+		end
+		if #instructors == 0 then
+			instructors = nil
+		end
+		if #scoutJobs == 0 then
+			scoutJobs = nil
+		end
+		local wingCosmetics = { "NONE" }
+		local wingCosmeticOptions = { { id = "NONE", displayName = _SystemTextCatalogLogic:Get("avatar.none") } }
+		local seenWingCosmetics = { NONE = true }
+		local ownedCosmetics = refreshed.resourceData.convenience ~= nil
+			and refreshed.resourceData.convenience.cosmetics or {}
+		for _, product in ipairs(_SeasonPassEntitlementLogic:GetShopCatalog()) do
+			local cosmeticId = product.cosmeticId or ""
+			if cosmeticId ~= "" and seenWingCosmetics[cosmeticId] ~= true
+				and ownedCosmetics[cosmeticId] == true
+				and _SeasonPassEntitlementLogic:GetWingCosmeticRuid(cosmeticId) ~= "" then
+				seenWingCosmetics[cosmeticId] = true
+				table.insert(wingCosmetics, cosmeticId)
+				table.insert(wingCosmeticOptions, {
+					id = cosmeticId,
+					displayName = product.displayName or cosmeticId
+				})
+			end
+		end
+		local current = _CharacterMetaDomainLogic:CountActiveCharacters(data)
+		local baseCapacity = meta.rosterBaseCapacity
+			or _CharacterGenerationCatalogLogic:GetRosterBaseCapacity()
+		local maxExtraSlots = _CharacterGenerationCatalogLogic:GetRosterMaxExtraSlots()
+		local capacity = baseCapacity + math.max(0, math.min(maxExtraSlots, meta.rosterExtraSlots or 0))
+		return { ok = true, code = "OK", schemaVersion = 1, characterDataVersion = data.dataVersion,
+			characters = characters, bonds = bonds, hall = hall,
+			hallPassiveBp = meta.hallOfFame.passiveBp or 0,
+			lastSpecialBondDialogues = meta.lastSpecialBondDialogues,
+			instructors = instructors, scoutJobs = scoutJobs, scoutSlotCount = scoutSlotCount,
+			serverNowUtcMs = serverNowUtcMs, rosterCurrent = current, rosterCapacity = capacity,
+			appearanceTokens = refreshed.resourceData.wallet.appearance_token or 0,
+			-- Legacy ID array remains during the saved-client migration window.
+			wingCosmetics = wingCosmetics,
+			appearanceOptions = {
+				counts = {
+					HAIR = _CharacterGenerationCatalogLogic:PoolCount("hair"),
+					FACE = _CharacterGenerationCatalogLogic:PoolCount("face"),
+					OUTFIT = _CharacterGenerationCatalogLogic:GetRuleInteger("OUTFIT_VARIANT_COUNT", 1)
+				},
+				wingCosmetics = wingCosmeticOptions
+			},
+			scoutInstantTickets = refreshed.resourceData.wallet.scout_instant_ticket or 0 }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildResponse(string operation, boolean ok, string code, Entity owner, table reveal)
+		-- Builds response from validated input without changing authority.
+		local payload = ""
+		if ok and isvalid(owner) then
+			local snapshot = self:BuildSnapshot(owner)
+			if snapshot.ok then
+				if reveal ~= nil then
+					snapshot.reveal = reveal
+				end
+				payload = _HttpService:JSONEncode(snapshot)
+			else
+				ok = false
+				code = snapshot.code
+			end
+		end
+		return { operation = operation, ok = ok, code = code, payloadJson = payload }
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean CommitCharacters(Entity owner, table data, string reason)
+		-- Executes commit characters and returns a stable operation result.
+		local characters = owner:GetComponent("script.CharacterDataComponent")
+		if characters == nil then
+			return false
+		end
+		local unitOfWork = _PersistenceUnitOfWorkLogic:Begin(owner, {
+			{ target = characters, domainKey = _PersistenceDomainRegistryLogic.CharactersKey }
+		})
+		if not unitOfWork.ok then
+			return false
+		end
+		data.dataVersion = (data.dataVersion or 1) + 1
+		characters.PayloadJson = _HttpService:JSONEncode(data)
+		return self:CommitUnitOfWork(unitOfWork, reason, false).ok
+	end
+
+	@ExecSpace("ServerOnly")
+	method table HandleSnapshot(string userId, string operationId)
+		-- Handles the snapshot event for the owning runtime object.
+		local code = self:ValidateRequest(userId, operationId)
+		local owner = code == "OK" and self:FindOwner(userId) or nil
+		return self:BuildResponse("Snapshot", code == "OK", code, owner, nil)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table HandleRename(string userId, string characterId, string displayName, string operationId)
+		-- Handles the rename event for the owning runtime object.
+		local code = self:ValidateRequest(userId, operationId)
+		local owner = code == "OK" and self:FindOwner(userId) or nil
+		if code == "OK" then
+			local characters = owner:GetComponent("script.CharacterDataComponent")
+			local unitOfWork = _PersistenceUnitOfWorkLogic:Begin(owner, {
+				{ target = characters, domainKey = _PersistenceDomainRegistryLogic.CharactersKey }
+			})
+			if not unitOfWork.ok then
+				code = unitOfWork.code
+			else
+				local data = characters:GetData()
+				_CharacterMetaDomainLogic:NormalizeMeta(data, owner.PlayerComponent.ProfileCode)
+				local character = _CharacterMetaDomainLogic:FindCharacter(data, characterId)
+				if character == nil then
+					code = "CHARACTER_NOT_FOUND"
+				elseif character.runLockId ~= nil and character.runLockId ~= "" then
+					code = "CHARACTER_BUSY"
+				elseif data.characterMeta.appliedOps[operationId] == true then
+					code = "OK"
+				else
+					code = _CharacterMetaDomainLogic:ValidateDisplayName(data, characterId, displayName)
+					if code == "OK" then
+						local trimmed, replaced = string.gsub(displayName, "^%s*(.-)%s*$", "%1")
+						character.displayName = trimmed
+						character.nameSource = "CUSTOM"
+						_CharacterMetaDomainLogic:MarkMetaOperation(data.characterMeta, operationId)
+						data.dataVersion = (data.dataVersion or 1) + 1
+						characters.PayloadJson = _HttpService:JSONEncode(data)
+						local committed = self:CommitUnitOfWork(unitOfWork, "CHARACTER_RENAME", false)
+						if not committed.ok then
+							code = committed.code
+						end
+					end
+				end
+				if code ~= "OK" then
+					_PersistenceUnitOfWorkLogic:Rollback(unitOfWork)
+				end
+			end
+		end
+		return self:BuildResponse("Rename", code == "OK", code, owner, nil)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table HandleCustomize(string userId, string characterId, integer hairIndex, integer faceIndex, integer outfitIndex, string wingCosmeticId, string operationId)
+		-- Handles the customize event for the owning runtime object.
+		local code = self:ValidateRequest(userId, operationId)
+		local owner = code == "OK" and self:FindOwner(userId) or nil
+		if code == "OK" then
+			local characters = owner:GetComponent("script.CharacterDataComponent")
+			local resources = owner:GetComponent("script.PlayerResourceComponent")
+			local unitOfWork = _PersistenceUnitOfWorkLogic:Begin(owner, {
+				{ target = characters, domainKey = _PersistenceDomainRegistryLogic.CharactersKey },
+				{ target = resources, domainKey = _PersistenceDomainRegistryLogic.ResourcesKey }
+			})
+			if not unitOfWork.ok then
+				code = unitOfWork.code
+			else
+				local data = characters:GetData()
+				_CharacterMetaDomainLogic:NormalizeMeta(data, owner.PlayerComponent.ProfileCode)
+				local character = _CharacterMetaDomainLogic:FindCharacter(data, characterId)
+				local hairCount = _CharacterGenerationCatalogLogic:PoolCount("hair")
+				local faceCount = _CharacterGenerationCatalogLogic:PoolCount("face")
+				local outfitCount = _CharacterGenerationCatalogLogic:GetRuleInteger("OUTFIT_VARIANT_COUNT", 1)
+				if character == nil then
+					code = "CHARACTER_NOT_FOUND"
+				elseif character.runLockId ~= nil and character.runLockId ~= "" then
+					code = "CHARACTER_BUSY"
+				elseif data.characterMeta.appliedOps[operationId] == true then
+					code = "OK"
+				elseif hairIndex < 1 or hairIndex > hairCount or faceIndex < 1 or faceIndex > faceCount
+					or outfitIndex < 1 or outfitIndex > outfitCount then
+					code = "APPEARANCE_INVALID"
+				else
+					local normalizedWingId = wingCosmeticId == "NONE" and "" or (wingCosmeticId or "")
+					local wingRuid = normalizedWingId ~= ""
+						and _SeasonPassEntitlementLogic:GetWingCosmeticRuid(normalizedWingId) or ""
+					local resourceData = resources:GetData()
+					if normalizedWingId ~= "" and (wingRuid == "" or resourceData.convenience == nil
+						or resourceData.convenience.cosmetics == nil
+						or resourceData.convenience.cosmetics[normalizedWingId] ~= true) then
+						code = "COSMETIC_NOT_OWNED"
+					else
+						local spent = resources:SpendWalletOnce("appearance:" .. operationId, { appearance_token = 1 })
+						if not spent.ok then
+							code = spent.code
+						else
+							character.appearance = _CharacterMetaDomainLogic:BuildAppearance(
+								owner.PlayerComponent.ProfileCode, characterId, hairIndex, faceIndex, outfitIndex)
+							character.appearance.wingCosmeticId = normalizedWingId
+							character.appearance.capeRuid = wingRuid
+							_CharacterMetaDomainLogic:MarkMetaOperation(data.characterMeta, operationId)
+							data.dataVersion = (data.dataVersion or 1) + 1
+							characters.PayloadJson = _HttpService:JSONEncode(data)
+							local committed = self:CommitUnitOfWork(unitOfWork, "CHARACTER_CUSTOMIZE", true)
+							if not committed.ok then
+								code = committed.code
+							end
+						end
+					end
+				end
+				if code ~= "OK" then
+					_PersistenceUnitOfWorkLogic:Rollback(unitOfWork)
+				end
+			end
+		end
+		return self:BuildResponse("Customize", code == "OK", code, owner, nil)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table HandleInteract(string userId, string characterId, string operationId)
+		-- Handles the interact event for the owning runtime object.
+		local code = self:ValidateRequest(userId, operationId)
+		local owner = code == "OK" and self:FindOwner(userId) or nil
+		if code == "OK" then
+			local characters = owner:GetComponent("script.CharacterDataComponent")
+			local unitOfWork = _PersistenceUnitOfWorkLogic:Begin(owner, {
+				{ target = characters, domainKey = _PersistenceDomainRegistryLogic.CharactersKey }
+			})
+			if not unitOfWork.ok then
+				code = unitOfWork.code
+			else
+				local data = characters:GetData()
+				_CharacterMetaDomainLogic:NormalizeMeta(data, owner.PlayerComponent.ProfileCode)
+				local character = _CharacterMetaDomainLogic:FindCharacter(data, characterId)
+				local now = DateTime.UtcNow.Elapsed
+				if character == nil then
+					code = "CHARACTER_NOT_FOUND"
+				elseif character.runLockId ~= nil and character.runLockId ~= "" then
+					code = "CHARACTER_BUSY"
+				elseif data.characterMeta.appliedOps[operationId] == true then
+					code = "OK"
+				elseif now < (character.favorability.interactionCooldownAtUtcMs or 0) then
+					code = "INTERACTION_COOLDOWN"
+				else
+					_CharacterMetaDomainLogic:ApplyRelationshipGain(character.favorability,
+						_CharacterRelationshipCatalogLogic:GetInteger("INTERACTION_FAVOR_POINTS"),
+						data.characterMeta.hallOfFame.passiveBp or 0)
+					character.favorability.lastInteractionAtUtcMs = now
+					character.favorability.interactionCooldownAtUtcMs = now
+					+ _CharacterRelationshipCatalogLogic:GetInteger("INTERACTION_COOLDOWN_MS")
+					character.favorability.unlockedConversation = math.max(
+						character.favorability.unlockedConversation or 0, character.favorability.level)
+					_CharacterMetaDomainLogic:MarkMetaOperation(data.characterMeta, operationId)
+					data.dataVersion = (data.dataVersion or 1) + 1
+					characters.PayloadJson = _HttpService:JSONEncode(data)
+					local committed = self:CommitUnitOfWork(unitOfWork, "CHARACTER_INTERACTION", false)
+					if not committed.ok then
+						code = committed.code
+					end
+				end
+				if code ~= "OK" then
+					_PersistenceUnitOfWorkLogic:Rollback(unitOfWork)
+				end
+			end
+		end
+		return self:BuildResponse("Interact", code == "OK", code, owner, nil)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table HandleResolvePersonality(string userId, string characterId, boolean applyCandidate, string operationId)
+		-- Handles the resolve personality event for the owning runtime object.
+		local code = self:ValidateRequest(userId, operationId)
+		local owner = code == "OK" and self:FindOwner(userId) or nil
+		if code == "OK" then
+			local characters = owner:GetComponent("script.CharacterDataComponent")
+			local unitOfWork = _PersistenceUnitOfWorkLogic:Begin(owner, {
+				{ target = characters, domainKey = _PersistenceDomainRegistryLogic.CharactersKey }
+			})
+			if not unitOfWork.ok then
+				code = unitOfWork.code
+			else
+				local data = characters:GetData()
+				_CharacterMetaDomainLogic:NormalizeMeta(data, owner.PlayerComponent.ProfileCode)
+				local character = _CharacterMetaDomainLogic:FindCharacter(data, characterId)
+				if character == nil then
+					code = "CHARACTER_NOT_FOUND"
+				else
+					local result = _FacilityLogic:ResolvePersonalityChoice(character, applyCandidate, operationId)
+					code = result.code
+					if result.ok and not result.duplicate then
+						_CharacterMetaDomainLogic:MarkMetaOperation(data.characterMeta, operationId)
+						data.dataVersion = (data.dataVersion or 1) + 1
+						characters.PayloadJson = _HttpService:JSONEncode(data)
+						local committed = self:CommitUnitOfWork(unitOfWork, "PERSONALITY_CHOICE", false)
+						if not committed.ok then
+							code = committed.code
+						end
+					end
+				end
+				if code ~= "OK" then
+					_PersistenceUnitOfWorkLogic:Rollback(unitOfWork)
+				end
+			end
+		end
+		return self:BuildResponse("Personality", code == "OK", code, owner, nil)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table HandleResolveInstructorTendency(string userId, string instructorId, string tendency, string operationId)
+		-- Handles the resolve instructor tendency event for the owning runtime object.
+		local code = self:ValidateRequest(userId, operationId)
+		local owner = code == "OK" and self:FindOwner(userId) or nil
+		if code == "OK" then
+			local pending = owner:GetComponent("script.PendingJobComponent")
+			local unitOfWork = _PersistenceUnitOfWorkLogic:Begin(owner, {
+				{ target = pending, domainKey = _PersistenceDomainRegistryLogic.PendingJobsKey }
+			})
+			if not unitOfWork.ok then
+				code = unitOfWork.code
+			else
+				local data = pending:GetData()
+				if data == nil or data.lifecycle == nil then
+					code = "LOAD_NOT_READY"
+				else
+					local result = _FacilityLogic:ResolveInstructorTendency(data.lifecycle,
+						instructorId, tendency, operationId)
+					code = result.code
+					if result.ok and not result.duplicate then
+						data.lifecycle = result.state
+						data.dataVersion = (data.dataVersion or 1) + 1
+						pending.PayloadJson = _HttpService:JSONEncode(data)
+						local committed = self:CommitUnitOfWork(unitOfWork, "INSTRUCTOR_TENDENCY", false)
+						if not committed.ok then
+							code = committed.code
+						end
+					end
+				end
+				if code ~= "OK" then
+					_PersistenceUnitOfWorkLogic:Rollback(unitOfWork)
+				end
+			end
+		end
+		return self:BuildResponse("InstructorTendency", code == "OK", code, owner, nil)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table HandleInstantScout(string userId, string jobId, string operationId)
+		-- Handles the instant scout event for the owning runtime object.
+		local code = self:ValidateRequest(userId, operationId)
+		local owner = code == "OK" and self:FindOwner(userId) or nil
+		local reveal = nil
+		if code == "OK" then
+			local pending = owner:GetComponent("script.PendingJobComponent")
+			local resources = owner:GetComponent("script.PlayerResourceComponent")
+			local characters = owner:GetComponent("script.CharacterDataComponent")
+			local squads = owner:GetComponent("script.SquadDataComponent")
+			local inventory = owner:GetComponent("script.PlayerInventoryComponent")
+			local unitOfWork = _PersistenceUnitOfWorkLogic:Begin(owner, {
+				{ target = pending, domainKey = _PersistenceDomainRegistryLogic.PendingJobsKey },
+				{ target = characters, domainKey = _PersistenceDomainRegistryLogic.CharactersKey },
+				{ target = squads, domainKey = _PersistenceDomainRegistryLogic.SquadsKey },
+				{ target = inventory, domainKey = _PersistenceDomainRegistryLogic.InventoryKey },
+				{ target = resources, domainKey = _PersistenceDomainRegistryLogic.ResourcesKey }
+			})
+			if not unitOfWork.ok then
+				code = unitOfWork.code
+			else
+				local data = pending:GetData()
+				local job = data ~= nil and data.lifecycle ~= nil and data.lifecycle.jobs[jobId] or nil
+				if job == nil or job.kind ~= "SCOUT" then
+					code = "SCOUT_JOB_NOT_FOUND"
+				elseif job.state == "CLAIMED" then
+					reveal = job.result
+					code = "OK"
+				elseif job.state ~= "RUNNING" and job.state ~= "READY" then
+					code = "SCOUT_JOB_STATE_INVALID"
+				else
+					local capacity = _CharacterMetaDomainLogic:ValidateRosterCapacityData(characters:GetData(), 1)
+					if not capacity.ok then
+						code = capacity.code
+					else
+						if job.state == "RUNNING" then
+							local spent = resources:SpendWalletOnce("scout-instant:" .. operationId,
+								{ scout_instant_ticket = 1 })
+							if not spent.ok then
+								code = spent.code
+							else
+								job.completeAtUtcMs = DateTime.UtcNow.Elapsed
+								job.state = "READY"
+								job.version = (job.version or 1) + 1
+								data.dataVersion = (data.dataVersion or 1) + 1
+								pending.PayloadJson = _HttpService:JSONEncode(data)
+							end
+						end
+						if code == "OK" then
+							local claimed = pending:ClaimLifecycleJob(jobId, "instant-claim:" .. operationId,
+								characters, squads, inventory, resources)
+							if not claimed.ok then
+								code = claimed.code
+							else
+								reveal = claimed.job ~= nil and claimed.job.result or nil
+								local committed = self:CommitUnitOfWork(unitOfWork,
+									"SCOUT_INSTANT_COMPLETE_AND_CLAIM", true)
+								if not committed.ok then
+									code = committed.code
+									reveal = nil
+								end
+							end
+						end
+					end
+				end
+				if code ~= "OK" then
+					_PersistenceUnitOfWorkLogic:Rollback(unitOfWork)
+					reveal = nil
+				end
+			end
+		end
+		if code == "OK" and reveal ~= nil then
+			log("DE-SCOUT INSTANT_CLAIM_OK job=" .. jobId .. " character="
+				.. tostring(reveal.characterId or ""))
+		end
+		return self:BuildResponse("InstantScout", code == "OK", code, owner, reveal)
+	end
+
+end

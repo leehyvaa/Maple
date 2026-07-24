@@ -1,0 +1,199 @@
+@Logic
+script ExpeditionMaintenancePresenterLogic extends Logic
+
+	@ExecSpace("ClientOnly")
+	method Color ResolveColor(string styleId)
+		-- Updates client presentation state for resolve color.
+		local style = _ExpeditionPresentationRuleCatalogLogic:GetColor(styleId)
+		if style == nil then
+			return Color.white
+		end
+		return Color(style.r, style.g, style.b, style.a)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SetSelectionVisual(ButtonComponent button, boolean selected)
+		-- Updates client presentation state for set selection visual.
+		if button == nil or not isvalid(button.Entity) then
+			return
+		end
+		local assetKey = selected and "UI.SELECTION.ACTIVE" or "UI.SELECTION.INACTIVE"
+		button.Entity.SpriteGUIRendererComponent.ImageRUID = DataRef(
+			_PresentationAssetCatalogLogic:GetRuid(assetKey))
+		button.Entity.TextGUIRendererComponent.FontColor = self:ResolveColor(selected
+			and "MAINTENANCE_SELECTED_TEXT" or "MAINTENANCE_AVAILABLE_TEXT")
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ApplyRosterEntries(table entries, table rosterButtons)
+		-- Updates client presentation state for apply roster entries.
+		for index, entry in ipairs(entries or {}) do
+			local entity = rosterButtons ~= nil and rosterButtons[index] or nil
+			if isvalid(entity) then
+				entity.Enable = entry.visible == true
+				if entry.visible == true then
+					entity.TextGUIRendererComponent.Text = entry.text
+					entity.ButtonComponent.Enable = true
+				end
+			end
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ApplySpecialSlotLabels(table labels, table buttons)
+		-- Updates client presentation state for apply special slot labels.
+		for index, button in ipairs(buttons or {}) do
+			button.Entity.TextGUIRendererComponent.Text = labels ~= nil and (labels[index] or "") or ""
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ApplySpecialView(table dto, table view)
+		-- Updates client presentation state for apply special view.
+		if dto == nil or view == nil then
+			return
+		end
+		self:ApplySpecialSlotLabels(dto.raidLabels, view.raidButtons)
+		self:ApplySpecialSlotLabels(dto.championsALabels, view.championsAButtons)
+		self:ApplySpecialSlotLabels(dto.championsBLabels, view.championsBButtons)
+		view.raidFormationText.Text = dto.raidVersionText
+		view.championsAFormationText.Text = dto.championsAVersionText
+		view.championsBFormationText.Text = dto.championsBVersionText
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ApplyGrowthItems(table dto, table view)
+		-- Updates client presentation state for apply growth items.
+		if dto == nil or view == nil then
+			return
+		end
+		if view.inventoryText ~= nil and isvalid(view.inventoryText) and dto.inventoryText ~= nil then
+			view.inventoryText.Text = dto.inventoryText
+		end
+		if view.detailText ~= nil and isvalid(view.detailText) and dto.detailText ~= nil then
+			view.detailText.Text = dto.detailText
+		end
+		if view.skillStoneButton ~= nil and isvalid(view.skillStoneButton) and dto.skillStoneEnabled ~= nil then
+			view.skillStoneButton.Entity.Enable = dto.skillStoneEnabled
+			view.skillStoneButton.Entity.TextGUIRendererComponent.Text = dto.skillStoneText or ""
+		end
+		if view.fragmentButton ~= nil and isvalid(view.fragmentButton) and dto.fragmentEnabled ~= nil then
+			view.fragmentButton.Entity.Enable = dto.fragmentEnabled
+			view.fragmentButton.Entity.TextGUIRendererComponent.Text = dto.fragmentText or ""
+		end
+		if view.engravingButton ~= nil and isvalid(view.engravingButton) and dto.engravingEnabled ~= nil then
+			view.engravingButton.Entity.Enable = dto.engravingEnabled
+			view.engravingButton.Entity.TextGUIRendererComponent.Text = dto.engravingText or ""
+		end
+		if view.awakeningButton ~= nil and isvalid(view.awakeningButton) and dto.awakeningEnabled ~= nil then
+			view.awakeningButton.Entity.Enable = dto.awakeningEnabled
+			view.awakeningButton.Entity.TextGUIRendererComponent.Text = dto.awakeningText or ""
+		end
+		if view.remedyButton ~= nil and isvalid(view.remedyButton) and dto.remedyEnabled ~= nil then
+			view.remedyButton.Entity.Enable = dto.remedyEnabled
+			view.remedyButton.Entity.TextGUIRendererComponent.Text = dto.remedyText or ""
+		end
+		if view.slotButtons == nil or dto.slots == nil then
+			return
+		end
+		for i, button in ipairs(view.slotButtons) do
+			local slot = dto.slots[i]
+			if not isvalid(button) then
+				continue
+			end
+			if slot == nil then
+				button.Entity.Enable = false
+				button.Entity.TextGUIRendererComponent.Text = ""
+			else
+				button.Entity.Enable = true
+				local label = slot.name .. "\n×" .. tostring(slot.count)
+				if not slot.usable then
+					label = label .. "\n-"
+				end
+				button.Entity.TextGUIRendererComponent.Text = label
+			end
+		end
+		local selectedIndex = view.selectedSlotIndex or dto.selectedSlotIndex or 1
+		local selected = dto.slots[selectedIndex]
+		if view.useDetailText ~= nil and isvalid(view.useDetailText) then
+			view.useDetailText.Text = selected ~= nil and (selected.detail or selected.disabledReason or "")
+				or (_PresentationCopyCatalogLogic:Text("ui.maintenance.070")
+					.. _PresentationCopyCatalogLogic:Text("ui.maintenance.086"))
+		end
+		if view.useActionButton ~= nil and isvalid(view.useActionButton) then
+			view.useActionButton.Entity.Enable = selected ~= nil and selected.usable == true
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ApplyMain(table dto, table view)
+		-- Updates client presentation state for apply main.
+		if dto == nil or view == nil then
+			return
+		end
+		view.guardianAvatar.Enable = false
+		view.mageAvatar.Enable = false
+		view.scoutAvatar.Enable = false
+		if dto.previousText ~= nil then
+			view.guardianButton.Entity.TextGUIRendererComponent.Text = dto.previousText
+		end
+		if dto.currentText ~= nil then
+			view.scoutButton.Entity.TextGUIRendererComponent.Text = dto.currentText
+		end
+		if dto.nextText ~= nil then
+			view.mageButton.Entity.TextGUIRendererComponent.Text = dto.nextText
+		end
+		view.characterNameText.Text = dto.characterName
+		view.characterStatsText.Text = dto.characterStats
+		view.characterStatusText.Text = dto.characterStatus
+		view.equipmentText.Text = dto.equipment
+		if dto.itemInfo ~= nil then
+			view.itemInfoText.Text = dto.itemInfo
+		end
+		view.weaponButton.Entity.TextGUIRendererComponent.Text = dto.itemButtons.WEAPON
+		view.armorButton.Entity.TextGUIRendererComponent.Text = dto.itemButtons.ARMOR
+		view.accessoryButton.Entity.TextGUIRendererComponent.Text = dto.itemButtons.ACCESSORY
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ApplyGrowth(table dto, table view)
+		-- Updates client presentation state for apply growth.
+		if dto == nil or view == nil then
+			return
+		end
+		view.growthTabButton.Entity.TextGUIRendererComponent.Text = dto.growthTabText
+		if dto.previousText ~= nil then
+			view.guardianButton.Entity.TextGUIRendererComponent.Text = dto.previousText
+		end
+		if dto.currentText ~= nil then
+			view.scoutButton.Entity.TextGUIRendererComponent.Text = dto.currentText
+		end
+		if dto.nextText ~= nil then
+			view.mageButton.Entity.TextGUIRendererComponent.Text = dto.nextText
+		end
+		view.growthPolicyButton.Entity.TextGUIRendererComponent.Text = dto.growthPolicyText
+		view.growthPolicyButton.Entity.Enable = dto.growthPolicyEnabled
+		view.presetPanel.Enable = not dto.customOpen
+		view.customBackButton.Entity.Enable = dto.customOpen
+		for key, button in pairs(view.presetButtons or {}) do
+			self:SetSelectionVisual(button, dto.presetActive[key] == true)
+		end
+		view.growthText.Text = dto.growthText
+		view.customSaveButton.Entity.TextGUIRendererComponent.Text = dto.customSaveText
+		view.customSaveButton.Entity.Enable = true
+		view.customSaveButton.Enable = dto.customSaveButtonEnabled
+		for key, button in pairs(view.statButtons or {}) do
+			local entry = dto.statEntries[key]
+			if entry ~= nil then
+				button.Entity.Enable = entry.visible
+				button.Entity.TextGUIRendererComponent.Text = entry.text
+				self:SetSelectionVisual(button, entry.selected)
+				button.Enable = entry.buttonEnabled
+			end
+		end
+		view.boosterButton.Entity.TextGUIRendererComponent.Text = dto.boosterText
+		view.boosterButton.Entity.Enable = dto.boosterEnabled
+		view.probabilityText.Text = dto.probabilityText
+	end
+
+end

@@ -1,0 +1,421 @@
+@Logic
+script PersistenceIterativePackedCodecLogic extends Logic
+
+	property string CharactersCodecId = "CHARACTERS_PACKED_3"
+
+	property integer MaximumDepth = 80
+
+	property integer MaximumNodes = 200000
+
+	@ExecSpace("ServerOnly")
+	method string ChooseEmptySentinel(string raw)
+		-- Performs choose empty sentinel within the script's declared authority.
+		for index = 1, 999 do
+			local candidate = "__DE_CODEC_EMPTY_" .. tostring(index) .. "__"
+			if string.find(raw or "", candidate, 1, true) == nil then
+				return candidate
+			end
+		end
+		return ""
+	end
+
+	@ExecSpace("ServerOnly")
+	method string EncodeJsonString(string value)
+		-- Builds json string from validated input without changing authority.
+		local wrapped = _HttpService:JSONEncode({ value })
+		if wrapped == nil or string.len(wrapped) < 2 then
+			return ""
+		end
+		return string.sub(wrapped, 2, string.len(wrapped) - 1)
+	end
+
+	@ExecSpace("ServerOnly")
+	method string ProtectEmptyContainers(string raw, string sentinel, table collisionStrings)
+		-- Performs protect empty containers within the script's declared authority.
+		if raw == nil or raw == "" or sentinel == "" then
+			return ""
+		end
+		local protected = raw
+		local replacements = {}
+		for index, value in ipairs(collisionStrings or {}) do
+			local encodedOriginal = self:EncodeJsonString(value)
+			local encodedToken = self:EncodeJsonString(sentinel .. "S" .. tostring(index))
+			if encodedOriginal == "" or encodedToken == "" then
+				return ""
+			end
+			protected = self:ReplacePlainAll(protected, encodedOriginal, encodedToken)
+			replacements[index] = { token = encodedToken, original = encodedOriginal }
+		end
+		local arrayProtected, arrayCount = string.gsub(protected, "%[%s*%]",
+			"[\"" .. sentinel .. "A\"]")
+		if arrayCount >= 0 then
+			protected = arrayProtected
+		end
+		local objectProtected, objectCount = string.gsub(protected, "%{%s*%}",
+			"{\"" .. sentinel .. "O\":true}")
+		if objectCount >= 0 then
+			protected = objectProtected
+		end
+		for _, replacement in ipairs(replacements) do
+			protected = self:ReplacePlainAll(protected, replacement.token, replacement.original)
+		end
+		return protected
+	end
+
+	@ExecSpace("ServerOnly")
+	method string ReplacePlainAll(string source, string target, string replacement)
+		-- Performs replace plain all within the script's declared authority.
+		if source == nil or target == nil or target == "" then
+			return source or ""
+		end
+		local output = {}
+		local outputCount = 0
+		local cursor = 1
+		while true do
+			local startIndex, endIndex = string.find(source, target, cursor, true)
+			if startIndex == nil then
+				outputCount += 1
+				output[outputCount] = string.sub(source, cursor)
+				break
+			end
+			outputCount += 1
+			output[outputCount] = string.sub(source, cursor, startIndex - 1)
+			outputCount += 1
+			output[outputCount] = replacement
+			cursor = endIndex + 1
+		end
+		return table.concat(output)
+	end
+
+	@ExecSpace("ServerOnly")
+	method string RestoreEmptyContainers(string raw, string sentinel)
+		-- Performs restore empty containers within the script's declared authority.
+		local restored = self:ReplacePlainAll(raw, "[\"" .. sentinel .. "A\"]", "[]")
+		return self:ReplacePlainAll(restored, "{\"" .. sentinel .. "O\":true}", "{}")
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean IsInteger(any value)
+		-- Returns whether the current state satisfies the integer condition.
+		return type(value) == "number" and value == value and value == math.floor(value)
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean ValidateDictionary(table dictionary)
+		-- Validates dictionary before dependent work continues.
+		if type(dictionary) ~= "table" then
+			return false
+		end
+		local count = 0
+		local maximum = 0
+		local seen = {}
+		for key, value in pairs(dictionary) do
+			if type(key) ~= "number" or key < 1 or key ~= math.floor(key)
+				or type(value) ~= "string" or seen[value] == true then
+				return false
+			end
+			count += 1
+			maximum = math.max(maximum, key)
+			seen[value] = true
+		end
+		if count == 0 then
+			return false
+		end
+		return count == maximum
+	end
+
+	@ExecSpace("ServerOnly")
+	method table EncodePayload(string raw, table descriptor)
+		-- Builds payload from validated input without changing authority.
+		if raw == nil or raw == "" or descriptor == nil or descriptor.codecId ~= self.CharactersCodecId then
+			return { ok = false, code = "PERSIST_CODEC_INPUT", storedJson = "" }
+		end
+		local aliases = _PersistenceCodecAliasCatalogLogic:GetAliases(descriptor.codecId)
+		local aliasFingerprint = _PersistenceCodecAliasCatalogLogic:GetFingerprint(descriptor.codecId)
+		if aliases == nil or aliasFingerprint < 1 then
+			return { ok = false, code = "PERSIST_CODEC_ALIAS_CATALOG", storedJson = "" }
+		end
+		local keyIndexes = {}
+		for index = 1, #aliases do
+			keyIndexes[aliases[index].propertyName] = index
+		end
+		local emptySentinel = self:ChooseEmptySentinel(raw)
+		local data = _HttpService:JSONDecode(raw)
+		if type(data) ~= "table" or not self:IsInteger(data.schemaVersion)
+			or data.schemaVersion < 1 or data.schemaVersion > descriptor.schemaVersion
+			or data.storageCodec ~= nil then
+			return { ok = false, code = "PERSIST_CODEC_SCHEMA", storedJson = "" }
+		end
+		
+		local stringCounts = {}
+		local stringOrder = {}
+		local collisionStrings = {}
+		local collisionSeen = {}
+		local countStack = { { value = data, depth = 0 } }
+		local countNodes = 0
+		while #countStack > 0 do
+			local frame = countStack[#countStack]
+			countStack[#countStack] = nil
+			local value = frame.value
+			countNodes += 1
+			if frame.depth > self.MaximumDepth or countNodes > self.MaximumNodes then
+				return { ok = false, code = "PERSIST_CODEC_BOUNDS", storedJson = "" }
+			end
+			if type(value) == "string" then
+				if stringCounts[value] == nil then
+					table.insert(stringOrder, value)
+					stringCounts[value] = 0
+				end
+				stringCounts[value] += 1
+				if collisionSeen[value] ~= true
+					and (string.find(value, "%[%s*%]") ~= nil
+						or string.find(value, "%{%s*%}") ~= nil) then
+					collisionSeen[value] = true
+					collisionStrings[#collisionStrings + 1] = value
+				end
+			elseif type(value) == "table" then
+				local entryCount = 0
+				local maximumIndex = 0
+				local arrayShape = true
+				for key, _ in pairs(value) do
+					entryCount += 1
+					if type(key) ~= "number" or key < 1 or key ~= math.floor(key) then
+						arrayShape = false
+					else
+						maximumIndex = math.max(maximumIndex, key)
+					end
+				end
+				if arrayShape and entryCount > 0 and entryCount ~= maximumIndex then
+					return { ok = false, code = "PERSIST_CODEC_ARRAY_SHAPE", storedJson = "" }
+				end
+				if entryCount == 0 then
+					-- The lexical protection pass preserves whether this was [] or {}.
+				elseif arrayShape then
+					for index = entryCount, 1, -1 do
+						countStack[#countStack + 1] = { value = value[index], depth = frame.depth + 1 }
+					end
+				else
+					for key, child in pairs(value) do
+						if type(key) ~= "string" then
+							return { ok = false, code = "PERSIST_CODEC_OBJECT_KEY", storedJson = "" }
+						end
+						countStack[#countStack + 1] = { value = child, depth = frame.depth + 1 }
+					end
+				end
+			end
+		end
+		local protectedRaw = self:ProtectEmptyContainers(raw, emptySentinel, collisionStrings)
+		if emptySentinel == "" or protectedRaw == "" then
+			return { ok = false, code = "PERSIST_CODEC_EMPTY_SHAPE", storedJson = "" }
+		end
+		data = _HttpService:JSONDecode(protectedRaw)
+		if type(data) ~= "table" or data.schemaVersion == nil then
+			return { ok = false, code = "PERSIST_CODEC_EMPTY_SHAPE", storedJson = "" }
+		end
+		
+		-- A reserved entry keeps the dictionary JSON-encodable even when the payload
+		-- has no repeated strings; MSW cannot infer a standalone empty table shape.
+		local stringDictionary = { emptySentinel .. "R" }
+		local stringIndexes = {}
+		for _, value in ipairs(stringOrder) do
+			local count = stringCounts[value]
+			-- Escaping only makes a JSON string longer, so this inexpensive lower-bound
+			-- estimate never admits a dictionary entry that loses space.
+			local encodedBytes = string.len(value) + 2
+			local nextIndex = #stringDictionary + 1
+			local referenceBytes = string.len(tostring(nextIndex)) + 1
+			local benefit = count * (encodedBytes - referenceBytes)
+				- (encodedBytes + 1)
+			if count > 1 and benefit > 0 then
+				table.insert(stringDictionary, value)
+				stringIndexes[value] = #stringDictionary
+			end
+		end
+		
+		local holder = {}
+		local packStack = { { value = data, parent = holder, key = "root", depth = 0 } }
+		local packNodes = 0
+		while #packStack > 0 do
+			local frame = packStack[#packStack]
+			packStack[#packStack] = nil
+			local value = frame.value
+			packNodes += 1
+			if frame.depth > self.MaximumDepth or packNodes > self.MaximumNodes then
+				return { ok = false, code = "PERSIST_CODEC_BOUNDS", storedJson = "" }
+			end
+			if type(value) == "string" then
+				local stringIndex = stringIndexes[value]
+				frame.parent[frame.key] = stringIndex ~= nil and -stringIndex or value
+			elseif type(value) == "number" and value < 0 then
+				frame.parent[frame.key] = { -2, value }
+			elseif type(value) ~= "table" then
+				frame.parent[frame.key] = value
+			else
+				local entryCount = 0
+				local maximumIndex = 0
+				local arrayShape = true
+				for key, _ in pairs(value) do
+					entryCount += 1
+					if type(key) ~= "number" or key < 1 or key ~= math.floor(key) then
+						arrayShape = false
+					else
+						maximumIndex = math.max(maximumIndex, key)
+					end
+				end
+				if arrayShape and entryCount > 0 and entryCount ~= maximumIndex then
+					return { ok = false, code = "PERSIST_CODEC_ARRAY_SHAPE", storedJson = "" }
+				end
+				local emptyArrayMarker = arrayShape and entryCount == 1
+					and value[1] == emptySentinel .. "A"
+				local emptyObjectMarker = not arrayShape and entryCount == 1
+					and value[emptySentinel .. "O"] == true
+				if emptyArrayMarker then
+					frame.parent[frame.key] = { -1 }
+				elseif emptyObjectMarker then
+					frame.parent[frame.key] = { 0 }
+				elseif entryCount == 0 then
+					return { ok = false, code = "PERSIST_CODEC_EMPTY_SHAPE", storedJson = "" }
+				elseif arrayShape then
+					local packedArray = { -1 }
+					frame.parent[frame.key] = packedArray
+					for index = 1, entryCount do
+						packedArray[index + 1] = false
+					end
+					for index = entryCount, 1, -1 do
+						packStack[#packStack + 1] = { value = value[index], parent = packedArray,
+							key = index + 1, depth = frame.depth + 1 }
+					end
+				else
+					local packedObject = {}
+					frame.parent[frame.key] = packedObject
+					for propertyName, child in pairs(value) do
+						if type(propertyName) ~= "string" then
+							return { ok = false, code = "PERSIST_CODEC_OBJECT_KEY", storedJson = "" }
+						end
+						local valueIndex = #packedObject + 2
+						packedObject[valueIndex - 1] = keyIndexes[propertyName] or propertyName
+						packedObject[valueIndex] = false
+						packStack[#packStack + 1] = { value = child, parent = packedObject,
+							key = valueIndex, depth = frame.depth + 1 }
+					end
+				end
+			end
+		end
+		local storedJson = _HttpService:JSONEncode({
+			schemaVersion = data.schemaVersion,
+			storageCodec = descriptor.codecId,
+			aliasFingerprint = aliasFingerprint,
+			stringDictionary = stringDictionary,
+			payload = holder.root
+		})
+		return { ok = true, code = "OK", storedJson = storedJson,
+			logicalBytes = string.len(raw), storedBytes = string.len(storedJson) }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table DecodePayload(string raw, table descriptor)
+		-- Builds payload from validated input without changing authority.
+		if raw == nil or raw == "" or descriptor == nil or descriptor.codecId ~= self.CharactersCodecId then
+			return { ok = false, code = "PERSIST_CODEC_INPUT", logicalJson = "", needsRewrite = false }
+		end
+		local wrapper = _HttpService:JSONDecode(raw)
+		local aliases = _PersistenceCodecAliasCatalogLogic:GetAliases(descriptor.codecId)
+		local aliasFingerprint = _PersistenceCodecAliasCatalogLogic:GetFingerprint(descriptor.codecId)
+		if type(wrapper) ~= "table" or wrapper.storageCodec ~= descriptor.codecId
+			or not self:IsInteger(wrapper.schemaVersion) or wrapper.schemaVersion < 1
+			or wrapper.schemaVersion > descriptor.schemaVersion
+			or not self:IsInteger(wrapper.aliasFingerprint) or wrapper.aliasFingerprint ~= aliasFingerprint
+			or aliases == nil or not self:ValidateDictionary(wrapper.stringDictionary)
+			or type(wrapper.payload) ~= "table" then
+			return { ok = false, code = "PERSIST_CODEC_WRAPPER", logicalJson = "", needsRewrite = false }
+		end
+		
+		local emptySentinel = self:ChooseEmptySentinel(raw)
+		if emptySentinel == "" then
+			return { ok = false, code = "PERSIST_CODEC_EMPTY_SHAPE", logicalJson = "", needsRewrite = false }
+		end
+		local holder = {}
+		local stack = { { value = wrapper.payload, parent = holder, key = "root", depth = 0 } }
+		local nodes = 0
+		while #stack > 0 do
+			local frame = stack[#stack]
+			stack[#stack] = nil
+			local value = frame.value
+			nodes += 1
+			if frame.depth > self.MaximumDepth or nodes > self.MaximumNodes then
+				return { ok = false, code = "PERSIST_CODEC_BOUNDS", logicalJson = "", needsRewrite = false }
+			end
+			if type(value) == "number" and value < 0 then
+				local stringIndex = -value
+				if stringIndex ~= math.floor(stringIndex) or stringIndex < 1
+					or wrapper.stringDictionary[stringIndex] == nil then
+					return { ok = false, code = "PERSIST_CODEC_STRING_TOKEN", logicalJson = "", needsRewrite = false }
+				end
+				frame.parent[frame.key] = wrapper.stringDictionary[stringIndex]
+			elseif type(value) ~= "table" then
+				frame.parent[frame.key] = value
+			else
+				local tableCount = 0
+				local maximumIndex = 0
+				for key, _ in pairs(value) do
+					if type(key) ~= "number" or key < 1 or key ~= math.floor(key) then
+						return { ok = false, code = "PERSIST_CODEC_NODE_SHAPE", logicalJson = "", needsRewrite = false }
+					end
+					tableCount += 1
+					maximumIndex = math.max(maximumIndex, key)
+				end
+				if tableCount == 0 or tableCount ~= maximumIndex then
+					return { ok = false, code = "PERSIST_CODEC_NODE_SHAPE", logicalJson = "", needsRewrite = false }
+				end
+				if tableCount == 1 and value[1] == 0 then
+					frame.parent[frame.key] = { [emptySentinel .. "O"] = true }
+				elseif value[1] == -1 then
+					local arrayResult = tableCount == 1 and { emptySentinel .. "A" } or {}
+					frame.parent[frame.key] = arrayResult
+					for index = tableCount, 2, -1 do
+						stack[#stack + 1] = { value = value[index], parent = arrayResult,
+							key = index - 1, depth = frame.depth + 1 }
+					end
+				elseif value[1] == -2 then
+					if tableCount ~= 2 or type(value[2]) ~= "number" or value[2] >= 0 then
+						return { ok = false, code = "PERSIST_CODEC_NUMBER_TOKEN", logicalJson = "", needsRewrite = false }
+					end
+					frame.parent[frame.key] = value[2]
+				else
+					if tableCount % 2 ~= 0 then
+						return { ok = false, code = "PERSIST_CODEC_OBJECT_SHAPE", logicalJson = "", needsRewrite = false }
+					end
+					local objectResult = {}
+					local seenProperties = {}
+					frame.parent[frame.key] = objectResult
+					for index = tableCount - 1, 1, -2 do
+						local token = value[index]
+						local propertyName = nil
+						if type(token) == "number" and token > 0 and token == math.floor(token) then
+							propertyName = aliases[token] ~= nil and aliases[token].propertyName or nil
+						elseif type(token) == "string" then
+							propertyName = token
+						end
+						if propertyName == nil or seenProperties[propertyName] == true then
+							return { ok = false, code = "PERSIST_CODEC_KEY_TOKEN", logicalJson = "", needsRewrite = false }
+						end
+						seenProperties[propertyName] = true
+						stack[#stack + 1] = { value = value[index + 1], parent = objectResult,
+							key = propertyName, depth = frame.depth + 1 }
+					end
+				end
+			end
+		end
+		local data = holder.root
+		if type(data) ~= "table" or data.schemaVersion ~= wrapper.schemaVersion then
+			return { ok = false, code = "PERSIST_CODEC_SCHEMA", logicalJson = "", needsRewrite = false }
+		end
+		local logicalJson = self:RestoreEmptyContainers(_HttpService:JSONEncode(data), emptySentinel)
+		if string.find(logicalJson, emptySentinel, 1, true) ~= nil then
+			return { ok = false, code = "PERSIST_CODEC_EMPTY_SHAPE", logicalJson = "", needsRewrite = false }
+		end
+		return { ok = true, code = "OK", logicalJson = logicalJson, needsRewrite = false,
+			storedBytes = string.len(raw), logicalBytes = string.len(logicalJson) }
+	end
+
+end

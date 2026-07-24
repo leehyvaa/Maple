@@ -1,0 +1,534 @@
+@Logic
+script ManualExplorationMapViewPolicyLogic extends Logic
+
+	property string RivalPresentationRunId = ""
+
+	property table RivalPresentationCache = nil
+
+	@ExecSpace("ClientOnly")
+	method table BuildLocalRivalPresentation(string runId, string partyId, string sourceKind)
+		-- Generates and caches cosmetic-only rival identity locally for the lifetime of one dungeon run.
+		local sessionId = runId or ""
+		if self.RivalPresentationCache == nil or self.RivalPresentationRunId ~= sessionId then
+			self.RivalPresentationRunId = sessionId
+			self.RivalPresentationCache = {}
+			log("DE-OPT RIVAL_PRESENTATION_SESSION_RESET run=" .. sessionId)
+		end
+		local cacheKey = tostring(partyId or "") .. ":" .. tostring(sourceKind or "GENERATED")
+		local cached = self.RivalPresentationCache[cacheKey]
+		if cached ~= nil then
+			return cached
+		end
+		local seedText = sessionId .. ":" .. cacheKey
+		local hash = 17
+		for index = 1, string.len(seedText) do
+			hash = (hash * 131 + string.byte(seedText, index)) % 2147483647
+		end
+		local prefix = sourceKind == "USER_SNAPSHOT"
+			and _PresentationCopyCatalogLogic:Text("ui.manual.050")
+			or _PresentationCopyCatalogLogic:Text("ui.manual.051")
+		cached = {
+			displayName = prefix .. " " .. tostring((hash % 100) + 1),
+			appearance = { hairIndex = (hash % 100) + 1,
+				faceIndex = (math.floor(hash / 101) % 100) + 1,
+				outfitIndex = (math.floor(hash / 10007) % 100) + 1,
+				accessoryIndex = (math.floor(hash / 1000003) % 100) + 1 }
+		}
+		self.RivalPresentationCache[cacheKey] = cached
+		return cached
+	end
+
+	@ExecSpace("ClientOnly")
+	method table BuildTheme(string dungeonId)
+		-- Builds theme from validated input without changing authority.
+		local theme = _ManualExplorationPresentationCatalogLogic:GetThemeForDungeon(dungeonId)
+		if theme == nil then
+			return nil
+		end
+		return { mapColor = Color(theme.map.r, theme.map.g, theme.map.b, theme.map.a),
+			badgeColor = Color(theme.badge.r, theme.badge.g, theme.badge.b, theme.badge.a),
+			sceneColor = Color(theme.scene.r, theme.scene.g, theme.scene.b, theme.scene.a),
+			label = _PresentationCopyCatalogLogic:Text(theme.labelKey) }
+	end
+
+	@ExecSpace("ClientOnly")
+	method string GetCanonicalNodeType(table manual, string nodeId)
+		-- Returns canonical node type for the current caller.
+		local layout = manual ~= nil and manual.graph ~= nil and manual.graph.nodeLayout or nil
+		local node = layout ~= nil and layout[nodeId] or nil
+		return node ~= nil and (node.nodeType or "UNKNOWN") or "UNKNOWN"
+	end
+
+	@ExecSpace("ClientOnly")
+	method table GetPresentationNodes(table manual)
+		-- Returns presentation nodes for the current caller.
+		return manual ~= nil and manual.graph ~= nil and (manual.graph.presentationNodes or {}) or {}
+	end
+
+	@ExecSpace("ClientOnly")
+	method table GetPresentationEdges(table manual)
+		-- Returns presentation edges for the current caller.
+		return manual ~= nil and manual.graph ~= nil and (manual.graph.presentationEdges or {}) or {}
+	end
+
+	@ExecSpace("ClientOnly")
+	method table GetEdgePairs(table manual)
+		-- Projects the legacy ordered pair contract from the server-authored presentation graph.
+		local result = {}
+		for _, edge in ipairs(self:GetPresentationEdges(manual)) do
+			table.insert(result, { edge.fromNodeId, edge.toNodeId })
+		end
+		return result
+	end
+
+	@ExecSpace("ClientOnly")
+	method string GetNodePresentationKey(table manual, string nodeId)
+		-- Returns node presentation key for the current caller.
+		for _, presentation in ipairs(self:GetPresentationNodes(manual)) do
+			if presentation.nodeId == nodeId then
+				return presentation.presentationKey or nodeId
+			end
+		end
+		return nodeId
+	end
+
+	@ExecSpace("ClientOnly")
+	method table GetPlayerParty(table manual)
+		-- Returns player party for the current caller.
+		if manual == nil or manual.parties == nil then
+			return nil
+		end
+		return manual.parties[manual.playerPartyId]
+	end
+
+	@ExecSpace("ClientOnly")
+	method Vector2 GetNodePosition(table manual, string nodeId)
+		-- Returns node position for the current caller.
+		local layout = manual ~= nil and manual.graph ~= nil and manual.graph.nodeLayout or nil
+		local node = layout ~= nil and layout[nodeId] or nil
+		return node ~= nil and Vector2(node.x or 0, node.y or 0) or Vector2(0, 0)
+	end
+
+	@ExecSpace("ClientOnly")
+	method Vector2 GetRivalMarkerPosition(table manual, string partyId, string nodeId)
+		-- Returns rival marker position for the current caller.
+		local offset = _ManualExplorationPresentationCatalogLogic:GetLayoutItem("RIVAL_MARKER", partyId)
+		local offsetPosition = offset ~= nil and Vector2(offset.x, offset.y) or Vector2(0, 0)
+		return self:GetNodePosition(manual, nodeId) + offsetPosition
+	end
+
+	@ExecSpace("ClientOnly")
+	method table CaptureRivalNodes(table manual)
+		-- Evaluates capture rival nodes without presentation side effects.
+		local result = {}
+		if manual == nil or manual.parties == nil then
+			return result
+		end
+		for index = 2, 8 do
+			local partyId = "P" .. string.format("%02d", index)
+			local rival = manual.parties[partyId]
+			if rival ~= nil then
+				result[partyId] = rival.nodeId
+			end
+		end
+		return result
+	end
+
+	@ExecSpace("ClientOnly")
+	method string NodeTypeLabel(string nodeType)
+		-- Evaluates node type label without presentation side effects.
+		local labels = { START = _PresentationCopyCatalogLogic:Text("ui.manual.072"),
+			MONSTER = _PresentationCopyCatalogLogic:Text("ui.manual.073"),
+			FARMING = _PresentationCopyCatalogLogic:Text("ui.manual.074"),
+			TRAP = _PresentationCopyCatalogLogic:Text("ui.manual.075"),
+			REST = _PresentationCopyCatalogLogic:Text("ui.manual.076"),
+				EVENT = _PresentationCopyCatalogLogic:Text("ui.manual.077"),
+				PORT = _PresentationCopyCatalogLogic:Text("ui.manual.078"),
+				ELITE = _PresentationCopyCatalogLogic:Text("ui.manual.079"),
+			BOSS_GATE = _PresentationCopyCatalogLogic:Text("ui.manual.080"),
+				BOSS = _PresentationCopyCatalogLogic:Text("ui.manual.081"),
+				UNKNOWN = _PresentationCopyCatalogLogic:Text("ui.manual.082") }
+		return labels[nodeType] or _PresentationCopyCatalogLogic:Text("ui.manual.082")
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean IsCurrentNodeConsumed(table manual)
+		-- Returns whether the current state satisfies the current node consumed condition.
+		local party = self:GetPlayerParty(manual)
+		if party == nil or manual.nodeStates == nil then
+			return false
+		end
+		local state = manual.nodeStates[party.nodeId]
+		return state ~= nil and state.consumed == true
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean IsCurrentEventPending(table manual)
+		-- Returns whether the current state satisfies the current event pending condition.
+		local party = self:GetPlayerParty(manual)
+		return party ~= nil and party.pendingActivity ~= nil and party.pendingActivity.kind == "EVENT"
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean IsProjectedEdgeClosed(table manual, string fromNodeId, string toNodeId)
+		-- Returns whether the current state satisfies the projected edge closed condition.
+		local closedEdges = manual ~= nil and manual.environment ~= nil and manual.environment.closedEdges or nil
+		for _, edge in ipairs(manual ~= nil and manual.graph ~= nil and (manual.graph.edgeOrder or {}) or {}) do
+			if (edge.fromNodeId == fromNodeId and edge.toNodeId == toNodeId)
+				or (edge.fromNodeId == toNodeId and edge.toNodeId == fromNodeId) then
+				local edgeId = edge.edgeId
+				local overrides = manual ~= nil and manual.environment ~= nil
+					and manual.environment.earthquakeState ~= nil
+					and manual.environment.earthquakeState.overrides or nil
+				if overrides ~= nil and overrides[edgeId] ~= nil then
+					return overrides[edgeId] == true
+				end
+				return closedEdges ~= nil and closedEdges[edgeId] == true
+			end
+		end
+		return true
+	end
+
+	@ExecSpace("ClientOnly")
+	method table GetMoves(table manual, string nodeId)
+		-- Returns moves for the current caller.
+		local result = {}
+		local source = manual ~= nil and manual.graph ~= nil and manual.graph.adjacency ~= nil
+			and (manual.graph.adjacency[nodeId] or {}) or {}
+		for _, targetNodeId in ipairs(source) do
+			if not self:IsProjectedEdgeClosed(manual, nodeId, targetNodeId) then
+				table.insert(result, targetNodeId)
+			end
+		end
+		return result
+	end
+
+	@ExecSpace("ClientOnly")
+	method table BuildHeader(table run, table manual, string selectedDungeonName)
+		-- Builds header from validated input without changing authority.
+		local party = self:GetPlayerParty(manual)
+		if party == nil then
+			return nil
+		end
+		local dungeonName = run ~= nil and (run.dungeonName or selectedDungeonName) or selectedDungeonName
+		local currentNodeType = self:GetCanonicalNodeType(manual, party.nodeId)
+		local remainingTurns = math.max(0, (manual.environment.collapseTurn or 0) - manual.turn)
+		-- ProjectClientEnvironment always supplies portOpenTurn and the canonical closure state flags.
+		local portRemaining = math.max(0, (manual.environment.portOpenTurn or 0) - manual.turn)
+		local closureLabel = manual.environment.unstable == true and _PresentationCopyCatalogLogic:Text("ui.manual.033")
+			or (manual.environment.closureWarning == true and _PresentationCopyCatalogLogic:Text("ui.manual.034")
+				or _PresentationCopyCatalogLogic:Text("ui.manual.035"))
+		local status = tostring(dungeonName)
+			.. _PresentationCopyCatalogLogic:Text("ui.manual.036")
+			.. party.nodeId
+			.. _PresentationCopyCatalogLogic:Text("ui.manual.037")
+			.. tostring(manual.turn)
+			.. "  ·  " .. closureLabel .. " " .. tostring(remainingTurns) .. _PresentationCopyCatalogLogic:Text("ui.manual.038")
+			.. "  ·  " .. tostring(manual.graph ~= nil and (manual.graph.graphId or "") or "")
+		-- ProjectClientPlayerParty supplies canonical domain defaults; this view owns no duplicate balance fallback.
+		local gauge = "HP "
+			.. tostring(math.floor(party.hpPercent
+			or 0))
+			.. _PresentationCopyCatalogLogic:Text("ui.manual.039")
+			.. tostring(party.supply)
+			.. "/" .. tostring(party.maxSupply or 0)
+				.. _PresentationCopyCatalogLogic:Text("ui.manual.040")
+				.. tostring(party.mobility)
+				.. _PresentationCopyCatalogLogic:Text("ui.manual.041")
+				.. tostring(math.floor(party.actionGauge
+				or 0))
+			.. _PresentationCopyCatalogLogic:Text("ui.manual.042") .. tostring(party.knowledge)
+				.. _PresentationCopyCatalogLogic:Text("ui.manual.043")
+				.. tostring(party.exhaustionCount
+				or 0)
+				.. _PresentationCopyCatalogLogic:Text("ui.manual.044")
+				.. (portRemaining == 0
+				and _PresentationCopyCatalogLogic:Text("ui.manual.045")
+				or tostring(portRemaining)
+				.. _PresentationCopyCatalogLogic:Text("ui.manual.046"))
+			.. (party.revealAdjacentLinkRisk == true and _PresentationCopyCatalogLogic:Text("ui.manual.047") or "")
+			.. (manual.environment.fogState ~= nil and manual.environment.fogState.active == true
+					and (_PresentationCopyCatalogLogic:Text("ui.manual.048")
+					.. tostring(party.visionRadius
+					or 0)
+					.. _PresentationCopyCatalogLogic:Text("ui.manual.049"))
+					or "")
+		return { party = party, currentNodeType = currentNodeType, dungeonName = dungeonName,
+			title = tostring(dungeonName) .. _PresentationCopyCatalogLogic:Text("ui.manual.032"), status = status,
+			gauge = gauge, moves = self:GetMoves(manual, party.nodeId) }
+	end
+
+	@ExecSpace("ClientOnly")
+	method table BuildNodeDTOs(table manual, table party, table moveSet)
+		-- Builds node dt os from validated input without changing authority.
+		local result = {}
+		for _, presentation in ipairs(self:GetPresentationNodes(manual)) do
+			local nodeId = presentation.nodeId
+			local active = manual.graph ~= nil and manual.graph.activeNodes ~= nil and manual.graph.activeNodes[nodeId] == true
+			local isCurrent = party.nodeId == nodeId
+			local canMove = moveSet[nodeId] == true
+			local wasVisited = party.visited ~= nil and party.visited[nodeId] == true
+			local discoveredType = party.discoveredNodeTypes ~= nil and party.discoveredNodeTypes[nodeId] or nil
+			if wasVisited or isCurrent then
+				discoveredType = self:GetCanonicalNodeType(manual, nodeId)
+			end
+			table.insert(result, { nodeId = nodeId, key = presentation.presentationKey or nodeId, active = active,
+				position = self:GetNodePosition(manual, nodeId), isCurrent = isCurrent, canMove = canMove,
+				wasVisited = wasVisited, discoveredType = discoveredType,
+				typeLabel = self:NodeTypeLabel(discoveredType or "UNKNOWN") })
+		end
+		return result
+	end
+
+	@ExecSpace("ClientOnly")
+	method table BuildEdgeDTOs(table manual, string currentNodeId, table moveSet)
+		-- Builds edge dt os from validated input without changing authority.
+		local party = self:GetPlayerParty(manual)
+		local revealRisk = party ~= nil and party.revealAdjacentLinkRisk == true
+		local activeEdges = {}
+		for _, edge in ipairs(manual ~= nil and manual.graph ~= nil and (manual.graph.edgeOrder or {}) or {}) do
+			activeEdges[edge.edgeId] = true
+		end
+		local result = {}
+		local connectedRgba = _ManualExplorationPresentationCatalogLogic:GetColor("EDGE_CONNECTED")
+		local riskRgba = _ManualExplorationPresentationCatalogLogic:GetColor("EDGE_REVEALED_RISK")
+		local defaultRgba = _ManualExplorationPresentationCatalogLogic:GetColor("EDGE_DEFAULT")
+		if connectedRgba == nil or riskRgba == nil or defaultRgba == nil then
+			return result
+		end
+		local connectedColor = Color(connectedRgba.r, connectedRgba.g, connectedRgba.b, connectedRgba.a)
+		local riskColor = Color(riskRgba.r, riskRgba.g, riskRgba.b, riskRgba.a)
+		local defaultColor = Color(defaultRgba.r, defaultRgba.g, defaultRgba.b, defaultRgba.a)
+		local connectedWidth = _ManualExplorationPresentationCatalogLogic:GetNumber("EDGE_CONNECTED_WIDTH")
+		local riskWidth = _ManualExplorationPresentationCatalogLogic:GetNumber("EDGE_REVEALED_RISK_WIDTH")
+		local defaultWidth = _ManualExplorationPresentationCatalogLogic:GetNumber("EDGE_DEFAULT_WIDTH")
+		for _, presentation in ipairs(self:GetPresentationEdges(manual)) do
+			local fromNodeId = presentation.fromNodeId
+			local toNodeId = presentation.toNodeId
+			local incident = fromNodeId == currentNodeId or toNodeId == currentNodeId
+			local connected = (fromNodeId == currentNodeId and moveSet[toNodeId] == true)
+				or (toNodeId == currentNodeId and moveSet[fromNodeId] == true)
+			local revealedRisk = revealRisk and incident and not connected
+			local fromPosition = self:GetNodePosition(manual, fromNodeId)
+			local toPosition = self:GetNodePosition(manual, toNodeId)
+			local direction = toPosition - fromPosition
+			table.insert(result,
+				{ key = tostring(presentation.presentationKey or ""),
+				active = activeEdges[presentation.edgeId] == true,
+				color = connected and connectedColor or (revealedRisk and riskColor or defaultColor),
+				position = (fromPosition + toPosition) / 2,
+				rotation = Vector3(0, 0, Vector2.SignedAngle(Vector2.right, direction)),
+				size = Vector2(Vector2.Distance(fromPosition,
+					toPosition),
+					connected and connectedWidth or (revealedRisk and riskWidth or defaultWidth)) })
+		end
+		return result
+	end
+
+	@ExecSpace("ClientOnly")
+	method table BuildRivalDTOs(table manual, string runId)
+		-- Builds local rival markers and attaches session-stable cosmetic identity without a server payload.
+		local result = { markers = {}, mutationName = _PresentationCopyCatalogLogic:Text("ui.manual.052") }
+		if manual == nil or manual.parties == nil then
+			return result
+		end
+		local userRgba = _ManualExplorationPresentationCatalogLogic:GetColor("RIVAL_USER")
+		local generatedRgba = _ManualExplorationPresentationCatalogLogic:GetColor("RIVAL_GENERATED")
+		if userRgba == nil or generatedRgba == nil then
+			return result
+		end
+		local userColor = Color(userRgba.r, userRgba.g, userRgba.b, userRgba.a)
+		local generatedColor = Color(generatedRgba.r, generatedRgba.g, generatedRgba.b, generatedRgba.a)
+		for index = 2, 8 do
+			local partyId = "P" .. string.format("%02d", index)
+			local rival = manual.parties[partyId]
+			local visible = rival ~= nil and rival.state == "ACTIVE"
+			local isUser = visible and rival.sourceKind == "USER_SNAPSHOT"
+			local presentation = visible and self:BuildLocalRivalPresentation(runId, partyId, rival.sourceKind) or nil
+			table.insert(result.markers,
+				{ partyId = partyId,
+				visible = visible,
+				position = visible and self:GetRivalMarkerPosition(manual,
+				partyId,
+				rival.nodeId) or Vector2(0,
+				0),
+				color = isUser and userColor or generatedColor,
+				tag = presentation ~= nil and presentation.displayName or "",
+					appearance = presentation ~= nil and presentation.appearance or nil,
+				isUser = isUser })
+		end
+		local mutation = manual.environment.weeklyMutation
+		result.mutationName = mutation ~= nil and (mutation.displayName or mutation.id) or result.mutationName
+		return result
+	end
+
+	@ExecSpace("ClientOnly")
+	method table BuildEncounter(table playerParty, string runId)
+		-- Builds encounter copy from server combat intel plus client-only cosmetic identity.
+		local encounter = playerParty ~= nil and playerParty.pendingEncounter or nil
+		if encounter == nil or encounter.kind ~= "SQUAD" then
+			return { visible = false }
+		end
+		local presentation = self:BuildLocalRivalPresentation(runId, encounter.otherPartyId, encounter.otherSourceKind)
+		local sourceLabel = encounter.otherSourceKind == "USER_SNAPSHOT"
+			and _PresentationCopyCatalogLogic:Text("ui.manual.056")
+			or _PresentationCopyCatalogLogic:Text("ui.manual.057")
+		local powerText = encounter.exactPowerVisible == true and tostring(encounter.otherPower or 0)
+				or (_PresentationCopyCatalogLogic:Text("ui.manual.060")
+				.. tostring(encounter.otherPowerBand
+				or _PresentationCopyCatalogLogic:Text("ui.manual.061")))
+		local equipmentLabels = {}
+		local slotNames = { WEAPON = _PresentationCopyCatalogLogic:Text("ui.manual.062"),
+			ACCESSORY = _PresentationCopyCatalogLogic:Text("ui.manual.063"),
+			ARMOR = _PresentationCopyCatalogLogic:Text("ui.manual.064"),
+			HELMET = _PresentationCopyCatalogLogic:Text("ui.manual.065"),
+			SHOES = _PresentationCopyCatalogLogic:Text("ui.manual.066") }
+		for _, entry in ipairs(encounter.scoutEntries or {}) do
+			table.insert(equipmentLabels,
+				"Lv."
+					.. tostring(entry.level
+					or 0)
+					.. " "
+					.. (slotNames[entry.slot]
+					or tostring(entry.slot
+					or _PresentationCopyCatalogLogic:Text("ui.manual.067"))))
+		end
+		local equipmentText = encounter.equipmentSummaryVisible == true
+			and (_PresentationCopyCatalogLogic:Text("ui.manual.068") .. table.concat(equipmentLabels, ", ")) or ""
+		return { visible = true,
+			title = tostring(presentation.displayName
+				or _PresentationCopyCatalogLogic:Text("ui.manual.058"))
+				.. _PresentationCopyCatalogLogic:Text("ui.manual.059"),
+			body = sourceLabel .. _PresentationCopyCatalogLogic:Text("ui.manual.069") .. powerText
+					.. _PresentationCopyCatalogLogic:Text("ui.manual.070")
+					.. tostring(encounter.intelTier
+					or "PRESENCE_ONLY")
+					.. equipmentText
+				.. _PresentationCopyCatalogLogic:Text("ui.manual.071"), encounter = encounter,
+			appearance = presentation.appearance }
+	end
+
+	@ExecSpace("ClientOnly")
+	method table BuildContextActions(table manual, string nodeType)
+		-- Builds context actions from validated input without changing authority.
+		local party = self:GetPlayerParty(manual)
+		local first = _PresentationCopyCatalogLogic:Text("ui.manual.083")
+		local second = _PresentationCopyCatalogLogic:Text("ui.manual.084")
+		local canCancel = party ~= nil and manual ~= nil and (manual.turn or 0) == 0 and (party.commandIndex or 0) == 0
+		if canCancel then
+			second = _PresentationCopyCatalogLogic:Text("ui.manual.085")
+		elseif party ~= nil and party.bossEngaged == true then
+			first = _PresentationCopyCatalogLogic:Text("ui.manual.086")
+			second = _PresentationCopyCatalogLogic:Text("ui.manual.087")
+		elseif party ~= nil and party.deferredNodeFunction == true then
+			first = _PresentationCopyCatalogLogic:Text("ui.manual.088")
+			second = _PresentationCopyCatalogLogic:Text("ui.manual.089")
+		elseif nodeType == "REST" then
+			first = _PresentationCopyCatalogLogic:Text("ui.manual.076")
+			second = _PresentationCopyCatalogLogic:Text("ui.manual.090")
+		elseif nodeType == "PORT" then
+			first = _PresentationCopyCatalogLogic:Text("ui.manual.076")
+			local used = manual.environment.portsUsed ~= nil and manual.environment.portsUsed[party.nodeId] == true
+			local opened = manual.turn >= (manual.environment.portOpenTurn or 0)
+			if used then
+				second = _PresentationCopyCatalogLogic:Text("ui.manual.091")
+			elseif opened then
+				second = _PresentationCopyCatalogLogic:Text("ui.manual.092")
+			else
+				second = _PresentationCopyCatalogLogic:Text("ui.manual.093")
+			end
+		elseif nodeType == "EVENT" and not self:IsCurrentNodeConsumed(manual) then
+			first = _PresentationCopyCatalogLogic:Text("ui.manual.094")
+			second = _PresentationCopyCatalogLogic:Text("ui.manual.095")
+		elseif nodeType == "BOSS_GATE" or nodeType == "BOSS" then
+			first = manual.environment.centralGateOpen == true
+				and _PresentationCopyCatalogLogic:Text("ui.manual.096")
+				or _PresentationCopyCatalogLogic:Text("ui.manual.097")
+			second = _PresentationCopyCatalogLogic:Text("ui.manual.098")
+		end
+		return { first = first, second = second }
+	end
+
+	@ExecSpace("ClientOnly")
+	method table ResolveContextCommand(table manual, integer actionIndex)
+		-- Evaluates resolve context command without presentation side effects.
+		local party = self:GetPlayerParty(manual)
+		local nodeType = manual ~= nil and manual.currentNodeType or "START"
+		local canCancel = party ~= nil and manual ~= nil and (manual.turn or 0) == 0 and (party.commandIndex or 0) == 0
+		if actionIndex == 1 then
+			if party ~= nil and party.bossEngaged == true then
+				return { command = "RESOLVE_BOSS_TICK", argument = "" }
+			end
+			if party ~= nil and party.deferredNodeFunction == true then
+				return { command = "USE_NODE", argument = "" }
+			end
+			if nodeType == "REST" or nodeType == "PORT" then
+				return { command = "REST", argument = "" }
+			end
+			if nodeType == "EVENT" and self:IsCurrentEventPending(manual) then
+				return { command = "EVENT_CHOICE", argument = "INVESTIGATE" }
+			end
+			if nodeType == "EVENT" then
+				return { command = "SCOUT_NODE", argument = "" }
+			end
+			if nodeType == "BOSS_GATE" or nodeType == "BOSS" then
+				return { command = manual.environment.centralGateOpen == true and "USE_CENTRAL_GATE" or "USE_NODE", argument = "" }
+			end
+			return { command = "SCOUT_NODE", argument = "" }
+		end
+		if canCancel then
+			return { command = "CANCEL_RUN", argument = "" }
+		end
+		if party ~= nil and party.bossEngaged == true then
+			return { command = "RESOLVE_BOSS_TICK", argument = "" }
+		end
+		if party ~= nil and party.deferredNodeFunction == true then
+			return { command = "SKIP_NODE", argument = "" }
+		end
+		if nodeType == "REST" then
+			return { command = "REMOVE_TRACE", argument = "" }
+		end
+		if nodeType == "PORT" then
+			local used = manual.environment.portsUsed ~= nil and manual.environment.portsUsed[party.nodeId] == true
+			local opened = manual.turn >= (manual.environment.portOpenTurn or 0)
+			if used then
+				return { command = "EMERGENCY_ESCAPE", argument = "" }
+			end
+			if opened then
+				return { command = "OPEN_REST_PORTS", argument = "" }
+			end
+			return { command = "WAIT", argument = "" }
+		end
+		if nodeType == "EVENT" and self:IsCurrentEventPending(manual) then
+			return { command = "EVENT_CHOICE", argument = "PASS" }
+		end
+		if nodeType == "EVENT" then
+			return { command = "WAIT", argument = "" }
+		end
+		if nodeType == "BOSS_GATE" or nodeType == "BOSS" then
+			return { command = "RETIRE", argument = "" }
+		end
+		return { command = "WAIT", argument = "" }
+	end
+
+	@ExecSpace("ClientOnly")
+	method table PlanMove(table run, table manual, boolean startPending, string awaitingLoadKind, string pendingCommand, table moveTargets, string targetNodeId)
+		-- Evaluates plan move without presentation side effects.
+		if manual == nil or run == nil then
+			return { accepted = false, status = _PresentationCopyCatalogLogic:Text("ui.manual.099"), reason = "RUN_NOT_READY" }
+		end
+		if startPending or awaitingLoadKind ~= "" or pendingCommand ~= "" then
+			return { accepted = false, status = _PresentationCopyCatalogLogic:Text("ui.manual.100"), reason = "REQUEST_PENDING" }
+		end
+		for _, nodeId in ipairs(moveTargets or {}) do
+			if nodeId == targetNodeId then
+				local party = self:GetPlayerParty(manual)
+				return { accepted = true, fromNodeId = party ~= nil and party.nodeId or "" }
+			end
+		end
+		return { accepted = false,
+			status = _PresentationCopyCatalogLogic:Text("ui.manual.101"),
+			reason = "TARGET_NOT_AVAILABLE" }
+	end
+
+end

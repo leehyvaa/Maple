@@ -1,0 +1,832 @@
+@Component
+script PendingJobComponent extends Component
+
+	property string PayloadJson = ""
+
+	@ExecSpace("ServerOnly")
+	method void Hydrate(string payloadJson)
+		-- Loads validated persisted data into the owning component cache.
+		self.PayloadJson = payloadJson or ""
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GetData()
+		-- Returns data for the current caller.
+		if self.PayloadJson == "" then
+			return nil
+		end
+		return _HttpService:JSONDecode(self.PayloadJson)
+	end
+
+	@ExecSpace("ServerOnly")
+	method string BuildDefaultPayload()
+		-- Builds default payload from validated input without changing authority.
+		return _HttpService:JSONEncode({
+			schemaVersion = 1,
+			dataVersion = 1,
+			jobs = { schemaVersion = 1 },
+			autoSnapshotArchive = { schemaVersion = 1 },
+			autoResultHistory = { schemaVersion = 1 },
+			appliedOps = { schemaVersion = 1, entries = { schemaVersion = 1 } },
+				appliedOpOrder = { "__ORDER_SENTINEL__" },
+			marketReleaseOutbox = { schemaVersion = 1 },
+			lifecycle = _FacilityLogic:CreateState()
+		})
+	end
+
+	@ExecSpace("ServerOnly")
+	method string AutoJobKey(string squadId)
+		-- Performs auto job key within the script's declared authority.
+		return "AUTO:" .. squadId
+	end
+
+	@ExecSpace("ServerOnly")
+	method any CopyJsonSafe(any value)
+		-- MSW cannot infer an array/object type from a completely empty Lua table.
+		-- Frozen auto-exploration snapshots contain many optional collections, so
+		-- omit empty/engine-only branches and let readers restore them with `or {}`.
+		local valueType = type(value)
+		if valueType == "string" or valueType == "number" or valueType == "boolean" then
+			return value
+		end
+		if valueType ~= "table" then
+			return nil
+		end
+		local result = {}
+		local count = 0
+		local hasNumericKey = false
+		for key, _ in pairs(value) do
+			if type(key) == "number" then
+				hasNumericKey = true
+				break
+			end
+		end
+		if hasNumericKey then
+			-- JSON arrays must not also carry schemaVersion or other string keys.
+			for index = 1, #value do
+				local safeChild = self:CopyJsonSafe(value[index])
+				if safeChild ~= nil then
+					table.insert(result, safeChild)
+					count += 1
+				end
+			end
+			if count == 0 then
+				return nil
+			end
+			return result
+		end
+		for key, child in pairs(value) do
+			local safeChild = type(key) == "string" and self:CopyJsonSafe(child) or nil
+			if safeChild ~= nil then
+				result[key] = safeChild
+				count += 1
+			end
+		end
+		if count == 0 then
+			return nil
+		end
+		return result
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean NormalizeAppliedOperations(table data)
+		-- Builds applied operations from validated input without changing authority.
+		if data == nil then
+			return false
+		end
+		local changed = false
+		data.appliedOps = data.appliedOps or { schemaVersion = 1, entries = { schemaVersion = 1 } }
+		data.appliedOps.entries = data.appliedOps.entries or { schemaVersion = 1 }
+		local sourceOrder = type(data.appliedOpOrder) == "table" and data.appliedOpOrder or {}
+		local order = { "__ORDER_SENTINEL__" }
+		local retained = {}
+		for _, operationId in ipairs(sourceOrder) do
+			if operationId ~= "__ORDER_SENTINEL__" and type(operationId) == "string"
+				and operationId ~= "" and data.appliedOps.entries[operationId] ~= nil
+				and retained[operationId] ~= true then
+				retained[operationId] = true table.insert(order, operationId)
+			end
+		end
+		local missing = {}
+		for operationId, _ in pairs(data.appliedOps.entries) do
+			if operationId ~= "schemaVersion" and retained[operationId] ~= true then
+				table.insert(missing, operationId)
+			end
+		end
+		table.sort(missing)
+		for _, operationId in ipairs(missing) do
+			retained[operationId] = true table.insert(order, operationId)
+		end
+		local limit = _PersistenceRuntimePolicyCatalogLogic:GetInteger("CHARACTER_OPERATION_HISTORY_MAX")
+		while limit > 0 and #order > limit + 1 do
+			local expired = table.remove(order, 2)
+			data.appliedOps.entries[expired] = nil
+			changed = true
+		end
+		if _HttpService:JSONEncode(data.appliedOpOrder or {}) ~= _HttpService:JSONEncode(order) then
+			data.appliedOpOrder = order
+			changed = true
+		end
+		return changed
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean HasAppliedOperation(table data, string operationId)
+		-- Returns whether the current state satisfies the applied operation condition.
+		self:NormalizeAppliedOperations(data)
+		return data ~= nil and data.appliedOps ~= nil and data.appliedOps.entries ~= nil
+			and data.appliedOps.entries[operationId] == true
+	end
+
+	@ExecSpace("ServerOnly")
+	method void MarkAppliedOperation(table data, string operationId)
+		-- Performs mark applied operation within the script's declared authority.
+		if data == nil or operationId == nil or operationId == "" then
+			return
+		end
+		self:NormalizeAppliedOperations(data)
+		if data.appliedOps.entries[operationId] == true then
+			return
+		end
+		data.appliedOps.entries[operationId] = true
+		table.insert(data.appliedOpOrder, operationId)
+		local limit = _PersistenceRuntimePolicyCatalogLogic:GetInteger("CHARACTER_OPERATION_HISTORY_MAX")
+		while limit > 0 and #data.appliedOpOrder > limit + 1 do
+			local expired = table.remove(data.appliedOpOrder, 2)
+			data.appliedOps.entries[expired] = nil
+		end
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ProjectAutoJobForClient(table job, boolean includeReplay)
+		-- Projects only JSON-safe fields and never recreates an untyped empty Lua table.
+		if job == nil then
+			return nil
+		end
+		local projected = self:CopyJsonSafe(job)
+		if projected == nil then
+			return nil
+		end
+		local snapshot = projected.snapshot or {}
+		projected.snapshot = { schemaVersion = 1, squadId = snapshot.squadId or projected.squadId or "" }
+		if type(snapshot.memberIds) == "table" and #snapshot.memberIds > 0 then
+			projected.snapshot.memberIds = snapshot.memberIds
+		end
+		if not includeReplay and projected.result ~= nil then
+			projected.result.replay = nil
+		end
+		return projected
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean NormalizePersistedSquadIds(any value)
+		-- Recursively updates persisted squad ID values without changing unrelated strings or table keys.
+		if type(value) ~= "table" then
+			return false
+		end
+		local changed = false
+		for key, child in pairs(value) do
+			if type(child) == "string" then
+				local normalized = _SquadRuleCatalogLogic:NormalizePersistedSquadId(child)
+				if normalized ~= child then
+					value[key] = normalized
+					changed = true
+				end
+			elseif type(child) == "table" and self:NormalizePersistedSquadIds(child) then
+				changed = true
+			end
+		end
+		return changed
+	end
+
+	@ExecSpace("ServerOnly")
+	method table MigrateToCurrent()
+		-- Performs migrate to current within the script's declared authority.
+		local data = self:GetData()
+		if data == nil then
+			return { ok = false, changed = false }
+		end
+		data.jobs = data.jobs or { schemaVersion = 1 }
+		local changed = self:NormalizeAppliedOperations(data)
+		if data.autoSnapshotArchive == nil then
+			data.autoSnapshotArchive = { schemaVersion = 1 }
+			changed = true
+		end
+		if data.autoResultHistory == nil then
+			data.autoResultHistory = { schemaVersion = 1 }
+			changed = true
+		end
+		if data.jobs.AUTO ~= nil then
+			local legacy = data.jobs.AUTO
+			local squadId = legacy.snapshot ~= nil and legacy.snapshot.squadId
+				or _SquadRuleCatalogLogic:BuildRegularSquadId(1)
+			data.jobs[self:AutoJobKey(squadId)] = legacy
+			data.jobs.AUTO = nil
+			changed = true
+		end
+		local legacyAutoKey = self:AutoJobKey(_SquadRuleCatalogLogic:GetPrototypeDefaultSquadId())
+		local currentAutoKey = self:AutoJobKey(_SquadRuleCatalogLogic:BuildRegularSquadId(1))
+		if data.jobs[legacyAutoKey] ~= nil then
+			if data.jobs[currentAutoKey] ~= nil then
+				return { ok = false, changed = false, code = "SQUAD_ID_MIGRATION_CONFLICT" }
+			end
+			data.jobs[currentAutoKey] = data.jobs[legacyAutoKey]
+			data.jobs[legacyAutoKey] = nil
+			changed = true
+		end
+		if self:NormalizePersistedSquadIds(data) then
+			changed = true
+		end
+		local lifecycleBefore = data.lifecycle ~= nil and _HttpService:JSONEncode(data.lifecycle) or ""
+		if data.lifecycle == nil then
+			data.lifecycle = _FacilityLogic:CreateState()
+		else
+			data.lifecycle = _FacilityLogic:NormalizeState(data.lifecycle)
+		end
+		if lifecycleBefore ~= _HttpService:JSONEncode(data.lifecycle) then
+			changed = true
+		end
+		if changed then
+			data.dataVersion = (data.dataVersion or 1) + 1
+			self.PayloadJson = _HttpService:JSONEncode(data)
+			log("DE-DATA PENDING_JOB_MIGRATED autoScope=per-squad lifecycleSchema=4")
+		end
+		return { ok = true, changed = changed }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GetAutoJobFromData(table data, string squadId)
+		-- Returns auto job from data for the current caller.
+		if data == nil or data.jobs == nil then
+			return nil
+		end
+		return data.jobs[self:AutoJobKey(squadId)]
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean HasActiveJobForCharacter(string characterId)
+		-- Returns whether the current state satisfies the active job for character condition.
+		local data = self:GetData()
+		if data == nil or data.jobs == nil then
+			return false
+		end
+		for key, job in pairs(data.jobs) do
+			if key ~= "schemaVersion" then
+				local active = job.state == "RUNNING"
+					or job.state == "READY"
+					or job.state == "DISPATCHED"
+					or job.state == "CLAIMABLE"
+					or job.state == "SIMULATING"
+				if active and job.characterId == characterId then
+					return true
+				end
+				if active and job.jobType == "AUTO_EXPLORATION" and job.snapshot ~= nil then
+					for _, memberId in ipairs(job.snapshot.memberIds or {}) do
+						if memberId == characterId then
+							return true
+						end
+					end
+				end
+			end
+		end
+		if data.lifecycle ~= nil and data.lifecycle.jobs ~= nil then
+			for key, job in pairs(data.lifecycle.jobs) do
+				if key ~= "schemaVersion" and job.characterId == characterId
+					and (job.state == "RUNNING" or job.state == "READY") then
+					return true
+				end
+			end
+		end
+		return false
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ReleaseCharacterLinks(string characterId, string clientActionId)
+		-- Performs release character links within the script's declared authority.
+		local data = self:GetData()
+		if data == nil then
+			return { ok = false, code = "LOAD_NOT_READY", mutated = false }
+		end
+		if self:HasActiveJobForCharacter(characterId) then
+			return { ok = false, code = "CHARACTER_JOB_LOCKED", mutated = false }
+		end
+		local lifecycle = self:EnsureLifecycle()
+		local changed = false
+		local instructorId = lifecycle.assignments[characterId]
+		if instructorId ~= nil then
+			if lifecycle.instructors[instructorId] ~= nil then
+				lifecycle.instructors[instructorId].assignedCharacterId = ""
+			end
+			lifecycle.assignments[characterId] = nil
+			changed = true
+		end
+		if changed then
+			data = self:GetData()
+			data.lifecycle = lifecycle
+			data.dataVersion += 1
+			data.lastActionId = clientActionId
+			self.PayloadJson = _HttpService:JSONEncode(data)
+		end
+		return { ok = true, code = "OK", mutated = changed }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table EnqueueMarketRelease(string listingId, string clientActionId)
+		-- Performs enqueue market release within the script's declared authority.
+		local data = self:GetData()
+		if data == nil then
+			return { ok = false, code = "LOAD_NOT_READY", mutated = false }
+		end
+		data.marketReleaseOutbox = data.marketReleaseOutbox or { schemaVersion = 1 }
+		if data.marketReleaseOutbox[listingId] ~= nil then
+			return { ok = true, code = "OK", mutated = false }
+		end
+		data.marketReleaseOutbox[listingId] = { listingId = listingId,
+			createdAtUtcMs = DateTime.UtcNow.Elapsed,
+			state = "ACTIVATE_PENDING" }
+		data.dataVersion = (data.dataVersion or 1) + 1
+		data.lastActionId = clientActionId
+		self.PayloadJson = _HttpService:JSONEncode(data)
+		return { ok = true, code = "OK", mutated = true }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GetMarketReleaseOutbox()
+		-- Returns market release outbox for the current caller.
+		local data = self:GetData()
+		local rows = {}
+		if data == nil then
+			return rows
+		end
+		for id, entry in pairs(data.marketReleaseOutbox or {}) do
+			if id ~= "schemaVersion" then
+				table.insert(rows, entry)
+			end
+		end
+		table.sort(rows, function(a, b) return a.createdAtUtcMs < b.createdAtUtcMs end)
+		return rows
+	end
+
+	@ExecSpace("ServerOnly")
+	method table AckMarketRelease(string listingId, string clientActionId)
+		-- Performs ack market release within the script's declared authority.
+		local data = self:GetData()
+		if data == nil then
+			return { ok = false, code = "LOAD_NOT_READY", mutated = false }
+		end
+		data.marketReleaseOutbox = data.marketReleaseOutbox or { schemaVersion = 1 }
+		if data.marketReleaseOutbox[listingId] == nil then
+			return { ok = true, code = "OK", mutated = false }
+		end
+		data.marketReleaseOutbox[listingId] = nil
+		data.dataVersion = (data.dataVersion or 1) + 1
+		data.lastActionId = clientActionId
+		self.PayloadJson = _HttpService:JSONEncode(data)
+		return { ok = true, code = "OK", mutated = true }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table PreflightAutoExploration(string squadId, string dungeonId, string directive, string clientActionId, any squadComponent, any characterData, any inventory, any resources)
+		-- Delegates PreflightAutoExploration while this class preserves its public compatibility boundary.
+		return _PendingJobSupportLogic:SupportPreflightAutoExploration(
+			self,
+			squadId,
+			dungeonId,
+			directive,
+			clientActionId,
+			squadComponent,
+			characterData,
+			inventory,
+			resources)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table StartAutoExploration(string squadId, string dungeonId, string directive, string clientActionId, any squadComponent, any characterData, any inventory, any resources, string requestedRewardMode, table rivalSnapshotCandidates)
+		-- Delegates StartAutoExploration while this class preserves its public compatibility boundary.
+		return _PendingJobSupportLogic:SupportStartAutoExploration(
+			self,
+			squadId,
+			dungeonId,
+			directive,
+			clientActionId,
+			squadComponent,
+			characterData,
+			inventory,
+			resources,
+			requestedRewardMode,
+			rivalSnapshotCandidates)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table RefreshAutoExploration(string squadId, string jobId, integer nowUtcMs)
+		-- Performs refresh auto exploration within the script's declared authority.
+		local data = self:GetData()
+		if data == nil then
+			return { ok = false, code = "LOAD_NOT_READY", mutated = false }
+		end
+		local cleanup = _AutoSnapshotRetentionLogic:Cleanup(self.Entity, data, nowUtcMs)
+		local job = self:GetAutoJobFromData(data, squadId)
+		if job == nil or job.jobId ~= jobId then
+			return { ok = false, code = "JOB_NOT_FOUND", mutated = false }
+		end
+		local mutated = cleanup.changed == true
+		if cleanup.changed == true then
+			data.dataVersion += 1
+		end
+		if job.state == "SETTLEMENT" and job.result ~= nil and job.result.status == "BLOCKED" then
+			-- Repairs jobs persisted by the former terminal failure path before either GetAuto or ClaimAuto renders them.
+			job.state = "CLAIMABLE"
+			job.version += 1
+			while #(job.transitionTrace or {}) > 0 do
+				local last = job.transitionTrace[#job.transitionTrace]
+				if last.state ~= "SETTLEMENT" and last.state ~= "SIMULATING" then
+					break
+				end
+				table.remove(job.transitionTrace)
+			end
+			job.result = { status = "PENDING" }
+			data.dataVersion += 1
+			mutated = true
+		end
+		if job.state == "DISPATCHED" and nowUtcMs >= job.completeAtUtcMs then
+			job.state = "CLAIMABLE"
+			job.version += 1
+			table.insert(job.transitionTrace, { state = "CLAIMABLE", atUtcMs = nowUtcMs })
+			data.dataVersion += 1
+			mutated = true
+		end
+		if mutated then
+			self.PayloadJson = _HttpService:JSONEncode(data)
+		end
+		return { ok = true, code = "OK", mutated = mutated, job = job }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table AccelerateAutoExploration(string squadId, string jobId, string clientActionId, any resources)
+		-- Consumes one accelerator only after the server has verified the exact unsettled job.
+		local data = self:GetData()
+		local nowUtcMs = DateTime.UtcNow.Elapsed
+		if data == nil or resources == nil then
+			return { ok = false, code = "LOAD_NOT_READY", mutated = false }
+		end
+		local resourceData = resources:GetData()
+		local result = _SeasonPassEntitlementLogic:AccelerateAutoJobState(data, resourceData,
+			squadId, jobId, clientActionId, nowUtcMs)
+		if result.ok and result.mutated then
+			self.PayloadJson = _HttpService:JSONEncode(data)
+			resources.PayloadJson = _HttpService:JSONEncode(resourceData)
+		end
+		return result
+	end
+
+	@ExecSpace("ServerOnly")
+	method table CancelAutoExploration(string squadId, string jobId, string clientActionId)
+		-- Removes an unsettled auto exploration without rewards, history, or residual character locks.
+		local data = self:GetData()
+		local cleared = { state = "NONE", jobId = "", squadId = squadId, completeAtUtcMs = 0 }
+		if data == nil then
+			return { ok = false, code = "LOAD_NOT_READY", mutated = false, job = cleared }
+		end
+		if self:HasAppliedOperation(data, clientActionId) then
+			return { ok = true, code = "OK", mutated = false, duplicate = true, job = cleared }
+		end
+		local jobKey = self:AutoJobKey(squadId)
+		local job = data.jobs[jobKey]
+		if job == nil then
+			self:MarkAppliedOperation(data, clientActionId)
+			data.dataVersion += 1
+			self.PayloadJson = _HttpService:JSONEncode(data)
+			return { ok = true, code = "OK", mutated = true, duplicate = true, job = cleared }
+		end
+		if job.jobId ~= jobId then
+			return { ok = false, code = "AUTO_JOB_CHANGED", mutated = false, job = job }
+		end
+		if job.state == "SETTLEMENT" then
+			return { ok = false, code = "AUTO_JOB_SETTLED", mutated = false, job = job }
+		end
+		if job.state == "SIMULATING" then
+			return { ok = false, code = "AUTO_JOB_BUSY", mutated = false, job = job }
+		end
+		local cancelledAcceleratorConsumed = job.acceleratorConsumed == true
+		local entryEnergyOperationId = job.entryEnergyOperationId or ""
+		data.jobs[jobKey] = nil
+		self:MarkAppliedOperation(data, clientActionId)
+		data.dataVersion += 1
+		self.PayloadJson = _HttpService:JSONEncode(data)
+		return { ok = true, code = "OK", mutated = true, duplicate = false, job = cleared,
+			cancelledAcceleratorConsumed = cancelledAcceleratorConsumed,
+			entryEnergyOperationId = entryEnergyOperationId }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table AcknowledgeAutoExploration(string squadId, string jobId, string clientActionId)
+		-- Releases a viewed settlement slot while its separately archived report remains retained.
+		local data = self:GetData()
+		if data == nil then
+			return { ok = false, code = "LOAD_NOT_READY", mutated = false }
+		end
+		if self:HasAppliedOperation(data, clientActionId) then
+			return { ok = true, code = "OK", mutated = false, duplicate = true,
+				job = { state = "NONE", jobId = "", squadId = squadId, completeAtUtcMs = 0 } }
+		end
+		local key = self:AutoJobKey(squadId)
+		local job = data.jobs[key]
+		if job == nil then
+			return { ok = false, code = "JOB_NOT_FOUND", mutated = false }
+		end
+		if job.jobId ~= jobId then
+			return { ok = false, code = "AUTO_JOB_CHANGED", mutated = false, job = job }
+		end
+		if job.state ~= "SETTLEMENT" then
+			return { ok = false, code = "AUTO_JOB_NOT_SETTLED", mutated = false, job = job }
+		end
+		data.jobs[key] = nil
+		self:MarkAppliedOperation(data, clientActionId)
+		data.dataVersion += 1
+		self.PayloadJson = _HttpService:JSONEncode(data)
+		return { ok = true, code = "OK", mutated = true,
+			job = { state = "NONE", jobId = "", squadId = squadId, completeAtUtcMs = 0 } }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GetAutoExploration(string squadId, integer nowUtcMs)
+		-- Returns auto exploration for the current caller.
+		local data = self:GetData()
+		if data == nil then
+			return { ok = false, code = "LOAD_NOT_READY", mutated = false }
+		end
+		local cleanup = _AutoSnapshotRetentionLogic:Cleanup(self.Entity, data, nowUtcMs)
+		if cleanup.changed == true then
+			data.dataVersion += 1
+			self.PayloadJson = _HttpService:JSONEncode(data)
+		end
+		local job = self:GetAutoJobFromData(data, squadId)
+		if job == nil then
+			return { ok = true, code = "OK", mutated = cleanup.changed == true,
+			job = { state = "NONE", jobId = "", squadId = squadId, completeAtUtcMs = 0 } }
+		end
+		return self:RefreshAutoExploration(squadId, job.jobId, nowUtcMs)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table EnsureLifecycle()
+		-- Ensures the lifecycle contract is loaded and valid before use.
+		local data = self:GetData()
+		if data == nil then
+			return nil
+		end
+		if data.lifecycle == nil then
+			data.lifecycle = _FacilityLogic:CreateState()
+			data.dataVersion += 1
+			self.PayloadJson = _HttpService:JSONEncode(data)
+		else
+			local oldVersion = data.lifecycle.schemaVersion or 1
+			data.lifecycle = _FacilityLogic:NormalizeState(data.lifecycle)
+			if oldVersion < 4 then
+				data.dataVersion += 1
+				self.PayloadJson = _HttpService:JSONEncode(data)
+			end
+		end
+		return data.lifecycle
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GetLifecycle(integer nowUtcMs)
+		-- Returns lifecycle for the current caller.
+		local lifecycle = self:EnsureLifecycle()
+		if lifecycle == nil then
+			return { ok = false, code = "LOAD_NOT_READY", mutated = false }
+		end
+		local mutated = false
+		for key, job in pairs(lifecycle.jobs) do
+			if key ~= "schemaVersion" and job.state == "RUNNING" and nowUtcMs >= job.completeAtUtcMs then
+				job.state = "READY"
+				mutated = true
+			end
+		end
+		if mutated then
+			local data = self:GetData()
+			data.lifecycle = lifecycle
+			data.dataVersion += 1
+			self.PayloadJson = _HttpService:JSONEncode(data)
+		end
+		return { ok = true, code = "OK", mutated = mutated, lifecycle = lifecycle }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildCharacterMap(any characterData)
+		-- Builds character map from validated input without changing authority.
+		local result = {}
+		local data = characterData:GetData()
+		for _, character in ipairs(data.characters) do
+			result[character.characterId] = character
+		end
+		return result
+	end
+
+	@ExecSpace("ServerOnly")
+	method void CommitCharacterMap(any characterData, table characterMap)
+		-- Performs commit character map within the script's declared authority.
+		local data = characterData:GetData()
+		local list = {}
+		for _, character in pairs(characterMap) do
+			table.insert(list, character)
+		end
+		table.sort(list, function(a, b) return a.characterId < b.characterId end)
+		data.characters = list
+		data.dataVersion += 1
+		characterData.PayloadJson = _HttpService:JSONEncode(data)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table StartLifecycleJob(string kind, string characterId, string clientActionId, any characterData, any resources)
+		-- Starts lifecycle job and records its owned runtime state.
+		local lifecycle = self:EnsureLifecycle()
+		if lifecycle == nil then
+			return { ok = false, code = "LOAD_NOT_READY", mutated = false }
+		end
+		local characters = self:BuildCharacterMap(characterData)
+		local character = characters[characterId]
+		local rule = _FacilityLogic:GetJobRuleForState(kind, lifecycle, character)
+		if rule == nil then
+			return { ok = false, code = "JOB_KIND_INVALID", mutated = false }
+		end
+		local result = _FacilityLogic:StartJob(lifecycle,
+			characters,
+			kind,
+			characterId,
+			DateTime.UtcNow.Elapsed,
+			clientActionId)
+		if not result.ok or result.duplicate then
+			return { ok = result.ok, code = result.code, mutated = false, lifecycle = lifecycle, job = result.job }
+		end
+		local spent = resources:SpendWalletOnce("lifecycle-cost:" .. clientActionId, result.job.costSnapshot or {})
+		if not spent.ok then
+			lifecycle.jobs[result.job.jobId] = nil
+			lifecycle.appliedOps[clientActionId] = nil
+			lifecycle.nextSequence -= 1
+			return { ok = false, code = spent.code, mutated = false, lifecycle = lifecycle }
+		end
+		local data = self:GetData()
+		data.lifecycle = lifecycle
+		data.dataVersion += 1
+		self.PayloadJson = _HttpService:JSONEncode(data)
+		return { ok = true, code = "OK", mutated = true, lifecycle = lifecycle, job = result.job }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table StartRetirementJob(string characterId, string legacySkillId, string retirementRewardKind, string clientActionId, any characterData, any resources)
+		-- Starts retirement job and records its owned runtime state.
+		local character = characterData:FindCharacter(characterId)
+		if character == nil then
+			return { ok = false, code = "CHARACTER_NOT_FOUND", mutated = false }
+		end
+		if not _FacilityLogic:IsRetirementRewardKind(retirementRewardKind) then
+			return { ok = false, code = "RETIREMENT_REWARD_INVALID", mutated = false }
+		end
+		local candidate = { ok = true, skillId = "", legacyLevel = 0, source = "NONE", originInstructorId = "" }
+		if retirementRewardKind == "INSTRUCTOR" then
+			candidate = _FacilityLogic:BuildRetirementCandidate(character, legacySkillId)
+			if not candidate.ok then
+				return { ok = false, code = candidate.code, mutated = false }
+			end
+		end
+		local result = self:StartLifecycleJob("RETIRE", characterId, clientActionId, characterData, resources)
+		if not result.ok or not result.mutated then
+			return result
+		end
+		result.job.retirementRewardKind = retirementRewardKind
+		result.job.legacySkillId = candidate.skillId
+		result.job.legacySkillLevel = candidate.legacyLevel
+		result.job.legacySource = candidate.source
+		result.job.legacyOriginInstructorId = candidate.originInstructorId or ""
+		local data = self:GetData()
+		data.lifecycle = result.lifecycle
+		data.dataVersion += 1
+		self.PayloadJson = _HttpService:JSONEncode(data)
+		return result
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ClaimLifecycleJob(string jobId, string clientActionId, any characterData, any squadData, any inventory, any resources)
+		-- Delegates ClaimLifecycleJob while this class preserves its public compatibility boundary.
+		return _PendingJobSupportLogic:SupportClaimLifecycleJob(
+			self,
+			jobId,
+			clientActionId,
+			characterData,
+			squadData,
+			inventory,
+			resources)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table CancelLifecycleJob(string jobId, string clientActionId, any resources)
+		-- Returns whether the current state satisfies the cel lifecycle job condition.
+		local lifecycle = self:EnsureLifecycle()
+		if lifecycle == nil then
+			return { ok = false, code = "LOAD_NOT_READY", mutated = false }
+		end
+		local result = _FacilityLogic:CancelJob(lifecycle, jobId, clientActionId)
+		if not result.ok or result.duplicate then
+			return { ok = result.ok, code = result.code, mutated = false, lifecycle = lifecycle, job = result.job }
+		end
+		local refunded = resources:AddWalletOnce("lifecycle-refund:" .. clientActionId, result.refund)
+		if not refunded.ok then
+			return { ok = false, code = refunded.code, mutated = false, lifecycle = lifecycle, job = result.job }
+		end
+		local data = self:GetData()
+		data.lifecycle = lifecycle
+		data.dataVersion += 1
+		self.PayloadJson = _HttpService:JSONEncode(data)
+		return { ok = true, code = "OK", mutated = true, lifecycle = lifecycle, job = result.job, refund = result.refund }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table AcceleratePromotionJob(string jobId, string clientActionId, any resources)
+		-- Delegates AcceleratePromotionJob while this class preserves its public compatibility boundary.
+		return _PendingJobSupportLogic:SupportAcceleratePromotionJob(self, jobId, clientActionId, resources)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table AssignLifecycleInstructor(string instructorId, string characterId, string clientActionId, any characterData)
+		-- Performs assign lifecycle instructor within the script's declared authority.
+		local lifecycle = self:EnsureLifecycle()
+		if lifecycle == nil then
+			return { ok = false, code = "LOAD_NOT_READY", mutated = false }
+		end
+		local characters = self:BuildCharacterMap(characterData)
+		local result = _FacilityLogic:AssignInstructor(lifecycle, characters, instructorId, characterId, clientActionId)
+		if result.ok and not result.duplicate then
+			self:CommitCharacterMap(characterData, characters)
+		end
+		local data = self:GetData()
+		data.lifecycle = lifecycle
+		if result.ok and not result.duplicate then
+			data.dataVersion += 1
+		end
+		self.PayloadJson = _HttpService:JSONEncode(data)
+		return { ok = result.ok, code = result.code, mutated = result.ok and not result.duplicate, lifecycle = lifecycle }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table UnassignLifecycleInstructor(string characterId, string clientActionId, any characterData)
+		-- Performs unassign lifecycle instructor within the script's declared authority.
+		local lifecycle = self:EnsureLifecycle()
+		if lifecycle == nil then
+			return { ok = false, code = "LOAD_NOT_READY", mutated = false }
+		end
+		local characters = self:BuildCharacterMap(characterData)
+		local result = _FacilityLogic:UnassignInstructor(lifecycle, characters, characterId, clientActionId)
+		if result.ok and not result.duplicate then
+			self:CommitCharacterMap(characterData, characters)
+		end
+		local data = self:GetData()
+		data.lifecycle = lifecycle
+		if result.ok and not result.duplicate then
+			data.dataVersion += 1
+		end
+		self.PayloadJson = _HttpService:JSONEncode(data)
+		return { ok = result.ok, code = result.code, mutated = result.ok and not result.duplicate, lifecycle = lifecycle }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table UpgradeLifecycleFacility(string facility, string clientActionId, any resources)
+		-- Performs upgrade lifecycle facility within the script's declared authority.
+		local lifecycle = self:EnsureLifecycle()
+		if lifecycle == nil then
+			return { ok = false, code = "LOAD_NOT_READY", mutated = false }
+		end
+		local current = lifecycle.facilities[facility]
+		if current == nil or facility == "academy" then
+			return { ok = false, code = "FACILITY_INVALID", mutated = false }
+		end
+		local costs = _FacilityLogic:GetFacilityUpgradeCost(facility, current)
+		if costs == nil then
+			return { ok = false, code = "FACILITY_MAX", mutated = false, lifecycle = lifecycle }
+		end
+		local spent = resources:SpendWalletOnce("facility-cost:" .. clientActionId, costs)
+		if not spent.ok then
+			return { ok = false, code = spent.code, mutated = false, lifecycle = lifecycle }
+		end
+		local result = _FacilityLogic:UpgradeFacility(lifecycle, facility, clientActionId)
+		local data = self:GetData()
+		data.lifecycle = lifecycle
+		data.dataVersion += 1
+		self.PayloadJson = _HttpService:JSONEncode(data)
+		return { ok = result.ok,
+			code = result.code,
+			mutated = result.ok and not result.duplicate,
+			lifecycle = lifecycle,
+			level = result.level,
+			costs = costs }
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean ValidatePayload()
+		-- Validates payload before dependent work continues.
+		local data = self:GetData()
+		return data ~= nil and data.schemaVersion == 1 and data.jobs ~= nil
+	end
+
+end

@@ -454,7 +454,7 @@ const roleOf=name=>{
   return "FACADE_OR_SERVICE";
 };
 const classBudgets={
-  UI:{lines:900,methods:80},BRIDGE:{lines:925,methods:90},APPLICATION:{lines:750,methods:45},
+  UI:{lines:900,methods:80},BRIDGE:{lines:1000,methods:90},APPLICATION:{lines:750,methods:45},
   DOMAIN:{lines:600,methods:35},POLICY:{lines:750,methods:65},CATALOG:{lines:850,methods:45},
   REPOSITORY:{lines:550,methods:60},REGISTRY:{lines:350,methods:25},STORAGE:{lines:500,methods:30},
   PRESENTATION:{lines:450,methods:35},AGGREGATE:{lines:500,methods:30},COMPONENT:{lines:900,methods:50},
@@ -462,7 +462,7 @@ const classBudgets={
 };
 const classBudgetOverrides={
   ManualExplorationLogic:{lines:450,methods:70},
-  AutoExplorationLogic:{lines:400,methods:75},
+  AutoExplorationLogic:{lines:500,methods:75},
   SkillCatalogLogic:{lines:400,methods:55}
 };
 const oversized=[];

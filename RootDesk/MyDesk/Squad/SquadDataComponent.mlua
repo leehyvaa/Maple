@@ -1,0 +1,440 @@
+@Component
+script SquadDataComponent extends Component
+
+	property string PayloadJson = ""
+
+	@ExecSpace("ServerOnly")
+	method void Hydrate(string payloadJson)
+		-- Loads validated persisted data into the owning component cache.
+		self.PayloadJson = payloadJson or ""
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GetData()
+		-- Returns data for the current caller.
+		if self.PayloadJson == "" then
+			return nil
+		end
+		return _HttpService:JSONDecode(self.PayloadJson)
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean IsPositiveInteger(any value)
+		-- Returns whether the current state satisfies the positive integer condition.
+		return type(value) == "number" and value >= 1 and math.floor(value) == value
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean ValidateRegularMemberIds(any memberIds)
+		-- Validates regular member ids before dependent work continues.
+		if not _SquadRuleCatalogLogic:EnsureLoaded() then
+			return false
+		end
+		if memberIds == nil then
+			return true
+		end
+		if type(memberIds) ~= "table"
+			or #memberIds > _SquadRuleCatalogLogic:GetInteger("REGULAR_MEMBER_MAX") then
+			return false
+		end
+		local seen = {}
+		local count = 0
+		for index, characterId in pairs(memberIds) do
+			if type(index) ~= "number" or index < 1 or math.floor(index) ~= index
+				or type(characterId) ~= "string" or characterId == "" or seen[characterId] == true then
+				return false
+			end
+			seen[characterId] = true
+			count += 1
+		end
+		return count == #memberIds
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean ValidateSpecialFormation(table special, string formationKind)
+		-- Validates special formation before dependent work continues.
+		local formation = special[formationKind]
+		if type(formation) ~= "table" or formation.schemaVersion ~= 2
+			or formation.formationKind ~= formationKind or not self:IsPositiveInteger(formation.version)
+			or type(formation.lastActionId) ~= "string" or type(formation.sourceSquadId) ~= "string" then
+			return false
+		end
+		if formation.memberIds == nil then
+			return true
+		end
+		return _SpecialFormationRulesLogic:ValidateMemberIds(formationKind, formation.memberIds).ok
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean ValidatePayload()
+		-- Validates payload before dependent work continues.
+		local data = self:GetData()
+		if not _SquadRuleCatalogLogic:EnsureLoaded() then
+			return false
+		end
+		local squadCount = _SquadRuleCatalogLogic:GetInteger("REGULAR_SQUAD_COUNT")
+		if type(data) ~= "table" or data.schemaVersion ~= 1
+			or not self:IsPositiveInteger(data.dataVersion) or type(data.activeSquadId) ~= "string"
+			or data.activeSquadId == "" or type(data.squads) ~= "table" or #data.squads ~= squadCount then
+			return false
+		end
+		local squadIds = {}
+		local arrayCount = 0
+		for index, squad in pairs(data.squads) do
+			if type(index) ~= "number" or index < 1 or math.floor(index) ~= index or type(squad) ~= "table"
+				or type(squad.squadId) ~= "string" or squad.squadId == "" or squadIds[squad.squadId] == true
+				or not self:IsPositiveInteger(squad.version) or not self:ValidateRegularMemberIds(squad.memberIds) then
+				return false
+			end
+			if squad.lastActionId ~= nil and type(squad.lastActionId) ~= "string" then
+				return false
+			end
+			squadIds[squad.squadId] = true
+			arrayCount += 1
+		end
+		if arrayCount ~= #data.squads or squadIds[data.activeSquadId] ~= true then
+			return false
+		end
+		local special = data.specialFormations
+		return type(special) == "table" and special.schemaVersion == 2
+			and self:ValidateSpecialFormation(special, "RAID")
+			and self:ValidateSpecialFormation(special, "CHAMPIONS_A")
+			and self:ValidateSpecialFormation(special, "CHAMPIONS_B")
+	end
+
+	@ExecSpace("ServerOnly")
+	method table MigrateToCurrent()
+		-- Preserves regular squads and adds separately versioned special formations under one cardinality policy.
+		if not _SquadRuleCatalogLogic:EnsureLoaded() then
+			return { ok = false, changed = false, code = "SQUAD_RULE_NOT_READY" }
+		end
+		local data = self:GetData()
+		if data == nil then
+			return { ok = false, changed = false }
+		end
+		data.squads = data.squads or {}
+		local squadCount = _SquadRuleCatalogLogic:GetInteger("REGULAR_SQUAD_COUNT")
+		local changed = false
+		local usedIds = {}
+		for index, squad in ipairs(data.squads) do
+			local normalizedSquadId = _SquadRuleCatalogLogic:NormalizePersistedSquadId(squad.squadId or "")
+			if normalizedSquadId ~= (squad.squadId or "") then
+				squad.squadId = normalizedSquadId
+				changed = true
+			end
+			if squad.squadId == nil or squad.squadId == "" then
+				squad.squadId = _SquadRuleCatalogLogic:BuildRegularSquadId(index)
+				if squad.squadId == "" then
+					return { ok = false, changed = false, code = "SQUAD_ID_POLICY_INVALID" }
+				end
+				changed = true
+			end
+			if usedIds[squad.squadId] == true then
+				return { ok = false, changed = false, code = "SQUAD_ID_MIGRATION_CONFLICT" }
+			end
+			usedIds[squad.squadId] = true
+			if squad.memberIds ~= nil and #squad.memberIds == 0 then
+				squad.memberIds = nil
+				changed = true
+			end
+			squad.version = squad.version or 1
+		end
+		for index = #data.squads + 1, squadCount do
+			local squadId = _SquadRuleCatalogLogic:BuildRegularSquadId(index)
+			if squadId == "" then
+				return { ok = false, changed = false, code = "SQUAD_ID_POLICY_INVALID" }
+			end
+			while usedIds[squadId] == true do
+				squadId = squadId .. "-reserve"
+			end
+			table.insert(data.squads, { squadId = squadId, version = 1 })
+			usedIds[squadId] = true
+			changed = true
+		end
+		if #data.squads > squadCount then
+			local trimmed = {}
+			for index = 1, squadCount do
+				table.insert(trimmed, data.squads[index])
+			end
+			data.squads = trimmed
+			changed = true
+		end
+		if data.activeSquadId == nil or data.activeSquadId == "" then
+			data.activeSquadId = data.squads[1].squadId
+			changed = true
+		else
+			local normalizedActiveSquadId = _SquadRuleCatalogLogic:NormalizePersistedSquadId(data.activeSquadId)
+			if normalizedActiveSquadId ~= data.activeSquadId then
+				data.activeSquadId = normalizedActiveSquadId
+				changed = true
+			end
+		end
+		local specialMigration = _SpecialFormationRulesLogic:EnsureSchema(data)
+		if not specialMigration.ok then
+			return { ok = false, changed = false, code = specialMigration.code }
+		end
+		if specialMigration.changed then
+			changed = true
+		end
+		for _, formationKind in ipairs({ "RAID", "CHAMPIONS_A", "CHAMPIONS_B" }) do
+			local formation = data.specialFormations[formationKind]
+			if formation ~= nil then
+				local normalizedSourceSquadId = _SquadRuleCatalogLogic:NormalizePersistedSquadId(formation.sourceSquadId or "")
+				if normalizedSourceSquadId ~= (formation.sourceSquadId or "") then
+					formation.sourceSquadId = normalizedSourceSquadId
+					changed = true
+				end
+			end
+		end
+		for _, formationKind in ipairs({ "CHAMPIONS_A", "CHAMPIONS_B" }) do
+			local formation = data.specialFormations[formationKind]
+			if formation ~= nil and formation.memberIds ~= nil and (formation.sourceSquadId or "") == "" then
+				local otherKind = formationKind == "CHAMPIONS_A" and "CHAMPIONS_B" or "CHAMPIONS_A"
+				local other = data.specialFormations[otherKind]
+				local inferred = self:InferChampionsSourceSquadId(data, formation.memberIds,
+					other ~= nil and (other.sourceSquadId or "") or "")
+				if inferred ~= "" then
+					formation.sourceSquadId = inferred
+					changed = true
+				end
+			end
+		end
+		if changed then
+			data.dataVersion = (data.dataVersion or 1) + 1
+			self.PayloadJson = _HttpService:JSONEncode(data)
+			log("DE-DATA SQUAD_MIGRATED slots=" .. tostring(squadCount)
+				.. " specialMembers=" .. tostring(_SquadRuleCatalogLogic:GetInteger("SPECIAL_MEMBER_REQUIRED")))
+		end
+		return { ok = true, changed = changed }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table FindSquad(string squadId)
+		-- Returns squad for the current caller.
+		local data = self:GetData()
+		if data == nil then
+			return nil
+		end
+		for _, squad in ipairs(data.squads or {}) do
+			if squad.squadId == squadId then
+				return squad
+			end
+		end
+		return nil
+	end
+
+	@ExecSpace("ServerOnly")
+	method string InferChampionsSourceSquadId(table data, table memberIds, string excludedSquadId)
+		-- A championship team is one selected regular squad plus the policy-defined reserve capacity.
+		if not _SquadRuleCatalogLogic:EnsureLoaded() then
+			return ""
+		end
+		local sourceMemberCount = _SquadRuleCatalogLogic:GetInteger("CHAMPIONS_SOURCE_MEMBER_REQUIRED")
+		local selected = {}
+		for _, characterId in ipairs(memberIds or {}) do
+			selected[characterId] = true
+		end
+		for _, squad in ipairs(data ~= nil and data.squads or {}) do
+			local regular = squad.memberIds or {}
+			if squad.squadId ~= excludedSquadId and #regular == sourceMemberCount then
+				local included = true
+				for _, characterId in ipairs(regular) do
+					if selected[characterId] ~= true then
+						included = false
+						break
+					end
+				end
+				if included then
+					return squad.squadId
+				end
+			end
+		end
+		return ""
+	end
+
+	@ExecSpace("ServerOnly")
+	method table RemoveCharacterFromAllSquads(string characterId, string clientActionId)
+		-- Removes a character from regular squads and invalidates any affected exact-size special formation.
+		local data = self:GetData()
+		if data == nil then
+			return { ok = false, code = "LOAD_NOT_READY", mutated = false }
+		end
+		local changed = false
+		for _, squad in ipairs(data.squads or {}) do
+			local members = {}
+			for _, memberId in ipairs(squad.memberIds or {}) do
+				if memberId ~= characterId then
+					table.insert(members, memberId)
+				end
+			end
+			if #(squad.memberIds or {}) ~= #members then
+				squad.memberIds = #members > 0 and members or nil
+				squad.version = (squad.version or 1) + 1
+				squad.lastActionId = clientActionId
+				changed = true
+			end
+		end
+		local specialResult = _SpecialFormationRulesLogic:RemoveCharacter(data, characterId)
+		if not specialResult.ok then
+			return { ok = false, code = specialResult.code, mutated = false }
+		end
+		if specialResult.changed then
+			changed = true
+		end
+		if changed then
+			data.dataVersion = (data.dataVersion or 1) + 1
+			self.PayloadJson = _HttpService:JSONEncode(data)
+		end
+		return { ok = true, code = "OK", mutated = changed, clearedSpecialCount = specialResult.clearedCount }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GetSpecialFormation(string formationKind)
+		-- Returns one separately persisted special-content formation after applying schema migration in memory.
+		local data = self:GetData()
+		if data == nil then
+			return nil
+		end
+		local migrated = _SpecialFormationRulesLogic:EnsureSchema(data)
+		if not migrated.ok or not _SpecialFormationRulesLogic:IsFormationKind(formationKind) then
+			return nil
+		end
+		local normalizedKind = _SpecialFormationRulesLogic:NormalizeFormationKind(formationKind)
+		return data.specialFormations[normalizedKind]
+	end
+
+	@ExecSpace("ServerOnly")
+	method table SetSpecialFormation(string formationKind, string firstCharacterId, string secondCharacterId, string thirdCharacterId, string fourthCharacterId, integer expectedVersion, string clientActionId, any characterData, any pendingJobs)
+		-- Commits one exact-size RAID or CHAMPIONS formation after server-side ownership and availability checks.
+		local data = self:GetData()
+		if data == nil then
+			return { ok = false, code = "LOAD_NOT_READY", version = 0, mutated = false }
+		end
+		local migration = _SpecialFormationRulesLogic:EnsureSchema(data)
+		if not migration.ok then
+			return { ok = false, code = migration.code, version = 0, mutated = false }
+		end
+		if not _SpecialFormationRulesLogic:IsFormationKind(formationKind) then
+			return { ok = false, code = "FORMATION_KIND_INVALID", version = 0, mutated = false }
+		end
+		local normalizedKind = _SpecialFormationRulesLogic:NormalizeFormationKind(formationKind)
+		local formation = data.specialFormations[normalizedKind]
+		if formation.lastActionId == clientActionId then
+			return { ok = true, code = "OK", version = formation.version, mutated = false, duplicate = true,
+				formation = formation }
+		end
+		if formation.version ~= expectedVersion then
+			return { ok = false, code = "VERSION_CONFLICT", version = formation.version, mutated = false }
+		end
+		local memberIds = { firstCharacterId, secondCharacterId, thirdCharacterId, fourthCharacterId }
+		local shape = _SpecialFormationRulesLogic:ValidateMemberIds(normalizedKind, memberIds)
+		if not shape.ok then
+			return { ok = false, code = shape.code, version = formation.version, mutated = false }
+		end
+		if characterData == nil then
+			return { ok = false, code = "CHARACTER_DOMAIN_MISSING", version = formation.version, mutated = false }
+		end
+		for _, characterId in ipairs(memberIds) do
+			local eligibility = characterData:GetEligibility(characterId, pendingJobs)
+			if not eligibility.ok then
+				return { ok = false, code = eligibility.code, version = formation.version, mutated = false }
+			end
+		end
+		local sourceSquadId = ""
+		if normalizedKind == "CHAMPIONS_A" or normalizedKind == "CHAMPIONS_B" then
+			local otherKind = normalizedKind == "CHAMPIONS_A" and "CHAMPIONS_B" or "CHAMPIONS_A"
+			local otherSource = data.specialFormations[otherKind] ~= nil
+				and data.specialFormations[otherKind].sourceSquadId
+				or ""
+			sourceSquadId = self:InferChampionsSourceSquadId(data, memberIds, otherSource)
+			if sourceSquadId == "" then
+				return { ok = false, code = "CHAMPIONS_SOURCE_SQUAD_REQUIRED", version = formation.version, mutated = false }
+			end
+		end
+		local old = formation.memberIds or {}
+		local unchanged = #old == #memberIds
+		if unchanged then
+			for index, memberId in ipairs(memberIds) do
+				if old[index] ~= memberId then
+					unchanged = false
+					break
+				end
+			end
+		end
+		if unchanged and (formation.sourceSquadId or "") == sourceSquadId then
+			return { ok = true, code = "OK", version = formation.version, mutated = false, formation = formation }
+		end
+		formation.memberIds = memberIds
+		formation.sourceSquadId = sourceSquadId
+		formation.version += 1
+		formation.lastActionId = clientActionId
+		data.dataVersion = (data.dataVersion or 1) + 1
+		self.PayloadJson = _HttpService:JSONEncode(data)
+		return { ok = true, code = "OK", version = formation.version, mutated = true, formation = formation }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table SetSquad(string squadId, string firstCharacterId, string secondCharacterId, string thirdCharacterId, integer expectedVersion, string clientActionId, any characterData, any pendingJobs)
+		-- Performs set squad within the script's declared authority.
+		local data = self:GetData()
+		if data == nil or data.squads == nil then
+			return { ok = false, code = "LOAD_NOT_READY", version = 0, mutated = false }
+		end
+		local squad = nil
+		for _, candidate in ipairs(data.squads) do
+			if candidate.squadId == squadId then
+				squad = candidate
+				break
+			end
+		end
+		if squad == nil then
+			return { ok = false, code = "SQUAD_NOT_FOUND", version = 0, mutated = false }
+		end
+		if squad.lastActionId == clientActionId then
+			return { ok = true, code = "OK", version = squad.version, mutated = false }
+		end
+		if squad.version ~= expectedVersion then
+			return { ok = false, code = "VERSION_CONFLICT", version = squad.version, mutated = false }
+		end
+		
+		local memberIds = { firstCharacterId, secondCharacterId, thirdCharacterId }
+		if not _SquadRuleCatalogLogic:EnsureLoaded()
+			or #memberIds ~= _SquadRuleCatalogLogic:GetInteger("REGULAR_MEMBER_REQUIRED") then
+			return { ok = false, code = "SQUAD_MEMBER_COUNT", version = squad.version, mutated = false }
+		end
+		local currentMemberIds = squad.memberIds or {}
+		local unchanged = #currentMemberIds == #memberIds
+		if unchanged then
+			for index, memberId in ipairs(memberIds) do
+				if currentMemberIds[index] ~= memberId then
+					unchanged = false
+					break
+				end
+			end
+		end
+		if unchanged then
+			return { ok = true, code = "OK", version = squad.version, mutated = false }
+		end
+		local seen = {}
+		for _, characterId in ipairs(memberIds) do
+			if seen[characterId] then
+				return { ok = false, code = "CHARACTER_DUPLICATED", version = squad.version, mutated = false }
+			end
+			seen[characterId] = true
+		end
+		for _, characterId in ipairs(memberIds) do
+			local eligibility = characterData:GetEligibility(characterId, pendingJobs)
+			if not eligibility.ok then
+				return { ok = false, code = eligibility.code, version = squad.version, mutated = false }
+			end
+		end
+		squad.memberIds = memberIds
+		squad.version += 1
+		squad.lastActionId = clientActionId
+		data.activeSquadId = squadId
+		data.dataVersion = (data.dataVersion or 1) + 1
+		self.PayloadJson = _HttpService:JSONEncode(data)
+		return { ok = true, code = "OK", version = squad.version, mutated = true }
+	end
+
+end

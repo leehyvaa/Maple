@@ -1,0 +1,941 @@
+@Component
+script GameRequestBridgeComponent extends Component
+
+	@TargetUserSync
+	property boolean LoadComplete = false
+
+	@TargetUserSync
+	property integer ActiveRunVersion = 0
+
+	property string LastOperation = ""
+
+	property string LastPayloadJson = ""
+
+	property string LastClientActionId = ""
+
+	property string LastRequestContext = ""
+
+	property string LastResultCode = ""
+
+	property boolean LastResultOk = false
+
+	property integer ResultSequence = 0
+
+	property integer LoadRetryCount = 0
+
+	property integer LoadRetryTimerId = 0
+
+	property boolean SnapshotCacheValid = false
+
+	property string CachedSnapshotJson = ""
+
+	property integer CachedSnapshotVersion = 0
+
+	property boolean StaticBundleDelivered = false
+
+	property string CachedStaticContentJson = ""
+
+	@ExecSpace("ClientOnly")
+	method void OnBeginPlay()
+		-- Initializes game request bridge component and its owned runtime resources.
+		local readyText = _LocalizationService:GetText("foundation.ready")
+		if readyText == nil or readyText == "" then
+			log_error("DE-PH1 LOCALE_INVALID")
+			return
+		end
+		log("DE-PH1 LOCALE_OK")
+		self:RequestLoad("load-" .. _UtilLogic:NewGuid())
+	end
+
+	@ExecSpace("Server")
+	method void RequestLoad(string requestId)
+		-- Routes the load request through the authoritative player boundary.
+		local userId = senderUserId
+		local authCode = self:ValidateCaller(userId, requestId, false)
+		local router = _GameRequestBridgeRoutingSupportLogic
+		router:RequestLoad(self, requestId, userId, authCode)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RequestLoadCached(string requestId, boolean requireFresh)
+		-- Reuses one server-authored snapshot for presentation-only screen changes and falls back after every mutation.
+		if not requireFresh and self.SnapshotCacheValid and self.CachedSnapshotJson ~= "" then
+			log("DE-OPT CLIENT_SNAPSHOT_CACHE_HIT action=" .. tostring(requestId)
+				.. " version=" .. tostring(self.CachedSnapshotVersion))
+			_GameRequestBridgeSupportLogic:ApplyResult(self, "Load", true, "OK", "", self.CachedSnapshotJson,
+				self.CachedSnapshotVersion, requestId)
+			return
+		end
+		log("DE-OPT CLIENT_SNAPSHOT_CACHE_MISS action=" .. tostring(requestId)
+			.. " fresh=" .. tostring(requireFresh))
+		self:RequestLoad(requestId)
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean IsSnapshotCacheSafeRead(string operation)
+		-- Classifies read-only feature snapshots that cannot change the player-domain snapshot cached here.
+		return operation == "GetConvenience" or operation == "GetRunHistory"
+			or operation == "ManualRunDetail" or operation == "GetShop"
+			or operation == "GetAlliance" or operation == "GetAllianceSocial" or operation == "GetSeason"
+	end
+
+	@ExecSpace("Server")
+	method void RequestSetSquad(string squadId, string firstCharacterId, string secondCharacterId, string thirdCharacterId, integer expectedVersion, string clientActionId)
+		-- Routes the set squad request through the authoritative player boundary.
+		local userId = senderUserId
+		local authCode = self:ValidateCaller(userId, clientActionId, true)
+		local router = _GameRequestBridgeMutationSupportLogic
+		router:RequestSetSquad(self,
+			squadId,
+			firstCharacterId,
+			secondCharacterId,
+			thirdCharacterId,
+			expectedVersion,
+			clientActionId,
+			userId,
+			authCode)
+	end
+
+	@ExecSpace("Server")
+	method void RequestSetSpecialFormation(string formationKind, string firstCharacterId, string secondCharacterId, string thirdCharacterId, string fourthCharacterId, integer expectedVersion, string clientActionId)
+		-- Routes the set special formation request through the authoritative player boundary.
+		local userId = senderUserId
+		local authCode = self:ValidateCaller(userId, clientActionId, true)
+		local router = _GameRequestBridgeMutationSupportLogic
+		router:RequestSetSpecialFormation(self,
+			formationKind,
+			firstCharacterId,
+			secondCharacterId,
+			thirdCharacterId,
+			fourthCharacterId,
+			expectedVersion,
+			clientActionId,
+			userId,
+			authCode)
+	end
+
+	@ExecSpace("Server")
+	method void RequestEquipItem(string characterId, string itemInstanceId, integer expectedVersion, string clientActionId)
+		-- Routes the equip item request through the authoritative player boundary.
+		local userId = senderUserId
+		local authCode = self:ValidateCaller(userId, clientActionId, true)
+		local router = _GameRequestBridgeRoutingSupportLogic
+		router:RequestEquipItem(self, characterId, itemInstanceId, expectedVersion, clientActionId, userId, authCode)
+	end
+
+	@ExecSpace("Server")
+	method void RequestUnequipItem(string characterId, string slot, integer expectedVersion, string clientActionId)
+		-- Routes the unequip item request through the authoritative player boundary.
+		local userId = senderUserId
+		local authCode = self:ValidateCaller(userId, clientActionId, true)
+		local router = _GameRequestBridgeMutationSupportLogic
+		router:RequestUnequipItem(self, characterId, slot, expectedVersion, clientActionId, userId, authCode)
+	end
+
+	@ExecSpace("Server")
+	method void RequestSetGrowthPolicy(string characterId, string policyKind, integer expectedVersion, string clientActionId)
+		-- Routes the set growth policy request through the authoritative player boundary.
+		local userId = senderUserId
+		local authCode = self:ValidateCaller(userId, clientActionId, true)
+		local router = _GameRequestBridgeRoutingSupportLogic
+		router:RequestSetGrowthPolicy(self, characterId, policyKind, expectedVersion, clientActionId, userId, authCode)
+	end
+
+	@ExecSpace("Server")
+	method void RequestStartRun(integer expectedVersion, string clientActionId, string requestContext, string dungeonId, string squadId)
+		-- Routes the start run request through the authoritative player boundary.
+		local userId = senderUserId
+		self.LastRequestContext = requestContext
+		local authCode = self:ValidateCaller(userId, clientActionId, true)
+		local router = _GameRequestBridgeMutationSupportLogic
+		router:RequestStartRun(self, expectedVersion, clientActionId, requestContext, dungeonId, squadId, userId, authCode)
+	end
+
+	@ExecSpace("Server")
+	method void RequestChooseNode(string runId, string targetNodeId, integer expectedVersion, string clientActionId)
+		-- Routes the choose node request through the authoritative player boundary.
+		local userId = senderUserId
+		local authCode = self:ValidateCaller(userId, clientActionId, true)
+		local router = _GameRequestBridgeRoutingSupportLogic
+		router:RequestChooseNode(self, runId, targetNodeId, expectedVersion, clientActionId, userId, authCode)
+	end
+
+	@ExecSpace("Server")
+	method void RequestManualCommand(string runId, string command, string argument, integer expectedVersion, string clientActionId)
+		-- Routes the manual command request through the authoritative player boundary.
+		local userId = senderUserId
+		local authCode = self:ValidateCaller(userId, clientActionId, true)
+		local router = _GameRequestBridgeRoutingSupportLogic
+		router:RequestManualCommand(self, runId, command, argument, expectedVersion, clientActionId, userId, authCode)
+	end
+
+	@ExecSpace("Server")
+	method void RequestClaimResult(string runId, integer expectedVersion, string clientActionId)
+		-- Routes the claim result request through the authoritative player boundary.
+		local userId = senderUserId
+		local authCode = self:ValidateCaller(userId, clientActionId, true)
+		local router = _GameRequestBridgeMutationSupportLogic
+		router:RequestClaimResult(self, runId, expectedVersion, clientActionId, userId, authCode)
+	end
+
+	@ExecSpace("Server")
+	method void RequestStartAutoExploration(string squadId, string dungeonId, string directive, string clientActionId)
+		-- Routes the start auto exploration request through the authoritative player boundary.
+		local userId = senderUserId
+		local authCode = self:ValidateCaller(userId, clientActionId, true)
+		local router = _GameRequestBridgeMutationSupportLogic
+		router:RequestStartAutoExploration(self, squadId, dungeonId, directive, clientActionId, userId, authCode)
+	end
+
+	@ExecSpace("Server")
+	method void RequestStartPracticeAutoExploration(string squadId, string dungeonId, string directive, string clientActionId)
+		-- Routes the start practice auto exploration request through the authoritative player boundary.
+		local userId = senderUserId
+		local authCode = self:ValidateCaller(userId, clientActionId, true)
+		local router = _GameRequestBridgeRoutingSupportLogic
+		router:RequestStartPracticeAutoExploration(self, squadId, dungeonId, directive, clientActionId, userId, authCode)
+	end
+
+	@ExecSpace("Server")
+	method void RequestGetAutoExploration(string squadId, string requestId)
+		-- Routes the get auto exploration request through the authoritative player boundary.
+		local userId = senderUserId
+		local authCode = self:ValidateCaller(userId, requestId, true)
+		local router = _GameRequestBridgeMutationSupportLogic
+		router:RequestGetAutoExploration(self, squadId, requestId, userId, authCode)
+	end
+
+	@ExecSpace("Server")
+	method void RequestClaimAutoExploration(string squadId, string jobId, string clientActionId)
+		-- Routes the claim auto exploration request through the authoritative player boundary.
+		local userId = senderUserId
+		local authCode = self:ValidateCaller(userId, clientActionId, true)
+		local router = _GameRequestBridgeRoutingSupportLogic
+		router:RequestClaimAutoExploration(self, squadId, jobId, clientActionId, userId, authCode)
+	end
+
+	@ExecSpace("Server")
+	method void RequestCancelAutoExploration(string squadId, string jobId, string clientActionId)
+		-- Cancels an unsettled auto exploration through the application boundary.
+		local userId = senderUserId
+		local authCode = self:ValidateCaller(userId, clientActionId, true)
+		local router = _GameRequestBridgeMutationSupportLogic
+		router:RequestCancelAutoExploration(self, squadId, jobId, clientActionId, userId, authCode)
+	end
+
+	@ExecSpace("Server")
+	method void RequestAcknowledgeAutoExploration(string squadId, string jobId, string clientActionId)
+		-- Releases a viewed automatic settlement from the selected squad.
+		local userId = senderUserId
+		local authCode = self:ValidateCaller(userId, clientActionId, true)
+		local router = _GameRequestBridgeRoutingSupportLogic
+		router:RequestAcknowledgeAutoExploration(self, squadId, jobId, clientActionId, userId, authCode)
+	end
+
+	@ExecSpace("Server")
+	method void RequestAccelerateAutoExploration(string squadId, string jobId, string clientActionId)
+		-- Consumes an already-owned accelerator through the server application boundary.
+		local userId = senderUserId
+		local authCode = self:ValidateCaller(userId, clientActionId, true)
+		local router = _GameRequestBridgeMutationSupportLogic
+		router:RequestAccelerateAutoExploration(self, squadId, jobId, clientActionId, userId, authCode)
+	end
+
+	@ExecSpace("Server")
+	method void RequestGetLifecycle(string requestId)
+		-- Routes the get lifecycle request through the authoritative player boundary.
+		local userId = senderUserId
+		local authCode = self:ValidateCaller(userId, requestId, true)
+		local router = _GameRequestBridgeRoutingSupportLogic
+		router:RequestGetLifecycle(self, requestId, userId, authCode)
+	end
+
+	@ExecSpace("Server")
+	method void RequestSetScoutPreference(string preference, string clientActionId)
+		-- Keeps every client mutation behind the player-owned bridge and its common auth/rate-limit contract.
+		local userId = senderUserId
+		local authCode = self:ValidateCaller(userId, clientActionId, true)
+		local router = _GameRequestBridgeMutationSupportLogic
+		router:RequestSetScoutPreference(self, preference, clientActionId, userId, authCode)
+	end
+
+	@ExecSpace("Server")
+	method void RequestStartLifecycleJob(string kind, string characterId, string clientActionId)
+		-- Routes the start lifecycle job request through the authoritative player boundary.
+		local userId = senderUserId
+		local authCode = self:ValidateCaller(userId, clientActionId, true)
+		local router = _GameRequestBridgeRoutingSupportLogic
+		router:RequestStartLifecycleJob(self, kind, characterId, clientActionId, userId, authCode)
+	end
+
+	@ExecSpace("Server")
+	method void RequestClaimLifecycleJob(string jobId, string clientActionId)
+		-- Routes the claim lifecycle job request through the authoritative player boundary.
+		local userId = senderUserId
+		local authCode = self:ValidateCaller(userId, clientActionId, true)
+		local router = _GameRequestBridgeMutationSupportLogic
+		router:RequestClaimLifecycleJob(self, jobId, clientActionId, userId, authCode)
+	end
+
+	@ExecSpace("Server")
+	method void RequestUpgradeLifecycleFacility(string facility, string clientActionId)
+		-- Routes the upgrade lifecycle facility request through the authoritative player boundary.
+		local userId = senderUserId
+		local authCode = self:ValidateCaller(userId, clientActionId, true)
+		local router = _GameRequestBridgeRoutingSupportLogic
+		router:RequestUpgradeLifecycleFacility(self, facility, clientActionId, userId, authCode)
+	end
+
+	@ExecSpace("Server")
+	method void RequestCancelLifecycleJob(string jobId, string clientActionId)
+		-- Routes the cancel lifecycle job request through the authoritative player boundary.
+		local userId = senderUserId
+		local authCode = self:ValidateCaller(userId, clientActionId, true)
+		local router = _GameRequestBridgeMutationSupportLogic
+		router:RequestCancelLifecycleJob(self, jobId, clientActionId, userId, authCode)
+	end
+
+	@ExecSpace("Server")
+	method void RequestAssignLifecycleInstructor(string instructorId, string characterId, string clientActionId)
+		-- Routes the assign lifecycle instructor request through the authoritative player boundary.
+		local userId = senderUserId
+		local authCode = self:ValidateCaller(userId, clientActionId, true)
+		local router = _GameRequestBridgeRoutingSupportLogic
+		router:RequestAssignLifecycleInstructor(self, instructorId, characterId, clientActionId, userId, authCode)
+	end
+
+	@ExecSpace("Server")
+	method void RequestUnassignLifecycleInstructor(string characterId, string clientActionId)
+		-- Routes the unassign lifecycle instructor request through the authoritative player boundary.
+		local userId = senderUserId
+		local authCode = self:ValidateCaller(userId, clientActionId, true)
+		local router = _GameRequestBridgeMutationSupportLogic
+		router:RequestUnassignLifecycleInstructor(self, characterId, clientActionId, userId, authCode)
+	end
+
+	@ExecSpace("Server")
+	method void RequestSetCustomGrowthPolicy(string characterId, string primaryKey, string secondaryKeyA, string secondaryKeyB, integer expectedVersion, string clientActionId)
+		-- Routes the scalar one-primary/two-secondary custom-policy request to the server application boundary.
+		local userId = senderUserId
+		local authCode = self:ValidateCaller(userId, clientActionId, true)
+		local router = _GameRequestBridgeRoutingSupportLogic
+		router:RequestSetCustomGrowthPolicy(self,
+			characterId,
+			primaryKey,
+			secondaryKeyA,
+			secondaryKeyB,
+			expectedVersion,
+			clientActionId,
+			userId,
+			authCode)
+	end
+
+	@ExecSpace("Server")
+	method void RequestResolveLevelUp(string characterId, string offerId, string policyKind, string clientActionId)
+		-- Routes the resolve level up request through the authoritative player boundary.
+		local userId = senderUserId
+		local authCode = self:ValidateCaller(userId, clientActionId, true)
+		local router = _GameRequestBridgeMutationSupportLogic
+		router:RequestResolveLevelUp(self, characterId, offerId, policyKind, clientActionId, userId, authCode)
+	end
+
+	@ExecSpace("Server")
+	method void RequestResolveLevelUpWithBooster(string characterId, string offerId, string policyKind, string clientActionId)
+		-- Routes the resolve level up with booster request through the authoritative player boundary.
+		local userId = senderUserId
+		local authCode = self:ValidateCaller(userId, clientActionId, true)
+		local router = _GameRequestBridgeMutationSupportLogic
+		router:RequestResolveLevelUpWithBooster(self, characterId, offerId, policyKind, clientActionId, userId, authCode)
+	end
+
+	@ExecSpace("Server")
+	method void RequestGetConvenience(string requestId)
+		-- Routes the get convenience request through the authoritative player boundary.
+		local userId = senderUserId
+		local authCode = self:ValidateCaller(userId, requestId, true)
+		local router = _GameRequestBridgeRoutingSupportLogic
+		router:RequestGetConvenience(self, requestId, userId, authCode)
+	end
+
+	@ExecSpace("Server")
+	method void RequestAcceleratePromotionJob(string jobId, string clientActionId)
+		-- Routes the accelerate promotion job request through the authoritative player boundary.
+		local userId = senderUserId
+		local authCode = self:ValidateCaller(userId, clientActionId, true)
+		local router = _GameRequestBridgeRoutingSupportLogic
+		router:RequestAcceleratePromotionJob(self, jobId, clientActionId, userId, authCode)
+	end
+
+	@ExecSpace("Server")
+	method void RequestGetShop(string requestId)
+		-- Routes the get shop request through the authoritative player boundary.
+		local userId = senderUserId
+		local authCode = self:ValidateCaller(userId, requestId, true)
+		local router = _GameRequestBridgeMutationSupportLogic
+		router:RequestGetShop(self, requestId, userId, authCode)
+	end
+
+	@ExecSpace("Server")
+	method void RequestPurchaseShopProduct(string productId, integer orderQuantity, string clientActionId)
+		-- Routes the purchase shop product request through the authoritative player boundary.
+		local userId = senderUserId
+		local authCode = self:ValidateCaller(userId, clientActionId, true)
+		local router = _GameRequestBridgeRoutingSupportLogic
+		router:RequestPurchaseShopProduct(self, productId, orderQuantity, clientActionId, userId, authCode)
+	end
+
+	@ExecSpace("Server")
+	method void RequestClaimFirstEscapeReward(string offerId, string skillId, string clientActionId)
+		-- Routes the claim first escape reward request through the authoritative player boundary.
+		local userId = senderUserId
+		local authCode = self:ValidateCaller(userId, clientActionId, true)
+		local router = _GameRequestBridgeMutationSupportLogic
+		router:RequestClaimFirstEscapeReward(self, offerId, skillId, clientActionId, userId, authCode)
+	end
+
+	@ExecSpace("Server")
+	method void RequestClaimSeasonPass(string track, integer tier, string clientActionId)
+		-- Routes the claim season pass request through the authoritative player boundary.
+		local userId = senderUserId
+		local authCode = self:ValidateCaller(userId, clientActionId, true)
+		local router = _GameRequestBridgeRoutingSupportLogic
+		router:RequestClaimSeasonPass(self, track, tier, clientActionId, userId, authCode)
+	end
+
+	@ExecSpace("Server")
+	method void RequestSetHomeCosmetic(string cosmeticId, string clientActionId)
+		-- Routes the set home cosmetic request through the authoritative player boundary.
+		local userId = senderUserId
+		local authCode = self:ValidateCaller(userId, clientActionId, true)
+		local router = _GameRequestBridgeMutationSupportLogic
+		router:RequestSetHomeCosmetic(self, cosmeticId, clientActionId, userId, authCode)
+	end
+
+	@ExecSpace("Server")
+	method void RequestResolveSkillChoice(string characterId, string offerId, string selectedSkillId, string replaceSlot, boolean fragmentOther, string clientActionId)
+		-- Routes the resolve skill choice request through the authoritative player boundary.
+		local userId = senderUserId
+		local authCode = self:ValidateCaller(userId, clientActionId, true)
+		local router = _GameRequestBridgeMutationSupportLogic
+		router:RequestResolveSkillChoice(self,
+			characterId,
+			offerId,
+			selectedSkillId,
+			replaceSlot,
+			fragmentOther,
+			clientActionId,
+			userId,
+			authCode)
+	end
+
+	@ExecSpace("Server")
+	method void RequestRejectSkillChoice(string characterId, string offerId, string rejectedSkillId, string clientActionId)
+		-- Routes the reject skill choice request through the authoritative player boundary.
+		local userId = senderUserId
+		local authCode = self:ValidateCaller(userId, clientActionId, true)
+		local router = _GameRequestBridgeRoutingSupportLogic
+		router:RequestRejectSkillChoice(self, characterId, offerId, rejectedSkillId, clientActionId, userId, authCode)
+	end
+
+	@ExecSpace("Server")
+	method void RequestUseSkillStone(string characterId, string skillId, string replaceSlot, integer expectedInventoryVersion, string clientActionId)
+		-- Routes the use skill stone request through the authoritative player boundary.
+		local userId = senderUserId
+		local authCode = self:ValidateCaller(userId, clientActionId, true)
+		local router = _GameRequestBridgeRoutingSupportLogic
+		router:RequestUseSkillStone(self,
+			characterId,
+			skillId,
+			replaceSlot,
+			expectedInventoryVersion,
+			clientActionId,
+			userId,
+			authCode)
+	end
+
+	@ExecSpace("Server")
+	method void RequestExchangeSkillFragments(string characterId, string grade, string targetSkillId, integer expectedInventoryVersion, string clientActionId)
+		-- Routes the exchange skill fragments request through the authoritative player boundary.
+		local userId = senderUserId
+		local authCode = self:ValidateCaller(userId, clientActionId, true)
+		local router = _GameRequestBridgeMutationSupportLogic
+		router:RequestExchangeSkillFragments(self,
+			characterId,
+			grade,
+			targetSkillId,
+			expectedInventoryVersion,
+			clientActionId,
+			userId,
+			authCode)
+	end
+
+	@ExecSpace("Server")
+	method void RequestApplyMagicEngraving(string itemInstanceId, string tier, string stat, integer expectedInventoryVersion, string clientActionId)
+		-- Routes the apply magic engraving request through the authoritative player boundary.
+		local userId = senderUserId
+		local authCode = self:ValidateCaller(userId, clientActionId, true)
+		local router = _GameRequestBridgeRoutingSupportLogic
+		router:RequestApplyMagicEngraving(self,
+			itemInstanceId,
+			tier,
+			stat,
+			expectedInventoryVersion,
+			clientActionId,
+			userId,
+			authCode)
+	end
+
+	@ExecSpace("Server")
+	method void RequestUseAwakeningStone(string characterId, string tier, integer expectedInventoryVersion, string clientActionId)
+		-- Routes the use awakening stone request through the authoritative player boundary.
+		local userId = senderUserId
+		local authCode = self:ValidateCaller(userId, clientActionId, true)
+		local router = _GameRequestBridgeMutationSupportLogic
+		router:RequestUseAwakeningStone(self, characterId, tier, expectedInventoryVersion, clientActionId, userId, authCode)
+	end
+
+	@ExecSpace("Server")
+	method void RequestUseInjuryRemedy(string characterId, string remedyId, string clientActionId)
+		-- Routes the use injury remedy request through the authoritative player boundary.
+		local userId = senderUserId
+		local authCode = self:ValidateCaller(userId, clientActionId, true)
+		local router = _GameRequestBridgeRoutingSupportLogic
+		router:RequestUseInjuryRemedy(self, characterId, remedyId, clientActionId, userId, authCode)
+	end
+
+	@ExecSpace("Server")
+	method void RequestDismantleEquipment(string itemInstanceId, integer expectedInventoryVersion, string clientActionId)
+		-- Routes the dismantle equipment request through the authoritative player boundary.
+		local userId = senderUserId
+		local authCode = self:ValidateCaller(userId, clientActionId, true)
+		local router = _GameRequestBridgeMutationSupportLogic
+		router:RequestDismantleEquipment(self, itemInstanceId, expectedInventoryVersion, clientActionId, userId, authCode)
+	end
+
+	@ExecSpace("Server")
+	method void RequestGetRunHistory(string requestId)
+		-- Routes the get run history request through the authoritative player boundary.
+		local userId = senderUserId
+		local authCode = self:ValidateCaller(userId, requestId, false)
+		local router = _GameRequestBridgeRoutingSupportLogic
+		router:RequestGetRunHistory(self, requestId, userId, authCode)
+	end
+
+	@ExecSpace("Server")
+	method void RequestGetManualRunDetail(string requestId)
+		-- Routes the get manual run detail request through the authoritative player boundary.
+		local userId = senderUserId
+		local authCode = self:ValidateCaller(userId, requestId, true)
+		local router = _GameRequestBridgeMutationSupportLogic
+		router:RequestGetManualRunDetail(self, requestId, userId, authCode)
+	end
+
+	@ExecSpace("Server")
+	method void RequestStartRetirement(string characterId, string legacySkillId, string clientActionId)
+		-- Routes the start retirement request through the authoritative player boundary.
+		local userId = senderUserId
+		local authCode = self:ValidateCaller(userId, clientActionId, true)
+		local router = _GameRequestBridgeRoutingSupportLogic
+		router:RequestStartRetirement(self, characterId, legacySkillId, clientActionId, userId, authCode)
+	end
+
+	@ExecSpace("Server")
+	method void RequestGetMarketReleaseQuote(string characterId, string requestId)
+		-- Routes the get market release quote request through the authoritative player boundary.
+		local userId = senderUserId
+		local authCode = self:ValidateCaller(userId, requestId, true)
+		local router = _GameRequestBridgeMutationSupportLogic
+		router:RequestGetMarketReleaseQuote(self, characterId, requestId, userId, authCode)
+	end
+
+	@ExecSpace("Server")
+	method void RequestReleaseCharacter(string characterId, integer expectedVersion, string clientActionId)
+		-- Routes the release character request through the authoritative player boundary.
+		local userId = senderUserId
+		local authCode = self:ValidateCaller(userId, clientActionId, true)
+		local router = _GameRequestBridgeRoutingSupportLogic
+		router:RequestReleaseCharacter(self, characterId, expectedVersion, clientActionId, userId, authCode)
+	end
+
+	@ExecSpace("Server")
+	method void RequestQueryTransferMarket(string requestId)
+		-- Routes the query transfer market request through the authoritative player boundary.
+		local userId = senderUserId
+		local authCode = self:ValidateCaller(userId, requestId, true)
+		local router = _GameRequestBridgeMutationSupportLogic
+		router:RequestQueryTransferMarket(self, requestId, userId, authCode)
+	end
+
+	@ExecSpace("Server")
+	method void RequestPlaceTransferBid(string listingId, integer amount, string clientActionId)
+		-- Routes the place transfer bid request through the authoritative player boundary.
+		local userId = senderUserId
+		local authCode = self:ValidateCaller(userId, clientActionId, true)
+		local router = _GameRequestBridgeRoutingSupportLogic
+		router:RequestPlaceTransferBid(self, listingId, amount, clientActionId, userId, authCode)
+	end
+
+	@ExecSpace("Server")
+	method void RequestGetMarketMailbox(string requestId)
+		-- Routes the get market mailbox request through the authoritative player boundary.
+		local userId = senderUserId
+		local authCode = self:ValidateCaller(userId, requestId, true)
+		local router = _GameRequestBridgeMutationSupportLogic
+		router:RequestGetMarketMailbox(self, requestId, userId, authCode)
+	end
+
+	@ExecSpace("Server")
+	method void RequestReadMarketMail(string mailId, string clientActionId)
+		-- Routes the read market mail request through the authoritative player boundary.
+		local userId = senderUserId
+		local authCode = self:ValidateCaller(userId, clientActionId, true)
+		local router = _GameRequestBridgeMutationSupportLogic
+		router:RequestReadMarketMail(self, mailId, clientActionId, userId, authCode)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void SendApplicationResult(string operation, table result, string forUserId)
+		-- Adapts an application-service envelope to the single client RPC contract.
+		if result ~= nil and result.claimRequest ~= nil then
+			local request = result.claimRequest
+			local claim = _ExplorationSettlementApplicationLogic:ClaimAuto(
+				self.Entity, request.squadId, request.jobId, request.claimActionId)
+			if claim == nil or claim.ok ~= true then
+				_FacilityJobApplicationLogic:CompensateAutoStartFailure(self.Entity, request)
+				log("DE-APP AUTO_IMMEDIATE_CLAIM_FAIL code="
+					.. tostring(claim ~= nil and claim.code or "NIL"))
+				result = claim ~= nil and claim
+					or { ok = false, code = "AUTO_CLAIM_FAILED", payloadJson = "", version = 0 }
+			else
+				log("DE-APP JOB_START_IMMEDIATE squad=" .. tostring(request.squadId)
+					.. " dungeon=" .. tostring(request.dungeonId)
+					.. " directive=" .. tostring(request.directive)
+					.. " claimCode=" .. tostring(claim.code))
+				result = claim
+			end
+		end
+		self:ReceiveResult(operation, result.ok, result.code, "", result.payloadJson or "", result.version or 0, forUserId)
+	end
+
+	@ExecSpace("ServerOnly")
+	method string EncodeJsonSafe(any value)
+		-- Builds json safe from validated input without changing authority.
+		local safe = _PersistencePayloadCodecLogic:CopyJsonSafe(value)
+		if safe == nil then
+			safe = { schemaVersion = 1 }
+		end
+		return _HttpService:JSONEncode(safe)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildOwnedPublicSnapshot()
+		-- Builds owned public snapshot from validated input without changing authority.
+		return _EndgameApplicationLogic:BuildOwnedPublicSnapshot(self.Entity)
+	end
+
+	@ExecSpace("Server")
+	method void RequestPublishPublicSnapshot(string clientActionId)
+		-- Routes the publish public snapshot request through the authoritative player boundary.
+		local userId = senderUserId
+		local authCode = self:ValidateCaller(userId, clientActionId, true)
+		local router = _GameRequestBridgeRoutingSupportLogic
+		router:RequestPublishPublicSnapshot(self, clientActionId, userId, authCode)
+	end
+
+	@ExecSpace("Server")
+	method void RequestQueryEndgame(string requestId)
+		-- Routes the query endgame request through the authoritative player boundary.
+		local userId = senderUserId
+		local authCode = self:ValidateCaller(userId, requestId, true)
+		local router = _GameRequestBridgeMutationSupportLogic
+		router:RequestQueryEndgame(self, requestId, userId, authCode)
+	end
+
+	@ExecSpace("Server")
+	method void RequestCreateAlliance(string allianceId, string clientActionId)
+		-- Routes the create alliance request through the authoritative player boundary.
+		local userId = senderUserId
+		local authCode = self:ValidateCaller(userId, clientActionId, true)
+		local router = _GameRequestBridgeRoutingSupportLogic
+		router:RequestCreateAlliance(self, allianceId, clientActionId, userId, authCode)
+	end
+
+	@ExecSpace("Server")
+	method void RequestDonateAlliance(string allianceId, integer amount, string clientActionId)
+		-- Routes the donate alliance request through the authoritative player boundary.
+		local userId = senderUserId
+		local authCode = self:ValidateCaller(userId, clientActionId, true)
+		local router = _GameRequestBridgeMutationSupportLogic
+		router:RequestDonateAlliance(self, allianceId, amount, clientActionId, userId, authCode)
+	end
+
+	@ExecSpace("Server")
+	method void RequestGetAlliance(string allianceId, string requestId)
+		-- Returns a membership-filtered alliance DTO for the authenticated caller.
+		local userId = senderUserId
+		local authCode = self:ValidateCaller(userId, requestId, true)
+		local router = _GameRequestBridgeRoutingSupportLogic
+		router:RequestGetAlliance(self, allianceId, requestId, userId, authCode)
+	end
+
+	@ExecSpace("Server")
+	method void RequestGetAllianceSocial(string allianceId, string requestId)
+		-- Queries bounded chat, notice, identity, and war summaries only for an authenticated member.
+		local userId = senderUserId
+		local authCode = self:ValidateCaller(userId, requestId, true)
+		local router = _GameRequestBridgeMutationSupportLogic
+		router:RequestGetAllianceSocial(self, allianceId, requestId, userId, authCode)
+	end
+
+	@ExecSpace("Server")
+	method void RequestSendAllianceChat(string allianceId, string message, string clientActionId)
+		-- Sends one authenticated message through the server-side length and rate-limit policy.
+		local userId = senderUserId
+		local authCode = self:ValidateCaller(userId, clientActionId, true)
+		local router = _GameRequestBridgeRoutingSupportLogic
+		router:RequestSendAllianceChat(self, allianceId, message, clientActionId, userId, authCode)
+	end
+
+	@ExecSpace("Server")
+	method void RequestSetAllianceNotice(string allianceId, string message, string clientActionId)
+		-- Applies an authenticated OWNER/OFFICER notice update without exposing private member identifiers.
+		local userId = senderUserId
+		local authCode = self:ValidateCaller(userId, clientActionId, true)
+		local router = _GameRequestBridgeMutationSupportLogic
+		router:RequestSetAllianceNotice(self, allianceId, message, clientActionId, userId, authCode)
+	end
+
+	@ExecSpace("Server")
+	method void RequestUnlockSelectAllianceIdentity(string allianceId, string itemId, string clientActionId)
+		-- Unlocks or selects one server-catalogued noncombat alliance identity item.
+		local userId = senderUserId
+		local authCode = self:ValidateCaller(userId, clientActionId, true)
+		local router = _GameRequestBridgeRoutingSupportLogic
+		router:RequestUnlockSelectAllianceIdentity(self, allianceId, itemId, clientActionId, userId, authCode)
+	end
+
+	@ExecSpace("Server")
+	method void RequestJoinAlliance(string allianceId, string role, string clientActionId)
+		-- Routes the join alliance request through the authoritative player boundary.
+		local userId = senderUserId
+		local authCode = self:ValidateCaller(userId, clientActionId, true)
+		local router = _GameRequestBridgeMutationSupportLogic
+		router:RequestJoinAlliance(self, allianceId, role, clientActionId, userId, authCode)
+	end
+
+	@ExecSpace("Server")
+	method void RequestLeaveAlliance(string allianceId, string clientActionId)
+		-- Routes the leave alliance request through the authoritative player boundary.
+		local userId = senderUserId
+		local authCode = self:ValidateCaller(userId, clientActionId, true)
+		local router = _GameRequestBridgeRoutingSupportLogic
+		router:RequestLeaveAlliance(self, allianceId, clientActionId, userId, authCode)
+	end
+
+	@ExecSpace("Server")
+	method void RequestAttendAlliance(string allianceId, string dayId, string clientActionId)
+		-- Routes the attend alliance request through the authoritative player boundary.
+		local userId = senderUserId
+		local authCode = self:ValidateCaller(userId, clientActionId, true)
+		local router = _GameRequestBridgeMutationSupportLogic
+		router:RequestAttendAlliance(self, allianceId, dayId, clientActionId, userId, authCode)
+	end
+
+	@ExecSpace("Server")
+	method void RequestCompleteAllianceMission(string allianceId, string missionId, integer score, string clientActionId)
+		-- Routes the complete alliance mission request through the authoritative player boundary.
+		local userId = senderUserId
+		local authCode = self:ValidateCaller(userId, clientActionId, true)
+		local router = _GameRequestBridgeRoutingSupportLogic
+		router:RequestCompleteAllianceMission(self, allianceId, missionId, score, clientActionId, userId, authCode)
+	end
+
+	@ExecSpace("Server")
+	method void RequestPurchaseAllianceShop(string allianceId, string itemId, integer cost, string clientActionId)
+		-- Routes the purchase alliance shop request through the authoritative player boundary.
+		local userId = senderUserId
+		local authCode = self:ValidateCaller(userId, clientActionId, true)
+		local router = _GameRequestBridgeMutationSupportLogic
+		router:RequestPurchaseAllianceShop(self, allianceId, itemId, cost, clientActionId, userId, authCode)
+	end
+
+	@ExecSpace("Server")
+	method void RequestDispatchAllianceWar(string allianceId, string clientActionId)
+		-- Dispatches to the server-selected active war; clients cannot choose a seed namespace.
+		local userId = senderUserId
+		local authCode = self:ValidateCaller(userId, clientActionId, true)
+		local router = _GameRequestBridgeRoutingSupportLogic
+		router:RequestDispatchAllianceWar(self, allianceId, clientActionId, userId, authCode)
+	end
+
+	@ExecSpace("Server")
+	method void RequestClaimAllianceWar(string allianceId, string clientActionId)
+		-- Claims the server-computed personal war score; no client score or contribution is accepted.
+		local userId = senderUserId
+		local authCode = self:ValidateCaller(userId, clientActionId, true)
+		local router = _GameRequestBridgeMutationSupportLogic
+		router:RequestClaimAllianceWar(self, allianceId, clientActionId, userId, authCode)
+	end
+
+	@ExecSpace("Server")
+	method void RequestGetSeason(string requestId)
+		-- Routes the get season request through the authoritative player boundary.
+		local userId = senderUserId
+		local authCode = self:ValidateCaller(userId, requestId, true)
+		local router = _GameRequestBridgeRoutingSupportLogic
+		router:RequestGetSeason(self, requestId, userId, authCode)
+	end
+
+	@ExecSpace("Server")
+	method void RequestPurchaseSeasonCosmetic(string cosmeticId, string clientActionId)
+		-- Routes the purchase season cosmetic request through the authoritative player boundary.
+		local userId = senderUserId
+		local authCode = self:ValidateCaller(userId, clientActionId, true)
+		local router = _GameRequestBridgeMutationSupportLogic
+		router:RequestPurchaseSeasonCosmetic(self, cosmeticId, clientActionId, userId, authCode)
+	end
+
+	@ExecSpace("Server")
+	method void RequestRegisterSeason(string league, string clientActionId)
+		-- Routes the register season request through the authoritative player boundary.
+		local userId = senderUserId
+		local authCode = self:ValidateCaller(userId, clientActionId, true)
+		local router = _GameRequestBridgeRoutingSupportLogic
+		router:RequestRegisterSeason(self, league, clientActionId, userId, authCode)
+	end
+
+	@ExecSpace("Server")
+	method void RequestCharacterMetaSnapshot(string clientActionId)
+		-- Authenticates and forwards the character-meta snapshot RPC to its feature authority.
+		local userId = senderUserId
+		local authCode = self:ValidateCaller(userId, clientActionId, true)
+		local router = _GameRequestBridgeMutationSupportLogic
+		router:RequestCharacterMetaSnapshot(self, clientActionId, userId, authCode)
+	end
+
+	@ExecSpace("Server")
+	method void RequestStartRetirementWithReward(string characterId, string legacySkillId, string rewardKind, string clientActionId)
+		-- Routes the start retirement with reward request through the authoritative player boundary.
+		local userId = senderUserId
+		local authCode = self:ValidateCaller(userId, clientActionId, true)
+		local router = _GameRequestBridgeRoutingSupportLogic
+		router:RequestStartRetirementWithReward(self,
+			characterId,
+			legacySkillId,
+			rewardKind,
+			clientActionId,
+			userId,
+			authCode)
+	end
+
+	@ExecSpace("Server")
+	method void RequestCharacterMetaRename(string characterId, string displayName, string clientActionId)
+		-- Authenticates and forwards an own-roster display-name mutation.
+		local userId = senderUserId
+		local authCode = self:ValidateCaller(userId, clientActionId, true)
+		local router = _GameRequestBridgeMutationSupportLogic
+		router:RequestCharacterMetaRename(self, characterId, displayName, clientActionId, userId, authCode)
+	end
+
+	@ExecSpace("Server")
+	method void RequestCharacterMetaCustomize(string characterId, integer hairIndex, integer faceIndex, integer outfitIndex, string wingCosmeticId, string clientActionId)
+		-- Authenticates and forwards an appearance-token customization mutation.
+		local userId = senderUserId
+		local authCode = self:ValidateCaller(userId, clientActionId, true)
+		local router = _GameRequestBridgeRoutingSupportLogic
+		router:RequestCharacterMetaCustomize(self,
+			characterId,
+			hairIndex,
+			faceIndex,
+			outfitIndex,
+			wingCosmeticId,
+			clientActionId,
+			userId,
+			authCode)
+	end
+
+	@ExecSpace("Server")
+	method void RequestCharacterMetaInteract(string characterId, string clientActionId)
+		-- Authenticates and forwards the daily favorability interaction.
+		local userId = senderUserId
+		local authCode = self:ValidateCaller(userId, clientActionId, true)
+		local router = _GameRequestBridgeMutationSupportLogic
+		router:RequestCharacterMetaInteract(self, characterId, clientActionId, userId, authCode)
+	end
+
+	@ExecSpace("Server")
+	method void RequestCharacterMetaPersonality(string characterId, boolean applyCandidate, string clientActionId)
+		-- Authenticates and forwards the pending promotion-personality resolution.
+		local userId = senderUserId
+		local authCode = self:ValidateCaller(userId, clientActionId, true)
+		local router = _GameRequestBridgeMutationSupportLogic
+		router:RequestCharacterMetaPersonality(self, characterId, applyCandidate, clientActionId, userId, authCode)
+	end
+
+	@ExecSpace("Server")
+	method void RequestCharacterMetaInstructorTendency(string instructorId, string tendency, string clientActionId)
+		-- Authenticates and forwards an instructor tied-stat tendency selection.
+		local userId = senderUserId
+		local authCode = self:ValidateCaller(userId, clientActionId, true)
+		local router = _GameRequestBridgeRoutingSupportLogic
+		router:RequestCharacterMetaInstructorTendency(self, instructorId, tendency, clientActionId, userId, authCode)
+	end
+
+	@ExecSpace("Server")
+	method void RequestCharacterMetaInstantScout(string jobId, string clientActionId)
+		-- Authenticates and forwards a scout instant-complete ticket mutation.
+		local userId = senderUserId
+		local authCode = self:ValidateCaller(userId, clientActionId, true)
+		local router = _GameRequestBridgeMutationSupportLogic
+		router:RequestCharacterMetaInstantScout(self, jobId, clientActionId, userId, authCode)
+	end
+
+	@ExecSpace("ServerOnly")
+	method string ValidateCaller(string userId, string clientActionId, boolean requireLoad)
+		-- Validates caller before dependent work continues.
+		local player = self.Entity.PlayerComponent
+		if player == nil or player.UserId ~= userId then
+			return "AUTH_INVALID"
+		end
+		if not _CoreSchemaLogic:IsOperationId(clientActionId) then
+			return "INVALID_PAYLOAD"
+		end
+		if not _ProjectReadinessLogic:EnsureReady() then
+			return "DATA_RULE_INVALID"
+		end
+		local owner = self.Entity:GetComponent("script.PlayerIdentityComponent")
+		if owner == nil or not owner:MatchesCurrentPlayer() then
+			return "NOT_OWNER"
+		end
+		if requireLoad then
+			local manager = self.Entity:GetComponent("script.PlayerDBManagerComponent")
+			if manager == nil or not manager.LoadComplete then
+				return "LOAD_NOT_READY"
+			end
+		end
+		return "OK"
+	end
+
+	@ExecSpace("Client")
+	method void ReceiveTrackedResult(string operation, boolean ok, string code, string messageKey, string payloadJson, integer currentVersion, string clientActionId)
+		-- Receives a response whose clientActionId must round-trip to the owning UI request.
+		_GameRequestBridgeSupportLogic:ApplyResult(self,
+			operation, ok, code, messageKey, payloadJson, currentVersion, clientActionId)
+	end
+
+	@ExecSpace("Client")
+	method void ReceiveResult(string operation, boolean ok, string code, string messageKey, string payloadJson, integer currentVersion)
+		-- Keeps legacy callers compatible while explicitly marking their result as untracked.
+		_GameRequestBridgeSupportLogic:ApplyResult(self, operation, ok, code, messageKey, payloadJson, currentVersion, "")
+	end
+
+	@ExecSpace("ClientOnly")
+	@EventSender("LocalPlayer")
+	handler OnCharacterMetaCacheInvalidation(UIPresentationEvent event)
+		-- Invalidates the bridge-owned cache without making the character-meta channel depend on this component.
+		if event.Topic == "CHARACTER_META_RESULT" and event.Action ~= "Snapshot" then
+			self:InvalidateSnapshotCache("CharacterMeta:" .. tostring(event.Action))
+		end
+	end
+
+end

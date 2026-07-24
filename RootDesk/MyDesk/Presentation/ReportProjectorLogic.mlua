@@ -1,0 +1,85 @@
+@Logic
+script ReportProjectorLogic extends Logic
+
+	@ExecSpace("ClientOnly")
+	method integer LegacyBasisPointsPerPercent()
+		-- Compatibility for persisted report facts written before display units were projected.
+		return 100
+	end
+
+	@ExecSpace("ClientOnly")
+	method string Project(table reportFacts, table cargo)
+		-- Projects server facts into localized client text.
+		local lines = { _PresentationCopyCatalogLogic:Text("ui.report.001") }
+		for _, fact in ipairs(reportFacts or {}) do
+			table.insert(lines, self:ProjectFact(fact))
+		end
+		if cargo ~= nil and cargo.items ~= nil and #cargo.items > 0 then
+			local item = cargo.items[1]
+			table.insert(lines, item.templateId .. " ×" .. tostring(item.quantity))
+		end
+		return table.concat(lines, "\n")
+	end
+
+	@ExecSpace("ClientOnly")
+	method string ProjectFact(table fact)
+		-- Resolves a messageKey locally; the server never stores a sentence.
+		local template = _LocalizationService:GetText(fact.messageKey)
+		if template == nil or template == "" then
+			template = fact.messageKey
+		end
+		local values = fact.values or {}
+		if fact.messageKey == "report.resources" then
+			local labels = {
+				{ key = "expedition_token", label = _PresentationCopyCatalogLogic:Text("ui.report.002") },
+				{ key = "low_ore", label = _PresentationCopyCatalogLogic:Text("ui.report.003") },
+				{ key = "high_ore", label = _PresentationCopyCatalogLogic:Text("ui.report.004") },
+				{ key = "rare_resource", label = _PresentationCopyCatalogLogic:Text("ui.report.005") },
+				{ key = "promotion_seal", label = _PresentationCopyCatalogLogic:Text("ui.report.006") },
+				{ key = "ascension_core", label = _PresentationCopyCatalogLogic:Text("ui.report.007") }
+			}
+			local parts = {}
+			for _, entry in ipairs(labels) do
+				local amount = tonumber(tostring(values[entry.key] or 0)) or 0
+				if amount > 0 then
+					table.insert(parts, entry.label .. " +" .. tostring(amount))
+				end
+			end
+			return #parts > 0 and (_PresentationCopyCatalogLogic:Text("ui.report.008") .. table.concat(parts,
+				" · ")) or _PresentationCopyCatalogLogic:Text("ui.report.009")
+		end
+		if fact.messageKey == "report.first_escape_choice_ready" then
+			return _PresentationCopyCatalogLogic:Text("ui.report.010")
+		end
+		if fact.messageKey == "report.boss_pity_guaranteed" then
+			return _PresentationCopyCatalogLogic:Text("ui.report.011")
+				.. tostring(values.itemId
+				or _PresentationCopyCatalogLogic:Text("ui.report.012"))
+		end
+		if fact.messageKey == "report.practice_no_injury" then
+			return _PresentationCopyCatalogLogic:Text("ui.report.013")
+		end
+		if fact.messageKey == "report.retention" then
+			local basisPointsPerPercent = math.max(1,
+				values.basisPointsPerPercent or self:LegacyBasisPointsPerPercent())
+			return string.format(template, math.floor((values.retainedBp or 0) / basisPointsPerPercent))
+		end
+		if fact.messageKey == "report.gold" then
+			return string.format(template, values.amount or 0)
+		end
+		if fact.messageKey == "report.items" then
+			return string.format(template, values.count or 0)
+		end
+		if fact.messageKey == "report.experience" then
+			return string.format(template, values.amount or 0)
+		end
+		if fact.messageKey == "report.levelup" then
+			return string.format(template, values.characterId or "", values.levels or 0)
+		end
+		if fact.messageKey == "report.injury" then
+			return string.format(template, values.characterId or "", values.severity or "")
+		end
+		return template
+	end
+
+end

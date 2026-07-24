@@ -1,0 +1,389 @@
+@Logic
+script SkillCatalogLogic extends Logic
+
+	property string MasterDataVersion = "MASTER_0.3.0"
+
+	property boolean IsReady = false
+
+	@ExecSpace("ServerOnly")
+	method void OnBeginPlay()
+		-- Delegates OnBeginPlay while this class preserves its public compatibility boundary.
+		_SkillCatalogSupportLogic:SupportOnBeginPlay(self)
+	end
+
+	@ExecSpace("ServerOnly")
+	method any DecodeOptionalJsonCell(any dataSet, integer row, string column)
+		-- Preserves the legacy JSON-cell utility through the compatibility facade.
+		return _SkillCatalogCodecLogic:DecodeOptionalJsonCell(dataSet, row, column)
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean LoadSystemConfiguration()
+		-- Delegates LoadSystemConfiguration while this class preserves its public compatibility boundary.
+		return _SkillCatalogSupportLogic:SupportLoadSystemConfiguration(self)
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean EnsureLoaded()
+		-- Delegates EnsureLoaded while this class preserves its public compatibility boundary.
+		return _SkillCatalogSupportLogic:SupportEnsureLoaded(self)
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean ValidateLoadedCatalog()
+		-- Delegates ValidateLoadedCatalog while this class preserves its public compatibility boundary.
+		return _SkillCatalogSupportLogic:SupportValidateLoadedCatalog(self)
+	end
+
+	@ExecSpace("ServerOnly")
+	method string CanonicalSkillId(string skillId)
+		-- Delegates CanonicalSkillId while this class preserves its public compatibility boundary.
+		return _SkillCatalogSupportLogic:SupportCanonicalSkillId(self, skillId)
+	end
+
+	@ExecSpace("ServerOnly")
+	method string CanonicalUniqueSkillId(string skillId)
+		-- Delegates CanonicalUniqueSkillId while this class preserves its public compatibility boundary.
+		return _SkillCatalogSupportLogic:SupportCanonicalUniqueSkillId(self, skillId)
+	end
+
+	@ExecSpace("ServerOnly")
+	method string LegacyAlias(string skillId)
+		-- Delegates LegacyAlias while this class preserves its public compatibility boundary.
+		return _SkillCatalogSupportLogic:SupportLegacyAlias(self, skillId)
+	end
+
+	@ExecSpace("ServerOnly")
+	method any CopyValue(any value)
+		-- Preserves the legacy defensive-copy utility through the compatibility facade.
+		return _SkillCatalogCodecLogic:CopyValue(value)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GetSkill(string skillId)
+		-- Delegates GetSkill while this class preserves its public compatibility boundary.
+		return _SkillCatalogSupportLogic:SupportGetSkill(self, skillId)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GetUniqueSkill(string skillId)
+		-- Delegates GetUniqueSkill while this class preserves its public compatibility boundary.
+		return _SkillCatalogSupportLogic:SupportGetUniqueSkill(self, skillId)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GetSkillIdsByGrade(string grade)
+		-- Delegates GetSkillIdsByGrade while this class preserves its public compatibility boundary.
+		return _SkillCatalogSupportLogic:SupportGetSkillIdsByGrade(self, grade)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GetSkillIdsByTag(string tag)
+		-- Delegates GetSkillIdsByTag while this class preserves its public compatibility boundary.
+		return _SkillCatalogSupportLogic:SupportGetSkillIdsByTag(self, tag)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GetGrowthStatIds()
+		-- Preserves the data-authored growth-stat order without exposing its cache.
+		if not self:EnsureLoaded() then
+			return {}
+		end
+		return _SkillGrowthRuleCatalogLogic:GetGrowthStatIds()
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GetSlotSkillIds()
+		-- Returns the canonical slot-skill order as a detached array.
+		if not self:EnsureLoaded() then
+			return {}
+		end
+		return _SkillDefinitionCatalogLogic:GetSlotSkillIds()
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GetUniqueSkillIds()
+		-- Returns the canonical unique-skill order as a detached array.
+		if not self:EnsureLoaded() then
+			return {}
+		end
+		return _SkillDefinitionCatalogLogic:GetUniqueSkillIds()
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GetDefaults()
+		-- Exposes timing defaults as an immutable-by-copy DTO.
+		if not self:EnsureLoaded() then
+			return nil
+		end
+		return _SkillGrowthRuleCatalogLogic:GetDefaults()
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean ValidateCatalog()
+		-- Validates structural coverage while allowing maintainers to add skills without code edits.
+		return self:EnsureLoaded() and self:ValidateLoadedCatalog()
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean HasTag(table skill, string tag)
+		-- Preserves the tag predicate through the compatibility facade.
+		return _SkillDefinitionCatalogLogic:HasTag(skill, tag)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildCharacterContext(table character)
+		-- Delegates normalized character context construction to the loadout policy.
+		return _SkillLoadoutPolicyLogic:BuildCharacterContext(character)
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer GetContextStat(table character, table context, string stat)
+		-- Delegates effective-stat lookup to the loadout policy.
+		return _SkillLoadoutPolicyLogic:GetContextStat(character, context, stat)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table MeetsRequirements(table character, string skillId, table context)
+		-- Evaluates data-authored skill requirements without exposing policy internals.
+		if not self:EnsureLoaded() then
+			return { ok = false, code = "SKILL_NOT_FOUND" }
+		end
+		return _SkillLoadoutPolicyLogic:MeetsRequirements(character, skillId, context)
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean HasSkill(table character, string skillId, string ignoredSlot)
+		-- Checks equipped slots using the data-authored maximum slot contract.
+		if not self:EnsureLoaded() then
+			return false
+		end
+		return _SkillLoadoutPolicyLogic:HasSkill(character, skillId, ignoredSlot)
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer GetUnlockedSlotCount(integer level)
+		-- Resolves the highest authored slot threshold reached by a level.
+		if not self:EnsureLoaded() then
+			return 0
+		end
+		return _SkillGrowthRuleCatalogLogic:GetUnlockedSlotCount(level)
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer GetMaximumSlotCount()
+		-- Returns the authored maximum equipped skill slot count.
+		if not self:EnsureLoaded() then
+			return 0
+		end
+		return _SkillGrowthRuleCatalogLogic:GetMaximumSlotCount()
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer SlotIndex(string slot)
+		-- Converts one slot key to its one-based numeric position.
+		return _SkillLoadoutPolicyLogic:SlotIndex(slot)
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer CountEquippedKind(table character, string kind, string ignoredSlot)
+		-- Counts equipped skills by active or passive kind.
+		if not self:EnsureLoaded() then
+			return 0
+		end
+		return _SkillLoadoutPolicyLogic:CountEquippedKind(character, kind, ignoredSlot)
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer CountEquippedGrade(table character, string grade, string ignoredSlot)
+		-- Counts equipped skills by authored grade.
+		if not self:EnsureLoaded() then
+			return 0
+		end
+		return _SkillLoadoutPolicyLogic:CountEquippedGrade(character, grade, ignoredSlot)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table CanPlaceSkill(table character, string skillId, string slot, table context)
+		-- Applies data-authored slot and loadout limits to one placement request.
+		if not self:EnsureLoaded() then
+			return { ok = false, code = "SKILL_DATA_UNAVAILABLE" }
+		end
+		return _SkillLoadoutPolicyLogic:CanPlaceSkill(character, skillId, slot, context)
+	end
+
+	@ExecSpace("ServerOnly")
+	method string FindFirstEligibleEmptySlot(table character, string skillId, table context)
+		-- Finds the first unlocked empty slot that accepts the requested skill.
+		if not self:EnsureLoaded() then
+			return ""
+		end
+		return _SkillLoadoutPolicyLogic:FindFirstEligibleEmptySlot(character, skillId, context)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ValidateLoadout(table character, table context)
+		-- Validates a complete loadout against authored limits and requirements.
+		if not self:EnsureLoaded() then
+			return { ok = false, code = "SKILL_DATA_UNAVAILABLE" }
+		end
+		return _SkillLoadoutPolicyLogic:ValidateLoadout(character, context)
+	end
+
+	@ExecSpace("ServerOnly")
+	method string LowerGrade(string grade)
+		-- Returns the authored grade downgrade used by candidate fallback.
+		if not self:EnsureLoaded() then
+			return ""
+		end
+		return _SkillEconomyCatalogLogic:LowerGrade(grade)
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean MatchesPrimaryTag(table skill, table context)
+		-- Matches a skill against the tag affinities of primary growth stats.
+		if not self:EnsureLoaded() then
+			return false
+		end
+		return _SkillSelectionPolicyLogic:MatchesPrimaryTag(skill, context)
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer CandidateWeight(table skill, table context)
+		-- Scores a candidate with data-authored affinity multipliers.
+		if not self:EnsureLoaded() then
+			return 0
+		end
+		return _SkillSelectionPolicyLogic:CandidateWeight(skill, context)
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer DeterministicRoll(integer seed, integer maximum)
+		-- Normalizes a deterministic seed to a non-negative weighted-roll position.
+		return _SkillSelectionPolicyLogic:DeterministicRoll(seed, maximum)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildCandidates(table character, string grade, table context, integer seed, integer maximum)
+		-- Builds and draws an eligible weighted skill offer.
+		if not self:EnsureLoaded() then
+			return {}
+		end
+		return _SkillSelectionPolicyLogic:BuildCandidates(character, grade, context, seed, maximum)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GetFragmentYield(string skillId)
+		-- Returns the authored dismantle currency and quantity for a skill grade.
+		if not self:EnsureLoaded() then
+			return { id = "", amount = 0 }
+		end
+		return _SkillProjectionDomainLogic:GetFragmentYield(skillId)
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer GetFragmentExchangeCost(string grade)
+		-- Returns the authored fragment exchange cost for a grade.
+		if not self:EnsureLoaded() then
+			return 0
+		end
+		return _SkillEconomyCatalogLogic:GetFragmentExchangeCost(grade)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GetGradeEconomyRule(string grade)
+		-- Returns a detached grade economy rule.
+		if not self:EnsureLoaded() then
+			return nil
+		end
+		return _SkillEconomyCatalogLogic:GetGradeEconomyRule(grade)
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean NormalizeSkillStoneStackables(table stackables)
+		-- Migrates legacy alias-keyed stones in place while preserving their full quantity.
+		if not self:EnsureLoaded() then
+			return false
+		end
+		return _SkillProjectionDomainLogic:NormalizeSkillStoneStackables(stackables)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildClientRuleSnapshot()
+		-- Projects only client-safe selection rules from split authoritative catalogs.
+		if not self:EnsureLoaded() then
+			return nil
+		end
+		return _SkillProjectionDomainLogic:BuildClientRuleSnapshot()
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean IsEngravingStat(string stat)
+		-- Accepts stats that have an authored growth-tag affinity.
+		return self:EnsureLoaded() and _SkillGrowthRuleCatalogLogic:IsGrowthStat(stat)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GetEngravingRule(string tier)
+		-- Returns one data-authored engraving amount and cost bundle.
+		if not self:EnsureLoaded() then
+			return nil
+		end
+		return _SkillEconomyCatalogLogic:GetEngravingRule(tier)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GetStarterEquipmentTemplates(string role)
+		-- Returns the authored role-to-equipment starter mapping.
+		if not self:EnsureLoaded() then
+			return nil
+		end
+		return _SkillEconomyCatalogLogic:GetStarterEquipmentTemplates(role)
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer GetPowerScore(string sourceKind, string sourceKey)
+		-- Looks up one normalized power-score key.
+		if not self:EnsureLoaded() then
+			return 0
+		end
+		return _SkillGrowthRuleCatalogLogic:GetPowerScore(sourceKind, sourceKey)
+	end
+
+	@ExecSpace("ServerOnly")
+	method number GetSystemNumber(string ruleId)
+		-- Returns one numeric system rule through the compatibility facade.
+		if not self:EnsureLoaded() then
+			return 0
+		end
+		return _SkillGrowthRuleCatalogLogic:GetSystemNumber(ruleId)
+	end
+
+	@ExecSpace("ServerOnly")
+	method string ResolveGeneralSkillGrade(integer promotion, integer roll)
+		-- Resolves a deterministic percentile roll against the authored promotion band.
+		if not self:EnsureLoaded() then
+			return ""
+		end
+		return _SkillGrowthRuleCatalogLogic:ResolveGeneralSkillGrade(promotion, roll)
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer GetMaximumPowerScoreLevel(string sourceKind)
+		-- Returns the highest contiguous numeric power-score key for one source kind.
+		if not self:EnsureLoaded() then
+			return 0
+		end
+		return _SkillGrowthRuleCatalogLogic:GetMaximumPowerScoreLevel(sourceKind)
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer GetAwakeningPotentialCap(string tier)
+		-- Returns the authored awakening potential cap for a grade.
+		if not self:EnsureLoaded() then
+			return 0
+		end
+		return _SkillEconomyCatalogLogic:GetAwakeningPotentialCap(tier)
+	end
+
+end

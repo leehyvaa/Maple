@@ -1,0 +1,178 @@
+@Logic
+script ExplorationRunQueryLogic extends Logic
+
+	@ExecSpace("ServerOnly")
+	method integer GetBestSense(table party)
+		-- Provides the shared exploration query contract for GetBestSense.
+		local bestSense = 0
+		for _, snapshot in ipairs(_PersonalityPolicyLogic:BuildPartyAdjustedSnapshots(party.snapshots or {})) do
+			local stats = snapshot.stats or {}
+			bestSense = math.max(bestSense, stats.sense or 0)
+		end
+		return bestSense
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GetNodeForRun(table run, string nodeId)
+		-- Provides the shared exploration query contract for GetNodeForRun.
+		if run ~= nil and run.frozenNodeLayout ~= nil and run.frozenNodeLayout[nodeId] ~= nil then
+			return run.frozenNodeLayout[nodeId]
+		end
+		return _DungeonCatalogLogic:GetNode(nodeId)
+	end
+
+	@ExecSpace("ServerOnly")
+	method string GetBossNodeId(table run)
+		-- Resolves the semantic boss node from the graph frozen into this Run.
+		if run ~= nil and run.graph ~= nil and run.graph.bossNodeId ~= nil and run.graph.bossNodeId ~= "" then
+			return run.graph.bossNodeId
+		end
+		local partyCount = run ~= nil and #(run.partyOrder or {}) or 0
+		local graph = _DungeonCatalogLogic:GetGraphForPartyCount(math.max(1, partyCount))
+		return graph ~= nil and (graph.bossNodeId or "") or ""
+	end
+
+	@ExecSpace("ServerOnly")
+	method string GetHiddenBossNodeId(table run)
+		-- Uses the frozen semantic anchor; legacy snapshots fall back to the validated catalog definition by node ID.
+		if run ~= nil and run.graph ~= nil and run.graph.hiddenBossNodeId ~= nil and run.graph.hiddenBossNodeId ~= "" then
+			return run.graph.hiddenBossNodeId
+		end
+		for _, nodeId in ipairs(run ~= nil and run.graph ~= nil and (run.graph.nodeOrder or {}) or {}) do
+			local node = self:GetNodeForRun(run, nodeId)
+			local authored = _DungeonCatalogLogic:GetNode(nodeId)
+			if (node ~= nil and node.hiddenBossAnchor == true)
+				or (authored ~= nil and authored.hiddenBossAnchor == true) then
+				return nodeId
+			end
+		end
+		return ""
+	end
+
+	@ExecSpace("ServerOnly")
+	method string GetResourceSiteKind(table run, table node)
+		-- New Runs freeze the semantic role; old snapshots resolve the same node through the current validated catalog.
+		if node == nil then
+			return "NONE"
+		end
+		if node.resourceSiteKind ~= nil and node.resourceSiteKind ~= "" then
+			return node.resourceSiteKind
+		end
+		local authored = _DungeonCatalogLogic:GetNode(node.nodeId)
+		if authored ~= nil and authored.resourceSiteKind ~= nil and authored.resourceSiteKind ~= "" then
+			return authored.resourceSiteKind
+		end
+		return node.nodeType == "FARMING" and "ORE" or "NONE"
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GetEncounterForRun(table run, string encounterId)
+		-- Provides the shared exploration query contract for GetEncounterForRun.
+		if run ~= nil and run.frozenEncounterLayout ~= nil and run.frozenEncounterLayout[encounterId] ~= nil then
+			return run.frozenEncounterLayout[encounterId]
+		end
+		return _DungeonCatalogLogic:GetEncounter(encounterId)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GetRunNeighbors(table run, string nodeId)
+		-- Provides the shared exploration query contract for GetRunNeighbors.
+		if run ~= nil and run.graph ~= nil and run.graph.adjacency ~= nil then
+			return run.graph.adjacency[nodeId] or {}
+		end
+		return _DungeonCatalogLogic:GetNeighbors(nodeId)
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean AreAdjacentForRun(table run, string fromNodeId, string toNodeId)
+		-- Provides the shared exploration query contract for AreAdjacentForRun.
+		for _, candidate in ipairs(self:GetRunNeighbors(run, fromNodeId)) do
+			if candidate == toNodeId then
+				return true
+			end
+		end
+		return false
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GetObstacleDefinition(table run, string nodeId)
+		-- Provides the shared exploration query contract for GetObstacleDefinition.
+		local gimmicks = run.environment ~= nil and run.environment.gimmicks or nil
+		for _, definition in ipairs(gimmicks ~= nil and (gimmicks.obstacles or {}) or {}) do
+			if definition.nodeId == nodeId then
+				return definition
+			end
+		end
+		return nil
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer GetObstacleStat(table party, string kind)
+		-- Provides the shared exploration query contract for GetObstacleStat.
+		local best = 0
+		local statName = kind == "PHYSICAL_OBSTACLE" and "str" or "int"
+		for _, snapshot in ipairs(_PersonalityPolicyLogic:BuildPartyAdjustedSnapshots(party.snapshots or {})) do
+			best = math.max(best, snapshot.stats ~= nil and (snapshot.stats[statName] or 0) or 0)
+		end
+		return best
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer CountActivePartiesAtNode(table run, string nodeId, string excludedPartyId)
+		-- Provides the shared exploration query contract for CountActivePartiesAtNode.
+		local count = 0
+		for _, partyId in ipairs(run.partyOrder or {}) do
+			local candidate = run.parties[partyId]
+			if candidate ~= nil and candidate.partyId ~= excludedPartyId and candidate.state == "ACTIVE"
+				and candidate.nodeId == nodeId then
+				count += 1
+			end
+		end
+		return count
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean IsEdgeClosed(table run, string fromId, string toId)
+		-- Temporary earthquake overrides are evaluated before permanent closure state.
+		for _, edge in ipairs(run.graph ~= nil and (run.graph.edgeOrder or {}) or {}) do
+			local a = edge.fromNodeId
+			local b = edge.toNodeId
+			if (a == fromId and b == toId) or (a == toId and b == fromId) then
+				local overrides = run.environment.earthquakeState ~= nil and run.environment.earthquakeState.overrides or nil
+				if overrides ~= nil and overrides[edge.edgeId] ~= nil then
+					return overrides[edge.edgeId] == true
+				end
+				return run.environment.closedEdges[edge.edgeId] == true
+			end
+		end
+		return true
+	end
+
+	@ExecSpace("ServerOnly")
+	method table FindOtherPartyAtNode(table run, table party)
+		-- Finds the lowest stable party ID sharing the node.
+		-- The central boss node is a shared PvE session and never opens a PvP encounter.
+		if party.nodeId == self:GetBossNodeId(run) then
+			return nil
+		end
+		for _, partyId in ipairs(run.partyOrder) do
+			local other = run.parties[partyId]
+			local allied = party.allianceId ~= nil and party.allianceId ~= "" and party.allianceId == other.allianceId
+			if other.partyId ~= party.partyId and other.state == "ACTIVE" and other.nodeId == party.nodeId and not allied then
+				return other
+			end
+		end
+		return nil
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer PartyPower(table party)
+		-- Sums immutable combatant snapshot power.
+		local result = 0
+		for _, snapshot in ipairs(party.snapshots) do
+			result += snapshot.power or 0
+		end
+		return result
+	end
+
+end

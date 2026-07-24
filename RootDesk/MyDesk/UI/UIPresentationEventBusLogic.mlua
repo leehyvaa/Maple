@@ -1,0 +1,63 @@
+@Logic
+script UIPresentationEventBusLogic extends Logic
+
+	@ExecSpace("ClientOnly")
+	method void Publish(string topic, string action, string payloadJson)
+		-- Lowest-level client presentation port. Producers know only this event contract,
+		-- never a screen-state coordinator or a concrete UI controller.
+		local player = _UserService.LocalPlayer
+		if not isvalid(player) then
+			log_error("DE-UI EVENT_DROPPED noLocalPlayer topic=" .. tostring(topic)
+				.. " action=" .. tostring(action))
+			return
+		end
+		local event = UIPresentationEvent()
+		event.Topic = topic or ""
+		event.Action = action or ""
+		event.PayloadJson = payloadJson or ""
+		player:SendEvent(event)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Navigate(string action, string payloadJson)
+		-- Performs navigate within the script's declared authority.
+		self:Publish("NAVIGATION", action, payloadJson)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Replay(string action, string payloadJson)
+		-- Performs replay within the script's declared authority.
+		self:Publish("REPLAY", action, payloadJson)
+	end
+
+	@ExecSpace("ClientOnly")
+	method table DecodePresentationEnvelope(string topic, string action, string payloadJson, string expectedTopic)
+		-- Keeps malformed presentation messages from breaking every event subscriber.
+		if topic ~= expectedTopic then
+			return nil
+		end
+		local decodeOk, envelope = pcall(function()
+			return _HttpService:JSONDecode(payloadJson or "")
+		end)
+		if not decodeOk or type(envelope) ~= "table" then
+			log_error("DE-UI EVENT_PAYLOAD_INVALID topic=" .. tostring(expectedTopic)
+				.. " action=" .. tostring(action))
+			return nil
+		end
+		return envelope
+	end
+
+	@ExecSpace("ClientOnly")
+	method table DecodeObject(string payloadJson, string context)
+		-- Request envelopes carry their authoritative DTO as a nested JSON string.
+		local decodeOk, payload = pcall(function()
+			return _HttpService:JSONDecode(payloadJson or "")
+		end)
+		if not decodeOk or type(payload) ~= "table" then
+			log_error("DE-UI RESULT_PAYLOAD_INVALID context=" .. tostring(context))
+			return nil
+		end
+		return payload
+	end
+
+end

@@ -1,0 +1,154 @@
+@Logic
+script CombatReplayDirectorLogic extends Logic
+
+	property any ReplayData = nil
+
+	property integer CueIndex = 1
+
+	property integer CursorTick = 0
+
+	property integer TimerId = 0
+
+	property number Speed = 0
+
+	property number ReplayStepSeconds = 0
+
+	property boolean IsPaused = false
+
+	@ExecSpace("ClientOnly")
+	method void StartReplay(string payloadJson)
+		-- Validates replay data and publishes a begin message without knowing a concrete UI.
+		self:StopReplay()
+		local payload = _HttpService:JSONDecode(payloadJson)
+		local replay = payload.replay
+		local legacyStepSeconds = _ExpeditionPresentationRuleCatalogLogic:GetNumber("REPLAY_TICK_SECONDS")
+		local normalSpeed = _ExpeditionPresentationRuleCatalogLogic:GetNumber("REPLAY_SPEED_NORMAL")
+		local stepSeconds = replay ~= nil and (replay.stepSeconds or legacyStepSeconds) or 0
+		local cueLimit = replay ~= nil and replay.cues ~= nil and (replay.cueLimit or #replay.cues) or 0
+		if replay == nil
+			or replay.cues == nil
+			or #replay.cues == 0
+			or cueLimit < #replay.cues
+			or stepSeconds <= 0
+			or normalSpeed <= 0 then
+			log_error("DE-PRESENTATION REPLAY_INVALID")
+			return
+		end
+		
+		self.ReplayData = replay
+		self.ReplayStepSeconds = stepSeconds
+		self.CueIndex = 1
+		self.CursorTick = 0
+		self.Speed = normalSpeed
+		self.IsPaused = false
+		_UIPresentationEventBusLogic:Replay("BEGIN", _HttpService:JSONEncode(replay))
+		log("DE-PRESENTATION REPLAY_READY cues=" .. tostring(#replay.cues) .. " winner=" .. replay.winner)
+		self:ScheduleTick()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ScheduleTick()
+		-- Starts the replay clock if it is not already active.
+		if self.ReplayData == nil or self.IsPaused or self.TimerId > 0 then
+			return
+		end
+		self.TimerId = _TimerService:SetTimerRepeat(self.OnReplayTick, self.ReplayStepSeconds / self.Speed, 0)
+		if self.TimerId == 0 then
+			log_error("DE-PRESENTATION REPLAY_TIMER_FAILED")
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnReplayTick()
+		-- Publishes every cue whose authoritative tick is now due.
+		if self.ReplayData == nil then
+			return
+		end
+		self.CursorTick += 1
+		local cues = self.ReplayData.cues
+		while self.CueIndex <= #cues and cues[self.CueIndex].tick <= self.CursorTick do
+			self:PublishCue(cues[self.CueIndex])
+			self.CueIndex += 1
+		end
+		if self.CueIndex > #cues then
+			self:StopReplay()
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void PublishCue(table cue)
+		-- Sends one replay cue through the presentation event contract.
+		_UIPresentationEventBusLogic:Replay("CUE", _HttpService:JSONEncode(cue))
+		if cue.type == "end" or cue.type == "END" then
+			log("DE-PRESENTATION REPLAY_COMPLETE tick=" .. tostring(cue.tick) .. " winner=" .. cue.winner)
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SetSpeed(number speed)
+		-- Restarts the timer with one of the supported replay rates.
+		if not _ExpeditionPresentationRuleCatalogLogic:IsReplaySpeedSupported(speed) then
+			return
+		end
+		self.Speed = speed
+		if self.ReplayData ~= nil and not self.IsPaused then
+			if self.TimerId > 0 then
+				_TimerService:ClearTimer(self.TimerId)
+			end
+			self.TimerId = 0
+			self:ScheduleTick()
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SetPaused(boolean paused)
+		-- Suspends or resumes replay timing without changing authoritative data.
+		self.IsPaused = paused
+		if paused then
+			if self.TimerId > 0 then
+				_TimerService:ClearTimer(self.TimerId)
+			end
+			self.TimerId = 0
+		else
+			self:ScheduleTick()
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Skip()
+		-- Publishes only terminal cues so HP, death, and settlement state remain correct.
+		if self.ReplayData == nil then
+			return
+		end
+		local cues = self.ReplayData.cues
+		for index = self.CueIndex, #cues do
+			if cues[index].type == "damage" or cues[index].type == "DAMAGE"
+				or cues[index].type == "death" or cues[index].type == "DEATH"
+				or cues[index].type == "end" or cues[index].type == "END" then
+				self:PublishCue(cues[index])
+			end
+		end
+		self:StopReplay()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void StopReplay()
+		-- Clears replay timing and transient cursor state.
+		if self.TimerId > 0 then
+			_TimerService:ClearTimer(self.TimerId)
+		end
+		self.TimerId = 0
+		self.ReplayData = nil
+		self.ReplayStepSeconds = 0
+		self.CueIndex = 1
+		self.CursorTick = 0
+		self.IsPaused = false
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnEndPlay()
+		-- Releases the replay timer on client shutdown.
+		self:StopReplay()
+	end
+
+end

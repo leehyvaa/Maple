@@ -1,0 +1,173 @@
+@Logic
+script PlayerClientSnapshotProjectorLogic extends Logic
+
+	@ExecSpace("ServerOnly")
+	method any CopyValue(any value)
+		-- Builds value from validated input without changing authority.
+		if type(value) ~= "table" then
+			return value
+		end
+		local result = {}
+		for key, child in pairs(value) do
+			result[key] = self:CopyValue(child)
+		end
+		return result
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ProjectInventory(table inventoryData)
+		-- Adds presentation data to a detached DTO without polluting the persisted aggregate.
+		local projected = self:CopyValue(inventoryData)
+		-- Idempotency receipts are server-only persistence metadata and must not cross the UI boundary.
+		projected.appliedOps = nil
+		for itemId, item in pairs(projected.items or {}) do
+			if itemId ~= "schemaVersion" and type(item) == "table" then
+				local definition = _EquipmentCatalogLogic:Get(item.templateId or "")
+				item.displayName = definition ~= nil and (definition.name or "") or ""
+			end
+		end
+		return projected
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ProjectPendingJobs(table jobs)
+		-- Removes replay payloads and avoids untyped empty arrays in the client summary.
+		local projected = self:CopyValue(jobs or {})
+		for key, job in pairs(projected) do
+			if key ~= "schemaVersion" and type(job) == "table" and job.jobType == "AUTO_EXPLORATION" then
+				local snapshot = job.snapshot or {}
+				job.snapshot = { schemaVersion = 1, squadId = snapshot.squadId or job.squadId or "" }
+				if type(snapshot.memberIds) == "table" and #snapshot.memberIds > 0 then
+					job.snapshot.memberIds = snapshot.memberIds
+				end
+				if job.result ~= nil then
+					job.result.replay = nil
+				end
+			end
+		end
+		return projected
+	end
+
+	@ExecSpace("ServerOnly")
+	method string BuildJson(Entity owner, boolean includeStaticContent)
+		-- Read-model projection is deliberately separate from persistence schema registration.
+		-- It may know aggregate components; none of those storage components know this projector.
+		local characterComponent = owner:GetComponent("script.CharacterDataComponent")
+		local squadComponent = owner:GetComponent("script.SquadDataComponent")
+		local runComponent = owner:GetComponent("script.PlayerRunStateComponent")
+		local resourceComponent = owner:GetComponent("script.PlayerResourceComponent")
+		local inventoryComponent = owner:GetComponent("script.PlayerInventoryComponent")
+		local pendingComponent = owner:GetComponent("script.PendingJobComponent")
+		if characterComponent == nil or squadComponent == nil or runComponent == nil
+			or resourceComponent == nil or inventoryComponent == nil
+			or pendingComponent == nil then
+			log_error("DE-PROJECTION DOMAIN_COMPONENT_MISSING")
+			return ""
+		end
+		local characterData = characterComponent:GetData()
+		local squadData = squadComponent:GetData()
+		local runData = runComponent:BuildClientSummaryData()
+		resourceComponent:RefreshEnergy(DateTime.UtcNow.Elapsed)
+		local resourceData = resourceComponent:GetData()
+		local inventoryData = inventoryComponent:GetData()
+		local pendingJobData = pendingComponent:GetData()
+		local lifecycle = pendingJobData ~= nil and pendingJobData.lifecycle or nil
+		local scoutLevel = lifecycle ~= nil and lifecycle.facilities ~= nil and (lifecycle.facilities.scout or 1) or 1
+		local facilityRules = _FacilityLogic:BuildClientScoutRuleSnapshot(
+			scoutLevel, lifecycle ~= nil and (lifecycle.scoutPreference or "BALANCED") or "BALANCED")
+		if characterData == nil or squadData == nil or runData == nil or resourceData == nil
+			or inventoryData == nil or pendingJobData == nil or facilityRules == nil then
+			log_error("DE-PROJECTION DOMAIN_DATA_NOT_READY")
+			return ""
+		end
+		local combatDetails = { schemaVersion = 1 }
+		local projectedInventory = self:ProjectInventory(inventoryData)
+		local reductionCapBp = _CombatDefinitionRepositoryLogic:GetCombatInteger("DAMAGE_REDUCTION_CAP_BP")
+		local projectedCharacters = {}
+		for _, character in ipairs(characterData.characters or {}) do
+			local projected = {}
+			-- Persisted appearance is only an input to the authoritative render projection. Sending both
+			-- shapes doubled avatar payload size and exposed an implementation detail to presentation.
+			for key, value in pairs(character) do
+				if key ~= "appearance" then
+					projected[key] = value
+				end
+			end
+			projected.renderAppearance = _AvatarEquipmentAppearanceLogic:Build(
+				character.appearance, character.characterId, inventoryData, character.templateId)
+			table.insert(projectedCharacters, projected)
+			local snapshot = characterComponent:BuildCombatantSnapshot(character.characterId, inventoryComponent)
+			if snapshot ~= nil then
+				local equipment = snapshot.equipmentBonuses or {}
+				local equipmentPhysical = equipment.physicalReductionBp or 0
+				local equipmentMagic = equipment.magicReductionBp or 0
+				local totalPhysical = equipmentPhysical + (snapshot.physicalReductionBp or 0)
+				local totalMagic = equipmentMagic + (snapshot.magicReductionBp or 0)
+				combatDetails[character.characterId] = {
+					equipmentPhysicalReductionBp = equipmentPhysical,
+					equipmentMagicReductionBp = equipmentMagic,
+					buffIncludedPhysicalReductionBp = totalPhysical,
+					buffIncludedMagicReductionBp = totalMagic,
+					finalPhysicalReductionBp = math.min(reductionCapBp, math.max(0, totalPhysical)),
+					finalMagicReductionBp = math.min(reductionCapBp, math.max(0, totalMagic)), capBp = reductionCapBp
+				}
+			end
+		end
+		local result = { characters = projectedCharacters,
+			characterDataVersion = characterData.dataVersion,
+			squads = squadData.squads, activeSquadId = squadData.activeSquadId,
+			specialFormations = squadData.specialFormations,
+			squadDataVersion = squadData.dataVersion, activeRun = runData,
+			gold = resourceData.gold, wallet = resourceData.wallet,
+			energy = resourceData.energy,
+			inventory = projectedInventory, combatDetails = combatDetails,
+			facilityRules = facilityRules,
+			pendingJobs = self:ProjectPendingJobs(pendingJobData.jobs or {}),
+			lifecycle = self:CopyValue(pendingJobData.lifecycle or {}),
+		}
+		if result.lifecycle ~= nil then
+			result.lifecycle.appliedOps = nil
+		end
+		if includeStaticContent then
+			result.dungeons = _DungeonCatalogLogic:GetDungeons()
+			result.skillRules = _SkillCatalogLogic:BuildClientRuleSnapshot()
+			result.growthPolicyRules = _GrowthPolicyRulesLogic:BuildRuleSnapshot()
+			result.squadRules = _SquadRuleCatalogLogic:BuildClientRuleSnapshot()
+			if result.dungeons == nil or result.skillRules == nil
+				or result.growthPolicyRules == nil or result.squadRules == nil then
+				log_error("DE-PROJECTION STATIC_CONTENT_NOT_READY")
+				return ""
+			end
+		end
+		local jsonSafeResult = pendingComponent:CopyJsonSafe(result)
+		if jsonSafeResult == nil then
+			log_error("DE-PROJECTION JSON_SAFE_RESULT_EMPTY")
+			return ""
+		end
+		return _HttpService:JSONEncode(jsonSafeResult)
+	end
+
+	@ExecSpace("ServerOnly")
+	method string BuildRunHistoryJson(Entity owner)
+		-- Builds run history json from validated input without changing authority.
+		local historyComponent = owner:GetComponent("script.RunHistoryComponent")
+		local history = historyComponent ~= nil and historyComponent:GetData() or nil
+		if history == nil then
+			return ""
+		end
+		return _HttpService:JSONEncode({ runHistory = self:CopyValue(history.entries or {}),
+			runHistoryDataVersion = history.dataVersion or 0 })
+	end
+
+	@ExecSpace("ServerOnly")
+	method string BuildManualRunDetailJson(Entity owner)
+		-- Builds manual run detail json from validated input without changing authority.
+		local runComponent = owner:GetComponent("script.PlayerRunStateComponent")
+		local activeRun = runComponent ~= nil and runComponent:BuildClientData() or nil
+		if activeRun == nil then
+			return ""
+		end
+		return _HttpService:JSONEncode({ activeRun = activeRun })
+	end
+
+end

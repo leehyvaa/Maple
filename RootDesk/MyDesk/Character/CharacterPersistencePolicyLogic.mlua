@@ -1,0 +1,210 @@
+@Logic
+script CharacterPersistencePolicyLogic extends Logic
+
+	property string OrderSentinel = "__ORDER_SENTINEL__"
+
+	@ExecSpace("ServerOnly")
+	method void OnBeginPlay()
+		-- Initializes character persistence policy logic and its owned runtime resources.
+		log("DE-ARCH CHARACTER_PERSISTENCE_POLICY_READY receipts=ordered-bounded")
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer GetOperationLimit()
+		-- Returns operation limit for the current caller.
+		return _PersistenceRuntimePolicyCatalogLogic:GetInteger("CHARACTER_OPERATION_HISTORY_MAX")
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer GetResolvedOfferLimit()
+		-- Returns resolved offer limit for the current caller.
+		return _PersistenceRuntimePolicyCatalogLogic:GetInteger("CHARACTER_RESOLVED_OFFER_HISTORY_MAX")
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean SameOrder(table first, table second)
+		-- Evaluates same order without presentation side effects.
+		if #first ~= #second then
+			return false
+		end
+		for index, value in ipairs(first) do
+			if second[index] ~= value then
+				return false
+			end
+		end
+		return true
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean NormalizeOperationLedger(table data)
+		-- Builds operation ledger from validated input without changing authority.
+		local changed = false
+		if type(data.appliedOps) ~= "table" then
+			data.appliedOps = { schemaVersion = 1 }
+			changed = true
+		end
+		if data.appliedOps.schemaVersion ~= 1 then
+			data.appliedOps.schemaVersion = 1
+			changed = true
+		end
+		local sourceOrder = type(data.appliedOpOrder) == "table" and data.appliedOpOrder or {}
+		local normalizedOrder = { self.OrderSentinel }
+		local retained = {}
+		for _, operationId in ipairs(sourceOrder) do
+			if operationId ~= self.OrderSentinel and type(operationId) == "string" and operationId ~= ""
+				and data.appliedOps[operationId] ~= nil and retained[operationId] ~= true then
+				retained[operationId] = true
+				table.insert(normalizedOrder, operationId)
+			end
+		end
+		local missing = {}
+		for operationId, _ in pairs(data.appliedOps) do
+			if operationId ~= "schemaVersion" and retained[operationId] ~= true then
+				table.insert(missing, operationId)
+			end
+		end
+		table.sort(missing)
+		for _, operationId in ipairs(missing) do
+			retained[operationId] = true
+			table.insert(normalizedOrder, operationId)
+		end
+		local limit = self:GetOperationLimit()
+		if limit < 1 then
+			return changed
+		end
+		while #normalizedOrder > limit + 1 do
+			local expired = table.remove(normalizedOrder, 2)
+			if expired ~= nil then
+				retained[expired] = nil
+				data.appliedOps[expired] = nil
+				changed = true
+			end
+		end
+		for operationId, _ in pairs(data.appliedOps) do
+			if operationId ~= "schemaVersion" and retained[operationId] ~= true then
+				data.appliedOps[operationId] = nil
+				changed = true
+			end
+		end
+		if type(data.appliedOpOrder) ~= "table" or not self:SameOrder(data.appliedOpOrder, normalizedOrder) then
+			data.appliedOpOrder = normalizedOrder
+			changed = true
+		end
+		return changed
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean HasOperation(table data, string operationId)
+		-- Returns whether the current state satisfies the operation condition.
+		return data ~= nil and data.appliedOps ~= nil and operationId ~= nil
+			and operationId ~= "" and data.appliedOps[operationId] == true
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean MarkOperation(table data, string operationId)
+		-- Evaluates mark operation without presentation side effects.
+		if data == nil or operationId == nil or operationId == "" then
+			return false
+		end
+		self:NormalizeOperationLedger(data)
+		if data.appliedOps[operationId] == true then
+			return false
+		end
+		data.appliedOps[operationId] = true
+		table.insert(data.appliedOpOrder, operationId)
+		local limit = self:GetOperationLimit()
+		while #data.appliedOpOrder > limit + 1 do
+			local expired = table.remove(data.appliedOpOrder, 2)
+			if expired ~= nil then
+				data.appliedOps[expired] = nil
+			end
+		end
+		return true
+	end
+
+	@ExecSpace("ServerOnly")
+	method string OfferReceiptKey(string characterId, string offerId)
+		-- Evaluates offer receipt key without presentation side effects.
+		return (characterId or "") .. "|" .. (offerId or "")
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean NormalizeResolvedOffers(table data)
+		-- Builds resolved offers from validated input without changing authority.
+		local changed = false
+		local offersByReceipt = {}
+		local missing = {}
+		for _, character in ipairs(data.characters or {}) do
+			local offers = character.pendingLevelUps ~= nil and character.pendingLevelUps.offersById or nil
+			for offerId, offer in pairs(offers or {}) do
+				if offerId ~= "schemaVersion" and type(offer) == "table" and offer.state == "RESOLVED" then
+					local receiptKey = self:OfferReceiptKey(character.characterId, offerId)
+					offersByReceipt[receiptKey] = { offers = offers, offerId = offerId,
+						level = offer.level or 0, receiptKey = receiptKey }
+				end
+			end
+		end
+		local sourceOrder = type(data.resolvedOfferOrder) == "table" and data.resolvedOfferOrder or {}
+		local normalizedOrder = { self.OrderSentinel }
+		local retained = {}
+		for _, receiptKey in ipairs(sourceOrder) do
+			if receiptKey ~= self.OrderSentinel and offersByReceipt[receiptKey] ~= nil
+				and retained[receiptKey] ~= true then
+				retained[receiptKey] = true
+				table.insert(normalizedOrder, receiptKey)
+			end
+		end
+		for receiptKey, receipt in pairs(offersByReceipt) do
+			if retained[receiptKey] ~= true then
+				table.insert(missing, receipt)
+			end
+		end
+		table.sort(missing, function(a, b)
+			if a.level ~= b.level then
+				return a.level < b.level
+			end
+			return a.receiptKey < b.receiptKey
+		end)
+		for _, receipt in ipairs(missing) do
+			retained[receipt.receiptKey] = true
+			table.insert(normalizedOrder, receipt.receiptKey)
+		end
+		local limit = self:GetResolvedOfferLimit()
+		if limit < 1 then
+			return changed
+		end
+		while #normalizedOrder > limit + 1 do
+			local expired = table.remove(normalizedOrder, 2)
+			if expired ~= nil then
+				retained[expired] = nil
+				changed = true
+			end
+		end
+		for receiptKey, receipt in pairs(offersByReceipt) do
+			if retained[receiptKey] ~= true then
+				receipt.offers[receipt.offerId] = nil
+				changed = true
+			end
+		end
+		if type(data.resolvedOfferOrder) ~= "table"
+			or not self:SameOrder(data.resolvedOfferOrder, normalizedOrder) then
+			data.resolvedOfferOrder = normalizedOrder
+			changed = true
+		end
+		return changed
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean Normalize(table data)
+		-- Builds normalize from validated input without changing authority.
+		if data == nil then
+			return false
+		end
+		local changed = self:NormalizeOperationLedger(data)
+		if self:NormalizeResolvedOffers(data) then
+			changed = true
+		end
+		return changed
+	end
+
+end

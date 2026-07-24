@@ -1,0 +1,334 @@
+@Logic
+script SeasonPassUILogic extends Logic
+
+	property Entity ScreenRoot = "34cf7e5b-95af-444d-9c9e-deeaaeb0349f"
+
+	property ButtonComponent CloseButton = "f1229b9c-2868-4aa5-8f84-aa35827f8e2e"
+
+	property ButtonComponent RefreshButton = "0bb53e3c-7881-4605-80bc-6f589583fdd8"
+
+	property ButtonComponent SelectAutoButton = "b9549245-b794-4d9a-9e11-93b96cc01387"
+
+	property ButtonComponent AccelerateButton = "d3e15f0d-f7af-463e-ae4b-3161ca7653a1"
+
+	property ButtonComponent FreeClaimButton = "fe8d4f73-8eed-4351-b4e7-7c9c842474bf"
+
+	property ButtonComponent PremiumClaimButton = "b20e609e-be31-4ddb-a521-14efde1b1ccd"
+
+	property ButtonComponent CosmeticButton = "d0b28958-e9ea-4c56-8b88-b7ca58896ab7"
+
+	property TextGUIRendererComponent SubscriptionText = "21c8b2d7-1ea7-4f05-8a15-9d0829025c3b"
+
+	property TextGUIRendererComponent InventoryText = "179efc90-a5c5-4083-87ae-221938eb6e68"
+
+	property TextGUIRendererComponent AutoText = "8ef6e544-55ef-4c59-9dd4-7dafad4d1dfb"
+
+	property TextGUIRendererComponent SeasonText = "4af7c51c-ab84-4605-8fd0-5d8dd9252588"
+
+	property TextGUIRendererComponent CosmeticText = "bd5ced8d-3de7-496b-843a-aea1078083b3"
+
+	property TextGUIRendererComponent StatusText = "5e973d13-7752-405b-96eb-de0773073880"
+
+	property any Bridge = nil
+
+	property any Snapshot = nil
+
+	property any Handlers = nil
+
+	property integer SelectedAutoIndex = 1
+
+	@ExecSpace("ClientOnly")
+	method void OnBeginPlay()
+		-- Initializes season pass ui logic and its owned runtime resources.
+		self.ScreenRoot.Enable = false
+		self.Handlers = {}
+		self.Handlers.close = self.CloseButton.Entity:ConnectEvent(ButtonClickEvent, self.Close)
+		self.Handlers.refresh = self.RefreshButton.Entity:ConnectEvent(ButtonClickEvent, self.Refresh)
+		self.Handlers.selectAuto = self.SelectAutoButton.Entity:ConnectEvent(ButtonClickEvent, self.SelectNextAuto)
+		self.Handlers.accelerate = self.AccelerateButton.Entity:ConnectEvent(ButtonClickEvent, self.Accelerate)
+		self.Handlers.freeClaim = self.FreeClaimButton.Entity:ConnectEvent(ButtonClickEvent,
+			function()
+				-- Invokes Claim with the value captured for this button.
+				self:Claim("FREE")
+			end)
+		self.Handlers.premiumClaim = self.PremiumClaimButton.Entity:ConnectEvent(ButtonClickEvent,
+			function()
+				-- Invokes Claim with the value captured for this button.
+				self:Claim("PREMIUM")
+			end)
+		self.Handlers.cosmetic = self.CosmeticButton.Entity:ConnectEvent(ButtonClickEvent, self.SelectNextCosmetic)
+	end
+
+	@ExecSpace("ClientOnly")
+	method any GetBridge()
+		-- Returns bridge for the current caller.
+		if self.Bridge ~= nil then
+			return self.Bridge
+		end
+		local player = _UserService.LocalPlayer
+		if isvalid(player) then
+			self.Bridge = player:GetComponent("script.GameRequestBridgeComponent")
+		end
+		return self.Bridge
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Open()
+		-- Opens the owning client UI surface.
+		self.ScreenRoot.Enable = true
+		self.SelectedAutoIndex = 1
+		self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.season.001")
+		self:Refresh()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Close()
+		-- Closes the owning client UI surface.
+		self.ScreenRoot.Enable = false
+		_UIScreenStateLogic:Navigate("OPEN_PRODUCT_HOME", "")
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Refresh()
+		-- Updates client presentation state for refresh.
+		local bridge = self:GetBridge()
+		if bridge == nil then
+			self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.season.002")
+			return
+		end
+		self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.season.003")
+		bridge:RequestGetConvenience("convenience-get-" .. _UtilLogic:NewGuid())
+	end
+
+	@ExecSpace("ClientOnly")
+	method table SelectedAutoJob()
+		-- Updates client presentation state for selected auto job.
+		if self.Snapshot == nil or self.Snapshot.autoJobs == nil or #self.Snapshot.autoJobs == 0 then
+			return nil
+		end
+		self.SelectedAutoIndex = math.max(1, math.min(self.SelectedAutoIndex, #self.Snapshot.autoJobs))
+		return self.Snapshot.autoJobs[self.SelectedAutoIndex]
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SelectNextAuto()
+		-- Updates client presentation state for select next auto.
+		if self.Snapshot == nil or #(self.Snapshot.autoJobs or {}) == 0 then
+			return
+		end
+		self.SelectedAutoIndex = (self.SelectedAutoIndex % #self.Snapshot.autoJobs) + 1
+		self:Render()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Accelerate()
+		-- Updates client presentation state for accelerate.
+		local bridge = self:GetBridge()
+		local job = self:SelectedAutoJob()
+		if bridge == nil or job == nil then
+			self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.season.004")
+			return
+		end
+		self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.season.005")
+		bridge:RequestAccelerateAutoExploration(job.squadId, job.jobId,
+			"convenience-accelerate-" .. _UtilLogic:NewGuid())
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Claim(string track)
+		-- Updates client presentation state for claim.
+		if self.Snapshot == nil then
+			return
+		end
+		local tier = track == "PREMIUM" and self.Snapshot.seasonPass.nextPremiumTier
+			or self.Snapshot.seasonPass.nextFreeTier
+		if tier == nil or tier <= 0 then
+			self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.season.006")
+			return
+		end
+		local bridge = self:GetBridge()
+		if bridge == nil then
+			return
+		end
+		self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.season.007")
+		bridge:RequestClaimSeasonPass(track, tier, "season-pass-claim-" .. _UtilLogic:NewGuid())
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SelectNextCosmetic()
+		-- Updates client presentation state for select next cosmetic.
+		if self.Snapshot == nil or self.Snapshot.homeCosmetic == nil then
+			return
+		end
+		local rows = self.Snapshot.homeCosmetic.rows or {}
+		if #rows <= 1 then
+			self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.season.008")
+			return
+		end
+		local selectedIndex = 1
+		for index, row in ipairs(rows) do
+			if row.selected == true then
+				selectedIndex = index
+				break
+			end
+		end
+		local nextRow = rows[(selectedIndex % #rows) + 1]
+		local bridge = self:GetBridge()
+		if bridge == nil then
+			return
+		end
+		self.StatusText.Text = nextRow.unlocked and _PresentationCopyCatalogLogic:Text("ui.season.009")
+				or (_PresentationCopyCatalogLogic:Text("ui.season.010")
+				.. tostring(nextRow.cost)
+				.. _PresentationCopyCatalogLogic:Text("ui.season.011"))
+		bridge:RequestSetHomeCosmetic(nextRow.cosmeticId, "home-cosmetic-" .. _UtilLogic:NewGuid())
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Render()
+		-- Updates client presentation state for render.
+		if self.Snapshot == nil then
+			return
+		end
+		local monthly = self.Snapshot.monthlyPass
+		local monthlyBenefit = _PresentationCopyCatalogLogic:Text("ui.season.012") .. tostring(monthly.supplyStartFlat or 0)
+			.. _PresentationCopyCatalogLogic:Text("ui.season.013") .. tostring(monthly.supplyMaxFlat or 0)
+			.. _PresentationCopyCatalogLogic:Text("ui.season.014") .. tostring(monthly.autoSlotBonus or 0)
+		self.SubscriptionText.Text = monthly.active
+				and (_PresentationCopyCatalogLogic:Text("ui.season.015")
+				.. monthlyBenefit
+				.. _PresentationCopyCatalogLogic:Text("ui.season.016"))
+				or (_PresentationCopyCatalogLogic:Text("ui.season.017")
+				.. monthlyBenefit
+				.. _PresentationCopyCatalogLogic:Text("ui.season.016"))
+		local wallet = self.Snapshot.wallet or {}
+		local walletRows = self.Snapshot.walletRows or {}
+		local inventoryText = ""
+		local wrapAt = math.ceil(#walletRows / 2)
+		for index, row in ipairs(walletRows) do
+			local separator = index == 1 and "" or (index == wrapAt + 1 and "\n" or "  ·  ")
+			inventoryText = inventoryText .. separator .. row.label .. " " .. tostring(row.amount or 0)
+		end
+		self.InventoryText.Text = inventoryText .. (#walletRows > 0 and "  ·  " or "")
+			.. _PresentationCopyCatalogLogic:Text("ui.season.018") .. tostring(self.Snapshot.rosterCapacity or 0)
+		local slots = self.Snapshot.autoSlots
+		local job = self:SelectedAutoJob()
+		self.AutoText.Text = _PresentationCopyCatalogLogic:Text("ui.season.019")
+			.. tostring(slots.used)
+			.. " / "
+			.. tostring(slots.maximum)
+				.. (job ~= nil
+				and (_PresentationCopyCatalogLogic:Text("ui.season.020")
+				.. job.squadId
+				.. " · "
+				.. job.dungeonName
+				.. " · "
+				.. job.state)
+				or _PresentationCopyCatalogLogic:Text("ui.season.021"))
+		self.SelectAutoButton.Entity.Enable = #(self.Snapshot.autoJobs or {}) > 1
+		self.AccelerateButton.Entity.Enable = job ~= nil and job.state == "DISPATCHED"
+			and (wallet.exploration_accelerator or 0) > 0
+		self.AccelerateButton.Entity.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.season.022")
+			.. tostring(wallet.exploration_accelerator
+			or 0)
+		local season = self.Snapshot.seasonPass
+		self.SeasonText.Text = season.seasonId .. "  ·  XP " .. tostring(season.xp) .. " / " .. tostring(season.maxXp)
+				.. _PresentationCopyCatalogLogic:Text("ui.season.023")
+				.. tostring(season.unlockedTier)
+				.. " / "
+				.. tostring(season.tierCount)
+				.. _PresentationCopyCatalogLogic:Text("ui.season.024")
+				.. (season.nextFreeTier > 0
+				and tostring(season.nextFreeTier)
+				or _PresentationCopyCatalogLogic:Text("ui.season.025"))
+				.. _PresentationCopyCatalogLogic:Text("ui.season.026")
+				.. (season.premiumUnlocked
+				and _PresentationCopyCatalogLogic:Text("ui.season.027")
+				or _PresentationCopyCatalogLogic:Text("ui.season.028"))
+				.. _PresentationCopyCatalogLogic:Text("ui.season.029")
+				.. (season.nextPremiumTier > 0
+				and tostring(season.nextPremiumTier)
+				or _PresentationCopyCatalogLogic:Text("ui.season.025"))
+		self.FreeClaimButton.Entity.Enable = season.nextFreeTier > 0
+		self.PremiumClaimButton.Entity.Enable = season.premiumUnlocked and season.nextPremiumTier > 0
+		self.PremiumClaimButton.Entity.TextGUIRendererComponent.Text = season.premiumUnlocked
+			and _PresentationCopyCatalogLogic:Text("ui.season.030")
+			or _PresentationCopyCatalogLogic:Text("ui.season.031")
+		local home = self.Snapshot.homeCosmetic
+		local rows = home ~= nil and home.rows or {}
+		local nextRow = nil
+		for index, row in ipairs(rows) do
+			if row.selected == true and #rows > 1 then
+				nextRow = rows[(index % #rows) + 1]
+				break
+			end
+		end
+		self.CosmeticText.Text = home ~= nil and (_PresentationCopyCatalogLogic:Text("ui.season.032") .. home.selectedName
+			.. _PresentationCopyCatalogLogic:Text("ui.season.033"))
+			or _PresentationCopyCatalogLogic:Text("ui.season.034")
+		self.CosmeticButton.Entity.Enable = nextRow ~= nil
+		if nextRow ~= nil then
+			self.CosmeticButton.Entity.TextGUIRendererComponent.Text = nextRow.unlocked
+				and (_PresentationCopyCatalogLogic:Text("ui.season.035") .. nextRow.displayName)
+					or (_PresentationCopyCatalogLogic:Text("ui.season.036")
+					.. nextRow.displayName
+					.. "  "
+					.. tostring(nextRow.cost)
+					.. _PresentationCopyCatalogLogic:Text("ui.season.037"))
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnEndPlay()
+		-- Releases runtime resources owned by season pass ui logic.
+		if self.Handlers == nil then
+			return
+		end
+		self.CloseButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.close)
+		self.RefreshButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.refresh)
+		self.SelectAutoButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.selectAuto)
+		self.AccelerateButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.accelerate)
+		self.FreeClaimButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.freeClaim)
+		self.PremiumClaimButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.premiumClaim)
+		self.CosmeticButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.cosmetic)
+		self.Handlers = nil
+	end
+
+	@ExecSpace("ClientOnly")
+	@EventSender("LocalPlayer")
+	handler OnSeasonPassRequestResult(UIPresentationEvent event)
+		-- Handles the on season pass request result event for the owning runtime object.
+		local envelope = _UIPresentationEventBusLogic:DecodePresentationEnvelope(event.Topic,
+			event.Action,
+			event.PayloadJson,
+			"REQUEST_RESULT")
+		if envelope == nil then
+			return
+		end
+		if not self.ScreenRoot.Enable then
+			return
+		end
+		local operation = event.Action
+		if operation ~= "GetConvenience" and operation ~= "AccelerateAuto" and operation ~= "ClaimSeasonPass"
+			and operation ~= "SetHomeCosmetic" then
+			return
+		end
+		if envelope.ok ~= true then
+			self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.season.038") .. tostring(envelope.code)
+			return
+		end
+		local payload = _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson, operation)
+		if payload == nil then
+			self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.season.038") .. "INVALID_PAYLOAD"
+			return
+		end
+		self.Snapshot = payload.convenience
+		self.StatusText.Text = operation == "AccelerateAuto" and _PresentationCopyCatalogLogic:Text("ui.season.039")
+			or (operation == "ClaimSeasonPass" and _PresentationCopyCatalogLogic:Text("ui.season.040")
+					or (operation == "SetHomeCosmetic"
+					and _PresentationCopyCatalogLogic:Text("ui.season.041")
+					or _PresentationCopyCatalogLogic:Text("ui.season.042")))
+		self:Render()
+	end
+
+end

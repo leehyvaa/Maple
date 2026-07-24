@@ -1,0 +1,44 @@
+@Component
+script PlayerCoreDataComponent extends Component
+
+	property string PayloadJson = ""
+
+	@ExecSpace("ServerOnly")
+	method void Hydrate(string payloadJson)
+		-- Loads validated persisted data into the owning component cache.
+		self.PayloadJson = payloadJson or ""
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GetData()
+		-- Returns data for the current caller.
+		if self.PayloadJson == "" then
+			return nil
+		end
+		return _HttpService:JSONDecode(self.PayloadJson)
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean ValidatePayload()
+		-- Public identity migration runs before the registry hydrates this component,
+		-- so the current schema must always have both owner identifiers at this boundary.
+		local data = self:GetData()
+		return type(data) == "table" and data.schemaVersion == 1
+			and type(data.dataVersion) == "number" and data.dataVersion >= 1
+			and math.floor(data.dataVersion) == data.dataVersion
+			and data.initialized == true
+			and type(data.ownerProfileCode) == "string" and data.ownerProfileCode ~= ""
+			and type(data.publicOwnerId) == "string" and data.publicOwnerId ~= ""
+	end
+
+	@ExecSpace("ServerOnly")
+	method string GetOrCreatePublicOwnerId()
+		-- Returns the identifier created by the upper bootstrap/migration unit of work.
+		local data = self:GetData()
+		if data == nil then
+			return ""
+		end
+		return data.publicOwnerId or ""
+	end
+
+end
