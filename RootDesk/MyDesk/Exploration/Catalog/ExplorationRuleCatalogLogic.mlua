@@ -111,14 +111,7 @@ script ExplorationRuleCatalogLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method any Copy(any value)
 		-- Prevents consumers from mutating catalog-owned rows and ordered pools.
-		if type(value) ~= "table" then
-			return value
-		end
-		local result = {}
-		for key, child in pairs(value) do
-			result[key] = self:Copy(child)
-		end
-		return result
+		return _MasterDataValueLogic:CopyValue(value)
 	end
 
 	@ExecSpace("ServerOnly")

@@ -7,11 +7,13 @@ script ExpeditionCombatIntroPresenterLogic extends Logic
 		local partyEntities = { facade.GuardianAvatar, facade.ScoutAvatar, facade.MageAvatar }
 		local partyHpBars = { facade.GuardianHP, facade.ScoutHP, facade.MageHP }
 		local context = facade:BuildReplayContext()
+		local introEntryXBase = _ExpeditionPresentationRuleCatalogLogic:GetInteger("COMBAT_INTRO_PARTY_ENTRY_X_BASE")
+		local introEntryXStep = _ExpeditionPresentationRuleCatalogLogic:GetInteger("COMBAT_INTRO_PARTY_ENTRY_X_STEP")
 		for index, unitId in ipairs(partyIds) do
 			local targetX = facade.UnitTargetX[unitId]
 			local entity = partyEntities[index]
 			if targetX ~= nil and isvalid(entity) then
-				entity.UITransformComponent.anchoredPosition = Vector2(-900 - (index - 1) * 145,
+				entity.UITransformComponent.anchoredPosition = Vector2(introEntryXBase - (index - 1) * introEntryXStep,
 					facade.BattleGroundY)
 				entity.Enable = true
 				partyHpBars[index].Enable = true
@@ -63,9 +65,9 @@ script ExpeditionCombatIntroPresenterLogic extends Logic
 					.. _PresentationCopyCatalogLogic:Text("ui.expedition.034")
 				_TimerService:SetTimerOnce(function()
 					facade.AmbushSlash.Enable = false
-				end, 0.65)
+				end, _ExpeditionPresentationRuleCatalogLogic:GetNumber("COMBAT_INTRO_AMBUSH_SLASH_HIDE_SECONDS"))
 				log("DE-GDD10 AMBUSH_REVEAL preDamageBp=" .. tostring(intro.preBattleDamageBp or 0))
-			end, 0.72)
+			end, _ExpeditionPresentationRuleCatalogLogic:GetNumber("COMBAT_INTRO_AMBUSH_REVEAL_SECONDS"))
 		end
 		log("DE-GDD10 COMBAT_INTRO kind=" .. tostring(intro.presentationKind)
 			.. " ambushAgainstPlayer=" .. tostring(intro.ambushAgainstPlayer == true))

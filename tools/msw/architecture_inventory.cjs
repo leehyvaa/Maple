@@ -91,8 +91,13 @@ console.log(JSON.stringify({
   highestCoupling: [...rows].sort((left, right) =>
     (right.incoming + right.outgoing) - (left.incoming + left.outgoing)).slice(0, 20)
     .map(({ name, role, file, incoming, outgoing }) => ({ name, role, file, incoming, outgoing })),
-  zeroStaticIncoming: rows.filter((row) => row.incoming === 0)
+  zeroStaticIncoming: rows.filter((row) => row.incoming === 0
+      && !/Event$/.test(row.name)
+      && row.name !== "PlayerBootstrapLogic")
     .map(({ name, role, file, outgoing }) => ({ name, role, file, outgoing })),
+  expectedZeroIncoming: rows.filter((row) => row.incoming === 0
+      && (/Event$/.test(row.name) || row.name === "PlayerBootstrapLogic"))
+    .map(({ name, role, file }) => ({ name, role, file })),
   classes: compact
     ? (roleFilter || nameFilter ? selectedRows.map(({ dependencies, ...row }) => row) : [])
     : selectedRows

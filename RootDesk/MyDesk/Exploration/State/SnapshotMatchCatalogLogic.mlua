@@ -41,14 +41,7 @@ script SnapshotMatchCatalogLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method any CopyValue(any value)
 		-- Callers receive detached DTOs so runtime scaling cannot mutate the catalog cache.
-		if type(value) ~= "table" then
-			return value
-		end
-		local result = {}
-		for key, child in pairs(value) do
-			result[key] = self:CopyValue(child)
-		end
-		return result
+		return _MasterDataValueLogic:CopyValue(value)
 	end
 
 	@ExecSpace("ServerOnly")

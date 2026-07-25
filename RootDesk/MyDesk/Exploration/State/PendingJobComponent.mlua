@@ -246,6 +246,9 @@ script PendingJobComponent extends Component
 		if lifecycleBefore ~= _HttpService:JSONEncode(data.lifecycle) then
 			changed = true
 		end
+		if _PendingJobMarketOutboxLogic:SupportEnsureBranch(self) then
+			changed = true
+		end
 		if changed then
 			data.dataVersion = (data.dataVersion or 1) + 1
 			self.PayloadJson = _HttpService:JSONEncode(data)

@@ -55,14 +55,7 @@ script ExpeditionPresentationRuleCatalogLogic extends Logic
 
 	method any Copy(any value)
 		-- Returns caller-owned data and protects the catalog cache from mutation.
-		if type(value) ~= "table" then
-			return value
-		end
-		local result = {}
-		for key, child in pairs(value) do
-			result[key] = self:Copy(child)
-		end
-		return result
+		return _MasterDataValueLogic:CopyValue(value)
 	end
 
 	method boolean EnsureLoaded()
@@ -134,7 +127,9 @@ script ExpeditionPresentationRuleCatalogLogic extends Logic
 			"MONSTER_FSM_UPDATE_SECONDS", "MONSTER_FSM_MOVEMENT_DELTA_CAP",
 			"MONSTER_FSM_DETECTION_RANGE_X", "MONSTER_FSM_ATTACK_RANGE_X",
 			"MONSTER_FSM_PARTY_PATROL_SPEED_X", "MONSTER_FSM_MONSTER_BASE_SPEED_X",
-			"VERBOSE_HOT_PATH_LOGS"
+			"VERBOSE_HOT_PATH_LOGS", "COMBAT_INTRO_PARTY_ENTRY_X_BASE", "COMBAT_INTRO_PARTY_ENTRY_X_STEP",
+			"COMBAT_INTRO_AMBUSH_REVEAL_SECONDS", "COMBAT_INTRO_AMBUSH_SLASH_HIDE_SECONDS",
+			"MONSTER_FSM_NEAREST_DISTANCE_INIT"
 		}
 		for _, ruleId in ipairs(requiredRules) do
 			if numberRules[ruleId] == nil then

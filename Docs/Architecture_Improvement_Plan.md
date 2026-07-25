@@ -6,11 +6,9 @@
 > **관련 문서**: 아키텍처 규칙은 [Architecture_Guide.md](Architecture_Guide.md), 코딩 규칙은 [부록 19](GDD_Appendices/19_mLua_Coding_Convention.md)가 상위 기준입니다. 이 계획서는 그 기준 대비 현재 코드의 격차를 메우는 실행 계획입니다.
 
 > **진행 현황 (2026-07-25 완료)**
-> - [x] Phase 0: 빈 폴더·고아 로케일·한국어 리터럴·문서 현행화
-> - [x] Phase 1: 순환·상호 의존 6건 해소 (UI/Replay/Exploration SCC)
-> - [x] Phase 2: 파사드 분해 6건 + 죽은 코드 정리
-> - [x] Phase 3: 성능 최적화 (directive 캐시, 헤드리스 핫패스, 리플레이 컨텍스트, 로그 게이트)
-> - [x] Phase 4: 코덱 sunset 플래그, outbox 포트 분리, 튜닝값 이관, HUD 공용화, Bridge 도메인 분할, 컨벤션 명문화
+> - [x] Phase 0~4 + 장기 잔여 전체
+> - [x] 잔여 정리: 비-Catalog CopyValue 수렴, market outbox migrate 백필, Settlement 보상 Domain 이전, PlayerResource migration Support 분리, 부록 19 배치 규칙 확정, architecture_inventory @Event 허용
+> - [ ] **운영 게이트 예외 (의도적)**: `LEGACY_CODEC_SUNSET_ENABLED=0` 동안 레거시 디코더 물리 제거 보류 · EPERM 빈 폴더 수동 삭제 · 검증/알고리즘 튜닝값 ~85건 코드 유지 · PlayerResource 에너지/지갑 행위 로직 추가 이전(후속)
 
 ---
 

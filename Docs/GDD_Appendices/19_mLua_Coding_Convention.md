@@ -126,6 +126,8 @@ RootDesk/MyDesk/
 - `Scripts`, `Misc`, `New`, `Temp` 같은 catch-all 폴더는 금지합니다.
 - `Common`은 `DeterministicRandom`, `FixedPointMath`처럼 기능 하나에 귀속되지 않는 순수 기반 유틸리티만 허용하며, 분류가 어려운 script를 임시로 넣는 폴더로 사용하지 않습니다.
 - `*CatalogLogic`은 해당 도메인 폴더(또는 `Catalog/`)에 둡니다. 화면 전용 script는 `UI/` 또는 도메인 폴더의 `UI/` 하위에 둡니다.
+- **공식 화면 배치 (2026-07-25 확정)**: `Facility/FacilityManagementUILogic.mlua`, `Exploration/Auto/AutoExplorationUILogic.mlua`처럼 도메인 폴더의 `UI/` 또는 도메인 루트에 두는 현재 배치를 유지합니다. 신규 전체 화면은 `UI/` 우선, 도메인 전용 화면은 해당 도메인 `UI/` 하위를 사용합니다.
+- **Storage 역할 파일**: `Market/TransferMarketStorageLogic.mlua`처럼 도메인 전용 저장 포트는 해당 도메인 폴더에 둡니다. `Storage/`는 cross-domain 공유 포트(`SharedEndgameStorageLogic`, `DurableOutboxPortLogic`)만 소유합니다.
 - 같은 목적의 script가 있는지 먼저 검색하고, 가능하면 기존 script를 확장합니다.
 - 파일명과 `script` 이름은 정확히 같아야 합니다.
 - 폴더가 달라도 runtime typename은 `script.<FileBaseName>`입니다.

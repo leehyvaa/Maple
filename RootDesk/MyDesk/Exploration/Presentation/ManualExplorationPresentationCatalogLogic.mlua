@@ -67,15 +67,8 @@ script ManualExplorationPresentationCatalogLogic extends Logic
 	end
 
 	method any Copy(any value)
-		-- Returns caller-owned nested tables and protects the validated cache.
-		if type(value) ~= "table" then
-			return value
-		end
-		local result = {}
-		for key, child in pairs(value) do
-			result[key] = self:Copy(child)
-		end
-		return result
+		-- Returns caller-owned copies through the shared master-data value helper.
+		return _MasterDataValueLogic:CopyValue(value)
 	end
 
 	method boolean IsRgba(number red, number green, number blue, number alpha)
@@ -141,51 +134,14 @@ script ManualExplorationPresentationCatalogLogic extends Logic
 			"SPIKE_INCOMPLETE_MIN_SCORE", "SPIKE_STEP_SCORE", "ARROW_DURATION_SECONDS", "ARROW_HIT_PENALTY",
 			"RESULT_SPIKE_PASS_SCORE", "RESULT_GOOD_SCORE", "RESULT_MEDIUM_SCORE",
 			"RESULT_ORE1_HIDE_SECONDS", "RESULT_ORE2_HIDE_SECONDS", "RESULT_ORE3_HIDE_SECONDS",
-			"RESULT_LOCK_HIDE_SECONDS", "RESULT_SUBMIT_SECONDS"
-		}
-		for _, ruleId in ipairs(requiredRules) do
-			if numberRules[ruleId] == nil then
-				return false
-			end
-		end
-		local explorationNumericData = _DataService:GetTable("ExplorationNumericRuleData")
-		if explorationNumericData == nil then
-			return false
-		end
-		local explorationNumericRules = {
+			"RESULT_LOCK_HIDE_SECONDS", "RESULT_SUBMIT_SECONDS",
+			"SQUAD_APPROACH_ACTOR_Y_BASE", "SQUAD_APPROACH_ACTOR_Y_STEP", "SQUAD_APPROACH_DURATION_SECONDS",
 			"MANUAL_PARTY_COUNT_MIN", "MANUAL_PARTY_COUNT_MAX",
 			"RIVAL_PRESENTATION_HASH_INIT", "RIVAL_PRESENTATION_HASH_MULTIPLIER", "RIVAL_PRESENTATION_HASH_MOD",
 			"RIVAL_PRESENTATION_VARIANT_MOD", "RIVAL_PRESENTATION_FACE_DIVISOR", "RIVAL_PRESENTATION_OUTFIT_DIVISOR",
-			"RIVAL_PRESENTATION_ACCESSORY_DIVISOR" }
-		for row = 1, explorationNumericData:GetRowCount() do
-			local enabled = self:ParseBoolean(explorationNumericData:GetCell(row, "enabled"))
-			if enabled == nil then
-				return false
-			end
-			if enabled then
-				local ruleId = self:Upper(explorationNumericData:GetCell(row, "ruleId"))
-				local value = tonumber(explorationNumericData:GetCell(row, "value"))
-				local minimum = tonumber(explorationNumericData:GetCell(row, "minValue"))
-				local maximum = tonumber(explorationNumericData:GetCell(row, "maxValue"))
-				local integerOnly = self:ParseBoolean(explorationNumericData:GetCell(row, "integerOnly"))
-				local required = false
-				for _, requiredRuleId in ipairs(explorationNumericRules) do
-					if requiredRuleId == ruleId then
-						required = true
-						break
-					end
-				end
-				if required then
-					if value == nil or minimum == nil or maximum == nil or integerOnly == nil
-						or minimum > maximum or value < minimum or value > maximum
-						or (integerOnly and value ~= math.floor(value)) then
-						return false
-					end
-					numberRules[ruleId] = value
-				end
-			end
-		end
-		for _, ruleId in ipairs(explorationNumericRules) do
+			"RIVAL_PRESENTATION_ACCESSORY_DIVISOR"
+		}
+		for _, ruleId in ipairs(requiredRules) do
 			if numberRules[ruleId] == nil then
 				return false
 			end
@@ -296,7 +252,11 @@ script ManualExplorationPresentationCatalogLogic extends Logic
 			GATHER_START = { "GUARDIAN", "SCOUT", "MAGE" },
 			GATHER_CHEST_TARGET = { "GUARDIAN", "SCOUT", "MAGE" },
 			GATHER_ORE_TARGET = { "GUARDIAN", "SCOUT", "MAGE" },
-			SPIKE_CURSOR_START = { "CURSOR" }, ARROW_PLAYER_START = { "PLAYER" } }
+			SPIKE_CURSOR_START = { "CURSOR" }, ARROW_PLAYER_START = { "PLAYER" },
+			SQUAD_APPROACH_ALLY_START = { "GUARDIAN", "SCOUT", "MAGE" },
+			SQUAD_APPROACH_ALLY_TARGET = { "GUARDIAN", "SCOUT", "MAGE" },
+			SQUAD_APPROACH_RIVAL_START = { "GUARDIAN", "SCOUT", "MAGE" },
+			SQUAD_APPROACH_RIVAL_TARGET = { "GUARDIAN", "SCOUT", "MAGE" } }
 		for layoutId, slots in pairs(requiredLayouts) do
 			local rows = layouts[layoutId]
 			if rows == nil or #rows ~= #slots then

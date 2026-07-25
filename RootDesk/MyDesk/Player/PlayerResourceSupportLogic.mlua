@@ -1,0 +1,130 @@
+@Logic
+script PlayerResourceSupportLogic extends Logic
+
+	@ExecSpace("ServerOnly")
+	method void OnBeginPlay()
+		-- Confirms player-resource aggregate support is registered before mutations begin.
+		log("DE-ARCH PLAYER_RESOURCE_SUPPORT_READY")
+	end
+
+	@ExecSpace("ServerOnly")
+	method table SupportMigrateToCurrent(any owner)
+		-- Performs schema migration for the player resource aggregate payload.
+		local data = owner:GetData()
+		if data == nil or data.schemaVersion == nil then
+			return { ok = false, code = "RESOURCE_SCHEMA_MISSING" }
+		end
+		if data.schemaVersion > 3 then
+			return { ok = false, code = "RESOURCE_SCHEMA_FUTURE" }
+		end
+		if not _ResourceEconomyCatalogLogic:EnsureLoaded() then
+			return { ok = false, code = "RESOURCE_ECONOMY_CATALOG_INVALID" }
+		end
+		local energyMax = _ResourceEconomyCatalogLogic:GetNumber("ENERGY_MAX")
+		local rechargeIntervalMs = _ResourceEconomyCatalogLogic:GetNumber("ENERGY_RECHARGE_INTERVAL_MS")
+		local energyCost = _ResourceEconomyCatalogLogic:GetNumber("ENERGY_COST_PER_EXPEDITION")
+		local changed = false
+		if data.schemaVersion == 1 then
+			data.energy = { current = energyMax, max = energyMax,
+				rechargeIntervalMs = rechargeIntervalMs, nextRechargeAtUtcMs = 0 }
+			data.appliedOps = data.appliedOps or { schemaVersion = 1 }
+			data.schemaVersion = 2
+			data.dataVersion = (data.dataVersion or 1) + 1
+			changed = true
+		end
+		if data.schemaVersion == 2 then
+			data.wallet = owner:BuildInitialWallet()
+			data.schemaVersion = 3
+			data.dataVersion = (data.dataVersion or 1) + 1
+			changed = true
+		end
+		local defaults = owner:BuildInitialWallet()
+		if defaults == nil then
+			return { ok = false, code = "RESOURCE_WALLET_CATALOG_INVALID" }
+		end
+		data.wallet = data.wallet or defaults
+		for key, amount in pairs(defaults) do
+			if data.wallet[key] == nil then
+				data.wallet[key] = amount
+				changed = true
+			end
+		end
+		if data.energy == nil then
+			if type(data.rewardCharge) == "table" then
+				local legacyCurrent = data.rewardCharge.current or 0
+				data.energy = {
+					current = math.min(energyMax, math.max(0, legacyCurrent * energyCost)),
+					max = energyMax, rechargeIntervalMs = rechargeIntervalMs, nextRechargeAtUtcMs = 0 }
+				data.rewardCharge = nil
+			else
+				data.energy = { current = energyMax, max = energyMax,
+					rechargeIntervalMs = rechargeIntervalMs, nextRechargeAtUtcMs = 0 }
+			end
+			changed = true
+		else
+			if data.energy.max ~= energyMax then
+				data.energy.max = energyMax
+				data.energy.current = math.min(data.energy.current or 0, energyMax)
+				changed = true
+			end
+			if data.energy.rechargeIntervalMs ~= rechargeIntervalMs then
+				data.energy.rechargeIntervalMs = rechargeIntervalMs
+				changed = true
+			end
+			if data.rewardCharge ~= nil then
+				data.rewardCharge = nil
+				changed = true
+			end
+		end
+		if data.financialOps == nil then
+			data.financialOps = { schemaVersion = 1 }
+			changed = true
+		end
+		if data.rewardClaims == nil then
+			data.rewardClaims = { schemaVersion = 1 }
+			changed = true
+		end
+		if data.pendingRewards == nil then
+			data.pendingRewards = { schemaVersion = 1 }
+			changed = true
+		end
+		if data.progressionPity == nil then
+			data.progressionPity = { schemaVersion = 1, midPromotionSealFailures = 0, highAscensionCoreFailures = 0 }
+			changed = true
+		end
+		data.progressionPity.midPromotionSealFailures = math.max(0, data.progressionPity.midPromotionSealFailures or 0)
+		data.progressionPity.highAscensionCoreFailures = math.max(0, data.progressionPity.highAscensionCoreFailures or 0)
+		local convenience = _SeasonPassEntitlementLogic:EnsureData(data, DateTime.UtcNow.Elapsed)
+		if not convenience.ok then
+			return { ok = false, changed = false }
+		end
+		if convenience.changed then
+			changed = true
+		end
+		if not Environment:IsPublishedPlay() then
+			local testMinimums = _ResourceEconomyCatalogLogic:ApplyMakerTestMinimums(data.wallet)
+			if not testMinimums.ok then
+				return { ok = false, code = "RESOURCE_TEST_WALLET_INVALID" }
+			end
+			if testMinimums.changed then
+				changed = true
+				log("DE-SHOP TEST_WALLET_READY currencies=" .. tostring(testMinimums.count)
+					.. " scope=maker-only")
+			end
+			if data.energy ~= nil and (data.energy.current or 0) < energyMax then
+				data.energy.current = energyMax
+				data.energy.max = energyMax
+				data.energy.nextRechargeAtUtcMs = 0
+				changed = true
+				log("DE-SHOP TEST_ENERGY_READY current=" .. tostring(energyMax)
+					.. " scope=maker-only")
+			end
+		end
+		if changed then
+			data.dataVersion = (data.dataVersion or 1) + 1
+			owner.PayloadJson = _HttpService:JSONEncode(data)
+		end
+		return { ok = true, changed = changed }
+	end
+
+end

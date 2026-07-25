@@ -97,9 +97,11 @@ script DungeonCatalogLogic extends Logic
 			{ nodeType = "PORT", encounterId = "E_PORT", resourceSiteKind = "NONE", restDistance = 1 },
 			{ nodeType = "ELITE", encounterId = "E_ELITE", resourceSiteKind = "NONE", restDistance = 0 }
 		}
-		for nodeNumber = 22, 59 do
+		local expansionStart = _ExplorationRuleCatalogLogic:GetInteger("DUNGEON_RUNTIME_EXPANSION_NODE_START")
+		local expansionEnd = _ExplorationRuleCatalogLogic:GetInteger("DUNGEON_RUNTIME_EXPANSION_NODE_END")
+		for nodeNumber = expansionStart, expansionEnd do
 			local nodeId = "N" .. string.format("%02d", nodeNumber)
-			local template = templates[((nodeNumber - 22) % #templates) + 1]
+			local template = templates[((nodeNumber - expansionStart) % #templates) + 1]
 			nodesById[nodeId] = { nodeId = nodeId, nodeType = template.nodeType, x = 0, y = 0,
 				restDistance = template.restDistance, startSlot = 0, encounterId = template.encounterId,
 				presentationOrder = nodeNumber, presentationKey = nodeId,
@@ -110,7 +112,8 @@ script DungeonCatalogLogic extends Logic
 		end
 		
 		local startRadius = _ExplorationRuleCatalogLogic:GetInteger("DUNGEON_RUNTIME_START_RADIUS")
-		for nodeNumber = 1, 8 do
+		local startRingCount = _ExplorationRuleCatalogLogic:GetInteger("DUNGEON_RUNTIME_START_RING_NODE_COUNT")
+		for nodeNumber = 1, startRingCount do
 			local nodeId = "N" .. string.format("%02d", nodeNumber)
 			local angle = -math.pi / 2 + (nodeNumber - 1) * math.pi / 4
 			nodesById[nodeId].x = math.floor(math.cos(angle) * startRadius + 0.5)
@@ -118,24 +121,31 @@ script DungeonCatalogLogic extends Logic
 		end
 		
 		local interiorIds = {}
-		for nodeNumber = 9, 19 do
+		for nodeNumber = _ExplorationRuleCatalogLogic:GetInteger("DUNGEON_RUNTIME_CORE_INTERIOR_START"),
+			_ExplorationRuleCatalogLogic:GetInteger("DUNGEON_RUNTIME_CORE_INTERIOR_END") do
 			table.insert(interiorIds, "N" .. string.format("%02d", nodeNumber))
 		end
-		for nodeNumber = 22, 59 do
+		for nodeNumber = _ExplorationRuleCatalogLogic:GetInteger("DUNGEON_RUNTIME_EXPANSION_NODE_START"),
+			_ExplorationRuleCatalogLogic:GetInteger("DUNGEON_RUNTIME_EXPANSION_NODE_END") do
 			table.insert(interiorIds, "N" .. string.format("%02d", nodeNumber))
 		end
+		local outerSegmentMax = _ExplorationRuleCatalogLogic:GetInteger("DUNGEON_RUNTIME_OUTER_RING_SEGMENT_MAX")
+		local midSegmentMax = _ExplorationRuleCatalogLogic:GetInteger("DUNGEON_RUNTIME_MID_RING_SEGMENT_MAX")
+		local innerSplitIndex = _ExplorationRuleCatalogLogic:GetInteger("DUNGEON_RUNTIME_INNER_RING_SPLIT_INDEX")
+		local outerRingSlots = _ExplorationRuleCatalogLogic:GetInteger("DUNGEON_RUNTIME_OUTER_RING_SLOT_COUNT")
+		local midRingSlots = _ExplorationRuleCatalogLogic:GetInteger("DUNGEON_RUNTIME_MID_RING_SLOT_COUNT")
 		for index, nodeId in ipairs(interiorIds) do
-			if index <= 32 then
-				local ringIndex = ((index - 1) % 16) + 1
-				local radius = index <= 16
+			if index <= outerSegmentMax then
+				local ringIndex = ((index - 1) % outerRingSlots) + 1
+				local radius = index <= (outerRingSlots / 2)
 					and _ExplorationRuleCatalogLogic:GetInteger("DUNGEON_RUNTIME_RING_OUTER_RADIUS")
 					or _ExplorationRuleCatalogLogic:GetInteger("DUNGEON_RUNTIME_RING_MID_RADIUS")
 				local angle = -math.pi / 2 + (ringIndex - 1) * math.pi / 8
 				nodesById[nodeId].x = math.floor(math.cos(angle) * radius + 0.5)
 				nodesById[nodeId].y = math.floor(math.sin(angle) * radius + 0.5)
-			elseif index <= 48 then
-				local ringIndex = ((index - 33) % 8) + 1
-				local radius = index <= 40
+			elseif index <= midSegmentMax then
+				local ringIndex = ((index - (outerSegmentMax + 1)) % midRingSlots) + 1
+				local radius = index <= innerSplitIndex
 					and _ExplorationRuleCatalogLogic:GetInteger("DUNGEON_RUNTIME_RING_INNER_OUTER")
 					or _ExplorationRuleCatalogLogic:GetInteger("DUNGEON_RUNTIME_RING_INNER_INNER")
 				local angle = -math.pi / 2 + math.pi / 8 + (ringIndex - 1) * math.pi / 4
@@ -438,14 +448,7 @@ script DungeonCatalogLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method any CopyOwnedValue(any value)
 		-- Catalog-owned tables never cross the query boundary by reference.
-		if type(value) ~= "table" then
-			return value
-		end
-		local result = {}
-		for key, child in pairs(value) do
-			result[key] = self:CopyOwnedValue(child)
-		end
-		return result
+		return _MasterDataValueLogic:CopyValue(value)
 	end
 
 	@ExecSpace("ServerOnly")

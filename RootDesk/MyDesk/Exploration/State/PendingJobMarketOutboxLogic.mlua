@@ -16,6 +16,20 @@ script PendingJobMarketOutboxLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method boolean SupportEnsureBranch(any owner)
+		-- Backfills the durable market-release outbox branch on legacy pending-job payloads.
+		local data = owner:GetData()
+		if data == nil then
+			return false
+		end
+		if data[self.BranchKey] ~= nil then
+			return false
+		end
+		data[self.BranchKey] = self:BuildDefaultOutbox()
+		return true
+	end
+
+	@ExecSpace("ServerOnly")
 	method table SupportEnqueueMarketRelease(any owner, string listingId, string clientActionId)
 		-- Enqueues a durable market listing activation after the player job aggregate commits.
 		return _DurableOutboxPortLogic:SupportReserveRow(owner, self.BranchKey, listingId, {

@@ -54,13 +54,27 @@ script ManualExplorationEncounterScenePresenterLogic extends Logic
 		facade.ActivityLog.Text = _PresentationCopyCatalogLogic:Text("ui.manual.154")
 		local allies = { facade.GatherGuardian, facade.GatherScout, facade.GatherMage }
 		local rivals = { facade.EncounterRival1, facade.EncounterRival2, facade.EncounterRival3 }
-		local allyStart = { -900, -1040, -1180 }
-		local allyTarget = { -330, -470, -610 }
-		local rivalStart = { 900, 1040, 1180 }
-		local rivalTarget = { 330, 470, 610 }
+		local allySlots = { "GUARDIAN", "SCOUT", "MAGE" }
+		local allyStart = {}
+		local allyTarget = {}
+		local rivalStart = {}
+		local rivalTarget = {}
+		for index, slotId in ipairs(allySlots) do
+			local startLayout = _ManualExplorationPresentationCatalogLogic:GetLayoutItem("SQUAD_APPROACH_ALLY_START", slotId)
+			local targetLayout = _ManualExplorationPresentationCatalogLogic:GetLayoutItem("SQUAD_APPROACH_ALLY_TARGET", slotId)
+			allyStart[index] = startLayout ~= nil and startLayout.x or 0
+			allyTarget[index] = targetLayout ~= nil and targetLayout.x or 0
+			local rivalStartLayout = _ManualExplorationPresentationCatalogLogic:GetLayoutItem("SQUAD_APPROACH_RIVAL_START", slotId)
+			local rivalTargetLayout = _ManualExplorationPresentationCatalogLogic:GetLayoutItem("SQUAD_APPROACH_RIVAL_TARGET", slotId)
+			rivalStart[index] = rivalStartLayout ~= nil and rivalStartLayout.x or 0
+			rivalTarget[index] = rivalTargetLayout ~= nil and rivalTargetLayout.x or 0
+		end
+		local actorYBase = _ManualExplorationPresentationCatalogLogic:GetInteger("SQUAD_APPROACH_ACTOR_Y_BASE")
+		local actorYStep = _ManualExplorationPresentationCatalogLogic:GetInteger("SQUAD_APPROACH_ACTOR_Y_STEP")
+		local approachDuration = _ManualExplorationPresentationCatalogLogic:GetNumber("SQUAD_APPROACH_DURATION_SECONDS")
 		for index, actor in ipairs(allies) do
 			actor.Enable = true
-			actor.UITransformComponent.anchoredPosition = Vector2(allyStart[index], -120 + (index - 2) * 70)
+			actor.UITransformComponent.anchoredPosition = Vector2(allyStart[index], actorYBase + (index - 2) * actorYStep)
 			actor.AvatarGUIRendererComponent.FlipX = false
 			facade:PlayAvatarAction(actor, "walk1", "walk1", SpriteAnimClipPlayType.Loop,
 				_ManualExplorationPresentationCatalogLogic:GetSharedWalkPlayRate())
@@ -68,7 +82,7 @@ script ManualExplorationEncounterScenePresenterLogic extends Logic
 		local appearances = {}
 		for index, actor in ipairs(rivals) do
 			actor.Enable = true
-			actor.UITransformComponent.anchoredPosition = Vector2(rivalStart[index], -120 + (index - 2) * 70)
+			actor.UITransformComponent.anchoredPosition = Vector2(rivalStart[index], actorYBase + (index - 2) * actorYStep)
 			actor.AvatarGUIRendererComponent.FlipX = true
 			appearances[index] = (dto.encounter.memberAppearances or {})[index] or dto.appearance
 			facade:PlayAvatarAction(actor, "walk1", "walk1", SpriteAnimClipPlayType.Loop,
@@ -87,16 +101,16 @@ script ManualExplorationEncounterScenePresenterLogic extends Logic
 			local now = _UtilLogic.ElapsedSeconds
 			facade.EncounterSceneElapsed += now - previous
 			previous = now
-			local progress = math.min(1, facade.EncounterSceneElapsed / 1.8)
+			local progress = math.min(1, facade.EncounterSceneElapsed / approachDuration)
 			for index, actor in ipairs(allies) do
 				actor.UITransformComponent.anchoredPosition = Vector2(
 					allyStart[index] + (allyTarget[index] - allyStart[index]) * progress,
-					-120 + (index - 2) * 70)
+					actorYBase + (index - 2) * actorYStep)
 			end
 			for index, actor in ipairs(rivals) do
 				actor.UITransformComponent.anchoredPosition = Vector2(
 					rivalStart[index] + (rivalTarget[index] - rivalStart[index]) * progress,
-					-120 + (index - 2) * 70)
+					actorYBase + (index - 2) * actorYStep)
 			end
 			if progress >= 1 then
 				_TimerService:ClearTimer(facade.EncounterSceneTimerId)

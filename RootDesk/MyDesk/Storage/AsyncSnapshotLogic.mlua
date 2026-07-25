@@ -4,14 +4,7 @@ script AsyncSnapshotLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method any CopyValue(any value)
 		-- JSONEncode({}) can produce an empty payload in Maker; copy snapshot tables structurally instead.
-		if type(value) ~= "table" then
-			return value
-		end
-		local result = {}
-		for key, child in pairs(value) do
-			result[key] = self:CopyValue(child)
-		end
-		return result
+		return _MasterDataValueLogic:CopyValue(value)
 	end
 
 	@ExecSpace("ServerOnly")
