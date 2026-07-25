@@ -108,9 +108,9 @@ script ExpeditionReplayCuePresenterLogic extends Logic
 				log_error("DE-PRESENTATION RIVAL_APPEARANCE_PRELOAD_FAILED unit=" .. tostring(cue.unitId))
 			end
 			_AvatarAppearanceUILogic:Apply(avatar, appearance)
-			avatar.Enable = true
+			avatar.Enable = context.hideOpponentsForIntro ~= true
 			if isvalid(hp) then
-				hp.Enable = true
+				hp.Enable = context.hideOpponentsForIntro ~= true
 			end
 			_ExpeditionReplayMotionPresenterLogic:SetFacing(context, cue.unitId, false)
 			_ExpeditionReplayMotionPresenterLogic:PlayIdleMotion(context, cue.unitId)
@@ -159,16 +159,17 @@ script ExpeditionReplayCuePresenterLogic extends Logic
 		if visual ~= nil then
 			entity.SpriteGUIRendererComponent.ImageRUID = DataRef(visual.stand)
 		end
-		entity.Enable = true
+		local revealImmediately = context.hideOpponentsForIntro ~= true
+		entity.Enable = revealImmediately
 		if isvalid(hp) then
-			hp.Enable = true
+			hp.Enable = revealImmediately
 		end
 		local nameText = _ExpeditionReplayMotionPresenterLogic:GetMonsterNameText(context, cue.unitId)
 		if nameText ~= nil then
 			local localeKey = _PresentationAssetCatalogLogic:GetMonsterLocaleKey(monsterId)
 			local displayName = localeKey ~= "" and _LocalizationService:GetText(localeKey) or monsterId
 			nameText.Text = displayName
-			nameText.Entity.Enable = true
+			nameText.Entity.Enable = revealImmediately
 		end
 		_ExpeditionReplayMotionPresenterLogic:SetFacing(context, cue.unitId, false)
 		_ExpeditionReplayMotionPresenterLogic:PlayIdleMotion(context, cue.unitId)

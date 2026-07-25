@@ -1,0 +1,257 @@
+@Logic
+script MonsterNodeCombatFSMLogic extends Logic
+
+	property any Presenter = nil
+
+	property any Units = nil
+
+	property integer UpdateTimerId = 0
+
+	property number LastUpdateTime = 0
+
+	property boolean Running = false
+
+	property boolean DetectionLogged = false
+
+	property number DetectionRangeX = 330
+
+	property number AttackRangeX = 150
+
+	property number PartyPatrolSpeedX = 110
+
+	property number MonsterPatrolSpeedX = 32
+
+	property number ChaseSpeedX = 125
+
+	@ExecSpace("ClientOnly")
+	method void Start(any presenter)
+		-- Monster-node presentation owns approach timing until the combatants
+		-- naturally detect one another and enter attack range.
+		self:Stop()
+		if presenter == nil then
+			return
+		end
+		self.Presenter = presenter
+		self.Units = {}
+		self.DetectionLogged = false
+		local partyIds = { "C01", "C02", "C03" }
+		local partyStarts = { -900, -1045, -1190 }
+		for index, unitId in ipairs(partyIds) do
+			local entity = presenter:GetUnitEntity(unitId)
+			if isvalid(entity) then
+				local startX = partyStarts[index]
+				entity.UITransformComponent.anchoredPosition = Vector2(startX, presenter.BattleGroundY)
+				entity.Enable = true
+				local hp = presenter:GetUnitHPBar(unitId)
+				if isvalid(hp) then
+					hp.Enable = true
+				end
+				self.Units[unitId] = {
+					id = unitId,
+					entity = entity,
+					team = "PARTY",
+					state = "PATROL",
+					detected = false,
+					direction = 1,
+					patrolMin = startX,
+					patrolMax = 720,
+					speed = self.PartyPatrolSpeedX
+				}
+				presenter.UnitTargetX[unitId] = startX
+				presenter.UnitMotionStates[unitId] = "WALK"
+				presenter:SetFacing(unitId, true)
+				self:PlaySustainedWalk(unitId)
+				presenter:PositionUnitHUD(unitId)
+			end
+		end
+		for index, unitId in ipairs({ "M01", "M02", "M03" }) do
+			local entity = presenter:GetUnitEntity(unitId)
+			if isvalid(entity) and entity.Enable then
+				local startX = entity.UITransformComponent.anchoredPosition.x
+				self.Units[unitId] = {
+					id = unitId,
+					entity = entity,
+					team = "MONSTER",
+					state = "PATROL",
+					detected = false,
+					direction = -1,
+					patrolMin = -720 + (index - 1) * 35,
+					patrolMax = 820 + (index - 1) * 35,
+					speed = self.MonsterPatrolSpeedX
+				}
+				presenter.UnitTargetX[unitId] = startX
+				presenter.UnitMotionStates[unitId] = "WALK"
+				presenter:SetFacing(unitId, self.Units[unitId].direction > 0)
+				self:PlaySustainedWalk(unitId)
+				presenter:PositionUnitHUD(unitId)
+			end
+		end
+		self.Running = true
+		self.LastUpdateTime = _UtilLogic.ElapsedSeconds
+		self.UpdateTimerId = _TimerService:SetTimerRepeat(self.Update, 0.02, 0)
+		if self.UpdateTimerId == 0 then
+			self.Running = false
+			log_error("DE-MONSTER-FSM TIMER_FAILED")
+			return
+		end
+		log("DE-MONSTER-FSM START state=PATROL partySpeed=" .. tostring(self.PartyPatrolSpeedX)
+			.. " detectionRange=" .. tostring(self.DetectionRangeX)
+			.. " attackRange=" .. tostring(self.AttackRangeX))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void PlaySustainedWalk(string unitId)
+		local presenter = self.Presenter
+		if presenter == nil then
+			return
+		end
+		local entity = presenter:GetUnitEntity(unitId)
+		if not isvalid(entity) then
+			return
+		end
+		presenter:ClearUnitMotionTimer(unitId)
+		presenter.UnitMotionStates[unitId] = "WALK"
+		if presenter:IsMonsterUnit(unitId) then
+			presenter:SetMonsterVisualState(unitId, "move")
+			return
+		end
+		_ExpeditionReplayMotionPresenterLogic:PlayAvatarAction(entity, "walk1", "walk1",
+			SpriteAnimClipPlayType.Loop,
+			_ExpeditionReplayMotionPresenterLogic:Rule("WALK_PLAY_RATE"))
+	end
+
+	@ExecSpace("ClientOnly")
+	method table FindNearestEnemy(table unit)
+		local nearest = nil
+		local nearestDistance = 999999
+		for _, candidate in pairs(self.Units) do
+			if candidate.team ~= unit.team and isvalid(candidate.entity) and candidate.entity.Enable then
+				local distance = math.abs(candidate.entity.UITransformComponent.anchoredPosition.x
+					- unit.entity.UITransformComponent.anchoredPosition.x)
+				if distance < nearestDistance then
+					nearest = candidate
+					nearestDistance = distance
+				end
+			end
+		end
+		return { unit = nearest, distance = nearestDistance }
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SetMovingState(table unit, string state, number direction)
+		if direction ~= 0 and direction ~= unit.direction then
+			unit.direction = direction
+			self.Presenter:SetFacing(unit.id, direction > 0)
+		end
+		if unit.state ~= state then
+			unit.state = state
+			self:PlaySustainedWalk(unit.id)
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void MoveUnit(table unit, number direction, number speed, number delta)
+		local position = unit.entity.UITransformComponent.anchoredPosition
+		local nextX = position.x + direction * speed * delta
+		unit.entity.UITransformComponent.anchoredPosition = Vector2(nextX, self.Presenter.BattleGroundY)
+		self.Presenter.UnitTargetX[unit.id] = nextX
+		self.Presenter:PositionUnitHUD(unit.id)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Update()
+		if not self.Running or self.Presenter == nil or self.Units == nil then
+			return
+		end
+		local now = _UtilLogic.ElapsedSeconds
+		local delta = now - self.LastUpdateTime
+		self.LastUpdateTime = now
+		if delta <= 0 or delta > 0.1 then
+			delta = 0.02
+		end
+		local engageSource = nil
+		local engageTarget = nil
+		for _, unit in pairs(self.Units) do
+			if isvalid(unit.entity) and unit.entity.Enable then
+				local nearest = self:FindNearestEnemy(unit)
+				if nearest.unit ~= nil and nearest.distance <= self.DetectionRangeX then
+					local targetX = nearest.unit.entity.UITransformComponent.anchoredPosition.x
+					local sourceX = unit.entity.UITransformComponent.anchoredPosition.x
+					local direction = targetX > sourceX and 1 or -1
+					if unit.detected ~= true then
+						unit.detected = true
+						unit.state = "DETECT"
+						if not self.DetectionLogged then
+							self.DetectionLogged = true
+							log("DE-MONSTER-FSM DETECT source=" .. unit.id
+								.. " target=" .. nearest.unit.id
+								.. " distance=" .. tostring(math.floor(nearest.distance)))
+						end
+					end
+					self:SetMovingState(unit, "CHASE", direction)
+					if nearest.distance <= self.AttackRangeX then
+						unit.state = "ATTACK"
+						engageSource = unit
+						engageTarget = nearest.unit
+						break
+					end
+					self:MoveUnit(unit, direction, self.ChaseSpeedX, delta)
+				else
+					local positionX = unit.entity.UITransformComponent.anchoredPosition.x
+					if unit.direction > 0 and positionX >= unit.patrolMax then
+						unit.direction = -1
+					elseif unit.direction < 0 and positionX <= unit.patrolMin then
+						unit.direction = 1
+					end
+					self:SetMovingState(unit, "PATROL", unit.direction)
+					self:MoveUnit(unit, unit.direction, unit.speed, delta)
+				end
+			end
+		end
+		if engageSource ~= nil then
+			self:Engage(engageSource, engageTarget)
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Engage(table source, table target)
+		if not self.Running then
+			return
+		end
+		self.Running = false
+		if self.UpdateTimerId > 0 then
+			_TimerService:ClearTimer(self.UpdateTimerId)
+		end
+		self.UpdateTimerId = 0
+		for _, unit in pairs(self.Units) do
+			if isvalid(unit.entity) then
+				local x = unit.entity.UITransformComponent.anchoredPosition.x
+				self.Presenter.UnitTargetX[unit.id] = x
+				self.Presenter:PositionUnitHUD(unit.id)
+			end
+		end
+		log("DE-MONSTER-FSM ENGAGE source=" .. source.id
+			.. " target=" .. target.id
+			.. " trigger=ATTACK_RANGE")
+		_CombatReplayDirectorLogic:BeginMonsterCombatFromDetection()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Stop()
+		if self.UpdateTimerId > 0 then
+			_TimerService:ClearTimer(self.UpdateTimerId)
+		end
+		self.UpdateTimerId = 0
+		self.LastUpdateTime = 0
+		self.Running = false
+		self.DetectionLogged = false
+		self.Presenter = nil
+		self.Units = nil
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnEndPlay()
+		self:Stop()
+	end
+
+end
