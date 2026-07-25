@@ -265,6 +265,40 @@ script ExpeditionReplayCuePresenterLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method void HideDeadUnit(table context, string unitId)
+		-- Removes every visual and HUD variant owned by one dead combat slot.
+		local target = _ExpeditionReplayMotionPresenterLogic:GetUnitEntity(context, unitId)
+		if isvalid(target) then
+			target.Enable = false
+		end
+		local hp = _ExpeditionReplayMotionPresenterLogic:GetUnitHPBar(context, unitId)
+		if isvalid(hp) then
+			hp.Enable = false
+		end
+		local nameText = _ExpeditionReplayMotionPresenterLogic:GetMonsterNameText(context, unitId)
+		if nameText ~= nil then
+			nameText.Entity.Enable = false
+		end
+		if _ExpeditionReplayMotionPresenterLogic:IsMonsterUnit(unitId) then
+			local definition = _ExpeditionPresentationRuleCatalogLogic:GetUnit(unitId)
+			local entitySlot = definition ~= nil and definition.entitySlot or ""
+			local sprite = context.spriteEntities ~= nil and context.spriteEntities[entitySlot] or nil
+			local rivalAvatar = context.rivalAvatarEntities ~= nil
+				and context.rivalAvatarEntities[entitySlot] or nil
+			if isvalid(sprite) then
+				sprite.Enable = false
+			end
+			if isvalid(rivalAvatar) then
+				rivalAvatar.Enable = false
+			end
+		end
+		context.deathHideTimerIds[unitId] = 0
+		if not Environment:IsPublishedPlay() then
+			log("DE-PRESENTATION DEATH_UNIT_REMOVED unit=" .. unitId)
+		end
+	end
+
+	@ExecSpace("ClientOnly")
 	method void ApplyDamageCue(table context, table cue)
 		-- Updates HP, shows transient damage copy, and starts a non-staggering hit reaction.
 		if context.replayComplete or context.deadUnits[cue.targetId] == true then
@@ -340,7 +374,6 @@ script ExpeditionReplayCuePresenterLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void ApplyDeathCue(table context, table cue)
 		-- Plays a single death state and hides the unit after its authored delay.
-		local replayGeneration = context.replayGeneration or 0
 		context.deadUnits[cue.unitId] = true
 		_ExpeditionReplayMotionPresenterLogic:ClearUnitMotionTimer(context, cue.unitId)
 		self:ClearDeathHideTimer(context, cue.unitId)
@@ -361,28 +394,24 @@ script ExpeditionReplayCuePresenterLogic extends Logic
 			end
 		elseif _ExpeditionReplayMotionPresenterLogic:IsMonsterUnit(cue.unitId) then
 			hideDelay = self:Rule("MONSTER_DEATH_HIDE_SECONDS")
+			if isvalid(target) and target.SpriteGUIRendererComponent ~= nil then
+				target.SpriteGUIRendererComponent.AnimClipPlayType = SpriteAnimClipPlayType.Onetime
+				target.SpriteGUIRendererComponent.PlayRate = self:Rule("DEATH_PLAY_RATE")
+			end
 			_ExpeditionReplayMotionPresenterLogic:SetMonsterVisualState(context, cue.unitId, "die")
 		elseif isvalid(target) then
 			_ExpeditionReplayMotionPresenterLogic:PlayAvatarAction(target, "dead", "stand1",
 				SpriteAnimClipPlayType.Onetime, self:Rule("DEATH_PLAY_RATE"))
 		end
 		context.deathHideTimerIds[cue.unitId] = _TimerService:SetTimerOnce(function()
-			-- Ignores the hide callback after the replay has completed or been replaced.
-			if not self:IsReplayGenerationCurrent(context, replayGeneration) then
-				return
-			end
-			if context.deadUnits[cue.unitId] == true and isvalid(target) then
-				target.Enable = false
-			end
-			local nameText = _ExpeditionReplayMotionPresenterLogic:GetMonsterNameText(context, cue.unitId)
-			if nameText ~= nil then
-				nameText.Entity.Enable = false
-			end
-			context.deathHideTimerIds[cue.unitId] = 0
-			if not Environment:IsPublishedPlay() then
-				log("DE-PRESENTATION DEATH_ONCE_HIDE unit=" .. cue.unitId)
+			-- Replay completion does not cancel corpse cleanup; a new replay clears this timer explicitly.
+			if context.deadUnits[cue.unitId] == true then
+				self:HideDeadUnit(context, cue.unitId)
 			end
 		end, hideDelay / math.max(self:Rule("MIN_TIMING_SPEED"), context.replaySpeed))
+		if context.deathHideTimerIds[cue.unitId] == 0 then
+			self:HideDeadUnit(context, cue.unitId)
+		end
 	end
 
 	@ExecSpace("ClientOnly")

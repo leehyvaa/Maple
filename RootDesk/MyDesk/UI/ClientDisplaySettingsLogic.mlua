@@ -1,0 +1,81 @@
+@Logic
+script ClientDisplaySettingsLogic extends Logic
+
+	property string StatLabelMode = "KO"
+
+	@ExecSpace("ClientOnly")
+	method void OnBeginPlay()
+		-- Confirms client display settings are available for UI label formatting.
+		log("DE-UI DISPLAY_SETTINGS_READY mode=" .. self.StatLabelMode)
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean UsesEnglishStatLabels()
+		-- Returns whether English abbreviations should be shown for stats.
+		return self.StatLabelMode == "EN"
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SetStatLabelMode(string mode)
+		-- Switches the player-facing stat abbreviation language and clears copy cache.
+		self.StatLabelMode = mode == "EN" and "EN" or "KO"
+		_PresentationCopyCatalogLogic:ClearCache()
+		log("DE-UI DISPLAY_SETTINGS_STAT_MODE mode=" .. self.StatLabelMode)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ToggleStatLabelMode()
+		-- Cycles between Korean and English stat abbreviations.
+		self:SetStatLabelMode(self:UsesEnglishStatLabels() and "KO" or "EN")
+	end
+
+	@ExecSpace("ClientOnly")
+	method string StatLabelModeText()
+		-- Builds the settings toggle label for the current mode.
+		if self:UsesEnglishStatLabels() then
+			return _PresentationCopyCatalogLogic:Text("ui.settings.003")
+		end
+		return _PresentationCopyCatalogLogic:Text("ui.settings.002")
+	end
+
+	@ExecSpace("ClientOnly")
+	method string StatLabel(string stat)
+		-- Returns the player-facing label for one combat stat key.
+		if self:UsesEnglishStatLabels() then
+			local english = {
+				str = "STR", agi = "AGI", int = "INT", vit = "VIT",
+				sense = "SENSE", luck = "LUCK"
+			}
+			return english[stat] or string.upper(tostring(stat or ""))
+		end
+		local names = {
+			str = _PresentationCopyCatalogLogic:Text("ui.maintenance.039"),
+			agi = _PresentationCopyCatalogLogic:Text("ui.maintenance.040"),
+			int = _PresentationCopyCatalogLogic:Text("ui.maintenance.041"),
+			vit = _PresentationCopyCatalogLogic:Text("ui.maintenance.042"),
+			sense = _PresentationCopyCatalogLogic:Text("ui.maintenance.043"),
+			luck = _PresentationCopyCatalogLogic:Text("ui.maintenance.044")
+		}
+		return names[stat] or tostring(stat or "")
+	end
+
+	@ExecSpace("ClientOnly")
+	method string FormatStatPair(string leftKey, any leftValue, string rightKey, any rightValue)
+		-- Formats two stats on one line using the active language mode.
+		return self:StatLabel(leftKey) .. " " .. tostring(leftValue or 0)
+			.. "   " .. self:StatLabel(rightKey) .. " " .. tostring(rightValue or 0)
+	end
+
+	@ExecSpace("ClientOnly")
+	method string FormatCharacterStats(table stats)
+		-- Formats the six core stats for character detail panels.
+		stats = stats or {}
+		return self:StatLabel("str") .. " " .. tostring(stats.str or 0)
+			.. "   " .. self:StatLabel("agi") .. " " .. tostring(stats.agi or 0)
+			.. "   " .. self:StatLabel("int") .. " " .. tostring(stats.int or 0)
+			.. "\n" .. self:StatLabel("vit") .. " " .. tostring(stats.vit or 0)
+			.. "   " .. self:StatLabel("sense") .. " " .. tostring(stats.sense or 0)
+			.. "   " .. self:StatLabel("luck") .. " " .. tostring(stats.luck or 0)
+	end
+
+end

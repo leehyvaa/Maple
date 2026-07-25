@@ -147,15 +147,9 @@ script ExpeditionMaintenanceGrowthPolicyLogic extends Logic
 				.. (nextGrowth > 0 and (_PresentationCopyCatalogLogic:Text("ui.maintenance.093")
 					.. tostring(nextGrowth)) or "") .. " →"
 		end
-		local nextOffer = self:FindNextOffer(character)
-		if pendingCount > 0 and nextOffer.state == "SKILL_CHOICE" then
-			dto.growthPolicyText = _PresentationCopyCatalogLogic:Text("ui.maintenance.094") .. tostring(pendingCount) .. ")"
-		elseif pendingCount > 0 and nextOffer.state == "PENDING" then
-			dto.growthPolicyText = _PresentationCopyCatalogLogic:Text("ui.maintenance.095") .. tostring(pendingCount) .. ")"
-		else
-			dto.growthPolicyText = _PresentationCopyCatalogLogic:Text("ui.maintenance.096")
-		end
-		dto.growthPolicyEnabled = pendingCount > 0
+		-- Manual "성장 결과 확인" CTA removed; settlement opens the growth queue automatically.
+		dto.growthPolicyText = _PresentationCopyCatalogLogic:Text("ui.maintenance.096")
+		dto.growthPolicyEnabled = false
 		local growthRules = snapshot ~= nil and snapshot.growthPolicyRules or nil
 		local resolved = _GrowthPolicyRulesLogic:ResolvePolicyWithRules(
 			character, character.growthPolicy.kind, weaponAttackType, growthRules)

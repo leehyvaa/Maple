@@ -69,6 +69,10 @@ script SkillChoiceUILogic extends Logic
 
 	property string RetirementRewardKind = "INSTRUCTOR"
 
+	property string ParentReturnMode = ""
+
+	property string LevelUpSummaryText = ""
+
 	@ExecSpace("ClientOnly")
 	method any GetBridge()
 		-- Returns bridge for the current caller.
@@ -127,6 +131,7 @@ script SkillChoiceUILogic extends Logic
 	method void Open(table payload)
 		-- Opens the owning client UI surface.
 		self.Mode = "SKILL"
+		self.ParentReturnMode = payload.returnMode or ""
 		self.CharacterId = payload.characterId or ""
 		self.OfferId = payload.offerId or ""
 		self.GeneralSkillIds = {}
@@ -154,7 +159,35 @@ script SkillChoiceUILogic extends Logic
 		self.StatusText.Text = ""
 		self:Render()
 		log("DE-UI SKILL_CHOICE_OPEN character=" .. self.CharacterId .. " offer=" .. self.OfferId
-			.. " queue=" .. tostring(#(self.PendingSkillQueue or {})) .. " step=" .. self.SkillStep)
+			.. " queue=" .. tostring(#(self.PendingSkillQueue or {})) .. " step=" .. self.SkillStep
+			.. " returnMode=" .. tostring(self.ParentReturnMode))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OpenLevelUpSummary(table payload)
+		-- Shows post-settlement level-up stats before any skill choice step.
+		self.Mode = "LEVEL_UP_SUMMARY"
+		self.ParentReturnMode = "LEVEL_UP_SUMMARY"
+		self.SkillStep = "ASK"
+		self.CharacterId = payload.characterId or ""
+		self.OfferId = payload.offerId or ""
+		self.SelectedSkillId = ""
+		self.PendingSkillQueue = {}
+		self.PendingSkillIndex = 1
+		self.GeneralSkillIds = {}
+		self.CharacterSkillSlots = {}
+		self.SkillRules = nil
+		self.UnlockedSlotCount = 0
+		self.LevelUpSummaryText = (payload.displayName or "?")
+			.. "  Lv." .. tostring(payload.level or 0) .. "\n"
+			.. _PresentationCopyCatalogLogic:Text("ui.growthqueue.002") .. "\n"
+			.. (payload.gainedStatsText or _PresentationCopyCatalogLogic:Text("ui.growthqueue.004"))
+		self.ScreenRoot.Enable = true
+		self.StatusText.Text = ""
+		self.SelectedText.Text = payload.hasSkillChoice == true
+			and _PresentationCopyCatalogLogic:Text("ui.growthqueue.005") or ""
+		self:Render()
+		log("DE-UI LEVEL_UP_SUMMARY_OPEN character=" .. self.CharacterId .. " offer=" .. self.OfferId)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -324,6 +357,10 @@ script SkillChoiceUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void OnGeneral()
 		-- Handles the general lifecycle or interaction event.
+		if self.Mode == "LEVEL_UP_SUMMARY" then
+			self:Close()
+			return
+		end
 		if self.Mode == "FIRST_ESCAPE" then
 			self:SelectCandidate(self.GeneralSkillIds[1] or "")
 			return
@@ -534,6 +571,21 @@ script SkillChoiceUILogic extends Logic
 	method void Render()
 		-- Updates client presentation state for render.
 		local slots = self:GetSlotButtons()
+		if self.Mode == "LEVEL_UP_SUMMARY" then
+			self.TitleText.Text = _PresentationCopyCatalogLogic:Text("ui.growthqueue.001")
+			self.GuideText.Text = self.LevelUpSummaryText
+			self.GeneralButton.Entity.Enable = true
+			self.InheritedButton.Entity.Enable = false
+			self.RejectButton.Entity.Enable = false
+			self.GeneralButton.Entity.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.growthqueue.003")
+			self.InheritedButton.Entity.TextGUIRendererComponent.Text = ""
+			self.RejectButton.Entity.TextGUIRendererComponent.Text = ""
+			for _, button in ipairs(slots) do
+				button.Entity.Enable = false
+				button.Entity.TextGUIRendererComponent.Text = ""
+			end
+			return
+		end
 		if self.Mode == "SKILL" then
 			self:RenderSkillMode()
 		elseif self.Mode == "FIRST_ESCAPE" then
@@ -634,7 +686,8 @@ script SkillChoiceUILogic extends Logic
 	method void Close()
 		-- Closes the owning client UI surface.
 		self.ScreenRoot.Enable = false
-		_UIScreenStateLogic:Navigate("RETURN_SKILL_PARENT", self.Mode)
+		local returnMode = self.ParentReturnMode ~= "" and self.ParentReturnMode or self.Mode
+		_UIScreenStateLogic:Navigate("RETURN_SKILL_PARENT", returnMode)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -678,7 +731,8 @@ script SkillChoiceUILogic extends Logic
 			return
 		end
 		self.ScreenRoot.Enable = false
-		_UIScreenStateLogic:Navigate("RETURN_SKILL_PARENT", self.Mode)
+		local returnMode = self.ParentReturnMode ~= "" and self.ParentReturnMode or self.Mode
+		_UIScreenStateLogic:Navigate("RETURN_SKILL_PARENT", returnMode)
 	end
 
 end

@@ -109,7 +109,12 @@ script ExpeditionPresentationSupportLogic extends Logic
 			s.SettlementShown = true
 			s.ResultClaimButton.Entity.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.expedition.008")
 			s:SetScreen("RESULT")
-			log("DE-PH6 SETTLEMENT_PRESENTED facts=" .. tostring(#result.reportFacts) .. " next=SQUAD")
+			log("DE-PH6 SETTLEMENT_PRESENTED facts=" .. tostring(#result.reportFacts) .. " next=GROWTH_QUEUE")
+			if result.snapshot ~= nil then
+				_PostSettlementGrowthQueueLogic:BeginWithSnapshot(result.snapshot, "OPEN_DUNGEON_EXPEDITION")
+			else
+				_PostSettlementGrowthQueueLogic:BeginWithLoad("OPEN_DUNGEON_EXPEDITION")
+			end
 		end
 	end
 

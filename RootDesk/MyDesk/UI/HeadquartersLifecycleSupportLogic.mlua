@@ -128,6 +128,20 @@ script HeadquartersLifecycleSupportLogic extends Logic
 			end)
 		s.Handlers.seasonCosmetic = s.SeasonCosmeticButton.Entity:ConnectEvent(ButtonClickEvent,
 			s.PurchaseSeasonCosmetic)
+		if isvalid(s.SettingsButton) then
+			s.SettingsButton.Entity.TextGUIRendererComponent.Text =
+				_PresentationCopyCatalogLogic:Text("ui.settings.001")
+			s.Handlers.settings = s.SettingsButton.Entity:ConnectEvent(ButtonClickEvent, s.OpenSettings)
+		end
+		if isvalid(s.StatLabelToggleButton) then
+			s.Handlers.statLabelToggle = s.StatLabelToggleButton.Entity:ConnectEvent(ButtonClickEvent,
+				s.ToggleStatLabelDisplay)
+		end
+		if isvalid(s.SettingsBackButton) then
+			s.SettingsBackButton.Entity.TextGUIRendererComponent.Text =
+				_PresentationCopyCatalogLogic:Text("ui.settings.005")
+			s.Handlers.settingsBack = s.SettingsBackButton.Entity:ConnectEvent(ButtonClickEvent, s.Back)
+		end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -184,6 +198,15 @@ script HeadquartersLifecycleSupportLogic extends Logic
 		s.MajorLeagueButton.Entity:DisconnectEvent(ButtonClickEvent, s.Handlers.majorLeague)
 		s.MinorLeagueButton.Entity:DisconnectEvent(ButtonClickEvent, s.Handlers.minorLeague)
 		s.SeasonCosmeticButton.Entity:DisconnectEvent(ButtonClickEvent, s.Handlers.seasonCosmetic)
+		if s.Handlers.settings ~= nil and isvalid(s.SettingsButton) then
+			s.SettingsButton.Entity:DisconnectEvent(ButtonClickEvent, s.Handlers.settings)
+		end
+		if s.Handlers.statLabelToggle ~= nil and isvalid(s.StatLabelToggleButton) then
+			s.StatLabelToggleButton.Entity:DisconnectEvent(ButtonClickEvent, s.Handlers.statLabelToggle)
+		end
+		if s.Handlers.settingsBack ~= nil and isvalid(s.SettingsBackButton) then
+			s.SettingsBackButton.Entity:DisconnectEvent(ButtonClickEvent, s.Handlers.settingsBack)
+		end
 		s.Handlers = "00000000-0000-0000-0000-000000000000"
 	end
 

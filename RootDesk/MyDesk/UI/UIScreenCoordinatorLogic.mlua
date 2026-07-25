@@ -95,6 +95,17 @@ script UIScreenCoordinatorLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method void ShowManualSettlement(string runId, integer version, table report)
+		-- Opens the shared result screen without re-encoding an already decoded runtime report table.
+		_UIScreenStateLogic:ForceBase("RESULT")
+		_ExpeditionPresentationUILogic.CurrentRunId = runId
+		_ExpeditionPresentationUILogic.CurrentRunVersion = version
+		_ExpeditionPresentationUILogic.ResultText.Text = self:BuildManualReportText(report)
+		_ExpeditionPresentationUILogic:SetScreen("RESULT")
+		log("DE-PH7 MANUAL_SETTLEMENT_VISIBLE runId=" .. tostring(runId))
+	end
+
+	@ExecSpace("ClientOnly")
 	method void Route(string action, string payloadJson)
 		-- Owns every cross-screen transition so child screens never call siblings.
 		if action == "OPEN_PRODUCT_HOME" then
@@ -163,6 +174,10 @@ script UIScreenCoordinatorLogic extends Logic
 			local payload = _HttpService:JSONDecode(payloadJson)
 			_UIScreenStateLogic:OpenExclusive("SKILL_CHOICE")
 			_SkillChoiceUILogic:Open(payload)
+		elseif action == "OPEN_LEVEL_UP_SUMMARY" then
+			local payload = _HttpService:JSONDecode(payloadJson)
+			_UIScreenStateLogic:OpenExclusive("SKILL_CHOICE")
+			_SkillChoiceUILogic:OpenLevelUpSummary(payload)
 		elseif action == "OPEN_FIRST_ESCAPE_REWARD" then
 			local payload = _HttpService:JSONDecode(payloadJson)
 			_UIScreenStateLogic:OpenExclusive("FIRST_ESCAPE_REWARD")
@@ -176,6 +191,10 @@ script UIScreenCoordinatorLogic extends Logic
 				self:Route("OPEN_LIFECYCLE", "")
 			elseif payloadJson == "FIRST_ESCAPE" then
 				self:Route("OPEN_PRODUCT_HOME", "")
+			elseif payloadJson == "LEVEL_UP_SUMMARY" then
+				_PostSettlementGrowthQueueLogic:OnSummaryConfirmed()
+			elseif payloadJson == "POST_SETTLEMENT" then
+				_PostSettlementGrowthQueueLogic:OnSkillParentReturn()
 			else
 				self:Route("OPEN_MANAGEMENT", "")
 			end
@@ -188,11 +207,7 @@ script UIScreenCoordinatorLogic extends Logic
 			_CombatReplayDirectorLogic:StartReplay(payloadJson)
 		elseif action == "SHOW_MANUAL_SETTLEMENT" then
 			local payload = _HttpService:JSONDecode(payloadJson)
-			_UIScreenStateLogic:ForceBase("RESULT")
-			_ExpeditionPresentationUILogic.CurrentRunId = payload.runId
-			_ExpeditionPresentationUILogic.CurrentRunVersion = payload.version
-			_ExpeditionPresentationUILogic.ResultText.Text = self:BuildManualReportText(payload.report)
-			_ExpeditionPresentationUILogic:SetScreen("RESULT")
+			self:ShowManualSettlement(payload.runId, payload.version, payload.report)
 		elseif action == "RESUME_MANUAL" then
 			_UIScreenStateLogic:OpenExclusive("MANUAL_DUNGEON")
 			_ManualExplorationUILogic:ResumeAfterReplay()

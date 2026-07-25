@@ -109,6 +109,14 @@ script HeadquartersUILogic extends Logic
 
 	property ButtonComponent PrimaryButton = "65c30215-c700-436b-8bc0-93164735a0e2"
 
+	property ButtonComponent SettingsButton = "2b83dd28-629b-4343-a23d-504bc265a192"
+
+	property ButtonComponent StatLabelToggleButton = "8a7520dd-a323-4b4a-a1d3-1e721e5fd6d0"
+
+	property TextGUIRendererComponent SettingsBodyText = "f2f280a6-e2cc-4fd7-842c-0f65fb70250f"
+
+	property ButtonComponent SettingsBackButton = "330e1252-ff51-42f2-896d-31dd6c964782"
+
 	property any ScreenEntities = nil
 
 	property any History = nil
@@ -126,7 +134,7 @@ script HeadquartersUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method table GetScreenOrder()
 		-- Returns screen order for the current caller.
-		return { "HOME", "CHARACTER_LIST", "CHARACTER_DETAIL", "GROWTH_POLICY", "EQUIPMENT", "SQUAD", "DUNGEON_SELECT",
+		return { "HOME", "SETTINGS", "CHARACTER_LIST", "CHARACTER_DETAIL", "GROWTH_POLICY", "EQUIPMENT", "SQUAD", "DUNGEON_SELECT",
 			"MANUAL_MAP",
 				"ENCOUNTER",
 				"REPLAY",
@@ -220,6 +228,7 @@ script HeadquartersUILogic extends Logic
 		_UIScreenStateLogic:SetProductSection(screenId)
 		self.CurrentState = state
 		local names = { HOME = _PresentationCopyCatalogLogic:Text("ui.headquarters.003"),
+			SETTINGS = _PresentationCopyCatalogLogic:Text("ui.settings.001"),
 			ALLIANCE = _PresentationCopyCatalogLogic:Text("ui.headquarters.004"),
 			ALLIANCE_SOCIAL = _PresentationCopyCatalogLogic:Text("ui.headquarters.005"),
 			CHAMPIONS = _PresentationCopyCatalogLogic:Text("ui.headquarters.006") }
@@ -231,7 +240,36 @@ script HeadquartersUILogic extends Logic
 			or _PresentationCopyCatalogLogic:Text("ui.headquarters.009")
 		self.BackButton.Entity.Enable = screenId ~= "HOME"
 		self.PrimaryButton.Entity.Enable = false
+		if screenId == "SETTINGS" then
+			self:RefreshSettingsScreen()
+		end
 		log("DE-UI NAV screen=" .. screenId .. " back=" .. tostring(self.BackButton.Entity.Enable) .. " primary=false")
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RefreshSettingsScreen()
+		-- Refreshes settings copy and the active stat-label mode toggle.
+		if isvalid(self.SettingsBodyText) then
+			self.SettingsBodyText.Text = _PresentationCopyCatalogLogic:Text("ui.settings.004")
+		end
+		if isvalid(self.StatLabelToggleButton) then
+			self.StatLabelToggleButton.Entity.TextGUIRendererComponent.Text =
+				_ClientDisplaySettingsLogic:StatLabelModeText()
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OpenSettings()
+		-- Opens the product-home settings screen for display preferences.
+		self:Navigate("SETTINGS", "CONTENT", true)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ToggleStatLabelDisplay()
+		-- Flips Korean/English combat-stat abbreviations and refreshes the settings screen.
+		_ClientDisplaySettingsLogic:ToggleStatLabelMode()
+		self:RefreshSettingsScreen()
+		self:ShowToast(_ClientDisplaySettingsLogic:StatLabelModeText())
 	end
 
 	@ExecSpace("ClientOnly")

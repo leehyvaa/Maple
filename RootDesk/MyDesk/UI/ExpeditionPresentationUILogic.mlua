@@ -169,6 +169,10 @@ script ExpeditionPresentationUILogic extends Logic
 
 	property integer CombatIntroTimerId = 0
 
+	property integer PostCombatTransitionTimerId = 0
+
+	property number PostCombatTransitionSeconds = 2
+
 	property boolean CombatIntroHideOpponents = false
 
 	property string CombatPresentationKind = "MONSTER"
@@ -394,6 +398,7 @@ script ExpeditionPresentationUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void OnNodeExit()
 		-- Delegates OnNodeExit while this class preserves its public compatibility boundary.
+		self:ClearPostCombatTransitionTimer()
 		_ExpeditionPresentationSupportLogic:SupportOnNodeExit(self)
 	end
 
@@ -401,6 +406,10 @@ script ExpeditionPresentationUILogic extends Logic
 	method void OnResultClaim()
 		-- Handles the result claim lifecycle or interaction event.
 		if self.SettlementShown then
+			if _PostSettlementGrowthQueueLogic.Active then
+				log("DE-PH6 SETTLEMENT_WAIT_GROWTH_QUEUE")
+				return
+			end
 			self.SettlementShown = false
 			self.ResultClaimButton.Entity.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.expedition.006")
 			_UIScreenStateLogic:Navigate("OPEN_DUNGEON_EXPEDITION", "")
@@ -501,6 +510,7 @@ script ExpeditionPresentationUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void BeginCombatReplay(table replay)
 		-- Opens the battle view and delegates deterministic stage preparation.
+		self:ClearPostCombatTransitionTimer()
 		_MonsterNodeCombatFSMLogic:Stop()
 		self:StopMotionInterpolation()
 		if self.CombatIntroTimerId > 0 then
@@ -831,6 +841,49 @@ script ExpeditionPresentationUILogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method void ClearPostCombatTransitionTimer()
+		-- Cancels a pending automatic handoff when the replay changes or exits early.
+		if self.PostCombatTransitionTimerId > 0 then
+			_TimerService:ClearTimer(self.PostCombatTransitionTimerId)
+		end
+		self.PostCombatTransitionTimerId = 0
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SchedulePostCombatTransition()
+		-- Leaves the completed battlefield visible briefly, then follows the existing settlement route.
+		self:ClearPostCombatTransitionTimer()
+		local completedOwner = self.ReplayOwner
+		self.PostCombatTransitionTimerId = _TimerService:SetTimerOnce(function()
+			self.PostCombatTransitionTimerId = 0
+			if not self.ReplayComplete or self.ReplayOwner ~= completedOwner then
+				return
+			end
+			if completedOwner == "AUTO" then
+				self.BattlePanel.Enable = false
+				self.AvatarStage.Enable = false
+				self.MainWindow.Enable = false
+				self.NodeScreen.Enable = false
+				log("DE-PRESENTATION AUTO_BATTLE_VIEW_RELEASED")
+			end
+			log("DE-PRESENTATION POST_COMBAT_AUTO_TRANSITION owner=" .. completedOwner
+				.. " delay=" .. tostring(self.PostCombatTransitionSeconds))
+			if completedOwner == "MANUAL" then
+				_UIScreenCoordinatorLogic:Route("RESUME_MANUAL", "")
+				return
+			end
+			if completedOwner == "AUTO" then
+				_UIScreenCoordinatorLogic:Route("RESUME_AUTO_REPLAY", "")
+				return
+			end
+			self:OnNodeExit()
+		end, self.PostCombatTransitionSeconds)
+		if self.PostCombatTransitionTimerId == 0 then
+			log_error("DE-PRESENTATION POST_COMBAT_TIMER_FAILED")
+		end
+	end
+
+	@ExecSpace("ClientOnly")
 	method void ApplyAttackLunge(string sourceId, string targetId)
 		-- Delegates local lunge presentation to the motion presenter.
 		_ExpeditionReplayMotionPresenterLogic:ApplyAttackLunge(self:BuildReplayContext(), sourceId, targetId)
@@ -864,16 +917,7 @@ script ExpeditionPresentationUILogic extends Logic
 		local context = self:BuildReplayContext()
 		_ExpeditionReplayCuePresenterLogic:CompleteCombatReplay(context, winner, tick)
 		self:SyncReplayContext(context)
-		if self.ReplayOwner == "AUTO" then
-			-- Automatic combat releases every battle-owned layer before the observer
-			-- map resumes; otherwise the completed battle covers the map/settlement.
-			self.BattlePanel.Enable = false
-			self.AvatarStage.Enable = false
-			self.MainWindow.Enable = false
-			self.NodeScreen.Enable = false
-			log("DE-PRESENTATION AUTO_BATTLE_VIEW_RELEASED")
-			_UIScreenStateLogic:Navigate("RESUME_AUTO_REPLAY", "")
-		end
+		self:SchedulePostCombatTransition()
 	end
 
 	@ExecSpace("ClientOnly")
@@ -936,6 +980,7 @@ script ExpeditionPresentationUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void OnEndPlay()
 		-- Releases timers, buttons, and the replay subscription.
+		self:ClearPostCombatTransitionTimer()
 		_MonsterNodeCombatFSMLogic:Stop()
 		self:StopMotionInterpolation()
 		self:ClearAllUnitMotionTimers()

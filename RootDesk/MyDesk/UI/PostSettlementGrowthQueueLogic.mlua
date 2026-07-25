@@ -1,0 +1,358 @@
+@Logic
+script PostSettlementGrowthQueueLogic extends Logic
+
+	property boolean Active = false
+
+	property boolean WaitingResolve = false
+
+	property boolean WaitingLoad = false
+
+	property boolean ProcessedAny = false
+
+	property string ReturnAction = "OPEN_DUNGEON_EXPEDITION"
+
+	property table Snapshot = nil
+
+	property string CurrentCharacterId = ""
+
+	property string CurrentOfferId = ""
+
+	property string Phase = "IDLE"
+
+	property table LastResolvedOffer = nil
+
+	@ExecSpace("ClientOnly")
+	method any GetBridge()
+		-- Returns the local player bridge used for growth resolve RPCs.
+		local player = _UserService.LocalPlayer
+		if not isvalid(player) then
+			return nil
+		end
+		return player:GetComponent("script.GameRequestBridgeComponent")
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ClearActiveWithoutNavigate()
+		-- Clears queue state while leaving the current settlement screen alone.
+		self.Active = false
+		self.WaitingResolve = false
+		self.WaitingLoad = false
+		self.ProcessedAny = false
+		self.Phase = "IDLE"
+		self.Snapshot = nil
+		self.CurrentCharacterId = ""
+		self.CurrentOfferId = ""
+		self.LastResolvedOffer = nil
+		log("DE-GROWTH-Q IDLE_NO_PENDING")
+	end
+
+	@ExecSpace("ClientOnly")
+	method void BeginWithSnapshot(table snapshot, string returnAction)
+		-- Starts the post-settlement growth queue from an already-decoded client snapshot.
+		if self.Active then
+			log("DE-GROWTH-Q SKIP_ALREADY_ACTIVE")
+			return
+		end
+		self.ReturnAction = returnAction ~= nil and returnAction ~= "" and returnAction or "OPEN_DUNGEON_EXPEDITION"
+		self.Snapshot = snapshot
+		self.Active = true
+		self.WaitingResolve = false
+		self.WaitingLoad = false
+		self.ProcessedAny = false
+		self.CurrentCharacterId = ""
+		self.CurrentOfferId = ""
+		self.LastResolvedOffer = nil
+		self.Phase = "RUNNING"
+		log("DE-GROWTH-Q BEGIN return=" .. self.ReturnAction)
+		self:ContinueQueue()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void BeginWithLoad(string returnAction)
+		-- Loads a fresh snapshot first when settlement payload did not include characters.
+		if self.Active then
+			log("DE-GROWTH-Q SKIP_ALREADY_ACTIVE")
+			return
+		end
+		local bridge = self:GetBridge()
+		if bridge == nil then
+			log_warning("DE-GROWTH-Q NO_BRIDGE")
+			return
+		end
+		self.ReturnAction = returnAction ~= nil and returnAction ~= "" and returnAction or "OPEN_DUNGEON_EXPEDITION"
+		self.Active = true
+		self.WaitingLoad = true
+		self.WaitingResolve = false
+		self.ProcessedAny = false
+		self.Phase = "LOADING"
+		self.Snapshot = nil
+		self.CurrentCharacterId = ""
+		self.CurrentOfferId = ""
+		self.LastResolvedOffer = nil
+		log("DE-GROWTH-Q LOAD_START return=" .. self.ReturnAction)
+		bridge:RequestLoadCached("growth-q-load-" .. _UtilLogic:NewGuid(), false)
+	end
+
+	@ExecSpace("ClientOnly")
+	method integer CountPendingOffers(table snapshot)
+		-- Counts unresolved level-up offers across the roster.
+		local total = 0
+		for _, character in ipairs(snapshot ~= nil and snapshot.characters or {}) do
+			total += character.pendingLevelUps ~= nil and (character.pendingLevelUps.count or 0) or 0
+		end
+		return total
+	end
+
+	@ExecSpace("ClientOnly")
+	method table FindCharacter(string characterId)
+		-- Finds one character row from the cached queue snapshot.
+		for _, character in ipairs(self.Snapshot ~= nil and self.Snapshot.characters or {}) do
+			if character.characterId == characterId then
+				return character
+			end
+		end
+		return nil
+	end
+
+	@ExecSpace("ClientOnly")
+	method void FinishQueue()
+		-- Ends the queue and returns to the settlement parent screen.
+		local action = self.ReturnAction
+		self.Active = false
+		self.WaitingResolve = false
+		self.WaitingLoad = false
+		self.ProcessedAny = false
+		self.Phase = "IDLE"
+		self.Snapshot = nil
+		self.CurrentCharacterId = ""
+		self.CurrentOfferId = ""
+		self.LastResolvedOffer = nil
+		log("DE-GROWTH-Q FINISH action=" .. tostring(action))
+		_UIScreenStateLogic:Navigate(action, "")
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ContinueQueue()
+		-- Advances to the next pending offer or finishes when none remain.
+		if not self.Active then
+			return
+		end
+		if self.WaitingResolve or self.WaitingLoad then
+			return
+		end
+		if self.Snapshot == nil or self:CountPendingOffers(self.Snapshot) <= 0 then
+			if self.ProcessedAny then
+				self:FinishQueue()
+			else
+				self:ClearActiveWithoutNavigate()
+			end
+			return
+		end
+		local nextCharacter = nil
+		local nextPlan = nil
+		for _, character in ipairs(self.Snapshot.characters or {}) do
+			local pending = character.pendingLevelUps ~= nil and (character.pendingLevelUps.count or 0) or 0
+			if pending > 0 then
+				local plan = _ExpeditionMaintenanceGrowthPolicyLogic:BuildPendingGrowthPlan(
+					self.Snapshot, character, character.characterId, false)
+				if plan.kind == "RESOLVE_LEVELUP" or plan.kind == "SKILL_CHOICE" then
+					nextCharacter = character
+					nextPlan = plan
+					break
+				end
+			end
+		end
+		if nextCharacter == nil or nextPlan == nil then
+			if self.ProcessedAny then
+				self:FinishQueue()
+			else
+				self:ClearActiveWithoutNavigate()
+			end
+			return
+		end
+		self.CurrentCharacterId = nextCharacter.characterId
+		if nextPlan.kind == "SKILL_CHOICE" then
+			self.CurrentOfferId = nextPlan.payload.offerId or ""
+			self.Phase = "SKILL"
+			self.ProcessedAny = true
+			nextPlan.payload.returnMode = "POST_SETTLEMENT"
+			log("DE-GROWTH-Q OPEN_SKILL character=" .. self.CurrentCharacterId
+				.. " offer=" .. self.CurrentOfferId)
+			_UIScreenStateLogic:Navigate("OPEN_SKILL_CHOICE", _HttpService:JSONEncode(nextPlan.payload))
+			return
+		end
+		self.CurrentOfferId = nextPlan.offerId or ""
+		self.Phase = "RESOLVING"
+		self.WaitingResolve = true
+		self.LastResolvedOffer = nil
+		local before = nextCharacter.pendingLevelUps ~= nil
+			and nextCharacter.pendingLevelUps.offersById ~= nil
+			and nextCharacter.pendingLevelUps.offersById[self.CurrentOfferId] or nil
+		if before ~= nil then
+			self.LastResolvedOffer = before
+		end
+		local bridge = self:GetBridge()
+		if bridge == nil then
+			self.WaitingResolve = false
+			self:FinishQueue()
+			return
+		end
+		log("DE-GROWTH-Q RESOLVE_LEVELUP character=" .. self.CurrentCharacterId
+			.. " offer=" .. self.CurrentOfferId)
+		bridge:RequestResolveLevelUp(self.CurrentCharacterId, self.CurrentOfferId,
+			nextPlan.policyKind or "BALANCED", "growth-q-levelup-" .. _UtilLogic:NewGuid())
+	end
+
+	@ExecSpace("ClientOnly")
+	method string FormatGainedStats(table gainedStats)
+		-- Builds a readable gained-stat summary for the level-up confirm popup.
+		if gainedStats == nil or #gainedStats == 0 then
+			return _PresentationCopyCatalogLogic:Text("ui.growthqueue.004")
+		end
+		local counts = {}
+		local order = {}
+		for _, key in ipairs(gainedStats) do
+			if counts[key] == nil then
+				counts[key] = 0
+				table.insert(order, key)
+			end
+			counts[key] += 1
+		end
+		local parts = {}
+		for _, key in ipairs(order) do
+			table.insert(parts, _ExpeditionMaintenanceRosterPolicyLogic:StatLabel(key)
+				.. " +" .. tostring(counts[key]))
+		end
+		return table.concat(parts, "  ·  ")
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ShowLevelUpSummary(table character, table offer)
+		-- Opens the shared skill-choice surface in summary mode for gained stats.
+		local result = offer ~= nil and offer.result or {}
+		local payload = {
+			characterId = character.characterId,
+			offerId = offer.offerId or self.CurrentOfferId,
+			displayName = _ExpeditionMaintenanceRosterPolicyLogic:CharacterDisplayName(character),
+			level = character.level or (offer.level or 0),
+			gainedStatsText = self:FormatGainedStats(result.gainedStats),
+			hasSkillChoice = offer.state == "SKILL_CHOICE"
+		}
+		self.Phase = "SUMMARY"
+		self.ProcessedAny = true
+		log("DE-GROWTH-Q SUMMARY character=" .. tostring(payload.characterId)
+			.. " level=" .. tostring(payload.level))
+		_UIScreenStateLogic:Navigate("OPEN_LEVEL_UP_SUMMARY", _HttpService:JSONEncode(payload))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnSummaryConfirmed()
+		-- Continues after the player acknowledges the level-up summary.
+		if not self.Active then
+			return
+		end
+		local character = self:FindCharacter(self.CurrentCharacterId)
+		if character == nil then
+			self:ContinueQueue()
+			return
+		end
+		local plan = _ExpeditionMaintenanceGrowthPolicyLogic:BuildPendingGrowthPlan(
+			self.Snapshot, character, character.characterId, false)
+		if plan.kind == "SKILL_CHOICE" then
+			plan.payload.returnMode = "POST_SETTLEMENT"
+			self.Phase = "SKILL"
+			self.CurrentOfferId = plan.payload.offerId or self.CurrentOfferId
+			_UIScreenStateLogic:Navigate("OPEN_SKILL_CHOICE", _HttpService:JSONEncode(plan.payload))
+			return
+		end
+		self:ContinueQueue()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnSkillParentReturn()
+		-- Resumes the queue after a post-settlement skill choice closes.
+		if not self.Active then
+			_UIScreenStateLogic:Navigate(self.ReturnAction ~= "" and self.ReturnAction or "OPEN_DUNGEON_EXPEDITION", "")
+			return
+		end
+		self.WaitingLoad = true
+		self.Phase = "RELOADING"
+		local bridge = self:GetBridge()
+		if bridge == nil then
+			self.WaitingLoad = false
+			self:FinishQueue()
+			return
+		end
+		bridge:RequestLoadCached("growth-q-reload-" .. _UtilLogic:NewGuid(), false)
+	end
+
+	@ExecSpace("ClientOnly")
+	@EventSender("LocalPlayer")
+	handler OnPostSettlementGrowthRequestResult(UIPresentationEvent event)
+		-- Consumes Load / ResolveLevelUp results while the growth queue is active.
+		if not self.Active then
+			return
+		end
+		local envelope = _UIPresentationEventBusLogic:DecodePresentationEnvelope(event.Topic,
+			event.Action, event.PayloadJson, "REQUEST_RESULT")
+		if envelope == nil then
+			return
+		end
+		local operation = event.Action
+		if operation ~= "Load" and operation ~= "ResolveLevelUp" and operation ~= "ResolveLevelUpWithBooster" then
+			return
+		end
+		if envelope.ok ~= true then
+			log_warning("DE-GROWTH-Q FAIL op=" .. tostring(operation) .. " code=" .. tostring(envelope.code))
+			self.WaitingLoad = false
+			self.WaitingResolve = false
+			if self.ProcessedAny then
+				self:FinishQueue()
+			else
+				self:ClearActiveWithoutNavigate()
+			end
+			return
+		end
+		local payload = _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson, operation)
+		local snapshot = payload
+		if payload ~= nil and payload.snapshot ~= nil then
+			snapshot = payload.snapshot
+		end
+		if snapshot == nil and envelope.payloadJson ~= "" then
+			snapshot = _HttpService:JSONDecode(envelope.payloadJson)
+		end
+		if snapshot ~= nil and snapshot.characters ~= nil then
+			self.Snapshot = snapshot
+		end
+		if operation == "Load" then
+			self.WaitingLoad = false
+			self:ContinueQueue()
+			return
+		end
+		self.WaitingResolve = false
+		local character = self:FindCharacter(self.CurrentCharacterId)
+		local offer = nil
+		if character ~= nil and character.pendingLevelUps ~= nil
+			and character.pendingLevelUps.offersById ~= nil then
+			offer = character.pendingLevelUps.offersById[self.CurrentOfferId]
+		end
+		if offer == nil then
+			offer = self.LastResolvedOffer
+		end
+		if character == nil then
+			self:ContinueQueue()
+			return
+		end
+		if offer == nil then
+			offer = {
+				offerId = self.CurrentOfferId,
+				level = character.level,
+				state = "RESOLVED",
+				result = { gainedStats = {} }
+			}
+		end
+		self.LastResolvedOffer = offer
+		self:ShowLevelUpSummary(character, offer)
+	end
+
+end

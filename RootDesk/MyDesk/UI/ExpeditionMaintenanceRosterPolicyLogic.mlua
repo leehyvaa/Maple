@@ -415,13 +415,7 @@ script ExpeditionMaintenanceRosterPolicyLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method string StatLabel(string stat)
 		-- Evaluates stat label without presentation side effects.
-		local names = { str = _PresentationCopyCatalogLogic:Text("ui.maintenance.039"),
-			agi = _PresentationCopyCatalogLogic:Text("ui.maintenance.040"),
-			int = _PresentationCopyCatalogLogic:Text("ui.maintenance.041"),
-			vit = _PresentationCopyCatalogLogic:Text("ui.maintenance.042"),
-			sense = _PresentationCopyCatalogLogic:Text("ui.maintenance.043"),
-			luck = _PresentationCopyCatalogLogic:Text("ui.maintenance.044") }
-		return names[stat] or stat
+		return _ClientDisplaySettingsLogic:StatLabel(stat)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -477,12 +471,7 @@ script ExpeditionMaintenanceRosterPolicyLogic extends Logic
 			dto.nextText = self:CharacterNameById(snapshot, characterIds[nextIndex]) .. " →"
 		end
 		dto.characterName = self:CharacterDisplayName(character) .. "  Lv." .. tostring(character.level)
-		dto.characterStats = _PresentationCopyCatalogLogic:Text("ui.maintenance.071") .. tostring(character.stats.str)
-			.. _PresentationCopyCatalogLogic:Text("ui.maintenance.072") .. tostring(character.stats.agi)
-			.. _PresentationCopyCatalogLogic:Text("ui.maintenance.073") .. tostring(character.stats.int)
-			.. _PresentationCopyCatalogLogic:Text("ui.maintenance.074") .. tostring(character.stats.vit)
-			.. _PresentationCopyCatalogLogic:Text("ui.maintenance.075") .. tostring(character.stats.sense)
-			.. _PresentationCopyCatalogLogic:Text("ui.maintenance.076") .. tostring(character.stats.luck)
+		dto.characterStats = _ClientDisplaySettingsLogic:FormatCharacterStats(character.stats)
 		dto.characterStatus = _PresentationCopyCatalogLogic:Text("ui.maintenance.077")
 			.. self:InjuryLabel(character.injury.severity)
 			.. _PresentationCopyCatalogLogic:Text("ui.maintenance.078") .. tostring(character.promotion)
