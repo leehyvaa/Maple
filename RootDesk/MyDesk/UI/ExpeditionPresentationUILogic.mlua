@@ -61,6 +61,8 @@ script ExpeditionPresentationUILogic extends Logic
 
 	property Entity MagicProjectileEntity = "afd0113f-d538-4fc6-b0cd-a6861cb36155"
 
+	property Entity AmbushSlash = "09c83edc-592a-4344-b7c9-8f01dc5a7e22"
+
 	property Entity LoadingOverlay = "e5565b85-e8f1-46da-85c0-53c0352b85ad"
 
 	property Entity ErrorOverlay = "18bf4b34-4619-4ddf-a60b-317815580edc"
@@ -162,6 +164,8 @@ script ExpeditionPresentationUILogic extends Logic
 	property integer EffectTimerId = 0
 
 	property integer MotionTimerId = 0
+
+	property integer CombatIntroTimerId = 0
 
 	property number MotionLastTime = 0
 
@@ -544,6 +548,46 @@ script ExpeditionPresentationUILogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method void BeginCombatIntro(table intro)
+		local partyIds = { "C01", "C02", "C03" }
+		local targets = {}
+		for index, unitId in ipairs(partyIds) do
+			targets[index] = self.UnitPositions[unitId]
+			if targets[index] ~= nil then
+				self:PlaceUnitInstant(unitId, -9000 - (index - 1) * 900)
+				self:QueueUnitMove(unitId, targets[index])
+			end
+		end
+		self.AmbushSlash.Enable = false
+		if intro.ambushAgainstPlayer == true then
+			local sprites = { self.SlimeEntity, self.Monster2Entity, self.Monster3Entity }
+			local avatars = { self.Rival1Avatar, self.Rival2Avatar, self.Rival3Avatar }
+			for index = 1, 3 do
+				sprites[index].Enable = false
+				avatars[index].Enable = false
+			end
+			self.CombatIntroTimerId = _TimerService:SetTimerOnce(function()
+				self.CombatIntroTimerId = 0
+				self.AmbushSlash.Enable = true
+				for index = 1, 3 do
+					local unitId = "M0" .. tostring(index)
+					local useAvatar = self.UnitVisualMode[unitId] == "AVATAR"
+					sprites[index].Enable = not useAvatar
+					avatars[index].Enable = useAvatar
+				end
+				self.DamageText.Text = "기습! 전원 최대 HP "
+					.. tostring(math.floor((intro.preBattleDamageBp or 0) / 100)) .. "% 피해"
+				_TimerService:SetTimerOnce(function()
+					self.AmbushSlash.Enable = false
+				end, 0.45)
+				log("DE-GDD10 AMBUSH_REVEAL preDamageBp=" .. tostring(intro.preBattleDamageBp or 0))
+			end, 1.15)
+		end
+		log("DE-GDD10 COMBAT_INTRO kind=" .. tostring(intro.presentationKind)
+			.. " ambushAgainstPlayer=" .. tostring(intro.ambushAgainstPlayer == true))
+	end
+
+	@ExecSpace("ClientOnly")
 	method void QueueUnitMove(string unitId, integer positionMilli)
 		-- Delegates interpolated movement setup to the motion presenter.
 		_ExpeditionReplayMotionPresenterLogic:QueueUnitMove(self:BuildReplayContext(), unitId, positionMilli)
@@ -805,6 +849,9 @@ script ExpeditionPresentationUILogic extends Logic
 		if self.TransientTimerId > 0 then
 			_TimerService:ClearTimer(self.TransientTimerId)
 		end
+		if self.CombatIntroTimerId > 0 then
+			_TimerService:ClearTimer(self.CombatIntroTimerId)
+		end
 		if self.Handlers ~= nil then
 			for _, item in ipairs(self.Handlers) do
 				item.button.Entity:DisconnectEvent(ButtonClickEvent, item.connection)
@@ -833,6 +880,10 @@ script ExpeditionPresentationUILogic extends Logic
 		end
 		if event.Action == "BEGIN" then
 			self:BeginCombatReplay(payload)
+			return
+		end
+		if event.Action == "INTRO" then
+			self:BeginCombatIntro(payload)
 			return
 		end
 		if event.Action ~= "CUE" then

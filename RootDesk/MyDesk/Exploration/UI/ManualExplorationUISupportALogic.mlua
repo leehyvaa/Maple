@@ -232,7 +232,13 @@ script ManualExplorationUISupportALogic extends Logic
 		_ManualExplorationMapPresenterLogic:ApplyHeader(header, s.TitleText, s.StatusText, s.GaugeText)
 		s:RenderContextActions(header.currentNodeType)
 		if s.MarkerTimerId == 0 and isvalid(s.PartyMarker) then
-			s:ApplyMapCamera(s:GetNodePosition(party.nodeId))
+			local cameraNodeId = party.nodeId
+			if party.pendingEncounter ~= nil and party.pendingEncounter.kind == "SQUAD"
+				and party.pendingEncounter.presentationMode == "PREENTRY_CHOICE"
+				and party.lastNodeId ~= nil and party.lastNodeId ~= "" then
+				cameraNodeId = party.lastNodeId
+			end
+			s:ApplyMapCamera(s:GetNodePosition(cameraNodeId))
 		end
 		local moveSet = {}
 		for _, nodeId in ipairs(s.MoveTargets) do

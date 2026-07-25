@@ -58,6 +58,8 @@ script PlayerRunStateSupportLogic extends Logic
 		data.run.currentNodeId = playerParty.nodeId
 		local replay = nil
 		if applied.stopReason == "REPLAY" or applied.stopReason == "RIVAL_REPLAY" then
+			local rivalBattleMeta = applied.stopReason == "RIVAL_REPLAY"
+				and data.run.manual.pendingRivalBattle or nil
 			local encounterKind = "NORMAL"
 			local pendingBattleKind = playerParty.pendingNodeBattle ~= nil
 				and (playerParty.pendingNodeBattle.encounterKind or "") or ""
@@ -100,6 +102,10 @@ script PlayerRunStateSupportLogic extends Logic
 			end
 			local currentBattleSnapshots = s:BuildCurrentBattleSnapshots(playerParty, nil)
 			replay = _HeadlessCombatLogic:RunBattle(currentBattleSnapshots, combatEncounter, battleSeed)
+			replay.presentationKind = applied.stopReason == "RIVAL_REPLAY" and "RIVAL" or "MONSTER"
+			replay.ambushAgainstPlayer = rivalBattleMeta ~= nil and rivalBattleMeta.ambushAgainstPlayer == true
+			replay.ambushByPlayer = rivalBattleMeta ~= nil and rivalBattleMeta.ambushByPlayer == true
+			replay.preBattleDamageBp = rivalBattleMeta ~= nil and (rivalBattleMeta.preBattleDamageBp or 0) or 0
 			s:ApplyBattleResultToParty(playerParty, replay)
 			data.run.combat = { status = "COMPLETE", winner = replay.winner,
 				resolutionMode = replay.resolutionMode or "HEADLESS_FULL",
@@ -108,7 +114,8 @@ script PlayerRunStateSupportLogic extends Logic
 			data.run.winner = replay.winner
 			_DungeonExplorationRulesLogic:ApplyThemeAction(playerParty, data.run.dungeonTheme or "", "COMBAT_END")
 			if applied.stopReason == "RIVAL_REPLAY" and data.run.manual.pendingRivalBattle ~= nil then
-				local rivalParty = data.run.manual.parties[data.run.manual.pendingRivalBattle.defenderPartyId]
+				local rivalParty = data.run.manual.parties[data.run.manual.pendingRivalBattle.rivalPartyId
+					or data.run.manual.pendingRivalBattle.defenderPartyId]
 				if replay.winner == "PARTY" then
 					if rivalParty ~= nil then
 						rivalParty.state = "DEFEATED"

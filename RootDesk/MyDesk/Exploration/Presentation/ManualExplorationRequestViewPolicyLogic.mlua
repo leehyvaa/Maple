@@ -224,6 +224,19 @@ script ManualExplorationRequestViewPolicyLogic extends Logic
 		state.run = result.run
 		state.manual = result.run.manual
 		if state.pendingCommand == "MOVE_PARTY" and state.pendingMoveFrom ~= "" and state.pendingMoveTo ~= "" then
+			local playerParty = state.manual ~= nil and state.manual.parties ~= nil
+				and state.manual.parties[state.manual.playerPartyId] or nil
+			local encounter = playerParty ~= nil and playerParty.pendingEncounter or nil
+			if encounter ~= nil and encounter.kind == "SQUAD"
+				and encounter.presentationMode == "PREENTRY_CHOICE" then
+				state.pendingMoveFrom = ""
+				state.pendingMoveTo = ""
+				plan.action = "PRESENT_COMMAND"
+				plan.result = result
+				plan.payloadJson = payloadJson
+				log("DE-GDD10 PREENTRY_CHOICE_PRESENTED beforeMarkerMove=true")
+				return plan
+			end
 			state.pendingCommandResult = result
 			plan.fromNodeId = state.pendingMoveFrom
 			plan.toNodeId = state.pendingMoveTo

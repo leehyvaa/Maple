@@ -9,6 +9,8 @@ script CombatReplayDirectorLogic extends Logic
 
 	property integer TimerId = 0
 
+	property integer IntroTimerId = 0
+
 	property number Speed = 0
 
 	property number ReplayStepSeconds = 0
@@ -42,7 +44,27 @@ script CombatReplayDirectorLogic extends Logic
 		self.Speed = normalSpeed
 		self.IsPaused = false
 		_UIPresentationEventBusLogic:Replay("BEGIN", _HttpService:JSONEncode(replay))
+		while self.CueIndex <= #replay.cues do
+			local cue = replay.cues[self.CueIndex]
+			if string.lower(cue.type or "") ~= "spawn" then
+				break
+			end
+			self:PublishCue(cue)
+			self.CueIndex += 1
+		end
+		_UIPresentationEventBusLogic:Replay("INTRO", _HttpService:JSONEncode({
+			presentationKind = replay.presentationKind or "MONSTER",
+			ambushAgainstPlayer = replay.ambushAgainstPlayer == true,
+			ambushByPlayer = replay.ambushByPlayer == true,
+			preBattleDamageBp = replay.preBattleDamageBp or 0
+		}))
 		log("DE-PRESENTATION REPLAY_READY cues=" .. tostring(#replay.cues) .. " winner=" .. replay.winner)
+		self.IntroTimerId = _TimerService:SetTimerOnce(self.BeginReplayAfterIntro, 2.2)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void BeginReplayAfterIntro()
+		self.IntroTimerId = 0
 		self:ScheduleTick()
 	end
 
@@ -137,7 +159,11 @@ script CombatReplayDirectorLogic extends Logic
 		if self.TimerId > 0 then
 			_TimerService:ClearTimer(self.TimerId)
 		end
+		if self.IntroTimerId > 0 then
+			_TimerService:ClearTimer(self.IntroTimerId)
+		end
 		self.TimerId = 0
+		self.IntroTimerId = 0
 		self.ReplayData = nil
 		self.ReplayStepSeconds = 0
 		self.CueIndex = 1

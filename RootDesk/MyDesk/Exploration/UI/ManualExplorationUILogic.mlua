@@ -59,6 +59,14 @@ script ManualExplorationUILogic extends Logic
 
 	property Entity GatherMage = "1bd02cf2-48f6-41ff-8c46-e4ae00ac198b"
 
+	property Entity EncounterRival1 = "66522cea-5c55-4fdd-871c-0449fe4de03b"
+
+	property Entity EncounterRival2 = "9528ec5f-21c2-4448-abca-7b3b1f33fc39"
+
+	property Entity EncounterRival3 = "4b3abbd3-fb6d-40cd-aabc-5e018fef3d94"
+
+	property Entity EncounterSlash = "071b22b2-b601-42da-807d-40f58750e33b"
+
 	property Entity Ore1 = "467b6f0a-5663-4178-9fd2-51f2d76d2ad7"
 
 	property Entity Ore2 = "7d9060d5-ad61-4423-9d09-98967a0f883f"
@@ -158,6 +166,14 @@ script ManualExplorationUILogic extends Logic
 	property string LastTraceNoticeKey = ""
 
 	property integer ActivityTimerId = 0
+
+	property integer EncounterSceneTimerId = 0
+
+	property number EncounterSceneElapsed = 0
+
+	property string EncounterSceneKey = ""
+
+	property boolean EncounterSceneReady = false
 
 	property integer MiniGameTimerId = 0
 
@@ -493,13 +509,111 @@ script ManualExplorationUILogic extends Logic
 		end
 		local dto = _ManualExplorationMapViewPolicyLogic:BuildEncounter(playerParty,
 			self.Run ~= nil and (self.Run.runId or "") or "")
-		_ManualExplorationMapPresenterLogic:ApplyEncounter(dto, self.EncounterRoot, self.EncounterTitle, self.EncounterBody)
 		if dto.visible ~= true then
+			self.EncounterRoot.Enable = false
+			self.EncounterSceneKey = ""
+			self.EncounterSceneReady = false
 			return
 		end
+		local mode = dto.encounter.presentationMode or "APPROACH_CHOICE"
+		local sceneKey = tostring(dto.encounter.otherPartyId) .. ":" .. mode
+		if mode == "APPROACH_CHOICE" and self.EncounterSceneKey ~= sceneKey then
+			self:StartSquadApproachScene(dto, sceneKey)
+			return
+		end
+		if mode == "APPROACH_CHOICE" and self.EncounterSceneReady ~= true then
+			return
+		end
+		_ManualExplorationMapPresenterLogic:ApplyEncounter(dto, self.EncounterRoot, self.EncounterTitle, self.EncounterBody)
+		self.EncounterRetreatButton.Enable = dto.encounter.retreatAvailable == true
 		self:SetNodeButtonsEnabled(false)
 		log("DE-MANUAL ENCOUNTER_PRESENTED other=" .. tostring(dto.encounter.otherPartyId)
-			.. " source=" .. tostring(dto.encounter.otherSourceKind))
+			.. " source=" .. tostring(dto.encounter.otherSourceKind) .. " mode=" .. mode)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void StartSquadApproachScene(table dto, string sceneKey)
+		self.EncounterSceneKey = sceneKey
+		self.EncounterSceneReady = false
+		self.EncounterSceneElapsed = 0
+		self.EncounterRoot.Enable = false
+		local mapWindow = self:GetMapWindow()
+		if isvalid(mapWindow) then
+			mapWindow.Enable = false
+		end
+		self.ActivityRoot.Enable = true
+		self.EventRoot.Enable = false
+		self.MiniGamePopup.Enable = false
+		self.TrapNotice.Enable = false
+		self.Ore1.Enable = false
+		self.Ore2.Enable = false
+		self.Ore3.Enable = false
+		self.SealedChest.Enable = false
+		self.EncounterSlash.Enable = false
+		self.ActivityTitle.Text = "미지의 탐험대와 조우"
+		self.ActivityLog.Text = "양측 탐험대가 서로를 경계하며 접근합니다."
+		local allies = { self.GatherGuardian, self.GatherScout, self.GatherMage }
+		local rivals = { self.EncounterRival1, self.EncounterRival2, self.EncounterRival3 }
+		local allyStart = { -900, -1040, -1180 }
+		local allyTarget = { -330, -470, -610 }
+		local rivalStart = { 900, 1040, 1180 }
+		local rivalTarget = { 330, 470, 610 }
+		for index, actor in ipairs(allies) do
+			actor.Enable = true
+			actor.UITransformComponent.anchoredPosition = Vector2(allyStart[index], -120 + (index - 2) * 70)
+			actor.AvatarGUIRendererComponent.FlipX = false
+			self:PlayAvatarAction(actor, "walk1", "walk1", SpriteAnimClipPlayType.Loop,
+				_ManualExplorationPresentationCatalogLogic:GetSharedWalkPlayRate())
+		end
+		local appearances = {}
+		for index, actor in ipairs(rivals) do
+			actor.Enable = true
+			actor.UITransformComponent.anchoredPosition = Vector2(rivalStart[index], -120 + (index - 2) * 70)
+			actor.AvatarGUIRendererComponent.FlipX = true
+			appearances[index] = (dto.encounter.memberAppearances or {})[index] or dto.appearance
+			self:PlayAvatarAction(actor, "walk1", "walk1", SpriteAnimClipPlayType.Loop,
+				_ManualExplorationPresentationCatalogLogic:GetSharedWalkPlayRate())
+		end
+		_AvatarAppearanceUILogic:PreloadAppearances(appearances, function()
+			for index, actor in ipairs(rivals) do
+				_AvatarAppearanceUILogic:Apply(actor, appearances[index])
+			end
+		end)
+		if self.EncounterSceneTimerId > 0 then
+			_TimerService:ClearTimer(self.EncounterSceneTimerId)
+		end
+		local previous = _UtilLogic.ElapsedSeconds
+		self.EncounterSceneTimerId = _TimerService:SetTimerRepeat(function()
+			local now = _UtilLogic.ElapsedSeconds
+			self.EncounterSceneElapsed += now - previous
+			previous = now
+			local progress = math.min(1, self.EncounterSceneElapsed / 1.8)
+			for index, actor in ipairs(allies) do
+				actor.UITransformComponent.anchoredPosition = Vector2(
+					allyStart[index] + (allyTarget[index] - allyStart[index]) * progress,
+					-120 + (index - 2) * 70)
+			end
+			for index, actor in ipairs(rivals) do
+				actor.UITransformComponent.anchoredPosition = Vector2(
+					rivalStart[index] + (rivalTarget[index] - rivalStart[index]) * progress,
+					-120 + (index - 2) * 70)
+			end
+			if progress >= 1 then
+				_TimerService:ClearTimer(self.EncounterSceneTimerId)
+				self.EncounterSceneTimerId = 0
+				for _, actor in ipairs(allies) do
+					self:PlayAvatarAction(actor, "stand1", "stand1", SpriteAnimClipPlayType.Loop, 1)
+				end
+				for _, actor in ipairs(rivals) do
+					self:PlayAvatarAction(actor, "stand1", "stand1", SpriteAnimClipPlayType.Loop, 1)
+				end
+				self.EncounterSceneReady = true
+				_ManualExplorationMapPresenterLogic:ApplyEncounter(dto, self.EncounterRoot,
+					self.EncounterTitle, self.EncounterBody)
+				self.EncounterRetreatButton.Enable = dto.encounter.retreatAvailable == true
+				log("DE-GDD10 APPROACH_SCENE_COMPLETE other=" .. tostring(dto.encounter.otherPartyId))
+			end
+		end, _ManualExplorationPresentationCatalogLogic:GetSharedMotionTickSeconds(), 0)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -509,6 +623,15 @@ script ManualExplorationUILogic extends Logic
 			return
 		end
 		self.EncounterRoot.Enable = false
+		if self.ActivityRoot.Enable and self.EncounterSceneKey ~= "" then
+			self.ActivityRoot.Enable = false
+			local mapWindow = self:GetMapWindow()
+			if isvalid(mapWindow) then
+				mapWindow.Enable = true
+			end
+		end
+		self.EncounterSceneKey = ""
+		self.EncounterSceneReady = false
 		self:SendCommand("ENCOUNTER_CHOICE", choice)
 	end
 
