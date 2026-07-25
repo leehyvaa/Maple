@@ -83,8 +83,8 @@ script HeadlessCombatLogic extends Logic
 			activeFloorBp = _CombatRuntimeCatalogLogic:GetInteger("ACTIVE_COOLDOWN_FLOOR_BP"),
 			milliPerWorldUnit = _CombatRuntimeCatalogLogic:GetInteger("MILLI_PER_WORLD_UNIT"),
 			maxCues = self.MaxCues,
-			arenaMin = _CombatRuntimeCatalogLogic:GetInteger("ARENA_MIN_POSITION_MILLI"),
-			arenaMax = _CombatRuntimeCatalogLogic:GetInteger("ARENA_MAX_POSITION_MILLI")
+			arenaMin = _CombatSpatialCatalogLogic:GetInteger("ARENA_MIN_POSITION_MILLI"),
+			arenaMax = _CombatSpatialCatalogLogic:GetInteger("ARENA_MAX_POSITION_MILLI")
 		}
 		_HeadlessCombatActionLogic:SetCombatConstsScratch(combatConsts)
 		local defaultMonsterSpeed = math.max(1,
@@ -138,7 +138,7 @@ script HeadlessCombatLogic extends Logic
 				return
 			end
 			for _, unit in ipairs(units) do
-					if unit.alive and (unit.state == "MOVING" or unit.state == "PATROL") then
+				if unit.alive and (unit.state == "MOVING" or unit.state == "PATROL") then
 					return
 				end
 			end
@@ -373,12 +373,6 @@ script HeadlessCombatLogic extends Logic
 	method void TickShields(table units, table cues, integer tick)
 		-- Performs tick shields within the script's declared authority.
 		_HeadlessCombatEffectLogic:TickShields(units, cues, tick)
-	end
-
-	@ExecSpace("ServerOnly")
-	method table SelectTarget(table units, table source, string rule, table rng)
-		-- Performs select target within the script's declared authority.
-		return _HeadlessCombatUnitTargetLogic:SelectTarget(units, source, rule, rng)
 	end
 
 	@ExecSpace("ServerOnly")

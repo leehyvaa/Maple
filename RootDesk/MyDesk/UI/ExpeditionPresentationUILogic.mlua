@@ -793,107 +793,13 @@ script ExpeditionPresentationUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	@EventSender("LocalPlayer")
 	handler OnNavigationPresentationEvent(UIPresentationEvent event)
-		-- Applies expedition-specific navigation payloads without calling the coordinator.
-		if event.Topic ~= "NAVIGATION" then
-			return
-		end
-		if event.Action == "OPEN_SQUAD_FORMATION" then
-			self:OpenSquadFormation(event.PayloadJson)
-			return
-		end
-		if event.Action == "SHOW_BASE" then
-			self:SetScreen(event.PayloadJson)
-			return
-		end
-		if event.Action == "START_AUTO_BATTLE_REPLAY" then
-			self.ReplayOwner = "AUTO"
-			return
-		end
-		if event.Action == "START_MANUAL_REPLAY" then
-			self.ReplayOwner = "MANUAL"
-			return
-		end
-		if event.Action == "SHOW_MANUAL_SETTLEMENT" then
-			local decodeOk, payload = pcall(function()
-				return _HttpService:JSONDecode(event.PayloadJson or "")
-			end)
-			if not decodeOk or type(payload) ~= "table" then
-				log_error("DE-PRESENTATION MANUAL_SETTLEMENT_PAYLOAD_INVALID")
-				return
-			end
-			_ExpeditionPresentationSupportLogic:SupportApplyManualSettlement(self,
-				payload.runId,
-				payload.version,
-				payload.report)
-		end
+		_ExpeditionCombatSessionOrchestratorLogic:HandleNavigationPresentationEvent(self, event)
 	end
 
 	@ExecSpace("ClientOnly")
 	@EventSender("LocalPlayer")
 	handler OnReplayPresentationEvent(UIPresentationEvent event)
-		-- Routes the two presentation topics through one LocalPlayer subscription.
-		if event.Topic == "REQUEST_RESULT" then
-			local requestEnvelope = _UIPresentationEventBusLogic:DecodePresentationEnvelope(event.Topic,
-				event.Action,
-				event.PayloadJson,
-				"REQUEST_RESULT")
-			self:ApplyExpeditionRequestEnvelope(event.Action, requestEnvelope)
-			return
-		end
-		local payload = _UIPresentationEventBusLogic:DecodePresentationEnvelope(event.Topic,
-			event.Action,
-			event.PayloadJson,
-			"REPLAY")
-		if payload == nil then
-			return
-		end
-		if event.Action == "BEGIN" then
-			self:BeginCombatReplay(payload)
-			return
-		end
-		if event.Action == "MONSTER_FSM_START" then
-			self:BeginMonsterNodeCombatFSM()
-			return
-		end
-		if event.Action == "MONSTER_FSM_COMBAT" then
-			self:BeginMonsterNodeReplayCombat()
-			return
-		end
-		if event.Action == "INTRO" then
-			self:BeginCombatIntro(payload)
-			return
-		end
-		if event.Action == "INTRO_END" then
-			self:EndCombatIntro()
-			return
-		end
-		if event.Action ~= "CUE" then
-			return
-		end
-		local cue = payload
-		local cueType = string.lower(cue.type or "")
-		if cueType == "spawn" then
-			self:ApplySpawnCue(cue)
-		elseif cueType == "move" or cueType == "move_sample" then
-			self:ApplyMoveCue(cue)
-		elseif cueType == "patrol_step" or cueType == "teleport"
-			or cueType == "knockback" or cueType == "forced_move" or cueType == "y_offset" then
-			_ExpeditionReplayCuePresenterLogic:ApplyAuthoritativePositionCue(self:BuildReplayContext(), cue)
-		elseif cueType == "detect" or cueType == "chase_target" then
-			_ExpeditionReplayCuePresenterLogic:ApplyTargetCue(self:BuildReplayContext(), cue)
-		elseif cueType == "taunt" then
-			_ExpeditionReplayCuePresenterLogic:ApplyTauntCue(self:BuildReplayContext(), cue)
-		elseif cueType == "attack" or cueType == "windup" or cueType == "attack_box" then
-			self:ApplyAttackCue(cue)
-		elseif cueType == "projectile" then
-			self:ApplyProjectileCue(cue)
-		elseif cueType == "damage" or cueType == "status_tick" then
-			self:ApplyDamageCue(cue)
-		elseif cueType == "death" then
-			self:ApplyDeathCue(cue)
-		elseif cueType == "end" then
-			self:CompleteCombatReplay(cue.winner or "UNKNOWN", cue.tick or 0)
-		end
+		_ExpeditionCombatSessionOrchestratorLogic:HandleReplayPresentationEvent(self, event)
 	end
 
 end

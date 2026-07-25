@@ -891,3 +891,7 @@ end
 전투 회귀 핀은 실제 `ResolveDamage`, scratch 복사, 런타임 CSV와 게임 내부 픽스처 소스에서
 도출한다. 코드 변경 없이 핀 값만 갱신하거나 근거 로그 없이 승인하지 않는다. scratch 재사용은
 대여 전 전체 키 초기화, 읽는 defender 필드 전수 복사, 호출 중 중첩 대여 금지의 세 조건을 지킨다.
+
+기대 지문은 `tools/msw/fixtures/combat_expected_fingerprints.json`이 소유한다. 전투 결과 변경과
+같은 커밋에서만 갱신하며 `reason`에 변경 근거를 남긴다. 지문과 무관한 변경에서 핀/기대값만
+갱신하면 리뷰에서 반려한다. 실제 Maker 재생 로그의 버전·핀을 확인하지 않은 갱신도 금지한다.

@@ -164,6 +164,13 @@ script HeadlessCombatUnitTargetLogic extends Logic
 				snapshot.currentHpBp or basisPoints)) / basisPoints)
 			local directElementResists = snapshot.elementResistBp or {}
 			local equipmentElementResists = equipment.elementResistBp or {}
+			local basicMagical = (equipment.attackType or "") == "MAGICAL"
+			local basicSkill = _HeadlessCombatLoadoutCatalogLogic:BuildBasicSkill(basicMagical,
+				equipment.attackIntervalMs or _CombatRuntimeCatalogLogic:GetInteger("BASIC_ATTACK_DEFAULT_INTERVAL_MS"))
+			basicSkill.projectile = profile.ranged == true
+			basicSkill.projectileKind = basicMagical and "MAGIC" or "ARROW"
+			basicSkill.projectileSpeedMilliPerTick =
+				_CombatSpatialCatalogLogic:GetInteger("PROJECTILE_DEFAULT_SPEED_PER_TICK")
 			table.insert(units, {
 				id = "C0" .. tostring(index), characterId = snapshot.characterId, team = "PARTY", stableIndex = index,
 				hp = math.max(0, math.min(maxHp, startingHp)), maxHp = maxHp,
@@ -249,8 +256,7 @@ script HeadlessCombatUnitTargetLogic extends Logic
 				skills = skillLoadout.skills, skillSources = skillLoadout.sources, cooldownUntil = {},
 				attackIntervalMs = equipment.attackIntervalMs
 					or _CombatRuntimeCatalogLogic:GetInteger("BASIC_ATTACK_DEFAULT_INTERVAL_MS"),
-				basicSkill = _HeadlessCombatLoadoutCatalogLogic:BuildBasicSkill((equipment.attackType or "") == "MAGICAL",
-					equipment.attackIntervalMs or _CombatRuntimeCatalogLogic:GetInteger("BASIC_ATTACK_DEFAULT_INTERVAL_MS")),
+				basicSkill = basicSkill,
 				appearanceCode = snapshot.appearanceCode,
 				appearance = snapshot.appearance
 					or _AvatarEquipmentAppearanceLogic:BuildWithWeaponTemplate(
@@ -266,11 +272,24 @@ script HeadlessCombatUnitTargetLogic extends Logic
 		end
 		for index, spec in ipairs(encounter.monsters) do
 			local maxHp = spec.maxHp
+			local encounterKind = string.upper(encounter.kind or "NORMAL")
+			local positionMilli = spec.positionMilli
+			if positionMilli == nil and encounterKind == "RIVAL" then
+				positionMilli = _CombatSpatialCatalogLogic:GetInteger("RIVAL_SPAWN_X_"
+					.. tostring(math.min(3, index)))
+			end
+			if positionMilli == nil then
+				local count = #encounter.monsters
+				local centeredOffset = math.floor((2 * index - count - 1)
+					* _CombatSpatialCatalogLogic:GetInteger("MONSTER_SPAWN_SPACING") / 2)
+				positionMilli = _CombatSpatialCatalogLogic:GetInteger("MONSTER_CENTER_X") + centeredOffset
+			end
 			local monsterSkills = spec.skills or { spec.skill }
 			local monsterSkillSources = {}
 			for skillIndex = 1, #monsterSkills do
 				table.insert(monsterSkillSources, "MONSTER")
 			end
+			local monsterBasicSkill = _HeadlessCombatLoadoutCatalogLogic:BuildMonsterBasicSkill(spec)
 			table.insert(units, {
 				id = spec.id,
 					monsterId = spec.monsterId or spec.id,
@@ -289,8 +308,8 @@ script HeadlessCombatUnitTargetLogic extends Logic
 				attackElement = spec.attackElement or "",
 				elementShareBp = spec.elementShareBp or 0,
 					modifiers = spec.modifiers or {},
-				positionMilli = _CombatSpatialCatalogLogic:GetInteger("MONSTER_CENTER_X")
-					+ (index - 1) * _CombatSpatialCatalogLogic:GetInteger("MONSTER_SPAWN_SPACING"),
+				positionMilli = positionMilli,
+				encounterKind = encounterKind,
 				dungeonTheme = encounter.themeId or "",
 				speedPerTick = spec.speedPerTick or _CombatRuntimeCatalogLogic:GetInteger("MONSTER_DEFAULT_SPEED"),
 					rangeMilli = spec.rangeMilli or _CombatRuntimeCatalogLogic:GetInteger("MONSTER_DEFAULT_RANGE_MILLI"),
@@ -309,7 +328,7 @@ script HeadlessCombatUnitTargetLogic extends Logic
 				skill = spec.skill, skills = monsterSkills, skillSources = monsterSkillSources, cooldownUntil = {},
 				attackIntervalMs = spec.attackIntervalMs
 					or _CombatRuntimeCatalogLogic:GetInteger("BASIC_ATTACK_DEFAULT_INTERVAL_MS"),
-				basicSkill = _HeadlessCombatLoadoutCatalogLogic:BuildMonsterBasicSkill(spec), boss = spec.boss == true,
+				basicSkill = monsterBasicSkill, boss = spec.boss == true,
 				appearanceCode = spec.appearanceCode, appearance = spec.appearance
 			})
 		end
@@ -406,6 +425,52 @@ script HeadlessCombatUnitTargetLogic extends Logic
 			chosen = best
 		end
 		return chosen
+	end
+
+	@ExecSpace("ServerOnly")
+	method table PickByRule(table candidates, table source, string rule, table rng, integer maxTargets, integer tick)
+		-- Applies an active-skill selector only after the authoritative x-axis box produced candidates.
+		local available = {}
+		for _, candidate in ipairs(candidates or {}) do
+			if candidate.alive then
+				table.insert(available, candidate)
+			end
+		end
+		if #available == 0 then
+			return {}
+		end
+		local normalizedRule = rule or "NEAREST"
+		local limit = math.max(1, maxTargets or 1)
+		if normalizedRule == "RANDOM_STABLE" then
+			table.sort(available, function(a, b) return a.stableIndex < b.stableIndex end)
+			local pickIndex = (_HeadlessCombatResultLogic:NextRandom(rng) % #available) + 1
+			return { available[pickIndex] }
+		end
+		table.sort(available, function(a, b)
+			return self:IsBetterTarget(a, b, source, normalizedRule)
+		end)
+		local locked = nil
+		if (source.aggroLockUntilTick or 0) > tick and (source.aggroLockSourceId or "") ~= "" then
+			for _, candidate in ipairs(available) do
+				if candidate.id == source.aggroLockSourceId then
+					locked = candidate
+					break
+				end
+			end
+		end
+		local result = {}
+		if locked ~= nil then
+			table.insert(result, locked)
+		end
+		for _, candidate in ipairs(available) do
+			if #result >= limit then
+				break
+			end
+			if locked == nil or candidate.id ~= locked.id then
+				table.insert(result, candidate)
+			end
+		end
+		return result
 	end
 
 	@ExecSpace("ServerOnly")

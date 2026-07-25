@@ -20,9 +20,8 @@
 |---|---:|---|
 | `DungeonCatalogLogic.mlua` | 28 | 대부분 그래프/노드 구조 상한·검증 — **유지**. 신규 밸런스 키는 `ExplorationNumericRuleData`로만 추가 |
 | `DungeonCatalogLoaderLogic.mlua` | 18 | CSV 파싱 bound·필수 필드 검증 — **유지** |
-| `ManualExplorationUILogic.mlua` | 13 | UI 레이아웃·타이머 간격 — Presentation Rule CSV 이관 **후보**(우선순위 낮음) |
-| `MonsterNodeCombatFSMLogic.mlua` | 12 | `MONSTER_FSM_UPDATE_SECONDS` 등 — **이관 완료** (`ExpeditionPresentationRuleData`) |
-| `ManualExplorationMapViewPolicyLogic.mlua` | 9 | 맵 뷰 정책 — Rule CSV 연동 **후보** |
+| `ManualExplorationUILogic.mlua` | 0 | UI 타이머를 `ManualPresentationRuleData`/`UIPresentationRuleData`로 **이관 완료** |
+| `ManualExplorationMapViewPolicyLogic.mlua` | 0 | 지도 표시 폭·해시·레이아웃을 전용 Rule Catalog로 **이관 완료** |
 | 기타 40+ 파일 | ≤5 each | 대부분 validation/algorithm — **유지** |
 
 ## 신규 CSV 이관 기준 (향후)
@@ -43,4 +42,7 @@
 <!-- MAPLE_FLAT_COMBAT_V4 -->
 ## 2026-07-26 이관
 
-`ManualExplorationUILogic` 13개와 `ManualExplorationMapViewPolicyLogic` 9개 표시 튜닝 후보는 각각 `ManualPresentationRuleData`와 지도 표시 정책 데이터의 소유 항목으로 분류했다. 신규 전투 상수는 코드 리터럴이 아니라 `CombatSpatialRuleData`/`WeaponReachRuleData`에서만 관리한다.
+`hardcode_inventory.cjs --name=ManualExplorationUILogic`와
+`--name=ManualExplorationMapViewPolicyLogic` 재검사 결과 `tuningNumberCandidates=0`이다.
+축소된 `MonsterNodeCombatFSMLogic` 항목은 완료 표에서 제거했다. 신규 전투 상수는 코드
+리터럴이 아니라 `CombatSpatialRuleData`/`WeaponReachRuleData`에서만 관리한다.

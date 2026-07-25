@@ -105,7 +105,7 @@
 | `skill_pathfinder_insight` | `ALL_ALLIES` | `scout, mobility, trap` |
 | `skill_titan_breaker` | `NEAREST_ENEMY` | `physical, guard` |
 | `skill_perfect_pursuit` | `HIGHEST_EVASION_ENEMY` | `physical, precision, mobility` |
-| `skill_arcane_convergence` | `ALL_ENEMIES` | `magic` |
+| `skill_arcane_convergence` | `ALL_IN_BOX_ENEMIES` | `magic` |
 | `skill_unbreakable_oath` | `ALL_ALLIES` | `guard, defense, shield, sustain` |
 | `skill_master_explorer` | `ALL_ALLIES` | `scout, trap, reward` |
 | `skill_miracle_of_fortune` | `ALL_ALLIES` | `magic, heal, fortune, lucky` |
@@ -268,3 +268,19 @@
 | `skill_shadow_attack` | `NEAREST_ENEMY` | `BEHIND_TARGET` 순간이동 후 즉시 재타겟 |
 
 장비 사거리는 `reachMilliOverride → WeaponReachRuleData 타입 표준 → 기존 range 환산` 순서다.
+
+### 공격 박스 내 선택자
+
+| 런타임 규칙 | 박스 후보 처리 |
+|---|---|
+| `NEAREST` | x 거리, `stableIndex` 순 1명 |
+| `LOWEST_HP` | HP 비율 최저 1명 |
+| `HIGHEST_ATTACK` / `HIGHEST_MAX_HP` / `HIGHEST_EVASION` | 해당 값 최고 1명 |
+| `MOST_ACTIVE_SKILLS` | 액티브 스킬 수 최고 1명 |
+| `RANDOM_STABLE` | `stableIndex` 정렬 후보에서 RNG 1회 |
+| `CHAIN_NEAREST` | 박스 내 최초 최근접 뒤 인접 확산, `maxTargets` 상한 |
+| `ALL_IN_BOX_ENEMIES` | 박스 안 전원, 최근접 우선으로 `maxTargets` 상한 |
+
+`ALL_ENEMIES` 명칭은 전장 전체 타격으로 오해되므로 데이터 계약에서 폐기한다. 처형의 일격과
+완전 추적은 물리 무기 reach 이상인 `boxWidth=7`, 마나 봉인은 마법 무기 reach 이상인
+`boxWidth=6`을 사용한다.

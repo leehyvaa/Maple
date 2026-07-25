@@ -89,6 +89,52 @@ for(const file of csv){
     if(rows[index].length!==header.length)failures.push(`CSV_WIDTH:${label}:row=${index+1}:expected=${header.length}:actual=${rows[index].length}`);
   }
 }
+
+// Flat-combat positional selectors are a sunset contract. TrapData is deliberately
+// outside this scan because FRONTMOST_ALLY there describes exploration order, not combat.
+const combatSelectorFiles=[
+  ...mlua.filter(file=>file.includes(`${path.sep}Combat${path.sep}`)),
+  ...csv.filter(file=>["SkillCatalogData.csv","MonsterFullData.csv","CombatEffectData.csv"]
+    .includes(path.basename(file)))
+];
+for(const file of combatSelectorFiles){
+  const text=fs.readFileSync(file,"utf8");
+  const match=text.match(/\b(?:FRONTMOST|BACKMOST|AIRBORNE)(?:_[A-Z]+)?\b/);
+  if(match)failures.push(`COMBAT_POSITIONAL_SELECTOR:${path.relative(root,file)}:${match[0]}`);
+}
+
+// New spatial judgement rows must gain a real source reference. Presentation-only
+// dimensions are intentionally exempt from hit judgement but remain explicit data contracts.
+const spatialFile=csv.find(file=>path.basename(file)==="CombatSpatialRuleData.csv");
+const weaponReachFile=csv.find(file=>path.basename(file)==="WeaponReachRuleData.csv");
+const mluaText=mlua.map(file=>fs.readFileSync(file,"utf8")).join("\n");
+const presentationSpatialKeys=new Set(["BODY_HEIGHT_MILLI","WEAPON_PX_PER_WORLD_UNIT"]);
+if(spatialFile){
+  const rows=csvRows.get(spatialFile)||[];
+  const header=rows[0]||[];
+  const keyIndex=header.indexOf("ruleId");
+  const noteIndex=header.indexOf("note");
+  for(const row of rows.slice(1)){
+    const key=row[keyIndex]||"";
+    const note=row[noteIndex]||"";
+    const presentation=note.startsWith("PRESENTATION:");
+    if(!note.startsWith("JUDGEMENT:")&&!presentation)failures.push(`SPATIAL_RULE_PURPOSE_MISSING:${key}`);
+    if(presentation&&!presentationSpatialKeys.has(key))failures.push(`SPATIAL_PRESENTATION_ALLOWLIST:${key}`);
+    if(!presentation&&!mluaText.includes(`"${key}"`))failures.push(`UNUSED_SPATIAL_RULE_ROW:${key}`);
+  }
+}
+if(weaponReachFile){
+  const rows=csvRows.get(weaponReachFile)||[];
+  const header=rows[0]||[];
+  const keyIndex=header.indexOf("weaponType");
+  for(const row of rows.slice(1)){
+    const weaponType=row[keyIndex]||"";
+    if(weaponType!==""&&!mluaText.includes(`"${weaponType}"`)){
+      failures.push(`UNUSED_SPATIAL_RULE_ROW:WeaponReachRuleData:${weaponType}`);
+    }
+  }
+}
+
 const bridgeFile=mlua.find(file=>path.basename(file)==="GameRequestBridgeComponent.mlua");
 // Bridge RPC surface moved to GameRequestBridge*Logic @ExecSpace("Server") entry points.
 const bridgeLogicFiles=mlua.filter(file=>/GameRequestBridge\w+Logic\.mlua$/.test(path.basename(file)));

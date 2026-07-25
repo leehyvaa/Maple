@@ -93,10 +93,12 @@ console.log(JSON.stringify({
     .map(({ name, role, file, incoming, outgoing }) => ({ name, role, file, incoming, outgoing })),
   zeroStaticIncoming: rows.filter((row) => row.incoming === 0
       && !/Event$/.test(row.name)
-      && row.name !== "PlayerBootstrapLogic")
+      && row.name !== "PlayerBootstrapLogic"
+      && row.name !== "CombatDeterminismFixtureLogic")
     .map(({ name, role, file, outgoing }) => ({ name, role, file, outgoing })),
   expectedZeroIncoming: rows.filter((row) => row.incoming === 0
-      && (/Event$/.test(row.name) || row.name === "PlayerBootstrapLogic"))
+      && (/Event$/.test(row.name) || row.name === "PlayerBootstrapLogic"
+        || row.name === "CombatDeterminismFixtureLogic"))
     .map(({ name, role, file }) => ({ name, role, file })),
   classes: compact
     ? (roleFilter || nameFilter ? selectedRows.map(({ dependencies, ...row }) => row) : [])

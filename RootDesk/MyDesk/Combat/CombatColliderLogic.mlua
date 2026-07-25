@@ -50,7 +50,7 @@ script CombatColliderLogic extends Logic
 	method string ResolveHitType(table skill)
 		local params = skill ~= nil and (skill.targetParams or {}) or {}
 		if params.hitType == "AREA" or params.area_selector ~= nil
-			or (skill ~= nil and (skill.targetRule == "ALL_ENEMIES" or skill.targetRule == "ALL_ALLIES")) then
+			or (skill ~= nil and (skill.targetRule == "ALL_IN_BOX_ENEMIES" or skill.targetRule == "ALL_ALLIES")) then
 			return "AREA"
 		end
 		return "SINGLE"
@@ -65,33 +65,60 @@ script CombatColliderLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method table CollectCandidatesInInterval(table units, table source, table interval, string desiredTeam)
+		local candidates = {}
+		for _, candidate in ipairs(units) do
+			if candidate.alive and candidate.team == desiredTeam
+				and self:Intersects(interval, self:BodyInterval(candidate)) then
+				table.insert(candidates, candidate)
+			end
+		end
+		return candidates
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ProjectileInterval(table source, table projectile)
+		local sourceWidth = math.max(1, projectile.sourceBodyWidthMilli or source.bodyWidthMilli
+			or _CombatSpatialCatalogLogic:GetInteger("BODY_WIDTH_MILLI"))
+		local size = math.max(1, math.floor(sourceWidth
+			* _CombatSpatialCatalogLogic:GetInteger("PROJECTILE_SIZE_BP")
+			/ _CombatRuntimeCatalogLogic:GetInteger("BASIS_POINTS")))
+		local center = projectile.landingPositionMilli or projectile.positionMilli or source.positionMilli
+		local half = math.floor(size / 2)
+		return { minX = center - half, maxX = center + (size - half), sizeMilli = size }
+	end
+
+	@ExecSpace("ServerOnly")
 	method table CollectHitTargets(table units, table source, table primaryTarget, table skill)
+		-- Compatibility surface for legacy callers; selector-aware combat uses CollectSkillHitTargets.
+		return self:CollectSkillHitTargets(units, source, primaryTarget, skill,
+			{ state = 1, drawIndex = 0 }, 0)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table CollectSkillHitTargets(table units, table source, table primaryTarget, table skill, table rng, integer tick)
 		local desiredTeam = source.team == "PARTY" and "MONSTER" or "PARTY"
 		if skill ~= nil and skill.targetRule == "ALL_ALLIES" then
 			desiredTeam = source.team
 		end
 		local attackBox = self:AttackInterval(source, primaryTarget, skill)
-		local candidates = {}
-		for _, candidate in ipairs(units) do
-			if candidate.alive and candidate.team == desiredTeam
-				and self:Intersects(attackBox, self:BodyInterval(candidate)) then
-				table.insert(candidates, candidate)
-			end
-		end
-		table.sort(candidates, function(a, b)
-			local aDistance = math.abs(a.positionMilli - source.positionMilli)
-			local bDistance = math.abs(b.positionMilli - source.positionMilli)
-			if aDistance ~= bDistance then
-				return aDistance < bDistance
-			end
-			return a.stableIndex < b.stableIndex
-		end)
-		local result = {}
+		local candidates = self:CollectCandidatesInInterval(units, source, attackBox, desiredTeam)
 		local limit = self:ResolveHitType(skill) == "SINGLE" and 1 or self:ResolveMaxTargets(skill)
-		for index = 1, math.min(limit, #candidates) do
-			table.insert(result, candidates[index])
-		end
-		return result
+		return _HeadlessCombatUnitTargetLogic:PickByRule(candidates, source,
+			skill ~= nil and (skill.targetRule or "NEAREST") or "NEAREST", rng, limit, tick)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table CollectProjectileHitTargets(table units, table source, table projectile, table skill, table rng, integer tick)
+		local desiredTeam = source.team == "PARTY" and "MONSTER" or "PARTY"
+		local interval = self:ProjectileInterval(source, projectile)
+		local candidates = self:CollectCandidatesInInterval(units, source, interval, desiredTeam)
+		local limit = self:ResolveHitType(skill) == "SINGLE" and 1 or self:ResolveMaxTargets(skill)
+		return {
+			interval = interval,
+			targets = _HeadlessCombatUnitTargetLogic:PickByRule(candidates, source,
+				skill ~= nil and (skill.targetRule or "NEAREST") or "NEAREST", rng, limit, tick)
+		}
 	end
 
 end

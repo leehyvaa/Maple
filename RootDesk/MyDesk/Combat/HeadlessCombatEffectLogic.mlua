@@ -301,8 +301,8 @@ script HeadlessCombatEffectLogic extends Logic
 			if target.alive and target.hp > 0 and target.team == "MONSTER" and remaining > 0
 				and (target.knockbackMilli or 0) > 0 then
 				local direction = target.positionMilli >= source.positionMilli and 1 or -1
-				local arenaMin = _CombatRuntimeCatalogLogic:GetInteger("ARENA_MIN_POSITION_MILLI")
-				local arenaMax = _CombatRuntimeCatalogLogic:GetInteger("ARENA_MAX_POSITION_MILLI")
+				local arenaMin = _CombatSpatialCatalogLogic:GetInteger("ARENA_MIN_POSITION_MILLI")
+				local arenaMax = _CombatSpatialCatalogLogic:GetInteger("ARENA_MAX_POSITION_MILLI")
 				target.positionMilli = math.max(arenaMin, math.min(arenaMax,
 					target.positionMilli + direction * target.knockbackMilli))
 				_HeadlessCombatResultLogic:PushCue(cues, { type = "KNOCKBACK", tick = tick,
@@ -351,8 +351,8 @@ script HeadlessCombatEffectLogic extends Logic
 			elseif effect.positionMilli ~= nil then
 				nextPosition = effect.positionMilli
 			end
-			nextPosition = math.max(_CombatRuntimeCatalogLogic:GetInteger("ARENA_MIN_POSITION_MILLI"),
-				math.min(_CombatRuntimeCatalogLogic:GetInteger("ARENA_MAX_POSITION_MILLI"), nextPosition))
+			nextPosition = math.max(_CombatSpatialCatalogLogic:GetInteger("ARENA_MIN_POSITION_MILLI"),
+				math.min(_CombatSpatialCatalogLogic:GetInteger("ARENA_MAX_POSITION_MILLI"), nextPosition))
 			source.positionMilli = nextPosition
 			source.decisionTargetId = ""
 			source.nextDecisionTick = tick
@@ -497,9 +497,17 @@ script HeadlessCombatEffectLogic extends Logic
 		elseif effect.kind == "SPAWN_PROJECTILE" then
 			if #projectiles < _CombatRuntimeCatalogLogic:GetInteger("MAX_PROJECTILES") then
 				local distance = math.abs(target.positionMilli - source.positionMilli)
-				local flightTicks = math.max(1, math.ceil(distance / effect.speedMilliPerTick))
+				local speed = math.max(1, math.floor(effect.speedMilliPerTick
+					or _CombatSpatialCatalogLogic:GetInteger("PROJECTILE_DEFAULT_SPEED_PER_TICK")))
+				local flightTicks = math.max(1, math.floor((distance + speed - 1) / speed))
 				table.insert(projectiles, { sourceId = source.id, targetId = target.id,
-					landingTick = tick + flightTicks, impact = effect.impact, skill = source.resolvingSkill })
+					launchPositionMilli = source.positionMilli,
+					landingPositionMilli = target.positionMilli,
+					sourceBodyWidthMilli = source.bodyWidthMilli,
+					projectileKind = effect.projectileKind,
+					landingTick = tick + flightTicks,
+					impact = effect.impact,
+					skill = source.resolvingSkill })
 				_HeadlessCombatResultLogic:PushCue(cues,
 					{ type = "PROJECTILE",
 					tick = tick,
@@ -509,8 +517,8 @@ script HeadlessCombatEffectLogic extends Logic
 					flightTicks = flightTicks })
 			end
 		elseif effect.kind == "MOVE" then
-			source.positionMilli = math.max(_CombatRuntimeCatalogLogic:GetInteger("ARENA_MIN_POSITION_MILLI"),
-				math.min(_CombatRuntimeCatalogLogic:GetInteger("ARENA_MAX_POSITION_MILLI"),
+			source.positionMilli = math.max(_CombatSpatialCatalogLogic:GetInteger("ARENA_MIN_POSITION_MILLI"),
+				math.min(_CombatSpatialCatalogLogic:GetInteger("ARENA_MAX_POSITION_MILLI"),
 					source.positionMilli + effect.distanceMilli))
 			_HeadlessCombatResultLogic:PushCue(cues,
 				{ type = "FORCED_MOVE",
@@ -524,10 +532,16 @@ script HeadlessCombatEffectLogic extends Logic
 		elseif effect.kind == "CHAIN" then
 			local visited = {}
 			local chainTarget = target
+			local chainCount = 0
+			local chainLimit = _CombatColliderLogic:ResolveMaxTargets(source.resolvingSkill)
 			for _, child in ipairs(effect.effects or {}) do
 				if chainTarget == nil then
 					break
 				end
+				if chainCount >= chainLimit then
+					break
+				end
+				chainCount += 1
 				visited[chainTarget.id] = true
 				self:ApplyEffect(source, chainTarget, child, units, projectiles, cues, tick, rng, coverage, depth + 1)
 				local nextTarget = nil
@@ -571,11 +585,28 @@ script HeadlessCombatEffectLogic extends Logic
 			local projectile = projectiles[index]
 			if projectile.landingTick <= tick then
 				local source = _HeadlessCombatUnitTargetLogic:GetUnitById(units, projectile.sourceId)
-				local target = _HeadlessCombatUnitTargetLogic:GetUnitById(units, projectile.targetId)
-				if source ~= nil and target ~= nil and target.alive then
+				if source ~= nil then
 					local previousSkill = source.resolvingSkill
 					source.resolvingSkill = projectile.skill or previousSkill
-					self:ApplyEffect(source, target, projectile.impact, units, projectiles, cues, tick, rng, coverage, 1)
+					local hitResult = _CombatColliderLogic:CollectProjectileHitTargets(
+						units, source, projectile, source.resolvingSkill, rng, tick)
+					local targetIds = {}
+					for _, hitTarget in ipairs(hitResult.targets) do
+						table.insert(targetIds, hitTarget.id)
+						self:ApplyEffect(source, hitTarget, projectile.impact,
+							units, projectiles, cues, tick, rng, coverage, 1)
+					end
+					_HeadlessCombatResultLogic:PushCue(cues, {
+						type = "PROJECTILE_IMPACT",
+						tick = tick,
+						sourceId = source.id,
+						originalTargetId = projectile.targetId,
+						projectileKind = projectile.projectileKind,
+						targetIds = targetIds,
+						hitCount = #targetIds,
+						minX = hitResult.interval.minX,
+						maxX = hitResult.interval.maxX
+					})
 					source.resolvingSkill = previousSkill
 				end
 				table.remove(projectiles, index)

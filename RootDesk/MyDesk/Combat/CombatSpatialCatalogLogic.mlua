@@ -52,9 +52,12 @@ script CombatSpatialCatalogLogic extends Logic
 			local value = tonumber(spatial:GetCell(row, "value"))
 			local minimum = tonumber(spatial:GetCell(row, "minValue"))
 			local maximum = tonumber(spatial:GetCell(row, "maxValue"))
+			local note = spatial:GetCell(row, "note") or ""
 			if id == "" or value == nil or value ~= math.floor(value)
 				or minimum == nil or maximum == nil or value < minimum or value > maximum
-				or rules[id] ~= nil then
+				or rules[id] ~= nil
+				or (string.match(note, "^JUDGEMENT:") == nil
+					and string.match(note, "^PRESENTATION:") == nil) then
 				return false
 			end
 			rules[id] = math.floor(value)
@@ -80,7 +83,39 @@ script CombatSpatialCatalogLogic extends Logic
 				attackClass = attackClass
 			}
 		end
-		if rules.DEFAULT_MAX_TARGETS == nil or rules.BODY_WIDTH_MILLI == nil
+		local requiredRules = {
+			"ARENA_MIN_POSITION_MILLI", "ARENA_MAX_POSITION_MILLI",
+			"PARTY_SPAWN_X_1", "PARTY_SPAWN_X_2", "PARTY_SPAWN_X_3",
+			"RIVAL_SPAWN_X_1", "RIVAL_SPAWN_X_2", "RIVAL_SPAWN_X_3",
+			"MONSTER_CENTER_X", "MONSTER_SPAWN_SPACING",
+			"PATROL_TURN_MARGIN", "PATROL_SPEED_PER_TICK", "DETECTION_RANGE_MILLI",
+			"BODY_WIDTH_MILLI", "BODY_HEIGHT_MILLI", "PROJECTILE_SIZE_BP",
+			"PROJECTILE_DEFAULT_SPEED_PER_TICK",
+			"DEFAULT_MAX_TARGETS", "HIT_IFRAME_TICKS", "KNOCKBACK_MILLI",
+			"WEAPON_PX_PER_WORLD_UNIT"
+		}
+		for _, ruleId in ipairs(requiredRules) do
+			if rules[ruleId] == nil then
+				return false
+			end
+		end
+		local arenaMin = rules.ARENA_MIN_POSITION_MILLI
+		local arenaMax = rules.ARENA_MAX_POSITION_MILLI
+		local margin = rules.PATROL_TURN_MARGIN
+		local partySpawns = { rules.PARTY_SPAWN_X_1, rules.PARTY_SPAWN_X_2, rules.PARTY_SPAWN_X_3 }
+		local rivalSpawns = { rules.RIVAL_SPAWN_X_1, rules.RIVAL_SPAWN_X_2, rules.RIVAL_SPAWN_X_3 }
+		local closestMonsterSpawn = rules.MONSTER_CENTER_X - rules.MONSTER_SPAWN_SPACING
+		if arenaMin >= arenaMax or margin * 2 >= arenaMax - arenaMin then
+			return false
+		end
+		for index = 1, 3 do
+			if partySpawns[index] < arenaMin + margin
+				or rivalSpawns[index] > arenaMax - margin
+				or partySpawns[index] ~= -rivalSpawns[index] then
+				return false
+			end
+		end
+		if math.abs(closestMonsterSpawn - rules.PARTY_SPAWN_X_3) <= rules.DETECTION_RANGE_MILLI
 			or weaponRules.DEFAULT_MELEE == nil or weaponRules.DEFAULT_RANGED == nil then
 			return false
 		end

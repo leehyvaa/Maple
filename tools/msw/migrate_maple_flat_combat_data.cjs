@@ -81,7 +81,7 @@ for (const row of skills.rows) {
     const params = jsonCell(row.targetParamsJson, {});
     const tags = jsonCell(row.tagsJson, []);
     const requirements = jsonCell(row.requirementsJson, {});
-    const isArea = row.targetSelector === "ALL_ENEMIES";
+    const isArea = row.targetSelector === "ALL_IN_BOX_ENEMIES";
     const isRanged = tags.includes("magic") || tags.includes("scout") || Number(requirements.weapon_range_min || 0) >= 3;
     params.hitType = isArea ? "AREA" : "SINGLE";
     params.boxWidth = params.boxWidth || (isRanged ? 6 : 1.5);
@@ -138,7 +138,7 @@ for (const row of monsters.rows) {
   const patterns = jsonCell(row.patternsJson, []);
   for (const pattern of patterns) {
     pattern.selector = nearestSelector(pattern.selector);
-    pattern.hit_type = pattern.selector === "ALL_ENEMIES" ? "AREA" : "SINGLE";
+    pattern.hit_type = pattern.selector === "ALL_IN_BOX_ENEMIES" ? "AREA" : "SINGLE";
     pattern.box_width = pattern.box_width || (pattern.hit_type === "AREA" ? 6 : 1.5);
     pattern.box_height = pattern.box_height || 1.2;
     pattern.max_targets = pattern.max_targets || (pattern.hit_type === "AREA" ? 6 : 1);

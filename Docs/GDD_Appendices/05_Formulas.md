@@ -603,3 +603,10 @@ y 좌표·`boxHeight`·`bodyHeight`는 연출/데이터 호환용이며 명중 �
 원거리 기본공격의 투사체 정사각형 한 변은 `bodyWidth * PROJECTILE_SIZE_BP / 10000`이다.
 성공한 피격 뒤 `HIT_IFRAME_TICKS` 동안 재피격을 막고, 살아 있는 몬스터는
 `KNOCKBACK_MILLI`만큼 공격자 반대 방향으로 밀되 무대 경계에서 clamp한다.
+
+### 원거리 착탄
+
+무기 `reachMilli`는 공격 시작 가능 거리일 뿐 타격 박스 폭이 아니다. 투사체는 발사 시점의
+대상 x를 착탄 좌표로 저장하고 정수식 `ceil(distance / speed)`로 비행 틱을 정한다. 착탄 시
+`[landingX - size/2, landingX + size/2]`와 적 몸통 구간을 다시 겹침 검사한다. 원래 대상이
+죽었더라도 박스에 다른 적이 있으면 스킬 규칙으로 맞히며, 후보가 없으면 빗나간다.

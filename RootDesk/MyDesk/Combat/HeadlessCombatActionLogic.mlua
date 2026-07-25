@@ -25,8 +25,8 @@ script HeadlessCombatActionLogic extends Logic
 		local milliPerWorldUnit = combatConsts.milliPerWorldUnit
 			or _CombatRuntimeCatalogLogic:GetInteger("MILLI_PER_WORLD_UNIT")
 		local maxCues = combatConsts.maxCues or _CombatRuntimeCatalogLogic:GetInteger("MAX_CUES")
-		local arenaMin = combatConsts.arenaMin or _CombatRuntimeCatalogLogic:GetInteger("ARENA_MIN_POSITION_MILLI")
-		local arenaMax = combatConsts.arenaMax or _CombatRuntimeCatalogLogic:GetInteger("ARENA_MAX_POSITION_MILLI")
+		local arenaMin = combatConsts.arenaMin or _CombatSpatialCatalogLogic:GetInteger("ARENA_MIN_POSITION_MILLI")
+		local arenaMax = combatConsts.arenaMax or _CombatSpatialCatalogLogic:GetInteger("ARENA_MAX_POSITION_MILLI")
 		local movementChanged = false
 		local function pushCue(cue)
 			if #cues < maxCues - 1 or cue.type == "END" then
@@ -234,10 +234,28 @@ script HeadlessCombatActionLogic extends Logic
 								end
 							end
 						else
-							local hitTargets = _CombatColliderLogic:CollectHitTargets(units, unit, target, pendingSkill)
-							for _, hitTarget in ipairs(hitTargets) do
-								_HeadlessCombatEffectLogic:ApplyEffect(unit, hitTarget, pendingSkill.effect,
+							local isProjectile = pendingSkill.projectile == true
+								or (pendingSkill.effect ~= nil and pendingSkill.effect.kind == "SPAWN_PROJECTILE")
+							if isProjectile then
+								local launchEffect = pendingSkill.effect
+								if launchEffect.kind ~= "SPAWN_PROJECTILE" then
+									launchEffect = {
+										kind = "SPAWN_PROJECTILE",
+										projectileKind = pendingSkill.projectileKind or "ARROW",
+										speedMilliPerTick = pendingSkill.projectileSpeedMilliPerTick
+											or _CombatSpatialCatalogLogic:GetInteger("PROJECTILE_DEFAULT_SPEED_PER_TICK"),
+										impact = pendingSkill.effect
+									}
+								end
+								_HeadlessCombatEffectLogic:ApplyEffect(unit, target, launchEffect,
 									units, projectiles, cues, tick, rng, coverage, 1)
+							else
+								local hitTargets = _CombatColliderLogic:CollectSkillHitTargets(
+									units, unit, target, pendingSkill, rng, tick)
+								for _, hitTarget in ipairs(hitTargets) do
+									_HeadlessCombatEffectLogic:ApplyEffect(unit, hitTarget, pendingSkill.effect,
+										units, projectiles, cues, tick, rng, coverage, 1)
+								end
 							end
 						end
 					end

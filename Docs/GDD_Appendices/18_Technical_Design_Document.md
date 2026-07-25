@@ -1837,5 +1837,8 @@ SpawnByModelId parent는 nil이 아니다.
 | `MonsterNodeCombatFSMLogic` | 호환 facade. 로컬 판단 없이 cue 재생 경계만 유지 |
 
 `CombatDeterminismFixtureLogic.RunDiagnostics`는 Maker 서버에서 생산 코드를 같은 시드로 두 번
-실행해 네 시나리오 지문을 비교한다. 외부 게이트는 mLua/CSV 필드 계약을 파싱하며,
-`--runtime-log`가 주어지면 실제 Maker 지문까지 자동 대조한다.
+실행해 일반 속성, 임시 피해감소, 보스, 다수 난전, 라이벌의 5개 시나리오 지문을 비교한다.
+로그에는 `SIM_RULE_VERSION`과 정규화된 전투 mLua/CSV `sourcePin`을 함께 남긴다.
+`combat_regression.cjs`는 현재 소스, 런타임 로그, 기대 지문 JSON의 버전·핀·시나리오 집합을
+1:1 대조하며 하나라도 오래됐으면 `RUNTIME_LOG_STALE`, 결과가 다르면
+`FINGERPRINT_MISMATCH`로 실패한다.

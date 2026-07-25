@@ -309,6 +309,12 @@ script ExpeditionReplayMotionPresenterLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void ClearUnitMotionTimer(table context, string unitId)
 		-- Cancels the pending idle transition for one unit.
+		if context == nil or unitId == nil or unitId == "" then
+			return
+		end
+		if context.unitMotionTimerIds == nil then
+			context.unitMotionTimerIds = {}
+		end
 		local timerId = context.unitMotionTimerIds[unitId]
 		if timerId ~= nil and timerId > 0 then
 			_TimerService:ClearTimer(timerId)

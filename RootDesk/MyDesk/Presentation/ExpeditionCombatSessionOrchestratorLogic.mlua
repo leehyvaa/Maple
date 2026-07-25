@@ -134,4 +134,90 @@ script ExpeditionCombatSessionOrchestratorLogic extends Logic
 		self:SchedulePostCombatTransition(facade)
 	end
 
+	@ExecSpace("ClientOnly")
+	method void HandleNavigationPresentationEvent(any facade, UIPresentationEvent event)
+		if event.Topic ~= "NAVIGATION" then
+			return
+		end
+		if event.Action == "OPEN_SQUAD_FORMATION" then
+			facade:OpenSquadFormation(event.PayloadJson)
+		elseif event.Action == "SHOW_BASE" then
+			facade:SetScreen(event.PayloadJson)
+		elseif event.Action == "START_AUTO_BATTLE_REPLAY" then
+			facade.ReplayOwner = "AUTO"
+		elseif event.Action == "START_MANUAL_REPLAY" then
+			facade.ReplayOwner = "MANUAL"
+		elseif event.Action == "SHOW_MANUAL_SETTLEMENT" then
+			local decodeOk, payload = pcall(function()
+				return _HttpService:JSONDecode(event.PayloadJson or "")
+			end)
+			if not decodeOk or type(payload) ~= "table" then
+				log_error("DE-PRESENTATION MANUAL_SETTLEMENT_PAYLOAD_INVALID")
+				return
+			end
+			_ExpeditionPresentationSupportLogic:SupportApplyManualSettlement(facade,
+				payload.runId, payload.version, payload.report)
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void HandleReplayPresentationEvent(any facade, UIPresentationEvent event)
+		if event.Topic == "REQUEST_RESULT" then
+			local requestEnvelope = _UIPresentationEventBusLogic:DecodePresentationEnvelope(event.Topic,
+				event.Action, event.PayloadJson, "REQUEST_RESULT")
+			facade:ApplyExpeditionRequestEnvelope(event.Action, requestEnvelope)
+			return
+		end
+		local payload = _UIPresentationEventBusLogic:DecodePresentationEnvelope(event.Topic,
+			event.Action, event.PayloadJson, "REPLAY")
+		if payload == nil then
+			return
+		end
+		if event.Action == "BEGIN" then
+			facade:BeginCombatReplay(payload)
+		elseif event.Action == "MONSTER_FSM_START" then
+			facade:BeginMonsterNodeCombatFSM()
+		elseif event.Action == "MONSTER_FSM_COMBAT" then
+			facade:BeginMonsterNodeReplayCombat()
+		elseif event.Action == "INTRO" then
+			facade:BeginCombatIntro(payload)
+		elseif event.Action == "INTRO_END" then
+			facade:EndCombatIntro()
+		elseif event.Action == "CUE" then
+			self:RouteReplayCue(facade, payload)
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RouteReplayCue(any facade, table cue)
+		local cueType = string.lower(cue.type or "")
+		if cueType == "spawn" then
+			facade:ApplySpawnCue(cue)
+		elseif cueType == "move" or cueType == "move_sample" then
+			facade:ApplyMoveCue(cue)
+		elseif cueType == "patrol_step" or cueType == "teleport"
+			or cueType == "knockback" or cueType == "forced_move" or cueType == "y_offset" then
+			_ExpeditionReplayCuePresenterLogic:ApplyAuthoritativePositionCue(facade:BuildReplayContext(), cue)
+		elseif cueType == "detect" or cueType == "chase_target" then
+			_ExpeditionReplayCuePresenterLogic:ApplyTargetCue(facade:BuildReplayContext(), cue)
+		elseif cueType == "taunt" then
+			_ExpeditionReplayCuePresenterLogic:ApplyTauntCue(facade:BuildReplayContext(), cue)
+		elseif cueType == "attack" or cueType == "windup" then
+			facade:ApplyAttackCue(cue)
+		elseif cueType == "attack_box" then
+			-- Authoritative hit-box evidence has no client-owned target selection or motion.
+			return
+		elseif cueType == "projectile" then
+			facade:ApplyProjectileCue(cue)
+		elseif cueType == "projectile_impact" then
+			_ExpeditionReplayCuePresenterLogic:ApplyProjectileImpactCue(facade:BuildReplayContext(), cue)
+		elseif cueType == "damage" or cueType == "status_tick" then
+			facade:ApplyDamageCue(cue)
+		elseif cueType == "death" then
+			facade:ApplyDeathCue(cue)
+		elseif cueType == "end" then
+			facade:CompleteCombatReplay(cue.winner or "UNKNOWN", cue.tick or 0)
+		end
+	end
+
 end

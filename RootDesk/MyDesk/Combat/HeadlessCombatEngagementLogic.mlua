@@ -58,11 +58,15 @@ script HeadlessCombatEngagementLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method boolean IsEnemyRule(string rule)
+		-- This method classifies movement intent only. Enemy pursuit always resolves
+		-- nearest/taunt here; active-skill selectors run later on collider candidates.
 		return rule ~= "SELF" and rule ~= "ALLY_LOWEST_HP" and rule ~= "ALL_ALLIES"
 	end
 
 	@ExecSpace("ServerOnly")
 	method boolean StepPatrol(table unit, integer arenaMin, integer arenaMax)
+		-- Party and rival lanes face inward. Central normal/boss monsters also default left;
+		-- encounter kind owns spawn placement while team owns combat hostility.
 		local margin = _CombatSpatialCatalogLogic:GetInteger("PATROL_TURN_MARGIN")
 		local speed = _CombatSpatialCatalogLogic:GetInteger("PATROL_SPEED_PER_TICK")
 		local direction = unit.patrolDirection or (unit.team == "PARTY" and 1 or -1)

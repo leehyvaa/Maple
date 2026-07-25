@@ -142,6 +142,20 @@ script ExpeditionReplayCuePresenterLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method void ApplyProjectileImpactCue(table context, table cue)
+		-- The authoritative landing cue wins over a local interpolation timer.
+		local projectileKind = cue.projectileKind or ""
+		if projectileKind == "" then
+			return
+		end
+		self:ClearProjectileTimer(context, projectileKind)
+		local projectile = context.projectileEntities[projectileKind]
+		if isvalid(projectile) then
+			projectile.Enable = false
+		end
+	end
+
+	@ExecSpace("ClientOnly")
 	method void ClearProjectileTimer(table context, string projectileKind)
 		-- Cancels and clears one local projectile timer.
 		local timerId = context.projectileTimerIds[projectileKind]

@@ -190,5 +190,9 @@ maker_stop
 - 리플레이 스키마는 2, `SIM_RULE_VERSION=headless-maple-flat-xbox-v4`다.
 - 구버전 리플레이는 결과 요약만 표시하며 신규 규칙으로 재시뮬레이션하지 않는다.
 - cue: `PATROL_STEP`, `DETECT`, `CHASE_TARGET`, `ATTACK_BOX`, `TAUNT`,
-  `TELEPORT`, `KNOCKBACK`, `Y_OFFSET`와 기존 피해/상태/사망/`END`.
+  `TELEPORT`, `KNOCKBACK`, `Y_OFFSET`, `PROJECTILE`, `PROJECTILE_IMPACT`와
+  기존 피해/상태/사망/`END`.
 - cue 누락 또는 예산 초과 시 클라이언트는 안전 종료하고 결과를 추론하지 않는다.
+
+`PROJECTILE`은 발사·비행 연출을 시작하고 `PROJECTILE_IMPACT`는 서버 착탄 박스와 실제
+피격 대상 집합을 확정한다. 프레젠터는 착탄 cue를 받으면 로컬 보간 타이머를 즉시 종료한다.

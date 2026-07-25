@@ -66,7 +66,7 @@ y 좌표·\`boxHeight\`·\`bodyHeight\`는 연출/데이터 호환용이며 명�
 ## 몬스터 교전 선택자
 
 몬스터 기본공격과 패턴의 표준 적 선택자는 \`NEAREST_ENEMY\`다. 비행 여부는 명중 우선순위를
-바꾸지 않고 회피율로만 표현한다. \`ALL_ENEMIES\` 패턴도 무제한 전체 타격이 아니라
+바꾸지 않고 회피율로만 표현한다. \`ALL_IN_BOX_ENEMIES\` 패턴도 무제한 전체 타격이 아니라
 x 공격 박스와 패턴의 \`max_targets\` 상한을 적용한다.
 `,
   "GDD_Appendices/13_Skill_Equipment_Master_Data.md": `
