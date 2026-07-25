@@ -53,11 +53,6 @@ script CombatReplayDirectorLogic extends Logic
 			self.CueIndex += 1
 		end
 		local presentationKind = string.upper(replay.presentationKind or "MONSTER")
-		if presentationKind == "MONSTER" and replay.ambushAgainstPlayer ~= true then
-			_UIPresentationEventBusLogic:Replay("MONSTER_FSM_START", "{}")
-			log("DE-MONSTER-FSM REPLAY_WAIT trigger=DETECTION")
-			return
-		end
 		_UIPresentationEventBusLogic:Replay("INTRO", _HttpService:JSONEncode({
 			presentationKind = presentationKind,
 			ambushAgainstPlayer = replay.ambushAgainstPlayer == true,
@@ -87,37 +82,12 @@ script CombatReplayDirectorLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void BeginMonsterCombatFromDetection()
-		-- The monster-node FSM, not an intro timer, releases authoritative
-		-- combat cues after a patrol unit detects and reaches an enemy.
+		-- Compatibility entry point. Local detection never advances combat.
 		if self.ReplayData == nil
 			or string.upper(self.ReplayData.presentationKind or "MONSTER") ~= "MONSTER" then
 			return
 		end
-		local cues = self.ReplayData.cues
-		while self.CueIndex <= #cues do
-			local cueType = string.lower(cues[self.CueIndex].type or "")
-			if cueType == "windup"
-				or cueType == "attack"
-				or cueType == "projectile"
-				or cueType == "damage"
-				or cueType == "status_tick"
-				or cueType == "death"
-				or cueType == "end" then
-				break
-			end
-			self.CueIndex += 1
-		end
-		if self.CueIndex > #cues then
-			log_error("DE-MONSTER-FSM COMBAT_CUE_MISSING")
-			self:StopReplay()
-			return
-		end
-		local nextCue = cues[self.CueIndex]
-		self.CursorTick = math.max(0, (nextCue.tick or 1) - 1)
-		_UIPresentationEventBusLogic:Replay("MONSTER_FSM_COMBAT", "{}")
-		log("DE-MONSTER-FSM COMBAT_RELEASE cue=" .. tostring(nextCue.type)
-			.. " tick=" .. tostring(nextCue.tick)
-			.. " resumeTick=" .. tostring(self.CursorTick))
+		log("DE-MONSTER-CUE-REPLAY COMPAT_RELEASE ignoredLocalDetection=true")
 		self:ScheduleTick()
 	end
 

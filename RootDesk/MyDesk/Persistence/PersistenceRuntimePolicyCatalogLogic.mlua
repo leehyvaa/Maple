@@ -294,7 +294,7 @@ script PersistenceRuntimePolicyCatalogLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table GetRequestRateLimitSpecs()
-		-- Returns ordered defensive copies for per-player bridge registration.
+		-- Returns ordered defensive copies for Logic-owned bridge RPC registration.
 		if not self:EnsureLoaded() then
 			return nil
 		end
@@ -327,6 +327,59 @@ script PersistenceRuntimePolicyCatalogLogic extends Logic
 			refillPerSecond = source.refillPerSecond,
 			sortOrder = source.sortOrder
 		}
+	end
+
+	@ExecSpace("ServerOnly")
+	method string GetRequestBridgeLogicName(string functionName)
+		-- Maps each Request* RPC onto the Logic script that owns the @ExecSpace("Server") method.
+		if functionName == "RequestLoad" then
+			return "GameRequestBridgeSessionLogic"
+		end
+		if functionName == "RequestQueryEndgame" or functionName == "RequestPublishPublicSnapshot" then
+			return "GameRequestBridgeEndgameLogic"
+		end
+		if functionName == "RequestGetMarketReleaseQuote" or functionName == "RequestReleaseCharacter"
+			or functionName == "RequestQueryTransferMarket" or functionName == "RequestPlaceTransferBid"
+			or functionName == "RequestGetMarketMailbox" or functionName == "RequestReadMarketMail" then
+			return "GameRequestBridgeMarketLogic"
+		end
+		if functionName == "RequestGetConvenience" or functionName == "RequestGetShop"
+			or functionName == "RequestPurchaseShopProduct" or functionName == "RequestClaimFirstEscapeReward"
+			or functionName == "RequestClaimSeasonPass" or functionName == "RequestSetHomeCosmetic"
+			or functionName == "RequestGetSeason" or functionName == "RequestPurchaseSeasonCosmetic"
+			or functionName == "RequestRegisterSeason" then
+			return "GameRequestBridgeSeasonLogic"
+		end
+		if functionName == "RequestCreateAlliance" or functionName == "RequestDonateAlliance"
+			or functionName == "RequestGetAlliance" or functionName == "RequestJoinAlliance"
+			or functionName == "RequestLeaveAlliance" or functionName == "RequestAttendAlliance"
+			or functionName == "RequestCompleteAllianceMission" or functionName == "RequestPurchaseAllianceShop"
+			or functionName == "RequestDispatchAllianceWar" or functionName == "RequestClaimAllianceWar"
+			or functionName == "RequestGetAllianceSocial" or functionName == "RequestSendAllianceChat"
+			or functionName == "RequestSetAllianceNotice" or functionName == "RequestUnlockSelectAllianceIdentity" then
+			return "GameRequestBridgeAllianceLogic"
+		end
+		if functionName == "RequestGetLifecycle" or functionName == "RequestStartLifecycleJob"
+			or functionName == "RequestClaimLifecycleJob" or functionName == "RequestUpgradeLifecycleFacility"
+			or functionName == "RequestCancelLifecycleJob" or functionName == "RequestAssignLifecycleInstructor"
+			or functionName == "RequestUnassignLifecycleInstructor" or functionName == "RequestStartRetirement"
+			or functionName == "RequestStartRetirementWithReward" or functionName == "RequestAcceleratePromotionJob"
+			or functionName == "RequestSetScoutPreference" then
+			return "GameRequestBridgeFacilityLogic"
+		end
+		if functionName == "RequestStartRun" or functionName == "RequestChooseNode"
+			or functionName == "RequestManualCommand" or functionName == "RequestClaimResult"
+			or functionName == "RequestStartAutoExploration" or functionName == "RequestGetAutoExploration"
+			or functionName == "RequestClaimAutoExploration" or functionName == "RequestCancelAutoExploration"
+			or functionName == "RequestGetRunHistory" or functionName == "RequestStartPracticeAutoExploration"
+			or functionName == "RequestAccelerateAutoExploration" or functionName == "RequestAcknowledgeAutoExploration"
+			or functionName == "RequestGetManualRunDetail" then
+			return "GameRequestBridgeExplorationLogic"
+		end
+		if string.match(functionName or "", "^Request") ~= nil then
+			return "GameRequestBridgeCharacterLogic"
+		end
+		return ""
 	end
 
 	@ExecSpace("ServerOnly")

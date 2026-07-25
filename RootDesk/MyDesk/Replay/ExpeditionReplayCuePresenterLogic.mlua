@@ -62,6 +62,66 @@ script ExpeditionReplayCuePresenterLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method void ApplyAuthoritativePositionCue(table context, table cue)
+		local unitId = cue.unitId or ""
+		if unitId == "" then
+			return
+		end
+		if cue.type == "Y_OFFSET" then
+			local entity = _ExpeditionReplayUnitViewLogic:GetUnitEntity(context, unitId)
+			if isvalid(entity) then
+				local position = entity.UITransformComponent.anchoredPosition
+				local offset = (cue.offsetMilli or 0) / math.max(1, self:Rule("POSITION_SCALE_MILLI"))
+					* self:Rule("POSITION_TRAVEL_X")
+				entity.UITransformComponent.anchoredPosition = Vector2(position.x, context.battleGroundY + offset)
+				_TimerService:SetTimerOnce(function()
+					if isvalid(entity) and context.replayComplete ~= true then
+						local current = entity.UITransformComponent.anchoredPosition
+						entity.UITransformComponent.anchoredPosition = Vector2(current.x, context.battleGroundY)
+					end
+				end, self:Rule("HIT_RETURN_SECONDS"))
+			end
+			return
+		end
+		if cue.positionMilli == nil then
+			return
+		end
+		context.unitPositions[unitId] = cue.positionMilli
+		if cue.type == "TELEPORT" then
+			_ExpeditionReplayMotionPresenterLogic:PlaceUnitInstant(context, unitId, cue.positionMilli)
+		else
+			_ExpeditionReplayMotionPresenterLogic:QueueUnitMove(context, unitId, cue.positionMilli)
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ApplyTargetCue(table context, table cue)
+		if cue.unitId ~= nil and cue.targetId ~= nil then
+			_ExpeditionReplayMotionPresenterLogic:FaceUnitTowards(context, cue.unitId, cue.targetId)
+			_ExpeditionReplayMotionPresenterLogic:PlayWalkMotion(context, cue.unitId)
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ApplyTauntCue(table context, table cue)
+		local source = _ExpeditionReplayUnitViewLogic:GetUnitEntity(context, cue.sourceId or "")
+		if isvalid(source) then
+			local position = source.UITransformComponent.anchoredPosition
+			context.damageText.Entity.UITransformComponent.anchoredPosition = Vector2(position.x,
+				position.y + self:Rule("DAMAGE_TEXT_Y_OFFSET"))
+			context.damageText.Text = _PresentationCopyCatalogLogic:Text("ui.combat.taunt")
+			if context.transientTimerId > 0 then
+				_TimerService:ClearTimer(context.transientTimerId)
+			end
+			context.transientTimerId = _TimerService:SetTimerOnce(function()
+				if context.replayComplete ~= true then
+					context.damageText.Text = ""
+				end
+			end, self:Rule("DAMAGE_TEXT_SECONDS"))
+		end
+	end
+
+	@ExecSpace("ClientOnly")
 	method boolean IsReplayGenerationCurrent(table context, integer replayGeneration)
 		-- Rejects delayed callbacks created by a completed or replaced replay.
 		return context ~= nil

@@ -107,7 +107,8 @@ script PlayerBootstrapLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method boolean ConfigureBridgeRateLimits(Entity playerEntity)
-		-- Configures bridge rate limits from the current validated project rules.
+		-- Registers Logic-owned Request* RPC rate limits. Request methods live on bridge Logic
+		-- scripts, so Component-targeted limits reject functionName with LEA-3005.
 		local specs = _PersistenceRuntimePolicyCatalogLogic:GetRequestRateLimitSpecs()
 		if specs == nil or #specs < 1 then
 			log_error("DE-SECURITY RATE_LIMITS_BLOCKED entity=" .. playerEntity.Id
@@ -115,9 +116,14 @@ script PlayerBootstrapLogic extends Logic
 			return false
 		end
 		for _, spec in ipairs(specs) do
-			_RateLimitService:SetServerFunctionRateLimitForComponent(
-				playerEntity.Id, "GameRequestBridgeComponent", spec.functionName,
-				spec.maxCalls, spec.refillPerSecond)
+			local logicName = _PersistenceRuntimePolicyCatalogLogic:GetRequestBridgeLogicName(spec.functionName)
+			if logicName == nil or logicName == "" then
+				log_error("DE-SECURITY RATE_LIMITS_BLOCKED entity=" .. playerEntity.Id
+					.. " function=" .. tostring(spec.functionName) .. " code=LOGIC_UNMAPPED")
+				return false
+			end
+			_RateLimitService:SetServerFunctionRateLimitForLogic(
+				logicName, spec.functionName, spec.maxCalls, spec.refillPerSecond)
 		end
 		log("DE-SECURITY RATE_LIMITS_READY entity=" .. playerEntity.Id .. " functions=" .. tostring(#specs))
 		return true

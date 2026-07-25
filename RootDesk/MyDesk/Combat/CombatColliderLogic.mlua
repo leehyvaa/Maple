@@ -1,0 +1,97 @@
+@Logic
+script CombatColliderLogic extends Logic
+
+	@ExecSpace("ServerOnly")
+	method table BodyInterval(table unit)
+		local width = math.max(1, unit.bodyWidthMilli
+			or _CombatSpatialCatalogLogic:GetInteger("BODY_WIDTH_MILLI"))
+		local half = math.floor(width / 2)
+		return { minX = unit.positionMilli - half, maxX = unit.positionMilli + (width - half) }
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer ResolveReachMilli(table source, table skill)
+		local params = skill ~= nil and (skill.targetParams or {}) or {}
+		if params.boxWidthMilli ~= nil then
+			return math.max(1, math.floor(params.boxWidthMilli))
+		end
+		if params.boxWidth ~= nil then
+			return math.max(1, math.floor(params.boxWidth
+				* _CombatRuntimeCatalogLogic:GetInteger("MILLI_PER_WORLD_UNIT")))
+		end
+		return math.max(1, source.rangeMilli or source.weaponReachMilli
+			or _CombatRuntimeCatalogLogic:GetInteger("MELEE_RANGE_MILLI"))
+	end
+
+	@ExecSpace("ServerOnly")
+	method table AttackInterval(table source, table target, table skill)
+		local reach = self:ResolveReachMilli(source, skill)
+		local facing = target ~= nil and target.positionMilli < source.positionMilli and -1 or 1
+		if facing < 0 then
+			return { minX = source.positionMilli - reach, maxX = source.positionMilli, facing = facing }
+		end
+		return { minX = source.positionMilli, maxX = source.positionMilli + reach, facing = facing }
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean Intersects(table first, table second)
+		return first.minX <= second.maxX and second.minX <= first.maxX
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean IsTargetInAttackBox(table source, table target, table skill)
+		if source == nil or target == nil or not target.alive then
+			return false
+		end
+		return self:Intersects(self:AttackInterval(source, target, skill), self:BodyInterval(target))
+	end
+
+	@ExecSpace("ServerOnly")
+	method string ResolveHitType(table skill)
+		local params = skill ~= nil and (skill.targetParams or {}) or {}
+		if params.hitType == "AREA" or params.area_selector ~= nil
+			or (skill ~= nil and (skill.targetRule == "ALL_ENEMIES" or skill.targetRule == "ALL_ALLIES")) then
+			return "AREA"
+		end
+		return "SINGLE"
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer ResolveMaxTargets(table skill)
+		local params = skill ~= nil and (skill.targetParams or {}) or {}
+		return math.max(1, math.floor(params.maxTargets
+			or params.max_targets
+			or _CombatSpatialCatalogLogic:GetInteger("DEFAULT_MAX_TARGETS")))
+	end
+
+	@ExecSpace("ServerOnly")
+	method table CollectHitTargets(table units, table source, table primaryTarget, table skill)
+		local desiredTeam = source.team == "PARTY" and "MONSTER" or "PARTY"
+		if skill ~= nil and skill.targetRule == "ALL_ALLIES" then
+			desiredTeam = source.team
+		end
+		local attackBox = self:AttackInterval(source, primaryTarget, skill)
+		local candidates = {}
+		for _, candidate in ipairs(units) do
+			if candidate.alive and candidate.team == desiredTeam
+				and self:Intersects(attackBox, self:BodyInterval(candidate)) then
+				table.insert(candidates, candidate)
+			end
+		end
+		table.sort(candidates, function(a, b)
+			local aDistance = math.abs(a.positionMilli - source.positionMilli)
+			local bDistance = math.abs(b.positionMilli - source.positionMilli)
+			if aDistance ~= bDistance then
+				return aDistance < bDistance
+			end
+			return a.stableIndex < b.stableIndex
+		end)
+		local result = {}
+		local limit = self:ResolveHitType(skill) == "SINGLE" and 1 or self:ResolveMaxTargets(skill)
+		for index = 1, math.min(limit, #candidates) do
+			table.insert(result, candidates[index])
+		end
+		return result
+	end
+
+end

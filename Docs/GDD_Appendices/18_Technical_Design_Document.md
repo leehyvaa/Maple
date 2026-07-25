@@ -1823,3 +1823,19 @@ SpawnByModelId parent는 nil이 아니다.
 - 로그인은 `BatchGetAndWait`, 주기 저장은 dirty key의 `BatchSetAsync`, 퇴장은 `BatchSetAndWait`, 최초 생성·스키마 확장·소유자 이전은 `TransactSetAndWait`를 사용한다.
 - 저장 callback은 시작 generation과 일치할 때만 dirty를 해제한다. 정산 claim과 자동 탐험 dispatch/claim처럼 복구 경계가 중요한 전이는 8-key 원자 저장을 명시적 예외로 유지한다.
 - CSV 헤더와 안정 ID를 함부로 바꾸지 않고 참조 ID가 실제 행을 가리키는지 검증한다. 새 마스터는 중앙 저장소 로더와 콘텐츠 예상 개수 검증에 함께 등록한다.
+
+<!-- MAPLE_FLAT_COMBAT_V4 -->
+## 평지 전투 책임 분리
+
+| leaf | 책임 |
+|---|---|
+| `CombatSpatialCatalogLogic` | 공간·무기 reach 데이터 검증/조회 |
+| `HeadlessCombatEngagementLogic` | 순찰, 감지, 최근접/도발 락 해석 |
+| `CombatColliderLogic` | 몸통·공격 x 구간, 안정 정렬, `maxTargets` |
+| `HeadlessCombatActionLogic` | PATROL→CHASE→WINDUP→RESOLVING→RECOVERY |
+| `HeadlessCombatEffectLogic` | 피해, i-frame, 넉백, 도발, 위치 변경 |
+| `MonsterNodeCombatFSMLogic` | 호환 facade. 로컬 판단 없이 cue 재생 경계만 유지 |
+
+`CombatDeterminismFixtureLogic.RunDiagnostics`는 Maker 서버에서 생산 코드를 같은 시드로 두 번
+실행해 네 시나리오 지문을 비교한다. 외부 게이트는 mLua/CSV 필드 계약을 파싱하며,
+`--runtime-log`가 주어지면 실제 Maker 지문까지 자동 대조한다.

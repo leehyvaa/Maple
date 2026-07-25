@@ -16,7 +16,7 @@
 > - [x] **P1 (§8.3)**: Auto 시뮬 Manual 파사드 메서드 호출 제거 · 내부 `GetDirectiveCatalog` 깊은 복사 3곳 제거
 > - [x] **P1 (§8.3.3)**: `GameRequestBridgeComponent` 944→195줄 — RPC 79개를 도메인 `GameRequestBridge*Logic` `@ExecSpace("Server")`로 이관, 컴포넌트 래퍼 0건
 > - [x] **P2**: 튜닝값 85건 재심사 → `Docs/Hardcode_Tuning_Exceptions.md` · 코덱 sunset `tools/msw/codec_sunset_status.cjs` 게이트 편입
-> - [ ] **P2 잔여(수동)**: EPERM `Features/` 빈 폴더 — Maker Stop 후 삭제 → Refresh
+> - [ ] **P2 잔여(수동)**: EPERM `Phase11/` 빈 폴더 — Maker Stop 후 삭제 → Refresh
 > - [ ] **운영 게이트 예외**: `LEGACY_CODEC_SUNSET_ENABLED=0` 동안 레거시 디코더 물리 제거 보류 · PlayerResource 에너지/지갑 행위 로직 후속
 
 ---
@@ -52,9 +52,9 @@
 
 **삭제 대상** (전수 확인 완료, 모두 `.directory`만 존재):
 
-- `RootDesk/MyDesk/Features/` 전체 (`Features/Exploration/{Domain,Presentation,UI}` 포함 — `Exploration/` 실코드 트리의 빈 복제 셸)
+- `RootDesk/MyDesk/Phase11/` 전체 (`Phase11/Exploration/{Domain,Presentation,UI}` 포함 — `Exploration/` 실코드 트리의 빈 복제 셸)
 - `RootDesk/MyDesk/Domain/` 전체 (`Domain/Character` 포함 — `Character/` 실코드의 빈 복제 셸)
-- Phase 잔재: `Dungeon/`(Phase8), `Lifecycle/`(Phase9), `Content/`(Phase10), `UI/Phase11/`, `Endgame/Phase12~15/`, `Operations/`(Phase15·16)
+- Phase 잔재: `Dungeon/`(Phase8), `Lifecycle/`(Phase9), `Content/`(Phase10), `UI/Phase11/`, `Endgame/Phase12/13/14/15/`, `Operations/`(Phase15·16)
 - 기타 빈 폴더: `Application/`, `Assets/`, `Testing/`
 - 유지: `Endgame/`의 `.mlua` 3개는 그대로 두고 하위 Phase 폴더만 삭제
 
@@ -189,7 +189,7 @@
 |---|---|---|
 | `HeadlessCombatActionLogic.mlua:107-116` + `HeadlessCombatUnitTargetLogic.mlua:329-347` | 동일한 타겟 선정 로직 **중복 구현** + 호출마다 후보 테이블 생성·`table.sort` | 한쪽으로 통합. 유닛 수 ≤6이므로 sort 대신 선형 최솟값 선택 |
 | `HeadlessCombatEffectLogic.mlua:14-23, 189-205` | DAMAGE 처리마다 effect/defender 테이블 얕은 복사 | in-place 패치 또는 재사용 scratch 테이블 |
-| `HeadlessCombatUnitTargetLogic.mlua:303-325` | `IsFrontmostForTeam` 아군×적군 이중 선형 스캔이 조건 판정마다 반복 | 틱당 1회 계산·캐시 |
+| `HeadlessCombatUnitTargetLogic.mlua:303-325` | `Isnearest-targetForTeam` 아군×적군 이중 선형 스캔이 조건 판정마다 반복 | 틱당 1회 계산·캐시 |
 | `HeadlessCombatActionLogic.mlua:7-18` | Step 진입마다 카탈로그 `GetInteger` 다수 | 전투 시작 시 1회 캐시 |
 
 ### 4.3 클라이언트 리플레이 60Hz 경로
@@ -311,7 +311,7 @@
 | 폴더 정리 | 빈 셸 폴더 삭제 확인. `SupportA/B` → `MapGraphPresenter`/`RequestPollSupport` 책임형 이름 재편 확인 |
 | 파사드 분해 | `ExpeditionPresentationUILogic` 1064→898줄, `ManualExplorationUILogic` 821줄, `HeadquartersUILogic` → AlliancePresenter 분리 등 신규 leaf 12+개 — 계획서 명명 그대로 생성 |
 | Phase 4 선반영 | Bridge 도메인 분할 8클래스(`GameRequestBridge{Alliance,Character,Endgame,Exploration,Facility,Market,Season,Session}Logic`), `DurableOutboxPortLogic`, `PendingJobMarketOutboxLogic`, 코덱 sunset 정책(`LEGACY_CODEC_SUNSET_ENABLED` + rewrite threshold + alias prune 연동) 확인 |
-| 성능(§4) | `GetDirective` 단일 행 no-copy API + 스코어링 경로 적용(4.1) · 타겟 선정 선형 비교로 통합(4.2) · frontmost 팀 캐시(틱 시작 시 리셋) · `BuildReplayContext` 캐시+dirty 플래그(4.3) · FSM 타이머 데이터화(`MONSTER_FSM_UPDATE_SECONDS`) · 로그 게이트 9개 파일 적용(4.5) |
+| 성능(§4) | `GetDirective` 단일 행 no-copy API + 스코어링 경로 적용(4.1) · 타겟 선정 선형 비교로 통합(4.2) · nearest-target 팀 캐시(틱 시작 시 리셋) · `BuildReplayContext` 캐시+dirty 플래그(4.3) · FSM 타이머 데이터화(`MONSTER_FSM_UPDATE_SECONDS`) · 로그 게이트 9개 파일 적용(4.5) |
 | 하드코딩 | 튜닝 후보 142 → 85건 (잔여는 의도적 예외로 문서화됨), 한국어 리터럴 0건 |
 | 런타임 | Refresh 후 build Error 0 · Play 부팅 → `HOME_READY` 정상 · runtime 로그 143건 중 Error 0 |
 
@@ -333,7 +333,7 @@
 
 **공통 완료 기준**: ① 두 수정 반영 ✅ ② **회귀 픽스처 추가** ✅ — `tools/msw/combat_regression.cjs` + `audit_release.cjs` 연동 ③ 기존 전투 결과 픽스처와 시뮬 결과 일치(결정론 보존) ④ Play Error 0 ✅
 
-**참고(경미, 같은 파일)**: frontmost 캐시는 틱 시작 시에만 리셋되므로 같은 틱 내 이동 후 판정은 이동 전 기준입니다. 유닛 ≤6·틱 단위 시뮬 특성상 허용 가능하나, 위 회귀 픽스처가 커버하도록 케이스에 포함 권장.
+**참고(경미, 같은 파일)**: nearest-target 캐시는 틱 시작 시에만 리셋되므로 같은 틱 내 이동 후 판정은 이동 전 기준입니다. 유닛 ≤6·틱 단위 시뮬 특성상 허용 가능하나, 위 회귀 픽스처가 커버하도록 케이스에 포함 권장.
 
 ### 8.3 P1 — 구조 마무리 (다음 작업 단위)
 
@@ -343,7 +343,7 @@
 
 ### 8.4 P2 — 운영 예외 추적 (기한 관리)
 
-1. **EPERM 잔여 폴더 메타데이터**: `Endgame/Phase12~15.directory`, `UI/Phase11.directory` — Maker 종료 후 수동 삭제 → Refresh로 재생성 확인. (헤더 "운영 게이트 예외" 항목의 실행)
+1. **EPERM 잔여 폴더 메타데이터**: `Endgame/Phase12/13/14/15.directory`, `UI/Phase11.directory` — Maker 종료 후 수동 삭제 → Refresh로 재생성 확인. (헤더 "운영 게이트 예외" 항목의 실행)
 2. **튜닝 후보 잔여 85건**: 의도적 유지로 분류됐으나, `hardcode_inventory.cjs --summary`의 `highestPriority` 상위부터 분기별로 재심사해 "운영자가 바꿀 값"이 새로 생기면 CSV로 이관.
 3. **코덱 sunset 실행**: `LEGACY_CODEC_SUNSET_ENABLED` 활성 조건(rewrite 완료 비율)을 운영 지표로 모니터링, 2026-Q4 목표 창에서 레거시 디코더 + alias 행 물리 제거.
 
@@ -353,3 +353,11 @@
 
 - **전투 결정론 회귀 픽스처를 상시 게이트에 편입**: 대표 시나리오(속성 스킬 혼합, 임시 버프/디버프, 보스전) 시드 고정 시뮬 결과 해시를 픽스처로 저장하고, 전투 코드 변경 시 해시 비교를 `audit_release.cjs` 또는 별도 `combat_regression.cjs`로 자동화.
 - **스크래치/캐시 재사용 최적화 리뷰 규칙**: "재사용 테이블은 (a) 사용 필드 전수 초기화 (b) 반환값을 호출자가 보관하지 않음 (c) 재진입 없음" 3조건을 부록 19 리뷰 기준에 추가.
+
+
+<!-- MAPLE_FLAT_COMBAT_V4 -->
+## 전투 전환 완료
+
+- [x] Phase A 실제 mLua 결정론 픽스처 및 게이트
+- [x] Phase B 서버 권위 평지 x축 콜라이더, 도발, 순간이동, cue-only 클라이언트
+- [x] Phase C 기획/기술 계약 및 탐험 버전 leaf 현행화

@@ -1,0 +1,134 @@
+@Logic
+script CombatDeterminismFixtureLogic extends Logic
+
+	@ExecSpace("ServerOnly")
+	method table BuildScenarios()
+		-- These scenarios exercise the real registered mLua combat graph. They are intentionally
+		-- assembled from production repositories instead of mirroring combat math in test code.
+		local readiness = _HeadlessCombatLogic:BuildReadinessSnapshots()
+		for _, snapshot in ipairs(readiness) do
+			snapshot.maxHp = 600
+			snapshot.attack = 140
+			snapshot.magic = 140
+		end
+		local function quickEncounter(kind, hp)
+			local encounter = _CombatDefinitionRepositoryLogic:BuildCombatEncounter(kind)
+			for _, monster in ipairs(encounter.monsters or {}) do
+				monster.maxHp = math.min(monster.maxHp or hp, hp)
+				monster.attack = math.min(monster.attack or 25, 25)
+			end
+			return encounter
+		end
+		local mixed = quickEncounter("NORMAL", 300)
+		local reduction = quickEncounter("NORMAL", 320)
+		local reductionSnapshots = _MasterDataValueLogic:CopyValue(readiness)
+		for _, snapshot in ipairs(reductionSnapshots) do
+			snapshot.physicalReductionBp = 2000
+			snapshot.magicReductionBp = 2000
+		end
+		local boss = quickEncounter("BOSS", 700)
+		local many = quickEncounter("NORMAL", 220)
+		if many.monsters[1] ~= nil and #many.monsters < 3 then
+			local extra = _MasterDataValueLogic:CopyValue(many.monsters[1])
+			extra.id = "M03"
+			extra.monsterId = (extra.monsterId or "FIXTURE") .. "_COPY"
+			table.insert(many.monsters, extra)
+		end
+		return {
+			{ id = "MIXED_ATTRIBUTES", seed = 11021, snapshots = readiness,
+				encounter = mixed },
+			{ id = "TEMP_REDUCTION", seed = 22043, snapshots = reductionSnapshots,
+				encounter = reduction },
+			{ id = "BOSS", seed = 33067, snapshots = readiness,
+				encounter = boss },
+			{ id = "MANY_UNITS", seed = 44089, snapshots = readiness,
+				encounter = many }
+		}
+	end
+
+	@ExecSpace("ServerOnly")
+	method string BuildFingerprint(table result)
+		local dealt = 0
+		local taken = 0
+		for _, cue in ipairs(result.cues or {}) do
+			if cue.type == "DAMAGE" then
+				if string.sub(cue.sourceId or "", 1, 1) == "P" then
+					dealt += cue.amount or 0
+				else
+					taken += cue.amount or 0
+				end
+			end
+		end
+		return _HeadlessCombatLogic:BuildSignature(result)
+			.. ":" .. tostring(dealt)
+			.. ":" .. tostring(taken)
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean RunContractFixtures()
+		local tank = { id = "C01", team = "PARTY", stableIndex = 1, alive = true,
+			positionMilli = -5000, bodyWidthMilli = 700, aggroLockSourceId = "", aggroLockUntilTick = 0 }
+		local nearAlly = { id = "C02", team = "PARTY", stableIndex = 2, alive = true,
+			positionMilli = -100, bodyWidthMilli = 700, aggroLockSourceId = "", aggroLockUntilTick = 0 }
+		local units = { tank, nearAlly }
+		for index = 1, 3 do
+			table.insert(units, { id = "M0" .. tostring(index), team = "MONSTER",
+				stableIndex = 100 + index, alive = true, positionMilli = (index - 1) * 300,
+				bodyWidthMilli = 700, detectionRangeMilli = 10000,
+				aggroLockSourceId = "", aggroLockUntilTick = 0 })
+		end
+		local cues = {}
+		_HeadlessCombatEffectLogic:ApplyEffect(tank, tank,
+			{ kind = "TAUNT", radiusMilli = 10000, durationTicks = 10, maxTargets = 3 },
+			units, {}, cues, 1, { state = 17, drawIndex = 0 }, {}, 1)
+		local locked = true
+		local expired = true
+		for index = 3, 5 do
+			local during = _HeadlessCombatEngagementLogic:ResolveEnemyTarget(units, units[index], 2)
+			locked = locked and during ~= nil and during.id == tank.id
+			local after = _HeadlessCombatEngagementLogic:ResolveEnemyTarget(units, units[index], 12)
+			expired = expired and after ~= nil and after.id == nearAlly.id
+		end
+		local primary = units[3]
+		tank.positionMilli = -1000
+		local single = _CombatColliderLogic:CollectHitTargets(units, tank, primary,
+			{ targetRule = "NEAREST", targetParams = { hitType = "SINGLE", boxWidth = 3, maxTargets = 6 } })
+		local area = _CombatColliderLogic:CollectHitTargets(units, tank, primary,
+			{ targetRule = "ALL_ENEMIES", targetParams = { hitType = "AREA", boxWidth = 3, maxTargets = 2 } })
+		local collider = #single == 1 and #area == 2
+		log("DE-COMBAT-FIXTURE CONTRACT collider=" .. tostring(collider)
+			.. " taunt=" .. tostring(locked)
+			.. " expiry=" .. tostring(expired))
+		return collider and locked and expired
+	end
+
+	@ExecSpace("ServerOnly")
+	method table RunDiagnostics()
+		if not Environment:IsMakerPlay() then
+			log_error("DE-COMBAT-FIXTURE DENIED reason=MAKER_ONLY")
+			return { ok = false, code = "MAKER_ONLY", scenarios = {} }
+		end
+		local summaries = {}
+		local allMatch = self:RunContractFixtures()
+		for _, scenario in ipairs(self:BuildScenarios()) do
+			local first = _HeadlessCombatLogic:RunBattle(scenario.snapshots, scenario.encounter, scenario.seed)
+			local second = _HeadlessCombatLogic:RunBattle(scenario.snapshots, scenario.encounter, scenario.seed)
+			local firstFingerprint = self:BuildFingerprint(first)
+			local secondFingerprint = self:BuildFingerprint(second)
+			local matches = firstFingerprint == secondFingerprint
+			allMatch = allMatch and matches
+			table.insert(summaries, {
+				id = scenario.id,
+				fingerprint = firstFingerprint,
+				matches = matches
+			})
+			log("DE-COMBAT-FIXTURE scenario=" .. scenario.id
+				.. " match=" .. tostring(matches)
+				.. " fingerprint=" .. firstFingerprint)
+		end
+		log("DE-COMBAT-FIXTURE SUMMARY ok=" .. tostring(allMatch)
+			.. " scenarios=" .. tostring(#summaries))
+		return { ok = allMatch, code = allMatch and "OK" or "NON_DETERMINISTIC", scenarios = summaries }
+	end
+
+end

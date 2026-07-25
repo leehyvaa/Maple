@@ -588,3 +588,18 @@ else:
 - 과잉 회복, 실제 피해 감소에 기여하지 않은 보호 행동은 기여도에서 제외합니다.
 - 늦게 합류한 소대는 실제 보스 세션 참여 틱 비율을 피해·탱킹·힐 세 항목에 먼저 적용한 뒤 동일한 정규화 공식을 사용합니다.
 - 화면 밖 경쟁 소대에 재생 가능한 전투 기록이 없는 경우에는 결정론적 전투력·체력·지능 대체값으로 세 항목을 구성합니다. 실제 전투 기록이 생긴 소대는 대체값을 사용하지 않고 기록된 피해·탱킹·유효 회복량으로 교체합니다.
+
+<!-- MAPLE_FLAT_COMBAT_V4 -->
+## 5.x 평지 x축 콜라이더 판정
+
+- 몸통 구간: `[x - bodyWidth/2, x + bodyWidth/2]`
+- 정면 공격 박스: 오른쪽 `[x, x + reach]`, 왼쪽 `[x - reach, x]`
+- 겹침: `attack.minX <= body.maxX && body.minX <= attack.maxX`
+- 동률: `abs(target.x - source.x)` 오름차순 후 `stableIndex` 오름차순
+- `SINGLE`: 첫 대상 1명
+- `AREA`: 앞의 정렬 순서대로 `maxTargets`명
+
+y 좌표·`boxHeight`·`bodyHeight`는 연출/데이터 호환용이며 명중 판정에는 사용하지 않는다.
+원거리 기본공격의 투사체 정사각형 한 변은 `bodyWidth * PROJECTILE_SIZE_BP / 10000`이다.
+성공한 피격 뒤 `HIT_IFRAME_TICKS` 동안 재피격을 막고, 살아 있는 몬스터는
+`KNOCKBACK_MILLI`만큼 공격자 반대 방향으로 밀되 무대 경계에서 clamp한다.

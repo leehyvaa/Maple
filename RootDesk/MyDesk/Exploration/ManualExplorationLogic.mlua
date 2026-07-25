@@ -3,15 +3,9 @@ script ManualExplorationLogic extends Logic
 
 	property integer MaxAdvanceSteps = 0
 
-	property string RunRuleVersion = "manual-dungeon-v8-data-authored-node-semantics"
-
-	property string RunRulesVersion = "RUNTIME_CONTRACT_1.0.0"
-
 	property string BalanceVersion = "BALANCE_0.2.0"
 
 	property string ContentVersion = "1.2.0"
-
-	property integer GraphSchemaVersion = 7
 
 	@ExecSpace("ServerOnly")
 	method integer ResolveMaxAdvanceSteps()
@@ -33,9 +27,9 @@ script ManualExplorationLogic extends Logic
 		-- Preserves the public API while delegating to the run responsibility.
 		return _ManualExplorationRunDomainLogic:CreateRun(seed,
 			playerSnapshots,
-			self.GraphSchemaVersion,
-			self.RunRuleVersion,
-			self.RunRulesVersion)
+			_ExplorationRunVersionLogic.GraphSchemaVersion,
+			_ExplorationRunVersionLogic.RunRuleVersion,
+			_ExplorationRunVersionLogic.RunRulesVersion)
 	end
 
 	@ExecSpace("ServerOnly")
@@ -57,9 +51,9 @@ script ManualExplorationLogic extends Logic
 			playerSnapshots,
 			rivalSnapshots,
 			requestedPartyCount,
-			self.GraphSchemaVersion,
-			self.RunRuleVersion,
-			self.RunRulesVersion)
+			_ExplorationRunVersionLogic.GraphSchemaVersion,
+			_ExplorationRunVersionLogic.RunRuleVersion,
+			_ExplorationRunVersionLogic.RunRulesVersion)
 	end
 
 	@ExecSpace("ServerOnly")
@@ -81,9 +75,9 @@ script ManualExplorationLogic extends Logic
 			partyId,
 			command,
 			argument,
-			self.GraphSchemaVersion,
-			self.RunRuleVersion,
-			self.RunRulesVersion)
+			_ExplorationRunVersionLogic.GraphSchemaVersion,
+			_ExplorationRunVersionLogic.RunRuleVersion,
+			_ExplorationRunVersionLogic.RunRulesVersion)
 	end
 
 	@ExecSpace("ServerOnly")
@@ -180,9 +174,9 @@ script ManualExplorationLogic extends Logic
 	method void EnsureGraphSchema(table run)
 		-- Preserves the public API while delegating to the run responsibility.
 		_ManualExplorationRunDomainLogic:EnsureGraphSchema(run,
-			self.GraphSchemaVersion,
-			self.RunRuleVersion,
-			self.RunRulesVersion)
+			_ExplorationRunVersionLogic.GraphSchemaVersion,
+			_ExplorationRunVersionLogic.RunRuleVersion,
+			_ExplorationRunVersionLogic.RunRulesVersion)
 	end
 
 	@ExecSpace("ServerOnly")
@@ -327,7 +321,8 @@ script ManualExplorationLogic extends Logic
 	method table AdvanceUntilStop(table run, string partyId, integer maxSteps)
 		-- Preserves the public API while delegating to the simulation responsibility.
 		return _ManualExplorationSimulationDomainLogic:AdvanceUntilStop(run, partyId, maxSteps,
-			self:ResolveMaxAdvanceSteps(), self.GraphSchemaVersion, self.RunRuleVersion, self.RunRulesVersion)
+			self:ResolveMaxAdvanceSteps(), _ExplorationRunVersionLogic.GraphSchemaVersion,
+			_ExplorationRunVersionLogic.RunRuleVersion, _ExplorationRunVersionLogic.RunRulesVersion)
 	end
 
 	@ExecSpace("ServerOnly")

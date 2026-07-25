@@ -504,6 +504,11 @@ try{
 }catch(error){
   failures.push("CODEC_SUNSET_STATUS_FAILED");
 }
+try{
+  execFileSync(process.execPath,[path.join(root,"tools","msw","weapon_reach_alignment.cjs")],{cwd:root,stdio:"pipe"});
+}catch(error){
+  failures.push("WEAPON_REACH_ALIGNMENT_FAILED");
+}
 
 const result={ok:failures.length===0,serverRpcCount,mluaFiles:mlua.length,codeBlockFiles:codeblocks.length,uiFiles:ui.length,userDataSets:datasets.length,localeDataSets:localeDatasets.length,csvFiles:csv.length,manifestRows,
   architecture:{classes:classes.size,edges:[...classes.values()].reduce((sum,entry)=>sum+entry.deps.size,0),mutual:mutual.length,scc:scc.length,applicationPeerEdges:applicationPeerEdges.length,layerViolations:[...new Set(layerViolations)].length,facadeBackReferences:[...new Set(facadeBackReferences)].length,oversizedClasses:[...new Set(oversized)].length},failures};

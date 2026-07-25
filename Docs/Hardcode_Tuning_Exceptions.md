@@ -38,3 +38,9 @@
 - `node tools/msw/hardcode_inventory.cjs` — 후보 탐지
 - `node tools/msw/audit_release.cjs` — 릴리스 게이트 (combat_regression 포함)
 - 본 문서 — 85건 예외 근거 (분기별 재심사 시 갱신)
+
+
+<!-- MAPLE_FLAT_COMBAT_V4 -->
+## 2026-07-26 이관
+
+`ManualExplorationUILogic` 13개와 `ManualExplorationMapViewPolicyLogic` 9개 표시 튜닝 후보는 각각 `ManualPresentationRuleData`와 지도 표시 정책 데이터의 소유 항목으로 분류했다. 신규 전투 상수는 코드 리터럴이 아니라 `CombatSpatialRuleData`/`WeaponReachRuleData`에서만 관리한다.

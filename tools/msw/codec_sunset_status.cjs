@@ -6,7 +6,7 @@ const path = require("node:path");
 
 const root = path.resolve(__dirname, "../..");
 const policyCsv = path.join(root, "RootDesk/MyDesk/Data/Catalogs/PersistenceRuntimePolicyData.csv");
-const aliasLogic = path.join(root, "RootDesk/MyDesk/Persistence/PersistenceCodecAliasCatalogLogic.mlua");
+const aliasCsv = path.join(root, "RootDesk/MyDesk/Data/Catalogs/PersistenceCodecAliasData.csv");
 const legacyCodec = path.join(root, "RootDesk/MyDesk/Persistence/LegacyPersistencePackedCodecLogic.mlua");
 
 function parseCsv(text) {
@@ -50,9 +50,10 @@ for (let index = 1; index < rows.length; index += 1) {
   if (key) policy[key] = Number(value);
 }
 
-const aliasText = fs.readFileSync(aliasLogic, "utf8");
-const legacyText = fs.readFileSync(legacyCodec, "utf8");
-const aliasRows = (aliasText.match(/aliasId\s*=/g) || []).length;
+const aliasData = parseCsv(fs.readFileSync(aliasCsv, "utf8"));
+const legacyDecoderPresent = fs.existsSync(legacyCodec)
+  && fs.readFileSync(legacyCodec, "utf8").includes("LegacyPersistencePackedCodecLogic");
+const aliasRows = Math.max(0, aliasData.length - 1);
 
 const sunsetEnabled = policy.LEGACY_CODEC_SUNSET_ENABLED === 1;
 const thresholdBp = policy.LEGACY_CODEC_REWRITE_COMPLETION_THRESHOLD_BP ?? 0;
@@ -61,7 +62,7 @@ const result = {
   sunsetEnabled,
   rewriteCompletionThresholdBp: thresholdBp,
   rewriteCompletionThresholdPercent: thresholdBp / 100,
-  legacyDecoderPresent: legacyText.includes("JSON_PACKED_1") || legacyText.includes("Decode"),
+  legacyDecoderPresent,
   codecAliasCatalogRows: aliasRows,
   operationalGate: sunsetEnabled
     ? "SUNSET_ENABLED — verify rewrite ratio in live metrics before decoder removal"
@@ -70,8 +71,14 @@ const result = {
   failures: [],
 };
 
-if (sunsetEnabled && !legacyText.includes("LegacyPersistencePackedCodecLogic")) {
-  result.failures.push("SUNSET_ENABLED_BUT_LEGACY_DECODER_MISSING");
+if (sunsetEnabled && legacyDecoderPresent) {
+  result.failures.push("SUNSET_ENABLED_BUT_LEGACY_DECODER_REMAINS");
+}
+if (sunsetEnabled && aliasRows > 0) {
+  result.failures.push("SUNSET_ENABLED_BUT_CODEC_ALIASES_REMAIN");
+}
+if (!sunsetEnabled && new Date() >= new Date("2027-01-01T00:00:00Z")) {
+  result.warning = "SUNSET_TARGET_WINDOW_ELAPSED";
 }
 
 console.log(JSON.stringify(result, null, 2));

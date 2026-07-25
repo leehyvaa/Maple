@@ -84,6 +84,7 @@ script EquipmentCatalogLogic extends Logic
 				end
 				local numberFields = { element_ratio = "elementRatio", attack = "attack",
 					base_attack_interval_sec = "attackIntervalSec", range = "range",
+					reach_milli_override = "reachMilliOverride",
 					critical_rate = "criticalRate", physical_reduction = "physicalReduction",
 					magic_reduction = "magicReduction" }
 				for target, column in pairs(numberFields) do
@@ -276,11 +277,21 @@ script EquipmentCatalogLogic extends Logic
 			end
 			bonuses.attackType = string.upper(entry.damage_type or "")
 			local rangeWorld = entry.range or 0
-			bonuses.rangeMilli = math.floor(rangeWorld * _CombatRuntimeCatalogLogic:GetInteger("MILLI_PER_WORLD_UNIT"))
-			bonuses.weaponType = bonuses.rangeMilli >= _CombatRuntimeCatalogLogic:GetInteger("EQUIPMENT_RANGED_THRESHOLD_MILLI")
-				and "RANGED" or "MELEE"
-			bonuses.preferredRangeMilli = math.floor(rangeWorld
-				* _CombatRuntimeCatalogLogic:GetInteger("EQUIPMENT_PREFERRED_RANGE_MILLI_PER_WORLD"))
+			local legacyRangeMilli = math.floor(rangeWorld * _CombatRuntimeCatalogLogic:GetInteger("MILLI_PER_WORLD_UNIT"))
+			local reachRule = _CombatSpatialCatalogLogic:GetWeaponRuleForTemplate(entry.id, legacyRangeMilli)
+			bonuses.rangeMilli = entry.reach_milli_override ~= nil and math.floor(entry.reach_milli_override)
+				or (reachRule ~= nil and reachRule.reachMilli or legacyRangeMilli)
+			bonuses.weaponType = reachRule ~= nil and reachRule.attackClass
+				or (bonuses.rangeMilli >= _CombatRuntimeCatalogLogic:GetInteger("EQUIPMENT_RANGED_THRESHOLD_MILLI")
+					and "RANGED" or "MELEE")
+			bonuses.weaponReachType = reachRule ~= nil and reachRule.weaponType or ""
+			bonuses.colliderHeightMilli = reachRule ~= nil and reachRule.colliderHeightMilli
+				or _CombatSpatialCatalogLogic:GetInteger("BODY_HEIGHT_MILLI")
+			bonuses.spriteSwingWidthPx = reachRule ~= nil and reachRule.spriteSwingWidthPx or 0
+			bonuses.preferredRangeMilli = bonuses.weaponType == "RANGED" and bonuses.rangeMilli
+				or math.max(1, math.floor(bonuses.rangeMilli
+					* _CombatRuntimeCatalogLogic:GetInteger("EQUIPMENT_PREFERRED_RANGE_MILLI_PER_WORLD")
+					/ _CombatRuntimeCatalogLogic:GetInteger("MILLI_PER_WORLD_UNIT")))
 			bonuses.attackIntervalMs = entry.base_attack_interval_sec
 				and math.floor(entry.base_attack_interval_sec * _CombatRuntimeCatalogLogic:GetInteger("MILLISECONDS_PER_SECOND"))
 				or _CombatRuntimeCatalogLogic:GetInteger("BASIC_ATTACK_DEFAULT_INTERVAL_MS")

@@ -73,21 +73,21 @@
 
 | 스킬 ID | `target_selector` | `tags` |
 |----------|-------------------|--------|
-| `skill_power_strike` | `FRONTMOST_ENEMY` | `physical` |
+| `skill_power_strike` | `NEAREST_ENEMY` | `physical` |
 | `skill_arc_bolt` | `NEAREST_ENEMY` | `magic` |
 | `skill_minor_heal` | `LOWEST_HP_RATE_ALLY` | `magic, heal, support` |
 | `skill_guard` | `SELF` | `guard, defense, sustain` |
 | `skill_quick_step` | `SELF` | `mobility, evasion` |
 | `skill_watch_magic` | `ALL_ALLIES` | `magic, support, scout` |
-| `skill_precise_shot` | `AIRBORNE_FIRST_THEN_NEAREST` | `physical, precision, scout` |
+| `skill_precise_shot` | `NEAREST_ENEMY` | `physical, precision, scout` |
 | `skill_brace_barrier` | `SELF` | `shield, defense, sustain` |
 | `skill_weakening_mark` | `HIGHEST_ATTACK_ENEMY` | `magic, support` |
 | `skill_ore_appraisal` | `ALL_ALLIES` | `mining, scout, reward` |
 | `skill_light_pack` | `ALL_ALLIES` | `sustain, mobility` |
 | `skill_lucky_pouch` | `ALL_ALLIES` | `fortune, reward, lucky` |
-| `skill_shadow_attack` | `BACKMOST_ENEMY` | `physical, scout, precision` |
+| `skill_shadow_attack` | `NEAREST_ENEMY` | `physical, scout, precision` |
 | `skill_lucky_heal` | `LOWEST_HP_RATE_ALLY` | `magic, heal, lucky, fortune` |
-| `skill_shield_bash` | `FRONTMOST_ENEMY` | `physical, guard, defense` |
+| `skill_shield_bash` | `NEAREST_ENEMY` | `physical, guard, defense` |
 | `skill_chain_lightning` | `CHAIN_NEAREST_ENEMIES` | `magic, electric` |
 | `skill_ice_lance` | `NEAREST_ENEMY` | `magic, precision, ice` |
 | `skill_field_triage` | `ALL_ALLIES` | `magic, heal, support` |
@@ -98,12 +98,12 @@
 | `skill_executioner_blow` | `LOWEST_HP_RATE_ENEMY` | `physical` |
 | `skill_meteor_fragment` | `NEAREST_ENEMY` | `magic, fire` |
 | `skill_sanctuary` | `ALL_ALLIES` | `magic, heal, shield, sustain` |
-| `skill_phantom_volley` | `AIRBORNE_FIRST_THEN_NEAREST` | `physical, precision, scout` |
+| `skill_phantom_volley` | `NEAREST_ENEMY` | `physical, precision, scout` |
 | `skill_fortress` | `SELF` | `guard, defense, sustain` |
 | `skill_mana_seal` | `MOST_ACTIVE_SKILLS_ENEMY` | `magic, support` |
 | `skill_treasure_resonance` | `ALL_ALLIES` | `fortune, reward, scout` |
 | `skill_pathfinder_insight` | `ALL_ALLIES` | `scout, mobility, trap` |
-| `skill_titan_breaker` | `FRONTMOST_ENEMY` | `physical, guard` |
+| `skill_titan_breaker` | `NEAREST_ENEMY` | `physical, guard` |
 | `skill_perfect_pursuit` | `HIGHEST_EVASION_ENEMY` | `physical, precision, mobility` |
 | `skill_arcane_convergence` | `ALL_ENEMIES` | `magic` |
 | `skill_unbreakable_oath` | `ALL_ALLIES` | `guard, defense, shield, sustain` |
@@ -250,3 +250,21 @@
 - 동일 레벨·동일 실전 스탯·무속성 무기의 평타 DPS 편차가 15%를 넘으면 `power_score`로 숨기지 않고 무기 공격력 자체를 먼저 조정합니다.
 
 ---
+
+<!-- MAPLE_FLAT_COMBAT_V4 -->
+## 평지 전투 스킬 스키마
+
+| 필드 | 계약 |
+|---|---|
+| `targetParamsJson.hitType` | `SINGLE` 또는 `AREA` |
+| `boxWidth`, `boxHeight` | 월드 유닛. 판정은 `boxWidth`로 만든 x 구간만 사용 |
+| `maxTargets` | 범위 공격 몹 카운트. 기본 6 |
+| `taunt` | `radiusMilli`, `durationTicks`, `maxTargets` |
+| `reposition` | `mode`, `offsetMilli`, 선택적 연출 전용 `yOffsetMilli` |
+
+| 스킬 | 대상 | 핵심 |
+|---|---|---|
+| `skill_guardian_challenge` | `SELF` | 반경 6500, 80틱, 최대 6명 도발 |
+| `skill_shadow_attack` | `NEAREST_ENEMY` | `BEHIND_TARGET` 순간이동 후 즉시 재타겟 |
+
+장비 사거리는 `reachMilliOverride → WeaponReachRuleData 타입 표준 → 기존 range 환산` 순서다.

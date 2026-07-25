@@ -95,6 +95,9 @@ script HeadlessCombatActionLogic extends Logic
 			return unit.basicSkill
 		end
 		local function selectTarget(unit, rule)
+			if _HeadlessCombatEngagementLogic:IsEnemyRule(rule) then
+				return _HeadlessCombatEngagementLogic:ResolveEnemyTarget(units, unit, tick)
+			end
 			return _HeadlessCombatUnitTargetLogic:SelectTarget(units, unit, rule, rng)
 		end
 		local function moveSpeed(unit)
@@ -155,16 +158,18 @@ script HeadlessCombatActionLogic extends Logic
 			return selectTarget(unit, "NEAREST")
 		end
 		local function tryApproach(unit, target)
-			local distance = math.abs(target.positionMilli - unit.positionMilli)
-			if distance <= unit.rangeMilli then
+			if _CombatColliderLogic:IsTargetInAttackBox(unit, target, unit.decisionSkill or unit.pendingSkill or unit.basicSkill) then
 				return false
 			end
+			local distance = math.abs(target.positionMilli - unit.positionMilli)
+			local reach = _CombatColliderLogic:ResolveReachMilli(unit,
+				unit.decisionSkill or unit.pendingSkill or unit.basicSkill)
 			if unit.state ~= "RECOVERY" then
 				setState(unit, "MOVING", tick)
 			end
 			local elapsedTicks = math.max(1, tick - (unit.lastMovementTick or tick - decisionIntervalTicks))
 			local direction = target.positionMilli >= unit.positionMilli and 1 or -1
-			applyMovement(unit, direction, math.min(moveSpeed(unit) * elapsedTicks, distance - unit.rangeMilli))
+			applyMovement(unit, direction, math.min(moveSpeed(unit) * elapsedTicks, math.max(1, distance - reach)))
 			unit.lastMovementTick = tick
 			return true
 		end
@@ -213,30 +218,27 @@ script HeadlessCombatActionLogic extends Logic
 					unit.resolvingSkill = pendingSkill
 					if target ~= nil and target.alive then
 						local targetRule = pendingSkill.targetRule or "NEAREST"
-						local targetParams = pendingSkill.targetParams or {}
-						if targetParams.area_selector == "ALL_IN_RADIUS" then
-							local radiusMilli = math.floor((targetParams.radius or 0) * milliPerWorldUnit)
-							local desiredTeam = targetParams.faction == "ALLY" and unit.team
-								or (unit.team == "PARTY" and "MONSTER" or "PARTY")
+						local attackBox = _CombatColliderLogic:AttackInterval(unit, target, pendingSkill)
+						local hitType = _CombatColliderLogic:ResolveHitType(pendingSkill)
+						local maxTargets = _CombatColliderLogic:ResolveMaxTargets(pendingSkill)
+						pushCue({ type = "ATTACK_BOX", tick = tick, unitId = unit.id, skillId = pendingSkill.id,
+							minX = attackBox.minX, maxX = attackBox.maxX, hitType = hitType, maxTargets = maxTargets })
+						if targetRule == "SELF" or targetRule == "ALLY_LOWEST_HP" then
+							_HeadlessCombatEffectLogic:ApplyEffect(unit, target, pendingSkill.effect,
+								units, projectiles, cues, tick, rng, coverage, 1)
+						elseif targetRule == "ALL_ALLIES" then
 							for _, candidate in ipairs(units) do
-								if candidate.alive and candidate.team == desiredTeam
-									and math.abs(candidate.positionMilli - target.positionMilli) <= radiusMilli then
-									_HeadlessCombatEffectLogic:ApplyEffect(unit, candidate, pendingSkill.effect,
-										units, projectiles, cues, tick, rng, coverage, 1)
-								end
-							end
-						elseif targetRule == "ALL_ENEMIES" or targetRule == "ALL_ALLIES" then
-							local desiredTeam = targetRule == "ALL_ALLIES" and unit.team
-								or (unit.team == "PARTY" and "MONSTER" or "PARTY")
-							for _, candidate in ipairs(units) do
-								if candidate.alive and candidate.team == desiredTeam then
+								if candidate.alive and candidate.team == unit.team then
 									_HeadlessCombatEffectLogic:ApplyEffect(unit, candidate, pendingSkill.effect,
 										units, projectiles, cues, tick, rng, coverage, 1)
 								end
 							end
 						else
-							_HeadlessCombatEffectLogic:ApplyEffect(unit, target, pendingSkill.effect,
-								units, projectiles, cues, tick, rng, coverage, 1)
+							local hitTargets = _CombatColliderLogic:CollectHitTargets(units, unit, target, pendingSkill)
+							for _, hitTarget in ipairs(hitTargets) do
+								_HeadlessCombatEffectLogic:ApplyEffect(unit, hitTarget, pendingSkill.effect,
+									units, projectiles, cues, tick, rng, coverage, 1)
+							end
 						end
 					end
 					setState(unit, "RECOVERY", tick + pendingSkill.recoveryTicks)
@@ -295,17 +297,30 @@ script HeadlessCombatActionLogic extends Logic
 			local decisionDue = tick >= (unit.nextDecisionTick or 1)
 			if actionSkill == nil or target == nil or not target.alive or decisionDue then
 				actionSkill = selectAction(unit)
+				local previousTargetId = unit.decisionTargetId or ""
 				target = selectTarget(unit, actionSkill.targetRule)
 				unit.decisionSkill = actionSkill
 				unit.decisionTargetId = target ~= nil and target.id or ""
 				unit.nextDecisionTick = tick + decisionIntervalTicks
 				unit.aiDecisionCount = (unit.aiDecisionCount or 0) + 1
+				if target ~= nil and unit.detectedOnce ~= true then
+					unit.detectedOnce = true
+					pushCue({ type = "DETECT", tick = tick, unitId = unit.id, targetId = target.id })
+				end
+				if target ~= nil and previousTargetId ~= target.id then
+					pushCue({ type = "CHASE_TARGET", tick = tick, unitId = unit.id, targetId = target.id })
+				end
 			end
 			if target == nil then
+				if _HeadlessCombatEngagementLogic:StepPatrol(unit, arenaMin, arenaMax) then
+					movementChanged = true
+					setState(unit, "PATROL", tick)
+					pushCue({ type = "PATROL_STEP", tick = tick, unitId = unit.id,
+						positionMilli = unit.positionMilli, direction = unit.patrolDirection })
+				end
 				return
 			end
-			local distance = math.abs(target.positionMilli - unit.positionMilli)
-			if distance > unit.rangeMilli then
+			if not _CombatColliderLogic:IsTargetInAttackBox(unit, target, actionSkill) then
 				tryApproach(unit, target)
 				return
 			end

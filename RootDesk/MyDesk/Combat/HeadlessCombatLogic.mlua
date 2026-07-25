@@ -23,7 +23,8 @@ script HeadlessCombatLogic extends Logic
 	method void OnBeginPlay()
 		-- Startup validates only configuration. Full deterministic 3v3 probes belong to explicit QA,
 		-- because running two battles synchronously here blocks every world startup.
-		if not _CombatRuntimeCatalogLogic:EnsureLoaded() then
+		if not _CombatRuntimeCatalogLogic:EnsureLoaded()
+			or not _CombatSpatialCatalogLogic:EnsureLoaded() then
 			self.IsReady = false
 			log_error("DE-COMBAT RUNTIME_POLICY_INVALID")
 			return
@@ -31,7 +32,7 @@ script HeadlessCombatLogic extends Logic
 		self.IsReady = true
 		log("DE-COMBAT READY mode=CATALOG_ONLY decisionMs="
 			.. tostring(_CombatRuntimeCatalogLogic:GetInteger("AI_DECISION_INTERVAL_MS"))
-			.. " explicitQa=RunBattleTwice")
+			.. " explicitQa=CombatDeterminismFixtureLogic.RunDiagnostics")
 	end
 
 	@ExecSpace("ServerOnly")
@@ -43,8 +44,9 @@ script HeadlessCombatLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table RunBattle(table combatantSnapshots, table encounter, integer seed)
 		-- Performs run battle within the script's declared authority.
-		if not _CombatRuntimeCatalogLogic:EnsureLoaded() then
-			return { schemaVersion = 1, simRuleVersion = "", winner = "INVALID", endTick = 0,
+		if not _CombatRuntimeCatalogLogic:EnsureLoaded()
+			or not _CombatSpatialCatalogLogic:EnsureLoaded() then
+			return { schemaVersion = 2, simRuleVersion = "", winner = "INVALID", endTick = 0,
 				rngDrawIndex = 0, cues = {}, budgetOk = false, effectCoverage = 0 }
 		end
 		self.StepMs = _CombatRuntimeCatalogLogic:GetInteger("STEP_MS")
@@ -58,7 +60,7 @@ script HeadlessCombatLogic extends Logic
 		local basisPoints = _CombatRuntimeCatalogLogic:GetInteger("BASIS_POINTS")
 		local units = self:BuildUnits(combatantSnapshots, encounter)
 		if #units > self.MaxUnits then
-			return { schemaVersion = 1,
+			return { schemaVersion = 2,
 				simRuleVersion = self.SimRuleVersion,
 				winner = "INVALID",
 				endTick = 0,
@@ -105,7 +107,7 @@ script HeadlessCombatLogic extends Logic
 			local nextTick = maxTicks + 1
 			for _, unit in ipairs(units) do
 				if unit.alive then
-					if unit.state == "MOVING" then
+					if unit.state == "MOVING" or unit.state == "PATROL" then
 						nextTick = math.min(nextTick, math.max(currentTick + 1, unit.nextDecisionTick or currentTick + 1))
 						nextTick = math.min(nextTick, math.max(currentTick + 1, unit.nextActionTick or currentTick + 1))
 					end
@@ -136,7 +138,7 @@ script HeadlessCombatLogic extends Logic
 				return
 			end
 			for _, unit in ipairs(units) do
-				if unit.alive and unit.state == "MOVING" then
+					if unit.alive and (unit.state == "MOVING" or unit.state == "PATROL") then
 					return
 				end
 			end
@@ -160,7 +162,7 @@ script HeadlessCombatLogic extends Logic
 						and currentTick >= (unit.stateUntil or 0) then
 						return true
 					end
-					if unit.state == "IDLE" or unit.state == "MOVING" then
+					if unit.state == "IDLE" or unit.state == "MOVING" or unit.state == "PATROL" then
 						if currentTick >= (unit.nextDecisionTick or 1)
 							or currentTick >= (unit.nextActionTick or 1) then
 							return true
@@ -174,7 +176,6 @@ script HeadlessCombatLogic extends Logic
 		local endTick = maxTicks
 		local tick = 1
 		while tick <= maxTicks do
-			_HeadlessCombatUnitTargetLogic:BeginCombatTick(tick)
 			_HeadlessCombatEffectLogic:AdvanceTick(units, projectiles, cues, tick, rng, coverage)
 			winner = _HeadlessCombatResultLogic:EvaluateWinner(units, cues, tick)
 			if winner ~= "TIMEOUT" then
@@ -220,7 +221,7 @@ script HeadlessCombatLogic extends Logic
 		log("DE-COMBAT BATTLE_DONE cues=" .. tostring(#cues) .. " winner=" .. tostring(winner)
 			.. " endTick=" .. tostring(endTick) .. " decisions=" .. tostring(aiDecisionCount))
 		return {
-			schemaVersion = 1,
+			schemaVersion = 2,
 			simRuleVersion = self.SimRuleVersion,
 			seed = seed,
 			stepMs = self.StepMs,
@@ -309,12 +310,6 @@ script HeadlessCombatLogic extends Logic
 	method integer GetTemporaryStatusValueBp(table unit, string statusKind, string damageType)
 		-- Returns temporary status value bp for the current caller.
 		return _HeadlessCombatEffectLogic:GetTemporaryStatusValueBp(unit, statusKind, damageType)
-	end
-
-	@ExecSpace("ServerOnly")
-	method boolean IsFrontmostForTeam(table target, table units)
-		-- Returns whether the current state satisfies the frontmost for team condition.
-		return _HeadlessCombatUnitTargetLogic:IsFrontmostForTeam(target, units)
 	end
 
 	@ExecSpace("ServerOnly")

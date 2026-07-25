@@ -37,11 +37,8 @@ script ExpeditionCombatSessionOrchestratorLogic extends Logic
 			partyEntities[index].Enable = false
 			partyHpBars[index].Enable = false
 		end
-		local usesMonsterFSM = facade.CombatPresentationKind == "MONSTER"
-			and replay.ambushAgainstPlayer ~= true
-		if not usesMonsterFSM then
-			self:StartMotionInterpolation(facade)
-		end
+		local usesMonsterFSM = false
+		self:StartMotionInterpolation(facade)
 		log("DE-PRESENTATION BATTLE_VIEW_VISIBLE mainWindow=" .. tostring(facade.MainWindow.Enable)
 			.. " battlePanel=" .. tostring(facade.BattlePanel.Enable)
 			.. " avatarStage=" .. tostring(facade.AvatarStage.Enable)
@@ -54,6 +51,7 @@ script ExpeditionCombatSessionOrchestratorLogic extends Logic
 			return
 		end
 		_MonsterNodeCombatFSMLogic:Start(facade)
+		self:StartMotionInterpolation(facade)
 	end
 
 	@ExecSpace("ClientOnly")

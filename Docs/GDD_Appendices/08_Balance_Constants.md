@@ -136,7 +136,6 @@
 | `COMBAT_BASE_MOVE_SPEED` | 2.5 unit/sec |
 | `COMBAT_ALLY_ANCHOR_X` | 2.0 |
 | `COMBAT_ENEMY_ANCHOR_X` | 16.0 |
-| `COMBAT_FORMATION_SPACING` | 1.2 unit |
 | `BASIC_ATTACK_WINDUP_SEC` | 0.25초 |
 | `ACTIVE_SKILL_DEFAULT_CAST_SEC` | 0.35초 |
 | `ACTIVE_SKILL_DEFAULT_RECOVERY_SEC` | 0.20초 |
@@ -429,3 +428,15 @@ PROMOTION_COST_TABLE
 ENGRAVING_SCROLL_TABLE
 DAILY_ECONOMY_TARGETS
 ```
+
+<!-- MAPLE_FLAT_COMBAT_V4 -->
+## 평지 전투 데이터 소스
+
+| 데이터 | 주요 키 |
+|---|---|
+| `CombatSpatialRuleData.csv` | `PARTY_SPAWN_X_1..3`, `RIVAL_SPAWN_X_1..3`, `MONSTER_CENTER_X`, `MONSTER_SPAWN_SPACING`, `PATROL_TURN_MARGIN`, `PATROL_SPEED_PER_TICK`, `DETECTION_RANGE_MILLI`, `BODY_WIDTH_MILLI`, `BODY_HEIGHT_MILLI`, `PROJECTILE_SIZE_BP`, `DEFAULT_MAX_TARGETS=6`, `HIT_IFRAME_TICKS`, `KNOCKBACK_MILLI` |
+| `WeaponReachRuleData.csv` | `weaponType`, `reachMilli`, `colliderHeightMilli`, `spriteSwingWidthPx`, `attackClass` |
+| `EquipmentCatalogData.csv` | 선택적 `reachMilliOverride` |
+
+`spriteSwingWidthPx = reachMilli / 1000 * WEAPON_PX_PER_WORLD_UNIT`이며 1px 초과 편차는
+`tools/msw/weapon_reach_alignment.cjs`가 릴리스 게이트에서 실패시킨다.

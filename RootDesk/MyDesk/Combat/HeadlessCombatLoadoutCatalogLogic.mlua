@@ -192,6 +192,10 @@ script HeadlessCombatLoadoutCatalogLogic extends Logic
 			attackIntervalMs > 0 and attackIntervalMs or defaultInterval))
 		return { id = magical and "BASIC_MAGIC" or "BASIC_ATTACK", targetRule = "NEAREST", windupTicks = 1,
 			recoveryTicks = 1,
+				targetParams = { hitType = "SINGLE",
+					boxWidth = magical and 6 or 1.5,
+					boxHeight = 1.2,
+					maxTargets = 1 },
 				cooldownTicks = math.max(1,
 				math.ceil(intervalMs / _CombatRuntimeCatalogLogic:GetInteger("STEP_MS"))),
 				effect = { kind = "DAMAGE", damageType = magical and "MAGICAL" or "PHYSICAL",
@@ -206,6 +210,12 @@ script HeadlessCombatLoadoutCatalogLogic extends Logic
 		local basic = spec.basicAttack or {}
 		local basisPoints = _CombatRuntimeCatalogLogic:GetInteger("BASIS_POINTS")
 		skill.targetRule = _DungeonCombatCatalogLogic:MapMonsterSelector(basic.selector or "NEAREST_ENEMY")
+		skill.targetParams = {
+			hitType = basic.hit_type or "SINGLE",
+			boxWidth = basic.box_width or 1.5,
+			boxHeight = basic.box_height or 1.2,
+			maxTargets = basic.max_targets or 1
+		}
 		skill.effect.coefficientBp = math.max(1, math.floor(skill.effect.coefficientBp * (basic.multiplier or 1)))
 		skill.effect.element = string.upper(basic.element or "")
 		skill.effect.elementShareBp = math.floor((basic.element_ratio or 0) * basisPoints)

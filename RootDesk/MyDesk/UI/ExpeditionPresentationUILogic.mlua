@@ -514,7 +514,6 @@ script ExpeditionPresentationUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void ApplyMoveCue(table cue)
-		-- Delegates sampled movement projection to the cue presenter.
 		_ExpeditionReplayCuePresenterLogic:ApplyMoveCue(self:BuildReplayContext(), cue)
 	end
 
@@ -856,10 +855,6 @@ script ExpeditionPresentationUILogic extends Logic
 			self:BeginMonsterNodeCombatFSM()
 			return
 		end
-		if event.Action == "MONSTER_FSM_ENGAGE" then
-			_CombatReplayDirectorLogic:BeginMonsterCombatFromDetection()
-			return
-		end
 		if event.Action == "MONSTER_FSM_COMBAT" then
 			self:BeginMonsterNodeReplayCombat()
 			return
@@ -881,7 +876,14 @@ script ExpeditionPresentationUILogic extends Logic
 			self:ApplySpawnCue(cue)
 		elseif cueType == "move" or cueType == "move_sample" then
 			self:ApplyMoveCue(cue)
-		elseif cueType == "attack" or cueType == "windup" then
+		elseif cueType == "patrol_step" or cueType == "teleport"
+			or cueType == "knockback" or cueType == "forced_move" or cueType == "y_offset" then
+			_ExpeditionReplayCuePresenterLogic:ApplyAuthoritativePositionCue(self:BuildReplayContext(), cue)
+		elseif cueType == "detect" or cueType == "chase_target" then
+			_ExpeditionReplayCuePresenterLogic:ApplyTargetCue(self:BuildReplayContext(), cue)
+		elseif cueType == "taunt" then
+			_ExpeditionReplayCuePresenterLogic:ApplyTauntCue(self:BuildReplayContext(), cue)
+		elseif cueType == "attack" or cueType == "windup" or cueType == "attack_box" then
 			self:ApplyAttackCue(cue)
 		elseif cueType == "projectile" then
 			self:ApplyProjectileCue(cue)

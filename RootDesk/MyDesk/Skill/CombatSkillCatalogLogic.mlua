@@ -9,7 +9,7 @@ script CombatSkillCatalogLogic extends Logic
 	method void OnBeginPlay()
 		-- Initializes combat skill catalog logic and its owned runtime resources.
 		if self:EnsureLoaded() and self:ValidateAllEffects() then
-			log("DE-GDD09 COMBAT_SKILL_DATA_OK slot=38 unique=18 operators=" .. tostring(self:Count(self.SupportedOps)))
+			log("DE-GDD09 COMBAT_SKILL_DATA_OK slot=39 unique=18 operators=" .. tostring(self:Count(self.SupportedOps)))
 		else
 			log_error("DE-GDD09 COMBAT_SKILL_DATA_INVALID")
 		end
@@ -27,6 +27,7 @@ script CombatSkillCatalogLogic extends Logic
 		end
 		self.SupportedOps = {
 			DAMAGE = true, HEAL = true, SHIELD = true, CHAIN_DAMAGE = true, MULTI_HIT_DAMAGE = true,
+			TAUNT = true, REPOSITION = true,
 			APPLY_STATUS = true, DISPEL_ONE_STATUS = true,
 			MODIFY_DAMAGE_REDUCTION = true, MODIFY_EVASION_PP = true, MODIFY_WATCH_REST_AMBUSH_PP = true,
 			MODIFY_MINING_YIELD_RATE = true, MODIFY_MOVE_SUPPLY_FLAT = true, MODIFY_EXTRA_RESOURCE_RATE_PP = true,
@@ -34,7 +35,7 @@ script CombatSkillCatalogLogic extends Logic
 			MODIFY_DAMAGE_DONE_RATE = true, MODIFY_HEALING_DONE_RATE = true, REDIRECT_ALLY_DAMAGE_RATE = true,
 			MODIFY_RARE_REWARD_WEIGHT_RATE = true, PARTY_MOBILITY_FLAT = true, EXPLORATION_CHECK_RATE = true,
 			PORT_DETECTION_SENSE_FLAT = true, MODIFY_SELF_DAMAGE_REDUCTION_PP = true,
-			MODIFY_BACKLINE_ALLY_DAMAGE_REDUCTION_PP = true, PORT_DETECTION_RANGE_FLAT = true,
+			MODIFY_CLOSER_ALLY_DAMAGE_REDUCTION_PP = true, PORT_DETECTION_RANGE_FLAT = true,
 			MODIFY_HIDDEN_REWARD_WEIGHT_RATE = true, MODIFY_RARE_FARM_RATE_PP = true,
 			MODIFY_DAMAGE_REDUCTION_PP = true, MODIFY_MAX_HP_RATE = true, EFFECTIVE_STAT_FLAT = true,
 			MAGIC_DAMAGE_RATE = true, PHYSICAL_DAMAGE_RATE = true, STATUS_DURATION_REDUCTION_RATE = true,
@@ -300,12 +301,6 @@ script CombatSkillCatalogLogic extends Logic
 		if selector == "LOWEST_HP_RATE_ENEMY" then
 			return "LOWEST_HP"
 		end
-		if selector == "FRONTMOST_ENEMY" then
-			return "FRONTMOST"
-		end
-		if selector == "BACKMOST_ENEMY" then
-			return "BACKMOST"
-		end
 		if selector == "HIGHEST_ATTACK_ENEMY" then
 			return "HIGHEST_ATTACK"
 		end
@@ -317,9 +312,6 @@ script CombatSkillCatalogLogic extends Logic
 		end
 		if selector == "MOST_ACTIVE_SKILLS_ENEMY" then
 			return "MOST_ACTIVE_SKILLS"
-		end
-		if selector == "AIRBORNE_FIRST_THEN_NEAREST" then
-			return "AIRBORNE_FIRST"
 		end
 		if selector == "ALL_ENEMIES" then
 			return "ALL_ENEMIES"
@@ -446,7 +438,7 @@ script CombatSkillCatalogLogic extends Logic
 			}, sourceEffect)
 		end
 		if sourceEffect.op == "MODIFY_SELF_DAMAGE_REDUCTION_PP"
-			or sourceEffect.op == "MODIFY_BACKLINE_ALLY_DAMAGE_REDUCTION_PP"
+			or sourceEffect.op == "MODIFY_CLOSER_ALLY_DAMAGE_REDUCTION_PP"
 			or sourceEffect.op == "MODIFY_DAMAGE_REDUCTION_PP" then
 			local commonValue = sourceEffect.value or 0
 			local converted = {
@@ -459,10 +451,28 @@ script CombatSkillCatalogLogic extends Logic
 			if sourceEffect.op == "MODIFY_SELF_DAMAGE_REDUCTION_PP" then
 				converted.targetRule = "SELF"
 			end
-			if sourceEffect.op == "MODIFY_BACKLINE_ALLY_DAMAGE_REDUCTION_PP" then
-				converted.targetRule = "BACKLINE_ALLIES"
+			if sourceEffect.op == "MODIFY_CLOSER_ALLY_DAMAGE_REDUCTION_PP" then
+				converted.targetRule = "CLOSER_ALLIES"
 			end
 			return self:ApplyEffectTargetRule(converted, sourceEffect)
+		end
+		if sourceEffect.op == "TAUNT" then
+			return {
+				kind = "TAUNT",
+				targetRule = "SELF",
+				radiusMilli = math.max(1, math.floor(sourceEffect.radius_milli or 1)),
+				durationTicks = math.max(1, math.floor(sourceEffect.duration_ticks or 1)),
+				maxTargets = math.max(1, math.floor(sourceEffect.max_targets
+					or _CombatSpatialCatalogLogic:GetInteger("DEFAULT_MAX_TARGETS")))
+			}
+		end
+		if sourceEffect.op == "REPOSITION" then
+			return {
+				kind = "REPOSITION",
+				mode = sourceEffect.mode or "BEHIND_TARGET",
+				offsetMilli = math.max(0, math.floor(sourceEffect.offset_milli or 0)),
+				yOffsetMilli = math.floor(sourceEffect.y_offset_milli or 0)
+			}
 		end
 		if sourceEffect.op == "DISPEL_ONE_STATUS" then
 			return self:ApplyEffectTargetRule({ kind = "DISPEL_ONE",
@@ -491,6 +501,15 @@ script CombatSkillCatalogLogic extends Logic
 		end
 		local runtime = self:BuildRuntimeSkill(definition.id, self:RuntimeInteger("DEFAULT_HEADLESS_TICK_MS"))
 		runtime.targetRule = self:HeadlessTargetRule(definition.target_selector)
+		local reposition = (runtime.targetParams or {}).reposition
+		if reposition ~= nil then
+			table.insert(children, 1, {
+				kind = "REPOSITION",
+				mode = reposition.mode or "BEHIND_TARGET",
+				offsetMilli = math.max(0, math.floor(reposition.offsetMilli or 0)),
+				yOffsetMilli = math.floor(reposition.yOffsetMilli or 0)
+			})
+		end
 		runtime.effect = #children == 1 and children[1] or { kind = "SEQUENCE", effects = children }
 		return runtime
 	end

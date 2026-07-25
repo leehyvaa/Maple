@@ -181,3 +181,14 @@ maker_stop
 - 재접속 복구와 build/runtime error 부재
 
 검증이 끝나면 Maker를 Edit mode로 종료한다.
+
+<!-- MAPLE_FLAT_COMBAT_V4 -->
+## 서버 권위 전투/리플레이 계약 v2
+
+- `HeadlessCombatLogic`과 leaf들이 배치부터 승패까지 유일한 결과 권위다.
+- 클라이언트 입력·로컬 좌표·로컬 감지는 타겟, 피해, 상태, 사망에 영향을 주지 않는다.
+- 리플레이 스키마는 2, `SIM_RULE_VERSION=headless-maple-flat-xbox-v4`다.
+- 구버전 리플레이는 결과 요약만 표시하며 신규 규칙으로 재시뮬레이션하지 않는다.
+- cue: `PATROL_STEP`, `DETECT`, `CHASE_TARGET`, `ATTACK_BOX`, `TAUNT`,
+  `TELEPORT`, `KNOCKBACK`, `Y_OFFSET`와 기존 피해/상태/사망/`END`.
+- cue 누락 또는 예산 초과 시 클라이언트는 안전 종료하고 결과를 추론하지 않는다.

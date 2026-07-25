@@ -170,3 +170,10 @@
 
 
 ---
+
+<!-- MAPLE_FLAT_COMBAT_V4 -->
+## 몬스터 공격 데이터 계약
+
+`basicAttackJson`과 `patternsJson`은 `selector`, `hit_type`, `box_width`,
+`box_height`, `max_targets`를 소유한다. 적 선택은 기본적으로 `NEAREST_ENEMY`이며
+공중 몬스터도 지상 몬스터와 동일한 x 구간 판정을 사용한다.

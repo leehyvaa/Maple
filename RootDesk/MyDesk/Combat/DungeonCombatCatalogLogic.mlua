@@ -4,12 +4,6 @@ script DungeonCombatCatalogLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method string MapMonsterSelector(string selector)
 		-- Performs map monster selector within the script's declared authority.
-		if selector == "FRONTMOST_ENEMY" then
-			return "FRONTMOST"
-		end
-		if selector == "FARTHEST_ENEMY" then
-			return "BACKMOST"
-		end
 		if selector == "RANDOM_ENEMY" then
 			return "RANDOM_STABLE"
 		end
@@ -180,6 +174,12 @@ script DungeonCombatCatalogLogic extends Logic
 				or math.max(minimumCooldownTicks, math.ceil((pattern.cooldown_sec
 					or _CombatRuntimeCatalogLogic:GetInteger("DUNGEON_DEFAULT_PATTERN_COOLDOWN_SECONDS")) * ticksPerSecond)),
 			effect = effect,
+			targetParams = {
+				hitType = pattern.hit_type or (pattern.selector == "ALL_ENEMIES" and "AREA" or "SINGLE"),
+				boxWidth = pattern.box_width or 1.5,
+				boxHeight = pattern.box_height or 1.2,
+				maxTargets = pattern.max_targets or _CombatSpatialCatalogLogic:GetInteger("DEFAULT_MAX_TARGETS")
+			},
 			canonicalTrigger = trigger
 		}
 		if hpRateBelow ~= nil then
@@ -330,8 +330,8 @@ script DungeonCombatCatalogLogic extends Logic
 				magicReductionBp = definition.magicReductionBp,
 				dodgeBp = definition.dodgeBp,
 				elementResistBp = self:BuildCanonicalElementResists(definition),
-				positionMilli = _CombatRuntimeCatalogLogic:GetInteger("DUNGEON_FORMATION_START_MILLI")
-					+ (index - 1) * _CombatRuntimeCatalogLogic:GetInteger("DUNGEON_FORMATION_SPACING_MILLI"),
+				positionMilli = _CombatSpatialCatalogLogic:GetInteger("MONSTER_CENTER_X")
+					+ (index - 1) * _CombatSpatialCatalogLogic:GetInteger("MONSTER_SPAWN_SPACING"),
 				speedPerTick = ranged and _CombatRuntimeCatalogLogic:GetInteger("DUNGEON_RANGED_SPEED_PER_TICK")
 					or _CombatRuntimeCatalogLogic:GetInteger("MONSTER_DEFAULT_SPEED"),
 				rangeMilli = ranged and _CombatRuntimeCatalogLogic:GetInteger("DUNGEON_RANGED_RANGE_MILLI")

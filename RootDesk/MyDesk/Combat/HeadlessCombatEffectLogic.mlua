@@ -177,6 +177,22 @@ script HeadlessCombatEffectLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method boolean IsCloserAllyToEnemy(table candidate, table source, table units)
+		local candidateDistance = 2147483647
+		local sourceDistance = 2147483647
+		for _, enemy in ipairs(units or {}) do
+			if enemy.alive and enemy.team ~= source.team then
+				candidateDistance = math.min(candidateDistance,
+					math.abs(candidate.positionMilli - enemy.positionMilli))
+				sourceDistance = math.min(sourceDistance,
+					math.abs(source.positionMilli - enemy.positionMilli))
+			end
+		end
+		return candidateDistance < sourceDistance
+			or (candidateDistance == sourceDistance and candidate.stableIndex < source.stableIndex)
+	end
+
+	@ExecSpace("ServerOnly")
 	method void ApplyEffect(table source, table primaryTarget, table effect, table units, table projectiles, table cues, integer tick, table rng, table coverage, integer depth)
 		-- Applies one authoritative effect node with bounded recursion and formula normalization.
 		if effect == nil or depth > _CombatRuntimeCatalogLogic:GetInteger("MAX_EFFECT_DEPTH") then
@@ -185,9 +201,9 @@ script HeadlessCombatEffectLogic extends Logic
 		local basisPoints = _CombatRuntimeCatalogLogic:GetInteger("BASIS_POINTS")
 		coverage[effect.kind] = true
 		local target = primaryTarget
-		if effect.targetRule == "BACKLINE_ALLIES" then
-			if target == nil or target.team ~= source.team or _HeadlessCombatUnitTargetLogic:IsFrontmostForTeam(target,
-				units) then
+		if effect.targetRule == "CLOSER_ALLIES" then
+			if target == nil or target.team ~= source.team
+				or not self:IsCloserAllyToEnemy(target, source, units) then
 				return
 			end
 		elseif effect.targetRule == "SELF" then
@@ -208,12 +224,19 @@ script HeadlessCombatEffectLogic extends Logic
 		if target == nil then
 			return
 		end
-		if effect.condition == "TARGET_FRONTMOST" and not _HeadlessCombatUnitTargetLogic:IsFrontmostForTeam(target,
-			units) then
-			return
+		if effect.condition == "TARGET_NEAREST" then
+			local nearest = _HeadlessCombatEngagementLogic:ResolveEnemyTarget(units, source, tick)
+			if nearest == nil or nearest.id ~= target.id then
+				return
+			end
 		end
 		
 		if effect.kind == "DAMAGE" then
+			if tick - (target.lastHitTick or -1000000) < (target.hitIFrameTicks or 0) then
+				_HeadlessCombatResultLogic:PushCue(cues, { type = "IFRAME_BLOCK", tick = tick,
+					sourceId = source.id, targetId = target.id })
+				return
+			end
 			local damageEffect = self:ResolveDamageEffect(source, effect)
 			local bonusDamage = 0
 			local sourceStats = source.stats or {}
@@ -251,6 +274,7 @@ script HeadlessCombatEffectLogic extends Logic
 				_HeadlessCombatResultLogic:PushCue(cues, { type = "MISS", tick = tick, sourceId = source.id, targetId = target.id })
 				return
 			end
+			target.lastHitTick = tick
 			local remaining = result.amount
 			for _, shield in ipairs(target.shieldStacks) do
 				if remaining > 0 and shield.amount > 0 then
@@ -273,7 +297,17 @@ script HeadlessCombatEffectLogic extends Logic
 				amount = remaining,
 				absorbed = result.absorbed,
 				critical = result.critical,
-				remainingHp = target.hp })
+					remainingHp = target.hp })
+			if target.alive and target.hp > 0 and target.team == "MONSTER" and remaining > 0
+				and (target.knockbackMilli or 0) > 0 then
+				local direction = target.positionMilli >= source.positionMilli and 1 or -1
+				local arenaMin = _CombatRuntimeCatalogLogic:GetInteger("ARENA_MIN_POSITION_MILLI")
+				local arenaMax = _CombatRuntimeCatalogLogic:GetInteger("ARENA_MAX_POSITION_MILLI")
+				target.positionMilli = math.max(arenaMin, math.min(arenaMax,
+					target.positionMilli + direction * target.knockbackMilli))
+				_HeadlessCombatResultLogic:PushCue(cues, { type = "KNOCKBACK", tick = tick,
+					unitId = target.id, sourceId = source.id, positionMilli = target.positionMilli })
+			end
 			if (effect.selfHealFromDamageBp or 0) > 0 and remaining > 0 then
 				local beforeHeal = source.hp
 				source.hp = math.min(source.maxHp, source.hp + _CombatFormulaLogic:MulBp(remaining, effect.selfHealFromDamageBp))
@@ -281,6 +315,52 @@ script HeadlessCombatEffectLogic extends Logic
 					_HeadlessCombatResultLogic:PushCue(cues, { type = "HEAL", tick = tick, sourceId = source.id,
 					targetId = source.id, amount = source.hp - beforeHeal, remainingHp = source.hp })
 				end
+			end
+		elseif effect.kind == "TAUNT" then
+			local radiusMilli = math.max(1, effect.radiusMilli
+				or _CombatSpatialCatalogLogic:GetInteger("DETECTION_RANGE_MILLI"))
+			local durationTicks = math.max(1, effect.durationTicks or 1)
+			local maxTargets = math.max(1, effect.maxTargets
+				or _CombatSpatialCatalogLogic:GetInteger("DEFAULT_MAX_TARGETS"))
+			local candidates = {}
+			for _, candidate in ipairs(units) do
+				if candidate.alive and candidate.team ~= source.team
+					and math.abs(candidate.positionMilli - source.positionMilli) <= radiusMilli then
+					table.insert(candidates, candidate)
+				end
+			end
+			table.sort(candidates, function(a, b) return a.stableIndex < b.stableIndex end)
+			for index = 1, math.min(maxTargets, #candidates) do
+				local candidate = candidates[index]
+				candidate.aggroLockSourceId = source.id
+				candidate.aggroLockUntilTick = tick + durationTicks
+				candidate.decisionTargetId = source.id
+				candidate.nextDecisionTick = tick
+				_HeadlessCombatResultLogic:PushCue(cues, { type = "TAUNT", tick = tick,
+					sourceId = source.id, targetId = candidate.id,
+					expireTick = candidate.aggroLockUntilTick })
+			end
+		elseif effect.kind == "REPOSITION" then
+			local offset = math.max(0, effect.offsetMilli or _CombatSpatialCatalogLogic:GetInteger("BODY_WIDTH_MILLI"))
+			local direction = target.positionMilli >= source.positionMilli and 1 or -1
+			local nextPosition = target.positionMilli
+			if effect.mode == "BEHIND_TARGET" then
+				nextPosition += direction * offset
+			elseif effect.mode == "FRONT_OF_TARGET" then
+				nextPosition -= direction * offset
+			elseif effect.positionMilli ~= nil then
+				nextPosition = effect.positionMilli
+			end
+			nextPosition = math.max(_CombatRuntimeCatalogLogic:GetInteger("ARENA_MIN_POSITION_MILLI"),
+				math.min(_CombatRuntimeCatalogLogic:GetInteger("ARENA_MAX_POSITION_MILLI"), nextPosition))
+			source.positionMilli = nextPosition
+			source.decisionTargetId = ""
+			source.nextDecisionTick = tick
+			_HeadlessCombatResultLogic:PushCue(cues, { type = "TELEPORT", tick = tick,
+				unitId = source.id, targetId = target.id, positionMilli = nextPosition })
+			if (effect.yOffsetMilli or 0) ~= 0 then
+				_HeadlessCombatResultLogic:PushCue(cues, { type = "Y_OFFSET", tick = tick,
+					unitId = source.id, offsetMilli = effect.yOffsetMilli, presentationOnly = true })
 			end
 		elseif effect.kind == "HEAL" then
 			local base = (effect.baseHeal
@@ -429,7 +509,9 @@ script HeadlessCombatEffectLogic extends Logic
 					flightTicks = flightTicks })
 			end
 		elseif effect.kind == "MOVE" then
-			source.positionMilli += effect.distanceMilli
+			source.positionMilli = math.max(_CombatRuntimeCatalogLogic:GetInteger("ARENA_MIN_POSITION_MILLI"),
+				math.min(_CombatRuntimeCatalogLogic:GetInteger("ARENA_MAX_POSITION_MILLI"),
+					source.positionMilli + effect.distanceMilli))
 			_HeadlessCombatResultLogic:PushCue(cues,
 				{ type = "FORCED_MOVE",
 				tick = tick,

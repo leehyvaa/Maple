@@ -8,25 +8,25 @@ script GameRequestBridgeSupportLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method string AuthorizeMutation(any s, string userId, string clientActionId)
+	method string AuthorizeMutation(GameRequestBridgeComponent s, string userId, string clientActionId)
 		-- Centralizes mutation RPC caller validation for domain bridge entry points.
 		return s:ValidateCaller(userId, clientActionId, true)
 	end
 
 	@ExecSpace("ServerOnly")
-	method string AuthorizeRead(any s, string userId, string requestId)
+	method string AuthorizeRead(GameRequestBridgeComponent s, string userId, string requestId)
 		-- Centralizes read RPC caller validation for domain bridge entry points.
 		return s:ValidateCaller(userId, requestId, true)
 	end
 
 	@ExecSpace("ServerOnly")
-	method string AuthorizeBootstrap(any s, string userId, string requestId)
+	method string AuthorizeBootstrap(GameRequestBridgeComponent s, string userId, string requestId)
 		-- Allows the initial load RPC before PlayerDBManager reports LoadComplete.
 		return s:ValidateCaller(userId, requestId, false)
 	end
 
 	@ExecSpace("ClientOnly")
-	method void ApplyResult(any s, string operation, boolean ok, string code, string messageKey, string payloadJson, integer currentVersion, string clientActionId)
+	method void ApplyResult(GameRequestBridgeComponent s, string operation, boolean ok, string code, string messageKey, string payloadJson, integer currentVersion, string clientActionId)
 		-- Commits one RPC result locally and preserves its exact request identity for screen ownership checks.
 		if ok and payloadJson ~= nil and payloadJson ~= "" then
 			payloadJson = _GameRequestBridgeSupportLogic:MergeSnapshotStaticContent(s, payloadJson)
@@ -75,7 +75,7 @@ script GameRequestBridgeSupportLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method string MergeSnapshotStaticContent(any s, string payloadJson)
+	method string MergeSnapshotStaticContent(GameRequestBridgeComponent s, string payloadJson)
 		-- Static catalogue DTOs are sent once per session and reattached locally for legacy screens
 		-- that still consume the unified snapshot shape.
 		local payload = _HttpService:JSONDecode(payloadJson)

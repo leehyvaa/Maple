@@ -167,9 +167,9 @@ script AutoExplorationSimulationLogic extends Logic
 					party.partyId,
 					escapeCommand,
 					"",
-					_ManualExplorationLogic.GraphSchemaVersion,
-					_ManualExplorationLogic.RunRuleVersion,
-					_ManualExplorationLogic.RunRulesVersion)
+					_ExplorationRunVersionLogic.GraphSchemaVersion,
+					_ExplorationRunVersionLogic.RunRuleVersion,
+					_ExplorationRunVersionLogic.RunRulesVersion)
 				currentStop = escaped.ok and escaped.stopReason or "PORT_FAILED"
 				_AutoExplorationTraceLogic:AppendAutoTrace(run, party.partyId, "AUTO_EXIT",
 					escapeCommand, currentStop, escaped.ok and "DYNAMIC_EXIT" or escaped.code)
@@ -213,8 +213,8 @@ script AutoExplorationSimulationLogic extends Logic
 				encounters[node.encounterId] = _DungeonCatalogLogic:GetEncounter(node.encounterId) or {}
 			end
 		end
-		return { schemaVersion = 1, layoutRuleVersion = _ManualExplorationLogic.RunRuleVersion,
-			graphSchemaVersion = _ManualExplorationLogic.GraphSchemaVersion,
+		return { schemaVersion = 2, layoutRuleVersion = _ExplorationRunVersionLogic.RunRuleVersion,
+			graphSchemaVersion = _ExplorationRunVersionLogic.GraphSchemaVersion,
 			dungeonId = selectedDungeon ~= nil and selectedDungeon.dungeonId or "",
 			nodeMapId = selectedDungeon ~= nil and selectedDungeon.nodeMapId or "", seed = seed,
 			sizeClass = graph.sizeClass or "", partyCount = graph.partyCount or #(graph.startOrder or {}),
@@ -395,9 +395,9 @@ script AutoExplorationSimulationLogic extends Logic
 			or _ManualExplorationRunDomainLogic:GetPartyCountForDungeon(dungeon)
 		local run = _ManualExplorationRunDomainLogic:CreateRunWithRivals(
 			seed, snapshots, normalized.parties, partyCount,
-			_ManualExplorationLogic.GraphSchemaVersion,
-			_ManualExplorationLogic.RunRuleVersion,
-			_ManualExplorationLogic.RunRulesVersion)
+			_ExplorationRunVersionLogic.GraphSchemaVersion,
+			_ExplorationRunVersionLogic.RunRuleVersion,
+			_ExplorationRunVersionLogic.RunRulesVersion)
 		run.autoMode = true
 		run.autoDirective = directive
 		_ManualExplorationRunDomainLogic:ConfigureDungeon(run, selectedDungeonId,
@@ -466,9 +466,9 @@ script AutoExplorationSimulationLogic extends Logic
 					partyId,
 					command,
 					argument,
-					_ManualExplorationLogic.GraphSchemaVersion,
-					_ManualExplorationLogic.RunRuleVersion,
-					_ManualExplorationLogic.RunRulesVersion)
+					_ExplorationRunVersionLogic.GraphSchemaVersion,
+					_ExplorationRunVersionLogic.RunRuleVersion,
+					_ExplorationRunVersionLogic.RunRulesVersion)
 				if not applied.ok then
 					_AutoExplorationTraceLogic:AppendAutoTrace(run, partyId, "AI_DECISION_FAILED",
 					command .. ":" .. argument, applied.code or "FAILED",

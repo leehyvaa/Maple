@@ -1,18 +1,7 @@
 @Logic
 script HeadlessCombatUnitTargetLogic extends Logic
 
-	property integer FrontmostCacheTick = -1
-
-	property table FrontmostCacheByTeam = nil
-
 	@ExecSpace("ServerOnly")
-	method void BeginCombatTick(integer tick)
-		-- Resets per-tick frontmost caches before effect and action resolution.
-		if self.FrontmostCacheTick ~= tick then
-			self.FrontmostCacheTick = tick
-			self.FrontmostCacheByTeam = {}
-		end
-	end
 	method table BuildReadinessSnapshots()
 		-- Builds readiness snapshots from validated input without changing authority.
 		return {
@@ -160,9 +149,9 @@ script HeadlessCombatUnitTargetLogic extends Logic
 		local units = {}
 		local basisPoints = _CombatRuntimeCatalogLogic:GetInteger("BASIS_POINTS")
 		local adjustedSnapshots = _PersonalityPolicyLogic:BuildPartyAdjustedSnapshots(snapshots or {})
-		local starts = { _CombatRuntimeCatalogLogic:GetInteger("PARTY_START_1"),
-			_CombatRuntimeCatalogLogic:GetInteger("PARTY_START_2"),
-			_CombatRuntimeCatalogLogic:GetInteger("PARTY_START_3") }
+		local starts = { _CombatSpatialCatalogLogic:GetInteger("PARTY_SPAWN_X_1"),
+			_CombatSpatialCatalogLogic:GetInteger("PARTY_SPAWN_X_2"),
+			_CombatSpatialCatalogLogic:GetInteger("PARTY_SPAWN_X_3") }
 		for index, snapshot in ipairs(adjustedSnapshots) do
 			local stats = snapshot.stats or {}
 			local equipment = snapshot.equipmentBonuses or {}
@@ -245,9 +234,17 @@ script HeadlessCombatUnitTargetLogic extends Logic
 				speedPerTick = profile.speedPerTick,
 					rangeMilli = profile.rangeMilli,
 					preferredRangeMilli = profile.preferredRangeMilli,
-				ranged = profile.ranged == true, roleLabel = profile.roleLabel, state = "IDLE", stateUntil = 0, nextActionTick = 1,
+				ranged = profile.ranged == true, roleLabel = profile.roleLabel, state = "PATROL", stateUntil = 0, nextActionTick = 1,
 				nextDecisionTick = 1, decisionTargetId = "", aiDecisionCount = 0,
 				alive = startingHp > 0, threat = 0, damageDealt = 0, damageTaken = 0, prevented = 0, healingDone = 0,
+				bodyWidthMilli = snapshot.bodyWidthMilli or _CombatSpatialCatalogLogic:GetInteger("BODY_WIDTH_MILLI"),
+				bodyHeightMilli = snapshot.bodyHeightMilli or equipment.colliderHeightMilli
+					or _CombatSpatialCatalogLogic:GetInteger("BODY_HEIGHT_MILLI"),
+				detectionRangeMilli = snapshot.detectionRangeMilli
+					or _CombatSpatialCatalogLogic:GetInteger("DETECTION_RANGE_MILLI"),
+				hitIFrameTicks = snapshot.hitIFrameTicks or _CombatSpatialCatalogLogic:GetInteger("HIT_IFRAME_TICKS"),
+				knockbackMilli = snapshot.knockbackMilli or _CombatSpatialCatalogLogic:GetInteger("KNOCKBACK_MILLI"),
+				lastHitTick = -1000000, aggroLockUntilTick = 0, aggroLockSourceId = "", patrolDirection = 1,
 				statuses = {}, shieldStacks = {}, skill = skillChoice.skill, skillSource = skillChoice.source,
 				skills = skillLoadout.skills, skillSources = skillLoadout.sources, cooldownUntil = {},
 				attackIntervalMs = equipment.attackIntervalMs
@@ -292,14 +289,22 @@ script HeadlessCombatUnitTargetLogic extends Logic
 				attackElement = spec.attackElement or "",
 				elementShareBp = spec.elementShareBp or 0,
 					modifiers = spec.modifiers or {},
-					positionMilli = spec.positionMilli,
+				positionMilli = _CombatSpatialCatalogLogic:GetInteger("MONSTER_CENTER_X")
+					+ (index - 1) * _CombatSpatialCatalogLogic:GetInteger("MONSTER_SPAWN_SPACING"),
 				dungeonTheme = encounter.themeId or "",
 				speedPerTick = spec.speedPerTick or _CombatRuntimeCatalogLogic:GetInteger("MONSTER_DEFAULT_SPEED"),
 					rangeMilli = spec.rangeMilli or _CombatRuntimeCatalogLogic:GetInteger("MONSTER_DEFAULT_RANGE_MILLI"),
 					preferredRangeMilli = spec.rangeMilli or _CombatRuntimeCatalogLogic:GetInteger("MONSTER_DEFAULT_RANGE_MILLI"),
-				state = "IDLE", stateUntil = 0, nextActionTick = 1,
+				state = "PATROL", stateUntil = 0, nextActionTick = 1,
 				nextDecisionTick = 1, decisionTargetId = "", aiDecisionCount = 0,
 				alive = true, threat = 0,
+				bodyWidthMilli = spec.bodyWidthMilli or _CombatSpatialCatalogLogic:GetInteger("BODY_WIDTH_MILLI"),
+				bodyHeightMilli = spec.bodyHeightMilli or _CombatSpatialCatalogLogic:GetInteger("BODY_HEIGHT_MILLI"),
+				detectionRangeMilli = spec.detectionRangeMilli
+					or _CombatSpatialCatalogLogic:GetInteger("DETECTION_RANGE_MILLI"),
+				hitIFrameTicks = spec.hitIFrameTicks or _CombatSpatialCatalogLogic:GetInteger("HIT_IFRAME_TICKS"),
+				knockbackMilli = spec.knockbackMilli or _CombatSpatialCatalogLogic:GetInteger("KNOCKBACK_MILLI"),
+				lastHitTick = -1000000, aggroLockUntilTick = 0, aggroLockSourceId = "", patrolDirection = -1,
 				damageDealt = 0, damageTaken = 0, prevented = 0, healingDone = 0, statuses = {}, shieldStacks = {},
 				skill = spec.skill, skills = monsterSkills, skillSources = monsterSkillSources, cooldownUntil = {},
 				attackIntervalMs = spec.attackIntervalMs
@@ -313,42 +318,6 @@ script HeadlessCombatUnitTargetLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method boolean IsFrontmostForTeam(table target, table units)
-		-- Returns whether the current state satisfies the frontmost for team condition.
-		if target == nil then
-			return false
-		end
-		local team = target.team
-		local cachedId = self.FrontmostCacheByTeam ~= nil and self.FrontmostCacheByTeam[team] or nil
-		if cachedId == nil then
-			local best = nil
-			local bestDistance = 2147483647
-			for _, ally in ipairs(units or {}) do
-				if ally.alive and ally.team == team then
-					local nearestEnemy = 2147483647
-					for _, enemy in ipairs(units or {}) do
-						if enemy.alive and enemy.team ~= team then
-							nearestEnemy = math.min(nearestEnemy,
-								math.abs((ally.positionMilli or 0) - (enemy.positionMilli or 0)))
-						end
-					end
-					if best == nil or nearestEnemy < bestDistance
-						or (nearestEnemy == bestDistance and ally.stableIndex < best.stableIndex) then
-						best = ally
-						bestDistance = nearestEnemy
-					end
-				end
-			end
-			cachedId = best ~= nil and best.id or ""
-			if self.FrontmostCacheByTeam == nil then
-				self.FrontmostCacheByTeam = {}
-			end
-			self.FrontmostCacheByTeam[team] = cachedId
-		end
-		return cachedId ~= "" and cachedId == target.id
-	end
-
-	@ExecSpace("ServerOnly")
 	method boolean IsBetterTarget(table candidate, table best, table source, string rule)
 		-- Compares two alive candidates for one target rule without sorting.
 		if rule == "LOWEST_HP" or rule == "ALLY_LOWEST_HP" then
@@ -356,28 +325,6 @@ script HeadlessCombatUnitTargetLogic extends Logic
 				return true
 			end
 			if candidate.hp * best.maxHp > best.hp * candidate.maxHp then
-				return false
-			end
-			return candidate.stableIndex < best.stableIndex
-		end
-		if rule == "FRONTMOST" then
-			local candidateDistance = math.abs(candidate.positionMilli - source.positionMilli)
-			local bestDistance = math.abs(best.positionMilli - source.positionMilli)
-			if candidateDistance < bestDistance then
-				return true
-			end
-			if candidateDistance > bestDistance then
-				return false
-			end
-			return candidate.stableIndex < best.stableIndex
-		end
-		if rule == "BACKMOST" then
-			local candidateDistance = math.abs(candidate.positionMilli - source.positionMilli)
-			local bestDistance = math.abs(best.positionMilli - source.positionMilli)
-			if candidateDistance > bestDistance then
-				return true
-			end
-			if candidateDistance < bestDistance then
 				return false
 			end
 			return candidate.stableIndex < best.stableIndex
@@ -416,32 +363,6 @@ script HeadlessCombatUnitTargetLogic extends Logic
 				return true
 			end
 			if #(candidate.skills or {}) < #(best.skills or {}) then
-				return false
-			end
-			return candidate.stableIndex < best.stableIndex
-		end
-		if rule == "AIRBORNE_FIRST" then
-			if candidate.airborne == true and best.airborne ~= true then
-				return true
-			end
-			if candidate.airborne ~= best.airborne then
-				return false
-			end
-			local candidateDistance = math.abs(candidate.positionMilli - source.positionMilli)
-			local bestDistance = math.abs(best.positionMilli - source.positionMilli)
-			if candidateDistance < bestDistance then
-				return true
-			end
-			if candidateDistance > bestDistance then
-				return false
-			end
-			return candidate.stableIndex < best.stableIndex
-		end
-		if rule == "HIGHEST_THREAT" then
-			if candidate.threat > best.threat then
-				return true
-			end
-			if candidate.threat < best.threat then
 				return false
 			end
 			return candidate.stableIndex < best.stableIndex
