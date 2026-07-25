@@ -1,6 +1,8 @@
 @Logic
 script ExpeditionReplayMotionPresenterLogic extends Logic
 
+	property boolean MonsterSpeedContinuityLogged = false
+
 	property table Rules = nil
 
 	property table Units = nil
@@ -217,6 +219,12 @@ script ExpeditionReplayMotionPresenterLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method void ResetMonsterSpeedContinuityLog()
+		-- Resets one-shot speed evidence for the next monster-node combat replay.
+		self.MonsterSpeedContinuityLogged = false
+	end
+
+	@ExecSpace("ClientOnly")
 	method number UpdateMotionInterpolation(table context, number previousTime)
 		-- Advances every non-terminal unit toward its target and returns the new time baseline.
 		if context.unitTargetX == nil then
@@ -234,7 +242,28 @@ script ExpeditionReplayMotionPresenterLogic extends Logic
 			local state = context.unitMotionStates[unitId]
 			if targetX ~= nil and isvalid(entity) and state ~= "ATTACK" and state ~= "DEAD" then
 				local p = entity.UITransformComponent.anchoredPosition
-				local nextX = p.x + (targetX - p.x) * alpha
+				local remainingX = targetX - p.x
+				local nextX = p.x + remainingX * alpha
+				if string.upper(context.presentationKind or "") == "MONSTER" then
+					-- Monster-node replay samples may update their target abruptly, but the
+					-- visual unit must travel there at its unchanged FSM movement speed.
+					local baseSpeed = _MonsterNodeCombatFSMLogic:GetBaseMoveSpeed(unitId)
+					local movementDelta = math.min(delta, _MonsterNodeCombatFSMLogic.MovementDeltaCap)
+					local maxStep = baseSpeed * movementDelta
+					if math.abs(remainingX) > maxStep then
+						nextX = p.x + (remainingX > 0 and maxStep or -maxStep)
+					else
+						nextX = targetX
+					end
+					if not self.MonsterSpeedContinuityLogged and math.abs(remainingX) > maxStep then
+						self.MonsterSpeedContinuityLogged = true
+						local appliedSpeed = math.abs(nextX - p.x) / math.max(delta, 0.001)
+						log("DE-MONSTER-FSM SPEED_LOCK unit=" .. unitId
+							.. " baseSpeed=" .. tostring(baseSpeed)
+							.. " appliedSpeed=" .. tostring(appliedSpeed)
+							.. " maxFrameStep=" .. tostring(maxStep))
+					end
+				end
 				if math.abs(targetX - nextX) < self:Rule("MOTION_SNAP_X") then
 					nextX = targetX
 				end

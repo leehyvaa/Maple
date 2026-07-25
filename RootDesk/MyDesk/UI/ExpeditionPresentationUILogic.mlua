@@ -153,6 +153,8 @@ script ExpeditionPresentationUILogic extends Logic
 
 	property any MonsterContentIds = nil
 
+	property any MonsterMoveSpeedMultipliers = nil
+
 	property any UnitVisualMode = nil
 
 	property any ProjectileTimerIds = nil
@@ -480,6 +482,7 @@ script ExpeditionPresentationUILogic extends Logic
 		self.UnitTargetX = context.unitTargetX
 		self.UnitMaxHp = context.unitMaxHp
 		self.MonsterContentIds = context.monsterContentIds
+		self.MonsterMoveSpeedMultipliers = context.monsterMoveSpeedMultipliers
 		self.UnitVisualMode = context.unitVisualMode
 		self.ProjectileTimerIds = context.projectileTimerIds
 		self.DeathHideTimerIds = context.deathHideTimerIds
@@ -544,9 +547,11 @@ script ExpeditionPresentationUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void BeginMonsterNodeReplayCombat()
+		-- Starts combat replay motion with the monster-node base-speed lock enabled.
 		if self.CombatPresentationKind ~= "MONSTER" then
 			return
 		end
+		_ExpeditionReplayMotionPresenterLogic:ResetMonsterSpeedContinuityLog()
 		self:StartMotionInterpolation()
 		log("DE-MONSTER-FSM REPLAY_MOTION_ACTIVE")
 	end

@@ -26,14 +26,18 @@ script ExpeditionReplayCueSupportLogic extends Logic
 		_ExpeditionReplayMotionPresenterLogic:ClearUnitMotionTimer(context, cue.sourceId)
 		context.unitMotionStates[cue.sourceId] = "ATTACK"
 		local definition = _ExpeditionPresentationRuleCatalogLogic:GetUnit(cue.sourceId)
-		if (definition ~= nil and definition.entitySlot == "GUARDIAN")
+		local allowsInstantLunge = string.upper(context.presentationKind or "") ~= "MONSTER"
+			or cue.allowInstantMovement == true
+		if allowsInstantLunge and ((definition ~= nil and definition.entitySlot == "GUARDIAN")
 			or (_ExpeditionReplayMotionPresenterLogic:IsMonsterUnit(cue.sourceId)
-				and not _ExpeditionReplayMotionPresenterLogic:IsAvatarCombatUnit(context, cue.sourceId)) then
+				and not _ExpeditionReplayMotionPresenterLogic:IsAvatarCombatUnit(context, cue.sourceId))) then
 			_ExpeditionReplayMotionPresenterLogic:ApplyAttackLunge(context, cue.sourceId, cue.targetId)
 		end
 		if _ExpeditionReplayMotionPresenterLogic:IsMonsterUnit(cue.sourceId)
 			and _ExpeditionReplayMotionPresenterLogic:IsAvatarCombatUnit(context, cue.sourceId) then
-			_ExpeditionReplayMotionPresenterLogic:ApplyAttackLunge(context, cue.sourceId, cue.targetId)
+			if allowsInstantLunge then
+				_ExpeditionReplayMotionPresenterLogic:ApplyAttackLunge(context, cue.sourceId, cue.targetId)
+			end
 			_ExpeditionReplayMotionPresenterLogic:PlayAvatarAction(source, "alert", "alert",
 				SpriteAnimClipPlayType.Onetime, s:Rule("AVATAR_ATTACK_PLAY_RATE"))
 			_TimerService:SetTimerOnce(function()
@@ -127,6 +131,7 @@ script ExpeditionReplayCueSupportLogic extends Logic
 		context.unitTargetX = {}
 		context.unitMaxHp = {}
 		context.monsterContentIds = {}
+		context.monsterMoveSpeedMultipliers = {}
 		context.unitVisualMode = {}
 		for _, definition in ipairs(_ExpeditionPresentationRuleCatalogLogic:GetUnits()) do
 			context.unitMaxHp[definition.unitId] = definition.initialMaxHp

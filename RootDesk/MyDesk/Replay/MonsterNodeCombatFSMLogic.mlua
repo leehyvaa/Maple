@@ -17,11 +17,11 @@ script MonsterNodeCombatFSMLogic extends Logic
 
 	property number AttackRangeX = 150
 
-	property number PartyPatrolSpeedX = 110
+	property number PartyPatrolSpeedX = 220
 
-	property number MonsterPatrolSpeedX = 32
+	property number MonsterBaseMoveSpeedX = 200
 
-	property number ChaseSpeedX = 125
+	property number MovementDeltaCap = 0.0333333333333333
 
 	@ExecSpace("ClientOnly")
 	method void Start(any presenter)
@@ -77,13 +77,17 @@ script MonsterNodeCombatFSMLogic extends Logic
 					direction = -1,
 					patrolMin = -720 + (index - 1) * 35,
 					patrolMax = 820 + (index - 1) * 35,
-					speed = self.MonsterPatrolSpeedX
+					speed = self:GetBaseMoveSpeed(unitId)
 				}
 				presenter.UnitTargetX[unitId] = startX
 				presenter.UnitMotionStates[unitId] = "WALK"
 				presenter:SetFacing(unitId, self.Units[unitId].direction > 0)
 				self:PlaySustainedWalk(unitId)
 				presenter:PositionUnitHUD(unitId)
+				log("DE-MONSTER-FSM MONSTER_SPEED unit=" .. unitId
+					.. " base=" .. tostring(self.MonsterBaseMoveSpeedX)
+					.. " multiplier=" .. tostring(self:GetMonsterMoveSpeedMultiplier(unitId))
+					.. " applied=" .. tostring(self.Units[unitId].speed))
 			end
 		end
 		self.Running = true
@@ -95,8 +99,31 @@ script MonsterNodeCombatFSMLogic extends Logic
 			return
 		end
 		log("DE-MONSTER-FSM START state=PATROL partySpeed=" .. tostring(self.PartyPatrolSpeedX)
+			.. " monsterBaseSpeed=" .. tostring(self.MonsterBaseMoveSpeedX)
 			.. " detectionRange=" .. tostring(self.DetectionRangeX)
 			.. " attackRange=" .. tostring(self.AttackRangeX))
+	end
+
+	@ExecSpace("ClientOnly")
+	method number GetMonsterMoveSpeedMultiplier(string unitId)
+		-- Preserves authored slow/fast monster differences around the 200 presentation baseline.
+		if self.Presenter == nil or self.Presenter.MonsterMoveSpeedMultipliers == nil then
+			return 1
+		end
+		local multiplier = self.Presenter.MonsterMoveSpeedMultipliers[unitId] or 1
+		if multiplier <= 0 then
+			return 1
+		end
+		return multiplier
+	end
+
+	@ExecSpace("ClientOnly")
+	method number GetBaseMoveSpeed(string unitId)
+		-- Returns the unchanged per-unit movement speed shared by patrol, chase, and combat.
+		if string.sub(unitId or "", 1, 1) == "M" then
+			return self.MonsterBaseMoveSpeedX * self:GetMonsterMoveSpeedMultiplier(unitId)
+		end
+		return self.PartyPatrolSpeedX
 	end
 
 	@ExecSpace("ClientOnly")
@@ -166,8 +193,11 @@ script MonsterNodeCombatFSMLogic extends Logic
 		local now = _UtilLogic.ElapsedSeconds
 		local delta = now - self.LastUpdateTime
 		self.LastUpdateTime = now
-		if delta <= 0 or delta > 0.1 then
+		if delta <= 0 then
 			delta = 0.02
+		elseif delta > self.MovementDeltaCap then
+			-- Do not visually catch up a delayed timer by jumping a large distance in one frame.
+			delta = self.MovementDeltaCap
 		end
 		local engageSource = nil
 		local engageTarget = nil
@@ -195,7 +225,7 @@ script MonsterNodeCombatFSMLogic extends Logic
 						engageTarget = nearest.unit
 						break
 					end
-					self:MoveUnit(unit, direction, self.ChaseSpeedX, delta)
+					self:MoveUnit(unit, direction, unit.speed, delta)
 				else
 					local positionX = unit.entity.UITransformComponent.anchoredPosition.x
 					if unit.direction > 0 and positionX >= unit.patrolMax then
@@ -232,7 +262,9 @@ script MonsterNodeCombatFSMLogic extends Logic
 		end
 		log("DE-MONSTER-FSM ENGAGE source=" .. source.id
 			.. " target=" .. target.id
-			.. " trigger=ATTACK_RANGE")
+			.. " trigger=ATTACK_RANGE"
+			.. " sourceSpeed=" .. tostring(source.speed)
+			.. " targetSpeed=" .. tostring(target.speed))
 		_CombatReplayDirectorLogic:BeginMonsterCombatFromDetection()
 	end
 
