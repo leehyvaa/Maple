@@ -1,0 +1,130 @@
+@Logic
+script GameRequestBridgeFacilityLogic extends Logic
+
+	@ExecSpace("ServerOnly")
+	method void OnBeginPlay()
+		-- Confirms that facility-scoped bridge routing is registered before RPC handling begins.
+		log("DE-ARCH GAME_REQUEST_BRIDGE_FACILITY_READY")
+	end
+
+	@ExecSpace("ServerOnly")
+	method void RequestGetLifecycle(any s, string requestId, string userId, string authCode)
+		-- Continues the request only after the bridge has authenticated the caller.
+		if authCode ~= "OK" then
+			s:ReceiveResult("GetLifecycle", false, authCode, "", "", 0, userId)
+			return
+		end
+		s:SendApplicationResult("GetLifecycle", _FacilityJobApplicationLogic:GetLifecycle(s.Entity), userId)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void RequestSetScoutPreference(any s, string preference, string clientActionId, string userId, string authCode)
+		-- Continues the request only after the bridge has authenticated the caller.
+		if authCode ~= "OK" then
+			s:ReceiveResult("SetScoutPreference", false, authCode, "", "", 0, userId)
+			return
+		end
+		s:SendApplicationResult("SetScoutPreference",
+			_ScoutPreferenceApplicationLogic:SetScoutPreference(s.Entity, preference), userId)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void RequestStartLifecycleJob(any s, string kind, string characterId, string clientActionId, string userId, string authCode)
+		-- Continues the request only after the bridge has authenticated the caller.
+		if authCode ~= "OK" then
+			s:ReceiveResult("StartLifecycleJob", false, authCode, "", "", 0, userId)
+			return
+		end
+		s:SendApplicationResult("StartLifecycleJob", _FacilityJobApplicationLogic:StartLifecycleJob(
+			s.Entity, kind, characterId, clientActionId), userId)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void RequestClaimLifecycleJob(any s, string jobId, string clientActionId, string userId, string authCode)
+		-- Continues the request only after the bridge has authenticated the caller.
+		if authCode ~= "OK" then
+			s:ReceiveResult("ClaimLifecycleJob", false, authCode, "", "", 0, userId)
+			return
+		end
+		s:SendApplicationResult("ClaimLifecycleJob", _FacilityJobApplicationLogic:ClaimLifecycleJob(
+			s.Entity, jobId, clientActionId), userId)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void RequestUpgradeLifecycleFacility(any s, string facility, string clientActionId, string userId, string authCode)
+		-- Continues the request only after the bridge has authenticated the caller.
+		if authCode ~= "OK" then
+			s:ReceiveResult("UpgradeLifecycleFacility", false, authCode, "", "", 0, userId)
+			return
+		end
+		s:SendApplicationResult("UpgradeLifecycleFacility", _FacilityJobApplicationLogic:UpgradeLifecycleFacility(
+			s.Entity, facility, clientActionId), userId)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void RequestCancelLifecycleJob(any s, string jobId, string clientActionId, string userId, string authCode)
+		-- Continues the request only after the bridge has authenticated the caller.
+		if authCode ~= "OK" then
+			s:ReceiveResult("CancelLifecycleJob", false, authCode, "", "", 0, userId)
+			return
+		end
+		s:SendApplicationResult("CancelLifecycleJob", _FacilityJobApplicationLogic:CancelLifecycleJob(
+			s.Entity, jobId, clientActionId), userId)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void RequestAssignLifecycleInstructor(any s, string instructorId, string characterId, string clientActionId, string userId, string authCode)
+		-- Continues the request only after the bridge has authenticated the caller.
+		if authCode ~= "OK" then
+			s:ReceiveResult("AssignLifecycleInstructor", false, authCode, "", "", 0, userId)
+			return
+		end
+		s:SendApplicationResult("AssignLifecycleInstructor", _FacilityJobApplicationLogic:AssignInstructor(
+			s.Entity, instructorId, characterId, clientActionId), userId)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void RequestUnassignLifecycleInstructor(any s, string characterId, string clientActionId, string userId, string authCode)
+		-- Continues the request only after the bridge has authenticated the caller.
+		if authCode ~= "OK" then
+			s:ReceiveResult("UnassignLifecycleInstructor", false, authCode, "", "", 0, userId)
+			return
+		end
+		s:SendApplicationResult("UnassignLifecycleInstructor", _FacilityJobApplicationLogic:UnassignInstructor(
+			s.Entity, characterId, clientActionId), userId)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void RequestAcceleratePromotionJob(any s, string jobId, string clientActionId, string userId, string authCode)
+		-- Continues the request only after the bridge has authenticated the caller.
+		if authCode ~= "OK" then
+			s:ReceiveResult("AcceleratePromotion", false, authCode, "", "", 0, userId)
+			return
+		end
+		s:SendApplicationResult("AcceleratePromotion", _FacilityJobApplicationLogic:AcceleratePromotionJob(
+			s.Entity, jobId, clientActionId), userId)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void RequestStartRetirement(any s, string characterId, string legacySkillId, string clientActionId, string userId, string authCode)
+		-- Continues the request only after the bridge has authenticated the caller.
+		if authCode ~= "OK" then
+			s:ReceiveResult("StartRetirement", false, authCode, "", "", 0, userId)
+			return
+		end
+		s:SendApplicationResult("StartRetirement", _FacilityJobApplicationLogic:StartRetirement(
+			s.Entity, characterId, legacySkillId, clientActionId), userId)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void RequestStartRetirementWithReward(any s, string characterId, string legacySkillId, string rewardKind, string clientActionId, string userId, string authCode)
+		-- Continues the request only after the bridge has authenticated the caller.
+		if authCode ~= "OK" then
+			s:ReceiveResult("StartRetirement", false, authCode, "", "", 0, userId)
+			return
+		end
+		s:SendApplicationResult("StartRetirement", _FacilityJobApplicationLogic:StartRetirementWithReward(
+			s.Entity, characterId, legacySkillId, rewardKind, clientActionId), userId)
+	end
+
+end

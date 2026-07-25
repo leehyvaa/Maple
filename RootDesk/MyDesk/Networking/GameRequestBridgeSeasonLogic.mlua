@@ -1,0 +1,111 @@
+@Logic
+script GameRequestBridgeSeasonLogic extends Logic
+
+	@ExecSpace("ServerOnly")
+	method void OnBeginPlay()
+		-- Confirms that season-scoped bridge routing is registered before RPC handling begins.
+		log("DE-ARCH GAME_REQUEST_BRIDGE_SEASON_READY")
+	end
+
+	@ExecSpace("ServerOnly")
+	method void RequestGetConvenience(any s, string requestId, string userId, string authCode)
+		-- Continues the request only after the bridge has authenticated the caller.
+		if authCode ~= "OK" then
+			s:ReceiveResult("GetConvenience", false, authCode, "", "", 0, userId)
+			return
+		end
+		s:SendApplicationResult("GetConvenience", _SeasonPassApplicationLogic:GetSnapshot(s.Entity), userId)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void RequestGetShop(any s, string requestId, string userId, string authCode)
+		-- Continues the request only after the bridge has authenticated the caller.
+		if authCode ~= "OK" then
+			s:ReceiveResult("GetShop", false, authCode, "", "", 0, userId)
+			return
+		end
+		s:SendApplicationResult("GetShop", _SeasonPassApplicationLogic:GetShopSnapshot(s.Entity), userId)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void RequestPurchaseShopProduct(any s, string productId, integer orderQuantity, string clientActionId, string userId, string authCode)
+		-- Continues the request only after the bridge has authenticated the caller.
+		if authCode ~= "OK" then
+			s:ReceiveResult("PurchaseShop", false, authCode, "", "", 0, userId)
+			return
+		end
+		s:SendApplicationResult("PurchaseShop", _SeasonPassApplicationLogic:PurchaseShopProduct(
+			s.Entity, productId, orderQuantity, clientActionId), userId)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void RequestClaimFirstEscapeReward(any s, string offerId, string skillId, string clientActionId, string userId, string authCode)
+		-- Continues the request only after the bridge has authenticated the caller.
+		if authCode ~= "OK" then
+			s:ReceiveResult("ClaimFirstEscapeReward", false, authCode, "", "", 0, userId)
+			return
+		end
+		s:SendApplicationResult("ClaimFirstEscapeReward", _SeasonPassApplicationLogic:ClaimFirstEscapeReward(
+			s.Entity, offerId, skillId, clientActionId), userId)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void RequestClaimSeasonPass(any s, string track, integer tier, string clientActionId, string userId, string authCode)
+		-- Continues the request only after the bridge has authenticated the caller.
+		if authCode ~= "OK" then
+			s:ReceiveResult("ClaimSeasonPass", false, authCode, "", "", 0, userId)
+			return
+		end
+		s:SendApplicationResult("ClaimSeasonPass", _SeasonPassApplicationLogic:ClaimSeasonReward(
+			s.Entity, track, tier, clientActionId), userId)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void RequestSetHomeCosmetic(any s, string cosmeticId, string clientActionId, string userId, string authCode)
+		-- Continues the request only after the bridge has authenticated the caller.
+		if authCode ~= "OK" then
+			s:ReceiveResult("SetHomeCosmetic", false, authCode, "", "", 0, userId)
+			return
+		end
+		s:SendApplicationResult("SetHomeCosmetic", _SeasonPassApplicationLogic:SetHomeCosmetic(
+			s.Entity, cosmeticId, clientActionId), userId)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void RequestGetSeason(any s, string requestId, string userId, string authCode)
+		-- Continues the request only after the bridge has authenticated the caller.
+		if authCode ~= "OK" then
+			s:ReceiveResult("GetSeason", false, authCode, "", "", 0, userId)
+			return
+		end
+		local result = _EndgameApplicationLogic:GetSeason(s.Entity)
+		s:ReceiveResult("GetSeason", result.ok, result.code, "", s:EncodeJsonSafe(result), 0, userId)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void RequestPurchaseSeasonCosmetic(any s, string cosmeticId, string clientActionId, string userId, string authCode)
+		-- Continues the request only after the bridge has authenticated the caller.
+		if authCode ~= "OK" then
+			s:ReceiveResult("SeasonCosmetic", false, authCode, "", "", 0, userId)
+			return
+		end
+		local result = _EndgameApplicationLogic:MutateSeason(s.Entity, "COSMETIC", cosmeticId, clientActionId)
+		s:ReceiveResult("SeasonCosmetic", result.ok, result.code, "", s:EncodeJsonSafe(result), 0, userId)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void RequestRegisterSeason(any s, string league, string clientActionId, string userId, string authCode)
+		-- Continues the request only after the bridge has authenticated the caller.
+		if authCode ~= "OK" then
+			s:ReceiveResult("RegisterSeason", false, authCode, "", "", 0, userId)
+			return
+		end
+		if league ~= "MAJOR" and league ~= "MINOR" then
+			s:ReceiveResult("RegisterSeason", false, "CHAMPIONS_LEAGUE_INVALID", "", "", 0, userId)
+			return
+		end
+		local result = _EndgameApplicationLogic:RegisterSeason(s.Entity, league, clientActionId)
+		s:ReceiveResult("RegisterSeason", result.ok, result.code, "", s:EncodeJsonSafe(result), 0, userId)
+	end
+
+end

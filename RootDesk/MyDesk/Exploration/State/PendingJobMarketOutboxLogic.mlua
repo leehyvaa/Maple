@@ -1,6 +1,8 @@
 @Logic
 script PendingJobMarketOutboxLogic extends Logic
 
+	property string BranchKey = "marketReleaseOutbox"
+
 	@ExecSpace("ServerOnly")
 	method void OnBeginPlay()
 		-- Confirms durable market-release outbox support is registered before transfer mutations.
@@ -10,62 +12,28 @@ script PendingJobMarketOutboxLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table BuildDefaultOutbox()
 		-- Returns the empty market-release outbox branch for pending-job payloads.
-		return { schemaVersion = 1 }
+		return _DurableOutboxPortLogic:BuildDefaultOutbox(1)
 	end
 
 	@ExecSpace("ServerOnly")
 	method table SupportEnqueueMarketRelease(any owner, string listingId, string clientActionId)
 		-- Enqueues a durable market listing activation after the player job aggregate commits.
-		local data = owner:GetData()
-		if data == nil then
-			return { ok = false, code = "LOAD_NOT_READY", mutated = false }
-		end
-		data.marketReleaseOutbox = data.marketReleaseOutbox or self:BuildDefaultOutbox()
-		if data.marketReleaseOutbox[listingId] ~= nil then
-			return { ok = true, code = "OK", mutated = false }
-		end
-		data.marketReleaseOutbox[listingId] = { listingId = listingId,
+		return _DurableOutboxPortLogic:SupportReserveRow(owner, self.BranchKey, listingId, {
+			listingId = listingId,
 			createdAtUtcMs = DateTime.UtcNow.Elapsed,
-			state = "ACTIVATE_PENDING" }
-		data.dataVersion = (data.dataVersion or 1) + 1
-		data.lastActionId = clientActionId
-		owner.PayloadJson = _HttpService:JSONEncode(data)
-		return { ok = true, code = "OK", mutated = true }
+			state = "ACTIVATE_PENDING" }, clientActionId)
 	end
 
 	@ExecSpace("ServerOnly")
 	method table SupportGetMarketReleaseOutbox(any owner)
 		-- Returns ordered durable outbox rows without exposing the aggregate payload table.
-		local data = owner:GetData()
-		local rows = {}
-		if data == nil then
-			return rows
-		end
-		for id, entry in pairs(data.marketReleaseOutbox or {}) do
-			if id ~= "schemaVersion" then
-				table.insert(rows, entry)
-			end
-		end
-		table.sort(rows, function(a, b) return a.createdAtUtcMs < b.createdAtUtcMs end)
-		return rows
+		return _DurableOutboxPortLogic:SupportListRows(owner, self.BranchKey, "createdAtUtcMs")
 	end
 
 	@ExecSpace("ServerOnly")
 	method table SupportAckMarketRelease(any owner, string listingId, string clientActionId)
 		-- Acknowledges a reconciled market release and removes the durable outbox row.
-		local data = owner:GetData()
-		if data == nil then
-			return { ok = false, code = "LOAD_NOT_READY", mutated = false }
-		end
-		data.marketReleaseOutbox = data.marketReleaseOutbox or self:BuildDefaultOutbox()
-		if data.marketReleaseOutbox[listingId] == nil then
-			return { ok = true, code = "OK", mutated = false }
-		end
-		data.marketReleaseOutbox[listingId] = nil
-		data.dataVersion = (data.dataVersion or 1) + 1
-		data.lastActionId = clientActionId
-		owner.PayloadJson = _HttpService:JSONEncode(data)
-		return { ok = true, code = "OK", mutated = true }
+		return _DurableOutboxPortLogic:SupportAckRow(owner, self.BranchKey, listingId, clientActionId)
 	end
 
 end

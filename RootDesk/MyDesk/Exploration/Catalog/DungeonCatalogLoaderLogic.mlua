@@ -162,7 +162,7 @@ script DungeonCatalogLoaderLogic extends Logic
 		for _, dungeonId in ipairs(dungeonOrder) do
 			local dungeon = dungeonsById[dungeonId]
 			local rows = _DungeonContentRepositoryLogic:GetDungeonMonsterPool(dungeonId, "")
-			if #rows < 5 then
+			if #rows < _CombatRuntimeCatalogLogic:GetInteger("DUNGEON_PRIMARY_POOL_MIN_ROWS") then
 				return { ok = false, code = "MONSTER_POOL_INVALID:" .. dungeonId }
 			end
 			local ids = {}
@@ -431,7 +431,11 @@ script DungeonCatalogLoaderLogic extends Logic
 	method void SupportRebuildRuntimeGraph(any s, table graph, integer targetNodeCount)
 		-- Builds a round symmetric graph whose edges stay between neighboring radial layers.
 		local partyCount = graph.partyCount
-		local candidateCount = targetNodeCount - partyCount - 2
+		local reservedNodes = _ExplorationRuleCatalogLogic:GetInteger("DUNGEON_RUNTIME_RESERVED_NODES")
+		local candidateCount = targetNodeCount - partyCount - reservedNodes
+		local outerRingCount = _ExplorationRuleCatalogLogic:GetInteger("DUNGEON_RUNTIME_OUTER_RING_COUNT")
+		local innerRingMax = _ExplorationRuleCatalogLogic:GetInteger("DUNGEON_RUNTIME_INNER_RING_MAX")
+		local centerApproachIndex = _ExplorationRuleCatalogLogic:GetInteger("DUNGEON_RUNTIME_CENTER_APPROACH_INDEX")
 		local candidateIds = {}
 		for nodeNumber = 9, 19 do
 			table.insert(candidateIds, "N" .. string.format("%02d", nodeNumber))
@@ -443,20 +447,20 @@ script DungeonCatalogLoaderLogic extends Logic
 		local middleRing = {}
 		local innerRing = {}
 		local coreRing = {}
-		for index = 1, 16 do
+		for index = 1, outerRingCount do
 			table.insert(outerRing, candidateIds[index])
 		end
-		for index = 17, 32 do
+		for index = outerRingCount + 1, outerRingCount * 2 do
 			table.insert(middleRing, candidateIds[index])
 		end
-		local remainingRingCount = math.max(0, candidateCount - 33)
-		for index = 1, math.min(8, remainingRingCount) do
-			table.insert(innerRing, candidateIds[32 + index])
+		local remainingRingCount = math.max(0, candidateCount - (outerRingCount * 2 + 1))
+		for index = 1, math.min(innerRingMax, remainingRingCount) do
+			table.insert(innerRing, candidateIds[outerRingCount * 2 + index])
 		end
-		for index = 1, math.min(8, math.max(0, remainingRingCount - 8)) do
-			table.insert(coreRing, candidateIds[40 + index])
+		for index = 1, math.min(innerRingMax, math.max(0, remainingRingCount - innerRingMax)) do
+			table.insert(coreRing, candidateIds[outerRingCount * 2 + innerRingMax + index])
 		end
-		local centerApproachId = candidateIds[49]
+		local centerApproachId = candidateIds[centerApproachIndex]
 		
 		graph.activeNodes = { schemaVersion = 1 }
 		graph.nodeOrder = {}

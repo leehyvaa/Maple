@@ -120,9 +120,15 @@ script PersistencePayloadCodecLogic extends Logic
 			return _PersistenceTextKeyCodecLogic:DecodePayload(raw, descriptor)
 		end
 		if self:IsLegacyCodecForDomain(storedCodecId, descriptor.domainKey or "") then
+			if not _PersistenceRuntimePolicyCatalogLogic:ShouldRetainLegacyDecoders() then
+				return { ok = false, code = "PERSIST_CODEC_LEGACY_SUNSET", logicalJson = "", needsRewrite = false }
+			end
 			return _LegacyPersistencePackedCodecLogic:DecodePayload(raw, descriptor)
 		end
 		if storedCodecId == self.CharactersPackedLegacyCodecId and descriptor.domainKey == "Characters" then
+			if not _PersistenceRuntimePolicyCatalogLogic:ShouldRetainLegacyDecoders() then
+				return { ok = false, code = "PERSIST_CODEC_LEGACY_SUNSET", logicalJson = "", needsRewrite = false }
+			end
 			local legacyDescriptor = {
 				domainKey = descriptor.domainKey,
 				schemaVersion = descriptor.schemaVersion,

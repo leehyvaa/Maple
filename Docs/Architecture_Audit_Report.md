@@ -27,7 +27,7 @@
 
 ## 2. 최종 구조 판정
 
-> **2026-07-25 갱신**: 7/15 감사 이후 게이트가 36건 실패로 회귀했으나, [Architecture_Improvement_Plan.md](Architecture_Improvement_Plan.md) Phase 0~4 실행으로 `audit_release.cjs` **ok=true** 복구 완료(순환·상호 의존 0, 클래스 예산 0, 고아 로케일 0, 한국어 리터럴 0). 아래 본문은 7/15 기준 원본 감사 기록이며, 최신 게이트 상태는 계획서 및 `node tools/msw/audit_release.cjs` 실행 결과를 우선합니다.
+> **2026-07-25 갱신**: 7/15 감사 이후 게이트가 36건 실패로 회귀했으나, [Architecture_Improvement_Plan.md](Architecture_Improvement_Plan.md) Phase 0~4 전체 실행으로 `audit_release.cjs` **ok=true** 복구 완료(순환·상호 의존 0, 클래스 예산 0, 고아 로케일 0, 한국어 리터럴 0). `GameRequestBridgeComponent`는 Session/Exploration/Facility/Character/Market/Alliance/Season/Endgame 8개 `@Logic` leaf로 분할되었고, 시장 outbox는 `DurableOutboxPortLogic` 공통 포트로 표준화되었습니다. 아래 본문은 7/15 기준 원본 감사 기록이며, 최신 게이트 상태는 계획서 및 `node tools/msw/audit_release.cjs` 실행 결과를 우선합니다.
 
 프로젝트 업무 클래스는 사용자 정의 상속 계층 없이 MSW 엔진의 `Logic`/`Component` 생명주기만
 상속합니다. 기능 재사용은 상속이 아니라 작은 Domain/Policy/Catalog와 DTO 조합을 사용합니다.

@@ -131,15 +131,8 @@ script PresentationEffectCatalogLogic extends Logic
 	end
 
 	method any CopyValue(any value)
-		-- Copies nested tables used by effect definitions.
-		if type(value) ~= "table" then
-			return value
-		end
-		local result = {}
-		for key, child in pairs(value) do
-			result[key] = self:CopyValue(child)
-		end
-		return result
+		-- Returns caller-owned copies through the shared master-data value helper.
+		return _MasterDataValueLogic:CopyValue(value)
 	end
 
 	method boolean IsPlainRuid(string value)

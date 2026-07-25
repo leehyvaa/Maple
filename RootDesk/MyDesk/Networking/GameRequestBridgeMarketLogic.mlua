@@ -1,0 +1,78 @@
+@Logic
+script GameRequestBridgeMarketLogic extends Logic
+
+	@ExecSpace("ServerOnly")
+	method void OnBeginPlay()
+		-- Confirms that market-scoped bridge routing is registered before RPC handling begins.
+		log("DE-ARCH GAME_REQUEST_BRIDGE_MARKET_READY")
+	end
+
+	@ExecSpace("ServerOnly")
+	method void RequestGetMarketReleaseQuote(any s, string characterId, string requestId, string userId, string authCode)
+		-- Continues the request only after the bridge has authenticated the caller.
+		if authCode ~= "OK" then
+			s:ReceiveResult("MarketReleaseQuote", false, authCode, "", "", 0, userId)
+			return
+		end
+		s:SendApplicationResult("MarketReleaseQuote",
+			_TransferMarketApplicationLogic:GetReleaseQuote(s.Entity,
+			characterId),
+			userId)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void RequestReleaseCharacter(any s, string characterId, integer expectedVersion, string clientActionId, string userId, string authCode)
+		-- Continues the request only after the bridge has authenticated the caller.
+		if authCode ~= "OK" then
+			s:ReceiveResult("ReleaseCharacter", false, authCode, "", "", expectedVersion, userId)
+			return
+		end
+		s:SendApplicationResult("ReleaseCharacter", _TransferMarketApplicationLogic:ReleaseCharacter(
+			s.Entity, characterId, expectedVersion, clientActionId), userId)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void RequestQueryTransferMarket(any s, string requestId, string userId, string authCode)
+		-- Continues the request only after the bridge has authenticated the caller.
+		if authCode ~= "OK" then
+			s:ReceiveResult("QueryTransferMarket", false, authCode, "", "", 0, userId)
+			return
+		end
+		s:SendApplicationResult("QueryTransferMarket", _TransferMarketApplicationLogic:QueryMarket(s.Entity), userId)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void RequestPlaceTransferBid(any s, string listingId, integer amount, string clientActionId, string userId, string authCode)
+		-- Continues the request only after the bridge has authenticated the caller.
+		if authCode ~= "OK" then
+			s:ReceiveResult("PlaceTransferBid", false, authCode, "", "", 0, userId)
+			return
+		end
+		s:SendApplicationResult("PlaceTransferBid", _TransferMarketApplicationLogic:PlaceBid(
+			s.Entity, listingId, math.max(0, amount), clientActionId), userId)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void RequestGetMarketMailbox(any s, string requestId, string userId, string authCode)
+		-- Continues the request only after the bridge has authenticated the caller.
+		if authCode ~= "OK" then
+			s:ReceiveResult("GetMarketMailbox", false, authCode, "", "", 0, userId)
+			return
+		end
+		s:SendApplicationResult("GetMarketMailbox", _TransferMarketApplicationLogic:QueryMailbox(s.Entity), userId)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void RequestReadMarketMail(any s, string mailId, string clientActionId, string userId, string authCode)
+		-- Continues the request only after the bridge has authenticated the caller.
+		if authCode ~= "OK" then
+			s:ReceiveResult("ReadMarketMail", false, authCode, "", "", 0, userId)
+			return
+		end
+		s:SendApplicationResult("ReadMarketMail",
+			_TransferMarketApplicationLogic:MarkMailRead(s.Entity,
+			mailId),
+			userId)
+	end
+
+end

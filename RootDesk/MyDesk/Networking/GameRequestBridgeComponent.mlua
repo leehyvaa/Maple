@@ -52,7 +52,7 @@ script GameRequestBridgeComponent extends Component
 		-- Routes the load request through the authoritative player boundary.
 		local userId = senderUserId
 		local authCode = self:ValidateCaller(userId, requestId, false)
-		local router = _GameRequestBridgeRoutingSupportLogic
+		local router = _GameRequestBridgeSessionLogic
 		router:RequestLoad(self, requestId, userId, authCode)
 	end
 
@@ -93,7 +93,7 @@ script GameRequestBridgeComponent extends Component
 		-- Routes the set squad request through the authoritative player boundary.
 		local userId = senderUserId
 		local authCode = self:ValidateCaller(userId, clientActionId, true)
-		local router = _GameRequestBridgeMutationSupportLogic
+		local router = _GameRequestBridgeCharacterLogic
 		router:RequestSetSquad(self,
 			squadId,
 			firstCharacterId,
@@ -110,7 +110,7 @@ script GameRequestBridgeComponent extends Component
 		-- Routes the set special formation request through the authoritative player boundary.
 		local userId = senderUserId
 		local authCode = self:ValidateCaller(userId, clientActionId, true)
-		local router = _GameRequestBridgeMutationSupportLogic
+		local router = _GameRequestBridgeCharacterLogic
 		router:RequestSetSpecialFormation(self,
 			formationKind,
 			firstCharacterId,
@@ -128,7 +128,7 @@ script GameRequestBridgeComponent extends Component
 		-- Routes the equip item request through the authoritative player boundary.
 		local userId = senderUserId
 		local authCode = self:ValidateCaller(userId, clientActionId, true)
-		local router = _GameRequestBridgeRoutingSupportLogic
+		local router = _GameRequestBridgeCharacterLogic
 		router:RequestEquipItem(self, characterId, itemInstanceId, expectedVersion, clientActionId, userId, authCode)
 	end
 
@@ -137,7 +137,7 @@ script GameRequestBridgeComponent extends Component
 		-- Routes the unequip item request through the authoritative player boundary.
 		local userId = senderUserId
 		local authCode = self:ValidateCaller(userId, clientActionId, true)
-		local router = _GameRequestBridgeMutationSupportLogic
+		local router = _GameRequestBridgeCharacterLogic
 		router:RequestUnequipItem(self, characterId, slot, expectedVersion, clientActionId, userId, authCode)
 	end
 
@@ -146,7 +146,7 @@ script GameRequestBridgeComponent extends Component
 		-- Routes the set growth policy request through the authoritative player boundary.
 		local userId = senderUserId
 		local authCode = self:ValidateCaller(userId, clientActionId, true)
-		local router = _GameRequestBridgeRoutingSupportLogic
+		local router = _GameRequestBridgeCharacterLogic
 		router:RequestSetGrowthPolicy(self, characterId, policyKind, expectedVersion, clientActionId, userId, authCode)
 	end
 
@@ -156,7 +156,7 @@ script GameRequestBridgeComponent extends Component
 		local userId = senderUserId
 		self.LastRequestContext = requestContext
 		local authCode = self:ValidateCaller(userId, clientActionId, true)
-		local router = _GameRequestBridgeMutationSupportLogic
+		local router = _GameRequestBridgeExplorationLogic
 		router:RequestStartRun(self, expectedVersion, clientActionId, requestContext, dungeonId, squadId, userId, authCode)
 	end
 
@@ -165,7 +165,7 @@ script GameRequestBridgeComponent extends Component
 		-- Routes the choose node request through the authoritative player boundary.
 		local userId = senderUserId
 		local authCode = self:ValidateCaller(userId, clientActionId, true)
-		local router = _GameRequestBridgeRoutingSupportLogic
+		local router = _GameRequestBridgeExplorationLogic
 		router:RequestChooseNode(self, runId, targetNodeId, expectedVersion, clientActionId, userId, authCode)
 	end
 
@@ -174,7 +174,7 @@ script GameRequestBridgeComponent extends Component
 		-- Routes the manual command request through the authoritative player boundary.
 		local userId = senderUserId
 		local authCode = self:ValidateCaller(userId, clientActionId, true)
-		local router = _GameRequestBridgeRoutingSupportLogic
+		local router = _GameRequestBridgeExplorationLogic
 		router:RequestManualCommand(self, runId, command, argument, expectedVersion, clientActionId, userId, authCode)
 	end
 
@@ -183,7 +183,7 @@ script GameRequestBridgeComponent extends Component
 		-- Routes the claim result request through the authoritative player boundary.
 		local userId = senderUserId
 		local authCode = self:ValidateCaller(userId, clientActionId, true)
-		local router = _GameRequestBridgeMutationSupportLogic
+		local router = _GameRequestBridgeExplorationLogic
 		router:RequestClaimResult(self, runId, expectedVersion, clientActionId, userId, authCode)
 	end
 
@@ -192,7 +192,7 @@ script GameRequestBridgeComponent extends Component
 		-- Routes the start auto exploration request through the authoritative player boundary.
 		local userId = senderUserId
 		local authCode = self:ValidateCaller(userId, clientActionId, true)
-		local router = _GameRequestBridgeMutationSupportLogic
+		local router = _GameRequestBridgeExplorationLogic
 		router:RequestStartAutoExploration(self, squadId, dungeonId, directive, clientActionId, userId, authCode)
 	end
 
@@ -201,7 +201,7 @@ script GameRequestBridgeComponent extends Component
 		-- Routes the start practice auto exploration request through the authoritative player boundary.
 		local userId = senderUserId
 		local authCode = self:ValidateCaller(userId, clientActionId, true)
-		local router = _GameRequestBridgeRoutingSupportLogic
+		local router = _GameRequestBridgeExplorationLogic
 		router:RequestStartPracticeAutoExploration(self, squadId, dungeonId, directive, clientActionId, userId, authCode)
 	end
 
@@ -210,7 +210,7 @@ script GameRequestBridgeComponent extends Component
 		-- Routes the get auto exploration request through the authoritative player boundary.
 		local userId = senderUserId
 		local authCode = self:ValidateCaller(userId, requestId, true)
-		local router = _GameRequestBridgeMutationSupportLogic
+		local router = _GameRequestBridgeExplorationLogic
 		router:RequestGetAutoExploration(self, squadId, requestId, userId, authCode)
 	end
 
@@ -219,7 +219,7 @@ script GameRequestBridgeComponent extends Component
 		-- Routes the claim auto exploration request through the authoritative player boundary.
 		local userId = senderUserId
 		local authCode = self:ValidateCaller(userId, clientActionId, true)
-		local router = _GameRequestBridgeRoutingSupportLogic
+		local router = _GameRequestBridgeExplorationLogic
 		router:RequestClaimAutoExploration(self, squadId, jobId, clientActionId, userId, authCode)
 	end
 
@@ -228,7 +228,7 @@ script GameRequestBridgeComponent extends Component
 		-- Cancels an unsettled auto exploration through the application boundary.
 		local userId = senderUserId
 		local authCode = self:ValidateCaller(userId, clientActionId, true)
-		local router = _GameRequestBridgeMutationSupportLogic
+		local router = _GameRequestBridgeExplorationLogic
 		router:RequestCancelAutoExploration(self, squadId, jobId, clientActionId, userId, authCode)
 	end
 
@@ -237,7 +237,7 @@ script GameRequestBridgeComponent extends Component
 		-- Releases a viewed automatic settlement from the selected squad.
 		local userId = senderUserId
 		local authCode = self:ValidateCaller(userId, clientActionId, true)
-		local router = _GameRequestBridgeRoutingSupportLogic
+		local router = _GameRequestBridgeExplorationLogic
 		router:RequestAcknowledgeAutoExploration(self, squadId, jobId, clientActionId, userId, authCode)
 	end
 
@@ -246,7 +246,7 @@ script GameRequestBridgeComponent extends Component
 		-- Consumes an already-owned accelerator through the server application boundary.
 		local userId = senderUserId
 		local authCode = self:ValidateCaller(userId, clientActionId, true)
-		local router = _GameRequestBridgeMutationSupportLogic
+		local router = _GameRequestBridgeExplorationLogic
 		router:RequestAccelerateAutoExploration(self, squadId, jobId, clientActionId, userId, authCode)
 	end
 
@@ -255,7 +255,7 @@ script GameRequestBridgeComponent extends Component
 		-- Routes the get lifecycle request through the authoritative player boundary.
 		local userId = senderUserId
 		local authCode = self:ValidateCaller(userId, requestId, true)
-		local router = _GameRequestBridgeRoutingSupportLogic
+		local router = _GameRequestBridgeFacilityLogic
 		router:RequestGetLifecycle(self, requestId, userId, authCode)
 	end
 
@@ -264,7 +264,7 @@ script GameRequestBridgeComponent extends Component
 		-- Keeps every client mutation behind the player-owned bridge and its common auth/rate-limit contract.
 		local userId = senderUserId
 		local authCode = self:ValidateCaller(userId, clientActionId, true)
-		local router = _GameRequestBridgeMutationSupportLogic
+		local router = _GameRequestBridgeFacilityLogic
 		router:RequestSetScoutPreference(self, preference, clientActionId, userId, authCode)
 	end
 
@@ -273,7 +273,7 @@ script GameRequestBridgeComponent extends Component
 		-- Routes the start lifecycle job request through the authoritative player boundary.
 		local userId = senderUserId
 		local authCode = self:ValidateCaller(userId, clientActionId, true)
-		local router = _GameRequestBridgeRoutingSupportLogic
+		local router = _GameRequestBridgeFacilityLogic
 		router:RequestStartLifecycleJob(self, kind, characterId, clientActionId, userId, authCode)
 	end
 
@@ -282,7 +282,7 @@ script GameRequestBridgeComponent extends Component
 		-- Routes the claim lifecycle job request through the authoritative player boundary.
 		local userId = senderUserId
 		local authCode = self:ValidateCaller(userId, clientActionId, true)
-		local router = _GameRequestBridgeMutationSupportLogic
+		local router = _GameRequestBridgeFacilityLogic
 		router:RequestClaimLifecycleJob(self, jobId, clientActionId, userId, authCode)
 	end
 
@@ -291,7 +291,7 @@ script GameRequestBridgeComponent extends Component
 		-- Routes the upgrade lifecycle facility request through the authoritative player boundary.
 		local userId = senderUserId
 		local authCode = self:ValidateCaller(userId, clientActionId, true)
-		local router = _GameRequestBridgeRoutingSupportLogic
+		local router = _GameRequestBridgeFacilityLogic
 		router:RequestUpgradeLifecycleFacility(self, facility, clientActionId, userId, authCode)
 	end
 
@@ -300,7 +300,7 @@ script GameRequestBridgeComponent extends Component
 		-- Routes the cancel lifecycle job request through the authoritative player boundary.
 		local userId = senderUserId
 		local authCode = self:ValidateCaller(userId, clientActionId, true)
-		local router = _GameRequestBridgeMutationSupportLogic
+		local router = _GameRequestBridgeFacilityLogic
 		router:RequestCancelLifecycleJob(self, jobId, clientActionId, userId, authCode)
 	end
 
@@ -309,7 +309,7 @@ script GameRequestBridgeComponent extends Component
 		-- Routes the assign lifecycle instructor request through the authoritative player boundary.
 		local userId = senderUserId
 		local authCode = self:ValidateCaller(userId, clientActionId, true)
-		local router = _GameRequestBridgeRoutingSupportLogic
+		local router = _GameRequestBridgeFacilityLogic
 		router:RequestAssignLifecycleInstructor(self, instructorId, characterId, clientActionId, userId, authCode)
 	end
 
@@ -318,7 +318,7 @@ script GameRequestBridgeComponent extends Component
 		-- Routes the unassign lifecycle instructor request through the authoritative player boundary.
 		local userId = senderUserId
 		local authCode = self:ValidateCaller(userId, clientActionId, true)
-		local router = _GameRequestBridgeMutationSupportLogic
+		local router = _GameRequestBridgeFacilityLogic
 		router:RequestUnassignLifecycleInstructor(self, characterId, clientActionId, userId, authCode)
 	end
 
@@ -327,7 +327,7 @@ script GameRequestBridgeComponent extends Component
 		-- Routes the scalar one-primary/two-secondary custom-policy request to the server application boundary.
 		local userId = senderUserId
 		local authCode = self:ValidateCaller(userId, clientActionId, true)
-		local router = _GameRequestBridgeRoutingSupportLogic
+		local router = _GameRequestBridgeCharacterLogic
 		router:RequestSetCustomGrowthPolicy(self,
 			characterId,
 			primaryKey,
@@ -344,7 +344,7 @@ script GameRequestBridgeComponent extends Component
 		-- Routes the resolve level up request through the authoritative player boundary.
 		local userId = senderUserId
 		local authCode = self:ValidateCaller(userId, clientActionId, true)
-		local router = _GameRequestBridgeMutationSupportLogic
+		local router = _GameRequestBridgeCharacterLogic
 		router:RequestResolveLevelUp(self, characterId, offerId, policyKind, clientActionId, userId, authCode)
 	end
 
@@ -353,7 +353,7 @@ script GameRequestBridgeComponent extends Component
 		-- Routes the resolve level up with booster request through the authoritative player boundary.
 		local userId = senderUserId
 		local authCode = self:ValidateCaller(userId, clientActionId, true)
-		local router = _GameRequestBridgeMutationSupportLogic
+		local router = _GameRequestBridgeCharacterLogic
 		router:RequestResolveLevelUpWithBooster(self, characterId, offerId, policyKind, clientActionId, userId, authCode)
 	end
 
@@ -362,7 +362,7 @@ script GameRequestBridgeComponent extends Component
 		-- Routes the get convenience request through the authoritative player boundary.
 		local userId = senderUserId
 		local authCode = self:ValidateCaller(userId, requestId, true)
-		local router = _GameRequestBridgeRoutingSupportLogic
+		local router = _GameRequestBridgeSeasonLogic
 		router:RequestGetConvenience(self, requestId, userId, authCode)
 	end
 
@@ -371,7 +371,7 @@ script GameRequestBridgeComponent extends Component
 		-- Routes the accelerate promotion job request through the authoritative player boundary.
 		local userId = senderUserId
 		local authCode = self:ValidateCaller(userId, clientActionId, true)
-		local router = _GameRequestBridgeRoutingSupportLogic
+		local router = _GameRequestBridgeFacilityLogic
 		router:RequestAcceleratePromotionJob(self, jobId, clientActionId, userId, authCode)
 	end
 
@@ -380,7 +380,7 @@ script GameRequestBridgeComponent extends Component
 		-- Routes the get shop request through the authoritative player boundary.
 		local userId = senderUserId
 		local authCode = self:ValidateCaller(userId, requestId, true)
-		local router = _GameRequestBridgeMutationSupportLogic
+		local router = _GameRequestBridgeSeasonLogic
 		router:RequestGetShop(self, requestId, userId, authCode)
 	end
 
@@ -389,7 +389,7 @@ script GameRequestBridgeComponent extends Component
 		-- Routes the purchase shop product request through the authoritative player boundary.
 		local userId = senderUserId
 		local authCode = self:ValidateCaller(userId, clientActionId, true)
-		local router = _GameRequestBridgeRoutingSupportLogic
+		local router = _GameRequestBridgeSeasonLogic
 		router:RequestPurchaseShopProduct(self, productId, orderQuantity, clientActionId, userId, authCode)
 	end
 
@@ -398,7 +398,7 @@ script GameRequestBridgeComponent extends Component
 		-- Routes the claim first escape reward request through the authoritative player boundary.
 		local userId = senderUserId
 		local authCode = self:ValidateCaller(userId, clientActionId, true)
-		local router = _GameRequestBridgeMutationSupportLogic
+		local router = _GameRequestBridgeSeasonLogic
 		router:RequestClaimFirstEscapeReward(self, offerId, skillId, clientActionId, userId, authCode)
 	end
 
@@ -407,7 +407,7 @@ script GameRequestBridgeComponent extends Component
 		-- Routes the claim season pass request through the authoritative player boundary.
 		local userId = senderUserId
 		local authCode = self:ValidateCaller(userId, clientActionId, true)
-		local router = _GameRequestBridgeRoutingSupportLogic
+		local router = _GameRequestBridgeSeasonLogic
 		router:RequestClaimSeasonPass(self, track, tier, clientActionId, userId, authCode)
 	end
 
@@ -416,7 +416,7 @@ script GameRequestBridgeComponent extends Component
 		-- Routes the set home cosmetic request through the authoritative player boundary.
 		local userId = senderUserId
 		local authCode = self:ValidateCaller(userId, clientActionId, true)
-		local router = _GameRequestBridgeMutationSupportLogic
+		local router = _GameRequestBridgeSeasonLogic
 		router:RequestSetHomeCosmetic(self, cosmeticId, clientActionId, userId, authCode)
 	end
 
@@ -425,7 +425,7 @@ script GameRequestBridgeComponent extends Component
 		-- Routes the resolve skill choice request through the authoritative player boundary.
 		local userId = senderUserId
 		local authCode = self:ValidateCaller(userId, clientActionId, true)
-		local router = _GameRequestBridgeMutationSupportLogic
+		local router = _GameRequestBridgeCharacterLogic
 		router:RequestResolveSkillChoice(self,
 			characterId,
 			offerId,
@@ -442,7 +442,7 @@ script GameRequestBridgeComponent extends Component
 		-- Routes the reject skill choice request through the authoritative player boundary.
 		local userId = senderUserId
 		local authCode = self:ValidateCaller(userId, clientActionId, true)
-		local router = _GameRequestBridgeRoutingSupportLogic
+		local router = _GameRequestBridgeCharacterLogic
 		router:RequestRejectSkillChoice(self, characterId, offerId, rejectedSkillId, clientActionId, userId, authCode)
 	end
 
@@ -451,7 +451,7 @@ script GameRequestBridgeComponent extends Component
 		-- Routes the use skill stone request through the authoritative player boundary.
 		local userId = senderUserId
 		local authCode = self:ValidateCaller(userId, clientActionId, true)
-		local router = _GameRequestBridgeRoutingSupportLogic
+		local router = _GameRequestBridgeCharacterLogic
 		router:RequestUseSkillStone(self,
 			characterId,
 			skillId,
@@ -467,7 +467,7 @@ script GameRequestBridgeComponent extends Component
 		-- Routes the exchange skill fragments request through the authoritative player boundary.
 		local userId = senderUserId
 		local authCode = self:ValidateCaller(userId, clientActionId, true)
-		local router = _GameRequestBridgeMutationSupportLogic
+		local router = _GameRequestBridgeCharacterLogic
 		router:RequestExchangeSkillFragments(self,
 			characterId,
 			grade,
@@ -483,7 +483,7 @@ script GameRequestBridgeComponent extends Component
 		-- Routes the apply magic engraving request through the authoritative player boundary.
 		local userId = senderUserId
 		local authCode = self:ValidateCaller(userId, clientActionId, true)
-		local router = _GameRequestBridgeRoutingSupportLogic
+		local router = _GameRequestBridgeCharacterLogic
 		router:RequestApplyMagicEngraving(self,
 			itemInstanceId,
 			tier,
@@ -499,7 +499,7 @@ script GameRequestBridgeComponent extends Component
 		-- Routes the use awakening stone request through the authoritative player boundary.
 		local userId = senderUserId
 		local authCode = self:ValidateCaller(userId, clientActionId, true)
-		local router = _GameRequestBridgeMutationSupportLogic
+		local router = _GameRequestBridgeCharacterLogic
 		router:RequestUseAwakeningStone(self, characterId, tier, expectedInventoryVersion, clientActionId, userId, authCode)
 	end
 
@@ -508,7 +508,7 @@ script GameRequestBridgeComponent extends Component
 		-- Routes the use injury remedy request through the authoritative player boundary.
 		local userId = senderUserId
 		local authCode = self:ValidateCaller(userId, clientActionId, true)
-		local router = _GameRequestBridgeRoutingSupportLogic
+		local router = _GameRequestBridgeCharacterLogic
 		router:RequestUseInjuryRemedy(self, characterId, remedyId, clientActionId, userId, authCode)
 	end
 
@@ -517,7 +517,7 @@ script GameRequestBridgeComponent extends Component
 		-- Routes the dismantle equipment request through the authoritative player boundary.
 		local userId = senderUserId
 		local authCode = self:ValidateCaller(userId, clientActionId, true)
-		local router = _GameRequestBridgeMutationSupportLogic
+		local router = _GameRequestBridgeCharacterLogic
 		router:RequestDismantleEquipment(self, itemInstanceId, expectedInventoryVersion, clientActionId, userId, authCode)
 	end
 
@@ -526,7 +526,7 @@ script GameRequestBridgeComponent extends Component
 		-- Routes the get run history request through the authoritative player boundary.
 		local userId = senderUserId
 		local authCode = self:ValidateCaller(userId, requestId, false)
-		local router = _GameRequestBridgeRoutingSupportLogic
+		local router = _GameRequestBridgeExplorationLogic
 		router:RequestGetRunHistory(self, requestId, userId, authCode)
 	end
 
@@ -535,7 +535,7 @@ script GameRequestBridgeComponent extends Component
 		-- Routes the get manual run detail request through the authoritative player boundary.
 		local userId = senderUserId
 		local authCode = self:ValidateCaller(userId, requestId, true)
-		local router = _GameRequestBridgeMutationSupportLogic
+		local router = _GameRequestBridgeExplorationLogic
 		router:RequestGetManualRunDetail(self, requestId, userId, authCode)
 	end
 
@@ -544,7 +544,7 @@ script GameRequestBridgeComponent extends Component
 		-- Routes the start retirement request through the authoritative player boundary.
 		local userId = senderUserId
 		local authCode = self:ValidateCaller(userId, clientActionId, true)
-		local router = _GameRequestBridgeRoutingSupportLogic
+		local router = _GameRequestBridgeFacilityLogic
 		router:RequestStartRetirement(self, characterId, legacySkillId, clientActionId, userId, authCode)
 	end
 
@@ -553,7 +553,7 @@ script GameRequestBridgeComponent extends Component
 		-- Routes the get market release quote request through the authoritative player boundary.
 		local userId = senderUserId
 		local authCode = self:ValidateCaller(userId, requestId, true)
-		local router = _GameRequestBridgeMutationSupportLogic
+		local router = _GameRequestBridgeMarketLogic
 		router:RequestGetMarketReleaseQuote(self, characterId, requestId, userId, authCode)
 	end
 
@@ -562,7 +562,7 @@ script GameRequestBridgeComponent extends Component
 		-- Routes the release character request through the authoritative player boundary.
 		local userId = senderUserId
 		local authCode = self:ValidateCaller(userId, clientActionId, true)
-		local router = _GameRequestBridgeRoutingSupportLogic
+		local router = _GameRequestBridgeMarketLogic
 		router:RequestReleaseCharacter(self, characterId, expectedVersion, clientActionId, userId, authCode)
 	end
 
@@ -571,7 +571,7 @@ script GameRequestBridgeComponent extends Component
 		-- Routes the query transfer market request through the authoritative player boundary.
 		local userId = senderUserId
 		local authCode = self:ValidateCaller(userId, requestId, true)
-		local router = _GameRequestBridgeMutationSupportLogic
+		local router = _GameRequestBridgeMarketLogic
 		router:RequestQueryTransferMarket(self, requestId, userId, authCode)
 	end
 
@@ -580,7 +580,7 @@ script GameRequestBridgeComponent extends Component
 		-- Routes the place transfer bid request through the authoritative player boundary.
 		local userId = senderUserId
 		local authCode = self:ValidateCaller(userId, clientActionId, true)
-		local router = _GameRequestBridgeRoutingSupportLogic
+		local router = _GameRequestBridgeMarketLogic
 		router:RequestPlaceTransferBid(self, listingId, amount, clientActionId, userId, authCode)
 	end
 
@@ -589,7 +589,7 @@ script GameRequestBridgeComponent extends Component
 		-- Routes the get market mailbox request through the authoritative player boundary.
 		local userId = senderUserId
 		local authCode = self:ValidateCaller(userId, requestId, true)
-		local router = _GameRequestBridgeMutationSupportLogic
+		local router = _GameRequestBridgeMarketLogic
 		router:RequestGetMarketMailbox(self, requestId, userId, authCode)
 	end
 
@@ -598,7 +598,7 @@ script GameRequestBridgeComponent extends Component
 		-- Routes the read market mail request through the authoritative player boundary.
 		local userId = senderUserId
 		local authCode = self:ValidateCaller(userId, clientActionId, true)
-		local router = _GameRequestBridgeMutationSupportLogic
+		local router = _GameRequestBridgeMarketLogic
 		router:RequestReadMarketMail(self, mailId, clientActionId, userId, authCode)
 	end
 
@@ -647,7 +647,7 @@ script GameRequestBridgeComponent extends Component
 		-- Routes the publish public snapshot request through the authoritative player boundary.
 		local userId = senderUserId
 		local authCode = self:ValidateCaller(userId, clientActionId, true)
-		local router = _GameRequestBridgeRoutingSupportLogic
+		local router = _GameRequestBridgeEndgameLogic
 		router:RequestPublishPublicSnapshot(self, clientActionId, userId, authCode)
 	end
 
@@ -656,7 +656,7 @@ script GameRequestBridgeComponent extends Component
 		-- Routes the query endgame request through the authoritative player boundary.
 		local userId = senderUserId
 		local authCode = self:ValidateCaller(userId, requestId, true)
-		local router = _GameRequestBridgeMutationSupportLogic
+		local router = _GameRequestBridgeEndgameLogic
 		router:RequestQueryEndgame(self, requestId, userId, authCode)
 	end
 
@@ -665,7 +665,7 @@ script GameRequestBridgeComponent extends Component
 		-- Routes the create alliance request through the authoritative player boundary.
 		local userId = senderUserId
 		local authCode = self:ValidateCaller(userId, clientActionId, true)
-		local router = _GameRequestBridgeRoutingSupportLogic
+		local router = _GameRequestBridgeAllianceLogic
 		router:RequestCreateAlliance(self, allianceId, clientActionId, userId, authCode)
 	end
 
@@ -674,7 +674,7 @@ script GameRequestBridgeComponent extends Component
 		-- Routes the donate alliance request through the authoritative player boundary.
 		local userId = senderUserId
 		local authCode = self:ValidateCaller(userId, clientActionId, true)
-		local router = _GameRequestBridgeMutationSupportLogic
+		local router = _GameRequestBridgeAllianceLogic
 		router:RequestDonateAlliance(self, allianceId, amount, clientActionId, userId, authCode)
 	end
 
@@ -683,7 +683,7 @@ script GameRequestBridgeComponent extends Component
 		-- Returns a membership-filtered alliance DTO for the authenticated caller.
 		local userId = senderUserId
 		local authCode = self:ValidateCaller(userId, requestId, true)
-		local router = _GameRequestBridgeRoutingSupportLogic
+		local router = _GameRequestBridgeAllianceLogic
 		router:RequestGetAlliance(self, allianceId, requestId, userId, authCode)
 	end
 
@@ -692,7 +692,7 @@ script GameRequestBridgeComponent extends Component
 		-- Queries bounded chat, notice, identity, and war summaries only for an authenticated member.
 		local userId = senderUserId
 		local authCode = self:ValidateCaller(userId, requestId, true)
-		local router = _GameRequestBridgeMutationSupportLogic
+		local router = _GameRequestBridgeAllianceLogic
 		router:RequestGetAllianceSocial(self, allianceId, requestId, userId, authCode)
 	end
 
@@ -701,7 +701,7 @@ script GameRequestBridgeComponent extends Component
 		-- Sends one authenticated message through the server-side length and rate-limit policy.
 		local userId = senderUserId
 		local authCode = self:ValidateCaller(userId, clientActionId, true)
-		local router = _GameRequestBridgeRoutingSupportLogic
+		local router = _GameRequestBridgeAllianceLogic
 		router:RequestSendAllianceChat(self, allianceId, message, clientActionId, userId, authCode)
 	end
 
@@ -710,7 +710,7 @@ script GameRequestBridgeComponent extends Component
 		-- Applies an authenticated OWNER/OFFICER notice update without exposing private member identifiers.
 		local userId = senderUserId
 		local authCode = self:ValidateCaller(userId, clientActionId, true)
-		local router = _GameRequestBridgeMutationSupportLogic
+		local router = _GameRequestBridgeAllianceLogic
 		router:RequestSetAllianceNotice(self, allianceId, message, clientActionId, userId, authCode)
 	end
 
@@ -719,7 +719,7 @@ script GameRequestBridgeComponent extends Component
 		-- Unlocks or selects one server-catalogued noncombat alliance identity item.
 		local userId = senderUserId
 		local authCode = self:ValidateCaller(userId, clientActionId, true)
-		local router = _GameRequestBridgeRoutingSupportLogic
+		local router = _GameRequestBridgeAllianceLogic
 		router:RequestUnlockSelectAllianceIdentity(self, allianceId, itemId, clientActionId, userId, authCode)
 	end
 
@@ -728,7 +728,7 @@ script GameRequestBridgeComponent extends Component
 		-- Routes the join alliance request through the authoritative player boundary.
 		local userId = senderUserId
 		local authCode = self:ValidateCaller(userId, clientActionId, true)
-		local router = _GameRequestBridgeMutationSupportLogic
+		local router = _GameRequestBridgeAllianceLogic
 		router:RequestJoinAlliance(self, allianceId, role, clientActionId, userId, authCode)
 	end
 
@@ -737,7 +737,7 @@ script GameRequestBridgeComponent extends Component
 		-- Routes the leave alliance request through the authoritative player boundary.
 		local userId = senderUserId
 		local authCode = self:ValidateCaller(userId, clientActionId, true)
-		local router = _GameRequestBridgeRoutingSupportLogic
+		local router = _GameRequestBridgeAllianceLogic
 		router:RequestLeaveAlliance(self, allianceId, clientActionId, userId, authCode)
 	end
 
@@ -746,7 +746,7 @@ script GameRequestBridgeComponent extends Component
 		-- Routes the attend alliance request through the authoritative player boundary.
 		local userId = senderUserId
 		local authCode = self:ValidateCaller(userId, clientActionId, true)
-		local router = _GameRequestBridgeMutationSupportLogic
+		local router = _GameRequestBridgeAllianceLogic
 		router:RequestAttendAlliance(self, allianceId, dayId, clientActionId, userId, authCode)
 	end
 
@@ -755,7 +755,7 @@ script GameRequestBridgeComponent extends Component
 		-- Routes the complete alliance mission request through the authoritative player boundary.
 		local userId = senderUserId
 		local authCode = self:ValidateCaller(userId, clientActionId, true)
-		local router = _GameRequestBridgeRoutingSupportLogic
+		local router = _GameRequestBridgeAllianceLogic
 		router:RequestCompleteAllianceMission(self, allianceId, missionId, score, clientActionId, userId, authCode)
 	end
 
@@ -764,7 +764,7 @@ script GameRequestBridgeComponent extends Component
 		-- Routes the purchase alliance shop request through the authoritative player boundary.
 		local userId = senderUserId
 		local authCode = self:ValidateCaller(userId, clientActionId, true)
-		local router = _GameRequestBridgeMutationSupportLogic
+		local router = _GameRequestBridgeAllianceLogic
 		router:RequestPurchaseAllianceShop(self, allianceId, itemId, cost, clientActionId, userId, authCode)
 	end
 
@@ -773,7 +773,7 @@ script GameRequestBridgeComponent extends Component
 		-- Dispatches to the server-selected active war; clients cannot choose a seed namespace.
 		local userId = senderUserId
 		local authCode = self:ValidateCaller(userId, clientActionId, true)
-		local router = _GameRequestBridgeRoutingSupportLogic
+		local router = _GameRequestBridgeAllianceLogic
 		router:RequestDispatchAllianceWar(self, allianceId, clientActionId, userId, authCode)
 	end
 
@@ -782,7 +782,7 @@ script GameRequestBridgeComponent extends Component
 		-- Claims the server-computed personal war score; no client score or contribution is accepted.
 		local userId = senderUserId
 		local authCode = self:ValidateCaller(userId, clientActionId, true)
-		local router = _GameRequestBridgeMutationSupportLogic
+		local router = _GameRequestBridgeAllianceLogic
 		router:RequestClaimAllianceWar(self, allianceId, clientActionId, userId, authCode)
 	end
 
@@ -791,7 +791,7 @@ script GameRequestBridgeComponent extends Component
 		-- Routes the get season request through the authoritative player boundary.
 		local userId = senderUserId
 		local authCode = self:ValidateCaller(userId, requestId, true)
-		local router = _GameRequestBridgeRoutingSupportLogic
+		local router = _GameRequestBridgeSeasonLogic
 		router:RequestGetSeason(self, requestId, userId, authCode)
 	end
 
@@ -800,7 +800,7 @@ script GameRequestBridgeComponent extends Component
 		-- Routes the purchase season cosmetic request through the authoritative player boundary.
 		local userId = senderUserId
 		local authCode = self:ValidateCaller(userId, clientActionId, true)
-		local router = _GameRequestBridgeMutationSupportLogic
+		local router = _GameRequestBridgeSeasonLogic
 		router:RequestPurchaseSeasonCosmetic(self, cosmeticId, clientActionId, userId, authCode)
 	end
 
@@ -809,7 +809,7 @@ script GameRequestBridgeComponent extends Component
 		-- Routes the register season request through the authoritative player boundary.
 		local userId = senderUserId
 		local authCode = self:ValidateCaller(userId, clientActionId, true)
-		local router = _GameRequestBridgeRoutingSupportLogic
+		local router = _GameRequestBridgeSeasonLogic
 		router:RequestRegisterSeason(self, league, clientActionId, userId, authCode)
 	end
 
@@ -818,7 +818,7 @@ script GameRequestBridgeComponent extends Component
 		-- Authenticates and forwards the character-meta snapshot RPC to its feature authority.
 		local userId = senderUserId
 		local authCode = self:ValidateCaller(userId, clientActionId, true)
-		local router = _GameRequestBridgeMutationSupportLogic
+		local router = _GameRequestBridgeCharacterLogic
 		router:RequestCharacterMetaSnapshot(self, clientActionId, userId, authCode)
 	end
 
@@ -827,7 +827,7 @@ script GameRequestBridgeComponent extends Component
 		-- Routes the start retirement with reward request through the authoritative player boundary.
 		local userId = senderUserId
 		local authCode = self:ValidateCaller(userId, clientActionId, true)
-		local router = _GameRequestBridgeRoutingSupportLogic
+		local router = _GameRequestBridgeFacilityLogic
 		router:RequestStartRetirementWithReward(self,
 			characterId,
 			legacySkillId,
@@ -842,7 +842,7 @@ script GameRequestBridgeComponent extends Component
 		-- Authenticates and forwards an own-roster display-name mutation.
 		local userId = senderUserId
 		local authCode = self:ValidateCaller(userId, clientActionId, true)
-		local router = _GameRequestBridgeMutationSupportLogic
+		local router = _GameRequestBridgeCharacterLogic
 		router:RequestCharacterMetaRename(self, characterId, displayName, clientActionId, userId, authCode)
 	end
 
@@ -851,7 +851,7 @@ script GameRequestBridgeComponent extends Component
 		-- Authenticates and forwards an appearance-token customization mutation.
 		local userId = senderUserId
 		local authCode = self:ValidateCaller(userId, clientActionId, true)
-		local router = _GameRequestBridgeRoutingSupportLogic
+		local router = _GameRequestBridgeCharacterLogic
 		router:RequestCharacterMetaCustomize(self,
 			characterId,
 			hairIndex,
@@ -868,7 +868,7 @@ script GameRequestBridgeComponent extends Component
 		-- Authenticates and forwards the daily favorability interaction.
 		local userId = senderUserId
 		local authCode = self:ValidateCaller(userId, clientActionId, true)
-		local router = _GameRequestBridgeMutationSupportLogic
+		local router = _GameRequestBridgeCharacterLogic
 		router:RequestCharacterMetaInteract(self, characterId, clientActionId, userId, authCode)
 	end
 
@@ -877,7 +877,7 @@ script GameRequestBridgeComponent extends Component
 		-- Authenticates and forwards the pending promotion-personality resolution.
 		local userId = senderUserId
 		local authCode = self:ValidateCaller(userId, clientActionId, true)
-		local router = _GameRequestBridgeMutationSupportLogic
+		local router = _GameRequestBridgeCharacterLogic
 		router:RequestCharacterMetaPersonality(self, characterId, applyCandidate, clientActionId, userId, authCode)
 	end
 
@@ -886,7 +886,7 @@ script GameRequestBridgeComponent extends Component
 		-- Authenticates and forwards an instructor tied-stat tendency selection.
 		local userId = senderUserId
 		local authCode = self:ValidateCaller(userId, clientActionId, true)
-		local router = _GameRequestBridgeRoutingSupportLogic
+		local router = _GameRequestBridgeCharacterLogic
 		router:RequestCharacterMetaInstructorTendency(self, instructorId, tendency, clientActionId, userId, authCode)
 	end
 
@@ -895,7 +895,7 @@ script GameRequestBridgeComponent extends Component
 		-- Authenticates and forwards a scout instant-complete ticket mutation.
 		local userId = senderUserId
 		local authCode = self:ValidateCaller(userId, clientActionId, true)
-		local router = _GameRequestBridgeMutationSupportLogic
+		local router = _GameRequestBridgeCharacterLogic
 		router:RequestCharacterMetaInstantScout(self, jobId, clientActionId, userId, authCode)
 	end
 
@@ -943,7 +943,10 @@ script GameRequestBridgeComponent extends Component
 	handler OnCharacterMetaCacheInvalidation(UIPresentationEvent event)
 		-- Invalidates the bridge-owned cache without making the character-meta channel depend on this component.
 		if event.Topic == "CHARACTER_META_RESULT" and event.Action ~= "Snapshot" then
-			self:InvalidateSnapshotCache("CharacterMeta:" .. tostring(event.Action))
+			self.SnapshotCacheValid = false
+			self.CachedSnapshotJson = ""
+			self.CachedSnapshotVersion = 0
+			log("DE-OPT CLIENT_SNAPSHOT_CACHE_INVALIDATE reason=CharacterMeta:" .. tostring(event.Action))
 		end
 	end
 

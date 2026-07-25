@@ -1,0 +1,207 @@
+@Logic
+script GameRequestBridgeExplorationLogic extends Logic
+
+	@ExecSpace("ServerOnly")
+	method void OnBeginPlay()
+		-- Confirms that exploration-scoped bridge routing is registered before RPC handling begins.
+		log("DE-ARCH GAME_REQUEST_BRIDGE_EXPLORATION_READY")
+	end
+
+	@ExecSpace("ServerOnly")
+	method void RequestStartRun(any s, integer expectedVersion, string clientActionId, string requestContext, string dungeonId, string squadId, string userId, string authCode)
+		-- Continues the request only after the bridge has authenticated the caller.
+		if authCode ~= "OK" then
+			s:ReceiveTrackedResult("StartRun",
+				false,
+				authCode,
+				"error.auth_invalid",
+				"",
+				expectedVersion,
+				clientActionId,
+				userId)
+			return
+		end
+		local result = _ManualExplorationApplicationLogic:StartRun(s.Entity, expectedVersion,
+			clientActionId, requestContext, dungeonId, squadId)
+		if result.updateActiveVersion ~= false then
+			s.ActiveRunVersion = result.version
+		end
+		s:ReceiveTrackedResult("StartRun", result.ok, result.code, result.messageKey or "",
+			result.payloadJson or "", result.version, clientActionId, userId)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void RequestChooseNode(any s, string runId, string targetNodeId, integer expectedVersion, string clientActionId, string userId, string authCode)
+		-- Continues the request only after the bridge has authenticated the caller.
+		if authCode ~= "OK" then
+			s:ReceiveResult("ChooseNode", false, authCode, "error.auth_invalid", "", expectedVersion, userId)
+			return
+		end
+		local result = _ManualExplorationApplicationLogic:ChooseNode(s.Entity, runId,
+			targetNodeId, expectedVersion, clientActionId)
+		if result.updateActiveVersion ~= false then
+			s.ActiveRunVersion = result.version
+		end
+		s:SendApplicationResult("ChooseNode", result, userId)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void RequestManualCommand(any s, string runId, string command, string argument, integer expectedVersion, string clientActionId, string userId, string authCode)
+		-- Continues the request only after the bridge has authenticated the caller.
+		if authCode ~= "OK" then
+			s:ReceiveTrackedResult("ManualCommand",
+				false,
+				authCode,
+				"error.auth_invalid",
+				"",
+				expectedVersion,
+				clientActionId,
+				userId)
+			return
+		end
+		local result = _ManualExplorationApplicationLogic:ManualCommand(s.Entity, runId,
+			command, argument, expectedVersion, clientActionId)
+		if result.updateActiveVersion ~= false then
+			s.ActiveRunVersion = result.version
+		end
+		s:ReceiveTrackedResult("ManualCommand", result.ok, result.code, result.messageKey or "",
+			result.payloadJson or "", result.version, clientActionId, userId)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void RequestClaimResult(any s, string runId, integer expectedVersion, string clientActionId, string userId, string authCode)
+		-- Continues the request only after the bridge has authenticated the caller.
+		if authCode ~= "OK" then
+			s:ReceiveResult("ClaimResult", false, authCode, "error.auth_invalid", "", expectedVersion, userId)
+			return
+		end
+		local player = s.Entity.PlayerComponent
+		local manager = s.Entity:GetComponent("script.PlayerDBManagerComponent")
+		local result = _ExplorationSettlementApplicationLogic:ClaimManual(
+			s.Entity, player.ProfileCode, runId, expectedVersion, clientActionId)
+		s.ActiveRunVersion = result.version
+		if result.ok then
+			result.snapshot = _HttpService:JSONDecode(manager:BuildClientSnapshotJson())
+		end
+		local payloadJson = _HttpService:JSONEncode(result)
+		log("DE-PH1 RPC_RESULT operation=ClaimResult code=" .. result.code .. " version=" .. tostring(result.version))
+		s:ReceiveResult("ClaimResult", result.ok, result.code, "", payloadJson, result.version, userId)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void RequestStartAutoExploration(any s, string squadId, string dungeonId, string directive, string clientActionId, string userId, string authCode)
+		-- Continues the request only after the bridge has authenticated the caller.
+		if authCode ~= "OK" then
+			s:ReceiveResult("StartAuto", false, authCode, "", "", 0, userId)
+			return
+		end
+		s:SendApplicationResult("StartAuto", _FacilityJobApplicationLogic:StartAutoExploration(
+			s.Entity, squadId, dungeonId, directive, clientActionId), userId)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void RequestStartPracticeAutoExploration(any s, string squadId, string dungeonId, string directive, string clientActionId, string userId, string authCode)
+		-- Continues the request only after the bridge has authenticated the caller.
+		if authCode ~= "OK" then
+			s:ReceiveResult("StartAuto", false, authCode, "", "", 0, userId)
+			return
+		end
+		s:SendApplicationResult("StartAuto", _FacilityJobApplicationLogic:StartAutoExplorationMode(
+			s.Entity, squadId, dungeonId, directive, clientActionId, "PRACTICE"), userId)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void RequestGetAutoExploration(any s, string squadId, string requestId, string userId, string authCode)
+		-- Continues the request only after the bridge has authenticated the caller.
+		if authCode ~= "OK" then
+			s:ReceiveResult("GetAuto", false, authCode, "", "", 0, userId)
+			return
+		end
+		s:SendApplicationResult("GetAuto", _FacilityJobApplicationLogic:GetAutoExploration(s.Entity, squadId), userId)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void RequestClaimAutoExploration(any s, string squadId, string jobId, string clientActionId, string userId, string authCode)
+		-- Continues the request only after the bridge has authenticated the caller.
+		if authCode ~= "OK" then
+			s:ReceiveResult("ClaimAuto", false, authCode, "", "", 0, userId)
+			return
+		end
+		s:SendApplicationResult("ClaimAuto", _ExplorationSettlementApplicationLogic:ClaimAuto(
+			s.Entity, squadId, jobId, clientActionId), userId)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void RequestCancelAutoExploration(any s, string squadId, string jobId, string clientActionId, string userId, string authCode)
+		-- Continues the request only after the bridge has authenticated the caller.
+		if authCode ~= "OK" then
+			s:ReceiveResult("CancelAuto", false, authCode, "", "", 0, userId)
+			return
+		end
+		s:SendApplicationResult("CancelAuto", _FacilityJobApplicationLogic:CancelAutoExploration(
+			s.Entity, squadId, jobId, clientActionId), userId)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void RequestAcknowledgeAutoExploration(any s, string squadId, string jobId, string clientActionId, string userId, string authCode)
+		-- Continues the request only after the bridge has authenticated the caller.
+		if authCode ~= "OK" then
+			s:ReceiveResult("AcknowledgeAuto", false, authCode, "", "", 0, userId)
+			return
+		end
+		s:SendApplicationResult("AcknowledgeAuto", _FacilityJobApplicationLogic:AcknowledgeAutoExploration(
+			s.Entity, squadId, jobId, clientActionId), userId)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void RequestAccelerateAutoExploration(any s, string squadId, string jobId, string clientActionId, string userId, string authCode)
+		-- Continues the request only after the bridge has authenticated the caller.
+		if authCode ~= "OK" then
+			s:ReceiveResult("AccelerateAuto", false, authCode, "", "", 0, userId)
+			return
+		end
+		s:SendApplicationResult("AccelerateAuto", _SeasonPassApplicationLogic:AccelerateAutoExploration(
+			s.Entity, squadId, jobId, clientActionId), userId)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void RequestGetRunHistory(any s, string requestId, string userId, string authCode)
+		-- Continues the request only after the bridge has authenticated the caller.
+		if authCode ~= "OK" then
+			s:ReceiveResult("GetRunHistory", false, authCode, "error.auth_invalid", "", 0, userId)
+			return
+		end
+		local manager = s.Entity:GetComponent("script.PlayerDBManagerComponent")
+		if manager == nil or not manager.LoadComplete then
+			s:ReceiveResult("GetRunHistory", false, "LOAD_NOT_READY", "error.load_not_ready", "", 0, userId)
+			return
+		end
+		s:ReceiveResult("GetRunHistory", true, "OK", "", manager:BuildRunHistoryJson(), 0, userId)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void RequestGetManualRunDetail(any s, string requestId, string userId, string authCode)
+		-- Continues the request only after the bridge has authenticated the caller.
+		if authCode ~= "OK" then
+			s:ReceiveTrackedResult("ManualRunDetail", false, authCode, "error.auth_invalid", "", 0, requestId, userId)
+			return
+		end
+		local manager = s.Entity:GetComponent("script.PlayerDBManagerComponent")
+		local runState = s.Entity:GetComponent("script.PlayerRunStateComponent"):GetData()
+		local payloadJson = manager ~= nil and manager:BuildManualRunDetailJson() or ""
+		if payloadJson == "" then
+			s:ReceiveTrackedResult("ManualRunDetail",
+				false,
+				"LOAD_NOT_READY",
+				"error.load_not_ready",
+				"",
+				0,
+				requestId,
+				userId)
+			return
+		end
+		s:ReceiveTrackedResult("ManualRunDetail", true, "OK", "", payloadJson,
+			runState ~= nil and (runState.version or 0) or 0, requestId, userId)
+	end
+
+end

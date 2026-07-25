@@ -779,7 +779,8 @@ P0·P1은 merge 전에 반드시 해결합니다. P2는 같은 기능 범위에�
 
 ### 검증
 
-- [x] mLua 변경이면 LSP error가 0이다. — Maker refresh의 mLua language/build diagnostics에서 Error 0건을 확인했다.
+- [ ] **`node tools/msw/audit_release.cjs` must pass** before marking any implementation task complete (regression gate).
+- [ ] mLua 변경이면 LSP error가 0이다. — Maker refresh의 mLua language/build diagnostics에서 Error 0건을 확인했다.
 - [x] runtime 파일 변경이면 Maker refresh 뒤 build Error·Warning이 0이다. — 폴더 cache 재동기화 후 최종 Build Console은 Info 3,100, Warning 0, Error 0이다.
 - [x] 동작 변경이면 실제 변경 경로를 Play mode에서 실행했다. — 본부 로드 → 탐험하기 → 1소대 → 하급 던전 선택 경로를 실행했다.
 - [x] 의도한 branch의 positive log가 있다. — `DE-DATA ALLIANCE_CATALOG_OK`, `DE-DATA CHARACTER_TEMPLATE_CATALOG_OK`, `DE-DATA DUNGEON_CONTENT_READY`를 포함한 준비 로그를 확인했다.

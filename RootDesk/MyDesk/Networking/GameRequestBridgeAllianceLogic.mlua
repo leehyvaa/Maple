@@ -1,0 +1,170 @@
+@Logic
+script GameRequestBridgeAllianceLogic extends Logic
+
+	@ExecSpace("ServerOnly")
+	method void OnBeginPlay()
+		-- Confirms that alliance-scoped bridge routing is registered before RPC handling begins.
+		log("DE-ARCH GAME_REQUEST_BRIDGE_ALLIANCE_READY")
+	end
+
+	@ExecSpace("ServerOnly")
+	method void RequestCreateAlliance(any s, string allianceId, string clientActionId, string userId, string authCode)
+		-- Continues the request only after the bridge has authenticated the caller.
+		if authCode ~= "OK" then
+			s:ReceiveResult("CreateAlliance", false, authCode, "", "", 0, userId)
+			return
+		end
+		local result = _EndgameApplicationLogic:CreateAlliance(s.Entity, allianceId)
+		s:ReceiveResult("CreateAlliance", result.ok, result.code, "", s:EncodeJsonSafe(result), 0, userId)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void RequestDonateAlliance(any s, string allianceId, integer amount, string clientActionId, string userId, string authCode)
+		-- Continues the request only after the bridge has authenticated the caller.
+		if authCode ~= "OK" then
+			s:ReceiveResult("DonateAlliance", false, authCode, "", "", 0, userId)
+			return
+		end
+		local result = _EndgameApplicationLogic:DonateAlliance(s.Entity, allianceId, amount, clientActionId)
+		s:ReceiveResult("DonateAlliance", result.ok, result.code, "", s:EncodeJsonSafe(result), 0, userId)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void RequestGetAlliance(any s, string allianceId, string requestId, string userId, string authCode)
+		-- Continues the request only after the bridge has authenticated the caller.
+		if authCode ~= "OK" then
+			s:ReceiveResult("GetAlliance", false, authCode, "", "", 0, userId)
+			return
+		end
+		local result = _EndgameApplicationLogic:GetAlliance(s.Entity, allianceId)
+		s:ReceiveResult("GetAlliance", result.ok, result.code, "", s:EncodeJsonSafe(result), 0, userId)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void RequestGetAllianceSocial(any s, string allianceId, string requestId, string userId, string authCode)
+		-- Continues the request only after the bridge has authenticated the caller.
+		if authCode ~= "OK" then
+			s:ReceiveResult("GetAllianceSocial", false, authCode, "", "", 0, userId)
+			return
+		end
+		local result = _EndgameApplicationLogic:GetAllianceSocial(s.Entity, allianceId)
+		s:ReceiveResult("GetAllianceSocial", result.ok, result.code, "", s:EncodeJsonSafe(result), 0, userId)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void RequestSendAllianceChat(any s, string allianceId, string message, string clientActionId, string userId, string authCode)
+		-- Continues the request only after the bridge has authenticated the caller.
+		if authCode ~= "OK" then
+			s:ReceiveResult("AllianceChatSend", false, authCode, "", "", 0, userId)
+			return
+		end
+		local result = _EndgameApplicationLogic:SendAllianceChat(s.Entity, allianceId, message, clientActionId)
+		s:ReceiveResult("AllianceChatSend", result.ok, result.code, "", s:EncodeJsonSafe(result), 0, userId)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void RequestSetAllianceNotice(any s, string allianceId, string message, string clientActionId, string userId, string authCode)
+		-- Continues the request only after the bridge has authenticated the caller.
+		if authCode ~= "OK" then
+			s:ReceiveResult("AllianceNoticeSet", false, authCode, "", "", 0, userId)
+			return
+		end
+		local result = _EndgameApplicationLogic:SetAllianceNotice(s.Entity, allianceId, message, clientActionId)
+		s:ReceiveResult("AllianceNoticeSet", result.ok, result.code, "", s:EncodeJsonSafe(result), 0, userId)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void RequestUnlockSelectAllianceIdentity(any s, string allianceId, string itemId, string clientActionId, string userId, string authCode)
+		-- Continues the request only after the bridge has authenticated the caller.
+		if authCode ~= "OK" then
+			s:ReceiveResult("AllianceIdentity", false, authCode, "", "", 0, userId)
+			return
+		end
+		local result = _EndgameApplicationLogic:UnlockAndSelectAllianceIdentity(s.Entity,
+			allianceId,
+			itemId,
+			clientActionId)
+		s:ReceiveResult("AllianceIdentity", result.ok, result.code, "", s:EncodeJsonSafe(result), 0, userId)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void RequestJoinAlliance(any s, string allianceId, string role, string clientActionId, string userId, string authCode)
+		-- Continues the request only after the bridge has authenticated the caller.
+		if authCode ~= "OK" then
+			s:ReceiveResult("JoinAlliance", false, authCode, "", "", 0, userId)
+			return
+		end
+		local result = _EndgameApplicationLogic:MutateAlliance(s.Entity, allianceId, "JOIN", role, 0, clientActionId)
+		s:ReceiveResult("JoinAlliance", result.ok, result.code, "", s:EncodeJsonSafe(result), 0, userId)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void RequestLeaveAlliance(any s, string allianceId, string clientActionId, string userId, string authCode)
+		-- Continues the request only after the bridge has authenticated the caller.
+		if authCode ~= "OK" then
+			s:ReceiveResult("LeaveAlliance", false, authCode, "", "", 0, userId)
+			return
+		end
+		local result = _EndgameApplicationLogic:MutateAlliance(s.Entity, allianceId, "LEAVE", "", 0, clientActionId)
+		s:ReceiveResult("LeaveAlliance", result.ok, result.code, "", s:EncodeJsonSafe(result), 0, userId)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void RequestAttendAlliance(any s, string allianceId, string dayId, string clientActionId, string userId, string authCode)
+		-- Continues the request only after the bridge has authenticated the caller.
+		if authCode ~= "OK" then
+			s:ReceiveResult("AttendAlliance", false, authCode, "", "", 0, userId)
+			return
+		end
+		-- Keep the legacy dayId parameter for UI compatibility, but never use it as an authority value.
+		local result = _EndgameApplicationLogic:AttendAlliance(s.Entity, allianceId, clientActionId)
+		s:ReceiveResult("AttendAlliance", result.ok, result.code, "", s:EncodeJsonSafe(result), 0, userId)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void RequestCompleteAllianceMission(any s, string allianceId, string missionId, integer score, string clientActionId, string userId, string authCode)
+		-- Continues the request only after the bridge has authenticated the caller.
+		if authCode ~= "OK" then
+			s:ReceiveResult("AllianceMission", false, authCode, "", "", 0, userId)
+			return
+		end
+		-- score remains in the RPC signature only for compatibility; the server catalogue owns the awarded score.
+		local result = _EndgameApplicationLogic:CompleteAllianceMission(s.Entity, allianceId, missionId, clientActionId)
+		s:ReceiveResult("AllianceMission", result.ok, result.code, "", s:EncodeJsonSafe(result), 0, userId)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void RequestPurchaseAllianceShop(any s, string allianceId, string itemId, integer cost, string clientActionId, string userId, string authCode)
+		-- Continues the request only after the bridge has authenticated the caller.
+		if authCode ~= "OK" then
+			s:ReceiveResult("AllianceShop", false, authCode, "", "", 0, userId)
+			return
+		end
+		-- cost remains in the RPC signature only for compatibility; the server catalogue owns cost and grant.
+		local result = _EndgameApplicationLogic:PurchaseAllianceShop(s.Entity, allianceId, itemId, clientActionId)
+		s:ReceiveResult("AllianceShop", result.ok, result.code, "", s:EncodeJsonSafe(result), 0, userId)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void RequestDispatchAllianceWar(any s, string allianceId, string clientActionId, string userId, string authCode)
+		-- Continues the request only after the bridge has authenticated the caller.
+		if authCode ~= "OK" then
+			s:ReceiveResult("AllianceWarDispatch", false, authCode, "", "", 0, userId)
+			return
+		end
+		local result = _EndgameApplicationLogic:DispatchAllianceWar(s.Entity, allianceId, clientActionId)
+		s:ReceiveResult("AllianceWarDispatch", result.ok, result.code, "", s:EncodeJsonSafe(result), 0, userId)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void RequestClaimAllianceWar(any s, string allianceId, string clientActionId, string userId, string authCode)
+		-- Continues the request only after the bridge has authenticated the caller.
+		if authCode ~= "OK" then
+			s:ReceiveResult("AllianceWarClaim", false, authCode, "", "", 0, userId)
+			return
+		end
+		local result = _EndgameApplicationLogic:ClaimAllianceWar(s.Entity, allianceId, clientActionId)
+		s:ReceiveResult("AllianceWarClaim", result.ok, result.code, "", s:EncodeJsonSafe(result), 0, userId)
+	end
+
+end

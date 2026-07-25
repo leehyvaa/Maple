@@ -148,6 +148,51 @@ script ManualExplorationPresentationCatalogLogic extends Logic
 				return false
 			end
 		end
+		local explorationNumericData = _DataService:GetTable("ExplorationNumericRuleData")
+		if explorationNumericData == nil then
+			return false
+		end
+		local explorationNumericRules = {
+			"MANUAL_PARTY_COUNT_MIN", "MANUAL_PARTY_COUNT_MAX",
+			"RIVAL_PRESENTATION_HASH_INIT", "RIVAL_PRESENTATION_HASH_MULTIPLIER", "RIVAL_PRESENTATION_HASH_MOD",
+			"RIVAL_PRESENTATION_VARIANT_MOD", "RIVAL_PRESENTATION_FACE_DIVISOR", "RIVAL_PRESENTATION_OUTFIT_DIVISOR",
+			"RIVAL_PRESENTATION_ACCESSORY_DIVISOR" }
+		for row = 1, explorationNumericData:GetRowCount() do
+			local enabled = self:ParseBoolean(explorationNumericData:GetCell(row, "enabled"))
+			if enabled == nil then
+				return false
+			end
+			if enabled then
+				local ruleId = self:Upper(explorationNumericData:GetCell(row, "ruleId"))
+				local value = tonumber(explorationNumericData:GetCell(row, "value"))
+				local minimum = tonumber(explorationNumericData:GetCell(row, "minValue"))
+				local maximum = tonumber(explorationNumericData:GetCell(row, "maxValue"))
+				local integerOnly = self:ParseBoolean(explorationNumericData:GetCell(row, "integerOnly"))
+				local required = false
+				for _, requiredRuleId in ipairs(explorationNumericRules) do
+					if requiredRuleId == ruleId then
+						required = true
+						break
+					end
+				end
+				if required then
+					if value == nil or minimum == nil or maximum == nil or integerOnly == nil
+						or minimum > maximum or value < minimum or value > maximum
+						or (integerOnly and value ~= math.floor(value)) then
+						return false
+					end
+					numberRules[ruleId] = value
+				end
+			end
+		end
+		for _, ruleId in ipairs(explorationNumericRules) do
+			if numberRules[ruleId] == nil then
+				return false
+			end
+		end
+		if numberRules.MANUAL_PARTY_COUNT_MIN > numberRules.MANUAL_PARTY_COUNT_MAX then
+			return false
+		end
 		if numberRules.MINIGAME_REVEAL_MIN_SECONDS > numberRules.MINIGAME_REVEAL_BASE_SECONDS
 			or numberRules.MINIGAME_REVEAL_BASE_SECONDS > numberRules.MINIGAME_REVEAL_MAX_SECONDS
 			or numberRules.NEEDLE_SPEED_RATE_MIN > numberRules.NEEDLE_SPEED_RATE_MAX

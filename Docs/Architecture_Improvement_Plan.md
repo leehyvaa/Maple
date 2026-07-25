@@ -10,8 +10,7 @@
 > - [x] Phase 1: 순환·상호 의존 6건 해소 (UI/Replay/Exploration SCC)
 > - [x] Phase 2: 파사드 분해 6건 + 죽은 코드 정리
 > - [x] Phase 3: 성능 최적화 (directive 캐시, 헤드리스 핫패스, 리플레이 컨텍스트, 로그 게이트)
-> - [x] Phase 4 (핵심): 코덱 sunset 플래그, outbox 분리, 튜닝값 이관, HUD 공용화, 컨벤션 명문화
-> - [ ] Phase 4 (잔여): `GameRequestBridgeComponent` 도메인별 분할 (중기 과제)
+> - [x] Phase 4: 코덱 sunset 플래그, outbox 포트 분리, 튜닝값 이관, HUD 공용화, Bridge 도메인 분할, 컨벤션 명문화
 
 ---
 

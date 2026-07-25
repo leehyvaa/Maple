@@ -20,19 +20,26 @@ script ManualExplorationMapViewPolicyLogic extends Logic
 			return cached
 		end
 		local seedText = sessionId .. ":" .. cacheKey
-		local hash = 17
+		local hashInit = _ManualExplorationPresentationCatalogLogic:GetInteger("RIVAL_PRESENTATION_HASH_INIT")
+		local hashMultiplier = _ManualExplorationPresentationCatalogLogic:GetInteger("RIVAL_PRESENTATION_HASH_MULTIPLIER")
+		local hashMod = _ManualExplorationPresentationCatalogLogic:GetInteger("RIVAL_PRESENTATION_HASH_MOD")
+		local variantMod = _ManualExplorationPresentationCatalogLogic:GetInteger("RIVAL_PRESENTATION_VARIANT_MOD")
+		local faceDivisor = _ManualExplorationPresentationCatalogLogic:GetInteger("RIVAL_PRESENTATION_FACE_DIVISOR")
+		local outfitDivisor = _ManualExplorationPresentationCatalogLogic:GetInteger("RIVAL_PRESENTATION_OUTFIT_DIVISOR")
+		local accessoryDivisor = _ManualExplorationPresentationCatalogLogic:GetInteger("RIVAL_PRESENTATION_ACCESSORY_DIVISOR")
+		local hash = hashInit
 		for index = 1, string.len(seedText) do
-			hash = (hash * 131 + string.byte(seedText, index)) % 2147483647
+			hash = (hash * hashMultiplier + string.byte(seedText, index)) % hashMod
 		end
 		local prefix = sourceKind == "USER_SNAPSHOT"
 			and _PresentationCopyCatalogLogic:Text("ui.manual.050")
 			or _PresentationCopyCatalogLogic:Text("ui.manual.051")
 		cached = {
-			displayName = prefix .. " " .. tostring((hash % 100) + 1),
-			appearance = { hairIndex = (hash % 100) + 1,
-				faceIndex = (math.floor(hash / 101) % 100) + 1,
-				outfitIndex = (math.floor(hash / 10007) % 100) + 1,
-				accessoryIndex = (math.floor(hash / 1000003) % 100) + 1 }
+			displayName = prefix .. " " .. tostring((hash % variantMod) + 1),
+			appearance = { hairIndex = (hash % variantMod) + 1,
+				faceIndex = (math.floor(hash / faceDivisor) % variantMod) + 1,
+				outfitIndex = (math.floor(hash / outfitDivisor) % variantMod) + 1,
+				accessoryIndex = (math.floor(hash / accessoryDivisor) % variantMod) + 1 }
 		}
 		self.RivalPresentationCache[cacheKey] = cached
 		return cached
@@ -124,7 +131,8 @@ script ManualExplorationMapViewPolicyLogic extends Logic
 		if manual == nil or manual.parties == nil then
 			return result
 		end
-		for index = 2, 8 do
+		for index = _ManualExplorationPresentationCatalogLogic:GetInteger("MANUAL_PARTY_COUNT_MIN"),
+			_ManualExplorationPresentationCatalogLogic:GetInteger("MANUAL_PARTY_COUNT_MAX") do
 			local partyId = "P" .. string.format("%02d", index)
 			local rival = manual.parties[partyId]
 			if rival ~= nil then
@@ -339,7 +347,8 @@ script ManualExplorationMapViewPolicyLogic extends Logic
 		end
 		local userColor = Color(userRgba.r, userRgba.g, userRgba.b, userRgba.a)
 		local generatedColor = Color(generatedRgba.r, generatedRgba.g, generatedRgba.b, generatedRgba.a)
-		for index = 2, 8 do
+		for index = _ManualExplorationPresentationCatalogLogic:GetInteger("MANUAL_PARTY_COUNT_MIN"),
+			_ManualExplorationPresentationCatalogLogic:GetInteger("MANUAL_PARTY_COUNT_MAX") do
 			local partyId = "P" .. string.format("%02d", index)
 			local rival = manual.parties[partyId]
 			local visible = rival ~= nil and rival.state == "ACTIVE"
