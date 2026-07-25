@@ -11,7 +11,7 @@ script AutoExplorationSimulationLogic extends Logic
 	method table BuildRivalRoster(integer seed, table publicSnapshots, integer nowUtcMs)
 		-- Freezes usable public squads and deterministic generated squads for one dispatched job.
 		local targetCount = _AutoExplorationPolicyCatalogLogic:GetInteger("RIVAL_ROSTER_TARGET_COUNT")
-		local generated = _ManualExplorationLogic:BuildGeneratedRivalSnapshots(seed, targetCount)
+		local generated = _ManualExplorationRunDomainLogic:BuildGeneratedRivalSnapshots(seed, targetCount)
 		local match = _AsyncSnapshotLogic:BuildMatch(publicSnapshots or {}, generated, nowUtcMs)
 		local roster = { schemaVersion = 1, parties = match.parties,
 			userCount = match.userCount, npcCount = match.npcCount, targetCount = match.targetCount }
@@ -34,7 +34,7 @@ script AutoExplorationSimulationLogic extends Logic
 		end
 		local targetCount = _AutoExplorationPolicyCatalogLogic:GetInteger("RIVAL_ROSTER_TARGET_COUNT")
 		local parties = _AsyncSnapshotLogic:CopyValue(roster.parties or {})
-		local generated = _ManualExplorationLogic:BuildGeneratedRivalSnapshots(seed, targetCount)
+		local generated = _ManualExplorationRunDomainLogic:BuildGeneratedRivalSnapshots(seed, targetCount)
 		local userCount = 0
 		for _, rival in ipairs(parties) do
 			if rival.sourceKind == "USER_SNAPSHOT" then
@@ -73,7 +73,7 @@ script AutoExplorationSimulationLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method string ChooseCurrentExitCommand(table run, table party, string directive)
 		-- Chooses a formal, emergency, or central exit only when survival policy permits it.
-		local node = _ManualExplorationLogic:GetNodeForRun(run, party.nodeId)
+		local node = _ExplorationRunQueryLogic:GetNodeForRun(run, party.nodeId)
 		if node == nil then
 			return ""
 		end
@@ -123,9 +123,9 @@ script AutoExplorationSimulationLogic extends Logic
 			currentStop = _AutoExplorationEncounterLogic:ResolveAutoEncounter(run, party, directive, summary)
 		end
 		if currentStop == "NPC_SQUAD_COLLISION" then
-			local other = _ManualExplorationLogic:FindOtherPartyAtNode(run, party)
+			local other = _ExplorationRunQueryLogic:FindOtherPartyAtNode(run, party)
 			if other ~= nil then
-				_ManualExplorationLogic:PrepareSquadEncounter(run, party, other, "NONE")
+				_ManualExplorationEncounterDomainLogic:PrepareSquadEncounter(run, party, other, "NONE")
 				currentStop = _AutoExplorationEncounterLogic:ResolveAutoEncounter(run, party, directive, summary)
 			else
 				currentStop = "NONE"
@@ -143,7 +143,7 @@ script AutoExplorationSimulationLogic extends Logic
 		elseif currentStop == "EVENT_PRESENTATION" then
 			local eventChoice = party.pendingActivity ~= nil and party.pendingActivity.triggerAvailable == true
 				and "ACTIVATE_TRIGGER" or "AUTO"
-			local eventResult = _ManualExplorationLogic:ResolveEventActivity(run, party, eventChoice)
+			local eventResult = _ManualExplorationActivityDomainLogic:ResolveEventActivity(run, party, eventChoice)
 			if not eventResult.ok then
 				return "EVENT_FAILED"
 			end
@@ -163,7 +163,13 @@ script AutoExplorationSimulationLogic extends Logic
 		elseif currentStop == "USER_CHOICE" then
 			local escapeCommand = self:ChooseCurrentExitCommand(run, party, directive)
 			if escapeCommand ~= "" then
-				local escaped = _ManualExplorationLogic:ApplyCommand(run, party.partyId, escapeCommand, "")
+				local escaped = _ManualExplorationCommandDomainLogic:ApplyCommand(run,
+					party.partyId,
+					escapeCommand,
+					"",
+					_ManualExplorationLogic.GraphSchemaVersion,
+					_ManualExplorationLogic.RunRuleVersion,
+					_ManualExplorationLogic.RunRulesVersion)
 				currentStop = escaped.ok and escaped.stopReason or "PORT_FAILED"
 				_AutoExplorationTraceLogic:AppendAutoTrace(run, party.partyId, "AUTO_EXIT",
 					escapeCommand, currentStop, escaped.ok and "DYNAMIC_EXIT" or escaped.code)
@@ -172,9 +178,9 @@ script AutoExplorationSimulationLogic extends Logic
 			end
 		end
 		if party.state == "ACTIVE" and currentStop == "NONE" then
-			local other = _ManualExplorationLogic:FindOtherPartyAtNode(run, party)
+			local other = _ExplorationRunQueryLogic:FindOtherPartyAtNode(run, party)
 			if other ~= nil and (party.allianceId == "" or party.allianceId ~= other.allianceId) then
-				_ManualExplorationLogic:PrepareSquadEncounter(run, party, other, "NONE")
+				_ManualExplorationEncounterDomainLogic:PrepareSquadEncounter(run, party, other, "NONE")
 				currentStop = _AutoExplorationEncounterLogic:ResolveAutoEncounter(
 					run, party, directive, summary)
 			end
@@ -373,7 +379,7 @@ script AutoExplorationSimulationLogic extends Logic
 				return { ok = false, code = catalog.code }
 			end
 		end
-		if self:GetDirectiveCatalog()[directive] == nil then
+		if _AutoExplorationPolicyCatalogLogic:GetDirective(directive) == nil then
 			return { ok = false, code = "DIRECTIVE_INVALID" }
 		end
 		local normalized = self:NormalizeRivalRoster(seed, rivalRoster)
@@ -386,12 +392,15 @@ script AutoExplorationSimulationLogic extends Logic
 		local partyCount = frozenLayout ~= nil
 			and (frozenLayout.partyCount
 				or _AutoExplorationPolicyCatalogLogic:GetInteger("DEFAULT_EXPEDITION_PARTY_COUNT"))
-			or _ManualExplorationLogic:GetPartyCountForDungeon(dungeon)
-		local run = _ManualExplorationLogic:CreateRunWithRivals(
-			seed, snapshots, normalized.parties, partyCount)
+			or _ManualExplorationRunDomainLogic:GetPartyCountForDungeon(dungeon)
+		local run = _ManualExplorationRunDomainLogic:CreateRunWithRivals(
+			seed, snapshots, normalized.parties, partyCount,
+			_ManualExplorationLogic.GraphSchemaVersion,
+			_ManualExplorationLogic.RunRuleVersion,
+			_ManualExplorationLogic.RunRulesVersion)
 		run.autoMode = true
 		run.autoDirective = directive
-		_ManualExplorationLogic:ConfigureDungeon(run, selectedDungeonId,
+		_ManualExplorationRunDomainLogic:ConfigureDungeon(run, selectedDungeonId,
 			frozenInput ~= nil and (frozenInput.dungeonTheme
 				or (dungeon ~= nil and dungeon.themeId or fallbackTheme))
 				or (dungeon ~= nil and dungeon.themeId or fallbackTheme),
@@ -414,7 +423,8 @@ script AutoExplorationSimulationLogic extends Logic
 			if player == nil or player.state ~= "ACTIVE" then
 				break
 			end
-			local party = _ManualExplorationLogic:SelectNextActingParty(run)
+			local party = _ManualExplorationSimulationDomainLogic:SelectNextActingParty(run,
+				_ExplorationRuleCatalogLogic:GetInteger("MANUAL_RUN_ADVANCE_MAX_STEPS"))
 			if party == nil then
 				break
 			end
@@ -452,7 +462,13 @@ script AutoExplorationSimulationLogic extends Logic
 				choice = _AutoExplorationTraceLogic:AttachDecisionContext(run, party, choice)
 				local command = choice.command or (choice.nodeId ~= "" and "MOVE_PARTY" or "WAIT")
 				local argument = command == "MOVE_PARTY" and (choice.nodeId or "") or ""
-				local applied = _ManualExplorationLogic:ApplyCommand(run, partyId, command, argument)
+				local applied = _ManualExplorationCommandDomainLogic:ApplyCommand(run,
+					partyId,
+					command,
+					argument,
+					_ManualExplorationLogic.GraphSchemaVersion,
+					_ManualExplorationLogic.RunRuleVersion,
+					_ManualExplorationLogic.RunRulesVersion)
 				if not applied.ok then
 					_AutoExplorationTraceLogic:AppendAutoTrace(run, partyId, "AI_DECISION_FAILED",
 					command .. ":" .. argument, applied.code or "FAILED",
@@ -497,7 +513,7 @@ script AutoExplorationSimulationLogic extends Logic
 			and run.environment.fogState.active == true
 		run.autoSummary = summary
 		run.resultReport = _DungeonResultReportLogic:Build(run, directive)
-		local signature = _ManualExplorationLogic:BuildSignature(run)
+		local signature = _ManualExplorationRunDomainLogic:BuildSignature(run)
 		log("DE-AUTO SIM_OK winner=" .. winner
 			.. " users=" .. tostring(run.matchSummary.userRivalCount)
 			.. " npcs=" .. tostring(run.matchSummary.generatedRivalCount)

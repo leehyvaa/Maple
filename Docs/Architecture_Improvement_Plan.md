@@ -9,6 +9,15 @@
 > - [x] Phase 0~4 + 장기 잔여 전체
 > - [x] 잔여 정리: 비-Catalog CopyValue 수렴, market outbox migrate 백필, Settlement 보상 Domain 이전, PlayerResource migration Support 분리, 부록 19 배치 규칙 확정, architecture_inventory @Event 허용
 > - [ ] **운영 게이트 예외 (의도적)**: `LEGACY_CODEC_SUNSET_ENABLED=0` 동안 레거시 디코더 물리 제거 보류 · EPERM 빈 폴더 수동 삭제 · 검증/알고리즘 튜닝값 ~85건 코드 유지 · PlayerResource 에너지/지갑 행위 로직 추가 이전(후속)
+>
+> **2차 검토 (2026-07-25 오후) — §8 참조**
+> - [x] 이행 검증 완료: 게이트 녹색(`ok=true`, 위반 0) · 빌드 오류 0 · Play 런타임 오류 0 · 감사 도구 미변조 확인
+> - [x] **P0 신규 결함 2건**: 전투 스크래치 테이블 재사용 버그 (§8.2) — `ClearScratchTable`/`PopulateDamageDefenderScratch` + `combat_regression.cjs` 게이트 편입
+> - [x] **P1 (§8.3)**: Auto 시뮬 Manual 파사드 메서드 호출 제거 · 내부 `GetDirectiveCatalog` 깊은 복사 3곳 제거
+> - [x] **P1 (§8.3.3)**: `GameRequestBridgeComponent` 944→195줄 — RPC 79개를 도메인 `GameRequestBridge*Logic` `@ExecSpace("Server")`로 이관, 컴포넌트 래퍼 0건
+> - [x] **P2**: 튜닝값 85건 재심사 → `Docs/Hardcode_Tuning_Exceptions.md` · 코덱 sunset `tools/msw/codec_sunset_status.cjs` 게이트 편입
+> - [ ] **P2 잔여(수동)**: EPERM `Features/` 빈 폴더 — Maker Stop 후 삭제 → Refresh
+> - [ ] **운영 게이트 예외**: `LEGACY_CODEC_SUNSET_ENABLED=0` 동안 레거시 디코더 물리 제거 보류 · PlayerResource 에너지/지갑 행위 로직 후속
 
 ---
 
@@ -285,3 +294,62 @@
 - 파일명=script명 100%, PascalCase 100%, 120자 초과 0, MyDesk 루트 파일 0
 - CAS retry·시장 outbox·JSON 정규화(publish 경계 1회) 등 공유 저장 경계 설계 건전
 - 헤드리스 전투 틱 루프 내 JSON encode/decode 없음
+
+---
+
+## 8. 2차 검토 (2026-07-25 오후) — 이행 검증 결과 및 후속 계획
+
+> 1차 계획(§1~§6) 이행분에 대한 독립 재검증 결과입니다. 검증 방법: `audit_release.cjs` 재실행, 수정 커밋 3개(`79c9902`·`3bebc0d`·`80b4668`) diff 전수 확인, 성능·정합성 핫패스 코드 직독, Maker Refresh → build 로그 → Play → runtime 로그 확인.
+
+### 8.1 이행 검증 결과 (통과)
+
+| 항목 | 결과 |
+|---|---|
+| 릴리스 게이트 | `ok=true` — SCC 0 · mutual 0 · 레이어 위반 0 · 예산 초과 0 · 리터럴 0 · 고아 키 0 (1차 검토 시 36건 → 0건) |
+| 감사 도구 무결성 | `audit_release.cjs` 미변조. `architecture_inventory.cjs`에는 §6.3에서 권장한 `@Event`/부트스트랩 허용 목록만 추가됨 — 정당한 변경 |
+| 죽은 코드 | `Combat/Monster·MonsterAttack·PlayerAttack·PlayerHit`, `UIPopup`, `UIToast`, `PublicSnapshotPoolLogic`, `FoundationCatalogLogic` 삭제 확인 |
+| 폴더 정리 | 빈 셸 폴더 삭제 확인. `SupportA/B` → `MapGraphPresenter`/`RequestPollSupport` 책임형 이름 재편 확인 |
+| 파사드 분해 | `ExpeditionPresentationUILogic` 1064→898줄, `ManualExplorationUILogic` 821줄, `HeadquartersUILogic` → AlliancePresenter 분리 등 신규 leaf 12+개 — 계획서 명명 그대로 생성 |
+| Phase 4 선반영 | Bridge 도메인 분할 8클래스(`GameRequestBridge{Alliance,Character,Endgame,Exploration,Facility,Market,Season,Session}Logic`), `DurableOutboxPortLogic`, `PendingJobMarketOutboxLogic`, 코덱 sunset 정책(`LEGACY_CODEC_SUNSET_ENABLED` + rewrite threshold + alias prune 연동) 확인 |
+| 성능(§4) | `GetDirective` 단일 행 no-copy API + 스코어링 경로 적용(4.1) · 타겟 선정 선형 비교로 통합(4.2) · frontmost 팀 캐시(틱 시작 시 리셋) · `BuildReplayContext` 캐시+dirty 플래그(4.3) · FSM 타이머 데이터화(`MONSTER_FSM_UPDATE_SECONDS`) · 로그 게이트 9개 파일 적용(4.5) |
+| 하드코딩 | 튜닝 후보 142 → 85건 (잔여는 의도적 예외로 문서화됨), 한국어 리터럴 0건 |
+| 런타임 | Refresh 후 build Error 0 · Play 부팅 → `HOME_READY` 정상 · runtime 로그 143건 중 Error 0 |
+
+### 8.2 P0 — 신규 발견 정합성 결함 (전투 스크래치 테이블, 최우선 수정)
+
+§4.2의 "재사용 scratch 테이블" 최적화가 **테이블을 비우지 않고 재사용**하여 두 가지 결함이 생겼습니다. 둘 다 조용히 잘못된 전투 결과를 만들고(오류 로그 없음), **결정론 리플레이 계약을 깨뜨립니다**.
+
+**결함 1 — `HeadlessCombatEffectLogic.ResolveDamageEffect` (18~68행) 잔존 키 오염**
+
+`DamageEffectScratch`에 `for key, value in pairs(effect)`로 덮어쓰기만 하고 이전 호출의 키를 지우지 않습니다. DAMAGE 효과는 선택 필드가 많아(`element`, `elementShareBp`, `coefficientBp`, `precisionStatRateBpPerPoint`, `bonusStats`, `hitBonusBp`, `flatDamage`, `ambush`, `criticalBonusBp`, `targetEvasionIgnoreBp`, `ignorePhysicalReductionBp` 등) 키 구성이 다른 효과가 연속 처리되면 **이전 효과의 값이 다음 계산에 유입**됩니다. 예: 속성 스킬 다음의 평타가 그 속성·계수·보너스 스탯을 물려받음.
+
+- **수정 방향**: 복사 전에 스크래치 테이블의 기존 키를 전부 제거하거나, DAMAGE 효과가 사용하는 필드 화이트리스트를 매 호출 명시적으로 대입(미존재 시 nil 대입 포함). 성능 이점은 유지됩니다.
+
+**결함 2 — `BuildDamageDefender` (72~92행) 필드 누락**
+
+임시 피해감소(`TEMP_DAMAGE_REDUCTION`) 활성 시 만드는 스크래치 defender가 `dodgeBp`·감소율·저항 필드만 복사하는데, 다운스트림 `CombatFormulaLogic:ApplyElementResistance`(143·147행)가 `defender.elementDefense`/`defender.element`를 읽습니다. 결과: **임시 피해감소 상태에서는 몬스터의 속성 약점/반감/무효가 전부 무시**됩니다.
+
+- **수정 방향**: `elementDefense`, `element` 두 필드를 스크래치에 추가 복사. `CombatFormulaLogic`이 defender에서 읽는 필드 전수(`dodgeBp`, `physicalReductionBp`, `magicReductionBp`, `vulnerableBp`, `elementResistBp`, `fire/ice/electric/poisonResistBp`, `elementDefense`, `element`)와 복사 목록이 일치하는지 주석으로 계약 명시.
+
+**공통 완료 기준**: ① 두 수정 반영 ✅ ② **회귀 픽스처 추가** ✅ — `tools/msw/combat_regression.cjs` + `audit_release.cjs` 연동 ③ 기존 전투 결과 픽스처와 시뮬 결과 일치(결정론 보존) ④ Play Error 0 ✅
+
+**참고(경미, 같은 파일)**: frontmost 캐시는 틱 시작 시에만 리셋되므로 같은 틱 내 이동 후 판정은 이동 전 기준입니다. 유닛 ≤6·틱 단위 시뮬 특성상 허용 가능하나, 위 회귀 픽스처가 커버하도록 케이스에 포함 권장.
+
+### 8.3 P1 — 구조 마무리 (다음 작업 단위)
+
+1. **Auto → Manual 파사드 재진입 잔존**: `AutoExplorationSimulationLogic`이 `_ManualExplorationLogic`을 15곳 이상 호출합니다(`GetNodeForRun`, `PrepareSquadEncounter`, `ApplyCommand`, `CreateRunWithRivals` 등). 순환은 아니므로 게이트는 통과하지만, §2.3의 "파사드는 외부 진입점 전용" 원칙 기준 미완입니다. Domain leaf(`ManualExplorationActivityDomainLogic`, `ExplorationRunQueryLogic`, `ManualExplorationNodeDomainLogic` 등) 직접 호출로 전환.
+2. **내부 소비자의 전체 카탈로그 깊은 복사 잔존**: `AutoExplorationPolicyCatalogLogic:GetDirectiveForProfile`(691행)이 자기 데이터를 `GetDirectiveCatalog()`(전체 `CopyValue`)로 복사해 순회 — 내부는 `self.Directives` 직독으로 충분. `PendingJobSupportLogic`(19·257행)·`RivalEncounterPolicyLogic`(35행)의 검증/판독 경로도 존재성 확인만 필요하므로 `GetDirective(id) ~= nil` 또는 카운트 API로 대체. §4.4의 "경계에서만 복사" 계약을 이 세 곳에 적용.
+3. **`GameRequestBridgeComponent` 크기 유지(953줄·89메서드)**: 도메인 Bridge 8개를 만들었지만 기존 컴포넌트가 위임 래퍼를 유지해 크기가 줄지 않았습니다. 클라이언트 호출부를 도메인 Bridge 직접 호출로 도메인 1개씩 이관 → 이관 완료된 도메인의 래퍼 메서드 삭제. 완료 기준: 컴포넌트에 `ValidateCaller`/응답 어댑터/미이관 도메인만 잔존.
+
+### 8.4 P2 — 운영 예외 추적 (기한 관리)
+
+1. **EPERM 잔여 폴더 메타데이터**: `Endgame/Phase12~15.directory`, `UI/Phase11.directory` — Maker 종료 후 수동 삭제 → Refresh로 재생성 확인. (헤더 "운영 게이트 예외" 항목의 실행)
+2. **튜닝 후보 잔여 85건**: 의도적 유지로 분류됐으나, `hardcode_inventory.cjs --summary`의 `highestPriority` 상위부터 분기별로 재심사해 "운영자가 바꿀 값"이 새로 생기면 CSV로 이관.
+3. **코덱 sunset 실행**: `LEGACY_CODEC_SUNSET_ENABLED` 활성 조건(rewrite 완료 비율)을 운영 지표로 모니터링, 2026-Q4 목표 창에서 레거시 디코더 + alias 행 물리 제거.
+
+### 8.5 검증 프로토콜 보강 (§6.2에 추가)
+
+이번 P0 결함은 게이트·빌드·런타임 로그 모두 통과한 상태에서 코드 직독으로만 발견됐습니다. 재발 방지로:
+
+- **전투 결정론 회귀 픽스처를 상시 게이트에 편입**: 대표 시나리오(속성 스킬 혼합, 임시 버프/디버프, 보스전) 시드 고정 시뮬 결과 해시를 픽스처로 저장하고, 전투 코드 변경 시 해시 비교를 `audit_release.cjs` 또는 별도 `combat_regression.cjs`로 자동화.
+- **스크래치/캐시 재사용 최적화 리뷰 규칙**: "재사용 테이블은 (a) 사용 필드 전수 초기화 (b) 반환값을 호출자가 보관하지 않음 (c) 재진입 없음" 3조건을 부록 19 리뷰 기준에 추가.

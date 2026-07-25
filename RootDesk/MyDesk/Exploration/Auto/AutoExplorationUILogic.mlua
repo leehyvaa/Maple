@@ -310,7 +310,7 @@ script AutoExplorationUILogic extends Logic
 		if bridge == nil then
 			return
 		end
-		bridge:RequestStartAutoExploration(self.SelectedSquadId,
+		_GameRequestBridgeExplorationLogic:RequestStartAutoExploration(bridge,self.SelectedSquadId,
 			self.SelectedDungeonId,
 			self.SelectedDirective,
 			"auto-start-" .. _UtilLogic:NewGuid())
@@ -322,7 +322,7 @@ script AutoExplorationUILogic extends Logic
 		-- Updates client presentation state for refresh.
 		local bridge = self:GetBridge()
 		if bridge ~= nil then
-			bridge:RequestGetAutoExploration(self.SelectedSquadId, "auto-get-" .. _UtilLogic:NewGuid())
+			_GameRequestBridgeExplorationLogic:RequestGetAutoExploration(bridge,self.SelectedSquadId, "auto-get-" .. _UtilLogic:NewGuid())
 		end
 	end
 
@@ -332,7 +332,7 @@ script AutoExplorationUILogic extends Logic
 		if self.Job == nil or self.Job.jobId == "" then
 			return
 		end
-		self:GetBridge():RequestClaimAutoExploration(self.SelectedSquadId,
+		_GameRequestBridgeExplorationLogic:RequestClaimAutoExploration(self:GetBridge(), self.SelectedSquadId,
 			self.Job.jobId,
 			"auto-claim-" .. _UtilLogic:NewGuid())
 		self.WaitingText.Text = _PresentationCopyCatalogLogic:Text("ui.auto.049")
@@ -344,7 +344,7 @@ script AutoExplorationUILogic extends Logic
 		if self.Job == nil or self.Job.jobId == "" then
 			return
 		end
-		self:GetBridge():RequestCancelAutoExploration(
+		_GameRequestBridgeExplorationLogic:RequestCancelAutoExploration(self:GetBridge(),
 			self.SelectedSquadId, self.Job.jobId, "auto-cancel-" .. _UtilLogic:NewGuid())
 		self.WaitingText.Text = _PresentationCopyCatalogLogic:Text("ui.auto.050")
 	end
@@ -551,7 +551,7 @@ script AutoExplorationUILogic extends Logic
 	method void ReturnToSquad()
 		-- Leaves this modal and restores the squad overview.
 		if self.Job ~= nil and self.Job.state == "SETTLEMENT" and (self.Job.jobId or "") ~= "" then
-			self:GetBridge():RequestAcknowledgeAutoExploration(self.SelectedSquadId, self.Job.jobId,
+			_GameRequestBridgeExplorationLogic:RequestAcknowledgeAutoExploration(self:GetBridge(), self.SelectedSquadId, self.Job.jobId,
 				"auto-ack-" .. _UtilLogic:NewGuid())
 			self.WaitingText.Text = _PresentationCopyCatalogLogic:Text("ui.dispatch.016")
 			return

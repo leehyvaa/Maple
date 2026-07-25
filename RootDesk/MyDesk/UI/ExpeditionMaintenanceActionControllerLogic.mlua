@@ -19,7 +19,7 @@ script ExpeditionMaintenanceActionControllerLogic extends Logic
 		statusText.Text = (formationKind == "RAID" and _PresentationCopyCatalogLogic:Text("ui.maintenance.016")
 			or _PresentationCopyCatalogLogic:Text("ui.maintenance.017"))
 			.. _PresentationCopyCatalogLogic:Text("ui.maintenance.018")
-		bridge:RequestSetSpecialFormation(formationKind, selected[1], selected[2], selected[3], selected[4],
+		_GameRequestBridgeCharacterLogic:RequestSetSpecialFormation(bridge, formationKind, selected[1], selected[2], selected[3], selected[4],
 			plan.version, "ui-special-formation-" .. _UtilLogic:NewGuid())
 		return { handled = true }
 	end
@@ -32,7 +32,7 @@ script ExpeditionMaintenanceActionControllerLogic extends Logic
 			return { handled = false }
 		end
 		statusText.Text = _PresentationCopyCatalogLogic:Text("ui.maintenance.065")
-		bridge:RequestUseSkillStone(character.characterId, skillId,
+		_GameRequestBridgeCharacterLogic:RequestUseSkillStone(bridge, character.characterId, skillId,
 			_ExpeditionMaintenanceGrowthItemPolicyLogic:SkillStoneReplaceSlot(snapshot, character),
 			snapshot.inventory.dataVersion, "ui-skill-stone-" .. _UtilLogic:NewGuid())
 		return { handled = true }
@@ -47,7 +47,7 @@ script ExpeditionMaintenanceActionControllerLogic extends Logic
 			return { handled = false }
 		end
 		statusText.Text = _PresentationCopyCatalogLogic:Text("ui.maintenance.066")
-		bridge:RequestExchangeSkillFragments(character.characterId, exchange.grade, exchange.skillId,
+		_GameRequestBridgeCharacterLogic:RequestExchangeSkillFragments(bridge, character.characterId, exchange.grade, exchange.skillId,
 			snapshot.inventory.dataVersion, "ui-fragment-" .. _UtilLogic:NewGuid())
 		return { handled = true }
 	end
@@ -61,7 +61,7 @@ script ExpeditionMaintenanceActionControllerLogic extends Logic
 			return { handled = false }
 		end
 		statusText.Text = _PresentationCopyCatalogLogic:Text("ui.maintenance.067")
-		bridge:RequestApplyMagicEngraving(engraving.itemId, engraving.tier, engraving.stat,
+		_GameRequestBridgeCharacterLogic:RequestApplyMagicEngraving(bridge, engraving.itemId, engraving.tier, engraving.stat,
 			snapshot.inventory.dataVersion, "ui-engraving-" .. _UtilLogic:NewGuid())
 		return { handled = true }
 	end
@@ -75,7 +75,7 @@ script ExpeditionMaintenanceActionControllerLogic extends Logic
 			return { handled = false }
 		end
 		statusText.Text = _PresentationCopyCatalogLogic:Text("ui.maintenance.068")
-		bridge:RequestUseAwakeningStone(character.characterId, tier,
+		_GameRequestBridgeCharacterLogic:RequestUseAwakeningStone(bridge, character.characterId, tier,
 			snapshot.inventory.dataVersion, "ui-awakening-" .. _UtilLogic:NewGuid())
 		return { handled = true }
 	end
@@ -101,7 +101,7 @@ script ExpeditionMaintenanceActionControllerLogic extends Logic
 			return { handled = false }
 		end
 		statusText.Text = _PresentationCopyCatalogLogic:Text("ui.maintenance.069")
-		bridge:RequestUseInjuryRemedy(character.characterId, remedyId,
+		_GameRequestBridgeCharacterLogic:RequestUseInjuryRemedy(bridge, character.characterId, remedyId,
 			"ui-remedy-" .. _UtilLogic:NewGuid())
 		return { handled = true }
 	end
@@ -120,7 +120,7 @@ script ExpeditionMaintenanceActionControllerLogic extends Logic
 				return { handled = false }
 			end
 			statusText.Text = _PresentationCopyCatalogLogic:Text("ui.maintenance.065")
-			bridge:RequestUseSkillStone(character.characterId, skillId,
+			_GameRequestBridgeCharacterLogic:RequestUseSkillStone(bridge, character.characterId, skillId,
 				payload.replaceSlot or _ExpeditionMaintenanceGrowthItemPolicyLogic:SkillStoneReplaceSlot(snapshot, character),
 				snapshot.inventory.dataVersion, "ui-skill-stone-" .. _UtilLogic:NewGuid())
 			return { handled = true }
@@ -130,7 +130,7 @@ script ExpeditionMaintenanceActionControllerLogic extends Logic
 				return { handled = false }
 			end
 			statusText.Text = _PresentationCopyCatalogLogic:Text("ui.maintenance.066")
-			bridge:RequestExchangeSkillFragments(character.characterId, payload.grade, payload.skillId,
+			_GameRequestBridgeCharacterLogic:RequestExchangeSkillFragments(bridge, character.characterId, payload.grade, payload.skillId,
 				snapshot.inventory.dataVersion, "ui-fragment-" .. _UtilLogic:NewGuid())
 			return { handled = true }
 		elseif kind == "ENGRAVING" then
@@ -145,7 +145,7 @@ script ExpeditionMaintenanceActionControllerLogic extends Logic
 				return { handled = false }
 			end
 			statusText.Text = _PresentationCopyCatalogLogic:Text("ui.maintenance.067")
-			bridge:RequestApplyMagicEngraving(targetItemId, payload.tier, payload.stat,
+			_GameRequestBridgeCharacterLogic:RequestApplyMagicEngraving(bridge, targetItemId, payload.tier, payload.stat,
 				snapshot.inventory.dataVersion, "ui-engraving-" .. _UtilLogic:NewGuid())
 			return { handled = true }
 		elseif kind == "AWAKENING" then
@@ -154,7 +154,7 @@ script ExpeditionMaintenanceActionControllerLogic extends Logic
 				return { handled = false }
 			end
 			statusText.Text = _PresentationCopyCatalogLogic:Text("ui.maintenance.068")
-			bridge:RequestUseAwakeningStone(character.characterId, payload.grade,
+			_GameRequestBridgeCharacterLogic:RequestUseAwakeningStone(bridge, character.characterId, payload.grade,
 				snapshot.inventory.dataVersion, "ui-awakening-" .. _UtilLogic:NewGuid())
 			return { handled = true }
 		elseif kind == "REMEDY" then
@@ -174,7 +174,7 @@ script ExpeditionMaintenanceActionControllerLogic extends Logic
 			return { handled = true }
 		end
 		statusText.Text = _PresentationCopyCatalogLogic:Text("ui.maintenance.124")
-		bridge:RequestSetCustomGrowthPolicy(selectedCharacterId, customPrimaryKey,
+		_GameRequestBridgeCharacterLogic:RequestSetCustomGrowthPolicy(bridge, selectedCharacterId, customPrimaryKey,
 			customSecondaryKeys[1], customSecondaryKeys[2], snapshot.characterDataVersion,
 			"ui-custom-policy-" .. _UtilLogic:NewGuid())
 		return { handled = true }
@@ -188,7 +188,7 @@ script ExpeditionMaintenanceActionControllerLogic extends Logic
 		end
 		statusText.Text = _ExpeditionMaintenanceRosterPolicyLogic:PolicyLabel(policyKind)
 			.. _PresentationCopyCatalogLogic:Text("ui.maintenance.125")
-		bridge:RequestSetGrowthPolicy(selectedCharacterId, policyKind,
+		_GameRequestBridgeCharacterLogic:RequestSetGrowthPolicy(bridge, selectedCharacterId, policyKind,
 			snapshot.characterDataVersion, "ui-policy-" .. _UtilLogic:NewGuid())
 		return { handled = true }
 	end
@@ -200,7 +200,7 @@ script ExpeditionMaintenanceActionControllerLogic extends Logic
 			return { handled = false }
 		end
 		statusText.Text = _PresentationCopyCatalogLogic:Text("ui.maintenance.126")
-		bridge:RequestEquipItem(selectedCharacterId, selectedItemId,
+		_GameRequestBridgeCharacterLogic:RequestEquipItem(bridge, selectedCharacterId, selectedItemId,
 			snapshot.inventory.dataVersion, "ui-equip-" .. _UtilLogic:NewGuid())
 		return { handled = true }
 	end
@@ -212,7 +212,7 @@ script ExpeditionMaintenanceActionControllerLogic extends Logic
 			return { handled = false }
 		end
 		statusText.Text = _PresentationCopyCatalogLogic:Text("ui.maintenance.127")
-		bridge:RequestUnequipItem(selectedCharacterId, selectedSlot,
+		_GameRequestBridgeCharacterLogic:RequestUnequipItem(bridge, selectedCharacterId, selectedSlot,
 			snapshot.inventory.dataVersion, "ui-unequip-" .. _UtilLogic:NewGuid())
 		return { handled = true }
 	end
@@ -228,7 +228,7 @@ script ExpeditionMaintenanceActionControllerLogic extends Logic
 			return { handled = true, pendingItemId = selectedItemId }
 		end
 		statusText.Text = _PresentationCopyCatalogLogic:Text("ui.maintenance.129")
-		bridge:RequestDismantleEquipment(selectedItemId, snapshot.inventory.dataVersion,
+		_GameRequestBridgeCharacterLogic:RequestDismantleEquipment(bridge, selectedItemId, snapshot.inventory.dataVersion,
 			"ui-dismantle-" .. _UtilLogic:NewGuid())
 		return { handled = true, pendingItemId = "" }
 	end
@@ -245,10 +245,10 @@ script ExpeditionMaintenanceActionControllerLogic extends Logic
 			statusText.Text = plan.status
 			local actionId = "ui-levelup-" .. _UtilLogic:NewGuid()
 			if plan.useBooster then
-				bridge:RequestResolveLevelUpWithBooster(
+				_GameRequestBridgeCharacterLogic:RequestResolveLevelUpWithBooster(bridge,
 					selectedCharacterId, plan.offerId, plan.policyKind, actionId)
 			else
-				bridge:RequestResolveLevelUp(selectedCharacterId, plan.offerId, plan.policyKind, actionId)
+				_GameRequestBridgeCharacterLogic:RequestResolveLevelUp(bridge, selectedCharacterId, plan.offerId, plan.policyKind, actionId)
 			end
 			plan.useInheritanceBooster = false
 		end

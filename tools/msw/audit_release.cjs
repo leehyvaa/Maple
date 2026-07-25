@@ -90,10 +90,28 @@ for(const file of csv){
   }
 }
 const bridgeFile=mlua.find(file=>path.basename(file)==="GameRequestBridgeComponent.mlua");
+// Bridge RPC surface moved to GameRequestBridge*Logic @ExecSpace("Server") entry points.
+const bridgeLogicFiles=mlua.filter(file=>/GameRequestBridge\w+Logic\.mlua$/.test(path.basename(file)));
+let serverRpcCount=0;
+for(const file of bridgeLogicFiles){
+  const text=fs.readFileSync(file,"utf8");
+  const methods=[...text.matchAll(/@ExecSpace\("Server"\)\s+method void (Request[A-Za-z0-9_]+)\(/g)];
+  serverRpcCount+=methods.length;
+  for(const [,name] of methods){
+    const marker=`method void ${name}(`;
+    const start=text.indexOf(marker);
+    if(start<0)continue;
+    const nextExec=text.indexOf("@ExecSpace",start+marker.length);
+    const body=text.slice(start,nextExec>0?nextExec:text.length);
+    if(!body.includes("AuthorizeMutation")&&!body.includes("AuthorizeRead")&&!body.includes("AuthorizeBootstrap")){
+      failures.push(`RPC_AUTH:${path.basename(file)}:${name}`);
+    }
+  }
+}
 if(!bridgeFile)failures.push("RPC_BRIDGE_MISSING");
 const bridge=bridgeFile?fs.readFileSync(bridgeFile,"utf8"):"";
-const serverMethods=[...bridge.matchAll(/@ExecSpace\("Server"\)\s+method void ([A-Za-z0-9_]+)\([^)]*\)([\s\S]*?)(?=\n\s*@ExecSpace|\nend\s*$)/g)];
-for(const [,name,body] of serverMethods){if(!body.includes("ValidateCaller"))failures.push(`RPC_AUTH:${name}`);}
+const legacyComponentRpc=[...bridge.matchAll(/@ExecSpace\("Server"\)\s+method void (Request[A-Za-z0-9_]+)\(/g)];
+for(const [,name] of legacyComponentRpc)failures.push(`RPC_BRIDGE_WRAPPER_REMAINING:${name}`);
 for(const file of mlua){
   const t=fs.readFileSync(file,"utf8");
   if(/log(?:_error)?\([^\n]*(PayloadJson|profileCode|ProfileCode|token|seed\s*=)/.test(t))failures.push(`SENSITIVE_LOG:${path.relative(root,file)}`);
@@ -475,7 +493,19 @@ for(const [name,entry] of classes){
   if(methods>budget.methods){failures.push(`CLASS_METHOD_BUDGET:${name}:role=${role}:actual=${methods}:limit=${budget.methods}`);oversized.push(name);}
 }
 
-const result={ok:failures.length===0,serverRpcCount:serverMethods.length,mluaFiles:mlua.length,codeBlockFiles:codeblocks.length,uiFiles:ui.length,userDataSets:datasets.length,localeDataSets:localeDatasets.length,csvFiles:csv.length,manifestRows,
+const {execFileSync}=require("node:child_process");
+try{
+  execFileSync(process.execPath,[path.join(root,"tools","msw","combat_regression.cjs")],{cwd:root,stdio:"pipe"});
+}catch(error){
+  failures.push("COMBAT_REGRESSION_FAILED");
+}
+try{
+  execFileSync(process.execPath,[path.join(root,"tools","msw","codec_sunset_status.cjs")],{cwd:root,stdio:"pipe"});
+}catch(error){
+  failures.push("CODEC_SUNSET_STATUS_FAILED");
+}
+
+const result={ok:failures.length===0,serverRpcCount,mluaFiles:mlua.length,codeBlockFiles:codeblocks.length,uiFiles:ui.length,userDataSets:datasets.length,localeDataSets:localeDatasets.length,csvFiles:csv.length,manifestRows,
   architecture:{classes:classes.size,edges:[...classes.values()].reduce((sum,entry)=>sum+entry.deps.size,0),mutual:mutual.length,scc:scc.length,applicationPeerEdges:applicationPeerEdges.length,layerViolations:[...new Set(layerViolations)].length,facadeBackReferences:[...new Set(facadeBackReferences)].length,oversizedClasses:[...new Set(oversized)].length},failures};
 console.log(JSON.stringify(result,null,2));
 if(!result.ok)process.exitCode=1;

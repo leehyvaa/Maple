@@ -688,8 +688,10 @@ script AutoExplorationPolicyCatalogLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method string GetDirectiveForProfile(string scoreProfile)
 		-- Resolves a directive identifier through its authored score profile.
-		local catalog = self:GetDirectiveCatalog()
-		for directiveId, row in pairs(catalog or {}) do
+		if not self:EnsureLoaded() then
+			return ""
+		end
+		for directiveId, row in pairs(self.Directives) do
 			if row.scoreProfile == scoreProfile then
 				return directiveId
 			end

@@ -451,7 +451,7 @@ script SkillChoiceUILogic extends Logic
 			return
 		end
 		self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.skillchoice.008")
-		bridge:RequestRejectSkillChoice(self.CharacterId, self.OfferId, rejectId, "skill-reject-" .. _UtilLogic:NewGuid())
+		_GameRequestBridgeCharacterLogic:RequestRejectSkillChoice(bridge,self.CharacterId, self.OfferId, rejectId, "skill-reject-" .. _UtilLogic:NewGuid())
 	end
 
 	@ExecSpace("ClientOnly")
@@ -661,19 +661,19 @@ script SkillChoiceUILogic extends Logic
 				return
 			end
 			self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.skillchoice.047")
-			bridge:RequestClaimFirstEscapeReward(self.OfferId, self.SelectedSkillId,
+			_GameRequestBridgeSeasonLogic:RequestClaimFirstEscapeReward(bridge,self.OfferId, self.SelectedSkillId,
 				"first-escape-claim-" .. _UtilLogic:NewGuid())
 		elseif self.Mode == "RETIREMENT" then
 			if slot ~= "slot1" then
 				return
 			end
 			self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.skillchoice.048")
-			bridge:RequestStartRetirementWithReward(self.CharacterId, self.SelectedSkillId,
+			_GameRequestBridgeFacilityLogic:RequestStartRetirementWithReward(bridge,self.CharacterId, self.SelectedSkillId,
 				self.RetirementRewardKind, "retire-" .. _UtilLogic:NewGuid())
 		else
 			self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.skillchoice.049")
 			log("DE-UI SKILL_CHOICE_SUBMIT skill=" .. tostring(self.SelectedSkillId) .. " slot=" .. tostring(slot))
-			bridge:RequestResolveSkillChoice(self.CharacterId,
+			_GameRequestBridgeCharacterLogic:RequestResolveSkillChoice(bridge,self.CharacterId,
 				self.OfferId,
 				self.SelectedSkillId,
 				slot,

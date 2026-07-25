@@ -7,9 +7,10 @@ script GameRequestBridgeCharacterLogic extends Logic
 		log("DE-ARCH GAME_REQUEST_BRIDGE_CHARACTER_READY")
 	end
 
-	@ExecSpace("ServerOnly")
-	method void RequestSetSquad(any s, string squadId, string firstCharacterId, string secondCharacterId, string thirdCharacterId, integer expectedVersion, string clientActionId, string userId, string authCode)
-		-- Continues the request only after the bridge has authenticated the caller.
+	@ExecSpace("Server")
+	method void RequestSetSquad(any s, string squadId, string firstCharacterId, string secondCharacterId, string thirdCharacterId, integer expectedVersion, string clientActionId)
+		local userId = senderUserId
+		local authCode = _GameRequestBridgeSupportLogic:AuthorizeMutation(s, userId, clientActionId)
 		if authCode ~= "OK" then
 			s:ReceiveResult("SetSquad", false, authCode, "error.auth_invalid", "", expectedVersion, userId)
 			return
@@ -19,9 +20,10 @@ script GameRequestBridgeCharacterLogic extends Logic
 		s:SendApplicationResult("SetSquad", result, userId)
 	end
 
-	@ExecSpace("ServerOnly")
-	method void RequestSetSpecialFormation(any s, string formationKind, string firstCharacterId, string secondCharacterId, string thirdCharacterId, string fourthCharacterId, integer expectedVersion, string clientActionId, string userId, string authCode)
-		-- Continues the request only after the bridge has authenticated the caller.
+	@ExecSpace("Server")
+	method void RequestSetSpecialFormation(any s, string formationKind, string firstCharacterId, string secondCharacterId, string thirdCharacterId, string fourthCharacterId, integer expectedVersion, string clientActionId)
+		local userId = senderUserId
+		local authCode = _GameRequestBridgeSupportLogic:AuthorizeMutation(s, userId, clientActionId)
 		if authCode ~= "OK" then
 			s:ReceiveResult("SetSpecialFormation", false, authCode, "error.auth_invalid", "", expectedVersion, userId)
 			return
@@ -32,9 +34,10 @@ script GameRequestBridgeCharacterLogic extends Logic
 		s:SendApplicationResult("SetSpecialFormation", result, userId)
 	end
 
-	@ExecSpace("ServerOnly")
-	method void RequestEquipItem(any s, string characterId, string itemInstanceId, integer expectedVersion, string clientActionId, string userId, string authCode)
-		-- Continues the request only after the bridge has authenticated the caller.
+	@ExecSpace("Server")
+	method void RequestEquipItem(any s, string characterId, string itemInstanceId, integer expectedVersion, string clientActionId)
+		local userId = senderUserId
+		local authCode = _GameRequestBridgeSupportLogic:AuthorizeMutation(s, userId, clientActionId)
 		if authCode ~= "OK" then
 			s:ReceiveResult("EquipItem", false, authCode, "error.auth_invalid", "", expectedVersion, userId)
 			return
@@ -44,9 +47,10 @@ script GameRequestBridgeCharacterLogic extends Logic
 		s:SendApplicationResult("EquipItem", result, userId)
 	end
 
-	@ExecSpace("ServerOnly")
-	method void RequestUnequipItem(any s, string characterId, string slot, integer expectedVersion, string clientActionId, string userId, string authCode)
-		-- Continues the request only after the bridge has authenticated the caller.
+	@ExecSpace("Server")
+	method void RequestUnequipItem(any s, string characterId, string slot, integer expectedVersion, string clientActionId)
+		local userId = senderUserId
+		local authCode = _GameRequestBridgeSupportLogic:AuthorizeMutation(s, userId, clientActionId)
 		if authCode ~= "OK" then
 			s:ReceiveResult("UnequipItem", false, authCode, "error.auth_invalid", "", expectedVersion, userId)
 			return
@@ -56,9 +60,10 @@ script GameRequestBridgeCharacterLogic extends Logic
 		s:SendApplicationResult("UnequipItem", result, userId)
 	end
 
-	@ExecSpace("ServerOnly")
-	method void RequestSetGrowthPolicy(any s, string characterId, string policyKind, integer expectedVersion, string clientActionId, string userId, string authCode)
-		-- Continues the request only after the bridge has authenticated the caller.
+	@ExecSpace("Server")
+	method void RequestSetGrowthPolicy(any s, string characterId, string policyKind, integer expectedVersion, string clientActionId)
+		local userId = senderUserId
+		local authCode = _GameRequestBridgeSupportLogic:AuthorizeMutation(s, userId, clientActionId)
 		if authCode ~= "OK" then
 			s:ReceiveResult("SetGrowthPolicy", false, authCode, "error.auth_invalid", "", expectedVersion, userId)
 			return
@@ -68,9 +73,10 @@ script GameRequestBridgeCharacterLogic extends Logic
 		s:SendApplicationResult("SetGrowthPolicy", result, userId)
 	end
 
-	@ExecSpace("ServerOnly")
-	method void RequestSetCustomGrowthPolicy(any s, string characterId, string primaryKey, string secondaryKeyA, string secondaryKeyB, integer expectedVersion, string clientActionId, string userId, string authCode)
-		-- Continues the request only after the bridge has authenticated the caller.
+	@ExecSpace("Server")
+	method void RequestSetCustomGrowthPolicy(any s, string characterId, string primaryKey, string secondaryKeyA, string secondaryKeyB, integer expectedVersion, string clientActionId)
+		local userId = senderUserId
+		local authCode = _GameRequestBridgeSupportLogic:AuthorizeMutation(s, userId, clientActionId)
 		if authCode ~= "OK" then
 			s:ReceiveResult("SetCustomGrowthPolicy", false, authCode, "", "", expectedVersion, userId)
 			return
@@ -79,9 +85,10 @@ script GameRequestBridgeCharacterLogic extends Logic
 			s.Entity, characterId, primaryKey, secondaryKeyA, secondaryKeyB, expectedVersion, clientActionId), userId)
 	end
 
-	@ExecSpace("ServerOnly")
-	method void RequestResolveLevelUp(any s, string characterId, string offerId, string policyKind, string clientActionId, string userId, string authCode)
-		-- Continues the request only after the bridge has authenticated the caller.
+	@ExecSpace("Server")
+	method void RequestResolveLevelUp(any s, string characterId, string offerId, string policyKind, string clientActionId)
+		local userId = senderUserId
+		local authCode = _GameRequestBridgeSupportLogic:AuthorizeMutation(s, userId, clientActionId)
 		if authCode ~= "OK" then
 			s:ReceiveResult("ResolveLevelUp", false, authCode, "", "", 0, userId)
 			return
@@ -90,9 +97,10 @@ script GameRequestBridgeCharacterLogic extends Logic
 			s.Entity, characterId, offerId, policyKind), userId)
 	end
 
-	@ExecSpace("ServerOnly")
-	method void RequestResolveLevelUpWithBooster(any s, string characterId, string offerId, string policyKind, string clientActionId, string userId, string authCode)
-		-- Continues the request only after the bridge has authenticated the caller.
+	@ExecSpace("Server")
+	method void RequestResolveLevelUpWithBooster(any s, string characterId, string offerId, string policyKind, string clientActionId)
+		local userId = senderUserId
+		local authCode = _GameRequestBridgeSupportLogic:AuthorizeMutation(s, userId, clientActionId)
 		if authCode ~= "OK" then
 			s:ReceiveResult("ResolveLevelUp", false, authCode, "", "", 0, userId)
 			return
@@ -101,9 +109,10 @@ script GameRequestBridgeCharacterLogic extends Logic
 			s.Entity, characterId, offerId, policyKind, clientActionId), userId)
 	end
 
-	@ExecSpace("ServerOnly")
-	method void RequestResolveSkillChoice(any s, string characterId, string offerId, string selectedSkillId, string replaceSlot, boolean fragmentOther, string clientActionId, string userId, string authCode)
-		-- Continues the request only after the bridge has authenticated the caller.
+	@ExecSpace("Server")
+	method void RequestResolveSkillChoice(any s, string characterId, string offerId, string selectedSkillId, string replaceSlot, boolean fragmentOther, string clientActionId)
+		local userId = senderUserId
+		local authCode = _GameRequestBridgeSupportLogic:AuthorizeMutation(s, userId, clientActionId)
 		if authCode ~= "OK" then
 			s:ReceiveResult("ResolveSkillChoice", false, authCode, "", "", 0, userId)
 			return
@@ -112,9 +121,10 @@ script GameRequestBridgeCharacterLogic extends Logic
 			s.Entity, characterId, offerId, selectedSkillId, replaceSlot, fragmentOther, clientActionId), userId)
 	end
 
-	@ExecSpace("ServerOnly")
-	method void RequestRejectSkillChoice(any s, string characterId, string offerId, string rejectedSkillId, string clientActionId, string userId, string authCode)
-		-- Continues the request only after the bridge has authenticated the caller.
+	@ExecSpace("Server")
+	method void RequestRejectSkillChoice(any s, string characterId, string offerId, string rejectedSkillId, string clientActionId)
+		local userId = senderUserId
+		local authCode = _GameRequestBridgeSupportLogic:AuthorizeMutation(s, userId, clientActionId)
 		if authCode ~= "OK" then
 			s:ReceiveResult("RejectSkillChoice", false, authCode, "", "", 0, userId)
 			return
@@ -123,9 +133,10 @@ script GameRequestBridgeCharacterLogic extends Logic
 			s.Entity, characterId, offerId, rejectedSkillId, clientActionId), userId)
 	end
 
-	@ExecSpace("ServerOnly")
-	method void RequestUseSkillStone(any s, string characterId, string skillId, string replaceSlot, integer expectedInventoryVersion, string clientActionId, string userId, string authCode)
-		-- Continues the request only after the bridge has authenticated the caller.
+	@ExecSpace("Server")
+	method void RequestUseSkillStone(any s, string characterId, string skillId, string replaceSlot, integer expectedInventoryVersion, string clientActionId)
+		local userId = senderUserId
+		local authCode = _GameRequestBridgeSupportLogic:AuthorizeMutation(s, userId, clientActionId)
 		if authCode ~= "OK" then
 			s:ReceiveResult("UseSkillStone", false, authCode, "", "", expectedInventoryVersion, userId)
 			return
@@ -134,9 +145,10 @@ script GameRequestBridgeCharacterLogic extends Logic
 			s.Entity, characterId, skillId, replaceSlot, expectedInventoryVersion, clientActionId), userId)
 	end
 
-	@ExecSpace("ServerOnly")
-	method void RequestExchangeSkillFragments(any s, string characterId, string grade, string targetSkillId, integer expectedInventoryVersion, string clientActionId, string userId, string authCode)
-		-- Continues the request only after the bridge has authenticated the caller.
+	@ExecSpace("Server")
+	method void RequestExchangeSkillFragments(any s, string characterId, string grade, string targetSkillId, integer expectedInventoryVersion, string clientActionId)
+		local userId = senderUserId
+		local authCode = _GameRequestBridgeSupportLogic:AuthorizeMutation(s, userId, clientActionId)
 		if authCode ~= "OK" then
 			s:ReceiveResult("ExchangeSkillFragments", false, authCode, "", "", expectedInventoryVersion, userId)
 			return
@@ -145,9 +157,10 @@ script GameRequestBridgeCharacterLogic extends Logic
 			s.Entity, characterId, grade, targetSkillId, expectedInventoryVersion, clientActionId), userId)
 	end
 
-	@ExecSpace("ServerOnly")
-	method void RequestApplyMagicEngraving(any s, string itemInstanceId, string tier, string stat, integer expectedInventoryVersion, string clientActionId, string userId, string authCode)
-		-- Continues the request only after the bridge has authenticated the caller.
+	@ExecSpace("Server")
+	method void RequestApplyMagicEngraving(any s, string itemInstanceId, string tier, string stat, integer expectedInventoryVersion, string clientActionId)
+		local userId = senderUserId
+		local authCode = _GameRequestBridgeSupportLogic:AuthorizeMutation(s, userId, clientActionId)
 		if authCode ~= "OK" then
 			s:ReceiveResult("ApplyMagicEngraving", false, authCode, "", "", expectedInventoryVersion, userId)
 			return
@@ -156,9 +169,10 @@ script GameRequestBridgeCharacterLogic extends Logic
 			s.Entity, itemInstanceId, tier, stat, expectedInventoryVersion, clientActionId), userId)
 	end
 
-	@ExecSpace("ServerOnly")
-	method void RequestUseAwakeningStone(any s, string characterId, string tier, integer expectedInventoryVersion, string clientActionId, string userId, string authCode)
-		-- Continues the request only after the bridge has authenticated the caller.
+	@ExecSpace("Server")
+	method void RequestUseAwakeningStone(any s, string characterId, string tier, integer expectedInventoryVersion, string clientActionId)
+		local userId = senderUserId
+		local authCode = _GameRequestBridgeSupportLogic:AuthorizeMutation(s, userId, clientActionId)
 		if authCode ~= "OK" then
 			s:ReceiveResult("UseAwakeningStone", false, authCode, "", "", expectedInventoryVersion, userId)
 			return
@@ -167,9 +181,10 @@ script GameRequestBridgeCharacterLogic extends Logic
 			s.Entity, characterId, tier, expectedInventoryVersion, clientActionId), userId)
 	end
 
-	@ExecSpace("ServerOnly")
-	method void RequestUseInjuryRemedy(any s, string characterId, string remedyId, string clientActionId, string userId, string authCode)
-		-- Continues the request only after the bridge has authenticated the caller.
+	@ExecSpace("Server")
+	method void RequestUseInjuryRemedy(any s, string characterId, string remedyId, string clientActionId)
+		local userId = senderUserId
+		local authCode = _GameRequestBridgeSupportLogic:AuthorizeMutation(s, userId, clientActionId)
 		if authCode ~= "OK" then
 			s:ReceiveResult("UseInjuryRemedy", false, authCode, "", "", 0, userId)
 			return
@@ -178,9 +193,10 @@ script GameRequestBridgeCharacterLogic extends Logic
 			s.Entity, characterId, remedyId, clientActionId), userId)
 	end
 
-	@ExecSpace("ServerOnly")
-	method void RequestDismantleEquipment(any s, string itemInstanceId, integer expectedInventoryVersion, string clientActionId, string userId, string authCode)
-		-- Continues the request only after the bridge has authenticated the caller.
+	@ExecSpace("Server")
+	method void RequestDismantleEquipment(any s, string itemInstanceId, integer expectedInventoryVersion, string clientActionId)
+		local userId = senderUserId
+		local authCode = _GameRequestBridgeSupportLogic:AuthorizeMutation(s, userId, clientActionId)
 		if authCode ~= "OK" then
 			s:ReceiveResult("DismantleEquipment", false, authCode, "", "", 0, userId)
 			return
@@ -189,9 +205,10 @@ script GameRequestBridgeCharacterLogic extends Logic
 			s.Entity, itemInstanceId, expectedInventoryVersion, clientActionId), userId)
 	end
 
-	@ExecSpace("ServerOnly")
-	method void RequestCharacterMetaSnapshot(any s, string clientActionId, string userId, string authCode)
-		-- Continues the request only after the bridge has authenticated the caller.
+	@ExecSpace("Server")
+	method void RequestCharacterMetaSnapshot(any s, string clientActionId)
+		local userId = senderUserId
+		local authCode = _GameRequestBridgeSupportLogic:AuthorizeMutation(s, userId, clientActionId)
 		if authCode ~= "OK" then
 			_CharacterMetaLogic:ReceiveMetaResult("Snapshot", false, authCode, "", userId)
 			return
@@ -199,9 +216,10 @@ script GameRequestBridgeCharacterLogic extends Logic
 		_CharacterMetaLogic:HandleSnapshot(userId, clientActionId)
 	end
 
-	@ExecSpace("ServerOnly")
-	method void RequestCharacterMetaRename(any s, string characterId, string displayName, string clientActionId, string userId, string authCode)
-		-- Continues the request only after the bridge has authenticated the caller.
+	@ExecSpace("Server")
+	method void RequestCharacterMetaRename(any s, string characterId, string displayName, string clientActionId)
+		local userId = senderUserId
+		local authCode = _GameRequestBridgeSupportLogic:AuthorizeMutation(s, userId, clientActionId)
 		if authCode ~= "OK" then
 			_CharacterMetaLogic:ReceiveMetaResult("Rename", false, authCode, "", userId)
 			return
@@ -209,9 +227,10 @@ script GameRequestBridgeCharacterLogic extends Logic
 		_CharacterMetaLogic:HandleRename(userId, characterId, displayName, clientActionId)
 	end
 
-	@ExecSpace("ServerOnly")
-	method void RequestCharacterMetaCustomize(any s, string characterId, integer hairIndex, integer faceIndex, integer outfitIndex, string wingCosmeticId, string clientActionId, string userId, string authCode)
-		-- Continues the request only after the bridge has authenticated the caller.
+	@ExecSpace("Server")
+	method void RequestCharacterMetaCustomize(any s, string characterId, integer hairIndex, integer faceIndex, integer outfitIndex, string wingCosmeticId, string clientActionId)
+		local userId = senderUserId
+		local authCode = _GameRequestBridgeSupportLogic:AuthorizeMutation(s, userId, clientActionId)
 		if authCode ~= "OK" then
 			_CharacterMetaLogic:ReceiveMetaResult("Customize", false, authCode, "", userId)
 			return
@@ -225,9 +244,10 @@ script GameRequestBridgeCharacterLogic extends Logic
 			clientActionId)
 	end
 
-	@ExecSpace("ServerOnly")
-	method void RequestCharacterMetaInteract(any s, string characterId, string clientActionId, string userId, string authCode)
-		-- Continues the request only after the bridge has authenticated the caller.
+	@ExecSpace("Server")
+	method void RequestCharacterMetaInteract(any s, string characterId, string clientActionId)
+		local userId = senderUserId
+		local authCode = _GameRequestBridgeSupportLogic:AuthorizeMutation(s, userId, clientActionId)
 		if authCode ~= "OK" then
 			_CharacterMetaLogic:ReceiveMetaResult("Interact", false, authCode, "", userId)
 			return
@@ -235,9 +255,10 @@ script GameRequestBridgeCharacterLogic extends Logic
 		_CharacterMetaLogic:HandleInteract(userId, characterId, clientActionId)
 	end
 
-	@ExecSpace("ServerOnly")
-	method void RequestCharacterMetaPersonality(any s, string characterId, boolean applyCandidate, string clientActionId, string userId, string authCode)
-		-- Continues the request only after the bridge has authenticated the caller.
+	@ExecSpace("Server")
+	method void RequestCharacterMetaPersonality(any s, string characterId, boolean applyCandidate, string clientActionId)
+		local userId = senderUserId
+		local authCode = _GameRequestBridgeSupportLogic:AuthorizeMutation(s, userId, clientActionId)
 		if authCode ~= "OK" then
 			_CharacterMetaLogic:ReceiveMetaResult("Personality", false, authCode, "", userId)
 			return
@@ -245,9 +266,10 @@ script GameRequestBridgeCharacterLogic extends Logic
 		_CharacterMetaLogic:HandleResolvePersonality(userId, characterId, applyCandidate, clientActionId)
 	end
 
-	@ExecSpace("ServerOnly")
-	method void RequestCharacterMetaInstructorTendency(any s, string instructorId, string tendency, string clientActionId, string userId, string authCode)
-		-- Continues the request only after the bridge has authenticated the caller.
+	@ExecSpace("Server")
+	method void RequestCharacterMetaInstructorTendency(any s, string instructorId, string tendency, string clientActionId)
+		local userId = senderUserId
+		local authCode = _GameRequestBridgeSupportLogic:AuthorizeMutation(s, userId, clientActionId)
 		if authCode ~= "OK" then
 			_CharacterMetaLogic:ReceiveMetaResult("InstructorTendency", false, authCode, "", userId)
 			return
@@ -255,9 +277,10 @@ script GameRequestBridgeCharacterLogic extends Logic
 		_CharacterMetaLogic:HandleResolveInstructorTendency(userId, instructorId, tendency, clientActionId)
 	end
 
-	@ExecSpace("ServerOnly")
-	method void RequestCharacterMetaInstantScout(any s, string jobId, string clientActionId, string userId, string authCode)
-		-- Continues the request only after the bridge has authenticated the caller.
+	@ExecSpace("Server")
+	method void RequestCharacterMetaInstantScout(any s, string jobId, string clientActionId)
+		local userId = senderUserId
+		local authCode = _GameRequestBridgeSupportLogic:AuthorizeMutation(s, userId, clientActionId)
 		if authCode ~= "OK" then
 			_CharacterMetaLogic:ReceiveMetaResult("InstantScout", false, authCode, "", userId)
 			return

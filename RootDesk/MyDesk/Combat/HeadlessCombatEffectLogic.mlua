@@ -6,6 +6,31 @@ script HeadlessCombatEffectLogic extends Logic
 	property table DamageDefenderScratch = nil
 
 	@ExecSpace("ServerOnly")
+	method void ClearScratchTable(table scratch)
+		-- Scratch reuse contract: every borrow must reset all prior keys before repopulating.
+		for key in pairs(scratch) do
+			scratch[key] = nil
+		end
+	end
+
+	@ExecSpace("ServerOnly")
+	method void PopulateDamageDefenderScratch(table defender, table target, integer temporaryReductionBp)
+		-- Must stay aligned with CombatFormulaLogic.ResolveDamage / ApplyElementResistance reads.
+		self:ClearScratchTable(defender)
+		defender.dodgeBp = target.dodgeBp
+		defender.physicalReductionBp = (target.physicalReductionBp or 0) + temporaryReductionBp
+		defender.magicReductionBp = (target.magicReductionBp or 0) + temporaryReductionBp
+		defender.vulnerableBp = target.vulnerableBp
+		defender.elementResistBp = target.elementResistBp
+		defender.fireResistBp = target.fireResistBp
+		defender.iceResistBp = target.iceResistBp
+		defender.electricResistBp = target.electricResistBp
+		defender.poisonResistBp = target.poisonResistBp
+		defender.elementDefense = target.elementDefense
+		defender.element = target.element
+	end
+
+	@ExecSpace("ServerOnly")
 	method void AdvanceTick(table units, table projectiles, table cues, integer tick, table rng, table coverage)
 		-- Preserve the original status -> shield -> projectile order while crossing the Logic
 		-- boundary only once per simulated tick.
@@ -26,6 +51,7 @@ script HeadlessCombatEffectLogic extends Logic
 			result = {}
 			self.DamageEffectScratch = result
 		end
+		self:ClearScratchTable(result)
 		for key, value in pairs(effect) do
 			result[key] = value
 		end
@@ -79,15 +105,7 @@ script HeadlessCombatEffectLogic extends Logic
 			defender = {}
 			self.DamageDefenderScratch = defender
 		end
-		defender.dodgeBp = target.dodgeBp
-		defender.physicalReductionBp = (target.physicalReductionBp or 0) + temporaryReductionBp
-		defender.magicReductionBp = (target.magicReductionBp or 0) + temporaryReductionBp
-		defender.vulnerableBp = target.vulnerableBp
-		defender.elementResistBp = target.elementResistBp
-		defender.fireResistBp = target.fireResistBp
-		defender.iceResistBp = target.iceResistBp
-		defender.electricResistBp = target.electricResistBp
-		defender.poisonResistBp = target.poisonResistBp
+		self:PopulateDamageDefenderScratch(defender, target, temporaryReductionBp)
 		return defender
 	end
 

@@ -7,9 +7,11 @@ script GameRequestBridgeSessionLogic extends Logic
 		log("DE-ARCH GAME_REQUEST_BRIDGE_SESSION_READY")
 	end
 
-	@ExecSpace("ServerOnly")
-	method void RequestLoad(any s, string requestId, string userId, string authCode)
-		-- Continues the request only after the bridge has authenticated the caller.
+	@ExecSpace("Server")
+	method void RequestLoad(any s, string requestId)
+		-- Authenticates and builds the bootstrap client snapshot for one player session.
+		local userId = senderUserId
+		local authCode = _GameRequestBridgeSupportLogic:AuthorizeBootstrap(s, userId, requestId)
 		if authCode ~= "OK" then
 			s:ReceiveTrackedResult("Load", false, authCode, "error.auth_invalid", "", 0, requestId, userId)
 			return

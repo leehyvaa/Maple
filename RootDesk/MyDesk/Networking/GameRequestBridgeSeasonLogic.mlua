@@ -7,9 +7,10 @@ script GameRequestBridgeSeasonLogic extends Logic
 		log("DE-ARCH GAME_REQUEST_BRIDGE_SEASON_READY")
 	end
 
-	@ExecSpace("ServerOnly")
-	method void RequestGetConvenience(any s, string requestId, string userId, string authCode)
-		-- Continues the request only after the bridge has authenticated the caller.
+	@ExecSpace("Server")
+	method void RequestGetConvenience(any s, string requestId)
+		local userId = senderUserId
+		local authCode = _GameRequestBridgeSupportLogic:AuthorizeRead(s, userId, requestId)
 		if authCode ~= "OK" then
 			s:ReceiveResult("GetConvenience", false, authCode, "", "", 0, userId)
 			return
@@ -17,9 +18,10 @@ script GameRequestBridgeSeasonLogic extends Logic
 		s:SendApplicationResult("GetConvenience", _SeasonPassApplicationLogic:GetSnapshot(s.Entity), userId)
 	end
 
-	@ExecSpace("ServerOnly")
-	method void RequestGetShop(any s, string requestId, string userId, string authCode)
-		-- Continues the request only after the bridge has authenticated the caller.
+	@ExecSpace("Server")
+	method void RequestGetShop(any s, string requestId)
+		local userId = senderUserId
+		local authCode = _GameRequestBridgeSupportLogic:AuthorizeRead(s, userId, requestId)
 		if authCode ~= "OK" then
 			s:ReceiveResult("GetShop", false, authCode, "", "", 0, userId)
 			return
@@ -27,9 +29,10 @@ script GameRequestBridgeSeasonLogic extends Logic
 		s:SendApplicationResult("GetShop", _SeasonPassApplicationLogic:GetShopSnapshot(s.Entity), userId)
 	end
 
-	@ExecSpace("ServerOnly")
-	method void RequestPurchaseShopProduct(any s, string productId, integer orderQuantity, string clientActionId, string userId, string authCode)
-		-- Continues the request only after the bridge has authenticated the caller.
+	@ExecSpace("Server")
+	method void RequestPurchaseShopProduct(any s, string productId, integer orderQuantity, string clientActionId)
+		local userId = senderUserId
+		local authCode = _GameRequestBridgeSupportLogic:AuthorizeMutation(s, userId, clientActionId)
 		if authCode ~= "OK" then
 			s:ReceiveResult("PurchaseShop", false, authCode, "", "", 0, userId)
 			return
@@ -38,9 +41,10 @@ script GameRequestBridgeSeasonLogic extends Logic
 			s.Entity, productId, orderQuantity, clientActionId), userId)
 	end
 
-	@ExecSpace("ServerOnly")
-	method void RequestClaimFirstEscapeReward(any s, string offerId, string skillId, string clientActionId, string userId, string authCode)
-		-- Continues the request only after the bridge has authenticated the caller.
+	@ExecSpace("Server")
+	method void RequestClaimFirstEscapeReward(any s, string offerId, string skillId, string clientActionId)
+		local userId = senderUserId
+		local authCode = _GameRequestBridgeSupportLogic:AuthorizeMutation(s, userId, clientActionId)
 		if authCode ~= "OK" then
 			s:ReceiveResult("ClaimFirstEscapeReward", false, authCode, "", "", 0, userId)
 			return
@@ -49,9 +53,10 @@ script GameRequestBridgeSeasonLogic extends Logic
 			s.Entity, offerId, skillId, clientActionId), userId)
 	end
 
-	@ExecSpace("ServerOnly")
-	method void RequestClaimSeasonPass(any s, string track, integer tier, string clientActionId, string userId, string authCode)
-		-- Continues the request only after the bridge has authenticated the caller.
+	@ExecSpace("Server")
+	method void RequestClaimSeasonPass(any s, string track, integer tier, string clientActionId)
+		local userId = senderUserId
+		local authCode = _GameRequestBridgeSupportLogic:AuthorizeMutation(s, userId, clientActionId)
 		if authCode ~= "OK" then
 			s:ReceiveResult("ClaimSeasonPass", false, authCode, "", "", 0, userId)
 			return
@@ -60,9 +65,10 @@ script GameRequestBridgeSeasonLogic extends Logic
 			s.Entity, track, tier, clientActionId), userId)
 	end
 
-	@ExecSpace("ServerOnly")
-	method void RequestSetHomeCosmetic(any s, string cosmeticId, string clientActionId, string userId, string authCode)
-		-- Continues the request only after the bridge has authenticated the caller.
+	@ExecSpace("Server")
+	method void RequestSetHomeCosmetic(any s, string cosmeticId, string clientActionId)
+		local userId = senderUserId
+		local authCode = _GameRequestBridgeSupportLogic:AuthorizeMutation(s, userId, clientActionId)
 		if authCode ~= "OK" then
 			s:ReceiveResult("SetHomeCosmetic", false, authCode, "", "", 0, userId)
 			return
@@ -71,9 +77,10 @@ script GameRequestBridgeSeasonLogic extends Logic
 			s.Entity, cosmeticId, clientActionId), userId)
 	end
 
-	@ExecSpace("ServerOnly")
-	method void RequestGetSeason(any s, string requestId, string userId, string authCode)
-		-- Continues the request only after the bridge has authenticated the caller.
+	@ExecSpace("Server")
+	method void RequestGetSeason(any s, string requestId)
+		local userId = senderUserId
+		local authCode = _GameRequestBridgeSupportLogic:AuthorizeRead(s, userId, requestId)
 		if authCode ~= "OK" then
 			s:ReceiveResult("GetSeason", false, authCode, "", "", 0, userId)
 			return
@@ -82,9 +89,10 @@ script GameRequestBridgeSeasonLogic extends Logic
 		s:ReceiveResult("GetSeason", result.ok, result.code, "", s:EncodeJsonSafe(result), 0, userId)
 	end
 
-	@ExecSpace("ServerOnly")
-	method void RequestPurchaseSeasonCosmetic(any s, string cosmeticId, string clientActionId, string userId, string authCode)
-		-- Continues the request only after the bridge has authenticated the caller.
+	@ExecSpace("Server")
+	method void RequestPurchaseSeasonCosmetic(any s, string cosmeticId, string clientActionId)
+		local userId = senderUserId
+		local authCode = _GameRequestBridgeSupportLogic:AuthorizeMutation(s, userId, clientActionId)
 		if authCode ~= "OK" then
 			s:ReceiveResult("SeasonCosmetic", false, authCode, "", "", 0, userId)
 			return
@@ -93,9 +101,10 @@ script GameRequestBridgeSeasonLogic extends Logic
 		s:ReceiveResult("SeasonCosmetic", result.ok, result.code, "", s:EncodeJsonSafe(result), 0, userId)
 	end
 
-	@ExecSpace("ServerOnly")
-	method void RequestRegisterSeason(any s, string league, string clientActionId, string userId, string authCode)
-		-- Continues the request only after the bridge has authenticated the caller.
+	@ExecSpace("Server")
+	method void RequestRegisterSeason(any s, string league, string clientActionId)
+		local userId = senderUserId
+		local authCode = _GameRequestBridgeSupportLogic:AuthorizeMutation(s, userId, clientActionId)
 		if authCode ~= "OK" then
 			s:ReceiveResult("RegisterSeason", false, authCode, "", "", 0, userId)
 			return

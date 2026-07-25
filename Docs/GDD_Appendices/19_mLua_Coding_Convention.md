@@ -763,6 +763,7 @@ P0·P1은 merge 전에 반드시 해결합니다. P2는 같은 기능 범위에�
 - [x] local shadowing이 없다. — 변경 범위에서 같은 lexical scope의 재선언을 제거·검토했다. 독립 branch의 block-local 이름 재사용은 shadowing으로 보지 않는다.
 - [x] table 반환과 입력을 경계에서 검증한다. — RPC caller 검증, DataSet 계약 검증, JSON-safe codec과 client projection 경계를 통과시킨다.
 - [x] `pairs` 순서에 결과를 의존하지 않는다. — map 순회는 집계·lookup에만 사용하고, 순서가 필요한 후보·표시·직렬화 경로는 정렬 키나 index 배열을 사용한다.
+- [x] **재사용 스크래치 테이블**은 매 borrow마다 (a) 이전 키 전수 제거 (b) 다운스트림이 읽는 필드 전수 대입 (c) 반환 table을 호출자가 보관·재진입하지 않음 — 전투 `HeadlessCombatEffectLogic` P0 결함 회귀는 `node tools/msw/combat_regression.cjs`로 게이트한다.
 
 ### MSW
 
@@ -781,7 +782,7 @@ P0·P1은 merge 전에 반드시 해결합니다. P2는 같은 기능 범위에�
 
 ### 검증
 
-- [ ] **`node tools/msw/audit_release.cjs` must pass** before marking any implementation task complete (regression gate).
+- [x] **`node tools/msw/audit_release.cjs` must pass** before marking any implementation task complete (regression gate; includes `combat_regression.cjs`).
 - [ ] mLua 변경이면 LSP error가 0이다. — Maker refresh의 mLua language/build diagnostics에서 Error 0건을 확인했다.
 - [x] runtime 파일 변경이면 Maker refresh 뒤 build Error·Warning이 0이다. — 폴더 cache 재동기화 후 최종 Build Console은 Info 3,100, Warning 0, Error 0이다.
 - [x] 동작 변경이면 실제 변경 경로를 Play mode에서 실행했다. — 본부 로드 → 탐험하기 → 1소대 → 하급 던전 선택 경로를 실행했다.

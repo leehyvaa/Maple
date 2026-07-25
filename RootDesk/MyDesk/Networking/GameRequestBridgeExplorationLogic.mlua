@@ -7,9 +7,10 @@ script GameRequestBridgeExplorationLogic extends Logic
 		log("DE-ARCH GAME_REQUEST_BRIDGE_EXPLORATION_READY")
 	end
 
-	@ExecSpace("ServerOnly")
-	method void RequestStartRun(any s, integer expectedVersion, string clientActionId, string requestContext, string dungeonId, string squadId, string userId, string authCode)
-		-- Continues the request only after the bridge has authenticated the caller.
+	@ExecSpace("Server")
+	method void RequestStartRun(any s, integer expectedVersion, string clientActionId, string requestContext, string dungeonId, string squadId)
+		local userId = senderUserId
+		local authCode = _GameRequestBridgeSupportLogic:AuthorizeMutation(s, userId, clientActionId)
 		if authCode ~= "OK" then
 			s:ReceiveTrackedResult("StartRun",
 				false,
@@ -30,9 +31,10 @@ script GameRequestBridgeExplorationLogic extends Logic
 			result.payloadJson or "", result.version, clientActionId, userId)
 	end
 
-	@ExecSpace("ServerOnly")
-	method void RequestChooseNode(any s, string runId, string targetNodeId, integer expectedVersion, string clientActionId, string userId, string authCode)
-		-- Continues the request only after the bridge has authenticated the caller.
+	@ExecSpace("Server")
+	method void RequestChooseNode(any s, string runId, string targetNodeId, integer expectedVersion, string clientActionId)
+		local userId = senderUserId
+		local authCode = _GameRequestBridgeSupportLogic:AuthorizeMutation(s, userId, clientActionId)
 		if authCode ~= "OK" then
 			s:ReceiveResult("ChooseNode", false, authCode, "error.auth_invalid", "", expectedVersion, userId)
 			return
@@ -45,9 +47,10 @@ script GameRequestBridgeExplorationLogic extends Logic
 		s:SendApplicationResult("ChooseNode", result, userId)
 	end
 
-	@ExecSpace("ServerOnly")
-	method void RequestManualCommand(any s, string runId, string command, string argument, integer expectedVersion, string clientActionId, string userId, string authCode)
-		-- Continues the request only after the bridge has authenticated the caller.
+	@ExecSpace("Server")
+	method void RequestManualCommand(any s, string runId, string command, string argument, integer expectedVersion, string clientActionId)
+		local userId = senderUserId
+		local authCode = _GameRequestBridgeSupportLogic:AuthorizeMutation(s, userId, clientActionId)
 		if authCode ~= "OK" then
 			s:ReceiveTrackedResult("ManualCommand",
 				false,
@@ -68,9 +71,10 @@ script GameRequestBridgeExplorationLogic extends Logic
 			result.payloadJson or "", result.version, clientActionId, userId)
 	end
 
-	@ExecSpace("ServerOnly")
-	method void RequestClaimResult(any s, string runId, integer expectedVersion, string clientActionId, string userId, string authCode)
-		-- Continues the request only after the bridge has authenticated the caller.
+	@ExecSpace("Server")
+	method void RequestClaimResult(any s, string runId, integer expectedVersion, string clientActionId)
+		local userId = senderUserId
+		local authCode = _GameRequestBridgeSupportLogic:AuthorizeMutation(s, userId, clientActionId)
 		if authCode ~= "OK" then
 			s:ReceiveResult("ClaimResult", false, authCode, "error.auth_invalid", "", expectedVersion, userId)
 			return
@@ -88,9 +92,10 @@ script GameRequestBridgeExplorationLogic extends Logic
 		s:ReceiveResult("ClaimResult", result.ok, result.code, "", payloadJson, result.version, userId)
 	end
 
-	@ExecSpace("ServerOnly")
-	method void RequestStartAutoExploration(any s, string squadId, string dungeonId, string directive, string clientActionId, string userId, string authCode)
-		-- Continues the request only after the bridge has authenticated the caller.
+	@ExecSpace("Server")
+	method void RequestStartAutoExploration(any s, string squadId, string dungeonId, string directive, string clientActionId)
+		local userId = senderUserId
+		local authCode = _GameRequestBridgeSupportLogic:AuthorizeMutation(s, userId, clientActionId)
 		if authCode ~= "OK" then
 			s:ReceiveResult("StartAuto", false, authCode, "", "", 0, userId)
 			return
@@ -99,9 +104,10 @@ script GameRequestBridgeExplorationLogic extends Logic
 			s.Entity, squadId, dungeonId, directive, clientActionId), userId)
 	end
 
-	@ExecSpace("ServerOnly")
-	method void RequestStartPracticeAutoExploration(any s, string squadId, string dungeonId, string directive, string clientActionId, string userId, string authCode)
-		-- Continues the request only after the bridge has authenticated the caller.
+	@ExecSpace("Server")
+	method void RequestStartPracticeAutoExploration(any s, string squadId, string dungeonId, string directive, string clientActionId)
+		local userId = senderUserId
+		local authCode = _GameRequestBridgeSupportLogic:AuthorizeMutation(s, userId, clientActionId)
 		if authCode ~= "OK" then
 			s:ReceiveResult("StartAuto", false, authCode, "", "", 0, userId)
 			return
@@ -110,9 +116,10 @@ script GameRequestBridgeExplorationLogic extends Logic
 			s.Entity, squadId, dungeonId, directive, clientActionId, "PRACTICE"), userId)
 	end
 
-	@ExecSpace("ServerOnly")
-	method void RequestGetAutoExploration(any s, string squadId, string requestId, string userId, string authCode)
-		-- Continues the request only after the bridge has authenticated the caller.
+	@ExecSpace("Server")
+	method void RequestGetAutoExploration(any s, string squadId, string requestId)
+		local userId = senderUserId
+		local authCode = _GameRequestBridgeSupportLogic:AuthorizeRead(s, userId, requestId)
 		if authCode ~= "OK" then
 			s:ReceiveResult("GetAuto", false, authCode, "", "", 0, userId)
 			return
@@ -120,9 +127,10 @@ script GameRequestBridgeExplorationLogic extends Logic
 		s:SendApplicationResult("GetAuto", _FacilityJobApplicationLogic:GetAutoExploration(s.Entity, squadId), userId)
 	end
 
-	@ExecSpace("ServerOnly")
-	method void RequestClaimAutoExploration(any s, string squadId, string jobId, string clientActionId, string userId, string authCode)
-		-- Continues the request only after the bridge has authenticated the caller.
+	@ExecSpace("Server")
+	method void RequestClaimAutoExploration(any s, string squadId, string jobId, string clientActionId)
+		local userId = senderUserId
+		local authCode = _GameRequestBridgeSupportLogic:AuthorizeMutation(s, userId, clientActionId)
 		if authCode ~= "OK" then
 			s:ReceiveResult("ClaimAuto", false, authCode, "", "", 0, userId)
 			return
@@ -131,9 +139,10 @@ script GameRequestBridgeExplorationLogic extends Logic
 			s.Entity, squadId, jobId, clientActionId), userId)
 	end
 
-	@ExecSpace("ServerOnly")
-	method void RequestCancelAutoExploration(any s, string squadId, string jobId, string clientActionId, string userId, string authCode)
-		-- Continues the request only after the bridge has authenticated the caller.
+	@ExecSpace("Server")
+	method void RequestCancelAutoExploration(any s, string squadId, string jobId, string clientActionId)
+		local userId = senderUserId
+		local authCode = _GameRequestBridgeSupportLogic:AuthorizeMutation(s, userId, clientActionId)
 		if authCode ~= "OK" then
 			s:ReceiveResult("CancelAuto", false, authCode, "", "", 0, userId)
 			return
@@ -142,9 +151,10 @@ script GameRequestBridgeExplorationLogic extends Logic
 			s.Entity, squadId, jobId, clientActionId), userId)
 	end
 
-	@ExecSpace("ServerOnly")
-	method void RequestAcknowledgeAutoExploration(any s, string squadId, string jobId, string clientActionId, string userId, string authCode)
-		-- Continues the request only after the bridge has authenticated the caller.
+	@ExecSpace("Server")
+	method void RequestAcknowledgeAutoExploration(any s, string squadId, string jobId, string clientActionId)
+		local userId = senderUserId
+		local authCode = _GameRequestBridgeSupportLogic:AuthorizeMutation(s, userId, clientActionId)
 		if authCode ~= "OK" then
 			s:ReceiveResult("AcknowledgeAuto", false, authCode, "", "", 0, userId)
 			return
@@ -153,9 +163,10 @@ script GameRequestBridgeExplorationLogic extends Logic
 			s.Entity, squadId, jobId, clientActionId), userId)
 	end
 
-	@ExecSpace("ServerOnly")
-	method void RequestAccelerateAutoExploration(any s, string squadId, string jobId, string clientActionId, string userId, string authCode)
-		-- Continues the request only after the bridge has authenticated the caller.
+	@ExecSpace("Server")
+	method void RequestAccelerateAutoExploration(any s, string squadId, string jobId, string clientActionId)
+		local userId = senderUserId
+		local authCode = _GameRequestBridgeSupportLogic:AuthorizeMutation(s, userId, clientActionId)
 		if authCode ~= "OK" then
 			s:ReceiveResult("AccelerateAuto", false, authCode, "", "", 0, userId)
 			return
@@ -164,9 +175,10 @@ script GameRequestBridgeExplorationLogic extends Logic
 			s.Entity, squadId, jobId, clientActionId), userId)
 	end
 
-	@ExecSpace("ServerOnly")
-	method void RequestGetRunHistory(any s, string requestId, string userId, string authCode)
-		-- Continues the request only after the bridge has authenticated the caller.
+	@ExecSpace("Server")
+	method void RequestGetRunHistory(any s, string requestId)
+		local userId = senderUserId
+		local authCode = _GameRequestBridgeSupportLogic:AuthorizeBootstrap(s, userId, requestId)
 		if authCode ~= "OK" then
 			s:ReceiveResult("GetRunHistory", false, authCode, "error.auth_invalid", "", 0, userId)
 			return
@@ -179,9 +191,10 @@ script GameRequestBridgeExplorationLogic extends Logic
 		s:ReceiveResult("GetRunHistory", true, "OK", "", manager:BuildRunHistoryJson(), 0, userId)
 	end
 
-	@ExecSpace("ServerOnly")
-	method void RequestGetManualRunDetail(any s, string requestId, string userId, string authCode)
-		-- Continues the request only after the bridge has authenticated the caller.
+	@ExecSpace("Server")
+	method void RequestGetManualRunDetail(any s, string requestId)
+		local userId = senderUserId
+		local authCode = _GameRequestBridgeSupportLogic:AuthorizeRead(s, userId, requestId)
 		if authCode ~= "OK" then
 			s:ReceiveTrackedResult("ManualRunDetail", false, authCode, "error.auth_invalid", "", 0, requestId, userId)
 			return

@@ -242,7 +242,7 @@ script FacilityManagementUILogic extends Logic
 		end
 		self.PendingScoutClaimJobId = job.jobId or ""
 		self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.facility.005")
-		bridge:RequestClaimLifecycleJob(self.PendingScoutClaimJobId, "scout-claim-" .. _UtilLogic:NewGuid())
+		_GameRequestBridgeFacilityLogic:RequestClaimLifecycleJob(bridge, self.PendingScoutClaimJobId, "scout-claim-" .. _UtilLogic:NewGuid())
 	end
 
 	@ExecSpace("ClientOnly")
@@ -263,7 +263,7 @@ script FacilityManagementUILogic extends Logic
 		end
 		self.PendingInstantScoutJobId = job.jobId or ""
 		self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.facility.007")
-		bridge:RequestCharacterMetaInstantScout(self.PendingInstantScoutJobId, "scout-instant-" .. _UtilLogic:NewGuid())
+		_GameRequestBridgeCharacterLogic:RequestCharacterMetaInstantScout(bridge, self.PendingInstantScoutJobId, "scout-instant-" .. _UtilLogic:NewGuid())
 	end
 
 	@ExecSpace("ClientOnly")
@@ -283,7 +283,7 @@ script FacilityManagementUILogic extends Logic
 		self:RenderScoutSlots()
 		local bridge = self:GetBridge()
 		if bridge ~= nil then
-			bridge:RequestGetLifecycle("scout-reveal-close-" .. _UtilLogic:NewGuid())
+			_GameRequestBridgeFacilityLogic:RequestGetLifecycle(bridge, "scout-reveal-close-" .. _UtilLogic:NewGuid())
 		end
 	end
 
@@ -390,7 +390,7 @@ script FacilityManagementUILogic extends Logic
 			return
 		end
 		self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.facility.017")
-		bridge:RequestGetLifecycle("lifecycle-get-" .. _UtilLogic:NewGuid())
+		_GameRequestBridgeFacilityLogic:RequestGetLifecycle(bridge, "lifecycle-get-" .. _UtilLogic:NewGuid())
 	end
 
 	@ExecSpace("ClientOnly")
@@ -431,7 +431,7 @@ script FacilityManagementUILogic extends Logic
 			self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.facility.026")
 			return
 		end
-		bridge:RequestSetScoutPreference(nextPreference, "scout-preference-" .. _UtilLogic:NewGuid())
+		_GameRequestBridgeFacilityLogic:RequestSetScoutPreference(bridge, nextPreference, "scout-preference-" .. _UtilLogic:NewGuid())
 	end
 
 	@ExecSpace("ClientOnly")
@@ -442,7 +442,7 @@ script FacilityManagementUILogic extends Logic
 			return
 		end
 		self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.facility.027")
-		bridge:RequestUpgradeLifecycleFacility(facility, "facility-" .. facility .. "-" .. _UtilLogic:NewGuid())
+		_GameRequestBridgeFacilityLogic:RequestUpgradeLifecycleFacility(bridge, facility, "facility-" .. facility .. "-" .. _UtilLogic:NewGuid())
 	end
 
 	@ExecSpace("ClientOnly")
@@ -457,7 +457,7 @@ script FacilityManagementUILogic extends Logic
 			return
 		end
 		self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.facility.029")
-		bridge:RequestStartLifecycleJob(kind, characterId, "lifecycle-start-" .. _UtilLogic:NewGuid())
+		_GameRequestBridgeFacilityLogic:RequestStartLifecycleJob(bridge, kind, characterId, "lifecycle-start-" .. _UtilLogic:NewGuid())
 	end
 
 	@ExecSpace("ClientOnly")
@@ -490,7 +490,7 @@ script FacilityManagementUILogic extends Logic
 		self.ReleaseQuoteText.Text = _PresentationCopyCatalogLogic:Text("ui.facility.031")
 		self.ReleaseConfirm.Enable = true
 		self.ReleaseConfirmButton.Entity.Enable = false
-		bridge:RequestGetMarketReleaseQuote(self.SelectedCharacterId, "market-release-quote-" .. _UtilLogic:NewGuid())
+		_GameRequestBridgeMarketLogic:RequestGetMarketReleaseQuote(bridge, self.SelectedCharacterId, "market-release-quote-" .. _UtilLogic:NewGuid())
 	end
 
 	@ExecSpace("ClientOnly")
@@ -505,7 +505,7 @@ script FacilityManagementUILogic extends Logic
 		end
 		self.ReleaseConfirmButton.Entity.Enable = false
 		self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.facility.032")
-		bridge:RequestReleaseCharacter(self.SelectedCharacterId,
+		_GameRequestBridgeMarketLogic:RequestReleaseCharacter(bridge, self.SelectedCharacterId,
 			self.PendingReleaseVersion,
 			"market-release-" .. _UtilLogic:NewGuid())
 	end
@@ -524,7 +524,7 @@ script FacilityManagementUILogic extends Logic
 			self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.facility.033")
 			return
 		end
-		self:GetBridge():RequestClaimLifecycleJob(self.ReadyJobId, "lifecycle-claim-" .. _UtilLogic:NewGuid())
+		_GameRequestBridgeFacilityLogic:RequestClaimLifecycleJob(self:GetBridge(),self.ReadyJobId, "lifecycle-claim-" .. _UtilLogic:NewGuid())
 		self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.facility.034")
 	end
 
@@ -535,7 +535,7 @@ script FacilityManagementUILogic extends Logic
 			self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.facility.035")
 			return
 		end
-		self:GetBridge():RequestCancelLifecycleJob(self.ActiveJobId, "lifecycle-cancel-" .. _UtilLogic:NewGuid())
+		_GameRequestBridgeFacilityLogic:RequestCancelLifecycleJob(self:GetBridge(),self.ActiveJobId, "lifecycle-cancel-" .. _UtilLogic:NewGuid())
 		self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.facility.036")
 	end
 
@@ -554,7 +554,7 @@ script FacilityManagementUILogic extends Logic
 				.. self:FormatReduction(acceleration.reductionMs
 				or 0)
 				.. _PresentationCopyCatalogLogic:Text("ui.facility.038")
-			bridge:RequestAcceleratePromotionJob(self.ActivePromotionJobId,
+			_GameRequestBridgeFacilityLogic:RequestAcceleratePromotionJob(bridge, self.ActivePromotionJobId,
 				"promotion-speed-" .. _UtilLogic:NewGuid())
 			return
 		end
@@ -578,7 +578,7 @@ script FacilityManagementUILogic extends Logic
 			self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.facility.040")
 			return
 		end
-		self:GetBridge():RequestAssignLifecycleInstructor(instructorId,
+		_GameRequestBridgeFacilityLogic:RequestAssignLifecycleInstructor(self:GetBridge(),instructorId,
 			self.SelectedCharacterId,
 			"instructor-assign-" .. _UtilLogic:NewGuid())
 		self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.facility.041")
@@ -590,7 +590,7 @@ script FacilityManagementUILogic extends Logic
 		if self.SelectedCharacterId == "" then
 			return
 		end
-		self:GetBridge():RequestUnassignLifecycleInstructor(self.SelectedCharacterId,
+		_GameRequestBridgeFacilityLogic:RequestUnassignLifecycleInstructor(self:GetBridge(),self.SelectedCharacterId,
 			"instructor-unassign-" .. _UtilLogic:NewGuid())
 		self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.facility.042")
 	end

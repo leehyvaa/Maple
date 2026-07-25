@@ -7,9 +7,10 @@ script GameRequestBridgeFacilityLogic extends Logic
 		log("DE-ARCH GAME_REQUEST_BRIDGE_FACILITY_READY")
 	end
 
-	@ExecSpace("ServerOnly")
-	method void RequestGetLifecycle(any s, string requestId, string userId, string authCode)
-		-- Continues the request only after the bridge has authenticated the caller.
+	@ExecSpace("Server")
+	method void RequestGetLifecycle(any s, string requestId)
+		local userId = senderUserId
+		local authCode = _GameRequestBridgeSupportLogic:AuthorizeRead(s, userId, requestId)
 		if authCode ~= "OK" then
 			s:ReceiveResult("GetLifecycle", false, authCode, "", "", 0, userId)
 			return
@@ -17,9 +18,10 @@ script GameRequestBridgeFacilityLogic extends Logic
 		s:SendApplicationResult("GetLifecycle", _FacilityJobApplicationLogic:GetLifecycle(s.Entity), userId)
 	end
 
-	@ExecSpace("ServerOnly")
-	method void RequestSetScoutPreference(any s, string preference, string clientActionId, string userId, string authCode)
-		-- Continues the request only after the bridge has authenticated the caller.
+	@ExecSpace("Server")
+	method void RequestSetScoutPreference(any s, string preference, string clientActionId)
+		local userId = senderUserId
+		local authCode = _GameRequestBridgeSupportLogic:AuthorizeMutation(s, userId, clientActionId)
 		if authCode ~= "OK" then
 			s:ReceiveResult("SetScoutPreference", false, authCode, "", "", 0, userId)
 			return
@@ -28,9 +30,10 @@ script GameRequestBridgeFacilityLogic extends Logic
 			_ScoutPreferenceApplicationLogic:SetScoutPreference(s.Entity, preference), userId)
 	end
 
-	@ExecSpace("ServerOnly")
-	method void RequestStartLifecycleJob(any s, string kind, string characterId, string clientActionId, string userId, string authCode)
-		-- Continues the request only after the bridge has authenticated the caller.
+	@ExecSpace("Server")
+	method void RequestStartLifecycleJob(any s, string kind, string characterId, string clientActionId)
+		local userId = senderUserId
+		local authCode = _GameRequestBridgeSupportLogic:AuthorizeMutation(s, userId, clientActionId)
 		if authCode ~= "OK" then
 			s:ReceiveResult("StartLifecycleJob", false, authCode, "", "", 0, userId)
 			return
@@ -39,9 +42,10 @@ script GameRequestBridgeFacilityLogic extends Logic
 			s.Entity, kind, characterId, clientActionId), userId)
 	end
 
-	@ExecSpace("ServerOnly")
-	method void RequestClaimLifecycleJob(any s, string jobId, string clientActionId, string userId, string authCode)
-		-- Continues the request only after the bridge has authenticated the caller.
+	@ExecSpace("Server")
+	method void RequestClaimLifecycleJob(any s, string jobId, string clientActionId)
+		local userId = senderUserId
+		local authCode = _GameRequestBridgeSupportLogic:AuthorizeMutation(s, userId, clientActionId)
 		if authCode ~= "OK" then
 			s:ReceiveResult("ClaimLifecycleJob", false, authCode, "", "", 0, userId)
 			return
@@ -50,9 +54,10 @@ script GameRequestBridgeFacilityLogic extends Logic
 			s.Entity, jobId, clientActionId), userId)
 	end
 
-	@ExecSpace("ServerOnly")
-	method void RequestUpgradeLifecycleFacility(any s, string facility, string clientActionId, string userId, string authCode)
-		-- Continues the request only after the bridge has authenticated the caller.
+	@ExecSpace("Server")
+	method void RequestUpgradeLifecycleFacility(any s, string facility, string clientActionId)
+		local userId = senderUserId
+		local authCode = _GameRequestBridgeSupportLogic:AuthorizeMutation(s, userId, clientActionId)
 		if authCode ~= "OK" then
 			s:ReceiveResult("UpgradeLifecycleFacility", false, authCode, "", "", 0, userId)
 			return
@@ -61,9 +66,10 @@ script GameRequestBridgeFacilityLogic extends Logic
 			s.Entity, facility, clientActionId), userId)
 	end
 
-	@ExecSpace("ServerOnly")
-	method void RequestCancelLifecycleJob(any s, string jobId, string clientActionId, string userId, string authCode)
-		-- Continues the request only after the bridge has authenticated the caller.
+	@ExecSpace("Server")
+	method void RequestCancelLifecycleJob(any s, string jobId, string clientActionId)
+		local userId = senderUserId
+		local authCode = _GameRequestBridgeSupportLogic:AuthorizeMutation(s, userId, clientActionId)
 		if authCode ~= "OK" then
 			s:ReceiveResult("CancelLifecycleJob", false, authCode, "", "", 0, userId)
 			return
@@ -72,9 +78,10 @@ script GameRequestBridgeFacilityLogic extends Logic
 			s.Entity, jobId, clientActionId), userId)
 	end
 
-	@ExecSpace("ServerOnly")
-	method void RequestAssignLifecycleInstructor(any s, string instructorId, string characterId, string clientActionId, string userId, string authCode)
-		-- Continues the request only after the bridge has authenticated the caller.
+	@ExecSpace("Server")
+	method void RequestAssignLifecycleInstructor(any s, string instructorId, string characterId, string clientActionId)
+		local userId = senderUserId
+		local authCode = _GameRequestBridgeSupportLogic:AuthorizeMutation(s, userId, clientActionId)
 		if authCode ~= "OK" then
 			s:ReceiveResult("AssignLifecycleInstructor", false, authCode, "", "", 0, userId)
 			return
@@ -83,9 +90,10 @@ script GameRequestBridgeFacilityLogic extends Logic
 			s.Entity, instructorId, characterId, clientActionId), userId)
 	end
 
-	@ExecSpace("ServerOnly")
-	method void RequestUnassignLifecycleInstructor(any s, string characterId, string clientActionId, string userId, string authCode)
-		-- Continues the request only after the bridge has authenticated the caller.
+	@ExecSpace("Server")
+	method void RequestUnassignLifecycleInstructor(any s, string characterId, string clientActionId)
+		local userId = senderUserId
+		local authCode = _GameRequestBridgeSupportLogic:AuthorizeMutation(s, userId, clientActionId)
 		if authCode ~= "OK" then
 			s:ReceiveResult("UnassignLifecycleInstructor", false, authCode, "", "", 0, userId)
 			return
@@ -94,9 +102,10 @@ script GameRequestBridgeFacilityLogic extends Logic
 			s.Entity, characterId, clientActionId), userId)
 	end
 
-	@ExecSpace("ServerOnly")
-	method void RequestAcceleratePromotionJob(any s, string jobId, string clientActionId, string userId, string authCode)
-		-- Continues the request only after the bridge has authenticated the caller.
+	@ExecSpace("Server")
+	method void RequestAcceleratePromotionJob(any s, string jobId, string clientActionId)
+		local userId = senderUserId
+		local authCode = _GameRequestBridgeSupportLogic:AuthorizeMutation(s, userId, clientActionId)
 		if authCode ~= "OK" then
 			s:ReceiveResult("AcceleratePromotion", false, authCode, "", "", 0, userId)
 			return
@@ -105,9 +114,10 @@ script GameRequestBridgeFacilityLogic extends Logic
 			s.Entity, jobId, clientActionId), userId)
 	end
 
-	@ExecSpace("ServerOnly")
-	method void RequestStartRetirement(any s, string characterId, string legacySkillId, string clientActionId, string userId, string authCode)
-		-- Continues the request only after the bridge has authenticated the caller.
+	@ExecSpace("Server")
+	method void RequestStartRetirement(any s, string characterId, string legacySkillId, string clientActionId)
+		local userId = senderUserId
+		local authCode = _GameRequestBridgeSupportLogic:AuthorizeMutation(s, userId, clientActionId)
 		if authCode ~= "OK" then
 			s:ReceiveResult("StartRetirement", false, authCode, "", "", 0, userId)
 			return
@@ -116,9 +126,10 @@ script GameRequestBridgeFacilityLogic extends Logic
 			s.Entity, characterId, legacySkillId, clientActionId), userId)
 	end
 
-	@ExecSpace("ServerOnly")
-	method void RequestStartRetirementWithReward(any s, string characterId, string legacySkillId, string rewardKind, string clientActionId, string userId, string authCode)
-		-- Continues the request only after the bridge has authenticated the caller.
+	@ExecSpace("Server")
+	method void RequestStartRetirementWithReward(any s, string characterId, string legacySkillId, string rewardKind, string clientActionId)
+		local userId = senderUserId
+		local authCode = _GameRequestBridgeSupportLogic:AuthorizeMutation(s, userId, clientActionId)
 		if authCode ~= "OK" then
 			s:ReceiveResult("StartRetirement", false, authCode, "", "", 0, userId)
 			return

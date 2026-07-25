@@ -7,9 +7,11 @@ script GameRequestBridgeEndgameLogic extends Logic
 		log("DE-ARCH GAME_REQUEST_BRIDGE_ENDGAME_READY")
 	end
 
-	@ExecSpace("ServerOnly")
-	method void RequestQueryEndgame(any s, string requestId, string userId, string authCode)
-		-- Continues the request only after the bridge has authenticated the caller.
+	@ExecSpace("Server")
+	method void RequestQueryEndgame(any s, string requestId)
+		-- Authenticates and forwards one endgame query read to the application layer.
+		local userId = senderUserId
+		local authCode = _GameRequestBridgeSupportLogic:AuthorizeRead(s, userId, requestId)
 		if authCode ~= "OK" then
 			s:ReceiveResult("QueryEndgame", false, authCode, "", "", 0, userId)
 			return
@@ -18,9 +20,11 @@ script GameRequestBridgeEndgameLogic extends Logic
 		s:ReceiveResult("QueryEndgame", result.ok, result.code, "", s:EncodeJsonSafe(result), 0, userId)
 	end
 
-	@ExecSpace("ServerOnly")
-	method void RequestPublishPublicSnapshot(any s, string clientActionId, string userId, string authCode)
-		-- Continues the request only after the bridge has authenticated the caller.
+	@ExecSpace("Server")
+	method void RequestPublishPublicSnapshot(any s, string clientActionId)
+		-- Authenticates and forwards one public snapshot publish mutation to the application layer.
+		local userId = senderUserId
+		local authCode = _GameRequestBridgeSupportLogic:AuthorizeMutation(s, userId, clientActionId)
 		if authCode ~= "OK" then
 			s:ReceiveResult("PublishSnapshot", false, authCode, "", "", 0, userId)
 			return

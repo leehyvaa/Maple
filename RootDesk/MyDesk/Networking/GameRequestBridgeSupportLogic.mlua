@@ -7,6 +7,24 @@ script GameRequestBridgeSupportLogic extends Logic
 		log("DE-ARCH GAME_REQUEST_BRIDGE_SUPPORT_READY")
 	end
 
+	@ExecSpace("ServerOnly")
+	method string AuthorizeMutation(any s, string userId, string clientActionId)
+		-- Centralizes mutation RPC caller validation for domain bridge entry points.
+		return s:ValidateCaller(userId, clientActionId, true)
+	end
+
+	@ExecSpace("ServerOnly")
+	method string AuthorizeRead(any s, string userId, string requestId)
+		-- Centralizes read RPC caller validation for domain bridge entry points.
+		return s:ValidateCaller(userId, requestId, true)
+	end
+
+	@ExecSpace("ServerOnly")
+	method string AuthorizeBootstrap(any s, string userId, string requestId)
+		-- Allows the initial load RPC before PlayerDBManager reports LoadComplete.
+		return s:ValidateCaller(userId, requestId, false)
+	end
+
 	@ExecSpace("ClientOnly")
 	method void ApplyResult(any s, string operation, boolean ok, string code, string messageKey, string payloadJson, integer currentVersion, string clientActionId)
 		-- Commits one RPC result locally and preserves its exact request identity for screen ownership checks.
@@ -20,21 +38,8 @@ script GameRequestBridgeSupportLogic extends Logic
 			local envelope = _HttpService:JSONDecode(payloadJson)
 			retryPolicy = envelope ~= nil and envelope.retryPolicy or nil
 		end
-		if retryPolicy ~= nil and (retryPolicy.maxAttempts or 0) > 0
-			and (retryPolicy.delayMs or 0) > 0 and (retryPolicy.millisecondsPerSecond or 0) > 0
-			and s.LoadRetryCount < retryPolicy.maxAttempts then
-			s.LoadRetryCount += 1
-			if s.LoadRetryTimerId > 0 then
-				_TimerService:ClearTimer(s.LoadRetryTimerId)
-			end
-			local retryActionId = clientActionId
-			if retryActionId == nil or retryActionId == "" then
-				retryActionId = "load-retry-" .. _UtilLogic:NewGuid()
-			end
-			s.LoadRetryTimerId = _TimerService:SetTimerOnce(function()
-				s.LoadRetryTimerId = 0
-				s:RequestLoad(retryActionId)
-			end, retryPolicy.delayMs / retryPolicy.millisecondsPerSecond)
+		if retryPolicy ~= nil then
+			s:ScheduleLoadRetry(clientActionId, retryPolicy)
 			return
 		end
 		if operation == "Load" and ok then
