@@ -465,7 +465,7 @@ script AutoExplorationDecisionLogic extends Logic
 		if node == nil then
 			return scoreFloor
 		end
-		local config = self:GetDirectiveCatalog()[blackboard.directive]
+		local config = _AutoExplorationPolicyCatalogLogic:GetDirective(blackboard.directive)
 		if config == nil then
 			return scoreFloor
 		end
@@ -551,7 +551,8 @@ script AutoExplorationDecisionLogic extends Logic
 			return { nodeId = "", command = "RESOLVE_BOSS_TICK", reason = "BOSS_SESSION",
 				score = scoreCeiling, topCandidates = {} }
 		end
-		if self:GetDirectiveCatalog()[directive] == nil then
+		local directiveConfig = _AutoExplorationPolicyCatalogLogic:GetDirective(directive)
+		if directiveConfig == nil then
 			return { nodeId = "", command = "", reason = "DIRECTIVE_INVALID",
 				score = scoreFloor, topCandidates = {} }
 		end

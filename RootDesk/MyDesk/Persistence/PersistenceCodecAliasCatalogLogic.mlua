@@ -7,6 +7,8 @@ script PersistenceCodecAliasCatalogLogic extends Logic
 
 	property string CharactersPackedCodecId = "CHARACTERS_PACKED_3"
 
+	-- Alias rows for packed/text-key codecs prune with legacy decoder sunset (see policy CSV).
+
 	property boolean CatalogReady = false
 
 	property string LastErrorCode = ""
@@ -176,6 +178,12 @@ script PersistenceCodecAliasCatalogLogic extends Logic
 			codecId = self.CharactersCodecId
 		end
 		return self.FingerprintsByCodec[codecId or ""] or 0
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean ShouldRetainLegacyCodecAliases()
+		-- Mirrors persistence sunset policy so alias pruning stays aligned with decoder removal.
+		return _PersistenceRuntimePolicyCatalogLogic:ShouldRetainLegacyDecoders()
 	end
 
 	@ExecSpace("ServerOnly")

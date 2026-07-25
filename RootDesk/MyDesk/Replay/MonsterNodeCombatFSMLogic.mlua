@@ -13,16 +13,6 @@ script MonsterNodeCombatFSMLogic extends Logic
 
 	property boolean DetectionLogged = false
 
-	property number DetectionRangeX = 330
-
-	property number AttackRangeX = 150
-
-	property number PartyPatrolSpeedX = 220
-
-	property number MonsterBaseMoveSpeedX = 200
-
-	property number MovementDeltaCap = 0.0333333333333333
-
 	@ExecSpace("ClientOnly")
 	method void Start(any presenter)
 		-- Monster-node presentation owns approach timing until the combatants
@@ -35,11 +25,10 @@ script MonsterNodeCombatFSMLogic extends Logic
 		self.Units = {}
 		self.DetectionLogged = false
 		local partyIds = { "C01", "C02", "C03" }
-		local partyStarts = { -900, -1045, -1190 }
 		for index, unitId in ipairs(partyIds) do
 			local entity = presenter:GetUnitEntity(unitId)
 			if isvalid(entity) then
-				local startX = partyStarts[index]
+				local startX = _ReplayMovementMetricsLogic:GetPartyStartX(index)
 				entity.UITransformComponent.anchoredPosition = Vector2(startX, presenter.BattleGroundY)
 				entity.Enable = true
 				local hp = presenter:GetUnitHPBar(unitId)
@@ -54,8 +43,8 @@ script MonsterNodeCombatFSMLogic extends Logic
 					detected = false,
 					direction = 1,
 					patrolMin = startX,
-					patrolMax = 720,
-					speed = self.PartyPatrolSpeedX
+					patrolMax = _ReplayMovementMetricsLogic:GetPartyPatrolMaxX(),
+					speed = _ReplayMovementMetricsLogic:GetPartyPatrolSpeedX()
 				}
 				presenter.UnitTargetX[unitId] = startX
 				presenter.UnitMotionStates[unitId] = "WALK"
@@ -75,8 +64,8 @@ script MonsterNodeCombatFSMLogic extends Logic
 					state = "PATROL",
 					detected = false,
 					direction = -1,
-					patrolMin = -720 + (index - 1) * 35,
-					patrolMax = 820 + (index - 1) * 35,
+					patrolMin = _ReplayMovementMetricsLogic:GetMonsterPatrolMinX(index),
+					patrolMax = _ReplayMovementMetricsLogic:GetMonsterPatrolMaxX(index),
 					speed = self:GetBaseMoveSpeed(unitId)
 				}
 				presenter.UnitTargetX[unitId] = startX
@@ -84,24 +73,27 @@ script MonsterNodeCombatFSMLogic extends Logic
 				presenter:SetFacing(unitId, self.Units[unitId].direction > 0)
 				self:PlaySustainedWalk(unitId)
 				presenter:PositionUnitHUD(unitId)
-				log("DE-MONSTER-FSM MONSTER_SPEED unit=" .. unitId
-					.. " base=" .. tostring(self.MonsterBaseMoveSpeedX)
-					.. " multiplier=" .. tostring(self:GetMonsterMoveSpeedMultiplier(unitId))
-					.. " applied=" .. tostring(self.Units[unitId].speed))
+				if _ClientDisplaySettingsLogic:ShouldLogHotPath() then
+					log("DE-MONSTER-FSM MONSTER_SPEED unit=" .. unitId
+						.. " base=" .. tostring(_ReplayMovementMetricsLogic:GetMonsterBaseMoveSpeedX())
+						.. " multiplier=" .. tostring(self:GetMonsterMoveSpeedMultiplier(unitId))
+						.. " applied=" .. tostring(self.Units[unitId].speed))
+				end
 			end
 		end
 		self.Running = true
 		self.LastUpdateTime = _UtilLogic.ElapsedSeconds
-		self.UpdateTimerId = _TimerService:SetTimerRepeat(self.Update, 0.02, 0)
+		local updateInterval = _ReplayMovementMetricsLogic:GetUpdateIntervalSeconds()
+		self.UpdateTimerId = _TimerService:SetTimerRepeat(self.Update, updateInterval, 0)
 		if self.UpdateTimerId == 0 then
 			self.Running = false
 			log_error("DE-MONSTER-FSM TIMER_FAILED")
 			return
 		end
-		log("DE-MONSTER-FSM START state=PATROL partySpeed=" .. tostring(self.PartyPatrolSpeedX)
-			.. " monsterBaseSpeed=" .. tostring(self.MonsterBaseMoveSpeedX)
-			.. " detectionRange=" .. tostring(self.DetectionRangeX)
-			.. " attackRange=" .. tostring(self.AttackRangeX))
+		log("DE-MONSTER-FSM START state=PATROL partySpeed=" .. tostring(_ReplayMovementMetricsLogic:GetPartyPatrolSpeedX())
+			.. " monsterBaseSpeed=" .. tostring(_ReplayMovementMetricsLogic:GetMonsterBaseMoveSpeedX())
+			.. " detectionRange=" .. tostring(_ReplayMovementMetricsLogic:GetDetectionRangeX())
+			.. " attackRange=" .. tostring(_ReplayMovementMetricsLogic:GetAttackRangeX()))
 	end
 
 	@ExecSpace("ClientOnly")
@@ -120,10 +112,7 @@ script MonsterNodeCombatFSMLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method number GetBaseMoveSpeed(string unitId)
 		-- Returns the unchanged per-unit movement speed shared by patrol, chase, and combat.
-		if string.sub(unitId or "", 1, 1) == "M" then
-			return self.MonsterBaseMoveSpeedX * self:GetMonsterMoveSpeedMultiplier(unitId)
-		end
-		return self.PartyPatrolSpeedX
+		return _ReplayMovementMetricsLogic:GetBaseMoveSpeed(unitId, self:GetMonsterMoveSpeedMultiplier(unitId))
 	end
 
 	@ExecSpace("ClientOnly")
@@ -142,9 +131,9 @@ script MonsterNodeCombatFSMLogic extends Logic
 			presenter:SetMonsterVisualState(unitId, "move")
 			return
 		end
-		_ExpeditionReplayMotionPresenterLogic:PlayAvatarAction(entity, "walk1", "walk1",
+		presenter:PlayAvatarAction(entity, "walk1", "walk1",
 			SpriteAnimClipPlayType.Loop,
-			_ExpeditionReplayMotionPresenterLogic:Rule("WALK_PLAY_RATE"))
+			_ExpeditionPresentationRuleCatalogLogic:GetNumber("WALK_PLAY_RATE"))
 	end
 
 	@ExecSpace("ClientOnly")
@@ -194,32 +183,34 @@ script MonsterNodeCombatFSMLogic extends Logic
 		local delta = now - self.LastUpdateTime
 		self.LastUpdateTime = now
 		if delta <= 0 then
-			delta = 0.02
-		elseif delta > self.MovementDeltaCap then
+			delta = _ReplayMovementMetricsLogic:GetUpdateIntervalSeconds()
+		elseif delta > _ReplayMovementMetricsLogic:GetMovementDeltaCap() then
 			-- Do not visually catch up a delayed timer by jumping a large distance in one frame.
-			delta = self.MovementDeltaCap
+			delta = _ReplayMovementMetricsLogic:GetMovementDeltaCap()
 		end
 		local engageSource = nil
 		local engageTarget = nil
 		for _, unit in pairs(self.Units) do
 			if isvalid(unit.entity) and unit.entity.Enable then
 				local nearest = self:FindNearestEnemy(unit)
-				if nearest.unit ~= nil and nearest.distance <= self.DetectionRangeX then
+				if nearest.unit ~= nil and nearest.distance <= _ReplayMovementMetricsLogic:GetDetectionRangeX() then
 					local targetX = nearest.unit.entity.UITransformComponent.anchoredPosition.x
 					local sourceX = unit.entity.UITransformComponent.anchoredPosition.x
 					local direction = targetX > sourceX and 1 or -1
 					if unit.detected ~= true then
 						unit.detected = true
 						unit.state = "DETECT"
-						if not self.DetectionLogged then
+						if not self.DetectionLogged and _ClientDisplaySettingsLogic:ShouldLogHotPath() then
 							self.DetectionLogged = true
 							log("DE-MONSTER-FSM DETECT source=" .. unit.id
 								.. " target=" .. nearest.unit.id
 								.. " distance=" .. tostring(math.floor(nearest.distance)))
+						elseif not self.DetectionLogged then
+							self.DetectionLogged = true
 						end
 					end
 					self:SetMovingState(unit, "CHASE", direction)
-					if nearest.distance <= self.AttackRangeX then
+					if nearest.distance <= _ReplayMovementMetricsLogic:GetAttackRangeX() then
 						unit.state = "ATTACK"
 						engageSource = unit
 						engageTarget = nearest.unit
@@ -265,7 +256,7 @@ script MonsterNodeCombatFSMLogic extends Logic
 			.. " trigger=ATTACK_RANGE"
 			.. " sourceSpeed=" .. tostring(source.speed)
 			.. " targetSpeed=" .. tostring(target.speed))
-		_CombatReplayDirectorLogic:BeginMonsterCombatFromDetection()
+		_UIPresentationEventBusLogic:Replay("MONSTER_FSM_ENGAGE", "{}")
 	end
 
 	@ExecSpace("ClientOnly")

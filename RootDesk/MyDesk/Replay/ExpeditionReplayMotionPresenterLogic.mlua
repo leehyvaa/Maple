@@ -58,20 +58,7 @@ script ExpeditionReplayMotionPresenterLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method any GetUnitEntity(table context, string unitId)
-		-- Maps a data-authored unit slot to the facade-provided bound entity.
-		local definition = self:GetDefinition(unitId)
-		if definition == nil then
-			return nil
-		end
-		if definition.kind == "MONSTER" and context ~= nil and context.unitVisualMode ~= nil
-			and context.unitVisualMode[unitId] == "AVATAR"
-			and context.rivalAvatarEntities ~= nil then
-			return context.rivalAvatarEntities[definition.entitySlot]
-		end
-		if definition.kind == "MONSTER" and context ~= nil and context.spriteEntities ~= nil then
-			return context.spriteEntities[definition.entitySlot] or context.unitEntities[definition.entitySlot]
-		end
-		return context.unitEntities[definition.entitySlot]
+		return _ExpeditionReplayUnitViewLogic:GetUnitEntity(context, unitId)
 	end
 
 	method boolean IsAvatarCombatUnit(table context, string unitId)
@@ -88,22 +75,12 @@ script ExpeditionReplayMotionPresenterLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method any GetUnitHPBar(table context, string unitId)
-		-- Maps a data-authored HP slot to the facade-provided bound HP entity.
-		local definition = self:GetDefinition(unitId)
-		if definition == nil then
-			return nil
-		end
-		return context.hpBars[definition.hpSlot]
+		return _ExpeditionReplayUnitViewLogic:GetUnitHPBar(context, unitId)
 	end
 
 	@ExecSpace("ClientOnly")
 	method any GetUnitHPFill(table context, string unitId)
-		-- Maps a data-authored HP slot to its fill entity.
-		local definition = self:GetDefinition(unitId)
-		if definition == nil then
-			return nil
-		end
-		return context.hpFills[definition.hpSlot]
+		return _ExpeditionReplayUnitViewLogic:GetUnitHPFill(context, unitId)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -247,8 +224,12 @@ script ExpeditionReplayMotionPresenterLogic extends Logic
 				if string.upper(context.presentationKind or "") == "MONSTER" then
 					-- Monster-node replay samples may update their target abruptly, but the
 					-- visual unit must travel there at its unchanged FSM movement speed.
-					local baseSpeed = _MonsterNodeCombatFSMLogic:GetBaseMoveSpeed(unitId)
-					local movementDelta = math.min(delta, _MonsterNodeCombatFSMLogic.MovementDeltaCap)
+					local multiplier = 1
+					if context.monsterMoveSpeedMultipliers ~= nil then
+						multiplier = context.monsterMoveSpeedMultipliers[unitId] or 1
+					end
+					local baseSpeed = _ReplayMovementMetricsLogic:GetBaseMoveSpeed(unitId, multiplier)
+					local movementDelta = math.min(delta, _ReplayMovementMetricsLogic:GetMovementDeltaCap())
 					local maxStep = baseSpeed * movementDelta
 					if math.abs(remainingX) > maxStep then
 						nextX = p.x + (remainingX > 0 and maxStep or -maxStep)
@@ -258,10 +239,12 @@ script ExpeditionReplayMotionPresenterLogic extends Logic
 					if not self.MonsterSpeedContinuityLogged and math.abs(remainingX) > maxStep then
 						self.MonsterSpeedContinuityLogged = true
 						local appliedSpeed = math.abs(nextX - p.x) / math.max(delta, 0.001)
+					if _ClientDisplaySettingsLogic:ShouldLogHotPath() then
 						log("DE-MONSTER-FSM SPEED_LOCK unit=" .. unitId
 							.. " baseSpeed=" .. tostring(baseSpeed)
 							.. " appliedSpeed=" .. tostring(appliedSpeed)
 							.. " maxFrameStep=" .. tostring(maxStep))
+					end
 					end
 				end
 				if math.abs(targetX - nextX) < self:Rule("MOTION_SNAP_X") then
@@ -422,33 +405,12 @@ script ExpeditionReplayMotionPresenterLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void SetHPWidth(Entity fill, integer current, integer maximum)
-		-- Resizes a Sliced HP fill while keeping its authored height.
-		if not isvalid(fill) or maximum <= 0 then
-			return
-		end
-		local ratio = math.max(0, math.min(1, current / maximum))
-		local size = fill.UITransformComponent.RectSize
-		local fullWidth = self:Rule("HP_FILL_WIDTH")
-		fill.UITransformComponent.RectSize = Vector2(fullWidth * ratio, size.y)
+		_ExpeditionReplayUnitViewLogic:SetHPWidth(fill, current, maximum)
 	end
 
 	@ExecSpace("ClientOnly")
 	method void UpdateUnitHP(table context, string unitId, integer current)
-		-- Applies current HP against the battle cue max HP (not the static layout placeholder).
-		local definition = self:GetDefinition(unitId)
-		local fill = self:GetUnitHPFill(context, unitId)
-		if definition == nil or not isvalid(fill) then
-			return
-		end
-		local maximum = context.unitMaxHp[unitId] or definition.initialMaxHp
-		self:SetHPWidth(fill, current, maximum)
-		if not Environment:IsPublishedPlay() then
-			local ratio = maximum > 0 and math.max(0, math.min(1, current / maximum)) or 0
-			log("DE-PRESENTATION HP_FILL unit=" .. tostring(unitId)
-				.. " current=" .. tostring(current) .. " max=" .. tostring(maximum)
-				.. " ratio=" .. tostring(ratio)
-				.. " width=" .. tostring(self:Rule("HP_FILL_WIDTH") * ratio))
-		end
+		_ExpeditionReplayUnitViewLogic:UpdateUnitHP(context, unitId, current)
 	end
 
 end

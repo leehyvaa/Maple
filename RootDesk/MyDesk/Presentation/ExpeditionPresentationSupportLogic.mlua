@@ -203,10 +203,12 @@ script ExpeditionPresentationSupportLogic extends Logic
 		s.HomeScreen.Enable = false
 		s.Backdrop.Enable = false
 		s:SetUiState("LOADING", "")
-		s:ConfigurePortraitHead(s.GuardianPortrait)
-		s:ConfigurePortraitHead(s.ScoutPortrait)
-		s:ConfigurePortraitHead(s.MagePortrait)
-		_TimerService:SetTimerOnce(s.PlayPortraitEmotions,
+		_ExpeditionPresentationPortraitLogic:ConfigurePortraitHead(s.GuardianPortrait)
+		_ExpeditionPresentationPortraitLogic:ConfigurePortraitHead(s.ScoutPortrait)
+		_ExpeditionPresentationPortraitLogic:ConfigurePortraitHead(s.MagePortrait)
+		_TimerService:SetTimerOnce(function()
+			_ExpeditionPresentationPortraitLogic:PlayPortraitEmotions(s)
+		end,
 			_ExpeditionPresentationRuleCatalogLogic:GetNumber("PORTRAIT_DELAY_SECONDS"))
 		log("DE-PRESENTATION UI_READY screens=4 avatarPool=3 portraits=3")
 	end
@@ -311,7 +313,7 @@ script ExpeditionPresentationSupportLogic extends Logic
 		end
 		if screen == "SQUAD" then
 			s:PlaceSquadAvatars()
-			s:RenderFormationBusyState()
+			_ExpeditionFormationPresenterLogic:RenderFormationBusyState(s.SnapshotJson, s.FormationSquadId)
 		elseif screen ~= "NODE" then
 			s.AvatarStage.Enable = false
 		end
@@ -341,25 +343,107 @@ script ExpeditionPresentationSupportLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method string SupportManualReportCodeLabel(string code)
+		-- Maps manual settlement report codes to localized labels.
+		local labels = { SUCCESS = _PresentationCopyCatalogLogic:Text("ui.coordinator.001"),
+			FAILED = _PresentationCopyCatalogLogic:Text("ui.coordinator.002"),
+			FORMAL_PORT = _PresentationCopyCatalogLogic:Text("ui.coordinator.003"),
+			EMERGENCY_ESCAPE = _PresentationCopyCatalogLogic:Text("ui.coordinator.004"),
+				CENTRAL_GATE = _PresentationCopyCatalogLogic:Text("ui.coordinator.005"),
+				BOSS_DIRECT_EXIT = _PresentationCopyCatalogLogic:Text("ui.coordinator.006"),
+			RETIRED = _PresentationCopyCatalogLogic:Text("ui.coordinator.007"),
+				TIMEOUT = _PresentationCopyCatalogLogic:Text("ui.coordinator.008"),
+				EXPEDITION_STARTED = _PresentationCopyCatalogLogic:Text("ui.coordinator.009"),
+			MONSTER_BATTLE = _PresentationCopyCatalogLogic:Text("ui.coordinator.010"),
+				SQUAD_ENCOUNTER = _PresentationCopyCatalogLogic:Text("ui.coordinator.011"),
+				MINIGAME = _PresentationCopyCatalogLogic:Text("ui.coordinator.012"),
+			EVENT = _PresentationCopyCatalogLogic:Text("ui.coordinator.013"),
+				EXPEDITION_ENDED = _PresentationCopyCatalogLogic:Text("ui.coordinator.014"),
+			IMPROVE_SUPPLY_PLAN = _PresentationCopyCatalogLogic:Text("ui.coordinator.015"),
+			IMPROVE_SURVIVABILITY = _PresentationCopyCatalogLogic:Text("ui.coordinator.016"),
+			IMPROVE_EVENT_EXPLORATION = _PresentationCopyCatalogLogic:Text("ui.coordinator.017"),
+			IMPROVE_BOSS_ROUTE = _PresentationCopyCatalogLogic:Text("ui.coordinator.018"),
+			CONSIDER_COOPERATION = _PresentationCopyCatalogLogic:Text("ui.coordinator.019"),
+			KEEP_CURRENT_STRATEGY = _PresentationCopyCatalogLogic:Text("ui.coordinator.020") }
+		return labels[code or ""] or tostring(code or "-")
+	end
+
+	@ExecSpace("ClientOnly")
+	method string SupportBuildManualReportText(table report)
+		-- Builds manual settlement report copy from the decoded runtime report table.
+		if report == nil or report.summary == nil then
+			return _PresentationCopyCatalogLogic:Text("ui.coordinator.021")
+		end
+		local summary = report.summary
+		local lines = { _PresentationCopyCatalogLogic:Text("ui.coordinator.022"),
+			_PresentationCopyCatalogLogic:Text("ui.coordinator.023") .. self:SupportManualReportCodeLabel(summary.outcomeCode) .. " · "
+					.. self:SupportManualReportCodeLabel(summary.exitCode)
+					.. " · "
+					.. tostring(summary.turns
+					or 0)
+					.. _PresentationCopyCatalogLogic:Text("ui.coordinator.024"),
+			_PresentationCopyCatalogLogic:Text("ui.coordinator.025")
+				.. tostring(summary.supply
+				or 0)
+				.. " · HP "
+				.. tostring(summary.hpPercent
+				or 0)
+				.. _PresentationCopyCatalogLogic:Text("ui.coordinator.026") .. tostring(summary.resourceScore or 0),
+			_PresentationCopyCatalogLogic:Text("ui.coordinator.027")
+				.. tostring(summary.combatCount
+				or 0)
+				.. _PresentationCopyCatalogLogic:Text("ui.coordinator.028")
+					.. tostring(summary.rivalEncounterCount
+					or 0)
+					.. _PresentationCopyCatalogLogic:Text("ui.coordinator.029")
+					.. tostring(summary.cooperationCount
+					or 0),
+			_PresentationCopyCatalogLogic:Text("ui.coordinator.030") }
+		local shown = 0
+		for _, row in ipairs(report.keyTimeline or {}) do
+			if shown >= _ExpeditionPresentationRuleCatalogLogic:GetInteger("REPORT_NOTIFICATION_LIMIT") then
+				break
+			end
+			table.insert(lines,
+				tostring(row.turn
+					or 0)
+					.. _PresentationCopyCatalogLogic:Text("ui.coordinator.031")
+					.. self:SupportManualReportCodeLabel(row.code))
+			shown += 1
+		end
+		if shown == 0 then
+			table.insert(lines, _PresentationCopyCatalogLogic:Text("ui.coordinator.032"))
+		end
+		table.insert(lines, _PresentationCopyCatalogLogic:Text("ui.coordinator.033"))
+		local hintCount = 0
+		for _, code in ipairs(report.improvementHints or {}) do
+			if hintCount >= 2 then
+				break
+			end
+			table.insert(lines, "· " .. self:SupportManualReportCodeLabel(code))
+			hintCount += 1
+		end
+		if hintCount == 0 then
+			table.insert(lines, _PresentationCopyCatalogLogic:Text("ui.coordinator.034"))
+		end
+		return table.concat(lines, "\n")
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SupportApplyManualSettlement(any s, string runId, integer version, table report)
+		-- Applies manual settlement payload on the expedition presentation surface.
+		s.CurrentRunId = runId
+		s.CurrentRunVersion = version
+		s.ResultText.Text = self:SupportBuildManualReportText(report)
+		s:SetScreen("RESULT")
+		log("DE-PH7 MANUAL_SETTLEMENT_VISIBLE runId=" .. tostring(runId))
+	end
+
+	@ExecSpace("ClientOnly")
 	method void SupportApplyResourceHud(any s, any gold, any energy, any wallet)
 		-- Keeps the home resource strip in sync: gold, energy, and premium cash.
-		local energyCurrent = 0
-		local energyMax = 0
-		if type(energy) == "table" then
-			energyCurrent = energy.current or 0
-			energyMax = energy.max or 0
-		end
-		local cash = 0
-		if type(wallet) == "table" then
-			cash = wallet.premium_cash or 0
-		end
-		s.GoldText.Text = _PresentationCopyCatalogLogic:Text("ui.expedition.001") .. tostring(gold or 0)
-			.. _PresentationCopyCatalogLogic:Text("ui.expedition.030")
-			.. tostring(energyCurrent) .. "/" .. tostring(energyMax)
-			.. _PresentationCopyCatalogLogic:Text("ui.expedition.031") .. tostring(cash)
-		log("DE-PRESENTATION RESOURCE_HUD gold=" .. tostring(gold or 0)
-			.. " energy=" .. tostring(energyCurrent) .. "/" .. tostring(energyMax)
-			.. " cash=" .. tostring(cash))
+		_ResourceHudPresentationLogic:ApplyToText(s.GoldText, gold, energy, wallet)
+		_ResourceHudPresentationLogic:LogApplied(gold, energy, wallet, "PRESENTATION")
 	end
 
 	@ExecSpace("ClientOnly")

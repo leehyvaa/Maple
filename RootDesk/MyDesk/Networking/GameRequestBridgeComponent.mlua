@@ -79,6 +79,15 @@ script GameRequestBridgeComponent extends Component
 			or operation == "GetAlliance" or operation == "GetAllianceSocial" or operation == "GetSeason"
 	end
 
+	@ExecSpace("ClientOnly")
+	method void InvalidateSnapshotCache(string reason)
+		-- Drops the presentation snapshot cache after character-meta mutations such as InstantScout.
+		self.SnapshotCacheValid = false
+		self.CachedSnapshotJson = ""
+		self.CachedSnapshotVersion = 0
+		log("DE-OPT CLIENT_SNAPSHOT_CACHE_INVALIDATE reason=" .. tostring(reason or ""))
+	end
+
 	@ExecSpace("Server")
 	method void RequestSetSquad(string squadId, string firstCharacterId, string secondCharacterId, string thirdCharacterId, integer expectedVersion, string clientActionId)
 		-- Routes the set squad request through the authoritative player boundary.

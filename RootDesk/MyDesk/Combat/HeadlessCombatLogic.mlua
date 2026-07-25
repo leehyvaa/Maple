@@ -71,6 +71,20 @@ script HeadlessCombatLogic extends Logic
 		local cues = {}
 		local projectiles = {}
 		local coverage = {}
+		local combatConsts = {
+			basisPoints = basisPoints,
+			millisecondsPerSecond = _CombatRuntimeCatalogLogic:GetInteger("MILLISECONDS_PER_SECOND"),
+			stepMs = self.StepMs,
+			decisionIntervalTicks = math.max(1,
+				math.ceil(_CombatRuntimeCatalogLogic:GetInteger("AI_DECISION_INTERVAL_MS") / self.StepMs)),
+			activePadding = _CombatRuntimeCatalogLogic:GetInteger("ACTIVE_COOLDOWN_RECOVERY_PADDING_TICKS"),
+			activeFloorBp = _CombatRuntimeCatalogLogic:GetInteger("ACTIVE_COOLDOWN_FLOOR_BP"),
+			milliPerWorldUnit = _CombatRuntimeCatalogLogic:GetInteger("MILLI_PER_WORLD_UNIT"),
+			maxCues = self.MaxCues,
+			arenaMin = _CombatRuntimeCatalogLogic:GetInteger("ARENA_MIN_POSITION_MILLI"),
+			arenaMax = _CombatRuntimeCatalogLogic:GetInteger("ARENA_MAX_POSITION_MILLI")
+		}
+		_HeadlessCombatActionLogic:SetCombatConstsScratch(combatConsts)
 		local defaultMonsterSpeed = math.max(1,
 			_CombatRuntimeCatalogLogic:GetInteger("MONSTER_DEFAULT_SPEED"))
 		for _, unit in ipairs(units) do
@@ -160,6 +174,7 @@ script HeadlessCombatLogic extends Logic
 		local endTick = maxTicks
 		local tick = 1
 		while tick <= maxTicks do
+			_HeadlessCombatUnitTargetLogic:BeginCombatTick(tick)
 			_HeadlessCombatEffectLogic:AdvanceTick(units, projectiles, cues, tick, rng, coverage)
 			winner = _HeadlessCombatResultLogic:EvaluateWinner(units, cues, tick)
 			if winner ~= "TIMEOUT" then

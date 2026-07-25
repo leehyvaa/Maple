@@ -107,7 +107,8 @@ script CombatRuntimeCatalogLogic extends Logic
 			"WORLD_PLAYER_ATTACK_OFFSET_X_MILLI", "WORLD_PLAYER_ATTACK_OFFSET_Y_MILLI",
 			"WORLD_PLAYER_NORMAL_DAMAGE", "WORLD_PLAYER_CRITICAL_CHANCE_BP",
 			"WORLD_MONSTER_DEFAULT_HP", "WORLD_MONSTER_RESPAWN_DELAY_MS",
-			"WORLD_MONSTER_DESTROY_DELAY_MS", "WORLD_MONSTER_ATTACK_INTERVAL_MS"
+			"WORLD_MONSTER_DESTROY_DELAY_MS", "WORLD_MONSTER_ATTACK_INTERVAL_MS",
+			"VERBOSE_HOT_PATH_LOGS"
 		}
 		local requiredStrings = { "SIM_RULE_VERSION", "TIMEOUT_WINNER" }
 		if data:GetRowCount() ~= #requiredIntegers + #requiredStrings then
@@ -277,6 +278,12 @@ script CombatRuntimeCatalogLogic extends Logic
 			return 0
 		end
 		return self.Integers[ruleId]
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean ShouldLogHotPath()
+		-- Gates per-tick headless combat diagnostic logs behind operator policy.
+		return self:EnsureLoaded() and self:GetInteger("VERBOSE_HOT_PATH_LOGS") > 0
 	end
 
 	@ExecSpace("ServerOnly")

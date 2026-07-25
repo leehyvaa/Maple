@@ -1,6 +1,10 @@
 @Logic
 script HeadlessCombatEffectLogic extends Logic
 
+	property table DamageEffectScratch = nil
+
+	property table DamageDefenderScratch = nil
+
 	@ExecSpace("ServerOnly")
 	method void AdvanceTick(table units, table projectiles, table cues, integer tick, table rng, table coverage)
 		-- Preserve the original status -> shield -> projectile order while crossing the Logic
@@ -17,7 +21,11 @@ script HeadlessCombatEffectLogic extends Logic
 			return effect
 		end
 		local basisPoints = _CombatRuntimeCatalogLogic:GetInteger("BASIS_POINTS")
-		local result = {}
+		local result = self.DamageEffectScratch
+		if result == nil then
+			result = {}
+			self.DamageEffectScratch = result
+		end
 		for key, value in pairs(effect) do
 			result[key] = value
 		end
@@ -58,6 +66,29 @@ script HeadlessCombatEffectLogic extends Logic
 			result.coefficientBp = math.max(0, math.floor(result.coefficientBp * themeEffectBp / basisPoints))
 		end
 		return result
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildDamageDefender(table target, integer temporaryReductionBp)
+		-- Reuses one scratch defender row instead of cloning the full unit table per hit.
+		if temporaryReductionBp == 0 then
+			return target
+		end
+		local defender = self.DamageDefenderScratch
+		if defender == nil then
+			defender = {}
+			self.DamageDefenderScratch = defender
+		end
+		defender.dodgeBp = target.dodgeBp
+		defender.physicalReductionBp = (target.physicalReductionBp or 0) + temporaryReductionBp
+		defender.magicReductionBp = (target.magicReductionBp or 0) + temporaryReductionBp
+		defender.vulnerableBp = target.vulnerableBp
+		defender.elementResistBp = target.elementResistBp
+		defender.fireResistBp = target.fireResistBp
+		defender.iceResistBp = target.iceResistBp
+		defender.electricResistBp = target.electricResistBp
+		defender.poisonResistBp = target.poisonResistBp
+		return defender
 	end
 
 	@ExecSpace("ServerOnly")
@@ -186,26 +217,13 @@ script HeadlessCombatEffectLogic extends Logic
 			end
 			local weaken = source.statuses["WEAKEN"]
 			if weaken ~= nil then
-				local weakened = {}
-				for key, value in pairs(damageEffect) do
-					weakened[key] = value
-				end
-				weakened.coefficientBp = math.floor((weakened.coefficientBp or basisPoints) * math.max(0,
+				damageEffect.coefficientBp = math.floor((damageEffect.coefficientBp or basisPoints) * math.max(0,
 					basisPoints - (weaken.magnitudeBp or 0)) / basisPoints)
-				damageEffect = weakened
 			end
-			local defender = target
 			local temporaryReductionBp = self:GetTemporaryStatusValueBp(target,
 				"TEMP_DAMAGE_REDUCTION",
 				damageEffect.damageType or "PHYSICAL")
-			if temporaryReductionBp ~= 0 then
-				defender = {}
-				for key, value in pairs(target) do
-					defender[key] = value
-				end
-				defender.physicalReductionBp = (target.physicalReductionBp or 0) + temporaryReductionBp
-				defender.magicReductionBp = (target.magicReductionBp or 0) + temporaryReductionBp
-			end
+			local defender = self:BuildDamageDefender(target, temporaryReductionBp)
 			local result = _CombatFormulaLogic:ResolveDamage(source,
 				defender,
 				damageEffect,

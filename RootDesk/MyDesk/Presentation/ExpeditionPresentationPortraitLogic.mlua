@@ -1,0 +1,39 @@
+@Logic
+script ExpeditionPresentationPortraitLogic extends Logic
+
+	@ExecSpace("ClientOnly")
+	method void ConfigurePortraitHead(Entity portrait)
+		if not isvalid(portrait) or portrait.AvatarGUIRendererComponent == nil then
+			return
+		end
+		local renderer = portrait.AvatarGUIRendererComponent
+		renderer:SetAvatarPartColor(MapleAvatarItemCategory.Body, 1, 1, 1, 0)
+		renderer:SetAvatarPartColor(MapleAvatarItemCategory.Cape, 1, 1, 1, 0)
+		renderer:SetAvatarPartColor(MapleAvatarItemCategory.Coat, 1, 1, 1, 0)
+		renderer:SetAvatarPartColor(MapleAvatarItemCategory.Glove, 1, 1, 1, 0)
+		renderer:SetAvatarPartColor(MapleAvatarItemCategory.Longcoat, 1, 1, 1, 0)
+		renderer:SetAvatarPartColor(MapleAvatarItemCategory.OneHandedWeapon, 1, 1, 1, 0)
+		renderer:SetAvatarPartColor(MapleAvatarItemCategory.Pants, 1, 1, 1, 0)
+		renderer:SetAvatarPartColor(MapleAvatarItemCategory.Shield, 1, 1, 1, 0)
+		renderer:SetAvatarPartColor(MapleAvatarItemCategory.Shoes, 1, 1, 1, 0)
+		renderer:SetAvatarPartColor(MapleAvatarItemCategory.SubWeapon, 1, 1, 1, 0)
+		renderer:SetAvatarPartColor(MapleAvatarItemCategory.TwoHandedWeapon, 1, 1, 1, 0)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void PlayPortraitEmotions(any facade)
+		if isvalid(facade.GuardianPortrait) then
+			facade.GuardianPortrait.AvatarGUIRendererComponent:PlayEmotion(EmotionalType.Shine,
+				_ExpeditionPresentationRuleCatalogLogic:GetNumber("PORTRAIT_EMOTION_SECONDS"))
+		end
+		if isvalid(facade.ScoutPortrait) then
+			facade.ScoutPortrait.AvatarGUIRendererComponent:PlayEmotion(EmotionalType.Glitter,
+				_ExpeditionPresentationRuleCatalogLogic:GetNumber("PORTRAIT_EMOTION_SECONDS"))
+		end
+		if isvalid(facade.MagePortrait) then
+			facade.MagePortrait.AvatarGUIRendererComponent:PlayEmotion(EmotionalType.Hum,
+				_ExpeditionPresentationRuleCatalogLogic:GetNumber("PORTRAIT_EMOTION_SECONDS"))
+		end
+	end
+
+end

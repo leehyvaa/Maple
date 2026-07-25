@@ -1,21 +1,32 @@
 @Logic
 script HeadlessCombatActionLogic extends Logic
 
+	property any CombatConstsScratch = nil
+
+	@ExecSpace("ServerOnly")
+	method void SetCombatConstsScratch(table combatConsts)
+		-- Caches per-battle catalog integers for the current RunBattle loop without widening cross-Logic RPC arity.
+		self.CombatConstsScratch = combatConsts
+	end
+
 	@ExecSpace("ServerOnly")
 	method void StepUnits(table activeUnits, table units, table projectiles, table cues, integer tick, table rng, table coverage)
 		-- Keep the per-unit FSM in one invocation. Reflected cross-Logic calls inside this hot
 		-- 20 Hz loop previously made a 50-tick 3v3 battle take tens of seconds.
-		local basisPoints = _CombatRuntimeCatalogLogic:GetInteger("BASIS_POINTS")
-		local millisecondsPerSecond = _CombatRuntimeCatalogLogic:GetInteger("MILLISECONDS_PER_SECOND")
-		local stepMs = _CombatRuntimeCatalogLogic:GetInteger("STEP_MS")
-		local decisionIntervalTicks = math.max(1,
-			math.ceil(_CombatRuntimeCatalogLogic:GetInteger("AI_DECISION_INTERVAL_MS") / stepMs))
-		local activePadding = _CombatRuntimeCatalogLogic:GetInteger("ACTIVE_COOLDOWN_RECOVERY_PADDING_TICKS")
-		local activeFloorBp = _CombatRuntimeCatalogLogic:GetInteger("ACTIVE_COOLDOWN_FLOOR_BP")
-		local milliPerWorldUnit = _CombatRuntimeCatalogLogic:GetInteger("MILLI_PER_WORLD_UNIT")
-		local maxCues = _CombatRuntimeCatalogLogic:GetInteger("MAX_CUES")
-		local arenaMin = _CombatRuntimeCatalogLogic:GetInteger("ARENA_MIN_POSITION_MILLI")
-		local arenaMax = _CombatRuntimeCatalogLogic:GetInteger("ARENA_MAX_POSITION_MILLI")
+		local combatConsts = self.CombatConstsScratch or {}
+		local basisPoints = combatConsts.basisPoints or _CombatRuntimeCatalogLogic:GetInteger("BASIS_POINTS")
+		local stepMs = combatConsts.stepMs or _CombatRuntimeCatalogLogic:GetInteger("STEP_MS")
+		local decisionIntervalTicks = combatConsts.decisionIntervalTicks
+			or math.max(1, math.ceil(_CombatRuntimeCatalogLogic:GetInteger("AI_DECISION_INTERVAL_MS") / stepMs))
+		local activePadding = combatConsts.activePadding
+			or _CombatRuntimeCatalogLogic:GetInteger("ACTIVE_COOLDOWN_RECOVERY_PADDING_TICKS")
+		local activeFloorBp = combatConsts.activeFloorBp
+			or _CombatRuntimeCatalogLogic:GetInteger("ACTIVE_COOLDOWN_FLOOR_BP")
+		local milliPerWorldUnit = combatConsts.milliPerWorldUnit
+			or _CombatRuntimeCatalogLogic:GetInteger("MILLI_PER_WORLD_UNIT")
+		local maxCues = combatConsts.maxCues or _CombatRuntimeCatalogLogic:GetInteger("MAX_CUES")
+		local arenaMin = combatConsts.arenaMin or _CombatRuntimeCatalogLogic:GetInteger("ARENA_MIN_POSITION_MILLI")
+		local arenaMax = combatConsts.arenaMax or _CombatRuntimeCatalogLogic:GetInteger("ARENA_MAX_POSITION_MILLI")
 		local movementChanged = false
 		local function pushCue(cue)
 			if #cues < maxCues - 1 or cue.type == "END" then
@@ -34,28 +45,15 @@ script HeadlessCombatActionLogic extends Logic
 			unit.stateUntil = untilTick
 			pushCue({ type = "STATE", tick = tick, unitId = unit.id, state = state })
 		end
-		local function nextRandom()
-			local nextState = (rng.state * 48271) % 2147483647
-			if nextState <= 0 then
-				nextState += 2147483646
-			end
-			rng.state = nextState
-			rng.drawIndex += 1
-			return nextState
-		end
 		local function hasAllyBelow(team, hpBp)
-			for _, candidate in ipairs(units) do
-				if candidate.alive and candidate.team == team
-					and candidate.hp * basisPoints < candidate.maxHp * hpBp then
-					return true
-				end
-			end
-			return false
+			return _HeadlessCombatUnitTargetLogic:HasAllyBelow(units, team, hpBp)
 		end
 		local function conditionMet(unit, skill)
 			local trigger = skill.trigger
 			if trigger ~= nil and trigger.combat_elapsed_sec_gte ~= nil
-				and tick < math.ceil(trigger.combat_elapsed_sec_gte * millisecondsPerSecond / stepMs) then
+				and tick < math.ceil(trigger.combat_elapsed_sec_gte
+					* (combatConsts.millisecondsPerSecond
+						or _CombatRuntimeCatalogLogic:GetInteger("MILLISECONDS_PER_SECOND")) / stepMs) then
 				return false
 			end
 			local condition = skill.targetCondition
@@ -96,81 +94,8 @@ script HeadlessCombatActionLogic extends Logic
 			end
 			return unit.basicSkill
 		end
-		local function selectTarget(source, rule)
-			if rule == "SELF" then
-				return source
-			end
-			local desiredTeam = source.team == "PARTY" and "MONSTER" or "PARTY"
-			if rule == "ALLY_LOWEST_HP" or rule == "ALL_ALLIES" then
-				desiredTeam = source.team
-			end
-			local candidates = {}
-			for _, candidate in ipairs(units) do
-				if candidate.alive and candidate.team == desiredTeam then
-					table.insert(candidates, candidate)
-				end
-			end
-			if #candidates == 0 then
-				return nil
-			end
-			table.sort(candidates, function(a, b) return a.stableIndex < b.stableIndex end)
-			if rule == "RANDOM_STABLE" then
-				return candidates[(nextRandom() % #candidates) + 1]
-			end
-			local best = candidates[1]
-			for index = 2, #candidates do
-				local candidate = candidates[index]
-				if rule == "LOWEST_HP" or rule == "ALLY_LOWEST_HP" then
-					if candidate.hp * best.maxHp < best.hp * candidate.maxHp then
-						best = candidate
-					end
-				elseif rule == "FRONTMOST" then
-					if math.abs(candidate.positionMilli
-						- source.positionMilli)
-						< math.abs(best.positionMilli
-						- source.positionMilli) then
-						best = candidate
-					end
-				elseif rule == "BACKMOST" then
-					if math.abs(candidate.positionMilli
-						- source.positionMilli)
-						> math.abs(best.positionMilli
-						- source.positionMilli) then
-						best = candidate
-					end
-				elseif rule == "HIGHEST_ATTACK" then
-					if math.max(candidate.attack or 0, candidate.magic or 0) > math.max(best.attack or 0, best.magic or 0) then
-						best = candidate
-					end
-				elseif rule == "HIGHEST_MAX_HP" then
-					if candidate.maxHp > best.maxHp then
-						best = candidate
-					end
-				elseif rule == "HIGHEST_EVASION" then
-					if (candidate.dodgeBp or 0) > (best.dodgeBp or 0) then
-						best = candidate
-					end
-				elseif rule == "MOST_ACTIVE_SKILLS" then
-					if #(candidate.skills or {}) > #(best.skills or {}) then
-						best = candidate
-					end
-				elseif rule == "AIRBORNE_FIRST" then
-					if candidate.airborne == true and best.airborne ~= true then
-						best = candidate
-					elseif candidate.airborne == best.airborne and math.abs(candidate.positionMilli - source.positionMilli)
-						< math.abs(best.positionMilli - source.positionMilli) then
-						best = candidate
-					end
-				elseif rule == "HIGHEST_THREAT" then
-					if candidate.threat > best.threat then
-						best = candidate
-					end
-				elseif math.abs(candidate.positionMilli - source.positionMilli)
-					< math.abs(best.positionMilli - source.positionMilli) then
-					best = candidate
-				end
-			end
-			return best
+		local function selectTarget(unit, rule)
+			return _HeadlessCombatUnitTargetLogic:SelectTarget(units, unit, rule, rng)
 		end
 		local function moveSpeed(unit)
 			local slow = unit.statuses["SLOW"]

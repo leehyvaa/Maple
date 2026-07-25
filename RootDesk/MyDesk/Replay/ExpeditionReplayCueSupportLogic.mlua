@@ -14,14 +14,14 @@ script ExpeditionReplayCueSupportLogic extends Logic
 			return
 		end
 		if context.deadUnits[cue.sourceId] == true or context.deadUnits[cue.targetId] == true then
-			if not Environment:IsPublishedPlay() then
+			if not Environment:IsPublishedPlay() and _ClientDisplaySettingsLogic:ShouldLogHotPath() then
 				log("DE-PRESENTATION ATTACK_DROPPED terminalOrDead source=" .. tostring(cue.sourceId)
 					.. " target=" .. tostring(cue.targetId))
 			end
 			return
 		end
 		local replayGeneration = context.replayGeneration or 0
-		local source = _ExpeditionReplayMotionPresenterLogic:GetUnitEntity(context, cue.sourceId)
+		local source = _ExpeditionReplayUnitViewLogic:GetUnitEntity(context, cue.sourceId)
 		_ExpeditionReplayMotionPresenterLogic:FaceUnitTowards(context, cue.sourceId, cue.targetId)
 		_ExpeditionReplayMotionPresenterLogic:ClearUnitMotionTimer(context, cue.sourceId)
 		context.unitMotionStates[cue.sourceId] = "ATTACK"
@@ -48,14 +48,18 @@ script ExpeditionReplayCueSupportLogic extends Logic
 					_ExpeditionReplayMotionPresenterLogic:PlayIdleMotion(context, cue.sourceId)
 				end
 			end, s:Rule("AVATAR_ATTACK_RETURN_SECONDS"))
-			log("DE-PRESENTATION RIVAL_ATTACK source=" .. tostring(cue.sourceId)
-				.. " target=" .. tostring(cue.targetId))
+			if _ClientDisplaySettingsLogic:ShouldLogHotPath() then
+				log("DE-PRESENTATION RIVAL_ATTACK source=" .. tostring(cue.sourceId)
+					.. " target=" .. tostring(cue.targetId))
+			end
 			return
 		end
 		if _ExpeditionReplayMotionPresenterLogic:IsMonsterUnit(cue.sourceId) then
 			_ExpeditionReplayMotionPresenterLogic:SetMonsterVisualState(context, cue.sourceId, "move")
-			log("DE-PRESENTATION MONSTER_ATTACK source=" .. tostring(cue.sourceId)
-				.. " target=" .. tostring(cue.targetId) .. " skill=" .. tostring(cue.skillId or ""))
+			if _ClientDisplaySettingsLogic:ShouldLogHotPath() then
+				log("DE-PRESENTATION MONSTER_ATTACK source=" .. tostring(cue.sourceId)
+					.. " target=" .. tostring(cue.targetId) .. " skill=" .. tostring(cue.skillId or ""))
+			end
 			_TimerService:SetTimerOnce(function()
 				-- Returns the monster to idle only while the originating replay is still active.
 				if s:IsReplayGenerationCurrent(context, replayGeneration)
@@ -152,8 +156,8 @@ script ExpeditionReplayCueSupportLogic extends Logic
 			if isvalid(rivalAvatar) then
 				rivalAvatar.Enable = false
 			end
-			local unit = _ExpeditionReplayMotionPresenterLogic:GetUnitEntity(context, unitId)
-			local hp = _ExpeditionReplayMotionPresenterLogic:GetUnitHPBar(context, unitId)
+			local unit = _ExpeditionReplayUnitViewLogic:GetUnitEntity(context, unitId)
+			local hp = _ExpeditionReplayUnitViewLogic:GetUnitHPBar(context, unitId)
 			local active = not _ExpeditionReplayMotionPresenterLogic:IsMonsterUnit(unitId)
 			if isvalid(unit) then
 				unit.Enable = active
@@ -175,7 +179,7 @@ script ExpeditionReplayCueSupportLogic extends Logic
 		local size = Vector2(s:Rule("REPLAY_AVATAR_WIDTH"), s:Rule("REPLAY_AVATAR_HEIGHT"))
 		for _, definition in ipairs(_ExpeditionPresentationRuleCatalogLogic:GetUnits()) do
 			if definition.kind == "PARTY" then
-				local unit = _ExpeditionReplayMotionPresenterLogic:GetUnitEntity(context, definition.unitId)
+				local unit = _ExpeditionReplayUnitViewLogic:GetUnitEntity(context, definition.unitId)
 				_ExpeditionReplayMotionPresenterLogic:SetAvatarTransform(unit,
 					Vector2(definition.replayX, context.battleGroundY), size)
 				_ExpeditionReplayMotionPresenterLogic:SetFacing(context, definition.unitId, true)
@@ -199,8 +203,8 @@ script ExpeditionReplayCueSupportLogic extends Logic
 			return
 		end
 		local projectile = context.projectileEntities[cue.projectileKind]
-		local source = _ExpeditionReplayMotionPresenterLogic:GetUnitEntity(context, cue.sourceId)
-		local target = _ExpeditionReplayMotionPresenterLogic:GetUnitEntity(context, cue.targetId)
+		local source = _ExpeditionReplayUnitViewLogic:GetUnitEntity(context, cue.sourceId)
+		local target = _ExpeditionReplayUnitViewLogic:GetUnitEntity(context, cue.targetId)
 		if not isvalid(projectile) or not isvalid(source) or not isvalid(target) then
 			return
 		end
@@ -242,7 +246,7 @@ script ExpeditionReplayCueSupportLogic extends Logic
 			end
 		end, s:Rule("MOTION_TICK_SECONDS"), 0)
 		context.projectileTimerIds[cue.projectileKind] = timerId
-		if not Environment:IsPublishedPlay() then
+		if not Environment:IsPublishedPlay() and _ClientDisplaySettingsLogic:ShouldLogHotPath() then
 			log("DE-PRESENTATION PROJECTILE_LOCAL kind=" .. cue.projectileKind
 				.. " flightTicks=" .. tostring(cue.flightTicks))
 		end

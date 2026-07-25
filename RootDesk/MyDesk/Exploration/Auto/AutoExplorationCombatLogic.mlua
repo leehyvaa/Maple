@@ -67,8 +67,8 @@ script AutoExplorationCombatLogic extends Logic
 			end
 			local kind = activity.miniGameKind or "MINING_TIMING"
 			local score = self:BuildMiniGameScore(run, party, kind)
-			_ManualExplorationLogic:EnsureActivityToken(activity)
-			local result = _ManualExplorationLogic:ResolveMiniGameActivity(run, party,
+			_ManualExplorationActivityDomainLogic:EnsureActivityToken(activity)
+			local result = _ManualExplorationActivityDomainLogic:ResolveMiniGameActivity(run, party,
 				tostring(activity.activityToken) .. ":" .. kind .. ":" .. tostring(score))
 			if not result.ok then
 				return "MINIGAME_FAILED"
@@ -87,12 +87,12 @@ script AutoExplorationCombatLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method string ResolveAutoMonsterBattle(table run, table party, string dungeonId, table summary)
 		-- Runs deterministic headless combat whenever a monster or boss node stops movement.
-		local node = _ManualExplorationLogic:GetNodeForRun(run, party.nodeId)
+		local node = _ExplorationRunQueryLogic:GetNodeForRun(run, party.nodeId)
 		local pendingBattleKind = party.pendingNodeBattle ~= nil
 			and (party.pendingNodeBattle.encounterKind or "") or ""
 		local encounterKind = pendingBattleKind == "HIDDEN_BOSS" and "HIDDEN_BOSS" or "NORMAL"
 		if node ~= nil and node.encounterId ~= nil and node.encounterId ~= "" then
-			local encounterRow = _ManualExplorationLogic:GetEncounterForRun(run, node.encounterId)
+			local encounterRow = _ExplorationRunQueryLogic:GetEncounterForRun(run, node.encounterId)
 			if encounterRow ~= nil and encounterRow.mobTier ~= nil and encounterRow.mobTier ~= ""
 				and encounterRow.mobTier ~= "NONE" and pendingBattleKind ~= "HIDDEN_BOSS" then
 				encounterKind = encounterRow.mobTier
@@ -141,7 +141,7 @@ script AutoExplorationCombatLogic extends Logic
 			party.lastBattleMonsterDefeated = 0
 		end
 		_DungeonExplorationRulesLogic:ApplyThemeAction(party, run.dungeonTheme or "", "COMBAT_END")
-		_ManualExplorationLogic:ResolveNodeBattle(run, party, battle.winner == "PARTY")
+		_ManualExplorationNodeDomainLogic:ResolveNodeBattle(run, party, battle.winner == "PARTY")
 		summary.combatCount += 1
 		_AutoExplorationTraceLogic:AppendAutoTrace(run, party.partyId, "AUTO_MONSTER_BATTLE",
 			encounterKind, battle.winner, "ticks=" .. tostring(battle.endTick))

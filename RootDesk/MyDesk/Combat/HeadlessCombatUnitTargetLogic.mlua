@@ -1,7 +1,18 @@
 @Logic
 script HeadlessCombatUnitTargetLogic extends Logic
 
+	property integer FrontmostCacheTick = -1
+
+	property table FrontmostCacheByTeam = nil
+
 	@ExecSpace("ServerOnly")
+	method void BeginCombatTick(integer tick)
+		-- Resets per-tick frontmost caches before effect and action resolution.
+		if self.FrontmostCacheTick ~= tick then
+			self.FrontmostCacheTick = tick
+			self.FrontmostCacheByTeam = {}
+		end
+	end
 	method table BuildReadinessSnapshots()
 		-- Builds readiness snapshots from validated input without changing authority.
 		return {
@@ -250,9 +261,11 @@ script HeadlessCombatUnitTargetLogic extends Logic
 						snapshot.templateId or "",
 						equipment.weaponTemplateId or "")
 			})
-			log("HC-AI PROFILE id=" .. snapshot.characterId .. " ranged=" .. tostring(profile.ranged == true)
-				.. " range=" .. tostring(profile.rangeMilli) .. " preferred=" .. tostring(profile.preferredRangeMilli)
-				.. " weaponType=" .. tostring(equipment.weaponType or snapshot.weaponType or ""))
+			if _CombatRuntimeCatalogLogic:ShouldLogHotPath() then
+				log("HC-AI PROFILE id=" .. snapshot.characterId .. " ranged=" .. tostring(profile.ranged == true)
+					.. " range=" .. tostring(profile.rangeMilli) .. " preferred=" .. tostring(profile.preferredRangeMilli)
+					.. " weaponType=" .. tostring(equipment.weaponType or snapshot.weaponType or ""))
+			end
 		end
 		for index, spec in ipairs(encounter.monsters) do
 			local maxHp = spec.maxHp
@@ -305,106 +318,193 @@ script HeadlessCombatUnitTargetLogic extends Logic
 		if target == nil then
 			return false
 		end
-		local best = nil
-		local bestDistance = 2147483647
-		for _, ally in ipairs(units or {}) do
-			if ally.alive and ally.team == target.team then
-				local nearestEnemy = 2147483647
-				for _, enemy in ipairs(units or {}) do
-					if enemy.alive and enemy.team ~= target.team then
-						nearestEnemy = math.min(nearestEnemy, math.abs((ally.positionMilli or 0) - (enemy.positionMilli or 0)))
+		local team = target.team
+		local cachedId = self.FrontmostCacheByTeam ~= nil and self.FrontmostCacheByTeam[team] or nil
+		if cachedId == nil then
+			local best = nil
+			local bestDistance = 2147483647
+			for _, ally in ipairs(units or {}) do
+				if ally.alive and ally.team == team then
+					local nearestEnemy = 2147483647
+					for _, enemy in ipairs(units or {}) do
+						if enemy.alive and enemy.team ~= team then
+							nearestEnemy = math.min(nearestEnemy,
+								math.abs((ally.positionMilli or 0) - (enemy.positionMilli or 0)))
+						end
+					end
+					if best == nil or nearestEnemy < bestDistance
+						or (nearestEnemy == bestDistance and ally.stableIndex < best.stableIndex) then
+						best = ally
+						bestDistance = nearestEnemy
 					end
 				end
-				if best == nil or nearestEnemy < bestDistance
-					or (nearestEnemy == bestDistance and ally.stableIndex < best.stableIndex) then
-					best = ally
-					bestDistance = nearestEnemy
-				end
+			end
+			cachedId = best ~= nil and best.id or ""
+			if self.FrontmostCacheByTeam == nil then
+				self.FrontmostCacheByTeam = {}
+			end
+			self.FrontmostCacheByTeam[team] = cachedId
+		end
+		return cachedId ~= "" and cachedId == target.id
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean IsBetterTarget(table candidate, table best, table source, string rule)
+		-- Compares two alive candidates for one target rule without sorting.
+		if rule == "LOWEST_HP" or rule == "ALLY_LOWEST_HP" then
+			if candidate.hp * best.maxHp < best.hp * candidate.maxHp then
+				return true
+			end
+			if candidate.hp * best.maxHp > best.hp * candidate.maxHp then
+				return false
+			end
+			return candidate.stableIndex < best.stableIndex
+		end
+		if rule == "FRONTMOST" then
+			local candidateDistance = math.abs(candidate.positionMilli - source.positionMilli)
+			local bestDistance = math.abs(best.positionMilli - source.positionMilli)
+			if candidateDistance < bestDistance then
+				return true
+			end
+			if candidateDistance > bestDistance then
+				return false
+			end
+			return candidate.stableIndex < best.stableIndex
+		end
+		if rule == "BACKMOST" then
+			local candidateDistance = math.abs(candidate.positionMilli - source.positionMilli)
+			local bestDistance = math.abs(best.positionMilli - source.positionMilli)
+			if candidateDistance > bestDistance then
+				return true
+			end
+			if candidateDistance < bestDistance then
+				return false
+			end
+			return candidate.stableIndex < best.stableIndex
+		end
+		if rule == "HIGHEST_ATTACK" then
+			local candidateAttack = math.max(candidate.attack or 0, candidate.magic or 0)
+			local bestAttack = math.max(best.attack or 0, best.magic or 0)
+			if candidateAttack > bestAttack then
+				return true
+			end
+			if candidateAttack < bestAttack then
+				return false
+			end
+			return candidate.stableIndex < best.stableIndex
+		end
+		if rule == "HIGHEST_MAX_HP" then
+			if candidate.maxHp > best.maxHp then
+				return true
+			end
+			if candidate.maxHp < best.maxHp then
+				return false
+			end
+			return candidate.stableIndex < best.stableIndex
+		end
+		if rule == "HIGHEST_EVASION" then
+			if (candidate.dodgeBp or 0) > (best.dodgeBp or 0) then
+				return true
+			end
+			if (candidate.dodgeBp or 0) < (best.dodgeBp or 0) then
+				return false
+			end
+			return candidate.stableIndex < best.stableIndex
+		end
+		if rule == "MOST_ACTIVE_SKILLS" then
+			if #(candidate.skills or {}) > #(best.skills or {}) then
+				return true
+			end
+			if #(candidate.skills or {}) < #(best.skills or {}) then
+				return false
+			end
+			return candidate.stableIndex < best.stableIndex
+		end
+		if rule == "AIRBORNE_FIRST" then
+			if candidate.airborne == true and best.airborne ~= true then
+				return true
+			end
+			if candidate.airborne ~= best.airborne then
+				return false
+			end
+			local candidateDistance = math.abs(candidate.positionMilli - source.positionMilli)
+			local bestDistance = math.abs(best.positionMilli - source.positionMilli)
+			if candidateDistance < bestDistance then
+				return true
+			end
+			if candidateDistance > bestDistance then
+				return false
+			end
+			return candidate.stableIndex < best.stableIndex
+		end
+		if rule == "HIGHEST_THREAT" then
+			if candidate.threat > best.threat then
+				return true
+			end
+			if candidate.threat < best.threat then
+				return false
+			end
+			return candidate.stableIndex < best.stableIndex
+		end
+		local candidateDistance = math.abs(candidate.positionMilli - source.positionMilli)
+		local bestDistance = math.abs(best.positionMilli - source.positionMilli)
+		if candidateDistance < bestDistance then
+			return true
+		end
+		if candidateDistance > bestDistance then
+			return false
+		end
+		return candidate.stableIndex < best.stableIndex
+	end
+
+	@ExecSpace("ServerOnly")
+	method table SelectRandomStableTarget(table units, table source, string desiredTeam, table rng)
+		-- Picks one deterministic random target using stableIndex order without sorting.
+		local candidateCount = 0
+		for _, unit in ipairs(units) do
+			if unit.alive and unit.team == desiredTeam then
+				candidateCount += 1
 			end
 		end
-		return best ~= nil and best.id == target.id
+		if candidateCount == 0 then
+			return nil
+		end
+		local pickIndex = (_HeadlessCombatResultLogic:NextRandom(rng) % candidateCount) + 1
+		local chosen = nil
+		for _ = 1, pickIndex do
+			local best = nil
+			for _, unit in ipairs(units) do
+				if unit.alive and unit.team == desiredTeam then
+					if chosen == nil or unit.stableIndex > chosen.stableIndex then
+						if best == nil or unit.stableIndex < best.stableIndex then
+							best = unit
+						end
+					end
+				end
+			end
+			chosen = best
+		end
+		return chosen
 	end
 
 	@ExecSpace("ServerOnly")
 	method table SelectTarget(table units, table source, string rule, table rng)
 		-- Performs select target within the script's declared authority.
-		local candidates = {}
-		local desiredTeam = source.team == "PARTY" and "MONSTER" or "PARTY"
 		if rule == "SELF" then
 			return source
 		end
+		local desiredTeam = source.team == "PARTY" and "MONSTER" or "PARTY"
 		if rule == "ALLY_LOWEST_HP" or rule == "ALL_ALLIES" then
 			desiredTeam = source.team
 		end
+		if rule == "RANDOM_STABLE" then
+			return self:SelectRandomStableTarget(units, source, desiredTeam, rng)
+		end
+		local best = nil
 		for _, unit in ipairs(units) do
 			if unit.alive and unit.team == desiredTeam then
-				table.insert(candidates, unit)
-			end
-		end
-		if #candidates == 0 then
-			return nil
-		end
-		table.sort(candidates, function(a, b) return a.stableIndex < b.stableIndex end)
-		if rule == "RANDOM_STABLE" then
-			return candidates[(_HeadlessCombatResultLogic:NextRandom(rng) % #candidates) + 1]
-		end
-		local best = candidates[1]
-		for index = 2, #candidates do
-			local candidate = candidates[index]
-			if rule == "LOWEST_HP" or rule == "ALLY_LOWEST_HP" then
-				if candidate.hp * best.maxHp < best.hp * candidate.maxHp then
-					best = candidate
-				end
-			elseif rule == "FRONTMOST" then
-				if math.abs(candidate.positionMilli
-					- source.positionMilli)
-					< math.abs(best.positionMilli
-					- source.positionMilli) then
-					best = candidate
-				end
-			elseif rule == "BACKMOST" then
-				if math.abs(candidate.positionMilli
-					- source.positionMilli)
-					> math.abs(best.positionMilli
-					- source.positionMilli) then
-					best = candidate
-				end
-			elseif rule == "HIGHEST_ATTACK" then
-				if math.max(candidate.attack or 0, candidate.magic or 0) > math.max(best.attack or 0, best.magic or 0) then
-					best = candidate
-				end
-			elseif rule == "HIGHEST_MAX_HP" then
-				if candidate.maxHp > best.maxHp then
-					best = candidate
-				end
-			elseif rule == "HIGHEST_EVASION" then
-				if (candidate.dodgeBp or 0) > (best.dodgeBp or 0) then
-					best = candidate
-				end
-			elseif rule == "MOST_ACTIVE_SKILLS" then
-				if #(candidate.skills or {}) > #(best.skills or {}) then
-					best = candidate
-				end
-			elseif rule == "AIRBORNE_FIRST" then
-				if candidate.airborne == true and best.airborne ~= true then
-					best = candidate
-				elseif candidate.airborne == best.airborne
-					and math.abs(candidate.positionMilli
-						- source.positionMilli)
-						< math.abs(best.positionMilli
-						- source.positionMilli) then
-					best = candidate
-				end
-			elseif rule == "HIGHEST_THREAT" then
-				if candidate.threat > best.threat then
-					best = candidate
-				end
-			else
-				if math.abs(candidate.positionMilli
-					- source.positionMilli)
-					< math.abs(best.positionMilli
-					- source.positionMilli) then
-					best = candidate
+				if best == nil or self:IsBetterTarget(unit, best, source, rule) then
+					best = unit
 				end
 			end
 		end

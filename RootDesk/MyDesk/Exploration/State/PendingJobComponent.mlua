@@ -29,7 +29,7 @@ script PendingJobComponent extends Component
 			autoResultHistory = { schemaVersion = 1 },
 			appliedOps = { schemaVersion = 1, entries = { schemaVersion = 1 } },
 				appliedOpOrder = { "__ORDER_SENTINEL__" },
-			marketReleaseOutbox = { schemaVersion = 1 },
+			marketReleaseOutbox = _PendingJobMarketOutboxLogic:BuildDefaultOutbox(),
 			lifecycle = _FacilityLogic:CreateState()
 		})
 	end
@@ -332,57 +332,20 @@ script PendingJobComponent extends Component
 
 	@ExecSpace("ServerOnly")
 	method table EnqueueMarketRelease(string listingId, string clientActionId)
-		-- Performs enqueue market release within the script's declared authority.
-		local data = self:GetData()
-		if data == nil then
-			return { ok = false, code = "LOAD_NOT_READY", mutated = false }
-		end
-		data.marketReleaseOutbox = data.marketReleaseOutbox or { schemaVersion = 1 }
-		if data.marketReleaseOutbox[listingId] ~= nil then
-			return { ok = true, code = "OK", mutated = false }
-		end
-		data.marketReleaseOutbox[listingId] = { listingId = listingId,
-			createdAtUtcMs = DateTime.UtcNow.Elapsed,
-			state = "ACTIVATE_PENDING" }
-		data.dataVersion = (data.dataVersion or 1) + 1
-		data.lastActionId = clientActionId
-		self.PayloadJson = _HttpService:JSONEncode(data)
-		return { ok = true, code = "OK", mutated = true }
+		-- Delegates durable market-release outbox writes to the dedicated leaf.
+		return _PendingJobMarketOutboxLogic:SupportEnqueueMarketRelease(self, listingId, clientActionId)
 	end
 
 	@ExecSpace("ServerOnly")
 	method table GetMarketReleaseOutbox()
-		-- Returns market release outbox for the current caller.
-		local data = self:GetData()
-		local rows = {}
-		if data == nil then
-			return rows
-		end
-		for id, entry in pairs(data.marketReleaseOutbox or {}) do
-			if id ~= "schemaVersion" then
-				table.insert(rows, entry)
-			end
-		end
-		table.sort(rows, function(a, b) return a.createdAtUtcMs < b.createdAtUtcMs end)
-		return rows
+		-- Delegates market-release outbox reads to the dedicated leaf.
+		return _PendingJobMarketOutboxLogic:SupportGetMarketReleaseOutbox(self)
 	end
 
 	@ExecSpace("ServerOnly")
 	method table AckMarketRelease(string listingId, string clientActionId)
-		-- Performs ack market release within the script's declared authority.
-		local data = self:GetData()
-		if data == nil then
-			return { ok = false, code = "LOAD_NOT_READY", mutated = false }
-		end
-		data.marketReleaseOutbox = data.marketReleaseOutbox or { schemaVersion = 1 }
-		if data.marketReleaseOutbox[listingId] == nil then
-			return { ok = true, code = "OK", mutated = false }
-		end
-		data.marketReleaseOutbox[listingId] = nil
-		data.dataVersion = (data.dataVersion or 1) + 1
-		data.lastActionId = clientActionId
-		self.PayloadJson = _HttpService:JSONEncode(data)
-		return { ok = true, code = "OK", mutated = true }
+		-- Delegates market-release outbox acknowledgements to the dedicated leaf.
+		return _PendingJobMarketOutboxLogic:SupportAckMarketRelease(self, listingId, clientActionId)
 	end
 
 	@ExecSpace("ServerOnly")

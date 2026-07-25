@@ -20,166 +20,32 @@ script ExpeditionReplayCuePresenterLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void ResetHP(table context)
-		-- Restores every authored HP slot to its configured initial maximum.
 		for _, definition in ipairs(_ExpeditionPresentationRuleCatalogLogic:GetUnits()) do
-			local fill = _ExpeditionReplayMotionPresenterLogic:GetUnitHPFill(context, definition.unitId)
-			_ExpeditionReplayMotionPresenterLogic:SetHPWidth(fill, definition.initialMaxHp, definition.initialMaxHp)
+			local fill = _ExpeditionReplayUnitViewLogic:GetUnitHPFill(context, definition.unitId)
+			_ExpeditionReplayUnitViewLogic:SetHPWidth(fill, definition.initialMaxHp, definition.initialMaxHp)
 		end
 	end
 
 	@ExecSpace("ClientOnly")
 	method void ApplySpawnCue(table context, table cue)
-		-- Reveals one spawned unit and initializes its local position and HP.
 		if _ExpeditionReplayMotionPresenterLogic:IsMonsterUnit(cue.unitId) then
-			if self:IsRivalCharacterCue(cue) then
-				self:ConfigureRivalAvatarSpawn(context, cue)
+			if _ExpeditionReplaySpawnPresenterLogic:IsRivalCharacterCue(cue) then
+				_ExpeditionReplaySpawnPresenterLogic:ConfigureRivalAvatarSpawn(context, cue)
 			else
-				self:ConfigureMonsterSpawn(context, cue)
+				_ExpeditionReplaySpawnPresenterLogic:ConfigureMonsterSpawn(context, cue)
 			end
 		else
-			self:ConfigurePartyAvatarSpawn(context, cue)
+			_ExpeditionReplaySpawnPresenterLogic:ConfigurePartyAvatarSpawn(context, cue)
 		end
 		context.unitMaxHp[cue.unitId] = cue.maxHp or context.unitMaxHp[cue.unitId] or 1
 		context.unitPositions[cue.unitId] = cue.positionMilli
 		_ExpeditionReplayMotionPresenterLogic:PlaceUnitInstant(context, cue.unitId, cue.positionMilli)
 		local currentHp = cue.currentHp or cue.maxHp or 1
-		_ExpeditionReplayMotionPresenterLogic:UpdateUnitHP(context, cue.unitId, currentHp)
-		log("DE-PRESENTATION HP_SPAWN unit=" .. tostring(cue.unitId)
-			.. " current=" .. tostring(currentHp) .. " max=" .. tostring(context.unitMaxHp[cue.unitId]))
-	end
-
-	@ExecSpace("ClientOnly")
-	method void ConfigurePartyAvatarSpawn(table context, table cue)
-		-- Applies equipment-merged party appearance carried on the SPAWN cue.
-		local avatar = _ExpeditionReplayMotionPresenterLogic:GetUnitEntity(context, cue.unitId)
-		local appearance = cue.appearance
-		if not isvalid(avatar) or appearance == nil then
-			return
+		_ExpeditionReplayUnitViewLogic:UpdateUnitHP(context, cue.unitId, currentHp)
+		if _ClientDisplaySettingsLogic:ShouldLogHotPath() then
+			log("DE-PRESENTATION HP_SPAWN unit=" .. tostring(cue.unitId)
+				.. " current=" .. tostring(currentHp) .. " max=" .. tostring(context.unitMaxHp[cue.unitId]))
 		end
-		_AvatarAppearanceUILogic:PreloadAppearance(appearance, function(loaded)
-			if loaded ~= true then
-				log_error("DE-PRESENTATION PARTY_APPEARANCE_PRELOAD_FAILED unit=" .. tostring(cue.unitId))
-			end
-			_AvatarAppearanceUILogic:Apply(avatar, appearance)
-			local hasWeapon = (appearance.oneHandRuid or "") ~= "" or (appearance.twoHandRuid or "") ~= ""
-			log("DE-PRESENTATION PARTY_WEAPON unit=" .. tostring(cue.unitId)
-				.. " hasWeapon=" .. tostring(hasWeapon)
-				.. " oneHand=" .. tostring((appearance.oneHandRuid or "") ~= "")
-				.. " twoHand=" .. tostring((appearance.twoHandRuid or "") ~= ""))
-		end)
-	end
-
-	@ExecSpace("ClientOnly")
-	method boolean IsRivalCharacterCue(table cue)
-		-- Rival expedition combatants reuse monster slots but render as avatars.
-		local monsterId = cue ~= nil and (cue.monsterId or "") or ""
-		return string.sub(monsterId, 1, string.len("RIVAL_CHARACTER_")) == "RIVAL_CHARACTER_"
-	end
-
-	@ExecSpace("ClientOnly")
-	method void ConfigureRivalAvatarSpawn(table context, table cue)
-		-- Binds one rival combatant appearance onto the AvatarGUI slot for its monster unit id.
-		local definition = _ExpeditionPresentationRuleCatalogLogic:GetUnit(cue.unitId)
-		if definition == nil then
-			return
-		end
-		context.unitVisualMode = context.unitVisualMode or {}
-		context.unitVisualMode[cue.unitId] = "AVATAR"
-		local sprite = context.spriteEntities ~= nil and context.spriteEntities[definition.entitySlot] or nil
-		local avatar = context.rivalAvatarEntities ~= nil and context.rivalAvatarEntities[definition.entitySlot] or nil
-		local hp = _ExpeditionReplayMotionPresenterLogic:GetUnitHPBar(context, cue.unitId)
-		if isvalid(sprite) then
-			sprite.Enable = false
-		end
-		if not isvalid(avatar) then
-			log_error("DE-PRESENTATION RIVAL_AVATAR_MISSING unit=" .. tostring(cue.unitId))
-			return
-		end
-		local appearance = cue.appearance
-		if appearance == nil then
-			log_error("DE-PRESENTATION RIVAL_APPEARANCE_MISSING unit=" .. tostring(cue.unitId))
-			return
-		end
-		local size = Vector2(self:Rule("REPLAY_AVATAR_WIDTH"), self:Rule("REPLAY_AVATAR_HEIGHT"))
-		_ExpeditionReplayMotionPresenterLogic:SetAvatarTransform(avatar,
-			Vector2(0, context.battleGroundY), size)
-		_AvatarAppearanceUILogic:PreloadAppearance(appearance, function(loaded)
-			if loaded ~= true then
-				log_error("DE-PRESENTATION RIVAL_APPEARANCE_PRELOAD_FAILED unit=" .. tostring(cue.unitId))
-			end
-			_AvatarAppearanceUILogic:Apply(avatar, appearance)
-			avatar.Enable = context.hideOpponentsForIntro ~= true
-			if isvalid(hp) then
-				hp.Enable = context.hideOpponentsForIntro ~= true
-			end
-			_ExpeditionReplayMotionPresenterLogic:SetFacing(context, cue.unitId, false)
-			_ExpeditionReplayMotionPresenterLogic:PlayIdleMotion(context, cue.unitId)
-			_ExpeditionReplayMotionPresenterLogic:PositionUnitHUD(context, cue.unitId)
-			log("DE-PRESENTATION RIVAL_AVATAR_VISIBLE unit=" .. tostring(cue.unitId)
-				.. " hair=" .. tostring(appearance.hairIndex or 0)
-				.. " face=" .. tostring(appearance.faceIndex or 0)
-				.. " outfit=" .. tostring(appearance.outfitIndex or 0)
-				.. " hp=" .. tostring(cue.maxHp or 0))
-		end)
-	end
-
-	@ExecSpace("ClientOnly")
-	method void ConfigureMonsterSpawn(table context, table cue)
-		-- Binds one monster cue to its catalog-authored visual and localized display name.
-		local definition = _ExpeditionPresentationRuleCatalogLogic:GetUnit(cue.unitId)
-		if definition == nil then
-			return
-		end
-		context.unitVisualMode = context.unitVisualMode or {}
-		context.unitVisualMode[cue.unitId] = "SPRITE"
-		local avatar = context.rivalAvatarEntities ~= nil and context.rivalAvatarEntities[definition.entitySlot] or nil
-		if isvalid(avatar) then
-			avatar.Enable = false
-		end
-		local entity = _ExpeditionReplayMotionPresenterLogic:GetUnitEntity(context, cue.unitId)
-		local hp = _ExpeditionReplayMotionPresenterLogic:GetUnitHPBar(context, cue.unitId)
-		if not isvalid(entity) then
-			return
-		end
-		local fallbackMonsterId = definition.fallbackMonsterId or ""
-		local monsterId = cue.monsterId or ""
-		if monsterId == "" then
-			monsterId = fallbackMonsterId
-		end
-		local visual = _PresentationAssetCatalogLogic:GetMonsterVisual(monsterId)
-		if visual == nil and fallbackMonsterId ~= "" then
-			monsterId = fallbackMonsterId
-			visual = _PresentationAssetCatalogLogic:GetMonsterVisual(monsterId)
-		end
-		if visual == nil then
-			return
-		end
-		context.monsterContentIds[cue.unitId] = monsterId
-		local moveSpeedMultiplier = cue.moveSpeedMultiplier or 1
-		if moveSpeedMultiplier <= 0 then
-			moveSpeedMultiplier = 1
-		end
-		context.monsterMoveSpeedMultipliers[cue.unitId] = moveSpeedMultiplier
-		entity.SpriteGUIRendererComponent.Color = Color(1, 1, 1, 1)
-		if visual ~= nil then
-			entity.SpriteGUIRendererComponent.ImageRUID = DataRef(visual.stand)
-		end
-		local revealImmediately = context.hideOpponentsForIntro ~= true
-		entity.Enable = revealImmediately
-		if isvalid(hp) then
-			hp.Enable = revealImmediately
-		end
-		local nameText = _ExpeditionReplayMotionPresenterLogic:GetMonsterNameText(context, cue.unitId)
-		if nameText ~= nil then
-			local localeKey = _PresentationAssetCatalogLogic:GetMonsterLocaleKey(monsterId)
-			local displayName = localeKey ~= "" and _LocalizationService:GetText(localeKey) or monsterId
-			nameText.Text = displayName
-			nameText.Entity.Enable = revealImmediately
-		end
-		_ExpeditionReplayMotionPresenterLogic:SetFacing(context, cue.unitId, false)
-		_ExpeditionReplayMotionPresenterLogic:PlayIdleMotion(context, cue.unitId)
-		log("DE-PRESENTATION MONSTER_VISIBLE unit=" .. cue.unitId .. " content=" .. monsterId
-			.. " hp=" .. tostring(cue.maxHp or 0))
 	end
 
 	@ExecSpace("ClientOnly")
@@ -267,11 +133,11 @@ script ExpeditionReplayCuePresenterLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void HideDeadUnit(table context, string unitId)
 		-- Removes every visual and HUD variant owned by one dead combat slot.
-		local target = _ExpeditionReplayMotionPresenterLogic:GetUnitEntity(context, unitId)
+		local target = _ExpeditionReplayUnitViewLogic:GetUnitEntity(context, unitId)
 		if isvalid(target) then
 			target.Enable = false
 		end
-		local hp = _ExpeditionReplayMotionPresenterLogic:GetUnitHPBar(context, unitId)
+		local hp = _ExpeditionReplayUnitViewLogic:GetUnitHPBar(context, unitId)
 		if isvalid(hp) then
 			hp.Enable = false
 		end
@@ -293,7 +159,7 @@ script ExpeditionReplayCuePresenterLogic extends Logic
 			end
 		end
 		context.deathHideTimerIds[unitId] = 0
-		if not Environment:IsPublishedPlay() then
+		if not Environment:IsPublishedPlay() and _ClientDisplaySettingsLogic:ShouldLogHotPath() then
 			log("DE-PRESENTATION DEATH_UNIT_REMOVED unit=" .. unitId)
 		end
 	end
@@ -304,8 +170,8 @@ script ExpeditionReplayCuePresenterLogic extends Logic
 		if context.replayComplete or context.deadUnits[cue.targetId] == true then
 			return
 		end
-		_ExpeditionReplayMotionPresenterLogic:UpdateUnitHP(context, cue.targetId, cue.remainingHp)
-		local target = _ExpeditionReplayMotionPresenterLogic:GetUnitEntity(context, cue.targetId)
+		_ExpeditionReplayUnitViewLogic:UpdateUnitHP(context, cue.targetId, cue.remainingHp)
+		local target = _ExpeditionReplayUnitViewLogic:GetUnitEntity(context, cue.targetId)
 		if isvalid(target) then
 			local p = target.UITransformComponent.anchoredPosition
 			context.damageText.Entity.UITransformComponent.anchoredPosition = Vector2(p.x,
@@ -330,14 +196,14 @@ script ExpeditionReplayCuePresenterLogic extends Logic
 	method void ApplyHitReaction(table context, string targetId, string sourceId)
 		-- Plays a local reaction while preserving attack and death state.
 		local replayGeneration = context.replayGeneration or 0
-		local target = _ExpeditionReplayMotionPresenterLogic:GetUnitEntity(context, targetId)
+		local target = _ExpeditionReplayUnitViewLogic:GetUnitEntity(context, targetId)
 		if not isvalid(target) then
 			return
 		end
 		_ExpeditionReplayMotionPresenterLogic:FaceUnitTowards(context, targetId, sourceId)
 		local previousState = context.unitMotionStates[targetId]
 		if previousState == "ATTACK" or previousState == "DEAD" then
-			if not Environment:IsPublishedPlay() then
+			if not Environment:IsPublishedPlay() and _ClientDisplaySettingsLogic:ShouldLogHotPath() then
 				log("DE-PRESENTATION HIT_REACTION target=" .. targetId .. " source=" .. sourceId
 					.. " stagger=false animation=preserved")
 			end
@@ -365,7 +231,7 @@ script ExpeditionReplayCuePresenterLogic extends Logic
 				end
 			end
 		end, self:Rule("HIT_RETURN_SECONDS"))
-		if not Environment:IsPublishedPlay() then
+		if not Environment:IsPublishedPlay() and _ClientDisplaySettingsLogic:ShouldLogHotPath() then
 			log("DE-PRESENTATION HIT_REACTION target=" .. targetId .. " source=" .. sourceId
 				.. " stagger=false knockback=0")
 		end
@@ -378,8 +244,8 @@ script ExpeditionReplayCuePresenterLogic extends Logic
 		_ExpeditionReplayMotionPresenterLogic:ClearUnitMotionTimer(context, cue.unitId)
 		self:ClearDeathHideTimer(context, cue.unitId)
 		context.unitMotionStates[cue.unitId] = "DEAD"
-		local target = _ExpeditionReplayMotionPresenterLogic:GetUnitEntity(context, cue.unitId)
-		local hp = _ExpeditionReplayMotionPresenterLogic:GetUnitHPBar(context, cue.unitId)
+		local target = _ExpeditionReplayUnitViewLogic:GetUnitEntity(context, cue.unitId)
+		local hp = _ExpeditionReplayUnitViewLogic:GetUnitHPBar(context, cue.unitId)
 		if isvalid(hp) then
 			hp.Enable = false
 		end
@@ -428,7 +294,7 @@ script ExpeditionReplayCuePresenterLogic extends Logic
 		context.damageText.Text = ""
 		context.skillText.Text = ""
 		for _, unitId in ipairs(_ExpeditionReplayMotionPresenterLogic:GetReplayUnitIds()) do
-			local unit = _ExpeditionReplayMotionPresenterLogic:GetUnitEntity(context, unitId)
+			local unit = _ExpeditionReplayUnitViewLogic:GetUnitEntity(context, unitId)
 			if isvalid(unit) and unit.Enable and context.deadUnits[unitId] ~= true then
 				_ExpeditionReplayMotionPresenterLogic:PlayIdleMotion(context, unitId)
 			end

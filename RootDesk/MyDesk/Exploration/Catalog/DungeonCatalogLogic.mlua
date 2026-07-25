@@ -104,12 +104,12 @@ script DungeonCatalogLogic extends Logic
 				restDistance = template.restDistance, startSlot = 0, encounterId = template.encounterId,
 				presentationOrder = nodeNumber, presentationKey = nodeId,
 				resourceSiteKind = template.resourceSiteKind, hiddenBossAnchor = false,
-				deterministicSalt = 100000 + nodeNumber }
+				deterministicSalt = _ExplorationRuleCatalogLogic:GetInteger("DUNGEON_RUNTIME_SALT_BASE") + nodeNumber }
 			adjacency[nodeId] = {}
 			table.insert(presentationNodes, { nodeId = nodeId, presentationOrder = nodeNumber, presentationKey = nodeId })
 		end
 		
-		local startRadius = 760
+		local startRadius = _ExplorationRuleCatalogLogic:GetInteger("DUNGEON_RUNTIME_START_RADIUS")
 		for nodeNumber = 1, 8 do
 			local nodeId = "N" .. string.format("%02d", nodeNumber)
 			local angle = -math.pi / 2 + (nodeNumber - 1) * math.pi / 4
@@ -127,25 +127,29 @@ script DungeonCatalogLogic extends Logic
 		for index, nodeId in ipairs(interiorIds) do
 			if index <= 32 then
 				local ringIndex = ((index - 1) % 16) + 1
-				local radius = index <= 16 and 600 or 450
+				local radius = index <= 16
+					and _ExplorationRuleCatalogLogic:GetInteger("DUNGEON_RUNTIME_RING_OUTER_RADIUS")
+					or _ExplorationRuleCatalogLogic:GetInteger("DUNGEON_RUNTIME_RING_MID_RADIUS")
 				local angle = -math.pi / 2 + (ringIndex - 1) * math.pi / 8
 				nodesById[nodeId].x = math.floor(math.cos(angle) * radius + 0.5)
 				nodesById[nodeId].y = math.floor(math.sin(angle) * radius + 0.5)
 			elseif index <= 48 then
 				local ringIndex = ((index - 33) % 8) + 1
-				local radius = index <= 40 and 300 or 190
+				local radius = index <= 40
+					and _ExplorationRuleCatalogLogic:GetInteger("DUNGEON_RUNTIME_RING_INNER_OUTER")
+					or _ExplorationRuleCatalogLogic:GetInteger("DUNGEON_RUNTIME_RING_INNER_INNER")
 				local angle = -math.pi / 2 + math.pi / 8 + (ringIndex - 1) * math.pi / 4
 				nodesById[nodeId].x = math.floor(math.cos(angle) * radius + 0.5)
 				nodesById[nodeId].y = math.floor(math.sin(angle) * radius + 0.5)
 			else
 				nodesById[nodeId].x = 0
-				nodesById[nodeId].y = -280
+				nodesById[nodeId].y = _ExplorationRuleCatalogLogic:GetInteger("DUNGEON_RUNTIME_BOSS_ANCHOR_Y")
 			end
 		end
 		nodesById["N20"].x = 0
-		nodesById["N20"].y = -100
+		nodesById["N20"].y = _ExplorationRuleCatalogLogic:GetInteger("DUNGEON_RUNTIME_PORT_EXIT_Y")
 		nodesById["N21"].x = 0
-		nodesById["N21"].y = 80
+		nodesById["N21"].y = _ExplorationRuleCatalogLogic:GetInteger("DUNGEON_RUNTIME_PORT_ENTRY_Y")
 	end
 
 	@ExecSpace("ServerOnly")
@@ -217,7 +221,11 @@ script DungeonCatalogLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method void ExpandRuntimeGraphVariants(table dungeonsById)
 		-- Grade sizing: lower=39 (13x3), intermediate=49, upper/highest=59 (ceil(39x1.5)).
-		local targets = { 39, 49, 59 }
+		local targets = {
+			_ExplorationRuleCatalogLogic:GetInteger("DUNGEON_GRAPH_NODE_COUNT_LOWER"),
+			_ExplorationRuleCatalogLogic:GetInteger("DUNGEON_GRAPH_NODE_COUNT_INTERMEDIATE"),
+			_ExplorationRuleCatalogLogic:GetInteger("DUNGEON_GRAPH_NODE_COUNT_UPPER")
+		}
 		for index, graph in ipairs(self.GraphOrder or {}) do
 			self:RebuildRuntimeGraph(graph, targets[math.min(index, #targets)])
 		end
@@ -235,7 +243,9 @@ script DungeonCatalogLogic extends Logic
 			self.EdgeOrder = largest.edgeOrder
 			self.PresentationEdges = largest.presentationEdges
 		end
-		log("DE-EXPLORATION GRAPH_EXPANDED lower=39 intermediate=49 upper=59")
+		log("DE-EXPLORATION GRAPH_EXPANDED lower=" .. tostring(targets[1])
+			.. " intermediate=" .. tostring(targets[2])
+			.. " upper=" .. tostring(targets[3]))
 	end
 
 	@ExecSpace("ServerOnly")

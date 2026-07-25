@@ -738,6 +738,15 @@ script AutoExplorationPolicyCatalogLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method table GetDirective(string directiveId)
+		-- Returns one directive row without deep copy for internal hot-path consumers.
+		if not self:EnsureLoaded() or directiveId == nil or directiveId == "" then
+			return nil
+		end
+		return self.Directives[directiveId]
+	end
+
+	@ExecSpace("ServerOnly")
 	method table GetDirectiveCatalog()
 		-- Returns directive catalog for the current caller.
 		if not self:EnsureLoaded() then

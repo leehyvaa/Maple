@@ -1,0 +1,96 @@
+@Logic
+script ExpeditionReplayUnitViewLogic extends Logic
+
+	property table Rules = nil
+
+	property table Units = nil
+
+	@ExecSpace("ClientOnly")
+	method void EnsureCache()
+		if self.Rules ~= nil and self.Units ~= nil then
+			return
+		end
+		self.Rules = _ExpeditionPresentationRuleCatalogLogic:GetRuleSnapshot()
+		self.Units = {}
+		for _, definition in ipairs(_ExpeditionPresentationRuleCatalogLogic:GetUnits()) do
+			self.Units[definition.unitId] = definition
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method number Rule(string ruleId)
+		self:EnsureCache()
+		return self.Rules[ruleId] or 0
+	end
+
+	@ExecSpace("ClientOnly")
+	method any GetDefinition(string unitId)
+		self:EnsureCache()
+		return self.Units[unitId or ""]
+	end
+
+	@ExecSpace("ClientOnly")
+	method any GetUnitEntity(table context, string unitId)
+		local definition = self:GetDefinition(unitId)
+		if definition == nil then
+			return nil
+		end
+		if definition.kind == "MONSTER" and context ~= nil and context.unitVisualMode ~= nil
+			and context.unitVisualMode[unitId] == "AVATAR"
+			and context.rivalAvatarEntities ~= nil then
+			return context.rivalAvatarEntities[definition.entitySlot]
+		end
+		if definition.kind == "MONSTER" and context ~= nil and context.spriteEntities ~= nil then
+			return context.spriteEntities[definition.entitySlot] or context.unitEntities[definition.entitySlot]
+		end
+		return context.unitEntities[definition.entitySlot]
+	end
+
+	@ExecSpace("ClientOnly")
+	method any GetUnitHPBar(table context, string unitId)
+		local definition = self:GetDefinition(unitId)
+		if definition == nil then
+			return nil
+		end
+		return context.hpBars[definition.hpSlot]
+	end
+
+	@ExecSpace("ClientOnly")
+	method any GetUnitHPFill(table context, string unitId)
+		local definition = self:GetDefinition(unitId)
+		if definition == nil then
+			return nil
+		end
+		return context.hpFills[definition.hpSlot]
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SetHPWidth(Entity fill, integer current, integer maximum)
+		if not isvalid(fill) or maximum <= 0 then
+			return
+		end
+		local ratio = math.max(0, math.min(1, current / maximum))
+		local size = fill.UITransformComponent.RectSize
+		local fullWidth = self:Rule("HP_FILL_WIDTH")
+		fill.UITransformComponent.RectSize = Vector2(fullWidth * ratio, size.y)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void UpdateUnitHP(table context, string unitId, integer current)
+		local definition = self:GetDefinition(unitId)
+		local fill = self:GetUnitHPFill(context, unitId)
+		if definition == nil or not isvalid(fill) then
+			return
+		end
+		local maximum = context.unitMaxHp[unitId] or definition.initialMaxHp
+		self:SetHPWidth(fill, current, maximum)
+		if not Environment:IsPublishedPlay() and _ClientDisplaySettingsLogic:ShouldLogHotPath() then
+			local ratio = maximum > 0 and math.max(0, math.min(1, current / maximum)) or 0
+			log("DE-PRESENTATION HP_FILL unit=" .. tostring(unitId)
+				.. " current=" .. tostring(current) .. " max=" .. tostring(maximum)
+				.. " ratio=" .. tostring(ratio)
+				.. " width=" .. tostring(self:Rule("HP_FILL_WIDTH") * ratio))
+		end
+	end
+
+end

@@ -195,6 +195,10 @@ script ExpeditionPresentationUILogic extends Logic
 
 	property number ReplaySpeed = 0
 
+	property any CachedReplayContext = nil
+
+	property boolean ReplayContextDirty = true
+
 	property number BattleGroundY = 0
 
 	property string ClickSoundRUID = ""
@@ -228,26 +232,6 @@ script ExpeditionPresentationUILogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method void ConfigurePortraitHead(Entity portrait)
-		-- Configures portrait head from the current validated project rules.
-		if not isvalid(portrait) or portrait.AvatarGUIRendererComponent == nil then
-			return
-		end
-		local renderer = portrait.AvatarGUIRendererComponent
-		renderer:SetAvatarPartColor(MapleAvatarItemCategory.Body, 1, 1, 1, 0)
-		renderer:SetAvatarPartColor(MapleAvatarItemCategory.Cape, 1, 1, 1, 0)
-		renderer:SetAvatarPartColor(MapleAvatarItemCategory.Coat, 1, 1, 1, 0)
-		renderer:SetAvatarPartColor(MapleAvatarItemCategory.Glove, 1, 1, 1, 0)
-		renderer:SetAvatarPartColor(MapleAvatarItemCategory.Longcoat, 1, 1, 1, 0)
-		renderer:SetAvatarPartColor(MapleAvatarItemCategory.OneHandedWeapon, 1, 1, 1, 0)
-		renderer:SetAvatarPartColor(MapleAvatarItemCategory.Pants, 1, 1, 1, 0)
-		renderer:SetAvatarPartColor(MapleAvatarItemCategory.Shield, 1, 1, 1, 0)
-		renderer:SetAvatarPartColor(MapleAvatarItemCategory.Shoes, 1, 1, 1, 0)
-		renderer:SetAvatarPartColor(MapleAvatarItemCategory.SubWeapon, 1, 1, 1, 0)
-		renderer:SetAvatarPartColor(MapleAvatarItemCategory.TwoHandedWeapon, 1, 1, 1, 0)
-	end
-
-	@ExecSpace("ClientOnly")
 	method void ConnectButton(ButtonComponent button, any callback)
 		-- Updates client presentation state for connect button.
 		if button == nil then
@@ -255,23 +239,6 @@ script ExpeditionPresentationUILogic extends Logic
 		end
 		local connection = button.Entity:ConnectEvent(ButtonClickEvent, callback)
 		table.insert(self.Handlers, { button = button, connection = connection })
-	end
-
-	@ExecSpace("ClientOnly")
-	method void PlayPortraitEmotions()
-		-- Updates client presentation state for play portrait emotions.
-		if isvalid(self.GuardianPortrait) then
-			self.GuardianPortrait.AvatarGUIRendererComponent:PlayEmotion(EmotionalType.Shine,
-				_ExpeditionPresentationRuleCatalogLogic:GetNumber("PORTRAIT_EMOTION_SECONDS"))
-		end
-		if isvalid(self.ScoutPortrait) then
-			self.ScoutPortrait.AvatarGUIRendererComponent:PlayEmotion(EmotionalType.Glitter,
-				_ExpeditionPresentationRuleCatalogLogic:GetNumber("PORTRAIT_EMOTION_SECONDS"))
-		end
-		if isvalid(self.MagePortrait) then
-			self.MagePortrait.AvatarGUIRendererComponent:PlayEmotion(EmotionalType.Hum,
-				_ExpeditionPresentationRuleCatalogLogic:GetNumber("PORTRAIT_EMOTION_SECONDS"))
-		end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -285,13 +252,7 @@ script ExpeditionPresentationUILogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method void PollBridgeResult()
-		-- Kept for compatibility; authoritative responses are event-driven.
-	end
-
-	@ExecSpace("ClientOnly")
 	method void ApplyResourceHud(any gold, any energy, any wallet)
-		-- Delegates ApplyResourceHud while this class preserves its public compatibility boundary.
 		_ExpeditionPresentationSupportLogic:SupportApplyResourceHud(self, gold, energy, wallet)
 	end
 
@@ -336,37 +297,7 @@ script ExpeditionPresentationUILogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method boolean IsFormationLockingAutoJob(table job)
-		-- Delegates reservation-state policy to the formation presenter.
-		return _ExpeditionFormationPresenterLogic:IsFormationLockingAutoJob(job)
-	end
-
-	@ExecSpace("ClientOnly")
-	method string FindFormationBusySquad(table snapshot, string characterId)
-		-- Delegates cross-squad occupancy lookup without exposing the facade downstream.
-		return _ExpeditionFormationPresenterLogic:FindFormationBusySquad(snapshot, self.FormationSquadId, characterId)
-	end
-
-	@ExecSpace("ClientOnly")
-	method boolean RenderFormationCharacterState(table snapshot, string characterId, string cardName, string displayName, string defaultDesc)
-		-- Delegates one formation-card projection to the leaf presenter.
-		return _ExpeditionFormationPresenterLogic:RenderFormationCharacterState(snapshot,
-			self.FormationSquadId,
-			characterId,
-			cardName,
-			displayName,
-			defaultDesc)
-	end
-
-	@ExecSpace("ClientOnly")
-	method void RenderFormationBusyState()
-		-- Delegates roster occupancy projection to the leaf presenter.
-		_ExpeditionFormationPresenterLogic:RenderFormationBusyState(self.SnapshotJson, self.FormationSquadId)
-	end
-
-	@ExecSpace("ClientOnly")
 	method void OnSquadBack()
-		-- Handles the squad back lifecycle or interaction event.
 		self:PlayClick()
 		self.FormationSquadId = ""
 		self.AvatarStage.Enable = false
@@ -472,12 +403,50 @@ script ExpeditionPresentationUILogic extends Logic
 		self.BattlePanel.Enable = false
 		self.AvatarStage.Enable = false
 		self.ReplayComplete = false
+		self:InvalidateReplayContext()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void InvalidateReplayContext()
+		-- Marks the cached replay binding context stale after entity or screen changes.
+		self.ReplayContextDirty = true
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RefreshReplayContextScalars(table context)
+		-- Refreshes mutable replay state without rebuilding static entity bindings.
+		context.unitPositions = self.UnitPositions or {}
+		context.deadUnits = self.DeadUnits or {}
+		context.attackCounts = self.AttackCounts or {}
+		context.unitMotionStates = self.UnitMotionStates or {}
+		context.unitMotionTimerIds = self.UnitMotionTimerIds or {}
+		context.unitTargetX = self.UnitTargetX or {}
+		context.unitMaxHp = self.UnitMaxHp or {}
+		context.monsterContentIds = self.MonsterContentIds or {}
+		context.monsterMoveSpeedMultipliers = self.MonsterMoveSpeedMultipliers or {}
+		context.unitVisualMode = self.UnitVisualMode or {}
+		context.projectileTimerIds = self.ProjectileTimerIds or {}
+		context.deathHideTimerIds = self.DeathHideTimerIds or {}
+		context.transientTimerId = self.TransientTimerId
+		context.effectTimerId = self.EffectTimerId
+		context.replayComplete = self.ReplayComplete
+		context.hideOpponentsForIntro = self.CombatIntroHideOpponents == true
+		context.presentationKind = self.CombatPresentationKind
+		context.replayOwner = self.ReplayOwner
+		context.replaySpeed = self.ReplaySpeed
+		context.snapshotJson = self.SnapshotJson
 	end
 
 	@ExecSpace("ClientOnly")
 	method table BuildReplayContext()
 		-- Delegates BuildReplayContext while this class preserves its public compatibility boundary.
-		return _ExpeditionPresentationSupportLogic:SupportBuildReplayContext(self)
+		if self.ReplayContextDirty or self.CachedReplayContext == nil then
+			self.CachedReplayContext = _ExpeditionPresentationSupportLogic:SupportBuildReplayContext(self)
+			self.ReplayContextDirty = false
+		else
+			self:RefreshReplayContextScalars(self.CachedReplayContext)
+		end
+		return self.CachedReplayContext
 	end
 
 	@ExecSpace("ClientOnly")
@@ -509,61 +478,19 @@ script ExpeditionPresentationUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void BeginCombatReplay(table replay)
-		-- Opens the battle view and delegates deterministic stage preparation.
-		self:ClearPostCombatTransitionTimer()
-		_MonsterNodeCombatFSMLogic:Stop()
-		self:StopMotionInterpolation()
-		if self.CombatIntroTimerId > 0 then
-			_TimerService:ClearTimer(self.CombatIntroTimerId)
-		end
-		self.CombatIntroTimerId = 0
-		self.CombatPresentationKind = string.upper(replay.presentationKind or "MONSTER")
-		self.CombatIntroHideOpponents = replay.ambushAgainstPlayer == true
-		self.AmbushSlash.Enable = false
-		self:SetScreen("NODE")
-		self:SetCombatPresentation(true)
-		self.RoutePanel.Enable = false
-		self.BattlePanel.Enable = true
-		self.AvatarStage.Enable = true
-		self.ReplayExitButton.Entity.Enable = self.ReplayOwner ~= "AUTO"
-		self.SpeedButton.Entity.Enable = self.ReplayOwner ~= "AUTO"
-		local context = self:BuildReplayContext()
-		_ExpeditionReplayCuePresenterLogic:PrepareReplay(context, replay)
-		self:SyncReplayContext(context)
-		local partyEntities = { self.GuardianAvatar, self.ScoutAvatar, self.MageAvatar }
-		local partyHpBars = { self.GuardianHP, self.ScoutHP, self.MageHP }
-		for index = 1, 3 do
-			partyEntities[index].Enable = false
-			partyHpBars[index].Enable = false
-		end
-		local usesMonsterFSM = self.CombatPresentationKind == "MONSTER"
-			and replay.ambushAgainstPlayer ~= true
-		if not usesMonsterFSM then
-			self:StartMotionInterpolation()
-		end
-		log("DE-PRESENTATION BATTLE_VIEW_VISIBLE mainWindow=" .. tostring(self.MainWindow.Enable)
-			.. " battlePanel=" .. tostring(self.BattlePanel.Enable)
-			.. " avatarStage=" .. tostring(self.AvatarStage.Enable)
-			.. " monsterFSM=" .. tostring(usesMonsterFSM))
+		self:InvalidateReplayContext()
+		_ExpeditionCombatSessionOrchestratorLogic:BeginCombatReplay(self, replay)
 	end
 
 	@ExecSpace("ClientOnly")
 	method void BeginMonsterNodeCombatFSM()
-		if self.CombatPresentationKind ~= "MONSTER" then
-			return
-		end
-		_MonsterNodeCombatFSMLogic:Start(self)
+		self:InvalidateReplayContext()
+		_ExpeditionCombatSessionOrchestratorLogic:BeginMonsterNodeCombatFSM(self)
 	end
 
 	@ExecSpace("ClientOnly")
 	method void BeginMonsterNodeReplayCombat()
-		-- Starts combat replay motion with the monster-node base-speed lock enabled.
-		if self.CombatPresentationKind ~= "MONSTER" then
-			return
-		end
-		_ExpeditionReplayMotionPresenterLogic:ResetMonsterSpeedContinuityLog()
-		self:StartMotionInterpolation()
-		log("DE-MONSTER-FSM REPLAY_MOTION_ACTIVE")
+		_ExpeditionCombatSessionOrchestratorLogic:BeginMonsterNodeReplayCombat(self)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -582,8 +509,7 @@ script ExpeditionPresentationUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void ConfigureMonsterSpawn(table cue)
-		-- Delegates monster visual binding to the cue presenter.
-		_ExpeditionReplayCuePresenterLogic:ConfigureMonsterSpawn(self:BuildReplayContext(), cue)
+		_ExpeditionReplaySpawnPresenterLogic:ConfigureMonsterSpawn(self:BuildReplayContext(), cue)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -606,88 +532,12 @@ script ExpeditionPresentationUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void BeginCombatIntro(table intro)
-		local partyIds = { "C01", "C02", "C03" }
-		local partyEntities = { self.GuardianAvatar, self.ScoutAvatar, self.MageAvatar }
-		local partyHpBars = { self.GuardianHP, self.ScoutHP, self.MageHP }
-		local context = self:BuildReplayContext()
-		for index, unitId in ipairs(partyIds) do
-			local targetX = self.UnitTargetX[unitId]
-			local entity = partyEntities[index]
-			if targetX ~= nil and isvalid(entity) then
-				entity.UITransformComponent.anchoredPosition = Vector2(-900 - (index - 1) * 145,
-					self.BattleGroundY)
-				entity.Enable = true
-				partyHpBars[index].Enable = true
-				self.UnitMotionStates[unitId] = "WALK"
-				_ExpeditionReplayMotionPresenterLogic:SetFacing(context, unitId, true)
-				_ExpeditionReplayMotionPresenterLogic:PlayAvatarAction(entity, "walk1", "walk1",
-					SpriteAnimClipPlayType.Loop,
-					_ExpeditionReplayMotionPresenterLogic:Rule("WALK_PLAY_RATE"))
-				self:PositionUnitHUD(unitId)
-			end
-		end
-		self.AmbushSlash.Enable = false
-		if intro.ambushAgainstPlayer == true then
-			local sprites = { self.SlimeEntity, self.Monster2Entity, self.Monster3Entity }
-			local avatars = { self.Rival1Avatar, self.Rival2Avatar, self.Rival3Avatar }
-			for index = 1, 3 do
-				sprites[index].Enable = false
-				avatars[index].Enable = false
-				local unitId = "M0" .. tostring(index)
-				local hp = self:GetUnitHPBar(unitId)
-				local nameText = self:GetMonsterNameText(unitId)
-				if isvalid(hp) then
-					hp.Enable = false
-				end
-				if nameText ~= nil then
-					nameText.Entity.Enable = false
-				end
-			end
-			self.CombatIntroTimerId = _TimerService:SetTimerOnce(function()
-				self.CombatIntroTimerId = 0
-				self.AmbushSlash.Enable = true
-				for index = 1, 3 do
-					local unitId = "M0" .. tostring(index)
-					local useAvatar = self.UnitVisualMode[unitId] == "AVATAR"
-					sprites[index].Enable = not useAvatar
-					avatars[index].Enable = useAvatar
-					local hp = self:GetUnitHPBar(unitId)
-					local nameText = self:GetMonsterNameText(unitId)
-					if isvalid(hp) then
-						hp.Enable = true
-					end
-					if nameText ~= nil then
-						nameText.Entity.Enable = true
-					end
-				end
-				self.DamageText.Text = "기습! 전원 최대 HP "
-					.. tostring(math.floor((intro.preBattleDamageBp or 0) / 100)) .. "% 피해"
-				_TimerService:SetTimerOnce(function()
-					self.AmbushSlash.Enable = false
-				end, 0.65)
-				log("DE-GDD10 AMBUSH_REVEAL preDamageBp=" .. tostring(intro.preBattleDamageBp or 0))
-			end, 0.72)
-		end
-		log("DE-GDD10 COMBAT_INTRO kind=" .. tostring(intro.presentationKind)
-			.. " ambushAgainstPlayer=" .. tostring(intro.ambushAgainstPlayer == true))
+		_ExpeditionCombatIntroPresenterLogic:BeginCombatIntro(self, intro)
 	end
 
 	@ExecSpace("ClientOnly")
 	method void EndCombatIntro()
-		local partyIds = { "C01", "C02", "C03" }
-		local partyEntities = { self.GuardianAvatar, self.ScoutAvatar, self.MageAvatar }
-		local context = self:BuildReplayContext()
-		for index, unitId in ipairs(partyIds) do
-			local targetX = self.UnitTargetX[unitId]
-			local entity = partyEntities[index]
-			if targetX ~= nil and isvalid(entity) then
-				entity.UITransformComponent.anchoredPosition = Vector2(targetX, self.BattleGroundY)
-				self:PositionUnitHUD(unitId)
-				_ExpeditionReplayMotionPresenterLogic:PlayIdleMotion(context, unitId)
-			end
-		end
-		self.CombatIntroHideOpponents = false
-		log("DE-PRESENTATION PARTY_ENTRY_COMPLETE")
+		_ExpeditionCombatIntroPresenterLogic:EndCombatIntro(self)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -698,32 +548,17 @@ script ExpeditionPresentationUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void StartMotionInterpolation()
-		-- Owns the facade timer while delegating each frame's motion calculation.
-		self:StopMotionInterpolation()
-		self.MotionLastTime = _UtilLogic.ElapsedSeconds
-		self.MotionTimerId = _TimerService:SetTimerRepeat(self.UpdateMotionInterpolation,
-			_ExpeditionPresentationRuleCatalogLogic:GetNumber("MOTION_TICK_SECONDS"), 0)
-		if self.MotionTimerId == 0 then
-			log_error("DE-PRESENTATION MOTION_TIMER_FAILED")
-		end
-		log("DE-PRESENTATION MOTION_INTERPOLATION source=ExpeditionPresentationRuleData")
+		_ExpeditionCombatSessionOrchestratorLogic:StartMotionInterpolation(self)
 	end
 
 	@ExecSpace("ClientOnly")
 	method void StopMotionInterpolation()
-		-- Cancels the facade-owned interpolation timer.
-		if self.MotionTimerId > 0 then
-			_TimerService:ClearTimer(self.MotionTimerId)
-		end
-		self.MotionTimerId = 0
-		self.MotionLastTime = 0
+		_ExpeditionCombatSessionOrchestratorLogic:StopMotionInterpolation(self)
 	end
 
 	@ExecSpace("ClientOnly")
 	method void UpdateMotionInterpolation()
-		-- Delegates one interpolation frame and retains the time baseline on the facade.
-		self.MotionLastTime = _ExpeditionReplayMotionPresenterLogic:UpdateMotionInterpolation(
-			self:BuildReplayContext(), self.MotionLastTime)
+		_ExpeditionCombatSessionOrchestratorLogic:UpdateMotionInterpolation(self)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -734,8 +569,7 @@ script ExpeditionPresentationUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method any GetUnitHPBar(string unitId)
-		-- Resolves a bound HP bar through the typed unit layout.
-		return _ExpeditionReplayMotionPresenterLogic:GetUnitHPBar(self:BuildReplayContext(), unitId)
+		return _ExpeditionReplayUnitViewLogic:GetUnitHPBar(self:BuildReplayContext(), unitId)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -842,45 +676,12 @@ script ExpeditionPresentationUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void ClearPostCombatTransitionTimer()
-		-- Cancels a pending automatic handoff when the replay changes or exits early.
-		if self.PostCombatTransitionTimerId > 0 then
-			_TimerService:ClearTimer(self.PostCombatTransitionTimerId)
-		end
-		self.PostCombatTransitionTimerId = 0
+		_ExpeditionCombatSessionOrchestratorLogic:ClearPostCombatTransitionTimer(self)
 	end
 
 	@ExecSpace("ClientOnly")
 	method void SchedulePostCombatTransition()
-		-- Leaves the completed battlefield visible briefly, then follows the existing settlement route.
-		self:ClearPostCombatTransitionTimer()
-		local completedOwner = self.ReplayOwner
-		self.PostCombatTransitionTimerId = _TimerService:SetTimerOnce(function()
-			self.PostCombatTransitionTimerId = 0
-			if not self.ReplayComplete or self.ReplayOwner ~= completedOwner then
-				return
-			end
-			if completedOwner == "AUTO" then
-				self.BattlePanel.Enable = false
-				self.AvatarStage.Enable = false
-				self.MainWindow.Enable = false
-				self.NodeScreen.Enable = false
-				log("DE-PRESENTATION AUTO_BATTLE_VIEW_RELEASED")
-			end
-			log("DE-PRESENTATION POST_COMBAT_AUTO_TRANSITION owner=" .. completedOwner
-				.. " delay=" .. tostring(self.PostCombatTransitionSeconds))
-			if completedOwner == "MANUAL" then
-				_UIScreenCoordinatorLogic:Route("RESUME_MANUAL", "")
-				return
-			end
-			if completedOwner == "AUTO" then
-				_UIScreenCoordinatorLogic:Route("RESUME_AUTO_REPLAY", "")
-				return
-			end
-			self:OnNodeExit()
-		end, self.PostCombatTransitionSeconds)
-		if self.PostCombatTransitionTimerId == 0 then
-			log_error("DE-PRESENTATION POST_COMBAT_TIMER_FAILED")
-		end
+		_ExpeditionCombatSessionOrchestratorLogic:SchedulePostCombatTransition(self)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -911,13 +712,7 @@ script ExpeditionPresentationUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void CompleteCombatReplay(string winner, integer tick)
-		-- Stops facade interpolation and delegates terminal replay presentation.
-		_MonsterNodeCombatFSMLogic:Stop()
-		self:StopMotionInterpolation()
-		local context = self:BuildReplayContext()
-		_ExpeditionReplayCuePresenterLogic:CompleteCombatReplay(context, winner, tick)
-		self:SyncReplayContext(context)
-		self:SchedulePostCombatTransition()
+		_ExpeditionCombatSessionOrchestratorLogic:CompleteCombatReplay(self, winner, tick)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -937,20 +732,17 @@ script ExpeditionPresentationUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method any GetUnitEntity(string unitId)
-		-- Resolves a bound replay entity through typed unit layout data.
-		return _ExpeditionReplayMotionPresenterLogic:GetUnitEntity(self:BuildReplayContext(), unitId)
+		return _ExpeditionReplayUnitViewLogic:GetUnitEntity(self:BuildReplayContext(), unitId)
 	end
 
 	@ExecSpace("ClientOnly")
 	method void UpdateUnitHP(string unitId, integer current)
-		-- Delegates HP fill projection to the motion presenter.
-		_ExpeditionReplayMotionPresenterLogic:UpdateUnitHP(self:BuildReplayContext(), unitId, current)
+		_ExpeditionReplayUnitViewLogic:UpdateUnitHP(self:BuildReplayContext(), unitId, current)
 	end
 
 	@ExecSpace("ClientOnly")
 	method void SetHPWidth(Entity fill, integer current, integer maximum)
-		-- Delegates Sliced HP fill resizing to the motion presenter.
-		_ExpeditionReplayMotionPresenterLogic:SetHPWidth(fill, current, maximum)
+		_ExpeditionReplayUnitViewLogic:SetHPWidth(fill, current, maximum)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -1001,6 +793,44 @@ script ExpeditionPresentationUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	@EventSender("LocalPlayer")
+	handler OnNavigationPresentationEvent(UIPresentationEvent event)
+		-- Applies expedition-specific navigation payloads without calling the coordinator.
+		if event.Topic ~= "NAVIGATION" then
+			return
+		end
+		if event.Action == "OPEN_SQUAD_FORMATION" then
+			self:OpenSquadFormation(event.PayloadJson)
+			return
+		end
+		if event.Action == "SHOW_BASE" then
+			self:SetScreen(event.PayloadJson)
+			return
+		end
+		if event.Action == "START_AUTO_BATTLE_REPLAY" then
+			self.ReplayOwner = "AUTO"
+			return
+		end
+		if event.Action == "START_MANUAL_REPLAY" then
+			self.ReplayOwner = "MANUAL"
+			return
+		end
+		if event.Action == "SHOW_MANUAL_SETTLEMENT" then
+			local decodeOk, payload = pcall(function()
+				return _HttpService:JSONDecode(event.PayloadJson or "")
+			end)
+			if not decodeOk or type(payload) ~= "table" then
+				log_error("DE-PRESENTATION MANUAL_SETTLEMENT_PAYLOAD_INVALID")
+				return
+			end
+			_ExpeditionPresentationSupportLogic:SupportApplyManualSettlement(self,
+				payload.runId,
+				payload.version,
+				payload.report)
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	@EventSender("LocalPlayer")
 	handler OnReplayPresentationEvent(UIPresentationEvent event)
 		-- Routes the two presentation topics through one LocalPlayer subscription.
 		if event.Topic == "REQUEST_RESULT" then
@@ -1024,6 +854,10 @@ script ExpeditionPresentationUILogic extends Logic
 		end
 		if event.Action == "MONSTER_FSM_START" then
 			self:BeginMonsterNodeCombatFSM()
+			return
+		end
+		if event.Action == "MONSTER_FSM_ENGAGE" then
+			_CombatReplayDirectorLogic:BeginMonsterCombatFromDetection()
 			return
 		end
 		if event.Action == "MONSTER_FSM_COMBAT" then

@@ -3,6 +3,8 @@ script ClientDisplaySettingsLogic extends Logic
 
 	property string StatLabelMode = "KO"
 
+	property boolean VerboseHotPathLogs = false
+
 	@ExecSpace("ClientOnly")
 	method void OnBeginPlay()
 		-- Confirms client display settings are available for UI label formatting.
@@ -13,6 +15,15 @@ script ClientDisplaySettingsLogic extends Logic
 	method boolean UsesEnglishStatLabels()
 		-- Returns whether English abbreviations should be shown for stats.
 		return self.StatLabelMode == "EN"
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean ShouldLogHotPath()
+		-- Gates per-tick presentation and replay diagnostic logs behind operator policy.
+		if self.VerboseHotPathLogs == true then
+			return true
+		end
+		return _ExpeditionPresentationRuleCatalogLogic:GetNumber("VERBOSE_HOT_PATH_LOGS") > 0
 	end
 
 	@ExecSpace("ClientOnly")

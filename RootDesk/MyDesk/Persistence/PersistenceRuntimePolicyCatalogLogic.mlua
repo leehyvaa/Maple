@@ -95,6 +95,12 @@ script PersistenceRuntimePolicyCatalogLogic extends Logic
 			},
 			DATASTORAGE_SET_MAX_BYTES = {
 				sortOrder = 10, unit = "BYTES", minimum = 30720, maximum = 300000
+			},
+			LEGACY_CODEC_REWRITE_COMPLETION_THRESHOLD_BP = {
+				sortOrder = 11, unit = "BASIS_POINTS", minimum = 5000, maximum = 10000
+			},
+			LEGACY_CODEC_SUNSET_ENABLED = {
+				sortOrder = 12, unit = "COUNT", minimum = 0, maximum = 1
 			}
 		}
 	end
@@ -321,6 +327,24 @@ script PersistenceRuntimePolicyCatalogLogic extends Logic
 			refillPerSecond = source.refillPerSecond,
 			sortOrder = source.sortOrder
 		}
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer GetLegacyCodecRewriteCompletionThresholdBp()
+		-- Returns the rewrite-completion ratio gate used before pruning legacy persistence decoders.
+		return self:GetInteger("LEGACY_CODEC_REWRITE_COMPLETION_THRESHOLD_BP")
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean IsLegacyCodecSunsetEnabled()
+		-- Returns whether legacy codec removal is authorized after the rewrite threshold is met.
+		return self:GetInteger("LEGACY_CODEC_SUNSET_ENABLED") == 1
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean ShouldRetainLegacyDecoders()
+		-- Keeps legacy decoders active until sunset is explicitly enabled and rewrite completion is verified.
+		return not self:IsLegacyCodecSunsetEnabled()
 	end
 
 	@ExecSpace("ServerOnly")

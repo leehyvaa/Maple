@@ -1,0 +1,439 @@
+@Logic
+script ManualExplorationRequestPollSupportLogic extends Logic
+
+	@ExecSpace("ClientOnly")
+	method void OnBeginPlay()
+		log("DE-ARCH MANUAL_EXPLORATION_REQUEST_POLL_SUPPORT_READY")
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SupportOpenAutoReplay(any s, string payloadJson)
+		-- Opens the completed automatic run on the manual map with every control disabled.
+		local payload = _HttpService:JSONDecode(payloadJson)
+		local job = payload ~= nil and payload.job or nil
+		local replay = job ~= nil and job.result ~= nil and job.result.replay or nil
+		if replay == nil or replay.graph == nil then
+			log_error("DE-AUTO REPLAY_MAP_MISSING")
+			_UIScreenStateLogic:Navigate("OPEN_DUNGEON_EXPEDITION", "")
+			return
+		end
+		s:ClearPresentationTimers()
+		s:ClearPollTimer()
+		s.AutoReplayActive = true
+		s.AutoReplayWaitingForBattle = false
+		s.AutoReplayJob = job
+		s.AutoReplayTrace = replay.decisionTrace or {}
+		s.AutoReplayBattles = replay.battleReplays or {}
+		s.AutoReplayIndex = 0
+		s.SelectedDungeonId = replay.dungeonId or job.dungeonId or s.SelectedDungeonId
+		s.SelectedDungeonName = replay.dungeonName or job.dungeonName or s.SelectedDungeonName
+		s.SelectedSquadId = job.snapshot ~= nil and (job.snapshot.squadId or s.SelectedSquadId)
+			or s.SelectedSquadId
+		s:EnsureAutoReplayNodeLayout(replay.graph)
+		local startNodeId = "N01"
+		for _, node in ipairs(replay.graph.presentationNodes or {}) do
+			if node.nodeId ~= nil and node.nodeId ~= "" then
+				startNodeId = node.nodeId
+				break
+			end
+		end
+		local partyId = replay.playerPartyId or "P01"
+		s.Run = { runId = "auto:" .. tostring(job.jobId or "replay"), dungeonId = s.SelectedDungeonId,
+			dungeonName = s.SelectedDungeonName }
+		local parties = {}
+		for rivalId, rival in pairs(replay.parties or {}) do
+			if rivalId ~= partyId and type(rival) == "table" then
+				parties[rivalId] = rival
+			end
+		end
+		s.Manual = { graph = replay.graph, nodeStates = replay.nodeStates or {},
+			environment = replay.environment or { collapseTurn = 0, portOpenTurn = 0, closedEdges = {},
+				portsUsed = {}, weeklyMutation = {} }, playerPartyId = partyId, turn = 0,
+			parties = parties }
+		s.Manual.parties[partyId] = { partyId = partyId, state = "ACTIVE", nodeId = startNodeId,
+			visited = { [startNodeId] = true }, discoveredNodeTypes = {}, hpPercent = 100,
+			supply = 0, maxSupply = 0, mobility = 0, actionGauge = 0, knowledge = 0,
+			exhaustionCount = 0 }
+		s.SessionActive = true
+		s.ScreenRoot.Enable = true
+		s.CloseButton.Entity.Enable = false
+		if isvalid(s.ActivityRoot) then
+			s.ActivityRoot.Enable = false
+		end
+		if isvalid(s.EventRoot) then
+			s.EventRoot.Enable = false
+		end
+		if isvalid(s.EncounterRoot) then
+			s.EncounterRoot.Enable = false
+		end
+		s:Render()
+		s:SetRunInteractionEnabled(false)
+		s.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.auto.063")
+			.. _PresentationCopyCatalogLogic:Text("ui.auto.069")
+		s:StartAutoReplayTimer()
+		log("DE-AUTO REPLAY_MAP_OPEN job=" .. tostring(job.jobId) .. " trace=" .. tostring(#s.AutoReplayTrace)
+			.. " presentation=" .. tostring(#(replay.graph.presentationNodes or {})))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SupportOnBeginPlay(any s)
+		-- Initializes manual exploration bindings and applies the centralized event effect profile.
+		s.RequestTimeoutSeconds = _ManualExplorationPresentationCatalogLogic:GetNumber("REQUEST_TIMEOUT_SECONDS")
+		s.MaxStartAttempts = _ManualExplorationPresentationCatalogLogic:GetInteger("MAX_START_ATTEMPTS")
+		s.MiniGameValue = 0 - _ManualExplorationPresentationCatalogLogic:GetNumber("NEEDLE_BOUND_X")
+		s.SelectedDungeonName = _PresentationCopyCatalogLogic:Text("ui.manual.151")
+		if not isvalid(s.ScreenRoot) then
+			log_error("DE-MANUAL UI_BINDING_MISSING ScreenRoot")
+			return
+		end
+		s.Handlers = {}
+		s.MoveTargets = {}
+		s.ScreenRoot.Enable = false
+		if isvalid(s.ActivityRoot) then
+			s.ActivityRoot.Enable = false
+		end
+		if isvalid(s.EventRoot) then
+			s.EventRoot.Enable = false
+		end
+		if not _PresentationEffectPlayerLogic:ApplyStaticEffect(s.EventEffectEntity, "MANUAL.EVENT") then
+			log_error("DE-MANUAL EVENT_EFFECT_BIND_FAILED")
+		end
+		if isvalid(s.EncounterRoot) then
+			s.EncounterRoot.Enable = false
+		end
+		if isvalid(s.MiniGamePopup) then
+			s.MiniGamePopup.Enable = false
+		end
+		s.Handlers.open = s.OpenButton.Entity:ConnectEvent(ButtonClickEvent, function()
+			-- Opens the screen from its launcher button.
+			s:Open("")
+		end)
+		s.Handlers.close = s.CloseButton.Entity:ConnectEvent(ButtonClickEvent, s.Close)
+		s.Handlers.nodes = {}
+		s.Handlers.escape = s.EscapeButton.Entity:ConnectEvent(ButtonClickEvent,
+			function() s:SendCommand("EMERGENCY_ESCAPE",
+			"") end)
+		s.Handlers.action1 = s.Action1Button.Entity:ConnectEvent(ButtonClickEvent, s.ContextAction1)
+		s.Handlers.action2 = s.Action2Button.Entity:ConnectEvent(ButtonClickEvent, s.ContextAction2)
+		s.Handlers.miniAction = s.MiniGameActionButton.Entity:ConnectEvent(ButtonClickEvent, s.OnMiniGameAction)
+		s.Handlers.eventContinue = s.EventContinueButton.Entity:ConnectEvent(ButtonClickEvent,
+			s.CompleteEventPresentation)
+		s.Handlers.encounterAttack = s.EncounterAttackButton.Entity:ConnectEvent(ButtonClickEvent,
+			function()
+				-- Invokes ChooseSquadEncounter with the value captured for this button.
+				s:ChooseSquadEncounter("ATTACK")
+			end)
+		s.Handlers.encounterCooperate = s.EncounterCooperateButton.Entity:ConnectEvent(ButtonClickEvent,
+			function()
+				-- Invokes ChooseSquadEncounter with the value captured for this button.
+				s:ChooseSquadEncounter("COOPERATE")
+			end)
+		s.Handlers.encounterRetreat = s.EncounterRetreatButton.Entity:ConnectEvent(ButtonClickEvent,
+			function()
+				-- Invokes ChooseSquadEncounter with the value captured for this button.
+				s:ChooseSquadEncounter("RETREAT")
+			end)
+		s.Handlers.spikeDown = s.SpikeDragSurface:ConnectEvent(UITouchDownEvent, s.OnSpikeTouchDown)
+		s.Handlers.spikeDrag = s.SpikeDragSurface:ConnectEvent(UITouchDragEvent, s.OnSpikeDrag)
+		s.Handlers.spikeUp = s.SpikeDragSurface:ConnectEvent(UITouchUpEvent, s.OnSpikeTouchUp)
+		s.Handlers.arrowDown = s.ArrowDragSurface:ConnectEvent(UITouchDownEvent, s.OnArrowTouchDown)
+		s.Handlers.arrowDrag = s.ArrowDragSurface:ConnectEvent(UITouchDragEvent, s.OnArrowDrag)
+		s.Handlers.arrowUp = s.ArrowDragSurface:ConnectEvent(UITouchUpEvent, s.OnArrowTouchUp)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SupportAdvanceAutoReplay(any s)
+		-- Replays the owning squad only; rival choices remain visible as narrated encounter events.
+		if not s.AutoReplayActive or s.AutoReplayWaitingForBattle then
+			return
+		end
+		s.AutoReplayIndex += 1
+		local row = s.AutoReplayTrace[s.AutoReplayIndex]
+		if row == nil then
+			s:FinishAutoReplay()
+			return
+		end
+		local party = s:GetPlayerParty()
+		if party == nil then
+			s:FinishAutoReplay()
+			return
+		end
+		s.Manual.turn = row.turn or s.Manual.turn
+		if row.partyId == party.partyId and row.command == "MOVE_PARTY" and row.argument ~= nil and row.argument ~= "" then
+			local fromNodeId = party.nodeId
+			party.nodeId = row.argument
+			party.visited[row.argument] = true
+			party.discoveredNodeTypes[row.argument] = s:GetCanonicalNodeType(row.argument)
+			s:Render()
+			s:AnimatePartyMarker(fromNodeId, row.argument)
+		end
+		s:SetRunInteractionEnabled(false)
+		s.StatusText.Text = s:AutoReplayLabel(row)
+		if row.partyId == party.partyId and row.command == "AUTO_MONSTER_BATTLE" then
+			local battle = s:FindAutoBattle(row)
+			if battle ~= nil and battle.replay ~= nil and battle.replay.cues ~= nil then
+				s.AutoReplayWaitingForBattle = true
+				s:StopAutoReplayTimer()
+				-- The combat replay owns the screen until its terminal cue. Leaving the
+				-- observer map visible here covers the battle stage and looks frozen.
+				s.ScreenRoot.Enable = false
+				log("DE-AUTO REPLAY_MAP_SUSPENDED battleCues=" .. tostring(#battle.replay.cues))
+				_UIScreenStateLogic:Navigate("START_AUTO_BATTLE_REPLAY", _HttpService:JSONEncode({ replay = battle.replay }))
+				return
+			end
+		end
+		log("DE-AUTO REPLAY_STEP index=" .. tostring(s.AutoReplayIndex)
+			.. " command=" .. tostring(row.command) .. " turn=" .. tostring(row.turn))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SupportAnimateRivalMarkers(any s, table origins)
+		-- Updates client presentation state for animate rival markers.
+		if origins == nil or s.Manual == nil then
+			return
+		end
+		if s.RivalAnimationTimerId > 0 then
+			_TimerService:ClearTimer(s.RivalAnimationTimerId)
+		end
+		local moves = {}
+		for partyId, fromNodeId in pairs(origins) do
+			local rival = s.Manual.parties[partyId]
+			local marker = s:GetRivalMarker(partyId)
+			if rival ~= nil and rival.state == "ACTIVE" and fromNodeId ~= rival.nodeId and isvalid(marker) then
+				table.insert(moves, { marker = marker, partyId = partyId,
+					from = s:GetRivalMarkerPosition(partyId, fromNodeId), to = s:GetRivalMarkerPosition(partyId, rival.nodeId) })
+				marker.UITransformComponent.anchoredPosition = s:GetRivalMarkerPosition(partyId, fromNodeId)
+			end
+		end
+		if #moves == 0 then
+			return
+		end
+		s.RivalAnimationMoves = moves
+		s.RivalAnimationElapsed = 0
+		local tickSeconds = _ManualExplorationPresentationCatalogLogic:GetNumber("RIVAL_MOVE_TICK_SECONDS")
+		local durationSeconds = _ManualExplorationPresentationCatalogLogic:GetNumber("RIVAL_MOVE_DURATION_SECONDS")
+		s.RivalAnimationTimerId = _TimerService:SetTimerRepeat(function()
+			s.RivalAnimationElapsed += tickSeconds
+			local progress = math.min(1, s.RivalAnimationElapsed / durationSeconds)
+			for _, move in ipairs(s.RivalAnimationMoves or {}) do
+				if isvalid(move.marker) then
+					move.marker.UITransformComponent.anchoredPosition = move.from + (move.to - move.from) * progress
+				end
+			end
+			if progress >= 1 then
+				_TimerService:ClearTimer(s.RivalAnimationTimerId)
+				s.RivalAnimationTimerId = 0
+				log("DE-MANUAL RIVALS_MOVED count=" .. tostring(#moves))
+			end
+		end, tickSeconds, 0)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SupportOnEndPlay(any s)
+		-- Clears the automatic observer timer as well as ordinary manual presentation timers.
+		s:ClearPresentationTimers()
+		s:ClearPollTimer()
+		s:StopAutoReplayTimer()
+		s.SessionActive = false
+		s.StartRequestPending = false
+		s.AwaitingLoadKind = ""
+		s.PendingRequestId = ""
+		s.RequestDeadline = 0
+		s.StartAttemptCount = 0
+		s.ConflictReloadPending = false
+		if s.Handlers == nil then
+			return
+		end
+		s.OpenButton.Entity:DisconnectEvent(ButtonClickEvent, s.Handlers.open)
+		s.CloseButton.Entity:DisconnectEvent(ButtonClickEvent, s.Handlers.close)
+		for nodeId, nodeHandler in pairs(s.Handlers.nodes or {}) do
+			local node = s:GetNodeEntity(nodeId)
+			if isvalid(node) then
+				node:DisconnectEvent(ButtonClickEvent, nodeHandler)
+			end
+		end
+		s.EscapeButton.Entity:DisconnectEvent(ButtonClickEvent, s.Handlers.escape)
+		s.Action1Button.Entity:DisconnectEvent(ButtonClickEvent, s.Handlers.action1)
+		s.Action2Button.Entity:DisconnectEvent(ButtonClickEvent, s.Handlers.action2)
+		s.MiniGameActionButton.Entity:DisconnectEvent(ButtonClickEvent, s.Handlers.miniAction)
+		s.EventContinueButton.Entity:DisconnectEvent(ButtonClickEvent, s.Handlers.eventContinue)
+		s.EncounterAttackButton.Entity:DisconnectEvent(ButtonClickEvent, s.Handlers.encounterAttack)
+		s.EncounterCooperateButton.Entity:DisconnectEvent(ButtonClickEvent, s.Handlers.encounterCooperate)
+		s.EncounterRetreatButton.Entity:DisconnectEvent(ButtonClickEvent, s.Handlers.encounterRetreat)
+		s.SpikeDragSurface:DisconnectEvent(UITouchDownEvent, s.Handlers.spikeDown)
+		s.SpikeDragSurface:DisconnectEvent(UITouchDragEvent, s.Handlers.spikeDrag)
+		s.SpikeDragSurface:DisconnectEvent(UITouchUpEvent, s.Handlers.spikeUp)
+		s.ArrowDragSurface:DisconnectEvent(UITouchDownEvent, s.Handlers.arrowDown)
+		s.ArrowDragSurface:DisconnectEvent(UITouchDragEvent, s.Handlers.arrowDrag)
+		s.ArrowDragSurface:DisconnectEvent(UITouchUpEvent, s.Handlers.arrowUp)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SupportPoll(any s)
+		-- Updates client presentation state for poll.
+		if not s.SessionActive then
+			return
+		end
+		local bridge = s:GetBridge()
+		if bridge == nil then
+			return
+		end
+		local now = _UtilLogic.ElapsedSeconds
+		if s.RequestDeadline <= 0 or now < s.RequestDeadline then
+			return
+		end
+		local plan = _ManualExplorationRequestViewPolicyLogic:RecoverTimeout({ now = now,
+			requestTimeoutSeconds = s.RequestTimeoutSeconds, startRequestPending = s.StartRequestPending,
+			pendingCommand = s.PendingCommand, pendingMoveFrom = s.PendingMoveFrom, pendingMoveTo = s.PendingMoveTo,
+			pendingCommandResult = s.PendingCommandResult, awaitingLoadKind = s.AwaitingLoadKind,
+			pendingRequestId = s.PendingRequestId, conflictReloadPending = s.ConflictReloadPending,
+			requestDeadline = s.RequestDeadline })
+		local state = plan.state
+		s.StartRequestPending = state.startRequestPending
+		s.PendingCommand = state.pendingCommand
+		s.PendingMoveFrom = state.pendingMoveFrom
+		s.PendingMoveTo = state.pendingMoveTo
+		s.PendingCommandResult = state.pendingCommandResult
+		s.AwaitingLoadKind = state.awaitingLoadKind
+		s.PendingRequestId = state.pendingRequestId
+		s.ConflictReloadPending = state.conflictReloadPending
+		s.RequestDeadline = state.requestDeadline
+		s.StatusText.Text = plan.status
+		s:SetRunInteractionEnabled(false)
+		if plan.request ~= nil then
+			s.PendingRequestId = plan.request.prefix .. _UtilLogic:NewGuid()
+			bridge:RequestLoadCached(s.PendingRequestId, true)
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method string SupportAutoReplayLabel(any s, table row)
+		-- Converts deterministic commands into concise observation captions.
+		local command = row.command or ""
+		if command == "MOVE_PARTY" then
+			return _PresentationCopyCatalogLogic:Text("ui.auto.016") .. ": " .. tostring(row.argument or "")
+		end
+		if command == "AUTO_MINIGAME" then
+			return _PresentationCopyCatalogLogic:Text("ui.auto.012") .. ": " .. tostring(row.argument or "")
+		end
+		if command == "AUTO_MONSTER_BATTLE" then
+			return _PresentationCopyCatalogLogic:Text("ui.auto.013") .. ": " .. tostring(row.argument or "")
+		end
+		if command == "AUTO_ENCOUNTER" then
+			return _PresentationCopyCatalogLogic:Text("ui.auto.014") .. ": " .. tostring(row.argument or "")
+		end
+		if command == "AUTO_EVENT" or command == "EVENT_CHOICE" then
+			return _PresentationCopyCatalogLogic:Text("ui.auto.017") .. ": " .. tostring(row.argument or "")
+		end
+		if command == "OPEN_REST_PORTS" then
+			return _PresentationCopyCatalogLogic:Text("ui.auto.018")
+		end
+		if command == "EMERGENCY_ESCAPE" then
+			return _PresentationCopyCatalogLogic:Text("ui.auto.019")
+		end
+		if command == "USE_CENTRAL_GATE" then
+			return _PresentationCopyCatalogLogic:Text("ui.auto.020")
+		end
+		return command ~= "" and (_PresentationCopyCatalogLogic:Text("ui.auto.021") .. ": " .. command)
+			or _PresentationCopyCatalogLogic:Text("ui.auto.008")
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SupportClose(any s)
+		-- Closes the owning client UI surface.
+		s:ClearPresentationTimers()
+		s:ClearPollTimer()
+		s.SessionActive = false
+		s.StartRequestPending = false
+		s.AwaitingLoadKind = ""
+		s.PendingRequestId = ""
+		s.RequestDeadline = 0
+		s.StartAttemptCount = 0
+		s.ConflictReloadPending = false
+		s.ScreenRoot.Enable = false
+		if isvalid(s.ActivityRoot) then
+			s.ActivityRoot.Enable = false
+		end
+		if isvalid(s.EventRoot) then
+			s.EventRoot.Enable = false
+		end
+		if isvalid(s.EncounterRoot) then
+			s.EncounterRoot.Enable = false
+		end
+		local bridge = s:GetBridge()
+		if bridge ~= nil then
+			bridge:RequestLoadCached("manual-close-" .. _UtilLogic:NewGuid(), false)
+		end
+		_UIScreenStateLogic:Navigate("OPEN_DUNGEON_EXPEDITION", "")
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SupportSendCommand(any s, string command, string argument)
+		-- Updates client presentation state for send command.
+		if s.Run == nil or s.Manual == nil then
+			s.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.manual.099")
+			return
+		end
+		if s.PendingCommand ~= "" or s.StartRequestPending or s.AwaitingLoadKind ~= "" then
+			s.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.manual.148")
+			return
+		end
+		local bridge = s:GetBridge()
+		if bridge == nil then
+			s.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.manual.149")
+			return
+		end
+		s.PendingCommand = command
+		s:SetRunInteractionEnabled(false)
+		s.RequestDeadline = _UtilLogic.ElapsedSeconds + s.RequestTimeoutSeconds
+		local requestId = "manual-ui-" .. _UtilLogic:NewGuid()
+		s.PendingRequestId = requestId
+		bridge:RequestManualCommand(s.Run.runId, command, argument, s.Run.version, requestId)
+		s.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.manual.150")
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SupportEnsureNodeHandlers(any s)
+		-- Ensures the node handlers contract is loaded and valid before use.
+		if s.Handlers == nil then
+			return
+		end
+		s.Handlers.nodes = s.Handlers.nodes or {}
+		for _, presentation in ipairs(s:GetPresentationNodes()) do
+			local nodeId = presentation.nodeId
+			if nodeId ~= nil and nodeId ~= "" and s.Handlers.nodes[nodeId] == nil then
+				local capturedNodeId = nodeId
+				local node = s:GetNodeEntity(nodeId)
+				if isvalid(node) then
+					s.Handlers.nodes[nodeId] = node:ConnectEvent(ButtonClickEvent,
+						function()
+							-- Invokes MoveToNode with the value captured for this button.
+							s:MoveToNode(capturedNodeId)
+						end)
+				end
+			end
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SupportClearPresentationTimers(any s)
+		-- Stops presentation timers and releases its owned runtime state.
+		if s.MarkerTimerId > 0 then
+			_TimerService:ClearTimer(s.MarkerTimerId)
+		end
+		if s.RivalAnimationTimerId > 0 then
+			_TimerService:ClearTimer(s.RivalAnimationTimerId)
+		end
+		if s.ActivityTimerId > 0 then
+			_TimerService:ClearTimer(s.ActivityTimerId)
+		end
+		if s.MiniGameTimerId > 0 then
+			_TimerService:ClearTimer(s.MiniGameTimerId)
+		end
+		s.MarkerTimerId = 0
+		s.RivalAnimationTimerId = 0
+		s.ActivityTimerId = 0
+		s.MiniGameTimerId = 0
+	end
+
+end
