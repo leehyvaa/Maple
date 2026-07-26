@@ -27,6 +27,12 @@ script CombatReplayDirectorLogic extends Logic
 		local normalSpeed = _ExpeditionPresentationRuleCatalogLogic:GetNumber("REPLAY_SPEED_NORMAL")
 		local stepSeconds = replay ~= nil and (replay.stepSeconds or legacyStepSeconds) or 0
 		local cueLimit = replay ~= nil and replay.cues ~= nil and (replay.cueLimit or #replay.cues) or 0
+		local droppedCues = replay ~= nil and (replay.droppedCues or 0) or 0
+		if replay ~= nil and (droppedCues > 0 or replay.budgetOk == false) then
+			log_error("DE-PRESENTATION REPLAY_DROPPED_CUES_REJECTED dropped="
+				.. tostring(droppedCues) .. " cues=" .. tostring(replay.cues ~= nil and #replay.cues or 0))
+			return
+		end
 		if replay == nil
 			or replay.cues == nil
 			or #replay.cues == 0
@@ -166,13 +172,32 @@ script CombatReplayDirectorLogic extends Logic
 			return
 		end
 		local cues = self.ReplayData.cues
+		local damageCueCount = 0
+		local deathCueCount = 0
+		local endCueCount = 0
 		for index = self.CueIndex, #cues do
 			if cues[index].type == "damage" or cues[index].type == "DAMAGE"
 				or cues[index].type == "death" or cues[index].type == "DEATH"
 				or cues[index].type == "end" or cues[index].type == "END" then
+				local cueType = string.upper(cues[index].type or "")
+				if cueType == "DAMAGE" then
+					damageCueCount += 1
+				elseif cueType == "DEATH" then
+					deathCueCount += 1
+				elseif cueType == "END" then
+					endCueCount += 1
+				end
 				self:PublishCue(cues[index])
 			end
 		end
+		log(
+			"DE-PRESENTATION REPLAY_SKIP_APPLIED damage="
+				.. tostring(damageCueCount)
+				.. " death="
+				.. tostring(deathCueCount)
+				.. " end="
+				.. tostring(endCueCount)
+		)
 		self:StopReplay()
 	end
 

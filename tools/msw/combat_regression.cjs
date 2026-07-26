@@ -70,6 +70,19 @@ function argumentValue(name, fallback) {
   return index >= 0 ? process.argv[index + 1] : fallback;
 }
 
+function validateFingerprint(id, fingerprint, origin, failures) {
+  const fields = String(fingerprint || "").split(":");
+  if (fields.length < 12) {
+    failures.push(`FINGERPRINT_FIELD_COUNT:${origin}:${id}`);
+    return;
+  }
+  const dealt = Number(fields[7]);
+  const taken = Number(fields[8]);
+  if (!Number.isFinite(dealt) || !Number.isFinite(taken) || dealt + taken <= 0) {
+    failures.push(`FINGERPRINT_DAMAGE_ALL_ZERO:${origin}:${id}`);
+  }
+}
+
 function computeSourcePin() {
   const sourceFiles = fs.readdirSync(combatDir)
     .filter((name) => name.endsWith(".mlua"))
@@ -156,7 +169,10 @@ if (expected) {
   for (const entry of expected.scenarios || []) {
     if (!entry.id || !entry.fingerprint || expectedById.has(entry.id)) {
       failures.push("EXPECTED_FINGERPRINT_SCHEMA_INVALID");
-    } else expectedById.set(entry.id, entry.fingerprint);
+    } else {
+      expectedById.set(entry.id, entry.fingerprint);
+      validateFingerprint(entry.id, entry.fingerprint, "EXPECTED", failures);
+    }
   }
   for (const scenario of scenarioIds) {
     if (!expectedById.has(scenario)) failures.push(`EXPECTED_FINGERPRINT_MISSING:${scenario}`);
@@ -169,6 +185,11 @@ const runtimeFingerprints = new Map();
 if (!fs.existsSync(runtimeLogPath)) failures.push("RUNTIME_LOG_MISSING");
 else {
   const logText = read(runtimeLogPath);
+  if (/DE-COMBAT CUE_BUDGET_EXHAUSTED/.test(logText)
+    || /budgetOk=false/.test(logText)
+    || [...logText.matchAll(/\bdropped=(\d+)/g)].some((match) => Number(match[1]) > 0)) {
+    failures.push("CUE_BUDGET_EXHAUSTED");
+  }
   const metaMatches = [...logText.matchAll(
     /DE-COMBAT-FIXTURE META simRuleVersion=(\S+) sourcePin=(\S+)/g,
   )];
@@ -181,6 +202,7 @@ else {
   )) {
     if (runtimeFingerprints.has(match[1])) failures.push(`RUNTIME_FINGERPRINT_DUPLICATE:${match[1]}`);
     runtimeFingerprints.set(match[1], match[3]);
+    validateFingerprint(match[1], match[3], "RUNTIME", failures);
     if (match[2] !== "true") failures.push(`RUNTIME_NON_DETERMINISTIC:${match[1]}`);
   }
   for (const scenario of scenarioIds) {
@@ -197,9 +219,13 @@ else {
   const contractKeys = [
     "collider", "taunt", "expiry", "selectorInside", "outsideIgnored", "tauntInside",
     "chainCap", "projectileHit", "projectileReplacement", "projectileMiss",
-    "initialNoDetect", "patrolStepSafe", "detectedAfterPatrol",
+    "initialNoDetect", "patrolStepSafe", "patrolStepInterval", "patrolClamp",
+    "detectedAfterPatrol",
+    "budgetOk", "patrolCueBudget", "damageCueCoverage", "windupWindow",
   ];
-  const contractLine = [...logText.matchAll(/DE-COMBAT-FIXTURE CONTRACT ([^\r\n]+)/g)].at(-1)?.[1] || "";
+  const contractLine = [...logText.matchAll(/DE-COMBAT-FIXTURE CONTRACT ([^\r\n]+)/g)]
+    .map((match) => match[1])
+    .join(" ");
   for (const key of contractKeys) {
     if (!contractLine.includes(`${key}=true`)) failures.push(`RUNTIME_CONTRACT_FAILED:${key}`);
   }

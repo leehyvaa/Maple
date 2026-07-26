@@ -182,17 +182,23 @@ maker_stop
 
 검증이 끝나면 Maker를 Edit mode로 종료한다.
 
-<!-- MAPLE_FLAT_COMBAT_V4 -->
+<!-- MAPLE_FLAT_COMBAT_V5 -->
 ## 서버 권위 전투/리플레이 계약 v2
 
 - `HeadlessCombatLogic`과 leaf들이 배치부터 승패까지 유일한 결과 권위다.
 - 클라이언트 입력·로컬 좌표·로컬 감지는 타겟, 피해, 상태, 사망에 영향을 주지 않는다.
-- 리플레이 스키마는 2, `SIM_RULE_VERSION=headless-maple-flat-xbox-v4`다.
-- 구버전 리플레이는 결과 요약만 표시하며 신규 규칙으로 재시뮬레이션하지 않는다.
-- cue: `PATROL_STEP`, `DETECT`, `CHASE_TARGET`, `ATTACK_BOX`, `TAUNT`,
+- 리플레이 스키마는 2, `SIM_RULE_VERSION=headless-maple-flat-xbox-v5`다.
+- 스키마 2 미만 구버전 리플레이는 결과 요약만 표시하며 신규 규칙으로 재시뮬레이션하지 않는다.
+- 수동 진행 런은 replay cue 스트림을 저장하지 않는다. 다만 자동 탐험 보관소에 남을 수 있는
+  스키마 2/v4 `PATROL_STEP`은 `LEGACY_CODEC_SUNSET` 목표 창(2026-Q4)까지 클라이언트가
+  호환 처리한다. v5 서버는 이 cue를 발행하지 않는다.
+- cue: `PATROL_BEGIN`, 집계 `MOVE_SAMPLE`, `DETECT`, `CHASE_TARGET`, `ATTACK_BOX`, `TAUNT`,
   `TELEPORT`, `KNOCKBACK`, `Y_OFFSET`, `PROJECTILE`, `PROJECTILE_IMPACT`와
   기존 피해/상태/사망/`END`.
-- cue 누락 또는 예산 초과 시 클라이언트는 안전 종료하고 결과를 추론하지 않는다.
+- 이동은 집계 cue와 클라이언트 보간으로 표현하고 상태 전이만 개별 cue로 기록한다.
+  순찰 중 per-tick cue를 발행하지 않는다.
+- cue 누락, `droppedCues>0`, `budgetOk=false`, 상한 도달은 릴리스 실패다. 클라이언트는
+  해당 리플레이를 거부하고 결과를 추론하거나 부분 cue로 HP를 복원하지 않는다.
 
 `PROJECTILE`은 발사·비행 연출을 시작하고 `PROJECTILE_IMPACT`는 서버 착탄 박스와 실제
 피격 대상 집합을 확정한다. 프레젠터는 착탄 cue를 받으면 로컬 보간 타이머를 즉시 종료한다.

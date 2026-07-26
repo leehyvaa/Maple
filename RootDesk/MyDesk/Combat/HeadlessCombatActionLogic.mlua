@@ -24,18 +24,12 @@ script HeadlessCombatActionLogic extends Logic
 			or _CombatRuntimeCatalogLogic:GetInteger("ACTIVE_COOLDOWN_FLOOR_BP")
 		local milliPerWorldUnit = combatConsts.milliPerWorldUnit
 			or _CombatRuntimeCatalogLogic:GetInteger("MILLI_PER_WORLD_UNIT")
-		local maxCues = combatConsts.maxCues or _CombatRuntimeCatalogLogic:GetInteger("MAX_CUES")
 		local arenaMin = combatConsts.arenaMin or _CombatSpatialCatalogLogic:GetInteger("ARENA_MIN_POSITION_MILLI")
 		local arenaMax = combatConsts.arenaMax or _CombatSpatialCatalogLogic:GetInteger("ARENA_MAX_POSITION_MILLI")
-		local movementChanged = false
+		local patrolStepIntervalTicks = math.max(1,
+			_CombatSpatialCatalogLogic:GetInteger("PATROL_STEP_INTERVAL_TICKS"))
 		local function pushCue(cue)
-			if #cues < maxCues - 1 or cue.type == "END" then
-				if #cues >= maxCues and cue.type == "END" then
-					cues[maxCues] = cue
-				else
-					table.insert(cues, cue)
-				end
-			end
+			_HeadlessCombatResultLogic:PushCue(cues, cue)
 		end
 		local function setState(unit, state, untilTick)
 			if unit.state == state and unit.stateUntil == untilTick then
@@ -143,7 +137,6 @@ script HeadlessCombatActionLogic extends Logic
 				return false
 			end
 			unit.positionMilli = nextPosition
-			movementChanged = true
 			return true
 		end
 		local function resolveMovementTarget(unit)
@@ -165,7 +158,7 @@ script HeadlessCombatActionLogic extends Logic
 			local reach = _CombatColliderLogic:ResolveReachMilli(unit,
 				unit.decisionSkill or unit.pendingSkill or unit.basicSkill)
 			if unit.state ~= "RECOVERY" then
-				setState(unit, "MOVING", tick)
+				setState(unit, "MOVING", 0)
 			end
 			local elapsedTicks = math.max(1, tick - (unit.lastMovementTick or tick - decisionIntervalTicks))
 			local direction = target.positionMilli >= unit.positionMilli and 1 or -1
@@ -187,7 +180,7 @@ script HeadlessCombatActionLogic extends Logic
 				return false
 			end
 			if unit.state ~= "RECOVERY" then
-				setState(unit, "MOVING", tick)
+				setState(unit, "MOVING", 0)
 			end
 			local elapsedTicks = math.max(1, tick - (unit.lastMovementTick or tick - decisionIntervalTicks))
 			applyMovement(unit, direction, math.min(moveSpeed(unit) * elapsedTicks, unit.preferredRangeMilli - distance))
@@ -197,12 +190,12 @@ script HeadlessCombatActionLogic extends Logic
 		local function step(unit)
 			if unit.statuses["STUN"] ~= nil then
 				if unit.state ~= "STUNNED" then
-					setState(unit, "STUNNED", tick)
+					setState(unit, "STUNNED", 0)
 				end
 				return
 			end
 			if unit.state == "STUNNED" then
-				setState(unit, "IDLE", tick)
+				setState(unit, "IDLE", 0)
 			end
 			if unit.state == "WINDUP" then
 				if tick >= unit.stateUntil then
@@ -285,7 +278,7 @@ script HeadlessCombatActionLogic extends Logic
 					end
 				end
 				if tick >= unit.stateUntil then
-					setState(unit, "IDLE", tick)
+					setState(unit, "IDLE", 0)
 				else
 					return
 				end
@@ -313,9 +306,10 @@ script HeadlessCombatActionLogic extends Logic
 			local actionSkill = unit.decisionSkill
 			local target = findUnitById(unit.decisionTargetId)
 			local decisionDue = tick >= (unit.nextDecisionTick or 1)
-			if actionSkill == nil or target == nil or not target.alive or decisionDue then
+			local assignedTargetMissing = (unit.decisionTargetId or "") ~= "" and target == nil
+			if actionSkill == nil or assignedTargetMissing
+				or (target ~= nil and not target.alive) or decisionDue then
 				actionSkill = selectAction(unit)
-				local previousTargetId = unit.decisionTargetId or ""
 				target = selectTarget(unit, actionSkill.targetRule)
 				unit.decisionSkill = actionSkill
 				unit.decisionTargetId = target ~= nil and target.id or ""
@@ -325,19 +319,36 @@ script HeadlessCombatActionLogic extends Logic
 					unit.detectedOnce = true
 					pushCue({ type = "DETECT", tick = tick, unitId = unit.id, targetId = target.id })
 				end
-				if target ~= nil and previousTargetId ~= target.id then
-					pushCue({ type = "CHASE_TARGET", tick = tick, unitId = unit.id, targetId = target.id })
+				if target ~= nil then
+					local lastCueTargetId = unit.lastChaseCueTargetId or ""
+					local lastCueTick = unit.lastChaseCueTick or -1000000
+					if target.id ~= lastCueTargetId and tick - lastCueTick >= decisionIntervalTicks then
+						pushCue({ type = "CHASE_TARGET", tick = tick, unitId = unit.id, targetId = target.id })
+						unit.lastChaseCueTargetId = target.id
+						unit.lastChaseCueTick = tick
+					end
 				end
 			end
 			if target == nil then
+				unit.lastChaseCueTargetId = ""
+				local elapsedTicks = math.max(1, tick - (unit.lastPatrolTick or tick - 1))
+				unit.patrolElapsedTicks = elapsedTicks
 				if _HeadlessCombatEngagementLogic:StepPatrol(unit, arenaMin, arenaMax) then
-					movementChanged = true
-					setState(unit, "PATROL", tick)
-					pushCue({ type = "PATROL_STEP", tick = tick, unitId = unit.id,
-						positionMilli = unit.positionMilli, direction = unit.patrolDirection })
+					if unit.patrolActive ~= true then
+						unit.patrolActive = true
+						-- Patrol is a state-transition cue; per-tick positions use aggregate MOVE_SAMPLE only.
+						pushCue({ type = "PATROL_BEGIN", tick = tick, unitId = unit.id,
+							direction = unit.patrolDirection })
+					end
+					setState(unit, "PATROL", 0)
 				end
+				unit.lastPatrolTick = tick
+				unit.nextActionTick = tick + patrolStepIntervalTicks
+				unit.nextDecisionTick = math.max(unit.nextDecisionTick or 1, unit.nextActionTick)
 				return
 			end
+			unit.patrolActive = false
+			unit.lastPatrolTick = nil
 			if not _CombatColliderLogic:IsTargetInAttackBox(unit, target, actionSkill) then
 				tryApproach(unit, target)
 				return
@@ -355,13 +366,6 @@ script HeadlessCombatActionLogic extends Logic
 			if unit.alive then
 				step(unit)
 			end
-		end
-		if movementChanged then
-			local positions = {}
-			for _, unit in ipairs(units) do
-				positions[unit.id] = unit.positionMilli
-			end
-			pushCue({ type = "MOVE_SAMPLE", tick = tick, positions = positions })
 		end
 	end
 

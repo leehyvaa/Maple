@@ -1,6 +1,30 @@
 @Logic
 script HeadlessCombatResultLogic extends Logic
 
+	property integer DroppedCueCount = 0
+
+	property integer DamageEventCount = 0
+
+	property boolean CueBudgetErrorLogged = false
+
+	@ExecSpace("ServerOnly")
+	method void ResetCueBudget()
+		-- Singleton scratch is reused only after every per-battle counter is exhaustively reset.
+		self.DroppedCueCount = 0
+		self.DamageEventCount = 0
+		self.CueBudgetErrorLogged = false
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer GetDroppedCueCount()
+		return self.DroppedCueCount
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer GetDamageEventCount()
+		return self.DamageEventCount
+	end
+
 	@ExecSpace("ServerOnly")
 	method string EvaluateWinner(table units, table cues, integer tick)
 		-- Resolve deaths first so the winner reflects effects applied on this simulation tick.
@@ -74,12 +98,30 @@ script HeadlessCombatResultLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method void PushCue(table cues, table cue)
-		-- Performs push cue within the script's declared authority.
-		if #cues < _CombatRuntimeCatalogLogic:GetInteger("MAX_CUES") - 1 or cue.type == "END" then
-			if #cues >= _CombatRuntimeCatalogLogic:GetInteger("MAX_CUES") and cue.type == "END" then
-				cues[_CombatRuntimeCatalogLogic:GetInteger("MAX_CUES")] = cue
-			else
+		-- Every cue writer routes here so a dropped authoritative event can never stay silent.
+		if cue.type == "DAMAGE" then
+			self.DamageEventCount += 1
+		end
+		local maxCues = _CombatRuntimeCatalogLogic:GetInteger("MAX_CUES")
+		local accepted = false
+		if cue.type == "END" then
+			if #cues < maxCues - 1 then
 				table.insert(cues, cue)
+				accepted = true
+			elseif maxCues > 1 then
+				-- Preserve terminal playback evidence while counting the displaced cue as a drop.
+				cues[maxCues - 1] = cue
+			end
+		elseif #cues < maxCues - 2 then
+			table.insert(cues, cue)
+			accepted = true
+		end
+		if not accepted then
+			self.DroppedCueCount += 1
+			if not self.CueBudgetErrorLogged then
+				self.CueBudgetErrorLogged = true
+				log_error("DE-COMBAT CUE_BUDGET_EXHAUSTED dropped="
+					.. tostring(self.DroppedCueCount) .. " cues=" .. tostring(#cues))
 			end
 		end
 	end

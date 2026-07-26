@@ -47,8 +47,9 @@ script HeadlessCombatLogic extends Logic
 		if not _CombatRuntimeCatalogLogic:EnsureLoaded()
 			or not _CombatSpatialCatalogLogic:EnsureLoaded() then
 			return { schemaVersion = 2, simRuleVersion = "", winner = "INVALID", endTick = 0,
-				rngDrawIndex = 0, cues = {}, budgetOk = false, effectCoverage = 0 }
+				rngDrawIndex = 0, cues = {}, droppedCues = 0, budgetOk = false, effectCoverage = 0 }
 		end
+		_HeadlessCombatResultLogic:ResetCueBudget()
 		self.StepMs = _CombatRuntimeCatalogLogic:GetInteger("STEP_MS")
 		self.NormalMaxTicks = _CombatRuntimeCatalogLogic:GetInteger("NORMAL_MAX_TICKS")
 		self.BossMaxTicks = _CombatRuntimeCatalogLogic:GetInteger("BOSS_MAX_TICKS")
@@ -66,6 +67,7 @@ script HeadlessCombatLogic extends Logic
 				endTick = 0,
 				rngDrawIndex = 0,
 				cues = {},
+				droppedCues = 0,
 				budgetOk = false,
 				effectCoverage = 0 }
 		end
@@ -103,6 +105,8 @@ script HeadlessCombatLogic extends Logic
 		
 		local maxTicks = encounter.kind == "BOSS" and self.BossMaxTicks or self.NormalMaxTicks
 		local movementCueInterval = _CombatRuntimeCatalogLogic:GetInteger("MOVEMENT_CUE_INTERVAL_TICKS")
+		local lastMovementCueTick = 0
+		local movementChangedSinceSample = false
 		local function findNextRelevantTick(currentTick)
 			local nextTick = maxTicks + 1
 			for _, unit in ipairs(units) do
@@ -132,24 +136,6 @@ script HeadlessCombatLogic extends Logic
 				nextTick = math.min(nextTick, math.max(currentTick + 1, projectile.landingTick or currentTick + 1))
 			end
 			return math.max(currentTick + 1, nextTick)
-		end
-		local function appendSkippedMovementCues(currentTick, nextTick)
-			if #cues >= self.MaxCues - 1 then
-				return
-			end
-			for _, unit in ipairs(units) do
-				if unit.alive and (unit.state == "MOVING" or unit.state == "PATROL") then
-					return
-				end
-			end
-			local remainder = currentTick % movementCueInterval
-			local sampleTick = currentTick + (remainder == 0 and movementCueInterval
-				or movementCueInterval - remainder)
-			local sampleLimit = math.min(maxTicks, nextTick - 1)
-			while sampleTick <= sampleLimit and #cues < self.MaxCues - 1 do
-				self:PushMovementCue(units, cues, sampleTick)
-				sampleTick += movementCueInterval
-			end
 		end
 		local function isActionStepDue(currentTick)
 			for _, unit in ipairs(units) do
@@ -184,19 +170,33 @@ script HeadlessCombatLogic extends Logic
 			end
 		
 			if isActionStepDue(tick) then
+				local beforePositions = {}
+				for _, unit in ipairs(units) do
+					beforePositions[unit.id] = unit.positionMilli
+				end
 				_HeadlessCombatActionLogic:StepUnits(units, units, projectiles, cues, tick, rng, coverage)
 				_HeadlessCombatResultLogic:MarkDeaths(units, cues, tick)
+				for _, unit in ipairs(units) do
+					if beforePositions[unit.id] ~= unit.positionMilli then
+						movementChangedSinceSample = true
+						break
+					end
+				end
 			end
-			if tick % movementCueInterval == 0 then
+			if movementChangedSinceSample and tick - lastMovementCueTick >= movementCueInterval then
 				self:PushMovementCue(units, cues, tick)
+				lastMovementCueTick = tick
+				movementChangedSinceSample = false
 			end
 			local nextTick = findNextRelevantTick(tick)
-			appendSkippedMovementCues(tick, nextTick)
 			tick = nextTick
 		end
 		
 		if winner == "TIMEOUT" then
 			winner = _CombatRuntimeCatalogLogic:GetString("TIMEOUT_WINNER")
+		end
+		if movementChangedSinceSample then
+			self:PushMovementCue(units, cues, endTick)
 		end
 		self:PushCue(cues, { type = "END", tick = endTick, winner = winner })
 		local partyStates = {}
@@ -205,6 +205,15 @@ script HeadlessCombatLogic extends Logic
 		local partyPrevented = 0
 		local partyHealing = 0
 		local aiDecisionCount = 0
+		local damageCueCount = 0
+		local firstWindupTick = 0
+		for _, cue in ipairs(cues) do
+			if cue.type == "DAMAGE" then
+				damageCueCount += 1
+			elseif cue.type == "WINDUP" and (firstWindupTick == 0 or cue.tick < firstWindupTick) then
+				firstWindupTick = cue.tick
+			end
+		end
 		for _, unit in ipairs(units) do
 			aiDecisionCount += unit.aiDecisionCount or 0
 			if unit.team == "PARTY" then
@@ -218,7 +227,17 @@ script HeadlessCombatLogic extends Logic
 				partyHealing += unit.healingDone or 0
 			end
 		end
-		log("DE-COMBAT BATTLE_DONE cues=" .. tostring(#cues) .. " winner=" .. tostring(winner)
+		local droppedCues = _HeadlessCombatResultLogic:GetDroppedCueCount()
+		local damageEventCount = _HeadlessCombatResultLogic:GetDamageEventCount()
+		local budgetOk = #cues < self.MaxCues and droppedCues == 0
+			and #projectiles <= self.MaxProjectiles and damageCueCount == damageEventCount
+		log("DE-COMBAT BATTLE_DONE cues=" .. tostring(#cues)
+			.. " dropped=" .. tostring(droppedCues)
+			.. " budgetOk=" .. tostring(budgetOk)
+			.. " damageCues=" .. tostring(damageCueCount)
+			.. " damageEvents=" .. tostring(damageEventCount)
+			.. " firstWindup=" .. tostring(firstWindupTick)
+			.. " winner=" .. tostring(winner)
 			.. " endTick=" .. tostring(endTick) .. " decisions=" .. tostring(aiDecisionCount))
 		return {
 			schemaVersion = 2,
@@ -241,7 +260,11 @@ script HeadlessCombatLogic extends Logic
 			partyStates = partyStates, partyDamageDealt = partyDamageDealt, partyDamageTaken = partyDamageTaken,
 			partyPrevented = partyPrevented, partyHealing = partyHealing,
 			cues = cues,
-			budgetOk = #cues <= self.MaxCues and #projectiles <= self.MaxProjectiles,
+			droppedCues = droppedCues,
+			damageCueCount = damageCueCount,
+			damageEventCount = damageEventCount,
+			firstWindupTick = firstWindupTick,
+			budgetOk = budgetOk,
 			effectCoverage = self:CountKeys(coverage)
 		}
 	end

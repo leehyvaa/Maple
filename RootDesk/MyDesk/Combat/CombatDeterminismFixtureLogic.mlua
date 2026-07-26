@@ -1,7 +1,7 @@
 @Logic
 script CombatDeterminismFixtureLogic extends Logic
 
-	property string SourcePin = "32545d15c7fea0670201247d45c66a60d205afbf16127dc0c0fa5e38e1935696"
+	property string SourcePin = "1bfc4a807f2e070ac3cb52592a35cee86d327f4c47709833e7d4994aa95b1296"
 
 	@ExecSpace("ServerOnly")
 	method table BuildScenarios()
@@ -58,20 +58,16 @@ script CombatDeterminismFixtureLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method string BuildFingerprint(table result)
-		local dealt = 0
-		local taken = 0
-		for _, cue in ipairs(result.cues or {}) do
-			if cue.type == "DAMAGE" then
-				if string.sub(cue.sourceId or "", 1, 1) == "C" then
-					dealt += cue.amount or 0
-				else
-					taken += cue.amount or 0
-				end
-			end
-		end
 		return _HeadlessCombatLogic:BuildSignature(result)
-			.. ":" .. tostring(dealt)
-			.. ":" .. tostring(taken)
+			.. ":" .. tostring(result.partyDamageDealt or 0)
+			.. ":" .. tostring(result.partyDamageTaken or 0)
+			.. ":" .. tostring(result.partyPrevented or 0)
+			.. ":" .. tostring(result.partyHealing or 0)
+			.. ":" .. tostring(result.monsterDefeated or 0)
+			.. ":" .. tostring(result.damageCueCount or 0)
+			.. ":" .. tostring(result.damageEventCount or 0)
+			.. ":" .. tostring(result.droppedCues or 0)
+			.. ":" .. tostring(result.firstWindupTick or 0)
 	end
 
 	@ExecSpace("ServerOnly")
@@ -168,20 +164,34 @@ script CombatDeterminismFixtureLogic extends Logic
 			patrolDirection = -1 }
 		local patrolUnits = { patrolParty, patrolMonster }
 		local initialNoDetect = _HeadlessCombatEngagementLogic:ResolveEnemyTarget(patrolUnits, patrolParty, 1) == nil
+		local arenaMin = _CombatSpatialCatalogLogic:GetInteger("ARENA_MIN_POSITION_MILLI")
+		local arenaMax = _CombatSpatialCatalogLogic:GetInteger("ARENA_MAX_POSITION_MILLI")
+		local patrolSpeed = _CombatSpatialCatalogLogic:GetInteger("PATROL_SPEED_PER_TICK")
+		local patrolInterval = _CombatSpatialCatalogLogic:GetInteger("PATROL_STEP_INTERVAL_TICKS")
 		local beforePatrol = patrolParty.positionMilli
-		_HeadlessCombatEngagementLogic:StepPatrol(patrolParty,
-			_CombatSpatialCatalogLogic:GetInteger("ARENA_MIN_POSITION_MILLI"),
-			_CombatSpatialCatalogLogic:GetInteger("ARENA_MAX_POSITION_MILLI"))
+		_HeadlessCombatEngagementLogic:StepPatrol(patrolParty, arenaMin, arenaMax)
 		local patrolStepSafe = math.abs(patrolParty.positionMilli - beforePatrol)
-			<= _CombatSpatialCatalogLogic:GetInteger("PATROL_SPEED_PER_TICK")
+			<= patrolSpeed
+		local intervalPatrol = { team = "PARTY", positionMilli = 0, patrolDirection = 1,
+			patrolElapsedTicks = patrolInterval }
+		local beforeIntervalPatrol = intervalPatrol.positionMilli
+		_HeadlessCombatEngagementLogic:StepPatrol(intervalPatrol, arenaMin, arenaMax)
+		local intervalDisplacement = math.abs(intervalPatrol.positionMilli - beforeIntervalPatrol)
+		local patrolStepInterval = intervalDisplacement > 0
+			and intervalDisplacement <= patrolSpeed * patrolInterval
+			and intervalPatrol.patrolElapsedTicks == nil
+		local patrolMargin = _CombatSpatialCatalogLogic:GetInteger("PATROL_TURN_MARGIN")
+		local clampPatrol = { team = "PARTY", positionMilli = arenaMax - patrolMargin,
+			patrolDirection = 1, patrolElapsedTicks = patrolInterval }
+		_HeadlessCombatEngagementLogic:StepPatrol(clampPatrol, arenaMin, arenaMax)
+		local patrolClamp = clampPatrol.positionMilli <= arenaMax - patrolMargin
+			and clampPatrol.positionMilli >= arenaMin + patrolMargin
+			and clampPatrol.patrolDirection == -1
+			and clampPatrol.patrolElapsedTicks == nil
 		local detectedAfterPatrol = false
 		for patrolTick = 2, 10 do
-			_HeadlessCombatEngagementLogic:StepPatrol(patrolParty,
-				_CombatSpatialCatalogLogic:GetInteger("ARENA_MIN_POSITION_MILLI"),
-				_CombatSpatialCatalogLogic:GetInteger("ARENA_MAX_POSITION_MILLI"))
-			_HeadlessCombatEngagementLogic:StepPatrol(patrolMonster,
-				_CombatSpatialCatalogLogic:GetInteger("ARENA_MIN_POSITION_MILLI"),
-				_CombatSpatialCatalogLogic:GetInteger("ARENA_MAX_POSITION_MILLI"))
+			_HeadlessCombatEngagementLogic:StepPatrol(patrolParty, arenaMin, arenaMax)
+			_HeadlessCombatEngagementLogic:StepPatrol(patrolMonster, arenaMin, arenaMax)
 			if _HeadlessCombatEngagementLogic:ResolveEnemyTarget(patrolUnits, patrolParty, patrolTick) ~= nil then
 				detectedAfterPatrol = true
 				break
@@ -199,10 +209,13 @@ script CombatDeterminismFixtureLogic extends Logic
 			.. " projectileMiss=" .. tostring(projectileMissed)
 			.. " initialNoDetect=" .. tostring(initialNoDetect)
 			.. " patrolStepSafe=" .. tostring(patrolStepSafe)
+			.. " patrolStepInterval=" .. tostring(patrolStepInterval)
+			.. " patrolClamp=" .. tostring(patrolClamp)
 			.. " detectedAfterPatrol=" .. tostring(detectedAfterPatrol))
 		return collider and locked and expired and selectorInside and outsideIgnored and tauntInside
 			and chainCap and projectileHit and projectileReplacement and projectileMissed
-			and initialNoDetect and patrolStepSafe and detectedAfterPatrol
+			and initialNoDetect and patrolStepSafe and patrolStepInterval and patrolClamp
+			and detectedAfterPatrol
 	end
 
 	@ExecSpace("ServerOnly")
@@ -213,6 +226,14 @@ script CombatDeterminismFixtureLogic extends Logic
 		end
 		local summaries = {}
 		local allMatch = self:RunContractFixtures()
+		local cueBudgetLimit = math.floor(_CombatRuntimeCatalogLogic:GetInteger("MAX_CUES") * 6 / 10)
+		local aggregateBudgetOk = true
+		local aggregateDropped = 0
+		local patrolCueBudgetOk = true
+		local damageCueCoverageOk = true
+		local windupWindowOk = true
+		local firstWindupTickMin = _CombatSpatialCatalogLogic:GetInteger("FIRST_WINDUP_TICK_MIN")
+		local firstWindupTickMax = _CombatSpatialCatalogLogic:GetInteger("FIRST_WINDUP_TICK_MAX")
 		log("DE-COMBAT-FIXTURE META simRuleVersion="
 			.. _CombatRuntimeCatalogLogic:GetString("SIM_RULE_VERSION")
 			.. " sourcePin=" .. self.SourcePin)
@@ -222,16 +243,65 @@ script CombatDeterminismFixtureLogic extends Logic
 			local firstFingerprint = self:BuildFingerprint(first)
 			local secondFingerprint = self:BuildFingerprint(second)
 			local matches = firstFingerprint == secondFingerprint
-			allMatch = allMatch and matches
+			local budgetOk = first.budgetOk == true and second.budgetOk == true
+				and #(first.cues or {}) <= cueBudgetLimit
+				and #(second.cues or {}) <= cueBudgetLimit
+			local dropped = (first.droppedCues or 0) + (second.droppedCues or 0)
+			local damageCueCoverage = (first.damageCueCount or 0) == (first.damageEventCount or 0)
+				and (second.damageCueCount or 0) == (second.damageEventCount or 0)
+			local windupWindow = (first.firstWindupTick or 0) >= firstWindupTickMin
+				and (first.firstWindupTick or 0) <= firstWindupTickMax
+				and (second.firstWindupTick or 0) == (first.firstWindupTick or 0)
+			local patrolCueCount = 0
+			local spawnedUnitCount = 0
+			for _, cue in ipairs(first.cues or {}) do
+				if cue.type == "SPAWN" then
+					spawnedUnitCount += 1
+				end
+				if (cue.tick or 0) <= 30
+					and (cue.type == "PATROL_BEGIN" or cue.type == "MOVE_SAMPLE") then
+					patrolCueCount += 1
+				end
+			end
+			local patrolInterval = _CombatSpatialCatalogLogic:GetInteger("PATROL_STEP_INTERVAL_TICKS")
+			local patrolLimit = math.floor(spawnedUnitCount * 30 / patrolInterval)
+				+ spawnedUnitCount
+			local patrolBudget = patrolCueCount <= patrolLimit
+			aggregateBudgetOk = aggregateBudgetOk and budgetOk
+			aggregateDropped += dropped
+			patrolCueBudgetOk = patrolCueBudgetOk and patrolBudget
+			damageCueCoverageOk = damageCueCoverageOk and damageCueCoverage
+			windupWindowOk = windupWindowOk and windupWindow
+			allMatch = allMatch and matches and budgetOk and dropped == 0
+				and damageCueCoverage and patrolBudget and windupWindow
 			table.insert(summaries, {
 				id = scenario.id,
 				fingerprint = firstFingerprint,
-				matches = matches
+				matches = matches,
+				cues = #(first.cues or {}),
+				dropped = first.droppedCues or 0,
+				budgetOk = budgetOk,
+				damageCueCount = first.damageCueCount or 0,
+				damageEventCount = first.damageEventCount or 0,
+				firstWindupTick = first.firstWindupTick or 0
 			})
 			log("DE-COMBAT-FIXTURE scenario=" .. scenario.id
 				.. " match=" .. tostring(matches)
-				.. " fingerprint=" .. firstFingerprint)
+				.. " fingerprint=" .. firstFingerprint
+				.. " cues=" .. tostring(#(first.cues or {}))
+				.. " dropped=" .. tostring(first.droppedCues or 0)
+				.. " budgetOk=" .. tostring(budgetOk)
+				.. " damageCues=" .. tostring(first.damageCueCount or 0)
+				.. " damageEvents=" .. tostring(first.damageEventCount or 0)
+				.. " firstWindup=" .. tostring(first.firstWindupTick or 0)
+				.. " patrolCues30=" .. tostring(patrolCueCount)
+				.. " patrolLimit=" .. tostring(patrolLimit))
 		end
+		log("DE-COMBAT-FIXTURE CONTRACT budgetOk=" .. tostring(aggregateBudgetOk)
+			.. " dropped=" .. tostring(aggregateDropped)
+			.. " patrolCueBudget=" .. tostring(patrolCueBudgetOk)
+			.. " damageCueCoverage=" .. tostring(damageCueCoverageOk)
+			.. " windupWindow=" .. tostring(windupWindowOk))
 		log("DE-COMBAT-FIXTURE SUMMARY ok=" .. tostring(allMatch)
 			.. " scenarios=" .. tostring(#summaries))
 		return { ok = allMatch, code = allMatch and "OK" or "NON_DETERMINISTIC", scenarios = summaries }

@@ -604,6 +604,20 @@ y 좌표·`boxHeight`·`bodyHeight`는 연출/데이터 호환용이며 명중 �
 성공한 피격 뒤 `HIT_IFRAME_TICKS` 동안 재피격을 막고, 살아 있는 몬스터는
 `KNOCKBACK_MILLI`만큼 공격자 반대 방향으로 밀되 무대 경계에서 clamp한다.
 
+### 순찰과 cue 예산
+
+순찰 위치는 `PATROL_STEP_INTERVAL_TICKS`마다 한 번 계산하며 이동량은
+`PATROL_SPEED_PER_TICK × 경과 틱`이다. 서버는 순찰 진입 때 `PATROL_BEGIN`을 한 번만
+기록하고, 이후 위치는 `MOVEMENT_CUE_INTERVAL_TICKS` 간격의 집계 `MOVE_SAMPLE`로 기록한다.
+클라이언트는 두 집계 좌표 사이를 보간할 뿐 전투 좌표를 다시 판정하지 않는다.
+첫 `WINDUP` 회귀 창은 코드 상수가 아니라 `FIRST_WINDUP_TICK_MIN`과
+`FIRST_WINDUP_TICK_MAX`가 소유한다. 현재 기준은 25~40틱이며, 순찰 속도·감지 거리·스폰
+좌표를 튜닝할 때 두 키를 함께 조정한다.
+
+리플레이 cue 수는 `MAX_CUES`보다 작아야 하고 `droppedCues=0`이어야 한다. 피해 이벤트 수와
+`DAMAGE` cue 수가 다르거나 cue가 한 건이라도 드롭되면 `budgetOk=false`이며 릴리스 게이트
+실패다. 대표 결정론 시나리오는 추가로 `MAX_CUES × 0.6` 이하를 유지한다.
+
 ### 원거리 착탄
 
 무기 `reachMilli`는 공격 시작 가능 거리일 뿐 타격 박스 폭이 아니다. 투사체는 발사 시점의

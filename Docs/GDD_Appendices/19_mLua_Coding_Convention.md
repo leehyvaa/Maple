@@ -895,3 +895,11 @@ end
 기대 지문은 `tools/msw/fixtures/combat_expected_fingerprints.json`이 소유한다. 전투 결과 변경과
 같은 커밋에서만 갱신하며 `reason`에 변경 근거를 남긴다. 지문과 무관한 변경에서 핀/기대값만
 갱신하면 리뷰에서 반려한다. 실제 Maker 재생 로그의 버전·핀을 확인하지 않은 갱신도 금지한다.
+
+리플레이 cue 예산은 상한 미만이어야 하며, 드롭이 발생한 전투 결과는 릴리스 게이트 실패로
+취급한다. 피해 공식 지문은 cue 합산이 아니라 `RunBattle` 권위 집계를 사용하고, cue 수는
+권위 피해 이벤트 수와의 교차 검증에만 사용한다.
+
+`CombatSpatialRuleData`에 표현 전용 키를 추가할 때는 `PRESENTATION:` note와 함께
+`audit_release.cjs`의 `presentationSpatialKeys` 허용 목록을 같은 변경에서 갱신한다.
+판정용 키는 허용 목록에 넣지 않고 실제 mLua 참조를 추가해야 한다.

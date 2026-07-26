@@ -88,7 +88,9 @@ script CombatSpatialCatalogLogic extends Logic
 			"PARTY_SPAWN_X_1", "PARTY_SPAWN_X_2", "PARTY_SPAWN_X_3",
 			"RIVAL_SPAWN_X_1", "RIVAL_SPAWN_X_2", "RIVAL_SPAWN_X_3",
 			"MONSTER_CENTER_X", "MONSTER_SPAWN_SPACING",
-			"PATROL_TURN_MARGIN", "PATROL_SPEED_PER_TICK", "DETECTION_RANGE_MILLI",
+			"PATROL_TURN_MARGIN", "PATROL_SPEED_PER_TICK", "PATROL_STEP_INTERVAL_TICKS",
+			"FIRST_WINDUP_TICK_MIN", "FIRST_WINDUP_TICK_MAX",
+			"DETECTION_RANGE_MILLI",
 			"BODY_WIDTH_MILLI", "BODY_HEIGHT_MILLI", "PROJECTILE_SIZE_BP",
 			"PROJECTILE_DEFAULT_SPEED_PER_TICK",
 			"DEFAULT_MAX_TARGETS", "HIT_IFRAME_TICKS", "KNOCKBACK_MILLI",
@@ -105,7 +107,8 @@ script CombatSpatialCatalogLogic extends Logic
 		local partySpawns = { rules.PARTY_SPAWN_X_1, rules.PARTY_SPAWN_X_2, rules.PARTY_SPAWN_X_3 }
 		local rivalSpawns = { rules.RIVAL_SPAWN_X_1, rules.RIVAL_SPAWN_X_2, rules.RIVAL_SPAWN_X_3 }
 		local closestMonsterSpawn = rules.MONSTER_CENTER_X - rules.MONSTER_SPAWN_SPACING
-		if arenaMin >= arenaMax or margin * 2 >= arenaMax - arenaMin then
+		if arenaMin >= arenaMax or margin * 2 >= arenaMax - arenaMin
+			or rules.FIRST_WINDUP_TICK_MIN > rules.FIRST_WINDUP_TICK_MAX then
 			return false
 		end
 		for index = 1, 3 do

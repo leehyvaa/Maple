@@ -434,9 +434,13 @@ DAILY_ECONOMY_TARGETS
 
 | 데이터 | 주요 키 |
 |---|---|
-| `CombatSpatialRuleData.csv` | `PARTY_SPAWN_X_1..3`, `RIVAL_SPAWN_X_1..3`, `MONSTER_CENTER_X`, `MONSTER_SPAWN_SPACING`, `PATROL_TURN_MARGIN`, `PATROL_SPEED_PER_TICK`, `DETECTION_RANGE_MILLI`, `BODY_WIDTH_MILLI`, `BODY_HEIGHT_MILLI`, `PROJECTILE_SIZE_BP`, `DEFAULT_MAX_TARGETS=6`, `HIT_IFRAME_TICKS`, `KNOCKBACK_MILLI` |
+| `CombatSpatialRuleData.csv` | `PARTY_SPAWN_X_1..3`, `RIVAL_SPAWN_X_1..3`, `MONSTER_CENTER_X`, `MONSTER_SPAWN_SPACING`, `PATROL_TURN_MARGIN`, `PATROL_SPEED_PER_TICK=240`, `PATROL_STEP_INTERVAL_TICKS=4`, `FIRST_WINDUP_TICK_MIN=25`, `FIRST_WINDUP_TICK_MAX=40`, `DETECTION_RANGE_MILLI`, `BODY_WIDTH_MILLI`, `BODY_HEIGHT_MILLI`, `PROJECTILE_SIZE_BP`, `DEFAULT_MAX_TARGETS=6`, `HIT_IFRAME_TICKS`, `KNOCKBACK_MILLI` |
 | `WeaponReachRuleData.csv` | `weaponType`, `reachMilli`, `colliderHeightMilli`, `spriteSwingWidthPx`, `attackClass` |
 | `EquipmentCatalogData.csv` | 선택적 `reachMilliOverride` |
 
 `spriteSwingWidthPx = reachMilli / 1000 * WEAPON_PX_PER_WORLD_UNIT`이며 1px 초과 편차는
 `tools/msw/weapon_reach_alignment.cjs`가 릴리스 게이트에서 실패시킨다.
+
+`MAX_CUES=512`는 저장 상한이며 정상 전투의 목표치가 아니다. 대표 회귀 시나리오는 60%
+(`307`) 이하, `droppedCues=0`, `damageCueCount=damageEventCount`를 동시에 만족해야 한다.
+상한 도달이나 드롭은 밸런스 허용 오차가 아니라 릴리스 차단 결함으로 취급한다.

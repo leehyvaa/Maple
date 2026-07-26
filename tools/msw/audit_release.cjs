@@ -105,6 +105,7 @@ for(const file of combatSelectorFiles){
 
 // New spatial judgement rows must gain a real source reference. Presentation-only
 // dimensions are intentionally exempt from hit judgement but remain explicit data contracts.
+// When adding one, mark its note PRESENTATION: and update presentationSpatialKeys in the same change.
 const spatialFile=csv.find(file=>path.basename(file)==="CombatSpatialRuleData.csv");
 const weaponReachFile=csv.find(file=>path.basename(file)==="WeaponReachRuleData.csv");
 const mluaText=mlua.map(file=>fs.readFileSync(file,"utf8")).join("\n");

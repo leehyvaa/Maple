@@ -195,6 +195,12 @@ script ExpeditionCombatSessionOrchestratorLogic extends Logic
 			facade:ApplySpawnCue(cue)
 		elseif cueType == "move" or cueType == "move_sample" then
 			facade:ApplyMoveCue(cue)
+		elseif cueType == "patrol_begin" then
+			local context = facade:BuildReplayContext()
+			_ExpeditionReplayMotionPresenterLogic:SetFacing(context, cue.unitId, (cue.direction or 1) >= 0)
+			_ExpeditionReplayMotionPresenterLogic:PlayWalkMotion(context, cue.unitId)
+		-- v4 auto-replay archive compatibility: v5 emits PATROL_BEGIN + aggregate MOVE_SAMPLE only.
+		-- Remove PATROL_STEP with the LEGACY_CODEC_SUNSET window (target: 2026-Q4).
 		elseif cueType == "patrol_step" or cueType == "teleport"
 			or cueType == "knockback" or cueType == "forced_move" or cueType == "y_offset" then
 			_ExpeditionReplayCuePresenterLogic:ApplyAuthoritativePositionCue(facade:BuildReplayContext(), cue)
