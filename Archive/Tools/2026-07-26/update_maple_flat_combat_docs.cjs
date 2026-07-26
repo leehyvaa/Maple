@@ -1,6 +1,30 @@
 #!/usr/bin/env node
 "use strict";
 
+// ARCHIVED 2026-07-26 — 실행하지 말 것 (7차 정리, A안).
+//
+// 이 스크립트는 4차 "메이플식 평지 전투" 전환 때 GDD/부록 본문을 한 번 밀어넣기 위해 쓴
+// 일회성 마이그레이션 도구다. 아래 세 가지 이유로 폐기했다.
+//
+// 1) 내장 `sections` 템플릿이 4차 시점에 고정되어 있다. 재실행하면 5·6차에서 손으로 갱신한
+//    내용(`SIM_RULE_VERSION=headless-maple-flat-xbox-v5`, `PATROL_BEGIN`/집계 `MOVE_SAMPLE` cue,
+//    cue 예산 계약, 순찰 상수 3종, 결정론 시나리오 5개 등)이 v4 상태로 되돌아간다.
+// 2) 멱등성이 없다. `Architecture_Audit_Report.md`, `Architecture_Improvement_Plan.md`,
+//    `Hardcode_Tuning_Exceptions.md`는 마커 절단 없이 `+=`로 같은 섹션을 매 실행마다 덧붙인다.
+// 3) 광범위 문자열 치환(`진형`, `맨 앞`, `Features/`, `Phase12~15`, `frontmost`)이 걸려 있어
+//    재실행하면 문맥상 정상인 문장까지 다시 훼손한다. 이 치환은 4차에 이미 끝난 일회성 작업이다.
+//
+// 전투 관련 GDD·부록은 이제 수동 관리한다(부록 19 "전투 코딩 계약" 참고). 자동 생성 도구를 다시
+// 도입하려면 멱등성과 최신 계약 반영을 먼저 증명해야 한다. 참조용으로만 보존하며, 실수로 실행되는
+// 것을 막기 위해 아래 가드에서 즉시 종료한다.
+if (require.main === module) {
+  console.error(
+    "ARCHIVED: update_maple_flat_combat_docs.cjs는 폐기된 4차 일회성 도구다. " +
+      "실행하면 Docs가 v4로 회귀하고 일부 문서가 중복 누적된다. 실행을 중단한다.",
+  );
+  process.exit(1);
+}
+
 const fs = require("node:fs");
 const path = require("node:path");
 const root = path.resolve(__dirname, "../..");

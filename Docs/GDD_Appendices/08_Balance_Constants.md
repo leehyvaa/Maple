@@ -429,7 +429,6 @@ ENGRAVING_SCROLL_TABLE
 DAILY_ECONOMY_TARGETS
 ```
 
-<!-- MAPLE_FLAT_COMBAT_V4 -->
 ## 평지 전투 데이터 소스
 
 | 데이터 | 주요 키 |

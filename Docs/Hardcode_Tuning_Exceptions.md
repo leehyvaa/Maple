@@ -38,8 +38,6 @@
 - `node tools/msw/audit_release.cjs` — 릴리스 게이트 (combat_regression 포함)
 - 본 문서 — 85건 예외 근거 (분기별 재심사 시 갱신)
 
-
-<!-- MAPLE_FLAT_COMBAT_V4 -->
 ## 2026-07-26 이관
 
 `hardcode_inventory.cjs --name=ManualExplorationUILogic`와

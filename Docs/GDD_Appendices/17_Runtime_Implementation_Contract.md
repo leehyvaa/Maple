@@ -182,7 +182,6 @@ maker_stop
 
 검증이 끝나면 Maker를 Edit mode로 종료한다.
 
-<!-- MAPLE_FLAT_COMBAT_V5 -->
 ## 서버 권위 전투/리플레이 계약 v2
 
 - `HeadlessCombatLogic`과 leaf들이 배치부터 승패까지 유일한 결과 권위다.

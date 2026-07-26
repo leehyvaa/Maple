@@ -211,8 +211,6 @@ release audit가 발견 즉시 실패합니다.
 
 증거 범위도 과장하지 않습니다. 이 로그인 프로필은 `migratedKeys=0`이므로 CUSTOM 레거시 이관 branch를 이번 Play에서 직접 실행한 것은 아니며, 전용 `DE-GROWTH CUSTOM_POLICY_MIGRATED` 로그가 회귀 증거입니다. 또한 이번 로그에는 `DE-PUBLIC SNAPSHOT_VALIDATED`가 없으므로 공개 snapshot publish의 positive-path 완료를 직접 입증하지는 않습니다. 이번 Maker clean boot는 등록·Catalog 로드·기본 초기화의 건전성 근거이지, 위 장비 표시 투영·양쪽 pending 필드 제거·자동 정산 COMPLETE/일반 실패/BLOCKED_USER_CHOICE/레거시 `SETTLEMENT + BLOCKED` 전이를 직접 실행한 fixture가 아닙니다. 이 계약들은 각각의 직접 상태 fixture로 별도 회귀 검증해야 합니다. 레거시 fixture 로그인과 실제 수동 탐험 dispatch/publish도 최종 회귀 시나리오에 유지합니다. 정적 감사만 통과하고 “실행된다”고 결론 내리지 않습니다.
 
-
-<!-- MAPLE_FLAT_COMBAT_V4 -->
 ## 2026-07-26 전투 전환 감사
 
 서버 권위 x축 콜라이더와 cue-only 클라이언트로 전환했다. 전투 소스와 전투 CSV의 구형 위치 순서 선택자 검색 결과는 0건이다. 결정론 게이트는 실제 mLua 메서드/CSV 계약 및 Maker 지문 로그를 대조한다.

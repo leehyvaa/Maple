@@ -1824,7 +1824,6 @@ SpawnByModelId parent는 nil이 아니다.
 - 저장 callback은 시작 generation과 일치할 때만 dirty를 해제한다. 정산 claim과 자동 탐험 dispatch/claim처럼 복구 경계가 중요한 전이는 8-key 원자 저장을 명시적 예외로 유지한다.
 - CSV 헤더와 안정 ID를 함부로 바꾸지 않고 참조 ID가 실제 행을 가리키는지 검증한다. 새 마스터는 중앙 저장소 로더와 콘텐츠 예상 개수 검증에 함께 등록한다.
 
-<!-- MAPLE_FLAT_COMBAT_V4 -->
 ## 평지 전투 책임 분리
 
 | leaf | 책임 |

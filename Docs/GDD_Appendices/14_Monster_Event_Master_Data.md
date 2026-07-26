@@ -171,7 +171,6 @@
 
 ---
 
-<!-- MAPLE_FLAT_COMBAT_V4 -->
 ## 몬스터 공격 데이터 계약
 
 `basicAttackJson`과 `patternsJson`은 `selector`, `hit_type`, `box_width`,
