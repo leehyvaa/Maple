@@ -115,6 +115,36 @@ script SquadDataComponent extends Component
 		data.squads = data.squads or {}
 		local squadCount = _SquadRuleCatalogLogic:GetInteger("REGULAR_SQUAD_COUNT")
 		local changed = false
+		local regularMigration = self:SupportMigrateRegularSquads(data, squadCount)
+		if not regularMigration.ok then
+			return regularMigration
+		end
+		if regularMigration.changed then
+			changed = true
+		end
+		local specialMigration = _SpecialFormationRulesLogic:EnsureSchema(data)
+		if not specialMigration.ok then
+			return { ok = false, changed = false, code = specialMigration.code }
+		end
+		if specialMigration.changed then
+			changed = true
+		end
+		local sourceMigration = self:SupportMigrateSpecialFormationSources(data)
+		if sourceMigration.changed then
+			changed = true
+		end
+		if changed then
+			data.dataVersion = (data.dataVersion or 1) + 1
+			self.PayloadJson = _HttpService:JSONEncode(data)
+			log("DE-DATA SQUAD_MIGRATED slots=" .. tostring(squadCount)
+				.. " specialMembers=" .. tostring(_SquadRuleCatalogLogic:GetInteger("SPECIAL_MEMBER_REQUIRED")))
+		end
+		return { ok = true, changed = changed }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table SupportMigrateRegularSquads(table data, integer squadCount)
+		local changed = false
 		local usedIds = {}
 		for index, squad in ipairs(data.squads) do
 			local normalizedSquadId = _SquadRuleCatalogLogic:NormalizePersistedSquadId(squad.squadId or "")
@@ -169,13 +199,12 @@ script SquadDataComponent extends Component
 				changed = true
 			end
 		end
-		local specialMigration = _SpecialFormationRulesLogic:EnsureSchema(data)
-		if not specialMigration.ok then
-			return { ok = false, changed = false, code = specialMigration.code }
-		end
-		if specialMigration.changed then
-			changed = true
-		end
+		return { ok = true, changed = changed }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table SupportMigrateSpecialFormationSources(table data)
+		local changed = false
 		for _, formationKind in ipairs({ "RAID", "CHAMPIONS_A", "CHAMPIONS_B" }) do
 			local formation = data.specialFormations[formationKind]
 			if formation ~= nil then
@@ -198,12 +227,6 @@ script SquadDataComponent extends Component
 					changed = true
 				end
 			end
-		end
-		if changed then
-			data.dataVersion = (data.dataVersion or 1) + 1
-			self.PayloadJson = _HttpService:JSONEncode(data)
-			log("DE-DATA SQUAD_MIGRATED slots=" .. tostring(squadCount)
-				.. " specialMembers=" .. tostring(_SquadRuleCatalogLogic:GetInteger("SPECIAL_MEMBER_REQUIRED")))
 		end
 		return { ok = true, changed = changed }
 	end
@@ -305,6 +328,7 @@ script SquadDataComponent extends Component
 
 	@ExecSpace("ServerOnly")
 	method table SetSpecialFormation(string formationKind, string firstCharacterId, string secondCharacterId, string thirdCharacterId, string fourthCharacterId, integer expectedVersion, string clientActionId, any characterData, any pendingJobs)
+		local characterDataRows = characterData
 		-- Commits one exact-size RAID or CHAMPIONS formation after server-side ownership and availability checks.
 		local data = self:GetData()
 		if data == nil then
@@ -335,7 +359,7 @@ script SquadDataComponent extends Component
 			return { ok = false, code = "CHARACTER_DOMAIN_MISSING", version = formation.version, mutated = false }
 		end
 		for _, characterId in ipairs(memberIds) do
-			local eligibility = characterData:GetEligibility(characterId, pendingJobs)
+			local eligibility = characterDataRows:GetEligibility(characterId, pendingJobs)
 			if not eligibility.ok then
 				return { ok = false, code = eligibility.code, version = formation.version, mutated = false }
 			end
@@ -375,6 +399,7 @@ script SquadDataComponent extends Component
 
 	@ExecSpace("ServerOnly")
 	method table SetSquad(string squadId, string firstCharacterId, string secondCharacterId, string thirdCharacterId, integer expectedVersion, string clientActionId, any characterData, any pendingJobs)
+		local characterDataRows = characterData
 		-- Performs set squad within the script's declared authority.
 		local data = self:GetData()
 		if data == nil or data.squads == nil then
@@ -423,7 +448,7 @@ script SquadDataComponent extends Component
 			seen[characterId] = true
 		end
 		for _, characterId in ipairs(memberIds) do
-			local eligibility = characterData:GetEligibility(characterId, pendingJobs)
+			local eligibility = characterDataRows:GetEligibility(characterId, pendingJobs)
 			if not eligibility.ok then
 				return { ok = false, code = eligibility.code, version = squad.version, mutated = false }
 			end

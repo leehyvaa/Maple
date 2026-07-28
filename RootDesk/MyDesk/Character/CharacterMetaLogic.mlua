@@ -3,193 +3,10 @@ script CharacterMetaLogic extends Logic
 
 	property integer ClientSequence = 0
 
-	property string LastOperation = ""
-
-	property boolean LastResultOk = false
-
-	property string LastCode = ""
-
-	property string LastPayloadJson = ""
-
 	@ExecSpace("ServerOnly")
 	method void OnBeginPlay()
-		-- Announces that expedition progression is now applied inside settlement transactions instead of global polling.
-		log("DE-ARCH CHARACTER_META_FACADE_READY layers=Domain,Application,Facade mode=EVENT_DRIVEN")
-	end
-
-	@ExecSpace("ServerOnly")
-	method integer StableHash(string value)
-		-- Performs stable hash within the script's declared authority.
-		return _CharacterMetaDomainLogic:StableHash(value)
-	end
-
-	@ExecSpace("ServerOnly")
-	method table ResolveOutfit(integer index)
-		-- Performs resolve outfit within the script's declared authority.
-		return _CharacterMetaDomainLogic:ResolveOutfit(index)
-	end
-
-	@ExecSpace("ServerOnly")
-	method table BuildAppearance(string ownerProfileCode, string characterId, integer hairIndex, integer faceIndex, integer outfitIndex)
-		-- Builds appearance from validated input without changing authority.
-		return _CharacterMetaDomainLogic:BuildAppearance(ownerProfileCode, characterId,
-			hairIndex, faceIndex, outfitIndex)
-	end
-
-	@ExecSpace("ServerOnly")
-	method string DefaultDisplayName(table character, string ownerProfileCode)
-		-- Performs default display name within the script's declared authority.
-		return _CharacterMetaDomainLogic:DefaultDisplayName(character, ownerProfileCode)
-	end
-
-	@ExecSpace("ServerOnly")
-	method boolean NormalizeCharacter(table character, string ownerProfileCode)
-		-- Builds character from validated input without changing authority.
-		return _CharacterMetaDomainLogic:NormalizeCharacter(character, ownerProfileCode)
-	end
-
-	@ExecSpace("ServerOnly")
-	method boolean RandomizeFreshStarterPotential(table data, string ownerProfileCode)
-		-- Performs randomize fresh starter potential within the script's declared authority.
-		return _CharacterMetaDomainLogic:RandomizeFreshStarterPotential(data, ownerProfileCode)
-	end
-
-	@ExecSpace("ServerOnly")
-	method table NormalizeMeta(table data, string ownerProfileCode)
-		-- Builds meta from validated input without changing authority.
-		return _CharacterMetaDomainLogic:NormalizeMeta(data, ownerProfileCode)
-	end
-
-	@ExecSpace("ServerOnly")
-	method void MarkMetaOperation(table meta, string operationId)
-		-- Performs mark meta operation within the script's declared authority.
-		_CharacterMetaDomainLogic:MarkMetaOperation(meta, operationId)
-	end
-
-	@ExecSpace("ServerOnly")
-	method integer CountActiveCharacters(table data)
-		-- Returns active characters for the current caller.
-		return _CharacterMetaDomainLogic:CountActiveCharacters(data)
-	end
-
-	@ExecSpace("ServerOnly")
-	method table ValidateRosterCapacity(any characterData, integer incomingCount)
-		-- Validates roster capacity before dependent work continues.
-		return _CharacterMetaApplicationLogic:ValidateRosterCapacity(characterData, incomingCount)
-	end
-
-	@ExecSpace("ServerOnly")
-	method integer RelationshipLevel(integer points)
-		-- Performs relationship level within the script's declared authority.
-		return _CharacterMetaDomainLogic:RelationshipLevel(points)
-	end
-
-	@ExecSpace("ServerOnly")
-	method integer ApplyRelationshipGain(table record, integer basePoints, integer passiveBp)
-		-- Performs apply relationship gain within the script's declared authority.
-		return _CharacterMetaDomainLogic:ApplyRelationshipGain(record, basePoints, passiveBp)
-	end
-
-	@ExecSpace("ServerOnly")
-	method string PairKey(string firstId, string secondId)
-		-- Performs pair key within the script's declared authority.
-		return _CharacterMetaDomainLogic:PairKey(firstId, secondId)
-	end
-
-	@ExecSpace("ServerOnly")
-	method void MarkRunProcessed(table meta, string runId)
-		-- Performs mark run processed within the script's declared authority.
-		_CharacterMetaDomainLogic:MarkRunProcessed(meta, runId)
-	end
-
-	@ExecSpace("ServerOnly")
-	method boolean ProcessExpedition(table data, table facts)
-		-- Performs process expedition within the script's declared authority.
-		return _CharacterMetaDomainLogic:ProcessExpedition(data, facts)
-	end
-
-	@ExecSpace("ServerOnly")
-	method table BuildManualFacts(table runData)
-		-- Builds manual facts from validated input without changing authority.
-		return _CharacterMetaDomainLogic:BuildManualFacts(runData)
-	end
-
-	@ExecSpace("ServerOnly")
-	method table BuildAutoFacts(table job)
-		-- Builds auto facts from validated input without changing authority.
-		return _CharacterMetaDomainLogic:BuildAutoFacts(job)
-	end
-
-	@ExecSpace("ServerOnly")
-	method boolean CaptureRetirementSnapshots(table data, table pendingData)
-		-- Performs capture retirement snapshots within the script's declared authority.
-		return _CharacterMetaDomainLogic:CaptureRetirementSnapshots(data, pendingData)
-	end
-
-	@ExecSpace("ServerOnly")
-	method boolean IsHallEligible(table character)
-		-- Returns whether the current state satisfies the hall eligible condition.
-		return _CharacterMetaDomainLogic:IsHallEligible(character)
-	end
-
-	@ExecSpace("ServerOnly")
-	method boolean ReconcileHallOfFame(table data, table pendingData)
-		-- Performs reconcile hall of fame within the script's declared authority.
-		return _CharacterMetaDomainLogic:ReconcileHallOfFame(data, pendingData)
-	end
-
-	@ExecSpace("ServerOnly")
-	method integer Utf8Length(string value)
-		-- Performs utf8 length within the script's declared authority.
-		return _CharacterMetaDomainLogic:Utf8Length(value)
-	end
-
-	@ExecSpace("ServerOnly")
-	method string ValidateDisplayName(table data, string characterId, string displayName)
-		-- Validates display name before dependent work continues.
-		return _CharacterMetaDomainLogic:ValidateDisplayName(data, characterId, displayName)
-	end
-
-	@ExecSpace("ServerOnly")
-	method table FindCharacter(table data, string characterId)
-		-- Returns character for the current caller.
-		return _CharacterMetaDomainLogic:FindCharacter(data, characterId)
-	end
-
-	@ExecSpace("ServerOnly")
-	method void PrepareLifecycleClaim(Entity owner, string jobId)
-		-- Performs prepare lifecycle claim within the script's declared authority.
-		_CharacterMetaApplicationLogic:PrepareLifecycleClaim(owner, jobId)
-	end
-
-	@ExecSpace("ServerOnly")
-	method table RefreshOwner(Entity owner)
-		-- Performs refresh owner within the script's declared authority.
-		return _CharacterMetaApplicationLogic:RefreshOwner(owner)
-	end
-
-	@ExecSpace("ServerOnly")
-	method table BuildSnapshot(Entity owner)
-		-- Builds snapshot from validated input without changing authority.
-		return _CharacterMetaApplicationLogic:BuildSnapshot(owner)
-	end
-
-	@ExecSpace("ServerOnly")
-	method Entity FindOwner(string userId)
-		-- Returns owner for the current caller.
-		return _CharacterMetaApplicationLogic:FindOwner(userId)
-	end
-
-	@ExecSpace("ServerOnly")
-	method string ValidateRequest(string userId, string operationId)
-		-- Validates request before dependent work continues.
-		return _CharacterMetaApplicationLogic:ValidateRequest(userId, operationId)
-	end
-
-	@ExecSpace("ServerOnly")
-	method boolean CommitCharacters(Entity owner, table data, string reason)
-		-- Performs commit characters within the script's declared authority.
-		return _CharacterMetaApplicationLogic:CommitCharacters(owner, data, reason)
+		-- Announces that this script is only the bridge-facing request channel; domain and application work stays in the owning layers.
+		log("DE-ARCH CHARACTER_META_CHANNEL_READY layers=Domain,Application role=SUPPORT mode=EVENT_DRIVEN")
 	end
 
 	@ExecSpace("ServerOnly")
@@ -201,12 +18,6 @@ script CharacterMetaLogic extends Logic
 		end
 		self:ReceiveMetaResult(result.operation or "", result.ok == true, result.code or "UNKNOWN",
 			result.payloadJson or "", userId)
-	end
-
-	@ExecSpace("ServerOnly")
-	method void SendSnapshotResult(string operation, boolean ok, string code, Entity owner, string userId)
-		-- Performs send snapshot result within the script's declared authority.
-		self:DispatchResult(_CharacterMetaApplicationLogic:BuildResponse(operation, ok, code, owner, nil), userId)
 	end
 
 	@ExecSpace("ServerOnly")
@@ -260,10 +71,6 @@ script CharacterMetaLogic extends Logic
 	@ExecSpace("Client")
 	method void ReceiveMetaResult(string operation, boolean ok, string code, string payloadJson)
 		-- Publishes the character-meta result and invalidates the general snapshot after any mutation channel.
-		self.LastOperation = operation
-		self.LastResultOk = ok
-		self.LastCode = code
-		self.LastPayloadJson = payloadJson or ""
 		self.ClientSequence += 1
 		_UIPresentationEventBusLogic:Publish("CHARACTER_META_RESULT", operation, _HttpService:JSONEncode({
 			ok = ok, code = code, payloadJson = payloadJson or "", sequence = self.ClientSequence }))

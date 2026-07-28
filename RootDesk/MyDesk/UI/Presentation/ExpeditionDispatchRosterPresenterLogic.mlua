@@ -1,0 +1,142 @@
+@Logic
+script ExpeditionDispatchRosterPresenterLogic extends Logic
+
+	@ExecSpace("ClientOnly")
+	method Color ResolveColor(string styleId)
+		-- Updates client presentation state for resolve color.
+		local style = _ExpeditionPresentationRuleCatalogLogic:GetColor(styleId)
+		if style == nil then
+			return Color.white
+		end
+		return Color(style.r, style.g, style.b, style.a)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ApplyRosterCards(table entries, table view)
+		-- Updates client presentation state for apply roster cards.
+		if view == nil then
+			return
+		end
+		for index, entity in pairs(view.memberButtons or {}) do
+			local entry = entries ~= nil and entries[index] or nil
+			local nameEntity = view.memberNameEntities ~= nil and view.memberNameEntities[index] or nil
+			local stateEntity = view.memberStateEntities ~= nil and view.memberStateEntities[index] or nil
+			if isvalid(entity) then
+				entity.Enable = entry ~= nil
+				if entry ~= nil then
+					if isvalid(nameEntity) then
+						nameEntity.TextGUIRendererComponent.Text = entry.name .. "  Lv." .. tostring(entry.level)
+						nameEntity.TextGUIRendererComponent.FontColor = self:ResolveColor(entry.selected
+							and "DISPATCH_SELECTED_NAME" or "DISPATCH_AVAILABLE_NAME")
+					end
+					if isvalid(stateEntity) then
+						stateEntity.TextGUIRendererComponent.Text = entry.state
+						local stateStyle = entry.selected and "DISPATCH_SELECTED_STATE"
+							or (entry.lock ~= "" and "DISPATCH_LOCKED_STATE" or "DISPATCH_AVAILABLE_STATE")
+						stateEntity.TextGUIRendererComponent.FontColor = self:ResolveColor(stateStyle)
+					end
+					local selectionAssetKey = entry.selected and "UI.SELECTION.ACTIVE" or "UI.SELECTION.INACTIVE"
+					entity.SpriteGUIRendererComponent.ImageRUID = DataRef(
+						_PresentationAssetCatalogLogic:GetRuid(selectionAssetKey))
+					entity.SpriteGUIRendererComponent.Color = entry.lock ~= ""
+						and self:ResolveColor("DISPATCH_LOCKED_CARD") or Color.white
+					entity.ButtonComponent.Enable = true
+				end
+			end
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ApplySelectionSummary(table dto, table viewIn)
+		local view = viewIn
+		-- Updates client presentation state for apply selection summary.
+		if dto == nil or view == nil then
+			return
+		end
+		if isvalid(view.selectionTextEntity) then
+			view.selectionTextEntity.TextGUIRendererComponent.Text = dto.selectionText
+		end
+		if isvalid(view.confirmMembersEntity) then
+			view.confirmMembersEntity.ButtonComponent.Enable = dto.confirmEnabled
+		end
+		view.detailText.Text = dto.detailText
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ApplyCharacterDetail(table dto, table viewIn)
+		local view = viewIn
+		-- Updates client presentation state for apply character detail.
+		if dto == nil or view == nil then
+			return
+		end
+		if dto.hasCharacter ~= true then
+			if isvalid(view.detailNameEntity) then
+				view.detailNameEntity.TextGUIRendererComponent.Text = dto.name
+			end
+			if isvalid(view.detailAvatarEntity) then
+				view.detailAvatarEntity.Enable = false
+			end
+			return
+		end
+		if isvalid(view.detailNameEntity) then
+			view.detailNameEntity.TextGUIRendererComponent.Text = dto.name
+		end
+		if isvalid(view.detailStatusEntity) then
+			view.detailStatusEntity.TextGUIRendererComponent.Text = dto.status
+		end
+		if isvalid(view.detailStatsEntity) then
+			view.detailStatsEntity.TextGUIRendererComponent.Text = dto.stats
+		end
+		if isvalid(view.detailEquipmentEntity) then
+			view.detailEquipmentEntity.TextGUIRendererComponent.Text = dto.equipment
+		end
+		if isvalid(view.equipmentChangeEntity) then
+			view.equipmentChangeEntity.ButtonComponent.Enable = dto.equipmentChangeEnabled
+			view.equipmentChangeEntity.TextGUIRendererComponent.Text = dto.equipmentChangeText
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void HideRosterAvatars(table avatarEntities)
+		-- Updates client presentation state for hide roster avatars.
+		for _, avatar in pairs(avatarEntities or {}) do
+			if isvalid(avatar) then
+				avatar.Enable = false
+			end
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ApplyRosterAvatars(table rosterCharacters, table avatarEntities)
+		-- Updates client presentation state for apply roster avatars.
+		for index, avatar in pairs(avatarEntities or {}) do
+			local character = rosterCharacters ~= nil and rosterCharacters[index] or nil
+			if isvalid(avatar) then
+				avatar.Enable = false
+				if character ~= nil and (character.renderAppearance ~= nil or character.appearance ~= nil) then
+					_AvatarAppearanceUILogic:Apply(avatar, character.renderAppearance or character.appearance)
+				end
+			end
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RevealRosterAvatars(table rosterCharacters, table avatarEntities)
+		-- Updates client presentation state for reveal roster avatars.
+		for index, avatar in pairs(avatarEntities or {}) do
+			if isvalid(avatar) then
+				avatar.Enable = rosterCharacters ~= nil and rosterCharacters[index] ~= nil
+			end
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ApplyDetailAvatar(Entity avatarEntity, table appearance)
+		-- Updates client presentation state for apply detail avatar.
+		if not isvalid(avatarEntity) or appearance == nil then
+			return
+		end
+		_AvatarAppearanceUILogic:Apply(avatarEntity, appearance)
+	end
+
+end

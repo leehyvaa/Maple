@@ -2,7 +2,9 @@
 script ManualExplorationBossDomainLogic extends Logic
 
 	@ExecSpace("ServerOnly")
-	method void ResolveHiddenBossBattle(table run, table party, boolean won)
+	method void ResolveHiddenBossBattle(table runIn, table partyIn, boolean won)
+		local run = runIn
+		local party = partyIn
 		-- Implements the ResolveHiddenBossBattle responsibility behind the manual exploration facade.
 		local bpFull = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_BP_FULL")
 		local resourceScore = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_HIDDEN_BOSS_RESOURCE_SCORE")
@@ -44,7 +46,9 @@ script ManualExplorationBossDomainLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method boolean RegisterBossParticipant(table run, table party)
+	method boolean RegisterBossParticipant(table runIn, table partyIn)
+		local run = runIn
+		local party = partyIn
 		-- Implements the RegisterBossParticipant responsibility behind the manual exploration facade.
 		local maxParties = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_BOSS_SESSION_MAX_PARTIES")
 		local durationTicks = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_BOSS_SESSION_DURATION_TICKS")
@@ -111,7 +115,9 @@ script ManualExplorationBossDomainLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method void ResolveSharedBossSession(table run, table resolvingParty, boolean won)
+	method void ResolveSharedBossSession(table runIn, table resolvingPartyIn, boolean won)
+		local run = runIn
+		local resolvingParty = resolvingPartyIn
 		-- Headless combat resolves an individual squad's battle data, while the shared session keeps
 		-- its original ten-tick clock alive so eligible late arrivals can still join.
 		self:RegisterBossParticipant(run, resolvingParty)
@@ -158,17 +164,37 @@ script ManualExplorationBossDomainLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method void FinalizeSharedBossSession(table run, boolean won)
+	method void FinalizeSharedBossSession(table runIn, boolean won)
+		local run = runIn
 		-- Implements the FinalizeSharedBossSession responsibility behind the manual exploration facade.
 		local bpFull = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_BP_FULL")
-		local damageWeight = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_BOSS_CONTRIBUTION_DAMAGE_WEIGHT")
-		local tankingWeight = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_BOSS_CONTRIBUTION_TANKING_WEIGHT")
-		local healingWeight = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_BOSS_CONTRIBUTION_HEALING_WEIGHT")
-		local durationDefault = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_BOSS_SESSION_DURATION_TICKS")
 		local session = run.environment.bossSession
 		if session == nil or session.status ~= "ENGAGED" then
 			return
 		end
+		local metrics = self:SupportAggregateBossSessionMetrics(run, session)
+		session.status = won and "VICTORY" or "FAILED"
+		session.sharedBossHp = won and 0 or math.max(
+			_ExplorationRuleCatalogLogic:GetInteger("MANUAL_BOSS_MIN_SHARED_HP"), run.environment.bossHp)
+		self:SupportDistributeBossSessionRewards(run, session, won, bpFull, metrics.preliminaryTotal)
+		if won then
+			run.environment.bossHp = 0
+			run.environment.bossDefeated = true
+			run.environment.centralGateOpen = true
+		end
+		local durationDefault = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_BOSS_SESSION_DURATION_TICKS")
+		log("DE-GDD10 BOSS_SESSION_RESULT winner=" .. tostring(won) .. " parties="
+			.. tostring(#(session.participantOrder or {})) .. " duration=" .. tostring(session.durationTicks or durationDefault)
+			.. " elapsed=" .. tostring(session.elapsedTicks or 0))
+	end
+
+	@ExecSpace("ServerOnly")
+	method table SupportAggregateBossSessionMetrics(table run, table session)
+		local damageWeight = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_BOSS_CONTRIBUTION_DAMAGE_WEIGHT")
+		local tankingWeight = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_BOSS_CONTRIBUTION_TANKING_WEIGHT")
+		local healingWeight = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_BOSS_CONTRIBUTION_HEALING_WEIGHT")
+		local durationDefault = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_BOSS_SESSION_DURATION_TICKS")
+		local bpFull = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_BP_FULL")
 		local totalDamage = 0
 		local totalTanking = 0
 		local totalHealing = 0
@@ -209,9 +235,17 @@ script ManualExplorationBossDomainLogic extends Logic
 			entry.preliminaryContributionBp = scoreBp
 			preliminaryTotal += scoreBp
 		end
-		session.status = won and "VICTORY" or "FAILED"
-		session.sharedBossHp = won and 0 or math.max(
-			_ExplorationRuleCatalogLogic:GetInteger("MANUAL_BOSS_MIN_SHARED_HP"), run.environment.bossHp)
+		return { preliminaryTotal = preliminaryTotal }
+	end
+
+	@ExecSpace("ServerOnly")
+	method void SupportDistributeBossSessionRewards(table run, table session, boolean won, integer bpFull, integer preliminaryTotal)
+		local rewardEligibilityMinBp = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_BOSS_REWARD_ELIGIBILITY_MIN_BP")
+		local rewardEligibleMinScore = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_BOSS_REWARD_ELIGIBLE_MIN_SCORE")
+		local rewardFullScore = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_BOSS_REWARD_FULL_SCORE")
+		local rewardIneligibleScore = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_BOSS_REWARD_INELIGIBLE_SCORE")
+		local successRetainedRewardBp = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_SUCCESS_RETAINED_REWARD_BP")
+		local forcedRetireRetainedRewardBp = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_FORCED_RETIRE_RETAINED_REWARD_BP")
 		for _, partyId in ipairs(session.participantOrder or {}) do
 			local participant = run.parties[partyId]
 			local entry = session.participants[partyId]
@@ -219,8 +253,7 @@ script ManualExplorationBossDomainLogic extends Logic
 				and math.floor((entry.preliminaryContributionBp or 0) * bpFull / preliminaryTotal)
 				or math.floor(bpFull / math.max(1, #(session.participantOrder or {})))
 			entry.contributionBp = contributionBp
-			entry.rewardEligible = won and contributionBp
-				>= _ExplorationRuleCatalogLogic:GetInteger("MANUAL_BOSS_REWARD_ELIGIBILITY_MIN_BP")
+			entry.rewardEligible = won and contributionBp >= rewardEligibilityMinBp
 			entry.state = won and "COMPLETED" or "FAILED"
 			if participant ~= nil then
 				participant.bossEngaged = false
@@ -229,28 +262,18 @@ script ManualExplorationBossDomainLogic extends Logic
 				participant.bossExitReady = won
 				if won then
 					participant.resourceScore = (participant.resourceScore or 0)
-						+ (entry.rewardEligible and math.max(
-							_ExplorationRuleCatalogLogic:GetInteger("MANUAL_BOSS_REWARD_ELIGIBLE_MIN_SCORE"),
-							math.floor(_ExplorationRuleCatalogLogic:GetInteger("MANUAL_BOSS_REWARD_FULL_SCORE")
-								* contributionBp / bpFull))
-							or _ExplorationRuleCatalogLogic:GetInteger("MANUAL_BOSS_REWARD_INELIGIBLE_SCORE"))
+						+ (entry.rewardEligible and math.max(rewardEligibleMinScore,
+							math.floor(rewardFullScore * contributionBp / bpFull))
+							or rewardIneligibleScore)
 					participant.state = "FINISHED_BOSS"
-					participant.retainedRewardBp = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_SUCCESS_RETAINED_REWARD_BP")
+					participant.retainedRewardBp = successRetainedRewardBp
 				else
 					participant.state = "FORCED_RETIRED"
-					participant.retainedRewardBp = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_FORCED_RETIRE_RETAINED_REWARD_BP")
+					participant.retainedRewardBp = forcedRetireRetainedRewardBp
 					participant.injuryCause = "BOSS_FAILURE"
 				end
 			end
 		end
-		if won then
-			run.environment.bossHp = 0
-			run.environment.bossDefeated = true
-			run.environment.centralGateOpen = true
-		end
-		log("DE-GDD10 BOSS_SESSION_RESULT winner=" .. tostring(won) .. " parties="
-			.. tostring(#(session.participantOrder or {})) .. " duration=" .. tostring(session.durationTicks or durationDefault)
-			.. " elapsed=" .. tostring(session.elapsedTicks or 0))
 	end
 
 end

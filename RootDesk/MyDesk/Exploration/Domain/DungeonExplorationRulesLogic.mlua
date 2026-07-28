@@ -107,8 +107,7 @@ script DungeonExplorationRulesLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method number GetPartyExplorationModifier(table snapshots, string operationId, string themeId, string targetId)
 		-- Delegates GetPartyExplorationModifier while this class preserves its public compatibility boundary.
-		return _DungeonExplorationRulesSupportLogic:SupportGetPartyExplorationModifier(
-			self,
+		return _DungeonExplorationRulesSupportLogic:BuildPartyExplorationModifier(
 			snapshots,
 			operationId,
 			themeId,
@@ -328,13 +327,13 @@ script DungeonExplorationRulesLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method void ApplyPartyHpDeltaBp(table party, integer deltaBp)
 		-- Delegates ApplyPartyHpDeltaBp while this class preserves its public compatibility boundary.
-		_DungeonExplorationRulesSupportLogic:SupportApplyPartyHpDeltaBp(self, party, deltaBp)
+		_DungeonExplorationRulesSupportLogic:BuildApplyPartyHpDeltaBp( party, deltaBp)
 	end
 
 	@ExecSpace("ServerOnly")
 	method void ApplyThemeAction(table party, string themeId, string action)
 		-- Delegates ApplyThemeAction while this class preserves its public compatibility boundary.
-		_DungeonExplorationRulesSupportLogic:SupportApplyThemeAction(self, party, themeId, action)
+		_DungeonExplorationRulesSupportLogic:BuildApplyThemeAction( party, themeId, action)
 	end
 
 	@ExecSpace("ServerOnly")
@@ -344,7 +343,8 @@ script DungeonExplorationRulesLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method table ApplyExhaustionAction(table party)
+	method table ApplyExhaustionAction(table partyIn)
+		local party = partyIn
 		-- Performs apply exhaustion action within the script's declared authority.
 		if (party.supply or 0) > 0 then
 			party.exhaustionCount = 0
@@ -377,13 +377,13 @@ script DungeonExplorationRulesLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table BuildWeeklyMutation(integer seed, string dungeonId)
 		-- Delegates BuildWeeklyMutation while this class preserves its public compatibility boundary.
-		return _DungeonExplorationRulesSupportLogic:SupportBuildWeeklyMutation(self, seed, dungeonId)
+		return _DungeonExplorationRulesSupportLogic:BuildWeeklyMutation( seed, dungeonId)
 	end
 
 	@ExecSpace("ServerOnly")
 	method integer CountHiddenBossTriggerNodes(table run)
 		-- Delegates CountHiddenBossTriggerNodes while this class preserves its public compatibility boundary.
-		return _DungeonExplorationRulesSupportLogic:SupportCountHiddenBossTriggerNodes(self, run)
+		return _DungeonExplorationRulesSupportLogic:BuildHiddenBossTriggerNodeCount( run)
 	end
 
 	@ExecSpace("ServerOnly")
@@ -408,7 +408,8 @@ script DungeonExplorationRulesLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method boolean RegisterExplicitHiddenBossTrigger(table run, string nodeId, boolean explicitlyActivated, string nodeType)
+	method boolean RegisterExplicitHiddenBossTrigger(table runIn, string nodeId, boolean explicitlyActivated, string nodeType)
+		local run = runIn
 		-- Hidden-boss progress is accepted only from an explicit activation on an event node.
 		-- Callers must not reuse farming clears or passive event visits as trigger progress.
 		if explicitlyActivated ~= true or string.upper(nodeType or "") ~= "EVENT" or nodeId == nil or nodeId == "" then
@@ -434,30 +435,42 @@ script DungeonExplorationRulesLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method table ApplyHiddenBossTier(table encounter)
+	method table ApplyHiddenBossTier(table encounterIn)
+		local encounter = encounterIn
 		-- Appendix 14 hidden tier: HP x1.75, attack x1.30, both reductions +8%p,
 		-- dodge +3%p and pattern cooldown x0.90. The headless model stores reductions as
 		-- defense/resist scores, so the additive 8%p is frozen as explicit bp modifiers too.
 		encounter.kind = "HIDDEN_BOSS"
 		encounter.bossTier = "HIDDEN"
+		local hiddenBossHpBp = _ExplorationRuleCatalogLogic:GetInteger("HIDDEN_BOSS_HP_BP")
+		local hiddenBossAttackBp = _ExplorationRuleCatalogLogic:GetInteger("HIDDEN_BOSS_ATTACK_BP")
+		local hiddenBossMagicBp = _ExplorationRuleCatalogLogic:GetInteger("HIDDEN_BOSS_MAGIC_BP")
+		local hiddenBossDefenseFlat = _ExplorationRuleCatalogLogic:GetInteger("HIDDEN_BOSS_DEFENSE_FLAT")
+		local hiddenBossResistFlat = _ExplorationRuleCatalogLogic:GetInteger("HIDDEN_BOSS_RESIST_FLAT")
+		local hiddenBossPhysicalReductionBonusBp = _ExplorationRuleCatalogLogic:GetInteger(
+			"HIDDEN_BOSS_PHYSICAL_REDUCTION_BONUS_BP")
+		local hiddenBossMagicReductionBonusBp = _ExplorationRuleCatalogLogic:GetInteger(
+			"HIDDEN_BOSS_MAGIC_REDUCTION_BONUS_BP")
+		local hiddenBossDodgeMaxBp = _ExplorationRuleCatalogLogic:GetInteger("HIDDEN_BOSS_DODGE_MAX_BP")
+		local hiddenBossDodgeBonusBp = _ExplorationRuleCatalogLogic:GetInteger("HIDDEN_BOSS_DODGE_BONUS_BP")
+		local hiddenBossPatternCooldownBp = _ExplorationRuleCatalogLogic:GetInteger("HIDDEN_BOSS_PATTERN_COOLDOWN_BP")
+		local basisPoints = self:BasisPoints()
 		for _, monster in ipairs(encounter.monsters or {}) do
 			monster.maxHp = math.max(1, math.floor((monster.maxHp or 1)
-				* _ExplorationRuleCatalogLogic:GetInteger("HIDDEN_BOSS_HP_BP") / self:BasisPoints()))
+				* hiddenBossHpBp / basisPoints))
 			monster.attack = math.max(1, math.floor((monster.attack or 1)
-				* _ExplorationRuleCatalogLogic:GetInteger("HIDDEN_BOSS_ATTACK_BP") / self:BasisPoints()))
+				* hiddenBossAttackBp / basisPoints))
 			monster.magic = math.max(1, math.floor((monster.magic or monster.attack or 1)
-				* _ExplorationRuleCatalogLogic:GetInteger("HIDDEN_BOSS_MAGIC_BP") / self:BasisPoints()))
+				* hiddenBossMagicBp / basisPoints))
 			monster.defense = (monster.defense or 0)
-				+ _ExplorationRuleCatalogLogic:GetInteger("HIDDEN_BOSS_DEFENSE_FLAT")
+				+ hiddenBossDefenseFlat
 			monster.resist = (monster.resist or 0)
-				+ _ExplorationRuleCatalogLogic:GetInteger("HIDDEN_BOSS_RESIST_FLAT")
-			monster.physicalReductionBonusBp = _ExplorationRuleCatalogLogic:GetInteger(
-				"HIDDEN_BOSS_PHYSICAL_REDUCTION_BONUS_BP")
-			monster.magicReductionBonusBp = _ExplorationRuleCatalogLogic:GetInteger(
-				"HIDDEN_BOSS_MAGIC_REDUCTION_BONUS_BP")
-			monster.dodgeBp = math.min(_ExplorationRuleCatalogLogic:GetInteger("HIDDEN_BOSS_DODGE_MAX_BP"),
-				(monster.dodgeBp or 0) + _ExplorationRuleCatalogLogic:GetInteger("HIDDEN_BOSS_DODGE_BONUS_BP"))
-			monster.patternCooldownBp = _ExplorationRuleCatalogLogic:GetInteger("HIDDEN_BOSS_PATTERN_COOLDOWN_BP")
+				+ hiddenBossResistFlat
+			monster.physicalReductionBonusBp = hiddenBossPhysicalReductionBonusBp
+			monster.magicReductionBonusBp = hiddenBossMagicReductionBonusBp
+			monster.dodgeBp = math.min(hiddenBossDodgeMaxBp,
+				(monster.dodgeBp or 0) + hiddenBossDodgeBonusBp)
+			monster.patternCooldownBp = hiddenBossPatternCooldownBp
 			monster.boss = true
 		end
 		return encounter
@@ -550,8 +563,7 @@ script DungeonExplorationRulesLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table ResolveMiniGameEnvelope(integer seed, integer turn, string nodeId, string miniGameKind, table snapshots, string grade, string themeId, integer reportedClientScore)
 		-- Delegates ResolveMiniGameEnvelope while this class preserves its public compatibility boundary.
-		return _DungeonExplorationRulesSupportLogic:SupportResolveMiniGameEnvelope(
-			self,
+		return _DungeonExplorationRulesSupportLogic:BuildResolveMiniGameEnvelope(
 			seed,
 			turn,
 			nodeId,

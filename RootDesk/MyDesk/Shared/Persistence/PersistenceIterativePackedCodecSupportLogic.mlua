@@ -1,0 +1,88 @@
+@Logic
+script PersistenceIterativePackedCodecSupportLogic extends Logic
+
+	@ExecSpace("ServerOnly")
+	method void OnBeginPlay()
+		-- Confirms iterative packed codec support is registered before decode begins.
+		log("DE-ARCH PERSISTENCE_ITERATIVE_PACKED_CODEC_SUPPORT_READY")
+	end
+
+	@ExecSpace("ServerOnly")
+	method table SupportUnpackIterativePayloadTree(table wrapper, table aliases, string emptySentinel, integer maximumDepth, integer maximumNodes)
+		-- Unpacks one CHARACTERS_PACKED_3 payload tree without mutating the wrapper.
+		local holder = {}
+		local stack = { { value = wrapper.payload, parent = holder, key = "root", depth = 0 } }
+		local nodes = 0
+		while #stack > 0 do
+			local frame = stack[#stack]
+			stack[#stack] = nil
+			local value = frame.value
+			nodes += 1
+			if frame.depth > maximumDepth or nodes > maximumNodes then
+				return { ok = false, code = "PERSIST_CODEC_BOUNDS" }
+			end
+			if type(value) == "number" and value < 0 then
+				local stringIndex = -value
+				if stringIndex ~= math.floor(stringIndex) or stringIndex < 1
+					or wrapper.stringDictionary[stringIndex] == nil then
+					return { ok = false, code = "PERSIST_CODEC_STRING_TOKEN" }
+				end
+				frame.parent[frame.key] = wrapper.stringDictionary[stringIndex]
+			elseif type(value) ~= "table" then
+				frame.parent[frame.key] = value
+			else
+				local tableCount = 0
+				local maximumIndex = 0
+				for key, _ in pairs(value) do
+					if type(key) ~= "number" or key < 1 or key ~= math.floor(key) then
+						return { ok = false, code = "PERSIST_CODEC_NODE_SHAPE" }
+					end
+					tableCount += 1
+					maximumIndex = math.max(maximumIndex, key)
+				end
+				if tableCount == 0 or tableCount ~= maximumIndex then
+					return { ok = false, code = "PERSIST_CODEC_NODE_SHAPE" }
+				end
+				if tableCount == 1 and value[1] == 0 then
+					frame.parent[frame.key] = { [emptySentinel .. "O"] = true }
+				elseif value[1] == -1 then
+					local arrayResult = tableCount == 1 and { emptySentinel .. "A" } or {}
+					frame.parent[frame.key] = arrayResult
+					for index = tableCount, 2, -1 do
+						stack[#stack + 1] = { value = value[index], parent = arrayResult,
+							key = index - 1, depth = frame.depth + 1 }
+					end
+				elseif value[1] == -2 then
+					if tableCount ~= 2 or type(value[2]) ~= "number" or value[2] >= 0 then
+						return { ok = false, code = "PERSIST_CODEC_NUMBER_TOKEN" }
+					end
+					frame.parent[frame.key] = value[2]
+				else
+					if tableCount % 2 ~= 0 then
+						return { ok = false, code = "PERSIST_CODEC_OBJECT_SHAPE" }
+					end
+					local objectResult = {}
+					local seenProperties = {}
+					frame.parent[frame.key] = objectResult
+					for index = tableCount - 1, 1, -2 do
+						local token = value[index]
+						local propertyName = nil
+						if type(token) == "number" and token > 0 and token == math.floor(token) then
+							propertyName = aliases[token] ~= nil and aliases[token].propertyName or nil
+						elseif type(token) == "string" then
+							propertyName = token
+						end
+						if propertyName == nil or seenProperties[propertyName] == true then
+							return { ok = false, code = "PERSIST_CODEC_KEY_TOKEN" }
+						end
+						seenProperties[propertyName] = true
+						stack[#stack + 1] = { value = value[index + 1], parent = objectResult,
+							key = propertyName, depth = frame.depth + 1 }
+					end
+				end
+			end
+		end
+		return { ok = true, code = "OK", data = holder.root }
+	end
+
+end

@@ -1,0 +1,298 @@
+@Logic
+script FacilityManagementLifecycleSupportLogic extends Logic
+	property table RegisteredViews = nil
+
+	@ExecSpace("ClientOnly")
+	method void RegisterView(string sessionKey, FacilityManagementUILogic view)
+		if self.RegisteredViews == nil then
+			self.RegisteredViews = {}
+		end
+		self.RegisteredViews[sessionKey or ""] = view
+	end
+
+	@ExecSpace("ClientOnly")
+	method FacilityManagementUILogic GetRegisteredView(string sessionKey)
+		if self.RegisteredViews == nil then
+			return nil
+		end
+		return self.RegisteredViews[sessionKey or ""]
+	end
+
+
+	@ExecSpace("ClientOnly")
+	method void OnBeginPlay()
+		-- Confirms that facility-management UI lifecycle support is available on the client.
+		log("DE-ARCH FACILITY_MANAGEMENT_UI_SUPPORT_READY")
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SupportRender(string sessionKey)
+		local view = self:GetRegisteredView(sessionKey)
+		if view == nil then return end
+
+		-- Updates client presentation state for render.
+		if view.Snapshot == nil or view.Snapshot.lifecycle == nil then
+			view.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.facility.081")
+			return
+		end
+		local lifecycle = view.Snapshot.lifecycle
+		local wallet = view.Snapshot.wallet or {}
+		local scoutRules = view.Snapshot.facilityRules or {}
+		local acceleration = scoutRules.promotionAcceleration or {}
+		local acceleratorOwned = wallet[acceleration.itemId or ""] or 0
+		local summary = _FacilityManagementPresentationPolicyLogic:BuildFacilitySummary(
+			lifecycle, wallet, scoutRules, acceleratorOwned)
+		view.AcademyUpgradeButton.Entity.TextGUIRendererComponent.Text = summary.preferenceButtonText
+		view.FacilityText.Text = summary.facilityText
+		local selected = view:FindSelectedCharacter()
+		if selected == nil then
+			view.SelectedText.Text = _PresentationCopyCatalogLogic:Text("ui.facility.105")
+		else
+			local injury = selected.injury ~= nil and selected.injury.severity or "NONE"
+			view.SelectedText.Text = _PresentationCopyCatalogLogic:Text("ui.facility.106")
+				.. view:CharacterDisplayName(selected)
+				.. "  Lv."
+				.. tostring(selected.level)
+					.. _PresentationCopyCatalogLogic:Text("ui.facility.107")
+					.. tostring(selected.promotion
+					or 0)
+					.. _PresentationCopyCatalogLogic:Text("ui.facility.108")
+					.. tostring(selected.potential)
+					.. _PresentationCopyCatalogLogic:Text("ui.facility.109")
+					.. view:InjuryLabel(injury)
+		end
+		local rows = {}
+		view.ReadyJobId = ""
+		view.ActiveJobId = ""
+		view.ActivePromotionJobId = ""
+		view.ActiveScoutJobId = ""
+		for id, job in pairs(lifecycle.jobs or {}) do
+			if id ~= "schemaVersion" and job.state ~= "CLAIMED" and job.state ~= "CANCELLED" then
+				table.insert(rows, { id = id, text = view:JobKindLabel(job.kind) .. " · " .. view:JobStateLabel(job.state) })
+				if job.kind ~= "SCOUT" and job.state == "READY" and view.ReadyJobId == "" then
+					view.ReadyJobId = id
+				end
+				if job.kind ~= "SCOUT" and view.ActiveJobId == "" then
+					view.ActiveJobId = id
+				end
+				if job.kind == "PROMOTE" and job.state == "RUNNING" and view.ActivePromotionJobId == "" then
+					view.ActivePromotionJobId = id
+				end
+				if job.kind == "SCOUT" and job.state == "RUNNING" and view.ActiveScoutJobId == "" then
+					view.ActiveScoutJobId = id
+				end
+			end
+		end
+		table.sort(rows, function(a, b) return a.id < b.id end)
+		local lines = {}
+		for _, row in ipairs(rows) do
+			table.insert(lines, row.text)
+		end
+		if #lines == 0 then
+			table.insert(lines, _PresentationCopyCatalogLogic:Text("ui.facility.110"))
+		end
+		view.JobText.Text = table.concat(lines, "\n")
+		local canAcceleratePromotion = view.ActivePromotionJobId ~= ""
+			and acceleratorOwned >= (acceleration.itemAmount or 1) and (acceleration.reductionMs or 0) > 0
+		view.PromotionSpeedButton.Entity.Enable = canAcceleratePromotion
+		view.PromotionSpeedButton.Entity.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.facility.111")
+				.. view:FormatReduction(acceleration.reductionMs
+				or 0)
+				.. _PresentationCopyCatalogLogic:Text("ui.facility.112")
+				.. tostring(acceleratorOwned)
+		view:RenderScoutSlots()
+		view.StatusText.Text = view.ReadyJobId ~= ""
+			and _PresentationCopyCatalogLogic:Text("ui.facility.113")
+			or _PresentationCopyCatalogLogic:Text("ui.facility.114")
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SupportRenderScoutSlots(string sessionKey)
+		local view = self:GetRegisteredView(sessionKey)
+		if view == nil then return end
+
+		-- Renders three stable scout slots from authoritative jobs and a real-world countdown.
+		if view.Snapshot == nil or view.Snapshot.lifecycle == nil then
+			return
+		end
+		local lifecycle = view.Snapshot.lifecycle
+		local wallet = view.Snapshot.wallet or {}
+		local scoutLevel = lifecycle.facilities ~= nil and (lifecycle.facilities.scout or 1) or 1
+		local scoutRules = view.Snapshot.facilityRules or {}
+		local scoutProfile = scoutRules.profile or {}
+		local unlockedSlots = scoutProfile.slots or 0
+		view.ScoutJobsBySlot = {}
+		for id, job in pairs(lifecycle.jobs or {}) do
+			if id ~= "schemaVersion" and job.kind == "SCOUT" and job.state ~= "CLAIMED" and job.state ~= "CANCELLED" then
+				local slot = job.scoutSlotIndex or 0
+				if slot >= 1 and slot <= 3 then
+					view.ScoutJobsBySlot[slot] = job
+				end
+			end
+		end
+		if isvalid(view.ScoutWalletTextEntity) then
+			view.ScoutWalletTextEntity.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.facility.068")
+				.. tostring(wallet.scout_ticket
+				or 0)
+				.. _PresentationCopyCatalogLogic:Text("ui.facility.069") .. tostring(wallet.scout_instant_ticket or 0)
+				.. _PresentationCopyCatalogLogic:Text("ui.facility.070") .. tostring(scoutLevel)
+		end
+		if isvalid(view.ScoutMessageTextEntity) then
+			view.ScoutMessageTextEntity.TextGUIRendererComponent.Text = view.StatusText.Text
+		end
+		for slot = 1, 3 do
+			local action = view.ScoutSlotActionEntities[slot]
+			local instant = view.ScoutSlotInstantEntities[slot]
+			local status = view.ScoutSlotStatusEntities[slot]
+			local job = view.ScoutJobsBySlot[slot]
+			local unlocked = slot <= unlockedSlots
+			local state = "EMPTY"
+			local statusText = _PresentationCopyCatalogLogic:Text("ui.facility.071")
+			local actionText = _PresentationCopyCatalogLogic:Text("ui.facility.072")
+			if not unlocked then
+				state = "LOCKED"
+				local requiredLevel = (scoutRules.slotUnlockLevels or {})[slot] or 0
+				statusText = _PresentationCopyCatalogLogic:Text("ui.facility.073")
+					.. tostring(requiredLevel)
+					.. _PresentationCopyCatalogLogic:Text("ui.facility.074")
+				actionText = _PresentationCopyCatalogLogic:Text("ui.facility.075")
+			elseif job ~= nil then
+				local remain = math.max(0, (job.completeAtUtcMs or 0) - DateTime.UtcNow.Elapsed)
+				if job.state == "READY" or remain <= 0 then
+					state = "READY"
+					statusText = _PresentationCopyCatalogLogic:Text("ui.facility.076")
+					actionText = _PresentationCopyCatalogLogic:Text("ui.facility.077")
+				else
+					state = "RUNNING"
+					statusText = _PresentationCopyCatalogLogic:Text("ui.facility.078") .. view:FormatScoutRemaining(remain)
+					actionText = _PresentationCopyCatalogLogic:Text("ui.facility.079")
+				end
+			end
+			if isvalid(status) then
+				status.TextGUIRendererComponent.Text = statusText
+			end
+			if isvalid(action) then
+				action.TextGUIRendererComponent.Text = actionText
+				action.ButtonComponent.Enable = state == "EMPTY" or state == "READY"
+			end
+			if isvalid(instant) then
+				instant.Enable = state == "RUNNING"
+				instant.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.facility.080")
+					.. tostring(wallet.scout_instant_ticket
+					or 0)
+				instant.ButtonComponent.Enable = state == "RUNNING" and (wallet.scout_instant_ticket or 0) > 0
+			end
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SupportPresentScoutReveal(string sessionKey, table reveal, integer requestSerial, boolean loaded)
+		local view = self:GetRegisteredView(sessionKey)
+		if view == nil then return end
+
+		-- Reveals only the latest fully cached recruit and never exposes a partially dressed avatar.
+		if requestSerial ~= view.ScoutRevealSerial or not view.ScreenRoot.Enable then
+			return
+		end
+		if not loaded then
+			view.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.facility.008")
+			return
+		end
+		view.ScoutRevealOverlayEntity.Enable = true
+		if isvalid(view.ScoutRevealAvatarEntity) then
+			view.ScoutRevealAvatarEntity.Enable = false
+			_AvatarAppearanceUILogic:Apply(view.ScoutRevealAvatarEntity, reveal.appearance)
+			if view.ScoutRevealTimerId > 0 then
+				_TimerService:ClearTimer(view.ScoutRevealTimerId)
+			end
+			local settleSeconds = _FacilityPresentationRuleCatalogLogic:GetNumber("SCOUT_REVEAL_SETTLE_SECONDS")
+			view.ScoutRevealTimerId = _TimerService:SetTimerOnce(function()
+				view.ScoutRevealTimerId = 0
+				if requestSerial == view.ScoutRevealSerial and isvalid(view.ScoutRevealOverlayEntity)
+					and view.ScoutRevealOverlayEntity.Enable and isvalid(view.ScoutRevealAvatarEntity) then
+					view.ScoutRevealAvatarEntity.Enable = true
+				end
+			end, math.max(0, settleSeconds))
+		end
+		local stats = reveal.stats or {}
+		local name = reveal.displayName or _PresentationCopyCatalogLogic:Text("ui.facility.009")
+		local lines = {
+			name,
+			_PresentationCopyCatalogLogic:Text("ui.facility.010") .. tostring(reveal.potential or 0),
+			_PresentationCopyCatalogLogic:Text("ui.facility.011") .. tostring(reveal.ability or 0),
+			_ClientDisplaySettingsLogic:FormatStatPair("str", stats.str, "agi", stats.agi),
+			_ClientDisplaySettingsLogic:FormatStatPair("int", stats.int, "vit", stats.vit),
+			_ClientDisplaySettingsLogic:FormatStatPair("sense", stats.sense, "luck", stats.luck),
+			_PresentationCopyCatalogLogic:Text("ui.facility.013")
+				.. tostring(reveal.personalityTag or "-"),
+			_PresentationCopyCatalogLogic:Text("ui.facility.015")
+				.. tostring(reveal.uniqueSkillId or "-")
+				.. "  ["
+				.. tostring(reveal.uniqueSkillGrade or "-")
+				.. "]",
+			_PresentationCopyCatalogLogic:Text("ui.facility.016") .. tostring(reveal.uniqueSkillLevel or 1)
+		}
+		if isvalid(view.ScoutRevealStatsEntity) then
+			view.ScoutRevealStatsEntity.TextGUIRendererComponent.Text = table.concat(lines, "\n")
+		end
+		log("DE-SCOUT REVEAL_OPEN character=" .. tostring(reveal.characterId or "") .. " name=" .. name)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SupportOnBeginPlay(string sessionKey)
+		local view = self:GetRegisteredView(sessionKey)
+		if view == nil then return end
+
+		-- Binds facility controls and keeps the reveal avatar covered until its appearance is assembled.
+		view.Handlers = {}
+		view.CharacterIds = {}
+		view.ScoutSlotActionEntities = {}
+		view.ScoutSlotInstantEntities = {}
+		view.ScoutSlotStatusEntities = {}
+		view.ScoutJobsBySlot = {}
+		view:BindScoutRuntimeUI()
+		if isvalid(view.ScoutRevealAvatarEntity) then
+			view.ScoutRevealAvatarEntity.Enable = false
+		end
+		view.ScoutJobButton.Entity.Enable = false
+		log("DE-SCOUT UI_READY slots=3")
+		view.Handlers.close = view.CloseButton.Entity:ConnectEvent(ButtonClickEvent, view.Close)
+		view.Handlers.refresh = view.RefreshButton.Entity:ConnectEvent(ButtonClickEvent, view.Refresh)
+		view.Handlers.scoutUpgrade = view.ScoutUpgradeButton.Entity:ConnectEvent(ButtonClickEvent,
+			function()
+				-- Invokes Upgrade with the value captured for this button.
+				view:Upgrade("scout")
+			end)
+		view.Handlers.clinicUpgrade = view.ClinicUpgradeButton.Entity:ConnectEvent(ButtonClickEvent,
+			function()
+				-- Invokes Upgrade with the value captured for this button.
+				view:Upgrade("clinic")
+			end)
+		view.Handlers.rules = view.AcademyUpgradeButton.Entity:ConnectEvent(ButtonClickEvent, view.CycleScoutPreference)
+		view.Handlers.promotionSpeed = view.PromotionSpeedButton.Entity:ConnectEvent(ButtonClickEvent,
+			view.AccelerateActiveJob)
+		view.Handlers.selectCharacter = view.SelectCharacterButton.Entity:ConnectEvent(ButtonClickEvent,
+			view.SelectNextCharacter)
+		view.Handlers.scout = view.ScoutJobButton.Entity:ConnectEvent(ButtonClickEvent,
+			function() view:StartJob("SCOUT",
+			"") end)
+		view.Handlers.healLight = view.HealJobButton.Entity:ConnectEvent(ButtonClickEvent,
+			function() view:StartJob("HEAL_LIGHT",
+			view.SelectedCharacterId) end)
+		view.Handlers.healHeavy = view.TrainJobButton.Entity:ConnectEvent(ButtonClickEvent,
+			function() view:StartJob("HEAL_HEAVY",
+			view.SelectedCharacterId) end)
+		view.Handlers.promote = view.PromoteJobButton.Entity:ConnectEvent(ButtonClickEvent,
+			function() view:StartJob("PROMOTE",
+			view.SelectedCharacterId) end)
+		view.Handlers.retire = view.RetireButton.Entity:ConnectEvent(ButtonClickEvent, view.OpenRetirement)
+		view.Handlers.release = view.ReleaseButton.Entity:ConnectEvent(ButtonClickEvent, view.OpenReleaseQuote)
+		view.Handlers.releaseConfirm = view.ReleaseConfirmButton.Entity:ConnectEvent(ButtonClickEvent, view.ConfirmRelease)
+		view.Handlers.releaseCancel = view.ReleaseCancelButton.Entity:ConnectEvent(ButtonClickEvent, view.CancelRelease)
+		view.Handlers.claim = view.ClaimButton.Entity:ConnectEvent(ButtonClickEvent, view.ClaimReady)
+		view.Handlers.cancel = view.CancelButton.Entity:ConnectEvent(ButtonClickEvent, view.CancelActive)
+		view.Handlers.assign = view.AssignButton.Entity:ConnectEvent(ButtonClickEvent, view.AssignFirstInstructor)
+		view.Handlers.unassign = view.UnassignButton.Entity:ConnectEvent(ButtonClickEvent, view.UnassignInstructor)
+	end
+
+end

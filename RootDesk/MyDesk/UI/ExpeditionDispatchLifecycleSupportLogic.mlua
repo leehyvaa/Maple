@@ -1,5 +1,23 @@
 @Logic
 script ExpeditionDispatchLifecycleSupportLogic extends Logic
+	property table RegisteredViews = nil
+
+	@ExecSpace("ClientOnly")
+	method void RegisterView(string sessionKey, ExpeditionDispatchUILogic view)
+		if self.RegisteredViews == nil then
+			self.RegisteredViews = {}
+		end
+		self.RegisteredViews[sessionKey or ""] = view
+	end
+
+	@ExecSpace("ClientOnly")
+	method ExpeditionDispatchUILogic GetRegisteredView(string sessionKey)
+		if self.RegisteredViews == nil then
+			return nil
+		end
+		return self.RegisteredViews[sessionKey or ""]
+	end
+
 
 	@ExecSpace("ClientOnly")
 	method void OnBeginPlay()
@@ -8,31 +26,46 @@ script ExpeditionDispatchLifecycleSupportLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method void SupportOnBeginPlay(any s)
+	method void SupportOnBeginPlay(string sessionKey)
+		local view = self:GetRegisteredView(sessionKey)
+		if view == nil then return end
+
 		-- Initializes expedition dispatch ui logic and its owned runtime resources.
-		s.ScreenRoot.Enable = false
-		s.Handlers = {}
-		s.MemberButtons = {}
-		s.MemberAvatarEntities = {}
-		s.MemberNameEntities = {}
-		s.MemberStateEntities = {}
-		s.RosterCharacters = {}
-		s.SelectedMemberIds = {}
+		self:SupportInitializeDispatchView(view)
+		self:SupportWireDispatchMemberButtons(view)
+		self:SupportWireDispatchFlowButtons(view)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SupportInitializeDispatchView(ExpeditionDispatchUILogic view)
+		view.ScreenRoot.Enable = false
+		view.ScreenRoot.Enable = false
+		view.Handlers = {}
+		view.MemberButtons = {}
+		view.MemberAvatarEntities = {}
+		view.MemberNameEntities = {}
+		view.MemberStateEntities = {}
+		view.RosterCharacters = {}
+		view.SelectedMemberIds = {}
 		local membersStepPath = "/ui/ExpeditionDispatchUI/ScreenRoot/Window/Content/MembersStep"
-		s.MembersStep = _EntityService:GetEntityByPath(membersStepPath)
-		s.SelectionTextEntity = _EntityService:GetEntityByPath(membersStepPath .. "/SelectionText")
-		s.ConfirmMembersEntity = _EntityService:GetEntityByPath(membersStepPath .. "/ConfirmMembersButton")
+		view.MembersStep = _EntityService:GetEntityByPath(membersStepPath)
+		view.SelectionTextEntity = _EntityService:GetEntityByPath(membersStepPath .. "/SelectionText")
+		view.ConfirmMembersEntity = _EntityService:GetEntityByPath(membersStepPath .. "/ConfirmMembersButton")
 		local detailPath = "/ui/ExpeditionDispatchUI/ScreenRoot/Window/Content/MembersStep/SelectedDetailPanel"
-		s.DetailAvatarEntity = _EntityService:GetEntityByPath(detailPath .. "/DetailAvatar")
-		s.DetailNameEntity = _EntityService:GetEntityByPath(detailPath .. "/NameLevelText")
-		s.DetailStatusEntity = _EntityService:GetEntityByPath(detailPath .. "/StatusText")
-		s.DetailStatsEntity = _EntityService:GetEntityByPath(detailPath .. "/StatsText")
-		s.DetailEquipmentEntity = _EntityService:GetEntityByPath(detailPath .. "/EquipmentText")
-		s.EquipmentChangeEntity = _EntityService:GetEntityByPath(detailPath .. "/EquipmentChangeButton")
-		if isvalid(s.DetailAvatarEntity) then
-			s.DetailAvatarEntity.Enable = false
+		view.DetailAvatarEntity = _EntityService:GetEntityByPath(detailPath .. "/DetailAvatar")
+		view.DetailNameEntity = _EntityService:GetEntityByPath(detailPath .. "/NameLevelText")
+		view.DetailStatusEntity = _EntityService:GetEntityByPath(detailPath .. "/StatusText")
+		view.DetailStatsEntity = _EntityService:GetEntityByPath(detailPath .. "/StatsText")
+		view.DetailEquipmentEntity = _EntityService:GetEntityByPath(detailPath .. "/EquipmentText")
+		view.EquipmentChangeEntity = _EntityService:GetEntityByPath(detailPath .. "/EquipmentChangeButton")
+		if isvalid(view.DetailAvatarEntity) then
+			view.DetailAvatarEntity.Enable = false
 		end
-		s.Handlers.members = {}
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SupportWireDispatchMemberButtons(ExpeditionDispatchUILogic view)
+		view.Handlers.members = {}
 		for index = 1, 30 do
 			local path = "/ui/ExpeditionDispatchUI/ScreenRoot/Window/Content/MembersStep/MemberScroll/MemberButton"
 				.. string.format("%02d",
@@ -40,282 +73,322 @@ script ExpeditionDispatchLifecycleSupportLogic extends Logic
 			local entity = _EntityService:GetEntityByPath(path)
 			if isvalid(entity) then
 				local memberIndex = index
-				s.MemberButtons[index] = entity
-				s.MemberAvatarEntities[index] = _EntityService:GetEntityByPath(path .. "/Avatar")
-				s.MemberNameEntities[index] = _EntityService:GetEntityByPath(path .. "/NameLevelText")
-				s.MemberStateEntities[index] = _EntityService:GetEntityByPath(path .. "/StateBadge")
-				if isvalid(s.MemberAvatarEntities[index]) then
-					s.MemberAvatarEntities[index].Enable = false
+				view.MemberButtons[index] = entity
+				view.MemberAvatarEntities[index] = _EntityService:GetEntityByPath(path .. "/Avatar")
+				view.MemberNameEntities[index] = _EntityService:GetEntityByPath(path .. "/NameLevelText")
+				view.MemberStateEntities[index] = _EntityService:GetEntityByPath(path .. "/StateBadge")
+				if isvalid(view.MemberAvatarEntities[index]) then
+					view.MemberAvatarEntities[index].Enable = false
 				end
-				s.Handlers.members[index] = entity:ConnectEvent(ButtonClickEvent, function()
+				view.Handlers.members[index] = entity:ConnectEvent(ButtonClickEvent, function()
 					-- Toggles the expedition member captured for this slot.
-					s:ToggleMember(memberIndex)
+					view:ToggleMember(memberIndex)
 				end)
 			end
 		end
-		log("DE-DISPATCH UI_READY rosterButtons=" .. tostring(#s.MemberButtons) .. " steps=4")
-		s.Handlers.close = s.CloseButton.Entity:ConnectEvent(ButtonClickEvent, s.Close)
-		s.Handlers.back = s.BackButton.Entity:ConnectEvent(ButtonClickEvent, s.Back)
-		s.Handlers.lower = s.LowerButton.Entity:ConnectEvent(ButtonClickEvent, function()
+		log("DE-DISPATCH UI_READY rosterButtons=" .. tostring(#view.MemberButtons) .. " steps=4")
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SupportWireDispatchFlowButtons(ExpeditionDispatchUILogic view)
+		view.Handlers.close = view.CloseButton.Entity:ConnectEvent(ButtonClickEvent, view.Close)
+		view.Handlers.back = view.BackButton.Entity:ConnectEvent(ButtonClickEvent, view.Back)
+		view.Handlers.lower = view.LowerButton.Entity:ConnectEvent(ButtonClickEvent, function()
 			-- Selects the exploration grade assigned to this button.
-			s:SelectGrade("LOWER")
+			view:SelectGrade("LOWER")
 		end)
-		s.Handlers.intermediate = s.IntermediateButton.Entity:ConnectEvent(ButtonClickEvent,
+		view.Handlers.intermediate = view.IntermediateButton.Entity:ConnectEvent(ButtonClickEvent,
 			function()
 				-- Invokes SelectGrade with the value captured for this button.
-				s:SelectGrade("INTERMEDIATE")
+				view:SelectGrade("INTERMEDIATE")
 			end)
-		s.Handlers.upper = s.UpperButton.Entity:ConnectEvent(ButtonClickEvent, function()
+		view.Handlers.upper = view.UpperButton.Entity:ConnectEvent(ButtonClickEvent, function()
 			-- Selects the exploration grade assigned to this button.
-			s:SelectGrade("UPPER")
+			view:SelectGrade("UPPER")
 		end)
-		s.Handlers.highest = s.HighestButton.Entity:ConnectEvent(ButtonClickEvent,
+		view.Handlers.highest = view.HighestButton.Entity:ConnectEvent(ButtonClickEvent,
 			function()
 				-- Invokes SelectGrade with the value captured for this button.
-				s:SelectGrade("HIGHEST")
+				view:SelectGrade("HIGHEST")
 			end)
-		s.Handlers.dungeon1 = s.Dungeon1Button.Entity:ConnectEvent(ButtonClickEvent,
+		view.Handlers.dungeon1 = view.Dungeon1Button.Entity:ConnectEvent(ButtonClickEvent,
 			function()
 				-- Invokes SelectDungeon with the value captured for this button.
-				s:SelectDungeon(1)
+				view:SelectDungeon(1)
 			end)
-		s.Handlers.dungeon2 = s.Dungeon2Button.Entity:ConnectEvent(ButtonClickEvent,
+		view.Handlers.dungeon2 = view.Dungeon2Button.Entity:ConnectEvent(ButtonClickEvent,
 			function()
 				-- Invokes SelectDungeon with the value captured for this button.
-				s:SelectDungeon(2)
+				view:SelectDungeon(2)
 			end)
-		s.Handlers.dungeon3 = s.Dungeon3Button.Entity:ConnectEvent(ButtonClickEvent,
+		view.Handlers.dungeon3 = view.Dungeon3Button.Entity:ConnectEvent(ButtonClickEvent,
 			function()
 				-- Invokes SelectDungeon with the value captured for this button.
-				s:SelectDungeon(3)
+				view:SelectDungeon(3)
 			end)
-		s.Handlers.squad1 = s.Squad1Button.Entity:ConnectEvent(ButtonClickEvent, function()
+		view.Handlers.squad1 = view.Squad1Button.Entity:ConnectEvent(ButtonClickEvent, function()
 			-- Selects the expedition squad assigned to this button.
-			s:SelectSquad(1)
+			view:SelectSquad(1)
 		end)
-		s.Handlers.squad2 = s.Squad2Button.Entity:ConnectEvent(ButtonClickEvent, function()
+		view.Handlers.squad2 = view.Squad2Button.Entity:ConnectEvent(ButtonClickEvent, function()
 			-- Selects the expedition squad assigned to this button.
-			s:SelectSquad(2)
+			view:SelectSquad(2)
 		end)
-		s.Handlers.squad3 = s.Squad3Button.Entity:ConnectEvent(ButtonClickEvent, function()
+		view.Handlers.squad3 = view.Squad3Button.Entity:ConnectEvent(ButtonClickEvent, function()
 			-- Selects the expedition squad assigned to this button.
-			s:SelectSquad(3)
+			view:SelectSquad(3)
 		end)
-		s.Handlers.formation1 = s.Formation1Button.Entity:ConnectEvent(ButtonClickEvent,
+		view.Handlers.formation1 = view.Formation1Button.Entity:ConnectEvent(ButtonClickEvent,
 			function()
 				-- Invokes OpenFormation with the value captured for this button.
-				s:OpenFormation(1)
+				view:OpenFormation(1)
 			end)
-		s.Handlers.formation2 = s.Formation2Button.Entity:ConnectEvent(ButtonClickEvent,
+		view.Handlers.formation2 = view.Formation2Button.Entity:ConnectEvent(ButtonClickEvent,
 			function()
 				-- Invokes OpenFormation with the value captured for this button.
-				s:OpenFormation(2)
+				view:OpenFormation(2)
 			end)
-		s.Handlers.formation3 = s.Formation3Button.Entity:ConnectEvent(ButtonClickEvent,
+		view.Handlers.formation3 = view.Formation3Button.Entity:ConnectEvent(ButtonClickEvent,
 			function()
 				-- Invokes OpenFormation with the value captured for this button.
-				s:OpenFormation(3)
+				view:OpenFormation(3)
 			end)
-		s.Handlers.manual = s.ManualButton.Entity:ConnectEvent(ButtonClickEvent, s.StartManual)
-		s.Handlers.auto = s.AutoButton.Entity:ConnectEvent(ButtonClickEvent, s.StartAuto)
-		if isvalid(s.ConfirmMembersEntity) then
-			s.Handlers.confirmMembers = s.ConfirmMembersEntity:ConnectEvent(ButtonClickEvent, s.ConfirmMembers)
+		view.Handlers.manual = view.ManualButton.Entity:ConnectEvent(ButtonClickEvent, view.StartManual)
+		view.Handlers.auto = view.AutoButton.Entity:ConnectEvent(ButtonClickEvent, view.StartAuto)
+		if isvalid(view.ConfirmMembersEntity) then
+			view.Handlers.confirmMembers = view.ConfirmMembersEntity:ConnectEvent(ButtonClickEvent, view.ConfirmMembers)
 		end
-		if isvalid(s.EquipmentChangeEntity) then
-			s.Handlers.equipmentChange = s.EquipmentChangeEntity:ConnectEvent(ButtonClickEvent, s.OpenEquipmentChange)
+		if isvalid(view.EquipmentChangeEntity) then
+			view.Handlers.equipmentChange = view.EquipmentChangeEntity:ConnectEvent(ButtonClickEvent, view.OpenEquipmentChange)
 		end
 	end
 
 	@ExecSpace("ClientOnly")
-	method void SupportOpen(any s)
+	method void SupportOpen(string sessionKey)
+		local view = self:GetRegisteredView(sessionKey)
+		if view == nil then return end
+
 		-- Opens the dispatch flow and keeps visible automatic-job countdowns live.
-		s.SessionActive = true
-		s.ScreenRoot.Enable = true
-		s.SelectedSquadId = ""
-		s.SelectedDungeon = nil
-		s.SelectedMemberIds = {}
-		s.SelectedDetailCharacterId = ""
-		s.SelectedGrade = ""
-		s.VisibleDungeons = nil
-		s.DungeonPage = 1
-		s.AwaitingInitialLoad = true
-		s.AwaitingSetSquad = false
-		s.AwaitingRefreshLoad = false
-		s.AvatarWarmSerial += 1
-		s.DetailAvatarSerial += 1
-		if isvalid(s.DetailAvatarEntity) then
-			s.DetailAvatarEntity.Enable = false
+		view.SessionActive = true
+		view.ScreenRoot.Enable = true
+		view.SelectedSquadId = ""
+		view.SelectedDungeon = nil
+		view.SelectedMemberIds = {}
+		view.SelectedDetailCharacterId = ""
+		view.SelectedGrade = ""
+		view.VisibleDungeons = nil
+		view.DungeonPage = 1
+		view.AwaitingInitialLoad = true
+		view.AwaitingSetSquad = false
+		view.AwaitingRefreshLoad = false
+		view.AvatarWarmSerial += 1
+		view.DetailAvatarSerial += 1
+		if isvalid(view.DetailAvatarEntity) then
+			view.DetailAvatarEntity.Enable = false
 		end
-		s.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.dispatch.001")
-		s:SetStep("SQUADS")
-		if s.AutoCountdownTimerId > 0 then
-			_TimerService:ClearTimer(s.AutoCountdownTimerId)
+		view.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.dispatch.001")
+		view:SetStep("SQUADS")
+		if view.AutoCountdownTimerId > 0 then
+			_TimerService:ClearTimer(view.AutoCountdownTimerId)
 		end
-		s.AutoCountdownTimerId = _TimerService:SetTimerRepeat(function()
-			if not s.SessionActive or s.CurrentStep ~= "SQUADS" or s.Snapshot == nil then
+		view.AutoCountdownTimerId = _TimerService:SetTimerRepeat(function()
+			if not view.SessionActive or view.CurrentStep ~= "SQUADS" or view.Snapshot == nil then
 				return
 			end
 			local nowUtcMs = DateTime.UtcNow.Elapsed
-			for key, job in pairs(s.Snapshot.pendingJobs or {}) do
+			for key, job in pairs(view.Snapshot.pendingJobs or {}) do
 				if key ~= "schemaVersion" and job.jobType == "AUTO_EXPLORATION"
 					and job.state == "DISPATCHED" and nowUtcMs >= (job.completeAtUtcMs or 0) then
 					job.state = "CLAIMABLE"
 				end
 			end
-			s:RenderSquadOverview()
+			view:RenderSquadOverview()
 		end, 1.0)
-		local bridge = s:GetBridge()
+		local bridge = view:GetBridge()
 		if bridge ~= nil then
 			bridge:RequestLoadCached("squad-overview-" .. _UtilLogic:NewGuid(), false)
 		else
-			s.AwaitingInitialLoad = false
-			s.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.dispatch.002")
+			view.AwaitingInitialLoad = false
+			view.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.dispatch.002")
 		end
-		local squadRules = s.Snapshot ~= nil and s.Snapshot.squadRules or nil
+		local squadRules = view.Snapshot ~= nil and view.Snapshot.squadRules or nil
 		log("DE-DUNGEON-UI OPEN flow=SQUADS-DUNGEON-MEMBERS-MODE maxSquads="
 			.. tostring(squadRules ~= nil and (squadRules.regularSquadCount or 0) or 0))
 	end
 
 	@ExecSpace("ClientOnly")
-	method void SupportSelectGrade(any s, string grade)
+	method void SupportSelectGrade(string sessionKey, string grade)
+		local view = self:GetRegisteredView(sessionKey)
+		if view == nil then return end
+
 		-- Updates client presentation state for select grade.
-		if s.CatalogByGrade == nil or s.CatalogByGrade[grade] == nil then
+		if view.CatalogByGrade == nil or view.CatalogByGrade[grade] == nil then
 			return
 		end
-		local changedGrade = s.SelectedGrade ~= grade or s.VisibleDungeons == nil
-		s.SelectedGrade = grade
-		local bucket = s.CatalogByGrade[grade]
-		local dungeonButtons = { s.Dungeon1Button, s.Dungeon2Button, s.Dungeon3Button }
+		local changedGrade = view.SelectedGrade ~= grade or view.VisibleDungeons == nil
+		view.SelectedGrade = grade
+		local bucket = view.CatalogByGrade[grade]
+		local dungeonButtons = { view.Dungeon1Button, view.Dungeon2Button, view.Dungeon3Button }
 		local pageSize = #dungeonButtons
-		s.DungeonPageCount = math.max(1, math.ceil(#bucket / pageSize))
+		view.DungeonPageCount = math.max(1, math.ceil(#bucket / pageSize))
 		if changedGrade then
-			s.DungeonPage = 1
+			view.DungeonPage = 1
 		else
-			s.DungeonPage = (s.DungeonPage % s.DungeonPageCount) + 1
+			view.DungeonPage = (view.DungeonPage % view.DungeonPageCount) + 1
 		end
-		s.VisibleDungeons = {}
-		local firstIndex = (s.DungeonPage - 1) * pageSize + 1
+		view.VisibleDungeons = {}
+		local firstIndex = (view.DungeonPage - 1) * pageSize + 1
 		for index = firstIndex, math.min(#bucket, firstIndex + pageSize - 1) do
-			table.insert(s.VisibleDungeons, bucket[index])
+			table.insert(view.VisibleDungeons, bucket[index])
 		end
-		s.SelectedDungeon = nil
-		local pageSuffix = " " .. tostring(s.DungeonPage) .. "/" .. tostring(s.DungeonPageCount)
-		s:SetButtonText(s.LowerButton,
+		view.SelectedDungeon = nil
+		local pageSuffix = " " .. tostring(view.DungeonPage) .. "/" .. tostring(view.DungeonPageCount)
+		view:SetButtonText(view.LowerButton,
 			grade == "LOWER"
 				and (_PresentationCopyCatalogLogic:Text("ui.dispatch.018")
 				.. pageSuffix)
 				or _PresentationCopyCatalogLogic:Text("ui.dispatch.019"))
-		s:SetButtonText(s.IntermediateButton,
+		view:SetButtonText(view.IntermediateButton,
 			grade == "INTERMEDIATE"
 				and (_PresentationCopyCatalogLogic:Text("ui.dispatch.020")
 				.. pageSuffix)
 				or _PresentationCopyCatalogLogic:Text("ui.dispatch.021"))
-		s:SetButtonText(s.UpperButton,
+		view:SetButtonText(view.UpperButton,
 			grade == "UPPER"
 				and (_PresentationCopyCatalogLogic:Text("ui.dispatch.022")
 				.. pageSuffix)
 				or _PresentationCopyCatalogLogic:Text("ui.dispatch.023"))
-		s:SetButtonText(s.HighestButton,
+		view:SetButtonText(view.HighestButton,
 			grade == "HIGHEST"
 				and (_PresentationCopyCatalogLogic:Text("ui.dispatch.024")
 				.. pageSuffix)
 				or _PresentationCopyCatalogLogic:Text("ui.dispatch.025"))
 		for index, button in ipairs(dungeonButtons) do
-			s:RenderDungeonButton(button, index)
+			view:RenderDungeonButton(button, index)
 		end
-		s.DetailText.Text = _PresentationCopyCatalogLogic:Text("ui.dispatch.026")
+		view.DetailText.Text = _PresentationCopyCatalogLogic:Text("ui.dispatch.026")
 	end
 
 	@ExecSpace("ClientOnly")
-	method void SupportOnEndPlay(any s)
-		-- Releases timers and all UI event handlers owned by this screen.
-		s.SessionActive = false
-		if s.AvatarRevealTimerId > 0 then
-			_TimerService:ClearTimer(s.AvatarRevealTimerId)
-		end
-		if s.DetailAvatarTimerId > 0 then
-			_TimerService:ClearTimer(s.DetailAvatarTimerId)
-		end
-		if s.AutoCountdownTimerId > 0 then
-			_TimerService:ClearTimer(s.AutoCountdownTimerId)
-		end
-		s.AvatarRevealTimerId = 0
-		s.DetailAvatarTimerId = 0
-		s.AutoCountdownTimerId = 0
-		if s.Handlers == nil then
+	method void SupportResetSession(string sessionKey)
+		-- Releases session timers when another screen takes over presentation.
+		-- Button wiring is owned by the Logic lifetime and must survive routing: this Logic is a
+		-- world-session singleton, so OnBeginPlay never runs again to re-wire the handlers.
+		local view = self:GetRegisteredView(sessionKey)
+		if view == nil then
 			return
 		end
-		s.CloseButton.Entity:DisconnectEvent(ButtonClickEvent, s.Handlers.close)
-		s.BackButton.Entity:DisconnectEvent(ButtonClickEvent, s.Handlers.back)
-		s.LowerButton.Entity:DisconnectEvent(ButtonClickEvent, s.Handlers.lower)
-		s.IntermediateButton.Entity:DisconnectEvent(ButtonClickEvent, s.Handlers.intermediate)
-		s.UpperButton.Entity:DisconnectEvent(ButtonClickEvent, s.Handlers.upper)
-		s.HighestButton.Entity:DisconnectEvent(ButtonClickEvent, s.Handlers.highest)
-		s.Dungeon1Button.Entity:DisconnectEvent(ButtonClickEvent, s.Handlers.dungeon1)
-		s.Dungeon2Button.Entity:DisconnectEvent(ButtonClickEvent, s.Handlers.dungeon2)
-		s.Dungeon3Button.Entity:DisconnectEvent(ButtonClickEvent, s.Handlers.dungeon3)
-		s.Squad1Button.Entity:DisconnectEvent(ButtonClickEvent, s.Handlers.squad1)
-		s.Squad2Button.Entity:DisconnectEvent(ButtonClickEvent, s.Handlers.squad2)
-		s.Squad3Button.Entity:DisconnectEvent(ButtonClickEvent, s.Handlers.squad3)
-		s.Formation1Button.Entity:DisconnectEvent(ButtonClickEvent, s.Handlers.formation1)
-		s.Formation2Button.Entity:DisconnectEvent(ButtonClickEvent, s.Handlers.formation2)
-		s.Formation3Button.Entity:DisconnectEvent(ButtonClickEvent, s.Handlers.formation3)
-		s.ManualButton.Entity:DisconnectEvent(ButtonClickEvent, s.Handlers.manual)
-		s.AutoButton.Entity:DisconnectEvent(ButtonClickEvent, s.Handlers.auto)
-		for index, entity in pairs(s.MemberButtons or {}) do
-			if isvalid(entity) and s.Handlers.members ~= nil and s.Handlers.members[index] ~= nil then
-				entity:DisconnectEvent(ButtonClickEvent, s.Handlers.members[index])
-			end
+		view.SessionActive = false
+		if view.AvatarRevealTimerId > 0 then
+			_TimerService:ClearTimer(view.AvatarRevealTimerId)
 		end
-		if isvalid(s.ConfirmMembersEntity) and s.Handlers.confirmMembers ~= nil then
-			s.ConfirmMembersEntity:DisconnectEvent(ButtonClickEvent, s.Handlers.confirmMembers)
+		if view.DetailAvatarTimerId > 0 then
+			_TimerService:ClearTimer(view.DetailAvatarTimerId)
 		end
-		if isvalid(s.EquipmentChangeEntity) and s.Handlers.equipmentChange ~= nil then
-			s.EquipmentChangeEntity:DisconnectEvent(ButtonClickEvent, s.Handlers.equipmentChange)
+		if view.AutoCountdownTimerId > 0 then
+			_TimerService:ClearTimer(view.AutoCountdownTimerId)
 		end
-		s.Handlers = nil
+		view.AvatarRevealTimerId = 0
+		view.DetailAvatarTimerId = 0
+		view.AutoCountdownTimerId = 0
 	end
 
 	@ExecSpace("ClientOnly")
-	method void SupportRenderSquadOverview(any s)
+	method void SupportOnEndPlay(string sessionKey)
+		local view = self:GetRegisteredView(sessionKey)
+		if view == nil then return end
+
+		-- Releases timers and all UI event handlers owned by this screen.
+		view.SessionActive = false
+		if view.AvatarRevealTimerId > 0 then
+			_TimerService:ClearTimer(view.AvatarRevealTimerId)
+		end
+		if view.DetailAvatarTimerId > 0 then
+			_TimerService:ClearTimer(view.DetailAvatarTimerId)
+		end
+		if view.AutoCountdownTimerId > 0 then
+			_TimerService:ClearTimer(view.AutoCountdownTimerId)
+		end
+		view.AvatarRevealTimerId = 0
+		view.DetailAvatarTimerId = 0
+		view.AutoCountdownTimerId = 0
+		if view.Handlers == nil then
+			return
+		end
+		view.CloseButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.close)
+		view.BackButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.back)
+		view.LowerButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.lower)
+		view.IntermediateButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.intermediate)
+		view.UpperButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.upper)
+		view.HighestButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.highest)
+		view.Dungeon1Button.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.dungeon1)
+		view.Dungeon2Button.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.dungeon2)
+		view.Dungeon3Button.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.dungeon3)
+		view.Squad1Button.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.squad1)
+		view.Squad2Button.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.squad2)
+		view.Squad3Button.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.squad3)
+		view.Formation1Button.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.formation1)
+		view.Formation2Button.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.formation2)
+		view.Formation3Button.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.formation3)
+		view.ManualButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.manual)
+		view.AutoButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.auto)
+		for index, entity in pairs(view.MemberButtons or {}) do
+			if isvalid(entity) and view.Handlers.members ~= nil and view.Handlers.members[index] ~= nil then
+				entity:DisconnectEvent(ButtonClickEvent, view.Handlers.members[index])
+			end
+		end
+		if isvalid(view.ConfirmMembersEntity) and view.Handlers.confirmMembers ~= nil then
+			view.ConfirmMembersEntity:DisconnectEvent(ButtonClickEvent, view.Handlers.confirmMembers)
+		end
+		if isvalid(view.EquipmentChangeEntity) and view.Handlers.equipmentChange ~= nil then
+			view.EquipmentChangeEntity:DisconnectEvent(ButtonClickEvent, view.Handlers.equipmentChange)
+		end
+		view.Handlers = nil
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SupportRenderSquadOverview(string sessionKey)
+		local view = self:GetRegisteredView(sessionKey)
+		if view == nil then return end
+
 		-- Updates client presentation state for render squad overview.
-		local manual = s:GetManualRun()
-		s.ManualOccupied = manual ~= nil
-		s.ManualSquadId = manual ~= nil and (manual.squadId or s.Snapshot.activeSquadId) or ""
-		local squadButtons = { s.Squad1Button, s.Squad2Button, s.Squad3Button }
-		local formationButtons = { s.Formation1Button, s.Formation2Button, s.Formation3Button }
+		local manual = view:GetManualRun()
+		view.ManualOccupied = manual ~= nil
+		view.ManualSquadId = manual ~= nil and (manual.squadId or view.Snapshot.activeSquadId) or ""
+		local squadButtons = { view.Squad1Button, view.Squad2Button, view.Squad3Button }
+		local formationButtons = { view.Formation1Button, view.Formation2Button, view.Formation3Button }
 		for index, button in ipairs(squadButtons) do
-			local squad = s:GetSquad(index)
+			local squad = view:GetSquad(index)
 			local formation = formationButtons[index]
 			button.Entity.Enable = squad ~= nil
 			formation.Entity.Enable = false
 			if squad ~= nil then
 				local status = _PresentationCopyCatalogLogic:Text("ui.dispatch.009")
-				local lockReason = s:GetSquadJobLockReason(squad)
-				if s.ManualSquadId == squad.squadId then
+				local lockReason = view:GetSquadJobLockReason(squad)
+				if view.ManualSquadId == squad.squadId then
 					status = _PresentationCopyCatalogLogic:Text("ui.dispatch.010")
-				elseif s:FindAutoJob(squad.squadId) ~= nil then
-					local job = s:FindAutoJob(squad.squadId)
+				elseif view:FindAutoJob(squad.squadId) ~= nil then
+					local job = view:FindAutoJob(squad.squadId)
 					if job.state == "SETTLEMENT" then
 						status = _PresentationCopyCatalogLogic:Text("ui.auto.006")
 					elseif job.state == "CLAIMABLE" then
 						status = _PresentationCopyCatalogLogic:Text("ui.auto.008")
 					else
-						status = _PresentationCopyCatalogLogic:Text("ui.dispatch.011") .. s:FormatRemain(job.completeAtUtcMs)
+						status = _PresentationCopyCatalogLogic:Text("ui.dispatch.011") .. view:FormatRemain(job.completeAtUtcMs)
 					end
 				elseif lockReason ~= "" then
 					status = _PresentationCopyCatalogLogic:Text("ui.dispatch.012")
 				end
-				s:SetButtonText(button,
+				view:SetButtonText(button,
 					tostring(index)
 						.. _PresentationCopyCatalogLogic:Text("ui.dispatch.013")
 						.. status
 						.. "\n"
-						.. s:MemberSummary(squad))
+						.. view:MemberSummary(squad))
 			end
 		end
-		s.DetailText.Text = _PresentationCopyCatalogLogic:Text("ui.dispatch.014")
-		s.StatusText.Text = s.ManualOccupied
+		view.DetailText.Text = _PresentationCopyCatalogLogic:Text("ui.dispatch.014")
+		view.StatusText.Text = view.ManualOccupied
 			and _PresentationCopyCatalogLogic:Text("ui.dispatch.015")
 			or _PresentationCopyCatalogLogic:Text("ui.dispatch.016")
 	end

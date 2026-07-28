@@ -1,8 +1,174 @@
 @Logic
 script ManualExplorationMapPresenterLogic extends Logic
 
+	property Entity NodeTemplate = nil
+
+	property Entity EdgeTemplate = nil
+
+	property Entity RivalTemplate = nil
+
+	property table NodeByKey = nil
+
+	property table EdgeByKey = nil
+
+	property table RivalByPartyId = nil
+
+	property table NodePoolList = nil
+
+	property table EdgePoolList = nil
+
+	property table RivalPoolList = nil
+
 	@ExecSpace("ClientOnly")
-	method void ApplyTheme(table theme, Entity backdrop, Entity badge, TextGUIRendererComponent badgeText, Entity activityScene, Entity eventScene)
+	method void RegisterPoolTemplates(Entity nodeTemplateIn, Entity edgeTemplateIn, Entity rivalTemplateIn)
+		local nodeTemplate = nodeTemplateIn
+		local edgeTemplate = edgeTemplateIn
+		local rivalTemplate = rivalTemplateIn
+		-- Binds the authored prefabs once per client session; clones are created on first render.
+		self.NodeTemplate = nodeTemplate
+		self.EdgeTemplate = edgeTemplate
+		self.RivalTemplate = rivalTemplate
+		if isvalid(nodeTemplate) then
+			nodeTemplate.Enable = false
+		end
+		if isvalid(edgeTemplate) then
+			edgeTemplate.Enable = false
+		end
+		if isvalid(rivalTemplate) then
+			rivalTemplate.Enable = false
+		end
+		self:ReleaseMapPool()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ReleaseMapPool()
+		-- Destroys runtime clones so a stale graph cannot survive screen reset.
+		for _, entity in ipairs(self.NodePoolList or {}) do
+			if isvalid(entity) then
+				entity:Destroy()
+			end
+		end
+		for _, entity in ipairs(self.EdgePoolList or {}) do
+			if isvalid(entity) then
+				entity:Destroy()
+			end
+		end
+		for _, entity in ipairs(self.RivalPoolList or {}) do
+			if isvalid(entity) then
+				entity:Destroy()
+			end
+		end
+		self.NodeByKey = {}
+		self.EdgeByKey = {}
+		self.RivalByPartyId = {}
+		self.NodePoolList = {}
+		self.EdgePoolList = {}
+		self.RivalPoolList = {}
+	end
+
+	@ExecSpace("ClientOnly")
+	method Entity AcquireNode(string key)
+		-- Returns a pooled node clone keyed by presentationKey.
+		if key == nil or key == "" or not isvalid(self.NodeTemplate) then
+			return nil
+		end
+		self.NodeByKey = self.NodeByKey or {}
+		local existing = self.NodeByKey[key]
+		if isvalid(existing) then
+			return existing
+		end
+		local index = #(self.NodePoolList or {}) + 1
+		local clone = self.NodeTemplate:Clone("NodePool_" .. tostring(index))
+		self.NodeByKey[key] = clone
+		self.NodePoolList = self.NodePoolList or {}
+		table.insert(self.NodePoolList, clone)
+		return clone
+	end
+
+	@ExecSpace("ClientOnly")
+	method Entity AcquireEdge(string key)
+		-- Returns a pooled edge clone keyed by presentationKey.
+		if key == nil or key == "" or not isvalid(self.EdgeTemplate) then
+			return nil
+		end
+		self.EdgeByKey = self.EdgeByKey or {}
+		local existing = self.EdgeByKey[key]
+		if isvalid(existing) then
+			return existing
+		end
+		local index = #(self.EdgePoolList or {}) + 1
+		local clone = self.EdgeTemplate:Clone("EdgePool_" .. tostring(index))
+		self.EdgeByKey[key] = clone
+		self.EdgePoolList = self.EdgePoolList or {}
+		table.insert(self.EdgePoolList, clone)
+		return clone
+	end
+
+	@ExecSpace("ClientOnly")
+	method Entity AcquireRival(string partyId)
+		-- Returns a pooled rival marker clone keyed by partyId.
+		if partyId == nil or partyId == "" or not isvalid(self.RivalTemplate) then
+			return nil
+		end
+		self.RivalByPartyId = self.RivalByPartyId or {}
+		local existing = self.RivalByPartyId[partyId]
+		if isvalid(existing) then
+			return existing
+		end
+		local index = #(self.RivalPoolList or {}) + 1
+		local clone = self.RivalTemplate:Clone("RivalPool_" .. tostring(index))
+		self.RivalByPartyId[partyId] = clone
+		self.RivalPoolList = self.RivalPoolList or {}
+		table.insert(self.RivalPoolList, clone)
+		return clone
+	end
+
+	@ExecSpace("ClientOnly")
+	method Entity GetNodeEntity(string key)
+		-- Returns an existing pooled node without creating a new clone.
+		return self.NodeByKey ~= nil and self.NodeByKey[key] or nil
+	end
+
+	@ExecSpace("ClientOnly")
+	method Entity GetRivalMarker(string partyId)
+		-- Returns an existing pooled rival marker without creating a new clone.
+		return self.RivalByPartyId ~= nil and self.RivalByPartyId[partyId] or nil
+	end
+
+	@ExecSpace("ClientOnly")
+	method void DisableAllPooledNodes()
+		for _, entity in ipairs(self.NodePoolList or {}) do
+			if isvalid(entity) then
+				entity.Enable = false
+			end
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void DisableAllPooledEdges()
+		for _, entity in ipairs(self.EdgePoolList or {}) do
+			if isvalid(entity) then
+				entity.Enable = false
+			end
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void DisableAllPooledRivals()
+		for _, entity in ipairs(self.RivalPoolList or {}) do
+			if isvalid(entity) then
+				entity.Enable = false
+			end
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ApplyTheme(table theme, Entity backdropIn, Entity badgeIn, TextGUIRendererComponent badgeTextIn, Entity activitySceneIn, Entity eventSceneIn)
+		local backdrop = backdropIn
+		local badge = badgeIn
+		local badgeText = badgeTextIn
+		local activityScene = activitySceneIn
+		local eventScene = eventSceneIn
 		-- Updates client presentation state for apply theme.
 		if theme == nil then
 			return
@@ -25,7 +191,10 @@ script ManualExplorationMapPresenterLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method void ApplyHeader(table header, TextGUIRendererComponent titleText, TextGUIRendererComponent statusText, TextGUIRendererComponent gaugeText)
+	method void ApplyHeader(table header, TextGUIRendererComponent titleTextIn, TextGUIRendererComponent statusTextIn, TextGUIRendererComponent gaugeTextIn)
+		local titleText = titleTextIn
+		local statusText = statusTextIn
+		local gaugeText = gaugeTextIn
 		-- Updates client presentation state for apply header.
 		if header == nil then
 			return
@@ -36,30 +205,32 @@ script ManualExplorationMapPresenterLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method void ClearMapGraph()
+		-- Blanks the whole runtime map pool so a screen without server data shows loading, never the
+		-- previous run's graph. Empty beats stale for node, edge, and rival layers alike.
+		self:RenderNodes({})
+		self:RenderEdges({})
+		self:DisableAllPooledRivals()
+	end
+
+	@ExecSpace("ClientOnly")
 	method void RenderNodes(table nodeDTOs)
-		-- Clear the full authored pool first so previously revealed nodes cannot survive a fog-of-war refresh.
-		for index = 1, 59 do
-			local pooled = _EntityService:GetEntityByPath("/ui/ManualExplorationUI/ScreenRoot/Window/MapPanel/NodeLayer/N"
-				.. string.format("%02d", index))
-			if isvalid(pooled) then
-				pooled.Enable = false
-			end
-		end
+		-- Clear the full runtime pool first so previously revealed nodes cannot survive a fog-of-war refresh.
+		self:DisableAllPooledNodes()
 		for _, dto in ipairs(nodeDTOs or {}) do
-			local nodePath = "/ui/ManualExplorationUI/ScreenRoot/Window/MapPanel/NodeLayer/" .. dto.key
-			local node = _EntityService:GetEntityByPath(nodePath)
+			local node = self:AcquireNode(tostring(dto.key or ""))
 			if isvalid(node) then
 				node.Enable = dto.active
 				if dto.active then
 					node.UITransformComponent.anchoredPosition = dto.position
 				end
 				node.ButtonComponent.Enable = dto.active and dto.canMove
-				local visual = _EntityService:GetEntityByPath(nodePath .. "/Visual")
-				local visited = _EntityService:GetEntityByPath(nodePath .. "/Visited")
-				local ready = _EntityService:GetEntityByPath(nodePath .. "/Ready")
-				local current = _EntityService:GetEntityByPath(nodePath .. "/Current")
-				local label = _EntityService:GetEntityByPath(nodePath .. "/Label")
-				local typeBadge = _EntityService:GetEntityByPath(nodePath .. "/TypeBadge")
+				local visual = node:GetChildByName("Visual")
+				local visited = node:GetChildByName("Visited")
+				local ready = node:GetChildByName("Ready")
+				local current = node:GetChildByName("Current")
+				local label = node:GetChildByName("Label")
+				local typeBadge = node:GetChildByName("TypeBadge")
 				if isvalid(visual) then
 					visual.Enable = not dto.canMove and not dto.isCurrent and not dto.wasVisited
 				end
@@ -77,7 +248,7 @@ script ManualExplorationMapPresenterLogic extends Logic
 				end
 				if isvalid(typeBadge) then
 					typeBadge.Enable = dto.discoveredType ~= nil and dto.discoveredType ~= "" and (dto.wasVisited or dto.isCurrent)
-					local typeText = _EntityService:GetEntityByPath(nodePath .. "/TypeBadge/TypeText")
+					local typeText = typeBadge:GetChildByName("TypeText")
 					if isvalid(typeText) then
 						typeText.TextGUIRendererComponent.Text = dto.typeLabel
 					end
@@ -89,16 +260,9 @@ script ManualExplorationMapPresenterLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void RenderEdges(table edgeDTOs)
 		-- Hidden topology must be disabled even when it is absent from the current server projection.
-		for index = 1, 120 do
-			local pooled = _EntityService:GetEntityByPath("/ui/ManualExplorationUI/ScreenRoot/Window/MapPanel/EdgeLayer/Edge"
-				.. string.format("%02d", index))
-			if isvalid(pooled) then
-				pooled.Enable = false
-			end
-		end
+		self:DisableAllPooledEdges()
 		for _, dto in ipairs(edgeDTOs or {}) do
-			local segment = _EntityService:GetEntityByPath("/ui/ManualExplorationUI/ScreenRoot/Window/MapPanel/EdgeLayer/"
-				.. dto.key)
+			local segment = self:AcquireEdge(tostring(dto.key or ""))
 			if isvalid(segment) then
 				segment.Enable = dto.active
 				segment.SpriteGUIRendererComponent.Color = dto.color
@@ -110,15 +274,16 @@ script ManualExplorationMapPresenterLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method table RenderRivals(table rivalDTOs, TextGUIRendererComponent summaryText)
+	method table RenderRivals(table rivalDTOs, TextGUIRendererComponent summaryTextIn)
+		local summaryText = summaryTextIn
 		-- Updates client presentation state for render rivals.
 		local counts = { userCount = 0, generatedCount = 0 }
 		if rivalDTOs == nil then
 			return counts
 		end
+		self:DisableAllPooledRivals()
 		for _, dto in ipairs(rivalDTOs.markers or {}) do
-			local markerPath = "/ui/ManualExplorationUI/ScreenRoot/Window/MapPanel/RivalLayer/" .. dto.partyId
-			local marker = _EntityService:GetEntityByPath(markerPath)
+			local marker = self:AcquireRival(tostring(dto.partyId or ""))
 			if isvalid(marker) then
 				marker.Enable = dto.visible
 				if dto.visible then
@@ -128,8 +293,8 @@ script ManualExplorationMapPresenterLogic extends Logic
 						counts.generatedCount += 1
 					end
 					marker.UITransformComponent.anchoredPosition = dto.position
-					local badge = _EntityService:GetEntityByPath(markerPath .. "/Badge")
-					local tag = _EntityService:GetEntityByPath(markerPath .. "/Tag")
+					local badge = marker:GetChildByName("Badge")
+					local tag = marker:GetChildByName("Tag")
 					if isvalid(badge) then
 						badge.SpriteGUIRendererComponent.Color = dto.color
 					end
@@ -148,7 +313,10 @@ script ManualExplorationMapPresenterLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method void ApplyEncounter(table dto, Entity encounterRoot, TextGUIRendererComponent titleText, TextGUIRendererComponent bodyText)
+	method void ApplyEncounter(table dto, Entity encounterRootIn, TextGUIRendererComponent titleTextIn, TextGUIRendererComponent bodyTextIn)
+		local encounterRoot = encounterRootIn
+		local titleText = titleTextIn
+		local bodyText = bodyTextIn
 		-- Updates client presentation state for apply encounter.
 		if not isvalid(encounterRoot) or dto == nil then
 			return
@@ -162,7 +330,9 @@ script ManualExplorationMapPresenterLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method void ApplyContextActions(table dto, ButtonComponent firstButton, ButtonComponent secondButton)
+	method void ApplyContextActions(table dto, ButtonComponent firstButtonIn, ButtonComponent secondButtonIn)
+		local firstButton = firstButtonIn
+		local secondButton = secondButtonIn
 		-- Updates client presentation state for apply context actions.
 		if dto == nil then
 			return
@@ -180,10 +350,11 @@ script ManualExplorationMapPresenterLogic extends Logic
 				moveSet[nodeId] = true
 			end
 		end
-		for _, presentation in ipairs(_ManualExplorationMapViewPolicyLogic:GetPresentationNodes(manual)) do
+		local presentationNodes = _ManualExplorationMapViewPolicyLogic:GetPresentationNodes(manual)
+		for _, presentation in ipairs(presentationNodes) do
 			local nodeId = presentation.nodeId
 			local key = presentation.presentationKey or nodeId
-			local node = _EntityService:GetEntityByPath("/ui/ManualExplorationUI/ScreenRoot/Window/MapPanel/NodeLayer/" .. key)
+			local node = self:GetNodeEntity(tostring(key))
 			if isvalid(node) then
 				node.ButtonComponent.Enable = enabled and node.Enable and moveSet[nodeId] == true
 			end
@@ -191,3 +362,5 @@ script ManualExplorationMapPresenterLogic extends Logic
 	end
 
 end
+
+

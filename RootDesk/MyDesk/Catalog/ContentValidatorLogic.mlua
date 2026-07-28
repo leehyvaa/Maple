@@ -150,15 +150,7 @@ script ContentValidatorLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method table ValidateVisualMappings()
-		-- Validates skill, monster, avatar, equipment, and presentation resource mappings.
-		local skillIds = self:BuildIdSet("SkillCatalogData", "skillId")
-		local equipmentIds = self:BuildIdSet("EquipmentCatalogData", "templateId")
-		local monsterIds = self:BuildIdSet("MonsterFullData", "monsterId")
-		local starterAvatarIds = self:BuildIdSet("StarterRosterData", "scoutTemplateId")
-		if skillIds == nil or equipmentIds == nil or monsterIds == nil or starterAvatarIds == nil then
-			return { ok = false, code = "CONTENT_ID_DUPLICATE" }
-		end
+	method table ValidateSkillVisualMappings(table skillIds)
 		local skillContracts = {}
 		local skillCatalog = _DataService:GetTable("SkillCatalogData")
 		for row = 1, skillCatalog:GetRowCount() do
@@ -218,6 +210,11 @@ script ContentValidatorLogic extends Logic
 				return { ok = false, code = "SKILL_VISUAL_MISSING", id = id }
 			end
 		end
+		return { ok = true, skillCount = skills:GetRowCount() }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ValidateMonsterVisualMappings(table monsterIds)
 		local monsterContracts = {}
 		local monsterDefinitions = _DataService:GetTable("MonsterFullData")
 		for row = 1, monsterDefinitions:GetRowCount() do
@@ -251,6 +248,11 @@ script ContentValidatorLogic extends Logic
 				return { ok = false, code = "MONSTER_VISUAL_MISSING", id = id }
 			end
 		end
+		return { ok = true, monsterCount = monsters:GetRowCount() }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ValidateAvatarVisualMappings(table starterAvatarIds)
 		local avatars = _DataService:GetTable("AvatarVisualData")
 		local mappedAvatarIds = {}
 		for row = 1, avatars:GetRowCount() do
@@ -295,6 +297,11 @@ script ContentValidatorLogic extends Logic
 				return { ok = false, code = "STARTER_AVATAR_VISUAL_MISSING", id = id }
 			end
 		end
+		return { ok = true, avatarCount = avatars:GetRowCount() }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ValidateEquipmentVisualMappings(table equipmentIds)
 		local equipment = _DataService:GetTable("EquipmentVisualData")
 		local mappedEquipmentIds = {}
 		local allowedAvatarSlots = { BODY = true, CAP = true, CAPE = true, COAT = true,
@@ -319,15 +326,44 @@ script ContentValidatorLogic extends Logic
 				return { ok = false, code = "EQUIPMENT_VISUAL_MISSING", id = id }
 			end
 		end
+		return { ok = true, equipmentCount = equipment:GetRowCount() }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ValidateVisualMappings()
+		-- Validates skill, monster, avatar, equipment, and presentation resource mappings.
+		local skillIds = self:BuildIdSet("SkillCatalogData", "skillId")
+		local equipmentIds = self:BuildIdSet("EquipmentCatalogData", "templateId")
+		local monsterIds = self:BuildIdSet("MonsterFullData", "monsterId")
+		local starterAvatarIds = self:BuildIdSet("StarterRosterData", "scoutTemplateId")
+		if skillIds == nil or equipmentIds == nil or monsterIds == nil or starterAvatarIds == nil then
+			return { ok = false, code = "CONTENT_ID_DUPLICATE" }
+		end
+		local skillResult = self:ValidateSkillVisualMappings(skillIds)
+		if not skillResult.ok then
+			return skillResult
+		end
+		local monsterResult = self:ValidateMonsterVisualMappings(monsterIds)
+		if not monsterResult.ok then
+			return monsterResult
+		end
+		local avatarResult = self:ValidateAvatarVisualMappings(starterAvatarIds)
+		if not avatarResult.ok then
+			return avatarResult
+		end
+		local equipmentResult = self:ValidateEquipmentVisualMappings(equipmentIds)
+		if not equipmentResult.ok then
+			return equipmentResult
+		end
 		if not _PresentationAssetCatalogLogic:EnsureLoaded() or _PresentationAssetCatalogLogic:Count() <= 0 then
 			return { ok = false, code = "PRESENTATION_ASSET_CATALOG_INVALID" }
 		end
 		return {
 			ok = true,
-			skill = skills:GetRowCount(),
-			monster = monsters:GetRowCount(),
-			avatar = avatars:GetRowCount(),
-			equipment = equipment:GetRowCount(),
+			skill = skillResult.skillCount,
+			monster = monsterResult.monsterCount,
+			avatar = avatarResult.avatarCount,
+			equipment = equipmentResult.equipmentCount,
 			presentation = _PresentationAssetCatalogLogic:Count()
 		}
 	end

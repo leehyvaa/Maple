@@ -38,171 +38,80 @@ script DungeonContentRepositoryLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method string ReadRequiredString(any data, integer row, string column)
-		-- Reads a required non-empty CSV cell without substituting a default.
-		local value = data:GetCell(row, column)
-		if value == nil or value == "" or string.match(value, "^%s*$") ~= nil then
-			return ""
-		end
-		return value
+		return _DungeonContentRepositoryParseLogic:ReadRequiredString(data, row, column)
 	end
 
 	@ExecSpace("ServerOnly")
 	method any ReadRequiredNumber(any data, integer row, string column, number minimum, number maximum)
-		-- Parses a finite required number and rejects malformed or out-of-range cells.
-		local raw = data:GetCell(row, column)
-		if raw == nil or raw == "" then
-			return nil
-		end
-		if string.match(raw, "^%-?%d+$") == nil and string.match(raw, "^%-?%d+%.%d+$") == nil then
-			return nil
-		end
-		local value = tonumber(raw)
-		if value == nil or value ~= value or value < minimum or value > maximum then
-			return nil
-		end
-		return value
+		return _DungeonContentRepositoryParseLogic:ReadRequiredNumber(data, row, column, minimum, maximum)
 	end
 
 	@ExecSpace("ServerOnly")
 	method any ReadRequiredInteger(any data, integer row, string column, integer minimum, integer maximum)
-		-- Parses a required integer and rejects decimal, malformed, and out-of-range cells.
-		local value = self:ReadRequiredNumber(data, row, column, minimum, maximum)
-		if value == nil or value ~= math.floor(value) then
-			return nil
-		end
-		return math.floor(value)
+		return _DungeonContentRepositoryParseLogic:ReadRequiredInteger(data, row, column, minimum, maximum)
 	end
 
 	@ExecSpace("ServerOnly")
 	method any ReadRequiredBoolean(any data, integer row, string column)
-		-- Accepts only canonical lower-case CSV booleans.
-		local raw = data:GetCell(row, column)
-		if raw == "true" then
-			return true
-		end
-		if raw == "false" then
-			return false
-		end
-		return nil
+		return _DungeonContentRepositoryParseLogic:ReadRequiredBoolean(data, row, column)
 	end
 
 	@ExecSpace("ServerOnly")
 	method any DecodeRequiredJson(any data, integer row, string column)
-		-- Decodes a required canonical JSON cell; malformed JSON fails the repository load.
-		local raw = data:GetCell(row, column)
-		if raw == nil or raw == "" then
-			return nil
-		end
-		local decoded = _HttpService:JSONDecode(raw)
-		if type(decoded) ~= "table" then
-			return nil
-		end
-		return decoded
+		return _DungeonContentRepositoryParseLogic:DecodeRequiredJson(data, row, column)
 	end
 
 	@ExecSpace("ServerOnly")
 	method boolean LoadContentThemes(any data)
-		-- Builds the canonical theme and alias registry from its maintainer-facing dataset.
-		if data == nil or data:GetRowCount() < 1 then
+		local result = _DungeonContentRepositoryParseLogic:BuildContentThemes(data)
+		if not result.ok then
 			return false
 		end
-		self.ContentThemes = {}
-		self.ContentThemeAliases = {}
-		self.ContentThemeOrder = {}
-		local seenSortOrders = {}
-		for row = 1, data:GetRowCount() do
-			local enabled = data:GetCell(row, "enabled")
-			if enabled ~= "true" and enabled ~= "false" then
-				return false
-			end
-			if enabled == "true" then
-				local themeId = string.upper(data:GetCell(row, "themeId") or "")
-				local sortOrder = tonumber(data:GetCell(row, "sortOrder"))
-				local combatElement = string.upper(data:GetCell(row, "combatElement") or "")
-				local commonWeight = tonumber(data:GetCell(row, "eventCommonWeight"))
-				local themeWeight = tonumber(data:GetCell(row, "eventThemeWeight"))
-				if themeId == "" or sortOrder == nil or sortOrder ~= math.floor(sortOrder)
-					or seenSortOrders[sortOrder] or self.ContentThemes[themeId] ~= nil
-					or commonWeight == nil or commonWeight < 1 or themeWeight == nil or themeWeight < 1 then
-					return false
-				end
-				seenSortOrders[sortOrder] = true
-				local entry = { themeId = themeId, sortOrder = sortOrder, combatElement = combatElement,
-					eventCommonWeight = commonWeight, eventThemeWeight = themeWeight }
-				self.ContentThemes[themeId] = entry
-				self.ContentThemeAliases[themeId] = themeId
-				for _, alias in ipairs(_MasterDataValueLogic:SplitList(data:GetCell(row, "aliasesCsv") or "")) do
-					alias = string.upper(alias)
-					if alias == "" or self.ContentThemeAliases[alias] ~= nil or self.ContentThemes[alias] ~= nil then
-						return false
-					end
-					self.ContentThemeAliases[alias] = themeId
-				end
-				table.insert(self.ContentThemeOrder, entry)
-			end
-		end
-		table.sort(self.ContentThemeOrder, function(a, b) return a.sortOrder < b.sortOrder end)
-		return #self.ContentThemeOrder > 0
-	end
-
-	@ExecSpace("ServerOnly")
-	method string NormalizeContentTheme(string themeId)
-		-- Normalizes canonical source names to the runtime dungeon theme identifiers.
-		local value = string.upper(themeId or "")
-		return self.ContentThemeAliases ~= nil and (self.ContentThemeAliases[value] or value) or value
-	end
-
-	@ExecSpace("ServerOnly")
-	method boolean IsKnownContentTheme(string themeId, boolean allowCommon)
-		-- Checks the data-authored theme registry and optional shared-event scope.
-		if allowCommon and themeId == "COMMON" then
-			return true
-		end
-		return self.ContentThemes ~= nil and self.ContentThemes[themeId] ~= nil
-	end
-
-	@ExecSpace("ServerOnly")
-	method boolean ValidateCanonicalOperations(table operations)
-		-- Rejects unsupported operation names and broken nested monster-pool references.
-		local supported = {
-			CONSUME_ACTION = true, DROP_SKILL_STONE = true, ENVIRONMENT_DAMAGE_IMMUNITY = true,
-			GRANT_FARM_PROFILE_RATE = true, IGNORE_POST_COMBAT_SUPPLY_COST = true,
-			IGNORE_THEME_MOBILITY_PENALTY = true, MOVE_ALONG_SELECTED_PATH = true,
-			NEXT_COMBAT_START_STATUS = true, NEXT_ELITE_DROP_RATE = true,
-			PARTY_HEAL_MAX_HP_RATE = true, PARTY_MAX_HP_DAMAGE_RATE = true,
-			REMOVE_ALL_TRACES = true, RESOURCE_FLAT = true, RESOURCE_FLAT_CHANCE = true,
-			RESOURCE_RANGE = true, RESOURCE_RATE_LOSS = true, REVEAL_MAP_FIELDS = true,
-			REVEAL_NEXT_NODE_TYPE = true, REVEAL_NODES = true, ROLL_EQUIPMENT_DROP = true,
-			ROLL_EQUIPMENT_DROP_KEEP_HIGHEST = true, ROLL_INJURY = true, RUN_MODIFIER = true,
-			START_ELITE_ENCOUNTER = true, START_MONSTER_ENCOUNTER = true, SUPPLY_FLAT = true,
-			TARGET_MAX_HP_DAMAGE_RATE = true, WEIGHTED_REWARD = true
-		}
-		for _, operation in ipairs(operations or {}) do
-			if type(operation) ~= "table" or supported[operation.op or ""] ~= true then
-				return false
-			end
-			if operation.op == "START_MONSTER_ENCOUNTER" and self.MonsterEncounterPools[operation.pool_id or ""] == nil then
-				return false
-			end
-			if operation.op == "WEIGHTED_REWARD" then
-				if type(operation.entries) ~= "table" or #operation.entries < 1 then
-					return false
-				end
-				for _, entry in ipairs(operation.entries) do
-					if type(entry) ~= "table" or type(entry.weight) ~= "number" or entry.weight <= 0
-						or not self:ValidateCanonicalOperations(entry.effects or {}) then
-						return false
-					end
-				end
-			end
-		end
+		self.ContentThemes = result.contentThemes
+		self.ContentThemeAliases = result.contentThemeAliases
+		self.ContentThemeOrder = result.contentThemeOrder
 		return true
 	end
 
 	@ExecSpace("ServerOnly")
+	method string NormalizeContentTheme(string themeId)
+		return _DungeonContentRepositoryParseLogic:NormalizeContentTheme(themeId, self.ContentThemeAliases)
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean IsKnownContentTheme(string themeId, boolean allowCommon)
+		return _DungeonContentRepositoryParseLogic:IsKnownContentTheme(themeId, self.ContentThemes, allowCommon)
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean ValidateCanonicalOperations(table operations, table monsterEncounterPools)
+		return _DungeonContentRepositoryParseLogic:ValidateCanonicalOperations(operations, monsterEncounterPools or self.MonsterEncounterPools)
+	end
+
+	@ExecSpace("ServerOnly")
 	method boolean LoadDungeonContent()
-		-- Delegates LoadDungeonContent while this class preserves its public compatibility boundary.
-		return _DungeonContentRepositoryLoaderLogic:SupportLoadDungeonContent(self)
+		-- Loads dungeon content tables and publishes them on the repository facade.
+		if self.DungeonContentReady then
+			return true
+		end
+		local result = _DungeonContentRepositoryLoaderLogic:BuildDungeonContent()
+		if not result.ok then
+			return false
+		end
+		self.Monsters = result.monsters
+		self.DungeonMonsterPools = result.dungeonMonsterPools
+		self.MonsterEncounterPools = result.monsterEncounterPools
+		self.Events = result.events
+		self.EventOrder = result.eventOrder
+		self.EventChoicesByEvent = result.eventChoicesByEvent
+		self.EventPools = result.eventPools
+		self.Traps = result.traps
+		self.TrapPools = result.trapPools
+		self.ContentThemes = result.contentThemes
+		self.ContentThemeAliases = result.contentThemeAliases
+		self.ContentThemeOrder = result.contentThemeOrder
+		self.DungeonContentReady = true
+		return true
 	end
 
 	@ExecSpace("ServerOnly")

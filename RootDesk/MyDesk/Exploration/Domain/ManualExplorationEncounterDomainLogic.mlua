@@ -45,11 +45,12 @@ script ManualExplorationEncounterDomainLogic extends Logic
 			intelTier = "EXACT_POWER_EQUIPMENT"
 			exactPowerVisible = true
 			local candidates = {}
+			local equipmentDefaultLevel = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_ENCOUNTER_EQUIPMENT_DEFAULT_LEVEL")
 			for _, snapshot in ipairs(other.snapshots or {}) do
 				local equipment = snapshot.equipmentBonuses or {}
 				for _, entry in ipairs(equipment.scoutEntries or {}) do
 					table.insert(candidates, { slot = entry.slot or "UNKNOWN",
-						level = entry.level or _ExplorationRuleCatalogLogic:GetInteger("MANUAL_ENCOUNTER_EQUIPMENT_DEFAULT_LEVEL") })
+						level = entry.level or equipmentDefaultLevel })
 				end
 			end
 			local priority = {
@@ -57,15 +58,14 @@ script ManualExplorationEncounterDomainLogic extends Logic
 				ACCESSORY = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_ENCOUNTER_EQUIPMENT_PRIORITY_ACCESSORY"),
 				ARMOR = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_ENCOUNTER_EQUIPMENT_PRIORITY_ARMOR") }
 			local unknownPriority = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_ENCOUNTER_EQUIPMENT_PRIORITY_UNKNOWN")
+			local scoutEntryLimit = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_ENCOUNTER_SCOUT_ENTRY_LIMIT")
 			table.sort(candidates, function(a, b)
 				if a.level ~= b.level then
 					return a.level > b.level
 				end
 				return (priority[a.slot] or unknownPriority) < (priority[b.slot] or unknownPriority)
 			end)
-			for index = 1,
-				math.min(_ExplorationRuleCatalogLogic:GetInteger("MANUAL_ENCOUNTER_SCOUT_ENTRY_LIMIT"),
-				#candidates) do
+			for index = 1, math.min(scoutEntryLimit, #candidates) do
 				scoutEntries = scoutEntries or {}
 				table.insert(scoutEntries, candidates[index])
 			end
@@ -77,7 +77,8 @@ script ManualExplorationEncounterDomainLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method string PrepareSquadEncounter(table run, table party, table other, string postStop)
+	method string PrepareSquadEncounter(table run, table partyIn, table other, string postStop)
+		local party = partyIn
 		-- Freezes sensing and the rival policy before the client presents the encounter.
 		local intel = self:BuildSquadEncounterIntel(party, other)
 		local detectionThreshold = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_ENCOUNTER_INTEL_BROAD_MIN")
@@ -110,6 +111,10 @@ script ManualExplorationEncounterDomainLogic extends Logic
 			memberAppearances = memberAppearances,
 			detectionState = detectionState, rivalChoice = rivalChoice,
 			rivalDirective = rivalDirective,
+			standoffGapMilli = _CombatSpatialCatalogLogic:GetInteger("STANDOFF_GAP_MILLI"),
+			standoffSpacingMilli = _CombatSpatialCatalogLogic:GetInteger("MONSTER_SPAWN_SPACING"),
+			standoffPartyXMilli = -math.floor(_CombatSpatialCatalogLogic:GetInteger("STANDOFF_GAP_MILLI") / 2),
+			standoffRivalXMilli = math.floor(_CombatSpatialCatalogLogic:GetInteger("STANDOFF_GAP_MILLI") / 2),
 			entrantPartyId = postStop == "NODE_DEFERRED" and party.partyId or other.partyId,
 			retreatAvailable = #_AutoExplorationPathfindingLogic:GetAvailableNeighbors(run, party.nodeId) > 0,
 			presentationMode = detectionState == "PLAYER_ONLY" and "PREENTRY_CHOICE" or "APPROACH_CHOICE",
@@ -137,7 +142,9 @@ script ManualExplorationEncounterDomainLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method string ResolveEncounterChoice(table run, table party, string choice)
+	method string ResolveEncounterChoice(table runIn, table partyIn, string choice)
+		local run = runIn
+		local party = partyIn
 		-- Resolves the already-frozen two-sided decision matrix.
 		local mobilityDefault = _ExplorationRuleCatalogLogic:GetInteger("MOBILITY_BASE")
 		run.cooperationResponseContext = nil
@@ -167,35 +174,7 @@ script ManualExplorationEncounterDomainLogic extends Logic
 			return "RIVAL_REPLAY"
 		end
 		if choice == "ATTACK" or rivalChoice == "ATTACK" then
-			if choice == "RETREAT" and rivalChoice == "ATTACK" then
-			local retreatMobility = _DungeonExplorationRulesLogic:GetRetreatMobility(
-				party.snapshots or {}, run.dungeonTheme or "", party.mobility or mobilityDefault)
-			local pursuitMobility = _DungeonExplorationRulesLogic:GetRetreatMobility(
-				other.snapshots or {}, run.dungeonTheme or "", other.mobility or mobilityDefault)
-				if retreatMobility > pursuitMobility then
-					self:ApplyEncounterRetreat(run, party, party.partyId == pending.entrantPartyId)
-					party.pendingEncounter = { kind = "NONE" }
-				return "RETREAT_SUCCESS"
-			end
-				self:StartRivalBattle(run, other, party, false)
-			elseif rivalChoice == "RETREAT" and choice == "ATTACK" then
-				local retreatMobility = _DungeonExplorationRulesLogic:GetRetreatMobility(
-					other.snapshots or {}, run.dungeonTheme or "", other.mobility or mobilityDefault)
-				local pursuitMobility = _DungeonExplorationRulesLogic:GetRetreatMobility(
-					party.snapshots or {}, run.dungeonTheme or "", party.mobility or mobilityDefault)
-				if retreatMobility > pursuitMobility then
-					self:ApplyEncounterRetreat(run, other, other.partyId == pending.entrantPartyId)
-					party.pendingEncounter = { kind = "NONE" }
-					return postStop
-				end
-				self:StartRivalBattle(run, party, other, false)
-			elseif choice == "ATTACK" then
-				self:StartRivalBattle(run, party, other, false)
-			else
-				self:StartRivalBattle(run, other, party, false)
-			end
-			party.pendingEncounter = { kind = "NONE" }
-			return "RIVAL_REPLAY"
+			return self:SupportResolveAttackEncounterChoice(run, party, other, pending, choice, rivalChoice, postStop, mobilityDefault)
 		end
 		if choice == "COOPERATE" and rivalChoice == "COOPERATE" then
 			self:FormEncounterAlliance(run, party, other)
@@ -219,6 +198,40 @@ script ManualExplorationEncounterDomainLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method string SupportResolveAttackEncounterChoice(table run, table party, table other, table pending, string choice,
+			string rivalChoice, string postStop, integer mobilityDefault)
+		if choice == "RETREAT" and rivalChoice == "ATTACK" then
+			local retreatMobility = _DungeonExplorationRulesLogic:GetRetreatMobility(
+				party.snapshots or {}, run.dungeonTheme or "", party.mobility or mobilityDefault)
+			local pursuitMobility = _DungeonExplorationRulesLogic:GetRetreatMobility(
+				other.snapshots or {}, run.dungeonTheme or "", other.mobility or mobilityDefault)
+			if retreatMobility > pursuitMobility then
+				self:ApplyEncounterRetreat(run, party, party.partyId == pending.entrantPartyId)
+				party.pendingEncounter = { kind = "NONE" }
+				return "RETREAT_SUCCESS"
+			end
+			self:StartRivalBattle(run, other, party, false)
+		elseif rivalChoice == "RETREAT" and choice == "ATTACK" then
+			local retreatMobility = _DungeonExplorationRulesLogic:GetRetreatMobility(
+				other.snapshots or {}, run.dungeonTheme or "", other.mobility or mobilityDefault)
+			local pursuitMobility = _DungeonExplorationRulesLogic:GetRetreatMobility(
+				party.snapshots or {}, run.dungeonTheme or "", party.mobility or mobilityDefault)
+			if retreatMobility > pursuitMobility then
+				self:ApplyEncounterRetreat(run, other, other.partyId == pending.entrantPartyId)
+				party.pendingEncounter = { kind = "NONE" }
+				return postStop
+			end
+			self:StartRivalBattle(run, party, other, false)
+		elseif choice == "ATTACK" then
+			self:StartRivalBattle(run, party, other, false)
+		else
+			self:StartRivalBattle(run, other, party, false)
+		end
+		party.pendingEncounter = { kind = "NONE" }
+		return "RIVAL_REPLAY"
+	end
+
+	@ExecSpace("ServerOnly")
 	method string ChooseEncounterRetreatNode(table run, table party)
 		local candidates = _AutoExplorationPathfindingLogic:GetAvailableNeighbors(run, party.nodeId)
 		if party.lastNodeId ~= nil and party.lastNodeId ~= "" then
@@ -233,7 +246,8 @@ script ManualExplorationEncounterDomainLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method void ApplyEncounterRetreat(table run, table party, boolean wasEntrant)
+	method void ApplyEncounterRetreat(table run, table partyIn, boolean wasEntrant)
+		local party = partyIn
 		local percentCap = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_PARTY_PERCENT_CAP")
 		local destination = self:ChooseEncounterRetreatNode(run, party)
 		party.nodeId = destination
@@ -249,7 +263,9 @@ script ManualExplorationEncounterDomainLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method void StartRivalBattle(table run, table attacker, table defender, boolean ambush)
+	method void StartRivalBattle(table runIn, table attackerIn, table defender, boolean ambush)
+		local run = runIn
+		local attacker = attackerIn
 		local playerPartyId = run.playerPartyId
 		local playerParty = run.parties[playerPartyId]
 		local rivalParty = attacker.partyId == playerPartyId and defender or attacker
@@ -292,7 +308,9 @@ script ManualExplorationEncounterDomainLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method void FormEncounterAlliance(table run, table party, table other)
+	method void FormEncounterAlliance(table run, table partyIn, table otherIn)
+		local party = partyIn
+		local other = otherIn
 		local percentCap = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_PARTY_PERCENT_CAP")
 		local supplyDefault = _ExplorationRuleCatalogLogic:GetInteger("START_MAX_SUPPLY_BASE")
 		local low = party.partyId < other.partyId and party.partyId or other.partyId
@@ -366,7 +384,9 @@ script ManualExplorationEncounterDomainLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method void ResolveNpcSquadCollision(table run, table entrant)
+	method void ResolveNpcSquadCollision(table runIn, table entrantIn)
+		local run = runIn
+		local entrant = entrantIn
 		-- Implements the ResolveNpcSquadCollision responsibility behind the manual exploration facade.
 		local bpFull = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_BP_FULL")
 		local other = _ExplorationRunQueryLogic:FindOtherPartyAtNode(run, entrant)
@@ -419,6 +439,16 @@ script ManualExplorationEncounterDomainLogic extends Logic
 		-- while preserving their selected skills, equipment-derived values, role range, and remaining HP.
 		local bpFull = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_BP_FULL")
 		local defaultStat = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_RIVAL_DEFAULT_STAT")
+		local combatEntryMinHp = _CombatSpatialCatalogLogic:GetInteger("COMBAT_ENTRY_MIN_HP")
+		local rivalMinAttack = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_RIVAL_MIN_ATTACK")
+		local rivalMinMagic = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_RIVAL_MIN_MAGIC")
+		local rivalDefenseBase = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_RIVAL_DEFENSE_BASE")
+		local rivalDodgePerAgiBp = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_RIVAL_DODGE_PER_AGI_BP")
+		local rivalCriticalBaseBp = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_RIVAL_CRITICAL_BASE_BP")
+		local standoffGapMilli = _CombatSpatialCatalogLogic:GetInteger("STANDOFF_GAP_MILLI")
+		local monsterSpawnSpacing = _CombatSpatialCatalogLogic:GetInteger("MONSTER_SPAWN_SPACING")
+		local rivalStatusReductionPerSenseBp = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_RIVAL_STATUS_REDUCTION_PER_SENSE_BP")
+		local rivalAttackIntervalMs = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_RIVAL_ATTACK_INTERVAL_MS")
 		local monsters = {}
 		for index, snapshot in ipairs(rivalSnapshots or {}) do
 			local stats = snapshot.stats or {}
@@ -427,7 +457,9 @@ script ManualExplorationEncounterDomainLogic extends Logic
 			local skillChoice = _HeadlessCombatLogic:ResolvePartySkill(snapshot, index, profile.ownerIndex)
 			local fullMaxHp = snapshot.maxHp or (_CombatFormulaLogic:ComputeMaxHp(snapshot) + (equipment.maxHp or 0))
 			local currentHpBp = math.max(0, math.min(bpFull, snapshot.currentHpBp or bpFull))
-			local currentMaxHp = math.max(_ExplorationRuleCatalogLogic:GetInteger("MANUAL_RIVAL_MIN_CURRENT_HP"),
+			-- The combat-entry minimum HP rule is owned by COMBAT_ENTRY_MIN_HP alone; the former
+			-- MANUAL_RIVAL_MIN_CURRENT_HP duplicate was removed in the 8th pass.
+			local currentMaxHp = math.max(combatEntryMinHp,
 				math.floor(fullMaxHp * currentHpBp / bpFull))
 			local appearanceCode = _AppearanceCodeLogic:EnsureCode(snapshot)
 			local appearance = _AvatarEquipmentAppearanceLogic:BuildWithWeaponTemplate(
@@ -436,27 +468,29 @@ script ManualExplorationEncounterDomainLogic extends Logic
 				equipment.weaponTemplateId or snapshot.weaponTemplateId or "")
 			table.insert(monsters, { id = "M0" .. tostring(index), monsterId = "RIVAL_CHARACTER_" .. tostring(index),
 				maxHp = currentMaxHp, fullMaxHp = fullMaxHp, currentHpBp = currentHpBp,
-				attack = math.max(_ExplorationRuleCatalogLogic:GetInteger("MANUAL_RIVAL_MIN_ATTACK"),
+				attack = math.max(rivalMinAttack,
 					snapshot.attack or (_CombatFormulaLogic:ComputeAttack(snapshot) + (equipment.attack or 0))),
-				magic = math.max(_ExplorationRuleCatalogLogic:GetInteger("MANUAL_RIVAL_MIN_MAGIC"),
+				magic = math.max(rivalMinMagic,
 					snapshot.magic or (_CombatFormulaLogic:ComputeMagic(snapshot) + (equipment.magic or 0))),
-				defense = snapshot.defense or (_ExplorationRuleCatalogLogic:GetInteger("MANUAL_RIVAL_DEFENSE_BASE")
+				defense = snapshot.defense or (rivalDefenseBase
 					+ (stats.vit or defaultStat) + (equipment.defense or 0)),
-				resist = snapshot.resist or (_ExplorationRuleCatalogLogic:GetInteger("MANUAL_RIVAL_DEFENSE_BASE")
+				resist = snapshot.resist or (rivalDefenseBase
 					+ (stats.sense or defaultStat) + (equipment.resist or 0)),
 				dodgeBp = snapshot.dodgeBp or ((stats.agi or defaultStat)
-					* _ExplorationRuleCatalogLogic:GetInteger("MANUAL_RIVAL_DODGE_PER_AGI_BP") + (equipment.dodgeBp or 0)),
-				criticalBp = snapshot.criticalBp or (_ExplorationRuleCatalogLogic:GetInteger("MANUAL_RIVAL_CRITICAL_BASE_BP")
+					* rivalDodgePerAgiBp + (equipment.dodgeBp or 0)),
+				criticalBp = snapshot.criticalBp or (rivalCriticalBaseBp
 					+ (equipment.criticalBp or 0)),
 				positionMilli = snapshot.positionMilli
-					or _CombatSpatialCatalogLogic:GetInteger("RIVAL_SPAWN_X_" .. tostring(math.min(3, index))),
+					or math.floor(standoffGapMilli / 2)
+						+ math.floor((2 * index - #rivalSnapshots - 1)
+							* monsterSpawnSpacing / 2),
 				speedPerTick = profile.speedPerTick,
 				rangeMilli = profile.rangeMilli, preferredRangeMilli = profile.preferredRangeMilli,
 				statusReductionBp = snapshot.statusReductionBp or ((stats.sense or defaultStat)
-					* _ExplorationRuleCatalogLogic:GetInteger("MANUAL_RIVAL_STATUS_REDUCTION_PER_SENSE_BP")
+					* rivalStatusReductionPerSenseBp
 					+ (equipment.statusReductionBp or 0)),
 				attackIntervalMs = equipment.attackIntervalMs
-					or _ExplorationRuleCatalogLogic:GetInteger("MANUAL_RIVAL_ATTACK_INTERVAL_MS"),
+					or rivalAttackIntervalMs,
 				attackType = equipment.attackType or "",
 				boss = false, element = profile.defenseElement or "", attackElement = profile.attackElement,
 				elementShareBp = profile.elementShareBp, skill = skillChoice.skill, skillSource = skillChoice.source,
@@ -468,3 +502,4 @@ script ManualExplorationEncounterDomainLogic extends Logic
 	end
 
 end
+

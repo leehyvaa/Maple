@@ -38,9 +38,10 @@ script ExplorationRunQueryLogic extends Logic
 		if run ~= nil and run.graph ~= nil and run.graph.hiddenBossNodeId ~= nil and run.graph.hiddenBossNodeId ~= "" then
 			return run.graph.hiddenBossNodeId
 		end
+		local authoredNodesById = _DungeonCatalogLogic.NodesById
 		for _, nodeId in ipairs(run ~= nil and run.graph ~= nil and (run.graph.nodeOrder or {}) or {}) do
 			local node = self:GetNodeForRun(run, nodeId)
-			local authored = _DungeonCatalogLogic:GetNode(nodeId)
+			local authored = authoredNodesById ~= nil and authoredNodesById[nodeId] or nil
 			if (node ~= nil and node.hiddenBossAnchor == true)
 				or (authored ~= nil and authored.hiddenBossAnchor == true) then
 				return nodeId

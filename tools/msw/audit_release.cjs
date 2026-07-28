@@ -1,5 +1,10 @@
 const fs=require("node:fs");
 const path=require("node:path");
+const {stripMluaForScan,extractDependencies}=require("./lib/audit_mlua_extract.cjs");
+const {loadClassRoles,loadRoleDependencies,roleOf:roleOfRegistry}=require("./lib/audit_roles.cjs");
+const {runPhase0Audit}=require("./lib/audit_phase0.cjs");
+const {runMasterDataAudit}=require("./lib/audit_master_data.cjs");
+const {runPollingAudit}=require("./lib/audit_polling.cjs");
 const root=process.cwd();
 const walk=(dir,exts)=>{
   let entries=[];
@@ -40,7 +45,11 @@ for(const file of milestoneSources){
 
 // Dataset generators/synchronizers must plan in memory and delegate every live
 // mutation to the reviewed staging/publish transaction implementation.
-const directWriterWhitelist=new Set(["tools/msw/dataset_generation_support.cjs"]);
+const directWriterWhitelist=new Set([
+  "tools/msw/builders/dataset_generation_support.cjs",
+  "tools/msw/builders/generate_class_roles.cjs",
+  "tools/msw/builders/generate_domain_fixtures.cjs",
+]);
 for(const file of mswTools){
   const relative=path.relative(root,file).replaceAll("\\","/");
   if(!/(?:generate|generation|sync)/i.test(path.basename(file))||directWriterWhitelist.has(relative))continue;
@@ -132,6 +141,31 @@ if(weaponReachFile){
     const weaponType=row[keyIndex]||"";
     if(weaponType!==""&&!mluaText.includes(`"${weaponType}"`)){
       failures.push(`UNUSED_SPATIAL_RULE_ROW:WeaponReachRuleData:${weaponType}`);
+    }
+  }
+}
+const presentationArenaFile=csv.find(file=>path.basename(file)==="ExpeditionPresentationRuleData.csv");
+const readCsvRuleValue=(file,ruleId)=>{
+  const rows=csvRows.get(file)||[];
+  const header=rows[0]||[];
+  const keyIndex=header.indexOf("ruleId");
+  const valueIndex=header.indexOf("value");
+  if(keyIndex<0||valueIndex<0)return null;
+  for(const row of rows.slice(1)){
+    if((row[keyIndex]||"")===ruleId)return Number(row[valueIndex]);
+  }
+  return null;
+};
+if(spatialFile&&presentationArenaFile){
+  const arenaPairs=[
+    ["ARENA_MIN_POSITION_MILLI","ARENA_MIN_MILLI"],
+    ["ARENA_MAX_POSITION_MILLI","ARENA_MAX_MILLI"],
+  ];
+  for(const [spatialKey,presentationKey]of arenaPairs){
+    const spatialValue=readCsvRuleValue(spatialFile,spatialKey);
+    const presentationValue=readCsvRuleValue(presentationArenaFile,presentationKey);
+    if(spatialValue!==presentationValue){
+      failures.push(`ARENA_BOUNDS_MISMATCH:${spatialKey}=${spatialValue}:${presentationKey}=${presentationValue}`);
     }
   }
 }
@@ -385,8 +419,8 @@ for(const file of mlua){
 }
 for(const [name,entry] of classes){
   if(classes.has(entry.parent)&&entry.parent!==name)entry.deps.add(entry.parent);
-  for(const match of entry.text.matchAll(/_([A-Za-z0-9_]+(?:Logic|Component))\b/g))if(classes.has(match[1])&&match[1]!==name)entry.deps.add(match[1]);
-  for(const match of entry.text.matchAll(/GetComponent\("script\.([A-Za-z0-9_]+)"\)/g))if(classes.has(match[1])&&match[1]!==name)entry.deps.add(match[1]);
+  const stripped=stripMluaForScan(entry.text);
+  for(const dep of extractDependencies(stripped,name,new Set(classes.keys())))entry.deps.add(dep);
 }
 const mutual=[];
 for(const [name,entry] of classes)for(const dep of entry.deps)if(name<dep&&classes.get(dep)?.deps.has(name))mutual.push(`${name}<->${dep}`);
@@ -432,7 +466,7 @@ const facadeLowerLayerRules=[
   {facade:"AllianceLogic",matches:(name)=>/^Alliance.*(?:Domain|Policy|Catalog)Logic$/.test(name)},
   {facade:"ChampionsLeagueLogic",matches:(_name,file)=>file.includes("RootDesk/MyDesk/Champions/")},
   {facade:"FacilityLogic",matches:(_name,file)=>file.includes("RootDesk/MyDesk/Facility/")},
-  {facade:"HeadlessCombatLogic",matches:(_name,file)=>file.includes("RootDesk/MyDesk/Combat/HeadlessCombat")},
+  {facade:"HeadlessCombatLogic",matches:(name)=>/^HeadlessCombat.+Logic$/.test(name)&&name!=="HeadlessCombatLogic"},
   {facade:"AutoExplorationLogic",matches:(_name,file)=>file.includes("RootDesk/MyDesk/Exploration/Auto/")},
   {facade:"ManualExplorationLogic",matches:(_name,file)=>/RootDesk\/MyDesk\/Exploration\/(?:Application|Domain|Presentation)\//.test(file)},
   {facade:"SkillCatalogLogic",matches:(_name,file)=>file.includes("RootDesk/MyDesk/Skill/")},
@@ -440,7 +474,7 @@ const facadeLowerLayerRules=[
   {facade:"ExpeditionMaintenanceUILogic",matches:(name)=>new Set([
     "ExpeditionMaintenanceRosterPolicyLogic","ExpeditionMaintenanceGrowthItemPolicyLogic",
     "ExpeditionMaintenanceGrowthPolicyLogic","ExpeditionMaintenancePresenterLogic",
-    "ExpeditionMaintenanceActionControllerLogic"
+    "ExpeditionMaintenanceActionControllerLogic","ExpeditionMaintenanceSpecialFormationViewLogic"
   ]).has(name)},
   {facade:"ExpeditionDispatchUILogic",matches:(name)=>new Set([
     "ExpeditionDispatchSelectionPolicyLogic","ExpeditionDispatchRosterPresenterLogic"
@@ -503,27 +537,142 @@ for(const edge of [...new Set(facadeBackReferences)])failures.push(`FACADE_BACK_
 // Maintainability budget: a compatibility facade may stay broad, but no class may
 // silently grow back into an unreviewable God object. The limits are role-specific
 // and intentionally sit just above the reviewed post-refactor architecture.
-const roleOf=name=>{
-  if(/UILogic$/.test(name))return "UI";
-  if(/BridgeComponent$/.test(name))return "BRIDGE";
-  if(/ApplicationLogic$/.test(name))return "APPLICATION";
-  if(/DomainLogic$/.test(name))return "DOMAIN";
-  if(/(?:PolicyLogic|RulesLogic)$/.test(name))return "POLICY";
-  if(/CatalogLogic$/.test(name))return "CATALOG";
-  if(/RepositoryLogic$/.test(name))return "REPOSITORY";
-  if(/RegistryLogic$/.test(name))return "REGISTRY";
-  if(/StorageLogic$/.test(name))return "STORAGE";
-  if(/ProjectorLogic$|PresenterLogic$/.test(name))return "PRESENTATION";
-  if(/DataComponent$/.test(name))return "AGGREGATE";
-  if(/Component$/.test(name))return "COMPONENT";
-  return "FACADE_OR_SERVICE";
+const classRoleRegistry=loadClassRoles();
+const roleOf=name=>roleOfRegistry(name,classRoleRegistry);
+
+// R-6a: LAYER_DIRECTION and friends above match on class-name suffixes, so they never fired on
+// the 76 classes that used to sit in the FACADE_OR_SERVICE fallback - the contract was enforced on
+// part of the codebase only. This check reads the declared role of every class instead, so all of
+// them are covered. It reports (warnings) rather than fails: the violations it surfaces are
+// pre-existing and must be fixed in code, not absorbed into audit_baseline.json. Promote to
+// failures once the list is empty; do not register a numeric baseline for it.
+const phase0=runPhase0Audit({root,mlua,ui,classes});
+for(const failure of phase0.failures)failures.push(failure);
+const pollingAudit=runPollingAudit({root,classes});
+for(const failure of pollingAudit.failures)failures.push(failure);
+
+// F13-3 / F5-2: `entry.deps` is a class-token graph, so two real runtime dependencies are invisible
+// to it - self-injection support edges (`_XSupportLogic:SupportY(self)`, where the callee calls back
+// into the caller) and publish/subscribe topic edges (which carry no class token at all). They were
+// counted in metrics but never summed into the graph, so MUTUAL/SCC/ROLE_DEPENDENCY were all
+// measured on an incomplete picture.
+//
+// They are summed into a separate augmented graph rather than into `entry.deps`, because
+// MUTUAL_DEPENDENCY and DEPENDENCY_SCC are hard failures: folding pre-existing event-mediated
+// cycles into them would turn the gate red on debt that predates this work. The augmented findings
+// are reported as warnings so they stay visible and must be fixed in code.
+//
+// Two graphs are built, because the two edge kinds mean different things:
+//   couplingAdjacency  = deps + support self-injection. Knowledge coupling: the support class is
+//                        handed `self` and calls back into the caller's methods, so it really does
+//                        know that class. This is what the role table governs.
+//   augmentedAdjacency = couplingAdjacency + topic edges. Runtime reachability: an event flows
+//                        publisher -> subscriber, so control reaches the subscriber. This is what
+//                        cycle detection needs.
+// A publisher does not reference its subscribers - decoupling them is the whole point of the bus -
+// so topic edges are deliberately kept out of ROLE_DEPENDENCY. Counting them there would report
+// `SUPPORT->UI` for a class holding no reference to any UI class, and the implied fix (delete the
+// bus) is the opposite of the intended design. They are not dropped: topic edges that cross a
+// disallowed role pair are reported as TOPIC_ROLE_CROSSING below, and they still feed the cycle
+// detection above.
+const couplingAdjacency=new Map();
+for(const [name,entry] of classes)couplingAdjacency.set(name,new Set(entry.deps));
+const addEdge=(adjacency,edge)=>{
+  const [from,to]=edge.split("->");
+  if(!classes.has(from)||!classes.has(to)||from===to)return;
+  adjacency.get(from).add(to);
 };
+for(const edge of phase0.selfInjectionEdges||[])addEdge(couplingAdjacency,edge);
+
+const augmentedAdjacency=new Map();
+for(const [name,deps] of couplingAdjacency)augmentedAdjacency.set(name,new Set(deps));
+for(const edge of phase0.topicEdges||[])addEdge(augmentedAdjacency,edge);
+
+const augmentedMutual=[];
+for(const [name,deps] of augmentedAdjacency){
+  for(const dep of deps){
+    if(name<dep&&augmentedAdjacency.get(dep)?.has(name))augmentedMutual.push(`${name}<->${dep}`);
+  }
+}
+
+// Tarjan over the augmented adjacency. Kept separate from the `entry.deps` pass above so the
+// existing hard-failure contract is not disturbed.
+const augmentedScc=[];
+{
+  let index=0;
+  const indices=new Map(),lowLinks=new Map(),stack=[],onStack=new Set();
+  const visit=name=>{
+    indices.set(name,index);lowLinks.set(name,index);index+=1;stack.push(name);onStack.add(name);
+    for(const dep of augmentedAdjacency.get(name)||[]){
+      if(!indices.has(dep)){visit(dep);lowLinks.set(name,Math.min(lowLinks.get(name),lowLinks.get(dep)));}
+      else if(onStack.has(dep))lowLinks.set(name,Math.min(lowLinks.get(name),indices.get(dep)));
+    }
+    if(lowLinks.get(name)===indices.get(name)){
+      const component=[];let member;
+      do{member=stack.pop();onStack.delete(member);component.push(member);}while(member!==name);
+      if(component.length>1)augmentedScc.push(component.sort());
+    }
+  };
+  for(const name of augmentedAdjacency.keys())if(!indices.has(name))visit(name);
+}
+
+const augmentedWarnings=[];
+for(const edge of augmentedMutual.sort())augmentedWarnings.push(`AUGMENTED_MUTUAL_DEPENDENCY:${edge}`);
+for(const component of augmentedScc)augmentedWarnings.push(`AUGMENTED_DEPENDENCY_SCC:${component.join("->")}`);
+
+const roleDependencyRegistry=loadRoleDependencies();
+const roleDependencyViolations=[];
+const topicRoleCrossings=[];
+if(!roleDependencyRegistry.loaded)failures.push("ROLE_DEPENDENCY_TABLE_MISSING:tools/msw/role_dependencies.csv");
+else{
+  const declaredRoles=new Set([...classes.keys()].map(name=>roleOf(name)));
+  for(const role of [...declaredRoles].sort()){
+    if(!roleDependencyRegistry.map.has(role))failures.push(`ROLE_DEPENDENCY_UNDECLARED:${role}`);
+  }
+  // Evaluated on the coupling graph, not `entry.deps`: a role contract broken through a support
+  // self-injection is broken just the same, and the token graph cannot see those edges.
+  const roleAllows=(fromRole,toRole)=>{
+    if(!roleDependencyRegistry.map.has(fromRole))return true;
+    const allowed=roleDependencyRegistry.map.get(fromRole);
+    return allowed===null||allowed.has(toRole);
+  };
+  for(const [name,deps] of couplingAdjacency){
+    const role=roleOf(name);
+    for(const dep of deps){
+      const depRole=roleOf(dep);
+      // Promoted from warning to failure on 2026-07-27, when the list reached 0. R-6a deliberately
+      // reported instead of failing because the violations it first surfaced were pre-existing debt
+      // and section 9.5(f) forbids covering them with a numeric baseline. They were closed in code
+      // (20 -> 0 across F1..F6 plus the special-formation extraction), so the rule now holds the
+      // line. A warning does not defend against regression: cf5d49c silently reverted 85 role
+      // declarations and took this count 1 -> 258 while the gate stayed ok=true (section 9.4-14).
+      if(!roleAllows(role,depRole))roleDependencyViolations.push(`ROLE_DEPENDENCY:${role}->${depRole}:${name}->${dep}`);
+    }
+  }
+  // Event-mediated role crossings. Reported separately from ROLE_DEPENDENCY because the publisher
+  // holds no reference to the subscriber, so the fix is to move the subscriber or retarget the
+  // topic - not to remove a direct dependency that does not exist.
+  for(const edge of [...(phase0.topicEdges||[])].sort()){
+    const [from,to]=edge.split("->");
+    if(!classes.has(from)||!classes.has(to))continue;
+    const fromRole=roleOf(from),toRole=roleOf(to);
+    if(!roleAllows(fromRole,toRole))topicRoleCrossings.push(`TOPIC_ROLE_CROSSING:${fromRole}->${toRole}:${from}->${to}`);
+  }
+}
+for(const edge of roleDependencyViolations.sort())failures.push(edge);
 const classBudgets={
   UI:{lines:900,methods:80},BRIDGE:{lines:1000,methods:90},APPLICATION:{lines:750,methods:45},
   DOMAIN:{lines:600,methods:35},POLICY:{lines:750,methods:65},CATALOG:{lines:850,methods:45},
   REPOSITORY:{lines:550,methods:60},REGISTRY:{lines:350,methods:25},STORAGE:{lines:500,methods:30},
   PRESENTATION:{lines:450,methods:35},AGGREGATE:{lines:500,methods:30},COMPONENT:{lines:900,methods:50},
-  FACADE_OR_SERVICE:{lines:750,methods:50}
+  FACADE_OR_SERVICE:{lines:750,methods:50},SUPPORT:{lines:650,methods:40},LOADER:{lines:700,methods:20},
+  FIXTURE:{lines:900,methods:60},VALIDATOR:{lines:700,methods:40},
+  // R-6a: the FACADE_OR_SERVICE fallback is dissolved. A real compatibility facade keeps the
+  // former 750/50 allowance because its job is a broad public surface over a narrow delegation
+  // body; the other three are narrow by construction and get tighter limits than the fallback
+  // ever imposed. FACADE_OR_SERVICE stays above only as a guard for unregistered classes.
+  FACADE:{lines:750,methods:70},CODEC:{lines:450,methods:20},
+  UTIL:{lines:250,methods:20},UISHELL:{lines:250,methods:20}
 };
 const classBudgetOverrides={
   ManualExplorationLogic:{lines:450,methods:70},
@@ -540,24 +689,112 @@ for(const [name,entry] of classes){
   if(methods>budget.methods){failures.push(`CLASS_METHOD_BUDGET:${name}:role=${role}:actual=${methods}:limit=${budget.methods}`);oversized.push(name);}
 }
 
+// F10-b: master/ and schemas/ had zero mentions in this gate, so the second authored data source
+// sat above the CSVs with nothing checking that the two agreed. See lib/audit_master_data.cjs.
+const masterData=runMasterDataAudit({root});
+for(const failure of masterData.failures)failures.push(failure);
+
+// F12-3 / TUNING_CANDIDATE_REGRESSION: Hardcode_Tuning_Exceptions.md registers a reviewed baseline
+// for tuning candidates. Without a gate the document and the code drifted 85 -> 216 before anyone
+// noticed, which is what made the exception list stop answering "what is a legitimate exception".
+// The classifier is not duplicated here - hardcode_inventory.cjs owns it and is executed for its
+// summary, so the number the gate enforces is the same number the document was written from.
+const baselineFile=path.join(root,"tools","msw","audit_baseline.json");
+let tuningNumberCandidates=null;
+let tuningCandidateBaseline=null;
+if(!fs.existsSync(baselineFile))failures.push("AUDIT_BASELINE_MISSING:tools/msw/audit_baseline.json");
+else{
+  let baseline=null;
+  try{baseline=JSON.parse(fs.readFileSync(baselineFile,"utf8"));}
+  catch{failures.push("AUDIT_BASELINE_JSON:tools/msw/audit_baseline.json");}
+  if(baseline!==null){
+    tuningCandidateBaseline=baseline.tuningNumberCandidatesExFixture;
+    if(!Number.isInteger(tuningCandidateBaseline)){
+      failures.push(`TUNING_CANDIDATE_BASELINE_UNSET:${tuningCandidateBaseline===null?"null":String(tuningCandidateBaseline)}`);
+      tuningCandidateBaseline=null;
+    }
+  }
+}
+{
+  const inventoryScript=path.join(root,"tools","msw","inventory","hardcode_inventory.cjs");
+  if(!fs.existsSync(inventoryScript))failures.push("TUNING_INVENTORY_MISSING:tools/msw/inventory/hardcode_inventory.cjs");
+  else{
+    const {execFileSync:runInventory}=require("node:child_process");
+    try{
+      const stdout=runInventory(process.execPath,[inventoryScript,"--summary"],{cwd:root,stdio:"pipe",maxBuffer:64*1024*1024});
+      const measured=JSON.parse(stdout.toString("utf8"))?.summary?.tuningNumberCandidates;
+      if(!Number.isInteger(measured))failures.push("TUNING_INVENTORY_REPORT:summary.tuningNumberCandidates");
+      else{
+        tuningNumberCandidates=measured;
+        if(tuningCandidateBaseline!==null&&measured>tuningCandidateBaseline){
+          failures.push(`TUNING_CANDIDATE_REGRESSION:actual=${measured}:baseline=${tuningCandidateBaseline}`);
+        }
+      }
+    }catch(error){
+      failures.push("TUNING_INVENTORY_FAILED:hardcode_inventory");
+    }
+  }
+}
+
 const {execFileSync}=require("node:child_process");
-try{
-  execFileSync(process.execPath,[path.join(root,"tools","msw","combat_regression.cjs")],{cwd:root,stdio:"pipe"});
-}catch(error){
-  failures.push("COMBAT_REGRESSION_FAILED");
+// Every regression script the plan section 9.3 criterion 2 requires must run here.
+// personality_catalog_regression and character_generation_fingerprint were absent, so the
+// gate stayed green while personality_catalog_regression failed with ENOENT. See R-4.
+// R-4 (second round, 2026-07-27): audit_phase10_data and audit_canonical_dungeon_content were also
+// absent from this list. audit_phase10_data had been failing for two independent reasons - a stale
+// EquipmentCatalogData header list and a real SkillVisualData drift - and the gate stayed green the
+// whole time. That is the same structure R-4 already fixed once for personality_catalog_regression,
+// so every audit_*/*_regression entry point in tools/msw root now runs here. Adding a new one
+// without wiring it is what makes a red script invisible.
+const regressionScripts=[
+  ["combat_regression.cjs","COMBAT_REGRESSION_FAILED"],
+  ["character_generation_fingerprint.cjs","CHARACTER_GENERATION_FINGERPRINT_FAILED"],
+  ["personality_catalog_regression.cjs","PERSONALITY_CATALOG_REGRESSION_FAILED"],
+  ["codec_sunset_status.cjs","CODEC_SUNSET_STATUS_FAILED"],
+  ["codec_rewrite_completion.cjs","CODEC_REWRITE_COMPLETION_FAILED"],
+  ["weapon_reach_alignment.cjs","WEAPON_REACH_ALIGNMENT_FAILED"],
+  ["audit_phase10_data.cjs","PHASE10_DATA_AUDIT_FAILED"],
+  ["audit_canonical_dungeon_content.cjs","CANONICAL_DUNGEON_CONTENT_AUDIT_FAILED"],
+  ["audit_ui_qa.cjs","UI_QA_AUDIT_FAILED"]
+];
+// Structural guard against the recurrence itself: every gate entry point sitting in tools/msw root
+// must either run above or be listed here with a reason. Without this, "wired it in" stays a habit
+// rather than a contract, and the next unwired script is invisible again in exactly the same way.
+// Empty on purpose: every gate entry point in tools/msw root currently runs above. Add an entry here
+// only with a reason, and remove it in the same change that makes the script pass.
+const deferredGateScripts=new Map([]);
+{
+  const wired=new Set(regressionScripts.map(([script])=>script));
+  for(const file of fs.readdirSync(path.join(root,"tools","msw"),{withFileTypes:true})){
+    if(!file.isFile()||!file.name.endsWith(".cjs"))continue;
+    if(file.name==="audit_release.cjs")continue;
+    // _completion.cjs added for W13: codec_rewrite_completion.cjs measures legacy-codec rewrite
+    // ratio and would otherwise sit outside every suffix below, i.e. be silently unwired - the
+    // exact failure mode this block exists to prevent.
+    if(!/^audit_|_regression\.cjs$|_fingerprint\.cjs$|_status\.cjs$|_alignment\.cjs$|_completion\.cjs$/.test(file.name))continue;
+    if(wired.has(file.name)||deferredGateScripts.has(file.name))continue;
+    failures.push(`GATE_SCRIPT_UNWIRED:${file.name}`);
+  }
 }
-try{
-  execFileSync(process.execPath,[path.join(root,"tools","msw","codec_sunset_status.cjs")],{cwd:root,stdio:"pipe"});
-}catch(error){
-  failures.push("CODEC_SUNSET_STATUS_FAILED");
-}
-try{
-  execFileSync(process.execPath,[path.join(root,"tools","msw","weapon_reach_alignment.cjs")],{cwd:root,stdio:"pipe"});
-}catch(error){
-  failures.push("WEAPON_REACH_ALIGNMENT_FAILED");
+for(const [script,failureCode] of regressionScripts){
+  const scriptPath=path.join(root,"tools","msw",script);
+  if(!fs.existsSync(scriptPath)){failures.push(`REGRESSION_SCRIPT_MISSING:${script}`);continue;}
+  try{
+    execFileSync(process.execPath,[scriptPath],{cwd:root,stdio:"pipe"});
+  }catch(error){
+    failures.push(failureCode);
+  }
 }
 
 const result={ok:failures.length===0,serverRpcCount,mluaFiles:mlua.length,codeBlockFiles:codeblocks.length,uiFiles:ui.length,userDataSets:datasets.length,localeDataSets:localeDatasets.length,csvFiles:csv.length,manifestRows,
-  architecture:{classes:classes.size,edges:[...classes.values()].reduce((sum,entry)=>sum+entry.deps.size,0),mutual:mutual.length,scc:scc.length,applicationPeerEdges:applicationPeerEdges.length,layerViolations:[...new Set(layerViolations)].length,facadeBackReferences:[...new Set(facadeBackReferences)].length,oversizedClasses:[...new Set(oversized)].length},failures};
+  architecture:{classes:classes.size,edges:[...classes.values()].reduce((sum,entry)=>sum+entry.deps.size,0),mutual:mutual.length,scc:scc.length,applicationPeerEdges:applicationPeerEdges.length,layerViolations:[...new Set(layerViolations)].length,facadeBackReferences:[...new Set(facadeBackReferences)].length,oversizedClasses:[...new Set(oversized)].length,
+    augmentedEdges:[...augmentedAdjacency.values()].reduce((sum,deps)=>sum+deps.size,0),augmentedMutual:augmentedMutual.length,augmentedScc:augmentedScc.length},
+  roleDependency:{tableLoaded:roleDependencyRegistry.loaded,violations:roleDependencyViolations.length,topicRoleCrossings:topicRoleCrossings.length},
+  phase0:{metrics:phase0.metrics,warningCount:phase0.warnings.length,registryLoaded:phase0.registryLoaded},
+  masterData:masterData.metrics,
+  hardcode:{tuningNumberCandidates,tuningCandidateBaseline},
+  gateScripts:{wired:regressionScripts.map(([script])=>script),deferred:[...deferredGateScripts.keys()]},
+  warnings:[...phase0.warnings,...augmentedWarnings,...topicRoleCrossings,...masterData.warnings],
+  failures};
 console.log(JSON.stringify(result,null,2));
 if(!result.ok)process.exitCode=1;

@@ -7,10 +7,18 @@ const crypto = require("node:crypto");
 
 const root = path.resolve(__dirname, "../..");
 const combatDir = path.join(root, "RootDesk/MyDesk/Combat");
-const fixturePath = path.join(combatDir, "CombatDeterminismFixtureLogic.mlua");
+const fixturePath = path.join(combatDir, "Fixture/CombatDeterminismFixtureLogic.mlua");
 const expectedPath = path.join(root, "tools/msw/fixtures/combat_expected_fingerprints.json");
 const committedRuntimeLog = path.join(root, "tools/msw/fixtures/combat_determinism_runtime.log");
-const scenarioIds = ["MIXED_ATTRIBUTES", "TEMP_REDUCTION", "BOSS", "MANY_UNITS", "RIVAL"];
+const scenarioIds = ["MIXED_ATTRIBUTES", "TEMP_REDUCTION", "BOSS", "MANY_UNITS", "RIVAL", "ZERO_HP_ENTRY"];
+
+function walkMlua(directory) {
+  return fs.readdirSync(directory, { withFileTypes: true }).flatMap((entry) => {
+    const target = path.join(directory, entry.name);
+    if (entry.isDirectory()) return walkMlua(target);
+    return entry.name.endsWith(".mlua") ? [target] : [];
+  });
+}
 
 function read(filePath) {
   if (!fs.existsSync(filePath)) throw new Error(`missing required source: ${path.relative(root, filePath)}`);
@@ -84,11 +92,9 @@ function validateFingerprint(id, fingerprint, origin, failures) {
 }
 
 function computeSourcePin() {
-  const sourceFiles = fs.readdirSync(combatDir)
-    .filter((name) => name.endsWith(".mlua"))
-    .map((name) => path.join(combatDir, name));
+  const sourceFiles = walkMlua(combatDir);
   sourceFiles.push(
-    path.join(root, "RootDesk/MyDesk/Skill/CombatSkillCatalogLogic.mlua"),
+    path.join(root, "RootDesk/MyDesk/Skill/Catalog/CombatSkillCatalogLogic.mlua"),
     path.join(root, "RootDesk/MyDesk/Exploration/Domain/ManualExplorationEncounterDomainLogic.mlua"),
     path.join(root, "RootDesk/MyDesk/Data/Catalogs/CombatRuntimeRuleData.csv"),
     path.join(root, "RootDesk/MyDesk/Data/Catalogs/CombatFormulaData.csv"),
@@ -110,8 +116,11 @@ function computeSourcePin() {
 }
 
 const failures = [];
-const formula = normalize(read(path.join(combatDir, "CombatFormulaLogic.mlua")));
-const effect = normalize(read(path.join(combatDir, "HeadlessCombatEffectLogic.mlua")));
+const formula = normalize(read(path.join(combatDir, "Policy/CombatFormulaLogic.mlua")));
+// The damage scratch helpers moved out of HeadlessCombatEffectLogic when that class was split
+// (effect-application dispatch stayed; value resolution became its own class). This gate reads
+// their bodies, so the path has to follow the code or the scratch-field check goes dark.
+const damageResolution = normalize(read(path.join(combatDir, "Domain/HeadlessCombatDamageResolutionLogic.mlua")));
 const fixture = normalize(read(fixturePath));
 const runtimeRows = csvRows(read(path.join(root, "RootDesk/MyDesk/Data/Catalogs/CombatRuntimeRuleData.csv")));
 const runtimeHeader = runtimeRows[0];
@@ -132,8 +141,8 @@ for (const rule of ["BASIS_POINTS", "DAMAGE_VARIANCE_MIN_BP", "DAMAGE_VARIANCE_M
 }
 
 const damageBody = methodBody(formula, "ResolveDamage");
-const scratchBody = methodBody(effect, "PopulateDamageDefenderScratch");
-const scratchClearBody = methodBody(effect, "ClearScratchTable");
+const scratchBody = methodBody(damageResolution, "PopulateDamageDefenderScratch");
+const scratchClearBody = methodBody(damageResolution, "ClearScratchTable");
 const defenderFields = fieldSet(damageBody, /\bdefender\.([A-Za-z_][A-Za-z0-9_]*)/g);
 const copiedFields = fieldSet(scratchBody,
   /\bdefender\.([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(?:\([^=]*?)?target\.\1/g);
@@ -219,9 +228,13 @@ else {
   const contractKeys = [
     "collider", "taunt", "expiry", "selectorInside", "outsideIgnored", "tauntInside",
     "chainCap", "projectileHit", "projectileReplacement", "projectileMiss",
-    "initialNoDetect", "patrolStepSafe", "patrolStepInterval", "patrolClamp",
-    "detectedAfterPatrol",
-    "budgetOk", "patrolCueBudget", "damageCueCoverage", "windupWindow",
+    "engageImmediately",
+    // noPatrolCues: owned solely by RunDiagnostics scenario cue scan (not RunContractFixtures).
+    "noPatrolCues",
+    "retreatOnlyOnCooldown", "attackWhenReady", "retreatKeepsBox", "zeroHpDeath", "cueReserve",
+    "budgetOk", "damageCueCoverage", "windupWindow",
+    "moveGoalSane", "noKiteOscillation", "zeroHpEntry",
+    "noStalemate", "firstMoveGoalTick", "standoffStart", "moveGoalTimed", "slowMoveGoalTimed",
   ];
   const contractLine = [...logText.matchAll(/DE-COMBAT-FIXTURE CONTRACT ([^\r\n]+)/g)]
     .map((match) => match[1])

@@ -512,9 +512,19 @@ script CharacterDetailUILogic extends Logic
 			return
 		end
 		if self.DetailMode == "CAREER" then
-			local career = character.career or {}
-			local favor = character.favorability or {}
-			self.DetailText.Text = _PresentationCopyCatalogLogic:Text("ui.character.019")
+			self:RenderCareerDetail(character)
+		elseif self.DetailMode == "BOND" then
+			self:RenderBondDetail(character)
+		else
+			self:RenderHallDetail()
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RenderCareerDetail(table character)
+		local career = character.career or {}
+		local favor = character.favorability or {}
+		self.DetailText.Text = _PresentationCopyCatalogLogic:Text("ui.character.019")
 				.. tostring(career.expeditionCount
 				or 0)
 					.. _PresentationCopyCatalogLogic:Text("ui.character.020")
@@ -542,8 +552,11 @@ script CharacterDetailUILogic extends Logic
 					.. tostring(favor.points
 					or 0)
 					.. _PresentationCopyCatalogLogic:Text("ui.character.027")
-		elseif self.DetailMode == "BOND" then
-			local lines = _PresentationCopyCatalogLogic:Text("ui.character.028")
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RenderBondDetail(table character)
+		local lines = _PresentationCopyCatalogLogic:Text("ui.character.028")
 			local count = 0
 			for _, bond in ipairs(self.Snapshot.bonds or {}) do
 				if bond.firstCharacterId == character.characterId or bond.secondCharacterId == character.characterId then
@@ -566,8 +579,11 @@ script CharacterDetailUILogic extends Logic
 				end
 			end
 			self.DetailText.Text = count > 0 and lines or _PresentationCopyCatalogLogic:Text("ui.character.032")
-		else
-			local lines = _PresentationCopyCatalogLogic:Text("ui.character.033")
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RenderHallDetail()
+		local lines = _PresentationCopyCatalogLogic:Text("ui.character.033")
 				.. tostring(_PresentationUnitConversionLogic:BasisPointsToPercent(self.Snapshot.hallPassiveBp or 0)) .. "%\n"
 			local hallVisibleRows = _UIPresentationRuleCatalogLogic:GetInteger("CHARACTER_HALL_VISIBLE_ROWS")
 			for index, entry in ipairs(self.Snapshot.hall or {}) do
@@ -586,7 +602,6 @@ script CharacterDetailUILogic extends Logic
 				or {}) > 0
 				and lines
 				or _PresentationCopyCatalogLogic:Text("ui.character.036")
-		end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -696,15 +711,6 @@ script CharacterDetailUILogic extends Logic
 				SAVE_FAILED = _PresentationCopyCatalogLogic:Text("ui.character.067")
 		}
 		return messages[code] or (_PresentationCopyCatalogLogic:Text("ui.character.068") .. tostring(code))
-	end
-
-	@ExecSpace("ClientOnly")
-	method void ConsumeResult()
-		-- Compatibility entry point for callers that explicitly request the latest result.
-		self:ApplyCharacterMetaResult(_CharacterMetaLogic.LastOperation, {
-			ok = _CharacterMetaLogic.LastResultOk,
-			code = _CharacterMetaLogic.LastCode,
-			payloadJson = _CharacterMetaLogic.LastPayloadJson })
 	end
 
 	@ExecSpace("ClientOnly")
@@ -819,6 +825,19 @@ script CharacterDetailUILogic extends Logic
 			return
 		end
 		self:SyncScreenState()
+	end
+
+
+	@ExecSpace("ClientOnly")
+	method void ResetSession()
+		-- Clears session-scoped UI state before another screen owns presentation.
+		-- Must not call OnEndPlay: that is end-of-life teardown which disconnects every
+		-- ButtonClickEvent, and this Logic never re-runs OnBeginPlay to re-wire them.
+		-- Only the session timer is released here; the button wiring stays alive.
+		if self.AvatarSettleTimerId > 0 then
+			_TimerService:ClearTimer(self.AvatarSettleTimerId)
+			self.AvatarSettleTimerId = 0
+		end
 	end
 
 end

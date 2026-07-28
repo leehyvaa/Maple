@@ -116,7 +116,8 @@ script GrowthLogic extends Logic
 			chance += _SkillGrowthRuleCatalogLogic:GetSystemNumber("FAIL_STREAK_TIER1_BONUS_PERCENT")
 		end
 		local hasSkill = false
-		for i = 1, _SkillGrowthRuleCatalogLogic:GetMaximumSlotCount() do
+		local maximumSlotCount = _SkillGrowthRuleCatalogLogic:GetMaximumSlotCount()
+		for i = 1, maximumSlotCount do
 			if character.skillSlots["slot" .. tostring(i)] ~= "" then
 				hasSkill = true
 				break
@@ -152,7 +153,8 @@ script GrowthLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method table RollGeneralSkillCandidatesAtLevel(table character, integer seed, integer resolvedLevel, integer maximum)
+	method table RollGeneralSkillCandidatesAtLevel(table characterIn, integer seed, integer resolvedLevel, integer maximum)
+		local character = characterIn
 		-- Performs roll general skill candidates at level within the script's declared authority.
 		local chance = self:GetAdjustedGeneralSkillChance(character, resolvedLevel)
 		if self:Roll(seed, _SkillGrowthRuleCatalogLogic:GetSystemNumber("PROBABILITY_PERCENT_SCALE")) >= chance then
@@ -197,8 +199,8 @@ script GrowthLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method table ResolvePendingOfferWithInheritanceBonus(table character, table lifecycle, string offerId, string policyKind, integer seed, integer inheritanceBonusBp)
-		-- Performs resolve pending offer with inheritance bonus within the script's declared authority.
+	method table ResolvePendingOfferWithInheritanceBonus_ValidateOffer(table characterIn, string offerId)
+		local character = characterIn
 		character = _CharacterDomainLogic:NormalizeCharacter(character)
 		if character.pendingLevelUps == nil or character.pendingLevelUps.offersById == nil then
 			return { ok = false, code = "LEVELUP_OFFER_NOT_FOUND" }
@@ -208,7 +210,7 @@ script GrowthLogic extends Logic
 			return { ok = false, code = "LEVELUP_OFFER_NOT_FOUND" }
 		end
 		if offer.state == "RESOLVED" or offer.state == "SKILL_CHOICE" then
-			return { ok = true, code = "OK", duplicate = true, result = offer.result, offer = offer }
+			return { ok = true, code = "OK", duplicate = true, result = offer.result, offer = offer, character = character }
 		end
 		if offer.state ~= "PENDING" then
 			return { ok = false, code = "LEVELUP_OFFER_STATE_INVALID" }
@@ -225,23 +227,14 @@ script GrowthLogic extends Logic
 		if (offer.level or 0) ~= lowestPendingLevel then
 			return { ok = false, code = "LEVELUP_OFFER_ORDER_INVALID" }
 		end
-		local policy = self:ResolvePolicy(character, policyKind)
-		if policy == nil then
-			return { ok = false, code = "POLICY_INVALID" }
-		end
-		local probability = self:BuildProbabilityTable(character, policyKind)
-		local result = { probabilityBp = probability,
-			generalSkillId = "",
-			generalSkillId2 = "",
-			inheritedSkillId = "",
-			inheritedSkillLevel = 0,
-			inheritedOriginInstructorId = "",
-			instructorBonus = false,
-			inheritanceBoosterApplied = false, inheritanceBonusBp = 0,
-			unlockedSlotCount = _SkillGrowthRuleCatalogLogic:GetUnlockedSlotCount(character.level or offer.level or 1) }
+		return { ok = true, character = character, offer = offer }
+	end
+
+	@ExecSpace("ServerOnly")
+	method void ResolvePendingOfferWithInheritanceBonus_ApplyStatGains(table character, table policy, table probability, table result, integer seed)
 		local room = character.potential - character.ability
-		local eligiblePrimary = {}
 		local statCap = _SkillGrowthRuleCatalogLogic:GetSystemNumber("GROWTH_STAT_CAP")
+		local eligiblePrimary = {}
 		for _, key in ipairs(policy.primary) do
 			if character.stats[key] < statCap then
 				table.insert(eligiblePrimary, key)
@@ -259,22 +252,33 @@ script GrowthLogic extends Logic
 			if key ~= "" and character.stats[key] < statCap then
 				character.stats[key] += 1
 				character.ability += 1
-				room -= 1
 				result.gainedStats = result.gainedStats or {} table.insert(result.gainedStats, key)
 			end
 		end
+	end
+
+	@ExecSpace("ServerOnly")
+	method void ResolvePendingOfferWithInheritanceBonus_ApplyInstructorBonus(table character, table lifecycle, table result, integer seed)
+		local room = character.potential - character.ability
+		if room <= 0 then
+			return
+		end
 		local instructorId = character.instructorId or ""
 		local instructor = lifecycle ~= nil and lifecycle.instructors ~= nil and lifecycle.instructors[instructorId] or nil
-		if room > 0 and instructor ~= nil and character.stats[instructor.tendency] < statCap
+		local statCap = _SkillGrowthRuleCatalogLogic:GetSystemNumber("GROWTH_STAT_CAP")
+		if instructor ~= nil and character.stats[instructor.tendency] < statCap
 			and self:Roll(seed + _SkillGrowthRuleCatalogLogic:GetSystemNumber("INSTRUCTOR_BONUS_SEED_SALT"),
 				_SkillGrowthRuleCatalogLogic:GetSystemNumber("PROBABILITY_PERCENT_SCALE"))
 				< self:InstructorBonusChance(instructor.grade) then
 			character.stats[instructor.tendency] += 1
 			character.ability += 1
-			room -= 1
 			result.instructorBonus = true
 			result.gainedStats = result.gainedStats or {} table.insert(result.gainedStats, instructor.tendency)
 		end
+	end
+
+	@ExecSpace("ServerOnly")
+	method void ResolvePendingOfferWithInheritanceBonus_ApplySkillOffers(table character, table lifecycle, table offer, table result, string policyKind, integer seed, integer inheritanceBonusBp)
 		local generalSkills = self:RollGeneralSkillCandidatesAtLevel(character,
 			seed + _SkillGrowthRuleCatalogLogic:GetSystemNumber("GENERAL_SKILL_OFFER_SEED_SALT"), offer.level,
 			_SkillGrowthRuleCatalogLogic:GetSystemNumber("OFFER_CANDIDATE_COUNT"))
@@ -282,10 +286,10 @@ script GrowthLogic extends Logic
 			result.generalSkillCandidates = generalSkills
 			result.generalSkillId = generalSkills[1] or ""
 			result.generalSkillId2 = generalSkills[2] or ""
-			-- A successful roll always waits for the player to choose one of two candidates,
-			-- even when an unlocked slot is empty (Appendix 12 candidate contract).
 			result.requiresSkillChoice = true
 		end
+		local instructorId = character.instructorId or ""
+		local instructor = lifecycle ~= nil and lifecycle.instructors ~= nil and lifecycle.instructors[instructorId] or nil
 		if instructor ~= nil and (instructor.inheritedSkillId or "") ~= "" then
 			local chance = self:InheritedSkillChance(instructor.grade, instructor.inheritedSkillLevel or 1)
 			if inheritanceBonusBp > 0 then
@@ -304,6 +308,38 @@ script GrowthLogic extends Logic
 			end
 		end
 		character.growthPolicy.kind = policyKind
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ResolvePendingOfferWithInheritanceBonus(table characterIn, table lifecycle, string offerId, string policyKind, integer seed, integer inheritanceBonusBp)
+		local character = characterIn
+		-- Performs resolve pending offer with inheritance bonus within the script's declared authority.
+		local validated = self:ResolvePendingOfferWithInheritanceBonus_ValidateOffer(character, offerId)
+		if not validated.ok then
+			return validated
+		end
+		if validated.duplicate then
+			return validated
+		end
+		character = validated.character
+		local offer = validated.offer
+		local policy = self:ResolvePolicy(character, policyKind)
+		if policy == nil then
+			return { ok = false, code = "POLICY_INVALID" }
+		end
+		local probability = self:BuildProbabilityTable(character, policyKind)
+		local result = { probabilityBp = probability,
+			generalSkillId = "",
+			generalSkillId2 = "",
+			inheritedSkillId = "",
+			inheritedSkillLevel = 0,
+			inheritedOriginInstructorId = "",
+			instructorBonus = false,
+			inheritanceBoosterApplied = false, inheritanceBonusBp = 0,
+			unlockedSlotCount = _SkillGrowthRuleCatalogLogic:GetUnlockedSlotCount(character.level or offer.level or 1) }
+		self:ResolvePendingOfferWithInheritanceBonus_ApplyStatGains(character, policy, probability, result, seed)
+		self:ResolvePendingOfferWithInheritanceBonus_ApplyInstructorBonus(character, lifecycle, result, seed)
+		self:ResolvePendingOfferWithInheritanceBonus_ApplySkillOffers(character, lifecycle, offer, result, policyKind, seed, inheritanceBonusBp)
 		offer.state = result.requiresSkillChoice and "SKILL_CHOICE" or "RESOLVED"
 		offer.result = result
 		if offer.state == "RESOLVED" then

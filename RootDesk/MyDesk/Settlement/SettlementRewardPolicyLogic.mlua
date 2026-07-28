@@ -1,0 +1,381 @@
+@Logic
+script SettlementRewardPolicyLogic extends Logic
+
+	@ExecSpace("ServerOnly")
+	method void OnBeginPlay()
+		log("DE-ARCH SETTLEMENT_REWARD_POLICY_READY")
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GetExplorationParty(table run)
+		-- Returns exploration party for the current caller.
+		local manual = run.manual
+		if manual == nil and run.autoSimulation ~= nil then
+			manual = run.autoSimulation.run
+		end
+		if manual == nil or manual.parties == nil then
+			return nil
+		end
+		return manual.parties[manual.playerPartyId]
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer StableRewardRoll(table run, string salt, integer maximum)
+		-- Derives every settlement drop from immutable run facts so retries rebuild the
+		-- exact same cargo and never depend on process-global randomness.
+		if maximum <= 0 then
+			return 0
+		end
+		local value = (run ~= nil and (run.runId or "") or "") .. ":" .. (salt or "")
+		local hash = _DeterministicRandomLogic:Djb2HashFromSeedV1(
+			math.max(1, run ~= nil and (run.seed or 1) or 1), value)
+		return hash % maximum
+	end
+
+	@ExecSpace("ServerOnly")
+	method string NormalizeProgressionGrade(string grade)
+		-- Builds progression grade from validated input without changing authority.
+		return _ResourceEconomyCatalogLogic:NormalizeSettlementGrade(grade)
+	end
+
+	@ExecSpace("ServerOnly")
+	method string RollSkillStoneGrade(table run, string dungeonGrade, string salt, boolean bossDrop)
+		-- Performs roll skill stone grade within the script's declared authority.
+		local grade = self:NormalizeProgressionGrade(dungeonGrade)
+		local gradeRule = _ResourceEconomyCatalogLogic:GetSettlementGrade(grade)
+		if gradeRule == nil then
+			return ""
+		end
+		local gradeOrder = _ResourceEconomyCatalogLogic:GetSettlementGradeOrder()
+		if #gradeOrder < 1 then
+			return ""
+		end
+		local weights = {}
+		for candidate, weight in pairs(gradeRule.skillStoneWeights) do
+			weights[candidate] = weight
+		end
+		if bossDrop then
+			local divisor = math.max(1, _ResourceEconomyCatalogLogic:GetSettlementNumber("BOSS_SKILL_GRADE_BOOST_DIVISOR"))
+			for index = #gradeOrder, 2, -1 do
+				local candidate = gradeOrder[index]
+				local lower = gradeOrder[index - 1]
+				weights[candidate] = (weights[candidate] or 0) + math.floor((weights[lower] or 0) / divisor)
+			end
+		end
+		local total = 0
+		for _, candidate in ipairs(gradeOrder) do
+			total += weights[candidate] or 0
+		end
+		local roll = self:StableRewardRoll(run, salt .. ":grade", total)
+		for _, candidate in ipairs(gradeOrder) do
+			local weight = weights[candidate] or 0
+			if roll < weight then
+				return candidate
+			end
+			roll -= weight
+		end
+		return gradeOrder[1]
+	end
+
+	@ExecSpace("ServerOnly")
+	method string SelectDroppedSkillId(table run, string grade, string salt)
+		-- Performs select dropped skill id within the script's declared authority.
+		if not _SkillDefinitionCatalogLogic:EnsureLoaded()
+			or not _SkillEconomyCatalogLogic:EnsureLoaded() then
+			return ""
+		end
+		local current = string.upper(grade or "LOW")
+		while current ~= "" do
+			local pool = _SkillDefinitionCatalogLogic:GetSkillIdsByGrade(current)
+			if #pool > 0 then
+				return pool[self:StableRewardRoll(run, salt .. ":skill", #pool) + 1]
+			end
+			current = _SkillEconomyCatalogLogic:LowerGrade(current)
+		end
+		return ""
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer RollEquipmentLevel(table run, string dungeonGrade, string salt)
+		-- Performs roll equipment level within the script's declared authority.
+		local gradeRule = _ResourceEconomyCatalogLogic:GetSettlementGrade(dungeonGrade)
+		if gradeRule == nil then
+			return 0
+		end
+		local total = 0
+		for _, row in ipairs(gradeRule.equipmentLevelWeights) do
+			total += row.weight
+		end
+		local roll = self:StableRewardRoll(run, salt .. ":level", total)
+		for _, row in ipairs(gradeRule.equipmentLevelWeights) do
+			if roll < row.weight then
+				return row.level
+			end
+			roll -= row.weight
+		end
+		return gradeRule.equipmentLevelWeights[#gradeRule.equipmentLevelWeights].level
+	end
+
+	@ExecSpace("ServerOnly")
+	method string SelectDroppedEquipmentTemplate(table run, string dungeonGrade, string salt)
+		-- Performs select dropped equipment template within the script's declared authority.
+		if not _EquipmentCatalogLogic:EnsureLoaded() then
+			return ""
+		end
+		local gradeRule = _ResourceEconomyCatalogLogic:GetSettlementGrade(dungeonGrade)
+		if gradeRule == nil then
+			return ""
+		end
+		local slotWeightTotal = 0
+		for _, row in ipairs(gradeRule.equipmentSlotWeights) do
+			slotWeightTotal += row.weight
+		end
+		local slotRoll = self:StableRewardRoll(run, salt .. ":slot", slotWeightTotal)
+		local slot = ""
+		for _, row in ipairs(gradeRule.equipmentSlotWeights) do
+			if slotRoll < row.weight then
+				slot = row.slot
+				break
+			end
+			slotRoll -= row.weight
+		end
+		if slot == "" then
+			slot = gradeRule.equipmentSlotWeights[#gradeRule.equipmentSlotWeights].slot
+		end
+		local wantedLevel = self:RollEquipmentLevel(run, dungeonGrade, salt)
+		local bestLevel = 0
+		local pool = {}
+		for _, templateId in ipairs(_EquipmentCatalogLogic.TemplateOrder) do
+			local entry = _EquipmentCatalogLogic:Get(templateId)
+			if entry ~= nil and entry.slot == slot and entry.level <= wantedLevel then
+				if entry.level > bestLevel then
+					bestLevel = entry.level
+					pool = {}
+				end
+				if entry.level == bestLevel then
+					table.insert(pool, templateId)
+				end
+			end
+		end
+		if #pool == 0 then
+			return ""
+		end
+		return pool[self:StableRewardRoll(run, salt .. ":template", #pool) + 1]
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean RetainDiscreteDrop(table run, integer retainedBp, string salt)
+		-- Performs retain discrete drop within the script's declared authority.
+		local basisPoints = _ResourceEconomyCatalogLogic:GetSettlementNumber("BASIS_POINTS")
+		if retainedBp >= basisPoints then
+			return true
+		end
+		if retainedBp <= 0 then
+			return false
+		end
+		return self:StableRewardRoll(run, salt .. ":retention", basisPoints) < retainedBp
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean AppendSkillStoneDrop(table items, table run, string grade, integer retainedBp, string salt, boolean bossDrop)
+		-- Performs append skill stone drop within the script's declared authority.
+		if not self:RetainDiscreteDrop(run, retainedBp, salt) then
+			return false
+		end
+		local stoneGrade = self:RollSkillStoneGrade(run, grade, salt, bossDrop)
+		local skillId = self:SelectDroppedSkillId(run, stoneGrade, salt)
+		if skillId == "" then
+			return false
+		end
+		table.insert(items, { templateId = "skill_stone." .. skillId,
+			skillId = skillId, kind = "SKILL_STONE", grade = stoneGrade, quantity = 1 })
+		return true
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean AppendEquipmentDrop(table items, table run, string grade, integer retainedBp, string salt)
+		-- Performs append equipment drop within the script's declared authority.
+		if not self:RetainDiscreteDrop(run, retainedBp, salt) then
+			return false
+		end
+		local templateId = self:SelectDroppedEquipmentTemplate(run, grade, salt)
+		local entry = templateId ~= "" and _EquipmentCatalogLogic:Get(templateId) or nil
+		if entry == nil then
+			return false
+		end
+		table.insert(items, { templateId = templateId, kind = "EQUIPMENT", itemLevel = entry.level, quantity = 1 })
+		return true
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildBossMaterialPityContext(table run)
+		-- Converts run structure into the small decision contract owned by the resource component.
+		local party = self:GetExplorationParty(run)
+		local environment = run ~= nil and run.manual ~= nil and run.manual.environment or (run ~= nil
+			and run.autoSimulation ~= nil and run.autoSimulation.run ~= nil and run.autoSimulation.run.environment or nil)
+		local eligible = run ~= nil and run.rewardMode == "STANDARD" and run.winner == "PARTY"
+			and party ~= nil and environment ~= nil
+			and (environment.bossDefeated == true or environment.hiddenBossDefeated == true)
+			and (party.bossContributionBp or 0) >= _ResourceEconomyCatalogLogic:GetSettlementNumber("BOSS_MIN_CONTRIBUTION_BP")
+		local rawGrade = run ~= nil and (run.dungeonGrade or (run.manual ~= nil and run.manual.dungeonGrade
+				or (run.autoSimulation ~= nil
+				and run.autoSimulation.run ~= nil
+				and run.autoSimulation.run.dungeonGrade
+				or "LOW")))
+				or "LOW"
+		return { eligible = eligible, grade = self:NormalizeProgressionGrade(rawGrade) }
+	end
+
+	@ExecSpace("ServerOnly")
+	method void AddFact(table settlement, string messageKey, table values)
+		-- Appends a locale-independent report fact.
+		local safeValues = values
+		if safeValues == nil or next(safeValues) == nil then
+			-- MSW cannot infer whether a completely empty Lua table is a JSON array or object.
+			safeValues = { schemaVersion = 1 }
+		end
+		table.insert(settlement.reportFacts, { messageKey = messageKey, values = safeValues })
+	end
+
+	@ExecSpace("ServerOnly")
+	method void FinishStage(table settlementIn, string stage, string nextStage)
+		local settlement = settlementIn
+		-- Marks the completed stage before advancing.
+		settlement.appliedStages[stage] = true
+		settlement.state = nextStage
+	end
+
+	@ExecSpace("ServerOnly")
+	method string GetInjuryCause(table run, table party)
+		-- Returns injury cause for the current caller.
+		if run.injuryCause ~= nil and run.injuryCause ~= "" and run.injuryCause ~= "NONE" then
+			return run.injuryCause
+		end
+		if party ~= nil and party.injuryCause ~= nil and party.injuryCause ~= "" then
+			return party.injuryCause
+		end
+		if run.winner ~= "PARTY" then
+			return "RIVAL_DEFEAT"
+		end
+		return "NONE"
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer GetInjuryBaseBp(string cause)
+		-- Returns injury base bp for the current caller.
+		local outcome = _CharacterLifecycleCatalogLogic:GetInjuryOutcome(cause)
+		return outcome ~= nil and outcome.injuryRiskBp or 0
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer GetInjuryHeavyBp(string cause)
+		-- Returns injury heavy bp for the current caller.
+		local outcome = _CharacterLifecycleCatalogLogic:GetInjuryOutcome(cause)
+		return outcome ~= nil and outcome.severeChanceBp or 0
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer BuildInjuryRoll(integer seed, string characterId, integer salt)
+		-- Builds injury roll from validated input without changing authority.
+		local probabilityScale = _CharacterLifecycleCatalogLogic:GetProbabilityScale()
+		return _DeterministicRandomLogic:LegacySettlementInjuryRollV1(
+			seed, characterId, salt, probabilityScale)
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean Contains(table values, string target)
+		-- Checks a stable ID list.
+		for _, value in ipairs(values) do
+			if value == target then
+				return true
+			end
+		end
+		return false
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean HasBlockedSkillChoice(table run, any characters)
+		local charactersHandle = characters
+		-- A full five-slot skill bar blocks settlement for an explicit replacement choice.
+		local data = charactersHandle:GetData()
+		for _, character in ipairs(data.characters) do
+			if self:Contains(run.memberIds,
+				character.characterId) and character.pendingLevelUps ~= nil and character.pendingLevelUps.count > 0 then
+				local slots = character.skillSlots
+				if slots.slot1 ~= "" and slots.slot2 ~= "" and slots.slot3 ~= "" and slots.slot4 ~= "" and slots.slot5 ~= "" then
+					return true
+				end
+			end
+		end
+		return false
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer RequiredExpForPromotion(integer level, integer promotion)
+		-- A single typed lifecycle policy owns the multiplier and rounding contract.
+		if not _CharacterProgressionRepositoryLogic:EnsureLoaded() then
+			return 0
+		end
+		local row = _CharacterProgressionRepositoryLogic:GetLevelGrowth(level)
+		if row == nil then
+			return 0
+		end
+		return _CharacterLifecycleCatalogLogic:ComputeRequiredExp(row.requiredExp, promotion)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ApplyExperienceToCharacter(table characterIn, integer expAmount, string operationId)
+		local character = characterIn
+		-- Converts XP to ordered level-up offers and stores only bounded Lv10 overflow.
+		local maxLevel = _CharacterProgressionRepositoryLogic:GetMaxLevel()
+		character.level = character.level or 1
+		character.promotion = character.promotion or 0
+		character.exp = character.exp or 0
+		character.overflowExp = character.overflowExp or 0
+		character.pendingLevelUps = character.pendingLevelUps or { schemaVersion = 1,
+			count = 0,
+			offersById = { schemaVersion = 1 } }
+		character.pendingLevelUps.offersById = character.pendingLevelUps.offersById or { schemaVersion = 1 }
+		character.pendingLevelUps.count = character.pendingLevelUps.count or 0
+		local gained = 0
+		if character.level >= maxLevel then
+			local overflowPool = character.overflowExp + character.exp + math.max(0, expAmount)
+			character.exp = 0
+			if character.promotion < _CharacterLifecycleCatalogLogic:GetMaxPromotion() then
+				character.overflowExp = math.min(self:RequiredExpForPromotion(1, character.promotion + 1), overflowPool)
+			else
+				character.overflowExp = 0
+			end
+			return { gainedLevels = 0, overflowExp = character.overflowExp }
+		end
+		character.exp += math.max(0, expAmount)
+		while character.level < maxLevel do
+			local requiredExp = self:RequiredExpForPromotion(character.level, character.promotion)
+			if requiredExp <= 0 or character.exp < requiredExp then
+				break
+			end
+			character.exp -= requiredExp
+			character.level += 1
+			gained += 1
+			local offerId = operationId .. ":" .. character.characterId .. ":" .. tostring(character.level)
+			if character.pendingLevelUps.offersById[offerId] == nil then
+				character.pendingLevelUps.offersById[offerId] = { offerId = offerId, level = character.level,
+					state = "PENDING", choices = { "BALANCED", "OFFENSE", "DEFENSE" } }
+				character.pendingLevelUps.count += 1
+			end
+		end
+		if character.level >= maxLevel then
+			local overflowPool = character.overflowExp + character.exp
+			character.exp = 0
+			if character.promotion < _CharacterLifecycleCatalogLogic:GetMaxPromotion() then
+				character.overflowExp = math.min(self:RequiredExpForPromotion(1, character.promotion + 1), overflowPool)
+			else
+				character.overflowExp = 0
+			end
+		end
+		return { gainedLevels = gained, overflowExp = character.overflowExp }
+	end
+
+end
+
+

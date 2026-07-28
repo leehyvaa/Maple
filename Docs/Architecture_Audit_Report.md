@@ -27,7 +27,9 @@
 
 ## 2. 최종 구조 판정
 
-> **2026-07-25 갱신**: 7/15 감사 이후 게이트가 36건 실패로 회귀했으나, [Architecture_Improvement_Plan.md](Architecture_Improvement_Plan.md) Phase 0~4 전체 실행으로 `audit_release.cjs` **ok=true** 복구 완료(순환·상호 의존 0, 클래스 예산 0, 고아 로케일 0, 한국어 리터럴 0). `GameRequestBridgeComponent`는 Session/Exploration/Facility/Character/Market/Alliance/Season/Endgame 8개 `@Logic` leaf로 분할되었고, 시장 outbox는 `DurableOutboxPortLogic` 공통 포트로 표준화되었습니다. 아래 본문은 7/15 기준 원본 감사 기록이며, 최신 게이트 상태는 계획서 및 `node tools/msw/audit_release.cjs` 실행 결과를 우선합니다.
+> **2026-07-26 갱신 (Phase 4–5)**: `audit_release.cjs` **ok=true**, `combat_regression.cjs` **ok=true**. `hotPathCatalogLookup` **5** (목표 ≤50). `ManualExplorationUI.ui` **123** 엔티티 (이전 799, 목표 ≤300). UI 풀: `NodePrefab`/`EdgePrefab`/`RivalPrefab` + `ManualExplorationMapPresenterLogic` 런타임 `Clone`. 게이트 승격: `UI_STATIC_SLOT_BUDGET`>300 **실패**, `UI_SESSION_RESET_MISSING` **실패**, `methodLineBudgetFailThreshold`는 `audit_baseline.json`에 설정 시 >N 실패(현재 미설정, Phase 3 메서드 분해 후 200으로 승격 예정). `selfInjectionParam` 82건 — 승격 기준(0) 미달로 리포트 유지.
+
+> **2026-07-25 갱신**: 7/15 감사 이후 게이트가 36건 실패로 회귀했으나, [Archive/Architecture_Improvement_Plan.md](../Archive/Architecture_Improvement_Plan.md) Phase 0~4 전체 실행으로 `audit_release.cjs` **ok=true** 복구 완료. **5차 개선 계획**은 [Architecture_Improvement_Plan.md](Architecture_Improvement_Plan.md)가 정본이다.
 
 프로젝트 업무 클래스는 사용자 정의 상속 계층 없이 MSW 엔진의 `Logic`/`Component` 생명주기만
 상속합니다. 기능 재사용은 상속이 아니라 작은 Domain/Policy/Catalog와 DTO 조합을 사용합니다.
@@ -159,11 +161,11 @@ PRESENTATION 전수 감사에서는 대상 10개 UI facade의 라이브 튜닝 �
 
 ## 6. 사람이 직접 하는 콘텐츠·에셋 유지보수
 
-- `node tools/msw/data_inventory.cjs --summary`: 표 이름, category, PK, 실제/최소 행과 설명
-- `node tools/msw/skill_inventory.cjs --summary`: 스킬 등급·종류별 개수와 Definition/Presentation/Visual 문제
-- `node tools/msw/skill_inventory.cjs --id=<skillId>`: 한 스킬의 수치·별칭·액션·RUID·전투 연결
-- `node tools/msw/asset_inventory.cjs map01 --summary`: 맵 모델 사용량, RUID 개수와 가장 많이 쓰는 10개
-- `node tools/msw/asset_inventory.cjs map01 --ruid=<RUID>`: 정확한 entity path와 사용처
+- `node tools/msw/inventory/data_inventory.cjs --summary`: 표 이름, category, PK, 실제/최소 행과 설명
+- `node tools/msw/inventory/skill_inventory.cjs --summary`: 스킬 등급·종류별 개수와 Definition/Presentation/Visual 문제
+- `node tools/msw/inventory/skill_inventory.cjs --id=<skillId>`: 한 스킬의 수치·별칭·액션·RUID·전투 연결
+- `node tools/msw/inventory/asset_inventory.cjs map01 --summary`: 맵 모델 사용량, RUID 개수와 가장 많이 쓰는 10개
+- `node tools/msw/inventory/asset_inventory.cjs map01 --ruid=<RUID>`: 정확한 entity path와 사용처
 
 현재 `map01`은 MapleTile(`TileMapMode=0`)입니다. `.map`/`.ui`/`.model` JSON은 직접 수정하지 않고
 MapBuilder/UIBuilder/ModelBuilder 또는 Maker를 사용합니다. 코드에는 32자리 raw RUID를 허용하지 않으며
@@ -209,7 +211,32 @@ release audit가 발견 즉시 실패합니다.
 - `DE-PH3 LOAD_OK keys=8 migratedKeys=0 schemaMigrated=0 ...`
 - 동일 로그 버킷에서 `LEA-3001`, `LuaTableToJsonType.UnknownType`는 0건
 
-증거 범위도 과장하지 않습니다. 이 로그인 프로필은 `migratedKeys=0`이므로 CUSTOM 레거시 이관 branch를 이번 Play에서 직접 실행한 것은 아니며, 전용 `DE-GROWTH CUSTOM_POLICY_MIGRATED` 로그가 회귀 증거입니다. 또한 이번 로그에는 `DE-PUBLIC SNAPSHOT_VALIDATED`가 없으므로 공개 snapshot publish의 positive-path 완료를 직접 입증하지는 않습니다. 이번 Maker clean boot는 등록·Catalog 로드·기본 초기화의 건전성 근거이지, 위 장비 표시 투영·양쪽 pending 필드 제거·자동 정산 COMPLETE/일반 실패/BLOCKED_USER_CHOICE/레거시 `SETTLEMENT + BLOCKED` 전이를 직접 실행한 fixture가 아닙니다. 이 계약들은 각각의 직접 상태 fixture로 별도 회귀 검증해야 합니다. 레거시 fixture 로그인과 실제 수동 탐험 dispatch/publish도 최종 회귀 시나리오에 유지합니다. 정적 감사만 통과하고 “실행된다”고 결론 내리지 않습니다.
+증거 범위도 과장하지 않습니다. 이 로그인 프로필은 `migratedKeys=0`이므로 CUSTOM 레거시 이관 branch를 이번 Play에서 직접 실행한 것은 아니며, 전용 `DE-GROWTH CUSTOM_POLICY_MIGRATED` 로그가 회귀 증거입니다.
+
+**2026-07-27 W5 갱신 — `DomainFixtureData` 58건 + `TestingFixtureRunnerLogic` 직접 계약 fixture로 §8 미증명 항목을 회귀 고정했다.**
+
+| 계약 (§8 미증명 목록) | fixtureId | 검증 방식 |
+|---|---|---|
+| 장비 표시 투영 | `EQUIP_DISPLAY_PROJECT` | `PlayerClientSnapshotProjectorLogic:ProjectInventory` → catalog `displayName` |
+| 양쪽 pending 필드 제거 | `AUDIT_DUAL_PENDING_CLEAR` | command + move from/to 동시 클리어 |
+| 자동 정산 `COMPLETE` | `SETTLEMENT_RESUME_COMPLETE` | `SettlementLogic:ResumeAll` terminal state |
+| 자동 정산 일반 실패 | `SETTLEMENT_RESUME_FAIL_GENERIC` | `BLOCKED_INVENTORY` → `INVENTORY_FULL` |
+| `BLOCKED_USER_CHOICE` | `SETTLEMENT_RESUME_BLOCKED_CHOICE` | blocked choice terminal state |
+| 레거시 `SETTLEMENT+BLOCKED` | `SETTLEMENT_LEGACY_JOB_BLOCKED` | `JOB_NOT_READY` gate |
+| 공개 snapshot publish | `PUBLIC_SNAPSHOT_PUBLISH` | `SharedEndgameStorageLogic:PublishSnapshot` (maker-local) |
+
+추가 F11/W13 전제: `ITER_CODEC_*` 4건, `MINIGAME_RESOLVE_SITE` 1건. Play 로그 마커: `DE-TEST DOMAIN_FIXTURE_OK cases=58 failed=0`.
+
+레거시 fixture 로그인과 실제 수동 탐험 dispatch/publish도 최종 회귀 시나리오에 유지합니다. 정적 감사만 통과하고 “실행된다”고 결론 내리지 않습니다.
+
+## 9. 미결 항목(구조·운영 후속)
+
+3~4차 구조 개선 계획서는 `Archive/Architecture_Improvement_Plan.md`로 보관됐다. 아래는 아직 유효한 후속 과제이며, 출시 전 확인은 `Docs/Operations/Release_Runbook.md`와 연동한다.
+
+| 항목 | 상태 | 관리 주체 |
+|---|---|---|
+| 레거시 persistence 코덱 물리 제거 | `LEGACY_CODEC_SUNSET_ENABLED=0` 동안 보류 | `tools/msw/codec_sunset_status.cjs` 게이트 · `PersistenceRuntimePolicyData` · 2026-Q4 sunset 목표 창 |
+| `PlayerResource` 에너지·지갑 행위 로직 Application/Domain 이관 | 후속 리팩터 | `PlayerResourceComponent` 소비·환불·회복 경로가 leaf Domain으로 수렴했는지 주기 점검 |
 
 ## 2026-07-26 전투 전환 감사
 

@@ -2,7 +2,7 @@
 
 운영 수치나 콘텐츠를 바꿀 때는 먼저 이 폴더의 `.csv`를 수정합니다. `.mlua`에 ID별 `if`나 숫자를 추가하지 않습니다. 같은 이름의 `.userdataset`은 Maker가 데이터셋을 식별하는 메타데이터이므로, 기존 행을 고칠 때는 수정하지 않습니다.
 
-전체 DB를 한눈에 보려면 프로젝트 루트에서 `node tools/msw/data_inventory.cjs --summary`를 실행합니다. category별 데이터셋, CSV 경로, PK, 실제/기준 행 수, `cardinalityMode`, `serverOnly`, 유지보수 설명과 LocaleDataSet 언어 목록이 JSON으로 출력됩니다. 열까지 보려면 `--summary`를 빼고, 예를 들어 시스템 표만 보려면 `--category=SYSTEM`, 한 표만 보려면 `--name=SkillCatalogData`를 붙입니다.
+전체 DB를 한눈에 보려면 프로젝트 루트에서 `node tools/msw/inventory/data_inventory.cjs --summary`를 실행합니다. category별 데이터셋, CSV 경로, PK, 실제/기준 행 수, `cardinalityMode`, `serverOnly`, 유지보수 설명과 LocaleDataSet 언어 목록이 JSON으로 출력됩니다. 열까지 보려면 `--summary`를 빼고, 예를 들어 시스템 표만 보려면 `--category=SYSTEM`, 한 표만 보려면 `--name=SkillCatalogData`를 붙입니다.
 
 `DataSetManifestData.csv`에서 `MINIMUM`은 실제 행 수가 `minRows` 이상이면 되는 확장형 콘텐츠 표, `EXACT`는 실제 행 수가 정확히 `minRows`여야 하는 고정 규칙 표입니다. `EXACT` 표의 행을 의도적으로 추가·삭제할 때는 manifest의 `minRows`도 같은 변경에서 갱신합니다.
 
@@ -109,11 +109,11 @@
 
 ```text
 node tools/msw/audit_release.cjs
-node tools/msw/data_inventory.cjs
-node tools/msw/hardcode_inventory.cjs --summary
-node tools/msw/hardcode_inventory.cjs --name=AutoExplorationLogic --all
+node tools/msw/inventory/data_inventory.cjs
+node tools/msw/inventory/hardcode_inventory.cjs --summary
+node tools/msw/inventory/hardcode_inventory.cjs --name=AutoExplorationLogic --all
 ```
 
-첫 명령은 CSV 열 수, UserDataSet·LocaleDataSet UUID, manifest 등록·최소 행·PK 중복, 문구 key 누락·고아, 코드 내 한국어 리터럴, raw RUID, 클래스 순환과 계층 역참조를 함께 검사합니다. 두 번째 명령은 사람이 검토할 DB 인벤토리이고, 세 번째 명령은 데이터로 옮길 후보 숫자·ID·인라인 표를 우선순위로 보여 줍니다. 새 UI 문구를 대량 이관할 때만 `node tools/msw/sync_ui_copy_catalog.cjs`를 실행하고 생성된 `ko`/`en` 행을 검수합니다. 그 다음 Maker에서 Stop → Refresh Workspace → Build Error 0 → Play → runtime Error 0과 `DE-ARCH PROJECT_READY`를 확인합니다.
+첫 명령은 CSV 열 수, UserDataSet·LocaleDataSet UUID, manifest 등록·최소 행·PK 중복, 문구 key 누락·고아, 코드 내 한국어 리터럴, raw RUID, 클래스 순환과 계층 역참조를 함께 검사합니다. 두 번째 명령은 사람이 검토할 DB 인벤토리이고, 세 번째 명령은 데이터로 옮길 후보 숫자·ID·인라인 표를 우선순위로 보여 줍니다. 새 UI 문구를 대량 이관할 때만 `node tools/msw/builders/sync_ui_copy_catalog.cjs`를 실행하고 생성된 `ko`/`en` 행을 검수합니다. 그 다음 Maker에서 Stop → Refresh Workspace → Build Error 0 → Play → runtime Error 0과 `DE-ARCH PROJECT_READY`를 확인합니다.
 
 전체 클래스 책임과 저장 흐름은 `Docs/Architecture_Guide.md`, 상세 에셋 교체는 `Docs/Asset_Management_Guide.md`, 저장 payload 계약은 `Docs/GDD_Appendices/02_DB_Table_Spec.md`를 봅니다.

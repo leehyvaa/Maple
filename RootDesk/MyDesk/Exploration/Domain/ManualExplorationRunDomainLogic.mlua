@@ -31,9 +31,10 @@ script ManualExplorationRunDomainLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table BuildGeneratedRivalSnapshots(integer seed, integer count)
 		-- Builds public-snapshot-shaped generated squads so both rival sources share one immutable boundary.
+		local rivalCountMax = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_GENERATED_RIVAL_COUNT_MAX")
+		local snapshotExpiryUtcMs = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_GENERATED_SNAPSHOT_EXPIRY_UTC_MS")
 		local result = {}
-		for index = 1, math.max(0, math.min(
-			_ExplorationRuleCatalogLogic:GetInteger("MANUAL_GENERATED_RIVAL_COUNT_MAX"), count)) do
+		for index = 1, math.max(0, math.min(rivalCountMax, count)) do
 			local combatants = self:BuildNpcSnapshots(seed, index + 1)
 			local power = 0
 			for _, snapshot in ipairs(combatants) do
@@ -41,7 +42,7 @@ script ManualExplorationRunDomainLogic extends Logic
 			end
 			table.insert(result, { schemaVersion = 1, snapshotId = "generated:" .. tostring(seed) .. ":" .. tostring(index),
 				version = 1, createdAtUtcMs = 0,
-				expiresAtUtcMs = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_GENERATED_SNAPSHOT_EXPIRY_UTC_MS"),
+				expiresAtUtcMs = snapshotExpiryUtcMs,
 				combatants = combatants, power = power, sourceKind = "GENERATED" })
 		end
 		return result
@@ -50,19 +51,63 @@ script ManualExplorationRunDomainLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table CreateRunWithRivals(integer seed, table playerSnapshots, table rivalSnapshots, integer requestedPartyCount, integer graphSchemaVersion, string runRuleVersion, string runRulesVersion)
 		-- Creates isolated RunPartyState objects from copied user-public and generated snapshots.
+		local graph = _DungeonCatalogLogic:GetGraphForPartyCount(requestedPartyCount)
+		local startNodes = graph.startOrder or {}
 		local partyMin = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_PARTY_COUNT_MIN")
 		local partyMax = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_PARTY_COUNT_MAX")
+		local partyCount = math.max(partyMin, math.min(math.min(partyMax, #startNodes), requestedPartyCount))
+		local built = self:SupportBuildRunParties(seed, playerSnapshots, rivalSnapshots, startNodes, partyCount)
+		local bossMaxParties = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_BOSS_SESSION_MAX_PARTIES")
+		local bossDuration = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_BOSS_SESSION_DURATION_TICKS")
+		return { schemaVersion = 1, graphSchemaVersion = graphSchemaVersion, nodeSemanticVersion = 1,
+			runRuleVersion = runRuleVersion,
+			runRulesVersion = runRulesVersion, seed = seed, turn = 0,
+			state = "ACTIVE", playerPartyId = "P01", parties = built.parties, partyOrder = built.partyOrder,
+			graph = graph,
+			matchSummary = { partyCount = partyCount,
+				userRivalCount = built.userRivalCount,
+				generatedRivalCount = built.generatedRivalCount },
+			resourceStages = { schemaVersion = 1 },
+				nodeStates = { schemaVersion = 1 },
+				traces = { schemaVersion = 1 },
+				alliances = { schemaVersion = 1 },
+			eventHistory = { schemaVersion = 1, consumed = { schemaVersion = 1 } },
+			dungeonId = "DUN_LOW_FOREST", dungeonTheme = "FOREST", dungeonGrade = "LOWER",
+			environment = { closureWarning = false, unstable = false, closedEdges = { schemaVersion = 1 },
+			collapseTurn = _DungeonExplorationRulesLogic:GetCollapseTurn("LOWER"),
+			bossHp = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_BOSS_INITIAL_HP"), bossDefeated = false,
+				centralGateOpen = false,
+				portOpenTurn = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_DEFAULT_PORT_OPEN_TURN"),
+				portsUsed = { schemaVersion = 1 },
+			weeklyMutation = { id = "NONE", displayName = _SystemTextCatalogLogic:Get("dungeon.no_mutation") },
+				gimmicks = _DungeonCatalogLogic:BuildEnvironmentDeclaration(_DungeonCatalogLogic:GetDungeon("DUN_LOW_FOREST")),
+				earthquakeState = { schemaVersion = 1, cycle = 0, overrides = { schemaVersion = 1 } },
+				fogState = { schemaVersion = 1, active = false }, obstacleStates = { schemaVersion = 1 },
+				hiddenBoss = { active = false,
+					defeated = false,
+					encounterState = "SEALED",
+					nodeId = "",
+					triggerNodes = { schemaVersion = 1 } },
+				collapseActive = false,
+				bossSession = { schemaVersion = 1, status = "IDLE", maxParties = bossMaxParties,
+					durationTicks = bossDuration,
+					participants = { schemaVersion = 1 } } },
+			decisionTrace = { { turn = 0,
+				partyId = "SYSTEM",
+				command = "RUN_START",
+				argument = "",
+				stop = "NONE" } },
+				stopReason = "NONE" }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table SupportBuildRunParties(integer seed, table playerSnapshots, table rivalSnapshots, table startNodes, integer partyCount)
 		local startingSupply = _ExplorationRuleCatalogLogic:GetInteger("START_MAX_SUPPLY_BASE")
 		local gaugeReady = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_ACTION_GAUGE_READY")
 		local percentCap = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_PARTY_PERCENT_CAP")
 		local bpFull = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_BP_FULL")
-		local bossMaxParties = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_BOSS_SESSION_MAX_PARTIES")
-		local bossDuration = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_BOSS_SESSION_DURATION_TICKS")
-		local graph = _DungeonCatalogLogic:GetGraphForPartyCount(requestedPartyCount)
-		local startNodes = graph.startOrder or {}
 		local parties = { schemaVersion = 1 }
 		local partyOrder = {}
-		local partyCount = math.max(partyMin, math.min(math.min(partyMax, #startNodes), requestedPartyCount))
 		local userRivalCount = 0
 		local generatedRivalCount = 0
 		for index = 1, partyCount do
@@ -110,49 +155,13 @@ script ManualExplorationRunDomainLogic extends Logic
 				discoveredNodeTypes = { schemaVersion = 1, [startNodeId] = "START" } }
 			table.insert(partyOrder, partyId)
 		end
-		return { schemaVersion = 1, graphSchemaVersion = graphSchemaVersion, nodeSemanticVersion = 1,
-			runRuleVersion = runRuleVersion,
-			runRulesVersion = runRulesVersion, seed = seed, turn = 0,
-			state = "ACTIVE", playerPartyId = "P01", parties = parties, partyOrder = partyOrder,
-			graph = graph,
-			matchSummary = { partyCount = partyCount,
-				userRivalCount = userRivalCount,
-				generatedRivalCount = generatedRivalCount },
-			resourceStages = { schemaVersion = 1 },
-				nodeStates = { schemaVersion = 1 },
-				traces = { schemaVersion = 1 },
-				alliances = { schemaVersion = 1 },
-			eventHistory = { schemaVersion = 1, consumed = { schemaVersion = 1 } },
-			dungeonId = "DUN_LOW_FOREST", dungeonTheme = "FOREST", dungeonGrade = "LOWER",
-			environment = { closureWarning = false, unstable = false, closedEdges = { schemaVersion = 1 },
-			collapseTurn = _DungeonExplorationRulesLogic:GetCollapseTurn("LOWER"),
-			bossHp = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_BOSS_INITIAL_HP"), bossDefeated = false,
-				centralGateOpen = false,
-				portOpenTurn = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_DEFAULT_PORT_OPEN_TURN"),
-				portsUsed = { schemaVersion = 1 },
-			weeklyMutation = { id = "NONE", displayName = _SystemTextCatalogLogic:Get("dungeon.no_mutation") },
-				gimmicks = _DungeonCatalogLogic:BuildEnvironmentDeclaration(_DungeonCatalogLogic:GetDungeon("DUN_LOW_FOREST")),
-				earthquakeState = { schemaVersion = 1, cycle = 0, overrides = { schemaVersion = 1 } },
-				fogState = { schemaVersion = 1, active = false }, obstacleStates = { schemaVersion = 1 },
-				hiddenBoss = { active = false,
-					defeated = false,
-					encounterState = "SEALED",
-					nodeId = "",
-					triggerNodes = { schemaVersion = 1 } },
-				collapseActive = false,
-				bossSession = { schemaVersion = 1, status = "IDLE", maxParties = bossMaxParties,
-					durationTicks = bossDuration,
-					participants = { schemaVersion = 1 } } },
-			decisionTrace = { { turn = 0,
-				partyId = "SYSTEM",
-				command = "RUN_START",
-				argument = "",
-				stop = "NONE" } },
-				stopReason = "NONE" }
+		return { parties = parties, partyOrder = partyOrder, userRivalCount = userRivalCount,
+			generatedRivalCount = generatedRivalCount }
 	end
 
 	@ExecSpace("ServerOnly")
-	method void ConfigureDungeon(table run, string dungeonId, string themeId, string grade)
+	method void ConfigureDungeon(table runIn, string dungeonId, string themeId, string grade)
+		local run = runIn
 		-- Freezes all dungeon-wide modifiers in the run so reconnects and auto/manual playback stay deterministic.
 		run.dungeonId = dungeonId or "DUN_LOW_FOREST"
 		run.dungeonTheme = themeId or "FOREST"
@@ -197,6 +206,7 @@ script ManualExplorationRunDomainLogic extends Logic
 				run.environment.collapseTurn
 					- _ExplorationRuleCatalogLogic:GetInteger("MANUAL_COLLAPSE_ACCELERATED_TURN_REDUCTION"))
 		end
+		local weeklyDefaultStartingSupply = _ExplorationRuleCatalogLogic:GetInteger("WEEKLY_DEFAULT_STARTING_SUPPLY")
 		for _, partyId in ipairs(run.partyOrder or {}) do
 			local party = run.parties[partyId]
 			party.mobility = _DungeonExplorationRulesLogic:GetPartyMobility(party.snapshots or {}, run.dungeonTheme)
@@ -208,7 +218,7 @@ script ManualExplorationRunDomainLogic extends Logic
 			local equipmentStart = _DungeonExplorationRulesLogic:GetPartyExplorationModifier(
 				party.snapshots or {}, "START_MAX_SUPPLY_FLAT", run.dungeonTheme, "")
 			local weeklyStart = (run.environment.weeklyMutation.startingSupply
-				or _ExplorationRuleCatalogLogic:GetInteger("WEEKLY_DEFAULT_STARTING_SUPPLY"))
+				or weeklyDefaultStartingSupply)
 			party.supply = math.min(party.maxSupply, weeklyStart + math.floor(equipmentStart) + startEntitlement)
 			party.revealAdjacentLinkRisk = _DungeonExplorationRulesLogic:HasPartyExplorationFlag(
 				party.snapshots or {}, "REVEAL_ADJACENT_LINK_RISK", run.dungeonTheme, "INFORMATION")
@@ -229,6 +239,17 @@ script ManualExplorationRunDomainLogic extends Logic
 		local powerTeamWeight = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_NPC_POWER_TEAM_WEIGHT")
 		local powerMemberWeight = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_NPC_POWER_MEMBER_WEIGHT")
 		local powerRange = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_NPC_POWER_RANGE")
+		local npcLevelBase = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_NPC_LEVEL_BASE")
+		local npcLevelRange = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_NPC_LEVEL_RANGE")
+		local npcStrBase = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_NPC_STR_BASE")
+		local npcAgiBase = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_NPC_AGI_BASE")
+		local npcAgiTeamRange = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_NPC_AGI_TEAM_RANGE")
+		local npcIntBase = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_NPC_INT_BASE")
+		local npcIntRange = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_NPC_INT_RANGE")
+		local npcVitBase = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_NPC_VIT_BASE")
+		local npcSenseBase = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_NPC_SENSE_BASE")
+		local npcSenseTeamRange = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_NPC_SENSE_TEAM_RANGE")
+		local npcLuck = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_NPC_LUCK")
 		local result = {}
 		for memberIndex = 1, memberCount do
 			local value = powerBase + ((seed + teamIndex * powerTeamWeight
@@ -238,25 +259,23 @@ script ManualExplorationRunDomainLogic extends Logic
 			table.insert(result,
 				{ schemaVersion = 1,
 				characterId = "npc-" .. tostring(teamIndex) .. "-" .. tostring(memberIndex),
-				level = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_NPC_LEVEL_BASE")
-					+ ((teamIndex + memberIndex) % _ExplorationRuleCatalogLogic:GetInteger("MANUAL_NPC_LEVEL_RANGE")),
+				level = npcLevelBase + ((teamIndex + memberIndex) % npcLevelRange),
 				power = value,
 				appearanceCode = _AppearanceCodeLogic:Encode(appearance),
-				stats = { str = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_NPC_STR_BASE") + memberIndex,
-					agi = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_NPC_AGI_BASE")
-						+ teamIndex % _ExplorationRuleCatalogLogic:GetInteger("MANUAL_NPC_AGI_TEAM_RANGE"),
-					int = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_NPC_INT_BASE")
-						+ (memberIndex + teamIndex) % _ExplorationRuleCatalogLogic:GetInteger("MANUAL_NPC_INT_RANGE"),
-					vit = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_NPC_VIT_BASE") + memberIndex,
-					sense = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_NPC_SENSE_BASE")
-						+ teamIndex % _ExplorationRuleCatalogLogic:GetInteger("MANUAL_NPC_SENSE_TEAM_RANGE"),
-					luck = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_NPC_LUCK") } })
+				stats = { str = npcStrBase + memberIndex,
+					agi = npcAgiBase + teamIndex % npcAgiTeamRange,
+					int = npcIntBase + (memberIndex + teamIndex) % npcIntRange,
+					vit = npcVitBase + memberIndex,
+					sense = npcSenseBase + teamIndex % npcSenseTeamRange,
+					luck = npcLuck } })
 		end
 		return result
 	end
 
 	@ExecSpace("ServerOnly")
-	method void PrepareActionGauge(table run, table actingParty)
+	method void PrepareActionGauge(table runIn, table actingPartyIn)
+		local run = runIn
+		local actingParty = actingPartyIn
 		-- Fast-forwards deterministic dungeon ticks until the chosen party owns one action.
 		local gaugeReady = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_ACTION_GAUGE_READY")
 		local gaugeMax = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_ACTION_GAUGE_MAX")
@@ -283,7 +302,8 @@ script ManualExplorationRunDomainLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method void EnsureGraphSchema(table run, integer graphSchemaVersion, string runRuleVersion, string runRulesVersion)
+	method void EnsureGraphSchema(table runIn, integer graphSchemaVersion, string runRuleVersion, string runRulesVersion)
+		local run = runIn
 		-- Backfills old saves without replacing the versions/topology frozen when an active run began.
 		local migrated = run.graphSchemaVersion == nil or run.graphSchemaVersion < graphSchemaVersion
 		if migrated then
@@ -330,130 +350,21 @@ script ManualExplorationRunDomainLogic extends Logic
 		if run.dungeonGrade == nil then
 			run.dungeonGrade = "LOWER"
 		end
-		if run.graph == nil or run.graph.adjacency == nil then
-			run.graph = _DungeonCatalogLogic:GetGraphForPartyCount(#(run.partyOrder or {}))
+		self:EnsureRunGraphPresentation(run)
+		self:EnsureRunEnvironmentSchema(run)
+
+		self:EnsureRunPartySchema(run)
+
+		if migrated then
+			log("DE-MANUAL GRAPH_MIGRATED version=" .. tostring(graphSchemaVersion))
 		end
-		if run.graph.presentationNodes == nil or #run.graph.presentationNodes == 0 then
-			run.graph.presentationNodes = _DungeonCatalogLogic:GetPresentationNodes()
-			migrated = true
-		end
-		if run.graph.presentationEdges == nil or #run.graph.presentationEdges == 0 then
-			run.graph.presentationEdges = _DungeonCatalogLogic:GetPresentationEdges()
-			migrated = true
-		end
-		if run.graph.hiddenBossNodeId == nil or run.graph.hiddenBossNodeId == "" then
-			run.graph.hiddenBossNodeId = _ExplorationRunQueryLogic:GetHiddenBossNodeId(run)
-			migrated = true
-		end
-		if run.environment == nil then
-			run.environment = {}
-		end
-		if run.environment.closedEdges == nil then
-			run.environment.closedEdges = { schemaVersion = 1 }
-		end
-		if run.environment.portsUsed == nil then
-			run.environment.portsUsed = { schemaVersion = 1 }
-		end
-		if run.environment.collapseTurn == nil then
-			run.environment.collapseTurn = _DungeonExplorationRulesLogic:GetCollapseTurn(run.dungeonGrade)
-		end
-		if run.environment.bossHp == nil then
-			run.environment.bossHp = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_BOSS_INITIAL_HP")
-		end
-		if run.environment.closureWarning == nil then
-			run.environment.closureWarning = false
-		end
-		if run.environment.unstable == nil then
-			run.environment.unstable = false
-		end
-		if run.environment.portOpenTurn == nil then
-			run.environment.portOpenTurn = _DungeonExplorationRulesLogic:GetPortOpenTurn(run.dungeonGrade)
-		end
-		if run.environment.bossDefeated == nil then
-			run.environment.bossDefeated = false
-		end
-		if run.environment.centralGateOpen == nil then
-			run.environment.centralGateOpen = run.environment.bossDefeated == true
-		end
-		if run.weeklySeed == nil then
-			run.weeklySeed = _CalendarRuleCatalogLogic:GetUtcWeekIndex(DateTime.UtcNow.Elapsed)
-		end
-		if run.environment.weeklyMutation == nil then
-			run.environment.weeklyMutation = _DungeonExplorationRulesLogic:BuildWeeklyMutation(run.weeklySeed,
-				run.dungeonId or "DUN_LOW_FOREST")
-		end
-		if run.environment.hiddenBoss == nil then
-			run.environment.hiddenBoss = { active = false,
-				defeated = false,
-				encounterState = "SEALED",
-				nodeId = "",
-				triggerNodes = { schemaVersion = 1 } }
-		end
-		if run.environment.hiddenBoss.triggerNodes == nil then
-			run.environment.hiddenBoss.triggerNodes = { schemaVersion = 1 }
-		end
-		run.environment.hiddenBoss.encounterState = run.environment.hiddenBoss.encounterState
-				or (run.environment.hiddenBoss.defeated == true
-				and "DEFEATED"
-				or (run.environment.hiddenBoss.active == true
-				and "AWAKENED"
-				or "SEALED"))
-		if run.environment.hiddenBoss.nodeId == nil then
-			run.environment.hiddenBoss.nodeId = ""
-		end
-		if run.environment.collapseActive == nil then
-			run.environment.collapseActive = run.environment.suddenCollapseTriggered == true
-		end
-		if run.environment.collapseHistory ~= nil then
-			local migratedCollapseHistory = {}
-			for _, collapseRow in ipairs(run.environment.collapseHistory or {}) do
-				table.insert(migratedCollapseHistory, collapseRow)
-			end
-			run.environment.collapseHistory = #migratedCollapseHistory > 0 and migratedCollapseHistory or nil
-		end
-		if run.environment.cooperationTrace ~= nil then
-			local migratedCooperationTrace = {}
-			for _, cooperationRow in ipairs(run.environment.cooperationTrace or {}) do
-				table.insert(migratedCooperationTrace, cooperationRow)
-			end
-			run.environment.cooperationTrace = #migratedCooperationTrace > 0 and migratedCooperationTrace or nil
-		end
-		if run.environment.gimmicks == nil then
-			run.environment.gimmicks = _DungeonCatalogLogic:BuildEnvironmentDeclaration(
-				_DungeonCatalogLogic:GetDungeon(run.dungeonId or "DUN_LOW_FOREST"))
-		end
-		if run.environment.earthquakeState == nil then
-			run.environment.earthquakeState = { schemaVersion = 1, cycle = 0, overrides = { schemaVersion = 1 } }
-		end
-		if run.environment.earthquakeState.overrides == nil then
-			run.environment.earthquakeState.overrides = { schemaVersion = 1 }
-		end
-		if run.environment.fogState == nil then
-			run.environment.fogState = { schemaVersion = 1, active = false }
-		end
-		if run.environment.obstacleStates == nil then
-			run.environment.obstacleStates = { schemaVersion = 1 }
-		end
-		if run.environment.bossSession == nil then
-			run.environment.bossSession = { schemaVersion = 1, status = "IDLE",
-				maxParties = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_BOSS_SESSION_MAX_PARTIES"),
-				durationTicks = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_BOSS_SESSION_DURATION_TICKS"),
-				participants = { schemaVersion = 1 } }
-		end
-		run.environment.bossSession.maxParties = run.environment.bossSession.maxParties
-			or _ExplorationRuleCatalogLogic:GetInteger("MANUAL_BOSS_SESSION_MAX_PARTIES")
-		run.environment.bossSession.durationTicks = run.environment.bossSession.durationTicks
-			or _ExplorationRuleCatalogLogic:GetInteger("MANUAL_BOSS_SESSION_DURATION_TICKS")
-		if run.environment.bossSession.participants == nil then
-			run.environment.bossSession.participants = { schemaVersion = 1 }
-		end
-		if run.environment.bossSession.participantOrder ~= nil then
-			local migratedParticipantOrder = {}
-			for _, participantId in ipairs(run.environment.bossSession.participantOrder or {}) do
-				table.insert(migratedParticipantOrder, participantId)
-			end
-			run.environment.bossSession.participantOrder = #migratedParticipantOrder > 0 and migratedParticipantOrder or nil
-		end
+	end
+
+	@ExecSpace("ServerOnly")
+	method void EnsureRunPartySchema(table run)
+		local gaugeReadyDefault = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_ACTION_GAUGE_READY")
+		local percentCapDefault = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_PARTY_PERCENT_CAP")
+		local bpFull = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_BP_FULL")
 		for _, partyId in ipairs(run.partyOrder or {}) do
 			local party = run.parties[partyId]
 			if party.pendingActivity == nil then
@@ -465,10 +376,8 @@ script ManualExplorationRunDomainLogic extends Logic
 			end
 			party.lastNodeId = party.lastNodeId or party.nodeId
 			party.mobility = _DungeonExplorationRulesLogic:GetPartyMobility(party.snapshots or {}, run.dungeonTheme)
-			party.actionGauge = party.actionGauge
-				or _ExplorationRuleCatalogLogic:GetInteger("MANUAL_ACTION_GAUGE_READY")
-			party.hpPercent = party.hpPercent
-				or _ExplorationRuleCatalogLogic:GetInteger("MANUAL_PARTY_PERCENT_CAP")
+			party.actionGauge = party.actionGauge or gaugeReadyDefault
+			party.hpPercent = party.hpPercent or percentCapDefault
 			party.exhaustionCount = party.exhaustionCount or 0
 			party.exhaustionPenalty = party.exhaustionPenalty
 				or _DungeonExplorationRulesLogic:GetExhaustionPenalty(party.exhaustionCount)
@@ -505,7 +414,7 @@ script ManualExplorationRunDomainLogic extends Logic
 			party.visionRadius = _ManualExplorationPartyDomainLogic:GetPartyVisionRadius(run, party)
 			for _, snapshot in ipairs(party.snapshots or {}) do
 				if snapshot.characterId ~= nil and snapshot.characterId ~= "" and party.memberHpBp[snapshot.characterId] == nil then
-					party.memberHpBp[snapshot.characterId] = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_BP_FULL")
+					party.memberHpBp[snapshot.characterId] = bpFull
 				end
 			end
 			_ManualExplorationPartyDomainLogic:EnsureDiscoveredNodeTypes(party, run)
@@ -516,8 +425,37 @@ script ManualExplorationRunDomainLogic extends Logic
 				end
 			end
 		end
-		if migrated then
-			log("DE-MANUAL GRAPH_MIGRATED version=" .. tostring(graphSchemaVersion))
+	end
+
+	@ExecSpace("ServerOnly")
+	method void EnsureRunEnvironmentSchema(table runIn)
+		local run = runIn
+		if run.environment == nil then
+			run.environment = {}
+		end
+		_ManualExplorationRunEnvironmentSchemaSupportLogic:SupportEnsureRunEnvironmentCoreSchema(run)
+		_ManualExplorationRunEnvironmentSchemaSupportLogic:SupportEnsureRunHiddenBossSchema(run)
+		_ManualExplorationRunEnvironmentSchemaSupportLogic:SupportEnsureRunBossSessionSchema(run)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void EnsureRunGraphPresentation(table runIn)
+		local run = runIn
+		local migrated = false
+		if run.graph == nil or run.graph.adjacency == nil then
+			run.graph = _DungeonCatalogLogic:GetGraphForPartyCount(#(run.partyOrder or {}))
+		end
+		if run.graph.presentationNodes == nil or #run.graph.presentationNodes == 0 then
+			run.graph.presentationNodes = _DungeonCatalogLogic:GetPresentationNodes()
+			migrated = true
+		end
+		if run.graph.presentationEdges == nil or #run.graph.presentationEdges == 0 then
+			run.graph.presentationEdges = _DungeonCatalogLogic:GetPresentationEdges()
+			migrated = true
+		end
+		if run.graph.hiddenBossNodeId == nil or run.graph.hiddenBossNodeId == "" then
+			run.graph.hiddenBossNodeId = _ExplorationRunQueryLogic:GetHiddenBossNodeId(run)
+			migrated = true
 		end
 	end
 
@@ -543,3 +481,4 @@ script ManualExplorationRunDomainLogic extends Logic
 	end
 
 end
+

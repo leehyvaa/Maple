@@ -899,6 +899,10 @@ end
 취급한다. 피해 공식 지문은 cue 합산이 아니라 `RunBattle` 권위 집계를 사용하고, cue 수는
 권위 피해 이벤트 수와의 교차 검증에만 사용한다.
 
+`DE-COMBAT-FIXTURE CONTRACT` 로그 키는 반드시 실제 계산 결과여야 한다. 상수 `true`나
+중복 키(예: `RunContractFixtures`와 `RunDiagnostics`가 같은 이름을 각각 출력)를 두지 않는다.
+리뷰에서 발견 시 게이트 실패와 동일하게 취급한다.
+
 `CombatSpatialRuleData`에 표현 전용 키를 추가할 때는 `PRESENTATION:` note와 함께
 `audit_release.cjs`의 `presentationSpatialKeys` 허용 목록을 같은 변경에서 갱신한다.
 판정용 키는 허용 목록에 넣지 않고 실제 mLua 참조를 추가해야 한다.

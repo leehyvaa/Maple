@@ -1,0 +1,634 @@
+@Logic
+script HeadlessCombatUnitTargetLogic extends Logic
+
+	@ExecSpace("ServerOnly")
+	method table BuildReadinessSnapshots()
+		-- Builds readiness snapshots from validated input without changing authority.
+		return {
+			{ characterId = "READY_GUARDIAN",
+				level = 3,
+				power = 45,
+				stats = { str = 14,
+				agi = 6,
+				int = 4,
+				vit = 12,
+				sense = 5,
+				luck = 4 } },
+			{ characterId = "READY_SCOUT",
+				level = 3,
+				power = 42,
+				stats = { str = 6,
+				agi = 14,
+				int = 5,
+				vit = 6,
+				sense = 7,
+				luck = 4 } },
+			{ characterId = "READY_MAGE",
+				level = 3,
+				power = 43,
+				stats = { str = 4,
+				agi = 6,
+				int = 15,
+				vit = 7,
+				sense = 7,
+				luck = 4 } }
+		}
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildDefaultPartyProfile(integer fallbackIndex)
+		local rangeMilli = _CombatRuntimeCatalogLogic:GetInteger("MELEE_RANGE_MILLI")
+		return { ownerIndex = math.max(1,
+			math.min(_CombatRuntimeCatalogLogic:GetInteger("DEFAULT_ROLE_COUNT"),
+			fallbackIndex)),
+			roleLabel = "",
+			ranged = false,
+			rangeMilli = rangeMilli,
+			preferredRangeMilli = _CombatRuntimeCatalogLogic:GetInteger("MELEE_PREFERRED_RANGE_MILLI"),
+			speedPerTick = _CombatRuntimeCatalogLogic:GetInteger("MELEE_SPEED_PER_TICK"),
+			attackElement = "", elementShareBp = 0, defenseElement = "" }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ResolvePartyWeaponProfile(table snapshot, table profile, table equipment, table weapon,
+		integer ownerIndex)
+		local rangeMilli = snapshot.rangeMilli
+			or snapshot.attackRangeMilli
+			or profile.rangeMilli
+			or equipment.rangeMilli
+			or weapon.rangeMilli
+			or 0
+		if rangeMilli <= 0 and snapshot.attackRange ~= nil then
+			rangeMilli = math.floor(snapshot.attackRange * _CombatRuntimeCatalogLogic:GetInteger("MILLI_PER_WORLD_UNIT"))
+		end
+		local weaponType = snapshot.weaponType
+			or profile.weaponType
+			or equipment.weaponType
+			or weapon.weaponType
+			or weapon.type
+			or ""
+		local normalizedWeaponType = string.upper(weaponType or "")
+		local hasWeapon = normalizedWeaponType ~= "" or rangeMilli > 0 or (weapon.rangeMilli or 0) > 0
+			or (equipment.rangeMilli or 0) > 0
+		local ranged = false
+		if hasWeapon then
+			if _CombatRuntimeCatalogLogic:IsRangedWeaponType(weaponType) or normalizedWeaponType == "RANGED" then
+				ranged = true
+			elseif rangeMilli > _CombatRuntimeCatalogLogic:GetInteger("RANGED_THRESHOLD_MILLI") then
+				ranged = true
+			end
+		end
+		if rangeMilli <= 0 then
+			rangeMilli = ranged
+				and _CombatRuntimeCatalogLogic:GetInteger("RANGED_RANGE_MILLI")
+				or _CombatRuntimeCatalogLogic:GetInteger("MELEE_RANGE_MILLI")
+		end
+		local preferredRangeMilli = snapshot.preferredRangeMilli
+			or profile.preferredRangeMilli
+			or equipment.preferredRangeMilli
+			or 0
+		if preferredRangeMilli <= 0 then
+			preferredRangeMilli = ranged
+				and math.floor(rangeMilli
+					* _CombatRuntimeCatalogLogic:GetInteger("RANGED_PREFERRED_BP")
+					/ _CombatRuntimeCatalogLogic:GetInteger("BASIS_POINTS"))
+				or rangeMilli
+		end
+		if not ranged then
+			preferredRangeMilli = rangeMilli
+		end
+		local speedPerTick = snapshot.speedPerTick or profile.speedPerTick or equipment.speedPerTick or 0
+		if speedPerTick <= 0 then
+			speedPerTick = ranged
+				and _CombatRuntimeCatalogLogic:GetInteger("RANGED_SPEED_PER_TICK")
+				or _CombatRuntimeCatalogLogic:GetInteger("MELEE_SPEED_PER_TICK")
+		end
+		return { ranged = ranged, rangeMilli = rangeMilli, preferredRangeMilli = preferredRangeMilli,
+			speedPerTick = speedPerTick, weaponType = weaponType }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ResolvePartyProfile(table snapshot, integer fallbackIndex)
+		-- Classifies melee vs ranged from equipped weapon only (no role/unit-type flag).
+		local equipment = snapshot.equipmentBonuses or {}
+		local profile = snapshot.combatProfile or {}
+		local weapon = snapshot.weapon or snapshot.equippedWeapon or {}
+		local hasProfileMetadata = snapshot.roleLabel ~= nil or snapshot.role ~= nil or snapshot.roleTag ~= nil
+				or snapshot.templateId ~= nil
+				or snapshot.rangeMilli ~= nil
+				or snapshot.attackRangeMilli ~= nil
+				or snapshot.attackRange ~= nil
+			or snapshot.combatProfile ~= nil or snapshot.weapon ~= nil or snapshot.equippedWeapon ~= nil
+				or equipment.roleLabel ~= nil
+				or equipment.rangeMilli ~= nil
+				or equipment.weaponType ~= nil
+				or equipment.attackType ~= nil
+		if not hasProfileMetadata then
+			return self:BuildDefaultPartyProfile(fallbackIndex)
+		end
+		local roleLabel = snapshot.roleLabel
+			or snapshot.role
+			or snapshot.roleTag
+			or profile.roleLabel
+			or equipment.roleLabel
+			or ""
+		local attackType = snapshot.attackType or profile.attackType or equipment.attackType or weapon.attackType or ""
+		local ownerIndex = _CombatRuntimeCatalogLogic:ResolveRoleOwnerIndex(roleLabel,
+			snapshot.templateId or "",
+			attackType,
+			fallbackIndex)
+		ownerIndex = math.max(1,
+			math.min(_CombatRuntimeCatalogLogic:GetInteger("DEFAULT_ROLE_COUNT"),
+			snapshot.combatOwnerIndex or profile.ownerIndex or ownerIndex))
+		local weaponProfile = self:ResolvePartyWeaponProfile(snapshot, profile, equipment, weapon, ownerIndex)
+		return { ownerIndex = ownerIndex, roleLabel = roleLabel, ranged = weaponProfile.ranged,
+			rangeMilli = weaponProfile.rangeMilli, preferredRangeMilli = weaponProfile.preferredRangeMilli,
+			speedPerTick = weaponProfile.speedPerTick,
+			attackElement = snapshot.attackElement
+				or profile.attackElement
+				or equipment.attackElement
+				or weapon.attackElement
+				or "",
+			elementShareBp = snapshot.elementShareBp
+				or profile.elementShareBp
+				or equipment.elementShareBp
+				or weapon.elementShareBp
+				or 0,
+			defenseElement = snapshot.defenseElement or profile.defenseElement or "" }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildUnits(table snapshots, table encounter)
+		-- Builds units from validated input without changing authority.
+		local units = {}
+		local basisPoints = _CombatRuntimeCatalogLogic:GetInteger("BASIS_POINTS")
+		local adjustedSnapshots = _PersonalityPolicyLogic:BuildPartyAdjustedSnapshots(snapshots or {})
+		local starts = { _CombatSpatialCatalogLogic:GetInteger("PARTY_SPAWN_X_1"),
+			_CombatSpatialCatalogLogic:GetInteger("PARTY_SPAWN_X_2"),
+			_CombatSpatialCatalogLogic:GetInteger("PARTY_SPAWN_X_3") }
+		local encounterKind = string.upper(encounter.kind or "NORMAL")
+		local standoffHalfGap = math.floor(_CombatSpatialCatalogLogic:GetInteger("STANDOFF_GAP_MILLI") / 2)
+		local standoffSpacing = _CombatSpatialCatalogLogic:GetInteger("MONSTER_SPAWN_SPACING")
+		local entryMinHp = math.max(1, _CombatSpatialCatalogLogic:GetInteger("COMBAT_ENTRY_MIN_HP"))
+		local basicAttackDefaultIntervalMs = _CombatRuntimeCatalogLogic:GetInteger("BASIC_ATTACK_DEFAULT_INTERVAL_MS")
+		local projectileSpeedMilliPerTick = _CombatSpatialCatalogLogic:GetInteger("PROJECTILE_DEFAULT_SPEED_PER_TICK")
+		local defaultUnitStat = _CombatRuntimeCatalogLogic:GetInteger("DEFAULT_UNIT_STAT")
+		local monsterDefaultDefense = _CombatRuntimeCatalogLogic:GetInteger("MONSTER_DEFAULT_DEFENSE")
+		local monsterDefaultResist = _CombatRuntimeCatalogLogic:GetInteger("MONSTER_DEFAULT_RESIST")
+		local partyDodgeCapBp = _CombatRuntimeCatalogLogic:GetInteger("PARTY_DODGE_CAP_BP")
+		local partyAgiDodgePerPointBp = _CombatRuntimeCatalogLogic:GetInteger("PARTY_AGI_DODGE_PER_POINT_BP")
+		local defaultCriticalDamageBp = _CombatRuntimeCatalogLogic:GetInteger("DEFAULT_CRITICAL_DAMAGE_BP")
+		self:AppendPartyUnits(units, adjustedSnapshots, encounter, encounterKind, basisPoints,
+			standoffHalfGap, standoffSpacing, entryMinHp, basicAttackDefaultIntervalMs, projectileSpeedMilliPerTick,
+			defaultUnitStat, monsterDefaultDefense, monsterDefaultResist, partyDodgeCapBp, partyAgiDodgePerPointBp,
+			defaultCriticalDamageBp, starts)
+		self:AppendMonsterUnits(units, encounter, encounterKind, standoffHalfGap, standoffSpacing, basisPoints)
+		table.sort(units, function(a, b) return a.stableIndex < b.stableIndex end)
+		return units
+	end
+
+	@ExecSpace("ServerOnly")
+	method void AppendMonsterUnits(table units, table encounter, string encounterKind, integer standoffHalfGap, integer standoffSpacing, integer basisPoints)
+		-- A party-only encounter (fixture smoke rows, escort setups) carries no monsters table,
+		-- so read it through an explicit empty default instead of indexing nil.
+		local monsterSpecs = encounter.monsters or {}
+		for index, spec in ipairs(monsterSpecs) do
+			local maxHp = spec.maxHp
+			local positionMilli = spec.positionMilli
+			if positionMilli == nil and encounterKind == "RIVAL" then
+				local count = #monsterSpecs
+				local centeredOffset = math.floor((2 * index - count - 1) * standoffSpacing / 2)
+				positionMilli = standoffHalfGap + centeredOffset
+			end
+			if positionMilli == nil then
+				local count = #monsterSpecs
+				local centeredOffset = math.floor((2 * index - count - 1)
+					* _CombatSpatialCatalogLogic:GetInteger("MONSTER_SPAWN_SPACING") / 2)
+				positionMilli = _CombatSpatialCatalogLogic:GetInteger("MONSTER_CENTER_X") + centeredOffset
+			end
+			local monsterSkills = spec.skills or { spec.skill }
+			local monsterSkillSources = {}
+			for skillIndex = 1, #monsterSkills do
+				table.insert(monsterSkillSources, "MONSTER")
+			end
+			local monsterBasicSkill = _HeadlessCombatLoadoutCatalogLogic:BuildMonsterBasicSkill(spec)
+			table.insert(units, {
+				id = spec.id,
+					monsterId = spec.monsterId or spec.id,
+					team = "MONSTER",
+					stableIndex = _CombatRuntimeCatalogLogic:GetInteger("MONSTER_STABLE_INDEX_OFFSET") + index,
+				hp = maxHp, maxHp = maxHp, attack = spec.attack, magic = spec.magic or spec.attack,
+				defense = spec.defense or _CombatRuntimeCatalogLogic:GetInteger("MONSTER_DEFAULT_DEFENSE"),
+					resist = spec.resist or _CombatRuntimeCatalogLogic:GetInteger("MONSTER_DEFAULT_RESIST"),
+					dodgeBp = spec.dodgeBp or 0,
+				physicalReductionBp = spec.physicalReductionBp or 0, magicReductionBp = spec.magicReductionBp or 0,
+				elementResistBp = spec.elementResistBp or {},
+				criticalBp = spec.criticalBp or 0,
+					criticalDamageBp = _CombatRuntimeCatalogLogic:GetInteger("DEFAULT_CRITICAL_DAMAGE_BP"),
+					statusReductionBp = spec.statusReductionBp or 0,
+				vulnerableBp = basisPoints, element = spec.element or "",
+				attackElement = spec.attackElement or "",
+				elementShareBp = spec.elementShareBp or 0,
+					modifiers = spec.modifiers or {},
+				positionMilli = positionMilli,
+				encounterKind = encounterKind,
+				dungeonTheme = encounter.themeId or "",
+				speedPerTick = spec.speedPerTick or _CombatRuntimeCatalogLogic:GetInteger("MONSTER_DEFAULT_SPEED"),
+					rangeMilli = spec.rangeMilli or _CombatRuntimeCatalogLogic:GetInteger("MONSTER_DEFAULT_RANGE_MILLI"),
+					preferredRangeMilli = spec.rangeMilli or _CombatRuntimeCatalogLogic:GetInteger("MONSTER_DEFAULT_RANGE_MILLI"),
+				state = "IDLE", stateUntil = 0, nextActionTick = 1,
+				nextDecisionTick = 1, decisionTargetId = "", aiDecisionCount = 0,
+				lastChaseCueTargetId = "", lastChaseCueTick = -1000000,
+				alive = true, threat = 0,
+				bodyWidthMilli = spec.bodyWidthMilli or _CombatSpatialCatalogLogic:GetInteger("BODY_WIDTH_MILLI"),
+				bodyHeightMilli = spec.bodyHeightMilli or _CombatSpatialCatalogLogic:GetInteger("BODY_HEIGHT_MILLI"),
+				detectionRangeMilli = spec.detectionRangeMilli or 0,
+				hitIFrameTicks = spec.hitIFrameTicks or _CombatSpatialCatalogLogic:GetInteger("HIT_IFRAME_TICKS"),
+				knockbackMilli = spec.knockbackMilli or _CombatSpatialCatalogLogic:GetInteger("KNOCKBACK_MILLI"),
+				lastHitTick = -1000000, aggroLockUntilTick = 0, aggroLockSourceId = "",
+				damageDealt = 0, damageTaken = 0, prevented = 0, healingDone = 0, statuses = {}, shieldStacks = {},
+				skill = spec.skill, skills = monsterSkills, skillSources = monsterSkillSources, cooldownUntil = {},
+				attackIntervalMs = spec.attackIntervalMs
+					or _CombatRuntimeCatalogLogic:GetInteger("BASIC_ATTACK_DEFAULT_INTERVAL_MS"),
+				basicSkill = monsterBasicSkill, boss = spec.boss == true,
+				appearanceCode = spec.appearanceCode, appearance = spec.appearance
+			})
+		end
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildPartyElementResists(table snapshot, table equipment)
+		local directElementResists = snapshot.elementResistBp or {}
+		local equipmentElementResists = equipment.elementResistBp or {}
+		return {
+			FIRE = (directElementResists.FIRE
+				or snapshot.fireResistBp
+				or 0) + (equipmentElementResists.FIRE
+				or equipment.fireResistBp
+				or 0),
+			ICE = (directElementResists.ICE
+				or snapshot.iceResistBp
+				or 0) + (equipmentElementResists.ICE
+				or equipment.iceResistBp
+				or 0),
+			ELECTRIC = (directElementResists.ELECTRIC
+				or snapshot.electricResistBp
+				or 0) + (equipmentElementResists.ELECTRIC
+				or equipment.electricResistBp
+				or 0),
+			POISON = (directElementResists.POISON
+				or snapshot.poisonResistBp
+				or 0) + (equipmentElementResists.POISON
+				or equipment.poisonResistBp
+				or 0)
+		}
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildPartyUnitSkillBundle(table snapshot, integer index, integer profileOwnerIndex, boolean basicMagical,
+		integer basicAttackDefaultIntervalMs, integer projectileSpeedMilliPerTick)
+		local skillChoice = _HeadlessCombatLoadoutCatalogLogic:ResolvePartySkill(snapshot, index, profileOwnerIndex)
+		local skillLoadout = _HeadlessCombatLoadoutCatalogLogic:ResolvePartySkillLoadout(snapshot, index, profileOwnerIndex)
+		local basicSkill = _HeadlessCombatLoadoutCatalogLogic:BuildBasicSkill(basicMagical,
+			(snapshot.equipmentBonuses or {}).attackIntervalMs or basicAttackDefaultIntervalMs)
+		basicSkill.projectile = true
+		basicSkill.projectileKind = basicMagical and "MAGIC" or "ARROW"
+		basicSkill.projectileSpeedMilliPerTick = projectileSpeedMilliPerTick
+		return { skillChoice = skillChoice, skillLoadout = skillLoadout, basicSkill = basicSkill }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildPartyUnitDerivedCombatStats(table snapshot, table stats, table equipment, table profile,
+		integer index, integer basisPoints, integer defaultUnitStat, integer monsterDefaultDefense, integer monsterDefaultResist,
+		integer partyDodgeCapBp, integer partyAgiDodgePerPointBp, integer defaultCriticalDamageBp)
+		return {
+			attack = snapshot.attack or (_CombatFormulaLogic:ComputeAttack(snapshot) + (equipment.attack or 0)),
+			magic = snapshot.magic or (_CombatFormulaLogic:ComputeMagic(snapshot) + (equipment.magic or 0)),
+			intStat = stats.int or defaultUnitStat,
+			defense = snapshot.defense
+				or (monsterDefaultDefense + (stats.vit or defaultUnitStat) + (equipment.defense or 0)),
+			resist = snapshot.resist
+				or (monsterDefaultResist + (stats.sense or defaultUnitStat) + (equipment.resist or 0)),
+			dodgeBp = snapshot.dodgeBp or (math.min(partyDodgeCapBp,
+				(stats.agi or defaultUnitStat) * partyAgiDodgePerPointBp) + (equipment.dodgeBp or 0)),
+			criticalBp = snapshot.criticalBp or (equipment.criticalBp or 0),
+			criticalDamageBp = snapshot.criticalDamageBp
+				or (defaultCriticalDamageBp + (equipment.criticalDamageBp or 0)),
+			physicalReductionBp = (snapshot.physicalReductionBp or 0) + (equipment.physicalReductionBp or 0),
+			magicReductionBp = (snapshot.magicReductionBp or 0) + (equipment.magicReductionBp or 0),
+			elementResistBp = self:BuildPartyElementResists(snapshot, equipment),
+			statusReductionBp = snapshot.statusReductionBp
+				or ((stats.sense or _CombatRuntimeCatalogLogic:GetInteger("DEFAULT_UNIT_STAT"))
+					* _CombatRuntimeCatalogLogic:GetInteger("SENSE_STATUS_MULTIPLIER")
+					+ (equipment.statusReductionBp or 0)),
+			vulnerableBp = basisPoints,
+			element = profile.defenseElement ~= ""
+				and profile.defenseElement
+				or (index == _CombatRuntimeCatalogLogic:GetInteger("DEFAULT_ROLE_COUNT") and "LIGHT" or ""),
+			attackElement = profile.attackElement,
+			elementShareBp = profile.elementShareBp
+		}
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildPartyUnitEntry(table snapshot, integer index, table profile, table encounter, string encounterKind,
+		integer basisPoints, integer standoffHalfGap, integer standoffSpacing, integer entryMinHp,
+		integer basicAttackDefaultIntervalMs, integer projectileSpeedMilliPerTick, integer defaultUnitStat,
+		integer monsterDefaultDefense, integer monsterDefaultResist, integer partyDodgeCapBp,
+		integer partyAgiDodgePerPointBp, integer defaultCriticalDamageBp, table starts, integer partyCount)
+		local stats = snapshot.stats or {}
+		local equipment = snapshot.equipmentBonuses or {}
+		local basicMagical = (equipment.attackType or "") == "MAGICAL"
+		local skillBundle = self:BuildPartyUnitSkillBundle(snapshot, index, profile.ownerIndex, basicMagical,
+			basicAttackDefaultIntervalMs, projectileSpeedMilliPerTick)
+		local skillChoice = skillBundle.skillChoice
+		local skillLoadout = skillBundle.skillLoadout
+		local basicSkill = skillBundle.basicSkill
+		local maxHp = snapshot.maxHp or (_CombatFormulaLogic:ComputeMaxHp(snapshot) + (equipment.maxHp or 0))
+		local startingHp = snapshot.currentHp or math.floor(maxHp * math.max(0,
+			math.min(basisPoints,
+			snapshot.currentHpBp or basisPoints)) / basisPoints)
+		basicSkill.projectile = profile.ranged == true
+		local combatStats = self:BuildPartyUnitDerivedCombatStats(snapshot, stats, equipment, profile, index,
+			basisPoints, defaultUnitStat, monsterDefaultDefense, monsterDefaultResist, partyDodgeCapBp,
+			partyAgiDodgePerPointBp, defaultCriticalDamageBp)
+		return {
+			id = "C0" .. tostring(index), characterId = snapshot.characterId, team = "PARTY", stableIndex = index,
+			hp = math.max(entryMinHp, math.min(maxHp, startingHp)), maxHp = maxHp,
+			attack = combatStats.attack, magic = combatStats.magic, intStat = combatStats.intStat,
+			stats = stats, modifiers = snapshot.modifiers or {},
+			dungeonTheme = encounter.themeId or "",
+			defense = combatStats.defense, resist = combatStats.resist, dodgeBp = combatStats.dodgeBp,
+			criticalBp = combatStats.criticalBp, criticalDamageBp = combatStats.criticalDamageBp,
+			physicalReductionBp = combatStats.physicalReductionBp, magicReductionBp = combatStats.magicReductionBp,
+			elementResistBp = combatStats.elementResistBp, statusReductionBp = combatStats.statusReductionBp,
+			vulnerableBp = combatStats.vulnerableBp, element = combatStats.element,
+			attackElement = combatStats.attackElement, elementShareBp = combatStats.elementShareBp,
+			positionMilli = snapshot.positionMilli
+				or (encounterKind == "RIVAL"
+					and (-standoffHalfGap + math.floor((2 * index - partyCount - 1) * standoffSpacing / 2))
+					or (starts[index]
+						or (-(index - 1) * _CombatRuntimeCatalogLogic:GetInteger("PARTY_FALLBACK_SPACING_MILLI")))),
+			speedPerTick = profile.speedPerTick,
+				rangeMilli = profile.rangeMilli,
+				preferredRangeMilli = profile.preferredRangeMilli,
+			ranged = profile.ranged == true, roleLabel = profile.roleLabel, state = "IDLE", stateUntil = 0, nextActionTick = 1,
+			nextDecisionTick = 1, decisionTargetId = "", aiDecisionCount = 0,
+			lastChaseCueTargetId = "", lastChaseCueTick = -1000000,
+			alive = true, threat = 0, damageDealt = 0, damageTaken = 0, prevented = 0, healingDone = 0,
+			bodyWidthMilli = snapshot.bodyWidthMilli or _CombatSpatialCatalogLogic:GetInteger("BODY_WIDTH_MILLI"),
+			bodyHeightMilli = snapshot.bodyHeightMilli or equipment.colliderHeightMilli
+				or _CombatSpatialCatalogLogic:GetInteger("BODY_HEIGHT_MILLI"),
+			detectionRangeMilli = snapshot.detectionRangeMilli or 0,
+			hitIFrameTicks = snapshot.hitIFrameTicks or _CombatSpatialCatalogLogic:GetInteger("HIT_IFRAME_TICKS"),
+			knockbackMilli = snapshot.knockbackMilli or _CombatSpatialCatalogLogic:GetInteger("KNOCKBACK_MILLI"),
+			lastHitTick = -1000000, aggroLockUntilTick = 0, aggroLockSourceId = "",
+			statuses = {}, shieldStacks = {}, skill = skillChoice.skill, skillSource = skillChoice.source,
+			skills = skillLoadout.skills, skillSources = skillLoadout.sources, cooldownUntil = {},
+			attackIntervalMs = equipment.attackIntervalMs
+				or _CombatRuntimeCatalogLogic:GetInteger("BASIC_ATTACK_DEFAULT_INTERVAL_MS"),
+			basicSkill = basicSkill,
+			appearanceCode = snapshot.appearanceCode,
+			appearance = snapshot.appearance
+				or _AvatarEquipmentAppearanceLogic:BuildWithWeaponTemplate(
+					_AvatarEquipmentAppearanceLogic:ResolveAppearance(snapshot),
+					snapshot.templateId or "",
+					equipment.weaponTemplateId or "")
+		}
+	end
+
+	@ExecSpace("ServerOnly")
+	method void AppendPartyUnits(table units, table adjustedSnapshots, table encounter, string encounterKind, integer basisPoints,
+		integer standoffHalfGap, integer standoffSpacing, integer entryMinHp, integer basicAttackDefaultIntervalMs,
+		integer projectileSpeedMilliPerTick, integer defaultUnitStat, integer monsterDefaultDefense, integer monsterDefaultResist,
+		integer partyDodgeCapBp, integer partyAgiDodgePerPointBp, integer defaultCriticalDamageBp, table starts)
+		local partyCount = #adjustedSnapshots
+		for index, snapshot in ipairs(adjustedSnapshots) do
+			local profile = self:ResolvePartyProfile(snapshot, index)
+			local unit = self:BuildPartyUnitEntry(snapshot, index, profile, encounter, encounterKind, basisPoints,
+				standoffHalfGap, standoffSpacing, entryMinHp, basicAttackDefaultIntervalMs, projectileSpeedMilliPerTick,
+				defaultUnitStat, monsterDefaultDefense, monsterDefaultResist, partyDodgeCapBp, partyAgiDodgePerPointBp,
+				defaultCriticalDamageBp, starts, partyCount)
+			table.insert(units, unit)
+			if _CombatRuntimeCatalogLogic:ShouldLogHotPath() then
+				log("HC-AI PROFILE id=" .. snapshot.characterId .. " ranged=" .. tostring(profile.ranged == true)
+					.. " range=" .. tostring(profile.rangeMilli) .. " preferred=" .. tostring(profile.preferredRangeMilli)
+					.. " weaponType=" .. tostring((snapshot.equipmentBonuses or {}).weaponType or snapshot.weaponType or ""))
+			end
+		end
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean IsBetterTarget(table candidate, table best, table source, string rule)
+		-- Compares two alive candidates for one target rule without sorting.
+		if rule == "LOWEST_HP" or rule == "ALLY_LOWEST_HP" then
+			if candidate.hp * best.maxHp < best.hp * candidate.maxHp then
+				return true
+			end
+			if candidate.hp * best.maxHp > best.hp * candidate.maxHp then
+				return false
+			end
+			return candidate.stableIndex < best.stableIndex
+		end
+		if rule == "HIGHEST_ATTACK" then
+			local candidateAttack = math.max(candidate.attack or 0, candidate.magic or 0)
+			local bestAttack = math.max(best.attack or 0, best.magic or 0)
+			if candidateAttack > bestAttack then
+				return true
+			end
+			if candidateAttack < bestAttack then
+				return false
+			end
+			return candidate.stableIndex < best.stableIndex
+		end
+		if rule == "HIGHEST_MAX_HP" then
+			if candidate.maxHp > best.maxHp then
+				return true
+			end
+			if candidate.maxHp < best.maxHp then
+				return false
+			end
+			return candidate.stableIndex < best.stableIndex
+		end
+		if rule == "HIGHEST_EVASION" then
+			if (candidate.dodgeBp or 0) > (best.dodgeBp or 0) then
+				return true
+			end
+			if (candidate.dodgeBp or 0) < (best.dodgeBp or 0) then
+				return false
+			end
+			return candidate.stableIndex < best.stableIndex
+		end
+		if rule == "MOST_ACTIVE_SKILLS" then
+			if #(candidate.skills or {}) > #(best.skills or {}) then
+				return true
+			end
+			if #(candidate.skills or {}) < #(best.skills or {}) then
+				return false
+			end
+			return candidate.stableIndex < best.stableIndex
+		end
+		local candidateDistance = math.abs(candidate.positionMilli - source.positionMilli)
+		local bestDistance = math.abs(best.positionMilli - source.positionMilli)
+		if candidateDistance < bestDistance then
+			return true
+		end
+		if candidateDistance > bestDistance then
+			return false
+		end
+		return candidate.stableIndex < best.stableIndex
+	end
+
+	@ExecSpace("ServerOnly")
+	method table SelectRandomStableTarget(table units, table source, string desiredTeam, table rng)
+		-- Picks one deterministic random target using stableIndex order without sorting.
+		local candidateCount = 0
+		for _, unit in ipairs(units) do
+			if unit.alive and unit.team == desiredTeam then
+				candidateCount += 1
+			end
+		end
+		if candidateCount == 0 then
+			return nil
+		end
+		local pickIndex = (_HeadlessCombatResultLogic:NextRandom(rng) % candidateCount) + 1
+		local chosen = nil
+		for _ = 1, pickIndex do
+			local best = nil
+			for _, unit in ipairs(units) do
+				if unit.alive and unit.team == desiredTeam then
+					if chosen == nil or unit.stableIndex > chosen.stableIndex then
+						if best == nil or unit.stableIndex < best.stableIndex then
+							best = unit
+						end
+					end
+				end
+			end
+			chosen = best
+		end
+		return chosen
+	end
+
+	@ExecSpace("ServerOnly")
+	method table PickByRule(table candidates, table source, string rule, table rng, integer maxTargets, integer tick)
+		-- Applies an active-skill selector only after the authoritative x-axis box produced candidates.
+		local available = {}
+		for _, candidate in ipairs(candidates or {}) do
+			if candidate.alive then
+				table.insert(available, candidate)
+			end
+		end
+		if #available == 0 then
+			return {}
+		end
+		local normalizedRule = rule or "NEAREST"
+		local limit = math.max(1, maxTargets or 1)
+		if normalizedRule == "RANDOM_STABLE" then
+			table.sort(available, function(a, b) return a.stableIndex < b.stableIndex end)
+			local pickIndex = (_HeadlessCombatResultLogic:NextRandom(rng) % #available) + 1
+			return { available[pickIndex] }
+		end
+		table.sort(available, function(a, b)
+			return self:IsBetterTarget(a, b, source, normalizedRule)
+		end)
+		local locked = nil
+		if (source.aggroLockUntilTick or 0) > tick and (source.aggroLockSourceId or "") ~= "" then
+			for _, candidate in ipairs(available) do
+				if candidate.id == source.aggroLockSourceId then
+					locked = candidate
+					break
+				end
+			end
+		end
+		local result = {}
+		if locked ~= nil then
+			table.insert(result, locked)
+		end
+		for _, candidate in ipairs(available) do
+			if #result >= limit then
+				break
+			end
+			if locked == nil or candidate.id ~= locked.id then
+				table.insert(result, candidate)
+			end
+		end
+		return result
+	end
+
+	@ExecSpace("ServerOnly")
+	method table SelectTarget(table units, table source, string rule, table rng)
+		-- Performs select target within the script's declared authority.
+		if rule == "SELF" then
+			return source
+		end
+		local desiredTeam = source.team == "PARTY" and "MONSTER" or "PARTY"
+		if rule == "ALLY_LOWEST_HP" or rule == "ALL_ALLIES" then
+			desiredTeam = source.team
+		end
+		if rule == "RANDOM_STABLE" then
+			return self:SelectRandomStableTarget(units, source, desiredTeam, rng)
+		end
+		local best = nil
+		for _, unit in ipairs(units) do
+			if unit.alive and unit.team == desiredTeam then
+				if best == nil or self:IsBetterTarget(unit, best, source, rule) then
+					best = unit
+				end
+			end
+		end
+		return best
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer GetMoveSpeed(table unit)
+		-- Returns move speed for the current caller.
+		local slow = unit.statuses["SLOW"]
+		if slow == nil then
+			return unit.speedPerTick
+		end
+		return _CombatFormulaLogic:MulBp(unit.speedPerTick,
+			_CombatRuntimeCatalogLogic:GetInteger("BASIS_POINTS") - slow.magnitudeBp)
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean HasStatus(table unit, string statusId)
+		-- Returns whether the current state satisfies the status condition.
+		return unit.statuses[statusId] ~= nil
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean HasAllyBelow(table units, string team, integer hpBp)
+		-- Returns whether the current state satisfies the ally below condition.
+		local basisPoints = _CombatRuntimeCatalogLogic:GetInteger("BASIS_POINTS")
+		for _, unit in ipairs(units) do
+			if unit.alive and unit.team == team and unit.hp * basisPoints < unit.maxHp * hpBp then
+				return true
+			end
+		end
+		return false
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GetUnitById(table units, string unitId)
+		-- Returns unit by id for the current caller.
+		for _, unit in ipairs(units) do
+			if unit.id == unitId then
+				return unit
+			end
+		end
+		return nil
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer CountAlive(table units, string team)
+		-- Returns alive for the current caller.
+		local count = 0
+		for _, unit in ipairs(units) do
+			if unit.alive and unit.team == team then
+				count += 1
+			end
+		end
+		return count
+	end
+
+end

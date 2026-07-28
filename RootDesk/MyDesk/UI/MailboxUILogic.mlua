@@ -207,4 +207,13 @@ script MailboxUILogic extends Logic
 		self:Render()
 	end
 
+
+	@ExecSpace("ClientOnly")
+	method void ResetSession()
+		-- Clears session-scoped UI state before another screen owns presentation.
+		-- Must not call OnEndPlay: that is end-of-life teardown which disconnects every
+		-- ButtonClickEvent, and this Logic never re-runs OnBeginPlay to re-wire them.
+		-- This screen owns no session timer, so routing away releases nothing.
+	end
+
 end

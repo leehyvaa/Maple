@@ -4,6 +4,18 @@ script InventoryOperationCatalogLogic extends Logic
 	property boolean CatalogReady = false
 
 	property string LastErrorCode = ""
+	@ExecSpace("ServerOnly")
+	method table ValidationFail(string code, string dataSet, integer row, string column)
+		return _ValidationResultLogic:Fail(code, dataSet, row, column)
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean FailCatalog(string code, string dataSet, integer row, string column)
+		self:ValidationFail(code, dataSet, row, column)
+		return false
+	end
+
+
 
 	property table DismantleRewardsByLevel = nil
 
@@ -43,6 +55,7 @@ script InventoryOperationCatalogLogic extends Logic
 		self.CatalogReady = false
 		self.StackablesById = nil
 		self.StackableOrder = nil
+		self:ValidationFail(code, "", 0, "")
 		return false
 	end
 
@@ -76,12 +89,13 @@ script InventoryOperationCatalogLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method boolean HasDeclaredRows(any data, string dataSetName)
+		local dataHandle = data
 		-- Returns whether the current state satisfies the declared rows condition.
 		if data == nil then
-			return false
+			return nil
 		end
 		local minimum = self:GetDeclaredMinimum(dataSetName)
-		return minimum >= 1 and data:GetRowCount() >= minimum
+		return minimum >= 1 and dataHandle:GetRowCount() >= minimum
 	end
 
 	@ExecSpace("ServerOnly")

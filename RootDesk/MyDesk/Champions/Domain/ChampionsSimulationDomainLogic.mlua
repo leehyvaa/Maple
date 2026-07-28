@@ -1,0 +1,272 @@
+@Logic
+script ChampionsSimulationDomainLogic extends Logic
+
+	property any SimulationScoreCache = nil
+
+	property any SimulationScoreCacheOrder = nil
+
+	@ExecSpace("ServerOnly")
+	method table SquadSlotForTeam(integer teamSlot)
+		return _ChampionsLeaguePolicyLogic:GetSquadSlot(teamSlot)
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer ComputeFairPower(table squad)
+		-- Sums only the permitted frozen combatant power and applies the configured positive floor.
+		local total = 0
+		for _, combatant in ipairs(squad ~= nil and squad.combatants or {}) do
+			-- BuildCombatantSnapshot.power already contains the one permitted injury penalty.
+			total += math.max(0, tonumber(combatant.power) or 0)
+		end
+		return math.max(_ChampionsLeaguePolicyLogic:GetRuleInteger("POWER_MIN"), total)
+	end
+
+	@ExecSpace("ServerOnly")
+	method string GetChampionsDungeonTheme(string terrainId)
+		-- Delegates terrain-to-theme mapping to the policy catalog.
+		return _ChampionsLeaguePolicyLogic:GetChampionsDungeonTheme(terrainId)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildChampionsWeeklyMutation(integer periodSeed, string dungeonId, table conditions)
+		-- Applies one authored mutation row to the shared dungeon mutation contract.
+		local mutation = _DungeonExplorationRulesLogic:BuildWeeklyMutation(periodSeed, dungeonId)
+		local mutationId = string.upper(conditions ~= nil and (conditions.mutationId or "") or "")
+		local policy = _ChampionsLeaguePolicyLogic:GetMutationPolicy(mutationId)
+		if policy == nil then
+			return nil
+		end
+		mutation.modifiers = { { id = mutationId, displayName = mutationId } }
+		mutation.modifierCount = 1
+		mutation.startingSupply = policy.startingSupply
+		mutation.trapDamageBp = policy.trapDamageBp
+		mutation.monsterAttackIncreased = policy.monsterAttackIncreased
+		mutation.monsterRewardIncreased = policy.monsterRewardIncreased
+		mutation.closureAccelerated = policy.closureAccelerated
+		mutation.restHealingReduced = policy.restHealingReduced
+		mutation.id = "CHAMPIONS-" .. mutationId
+		mutation.weeklyModifierId = mutation.id
+		mutation.displayName = mutationId
+		return mutation
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildChampionsDungeonContext(integer seed, string league, table conditions)
+		-- Builds one frozen simulation input from catalog-selected league, terrain, and mutation policies.
+		if not _DungeonCatalogLogic:HasLoadedCatalog() then
+			local catalog = _DungeonCatalogLogic:LoadAndValidate()
+			if not catalog.ok then
+				return { ok = false, code = catalog.code or "DUNGEON_CATALOG_INVALID" }
+			end
+		end
+		local dungeonPolicy = _ChampionsLeaguePolicyLogic:BuildDungeonPolicy(league,
+			conditions ~= nil and conditions.terrainId or "")
+		if dungeonPolicy == nil then
+			return { ok = false, code = "CHAMPIONS_LEAGUE_OR_TERRAIN_INVALID" }
+		end
+		local theme = dungeonPolicy.theme
+		local grade = dungeonPolicy.grade
+		local dungeonId = dungeonPolicy.dungeonId
+		local dungeon = _DungeonCatalogLogic:GetDungeon(dungeonId)
+		if dungeon == nil then
+			return { ok = false, code = "CHAMPIONS_DUNGEON_INVALID" }
+		end
+		local periodSeed = math.max(1, tonumber(conditions ~= nil and conditions.periodSeed or nil)
+			or _ChampionsLeaguePolicyLogic:StableHash((conditions ~= nil and (conditions.mutationId or "") or "")
+				.. ":" .. (conditions ~= nil and (conditions.terrainId or "") or "")))
+		local mutation = self:BuildChampionsWeeklyMutation(periodSeed, dungeonId, conditions)
+		if mutation == nil then
+			return { ok = false, code = "CHAMPIONS_MUTATION_INVALID" }
+		end
+		local gimmicks = _AsyncSnapshotLogic:CopyValue(_DungeonCatalogLogic:BuildEnvironmentDeclaration(dungeon))
+		local mutationPolicy = _ChampionsLeaguePolicyLogic:GetMutationPolicy(
+			conditions ~= nil and (conditions.mutationId or "") or "")
+		if mutationPolicy ~= nil and mutationPolicy.fogEnabled == true then
+			gimmicks.fog = gimmicks.fog or {}
+			gimmicks.fog.enabled = true
+			local fogTurn = _ChampionsLeaguePolicyLogic:GetRuleInteger("FOG_ACTIVATION_TURN_MAX")
+			gimmicks.fog.activationTurn = math.min(gimmicks.fog.activationTurn or fogTurn, fogTurn)
+		end
+		local layout = _AutoExplorationSimulationLogic:BuildDungeonLayoutSnapshot(seed, dungeon)
+		local denominator = _ChampionsLeaguePolicyLogic:GetRuleInteger("BASIS_POINTS_DENOMINATOR")
+		local conditionDifficultyBp = math.max(_ChampionsLeaguePolicyLogic:GetRuleInteger("DIFFICULTY_MIN_BP"),
+			tonumber(conditions ~= nil and conditions.difficultyBp or nil) or denominator)
+		local bossHp = math.max(_ChampionsLeaguePolicyLogic:GetRuleInteger("BOSS_HP_MIN"),
+			math.floor(_ExplorationRuleCatalogLogic:GetInteger("MANUAL_BOSS_INITIAL_HP")
+				* dungeonPolicy.leagueDifficultyBp * conditionDifficultyBp / denominator / denominator))
+		return { ok = true, code = "OK", dungeonId = dungeonId, theme = theme, grade = grade,
+			frozenInput = { dungeonLayout = layout, dungeonTheme = theme, dungeonGrade = grade,
+				weeklySeed = periodSeed, weeklyMutation = mutation,
+				environmentSnapshot = { weeklySeed = periodSeed, weeklyMutation = mutation,
+					gimmicks = gimmicks, bossHp = bossHp,
+					portOpenTurn = _DungeonExplorationRulesLogic:GetPortOpenTurn(grade) } } }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildChampionsRivalRoster(table entrants, string playerTeamId)
+		-- Builds the exact all-human rival roster using catalog-owned labels and target count.
+		local parties = {}
+		for _, rival in ipairs(entrants or {}) do
+			if rival.teamId ~= playerTeamId then
+				local slot = self:SquadSlotForTeam(rival.teamSlot or 0)
+				table.insert(parties, { schemaVersion = 1, snapshotId = rival.teamId,
+					squadName = slot ~= nil and slot.displayName or "", profileCodeHash = "",
+					combatants = rival.combatants or {}, power = self:ComputeFairPower(rival),
+					sourceKind = "USER_SNAPSHOT" })
+			end
+		end
+		local rivalCount = _ChampionsLeaguePolicyLogic:GetRuleInteger("RIVAL_COUNT")
+		if #parties ~= rivalCount then
+			return { ok = false, code = "CHAMPIONS_RIVAL_ROSTER_INVALID" }
+		end
+		return { ok = true, code = "OK", roster = { schemaVersion = 1, parties = parties,
+			userCount = rivalCount, npcCount = 0, targetCount = rivalCount } }
+	end
+
+	@ExecSpace("ServerOnly")
+	method string BuildChampionsEntrantSignature(table entrants)
+		-- Produces a stable signature from fair power and formation version only.
+		local rows = {}
+		for _, entrant in ipairs(entrants or {}) do
+			table.insert(rows, tostring(entrant.teamId or "") .. ":" .. tostring(self:ComputeFairPower(entrant))
+				.. ":" .. tostring(entrant.formationVersion or 0))
+		end
+		table.sort(rows)
+		return table.concat(rows, "|")
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GetChampionsSimulationCache(string cacheKey)
+		-- Returns a detached cached score result so callers cannot mutate shared state.
+		self.SimulationScoreCache = self.SimulationScoreCache or {}
+		local cached = self.SimulationScoreCache[cacheKey]
+		if cached == nil then
+			return nil
+		end
+		local result = _AsyncSnapshotLogic:CopyValue(cached)
+		result.cacheHit = true
+		return result
+	end
+
+	@ExecSpace("ServerOnly")
+	method void PutChampionsSimulationCache(string cacheKey, table result)
+		-- Publishes a detached result into the catalog-bounded FIFO cache.
+		self.SimulationScoreCache = self.SimulationScoreCache or {}
+		self.SimulationScoreCacheOrder = self.SimulationScoreCacheOrder or {}
+		if self.SimulationScoreCache[cacheKey] == nil then
+			table.insert(self.SimulationScoreCacheOrder, cacheKey)
+		end
+		self.SimulationScoreCache[cacheKey] = _AsyncSnapshotLogic:CopyValue(result)
+		local simulationCacheMax = _ChampionsLeaguePolicyLogic:GetRuleInteger("SIMULATION_CACHE_MAX")
+		while #self.SimulationScoreCacheOrder > simulationCacheMax do
+			local expiredKey = table.remove(self.SimulationScoreCacheOrder, 1)
+			self.SimulationScoreCache[expiredKey] = nil
+		end
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ScoreChampionsDungeonResult(table simulation, table squad, table conditions)
+		-- Delegates all tunable score coefficients and caps to the policy layer.
+		return _ChampionsLeaguePolicyLogic:ScoreChampionsDungeonResult(simulation, squad, conditions)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table SimulateDungeon(table squad, string league, string stageId, integer roundIndex, integer runIndex, table conditions, table entrants)
+		-- Runs one authoritative frozen-snapshot dungeon simulation with only catalog-selected policy inputs.
+		local seedText = squad.teamId .. ":" .. league .. ":" .. stageId .. ":" .. tostring(roundIndex)
+			.. ":" .. tostring(conditions.periodSeed or 0) .. ":" .. (conditions.mutationId or "")
+			.. ":" .. (conditions.terrainId or "") .. ":" .. self:BuildChampionsEntrantSignature(entrants)
+		local cacheKey = _ChampionsLeaguePolicyLogic:CompactId("SIM", seedText)
+		local cached = self:GetChampionsSimulationCache(cacheKey)
+		if cached ~= nil then
+			cached.runIndex = runIndex
+			return cached
+		end
+		local seed = _ChampionsLeaguePolicyLogic:StableHash(seedText)
+		local context = self:BuildChampionsDungeonContext(seed, league, conditions)
+		if not context.ok then
+			local failed = { runIndex = runIndex, score = _ChampionsLeaguePolicyLogic:GetRuleInteger("SCORE_MIN"),
+				escaped = false, fairPower = self:ComputeFairPower(squad),
+				mutationId = conditions.mutationId, terrainId = conditions.terrainId, simulationCode = context.code,
+				paidPower = 0, allianceBuff = 0, cacheHit = false }
+			self:PutChampionsSimulationCache(cacheKey, failed)
+			log("DE-CHAMPIONS SIM_FAILED stage=" .. stageId .. " team=" .. squad.teamId .. " code=" .. tostring(context.code))
+			return failed
+		end
+		local rivals = self:BuildChampionsRivalRoster(entrants, squad.teamId)
+		if not rivals.ok then
+			local failed = { runIndex = runIndex, score = _ChampionsLeaguePolicyLogic:GetRuleInteger("SCORE_MIN"),
+				escaped = false, fairPower = self:ComputeFairPower(squad),
+				mutationId = conditions.mutationId, terrainId = conditions.terrainId, simulationCode = rivals.code,
+				paidPower = 0, allianceBuff = 0, cacheHit = false }
+			self:PutChampionsSimulationCache(cacheKey, failed)
+			return failed
+		end
+		local directive = _ChampionsLeaguePolicyLogic:GetDirective(seed)
+		local simulation = _AutoExplorationSimulationLogic:SimulateWithFrozenSnapshot(seed, squad.combatants or {},
+			directive, rivals.roster, context.dungeonId, context.frozenInput)
+		local scored = self:ScoreChampionsDungeonResult(simulation, squad, conditions)
+		local result = { runIndex = runIndex, score = scored.score, escaped = scored.escaped,
+			fairPower = self:ComputeFairPower(squad), mutationId = conditions.mutationId, terrainId = conditions.terrainId,
+			dungeonId = context.dungeonId,
+				simulationCode = simulation ~= nil and (simulation.code or "UNKNOWN") or "SIMULATION_FAILED",
+			outcomeCode = scored.outcomeCode, exitCode = scored.exitCode, turns = scored.turns or 0,
+			combatCount = scored.combatCount or 0, miniGameCount = scored.miniGameCount or 0,
+			rivalEncounterCount = scored.rivalEncounterCount or 0, cooperationCount = scored.cooperationCount or 0,
+			signature = simulation ~= nil and (simulation.signature or "") or "",
+			paidPower = 0, allianceBuff = 0, cacheHit = false }
+		self:PutChampionsSimulationCache(cacheKey, result)
+		log("DE-CHAMPIONS REAL_SIM stage=" .. stageId .. " team=" .. squad.teamId
+			.. " dungeon=" .. context.dungeonId .. " score=" .. tostring(result.score)
+			.. " outcome=" .. tostring(result.outcomeCode) .. " rivals="
+			.. tostring(_ChampionsLeaguePolicyLogic:GetRuleInteger("RIVAL_COUNT")) .. " cache=MISS")
+		return result
+	end
+
+	@ExecSpace("ServerOnly")
+	method table RunSeries(table squad, string league, string stageId, integer roundIndex, integer minimumRuns, integer maximumRuns, table conditions, table entrants)
+		-- Expands one authoritative simulation into the requested deterministic score-only series.
+		local span = math.max(1, maximumRuns - minimumRuns + 1)
+		local runCount = minimumRuns + (_ChampionsLeaguePolicyLogic:StableHash(squad.teamId
+			.. ":"
+			.. stageId
+			.. ":"
+			.. tostring(roundIndex)) % span)
+		local runs = {}
+		local total = 0
+		local escapes = 0
+		-- One authoritative full dungeon run feeds the score-only series facade. This keeps
+		-- map/node/minigame/combat rules real without multiplying the heavy run on CAS retries.
+		local base = self:SimulateDungeon(squad, league, stageId, roundIndex, 1, conditions, entrants)
+		local seriesVarianceMinBp = _ChampionsLeaguePolicyLogic:GetRuleInteger("SERIES_VARIANCE_MIN_BP")
+		local seriesVarianceRange = _ChampionsLeaguePolicyLogic:GetRuleInteger("SERIES_VARIANCE_RANGE")
+		local scoreMinimum = _ChampionsLeaguePolicyLogic:GetRuleInteger("SCORE_MIN")
+		local basisPointsDenominator = _ChampionsLeaguePolicyLogic:GetRuleInteger("BASIS_POINTS_DENOMINATOR")
+		for runIndex = 1, runCount do
+			local varianceSeed = _ChampionsLeaguePolicyLogic:StableHash((base.signature
+				or "")
+				.. ":"
+				.. squad.teamId
+				.. ":"
+				.. stageId
+				.. ":"
+				.. tostring(roundIndex)
+				.. ":"
+				.. tostring(runIndex))
+			local varianceBp = seriesVarianceMinBp
+				+ (varianceSeed % seriesVarianceRange)
+			local run = { runIndex = runIndex,
+				score = math.max(scoreMinimum,
+					math.floor(base.score * varianceBp / basisPointsDenominator)),
+				escaped = base.escaped, outcomeCode = base.outcomeCode, simulationCode = base.simulationCode }
+			table.insert(runs, run)
+			total += run.score
+			if run.escaped then
+				escapes += 1
+			end
+		end
+		return { runCount = runCount, score = total, escapes = escapes, runs = runs,
+			fullSimulationCount = base.cacheHit == true and 0 or 1, cacheHit = base.cacheHit == true }
+	end
+
+end

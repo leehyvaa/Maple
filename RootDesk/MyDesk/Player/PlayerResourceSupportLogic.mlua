@@ -8,21 +8,12 @@ script PlayerResourceSupportLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method table SupportMigrateToCurrent(any owner)
-		-- Performs schema migration for the player resource aggregate payload.
-		local data = owner:GetData()
-		if data == nil or data.schemaVersion == nil then
-			return { ok = false, code = "RESOURCE_SCHEMA_MISSING" }
-		end
-		if data.schemaVersion > 3 then
-			return { ok = false, code = "RESOURCE_SCHEMA_FUTURE" }
-		end
-		if not _ResourceEconomyCatalogLogic:EnsureLoaded() then
-			return { ok = false, code = "RESOURCE_ECONOMY_CATALOG_INVALID" }
-		end
-		local energyMax = _ResourceEconomyCatalogLogic:GetNumber("ENERGY_MAX")
-		local rechargeIntervalMs = _ResourceEconomyCatalogLogic:GetNumber("ENERGY_RECHARGE_INTERVAL_MS")
-		local energyCost = _ResourceEconomyCatalogLogic:GetNumber("ENERGY_COST_PER_EXPEDITION")
+	method string SupportEncodePayload(table data)
+		return _HttpService:JSONEncode(data)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table SupportMigrateResourceSchemaVersions(table data, integer energyMax, integer rechargeIntervalMs)
 		local changed = false
 		if data.schemaVersion == 1 then
 			data.energy = { current = energyMax, max = energyMax,
@@ -33,12 +24,18 @@ script PlayerResourceSupportLogic extends Logic
 			changed = true
 		end
 		if data.schemaVersion == 2 then
-			data.wallet = owner:BuildInitialWallet()
+			data.wallet = _ResourceEconomyCatalogLogic:BuildInitialWallet()
 			data.schemaVersion = 3
 			data.dataVersion = (data.dataVersion or 1) + 1
 			changed = true
 		end
-		local defaults = owner:BuildInitialWallet()
+		return { changed = changed }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table SupportMigrateResourceEnergyWallet(table data, integer energyMax, integer rechargeIntervalMs, integer energyCost)
+		local changed = false
+		local defaults = _ResourceEconomyCatalogLogic:BuildInitialWallet()
 		if defaults == nil then
 			return { ok = false, code = "RESOURCE_WALLET_CATALOG_INVALID" }
 		end
@@ -75,6 +72,32 @@ script PlayerResourceSupportLogic extends Logic
 				data.rewardCharge = nil
 				changed = true
 			end
+		end
+		return { ok = true, changed = changed }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table SupportMigrateToCurrent(table data)
+		-- Performs schema migration for the player resource aggregate payload.
+		if data == nil or data.schemaVersion == nil then
+			return { ok = false, code = "RESOURCE_SCHEMA_MISSING" }
+		end
+		if data.schemaVersion > 3 then
+			return { ok = false, code = "RESOURCE_SCHEMA_FUTURE" }
+		end
+		if not _ResourceEconomyCatalogLogic:EnsureLoaded() then
+			return { ok = false, code = "RESOURCE_ECONOMY_CATALOG_INVALID" }
+		end
+		local energyMax = _ResourceEconomyCatalogLogic:GetNumber("ENERGY_MAX")
+		local rechargeIntervalMs = _ResourceEconomyCatalogLogic:GetNumber("ENERGY_RECHARGE_INTERVAL_MS")
+		local energyCost = _ResourceEconomyCatalogLogic:GetNumber("ENERGY_COST_PER_EXPEDITION")
+		local changed = self:SupportMigrateResourceSchemaVersions(data, energyMax, rechargeIntervalMs).changed
+		local walletMigration = self:SupportMigrateResourceEnergyWallet(data, energyMax, rechargeIntervalMs, energyCost)
+		if walletMigration.ok ~= true then
+			return { ok = false, code = walletMigration.code }
+		end
+		if walletMigration.changed then
+			changed = true
 		end
 		if data.financialOps == nil then
 			data.financialOps = { schemaVersion = 1 }
@@ -122,9 +145,447 @@ script PlayerResourceSupportLogic extends Logic
 		end
 		if changed then
 			data.dataVersion = (data.dataVersion or 1) + 1
-			owner.PayloadJson = _HttpService:JSONEncode(data)
+			return { ok = true, changed = true, payloadJson = self:SupportEncodePayload(data) }
 		end
-		return { ok = true, changed = changed }
+		return { ok = true, changed = false }
 	end
 
+	@ExecSpace("ServerOnly")
+	method boolean SupportIsNonNegativeInteger(any value)
+		-- Returns whether the current state satisfies the non negative integer condition.
+		return type(value) == "number" and value >= 0 and math.floor(value) == value
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean SupportValidateVersionedTable(any value)
+		local valueCopy = value
+		-- Validates versioned table before dependent work continues.
+		return type(value) == "table" and valueCopy.schemaVersion == 1
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean SupportValidateWallet(any wallet)
+		-- Validates wallet before dependent work continues.
+		return _ResourceEconomyCatalogLogic:ValidateWallet(wallet)
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean SupportValidatePayload(table data)
+		-- Validates payload before dependent work continues.
+		if type(data) ~= "table" or data.schemaVersion ~= 3
+			or not self:SupportIsNonNegativeInteger(data.dataVersion) or data.dataVersion < 1
+			or not self:SupportIsNonNegativeInteger(data.gold) or not self:SupportValidateWallet(data.wallet)
+			or not self:SupportValidateVersionedTable(data.appliedOps)
+			or not self:SupportValidateVersionedTable(data.financialOps)
+			or not self:SupportValidateVersionedTable(data.rewardClaims)
+			or not self:SupportValidateVersionedTable(data.pendingRewards)
+			or not self:SupportValidateVersionedTable(data.progressionPity) then
+			return false
+		end
+		
+		local energy = data.energy
+		if type(energy) ~= "table" or not self:SupportIsNonNegativeInteger(energy.current)
+			or not self:SupportIsNonNegativeInteger(energy.max) or energy.max < 1 or energy.current > energy.max
+			or not self:SupportIsNonNegativeInteger(energy.rechargeIntervalMs) or energy.rechargeIntervalMs < 1
+			or not self:SupportIsNonNegativeInteger(energy.nextRechargeAtUtcMs)
+			or energy.max ~= _ResourceEconomyCatalogLogic:GetNumber("ENERGY_MAX")
+			or energy.rechargeIntervalMs ~= _ResourceEconomyCatalogLogic:GetNumber("ENERGY_RECHARGE_INTERVAL_MS") then
+			return false
+		end
+		if not self:SupportIsNonNegativeInteger(data.progressionPity.midPromotionSealFailures)
+			or not self:SupportIsNonNegativeInteger(data.progressionPity.highAscensionCoreFailures) then
+			return false
+		end
+		
+		local convenience = data.convenience
+		if not self:SupportValidateVersionedTable(convenience) or type(convenience.monthlyPass) ~= "table"
+			or not self:SupportIsNonNegativeInteger(convenience.monthlyPass.expiresAtUtcMs)
+			or not self:SupportValidateVersionedTable(convenience.cosmetics)
+			or not self:SupportValidateVersionedTable(convenience.champions)
+			or not self:SupportValidateVersionedTable(convenience.champions.titles)
+			or not self:SupportValidateVersionedTable(convenience.champions.claims)
+			or not self:SupportValidateVersionedTable(convenience.seasonPass) then
+			return false
+		end
+		local season = convenience.seasonPass
+		return type(season.seasonId) == "string" and season.seasonId ~= ""
+			and self:SupportIsNonNegativeInteger(season.xp) and type(season.premiumUnlocked) == "boolean"
+			and self:SupportValidateVersionedTable(season.freeClaimed)
+			and self:SupportValidateVersionedTable(season.premiumClaimed)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table SupportBuildInitialWallet()
+		-- Builds initial wallet from validated input without changing authority.
+		return _ResourceEconomyCatalogLogic:BuildInitialWallet()
+	end
+
+	@ExecSpace("ServerOnly")
+	method table SupportRefreshEnergy(table data, integer nowUtcMs)
+		-- Performs refresh energy within the script's declared authority.
+		if data == nil or data.energy == nil then
+			return { ok = false, code = "LOAD_NOT_READY", changed = false }
+		end
+		local energy = data.energy
+		if energy.current >= energy.max then
+			if energy.nextRechargeAtUtcMs ~= 0 then
+				energy.nextRechargeAtUtcMs = 0
+				return { ok = true, code = "OK", changed = true, current = energy.current,
+					payloadJson = self:SupportEncodePayload(data) }
+			end
+			return { ok = true, code = "OK", changed = false, current = energy.current }
+		end
+		if energy.nextRechargeAtUtcMs == 0 then
+			energy.nextRechargeAtUtcMs = nowUtcMs + energy.rechargeIntervalMs
+			return { ok = true, code = "OK", changed = true, current = energy.current,
+				payloadJson = self:SupportEncodePayload(data) }
+		end
+		if nowUtcMs < energy.nextRechargeAtUtcMs then
+			return { ok = true, code = "OK", changed = false, current = energy.current }
+		end
+		local cycles = math.floor((nowUtcMs - energy.nextRechargeAtUtcMs) / energy.rechargeIntervalMs) + 1
+		energy.current = math.min(energy.max, energy.current + cycles)
+		energy.nextRechargeAtUtcMs = energy.current >= energy.max
+			and 0
+			or energy.nextRechargeAtUtcMs + cycles * energy.rechargeIntervalMs
+		data.dataVersion += 1
+		return { ok = true, code = "OK", changed = true, current = energy.current,
+			payloadJson = self:SupportEncodePayload(data) }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table SupportConsumeEnergy(table data, string operationId, integer nowUtcMs)
+		-- Spends ENERGY_COST_PER_EXPEDITION for one standard manual or auto expedition start.
+		local refresh = self:SupportRefreshEnergy(data, nowUtcMs)
+		if not refresh.ok then
+			return refresh
+		end
+		local cost = _ResourceEconomyCatalogLogic:GetNumber("ENERGY_COST_PER_EXPEDITION")
+		if cost < 1 then
+			return { ok = false, code = "ENERGY_COST_INVALID", mutated = false }
+		end
+		if data.appliedOps[operationId] == true then
+			return { ok = true, code = "OK", mutated = false, current = data.energy.current, cost = cost }
+		end
+		if data.energy.current < cost then
+			return { ok = false, code = "ENERGY_EMPTY", mutated = false, current = data.energy.current, cost = cost }
+		end
+		data.energy.current -= cost
+		if data.energy.nextRechargeAtUtcMs == 0 then
+			data.energy.nextRechargeAtUtcMs = nowUtcMs + data.energy.rechargeIntervalMs
+		end
+		data.energySpendAmounts = data.energySpendAmounts or { schemaVersion = 1 }
+		data.energySpendAmounts[operationId] = cost
+		data.appliedOps[operationId] = true
+		data.dataVersion += 1
+		log("DE-ECON ENERGY_SPEND cost=" .. tostring(cost) .. " current=" .. tostring(data.energy.current)
+			.. " op=" .. tostring(operationId))
+		return { ok = true, code = "OK", mutated = true, current = data.energy.current, cost = cost,
+			payloadJson = self:SupportEncodePayload(data) }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table SupportRefundConsumedEnergy(table data, string consumeOperationId, string refundOperationId, integer nowUtcMs)
+		-- Refunds only a proven energy spend and binds the refund to that consume.
+		local refresh = self:SupportRefreshEnergy(data, nowUtcMs)
+		if not refresh.ok then
+			return refresh
+		end
+		if data == nil or data.energy == nil then
+			return { ok = false, code = "LOAD_NOT_READY", mutated = false }
+		end
+		data.appliedOps = data.appliedOps or { schemaVersion = 1 }
+		data.energyRefunds = data.energyRefunds or { schemaVersion = 1 }
+		data.energySpendAmounts = data.energySpendAmounts or { schemaVersion = 1 }
+		local cost = data.energySpendAmounts[consumeOperationId]
+			or _ResourceEconomyCatalogLogic:GetNumber("ENERGY_COST_PER_EXPEDITION")
+		if refundOperationId == nil or refundOperationId == "" then
+			return { ok = false, code = "REFUND_OPERATION_INVALID", mutated = false,
+				current = data.energy.current }
+		end
+		if consumeOperationId == nil or consumeOperationId == "" or data.appliedOps[consumeOperationId] ~= true then
+			return { ok = false, code = "ORIGINAL_ENERGY_NOT_FOUND", mutated = false,
+				current = data.energy.current }
+		end
+		if data.energyRefunds[consumeOperationId] ~= nil or data.appliedOps[refundOperationId] == true then
+			return { ok = true, code = "OK", mutated = false, duplicate = true,
+				current = data.energy.current }
+		end
+		data.energy.current = math.min(data.energy.max, data.energy.current + cost)
+		if data.energy.current >= data.energy.max then
+			data.energy.nextRechargeAtUtcMs = 0
+		end
+		data.energyRefunds[consumeOperationId] = refundOperationId
+		data.appliedOps[refundOperationId] = true
+		data.dataVersion += 1
+		log("DE-ECON ENERGY_REFUND consume=" .. tostring(consumeOperationId)
+			.. " refund=" .. tostring(refundOperationId) .. " cost=" .. tostring(cost)
+			.. " current=" .. tostring(data.energy.current))
+		return { ok = true, code = "OK", mutated = true, current = data.energy.current, cost = cost,
+			payloadJson = self:SupportEncodePayload(data) }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table SupportRefreshRewardCharge(table data, integer nowUtcMs)
+		-- Performs refresh reward charge within the script's declared authority.
+		return self:SupportRefreshEnergy(data, nowUtcMs)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table SupportConsumeRewardCharge(table data, string operationId, integer nowUtcMs)
+		-- Performs consume reward charge within the script's declared authority.
+		return self:SupportConsumeEnergy(data, operationId, nowUtcMs)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table SupportRefundConsumedRewardCharge(table data, string consumeOperationId, string refundOperationId, integer nowUtcMs)
+		-- Performs refund consumed reward charge within the script's declared authority.
+		return self:SupportRefundConsumedEnergy(data, consumeOperationId, refundOperationId, nowUtcMs)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table SupportRefundRewardCharge(table data, string operationId, integer nowUtcMs)
+		-- Restores one expedition energy cost when a dispatch is cancelled as if it never started.
+		local refresh = self:SupportRefreshEnergy(data, nowUtcMs)
+		if not refresh.ok then
+			return refresh
+		end
+		local cost = _ResourceEconomyCatalogLogic:GetNumber("ENERGY_COST_PER_EXPEDITION")
+		if data.appliedOps[operationId] == true then
+			return { ok = true, code = "OK", mutated = false, current = data.energy.current }
+		end
+		data.energy.current = math.min(data.energy.max, data.energy.current + cost)
+		if data.energy.current >= data.energy.max then
+			data.energy.nextRechargeAtUtcMs = 0
+		end
+		data.appliedOps[operationId] = true
+		data.dataVersion += 1
+		return { ok = true, code = "OK", mutated = true, current = data.energy.current, cost = cost,
+			payloadJson = self:SupportEncodePayload(data) }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table SupportSpendWalletOnce(table data, string operationId, table costs)
+		-- Performs spend wallet once within the script's declared authority.
+		if data == nil or data.wallet == nil then
+			return { ok = false, code = "LOAD_NOT_READY", mutated = false }
+		end
+		if data.appliedOps[operationId] == true then
+			return { ok = true, code = "OK", mutated = false, wallet = data.wallet }
+		end
+		for key, amount in pairs(costs or {}) do
+			if key ~= "schemaVersion" then
+				if amount < 0 then
+					return { ok = false, code = "AMOUNT_INVALID", mutated = false }
+				end
+				if (data.wallet[key] or 0) < amount then
+					return { ok = false, code = "RESOURCE_LOW_" .. key, mutated = false, wallet = data.wallet }
+				end
+			end
+		end
+		for key, amount in pairs(costs or {}) do
+			if key ~= "schemaVersion" then
+				data.wallet[key] = (data.wallet[key] or 0) - amount
+			end
+		end
+		data.appliedOps[operationId] = true
+		data.dataVersion += 1
+		return { ok = true, code = "OK", mutated = true, wallet = data.wallet,
+			payloadJson = self:SupportEncodePayload(data) }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table SupportAddWalletOnce(table data, string operationId, table amounts)
+		-- Performs add wallet once within the script's declared authority.
+		if data == nil or data.wallet == nil then
+			return { ok = false, code = "LOAD_NOT_READY", mutated = false }
+		end
+		if data.appliedOps[operationId] == true then
+			return { ok = true, code = "OK", mutated = false, wallet = data.wallet }
+		end
+		for key, amount in pairs(amounts or {}) do
+			if key ~= "schemaVersion" then
+				if amount < 0 then
+					return { ok = false, code = "AMOUNT_INVALID", mutated = false }
+				end
+				data.wallet[key] = (data.wallet[key] or 0) + amount
+			end
+		end
+		data.appliedOps[operationId] = true
+		data.dataVersion += 1
+		return { ok = true, code = "OK", mutated = true, wallet = data.wallet,
+			payloadJson = self:SupportEncodePayload(data) }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table SupportBeginWalletDebit(table data, string operationId, string fingerprint, table costs)
+		-- Starts one durable financial operation. A reused id must carry the exact same server-built fingerprint.
+		if data == nil or data.wallet == nil then
+			return { ok = false, code = "LOAD_NOT_READY", mutated = false }
+		end
+		if operationId == nil or operationId == "" or fingerprint == nil or fingerprint == "" then
+			return { ok = false, code = "OPERATION_INVALID", mutated = false }
+		end
+		data.financialOps = data.financialOps or { schemaVersion = 1 }
+		local existing = data.financialOps[operationId]
+		if existing ~= nil then
+			if type(existing) ~= "table" or existing.fingerprint ~= fingerprint then
+				return { ok = false, code = "OPERATION_FINGERPRINT_CONFLICT", mutated = false }
+			end
+			return { ok = true, code = "OK", mutated = false, duplicate = true,
+				status = existing.status or "DEBITED", wallet = data.wallet }
+		end
+		for key, amount in pairs(costs or {}) do
+			if key ~= "schemaVersion" then
+				if amount < 0 then
+					return { ok = false, code = "AMOUNT_INVALID", mutated = false }
+				end
+				if (data.wallet[key] or 0) < amount then
+					return { ok = false, code = "RESOURCE_LOW_" .. key, mutated = false, wallet = data.wallet }
+				end
+			end
+		end
+		for key, amount in pairs(costs or {}) do
+			if key ~= "schemaVersion" then
+				data.wallet[key] = (data.wallet[key] or 0) - amount
+			end
+		end
+		data.financialOps[operationId] = { fingerprint = fingerprint, status = "DEBITED" }
+		data.dataVersion = (data.dataVersion or 0) + 1
+		return { ok = true, code = "OK", mutated = true, duplicate = false, status = "DEBITED", wallet = data.wallet,
+			payloadJson = self:SupportEncodePayload(data) }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table SupportCommitWalletDebit(table data, string operationId, string fingerprint)
+		-- Finalizes a debit only after the shared alliance aggregate accepted the matching operation.
+		if data == nil or data.financialOps == nil then
+			return { ok = false, code = "OPERATION_NOT_FOUND", mutated = false }
+		end
+		local existing = data.financialOps[operationId]
+		if existing == nil then
+			return { ok = false, code = "OPERATION_NOT_FOUND", mutated = false }
+		end
+		if type(existing) ~= "table" or existing.fingerprint ~= fingerprint then
+			return { ok = false, code = "OPERATION_FINGERPRINT_CONFLICT", mutated = false }
+		end
+		if existing.status == "COMMITTED" then
+			return { ok = true, code = "OK", mutated = false, duplicate = true, status = "COMMITTED" }
+		end
+		if existing.status ~= "DEBITED" then
+			return { ok = false, code = "OPERATION_STATE_INVALID", mutated = false, status = existing.status }
+		end
+		existing.status = "COMMITTED"
+		data.dataVersion = (data.dataVersion or 0) + 1
+		return { ok = true, code = "OK", mutated = true, duplicate = false, status = "COMMITTED",
+			payloadJson = self:SupportEncodePayload(data) }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table SupportCompensateWalletDebit(table data, string operationId, string fingerprint, table amounts)
+		-- Refunds a persisted debit exactly once when the shared mutation is permanently rejected.
+		if data == nil or data.wallet == nil or data.financialOps == nil then
+			return { ok = false, code = "OPERATION_NOT_FOUND", mutated = false }
+		end
+		local existing = data.financialOps[operationId]
+		if existing == nil then
+			return { ok = false, code = "OPERATION_NOT_FOUND", mutated = false }
+		end
+		if type(existing) ~= "table" or existing.fingerprint ~= fingerprint then
+			return { ok = false, code = "OPERATION_FINGERPRINT_CONFLICT", mutated = false }
+		end
+		if existing.status == "COMPENSATED" then
+			return { ok = true, code = "OK", mutated = false, duplicate = true, status = "COMPENSATED", wallet = data.wallet }
+		end
+		if existing.status ~= "DEBITED" then
+			return { ok = false, code = "OPERATION_STATE_INVALID", mutated = false, status = existing.status }
+		end
+		for key, amount in pairs(amounts or {}) do
+			if key ~= "schemaVersion" then
+				if amount < 0 then
+					return { ok = false, code = "AMOUNT_INVALID", mutated = false }
+				end
+				data.wallet[key] = (data.wallet[key] or 0) + amount
+			end
+		end
+		existing.status = "COMPENSATED"
+		data.dataVersion = (data.dataVersion or 0) + 1
+		return { ok = true, code = "OK", mutated = true, duplicate = false, status = "COMPENSATED", wallet = data.wallet,
+			payloadJson = self:SupportEncodePayload(data) }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table SupportGrantWalletOperation(table data, string operationId, string fingerprint, table amounts)
+		-- Grants one server-catalogued reward and records its fingerprint in the same Resources payload.
+		if data == nil or data.wallet == nil then
+			return { ok = false, code = "LOAD_NOT_READY", mutated = false }
+		end
+		if operationId == nil or operationId == "" or fingerprint == nil or fingerprint == "" then
+			return { ok = false, code = "OPERATION_INVALID", mutated = false }
+		end
+		data.financialOps = data.financialOps or { schemaVersion = 1 }
+		local existing = data.financialOps[operationId]
+		if existing ~= nil then
+			if type(existing) ~= "table" or existing.fingerprint ~= fingerprint then
+				return { ok = false, code = "OPERATION_FINGERPRINT_CONFLICT", mutated = false }
+			end
+			if existing.status ~= "GRANTED" then
+				return { ok = false, code = "OPERATION_STATE_INVALID", mutated = false, status = existing.status }
+			end
+			return { ok = true, code = "OK", mutated = false, duplicate = true, status = "GRANTED", wallet = data.wallet }
+		end
+		for key, amount in pairs(amounts or {}) do
+			if key ~= "schemaVersion" then
+				if amount < 0 then
+					return { ok = false, code = "AMOUNT_INVALID", mutated = false }
+				end
+				data.wallet[key] = (data.wallet[key] or 0) + amount
+			end
+		end
+		data.financialOps[operationId] = { fingerprint = fingerprint, status = "GRANTED" }
+		data.dataVersion = (data.dataVersion or 0) + 1
+		return { ok = true, code = "OK", mutated = true, duplicate = false, status = "GRANTED", wallet = data.wallet,
+			payloadJson = self:SupportEncodePayload(data) }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table SupportAddGoldOnce(table data, string operationId, integer amount)
+		-- Performs add gold once within the script's declared authority.
+		if data == nil then
+			return { ok = false, code = "LOAD_NOT_READY", mutated = false }
+		end
+		if amount < 0 then
+			return { ok = false, code = "AMOUNT_INVALID", mutated = false }
+		end
+		if data.appliedOps[operationId] == true then
+			return { ok = true, code = "OK", mutated = false, gold = data.gold }
+		end
+		data.gold += amount
+		data.appliedOps[operationId] = true
+		data.dataVersion += 1
+		return { ok = true, code = "OK", mutated = true, gold = data.gold,
+			payloadJson = self:SupportEncodePayload(data) }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table SupportSpendGoldOnce(table data, string operationId, integer amount)
+		-- Performs spend gold once within the script's declared authority.
+		if data == nil then
+			return { ok = false, code = "LOAD_NOT_READY", mutated = false }
+		end
+		if amount < 0 then
+			return { ok = false, code = "AMOUNT_INVALID", mutated = false }
+		end
+		if data.appliedOps[operationId] == true then
+			return { ok = true, code = "OK", mutated = false, gold = data.gold }
+		end
+		if data.gold < amount then
+			return { ok = false, code = "GOLD_LOW", mutated = false, gold = data.gold }
+		end
+		data.gold -= amount
+		data.appliedOps[operationId] = true
+		data.dataVersion += 1
+		return { ok = true, code = "OK", mutated = true, gold = data.gold,
+			payloadJson = self:SupportEncodePayload(data) }
+	end
 end

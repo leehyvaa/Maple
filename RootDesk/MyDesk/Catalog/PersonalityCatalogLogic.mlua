@@ -8,6 +8,18 @@ script PersonalityCatalogLogic extends Logic
 	property integer TotalWeight = 0
 
 	property boolean IsReady = false
+	@ExecSpace("ServerOnly")
+	method table ValidationFail(string code, string dataSet, integer row, string column)
+		return _ValidationResultLogic:Fail(code, dataSet, row, column)
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean FailCatalog(string code, string dataSet, integer row, string column)
+		self:ValidationFail(code, dataSet, row, column)
+		return false
+	end
+
+
 
 	property string LastErrorCode = ""
 
@@ -26,6 +38,7 @@ script PersonalityCatalogLogic extends Logic
 	method boolean FailLoad(string code)
 		-- Records one stable validation code without exposing a partially built catalog.
 		self.LastErrorCode = code or "PERSONALITY_CATALOG_INVALID"
+		self:ValidationFail(code, "", 0, "")
 		return false
 	end
 
@@ -90,8 +103,9 @@ script PersonalityCatalogLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method any DecodeModifiers(any data, integer row)
+		local dataHandle = data
 		-- Converts malformed JSON into a deterministic readiness failure instead of an uncaught loader error.
-		local raw = data:GetCell(row, "modifiersJson") or ""
+		local raw = dataHandle:GetCell(row, "modifiersJson") or ""
 		local ok, modifiers = pcall(function() return _HttpService:JSONDecode(raw) end)
 		if not ok or type(modifiers) ~= "table" then
 			return nil
@@ -106,7 +120,7 @@ script PersonalityCatalogLogic extends Logic
 			local spec = type(key) == "string" and specs[key] or nil
 			if spec == nil or not self:IsInteger(value)
 				or value < spec.minimum or value > spec.maximum then
-				return false
+				return self:FailCatalog("DE-DATA PERSONALITY_CATALOG_INVALID", "", 0, "")
 			end
 		end
 		return true

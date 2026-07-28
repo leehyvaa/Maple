@@ -66,7 +66,7 @@ script PlayerClientSnapshotProjectorLogic extends Logic
 		local pendingJobData = pendingComponent:GetData()
 		local lifecycle = pendingJobData ~= nil and pendingJobData.lifecycle or nil
 		local scoutLevel = lifecycle ~= nil and lifecycle.facilities ~= nil and (lifecycle.facilities.scout or 1) or 1
-		local facilityRules = _FacilityLogic:BuildClientScoutRuleSnapshot(
+		local facilityRules = _FacilityScoutPolicyLogic:BuildClientScoutRuleSnapshot(
 			scoutLevel, lifecycle ~= nil and (lifecycle.scoutPreference or "BALANCED") or "BALANCED")
 		if characterData == nil or squadData == nil or runData == nil or resourceData == nil
 			or inventoryData == nil or pendingJobData == nil or facilityRules == nil then
@@ -76,6 +76,40 @@ script PlayerClientSnapshotProjectorLogic extends Logic
 		local combatDetails = { schemaVersion = 1 }
 		local projectedInventory = self:ProjectInventory(inventoryData)
 		local reductionCapBp = _CombatDefinitionRepositoryLogic:GetCombatInteger("DAMAGE_REDUCTION_CAP_BP")
+		local projectedCharacters = self:SupportProjectCharacterRoster(characterComponent, inventoryComponent,
+			characterData, inventoryData, combatDetails, reductionCapBp)
+		local result = { characters = projectedCharacters,
+			characterDataVersion = characterData.dataVersion,
+			squads = squadData.squads, activeSquadId = squadData.activeSquadId,
+			specialFormations = squadData.specialFormations,
+			squadDataVersion = squadData.dataVersion, activeRun = runData,
+			gold = resourceData.gold, wallet = resourceData.wallet,
+			energy = resourceData.energy,
+			inventory = projectedInventory, combatDetails = combatDetails,
+			facilityRules = facilityRules,
+			pendingJobs = self:ProjectPendingJobs(pendingJobData.jobs or {}),
+			lifecycle = self:CopyValue(pendingJobData.lifecycle or {}),
+		}
+		if result.lifecycle ~= nil then
+			result.lifecycle.appliedOps = nil
+		end
+		if includeStaticContent then
+			local staticReady = self:SupportAttachStaticClientContent(result)
+			if not staticReady then
+				return ""
+			end
+		end
+		local jsonSafeResult = pendingComponent:CopyJsonSafe(result)
+		if jsonSafeResult == nil then
+			log_error("DE-PROJECTION JSON_SAFE_RESULT_EMPTY")
+			return ""
+		end
+		return _HttpService:JSONEncode(jsonSafeResult)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table SupportProjectCharacterRoster(any characterComponent, any inventoryComponent, table characterData,
+		table inventoryData, table combatDetails, integer reductionCapBp)
 		local projectedCharacters = {}
 		for _, character in ipairs(characterData.characters or {}) do
 			local projected = {}
@@ -106,38 +140,21 @@ script PlayerClientSnapshotProjectorLogic extends Logic
 				}
 			end
 		end
-		local result = { characters = projectedCharacters,
-			characterDataVersion = characterData.dataVersion,
-			squads = squadData.squads, activeSquadId = squadData.activeSquadId,
-			specialFormations = squadData.specialFormations,
-			squadDataVersion = squadData.dataVersion, activeRun = runData,
-			gold = resourceData.gold, wallet = resourceData.wallet,
-			energy = resourceData.energy,
-			inventory = projectedInventory, combatDetails = combatDetails,
-			facilityRules = facilityRules,
-			pendingJobs = self:ProjectPendingJobs(pendingJobData.jobs or {}),
-			lifecycle = self:CopyValue(pendingJobData.lifecycle or {}),
-		}
-		if result.lifecycle ~= nil then
-			result.lifecycle.appliedOps = nil
+		return projectedCharacters
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean SupportAttachStaticClientContent(table result)
+		result.dungeons = _DungeonCatalogLogic:GetDungeons()
+		result.skillRules = _SkillProjectionDomainLogic:BuildClientRuleSnapshot()
+		result.growthPolicyRules = _GrowthPolicyRulesLogic:BuildRuleSnapshot()
+		result.squadRules = _SquadRuleCatalogLogic:BuildClientRuleSnapshot()
+		if result.dungeons == nil or result.skillRules == nil
+			or result.growthPolicyRules == nil or result.squadRules == nil then
+			log_error("DE-PROJECTION STATIC_CONTENT_NOT_READY")
+			return false
 		end
-		if includeStaticContent then
-			result.dungeons = _DungeonCatalogLogic:GetDungeons()
-			result.skillRules = _SkillCatalogLogic:BuildClientRuleSnapshot()
-			result.growthPolicyRules = _GrowthPolicyRulesLogic:BuildRuleSnapshot()
-			result.squadRules = _SquadRuleCatalogLogic:BuildClientRuleSnapshot()
-			if result.dungeons == nil or result.skillRules == nil
-				or result.growthPolicyRules == nil or result.squadRules == nil then
-				log_error("DE-PROJECTION STATIC_CONTENT_NOT_READY")
-				return ""
-			end
-		end
-		local jsonSafeResult = pendingComponent:CopyJsonSafe(result)
-		if jsonSafeResult == nil then
-			log_error("DE-PROJECTION JSON_SAFE_RESULT_EMPTY")
-			return ""
-		end
-		return _HttpService:JSONEncode(jsonSafeResult)
+		return true
 	end
 
 	@ExecSpace("ServerOnly")

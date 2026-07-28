@@ -1,0 +1,447 @@
+@Logic
+script FacilityJobApplicationLogic extends Logic
+
+	@ExecSpace("ServerOnly")
+	method void OnBeginPlay()
+		-- Confirms that the job application-service boundary is registered on the server.
+		log("DE-ARCH JOB_APPLICATION_READY pattern=ApplicationService")
+	end
+
+	@ExecSpace("ServerOnly")
+	method table Result(table domainResult, string payloadJson, integer version)
+		-- Converts a job-domain result into the stable RPC application envelope.
+		return {
+			ok = domainResult.ok,
+			code = domainResult.code,
+			payloadJson = payloadJson or "",
+			version = version or 0
+		}
+	end
+
+	@ExecSpace("ServerOnly")
+	method table SnapshotResult(Entity owner, table domainResult)
+		-- Builds the player snapshot only after the use case has completed.
+		local manager = owner:GetComponent("script.PlayerDBManagerComponent")
+		local payloadJson = domainResult.ok and manager ~= nil and manager:BuildClientSnapshotJson() or ""
+		return self:Result(domainResult, payloadJson, 0)
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean FinalizeUnitOfWork(table unitOfWork, table resultIn, string reason, boolean saveAll, string failureDomain)
+		local result = resultIn
+		-- Persists changed participants once, or rolls all participants back when the domain operation fails.
+		local payloadChanged = #_PersistenceUnitOfWorkLogic:ChangedEntries(unitOfWork) > 0
+		if payloadChanged and (result.ok or result.mutated) then
+			local committed = _PersistenceUnitOfWorkLogic:Commit(unitOfWork, reason, saveAll, false)
+			result.saveOk = committed.ok
+			if not committed.ok then
+				result.ok = false
+				result.code = "SAVE_FAILED"
+				result.mutated = false
+				result.saveOk = false
+				log_error("DE-PERSIST MUTATION_ACK_FAILED domain=" .. failureDomain)
+			end
+		elseif payloadChanged then
+			_PersistenceUnitOfWorkLogic:Rollback(unitOfWork)
+		end
+		return payloadChanged
+	end
+
+	@ExecSpace("ServerOnly")
+	method table StartAutoExploration(Entity owner, string squadId, string dungeonId, string directive, string clientActionId)
+		-- Starts a standard-reward auto exploration through the shared application transaction.
+		return self:StartAutoExplorationMode(owner, squadId, dungeonId, directive, clientActionId, "STANDARD")
+	end
+
+	@ExecSpace("ServerOnly")
+	method table StartAutoExplorationMode(Entity owner, string squadId, string dungeonId, string directive, string clientActionId, string rewardMode)
+		-- Executes auto exploration: spend energy, freeze snapshot as claimable, then simulate immediately.
+		local core = owner:GetComponent("script.PlayerCoreDataComponent")
+		if core == nil or core:GetOrCreatePublicOwnerId() == "" then
+			return self:Result({ ok = false, code = "SAVE_FAILED", mutated = false }, "", 0)
+		end
+		local pending = owner:GetComponent("script.PendingJobComponent")
+		local resources = owner:GetComponent("script.PlayerResourceComponent")
+		local squads = owner:GetComponent("script.SquadDataComponent")
+		local characters = owner:GetComponent("script.CharacterDataComponent")
+		local inventory = owner:GetComponent("script.PlayerInventoryComponent")
+		if pending == nil or resources == nil or squads == nil or characters == nil or inventory == nil then
+			return self:Result({ ok = false, code = "DOMAIN_MISSING", mutated = false }, "", 0)
+		end
+		local nowUtcMs = DateTime.UtcNow.Elapsed
+		local preflight = pending:PreflightAutoExploration(squadId, dungeonId, directive,
+			clientActionId, squads, characters, inventory, resources)
+		if not preflight.ok then
+			return self:Result({ ok = false, code = preflight.code, mutated = false }, "", 0)
+		end
+		local rivalQuery = { ok = true, code = "SKIPPED_DUPLICATE", snapshots = {} }
+		if preflight.duplicate ~= true then
+			rivalQuery = _SharedEndgameStorageLogic:QuerySnapshots(nowUtcMs, "",
+				_SharedStoragePolicyCatalogLogic:GetInteger("SNAPSHOT_QUERY_LIMIT_MAX"),
+				preflight.selectedPower or 0)
+		end
+		local rivalCandidates = rivalQuery.ok and (rivalQuery.snapshots or {}) or {}
+		local unitOfWork = _PersistenceUnitOfWorkLogic:Begin(owner, {
+			{ target = pending, domainKey = _PersistenceDomainRegistryLogic.PendingJobsKey },
+			{ target = resources, domainKey = _PersistenceDomainRegistryLogic.ResourcesKey }
+		})
+		if not unitOfWork.ok then
+			return self:Result({ ok = false, code = unitOfWork.code, mutated = false }, "", 0)
+		end
+		local result = pending:StartAutoExploration(squadId, dungeonId, directive, clientActionId,
+			squads, characters, inventory, resources, rewardMode, rivalCandidates)
+		local publicSnapshot = result.publicSnapshot
+		result.publicSnapshot = nil
+		self:FinalizeUnitOfWork(unitOfWork, result, "AUTO_DISPATCH", true, "PendingJobs")
+		if result.saveOk == false then
+			result.job = nil
+		end
+		if result.ok and result.saveOk and publicSnapshot ~= nil then
+			local publish = _SharedEndgameStorageLogic:PublishSnapshot(publicSnapshot)
+			log("DE-APP AUTO_SNAPSHOT_PUBLISH query=" .. tostring(rivalQuery.code) .. " publish=" .. tostring(publish.code))
+		end
+		if not result.ok or result.saveOk == false or result.job == nil then
+			local clientJob = result.job ~= nil and pending:ProjectAutoJobForClient(result.job, false) or nil
+			local payload = clientJob ~= nil and pending:CopyJsonSafe({ job = clientJob }) or nil
+			local payloadJson = payload ~= nil and _HttpService:JSONEncode(payload) or ""
+			log("DE-APP JOB_START squad="
+				.. squadId
+				.. " dungeon="
+				.. dungeonId
+				.. " directive="
+				.. directive
+				.. " code="
+				.. result.code)
+			return self:Result(result, payloadJson, result.job ~= nil and result.job.version or 0)
+		end
+		-- The bridge coordinates the second application use case after this transaction commits.
+		local envelope = self:Result(result, "", result.job.version or 0)
+		envelope.claimRequest = {
+			squadId = squadId,
+			jobId = result.job.jobId,
+			claimActionId = "auto-claim-immediate:" .. clientActionId,
+			rewardMode = rewardMode,
+			energyOperationId = result.job.entryEnergyOperationId or ("auto-energy:" .. clientActionId),
+			clientActionId = clientActionId,
+			dungeonId = dungeonId,
+			directive = directive
+		}
+		return envelope
+	end
+
+	@ExecSpace("ServerOnly")
+	method void CompensateAutoStartFailure(Entity owner, table claimRequest)
+		-- Refunds standard-mode energy if the separately coordinated settlement use case cannot start.
+		if claimRequest == nil or claimRequest.rewardMode == "PRACTICE"
+			or (claimRequest.energyOperationId or "") == "" then
+			return
+		end
+		local resources = owner:GetComponent("script.PlayerResourceComponent")
+		if resources == nil then
+			return
+		end
+		local refundWork = _PersistenceUnitOfWorkLogic:Begin(owner, {
+			{ target = resources, domainKey = _PersistenceDomainRegistryLogic.ResourcesKey }
+		})
+		if refundWork.ok then
+			local refund = resources:RefundConsumedEnergy(claimRequest.energyOperationId,
+				"auto-energy-claim-fail:" .. tostring(claimRequest.clientActionId), DateTime.UtcNow.Elapsed)
+			self:FinalizeUnitOfWork(refundWork, refund, "AUTO_ENERGY_REFUND", true, "Resources")
+		end
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GetAutoExploration(Entity owner, string squadId)
+		-- Materializes lazy auto-exploration completion and persists the transition once.
+		local nowUtcMs = DateTime.UtcNow.Elapsed
+		local pending = owner:GetComponent("script.PendingJobComponent")
+		local unitOfWork = _PersistenceUnitOfWorkLogic:Begin(owner, {
+			{ target = pending, domainKey = _PersistenceDomainRegistryLogic.PendingJobsKey }
+		})
+		if not unitOfWork.ok then
+			return self:Result({ ok = false, code = unitOfWork.code, mutated = false }, "", 0)
+		end
+		local result = pending:GetAutoExploration(squadId, nowUtcMs)
+		self:FinalizeUnitOfWork(unitOfWork, result, "AUTO_LAZY_READY", false, "PendingJobs")
+		if result.saveOk == false then
+			result.job = nil
+		end
+		local clientJob = result.job ~= nil and pending:ProjectAutoJobForClient(result.job, false) or nil
+		local payload = clientJob ~= nil and pending:CopyJsonSafe({ job = clientJob, serverNowUtcMs = nowUtcMs }) or nil
+		local payloadJson = payload ~= nil and _HttpService:JSONEncode(payload) or ""
+		return self:Result(result, payloadJson, result.job ~= nil and result.job.version or 0)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table CancelAutoExploration(Entity owner, string squadId, string jobId, string clientActionId)
+		-- Deletes one unsettled auto-exploration job and persists the released character availability immediately.
+		local pending = owner:GetComponent("script.PendingJobComponent")
+		local resources = owner:GetComponent("script.PlayerResourceComponent")
+		local unitOfWork = _PersistenceUnitOfWorkLogic:Begin(owner, {
+			{ target = pending, domainKey = _PersistenceDomainRegistryLogic.PendingJobsKey },
+			{ target = resources, domainKey = _PersistenceDomainRegistryLogic.ResourcesKey }
+		})
+		if not unitOfWork.ok then
+			return self:Result({ ok = false, code = unitOfWork.code, mutated = false }, "", 0)
+		end
+		local result = pending:CancelAutoExploration(
+			squadId, jobId, clientActionId)
+		if result.ok and result.mutated then
+			if result.ok and result.cancelledAcceleratorConsumed == true then
+				result.acceleratorRefund = resources:AddWalletOnce(
+					"auto-accelerator-refund:" .. clientActionId, { exploration_accelerator = 1 })
+				if not result.acceleratorRefund.ok then
+					result.ok = false
+					result.code = result.acceleratorRefund.code
+					result.mutated = false
+				end
+			end
+			if result.ok and (result.entryEnergyOperationId or "") ~= "" then
+				result.energyRefund = resources:RefundConsumedEnergy(result.entryEnergyOperationId,
+					"auto-energy-cancel:" .. clientActionId, DateTime.UtcNow.Elapsed)
+				if not result.energyRefund.ok and result.energyRefund.code ~= "ORIGINAL_ENERGY_NOT_FOUND" then
+					result.ok = false
+					result.code = result.energyRefund.code
+					result.mutated = false
+				end
+			end
+		end
+		self:FinalizeUnitOfWork(unitOfWork, result, "AUTO_CANCEL", true, "PendingJobs")
+		if result.saveOk == false then
+			result.job = nil
+		end
+		local payloadJson = _HttpService:JSONEncode({
+			job = pending:ProjectAutoJobForClient(result.job, false), saveOk = result.saveOk == true })
+		log("DE-APP JOB_CANCEL squad=" .. squadId .. " job=" .. jobId .. " code=" .. result.code
+			.. " saveOk=" .. tostring(result.saveOk == true))
+		return self:Result(result, payloadJson, 0)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table AcknowledgeAutoExploration(Entity owner, string squadId, string jobId, string clientActionId)
+		-- Commits removal of a viewed terminal auto-job without touching its archived result.
+		local pending = owner:GetComponent("script.PendingJobComponent")
+		if pending == nil then
+			return self:Result({ ok = false, code = "DOMAIN_MISSING", mutated = false }, "", 0)
+		end
+		local unitOfWork = _PersistenceUnitOfWorkLogic:Begin(owner, {
+			{ target = pending, domainKey = _PersistenceDomainRegistryLogic.PendingJobsKey }
+		})
+		if not unitOfWork.ok then
+			return self:Result({ ok = false, code = unitOfWork.code, mutated = false }, "", 0)
+		end
+		local result = pending:AcknowledgeAutoExploration(squadId, jobId, clientActionId)
+		self:FinalizeUnitOfWork(unitOfWork, result, "AUTO_SETTLEMENT_ACK", false, "PendingJobs")
+		local payloadJson = _HttpService:JSONEncode({ job = result.job, saveOk = result.saveOk == true })
+		return self:Result(result, payloadJson, 0)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GetLifecycle(Entity owner)
+		-- Refreshes lifecycle state behind the application boundary.
+		local pending = owner:GetComponent("script.PendingJobComponent")
+		local unitOfWork = _PersistenceUnitOfWorkLogic:Begin(owner, {
+			{ target = pending, domainKey = _PersistenceDomainRegistryLogic.PendingJobsKey }
+		})
+		if not unitOfWork.ok then
+			return self:SnapshotResult(owner, { ok = false, code = unitOfWork.code, mutated = false })
+		end
+		local result = pending:GetLifecycle(DateTime.UtcNow.Elapsed)
+		self:FinalizeUnitOfWork(unitOfWork, result, "LIFECYCLE_LAZY_READY", false, "PendingJobs")
+		return self:SnapshotResult(owner, result)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table StartLifecycleJob(Entity owner, string kind, string characterId, string clientActionId)
+		-- Starts one lifecycle job and records every affected aggregate.
+		local pending = owner:GetComponent("script.PendingJobComponent")
+		local resources = owner:GetComponent("script.PlayerResourceComponent")
+		local unitOfWork = _PersistenceUnitOfWorkLogic:Begin(owner, {
+			{ target = pending, domainKey = _PersistenceDomainRegistryLogic.PendingJobsKey },
+			{ target = resources, domainKey = _PersistenceDomainRegistryLogic.ResourcesKey }
+		})
+		if not unitOfWork.ok then
+			return self:SnapshotResult(owner, { ok = false, code = unitOfWork.code, mutated = false })
+		end
+		local result = pending:StartLifecycleJob(kind, characterId, clientActionId,
+			owner:GetComponent("script.CharacterDataComponent"), resources)
+		self:FinalizeUnitOfWork(unitOfWork, result, "LIFECYCLE_START", true, "PendingJobs")
+		return self:SnapshotResult(owner, result)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ClaimLifecycleJob(Entity owner, string jobId, string clientActionId)
+		-- Claims one lifecycle job and atomically releases retirement roster/equipment links.
+		local pending = owner:GetComponent("script.PendingJobComponent")
+		local characters = owner:GetComponent("script.CharacterDataComponent")
+		local squads = owner:GetComponent("script.SquadDataComponent")
+		local inventory = owner:GetComponent("script.PlayerInventoryComponent")
+		local resources = owner:GetComponent("script.PlayerResourceComponent")
+		local unitOfWork = _PersistenceUnitOfWorkLogic:Begin(owner, {
+			{ target = pending, domainKey = _PersistenceDomainRegistryLogic.PendingJobsKey },
+			{ target = characters, domainKey = _PersistenceDomainRegistryLogic.CharactersKey },
+			{ target = squads, domainKey = _PersistenceDomainRegistryLogic.SquadsKey },
+			{ target = inventory, domainKey = _PersistenceDomainRegistryLogic.InventoryKey },
+			{ target = resources, domainKey = _PersistenceDomainRegistryLogic.ResourcesKey }
+		})
+		if not unitOfWork.ok then
+			return self:SnapshotResult(owner, { ok = false, code = unitOfWork.code, mutated = false })
+		end
+		-- Capture retirement metadata inside this same persistence boundary. The bridge must
+		-- not perform this mutation before the application snapshot is taken.
+		local characterData = characters:GetData()
+		local pendingData = pending:GetData()
+		local prepared = _CharacterMetaDomainLogic:PrepareRetirementSnapshot(characterData, pendingData,
+			jobId, owner.PlayerComponent.ProfileCode)
+		if not prepared.ok then
+			_PersistenceUnitOfWorkLogic:Rollback(unitOfWork)
+			return self:SnapshotResult(owner, { ok = false, code = prepared.code, mutated = false })
+		end
+		if prepared.changed then
+			characterData.dataVersion = (characterData.dataVersion or 1) + 1
+			characters.PayloadJson = _HttpService:JSONEncode(characterData)
+		end
+		local result = pending:ClaimLifecycleJob(jobId, clientActionId, characters, squads, inventory, resources)
+		if result.ok and result.retirementCleanup then
+			local currentCharacterData = characters:GetData()
+			local currentPendingData = pending:GetData()
+			local normalized = _CharacterMetaDomainLogic:NormalizeMeta(currentCharacterData,
+				owner.PlayerComponent.ProfileCode)
+			local hallChanged = _CharacterMetaDomainLogic:ReconcileHallOfFame(
+				currentCharacterData, currentPendingData)
+			if (normalized ~= nil and normalized.changed == true) or hallChanged then
+				currentCharacterData.dataVersion = (currentCharacterData.dataVersion or 1) + 1
+				characters.PayloadJson = _HttpService:JSONEncode(currentCharacterData)
+				log("DE-OPT META_EVENT_APPLIED kind=RETIREMENT job=" .. tostring(jobId))
+			end
+		end
+		self:FinalizeUnitOfWork(unitOfWork, result,
+			result.retirementCleanup and "RETIREMENT_CLAIM" or "LIFECYCLE_CLAIM", true, "PendingJobs")
+		if result.retirementCleanup then
+			log("DE-LIFECYCLE RETIREMENT_CLEANUP job=" .. jobId .. " ok=" .. tostring(result.ok)
+				.. " mutated=" .. tostring(result.cleanupMutated == true) .. " saveOk=" .. tostring(result.saveOk == true))
+		end
+		return self:SnapshotResult(owner, result)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table UpgradeLifecycleFacility(Entity owner, string facility, string clientActionId)
+		-- Upgrades a lifecycle facility and records the resource debit atomically.
+		local pending = owner:GetComponent("script.PendingJobComponent")
+		local resources = owner:GetComponent("script.PlayerResourceComponent")
+		local unitOfWork = _PersistenceUnitOfWorkLogic:Begin(owner, {
+			{ target = pending, domainKey = _PersistenceDomainRegistryLogic.PendingJobsKey },
+			{ target = resources, domainKey = _PersistenceDomainRegistryLogic.ResourcesKey }
+		})
+		if not unitOfWork.ok then
+			return self:SnapshotResult(owner, { ok = false, code = unitOfWork.code, mutated = false })
+		end
+		local result = pending:UpgradeLifecycleFacility(facility, clientActionId, resources)
+		self:FinalizeUnitOfWork(unitOfWork, result, "LIFECYCLE_FACILITY_UPGRADE", true, "PendingJobs")
+		return self:SnapshotResult(owner, result)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table CancelLifecycleJob(Entity owner, string jobId, string clientActionId)
+		-- Cancels one lifecycle job and records its refund domains.
+		local pending = owner:GetComponent("script.PendingJobComponent")
+		local resources = owner:GetComponent("script.PlayerResourceComponent")
+		local unitOfWork = _PersistenceUnitOfWorkLogic:Begin(owner, {
+			{ target = pending, domainKey = _PersistenceDomainRegistryLogic.PendingJobsKey },
+			{ target = resources, domainKey = _PersistenceDomainRegistryLogic.ResourcesKey }
+		})
+		if not unitOfWork.ok then
+			return self:SnapshotResult(owner, { ok = false, code = unitOfWork.code, mutated = false })
+		end
+		local result = pending:CancelLifecycleJob(jobId, clientActionId, resources)
+		self:FinalizeUnitOfWork(unitOfWork, result, "LIFECYCLE_CANCEL", true, "PendingJobs")
+		return self:SnapshotResult(owner, result)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table AcceleratePromotionJob(Entity owner, string jobId, string clientActionId)
+		-- Accelerates a promotion while committing the ticket debit and job deadline together.
+		local pending = owner:GetComponent("script.PendingJobComponent")
+		local resources = owner:GetComponent("script.PlayerResourceComponent")
+		local unitOfWork = _PersistenceUnitOfWorkLogic:Begin(owner, {
+			{ target = pending, domainKey = _PersistenceDomainRegistryLogic.PendingJobsKey },
+			{ target = resources, domainKey = _PersistenceDomainRegistryLogic.ResourcesKey }
+		})
+		if not unitOfWork.ok then
+			return self:SnapshotResult(owner, { ok = false, code = unitOfWork.code, mutated = false })
+		end
+		local result = pending:AcceleratePromotionJob(jobId, clientActionId, resources)
+		local payloadChanged = self:FinalizeUnitOfWork(unitOfWork, result,
+			"PROMOTION_ACCELERATE", true, "PendingJobs")
+		if payloadChanged and (result.ok or result.saveOk == false) then
+			log("DE-ECON PROMOTION_ACCELERATE job=" .. jobId .. " code=" .. result.code
+				.. " saveOk=" .. tostring(result.saveOk == true))
+		end
+		return self:SnapshotResult(owner, result)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table AssignInstructor(Entity owner, string instructorId, string characterId, string clientActionId)
+		-- Assigns an instructor while keeping character and job changes in one use case.
+		local pending = owner:GetComponent("script.PendingJobComponent")
+		local characters = owner:GetComponent("script.CharacterDataComponent")
+		local unitOfWork = _PersistenceUnitOfWorkLogic:Begin(owner, {
+			{ target = pending, domainKey = _PersistenceDomainRegistryLogic.PendingJobsKey },
+			{ target = characters, domainKey = _PersistenceDomainRegistryLogic.CharactersKey }
+		})
+		if not unitOfWork.ok then
+			return self:SnapshotResult(owner, { ok = false, code = unitOfWork.code, mutated = false })
+		end
+		local result = pending:AssignLifecycleInstructor(instructorId, characterId, clientActionId, characters)
+		self:FinalizeUnitOfWork(unitOfWork, result, "LIFECYCLE_INSTRUCTOR_ASSIGN", true, "PendingJobs")
+		return self:SnapshotResult(owner, result)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table UnassignInstructor(Entity owner, string characterId, string clientActionId)
+		-- Releases an instructor while keeping character and job changes in one use case.
+		local pending = owner:GetComponent("script.PendingJobComponent")
+		local characters = owner:GetComponent("script.CharacterDataComponent")
+		local unitOfWork = _PersistenceUnitOfWorkLogic:Begin(owner, {
+			{ target = pending, domainKey = _PersistenceDomainRegistryLogic.PendingJobsKey },
+			{ target = characters, domainKey = _PersistenceDomainRegistryLogic.CharactersKey }
+		})
+		if not unitOfWork.ok then
+			return self:SnapshotResult(owner, { ok = false, code = unitOfWork.code, mutated = false })
+		end
+		local result = pending:UnassignLifecycleInstructor(characterId, clientActionId, characters)
+		self:FinalizeUnitOfWork(unitOfWork, result, "LIFECYCLE_INSTRUCTOR_UNASSIGN", true, "PendingJobs")
+		return self:SnapshotResult(owner, result)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table StartRetirement(Entity owner, string characterId, string legacySkillId, string clientActionId)
+		-- Starts retirement through the same job application transaction boundary.
+		return self:StartRetirementMode(owner, characterId, legacySkillId, "INSTRUCTOR", clientActionId)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table StartRetirementWithReward(Entity owner, string characterId, string legacySkillId, string rewardKind, string clientActionId)
+		-- Starts retirement with the requested data-driven reward kind.
+		return self:StartRetirementMode(owner, characterId, legacySkillId, rewardKind, clientActionId)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table StartRetirementMode(Entity owner, string characterId, string legacySkillId, string rewardKind, string clientActionId)
+		-- Commits the retirement job and its resource cost as one transaction.
+		local pending = owner:GetComponent("script.PendingJobComponent")
+		local resources = owner:GetComponent("script.PlayerResourceComponent")
+		local unitOfWork = _PersistenceUnitOfWorkLogic:Begin(owner, {
+			{ target = pending, domainKey = _PersistenceDomainRegistryLogic.PendingJobsKey },
+			{ target = resources, domainKey = _PersistenceDomainRegistryLogic.ResourcesKey }
+		})
+		if not unitOfWork.ok then
+			return self:SnapshotResult(owner, { ok = false, code = unitOfWork.code, mutated = false })
+		end
+		local result = pending:StartRetirementJob(characterId, legacySkillId, rewardKind, clientActionId,
+			owner:GetComponent("script.CharacterDataComponent"), resources)
+		self:FinalizeUnitOfWork(unitOfWork, result, "RETIREMENT_START", true, "PendingJobs")
+		return self:SnapshotResult(owner, result)
+	end
+
+end

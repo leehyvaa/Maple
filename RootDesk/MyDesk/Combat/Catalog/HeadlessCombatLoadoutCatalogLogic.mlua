@@ -1,0 +1,238 @@
+@Logic
+script HeadlessCombatLoadoutCatalogLogic extends Logic
+
+	@ExecSpace("ServerOnly")
+	method table CombatSkillsForOwner(string owner)
+		return _CombatDefinitionRepositoryLogic:GetCombatSkillsForOwner(owner)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table FindPartySkillById(string skillId)
+		-- Returns party skill by id for the current caller.
+		if skillId == "" or not _CombatDefinitionRepositoryLogic:EnsureLoaded() then
+			return nil
+		end
+		local complete = _CombatSkillCatalogLogic:GetHeadlessSkill(skillId)
+		if complete ~= nil then
+			return complete
+		end
+		for _, skill in pairs(self:CombatSkillsForOwner("PARTY")) do
+			if skill ~= nil and skill.id == skillId then
+				return skill
+			end
+		end
+		return nil
+	end
+
+	@ExecSpace("ServerOnly")
+	method table CloneSkillWithId(table skill, string skillId)
+		-- Performs clone skill with id within the script's declared authority.
+		if skill == nil then
+			return nil
+		end
+		return { id = skillId, targetRule = skill.targetRule, windupTicks = skill.windupTicks,
+			recoveryTicks = skill.recoveryTicks, cooldownTicks = skill.cooldownTicks,
+			tags = skill.tags or {}, effect = skill.effect }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ResolveSkillCandidate(any candidate, table fallback, string source)
+		local candidateHandle = candidate
+		-- Performs resolve skill candidate within the script's declared authority.
+		if candidate == nil then
+			return nil
+		end
+		if type(candidate) == "table" then
+			if candidateHandle.effect ~= nil and candidateHandle.targetRule ~= nil then
+				return { skill = { id = candidateHandle.id or candidateHandle.skillId or source,
+					targetRule = candidateHandle.targetRule,
+						windupTicks = candidateHandle.windupTicks
+							or (fallback ~= nil
+							and fallback.windupTicks
+							or _CombatRuntimeCatalogLogic:GetInteger("DEFAULT_WINDUP_TICKS")),
+					recoveryTicks = candidateHandle.recoveryTicks
+						or (fallback ~= nil
+						and fallback.recoveryTicks
+						or _CombatRuntimeCatalogLogic:GetInteger("DEFAULT_RECOVERY_TICKS")),
+					cooldownTicks = candidateHandle.cooldownTicks
+						or (fallback ~= nil
+						and fallback.cooldownTicks
+						or _CombatRuntimeCatalogLogic:GetInteger("DEFAULT_COOLDOWN_TICKS")),
+					tags = candidateHandle.tags or {}, effect = candidateHandle.effect }, source = source }
+			end
+			candidate = candidateHandle.id or candidateHandle.skillId or ""
+		end
+		if type(candidate) ~= "string" or candidate == "" then
+			return nil
+		end
+		local exact = self:FindPartySkillById(candidate)
+		if exact ~= nil then
+			return { skill = exact, source = source }
+		end
+		return nil
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ResolvePartySkill(table snapshot, integer fallbackIndex, integer ownerIndex)
+		-- Performs resolve party skill within the script's declared authority.
+		local fallback = _CombatDefinitionRepositoryLogic:GetCombatSkill("PARTY", ownerIndex)
+		if fallback == nil then
+			fallback = _CombatDefinitionRepositoryLogic:GetCombatSkill("PARTY",
+				math.max(1,
+				math.min(_CombatRuntimeCatalogLogic:GetInteger("DEFAULT_ROLE_COUNT"),
+				fallbackIndex)))
+		end
+		if fallback == nil then
+			fallback = _CombatDefinitionRepositoryLogic:GetCombatSkill("PARTY", 1)
+		end
+		local equipment = snapshot.equipmentBonuses or {}
+		local slots = snapshot.skillSlots or snapshot.equippedSkills
+		local generalIds = snapshot.generalSkillIds
+		local hasSkillMetadata = snapshot.combatSkill ~= nil
+			or snapshot.equippedCombatSkill ~= nil
+			or snapshot.activeSkill ~= nil
+			or equipment.combatSkill ~= nil or (equipment.combatSkillId ~= nil and equipment.combatSkillId ~= "")
+			or slots ~= nil or snapshot.generalSkill ~= nil or (snapshot.generalSkillId ~= nil and snapshot.generalSkillId ~= "")
+				or (generalIds ~= nil
+				and #generalIds > 0)
+				or snapshot.uniqueSkill ~= nil
+				or (snapshot.uniqueSkillId ~= nil
+				and snapshot.uniqueSkillId ~= "")
+		if not hasSkillMetadata then
+			return { skill = fallback, source = "MASTER_ROLE_FALLBACK" }
+		end
+		local direct = self:ResolveSkillCandidate(snapshot.combatSkill, fallback, "SNAPSHOT_COMBAT")
+		if direct ~= nil then
+			return direct
+		end
+		direct = self:ResolveSkillCandidate(snapshot.equippedCombatSkill or snapshot.activeSkill,
+			fallback,
+			"SNAPSHOT_EQUIPPED")
+		if direct ~= nil then
+			return direct
+		end
+		direct = self:ResolveSkillCandidate(equipment.combatSkill or equipment.combatSkillId, fallback, "EQUIPMENT")
+		if direct ~= nil then
+			return direct
+		end
+		slots = slots or {}
+		local maximumLoadoutSkills = _CombatRuntimeCatalogLogic:GetInteger("MAX_LOADOUT_SKILLS")
+		for slotIndex = 1, maximumLoadoutSkills do
+			direct = self:ResolveSkillCandidate(slots["slot" .. tostring(slotIndex)] or slots[slotIndex],
+				fallback,
+				"SKILL_SLOT_" .. tostring(slotIndex))
+			if direct ~= nil then
+				return direct
+			end
+		end
+		direct = self:ResolveSkillCandidate(snapshot.generalSkill or snapshot.generalSkillId, fallback, "GENERAL_SKILL")
+		if direct ~= nil then
+			return direct
+		end
+		if generalIds ~= nil then
+			for generalIndex, skillId in ipairs(generalIds) do
+				direct = self:ResolveSkillCandidate(skillId, fallback, "GENERAL_SKILL_" .. tostring(generalIndex))
+				if direct ~= nil then
+					return direct
+				end
+			end
+		end
+		direct = self:ResolveSkillCandidate(snapshot.uniqueSkill or snapshot.uniqueSkillId, fallback, "UNIQUE_SKILL")
+		if direct ~= nil then
+			return direct
+		end
+		return { skill = fallback, source = "MASTER_ROLE_FALLBACK" }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ResolvePartySkillLoadout(table snapshot, integer fallbackIndex, integer ownerIndex)
+		-- Performs resolve party skill loadout within the script's declared authority.
+		local primary = self:ResolvePartySkill(snapshot, fallbackIndex, ownerIndex)
+		local fallback = primary ~= nil and primary.skill or _CombatDefinitionRepositoryLogic:GetCombatSkill("PARTY",
+			ownerIndex)
+		local skills = {}
+		local sources = {}
+		local seen = {}
+		local candidates = {}
+		local equipment = snapshot.equipmentBonuses or {}
+		table.insert(candidates, { value = snapshot.combatSkill, source = "SNAPSHOT_COMBAT" })
+		table.insert(candidates,
+			{ value = snapshot.equippedCombatSkill or snapshot.activeSkill,
+			source = "SNAPSHOT_EQUIPPED" })
+		table.insert(candidates, { value = equipment.combatSkill or equipment.combatSkillId, source = "EQUIPMENT" })
+		local slots = snapshot.skillSlots or snapshot.equippedSkills or {}
+		local maximumLoadoutSkills = _CombatRuntimeCatalogLogic:GetInteger("MAX_LOADOUT_SKILLS")
+		for slotIndex = 1, maximumLoadoutSkills do
+			table.insert(candidates,
+				{ value = slots["slot" .. tostring(slotIndex)] or slots[slotIndex],
+				source = "SKILL_SLOT_" .. tostring(slotIndex) })
+		end
+		for index, skillId in ipairs(snapshot.generalSkillIds or {}) do
+			table.insert(candidates, { value = skillId, source = "GENERAL_SKILL_" .. tostring(index) })
+		end
+		table.insert(candidates, { value = snapshot.uniqueSkill or snapshot.uniqueSkillId, source = "UNIQUE_SKILL" })
+		for _, candidate in ipairs(candidates) do
+			local resolved = self:ResolveSkillCandidate(candidate.value, fallback, candidate.source)
+			if resolved ~= nil and resolved.skill ~= nil and seen[resolved.skill.id] ~= true then
+				seen[resolved.skill.id] = true
+				table.insert(skills, resolved.skill)
+				table.insert(sources, resolved.source)
+				if #skills >= maximumLoadoutSkills then
+					break
+				end
+			end
+		end
+		if #skills == 0 and primary ~= nil then
+			table.insert(skills, primary.skill)
+			table.insert(sources, primary.source)
+		end
+		return { skills = skills, sources = sources }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildBasicSkill(boolean magical, integer attackIntervalMs)
+		-- Normalizes per-hit damage and cadence from the weapon's authored base attack interval.
+		local minimumInterval = _CombatRuntimeCatalogLogic:GetInteger("BASIC_ATTACK_MIN_INTERVAL_MS")
+		local maximumInterval = _CombatRuntimeCatalogLogic:GetInteger("BASIC_ATTACK_MAX_INTERVAL_MS")
+		local defaultInterval = _CombatRuntimeCatalogLogic:GetInteger("BASIC_ATTACK_DEFAULT_INTERVAL_MS")
+		local intervalMs = math.max(minimumInterval,
+			math.min(maximumInterval,
+			attackIntervalMs > 0 and attackIntervalMs or defaultInterval))
+		return { id = magical and "BASIC_MAGIC" or "BASIC_ATTACK", targetRule = "NEAREST", windupTicks = 1,
+			recoveryTicks = 1,
+				targetParams = { hitType = "SINGLE",
+					boxWidth = magical and 6 or 1.5,
+					boxHeight = 1.2,
+					maxTargets = 1 },
+				cooldownTicks = math.max(1,
+				math.ceil(intervalMs / _CombatRuntimeCatalogLogic:GetInteger("STEP_MS"))),
+				effect = { kind = "DAMAGE", damageType = magical and "MAGICAL" or "PHYSICAL",
+				coefficientBp = intervalMs * _CombatRuntimeCatalogLogic:GetInteger("BASIC_DAMAGE_BP_PER_INTERVAL_MS") } }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildMonsterBasicSkill(table spec)
+		-- Applies the canonical monster basic-attack multiplier and element split to cadence normalization.
+		local skill = self:BuildBasicSkill((spec.attackType or "") == "MAGICAL",
+			spec.attackIntervalMs or _CombatRuntimeCatalogLogic:GetInteger("BASIC_ATTACK_DEFAULT_INTERVAL_MS"))
+		local basic = spec.basicAttack or {}
+		local basisPoints = _CombatRuntimeCatalogLogic:GetInteger("BASIS_POINTS")
+		skill.targetRule = _DungeonCombatCatalogLogic:MapMonsterSelector(basic.selector or "NEAREST_ENEMY")
+		skill.targetParams = {
+			hitType = basic.hit_type or "SINGLE",
+			boxWidth = basic.box_width or 1.5,
+			boxHeight = basic.box_height or 1.2,
+			maxTargets = basic.max_targets or 1
+		}
+		skill.effect.coefficientBp = math.max(1, math.floor(skill.effect.coefficientBp * (basic.multiplier or 1)))
+		skill.effect.element = string.upper(basic.element or "")
+		skill.effect.elementShareBp = math.floor((basic.element_ratio or 0) * basisPoints)
+		skill.projectile = basic.projectile == true
+		skill.projectileKind = (spec.attackType or "") == "MAGICAL" and "MAGIC" or "ARROW"
+		skill.projectileSpeedMilliPerTick =
+			_CombatSpatialCatalogLogic:GetInteger("PROJECTILE_DEFAULT_SPEED_PER_TICK")
+		return skill
+	end
+
+end
+

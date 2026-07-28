@@ -1,0 +1,92 @@
+@Logic
+script AutoExplorationEncounterLogic extends Logic
+
+	@ExecSpace("ServerOnly")
+	method string GetPartyDirective(string partyId, string playerPartyId, string playerDirective)
+		return _RivalEncounterPolicyLogic:GetPartyDirective(partyId, playerPartyId, playerDirective)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildCooperationResponseContext(table run, table proposer, table responder, string playerDirective)
+		return _RivalEncounterPolicyLogic:BuildCooperationResponseContext(
+			run, proposer, responder, playerDirective)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GetEncounterDirectiveScores(string directive)
+		return _RivalEncounterPolicyLogic:GetEncounterDirectiveScores(directive)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ChooseEncounterActionDetail(table run, table party, table other, string directive)
+		return _RivalEncounterPolicyLogic:ChooseEncounterActionDetail(run, party, other, directive)
+	end
+
+	@ExecSpace("ServerOnly")
+	method string ChooseEncounterAction(table run, table party, table other, string directive)
+		return _RivalEncounterPolicyLogic:ChooseEncounterAction(run, party, other, directive)
+	end
+
+	@ExecSpace("ServerOnly")
+	method string ResolveAutoEncounter(table runIn, table partyIn, string directive, table summary)
+		local run = runIn
+		local party = partyIn
+		-- Resolves same-node competition or cooperation, including deterministic rival headless combat.
+		local pending = party.pendingEncounter
+		if pending == nil or pending.kind ~= "SQUAD" then
+			return "NONE"
+		end
+		local other = run.parties[pending.otherPartyId]
+		if other == nil or other.state ~= "ACTIVE" then
+			party.pendingEncounter = { kind = "NONE" }
+			return "NONE"
+		end
+		local detail = self:ChooseEncounterActionDetail(run, party, other, directive)
+		local action = detail.action
+		local cooperationContext = nil
+		if action == "COOPERATE" then
+			cooperationContext = self:BuildCooperationResponseContext(
+				run, party, other, run.autoDirective or _AutoExplorationPolicyCatalogLogic:GetSurvivalDirective())
+		end
+		run.cooperationResponseContext = cooperationContext
+		local resolvedStop = _ManualExplorationEncounterDomainLogic:ResolveEncounterChoice(run, party, action)
+		run.cooperationResponseContext = nil
+		summary.encounterCount += 1
+		if action == "COOPERATE" and resolvedStop ~= "COOPERATION_DECLINED" then
+			summary.cooperationCount += 1
+		end
+		_AutoExplorationTraceLogic:AppendAutoEncounterTrace(run, party, other, detail, resolvedStop)
+		if resolvedStop ~= "RIVAL_REPLAY" or run.pendingRivalBattle == nil then
+			return resolvedStop
+		end
+		local encounter = _ManualExplorationEncounterDomainLogic:BuildRivalCombatEncounter(
+			run.pendingRivalBattle.defenderSnapshots)
+		encounter.themeId = run.dungeonTheme or ""
+		local partyNumber = _AutoExplorationPartyIdentityLogic:ParsePartyNumber(party.partyId, 1)
+		local battleSeed = run.seed
+			+ run.turn * _AutoExplorationPolicyCatalogLogic:GetInteger("RIVAL_BATTLE_TURN_SEED_WEIGHT")
+			+ partyNumber * _AutoExplorationPolicyCatalogLogic:GetInteger("RIVAL_BATTLE_PARTY_SEED_WEIGHT")
+		local battle = _HeadlessCombatLogic:RunBattle(
+			_AutoExplorationCombatLogic:BuildContinuousCombatSnapshots(party), encounter, battleSeed)
+		_AutoExplorationCombatLogic:ApplyContinuousBattleResult(party, battle)
+		summary.rivalBattleCount += 1
+		if battle.winner == "PARTY" then
+			other.state = "DEFEATED"
+			party.knowledge = math.min(_AutoExplorationPolicyCatalogLogic:GetInteger("KNOWLEDGE_MAX"),
+				party.knowledge + _AutoExplorationPolicyCatalogLogic:GetInteger("RIVAL_WIN_KNOWLEDGE_REWARD"))
+			party.resourceScore = (party.resourceScore or 0)
+				+ _AutoExplorationPolicyCatalogLogic:GetInteger("RIVAL_WIN_RESOURCE_REWARD")
+		else
+			party.supply = math.max(0, party.supply
+				- _AutoExplorationPolicyCatalogLogic:GetInteger("RIVAL_LOSS_SUPPLY_DAMAGE"))
+			_DungeonExplorationRulesLogic:ApplyPartyHpDeltaBp(party,
+				_AutoExplorationPolicyCatalogLogic:GetInteger("RIVAL_LOSS_HP_DELTA_BP"))
+		end
+		run.pendingRivalBattle = nil
+		_AutoExplorationTraceLogic:AppendAutoTrace(run, party.partyId, "AUTO_RIVAL_BATTLE",
+			other.partyId, battle.winner, "ticks=" .. tostring(battle.endTick))
+		return "NONE"
+	end
+
+end
+

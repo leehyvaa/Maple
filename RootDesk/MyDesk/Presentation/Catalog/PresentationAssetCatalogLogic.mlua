@@ -1,0 +1,440 @@
+@Logic
+script PresentationAssetCatalogLogic extends Logic
+
+	property table Entries = nil
+
+	property table MonsterEntries = nil
+
+	property table MonsterLocaleKeys = nil
+
+	property table SkillNames = nil
+
+	property table SkillAliases = nil
+
+	property table SkillVisuals = nil
+
+	property table SkillVisualAliases = nil
+
+	property table EquipmentVisuals = nil
+
+	property table EquipmentVisualAliases = nil
+
+	property table AvatarVisuals = nil
+
+	property boolean IsReady = false
+	@ExecSpace("ServerOnly")
+	method table ValidationFail(string code, string dataSet, integer row, string column)
+		return _ValidationResultLogic:Fail(code, dataSet, row, column)
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean FailCatalog(string code, string dataSet, integer row, string column)
+		self:ValidationFail(code, dataSet, row, column)
+		return false
+	end
+
+
+
+	method void OnBeginPlay()
+		-- Loads the human-editable presentation asset catalog on both server and client.
+		self.IsReady = self:EnsureLoaded()
+		local side = self:IsServer() and "SERVER" or "CLIENT"
+		if self.IsReady then
+			log("DE-ASSET CATALOG_READY side=" .. side .. " count=" .. tostring(self:Count()) .. " source=PresentationAssetData")
+		else
+			log_error("DE-ASSET CATALOG_INVALID side=" .. side)
+		end
+	end
+
+	method table LoadPresentationAssetEntries(any dataSet)
+		local dataSetHandle = dataSet
+		local entries = {}
+		local ownerSlots = {}
+		local allowedContracts = {
+			effect = { SOUND_SERVICE = true },
+			sprite = { IMAGE_RUID = true },
+			animationclip = { IMAGE_RUID = true },
+			damage_skin = { DATA_REF = true },
+			avataritem = { AVATAR_CAPE = true }
+		}
+		for row = 1, dataSetHandle:GetRowCount() do
+			local key = dataSetHandle:GetCell(row, "assetKey")
+			local category = string.upper(dataSetHandle:GetCell(row, "category") or "")
+			local ownerId = dataSetHandle:GetCell(row, "ownerId") or ""
+			local slot = string.upper(dataSetHandle:GetCell(row, "slot") or "")
+			local displayName = dataSetHandle:GetCell(row, "displayName") or ""
+			local ruid = dataSetHandle:GetCell(row, "ruid")
+			local resourceType = dataSetHandle:GetCell(row, "resourceType")
+			local rendererUsage = dataSetHandle:GetCell(row, "rendererUsage") or ""
+			local replaceScope = dataSetHandle:GetCell(row, "replaceScope") or ""
+			local contract = allowedContracts[resourceType or ""]
+			local ownerSlotKey = category .. "\30" .. ownerId .. "\30" .. slot
+			if key == nil or key == "" or entries[key] ~= nil or not self:IsPlainRuid(ruid)
+				or category == "" or string.match(category, "^[A-Z][A-Z0-9_]*$") == nil
+				or ownerId == "" or slot == "" or displayName == ""
+				or string.sub(key, 1, string.len(category) + 1) ~= category .. "."
+				or contract == nil or contract[rendererUsage] ~= true or replaceScope == ""
+				or ownerSlots[ownerSlotKey] then
+				return { ok = false }
+			end
+			ownerSlots[ownerSlotKey] = true
+			entries[key] = {
+				assetKey = key,
+				category = category,
+				ownerId = ownerId,
+				slot = slot,
+				displayName = displayName,
+				resourceType = resourceType,
+				ruid = ruid,
+				rendererUsage = rendererUsage,
+				sourcePackId = dataSetHandle:GetCell(row, "sourcePackId"),
+				replaceScope = replaceScope
+			}
+		end
+		return { ok = true, entries = entries }
+	end
+
+	method table LoadSkillPresentationCatalog(any skillPresentation, any skillVisualData)
+		local skillPresentationHandle = skillPresentation
+		local skillVisualDataRows = skillVisualData
+		local skillNames = {}
+		local skillAliases = {}
+		for row = 1, skillPresentationHandle:GetRowCount() do
+			local enabled = skillPresentationHandle:GetCell(row, "enabled")
+			local skillId = skillPresentationHandle:GetCell(row, "skillId")
+			local alias = skillPresentationHandle:GetCell(row, "legacyAlias") or ""
+			local displayName = skillPresentationHandle:GetCell(row, "displayName")
+			if enabled ~= "true" and enabled ~= "false" then
+				return { ok = false }
+			end
+			if enabled == "true" then
+				if skillId == nil or skillId == "" or displayName == nil or displayName == ""
+					or skillNames[skillId] ~= nil or (alias ~= "" and skillAliases[alias] ~= nil) then
+					return { ok = false }
+				end
+				skillNames[skillId] = displayName
+				if alias ~= "" then
+					skillAliases[alias] = skillId
+				end
+			end
+		end
+		for alias, _ in pairs(skillAliases) do
+			if skillNames[alias] ~= nil then
+				return { ok = false }
+			end
+		end
+		local skillVisuals = {}
+		local skillVisualAliases = {}
+		for row = 1, skillVisualDataRows:GetRowCount() do
+			local skillId = skillVisualDataRows:GetCell(row, "skillId")
+			local legacyAlias = skillVisualDataRows:GetCell(row, "legacyAlias") or ""
+			local entry = {
+				skillId = skillId,
+				stateKey = skillVisualDataRows:GetCell(row, "stateKey"),
+				bodyActionStateName = skillVisualDataRows:GetCell(row, "bodyActionStateName"),
+				coreActionCandidate = skillVisualDataRows:GetCell(row, "coreActionCandidate"),
+				effectRuid = skillVisualDataRows:GetCell(row, "effectRuid"),
+				projectileRuid = skillVisualDataRows:GetCell(row, "projectileRuid"),
+				rendererContract = skillVisualDataRows:GetCell(row, "rendererContract") or ""
+			}
+			if skillId == nil or skillId == "" or skillNames[skillId] == nil or skillVisuals[skillId] ~= nil
+				or entry.stateKey == "" or entry.bodyActionStateName == "" or entry.coreActionCandidate == ""
+				or not self:IsPlainRuid(entry.effectRuid) or not self:IsPlainRuid(entry.projectileRuid)
+				or entry.rendererContract ~= "PLAIN_RUID"
+				or (legacyAlias ~= "" and skillVisualAliases[legacyAlias] ~= nil) then
+				return { ok = false }
+			end
+			skillVisuals[skillId] = entry
+			if legacyAlias ~= "" then
+				skillVisualAliases[legacyAlias] = skillId
+			end
+		end
+		for alias, _ in pairs(skillVisualAliases) do
+			if skillVisuals[alias] ~= nil then
+				return { ok = false }
+			end
+		end
+		for skillId, _ in pairs(skillNames) do
+			if skillVisuals[skillId] == nil then
+				return { ok = false }
+			end
+		end
+		return { ok = true, skillNames = skillNames, skillAliases = skillAliases, skillVisuals = skillVisuals, skillVisualAliases = skillVisualAliases }
+	end
+
+	method table LoadEquipmentAndAvatarVisuals(any equipmentVisualData)
+		local equipmentVisualDataRows = equipmentVisualData
+		local equipmentVisuals = {}
+		local equipmentVisualAliases = {}
+		local allowedAvatarSlots = { BODY = true, CAP = true, CAPE = true, COAT = true,
+			EYE_ACCESSORY = true, FACE_ACCESSORY = true, FACE = true, GLOVE = true,
+			HAIR = true, LONGCOAT = true, ONE_HANDED_WEAPON = true, PANTS = true,
+			SHOES = true, SUB_WEAPON = true, TWO_HANDED_WEAPON = true }
+		for row = 1, equipmentVisualDataRows:GetRowCount() do
+			local templateId = equipmentVisualDataRows:GetCell(row, "templateId")
+			local legacyAlias = equipmentVisualDataRows:GetCell(row, "legacyAlias") or ""
+			local avatarItemRuid = equipmentVisualDataRows:GetCell(row, "avatarItemRuid")
+			local avatarSlot = string.upper(equipmentVisualDataRows:GetCell(row, "avatarSlot") or "")
+			local iconImageRuid = equipmentVisualDataRows:GetCell(row, "iconImageRuid")
+			local rendererContract = equipmentVisualDataRows:GetCell(row, "rendererContract") or ""
+			if templateId == nil or templateId == "" or equipmentVisuals[templateId] ~= nil
+				or not self:IsPlainRuid(avatarItemRuid) or allowedAvatarSlots[avatarSlot] ~= true
+				or iconImageRuid ~= "thumbnail://" .. avatarItemRuid
+				or (rendererContract ~= "EQUIP_AND_ICON" and rendererContract ~= "ICON_ONLY")
+				or (legacyAlias ~= "" and equipmentVisualAliases[legacyAlias] ~= nil) then
+				return { ok = false }
+			end
+			equipmentVisuals[templateId] = { templateId = templateId, avatarItemRuid = avatarItemRuid,
+				avatarSlot = avatarSlot, iconImageRuid = iconImageRuid,
+				rendererContract = rendererContract }
+			if legacyAlias ~= "" then
+				equipmentVisualAliases[legacyAlias] = templateId
+			end
+		end
+		for alias, _ in pairs(equipmentVisualAliases) do
+			if equipmentVisuals[alias] ~= nil then
+				return { ok = false }
+			end
+		end
+		local avatarVisuals = {}
+		local avatarRowCount = 0
+		local avatarVisualData = nil
+		-- AvatarVisualData is intentionally server-only: clients receive the resolved
+		-- renderAppearance DTO and must not query a server-only UserDataSet.
+		if self:IsServer() then
+			avatarVisualData = _DataService:GetTable("AvatarVisualData")
+			if avatarVisualData == nil then
+				return { ok = false }
+			end
+			avatarRowCount = avatarVisualData:GetRowCount()
+		end
+		for row = 1, avatarRowCount do
+			local templateId = avatarVisualData:GetCell(row, "templateId")
+			local entry = {
+				templateId = templateId,
+				bodyRuid = avatarVisualData:GetCell(row, "bodyRuid"),
+				faceRuid = avatarVisualData:GetCell(row, "faceRuid"),
+				hairRuid = avatarVisualData:GetCell(row, "hairRuid"),
+				coatRuid = avatarVisualData:GetCell(row, "coatRuid"),
+				pantsRuid = avatarVisualData:GetCell(row, "pantsRuid"),
+				longcoatRuid = avatarVisualData:GetCell(row, "longcoatRuid"),
+				shoesRuid = avatarVisualData:GetCell(row, "shoesRuid"),
+				oneHandWeaponRuid = avatarVisualData:GetCell(row, "oneHandWeaponRuid"),
+				twoHandWeaponRuid = avatarVisualData:GetCell(row, "twoHandWeaponRuid"),
+				attackCoreAction = avatarVisualData:GetCell(row, "attackCoreAction")
+			}
+			if templateId == nil or templateId == "" or avatarVisuals[templateId] ~= nil
+				or not self:IsPlainRuid(entry.bodyRuid) or not self:IsPlainRuid(entry.faceRuid)
+				or not self:IsPlainRuid(entry.hairRuid) or not self:IsPlainRuid(entry.shoesRuid)
+				or (entry.coatRuid ~= "" and not self:IsPlainRuid(entry.coatRuid))
+				or (entry.pantsRuid ~= "" and not self:IsPlainRuid(entry.pantsRuid))
+				or (entry.longcoatRuid ~= "" and not self:IsPlainRuid(entry.longcoatRuid))
+				or (entry.longcoatRuid ~= "" and (entry.coatRuid ~= "" or entry.pantsRuid ~= ""))
+				or (entry.longcoatRuid == "" and (entry.coatRuid == "" or entry.pantsRuid == ""))
+				or (entry.oneHandWeaponRuid ~= "" and entry.twoHandWeaponRuid ~= "")
+				or (entry.oneHandWeaponRuid ~= "" and not self:IsPlainRuid(entry.oneHandWeaponRuid))
+				or (entry.twoHandWeaponRuid ~= "" and not self:IsPlainRuid(entry.twoHandWeaponRuid))
+				or entry.attackCoreAction == nil or entry.attackCoreAction == "" then
+				return { ok = false }
+			end
+			avatarVisuals[templateId] = entry
+		end
+		return { ok = true, equipmentVisuals = equipmentVisuals, equipmentVisualAliases = equipmentVisualAliases, avatarVisuals = avatarVisuals }
+	end
+
+	method table LoadMonsterVisualCatalog(any monsterVisuals)
+		local monsterVisualsHandle = monsterVisuals
+		local monsterEntries = {}
+		local monsterLocaleKeys = {}
+		for row = 1, monsterVisualsHandle:GetRowCount() do
+			local monsterId = monsterVisualsHandle:GetCell(row, "monsterId")
+			local entry = { stand = monsterVisualsHandle:GetCell(row, "standRuid"), move = monsterVisualsHandle:GetCell(row, "moveRuid"),
+				hit = monsterVisualsHandle:GetCell(row, "hitRuid"), die = monsterVisualsHandle:GetCell(row, "dieRuid"),
+				authoredFacing = string.upper(monsterVisualsHandle:GetCell(row, "authoredFacing") or ""),
+				rendererContract = monsterVisualsHandle:GetCell(row, "rendererContract") or "" }
+			if monsterId == nil or monsterId == "" or monsterEntries[monsterId] ~= nil
+				or not self:IsPlainRuid(entry.stand) or not self:IsPlainRuid(entry.move)
+				or not self:IsPlainRuid(entry.hit) or not self:IsPlainRuid(entry.die)
+				or (entry.authoredFacing ~= "LEFT" and entry.authoredFacing ~= "RIGHT")
+				or entry.rendererContract ~= "ANIMATIONCLIP_DIRECT" then
+				return { ok = false }
+			end
+			monsterEntries[monsterId] = entry
+			local localeKey = monsterVisualsHandle:GetCell(row, "localeKey")
+			if localeKey == nil or localeKey == "" then
+				return { ok = false }
+			end
+			monsterLocaleKeys[monsterId] = localeKey
+		end
+		return { ok = true, monsterEntries = monsterEntries, monsterLocaleKeys = monsterLocaleKeys }
+	end
+
+	method boolean EnsureLoaded()
+		-- Builds a stable-key dictionary and rejects malformed or duplicate asset rows.
+		if self.IsReady and self.Entries ~= nil then
+			return true
+		end
+		local dataSet = _DataService:GetTable("PresentationAssetData")
+		if dataSet == nil then
+			return self:FailCatalog("DE-DATA PRESENTATION_ASSET_CATALOG_INVALID", "", 0, "")
+		end
+		local assetResult = self:LoadPresentationAssetEntries(dataSet)
+		if assetResult.ok ~= true then
+			return self:FailCatalog("DE-DATA PRESENTATION_ASSET_CATALOG_INVALID", "", 0, "")
+		end
+		local entries = assetResult.entries
+		local skillPresentation = _DataService:GetTable("SkillPresentationData")
+		if skillPresentation == nil then
+			return self:FailCatalog("DE-DATA PRESENTATION_ASSET_CATALOG_INVALID", "", 0, "")
+		end
+		local skillVisualData = _DataService:GetTable("SkillVisualData")
+		if skillVisualData == nil then
+			return self:FailCatalog("DE-DATA PRESENTATION_ASSET_CATALOG_INVALID", "", 0, "")
+		end
+		local skillResult = self:LoadSkillPresentationCatalog(skillPresentation, skillVisualData)
+		if skillResult.ok ~= true then
+			return self:FailCatalog("DE-DATA PRESENTATION_ASSET_CATALOG_INVALID", "", 0, "")
+		end
+		local skillNames = skillResult.skillNames
+		local skillAliases = skillResult.skillAliases
+		local skillVisuals = skillResult.skillVisuals
+		local skillVisualAliases = skillResult.skillVisualAliases
+		local equipmentVisualData = _DataService:GetTable("EquipmentVisualData")
+		if equipmentVisualData == nil then
+			return self:FailCatalog("DE-DATA PRESENTATION_ASSET_CATALOG_INVALID", "", 0, "")
+		end
+		local equipResult = self:LoadEquipmentAndAvatarVisuals(equipmentVisualData)
+		if equipResult.ok ~= true then
+			return self:FailCatalog("DE-DATA PRESENTATION_ASSET_CATALOG_INVALID", "", 0, "")
+		end
+		local equipmentVisuals = equipResult.equipmentVisuals
+		local equipmentVisualAliases = equipResult.equipmentVisualAliases
+		local avatarVisuals = equipResult.avatarVisuals
+		local monsterVisuals = _DataService:GetTable("MonsterVisualData")
+		if monsterVisuals == nil then
+			return self:FailCatalog("DE-DATA PRESENTATION_ASSET_CATALOG_INVALID", "", 0, "")
+		end
+		local monsterResult = self:LoadMonsterVisualCatalog(monsterVisuals)
+		if monsterResult.ok ~= true then
+			return self:FailCatalog("DE-DATA PRESENTATION_ASSET_CATALOG_INVALID", "", 0, "")
+		end
+		local monsterEntries = monsterResult.monsterEntries
+		local monsterLocaleKeys = monsterResult.monsterLocaleKeys
+		-- Publish the validated snapshot only after every related dataset has passed.
+		self.Entries = entries
+		self.SkillNames = skillNames
+		self.SkillAliases = skillAliases
+		self.SkillVisuals = skillVisuals
+		self.SkillVisualAliases = skillVisualAliases
+		self.EquipmentVisuals = equipmentVisuals
+		self.EquipmentVisualAliases = equipmentVisualAliases
+		self.AvatarVisuals = avatarVisuals
+		self.MonsterEntries = monsterEntries
+		self.MonsterLocaleKeys = monsterLocaleKeys
+		self.IsReady = true
+		return true
+	end
+
+	method table Get(string assetKey)
+		-- Returns one catalog entry by its human-readable stable key.
+		if not self:EnsureLoaded() then
+			return nil
+		end
+		return self:CopyValue(self.Entries[assetKey])
+	end
+
+	method string GetRuid(string assetKey)
+		-- Resolves one RUID and reports missing keys instead of silently rendering nothing.
+		local entry = self:Get(assetKey)
+		if entry == nil then
+			log_error("DE-ASSET KEY_MISSING key=" .. assetKey)
+			return ""
+		end
+		return entry.ruid
+	end
+
+	method string FindRuid(string category, string ownerId, string slot)
+		-- Finds a visual by gameplay owner so new skills and projectiles need no presenter code branch.
+		if not self:EnsureLoaded() then
+			return ""
+		end
+		for _, entry in pairs(self.Entries) do
+			if entry.category == category and entry.ownerId == ownerId and entry.slot == slot then
+				return entry.ruid
+			end
+		end
+		return ""
+	end
+
+	method table GetMonsterVisual(string monsterId)
+		-- Returns monster visual for the current caller.
+		if not self:EnsureLoaded() then
+			return nil
+		end
+		return self:CopyValue(self.MonsterEntries[monsterId])
+	end
+
+	method string GetMonsterLocaleKey(string monsterId)
+		-- Returns the authored monster locale key used by presentation clients.
+		if not self:EnsureLoaded() then
+			return ""
+		end
+		return self.MonsterLocaleKeys[monsterId] or ""
+	end
+
+	method string GetSkillDisplayName(string skillId)
+		-- Resolves a canonical or legacy skill ID through the client-safe presentation dataset.
+		if not self:EnsureLoaded() or skillId == nil or skillId == "" then
+			return ""
+		end
+		local canonical = self.SkillNames[skillId] ~= nil and skillId or self.SkillAliases[skillId]
+		return canonical ~= nil and (self.SkillNames[canonical] or "") or ""
+	end
+
+	method table GetSkillVisual(string skillId)
+		-- Returns skill visual for the current caller.
+		if not self:EnsureLoaded() or skillId == nil or skillId == "" then
+			return nil
+		end
+		local canonical = self.SkillVisuals[skillId] ~= nil and skillId or self.SkillVisualAliases[skillId]
+		return canonical ~= nil and self:CopyValue(self.SkillVisuals[canonical]) or nil
+	end
+
+	method table GetEquipmentVisual(string templateId)
+		-- Returns equipment visual for the current caller.
+		if not self:EnsureLoaded() or templateId == nil or templateId == "" then
+			return nil
+		end
+		local canonical = self.EquipmentVisuals[templateId] ~= nil and templateId or self.EquipmentVisualAliases[templateId]
+		return canonical ~= nil and self:CopyValue(self.EquipmentVisuals[canonical]) or nil
+	end
+
+	method table GetAvatarVisual(string templateId)
+		-- Returns avatar visual for the current caller.
+		if not self:EnsureLoaded() then
+			return nil
+		end
+		return self:CopyValue(self.AvatarVisuals[templateId or ""])
+	end
+
+	method any CopyValue(any value)
+		-- Builds value from validated input without changing authority.
+		return _MasterDataValueLogic:CopyValue(value)
+	end
+
+	method boolean IsPlainRuid(string value)
+		-- Validates the plain 32-character hexadecimal RUID contract.
+		return value ~= nil and string.len(value) == 32 and string.match(value, "^[0-9a-f]+$") ~= nil
+	end
+
+	method integer Count()
+		-- Counts loaded catalog entries for validation and maintenance logs.
+		local count = 0
+		for _, _ in pairs(self.Entries or {}) do
+			count += 1
+		end
+		return count
+	end
+
+end
+

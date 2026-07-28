@@ -7,7 +7,7 @@ const path = require("node:path");
 
 const root = path.resolve(__dirname, "../..");
 const rulePath = path.join(root, "RootDesk/MyDesk/Data/Catalogs/CharacterGenerationRuleData.csv");
-const strategyPath = path.join(root, "RootDesk/MyDesk/Common/DeterministicRandomLogic.mlua");
+const strategyPath = path.join(root, "RootDesk/MyDesk/Shared/Common/DeterministicRandomLogic.mlua");
 
 function parseCsv(source) {
   const rows = [];

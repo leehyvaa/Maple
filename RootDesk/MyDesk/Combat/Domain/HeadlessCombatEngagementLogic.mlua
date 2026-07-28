@@ -1,0 +1,67 @@
+@Logic
+script HeadlessCombatEngagementLogic extends Logic
+
+	@ExecSpace("ServerOnly")
+	method table GetAliveUnitById(table units, string unitId)
+		for _, unit in ipairs(units) do
+			if unit.id == unitId and unit.alive then
+				return unit
+			end
+		end
+		return nil
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ResolveAggroLock(table units, table sourceIn, integer tick)
+		local source = sourceIn
+		if source.aggroLockSourceId == nil or source.aggroLockSourceId == ""
+			or (source.aggroLockUntilTick or 0) < tick then
+			source.aggroLockSourceId = ""
+			source.aggroLockUntilTick = 0
+			return nil
+		end
+		local locked = self:GetAliveUnitById(units, source.aggroLockSourceId)
+		if locked == nil or locked.team == source.team then
+			source.aggroLockSourceId = ""
+			source.aggroLockUntilTick = 0
+			return nil
+		end
+		return locked
+	end
+
+	@ExecSpace("ServerOnly")
+	method table FindNearestDetectedEnemy(table units, table source)
+		-- Arena-wide nearest enemy: no detection radius; stalemate from out-of-range targets is impossible.
+		local nearest = nil
+		for _, candidate in ipairs(units) do
+			if candidate.alive and candidate.team ~= source.team then
+				local distance = math.abs(candidate.positionMilli - source.positionMilli)
+				if nearest == nil
+					or distance < math.abs(nearest.positionMilli - source.positionMilli)
+					or (distance == math.abs(nearest.positionMilli - source.positionMilli)
+						and candidate.stableIndex < nearest.stableIndex) then
+					nearest = candidate
+				end
+			end
+		end
+		return nearest
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ResolveEnemyTarget(table units, table source, integer tick)
+		local locked = self:ResolveAggroLock(units, source, tick)
+		if locked ~= nil then
+			return locked
+		end
+		return self:FindNearestDetectedEnemy(units, source)
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean IsEnemyRule(string rule)
+		-- This method classifies movement intent only. Enemy pursuit always resolves
+		-- nearest/taunt here; active-skill selectors run later on collider candidates.
+		return rule ~= "SELF" and rule ~= "ALLY_LOWEST_HP" and rule ~= "ALL_ALLIES"
+	end
+
+end
+

@@ -1,0 +1,174 @@
+@Logic
+script DungeonContentRepositoryParseLogic extends Logic
+
+	@ExecSpace("ServerOnly")
+	method void OnBeginPlay()
+		log("DE-ARCH DUNGEON_CONTENT_REPOSITORY_PARSE_READY")
+	end
+
+	@ExecSpace("ServerOnly")
+	method string ReadRequiredString(any data, integer row, string column)
+		local dataHandle = data
+		local value = dataHandle:GetCell(row, column)
+		if value == nil or value == "" or string.match(value, "^%s*$") ~= nil then
+			return ""
+		end
+		return value
+	end
+
+	@ExecSpace("ServerOnly")
+	method any ReadRequiredNumber(any data, integer row, string column, number minimum, number maximum)
+		local dataHandle = data
+		local raw = dataHandle:GetCell(row, column)
+		if raw == nil or raw == "" then
+			return nil
+		end
+		if string.match(raw, "^%-?%d+$") == nil and string.match(raw, "^%-?%d+%.%d+$") == nil then
+			return nil
+		end
+		local value = tonumber(raw)
+		if value == nil or value ~= value or value < minimum or value > maximum then
+			return nil
+		end
+		return value
+	end
+
+	@ExecSpace("ServerOnly")
+	method any ReadRequiredInteger(any data, integer row, string column, integer minimum, integer maximum)
+		local value = self:ReadRequiredNumber(data, row, column, minimum, maximum)
+		if value == nil or value ~= math.floor(value) then
+			return nil
+		end
+		return math.floor(value)
+	end
+
+	@ExecSpace("ServerOnly")
+	method any ReadRequiredBoolean(any data, integer row, string column)
+		local dataHandle = data
+		local raw = dataHandle:GetCell(row, column)
+		if raw == "true" then
+			return true
+		end
+		if raw == "false" then
+			return false
+		end
+		return nil
+	end
+
+	@ExecSpace("ServerOnly")
+	method any DecodeRequiredJson(any data, integer row, string column)
+		local dataHandle = data
+		local raw = dataHandle:GetCell(row, column)
+		if raw == nil or raw == "" then
+			return nil
+		end
+		local decoded = _HttpService:JSONDecode(raw)
+		if type(decoded) ~= "table" then
+			return nil
+		end
+		return decoded
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildContentThemes(any data)
+		local dataHandle = data
+		if data == nil or dataHandle:GetRowCount() < 1 then
+			return { ok = false }
+		end
+		local contentThemes = {}
+		local contentThemeAliases = {}
+		local contentThemeOrder = {}
+		local seenSortOrders = {}
+		for row = 1, dataHandle:GetRowCount() do
+			local enabled = dataHandle:GetCell(row, "enabled")
+			if enabled ~= "true" and enabled ~= "false" then
+				return { ok = false }
+			end
+			if enabled == "true" then
+				local themeId = string.upper(dataHandle:GetCell(row, "themeId") or "")
+				local sortOrder = tonumber(dataHandle:GetCell(row, "sortOrder"))
+				local combatElement = string.upper(dataHandle:GetCell(row, "combatElement") or "")
+				local commonWeight = tonumber(dataHandle:GetCell(row, "eventCommonWeight"))
+				local themeWeight = tonumber(dataHandle:GetCell(row, "eventThemeWeight"))
+				if themeId == "" or sortOrder == nil or sortOrder ~= math.floor(sortOrder)
+					or seenSortOrders[sortOrder] or contentThemes[themeId] ~= nil
+					or commonWeight == nil or commonWeight < 1 or themeWeight == nil or themeWeight < 1 then
+					return { ok = false }
+				end
+				seenSortOrders[sortOrder] = true
+				local entry = { themeId = themeId, sortOrder = sortOrder, combatElement = combatElement,
+					eventCommonWeight = commonWeight, eventThemeWeight = themeWeight }
+				contentThemes[themeId] = entry
+				contentThemeAliases[themeId] = themeId
+				for _, alias in ipairs(_MasterDataValueLogic:SplitList(dataHandle:GetCell(row, "aliasesCsv") or "")) do
+					alias = string.upper(alias)
+					if alias == "" or contentThemeAliases[alias] ~= nil or contentThemes[alias] ~= nil then
+						return { ok = false }
+					end
+					contentThemeAliases[alias] = themeId
+				end
+				table.insert(contentThemeOrder, entry)
+			end
+		end
+		table.sort(contentThemeOrder, function(a, b) return a.sortOrder < b.sortOrder end)
+		if #contentThemeOrder < 1 then
+			return { ok = false }
+		end
+		return { ok = true, contentThemes = contentThemes, contentThemeAliases = contentThemeAliases,
+			contentThemeOrder = contentThemeOrder }
+	end
+
+	@ExecSpace("ServerOnly")
+	method string NormalizeContentTheme(string themeId, table contentThemeAliases)
+		local value = string.upper(themeId or "")
+		return contentThemeAliases ~= nil and (contentThemeAliases[value] or value) or value
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean IsKnownContentTheme(string themeId, table contentThemes, boolean allowCommon)
+		if allowCommon and themeId == "COMMON" then
+			return true
+		end
+		return contentThemes ~= nil and contentThemes[themeId] ~= nil
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean ValidateCanonicalOperations(table operations, table monsterEncounterPools)
+		local pools = monsterEncounterPools or {}
+		local supported = {
+			CONSUME_ACTION = true, DROP_SKILL_STONE = true, ENVIRONMENT_DAMAGE_IMMUNITY = true,
+			GRANT_FARM_PROFILE_RATE = true, IGNORE_POST_COMBAT_SUPPLY_COST = true,
+			IGNORE_THEME_MOBILITY_PENALTY = true, MOVE_ALONG_SELECTED_PATH = true,
+			NEXT_COMBAT_START_STATUS = true, NEXT_ELITE_DROP_RATE = true,
+			PARTY_HEAL_MAX_HP_RATE = true, PARTY_MAX_HP_DAMAGE_RATE = true,
+			REMOVE_ALL_TRACES = true, RESOURCE_FLAT = true, RESOURCE_FLAT_CHANCE = true,
+			RESOURCE_RANGE = true, RESOURCE_RATE_LOSS = true, REVEAL_MAP_FIELDS = true,
+			REVEAL_NEXT_NODE_TYPE = true, REVEAL_NODES = true, ROLL_EQUIPMENT_DROP = true,
+			ROLL_EQUIPMENT_DROP_KEEP_HIGHEST = true, ROLL_INJURY = true, RUN_MODIFIER = true,
+			START_ELITE_ENCOUNTER = true, START_MONSTER_ENCOUNTER = true, SUPPLY_FLAT = true,
+			TARGET_MAX_HP_DAMAGE_RATE = true, WEIGHTED_REWARD = true
+		}
+		for _, operation in ipairs(operations or {}) do
+			if type(operation) ~= "table" or supported[operation.op or ""] ~= true then
+				return nil
+			end
+			if operation.op == "START_MONSTER_ENCOUNTER" and pools[operation.pool_id or ""] == nil then
+				return nil
+			end
+			if operation.op == "WEIGHTED_REWARD" then
+				if type(operation.entries) ~= "table" or #operation.entries < 1 then
+					return nil
+				end
+				for _, entry in ipairs(operation.entries) do
+					if type(entry) ~= "table" or type(entry.weight) ~= "number" or entry.weight <= 0
+						or not self:ValidateCanonicalOperations(entry.effects or {}, pools) then
+						return nil
+					end
+				end
+			end
+		end
+		return true
+	end
+
+end
+

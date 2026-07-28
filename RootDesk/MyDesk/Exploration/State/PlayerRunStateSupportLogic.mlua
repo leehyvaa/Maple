@@ -8,29 +8,29 @@ script PlayerRunStateSupportLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method table SupportApplyManualCommand(any s, string ownerProfileCode, string runId, string command, string argument, integer expectedVersion, string clientActionId)
+	method table SupportApplyManualCommand(table dataIn, Entity ownerEntity, PlayerRunStateComponent runState, string ownerProfileCode, string runId, string command, string argument, integer expectedVersion, string clientActionId)
+		local data = dataIn
 		-- Applies a versioned Phase 7 command to the Player-owned ActiveRun only.
 		local percentCap = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_PARTY_PERCENT_CAP")
 		local percentFull = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_PERCENT_FULL")
 		local bpFull = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_BP_FULL")
-		local data = s:GetData()
 		if data == nil then
-			return s:Failure("LOAD_NOT_READY", 0)
+			return runState:Failure("LOAD_NOT_READY", 0)
 		end
 		if data.lastActionId == clientActionId then
-			return s:Success(data.run, data.version, false)
+			return runState:Success(data.run, data.version, false)
 		end
 		if data.version ~= expectedVersion then
-			return s:Failure("VERSION_CONFLICT", data.version)
+			return runState:Failure("VERSION_CONFLICT", data.version)
 		end
 		if data.state ~= "ACTIVE_WAITING_INPUT" then
-			return s:Failure("STATE_INVALID", data.version)
+			return runState:Failure("STATE_INVALID", data.version)
 		end
 		if data.run.ownerProfileCode ~= ownerProfileCode or data.run.runId ~= runId then
-			return s:Failure("NOT_OWNER", data.version)
+			return runState:Failure("NOT_OWNER", data.version)
 		end
 		if data.run.manual == nil then
-			return s:Failure("MANUAL_RUN_MISSING", data.version)
+			return runState:Failure("MANUAL_RUN_MISSING", data.version)
 		end
 		
 		local cooperationContext = nil
@@ -46,7 +46,7 @@ script PlayerRunStateSupportLogic extends Logic
 			data.run.manual, data.run.manual.playerPartyId, command, argument)
 		data.run.manual.cooperationResponseContext = nil
 		if not applied.ok then
-			return s:Failure(applied.code, data.version)
+			return runState:Failure(applied.code, data.version)
 		end
 		if applied.stopReason == "NONE" or applied.stopReason == "BOSS_SESSION_WAITING" then
 			applied = _ManualExplorationLogic:AdvanceUntilStop(data.run.manual, data.run.manual.playerPartyId,
@@ -56,215 +56,63 @@ script PlayerRunStateSupportLogic extends Logic
 		local currentNode = _ManualExplorationLogic:GetNodeForRun(data.run.manual, playerParty.nodeId)
 		data.run.manual.currentNodeType = currentNode ~= nil and currentNode.nodeType or "UNKNOWN"
 		data.run.currentNodeId = playerParty.nodeId
-		local replay = nil
-		if applied.stopReason == "REPLAY" or applied.stopReason == "RIVAL_REPLAY" then
-			local rivalBattleMeta = applied.stopReason == "RIVAL_REPLAY"
-				and data.run.manual.pendingRivalBattle or nil
-			local encounterKind = "NORMAL"
-			local pendingBattleKind = playerParty.pendingNodeBattle ~= nil
-				and (playerParty.pendingNodeBattle.encounterKind or "") or ""
-			if pendingBattleKind == "HIDDEN_BOSS" then
-				encounterKind = "HIDDEN_BOSS"
-			end
-			if currentNode ~= nil and currentNode.encounterId ~= nil and currentNode.encounterId ~= "" then
-				local encounter = _ManualExplorationLogic:GetEncounterForRun(data.run.manual, currentNode.encounterId)
-				if encounter ~= nil and encounter.mobTier ~= nil and encounter.mobTier ~= "" and encounter.mobTier ~= "NONE" then
-					if pendingBattleKind ~= "HIDDEN_BOSS" then
-						encounterKind = encounter.mobTier
-					end
-				end
-			end
-			local battleSeed = data.run.seed + data.run.manual.turn
-			local combatEncounter = nil
-			if applied.stopReason == "RIVAL_REPLAY" and data.run.manual.pendingRivalBattle ~= nil then
-				local defenderSnapshots = data.run.manual.pendingRivalBattle.defenderSnapshots
-				combatEncounter = _ManualExplorationLogic:BuildRivalCombatEncounter(defenderSnapshots)
-			else
-				local repositoryKind = encounterKind == "HIDDEN_BOSS" and "BOSS" or encounterKind
-				local dungeonId = data.run.dungeonId or "DUN_LOW_FOREST"
-				local dungeon = _DungeonCatalogLogic:GetDungeon(dungeonId)
-				combatEncounter = _DungeonCombatCatalogLogic:BuildDungeonCombatEncounter(
-					dungeonId, repositoryKind, battleSeed,
-					dungeon ~= nil and dungeon.gradeOrder or 0,
-					dungeon ~= nil and dungeon.themeId or "")
-				if encounterKind == "HIDDEN_BOSS" then
-					combatEncounter = _DungeonExplorationRulesLogic:ApplyHiddenBossTier(combatEncounter)
-				end
-				local mutation = data.run.manual.environment.weeklyMutation
-				if mutation ~= nil and mutation.monsterAttackIncreased == true then
-					for _, monster in ipairs(combatEncounter.monsters or {}) do
-						monster.attack = math.floor((monster.attack or 0)
-							* _ExplorationRuleCatalogLogic:GetInteger("MANUAL_WEEKLY_MONSTER_POWER_PERCENT") / percentFull)
-						monster.magic = math.floor((monster.magic or 0)
-							* _ExplorationRuleCatalogLogic:GetInteger("MANUAL_WEEKLY_MONSTER_POWER_PERCENT") / percentFull)
-					end
-				end
-			end
-			local currentBattleSnapshots = s:BuildCurrentBattleSnapshots(playerParty, nil)
-			replay = _HeadlessCombatLogic:RunBattle(currentBattleSnapshots, combatEncounter, battleSeed)
-			replay.presentationKind = applied.stopReason == "RIVAL_REPLAY" and "RIVAL" or "MONSTER"
-			replay.ambushAgainstPlayer = rivalBattleMeta ~= nil and rivalBattleMeta.ambushAgainstPlayer == true
-			replay.ambushByPlayer = rivalBattleMeta ~= nil and rivalBattleMeta.ambushByPlayer == true
-			replay.preBattleDamageBp = rivalBattleMeta ~= nil and (rivalBattleMeta.preBattleDamageBp or 0) or 0
-			s:ApplyBattleResultToParty(playerParty, replay)
-			data.run.combat = { status = "COMPLETE", winner = replay.winner,
-				resolutionMode = replay.resolutionMode or "HEADLESS_FULL",
-				resolutionRuleVersion = replay.simRuleVersion or "",
-				endTick = replay.endTick, rngDrawIndex = replay.rngDrawIndex }
-			data.run.winner = replay.winner
-			_DungeonExplorationRulesLogic:ApplyThemeAction(playerParty, data.run.dungeonTheme or "", "COMBAT_END")
-			if applied.stopReason == "RIVAL_REPLAY" and data.run.manual.pendingRivalBattle ~= nil then
-				local rivalParty = data.run.manual.parties[data.run.manual.pendingRivalBattle.rivalPartyId
-					or data.run.manual.pendingRivalBattle.defenderPartyId]
-				if replay.winner == "PARTY" then
-					if rivalParty ~= nil then
-						rivalParty.state = "DEFEATED"
-					end
-					playerParty.knowledge = math.min(percentCap, playerParty.knowledge
-						+ _ExplorationRuleCatalogLogic:GetInteger("MANUAL_RIVAL_WIN_KNOWLEDGE_GAIN"))
-					playerParty.resourceScore = (playerParty.resourceScore or 0)
-						+ _ExplorationRuleCatalogLogic:GetInteger("MANUAL_RIVAL_WIN_RESOURCE_GAIN")
-				else
-					playerParty.supply = math.max(0, playerParty.supply
-						- _ExplorationRuleCatalogLogic:GetInteger("MANUAL_RIVAL_LOSS_SUPPLY_LOSS"))
-					playerParty.hpPercent = math.max(0, (playerParty.hpPercent or percentCap)
-						- _ExplorationRuleCatalogLogic:GetInteger("MANUAL_RIVAL_LOSS_HP_PERCENT"))
-					if playerParty.hpPercent <= 0 then
-						playerParty.state = "FORCED_RETIRED"
-						playerParty.retainedRewardBp = playerParty.retainedRewardBp
-							or _ExplorationRuleCatalogLogic:GetInteger("MANUAL_FORCED_RETIRE_RETAINED_REWARD_BP")
-						playerParty.injuryCause = playerParty.injuryCause or "RIVAL_DEFEAT"
-						applied.stopReason = "SETTLEMENT"
-						data.run.manual.stopReason = "SETTLEMENT"
-						log("DE-GDD10 RIVAL_DEFEAT_RETIRE party=" .. tostring(playerParty.partyId))
-					end
-				end
-				data.run.manual.pendingRivalBattle = nil
-			else
-				if replay.winner == "PARTY" then
-					playerParty.lastBattleMonsterDefeated = pendingBattleKind == "MONSTER"
-						and (replay.monsterDefeated or 0) or 0
-					playerParty.monsterKills = (playerParty.monsterKills or 0) + (replay.monsterDefeated or 0)
-				else
-					playerParty.lastBattleMonsterDefeated = 0
-				end
-				_ManualExplorationLogic:ResolveNodeBattle(data.run.manual, playerParty, replay.winner == "PARTY")
-				local mutation = data.run.manual.environment.weeklyMutation
-				if replay.winner == "PARTY" and mutation ~= nil and mutation.monsterRewardIncreased == true then
-					playerParty.lastBattleRewardBp = math.floor((playerParty.lastBattleRewardBp or bpFull)
-						* _ExplorationRuleCatalogLogic:GetInteger("MANUAL_WEEKLY_REWARD_PERCENT") / percentFull)
-					playerParty.resourceScore = (playerParty.resourceScore or 0)
-						+ _ExplorationRuleCatalogLogic:GetInteger("MANUAL_WEEKLY_REWARD_RESOURCE_BONUS")
-				end
-				if pendingBattleKind == "BOSS" then
-					-- The personal replay records this squad's contribution, but the persisted shared
-					-- ten-tick session may still accept late parties before it settles.
-					applied.stopReason = "BOSS_SESSION_WAITING"
-					data.run.manual.stopReason = "BOSS_SESSION_WAITING"
-				elseif replay.winner ~= "PARTY" then
-					playerParty.state = "FORCED_RETIRED"
-					playerParty.retainedRewardBp = playerParty.retainedRewardBp
-						or _ExplorationRuleCatalogLogic:GetInteger("MANUAL_FORCED_RETIRE_RETAINED_REWARD_BP")
-					applied.stopReason = "SETTLEMENT"
-				elseif playerParty.bossExitReady == true and data.run.manual.environment.centralGateOpen == true then
-					-- A victorious boss replay opens the central gate at this same node. Complete the
-					-- expedition immediately so the player never has to press an unrelated extra action.
-					playerParty.bossExitReady = false
-					playerParty.state = "FINISHED_CENTRAL_GATE"
-					playerParty.retainedRewardBp = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_SUCCESS_RETAINED_REWARD_BP")
-					applied.stopReason = "SETTLEMENT"
-					data.run.manual.stopReason = "SETTLEMENT"
-					log("DE-GDD10 BOSS_AUTO_EXIT party=" .. tostring(playerParty.partyId))
-				end
-			end
+		local replayResult = self:SupportHandleManualCombatReplay(data, runState, applied, playerParty, currentNode, percentCap, percentFull, bpFull)
+		if replayResult.ok ~= true then
+			return replayResult
 		end
-		if applied.stopReason == "SETTLEMENT" then
-			data.state = "FINISHED_UNCLAIMED"
-			data.run.state = "FINISHED_UNCLAIMED"
-			local settledParty = data.run.manual.parties[data.run.manual.playerPartyId]
-			local successfulExit = settledParty.state == "FINISHED_PORT" or settledParty.state == "FINISHED_CENTRAL_GATE"
-				or settledParty.state == "FINISHED_BOSS"
-			data.run.settlementOutcome = successfulExit and "SUCCESS" or (settledParty.injuryCause or "FAILED")
-			data.run.injuryCause = settledParty.injuryCause or "NONE"
-			data.run.winner = successfulExit and "PARTY" or "MONSTER"
-			local grossReward = math.max(0, (settledParty.knowledge or 0) + (settledParty.resourceScore or 0))
-			data.run.rewardAmount = math.floor(grossReward * (settledParty.retainedRewardBp or bpFull) / bpFull)
-			data.run.resultReport = _DungeonResultReportLogic:Build(data.run.manual, "MANUAL")
+		local replay = replayResult.replay
+		applied = replayResult.applied
+		self:SupportFinalizeManualCommandSettlement(data, applied, bpFull)
+		return self:SupportBuildManualCommandResult(data, runState, applied, replay, command, clientActionId)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void SupportFinalizeManualCommandSettlement(table data, table applied, integer bpFull)
+		if applied.stopReason ~= "SETTLEMENT" then
+			return
 		end
-		
+		data.state = "FINISHED_UNCLAIMED"
+		data.run.state = "FINISHED_UNCLAIMED"
+		local settledParty = data.run.manual.parties[data.run.manual.playerPartyId]
+		local successfulExit = settledParty.state == "FINISHED_PORT" or settledParty.state == "FINISHED_CENTRAL_GATE"
+			or settledParty.state == "FINISHED_BOSS"
+		data.run.settlementOutcome = successfulExit and "SUCCESS" or (settledParty.injuryCause or "FAILED")
+		data.run.injuryCause = settledParty.injuryCause or "NONE"
+		data.run.winner = successfulExit and "PARTY" or "MONSTER"
+		local grossReward = math.max(0, (settledParty.knowledge or 0) + (settledParty.resourceScore or 0))
+		data.run.rewardAmount = math.floor(grossReward * (settledParty.retainedRewardBp or bpFull) / bpFull)
+		data.run.resultReport = _DungeonResultReportLogic:Build(data.run.manual, "MANUAL")
+	end
+
+	@ExecSpace("ServerOnly")
+	method table SupportBuildManualCommandResult(table data, PlayerRunStateComponent runState, table applied, table replay, string command, string clientActionId)
 		local nextVersion = data.version + 1
 		data.version = nextVersion
 		data.lastActionId = clientActionId
 		data.lastActionKind = "MANUAL_COMMAND:" .. command
 		data.run.version = nextVersion
-		s.PayloadJson = s:EncodeData(data, "MANUAL_COMMAND")
-		local result = s:Success(data.run, nextVersion, true)
+		local payloadJson = runState:EncodeData(data, "MANUAL_COMMAND")
+		local result = runState:Success(data.run, nextVersion, true)
+		result.payloadJson = payloadJson
 		result.stopReason = applied.stopReason
 		if replay ~= nil then
-			result.replay = s:CopyClientSafe(replay)
+			result.replay = runState:CopyClientSafe(replay)
 		end
 		return result
 	end
 
 	@ExecSpace("ServerOnly")
-	method table SupportStartRun(any s, string ownerProfileCode, integer expectedVersion, string clientActionId, string dungeonId, string squadId, any squadComponent, any characterData, any inventory, any pendingJobs, any resources, string requestedRewardMode, table rivalSnapshotCandidates)
-		-- Builds local run state from injected rival snapshots; the transport/application layer owns external I/O.
-		local data = s:GetData()
-		if data == nil then
-			return s:Failure("LOAD_NOT_READY", 0)
-		end
-		if data.version ~= expectedVersion then
-			return s:Failure("VERSION_CONFLICT", data.version)
-		end
-		if data.lastActionId == clientActionId then
-			return s:Success(data.run, data.version, false)
-		end
-		if data.state ~= "NONE" and data.state ~= "CLAIMED" then
-			return s:Failure("STATE_INVALID", data.version)
-		end
-		
-		local dungeon = _DungeonCatalogLogic:GetDungeon(dungeonId)
-		if dungeon == nil or not dungeon.enabled then
-			return s:Failure("DUNGEON_INVALID", data.version)
-		end
-		local squadData = squadComponent:GetData()
-		local activeSquad = nil
-		for _, squad in ipairs(squadData.squads) do
-			if squad.squadId == squadId then
-				activeSquad = squad
-				break
-			end
-		end
-		local activeMemberIds = activeSquad ~= nil and activeSquad.memberIds or nil
-		if activeMemberIds == nil or #activeMemberIds
-				~= _ExplorationRuleCatalogLogic:GetInteger("MANUAL_RUN_SQUAD_MEMBER_COUNT") then
-			return s:Failure("SQUAD_INVALID", data.version)
-		end
-		local snapshots = {}
-		for _, characterId in ipairs(activeMemberIds) do
-			local eligibility = characterData:GetEligibility(characterId, pendingJobs)
-			if not eligibility.ok then
-				return s:Failure(eligibility.code, data.version)
-			end
-			local snapshot = characterData:BuildCombatantSnapshot(characterId, inventory)
-			if snapshot == nil then
-				return s:Failure("SNAPSHOT_FAILED", data.version)
-			end
-			table.insert(snapshots, snapshot)
-		end
-		
-		local rewardMode = requestedRewardMode == "PRACTICE" and "PRACTICE" or "STANDARD"
-		local nextVersion = data.version + 1
-		local manualSeed = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_RIVAL_SELECTION_SEED_OFFSET") + nextVersion
-		local runId = _UtilLogic:NewGuid()
+	method table SupportBuildManualRivalMatch(Entity ownerEntity, table snapshots, table dungeon, integer manualSeed,
+			integer nextVersion, table rivalSnapshotCandidates, string squadName)
+		-- Builds the rival roster and public snapshot for a manual run start.
 		local selectedPower = 0
 		for _, selectedSnapshot in ipairs(snapshots) do
 			selectedPower += selectedSnapshot.power or 0
 		end
 		local nowUtcMs = DateTime.UtcNow.Elapsed
-		local core = s.Entity:GetComponent("script.PlayerCoreDataComponent")
+		local core = ownerEntity:GetComponent("script.PlayerCoreDataComponent")
 		local publicOwnerId = core ~= nil and core:GetOrCreatePublicOwnerId() or ""
-		local ownedPublic = _AsyncSnapshotLogic:Publish({ publicOwnerId = publicOwnerId, squadName = activeSquad.squadId,
+		local ownedPublic = _AsyncSnapshotLogic:Publish({ publicOwnerId = publicOwnerId, squadName = squadName,
 			combatants = snapshots, power = selectedPower }, nowUtcMs,
 			_CalendarRuleCatalogLogic:GetInteger("UTC_WEEK_MILLISECONDS"), nextVersion)
 		local partyCount = _ManualExplorationLogic:GetPartyCountForDungeon(dungeon)
@@ -281,40 +129,19 @@ script PlayerRunStateSupportLogic extends Logic
 			nowUtcMs, partyCount - 1,
 			_ExplorationRuleCatalogLogic:GetInteger("MANUAL_PUBLIC_RIVAL_LIMIT"), selectedPower)
 		for _, matchedParty in ipairs(matched.parties or {}) do
-			-- General-dungeon runtime persists combat facts only; presentation identity is generated on the client.
 			matchedParty.squadName = nil
 			matchedParty.displayName = nil
 			matchedParty.appearance = nil
 		end
-		log("DE-MANUAL MATCH_READY parties=" .. tostring(partyCount) .. " userRivals=" .. tostring(matched.userCount)
-			.. " generatedRivals=" .. tostring(matched.npcCount) .. " injectedCandidates=" .. tostring(#eligibleRivals)
-			.. " lower=" .. tostring(matched.bandCounts.LOW)
-			.. " similar=" .. tostring(matched.bandCounts.SIMILAR) .. " stronger=" .. tostring(matched.bandCounts.HIGH))
-		local dungeonConvenience = _SeasonPassEntitlementLogic:GetDungeonModifiers(resources:GetData(), nowUtcMs, false)
-		for _, snapshot in ipairs(snapshots) do
-			snapshot.dungeonConvenience = dungeonConvenience
-		end
-		local manualRun = _ManualExplorationLogic:CreateRunWithRivals(
-			manualSeed, snapshots, matched.parties, partyCount)
-		_ManualExplorationLogic:ConfigureDungeon(manualRun, dungeon.dungeonId, dungeon.themeId, dungeon.grade)
-		local chargeOperationId = ""
-		if rewardMode == "STANDARD" then
-			if resources == nil then
-				return s:Failure("RESOURCE_COMPONENT_MISSING", data.version)
-			end
-			chargeOperationId = "manual-charge:" .. clientActionId
-			local charge = resources:ConsumeRewardCharge(chargeOperationId, nowUtcMs)
-			if not charge.ok then
-				return s:Failure(charge.code, data.version)
-			end
-		end
-		if not characterData:SetRunLock(activeSquad.memberIds, runId) then
-			if rewardMode == "STANDARD" then
-				resources:RefundConsumedRewardCharge(chargeOperationId,
-					"manual-charge-lock-failure:" .. runId, nowUtcMs)
-			end
-			return s:Failure("RUN_LOCK_FAILED", data.version)
-		end
+		return { ownedPublic = ownedPublic, matched = matched, partyCount = partyCount,
+			eligibleRivalCount = #eligibleRivals, nowUtcMs = nowUtcMs }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table SupportCreateManualRunRecord(table data, PlayerRunStateComponent runState, string ownerProfileCode,
+			integer nextVersion, string clientActionId, string runId, integer manualSeed, table activeSquad,
+			table activeMemberIds, table dungeon, table manualRun, string rewardMode, string chargeOperationId)
+		-- Materializes the persisted manual run envelope after rival matching succeeds.
 		local run = {
 			schemaVersion = 1,
 			simRuleVersion = _HeadlessCombatLogic.SimRuleVersion,
@@ -349,77 +176,199 @@ script PlayerRunStateSupportLogic extends Logic
 		data.lastActionId = clientActionId
 		data.lastActionKind = "START_RUN"
 		data.run = run
-		s.PayloadJson = s:EncodeData(data, "START_RUN")
+		local payloadJson = runState:EncodeData(data, "START_RUN")
 		log("DE-MANUAL RUN_SNAPSHOT run=" .. tostring(runId) .. " rules=" .. tostring(run.runRulesVersion)
 			.. " balance=" .. tostring(run.balanceVersion) .. " content=" .. tostring(run.contentVersion)
 			.. " collapseTurn=" .. tostring(run.manual.environment.collapseTurn))
-		local persisted = s:GetData()
-		local result = s:Success(persisted.run, nextVersion, true)
-		result.publicSnapshot = ownedPublic
-		return result
+		local result = runState:Success(data.run, nextVersion, true)
+		result.payloadJson = payloadJson
+		return { run = run, result = result, payloadJson = payloadJson }
 	end
 
 	@ExecSpace("ServerOnly")
-	method table SupportCancelBeforeFirstAction(any s, string ownerProfileCode, string runId, integer expectedVersion, string clientActionId, any resources, any characterData)
-		-- Restores the exact pre-dispatch account state only while the local squad has taken no action.
-		local data = s:GetData()
+	method table SupportStartRun(table dataIn, Entity ownerEntity, PlayerRunStateComponent runState, string ownerProfileCode, integer expectedVersion, string clientActionId, string dungeonId, string squadId, any squadComponent, any characterData, any inventory, any pendingJobs, any resources, string requestedRewardMode, table rivalSnapshotCandidates)
+		local data = dataIn
+		local squadComponentHandle = squadComponent
+		local characterDataRows = characterData
+		local resourcesHandle = resources
+		-- Builds local run state from injected rival snapshots; the transport/application layer owns external I/O.
 		if data == nil then
-			return s:Failure("LOAD_NOT_READY", 0)
+			return runState:Failure("LOAD_NOT_READY", 0)
+		end
+		if data.version ~= expectedVersion then
+			return runState:Failure("VERSION_CONFLICT", data.version)
+		end
+		if data.lastActionId == clientActionId then
+			return runState:Success(data.run, data.version, false)
+		end
+		if data.state ~= "NONE" and data.state ~= "CLAIMED" then
+			return runState:Failure("STATE_INVALID", data.version)
+		end
+		
+		local dungeon = _DungeonCatalogLogic:GetDungeon(dungeonId)
+		if dungeon == nil or not dungeon.enabled then
+			return runState:Failure("DUNGEON_INVALID", data.version)
+		end
+		local squadValidation = self:SupportValidateStartRunSquad(squadComponentHandle, characterDataRows, inventory,
+			pendingJobs, squadId, data.version, runState)
+		if squadValidation.ok ~= true then
+			return squadValidation.result
+		end
+		local activeSquad = squadValidation.activeSquad
+		local activeMemberIds = squadValidation.activeMemberIds
+		local snapshots = squadValidation.snapshots
+		
+		local rewardMode = requestedRewardMode == "PRACTICE" and "PRACTICE" or "STANDARD"
+		local nextVersion = data.version + 1
+		local manualSeed = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_RIVAL_SELECTION_SEED_OFFSET") + nextVersion
+		local runId = _UtilLogic:NewGuid()
+		local rivalMatch = self:SupportBuildManualRivalMatch(ownerEntity, snapshots, dungeon, manualSeed,
+			nextVersion, rivalSnapshotCandidates, activeSquad.squadId)
+		local ownedPublic = rivalMatch.ownedPublic
+		local matched = rivalMatch.matched
+		log("DE-MANUAL MATCH_READY parties=" .. tostring(rivalMatch.partyCount) .. " userRivals=" .. tostring(matched.userCount)
+			.. " generatedRivals=" .. tostring(matched.npcCount) .. " injectedCandidates=" .. tostring(rivalMatch.eligibleRivalCount)
+			.. " lower=" .. tostring(matched.bandCounts.LOW)
+			.. " similar=" .. tostring(matched.bandCounts.SIMILAR) .. " stronger=" .. tostring(matched.bandCounts.HIGH))
+		local dungeonConvenience = _SeasonPassEntitlementLogic:GetDungeonModifiers(resourcesHandle:GetData(),
+			rivalMatch.nowUtcMs, false)
+		for _, snapshot in ipairs(snapshots) do
+			snapshot.dungeonConvenience = dungeonConvenience
+		end
+		local manualRun = _ManualExplorationLogic:CreateRunWithRivals(
+			manualSeed, snapshots, matched.parties, rivalMatch.partyCount)
+		_ManualExplorationLogic:ConfigureDungeon(manualRun, dungeon.dungeonId, dungeon.themeId, dungeon.grade)
+		local chargeResult = self:SupportChargeAndLockStartRun(rewardMode, resources, resourcesHandle,
+			characterDataRows, activeSquad, clientActionId, runId, rivalMatch.nowUtcMs, data.version, runState)
+		if chargeResult.ok ~= true then
+			return chargeResult.result
+		end
+		local created = self:SupportCreateManualRunRecord(data, runState, ownerProfileCode, nextVersion,
+			clientActionId, runId, manualSeed, activeSquad, activeMemberIds, dungeon, manualRun, rewardMode,
+			chargeResult.chargeOperationId)
+		created.result.publicSnapshot = ownedPublic
+		return created.result
+	end
+
+	@ExecSpace("ServerOnly")
+	method table SupportValidateStartRunSquad(any squadComponent, any characterData, any inventory, any pendingJobs,
+			string squadId, integer dataVersion, PlayerRunStateComponent runState)
+		local squadData = squadComponent:GetData()
+		local activeSquad = nil
+		for _, squad in ipairs(squadData.squads) do
+			if squad.squadId == squadId then
+				activeSquad = squad
+				break
+			end
+		end
+		local activeMemberIds = activeSquad ~= nil and activeSquad.memberIds or nil
+		if activeMemberIds == nil or #activeMemberIds
+				~= _ExplorationRuleCatalogLogic:GetInteger("MANUAL_RUN_SQUAD_MEMBER_COUNT") then
+			return { ok = false, result = runState:Failure("SQUAD_INVALID", dataVersion) }
+		end
+		local snapshots = {}
+		for _, characterId in ipairs(activeMemberIds) do
+			local eligibility = characterData:GetEligibility(characterId, pendingJobs)
+			if not eligibility.ok then
+				return { ok = false, result = runState:Failure(eligibility.code, dataVersion) }
+			end
+			local snapshot = characterData:BuildCombatantSnapshot(characterId, inventory)
+			if snapshot == nil then
+				return { ok = false, result = runState:Failure("SNAPSHOT_FAILED", dataVersion) }
+			end
+			table.insert(snapshots, snapshot)
+		end
+		return { ok = true, activeSquad = activeSquad, activeMemberIds = activeMemberIds, snapshots = snapshots }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table SupportChargeAndLockStartRun(string rewardMode, any resources, any resourcesHandle, any characterDataRows,
+			table activeSquad, string clientActionId, string runId, integer nowUtcMs, integer dataVersion,
+			PlayerRunStateComponent runState)
+		local chargeOperationId = ""
+		if rewardMode == "STANDARD" then
+			if resources == nil then
+				return { ok = false, result = runState:Failure("RESOURCE_COMPONENT_MISSING", dataVersion) }
+			end
+			chargeOperationId = "manual-charge:" .. clientActionId
+			local charge = resourcesHandle:ConsumeRewardCharge(chargeOperationId, nowUtcMs)
+			if not charge.ok then
+				return { ok = false, result = runState:Failure(charge.code, dataVersion) }
+			end
+		end
+		if not characterDataRows:SetRunLock(activeSquad.memberIds, runId) then
+			if rewardMode == "STANDARD" then
+				resourcesHandle:RefundConsumedRewardCharge(chargeOperationId,
+					"manual-charge-lock-failure:" .. runId, nowUtcMs)
+			end
+			return { ok = false, result = runState:Failure("RUN_LOCK_FAILED", dataVersion) }
+		end
+		return { ok = true, chargeOperationId = chargeOperationId }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table SupportCancelBeforeFirstAction(table dataIn, Entity ownerEntity, PlayerRunStateComponent runState, string ownerProfileCode, string runId, integer expectedVersion, string clientActionId, any resources, any characterData)
+		local data = dataIn
+		local resourcesHandle = resources
+		local characterDataRows = characterData
+		-- Restores the exact pre-dispatch account state only while the local squad has taken no action.
+		if data == nil then
+			return runState:Failure("LOAD_NOT_READY", 0)
 		end
 		if data.lastActionId == clientActionId then
 			if data.lastActionKind ~= "CANCEL_BEFORE_FIRST_ACTION" then
-				return s:Failure("ACTION_ID_REUSED", data.version)
+				return runState:Failure("ACTION_ID_REUSED", data.version)
 			end
-			local duplicate = s:Success(data.run, data.version, false)
+			local duplicate = runState:Success(data.run, data.version, false)
 			duplicate.cancelled = true
 			duplicate.requiresSave = true
 			return duplicate
 		end
 		if data.version ~= expectedVersion then
-			return s:Failure("VERSION_CONFLICT", data.version)
+			return runState:Failure("VERSION_CONFLICT", data.version)
 		end
 		if data.state ~= "ACTIVE_WAITING_INPUT" then
-			return s:Failure("STATE_INVALID", data.version)
+			return runState:Failure("STATE_INVALID", data.version)
 		end
 		if data.run == nil or data.run.ownerProfileCode ~= ownerProfileCode or data.run.runId ~= runId then
-			return s:Failure("NOT_OWNER", data.version)
+			return runState:Failure("NOT_OWNER", data.version)
 		end
 		local manual = data.run.manual
 		if manual == nil then
-			return s:Failure("MANUAL_RUN_MISSING", data.version)
+			return runState:Failure("MANUAL_RUN_MISSING", data.version)
 		end
 		local party = manual.parties ~= nil and manual.parties[manual.playerPartyId] or nil
 		if party == nil then
-			return s:Failure("PARTY_NOT_FOUND", data.version)
+			return runState:Failure("PARTY_NOT_FOUND", data.version)
 		end
 		local pendingActivity = party.pendingActivity
 		local pendingEncounter = party.pendingEncounter
 		if (manual.turn or 0) ~= 0 or (party.commandIndex or 0) ~= 0 or #(manual.decisionTrace or {}) > 1
 			or (pendingActivity ~= nil and pendingActivity.kind ~= "NONE")
 			or (pendingEncounter ~= nil and pendingEncounter.kind ~= "NONE") then
-			return s:Failure("FIRST_ACTION_ALREADY_TAKEN", data.version)
+			return runState:Failure("FIRST_ACTION_ALREADY_TAKEN", data.version)
 		end
 		if characterData == nil then
-			return s:Failure("CHARACTER_COMPONENT_MISSING", data.version)
+			return runState:Failure("CHARACTER_COMPONENT_MISSING", data.version)
 		end
 		local refundMutated = false
 		if data.run.rewardMode == "STANDARD" then
 			if resources == nil then
-				return s:Failure("RESOURCE_COMPONENT_MISSING", data.version)
+				return runState:Failure("RESOURCE_COMPONENT_MISSING", data.version)
 			end
 			local consumeOperationId = data.run.entryChargeOperationId or ""
 			if consumeOperationId == "" then
 				local startActionId = data.run.startActionId or data.lastActionId or ""
 				consumeOperationId = startActionId ~= "" and ("manual-charge:" .. startActionId) or ""
 			end
-			local refund = resources:RefundConsumedRewardCharge(consumeOperationId,
+			local refund = resourcesHandle:RefundConsumedRewardCharge(consumeOperationId,
 				"manual-charge-cancel:" .. data.run.runId, DateTime.UtcNow.Elapsed)
 			if not refund.ok then
-				return s:Failure(refund.code, data.version)
+				return runState:Failure(refund.code, data.version)
 			end
 			refundMutated = refund.mutated == true
 		end
-		characterData:ClearRunLock(data.run.runId)
+		characterDataRows:ClearRunLock(data.run.runId)
 		local cancelledRunId = data.run.runId
 		local nextVersion = data.version + 1
 		data.state = "NONE"
@@ -428,8 +377,9 @@ script PlayerRunStateSupportLogic extends Logic
 		data.lastActionId = clientActionId
 		data.lastActionKind = "CANCEL_BEFORE_FIRST_ACTION"
 		data.run = { runId = "" }
-		s.PayloadJson = s:EncodeData(data, "CANCEL_BEFORE_FIRST_ACTION")
-		local result = s:Success(data.run, nextVersion, true)
+		local payloadJson = runState:EncodeData(data, "CANCEL_BEFORE_FIRST_ACTION")
+		local result = runState:Success(data.run, nextVersion, true)
+		result.payloadJson = payloadJson
 		result.cancelled = true
 		result.requiresSave = true
 		result.refundMutated = refundMutated
@@ -438,4 +388,152 @@ script PlayerRunStateSupportLogic extends Logic
 		return result
 	end
 
+	@ExecSpace("ServerOnly")
+	method table SupportHandleManualCombatReplay(table dataIn, PlayerRunStateComponent runState, table appliedIn, table playerPartyIn, table currentNode, integer percentCap, integer percentFull, integer bpFull)
+		local data = dataIn
+		local applied = appliedIn
+		local playerParty = playerPartyIn
+		-- Runs the pending monster or rival battle replay and folds its outcome back into the run.
+		local replay = nil
+		if applied.stopReason ~= "REPLAY" and applied.stopReason ~= "RIVAL_REPLAY" then
+			return { ok = true, replay = replay, applied = applied }
+		end
+		local rivalBattleMeta = applied.stopReason == "RIVAL_REPLAY"
+			and data.run.manual.pendingRivalBattle or nil
+		local combatEncounter = self:SupportBuildManualCombatEncounter(data, applied, playerParty, currentNode, percentFull)
+		local battleSeed = data.run.seed + data.run.manual.turn
+		local currentBattleSnapshots = runState:BuildCurrentBattleSnapshots(playerParty, nil)
+		replay = _HeadlessCombatLogic:RunBattle(currentBattleSnapshots, combatEncounter, battleSeed)
+		replay.presentationKind = applied.stopReason == "RIVAL_REPLAY" and "RIVAL" or "MONSTER"
+		replay.ambushAgainstPlayer = rivalBattleMeta ~= nil and rivalBattleMeta.ambushAgainstPlayer == true
+		replay.ambushByPlayer = rivalBattleMeta ~= nil and rivalBattleMeta.ambushByPlayer == true
+		replay.preBattleDamageBp = rivalBattleMeta ~= nil and (rivalBattleMeta.preBattleDamageBp or 0) or 0
+		runState:ApplyBattleResultToParty(playerParty, replay)
+		data.run.combat = { status = "COMPLETE", winner = replay.winner,
+			resolutionMode = replay.resolutionMode or "HEADLESS_FULL",
+			resolutionRuleVersion = replay.simRuleVersion or "",
+			endTick = replay.endTick, rngDrawIndex = replay.rngDrawIndex }
+		data.run.winner = replay.winner
+		_DungeonExplorationRulesLogic:ApplyThemeAction(playerParty, data.run.dungeonTheme or "", "COMBAT_END")
+		if applied.stopReason == "RIVAL_REPLAY" and data.run.manual.pendingRivalBattle ~= nil then
+			applied = self:SupportApplyRivalReplayOutcome(data, applied, playerParty, replay, percentCap)
+		else
+			applied = self:SupportApplyMonsterReplayOutcome(data, applied, playerParty, replay, percentFull, bpFull)
+		end
+		return { ok = true, replay = replay, applied = applied }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table SupportBuildManualCombatEncounter(table data, table applied, table playerParty, table currentNode, integer percentFull)
+		local encounterKind = "NORMAL"
+		local pendingBattleKind = playerParty.pendingNodeBattle ~= nil
+			and (playerParty.pendingNodeBattle.encounterKind or "") or ""
+		if pendingBattleKind == "HIDDEN_BOSS" then
+			encounterKind = "HIDDEN_BOSS"
+		end
+		if currentNode ~= nil and currentNode.encounterId ~= nil and currentNode.encounterId ~= "" then
+			local encounter = _ManualExplorationLogic:GetEncounterForRun(data.run.manual, currentNode.encounterId)
+			if encounter ~= nil and encounter.mobTier ~= nil and encounter.mobTier ~= "" and encounter.mobTier ~= "NONE" then
+				if pendingBattleKind ~= "HIDDEN_BOSS" then
+					encounterKind = encounter.mobTier
+				end
+			end
+		end
+		if applied.stopReason == "RIVAL_REPLAY" and data.run.manual.pendingRivalBattle ~= nil then
+			local defenderSnapshots = data.run.manual.pendingRivalBattle.defenderSnapshots
+			return _ManualExplorationLogic:BuildRivalCombatEncounter(defenderSnapshots)
+		end
+		local repositoryKind = encounterKind == "HIDDEN_BOSS" and "BOSS" or encounterKind
+		local dungeonId = data.run.dungeonId or "DUN_LOW_FOREST"
+		local dungeon = _DungeonCatalogLogic:GetDungeon(dungeonId)
+		local combatEncounter = _DungeonCombatCatalogLogic:BuildDungeonCombatEncounter(
+			dungeonId, repositoryKind, data.run.seed + data.run.manual.turn,
+			dungeon ~= nil and dungeon.gradeOrder or 0,
+			dungeon ~= nil and dungeon.themeId or "")
+		if encounterKind == "HIDDEN_BOSS" then
+			combatEncounter = _DungeonExplorationRulesLogic:ApplyHiddenBossTier(combatEncounter)
+		end
+		local mutation = data.run.manual.environment.weeklyMutation
+		if mutation ~= nil and mutation.monsterAttackIncreased == true then
+			local weeklyMonsterPowerPercent = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_WEEKLY_MONSTER_POWER_PERCENT")
+			for _, monster in ipairs(combatEncounter.monsters or {}) do
+				monster.attack = math.floor((monster.attack or 0)
+					* weeklyMonsterPowerPercent / percentFull)
+				monster.magic = math.floor((monster.magic or 0)
+					* weeklyMonsterPowerPercent / percentFull)
+			end
+		end
+		return combatEncounter
+	end
+
+	@ExecSpace("ServerOnly")
+	method table SupportApplyRivalReplayOutcome(table data, table applied, table playerParty, table replay, integer percentCap)
+		local rivalParty = data.run.manual.parties[data.run.manual.pendingRivalBattle.rivalPartyId
+			or data.run.manual.pendingRivalBattle.defenderPartyId]
+		if replay.winner == "PARTY" then
+			if rivalParty ~= nil then
+				rivalParty.state = "DEFEATED"
+			end
+			playerParty.knowledge = math.min(percentCap, playerParty.knowledge
+				+ _ExplorationRuleCatalogLogic:GetInteger("MANUAL_RIVAL_WIN_KNOWLEDGE_GAIN"))
+			playerParty.resourceScore = (playerParty.resourceScore or 0)
+				+ _ExplorationRuleCatalogLogic:GetInteger("MANUAL_RIVAL_WIN_RESOURCE_GAIN")
+		else
+			playerParty.supply = math.max(0, playerParty.supply
+				- _ExplorationRuleCatalogLogic:GetInteger("MANUAL_RIVAL_LOSS_SUPPLY_LOSS"))
+			playerParty.hpPercent = math.max(0, (playerParty.hpPercent or percentCap)
+				- _ExplorationRuleCatalogLogic:GetInteger("MANUAL_RIVAL_LOSS_HP_PERCENT"))
+			if playerParty.hpPercent <= 0 then
+				playerParty.state = "FORCED_RETIRED"
+				playerParty.retainedRewardBp = playerParty.retainedRewardBp
+					or _ExplorationRuleCatalogLogic:GetInteger("MANUAL_FORCED_RETIRE_RETAINED_REWARD_BP")
+				playerParty.injuryCause = playerParty.injuryCause or "RIVAL_DEFEAT"
+				applied.stopReason = "SETTLEMENT"
+				data.run.manual.stopReason = "SETTLEMENT"
+				log("DE-GDD10 RIVAL_DEFEAT_RETIRE party=" .. tostring(playerParty.partyId))
+			end
+		end
+		data.run.manual.pendingRivalBattle = nil
+		return applied
+	end
+
+	@ExecSpace("ServerOnly")
+	method table SupportApplyMonsterReplayOutcome(table data, table applied, table playerParty, table replay, integer percentFull, integer bpFull)
+		local pendingBattleKind = playerParty.pendingNodeBattle ~= nil
+			and (playerParty.pendingNodeBattle.encounterKind or "") or ""
+		if replay.winner == "PARTY" then
+			playerParty.lastBattleMonsterDefeated = pendingBattleKind == "MONSTER"
+				and (replay.monsterDefeated or 0) or 0
+			playerParty.monsterKills = (playerParty.monsterKills or 0) + (replay.monsterDefeated or 0)
+		else
+			playerParty.lastBattleMonsterDefeated = 0
+		end
+		_ManualExplorationLogic:ResolveNodeBattle(data.run.manual, playerParty, replay.winner == "PARTY")
+		local mutation = data.run.manual.environment.weeklyMutation
+		if replay.winner == "PARTY" and mutation ~= nil and mutation.monsterRewardIncreased == true then
+			playerParty.lastBattleRewardBp = math.floor((playerParty.lastBattleRewardBp or bpFull)
+				* _ExplorationRuleCatalogLogic:GetInteger("MANUAL_WEEKLY_REWARD_PERCENT") / percentFull)
+			playerParty.resourceScore = (playerParty.resourceScore or 0)
+				+ _ExplorationRuleCatalogLogic:GetInteger("MANUAL_WEEKLY_REWARD_RESOURCE_BONUS")
+		end
+		if pendingBattleKind == "BOSS" then
+			applied.stopReason = "BOSS_SESSION_WAITING"
+			data.run.manual.stopReason = "BOSS_SESSION_WAITING"
+		elseif replay.winner ~= "PARTY" then
+			playerParty.state = "FORCED_RETIRED"
+			playerParty.retainedRewardBp = playerParty.retainedRewardBp
+				or _ExplorationRuleCatalogLogic:GetInteger("MANUAL_FORCED_RETIRE_RETAINED_REWARD_BP")
+			applied.stopReason = "SETTLEMENT"
+		elseif playerParty.bossExitReady == true and data.run.manual.environment.centralGateOpen == true then
+			playerParty.bossExitReady = false
+			playerParty.state = "FINISHED_CENTRAL_GATE"
+			playerParty.retainedRewardBp = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_SUCCESS_RETAINED_REWARD_BP")
+			applied.stopReason = "SETTLEMENT"
+			data.run.manual.stopReason = "SETTLEMENT"
+			log("DE-GDD10 BOSS_AUTO_EXIT party=" .. tostring(playerParty.partyId))
+		end
+		return applied
+	end
 end
+
+

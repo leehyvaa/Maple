@@ -4,6 +4,18 @@ script SquadRuleCatalogLogic extends Logic
 	property boolean CatalogReady = false
 
 	property string LastErrorCode = ""
+	@ExecSpace("ServerOnly")
+	method table ValidationFail(string code, string dataSet, integer row, string column)
+		return _ValidationResultLogic:Fail(code, dataSet, row, column)
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean FailCatalog(string code, string dataSet, integer row, string column)
+		self:ValidationFail(code, dataSet, row, column)
+		return false
+	end
+
+
 
 	property table RulesById = nil
 
@@ -25,9 +37,9 @@ script SquadRuleCatalogLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method boolean FailLoad(string code)
-		-- Performs fail load within the script's declared authority.
 		self.LastErrorCode = code
 		self.CatalogReady = false
+		self:ValidationFail(code, "", 0, "")
 		return false
 	end
 

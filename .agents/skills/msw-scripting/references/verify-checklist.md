@@ -88,12 +88,39 @@ For the logs collected in Step 1:
 
 ---
 
+---
+
+## Step 3b — Build error count is a number, and "build error 0" is not the bar
+
+Two rules that exist because both were violated in this project (2026-07-26/27):
+
+- [ ] **Record the build error count before and after the change, as numbers.** "No errors" is a
+      claim, not a measurement. `0 → 0` and `1657 → 0` are measurements.
+- [ ] **A missing READY marker is a FAIL even at build error 0.** Dropping the one-line `@Logic`
+      annotation still compiles, and a static architecture gate can even report *improved* metrics —
+      but the singleton is never registered, so `_LogicName` is `nil` at runtime. The only signal is
+      the absence of that class's READY / `OnBeginPlay` log. So the bar is
+      **"build error 0 AND positive log evidence"**, never build error 0 alone.
+      If a class has no READY marker to look for, plant the marker *before* editing it.
+
+Related editing rule (Implement step, restated here because Verify is where it gets caught):
+**never rewrite a `.mlua` file wholesale — partial edits only.** Full rewrites can silently drop the
+annotation line or newline conventions. If it happens, `git checkout HEAD -- <file>` and redo with
+partial edits; do not retype from memory.
+
+If the change touched **no** engine-read file (`.mlua` / `.model` / `.ui` / `.map`) — only tooling,
+docs, CSV or dataset files — Steps 1 and 3 have nothing to re-interpret and may be skipped. State
+that explicitly instead of implying a runtime check happened. Judge by *which files changed*, not by
+how small the task felt.
+
+---
+
 ## Step 4 — Final Verdict
 
 | Verdict | Condition | Next Action |
 |---------|-----------|-------------|
-| **PASS** | All checks OK + concrete log evidence that the feature worked | Report to user. Mark Verify todo as `completed` |
-| **FAIL** | Any check failed or evidence insufficient | Fix the cause → re-run from Step 1 |
+| **PASS** | All checks OK + build error count recorded + concrete log evidence (READY marker) that the feature worked | Report to user. Mark Verify todo as `completed` |
+| **FAIL** | Any check failed, evidence insufficient, or a changed class has no positive log | Fix the cause → re-run from Step 1 |
 
 ---
 

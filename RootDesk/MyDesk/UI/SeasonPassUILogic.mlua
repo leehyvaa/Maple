@@ -190,6 +190,13 @@ script SeasonPassUILogic extends Logic
 		if self.Snapshot == nil then
 			return
 		end
+		self:RenderSubscriptionAndInventory()
+		self:RenderSeasonPassPanel()
+		self:RenderHomeCosmeticPanel()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RenderSubscriptionAndInventory()
 		local monthly = self.Snapshot.monthlyPass
 		local monthlyBenefit = _PresentationCopyCatalogLogic:Text("ui.season.012") .. tostring(monthly.supplyStartFlat or 0)
 			.. _PresentationCopyCatalogLogic:Text("ui.season.013") .. tostring(monthly.supplyMaxFlat or 0)
@@ -231,6 +238,11 @@ script SeasonPassUILogic extends Logic
 		self.AccelerateButton.Entity.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.season.022")
 			.. tostring(wallet.exploration_accelerator
 			or 0)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RenderSeasonPassPanel()
+		local wallet = self.Snapshot.wallet or {}
 		local season = self.Snapshot.seasonPass
 		self.SeasonText.Text = season.seasonId .. "  ·  XP " .. tostring(season.xp) .. " / " .. tostring(season.maxXp)
 				.. _PresentationCopyCatalogLogic:Text("ui.season.023")
@@ -254,6 +266,10 @@ script SeasonPassUILogic extends Logic
 		self.PremiumClaimButton.Entity.TextGUIRendererComponent.Text = season.premiumUnlocked
 			and _PresentationCopyCatalogLogic:Text("ui.season.030")
 			or _PresentationCopyCatalogLogic:Text("ui.season.031")
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RenderHomeCosmeticPanel()
 		local home = self.Snapshot.homeCosmetic
 		local rows = home ~= nil and home.rows or {}
 		local nextRow = nil
@@ -329,6 +345,15 @@ script SeasonPassUILogic extends Logic
 					and _PresentationCopyCatalogLogic:Text("ui.season.041")
 					or _PresentationCopyCatalogLogic:Text("ui.season.042")))
 		self:Render()
+	end
+
+
+	@ExecSpace("ClientOnly")
+	method void ResetSession()
+		-- Clears session-scoped UI state before another screen owns presentation.
+		-- Must not call OnEndPlay: that is end-of-life teardown which disconnects every
+		-- ButtonClickEvent, and this Logic never re-runs OnBeginPlay to re-wire them.
+		-- This screen owns no session timer, so routing away releases nothing.
 	end
 
 end

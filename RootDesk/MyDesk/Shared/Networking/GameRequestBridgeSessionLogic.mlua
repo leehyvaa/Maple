@@ -1,0 +1,44 @@
+@Logic
+script GameRequestBridgeSessionLogic extends Logic
+
+	@ExecSpace("ServerOnly")
+	method void OnBeginPlay()
+		-- Confirms that session-scoped bridge routing is registered before RPC handling begins.
+		log("DE-ARCH GAME_REQUEST_BRIDGE_SESSION_READY")
+	end
+
+	@ExecSpace("Server")
+	method void RequestLoad(GameRequestBridgeComponent bridgeIn, string requestId)
+		local bridge = bridgeIn
+		-- Authenticates and builds the bootstrap client snapshot for one player session.
+		local userId = senderUserId
+		local authCode = _GameRequestBridgeSupportLogic:AuthorizeBootstrap(bridge, userId, requestId)
+		if authCode ~= "OK" then
+			bridge:ReceiveTrackedResult("Load", false, authCode, "error.auth_invalid", "", 0, requestId, userId)
+			return
+		end
+		
+		local manager = bridge.Entity:GetComponent("script.PlayerDBManagerComponent")
+		if manager == nil or not manager.LoadComplete then
+			local retryPolicy = _PersistenceRuntimePolicyCatalogLogic:GetClientLoadPollPolicy()
+			local retryPayload = retryPolicy ~= nil and _HttpService:JSONEncode({ retryPolicy = retryPolicy }) or ""
+			bridge:ReceiveTrackedResult("Load", false, "LOAD_NOT_READY", "error.load_not_ready",
+					retryPayload, 0, requestId, userId)
+			return
+		end
+		
+		local runState = bridge.Entity:GetComponent("script.PlayerRunStateComponent"):GetData()
+		bridge.LoadComplete = true
+		bridge.ActiveRunVersion = runState.version
+		local payloadJson = bridge.StaticBundleDelivered
+				and manager:BuildClientSnapshotJson() or manager:BuildBootstrapClientSnapshotJson()
+			if payloadJson ~= "" then
+				bridge.StaticBundleDelivered = true
+			end
+		log("DE-PH1 RPC_OK operation=Load")
+		bridge:ReceiveTrackedResult("Load", true, "OK", "", payloadJson, runState.version, requestId, userId)
+	end
+
+end
+
+

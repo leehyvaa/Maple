@@ -1,0 +1,336 @@
+@Logic
+script ExpeditionMaintenanceRosterPolicyLogic extends Logic
+
+	@ExecSpace("ClientOnly")
+	method table BuildDynamicSelections(table snapshot, string selectedCharacterId, string selectedItemId, string selectedSlot)
+		-- Builds dynamic selections from validated input without changing authority.
+		local characterIds = {}
+		for _, character in ipairs(snapshot ~= nil and snapshot.characters or {}) do
+			if character.retired ~= true then
+				table.insert(characterIds, character.characterId)
+			end
+		end
+		table.sort(characterIds)
+		local characterIndex = 1
+		for index, characterId in ipairs(characterIds) do
+			if characterId == selectedCharacterId then
+				characterIndex = index
+				break
+			end
+		end
+		if #characterIds > 0 then
+			selectedCharacterId = characterIds[characterIndex]
+		end
+		local itemIdsBySlot = { WEAPON = {}, ARMOR = {}, ACCESSORY = {} }
+		local itemIndexBySlot = { WEAPON = 1, ARMOR = 1, ACCESSORY = 1 }
+		local inventory = snapshot ~= nil and snapshot.inventory or nil
+		for itemId, item in pairs(inventory ~= nil and inventory.items or {}) do
+			if itemId ~= "schemaVersion" and item ~= nil and item.kind == "EQUIPMENT"
+				and itemIdsBySlot[item.slot] ~= nil then
+				table.insert(itemIdsBySlot[item.slot], itemId)
+			end
+		end
+		for _, ids in pairs(itemIdsBySlot) do
+			table.sort(ids)
+		end
+		local selected = inventory ~= nil and inventory.items ~= nil and inventory.items[selectedItemId] or nil
+		if selected ~= nil and itemIdsBySlot[selected.slot] ~= nil then
+			for index, itemId in ipairs(itemIdsBySlot[selected.slot]) do
+				if itemId == selectedItemId then
+					itemIndexBySlot[selected.slot] = index
+					break
+				end
+			end
+			selectedSlot = selected.slot
+		elseif #itemIdsBySlot.WEAPON > 0 then
+			selectedSlot = "WEAPON"
+			selectedItemId = itemIdsBySlot.WEAPON[1]
+		elseif #itemIdsBySlot.ARMOR > 0 then
+			selectedSlot = "ARMOR"
+			selectedItemId = itemIdsBySlot.ARMOR[1]
+		elseif #itemIdsBySlot.ACCESSORY > 0 then
+			selectedSlot = "ACCESSORY"
+			selectedItemId = itemIdsBySlot.ACCESSORY[1]
+		else
+			selectedItemId = ""
+		end
+		return { characterIds = characterIds, characterIndex = characterIndex,
+			selectedCharacterId = selectedCharacterId, selectedItemId = selectedItemId,
+			selectedSlot = selectedSlot, itemIdsBySlot = itemIdsBySlot, itemIndexBySlot = itemIndexBySlot }
+	end
+
+	@ExecSpace("ClientOnly")
+	method table BuildRosterEntries(table snapshot, table characterIds, string selectedCharacterId, integer capacity)
+		-- Builds roster entries from validated input without changing authority.
+		local entries = {}
+		for index = 1, capacity do
+			local characterId = characterIds ~= nil and characterIds[index] or nil
+			local entry = { visible = characterId ~= nil }
+			if characterId ~= nil then
+				local character = self:FindCharacter(snapshot, characterId)
+				local name = character ~= nil and self:CharacterDisplayName(character) or characterId
+				local injury = character ~= nil and character.injury ~= nil and character.injury.severity or "NONE"
+				local marker = characterId == selectedCharacterId and "● " or ""
+				entry.text = marker .. name .. "  Lv." .. tostring(character ~= nil and character.level or 1)
+					.. (injury == "HEAVY" and _PresentationCopyCatalogLogic:Text("ui.maintenance.019")
+						or (injury == "LIGHT" and _PresentationCopyCatalogLogic:Text("ui.maintenance.020") or ""))
+			end
+			entries[index] = entry
+		end
+		return entries
+	end
+
+	@ExecSpace("ClientOnly")
+	method integer CycleCharacterIndex(table characterIds, integer characterIndex, integer direction)
+		-- Evaluates cycle character index without presentation side effects.
+		if characterIds == nil or #characterIds == 0 then
+			return characterIndex
+		end
+		local nextIndex = characterIndex + direction
+		if nextIndex < 1 then
+			nextIndex = #characterIds
+		end
+		if nextIndex > #characterIds then
+			nextIndex = 1
+		end
+		return nextIndex
+	end
+
+	@ExecSpace("ClientOnly")
+	method table CycleItemForSlot(table itemIdsBySlot, table itemIndexBySlot, string selectedSlot, string slot)
+		-- Legacy rotation helper retained for callers that still need sequential stepping.
+		local ids = itemIdsBySlot ~= nil and itemIdsBySlot[slot] or nil
+		if ids == nil or #ids == 0 then
+			return { ok = false, code = "EMPTY" }
+		end
+		local index = itemIndexBySlot[slot] or 1
+		if selectedSlot == slot then
+			index += 1
+		end
+		if index > #ids then
+			index = 1
+		end
+		return { ok = true, index = index, itemId = ids[index], slot = slot }
+	end
+
+	@ExecSpace("ClientOnly")
+	method table BuildItemRosterEntries(table snapshot, table itemIds, string selectedItemId, integer buttonCount)
+		-- Builds item roster entries from validated input without changing authority.
+		local entries = {}
+		local items = snapshot ~= nil and snapshot.inventory ~= nil and snapshot.inventory.items or {}
+		for index = 1, buttonCount do
+			local itemId = itemIds ~= nil and itemIds[index] or nil
+			local item = itemId ~= nil and items[itemId] or nil
+			local entry = { visible = item ~= nil, text = "", selected = false }
+			if item ~= nil then
+				local mark = itemId == selectedItemId and "▶ " or ""
+				local bound = ""
+				if item.boundCharacterId ~= nil and item.boundCharacterId ~= "" then
+					bound = "\n[" .. self:CharacterNameById(snapshot, item.boundCharacterId) .. "]"
+				end
+				entry.text = mark .. self:EquipmentDisplayName(item)
+					.. "\nLv." .. tostring(item.minLevel or item.equipmentLevel or 1) .. bound
+				entry.selected = itemId == selectedItemId
+			end
+			entries[index] = entry
+		end
+		return entries
+	end
+
+	@ExecSpace("ClientOnly")
+	method string FormatItemSpec(table snapshot, table item)
+		-- Evaluates format item spec without presentation side effects.
+		if item == nil then
+			return _PresentationCopyCatalogLogic:Text("ui.maintenance.133")
+		end
+		local bonuses = item.bonuses or {}
+		return self:EquipmentDisplayName(item)
+			.. _PresentationCopyCatalogLogic:Text("ui.maintenance.083") .. self:SlotLabel(item.slot or "")
+			.. _PresentationCopyCatalogLogic:Text("ui.maintenance.084") .. tostring(item.minLevel or item.equipmentLevel or 1)
+			.. "\n" .. _PresentationCopyCatalogLogic:Text("ui.maintenance.136") .. " " .. tostring(bonuses.attack or 0)
+				.. "\n"
+				.. _PresentationCopyCatalogLogic:Text("ui.maintenance.138")
+				.. " "
+				.. tostring(bonuses.attackType
+				or bonuses.weaponType
+				or "-")
+			.. "\n" .. _PresentationCopyCatalogLogic:Text("ui.maintenance.137") .. " " .. tostring(bonuses.rangeMilli or 0)
+			.. _PresentationCopyCatalogLogic:Text("ui.maintenance.085") .. self:DisplayItem(snapshot,
+				item.boundCharacterId or "")
+	end
+
+	@ExecSpace("ClientOnly")
+	method string EquippedSlotLabel(table snapshot, string selectedCharacterId, string slot)
+		-- Evaluates equipped slot label without presentation side effects.
+		local inventory = snapshot ~= nil and snapshot.inventory or nil
+		local slots = inventory ~= nil and inventory.equippedByCharacter ~= nil
+			and inventory.equippedByCharacter[selectedCharacterId or ""] or nil
+		local field = slot == "WEAPON" and "weapon" or (slot == "ARMOR" and "armor" or "accessory")
+		local equippedId = slots ~= nil and (slots[field] or "") or ""
+		local equippedName = self:DisplayItem(snapshot, equippedId)
+		return self:SlotLabel(slot) .. "\n" .. _PresentationCopyCatalogLogic:Text("ui.maintenance.134")
+			.. " " .. equippedName
+	end
+
+	@ExecSpace("ClientOnly")
+	method table FindCharacter(table snapshot, string characterId)
+		-- Returns character for the current caller.
+		if snapshot == nil or snapshot.characters == nil then
+			return nil
+		end
+		for _, character in ipairs(snapshot.characters) do
+			if character.characterId == characterId then
+				return character
+			end
+		end
+		return nil
+	end
+
+	@ExecSpace("ClientOnly")
+	method string CharacterDisplayName(table character)
+		-- Evaluates character display name without presentation side effects.
+		if character ~= nil and character.displayName ~= nil and character.displayName ~= "" then
+			return character.displayName
+		end
+		return character ~= nil and character.characterId ~= nil and character.characterId ~= ""
+			and character.characterId or _PresentationCopyCatalogLogic:Text("ui.maintenance.022")
+	end
+
+	@ExecSpace("ClientOnly")
+	method string CharacterNameById(table snapshot, string characterId)
+		-- Evaluates character name by id without presentation side effects.
+		if characterId == nil or characterId == "" then
+			return _PresentationCopyCatalogLogic:Text("ui.maintenance.023")
+		end
+		local character = self:FindCharacter(snapshot, characterId)
+		return character ~= nil
+			and self:CharacterDisplayName(character)
+			or _PresentationCopyCatalogLogic:Text("ui.maintenance.022")
+	end
+
+	@ExecSpace("ClientOnly")
+	method string InjuryLabel(string injury)
+		-- Evaluates injury label without presentation side effects.
+		local names = { NONE = _PresentationCopyCatalogLogic:Text("ui.maintenance.023"),
+			LIGHT = _PresentationCopyCatalogLogic:Text("ui.maintenance.024"),
+			HEAVY = _PresentationCopyCatalogLogic:Text("ui.maintenance.025") }
+		return names[injury] or _PresentationCopyCatalogLogic:Text("ui.maintenance.026")
+	end
+
+	@ExecSpace("ClientOnly")
+	method string SlotLabel(string slot)
+		-- Evaluates slot label without presentation side effects.
+		local names = { WEAPON = _PresentationCopyCatalogLogic:Text("ui.maintenance.027"),
+			ARMOR = _PresentationCopyCatalogLogic:Text("ui.maintenance.028"),
+			ACCESSORY = _PresentationCopyCatalogLogic:Text("ui.maintenance.029") }
+		return names[slot] or _PresentationCopyCatalogLogic:Text("ui.maintenance.030")
+	end
+
+	@ExecSpace("ClientOnly")
+	method string EquipmentDisplayName(table item)
+		-- Evaluates equipment display name without presentation side effects.
+		if item ~= nil and item.displayName ~= nil and item.displayName ~= "" then
+			return item.displayName
+		end
+		local templateId = item ~= nil and (item.templateId or "") or ""
+		if templateId == nil or templateId == "" then
+			return _PresentationCopyCatalogLogic:Text("ui.maintenance.030")
+		end
+		return _PresentationCopyCatalogLogic:Text("ui.maintenance.031") .. string.gsub(templateId, "_", " ")
+	end
+
+	@ExecSpace("ClientOnly")
+	method string PolicyLabel(string policy)
+		-- Evaluates policy label without presentation side effects.
+		local names = { OFFENSE = _PresentationCopyCatalogLogic:Text("ui.maintenance.032"),
+			SURVIVAL = _PresentationCopyCatalogLogic:Text("ui.maintenance.033"),
+			EXPLORATION = _PresentationCopyCatalogLogic:Text("ui.maintenance.034"),
+			FARMING = _PresentationCopyCatalogLogic:Text("ui.maintenance.035"),
+			BALANCED = _PresentationCopyCatalogLogic:Text("ui.maintenance.036"),
+			CUSTOM = _PresentationCopyCatalogLogic:Text("ui.maintenance.037") }
+		return names[policy] or _PresentationCopyCatalogLogic:Text("ui.maintenance.038")
+	end
+
+	@ExecSpace("ClientOnly")
+	method integer StackableCount(table snapshot, string itemId)
+		-- Evaluates stackable count without presentation side effects.
+		local stackables = snapshot ~= nil and snapshot.inventory ~= nil and snapshot.inventory.stackables or nil
+		return stackables ~= nil and (stackables[itemId] or 0) or 0
+	end
+
+	@ExecSpace("ClientOnly")
+	method string DisplayItem(table snapshot, string value)
+		-- Evaluates display item without presentation side effects.
+		if value == nil or value == "" then
+			return _PresentationCopyCatalogLogic:Text("ui.maintenance.023")
+		end
+		local items = snapshot ~= nil and snapshot.inventory ~= nil and snapshot.inventory.items or nil
+		local item = items ~= nil and items[value] or nil
+		if item ~= nil then
+			return self:EquipmentDisplayName(item)
+		end
+		return self:CharacterNameById(snapshot, value)
+	end
+
+	@ExecSpace("ClientOnly")
+	method string GetSelectedWeaponAttackType(table snapshot, string selectedCharacterId)
+		-- Returns selected weapon attack type for the current caller.
+		local inventory = snapshot ~= nil and (snapshot.inventory or {}) or {}
+		local slots = inventory.equippedByCharacter ~= nil and inventory.equippedByCharacter[selectedCharacterId] or nil
+		local weaponId = slots ~= nil and (slots.weapon or "") or ""
+		local item = weaponId ~= "" and inventory.items ~= nil and inventory.items[weaponId] or nil
+		return item ~= nil and item.bonuses ~= nil and (item.bonuses.attackType or "") or ""
+	end
+
+	@ExecSpace("ClientOnly")
+	method table BuildMainView(table snapshot, string selectedCharacterId, string selectedItemId, table characterIds, integer characterIndex, table itemIdsBySlot, table itemIndexBySlot)
+		-- Builds main view from validated input without changing authority.
+		local character = self:FindCharacter(snapshot, selectedCharacterId)
+		if character == nil then
+			return nil
+		end
+		local dto = { appearance = character.renderAppearance or character.appearance, itemButtons = {} }
+		if characterIds ~= nil and #characterIds > 0 then
+			local previousIndex = characterIndex - 1
+			if previousIndex < 1 then
+				previousIndex = #characterIds
+			end
+			local nextIndex = characterIndex + 1
+			if nextIndex > #characterIds then
+				nextIndex = 1
+			end
+			dto.previousText = "← " .. self:CharacterNameById(snapshot, characterIds[previousIndex])
+			dto.currentText = _PresentationCopyCatalogLogic:Text("ui.maintenance.070") .. self:CharacterDisplayName(character)
+			dto.nextText = self:CharacterNameById(snapshot, characterIds[nextIndex]) .. " →"
+		end
+		dto.characterName = self:CharacterDisplayName(character) .. "  Lv." .. tostring(character.level)
+		dto.characterStats = _ClientDisplaySettingsLogic:FormatCharacterStats(character.stats)
+		dto.characterStatus = _PresentationCopyCatalogLogic:Text("ui.maintenance.077")
+			.. self:InjuryLabel(character.injury.severity)
+			.. _PresentationCopyCatalogLogic:Text("ui.maintenance.078") .. tostring(character.promotion)
+			.. _PresentationCopyCatalogLogic:Text("ui.maintenance.079") .. tostring(character.equipmentVersion)
+		local inventory = snapshot.inventory
+		local slots = inventory.equippedByCharacter[selectedCharacterId] or { weapon = "", armor = "", accessory = "" }
+		dto.equipment = _PresentationCopyCatalogLogic:Text("ui.maintenance.080") .. self:DisplayItem(snapshot, slots.weapon)
+			.. _PresentationCopyCatalogLogic:Text("ui.maintenance.081") .. self:DisplayItem(snapshot, slots.armor)
+			.. _PresentationCopyCatalogLogic:Text("ui.maintenance.082") .. self:DisplayItem(snapshot, slots.accessory)
+		local item = inventory.items[selectedItemId]
+		if item ~= nil then
+			dto.itemInfo = self:FormatItemSpec(snapshot, item)
+		else
+			dto.itemInfo = _PresentationCopyCatalogLogic:Text("ui.maintenance.133")
+		end
+		for _, slot in ipairs({ "WEAPON", "ARMOR", "ACCESSORY" }) do
+			local ids = itemIdsBySlot ~= nil and itemIdsBySlot[slot] or {}
+			if #ids <= 0 then
+				dto.itemButtons[slot] = self:SlotLabel(slot) .. "\n"
+					.. _PresentationCopyCatalogLogic:Text("ui.maintenance.135")
+			else
+				dto.itemButtons[slot] = self:EquippedSlotLabel(snapshot, selectedCharacterId, slot)
+					.. "\n(" .. tostring(#ids) .. ")"
+			end
+		end
+		return dto
+	end
+
+end

@@ -1,0 +1,195 @@
+@Logic
+script ManualExplorationMapGraphRequestPresenterLogic extends Logic
+
+	@ExecSpace("ClientOnly")
+	method void OnBeginPlay()
+		log("DE-ARCH MANUAL_EXPLORATION_MAP_GRAPH_REQUEST_PRESENTER_READY")
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SupportHandleRequestResult(string sessionKey, string operation, table resultEnvelope)
+		local view = _ManualExplorationMapGraphPresenterLogic:GetRegisteredView(sessionKey)
+		if view == nil then return end
+
+		-- The facade owns request identity and timeout clocks; the leaf plans only an owned result.
+		if not view.SessionActive or resultEnvelope == nil then
+			return
+		end
+		local bridge = view:GetBridge()
+		if bridge == nil then
+			return
+		end
+		local clientActionId = resultEnvelope.clientActionId or ""
+		local actionMatches = view.PendingRequestId ~= "" and clientActionId == view.PendingRequestId
+		local ownsResult = actionMatches and (((operation == "Load" or operation == "ManualRunDetail")
+			and view.AwaitingLoadKind ~= "")
+			or (operation == "StartRun" and view.StartRequestPending)
+			or (operation == "ManualCommand" and view.PendingCommand ~= ""))
+		if not ownsResult then
+			log("DE-MANUAL RESULT_IGNORED operation="
+				.. tostring(operation)
+				.. " expectedAction="
+				.. tostring(view.PendingRequestId)
+				.. " receivedAction="
+				.. tostring(clientActionId))
+			return
+		end
+		local state = {
+			now = _UtilLogic.ElapsedSeconds, requestTimeoutSeconds = view.RequestTimeoutSeconds,
+			sessionActive = view.SessionActive, startRequestPending = view.StartRequestPending,
+			awaitingLoadKind = view.AwaitingLoadKind, pendingRequestId = view.PendingRequestId,
+			requestDeadline = view.RequestDeadline, startAttemptCount = view.StartAttemptCount,
+			maxStartAttempts = view.MaxStartAttempts, conflictReloadPending = view.ConflictReloadPending,
+			pendingCommand = view.PendingCommand, pendingMoveFrom = view.PendingMoveFrom,
+			pendingMoveTo = view.PendingMoveTo, pendingCommandResult = view.PendingCommandResult,
+			pendingRivalOrigins = view.PendingRivalOrigins, run = view.Run, manual = view.Manual,
+			moveTargets = view.MoveTargets, activeActivity = view.ActiveActivity,
+			selectedDungeonId = view.SelectedDungeonId, selectedSquadId = view.SelectedSquadId
+		}
+		local plan = _ManualExplorationRequestViewPolicyLogic:ProcessOwnedResult(operation, resultEnvelope, state)
+		state = plan.state
+		self:SupportSyncViewFromPlanState(view, state)
+		self:SupportApplyViewPlanActions(view, plan)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SupportSyncViewFromPlanState(ManualExplorationUILogic view, table state)
+		view.SessionActive = state.sessionActive
+		view.StartRequestPending = state.startRequestPending
+		view.AwaitingLoadKind = state.awaitingLoadKind
+		view.PendingRequestId = state.pendingRequestId
+		view.RequestDeadline = state.requestDeadline
+		view.StartAttemptCount = state.startAttemptCount
+		view.ConflictReloadPending = state.conflictReloadPending
+		view.PendingCommand = state.pendingCommand
+		view.PendingMoveFrom = state.pendingMoveFrom
+		view.PendingMoveTo = state.pendingMoveTo
+		view.PendingCommandResult = state.pendingCommandResult
+		view.PendingRivalOrigins = state.pendingRivalOrigins
+		view.Run = state.run
+		view.Manual = state.manual
+		view.MoveTargets = state.moveTargets
+		view.ActiveActivity = state.activeActivity
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SupportApplyViewPlanActions(ManualExplorationUILogic view, table plan)
+		if plan.clearTimers == true then
+			view:ClearPresentationTimers()
+		end
+		if plan.screenEnabled ~= nil then
+			view.ScreenRoot.Enable = plan.screenEnabled
+		end
+		if plan.activityEnabled ~= nil and isvalid(view.ActivityRoot) then
+			view.ActivityRoot.Enable = plan.activityEnabled
+		end
+		if plan.eventEnabled ~= nil and isvalid(view.EventRoot) then
+			view.EventRoot.Enable = plan.eventEnabled
+		end
+		if plan.action == "RENDER" then
+			view:Render()
+		elseif plan.action == "RENDER_AND_PENDING" then
+			view:Render()
+			view:PresentPendingActivityIfNeeded()
+		elseif plan.action == "ANIMATE_MOVE" then
+			view:AnimatePartyMarker(plan.fromNodeId, plan.toNodeId)
+		elseif plan.action == "PRESENT_COMMAND" then
+			view:PresentCommandResult(plan.result, plan.payloadJson)
+		end
+		if plan.status ~= nil then
+			view.StatusText.Text = plan.status
+		end
+		if plan.appendStatus ~= nil then
+			view.StatusText.Text = view.StatusText.Text .. plan.appendStatus
+		end
+		if plan.interactionEnabled ~= nil then
+			view:SetRunInteractionEnabled(plan.interactionEnabled)
+		end
+		if plan.request ~= nil then
+			view.PendingRequestId = plan.request.prefix .. _UtilLogic:NewGuid()
+			local bridge = view:GetBridge()
+			if plan.request.kind == "LOAD" then
+				bridge:RequestLoadCached(view.PendingRequestId, true)
+			elseif plan.request.kind == "DETAIL" then
+				_GameRequestBridgeExplorationLogic:RequestGetManualRunDetail(bridge,view.PendingRequestId)
+			else
+				bridge.LastRequestContext = "MANUAL" _GameRequestBridgeExplorationLogic:RequestStartRun(bridge,plan.request.version,
+				view.PendingRequestId, "MANUAL", plan.request.dungeonId, plan.request.squadId)
+			end
+		end
+		if plan.navigateAction ~= nil then
+			_UIScreenStateLogic:Navigate(plan.navigateAction, plan.navigatePayload or "")
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SupportPresentCommandResult(string sessionKey, table result, string payloadJson)
+		local view = _ManualExplorationMapGraphPresenterLogic:GetRegisteredView(sessionKey)
+		if view == nil then return end
+
+		-- Releases the completed request before entering replay, gathering, event, or settlement presentation.
+		local plan = _ManualExplorationRequestViewPolicyLogic:PlanCommandPresentation(result, payloadJson,
+			view.PendingCommand, view.ActiveActivity, view:GetPlayerParty())
+		local leavesMapScreen = plan.action == "REPLAY" or plan.action == "SETTLEMENT"
+		if leavesMapScreen then
+			view.ScreenRoot.Enable = false
+			view.PendingRivalOrigins = nil
+			log("DE-MANUAL RENDER_SKIPPED reason=STALE_SNAPSHOT action=" .. tostring(plan.action))
+		else
+			view:Render()
+			view:AnimateRivalMarkers(view.PendingRivalOrigins)
+			view.PendingRivalOrigins = nil
+		end
+		if plan.clearPendingCommand == true then
+			local completedCommand = view.PendingCommand
+			view.PendingCommand = ""
+			view.PendingRequestId = ""
+			view.RequestDeadline = 0
+			log("DE-MANUAL REQUEST_RELEASED command=" .. tostring(completedCommand)
+				.. " presentation=" .. tostring(plan.action))
+		end
+		if plan.action == "REPLAY" then
+			view.ScreenRoot.Enable = false
+			local replayBridge = view:GetBridge()
+			if replayBridge ~= nil then
+				replayBridge:InvalidateSnapshotCache("MonsterNodeEnter")
+			end
+			_UIScreenStateLogic:Navigate("START_MANUAL_REPLAY", plan.payloadJson)
+			return
+		end
+		if plan.action == "CONTINUE_GATHERING" or plan.action == "START_GATHERING" then
+			view.PendingCommand = ""
+			if plan.action == "CONTINUE_GATHERING" then
+				view:ContinueGatheringAfterTrap(plan.activity)
+			else
+				view:StartGatheringPresentation(plan.activity)
+			end
+			return
+		elseif plan.action == "START_EVENT" then
+			view:StartEventPresentation(plan.activity)
+			return
+		end
+		if plan.hideActivity == true and isvalid(view.ActivityRoot) then
+			view.ActivityRoot.Enable = false
+		end
+		if plan.hideMiniGame == true then
+			view.MiniGamePopup.Enable = false
+		end
+		if plan.showMap == true then
+			local mapWindow = view:GetMapWindow()
+			if isvalid(mapWindow) then
+				mapWindow.Enable = true
+			end
+		end
+		if plan.hideEvent == true and isvalid(view.EventRoot) then
+			view.EventRoot.Enable = false
+		end
+		if plan.action == "SETTLEMENT" then
+			view:ClearPollTimer()
+			view.SessionActive = false
+			view.ScreenRoot.Enable = false
+			_UIScreenStateLogic:Navigate("SHOW_MANUAL_SETTLEMENT", plan.payloadJson)
+		end
+	end
+
+end

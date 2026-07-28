@@ -1,0 +1,288 @@
+@Logic
+script CharacterDomainLogic extends Logic
+
+	@ExecSpace("ServerOnly")
+	method string ResolveDefaultUniqueSkillId(table character)
+		-- Recovers the role-correct starter skill for legacy rows instead of assigning every row the first skill.
+		if character == nil or not _CharacterProgressionRepositoryLogic:EnsureLoaded() then
+			return ""
+		end
+		local roster = _CharacterProgressionRepositoryLogic:GetStarterRoster()
+		for _, starter in ipairs(roster) do
+			if (character.characterId or "") == starter.characterId or (character.templateId or "") == starter.templateId
+				or (character.templateId or "") == starter.scoutTemplateId then
+				return _CombatSkillCatalogLogic:NormalizeUniqueSkillId(starter.uniqueSkillId)
+			end
+		end
+		return #roster > 0 and _CombatSkillCatalogLogic:NormalizeUniqueSkillId(roster[1].uniqueSkillId) or ""
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer GetUnlockedSkillSlotCount(integer level)
+		-- The skill catalog owns the authored level thresholds.
+		return _SkillGrowthRuleCatalogLogic:GetUnlockedSlotCount(level)
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer GetInjuryPenaltyBp(table character)
+		-- Returns injury penalty bp for the current caller.
+		local severity = character ~= nil and character.injury ~= nil and character.injury.severity or "NONE"
+		return _CharacterLifecycleCatalogLogic:GetInjuryPowerBp(severity)
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean BackfillCharacterCoreFields(table character)
+		local changed = false
+		if character.promotion == nil then
+			character.promotion = character.rank or 0
+			changed = true
+		end
+		if character.level == nil then
+			character.level = 1
+			changed = true
+		end
+		if character.exp == nil then
+			character.exp = 0
+			changed = true
+		end
+		if character.overflowExp == nil then
+			character.overflowExp = 0
+			changed = true
+		end
+		if character.potential == nil then
+			character.potential = _CharacterGenerationCatalogLogic:GetRuleInteger("LEGACY_DEFAULT_POTENTIAL", 0)
+			changed = true
+		end
+		if character.stats == nil then
+			character.stats = { str = 1, agi = 1, int = 1, vit = 1, sense = 1, luck = 1 }
+			changed = true
+		end
+		for _, key in ipairs({ "str", "agi", "int", "vit", "sense", "luck" }) do
+			if character.stats[key] == nil then
+				character.stats[key] = 1
+				changed = true
+			end
+		end
+		local ability = character.stats.str + character.stats.agi + character.stats.int
+			+ character.stats.vit + character.stats.sense + character.stats.luck
+		if character.ability ~= ability then
+			character.ability = ability
+			changed = true
+		end
+		return changed
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean BackfillCharacterSkills(table character)
+		local changed = false
+		if character.uniqueSkillId == nil or character.uniqueSkillId == "" then
+			character.uniqueSkillId = self:ResolveDefaultUniqueSkillId(character)
+			changed = character.uniqueSkillId ~= "" or changed
+		end
+		if character.uniqueSkillLevel == nil then
+			character.uniqueSkillLevel = 1
+			changed = true
+		end
+		if character.skillSlots == nil then
+			character.skillSlots = {}
+			changed = true
+		end
+		for index = 1, 5 do
+			local slot = "slot" .. tostring(index)
+			if character.skillSlots[slot] == nil then
+				character.skillSlots[slot] = ""
+				changed = true
+			end
+		end
+		return changed
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean BackfillCharacterLifecycleFields(table character)
+		local changed = false
+		if character.growthPolicy == nil then
+			character.growthPolicy = { kind = "BALANCED" }
+			changed = true
+		elseif type(character.growthPolicy) == "string" then
+			character.growthPolicy = { kind = character.growthPolicy }
+			changed = true
+		elseif type(character.growthPolicy) ~= "table" then
+			character.growthPolicy = { kind = "BALANCED" }
+			changed = true
+		end
+		local growthKind = string.upper(character.growthPolicy.kind or "BALANCED")
+		if growthKind == "CUSTOM" and (character.growthPolicy.kind ~= "CUSTOM"
+			or _GrowthPolicyRulesLogic:ResolvePolicy(character, "CUSTOM", "") == nil) then
+			character.growthPolicy = _GrowthPolicyRulesLogic:NormalizeCustomPolicy(character.growthPolicy)
+			changed = true
+			log("DE-GROWTH CUSTOM_POLICY_MIGRATED character=" .. tostring(character.characterId or ""))
+		end
+		if character.injury == nil then
+			character.injury = { severity = "NONE", healCompleteAtUtcMs = 0 }
+			changed = true
+		elseif type(character.injury) == "string" then
+			character.injury = { severity = character.injury, healCompleteAtUtcMs = 0 }
+			changed = true
+		end
+		if character.injury.healCompleteAtUtcMs == nil then
+			character.injury.healCompleteAtUtcMs = 0
+			changed = true
+		end
+		if character.runLockId == nil then
+			character.runLockId = ""
+			changed = true
+		end
+		if character.instructorId == nil then
+			character.instructorId = ""
+			changed = true
+		end
+		if character.equipmentVersion == nil then
+			character.equipmentVersion = 0
+			changed = true
+		end
+		if character.skillFailStreak == nil then
+			character.skillFailStreak = 0
+			changed = true
+		end
+		if character.skillFragments == nil then
+			character.skillFragments = 0
+			changed = true
+		end
+		if character.retired == nil then
+			character.retired = false
+			changed = true
+		end
+		return changed
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean BackfillCharacterPendingLevelUps(table character)
+		if character.pendingLevelUps == nil then
+			return false
+		end
+		local changed = false
+		if character.pendingLevelUps.offersById == nil then
+			character.pendingLevelUps.offersById = { schemaVersion = 1 }
+			changed = true
+		end
+		local pendingCount = 0
+		for id, offer in pairs(character.pendingLevelUps.offersById) do
+			if id ~= "schemaVersion" and offer ~= nil and offer.state ~= "RESOLVED" then
+				pendingCount += 1
+			end
+		end
+		if character.pendingLevelUps.count ~= pendingCount then
+			character.pendingLevelUps.count = pendingCount
+			changed = true
+		end
+		return changed
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean BackfillCharacter(table characterIn)
+		local character = characterIn
+		-- Runs for every supported schema, including already-v2 payloads produced before unique skills were persisted.
+		if character == nil or not _CharacterProgressionRepositoryLogic:EnsureLoaded() then
+			return false
+		end
+		local changed = self:BackfillCharacterCoreFields(character)
+		if self:BackfillCharacterSkills(character) then
+			changed = true
+		end
+		if self:BackfillCharacterLifecycleFields(character) then
+			changed = true
+		end
+		if self:BackfillCharacterPendingLevelUps(character) then
+			changed = true
+		end
+		return changed
+	end
+
+	@ExecSpace("ServerOnly")
+	method table NormalizeCharacter(table character)
+		-- Normalizes the shared character aggregate without depending on growth or lifecycle services.
+		if character == nil or not _CharacterProgressionRepositoryLogic:EnsureLoaded() then
+			return nil
+		end
+		self:BackfillCharacter(character)
+		return character
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GetExpeditionEligibility(table character, boolean hasActiveJob)
+		-- Centralizes every roster state that must block squad assignment or dispatch.
+		character = self:NormalizeCharacter(character)
+		if character == nil then
+			return { ok = false, code = "CHARACTER_NOT_FOUND" }
+		end
+		if character.retired == true then
+			return { ok = false, code = "CHARACTER_RETIRED" }
+		end
+		if character.pendingLevelUps ~= nil and (character.pendingLevelUps.count or 0) > 0 then
+			return { ok = false, code = "CHARACTER_LEVELUP_PENDING" }
+		end
+		if character.injury ~= nil and character.injury.severity == "HEAVY" then
+			return { ok = false, code = "CHARACTER_HEAVY_INJURY" }
+		end
+		if character.runLockId ~= nil and character.runLockId ~= "" then
+			return { ok = false, code = "CHARACTER_RUN_LOCKED" }
+		end
+		if hasActiveJob then
+			return { ok = false, code = "CHARACTER_JOB_LOCKED" }
+		end
+		return { ok = true, code = "OK" }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GetGrowthPolicy(string kind)
+		-- Returns a shared growth policy without referencing a consuming domain service.
+		if not _CharacterProgressionRepositoryLogic:EnsureLoaded() then
+			return nil
+		end
+		return _CharacterProgressionRepositoryLogic:GetGrowthPolicy(kind)
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean Contains(table values, string target)
+		-- Tests membership in a stable string list.
+		for _, value in ipairs(values or {}) do
+			if value == target then
+				return true
+			end
+		end
+		return false
+	end
+
+	@ExecSpace("ServerOnly")
+	method string ResolveDisplayName(table character)
+		-- Resolves persisted names without template-specific legacy name tables.
+		if character ~= nil and character.displayName ~= nil and character.displayName ~= "" then
+			return character.displayName
+		end
+		if character ~= nil and character.characterId ~= nil and character.characterId ~= "" then
+			return character.characterId
+		end
+		return _SystemTextCatalogLogic:Get("character.unnamed")
+	end
+
+	@ExecSpace("ServerOnly")
+	method table SanitizeTransferCharacter(table character)
+		-- Produces the context-free character value used at transfer ownership boundaries.
+		if character == nil then
+			return nil
+		end
+		local copy = _HttpService:JSONDecode(_HttpService:JSONEncode(character))
+		copy.displayName = self:ResolveDisplayName(copy)
+		copy.runLockId = ""
+		copy.instructorId = ""
+		copy.equipmentVersion = 0
+		copy.retired = false
+		copy.marketAssetId = copy.marketAssetId or ""
+		copy.injury = { severity = "NONE", healCompleteAtUtcMs = 0 }
+		copy.pendingSkillOffer = nil
+		copy.pendingLevelUps = nil
+		copy.pendingLevelUp = nil
+		return copy
+	end
+
+end

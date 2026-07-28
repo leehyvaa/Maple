@@ -5,9 +5,32 @@ const fs = require("node:fs");
 const path = require("node:path");
 
 const root = path.resolve(__dirname, "../..");
+const scriptRoot = path.join(root, "RootDesk/MyDesk");
+
+// Resolve by file name instead of a fixed folder path. The folder layout moved twice
+// (Character/ -> Catalog/) and the hard-coded path made this script fail with ENOENT
+// while audit_release.cjs never called it, so nobody noticed. See plan section 9.2 R-4.
+function resolveScript(fileName) {
+  const matches = [];
+  const walk = (dir) => {
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) walk(full);
+      else if (entry.name === fileName) matches.push(full);
+    }
+  };
+  walk(scriptRoot);
+  if (matches.length === 0) throw new Error(`SCRIPT_NOT_FOUND:${fileName}`);
+  if (matches.length > 1) {
+    const relatives = matches.map((item) => path.relative(root, item).replace(/\\/g, "/"));
+    throw new Error(`SCRIPT_AMBIGUOUS:${fileName}:${relatives.join("|")}`);
+  }
+  return matches[0];
+}
+
 const csvPath = path.join(root, "RootDesk/MyDesk/Data/Catalogs/PersonalityData.csv");
-const policyPath = path.join(root, "RootDesk/MyDesk/Character/PersonalityPolicyLogic.mlua");
-const catalogPath = path.join(root, "RootDesk/MyDesk/Character/PersonalityCatalogLogic.mlua");
+const policyPath = resolveScript("PersonalityPolicyLogic.mlua");
+const catalogPath = resolveScript("PersonalityCatalogLogic.mlua");
 
 function parseRow(line) {
   const match = line.match(/^(\d+),([^,]+),(\d+),"(.*)",(true|false)$/);

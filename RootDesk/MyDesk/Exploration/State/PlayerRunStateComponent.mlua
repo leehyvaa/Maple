@@ -519,6 +519,8 @@ script PlayerRunStateComponent extends Component
 
 	@ExecSpace("ServerOnly")
 	method table PreflightStartRun(integer expectedVersion, string clientActionId, string dungeonId, string squadId, any squadComponent, any characterData, any inventory, any pendingJobs)
+		local squadComponentHandle = squadComponent
+		local characterDataRows = characterData
 		-- Rejects invalid dispatches before shared-storage I/O. StartRun repeats these authority
 		-- checks at mutation time so the preflight is an optimization, never a trust boundary.
 		local data = self:GetData()
@@ -538,7 +540,7 @@ script PlayerRunStateComponent extends Component
 		if dungeon == nil or not dungeon.enabled then
 			return { ok = false, code = "DUNGEON_INVALID", version = data.version }
 		end
-		local squadData = squadComponent ~= nil and squadComponent:GetData() or nil
+		local squadData = squadComponent ~= nil and squadComponentHandle:GetData() or nil
 		local activeSquad = nil
 		for _, squad in ipairs(squadData ~= nil and squadData.squads or {}) do
 			if squad.squadId == squadId then
@@ -553,11 +555,11 @@ script PlayerRunStateComponent extends Component
 		end
 		local selectedPower = 0
 		for _, characterId in ipairs(memberIds) do
-			local eligibility = characterData:GetEligibility(characterId, pendingJobs)
+			local eligibility = characterDataRows:GetEligibility(characterId, pendingJobs)
 			if not eligibility.ok then
 				return { ok = false, code = eligibility.code, version = data.version }
 			end
-			local snapshot = characterData:BuildCombatantSnapshot(characterId, inventory)
+			local snapshot = characterDataRows:BuildCombatantSnapshot(characterId, inventory)
 			if snapshot == nil then
 				return { ok = false, code = "SNAPSHOT_FAILED", version = data.version }
 			end
@@ -570,7 +572,10 @@ script PlayerRunStateComponent extends Component
 	@ExecSpace("ServerOnly")
 	method table StartRun(string ownerProfileCode, integer expectedVersion, string clientActionId, string dungeonId, string squadId, any squadComponent, any characterData, any inventory, any pendingJobs, any resources, string requestedRewardMode, table rivalSnapshotCandidates)
 		-- Delegates StartRun while this class preserves its public compatibility boundary.
-		return _PlayerRunStateSupportLogic:SupportStartRun(
+		local data = self:GetData()
+		local result = _PlayerRunStateSupportLogic:SupportStartRun(
+			data,
+			self.Entity,
 			self,
 			ownerProfileCode,
 			expectedVersion,
@@ -584,6 +589,10 @@ script PlayerRunStateComponent extends Component
 			resources,
 			requestedRewardMode,
 			rivalSnapshotCandidates)
+		if result.mutated == true and result.payloadJson ~= nil then
+			self.PayloadJson = result.payloadJson
+		end
+		return result
 	end
 
 	@ExecSpace("ServerOnly")
@@ -595,18 +604,19 @@ script PlayerRunStateComponent extends Component
 	end
 
 	@ExecSpace("ServerOnly")
-	method table BuildCurrentBattleSnapshots(table party, table fallbackSnapshots)
+	method table BuildCurrentBattleSnapshots(table partyIn, table fallbackSnapshots)
+		local party = partyIn
 		-- Carries continuous HP and consumes the party's one-battle ambush modifier into immutable copies.
 		local bpFull = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_BP_FULL")
 		local snapshots = _AsyncSnapshotLogic:CopyValue(party.snapshots or fallbackSnapshots or {})
 		party.memberHpBp = party.memberHpBp or { schemaVersion = 1 }
+		local partyPercentCap = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_PARTY_PERCENT_CAP")
+		local rollPercentToBp = _ExplorationRuleCatalogLogic:GetInteger("ROLL_PERCENT_TO_BP")
 		for _, snapshot in ipairs(snapshots) do
 			local characterId = snapshot.characterId or ""
 			local hpBp = party.memberHpBp[characterId]
 			if hpBp == nil then
-				hpBp = math.floor((party.hpPercent
-				or _ExplorationRuleCatalogLogic:GetInteger("MANUAL_PARTY_PERCENT_CAP"))
-				* _ExplorationRuleCatalogLogic:GetInteger("ROLL_PERCENT_TO_BP"))
+				hpBp = math.floor((party.hpPercent or partyPercentCap) * rollPercentToBp)
 			end
 			snapshot.currentHpBp = math.max(0, math.min(bpFull, hpBp))
 			snapshot.modifiers = snapshot.modifiers or {}
@@ -618,7 +628,8 @@ script PlayerRunStateComponent extends Component
 	end
 
 	@ExecSpace("ServerOnly")
-	method void ApplyBattleResultToParty(table party, table replay)
+	method void ApplyBattleResultToParty(table partyIn, table replay)
+		local party = partyIn
 		-- Performs apply battle result to party within the script's declared authority.
 		party.memberHpBp = party.memberHpBp or { schemaVersion = 1 }
 		local sumBp = 0
@@ -643,7 +654,10 @@ script PlayerRunStateComponent extends Component
 	@ExecSpace("ServerOnly")
 	method table ApplyManualCommand(string ownerProfileCode, string runId, string command, string argument, integer expectedVersion, string clientActionId)
 		-- Delegates ApplyManualCommand while this class preserves its public compatibility boundary.
-		return _PlayerRunStateSupportLogic:SupportApplyManualCommand(
+		local data = self:GetData()
+		local result = _PlayerRunStateSupportLogic:SupportApplyManualCommand(
+			data,
+			self.Entity,
 			self,
 			ownerProfileCode,
 			runId,
@@ -651,12 +665,19 @@ script PlayerRunStateComponent extends Component
 			argument,
 			expectedVersion,
 			clientActionId)
+		if result.mutated == true and result.payloadJson ~= nil then
+			self.PayloadJson = result.payloadJson
+		end
+		return result
 	end
 
 	@ExecSpace("ServerOnly")
 	method table CancelBeforeFirstAction(string ownerProfileCode, string runId, integer expectedVersion, string clientActionId, any resources, any characterData)
 		-- Delegates CancelBeforeFirstAction while this class preserves its public compatibility boundary.
-		return _PlayerRunStateSupportLogic:SupportCancelBeforeFirstAction(
+		local data = self:GetData()
+		local result = _PlayerRunStateSupportLogic:SupportCancelBeforeFirstAction(
+			data,
+			self.Entity,
 			self,
 			ownerProfileCode,
 			runId,
@@ -664,6 +685,10 @@ script PlayerRunStateComponent extends Component
 			clientActionId,
 			resources,
 			characterData)
+		if result.mutated == true and result.payloadJson ~= nil then
+			self.PayloadJson = result.payloadJson
+		end
+		return result
 	end
 
 	@ExecSpace("ServerOnly")
@@ -739,7 +764,8 @@ script PlayerRunStateComponent extends Component
 	end
 
 	@ExecSpace("ServerOnly")
-	method table CommitRunClaim(table data, string clientActionId, table settlementResult)
+	method table CommitRunClaim(table dataIn, string clientActionId, table settlementResult)
+		local data = dataIn
 		-- Commits this aggregate after the application service completed every settlement phase.
 		if data == nil or settlementResult == nil or not settlementResult.ok then
 			return self:Failure(settlementResult ~= nil and settlementResult.code or "SETTLEMENT_INVALID",
@@ -787,3 +813,5 @@ script PlayerRunStateComponent extends Component
 	end
 
 end
+
+

@@ -1,0 +1,22 @@
+role,allowedRoles,note
+UTIL,UTIL,Lowest layer. Pure computation with no user-class dependencies beyond peer utilities.
+CODEC,UTIL|CODEC|CATALOG,Serialization and encoding. May read alias/format catalogs; never domain state.
+LOADER,UTIL|CODEC|LOADER|CATALOG|REPOSITORY|VALIDATOR,Raw-table parsing extracted from a catalog. May call a peer parse helper (the Phase 1 split that avoids SCC) and the repository that owns the raw tables. Must not reference its consumer.
+CATALOG,UTIL|CODEC|LOADER|CATALOG|REPOSITORY|REGISTRY|SUPPORT,Curated static dataset load and defensive reads. Sits above Repository - raw _DataService access lives there - and may call its own extracted Support.
+REPOSITORY,UTIL|CODEC|LOADER|CATALOG|REPOSITORY|REGISTRY,Raw static definition access over _DataService plus projections for lookup.
+REGISTRY,UTIL|CODEC|CATALOG|REGISTRY|SUPPORT,Stable key and descriptor ordering/validation. May reach the codec that reads its descriptors and its own Support.
+DOMAIN,UTIL|CODEC|CATALOG|REPOSITORY|REGISTRY|POLICY|DOMAIN|SUPPORT,Pure aggregate judgement and mutation. No entity/service access. May call its own extracted Support.
+POLICY,UTIL|CODEC|CATALOG|REPOSITORY|REGISTRY|POLICY|DOMAIN|SUPPORT,Replaceable judgement strategy and formulas. May call its own extracted Support.
+AGGREGATE,UTIL|CODEC|CATALOG|REPOSITORY|REGISTRY|POLICY|DOMAIN|AGGREGATE|STORAGE|SUPPORT,One player aggregate plus its migration/validation.
+STORAGE,UTIL|CODEC|CATALOG|REGISTRY|STORAGE|SUPPORT,Raw payload load/CAS/opaque token. Never constructs or normalizes domain state.
+FACADE,UTIL|CODEC|LOADER|CATALOG|REPOSITORY|REGISTRY|POLICY|DOMAIN|AGGREGATE|STORAGE|SUPPORT,Domain compatibility facade. Delegates down only; never calls UI/Bridge/Application or another domain facade.
+APPLICATION,UTIL|CODEC|CATALOG|REPOSITORY|REGISTRY|POLICY|DOMAIN|AGGREGATE|STORAGE|SUPPORT|FACADE|COMPONENT|PRESENTATION,Use case ordering and unit of work. Builds its own response DTO through Presentation. Peer Application calls stay forbidden by APPLICATION_PEER.
+COMPONENT,UTIL|CODEC|CATALOG|REPOSITORY|REGISTRY|POLICY|DOMAIN|AGGREGATE|STORAGE|SUPPORT|FACADE|APPLICATION|COMPONENT|PRESENTATION|VALIDATOR,Entity-scoped component. May project its own client snapshot and gate on boot readiness.
+BRIDGE,UTIL|CODEC|CATALOG|REGISTRY|APPLICATION|FACADE|SUPPORT|COMPONENT|BRIDGE|VALIDATOR,Client request to server use case. Gates on boot readiness. Must not reach Domain or Storage directly.
+PRESENTATION,UTIL|CODEC|CATALOG|REPOSITORY|REGISTRY|POLICY|DOMAIN|PRESENTATION|SUPPORT|UISHELL|BRIDGE,Minimal public DTO or view projection. Reads lower layers to project them; never mutates authoritative state.
+UISHELL,UTIL|CATALOG|UISHELL|UI|PRESENTATION|SUPPORT|BRIDGE,Client screen shell - routing/screen state/event bus. No Application or Domain calls.
+UI,UTIL|CATALOG|REGISTRY|POLICY|PRESENTATION|UISHELL|SUPPORT|BRIDGE|COMPONENT|UI,One screen. Reaches the server only through Bridge.
+SUPPORT,UTIL|CODEC|LOADER|CATALOG|REPOSITORY|REGISTRY|POLICY|DOMAIN|AGGREGATE|STORAGE|SUPPORT|FACADE|APPLICATION|COMPONENT|BRIDGE|PRESENTATION|UISHELL|UI,Inherits its owning facade allowance. Event-mediated snapshot refresh to subscribed UILogic screens is allowed (W11).
+VALIDATOR,UTIL|CODEC|LOADER|CATALOG|REPOSITORY|REGISTRY|POLICY|DOMAIN|AGGREGATE|STORAGE|SUPPORT|FACADE|COMPONENT|VALIDATOR|FIXTURE,Boot readiness and content validation. Reads broadly and writes nothing.
+FIXTURE,*,Test asset. Excluded from layer direction because it exercises every layer on purpose.
+FACADE_OR_SERVICE,*,Dissolved fallback bucket. Kept only so an unregistered class cannot silently gain a strict allowance.

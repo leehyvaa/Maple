@@ -1,13 +1,30 @@
 # DungeonExplorers 배포·복구 런북
 
+## "완료"의 정의
+
+정적 게이트 통과는 **컴파일 성공을 의미하지 않는다.** `audit_release.cjs`는 mLua를 파싱하지 않고 텍스트로 스캔하므로 시그니처·반환형 불일치와 애노테이션 유실을 **원리적으로 검출하지 못한다.** 아래 4개를 **모두** 충족해야 완료다.
+
+1. `node tools/msw/audit_release.cjs` → `ok=true`, `failures: []`
+2. 회귀 스크립트 전부 통과 (1번이 내부에서 실행한다)
+3. Maker Stop → Refresh Workspace → **Build Error 0**
+4. Play → **Runtime Error 0** + `ProjectReady` + **변경 모듈의 positive log(READY 마커) 확인**
+
+4번의 READY 마커가 별 항목인 이유: `@Logic` 애노테이션이 유실되면 컴파일은 통과하고(3번 초록) 게이트 지표는 오히려 개선될 수 있는데, 싱글턴이 등록되지 않아 `_LogicName`이 런타임 `nil`이 된다. 이 유형은 READY 마커 부재로만 드러난다. 1·2·3번만 보고 완료로 판정하는 것이 2026-07-26 사고의 직접 원인이었다.
+
+**작업 전/후 Build Error 개수를 숫자로 기록한다.** "에러 없음"이라는 서술은 측정 기록이 아니다.
+
+**면제 조건 하나만 있다.** 엔진이 읽는 파일(`.mlua` / `.model` / `.ui` / `.map`)이 한 줄도 바뀌지 않은 커밋은 3·4번을 면제한다(`tools/msw/**`, `Docs/**`, `*.csv`, `*.userdataset`만 변경). 재해석 대상이 없기 때문이다. 1·2번은 면제 없다. 이 조건을 확대 해석하지 않는다 — 판단 기준은 "어떤 작업인가"가 아니라 **"엔진이 읽는 파일이 바뀌었는가"** 다.
+
 ## 배포 전 고정 순서
 
 1. Maker Edit mode에서 workspace refresh
-2. Build Error/Warning 0 확인
+2. Build Error/Warning 0 확인 (작업 전/후 개수를 숫자로 기록)
 3. 신규 계정, 이전 버전 계정, 손상 payload, 중복 action, 재접속 계정 순서로 load
 4. 수동 탐험, 자동 deadline/취소/완료, settlement, character job, snapshot match를 각각 실행
-5. 정적 검증 스크립트와 전체 GDD 추적 검사를 통과
-6. 서버 positive log와 payload/Credit 측정 기록
+5. 정적 검증 게이트 통과: `node tools/msw/audit_release.cjs`, `node tools/msw/inventory/architecture_inventory.cjs --summary`, `node tools/msw/inventory/hardcode_inventory.cjs`
+   `audit_release.cjs`가 내부에서 실행하는 회귀·감사 스크립트 7종: `combat_regression` · `character_generation_fingerprint` · `personality_catalog_regression` · `codec_sunset_status` · `weapon_reach_alignment` · `audit_phase10_data` · `audit_canonical_dungeon_content`.
+   `tools/msw` 루트의 게이트 진입점이 이 목록에도 유예 목록에도 없으면 `GATE_SCRIPT_UNWIRED`로 실패한다 — 새 감사 스크립트를 추가하고 배선을 잊는 것을 게이트가 막는다.
+6. 서버 positive log(변경 모듈 READY 마커)와 payload/Credit 측정 기록
 7. Play stop 후 Timer/Event MemoryLeak 0 확인
 
 ## 저장 장애
@@ -34,13 +51,32 @@
 
 ## 예산
 
-| 항목 | 상한 |
-|---|---:|
-| 단일 전체 save payload | 32,768 bytes |
-| replay cue | 1,200 |
-| DecisionTrace | 128 |
-| simulation step | 256 |
-| RPC/초 | 8 |
-| save retry | 3 |
+값은 참고용이다. 판단·변경의 정본은 **소유 데이터셋·키**(`RootDesk/MyDesk/Data/Catalogs/*.csv`)이다.
+
+| 항목 | 소유 데이터셋·키 | 현재 값 | 성격 |
+|---|---|---:|---|
+| 전투 replay cue 상한 | `CombatRuntimeRuleData` · `MAX_CUES` | 1024 | 권위 cue 보존 상한 |
+| 전투 cue 비상 예약 | `CombatRuntimeRuleData` · `CUE_CRITICAL_RESERVE` | 256 | `DAMAGE`·`DEATH`·`END` 등 필수 cue 슬롯 |
+| 전투 cue 드롭·강등 | `HeadlessCombatResultLogic` + 위 키 | `droppedCues=0`, `budgetOk=true` 필수 | `droppedCues > 0` 또는 `budgetOk=false`는 릴리스 차단. 연출 전용 cue 강등(`degradedCues`)은 허용 |
+| 자동 탐험 결정 기록 | `AutoExplorationScalarRuleData` · `AUTO_MAX_TRACE` | 128 | 자동 시뮬에 보존하는 결정 trace 행 상한 |
+| 수동 런 저장 결정 기록 | `ExplorationNumericRuleData` · `MANUAL_DECISION_TRACE_MAX_ROWS` | 256 | 수동 탐험 run에 영속하는 trace 행 상한 |
+| 자동 시뮬 스텝 | `AutoExplorationScalarRuleData` · `AUTO_MAX_STEPS` | 96 | 자동 탐험 1회 시뮬레이션 최대 스텝 |
+| 수동 명령 후 NPC 진행 | `ExplorationNumericRuleData` · `MANUAL_RUN_ADVANCE_MAX_STEPS` | 500 | 수동 탐험에서 명령 1회 후 서버가 진행하는 최대 스텝 |
+| Server RPC rate limit | `RequestRateLimitData` | 행별 한도(예: 2회/0.2초, 4회/1초) | 전역 N/초 상한 없음. 신규 Server RPC 추가 시 이 CSV에 행이 있는지 확인(아래 보안 절과 연결) |
+| 개인 도메인 저장 상한 | `PersistenceRuntimePolicyData` · `DATASTORAGE_SET_MAX_BYTES` | 300000 | MSW DataStorage set UTF-8 문자열 공식 상한 |
+| 공유 저장 payload 상한 | `SharedStoragePolicyData` · `MAX_PAYLOAD_BYTES` | 32768 | GlobalDataStorage 등 공유 payload 직렬화 상한(개인 8-key와 별개) |
+| 개인 8-key 실측 참고 | `PlayerSaveCoordinatorComponent` probe | 합계 ~5000 bytes 내외 | 내부 목표치가 아닌 운영 관측 기준. 상한은 `DATASTORAGE_SET_MAX_BYTES` |
+| 저장소 로드 재시도 | `PersistenceRuntimePolicyData` · `LOAD_RETRY_MAX_ATTEMPTS` | 3 | 일시적 읽기 실패 시 총 로드 시도 상한. 저장 CAS 재시도는 별 경로 |
+
+## 출시 전 확인(미결 과제)
+
+| 항목 | 관리 주체 | 확인 방법 |
+|---|---|---|
+| 레거시 persistence 코덱 sunset | `tools/msw/codec_sunset_status.cjs` 게이트 · `PersistenceRuntimePolicyData` | `LEGACY_CODEC_SUNSET_ENABLED=0` 동안 레거시 디코더 물리 제거 보류. 2026-Q4 목표 창 전에 sunset 플래그·디코더 제거 일정 재확인 |
+| `PlayerResource` 에너지·지갑 행위 로직 이관 | `Docs/Architecture_Audit_Report.md` 미결 항목 | 에너지 소비·환불·회복이 Application/Domain leaf로 완전히 수렴했는지 코드 리뷰 후 체크박스 해제 |
+
+## 문서 보관 규칙
+
+회차 검증 기록은 최근 2회차만 `Docs/Operations/Private_Release_Verification.md` 본문에 유지하고, 이전 회차는 `Archive/Verification/<날짜>-<회차>.md`로 이동한다. 종결된 계획·리비전 문서는 `Archive/`로 보관하고 `Docs/`에는 정본만 남긴다.
 
 PC/mobile 가독성, SafeArea, focus order, 색각 비의존 표현과 장시간 Private Release soak를 출시 전 확인한다.

@@ -8,6 +8,18 @@ script MarketCatalogLogic extends Logic
 	property integer MarketNpcTotalWeight = 0
 
 	property boolean IsReady = false
+	@ExecSpace("ServerOnly")
+	method table ValidationFail(string code, string dataSet, integer row, string column)
+		return _ValidationResultLogic:Fail(code, dataSet, row, column)
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean FailCatalog(string code, string dataSet, integer row, string column)
+		self:ValidationFail(code, dataSet, row, column)
+		return false
+	end
+
+
 
 	property string LastErrorCode = ""
 
@@ -24,8 +36,8 @@ script MarketCatalogLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method boolean FailLoad(string code)
-		-- Stores a stable readiness code without publishing a partially loaded catalog.
 		self.LastErrorCode = code
+		self:ValidationFail(code, "", 0, "")
 		return false
 	end
 
@@ -111,22 +123,22 @@ script MarketCatalogLogic extends Logic
 	method boolean ValidateRuleRelationships(table rules)
 		-- Rejects individually legal values whose combined economy or seed configuration is contradictory.
 		if rules.RELEASE_PAYOUT_MIN.value > rules.RELEASE_PAYOUT_MAX.value then
-			return false
+			return nil
 		end
 		if rules.AUCTION_PRICE_MIN.value > rules.AUCTION_PRICE_MAX.value then
-			return false
+			return nil
 		end
 		if rules.RELEASE_PAYOUT_BASE.value > rules.RELEASE_PAYOUT_MAX.value then
-			return false
+			return nil
 		end
 		if rules.AUCTION_PRICE_BASE.value > rules.AUCTION_PRICE_MAX.value then
-			return false
+			return nil
 		end
 		if rules.BID_INCREMENT_MIN.value > rules.BID_AMOUNT_MAX.value then
-			return false
+			return nil
 		end
 		if rules.DAILY_LISTING_COUNT.value > rules.PUBLIC_LISTING_MAX_ROWS.value then
-			return false
+			return nil
 		end
 		return true
 	end
@@ -180,8 +192,9 @@ script MarketCatalogLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method any DecodeJson(any dataSet, integer row, string column)
+		local dataSetHandle = dataSet
 		-- Decodes one authored JSON cell while converting malformed maintenance data into a readiness failure.
-		local raw = dataSet:GetCell(row, column) or ""
+		local raw = dataSetHandle:GetCell(row, column) or ""
 		local ok, value = pcall(function() return _HttpService:JSONDecode(raw) end)
 		if not ok or type(value) ~= "table" then
 			return nil
@@ -199,7 +212,7 @@ script MarketCatalogLogic extends Logic
 			local promotion = tonumber(key)
 			if not self:IsInteger(promotion) or promotion < entry.promotionMin or promotion > entry.promotionMax
 				or (grade ~= "LOW" and grade ~= "MID" and grade ~= "HIGH") then
-				return false
+				return nil
 			end
 			gradeCount += 1
 		end
@@ -208,12 +221,12 @@ script MarketCatalogLogic extends Logic
 			local level = tonumber(levelValue)
 			if not self:IsInteger(promotion) or promotion < entry.promotionMin or promotion > entry.promotionMax
 				or not self:IsInteger(level) or level < 1 or level > 100 then
-				return false
+				return nil
 			end
 			levelCount += 1
 		end
 		if gradeCount ~= expectedCount or levelCount ~= expectedCount then
-			return false
+			return nil
 		end
 		for promotion = entry.promotionMin, entry.promotionMax do
 			local key = tostring(promotion)
@@ -221,19 +234,86 @@ script MarketCatalogLogic extends Logic
 			local skillId = entry.uniqueSkillByGrade[grade or ""]
 			local uniqueSkill = skillId ~= nil and _SkillDefinitionCatalogLogic:GetUniqueSkill(skillId) or nil
 			if uniqueSkill == nil or uniqueSkill.generation_grade ~= grade then
-				return false
+				return nil
 			end
 		end
 		for grade, skillId in pairs(entry.uniqueSkillByGrade) do
 			if grade ~= "LOW" and grade ~= "MID" and grade ~= "HIGH" then
-				return false
+				return nil
 			end
 			local uniqueSkill = _SkillDefinitionCatalogLogic:GetUniqueSkill(skillId or "")
 			if uniqueSkill == nil or uniqueSkill.generation_grade ~= grade then
-				return false
+				return nil
 			end
 		end
 		return true
+	end
+
+	@ExecSpace("ServerOnly")
+	method table LoadNpcArchetypes_ParseEntry(any data, integer row)
+		local entry = {
+			sortOrder = tonumber(data:GetCell(row, "sortOrder")),
+			archetypeId = data:GetCell(row, "archetypeId") or "",
+			templateId = data:GetCell(row, "templateId") or "",
+			roleTag = data:GetCell(row, "roleTag") or "",
+			attackType = string.lower(data:GetCell(row, "attackType") or ""),
+			weaponRangeMilli = tonumber(data:GetCell(row, "weaponRangeMilli")),
+			uniqueSkillByGrade = self:DecodeJson(data, row, "uniqueSkillByGradeJson"),
+			growthPolicyId = data:GetCell(row, "growthPolicyId") or "",
+			skillCandidateGrade = string.upper(data:GetCell(row, "skillCandidateGrade") or ""),
+			weight = tonumber(data:GetCell(row, "weight")),
+			levelMin = tonumber(data:GetCell(row, "levelMin")), levelMax = tonumber(data:GetCell(row, "levelMax")),
+			promotionMin = tonumber(data:GetCell(row, "promotionMin")),
+			promotionMax = tonumber(data:GetCell(row, "promotionMax")),
+			potentialMin = tonumber(data:GetCell(row, "potentialMin")),
+			potentialMax = tonumber(data:GetCell(row, "potentialMax")),
+			abilityBase = tonumber(data:GetCell(row, "abilityBase")),
+			abilityPerLevel = tonumber(data:GetCell(row, "abilityPerLevel")),
+			abilityPerPromotion = tonumber(data:GetCell(row, "abilityPerPromotion")),
+			abilityVarianceMax = tonumber(data:GetCell(row, "abilityVarianceMax")),
+			skillCountMin = tonumber(data:GetCell(row, "skillCountMin")),
+			skillCountMax = tonumber(data:GetCell(row, "skillCountMax")),
+			uniqueGradeByPromotion = self:DecodeJson(data, row, "uniqueGradeByPromotionJson"),
+			uniqueLevelByPromotion = self:DecodeJson(data, row, "uniqueLevelByPromotionJson")
+		}
+		return entry
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean LoadNpcArchetypes_ValidateEntry(table entry, any avatarVisualData, any growthPolicyData)
+		local integerFields = {
+			{ name = "weaponRangeMilli", value = entry.weaponRangeMilli },
+			{ name = "weight", value = entry.weight },
+			{ name = "levelMin", value = entry.levelMin }, { name = "levelMax", value = entry.levelMax },
+			{ name = "promotionMin", value = entry.promotionMin }, { name = "promotionMax", value = entry.promotionMax },
+			{ name = "potentialMin", value = entry.potentialMin }, { name = "potentialMax", value = entry.potentialMax },
+			{ name = "abilityBase", value = entry.abilityBase },
+			{ name = "abilityPerLevel", value = entry.abilityPerLevel },
+			{ name = "abilityPerPromotion", value = entry.abilityPerPromotion },
+			{ name = "abilityVarianceMax", value = entry.abilityVarianceMax },
+			{ name = "skillCountMin", value = entry.skillCountMin },
+			{ name = "skillCountMax", value = entry.skillCountMax }
+		}
+		for _, field in ipairs(integerFields) do
+			if not self:IsInteger(field.value) then
+				return false
+			end
+		end
+		return entry.templateId ~= "" and entry.roleTag ~= "" and entry.growthPolicyId ~= ""
+			and avatarVisualData:FindRow("templateId", entry.templateId) ~= nil
+			and growthPolicyData:FindRow("policyId", entry.growthPolicyId) ~= nil
+			and (entry.attackType == "physical" or entry.attackType == "magic")
+			and (entry.skillCandidateGrade == "LOW"
+				or entry.skillCandidateGrade == "MID"
+				or entry.skillCandidateGrade == "HIGH")
+			and entry.weaponRangeMilli >= 0 and entry.weight >= 1 and entry.levelMin >= 1 and entry.levelMax >= entry.levelMin
+			and entry.promotionMin >= 0 and entry.promotionMax >= entry.promotionMin
+			and entry.potentialMin >= 6 and entry.potentialMax >= entry.potentialMin
+			and entry.abilityBase >= 0 and entry.abilityPerLevel >= 0 and entry.abilityPerPromotion >= 0
+			and entry.abilityVarianceMax >= 0 and entry.skillCountMin >= 0
+			and entry.skillCountMax >= entry.skillCountMin and entry.skillCountMax <= 5
+			and type(entry.uniqueSkillByGrade) == "table" and type(entry.uniqueGradeByPromotion) == "table"
+			and type(entry.uniqueLevelByPromotion) == "table" and self:ValidatePromotionMaps(entry)
 	end
 
 	@ExecSpace("ServerOnly")
@@ -266,71 +346,10 @@ script MarketCatalogLogic extends Logic
 			seenIds[archetypeId] = true
 			seenSortOrders[sortOrder] = true
 			if enabledRaw == "true" then
-				local entry = {
-					sortOrder = sortOrder, archetypeId = archetypeId,
-					templateId = data:GetCell(row, "templateId") or "",
-					roleTag = data:GetCell(row, "roleTag") or "",
-					attackType = string.lower(data:GetCell(row, "attackType") or ""),
-					weaponRangeMilli = tonumber(data:GetCell(row, "weaponRangeMilli")),
-					uniqueSkillByGrade = self:DecodeJson(data, row, "uniqueSkillByGradeJson"),
-					growthPolicyId = data:GetCell(row, "growthPolicyId") or "",
-					skillCandidateGrade = string.upper(data:GetCell(row, "skillCandidateGrade") or ""),
-					weight = tonumber(data:GetCell(row, "weight")),
-					levelMin = tonumber(data:GetCell(row, "levelMin")), levelMax = tonumber(data:GetCell(row, "levelMax")),
-					promotionMin = tonumber(data:GetCell(row,
-						"promotionMin")),
-						promotionMax = tonumber(data:GetCell(row,
-						"promotionMax")),
-					potentialMin = tonumber(data:GetCell(row,
-						"potentialMin")),
-						potentialMax = tonumber(data:GetCell(row,
-						"potentialMax")),
-					abilityBase = tonumber(data:GetCell(row,
-						"abilityBase")),
-						abilityPerLevel = tonumber(data:GetCell(row,
-						"abilityPerLevel")),
-					abilityPerPromotion = tonumber(data:GetCell(row, "abilityPerPromotion")),
-					abilityVarianceMax = tonumber(data:GetCell(row, "abilityVarianceMax")),
-					skillCountMin = tonumber(data:GetCell(row,
-						"skillCountMin")),
-						skillCountMax = tonumber(data:GetCell(row,
-						"skillCountMax")),
-					uniqueGradeByPromotion = self:DecodeJson(data, row, "uniqueGradeByPromotionJson"),
-					uniqueLevelByPromotion = self:DecodeJson(data, row, "uniqueLevelByPromotionJson")
-				}
-				local integerFields = {
-					{ name = "weaponRangeMilli", value = entry.weaponRangeMilli },
-					{ name = "weight", value = entry.weight },
-					{ name = "levelMin", value = entry.levelMin }, { name = "levelMax", value = entry.levelMax },
-					{ name = "promotionMin", value = entry.promotionMin }, { name = "promotionMax", value = entry.promotionMax },
-					{ name = "potentialMin", value = entry.potentialMin }, { name = "potentialMax", value = entry.potentialMax },
-					{ name = "abilityBase", value = entry.abilityBase },
-					{ name = "abilityPerLevel", value = entry.abilityPerLevel },
-					{ name = "abilityPerPromotion", value = entry.abilityPerPromotion },
-					{ name = "abilityVarianceMax", value = entry.abilityVarianceMax },
-					{ name = "skillCountMin", value = entry.skillCountMin },
-					{ name = "skillCountMax", value = entry.skillCountMax }
-				}
-				for _, field in ipairs(integerFields) do
-					if not self:IsInteger(field.value) then
-						return nil
-					end
-				end
-				if entry.templateId == "" or entry.roleTag == "" or entry.growthPolicyId == ""
-					or avatarVisualData:FindRow("templateId", entry.templateId) == nil
-					or growthPolicyData:FindRow("policyId", entry.growthPolicyId) == nil
-					or (entry.attackType ~= "physical" and entry.attackType ~= "magic")
-						or (entry.skillCandidateGrade ~= "LOW"
-						and entry.skillCandidateGrade ~= "MID"
-						and entry.skillCandidateGrade ~= "HIGH")
-					or entry.weaponRangeMilli < 0 or entry.weight < 1 or entry.levelMin < 1 or entry.levelMax < entry.levelMin
-					or entry.promotionMin < 0 or entry.promotionMax < entry.promotionMin
-					or entry.potentialMin < 6 or entry.potentialMax < entry.potentialMin
-					or entry.abilityBase < 0 or entry.abilityPerLevel < 0 or entry.abilityPerPromotion < 0
-					or entry.abilityVarianceMax < 0 or entry.skillCountMin < 0
-					or entry.skillCountMax < entry.skillCountMin or entry.skillCountMax > 5
-					or type(entry.uniqueSkillByGrade) ~= "table" or type(entry.uniqueGradeByPromotion) ~= "table"
-					or type(entry.uniqueLevelByPromotion) ~= "table" or not self:ValidatePromotionMaps(entry) then
+				local entry = self:LoadNpcArchetypes_ParseEntry(data, row)
+				entry.sortOrder = sortOrder
+				entry.archetypeId = archetypeId
+				if not self:LoadNpcArchetypes_ValidateEntry(entry, avatarVisualData, growthPolicyData) then
 					return nil
 				end
 				totalWeight += entry.weight

@@ -63,7 +63,8 @@ script SpecialFormationRulesLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method table EnsureSchema(table data)
+	method table EnsureSchema(table dataIn)
+		local data = dataIn
 		-- Migrates legacy squad payloads while preserving every regular squad unchanged.
 		if data == nil then
 			return { ok = false, code = "LOAD_NOT_READY", changed = false }
@@ -88,6 +89,20 @@ script SpecialFormationRulesLogic extends Logic
 			special.CHAMPIONS = nil
 			changed = true
 		end
+		local recordsChanged = self:SupportEnsureFormationRecords(special)
+		if recordsChanged then
+			changed = true
+		end
+		local aliasChanged = self:SupportMigrateLegacyFormationAliases(data, special)
+		if aliasChanged then
+			changed = true
+		end
+		return { ok = true, code = "OK", changed = changed, specialFormations = special }
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean SupportEnsureFormationRecords(table special)
+		local changed = false
 		for _, formationKind in ipairs({ "RAID", "CHAMPIONS_A", "CHAMPIONS_B" }) do
 			local record = special[formationKind]
 			if record == nil then
@@ -124,7 +139,12 @@ script SpecialFormationRulesLogic extends Logic
 				end
 			end
 		end
-		-- Accepts the two narrow pre-release aliases if they ever reached a local Maker save.
+		return changed
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean SupportMigrateLegacyFormationAliases(table data, table special)
+		local changed = false
 		if data.raidMemberIds ~= nil and special.RAID.memberIds == nil then
 			local shape = self:ValidateMemberIds("RAID", data.raidMemberIds)
 			if shape.ok then
@@ -143,7 +163,7 @@ script SpecialFormationRulesLogic extends Logic
 			data.championsMemberIds = nil
 			changed = true
 		end
-		return { ok = true, code = "OK", changed = changed, specialFormations = special }
+		return changed
 	end
 
 	@ExecSpace("ServerOnly")

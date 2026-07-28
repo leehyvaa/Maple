@@ -196,6 +196,91 @@ script TransferMarketApplicationLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method table ReleaseCharacter_CommitLocal(Entity owner, string characterId, integer expectedVersion, string clientActionId, string listingId, table reserved)
+		local characters = owner:GetComponent("script.CharacterDataComponent")
+		local pending = owner:GetComponent("script.PendingJobComponent")
+		local resources = owner:GetComponent("script.PlayerResourceComponent")
+		local releaseUnitOfWork = _PersistenceUnitOfWorkLogic:Begin(owner, {
+			{ target = characters, domainKey = _PersistenceDomainRegistryLogic.CharactersKey },
+			{ target = pending, domainKey = _PersistenceDomainRegistryLogic.PendingJobsKey },
+			{ target = resources, domainKey = _PersistenceDomainRegistryLogic.ResourcesKey }
+		})
+		if not releaseUnitOfWork.ok then
+			self:ExecuteMarketCommand("CANCEL_RELEASE", { listingId = listingId })
+			return { ok = false, code = "MARKET_RELEASE_SAVE_FAILED" }
+		end
+		local removed = characters:RemoveForMarket(characterId, expectedVersion, clientActionId, pending)
+		if not removed.ok then
+			_PersistenceUnitOfWorkLogic:Rollback(releaseUnitOfWork)
+			self:ExecuteMarketCommand("CANCEL_RELEASE", { listingId = listingId })
+			return { ok = false, code = removed.code }
+		end
+		local releasedLinks = pending:ReleaseCharacterLinks(characterId, clientActionId)
+		if not releasedLinks.ok then
+			_PersistenceUnitOfWorkLogic:Rollback(releaseUnitOfWork)
+			self:ExecuteMarketCommand("CANCEL_RELEASE", { listingId = listingId })
+			return { ok = false, code = releasedLinks.code }
+		end
+		local queued = pending:EnqueueMarketRelease(listingId, clientActionId)
+		if not queued.ok then
+			_PersistenceUnitOfWorkLogic:Rollback(releaseUnitOfWork)
+			self:ExecuteMarketCommand("CANCEL_RELEASE", { listingId = listingId })
+			return { ok = false, code = queued.code }
+		end
+		local payout = resources:AddGoldOnce("market-release-payout:" .. listingId, reserved.listing.releasePayout)
+		if not payout.ok then
+			_PersistenceUnitOfWorkLogic:Rollback(releaseUnitOfWork)
+			self:ExecuteMarketCommand("CANCEL_RELEASE", { listingId = listingId })
+			return { ok = false, code = payout.code }
+		end
+		local releaseCommitted = _PersistenceUnitOfWorkLogic:Commit(releaseUnitOfWork,
+			"MARKET_RELEASE", true, false)
+		if not releaseCommitted.ok then
+			self:ExecuteMarketCommand("CANCEL_RELEASE", { listingId = listingId })
+			return { ok = false, code = "MARKET_RELEASE_SAVE_FAILED" }
+		end
+		return { ok = true, payout = payout, releaseUnitOfWork = releaseUnitOfWork }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ReleaseCharacter_ActivateListing(Entity owner, string listingId, table reserved, table releaseUnitOfWork, string profileCode)
+		local activated = self:ExecuteMarketCommand("ACTIVATE_RELEASE", { listingId = listingId })
+		if not activated.ok then
+			local isListingConfirmed = false
+			local check = self:ExecuteMarketCommand("REFRESH", { profileCode = profileCode })
+			if check.ok then
+				for _, publicListing in ipairs(check.market.listings or {}) do
+					if publicListing.listingId == listingId then
+						isListingConfirmed = true
+						break
+					end
+				end
+			end
+			if not isListingConfirmed then
+				local recoveryUnitOfWork = _PersistenceUnitOfWorkLogic:Begin(owner, {
+					{ target = owner:GetComponent("script.CharacterDataComponent"),
+						domainKey = _PersistenceDomainRegistryLogic.CharactersKey },
+					{ target = owner:GetComponent("script.PendingJobComponent"),
+						domainKey = _PersistenceDomainRegistryLogic.PendingJobsKey },
+					{ target = owner:GetComponent("script.PlayerResourceComponent"),
+						domainKey = _PersistenceDomainRegistryLogic.ResourcesKey }
+				})
+				local restored = false
+				if recoveryUnitOfWork.ok then
+					_PersistenceUnitOfWorkLogic:Rollback(releaseUnitOfWork)
+					local recoveryCommitted = _PersistenceUnitOfWorkLogic:Commit(recoveryUnitOfWork,
+						"MARKET_RELEASE_ACTIVATE_ROLLBACK", true, false)
+					restored = recoveryCommitted.ok
+				end
+				self:ExecuteMarketCommand("CANCEL_RELEASE", { listingId = listingId })
+				return { ok = false, code = restored and activated.code or "MARKET_RELEASE_RECOVERY_REQUIRED" }
+			end
+			activated = { ok = true, listing = reserved.listing }
+		end
+		return { ok = true, listing = activated.listing }
+	end
+
+	@ExecSpace("ServerOnly")
 	method table ReleaseCharacter(Entity owner, string characterId, integer expectedVersion, string clientActionId)
 		-- Executes release character and returns a stable operation result.
 		self:ReconcileReleaseOutbox(owner)
@@ -204,8 +289,6 @@ script TransferMarketApplicationLogic extends Logic
 			return self:Result(false, readiness.code, readiness)
 		end
 		local characters = owner:GetComponent("script.CharacterDataComponent")
-		local pending = owner:GetComponent("script.PendingJobComponent")
-		local resources = owner:GetComponent("script.PlayerResourceComponent")
 		local snapshot = characters:BuildMarketSnapshot(characterId)
 		local listingId = "listing:" .. _UtilLogic:NewGuid()
 		local profileCode = owner.PlayerComponent.ProfileCode
@@ -221,75 +304,15 @@ script TransferMarketApplicationLogic extends Logic
 			log_warning("DE-MARKET RELEASE_BLOCKED_AFTER_RESERVE character=" .. characterId .. " code=" .. confirmed.code)
 			return self:Result(false, confirmed.code, confirmed)
 		end
-		local releaseUnitOfWork = _PersistenceUnitOfWorkLogic:Begin(owner, {
-			{ target = characters, domainKey = _PersistenceDomainRegistryLogic.CharactersKey },
-			{ target = pending, domainKey = _PersistenceDomainRegistryLogic.PendingJobsKey },
-			{ target = resources, domainKey = _PersistenceDomainRegistryLogic.ResourcesKey }
-		})
-		if not releaseUnitOfWork.ok then
-			self:ExecuteMarketCommand("CANCEL_RELEASE", { listingId = listingId })
-			return self:Result(false, "MARKET_RELEASE_SAVE_FAILED", nil)
+		local committed = self:ReleaseCharacter_CommitLocal(owner, characterId, expectedVersion, clientActionId, listingId, reserved)
+		if not committed.ok then
+			return self:Result(false, committed.code, nil)
 		end
-		local removed = characters:RemoveForMarket(characterId, expectedVersion, clientActionId, pending)
-		if not removed.ok then
-			_PersistenceUnitOfWorkLogic:Rollback(releaseUnitOfWork)
-			self:ExecuteMarketCommand("CANCEL_RELEASE", { listingId = listingId })
-			return self:Result(false, removed.code, nil)
-		end
-		local releasedLinks = pending:ReleaseCharacterLinks(characterId, clientActionId)
-		if not releasedLinks.ok then
-			_PersistenceUnitOfWorkLogic:Rollback(releaseUnitOfWork)
-			self:ExecuteMarketCommand("CANCEL_RELEASE", { listingId = listingId })
-			return self:Result(false, releasedLinks.code, nil)
-		end
-		local queued = pending:EnqueueMarketRelease(listingId, clientActionId)
-		if not queued.ok then
-			_PersistenceUnitOfWorkLogic:Rollback(releaseUnitOfWork)
-			self:ExecuteMarketCommand("CANCEL_RELEASE", { listingId = listingId })
-			return self:Result(false, queued.code, nil)
-		end
-		local payout = resources:AddGoldOnce("market-release-payout:" .. listingId, reserved.listing.releasePayout)
-		if not payout.ok then
-			_PersistenceUnitOfWorkLogic:Rollback(releaseUnitOfWork)
-			self:ExecuteMarketCommand("CANCEL_RELEASE", { listingId = listingId })
-			return self:Result(false, payout.code, nil)
-		end
-		local releaseCommitted = _PersistenceUnitOfWorkLogic:Commit(releaseUnitOfWork,
-			"MARKET_RELEASE", true, false)
-		if not releaseCommitted.ok then
-			self:ExecuteMarketCommand("CANCEL_RELEASE", { listingId = listingId })
-			return self:Result(false, "MARKET_RELEASE_SAVE_FAILED", nil)
-		end
-		local activated = self:ExecuteMarketCommand("ACTIVATE_RELEASE", { listingId = listingId })
+		local activated = self:ReleaseCharacter_ActivateListing(owner, listingId, reserved, committed.releaseUnitOfWork, profileCode)
 		if not activated.ok then
-			local isListingConfirmed = false
-			local check = self:ExecuteMarketCommand("REFRESH", { profileCode = profileCode })
-			if check.ok then
-				for _, publicListing in ipairs(check.market.listings or {}) do
-					if publicListing.listingId == listingId then
-						isListingConfirmed = true
-						break
-					end
-				end
-			end
-			if not isListingConfirmed then
-				local recoveryUnitOfWork = _PersistenceUnitOfWorkLogic:Begin(owner, {
-					{ target = characters, domainKey = _PersistenceDomainRegistryLogic.CharactersKey },
-					{ target = pending, domainKey = _PersistenceDomainRegistryLogic.PendingJobsKey },
-					{ target = resources, domainKey = _PersistenceDomainRegistryLogic.ResourcesKey }
-				})
-				local restored = false
-				if recoveryUnitOfWork.ok then
-					_PersistenceUnitOfWorkLogic:Rollback(releaseUnitOfWork)
-					local recoveryCommitted = _PersistenceUnitOfWorkLogic:Commit(recoveryUnitOfWork,
-						"MARKET_RELEASE_ACTIVATE_ROLLBACK", true, false)
-					restored = recoveryCommitted.ok
-				end
-				self:ExecuteMarketCommand("CANCEL_RELEASE", { listingId = listingId })
-				return self:Result(false, restored and activated.code or "MARKET_RELEASE_RECOVERY_REQUIRED", nil)
-			end
-			activated = { ok = true, listing = reserved.listing }
+			return self:Result(false, activated.code, nil)
 		end
+		local pending = owner:GetComponent("script.PendingJobComponent")
 		local ackUnitOfWork = _PersistenceUnitOfWorkLogic:Begin(owner, {
 			{ target = pending, domainKey = _PersistenceDomainRegistryLogic.PendingJobsKey }
 		})
@@ -311,7 +334,7 @@ script TransferMarketApplicationLogic extends Logic
 			{ listing = _TransferMarketLogic:BuildPublicListing(activated.listing,
 			profileCode,
 			DateTime.UtcNow.Elapsed),
-			releasePayout = reserved.listing.releasePayout, gold = payout.gold })
+			releasePayout = reserved.listing.releasePayout, gold = committed.payout.gold })
 	end
 
 	@ExecSpace("ServerOnly")

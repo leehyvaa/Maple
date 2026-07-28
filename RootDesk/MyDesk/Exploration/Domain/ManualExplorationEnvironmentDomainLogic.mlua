@@ -20,7 +20,8 @@ script ManualExplorationEnvironmentDomainLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method void RecordCollapseMove(table run, table party, string requestedNodeId, string actualNodeId)
+	method void RecordCollapseMove(table runIn, table party, string requestedNodeId, string actualNodeId)
+		local run = runIn
 		-- Implements the RecordCollapseMove responsibility behind the manual exploration facade.
 		if run.environment.collapseHistory == nil then
 			run.environment.collapseHistory = {}
@@ -60,7 +61,8 @@ script ManualExplorationEnvironmentDomainLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method void UpdateEarthquake(table run)
+	method void UpdateEarthquake(table runIn)
+		local run = runIn
 		-- Implements the UpdateEarthquake responsibility behind the manual exploration facade.
 		local declaration = run.environment.gimmicks ~= nil and run.environment.gimmicks.earthquake or nil
 		if declaration == nil or declaration.enabled ~= true then
@@ -102,7 +104,8 @@ script ManualExplorationEnvironmentDomainLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method void UpdateFog(table run)
+	method void UpdateFog(table runIn)
+		local run = runIn
 		-- Implements the UpdateFog responsibility behind the manual exploration facade.
 		local declaration = run.environment.gimmicks ~= nil and run.environment.gimmicks.fog or nil
 		local active = declaration ~= nil and declaration.enabled == true and run.turn >= (declaration.activationTurn or 0)
@@ -123,14 +126,15 @@ script ManualExplorationEnvironmentDomainLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method void UpdateEnvironment(table run)
+	method void UpdateEnvironment(table runIn)
+		local run = runIn
 		-- Updates detection, warning, and collapse from authoritative gauges.
 		local percentCap = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_PARTY_PERCENT_CAP")
+		local detectionKnowledgeDivisor = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_DETECTION_KNOWLEDGE_DIVISOR")
 		for _, partyId in ipairs(run.partyOrder) do
 			local party = run.parties[partyId]
 			party.detection = math.max(0, math.min(percentCap, party.trace
-				- math.floor(party.knowledge
-					/ _ExplorationRuleCatalogLogic:GetInteger("MANUAL_DETECTION_KNOWLEDGE_DIVISOR"))))
+				- math.floor(party.knowledge / detectionKnowledgeDivisor)))
 		end
 		local remainingTurns = math.max(0, (run.environment.collapseTurn or 0) - run.turn)
 		if remainingTurns <= _ExplorationRuleCatalogLogic:GetInteger("MANUAL_CLOSURE_WARNING_TURNS") then
@@ -144,6 +148,13 @@ script ManualExplorationEnvironmentDomainLogic extends Logic
 		self:UpdateEarthquake(run)
 		self:UpdateFog(run)
 		_ManualExplorationBossDomainLogic:AdvanceBossSession(run)
+		self:SupportExpireEnvironmentTraces(run)
+		self:SupportUpdateHiddenBossEnvironment(run, percentCap)
+		self:SupportApplyEnvironmentCollapse(run)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void SupportExpireEnvironmentTraces(table run)
 		for traceNodeId, nodeTraces in pairs(run.traces or {}) do
 			if type(nodeTraces) == "table" then
 				for traceIndex = #nodeTraces, 1, -1 do
@@ -151,60 +162,68 @@ script ManualExplorationEnvironmentDomainLogic extends Logic
 						table.remove(nodeTraces, traceIndex)
 					end
 				end
-				-- Do not persist an ambiguous empty nested collection after the last trace expires.
 				if #nodeTraces == 0 then
 					run.traces[traceNodeId] = nil
 				end
 			end
 		end
-		if run.environment.hiddenBoss ~= nil and _DungeonExplorationRulesLogic:ShouldActivateHiddenBoss(run) then
-			local usesDataAuthoredSemantics = (run.nodeSemanticVersion or 0) >= 1
-			local hiddenBossNodeId = run.environment.hiddenBoss.nodeId or ""
-			if hiddenBossNodeId == "" and usesDataAuthoredSemantics then
-				hiddenBossNodeId = _ExplorationRunQueryLogic:GetHiddenBossNodeId(run)
-			end
-			if hiddenBossNodeId == "" and usesDataAuthoredSemantics then
-				log_error("DE-MANUAL HIDDEN_BOSS_ANCHOR_MISSING graph=" .. tostring(run.graph ~= nil and run.graph.graphId or ""))
-			else
-				run.environment.hiddenBoss.active = true
-				if usesDataAuthoredSemantics
-					and (run.environment.hiddenBoss.nodeId == nil
-					or run.environment.hiddenBoss.nodeId == "") then
-					run.environment.hiddenBoss.nodeId = hiddenBossNodeId
-				end
-				if run.environment.hiddenBoss.fieldEffectApplied ~= true then
-					run.environment.hiddenBoss.fieldEffectApplied = true
-					run.environment.hiddenBoss.fieldEffectTurn = run.turn
-					for _, affectedPartyId in ipairs(run.partyOrder or {}) do
-						local affectedParty = run.parties[affectedPartyId]
-						if affectedParty ~= nil and affectedParty.state == "ACTIVE" then
-							affectedParty.trace = math.min(percentCap, (affectedParty.trace or 0)
-							+ _ExplorationRuleCatalogLogic:GetInteger("MANUAL_HIDDEN_BOSS_TRACE_GAIN"))
-							affectedParty.hiddenBossConfusion = true
-						end
-					end
-					log("DE-MANUAL HIDDEN_BOSS_ACTIVE node=" .. tostring(run.environment.hiddenBoss.nodeId)
-						.. " fieldEffect=GLOBAL_CONFUSION")
-				end
+	end
+
+	@ExecSpace("ServerOnly")
+	method void SupportUpdateHiddenBossEnvironment(table run, integer percentCap)
+		if run.environment.hiddenBoss == nil or not _DungeonExplorationRulesLogic:ShouldActivateHiddenBoss(run) then
+			return
+		end
+		local usesDataAuthoredSemantics = (run.nodeSemanticVersion or 0) >= 1
+		local hiddenBossNodeId = run.environment.hiddenBoss.nodeId or ""
+		if hiddenBossNodeId == "" and usesDataAuthoredSemantics then
+			hiddenBossNodeId = _ExplorationRunQueryLogic:GetHiddenBossNodeId(run)
+		end
+		if hiddenBossNodeId == "" and usesDataAuthoredSemantics then
+			log_error("DE-MANUAL HIDDEN_BOSS_ANCHOR_MISSING graph=" .. tostring(run.graph ~= nil and run.graph.graphId or ""))
+			return
+		end
+		run.environment.hiddenBoss.active = true
+		if usesDataAuthoredSemantics
+			and (run.environment.hiddenBoss.nodeId == nil
+			or run.environment.hiddenBoss.nodeId == "") then
+			run.environment.hiddenBoss.nodeId = hiddenBossNodeId
+		end
+		if run.environment.hiddenBoss.fieldEffectApplied == true then
+			return
+		end
+		run.environment.hiddenBoss.fieldEffectApplied = true
+		run.environment.hiddenBoss.fieldEffectTurn = run.turn
+		local hiddenBossTraceGain = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_HIDDEN_BOSS_TRACE_GAIN")
+		for _, affectedPartyId in ipairs(run.partyOrder or {}) do
+			local affectedParty = run.parties[affectedPartyId]
+			if affectedParty ~= nil and affectedParty.state == "ACTIVE" then
+				affectedParty.trace = math.min(percentCap, (affectedParty.trace or 0) + hiddenBossTraceGain)
+				affectedParty.hiddenBossConfusion = true
 			end
 		end
+		log("DE-MANUAL HIDDEN_BOSS_ACTIVE node=" .. tostring(run.environment.hiddenBoss.nodeId)
+			.. " fieldEffect=GLOBAL_CONFUSION")
+	end
+
+	@ExecSpace("ServerOnly")
+	method void SupportApplyEnvironmentCollapse(table run)
 		if _DungeonExplorationRulesLogic:ShouldTriggerCollapse(run.seed, run.turn,
 			run.environment.suddenCollapseTriggered == true,
 			_ExplorationRuleCatalogLogic:GetInteger("COLLAPSE_CHANCE_INPUT_MAX_BP")) then
 			run.environment.suddenCollapseTriggered = true
 			run.environment.collapseActive = true
 			run.environment.suddenCollapseTurn = run.turn
-			-- Collapse remains active until the run ends. It does not teleport parties immediately;
-			-- each later MOVE consumes its normal action/supply and is redirected across all nodes.
 			log("DE-MANUAL SUDDEN_COLLAPSE turn=" .. tostring(run.turn) .. " persistent=true")
 		end
 		if run.turn >= run.environment.collapseTurn then
 			run.state = "TIMEOUT"
+			local forcedRetireRetainedRewardBp = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_FORCED_RETIRE_RETAINED_REWARD_BP")
 			for _, timeoutPartyId in ipairs(run.partyOrder or {}) do
 				local timeoutParty = run.parties[timeoutPartyId]
 				if timeoutParty ~= nil and timeoutParty.state == "ACTIVE" then
 					timeoutParty.state = "FORCED_RETIRED"
-					timeoutParty.retainedRewardBp = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_FORCED_RETIRE_RETAINED_REWARD_BP")
+					timeoutParty.retainedRewardBp = forcedRetireRetainedRewardBp
 					timeoutParty.injuryCause = "DUNGEON_TIMEOUT"
 				end
 			end

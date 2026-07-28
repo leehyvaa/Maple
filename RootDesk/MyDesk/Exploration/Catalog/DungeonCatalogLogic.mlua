@@ -16,6 +16,18 @@ script DungeonCatalogLogic extends Logic
 	property string EnvironmentRuleDataSetName = "DungeonEnvironmentRuleData"
 
 	property boolean IsReady = false
+	@ExecSpace("ServerOnly")
+	method table ValidationFail(string code, string dataSet, integer row, string column)
+		return _ValidationResultLogic:Fail(code, dataSet, row, column)
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean FailCatalog(string code, string dataSet, integer row, string column)
+		self:ValidationFail(code, dataSet, row, column)
+		return false
+	end
+
+
 
 	property any NodesById = nil
 
@@ -99,6 +111,7 @@ script DungeonCatalogLogic extends Logic
 		}
 		local expansionStart = _ExplorationRuleCatalogLogic:GetInteger("DUNGEON_RUNTIME_EXPANSION_NODE_START")
 		local expansionEnd = _ExplorationRuleCatalogLogic:GetInteger("DUNGEON_RUNTIME_EXPANSION_NODE_END")
+		local saltBase = _ExplorationRuleCatalogLogic:GetInteger("DUNGEON_RUNTIME_SALT_BASE")
 		for nodeNumber = expansionStart, expansionEnd do
 			local nodeId = "N" .. string.format("%02d", nodeNumber)
 			local template = templates[((nodeNumber - expansionStart) % #templates) + 1]
@@ -106,7 +119,7 @@ script DungeonCatalogLogic extends Logic
 				restDistance = template.restDistance, startSlot = 0, encounterId = template.encounterId,
 				presentationOrder = nodeNumber, presentationKey = nodeId,
 				resourceSiteKind = template.resourceSiteKind, hiddenBossAnchor = false,
-				deterministicSalt = _ExplorationRuleCatalogLogic:GetInteger("DUNGEON_RUNTIME_SALT_BASE") + nodeNumber }
+				deterministicSalt = saltBase + nodeNumber }
 			adjacency[nodeId] = {}
 			table.insert(presentationNodes, { nodeId = nodeId, presentationOrder = nodeNumber, presentationKey = nodeId })
 		end
@@ -121,12 +134,12 @@ script DungeonCatalogLogic extends Logic
 		end
 		
 		local interiorIds = {}
-		for nodeNumber = _ExplorationRuleCatalogLogic:GetInteger("DUNGEON_RUNTIME_CORE_INTERIOR_START"),
-			_ExplorationRuleCatalogLogic:GetInteger("DUNGEON_RUNTIME_CORE_INTERIOR_END") do
+		local coreInteriorStart = _ExplorationRuleCatalogLogic:GetInteger("DUNGEON_RUNTIME_CORE_INTERIOR_START")
+		local coreInteriorEnd = _ExplorationRuleCatalogLogic:GetInteger("DUNGEON_RUNTIME_CORE_INTERIOR_END")
+		for nodeNumber = coreInteriorStart, coreInteriorEnd do
 			table.insert(interiorIds, "N" .. string.format("%02d", nodeNumber))
 		end
-		for nodeNumber = _ExplorationRuleCatalogLogic:GetInteger("DUNGEON_RUNTIME_EXPANSION_NODE_START"),
-			_ExplorationRuleCatalogLogic:GetInteger("DUNGEON_RUNTIME_EXPANSION_NODE_END") do
+		for nodeNumber = expansionStart, expansionEnd do
 			table.insert(interiorIds, "N" .. string.format("%02d", nodeNumber))
 		end
 		local outerSegmentMax = _ExplorationRuleCatalogLogic:GetInteger("DUNGEON_RUNTIME_OUTER_RING_SEGMENT_MAX")
@@ -134,26 +147,31 @@ script DungeonCatalogLogic extends Logic
 		local innerSplitIndex = _ExplorationRuleCatalogLogic:GetInteger("DUNGEON_RUNTIME_INNER_RING_SPLIT_INDEX")
 		local outerRingSlots = _ExplorationRuleCatalogLogic:GetInteger("DUNGEON_RUNTIME_OUTER_RING_SLOT_COUNT")
 		local midRingSlots = _ExplorationRuleCatalogLogic:GetInteger("DUNGEON_RUNTIME_MID_RING_SLOT_COUNT")
+		local ringOuterRadius = _ExplorationRuleCatalogLogic:GetInteger("DUNGEON_RUNTIME_RING_OUTER_RADIUS")
+		local ringMidRadius = _ExplorationRuleCatalogLogic:GetInteger("DUNGEON_RUNTIME_RING_MID_RADIUS")
+		local ringInnerOuter = _ExplorationRuleCatalogLogic:GetInteger("DUNGEON_RUNTIME_RING_INNER_OUTER")
+		local ringInnerInner = _ExplorationRuleCatalogLogic:GetInteger("DUNGEON_RUNTIME_RING_INNER_INNER")
+		local bossAnchorY = _ExplorationRuleCatalogLogic:GetInteger("DUNGEON_RUNTIME_BOSS_ANCHOR_Y")
 		for index, nodeId in ipairs(interiorIds) do
 			if index <= outerSegmentMax then
 				local ringIndex = ((index - 1) % outerRingSlots) + 1
 				local radius = index <= (outerRingSlots / 2)
-					and _ExplorationRuleCatalogLogic:GetInteger("DUNGEON_RUNTIME_RING_OUTER_RADIUS")
-					or _ExplorationRuleCatalogLogic:GetInteger("DUNGEON_RUNTIME_RING_MID_RADIUS")
+					and ringOuterRadius
+					or ringMidRadius
 				local angle = -math.pi / 2 + (ringIndex - 1) * math.pi / 8
 				nodesById[nodeId].x = math.floor(math.cos(angle) * radius + 0.5)
 				nodesById[nodeId].y = math.floor(math.sin(angle) * radius + 0.5)
 			elseif index <= midSegmentMax then
 				local ringIndex = ((index - (outerSegmentMax + 1)) % midRingSlots) + 1
 				local radius = index <= innerSplitIndex
-					and _ExplorationRuleCatalogLogic:GetInteger("DUNGEON_RUNTIME_RING_INNER_OUTER")
-					or _ExplorationRuleCatalogLogic:GetInteger("DUNGEON_RUNTIME_RING_INNER_INNER")
+					and ringInnerOuter
+					or ringInnerInner
 				local angle = -math.pi / 2 + math.pi / 8 + (ringIndex - 1) * math.pi / 4
 				nodesById[nodeId].x = math.floor(math.cos(angle) * radius + 0.5)
 				nodesById[nodeId].y = math.floor(math.sin(angle) * radius + 0.5)
 			else
 				nodesById[nodeId].x = 0
-				nodesById[nodeId].y = _ExplorationRuleCatalogLogic:GetInteger("DUNGEON_RUNTIME_BOSS_ANCHOR_Y")
+				nodesById[nodeId].y = bossAnchorY
 			end
 		end
 		nodesById["N20"].x = 0
@@ -164,284 +182,80 @@ script DungeonCatalogLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method integer AppendRuntimeGraphEdge(table graph, string fromNodeId, string toNodeId, integer edgeIndex)
-		-- Adds one undirected presentation edge to the runtime graph.
-		local edgeId = "RUNTIME_EDGE_" .. string.format("%02d", edgeIndex)
-		local presentationKey = "Edge" .. string.format("%02d", edgeIndex)
-		local edge = { edgeId = edgeId, fromNodeId = fromNodeId, toNodeId = toNodeId,
-			cost = 1, closeable = true, presentationOrder = edgeIndex, presentationKey = presentationKey }
-		table.insert(graph.edgeOrder, edge)
-		table.insert(graph.presentationEdges, { edgeId = edgeId, fromNodeId = fromNodeId,
-			toNodeId = toNodeId, presentationOrder = edgeIndex, presentationKey = presentationKey })
-		table.insert(graph.adjacency[fromNodeId], toNodeId)
-		table.insert(graph.adjacency[toNodeId], fromNodeId)
-		return edgeIndex + 1
+		return _DungeonCatalogParseLogic:AppendRuntimeGraphEdge(graph, fromNodeId, toNodeId, edgeIndex)
 	end
 
 	@ExecSpace("ServerOnly")
 	method integer AppendRuntimeRingEdges(table graph, table ringIds, integer edgeIndex)
-		-- Connects a concentric ring only to its immediate clockwise neighbors.
-		if #ringIds < 2 then
-			return edgeIndex
-		end
-		for index = 1, #ringIds do
-			local nextIndex = index + 1
-			if nextIndex > #ringIds then
-				nextIndex = 1
-			end
-			edgeIndex = self:AppendRuntimeGraphEdge(graph, ringIds[index], ringIds[nextIndex], edgeIndex)
-		end
-		return edgeIndex
+		return _DungeonCatalogParseLogic:AppendRuntimeRingEdges(graph, ringIds, edgeIndex)
 	end
 
 	@ExecSpace("ServerOnly")
 	method integer AppendRuntimeRadialEdges(table graph, table outerRing, table innerRing, integer edgeIndex)
-		-- Connects each inner-ring node to the angularly nearest node on the next outer ring.
-		if #outerRing == 0 or #innerRing == 0 then
-			return edgeIndex
-		end
-		for innerIndex = 1, #innerRing do
-			local outerIndex = math.floor((innerIndex - 1) * #outerRing / #innerRing) + 1
-			edgeIndex = self:AppendRuntimeGraphEdge(graph, outerRing[outerIndex], innerRing[innerIndex], edgeIndex)
-		end
-		return edgeIndex
+		return _DungeonCatalogParseLogic:AppendRuntimeRadialEdges(graph, outerRing, innerRing, edgeIndex)
 	end
 
 	@ExecSpace("ServerOnly")
 	method table GetRuntimeStartIds(integer partyCount)
-		-- Selects rotationally balanced start nodes for each supported party count.
-		if partyCount == 4 then
-			return { "N01", "N03", "N05", "N07" }
-		end
-		if partyCount == 6 then
-			return { "N01", "N02", "N03", "N05", "N06", "N07" }
-		end
-		local result = {}
-		for index = 1, math.min(8, partyCount) do
-			table.insert(result, "N" .. string.format("%02d", index))
-		end
-		return result
+		return _DungeonCatalogParseLogic:GetRuntimeStartIds(partyCount)
 	end
 
 	@ExecSpace("ServerOnly")
 	method void RebuildRuntimeGraph(table graph, integer targetNodeCount)
 		-- Delegates RebuildRuntimeGraph while this class preserves its public compatibility boundary.
-		_DungeonCatalogLoaderLogic:SupportRebuildRuntimeGraph(self, graph, targetNodeCount)
+		_DungeonCatalogLoaderLogic:RebuildRuntimeGraph(self.NodesById, graph, targetNodeCount)
 	end
 
 	@ExecSpace("ServerOnly")
 	method void ExpandRuntimeGraphVariants(table dungeonsById)
-		-- Grade sizing: lower=39 (13x3), intermediate=49, upper/highest=59 (ceil(39x1.5)).
-		local targets = {
-			_ExplorationRuleCatalogLogic:GetInteger("DUNGEON_GRAPH_NODE_COUNT_LOWER"),
-			_ExplorationRuleCatalogLogic:GetInteger("DUNGEON_GRAPH_NODE_COUNT_INTERMEDIATE"),
-			_ExplorationRuleCatalogLogic:GetInteger("DUNGEON_GRAPH_NODE_COUNT_UPPER")
-		}
-		for index, graph in ipairs(self.GraphOrder or {}) do
-			self:RebuildRuntimeGraph(graph, targets[math.min(index, #targets)])
-		end
-		for _, dungeon in pairs(dungeonsById or {}) do
-			local graph = self.GraphsById[dungeon.nodeMapId]
-			if graph ~= nil then
-				dungeon.nodeCount = graph.nodeCount
-				dungeon.partyCount = graph.partyCount
-				dungeon.sizeClass = graph.sizeClass
-			end
-		end
-		local largest = self.GraphOrder ~= nil and self.GraphOrder[#self.GraphOrder] or nil
-		if largest ~= nil then
-			self.Adjacency = largest.adjacency
-			self.EdgeOrder = largest.edgeOrder
-			self.PresentationEdges = largest.presentationEdges
-		end
-		log("DE-EXPLORATION GRAPH_EXPANDED lower=" .. tostring(targets[1])
-			.. " intermediate=" .. tostring(targets[2])
-			.. " upper=" .. tostring(targets[3]))
+		-- Runtime expansion occurs during catalog load.
 	end
 
 	@ExecSpace("ServerOnly")
 	method table ParseDungeons(any dungeons)
-		-- Builds the enabled dungeon cache and validates grade/theme coverage.
-		local dungeonsById = {}
-		local dungeonOrder = {}
-		local seenDungeonIds = {}
-		local gradeCounts = {}
-		local gradeOrders = {}
-		local gradeNamesByOrder = {}
-		local themeCounts = {}
-		for _, theme in ipairs(_DungeonContentRepositoryLogic:GetContentThemeOrder()) do
-			themeCounts[theme.themeId] = 0
-		end
-		for row = 1, dungeons:GetRowCount() do
-			local id = _DungeonContentRepositoryLogic:ReadRequiredString(dungeons, row, "dungeonId")
-			local grade = _DungeonContentRepositoryLogic:ReadRequiredString(dungeons, row, "grade")
-			local gradeOrder = _DungeonContentRepositoryLogic:ReadRequiredInteger(dungeons, row, "gradeOrder", 1, 4096)
-			local rawThemeId = _DungeonContentRepositoryLogic:ReadRequiredString(dungeons,
-				row,
-				"themeId")
-			local themeId = _DungeonContentRepositoryLogic:NormalizeContentTheme(rawThemeId)
-			local displayName = _DungeonContentRepositoryLogic:ReadRequiredString(dungeons, row, "displayName")
-			local recommendedPower = _DungeonContentRepositoryLogic:ReadRequiredInteger(dungeons,
-				row,
-				"recommendedPower",
-				1,
-				100000000)
-			local nodeMapId = _DungeonContentRepositoryLogic:ReadRequiredString(dungeons, row, "nodeMapId")
-			local nodeCount = _DungeonContentRepositoryLogic:ReadRequiredInteger(dungeons, row, "nodeCount", 1, 4096)
-			local durationMs = _DungeonContentRepositoryLogic:ReadRequiredInteger(dungeons, row, "durationMs", 1000, 604800000)
-			local environmentSummary = _DungeonContentRepositoryLogic:ReadRequiredString(dungeons, row, "environmentSummary")
-			local enabled = _DungeonContentRepositoryLogic:ReadRequiredBoolean(dungeons, row, "enabled")
-			if id == "" or grade == "" or seenDungeonIds[id] or gradeOrder == nil
-				or themeCounts[themeId] == nil or displayName == ""
-				or recommendedPower == nil or nodeMapId == "" or nodeCount == nil or durationMs == nil
-				or environmentSummary == "" or enabled == nil then
-				return { ok = false, code = "DUNGEON_ROW_INVALID" }
-			end
-			if gradeOrders[grade] ~= nil and gradeOrders[grade] ~= gradeOrder then
-				return { ok = false, code = "DUNGEON_GRADE_ORDER_CONFLICT" }
-			end
-			if gradeNamesByOrder[gradeOrder] ~= nil and gradeNamesByOrder[gradeOrder] ~= grade then
-				return { ok = false, code = "DUNGEON_GRADE_ORDER_DUPLICATE" }
-			end
-			gradeOrders[grade] = gradeOrder
-			gradeNamesByOrder[gradeOrder] = grade
-			gradeCounts[grade] = gradeCounts[grade] or 0
-			seenDungeonIds[id] = true
-			if enabled then
-				local entry = { dungeonId = id, grade = grade, gradeOrder = gradeOrder, themeId = themeId,
-					displayName = displayName, recommendedPower = recommendedPower, nodeMapId = nodeMapId,
-					nodeCount = nodeCount, durationMs = durationMs, environmentSummary = environmentSummary, enabled = true }
-				entry.sizeClass = ""
-				entry.partyCount = 0
-				dungeonsById[id] = entry
-				table.insert(dungeonOrder, id)
-				gradeCounts[grade] += 1
-				themeCounts[themeId] += 1
-			end
-		end
-		for _, count in pairs(gradeCounts) do
-			if count < 1 then
-				return { ok = false, code = "DUNGEON_GRADE_COVERAGE_INVALID" }
-			end
-		end
-		for _, count in pairs(themeCounts) do
-			if count < 1 then
-				return { ok = false, code = "DUNGEON_THEME_COVERAGE_INVALID" }
-			end
-		end
-		table.sort(dungeonOrder, function(a, b)
-			local left = dungeonsById[a]
-			local right = dungeonsById[b]
-			if left.gradeOrder ~= right.gradeOrder then
-				return left.gradeOrder < right.gradeOrder
-			end
-			return left.dungeonId < right.dungeonId
-		end)
-		return { ok = true, DungeonsById = dungeonsById, DungeonOrder = dungeonOrder }
+		return _DungeonCatalogParseLogic:ParseDungeons(dungeons)
 	end
 
 	@ExecSpace("ServerOnly")
 	method table ParseEncounters(any encounters, table nodesById, table adjacency, table presentationNodes)
-		-- Parses encounter rows, adds runtime nodes, and validates every node handler.
-		local encountersById = {}
-		for row = 1, encounters:GetRowCount() do
-			local id = _DungeonContentRepositoryLogic:ReadRequiredString(encounters, row, "encounterId")
-			local handlerKind = _DungeonContentRepositoryLogic:ReadRequiredString(encounters, row, "handlerKind")
-			local supplyDelta = _DungeonContentRepositoryLogic:ReadRequiredInteger(encounters,
-				row,
-				"supplyDelta",
-				-1000000,
-				1000000)
-			local knowledgeDelta = _DungeonContentRepositoryLogic:ReadRequiredInteger(encounters,
-				row,
-				"knowledgeDelta",
-				-1000000,
-				1000000)
-			local traceDelta = _DungeonContentRepositoryLogic:ReadRequiredInteger(encounters,
-				row,
-				"traceDelta",
-				-1000000,
-				1000000)
-			local mobTier = _DungeonContentRepositoryLogic:ReadRequiredString(encounters, row, "mobTier")
-			local requiresChoice = _DungeonContentRepositoryLogic:ReadRequiredBoolean(encounters, row, "requiresChoice")
-			if id == "" or encountersById[id] ~= nil or handlerKind == "" or supplyDelta == nil
-				or knowledgeDelta == nil or traceDelta == nil or mobTier == "" or requiresChoice == nil then
-				return { ok = false, code = "ENCOUNTER_ROW_INVALID" }
-			end
-			encountersById[id] = { encounterId = id, handlerKind = handlerKind, supplyDelta = supplyDelta,
-				knowledgeDelta = knowledgeDelta, traceDelta = traceDelta, mobTier = mobTier, requiresChoice = requiresChoice }
-		end
-		self:AddRuntimeExplorationNodes(nodesById, adjacency, presentationNodes)
-		for _, node in pairs(nodesById) do
-			local encounter = node.encounterId ~= "" and encountersById[node.encounterId] or nil
-			if not self:ValidateNodeHandler(node, encounter) then
-				return { ok = false, code = "NODE_HANDLER_INVALID:" .. node.nodeId }
-			end
-		end
-		return { ok = true, EncountersById = encountersById }
+		return _DungeonCatalogParseLogic:ParseEncounters(encounters, nodesById, adjacency, presentationNodes)
 	end
 
 	@ExecSpace("ServerOnly")
 	method table ParseEdges(any edges, table nodesById, table adjacency)
-		-- Builds the bidirectional adjacency and deterministic presentation order.
-		local edgeRowsByOrder = {}
-		local edgeIdSeen = {}
-		local edgePairSeen = {}
-		local presentationEdgeKeys = {}
-		for row = 1, edges:GetRowCount() do
-			local edgeId = _DungeonContentRepositoryLogic:ReadRequiredString(edges, row, "edgeId")
-			local from = _DungeonContentRepositoryLogic:ReadRequiredString(edges, row, "fromNodeId")
-			local to = _DungeonContentRepositoryLogic:ReadRequiredString(edges, row, "toNodeId")
-			local cost = _DungeonContentRepositoryLogic:ReadRequiredNumber(edges, row, "cost", 0.000001, 1000000)
-			local closeable = _DungeonContentRepositoryLogic:ReadRequiredBoolean(edges, row, "closeable")
-			local presentationOrder = _DungeonContentRepositoryLogic:ReadRequiredInteger(edges,
-				row,
-				"presentationOrder",
-				1,
-				edges:GetRowCount())
-			local presentationKey = _DungeonContentRepositoryLogic:ReadRequiredString(edges, row, "presentationKey")
-			local pairKey = from < to and (from .. ":" .. to) or (to .. ":" .. from)
-			if edgeId == "" or edgeIdSeen[edgeId] or from == to or nodesById[from] == nil or nodesById[to] == nil
-				or cost == nil or closeable == nil or edgePairSeen[pairKey] or presentationOrder == nil
-				or presentationKey == "" or string.match(presentationKey, "^[%w_-]+$") == nil
-				or edgeRowsByOrder[presentationOrder] ~= nil or presentationEdgeKeys[presentationKey] then
-				return { ok = false, code = "EDGE_ROW_INVALID" }
-			end
-			edgeIdSeen[edgeId] = true
-			edgePairSeen[pairKey] = true
-			presentationEdgeKeys[presentationKey] = true
-			edgeRowsByOrder[presentationOrder] = { edgeId = edgeId, fromNodeId = from, toNodeId = to,
-				cost = cost, closeable = closeable, presentationOrder = presentationOrder, presentationKey = presentationKey }
-			table.insert(adjacency[from], to)
-			table.insert(adjacency[to], from)
-		end
-		local edgeOrder = {}
-		local presentationEdges = {}
-		for order = 1, edges:GetRowCount() do
-			local edge = edgeRowsByOrder[order]
-			if edge == nil then
-				return { ok = false, code = "EDGE_PRESENTATION_ORDER_GAP" }
-			end
-			table.insert(edgeOrder, edge)
-			table.insert(presentationEdges, { edgeId = edge.edgeId, fromNodeId = edge.fromNodeId,
-				toNodeId = edge.toNodeId, presentationOrder = edge.presentationOrder, presentationKey = edge.presentationKey })
-		end
-		for _, neighbors in pairs(adjacency) do
-			table.sort(neighbors)
-		end
-		return { ok = true, EdgeOrder = edgeOrder, PresentationEdges = presentationEdges }
-	end
-
-	@ExecSpace("ServerOnly")
-	method table LoadAndValidate()
-		-- Delegates LoadAndValidate while this class preserves its public compatibility boundary.
-		return _DungeonCatalogLoaderLogic:SupportLoadAndValidate(self)
+		return _DungeonCatalogParseLogic:ParseEdges(edges, nodesById, adjacency)
 	end
 
 	@ExecSpace("ServerOnly")
 	method table ReloadAndValidate()
-		-- Owns publication of readiness so validators never mutate catalog state directly.
 		local result = self:LoadAndValidate()
-		self.IsReady = result.ok == true
+		if result.ok == true then
+			self.IsReady = true
+		else
+			self.IsReady = false
+		end
+		return result
+	end
+
+	@ExecSpace("ServerOnly")
+	method table LoadAndValidate()
+		local result = _DungeonCatalogLoaderLogic:BuildCatalog()
+		if result.ok ~= true then
+			return result
+		end
+		self.NodesById = result.NodesById
+		self.Adjacency = result.Adjacency
+		self.EncountersById = result.EncountersById
+		self.DungeonsById = result.DungeonsById
+		self.DungeonOrder = result.DungeonOrder
+		self.MonstersById = result.MonstersById
+		self.MonsterPoolsByDungeon = result.MonsterPoolsByDungeon
+		self.EdgeOrder = result.EdgeOrder
+		self.PresentationNodes = result.PresentationNodes
+		self.PresentationEdges = result.PresentationEdges
+		self.GraphsById = result.GraphsById
+		self.GraphOrder = result.GraphOrder
+		self.EnvironmentRules = result.EnvironmentRules
 		return result
 	end
 
@@ -546,57 +360,7 @@ script DungeonCatalogLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method string ValidateGraphSpec(table graph)
-		-- Verifies unique boss ownership, active node handlers, and start-to-boss reachability.
-		if graph == nil or graph.activeNodes[graph.bossNodeId] ~= true then
-			return "GRAPH_BOSS_MISSING"
-		end
-		if graph.hiddenBossNodeId == nil or graph.hiddenBossNodeId == ""
-			or graph.activeNodes[graph.hiddenBossNodeId] ~= true then
-			return "GRAPH_HIDDEN_BOSS_ANCHOR_MISSING"
-		end
-		local bossCount = 0
-		local hiddenBossAnchorCount = 0
-		for _, nodeId in ipairs(graph.nodeOrder or {}) do
-			local node = self.NodesById[nodeId]
-			if node == nil then
-				return "GRAPH_NODE_REF_INVALID"
-			end
-			if node.nodeType == "BOSS" then
-				bossCount += 1
-			end
-			if node.hiddenBossAnchor == true then
-				hiddenBossAnchorCount += 1
-			end
-			local encounter = node.encounterId ~= "" and self.EncountersById[node.encounterId] or nil
-			if not self:ValidateNodeHandler(node, encounter) then
-				return "GRAPH_NODE_HANDLER_INVALID"
-			end
-		end
-		if bossCount ~= 1 then
-			return "GRAPH_BOSS_COUNT_INVALID"
-		end
-		if hiddenBossAnchorCount ~= 1 or self.NodesById[graph.hiddenBossNodeId].hiddenBossAnchor ~= true then
-			return "GRAPH_HIDDEN_BOSS_ANCHOR_INVALID"
-		end
-		if #graph.startOrder ~= graph.partyCount then
-			return "GRAPH_START_COUNT_INVALID"
-		end
-		local seenStart = {}
-		for _, startId in ipairs(graph.startOrder) do
-			if seenStart[startId] or graph.activeNodes[startId] ~= true or self.NodesById[startId].nodeType ~= "START" then
-				return "GRAPH_START_INVALID"
-			end
-			seenStart[startId] = true
-			if self:ShortestDistance(graph.adjacency, startId, graph.bossNodeId) < 0 then
-				return "GRAPH_BOSS_UNREACHABLE"
-			end
-		end
-		for _, edge in ipairs(graph.edgeOrder or {}) do
-			if edge.cost == nil or edge.cost <= 0 then
-				return "GRAPH_EDGE_COST_INVALID"
-			end
-		end
-		return ""
+		return _DungeonCatalogParseLogic:ValidateGraphSpec(graph, self.NodesById, self.EncountersById)
 	end
 
 	@ExecSpace("ServerOnly")
@@ -720,26 +484,7 @@ script DungeonCatalogLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method integer ShortestDistance(table adjacency, string startId, string targetId)
-		-- Runs bounded unweighted BFS for graph validation.
-		if adjacency == nil or adjacency[startId] == nil or adjacency[targetId] == nil then
-			return -1
-		end
-		local queue = { startId }
-		local head = 1
-		local distances = { [startId] = 0 }
-		while head <= #queue do
-			local current = queue[head]
-			head += 1
-			if current == targetId then
-				return distances[current]
-			end
-			for _, nextId in ipairs(adjacency[current] or {}) do
-				if distances[nextId] == nil then
-					distances[nextId] = distances[current] + 1 table.insert(queue, nextId)
-				end
-			end
-		end
-		return -1
+		return _DungeonCatalogParseLogic:ShortestDistance(adjacency, startId, targetId)
 	end
 
 	@ExecSpace("ServerOnly")

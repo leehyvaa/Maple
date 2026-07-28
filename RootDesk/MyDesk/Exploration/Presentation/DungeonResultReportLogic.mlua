@@ -174,7 +174,8 @@ script DungeonResultReportLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method table AttachBondDialogues(table report, table characterMeta, string runId)
+	method table AttachBondDialogues(table reportIn, table characterMeta, string runId)
+		local report = reportIn
 		-- Character bonds are updated only after a settlement is claimed. Enrich the
 		-- already-built three-stage report at that point without rerunning expedition logic.
 		if report == nil or report.summary == nil or characterMeta == nil or runId == nil or runId == "" then
@@ -199,6 +200,7 @@ script DungeonResultReportLogic extends Logic
 			known[(row.pairKey or "") .. ":" .. (row.runId or "") .. ":" .. (row.context or "")] = true
 		end
 		local changed = false
+		local timelineMax = _ExplorationRuleCatalogLogic:GetInteger("REPORT_TIMELINE_MAX")
 		for _, source in ipairs(characterMeta.lastSpecialBondDialogues or {}) do
 			if source.runId == runId and (source.dialogue or "") ~= "" then
 				local key = (source.pairKey or "") .. ":" .. runId .. ":" .. (source.context or "")
@@ -215,7 +217,6 @@ script DungeonResultReportLogic extends Logic
 						code = "BOND_DIALOGUE", partyId = "", command = "BOND_DIALOGUE",
 						argument = source.pairKey or "", outcome = source.context or "",
 						reason = source.dialogue, dialogue = source.dialogue })
-					local timelineMax = _ExplorationRuleCatalogLogic:GetInteger("REPORT_TIMELINE_MAX")
 					while #report.keyTimeline > timelineMax do
 						table.remove(report.keyTimeline, #report.keyTimeline)
 					end

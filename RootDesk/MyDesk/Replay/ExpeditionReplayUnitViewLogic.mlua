@@ -12,7 +12,8 @@ script ExpeditionReplayUnitViewLogic extends Logic
 		end
 		self.Rules = _ExpeditionPresentationRuleCatalogLogic:GetRuleSnapshot()
 		self.Units = {}
-		for _, definition in ipairs(_ExpeditionPresentationRuleCatalogLogic:GetUnits()) do
+		local presentationUnits = _ExpeditionPresentationRuleCatalogLogic:GetUnits()
+		for _, definition in ipairs(presentationUnits) do
 			self.Units[definition.unitId] = definition
 		end
 	end
@@ -65,7 +66,8 @@ script ExpeditionReplayUnitViewLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method void SetHPWidth(Entity fill, integer current, integer maximum)
+	method void SetHPWidth(Entity fillIn, integer current, integer maximum)
+		local fill = fillIn
 		if not isvalid(fill) or maximum <= 0 then
 			return
 		end
@@ -94,3 +96,5 @@ script ExpeditionReplayUnitViewLogic extends Logic
 	end
 
 end
+
+

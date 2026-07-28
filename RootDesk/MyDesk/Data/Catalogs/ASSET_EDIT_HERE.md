@@ -21,7 +21,7 @@
 
 ## 월드 맵 에셋을 한눈에 찾기
 
-프로젝트 루트에서 `node tools/msw/asset_inventory.cjs map01 --summary`를 실행하면 MapBuilder가 현재 맵을 읽어 가장 많이 재사용된 에셋 10개와 다음 요약을 JSON으로 보여 줍니다. 특정 모델이나 RUID의 전체 사용처를 찾을 때는 `--summary`를 빼고 `--model=mapobject` 또는 `--ruid=<32자 RUID>`를 붙입니다.
+프로젝트 루트에서 `node tools/msw/inventory/asset_inventory.cjs map01 --summary`를 실행하면 MapBuilder가 현재 맵을 읽어 가장 많이 재사용된 에셋 10개와 다음 요약을 JSON으로 보여 줍니다. 특정 모델이나 RUID의 전체 사용처를 찾을 때는 `--summary`를 빼고 `--model=mapobject` 또는 `--ruid=<32자 RUID>`를 붙입니다.
 
 - `tileMapMode`, 중력, 엔티티·foothold 수
 - 반복 사용 중인 `modelId`와 배치 개수
@@ -32,7 +32,7 @@
 
 ## 스킬 하나를 한눈에 찾기
 
-`node tools/msw/skill_inventory.cjs --summary`는 등급·종류별 개수와 무결성 문제만 짧게 출력합니다. `--id=skill_power_strike`처럼 안정 `skillId`를 넘기면 정의·표시명·등급·쿨다운·레거시 별칭·아바타 액션·효과/투사체 RUID·실시간 전투 타이밍과 효과 노드 수가 한 JSON에 나옵니다. 인자 없이 실행하면 모든 스킬을 출력합니다. `issues`가 비어 있지 않으면 Definition/Presentation/Visual 중 누락되거나 표시명이 어긋난 것이므로 새 스킬을 출시하지 않습니다.
+`node tools/msw/inventory/skill_inventory.cjs --summary`는 등급·종류별 개수와 무결성 문제만 짧게 출력합니다. `--id=skill_power_strike`처럼 안정 `skillId`를 넘기면 정의·표시명·등급·쿨다운·레거시 별칭·아바타 액션·효과/투사체 RUID·실시간 전투 타이밍과 효과 노드 수가 한 JSON에 나옵니다. 인자 없이 실행하면 모든 스킬을 출력합니다. `issues`가 비어 있지 않으면 Definition/Presentation/Visual 중 누락되거나 표시명이 어긋난 것이므로 새 스킬을 출시하지 않습니다.
 
 RUID만 교체할 때는 기존 `assetKey`, `category`, `ownerId`, `slot`, `resourceType`, `rendererUsage`를 유지하고 `ruid`만 바꿉니다. 장비는 RUID의 실제 avataritem 카테고리와 `avatarSlot`이 일치해야 합니다. 변경 후 Maker에서 Refresh하고 `DE-ASSET CATALOG_READY`, `DE-ASSET PRESENTATION_BOUND`, `DE-PH10 CONTENT_OK`, `DE-ARCH PROJECT_READY` 로그를 확인합니다.
 

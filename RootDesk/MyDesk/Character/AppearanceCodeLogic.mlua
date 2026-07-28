@@ -62,29 +62,4 @@ script AppearanceCodeLogic extends Logic
 		return self:Encode(appearance)
 	end
 
-	@ExecSpace("ServerOnly")
-	method table ResolveAppearance(table snapshot)
-		-- Expands snapshot appearanceCode (or appearance) into renderable RUID slots,
-		-- then overlays any equipped weapon template carried on the snapshot.
-		if snapshot == nil then
-			return nil
-		end
-		local appearance = nil
-		if type(snapshot.appearance) == "table" and (snapshot.appearance.bodyRuid or "") ~= "" then
-			appearance = snapshot.appearance
-		else
-			local code = self:EnsureCode(snapshot)
-			appearance = self:Decode(code)
-		end
-		local equipment = snapshot.equipmentBonuses or {}
-		local weaponTemplateId = equipment.weaponTemplateId or snapshot.weaponTemplateId or ""
-		if weaponTemplateId ~= "" then
-			appearance = _AvatarEquipmentAppearanceLogic:BuildWithWeaponTemplate(
-				appearance, snapshot.templateId or "", weaponTemplateId)
-		else
-			_AvatarEquipmentAppearanceLogic:ClearWeaponSlots(appearance)
-		end
-		return appearance
-	end
-
 end

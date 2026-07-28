@@ -45,7 +45,9 @@ script EndgameApplicationLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method table ApplyAllianceCommand(table alliance, string memberProfileCode, string action, any argument, integer amount, string operationId)
+	method table ApplyAllianceCommand(table allianceIn, string memberProfileCode, string action, any argument, integer amount, string operationId)
+		local alliance = allianceIn
+		local argumentValue = argument
 		-- This is the domain-command adapter. The persistence port never imports AllianceLogic.
 		_AllianceLogic:EnsureSchema(alliance)
 		alliance.warDispatches = alliance.warDispatches or { schemaVersion = 1 }
@@ -59,14 +61,14 @@ script EndgameApplicationLogic extends Logic
 			return _AllianceLogic:Leave(alliance, memberProfileCode)
 		end
 		if action == "ATTEND" then
-			return _AllianceLogic:Attend(alliance, memberProfileCode, argument.dayId)
+			return _AllianceLogic:Attend(alliance, memberProfileCode, argumentValue.dayId)
 		end
 		if action == "MISSION" then
-			return _AllianceLogic:CompleteMission(alliance, memberProfileCode, argument.canonicalId, argument.score)
+			return _AllianceLogic:CompleteMission(alliance, memberProfileCode, argumentValue.canonicalId, argumentValue.score)
 		end
 		if action == "SHOP" then
-			return _AllianceLogic:PurchaseShop(alliance, memberProfileCode, argument.itemId,
-				argument.contributionCost, operationId)
+			return _AllianceLogic:PurchaseShop(alliance, memberProfileCode, argumentValue.itemId,
+				argumentValue.contributionCost, operationId)
 		end
 		if action == "SHOP_ACK" then
 			return _AllianceLogic:AcknowledgeShopDelivery(alliance, memberProfileCode, tostring(argument), operationId)
@@ -75,27 +77,27 @@ script EndgameApplicationLogic extends Logic
 			return _AllianceLogic:CancelShopReservation(alliance, memberProfileCode, tostring(argument), operationId)
 		end
 		if action == "WAR_DISPATCH" then
-			return _AllianceLogic:DispatchWarParty(alliance, memberProfileCode, argument.snapshot,
-				argument.warId, argument.nowUtcMs or 0, operationId)
+			return _AllianceLogic:DispatchWarParty(alliance, memberProfileCode, argumentValue.snapshot,
+				argumentValue.warId, argumentValue.nowUtcMs or 0, operationId)
 		end
 		if action == "WAR_CLAIM" then
-			local dispatch = alliance.warDispatches[argument.warId]
+			local dispatch = alliance.warDispatches[argumentValue.warId]
 			if dispatch == nil then
 				return { ok = false, code = "WAR_NOT_FOUND" }
 			end
 			return _AllianceLogic:ClaimWarResult(dispatch, memberProfileCode, 0, operationId, false)
 		end
 		if action == "CHAT_SEND" then
-			return _AllianceLogic:SendChat(alliance, memberProfileCode, argument.message or "",
-				argument.nowUtcMs or 0, operationId)
+			return _AllianceLogic:SendChat(alliance, memberProfileCode, argumentValue.message or "",
+				argumentValue.nowUtcMs or 0, operationId)
 		end
 		if action == "NOTICE_SET" then
-			return _AllianceLogic:SetNotice(alliance, memberProfileCode, argument.message or "",
-				argument.nowUtcMs or 0, operationId)
+			return _AllianceLogic:SetNotice(alliance, memberProfileCode, argumentValue.message or "",
+				argumentValue.nowUtcMs or 0, operationId)
 		end
 		if action == "IDENTITY_UNLOCK_SELECT" then
-			return _AllianceLogic:UnlockAndSelectIdentity(alliance, memberProfileCode, argument.itemId or "",
-				argument.nowUtcMs or 0, operationId)
+			return _AllianceLogic:UnlockAndSelectIdentity(alliance, memberProfileCode, argumentValue.itemId or "",
+				argumentValue.nowUtcMs or 0, operationId)
 		end
 		return { ok = false, code = "ALLIANCE_ACTION_INVALID" }
 	end
@@ -192,7 +194,7 @@ script EndgameApplicationLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table DonateAlliance(Entity owner, string allianceId, integer amount, string clientActionId)
 		-- Delegates DonateAlliance while this class preserves its public compatibility boundary.
-		return _EndgameApplicationSupportLogic:SupportDonateAlliance(self, owner, allianceId, amount, clientActionId)
+		return _EndgameApplicationSupportLogic:SupportDonateAlliance( owner, allianceId, amount, clientActionId)
 	end
 
 	@ExecSpace("ServerOnly")
@@ -234,7 +236,6 @@ script EndgameApplicationLogic extends Logic
 	method table PurchaseAllianceShop(Entity owner, string allianceId, string itemId, string clientActionId)
 		-- Delegates PurchaseAllianceShop while this class preserves its public compatibility boundary.
 		return _EndgameApplicationSupportLogic:SupportPurchaseAllianceShop(
-			self,
 			owner,
 			allianceId,
 			itemId,
@@ -378,7 +379,7 @@ script EndgameApplicationLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table BuildSeasonRegistration(Entity owner, string league, integer nowUtcMs)
 		-- Delegates BuildSeasonRegistration while this class preserves its public compatibility boundary.
-		return _EndgameApplicationSupportLogic:SupportBuildSeasonRegistration(self, owner, league, nowUtcMs)
+		return _EndgameApplicationSupportLogic:SupportBuildSeasonRegistration( owner, league, nowUtcMs)
 	end
 
 	@ExecSpace("ServerOnly")
@@ -475,7 +476,7 @@ script EndgameApplicationLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table TryGrantChampionsReward(Entity owner, table season, integer nowUtcMs)
 		-- Delegates TryGrantChampionsReward while this class preserves its public compatibility boundary.
-		return _EndgameApplicationSupportLogic:SupportTryGrantChampionsReward(self, owner, season, nowUtcMs)
+		return _EndgameApplicationSupportLogic:SupportTryGrantChampionsReward( owner, season, nowUtcMs)
 	end
 
 	@ExecSpace("ServerOnly")
@@ -664,3 +665,4 @@ script EndgameApplicationLogic extends Logic
 	end
 
 end
+

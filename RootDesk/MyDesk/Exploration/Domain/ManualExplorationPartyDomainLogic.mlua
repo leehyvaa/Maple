@@ -21,7 +21,8 @@ script ManualExplorationPartyDomainLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method void RecordPartyTrace(table run, table party, string action)
+	method void RecordPartyTrace(table runIn, table party, string action)
+		local run = runIn
 		-- Implements the RecordPartyTrace responsibility behind the manual exploration facade.
 		if run.traces == nil then
 			run.traces = { schemaVersion = 1 }
@@ -51,7 +52,8 @@ script ManualExplorationPartyDomainLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method void ScoutNearby(table run, table party)
+	method void ScoutNearby(table run, table partyIn)
+		local party = partyIn
 		-- Implements the ScoutNearby responsibility behind the manual exploration facade.
 		local radius = self:GetPartyVisionRadius(run, party)
 		party.visionRadius = radius
@@ -65,6 +67,9 @@ script ManualExplorationPartyDomainLogic extends Logic
 		end
 		party.lastTraceIntel = nil
 		local traces = run.traces ~= nil and run.traces[party.nodeId] or nil
+		local tracePersonalityRollTurnWeight = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_TRACE_PERSONALITY_ROLL_TURN_WEIGHT")
+		local bpFull = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_BP_FULL")
+		local traceIntelUpgradeSteps = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_TRACE_INTEL_UPGRADE_STEPS")
 		if traces ~= nil then
 			for _, trace in ipairs(traces) do
 				if trace.partyId ~= party.partyId and (trace.expiresTurn or 0) > run.turn then
@@ -73,13 +78,12 @@ script ManualExplorationPartyDomainLogic extends Logic
 					local personalityBonusBp = _PersonalityPolicyLogic:GetDungeonPartyModifiers(
 						party.snapshots or {}).traceCheckBonusBp or 0
 					local roll = _DungeonExplorationRulesLogic:HashDeterministic(run.seed + run.turn
-						* _ExplorationRuleCatalogLogic:GetInteger("MANUAL_TRACE_PERSONALITY_ROLL_TURN_WEIGHT"),
+						* tracePersonalityRollTurnWeight,
 						"CAUTIOUS_TRACE:" .. tostring(party.partyId) .. ":" .. tostring(trace.partyId))
-						% _ExplorationRuleCatalogLogic:GetInteger("MANUAL_BP_FULL")
+						% bpFull
 					local personalityBoosted = roll < personalityBonusBp
 					if personalityBoosted then
-						tier = _DungeonExplorationRulesLogic:UpgradeTraceIntelTier(tier,
-						_ExplorationRuleCatalogLogic:GetInteger("MANUAL_TRACE_INTEL_UPGRADE_STEPS"))
+						tier = _DungeonExplorationRulesLogic:UpgradeTraceIntelTier(tier, traceIntelUpgradeSteps)
 					end
 					party.lastTraceIntel = { partyId = trace.partyId, tier = tier, fromNodeId = trace.fromNodeId,
 						toNodeId = trace.toNodeId, age = run.turn - (trace.createdTurn or run.turn),
@@ -90,7 +94,8 @@ script ManualExplorationPartyDomainLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method void ApplyRest(table run, table party, string restKind)
+	method void ApplyRest(table run, table partyIn, string restKind)
+		local party = partyIn
 		-- Applies rest recovery and arms the next-combat ambush modifier when the rest was unsafe.
 		local bpFull = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_BP_FULL")
 		local restMode = restKind == "WATCH" and "WATCH_REST" or (restKind == "FULL" and "FULL_REST" or "REST_NODE")
@@ -124,7 +129,9 @@ script ManualExplorationPartyDomainLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method void ApplyExhaustionIfNeeded(table run, table party)
+	method void ApplyExhaustionIfNeeded(table runIn, table partyIn)
+		local run = runIn
+		local party = partyIn
 		-- Implements the ApplyExhaustionIfNeeded responsibility behind the manual exploration facade.
 		party.exhaustionPenalty = _DungeonExplorationRulesLogic:ApplyExhaustionAction(party)
 		if party.supply > 0 then
@@ -144,7 +151,8 @@ script ManualExplorationPartyDomainLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method void EnsureDiscoveredNodeTypes(table party, table run)
+	method void EnsureDiscoveredNodeTypes(table partyIn, table run)
+		local party = partyIn
 		-- Backfills old saved runs and keeps visited-node memory explicit in the save payload.
 		if party.visited == nil then
 			party.visited = { schemaVersion = 1 }

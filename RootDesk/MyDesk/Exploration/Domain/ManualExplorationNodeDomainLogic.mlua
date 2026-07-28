@@ -2,12 +2,10 @@
 script ManualExplorationNodeDomainLogic extends Logic
 
 	@ExecSpace("ServerOnly")
-	method string HandleNode(table run, table party)
+	method string HandleNode(table runIn, table partyIn)
+		local run = runIn
+		local party = partyIn
 		-- Dispatches a node to one explicit handler kind.
-		local sentinelTurn = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_MONSTER_CLEAR_SENTINEL_TURN")
-		local respawnTurns = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_MONSTER_RESPAWN_TURNS")
-		local percentCap = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_PARTY_PERCENT_CAP")
-		local bpFull = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_BP_FULL")
 		local node = _ExplorationRunQueryLogic:GetNodeForRun(run, party.nodeId)
 		if node == nil or node.encounterId == nil or node.encounterId == "" then
 			return "NONE"
@@ -16,53 +14,87 @@ script ManualExplorationNodeDomainLogic extends Logic
 		if encounter == nil then
 			return "NONE"
 		end
-		if run.nodeStates == nil then
-			run.nodeStates = { schemaVersion = 1 }
-		end
-		if run.nodeStates[node.nodeId] == nil then
-			run.nodeStates[node.nodeId] = { uses = 0, consumed = false,
-				lastMonsterClearTurn = sentinelTurn, lastClearPartyId = "" }
-		end
-		local nodeState = run.nodeStates[node.nodeId]
+		local nodeState = self:SupportEnsureNodeState(run, node)
 		local obstacleStop = _ManualExplorationActivityDomainLogic:ResolveObstacleGate(run, party, node.nodeId)
 		if obstacleStop ~= "" then
 			return obstacleStop
 		end
-		local hidden = run.environment.hiddenBoss
-		if hidden ~= nil and hidden.active == true and hidden.defeated ~= true
-			and hidden.nodeId == node.nodeId and hidden.encounterState ~= "ENGAGED" then
-			hidden.encounterState = "ENGAGED"
-			hidden.engagedPartyId = party.partyId
-			hidden.engagedTurn = run.turn
-			party.pendingNodeBattle = { nodeId = node.nodeId, encounterKind = "HIDDEN_BOSS", bossTier = "HIDDEN",
-				repeatRewardBp = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_HIDDEN_BOSS_REPEAT_REWARD_BP") }
-			log("DE-GDD10 HIDDEN_BOSS_ENCOUNTER party=" .. tostring(party.partyId) .. " node=" .. tostring(node.nodeId))
-			return "REPLAY"
+		local hiddenStop = self:SupportHandleHiddenBossNode(run, party, node)
+		if hiddenStop ~= "" then
+			return hiddenStop
 		end
 		if encounter.handlerKind == "FARMING" then
-			if _ExplorationRunQueryLogic:GetResourceSiteKind(run, node) == "SEALED_CHEST" and nodeState.consumed == true then
-				return "NODE_CONSUMED"
-			end
-			if (run.resourceStages[node.nodeId] or 0)
-				>= _ExplorationRuleCatalogLogic:GetInteger("MANUAL_RESOURCE_FINAL_STAGE") then
-				return "RESOURCE_DEPLETED"
-			end
-			party.pendingActivity = _ManualExplorationActivityDomainLogic:CreateFarmingActivity(run, party, node)
-			return "MINIGAME"
+			return self:SupportHandleFarmingNode(run, party, node, nodeState)
 		end
 		if encounter.handlerKind == "EVENT" then
-			if nodeState.consumed == true then
-				return "NODE_CONSUMED"
-			end
-			party.pendingActivity = _DungeonEventLogic:CreateActivity(run, party, node.nodeId)
-			if party.pendingActivity == nil then
-				return "EVENT_POOL_EXHAUSTED"
-			end
-			log("DE-GDD10 EVENT_SELECTED id=" .. tostring(party.pendingActivity.eventId)
-				.. " pool=" .. tostring(party.pendingActivity.poolKind)
-				.. " goodRateBp=" .. tostring(party.pendingActivity.goodEventWeightRateBp))
-			return "EVENT_PRESENTATION"
+			return self:SupportHandleEventNode(run, party, node, nodeState)
 		end
+		return self:SupportHandleCombatNode(run, party, node, encounter, nodeState)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table SupportEnsureNodeState(table run, table node)
+		if run.nodeStates == nil then
+			run.nodeStates = { schemaVersion = 1 }
+		end
+		if run.nodeStates[node.nodeId] == nil then
+			local sentinelTurn = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_MONSTER_CLEAR_SENTINEL_TURN")
+			run.nodeStates[node.nodeId] = { uses = 0, consumed = false,
+				lastMonsterClearTurn = sentinelTurn, lastClearPartyId = "" }
+		end
+		return run.nodeStates[node.nodeId]
+	end
+
+	@ExecSpace("ServerOnly")
+	method string SupportHandleHiddenBossNode(table run, table party, table node)
+		local hidden = run.environment.hiddenBoss
+		if hidden == nil or hidden.active ~= true or hidden.defeated == true
+			or hidden.nodeId ~= node.nodeId or hidden.encounterState == "ENGAGED" then
+			return ""
+		end
+		hidden.encounterState = "ENGAGED"
+		hidden.engagedPartyId = party.partyId
+		hidden.engagedTurn = run.turn
+		party.pendingNodeBattle = { nodeId = node.nodeId, encounterKind = "HIDDEN_BOSS", bossTier = "HIDDEN",
+			repeatRewardBp = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_HIDDEN_BOSS_REPEAT_REWARD_BP") }
+		log("DE-GDD10 HIDDEN_BOSS_ENCOUNTER party=" .. tostring(party.partyId) .. " node=" .. tostring(node.nodeId))
+		return "REPLAY"
+	end
+
+	@ExecSpace("ServerOnly")
+	method string SupportHandleFarmingNode(table run, table party, table node, table nodeState)
+		if _ExplorationRunQueryLogic:GetResourceSiteKind(run, node) == "SEALED_CHEST" and nodeState.consumed == true then
+			return "NODE_CONSUMED"
+		end
+		if (run.resourceStages[node.nodeId] or 0)
+			>= _ExplorationRuleCatalogLogic:GetInteger("MANUAL_RESOURCE_FINAL_STAGE") then
+			return "RESOURCE_DEPLETED"
+		end
+		party.pendingActivity = _ManualExplorationActivityDomainLogic:CreateFarmingActivity(run, party, node)
+		return "MINIGAME"
+	end
+
+	@ExecSpace("ServerOnly")
+	method string SupportHandleEventNode(table run, table party, table node, table nodeState)
+		if nodeState.consumed == true then
+			return "NODE_CONSUMED"
+		end
+		party.pendingActivity = _DungeonEventLogic:CreateActivity(run, party, node.nodeId)
+		if party.pendingActivity == nil then
+			return "EVENT_POOL_EXHAUSTED"
+		end
+		log("DE-GDD10 EVENT_SELECTED id=" .. tostring(party.pendingActivity.eventId)
+			.. " pool=" .. tostring(party.pendingActivity.poolKind)
+			.. " goodRateBp=" .. tostring(party.pendingActivity.goodEventWeightRateBp))
+		return "EVENT_PRESENTATION"
+	end
+
+	@ExecSpace("ServerOnly")
+	method string SupportHandleCombatNode(table run, table party, table node, table encounter, table nodeState)
+		local sentinelTurn = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_MONSTER_CLEAR_SENTINEL_TURN")
+		local respawnTurns = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_MONSTER_RESPAWN_TURNS")
+		local percentCap = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_PARTY_PERCENT_CAP")
+		local bpFull = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_BP_FULL")
 		if encounter.handlerKind == "MONSTER"
 			and run.turn - (nodeState.lastMonsterClearTurn or sentinelTurn) < respawnTurns then
 			return "MONSTER_DORMANT"
@@ -119,7 +151,9 @@ script ManualExplorationNodeDomainLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method void ResolveNodeBattle(table run, table party, boolean won)
+	method void ResolveNodeBattle(table runIn, table partyIn, boolean won)
+		local run = runIn
+		local party = partyIn
 		-- Implements the ResolveNodeBattle responsibility behind the manual exploration facade.
 		local bpFull = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_BP_FULL")
 		local pending = party.pendingNodeBattle

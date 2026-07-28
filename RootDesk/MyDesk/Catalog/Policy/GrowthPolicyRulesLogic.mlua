@@ -1,0 +1,333 @@
+@Logic
+script GrowthPolicyRulesLogic extends Logic
+
+	method integer CustomPrimaryCount()
+		-- Persisted CUSTOM policy schema: exactly one primary stat.
+		return 1
+	end
+
+	method integer CustomSecondaryCount()
+		-- Persisted CUSTOM policy schema: exactly two distinct secondary stats.
+		return 2
+	end
+
+	method integer CustomStatCount()
+		-- Performs custom stat count within the script's declared authority.
+		return self:CustomPrimaryCount() + self:CustomSecondaryCount()
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildRuleSnapshot()
+		-- Projects the authoritative dataset values as a detached DTO shared by server rules and client previews.
+		if not _CharacterProgressionRepositoryLogic:EnsureLoaded()
+			or not _SkillDefinitionCatalogLogic:EnsureLoaded()
+			or not _SkillGrowthRuleCatalogLogic:EnsureLoaded()
+			or not _SkillEconomyCatalogLogic:EnsureLoaded()
+			or not _SkillCatalogIntegrityPolicyLogic:ValidateLoadedCatalog() then
+			return nil
+		end
+		local presets = {}
+		local presetOrder = {}
+		local growthPolicyCatalog = _CharacterProgressionRepositoryLogic:GetGrowthPolicyCatalog()
+		for _, row in ipairs(growthPolicyCatalog) do
+			-- MSW JSON cannot infer the nested kind of an empty Lua table. Omit an empty
+			-- secondary list from the client DTO; every consumer already treats nil as {}.
+			local preset = { primary = row.primary, resolvedMode = row.resolvedMode }
+			if #(row.secondary or {}) > 0 then
+				preset.secondary = row.secondary
+			end
+			presets[row.policyId] = preset
+			table.insert(presetOrder, row.policyId)
+		end
+		local healingSkillIds = {}
+		local healingSkillIdList = _SkillDefinitionCatalogLogic:GetSkillIdsByTag("heal")
+		for _, skillId in ipairs(healingSkillIdList) do
+			healingSkillIds[skillId] = true
+		end
+		local defaultAttackTypeByTemplateId = {}
+		local defaultAttackTypeByRoleTag = {}
+		local starterRoster = _CharacterProgressionRepositoryLogic:GetStarterRoster()
+		for _, starter in ipairs(starterRoster) do
+			defaultAttackTypeByTemplateId[starter.templateId] = starter.attackType
+			defaultAttackTypeByTemplateId[starter.scoutTemplateId] = starter.attackType
+			defaultAttackTypeByRoleTag[string.upper(starter.roleTag or "")] = starter.attackType
+		end
+		local result = { schemaVersion = 1, statKeys = _SkillGrowthRuleCatalogLogic:GetGrowthStatIds(),
+			statCap = _SkillGrowthRuleCatalogLogic:GetSystemNumber("GROWTH_STAT_CAP"),
+			probabilityScale = _SkillGrowthRuleCatalogLogic:GetSystemNumber("PROBABILITY_BP_SCALE"),
+			basisPointsPerPercent = _SkillGrowthRuleCatalogLogic:GetSystemNumber("PROBABILITY_PERCENT_SCALE"),
+			probabilityCapBp = _SkillGrowthRuleCatalogLogic:GetSystemNumber("GROWTH_MAX_PROBABILITY_BP"),
+			primaryWeight = _SkillGrowthRuleCatalogLogic:GetSystemNumber("GROWTH_PRIMARY_WEIGHT"),
+			secondaryWeight = _SkillGrowthRuleCatalogLogic:GetSystemNumber("GROWTH_SECONDARY_WEIGHT"),
+			baseWeight = _SkillGrowthRuleCatalogLogic:GetSystemNumber("GROWTH_BASE_WEIGHT"),
+			presets = presets, presetOrder = presetOrder, healingSkillIds = healingSkillIds,
+			defaultAttackTypeByTemplateId = defaultAttackTypeByTemplateId,
+			defaultAttackTypeByRoleTag = defaultAttackTypeByRoleTag }
+		if #result.statKeys < 1 or result.statCap <= 0 or result.probabilityScale <= 0
+			or result.basisPointsPerPercent <= 0
+			or result.probabilityScale % result.basisPointsPerPercent ~= 0
+			or result.probabilityCapBp <= 0 or result.primaryWeight <= 0
+			or result.secondaryWeight <= 0 or result.baseWeight <= 0
+			or result.probabilityCapBp > result.probabilityScale
+			or result.probabilityCapBp * #result.statKeys < result.probabilityScale
+			or presets.BALANCED == nil or presets.OFFENSE == nil
+			or presets.OFFENSE_MAGICAL == nil or presets.OFFENSE_HEALING == nil then
+			return nil
+		end
+		return result
+	end
+
+	method boolean Contains(table values, string target)
+		-- Tests membership in one stable policy stat list.
+		for _, value in ipairs(values or {}) do
+			if value == target then
+				return true
+			end
+		end
+		return false
+	end
+
+	method boolean IsCustomStatKeyWithRules(string key, table rules)
+		-- Returns whether the current state satisfies the custom stat key with rules condition.
+		return self:Contains(rules ~= nil and rules.statKeys or {}, key)
+	end
+
+	method table ValidateCustomSelectionWithRules(string primaryKey, string secondaryKeyA, string secondaryKeyB, table rules)
+		-- Validates the scalar custom-policy contract: one primary and two distinct secondary stats.
+		if not self:IsCustomStatKeyWithRules(primaryKey, rules) or not self:IsCustomStatKeyWithRules(secondaryKeyA, rules)
+			or not self:IsCustomStatKeyWithRules(secondaryKeyB, rules) then
+			return nil
+		end
+		if primaryKey == secondaryKeyA or primaryKey == secondaryKeyB or secondaryKeyA == secondaryKeyB then
+			return nil
+		end
+		return { primary = { primaryKey }, secondary = { secondaryKeyA, secondaryKeyB }, resolvedMode = "CUSTOM" }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ValidateCustomSelection(string primaryKey, string secondaryKeyA, string secondaryKeyB)
+		-- Validates custom selection before dependent work continues.
+		return self:ValidateCustomSelectionWithRules(primaryKey, secondaryKeyA, secondaryKeyB, self:BuildRuleSnapshot())
+	end
+
+	method void AppendMigrationStatsWithRules(table source, table output, table seen, string excludedKey, integer limit, table rules)
+		-- Appends valid legacy stat keys in source order without duplicates until the requested limit.
+		if type(source) ~= "table" then
+			return
+		end
+		for _, key in ipairs(source) do
+			if #output >= limit then
+				return
+			end
+			if key ~= excludedKey and self:IsCustomStatKeyWithRules(key, rules) and seen[key] ~= true then
+				seen[key] = true
+				table.insert(output, key)
+			end
+		end
+	end
+
+	@ExecSpace("ServerOnly")
+	method table NormalizeCustomPolicy(table policy)
+		-- Deterministically converts legacy custom ranges into one primary and two secondary stats.
+		local rules = self:BuildRuleSnapshot()
+		if rules == nil or #rules.statKeys < self:CustomStatCount() then
+			return nil
+		end
+		local source = type(policy) == "table" and policy or {}
+		local oldPrimary = type(source.primary) == "table" and source.primary or {}
+		local oldSecondary = type(source.secondary) == "table" and source.secondary or {}
+		local primaryCandidates = {}
+		local primarySeen = {}
+		self:AppendMigrationStatsWithRules(oldPrimary, primaryCandidates, primarySeen, "", self:CustomPrimaryCount(), rules)
+		if #primaryCandidates == 0 then
+			self:AppendMigrationStatsWithRules(oldSecondary,
+				primaryCandidates,
+				primarySeen,
+				"",
+				self:CustomPrimaryCount(),
+				rules)
+		end
+		if #primaryCandidates == 0 then
+			table.insert(primaryCandidates, rules.statKeys[1])
+		end
+		local primaryKey = primaryCandidates[1]
+		local secondary = {}
+		local secondarySeen = { [primaryKey] = true }
+		-- Preserve the stronger legacy intent first, then old secondary choices, then canonical fallback order.
+		self:AppendMigrationStatsWithRules(oldPrimary,
+			secondary,
+			secondarySeen,
+			primaryKey,
+			self:CustomSecondaryCount(),
+			rules)
+		self:AppendMigrationStatsWithRules(oldSecondary,
+			secondary,
+			secondarySeen,
+			primaryKey,
+			self:CustomSecondaryCount(),
+			rules)
+		self:AppendMigrationStatsWithRules(rules.statKeys,
+			secondary,
+			secondarySeen,
+			primaryKey,
+			self:CustomSecondaryCount(),
+			rules)
+		return { kind = "CUSTOM", primary = { primaryKey }, secondary = { secondary[1], secondary[2] } }
+	end
+
+	method boolean HasHealingSkillWithRules(table character, table rules)
+		-- Uses the skill catalog's authored heal tags projected in the rule DTO; no skill ID is duplicated here.
+		local healing = rules ~= nil and (rules.healingSkillIds or {}) or {}
+		local slots = character ~= nil and (character.skillSlots or {}) or {}
+		for key, skillId in pairs(slots) do
+			if key ~= "schemaVersion" and healing[skillId or ""] == true then
+				return true
+			end
+		end
+		return false
+	end
+
+	method table ResolveOffensePolicyWithRules(table character, string attackType, table rules)
+		-- Chooses one data-authored OFFENSE variant from runtime character context.
+		local normalized = string.upper(attackType or (character ~= nil and character.attackType or "") or "")
+		if normalized == "" and rules ~= nil then
+			normalized = string.upper((rules.defaultAttackTypeByTemplateId or {})[
+				character ~= nil and (character.templateId or "") or ""] or "")
+		end
+		if normalized == "" and rules ~= nil then
+			normalized = string.upper((rules.defaultAttackTypeByRoleTag or {})[
+				string.upper(character ~= nil and (character.roleTag or character.roleKey or "") or "")] or "")
+		end
+		local healing = self:HasHealingSkillWithRules(character, rules)
+		local key = healing and "OFFENSE_HEALING"
+			or ((normalized == "MAGIC" or normalized == "MAGICAL") and "OFFENSE_MAGICAL" or "OFFENSE")
+		return rules ~= nil and rules.presets ~= nil and rules.presets[key] or nil
+	end
+
+	method table ResolvePresetWithRules(table character, string kind, string attackType, table rules)
+		-- Resolves every preset from the same DTO used by server settlement and client previews.
+		local normalized = string.upper(kind or "BALANCED")
+		if normalized == "OFFENSE" then
+			return self:ResolveOffensePolicyWithRules(character, attackType, rules)
+		end
+		if rules == nil or rules.presets == nil then
+			return nil
+		end
+		return rules.presets[normalized] or rules.presets.BALANCED
+	end
+
+	method table ValidateCustomWithRules(table character, table rules)
+		-- Enforces the exact one-primary/two-secondary persisted custom-policy contract.
+		local policy = character ~= nil and (character.growthPolicy or {}) or {}
+		if type(policy) ~= "table" or type(policy.primary) ~= "table" or type(policy.secondary) ~= "table" then
+			return nil
+		end
+		if #policy.primary ~= self:CustomPrimaryCount()
+			or #policy.secondary ~= self:CustomSecondaryCount() then
+			return nil
+		end
+		return self:ValidateCustomSelectionWithRules(policy.primary[1], policy.secondary[1], policy.secondary[2], rules)
+	end
+
+	method table ResolvePolicyWithRules(table character, string kind, string attackType, table rules)
+		-- Pure DTO-based entry usable in either execution space without DataService access.
+		if string.upper(kind or "") == "CUSTOM" then
+			return self:ValidateCustomWithRules(character, rules)
+		end
+		return self:ResolvePresetWithRules(character, kind, attackType, rules)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ResolvePolicy(table character, string kind, string attackType)
+		-- Performs resolve policy within the script's declared authority.
+		return self:ResolvePolicyWithRules(character, kind, attackType, self:BuildRuleSnapshot())
+	end
+
+	method table BuildProbabilityTableWithRules(table stats, table primary, table secondary, table rules)
+		-- Normalizes data-authored weights, excludes capped stats, and water-fills the configured cap.
+		if rules == nil then
+			return {}
+		end
+		local keys = rules.statKeys or {}
+		local weights = {}
+		local active = {}
+		for _, key in ipairs(keys) do
+			local weight = self:Contains(primary, key) and (rules.primaryWeight or 0)
+				or (self:Contains(secondary, key) and (rules.secondaryWeight or 0) or (rules.baseWeight or 0))
+			if (stats ~= nil and (stats[key] or 0) or 0) >= (rules.statCap or 0) then
+				weight = 0
+			end
+			weights[key] = weight
+			if weight > 0 then
+				table.insert(active, key)
+			end
+		end
+		local probabilities = {}
+		for _, key in ipairs(keys) do
+			probabilities[key] = 0
+		end
+		if #active == 0 then
+			return probabilities
+		end
+		-- If fewer than three candidates remain, leftover probability intentionally means no second increase.
+		local effectiveCap = rules.probabilityCapBp or 0
+		local remaining = rules.probabilityScale or 0
+		local unresolved = {}
+		for _, key in ipairs(active) do
+			table.insert(unresolved, key)
+		end
+		while #unresolved > 0 do
+			local totalWeight = 0
+			for _, key in ipairs(unresolved) do
+				totalWeight += weights[key]
+			end
+			local cappedIndex = 0
+			for index, key in ipairs(unresolved) do
+				if weights[key] * remaining > effectiveCap * totalWeight then
+					cappedIndex = index
+					break
+				end
+			end
+			if cappedIndex == 0 then
+				break
+			end
+			local key = unresolved[cappedIndex]
+			probabilities[key] = effectiveCap
+			remaining -= effectiveCap
+			table.remove(unresolved, cappedIndex)
+		end
+		if #unresolved > 0 then
+			local totalWeight = 0
+			for _, key in ipairs(unresolved) do
+				totalWeight += weights[key]
+			end
+			local assigned = 0
+			for _, key in ipairs(unresolved) do
+				local value = math.floor(weights[key] * remaining / totalWeight)
+				probabilities[key] = value
+				assigned += value
+			end
+			local residue = remaining - assigned
+			local cursor = 1
+			while residue > 0 do
+				local key = unresolved[cursor]
+				if probabilities[key] < effectiveCap then
+					probabilities[key] += 1
+					residue -= 1
+				end
+				cursor += 1
+				if cursor > #unresolved then
+					cursor = 1
+				end
+			end
+		end
+		return probabilities
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildProbabilityTable(table stats, table primary, table secondary)
+		-- Builds probability table from validated input without changing authority.
+		return self:BuildProbabilityTableWithRules(stats, primary, secondary, self:BuildRuleSnapshot())
+	end
+
+end

@@ -2,8 +2,8 @@
 
 const fs = require("node:fs");
 const path = require("node:path");
-const { buildCanonicalPhase10Plan } = require("./generate_phase10_locale_visual_data.cjs");
-const { readManifest } = require("./dataset_generation_support.cjs");
+const { buildCanonicalPhase10Plan } = require("./builders/generate_phase10_locale_visual_data.cjs");
+const { readManifest } = require("./builders/dataset_generation_support.cjs");
 
 const ROOT = path.resolve(__dirname, "../..");
 const DATA_DIR = path.join(ROOT, "RootDesk/MyDesk/Data/Catalogs");

@@ -3,38 +3,34 @@ script ExpeditionCombatIntroPresenterLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void BeginCombatIntro(any facade, table intro)
+		local facadeView = facade
 		local partyIds = { "C01", "C02", "C03" }
-		local partyEntities = { facade.GuardianAvatar, facade.ScoutAvatar, facade.MageAvatar }
-		local partyHpBars = { facade.GuardianHP, facade.ScoutHP, facade.MageHP }
-		local context = facade:BuildReplayContext()
-		local introEntryXBase = _ExpeditionPresentationRuleCatalogLogic:GetInteger("COMBAT_INTRO_PARTY_ENTRY_X_BASE")
-		local introEntryXStep = _ExpeditionPresentationRuleCatalogLogic:GetInteger("COMBAT_INTRO_PARTY_ENTRY_X_STEP")
+		local partyEntities = { facadeView.GuardianAvatar, facadeView.ScoutAvatar, facadeView.MageAvatar }
+		local partyHpBars = { facadeView.GuardianHP, facadeView.ScoutHP, facadeView.MageHP }
+		local context = facadeView:BuildReplayContext()
 		for index, unitId in ipairs(partyIds) do
-			local targetX = facade.UnitTargetX[unitId]
+			local spawnX = facadeView.UnitTargetX[unitId]
 			local entity = partyEntities[index]
-			if targetX ~= nil and isvalid(entity) then
-				entity.UITransformComponent.anchoredPosition = Vector2(introEntryXBase - (index - 1) * introEntryXStep,
-					facade.BattleGroundY)
+			if spawnX ~= nil and isvalid(entity) then
+				entity.UITransformComponent.anchoredPosition = Vector2(spawnX, facadeView.BattleGroundY)
 				entity.Enable = true
 				partyHpBars[index].Enable = true
-				facade.UnitMotionStates[unitId] = "WALK"
-				_ExpeditionReplayMotionPresenterLogic:SetFacing(context, unitId, true)
-				_ExpeditionReplayMotionPresenterLogic:PlayAvatarAction(entity, "walk1", "walk1",
-					SpriteAnimClipPlayType.Loop,
-					_ExpeditionReplayMotionPresenterLogic:Rule("WALK_PLAY_RATE"))
-				facade:PositionUnitHUD(unitId)
+				facadeView.UnitMotionStates[unitId] = "IDLE"
+				_ExpeditionReplayMotionPresenterLogic:PlayIdleMotion(context, unitId)
+				facadeView:PositionUnitHUD(unitId)
+				log("DE-PRESENTATION INTRO_SPAWN_HELD unit=" .. unitId .. " x=" .. tostring(spawnX))
 			end
 		end
-		facade.AmbushSlash.Enable = false
+		facadeView.AmbushSlash.Enable = false
 		if intro.ambushAgainstPlayer == true then
-			local sprites = { facade.SlimeEntity, facade.Monster2Entity, facade.Monster3Entity }
-			local avatars = { facade.Rival1Avatar, facade.Rival2Avatar, facade.Rival3Avatar }
+			local sprites = { facadeView.SlimeEntity, facadeView.Monster2Entity, facadeView.Monster3Entity }
+			local avatars = { facadeView.Rival1Avatar, facadeView.Rival2Avatar, facadeView.Rival3Avatar }
 			for index = 1, 3 do
 				sprites[index].Enable = false
 				avatars[index].Enable = false
 				local unitId = "M0" .. tostring(index)
-				local hp = facade:GetUnitHPBar(unitId)
-				local nameText = facade:GetMonsterNameText(unitId)
+				local hp = facadeView:GetUnitHPBar(unitId)
+				local nameText = facadeView:GetMonsterNameText(unitId)
 				if isvalid(hp) then
 					hp.Enable = false
 				end
@@ -42,16 +38,16 @@ script ExpeditionCombatIntroPresenterLogic extends Logic
 					nameText.Entity.Enable = false
 				end
 			end
-			facade.CombatIntroTimerId = _TimerService:SetTimerOnce(function()
-				facade.CombatIntroTimerId = 0
-				facade.AmbushSlash.Enable = true
+			facadeView.CombatIntroTimerId = _TimerService:SetTimerOnce(function()
+				facadeView.CombatIntroTimerId = 0
+				facadeView.AmbushSlash.Enable = true
 				for index = 1, 3 do
 					local unitId = "M0" .. tostring(index)
-					local useAvatar = facade.UnitVisualMode[unitId] == "AVATAR"
+					local useAvatar = facadeView.UnitVisualMode[unitId] == "AVATAR"
 					sprites[index].Enable = not useAvatar
 					avatars[index].Enable = useAvatar
-					local hp = facade:GetUnitHPBar(unitId)
-					local nameText = facade:GetMonsterNameText(unitId)
+					local hp = facadeView:GetUnitHPBar(unitId)
+					local nameText = facadeView:GetMonsterNameText(unitId)
 					if isvalid(hp) then
 						hp.Enable = true
 					end
@@ -60,11 +56,11 @@ script ExpeditionCombatIntroPresenterLogic extends Logic
 					end
 				end
 				local damagePercent = tostring(math.floor((intro.preBattleDamageBp or 0) / 100))
-				facade.DamageText.Text = _PresentationCopyCatalogLogic:Text("ui.expedition.033")
+				facadeView.DamageText.Text = _PresentationCopyCatalogLogic:Text("ui.expedition.033")
 					.. damagePercent
 					.. _PresentationCopyCatalogLogic:Text("ui.expedition.034")
 				_TimerService:SetTimerOnce(function()
-					facade.AmbushSlash.Enable = false
+					facadeView.AmbushSlash.Enable = false
 				end, _ExpeditionPresentationRuleCatalogLogic:GetNumber("COMBAT_INTRO_AMBUSH_SLASH_HIDE_SECONDS"))
 				log("DE-GDD10 AMBUSH_REVEAL preDamageBp=" .. tostring(intro.preBattleDamageBp or 0))
 			end, _ExpeditionPresentationRuleCatalogLogic:GetNumber("COMBAT_INTRO_AMBUSH_REVEAL_SECONDS"))
@@ -75,20 +71,17 @@ script ExpeditionCombatIntroPresenterLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void EndCombatIntro(any facade)
+		local facadeView = facade
 		local partyIds = { "C01", "C02", "C03" }
-		local partyEntities = { facade.GuardianAvatar, facade.ScoutAvatar, facade.MageAvatar }
-		local context = facade:BuildReplayContext()
-		for index, unitId in ipairs(partyIds) do
-			local targetX = facade.UnitTargetX[unitId]
-			local entity = partyEntities[index]
-			if targetX ~= nil and isvalid(entity) then
-				entity.UITransformComponent.anchoredPosition = Vector2(targetX, facade.BattleGroundY)
-				facade:PositionUnitHUD(unitId)
+		local context = facadeView:BuildReplayContext()
+		for _, unitId in ipairs(partyIds) do
+			if facadeView.UnitTargetX[unitId] ~= nil then
 				_ExpeditionReplayMotionPresenterLogic:PlayIdleMotion(context, unitId)
 			end
 		end
-		facade.CombatIntroHideOpponents = false
+		facadeView.CombatIntroHideOpponents = false
 		log("DE-PRESENTATION PARTY_ENTRY_COMPLETE")
 	end
 
 end
+

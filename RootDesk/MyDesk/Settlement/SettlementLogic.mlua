@@ -207,7 +207,7 @@ script SettlementLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table BuildProgressionDropItems(table run, table party, integer retainedBp)
 		-- Delegates BuildProgressionDropItems while this class preserves its public compatibility boundary.
-		return _SettlementRewardSupportLogic:SupportBuildProgressionDropItems(self, run, party, retainedBp)
+		return _SettlementRewardSupportLogic:SupportBuildProgressionDropItems( run, party, retainedBp)
 	end
 
 	@ExecSpace("ServerOnly")
@@ -354,7 +354,8 @@ script SettlementLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method table EnsureSettlement(table run)
+	method table EnsureSettlement(table runIn)
+		local run = runIn
 		-- Creates the resumable settlement envelope once.
 		if run.settlement ~= nil then
 			-- A settlement that has not applied any stage yet can safely adopt the corrected
@@ -375,11 +376,12 @@ script SettlementLogic extends Logic
 		-- Advances every idempotent stage; a saved intermediate state can resume safely.
 		local settlement = self:EnsureSettlement(run)
 		local guard = 0
+		local settlementGuardLimit = _ResourceEconomyCatalogLogic:GetSettlementNumber("SETTLEMENT_GUARD_LIMIT")
 		while settlement.state ~= "COMPLETE"
 			and settlement.state ~= "BLOCKED_USER_CHOICE"
 			and settlement.state ~= "BLOCKED_INVENTORY" do
 			guard += 1
-			if guard > _ResourceEconomyCatalogLogic:GetSettlementNumber("SETTLEMENT_GUARD_LIMIT") then
+			if guard > settlementGuardLimit then
 				return { ok = false, code = "SETTLEMENT_GUARD", settlement = settlement }
 			end
 			local result = self:ApplyCurrentStage(run, settlement, resources, inventory, characters, history)
@@ -418,26 +420,31 @@ script SettlementLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table ApplyCurrentStage(table run, table settlement, any resources, any inventory, any characters, any history)
 		-- Delegates ApplyCurrentStage while this class preserves its public compatibility boundary.
-		return _SettlementRewardSupportLogic:SupportApplyCurrentStage(
-			self,
+		local resourceData = resources:GetData()
+		local result = _SettlementRewardSupportLogic:SupportApplyCurrentStage(
 			run,
 			settlement,
-			resources,
+			resourceData,
 			inventory,
 			characters,
 			history)
+		if result.resourcePayloadJson ~= nil then
+			resources.PayloadJson = result.resourcePayloadJson
+		end
+		return result
 	end
 
 	@ExecSpace("ServerOnly")
 	method table GrantInventory(table settlement, any inventory)
+		local inventoryHandle = inventory
 		-- Grants cargo once and stops before mutation when capacity is insufficient.
-		local data = inventory:GetData()
+		local data = inventoryHandle:GetData()
 		local operationId = settlement.settlementId .. ":inventory"
 		local result = self:GrantInventoryData(data, settlement.cargo, operationId)
 		if not result.ok or result.duplicate then
 			return result
 		end
-		inventory.PayloadJson = _HttpService:JSONEncode(data)
+		inventoryHandle.PayloadJson = _HttpService:JSONEncode(data)
 		self:AddFact(settlement, "report.items", { count = result.itemCount or 0, skillStones = result.skillStoneCount or 0 })
 		return result
 	end
@@ -445,13 +452,14 @@ script SettlementLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table GrantInventoryData(table data, table cargo, string operationId)
 		-- Delegates GrantInventoryData while this class preserves its public compatibility boundary.
-		return _SettlementRewardSupportLogic:SupportGrantInventoryData(self, data, cargo, operationId)
+		return _SettlementRewardSupportLogic:SupportGrantInventoryData( data, cargo, operationId)
 	end
 
 	@ExecSpace("ServerOnly")
 	method void GrantExperience(table run, table settlement, any characters)
+		local charactersHandle = characters
 		-- Applies XP once, supporting several level-ups in one settlement.
-		local data = characters:GetData()
+		local data = charactersHandle:GetData()
 		_CharacterPersistencePolicyLogic:NormalizeOperationLedger(data)
 		local operationId = settlement.settlementId .. ":experience"
 		if _CharacterPersistencePolicyLogic:HasOperation(data, operationId) then
@@ -468,12 +476,13 @@ script SettlementLogic extends Logic
 		end
 		_CharacterPersistencePolicyLogic:MarkOperation(data, operationId)
 		data.dataVersion += 1
-		characters.PayloadJson = _HttpService:JSONEncode(data)
+		charactersHandle.PayloadJson = _HttpService:JSONEncode(data)
 		self:AddFact(settlement, "report.experience", { amount = settlement.cargo.expPerCharacter })
 	end
 
 	@ExecSpace("ServerOnly")
-	method table ApplyExperienceToCharacter(table character, integer expAmount, string operationId)
+	method table ApplyExperienceToCharacter(table characterIn, integer expAmount, string operationId)
+		local character = characterIn
 		-- Converts XP to ordered level-up offers and stores only bounded Lv10 overflow.
 		local maxLevel = _CharacterProgressionRepositoryLogic:GetMaxLevel()
 		character.level = character.level or 1
@@ -526,8 +535,9 @@ script SettlementLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method boolean HasBlockedSkillChoice(table run, any characters)
+		local charactersHandle = characters
 		-- A full five-slot skill bar blocks settlement for an explicit replacement choice.
-		local data = characters:GetData()
+		local data = charactersHandle:GetData()
 		for _, character in ipairs(data.characters) do
 			if self:Contains(run.memberIds,
 				character.characterId) and character.pendingLevelUps ~= nil and character.pendingLevelUps.count > 0 then
@@ -580,13 +590,14 @@ script SettlementLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method void ApplyInjuries(table run, table settlement, any characters)
 		-- Delegates ApplyInjuries while this class preserves its public compatibility boundary.
-		_SettlementRewardSupportLogic:SupportApplyInjuries(self, run, settlement, characters)
+		_SettlementRewardSupportLogic:SupportApplyInjuries(run, settlement, characters)
 	end
 
 	@ExecSpace("ServerOnly")
 	method void UpdateHistory(table run, table settlement, any history)
+		local historyHandle = history
 		-- Stores bounded report facts rather than localized sentences.
-		local data = history:GetData()
+		local data = historyHandle:GetData()
 		data.entries = data.entries or { schemaVersion = 1 }
 		if data.entries[settlement.settlementId] ~= nil then
 			return
@@ -619,11 +630,12 @@ script SettlementLogic extends Logic
 			data.entries[oldestId] = nil
 		end
 		data.dataVersion += 1
-		history.PayloadJson = _HttpService:JSONEncode(data)
+		historyHandle.PayloadJson = _HttpService:JSONEncode(data)
 	end
 
 	@ExecSpace("ServerOnly")
-	method void FinishStage(table settlement, string stage, string nextStage)
+	method void FinishStage(table settlementIn, string stage, string nextStage)
+		local settlement = settlementIn
 		-- Marks the completed stage before advancing.
 		settlement.appliedStages[stage] = true
 		settlement.state = nextStage
@@ -671,3 +683,4 @@ script SettlementLogic extends Logic
 	end
 
 end
+

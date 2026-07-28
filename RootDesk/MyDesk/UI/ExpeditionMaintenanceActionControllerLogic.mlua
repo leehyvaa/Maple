@@ -2,12 +2,13 @@
 script ExpeditionMaintenanceActionControllerLogic extends Logic
 
 	@ExecSpace("ClientOnly")
-	method table SaveSpecialFormation(any bridge, table snapshot, table selections, string formationKind, TextGUIRendererComponent statusText)
+	method table SaveSpecialFormation(any bridge, table snapshot, table selections, string formationKind, TextGUIRendererComponent statusTextIn)
+		local statusText = statusTextIn
 		-- Performs save special formation within the script's declared authority.
 		if bridge == nil or snapshot == nil then
 			return { handled = false }
 		end
-		local plan = _ExpeditionMaintenanceRosterPolicyLogic:ValidateSpecialFormation(
+		local plan = _ExpeditionMaintenanceSpecialFormationViewLogic:ValidateSpecialFormation(
 			snapshot, selections, formationKind)
 		if not plan.ok then
 			statusText.Text = plan.code == "DUPLICATE"
@@ -25,7 +26,8 @@ script ExpeditionMaintenanceActionControllerLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method table UseAvailableSkillStone(any bridge, table snapshot, table character, TextGUIRendererComponent statusText)
+	method table UseAvailableSkillStone(any bridge, table snapshot, table character, TextGUIRendererComponent statusTextIn)
+		local statusText = statusTextIn
 		-- Performs use available skill stone within the script's declared authority.
 		local skillId = _ExpeditionMaintenanceGrowthItemPolicyLogic:FindOwnedSkillStone(snapshot)
 		if bridge == nil or character == nil or skillId == "" then
@@ -39,7 +41,8 @@ script ExpeditionMaintenanceActionControllerLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method table ExchangeAvailableFragments(any bridge, table snapshot, table character, TextGUIRendererComponent statusText)
+	method table ExchangeAvailableFragments(any bridge, table snapshot, table character, TextGUIRendererComponent statusTextIn)
+		local statusText = statusTextIn
 		-- Performs exchange available fragments within the script's declared authority.
 		local exchange = character ~= nil
 			and _ExpeditionMaintenanceGrowthItemPolicyLogic:FindFragmentExchange(snapshot, character) or nil
@@ -53,7 +56,8 @@ script ExpeditionMaintenanceActionControllerLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method table ApplyAvailableEngraving(any bridge, table snapshot, string selectedCharacterId, string selectedItemId, TextGUIRendererComponent statusText)
+	method table ApplyAvailableEngraving(any bridge, table snapshot, string selectedCharacterId, string selectedItemId, TextGUIRendererComponent statusTextIn)
+		local statusText = statusTextIn
 		-- Performs apply available engraving within the script's declared authority.
 		local engraving = _ExpeditionMaintenanceGrowthItemPolicyLogic:FindEngravingCandidate(
 			snapshot, selectedCharacterId, selectedItemId)
@@ -67,7 +71,8 @@ script ExpeditionMaintenanceActionControllerLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method table UseAvailableAwakeningStone(any bridge, table snapshot, table character, TextGUIRendererComponent statusText)
+	method table UseAvailableAwakeningStone(any bridge, table snapshot, table character, TextGUIRendererComponent statusTextIn)
+		local statusText = statusTextIn
 		-- Performs use available awakening stone within the script's declared authority.
 		local tier = character ~= nil
 			and _ExpeditionMaintenanceGrowthItemPolicyLogic:FindAwakeningTier(snapshot, character) or ""
@@ -95,7 +100,8 @@ script ExpeditionMaintenanceActionControllerLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method table UseInjuryRemedyExplicit(any bridge, table character, string remedyId, TextGUIRendererComponent statusText)
+	method table UseInjuryRemedyExplicit(any bridge, table character, string remedyId, TextGUIRendererComponent statusTextIn)
+		local statusText = statusTextIn
 		-- Performs use injury remedy explicit within the script's declared authority.
 		if bridge == nil or character == nil or remedyId == "" then
 			return { handled = false }
@@ -107,7 +113,8 @@ script ExpeditionMaintenanceActionControllerLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method table UseSelectedGrowthSlot(any bridge, table snapshot, table character, string selectedCharacterId, string selectedItemId, table slot, TextGUIRendererComponent statusText)
+	method table UseSelectedGrowthSlot(any bridge, table snapshot, table character, string selectedCharacterId, string selectedItemId, table slot, TextGUIRendererComponent statusTextIn)
+		local statusText = statusTextIn
 		-- Performs use selected growth slot within the script's declared authority.
 		if bridge == nil or snapshot == nil or character == nil or slot == nil or slot.usable ~= true then
 			return { handled = false }
@@ -164,7 +171,8 @@ script ExpeditionMaintenanceActionControllerLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method table SaveCustomPolicy(any bridge, table snapshot, string selectedCharacterId, string customPrimaryKey, table customSecondaryKeys, TextGUIRendererComponent statusText)
+	method table SaveCustomPolicy(any bridge, table snapshot, string selectedCharacterId, string customPrimaryKey, table customSecondaryKeys, TextGUIRendererComponent statusTextIn)
+		local statusText = statusTextIn
 		-- Performs save custom policy within the script's declared authority.
 		if bridge == nil or snapshot == nil then
 			return { handled = false }
@@ -181,7 +189,8 @@ script ExpeditionMaintenanceActionControllerLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method table SelectPresetPolicy(any bridge, table snapshot, string selectedCharacterId, string policyEditorMode, string policyKind, TextGUIRendererComponent statusText)
+	method table SelectPresetPolicy(any bridge, table snapshot, string selectedCharacterId, string policyEditorMode, string policyKind, TextGUIRendererComponent statusTextIn)
+		local statusText = statusTextIn
 		-- Performs select preset policy within the script's declared authority.
 		if bridge == nil or snapshot == nil or policyEditorMode ~= "PRESET" then
 			return { handled = false }
@@ -194,7 +203,8 @@ script ExpeditionMaintenanceActionControllerLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method table EquipSelected(any bridge, table snapshot, string selectedCharacterId, string selectedItemId, TextGUIRendererComponent statusText)
+	method table EquipSelected(any bridge, table snapshot, string selectedCharacterId, string selectedItemId, TextGUIRendererComponent statusTextIn)
+		local statusText = statusTextIn
 		-- Performs equip selected within the script's declared authority.
 		if bridge == nil or snapshot == nil then
 			return { handled = false }
@@ -206,7 +216,8 @@ script ExpeditionMaintenanceActionControllerLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method table UnequipSelected(any bridge, table snapshot, string selectedCharacterId, string selectedSlot, TextGUIRendererComponent statusText)
+	method table UnequipSelected(any bridge, table snapshot, string selectedCharacterId, string selectedSlot, TextGUIRendererComponent statusTextIn)
+		local statusText = statusTextIn
 		-- Performs unequip selected within the script's declared authority.
 		if bridge == nil or snapshot == nil then
 			return { handled = false }
@@ -218,7 +229,8 @@ script ExpeditionMaintenanceActionControllerLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method table DismantleSelected(any bridge, table snapshot, string selectedItemId, string pendingItemId, TextGUIRendererComponent statusText)
+	method table DismantleSelected(any bridge, table snapshot, string selectedItemId, string pendingItemId, TextGUIRendererComponent statusTextIn)
+		local statusText = statusTextIn
 		-- Performs dismantle selected within the script's declared authority.
 		if bridge == nil or snapshot == nil or selectedItemId == "" then
 			return { handled = false }
@@ -234,7 +246,8 @@ script ExpeditionMaintenanceActionControllerLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method table ResolvePendingGrowth(any bridge, table snapshot, table character, string selectedCharacterId, boolean useInheritanceBooster, TextGUIRendererComponent statusText)
+	method table ResolvePendingGrowth(any bridge, table snapshot, table character, string selectedCharacterId, boolean useInheritanceBooster, TextGUIRendererComponent statusTextIn)
+		local statusText = statusTextIn
 		-- Performs resolve pending growth within the script's declared authority.
 		if bridge == nil or snapshot == nil or character == nil then
 			return { handled = false }
@@ -257,3 +270,4 @@ script ExpeditionMaintenanceActionControllerLogic extends Logic
 	end
 
 end
+

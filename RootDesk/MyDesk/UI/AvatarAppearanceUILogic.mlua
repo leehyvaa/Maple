@@ -120,4 +120,13 @@ script AvatarAppearanceUILogic extends Logic
 		costume.CustomTwoHandedWeaponEquip = appearance.twoHandRuid or ""
 	end
 
+
+	@ExecSpace("ClientOnly")
+	method void ResetSession()
+		-- Clears session-scoped UI state before another screen owns presentation.
+		-- Must not call OnEndPlay: that is end-of-life teardown which disconnects every
+		-- ButtonClickEvent, and this Logic never re-runs OnBeginPlay to re-wire them.
+		-- This class declares no OnEndPlay at all, so the previous guarded call was dead code.
+	end
+
 end

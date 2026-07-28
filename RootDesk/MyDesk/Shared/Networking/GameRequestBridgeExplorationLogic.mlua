@@ -1,0 +1,226 @@
+@Logic
+script GameRequestBridgeExplorationLogic extends Logic
+
+	@ExecSpace("ServerOnly")
+	method void OnBeginPlay()
+		-- Confirms that exploration-scoped bridge routing is registered before RPC handling begins.
+		log("DE-ARCH GAME_REQUEST_BRIDGE_EXPLORATION_READY")
+	end
+
+	@ExecSpace("Server")
+	method void RequestStartRun(GameRequestBridgeComponent bridgeIn, integer expectedVersion, string clientActionId, string requestContext, string dungeonId, string squadId)
+		local bridge = bridgeIn
+		local userId = senderUserId
+		local authCode = _GameRequestBridgeSupportLogic:AuthorizeMutation(bridge, userId, clientActionId)
+		if authCode ~= "OK" then
+			bridge:ReceiveTrackedResult("StartRun",
+				false,
+				authCode,
+				"error.auth_invalid",
+				"",
+				expectedVersion,
+				clientActionId,
+				userId)
+			return
+		end
+		local result = _ManualExplorationApplicationLogic:StartRun(bridge.Entity, expectedVersion,
+			clientActionId, requestContext, dungeonId, squadId)
+		if result.updateActiveVersion ~= false then
+			bridge.ActiveRunVersion = result.version
+		end
+		bridge:ReceiveTrackedResult("StartRun", result.ok, result.code, result.messageKey or "",
+			result.payloadJson or "", result.version, clientActionId, userId)
+	end
+
+	@ExecSpace("Server")
+	method void RequestChooseNode(GameRequestBridgeComponent bridgeIn, string runId, string targetNodeId, integer expectedVersion, string clientActionId)
+		local bridge = bridgeIn
+		local userId = senderUserId
+		local authCode = _GameRequestBridgeSupportLogic:AuthorizeMutation(bridge, userId, clientActionId)
+		if authCode ~= "OK" then
+			bridge:ReceiveResult("ChooseNode", false, authCode, "error.auth_invalid", "", expectedVersion, userId)
+			return
+		end
+		local result = _ManualExplorationApplicationLogic:ChooseNode(bridge.Entity, runId,
+			targetNodeId, expectedVersion, clientActionId)
+		if result.updateActiveVersion ~= false then
+			bridge.ActiveRunVersion = result.version
+		end
+		bridge:SendApplicationResult("ChooseNode", result, userId)
+	end
+
+	@ExecSpace("Server")
+	method void RequestManualCommand(GameRequestBridgeComponent bridgeIn, string runId, string command, string argument, integer expectedVersion, string clientActionId)
+		local bridge = bridgeIn
+		local userId = senderUserId
+		local authCode = _GameRequestBridgeSupportLogic:AuthorizeMutation(bridge, userId, clientActionId)
+		if authCode ~= "OK" then
+			bridge:ReceiveTrackedResult("ManualCommand",
+				false,
+				authCode,
+				"error.auth_invalid",
+				"",
+				expectedVersion,
+				clientActionId,
+				userId)
+			return
+		end
+		local result = _ManualExplorationApplicationLogic:ManualCommand(bridge.Entity, runId,
+			command, argument, expectedVersion, clientActionId)
+		if result.updateActiveVersion ~= false then
+			bridge.ActiveRunVersion = result.version
+		end
+		bridge:ReceiveTrackedResult("ManualCommand", result.ok, result.code, result.messageKey or "",
+			result.payloadJson or "", result.version, clientActionId, userId)
+	end
+
+	@ExecSpace("Server")
+	method void RequestClaimResult(GameRequestBridgeComponent bridgeIn, string runId, integer expectedVersion, string clientActionId)
+		local bridge = bridgeIn
+		local userId = senderUserId
+		local authCode = _GameRequestBridgeSupportLogic:AuthorizeMutation(bridge, userId, clientActionId)
+		if authCode ~= "OK" then
+			bridge:ReceiveResult("ClaimResult", false, authCode, "error.auth_invalid", "", expectedVersion, userId)
+			return
+		end
+		local player = bridge.Entity.PlayerComponent
+		local manager = bridge.Entity:GetComponent("script.PlayerDBManagerComponent")
+		local result = _ExplorationSettlementApplicationLogic:ClaimManual(
+			bridge.Entity, player.ProfileCode, runId, expectedVersion, clientActionId)
+		bridge.ActiveRunVersion = result.version
+		if result.ok then
+			result.snapshot = _HttpService:JSONDecode(manager:BuildClientSnapshotJson())
+		end
+		local payloadJson = _HttpService:JSONEncode(result)
+		log("DE-PH1 RPC_RESULT operation=ClaimResult code=" .. result.code .. " version=" .. tostring(result.version))
+		bridge:ReceiveResult("ClaimResult", result.ok, result.code, "", payloadJson, result.version, userId)
+	end
+
+	@ExecSpace("Server")
+	method void RequestStartAutoExploration(GameRequestBridgeComponent bridge, string squadId, string dungeonId, string directive, string clientActionId)
+		local userId = senderUserId
+		local authCode = _GameRequestBridgeSupportLogic:AuthorizeMutation(bridge, userId, clientActionId)
+		if authCode ~= "OK" then
+			bridge:ReceiveResult("StartAuto", false, authCode, "", "", 0, userId)
+			return
+		end
+		bridge:SendApplicationResult("StartAuto", _FacilityJobApplicationLogic:StartAutoExploration(
+			bridge.Entity, squadId, dungeonId, directive, clientActionId), userId)
+	end
+
+	@ExecSpace("Server")
+	method void RequestStartPracticeAutoExploration(GameRequestBridgeComponent bridge, string squadId, string dungeonId, string directive, string clientActionId)
+		local userId = senderUserId
+		local authCode = _GameRequestBridgeSupportLogic:AuthorizeMutation(bridge, userId, clientActionId)
+		if authCode ~= "OK" then
+			bridge:ReceiveResult("StartAuto", false, authCode, "", "", 0, userId)
+			return
+		end
+		bridge:SendApplicationResult("StartAuto", _FacilityJobApplicationLogic:StartAutoExplorationMode(
+			bridge.Entity, squadId, dungeonId, directive, clientActionId, "PRACTICE"), userId)
+	end
+
+	@ExecSpace("Server")
+	method void RequestGetAutoExploration(GameRequestBridgeComponent bridge, string squadId, string requestId)
+		local userId = senderUserId
+		local authCode = _GameRequestBridgeSupportLogic:AuthorizeRead(bridge, userId, requestId)
+		if authCode ~= "OK" then
+			bridge:ReceiveResult("GetAuto", false, authCode, "", "", 0, userId)
+			return
+		end
+		bridge:SendApplicationResult("GetAuto", _FacilityJobApplicationLogic:GetAutoExploration(bridge.Entity, squadId), userId)
+	end
+
+	@ExecSpace("Server")
+	method void RequestClaimAutoExploration(GameRequestBridgeComponent bridge, string squadId, string jobId, string clientActionId)
+		local userId = senderUserId
+		local authCode = _GameRequestBridgeSupportLogic:AuthorizeMutation(bridge, userId, clientActionId)
+		if authCode ~= "OK" then
+			bridge:ReceiveResult("ClaimAuto", false, authCode, "", "", 0, userId)
+			return
+		end
+		bridge:SendApplicationResult("ClaimAuto", _ExplorationSettlementApplicationLogic:ClaimAuto(
+			bridge.Entity, squadId, jobId, clientActionId), userId)
+	end
+
+	@ExecSpace("Server")
+	method void RequestCancelAutoExploration(GameRequestBridgeComponent bridge, string squadId, string jobId, string clientActionId)
+		local userId = senderUserId
+		local authCode = _GameRequestBridgeSupportLogic:AuthorizeMutation(bridge, userId, clientActionId)
+		if authCode ~= "OK" then
+			bridge:ReceiveResult("CancelAuto", false, authCode, "", "", 0, userId)
+			return
+		end
+		bridge:SendApplicationResult("CancelAuto", _FacilityJobApplicationLogic:CancelAutoExploration(
+			bridge.Entity, squadId, jobId, clientActionId), userId)
+	end
+
+	@ExecSpace("Server")
+	method void RequestAcknowledgeAutoExploration(GameRequestBridgeComponent bridge, string squadId, string jobId, string clientActionId)
+		local userId = senderUserId
+		local authCode = _GameRequestBridgeSupportLogic:AuthorizeMutation(bridge, userId, clientActionId)
+		if authCode ~= "OK" then
+			bridge:ReceiveResult("AcknowledgeAuto", false, authCode, "", "", 0, userId)
+			return
+		end
+		bridge:SendApplicationResult("AcknowledgeAuto", _FacilityJobApplicationLogic:AcknowledgeAutoExploration(
+			bridge.Entity, squadId, jobId, clientActionId), userId)
+	end
+
+	@ExecSpace("Server")
+	method void RequestAccelerateAutoExploration(GameRequestBridgeComponent bridge, string squadId, string jobId, string clientActionId)
+		local userId = senderUserId
+		local authCode = _GameRequestBridgeSupportLogic:AuthorizeMutation(bridge, userId, clientActionId)
+		if authCode ~= "OK" then
+			bridge:ReceiveResult("AccelerateAuto", false, authCode, "", "", 0, userId)
+			return
+		end
+		bridge:SendApplicationResult("AccelerateAuto", _SeasonPassApplicationLogic:AccelerateAutoExploration(
+			bridge.Entity, squadId, jobId, clientActionId), userId)
+	end
+
+	@ExecSpace("Server")
+	method void RequestGetRunHistory(GameRequestBridgeComponent bridge, string requestId)
+		local userId = senderUserId
+		local authCode = _GameRequestBridgeSupportLogic:AuthorizeBootstrap(bridge, userId, requestId)
+		if authCode ~= "OK" then
+			bridge:ReceiveResult("GetRunHistory", false, authCode, "error.auth_invalid", "", 0, userId)
+			return
+		end
+		local manager = bridge.Entity:GetComponent("script.PlayerDBManagerComponent")
+		if manager == nil or not manager.LoadComplete then
+			bridge:ReceiveResult("GetRunHistory", false, "LOAD_NOT_READY", "error.load_not_ready", "", 0, userId)
+			return
+		end
+		bridge:ReceiveResult("GetRunHistory", true, "OK", "", manager:BuildRunHistoryJson(), 0, userId)
+	end
+
+	@ExecSpace("Server")
+	method void RequestGetManualRunDetail(GameRequestBridgeComponent bridge, string requestId)
+		local userId = senderUserId
+		local authCode = _GameRequestBridgeSupportLogic:AuthorizeRead(bridge, userId, requestId)
+		if authCode ~= "OK" then
+			bridge:ReceiveTrackedResult("ManualRunDetail", false, authCode, "error.auth_invalid", "", 0, requestId, userId)
+			return
+		end
+		local manager = bridge.Entity:GetComponent("script.PlayerDBManagerComponent")
+		local runState = bridge.Entity:GetComponent("script.PlayerRunStateComponent"):GetData()
+		local payloadJson = manager ~= nil and manager:BuildManualRunDetailJson() or ""
+		if payloadJson == "" then
+			bridge:ReceiveTrackedResult("ManualRunDetail",
+				false,
+				"LOAD_NOT_READY",
+				"error.load_not_ready",
+				"",
+				0,
+				requestId,
+				userId)
+			return
+		end
+		bridge:ReceiveTrackedResult("ManualRunDetail", true, "OK", "", payloadJson,
+			runState ~= nil and (runState.version or 0) or 0, requestId, userId)
+	end
+
+end
+
+

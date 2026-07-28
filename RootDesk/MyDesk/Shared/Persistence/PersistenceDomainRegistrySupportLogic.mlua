@@ -1,0 +1,155 @@
+@Logic
+script PersistenceDomainRegistrySupportLogic extends Logic
+
+	@ExecSpace("ServerOnly")
+	method void OnBeginPlay()
+		-- Confirms that persistence-domain registry support is registered.
+		log("DE-ARCH PERSISTENCE_DOMAIN_REGISTRY_SUPPORT_READY")
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildLoadedRegistry(table compatibilityKeys, integer declaredMinimum)
+		-- Builds validated persistence-domain descriptors without mutating the registry facade.
+		local dataSet = _GameDataRepositoryLogic:GetTable("PersistenceDomainData")
+		if dataSet == nil or dataSet:GetRowCount() < 1 then
+			return { ok = false, code = "DATASET_MISSING_OR_EMPTY" }
+		end
+		if declaredMinimum < 1 then
+			return { ok = false, code = "MANIFEST_DECLARATION_INVALID" }
+		end
+		if dataSet:GetRowCount() < declaredMinimum then
+			return { ok = false, code = "ROW_COUNT_BELOW_MANIFEST" }
+		end
+		
+		local descriptors = {}
+		local descriptorsByKey = {}
+		local seenDomainKeys = {}
+		local seenComponentTypes = {}
+		local seenSortOrders = {}
+		local platformSetMaxBytes = _PersistenceRuntimePolicyCatalogLogic:GetDataStorageSetMaxBytes()
+		if platformSetMaxBytes < 30720 or platformSetMaxBytes > 300000 then
+			return { ok = false, code = "PLATFORM_BYTE_LIMIT_INVALID" }
+		end
+		local rowCount = dataSet:GetRowCount()
+		for row = 1, rowCount do
+			local parsed = self:SupportParseRegistryDataRow(dataSet, row, rowCount, platformSetMaxBytes,
+				seenDomainKeys, seenComponentTypes, seenSortOrders)
+			if not parsed.ok then
+				return { ok = false, code = parsed.code }
+			end
+			if parsed.descriptor ~= nil then
+				descriptorsByKey[parsed.descriptor.key] = parsed.descriptor
+				table.insert(descriptors, parsed.descriptor)
+			end
+		end
+		
+		for expectedOrder = 1, rowCount do
+			if seenSortOrders[expectedOrder] ~= true then
+				return { ok = false, code = "SORT_ORDER_NOT_CONTIGUOUS" }
+			end
+		end
+		table.sort(descriptors, function(a, b) return a.sortOrder < b.sortOrder end)
+		if #descriptors < 1 then
+			return { ok = false, code = "NO_ENABLED_DOMAIN" }
+		end
+		for _, key in ipairs(compatibilityKeys) do
+			if descriptorsByKey[key] == nil then
+				return { ok = false, code = "COMPATIBILITY_DOMAIN_MISSING" }
+			end
+		end
+		local storageKeys = {}
+		for _, descriptor in ipairs(descriptors) do
+			table.insert(storageKeys, descriptor.key)
+		end
+		return {
+			ok = true,
+			code = "OK",
+			descriptors = descriptors,
+			descriptorsByKey = descriptorsByKey,
+			storageKeys = storageKeys
+		}
+	end
+
+	@ExecSpace("ServerOnly")
+	method table SupportParseRegistryDataRow(any dataSet, integer row, integer rowCount, integer platformSetMaxBytes,
+		table seenDomainKeys, table seenComponentTypes, table seenSortOrders)
+		local sortOrder = tonumber(dataSet:GetCell(row, "sortOrder"))
+		local domainKey = dataSet:GetCell(row, "domainKey") or ""
+		local componentType = dataSet:GetCell(row, "componentType") or ""
+		local schemaVersion = tonumber(dataSet:GetCell(row, "schemaVersion"))
+		local legacyRaw = dataSet:GetCell(row, "legacy")
+		local validateRaw = dataSet:GetCell(row, "validate")
+		local warnBytes = tonumber(dataSet:GetCell(row, "warnBytes"))
+		local maxBytes = tonumber(dataSet:GetCell(row, "maxBytes"))
+		local codecId = dataSet:GetCell(row, "codecId") or ""
+		local enabledRaw = dataSet:GetCell(row, "enabled")
+		local maintainerNote = dataSet:GetCell(row, "maintainerNote") or ""
+
+		if not self:IsDomainKey(domainKey) or seenDomainKeys[domainKey] then
+			return { ok = false, code = "DOMAIN_KEY_INVALID_OR_DUPLICATE" }
+		end
+		if not self:IsComponentType(componentType) or seenComponentTypes[componentType] then
+			return { ok = false, code = "COMPONENT_FK_INVALID_OR_DUPLICATE" }
+		end
+		if sortOrder == nil or sortOrder ~= math.floor(sortOrder) or sortOrder < 1
+			or sortOrder > rowCount or seenSortOrders[sortOrder] then
+			return { ok = false, code = "SORT_ORDER_INVALID" }
+		end
+		if schemaVersion == nil or schemaVersion ~= math.floor(schemaVersion)
+			or schemaVersion < 1 or schemaVersion > 10000 then
+			return { ok = false, code = "SCHEMA_VERSION_INVALID" }
+		end
+		if not self:IsStrictBoolean(legacyRaw) or not self:IsStrictBoolean(validateRaw)
+			or not self:IsStrictBoolean(enabledRaw) then
+			return { ok = false, code = "BOOLEAN_INVALID" }
+		end
+		if warnBytes == nil or warnBytes ~= math.floor(warnBytes) or warnBytes < 1
+			or maxBytes == nil or maxBytes ~= math.floor(maxBytes)
+			or maxBytes <= warnBytes or maxBytes > platformSetMaxBytes then
+			return { ok = false, code = "BYTE_LIMIT_INVALID" }
+		end
+		if not self:IsCodecId(codecId) then
+			return { ok = false, code = "CODEC_ID_INVALID" }
+		end
+		if maintainerNote == "" then
+			return { ok = false, code = "MAINTAINER_NOTE_MISSING" }
+		end
+
+		seenDomainKeys[domainKey] = true
+		seenComponentTypes[componentType] = true
+		seenSortOrders[sortOrder] = true
+		if enabledRaw ~= "true" then
+			return { ok = true, code = "OK", descriptor = nil }
+		end
+		return { ok = true, code = "OK", descriptor = {
+			key = domainKey, domainKey = domainKey, componentType = componentType,
+			schemaVersion = math.floor(schemaVersion), legacy = legacyRaw == "true",
+			validate = validateRaw == "true", warnBytes = math.floor(warnBytes),
+			maxBytes = math.floor(maxBytes), codecId = codecId,
+			sortOrder = math.floor(sortOrder), maintainerNote = maintainerNote
+		} }
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean IsStrictBoolean(string raw)
+		return raw == "true" or raw == "false"
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean IsDomainKey(string value)
+		return value ~= nil and value ~= "" and string.len(value) <= 64
+			and string.match(value, "^[A-Z][A-Za-z0-9_]*$") ~= nil
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean IsComponentType(string value)
+		return value ~= nil and value ~= "" and string.len(value) <= 128
+			and string.match(value, "^script%.[A-Z][A-Za-z0-9_]*Component$") ~= nil
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean IsCodecId(string value)
+		return _PersistencePayloadCodecLogic:IsSupported(value or "")
+	end
+
+end

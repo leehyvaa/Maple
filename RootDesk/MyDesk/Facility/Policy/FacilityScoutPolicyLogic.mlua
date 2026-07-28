@@ -1,0 +1,317 @@
+@Logic
+script FacilityScoutPolicyLogic extends Logic
+
+	@ExecSpace("ServerOnly")
+	method table GetScoutConfig(integer level)
+		-- Reads scout capacity, duration, and grade weights from the facility master.
+		if not _CharacterProgressionRepositoryLogic:EnsureLoaded() then
+			return nil
+		end
+		local lv = math.max(1, math.min(_CharacterProgressionRepositoryLogic:GetLifecycleFacilityCount(), level or 1))
+		return _CharacterProgressionRepositoryLogic:GetLifecycleFacility(lv)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GetLifecycleFacilityRow(integer level)
+		return _CharacterProgressionRepositoryLogic:GetLifecycleFacility(level)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GetScoutBandRow(integer index)
+		return _CharacterGenerationCatalogLogic:GetScoutBand(index)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GetScoutPolicyOrder()
+		-- Executes the preserved GetScoutPolicyOrder contract inside this bounded service.
+		local result = {}
+		local growthPolicyCatalog = _CharacterProgressionRepositoryLogic:GetGrowthPolicyCatalog()
+		for _, row in ipairs(growthPolicyCatalog) do
+			if row.scoutSelectable == true then
+				table.insert(result, row.policyId)
+			end
+		end
+		return result
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean IsScoutPreference(string preference)
+		-- Executes the preserved IsScoutPreference contract inside this bounded service.
+		local normalized = string.upper(preference or "")
+		for _, policyId in ipairs(self:GetScoutPolicyOrder()) do
+			if policyId == normalized then
+				return true
+			end
+		end
+		return false
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer GetScoutPreferenceUnlockLevel()
+		-- Executes the preserved GetScoutPreferenceUnlockLevel contract inside this bounded service.
+		local facilityCount = _CharacterProgressionRepositoryLogic:GetLifecycleFacilityCount()
+		for level = 1, facilityCount do
+			local row = self:GetLifecycleFacilityRow(level)
+			if row ~= nil and (row.preferenceBoost or 0) > 0 then
+				return level
+			end
+		end
+		return math.huge
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer SecondsPerMinute()
+		-- Calendar display-unit protocol; it is not a tunable scout balance value.
+		return 60
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer MinutesPerHour()
+		-- Calendar display-unit protocol; it is not a tunable scout balance value.
+		return 60
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer BasisPointsPerPercent()
+		-- Fixed basis-point display conversion used by the public scout DTO.
+		return 100
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GetScoutPublicProfile(integer level)
+		-- Mirrors the read-only facility master for client presentation without a client-side DataSet access.
+		local config = self:GetScoutConfig(level or 1)
+		if config == nil then
+			return nil
+		end
+		local weights = {}
+		local totalWeight = 0
+		for _, value in ipairs(config.weights or {}) do
+			table.insert(weights, value)
+			totalWeight += value
+		end
+		local bandCount = _CharacterGenerationCatalogLogic:GetScoutBandCount()
+		local probabilityScale = _CharacterLifecycleCatalogLogic:GetProbabilityScale()
+		if bandCount < 1 or #weights ~= bandCount or totalWeight < 1 or probabilityScale < 1 then
+			return nil
+		end
+		local bands = {}
+		for index = 1, bandCount do
+			local band = self:GetScoutBandRow(index)
+			if band == nil then
+				return nil
+			end
+			table.insert(bands, { bandId = band.bandId, potentialMin = band.potentialMin,
+				potentialMax = band.potentialMax,
+				chanceBp = math.floor((weights[index] or 0) * probabilityScale / totalWeight) })
+		end
+		return { weights = weights, preferenceBoost = config.preferenceBoost or 0,
+			slots = config.slots or 0, durationMs = config.durationMs or 0, bands = bands }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildScoutPolicyWeights(integer level, string preference)
+		-- Adds the facility boost as a relative weight, never as a forced-result percentage.
+		local order = self:GetScoutPolicyOrder()
+		local profile = self:GetScoutPublicProfile(level)
+		if profile == nil or #order < 1 then
+			return nil
+		end
+		local selected = self:IsScoutPreference(preference) and string.upper(preference) or "BALANCED"
+		local result = { order = order, weights = {}, preference = selected,
+			preferenceBoost = profile.preferenceBoost, totalWeight = 0, preferredChanceBp = 0 }
+		local baseWeight = _CharacterGenerationCatalogLogic:GetRuleInteger("SCOUT_PREFERENCE_BASE_WEIGHT", 0)
+		for _, policy in ipairs(order) do
+			local weight = baseWeight + (policy == selected and profile.preferenceBoost or 0)
+			result.weights[policy] = weight
+			result.totalWeight += weight
+		end
+		result.preferredChanceBp = math.floor(result.weights[selected]
+			* _CharacterLifecycleCatalogLogic:GetProbabilityScale() / math.max(1, result.totalWeight))
+		return result
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildClientScoutRuleSnapshot(integer level, string preference)
+		-- Executes the preserved BuildClientScoutRuleSnapshot contract inside this bounded service.
+		local profile = self:GetScoutPublicProfile(level)
+		local distribution = self:BuildScoutPolicyWeights(level, preference)
+		if profile == nil or distribution == nil then
+			return nil
+		end
+		local slotUnlockLevels = {}
+		local priorSlots = 0
+		local facilityCount = _CharacterProgressionRepositoryLogic:GetLifecycleFacilityCount()
+		for candidateLevel = 1, facilityCount do
+			local config = self:GetLifecycleFacilityRow(candidateLevel)
+			for slot = priorSlots + 1, config ~= nil and (config.slots or 0) or priorSlots do
+				slotUnlockLevels[slot] = candidateLevel
+			end
+			if config ~= nil then
+				priorSlots = math.max(priorSlots, config.slots or 0)
+			end
+		end
+		local promotionAcceleration = _FacilityPromotionCatalogLogic:GetPromotionAccelerationRule()
+		local millisecondsPerSecond = _CombatRuntimeCatalogLogic:GetInteger("MILLISECONDS_PER_SECOND")
+		if promotionAcceleration == nil or millisecondsPerSecond < 1 then
+			return nil
+		end
+		-- Minute/hour and basis-point ratios are fixed wire-unit protocol, not facility balance.
+		local displayUnits = { millisecondsPerSecond = millisecondsPerSecond,
+			secondsPerMinute = self:SecondsPerMinute(), minutesPerHour = self:MinutesPerHour(),
+			basisPointsPerPercent = self:BasisPointsPerPercent() }
+		return { schemaVersion = 2, level = level, profile = profile,
+			distribution = distribution, slotUnlockLevels = slotUnlockLevels,
+			preferenceUnlockLevel = self:GetScoutPreferenceUnlockLevel(),
+			promotionAcceleration = promotionAcceleration, displayUnits = displayUnits }
+	end
+
+	@ExecSpace("ServerOnly")
+	method string RollScoutGrowthPolicy(table state, integer seed)
+		-- Executes the preserved RollScoutGrowthPolicy contract inside this bounded service.
+		local level = state.facilities ~= nil and (state.facilities.scout or 1) or 1
+		local distribution = self:BuildScoutPolicyWeights(level, state.scoutPreference or "BALANCED")
+		local roll = _FacilityRandomPolicyLogic:Roll(seed, distribution.totalWeight)
+		local cumulative = 0
+		for _, policy in ipairs(distribution.order) do
+			cumulative += distribution.weights[policy]
+			if roll < cumulative then
+				return policy
+			end
+		end
+		return "BALANCED"
+	end
+
+	@ExecSpace("ServerOnly")
+	method string RollPersonalityTag(integer seed)
+		-- Delegates weighted personality selection to the canonical data catalog.
+		return _PersonalityPolicyLogic:SelectTag(seed)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildScoutCharacter_RollBand(table state, integer seed)
+		local config = self:GetScoutConfig(state.facilities.scout)
+		local totalBandWeight = 0
+		for _, weight in ipairs(config.weights or {}) do
+			totalBandWeight += weight
+		end
+		if totalBandWeight <= 0 then
+			return nil
+		end
+		local roll = _FacilityRandomPolicyLogic:Roll(seed, totalBandWeight)
+		local cumulative = 0
+		local bandIndex = 1
+		local bandCount = _CharacterGenerationCatalogLogic:GetScoutBandCount()
+		for index = 1, bandCount do
+			cumulative += config.weights[index] or 0
+			if roll < cumulative then
+				bandIndex = index
+				break
+			end
+		end
+		local band = _CharacterGenerationCatalogLogic:GetScoutBand(bandIndex)
+		if band == nil then
+			return nil
+		end
+		local potential = band.potentialMin + _FacilityRandomPolicyLogic:Roll(seed
+			+ _CharacterGenerationCatalogLogic:GetRuleInteger("SCOUT_POTENTIAL_SEED_OFFSET", 0),
+			band.potentialMax - band.potentialMin + 1)
+		local ability = band.abilityMin + _FacilityRandomPolicyLogic:Roll(seed
+			+ _CharacterGenerationCatalogLogic:GetRuleInteger("SCOUT_ABILITY_SEED_OFFSET", 0),
+			band.abilityMax - band.abilityMin + 1)
+		return { band = band, potential = potential, ability = ability }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildScoutCharacter_AllocateStats(table resolvedPolicy, integer ability, integer seed)
+		local keys = { "str", "agi", "int", "vit", "sense", "luck" }
+		local baseStat = _CharacterGenerationCatalogLogic:GetRuleInteger("SCOUT_BASE_STAT", 1)
+		local statCap = _CharacterGenerationCatalogLogic:GetRuleInteger("SCOUT_STAT_CAP", 0)
+		local primaryWeight = _CharacterGenerationCatalogLogic:GetRuleInteger("SCOUT_PRIMARY_WEIGHT", 0)
+		local secondaryWeight = _CharacterGenerationCatalogLogic:GetRuleInteger("SCOUT_SECONDARY_WEIGHT", 0)
+		local otherWeight = _CharacterGenerationCatalogLogic:GetRuleInteger("SCOUT_OTHER_WEIGHT", 0)
+		local stats = { str = baseStat, agi = baseStat, int = baseStat, vit = baseStat, sense = baseStat, luck = baseStat }
+		local remaining = ability - baseStat * #keys
+		local point = 0
+		while remaining > 0 do
+			point += 1
+			local totalWeight = 0
+			local weights = {}
+			for _, key in ipairs(keys) do
+				local weight = _GrowthPolicyRulesLogic:Contains(resolvedPolicy.primary, key) and primaryWeight
+					or (_GrowthPolicyRulesLogic:Contains(resolvedPolicy.secondary, key) and secondaryWeight or otherWeight)
+				if stats[key] >= statCap then
+					weight = 0
+				end
+				weights[key] = weight
+				totalWeight += weight
+			end
+			if totalWeight <= 0 then
+				break
+			end
+			local statRoll = _FacilityRandomPolicyLogic:Roll(seed
+				+ _CharacterGenerationCatalogLogic:GetRuleInteger("SCOUT_STAT_ROLL_BASE_OFFSET", 0)
+				+ point * _CharacterGenerationCatalogLogic:GetRuleInteger("SCOUT_STAT_ROLL_STRIDE", 0), totalWeight)
+			local cumulativeWeight = 0
+			for _, key in ipairs(keys) do
+				cumulativeWeight += weights[key]
+				if statRoll < cumulativeWeight then
+					stats[key] += 1
+					remaining -= 1
+					break
+				end
+			end
+		end
+		return stats
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildScoutCharacter(table state, table characters, integer seed, string recruitKey)
+		-- Composes a recruit from generation bands, roster archetypes, and policy weights owned by datasets.
+		local bandResult = self:BuildScoutCharacter_RollBand(state, seed)
+		if bandResult == nil then
+			return nil
+		end
+		local band = bandResult.band
+		local potential = bandResult.potential
+		local ability = bandResult.ability
+		local policy = self:RollScoutGrowthPolicy(state, seed
+			+ _CharacterGenerationCatalogLogic:GetRuleInteger("SCOUT_GROWTH_POLICY_SEED_OFFSET", 0))
+		local templates = _CharacterProgressionRepositoryLogic:GetStarterRoster()
+		local candidates = {}
+		for _, template in ipairs(templates or {}) do
+			if _GrowthPolicyRulesLogic:Contains(template.scoutPolicyTags, policy) then
+				table.insert(candidates, template)
+			end
+		end
+		if #candidates < 1 then
+			candidates = templates
+		end
+		local template = candidates[_FacilityRandomPolicyLogic:Roll(seed
+			+ _CharacterGenerationCatalogLogic:GetRuleInteger("SCOUT_TEMPLATE_SEED_OFFSET", 0), #candidates) + 1]
+		if template == nil then
+			return nil
+		end
+		local resolvedPolicy = _GrowthPolicyRulesLogic:ResolvePolicy({ skillSlots = {} }, policy, template.attackType)
+		local stats = self:BuildScoutCharacter_AllocateStats(resolvedPolicy, ability, seed)
+		local grade = _CharacterGenerationCatalogLogic:RollScoutUniqueGrade(band, seed
+			+ _CharacterGenerationCatalogLogic:GetRuleInteger("SCOUT_UNIQUE_GRADE_SEED_OFFSET", 0))
+		local id = "SCOUT_" .. tostring(recruitKey ~= nil and recruitKey ~= "" and recruitKey or state.nextSequence)
+		local uniqueSkillId = _CombatSkillCatalogLogic:SelectUniqueSkillId(grade, seed
+			+ _CharacterGenerationCatalogLogic:GetRuleInteger("SCOUT_UNIQUE_SKILL_SEED_OFFSET", 0))
+		return { characterId = id, templateId = template.scoutTemplateId,
+			displayName = _CharacterGenerationCatalogLogic:GetUniqueName(characters, seed),
+			nameSource = "GENERATED", identityVersion = 2,
+			appearance = _CharacterGenerationCatalogLogic:BuildAppearance(seed, nil, nil, nil),
+			level = 1, exp = 0, overflowExp = 0,
+			promotion = 0, ability = ability, potential = potential, stats = stats,
+			uniqueSkillId = uniqueSkillId, uniqueSkillGrade = grade, uniqueSkillLevel = 1,
+			skillSlots = { slot1 = "", slot2 = "", slot3 = "", slot4 = "", slot5 = "" },
+			growthPolicy = { kind = policy }, injury = { severity = "NONE", healCompleteAtUtcMs = 0 },
+			personalityTag = self:RollPersonalityTag(seed
+				+ _CharacterGenerationCatalogLogic:GetRuleInteger("SCOUT_PERSONALITY_SEED_OFFSET", 0)), roleTag = template.roleTag,
+			attackType = template.attackType,
+			runLockId = "", instructorId = "", equipmentVersion = 0, retired = false }
+	end
+
+end

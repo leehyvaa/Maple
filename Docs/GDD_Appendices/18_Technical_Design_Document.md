@@ -1829,9 +1829,9 @@ SpawnByModelId parent는 nil이 아니다.
 | leaf | 책임 |
 |---|---|
 | `CombatSpatialCatalogLogic` | 공간·무기 reach 데이터 검증/조회 |
-| `HeadlessCombatEngagementLogic` | 순찰, 감지, 최근접/도발 락 해석 |
+| `HeadlessCombatEngagementLogic` | 무대 전역 최근접 타겟·도발 락 해석 |
 | `CombatColliderLogic` | 몸통·공격 x 구간, 안정 정렬, `maxTargets` |
-| `HeadlessCombatActionLogic` | PATROL→CHASE→WINDUP→RESOLVING→RECOVERY |
+| `HeadlessCombatActionLogic` | IDLE→CHASE→WINDUP→RESOLVING→RECOVERY |
 | `HeadlessCombatEffectLogic` | 피해, i-frame, 넉백, 도발, 위치 변경 |
 | `MonsterNodeCombatFSMLogic` | 호환 facade. 로컬 판단 없이 cue 재생 경계만 유지 |
 

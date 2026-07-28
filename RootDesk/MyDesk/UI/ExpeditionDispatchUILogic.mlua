@@ -1,5 +1,6 @@
 @Logic
 script ExpeditionDispatchUILogic extends Logic
+	-- Support entry contract: dispatch lifecycle support logic receives this facade as a typed view (R-2).
 
 	property Entity ScreenRoot = "52b03cde-e222-4445-b3b6-83f466f6a754"
 
@@ -125,8 +126,9 @@ script ExpeditionDispatchUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void OnBeginPlay()
+		_ExpeditionDispatchLifecycleSupportLogic:RegisterView("default", self)
 		-- Delegates OnBeginPlay while this class preserves its public compatibility boundary.
-		_ExpeditionDispatchLifecycleSupportLogic:SupportOnBeginPlay(self)
+		_ExpeditionDispatchLifecycleSupportLogic:SupportOnBeginPlay("default")
 	end
 
 	@ExecSpace("ClientOnly")
@@ -142,7 +144,7 @@ script ExpeditionDispatchUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void Open()
 		-- Delegates Open while this class preserves its public compatibility boundary.
-		_ExpeditionDispatchLifecycleSupportLogic:SupportOpen(self)
+		_ExpeditionDispatchLifecycleSupportLogic:SupportOpen("default")
 	end
 
 	@ExecSpace("ClientOnly")
@@ -251,7 +253,7 @@ script ExpeditionDispatchUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void RenderSquadOverview()
 		-- Delegates RenderSquadOverview while this class preserves its public compatibility boundary.
-		_ExpeditionDispatchLifecycleSupportLogic:SupportRenderSquadOverview(self)
+		_ExpeditionDispatchLifecycleSupportLogic:SupportRenderSquadOverview("default")
 	end
 
 	@ExecSpace("ClientOnly")
@@ -313,11 +315,12 @@ script ExpeditionDispatchUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void SelectGrade(string grade)
 		-- Delegates SelectGrade while this class preserves its public compatibility boundary.
-		_ExpeditionDispatchLifecycleSupportLogic:SupportSelectGrade(self, grade)
+		_ExpeditionDispatchLifecycleSupportLogic:SupportSelectGrade("default", grade)
 	end
 
 	@ExecSpace("ClientOnly")
-	method void RenderDungeonButton(ButtonComponent button, integer index)
+	method void RenderDungeonButton(ButtonComponent buttonIn, integer index)
+		local button = buttonIn
 		-- Updates client presentation state for render dungeon button.
 		local dungeon = self.VisibleDungeons[index]
 		button.Entity.Enable = dungeon ~= nil
@@ -759,7 +762,8 @@ script ExpeditionDispatchUILogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method void SetButtonText(ButtonComponent button, string value)
+	method void SetButtonText(ButtonComponent buttonIn, string value)
+		local button = buttonIn
 		-- Updates client presentation state for set button text.
 		button.Entity.TextGUIRendererComponent.Text = value
 	end
@@ -767,7 +771,7 @@ script ExpeditionDispatchUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void OnEndPlay()
 		-- Delegates OnEndPlay while this class preserves its public compatibility boundary.
-		_ExpeditionDispatchLifecycleSupportLogic:SupportOnEndPlay(self)
+		_ExpeditionDispatchLifecycleSupportLogic:SupportOnEndPlay("default")
 	end
 
 	@ExecSpace("ClientOnly")
@@ -851,4 +855,15 @@ script ExpeditionDispatchUILogic extends Logic
 		end
 	end
 
+
+	@ExecSpace("ClientOnly")
+	method void ResetSession()
+		-- Clears session-scoped UI state before another screen owns presentation.
+		-- Must not call OnEndPlay: that is end-of-life teardown which disconnects every
+		-- ButtonClickEvent, and this Logic never re-runs OnBeginPlay to re-wire them.
+		_ExpeditionDispatchLifecycleSupportLogic:SupportResetSession("default")
+	end
+
 end
+
+

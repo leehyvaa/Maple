@@ -59,6 +59,7 @@ MSW의 `extends Logic`/`extends Component`는 엔진 생명주기 계약입니�
 - **Versioned Deterministic Strategy**: `DeterministicRandomLogic`의 `LegacyCharacter*V1`은 저장 seed를 다시 같은 결과로 만드는 불변 알고리즘 계약입니다. 캐릭터 Catalog는 알고리즘 계수를 복제하지 않고 이 Strategy에 위임하며, 부위별 salt·offset·확률 분모는 범위와 `ruleKind`를 가진 `CharacterGenerationRuleData`가 소유합니다. `COMPATIBILITY_LOCKED` 행은 min=value=max와 V1 fingerprint를 모두 통과해야 합니다. 계수를 조정값처럼 CSV로 옮기거나 기존 V1을 수정하지 않고, 변경 시 새 버전 메서드·fingerprint와 migration을 함께 추가합니다.
 - **Projector**: UI는 aggregate 전체가 아니라 화면용 DTO만 받습니다. Entity, Component, function은 DTO에 넣지 않습니다.
 - **Observer/Event Bus**: Bridge와 캐릭터 메타 응답은 `UIPresentationEventBusLogic`의 `REQUEST_RESULT`/`CHARACTER_META_RESULT` topic으로 발행합니다. 화면은 전역 sequence를 polling하지 않고 topic/operation을 구독하며, 수동 탐험처럼 동시 요청 가능성이 있는 흐름은 `clientActionId`, 탐험 시작 경로는 `requestContext`까지 확인합니다. `audit_release.cjs`가 UI의 `ResultSequence`/`ClientSequence` 재도입을 차단합니다.
+- **Client polling policy (F5)**: 서버 상태 조회는 **topic/이벤트 우선**입니다. `_TimerService:SetTimerRepeat`으로 서버 요청(`_GameRequest*`·Bridge `Request*`)을 반복 발신하는 경우만 “서버 요청 폴링”으로 간주하며, `tools/msw/polling_allowlist.csv`에 `className,method,reason,note`로 등록해야 합니다. 감사기(`POLLING_UNREGISTERED` / `POLLING_ALLOWLIST_STALE`)는 `SetTimerRepeat(self.<method>, …)` 콜백이 (최대 5단계 추적으로) 서버 요청에 도달하는지 검사합니다. **클라이언트 내부 애니메이션·연출·카운트다운 표시용 타이머는 폴링 규칙 대상이 아닙니다.** 등록된 허용 예: `AutoExplorationUILogic.Poll`(장기 자동 탐험 완료 시 `RequestGetAutoExploration`), `ManualExplorationUILogic.Poll`(요청 타임아웃 복구용 `RequestLoadCached`).
 - **Facade**: 큰 기존 API를 한 번에 깨지 않고 얇은 호환 표면으로 유지합니다. 새 코드는 Facade가 아니라 명시적인 Domain/Application을 호출합니다.
 - **Presentation Facade**: `.ui` UUID와 기존 공개 메서드는 `*UILogic`에 유지하되, facade가 바인딩 context를 만들어 Formation/Motion/Cue leaf presenter로 전달합니다. leaf는 facade 전역을 참조하지 않으며 데이터 조정값은 client-safe typed catalog에서 읽습니다.
 - **Manual Presentation Boundary**: `ManualExplorationUILogic`은 요청·화면 생명주기만 조정하고 RequestViewPolicy, MapViewPolicy, MapPresenter, ActivityPresenter에 위임합니다. 이 leaf들은 facade를 역참조하지 않으며 `ManualExplorationPresentationCatalogLogic`의 방어적 DTO만 읽습니다. Catalog는 수동 탐험 전용 5개 client-safe 표를 원자 검증하고, 공통 motion은 `ExpeditionPresentationRuleCatalogLogic`에 아래 방향으로 위임합니다. 포트 개방·붕괴 상태는 서버 projector가 제공하므로 클라이언트 표현 계층이 도메인 기본값을 다시 소유하지 않습니다.
@@ -131,17 +132,51 @@ canonical이 0 이하이면 `BASIS_POINTS_CANONICAL_INVALID`, consumer가 다르
 
 ## 4. 의존성 허용표
 
-| 호출자 | 허용 | 금지 |
+**정본은 [`tools/msw/role_dependencies.csv`](../tools/msw/role_dependencies.csv) 입니다.** 게이트(`audit_release.cjs`)가 그 파일을 읽어 `ROLE_DEPENDENCY`를 판정하므로, 표를 문서와 코드에 이중으로 두지 않습니다. 아래는 그 파일의 요약이고, 값이 다르면 CSV가 이깁니다.
+
+역할은 클래스명 접미사가 아니라 [`tools/msw/class_roles.csv`](../tools/msw/class_roles.csv)의 선언에서 옵니다. 미등록 클래스는 `ROLE_UNREGISTERED`, CSV에 행이 없는 역할은 `ROLE_DEPENDENCY_UNDECLARED`로 게이트가 실패합니다.
+
+| 호출자 역할 | 허용 요지 | 금지 요지 |
 |---|---|---|
-| UI | Bridge, presentation catalog, client coordinator | DataService, DataStorage, Domain mutation |
-| Bridge | 해당 유스케이스의 Application | Catalog row 직접 해석, 저장 세부 구현 |
-| Application | Domain, Policy, Catalog, UoW, Aggregate Component, Storage Port | 다른 Application, UI |
-| Domain/Policy/Rules | 더 작은 Domain helper, Catalog | Application, UI, Bridge, Storage |
-| Catalog/Repository/Registry | `_DataService`, 더 낮은 공통 검증 helper | Application, UI, Bridge, Storage |
-| Storage | `_DataStorageService`, JSON/복사 helper | Domain, Application, UI, Bridge |
-| Aggregate Component | 자신의 payload와 순수 helper | 다른 aggregate의 저장 순서, UI |
+| `UTIL` | 동급 유틸리티만 | 그 외 전부 (최하위 계층) |
+| `CODEC` | Catalog, Util | Domain 상태 |
+| `LOADER` | Repository, Catalog, Codec, 동급 Loader, Validator, Util | 소비자 역참조 |
+| `REPOSITORY` | Loader, Catalog, Codec, Registry, Util | 플레이어 상태 변경 |
+| `CATALOG` | **Repository**, Loader, Codec, Registry, 자기 Support, Util | Application, UI, Bridge, Storage |
+| `REGISTRY` | Catalog, Codec, 자기 Support, Util | 실제 도메인 mutation |
+| `DOMAIN` / `POLICY` | 더 작은 Domain, Policy, Catalog, Repository, Registry, Codec, 자기 Support, Util | Application, UI, Bridge, Storage, Facade |
+| `AGGREGATE` | 자신의 payload, Domain, Policy, Catalog, Storage, Support | 다른 aggregate의 저장 순서, UI |
+| `STORAGE` | Catalog, Codec, Registry, 동급 Storage, Support | Domain, Application, UI, Bridge |
+| `FACADE` | 자기 도메인의 Domain, Policy, Catalog, Repository, Aggregate, Storage, Support | UI, Bridge, Application, 타 도메인 Facade |
+| `APPLICATION` | Domain, Policy, Catalog, UoW, Aggregate, Storage, Facade, Component, Presentation(응답 DTO) | 다른 Application(`APPLICATION_PEER`), UI |
+| `COMPONENT` | Application 이하 전 계층, Presentation(자기 snapshot 투영), Validator(부팅 게이트) | UI, Bridge |
+| `BRIDGE` | 해당 유스케이스의 Application, Facade, Catalog, Validator(부팅 게이트) | Domain·Storage 직접 접근, Catalog row 직접 해석 |
+| `PRESENTATION` | Catalog, Repository, Domain, Policy, 동급 Presentation, UIShell, Bridge | 권위 상태 변경, Application, Facade |
+| `UISHELL` | UI 화면, Presentation, Catalog, Bridge | Application, Domain, Storage |
+| `UI` | Bridge, Presentation, UIShell, Catalog, Policy | `_DataService`, `_DataStorageService`, Domain mutation |
+| `SUPPORT` | 자신을 소유한 facade와 동일 | UI (1차 기준. 소유자별로 좁혀갈 예정) |
+| `VALIDATOR` | 검증 대상 전 계층 읽기 | 쓰기 전부 |
+| `FIXTURE` | 전 계층 | 프로덕션 경로에서 호출되는 것 |
 
 이름만 바꿔 금지 참조를 숨기지 않습니다. 역할이 애매하면 “이 코드는 권위 상태를 바꾸는가?”, “실패하면 어떤 데이터까지 함께 되돌려야 하는가?”, “운영자가 코드 없이 바꿀 값인가?” 순서로 소유자를 정합니다.
+
+> `ROLE_DEPENDENCY`는 2026-07-27부터 **실패**입니다. 규칙을 켰을 때 드러난 위반 20건은 기준선으로 덮지 않고 코드로 전부 해소했고(F1~F6 + 특수 편성 분리), 목록이 0이 된 시점에 승격했습니다. 경고로 두면 회귀를 막지 못합니다 — 실제로 `cf5d49c`가 역할 선언 85건을 조용히 되돌려 이 수치가 1 → 258이 되는 동안 게이트는 `ok=true`였습니다. 새 위반은 허용표에 행을 추가하거나 예산을 올려 통과시키지 말고, 실소유자로 직행시키거나 책임을 분리해 해소합니다.
+
+### 4.1 게이트가 쓰는 세 의존 그래프
+
+`audit_release.cjs`는 목적이 다른 세 그래프를 따로 만듭니다. 하나로 합치면 판정이 섞여 잘못된 수정을 유도합니다.
+
+| 그래프 | 구성 | 판정 | 성격 |
+| --- | --- | --- | --- |
+| **토큰 그래프** (`entry.deps`) | `.mlua` 본문의 `_XxxLogic` / `GetComponent("script.Xxx")` 토큰 | `MUTUAL_DEPENDENCY`, `DEPENDENCY_SCC` (**실패**), `LAYER_DIRECTION` 계열 | 정적 참조 |
+| **결합 그래프** (`couplingAdjacency`) | 토큰 그래프 + support self-injection 엣지 | `ROLE_DEPENDENCY` (**실패**) | 지식 결합 |
+| **확장 그래프** (`augmentedAdjacency`) | 결합 그래프 + presentation topic 엣지(발행자→구독자) | `AUGMENTED_MUTUAL_DEPENDENCY`, `AUGMENTED_DEPENDENCY_SCC` (경고) | 런타임 도달성 |
+
+- **support self-injection 엣지**는 `_XxxSupportLogic:SupportYyy(self)` 형태입니다. support가 `self`를 받아 호출자의 메서드를 되부르므로 실제로 그 클래스를 압니다. 지식 결합이므로 역할 표의 적용 대상입니다.
+- **topic 엣지**는 지식 결합이 **아닙니다**. 발행자는 구독자를 참조하지 않고, 그렇게 떼어놓는 것이 버스의 존재 이유입니다. 그래서 `ROLE_DEPENDENCY`에 넣지 않습니다 — 넣으면 UI 클래스를 하나도 참조하지 않는 클래스에 `SUPPORT->UI`가 찍히고, 함의된 수정(버스 제거)이 의도와 반대가 됩니다. 대신 허용되지 않은 역할 쌍을 건너는 topic 엣지는 `TOPIC_ROLE_CROSSING` 경고로 따로 보고하고, 순환 검출에는 그대로 반영합니다. 해소 방향은 구독자 이동 또는 topic 재지정입니다.
+- 확장 그래프의 순환을 실패로 올리지 않은 이유는 선재 부채이기 때문입니다. 기준선 숫자로 덮지 않고 경고로 노출합니다.
+
+> `TOPIC_ORPHAN`은 오래도록 구조적으로 발화 불가능했습니다. 추출기가 발행측 topic과 구독측 topic을 한 집합에 담아 등록된 topic이 항상 “발행됨”으로 보였기 때문입니다. 지금은 `extractPublishedTopics` / `extractSubscribedTopics`로 갈라 `TOPIC_NO_PUBLISHER`(발행자 없음)와 `TOPIC_ORPHAN`(구독자 없음)을 따로 판정합니다. topic 이름은 문자열 리터럴 안에만 있으므로 두 추출기는 **raw text**를 훑습니다 — `stripMluaForScan`을 통과시키면 전부 지워져 0으로 보고됩니다.
 
 ## 5. 권위 mutation 표준 흐름
 
@@ -182,7 +217,22 @@ Catalog 로더는 다음을 모두 검사한 뒤에만 cache를 교체합니다.
 
 조회 메서드는 table을 재귀 복사해 반환합니다. 소비자가 catalog cache를 직접 바꿀 수 있게 하지 않습니다.
 
+**ValidationResult 계약 (Catalog / Loader / Validator)** — CSV·dataset 검증 실패는 `return false`만으로 끝내지 않습니다. `_ValidationResultLogic:Fail(code, dataSet, row, column)` 또는 동일 시그니처의 `ValidationFail`/`FailCatalog` 래퍼를 호출해 `log_error`에 `dataSet`·`row`·`column`을 남깁니다. 반환 형태는 `{ ok = false, code, dataSet, row, column }`입니다. **Domain / Policy**의 순수 계산·런타임 predicate(`ValidateWallet` 등)는 `nil` 센티넬을 허용합니다.
+
 `DataSetManifestData.cardinalityMode`는 확장 가능한 콘텐츠 표에는 `MINIMUM`, 행의 추가·삭제 자체가 schema/운영 계약인 고정 규칙 표에는 `EXACT`를 사용합니다. `EXACT` 표의 행을 의도적으로 바꿀 때는 같은 변경에서 `minRows`도 함께 갱신합니다.
+
+### `master/` JSON — CSV 위의 저작 소스
+
+일부 콘텐츠 표는 손편집 CSV가 아니라 `master/*.json`에서 생성됩니다. 이 이중 소스는 **게이트가 두 쪽의 일치를 증명할 때만** 정당합니다. `master/manifest.json`이 정본 레지스터이고, 각 파일은 `schema`(대응 JSON Schema), `role`, `sha256`을 선언합니다.
+
+| `role` | 의미 | 보장 |
+|---|---|---|
+| `generator-input` | `tools/msw/builders/generate_content_datasets.cjs`가 읽는 파일 (`monsters.json`, `events.json`) | 재생성 결과가 커밋된 CSV와 **바이트 동일**. 다르면 `MASTER_CSV_DRIFT` 실패 |
+| `reference` | GDD 부록이 인용하는 저작 기록 (나머지 8개) | 없음. **런타임 진실로 취급하지 않습니다** |
+
+편집 절차: `master/*.json` 수정 → `node tools/msw/builders/generate_content_datasets.cjs --publish` → `master/manifest.json`의 `sha256` 갱신 → `node tools/msw/audit_release.cjs`. CSV를 직접 고치고 master를 방치하면 다음 재생성이 그 편집을 되돌립니다.
+
+> 이 규칙이 없던 동안 `master/monsters.json`은 flat-combat 이관 한 세대만큼 뒤처졌고(32/32행의 `basic_attack`·`patterns` 불일치) 아무 검사도 그것을 알리지 않았습니다. `reference` 파일에는 이 보장이 없으므로 `master/skills.json`은 같은 이관 이전 상태이며, `MASTER_POSITIONAL_SELECTOR` 경고로 노출됩니다.
 
 문구는 실행 공간에 따라 두 저장소로 나눕니다. 클라이언트 화면 문구는 `LocaleData.csv`를 `PresentationCopyCatalogLogic`으로 읽고, 서버가 DTO·우편에 넣어야 하는 문구는 server-only `SystemTextData.csv`를 `SystemTextCatalogLogic`으로 읽습니다. 이름 금칙어는 `CharacterReservedNameData.csv`가 소유합니다. `.mlua`의 한국어 문자열 리터럴은 허용하지 않으며, release audit가 문구 key 누락과 사용되지 않는 고아 key도 막습니다.
 
@@ -214,10 +264,10 @@ Domain state machine, Application orchestration, Storage port를 각각 분리�
 
 ```text
 node tools/msw/audit_release.cjs
-node tools/msw/architecture_inventory.cjs --summary
-node tools/msw/hardcode_inventory.cjs --summary
-node tools/msw/hardcode_inventory.cjs --name=SettlementLogic --all
-node tools/msw/hardcode_inventory.cjs --layer=CATALOG --summary
+node tools/msw/inventory/architecture_inventory.cjs --summary
+node tools/msw/inventory/hardcode_inventory.cjs --summary
+node tools/msw/inventory/hardcode_inventory.cjs --name=SettlementLogic --all
+node tools/msw/inventory/hardcode_inventory.cjs --layer=CATALOG --summary
 ```
 
 첫 명령은 위반이 있으면 실패하는 release gate입니다. 두 번째 명령은 모든 클래스의 역할, 파일, 줄·메서드 수, fan-in/fan-out, 직접 DataService/DataStorage 사용과 의존 대상 전체를 JSON으로 보여 줍니다. 세 번째 명령은 숫자를 라이브 튜닝, 구조, 검증, fixture, 결정론 알고리즘, 플랫폼·영속 프로토콜 계약으로 나눠 보여 주며, 운영 데이터로 옮겨야 하는 것은 `tuningNumberCandidates`입니다. 인라인 table은 DTO와 authored lookup table을 사람이 구분해 검토합니다. `largestClasses`와 `highestCoupling`을 먼저 보고 새 책임이 다시 파사드나 중앙 저장소에 쌓이지 않았는지 확인합니다.
@@ -237,6 +287,9 @@ node tools/msw/hardcode_inventory.cjs --layer=CATALOG --summary
 - `.mlua`의 한국어 문구 리터럴, Locale/SystemText key 누락과 고아 key
 - Application의 UoW 우회 저장
 - UserDataSet·LocaleDataSet pair/UUID/key, UI·RPC·RUID의 기존 릴리스 계약 위반
+- `master/` 재생성 결과와 커밋된 CSV의 불일치, `master/manifest.json` 미등록 파일·해시 불일치·`role` 미선언 (`MASTER_*`)
+- 튜닝 후보 숫자가 `audit_baseline.json`의 `tuningNumberCandidatesExFixture` 기준선을 초과하는 회귀 (`TUNING_CANDIDATE_REGRESSION`)
+- 등록되지 않은 서버 요청 폴링 타이머 (`POLLING_UNREGISTERED`)와 허용목록에만 남은 고아 행 (`POLLING_ALLOWLIST_STALE`)
 
 현재 역할 예산은 UI 900줄/80메서드, 일반 Bridge 925줄/90메서드, Application 750줄/45메서드,
 Domain 600줄/35메서드, Policy 750줄/65메서드, Catalog 850줄/45메서드입니다. 호환 API 표면 때문에

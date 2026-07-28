@@ -1,0 +1,103 @@
+@Logic
+script CharacterMetaDomainPolicyLogic extends Logic
+
+	@ExecSpace("ServerOnly")
+	method void OnBeginPlay()
+		log("DE-ARCH CHARACTER_META_DOMAIN_POLICY_READY")
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer StableHash(string value)
+		return _CharacterGenerationCatalogLogic:StableHash(value)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildAppearance(string ownerProfileCode, string characterId, integer hairIndex, integer faceIndex, integer outfitIndex)
+		local seed = self:StableHash((ownerProfileCode or "") .. ":" .. (characterId or ""))
+		return _CharacterGenerationCatalogLogic:BuildAppearance(seed, hairIndex, faceIndex, outfitIndex)
+	end
+
+	@ExecSpace("ServerOnly")
+	method string DefaultDisplayName(table character, string ownerProfileCode)
+		local seed = self:StableHash((ownerProfileCode or "") .. ":default-name:"
+			.. (character.characterId or character.templateId or "unknown"))
+		local count = _CharacterGenerationCatalogLogic:NonLegacyNameCount()
+		return _CharacterGenerationCatalogLogic:GetNonLegacyNameAt((seed % math.max(1, count)) + 1)
+	end
+
+	@ExecSpace("ServerOnly")
+	method string ResolveRoleTag(table character)
+		local templateId = character ~= nil and (character.templateId or "") or ""
+		local starterRoster = _CharacterProgressionRepositoryLogic:GetStarterRoster()
+		for _, starter in ipairs(starterRoster) do
+			if starter.templateId == templateId or starter.scoutTemplateId == templateId then
+				return string.upper(starter.roleTag or "")
+			end
+		end
+		local template = _CharacterTemplateCatalogLogic:Get(templateId)
+		if template ~= nil and template.roleKey ~= nil then
+			local roleTag, replaced = string.gsub(template.roleKey, "^role%.", "")
+			if roleTag ~= "" then
+				return string.upper(roleTag)
+			end
+		end
+		return "FLEX"
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean IsStarterCharacterId(string characterId)
+		local starterRoster = _CharacterProgressionRepositoryLogic:GetStarterRoster()
+		for _, starter in ipairs(starterRoster) do
+			if starter.characterId == characterId then
+				return true
+			end
+		end
+		return false
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer RelationshipLevel(integer points)
+		return _CharacterRelationshipCatalogLogic:RelationshipLevel(points)
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer ApplyRelationshipGain(table recordIn, integer basePoints, integer passiveBp)
+		local record = recordIn
+		local scale = _CharacterRelationshipCatalogLogic:GetInteger("RELATIONSHIP_CARRY_SCALE")
+		local passiveDivisor = _CharacterRelationshipCatalogLogic:GetInteger("PASSIVE_BP_TO_MILLI_DIVISOR")
+		if scale < 1 or passiveDivisor < 1 then
+			return 0
+		end
+		local carry = (record.relationshipCarryMilli or 0) + math.max(0, basePoints) * scale
+			+ math.floor(math.max(0, basePoints) * math.max(0, passiveBp) / passiveDivisor)
+		local gained = math.floor(carry / scale)
+		record.relationshipCarryMilli = carry % scale
+		record.points = (record.points or 0) + gained
+		record.level = self:RelationshipLevel(record.points)
+		return gained
+	end
+
+	@ExecSpace("ServerOnly")
+	method string PairKey(string firstId, string secondId)
+		if firstId < secondId then
+			return firstId .. "|" .. secondId
+		end
+		return secondId .. "|" .. firstId
+	end
+
+	@ExecSpace("ServerOnly")
+	method void MarkRunProcessed(table meta, string runId)
+		meta.processedRuns[runId] = true
+		table.insert(meta.processedRunOrder, runId)
+		local historyLimit = _CharacterRelationshipCatalogLogic:GetInteger("PROCESSED_RUN_HISTORY_LIMIT")
+		while #meta.processedRunOrder > historyLimit + 1 do
+			local expired = meta.processedRunOrder[2]
+			table.remove(meta.processedRunOrder, 2)
+			if expired ~= nil then
+				meta.processedRuns[expired] = nil
+			end
+		end
+	end
+
+end
+

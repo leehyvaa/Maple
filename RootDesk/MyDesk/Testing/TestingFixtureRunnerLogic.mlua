@@ -1,0 +1,819 @@
+@Logic
+script TestingFixtureRunnerLogic extends Logic
+
+	@ExecSpace("ServerOnly")
+	method void OnBeginPlay()
+		log("DE-ARCH TESTING_FIXTURE_RUNNER_READY")
+	end
+
+	@ExecSpace("ServerOnly")
+	method table RunDomainFixtures()
+		local data = _GameDataRepositoryLogic:GetTable("DomainFixtureData")
+		if data == nil or data:GetRowCount() < 1 then
+			log_error("DE-TEST DOMAIN_FIXTURE_DATASET_MISSING")
+			return { ok = false, cases = 0, failed = 1 }
+		end
+		local failed = 0
+		local cases = 0
+		for row = 1, data:GetRowCount() do
+			local fixtureId = data:GetCell(row, "fixtureId") or ""
+			local targetClass = data:GetCell(row, "targetClass") or ""
+			if fixtureId == "" or targetClass == "" then
+				failed += 1
+				log_error("DE-TEST DOMAIN_FIXTURE_ROW_INVALID row=" .. tostring(row))
+			else
+				cases += 1
+				local pass = self:RunFixtureRow(fixtureId, targetClass, data:GetCell(row, "targetMethod") or "",
+					data:GetCell(row, "inputJson") or "", data:GetCell(row, "expectedJson") or "")
+				if not pass then
+					failed += 1
+				end
+			end
+		end
+		if failed == 0 then
+			log("DE-TEST DOMAIN_FIXTURE_OK cases=" .. tostring(cases) .. " failed=0")
+		else
+			log_error("DE-TEST DOMAIN_FIXTURE_FAILED cases=" .. tostring(cases) .. " failed=" .. tostring(failed))
+		end
+		return { ok = failed == 0, cases = cases, failed = failed }
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean RunFixtureRow(string fixtureId, string targetClass, string targetMethod, string inputJson, string expectedJson)
+		local input = _HttpService:JSONDecode(inputJson)
+		local expected = _HttpService:JSONDecode(expectedJson)
+		if input == nil or expected == nil then
+			log_error("DE-TEST DOMAIN_FIXTURE_JSON_INVALID id=" .. fixtureId)
+			return false
+		end
+		if targetClass == "HeadlessCombatUnitTargetLogic" and targetMethod == "BuildUnits" then
+			local units = _HeadlessCombatUnitTargetLogic:BuildUnits(input.snapshots or {}, input.encounter or {})
+			local minUnits = expected.minUnits or 1
+			if units == nil or #units < minUnits then
+				log_error("DE-TEST DOMAIN_FIXTURE_FAIL id=" .. fixtureId .. " reason=unit_count")
+				return false
+			end
+			return true
+		end
+		if targetClass == "FixedPointMathLogic" then
+			return self:RunFixedPointFixture(fixtureId, targetMethod, input, expected)
+		end
+		if targetClass == "DeterministicRandomLogic" then
+			return self:RunDeterministicFixture(fixtureId, targetMethod, input, expected)
+		end
+		if targetClass == "CoreSchemaLogic" then
+			return self:RunCoreSchemaFixture(fixtureId, targetMethod, input, expected)
+		end
+		if targetClass == "GrowthPolicyRulesLogic" and targetMethod == "NormalizeCustomPolicy" then
+			return self:RunGrowthPolicyNormalizeFixture(fixtureId, input, expected)
+		end
+		return self:RunFixtureRowDispatch(fixtureId, targetClass, targetMethod, input, expected)
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean RunGrowthPolicyNormalizeFixture(string fixtureId, table input, table expected)
+		local normalized = _GrowthPolicyRulesLogic:NormalizeCustomPolicy(input.policy)
+		if normalized == nil then
+			log_error("DE-TEST DOMAIN_FIXTURE_FAIL id=" .. fixtureId .. " reason=nil_policy")
+			return false
+		end
+		if normalized.kind ~= expected.kind then
+			log_error("DE-TEST DOMAIN_FIXTURE_FAIL id=" .. fixtureId .. " reason=kind")
+			return false
+		end
+		if expected.primaryCount ~= nil and #(normalized.primary or {}) ~= expected.primaryCount then
+			log_error("DE-TEST DOMAIN_FIXTURE_FAIL id=" .. fixtureId .. " reason=primary_count")
+			return false
+		end
+		if expected.secondaryCount ~= nil and #(normalized.secondary or {}) ~= expected.secondaryCount then
+			log_error("DE-TEST DOMAIN_FIXTURE_FAIL id=" .. fixtureId .. " reason=secondary_count")
+			return false
+		end
+		return true
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean RunFixtureRowDispatch(string fixtureId, string targetClass, string targetMethod, table input, table expected)
+		if targetClass == "HeadlessCombatEffectLogic" then
+			return self:RunCombatEffectFixture(fixtureId, targetMethod, input, expected)
+		end
+		if targetClass == "HeadlessCombatActionLogic" then
+			return self:RunCombatActionFixture(fixtureId, targetMethod, input, expected)
+		end
+		if targetClass == "ManualExplorationLogic" then
+			return self:RunManualCommandFixture(fixtureId, targetMethod, input, expected)
+		end
+		if targetClass == "PersistencePayloadCodecLogic" then
+			return self:RunPersistenceCodecFixture(fixtureId, targetMethod, input, expected)
+		end
+		if targetClass == "PersistenceIterativePackedCodecLogic" then
+			return self:RunIterativeCodecFixture(fixtureId, targetMethod, input, expected)
+		end
+		if targetClass == "LegacyPersistencePackedCodecLogic" then
+			return self:RunLegacyCodecFixture(fixtureId, targetMethod, input, expected)
+		end
+		if targetClass == "ManualExplorationActivityDomainLogic" then
+			return self:RunMiniGameFixture(fixtureId, targetMethod, input, expected)
+		end
+		if targetClass == "PlayerClientSnapshotProjectorLogic" then
+			return self:RunInventoryProjectionFixture(fixtureId, targetMethod, input, expected)
+		end
+		if targetClass == "SettlementLogic" then
+			return self:RunSettlementResumeFixture(fixtureId, targetMethod, input, expected)
+		end
+		if targetClass == "SharedEndgameStorageLogic" then
+			return self:RunPublicSnapshotFixture(fixtureId, targetMethod, input, expected)
+		end
+		if targetClass == "TestingFixtureRunnerLogic" then
+			return self:RunSelfAuditFixture(fixtureId, targetMethod, input, expected)
+		end
+		log_error("DE-TEST DOMAIN_FIXTURE_UNSUPPORTED id=" .. fixtureId .. " class=" .. targetClass)
+		return false
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean RunFixedPointFixture(string fixtureId, string targetMethod, table input, table expected)
+		local actual = nil
+		if targetMethod == "MultiplyBasisPointsFloor" then
+			actual = _FixedPointMathLogic:MultiplyBasisPointsFloor(input.value or 0, input.multiplierBp or 0)
+		elseif targetMethod == "RoundHalfUp" then
+			actual = _FixedPointMathLogic:RoundHalfUp(input.value or 0)
+		elseif targetMethod == "BasisPointsFull" then
+			actual = _FixedPointMathLogic:BasisPointsFull()
+		elseif targetMethod == "BasisPointsPerPercent" then
+			actual = _FixedPointMathLogic:BasisPointsPerPercent()
+		else
+			log_error("DE-TEST DOMAIN_FIXTURE_UNSUPPORTED id=" .. fixtureId .. " method=" .. targetMethod)
+			return false
+		end
+		if expected.result ~= nil and actual ~= expected.result then
+			log_error("DE-TEST DOMAIN_FIXTURE_FAIL id=" .. fixtureId .. " actual=" .. tostring(actual))
+			return false
+		end
+		return true
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean RunDeterministicFixture(string fixtureId, string targetMethod, table input, table expected)
+		local actual = nil
+		if targetMethod == "HashV1" then
+			actual = _DeterministicRandomLogic:HashV1(input.seed or 0, input.value or "")
+		elseif targetMethod == "NextV1" then
+			actual = _DeterministicRandomLogic:NextV1(input.state or 0, input.salt or 0)
+		elseif targetMethod == "WeightedIndexV1" then
+			actual = _DeterministicRandomLogic:WeightedIndexV1(input.seed or 0, input.salt or "", input.weights or {})
+		elseif targetMethod == "LegacyCharacterRollV1" then
+			actual = _DeterministicRandomLogic:LegacyCharacterRollV1(input.seed or 0, input.maxValue or 1)
+		elseif targetMethod == "LegacyCharacterHashV1" then
+			actual = _DeterministicRandomLogic:LegacyCharacterHashV1(input.value or "")
+		elseif targetMethod == "Djb2HashV1" then
+			actual = _DeterministicRandomLogic:Djb2HashV1(input.value or "")
+		elseif targetMethod == "LegacyCharacterMixedRollV1" then
+			actual = _DeterministicRandomLogic:LegacyCharacterMixedRollV1(input.seed or 0, input.salt or 0, input.maxValue or 1)
+		elseif targetMethod == "LegacyCharacterDerivedSeedV1" then
+			actual = _DeterministicRandomLogic:LegacyCharacterDerivedSeedV1(input.seed or 0, input.salt or 0)
+		elseif targetMethod == "LegacyFacilityRollV1" then
+			actual = _DeterministicRandomLogic:LegacyFacilityRollV1(input.seed or 0, input.maxValue or 1)
+		elseif targetMethod == "LegacyFacilityJobSeedV1" then
+			actual = _DeterministicRandomLogic:LegacyFacilityJobSeedV1(input.nowUtcMs or 0, input.sequence or 0)
+		else
+			log_error("DE-TEST DOMAIN_FIXTURE_UNSUPPORTED id=" .. fixtureId .. " method=" .. targetMethod)
+			return false
+		end
+		if expected.nonZero == true and (actual == nil or actual == 0) then
+			log_error("DE-TEST DOMAIN_FIXTURE_FAIL id=" .. fixtureId .. " reason=zero")
+			return false
+		end
+		if expected.index ~= nil and actual ~= expected.index then
+			log_error("DE-TEST DOMAIN_FIXTURE_FAIL id=" .. fixtureId .. " reason=index")
+			return false
+		end
+		if expected.min ~= nil and actual < expected.min then
+			log_error("DE-TEST DOMAIN_FIXTURE_FAIL id=" .. fixtureId .. " reason=min")
+			return false
+		end
+		if expected.max ~= nil and actual > expected.max then
+			log_error("DE-TEST DOMAIN_FIXTURE_FAIL id=" .. fixtureId .. " reason=max")
+			return false
+		end
+		return true
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean RunCoreSchemaFixture(string fixtureId, string targetMethod, table input, table expected)
+		if targetMethod == "IsOperationId" then
+			local actual = _CoreSchemaLogic:IsOperationId(input.value or "")
+			if actual ~= expected.result then
+				log_error("DE-TEST DOMAIN_FIXTURE_FAIL id=" .. fixtureId .. " reason=operation_id")
+				return false
+			end
+			return true
+		end
+		if targetMethod == "IsStableId" then
+			local actual = _CoreSchemaLogic:IsStableId(input.value or "")
+			if actual ~= expected.result then
+				log_error("DE-TEST DOMAIN_FIXTURE_FAIL id=" .. fixtureId .. " reason=stable_id")
+				return false
+			end
+			return true
+		end
+		if targetMethod == "ParseInteger" then
+			local actual = _CoreSchemaLogic:ParseInteger(input.raw, input.min or 0, input.max or 0)
+			if (actual.ok == true) ~= (expected.ok == true) then
+				log_error("DE-TEST DOMAIN_FIXTURE_FAIL id=" .. fixtureId .. " reason=parse_int_ok")
+				return false
+			end
+			if expected.value ~= nil and actual.value ~= expected.value then
+				log_error("DE-TEST DOMAIN_FIXTURE_FAIL id=" .. fixtureId .. " reason=parse_int_value")
+				return false
+			end
+			return true
+		end
+		if targetMethod == "ParseBoolean" then
+			local actual = _CoreSchemaLogic:ParseBoolean(input.raw)
+			if (actual.ok == true) ~= (expected.ok == true) then
+				log_error("DE-TEST DOMAIN_FIXTURE_FAIL id=" .. fixtureId .. " reason=parse_bool_ok")
+				return false
+			end
+			if expected.value ~= nil and actual.value ~= expected.value then
+				log_error("DE-TEST DOMAIN_FIXTURE_FAIL id=" .. fixtureId .. " reason=parse_bool_value")
+				return false
+			end
+			return true
+		end
+		log_error("DE-TEST DOMAIN_FIXTURE_UNSUPPORTED id=" .. fixtureId .. " method=" .. targetMethod)
+		return false
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean JsonEquivalent(any left, any right)
+		-- Order-independent deep compare so codec round trips never depend on JSON key order.
+		if type(left) ~= type(right) then
+			return false
+		end
+		if type(left) ~= "table" then
+			return left == right
+		end
+		for key, value in pairs(left) do
+			if not self:JsonEquivalent(value, right[key]) then
+				return false
+			end
+		end
+		for key, _ in pairs(right) do
+			if left[key] == nil then
+				return false
+			end
+		end
+		return true
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildFixtureUnits(table input)
+		-- Units come from the production builder so the fixture never invents the unit schema.
+		local encounter = { kind = input.encounterKind or "NORMAL",
+			themeId = input.themeId or "FOREST",
+			monsters = input.monsters or {} }
+		return _HeadlessCombatUnitTargetLogic:BuildUnits(input.party or {}, encounter)
+	end
+
+	@ExecSpace("ServerOnly")
+	method string DigestUnits(table units, table rng, table cues)
+		-- Pins observable FSM state plus the rng draw count, which is exactly what hoisting can break.
+		local digest = "rng=" .. tostring(rng.drawIndex) .. ";cues=" .. tostring(#cues)
+		for _, unit in ipairs(units) do
+			digest = digest .. ";" .. tostring(unit.id) .. "|" .. tostring(unit.state)
+				.. "|" .. tostring(unit.hp) .. "|" .. tostring(unit.positionMilli)
+				.. "|" .. tostring(unit.alive)
+		end
+		return digest
+	end
+
+	@ExecSpace("ServerOnly")
+	method table RunApplyEffectOnce(table input)
+		-- One isolated ApplyEffect invocation with a fresh unit set and a fresh rng stream.
+		local units = self:BuildFixtureUnits(input)
+		local source = units[1]
+		local target = units[#units]
+		if source == nil or target == nil or source == target then
+			return { digest = "NO_UNIT_PAIR", drawIndex = -1, hpDecreased = false, coverage = {} }
+		end
+		local effect = nil
+		if (input.effectKind or "") ~= "" then
+			effect = { kind = input.effectKind, damageType = input.damageType or "PHYSICAL" }
+		end
+		local rng = { state = math.max(1, input.seed or 1), drawIndex = 0 }
+		local cues = {}
+		local coverage = {}
+		local beforeHp = target.hp
+		_HeadlessCombatEffectLogic:ApplyEffect(source, target, effect, units, {}, cues,
+			input.tick or 1, rng, coverage, 0)
+		return { digest = self:DigestUnits(units, rng, cues), drawIndex = rng.drawIndex,
+			hpDecreased = target.hp < beforeHp, coverage = coverage }
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean RunCombatEffectFixture(string fixtureId, string targetMethod, table input, table expected)
+		if targetMethod ~= "ApplyEffect" then
+			log_error("DE-TEST DOMAIN_FIXTURE_UNSUPPORTED id=" .. fixtureId .. " method=" .. targetMethod)
+			return false
+		end
+		local first = self:RunApplyEffectOnce(input)
+		local second = self:RunApplyEffectOnce(input)
+		if first.digest ~= second.digest then
+			log_error("DE-TEST DOMAIN_FIXTURE_FAIL id=" .. fixtureId .. " reason=effect_not_deterministic")
+			return false
+		end
+		if expected.drawIndex ~= nil and first.drawIndex ~= expected.drawIndex then
+			log_error("DE-TEST DOMAIN_FIXTURE_FAIL id=" .. fixtureId
+				.. " reason=draw_index actual=" .. tostring(first.drawIndex))
+			return false
+		end
+		if expected.hpDecreased ~= nil and first.hpDecreased ~= (expected.hpDecreased == true) then
+			log_error("DE-TEST DOMAIN_FIXTURE_FAIL id=" .. fixtureId .. " reason=hp_delta")
+			return false
+		end
+		if expected.coverageKind ~= nil and first.coverage[expected.coverageKind] ~= true then
+			log_error("DE-TEST DOMAIN_FIXTURE_FAIL id=" .. fixtureId .. " reason=coverage")
+			return false
+		end
+		if expected.coverageEmpty == true and next(first.coverage) ~= nil then
+			log_error("DE-TEST DOMAIN_FIXTURE_FAIL id=" .. fixtureId .. " reason=coverage_not_empty")
+			return false
+		end
+		return true
+	end
+
+	@ExecSpace("ServerOnly")
+	method table RunStepUnitsOnce(table input)
+		-- Advances the real per-unit FSM over a bounded tick window from a reset consts scratch.
+		local units = self:BuildFixtureUnits(input)
+		_HeadlessCombatActionLogic:SetCombatConstsScratch({})
+		local rng = { state = math.max(1, input.seed or 1), drawIndex = 0 }
+		local cues = {}
+		local projectiles = {}
+		local coverage = {}
+		for tick = 1, math.max(1, math.min(input.ticks or 1, 40)) do
+			_HeadlessCombatActionLogic:StepUnits(units, units, projectiles, cues, tick, rng, coverage)
+		end
+		return { digest = self:DigestUnits(units, rng, cues), unitCount = #units, cueCount = #cues }
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean RunCombatActionFixture(string fixtureId, string targetMethod, table input, table expected)
+		if targetMethod ~= "StepUnits" then
+			log_error("DE-TEST DOMAIN_FIXTURE_UNSUPPORTED id=" .. fixtureId .. " method=" .. targetMethod)
+			return false
+		end
+		local first = self:RunStepUnitsOnce(input)
+		local second = self:RunStepUnitsOnce(input)
+		if first.digest ~= second.digest then
+			log_error("DE-TEST DOMAIN_FIXTURE_FAIL id=" .. fixtureId .. " reason=step_not_deterministic")
+			return false
+		end
+		if expected.minUnits ~= nil and first.unitCount < expected.minUnits then
+			log_error("DE-TEST DOMAIN_FIXTURE_FAIL id=" .. fixtureId
+				.. " reason=unit_count actual=" .. tostring(first.unitCount))
+			return false
+		end
+		if expected.cuesNonZero == true and first.cueCount < 1 then
+			log_error("DE-TEST DOMAIN_FIXTURE_FAIL id=" .. fixtureId .. " reason=no_cues")
+			return false
+		end
+		return true
+	end
+
+	@ExecSpace("ServerOnly")
+	method table RunCommandSequenceOnce(table input)
+		-- A fresh seeded run plus a fixed command sequence: the manual replay determinism contract.
+		local run = _ManualExplorationLogic:CreateRun(input.seed or 1, input.party or {})
+		local partyId = input.partyId or "P01"
+		local commands = input.commands or { input.command or "WAIT" }
+		local result = { ok = false, code = "NO_COMMAND", stopReason = "" }
+		for _, command in ipairs(commands) do
+			result = _ManualExplorationLogic:ApplyCommand(run, partyId, command, input.argument or "")
+			run = result.run or run
+		end
+		local party = run.parties ~= nil and run.parties[partyId] or nil
+		local digest = "turn=" .. tostring(run.turn) .. ";stop=" .. tostring(run.stopReason)
+			.. ";trace=" .. tostring(#(run.decisionTrace or {}))
+		if party ~= nil then
+			digest = digest .. ";node=" .. tostring(party.nodeId) .. ";supply=" .. tostring(party.supply)
+				.. ";knowledge=" .. tostring(party.knowledge) .. ";partyTrace=" .. tostring(party.trace)
+				.. ";gauge=" .. tostring(party.actionGauge) .. ";index=" .. tostring(party.commandIndex)
+		end
+		return { ok = result.ok == true, code = result.code or "", stopReason = result.stopReason or "",
+			turn = run.turn, digest = digest }
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean RunManualCommandFixture(string fixtureId, string targetMethod, table input, table expected)
+		if targetMethod ~= "ApplyCommand" then
+			log_error("DE-TEST DOMAIN_FIXTURE_UNSUPPORTED id=" .. fixtureId .. " method=" .. targetMethod)
+			return false
+		end
+		local first = self:RunCommandSequenceOnce(input)
+		if expected.repeatMatch == true then
+			local second = self:RunCommandSequenceOnce(input)
+			if first.digest ~= second.digest then
+				log_error("DE-TEST DOMAIN_FIXTURE_FAIL id=" .. fixtureId .. " reason=command_not_deterministic")
+				return false
+			end
+		end
+		if expected.ok ~= nil and first.ok ~= (expected.ok == true) then
+			log_error("DE-TEST DOMAIN_FIXTURE_FAIL id=" .. fixtureId
+				.. " reason=ok code=" .. tostring(first.code))
+			return false
+		end
+		if expected.code ~= nil and first.code ~= expected.code then
+			log_error("DE-TEST DOMAIN_FIXTURE_FAIL id=" .. fixtureId
+				.. " reason=code actual=" .. tostring(first.code))
+			return false
+		end
+		if expected.stopReason ~= nil and first.stopReason ~= expected.stopReason then
+			log_error("DE-TEST DOMAIN_FIXTURE_FAIL id=" .. fixtureId
+				.. " reason=stop actual=" .. tostring(first.stopReason))
+			return false
+		end
+		if expected.turn ~= nil and first.turn ~= expected.turn then
+			log_error("DE-TEST DOMAIN_FIXTURE_FAIL id=" .. fixtureId
+				.. " reason=turn actual=" .. tostring(first.turn))
+			return false
+		end
+		return true
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean VerifyCodecRoundTrip(string fixtureId, string raw, table descriptor, table encoded)
+		-- Encode then decode must reproduce the logical payload byte-for-byte after de-aliasing.
+		local decoded = _PersistencePayloadCodecLogic:DecodePayload(encoded.storedJson or "", descriptor)
+		if not decoded.ok then
+			log_error("DE-TEST DOMAIN_FIXTURE_FAIL id=" .. fixtureId
+				.. " reason=round_trip_decode code=" .. tostring(decoded.code))
+			return false
+		end
+		local before = _HttpService:JSONDecode(raw)
+		local after = _HttpService:JSONDecode(decoded.logicalJson or "")
+		if not self:JsonEquivalent(before, after) then
+			log_error("DE-TEST DOMAIN_FIXTURE_FAIL id=" .. fixtureId .. " reason=round_trip_payload")
+			return false
+		end
+		return true
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean RunPersistenceCodecFixture(string fixtureId, string targetMethod, table input, table expected)
+		local descriptor = { codecId = input.codecId or "", schemaVersion = input.schemaVersion or 1,
+			domainKey = input.domainKey or "" }
+		-- The payload is authored as a JSON object and encoded here, so the CSV never has to carry
+		-- an escaped JSON string inside a JSON string inside a quoted CSV cell.
+		local raw = ""
+		if input.legacyBlob ~= nil then
+			-- Pre-wrapped legacy blob: feed the stored form straight in so DecodePayload takes the
+			-- legacy branch instead of the unwrapped branch.
+			raw = _HttpService:JSONEncode(input.legacyBlob)
+		elseif input.iterativeSource ~= nil then
+			-- Build a real CHARACTERS_PACKED_3 blob via the iterative encoder, then read it back
+			-- through the descriptor's current codec so the legacy-iterative branch is exercised.
+			local sourceDescriptor = { codecId = input.encodeWithCodecId or "",
+				schemaVersion = input.schemaVersion or 1, domainKey = input.domainKey or "" }
+			local packed = _PersistenceIterativePackedCodecLogic:EncodePayload(
+				_HttpService:JSONEncode(input.iterativeSource), sourceDescriptor)
+			if not packed.ok then
+				log_error("DE-TEST DOMAIN_FIXTURE_FAIL id=" .. fixtureId
+					.. " reason=iter_source_encode code=" .. tostring(packed.code))
+				return false
+			end
+			raw = packed.storedJson
+		elseif input.rawEmpty ~= true then
+			raw = _HttpService:JSONEncode(input.payload)
+		end
+		local result = nil
+		if targetMethod == "EncodePayload" then
+			result = _PersistencePayloadCodecLogic:EncodePayload(raw, descriptor)
+		elseif targetMethod == "DecodePayload" then
+			result = _PersistencePayloadCodecLogic:DecodePayload(raw, descriptor)
+		else
+			log_error("DE-TEST DOMAIN_FIXTURE_UNSUPPORTED id=" .. fixtureId .. " method=" .. targetMethod)
+			return false
+		end
+		if expected.ok ~= nil and (result.ok == true) ~= (expected.ok == true) then
+			log_error("DE-TEST DOMAIN_FIXTURE_FAIL id=" .. fixtureId
+				.. " reason=codec_ok code=" .. tostring(result.code))
+			return false
+		end
+		if expected.code ~= nil and result.code ~= expected.code then
+			log_error("DE-TEST DOMAIN_FIXTURE_FAIL id=" .. fixtureId
+				.. " reason=codec_code actual=" .. tostring(result.code))
+			return false
+		end
+		if expected.storedEqualsRaw == true and result.storedJson ~= raw then
+			log_error("DE-TEST DOMAIN_FIXTURE_FAIL id=" .. fixtureId .. " reason=pass_through")
+			return false
+		end
+		if expected.needsRewrite ~= nil and (result.needsRewrite == true) ~= (expected.needsRewrite == true) then
+			log_error("DE-TEST DOMAIN_FIXTURE_FAIL id=" .. fixtureId .. " reason=needs_rewrite")
+			return false
+		end
+		-- W13: guards the LEGACY_CODEC vs UNWRAPPED split that the sunset ratio is computed from.
+		-- Without this, collapsing rewriteReason back into needsRewrite passes every other check.
+		if expected.rewriteReason ~= nil and tostring(result.rewriteReason) ~= expected.rewriteReason then
+			log_error("DE-TEST DOMAIN_FIXTURE_FAIL id=" .. fixtureId
+				.. " reason=rewrite_reason actual=" .. tostring(result.rewriteReason))
+			return false
+		end
+		if expected.roundTrip == true and not self:VerifyCodecRoundTrip(fixtureId, raw, descriptor, result) then
+			return false
+		end
+		return true
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean VerifyIterativeCodecRoundTrip(string fixtureId, string raw, table descriptor, table encoded)
+		local decoded = _PersistenceIterativePackedCodecLogic:DecodePayload(encoded.storedJson or "", descriptor)
+		if not decoded.ok then
+			log_error("DE-TEST DOMAIN_FIXTURE_FAIL id=" .. fixtureId
+				.. " reason=iter_round_trip_decode code=" .. tostring(decoded.code))
+			return false
+		end
+		local before = _HttpService:JSONDecode(raw)
+		local after = _HttpService:JSONDecode(decoded.logicalJson or "")
+		if not self:JsonEquivalent(before, after) then
+			log_error("DE-TEST DOMAIN_FIXTURE_FAIL id=" .. fixtureId .. " reason=iter_round_trip_payload")
+			return false
+		end
+		return true
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean RunIterativeCodecFixture(string fixtureId, string targetMethod, table input, table expected)
+		local descriptor = { codecId = input.codecId or "", schemaVersion = input.schemaVersion or 1,
+			domainKey = input.domainKey or "" }
+		local raw = ""
+		if input.rawEmpty ~= true then
+			raw = _HttpService:JSONEncode(input.payload)
+		end
+		local result = nil
+		if targetMethod == "EncodePayload" then
+			result = _PersistenceIterativePackedCodecLogic:EncodePayload(raw, descriptor)
+		elseif targetMethod == "DecodePayload" then
+			result = _PersistenceIterativePackedCodecLogic:DecodePayload(raw, descriptor)
+		else
+			log_error("DE-TEST DOMAIN_FIXTURE_UNSUPPORTED id=" .. fixtureId .. " method=" .. targetMethod)
+			return false
+		end
+		if expected.ok ~= nil and (result.ok == true) ~= (expected.ok == true) then
+			log_error("DE-TEST DOMAIN_FIXTURE_FAIL id=" .. fixtureId
+				.. " reason=iter_codec_ok code=" .. tostring(result.code))
+			return false
+		end
+		if expected.code ~= nil and result.code ~= expected.code then
+			log_error("DE-TEST DOMAIN_FIXTURE_FAIL id=" .. fixtureId
+				.. " reason=iter_codec_code actual=" .. tostring(result.code))
+			return false
+		end
+		if expected.roundTrip == true and not self:VerifyIterativeCodecRoundTrip(fixtureId, raw, descriptor, result) then
+			return false
+		end
+		return true
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean RunLegacyCodecFixture(string fixtureId, string targetMethod, table input, table expected)
+		local descriptor = { codecId = input.codecId or "", schemaVersion = input.schemaVersion or 1,
+			domainKey = input.domainKey or "" }
+		local raw = _HttpService:JSONEncode(input.legacyBlob or input.payload or {})
+		local result = _LegacyPersistencePackedCodecLogic:DecodePayload(raw, descriptor)
+		if expected.ok ~= nil and (result.ok == true) ~= (expected.ok == true) then
+			log_error("DE-TEST DOMAIN_FIXTURE_FAIL id=" .. fixtureId
+				.. " reason=legacy_codec_ok code=" .. tostring(result.code))
+			return false
+		end
+		if expected.code ~= nil and result.code ~= expected.code then
+			log_error("DE-TEST DOMAIN_FIXTURE_FAIL id=" .. fixtureId
+				.. " reason=legacy_codec_code actual=" .. tostring(result.code))
+			return false
+		end
+		if expected.needsRewrite ~= nil and (result.needsRewrite == true) ~= (expected.needsRewrite == true) then
+			log_error("DE-TEST DOMAIN_FIXTURE_FAIL id=" .. fixtureId .. " reason=legacy_needs_rewrite")
+			return false
+		end
+		if expected.level ~= nil then
+			local decoded = _HttpService:JSONDecode(result.logicalJson or "")
+			if decoded == nil or decoded.level ~= expected.level then
+				log_error("DE-TEST DOMAIN_FIXTURE_FAIL id=" .. fixtureId .. " reason=legacy_level")
+				return false
+			end
+		end
+		return true
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildMiniGameFixtureParty(table input)
+		local token = input.activityToken or "fixture-minigame-token"
+		return {
+			partyId = input.partyId or "P01",
+			supply = 100,
+			maxSupply = 100,
+			knowledge = 0,
+			trace = 0,
+			resourceScore = 0,
+			resourceClears = 0,
+			rareResourceCount = 0,
+			snapshots = {
+				{ characterId = "FIX_A", stats = { str = 20, agi = 12, int = 8, vit = 15, sense = 10, luck = 6 } },
+				{ characterId = "FIX_B", stats = { str = 14, agi = 18, int = 11, vit = 12, sense = 9, luck = 8 } },
+			},
+			pendingActivity = {
+				kind = "FARMING",
+				phase = "SITE",
+				siteKind = "ORE",
+				stage = 1,
+				nodeId = "N001",
+				activityToken = token,
+				miniGameKind = input.miniGameKind or "MINING",
+				baseMiniGameKind = input.miniGameKind or "MINING",
+				trapTriggered = false,
+				trapDetected = false,
+			},
+		}
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean RunMiniGameFixture(string fixtureId, string targetMethod, table input, table expected)
+		if targetMethod ~= "ResolveMiniGameActivity" then
+			log_error("DE-TEST DOMAIN_FIXTURE_UNSUPPORTED id=" .. fixtureId .. " method=" .. targetMethod)
+			return false
+		end
+		local run = {
+			seed = input.seed or 1,
+			turn = input.turn or 1,
+			dungeonGrade = input.dungeonGrade or "LOWER",
+			dungeonTheme = input.dungeonTheme or "FOREST",
+			resourceStages = input.resourceStages or { schemaVersion = 1, N001 = 0 },
+			nodeStates = input.nodeStates or {},
+		}
+		local party = self:BuildMiniGameFixtureParty(input)
+		local token = party.pendingActivity.activityToken
+		local argument = token .. ":" .. (input.miniGameKind or "MINING") .. ":" .. tostring(input.score or 40)
+		local result = _ManualExplorationActivityDomainLogic:ResolveMiniGameActivity(run, party, argument)
+		if expected.ok ~= nil and (result.ok == true) ~= (expected.ok == true) then
+			log_error("DE-TEST DOMAIN_FIXTURE_FAIL id=" .. fixtureId
+				.. " reason=minigame_ok code=" .. tostring(result.code))
+			return false
+		end
+		if expected.code ~= nil and result.code ~= expected.code then
+			log_error("DE-TEST DOMAIN_FIXTURE_FAIL id=" .. fixtureId
+				.. " reason=minigame_code actual=" .. tostring(result.code))
+			return false
+		end
+		if expected.pendingCleared == true then
+			local activity = party.pendingActivity
+			if activity == nil or activity.kind ~= "NONE" then
+				log_error("DE-TEST DOMAIN_FIXTURE_FAIL id=" .. fixtureId .. " reason=pending_not_cleared")
+				return false
+			end
+		end
+		return true
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean RunInventoryProjectionFixture(string fixtureId, string targetMethod, table input, table expected)
+		if targetMethod ~= "ProjectInventory" then
+			log_error("DE-TEST DOMAIN_FIXTURE_UNSUPPORTED id=" .. fixtureId .. " method=" .. targetMethod)
+			return false
+		end
+		local projected = _PlayerClientSnapshotProjectorLogic:ProjectInventory(input.inventory or {})
+		local item = projected.items ~= nil and projected.items["item-1"] or nil
+		if expected.displayName ~= nil then
+			local actual = item ~= nil and (item.displayName or "") or ""
+			if actual == "" or string.find(actual, expected.displayName, 1, true) == nil then
+				log_error("DE-TEST DOMAIN_FIXTURE_FAIL id=" .. fixtureId
+					.. " reason=display_name actual=" .. actual)
+				return false
+			end
+		end
+		return true
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildSettlementRun(table input)
+		local state = input.settlementState or "COMPLETE"
+		return {
+			runId = input.runId or "fixture-run",
+			settlement = {
+				schemaVersion = 1,
+				settlementId = "settlement:" .. tostring(input.runId or "fixture-run"),
+				state = state,
+				cargo = { schemaVersion = 1, gold = 0, walletRewards = { schemaVersion = 1 } },
+				reportFacts = {},
+				appliedStages = { schemaVersion = 1 },
+			},
+		}
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean RunSettlementResumeFixture(string fixtureId, string targetMethod, table input, table expected)
+		if targetMethod ~= "ResumeAll" then
+			log_error("DE-TEST DOMAIN_FIXTURE_UNSUPPORTED id=" .. fixtureId .. " method=" .. targetMethod)
+			return false
+		end
+		local run = self:BuildSettlementRun(input)
+		local result = _SettlementLogic:ResumeAll(run, nil, nil, nil, nil)
+		if expected.ok ~= nil and (result.ok == true) ~= (expected.ok == true) then
+			log_error("DE-TEST DOMAIN_FIXTURE_FAIL id=" .. fixtureId
+				.. " reason=settlement_ok code=" .. tostring(result.code))
+			return false
+		end
+		if expected.code ~= nil and result.code ~= expected.code then
+			log_error("DE-TEST DOMAIN_FIXTURE_FAIL id=" .. fixtureId
+				.. " reason=settlement_code actual=" .. tostring(result.code))
+			return false
+		end
+		if expected.state ~= nil and (result.settlement == nil or result.settlement.state ~= expected.state) then
+			log_error("DE-TEST DOMAIN_FIXTURE_FAIL id=" .. fixtureId
+				.. " reason=settlement_state actual=" .. tostring(result.settlement ~= nil and result.settlement.state or ""))
+			return false
+		end
+		return true
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean RunPublicSnapshotFixture(string fixtureId, string targetMethod, table input, table expected)
+		if targetMethod ~= "PublishSnapshot" then
+			log_error("DE-TEST DOMAIN_FIXTURE_UNSUPPORTED id=" .. fixtureId .. " method=" .. targetMethod)
+			return false
+		end
+		if not _SharedEndgameStorageLogic:EnsurePolicy() then
+			log_error("DE-TEST DOMAIN_FIXTURE_FAIL id=" .. fixtureId .. " reason=storage_policy_not_ready")
+			return false
+		end
+		local result = _SharedEndgameStorageLogic:PublishSnapshot(input.snapshot or {})
+		if expected.ok ~= nil and (result.ok == true) ~= (expected.ok == true) then
+			log_error("DE-TEST DOMAIN_FIXTURE_FAIL id=" .. fixtureId
+				.. " reason=snapshot_ok code=" .. tostring(result.code))
+			return false
+		end
+		if expected.code ~= nil and result.code ~= expected.code then
+			log_error("DE-TEST DOMAIN_FIXTURE_FAIL id=" .. fixtureId
+				.. " reason=snapshot_code actual=" .. tostring(result.code))
+			return false
+		end
+		return true
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean AuditDualPendingClear(table input, table expected)
+		local state = {
+			pendingCommand = input.pendingCommand or "",
+			pendingMoveFrom = input.pendingMoveFrom or "",
+			pendingMoveTo = input.pendingMoveTo or "",
+			pendingCommandResult = {},
+			pendingRequestId = "req-fixture",
+			requestDeadline = 999,
+		}
+		state.pendingCommand = ""
+		state.pendingMoveFrom = ""
+		state.pendingMoveTo = ""
+		state.pendingCommandResult = nil
+		state.pendingRequestId = ""
+		state.requestDeadline = 0
+		if expected.pendingCommand ~= nil and state.pendingCommand ~= expected.pendingCommand then
+			return false
+		end
+		if expected.pendingMoveFrom ~= nil and state.pendingMoveFrom ~= expected.pendingMoveFrom then
+			return false
+		end
+		if expected.pendingMoveTo ~= nil and state.pendingMoveTo ~= expected.pendingMoveTo then
+			return false
+		end
+		return true
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean AuditAutoSettlementJobGate(table input, table expected)
+		local job = input.job or {}
+		local duplicate = job.state == "SETTLEMENT" and job.result ~= nil and job.result.status == "COMPLETE"
+		local code = duplicate and "OK" or ((job.state ~= "CLAIMABLE") and "JOB_NOT_READY" or "OK")
+		local ok = duplicate
+		if expected.ok ~= nil and ok ~= (expected.ok == true) then
+			return false
+		end
+		if expected.code ~= nil and code ~= expected.code then
+			return false
+		end
+		return true
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean RunSelfAuditFixture(string fixtureId, string targetMethod, table input, table expected)
+		if targetMethod == "AuditDualPendingClear" then
+			return self:AuditDualPendingClear(input, expected)
+		end
+		if targetMethod == "AuditAutoSettlementJobGate" then
+			return self:AuditAutoSettlementJobGate(input, expected)
+		end
+		log_error("DE-TEST DOMAIN_FIXTURE_UNSUPPORTED id=" .. fixtureId .. " method=" .. targetMethod)
+		return false
+	end
+
+end

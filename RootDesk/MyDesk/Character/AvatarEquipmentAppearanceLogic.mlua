@@ -6,7 +6,8 @@ script AvatarEquipmentAppearanceLogic extends Logic
 		return _MasterDataValueLogic:CopyValue(value)
 	end
 
-	method void ClearWeaponSlots(table appearance)
+	method void ClearWeaponSlots(table appearanceIn)
+		local appearance = appearanceIn
 		-- Base character appearance is bare-handed; weapon slots come only from equipped items.
 		if appearance == nil then
 			return
@@ -16,7 +17,8 @@ script AvatarEquipmentAppearanceLogic extends Logic
 		appearance.subWeaponRuid = ""
 	end
 
-	method void ApplyVisual(table appearance, table visual)
+	method void ApplyVisual(table appearanceIn, table visual)
+		local appearance = appearanceIn
 		-- Slot metadata is authored beside each equipment RUID. Mutually exclusive
 		-- costume slots are cleared before assignment to prevent LEA-3005 category bleed.
 		if appearance == nil or visual == nil then
@@ -117,6 +119,30 @@ script AvatarEquipmentAppearanceLogic extends Logic
 		-- Snapshot / rival path: no live inventory, but an optional equipped weapon template id.
 		local appearance = self:Build(baseAppearance, "", nil, templateId)
 		self:ApplyWeaponTemplate(appearance, weaponTemplateId or "")
+		return appearance
+	end
+
+	method table ResolveAppearance(table snapshot)
+		-- Expands snapshot appearanceCode (or appearance) into renderable RUID slots,
+		-- then overlays any equipped weapon template carried on the snapshot.
+		-- Owns the weapon overlay, so the appearance codec stays a pure encode/decode boundary.
+		if snapshot == nil then
+			return nil
+		end
+		local appearance = nil
+		if type(snapshot.appearance) == "table" and (snapshot.appearance.bodyRuid or "") ~= "" then
+			appearance = snapshot.appearance
+		else
+			appearance = _AppearanceCodeLogic:Decode(_AppearanceCodeLogic:EnsureCode(snapshot))
+		end
+		local equipment = snapshot.equipmentBonuses or {}
+		local weaponTemplateId = equipment.weaponTemplateId or snapshot.weaponTemplateId or ""
+		if weaponTemplateId ~= "" then
+			appearance = self:BuildWithWeaponTemplate(
+				appearance, snapshot.templateId or "", weaponTemplateId)
+		else
+			self:ClearWeaponSlots(appearance)
+		end
 		return appearance
 	end
 

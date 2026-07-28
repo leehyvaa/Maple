@@ -603,19 +603,56 @@ y 좌표·`boxHeight`·`bodyHeight`는 연출/데이터 호환용이며 명중 �
 성공한 피격 뒤 `HIT_IFRAME_TICKS` 동안 재피격을 막고, 살아 있는 몬스터는
 `KNOCKBACK_MILLI`만큼 공격자 반대 방향으로 밀되 무대 경계에서 clamp한다.
 
-### 순찰과 cue 예산
+### 무대 전역 감지와 cue 예산
 
-순찰 위치는 `PATROL_STEP_INTERVAL_TICKS`마다 한 번 계산하며 이동량은
-`PATROL_SPEED_PER_TICK × 경과 틱`이다. 서버는 순찰 진입 때 `PATROL_BEGIN`을 한 번만
-기록하고, 이후 위치는 `MOVEMENT_CUE_INTERVAL_TICKS` 간격의 집계 `MOVE_SAMPLE`로 기록한다.
-클라이언트는 두 집계 좌표 사이를 보간할 뿐 전투 좌표를 다시 판정하지 않는다.
-첫 `WINDUP` 회귀 창은 코드 상수가 아니라 `FIRST_WINDUP_TICK_MIN`과
-`FIRST_WINDUP_TICK_MAX`가 소유한다. 현재 기준은 25~40틱이며, 순찰 속도·감지 거리·스폰
-좌표를 튜닝할 때 두 키를 함께 조정한다.
+순찰(PATROL)은 11차에서 완전히 제거됐다. 살아 있는 적이 하나라도 있으면 FSM은 무대 전역
+`[-ARENA_MAX, +ARENA_MAX]`에서 최근접 적을 즉시 선택하고 tick 1부터 `MOVE_TO`로 접근한다.
+감지 실패·순찰 이탈 상태는 존재하지 않는다.
+
+클라이언트 좌표는 `px = (positionMilli / (ARENA_MAX - ARENA_MIN)) × ARENA_TRAVEL_X + laneX`로
+유도한다. 0 milli = 화면 중앙이며 몬스터 전용 X 클램프는 없다.
+
+첫 `WINDUP` 회귀 창은 조우 종류별 4키가 소유한다(12차): `FIRST_WINDUP_TICK_MIN/MAX_NODE`(30~50),
+`FIRST_WINDUP_TICK_MIN/MAX_RIVAL`(1~10). 11차
+실측 기준은 몬스터 노드 41틱, 라이벌 대치 시작 1틱이며 창은 `1~45`틱이다.
 
 리플레이 cue 수는 `MAX_CUES`보다 작아야 하고 `droppedCues=0`이어야 한다. 피해 이벤트 수와
 `DAMAGE` cue 수가 다르거나 cue가 한 건이라도 드롭되면 `budgetOk=false`이며 릴리스 게이트
 실패다. 대표 결정론 시나리오는 추가로 `MAX_CUES × 0.6` 이하를 유지한다.
+
+### 이동 스텝 상한 (8차)
+
+접근·후퇴 한 스텝의 이동량은 `moveSpeed × min(경과 틱, MOVE_STEP_MAX_TICKS)`이다. 경과 틱은
+`tick - lastMovementTick`이며 `lastMovementTick`이 없으면 `MOVE_STEP_MAX_TICKS`를 기본값으로
+쓴다. 이산 이벤트 스케줄러는 `MOVING` 상태 유닛의 다음 이동 틱
+(`lastMovementTick + MOVE_STEP_MAX_TICKS`)을 깨우기 후보로 포함하므로, 결정 간격까지 건너뛰어
+한 번에 큰 변위를 몰아주는 순간이동이 생기지 않는다.
+
+`MOVE_SAMPLE` 사이 좌표 변화는 클라이언트가 보간한다. 따라서 통상 이동은 위 상한 안에
+있어야 하고, 즉시 적용되는 위치 변경은 `TELEPORT` · `KNOCKBACK` · `FORCED_MOVE` cue를 동반한
+경우만 허용한다.
+
+### 후퇴 규칙 (8차, D2)
+
+후퇴는 **PARTY 원거리 유닛**만, **`tick < nextActionTick`(쿨타임 중)**에만 성립한다. 근접
+유닛은 후퇴 대상이 아니다. 이동량은 다음 상한 안으로 클램프한다.
+
+```text
+retreatLimit = min(preferredRangeMilli, ResolveReachMilli(unit, skill) - RETREAT_BOX_MARGIN_MILLI)
+allowance    = retreatLimit - 현재 거리
+allowance <= 0  → 후퇴하지 않음
+```
+
+이 클램프는 후퇴 뒤에도 대상이 공격 박스에 남는 것을 보장한다(`IsTargetInAttackBox == true`).
+쿨타임이 끝난 틱에는 후퇴를 시도하지 않고 박스 안이면 즉시 `WINDUP`으로 전이한다.
+
+### 전투 진입 HP 보정 (8차, D1)
+
+파티 조립 경계에서 `hp = max(COMBAT_ENTRY_MIN_HP, min(maxHp, startingHp))`, `alive = true`다.
+현재 HP가 0인 캐릭터도 전투에 참가하며 진입 HP는 `COMBAT_ENTRY_MIN_HP`(기본 1)이다. 보정은
+**시뮬레이터 경계에서만** 적용되고 영속 HP를 되돌리지 않는다. 보정된 HP로 싸우다 다시 0이
+되면 `DEATH`를 기록하고 그 결과를 그대로 정산한다(부활·최소 HP 유지 없음). 라이벌 경로의
+최소 현재 HP도 같은 키가 단일 소유한다.
 
 ### 원거리 착탄
 

@@ -1,0 +1,194 @@
+@Logic
+script HeadlessCombatDamageResolutionLogic extends Logic
+
+	-- Owns combat damage/status value resolution and the reusable defender scratch rows.
+	-- Split out of HeadlessCombatEffectLogic, which keeps effect-application dispatch and
+	-- per-tick advancement. The dependency is one-way: the effect dispatcher calls into this
+	-- class, never the reverse, so the two stay acyclic.
+
+	property table DamageEffectScratch = nil
+
+	property table DamageDefenderScratch = nil
+
+	@ExecSpace("ServerOnly")
+	method void ClearScratchTable(table scratch)
+		-- Scratch reuse contract: every borrow must reset all prior keys before repopulating.
+		for key in pairs(scratch) do
+			scratch[key] = nil
+		end
+	end
+
+	@ExecSpace("ServerOnly")
+	method void PopulateDamageDefenderScratch(table defenderIn, table target, integer temporaryReductionBp)
+		local defender = defenderIn
+		-- Must stay aligned with CombatFormulaLogic.ResolveDamage / ApplyElementResistance reads.
+		self:ClearScratchTable(defender)
+		defender.dodgeBp = target.dodgeBp
+		defender.physicalReductionBp = (target.physicalReductionBp or 0) + temporaryReductionBp
+		defender.magicReductionBp = (target.magicReductionBp or 0) + temporaryReductionBp
+		defender.vulnerableBp = target.vulnerableBp
+		defender.elementResistBp = target.elementResistBp
+		defender.fireResistBp = target.fireResistBp
+		defender.iceResistBp = target.iceResistBp
+		defender.electricResistBp = target.electricResistBp
+		defender.poisonResistBp = target.poisonResistBp
+		defender.elementDefense = target.elementDefense
+		defender.element = target.element
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ResolveDamageEffect(table sourceIn, table effect)
+		local source = sourceIn
+		-- Performs resolve damage effect within the script's declared authority.
+		if effect == nil or effect.kind ~= "DAMAGE" then
+			return effect
+		end
+		local basisPoints = _CombatRuntimeCatalogLogic:GetInteger("BASIS_POINTS")
+		local result = self.DamageEffectScratch
+		if result == nil then
+			result = {}
+			self.DamageEffectScratch = result
+		end
+		self:ClearScratchTable(result)
+		for key, value in pairs(effect) do
+			result[key] = value
+		end
+		if (result.element == nil or result.element == "") and source.attackElement ~= nil and source.attackElement ~= "" then
+			result.element = source.attackElement
+			result.elementShareBp = source.elementShareBp or 0
+		end
+		local modifiers = source.modifiers or {}
+		local damageBonusBp = result.damageType == "MAGICAL"
+			and (modifiers.magicDamageBp
+			or 0)
+			or (modifiers.physicalDamageBp
+			or 0)
+		damageBonusBp += modifiers.damageDoneBp or 0
+		damageBonusBp += self:GetTemporaryStatusValueBp(source, "TEMP_DAMAGE_DONE", result.damageType or "PHYSICAL")
+		if _SkillDefinitionCatalogLogic:HasNormalizedTag(source.resolvingSkill, "ambush") then
+			damageBonusBp += modifiers.ambushDamageBp or 0
+		end
+		if _SkillDefinitionCatalogLogic:HasNormalizedTag(source.resolvingSkill, "lucky") then
+			damageBonusBp += modifiers.luckySkillEffectBp or 0
+		end
+		if source.firstStrikeConsumed ~= true and (modifiers.firstStrikeDamageBp or 0) ~= 0 then
+			damageBonusBp += modifiers.firstStrikeDamageBp
+			source.firstStrikeConsumed = true
+		end
+		result.coefficientBp = math.max(0,
+			math.floor((result.coefficientBp or basisPoints) * (basisPoints + damageBonusBp) / basisPoints))
+		if result.precisionStatRateBpPerPoint ~= nil then
+			local stats = source.stats or {}
+			local statBonusBp = ((stats.sense or 0) + (stats.agi or 0)) * result.precisionStatRateBpPerPoint
+			statBonusBp = math.min(result.precisionStatCapBp
+				or _CombatRuntimeCatalogLogic:GetInteger("DEFAULT_PRECISION_STAT_CAP_BP"),
+				statBonusBp)
+			result.hitBonusBp = (result.hitBonusBp or 0) + statBonusBp + (modifiers.precisionHitBp or 0)
+		end
+		if source.dungeonTheme ~= nil and source.dungeonTheme ~= "" and result.element ~= nil and result.element ~= "" then
+			local themeEffectBp = _DungeonExplorationRulesLogic:GetThemeElementEffectBp(source.dungeonTheme, result.element)
+			result.coefficientBp = math.max(0, math.floor(result.coefficientBp * themeEffectBp / basisPoints))
+		end
+		return result
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildDamageDefender(table target, integer temporaryReductionBp)
+		-- Reuses one scratch defender row instead of cloning the full unit table per hit.
+		if temporaryReductionBp == 0 then
+			return target
+		end
+		local defender = self.DamageDefenderScratch
+		if defender == nil then
+			defender = {}
+			self.DamageDefenderScratch = defender
+		end
+		self:PopulateDamageDefenderScratch(defender, target, temporaryReductionBp)
+		return defender
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer GetTemporaryStatusValueBp(table unit, string statusKind, string damageType)
+		-- Temporary active-skill modifiers stay in the authoritative status map. Reading them
+		-- at formula time avoids mutating permanent equipment/personality modifiers and makes
+		-- expiry/reconnect behavior deterministic.
+		local total = 0
+		for _, status in pairs(unit.statuses or {}) do
+			if status.id == statusKind then
+				if statusKind == "TEMP_DAMAGE_REDUCTION" then
+					if damageType == "MAGICAL" then
+						total += status.magicBp or status.valueBp or 0
+					elseif damageType == "TRUE" then
+						total += 0
+					else
+						total += status.physicalBp or status.valueBp or 0
+					end
+				else
+					total += status.valueBp or status.magnitudeBp or 0
+				end
+			end
+		end
+		return math.max(_CombatRuntimeCatalogLogic:GetInteger("TEMP_STATUS_MIN_BP"),
+			math.min(_CombatRuntimeCatalogLogic:GetInteger("TEMP_STATUS_MAX_BP"),
+			total))
+	end
+
+	@ExecSpace("ServerOnly")
+	method void AddTemporaryStatus(table source, table target, table effect, table cues, integer tick)
+		-- Keeps only the strongest copy of one effect id while different effect ids remain additive.
+		local key = effect.kind
+		local duration = _CombatFormulaLogic:ReduceStatusDuration(math.max(1, effect.durationTicks or 1), target)
+		local existing = target.statuses[key]
+		local incomingStrength = math.max(effect.valueBp or 0, effect.physicalBp or 0, effect.magicBp or 0)
+		local existingStrength = existing ~= nil and math.max(existing.valueBp or 0,
+			existing.physicalBp or 0, existing.magicBp or 0) or -1
+		if existing ~= nil and existingStrength > incomingStrength then
+			existing.expireTick = math.max(existing.expireTick or tick, tick + duration)
+			return
+		end
+		target.statuses[key] = {
+			id = effect.kind, expireTick = tick + duration, tickInterval = 0, nextTick = tick + duration,
+			amount = 0, magnitudeBp = effect.valueBp or 0, valueBp = effect.valueBp or 0,
+			physicalBp = effect.physicalBp or effect.valueBp or 0,
+			magicBp = effect.magicBp or effect.valueBp or 0, sourceId = source.id }
+		_HeadlessCombatResultLogic:PushCue(cues,
+			{ type = "STATUS_ADD",
+			tick = tick,
+			sourceId = source.id,
+			targetId = target.id,
+			statusId = effect.kind, expireTick = tick + duration })
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer GetShieldCapacityRemaining(table target)
+		-- Enforces the documented aggregate shield cap across every active shield source.
+		local current = 0
+		for _, shield in ipairs(target.shieldStacks or {}) do
+			current += math.max(0, shield.amount or 0)
+		end
+		return math.max(0,
+			math.floor((target.maxHp
+				or 0)
+					* _CombatRuntimeCatalogLogic:GetInteger("SHIELD_MAX_HP_BP")
+					/ _CombatRuntimeCatalogLogic:GetInteger("BASIS_POINTS"))
+					- current)
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean IsCloserAllyToEnemy(table candidate, table source, table units)
+		local candidateDistance = 2147483647
+		local sourceDistance = 2147483647
+		for _, enemy in ipairs(units or {}) do
+			if enemy.alive and enemy.team ~= source.team then
+				candidateDistance = math.min(candidateDistance,
+					math.abs(candidate.positionMilli - enemy.positionMilli))
+				sourceDistance = math.min(sourceDistance,
+					math.abs(source.positionMilli - enemy.positionMilli))
+			end
+		end
+		return candidateDistance < sourceDistance
+			or (candidateDistance == sourceDistance and candidate.stableIndex < source.stableIndex)
+	end
+
+end
+

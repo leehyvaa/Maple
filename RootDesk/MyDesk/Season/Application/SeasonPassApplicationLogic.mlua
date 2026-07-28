@@ -1,0 +1,378 @@
+@Logic
+script SeasonPassApplicationLogic extends Logic
+
+	@ExecSpace("ServerOnly")
+	method void OnBeginPlay()
+		-- Initializes season pass application logic and its owned runtime resources.
+		log("DE-ARCH CONVENIENCE_APPLICATION_READY trust=server-only-entitlements")
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildClientSnapshot(table snapshot)
+		-- Builds client snapshot from validated input without changing authority.
+		local autoRows = {}
+		for _, job in ipairs(snapshot.autoJobs or {}) do
+			table.insert(autoRows, { squadId = tostring(job.squadId or ""), jobId = tostring(job.jobId or ""),
+				state = tostring(job.state or ""), completeAtUtcMs = tonumber(tostring(job.completeAtUtcMs or 0)) or 0,
+				dungeonName = tostring(job.dungeonName or "") })
+		end
+		local homeRows = {}
+		for _, row in ipairs((snapshot.homeCosmetic or {}).rows or {}) do
+			table.insert(homeRows, { cosmeticId = tostring(row.cosmeticId or ""),
+				displayName = tostring(row.displayName or ""), cost = tonumber(tostring(row.cost or 0)) or 0,
+				unlocked = row.unlocked == true, selected = row.selected == true })
+		end
+		local wallet = snapshot.wallet or {}
+		local clientWallet = { schemaVersion = 1 }
+		local walletDefaults = _MonetizationCatalogLogic:GetWalletDefaults()
+		for walletKey, _ in pairs(walletDefaults) do
+			clientWallet[walletKey] = tonumber(tostring(wallet[walletKey] or 0)) or 0
+		end
+		local walletRows = {}
+		for _, row in ipairs(snapshot.walletRows or {}) do
+			table.insert(walletRows, { walletKey = tostring(row.walletKey or ""),
+				label = tostring(row.label or ""), amount = tonumber(tostring(row.amount or 0)) or 0 })
+		end
+		local cosmeticFlags = { schemaVersion = 1 }
+		for _, row in ipairs(homeRows) do
+			cosmeticFlags[row.cosmeticId] = row.unlocked == true
+		end
+		local firstEscape = snapshot.firstEscapeReward
+		local firstEscapeChoices = {}
+		for _, skillId in ipairs(firstEscape ~= nil and firstEscape.choices or {}) do
+			local safeId = tostring(skillId or "")
+			if safeId ~= "" then
+				table.insert(firstEscapeChoices, safeId)
+			end
+		end
+		return {
+			ok = snapshot.ok == true, code = tostring(snapshot.code or ""),
+			serverNowUtcMs = tonumber(tostring(snapshot.serverNowUtcMs or 0)) or 0,
+			monthlyPass = { active = (snapshot.monthlyPass or {}).active == true,
+				expiresAtUtcMs = tonumber(tostring((snapshot.monthlyPass or {}).expiresAtUtcMs or 0)) or 0,
+				supplyStartFlat = tonumber(tostring((snapshot.monthlyPass or {}).supplyStartFlat or 0)) or 0,
+				supplyMaxFlat = tonumber(tostring((snapshot.monthlyPass or {}).supplyMaxFlat or 0)) or 0,
+				autoSlotBonus = tonumber(tostring((snapshot.monthlyPass or {}).autoSlotBonus or 0)) or 0 },
+			autoSlots = { used = tonumber(tostring((snapshot.autoSlots or {}).used or 0)) or 0,
+				maximum = tonumber(tostring((snapshot.autoSlots or {}).maximum or 0)) or 0,
+				available = tonumber(tostring((snapshot.autoSlots or {}).available or 0)) or 0 },
+			-- MSW JSONEncode rejects an empty table when it is nested because it has no
+			-- array/object shape metadata. Omit empty arrays; the client already treats
+			-- a missing collection as an empty list.
+			autoJobs = #autoRows > 0 and autoRows or nil,
+			wallet = clientWallet, walletRows = #walletRows > 0 and walletRows or nil,
+			rosterCapacity = tonumber(tostring(snapshot.rosterCapacity or 0)) or 0,
+			homeCosmetic = { selectedId = tostring((snapshot.homeCosmetic or {}).selectedId or ""),
+				selectedName = tostring((snapshot.homeCosmetic or {}).selectedName or ""),
+				rows = #homeRows > 0 and homeRows or nil },
+			seasonPass = { seasonId = tostring((snapshot.seasonPass or {}).seasonId or ""),
+				xp = tonumber(tostring((snapshot.seasonPass or {}).xp or 0)) or 0,
+				tierXp = tonumber(tostring((snapshot.seasonPass or {}).tierXp or 0)) or 0,
+				tierCount = tonumber(tostring((snapshot.seasonPass or {}).tierCount or 0)) or 0,
+				maxXp = tonumber(tostring((snapshot.seasonPass or {}).maxXp or 0)) or 0,
+				unlockedTier = tonumber(tostring((snapshot.seasonPass or {}).unlockedTier or 0)) or 0,
+				premiumUnlocked = (snapshot.seasonPass or {}).premiumUnlocked == true,
+				nextFreeTier = tonumber(tostring((snapshot.seasonPass or {}).nextFreeTier or 0)) or 0,
+				nextPremiumTier = tonumber(tostring((snapshot.seasonPass or {}).nextPremiumTier or 0)) or 0 },
+			firstEscapeReward = firstEscape ~= nil and #firstEscapeChoices > 0 and {
+				offerId = tostring(firstEscape.offerId or ""), state = "PENDING", choices = firstEscapeChoices } or nil,
+			cosmetics = cosmeticFlags
+		}
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildClientResult(table result)
+		-- Builds client result from validated input without changing authority.
+		return { ok = result.ok == true, code = tostring(result.code or ""),
+			mutated = result.mutated == true, duplicate = result.duplicate == true, saveOk = result.saveOk == true,
+			cost = tonumber(tostring(result.cost or 0)) or 0, tier = tonumber(tostring(result.tier or 0)) or 0,
+			track = tostring(result.track or ""), selectedId = tostring(result.selectedId or ""),
+			displayName = tostring(result.displayName or ""), unlockedNow = result.unlockedNow == true,
+			xp = tonumber(tostring(result.xp or 0)) or 0,
+			baseDecorToken = tonumber(tostring(result.baseDecorToken or 0)) or 0,
+			productKind = tostring(result.productKind or ""), productId = tostring(result.productId or ""),
+			currencyKey = tostring(result.currencyKey or ""), price = tonumber(tostring(result.price or 0)) or 0,
+			unitPrice = tonumber(tostring(result.unitPrice or result.price or 0)) or 0,
+			orderQuantity = tonumber(tostring(result.orderQuantity or 0)) or 0,
+			totalPrice = tonumber(tostring(result.totalPrice or result.price or 0)) or 0,
+			quantity = tonumber(tostring(result.quantity or 0)) or 0,
+			totalGrantQuantity = tonumber(tostring(result.totalGrantQuantity or result.quantity or 0)) or 0,
+			grantLabel = tostring(result.grantLabel or ""),
+			selectedSkillId = tostring(result.selectedSkillId or ""),
+			newBalance = tonumber(tostring(result.newBalance or 0)) or 0,
+			characterMutated = result.characterMutated == true }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildClientShopSnapshot(table snapshot)
+		-- Builds client shop snapshot from validated input without changing authority.
+		local rows = {}
+		for _, product in ipairs(snapshot.products or {}) do
+			table.insert(rows, { productId = tostring(product.productId or ""),
+				category = tostring(product.category or ""), sortOrder = tonumber(tostring(product.sortOrder or 0)) or 0,
+				displayName = tostring(product.displayName or ""), description = tostring(product.description or ""),
+				currencyKey = tostring(product.currencyKey or ""), currencyLabel = tostring(product.currencyLabel or ""),
+				price = tonumber(tostring(product.price or 0)) or 0,
+				quantity = tonumber(tostring(product.quantity or 0)) or 0,
+				grantLabel = tostring(product.grantLabel or ""), batchable = product.batchable == true,
+				maxPerOrder = tonumber(tostring(product.maxPerOrder or 1)) or 1 })
+		end
+		local balances = { schemaVersion = 1 }
+		local balanceRows = {}
+		for _, row in ipairs(snapshot.balanceRows or {}) do
+			local walletKey = tostring(row.walletKey or "")
+			local amount = tonumber(tostring((snapshot.balances or {})[walletKey] or row.amount or 0)) or 0
+			balances[walletKey] = amount
+			table.insert(balanceRows, { walletKey = walletKey, label = tostring(row.label or ""), amount = amount })
+		end
+		local inventoryRows = {}
+		local clientWallet = { schemaVersion = 1 }
+		for _, row in ipairs(snapshot.inventoryRows or {}) do
+			local walletKey = tostring(row.walletKey or "")
+			local amount = tonumber(tostring(row.amount or 0)) or 0
+			clientWallet[walletKey] = amount
+			table.insert(inventoryRows, { walletKey = walletKey, label = tostring(row.label or ""), amount = amount })
+		end
+		return { ok = snapshot.ok == true, code = tostring(snapshot.code or ""),
+			serverNowUtcMs = tonumber(tostring(snapshot.serverNowUtcMs or 0)) or 0,
+			makerTestBalance = snapshot.makerTestBalance == true,
+			balances = balances, balanceRows = #balanceRows > 0 and balanceRows or nil,
+			wallet = clientWallet, inventoryRows = #inventoryRows > 0 and inventoryRows or nil,
+			rosterCapacity = tonumber(tostring(snapshot.rosterCapacity or 0)) or 0,
+			monthlyPassActive = snapshot.monthlyPassActive == true,
+			monthlyPassExpiresAtUtcMs = tonumber(tostring(snapshot.monthlyPassExpiresAtUtcMs or 0)) or 0,
+			seasonPremiumActive = snapshot.seasonPremiumActive == true,
+			products = #rows > 0 and rows or nil }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table Result(Entity owner, table result)
+		-- Executes result and returns a stable operation result.
+		local resources = owner:GetComponent("script.PlayerResourceComponent")
+		local pending = owner:GetComponent("script.PendingJobComponent")
+		local characters = owner:GetComponent("script.CharacterDataComponent")
+		local snapshot = _SeasonPassEntitlementLogic:BuildSnapshot(resources:GetData(), pending:GetData(),
+			characters:GetData(), DateTime.UtcNow.Elapsed)
+		local payload = { convenience = self:BuildClientSnapshot(snapshot), result = self:BuildClientResult(result) }
+		return { ok = result.ok, code = result.code, payloadJson = _HttpService:JSONEncode(payload),
+			version = tonumber(tostring(resources:GetData().dataVersion or 0)) or 0 }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GetSnapshot(Entity owner)
+		-- Returns snapshot for the current caller.
+		local resources = owner:GetComponent("script.PlayerResourceComponent")
+		local pending = owner:GetComponent("script.PendingJobComponent")
+		local characters = owner:GetComponent("script.CharacterDataComponent")
+		local snapshot = _SeasonPassEntitlementLogic:BuildSnapshot(resources:GetData(), pending:GetData(),
+			characters:GetData(), DateTime.UtcNow.Elapsed)
+		return { ok = snapshot.ok, code = snapshot.code,
+			payloadJson = _HttpService:JSONEncode({ convenience = self:BuildClientSnapshot(snapshot) }),
+			version = tonumber(tostring(resources:GetData().dataVersion or 0)) or 0 }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GetShopSnapshot(Entity owner)
+		-- Returns shop snapshot for the current caller.
+		local resources = owner:GetComponent("script.PlayerResourceComponent")
+		local characters = owner:GetComponent("script.CharacterDataComponent")
+		local snapshot = _SeasonPassEntitlementLogic:BuildShopSnapshot(resources:GetData(),
+			characters:GetData(), DateTime.UtcNow.Elapsed)
+		return { ok = snapshot.ok, code = snapshot.code,
+			payloadJson = _HttpService:JSONEncode({ shop = self:BuildClientShopSnapshot(snapshot) }),
+			version = tonumber(tostring(resources:GetData().dataVersion or 0)) or 0 }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table PurchaseShopProduct(Entity owner, string productId, integer orderQuantity, string clientActionId)
+		-- Executes purchase shop product and returns a stable operation result.
+		local resources = owner:GetComponent("script.PlayerResourceComponent")
+		local characters = owner:GetComponent("script.CharacterDataComponent")
+		local unitOfWork = _PersistenceUnitOfWorkLogic:Begin(owner, {
+			{ target = resources, domainKey = _PersistenceDomainRegistryLogic.ResourcesKey },
+			{ target = characters, domainKey = _PersistenceDomainRegistryLogic.CharactersKey }
+		})
+		if not unitOfWork.ok then
+			return { ok = false, code = unitOfWork.code, payloadJson = "", version = 0 }
+		end
+		local resourceData = resources:GetData()
+		local characterData = characters:GetData()
+		local result = _SeasonPassEntitlementLogic:PurchaseShopProductState(resourceData, characterData,
+			productId, orderQuantity, clientActionId, DateTime.UtcNow.Elapsed)
+		if result.ok and result.mutated then
+			resources.PayloadJson = _HttpService:JSONEncode(resourceData)
+			if result.characterMutated then
+				characters.PayloadJson = _HttpService:JSONEncode(characterData)
+			end
+			local committed = _PersistenceUnitOfWorkLogic:Commit(unitOfWork, "SHOP_PURCHASE", true, false)
+			result.saveOk = committed.ok
+			if not result.saveOk then
+				result.ok = false
+				result.code = "SAVE_FAILED"
+				result.mutated = false
+			end
+			log("DE-SHOP PURCHASE product=" .. productId .. " orderQuantity=" .. tostring(orderQuantity)
+				.. " totalPrice=" .. tostring(result.totalPrice or 0) .. " code=" .. result.code
+				.. " saveOk=" .. tostring(result.saveOk == true))
+		end
+		local snapshot = _SeasonPassEntitlementLogic:BuildShopSnapshot(resources:GetData(),
+			characters:GetData(), DateTime.UtcNow.Elapsed)
+		return { ok = result.ok, code = result.code,
+			payloadJson = _HttpService:JSONEncode({ shop = self:BuildClientShopSnapshot(snapshot),
+				result = self:BuildClientResult(result) }),
+			version = tonumber(tostring(resources:GetData().dataVersion or 0)) or 0 }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ClaimFirstEscapeReward(Entity owner, string offerId, string skillId, string clientActionId)
+		-- Executes claim first escape reward and returns a stable operation result.
+		local resources = owner:GetComponent("script.PlayerResourceComponent")
+		local inventory = owner:GetComponent("script.PlayerInventoryComponent")
+		local unitOfWork = _PersistenceUnitOfWorkLogic:Begin(owner, {
+			{ target = resources, domainKey = _PersistenceDomainRegistryLogic.ResourcesKey },
+			{ target = inventory, domainKey = _PersistenceDomainRegistryLogic.InventoryKey }
+		})
+		if not unitOfWork.ok then
+			return self:Result(owner, { ok = false, code = unitOfWork.code })
+		end
+		local resourceData = resources:GetData()
+		local inventoryData = inventory:GetData()
+		local result = _SeasonPassEntitlementLogic:ClaimFirstEscapeRewardState(resourceData, inventoryData,
+			offerId, skillId, clientActionId, DateTime.UtcNow.Elapsed)
+		if result.ok and result.mutated then
+			resources.PayloadJson = _HttpService:JSONEncode(resourceData)
+			inventory.PayloadJson = _HttpService:JSONEncode(inventoryData)
+			local committed = _PersistenceUnitOfWorkLogic:Commit(unitOfWork, "FIRST_ESCAPE_REWARD", true, false)
+			result.saveOk = committed.ok
+			if not result.saveOk then
+				result.ok = false
+				result.code = "SAVE_FAILED"
+				result.mutated = false
+			end
+			log("DE-ECON FIRST_ESCAPE_CLAIM skill=" .. skillId .. " code=" .. result.code
+				.. " saveOk=" .. tostring(result.saveOk == true))
+		end
+		return self:Result(owner, result)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table AccelerateAutoExploration(Entity owner, string squadId, string jobId, string clientActionId)
+		-- Executes accelerate auto exploration and returns a stable operation result.
+		local pending = owner:GetComponent("script.PendingJobComponent")
+		local resources = owner:GetComponent("script.PlayerResourceComponent")
+		local unitOfWork = _PersistenceUnitOfWorkLogic:Begin(owner, {
+			{ target = pending, domainKey = _PersistenceDomainRegistryLogic.PendingJobsKey },
+			{ target = resources, domainKey = _PersistenceDomainRegistryLogic.ResourcesKey }
+		})
+		if not unitOfWork.ok then
+			return self:Result(owner, { ok = false, code = unitOfWork.code })
+		end
+		local result = pending:AccelerateAutoExploration(squadId, jobId, clientActionId, resources)
+		if result.ok and result.mutated then
+			local committed = _PersistenceUnitOfWorkLogic:Commit(unitOfWork, "AUTO_ACCELERATE", true, false)
+			result.saveOk = committed.ok
+			log("DE-GDD09 AUTO_ACCELERATED squad=" .. squadId .. " job=" .. jobId
+				.. " saveOk=" .. tostring(result.saveOk == true))
+		end
+		return self:Result(owner, result)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ClaimSeasonReward(Entity owner, string track, integer tier, string clientActionId)
+		-- Executes claim season reward and returns a stable operation result.
+		local resources = owner:GetComponent("script.PlayerResourceComponent")
+		local unitOfWork = _PersistenceUnitOfWorkLogic:Begin(owner, {
+			{ target = resources, domainKey = _PersistenceDomainRegistryLogic.ResourcesKey }
+		})
+		if not unitOfWork.ok then
+			return self:Result(owner, { ok = false, code = unitOfWork.code })
+		end
+		local resourceData = resources:GetData()
+		local result = _SeasonPassEntitlementLogic:ClaimSeasonRewardState(resourceData, track, tier,
+			clientActionId, DateTime.UtcNow.Elapsed)
+		if result.ok and result.mutated then
+			resources.PayloadJson = _HttpService:JSONEncode(resourceData)
+			local committed = _PersistenceUnitOfWorkLogic:Commit(unitOfWork, "SEASON_PASS_CLAIM", true, false)
+			result.saveOk = committed.ok
+			log("DE-GDD09 SEASON_REWARD track=" .. track .. " tier=" .. tostring(tier)
+				.. " saveOk=" .. tostring(result.saveOk == true))
+		end
+		return self:Result(owner, result)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table SetHomeCosmetic(Entity owner, string cosmeticId, string clientActionId)
+		-- Executes set home cosmetic and returns a stable operation result.
+		local resources = owner:GetComponent("script.PlayerResourceComponent")
+		local unitOfWork = _PersistenceUnitOfWorkLogic:Begin(owner, {
+			{ target = resources, domainKey = _PersistenceDomainRegistryLogic.ResourcesKey }
+		})
+		if not unitOfWork.ok then
+			return self:Result(owner, { ok = false, code = unitOfWork.code })
+		end
+		local resourceData = resources:GetData()
+		local result = _SeasonPassEntitlementLogic:SetHomeCosmeticState(resourceData, cosmeticId,
+			clientActionId, DateTime.UtcNow.Elapsed)
+		if result.ok and result.mutated then
+			resources.PayloadJson = _HttpService:JSONEncode(resourceData)
+			local committed = _PersistenceUnitOfWorkLogic:Commit(unitOfWork, "HOME_COSMETIC", true, false)
+			result.saveOk = committed.ok
+			log("DE-GDD09 HOME_COSMETIC id=" .. cosmeticId .. " cost=" .. tostring(result.cost or 0)
+				.. " saveOk=" .. tostring(result.saveOk == true))
+		end
+		return self:Result(owner, result)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GrantSeasonXp(Entity owner, string sourceId, integer amount)
+		-- Internal gameplay hook. It has no client RPC and is idempotent by settlement/job id.
+		local resources = owner:GetComponent("script.PlayerResourceComponent")
+		local unitOfWork = _PersistenceUnitOfWorkLogic:Begin(owner, {
+			{ target = resources, domainKey = _PersistenceDomainRegistryLogic.ResourcesKey }
+		})
+		if not unitOfWork.ok then
+			return { ok = false, code = unitOfWork.code, mutated = false }
+		end
+		local resourceData = resources:GetData()
+		local result = _SeasonPassEntitlementLogic:GrantSeasonXpState(resourceData, sourceId, amount,
+			DateTime.UtcNow.Elapsed)
+		if result.ok and result.mutated then
+			resources.PayloadJson = _HttpService:JSONEncode(resourceData)
+			local committed = _PersistenceUnitOfWorkLogic:Commit(unitOfWork, "SEASON_XP_GRANT", true, false)
+			result.saveOk = committed.ok
+		end
+		return result
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ApplyTrustedEntitlement(Entity owner, string entitlementId, string productKind, integer quantity, integer expiresAtUtcMs, string cosmeticId)
+		-- Receipt validation/ownership delivery invokes this server-only boundary. Deliberately
+		-- absent from GameRequestBridge so a client cannot grant paid inventory or subscriptions.
+		local resources = owner:GetComponent("script.PlayerResourceComponent")
+		local characters = owner:GetComponent("script.CharacterDataComponent")
+		local unitOfWork = _PersistenceUnitOfWorkLogic:Begin(owner, {
+			{ target = resources, domainKey = _PersistenceDomainRegistryLogic.ResourcesKey },
+			{ target = characters, domainKey = _PersistenceDomainRegistryLogic.CharactersKey }
+		})
+		if not unitOfWork.ok then
+			return { ok = false, code = unitOfWork.code, mutated = false }
+		end
+		local resourceData = resources:GetData()
+		local characterData = characters:GetData()
+		local result = _SeasonPassEntitlementLogic:ApplyTrustedEntitlementState(resourceData,
+			characterData, entitlementId, productKind, quantity, expiresAtUtcMs, cosmeticId,
+			DateTime.UtcNow.Elapsed)
+		if result.ok and result.mutated then
+			resources.PayloadJson = _HttpService:JSONEncode(resourceData)
+			if result.characterMutated then
+				characters.PayloadJson = _HttpService:JSONEncode(characterData)
+			end
+			local committed = _PersistenceUnitOfWorkLogic:Commit(unitOfWork, "TRUSTED_ENTITLEMENT", true, false)
+			result.saveOk = committed.ok
+			log("DE-GDD09 ENTITLEMENT_APPLIED product=" .. productKind
+				.. " saveOk=" .. tostring(result.saveOk == true))
+		end
+		return result
+	end
+
+end

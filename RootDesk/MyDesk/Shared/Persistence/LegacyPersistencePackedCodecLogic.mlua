@@ -1,0 +1,224 @@
+@Logic
+script LegacyPersistencePackedCodecLogic extends Logic
+
+	-- Sunset policy: remove JSON_PACKED_1 and ACTIVE_RUN_PACKED_1 decoders only after
+	-- PersistenceRuntimePolicyData reports rewrite completion >= threshold and sunset is enabled.
+	-- Target removal window: 2026-Q4 once production rewrite ratio is verified.
+
+	property string CharactersLegacyCodecId = "JSON_PACKED_1"
+
+	property string ActiveRunLegacyCodecId = "ACTIVE_RUN_PACKED_1"
+
+	property integer MaximumDepth = 80
+
+	property integer MaximumNodes = 200000
+
+	@ExecSpace("ServerOnly")
+	method boolean IsInteger(any value)
+		-- Returns whether the current state satisfies the integer condition.
+		return type(value) == "number" and value == value and value == math.floor(value)
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean IsArrayTable(table value)
+		-- Returns whether the current state satisfies the array table condition.
+		local count = 0
+		local maximum = 0
+		for key, _ in pairs(value) do
+			if not self:IsInteger(key) or key < 1 then
+				return false
+			end
+			count += 1
+			maximum = math.max(maximum, key)
+		end
+		if count == 0 then
+			return _HttpService:JSONEncode(value) == "[]"
+		end
+		return count == maximum
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean ValidateDictionary(table dictionary)
+		-- Validates dictionary before dependent work continues.
+		if type(dictionary) ~= "table" or not self:IsArrayTable(dictionary) then
+			return false
+		end
+		local seen = {}
+		for _, value in ipairs(dictionary) do
+			if type(value) ~= "string" or seen[value] == true then
+				return false
+			end
+			seen[value] = true
+		end
+		return true
+	end
+
+	@ExecSpace("ServerOnly")
+	method table SupportUnpackLegacyPayloadTree(table wrapper)
+		local holder = {}
+		local stack = { {
+			candidate = wrapper.payload,
+			parent = holder,
+			key = "root",
+			depth = 0
+		} }
+		local nodes = 0
+		local code = "OK"
+		while #stack > 0 do
+			local frame = stack[#stack]
+			stack[#stack] = nil
+			local candidate = frame.candidate
+			nodes += 1
+			if frame.depth > self.MaximumDepth or nodes > self.MaximumNodes then
+				code = "PERSIST_CODEC_BOUNDS"
+				break
+			end
+			if type(candidate) == "number" and candidate < 0 then
+				local stringIndex = -candidate
+				if type(stringIndex) ~= "number" or stringIndex ~= math.floor(stringIndex) or stringIndex < 1
+					or wrapper.stringDictionary[stringIndex] == nil then
+					code = "PERSIST_CODEC_STRING_TOKEN"
+					break
+				end
+				frame.parent[frame.key] = wrapper.stringDictionary[stringIndex]
+			elseif type(candidate) ~= "table" then
+				frame.parent[frame.key] = candidate
+			else
+				local nodeResult = self:SupportDecodeLegacyPayloadNode(wrapper, candidate, frame, stack)
+				if nodeResult.code ~= "OK" then
+					code = nodeResult.code
+					break
+				end
+			end
+		end
+		return { code = code, data = holder.root }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table SupportDecodeLegacyPayloadNode(table wrapper, table candidate, table frame, table stack)
+		local entryCount = 0
+		local maximumIndex = 0
+		local arrayShape = true
+		for candidateKey, _ in pairs(candidate) do
+			if type(candidateKey) ~= "number" or candidateKey < 1
+				or candidateKey ~= math.floor(candidateKey) then
+				arrayShape = false
+				break
+			end
+			entryCount += 1
+			maximumIndex = math.max(maximumIndex, candidateKey)
+		end
+		if not arrayShape or entryCount == 0 or entryCount ~= maximumIndex then
+			return { code = "PERSIST_CODEC_NODE_SHAPE" }
+		end
+		if #candidate == 1 and candidate[1] == 0 then
+			frame.parent[frame.key] = _HttpService:JSONDecode("{}")
+			return { code = "OK" }
+		end
+		if candidate[1] == -1 then
+			local arrayResult = #candidate == 1 and _HttpService:JSONDecode("[]") or {}
+			frame.parent[frame.key] = arrayResult
+			for index = #candidate, 2, -1 do
+				stack[#stack + 1] = {
+					candidate = candidate[index],
+					parent = arrayResult,
+					key = index - 1,
+					depth = frame.depth + 1
+				}
+			end
+			return { code = "OK" }
+		end
+		if candidate[1] == -2 then
+			if #candidate ~= 2 or type(candidate[2]) ~= "number" or candidate[2] >= 0 then
+				return { code = "PERSIST_CODEC_NUMBER_TOKEN" }
+			end
+			frame.parent[frame.key] = candidate[2]
+			return { code = "OK" }
+		end
+		if #candidate == 0 or #candidate % 2 ~= 0 then
+			return { code = "PERSIST_CODEC_OBJECT_SHAPE" }
+		end
+		local objectResult = {}
+		local seenKeys = {}
+		frame.parent[frame.key] = objectResult
+		for index = #candidate - 1, 1, -2 do
+			local token = candidate[index]
+			local propertyName = nil
+			if type(token) == "number" and token == math.floor(token) and token > 0 then
+				propertyName = wrapper.keyDictionary[token]
+			elseif type(token) == "string" then
+				propertyName = token
+			end
+			if propertyName == nil or seenKeys[propertyName] == true then
+				return { code = "PERSIST_CODEC_KEY_TOKEN" }
+			end
+			seenKeys[propertyName] = true
+			stack[#stack + 1] = {
+				candidate = candidate[index + 1],
+				parent = objectResult,
+				key = propertyName,
+				depth = frame.depth + 1
+			}
+		end
+		return { code = "OK" }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table SupportPatchActiveRunSnapshots(string codecId, table wrapper, table data)
+		if codecId ~= self.ActiveRunLegacyCodecId or wrapper.flags ~= 1 then
+			return { ok = true, data = data }
+		end
+		local run = data.run
+		local manual = run ~= nil and run.manual or nil
+		local party = manual ~= nil and manual.parties ~= nil
+			and manual.parties[manual.playerPartyId or ""] or nil
+		if party == nil or run.combatantSnapshots == nil then
+			return { ok = false, code = "PERSIST_CODEC_RUN_SNAPSHOT",
+				logicalJson = "", needsRewrite = false }
+		end
+		party.snapshots = _HttpService:JSONDecode(_HttpService:JSONEncode(run.combatantSnapshots))
+		return { ok = true, data = data }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table DecodePayload(string raw, table descriptor)
+		-- Builds payload from validated input without changing authority.
+		if raw == nil or raw == "" or descriptor == nil then
+			return { ok = false, code = "PERSIST_CODEC_INPUT", logicalJson = "", needsRewrite = false }
+		end
+		local wrapper = _HttpService:JSONDecode(raw)
+		if type(wrapper) ~= "table" then
+			return { ok = false, code = "PERSIST_CODEC_JSON", logicalJson = "", needsRewrite = false }
+		end
+		local codecId = wrapper.storageCodec or ""
+		local expectedDomain = codecId == self.CharactersLegacyCodecId and "Characters"
+			or (codecId == self.ActiveRunLegacyCodecId and "ActiveRun" or "")
+		if expectedDomain == "" or descriptor.domainKey ~= expectedDomain then
+			return { ok = false, code = "PERSIST_CODEC_UNSUPPORTED", logicalJson = "", needsRewrite = false }
+		end
+		if not self:IsInteger(wrapper.schemaVersion) or wrapper.schemaVersion < 1
+			or wrapper.schemaVersion > descriptor.schemaVersion
+			or not self:IsInteger(wrapper.flags) or wrapper.flags < 0 or wrapper.flags > 1
+			or (codecId == self.CharactersLegacyCodecId and wrapper.flags ~= 0)
+			or not self:ValidateDictionary(wrapper.keyDictionary)
+			or not self:ValidateDictionary(wrapper.stringDictionary)
+			or type(wrapper.payload) ~= "table" then
+			return { ok = false, code = "PERSIST_CODEC_WRAPPER", logicalJson = "", needsRewrite = false }
+		end
+		local unpacked = self:SupportUnpackLegacyPayloadTree(wrapper)
+		local data = unpacked.data
+		if unpacked.code ~= "OK" or type(data) ~= "table" or data.schemaVersion ~= wrapper.schemaVersion then
+			return { ok = false, code = unpacked.code == "OK" and "PERSIST_CODEC_SCHEMA" or unpacked.code,
+				logicalJson = "", needsRewrite = false }
+		end
+		local patched = self:SupportPatchActiveRunSnapshots(codecId, wrapper, data)
+		if not patched.ok then
+			return patched
+		end
+		data = patched.data
+		local logicalJson = _HttpService:JSONEncode(data)
+		return { ok = true, code = "OK", logicalJson = logicalJson, needsRewrite = true,
+			storedBytes = string.len(raw), logicalBytes = string.len(logicalJson) }
+	end
+
+end

@@ -1,0 +1,44 @@
+@Logic
+script SkillCatalogSupportLogic extends Logic
+
+	@ExecSpace("ServerOnly")
+	method void OnBeginPlay()
+		-- Confirms that skill-catalog compatibility support is registered.
+		log("DE-ARCH SKILL_CATALOG_SUPPORT_READY")
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildEnsureLoaded()
+		-- Validates every catalog dependency before the facade publishes readiness.
+		if not self:BuildSystemConfiguration().ok then
+			return { ok = false }
+		end
+		if not _SkillDefinitionCatalogLogic:EnsureLoaded() then
+			return { ok = false }
+		end
+		if not _SkillCatalogIntegrityPolicyLogic:ValidateLoadedCatalog() then
+			return { ok = false }
+		end
+		return { ok = true }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildSystemConfiguration()
+		-- Coordinates independent growth and economy catalog loading and cross-validation.
+		if not _SkillGrowthRuleCatalogLogic:EnsureLoaded()
+			or not _SkillEconomyCatalogLogic:EnsureLoaded() then
+			return { ok = false }
+		end
+		if not _SkillCatalogIntegrityPolicyLogic:ValidateSystemConfiguration() then
+			return { ok = false }
+		end
+		return { ok = true }
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean ValidateLoadedCatalog()
+		-- Validates all committed subcatalogs and their cross-catalog foreign keys.
+		return _SkillCatalogIntegrityPolicyLogic:ValidateLoadedCatalog()
+	end
+
+end

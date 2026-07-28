@@ -43,7 +43,8 @@ script RivalEncounterPolicyLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method void AddScores(table scores, table adjustment)
 		-- Applies one complete data-owned action adjustment without duplicating score constants.
-		for _, action in ipairs(_AutoExplorationPolicyCatalogLogic:GetEncounterActions()) do
+		local encounterActions = _AutoExplorationPolicyCatalogLogic:GetEncounterActions()
+		for _, action in ipairs(encounterActions) do
 			scores[action] = (scores[action] or 0) + (adjustment[action] or 0)
 		end
 	end
@@ -51,6 +52,12 @@ script RivalEncounterPolicyLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table ChooseEncounterActionDetail(table run, table party, table other, string directive)
 		-- Scores all feasible encounter actions and resolves the configured deterministic tie window.
+		local scores = self:SupportScoreEncounterActions(run, party, other, directive)
+		return self:SupportSelectEncounterActionFromScores(run, party, other, scores)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table SupportScoreEncounterActions(table run, table party, table other, string directive)
 		local scores = self:GetEncounterDirectiveScores(directive)
 		local ownPower = math.max(1, _ExplorationRunQueryLogic:PartyPower(party))
 		local percentScale = _AutoExplorationPolicyCatalogLogic:GetInteger("PERCENT_SCALE")
@@ -89,10 +96,17 @@ script RivalEncounterPolicyLogic extends Logic
 		local personality = _PersonalityPolicyLogic:GetDungeonPartyModifiers(party.snapshots or {})
 		scores.ATTACK += personality.attackScoreFlat or 0
 		scores.RETREAT += personality.retreatScoreFlat or 0
+		return { scores = scores, powerRatio = powerRatio, boss = boss, unilateralDetection = unilateralDetection }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table SupportSelectEncounterActionFromScores(table run, table party, table other, table scoreContext)
+		local scores = scoreContext.scores
 		local retreatAvailable = party.lastNodeId ~= nil and party.lastNodeId ~= ""
 			and #_AutoExplorationPathfindingLogic:GetAvailableNeighbors(run, party.nodeId) > 0
 		local eligible = {}
-		for _, action in ipairs(_AutoExplorationPolicyCatalogLogic:GetEncounterActions()) do
+		local encounterActions = _AutoExplorationPolicyCatalogLogic:GetEncounterActions()
+		for _, action in ipairs(encounterActions) do
 			if action ~= "RETREAT" or retreatAvailable then
 				table.insert(eligible, action)
 			end
@@ -130,8 +144,8 @@ script RivalEncounterPolicyLogic extends Logic
 			end
 		end
 		return { action = selected, scores = scores, eligibleActions = eligible, weights = weights,
-			roll = roll, totalWeight = totalWeight, powerRatio = powerRatio,
-			bossVeryClose = boss.veryClose, unilateralDetection = unilateralDetection,
+			roll = roll, totalWeight = totalWeight, powerRatio = scoreContext.powerRatio,
+			bossVeryClose = scoreContext.boss.veryClose, unilateralDetection = scoreContext.unilateralDetection,
 			reason = #near > 1 and "DETERMINISTIC_5_POINT_TIE" or "HIGHEST_SCORE" }
 	end
 

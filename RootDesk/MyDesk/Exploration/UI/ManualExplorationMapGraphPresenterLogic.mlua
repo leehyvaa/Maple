@@ -1,5 +1,22 @@
 @Logic
 script ManualExplorationMapGraphPresenterLogic extends Logic
+	property table RegisteredViews = nil
+
+	@ExecSpace("ClientOnly")
+	method void RegisterView(string sessionKey, any view)
+		if self.RegisteredViews == nil then
+			self.RegisteredViews = {}
+		end
+		self.RegisteredViews[sessionKey or ""] = view
+	end
+
+	@ExecSpace("ClientOnly")
+	method any GetRegisteredView(string sessionKey)
+		if self.RegisteredViews == nil then
+			return nil
+		end
+		return self.RegisteredViews[sessionKey or ""]
+	end
 
 	@ExecSpace("ClientOnly")
 	method void OnBeginPlay()
@@ -7,286 +24,143 @@ script ManualExplorationMapGraphPresenterLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method void SupportHandleRequestResult(any s, string operation, table resultEnvelope)
-		-- The facade owns request identity and timeout clocks; the leaf plans only an owned result.
-		if not s.SessionActive or resultEnvelope == nil then
-			return
-		end
-		local bridge = s:GetBridge()
-		if bridge == nil then
-			return
-		end
-		local clientActionId = resultEnvelope.clientActionId or ""
-		local actionMatches = s.PendingRequestId ~= "" and clientActionId == s.PendingRequestId
-		local ownsResult = actionMatches and (((operation == "Load" or operation == "ManualRunDetail")
-			and s.AwaitingLoadKind ~= "")
-			or (operation == "StartRun" and s.StartRequestPending)
-			or (operation == "ManualCommand" and s.PendingCommand ~= ""))
-		if not ownsResult then
-			log("DE-MANUAL RESULT_IGNORED operation="
-				.. tostring(operation)
-				.. " expectedAction="
-				.. tostring(s.PendingRequestId)
-				.. " receivedAction="
-				.. tostring(clientActionId))
-			return
-		end
-		local state = {
-			now = _UtilLogic.ElapsedSeconds, requestTimeoutSeconds = s.RequestTimeoutSeconds,
-			sessionActive = s.SessionActive, startRequestPending = s.StartRequestPending,
-			awaitingLoadKind = s.AwaitingLoadKind, pendingRequestId = s.PendingRequestId,
-			requestDeadline = s.RequestDeadline, startAttemptCount = s.StartAttemptCount,
-			maxStartAttempts = s.MaxStartAttempts, conflictReloadPending = s.ConflictReloadPending,
-			pendingCommand = s.PendingCommand, pendingMoveFrom = s.PendingMoveFrom,
-			pendingMoveTo = s.PendingMoveTo, pendingCommandResult = s.PendingCommandResult,
-			pendingRivalOrigins = s.PendingRivalOrigins, run = s.Run, manual = s.Manual,
-			moveTargets = s.MoveTargets, activeActivity = s.ActiveActivity,
-			selectedDungeonId = s.SelectedDungeonId, selectedSquadId = s.SelectedSquadId
-		}
-		local plan = _ManualExplorationRequestViewPolicyLogic:ProcessOwnedResult(operation, resultEnvelope, state)
-		state = plan.state
-		s.SessionActive = state.sessionActive
-		s.StartRequestPending = state.startRequestPending
-		s.AwaitingLoadKind = state.awaitingLoadKind
-		s.PendingRequestId = state.pendingRequestId
-		s.RequestDeadline = state.requestDeadline
-		s.StartAttemptCount = state.startAttemptCount
-		s.ConflictReloadPending = state.conflictReloadPending
-		s.PendingCommand = state.pendingCommand
-		s.PendingMoveFrom = state.pendingMoveFrom
-		s.PendingMoveTo = state.pendingMoveTo
-		s.PendingCommandResult = state.pendingCommandResult
-		s.PendingRivalOrigins = state.pendingRivalOrigins
-		s.Run = state.run
-		s.Manual = state.manual
-		s.MoveTargets = state.moveTargets
-		s.ActiveActivity = state.activeActivity
-		if plan.clearTimers == true then
-			s:ClearPresentationTimers()
-		end
-		if plan.screenEnabled ~= nil then
-			s.ScreenRoot.Enable = plan.screenEnabled
-		end
-		if plan.activityEnabled ~= nil and isvalid(s.ActivityRoot) then
-			s.ActivityRoot.Enable = plan.activityEnabled
-		end
-		if plan.eventEnabled ~= nil and isvalid(s.EventRoot) then
-			s.EventRoot.Enable = plan.eventEnabled
-		end
-		if plan.action == "RENDER" then
-			s:Render()
-		elseif plan.action == "RENDER_AND_PENDING" then
-			s:Render()
-			s:PresentPendingActivityIfNeeded()
-		elseif plan.action == "ANIMATE_MOVE" then
-			s:AnimatePartyMarker(plan.fromNodeId, plan.toNodeId)
-		elseif plan.action == "PRESENT_COMMAND" then
-			s:PresentCommandResult(plan.result, plan.payloadJson)
-		end
-		if plan.status ~= nil then
-			s.StatusText.Text = plan.status
-		end
-		if plan.appendStatus ~= nil then
-			s.StatusText.Text = s.StatusText.Text .. plan.appendStatus
-		end
-		if plan.interactionEnabled ~= nil then
-			s:SetRunInteractionEnabled(plan.interactionEnabled)
-		end
-		if plan.request ~= nil then
-			s.PendingRequestId = plan.request.prefix .. _UtilLogic:NewGuid()
-			if plan.request.kind == "LOAD" then
-				bridge:RequestLoadCached(s.PendingRequestId, true)
-			elseif plan.request.kind == "DETAIL" then
-				_GameRequestBridgeExplorationLogic:RequestGetManualRunDetail(bridge,s.PendingRequestId)
-			else
-				bridge.LastRequestContext = "MANUAL" _GameRequestBridgeExplorationLogic:RequestStartRun(bridge,plan.request.version,
-				s.PendingRequestId, "MANUAL", plan.request.dungeonId, plan.request.squadId)
-			end
-		end
-		if plan.navigateAction ~= nil then
-			_UIScreenStateLogic:Navigate(plan.navigateAction, plan.navigatePayload or "")
-		end
-	end
+	method void SupportOpen(string sessionKey, string payloadJson)
+		local view = self:GetRegisteredView(sessionKey)
+		if view == nil then return end
 
-	@ExecSpace("ClientOnly")
-	method void SupportPresentCommandResult(any s, table result, string payloadJson)
-		-- Releases the completed request before entering replay, gathering, event, or settlement presentation.
-		s:Render()
-		s:AnimateRivalMarkers(s.PendingRivalOrigins)
-		s.PendingRivalOrigins = nil
-		local plan = _ManualExplorationRequestViewPolicyLogic:PlanCommandPresentation(result, payloadJson,
-			s.PendingCommand, s.ActiveActivity, s:GetPlayerParty())
-		if plan.clearPendingCommand == true then
-			local completedCommand = s.PendingCommand
-			s.PendingCommand = ""
-			s.PendingRequestId = ""
-			s.RequestDeadline = 0
-			log("DE-MANUAL REQUEST_RELEASED command=" .. tostring(completedCommand)
-				.. " presentation=" .. tostring(plan.action))
-		end
-		if plan.action == "REPLAY" then
-			s.ScreenRoot.Enable = false
-			_UIScreenStateLogic:Navigate("START_MANUAL_REPLAY", plan.payloadJson)
-			return
-		end
-		if plan.action == "CONTINUE_GATHERING" or plan.action == "START_GATHERING" then
-			s.PendingCommand = ""
-			if plan.action == "CONTINUE_GATHERING" then
-				s:ContinueGatheringAfterTrap(plan.activity)
-			else
-				s:StartGatheringPresentation(plan.activity)
-			end
-			return
-		elseif plan.action == "START_EVENT" then
-			s:StartEventPresentation(plan.activity)
-			return
-		end
-		if plan.hideActivity == true and isvalid(s.ActivityRoot) then
-			s.ActivityRoot.Enable = false
-		end
-		if plan.hideMiniGame == true then
-			s.MiniGamePopup.Enable = false
-		end
-		if plan.showMap == true then
-			local mapWindow = s:GetMapWindow()
-			if isvalid(mapWindow) then
-				mapWindow.Enable = true
-			end
-		end
-		if plan.hideEvent == true and isvalid(s.EventRoot) then
-			s.EventRoot.Enable = false
-		end
-		if plan.action == "SETTLEMENT" then
-			s:ClearPollTimer()
-			s.SessionActive = false
-			s.ScreenRoot.Enable = false
-			_UIScreenStateLogic:Navigate("SHOW_MANUAL_SETTLEMENT", plan.payloadJson)
-		end
-	end
-
-	@ExecSpace("ClientOnly")
-	method void SupportOpen(any s, string payloadJson)
 		-- Opens the owning client UI surface.
-		local bridge = s:GetBridge()
+		local bridge = view:GetBridge()
 		if bridge == nil then
 			return
 		end
-		if s.SessionActive and s.ScreenRoot.Enable then
-			log("DE-MANUAL OPEN_DUPLICATE_IGNORED squad=" .. tostring(s.SelectedSquadId))
+		if view.SessionActive and view.ScreenRoot.Enable then
+			log("DE-MANUAL OPEN_DUPLICATE_IGNORED squad=" .. tostring(view.SelectedSquadId))
 			return
 		end
 		if payloadJson ~= nil and payloadJson ~= "" then
 			local selection = _HttpService:JSONDecode(payloadJson)
-			s.SelectedDungeonId = selection.dungeonId or s.SelectedDungeonId
-			s.SelectedDungeonName = selection.dungeonName or s.SelectedDungeonName
-			s.SelectedSquadId = selection.squadId or s.SelectedSquadId
+			view.SelectedDungeonId = selection.dungeonId or view.SelectedDungeonId
+			view.SelectedDungeonName = selection.dungeonName or view.SelectedDungeonName
+			view.SelectedSquadId = selection.squadId or view.SelectedSquadId
 		end
-		s:ApplyDungeonTheme()
-		s.SessionActive = true
-		s.Run = nil
-		s.Manual = nil
-		s.MoveTargets = {}
-		s:EnsurePollTimer()
-		s.PendingCommand = ""
-		s.PendingMoveFrom = ""
-		s.PendingMoveTo = ""
-		s.PendingCommandResult = nil
-		s.StartRequestPending = false
-		s.AwaitingLoadKind = "INITIAL"
-		s.PendingRequestId = ""
-		s.StartAttemptCount = 0
-		s.ConflictReloadPending = false
-		s.ScreenRoot.Enable = true
-		local mapWindow = s:GetMapWindow()
+		view:ApplyDungeonTheme()
+		view.SessionActive = true
+		view.Run = nil
+		view.Manual = nil
+		view.MoveTargets = {}
+		-- Transition order: blank the map pool before the data-less screen becomes visible.
+		_ManualExplorationMapPresenterLogic:ClearMapGraph()
+		view:EnsurePollTimer()
+		view.PendingCommand = ""
+		view.PendingMoveFrom = ""
+		view.PendingMoveTo = ""
+		view.PendingCommandResult = nil
+		view.StartRequestPending = false
+		view.AwaitingLoadKind = "INITIAL"
+		view.PendingRequestId = ""
+		view.StartAttemptCount = 0
+		view.ConflictReloadPending = false
+		view.ScreenRoot.Enable = true
+		local mapWindow = view:GetMapWindow()
 		if isvalid(mapWindow) then
 			mapWindow.Enable = true
 		end
-		s.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.manual.001")
-		s:SetRunInteractionEnabled(false)
-		s.RequestDeadline = _UtilLogic.ElapsedSeconds + s.RequestTimeoutSeconds
+		view.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.manual.001")
+		view:SetRunInteractionEnabled(false)
+		view.RequestDeadline = _UtilLogic.ElapsedSeconds + view.RequestTimeoutSeconds
 		local requestId = "manual-open-" .. _UtilLogic:NewGuid()
-		s.PendingRequestId = requestId
-		bridge:RequestLoadCached(requestId, false)
+		view.PendingRequestId = requestId
+		-- Node/combat entry requires a fresh snapshot; a cache hit can serve an older fog-of-war graph.
+		bridge:RequestLoadCached(requestId, true)
 	end
 
 	@ExecSpace("ClientOnly")
-	method void SupportRender(any s)
+	method void SupportRender(string sessionKey)
+		local view = self:GetRegisteredView(sessionKey)
+		if view == nil then return end
+
 		-- Updates client presentation state for render.
-		s:ApplyDungeonTheme()
-		if s.Manual == nil then
-			s.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.manual.031")
+		view:ApplyDungeonTheme()
+		if view.Manual == nil then
+			-- No server data yet: blank the pool and show loading instead of the previous graph.
+			_ManualExplorationMapPresenterLogic:ClearMapGraph()
+			view.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.manual.031")
+			log("DE-MANUAL RENDER_SKIPPED reason=NO_DATA")
 			return
 		end
-		s:EnsureNodeHandlers()
-		s.Action1Button.Enable = true
-		s.Action2Button.Enable = true
-		s.EscapeButton.Enable = true
-		local header = _ManualExplorationMapViewPolicyLogic:BuildHeader(s.Run, s.Manual, s.SelectedDungeonName)
+		view:EnsureNodeHandlers()
+		view.Action1Button.Enable = true
+		view.Action2Button.Enable = true
+		view.EscapeButton.Enable = true
+		local header = _ManualExplorationMapViewPolicyLogic:BuildHeader(view.Run, view.Manual, view.SelectedDungeonName)
 		if header == nil then
 			return
 		end
 		local party = header.party
-		s.Manual.currentNodeType = header.currentNodeType
-		s.MoveTargets = header.moves
-		_ManualExplorationMapPresenterLogic:ApplyHeader(header, s.TitleText, s.StatusText, s.GaugeText)
-		s:RenderContextActions(header.currentNodeType)
-		if s.MarkerTimerId == 0 and isvalid(s.PartyMarker) then
+		view.Manual.currentNodeType = header.currentNodeType
+		view.MoveTargets = header.moves
+		_ManualExplorationMapPresenterLogic:ApplyHeader(header, view.TitleText, view.StatusText, view.GaugeText)
+		view:RenderContextActions(header.currentNodeType)
+		if view.MarkerTimerId == 0 and isvalid(view.PartyMarker) then
 			local cameraNodeId = party.nodeId
 			if party.pendingEncounter ~= nil and party.pendingEncounter.kind == "SQUAD"
 				and party.pendingEncounter.presentationMode == "PREENTRY_CHOICE"
 				and party.lastNodeId ~= nil and party.lastNodeId ~= "" then
 				cameraNodeId = party.lastNodeId
 			end
-			s:ApplyMapCamera(s:GetNodePosition(cameraNodeId))
+			view:ApplyMapCamera(view:GetNodePosition(cameraNodeId))
 		end
 		local moveSet = {}
-		for _, nodeId in ipairs(s.MoveTargets) do
+		for _, nodeId in ipairs(view.MoveTargets) do
 			moveSet[nodeId] = true
 		end
-		local nodeDTOs = _ManualExplorationMapViewPolicyLogic:BuildNodeDTOs(s.Manual, party, moveSet)
+		local nodeDTOs = _ManualExplorationMapViewPolicyLogic:BuildNodeDTOs(view.Manual, party, moveSet)
 		_ManualExplorationMapPresenterLogic:RenderNodes(nodeDTOs)
-		s:RenderConnectedEdges(party.nodeId, moveSet)
-		s:RenderRivalParties()
-		s:RenderTraceIntel(party)
-		s:RenderSquadEncounter(party)
+		view:RenderConnectedEdges(party.nodeId, moveSet)
+		view:RenderRivalParties()
+		view:RenderTraceIntel(party)
+		view:RenderSquadEncounter(party)
 		log("DE-MANUAL NODE_INPUT_READY current="
 			.. party.nodeId
 			.. " type="
-			.. tostring(s.Manual.currentNodeType)
+			.. tostring(view.Manual.currentNodeType)
 			.. " targets="
-			.. table.concat(s.MoveTargets,
+			.. table.concat(view.MoveTargets,
 			","))
 	end
 
 	@ExecSpace("ClientOnly")
-	method void SupportAnimatePartyMarker(any s, string fromNodeId, string toNodeId)
+	method void SupportAnimatePartyMarker(string sessionKey, string fromNodeId, string toNodeId)
+		local view = self:GetRegisteredView(sessionKey)
+		if view == nil then return end
+
 		-- Updates client presentation state for animate party marker.
-		if s.MarkerTimerId > 0 then
-			_TimerService:ClearTimer(s.MarkerTimerId)
+		if view.MarkerTimerId > 0 then
+			_TimerService:ClearTimer(view.MarkerTimerId)
 		end
-		local fromPosition = s:GetNodePosition(fromNodeId)
-		local toPosition = s:GetNodePosition(toNodeId)
-		s:ApplyMapCamera(fromPosition)
-		s:PlayAvatarAction(s:GetPartyMarkerAvatar(), "walk1", "walk1", SpriteAnimClipPlayType.Loop,
+		local fromPosition = view:GetNodePosition(fromNodeId)
+		local toPosition = view:GetNodePosition(toNodeId)
+		view:ApplyMapCamera(fromPosition)
+		view:PlayAvatarAction(view:GetPartyMarkerAvatar(), "walk1", "walk1", SpriteAnimClipPlayType.Loop,
 			_ManualExplorationPresentationCatalogLogic:GetNumber("PARTY_MARKER_WALK_PLAY_RATE"))
 		local startedAt = _UtilLogic.ElapsedSeconds
 		local moveSeconds = _ManualExplorationPresentationCatalogLogic:GetSharedWalkReturnSeconds()
-		s.MarkerTimerId = _TimerService:SetTimerRepeat(function()
+		view.MarkerTimerId = _TimerService:SetTimerRepeat(function()
 			local progress = math.min(1, (_UtilLogic.ElapsedSeconds - startedAt) / moveSeconds)
 			local eased = progress * progress * (3 - 2 * progress)
 			local focusPosition = Vector2(
 				fromPosition.x + (toPosition.x - fromPosition.x) * eased,
 				fromPosition.y + (toPosition.y - fromPosition.y) * eased)
-			s:ApplyMapCamera(focusPosition)
+			view:ApplyMapCamera(focusPosition)
 			if progress >= 1 then
-				_TimerService:ClearTimer(s.MarkerTimerId)
-				s.MarkerTimerId = 0
-				s:PlayAvatarAction(s:GetPartyMarkerAvatar(), "stand1", "stand1", SpriteAnimClipPlayType.ZigzagLoop,
+				_TimerService:ClearTimer(view.MarkerTimerId)
+				view.MarkerTimerId = 0
+				view:PlayAvatarAction(view:GetPartyMarkerAvatar(), "stand1", "stand1", SpriteAnimClipPlayType.ZigzagLoop,
 					_ManualExplorationPresentationCatalogLogic:GetSharedIdlePlayRate())
-				local result = s.PendingCommandResult
-				s.PendingCommandResult = nil
+				local result = view.PendingCommandResult
+				view.PendingCommandResult = nil
 				if result ~= nil then
-					s:PresentCommandResult(result, _HttpService:JSONEncode(result))
+					view:PresentCommandResult(result, _HttpService:JSONEncode(result))
 				end
 			end
 		end, _ManualExplorationPresentationCatalogLogic:GetSharedMotionTickSeconds(), 0)
@@ -294,19 +168,22 @@ script ManualExplorationMapGraphPresenterLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method void SupportStartGatheringPresentation(any s, table activity)
+	method void SupportStartGatheringPresentation(string sessionKey, table activity)
+		local view = self:GetRegisteredView(sessionKey)
+		if view == nil then return end
+
 		-- Starts gathering presentation and records its owned runtime state.
-		s:ClearPresentationTimers()
-		s.ActiveActivity = activity
-		local gatheringView = { mapWindow = s:GetMapWindow(), activityRoot = s.ActivityRoot,
-			eventRoot = s.EventRoot, miniGamePopup = s.MiniGamePopup, trapNotice = s.TrapNotice,
-			titleText = s.ActivityTitle, logText = s.ActivityLog, ore1 = s.Ore1, ore2 = s.Ore2,
-			ore3 = s.Ore3, sealedChest = s.SealedChest, guardian = s.GatherGuardian,
-			scout = s.GatherScout, mage = s.GatherMage }
+		view:ClearPresentationTimers()
+		view.ActiveActivity = activity
+		local gatheringView = { mapWindow = view:GetMapWindow(), activityRoot = view.ActivityRoot,
+			eventRoot = view.EventRoot, miniGamePopup = view.MiniGamePopup, trapNotice = view.TrapNotice,
+			titleText = view.ActivityTitle, logText = view.ActivityLog, ore1 = view.Ore1, ore2 = view.Ore2,
+			ore3 = view.Ore3, sealedChest = view.SealedChest, guardian = view.GatherGuardian,
+			scout = view.GatherScout, mage = view.GatherMage }
 		_ManualExplorationActivityPresenterLogic:ApplyGatheringSceneStart(activity, gatheringView)
 		local startedAt = _UtilLogic.ElapsedSeconds
 		local trapShown = false
-		s.ActivityTimerId = _TimerService:SetTimerRepeat(function()
+		view.ActivityTimerId = _TimerService:SetTimerRepeat(function()
 			local elapsed = _UtilLogic.ElapsedSeconds - startedAt
 			local frame = _ManualExplorationActivityPresenterLogic:BuildGatheringFrame(activity, elapsed, trapShown)
 			if frame.showTrap then
@@ -314,11 +191,11 @@ script ManualExplorationMapGraphPresenterLogic extends Logic
 			end
 			_ManualExplorationActivityPresenterLogic:ApplyGatheringFrame(activity, frame, gatheringView)
 			if frame.complete then
-				_TimerService:ClearTimer(s.ActivityTimerId)
-				s.ActivityTimerId = 0
-				s.TrapNotice.Enable = false
-				s.ActivityLog.Text = frame.completeText
-				s:OpenMiniGame(activity.miniGameKind)
+				_TimerService:ClearTimer(view.ActivityTimerId)
+				view.ActivityTimerId = 0
+				view.TrapNotice.Enable = false
+				view.ActivityLog.Text = frame.completeText
+				view:OpenMiniGame(activity.miniGameKind)
 			end
 		end, _ManualExplorationPresentationCatalogLogic:GetSharedMotionTickSeconds(), 0)
 		log("DE-GATHER SCENE_START node=" .. tostring(activity.nodeId) .. " minigame=" .. tostring(activity.miniGameKind)
@@ -326,7 +203,10 @@ script ManualExplorationMapGraphPresenterLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method void SupportRenderTraceIntel(any s, table party)
+	method void SupportRenderTraceIntel(string sessionKey, table party)
+		local view = self:GetRegisteredView(sessionKey)
+		if view == nil then return end
+
 		-- Trace intel is presented as text only; it never creates a rival marker.
 		local intel = party ~= nil and party.traceIntel or nil
 		if intel == nil or intel.kind ~= "TRACE" then
@@ -344,18 +224,21 @@ script ManualExplorationMapGraphPresenterLogic extends Logic
 				message = message .. _PresentationCopyCatalogLogic:Text("ui.maintenance.053")
 			end
 		end
-		if isvalid(s.RivalSummaryText) then
-			s.RivalSummaryText.Text = message
+		if isvalid(view.RivalSummaryText) then
+			view.RivalSummaryText.Text = message
 		end
-		if s.LastTraceNoticeKey ~= tostring(intel.noticeKey or "") then
-			s.LastTraceNoticeKey = tostring(intel.noticeKey or "")
+		if view.LastTraceNoticeKey ~= tostring(intel.noticeKey or "") then
+			view.LastTraceNoticeKey = tostring(intel.noticeKey or "")
 			log("DE-MANUAL TRACE_NOTICE tier=" .. tostring(intel.tier)
 				.. " age=" .. tostring(intel.age or -1))
 		end
 	end
 
 	@ExecSpace("ClientOnly")
-	method void SupportEnsureAutoReplayNodeLayout(any s, table graph)
+	method void SupportEnsureAutoReplayNodeLayout(string sessionKey, table graph)
+		local view = self:GetRegisteredView(sessionKey)
+		if view == nil then return end
+
 		-- Older archives omit nodeLayout; without x/y every node stacks at (0,0).
 		-- Catalog node queries are server-only, so this path only accepts layout already on the graph.
 		if graph == nil then
@@ -380,50 +263,57 @@ script ManualExplorationMapGraphPresenterLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method void SupportContinueGatheringAfterTrap(any s, table activity)
+	method void SupportContinueGatheringAfterTrap(string sessionKey, table activity)
+		local view = self:GetRegisteredView(sessionKey)
+		if view == nil then return end
+
 		-- Updates client presentation state for continue gathering after trap.
-		s:ClearPresentationTimers()
-		s.ActiveActivity = activity
-		local mapWindow = s:GetMapWindow()
+		view:ClearPresentationTimers()
+		view.ActiveActivity = activity
+		local mapWindow = view:GetMapWindow()
 		if isvalid(mapWindow) then
 			mapWindow.Enable = false
 		end
-		s.ActivityRoot.Enable = true
-		s.MiniGamePopup.Enable = false
-		s.TrapNotice.Enable = false
-		s:ConfigureGatheringSite(activity)
-		s.ActivityLog.Text = activity.siteKind == "SEALED_CHEST"
+		view.ActivityRoot.Enable = true
+		view.MiniGamePopup.Enable = false
+		view.TrapNotice.Enable = false
+		view:ConfigureGatheringSite(activity)
+		view.ActivityLog.Text = activity.siteKind == "SEALED_CHEST"
 			and _PresentationCopyCatalogLogic:Text("ui.manual.114")
 			or _PresentationCopyCatalogLogic:Text("ui.manual.115")
-		s.ActivityTimerId = _TimerService:SetTimerOnce(function()
-			s.ActivityTimerId = 0
-			s:OpenMiniGame(activity.miniGameKind)
+		view.ActivityTimerId = _TimerService:SetTimerOnce(function()
+			view.ActivityTimerId = 0
+			view:OpenMiniGame(activity.miniGameKind)
 		end, _ManualExplorationPresentationCatalogLogic:GetNumber("GATHER_CONTINUE_DELAY_SECONDS"))
 		log("DE-GATHER TRAP_CONTINUE node=" .. tostring(activity.nodeId)
 			.. " next=" .. tostring(activity.miniGameKind))
 	end
 
 	@ExecSpace("ClientOnly")
-	method void SupportResumeAfterReplay(any s)
+	method void SupportResumeAfterReplay(string sessionKey)
+		local view = self:GetRegisteredView(sessionKey)
+		if view == nil then return end
+
 		-- Updates client presentation state for resume after replay.
-		if not s.SessionActive or s.Run == nil then
+		if not view.SessionActive or view.Run == nil then
 			return
 		end
-		if s.Run.state == "FINISHED_UNCLAIMED"
-			or (s.Manual ~= nil and s.Manual.stopReason == "SETTLEMENT") then
-			s:ClearPollTimer()
-			s.SessionActive = false
-			s.ScreenRoot.Enable = false
+		if view.Run.state == "FINISHED_UNCLAIMED"
+			or (view.Manual ~= nil and view.Manual.stopReason == "SETTLEMENT") then
+			view:ClearPollTimer()
+			view.SessionActive = false
+			view.ScreenRoot.Enable = false
 			_UIScreenStateLogic:Navigate("SHOW_MANUAL_SETTLEMENT",
-				_HttpService:JSONEncode({ runId = s.Run.runId, version = s.Run.version,
-					report = s.Run.resultReport or {} }))
-			log("DE-PH7 MANUAL_REPLAY_SETTLEMENT runId=" .. tostring(s.Run.runId))
+				_HttpService:JSONEncode({ runId = view.Run.runId, version = view.Run.version,
+					report = view.Run.resultReport or {} }))
+			log("DE-PH7 MANUAL_REPLAY_SETTLEMENT runId=" .. tostring(view.Run.runId))
 			return
 		end
-		s.ScreenRoot.Enable = true
-		s:Render()
-		log("DE-PH7 MANUAL_REPLAY_RETURN runId=" .. tostring(s.Run.runId)
-			.. " turn=" .. tostring(s.Manual ~= nil and s.Manual.turn or 0))
+		view.ScreenRoot.Enable = true
+		view:Render()
+		log("DE-PH7 MANUAL_REPLAY_RETURN runId=" .. tostring(view.Run.runId)
+			.. " turn=" .. tostring(view.Manual ~= nil and view.Manual.turn or 0))
 	end
 
 end
+

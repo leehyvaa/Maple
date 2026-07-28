@@ -1,5 +1,6 @@
 @Logic
 script ExpeditionMaintenanceUILogic extends Logic
+	-- Support entry contract: interaction/lifecycle support logics receive this facade as a typed view.
 
 	property Entity ScreenRoot = "773a11ac-5fc6-47dd-bb77-13a3261e5245"
 
@@ -293,14 +294,16 @@ script ExpeditionMaintenanceUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void OnBeginPlay()
+		_ExpeditionMaintenanceLifecycleSupportLogic:RegisterView("default", self)
+		_ExpeditionMaintenanceInteractionSupportLogic:RegisterView("default", self)
 		-- Delegates OnBeginPlay while this class preserves its public compatibility boundary.
-		_ExpeditionMaintenanceLifecycleSupportLogic:SupportOnBeginPlay(self)
+		_ExpeditionMaintenanceLifecycleSupportLogic:SupportOnBeginPlay("default")
 	end
 
 	@ExecSpace("ClientOnly")
 	method void Open()
 		-- Delegates Open while this class preserves its public compatibility boundary.
-		_ExpeditionMaintenanceInteractionSupportLogic:SupportOpen(self)
+		_ExpeditionMaintenanceInteractionSupportLogic:SupportOpen("default")
 	end
 
 	@ExecSpace("ClientOnly")
@@ -316,13 +319,13 @@ script ExpeditionMaintenanceUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void Close()
 		-- Delegates Close while this class preserves its public compatibility boundary.
-		_ExpeditionMaintenanceLifecycleSupportLogic:SupportClose(self)
+		_ExpeditionMaintenanceLifecycleSupportLogic:SupportClose("default")
 	end
 
 	@ExecSpace("ClientOnly")
 	method void SelectTab(string tab)
 		-- Delegates SelectTab while this class preserves its public compatibility boundary.
-		_ExpeditionMaintenanceInteractionSupportLogic:SupportSelectTab(self, tab)
+		_ExpeditionMaintenanceInteractionSupportLogic:SupportSelectTab("default", tab)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -334,7 +337,7 @@ script ExpeditionMaintenanceUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method table GetSpecialFormation(string formationKind)
 		-- Returns special formation for the current caller.
-		return _ExpeditionMaintenanceRosterPolicyLogic:GetSpecialFormation(self.Snapshot, formationKind)
+		return _ExpeditionMaintenanceSpecialFormationViewLogic:GetSpecialFormation(self.Snapshot, formationKind)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -343,19 +346,19 @@ script ExpeditionMaintenanceUILogic extends Logic
 		if self.SpecialSelections ~= nil or self.Snapshot == nil then
 			return
 		end
-		self.SpecialSelections = _ExpeditionMaintenanceRosterPolicyLogic:InitializeSpecialSelections(self.Snapshot)
+		self.SpecialSelections = _ExpeditionMaintenanceSpecialFormationViewLogic:InitializeSpecialSelections(self.Snapshot)
 	end
 
 	@ExecSpace("ClientOnly")
 	method void CycleSpecialSlot(string formationKind, integer slotIndex)
 		-- Delegates CycleSpecialSlot while this class preserves its public compatibility boundary.
-		_ExpeditionMaintenanceLifecycleSupportLogic:SupportCycleSpecialSlot(self, formationKind, slotIndex)
+		_ExpeditionMaintenanceLifecycleSupportLogic:SupportCycleSpecialSlot("default", formationKind, slotIndex)
 	end
 
 	@ExecSpace("ClientOnly")
 	method void SetSpecialSlotLabels(string formationKind, table buttons)
 		-- Updates client presentation state for set special slot labels.
-		local labels = _ExpeditionMaintenanceRosterPolicyLogic:BuildSpecialSlotLabels(
+		local labels = _ExpeditionMaintenanceSpecialFormationViewLogic:BuildSpecialSlotLabels(
 			self.Snapshot, self.SpecialSelections, formationKind)
 		_ExpeditionMaintenancePresenterLogic:ApplySpecialSlotLabels(labels, buttons)
 	end
@@ -363,7 +366,7 @@ script ExpeditionMaintenanceUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void RenderSpecialFormations()
 		-- Delegates RenderSpecialFormations while this class preserves its public compatibility boundary.
-		_ExpeditionMaintenanceInteractionSupportLogic:SupportRenderSpecialFormations(self)
+		_ExpeditionMaintenanceInteractionSupportLogic:SupportRenderSpecialFormations("default")
 	end
 
 	@ExecSpace("ClientOnly")
@@ -377,19 +380,19 @@ script ExpeditionMaintenanceUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void SelectCharacter(string characterId)
 		-- Delegates SelectCharacter while this class preserves its public compatibility boundary.
-		_ExpeditionMaintenanceInteractionSupportLogic:SupportSelectCharacter(self, characterId)
+		_ExpeditionMaintenanceInteractionSupportLogic:SupportSelectCharacter("default", characterId)
 	end
 
 	@ExecSpace("ClientOnly")
 	method void RefreshDynamicSelections()
 		-- Delegates RefreshDynamicSelections while this class preserves its public compatibility boundary.
-		_ExpeditionMaintenanceInteractionSupportLogic:SupportRefreshDynamicSelections(self)
+		_ExpeditionMaintenanceInteractionSupportLogic:SupportRefreshDynamicSelections("default")
 	end
 
 	@ExecSpace("ClientOnly")
 	method void SelectRosterIndex(integer index)
 		-- Delegates SelectRosterIndex while this class preserves its public compatibility boundary.
-		_ExpeditionMaintenanceInteractionSupportLogic:SupportSelectRosterIndex(self, index)
+		_ExpeditionMaintenanceInteractionSupportLogic:SupportSelectRosterIndex("default", index)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -422,7 +425,7 @@ script ExpeditionMaintenanceUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void OpenEquipmentBrowser(string slot)
 		-- Delegates OpenEquipmentBrowser while this class preserves its public compatibility boundary.
-		_ExpeditionMaintenanceInteractionSupportLogic:SupportOpenEquipmentBrowser(self, slot)
+		_ExpeditionMaintenanceInteractionSupportLogic:SupportOpenEquipmentBrowser("default", slot)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -486,7 +489,7 @@ script ExpeditionMaintenanceUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method string StatLabel(string stat)
 		-- Updates client presentation state for stat label.
-		return _ExpeditionMaintenanceRosterPolicyLogic:StatLabel(stat)
+		return _ClientDisplaySettingsLogic:StatLabel(stat)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -554,7 +557,7 @@ script ExpeditionMaintenanceUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method ButtonComponent GetGrowthItemSlotButton(integer index)
 		-- Delegates GetGrowthItemSlotButton while this class preserves its public compatibility boundary.
-		return _ExpeditionMaintenanceInteractionSupportLogic:SupportGetGrowthItemSlotButton(self, index)
+		return _ExpeditionMaintenanceInteractionSupportLogic:SupportGetGrowthItemSlotButton("default", index)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -587,7 +590,7 @@ script ExpeditionMaintenanceUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void RenderGrowthItems()
 		-- Delegates RenderGrowthItems while this class preserves its public compatibility boundary.
-		_ExpeditionMaintenanceLifecycleSupportLogic:SupportRenderGrowthItems(self)
+		_ExpeditionMaintenanceLifecycleSupportLogic:SupportRenderGrowthItems("default")
 	end
 
 	@ExecSpace("ClientOnly")
@@ -650,13 +653,13 @@ script ExpeditionMaintenanceUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void Render()
 		-- Delegates Render while this class preserves its public compatibility boundary.
-		_ExpeditionMaintenanceInteractionSupportLogic:SupportRender(self)
+		_ExpeditionMaintenanceInteractionSupportLogic:SupportRender("default")
 	end
 
 	@ExecSpace("ClientOnly")
 	method void PrepareCharacterAvatar(table appearance)
 		-- Delegates PrepareCharacterAvatar while this class preserves its public compatibility boundary.
-		_ExpeditionMaintenanceLifecycleSupportLogic:SupportPrepareCharacterAvatar(self, appearance)
+		_ExpeditionMaintenanceLifecycleSupportLogic:SupportPrepareCharacterAvatar("default", appearance)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -690,7 +693,8 @@ script ExpeditionMaintenanceUILogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method void SetPolicyButtonText(ButtonComponent button, string label, string key)
+	method void SetPolicyButtonText(ButtonComponent buttonIn, string label, string key)
+		local button = buttonIn
 		-- Updates client presentation state for set policy button text.
 		button.Entity.TextGUIRendererComponent.Text = label .. " · " .. self:GroupLabel(self.CustomGroups[key])
 	end
@@ -698,7 +702,7 @@ script ExpeditionMaintenanceUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void RenderGrowth()
 		-- Delegates RenderGrowth while this class preserves its public compatibility boundary.
-		_ExpeditionMaintenanceLifecycleSupportLogic:SupportRenderGrowth(self)
+		_ExpeditionMaintenanceLifecycleSupportLogic:SupportRenderGrowth("default")
 	end
 
 	@ExecSpace("ClientOnly")
@@ -734,7 +738,7 @@ script ExpeditionMaintenanceUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void OpenCustomPolicyEditor()
 		-- Delegates OpenCustomPolicyEditor while this class preserves its public compatibility boundary.
-		_ExpeditionMaintenanceLifecycleSupportLogic:SupportOpenCustomPolicyEditor(self)
+		_ExpeditionMaintenanceLifecycleSupportLogic:SupportOpenCustomPolicyEditor("default")
 	end
 
 	@ExecSpace("ClientOnly")
@@ -752,7 +756,7 @@ script ExpeditionMaintenanceUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void SelectCustomStat(string key)
 		-- Delegates SelectCustomStat while this class preserves its public compatibility boundary.
-		_ExpeditionMaintenanceLifecycleSupportLogic:SupportSelectCustomStat(self, key)
+		_ExpeditionMaintenanceLifecycleSupportLogic:SupportSelectCustomStat("default", key)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -799,13 +803,13 @@ script ExpeditionMaintenanceUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void ResolvePendingGrowth()
 		-- Delegates ResolvePendingGrowth while this class preserves its public compatibility boundary.
-		_ExpeditionMaintenanceInteractionSupportLogic:SupportResolvePendingGrowth(self)
+		_ExpeditionMaintenanceInteractionSupportLogic:SupportResolvePendingGrowth("default")
 	end
 
 	@ExecSpace("ClientOnly")
 	method void OnEndPlay()
 		-- Delegates OnEndPlay while this class preserves its public compatibility boundary.
-		_ExpeditionMaintenanceInteractionSupportLogic:SupportOnEndPlay(self)
+		_ExpeditionMaintenanceInteractionSupportLogic:SupportOnEndPlay("default")
 	end
 
 	@ExecSpace("ClientOnly")
@@ -873,4 +877,15 @@ script ExpeditionMaintenanceUILogic extends Logic
 		end
 	end
 
+
+	@ExecSpace("ClientOnly")
+	method void ResetSession()
+		-- Clears session-scoped UI state before another screen owns presentation.
+		-- Must not call OnEndPlay: that is end-of-life teardown which disconnects every
+		-- ButtonClickEvent, and this Logic never re-runs OnBeginPlay to re-wire them.
+		_ExpeditionMaintenanceInteractionSupportLogic:SupportResetSession("default")
+	end
+
 end
+
+

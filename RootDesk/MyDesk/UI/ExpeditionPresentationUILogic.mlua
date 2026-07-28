@@ -1,5 +1,6 @@
 @Logic
 script ExpeditionPresentationUILogic extends Logic
+	-- Support entry contract: presentation support logic receives this facade as a typed view.
 
 	property Entity HomeScreen = "a37944b1-cf10-43b5-8efb-70d3ad7b4133"
 
@@ -8,8 +9,6 @@ script ExpeditionPresentationUILogic extends Logic
 	property Entity NodeScreen = "13b03539-b5e8-444b-9518-63a42b1feb12"
 
 	property Entity ResultScreen = "f148776b-4eee-4879-bc46-8cc24b0ab826"
-
-	property Entity RoutePanel = "c1b61385-05c9-4a6f-a82e-0c32bb4855d1"
 
 	property Entity BattlePanel = "98c16c20-413d-4d4c-b8c0-9482409a8094"
 
@@ -24,8 +23,6 @@ script ExpeditionPresentationUILogic extends Logic
 	property Entity BattleGround = "036b5633-9993-417f-81ab-6230a8a12d84"
 
 	property Entity MainWindow = "d9575e31-9609-4667-be4f-129782387b89"
-
-	property Entity NodeHeader = "805132ea-d0cc-4829-bbfd-9aeac53c65a9"
 
 	property Entity AvatarStage = "e72b0d6e-1fda-4098-a43b-b48b8873d3ef"
 
@@ -101,10 +98,6 @@ script ExpeditionPresentationUILogic extends Logic
 
 	property ButtonComponent SquadBackButton = "5c4912c0-9422-450e-98c3-a672c4b3aa5c"
 
-	property ButtonComponent NodeMonsterButton = "505e1bcf-05cd-44a7-9ac2-03cd77cdc6ea"
-
-	property ButtonComponent NodeExitButton = "9ef088a5-1b7a-4d34-bfd7-904e451b8263"
-
 	property ButtonComponent ReplayExitButton = "d7e382bd-49cf-4739-a7dd-f2f6d8675060"
 
 	property ButtonComponent SpeedButton = "c4447a1f-2d2c-43a0-bf3e-b1f9b87f6abe"
@@ -114,8 +107,6 @@ script ExpeditionPresentationUILogic extends Logic
 	property ButtonComponent ErrorDismissButton = "27dde3be-23c9-4d75-96c2-e4424832c847"
 
 	property TextGUIRendererComponent GoldText = "6f237728-c35b-4de3-99ab-65844c865e70"
-
-	property TextGUIRendererComponent NodeStatusText = "317b92c1-e0da-4cfb-9fa9-56db5b9c69ba"
 
 	property TextGUIRendererComponent ResultText = "47e5bc44-a815-4fe3-88aa-4968ad4bfeba"
 
@@ -183,13 +174,13 @@ script ExpeditionPresentationUILogic extends Logic
 
 	property string CurrentRunId = ""
 
-	property string CurrentNodeId = "N01"
+	property string CurrentNodeId = ""
 
 	property integer CurrentRunVersion = 0
 
 	property boolean ReplayComplete = false
 
-	property string ReplayOwner = "LEGACY_ROUTE"
+	property string ReplayOwner = ""
 
 	property boolean SettlementShown = false
 
@@ -221,14 +212,15 @@ script ExpeditionPresentationUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void OnBeginPlay()
+		_ExpeditionPresentationSupportLogic:RegisterView("default", self)
 		-- Delegates OnBeginPlay while this class preserves its public compatibility boundary.
-		_ExpeditionPresentationSupportLogic:SupportOnBeginPlay(self)
+		_ExpeditionPresentationSupportLogic:SupportOnBeginPlay("default")
 	end
 
 	@ExecSpace("ClientOnly")
 	method boolean ApplyAssetCatalog()
 		-- Delegates ApplyAssetCatalog while this class preserves its public compatibility boundary.
-		return _ExpeditionPresentationSupportLogic:SupportApplyAssetCatalog(self)
+		return _ExpeditionPresentationSupportLogic:SupportApplyAssetCatalog("default")
 	end
 
 	@ExecSpace("ClientOnly")
@@ -253,19 +245,19 @@ script ExpeditionPresentationUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void ApplyResourceHud(any gold, any energy, any wallet)
-		_ExpeditionPresentationSupportLogic:SupportApplyResourceHud(self, gold, energy, wallet)
+		_ExpeditionPresentationSupportLogic:SupportApplyResourceHud("default", gold, energy, wallet)
 	end
 
 	@ExecSpace("ClientOnly")
 	method void ApplyExpeditionRequestEnvelope(string operation, table envelope)
 		-- Delegates ApplyExpeditionRequestEnvelope while this class preserves its public compatibility boundary.
-		_ExpeditionPresentationSupportLogic:SupportApplyExpeditionRequestEnvelope(self, operation, envelope)
+		_ExpeditionPresentationSupportLogic:SupportApplyExpeditionRequestEnvelope("default", operation, envelope)
 	end
 
 	@ExecSpace("ClientOnly")
 	method void RestoreSavedRun(table activeRun)
 		-- Delegates RestoreSavedRun while this class preserves its public compatibility boundary.
-		_ExpeditionPresentationSupportLogic:SupportRestoreSavedRun(self, activeRun)
+		_ExpeditionPresentationSupportLogic:SupportRestoreSavedRun("default", activeRun)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -308,29 +300,14 @@ script ExpeditionPresentationUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void OnSquadConfirm()
 		-- Delegates OnSquadConfirm while this class preserves its public compatibility boundary.
-		_ExpeditionPresentationSupportLogic:SupportOnSquadConfirm(self)
-	end
-
-	@ExecSpace("ClientOnly")
-	method void OnNodeMonster()
-		-- Handles the node monster lifecycle or interaction event.
-		self:PlayClick()
-		if self.CurrentNodeId ~= "N01" then
-			return
-		end
-		_GameRequestBridgeExplorationLogic:RequestChooseNode(self:GetBridge(),
-			self.CurrentRunId,
-			"N02",
-			self.CurrentRunVersion,
-			"ui-node2-" .. _UtilLogic:NewGuid())
-		self:SetUiState("SUBMITTING", "")
+		_ExpeditionPresentationSupportLogic:SupportOnSquadConfirm("default")
 	end
 
 	@ExecSpace("ClientOnly")
 	method void OnNodeExit()
 		-- Delegates OnNodeExit while this class preserves its public compatibility boundary.
 		self:ClearPostCombatTransitionTimer()
-		_ExpeditionPresentationSupportLogic:SupportOnNodeExit(self)
+		_ExpeditionPresentationSupportLogic:SupportOnNodeExit("default")
 	end
 
 	@ExecSpace("ClientOnly")
@@ -374,7 +351,7 @@ script ExpeditionPresentationUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void SetScreen(string screen)
 		-- Delegates SetScreen while this class preserves its public compatibility boundary.
-		_ExpeditionPresentationSupportLogic:SupportSetScreen(self, screen)
+		_ExpeditionPresentationSupportLogic:SupportSetScreen("default", screen)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -387,23 +364,11 @@ script ExpeditionPresentationUILogic extends Logic
 		self.BattleSky.Enable = false
 		self.BattleGround.Enable = false
 		self.MainWindow.Enable = active
-		self.NodeHeader.Enable = not active
 		self.SkillEffectEntity.Enable = false
 		if not active then
 			_MonsterNodeCombatFSMLogic:Stop()
 			self:StopMotionInterpolation()
 		end
-	end
-
-	@ExecSpace("ClientOnly")
-	method void ShowRoute()
-		-- Shows route in the owning client UI surface.
-		self:SetCombatPresentation(false)
-		self.RoutePanel.Enable = true
-		self.BattlePanel.Enable = false
-		self.AvatarStage.Enable = false
-		self.ReplayComplete = false
-		self:InvalidateReplayContext()
 	end
 
 	@ExecSpace("ClientOnly")
@@ -413,7 +378,8 @@ script ExpeditionPresentationUILogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method void RefreshReplayContextScalars(table context)
+	method void RefreshReplayContextScalars(table contextIn)
+		local context = contextIn
 		-- Refreshes mutable replay state without rebuilding static entity bindings.
 		context.unitPositions = self.UnitPositions or {}
 		context.deadUnits = self.DeadUnits or {}
@@ -434,6 +400,11 @@ script ExpeditionPresentationUILogic extends Logic
 		context.presentationKind = self.CombatPresentationKind
 		context.replayOwner = self.ReplayOwner
 		context.replaySpeed = self.ReplaySpeed
+		context.replayCursorTick = _CombatReplayDirectorLogic.CursorTick
+		context.replayPaused = _CombatReplayDirectorLogic.IsPaused
+		context.replayStepSeconds = _CombatReplayDirectorLogic.ReplayStepSeconds > 0
+			and _CombatReplayDirectorLogic.ReplayStepSeconds
+			or _ExpeditionPresentationRuleCatalogLogic:GetNumber("REPLAY_TICK_SECONDS")
 		context.snapshotJson = self.SnapshotJson
 	end
 
@@ -441,7 +412,7 @@ script ExpeditionPresentationUILogic extends Logic
 	method table BuildReplayContext()
 		-- Delegates BuildReplayContext while this class preserves its public compatibility boundary.
 		if self.ReplayContextDirty or self.CachedReplayContext == nil then
-			self.CachedReplayContext = _ExpeditionPresentationSupportLogic:SupportBuildReplayContext(self)
+			self.CachedReplayContext = _ExpeditionPresentationSupportLogic:SupportBuildReplayContext("default")
 			self.ReplayContextDirty = false
 		else
 			self:RefreshReplayContextScalars(self.CachedReplayContext)
@@ -542,7 +513,7 @@ script ExpeditionPresentationUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void QueueUnitMove(string unitId, integer positionMilli)
 		-- Delegates interpolated movement setup to the motion presenter.
-		_ExpeditionReplayMotionPresenterLogic:QueueUnitMove(self:BuildReplayContext(), unitId, positionMilli)
+		_ExpeditionReplayMotionPresenterLogic:QueueUnitMove(self:BuildReplayContext(), unitId, positionMilli, 0)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -759,7 +730,7 @@ script ExpeditionPresentationUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void SetUiState(string state, string code)
 		-- Delegates SetUiState while this class preserves its public compatibility boundary.
-		_ExpeditionPresentationSupportLogic:SupportSetUiState(self, state, code)
+		_ExpeditionPresentationSupportLogic:SupportSetUiState("default", state, code)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -802,4 +773,29 @@ script ExpeditionPresentationUILogic extends Logic
 		_ExpeditionCombatSessionOrchestratorLogic:HandleReplayPresentationEvent(self, event)
 	end
 
+
+	@ExecSpace("ClientOnly")
+	method void ResetSession()
+		-- Clears session-scoped UI state before another screen owns presentation.
+		-- Must not call OnEndPlay: that is end-of-life teardown which disconnects every
+		-- ButtonClickEvent, and this Logic never re-runs OnBeginPlay to re-wire them.
+		-- Only replay timers and the combat FSM are released here; the button wiring stays alive.
+		self:ClearPostCombatTransitionTimer()
+		_MonsterNodeCombatFSMLogic:Stop()
+		self:StopMotionInterpolation()
+		self:ClearAllUnitMotionTimers()
+		self:ClearAllProjectileTimers()
+		self:ClearAllDeathHideTimers()
+		if self.TransientTimerId > 0 then
+			_TimerService:ClearTimer(self.TransientTimerId)
+			self.TransientTimerId = 0
+		end
+		if self.CombatIntroTimerId > 0 then
+			_TimerService:ClearTimer(self.CombatIntroTimerId)
+			self.CombatIntroTimerId = 0
+		end
+	end
+
 end
+
+

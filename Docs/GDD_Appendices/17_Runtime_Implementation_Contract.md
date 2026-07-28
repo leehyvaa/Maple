@@ -186,18 +186,63 @@ maker_stop
 
 - `HeadlessCombatLogic`과 leaf들이 배치부터 승패까지 유일한 결과 권위다.
 - 클라이언트 입력·로컬 좌표·로컬 감지는 타겟, 피해, 상태, 사망에 영향을 주지 않는다.
-- 리플레이 스키마는 2, `SIM_RULE_VERSION=headless-maple-flat-xbox-v5`다.
+- 리플레이 스키마는 2, `SIM_RULE_VERSION=headless-maple-flat-nopatrol-v9`다.
 - 스키마 2 미만 구버전 리플레이는 결과 요약만 표시하며 신규 규칙으로 재시뮬레이션하지 않는다.
 - 수동 진행 런은 replay cue 스트림을 저장하지 않는다. 다만 자동 탐험 보관소에 남을 수 있는
   스키마 2/v4 `PATROL_STEP`은 `LEGACY_CODEC_SUNSET` 목표 창(2026-Q4)까지 클라이언트가
-  호환 처리한다. v5 서버는 이 cue를 발행하지 않는다.
-- cue: `PATROL_BEGIN`, 집계 `MOVE_SAMPLE`, `DETECT`, `CHASE_TARGET`, `ATTACK_BOX`, `TAUNT`,
-  `TELEPORT`, `KNOCKBACK`, `Y_OFFSET`, `PROJECTILE`, `PROJECTILE_IMPACT`와
-  기존 피해/상태/사망/`END`.
-- 이동은 집계 cue와 클라이언트 보간으로 표현하고 상태 전이만 개별 cue로 기록한다.
-  순찰 중 per-tick cue를 발행하지 않는다.
-- cue 누락, `droppedCues>0`, `budgetOk=false`, 상한 도달은 릴리스 실패다. 클라이언트는
-  해당 리플레이를 거부하고 결과를 추론하거나 부분 cue로 HP를 복원하지 않는다.
+  호환 처리한다. v9 이후 서버는 `PATROL_BEGIN`/`PATROL_STEP`을 발행하지 않는다.
+- cue: `SPAWN`(+`speedMilliPerTick`), `MOVE_TO`(+`arriveTick`), `DETECT`, `CHASE_TARGET`, `TAUNT`,
+  `TELEPORT`, `KNOCKBACK`, `FORCED_MOVE`, `Y_OFFSET`, `PROJECTILE`, `PROJECTILE_IMPACT`,
+  `WINDUP`(+`windupTicks`/`recoveryTicks`/`stepMs`), `DAMAGE`, `STATUS_TICK`, `DEATH`, `END`.
+- 이동은 **목표 좌표 cue(`MOVE_TO`)와 클라이언트 보간**으로 표현한다. per-tick cue도, 주기적
+  전 유닛 좌표 스냅샷도 발행하지 않는다. 집계 `MOVE_SAMPLE`은 v4~v7 보관 리플레이 호환용으로만
+  클라이언트에 남아 있다.
+- 결정론 진단 시나리오에서 `droppedCues>0` 또는 `budgetOk=false`는 릴리스 실패다.
+- 실전 런타임에서 예산이 포화되면 cue를 통째로 버리지 않고 **연출 전용 cue만 강등**한다
+  (아래 "cue 예산 우선순위 계약" 참조). 클라이언트는 강등·드롭 리플레이를 거부하지 않고
+  경고 로그와 함께 열화 재생한다. 거부는 화면에 아무 것도 남기지 않아 더 나쁜 실패였다.
 
 `PROJECTILE`은 발사·비행 연출을 시작하고 `PROJECTILE_IMPACT`는 서버 착탄 박스와 실제
 피격 대상 집합을 확정한다. 프레젠터는 착탄 cue를 받으면 로컬 보간 타이머를 즉시 종료한다.
+
+### cue 예산 우선순위 계약 (9차)
+
+`MAX_CUES=1024`, `CUE_CRITICAL_RESERVE=256`. `#cues >= MAX_CUES - CUE_CRITICAL_RESERVE`부터
+`HeadlessCombatResultLogic.PushCue`는 연출 전용 cue를 받지 않고 `degradedCues`만 올린다.
+
+| 등급 | cue | 처리 |
+|---|---|---|
+| 미소비 evidence | `STATE`, `ATTACK_BOX`, `STATUS_ADD`, `STATUS_EXPIRE`, `IFRAME_BLOCK`, `MISS` | `EMIT_EVIDENCE_CUES=0`이면 **애초에 발행하지 않는다**. 드롭도 강등도 아니다 |
+| 연출 전용 | `MOVE_TO`, `CHASE_TARGET`, `DETECT`, (레거시 `MOVE_SAMPLE`/`PATROL_BEGIN`) | 포화 시 강등(`degradedCues++`), `budgetOk` 불변 |
+| 권위 증거 | `DAMAGE`, `DEATH`, `END`, `SPAWN`, `WINDUP`, `PROJECTILE*`, `TAUNT`, `TELEPORT`, `KNOCKBACK`, `FORCED_MOVE`, `Y_OFFSET`, `STATUS_TICK` | 예약 구간을 사용해 항상 수용 |
+
+미소비 evidence cue를 게이트하는 근거는 계측이다. v7까지 리플레이 페이로드의 43~51%가
+`RouteReplayCue`에 분기가 없는 cue였다. 재현이 필요할 때만 플래그를 1로 올린다.
+
+따라서 긴 전투는 **모션 매끄러움만** 잃고 승패·HP·사망 시점은 보존된다. 권위 증거까지
+넘치면 그때는 기존대로 `droppedCues`와 `CUE_BUDGET_EXHAUSTED` 오류로 남는다.
+결정론 진단의 `cueReserve` 계약이 이 우선순위를 게이트한다.
+
+### cue 보간 계약 (10차, MOVE_TO)
+
+| cue | 클라이언트 처리 | 서버 보장 |
+|---|---|---|
+| `MOVE_TO` | `positionMilli`를 **목표로 삼아** `arriveTick`과 재생 커서 tick 차이로 **등속** 접근한다. `SPAWN.speedMilliPerTick`은 `arriveTick` 부재 시에만 폴백한다 | 목표는 아레나 안이며, `arriveTick > tick`이어야 한다. `moveGoalTimed`·`slowMoveGoalTimed` 계약이 도착 tick을 검증한다 |
+| `TELEPORT` · `KNOCKBACK` · `FORCED_MOVE` | **보간 없이 즉시** 좌표를 적용한다 | 의도된 위치 점프만 이 cue를 동반한다 |
+
+`MOVE_TO`는 변위가 아니라 **도착지**다. 접근은 `대상 좌표 - 방향 × reach`, 후퇴는 허용량 끝이 도착지다. 도착지를 실어 보내므로 클라이언트가 외삽해도 서버 좌표를 지나치지
+않는다. 유닛이 멈출 때(공격 진입·기절) 현재 좌표를 도착지로 하는 종료 cue를 한 번 더 보낸다.
+
+결정론 진단의 `moveGoalSane` 계약이 아레나 범위와 유닛당 발행 간격을 게이트하고,
+`noKiteOscillation`이 목표 방향 반전 횟수를 결정 횟수 이내로 묶는다.
+
+### 전투 진입 HP 보정 계약 (8차, D1)
+
+- 전투 진입 시 파티·라이벌 조립 경계에서 `hp = max(COMBAT_ENTRY_MIN_HP, min(maxHp, startingHp))`,
+  `alive = true`를 적용한다. 현재 HP 0인 캐릭터도 타겟·행동 대상에 포함된다.
+- 이 보정은 **시뮬레이터 경계 전용**이다. 영속 HP(`memberHpBp`, `hpPercent`)를 되돌리지
+  않으며, 전투 결과는 `ApplyBattleResultToParty`가 그대로 기록한다.
+- 보정 HP로 싸우다 다시 0이 되면 `DEATH` cue를 발행하고 부활하지 않는다. 파티 평균 HP가
+  0이 되어 `FORCED_RETIRED`가 되는 기존 정책도 그대로 유지한다.
+- 전투 이전 편성·파견 경로에는 현재 HP를 근거로 캐릭터를 제외하는 게이트가 없다(검증 결과
+  `SQUAD_INVALID`은 인원 수만 검사). 부상·치료·파견 쿨타임 정책은 변경하지 않았다.

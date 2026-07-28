@@ -2,86 +2,9 @@
 script ReplayMovementMetricsLogic extends Logic
 
 	@ExecSpace("ClientOnly")
-	method number GetUpdateIntervalSeconds()
-		-- Monster-node FSM timer interval. Must stay <= GetMovementDeltaCap(); otherwise
-		-- MoveUnit clamps elapsed time every tick and walk/chase appear much slower.
-		return _ExpeditionPresentationRuleCatalogLogic:GetNumber("MONSTER_FSM_UPDATE_SECONDS")
-	end
-
-	@ExecSpace("ClientOnly")
 	method number GetMovementDeltaCap()
-		-- Maximum per-frame travel delta for FSM units and monster-node motion interpolation.
-		return _ExpeditionPresentationRuleCatalogLogic:GetNumber("MONSTER_FSM_MOVEMENT_DELTA_CAP")
-	end
-
-	@ExecSpace("ClientOnly")
-	method number GetDetectionRangeX()
-		-- Horizontal distance at which patrol units begin chase toward an enemy.
-		return _ExpeditionPresentationRuleCatalogLogic:GetNumber("MONSTER_FSM_DETECTION_RANGE_X")
-	end
-
-	@ExecSpace("ClientOnly")
-	method number GetAttackRangeX()
-		-- Horizontal distance at which patrol units engage and release combat cues.
-		return _ExpeditionPresentationRuleCatalogLogic:GetNumber("MONSTER_FSM_ATTACK_RANGE_X")
-	end
-
-	@ExecSpace("ClientOnly")
-	method number GetPartyPatrolSpeedX()
-		-- Party patrol and chase speed on the monster-node presentation lane.
-		return _ExpeditionPresentationRuleCatalogLogic:GetNumber("MONSTER_FSM_PARTY_PATROL_SPEED_X")
-	end
-
-	@ExecSpace("ClientOnly")
-	method number GetMonsterBaseMoveSpeedX()
-		-- Monster patrol baseline before per-unit speed multipliers are applied.
-		return _ExpeditionPresentationRuleCatalogLogic:GetNumber("MONSTER_FSM_MONSTER_BASE_SPEED_X")
-	end
-
-	@ExecSpace("ClientOnly")
-	method number GetBaseMoveSpeed(string unitId, number monsterMultiplier)
-		-- Returns per-unit movement speed shared by FSM patrol and replay motion lock.
-		if string.sub(unitId or "", 1, 1) == "M" then
-			local multiplier = monsterMultiplier or 1
-			if multiplier <= 0 then
-				multiplier = 1
-			end
-			return self:GetMonsterBaseMoveSpeedX() * multiplier
-		end
-		return self:GetPartyPatrolSpeedX()
-	end
-
-	@ExecSpace("ClientOnly")
-	method number GetPartyStartX(integer slotIndex)
-		-- Returns authored party spawn X for monster-node presentation slots 1..3.
-		local keys = {
-			"MONSTER_FSM_PARTY_START_X_1",
-			"MONSTER_FSM_PARTY_START_X_2",
-			"MONSTER_FSM_PARTY_START_X_3"
-		}
-		return _ExpeditionPresentationRuleCatalogLogic:GetNumber(keys[slotIndex or 0] or keys[1])
-	end
-
-	@ExecSpace("ClientOnly")
-	method number GetPartyPatrolMaxX()
-		-- Returns the right patrol bound for party units on the monster-node lane.
-		return _ExpeditionPresentationRuleCatalogLogic:GetNumber("MONSTER_FSM_PARTY_PATROL_MAX_X")
-	end
-
-	@ExecSpace("ClientOnly")
-	method number GetMonsterPatrolMinX(integer slotIndex)
-		-- Returns the left patrol bound for one monster slot including lane offset.
-		local offset = (slotIndex or 1) - 1
-		return _ExpeditionPresentationRuleCatalogLogic:GetNumber("MONSTER_FSM_MONSTER_PATROL_MIN_X")
-			+ offset * _ExpeditionPresentationRuleCatalogLogic:GetInteger("MONSTER_FSM_MONSTER_PATROL_OFFSET_X")
-	end
-
-	@ExecSpace("ClientOnly")
-	method number GetMonsterPatrolMaxX(integer slotIndex)
-		-- Returns the right patrol bound for one monster slot including lane offset.
-		local offset = (slotIndex or 1) - 1
-		return _ExpeditionPresentationRuleCatalogLogic:GetNumber("MONSTER_FSM_MONSTER_PATROL_MAX_X")
-			+ offset * _ExpeditionPresentationRuleCatalogLogic:GetInteger("MONSTER_FSM_MONSTER_PATROL_OFFSET_X")
+		-- Maximum per-frame travel delta retained for legacy archive compatibility checks.
+		return _ExpeditionPresentationRuleCatalogLogic:GetNumber("MOTION_DELTA_MAX")
 	end
 
 end

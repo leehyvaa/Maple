@@ -20,7 +20,8 @@ script PresentationEffectPlayerLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method boolean RestartStaticEffect(Entity effectEntity, string effectKey)
+	method boolean RestartStaticEffect(Entity effectEntityIn, string effectKey)
+		local effectEntity = effectEntityIn
 		-- Re-enables a persistent UI slot so an animation clip restarts when its screen opens.
 		if not isvalid(effectEntity) then
 			log_error("DE-EFFECT STATIC_PLAY_FAILED key=" .. tostring(effectKey) .. " reason=BINDING_MISSING")
@@ -36,7 +37,8 @@ script PresentationEffectPlayerLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method boolean PlaySkillEffect(table context, string targetId, table definition, string label, number duration)
+	method boolean PlaySkillEffect(table contextIn, string targetId, table definition, string label, number duration)
+		local context = contextIn
 		-- Restarts one catalog-backed animation at its actual replay target and owns its hide timer.
 		self:ClearSkillEffect(context)
 		if definition == nil or not isvalid(context.skillEffectEntity) then
@@ -88,7 +90,8 @@ script PresentationEffectPlayerLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method void ClearSkillEffect(table context)
+	method void ClearSkillEffect(table contextIn)
+		local context = contextIn
 		-- Cancels the owned timer before hiding the shared replay effect slot.
 		if context == nil then
 			return
@@ -169,3 +172,4 @@ script PresentationEffectPlayerLogic extends Logic
 	end
 
 end
+

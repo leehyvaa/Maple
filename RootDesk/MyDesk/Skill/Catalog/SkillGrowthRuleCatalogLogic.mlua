@@ -1,0 +1,542 @@
+@Logic
+script SkillGrowthRuleCatalogLogic extends Logic
+
+	property table Defaults = nil
+
+	property table GrowthStatTagMap = nil
+
+	property table GrowthStatOrder = nil
+
+	property table SystemRules = nil
+
+	property table SystemBooleans = nil
+
+	property table SlotUnlocks = nil
+
+	property table PowerScores = nil
+
+	property table GradeRollsByPromotion = nil
+
+	property boolean IsReady = false
+	@ExecSpace("ServerOnly")
+	method table ValidationFail(string code, string dataSet, integer row, string column)
+		return _ValidationResultLogic:Fail(code, dataSet, row, column)
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean FailCatalog(string code, string dataSet, integer row, string column)
+		self:ValidationFail(code, dataSet, row, column)
+		return false
+	end
+
+	@ExecSpace("ServerOnly")
+	method any ParseSkillSystemRuleData_ParseRows(any systemData)
+		local systemRules = {}
+		local systemBooleans = {}
+		for row = 1, systemData:GetRowCount() do
+			local enabled = systemData:GetCell(row, "enabled")
+			local ruleId = systemData:GetCell(row, "ruleId")
+			if enabled ~= "true" and enabled ~= "false" then
+				return self:FailCatalog("DE-DATA SKILL_GROWTH_RULE_INVALID", "SkillSystemRuleData", 0, "")
+			end
+			if enabled == "true" then
+				if ruleId == nil or ruleId == "" or systemRules[ruleId] ~= nil
+					or systemBooleans[ruleId] ~= nil then
+					return self:FailCatalog("DE-DATA SKILL_GROWTH_RULE_INVALID", "SkillSystemRuleData", 0, "")
+				end
+				local numberRaw = systemData:GetCell(row, "numberValue")
+				local booleanRaw = systemData:GetCell(row, "booleanValue")
+				if numberRaw ~= nil and numberRaw ~= "" then
+					local value = tonumber(numberRaw)
+					if value == nil or booleanRaw ~= nil and booleanRaw ~= "" then
+						return self:FailCatalog("DE-DATA SKILL_GROWTH_RULE_INVALID", "SkillSystemRuleData", 0, "")
+					end
+					systemRules[ruleId] = value
+				elseif booleanRaw == "true" or booleanRaw == "false" then
+					systemBooleans[ruleId] = booleanRaw == "true"
+				else
+					return self:FailCatalog("DE-DATA SKILL_GROWTH_RULE_INVALID", "SkillSystemRuleData", 0, "")
+				end
+			end
+		end
+		return { systemRules = systemRules, systemBooleans = systemBooleans }
+	end
+
+	@ExecSpace("ServerOnly")
+	method any ValidateSkillSystemRuleRanges(table systemRules, table systemBooleans)
+		if systemRules.ACTIVE_CAST_SEC < 0 or systemRules.ACTIVE_RECOVERY_SEC < 0
+			or systemRules.CANDIDATE_BASE_WEIGHT_BP < 1 or systemRules.WEAPON_TAG_MATCH_BP < 1
+			or systemRules.PRIMARY_TAG_MATCH_BP < 1 or systemRules.MAX_EQUIPPED_ACTIVE < 0
+			or systemRules.MAX_EQUIPPED_TOP < 0 or systemRules.MAX_SKILL_SLOTS < 1
+			or systemRules.MAX_EQUIPPED_ACTIVE ~= math.floor(systemRules.MAX_EQUIPPED_ACTIVE)
+			or systemRules.MAX_EQUIPPED_TOP ~= math.floor(systemRules.MAX_EQUIPPED_TOP)
+			or systemRules.MAX_SKILL_SLOTS ~= math.floor(systemRules.MAX_SKILL_SLOTS)
+			or systemRules.DEFAULT_REPLACEMENT_SLOT_INDEX < 1
+			or systemRules.DEFAULT_REPLACEMENT_SLOT_INDEX > systemRules.MAX_SKILL_SLOTS
+			or systemRules.DEFAULT_REPLACEMENT_SLOT_INDEX ~= math.floor(systemRules.DEFAULT_REPLACEMENT_SLOT_INDEX)
+			or systemRules.FAIL_STREAK_TIER1 < 0
+			or systemRules.FAIL_STREAK_TIER2 <= systemRules.FAIL_STREAK_TIER1
+			or systemRules.FAIL_STREAK_TIER1_BONUS_PERCENT < 0
+			or systemRules.FAIL_STREAK_TIER2_BONUS_PERCENT < systemRules.FAIL_STREAK_TIER1_BONUS_PERCENT
+			or systemRules.FIRST_SKILL_GUARANTEE_LEVEL < 1
+			or systemRules.FIRST_SKILL_GUARANTEE_PROMOTION < 0
+			or systemRules.OFFER_CANDIDATE_COUNT < 1
+			or systemRules.OFFER_CANDIDATE_COUNT ~= math.floor(systemRules.OFFER_CANDIDATE_COUNT)
+			or systemRules.ROLL_MULTIPLIER < 1 or systemRules.ROLL_MULTIPLIER ~= math.floor(systemRules.ROLL_MULTIPLIER)
+			or systemRules.ROLL_OFFSET < 0 or systemRules.ROLL_OFFSET ~= math.floor(systemRules.ROLL_OFFSET)
+			or systemRules.PROBABILITY_BP_SCALE ~= 10000 or systemRules.PROBABILITY_PERCENT_SCALE ~= 100
+			or systemRules.GENERAL_SKILL_GRADE_SEED_SALT < 0
+			or systemRules.GENERAL_SKILL_CANDIDATE_SEED_SALT < 0
+			or systemRules.GENERAL_SKILL_CANDIDATE_DRAW_STRIDE < 1
+			or systemRules.INSTRUCTOR_BONUS_SEED_SALT < 0
+			or systemRules.GENERAL_SKILL_OFFER_SEED_SALT < 0
+			or systemRules.INHERITED_SKILL_SEED_SALT < 0
+			or systemRules.INHERITED_LEVEL2_THRESHOLD < 1
+			or systemRules.INHERITED_LEVEL3_PLUS_THRESHOLD <= systemRules.INHERITED_LEVEL2_THRESHOLD
+			or systemRules.RETIREMENT_MIN_SKILL_LEVEL < 2
+			or systemRules.INHERITED_LEVEL2_FACTOR_BP < 0
+			or systemRules.INHERITED_LEVEL2_FACTOR_BP > systemRules.PROBABILITY_BP_SCALE
+			or systemRules.INHERITED_LEVEL3_PLUS_FACTOR_BP < 0
+			or systemRules.INHERITED_LEVEL3_PLUS_FACTOR_BP > systemRules.INHERITED_LEVEL2_FACTOR_BP
+			or systemRules.GROWTH_STAT_CAP < 1
+			or systemRules.GROWTH_PRIMARY_WEIGHT < systemRules.GROWTH_SECONDARY_WEIGHT
+			or systemRules.GROWTH_SECONDARY_WEIGHT < systemRules.GROWTH_BASE_WEIGHT
+			or systemRules.GROWTH_BASE_WEIGHT < 1
+			or systemRules.GROWTH_MAX_PROBABILITY_BP < 1
+			or systemRules.GROWTH_MAX_PROBABILITY_BP > systemRules.PROBABILITY_BP_SCALE then
+			return self:FailCatalog("DE-DATA SKILL_GROWTH_RULE_INVALID", "SkillSystemRuleData", 0, "")
+		end
+		return { systemRules = systemRules, systemBooleans = systemBooleans,
+			defaults = { active_cast_sec = systemRules.ACTIVE_CAST_SEC,
+				active_recovery_sec = systemRules.ACTIVE_RECOVERY_SEC,
+				retarget_on_resolve = systemBooleans.RETARGET_ON_RESOLVE } }
+	end
+
+	@ExecSpace("ServerOnly")
+	method any ParseSkillSystemRuleData_ValidateRules(table systemRules, table systemBooleans)
+		local requiredNumbers = { "ACTIVE_CAST_SEC", "ACTIVE_RECOVERY_SEC", "CANDIDATE_BASE_WEIGHT_BP",
+			"WEAPON_TAG_MATCH_BP", "PRIMARY_TAG_MATCH_BP", "MAX_EQUIPPED_ACTIVE", "MAX_EQUIPPED_TOP", "MAX_SKILL_SLOTS",
+			"DEFAULT_REPLACEMENT_SLOT_INDEX", "FAIL_STREAK_TIER1", "FAIL_STREAK_TIER1_BONUS_PERCENT",
+			"FAIL_STREAK_TIER2", "FAIL_STREAK_TIER2_BONUS_PERCENT", "FIRST_SKILL_GUARANTEE_LEVEL",
+			"FIRST_SKILL_GUARANTEE_PROMOTION", "OFFER_CANDIDATE_COUNT", "INHERITED_LEVEL2_FACTOR_BP",
+			"INHERITED_LEVEL3_PLUS_FACTOR_BP", "ROLL_MULTIPLIER", "ROLL_OFFSET",
+			"PROBABILITY_BP_SCALE", "PROBABILITY_PERCENT_SCALE", "GENERAL_SKILL_GRADE_SEED_SALT",
+			"GENERAL_SKILL_CANDIDATE_SEED_SALT", "GENERAL_SKILL_CANDIDATE_DRAW_STRIDE",
+			"INSTRUCTOR_BONUS_SEED_SALT",
+			"GENERAL_SKILL_OFFER_SEED_SALT", "INHERITED_SKILL_SEED_SALT",
+			"INHERITED_LEVEL2_THRESHOLD", "INHERITED_LEVEL3_PLUS_THRESHOLD", "RETIREMENT_MIN_SKILL_LEVEL",
+			"GROWTH_STAT_CAP", "GROWTH_PRIMARY_WEIGHT", "GROWTH_SECONDARY_WEIGHT",
+			"GROWTH_BASE_WEIGHT", "GROWTH_MAX_PROBABILITY_BP" }
+		for _, ruleId in ipairs(requiredNumbers) do
+			if systemRules[ruleId] == nil then
+				return self:FailCatalog("DE-DATA SKILL_GROWTH_RULE_INVALID", "SkillSystemRuleData", 0, "")
+			end
+		end
+		for _, ruleId in ipairs({ "ROLL_MULTIPLIER", "ROLL_OFFSET", "PROBABILITY_BP_SCALE",
+			"PROBABILITY_PERCENT_SCALE", "GENERAL_SKILL_GRADE_SEED_SALT",
+			"GENERAL_SKILL_CANDIDATE_SEED_SALT", "GENERAL_SKILL_CANDIDATE_DRAW_STRIDE",
+			"INSTRUCTOR_BONUS_SEED_SALT",
+			"GENERAL_SKILL_OFFER_SEED_SALT", "INHERITED_SKILL_SEED_SALT",
+			"INHERITED_LEVEL2_THRESHOLD", "INHERITED_LEVEL3_PLUS_THRESHOLD", "RETIREMENT_MIN_SKILL_LEVEL",
+			"GROWTH_STAT_CAP", "GROWTH_PRIMARY_WEIGHT", "GROWTH_SECONDARY_WEIGHT",
+			"GROWTH_BASE_WEIGHT", "GROWTH_MAX_PROBABILITY_BP" }) do
+			if systemRules[ruleId] ~= math.floor(systemRules[ruleId]) then
+				return self:FailCatalog("DE-DATA SKILL_GROWTH_RULE_INVALID", "SkillSystemRuleData", 0, "")
+			end
+		end
+		if systemBooleans.RETARGET_ON_RESOLVE == nil then
+			return self:FailCatalog("DE-DATA SKILL_GROWTH_RULE_INVALID", "SkillSystemRuleData", 0, "")
+		end
+		return self:ValidateSkillSystemRuleRanges(systemRules, systemBooleans)
+	end
+
+	@ExecSpace("ServerOnly")
+	method any ParseSkillSystemRuleData(any systemData)
+		local parsed = self:ParseSkillSystemRuleData_ParseRows(systemData)
+		if parsed == nil or type(parsed) ~= "table" then
+			return parsed
+		end
+		return self:ParseSkillSystemRuleData_ValidateRules(parsed.systemRules, parsed.systemBooleans)
+	end
+
+	@ExecSpace("ServerOnly")
+	method any ParseSkillSlotUnlockData(any unlockData, table systemRules)
+		local slotUnlocks = {}
+		local seenLevels = {}
+		local seenCounts = {}
+		for row = 1, unlockData:GetRowCount() do
+			local enabled = unlockData:GetCell(row, "enabled")
+			local minLevel = tonumber(unlockData:GetCell(row, "minLevel"))
+			local slotCount = tonumber(unlockData:GetCell(row, "slotCount"))
+			if enabled ~= "true" and enabled ~= "false" then
+				return self:FailCatalog("DE-DATA SKILL_GROWTH_RULE_INVALID", "SkillSystemRuleData", 0, "")
+			end
+			if enabled == "true" then
+				if minLevel == nil or minLevel < 1 or minLevel ~= math.floor(minLevel)
+					or slotCount == nil or slotCount < 1 or slotCount ~= math.floor(slotCount)
+					or seenLevels[minLevel] or seenCounts[slotCount] then
+					return self:FailCatalog("DE-DATA SKILL_GROWTH_RULE_INVALID", "SkillSystemRuleData", 0, "")
+				end
+				seenLevels[minLevel] = true
+				seenCounts[slotCount] = true
+				table.insert(slotUnlocks, { minLevel = minLevel, slotCount = slotCount })
+			end
+		end
+		table.sort(slotUnlocks, function(a, b) return a.minLevel < b.minLevel end)
+		if #slotUnlocks < 1 or slotUnlocks[1].minLevel ~= 1
+			or slotUnlocks[#slotUnlocks].slotCount ~= systemRules.MAX_SKILL_SLOTS then
+			return self:FailCatalog("DE-DATA SKILL_GROWTH_RULE_INVALID", "SkillSystemRuleData", 0, "")
+		end
+		local previousSlots = 0
+		for _, rule in ipairs(slotUnlocks) do
+			if rule.slotCount <= previousSlots or rule.slotCount > systemRules.MAX_SKILL_SLOTS then
+				return self:FailCatalog("DE-DATA SKILL_GROWTH_RULE_INVALID", "SkillSystemRuleData", 0, "")
+			end
+			previousSlots = rule.slotCount
+		end
+		return { slotUnlocks = slotUnlocks }
+	end
+
+	@ExecSpace("ServerOnly")
+	method any ParseGrowthStatTagData(any tagData)
+		local growthStatTagMap = {}
+		local growthStatOrder = {}
+		local tagRows = {}
+		local seenTags = {}
+		local seenStats = {}
+		for row = 1, tagData:GetRowCount() do
+			local enabled = tagData:GetCell(row, "enabled")
+			local statId = string.lower(tagData:GetCell(row, "statId") or "")
+			local sortOrder = tonumber(tagData:GetCell(row, "sortOrder"))
+			local tag = string.lower(tagData:GetCell(row, "tag") or "")
+			local key = statId .. ":" .. tag
+			if enabled ~= "true" and enabled ~= "false" then
+				return self:FailCatalog("DE-DATA SKILL_GROWTH_RULE_INVALID", "SkillSystemRuleData", 0, "")
+			end
+			if enabled == "true" then
+				if statId == "" or tag == "" or sortOrder == nil or sortOrder ~= math.floor(sortOrder)
+					or seenTags[key] then
+					return self:FailCatalog("DE-DATA SKILL_GROWTH_RULE_INVALID", "SkillSystemRuleData", 0, "")
+				end
+				seenTags[key] = true
+				if not seenStats[statId] then
+					seenStats[statId] = true
+					table.insert(growthStatOrder, statId)
+				end
+				table.insert(tagRows, { statId = statId, sortOrder = sortOrder, tag = tag })
+			end
+		end
+		table.sort(tagRows, function(a, b)
+			if a.statId ~= b.statId then
+				return a.statId < b.statId
+			end
+			return a.sortOrder < b.sortOrder
+		end)
+		for _, entry in ipairs(tagRows) do
+			growthStatTagMap[entry.statId] = growthStatTagMap[entry.statId] or {}
+			table.insert(growthStatTagMap[entry.statId], entry.tag)
+		end
+		for _, statId in ipairs({ "str", "agi", "int", "vit", "sense", "luck" }) do
+			if growthStatTagMap[statId] == nil or #growthStatTagMap[statId] < 1 then
+				return self:FailCatalog("DE-DATA SKILL_GROWTH_RULE_INVALID", "SkillSystemRuleData", 0, "")
+			end
+		end
+		return { growthStatTagMap = growthStatTagMap, growthStatOrder = growthStatOrder }
+	end
+
+	@ExecSpace("ServerOnly")
+	method any ParseSkillPowerScoreData(any powerData, table systemRules)
+		local powerScores = {}
+		local levelCoverage = { INHERITED_LEVEL = {}, UNIQUE_LEVEL = {} }
+		for row = 1, powerData:GetRowCount() do
+			local enabled = powerData:GetCell(row, "enabled")
+			local sourceKind = string.upper(powerData:GetCell(row, "sourceKind") or "")
+			local sourceKey = string.upper(powerData:GetCell(row, "sourceKey") or "")
+			local powerScore = tonumber(powerData:GetCell(row, "powerScore"))
+			if enabled ~= "true" and enabled ~= "false" then
+				return self:FailCatalog("DE-DATA SKILL_GROWTH_RULE_INVALID", "SkillSystemRuleData", 0, "")
+			end
+			if enabled == "true" then
+				local key = sourceKind .. ":" .. sourceKey
+				if sourceKind == "" or sourceKey == "" or powerScore == nil or powerScore < 0
+					or powerScore ~= math.floor(powerScore) or powerScores[key] ~= nil then
+					return self:FailCatalog("DE-DATA SKILL_GROWTH_RULE_INVALID", "SkillSystemRuleData", 0, "")
+				end
+				powerScores[key] = powerScore
+				if levelCoverage[sourceKind] ~= nil then
+					local level = tonumber(sourceKey)
+					if level == nil or level < 1 or level ~= math.floor(level) then
+						return self:FailCatalog("DE-DATA SKILL_GROWTH_RULE_INVALID", "SkillSystemRuleData", 0, "")
+					end
+					levelCoverage[sourceKind][level] = true
+				end
+			end
+		end
+		for _, key in ipairs({ "STAT_POINT:ANY", "SLOT_GRADE:LOW", "SLOT_GRADE:MID", "SLOT_GRADE:HIGH", "SLOT_GRADE:TOP" }) do
+			if powerScores[key] == nil then
+				return self:FailCatalog("DE-DATA SKILL_GROWTH_RULE_INVALID", "SkillSystemRuleData", 0, "")
+			end
+		end
+		for _, coverage in pairs(levelCoverage) do
+			local count = 0
+			for level, _ in pairs(coverage) do
+				count = math.max(count, level)
+			end
+			if count < 1 then
+				return self:FailCatalog("DE-DATA SKILL_GROWTH_RULE_INVALID", "SkillSystemRuleData", 0, "")
+			end
+			for level = 1, count do
+				if coverage[level] ~= true then
+					return self:FailCatalog("DE-DATA SKILL_GROWTH_RULE_INVALID", "SkillSystemRuleData", 0, "")
+				end
+			end
+		end
+		local retirementMinimum = systemRules.RETIREMENT_MIN_SKILL_LEVEL
+		if levelCoverage.UNIQUE_LEVEL[retirementMinimum] ~= true
+			or levelCoverage.INHERITED_LEVEL[retirementMinimum] ~= true then
+			return self:FailCatalog("DE-DATA SKILL_GROWTH_RULE_INVALID", "SkillSystemRuleData", 0, "")
+		end
+		return { powerScores = powerScores }
+	end
+
+	@ExecSpace("ServerOnly")
+	method any ParseSkillGradeRollData(any gradeRollData, table systemRules)
+		local gradeRollsByPromotion = {}
+		local gradeRollSortSeen = {}
+		local validGrades = { LOW = true, MID = true, HIGH = true, TOP = true }
+		for row = 1, gradeRollData:GetRowCount() do
+			local enabled = gradeRollData:GetCell(row, "enabled")
+			local promotion = tonumber(gradeRollData:GetCell(row, "promotion"))
+			local sortOrder = tonumber(gradeRollData:GetCell(row, "sortOrder"))
+			local grade = string.upper(gradeRollData:GetCell(row, "grade") or "")
+			local weight = tonumber(gradeRollData:GetCell(row, "weight"))
+			if enabled ~= "true" and enabled ~= "false" then
+				return self:FailCatalog("DE-DATA SKILL_GROWTH_RULE_INVALID", "SkillSystemRuleData", 0, "")
+			end
+			if enabled == "true" then
+				local key = tostring(promotion) .. ":" .. tostring(sortOrder)
+				if promotion == nil or promotion < 0 or promotion ~= math.floor(promotion)
+					or sortOrder == nil or sortOrder < 1 or sortOrder ~= math.floor(sortOrder)
+					or not validGrades[grade] or weight == nil or weight < 1
+					or weight ~= math.floor(weight) or gradeRollSortSeen[key] then
+					return self:FailCatalog("DE-DATA SKILL_GROWTH_RULE_INVALID", "SkillSystemRuleData", 0, "")
+				end
+				gradeRollSortSeen[key] = true
+				gradeRollsByPromotion[promotion] = gradeRollsByPromotion[promotion] or {}
+				table.insert(gradeRollsByPromotion[promotion], { sortOrder = sortOrder, grade = grade, weight = weight })
+			end
+		end
+		local expectedPromotion = 0
+		while gradeRollsByPromotion[expectedPromotion] ~= nil do
+			local entries = gradeRollsByPromotion[expectedPromotion]
+			table.sort(entries, function(a, b) return a.sortOrder < b.sortOrder end)
+			local totalWeight = 0
+			for index, entry in ipairs(entries) do
+				if entry.sortOrder ~= index then
+					return self:FailCatalog("DE-DATA SKILL_GROWTH_RULE_INVALID", "SkillSystemRuleData", 0, "")
+				end
+				totalWeight += entry.weight
+			end
+			if totalWeight ~= systemRules.PROBABILITY_PERCENT_SCALE then
+				return self:FailCatalog("DE-DATA SKILL_GROWTH_RULE_INVALID", "SkillSystemRuleData", 0, "")
+			end
+			expectedPromotion += 1
+		end
+		if expectedPromotion < 1 then
+			return self:FailCatalog("DE-DATA SKILL_GROWTH_RULE_INVALID", "SkillSystemRuleData", 0, "")
+		end
+		for promotion, _ in pairs(gradeRollsByPromotion) do
+			if promotion >= expectedPromotion then
+				return self:FailCatalog("DE-DATA SKILL_GROWTH_RULE_INVALID", "SkillSystemRuleData", 0, "")
+			end
+		end
+		return { gradeRollsByPromotion = gradeRollsByPromotion }
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean EnsureLoaded()
+		-- Atomically loads selection, slot, affinity, power-score, and grade-roll rules.
+		if self.IsReady then
+			return true
+		end
+		local systemData = _DataService:GetTable("SkillSystemRuleData")
+		local unlockData = _DataService:GetTable("SkillSlotUnlockData")
+		local tagData = _DataService:GetTable("GrowthStatTagData")
+		local powerData = _DataService:GetTable("SkillPowerScoreData")
+		local gradeRollData = _DataService:GetTable("SkillGradeRollData")
+		if systemData == nil or unlockData == nil or tagData == nil
+			or powerData == nil or gradeRollData == nil then
+			return self:FailCatalog("DE-DATA SKILL_GROWTH_RULE_INVALID", "SkillSystemRuleData", 0, "")
+		end
+
+		local systemResult = self:ParseSkillSystemRuleData(systemData)
+		if not systemResult then
+			return false
+		end
+		local slotResult = self:ParseSkillSlotUnlockData(unlockData, systemResult.systemRules)
+		if not slotResult then
+			return false
+		end
+		local tagResult = self:ParseGrowthStatTagData(tagData)
+		if not tagResult then
+			return false
+		end
+		local powerResult = self:ParseSkillPowerScoreData(powerData, systemResult.systemRules)
+		if not powerResult then
+			return false
+		end
+		local gradeRollResult = self:ParseSkillGradeRollData(gradeRollData, systemResult.systemRules)
+		if not gradeRollResult then
+			return false
+		end
+
+		self.SystemRules = systemResult.systemRules
+		self.SystemBooleans = systemResult.systemBooleans
+		self.Defaults = systemResult.defaults
+		self.SlotUnlocks = slotResult.slotUnlocks
+		self.GrowthStatTagMap = tagResult.growthStatTagMap
+		self.GrowthStatOrder = tagResult.growthStatOrder
+		self.PowerScores = powerResult.powerScores
+		self.GradeRollsByPromotion = gradeRollResult.gradeRollsByPromotion
+		self.IsReady = true
+		return true
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GetValidationSnapshot()
+		-- Returns detached growth-rule state for cross-catalog integrity validation.
+		if not self:EnsureLoaded() then
+			return nil
+		end
+		return _SkillCatalogCodecLogic:CopyValue({ Defaults = self.Defaults,
+			GrowthStatTagMap = self.GrowthStatTagMap, GrowthStatOrder = self.GrowthStatOrder,
+			SystemRules = self.SystemRules, SystemBooleans = self.SystemBooleans,
+			SlotUnlocks = self.SlotUnlocks, PowerScores = self.PowerScores,
+			GradeRollsByPromotion = self.GradeRollsByPromotion })
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GetGrowthStatIds()
+		-- Preserves the data-authored growth-stat order without exposing its cache.
+		if not self:EnsureLoaded() then
+			return {}
+		end
+		return _SkillCatalogCodecLogic:CopyValue(self.GrowthStatOrder)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GetDefaults()
+		-- Exposes timing defaults as an immutable-by-copy DTO.
+		if not self:EnsureLoaded() then
+			return nil
+		end
+		return _SkillCatalogCodecLogic:CopyValue(self.Defaults)
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer GetUnlockedSlotCount(integer level)
+		-- Resolves the highest authored slot threshold reached by a level.
+		if not self:EnsureLoaded() then
+			return 0
+		end
+		local unlocked = 0
+		for _, rule in ipairs(self.SlotUnlocks) do
+			if level >= rule.minLevel then
+				unlocked = rule.slotCount
+			else
+				break
+			end
+		end
+		return unlocked
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer GetMaximumSlotCount()
+		-- Returns the authored maximum equipped skill slot count.
+		if not self:EnsureLoaded() then
+			return 0
+		end
+		return math.floor(self.SystemRules.MAX_SKILL_SLOTS)
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer GetPowerScore(string sourceKind, string sourceKey)
+		-- Looks up one normalized power-score key from the authored table.
+		if not self:EnsureLoaded() then
+			return 0
+		end
+		return self.PowerScores[string.upper(sourceKind or "") .. ":" .. string.upper(sourceKey or "")] or 0
+	end
+
+	@ExecSpace("ServerOnly")
+	method number GetSystemNumber(string ruleId)
+		-- Returns one numeric system rule without exposing the mutable rule table.
+		if not self:EnsureLoaded() then
+			return 0
+		end
+		return self.SystemRules[ruleId or ""] or 0
+	end
+
+	@ExecSpace("ServerOnly")
+	method string ResolveGeneralSkillGrade(integer promotion, integer roll)
+		-- Resolves a deterministic percentile roll against the nearest authored promotion band.
+		if not self:EnsureLoaded() then
+			return ""
+		end
+		local maximumPromotion = 0
+		for candidate, _ in pairs(self.GradeRollsByPromotion) do
+			maximumPromotion = math.max(maximumPromotion, candidate)
+		end
+		local entries = self.GradeRollsByPromotion[math.max(0, math.min(maximumPromotion, promotion or 0))] or {}
+		local remaining = math.max(0,
+			math.min(self.SystemRules.PROBABILITY_PERCENT_SCALE - 1, roll or 0))
+		for _, entry in ipairs(entries) do
+			if remaining < entry.weight then
+				return entry.grade
+			end
+			remaining -= entry.weight
+		end
+		return #entries > 0 and entries[#entries].grade or ""
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer GetMaximumPowerScoreLevel(string sourceKind)
+		-- Returns the highest contiguous numeric key for a power-score source kind.
+		if not self:EnsureLoaded() then
+			return 0
+		end
+		local prefix = string.upper(sourceKind or "") .. ":"
+		local maximum = 0
+		for key, _ in pairs(self.PowerScores) do
+			if string.sub(key, 1, #prefix) == prefix then
+				maximum = math.max(maximum, tonumber(string.sub(key, #prefix + 1)) or 0)
+			end
+		end
+		return maximum
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean IsGrowthStat(string stat)
+		-- Accepts only stats that have an authored growth-tag affinity.
+		return self:EnsureLoaded() and self.GrowthStatTagMap[string.lower(stat or "")] ~= nil
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GetTagsForStat(string stat)
+		-- Returns detached affinity tags for one normalized growth stat.
+		if not self:EnsureLoaded() then
+			return {}
+		end
+		return _SkillCatalogCodecLogic:CopyValue(self.GrowthStatTagMap[string.lower(stat or "")] or {})
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GetSlotUnlocks()
+		-- Returns detached slot thresholds for client-safe projection.
+		if not self:EnsureLoaded() then
+			return {}
+		end
+		return _SkillCatalogCodecLogic:CopyValue(self.SlotUnlocks)
+	end
+
+end

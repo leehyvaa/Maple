@@ -7,7 +7,9 @@ const path = require("node:path");
 const root = path.resolve(__dirname, "../..");
 const policyCsv = path.join(root, "RootDesk/MyDesk/Data/Catalogs/PersistenceRuntimePolicyData.csv");
 const aliasCsv = path.join(root, "RootDesk/MyDesk/Data/Catalogs/PersistenceCodecAliasData.csv");
-const legacyCodec = path.join(root, "RootDesk/MyDesk/Persistence/LegacyPersistencePackedCodecLogic.mlua");
+const legacyCodec = path.join(root, "RootDesk/MyDesk/Shared/Persistence/LegacyPersistencePackedCodecLogic.mlua");
+const completionTool = path.join(root, "tools/msw/codec_rewrite_completion.cjs");
+const censusEmitter = path.join(root, "RootDesk/MyDesk/Shared/Persistence/PlayerDBManagerComponent.mlua");
 
 function parseCsv(text) {
   const rows = [];
@@ -71,11 +73,31 @@ const result = {
   failures: [],
 };
 
+// W13: the threshold above is meaningless without a way to measure the ratio it gates on. Report
+// whether the measurement path exists at all, so "99% threshold" can never be mistaken for
+// "99% measured". measurementAvailable=false is the state the plan (§15-2) said to fix before
+// touching the flag.
+result.rewriteMeasurementTool = fs.existsSync(completionTool)
+  ? "tools/msw/codec_rewrite_completion.cjs"
+  : null;
+result.rewriteCensusMarkerWired = fs.existsSync(censusEmitter)
+  && fs.readFileSync(censusEmitter, "utf8").includes("CODEC_PROFILE_CENSUS");
+result.measurementAvailable = result.rewriteMeasurementTool !== null && result.rewriteCensusMarkerWired;
+if (!result.measurementAvailable) {
+  result.measurementNote =
+    "No rewrite-completion measurement path. Do not enable LEGACY_CODEC_SUNSET_ENABLED.";
+}
+
 if (sunsetEnabled && legacyDecoderPresent) {
   result.failures.push("SUNSET_ENABLED_BUT_LEGACY_DECODER_REMAINS");
 }
 if (sunsetEnabled && aliasRows > 0) {
   result.failures.push("SUNSET_ENABLED_BUT_CODEC_ALIASES_REMAIN");
+}
+// Enabling sunset without any way to measure the rewrite ratio is the irreversible mistake this
+// item exists to prevent, so it fails the gate rather than warning.
+if (sunsetEnabled && !result.measurementAvailable) {
+  result.failures.push("SUNSET_ENABLED_WITHOUT_REWRITE_MEASUREMENT");
 }
 if (!sunsetEnabled && new Date() >= new Date("2027-01-01T00:00:00Z")) {
   result.warning = "SUNSET_TARGET_WINDOW_ELAPSED";

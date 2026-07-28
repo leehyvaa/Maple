@@ -1,0 +1,348 @@
+@Logic
+script ResourceEconomyCatalogSupportLogic extends Logic
+
+	@ExecSpace("ServerOnly")
+	method void OnBeginPlay()
+		-- Confirms resource-economy catalog support is registered before settlement loads.
+		log("DE-ARCH RESOURCE_ECONOMY_CATALOG_SUPPORT_READY")
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean IsNonNegativeInteger(any value)
+		-- Returns whether the value is a non-negative whole number.
+		-- Owned here (not by the catalog) so this support layer never calls upward: W7 cycle break.
+		return type(value) == "number" and value >= 0 and value == math.floor(value)
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer CountTable(table values)
+		-- Counts populated entries of a possibly sparse table.
+		local count = 0
+		for _, _ in pairs(values or {}) do
+			count += 1
+		end
+		return count
+	end
+
+	@ExecSpace("ServerOnly")
+	method table SplitSettlementAliases(string value)
+		-- Normalizes comma-separated settlement grade aliases for deterministic lookup.
+		local result = {}
+		for token in string.gmatch(value or "", "[^,]+") do
+			local trimmed, replacementCount = string.gsub(token, "^%s*(.-)%s*$", "%1")
+			local normalized = string.upper(trimmed)
+			if normalized ~= "" then
+				table.insert(result, normalized)
+			end
+		end
+		return result
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean ValidateSettlementWeightedRows(table rows, string idField)
+		-- Validates unique weighted settlement entries and requires a positive total weight.
+		if type(rows) ~= "table" or #rows < 1 then
+			return nil
+		end
+		local total = 0
+		local seen = {}
+		for _, row in ipairs(rows) do
+			local id = row[idField]
+			local weight = row.weight
+			if id == nil or id == "" or seen[tostring(id)] or type(weight) ~= "number"
+				or weight < 0 or weight ~= math.floor(weight) then
+				return nil
+			end
+			seen[tostring(id)] = true
+			total += weight
+		end
+		return total > 0
+	end
+
+	@ExecSpace("ServerOnly")
+	method table SupportParseSettlementGradeRow(any gradeData, integer row, table grades, table aliases,
+		table seenSortOrders)
+		local enabled = gradeData:GetCell(row, "enabled")
+		if enabled ~= "true" and enabled ~= "false" then
+			return { ok = false, code = "DE-DATA RESOURCE_ECONOMY_ROW_INVALID",
+				dataSet = "SettlementProgressionGradeData", row = row, column = "enabled" }
+		end
+		if enabled ~= "true" then
+			return { ok = true, skip = true }
+		end
+		local grade = string.upper(gradeData:GetCell(row, "grade") or "")
+		local sortOrder = tonumber(gradeData:GetCell(row, "sortOrder"))
+		local entry = {
+			grade = grade, sortOrder = sortOrder,
+			skillStoneWeights = _HttpService:JSONDecode(gradeData:GetCell(row, "skillStoneWeightsJson") or "{}"),
+			equipmentLevelWeights = _HttpService:JSONDecode(gradeData:GetCell(row, "equipmentLevelWeightsJson") or "[]"),
+			equipmentSlotWeights = _HttpService:JSONDecode(gradeData:GetCell(row, "equipmentSlotWeightsJson") or "[]")
+		}
+		for _, field in ipairs({ "normalSkillStoneChanceBp", "normalEquipmentChanceBp", "bossSkillStoneChanceBp",
+			"bossEquipmentChanceBp", "bossEquipmentFloorBp", "lowOreNumerator", "lowOreDenominator", "highOreNumerator",
+			"highOreDenominator", "promotionSealChanceBp", "ascensionCoreChanceBp",
+			"extraPromotionSealChanceBp", "skillStoneExperience", "bossExpStandard",
+			"bossExpEmpowered", "bossExpHidden" }) do
+			entry[field] = tonumber(gradeData:GetCell(row, field))
+		end
+		if grade == "" or sortOrder == nil or sortOrder ~= math.floor(sortOrder)
+			or grades[grade] ~= nil or seenSortOrders[sortOrder] then
+			return { ok = false, code = "DE-DATA RESOURCE_ECONOMY_ROW_INVALID",
+				dataSet = "SettlementProgressionGradeData", row = row, column = "grade" }
+		end
+		seenSortOrders[sortOrder] = true
+		local weightTotal = 0
+		for targetGrade, weight in pairs(entry.skillStoneWeights) do
+			if type(targetGrade) ~= "string" or type(weight) ~= "number" or weight < 0
+				or weight ~= math.floor(weight) then
+				return { ok = false, code = "DE-DATA RESOURCE_ECONOMY_ROW_INVALID",
+					dataSet = "SettlementProgressionGradeData", row = row, column = "skillStoneWeightsJson" }
+			end
+			weightTotal += weight
+		end
+		if weightTotal < 1 or not self:ValidateSettlementWeightedRows(entry.equipmentLevelWeights, "level")
+			or not self:ValidateSettlementWeightedRows(entry.equipmentSlotWeights, "slot") then
+			return { ok = false, code = "DE-DATA RESOURCE_ECONOMY_ROW_INVALID",
+				dataSet = "SettlementProgressionGradeData", row = row, column = "equipmentLevelWeightsJson" }
+		end
+		for _, field in ipairs({ "normalSkillStoneChanceBp", "normalEquipmentChanceBp", "bossSkillStoneChanceBp",
+			"bossEquipmentChanceBp", "bossEquipmentFloorBp", "lowOreNumerator", "lowOreDenominator", "highOreNumerator",
+			"highOreDenominator", "promotionSealChanceBp", "ascensionCoreChanceBp",
+			"extraPromotionSealChanceBp", "skillStoneExperience", "bossExpStandard",
+			"bossExpEmpowered", "bossExpHidden" }) do
+			if entry[field] == nil or entry[field] < 0 or entry[field] ~= math.floor(entry[field]) then
+				return { ok = false, code = "DE-DATA RESOURCE_ECONOMY_ROW_INVALID",
+					dataSet = "SettlementProgressionGradeData", row = row, column = field }
+			end
+		end
+		if entry.lowOreDenominator < 1 or entry.highOreDenominator < 1 then
+			return { ok = false, code = "DE-DATA RESOURCE_ECONOMY_ROW_INVALID",
+				dataSet = "SettlementProgressionGradeData", row = row, column = "lowOreDenominator" }
+		end
+		grades[grade] = entry
+		aliases[grade] = grade
+		for _, alias in ipairs(self:SplitSettlementAliases(gradeData:GetCell(row, "aliasesCsv"))) do
+			if aliases[alias] ~= nil then
+				return { ok = false, code = "DE-DATA RESOURCE_ECONOMY_ROW_INVALID",
+					dataSet = "SettlementProgressionGradeData", row = row, column = "aliasesCsv" }
+			end
+			aliases[alias] = grade
+		end
+		return { ok = true, grade = grade }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table SupportLoadSettlementGrades(any gradeData)
+		-- Parses enabled settlement progression grades and alias map.
+		local grades = {}
+		local gradeOrder = {}
+		local aliases = {}
+		local seenSortOrders = {}
+		for row = 1, gradeData:GetRowCount() do
+			local parsed = self:SupportParseSettlementGradeRow(gradeData, row, grades, aliases, seenSortOrders)
+			if not parsed.ok then
+				return parsed
+			end
+			if parsed.skip ~= true and parsed.grade ~= nil then
+				table.insert(gradeOrder, parsed.grade)
+			end
+		end
+		table.sort(gradeOrder, function(a, b) return grades[a].sortOrder < grades[b].sortOrder end)
+		if #gradeOrder < 1 then
+			return { ok = false, code = "DE-DATA RESOURCE_ECONOMY_DATASET_EMPTY",
+				dataSet = "SettlementProgressionGradeData", row = 0, column = "" }
+		end
+		for _, entry in pairs(grades) do
+			for targetGrade, _ in pairs(entry.skillStoneWeights) do
+				if grades[targetGrade] == nil then
+					return { ok = false, code = "DE-DATA RESOURCE_ECONOMY_ROW_INVALID",
+						dataSet = "SettlementProgressionGradeData", row = 0, column = "skillStoneWeightsJson" }
+				end
+			end
+		end
+		return { ok = true, grades = grades, gradeOrder = gradeOrder, aliases = aliases }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table SupportLoadSettlementRules(any ruleData)
+		-- Parses numeric and JSON settlement rules from SettlementRuleData.
+		local numberRules = {}
+		local jsonRules = {}
+		for row = 1, ruleData:GetRowCount() do
+			local enabled = ruleData:GetCell(row, "enabled")
+			if enabled ~= "true" and enabled ~= "false" then
+				return { ok = false, code = "DE-DATA RESOURCE_ECONOMY_ROW_INVALID",
+					dataSet = "SettlementRuleData", row = row, column = "enabled" }
+			end
+			if enabled == "true" then
+				local ruleId = ruleData:GetCell(row, "ruleId") or ""
+				local numberRaw = ruleData:GetCell(row, "numberValue")
+				local jsonRaw = ruleData:GetCell(row, "jsonValue")
+				if ruleId == "" or numberRules[ruleId] ~= nil or jsonRules[ruleId] ~= nil then
+					return { ok = false, code = "DE-DATA RESOURCE_ECONOMY_ROW_INVALID",
+						dataSet = "SettlementRuleData", row = row, column = "ruleId" }
+				end
+				if numberRaw ~= nil and numberRaw ~= "" and (jsonRaw == nil or jsonRaw == "") then
+					local numberValue = tonumber(numberRaw)
+					if numberValue == nil then
+						return { ok = false, code = "DE-DATA RESOURCE_ECONOMY_ROW_INVALID",
+							dataSet = "SettlementRuleData", row = row, column = "numberValue" }
+					end
+					numberRules[ruleId] = numberValue
+				elseif jsonRaw ~= nil and jsonRaw ~= "" and (numberRaw == nil or numberRaw == "") then
+					jsonRules[ruleId] = _HttpService:JSONDecode(jsonRaw)
+					if type(jsonRules[ruleId]) ~= "table" then
+						return { ok = false, code = "DE-DATA RESOURCE_ECONOMY_ROW_INVALID",
+							dataSet = "SettlementRuleData", row = row, column = "jsonValue" }
+					end
+				else
+					return { ok = false, code = "DE-DATA RESOURCE_ECONOMY_ROW_INVALID",
+						dataSet = "SettlementRuleData", row = row, column = "numberValue" }
+				end
+			end
+		end
+		for _, ruleId in ipairs({ "BASIS_POINTS", "BOSS_MIN_CONTRIBUTION_BP", "NORMAL_DROP_KILL_CAP",
+			"BOSS_SKILL_GRADE_BOOST_DIVISOR", "SETTLEMENT_GUARD_LIMIT" }) do
+			if numberRules[ruleId] == nil then
+				return { ok = false, code = "DE-DATA RESOURCE_ECONOMY_RULE_MISSING",
+					dataSet = "SettlementRuleData", row = 0, column = ruleId }
+			end
+		end
+		for _, ruleId in ipairs({ "BOSS_DROP_RATE_BANDS", "BOSS_EXP_RATE_BANDS", "EQUIPMENT_EXP_BY_LEVEL",
+			"RESOURCE_EXP_WEIGHTS" }) do
+			if jsonRules[ruleId] == nil then
+				return { ok = false, code = "DE-DATA RESOURCE_ECONOMY_RULE_MISSING",
+					dataSet = "SettlementRuleData", row = 0, column = ruleId }
+			end
+		end
+		return { ok = true, numberRules = numberRules, jsonRules = jsonRules }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table SupportLoadWalletCatalog(any walletData)
+		local walletEntries = {}
+		local walletOrder = {}
+		local seenSortOrders = {}
+		for row = 1, walletData:GetRowCount() do
+			local enabled = walletData:GetCell(row, "enabled")
+			if enabled ~= "true" and enabled ~= "false" then
+				return { ok = false, code = "DE-DATA RESOURCE_ECONOMY_ROW_INVALID",
+					dataSet = "WalletCurrencyData", row = row, column = "enabled" }
+			end
+			if enabled == "true" then
+				local walletKey = walletData:GetCell(row, "walletKey") or ""
+				local category = string.upper(walletData:GetCell(row, "category") or "")
+				local initialAmount = tonumber(walletData:GetCell(row, "initialAmount"))
+				local makerTestMinimum = tonumber(walletData:GetCell(row, "makerTestMinimum"))
+				local sortOrder = tonumber(walletData:GetCell(row, "sortOrder"))
+				local effectKind = string.upper(walletData:GetCell(row, "effectKind") or "")
+				local effectValue = string.upper(walletData:GetCell(row, "effectValue") or "")
+				if walletKey == "" or string.match(walletKey, "^[a-z][a-z0-9_]*$") == nil
+					or category == "" or not self:IsNonNegativeInteger(initialAmount)
+					or not self:IsNonNegativeInteger(makerTestMinimum)
+					or makerTestMinimum < initialAmount or not self:IsNonNegativeInteger(sortOrder)
+					or sortOrder < 1 or walletEntries[walletKey] ~= nil
+					or seenSortOrders[sortOrder]
+					or (effectKind == "" and effectValue ~= "")
+					or (effectKind == "HEAL_INJURY" and effectValue ~= "LIGHT" and effectValue ~= "HEAVY")
+					or (effectKind ~= "" and effectKind ~= "HEAL_INJURY") then
+					return { ok = false, code = "DE-DATA RESOURCE_ECONOMY_ROW_INVALID",
+						dataSet = "WalletCurrencyData", row = row, column = "walletKey" }
+				end
+				seenSortOrders[sortOrder] = true
+				walletEntries[walletKey] = { walletKey = walletKey, category = category,
+					initialAmount = initialAmount, makerTestMinimum = makerTestMinimum,
+					effectKind = effectKind, effectValue = effectValue, sortOrder = sortOrder }
+				table.insert(walletOrder, walletKey)
+			end
+		end
+		table.sort(walletOrder, function(a, b) return walletEntries[a].sortOrder < walletEntries[b].sortOrder end)
+		if #walletOrder < 1 then
+			return { ok = false, code = "DE-DATA RESOURCE_ECONOMY_DATASET_EMPTY",
+				dataSet = "WalletCurrencyData", row = 0, column = "" }
+		end
+		return { ok = true, walletEntries = walletEntries, walletOrder = walletOrder }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table SupportLoadPlayerResourceRules(any ruleData)
+		local numberRules = {}
+		for row = 1, ruleData:GetRowCount() do
+			local enabled = ruleData:GetCell(row, "enabled")
+			if enabled ~= "true" and enabled ~= "false" then
+				return { ok = false, code = "DE-DATA RESOURCE_ECONOMY_ROW_INVALID",
+					dataSet = "PlayerResourceRuleData", row = row, column = "enabled" }
+			end
+			if enabled == "true" then
+				local ruleId = ruleData:GetCell(row, "ruleId") or ""
+				local value = tonumber(ruleData:GetCell(row, "numberValue"))
+				if ruleId == "" or numberRules[ruleId] ~= nil
+					or not self:IsNonNegativeInteger(value) then
+					return { ok = false, code = "DE-DATA RESOURCE_ECONOMY_ROW_INVALID",
+						dataSet = "PlayerResourceRuleData", row = row, column = "ruleId" }
+				end
+				numberRules[ruleId] = value
+			end
+		end
+		if numberRules.ENERGY_MAX == nil or numberRules.ENERGY_MAX < 1
+			or numberRules.ENERGY_RECHARGE_INTERVAL_MS == nil
+			or numberRules.ENERGY_RECHARGE_INTERVAL_MS < 1000
+			or numberRules.ENERGY_COST_PER_EXPEDITION == nil
+			or numberRules.ENERGY_COST_PER_EXPEDITION < 1
+			or numberRules.HIGH_ASCENSION_CORE_PITY_FAILURES == nil
+			or numberRules.HIGH_ASCENSION_CORE_PITY_FAILURES < 1 then
+			return { ok = false, code = "DE-DATA RESOURCE_ECONOMY_RULE_MISSING",
+				dataSet = "PlayerResourceRuleData", row = 0, column = "ENERGY_MAX" }
+		end
+		return { ok = true, numberRules = numberRules }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table SupportLoadRewardChoices(any choiceData)
+		if not _SkillDefinitionCatalogLogic:EnsureLoaded() then
+			return { ok = false, code = "DE-DATA RESOURCE_ECONOMY_DEPENDENCY_INVALID",
+				dataSet = "SkillDefinitionCatalogLogic", row = 0, column = "" }
+		end
+		local rewardChoices = {}
+		local seenChoiceKeys = {}
+		for row = 1, choiceData:GetRowCount() do
+			local enabled = choiceData:GetCell(row, "enabled")
+			if enabled ~= "true" and enabled ~= "false" then
+				return { ok = false, code = "DE-DATA RESOURCE_ECONOMY_ROW_INVALID",
+					dataSet = "RewardChoiceData", row = row, column = "enabled" }
+			end
+			if enabled == "true" then
+				local rewardId = choiceData:GetCell(row, "rewardId") or ""
+				local choiceOrder = tonumber(choiceData:GetCell(row, "choiceOrder"))
+				local rewardKind = string.upper(choiceData:GetCell(row, "rewardKind") or "")
+				local rewardRefId = choiceData:GetCell(row, "rewardRefId") or ""
+				local key = rewardId .. ":" .. tostring(choiceOrder)
+				if rewardId == "" or not self:IsNonNegativeInteger(choiceOrder) or choiceOrder < 1
+					or rewardKind ~= "SKILL" or rewardRefId == "" or seenChoiceKeys[key]
+					or _SkillDefinitionCatalogLogic:GetSkill(rewardRefId) == nil then
+					return { ok = false, code = "DE-DATA RESOURCE_ECONOMY_ROW_INVALID",
+						dataSet = "RewardChoiceData", row = row, column = "rewardRefId" }
+				end
+				seenChoiceKeys[key] = true
+				rewardChoices[rewardId] = rewardChoices[rewardId] or {}
+				table.insert(rewardChoices[rewardId], { choiceOrder = choiceOrder,
+					rewardKind = rewardKind, rewardRefId = rewardRefId })
+			end
+		end
+		for _, entries in pairs(rewardChoices) do
+			table.sort(entries, function(a, b) return a.choiceOrder < b.choiceOrder end)
+			for index, entry in ipairs(entries) do
+				if entry.choiceOrder ~= index then
+					return { ok = false, code = "DE-DATA RESOURCE_ECONOMY_ROW_INVALID",
+						dataSet = "RewardChoiceData", row = 0, column = "choiceOrder" }
+				end
+			end
+		end
+		if self:CountTable(rewardChoices) < 1 then
+			return { ok = false, code = "DE-DATA RESOURCE_ECONOMY_DATASET_EMPTY",
+				dataSet = "RewardChoiceData", row = 0, column = "" }
+		end
+		return { ok = true, rewardChoices = rewardChoices }
+	end
+
+end

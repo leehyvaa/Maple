@@ -120,7 +120,7 @@ RUID만 보고 슬롯을 추측하면 `[LEA-3005] InvalidArgument`가 발생할 
 
 ## 4. 성장·탐험 스킬 추가 체크리스트
 
-추가 전후에 `node tools/msw/skill_inventory.cjs --id=<skillId>`를 실행하면 한 스킬의 정의·표시·별칭·RUID·실시간 전투 연결을 한곳에서 확인할 수 있습니다. 전체 목록은 `--id` 없이 실행합니다.
+추가 전후에 `node tools/msw/inventory/skill_inventory.cjs --id=<skillId>`를 실행하면 한 스킬의 정의·표시·별칭·RUID·실시간 전투 연결을 한곳에서 확인할 수 있습니다. 전체 목록은 `--id` 없이 실행합니다.
 
 성장 화면, 스킬석, 자동 탐험 판단에 쓰는 스킬은 아래 순서로 추가합니다.
 
@@ -207,7 +207,7 @@ RUID만 보고 슬롯을 추측하면 `[LEA-3005] InvalidArgument`가 발생할 
 맵 파일에서 RUID를 눈으로 일일이 찾지 않습니다. 프로젝트 루트에서 아래 명령을 실행합니다.
 
 ```text
-node tools/msw/asset_inventory.cjs map01 --summary
+node tools/msw/inventory/asset_inventory.cjs map01 --summary
 ```
 
 이 도구는 공식 MapBuilder로 `.map`을 읽고 모델별 배치 수, 모든 RUID 필드, 사용 개수, 대표 엔티티 path를 출력합니다. 현재 `map01`은 MapleTile(`TileMapMode=0`)이므로 움직이는 엔티티의 Body는 `RigidbodyComponent`여야 합니다. 같은 모델의 모든 배치를 교체하려면 `RootDesk/MyDesk/Models/`의 canonical 모델을 ModelBuilder로 수정하고, 한 배치만 바꾸려면 출력된 path를 MapBuilder로 patch합니다. `TileMapMode` 자체 전환은 파일 편집이 아니라 Maker Hierarchy의 Switch 메뉴에서 수행합니다.
@@ -300,7 +300,7 @@ node tools/msw/audit_release.cjs
 | 노드 연결 | `DungeonEdgeData.csv` |
 | 소/중/대 그래프 멤버십 | `DungeonGraphData.csv` + `DungeonGraphNodeData.csv` |
 | 노드 지도 그림·선 스타일 | `ui/ManualExplorationUI.ui`를 UIBuilder/Maker로 수정 |
-| 실제 월드 맵 RUID·모델 사용처 찾기 | 요약은 `node tools/msw/asset_inventory.cjs map01 --summary`, 전체·필터 조회는 `--summary` 없이 `--model=`/`--ruid=` 사용 |
+| 실제 월드 맵 RUID·모델 사용처 찾기 | 요약은 `node tools/msw/inventory/asset_inventory.cjs map01 --summary`, 전체·필터 조회는 `--summary` 없이 `--model=`/`--ruid=` 사용 |
 | 실제 월드 맵 배경·타일·오브젝트 교체 | 인벤토리의 entity path를 확인한 뒤 Maker/MapBuilder, 반복 모델 전체는 ModelBuilder |
 | 저장 도메인 순서·schema·용량 한도 | `PersistenceDomainData.csv` |
 | 스킬 전투력 환산 | `SkillPowerScoreData.csv` |

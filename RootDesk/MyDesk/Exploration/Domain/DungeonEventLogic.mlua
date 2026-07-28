@@ -31,7 +31,8 @@ script DungeonEventLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method table SelectEvent(table run, table party, string nodeId)
+	method table SelectEvent(table runIn, table party, string nodeId)
+		local run = runIn
 		-- Selects an unconsumed event from the data-authored common/theme pool weights.
 		local bpFull = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_BP_FULL")
 		if run.eventHistory == nil then
@@ -134,7 +135,8 @@ script DungeonEventLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method void AddRecovered(table party, string resourceId, integer amount)
+	method void AddRecovered(table partyIn, string resourceId, integer amount)
+		local party = partyIn
 		-- Applies a bounded recovered-resource delta.
 		if party.recoveredResources == nil then
 			party.recoveredResources = { schemaVersion = 1 }
@@ -168,14 +170,17 @@ script DungeonEventLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method void RevealAll(table party)
 		-- Reveals every canonical node type.
-		for _, nodeId in ipairs(_DungeonCatalogLogic:GetNodeIds()) do
+		local nodeIds = _DungeonCatalogLogic:GetNodeIds()
+		for _, nodeId in ipairs(nodeIds) do
 			local node = _DungeonCatalogLogic:GetNode(nodeId)
 			party.discoveredNodeTypes[nodeId] = node ~= nil and (node.nodeType or "UNKNOWN") or "UNKNOWN"
 		end
 	end
 
 	@ExecSpace("ServerOnly")
-	method void ApplyCanonicalOperation(table run, table party, table activity, table operation, table result, string salt)
+	method void ApplyCanonicalOperation(table run, table partyIn, table activity, table operation, table resultIn, string salt)
+		local party = partyIn
+		local result = resultIn
 		-- Applies one canonical event or trap operation to the existing run-state contract.
 		local bpFull = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_BP_FULL")
 		local op = operation.op or ""
@@ -183,6 +188,20 @@ script DungeonEventLogic extends Logic
 			result.appliedOps = {}
 		end
 		table.insert(result.appliedOps, op)
+		if self:SupportApplyCanonicalResourceOp(run, party, activity, operation, result, salt, bpFull, op) then
+			return
+		end
+		if self:SupportApplyCanonicalPartyEffectOp(run, party, activity, operation, result, salt, bpFull, op) then
+			return
+		end
+		if self:SupportApplyCanonicalRevealOp(run, party, activity, operation, result, salt, bpFull, op) then
+			return
+		end
+		self:SupportApplyCanonicalEncounterOp(run, party, activity, operation, result, salt, bpFull, op)
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean SupportApplyCanonicalResourceOp(table run, table party, table activity, table operation, table result, string salt, integer bpFull, string op)
 		if op == "SUPPLY_FLAT" then
 			party.supply = math.max(0, math.min(party.maxSupply
 				or _ExplorationRuleCatalogLogic:GetInteger("START_MAX_SUPPLY_BASE"),
@@ -206,7 +225,25 @@ script DungeonEventLogic extends Logic
 			if roll < math.floor((operation.rate or 0) * bpFull) then
 				self:AddRecovered(party, operation.resource_id or "rare_resource", math.floor(operation.value or 0))
 			end
-		elseif op == "PARTY_HEAL_MAX_HP_RATE" then
+		elseif op == "RESOURCE_RATE_LOSS" then
+			local resourceId = operation.resource_id or "expedition_token"
+			local current = party.recoveredResources ~= nil and (party.recoveredResources[resourceId] or 0) or 0
+			local loss = math.max(math.floor(operation.min or 0),
+				math.min(math.floor(operation.max or current),
+				math.floor(current * (operation.rate or 0))))
+			self:AddRecovered(party, resourceId, 0 - loss)
+			if resourceId == "expedition_token" then
+				party.eventGrowthCurrency = math.max(0, (party.eventGrowthCurrency or 0) - loss)
+			end
+		else
+			return false
+		end
+		return true
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean SupportApplyCanonicalPartyEffectOp(table run, table party, table activity, table operation, table result, string salt, integer bpFull, string op)
+		if op == "PARTY_HEAL_MAX_HP_RATE" then
 			_DungeonExplorationRulesLogic:ApplyPartyHpDeltaBp(party, math.floor((operation.value or 0) * bpFull))
 		elseif op == "PARTY_MAX_HP_DAMAGE_RATE" or op == "TARGET_MAX_HP_DAMAGE_RATE" then
 			_DungeonExplorationRulesLogic:ApplyPartyHpDeltaBp(party, 0 - math.floor((operation.value or 0) * bpFull))
@@ -227,7 +264,29 @@ script DungeonEventLogic extends Logic
 		elseif op == "CONSUME_ACTION" then
 			party.actionGauge = math.max(0, (party.actionGauge or 0) - math.floor((operation.value or 1)
 				* _ExplorationRuleCatalogLogic:GetInteger("MANUAL_EVENT_ACTION_GAUGE_UNIT")))
-		elseif op == "REVEAL_NODES" then
+		elseif op == "RUN_MODIFIER" then
+			party.expeditionDamageHealingBp = math.max(party.expeditionDamageHealingBp or bpFull,
+				bpFull + math.floor(math.max(operation.damage_done_rate or 0, operation.healing_done_rate or 0) * bpFull))
+		elseif op == "NEXT_COMBAT_START_STATUS" then
+			if operation.status == "MANA_SEAL" then
+				party.nextCombatManaSeal = true
+			elseif operation.status == "WEAKEN" then
+				party.nextCombatWeakened = true
+			else
+				party.nextCombatStartStatuses = party.nextCombatStartStatuses or {} table.insert(party.nextCombatStartStatuses,
+					operation.status)
+			end
+		elseif op == "NEXT_ELITE_DROP_RATE" then
+			party.eliteDropBonusBp = bpFull + math.floor((operation.value or 0) * bpFull)
+		else
+			return false
+		end
+		return true
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean SupportApplyCanonicalRevealOp(table run, table party, table activity, table operation, table result, string salt, integer bpFull, string op)
+		if op == "REVEAL_NODES" then
 			self:RevealNearby(party, activity.nodeId, math.max(1, math.floor(operation.radius or 1)))
 		elseif op == "REVEAL_MAP_FIELDS" then
 			self:RevealAll(party)
@@ -246,21 +305,15 @@ script DungeonEventLogic extends Logic
 					end
 				end
 			end
-		elseif op == "RUN_MODIFIER" then
-			party.expeditionDamageHealingBp = math.max(party.expeditionDamageHealingBp or bpFull,
-				bpFull + math.floor(math.max(operation.damage_done_rate or 0, operation.healing_done_rate or 0) * bpFull))
-		elseif op == "NEXT_COMBAT_START_STATUS" then
-			if operation.status == "MANA_SEAL" then
-				party.nextCombatManaSeal = true
-			elseif operation.status == "WEAKEN" then
-				party.nextCombatWeakened = true
-			else
-				party.nextCombatStartStatuses = party.nextCombatStartStatuses or {} table.insert(party.nextCombatStartStatuses,
-					operation.status)
-			end
-		elseif op == "NEXT_ELITE_DROP_RATE" then
-			party.eliteDropBonusBp = bpFull + math.floor((operation.value or 0) * bpFull)
-		elseif op == "START_MONSTER_ENCOUNTER" then
+		else
+			return false
+		end
+		return true
+	end
+
+	@ExecSpace("ServerOnly")
+	method void SupportApplyCanonicalEncounterOp(table run, table party, table activity, table operation, table result, string salt, integer bpFull, string op)
+		if op == "START_MONSTER_ENCOUNTER" then
 			party.pendingNodeBattle = { nodeId = activity.nodeId, encounterKind = "NORMAL",
 				repeatRewardBp = bpFull, poolId = operation.pool_id or "" }
 		elseif op == "START_ELITE_ENCOUNTER" then
@@ -278,16 +331,6 @@ script DungeonEventLogic extends Logic
 		elseif op == "GRANT_FARM_PROFILE_RATE" then
 			party.farmProfileRateBp = math.max(party.farmProfileRateBp or bpFull,
 				math.floor((operation.value or 1) * bpFull))
-		elseif op == "RESOURCE_RATE_LOSS" then
-			local resourceId = operation.resource_id or "expedition_token"
-			local current = party.recoveredResources ~= nil and (party.recoveredResources[resourceId] or 0) or 0
-			local loss = math.max(math.floor(operation.min or 0),
-				math.min(math.floor(operation.max or current),
-				math.floor(current * (operation.rate or 0))))
-			self:AddRecovered(party, resourceId, 0 - loss)
-			if resourceId == "expedition_token" then
-				party.eventGrowthCurrency = math.max(0, (party.eventGrowthCurrency or 0) - loss)
-			end
 		elseif op == "WEIGHTED_REWARD" then
 			local totalWeight = 0
 			for _, entry in ipairs(operation.entries or {}) do
@@ -319,7 +362,8 @@ script DungeonEventLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method table ResolveActivity(table run, table party, table activity, boolean investigate)
+	method table ResolveActivity(table runIn, table party, table activity, boolean investigate)
+		local run = runIn
 		-- Resolves an event exclusively from its canonical choice and operation lists.
 		if run.eventHistory == nil then
 			run.eventHistory = { schemaVersion = 1, consumed = { schemaVersion = 1 } }

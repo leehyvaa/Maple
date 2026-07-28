@@ -1,0 +1,517 @@
+@Logic
+script CharacterLifecycleCatalogLogic extends Logic
+
+	property table InjuryOutcomes = nil
+
+	property table LifecycleRule = nil
+
+	property table Promotions = nil
+
+	property integer MaxPromotion = 0
+
+	property table RetirementGrowthRule = nil
+
+	property table RetirementRewardRules = nil
+
+	property table RetirementRewardOrder = nil
+
+	property string DefaultRetirementRewardKind = ""
+
+	property boolean IsReady = false
+	@ExecSpace("ServerOnly")
+	method table ValidationFail(string code, string dataSet, integer row, string column)
+		return _ValidationResultLogic:Fail(code, dataSet, row, column)
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean FailCatalog(string code, string dataSet, integer row, string column)
+		self:ValidationFail(code, dataSet, row, column)
+		return false
+	end
+
+
+
+	@ExecSpace("ServerOnly")
+	method void OnBeginPlay()
+		-- Initializes character lifecycle catalog logic and its owned runtime resources.
+		if self:EnsureLoaded() then
+			log("DE-DATA CHARACTER_LIFECYCLE_CATALOG_OK injuries=" .. tostring(self:CountEntries(self.InjuryOutcomes))
+				.. " promotions=" .. tostring(self.MaxPromotion + 1)
+				.. " retirementKinds=" .. tostring(#self.RetirementRewardOrder) .. " source=UserDataSet")
+		else
+			log_error("DE-DATA CHARACTER_LIFECYCLE_CATALOG_INVALID")
+		end
+	end
+
+	@ExecSpace("ServerOnly")
+	method any ParseInteger(any data, integer row, string column)
+		-- Builds integer from validated input without changing authority.
+		local dataRows = data
+		local value = tonumber(dataRows:GetCell(row, column))
+		if value == nil or value ~= math.floor(value) then
+			return nil
+		end
+		return value
+	end
+
+		@ExecSpace("ServerOnly")
+	method table LoadLifecycleRuleCatalog(any lifecycleData)
+		local lifecycleDataRows = lifecycleData
+		local lifecycleRule = nil
+		local lifecycleIds = {}
+		for row = 1, lifecycleDataRows:GetRowCount() do
+			local enabled = lifecycleDataRows:GetCell(row, "enabled")
+			if enabled ~= "true" and enabled ~= "false" then
+				return { ok = false }
+			end
+			local ruleSetId = string.upper(lifecycleDataRows:GetCell(row, "ruleSetId") or "")
+			if ruleSetId == "" or lifecycleIds[ruleSetId] then
+				return { ok = false }
+			end
+			lifecycleIds[ruleSetId] = true
+			if enabled == "true" then
+				if ruleSetId ~= "DEFAULT" or lifecycleRule ~= nil then
+					return { ok = false }
+				end
+				local entry = { ruleSetId = ruleSetId }
+				for _, field in ipairs({ "probabilityScale", "exhaustionTriggerCount", "exhaustionBonusBp",
+					"vitBaseline", "vitPointResistanceBp", "vitResistanceCapBp", "totalResistanceCapBp",
+					"historyMaxEntries", "promotionMultiplierScaleBp", "promotionRequiredExpRoundUnit",
+					"promotionPotentialCap", "practicalStatCap", "lightInjuryPowerBp", "heavyInjuryPowerBp" }) do
+					entry[field] = self:ParseInteger(lifecycleData, row, field)
+					if entry[field] == nil then
+						return { ok = false }
+					end
+				end
+				if entry.probabilityScale < 1 or entry.exhaustionTriggerCount < 0
+					or entry.exhaustionBonusBp < 0 or entry.exhaustionBonusBp > entry.probabilityScale
+					or entry.vitBaseline < 0 or entry.vitPointResistanceBp < 0
+					or entry.vitResistanceCapBp < 0 or entry.vitResistanceCapBp > entry.probabilityScale
+					or entry.totalResistanceCapBp < entry.vitResistanceCapBp
+					or entry.totalResistanceCapBp > entry.probabilityScale or entry.historyMaxEntries < 1
+					or entry.promotionMultiplierScaleBp < 1 or entry.promotionRequiredExpRoundUnit < 1
+					or entry.promotionPotentialCap < 1 or entry.practicalStatCap < 1
+					or entry.lightInjuryPowerBp < 0 or entry.lightInjuryPowerBp > entry.probabilityScale
+					or entry.heavyInjuryPowerBp < 0
+					or entry.heavyInjuryPowerBp > entry.lightInjuryPowerBp then
+					return { ok = false }
+				end
+				lifecycleRule = entry
+			end
+		end
+		if lifecycleRule == nil then
+			return { ok = false }
+		end
+		return { ok = true, lifecycleRule = lifecycleRule }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table LoadInjuryOutcomeCatalog(any injuryData, table lifecycleRule)
+		local injuryDataRows = injuryData
+		local injuryOutcomes = {}
+		local requiredCauses = { "NONE", "TRAP_FAILURE", "EVENT_MAJOR_FAILURE", "RIVAL_DEFEAT",
+			"EMERGENCY_ESCAPE", "SUPPLY_EXHAUSTION", "BOSS_FAILURE", "HIDDEN_BOSS_FAILURE", "DUNGEON_TIMEOUT" }
+		for row = 1, injuryDataRows:GetRowCount() do
+			local enabled = injuryDataRows:GetCell(row, "enabled")
+			if enabled ~= "true" and enabled ~= "false" then
+				return { ok = false }
+			end
+			local cause = string.upper(injuryDataRows:GetCell(row, "cause") or "")
+			if cause == "" or injuryOutcomes[cause] ~= nil then
+				return { ok = false }
+			end
+			if enabled == "true" then
+				local risk = self:ParseInteger(injuryData, row, "injuryRiskBp")
+				local severe = self:ParseInteger(injuryData, row, "severeChanceBp")
+				if risk == nil or severe == nil or risk < 0 or risk > lifecycleRule.probabilityScale
+					or severe < 0 or severe > lifecycleRule.probabilityScale then
+					return { ok = false }
+				end
+				injuryOutcomes[cause] = { cause = cause, injuryRiskBp = risk, severeChanceBp = severe }
+			else
+				injuryOutcomes[cause] = false
+			end
+		end
+		for _, cause in ipairs(requiredCauses) do
+			if type(injuryOutcomes[cause]) ~= "table" then
+				return { ok = false }
+			end
+		end
+		if injuryOutcomes.NONE.injuryRiskBp ~= 0 or injuryOutcomes.NONE.severeChanceBp ~= 0 then
+			return { ok = false }
+		end
+		return { ok = true, injuryOutcomes = injuryOutcomes }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table LoadPromotionCatalog(any promotionData)
+		local promotionDataRows = promotionData
+		local promotions = {}
+		local maxPromotion = -1
+		for row = 1, promotionDataRows:GetRowCount() do
+			local enabled = promotionDataRows:GetCell(row, "enabled")
+			if enabled ~= "true" and enabled ~= "false" then
+				return { ok = false }
+			end
+			local promotion = self:ParseInteger(promotionData, row, "promotion")
+			if promotion == nil or promotion < 0 or promotions[promotion] ~= nil then
+				return { ok = false }
+			end
+			if enabled == "true" then
+				local multiplier = self:ParseInteger(promotionData, row, "requiredExpMultiplierBp")
+				if multiplier == nil or multiplier < 1 then
+					return { ok = false }
+				end
+				promotions[promotion] = { promotion = promotion, requiredExpMultiplierBp = multiplier }
+				maxPromotion = math.max(maxPromotion, promotion)
+			else
+				promotions[promotion] = false
+			end
+		end
+		if maxPromotion < 0 then
+			return { ok = false }
+		end
+		for promotion = 0, maxPromotion do
+			if type(promotions[promotion]) ~= "table" then
+				return { ok = false }
+			end
+		end
+		return { ok = true, promotions = promotions, maxPromotion = maxPromotion }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table LoadRetirementGrowthRule(any retirementGrowthData)
+		local retirementGrowthDataRows = retirementGrowthData
+		local retirementGrowthRule = nil
+		local growthRuleIds = {}
+		for row = 1, retirementGrowthDataRows:GetRowCount() do
+			local enabled = retirementGrowthDataRows:GetCell(row, "enabled")
+			if enabled ~= "true" and enabled ~= "false" then
+				return { ok = false }
+			end
+			local ruleSetId = string.upper(retirementGrowthDataRows:GetCell(row, "ruleSetId") or "")
+			if ruleSetId == "" or growthRuleIds[ruleSetId] then
+				return { ok = false }
+			end
+			growthRuleIds[ruleSetId] = true
+			if enabled == "true" then
+				if ruleSetId ~= "DEFAULT" or retirementGrowthRule ~= nil then
+					return { ok = false }
+				end
+				local entry = { ruleSetId = ruleSetId }
+				for _, field in ipairs({ "growthScoreMinimum", "levelScoreMultiplier", "promotionScoreMultiplier",
+					"abilityScoreMultiplier", "potentialScoreMultiplier" }) do
+					entry[field] = self:ParseInteger(retirementGrowthData, row, field)
+					if entry[field] == nil or entry[field] < 0 then
+						return { ok = false }
+					end
+				end
+				if entry.growthScoreMinimum < 1 or entry.levelScoreMultiplier < 1 then
+					return { ok = false }
+				end
+				retirementGrowthRule = entry
+			end
+		end
+		if retirementGrowthRule == nil then
+			return { ok = false }
+		end
+		return { ok = true, retirementGrowthRule = retirementGrowthRule }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ParseEnabledRetirementRewardRow(any retirementRewardData, integer row, string kind, boolean isDefault, table seenSortOrders)
+		local entry = { rewardKind = kind, payoutMode = string.upper(retirementRewardData:GetCell(row, "payoutMode") or ""),
+			resultField = retirementRewardData:GetCell(row, "resultField") or "", isDefault = isDefault }
+		entry.sortOrder = self:ParseInteger(retirementRewardData, row, "sortOrder")
+		if entry.sortOrder == nil or entry.sortOrder < 1 or seenSortOrders[entry.sortOrder] then
+			return { ok = false }
+		end
+		seenSortOrders[entry.sortOrder] = true
+		for _, field in ipairs({ "minimumReward", "scoreDivisor", "tokenMinimum", "tokenScoreDivisor",
+			"lowOreMinimum", "lowOrePromotionOffset", "highOreMinimum", "highOrePromotionOffset",
+			"rarePromotionThreshold", "rareResourceAmount" }) do
+			entry[field] = self:ParseInteger(retirementRewardData, row, field)
+			if entry[field] == nil then
+				return { ok = false }
+			end
+		end
+		if entry.minimumReward < 0 or entry.scoreDivisor < 0 or entry.tokenMinimum < 0
+			or entry.tokenScoreDivisor < 0 or entry.lowOreMinimum < 0 or entry.highOreMinimum < 0
+			or entry.rarePromotionThreshold < 0 or entry.rareResourceAmount < 0 then
+			return { ok = false }
+		end
+		if entry.payoutMode ~= "NONE" and entry.payoutMode ~= "SCORE_DIVISION"
+			and entry.payoutMode ~= "CURRENCY_BUNDLE" then
+			return { ok = false }
+		end
+		if entry.payoutMode == "SCORE_DIVISION" and (entry.scoreDivisor < 1 or entry.resultField == "") then
+			return { ok = false }
+		end
+		if entry.payoutMode ~= "SCORE_DIVISION" and entry.resultField ~= "" then
+			return { ok = false }
+		end
+		if entry.payoutMode == "CURRENCY_BUNDLE" and entry.tokenScoreDivisor < 1 then
+			return { ok = false }
+		end
+		return { ok = true, entry = entry }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table LoadRetirementRewardRules(any retirementRewardData)
+		local retirementRewardDataRows = retirementRewardData
+		local retirementRewardRules = {}
+		local retirementRewardOrder = {}
+		local seenSortOrders = {}
+		local defaultKind = ""
+		local requiredKinds = { "INSTRUCTOR", "FACILITY", "CURRENCY", "RECORD" }
+		for row = 1, retirementRewardDataRows:GetRowCount() do
+			local enabled = retirementRewardDataRows:GetCell(row, "enabled")
+			local isDefault = retirementRewardDataRows:GetCell(row, "isDefault")
+			if (enabled ~= "true" and enabled ~= "false") or (isDefault ~= "true" and isDefault ~= "false") then
+				return { ok = false }
+			end
+			local kind = string.upper(retirementRewardDataRows:GetCell(row, "rewardKind") or "")
+			if kind == "" or retirementRewardRules[kind] ~= nil then
+				return { ok = false }
+			end
+			if enabled == "true" then
+				local parsed = self:ParseEnabledRetirementRewardRow(retirementRewardData, row, kind, isDefault == "true", seenSortOrders)
+				if not parsed.ok then
+					return { ok = false }
+				end
+				local entry = parsed.entry
+				if entry.isDefault then
+					if defaultKind ~= "" then
+						return { ok = false }
+					end
+					defaultKind = kind
+				end
+				retirementRewardRules[kind] = entry
+				table.insert(retirementRewardOrder, kind)
+			else
+				retirementRewardRules[kind] = false
+			end
+		end
+		for _, kind in ipairs(requiredKinds) do
+			if type(retirementRewardRules[kind]) ~= "table" then
+				return { ok = false }
+			end
+		end
+		if defaultKind == "" or #retirementRewardOrder ~= #requiredKinds then
+			return { ok = false }
+		end
+		table.sort(retirementRewardOrder, function(a, b)
+			return retirementRewardRules[a].sortOrder < retirementRewardRules[b].sortOrder
+		end)
+		for index = 1, #retirementRewardOrder do
+			if retirementRewardRules[retirementRewardOrder[index]].sortOrder ~= index then
+				return { ok = false }
+			end
+		end
+		return { ok = true, retirementRewardRules = retirementRewardRules,
+			retirementRewardOrder = retirementRewardOrder, defaultKind = defaultKind }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table LoadRetirementCatalog(any retirementGrowthData, any retirementRewardData)
+		local growth = self:LoadRetirementGrowthRule(retirementGrowthData)
+		if not growth.ok then
+			return { ok = false }
+		end
+		local rewards = self:LoadRetirementRewardRules(retirementRewardData)
+		if not rewards.ok then
+			return { ok = false }
+		end
+		return { ok = true, retirementGrowthRule = growth.retirementGrowthRule,
+			retirementRewardRules = rewards.retirementRewardRules,
+			retirementRewardOrder = rewards.retirementRewardOrder, defaultKind = rewards.defaultKind }
+	end
+
+@ExecSpace("ServerOnly")
+	method boolean EnsureLoaded()
+		-- Ensures the loaded contract is loaded and valid before use.
+		if self.IsReady and self.InjuryOutcomes ~= nil and self.LifecycleRule ~= nil
+			and self.Promotions ~= nil and self.RetirementGrowthRule ~= nil
+			and self.RetirementRewardRules ~= nil then
+			return true
+		end
+		
+		local lifecycleData = _DataService:GetTable("CharacterLifecycleRuleData")
+		local injuryData = _DataService:GetTable("InjuryOutcomeData")
+		local promotionData = _DataService:GetTable("PromotionProgressionData")
+		local retirementGrowthData = _DataService:GetTable("RetirementGrowthRuleData")
+		local retirementRewardData = _DataService:GetTable("RetirementRewardRuleData")
+		if lifecycleData == nil or injuryData == nil or promotionData == nil
+			or retirementGrowthData == nil or retirementRewardData == nil then
+			return self:FailCatalog("DE-DATA CHARACTER_LIFECYCLE_CATALOG_INVALID", "", 0, "")
+		end
+		
+		local lifecycleResult = self:LoadLifecycleRuleCatalog(lifecycleData)
+		if lifecycleResult.ok ~= true then
+			return self:FailCatalog("DE-DATA CHARACTER_LIFECYCLE_CATALOG_INVALID", "", 0, "")
+		end
+		local lifecycleRule = lifecycleResult.lifecycleRule
+		
+		local injuryResult = self:LoadInjuryOutcomeCatalog(injuryData, lifecycleRule)
+		if injuryResult.ok ~= true then
+			return self:FailCatalog("DE-DATA CHARACTER_LIFECYCLE_CATALOG_INVALID", "", 0, "")
+		end
+		local injuryOutcomes = injuryResult.injuryOutcomes
+		
+		local promotionResult = self:LoadPromotionCatalog(promotionData)
+		if promotionResult.ok ~= true then
+			return self:FailCatalog("DE-DATA CHARACTER_LIFECYCLE_CATALOG_INVALID", "", 0, "")
+		end
+		local promotions = promotionResult.promotions
+		local maxPromotion = promotionResult.maxPromotion
+		
+		local retirementResult = self:LoadRetirementCatalog(retirementGrowthData, retirementRewardData)
+		if retirementResult.ok ~= true then
+			return self:FailCatalog("DE-DATA CHARACTER_LIFECYCLE_CATALOG_INVALID", "", 0, "")
+		end
+		local retirementGrowthRule = retirementResult.retirementGrowthRule
+		local retirementRewardRules = retirementResult.retirementRewardRules
+		local retirementRewardOrder = retirementResult.retirementRewardOrder
+		local defaultKind = retirementResult.defaultKind
+		
+		self.InjuryOutcomes = injuryOutcomes
+		self.LifecycleRule = lifecycleRule
+		self.Promotions = promotions
+		self.MaxPromotion = maxPromotion
+		self.RetirementGrowthRule = retirementGrowthRule
+		self.RetirementRewardRules = retirementRewardRules
+		self.RetirementRewardOrder = retirementRewardOrder
+		self.DefaultRetirementRewardKind = defaultKind
+		self.IsReady = true
+		return true
+	end
+
+	@ExecSpace("ServerOnly")
+	method any CopyValue(any value)
+		-- Builds value from validated input without changing authority.
+		return _MasterDataValueLogic:CopyValue(value)
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer CountEntries(table values)
+		-- Returns entries for the current caller.
+		local count = 0
+		for _, value in pairs(values or {}) do
+			if type(value) == "table" then
+				count += 1
+			end
+		end
+		return count
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GetLifecycleRule()
+		-- Returns lifecycle rule for the current caller.
+		return self:EnsureLoaded() and self:CopyValue(self.LifecycleRule) or nil
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GetInjuryOutcome(string cause)
+		-- Returns injury outcome for the current caller.
+		if not self:EnsureLoaded() then
+			return nil
+		end
+		local entry = self.InjuryOutcomes[string.upper(cause or "")]
+		return type(entry) == "table" and self:CopyValue(entry) or nil
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer GetProbabilityScale()
+		-- Returns probability scale for the current caller.
+		return self:EnsureLoaded() and self.LifecycleRule.probabilityScale or 0
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer GetPracticalStatCap()
+		-- Returns practical stat cap for the current caller.
+		return self:EnsureLoaded() and self.LifecycleRule.practicalStatCap or 0
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer GetInjuryPowerBp(string severity)
+		-- Returns injury power bp for the current caller.
+		if not self:EnsureLoaded() then
+			return 0
+		end
+		local normalized = string.upper(severity or "NONE")
+		if normalized == "HEAVY" then
+			return self.LifecycleRule.heavyInjuryPowerBp
+		end
+		if normalized == "LIGHT" then
+			return self.LifecycleRule.lightInjuryPowerBp
+		end
+		return self.LifecycleRule.probabilityScale
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GetPromotionRule(integer promotion)
+		-- Returns promotion rule for the current caller.
+		if not self:EnsureLoaded() then
+			return nil
+		end
+		local normalized = math.max(0, math.min(self.MaxPromotion, promotion or 0))
+		return self:CopyValue(self.Promotions[normalized])
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer GetMaxPromotion()
+		-- Returns max promotion for the current caller.
+		return self:EnsureLoaded() and self.MaxPromotion or 0
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer ComputeRequiredExp(integer baseRequiredExp, integer promotion)
+		-- Performs compute required exp within the script's declared authority.
+		if not self:EnsureLoaded() or baseRequiredExp == nil or baseRequiredExp < 0 then
+			return 0
+		end
+		local rule = self:GetPromotionRule(promotion)
+		if rule == nil then
+			return 0
+		end
+		local scaled = baseRequiredExp * rule.requiredExpMultiplierBp / self.LifecycleRule.promotionMultiplierScaleBp
+		local roundUnit = self.LifecycleRule.promotionRequiredExpRoundUnit
+		return math.ceil(scaled / roundUnit) * roundUnit
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GetRetirementGrowthRule()
+		-- Returns retirement growth rule for the current caller.
+		return self:EnsureLoaded() and self:CopyValue(self.RetirementGrowthRule) or nil
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean IsRetirementRewardKind(string rewardKind)
+		-- Returns whether the current state satisfies the retirement reward kind condition.
+		if not self:EnsureLoaded() then
+			return self:FailCatalog("DE-DATA CHARACTER_LIFECYCLE_CATALOG_INVALID", "", 0, "")
+		end
+		return type(self.RetirementRewardRules[string.upper(rewardKind or "")]) == "table"
+	end
+
+	@ExecSpace("ServerOnly")
+	method string NormalizeRetirementRewardKind(string rewardKind)
+		-- Builds retirement reward kind from validated input without changing authority.
+		if not self:EnsureLoaded() then
+			return ""
+		end
+		local normalized = string.upper(rewardKind or "")
+		return self:IsRetirementRewardKind(normalized) and normalized or self.DefaultRetirementRewardKind
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GetRetirementRewardRule(string rewardKind)
+		-- Returns retirement reward rule for the current caller.
+		if not self:EnsureLoaded() then
+			return nil
+		end
+		local normalized = self:NormalizeRetirementRewardKind(rewardKind)
+		return normalized ~= "" and self:CopyValue(self.RetirementRewardRules[normalized]) or nil
+	end
+
+end

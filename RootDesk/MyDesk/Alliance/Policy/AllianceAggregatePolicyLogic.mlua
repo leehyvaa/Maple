@@ -1,0 +1,267 @@
+@Logic
+script AllianceAggregatePolicyLogic extends Logic
+
+	@ExecSpace("ServerOnly")
+	method void EnsureSchema_WarDispatches(table alliance, integer warRetained)
+		alliance.warDispatches = alliance.warDispatches or { schemaVersion = 2 }
+		alliance.warDispatches.schemaVersion = 2
+		alliance.warOrder = alliance.warOrder or {}
+		if #alliance.warOrder == 0 then
+			for warId, dispatch in pairs(alliance.warDispatches) do
+				if warId ~= "schemaVersion" and type(dispatch) == "table" then
+					table.insert(alliance.warOrder, warId)
+				end
+			end
+			table.sort(alliance.warOrder)
+		end
+		while #alliance.warOrder > warRetained do
+			local expiredWarId = table.remove(alliance.warOrder, 1)
+			alliance.warDispatches[expiredWarId] = nil
+		end
+	end
+
+	@ExecSpace("ServerOnly")
+	method void EnsureSchema_Chat(table alliance, integer chatRetained)
+		alliance.chat = alliance.chat or { schemaVersion = 1, messages = {} }
+		alliance.chat.schemaVersion = 1
+		alliance.chat.nextMessageSerial = alliance.chat.nextMessageSerial or (#(alliance.chat.messages or {}) + 1)
+		alliance.chat.messages = alliance.chat.messages or {}
+		while #alliance.chat.messages > chatRetained do
+			table.remove(alliance.chat.messages, 1)
+		end
+		alliance.chat.notice = alliance.chat.notice or { revision = 0, message = "", editorPublicId = "", updatedAtUtcMs = 0 }
+	end
+
+	@ExecSpace("ServerOnly")
+	method void EnsureSchema_Identity(table alliance, integer identityHistoryRetained)
+		local identityDefaults = _AllianceCatalogLogic:GetDefaultIdentityByCategory() or {}
+		alliance.identity = alliance.identity or _AllianceCatalogLogic:BuildDefaultIdentity() or {}
+		alliance.identity.schemaVersion = 1
+		alliance.identity.selected = alliance.identity.selected or {}
+		alliance.identity.unlocked = alliance.identity.unlocked or {}
+		for category, itemId in pairs(identityDefaults) do
+			alliance.identity.selected[category] = alliance.identity.selected[category] or itemId
+			alliance.identity.unlocked[itemId] = true
+		end
+		alliance.identity.unlockHistory = alliance.identity.unlockHistory or {}
+		while #alliance.identity.unlockHistory > identityHistoryRetained do
+			table.remove(alliance.identity.unlockHistory, 1)
+		end
+	end
+
+	@ExecSpace("ServerOnly")
+	method void EnsureSchema_SocialOps(table alliance, integer socialOperationRetained)
+		if #alliance.socialOpOrder == 0 then
+			for operationId, applied in pairs(alliance.socialOps) do
+				if operationId ~= "schemaVersion" and applied == true then
+					table.insert(alliance.socialOpOrder, operationId)
+				end
+			end
+			table.sort(alliance.socialOpOrder)
+		end
+		while #alliance.socialOpOrder > socialOperationRetained do
+			local expired = table.remove(alliance.socialOpOrder, 1)
+			alliance.socialOps[expired] = nil
+		end
+	end
+
+	@ExecSpace("ServerOnly")
+	method void EnsureSchema_MissionWeeks(table alliance, integer missionWeekRetained)
+		if #alliance.missionWeekOrder == 0 then
+			for weekId, weekClaims in pairs(alliance.weeklyMissionClaims) do
+				if weekId ~= "schemaVersion" and type(weekClaims) == "table" then
+					table.insert(alliance.missionWeekOrder, weekId)
+				end
+			end
+			table.sort(alliance.missionWeekOrder, function(a, b)
+				return (tonumber(string.sub(a, 2)) or 0) < (tonumber(string.sub(b, 2)) or 0)
+			end)
+		end
+		while #alliance.missionWeekOrder > missionWeekRetained do
+			local expiredWeekId = table.remove(alliance.missionWeekOrder, 1)
+			alliance.weeklyMissionClaims[expiredWeekId] = nil
+		end
+	end
+
+	@ExecSpace("ServerOnly")
+	method void EnsureSchema_MemberPublicIds(table alliance)
+		local memberIds = {}
+		for memberId, _ in pairs(alliance.members) do
+			if memberId ~= "schemaVersion" then
+				table.insert(memberIds, memberId)
+			end
+		end
+		table.sort(memberIds)
+		local usedPublicIds = {}
+		local nextSerial = math.max(1, alliance.nextMemberSerial or 1)
+		for _, memberId in ipairs(memberIds) do
+			local existingPublicId = alliance.members[memberId].publicId
+			if existingPublicId ~= nil and existingPublicId ~= "" then
+				usedPublicIds[existingPublicId] = true
+				local parsed = tonumber(string.match(existingPublicId, "^M(%d+)$") or "0") or 0
+				nextSerial = math.max(nextSerial, parsed + 1)
+			end
+		end
+		for _, memberId in ipairs(memberIds) do
+			local memberRecord = alliance.members[memberId]
+			if memberRecord.publicId == nil or memberRecord.publicId == "" then
+				local candidate = string.format("M%03d", nextSerial)
+				while usedPublicIds[candidate] == true do
+					nextSerial += 1
+					candidate = string.format("M%03d", nextSerial)
+				end
+				memberRecord.publicId = candidate
+				usedPublicIds[candidate] = true
+				nextSerial += 1
+			end
+			memberRecord.displayName = memberRecord.displayName or _SystemTextCatalogLogic:Format("alliance.member_name",
+				{ serial = string.sub(memberRecord.publicId, 2) })
+			memberRecord.contribution = math.max(0, memberRecord.contribution or 0)
+			memberRecord.lastAttendanceDayId = memberRecord.lastAttendanceDayId or ""
+			memberRecord.chatWindowStartUtcMs = memberRecord.chatWindowStartUtcMs or 0
+			memberRecord.chatWindowCount = memberRecord.chatWindowCount or 0
+		end
+		alliance.nextMemberSerial = nextSerial
+	end
+
+	@ExecSpace("ServerOnly")
+	method table EnsureSchema(table allianceIn)
+		local alliance = allianceIn
+		-- Migrates legacy alliance records in memory without changing their storage key or public contract.
+		if alliance == nil then
+			return nil
+		end
+		local warRetained = _AllianceCatalogLogic:GetRuleInteger("WAR_RETAINED")
+		local chatRetained = _AllianceCatalogLogic:GetRuleInteger("CHAT_RETAINED")
+		local identityHistoryRetained = _AllianceCatalogLogic:GetRuleInteger("IDENTITY_HISTORY_RETAINED")
+		local socialOperationRetained = _AllianceCatalogLogic:GetRuleInteger("SOCIAL_OPERATION_RETAINED")
+		local missionWeekRetained = _AllianceCatalogLogic:GetRuleInteger("MISSION_WEEK_RETAINED")
+		alliance.schemaVersion = 4
+		alliance.members = alliance.members or {}
+		alliance.appliedOps = alliance.appliedOps or { schemaVersion = 1 }
+		alliance.operationFingerprints = alliance.operationFingerprints or { schemaVersion = 1 }
+		alliance.socialOps = alliance.socialOps or { schemaVersion = 1 }
+		alliance.socialOpOrder = alliance.socialOpOrder or {}
+		alliance.shopClaims = alliance.shopClaims or { schemaVersion = 2 }
+		alliance.shopClaims.schemaVersion = 2
+		alliance.weeklyMissionClaims = alliance.weeklyMissionClaims or { schemaVersion = 1 }
+		alliance.missionWeekOrder = alliance.missionWeekOrder or {}
+		self:EnsureSchema_WarDispatches(alliance, warRetained)
+		self:EnsureSchema_Chat(alliance, chatRetained)
+		self:EnsureSchema_Identity(alliance, identityHistoryRetained)
+		self:EnsureSchema_SocialOps(alliance, socialOperationRetained)
+		self:EnsureSchema_MissionWeeks(alliance, missionWeekRetained)
+		self:EnsureSchema_MemberPublicIds(alliance)
+		return alliance
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean HasOperation(table alliance, string operationId)
+		-- Checks one server mutation id without trusting a client-provided result value.
+		return operationId ~= nil and operationId ~= "" and alliance.appliedOps[operationId] == true
+	end
+
+	@ExecSpace("ServerOnly")
+	method void RememberOperation(table alliance, string operationId)
+		-- Preserves the existing durable idempotency set for financial and progression mutations.
+		if operationId == nil or operationId == "" or alliance.appliedOps[operationId] == true then
+			return
+		end
+		alliance.appliedOps[operationId] = true
+	end
+
+	@ExecSpace("ServerOnly")
+	method string CheckOperationFingerprint(table alliance, string operationId, string fingerprint)
+		-- Distinguishes an exact retry from an attempt to reuse one id with different authoritative inputs.
+		self:EnsureSchema(alliance)
+		if operationId == nil or operationId == "" or fingerprint == nil or fingerprint == "" then
+			return "INVALID"
+		end
+		local existing = alliance.operationFingerprints[operationId]
+		if existing == nil then
+			return "NEW"
+		end
+		if existing == fingerprint then
+			return "DUPLICATE"
+		end
+		return "CONFLICT"
+	end
+
+	@ExecSpace("ServerOnly")
+	method void RememberOperationFingerprint(table alliance, string operationId, string fingerprint)
+		-- Financial fingerprints are retained with the aggregate so an old request cannot be replayed with new values.
+		if operationId == nil or operationId == "" or fingerprint == nil or fingerprint == "" then
+			return
+		end
+		if alliance.operationFingerprints[operationId] == nil then
+			alliance.operationFingerprints[operationId] = fingerprint
+		end
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean HasSocialOperation(table alliance, string operationId)
+		-- Checks the bounded idempotency window used only by high-volume social mutations.
+		return operationId ~= nil and operationId ~= "" and alliance.socialOps[operationId] == true
+	end
+
+	@ExecSpace("ServerOnly")
+	method void RememberSocialOperation(table alliance, string operationId)
+		-- Retains only the newest social operation ids while leaving financial idempotency unchanged.
+		if operationId == nil or operationId == "" or alliance.socialOps[operationId] == true then
+			return
+		end
+		alliance.socialOps[operationId] = true
+		table.insert(alliance.socialOpOrder, operationId)
+		local retained = _AllianceCatalogLogic:GetRuleInteger("SOCIAL_OPERATION_RETAINED")
+		while #alliance.socialOpOrder > retained do
+			local expired = table.remove(alliance.socialOpOrder, 1)
+			alliance.socialOps[expired] = nil
+		end
+	end
+
+	@ExecSpace("ServerOnly")
+	method string NormalizeSocialText(string value)
+		-- Trims and flattens one social message before it can enter shared storage or a client DTO.
+		local text = tostring(value or "")
+		local sanitized, replacementCount = string.gsub(text, "%c", " ")
+		text = sanitized
+		text = string.match(text, "^%s*(.-)%s*$") or ""
+		return text
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer Utf8Length(string value)
+		-- Counts UTF-8 code points so Korean chat limits do not split a multibyte character.
+		local count = 0
+		for index = 1, string.len(value or "") do
+			local byteValue = string.byte(value, index)
+			if byteValue < 128 or byteValue >= 192 then
+				count += 1
+			end
+		end
+		return count
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer HashString(string value)
+		-- Produces a stable positive server seed from identifiers that clients cannot override through score fields.
+		local hash = 216613626
+		for index = 1, string.len(value or "") do
+			hash = (hash * 16777619 + string.byte(value, index)) % 2147483647
+		end
+		return math.max(1, hash)
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer DeterministicRoll(integer seed, integer salt)
+		-- Returns a deterministic 0..9999 roll for one server-authored node transition.
+		return math.floor((seed + salt * 48271 + salt * salt * 31) % 10000)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GetOperationPolicy()
+		-- Exposes a defensive policy projection owned by the typed catalogue.
+		return _AllianceCatalogLogic:GetOperationPolicy()
+	end
+
+end

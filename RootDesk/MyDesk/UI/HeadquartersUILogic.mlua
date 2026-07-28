@@ -1,5 +1,6 @@
 @Logic
 script HeadquartersUILogic extends Logic
+	-- Support entry contract: headquarters lifecycle support logic receives this facade as a typed view (R-2).
 
 	property Entity ScreenRoot = "b0078b38-6249-428b-a7cb-cb82a026ceb0"
 
@@ -150,8 +151,9 @@ script HeadquartersUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void OnBeginPlay()
+		_HeadquartersLifecycleSupportLogic:RegisterView("default", self)
 		-- Delegates OnBeginPlay while this class preserves its public compatibility boundary.
-		_HeadquartersLifecycleSupportLogic:SupportOnBeginPlay(self)
+		_HeadquartersLifecycleSupportLogic:SupportOnBeginPlay("default")
 	end
 
 	@ExecSpace("ClientOnly")
@@ -527,7 +529,132 @@ script HeadquartersUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void OnEndPlay()
 		-- Delegates OnEndPlay while this class preserves its public compatibility boundary.
-		_HeadquartersLifecycleSupportLogic:SupportOnEndPlay(self)
+		_HeadquartersLifecycleSupportLogic:SupportOnEndPlay("default")
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean HandleHeadquartersConvenienceResult(table result)
+		local home = result.convenience ~= nil and result.convenience.homeCosmetic or nil
+		self.HomeCosmeticText.Text = home ~= nil
+			and (_PresentationCopyCatalogLogic:Text("ui.headquarters.077")
+			.. home.selectedName)
+			or _PresentationCopyCatalogLogic:Text("ui.headquarters.078")
+		local reward = result.convenience ~= nil and result.convenience.firstEscapeReward or nil
+		if reward ~= nil and reward.offerId ~= nil and reward.offerId ~= ""
+			and reward.offerId ~= self.FirstEscapePromptedOfferId then
+			self.FirstEscapePromptedOfferId = reward.offerId
+			self.ScreenRoot.Enable = false
+			_UIScreenStateLogic:Navigate("OPEN_FIRST_ESCAPE_REWARD", _HttpService:JSONEncode(reward))
+			return true
+		end
+		return false
+	end
+
+	@ExecSpace("ClientOnly")
+	method void HandleHeadquartersAllianceResult(string operation, table result)
+		local alliance = result.alliance
+		self:RenderAllianceDto(alliance, result)
+		if operation == "GetAllianceSocial" or operation == "AllianceChatSend" or operation == "AllianceNoticeSet"
+			or operation == "AllianceIdentity" then
+			self:RenderAllianceSocial(alliance)
+			if operation == "AllianceChatSend" or operation == "AllianceNoticeSet" then
+				self.ChatInput.Text = ""
+			end
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void HandleHeadquartersSeasonResult(string operation, table result)
+		local season = result.season or {}
+		local registration = season.playerRegistration or {}
+		if operation == "RegisterSeason" and registration.registered == true then
+			self.SelectedLeague = registration.league or self.SelectedLeague
+		end
+		self:UpdateLeagueButtons()
+		local lines = self:BuildHeadquartersSeasonLines(season, registration)
+		self.ChampionsBody.Text = table.concat(lines, "\n")
+		if operation == "SeasonCosmetic" then
+			self.HomeCosmeticText.Text = _PresentationCopyCatalogLogic:Text("ui.headquarters.109")
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method table BuildHeadquartersSeasonLines(table season, table registration)
+		local league = season.leagues ~= nil and season.leagues[self.SelectedLeague] or {}
+		local ranking = league.ranking or {}
+		local conditions = season.conditions or {}
+		local leagueName = self.SelectedLeague == "MAJOR"
+			and _PresentationCopyCatalogLogic:Text("ui.headquarters.074")
+			or _PresentationCopyCatalogLogic:Text("ui.headquarters.075")
+		local stateNames = { REGISTRATION = _PresentationCopyCatalogLogic:Text("ui.headquarters.079"),
+			PRELIMINARY = _PresentationCopyCatalogLogic:Text("ui.headquarters.080"),
+			BRACKET = _PresentationCopyCatalogLogic:Text("ui.headquarters.081"),
+			COMPLETE = _PresentationCopyCatalogLogic:Text("ui.headquarters.082") }
+		local bracketNames = { NOT_READY = _PresentationCopyCatalogLogic:Text("ui.headquarters.083"),
+			READY = _PresentationCopyCatalogLogic:Text("ui.headquarters.084"),
+			RUNNING = _PresentationCopyCatalogLogic:Text("ui.headquarters.081"),
+			COMPLETE = _PresentationCopyCatalogLogic:Text("ui.headquarters.085") }
+		local mutationNames = { FOG_OF_WAR = _PresentationCopyCatalogLogic:Text("ui.headquarters.086"),
+			SUPPLY_SCARCITY = _PresentationCopyCatalogLogic:Text("ui.headquarters.087"),
+			ELITE_SURGE = _PresentationCopyCatalogLogic:Text("ui.headquarters.088") }
+		local terrainNames = { FOREST_RUINS = _PresentationCopyCatalogLogic:Text("ui.headquarters.089"),
+			VOLCANIC_CAVERN = _PresentationCopyCatalogLogic:Text("ui.headquarters.090"),
+			SNOWFIELD = _PresentationCopyCatalogLogic:Text("ui.headquarters.091") }
+		local lines = {
+			_PresentationCopyCatalogLogic:Text("ui.headquarters.092")
+				.. tostring(season.seasonId
+				or "-")
+				.. " · "
+				.. leagueName
+				.. _PresentationCopyCatalogLogic:Text("ui.headquarters.093")
+				.. (stateNames[league.state]
+				or _PresentationCopyCatalogLogic:Text("ui.headquarters.079")),
+			_PresentationCopyCatalogLogic:Text("ui.headquarters.094")
+				.. tostring(league.entrantCount
+				or 0)
+				.. _PresentationCopyCatalogLogic:Text("ui.headquarters.095")
+				.. tostring(league.preliminaryRoundsCompleted
+				or 0)
+				.. "/"
+				.. tostring(league.preliminaryRoundCount
+				or 0)
+				.. " · "
+				.. (bracketNames[league.bracketState]
+				or _PresentationCopyCatalogLogic:Text("ui.headquarters.083")),
+			_PresentationCopyCatalogLogic:Text("ui.headquarters.096")
+				.. (mutationNames[conditions.mutationId]
+				or _PresentationCopyCatalogLogic:Text("ui.headquarters.097"))
+				.. _PresentationCopyCatalogLogic:Text("ui.headquarters.098")
+				.. (terrainNames[conditions.terrainId]
+				or _PresentationCopyCatalogLogic:Text("ui.headquarters.099")),
+			registration.registered == true
+				and (_PresentationCopyCatalogLogic:Text("ui.headquarters.100")
+				.. tostring(registration.league)
+				.. _PresentationCopyCatalogLogic:Text("ui.headquarters.101")
+				.. tostring(registration.squadCount
+				or 0)
+				.. _PresentationCopyCatalogLogic:Text("ui.headquarters.102"))
+				or _PresentationCopyCatalogLogic:Text("ui.headquarters.103"),
+		}
+		if league.devFallback ~= nil and league.devFallback ~= "" then
+			table.insert(lines, _PresentationCopyCatalogLogic:Text("ui.headquarters.104"))
+		end
+		local rankingRows = _UIPresentationRuleCatalogLogic:GetInteger("HEADQUARTERS_RANKING_ROWS")
+		for index = 1, math.min(rankingRows, #ranking) do
+			local row = ranking[index]
+			table.insert(lines,
+				tostring(row.rank
+					or index)
+					.. _PresentationCopyCatalogLogic:Text("ui.headquarters.105")
+					.. tostring(row.displayName
+					or _PresentationCopyCatalogLogic:Text("ui.headquarters.106"))
+					.. " · "
+					.. tostring(row.score
+					or 0)
+					.. _PresentationCopyCatalogLogic:Text("ui.headquarters.107"))
+		end
+		table.insert(lines, _PresentationCopyCatalogLogic:Text("ui.headquarters.108"))
+		return lines
 	end
 
 	@ExecSpace("ClientOnly")
@@ -575,17 +702,7 @@ script HeadquartersUILogic extends Logic
 			return
 		end
 		if operation == "GetConvenience" or operation == "SetHomeCosmetic" then
-			local home = result.convenience ~= nil and result.convenience.homeCosmetic or nil
-			self.HomeCosmeticText.Text = home ~= nil
-				and (_PresentationCopyCatalogLogic:Text("ui.headquarters.077")
-				.. home.selectedName)
-				or _PresentationCopyCatalogLogic:Text("ui.headquarters.078")
-			local reward = result.convenience ~= nil and result.convenience.firstEscapeReward or nil
-			if reward ~= nil and reward.offerId ~= nil and reward.offerId ~= ""
-				and reward.offerId ~= self.FirstEscapePromptedOfferId then
-				self.FirstEscapePromptedOfferId = reward.offerId
-				self.ScreenRoot.Enable = false
-				_UIScreenStateLogic:Navigate("OPEN_FIRST_ESCAPE_REWARD", _HttpService:JSONEncode(reward))
+			if self:HandleHeadquartersConvenienceResult(result) then
 				return
 			end
 		elseif operation == "GetRunHistory" then
@@ -599,102 +716,20 @@ script HeadquartersUILogic extends Logic
 			or operation == "AllianceWarDispatch" or operation == "AllianceWarClaim" or operation == "DonateAlliance"
 			or operation == "GetAllianceSocial" or operation == "AllianceChatSend" or operation == "AllianceNoticeSet"
 			or operation == "AllianceIdentity" then
-			local alliance = result.alliance
-			self:RenderAllianceDto(alliance, result)
-			if operation == "GetAllianceSocial" or operation == "AllianceChatSend" or operation == "AllianceNoticeSet"
-				or operation == "AllianceIdentity" then
-				self:RenderAllianceSocial(alliance)
-				if operation == "AllianceChatSend" or operation == "AllianceNoticeSet" then
-					self.ChatInput.Text = ""
-				end
-			end
+			self:HandleHeadquartersAllianceResult(operation, result)
 		elseif operation == "RegisterSeason" or operation == "GetSeason" or operation == "SeasonCosmetic" then
-			local season = result.season or {}
-			local registration = season.playerRegistration or {}
-			if operation == "RegisterSeason" and registration.registered == true then
-				self.SelectedLeague = registration.league or self.SelectedLeague
-			end
-			self:UpdateLeagueButtons()
-			local league = season.leagues ~= nil and season.leagues[self.SelectedLeague] or {}
-			local ranking = league.ranking or {}
-			local conditions = season.conditions or {}
-			local leagueName = self.SelectedLeague == "MAJOR"
-				and _PresentationCopyCatalogLogic:Text("ui.headquarters.074")
-				or _PresentationCopyCatalogLogic:Text("ui.headquarters.075")
-			local stateNames = { REGISTRATION = _PresentationCopyCatalogLogic:Text("ui.headquarters.079"),
-				PRELIMINARY = _PresentationCopyCatalogLogic:Text("ui.headquarters.080"),
-				BRACKET = _PresentationCopyCatalogLogic:Text("ui.headquarters.081"),
-				COMPLETE = _PresentationCopyCatalogLogic:Text("ui.headquarters.082") }
-			local bracketNames = { NOT_READY = _PresentationCopyCatalogLogic:Text("ui.headquarters.083"),
-				READY = _PresentationCopyCatalogLogic:Text("ui.headquarters.084"),
-				RUNNING = _PresentationCopyCatalogLogic:Text("ui.headquarters.081"),
-				COMPLETE = _PresentationCopyCatalogLogic:Text("ui.headquarters.085") }
-			local mutationNames = { FOG_OF_WAR = _PresentationCopyCatalogLogic:Text("ui.headquarters.086"),
-				SUPPLY_SCARCITY = _PresentationCopyCatalogLogic:Text("ui.headquarters.087"),
-				ELITE_SURGE = _PresentationCopyCatalogLogic:Text("ui.headquarters.088") }
-			local terrainNames = { FOREST_RUINS = _PresentationCopyCatalogLogic:Text("ui.headquarters.089"),
-				VOLCANIC_CAVERN = _PresentationCopyCatalogLogic:Text("ui.headquarters.090"),
-				SNOWFIELD = _PresentationCopyCatalogLogic:Text("ui.headquarters.091") }
-			local lines = {
-				_PresentationCopyCatalogLogic:Text("ui.headquarters.092")
-					.. tostring(season.seasonId
-					or "-")
-					.. " · "
-					.. leagueName
-					.. _PresentationCopyCatalogLogic:Text("ui.headquarters.093")
-					.. (stateNames[league.state]
-					or _PresentationCopyCatalogLogic:Text("ui.headquarters.079")),
-				_PresentationCopyCatalogLogic:Text("ui.headquarters.094")
-					.. tostring(league.entrantCount
-					or 0)
-					.. _PresentationCopyCatalogLogic:Text("ui.headquarters.095")
-					.. tostring(league.preliminaryRoundsCompleted
-					or 0)
-					.. "/"
-					.. tostring(league.preliminaryRoundCount
-					or 0)
-					.. " · "
-					.. (bracketNames[league.bracketState]
-					or _PresentationCopyCatalogLogic:Text("ui.headquarters.083")),
-				_PresentationCopyCatalogLogic:Text("ui.headquarters.096")
-					.. (mutationNames[conditions.mutationId]
-					or _PresentationCopyCatalogLogic:Text("ui.headquarters.097"))
-					.. _PresentationCopyCatalogLogic:Text("ui.headquarters.098")
-					.. (terrainNames[conditions.terrainId]
-					or _PresentationCopyCatalogLogic:Text("ui.headquarters.099")),
-				registration.registered == true
-					and (_PresentationCopyCatalogLogic:Text("ui.headquarters.100")
-					.. tostring(registration.league)
-					.. _PresentationCopyCatalogLogic:Text("ui.headquarters.101")
-					.. tostring(registration.squadCount
-					or 0)
-					.. _PresentationCopyCatalogLogic:Text("ui.headquarters.102"))
-					or _PresentationCopyCatalogLogic:Text("ui.headquarters.103"),
-			}
-			if league.devFallback ~= nil and league.devFallback ~= "" then
-				table.insert(lines, _PresentationCopyCatalogLogic:Text("ui.headquarters.104"))
-			end
-			local rankingRows = _UIPresentationRuleCatalogLogic:GetInteger("HEADQUARTERS_RANKING_ROWS")
-			for index = 1, math.min(rankingRows, #ranking) do
-				local row = ranking[index]
-				table.insert(lines,
-					tostring(row.rank
-						or index)
-						.. _PresentationCopyCatalogLogic:Text("ui.headquarters.105")
-						.. tostring(row.displayName
-						or _PresentationCopyCatalogLogic:Text("ui.headquarters.106"))
-						.. " · "
-						.. tostring(row.score
-						or 0)
-						.. _PresentationCopyCatalogLogic:Text("ui.headquarters.107"))
-			end
-			table.insert(lines, _PresentationCopyCatalogLogic:Text("ui.headquarters.108"))
-			self.ChampionsBody.Text = table.concat(lines, "\n")
-			if operation == "SeasonCosmetic" then
-				self.HomeCosmeticText.Text = _PresentationCopyCatalogLogic:Text("ui.headquarters.109")
-			end
+			self:HandleHeadquartersSeasonResult(operation, result)
 		end
 		self:SetState("CONTENT", _PresentationCopyCatalogLogic:Text("ui.headquarters.011"))
+	end
+
+
+	@ExecSpace("ClientOnly")
+	method void ResetSession()
+		-- Clears session-scoped UI state before another screen owns presentation.
+		-- Must not call OnEndPlay: that disconnects every ButtonClickEvent handler and this
+		-- Logic never re-runs OnBeginPlay, which left the whole screen unclickable.
+		_HeadquartersLifecycleSupportLogic:SupportResetSession("default")
 	end
 
 end

@@ -9,16 +9,18 @@ script ResourceHudPresentationLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method table ParseWalletFields(any energy, any wallet)
+		local energyHandle = energy
+		local walletHandle = wallet
 		-- Normalizes optional energy and wallet payloads for HUD rendering.
 		local energyCurrent = 0
 		local energyMax = 0
 		if type(energy) == "table" then
-			energyCurrent = energy.current or 0
-			energyMax = energy.max or 0
+			energyCurrent = energyHandle.current or 0
+			energyMax = energyHandle.max or 0
 		end
 		local cash = 0
 		if type(wallet) == "table" then
-			cash = wallet.premium_cash or 0
+			cash = walletHandle.premium_cash or 0
 		end
 		return {
 			energyCurrent = energyCurrent,
@@ -39,11 +41,12 @@ script ResourceHudPresentationLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void ApplyToText(any textRenderer, any gold, any energy, any wallet)
+		local textRendererHandle = textRenderer
 		-- Applies the shared resource strip to one TextGUIRenderer when bound.
 		if not isvalid(textRenderer) then
 			return
 		end
-		textRenderer.Text = self:BuildText(gold, energy, wallet)
+		textRendererHandle.Text = self:BuildText(gold, energy, wallet)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -56,3 +59,4 @@ script ResourceHudPresentationLogic extends Logic
 	end
 
 end
+

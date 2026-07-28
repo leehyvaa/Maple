@@ -1,0 +1,530 @@
+@Logic
+script HeadlessCombatActionLogic extends Logic
+
+	property any CombatConstsScratch = nil
+
+	@ExecSpace("ServerOnly")
+	method void SetCombatConstsScratch(table combatConsts)
+		-- Caches per-battle catalog integers for the current RunBattle loop without widening cross-Logic RPC arity.
+		self.CombatConstsScratch = combatConsts
+	end
+
+	@ExecSpace("ServerOnly")
+	method void StepUnits(table activeUnits, table units, table projectiles, table cues, integer tick, table rng, table coverage)
+		-- Keep the per-unit FSM in one invocation. Reflected cross-Logic calls inside this hot
+		-- 20 Hz loop previously made a 50-tick 3v3 battle take tens of seconds.
+		local ctx = self:StepUnitsCreateContext(units, projectiles, cues, tick, rng, coverage)
+		self:StepUnitsBindStateHelpers(ctx)
+		self:StepUnitsBindSelectionHelpers(ctx)
+		self:StepUnitsBindMovementHelpers(ctx)
+		for _, unit in ipairs(activeUnits) do
+			if unit.alive then
+				self:StepUnitsAdvanceUnit(ctx, unit)
+			end
+		end
+	end
+
+	@ExecSpace("ServerOnly")
+	method table StepUnitsCreateContext(table units, table projectiles, table cues, integer tick, table rng, table coverage)
+		local ctx = { units = units, projectiles = projectiles, cues = cues, tick = tick, rng = rng, coverage = coverage }
+		local combatConsts = self.CombatConstsScratch or {}
+		ctx.combatConsts = combatConsts
+		ctx.basisPoints = combatConsts.basisPoints or _CombatRuntimeCatalogLogic:GetInteger("BASIS_POINTS")
+		ctx.stepMs = combatConsts.stepMs or _CombatRuntimeCatalogLogic:GetInteger("STEP_MS")
+		ctx.decisionIntervalTicks = combatConsts.decisionIntervalTicks
+			or math.max(1, math.ceil(_CombatRuntimeCatalogLogic:GetInteger("AI_DECISION_INTERVAL_MS") / ctx.stepMs))
+		ctx.activePadding = combatConsts.activePadding
+			or _CombatRuntimeCatalogLogic:GetInteger("ACTIVE_COOLDOWN_RECOVERY_PADDING_TICKS")
+		ctx.activeFloorBp = combatConsts.activeFloorBp
+			or _CombatRuntimeCatalogLogic:GetInteger("ACTIVE_COOLDOWN_FLOOR_BP")
+		ctx.milliPerWorldUnit = combatConsts.milliPerWorldUnit
+			or _CombatRuntimeCatalogLogic:GetInteger("MILLI_PER_WORLD_UNIT")
+		ctx.arenaMin = combatConsts.arenaMin or _CombatSpatialCatalogLogic:GetInteger("ARENA_MIN_POSITION_MILLI")
+		ctx.arenaMax = combatConsts.arenaMax or _CombatSpatialCatalogLogic:GetInteger("ARENA_MAX_POSITION_MILLI")
+		ctx.retreatBoxMarginMilli = math.max(0,
+			_CombatSpatialCatalogLogic:GetInteger("RETREAT_BOX_MARGIN_MILLI"))
+		ctx.moveStepMaxTicks = math.max(1,
+			_CombatSpatialCatalogLogic:GetInteger("MOVE_STEP_MAX_TICKS"))
+		return ctx
+	end
+
+	@ExecSpace("ServerOnly")
+	method void StepUnitsBindStateHelpers(table ctx)
+		-- Binds cue/state/movement-timing closures used by selection and movement helpers.
+		function ctx.movementElapsedTicks(unit)
+			local since = ctx.tick - (unit.lastMovementTick or (ctx.tick - ctx.moveStepMaxTicks))
+			return math.max(1, math.min(since, ctx.moveStepMaxTicks))
+		end
+		function ctx.pushCue(cue)
+			_HeadlessCombatResultLogic:PushCue(ctx.cues, cue)
+		end
+		function ctx.setState(unit, state, untilTick)
+			if unit.state == state and unit.stateUntil == untilTick then
+				return
+			end
+			unit.state = state
+			unit.stateUntil = untilTick
+			ctx.pushCue({ type = "STATE", tick = ctx.tick, unitId = unit.id, state = state })
+		end
+		function ctx.hasAllyBelow(team, hpBp)
+			return _HeadlessCombatUnitTargetLogic:HasAllyBelow(ctx.units, team, hpBp)
+		end
+	end
+
+	@ExecSpace("ServerOnly")
+	method void StepUnitsBindSelectionHelpers(table ctx)
+		-- Binds action/target selection and unit lookup closures for the per-tick FSM.
+		function ctx.conditionMet(unit, skill)
+			local trigger = skill.trigger
+			if trigger ~= nil and trigger.combat_elapsed_sec_gte ~= nil
+				and ctx.tick < math.ceil(trigger.combat_elapsed_sec_gte
+					* (ctx.combatConsts.millisecondsPerSecond
+						or _CombatRuntimeCatalogLogic:GetInteger("MILLISECONDS_PER_SECOND")) / ctx.stepMs) then
+				return false
+			end
+			local condition = skill.targetCondition
+			if condition == nil then
+				return true
+			end
+			if condition.hp_rate_below ~= nil then
+				local thresholdBp = math.floor(condition.hp_rate_below * ctx.basisPoints)
+				if skill.targetRule == "SELF" then
+					return unit.hp * ctx.basisPoints < unit.maxHp * thresholdBp
+				end
+				local desiredTeam = (skill.targetRule == "ALLY_LOWEST_HP" or skill.targetRule == "ALL_ALLIES")
+					and unit.team or (unit.team == "PARTY" and "MONSTER" or "PARTY")
+				return ctx.hasAllyBelow(desiredTeam, thresholdBp)
+			end
+			if condition.average_hp_rate_below ~= nil then
+				local currentHp = 0
+				local maximumHp = 0
+				for _, candidate in ipairs(ctx.units) do
+					if candidate.alive and candidate.team == unit.team then
+						currentHp += candidate.hp
+						maximumHp += candidate.maxHp
+					end
+				end
+				return maximumHp > 0 and currentHp * ctx.basisPoints
+					< maximumHp * math.floor(condition.average_hp_rate_below * ctx.basisPoints)
+			end
+			return true
+		end
+		function ctx.selectAction(unit)
+			if unit.statuses["MANA_SEAL"] ~= nil then
+				return unit.basicSkill
+			end
+			for _, skill in ipairs(unit.skills or {}) do
+				if (unit.cooldownUntil[skill.id] or 0) <= ctx.tick and ctx.conditionMet(unit, skill) then
+					return skill
+				end
+			end
+			return unit.basicSkill
+		end
+		function ctx.selectTarget(unit, rule)
+			if _HeadlessCombatEngagementLogic:IsEnemyRule(rule) then
+				return _HeadlessCombatEngagementLogic:ResolveEnemyTarget(ctx.units, unit, ctx.tick)
+			end
+			return _HeadlessCombatUnitTargetLogic:SelectTarget(ctx.units, unit, rule, ctx.rng)
+		end
+		function ctx.moveSpeed(unit)
+			local slow = unit.statuses["SLOW"]
+			if slow == nil then
+				return unit.speedPerTick
+			end
+			return _CombatFormulaLogic:MulBp(unit.speedPerTick, ctx.basisPoints - slow.magnitudeBp)
+		end
+		function ctx.findUnitById(unitId)
+			if unitId == nil or unitId == "" then
+				return nil
+			end
+			for _, candidate in ipairs(ctx.units) do
+				if candidate.id == unitId then
+					return candidate
+				end
+			end
+			return nil
+		end
+	end
+
+	@ExecSpace("ServerOnly")
+	method void StepUnitsBindMovementPositionHelpers(table ctx)
+		function ctx.clampPosition(positionMilli)
+			if positionMilli < ctx.arenaMin then
+				return ctx.arenaMin
+			end
+			if positionMilli > ctx.arenaMax then
+				return ctx.arenaMax
+			end
+			return positionMilli
+		end
+		function ctx.canRetreat(unit, direction)
+			if direction < 0 then
+				return unit.positionMilli > ctx.arenaMin
+			end
+			return unit.positionMilli < ctx.arenaMax
+		end
+		function ctx.applyMovement(unit, direction, maxDistance)
+			if maxDistance <= 0 then
+				return false
+			end
+			local before = unit.positionMilli
+			local nextPosition = ctx.clampPosition(before + direction * maxDistance)
+			if nextPosition == before then
+				return false
+			end
+			unit.positionMilli = nextPosition
+			return true
+		end
+		function ctx.resolveMovementTarget(unit)
+			local target = ctx.findUnitById(unit.pendingTargetId)
+			if target ~= nil and target.alive then
+				return target
+			end
+			target = ctx.findUnitById(unit.decisionTargetId)
+			if target ~= nil and target.alive then
+				return target
+			end
+			return ctx.selectTarget(unit, "NEAREST")
+		end
+	end
+
+	@ExecSpace("ServerOnly")
+	method void StepUnitsBindMovementApproachRetreat(table ctx)
+		function ctx.tryApproach(unit, target)
+			if _CombatColliderLogic:IsTargetInAttackBox(unit, target, unit.decisionSkill or unit.pendingSkill or unit.basicSkill) then
+				return false
+			end
+			local distance = math.abs(target.positionMilli - unit.positionMilli)
+			local reach = _CombatColliderLogic:ResolveReachMilli(unit,
+				unit.decisionSkill or unit.pendingSkill or unit.basicSkill)
+			if unit.state ~= "RECOVERY" then
+				ctx.setState(unit, "MOVING", 0)
+			end
+			local elapsedTicks = ctx.movementElapsedTicks(unit)
+			local direction = target.positionMilli >= unit.positionMilli and 1 or -1
+			unit.moveGoalMilli = ctx.clampPosition(target.positionMilli - direction * reach)
+			local remainingMilli = math.abs(unit.moveGoalMilli - unit.positionMilli)
+			unit.moveArriveTick = ctx.tick + math.max(1, math.ceil(remainingMilli / math.max(1, ctx.moveSpeed(unit))))
+			ctx.applyMovement(unit, direction, math.min(ctx.moveSpeed(unit) * elapsedTicks, math.max(1, distance - reach)))
+			unit.lastMovementTick = ctx.tick
+			return true
+		end
+		function ctx.tryRetreat(unit, target)
+			if unit.team ~= "PARTY" or unit.ranged ~= true then
+				return false
+			end
+			if ctx.tick >= (unit.nextActionTick or 1) then
+				return false
+			end
+			local retreatSkill = unit.decisionSkill or unit.pendingSkill or unit.basicSkill
+			local reachMilli = _CombatColliderLogic:ResolveReachMilli(unit, retreatSkill)
+			local retreatLimitMilli = math.min(unit.preferredRangeMilli, reachMilli - ctx.retreatBoxMarginMilli)
+			local distance = math.abs(target.positionMilli - unit.positionMilli)
+			local allowanceMilli = retreatLimitMilli - distance
+			if allowanceMilli <= 0 then
+				return false
+			end
+			local direction = target.positionMilli >= unit.positionMilli and -1 or 1
+			if not ctx.canRetreat(unit, direction) then
+				return false
+			end
+			if unit.state ~= "RECOVERY" then
+				ctx.setState(unit, "MOVING", 0)
+			end
+			local elapsedTicks = ctx.movementElapsedTicks(unit)
+			unit.moveGoalMilli = ctx.clampPosition(unit.positionMilli + direction * allowanceMilli)
+			local remainingMilli = math.abs(unit.moveGoalMilli - unit.positionMilli)
+			unit.moveArriveTick = ctx.tick + math.max(1, math.ceil(remainingMilli / math.max(1, ctx.moveSpeed(unit))))
+			ctx.applyMovement(unit, direction, math.min(ctx.moveSpeed(unit) * elapsedTicks, allowanceMilli))
+			unit.lastMovementTick = ctx.tick
+			return true
+		end
+	end
+
+	@ExecSpace("ServerOnly")
+	method void StepUnitsBindMovementHelpers(table ctx)
+		-- Binds spatial movement closures; approach/retreat stay inside the hot loop via ctx locals.
+		self:StepUnitsBindMovementPositionHelpers(ctx)
+		self:StepUnitsBindMovementApproachRetreat(ctx)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void StepUnitsAdvanceUnit(table ctx, table unit)
+		-- Action priority contract (8th pass, fixed): attack-ready in-range -> WINDUP; out-of-range -> approach;
+		-- cooldown ranged party -> retreat; otherwise wait. Melee never retreats.
+		if self:StepUnitsAdvanceUnitHandleStun(ctx, unit) then
+			return
+		end
+		if self:StepUnitsAdvanceUnitHandleWindup(ctx, unit) then
+			return
+		end
+		if self:StepUnitsAdvanceUnitHandleRecovery(ctx, unit) then
+			return
+		end
+		if self:StepUnitsAdvanceUnitHandleCooldown(ctx, unit) then
+			return
+		end
+		if self:StepUnitsAdvanceUnitHandleMoving(ctx, unit) then
+			return
+		end
+		self:StepUnitsAdvanceUnitHandleDecision(ctx, unit)
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean StepUnitsAdvanceUnitHandleStun(table ctx, table unit)
+		-- Freezes stunned units and clears stale movement goals before other phases run.
+		if unit.statuses["STUN"] ~= nil then
+			if unit.state ~= "STUNNED" then
+				ctx.setState(unit, "STUNNED", 0)
+			end
+			unit.moveGoalMilli = nil
+			return true
+		end
+		if unit.state == "STUNNED" then
+			ctx.setState(unit, "IDLE", 0)
+		end
+		return false
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean StepUnitsAdvanceUnitHandleWindup(table ctx, table unit)
+		-- Resolves pending attacks once windup completes and schedules recovery/cooldown.
+		if unit.state ~= "WINDUP" then
+			return false
+		end
+		if ctx.tick >= unit.stateUntil then
+			ctx.setState(unit, "RESOLVING", ctx.tick)
+			local target = nil
+			for _, candidate in ipairs(ctx.units) do
+				if candidate.id == unit.pendingTargetId then
+					target = candidate
+					break
+				end
+			end
+			local pendingSkill = unit.pendingSkill or unit.skill
+			unit.resolvingSkill = pendingSkill
+			if target ~= nil and target.alive then
+				local targetRule = pendingSkill.targetRule or "NEAREST"
+				local attackBox = _CombatColliderLogic:AttackInterval(unit, target, pendingSkill)
+				local hitType = _CombatColliderLogic:ResolveHitType(pendingSkill)
+				local maxTargets = _CombatColliderLogic:ResolveMaxTargets(pendingSkill)
+				ctx.pushCue({ type = "ATTACK_BOX", tick = ctx.tick, unitId = unit.id, skillId = pendingSkill.id,
+					minX = attackBox.minX, maxX = attackBox.maxX, hitType = hitType, maxTargets = maxTargets })
+				if targetRule == "SELF" or targetRule == "ALLY_LOWEST_HP" then
+					_HeadlessCombatEffectLogic:ApplyEffect(unit, target, pendingSkill.effect,
+						ctx.units, ctx.projectiles, ctx.cues, ctx.tick, ctx.rng, ctx.coverage, 1)
+				elseif targetRule == "ALL_ALLIES" then
+					for _, candidate in ipairs(ctx.units) do
+						if candidate.alive and candidate.team == unit.team then
+							_HeadlessCombatEffectLogic:ApplyEffect(unit, candidate, pendingSkill.effect,
+								ctx.units, ctx.projectiles, ctx.cues, ctx.tick, ctx.rng, ctx.coverage, 1)
+						end
+					end
+				else
+					local isProjectile = pendingSkill.projectile == true
+						or (pendingSkill.effect ~= nil and pendingSkill.effect.kind == "SPAWN_PROJECTILE")
+					if isProjectile then
+						local launchEffect = pendingSkill.effect
+						if launchEffect.kind ~= "SPAWN_PROJECTILE" then
+							launchEffect = {
+								kind = "SPAWN_PROJECTILE",
+								projectileKind = pendingSkill.projectileKind or "ARROW",
+								speedMilliPerTick = pendingSkill.projectileSpeedMilliPerTick
+									or _CombatSpatialCatalogLogic:GetInteger("PROJECTILE_DEFAULT_SPEED_PER_TICK"),
+								impact = pendingSkill.effect
+							}
+						end
+						_HeadlessCombatEffectLogic:ApplyEffect(unit, target, launchEffect,
+							ctx.units, ctx.projectiles, ctx.cues, ctx.tick, ctx.rng, ctx.coverage, 1)
+					else
+						local hitTargets = _CombatColliderLogic:CollectSkillHitTargets(
+							ctx.units, unit, target, pendingSkill, ctx.rng, ctx.tick)
+						for _, hitTarget in ipairs(hitTargets) do
+							_HeadlessCombatEffectLogic:ApplyEffect(unit, hitTarget, pendingSkill.effect,
+								ctx.units, ctx.projectiles, ctx.cues, ctx.tick, ctx.rng, ctx.coverage, 1)
+						end
+					end
+				end
+			end
+			ctx.setState(unit, "RECOVERY", ctx.tick + pendingSkill.recoveryTicks)
+			local cooldownTicks = pendingSkill.id == unit.basicSkill.id and pendingSkill.cooldownTicks
+				or math.max(1, pendingSkill.recoveryTicks + ctx.activePadding)
+			local slow = unit.statuses["SLOW"]
+			if slow ~= nil and pendingSkill.id == unit.basicSkill.id then
+				cooldownTicks = math.ceil(cooldownTicks * (ctx.basisPoints + slow.magnitudeBp) / ctx.basisPoints)
+			end
+			local activeCooldownBp = (unit.modifiers or {}).activeCooldownBp or 0
+			local skillCooldown = pendingSkill.id == unit.basicSkill.id and pendingSkill.cooldownTicks
+				or math.max(1, math.ceil(pendingSkill.cooldownTicks
+					* math.max(ctx.activeFloorBp, ctx.basisPoints + activeCooldownBp) / ctx.basisPoints))
+			unit.cooldownUntil[pendingSkill.id] = ctx.tick + skillCooldown
+			unit.nextActionTick = ctx.tick + cooldownTicks
+			unit.nextDecisionTick = math.max(unit.nextDecisionTick or 1, unit.nextActionTick)
+			unit.pendingSkill = nil
+		end
+		return true
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean StepUnitsAdvanceUnitHandleRecovery(table ctx, table unit)
+		-- During recovery, units may reposition but cannot start a new attack until recovery ends.
+		if unit.state ~= "RECOVERY" then
+			return false
+		end
+		local recoveryTarget = ctx.resolveMovementTarget(unit)
+		if recoveryTarget ~= nil then
+			if not ctx.tryApproach(unit, recoveryTarget) then
+				ctx.tryRetreat(unit, recoveryTarget)
+			end
+		end
+		if ctx.tick >= unit.stateUntil then
+			ctx.setState(unit, "IDLE", 0)
+			return false
+		end
+		return true
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean StepUnitsAdvanceUnitHandleCooldown(table ctx, table unit)
+		-- Cooldown wakeup. This is the only window where retreat is legal, and tryRetreat keeps
+		-- the target inside the attack box so the next ready ctx.tick can fire without re-approaching.
+		if ctx.tick >= unit.nextActionTick then
+			return false
+		end
+		local waitTarget = ctx.resolveMovementTarget(unit)
+		if waitTarget ~= nil then
+			if not ctx.tryApproach(unit, waitTarget) then
+				ctx.tryRetreat(unit, waitTarget)
+			end
+		end
+		unit.nextDecisionTick = math.max(unit.nextDecisionTick or 1, ctx.tick + ctx.decisionIntervalTicks)
+		return true
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean StepUnitsAdvanceUnitHandleMoving(table ctx, table unit)
+		-- Attack is off cooldown: close the gap only. Retreating here is what produced the
+		-- "runs away while ready to shoot" oscillation, so it is intentionally not called.
+		if unit.state ~= "MOVING" or ctx.tick >= (unit.nextDecisionTick or 1) then
+			return false
+		end
+		local moveTarget = ctx.resolveMovementTarget(unit)
+		if moveTarget ~= nil then
+			ctx.tryApproach(unit, moveTarget)
+		end
+		return true
+	end
+
+	@ExecSpace("ServerOnly")
+	method void StepUnitsAdvanceUnitHandleDecision(table ctx, table unit)
+		-- Chooses the next skill/target and either approaches or enters windup when in range.
+		local actionSkill = unit.decisionSkill
+		local target = ctx.findUnitById(unit.decisionTargetId)
+		local decisionDue = ctx.tick >= (unit.nextDecisionTick or 1)
+		local assignedTargetMissing = (unit.decisionTargetId or "") ~= "" and target == nil
+		if actionSkill == nil or assignedTargetMissing
+			or (target ~= nil and not target.alive) or decisionDue then
+			actionSkill = ctx.selectAction(unit)
+			target = ctx.selectTarget(unit, actionSkill.targetRule)
+			unit.decisionSkill = actionSkill
+			unit.decisionTargetId = target ~= nil and target.id or ""
+			unit.nextDecisionTick = ctx.tick + ctx.decisionIntervalTicks
+			unit.aiDecisionCount = (unit.aiDecisionCount or 0) + 1
+			if target ~= nil and unit.detectedOnce ~= true then
+				unit.detectedOnce = true
+				ctx.pushCue({ type = "DETECT", tick = ctx.tick, unitId = unit.id, targetId = target.id })
+			end
+			if target ~= nil then
+				local lastCueTargetId = unit.lastChaseCueTargetId or ""
+				local lastCueTick = unit.lastChaseCueTick or -1000000
+				if target.id ~= lastCueTargetId and ctx.tick - lastCueTick >= ctx.decisionIntervalTicks then
+					ctx.pushCue({ type = "CHASE_TARGET", tick = ctx.tick, unitId = unit.id, targetId = target.id })
+					unit.lastChaseCueTargetId = target.id
+					unit.lastChaseCueTick = ctx.tick
+				end
+			end
+		end
+		if target == nil then
+			unit.lastChaseCueTargetId = ""
+			unit.moveGoalMilli = nil
+			return
+		end
+		if not _CombatColliderLogic:IsTargetInAttackBox(unit, target, actionSkill) then
+			ctx.tryApproach(unit, target)
+			return
+		end
+		-- In attack range: always attack when ready. Kiting happens only during recovery / wait.
+		unit.pendingTargetId = target.id
+		unit.pendingSkill = actionSkill
+		unit.decisionSkill = nil
+		unit.decisionTargetId = ""
+		unit.lastMovementTick = nil
+		unit.moveGoalMilli = nil
+		ctx.setState(unit, "WINDUP", ctx.tick + actionSkill.windupTicks)
+		ctx.pushCue({ type = "WINDUP", tick = ctx.tick, sourceId = unit.id, targetId = target.id, skillId = actionSkill.id,
+			windupTicks = actionSkill.windupTicks, recoveryTicks = actionSkill.recoveryTicks, stepMs = ctx.stepMs })
+	end
+
+
+	@ExecSpace("ServerOnly")
+	method void StepUnit(table unit, table units, table projectiles, table cues, integer tick, table rng, table coverage)
+		-- Compatibility wrapper for callers that advance one combatant at a time.
+		self:StepUnits({ unit }, units, projectiles, cues, tick, rng, coverage)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table SelectActionSkill(table unit, table units, integer tick)
+		-- Performs select action skill within the script's declared authority.
+		if _HeadlessCombatUnitTargetLogic:HasStatus(unit, "MANA_SEAL") then
+			return unit.basicSkill
+		end
+		for _, skill in ipairs(unit.skills or {}) do
+			if (unit.cooldownUntil[skill.id] or 0) <= tick and self:IsSkillConditionMet(unit, units, skill, tick) then
+				return skill
+			end
+		end
+		return unit.basicSkill
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean IsSkillConditionMet(table unit, table units, table skill, integer tick)
+		-- Returns whether the current state satisfies the skill condition met condition.
+		local basisPoints = _CombatRuntimeCatalogLogic:GetInteger("BASIS_POINTS")
+		local trigger = skill.trigger
+		if trigger ~= nil and trigger.combat_elapsed_sec_gte ~= nil then
+			local requiredTick = math.ceil(trigger.combat_elapsed_sec_gte
+				* _CombatRuntimeCatalogLogic:GetInteger("MILLISECONDS_PER_SECOND")
+				/ _CombatRuntimeCatalogLogic:GetInteger("STEP_MS"))
+			if tick < requiredTick then
+				return false
+			end
+		end
+		local condition = skill.targetCondition
+		if condition == nil then
+			return true
+		end
+		if condition.hp_rate_below ~= nil then
+			local thresholdBp = math.floor(condition.hp_rate_below * basisPoints)
+			if skill.targetRule == "SELF" then
+				return unit.hp * basisPoints < unit.maxHp * thresholdBp
+			end
+			local desiredTeam = skill.targetRule == "ALLY_LOWEST_HP" or skill.targetRule == "ALL_ALLIES"
+				and unit.team or (unit.team == "PARTY" and "MONSTER" or "PARTY")
+			return _HeadlessCombatUnitTargetLogic:HasAllyBelow(units, desiredTeam, thresholdBp)
+		end
+		if condition.average_hp_rate_below ~= nil then
+			local currentHp = 0
+			local maximumHp = 0
+			for _, candidate in ipairs(units) do
+				if candidate.alive and candidate.team == unit.team then
+					currentHp += candidate.hp
+					maximumHp += candidate.maxHp
+				end
+			end
+			return maximumHp > 0
+				and currentHp * basisPoints < maximumHp * math.floor(condition.average_hp_rate_below * basisPoints)
+		end
+		return true
+	end
+
+end

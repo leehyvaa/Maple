@@ -1,0 +1,576 @@
+@Logic
+script HeadlessCombatEffectLogic extends Logic
+
+	@ExecSpace("ServerOnly")
+	method void AdvanceTick(table units, table projectiles, table cues, integer tick, table rng, table coverage)
+		-- Preserve the original status -> shield -> projectile order while crossing the Logic
+		-- boundary only once per simulated tick.
+		self:TickStatuses(units, cues, tick, coverage)
+		self:TickShields(units, cues, tick)
+		self:LandProjectiles(units, projectiles, cues, tick, rng, coverage)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void ApplyEffect(table sourceIn, table primaryTarget, table effect, table units, table projectiles, table cues, integer tick, table rng, table coverage, integer depth)
+		local source = sourceIn
+		-- Applies one authoritative effect node with bounded recursion and formula normalization.
+		if effect == nil or depth > _CombatRuntimeCatalogLogic:GetInteger("MAX_EFFECT_DEPTH") then
+			return
+		end
+		local basisPoints = _CombatRuntimeCatalogLogic:GetInteger("BASIS_POINTS")
+		coverage[effect.kind] = true
+		local target = primaryTarget
+		if effect.targetRule == "CLOSER_ALLIES" then
+			if target == nil or target.team ~= source.team
+				or not _HeadlessCombatDamageResolutionLogic:IsCloserAllyToEnemy(target, source, units) then
+				return
+			end
+		elseif effect.targetRule == "SELF" then
+			-- ALL_ALLIES skills fan out their parent sequence. A nested SELF child must still
+			-- execute once, otherwise one cast creates a shield/status stack per ally.
+			source.selfEffectApplications = source.selfEffectApplications or {}
+			local selfKey = tostring(tick) .. ":" .. tostring(source.resolvingSkill ~= nil and source.resolvingSkill.id or "")
+				.. ":" .. tostring(effect.kind) .. ":" .. tostring(effect.durationTicks or 0)
+				.. ":" .. tostring(effect.amount or effect.valueBp or effect.maxHpRateBp or 0)
+			if source.selfEffectApplications[selfKey] == true then
+				return
+			end
+			source.selfEffectApplications[selfKey] = true
+			target = source
+		elseif effect.targetRule ~= nil then
+			target = _HeadlessCombatUnitTargetLogic:SelectTarget(units, source, effect.targetRule, rng)
+		end
+		if target == nil then
+			return
+		end
+		if effect.condition == "TARGET_NEAREST" then
+			local nearest = _HeadlessCombatEngagementLogic:ResolveEnemyTarget(units, source, tick)
+			if nearest == nil or nearest.id ~= target.id then
+				return
+			end
+		end
+		
+		if effect.kind == "DAMAGE" then
+			self:ApplyDamageKindEffect(source, target, effect, units, projectiles, cues, tick, rng, basisPoints)
+		else
+			self:ApplySecondaryKindEffects(source, target, effect, units, projectiles, cues, tick, rng, coverage, depth, basisPoints)
+		end
+	end
+
+	@ExecSpace("ServerOnly")
+	method void ApplySecondaryKindEffects(table source, table target, table effect, table units, table projectiles, table cues, integer tick, table rng, table coverage, integer depth, integer basisPoints)
+		if effect.kind == "TAUNT" then
+			self:ApplyTauntKindEffect(source, target, effect, units, cues, tick)
+		elseif effect.kind == "REPOSITION" then
+			self:ApplyRepositionKindEffect(source, target, effect, cues, tick)
+		elseif effect.kind == "HEAL" then
+			self:ApplyHealKindEffect(source, target, effect, units, cues, tick, basisPoints)
+		elseif effect.kind == "ADD_SHIELD" or effect.kind == "APPLY_STATUS"
+			or effect.kind == "TEMP_DAMAGE_DONE" or effect.kind == "TEMP_HEALING_DONE"
+			or effect.kind == "TEMP_DAMAGE_REDUCTION" or effect.kind == "DISPEL_ONE" then
+			self:ApplyBuffKindEffects(source, target, effect, units, cues, tick, rng, basisPoints)
+		else
+			self:ApplyProjectileKindEffects(source, target, effect, units, projectiles, cues, tick, rng, coverage, depth)
+		end
+	end
+
+	@ExecSpace("ServerOnly")
+	method void ApplyRepositionKindEffect(table sourceIn, table target, table effect, table cues, integer tick)
+		local source = sourceIn
+
+			local offset = math.max(0, effect.offsetMilli or _CombatSpatialCatalogLogic:GetInteger("BODY_WIDTH_MILLI"))
+			local direction = target.positionMilli >= source.positionMilli and 1 or -1
+			local nextPosition = target.positionMilli
+			if effect.mode == "BEHIND_TARGET" then
+				nextPosition += direction * offset
+			elseif effect.mode == "FRONT_OF_TARGET" then
+				nextPosition -= direction * offset
+			elseif effect.positionMilli ~= nil then
+				nextPosition = effect.positionMilli
+			end
+			nextPosition = math.max(_CombatSpatialCatalogLogic:GetInteger("ARENA_MIN_POSITION_MILLI"),
+				math.min(_CombatSpatialCatalogLogic:GetInteger("ARENA_MAX_POSITION_MILLI"), nextPosition))
+			source.positionMilli = nextPosition
+			source.decisionTargetId = ""
+			source.nextDecisionTick = tick
+			_HeadlessCombatResultLogic:PushCue(cues, { type = "TELEPORT", tick = tick,
+				unitId = source.id, targetId = target.id, positionMilli = nextPosition })
+			if (effect.yOffsetMilli or 0) ~= 0 then
+				_HeadlessCombatResultLogic:PushCue(cues, { type = "Y_OFFSET", tick = tick,
+					unitId = source.id, offsetMilli = effect.yOffsetMilli, presentationOnly = true })
+			end
+	end
+
+	@ExecSpace("ServerOnly")
+	method void ApplyTauntKindEffect(table source, table target, table effect, table units, table cues, integer tick)
+
+			local radiusMilli = effect.radiusMilli
+			if radiusMilli == nil or radiusMilli <= 0 then
+				log("DE-COMBAT TAUNT_SKIPPED source=" .. tostring(source.id) .. " reason=MISSING_RADIUS")
+			else
+			local durationTicks = math.max(1, effect.durationTicks or 1)
+			local maxTargets = math.max(1, effect.maxTargets
+				or _CombatSpatialCatalogLogic:GetInteger("DEFAULT_MAX_TARGETS"))
+			local candidates = {}
+			for _, candidate in ipairs(units) do
+				if candidate.alive and candidate.team ~= source.team
+					and math.abs(candidate.positionMilli - source.positionMilli) <= radiusMilli then
+					table.insert(candidates, candidate)
+				end
+			end
+			table.sort(candidates, function(a, b) return a.stableIndex < b.stableIndex end)
+			for index = 1, math.min(maxTargets, #candidates) do
+				local candidate = candidates[index]
+				candidate.aggroLockSourceId = source.id
+				candidate.aggroLockUntilTick = tick + durationTicks
+				candidate.decisionTargetId = source.id
+				candidate.nextDecisionTick = tick
+				_HeadlessCombatResultLogic:PushCue(cues, { type = "TAUNT", tick = tick,
+					sourceId = source.id, targetId = candidate.id,
+					expireTick = candidate.aggroLockUntilTick })
+			end
+			end
+	end
+
+	@ExecSpace("ServerOnly")
+	method void ApplyBuffKindEffects(table source, table target, table effect, table units, table cues, integer tick, table rng, integer basisPoints)
+		if effect.kind == "ADD_SHIELD" then
+			local shieldAmount = effect.amount or 0
+			shieldAmount += math.floor(target.maxHp * (effect.maxHpRateBp or 0) / basisPoints)
+			local sourceStats = source.stats or {}
+			for statName, scale in pairs(effect.bonusStats or {}) do
+				shieldAmount += _FixedPointMathLogic:RoundHalfUp((sourceStats[statName] or 0) * scale)
+			end
+			shieldAmount = math.max(0, math.min(_HeadlessCombatDamageResolutionLogic:GetShieldCapacityRemaining(target), shieldAmount))
+			if shieldAmount > 0 then
+				table.insert(target.shieldStacks, { amount = shieldAmount, expireTick = tick + effect.durationTicks })
+				_HeadlessCombatResultLogic:PushCue(cues,
+					{ type = "SHIELD_ADD",
+					tick = tick,
+					sourceId = source.id,
+					targetId = target.id,
+					amount = shieldAmount,
+					expireTick = tick + effect.durationTicks })
+			end
+		elseif effect.kind == "APPLY_STATUS" then
+			self:ApplyStatusKindEffect(source, target, effect, cues, tick, basisPoints)
+		elseif effect.kind == "TEMP_DAMAGE_DONE" or effect.kind == "TEMP_HEALING_DONE"
+			or effect.kind == "TEMP_DAMAGE_REDUCTION" then
+			_HeadlessCombatDamageResolutionLogic:AddTemporaryStatus(source, target, effect, cues, tick)
+		elseif effect.kind == "DISPEL_ONE" then
+			self:ApplyDispelKindEffect(source, target, effect, cues, tick, basisPoints, rng)
+		end
+	end
+
+	@ExecSpace("ServerOnly")
+	method void ApplyStatusKindEffect(table source, table targetIn, table effect, table cues, integer tick, integer basisPoints)
+		local target = targetIn
+		local duration = _CombatFormulaLogic:ReduceStatusDuration(effect.durationTicks, target)
+		local magnitudeBp = effect.magnitudeBp or 0
+		if effect.statusId == "VULNERABLE" and magnitudeBp <= basisPoints then
+			magnitudeBp = basisPoints + magnitudeBp
+		end
+		local existing = target.statuses[effect.statusId]
+		if existing == nil or magnitudeBp >= (existing.magnitudeBp or 0) then
+			target.statuses[effect.statusId] = { id = effect.statusId, expireTick = tick + duration,
+				tickInterval = effect.tickInterval or 0, nextTick = tick + (effect.tickInterval or duration),
+				amount = effect.amount or 0, magnitudeBp = magnitudeBp, sourceId = source.id }
+		elseif existing ~= nil then
+			existing.expireTick = math.max(existing.expireTick or tick, tick + duration)
+		end
+		if effect.statusId == "VULNERABLE" then
+			target.vulnerableBp = math.max(target.vulnerableBp or basisPoints, magnitudeBp)
+		end
+		_HeadlessCombatResultLogic:PushCue(cues,
+			{ type = "STATUS_ADD",
+			tick = tick,
+			sourceId = source.id,
+			targetId = target.id,
+			statusId = effect.statusId,
+			expireTick = tick + duration })
+	end
+
+	@ExecSpace("ServerOnly")
+	method void ApplyDispelKindEffect(table source, table targetIn, table effect, table cues, integer tick, integer basisPoints, table rng)
+		local target = targetIn
+		local harmful = {}
+		for statusKey, status in pairs(target.statuses or {}) do
+			local statusId = status.id or statusKey
+			if statusId == "STUN" or statusId == "SLOW" or statusId == "WEAKEN"
+				or statusId == "BLEED" or statusId == "POISON" or statusId == "VULNERABLE"
+				or statusId == "MANA_SEAL" then
+				table.insert(harmful, statusKey)
+			end
+		end
+		table.sort(harmful)
+		if #harmful > 0 and (_HeadlessCombatResultLogic:NextRandom(rng) % basisPoints) < math.max(0,
+			math.min(basisPoints,
+			effect.rateBp or basisPoints)) then
+			local removedKey = harmful[1]
+			local removed = target.statuses[removedKey]
+			target.statuses[removedKey] = nil
+			if removed ~= nil and removed.id == "VULNERABLE" then
+				target.vulnerableBp = basisPoints
+			end
+			_HeadlessCombatResultLogic:PushCue(cues, { type = "STATUS_DISPEL", tick = tick, sourceId = source.id,
+				targetId = target.id, statusId = removed ~= nil and removed.id or removedKey })
+		end
+	end
+
+	@ExecSpace("ServerOnly")
+	method void ApplyHealKindEffect(table sourceIn, table targetIn, table effect, table units, table cues, integer tick, integer basisPoints)
+		local source = sourceIn
+		local target = targetIn
+
+			local base = (effect.baseHeal
+				or 0) + (source.intStat
+				or 0) * (effect.intScale
+				or _CombatRuntimeCatalogLogic:GetInteger("DEFAULT_HEAL_INT_SCALE"))
+			local sourceStats = source.stats or {}
+			local auxiliary = 0
+			for statName, scale in pairs(effect.bonusStats or {}) do
+				auxiliary += (sourceStats[statName] or 0) * scale
+			end
+			if (effect.partyLuckScaleBp or 0) > 0 then
+				local partyLuck = 0
+				for _, candidate in ipairs(units) do
+					if candidate.alive and candidate.team == source.team then
+						partyLuck += (candidate.stats or {}).luck or 0
+						partyLuck += (candidate.modifiers or {}).partyLuckCalcFlat or 0
+					end
+				end
+				auxiliary += math.floor(partyLuck * effect.partyLuckScaleBp / basisPoints)
+			end
+			if base <= 0 then
+				base = source.magic or source.attack
+			end
+			local amount = _CombatFormulaLogic:MulBp(base,
+				effect.coefficientBp or _CombatRuntimeCatalogLogic:GetInteger("DEFAULT_HEAL_COEFFICIENT_BP")) + auxiliary
+			amount += math.floor(target.maxHp * (effect.maxHpRateBp or 0) / basisPoints)
+			amount = _CombatFormulaLogic:MulBp(amount, basisPoints + ((source.modifiers or {}).healingDoneBp or 0))
+			amount = _CombatFormulaLogic:MulBp(amount,
+				basisPoints + _HeadlessCombatDamageResolutionLogic:GetTemporaryStatusValueBp(source,
+				"TEMP_HEALING_DONE",
+				""))
+			if _SkillDefinitionCatalogLogic:HasNormalizedTag(source.resolvingSkill, "lucky") then
+				amount = _CombatFormulaLogic:MulBp(amount, basisPoints + ((source.modifiers or {}).luckySkillEffectBp or 0))
+			end
+			local before = target.hp
+			target.hp = math.min(target.maxHp, target.hp + amount)
+			source.healingDone = (source.healingDone or 0) + (target.hp - before)
+			_HeadlessCombatResultLogic:PushCue(cues,
+				{ type = "HEAL",
+				tick = tick,
+				sourceId = source.id,
+				targetId = target.id,
+				amount = target.hp - before,
+				remainingHp = target.hp })
+			local overheal = math.max(0, amount - (target.maxHp - before))
+			local overhealToShieldBp = (source.modifiers or {}).overhealToShieldBp or 0
+			if overheal > 0 and overhealToShieldBp > 0 then
+				local shieldAmount = math.min(_HeadlessCombatDamageResolutionLogic:GetShieldCapacityRemaining(target),
+					_CombatFormulaLogic:MulBp(overheal,
+					overhealToShieldBp))
+				if shieldAmount > 0 then
+					table.insert(target.shieldStacks,
+						{ amount = shieldAmount,
+						expireTick = tick + _CombatRuntimeCatalogLogic:GetInteger("OVERHEAL_SHIELD_DURATION_TICKS") })
+					_HeadlessCombatResultLogic:PushCue(cues,
+						{ type = "SHIELD_ADD",
+						tick = tick,
+						sourceId = source.id,
+						targetId = target.id,
+						amount = shieldAmount,
+							expireTick = tick + _CombatRuntimeCatalogLogic:GetInteger("OVERHEAL_SHIELD_DURATION_TICKS"),
+							sourceKind = "OVERHEAL" })
+				end
+			end
+	end
+
+	@ExecSpace("ServerOnly")
+	method void ApplyProjectileChainEffect(table source, table target, table effect, table units, table projectiles,
+		table cues, integer tick, table rng, table coverage, integer depth)
+		local visited = {}
+		local chainTarget = target
+		local chainCount = 0
+		local chainLimit = _CombatColliderLogic:ResolveMaxTargets(source.resolvingSkill)
+		for _, child in ipairs(effect.effects or {}) do
+			if chainTarget == nil then
+				break
+			end
+			if chainCount >= chainLimit then
+				break
+			end
+			chainCount += 1
+			visited[chainTarget.id] = true
+			self:ApplyEffect(source, chainTarget, child, units, projectiles, cues, tick, rng, coverage, depth + 1)
+			local nextTarget = nil
+			for _, candidate in ipairs(units) do
+				if candidate.alive and candidate.team == chainTarget.team and visited[candidate.id] ~= true then
+					if nextTarget == nil
+						or math.abs(candidate.positionMilli
+							- chainTarget.positionMilli)
+							< math.abs(nextTarget.positionMilli
+							- chainTarget.positionMilli)
+						or (math.abs(candidate.positionMilli
+							- chainTarget.positionMilli)
+							== math.abs(nextTarget.positionMilli
+							- chainTarget.positionMilli)
+							and candidate.stableIndex < nextTarget.stableIndex) then
+							nextTarget = candidate
+						end
+				end
+			end
+			chainTarget = nextTarget
+		end
+	end
+
+	@ExecSpace("ServerOnly")
+	method void ApplyProjectileKindEffects(table sourceIn, table target, table effect, table units, table projectiles, table cues, integer tick, table rng, table coverage, integer depth)
+		local source = sourceIn
+		if effect.kind == "SPAWN_PROJECTILE" then
+			if #projectiles < _CombatRuntimeCatalogLogic:GetInteger("MAX_PROJECTILES") then
+				local distance = math.abs(target.positionMilli - source.positionMilli)
+				local speed = math.max(1, math.floor(effect.speedMilliPerTick
+					or _CombatSpatialCatalogLogic:GetInteger("PROJECTILE_DEFAULT_SPEED_PER_TICK")))
+				local flightTicks = math.max(1, math.floor((distance + speed - 1) / speed))
+				table.insert(projectiles, { sourceId = source.id, targetId = target.id,
+					launchPositionMilli = source.positionMilli,
+					landingPositionMilli = target.positionMilli,
+					sourceBodyWidthMilli = source.bodyWidthMilli,
+					projectileKind = effect.projectileKind,
+					landingTick = tick + flightTicks,
+					impact = effect.impact,
+					skill = source.resolvingSkill })
+				_HeadlessCombatResultLogic:PushCue(cues,
+					{ type = "PROJECTILE",
+					tick = tick,
+					sourceId = source.id,
+					targetId = target.id,
+					projectileKind = effect.projectileKind,
+					flightTicks = flightTicks })
+			end
+		elseif effect.kind == "MOVE" then
+			source.positionMilli = math.max(_CombatSpatialCatalogLogic:GetInteger("ARENA_MIN_POSITION_MILLI"),
+				math.min(_CombatSpatialCatalogLogic:GetInteger("ARENA_MAX_POSITION_MILLI"),
+					source.positionMilli + effect.distanceMilli))
+			_HeadlessCombatResultLogic:PushCue(cues,
+				{ type = "FORCED_MOVE",
+				tick = tick,
+				unitId = source.id,
+				positionMilli = source.positionMilli })
+		elseif effect.kind == "REPEAT" then
+			local maximumRepeatCount = _CombatRuntimeCatalogLogic:GetInteger("MAX_REPEAT_COUNT")
+			for count = 1, math.min(effect.count, maximumRepeatCount) do
+				self:ApplyEffect(source, target, effect.effect, units, projectiles, cues, tick, rng, coverage, depth + 1)
+			end
+		elseif effect.kind == "CHAIN" then
+			self:ApplyProjectileChainEffect(source, target, effect, units, projectiles, cues, tick, rng, coverage, depth)
+		elseif effect.kind == "SEQUENCE" then
+			for _, child in ipairs(effect.effects) do
+				self:ApplyEffect(source, target, child, units, projectiles, cues, tick, rng, coverage, depth + 1)
+			end
+		elseif effect.kind == "CONDITIONAL" then
+			local branch = effect.whenFalse
+			if effect.condition == "ALLY_BELOW_65" and _HeadlessCombatUnitTargetLogic:HasAllyBelow(units,
+				source.team,
+				_CombatRuntimeCatalogLogic:GetInteger("CONDITIONAL_ALLY_HP_BP")) then
+				branch = effect.whenTrue
+			end
+			self:ApplyEffect(source, target, branch, units, projectiles, cues, tick, rng, coverage, depth + 1)
+		end
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ResolveDamageKindModifiers(table source, table target, table effect, table rng, integer basisPoints)
+		local damageEffect = _HeadlessCombatDamageResolutionLogic:ResolveDamageEffect(source, effect)
+		local bonusDamage = 0
+		local sourceStats = source.stats or {}
+		for statName, scale in pairs(damageEffect.bonusStats or {}) do
+			bonusDamage += (sourceStats[statName] or 0) * scale
+		end
+		if damageEffect.bonusStatsScale ~= nil then
+			bonusDamage *= damageEffect.bonusStatsScale
+		end
+		damageEffect.flatDamage = (damageEffect.flatDamage or 0)
+			+ _FixedPointMathLogic:RoundHalfUp(bonusDamage)
+		if damageEffect.conditionalFinalRateBp ~= nil then
+			local conditionMet = damageEffect.conditionalCondition == "TARGET_HP_BELOW_35_PERCENT"
+				and target.hp * basisPoints < target.maxHp * _CombatRuntimeCatalogLogic:GetInteger("EXECUTE_TARGET_HP_BP")
+			if conditionMet then
+				damageEffect.coefficientBp = math.floor((damageEffect.coefficientBp or basisPoints)
+				* (basisPoints + damageEffect.conditionalFinalRateBp) / basisPoints)
+			end
+		end
+		local weaken = source.statuses["WEAKEN"]
+		if weaken ~= nil then
+			damageEffect.coefficientBp = math.floor((damageEffect.coefficientBp or basisPoints) * math.max(0,
+				basisPoints - (weaken.magnitudeBp or 0)) / basisPoints)
+		end
+		local temporaryReductionBp = _HeadlessCombatDamageResolutionLogic:GetTemporaryStatusValueBp(target,
+			"TEMP_DAMAGE_REDUCTION",
+			damageEffect.damageType or "PHYSICAL")
+		local defender = _HeadlessCombatDamageResolutionLogic:BuildDamageDefender(target, temporaryReductionBp)
+		return _CombatFormulaLogic:ResolveDamage(source,
+			defender,
+			damageEffect,
+			_HeadlessCombatResultLogic:NextRandom(rng) % basisPoints,
+			_HeadlessCombatResultLogic:NextRandom(rng) % basisPoints)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void ApplyDamageKindHitResult(table source, table target, table effect, table cues, integer tick,
+		table result)
+		target.lastHitTick = tick
+		local remaining = result.amount
+		for _, shield in ipairs(target.shieldStacks) do
+			if remaining > 0 and shield.amount > 0 then
+				local absorbed = math.min(remaining, shield.amount)
+				shield.amount -= absorbed
+				remaining -= absorbed
+				result.absorbed += absorbed
+			end
+		end
+		target.hp = math.max(0, target.hp - remaining)
+		target.threat += result.amount
+		source.damageDealt = (source.damageDealt or 0) + remaining
+		target.damageTaken = (target.damageTaken or 0) + remaining
+		target.prevented = (target.prevented or 0) + (result.absorbed or 0)
+		_HeadlessCombatResultLogic:PushCue(cues,
+			{ type = "DAMAGE",
+			tick = tick,
+			sourceId = source.id,
+			targetId = target.id,
+			amount = remaining,
+			absorbed = result.absorbed,
+			critical = result.critical,
+				remainingHp = target.hp })
+		if target.alive and target.hp > 0 and target.team == "MONSTER" and remaining > 0
+			and (target.knockbackMilli or 0) > 0 then
+			local direction = target.positionMilli >= source.positionMilli and 1 or -1
+			local arenaMin = _CombatSpatialCatalogLogic:GetInteger("ARENA_MIN_POSITION_MILLI")
+			local arenaMax = _CombatSpatialCatalogLogic:GetInteger("ARENA_MAX_POSITION_MILLI")
+			target.positionMilli = math.max(arenaMin, math.min(arenaMax,
+				target.positionMilli + direction * target.knockbackMilli))
+			_HeadlessCombatResultLogic:PushCue(cues, { type = "KNOCKBACK", tick = tick,
+				unitId = target.id, sourceId = source.id, positionMilli = target.positionMilli })
+		end
+		if (effect.selfHealFromDamageBp or 0) > 0 and remaining > 0 then
+			local beforeHeal = source.hp
+			source.hp = math.min(source.maxHp, source.hp + _CombatFormulaLogic:MulBp(remaining, effect.selfHealFromDamageBp))
+			if source.hp > beforeHeal then
+				_HeadlessCombatResultLogic:PushCue(cues, { type = "HEAL", tick = tick, sourceId = source.id,
+				targetId = source.id, amount = source.hp - beforeHeal, remainingHp = source.hp })
+			end
+		end
+	end
+
+	@ExecSpace("ServerOnly")
+	method void ApplyDamageKindEffect(table sourceIn, table targetIn, table effect, table units, table projectiles, table cues, integer tick, table rng, integer basisPoints)
+		local source = sourceIn
+		local target = targetIn
+		if tick - (target.lastHitTick or -1000000) < (target.hitIFrameTicks or 0) then
+				_HeadlessCombatResultLogic:PushCue(cues, { type = "IFRAME_BLOCK", tick = tick,
+					sourceId = source.id, targetId = target.id })
+				return
+			end
+		local result = self:ResolveDamageKindModifiers(source, target, effect, rng, basisPoints)
+		if not result.hit then
+			_HeadlessCombatResultLogic:PushCue(cues, { type = "MISS", tick = tick, sourceId = source.id, targetId = target.id })
+			return
+		end
+		self:ApplyDamageKindHitResult(source, target, effect, cues, tick, result)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void LandProjectiles(table units, table projectiles, table cues, integer tick, table rng, table coverage)
+		-- Performs land projectiles within the script's declared authority.
+		for index = #projectiles, 1, -1 do
+			local projectile = projectiles[index]
+			if projectile.landingTick <= tick then
+				local source = _HeadlessCombatUnitTargetLogic:GetUnitById(units, projectile.sourceId)
+				if source ~= nil then
+					local previousSkill = source.resolvingSkill
+					source.resolvingSkill = projectile.skill or previousSkill
+					local hitResult = _CombatColliderLogic:CollectProjectileHitTargets(
+						units, source, projectile, source.resolvingSkill, rng, tick)
+					local targetIds = {}
+					for _, hitTarget in ipairs(hitResult.targets) do
+						table.insert(targetIds, hitTarget.id)
+						self:ApplyEffect(source, hitTarget, projectile.impact,
+							units, projectiles, cues, tick, rng, coverage, 1)
+					end
+					_HeadlessCombatResultLogic:PushCue(cues, {
+						type = "PROJECTILE_IMPACT",
+						tick = tick,
+						sourceId = source.id,
+						originalTargetId = projectile.targetId,
+						projectileKind = projectile.projectileKind,
+						targetIds = targetIds,
+						hitCount = #targetIds,
+						minX = hitResult.interval.minX,
+						maxX = hitResult.interval.maxX
+					})
+					source.resolvingSkill = previousSkill
+				end
+				table.remove(projectiles, index)
+			end
+		end
+	end
+
+	@ExecSpace("ServerOnly")
+	method void TickStatuses(table units, table cues, integer tick, table coverage)
+		-- Performs tick statuses within the script's declared authority.
+		local basisPoints = _CombatRuntimeCatalogLogic:GetInteger("BASIS_POINTS")
+		for _, unit in ipairs(units) do
+			if unit.alive then
+				local expired = {}
+				for statusId, status in pairs(unit.statuses) do
+					if status.tickInterval > 0 and tick >= status.nextTick and tick < status.expireTick then
+						unit.hp = math.max(0, unit.hp - status.amount)
+						status.nextTick += status.tickInterval
+						coverage[statusId] = true
+						_HeadlessCombatResultLogic:PushCue(cues,
+							{ type = "STATUS_TICK",
+							tick = tick,
+							sourceId = status.sourceId,
+							targetId = unit.id,
+							statusId = statusId,
+							amount = status.amount,
+							remainingHp = unit.hp })
+					end
+					if tick >= status.expireTick then
+						table.insert(expired, statusId)
+					end
+				end
+				for _, statusId in ipairs(expired) do
+					unit.statuses[statusId] = nil
+					if statusId == "VULNERABLE" then
+						unit.vulnerableBp = basisPoints
+					end
+					_HeadlessCombatResultLogic:PushCue(cues,
+						{ type = "STATUS_EXPIRE",
+						tick = tick,
+						targetId = unit.id,
+						statusId = statusId })
+				end
+			end
+		end
+	end
+
+	@ExecSpace("ServerOnly")
+	method void TickShields(table units, table cues, integer tick)
+		-- Performs tick shields within the script's declared authority.
+		for _, unit in ipairs(units) do
+			for index = #unit.shieldStacks, 1, -1 do
+				local shield = unit.shieldStacks[index]
+				if shield.amount <= 0 or tick >= shield.expireTick then
+					table.remove(unit.shieldStacks, index)
+					_HeadlessCombatResultLogic:PushCue(cues, { type = "SHIELD_EXPIRE", tick = tick, targetId = unit.id })
+				end
+			end
+		end
+	end
+
+end
+

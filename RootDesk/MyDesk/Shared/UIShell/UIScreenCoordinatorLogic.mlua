@@ -1,0 +1,213 @@
+@Logic
+script UIScreenCoordinatorLogic extends Logic
+
+	property table ActionHandlers = nil
+
+	@ExecSpace("ClientOnly")
+	method void OnBeginPlay()
+		-- Registers navigation handlers before the presentation bus starts routing.
+		local coordinator = self
+		self.ActionHandlers = {}
+		self:SupportRegisterScreenActionHandlers(coordinator, self.ActionHandlers)
+		self:SupportRegisterReplayActionHandlers(coordinator, self.ActionHandlers)
+		log("DE-UI COORDINATOR_READY dependencyDirection=coordinator-to-screens routes="
+			.. tostring(coordinator:CountRouteHandlers()))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SupportRegisterScreenActionHandlers(any coordinator, table handlers)
+		self:SupportRegisterHubScreenHandlers(handlers)
+		self:SupportRegisterExplorationScreenHandlers(handlers)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SupportRegisterHubScreenHandlers(table handlers)
+		handlers.OPEN_PRODUCT_HOME = function(payloadJson)
+			_UIScreenStateLogic:OpenExclusive("PRODUCT_HOME")
+			_HeadquartersUILogic:Open("HOME")
+		end
+		handlers.OPEN_MANAGEMENT = function(payloadJson)
+			_UIScreenStateLogic:OpenExclusive("MANAGEMENT")
+			_ExpeditionMaintenanceUILogic:Open()
+		end
+		handlers.OPEN_MANAGEMENT_FOR_DISPATCH = function(payloadJson)
+			local payload = _HttpService:JSONDecode(payloadJson)
+			_UIScreenStateLogic:OpenExclusive("MANAGEMENT")
+			_ExpeditionMaintenanceUILogic:OpenForDispatch(payload.characterId)
+		end
+		handlers.OPEN_CHARACTER_META = function(payloadJson)
+			_UIScreenStateLogic:OpenExclusive("CHARACTER_META")
+			_CharacterDetailUILogic:Open()
+		end
+		handlers.OPEN_CONVENIENCE = function(payloadJson)
+			_UIScreenStateLogic:OpenExclusive("CONVENIENCE")
+			_SeasonPassUILogic:Open()
+		end
+		handlers.OPEN_SHOP = function(payloadJson)
+			_UIScreenStateLogic:OpenExclusive("SHOP")
+			_ShopUILogic:Open()
+		end
+		handlers.OPEN_DUNGEON_EXPEDITION = function(payloadJson)
+			_UIScreenStateLogic:OpenExclusive("DUNGEON_EXPEDITION")
+			_ExpeditionDispatchUILogic:Open()
+		end
+		handlers.RETURN_DUNGEON_EXPEDITION = function(payloadJson)
+			_UIScreenStateLogic:OpenExclusive("DUNGEON_EXPEDITION")
+			_ExpeditionDispatchUILogic:ResumeAfterEquipment()
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SupportRegisterExplorationScreenHandlers(table handlers)
+		handlers.OPEN_SQUAD_FORMATION = function(payloadJson)
+			_UIScreenStateLogic:ForceBase("SQUAD")
+		end
+		handlers.OPEN_MANUAL = function(payloadJson)
+			_UIScreenStateLogic:OpenExclusive("MANUAL_DUNGEON")
+			_ManualExplorationUILogic:Open(payloadJson)
+		end
+		handlers.OPEN_AUTO = function(payloadJson)
+			_UIScreenStateLogic:OpenExclusive("AUTO_EXPLORATION")
+			_AutoExplorationUILogic:Open(payloadJson)
+		end
+		handlers.OPEN_AUTO_CLAIM = function(payloadJson)
+			_UIScreenStateLogic:OpenExclusive("AUTO_EXPLORATION")
+			_AutoExplorationUILogic:OpenAndClaim(payloadJson)
+		end
+		handlers.OPEN_AUTO_REPLAY = function(payloadJson)
+			_UIScreenStateLogic:OpenExclusive("AUTO_REPLAY")
+			_ManualExplorationUILogic:OpenAutoReplay(payloadJson)
+		end
+		handlers.START_AUTO_BATTLE_REPLAY = function(payloadJson)
+			_UIScreenStateLogic:ForceBase("NODE")
+			_CombatReplayDirectorLogic:StartReplay(payloadJson)
+		end
+		handlers.RESUME_AUTO_REPLAY = function(payloadJson)
+			_UIScreenStateLogic:OpenExclusive("AUTO_REPLAY")
+			_ManualExplorationUILogic:ResumeAutoReplayAfterBattle()
+		end
+		handlers.SHOW_AUTO_SETTLEMENT = function(payloadJson)
+			_UIScreenStateLogic:OpenExclusive("AUTO_EXPLORATION")
+			_AutoExplorationUILogic:ShowSettlement(payloadJson)
+		end
+		handlers.OPEN_LIFECYCLE = function(payloadJson)
+			_UIScreenStateLogic:OpenExclusive("LIFECYCLE")
+			_FacilityManagementUILogic:Open("ALL")
+		end
+		handlers.OPEN_SCOUT = function(payloadJson)
+			_UIScreenStateLogic:OpenExclusive("SCOUT")
+			_FacilityManagementUILogic:Open("SCOUT")
+		end
+		handlers.OPEN_TRANSFER_MARKET = function(payloadJson)
+			_UIScreenStateLogic:OpenExclusive("TRANSFER_MARKET")
+			_TransferMarketUILogic:Open()
+		end
+		handlers.OPEN_MAILBOX = function(payloadJson)
+			_UIScreenStateLogic:OpenExclusive("MAILBOX")
+			_MailboxUILogic:Open()
+		end
+		handlers.OPEN_SKILL_CHOICE = function(payloadJson)
+			local payload = _HttpService:JSONDecode(payloadJson)
+			_UIScreenStateLogic:OpenExclusive("SKILL_CHOICE")
+			_SkillChoiceUILogic:Open(payload)
+		end
+		handlers.OPEN_LEVEL_UP_SUMMARY = function(payloadJson)
+			local payload = _HttpService:JSONDecode(payloadJson)
+			_UIScreenStateLogic:OpenExclusive("SKILL_CHOICE")
+			_SkillChoiceUILogic:OpenLevelUpSummary(payload)
+		end
+		handlers.OPEN_FIRST_ESCAPE_REWARD = function(payloadJson)
+			local payload = _HttpService:JSONDecode(payloadJson)
+			_UIScreenStateLogic:OpenExclusive("FIRST_ESCAPE_REWARD")
+			_SkillChoiceUILogic:OpenFirstEscape(payload)
+		end
+		handlers.OPEN_RETIREMENT = function(payloadJson)
+			local character = _HttpService:JSONDecode(payloadJson)
+			_UIScreenStateLogic:OpenExclusive("RETIREMENT")
+			_SkillChoiceUILogic:OpenRetirement(character)
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SupportRegisterReplayActionHandlers(any coordinator, table handlers)
+		handlers.RETURN_SKILL_PARENT = function(payloadJson)
+			if payloadJson == "RETIREMENT" then
+				coordinator:Route("OPEN_LIFECYCLE", "")
+			elseif payloadJson == "FIRST_ESCAPE" then
+				coordinator:Route("OPEN_PRODUCT_HOME", "")
+			elseif payloadJson == "LEVEL_UP_SUMMARY" then
+				_PostSettlementGrowthQueueLogic:OnSummaryConfirmed()
+			elseif payloadJson == "POST_SETTLEMENT" then
+				_PostSettlementGrowthQueueLogic:OnSkillParentReturn()
+			else
+				coordinator:Route("OPEN_MANAGEMENT", "")
+			end
+		end
+		handlers.SHOW_BASE = function(payloadJson)
+			_UIScreenStateLogic:ForceBase(payloadJson)
+		end
+		handlers.START_MANUAL_REPLAY = function(payloadJson)
+			_UIScreenStateLogic:ForceBase("NODE")
+			_CombatReplayDirectorLogic:StartReplay(payloadJson)
+		end
+		handlers.SHOW_MANUAL_SETTLEMENT = function(payloadJson)
+			_UIScreenStateLogic:ForceBase("RESULT")
+		end
+		handlers.RESUME_MANUAL = function(payloadJson)
+			_UIScreenStateLogic:OpenExclusive("MANUAL_DUNGEON")
+			_ManualExplorationUILogic:ResumeAfterReplay()
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method integer CountRouteHandlers()
+		-- Counts registered navigation handlers for readiness evidence.
+		local count = 0
+		for _, _ in pairs(self.ActionHandlers or {}) do
+			count += 1
+		end
+		return count
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ResetUiSessions()
+		-- Resets modal UI session state before routing to another exclusive screen.
+		_HeadquartersUILogic:ResetSession()
+		_ExpeditionMaintenanceUILogic:ResetSession()
+		_ExpeditionDispatchUILogic:ResetSession()
+		_ManualExplorationUILogic:ResetSession()
+		_AutoExplorationUILogic:ResetSession()
+		_FacilityManagementUILogic:ResetSession()
+		_CharacterDetailUILogic:ResetSession()
+		_SeasonPassUILogic:ResetSession()
+		_ShopUILogic:ResetSession()
+		_SkillChoiceUILogic:ResetSession()
+		_TransferMarketUILogic:ResetSession()
+		_MailboxUILogic:ResetSession()
+		_AvatarAppearanceUILogic:ResetSession()
+		_ExpeditionPresentationUILogic:ResetSession()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Route(string action, string payloadJson)
+		-- Resolves one navigation action through the registered handler table.
+		self:ResetUiSessions()
+		local routeFn = self.ActionHandlers ~= nil and self.ActionHandlers[action] or nil
+		if routeFn == nil then
+			log_warning("DE-UI ROUTE_UNKNOWN action=" .. tostring(action))
+			return
+		end
+		routeFn(payloadJson)
+	end
+
+	@ExecSpace("ClientOnly")
+	@EventSender("LocalPlayer")
+	handler OnNavigationPresentationEvent(UIPresentationEvent event)
+		-- Routes navigation intents while leaving replay messages to expedition presentation.
+		if event.Topic ~= "NAVIGATION" then
+			return
+		end
+		self:Route(event.Action, event.PayloadJson)
+	end
+
+end

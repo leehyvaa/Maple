@@ -22,7 +22,7 @@ script ManualExplorationActivityPresenterLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method string FormatRequestError(string code)
 		-- Delegates FormatRequestError while this class preserves its public compatibility boundary.
-		return _ManualExplorationActivitySupportLogic:SupportFormatRequestError(self, code)
+		return _ManualExplorationActivitySupportLogic:BuildFormatRequestError(code)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -39,7 +39,13 @@ script ManualExplorationActivityPresenterLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method void ApplyGatheringSite(table dto, TextGUIRendererComponent titleText, TextGUIRendererComponent logText, Entity ore1, Entity ore2, Entity ore3, Entity sealedChest)
+	method void ApplyGatheringSite(table dto, TextGUIRendererComponent titleTextIn, TextGUIRendererComponent logTextIn, Entity ore1In, Entity ore2In, Entity ore3In, Entity sealedChestIn)
+		local titleText = titleTextIn
+		local logText = logTextIn
+		local ore1 = ore1In
+		local ore2 = ore2In
+		local ore3 = ore3In
+		local sealedChest = sealedChestIn
 		-- Updates client presentation state for apply gathering site.
 		if dto == nil then
 			return
@@ -53,7 +59,8 @@ script ManualExplorationActivityPresenterLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method void ApplyGatheringSceneStart(table activity, table view)
+	method void ApplyGatheringSceneStart(table activity, table viewIn)
+		local view = viewIn
 		-- Applies the initial gathering scene through a view port supplied by the UI facade.
 		if view == nil then
 			return
@@ -77,7 +84,8 @@ script ManualExplorationActivityPresenterLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method void ApplyGatheringFrame(table activity, table frame, table view)
+	method void ApplyGatheringFrame(table activity, table frame, table viewIn)
+		local view = viewIn
 		-- Renders one gathering choreography frame without retaining facade state.
 		if frame.showTrap then
 			view.trapNotice.Enable = true
@@ -114,7 +122,7 @@ script ManualExplorationActivityPresenterLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method table BuildGatheringFrame(table activity, number elapsed, boolean trapShown)
 		-- Delegates BuildGatheringFrame while this class preserves its public compatibility boundary.
-		return _ManualExplorationActivitySupportLogic:SupportBuildGatheringFrame(self, activity, elapsed, trapShown)
+		return _ManualExplorationActivitySupportLogic:BuildGatheringFrame(activity, elapsed, trapShown)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -151,7 +159,16 @@ script ManualExplorationActivityPresenterLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method void ApplyMiniGameView(table dto, Entity popup, Entity miningPanel, Entity lockPanel, Entity spikePanel, Entity arrowPanel, ButtonComponent actionButton, TextGUIRendererComponent titleText, TextGUIRendererComponent instructionText, TextGUIRendererComponent scoreText)
+	method void ApplyMiniGameView(table dto, Entity popupIn, Entity miningPanelIn, Entity lockPanelIn, Entity spikePanelIn, Entity arrowPanelIn, ButtonComponent actionButtonIn, TextGUIRendererComponent titleTextIn, TextGUIRendererComponent instructionTextIn, TextGUIRendererComponent scoreTextIn)
+		local popup = popupIn
+		local miningPanel = miningPanelIn
+		local lockPanel = lockPanelIn
+		local spikePanel = spikePanelIn
+		local arrowPanel = arrowPanelIn
+		local actionButton = actionButtonIn
+		local titleText = titleTextIn
+		local instructionText = instructionTextIn
+		local scoreText = scoreTextIn
 		-- Updates client presentation state for apply mini game view.
 		popup.Enable = true
 		miningPanel.Enable = dto.mining
@@ -212,8 +229,9 @@ script ManualExplorationActivityPresenterLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void SetSpikeCellsRevealed(boolean revealed)
 		-- Updates client presentation state for set spike cells revealed.
+		local spikeRoutePattern = _ManualExplorationPresentationCatalogLogic:GetPattern("SPIKE_ROUTE")
 		local safe = {}
-		for _, row in ipairs(_ManualExplorationPresentationCatalogLogic:GetPattern("SPIKE_ROUTE")) do
+		for _, row in ipairs(spikeRoutePattern) do
 			safe[row.cellIndex] = true
 		end
 		local hidden = _ManualExplorationPresentationCatalogLogic:GetColor("SPIKE_HIDDEN")
@@ -334,11 +352,14 @@ script ManualExplorationActivityPresenterLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method table BuildMiniGameResult(string resultKind, integer score)
 		-- Delegates BuildMiniGameResult while this class preserves its public compatibility boundary.
-		return _ManualExplorationActivitySupportLogic:SupportBuildMiniGameResult(self, resultKind, score)
+		return _ManualExplorationActivitySupportLogic:BuildMiniGameResult(resultKind, score)
 	end
 
 	@ExecSpace("ClientOnly")
-	method void ApplyMiniGameResult(table dto, TextGUIRendererComponent titleText, TextGUIRendererComponent instructionText, TextGUIRendererComponent scoreText)
+	method void ApplyMiniGameResult(table dto, TextGUIRendererComponent titleTextIn, TextGUIRendererComponent instructionTextIn, TextGUIRendererComponent scoreTextIn)
+		local titleText = titleTextIn
+		local instructionText = instructionTextIn
+		local scoreText = scoreTextIn
 		-- Updates client presentation state for apply mini game result.
 		titleText.Text = dto.title
 		instructionText.Text = dto.instruction
@@ -346,7 +367,8 @@ script ManualExplorationActivityPresenterLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method void ApplyMiniGameResultProgress(string resultKind, number elapsed, table dto, table view)
+	method void ApplyMiniGameResultProgress(string resultKind, number elapsed, table dto, table viewIn)
+		local view = viewIn
 		-- Applies data-authored result disappearance milestones to the supplied view port.
 		if resultKind == "MINING" then
 			if elapsed >= dto.ore1HideSeconds then
@@ -382,10 +404,13 @@ script ManualExplorationActivityPresenterLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method void ApplyEventView(table dto, TextGUIRendererComponent titleText, TextGUIRendererComponent bodyText)
+	method void ApplyEventView(table dto, TextGUIRendererComponent titleTextIn, TextGUIRendererComponent bodyTextIn)
+		local titleText = titleTextIn
+		local bodyText = bodyTextIn
 		-- Updates client presentation state for apply event view.
 		titleText.Text = dto.title
 		bodyText.Text = dto.body
 	end
 
 end
+

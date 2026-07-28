@@ -1,0 +1,39 @@
+@Logic
+script ValidationResultLogic extends Logic
+
+	@ExecSpace("ServerOnly")
+	method void OnBeginPlay()
+		log("DE-ARCH VALIDATION_RESULT_LOGIC_READY")
+	end
+
+	@ExecSpace("ServerOnly")
+	method table Fail(string code, string dataSet, integer row, string column)
+		-- Returns a catalog/loader validation failure with diagnostic fields for operators.
+		-- Callers pass codes that already carry the "DE-DATA " log prefix; strip it so the
+		-- contract's `code` field stays a pure code and the log prefix is written exactly once.
+		local normalized, replacementCount = string.gsub(code or "VALIDATION_FAILED", "^DE%-DATA ", "")
+		local result = {
+			ok = false,
+			code = normalized,
+			dataSet = dataSet or "",
+			row = row or 0,
+			column = column or ""
+		}
+		log_error("DE-DATA " .. result.code
+			.. " dataSet=" .. result.dataSet
+			.. " row=" .. tostring(result.row)
+			.. " column=" .. result.column)
+		return result
+	end
+
+	@ExecSpace("ServerOnly")
+	method table Ok(table payloadIn)
+		local payload = payloadIn
+		-- Merges success payload with the shared validation contract.
+		payload = payload or {}
+		payload.ok = true
+		return payload
+	end
+
+end
+

@@ -32,7 +32,8 @@ script PlayerInventoryComponent extends Component
 			{ field = "armor", templateField = "armor" },
 			{ field = "accessory", templateField = "accessory" }
 		}
-		for _, starter in ipairs(_CharacterProgressionRepositoryLogic:GetStarterRoster()) do
+		local starterRoster = _CharacterProgressionRepositoryLogic:GetStarterRoster()
+		for _, starter in ipairs(starterRoster) do
 			local templates = _SkillEconomyCatalogLogic:GetStarterEquipmentTemplates(starter.roleTag)
 			if templates == nil then
 				log_error("DE-GDD09 STARTER_EQUIPMENT_ROLE_MISSING role=" .. tostring(starter.roleTag))
@@ -135,8 +136,13 @@ script PlayerInventoryComponent extends Component
 
 	@ExecSpace("ServerOnly")
 	method table MigrateToCurrent()
-		-- Delegates MigrateToCurrent while this class preserves its public compatibility boundary.
-		return _PlayerInventorySupportLogic:SupportMigrateToCurrent(self)
+		-- Migrates persisted inventory payload to the current schema version.
+		local data = self:GetData()
+		local result = _PlayerInventorySupportLogic:BuildMigrateToCurrent(data, self)
+		if result.payloadJson ~= nil then
+			self.PayloadJson = result.payloadJson
+		end
+		return result
 	end
 
 	@ExecSpace("ServerOnly")
@@ -308,8 +314,8 @@ script PlayerInventoryComponent extends Component
 		data.dismantleReceipts[operationId] = { itemInstanceId = itemInstanceId, level = level, rewards = rewards }
 		data.dismantleReceiptOrder = data.dismantleReceiptOrder or {}
 		table.insert(data.dismantleReceiptOrder, operationId)
-		while #data.dismantleReceiptOrder
-			> _InventoryOperationCatalogLogic:GetRuleInteger("DISMANTLE_RECEIPT_HISTORY_MAX") do
+		local dismantleReceiptHistoryMax = _InventoryOperationCatalogLogic:GetRuleInteger("DISMANTLE_RECEIPT_HISTORY_MAX")
+		while #data.dismantleReceiptOrder > dismantleReceiptHistoryMax do
 			local expiredId = table.remove(data.dismantleReceiptOrder, 1)
 			data.dismantleReceipts[expiredId] = nil
 			data.appliedOps["equipment-dismantle:" .. expiredId] = nil
@@ -323,19 +329,24 @@ script PlayerInventoryComponent extends Component
 
 	@ExecSpace("ServerOnly")
 	method table ApplySkillStone(table character, string skillId, string replaceSlot, integer expectedVersion, string operationId, table context)
-		-- Delegates ApplySkillStone while this class preserves its public compatibility boundary.
-		return _PlayerInventorySupportLogic:SupportApplySkillStone(
-			self,
+		-- Applies one skill stone to a character slot with optimistic concurrency.
+		local result = _PlayerInventorySupportLogic:BuildApplySkillStone(
+			self:GetData(),
 			character,
 			skillId,
 			replaceSlot,
 			expectedVersion,
 			operationId,
 			context)
+		if result.payloadJson ~= nil then
+			self.PayloadJson = result.payloadJson
+		end
+		return result
 	end
 
 	@ExecSpace("ServerOnly")
-	method table ExchangeSkillFragments(table character, string grade, string targetSkillId, integer expectedVersion, string operationId)
+	method table ExchangeSkillFragments(table characterIn, string grade, string targetSkillId, integer expectedVersion, string operationId)
+		local character = characterIn
 		-- Performs exchange skill fragments within the script's declared authority.
 		local data = self:GetData()
 		if data == nil or data.stackables == nil then
@@ -387,7 +398,8 @@ script PlayerInventoryComponent extends Component
 	end
 
 	@ExecSpace("ServerOnly")
-	method table UseAwakeningStone(table character, string tier, integer expectedVersion, string operationId)
+	method table UseAwakeningStone(table characterIn, string tier, integer expectedVersion, string operationId)
+		local character = characterIn
 		-- Performs use awakening stone within the script's declared authority.
 		local data = self:GetData()
 		if data == nil or data.stackables == nil then
@@ -453,6 +465,7 @@ script PlayerInventoryComponent extends Component
 
 	@ExecSpace("ServerOnly")
 	method table ApplyMagicEngraving(string itemInstanceId, string tier, string stat, integer expectedVersion, string operationId, any resourceData)
+		local resourceDataRows = resourceData
 		-- Performs apply magic engraving within the script's declared authority.
 		local data = self:GetData()
 		if data == nil or data.stackables == nil then
@@ -479,7 +492,7 @@ script PlayerInventoryComponent extends Component
 		if (data.stackables[scrollId] or 0) < 1 then
 			return { ok = false, code = "ENGRAVING_SCROLL_LOW", mutated = false, version = data.dataVersion }
 		end
-		local resource = resourceData ~= nil and resourceData:GetData() or nil
+		local resource = resourceData ~= nil and resourceDataRows:GetData() or nil
 		if resource == nil or resource.wallet == nil then
 			return { ok = false, code = "RESOURCE_LOAD_NOT_READY", mutated = false, version = data.dataVersion }
 		end
@@ -488,7 +501,7 @@ script PlayerInventoryComponent extends Component
 				return { ok = false, code = "RESOURCE_LOW_" .. key, mutated = false, version = data.dataVersion }
 			end
 		end
-		local spend = resourceData:SpendWalletOnce(operationId .. ":engraving-cost", rule.costs)
+		local spend = resourceDataRows:SpendWalletOnce(operationId .. ":engraving-cost", rule.costs)
 		if not spend.ok then
 			return { ok = false, code = spend.code, mutated = false, version = data.dataVersion }
 		end
@@ -620,8 +633,8 @@ script PlayerInventoryComponent extends Component
 
 	@ExecSpace("ServerOnly")
 	method table GetEquippedCombatBonuses(string characterId)
-		-- Delegates GetEquippedCombatBonuses while this class preserves its public compatibility boundary.
-		return _PlayerInventorySupportLogic:SupportGetEquippedCombatBonuses(self, characterId)
+		-- Returns aggregated combat bonuses from equipped items for one character.
+		return _PlayerInventorySupportLogic:BuildEquippedCombatBonuses(self:GetData(), characterId, self)
 	end
 
 	@ExecSpace("ServerOnly")
@@ -670,7 +683,8 @@ script PlayerInventoryComponent extends Component
 	end
 
 	@ExecSpace("ServerOnly")
-	method table ProjectCombatSnapshot(string characterId, table snapshot)
+	method table ProjectCombatSnapshot(string characterId, table snapshotIn)
+		local snapshot = snapshotIn
 		-- Snapshot builders can opt in without changing persisted inventory schema.
 		if snapshot == nil then
 			return nil
@@ -732,9 +746,10 @@ script PlayerInventoryComponent extends Component
 
 	@ExecSpace("ServerOnly")
 	method table SimulateEquip(string characterId, string itemInstanceId, any characterData)
+		local characterDataRows = characterData
 		-- Performs simulate equip within the script's declared authority.
 		local data = self:GetData()
-		local character = characterData:FindCharacter(characterId)
+		local character = characterDataRows:FindCharacter(characterId)
 		local item = self:FindItem(itemInstanceId)
 		if data == nil or character == nil then
 			return { ok = false, code = "CHARACTER_NOT_FOUND" }
@@ -771,6 +786,7 @@ script PlayerInventoryComponent extends Component
 
 	@ExecSpace("ServerOnly")
 	method table ApplyEquip(string characterId, string itemInstanceId, integer expectedVersion, string clientActionId, any characterData)
+		local characterDataRows = characterData
 		-- Performs apply equip within the script's declared authority.
 		local data = self:GetData()
 		if data == nil then
@@ -799,16 +815,17 @@ script PlayerInventoryComponent extends Component
 		data.dataVersion += 1
 		data.lastActionId = clientActionId
 		self.PayloadJson = _HttpService:JSONEncode(data)
-		characterData:BumpEquipmentVersion(characterId)
+		characterDataRows:BumpEquipmentVersion(characterId)
 		return { ok = true, code = "OK", version = data.dataVersion, mutated = true, slot = simulation.slot }
 	end
 
 	@ExecSpace("ServerOnly")
 	method table ApplyUnequip(string characterId, string slot, integer expectedVersion, string clientActionId, any characterData)
+		local characterDataRows = characterData
 		-- Performs apply unequip within the script's declared authority.
 		local data = self:GetData()
 		local field = self:SlotField(slot)
-		local character = characterData:FindCharacter(characterId)
+		local character = characterDataRows:FindCharacter(characterId)
 		if character == nil then
 			return { ok = false, code = "CHARACTER_NOT_FOUND", version = data ~= nil and data.dataVersion or 0, mutated = false }
 		end
@@ -839,8 +856,9 @@ script PlayerInventoryComponent extends Component
 		data.dataVersion += 1
 		data.lastActionId = clientActionId
 		self.PayloadJson = _HttpService:JSONEncode(data)
-		characterData:BumpEquipmentVersion(characterId)
+		characterDataRows:BumpEquipmentVersion(characterId)
 		return { ok = true, code = "OK", version = data.dataVersion, mutated = true, slot = field }
 	end
 
 end
+

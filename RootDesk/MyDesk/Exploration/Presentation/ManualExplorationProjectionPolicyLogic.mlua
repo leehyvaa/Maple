@@ -110,6 +110,7 @@ script ManualExplorationProjectionPolicyLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table ProjectClientManual(any projector, table manual)
+		local projectorHandle = projector
 		-- Produces the reconnect-safe fog-of-war view while the component retains persistence ownership.
 		if manual == nil then
 			return nil
@@ -117,6 +118,34 @@ script ManualExplorationProjectionPolicyLogic extends Logic
 		local playerPartyId = manual.playerPartyId or "P01"
 		local sourceParties = manual.parties or {}
 		local playerParty = sourceParties[playerPartyId]
+		local parties = self:BuildClientPartyProjection(projectorHandle, manual, sourceParties, playerPartyId, playerParty)
+		local graphProjection = self:BuildClientGraphProjection(projectorHandle, manual, playerParty)
+		local clientPartyOrder = {}
+		for _, partyId in ipairs(manual.partyOrder or {}) do
+			if parties[partyId] ~= nil then
+				table.insert(clientPartyOrder, partyId)
+			end
+		end
+		if #clientPartyOrder == 0 and parties[playerPartyId] ~= nil then
+			table.insert(clientPartyOrder, playerPartyId)
+		end
+		return {
+			schemaVersion = manual.schemaVersion or 1, graphSchemaVersion = manual.graphSchemaVersion or 1,
+			runRuleVersion = manual.runRuleVersion or "", runRulesVersion = manual.runRulesVersion or "",
+			turn = manual.turn or 0, elapsedTicks = manual.elapsedTicks or 0, state = manual.state or "ACTIVE",
+			playerPartyId = playerPartyId, parties = parties, partyOrder = clientPartyOrder,
+			graph = graphProjection.graph,
+			matchSummary = manual.matchSummary or {},
+			nodeStates = projectorHandle:ProjectClientNodeStates(manual, playerParty),
+			dungeonId = manual.dungeonId or "", dungeonTheme = manual.dungeonTheme or "",
+			dungeonGrade = manual.dungeonGrade or "",
+			environment = projectorHandle:ProjectClientEnvironment(manual.environment),
+			currentNodeType = manual.currentNodeType or "START", stopReason = manual.stopReason or "NONE"
+		}
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildClientPartyProjection(any projector, table manual, table sourceParties, string playerPartyId, table playerParty)
 		local parties = { schemaVersion = sourceParties.schemaVersion or 1 }
 		if playerParty ~= nil then
 			parties[playerPartyId] = projector:ProjectClientPlayerParty(playerParty)
@@ -127,6 +156,11 @@ script ManualExplorationProjectionPolicyLogic extends Logic
 				parties[partyId] = projector:ProjectClientRivalParty(party)
 			end
 		end
+		return parties
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildClientGraphProjection(any projector, table manual, table playerParty)
 		local graph = manual.graph or {}
 		local visitedNodes = self:BuildClientVisitedNodeSet(playerParty)
 		local visibleNodes = self:BuildClientVisibleNodeSet(manual, playerParty)
@@ -193,34 +227,13 @@ script ManualExplorationProjectionPolicyLogic extends Logic
 					presentationKey = presentation.presentationKey })
 			end
 		end
-		local clientPartyOrder = {}
-		for _, partyId in ipairs(manual.partyOrder or {}) do
-			if parties[partyId] ~= nil then
-				table.insert(clientPartyOrder, partyId)
-			end
-		end
-		if #clientPartyOrder == 0 and parties[playerPartyId] ~= nil then
-			table.insert(clientPartyOrder, playerPartyId)
-		end
-		return {
-			schemaVersion = manual.schemaVersion or 1, graphSchemaVersion = manual.graphSchemaVersion or 1,
-			runRuleVersion = manual.runRuleVersion or "", runRulesVersion = manual.runRulesVersion or "",
-			turn = manual.turn or 0, elapsedTicks = manual.elapsedTicks or 0, state = manual.state or "ACTIVE",
-			playerPartyId = playerPartyId, parties = parties, partyOrder = clientPartyOrder,
-			graph = { schemaVersion = graph.schemaVersion or 1, graphId = graph.graphId or "",
-				nodeCount = graph.nodeCount or 0,
-				bossNodeId = visibleNodes[graph.bossNodeId] == true and (graph.bossNodeId or "") or "",
-				hiddenBossNodeId = visibleNodes[graph.hiddenBossNodeId] == true and (graph.hiddenBossNodeId or "") or "",
-				nodeOrder = clientNodeOrder, nodeLayout = nodeLayout, activeNodes = clientActiveNodes,
-				adjacency = clientAdjacency, edgeOrder = clientEdgeOrder,
-				presentationNodes = clientPresentationNodes, presentationEdges = clientPresentationEdges },
-			matchSummary = manual.matchSummary or {},
-			nodeStates = projector:ProjectClientNodeStates(manual, playerParty),
-			dungeonId = manual.dungeonId or "", dungeonTheme = manual.dungeonTheme or "",
-			dungeonGrade = manual.dungeonGrade or "",
-			environment = projector:ProjectClientEnvironment(manual.environment),
-			currentNodeType = manual.currentNodeType or "START", stopReason = manual.stopReason or "NONE"
-		}
+		return { graph = { schemaVersion = graph.schemaVersion or 1, graphId = graph.graphId or "",
+			nodeCount = graph.nodeCount or 0,
+			bossNodeId = visibleNodes[graph.bossNodeId] == true and (graph.bossNodeId or "") or "",
+			hiddenBossNodeId = visibleNodes[graph.hiddenBossNodeId] == true and (graph.hiddenBossNodeId or "") or "",
+			nodeOrder = clientNodeOrder, nodeLayout = nodeLayout, activeNodes = clientActiveNodes,
+			adjacency = clientAdjacency, edgeOrder = clientEdgeOrder,
+			presentationNodes = clientPresentationNodes, presentationEdges = clientPresentationEdges } }
 	end
 
 end

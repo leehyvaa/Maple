@@ -269,17 +269,20 @@
 | 보스 실패 | 45% | 55% |
 | 던전 폐쇄 | 40% | 60% |
 
-## 수동 탐험 보상 충전 / 자동 탐험 대기
+## 수동·자동 탐험 에너지 / 자동 탐험 대기
+
+소유: `PlayerResourceRuleData.csv` · `ResourceEconomyCatalogLogic`
 
 | 키 | 값 |
 |----|---:|
-| `REWARD_CHARGE_MAX` | 4 |
-| `REWARD_CHARGE_REGEN_SEC` | 21,600초(6시간) |
-| `MANUAL_REWARDED_RUN_CHARGE_COST` | 1 |
-| `AUTO_REWARDED_RUN_CHARGE_COST` | 0 |
-| `PRACTICE_RUN_PERSISTENT_REWARD_RATE` | 0% |
+| `ENERGY_MAX` | 100 |
+| `ENERGY_RECHARGE_INTERVAL_MS` | 360000 (6분당 +1) |
+| `ENERGY_COST_PER_EXPEDITION` | 10 (STANDARD 수동·자동 시작 시 소비) |
+| `PRACTICE_RUN_PERSISTENT_REWARD_RATE` | 0% (PRACTICE는 에너지 미소비) |
 | `AUTO_QA_DURATION_SEC` | 60초 |
 | `AUTO_RELEASE_DURATION_POLICY` | 던전별 수시간, 출시 밸런스에서 확정 |
+
+- 자동 탐험 시작 시 에너지 10을 소비하고 **즉시 시뮬레이션**한다(구 60초 DISPATCHED 대기 없음). 클라이언트는 리플레이 감상 → 정산 확인 → 원정 선택(`OPEN_DUNGEON_EXPEDITION`)으로 복귀한다.
 
 ## 보급품
 
@@ -433,13 +436,71 @@ DAILY_ECONOMY_TARGETS
 
 | 데이터 | 주요 키 |
 |---|---|
-| `CombatSpatialRuleData.csv` | `PARTY_SPAWN_X_1..3`, `RIVAL_SPAWN_X_1..3`, `MONSTER_CENTER_X`, `MONSTER_SPAWN_SPACING`, `PATROL_TURN_MARGIN`, `PATROL_SPEED_PER_TICK=240`, `PATROL_STEP_INTERVAL_TICKS=4`, `FIRST_WINDUP_TICK_MIN=25`, `FIRST_WINDUP_TICK_MAX=40`, `DETECTION_RANGE_MILLI`, `BODY_WIDTH_MILLI`, `BODY_HEIGHT_MILLI`, `PROJECTILE_SIZE_BP`, `DEFAULT_MAX_TARGETS=6`, `HIT_IFRAME_TICKS`, `KNOCKBACK_MILLI` |
+| `CombatSpatialRuleData.csv` (26행 EXACT) | `PARTY_SPAWN_X_1..3`, `RIVAL_SPAWN_X_1..3`, `MONSTER_CENTER_X`, `MONSTER_SPAWN_SPACING`, `STANDOFF_GAP_MILLI=4000`, `MOVE_STEP_MAX_TICKS=4`, `FIRST_WINDUP_TICK_MIN_NODE=30`, `FIRST_WINDUP_TICK_MAX_NODE=50`, `FIRST_WINDUP_TICK_MIN_RIVAL=1`, `FIRST_WINDUP_TICK_MAX_RIVAL=10`, `RETREAT_BOX_MARGIN_MILLI=300`, `BODY_WIDTH_MILLI`, `BODY_HEIGHT_MILLI`, `PROJECTILE_SIZE_BP`, `DEFAULT_MAX_TARGETS=6`, `HIT_IFRAME_TICKS`, `KNOCKBACK_MILLI`, `COMBAT_ENTRY_MIN_HP=1` |
 | `WeaponReachRuleData.csv` | `weaponType`, `reachMilli`, `colliderHeightMilli`, `spriteSwingWidthPx`, `attackClass` |
 | `EquipmentCatalogData.csv` | 선택적 `reachMilliOverride` |
 
 `spriteSwingWidthPx = reachMilli / 1000 * WEAPON_PX_PER_WORLD_UNIT`이며 1px 초과 편차는
 `tools/msw/weapon_reach_alignment.cjs`가 릴리스 게이트에서 실패시킨다.
 
-`MAX_CUES=512`는 저장 상한이며 정상 전투의 목표치가 아니다. 대표 회귀 시나리오는 60%
-(`307`) 이하, `droppedCues=0`, `damageCueCount=damageEventCount`를 동시에 만족해야 한다.
-상한 도달이나 드롭은 밸런스 허용 오차가 아니라 릴리스 차단 결함으로 취급한다.
+`MAX_CUES=1024`는 저장 상한이며 정상 전투의 목표치가 아니다. 대표 회귀 시나리오는 60%
+(`614`) 이하, `droppedCues=0`, `damageCueCount=damageEventCount`를 동시에 만족해야 한다.
+`droppedCues > 0`은 밸런스 허용 오차가 아니라 릴리스 차단 결함으로 취급한다.
+
+상한에 다가가면 `CUE_CRITICAL_RESERVE=256` 구간부터 **연출 전용 cue만** 강등된다
+(`MOVE_TO` / `CHASE_TARGET` / `DETECT`, 그리고 evidence cue를 켠 경우 그것들).
+강등은 `degradedCues`로 따로 집계하며 `budgetOk`를 깨지 않는다. `DAMAGE` / `DEATH` / `END`는
+예약 구간을 쓰기 때문에 긴 전투에서도 승패와 HP 결과가 보존된다.
+
+### 11차 제거·신규 키
+
+| 키 | 조치 | 비고 |
+|---|---|---|
+| `PATROL_TURN_MARGIN` | 제거 | 순찰 완전 삭제 |
+| `PATROL_SPEED_PER_TICK` | 제거 | |
+| `PATROL_STEP_INTERVAL_TICKS` | 제거 | |
+| `DETECTION_RANGE_MILLI` | 제거 | 무대 전역 최근접으로 대체 |
+| `STANDOFF_GAP_MILLI` | **신규** 4000 | 라이벌 대치 간격(양측 중심 간 거리) |
+| `ARENA_TRAVEL_X` | `ExpeditionPresentationRuleData` | 화면 폭(2280). `ARENA_MIN/MAX_MILLI`에서 좌표 유도 |
+| ~~`POSITION_BASE_X`~~ · ~~`POSITION_SCALE_MILLI`~~ · ~~`POSITION_TRAVEL_X`~~ | 연출 규칙에서 제거 | `ARENA_*`로 대체 |
+| ~~`MONSTER_FSM_*`~~ · ~~`PARTY_SENTINEL_X`~~ · ~~`MONSTER_PARTY_GAP_X`~~ | 연출 규칙에서 제거 | 순찰·감지 클라 잔재 |
+| ~~`MOTION_RESPONSE_RATE`~~ · ~~`COMBAT_INTRO_PARTY_ENTRY_X_*`~~ | 연출 규칙에서 제거 | 등속 이동·SPAWN 단일 좌표 출처로 대체 |
+
+### 12차 무대 경계 이중 소유·도착 시각 동기화
+
+| 항목 | 내용 |
+|---|---|
+| `ARENA_MIN/MAX_POSITION_MILLI` ↔ `ARENA_MIN/MAX_MILLI` | 판정·연출 CSV가 각각 동일 값(±12000)을 소유한다. `audit_release.cjs`의 `ARENA_BOUNDS_MISMATCH`가 불일치를 릴리스 차단한다. 단일 소유(리플레이 페이로드만 사용)는 비용 대비 이득이 작아 게이트 검사로 확정했다. |
+| `MOVE_TO.arriveTick` | 이동 속도의 **1차 소유자**. 클라이언트는 `CombatReplayDirectorLogic.CursorTick`과 남은 tick으로 px/s를 산출한다. |
+| `SPAWN.speedMilliPerTick` | **폴백 전용**(v4~v8 아카이브 리플레이). `arriveTick`이 없거나 과거일 때만 사용한다. |
+| `FIRST_WINDUP_TICK_*_NODE` | 30~50 (실측 41틱). 몬스터 노드·보스 첫 `WINDUP` 회귀 창. |
+| `FIRST_WINDUP_TICK_*_RIVAL` | 1~10 (실측 1틱). 라이벌 조우 첫 `WINDUP` 회귀 창. |
+
+### 10차 신규·변경 키
+
+| 키 | 위치 | 값 | 역할 |
+|---|---|---:|---|
+| `EMIT_EVIDENCE_CUES` | `CombatRuntimeRuleData.csv` | 0 | 어떤 프리젠터도 소비하지 않는 디버그 cue(`STATE`/`ATTACK_BOX`/`STATUS_ADD`/`STATUS_EXPIRE`/`IFRAME_BLOCK`/`MISS`) 발행 여부. 평소 0, 디싱크 재현 시에만 1. |
+| `MOVEMENT_CUE_INTERVAL_TICKS` | `CombatRuntimeRuleData.csv` | 4 | 의미 변경: 주기 스냅샷 간격 → **유닛당 `MOVE_TO` 최소 간격**. 목표 기반 이동 cue의 발행률 상한이다. |
+
+`MOVE_SAMPLE`(전 유닛 좌표 스냅샷)은 v8에서 `MOVE_TO`(유닛 1명의 목표 좌표)로 대체됐다.
+계측 기준 cue 총량은 41~50% 줄었고 개별 cue 크기도 테이블에서 스칼라 3개로 줄었다.
+
+### 9차 신규·변경 키
+
+| 키 | 위치 | 값 | 역할 |
+|---|---|---:|---|
+| `MAX_CUES` | `CombatRuntimeRuleData.csv` | 512 → **1024** | 실제 던전 전투가 512를 넘겨 리플레이가 통째로 거부되던 문제를 해소한 저장 상한. |
+| `CUE_CRITICAL_RESERVE` | `CombatRuntimeRuleData.csv` | 256 | 권위 증거(`DAMAGE`/`DEATH`/`END`)에 예약된 cue 슬롯. `MAX_CUES` 미만이어야 한다. |
+
+### 8차 신규·제거 키
+
+| 키 | 위치 | 값 | 역할 |
+|---|---|---:|---|
+| `MOVE_STEP_MAX_TICKS` | `CombatSpatialRuleData.csv` | 4 | 접근·후퇴 한 스텝에 청구할 수 있는 최대 경과 틱. 스케줄러의 `MOVING` 깨우기 간격과 같은 값을 쓴다. |
+| `RETREAT_BOX_MARGIN_MILLI` | `CombatSpatialRuleData.csv` | 300 | 후퇴 뒤에도 대상을 공격 박스 안에 남기기 위한 여유. 상한은 `reach - margin`이다. |
+| `COMBAT_ENTRY_MIN_HP` | `CombatSpatialRuleData.csv` | 1 | 전투 진입 시 최소 HP. 파티·라이벌 양쪽이 이 키 하나만 사용한다. |
+| ~~`MANUAL_RIVAL_MIN_CURRENT_HP`~~ | ~~`ExplorationNumericRuleData.csv`~~ | — | 8차에서 제거. `COMBAT_ENTRY_MIN_HP`로 수렴했다. |
+
+세 키는 모두 `JUDGEMENT:` note를 가지므로 `audit_release.cjs`의 `presentationSpatialKeys`
+허용 목록에 넣지 않고, 실제 mLua 참조로만 사용을 증명한다.

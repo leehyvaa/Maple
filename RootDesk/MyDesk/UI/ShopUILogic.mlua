@@ -477,6 +477,13 @@ script ShopUILogic extends Logic
 		if self.Snapshot == nil then
 			return
 		end
+		self:RenderBalancesAndTabs()
+		self:RenderProductGrid()
+		self:RenderPurchaseControls()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RenderBalancesAndTabs()
 		self.RefreshButton.Enable = not self.PurchaseInFlight
 		local balances = self.Snapshot.balances or {}
 		local balanceParts = {}
@@ -498,6 +505,10 @@ script ShopUILogic extends Logic
 		self.SupplyTabButton.Entity.TextGUIRendererComponent.Text = self.Category == "SUPPLY"
 			and _PresentationCopyCatalogLogic:Text("ui.shop.021")
 			or _PresentationCopyCatalogLogic:Text("ui.shop.022")
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RenderProductGrid()
 		for slot = 1, 6 do
 			local product = self:ProductAtSlot(slot)
 			local button = self:GetProductButton(slot)
@@ -522,6 +533,10 @@ script ShopUILogic extends Logic
 		self.PageText.Text = tostring(self.Page) .. " / " .. tostring(self:MaxPage())
 		self.PreviousPageButton.Enable = self.Page > 1 and not self.PurchaseInFlight
 		self.NextPageButton.Enable = self.Page < self:MaxPage() and not self.PurchaseInFlight
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RenderPurchaseControls()
 		local selected = self:SelectedProduct()
 		local maximum = self:MaximumQuantity(selected)
 		if selected ~= nil and maximum > 0 then
@@ -642,6 +657,15 @@ script ShopUILogic extends Logic
 				or _PresentationCopyCatalogLogic:Text("ui.shop.037")
 		end
 		self:Render()
+	end
+
+
+	@ExecSpace("ClientOnly")
+	method void ResetSession()
+		-- Clears session-scoped UI state before another screen owns presentation.
+		-- Must not call OnEndPlay: that is end-of-life teardown which disconnects every
+		-- ButtonClickEvent, and this Logic never re-runs OnBeginPlay to re-wire them.
+		-- This screen owns no session timer, so routing away releases nothing.
 	end
 
 end

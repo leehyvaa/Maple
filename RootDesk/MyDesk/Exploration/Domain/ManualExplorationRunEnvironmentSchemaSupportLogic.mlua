@@ -1,0 +1,127 @@
+@Logic
+script ManualExplorationRunEnvironmentSchemaSupportLogic extends Logic
+
+	@ExecSpace("ServerOnly")
+	method void OnBeginPlay()
+		-- Confirms run-environment schema migration helpers are registered before runs hydrate.
+		log("DE-ARCH MANUAL_EXPLORATION_RUN_ENVIRONMENT_SCHEMA_SUPPORT_READY")
+	end
+	@ExecSpace("ServerOnly")
+	method void SupportEnsureRunEnvironmentCoreSchema(table run)
+		if run.environment.closedEdges == nil then
+			run.environment.closedEdges = { schemaVersion = 1 }
+		end
+		if run.environment.portsUsed == nil then
+			run.environment.portsUsed = { schemaVersion = 1 }
+		end
+		if run.environment.collapseTurn == nil then
+			run.environment.collapseTurn = _DungeonExplorationRulesLogic:GetCollapseTurn(run.dungeonGrade)
+		end
+		if run.environment.bossHp == nil then
+			run.environment.bossHp = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_BOSS_INITIAL_HP")
+		end
+		if run.environment.closureWarning == nil then
+			run.environment.closureWarning = false
+		end
+		if run.environment.unstable == nil then
+			run.environment.unstable = false
+		end
+		if run.environment.portOpenTurn == nil then
+			run.environment.portOpenTurn = _DungeonExplorationRulesLogic:GetPortOpenTurn(run.dungeonGrade)
+		end
+		if run.environment.bossDefeated == nil then
+			run.environment.bossDefeated = false
+		end
+		if run.environment.centralGateOpen == nil then
+			run.environment.centralGateOpen = run.environment.bossDefeated == true
+		end
+		if run.weeklySeed == nil then
+			run.weeklySeed = _CalendarRuleCatalogLogic:GetUtcWeekIndex(DateTime.UtcNow.Elapsed)
+		end
+		if run.environment.weeklyMutation == nil then
+			run.environment.weeklyMutation = _DungeonExplorationRulesLogic:BuildWeeklyMutation(run.weeklySeed,
+				run.dungeonId or "DUN_LOW_FOREST")
+		end
+		if run.environment.collapseActive == nil then
+			run.environment.collapseActive = run.environment.suddenCollapseTriggered == true
+		end
+		if run.environment.collapseHistory ~= nil then
+			local migratedCollapseHistory = {}
+			for _, collapseRow in ipairs(run.environment.collapseHistory or {}) do
+				table.insert(migratedCollapseHistory, collapseRow)
+			end
+			run.environment.collapseHistory = #migratedCollapseHistory > 0 and migratedCollapseHistory or nil
+		end
+		if run.environment.cooperationTrace ~= nil then
+			local migratedCooperationTrace = {}
+			for _, cooperationRow in ipairs(run.environment.cooperationTrace or {}) do
+				table.insert(migratedCooperationTrace, cooperationRow)
+			end
+			run.environment.cooperationTrace = #migratedCooperationTrace > 0 and migratedCooperationTrace or nil
+		end
+		if run.environment.gimmicks == nil then
+			run.environment.gimmicks = _DungeonCatalogLogic:BuildEnvironmentDeclaration(
+				_DungeonCatalogLogic:GetDungeon(run.dungeonId or "DUN_LOW_FOREST"))
+		end
+		if run.environment.earthquakeState == nil then
+			run.environment.earthquakeState = { schemaVersion = 1, cycle = 0, overrides = { schemaVersion = 1 } }
+		end
+		if run.environment.earthquakeState.overrides == nil then
+			run.environment.earthquakeState.overrides = { schemaVersion = 1 }
+		end
+		if run.environment.fogState == nil then
+			run.environment.fogState = { schemaVersion = 1, active = false }
+		end
+		if run.environment.obstacleStates == nil then
+			run.environment.obstacleStates = { schemaVersion = 1 }
+		end
+	end
+
+	@ExecSpace("ServerOnly")
+	method void SupportEnsureRunHiddenBossSchema(table run)
+		if run.environment.hiddenBoss == nil then
+			run.environment.hiddenBoss = { active = false,
+				defeated = false,
+				encounterState = "SEALED",
+				nodeId = "",
+				triggerNodes = { schemaVersion = 1 } }
+		end
+		if run.environment.hiddenBoss.triggerNodes == nil then
+			run.environment.hiddenBoss.triggerNodes = { schemaVersion = 1 }
+		end
+		run.environment.hiddenBoss.encounterState = run.environment.hiddenBoss.encounterState
+				or (run.environment.hiddenBoss.defeated == true
+				and "DEFEATED"
+				or (run.environment.hiddenBoss.active == true
+				and "AWAKENED"
+				or "SEALED"))
+		if run.environment.hiddenBoss.nodeId == nil then
+			run.environment.hiddenBoss.nodeId = ""
+		end
+	end
+
+	@ExecSpace("ServerOnly")
+	method void SupportEnsureRunBossSessionSchema(table run)
+		if run.environment.bossSession == nil then
+			run.environment.bossSession = { schemaVersion = 1, status = "IDLE",
+				maxParties = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_BOSS_SESSION_MAX_PARTIES"),
+				durationTicks = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_BOSS_SESSION_DURATION_TICKS"),
+				participants = { schemaVersion = 1 } }
+		end
+		run.environment.bossSession.maxParties = run.environment.bossSession.maxParties
+			or _ExplorationRuleCatalogLogic:GetInteger("MANUAL_BOSS_SESSION_MAX_PARTIES")
+		run.environment.bossSession.durationTicks = run.environment.bossSession.durationTicks
+			or _ExplorationRuleCatalogLogic:GetInteger("MANUAL_BOSS_SESSION_DURATION_TICKS")
+		if run.environment.bossSession.participants == nil then
+			run.environment.bossSession.participants = { schemaVersion = 1 }
+		end
+		if run.environment.bossSession.participantOrder ~= nil then
+			local migratedParticipantOrder = {}
+			for _, participantId in ipairs(run.environment.bossSession.participantOrder or {}) do
+				table.insert(migratedParticipantOrder, participantId)
+			end
+			run.environment.bossSession.participantOrder = #migratedParticipantOrder > 0 and migratedParticipantOrder or nil
+		end
+	end
+
+end

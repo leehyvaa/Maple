@@ -2,7 +2,8 @@
 script GrowthChoiceLogic extends Logic
 
 	@ExecSpace("ServerOnly")
-	method table EnsureSkillSlotMetadata(table character)
+	method table EnsureSkillSlotMetadata(table characterIn)
+		local character = characterIn
 		-- Ensures the skill slot metadata contract is loaded and valid before use.
 		character.skillSlotMetadata = character.skillSlotMetadata or { schemaVersion = 1 }
 		if character.skillSlotMetadata.schemaVersion == nil then
@@ -12,7 +13,8 @@ script GrowthChoiceLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method table EnsureFragmentBalances(table character)
+	method table EnsureFragmentBalances(table characterIn)
+		local character = characterIn
 		-- Ensures the fragment balances contract is loaded and valid before use.
 		character.skillFragmentBalances = character.skillFragmentBalances or { low = 0, mid = 0, high = 0 }
 		character.skillFragmentBalances.low = character.skillFragmentBalances.low or 0
@@ -60,7 +62,8 @@ script GrowthChoiceLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method table ResolveSkillChoice(table character, string offerId, string selectedSkillId, string replaceSlot, boolean fragmentOther)
+	method table ResolveSkillChoice(table characterIn, string offerId, string selectedSkillId, string replaceSlot, boolean fragmentOther)
+		local character = characterIn
 		-- Performs resolve skill choice within the script's declared authority.
 		character = _FacilityTrainingDomainLogic:NormalizeCharacter(character)
 		if character.pendingLevelUps == nil or character.pendingLevelUps.offersById == nil then
@@ -127,7 +130,8 @@ script GrowthChoiceLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method table RejectSkillChoice(table character, string offerId, string rejectedSkillId)
+	method table RejectSkillChoice(table characterIn, string offerId, string rejectedSkillId)
+		local character = characterIn
 		-- Performs reject skill choice within the script's declared authority.
 		character = _FacilityTrainingDomainLogic:NormalizeCharacter(character)
 		if character.pendingLevelUps == nil or character.pendingLevelUps.offersById == nil then

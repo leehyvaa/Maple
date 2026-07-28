@@ -2,7 +2,8 @@
 script ManualExplorationSimulationDomainLogic extends Logic
 
 	@ExecSpace("ServerOnly")
-	method table AdvanceUntilStop(table run, string partyId, integer maxSteps, integer maxAdvanceSteps, integer graphSchemaVersion, string runRuleVersion, string runRulesVersion)
+	method table AdvanceUntilStop(table runIn, string partyId, integer maxSteps, integer maxAdvanceSteps, integer graphSchemaVersion, string runRuleVersion, string runRulesVersion)
+		local run = runIn
 		-- Advances the global gauge queue until the local party owns the next action or presentation input is required.
 		local limit = math.max(1, math.min(maxAdvanceSteps, maxSteps))
 		for step = 1, limit do
@@ -19,73 +20,9 @@ script ManualExplorationSimulationDomainLogic extends Logic
 				run.stopReason = "USER_CHOICE"
 				break
 			end
-			local target = _ManualExplorationEnvironmentDomainLogic:ChooseNpcNextNode(run, npc)
-			local result = nil
-			if npc.bossEngaged == true then
-				result = _ManualExplorationCommandDomainLogic:ApplyCommand(run,
-				npc.partyId,
-				"RESOLVE_BOSS_TICK",
-				"",
-				graphSchemaVersion,
-				runRuleVersion,
-				runRulesVersion)
-			elseif target == "" then
-				result = _ManualExplorationCommandDomainLogic:ApplyCommand(run,
-				npc.partyId,
-				"WAIT",
-				"",
-				graphSchemaVersion,
-				runRuleVersion,
-				runRulesVersion)
-			else
-				result = _ManualExplorationCommandDomainLogic:ApplyCommand(run,
-				npc.partyId,
-				"MOVE_PARTY",
-				target,
-				graphSchemaVersion,
-				runRuleVersion,
-				runRulesVersion)
-			end
-			if not result.ok then
-				run.stopReason = "SIMULATION_ERROR"
-				return { ok = false, code = result.code, run = run, stopReason = run.stopReason }
-			end
-			-- NPC presentations resolve authoritatively without taking over the local client.
-			if result.stopReason == "MINIGAME" then
-				for phaseIndex = 1, _ExplorationRuleCatalogLogic:GetInteger("MANUAL_NPC_MINIGAME_PHASE_LIMIT") do
-					if npc.pendingActivity == nil or npc.pendingActivity.kind ~= "FARMING" then
-						break
-					end
-					local miniResult = _ManualExplorationActivityDomainLogic:ResolveMiniGameActivity(run,
-						npc,
-						tostring(npc.pendingActivity.activityToken)
-						.. ":" .. npc.pendingActivity.miniGameKind .. ":"
-						.. tostring(_ExplorationRuleCatalogLogic:GetInteger("MANUAL_NPC_MINIGAME_SCORE")))
-					if not miniResult.ok or not miniResult.continueMiniGame then
-						break
-					end
-				end
-				run.stopReason = "NONE"
-			elseif result.stopReason == "EVENT_PRESENTATION" then
-				local npcEventChoice = npc.pendingActivity ~= nil and npc.pendingActivity.triggerAvailable == true
-					and "ACTIVATE_TRIGGER" or "AUTO"
-				_ManualExplorationActivityDomainLogic:ResolveEventActivity(run, npc, npcEventChoice)
-				run.stopReason = "NONE"
-			elseif result.stopReason == "REPLAY" then
-				local survived = (_ExplorationRunQueryLogic:PartyPower(npc) + ((run.seed + run.turn
-					* _ExplorationRuleCatalogLogic:GetInteger("MANUAL_NPC_SURVIVAL_TURN_WEIGHT"))
-					% _ExplorationRuleCatalogLogic:GetInteger("MANUAL_NPC_SURVIVAL_ROLL_RANGE")))
-					>= _ExplorationRuleCatalogLogic:GetInteger("MANUAL_NPC_SURVIVAL_THRESHOLD")
-				_ManualExplorationNodeDomainLogic:ResolveNodeBattle(run, npc, survived)
-				if not survived and npc.bossEngaged ~= true then
-					npc.state = "DEFEATED"
-				end
-				run.stopReason = "NONE"
-			elseif result.stopReason == "NPC_SQUAD_COLLISION" then
-				_ManualExplorationEncounterDomainLogic:ResolveNpcSquadCollision(run, npc)
-				run.stopReason = "NONE"
-			elseif result.stopReason == "USER_CHOICE" then
-				run.stopReason = "NONE"
+			local stepResult = self:SupportAdvanceNpcPartyStep(run, npc, partyId, graphSchemaVersion, runRuleVersion, runRulesVersion)
+			if stepResult.ok ~= true then
+				return stepResult
 			end
 			if run.stopReason == "SQUAD_ENCOUNTER" then
 				break
@@ -103,7 +40,88 @@ script ManualExplorationSimulationDomainLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method table SelectNextActingParty(table run, integer maxAdvanceSteps)
+	method table SupportAdvanceNpcPartyStep(table run, table npc, string partyId, integer graphSchemaVersion,
+			string runRuleVersion, string runRulesVersion)
+		local target = _ManualExplorationEnvironmentDomainLogic:ChooseNpcNextNode(run, npc)
+		local result = nil
+		if npc.bossEngaged == true then
+			result = _ManualExplorationCommandDomainLogic:ApplyCommand(run,
+			npc.partyId,
+			"RESOLVE_BOSS_TICK",
+			"",
+			graphSchemaVersion,
+			runRuleVersion,
+			runRulesVersion)
+		elseif target == "" then
+			result = _ManualExplorationCommandDomainLogic:ApplyCommand(run,
+			npc.partyId,
+			"WAIT",
+			"",
+			graphSchemaVersion,
+			runRuleVersion,
+			runRulesVersion)
+		else
+			result = _ManualExplorationCommandDomainLogic:ApplyCommand(run,
+			npc.partyId,
+			"MOVE_PARTY",
+			target,
+			graphSchemaVersion,
+			runRuleVersion,
+			runRulesVersion)
+		end
+		if not result.ok then
+			run.stopReason = "SIMULATION_ERROR"
+			return { ok = false, code = result.code, run = run, stopReason = run.stopReason }
+		end
+		self:SupportResolveNpcStopReason(run, npc, result)
+		return { ok = true }
+	end
+
+	@ExecSpace("ServerOnly")
+	method void SupportResolveNpcStopReason(table run, table npc, table result)
+		if result.stopReason == "MINIGAME" then
+			local minigamePhaseLimit = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_NPC_MINIGAME_PHASE_LIMIT")
+			local minigameScore = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_NPC_MINIGAME_SCORE")
+			for phaseIndex = 1, minigamePhaseLimit do
+				if npc.pendingActivity == nil or npc.pendingActivity.kind ~= "FARMING" then
+					break
+				end
+				local miniResult = _ManualExplorationActivityDomainLogic:ResolveMiniGameActivity(run,
+					npc,
+					tostring(npc.pendingActivity.activityToken)
+					.. ":" .. npc.pendingActivity.miniGameKind .. ":"
+					.. tostring(minigameScore))
+				if not miniResult.ok or not miniResult.continueMiniGame then
+					break
+				end
+			end
+			run.stopReason = "NONE"
+		elseif result.stopReason == "EVENT_PRESENTATION" then
+			local npcEventChoice = npc.pendingActivity ~= nil and npc.pendingActivity.triggerAvailable == true
+				and "ACTIVATE_TRIGGER" or "AUTO"
+			_ManualExplorationActivityDomainLogic:ResolveEventActivity(run, npc, npcEventChoice)
+			run.stopReason = "NONE"
+		elseif result.stopReason == "REPLAY" then
+			local survived = (_ExplorationRunQueryLogic:PartyPower(npc) + ((run.seed + run.turn
+				* _ExplorationRuleCatalogLogic:GetInteger("MANUAL_NPC_SURVIVAL_TURN_WEIGHT"))
+				% _ExplorationRuleCatalogLogic:GetInteger("MANUAL_NPC_SURVIVAL_ROLL_RANGE")))
+				>= _ExplorationRuleCatalogLogic:GetInteger("MANUAL_NPC_SURVIVAL_THRESHOLD")
+			_ManualExplorationNodeDomainLogic:ResolveNodeBattle(run, npc, survived)
+			if not survived and npc.bossEngaged ~= true then
+				npc.state = "DEFEATED"
+			end
+			run.stopReason = "NONE"
+		elseif result.stopReason == "NPC_SQUAD_COLLISION" then
+			_ManualExplorationEncounterDomainLogic:ResolveNpcSquadCollision(run, npc)
+			run.stopReason = "NONE"
+		elseif result.stopReason == "USER_CHOICE" then
+			run.stopReason = "NONE"
+		end
+	end
+
+	@ExecSpace("ServerOnly")
+	method table SelectNextActingParty(table runIn, integer maxAdvanceSteps)
+		local run = runIn
 		-- Implements the SelectNextActingParty responsibility behind the manual exploration facade.
 		local gaugeReady = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_ACTION_GAUGE_READY")
 		local gaugeMax = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_ACTION_GAUGE_MAX")
@@ -141,13 +159,15 @@ script ManualExplorationSimulationDomainLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method table SelectNextRivalParty(table run)
+	method table SelectNextRivalParty(table runIn)
+		local run = runIn
 		-- Implements the SelectNextRivalParty responsibility behind the manual exploration facade.
 		local gaugeReady = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_ACTION_GAUGE_READY")
 		local gaugeMax = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_ACTION_GAUGE_MAX")
 		local mobilityDefault = _ExplorationRuleCatalogLogic:GetInteger("MOBILITY_BASE")
+		local actionGaugeGuard = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_ACTION_GAUGE_GUARD")
 		local guard = 0
-		while guard < _ExplorationRuleCatalogLogic:GetInteger("MANUAL_ACTION_GAUGE_GUARD") do
+		while guard < actionGaugeGuard do
 			local best = nil
 			-- Index 1 is the player aggregate by run schema; rival iteration therefore starts at 2.
 			for index = 2, #run.partyOrder do

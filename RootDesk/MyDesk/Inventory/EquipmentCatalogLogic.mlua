@@ -10,6 +10,18 @@ script EquipmentCatalogLogic extends Logic
 	property table BySlot = nil
 
 	property boolean IsReady = false
+	@ExecSpace("ServerOnly")
+	method table ValidationFail(string code, string dataSet, integer row, string column)
+		return _ValidationResultLogic:Fail(code, dataSet, row, column)
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean FailCatalog(string code, string dataSet, integer row, string column)
+		self:ValidationFail(code, dataSet, row, column)
+		return false
+	end
+
+
 
 	@ExecSpace("ServerOnly")
 	method void OnBeginPlay()
@@ -26,23 +38,7 @@ script EquipmentCatalogLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method boolean EnsureLoaded()
-		-- Preserve the original registered class surface while sourcing every definition
-		-- from the human-maintained datasets. Aliases are lookup keys only; entries keep
-		-- their canonical id so persisted inventory data never stores a compatibility id.
-		if self.IsReady then
-			return true
-		end
-		if not _CombatRuntimeCatalogLogic:EnsureLoaded() then
-			return false
-		end
-		local dataSet = _DataService:GetTable("EquipmentCatalogData")
-		local aliasDataSet = _DataService:GetTable("EquipmentAliasData")
-		if dataSet == nil or dataSet:GetRowCount() < 1
-			or aliasDataSet == nil or aliasDataSet:GetRowCount() < 1 then
-			return false
-		end
-		
+	method any EnsureLoaded_ParseTemplateRows(any dataSet)
 		local templates = {}
 		local entries = {}
 		local bySlot = { WEAPON = {}, ARMOR = {}, ACCESSORY = {} }
@@ -50,7 +46,7 @@ script EquipmentCatalogLogic extends Logic
 		for row = 1, dataSet:GetRowCount() do
 			local enabled = dataSet:GetCell(row, "enabled")
 			if enabled ~= "true" and enabled ~= "false" then
-				return false
+				return self:FailCatalog("DE-DATA EQUIPMENT_ROW_INVALID", "EquipmentCatalogData", row, "")
 			end
 			if enabled == "true" then
 				local templateId = dataSet:GetCell(row, "templateId") or ""
@@ -66,11 +62,11 @@ script EquipmentCatalogLogic extends Logic
 					or sortOrder < 1 or seenSortOrders[slot .. ":" .. tostring(sortOrder)]
 					or level == nil or level ~= math.floor(level) or level < 1
 					or powerScore == nil or powerScore ~= math.floor(powerScore) or powerScore <= 0 then
-					return false
+					return self:FailCatalog("DE-DATA EQUIPMENT_ROW_INVALID", "EquipmentCatalogData", row, "")
 				end
 				local options = _SkillCatalogCodecLogic:DecodeOptionalJsonCell(dataSet, row, "optionsJson")
 				if type(options) ~= "table" then
-					return false
+					return self:FailCatalog("DE-DATA EQUIPMENT_ROW_INVALID", "EquipmentCatalogData", row, "")
 				end
 				local entry = { id = templateId, name = displayName, slot = slot,
 					level = level, power_score = powerScore, options = options,
@@ -103,7 +99,11 @@ script EquipmentCatalogLogic extends Logic
 				table.insert(entries, entry)
 			end
 		end
-		
+		return { templates = templates, entries = entries, bySlot = bySlot }
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean EnsureLoaded_ParseAliasRows(any aliasDataSet, table templates)
 		local seenAliases = {}
 		for row = 1, aliasDataSet:GetRowCount() do
 			local enabled = aliasDataSet:GetCell(row, "enabled")
@@ -111,43 +111,68 @@ script EquipmentCatalogLogic extends Logic
 			local templateId = aliasDataSet:GetCell(row, "templateId") or ""
 			local aliasKind = aliasDataSet:GetCell(row, "aliasKind") or ""
 			if enabled ~= "true" and enabled ~= "false" then
-				return false
+				return self:FailCatalog("DE-DATA EQUIPMENT_ROW_INVALID", "EquipmentCatalogData", row, "")
 			end
 			if alias == "" or templateId == "" or aliasKind == "" or seenAliases[alias]
 				or templates[templateId] == nil or templates[templateId].id ~= templateId
 				or templates[alias] ~= nil then
-				return false
+				return self:FailCatalog("DE-DATA EQUIPMENT_ROW_INVALID", "EquipmentCatalogData", row, "")
 			end
 			seenAliases[alias] = true
 			if enabled == "true" then
 				templates[alias] = templates[templateId]
 			end
 		end
-		
+		return true
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean EnsureLoaded()
+		-- Preserve the original registered class surface while sourcing every definition
+		-- from the human-maintained datasets. Aliases are lookup keys only; entries keep
+		-- their canonical id so persisted inventory data never stores a compatibility id.
+		if self.IsReady then
+			return true
+		end
+		if not _CombatRuntimeCatalogLogic:EnsureLoaded() then
+			return self:FailCatalog("DE-DATA EQUIPMENT_ROW_INVALID", "EquipmentCatalogData", 0, "")
+		end
+		local dataSet = _DataService:GetTable("EquipmentCatalogData")
+		local aliasDataSet = _DataService:GetTable("EquipmentAliasData")
+		if dataSet == nil or dataSet:GetRowCount() < 1
+			or aliasDataSet == nil or aliasDataSet:GetRowCount() < 1 then
+			return self:FailCatalog("DE-DATA EQUIPMENT_DATASET_MISSING", "EquipmentCatalogData", 0, "")
+		end
+		local parsed = self:EnsureLoaded_ParseTemplateRows(dataSet)
+		if parsed == nil or parsed.templates == nil then
+			return false
+		end
+		if not self:EnsureLoaded_ParseAliasRows(aliasDataSet, parsed.templates) then
+			return false
+		end
 		local slotOrder = { WEAPON = "A", ARMOR = "B", ACCESSORY = "C" }
-		table.sort(entries, function(a, b)
+		table.sort(parsed.entries, function(a, b)
 			if slotOrder[a.slot] ~= slotOrder[b.slot] then
 				return slotOrder[a.slot] < slotOrder[b.slot]
 			end
 			return a.sortOrder < b.sortOrder
 		end)
 		local templateOrder = {}
-		for _, entry in ipairs(entries) do
+		for _, entry in ipairs(parsed.entries) do
 			table.insert(templateOrder, entry.id)
-			table.insert(bySlot[entry.slot], entry.id)
+			table.insert(parsed.bySlot[entry.slot], entry.id)
 		end
-		if #templateOrder < 1 or #bySlot.WEAPON < 1 or #bySlot.ARMOR < 1
-			or #bySlot.ACCESSORY < 1 then
-			return false
+		if #templateOrder < 1 or #parsed.bySlot.WEAPON < 1 or #parsed.bySlot.ARMOR < 1
+			or #parsed.bySlot.ACCESSORY < 1 then
+			return self:FailCatalog("DE-DATA EQUIPMENT_ROW_INVALID", "EquipmentCatalogData", 0, "")
 		end
-		
-		self.Templates = templates
+		self.Templates = parsed.templates
 		self.TemplateOrder = templateOrder
-		self.BySlot = bySlot
+		self.BySlot = parsed.bySlot
 		self.IsReady = true
 		if not self:ValidateCatalog() then
 			self.IsReady = false
-			return false
+			return self:FailCatalog("DE-DATA EQUIPMENT_ROW_INVALID", "EquipmentCatalogData", 0, "")
 		end
 		return true
 	end
@@ -166,18 +191,18 @@ script EquipmentCatalogLogic extends Logic
 		-- Validates catalog before dependent work continues.
 		if not self:EnsureLoaded() or self.Templates == nil or self.TemplateOrder == nil
 			or self.BySlot == nil then
-			return false
+			return nil
 		end
 		for _, templateId in ipairs(self.TemplateOrder) do
 			local entry = self.Templates[templateId]
 			if entry == nil or entry.id ~= templateId or entry.legacyAlias == nil
 				or self.Templates[entry.legacyAlias] ~= entry or entry.level == nil or entry.level < 1
 				or entry.power_score == nil or entry.power_score <= 0 or type(entry.options) ~= "table" then
-				return false
+				return nil
 			end
 			for _, option in ipairs(entry.options) do
 				if type(option) ~= "table" or type(option.op) ~= "string" or option.op == "" then
-					return false
+					return nil
 				end
 			end
 			if entry.slot == "WEAPON" then
@@ -187,20 +212,20 @@ script EquipmentCatalogLogic extends Logic
 					or (entry.attack or 0) <= 0 or (entry.base_attack_interval_sec or 0) <= 0
 					or (entry.range or 0) <= 0 or (entry.critical_rate or -1) < 0 or entry.critical_rate > 1
 					or (entry.element_ratio or -1) < 0 or entry.element_ratio > 1 then
-					return false
+					return nil
 				end
 			elseif entry.slot == "ARMOR" then
 				if (entry.physical_reduction or -1) < 0 or entry.physical_reduction > 1
 					or (entry.magic_reduction or -1) < 0 or entry.magic_reduction > 1 then
-					return false
+					return nil
 				end
 				for element, rate in pairs(entry.element_resist or {}) do
 					if self:ElementKey(element) == "" or type(rate) ~= "number" or rate < 0 or rate > 1 then
-						return false
+						return nil
 					end
 				end
 			elseif entry.slot ~= "ACCESSORY" then
-				return false
+				return nil
 			end
 		end
 		return true
@@ -217,7 +242,8 @@ script EquipmentCatalogLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method void ApplyOption(table bonuses, table option)
+	method void ApplyOption(table bonusesIn, table option)
+		local bonuses = bonusesIn
 		-- Performs apply option within the script's declared authority.
 		if not _CombatRuntimeCatalogLogic:EnsureLoaded() then
 			return
@@ -322,3 +348,4 @@ script EquipmentCatalogLogic extends Logic
 	end
 
 end
+

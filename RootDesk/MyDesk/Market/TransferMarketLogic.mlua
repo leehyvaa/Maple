@@ -101,7 +101,8 @@ script TransferMarketLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method table NormalizeState(table state)
+	method table NormalizeState(table stateIn)
+		local state = stateIn
 		-- Backfills aggregate collections and versions without touching persistence concerns.
 		state = state or self:CreateState()
 		state.schemaVersion = state.schemaVersion or 1
@@ -218,7 +219,8 @@ script TransferMarketLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method boolean EnsureDailyListings(table state, integer nowUtcMs)
+	method boolean EnsureDailyListings(table stateIn, integer nowUtcMs)
+		local state = stateIn
 		-- Rotates system listings only after every daily character can be generated from validated catalog data.
 		local dayMs = self:Rule("DAY_MS")
 		local dailyListingCount = self:Rule("DAILY_LISTING_COUNT")
@@ -243,6 +245,7 @@ script TransferMarketLogic extends Logic
 			end
 		end
 		local dayStart = dayId * dayMs
+		local systemDispatchLabel = _SystemTextCatalogLogic:Get("market.system_dispatch")
 		for slot = 1, dailyListingCount do
 			local listingId = "daily:" .. tostring(dayId) .. ":" .. tostring(slot)
 			if state.listings[listingId] == nil then
@@ -250,7 +253,7 @@ script TransferMarketLogic extends Logic
 				local startPrice = self:AuctionStartPrice(character)
 				state.listings[listingId] = { schemaVersion = 1, listingId = listingId, assetId = listingId,
 					sourceType = "SYSTEM_DAILY", state = "LISTED", character = character, sellerProfileCode = "",
-				sellerExpeditionName = _SystemTextCatalogLogic:Get("market.system_dispatch"), createdAtUtcMs = dayStart,
+				sellerExpeditionName = systemDispatchLabel, createdAtUtcMs = dayStart,
 					acceptUntilUtcMs = dayStart + dayMs, auctionEndsAtUtcMs = dayStart + dayMs,
 					startPrice = startPrice, currentBid = 0, currentBidderProfileCode = "",
 					currentBidderExpeditionName = "", version = 1, appliedOps = { schemaVersion = 1 } }
@@ -448,6 +451,61 @@ script TransferMarketLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method table ApplyAction_HandleReleaseLifecycle(table state, string action, table args, boolean mutated)
+		local listing = state.listings[args.listingId]
+		if listing == nil then
+			return { ok = false, code = "LISTING_NOT_FOUND", mutated = false, state = state }
+		end
+		if action == "ACTIVATE_RELEASE" and listing.state == "RELEASE_PENDING" then
+			listing.state = "LISTED"
+			listing.version += 1
+		elseif action == "CANCEL_RELEASE" and listing.state == "RELEASE_PENDING" then
+			listing.state = "DELETED"
+			listing.character = nil
+			listing.version += 1
+		end
+		state.version += 1
+		return { ok = true, code = "OK", mutated = true, state = state, listing = listing }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ApplyAction_HandleAckEntitlements(table state, table args, boolean mutated)
+		local ids = args.ids or {}
+		for _, entry in ipairs(state.refunds[args.profileCode] or {}) do
+			if ids[entry.entitlementId] == true then
+				entry.state = "CLAIMED"
+				mutated = true
+			end
+		end
+		for _, entry in ipairs(state.acquisitions[args.profileCode] or {}) do
+			if ids[entry.entitlementId] == true then
+				entry.state = "CLAIMED"
+				mutated = true
+			end
+		end
+		if mutated then
+			state.version += 1
+		end
+		return { ok = true, code = "OK", mutated = mutated, state = state }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ApplyAction_HandleReadMail(table state, table args, integer nowUtcMs, boolean mutated)
+		for _, mail in ipairs(state.mails[args.profileCode] or {}) do
+			if mail.mailId == args.mailId then
+				mail.isRead = true
+				mutated = true
+				break
+			end
+		end
+		if mutated then
+			state.version += 1
+		end
+		return { ok = mutated, code = mutated and "OK" or "MAIL_NOT_FOUND", mutated = mutated, state = state,
+			mailbox = self:BuildMailboxView(state, args.profileCode, nowUtcMs) }
+	end
+
+	@ExecSpace("ServerOnly")
 	method table ApplyAction(table rawState, string action, table args, integer nowUtcMs)
 		-- Executes one aggregate command only after all lower catalogs are ready.
 		if not self:EnsureReady() then
@@ -484,20 +542,7 @@ script TransferMarketLogic extends Logic
 			return { ok = true, code = "OK", mutated = true, state = state, listing = listing }
 		end
 		if action == "ACTIVATE_RELEASE" or action == "CANCEL_RELEASE" then
-			local listing = state.listings[args.listingId]
-			if listing == nil then
-				return { ok = false, code = "LISTING_NOT_FOUND", mutated = false, state = state }
-			end
-			if action == "ACTIVATE_RELEASE" and listing.state == "RELEASE_PENDING" then
-				listing.state = "LISTED"
-				listing.version += 1
-			elseif action == "CANCEL_RELEASE" and listing.state == "RELEASE_PENDING" then
-				listing.state = "DELETED"
-				listing.character = nil
-				listing.version += 1
-			end
-			state.version += 1
-			return { ok = true, code = "OK", mutated = true, state = state, listing = listing }
+			return self:ApplyAction_HandleReleaseLifecycle(state, action, args, mutated)
 		end
 		if action == "BID" then
 			local result = self:ApplyBid(state, args, nowUtcMs)
@@ -508,37 +553,10 @@ script TransferMarketLogic extends Logic
 			return result
 		end
 		if action == "ACK_ENTITLEMENTS" then
-			local ids = args.ids or {}
-			for _, entry in ipairs(state.refunds[args.profileCode] or {}) do
-				if ids[entry.entitlementId] == true then
-					entry.state = "CLAIMED"
-					mutated = true
-				end
-			end
-			for _, entry in ipairs(state.acquisitions[args.profileCode] or {}) do
-				if ids[entry.entitlementId] == true then
-					entry.state = "CLAIMED"
-					mutated = true
-				end
-			end
-			if mutated then
-				state.version += 1
-			end
-			return { ok = true, code = "OK", mutated = mutated, state = state }
+			return self:ApplyAction_HandleAckEntitlements(state, args, mutated)
 		end
 		if action == "READ_MAIL" then
-			for _, mail in ipairs(state.mails[args.profileCode] or {}) do
-				if mail.mailId == args.mailId then
-					mail.isRead = true
-					mutated = true
-					break
-				end
-			end
-			if mutated then
-				state.version += 1
-			end
-			return { ok = mutated, code = mutated and "OK" or "MAIL_NOT_FOUND", mutated = mutated, state = state,
-				mailbox = self:BuildMailboxView(state, args.profileCode, nowUtcMs) }
+			return self:ApplyAction_HandleReadMail(state, args, nowUtcMs, mutated)
 		end
 		return { ok = false, code = "MARKET_ACTION_INVALID", mutated = false, state = state }
 	end

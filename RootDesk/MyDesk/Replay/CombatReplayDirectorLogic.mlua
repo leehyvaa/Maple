@@ -28,10 +28,14 @@ script CombatReplayDirectorLogic extends Logic
 		local stepSeconds = replay ~= nil and (replay.stepSeconds or legacyStepSeconds) or 0
 		local cueLimit = replay ~= nil and replay.cues ~= nil and (replay.cueLimit or #replay.cues) or 0
 		local droppedCues = replay ~= nil and (replay.droppedCues or 0) or 0
-		if replay ~= nil and (droppedCues > 0 or replay.budgetOk == false) then
-			log_error("DE-PRESENTATION REPLAY_DROPPED_CUES_REJECTED dropped="
-				.. tostring(droppedCues) .. " cues=" .. tostring(replay.cues ~= nil and #replay.cues or 0))
-			return
+		local degradedCues = replay ~= nil and (replay.degradedCues or 0) or 0
+		if replay ~= nil and (droppedCues > 0 or degradedCues > 0 or replay.budgetOk == false) then
+			-- A saturated cue budget costs motion polish, not the authoritative outcome: the END cue is
+			-- always retained server-side. Rejecting the replay here used to leave the battle stage empty
+			-- and jump straight to settlement, which is strictly worse than degraded playback.
+			log_warning("DE-PRESENTATION REPLAY_DEGRADED dropped=" .. tostring(droppedCues)
+				.. " degraded=" .. tostring(degradedCues)
+				.. " cues=" .. tostring(replay.cues ~= nil and #replay.cues or 0))
 		end
 		if replay == nil
 			or replay.cues == nil

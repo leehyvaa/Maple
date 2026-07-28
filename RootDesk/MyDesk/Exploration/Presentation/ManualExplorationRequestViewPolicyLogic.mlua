@@ -2,7 +2,166 @@
 script ManualExplorationRequestViewPolicyLogic extends Logic
 
 	@ExecSpace("ClientOnly")
-	method table RecoverTimeout(table state)
+	method table ProcessLoadOperationResult(string operation, table envelope, table stateIn, table planIn)
+		local state = stateIn
+		local plan = planIn
+		-- Owns every failed envelope plus the successful Load / ManualRunDetail payloads.
+		-- Callers must gate on the same condition, so every reachable path returns a plan.
+		if envelope.ok ~= true then
+			return self:ProcessLoadOperationFailure(operation, envelope.code or "", state, plan)
+		end
+		if operation == "Load" or operation == "ManualRunDetail" then
+			return self:ProcessLoadOperationLoadSuccess(operation, envelope.payloadJson or "", state, plan)
+		end
+		return plan
+	end
+
+	@ExecSpace("ClientOnly")
+	method table ProcessLoadOperationFailure(string operation, string resultCode, table state, table plan)
+		if operation == "Load" or operation == "ManualRunDetail" then
+			state.awaitingLoadKind = ""
+		end
+		if operation == "StartRun" then
+			state.startRequestPending = false
+		end
+		if resultCode == "VERSION_CONFLICT" and (operation == "StartRun" or operation == "ManualCommand") then
+			state.pendingCommand = ""
+			state.pendingMoveFrom = ""
+			state.pendingMoveTo = ""
+			state.pendingCommandResult = nil
+			if not state.conflictReloadPending then
+				state.conflictReloadPending = true
+				state.awaitingLoadKind = "CONFLICT"
+				state.requestDeadline = state.now + state.requestTimeoutSeconds
+				plan.status = _PresentationCopyCatalogLogic:Text("ui.manual.004")
+				plan.interactionEnabled = false
+				state.pendingRequestId = ""
+				plan.request = { kind = "LOAD", prefix = "manual-conflict-reload-" }
+				log("DE-MANUAL VERSION_RECOVERY operation=" .. tostring(operation) .. " squad=" .. tostring(state.selectedSquadId))
+			end
+			return plan
+		end
+		if operation == "ManualCommand" then
+			state.pendingCommand = ""
+			state.pendingMoveFrom = ""
+			state.pendingMoveTo = ""
+			state.pendingCommandResult = nil
+			if resultCode == "EDGE_CLOSED" or resultCode == "EDGE_NOT_ALLOWED" then
+				if not state.conflictReloadPending then
+					state.conflictReloadPending = true
+					state.awaitingLoadKind = "EDGE_RECOVERY"
+					state.requestDeadline = state.now + state.requestTimeoutSeconds
+					plan.status = _PresentationCopyCatalogLogic:Text("ui.manual.005")
+					plan.interactionEnabled = false
+					state.pendingRequestId = ""
+					plan.request = { kind = "LOAD", prefix = "manual-edge-reload-" }
+					log("DE-MANUAL EDGE_RECOVERY code=" .. tostring(resultCode))
+				end
+				return plan
+			end
+			plan.action = "RENDER"
+		end
+		plan.status = _ManualExplorationActivityPresenterLogic:FormatRequestError(resultCode)
+		if operation == "StartRun" then
+			log("DE-MANUAL START_BLOCKED code=" .. tostring(resultCode) .. " squad=" .. tostring(state.selectedSquadId))
+		end
+		return plan
+	end
+
+	@ExecSpace("ClientOnly")
+	method table ProcessLoadOperationLoadSuccess(string operation, string payloadJson, table state, table plan)
+		local loadKind = state.awaitingLoadKind
+		state.awaitingLoadKind = ""
+		state.conflictReloadPending = false
+		local payload = _UIPresentationEventBusLogic:DecodeObject(payloadJson, operation)
+		local active = payload ~= nil and payload.activeRun or nil
+		if active == nil then
+			plan.status = _PresentationCopyCatalogLogic:Text("ui.manual.006")
+			plan.interactionEnabled = false
+			log_warning("DE-MANUAL LOAD_PAYLOAD_INVALID kind=" .. tostring(loadKind))
+			return plan
+		end
+		if operation == "Load" and active.state ~= "CLAIMED" and active.state ~= "NONE"
+			and active.state ~= "FINISHED_UNCLAIMED" and active.run ~= nil
+			and active.run.manual ~= nil and active.run.manual.graph == nil then
+			state.awaitingLoadKind = "DETAIL:" .. tostring(loadKind)
+			state.requestDeadline = state.now + state.requestTimeoutSeconds
+			plan.interactionEnabled = false
+			plan.request = { kind = "DETAIL", prefix = "manual-run-detail-" }
+			log("DE-OPT MANUAL_DETAIL_REQUEST state=" .. tostring(active.state)
+				.. " version=" .. tostring(active.version))
+			return plan
+		end
+		if operation == "ManualRunDetail" and string.sub(loadKind, 1, string.len("DETAIL:")) == "DETAIL:" then
+			loadKind = string.sub(loadKind, string.len("DETAIL:") + 1)
+		end
+		if loadKind == "CANCEL_RECOVERY" and (active.state == "CLAIMED" or active.state == "NONE") then
+			plan.clearTimers = true
+			state.sessionActive = false
+			state.run = nil
+			state.manual = nil
+			state.moveTargets = {}
+			state.pendingCommand = ""
+			state.pendingMoveFrom = ""
+			state.pendingMoveTo = ""
+			state.pendingCommandResult = nil
+			plan.screenEnabled = false
+			plan.navigateAction = "OPEN_DUNGEON_EXPEDITION"
+			plan.navigatePayload = ""
+			log("DE-MANUAL CANCEL_RECOVERED state=" .. tostring(active.state) .. " version=" .. tostring(active.version))
+			return plan
+		end
+		if active.state == "CLAIMED" or active.state == "NONE" then
+			return self:ProcessLoadOperationStartRequest(active, state, plan)
+		end
+		if active.state == "FINISHED_UNCLAIMED" and active.run ~= nil then
+			state.sessionActive = false
+			plan.screenEnabled = false
+			plan.navigateAction = "SHOW_MANUAL_SETTLEMENT"
+			plan.navigatePayload = _HttpService:JSONEncode({ runId = active.run.runId, version = active.version,
+				report = active.run.resultReport or {} })
+			return plan
+		end
+		state.run = active.run
+		state.manual = state.run ~= nil and state.run.manual or nil
+		state.startAttemptCount = 0
+		plan.action = "RENDER_AND_PENDING"
+		if loadKind == "CANCEL_RECOVERY" then
+			plan.appendStatus = _PresentationCopyCatalogLogic:Text("ui.manual.008")
+			log("DE-MANUAL CANCEL_RECOVERY_ACTIVE version=" .. tostring(active.version))
+		end
+		return plan
+	end
+
+	@ExecSpace("ClientOnly")
+	method table ProcessLoadOperationStartRequest(table active, table state, table plan)
+		if state.startRequestPending then
+			log("DE-MANUAL START_DUPLICATE_IGNORED version="
+				.. tostring(active.version)
+				.. " squad="
+				.. tostring(state.selectedSquadId))
+			return plan
+		end
+		if state.startAttemptCount >= state.maxStartAttempts then
+			plan.status = _PresentationCopyCatalogLogic:Text("ui.manual.007")
+			plan.interactionEnabled = false
+			log_warning("DE-MANUAL START_RETRY_EXHAUSTED attempts=" .. tostring(state.startAttemptCount))
+			return plan
+		end
+		state.startAttemptCount += 1
+		state.startRequestPending = true
+		state.requestDeadline = state.now + state.requestTimeoutSeconds
+		state.pendingRequestId = ""
+		plan.request = { kind = "START", version = active.version, prefix = "manual-ui-start-",
+			dungeonId = state.selectedDungeonId, squadId = state.selectedSquadId }
+		log("DE-MANUAL START_REQUEST version=" .. tostring(active.version) .. " squad=" .. tostring(state.selectedSquadId)
+			.. " attempt=" .. tostring(state.startAttemptCount))
+		return plan
+	end
+
+	@ExecSpace("ClientOnly")
+	method table RecoverTimeout(table stateIn)
+		local state = stateIn
 		-- Evaluates recover timeout without presentation side effects.
 		local timedOutCommand = state.pendingCommand
 		local timedOutOperation = state.startRequestPending and "StartRun"
@@ -43,150 +202,17 @@ script ManualExplorationRequestViewPolicyLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method table ProcessOwnedResult(string operation, table envelope, table state)
+	method table ProcessOwnedResult(string operation, table envelope, table stateIn)
+		local state = stateIn
 		-- Evaluates process owned result without presentation side effects.
 		local plan = { state = state, action = "NONE" }
 		local resultOk = envelope.ok == true
-		local resultCode = envelope.code or ""
 		local payloadJson = envelope.payloadJson or ""
 		state.pendingRequestId = ""
 		state.requestDeadline = 0
-		if not resultOk then
-			if operation == "Load" or operation == "ManualRunDetail" then
-				state.awaitingLoadKind = ""
-			end
-			if operation == "StartRun" then
-				state.startRequestPending = false
-			end
-			if resultCode == "VERSION_CONFLICT" and (operation == "StartRun" or operation == "ManualCommand") then
-				state.pendingCommand = ""
-				state.pendingMoveFrom = ""
-				state.pendingMoveTo = ""
-				state.pendingCommandResult = nil
-				if not state.conflictReloadPending then
-					state.conflictReloadPending = true
-					state.awaitingLoadKind = "CONFLICT"
-					state.requestDeadline = state.now + state.requestTimeoutSeconds
-					plan.status = _PresentationCopyCatalogLogic:Text("ui.manual.004")
-					plan.interactionEnabled = false
-					state.pendingRequestId = ""
-					plan.request = { kind = "LOAD", prefix = "manual-conflict-reload-" }
-					log("DE-MANUAL VERSION_RECOVERY operation=" .. tostring(operation) .. " squad=" .. tostring(state.selectedSquadId))
-				end
-				return plan
-			end
-			if operation == "ManualCommand" then
-				state.pendingCommand = ""
-				state.pendingMoveFrom = ""
-				state.pendingMoveTo = ""
-				state.pendingCommandResult = nil
-				if resultCode == "EDGE_CLOSED" or resultCode == "EDGE_NOT_ALLOWED" then
-					if not state.conflictReloadPending then
-						state.conflictReloadPending = true
-						state.awaitingLoadKind = "EDGE_RECOVERY"
-						state.requestDeadline = state.now + state.requestTimeoutSeconds
-						plan.status = _PresentationCopyCatalogLogic:Text("ui.manual.005")
-						plan.interactionEnabled = false
-						state.pendingRequestId = ""
-						plan.request = { kind = "LOAD", prefix = "manual-edge-reload-" }
-						log("DE-MANUAL EDGE_RECOVERY code=" .. tostring(resultCode))
-					end
-					return plan
-				end
-				plan.action = "RENDER"
-			end
-			plan.status = _ManualExplorationActivityPresenterLogic:FormatRequestError(resultCode)
-			if operation == "StartRun" then
-				log("DE-MANUAL START_BLOCKED code=" .. tostring(resultCode) .. " squad=" .. tostring(state.selectedSquadId))
-			end
-			return plan
+		if not resultOk or operation == "Load" or operation == "ManualRunDetail" then
+			return self:ProcessLoadOperationResult(operation, envelope, state, plan)
 		end
-		
-		if operation == "Load" or operation == "ManualRunDetail" then
-			local loadKind = state.awaitingLoadKind
-			state.awaitingLoadKind = ""
-			state.conflictReloadPending = false
-			local payload = _UIPresentationEventBusLogic:DecodeObject(payloadJson, operation)
-			local active = payload ~= nil and payload.activeRun or nil
-			if active == nil then
-				plan.status = _PresentationCopyCatalogLogic:Text("ui.manual.006")
-				plan.interactionEnabled = false
-				log_warning("DE-MANUAL LOAD_PAYLOAD_INVALID kind=" .. tostring(loadKind))
-				return plan
-			end
-			if operation == "Load" and active.state ~= "CLAIMED" and active.state ~= "NONE"
-				and active.state ~= "FINISHED_UNCLAIMED" and active.run ~= nil
-				and active.run.manual ~= nil and active.run.manual.graph == nil then
-				state.awaitingLoadKind = "DETAIL:" .. tostring(loadKind)
-				state.requestDeadline = state.now + state.requestTimeoutSeconds
-				plan.interactionEnabled = false
-				plan.request = { kind = "DETAIL", prefix = "manual-run-detail-" }
-				log("DE-OPT MANUAL_DETAIL_REQUEST state=" .. tostring(active.state)
-					.. " version=" .. tostring(active.version))
-				return plan
-			end
-			if operation == "ManualRunDetail" and string.sub(loadKind, 1, string.len("DETAIL:")) == "DETAIL:" then
-				loadKind = string.sub(loadKind, string.len("DETAIL:") + 1)
-			end
-			if loadKind == "CANCEL_RECOVERY" and (active.state == "CLAIMED" or active.state == "NONE") then
-				plan.clearTimers = true
-				state.sessionActive = false
-				state.run = nil
-				state.manual = nil
-				state.moveTargets = {}
-				state.pendingCommand = ""
-				state.pendingMoveFrom = ""
-				state.pendingMoveTo = ""
-				state.pendingCommandResult = nil
-				plan.screenEnabled = false
-				plan.navigateAction = "OPEN_DUNGEON_EXPEDITION"
-				plan.navigatePayload = ""
-				log("DE-MANUAL CANCEL_RECOVERED state=" .. tostring(active.state) .. " version=" .. tostring(active.version))
-				return plan
-			end
-			if active.state == "CLAIMED" or active.state == "NONE" then
-				if state.startRequestPending then
-					log("DE-MANUAL START_DUPLICATE_IGNORED version="
-						.. tostring(active.version)
-						.. " squad="
-						.. tostring(state.selectedSquadId))
-					return plan
-				end
-				if state.startAttemptCount >= state.maxStartAttempts then
-					plan.status = _PresentationCopyCatalogLogic:Text("ui.manual.007")
-					plan.interactionEnabled = false
-					log_warning("DE-MANUAL START_RETRY_EXHAUSTED attempts=" .. tostring(state.startAttemptCount))
-					return plan
-				end
-				state.startAttemptCount += 1
-				state.startRequestPending = true
-				state.requestDeadline = state.now + state.requestTimeoutSeconds
-				state.pendingRequestId = ""
-				plan.request = { kind = "START", version = active.version, prefix = "manual-ui-start-",
-					dungeonId = state.selectedDungeonId, squadId = state.selectedSquadId }
-				log("DE-MANUAL START_REQUEST version=" .. tostring(active.version) .. " squad=" .. tostring(state.selectedSquadId)
-					.. " attempt=" .. tostring(state.startAttemptCount))
-				return plan
-			end
-			if active.state == "FINISHED_UNCLAIMED" and active.run ~= nil then
-				state.sessionActive = false
-				plan.screenEnabled = false
-				plan.navigateAction = "SHOW_MANUAL_SETTLEMENT"
-				plan.navigatePayload = _HttpService:JSONEncode({ runId = active.run.runId, version = active.version,
-					report = active.run.resultReport or {} })
-				return plan
-			end
-			state.run = active.run
-			state.manual = state.run ~= nil and state.run.manual or nil
-			state.startAttemptCount = 0
-			plan.action = "RENDER_AND_PENDING"
-			if loadKind == "CANCEL_RECOVERY" then
-				plan.appendStatus = _PresentationCopyCatalogLogic:Text("ui.manual.008")
-				log("DE-MANUAL CANCEL_RECOVERY_ACTIVE version=" .. tostring(active.version))
-			end
-			return plan
-		end
-		
 		if operation ~= "StartRun" and operation ~= "ManualCommand" then
 			return plan
 		end
@@ -288,3 +314,4 @@ script ManualExplorationRequestViewPolicyLogic extends Logic
 	end
 
 end
+

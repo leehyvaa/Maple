@@ -15,12 +15,15 @@ script ExplorationSettlementApplicationLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method boolean ApplyManualCharacterMeta(Entity owner, any characters, any runState, table runData, string ownerProfileCode)
+	method boolean ApplyManualCharacterMeta(Entity owner, any characters, any runState, table runDataIn, string ownerProfileCode)
+		local runData = runDataIn
+		local charactersHandle = characters
+		local runStateHandle = runState
 		-- Applies claimed-run career and relationship facts inside the existing atomic settlement transaction.
 		if characters == nil or runState == nil or runData == nil then
 			return false
 		end
-		local characterData = characters:GetData()
+		local characterData = charactersHandle:GetData()
 		if characterData == nil then
 			return false
 		end
@@ -42,11 +45,11 @@ script ExplorationSettlementApplicationLogic extends Logic
 		end
 		if characterChanged then
 			characterData.dataVersion = (characterData.dataVersion or 1) + 1
-			characters.PayloadJson = _HttpService:JSONEncode(characterData)
+			charactersHandle.PayloadJson = _HttpService:JSONEncode(characterData)
 		end
 		if reportChanged then
 			runData.dataVersion = (runData.dataVersion or 1) + 1
-			runState.PayloadJson = runState:EncodeData(runData, "META_MANUAL_REPORT")
+			runStateHandle.PayloadJson = runStateHandle:EncodeData(runData, "META_MANUAL_REPORT")
 		end
 		if characterChanged or reportChanged then
 			log("DE-OPT META_EVENT_APPLIED kind=MANUAL run="
@@ -56,12 +59,15 @@ script ExplorationSettlementApplicationLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method boolean ApplyAutoCharacterMeta(Entity owner, any characters, any pending, table pendingData, table job)
+	method boolean ApplyAutoCharacterMeta(Entity owner, any characters, any pending, table pendingDataIn, table job)
+		local pendingData = pendingDataIn
+		local charactersHandle = characters
+		local pendingHandle = pending
 		-- Applies settled-job career and relationship facts once, using the same atomic save as rewards.
 		if characters == nil or pending == nil or pendingData == nil or job == nil then
 			return false
 		end
-		local characterData = characters:GetData()
+		local characterData = charactersHandle:GetData()
 		if characterData == nil then
 			return false
 		end
@@ -85,11 +91,11 @@ script ExplorationSettlementApplicationLogic extends Logic
 		end
 		if characterChanged then
 			characterData.dataVersion = (characterData.dataVersion or 1) + 1
-			characters.PayloadJson = _HttpService:JSONEncode(characterData)
+			charactersHandle.PayloadJson = _HttpService:JSONEncode(characterData)
 		end
 		if reportChanged then
 			pendingData.dataVersion = (pendingData.dataVersion or 1) + 1
-			pending.PayloadJson = _HttpService:JSONEncode(pendingData)
+			pendingHandle.PayloadJson = _HttpService:JSONEncode(pendingData)
 		end
 		if characterChanged or reportChanged then
 			log("DE-OPT META_EVENT_APPLIED kind=AUTO run="
@@ -173,140 +179,118 @@ script ExplorationSettlementApplicationLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method table ClaimAuto(Entity owner, string squadId, string jobId, string clientActionId)
-		-- Claims an automatic expedition and its character progression through one transaction.
-		local pending = owner:GetComponent("script.PendingJobComponent")
-		local resources = owner:GetComponent("script.PlayerResourceComponent")
-		local inventory = owner:GetComponent("script.PlayerInventoryComponent")
-		local characters = owner:GetComponent("script.CharacterDataComponent")
-		local history = owner:GetComponent("script.RunHistoryComponent")
-		if pending == nil or resources == nil or inventory == nil or characters == nil
-			or history == nil then
-			return self:AutoEnvelope({ ok = false, code = "SETTLEMENT_DOMAIN_MISSING" }, "")
+	method void RevertAutoJobToClaimable(table job, integer claimableVersion, integer transitionCount)
+		-- Restores a claimable checkpoint after a retryable auto-settlement failure.
+		job.state = "CLAIMABLE"
+		job.version = claimableVersion
+		while #(job.transitionTrace or {}) > transitionCount do
+			table.remove(job.transitionTrace)
 		end
-		local unitOfWork = _PersistenceUnitOfWorkLogic:Begin(owner, {
-			{ target = pending, domainKey = _PersistenceDomainRegistryLogic.PendingJobsKey },
-			{ target = resources, domainKey = _PersistenceDomainRegistryLogic.ResourcesKey },
-			{ target = inventory, domainKey = _PersistenceDomainRegistryLogic.InventoryKey },
-			{ target = characters, domainKey = _PersistenceDomainRegistryLogic.CharactersKey },
-			{ target = history, domainKey = _PersistenceDomainRegistryLogic.RunHistoryKey }
-		})
-		if not unitOfWork.ok then
-			return self:AutoEnvelope({ ok = false, code = unitOfWork.code }, "")
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ClaimAutoSettleClaimableJob(Entity owner, table unitOfWork, any pending, any resources, any inventory,
+			any characters, any history, table data, table job, string squadId, string jobId, string clientActionId,
+			table refreshedIn)
+		local refreshed = refreshedIn
+		local claimableVersion = job.version
+		local transitionCount = #(job.transitionTrace or {})
+		job.state = "SIMULATING"
+		job.version += 1
+		table.insert(job.transitionTrace, { state = "SIMULATING", atUtcMs = DateTime.UtcNow.Elapsed })
+		local simulationResult = self:SupportSimulateAutoSettleJob(owner, job, claimableVersion, transitionCount)
+		if simulationResult.ok ~= true then
+			return { result = simulationResult.result, refreshed = refreshed }
 		end
-		local refreshed = pending:RefreshAutoExploration(squadId, jobId, DateTime.UtcNow.Elapsed)
-		if not refreshed.ok then
-			return self:AutoEnvelope(refreshed, "")
-		end
-		local data = pending:GetData()
-		local job = pending:GetAutoJobFromData(data, squadId)
-		if job == nil or job.jobId ~= jobId then
-			return self:AutoEnvelope({ ok = false, code = "JOB_NOT_FOUND", job = job }, "")
-		end
-		local result = nil
-		if job.state == "SETTLEMENT" and job.result ~= nil and job.result.status == "COMPLETE" then
-			result = { ok = true, code = "OK", mutated = false, duplicate = true, job = job }
-		elseif job.state ~= "CLAIMABLE" then
-			result = { ok = false, code = "JOB_NOT_READY", mutated = false, job = job }
-		else
-			local claimableVersion = job.version
-			local transitionCount = #(job.transitionTrace or {})
-			job.state = "SIMULATING"
-			job.version += 1
-			table.insert(job.transitionTrace, { state = "SIMULATING", atUtcMs = DateTime.UtcNow.Elapsed })
-			local frozenSnapshot = nil
-			if (job.dispatchStorageKey or "") ~= "" then
-				frozenSnapshot = _AutoSnapshotRetentionLogic:LoadArchive(owner, job.dispatchStorageKey)
+		local settled = _SettlementLogic:ResumeAll(simulationResult.run, resources, inventory, characters, history)
+		if not settled.ok then
+			self:RevertAutoJobToClaimable(job, claimableVersion, transitionCount)
+			if settled.code == "BLOCKED_USER_CHOICE" then
+				return { result = { ok = false, code = settled.code, mutated = true, job = job }, refreshed = refreshed }
 			end
-			if frozenSnapshot == nil then
-				job.state = "CLAIMABLE"
-				job.version = claimableVersion
-				while #(job.transitionTrace or {}) > transitionCount do
-					table.remove(job.transitionTrace)
-				end
-				result = { ok = false, code = "AUTO_DISPATCH_SNAPSHOT_MISSING", mutated = false, job = job }
-			else
-				local rivalRoster = frozenSnapshot.rivalRoster or _AutoExplorationLogic:BuildLegacyNpcRivalRoster(job.seed)
-				local simulation = _AutoExplorationLogic:SimulateWithFrozenSnapshot(job.seed,
-				frozenSnapshot.combatants, job.directive, rivalRoster, job.dungeonId, frozenSnapshot)
-				if not simulation.ok then
-					job.state = "CLAIMABLE"
-					job.version = claimableVersion
-					while #(job.transitionTrace or {}) > transitionCount do
-						table.remove(job.transitionTrace)
-					end
-					result = { ok = false, code = simulation.code, mutated = false, job = job }
-				else
-					local run = { schemaVersion = 1, runId = job.jobId, seed = job.seed,
-					winner = simulation.winner, state = "FINISHED_UNCLAIMED",
-					rewardMode = job.rewardMode or "STANDARD", memberIds = job.snapshot.memberIds,
-					combatantSnapshots = frozenSnapshot.combatants,
-					combat = { status = "COMPLETE", endTick = simulation.run.turn }, autoSimulation = simulation }
-					local settled = _SettlementLogic:ResumeAll(run, resources, inventory, characters, history)
-					if not settled.ok then
-						job.state = "CLAIMABLE"
-						job.version = claimableVersion
-						while #(job.transitionTrace or {}) > transitionCount do
-							table.remove(job.transitionTrace)
-						end
-						if settled.code == "BLOCKED_USER_CHOICE" then
-						-- Preserve the idempotent XP/offer checkpoint so the player can resolve the choice, then retry.
-							result = { ok = false, code = settled.code, mutated = true, job = job }
-						else
-						-- Every other retryable failure must expose no partial rewards or terminal job transition.
-							_PersistenceUnitOfWorkLogic:Rollback(unitOfWork)
-							refreshed = pending:RefreshAutoExploration(squadId, jobId, DateTime.UtcNow.Elapsed)
-							local retryData = pending:GetData()
-							local retryJob = pending:GetAutoJobFromData(retryData, squadId)
-							result = { ok = false, code = settled.code, mutated = false, job = retryJob }
-						end
-					else
-						local completedAtUtcMs = DateTime.UtcNow.Elapsed
-						job.dispatchSnapshot = frozenSnapshot
-						local archive = _AutoSnapshotRetentionLogic:Archive(owner, data, job, simulation, completedAtUtcMs)
-						job.dispatchSnapshot = nil
-						if not archive.ok then
-						-- Reward and progression mutations are still only staged, so an archive failure
-						-- rolls the whole settlement back to the claimable checkpoint.
-							_PersistenceUnitOfWorkLogic:Rollback(unitOfWork)
-							refreshed = pending:RefreshAutoExploration(squadId, jobId, DateTime.UtcNow.Elapsed)
-							local retryData = pending:GetData()
-							local retryJob = pending:GetAutoJobFromData(retryData, squadId)
-							result = { ok = false, code = archive.code, mutated = false, job = retryJob }
-						else
-							job.state = "SETTLEMENT"
-							job.version += 1
-							job.result = { status = "COMPLETE", code = settled.code,
-							signature = simulation.signature, traceCount = simulation.traceCount,
-							settlement = settled.settlement, report = archive.record.report or simulation.report,
-							snapshotStorageKey = archive.storageKey, snapshotPurgeAtUtcMs = archive.purgeAtUtcMs,
-						-- Archive already projects replay data to JSON-safe values. Reusing that
-						-- projection keeps both persisted job data and the client replay payload valid.
-							replay = archive.record.replay or { schemaVersion = 1,
-							dungeonId = job.dungeonId, dungeonName = job.dungeonName } }
-							table.insert(job.transitionTrace, { state = "SETTLEMENT", atUtcMs = completedAtUtcMs })
-							pending:MarkAppliedOperation(data, clientActionId)
-							data.dataVersion += 1
-							pending.PayloadJson = _HttpService:JSONEncode(data)
-							result = { ok = true, code = settled.code, mutated = true, job = job }
-							if (job.rewardMode or "STANDARD") ~= "PRACTICE" then
-								local resourceData = resources:GetData()
-								result.seasonPassXp = _SeasonPassEntitlementLogic:GrantSeasonXpState(resourceData,
-								"auto:" .. jobId,
-								_SeasonPassEntitlementLogic:GetRuleInteger("AUTO_EXPLORATION_SETTLEMENT_XP"),
-								DateTime.UtcNow.Elapsed)
-								if result.seasonPassXp.ok and result.seasonPassXp.mutated then
-									resources.PayloadJson = _HttpService:JSONEncode(resourceData)
-								end
-							end
-						end
-					end
-				end
+			_PersistenceUnitOfWorkLogic:Rollback(unitOfWork)
+			refreshed = pending:RefreshAutoExploration(squadId, jobId, DateTime.UtcNow.Elapsed)
+			local retryData = pending:GetData()
+			local retryJob = pending:GetAutoJobFromData(retryData, squadId)
+			return { result = { ok = false, code = settled.code, mutated = false, job = retryJob },
+				refreshed = refreshed }
+		end
+		return self:SupportFinalizeAutoSettleJob(owner, unitOfWork, pending, resources, data, job, squadId, jobId,
+			clientActionId, refreshed, settled, simulationResult)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table SupportSimulateAutoSettleJob(Entity owner, table job, integer claimableVersion, integer transitionCount)
+		local frozenSnapshot = nil
+		if (job.dispatchStorageKey or "") ~= "" then
+			frozenSnapshot = _AutoSnapshotRetentionLogic:LoadArchive(owner, job.dispatchStorageKey)
+		end
+		if frozenSnapshot == nil then
+			self:RevertAutoJobToClaimable(job, claimableVersion, transitionCount)
+			return { ok = false, result = { ok = false, code = "AUTO_DISPATCH_SNAPSHOT_MISSING", mutated = false, job = job } }
+		end
+		local rivalRoster = frozenSnapshot.rivalRoster or _AutoExplorationLogic:BuildLegacyNpcRivalRoster(job.seed)
+		local simulation = _AutoExplorationLogic:SimulateWithFrozenSnapshot(job.seed,
+			frozenSnapshot.combatants, job.directive, rivalRoster, job.dungeonId, frozenSnapshot)
+		if not simulation.ok then
+			self:RevertAutoJobToClaimable(job, claimableVersion, transitionCount)
+			return { ok = false, result = { ok = false, code = simulation.code, mutated = false, job = job } }
+		end
+		local run = { schemaVersion = 1, runId = job.jobId, seed = job.seed,
+			winner = simulation.winner, state = "FINISHED_UNCLAIMED",
+			rewardMode = job.rewardMode or "STANDARD", memberIds = job.snapshot.memberIds,
+			combatantSnapshots = frozenSnapshot.combatants,
+			combat = { status = "COMPLETE", endTick = simulation.run.turn }, autoSimulation = simulation }
+		return { ok = true, run = run, frozenSnapshot = frozenSnapshot, simulation = simulation }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table SupportFinalizeAutoSettleJob(Entity owner, table unitOfWork, any pending, any resources, table data,
+			table job, string squadId, string jobId, string clientActionId, table refreshed, table settled,
+			table simulationResult)
+		local simulation = simulationResult.simulation
+		local frozenSnapshot = simulationResult.frozenSnapshot
+		local completedAtUtcMs = DateTime.UtcNow.Elapsed
+		job.dispatchSnapshot = frozenSnapshot
+		local archive = _AutoSnapshotRetentionLogic:Archive(owner, data, job, simulation, completedAtUtcMs)
+		job.dispatchSnapshot = nil
+		if not archive.ok then
+			_PersistenceUnitOfWorkLogic:Rollback(unitOfWork)
+			refreshed = pending:RefreshAutoExploration(squadId, jobId, DateTime.UtcNow.Elapsed)
+			local retryData = pending:GetData()
+			local retryJob = pending:GetAutoJobFromData(retryData, squadId)
+			return { result = { ok = false, code = archive.code, mutated = false, job = retryJob },
+				refreshed = refreshed }
+		end
+		job.state = "SETTLEMENT"
+		job.version += 1
+		job.result = { status = "COMPLETE", code = settled.code,
+			signature = simulation.signature, traceCount = simulation.traceCount,
+			settlement = settled.settlement, report = archive.record.report or simulation.report,
+			snapshotStorageKey = archive.storageKey, snapshotPurgeAtUtcMs = archive.purgeAtUtcMs,
+			replay = archive.record.replay or { schemaVersion = 1,
+				dungeonId = job.dungeonId, dungeonName = job.dungeonName } }
+		table.insert(job.transitionTrace, { state = "SETTLEMENT", atUtcMs = completedAtUtcMs })
+		pending:MarkAppliedOperation(data, clientActionId)
+		data.dataVersion += 1
+		pending.PayloadJson = _HttpService:JSONEncode(data)
+		local result = { ok = true, code = settled.code, mutated = true, job = job }
+		if (job.rewardMode or "STANDARD") ~= "PRACTICE" then
+			local resourceData = resources:GetData()
+			result.seasonPassXp = _SeasonPassEntitlementLogic:GrantSeasonXpState(resourceData,
+				"auto:" .. jobId,
+				_SeasonPassEntitlementLogic:GetRuleInteger("AUTO_EXPLORATION_SETTLEMENT_XP"),
+				DateTime.UtcNow.Elapsed)
+			if result.seasonPassXp.ok and result.seasonPassXp.mutated then
+				resources.PayloadJson = _HttpService:JSONEncode(resourceData)
 			end
 		end
-		if result ~= nil and result.ok and result.job ~= nil then
-			self:ApplyAutoCharacterMeta(owner, characters, pending, data, result.job)
-		end
+		return { result = result, refreshed = refreshed }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ClaimAutoFinalizeResponse(Entity owner, table unitOfWork, any pending, table data, table result,
+			table refreshed, string jobId)
 		local responseJob = nil
 		if result ~= nil and result.ok and result.job ~= nil then
 			responseJob = pending:ProjectAutoJobForClient(result.job, true)
@@ -350,4 +334,53 @@ script ExplorationSettlementApplicationLogic extends Logic
 		return self:AutoEnvelope(result, payloadJson)
 	end
 
+	@ExecSpace("ServerOnly")
+	method table ClaimAuto(Entity owner, string squadId, string jobId, string clientActionId)
+		-- Claims an automatic expedition and its character progression through one transaction.
+		local pending = owner:GetComponent("script.PendingJobComponent")
+		local resources = owner:GetComponent("script.PlayerResourceComponent")
+		local inventory = owner:GetComponent("script.PlayerInventoryComponent")
+		local characters = owner:GetComponent("script.CharacterDataComponent")
+		local history = owner:GetComponent("script.RunHistoryComponent")
+		if pending == nil or resources == nil or inventory == nil or characters == nil
+			or history == nil then
+			return self:AutoEnvelope({ ok = false, code = "SETTLEMENT_DOMAIN_MISSING" }, "")
+		end
+		local unitOfWork = _PersistenceUnitOfWorkLogic:Begin(owner, {
+			{ target = pending, domainKey = _PersistenceDomainRegistryLogic.PendingJobsKey },
+			{ target = resources, domainKey = _PersistenceDomainRegistryLogic.ResourcesKey },
+			{ target = inventory, domainKey = _PersistenceDomainRegistryLogic.InventoryKey },
+			{ target = characters, domainKey = _PersistenceDomainRegistryLogic.CharactersKey },
+			{ target = history, domainKey = _PersistenceDomainRegistryLogic.RunHistoryKey }
+		})
+		if not unitOfWork.ok then
+			return self:AutoEnvelope({ ok = false, code = unitOfWork.code }, "")
+		end
+		local refreshed = pending:RefreshAutoExploration(squadId, jobId, DateTime.UtcNow.Elapsed)
+		if not refreshed.ok then
+			return self:AutoEnvelope(refreshed, "")
+		end
+		local data = pending:GetData()
+		local job = pending:GetAutoJobFromData(data, squadId)
+		if job == nil or job.jobId ~= jobId then
+			return self:AutoEnvelope({ ok = false, code = "JOB_NOT_FOUND", job = job }, "")
+		end
+		local result = nil
+		if job.state == "SETTLEMENT" and job.result ~= nil and job.result.status == "COMPLETE" then
+			result = { ok = true, code = "OK", mutated = false, duplicate = true, job = job }
+		elseif job.state ~= "CLAIMABLE" then
+			result = { ok = false, code = "JOB_NOT_READY", mutated = false, job = job }
+		else
+			local settled = self:ClaimAutoSettleClaimableJob(owner, unitOfWork, pending, resources, inventory,
+				characters, history, data, job, squadId, jobId, clientActionId, refreshed)
+			result = settled.result
+			refreshed = settled.refreshed
+		end
+		if result ~= nil and result.ok and result.job ~= nil then
+			self:ApplyAutoCharacterMeta(owner, characters, pending, data, result.job)
+		end
+		return self:ClaimAutoFinalizeResponse(owner, unitOfWork, pending, data, result, refreshed, jobId)
+	end
+
 end
+
