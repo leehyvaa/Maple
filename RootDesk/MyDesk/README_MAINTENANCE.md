@@ -97,4 +97,4 @@ RootDesk/MyDesk/
 
 `.codeblock`은 Maker가 생성·등록하는 산출물입니다. 직접 만들거나 편집하거나 삭제하지 않습니다. 내용을 바꾸지 않는 **`.mlua`와의 쌍 `git mv`만 예외로 허용**합니다.
 
-세부 감사 결과와 회차 기록은 [`Docs/Architecture_Audit_Report.md`](../../Docs/Architecture_Audit_Report.md), 진행 중인 개선 지시서는 [`Docs/Architecture_Improvement_Plan.md`](../../Docs/Architecture_Improvement_Plan.md)를 참고합니다.
+세부 감사 결과·최신 실측·미결 항목은 [`Docs/Architecture_Audit_Report.md`](../../Docs/Architecture_Audit_Report.md), 구조 규칙과 금지 사항은 [`Docs/Architecture_Guide.md`](../../Docs/Architecture_Guide.md) §4·§9, 배포·완료 판정 절차는 [`Docs/Operations/Release_Runbook.md`](../../Docs/Operations/Release_Runbook.md)를 참고합니다. 종결된 개선 계획서는 [`Archive/README.md`](../../Archive/README.md)에 목록이 있습니다.

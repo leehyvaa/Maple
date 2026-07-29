@@ -290,6 +290,15 @@ script AutoExplorationDecisionLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method integer GetCompetitionPenalty(table run, table party, string nodeId, table evaluation, table ownPath)
 		-- Applies validated occupancy, arrival, depletion, intel, and repeat penalties.
+		return self:GetCompetitionPenaltyWithRoutes(run, party, nodeId, evaluation, ownPath, { schemaVersion = 1 })
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer GetCompetitionPenaltyWithRoutes(table run, table party, string nodeId, table evaluation,
+		table ownPath, table rivalRoutes)
+		-- Same penalties as GetCompetitionPenalty, but the faster-rival test may read prebuilt rival
+		-- expansions. An empty rivalRoutes falls back to a fresh search per rival, so the single-target
+		-- public entry point above keeps its exact former behaviour.
 		local penalty = 0
 		local competitionFasterRivalPenalty = _AutoExplorationPolicyCatalogLogic:GetInteger("COMPETITION_FASTER_RIVAL_PENALTY")
 		if _ExplorationRunQueryLogic:CountActivePartiesAtNode(run, nodeId, party.partyId) > 0 then
@@ -298,7 +307,7 @@ script AutoExplorationDecisionLogic extends Logic
 		for _, otherId in ipairs(run.partyOrder or {}) do
 			local other = run.parties[otherId]
 			if other ~= nil and other.partyId ~= party.partyId and other.state == "ACTIVE" then
-				local otherPath = _AutoExplorationPathfindingLogic:DijkstraWeightedForParty(run, other, other.nodeId, nodeId)
+				local otherPath = _AutoExplorationRouteTableSupportLogic:ReadRivalRoute(run, rivalRoutes, other, nodeId)
 				if otherPath.ok and ownPath.ok and otherPath.etaTicks < ownPath.etaTicks then
 					penalty += competitionFasterRivalPenalty
 					break
@@ -365,8 +374,9 @@ script AutoExplorationDecisionLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method boolean ShouldVoluntarilyEscape(table run, table party, integer risk, boolean forced)
+	method boolean ShouldVoluntarilyEscape(table run, table party, integer risk, table evaluationOptions)
 		-- Enforces the validated safe-policy gates before allowing a non-forced escape candidate.
+		local forced = evaluationOptions ~= nil and evaluationOptions.forced == true
 		if forced then
 			return true
 		end
@@ -382,13 +392,31 @@ script AutoExplorationDecisionLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method table EvaluateTarget(table run, table party, string directive, string nodeId, boolean forced)
+	method table EvaluateTarget(table run, table party, string directive, string nodeId, table evaluationOptions)
 		-- Produces one explainable target score with every documented positive and negative component.
+		-- Empty route tables mean "expand on demand", preserving this entry point's original cost model
+		-- for the single-target callers (probes, forced-survival, the compatibility facade).
+		if evaluationOptions ~= nil and evaluationOptions.traceS6 == true then
+			log("DE-S6 TARGET_EVALUATION_OPTIONS forced=" .. tostring(evaluationOptions.forced == true))
+		end
+		return self:EvaluateTargetWithRoutes(run, party, directive, nodeId, evaluationOptions,
+			{ schemaVersion = 1 }, { schemaVersion = 1 })
+	end
+
+	@ExecSpace("ServerOnly")
+	method table EvaluateTargetWithRoutes(table run, table party, string directive, string nodeId, table evaluationOptions,
+		table ownRoutes, table rivalRoutes)
+		-- Same score as EvaluateTarget, reading prebuilt expansions when supplied. Score inputs, their
+		-- order, and the tie hash are untouched; only where the path numbers come from changes.
+		local forced = evaluationOptions ~= nil and evaluationOptions.forced == true
 		local authoredNode = _ExplorationRunQueryLogic:GetNodeForRun(run, nodeId)
 		if authoredNode ~= nil and (authoredNode.startSlot or 0) > 0 then
 			return { valid = false, targetNodeId = nodeId, reason = "START_NODE_NOT_TARGET" }
 		end
-		local path = _AutoExplorationPathfindingLogic:DijkstraWeightedForParty(run, party, party.nodeId, nodeId)
+		local path = ownRoutes.distance ~= nil
+			and _AutoExplorationRouteTableSupportLogic:ReadRouteFromTable(ownRoutes, party.nodeId, nodeId,
+				#_AutoExplorationPathfindingLogic:GetNodeIds(run))
+			or _AutoExplorationPathfindingLogic:DijkstraWeightedForParty(run, party, party.nodeId, nodeId)
 		if not path.ok or path.edgeCount <= 0 then
 			return { valid = false, targetNodeId = nodeId, reason = "UNREACHABLE" }
 		end
@@ -403,9 +431,13 @@ script AutoExplorationDecisionLogic extends Logic
 			return { valid = false, targetNodeId = nodeId, reason = "EMERGENCY_ESCAPE_NOT_NEEDED" }
 		end
 		local defaultPortTurn = _AutoExplorationPolicyCatalogLogic:GetInteger("DEFAULT_PORT_OPEN_TURN")
-		local usableExit = evaluation.kind == "CENTRAL_GATE" or evaluation.kind == "PORT"
-			and ((run.turn or 0) >= (run.environment.portOpenTurn or defaultPortTurn) or evaluation.kind == "CENTRAL_GATE")
-		if directive == "SAFE" and usableExit and not self:ShouldVoluntarilyEscape(run, party, risk, forced) then
+		-- A central gate is always a usable exit; a port only opens once its open turn has passed.
+		local isCentralGate = evaluation.kind == "CENTRAL_GATE"
+		local isPort = evaluation.kind == "PORT"
+		local portOpened = (run.turn or 0) >= (run.environment.portOpenTurn or defaultPortTurn)
+		local usableExit = isCentralGate or (isPort and portOpened)
+		if directive == "SAFE" and usableExit
+			and not self:ShouldVoluntarilyEscape(run, party, risk, { forced = forced }) then
 			return { valid = false, targetNodeId = nodeId, reason = "VOLUNTARY_ESCAPE_LOCKED" }
 		end
 		local base = self:GetBaseNodeValue(run, party, nodeId, evaluation)
@@ -413,7 +445,7 @@ script AutoExplorationDecisionLogic extends Logic
 		local reward = self:GetExpectedRewardScore(run, party, nodeId, evaluation)
 		local survival = self:GetSurvivalAdjustment(run, party, nodeId, evaluation, risk)
 		local tactical = self:GetTacticalAdjustment(run, party, nodeId, evaluation)
-		local competition = self:GetCompetitionPenalty(run, party, nodeId, evaluation, path)
+		local competition = self:GetCompetitionPenaltyWithRoutes(run, party, nodeId, evaluation, path, rivalRoutes)
 		local uncertainty = self:GetUncertaintyPenalty(run, party, nodeId, evaluation)
 		local closure = self:GetClosurePenalty(run, party, nodeId, evaluation, path)
 		local total = base + directiveScore + reward + survival + tactical - path.cost - competition - uncertainty - closure
@@ -458,10 +490,12 @@ script AutoExplorationDecisionLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method integer ScoreNode(table blackboard, string nodeId)
-		-- Preserves the probe API while delegating full run decisions to the explainable target evaluator.
+		-- Uses explicit mutable authority when available, otherwise scores the scalar probe snapshot.
 		local scoreFloor = _AutoExplorationPolicyCatalogLogic:GetInteger("TRACE_SCORE_FLOOR")
-		if blackboard ~= nil and blackboard.run ~= nil and blackboard.party ~= nil then
-			local evaluated = self:EvaluateTarget(blackboard.run, blackboard.party, blackboard.directive, nodeId, false)
+		local authority = blackboard ~= nil and blackboard.authority or nil
+		if authority ~= nil and authority.run ~= nil and authority.party ~= nil then
+			local evaluated = self:EvaluateTarget(authority.run, authority.party,
+				blackboard.directive, nodeId, { forced = false })
 			return evaluated.valid and math.floor(evaluated.score) or scoreFloor
 		end
 		local node = blackboard ~= nil and blackboard.nodeLayout ~= nil and blackboard.nodeLayout[nodeId]
@@ -543,6 +577,29 @@ script AutoExplorationDecisionLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method table CollectTargetCandidates(table run, table party, string directive)
+		-- Scores every reachable target against one shared set of route expansions.
+		-- One expansion for this party plus one per active rival, shared across every candidate node.
+		-- Scoring N nodes previously ran (1 + rivals) x 2 full searches per node; the start nodes are
+		-- fixed for the whole decision, so those searches were recomputing identical tables.
+		local ownRoutes = _AutoExplorationRouteTableSupportLogic:BuildPartyRouteTable(run, party, party.nodeId)
+		local rivalRoutes = _AutoExplorationRouteTableSupportLogic:BuildRivalRouteTables(run, party)
+		local candidates = {}
+		for _, nodeId in ipairs(_AutoExplorationPathfindingLogic:GetNodeIds(run)) do
+			if nodeId ~= party.nodeId then
+				local evaluated = self:EvaluateTargetWithRoutes(run, party, directive, nodeId,
+					{ forced = false }, ownRoutes, rivalRoutes)
+				if evaluated.valid then
+					evaluated.arrivalLead = _AutoExplorationRouteTableSupportLogic:HasArrivalLeadWithRoutes(run, party,
+						nodeId, evaluated.path, rivalRoutes)
+					table.insert(candidates, evaluated)
+				end
+			end
+		end
+		return candidates
+	end
+
+	@ExecSpace("ServerOnly")
 	method table ChooseNextNode(table run, table party, string directive)
 		-- Applies survival priorities, scores every reachable target, and returns one adjacent weighted-path step.
 		local scoreFloor = _AutoExplorationPolicyCatalogLogic:GetInteger("TRACE_SCORE_FLOOR")
@@ -580,7 +637,7 @@ script AutoExplorationDecisionLogic extends Logic
 					reason = forced.reason, score = scoreCeiling,
 					forcedPriority = forced.reason, topCandidates = {} }
 			end
-			local evaluated = self:EvaluateTarget(run, party, directive, target.nodeId, true)
+			local evaluated = self:EvaluateTarget(run, party, directive, target.nodeId, { forced = true })
 			local traceCandidates = {}
 			if evaluated.valid then
 				table.insert(traceCandidates, self:BuildTraceCandidate(evaluated))
@@ -591,17 +648,7 @@ script AutoExplorationDecisionLogic extends Logic
 				cost = target.path.cost, forcedPriority = forced.reason, topCandidates = traceCandidates,
 				components = evaluated.components }
 		end
-		local candidates = {}
-		for _, nodeId in ipairs(_AutoExplorationPathfindingLogic:GetNodeIds(run)) do
-			if nodeId ~= party.nodeId then
-				local evaluated = self:EvaluateTarget(run, party, directive, nodeId, false)
-				if evaluated.valid then
-					evaluated.arrivalLead = _AutoExplorationPathfindingLogic:HasArrivalLead(run, party, nodeId, evaluated.path)
-					table.insert(candidates, evaluated)
-				end
-			end
-		end
-		local ordered = self:OrderTargetCandidates(candidates)
+		local ordered = self:OrderTargetCandidates(self:CollectTargetCandidates(run, party, directive))
 		if #ordered == 0 then
 			return { nodeId = "", command = "WAIT", reason = "NO_REACHABLE_TARGET",
 				score = scoreFloor, topCandidates = {} }

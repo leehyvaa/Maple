@@ -3,8 +3,8 @@ script AutoExplorationLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table GetDirectiveCatalog()
-		-- Returns directive catalog for the current caller.
-		return _AutoExplorationSimulationLogic:GetDirectiveCatalog()
+		-- Keeps the facade contract while routing directly to the directive owner.
+		return _AutoExplorationPolicyCatalogLogic:GetDirectiveCatalog()
 	end
 
 	@ExecSpace("ServerOnly")
@@ -212,15 +212,15 @@ script AutoExplorationLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method boolean ShouldVoluntarilyEscape(table run, table party, integer risk, boolean forced)
+	method boolean ShouldVoluntarilyEscape(table run, table party, integer risk, table evaluationOptions)
 		-- Performs should voluntarily escape within the script's declared authority.
-		return _AutoExplorationDecisionLogic:ShouldVoluntarilyEscape(run, party, risk, forced)
+		return _AutoExplorationDecisionLogic:ShouldVoluntarilyEscape(run, party, risk, evaluationOptions)
 	end
 
 	@ExecSpace("ServerOnly")
-	method table EvaluateTarget(table run, table party, string directive, string nodeId, boolean forced)
+	method table EvaluateTarget(table run, table party, string directive, string nodeId, table evaluationOptions)
 		-- Performs evaluate target within the script's declared authority.
-		return _AutoExplorationDecisionLogic:EvaluateTarget(run, party, directive, nodeId, forced)
+		return _AutoExplorationDecisionLogic:EvaluateTarget(run, party, directive, nodeId, evaluationOptions)
 	end
 
 	@ExecSpace("ServerOnly")

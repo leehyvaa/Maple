@@ -99,84 +99,63 @@ script GameRequestBridgeExplorationLogic extends Logic
 	@ExecSpace("Server")
 	method void RequestStartAutoExploration(GameRequestBridgeComponent bridge, string squadId, string dungeonId, string directive, string clientActionId)
 		local userId = senderUserId
-		local authCode = _GameRequestBridgeSupportLogic:AuthorizeMutation(bridge, userId, clientActionId)
-		if authCode ~= "OK" then
-			bridge:ReceiveResult("StartAuto", false, authCode, "", "", 0, userId)
-			return
-		end
-		bridge:SendApplicationResult("StartAuto", _FacilityJobApplicationLogic:StartAutoExploration(
-			bridge.Entity, squadId, dungeonId, directive, clientActionId), userId)
+		_GameRequestBridgeSupportLogic:DispatchMutation(bridge, "StartAuto", userId, clientActionId, function()
+			return _FacilityJobApplicationLogic:StartAutoExploration(
+				bridge.Entity, squadId, dungeonId, directive, clientActionId)
+		end)
 	end
 
 	@ExecSpace("Server")
 	method void RequestStartPracticeAutoExploration(GameRequestBridgeComponent bridge, string squadId, string dungeonId, string directive, string clientActionId)
 		local userId = senderUserId
-		local authCode = _GameRequestBridgeSupportLogic:AuthorizeMutation(bridge, userId, clientActionId)
-		if authCode ~= "OK" then
-			bridge:ReceiveResult("StartAuto", false, authCode, "", "", 0, userId)
-			return
-		end
-		bridge:SendApplicationResult("StartAuto", _FacilityJobApplicationLogic:StartAutoExplorationMode(
-			bridge.Entity, squadId, dungeonId, directive, clientActionId, "PRACTICE"), userId)
+		_GameRequestBridgeSupportLogic:DispatchMutation(bridge, "StartAuto", userId, clientActionId, function()
+			return _FacilityJobApplicationLogic:StartAutoExplorationMode(
+				bridge.Entity, squadId, dungeonId, directive, clientActionId, "PRACTICE")
+		end)
 	end
 
 	@ExecSpace("Server")
 	method void RequestGetAutoExploration(GameRequestBridgeComponent bridge, string squadId, string requestId)
 		local userId = senderUserId
-		local authCode = _GameRequestBridgeSupportLogic:AuthorizeRead(bridge, userId, requestId)
-		if authCode ~= "OK" then
-			bridge:ReceiveResult("GetAuto", false, authCode, "", "", 0, userId)
-			return
-		end
-		bridge:SendApplicationResult("GetAuto", _FacilityJobApplicationLogic:GetAutoExploration(bridge.Entity, squadId), userId)
+		_GameRequestBridgeSupportLogic:DispatchRead(bridge, "GetAuto", userId, requestId, function()
+			return _FacilityJobApplicationLogic:GetAutoExploration(bridge.Entity, squadId)
+		end)
 	end
 
 	@ExecSpace("Server")
 	method void RequestClaimAutoExploration(GameRequestBridgeComponent bridge, string squadId, string jobId, string clientActionId)
 		local userId = senderUserId
-		local authCode = _GameRequestBridgeSupportLogic:AuthorizeMutation(bridge, userId, clientActionId)
-		if authCode ~= "OK" then
-			bridge:ReceiveResult("ClaimAuto", false, authCode, "", "", 0, userId)
-			return
-		end
-		bridge:SendApplicationResult("ClaimAuto", _ExplorationSettlementApplicationLogic:ClaimAuto(
-			bridge.Entity, squadId, jobId, clientActionId), userId)
+		_GameRequestBridgeSupportLogic:DispatchMutation(bridge, "ClaimAuto", userId, clientActionId, function()
+			return _ExplorationSettlementApplicationLogic:ClaimAuto(
+				bridge.Entity, squadId, jobId, clientActionId)
+		end)
 	end
 
 	@ExecSpace("Server")
 	method void RequestCancelAutoExploration(GameRequestBridgeComponent bridge, string squadId, string jobId, string clientActionId)
 		local userId = senderUserId
-		local authCode = _GameRequestBridgeSupportLogic:AuthorizeMutation(bridge, userId, clientActionId)
-		if authCode ~= "OK" then
-			bridge:ReceiveResult("CancelAuto", false, authCode, "", "", 0, userId)
-			return
-		end
-		bridge:SendApplicationResult("CancelAuto", _FacilityJobApplicationLogic:CancelAutoExploration(
-			bridge.Entity, squadId, jobId, clientActionId), userId)
+		_GameRequestBridgeSupportLogic:DispatchMutation(bridge, "CancelAuto", userId, clientActionId, function()
+			return _FacilityJobApplicationLogic:CancelAutoExploration(
+				bridge.Entity, squadId, jobId, clientActionId)
+		end)
 	end
 
 	@ExecSpace("Server")
 	method void RequestAcknowledgeAutoExploration(GameRequestBridgeComponent bridge, string squadId, string jobId, string clientActionId)
 		local userId = senderUserId
-		local authCode = _GameRequestBridgeSupportLogic:AuthorizeMutation(bridge, userId, clientActionId)
-		if authCode ~= "OK" then
-			bridge:ReceiveResult("AcknowledgeAuto", false, authCode, "", "", 0, userId)
-			return
-		end
-		bridge:SendApplicationResult("AcknowledgeAuto", _FacilityJobApplicationLogic:AcknowledgeAutoExploration(
-			bridge.Entity, squadId, jobId, clientActionId), userId)
+		_GameRequestBridgeSupportLogic:DispatchMutation(bridge, "AcknowledgeAuto", userId, clientActionId, function()
+			return _FacilityJobApplicationLogic:AcknowledgeAutoExploration(
+				bridge.Entity, squadId, jobId, clientActionId)
+		end)
 	end
 
 	@ExecSpace("Server")
 	method void RequestAccelerateAutoExploration(GameRequestBridgeComponent bridge, string squadId, string jobId, string clientActionId)
 		local userId = senderUserId
-		local authCode = _GameRequestBridgeSupportLogic:AuthorizeMutation(bridge, userId, clientActionId)
-		if authCode ~= "OK" then
-			bridge:ReceiveResult("AccelerateAuto", false, authCode, "", "", 0, userId)
-			return
-		end
-		bridge:SendApplicationResult("AccelerateAuto", _SeasonPassApplicationLogic:AccelerateAutoExploration(
-			bridge.Entity, squadId, jobId, clientActionId), userId)
+		_GameRequestBridgeSupportLogic:DispatchMutation(bridge, "AccelerateAuto", userId, clientActionId, function()
+			return _SeasonPassApplicationLogic:AccelerateAutoExploration(
+				bridge.Entity, squadId, jobId, clientActionId)
+		end)
 	end
 
 	@ExecSpace("Server")
@@ -222,5 +201,4 @@ script GameRequestBridgeExplorationLogic extends Logic
 	end
 
 end
-
 

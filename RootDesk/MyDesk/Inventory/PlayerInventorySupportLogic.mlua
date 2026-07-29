@@ -8,10 +8,239 @@ script PlayerInventorySupportLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method string EquipmentSlotField(string slot)
+		-- Maps a persisted equipment slot to its equipped-by-character field.
+		if slot == "WEAPON" then
+			return "weapon"
+		end
+		if slot == "ARMOR" then
+			return "armor"
+		end
+		if slot == "ACCESSORY" then
+			return "accessory"
+		end
+		return ""
+	end
+
+	@ExecSpace("ServerOnly")
+	method string FindEquippedOwner(table data, string itemInstanceId)
+		-- Finds the character currently owning an equipped item.
+		if data == nil or data.equippedByCharacter == nil or itemInstanceId == "" then
+			return ""
+		end
+		for characterId, slots in pairs(data.equippedByCharacter) do
+			if characterId ~= "schemaVersion" and slots ~= nil then
+				if slots.weapon == itemInstanceId or slots.armor == itemInstanceId
+						or slots.accessory == itemInstanceId then
+					return characterId
+				end
+			end
+		end
+		return ""
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildSimulateEquip(table data, table character, string characterId, string itemInstanceId)
+		-- Validates an equipment change without mutating inventory or character state.
+		if data == nil or character == nil then
+			return { ok = false, code = "CHARACTER_NOT_FOUND" }
+		end
+		if character.retired == true then
+			return { ok = false, code = "CHARACTER_RETIRED" }
+		end
+		if character.runLockId ~= nil and character.runLockId ~= "" then
+			return { ok = false, code = "CHARACTER_RUN_LOCKED" }
+		end
+		local item = data.items ~= nil and data.items[itemInstanceId] or nil
+		if item == nil or item.kind ~= "EQUIPMENT" then
+			return { ok = false, code = "ITEM_NOT_FOUND" }
+		end
+		if item.locked == true then
+			return { ok = false, code = "ITEM_LOCKED" }
+		end
+		if character.level < item.minLevel then
+			return { ok = false, code = "LEVEL_REQUIRED" }
+		end
+		if item.boundCharacterId ~= nil and item.boundCharacterId ~= ""
+				and item.boundCharacterId ~= characterId then
+			return { ok = false, code = "ITEM_BOUND_TO_OTHER" }
+		end
+		local equippedOwner = self:FindEquippedOwner(data, itemInstanceId)
+		if equippedOwner ~= "" and equippedOwner ~= characterId then
+			return { ok = false, code = "ITEM_EQUIPPED_BY_OTHER" }
+		end
+		local field = self:EquipmentSlotField(item.slot)
+		local slots = data.equippedByCharacter ~= nil and data.equippedByCharacter[characterId] or nil
+		if field == "" or slots == nil then
+			return { ok = false, code = "SLOT_INVALID" }
+		end
+		return { ok = true, code = "OK", slot = field, previousItemId = slots[field] or "" }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildApplyEquip(table data, table character, string characterId, string itemInstanceId,
+			integer expectedVersion, string clientActionId)
+		-- Applies a validated equipment change to decoded aggregate data.
+		if data == nil then
+			return { ok = false, code = "LOAD_NOT_READY", version = 0, mutated = false }
+		end
+		if data.lastActionId == clientActionId then
+			return { ok = true, code = "OK", version = data.dataVersion, mutated = false }
+		end
+		if data.dataVersion ~= expectedVersion then
+			return { ok = false, code = "VERSION_CONFLICT", version = data.dataVersion, mutated = false }
+		end
+		local simulation = self:BuildSimulateEquip(data, character, characterId, itemInstanceId)
+		if not simulation.ok then
+			return { ok = false, code = simulation.code, version = data.dataVersion, mutated = false }
+		end
+		if simulation.previousItemId == itemInstanceId then
+			return {
+				ok = true, code = "OK", version = data.dataVersion, mutated = false, slot = simulation.slot
+			}
+		end
+		local item = data.items[itemInstanceId]
+		local previous = data.items[simulation.previousItemId]
+		if previous ~= nil and previous.boundCharacterId == characterId then
+			previous.boundCharacterId = ""
+		end
+		item.boundCharacterId = characterId
+		data.equippedByCharacter[characterId][simulation.slot] = itemInstanceId
+		data.dataVersion += 1
+		data.lastActionId = clientActionId
+		return {
+			ok = true, code = "OK", version = data.dataVersion, mutated = true, slot = simulation.slot
+		}
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildApplyUnequip(table data, table character, string characterId, string slot,
+			integer expectedVersion, string clientActionId)
+		-- Applies a validated equipment removal to decoded aggregate data.
+		local field = self:EquipmentSlotField(slot)
+		if character == nil then
+			return {
+				ok = false, code = "CHARACTER_NOT_FOUND",
+				version = data ~= nil and data.dataVersion or 0, mutated = false
+			}
+		end
+		if character.runLockId ~= nil and character.runLockId ~= "" then
+			return {
+				ok = false, code = "CHARACTER_RUN_LOCKED",
+				version = data ~= nil and data.dataVersion or 0, mutated = false
+			}
+		end
+		if data == nil or field == "" or data.equippedByCharacter[characterId] == nil then
+			return { ok = false, code = "SLOT_INVALID", version = 0, mutated = false }
+		end
+		if data.lastActionId == clientActionId then
+			return { ok = true, code = "OK", version = data.dataVersion, mutated = false }
+		end
+		if data.dataVersion ~= expectedVersion then
+			return { ok = false, code = "VERSION_CONFLICT", version = data.dataVersion, mutated = false }
+		end
+		local previousItemId = data.equippedByCharacter[characterId][field] or ""
+		if previousItemId == "" then
+			return { ok = true, code = "OK", version = data.dataVersion, mutated = false, slot = field }
+		end
+		local previous = data.items[previousItemId]
+		if previous ~= nil and previous.boundCharacterId == characterId then
+			previous.boundCharacterId = ""
+		end
+		data.equippedByCharacter[characterId][field] = ""
+		data.dataVersion += 1
+		data.lastActionId = clientActionId
+		return { ok = true, code = "OK", version = data.dataVersion, mutated = true, slot = field }
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean IsEngravingStat(string stat)
+		-- Returns whether a stat can be authored by magic engraving.
+		return _SkillGrowthRuleCatalogLogic:IsGrowthStat(stat)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table EngravingRule(string tier)
+		-- Returns the canonical cost and amount rule for an engraving tier.
+		return _SkillEconomyCatalogLogic:GetEngravingRule(tier)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildMagicEngravingPreflight(table data, string itemInstanceId, string tier, string stat,
+			integer expectedVersion, string operationId, table resource)
+		-- Validates engraving inventory, item, scroll, and wallet state before any aggregate mutates.
+		if data == nil or data.stackables == nil then
+			return { ok = false, code = "LOAD_NOT_READY", mutated = false, version = 0 }
+		end
+		if data.appliedOps[operationId] == true then
+			return { ok = true, code = "OK", mutated = false, version = data.dataVersion }
+		end
+		if data.dataVersion ~= expectedVersion then
+			return { ok = false, code = "VERSION_CONFLICT", mutated = false, version = data.dataVersion }
+		end
+		local rule = self:EngravingRule(tier)
+		if rule == nil or not self:IsEngravingStat(stat) then
+			return {
+				ok = false, code = "ENGRAVING_SCROLL_INVALID",
+				mutated = false, version = data.dataVersion
+			}
+		end
+		local item = data.items[itemInstanceId]
+		if item == nil or item.kind ~= "EQUIPMENT" then
+			return { ok = false, code = "ITEM_NOT_FOUND", mutated = false, version = data.dataVersion }
+		end
+		if item.locked == true then
+			return { ok = false, code = "ITEM_LOCKED", mutated = false, version = data.dataVersion }
+		end
+		local scrollId = "engraving_scroll_" .. string.lower(tier) .. "_" .. stat
+		if (data.stackables[scrollId] or 0) < 1 then
+			return {
+				ok = false, code = "ENGRAVING_SCROLL_LOW",
+				mutated = false, version = data.dataVersion
+			}
+		end
+		if resource == nil or resource.wallet == nil then
+			return {
+				ok = false, code = "RESOURCE_LOAD_NOT_READY",
+				mutated = false, version = data.dataVersion
+			}
+		end
+		for key, amount in pairs(rule.costs) do
+			if (resource.wallet[key] or 0) < amount then
+				return {
+					ok = false, code = "RESOURCE_LOW_" .. key,
+					mutated = false, version = data.dataVersion
+				}
+			end
+		end
+		return {
+			ok = true, code = "OK", ready = true, mutated = false, version = data.dataVersion,
+			rule = rule, scrollId = scrollId
+		}
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildApplyMagicEngraving(table data, string itemInstanceId, string tier, string stat,
+			string operationId, table rule, string scrollId)
+		-- Applies a preflighted engraving to decoded inventory data.
+		local item = data.items[itemInstanceId]
+		local previous = item.engraving
+		data.stackables[scrollId] -= 1
+		item.engraving = { stat = stat, amount = rule.amount, tier = string.upper(tier) }
+		data.appliedOps[operationId] = true
+		data.dataVersion += 1
+		data.lastActionId = operationId
+		return {
+			ok = true, code = "OK", mutated = true, version = data.dataVersion,
+			engraving = item.engraving, replacedEngraving = previous
+		}
+	end
+
+	@ExecSpace("ServerOnly")
 	method table BuildApplySkillStone(table dataIn, table characterIn, string skillId, string replaceSlot, integer expectedVersion, string operationId, table context)
+		-- Applies a skill stone to decoded inventory and character state.
 		local data = dataIn
 		local character = characterIn
-		-- Performs apply skill stone within the script's declared authority.
 		if data == nil or data.stackables == nil then
 			return { ok = false, code = "LOAD_NOT_READY", mutated = false, version = 0 }
 		end
@@ -85,8 +314,8 @@ script PlayerInventorySupportLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table BuildEquippedCombatBonuses(table data, string characterId, any inventory)
+		-- Aggregates equipped-item combat bonuses from decoded inventory data.
 		local inventoryHandle = inventory
-		-- Optional combat fields remain inside the existing item.bonuses object. Unknown fields are ignored.
 		local result = {
 			attack = 0, magic = 0, maxHp = 0, defense = 0, resist = 0,
 			dodgeBp = 0, criticalBp = 0, criticalDamageBp = 0,
@@ -159,9 +388,9 @@ script PlayerInventorySupportLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table BuildMigrateToCurrent(table dataIn, any inventory)
+		-- Migrates decoded inventory data to the current schema.
 		local data = dataIn
 		local inventoryHandle = inventory
-		-- Performs migrate to current within the script's declared authority.
 		if data == nil or data.schemaVersion == nil then
 			return { ok = false, code = "INVENTORY_SCHEMA_MISSING" }
 		end
@@ -225,5 +454,3 @@ script PlayerInventorySupportLogic extends Logic
 	end
 
 end
-
-

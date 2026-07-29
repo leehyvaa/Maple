@@ -3,11 +3,69 @@ script TestingFixtureRunnerLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method void OnBeginPlay()
+		-- Confirms that the boot fixture runner is registered before project readiness invokes it.
 		log("DE-ARCH TESTING_FIXTURE_RUNNER_READY")
 	end
 
 	@ExecSpace("ServerOnly")
+	method table RunAutoExplorationPerformanceBaseline()
+		-- Retains the 2026-07-29 real-path baseline as a warning-only regression trigger.
+		local snapshots = {
+			{ characterId = "C001", power = 120 },
+			{ characterId = "C002", power = 100 },
+			{ characterId = "C003", power = 90 }
+		}
+		local sampleCount = 12
+		local baselineWorstMs = 80
+		local warnThresholdMs = baselineWorstMs * 3
+		local sumMs = 0
+		local worstRunMs = 0
+		local worstSeed = 0
+		local firstSignature = ""
+		local runOk = true
+		for seed = 1, sampleCount do
+			local directive = seed <= math.floor(sampleCount / 2) and "SAFE" or "BOSS"
+			local startedAtMs = DateTime.UtcNow.Elapsed
+			local result = _AutoExplorationLogic:Simulate(seed, snapshots, directive)
+			local elapsedMs = math.max(0, DateTime.UtcNow.Elapsed - startedAtMs)
+			sumMs += elapsedMs
+			if elapsedMs > worstRunMs then
+				worstRunMs = elapsedMs
+				worstSeed = seed
+			end
+			if result == nil or result.ok ~= true then
+				runOk = false
+			elseif seed == 1 then
+				firstSignature = result.signature or ""
+			end
+		end
+		local replay = _AutoExplorationLogic:Simulate(1, snapshots, "SAFE")
+		local replayMatch = replay ~= nil and replay.ok == true and firstSignature ~= ""
+			and replay.signature == firstSignature
+		local marker = (worstRunMs > warnThresholdMs or not runOk or not replayMatch)
+			and "DE-PERF AUTO_BASELINE_WARN"
+			or "DE-PERF AUTO_BASELINE_OK"
+		local message = marker
+			.. " samples=" .. tostring(sampleCount)
+			.. " worstRunMs=" .. tostring(worstRunMs)
+			.. " worstSeed=" .. tostring(worstSeed)
+			.. " sumMs=" .. tostring(sumMs)
+			.. " baselineWorstMs=" .. tostring(baselineWorstMs)
+			.. " warnThresholdMs=" .. tostring(warnThresholdMs)
+			.. " runOk=" .. tostring(runOk)
+			.. " replayMatch=" .. tostring(replayMatch)
+		if marker == "DE-PERF AUTO_BASELINE_WARN" then
+			log_warning(message)
+		else
+			log(message)
+		end
+		return { ok = runOk, replayMatch = replayMatch, worstRunMs = worstRunMs,
+			worstSeed = worstSeed, sumMs = sumMs, warnThresholdMs = warnThresholdMs }
+	end
+
+	@ExecSpace("ServerOnly")
 	method table RunDomainFixtures()
+		-- Runs every registered domain fixture plus architectural budgets, then records performance.
 		local data = _GameDataRepositoryLogic:GetTable("DomainFixtureData")
 		if data == nil or data:GetRowCount() < 1 then
 			log_error("DE-TEST DOMAIN_FIXTURE_DATASET_MISSING")
@@ -30,11 +88,15 @@ script TestingFixtureRunnerLogic extends Logic
 				end
 			end
 		end
+		local writeBudgetFixture = _PersistenceBootstrapWriteBatchLogic:RunLoginWriteBudgetFixture()
+		cases += writeBudgetFixture.cases
+		failed += writeBudgetFixture.failed
 		if failed == 0 then
 			log("DE-TEST DOMAIN_FIXTURE_OK cases=" .. tostring(cases) .. " failed=0")
 		else
 			log_error("DE-TEST DOMAIN_FIXTURE_FAILED cases=" .. tostring(cases) .. " failed=" .. tostring(failed))
 		end
+		self:RunAutoExplorationPerformanceBaseline()
 		return { ok = failed == 0, cases = cases, failed = failed }
 	end
 
@@ -106,12 +168,6 @@ script TestingFixtureRunnerLogic extends Logic
 		if targetClass == "PersistencePayloadCodecLogic" then
 			return self:RunPersistenceCodecFixture(fixtureId, targetMethod, input, expected)
 		end
-		if targetClass == "PersistenceIterativePackedCodecLogic" then
-			return self:RunIterativeCodecFixture(fixtureId, targetMethod, input, expected)
-		end
-		if targetClass == "LegacyPersistencePackedCodecLogic" then
-			return self:RunLegacyCodecFixture(fixtureId, targetMethod, input, expected)
-		end
 		if targetClass == "ManualExplorationActivityDomainLogic" then
 			return self:RunMiniGameFixture(fixtureId, targetMethod, input, expected)
 		end
@@ -123,6 +179,9 @@ script TestingFixtureRunnerLogic extends Logic
 		end
 		if targetClass == "SharedEndgameStorageLogic" then
 			return self:RunPublicSnapshotFixture(fixtureId, targetMethod, input, expected)
+		end
+		if targetClass == "AutoExplorationPathfindingLogic" then
+			return self:RunPathfindingRouteFixture(fixtureId, targetMethod, input, expected)
 		end
 		if targetClass == "TestingFixtureRunnerLogic" then
 			return self:RunSelfAuditFixture(fixtureId, targetMethod, input, expected)
@@ -305,8 +364,9 @@ script TestingFixtureRunnerLogic extends Logic
 		local cues = {}
 		local coverage = {}
 		local beforeHp = target.hp
-		_HeadlessCombatEffectLogic:ApplyEffect(source, target, effect, units, {}, cues,
-			input.tick or 1, rng, coverage, 0)
+		_HeadlessCombatEffectLogic:ApplyEffect({ source = source, target = target, effect = effect,
+			units = units, projectiles = {}, cues = cues, tick = input.tick or 1, rng = rng,
+			coverage = coverage, depth = 0 })
 		return { digest = self:DigestUnits(units, rng, cues), drawIndex = rng.drawIndex,
 			hpDecreased = target.hp < beforeHp, coverage = coverage }
 	end
@@ -471,19 +531,6 @@ script TestingFixtureRunnerLogic extends Logic
 			-- Pre-wrapped legacy blob: feed the stored form straight in so DecodePayload takes the
 			-- legacy branch instead of the unwrapped branch.
 			raw = _HttpService:JSONEncode(input.legacyBlob)
-		elseif input.iterativeSource ~= nil then
-			-- Build a real CHARACTERS_PACKED_3 blob via the iterative encoder, then read it back
-			-- through the descriptor's current codec so the legacy-iterative branch is exercised.
-			local sourceDescriptor = { codecId = input.encodeWithCodecId or "",
-				schemaVersion = input.schemaVersion or 1, domainKey = input.domainKey or "" }
-			local packed = _PersistenceIterativePackedCodecLogic:EncodePayload(
-				_HttpService:JSONEncode(input.iterativeSource), sourceDescriptor)
-			if not packed.ok then
-				log_error("DE-TEST DOMAIN_FIXTURE_FAIL id=" .. fixtureId
-					.. " reason=iter_source_encode code=" .. tostring(packed.code))
-				return false
-			end
-			raw = packed.storedJson
 		elseif input.rawEmpty ~= true then
 			raw = _HttpService:JSONEncode(input.payload)
 		end
@@ -523,86 +570,6 @@ script TestingFixtureRunnerLogic extends Logic
 		end
 		if expected.roundTrip == true and not self:VerifyCodecRoundTrip(fixtureId, raw, descriptor, result) then
 			return false
-		end
-		return true
-	end
-
-	@ExecSpace("ServerOnly")
-	method boolean VerifyIterativeCodecRoundTrip(string fixtureId, string raw, table descriptor, table encoded)
-		local decoded = _PersistenceIterativePackedCodecLogic:DecodePayload(encoded.storedJson or "", descriptor)
-		if not decoded.ok then
-			log_error("DE-TEST DOMAIN_FIXTURE_FAIL id=" .. fixtureId
-				.. " reason=iter_round_trip_decode code=" .. tostring(decoded.code))
-			return false
-		end
-		local before = _HttpService:JSONDecode(raw)
-		local after = _HttpService:JSONDecode(decoded.logicalJson or "")
-		if not self:JsonEquivalent(before, after) then
-			log_error("DE-TEST DOMAIN_FIXTURE_FAIL id=" .. fixtureId .. " reason=iter_round_trip_payload")
-			return false
-		end
-		return true
-	end
-
-	@ExecSpace("ServerOnly")
-	method boolean RunIterativeCodecFixture(string fixtureId, string targetMethod, table input, table expected)
-		local descriptor = { codecId = input.codecId or "", schemaVersion = input.schemaVersion or 1,
-			domainKey = input.domainKey or "" }
-		local raw = ""
-		if input.rawEmpty ~= true then
-			raw = _HttpService:JSONEncode(input.payload)
-		end
-		local result = nil
-		if targetMethod == "EncodePayload" then
-			result = _PersistenceIterativePackedCodecLogic:EncodePayload(raw, descriptor)
-		elseif targetMethod == "DecodePayload" then
-			result = _PersistenceIterativePackedCodecLogic:DecodePayload(raw, descriptor)
-		else
-			log_error("DE-TEST DOMAIN_FIXTURE_UNSUPPORTED id=" .. fixtureId .. " method=" .. targetMethod)
-			return false
-		end
-		if expected.ok ~= nil and (result.ok == true) ~= (expected.ok == true) then
-			log_error("DE-TEST DOMAIN_FIXTURE_FAIL id=" .. fixtureId
-				.. " reason=iter_codec_ok code=" .. tostring(result.code))
-			return false
-		end
-		if expected.code ~= nil and result.code ~= expected.code then
-			log_error("DE-TEST DOMAIN_FIXTURE_FAIL id=" .. fixtureId
-				.. " reason=iter_codec_code actual=" .. tostring(result.code))
-			return false
-		end
-		if expected.roundTrip == true and not self:VerifyIterativeCodecRoundTrip(fixtureId, raw, descriptor, result) then
-			return false
-		end
-		return true
-	end
-
-	@ExecSpace("ServerOnly")
-	method boolean RunLegacyCodecFixture(string fixtureId, string targetMethod, table input, table expected)
-		local descriptor = { codecId = input.codecId or "", schemaVersion = input.schemaVersion or 1,
-			domainKey = input.domainKey or "" }
-		local raw = _HttpService:JSONEncode(input.legacyBlob or input.payload or {})
-		local result = _LegacyPersistencePackedCodecLogic:DecodePayload(raw, descriptor)
-		if expected.ok ~= nil and (result.ok == true) ~= (expected.ok == true) then
-			log_error("DE-TEST DOMAIN_FIXTURE_FAIL id=" .. fixtureId
-				.. " reason=legacy_codec_ok code=" .. tostring(result.code))
-			return false
-		end
-		if expected.code ~= nil and result.code ~= expected.code then
-			log_error("DE-TEST DOMAIN_FIXTURE_FAIL id=" .. fixtureId
-				.. " reason=legacy_codec_code actual=" .. tostring(result.code))
-			return false
-		end
-		if expected.needsRewrite ~= nil and (result.needsRewrite == true) ~= (expected.needsRewrite == true) then
-			log_error("DE-TEST DOMAIN_FIXTURE_FAIL id=" .. fixtureId .. " reason=legacy_needs_rewrite")
-			return false
-		end
-		if expected.level ~= nil then
-			local decoded = _HttpService:JSONDecode(result.logicalJson or "")
-			if decoded == nil or decoded.level ~= expected.level then
-				log_error("DE-TEST DOMAIN_FIXTURE_FAIL id=" .. fixtureId .. " reason=legacy_level")
-				return false
-			end
 		end
 		return true
 	end
@@ -718,7 +685,7 @@ script TestingFixtureRunnerLogic extends Logic
 			return false
 		end
 		local run = self:BuildSettlementRun(input)
-		local result = _SettlementLogic:ResumeAll(run, nil, nil, nil, nil)
+		local result = _SettlementLogic:ResumeAll(run, {})
 		if expected.ok ~= nil and (result.ok == true) ~= (expected.ok == true) then
 			log_error("DE-TEST DOMAIN_FIXTURE_FAIL id=" .. fixtureId
 				.. " reason=settlement_ok code=" .. tostring(result.code))
@@ -799,6 +766,113 @@ script TestingFixtureRunnerLogic extends Logic
 			return false
 		end
 		if expected.code ~= nil and code ~= expected.code then
+			return false
+		end
+		return true
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildPathfindingFixtureRun(table input)
+		-- A fully synthetic graph: the authored dungeon catalog costs ~18s to configure, which no boot
+		-- fixture can afford. Overriding graph/frozenNodeLayout keeps ExplorationRunQueryLogic off the
+		-- catalog path entirely, so this run is both fast and independent of content edits.
+		local nodeOrder = input.nodeOrder or { "F01", "F02", "F03", "F04", "F05" }
+		local adjacency = input.adjacency or { schemaVersion = 1,
+			F01 = { "F02", "F03" }, F02 = { "F01", "F04" }, F03 = { "F01", "F04" },
+			F04 = { "F02", "F03", "F05" }, F05 = { "F04" } }
+		local edgeOrder = input.edgeOrder or {
+			{ edgeId = "E1", fromNodeId = "F01", toNodeId = "F02", cost = 1 },
+			{ edgeId = "E2", fromNodeId = "F01", toNodeId = "F03", cost = 1 },
+			{ edgeId = "E3", fromNodeId = "F02", toNodeId = "F04", cost = 1 },
+			{ edgeId = "E4", fromNodeId = "F03", toNodeId = "F04", cost = 1 },
+			{ edgeId = "E5", fromNodeId = "F04", toNodeId = "F05", cost = 1 } }
+		local layout = input.frozenNodeLayout or { schemaVersion = 1,
+			F01 = { nodeId = "F01", nodeType = "START", startSlot = 1 },
+			F02 = { nodeId = "F02", nodeType = "FARMING" },
+			F03 = { nodeId = "F03", nodeType = "FARMING" },
+			F04 = { nodeId = "F04", nodeType = "REST" },
+			F05 = { nodeId = "F05", nodeType = "BOSS" } }
+		local run = {
+			turn = input.turn or 1, seed = input.seed or 777,
+			dungeonTheme = input.dungeonTheme or "FOREST", dungeonGrade = input.dungeonGrade or "LOWER",
+			partyOrder = { "P01" }, parties = {}, nodeStates = {},
+			resourceStages = { schemaVersion = 1 },
+			graph = { graphId = "FIXTURE_LINE_5", bossNodeId = "F05", hiddenBossNodeId = "F05",
+				nodeOrder = nodeOrder, adjacency = adjacency, edgeOrder = edgeOrder },
+			environment = { collapseTurn = input.collapseTurn or 60, portOpenTurn = 20,
+				closedEdges = input.closedEdges or { schemaVersion = 1 },
+				portsUsed = { schemaVersion = 1 }, centralGateOpen = false, bossHp = 1000 },
+			frozenNodeLayout = layout, frozenEncounterLayout = { schemaVersion = 1 },
+		}
+		run.parties["P01"] = { partyId = "P01", nodeId = input.startId or "F01", state = "ACTIVE",
+			supply = 100, maxSupply = 100, mobility = input.mobility or 10, actionGauge = 0,
+			hpPercent = 100, knowledge = 0, trace = 0, lastNodeId = "",
+			visited = { schemaVersion = 1 }, discoveredNodeTypes = { schemaVersion = 1 },
+			knownPortNodes = { schemaVersion = 1 },
+			snapshots = { { characterId = "FA", stats = { str = 20, agi = 12, int = 8, vit = 15, sense = 10, luck = 6 } },
+				{ characterId = "FB", stats = { str = 14, agi = 18, int = 11, vit = 12, sense = 9, luck = 8 } } } }
+		return run
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean RunPathfindingRouteFixture(string fixtureId, string targetMethod, table input, table expected)
+		-- Pins the weighted-route contract that S-1/S-2 memoization must not move: chosen route,
+		-- scaled cost, first step, ETA and edge count. F02/F03 are deliberately symmetric so the
+		-- stable-ID tie-break is observable -- reordering relaxation would flip route and fail here.
+		if targetMethod ~= "DijkstraWeightedForParty" then
+			log_error("DE-TEST DOMAIN_FIXTURE_UNSUPPORTED id=" .. fixtureId .. " method=" .. targetMethod)
+			return false
+		end
+		local run = self:BuildPathfindingFixtureRun(input)
+		local party = run.parties["P01"]
+		local startId = input.startId or "F01"
+		local targetId = input.targetId or "F05"
+		local first = _AutoExplorationPathfindingLogic:DijkstraWeightedForParty(run, party, startId, targetId)
+		if first == nil then
+			log_error("DE-TEST DOMAIN_FIXTURE_FAIL id=" .. fixtureId .. " reason=nil_path")
+			return false
+		end
+		if expected.ok ~= nil and (first.ok == true) ~= (expected.ok == true) then
+			log_error("DE-TEST DOMAIN_FIXTURE_FAIL id=" .. fixtureId
+				.. " reason=path_ok actual=" .. tostring(first.ok))
+			return false
+		end
+		local route = table.concat(first.route or {}, ">")
+		-- Guard against the nil==nil false pass: an unreachable/broken run yields an empty route, and
+		-- comparing two empty routes would otherwise "match" and hide the regression.
+		if expected.route ~= nil and route == "" then
+			log_error("DE-TEST DOMAIN_FIXTURE_FAIL id=" .. fixtureId .. " reason=empty_route")
+			return false
+		end
+		if expected.route ~= nil and route ~= expected.route then
+			log_error("DE-TEST DOMAIN_FIXTURE_FAIL id=" .. fixtureId
+				.. " reason=route actual=" .. route)
+			return false
+		end
+		if expected.nextNodeId ~= nil and first.nextNodeId ~= expected.nextNodeId then
+			log_error("DE-TEST DOMAIN_FIXTURE_FAIL id=" .. fixtureId
+				.. " reason=next actual=" .. tostring(first.nextNodeId))
+			return false
+		end
+		if expected.cost10 ~= nil and first.cost10 ~= expected.cost10 then
+			log_error("DE-TEST DOMAIN_FIXTURE_FAIL id=" .. fixtureId
+				.. " reason=cost10 actual=" .. tostring(first.cost10))
+			return false
+		end
+		if expected.etaTicks ~= nil and first.etaTicks ~= expected.etaTicks then
+			log_error("DE-TEST DOMAIN_FIXTURE_FAIL id=" .. fixtureId
+				.. " reason=eta actual=" .. tostring(first.etaTicks))
+			return false
+		end
+		if expected.edgeCount ~= nil and first.edgeCount ~= expected.edgeCount then
+			log_error("DE-TEST DOMAIN_FIXTURE_FAIL id=" .. fixtureId
+				.. " reason=edge_count actual=" .. tostring(first.edgeCount))
+			return false
+		end
+		local second = _AutoExplorationPathfindingLogic:DijkstraWeightedForParty(run, party, startId, targetId)
+		if second == nil or table.concat(second.route or {}, ">") ~= route
+			or second.cost10 ~= first.cost10 or second.nextNodeId ~= first.nextNodeId then
+			log_error("DE-TEST DOMAIN_FIXTURE_FAIL id=" .. fixtureId .. " reason=route_not_deterministic")
 			return false
 		end
 		return true

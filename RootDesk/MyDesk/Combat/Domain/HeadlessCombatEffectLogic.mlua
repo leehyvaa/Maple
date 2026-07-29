@@ -11,11 +11,24 @@ script HeadlessCombatEffectLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method void ApplyEffect(table sourceIn, table primaryTarget, table effect, table units, table projectiles, table cues, integer tick, table rng, table coverage, integer depth)
-		local source = sourceIn
-		-- Applies one authoritative effect node with bounded recursion and formula normalization.
+	method void ApplyEffect(table effectContext)
+		-- Applies one authoritative named effect context with bounded recursion and formula normalization.
+		effectContext = effectContext or {}
+		local source = effectContext.source
+		local primaryTarget = effectContext.target
+		local effect = effectContext.effect
+		local units = effectContext.units or {}
+		local projectiles = effectContext.projectiles or {}
+		local cues = effectContext.cues or {}
+		local tick = effectContext.tick or 0
+		local rng = effectContext.rng or {}
+		local coverage = effectContext.coverage or {}
+		local depth = effectContext.depth or 0
 		if effect == nil or depth > _CombatRuntimeCatalogLogic:GetInteger("MAX_EFFECT_DEPTH") then
 			return
+		end
+		if depth == 0 then
+			log("DE-S6 EFFECT_CONTEXT_APPLIED kind=" .. tostring(effect.kind))
 		end
 		local basisPoints = _CombatRuntimeCatalogLogic:GetInteger("BASIS_POINTS")
 		coverage[effect.kind] = true
@@ -303,7 +316,8 @@ script HeadlessCombatEffectLogic extends Logic
 			end
 			chainCount += 1
 			visited[chainTarget.id] = true
-			self:ApplyEffect(source, chainTarget, child, units, projectiles, cues, tick, rng, coverage, depth + 1)
+			self:ApplyEffect({ source = source, target = chainTarget, effect = child, units = units,
+				projectiles = projectiles, cues = cues, tick = tick, rng = rng, coverage = coverage, depth = depth + 1 })
 			local nextTarget = nil
 			for _, candidate in ipairs(units) do
 				if candidate.alive and candidate.team == chainTarget.team and visited[candidate.id] ~= true then
@@ -362,13 +376,15 @@ script HeadlessCombatEffectLogic extends Logic
 		elseif effect.kind == "REPEAT" then
 			local maximumRepeatCount = _CombatRuntimeCatalogLogic:GetInteger("MAX_REPEAT_COUNT")
 			for count = 1, math.min(effect.count, maximumRepeatCount) do
-				self:ApplyEffect(source, target, effect.effect, units, projectiles, cues, tick, rng, coverage, depth + 1)
+				self:ApplyEffect({ source = source, target = target, effect = effect.effect, units = units,
+					projectiles = projectiles, cues = cues, tick = tick, rng = rng, coverage = coverage, depth = depth + 1 })
 			end
 		elseif effect.kind == "CHAIN" then
 			self:ApplyProjectileChainEffect(source, target, effect, units, projectiles, cues, tick, rng, coverage, depth)
 		elseif effect.kind == "SEQUENCE" then
 			for _, child in ipairs(effect.effects) do
-				self:ApplyEffect(source, target, child, units, projectiles, cues, tick, rng, coverage, depth + 1)
+				self:ApplyEffect({ source = source, target = target, effect = child, units = units,
+					projectiles = projectiles, cues = cues, tick = tick, rng = rng, coverage = coverage, depth = depth + 1 })
 			end
 		elseif effect.kind == "CONDITIONAL" then
 			local branch = effect.whenFalse
@@ -377,7 +393,8 @@ script HeadlessCombatEffectLogic extends Logic
 				_CombatRuntimeCatalogLogic:GetInteger("CONDITIONAL_ALLY_HP_BP")) then
 				branch = effect.whenTrue
 			end
-			self:ApplyEffect(source, target, branch, units, projectiles, cues, tick, rng, coverage, depth + 1)
+			self:ApplyEffect({ source = source, target = target, effect = branch, units = units,
+				projectiles = projectiles, cues = cues, tick = tick, rng = rng, coverage = coverage, depth = depth + 1 })
 		end
 	end
 
@@ -497,8 +514,9 @@ script HeadlessCombatEffectLogic extends Logic
 					local targetIds = {}
 					for _, hitTarget in ipairs(hitResult.targets) do
 						table.insert(targetIds, hitTarget.id)
-						self:ApplyEffect(source, hitTarget, projectile.impact,
-							units, projectiles, cues, tick, rng, coverage, 1)
+						self:ApplyEffect({ source = source, target = hitTarget, effect = projectile.impact,
+							units = units, projectiles = projectiles, cues = cues, tick = tick, rng = rng,
+							coverage = coverage, depth = 1 })
 					end
 					_HeadlessCombatResultLogic:PushCue(cues, {
 						type = "PROJECTILE_IMPACT",
@@ -573,4 +591,3 @@ script HeadlessCombatEffectLogic extends Logic
 	end
 
 end
-

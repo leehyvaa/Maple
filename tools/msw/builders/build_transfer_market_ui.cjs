@@ -253,7 +253,7 @@ b.write(UI_PATH, {
   lint: true,
   strict: true,
   lint_verbose: true,
-    bind: { mlua: "RootDesk/MyDesk/UI/TransferMarketUILogic.mlua", props },
+    bind: { mlua: "RootDesk/MyDesk/Market/UI/TransferMarketUILogic.mlua", props },
 });
 console.log(
   JSON.stringify({

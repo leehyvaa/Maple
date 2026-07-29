@@ -1,0 +1,210 @@
+@Logic
+script PersistenceBootstrapWriteBatchLogic extends Logic
+
+	-- C-1. Login used to spend up to five separate TransactSetAndWait calls: legacy-owner copy,
+	-- first-login or expansion bootstrap, domain schema migration, codec rewrite, and the
+	-- publicOwnerId backfill. Each is conditional, so a returning profile whose codec was stale
+	-- paid three writes for one login while a clean profile paid none - the per-login cost was
+	-- invisible and bounded by nothing the caller could see.
+	--
+	-- This batch collects every bootstrap-time mutation as (key -> encoded value) so the caller can
+	-- commit them in ONE transaction. That is not only cheaper, it is also more correct: the old
+	-- sequence could half-apply (migration committed, rewrite failed) and leave storage in a state
+	-- no single stage had authored. A later stage overwriting an earlier stage's key is expected -
+	-- codec rewrite legitimately re-encodes what the migration just produced - so the last write for
+	-- a key wins while the key keeps its first-seen position in the ordered key list.
+	--
+	-- The storage handle stays with PlayerDBManagerComponent. This storage leaf owns bootstrap reads,
+	-- legacy-owner copy staging, batch shape, and commit interpretation; the component keeps retry,
+	-- hydration, autosave, and lifecycle orchestration.
+
+	@ExecSpace("ServerOnly")
+	method void OnBeginPlay()
+		-- Initializes persistence bootstrap write batch logic and its owned runtime resources.
+		log("DE-ARCH PERSISTENCE_BOOTSTRAP_BATCH_READY pattern=UnitOfWork scope=login")
+	end
+
+	@ExecSpace("ServerOnly")
+	method table NewBatch()
+		-- Creates an empty bootstrap write batch for one login attempt.
+		return { values = {}, keys = {}, stages = {} }
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean IsEmpty(table batch)
+		-- Returns whether the batch has nothing to commit, so login can skip the write entirely.
+		return batch == nil or #batch.keys == 0
+	end
+
+	@ExecSpace("ServerOnly")
+	method void Stage(table batch, table values, table keys, string stage)
+		-- Stages one bootstrap stage's encoded values; a repeated key keeps the newest encoding.
+		if batch == nil or values == nil or keys == nil then
+			log_error("DE-PH3 BOOTSTRAP_STAGE_INPUT_INVALID stage=" .. tostring(stage))
+			return
+		end
+		local staged = 0
+		for _, key in ipairs(keys) do
+			local value = values[key]
+			if value == nil or value == "" then
+				-- A stage that names a key but produces no value previously reached storage as a
+				-- nil and surfaced only as an opaque save-code mismatch.
+				log_error("DE-PH3 BOOTSTRAP_STAGE_VALUE_MISSING stage=" .. tostring(stage)
+					.. " key=" .. tostring(key))
+			else
+				if batch.values[key] == nil then
+					table.insert(batch.keys, key)
+				end
+				batch.values[key] = value
+				staged = staged + 1
+			end
+		end
+		if staged > 0 then
+			table.insert(batch.stages, tostring(stage) .. ":" .. tostring(staged))
+		end
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer CountPresentPayloads(table payloads, table keys)
+		local count = 0
+		for _, key in ipairs(keys or {}) do
+			if payloads ~= nil and payloads[key] ~= nil and payloads[key] ~= "" then
+				count += 1
+			end
+		end
+		return count
+	end
+
+	@ExecSpace("ServerOnly")
+	method table LoadBootstrapStoragePayloads(table storageContext, table keys, table legacyKeys)
+		-- Loads the stable-owner account and stages a one-time legacy-owner copy when needed.
+		local player = storageContext.player
+		local storage = storageContext.storage
+		local errorCode, pages = storage:BatchGetAndWait(keys)
+		if errorCode ~= 0 or pages == nil then
+			return { ok = false, code = "BATCH_GET_" .. tostring(errorCode) }
+		end
+		local pageRead = _MasterDataValueLogic:ReadStoragePages(pages)
+		if not pageRead.ok then
+			return { ok = false, code = "BATCH_GET_PAGE_" .. tostring(pageRead.code) }
+		end
+		local payloads = pageRead.values
+		local foundCount = self:CountPresentPayloads(payloads, keys)
+		if foundCount == 0 and storageContext.legacyStorage ~= nil then
+			local legacyStorage = storageContext.legacyStorage
+			local legacyCode, legacyPages = legacyStorage:BatchGetAndWait(keys)
+			if legacyCode ~= 0 or legacyPages == nil then
+				return { ok = false, code = "LEGACY_BATCH_GET_" .. tostring(legacyCode) }
+			end
+			local legacyPageRead = _MasterDataValueLogic:ReadStoragePages(legacyPages)
+			if not legacyPageRead.ok then
+				return { ok = false, code = "LEGACY_BATCH_GET_PAGE_" .. tostring(legacyPageRead.code) }
+			end
+			local legacyPayloads = legacyPageRead.values
+			local legacyCount = self:CountPresentPayloads(legacyPayloads, keys)
+			if legacyCount > 0 then
+				local legacyBaseCount = self:CountPresentPayloads(legacyPayloads, legacyKeys)
+				if legacyBaseCount ~= #legacyKeys then
+					return { ok = false, code = "LEGACY_USERID_PROFILE_PARTIAL" }
+				end
+				local copiedKeys = {}
+				for _, key in ipairs(keys) do
+					if legacyPayloads[key] ~= nil then
+						table.insert(copiedKeys, key)
+					end
+				end
+				self:Stage(storageContext.batch, legacyPayloads, copiedKeys, "legacyOwnerCopy")
+				payloads = legacyPayloads
+				foundCount = legacyCount
+				log("DE-DATA STORAGE_OWNER_MIGRATED legacy-owner-to-stable-owner keys="
+					.. tostring(legacyCount))
+			end
+		end
+		return { ok = true, payloads = payloads, foundCount = foundCount }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildCommitOutcome(table batch, integer code, any committedKeys, integer transacts)
+		-- Interprets one bootstrap commit and emits the per-login write count for cost auditing.
+		local keys = batch ~= nil and batch.keys or {}
+		local stages = batch ~= nil and batch.stages or {}
+		if transacts == 0 then
+			log("DE-PH3 BOOTSTRAP_WRITES transacts=0 keys=0 stages=none")
+			return { ok = true, code = "OK", keyCount = 0, transacts = 0 }
+		end
+		if code ~= 0 or not _MasterDataValueLogic:ContainsEveryKey(committedKeys, keys) then
+			log_error("DE-PH3 BOOTSTRAP_WRITE_FAILED code=" .. tostring(code)
+				.. " keys=" .. table.concat(keys, ",")
+				.. " stages=" .. table.concat(stages, ","))
+			return { ok = false, code = "BOOTSTRAP_WRITE_" .. tostring(code), keyCount = 0, transacts = 1 }
+		end
+		log("DE-PH3 BOOTSTRAP_WRITES transacts=1 keys=" .. tostring(#keys)
+			.. " stages=" .. table.concat(stages, ","))
+		return { ok = true, code = "OK", keyCount = #keys, transacts = 1 }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table EvaluateLoginWriteBudget(integer bootstrapWrites, integer reconcileWrites)
+		-- Enforces the login write ceiling: one bootstrap transaction plus one optional lock repair.
+		local bootstrapMax = 1
+		local reconcileMax = 1
+		local totalMax = 2
+		local total = bootstrapWrites + reconcileWrites
+		local ok = bootstrapWrites >= 0 and bootstrapWrites <= bootstrapMax
+			and reconcileWrites >= 0 and reconcileWrites <= reconcileMax
+			and total <= totalMax
+		return {
+			ok = ok,
+			total = total,
+			totalMax = totalMax,
+			bootstrapWrites = bootstrapWrites,
+			bootstrapMax = bootstrapMax,
+			reconcileWrites = reconcileWrites,
+			reconcileMax = reconcileMax
+		}
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ReportLoginWriteBudget(integer bootstrapWrites, integer reconcileWrites)
+		-- Emits the measured login write count and raises an error when the regression ceiling is exceeded.
+		local result = self:EvaluateLoginWriteBudget(bootstrapWrites, reconcileWrites)
+		local message = "DE-PH3 LOGIN_WRITE_BUDGET calls=" .. tostring(result.total)
+			.. " max=" .. tostring(result.totalMax)
+			.. " bootstrap=" .. tostring(result.bootstrapWrites)
+			.. "/" .. tostring(result.bootstrapMax)
+			.. " reconcile=" .. tostring(result.reconcileWrites)
+			.. "/" .. tostring(result.reconcileMax)
+			.. " ok=" .. tostring(result.ok)
+		if result.ok then
+			log(message)
+		else
+			log_error(message)
+		end
+		return result
+	end
+
+	@ExecSpace("ServerOnly")
+	method table RunLoginWriteBudgetFixture()
+		-- Pins clean, migrated, repaired, and regressed login counts to the production write budget.
+		local scenarios = {
+			{ name = "clean", bootstrap = 0, reconcile = 0, expected = true },
+			{ name = "migration", bootstrap = 1, reconcile = 0, expected = true },
+			{ name = "migration-and-repair", bootstrap = 1, reconcile = 1, expected = true },
+			{ name = "duplicate-bootstrap", bootstrap = 2, reconcile = 0, expected = false }
+		}
+		local failed = 0
+		for _, scenario in ipairs(scenarios) do
+			local result = self:EvaluateLoginWriteBudget(scenario.bootstrap, scenario.reconcile)
+			if result.ok ~= scenario.expected then
+				failed += 1
+				log_error("DE-TEST LOGIN_WRITE_BUDGET_FAIL scenario=" .. scenario.name
+					.. " calls=" .. tostring(result.total))
+			end
+		end
+		if failed == 0 then
+			log("DE-TEST LOGIN_WRITE_BUDGET_OK cases=4 max=2 bootstrapMax=1 reconcileMax=1")
+		end
+		return { cases = #scenarios, failed = failed }
+	end
+
+end

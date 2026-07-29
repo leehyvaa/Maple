@@ -1,0 +1,413 @@
+@Logic
+script ExpeditionMaintenanceInteractionSupportLogic extends Logic
+	property table RegisteredViews = nil
+
+	@ExecSpace("ClientOnly")
+	method void RegisterView(string sessionKey, ExpeditionMaintenanceUILogic view)
+		if self.RegisteredViews == nil then
+			self.RegisteredViews = {}
+		end
+		self.RegisteredViews[sessionKey or ""] = view
+	end
+
+	@ExecSpace("ClientOnly")
+	method ExpeditionMaintenanceUILogic GetRegisteredView(string sessionKey)
+		if self.RegisteredViews == nil then
+			return nil
+		end
+		return self.RegisteredViews[sessionKey or ""]
+	end
+
+
+	@ExecSpace("ClientOnly")
+	method void OnBeginPlay()
+		-- Confirms that expedition-maintenance interaction support is available on the client.
+		log("DE-ARCH EXPEDITION_MAINTENANCE_INTERACTION_SUPPORT_READY")
+	end
+
+	@ExecSpace("ClientOnly")
+	method ButtonComponent SupportGetGrowthItemSlotButton(string sessionKey, integer index)
+		local view = self:GetRegisteredView(sessionKey)
+		if view == nil then return end
+		return self:ResolveGrowthItemSlot(view, index)
+	end
+
+	@ExecSpace("ClientOnly")
+	method ButtonComponent ResolveGrowthItemSlot(ExpeditionMaintenanceUILogic view, integer index)
+		local slots = {
+			view.GrowthItemSlot1, view.GrowthItemSlot2, view.GrowthItemSlot3, view.GrowthItemSlot4,
+			view.GrowthItemSlot5, view.GrowthItemSlot6, view.GrowthItemSlot7, view.GrowthItemSlot8,
+			view.GrowthItemSlot9, view.GrowthItemSlot10, view.GrowthItemSlot11, view.GrowthItemSlot12,
+			view.GrowthItemSlot13, view.GrowthItemSlot14, view.GrowthItemSlot15, view.GrowthItemSlot16,
+			view.GrowthItemSlot17, view.GrowthItemSlot18, view.GrowthItemSlot19, view.GrowthItemSlot20,
+			view.GrowthItemSlot21, view.GrowthItemSlot22, view.GrowthItemSlot23, view.GrowthItemSlot24,
+			view.GrowthItemSlot25, view.GrowthItemSlot26, view.GrowthItemSlot27, view.GrowthItemSlot28,
+			view.GrowthItemSlot29, view.GrowthItemSlot30, view.GrowthItemSlot31, view.GrowthItemSlot32,
+			view.GrowthItemSlot33, view.GrowthItemSlot34, view.GrowthItemSlot35, view.GrowthItemSlot36,
+			view.GrowthItemSlot37, view.GrowthItemSlot38, view.GrowthItemSlot39, view.GrowthItemSlot40
+		}
+		return slots[index]
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SupportResetSession(string sessionKey)
+		-- Releases the session timer when another screen takes over presentation.
+		-- Button wiring is owned by the Logic lifetime and must survive routing: this Logic is a
+		-- world-session singleton, so OnBeginPlay never runs again to re-wire the handlers.
+		local view = self:GetRegisteredView(sessionKey)
+		if view == nil then
+			return
+		end
+		if view.AvatarSettleTimerId > 0 then
+			_TimerService:ClearTimer(view.AvatarSettleTimerId)
+			view.AvatarSettleTimerId = 0
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SupportOnEndPlay(string sessionKey)
+		local view = self:GetRegisteredView(sessionKey)
+		if view == nil then return end
+
+		-- Disconnects every management control so UI reloads cannot accumulate duplicate callbacks.
+		if view.AvatarSettleTimerId > 0 then
+			_TimerService:ClearTimer(view.AvatarSettleTimerId)
+			view.AvatarSettleTimerId = 0
+		end
+		if view.Handlers == nil then
+			return
+		end
+		self:SupportDisconnectMaintenanceCoreHandlers(view)
+		self:SupportDisconnectMaintenanceGrowthHandlers(view)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SupportDisconnectMaintenanceCoreHandlers(ExpeditionMaintenanceUILogic view)
+		view.OpenButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.open)
+		view.CloseButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.close)
+		view.CharacterTabButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.charTab)
+		view.EquipmentTabButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.equipTab)
+		view.GrowthTabButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.growthTab)
+		view.GrowthItemsTabButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.growthItemsTab)
+		view.SpecialTabButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.specialTab)
+		view.RaidSlot1Button.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.raidSlot1)
+		view.RaidSlot2Button.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.raidSlot2)
+		view.RaidSlot3Button.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.raidSlot3)
+		view.RaidSlot4Button.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.raidSlot4)
+		view.ChampionsASlot1Button.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.championsASlot1)
+		view.ChampionsASlot2Button.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.championsASlot2)
+		view.ChampionsASlot3Button.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.championsASlot3)
+		view.ChampionsASlot4Button.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.championsASlot4)
+		view.ChampionsBSlot1Button.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.championsBSlot1)
+		view.ChampionsBSlot2Button.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.championsBSlot2)
+		view.ChampionsBSlot3Button.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.championsBSlot3)
+		view.ChampionsBSlot4Button.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.championsBSlot4)
+		view.RaidSaveButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.raidSave)
+		view.ChampionsASaveButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.championsASave)
+		view.ChampionsBSaveButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.championsBSave)
+		for index, entity in pairs(view.RosterButtons or {}) do
+			if isvalid(entity) and view.Handlers.roster ~= nil and view.Handlers.roster[index] ~= nil then
+				entity:DisconnectEvent(ButtonClickEvent, view.Handlers.roster[index])
+			end
+		end
+		view.GuardianButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.guardian)
+		view.ScoutButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.scout)
+		view.MageButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.mage)
+		view.WeaponItemButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.weapon)
+		view.ArmorItemButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.armor)
+		view.AccessoryItemButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.accessory)
+		view.EquipButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.equip)
+		view.UnequipButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.unequip)
+		view.DismantleButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.dismantle)
+		if view.Handlers.growthPolicy ~= nil then
+			view.GrowthPolicyButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.growthPolicy)
+			view.Handlers.growthPolicy = nil
+		end
+		view.BalancedPolicyButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.balancedPolicy)
+		view.OffensePolicyButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.offensePolicy)
+		view.SurvivalPolicyButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.survivalPolicy)
+		view.ExplorationPolicyButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.explorationPolicy)
+		view.FarmingPolicyButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.farmingPolicy)
+		view.InheritanceBoosterButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.inheritanceBooster)
+		view.CustomSaveButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.customSave)
+		view.CustomBackButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.customBack)
+		view.StrPolicyButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.strPolicy)
+		view.AgiPolicyButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.agiPolicy)
+		view.IntPolicyButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.intPolicy)
+		view.VitPolicyButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.vitPolicy)
+		view.SensePolicyButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.sensePolicy)
+		view.LuckPolicyButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.luckPolicy)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SupportDisconnectMaintenanceGrowthHandlers(ExpeditionMaintenanceUILogic view)
+		if isvalid(view.SkillStoneButton) and view.Handlers.skillStone ~= nil then
+			view.SkillStoneButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.skillStone)
+		end
+		if isvalid(view.FragmentExchangeButton) and view.Handlers.fragmentExchange ~= nil then
+			view.FragmentExchangeButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.fragmentExchange)
+		end
+		if isvalid(view.EngravingButton) and view.Handlers.engraving ~= nil then
+			view.EngravingButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.engraving)
+		end
+		if isvalid(view.AwakeningButton) and view.Handlers.awakening ~= nil then
+			view.AwakeningButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.awakening)
+		end
+		if isvalid(view.InjuryRemedyButton) and view.Handlers.injuryRemedy ~= nil then
+			view.InjuryRemedyButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.injuryRemedy)
+		end
+		for index, slotHandler in pairs(view.Handlers.growthItemSlots or {}) do
+			local button = view:GetGrowthItemSlotButton(index)
+			if isvalid(button) then
+				button.Entity:DisconnectEvent(ButtonClickEvent, slotHandler)
+			end
+		end
+		if isvalid(view.UseActionButton) and view.Handlers.useAction ~= nil then
+			view.UseActionButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.useAction)
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SupportRender(string sessionKey)
+		local view = self:GetRegisteredView(sessionKey)
+		if view == nil then return end
+
+		-- Updates the shared roster plus only the active content page.
+		if view.Snapshot == nil then
+			return
+		end
+		local character = view:FindCharacter()
+		if character == nil then
+			return
+		end
+		local tab = view.CurrentTab
+		if tab ~= "SPECIAL" then
+			view:RefreshRosterButtons()
+		end
+		if tab == "CHARACTER" or tab == "EQUIPMENT" then
+			local dto = _ExpeditionMaintenanceRosterPolicyLogic:BuildMainView(
+				view.Snapshot, view.SelectedCharacterId, view.SelectedItemId,
+				view.CharacterIds, view.CharacterIndex, view.ItemIdsBySlot, view.ItemIndexBySlot)
+			if tab == "CHARACTER" then
+				view.GuardianAvatar.Enable = false
+				view.MageAvatar.Enable = false
+				view.ScoutAvatar.Enable = false
+				view:PrepareCharacterAvatar(dto.appearance)
+			end
+			_ExpeditionMaintenancePresenterLogic:ApplyMain(dto, {
+				guardianAvatar = view.GuardianAvatar, mageAvatar = view.MageAvatar, scoutAvatar = view.ScoutAvatar,
+				guardianButton = view.GuardianButton, scoutButton = view.ScoutButton, mageButton = view.MageButton,
+				characterNameText = view.CharacterNameText, characterStatsText = view.CharacterStatsText,
+				characterStatusText = view.CharacterStatusText, equipmentText = view.EquipmentText,
+				itemInfoText = view.ItemInfoText, weaponButton = view.WeaponItemButton,
+				armorButton = view.ArmorItemButton, accessoryButton = view.AccessoryItemButton
+			})
+		elseif tab == "GROWTH" then
+			view:RenderGrowth()
+			view:RenderDamageReduction()
+		elseif tab == "GROWTH_ITEMS" then
+			view:RenderGrowthItems()
+		elseif tab == "SPECIAL" then
+			view:RenderSpecialFormations()
+		end
+		log("DE-U2 ACTIVE_RENDER tab=" .. tostring(tab))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SupportSelectTab(string sessionKey, string tab)
+		local view = self:GetRegisteredView(sessionKey)
+		if view == nil then return end
+
+		-- Switches one management content page and hides the character rail on the full-width special page.
+		view.CurrentTab = tab
+		if tab ~= "EQUIPMENT" then
+			view.EquipmentBrowseSlot = ""
+		end
+		view:SetTabVisual(view.CharacterTabButton, tab == "CHARACTER")
+		view:SetTabVisual(view.EquipmentTabButton, tab == "EQUIPMENT")
+		view:SetTabVisual(view.GrowthTabButton, tab == "GROWTH")
+		view:SetTabVisual(view.GrowthItemsTabButton, tab == "GROWTH_ITEMS")
+		view:SetTabVisual(view.SpecialTabButton, tab == "SPECIAL")
+		view.CharacterTab.Enable = tab == "CHARACTER"
+		view.EquipmentTab.Enable = tab == "EQUIPMENT"
+		view.GrowthTab.Enable = tab == "GROWTH"
+		view.GrowthItemsTab.Enable = tab == "GROWTH_ITEMS"
+		view.SpecialTab.Enable = tab == "SPECIAL"
+		view.CharacterRail.Enable = tab ~= "SPECIAL"
+		view:Render()
+		log("DE-U2 TAB_SELECTED tab=" .. tostring(tab))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SupportOpenEquipmentBrowser(string sessionKey, string slot)
+		local view = self:GetRegisteredView(sessionKey)
+		if view == nil then return end
+
+		-- Opens the left rail as an inventory list for one equipment slot.
+		local ids = view.ItemIdsBySlot ~= nil and view.ItemIdsBySlot[slot] or nil
+		if ids == nil or #ids == 0 then
+			view.StatusText.Text = view:SlotLabel(slot) .. _PresentationCopyCatalogLogic:Text("ui.maintenance.021")
+			view.EquipmentBrowseSlot = ""
+			view:RefreshRosterButtons()
+			return
+		end
+		view.EquipmentBrowseSlot = slot
+		view.SelectedSlot = slot
+		view.PendingDismantleItemId = ""
+		local equippedField = slot == "WEAPON" and "weapon" or (slot == "ARMOR" and "armor" or "accessory")
+		local slots = view.Snapshot ~= nil and view.Snapshot.inventory ~= nil
+			and view.Snapshot.inventory.equippedByCharacter ~= nil
+			and view.Snapshot.inventory.equippedByCharacter[view.SelectedCharacterId] or nil
+		local equippedId = slots ~= nil and (slots[equippedField] or "") or ""
+		local selectedId = view.SelectedItemId
+		local selectedItem = view.Snapshot ~= nil and view.Snapshot.inventory ~= nil
+			and view.Snapshot.inventory.items ~= nil and view.Snapshot.inventory.items[selectedId] or nil
+		if selectedItem == nil or selectedItem.slot ~= slot then
+			selectedId = equippedId ~= "" and equippedId or ids[1]
+		end
+		view.SelectedItemId = selectedId
+		view.StatusText.Text = view:SlotLabel(slot) .. " · " .. _PresentationCopyCatalogLogic:Text("ui.maintenance.133")
+		view:SelectTab("EQUIPMENT")
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SupportOpen(string sessionKey)
+		local view = self:GetRegisteredView(sessionKey)
+		if view == nil then return end
+
+		-- Opens behind an avatar cover while all owned appearances are warmed into the session cache.
+		view.ReturnRoute = "PRODUCT_HOME"
+		view.ScreenRoot.Enable = true
+		view.SnapshotLoadSerial += 1
+		view.AvatarApplySerial += 1
+		if view.AvatarSettleTimerId > 0 then
+			_TimerService:ClearTimer(view.AvatarSettleTimerId)
+			view.AvatarSettleTimerId = 0
+		end
+		if isvalid(view.CharacterAvatar) then
+			view.CharacterAvatar.Enable = false
+		end
+		view.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.maintenance.005")
+		if view.Bridge == nil then
+			local player = _UserService.LocalPlayer
+			if isvalid(player) then
+				view.Bridge = player:GetComponent("script.GameRequestBridgeComponent")
+			end
+		end
+		if view.Bridge ~= nil then
+			view.Bridge:RequestLoadCached("ui-open-" .. _UtilLogic:NewGuid(), false)
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SupportResolvePendingGrowth(string sessionKey)
+		local view = self:GetRegisteredView(sessionKey)
+		if view == nil then return end
+
+		-- Updates client presentation state for resolve pending growth.
+		local result = _ExpeditionMaintenanceActionControllerLogic:ResolvePendingGrowth(
+			view.Bridge, view.Snapshot, view:FindCharacter(),
+			view.SelectedCharacterId, view.UseInheritanceBooster, view.StatusText)
+		if not result.handled then
+			return
+		end
+		if result.kind == "STATUS" then
+			view.StatusText.Text = result.status
+			return
+		end
+		if result.kind == "SKILL_CHOICE" then
+			view.ScreenRoot.Enable = false
+			_UIScreenStateLogic:Navigate("OPEN_SKILL_CHOICE", _HttpService:JSONEncode(result.payload))
+			return
+		end
+		if result.kind == "RESOLVE_LEVELUP" then
+			view.UseInheritanceBooster = result.useInheritanceBooster
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SupportRenderSpecialFormations(string sessionKey)
+		local view = self:GetRegisteredView(sessionKey)
+		if view == nil then return end
+
+		-- Updates client presentation state for render special formations.
+		if view.Snapshot == nil then
+			return
+		end
+		view:InitializeSpecialSelections()
+		if view.SpecialSelections == nil then
+			return
+		end
+		local dto = _ExpeditionMaintenanceSpecialFormationViewLogic:BuildSpecialView(view.Snapshot, view.SpecialSelections)
+		_ExpeditionMaintenancePresenterLogic:ApplySpecialView(dto, {
+			raidButtons = { view.RaidSlot1Button, view.RaidSlot2Button, view.RaidSlot3Button, view.RaidSlot4Button },
+			championsAButtons = { view.ChampionsASlot1Button, view.ChampionsASlot2Button,
+				view.ChampionsASlot3Button, view.ChampionsASlot4Button },
+			championsBButtons = { view.ChampionsBSlot1Button, view.ChampionsBSlot2Button,
+				view.ChampionsBSlot3Button, view.ChampionsBSlot4Button },
+			raidFormationText = view.RaidFormationText, championsAFormationText = view.ChampionsAFormationText,
+			championsBFormationText = view.ChampionsBFormationText
+		})
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SupportSelectRosterIndex(string sessionKey, integer index)
+		local view = self:GetRegisteredView(sessionKey)
+		if view == nil then return end
+
+		-- Updates client presentation state for select roster index.
+		if view.EquipmentBrowseSlot ~= "" then
+			local ids = view.ItemIdsBySlot ~= nil and view.ItemIdsBySlot[view.EquipmentBrowseSlot] or nil
+			local itemId = ids ~= nil and ids[index] or nil
+			if itemId == nil or itemId == "" then
+				return
+			end
+			view:SelectItem(itemId, view.EquipmentBrowseSlot)
+			return
+		end
+		if view.CharacterIds == nil or view.CharacterIds[index] == nil then
+			return
+		end
+		view.CharacterIndex = index
+		view:SelectCharacter(view.CharacterIds[index])
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SupportSelectCharacter(string sessionKey, string characterId)
+		local view = self:GetRegisteredView(sessionKey)
+		if view == nil then return end
+
+		-- Updates client presentation state for select character.
+		view.SelectedCharacterId = characterId
+		for index, id in ipairs(view.CharacterIds or {}) do
+			if id == characterId then
+				view.CharacterIndex = index
+				break
+			end
+		end
+		view.CustomCharacterId = ""
+		view.PolicyEditorMode = "PRESET"
+		view.EquipmentBrowseSlot = ""
+		view:Render()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SupportRefreshDynamicSelections(string sessionKey)
+		local view = self:GetRegisteredView(sessionKey)
+		if view == nil then return end
+
+		-- Updates client presentation state for refresh dynamic selections.
+		local selection = _ExpeditionMaintenanceRosterPolicyLogic:BuildDynamicSelections(
+			view.Snapshot, view.SelectedCharacterId, view.SelectedItemId, view.SelectedSlot)
+		view.CharacterIds = selection.characterIds
+		view.CharacterIndex = selection.characterIndex
+		view.SelectedCharacterId = selection.selectedCharacterId
+		view.SelectedItemId = selection.selectedItemId
+		view.SelectedSlot = selection.selectedSlot
+		view.ItemIdsBySlot = selection.itemIdsBySlot
+		view.ItemIndexBySlot = selection.itemIndexBySlot
+		view:RefreshRosterButtons()
+		view.PendingDismantleItemId = ""
+	end
+
+end

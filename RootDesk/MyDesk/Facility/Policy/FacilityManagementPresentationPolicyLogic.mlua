@@ -10,20 +10,6 @@ script FacilityManagementPresentationPolicyLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method string FormatScoutRemaining(integer remainMs, table units)
-		-- Formats a real-world countdown through the server-projected unit contract.
-		if not self:HasDisplayUnits(units) then
-			return "-"
-		end
-		local totalSeconds = math.max(0, math.floor(remainMs / units.millisecondsPerSecond))
-		local secondsPerHour = units.secondsPerMinute * units.minutesPerHour
-		local hours = math.floor(totalSeconds / secondsPerHour)
-		local minutes = math.floor((totalSeconds % secondsPerHour) / units.secondsPerMinute)
-		local seconds = totalSeconds % units.secondsPerMinute
-		return string.format("%02d:%02d:%02d", hours, minutes, seconds)
-	end
-
-	@ExecSpace("ClientOnly")
 	method string FormatReduction(integer durationMs, table units)
 		-- Formats a duration through projected units and returns a neutral marker if they are absent.
 		if not self:HasDisplayUnits(units) then

@@ -4,12 +4,6 @@ script PersistenceTextKeyCodecLogic extends Logic
 	-- Current codec path. Legacy decoders remain until rewrite threshold + sunset flag in policy CSV.
 
 	@ExecSpace("ServerOnly")
-	method boolean IsInteger(any value)
-		-- Returns whether the current state satisfies the integer condition.
-		return type(value) == "number" and value == value and value == math.floor(value)
-	end
-
-	@ExecSpace("ServerOnly")
 	method string ChooseAliasPrefix(string raw)
 		-- Performs choose alias prefix within the script's declared authority.
 		for _, candidate in ipairs({ "$", "~", "@", "!", "`" }) do
@@ -33,13 +27,13 @@ script PersistenceTextKeyCodecLogic extends Logic
 		if raw == nil or raw == "" or descriptor == nil then
 			return { ok = false, code = "PERSIST_CODEC_INPUT", storedJson = "" }
 		end
-		local aliases = _PersistenceCodecAliasCatalogLogic:GetAliases(descriptor.codecId or "")
+		local aliasKeyByProperty = _PersistenceCodecAliasCatalogLogic:GetAliasKeyByProperty(descriptor.codecId or "")
 		local aliasFingerprint = _PersistenceCodecAliasCatalogLogic:GetFingerprint(descriptor.codecId or "")
-		if aliases == nil or aliasFingerprint < 1 then
+		if aliasKeyByProperty == nil or aliasFingerprint < 1 then
 			return { ok = false, code = "PERSIST_CODEC_ALIAS_CATALOG", storedJson = "" }
 		end
 		local data = _HttpService:JSONDecode(raw)
-		if type(data) ~= "table" or not self:IsInteger(data.schemaVersion)
+		if type(data) ~= "table" or not _MasterDataValueLogic:IsInteger(data.schemaVersion)
 			or data.schemaVersion < 1 or data.schemaVersion > descriptor.schemaVersion
 			or data.storageCodec ~= nil then
 			return { ok = false, code = "PERSIST_CODEC_SCHEMA", storedJson = "" }
@@ -49,15 +43,22 @@ script PersistenceTextKeyCodecLogic extends Logic
 		if aliasPrefix == "" then
 			return { ok = false, code = "PERSIST_CODEC_ALIAS_COLLISION", storedJson = "" }
 		end
-		local aliasedJson = logicalJson
-		for aliasIndex = 1, #aliases do
-			local alias = aliases[aliasIndex]
-			local nextJson, replacementCount = string.gsub(aliasedJson,
-				"\"" .. alias.propertyName .. "\":",
-				"\"" .. aliasPrefix .. tostring(alias.aliasOrder) .. "\":")
-			if replacementCount >= 0 then
-				aliasedJson = nextJson
+		-- One left-to-right pass replaces every aliased key, instead of one full-string gsub per
+		-- alias (103 passes for Characters, 197 for ActiveRun). The key pattern is the same shape the
+		-- per-alias patterns had -- a quoted identifier followed by a colon -- and the catalog only
+		-- admits propertyName matching ^[%a_][%w_]*$, so this matches exactly the same byte ranges.
+		-- Keys absent from the catalog return nil and are left untouched, and the replacement text
+		-- carries aliasPrefix, which ChooseAliasPrefix already proved absent from logicalJson, so no
+		-- replacement can be re-matched later in the pass.
+		local aliasedJson, aliasedKeyCount = string.gsub(logicalJson, "\"([%a_][%w_]*)\":", function(propertyName)
+			local aliasKey = aliasKeyByProperty[propertyName]
+			if aliasKey == nil then
+				return nil
 			end
+			return "\"" .. aliasPrefix .. aliasKey .. "\":"
+		end)
+		if aliasedKeyCount < 0 then
+			return { ok = false, code = "PERSIST_CODEC_ALIAS_PASS", storedJson = "" }
 		end
 		local storedJson = "{\"schemaVersion\":" .. tostring(data.schemaVersion)
 			.. ",\"storageCodec\":\"" .. descriptor.codecId
@@ -76,31 +77,40 @@ script PersistenceTextKeyCodecLogic extends Logic
 		end
 		local wrapper = _HttpService:JSONDecode(raw)
 		if type(wrapper) ~= "table" or wrapper.storageCodec ~= descriptor.codecId
-			or not self:IsInteger(wrapper.schemaVersion) or wrapper.schemaVersion < 1
+			or not _MasterDataValueLogic:IsInteger(wrapper.schemaVersion) or wrapper.schemaVersion < 1
 			or wrapper.schemaVersion > descriptor.schemaVersion
-			or not self:IsInteger(wrapper.aliasFingerprint)
+			or not _MasterDataValueLogic:IsInteger(wrapper.aliasFingerprint)
 			or type(wrapper.aliasPrefix) ~= "string" or wrapper.aliasPrefix == ""
 			or string.len(wrapper.aliasPrefix) > 16
 			or string.match(wrapper.aliasPrefix, "^[%$~@!`]+$") ~= wrapper.aliasPrefix
 			or type(wrapper.payload) ~= "table" then
 			return { ok = false, code = "PERSIST_CODEC_WRAPPER", logicalJson = "", needsRewrite = false }
 		end
-		local aliases = _PersistenceCodecAliasCatalogLogic:GetAliases(descriptor.codecId or "")
+		local propertyByAliasKey = _PersistenceCodecAliasCatalogLogic:GetPropertyByAliasKey(descriptor.codecId or "")
 		local aliasFingerprint = _PersistenceCodecAliasCatalogLogic:GetFingerprint(descriptor.codecId or "")
-		if aliases == nil or aliasFingerprint < 1 or wrapper.aliasFingerprint ~= aliasFingerprint then
+		if propertyByAliasKey == nil or aliasFingerprint < 1 or wrapper.aliasFingerprint ~= aliasFingerprint then
 			return { ok = false, code = "PERSIST_CODEC_ALIAS_CATALOG", logicalJson = "", needsRewrite = false }
 		end
-		local logicalJson = _HttpService:JSONEncode(wrapper.payload)
-		for aliasIndex = 1, #aliases do
-			local alias = aliases[aliasIndex]
-			local nextJson, replacementCount = string.gsub(logicalJson,
-				"\"" .. wrapper.aliasPrefix .. tostring(alias.aliasOrder) .. "\":",
-				"\"" .. alias.propertyName .. "\":")
-			if replacementCount >= 0 then
-				logicalJson = nextJson
-			end
+		-- Mirror of the encode pass. aliasPrefix is drawn from a punctuation-only alphabet, so it is
+		-- escaped before entering the pattern. An alias number with no catalog entry returns nil and
+		-- survives the pass unchanged, which keeps the ALIAS_TOKEN guard below reachable exactly as
+		-- it was when each alias had its own gsub.
+		local escapedPrefix, escapedCharCount = string.gsub(wrapper.aliasPrefix, "%p", "%%%0")
+		if escapedCharCount < 1 then
+			-- aliasPrefix already passed a punctuation-only match above, so every character must have
+			-- been escaped. Zero replacements means the two guards disagree; refuse rather than run a
+			-- pattern whose meaning is no longer known.
+			return { ok = false, code = "PERSIST_CODEC_ALIAS_PREFIX", logicalJson = "", needsRewrite = false }
 		end
-		if string.find(logicalJson, wrapper.aliasPrefix, 1, true) ~= nil then
+		local logicalJson, restoredKeyCount = string.gsub(_HttpService:JSONEncode(wrapper.payload),
+			"\"" .. escapedPrefix .. "(%d+)\":", function(aliasKey)
+				local propertyName = propertyByAliasKey[aliasKey]
+				if propertyName == nil then
+					return nil
+				end
+				return "\"" .. propertyName .. "\":"
+			end)
+		if restoredKeyCount < 0 or string.find(logicalJson, wrapper.aliasPrefix, 1, true) ~= nil then
 			return { ok = false, code = "PERSIST_CODEC_ALIAS_TOKEN", logicalJson = "", needsRewrite = false }
 		end
 		local data = _HttpService:JSONDecode(logicalJson)

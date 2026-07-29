@@ -227,4 +227,4 @@
 - Manual and auto starts spend energy; PRACTICE still skips. Maker-only refill keeps playtests unblocked.
 - Auto no longer waits 60s: Start creates CLAIMABLE, Application chains ClaimAuto, client opens replay then settlement then `OPEN_DUNGEON_EXPEDITION`.
 - Plan note: `Archive/DungeonExplorers-Energy-Auto-Revision.md`.
-- 구조 개선 이력 — 3~4차는 `Archive/Architecture_Improvement_Plan.md`, 5~12차는 `Docs/Operations/Private_Release_Verification.md`.
+- 구조 개선 이력 — 3~4차는 `Archive/Architecture_Improvement_Plan_old.md`, 5차는 `Archive/Architecture_Improvement_Plan_5th_20260728.md`, 회차 검증은 `Docs/Operations/Private_Release_Verification.md`. 보관 목록은 `Archive/README.md`.

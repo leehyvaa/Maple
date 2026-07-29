@@ -10,95 +10,68 @@ script GameRequestBridgeSeasonLogic extends Logic
 	@ExecSpace("Server")
 	method void RequestGetConvenience(GameRequestBridgeComponent s, string requestId)
 		local userId = senderUserId
-		local authCode = _GameRequestBridgeSupportLogic:AuthorizeRead(s, userId, requestId)
-		if authCode ~= "OK" then
-			s:ReceiveResult("GetConvenience", false, authCode, "", "", 0, userId)
-			return
-		end
-		s:SendApplicationResult("GetConvenience", _SeasonPassApplicationLogic:GetSnapshot(s.Entity), userId)
+		_GameRequestBridgeSupportLogic:DispatchRead(s, "GetConvenience", userId, requestId, function()
+			return _SeasonPassApplicationLogic:GetSnapshot(s.Entity)
+		end)
 	end
 
 	@ExecSpace("Server")
 	method void RequestGetShop(GameRequestBridgeComponent s, string requestId)
 		local userId = senderUserId
-		local authCode = _GameRequestBridgeSupportLogic:AuthorizeRead(s, userId, requestId)
-		if authCode ~= "OK" then
-			s:ReceiveResult("GetShop", false, authCode, "", "", 0, userId)
-			return
-		end
-		s:SendApplicationResult("GetShop", _SeasonPassApplicationLogic:GetShopSnapshot(s.Entity), userId)
+		_GameRequestBridgeSupportLogic:DispatchRead(s, "GetShop", userId, requestId, function()
+			return _SeasonPassApplicationLogic:GetShopSnapshot(s.Entity)
+		end)
 	end
 
 	@ExecSpace("Server")
 	method void RequestPurchaseShopProduct(GameRequestBridgeComponent s, string productId, integer orderQuantity, string clientActionId)
 		local userId = senderUserId
-		local authCode = _GameRequestBridgeSupportLogic:AuthorizeMutation(s, userId, clientActionId)
-		if authCode ~= "OK" then
-			s:ReceiveResult("PurchaseShop", false, authCode, "", "", 0, userId)
-			return
-		end
-		s:SendApplicationResult("PurchaseShop", _SeasonPassApplicationLogic:PurchaseShopProduct(
-			s.Entity, productId, orderQuantity, clientActionId), userId)
+		_GameRequestBridgeSupportLogic:DispatchMutation(s, "PurchaseShop", userId, clientActionId, function()
+			return _SeasonPassApplicationLogic:PurchaseShopProduct(
+				s.Entity, productId, orderQuantity, clientActionId)
+		end)
 	end
 
 	@ExecSpace("Server")
 	method void RequestClaimFirstEscapeReward(GameRequestBridgeComponent s, string offerId, string skillId, string clientActionId)
 		local userId = senderUserId
-		local authCode = _GameRequestBridgeSupportLogic:AuthorizeMutation(s, userId, clientActionId)
-		if authCode ~= "OK" then
-			s:ReceiveResult("ClaimFirstEscapeReward", false, authCode, "", "", 0, userId)
-			return
-		end
-		s:SendApplicationResult("ClaimFirstEscapeReward", _SeasonPassApplicationLogic:ClaimFirstEscapeReward(
-			s.Entity, offerId, skillId, clientActionId), userId)
+		_GameRequestBridgeSupportLogic:DispatchMutation(s, "ClaimFirstEscapeReward", userId, clientActionId, function()
+			return _SeasonPassApplicationLogic:ClaimFirstEscapeReward(
+				s.Entity, offerId, skillId, clientActionId)
+		end)
 	end
 
 	@ExecSpace("Server")
 	method void RequestClaimSeasonPass(GameRequestBridgeComponent s, string track, integer tier, string clientActionId)
 		local userId = senderUserId
-		local authCode = _GameRequestBridgeSupportLogic:AuthorizeMutation(s, userId, clientActionId)
-		if authCode ~= "OK" then
-			s:ReceiveResult("ClaimSeasonPass", false, authCode, "", "", 0, userId)
-			return
-		end
-		s:SendApplicationResult("ClaimSeasonPass", _SeasonPassApplicationLogic:ClaimSeasonReward(
-			s.Entity, track, tier, clientActionId), userId)
+		_GameRequestBridgeSupportLogic:DispatchMutation(s, "ClaimSeasonPass", userId, clientActionId, function()
+			return _SeasonPassApplicationLogic:ClaimSeasonReward(s.Entity, track, tier, clientActionId)
+		end)
 	end
 
 	@ExecSpace("Server")
 	method void RequestSetHomeCosmetic(GameRequestBridgeComponent s, string cosmeticId, string clientActionId)
 		local userId = senderUserId
-		local authCode = _GameRequestBridgeSupportLogic:AuthorizeMutation(s, userId, clientActionId)
-		if authCode ~= "OK" then
-			s:ReceiveResult("SetHomeCosmetic", false, authCode, "", "", 0, userId)
-			return
-		end
-		s:SendApplicationResult("SetHomeCosmetic", _SeasonPassApplicationLogic:SetHomeCosmetic(
-			s.Entity, cosmeticId, clientActionId), userId)
+		_GameRequestBridgeSupportLogic:DispatchMutation(s, "SetHomeCosmetic", userId, clientActionId, function()
+			return _SeasonPassApplicationLogic:SetHomeCosmetic(s.Entity, cosmeticId, clientActionId)
+		end)
 	end
 
 	@ExecSpace("Server")
 	method void RequestGetSeason(GameRequestBridgeComponent s, string requestId)
 		local userId = senderUserId
-		local authCode = _GameRequestBridgeSupportLogic:AuthorizeRead(s, userId, requestId)
-		if authCode ~= "OK" then
-			s:ReceiveResult("GetSeason", false, authCode, "", "", 0, userId)
-			return
-		end
-		local result = _EndgameApplicationLogic:GetSeason(s.Entity)
-		s:ReceiveResult("GetSeason", result.ok, result.code, "", s:EncodeJsonSafe(result), 0, userId)
+		_GameRequestBridgeSupportLogic:DispatchJsonRead(s, "GetSeason", userId, requestId, function()
+			return _EndgameApplicationLogic:GetSeason(s.Entity)
+		end)
 	end
 
 	@ExecSpace("Server")
 	method void RequestPurchaseSeasonCosmetic(GameRequestBridgeComponent s, string cosmeticId, string clientActionId)
 		local userId = senderUserId
-		local authCode = _GameRequestBridgeSupportLogic:AuthorizeMutation(s, userId, clientActionId)
-		if authCode ~= "OK" then
-			s:ReceiveResult("SeasonCosmetic", false, authCode, "", "", 0, userId)
-			return
-		end
-		local result = _EndgameApplicationLogic:MutateSeason(s.Entity, "COSMETIC", cosmeticId, clientActionId)
-		s:ReceiveResult("SeasonCosmetic", result.ok, result.code, "", s:EncodeJsonSafe(result), 0, userId)
+		_GameRequestBridgeSupportLogic:DispatchJsonMutation(s, "SeasonCosmetic", userId, clientActionId, function()
+			return _EndgameApplicationLogic:MutateSeason(
+				s.Entity, "COSMETIC", cosmeticId, clientActionId)
+		end)
 	end
 
 	@ExecSpace("Server")

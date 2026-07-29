@@ -19,4 +19,45 @@ script EndgameSnapshotStorageLogic extends Logic
 		return _DataStorageService:GetGlobalDataStorage(storageName)
 	end
 
+	@ExecSpace("ServerOnly")
+	method table CommitPowerIndex(string storageName, string snapshotId, integer power, integer maxAttempts)
+		-- Retries the sortable power-index write so a transient failure does not orphan a stored body.
+		-- Attempts reuse the caller's operator-owned CAS budget; C-6 gave the gap between them the same
+		-- jittered backoff as the shared-storage retry loops in the endgame command paths.
+		local powerIndex = self:GetPowerIndex(storageName)
+		if powerIndex == nil then
+			return { ok = false, code = "STORAGE_POLICY_NOT_READY", durable = true }
+		end
+		local attemptBudget = math.max(1, maxAttempts)
+		local indexCode = 0
+		for attempt = 1, attemptBudget do
+			indexCode = powerIndex:SetAndWait(snapshotId, math.max(0, power))
+			if indexCode == 0 then
+				return { ok = true, code = "OK", durable = true, attempts = attempt }
+			end
+			-- C-6: an immediate rewrite of the same key is the least likely to clear a transient
+			-- failure, and this loop runs while a snapshot body is already durable but unreachable.
+			_SharedStoragePolicyCatalogLogic:WaitBeforeCasRetry(attempt)
+		end
+		return { ok = false, code = "SNAPSHOT_INDEX_SAVE_" .. tostring(indexCode), durable = true,
+			attempts = attemptBudget }
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean CompensateBody(string storageName, string snapshotId)
+		-- Deletes the just-written snapshot body after an index failure so no unreachable record survives.
+		local storage = self:GetSnapshotStorage(storageName)
+		if storage == nil then
+			log_error("DE-PUBLIC SNAPSHOT_ORPHAN_RETAINED reason=storage_unavailable")
+			return false
+		end
+		local deleteCode = storage:DeleteAndWait(snapshotId)
+		if deleteCode ~= 0 then
+			log_error("DE-PUBLIC SNAPSHOT_ORPHAN_RETAINED code=" .. tostring(deleteCode))
+			return false
+		end
+		log_warning("DE-PUBLIC SNAPSHOT_INDEX_COMPENSATED")
+		return true
+	end
+
 end

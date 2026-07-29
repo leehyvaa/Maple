@@ -15,6 +15,53 @@
 
 **면제 조건 하나만 있다.** 엔진이 읽는 파일(`.mlua` / `.model` / `.ui` / `.map`)이 한 줄도 바뀌지 않은 커밋은 3·4번을 면제한다(`tools/msw/**`, `Docs/**`, `*.csv`, `*.userdataset`만 변경). 재해석 대상이 없기 때문이다. 1·2번은 면제 없다. 이 조건을 확대 해석하지 않는다 — 판단 기준은 "어떤 작업인가"가 아니라 **"엔진이 읽는 파일이 바뀌었는가"** 다.
 
+### 게이트 초록불을 완료로 읽지 마라
+
+이 프로젝트에서 실제로 세 번 사고가 났다. 원문 기록은
+[`Archive/Architecture_Remaining_Work_Plan_20260728.md`](../../Archive/Architecture_Remaining_Work_Plan_20260728.md) §0.2에 있다.
+
+| 사고 유형 | 무엇이 통과했는가 | 무엇이 깨졌는가 |
+|---|---|---|
+| 애노테이션 유실 | 빌드 에러 0 + `ok=true` + 게이트 지표 **개선** | `@Logic`이 사라져 싱글턴이 런타임 nil. Play 로그의 READY 마커 부재로만 검출됨 |
+| 선언 데이터 덮어쓰기 | `ok=true failures=0`, Play 정상 | `class_roles.csv` 역할 85건이 이름 추론으로 되돌아가 5커밋 성과 소실. `ROLE_DEPENDENCY`가 **경고**였기 때문에 게이트가 안 잡음 |
+| 지시서 숫자 그대로 옮김 | — | 지시서의 "216"은 오집계였고 실측은 151이었다 |
+| 생애 종료 teardown 재사용 | 빌드 에러 0 + `ok=true` + 런타임 Error 0 | `ResetSession`이 `OnEndPlay`를 호출해 14개 UI의 버튼 구독이 전량 해제. 입력 프로브로만 검출됨 |
+
+여기서 나오는 **불변 규칙 3개**:
+
+1. `audit_release.cjs`는 **mLua를 컴파일하지 않는다.** 텍스트 스캔이다. 시그니처·반환형 불일치와
+   애노테이션 유실은 Maker 빌드/Play 로그에서만 보인다.
+2. **경고 지표는 회귀 방어가 아니다.** 개선한 지표가 경고에 머무는 동안은 매 커밋 보고에 숫자로 적어
+   눈으로 지킨다.
+3. **지시서에 적힌 숫자도 다시 측정한다.** 이 문서의 숫자도 포함이다.
+
+### 검증 1단위 (이보다 짧게 끝내면 무효)
+
+```text
+1) node tools/msw/audit_release.cjs        → ok=true, failures=[]
+2) Maker Stop → Refresh Workspace
+3) maker_logs(kind="build")                → Error 0
+4) Maker Play
+5) maker_logs(kind="normal")               → Error 0 + ProjectReady + 대상 클래스 positive log
+```
+
+- 5번을 `clear_logs`로 비우고 프로브만 읽는 것은 충족이 아니다.
+- 게이트가 이미 red인 동안의 작업은 **델타 판정**(작업 전 failures와 동일 + 신규 0건)을 기준으로 쓴다.
+- 실행하지 않고 "통과했다"고 쓰면 그 보고는 무효다.
+
+### 작업 환경 주의 (이 워크스페이스 고유)
+
+- 셸 출력이 오염되고 Exit Code가 신뢰할 수 없다. `node .builder-work/run.cjs "<cmd>"`로 감싸 실행하고
+  결과는 `.builder-work/out.txt`를 읽는다. 명령 실행과 결과 파일 읽기는 **순차로** 한다(같은 배치에
+  넣으면 이전 실행의 결과를 읽는다). 기존 터미널을 재사용하면 실행되지 않고 이전 출력만 되돌아온다.
+- `;` 연결 금지. PowerShell이 `^`를 먹으므로 `git diff a^ b` 대신 `a~1`. inline `node -e` 금지 —
+  헬퍼 `.cjs` 파일을 만들어 실행한다. 정규식에 `|`가 들어가면 인용이 깨지므로 패턴을 파일로 넘긴다.
+- `maker_logs`는 severity 필터·`lines` 옵션이 사실상 없다. 1회 호출에 전량이 온다(build 380~430 /
+  normal 150~310). `maker_clear_logs`는 normal만 지운다.
+- 대기는 `maker_mouse_input`의 `[{action:"wait",duration:20000}]` 1회(30000은 MCP 타임아웃).
+- 이 프로젝트에서는 Maker **Save를 누르지 않는 편이 안정적**이라는 운영 판단이 있다.
+- `.builder-work/`는 gitignore된 작업 폴더다. 헬퍼를 자유롭게 추가해도 좋다.
+
 ## 배포 전 고정 순서
 
 1. Maker Edit mode에서 workspace refresh
@@ -22,8 +69,8 @@
 3. 신규 계정, 이전 버전 계정, 손상 payload, 중복 action, 재접속 계정 순서로 load
 4. 수동 탐험, 자동 deadline/취소/완료, settlement, character job, snapshot match를 각각 실행
 5. 정적 검증 게이트 통과: `node tools/msw/audit_release.cjs`, `node tools/msw/inventory/architecture_inventory.cjs --summary`, `node tools/msw/inventory/hardcode_inventory.cjs`
-   `audit_release.cjs`가 내부에서 실행하는 회귀·감사 스크립트 7종: `combat_regression` · `character_generation_fingerprint` · `personality_catalog_regression` · `codec_sunset_status` · `weapon_reach_alignment` · `audit_phase10_data` · `audit_canonical_dungeon_content`.
-   `tools/msw` 루트의 게이트 진입점이 이 목록에도 유예 목록에도 없으면 `GATE_SCRIPT_UNWIRED`로 실패한다 — 새 감사 스크립트를 추가하고 배선을 잊는 것을 게이트가 막는다.
+   `audit_release.cjs`가 내부에서 실행하는 회귀·감사 스크립트 **9종**: `combat_regression` · `character_generation_fingerprint` · `personality_catalog_regression` · `codec_sunset_status` · `codec_rewrite_completion` · `weapon_reach_alignment` · `audit_phase10_data` · `audit_canonical_dungeon_content` · `audit_ui_qa`.
+   `tools/msw` 루트의 게이트 진입점이 이 목록에도 유예 목록에도 없으면 `GATE_SCRIPT_UNWIRED`로 실패한다 — 새 감사 스크립트를 추가하고 배선을 잊는 것을 게이트가 막는다. `deferredGateScripts`는 현재 비어 있다.
 6. 서버 positive log(변경 모듈 READY 마커)와 payload/Credit 측정 기록
 7. Play stop 후 Timer/Event MemoryLeak 0 확인
 
@@ -70,13 +117,29 @@
 
 ## 출시 전 확인(미결 과제)
 
+구조 부채 항목은 2026-07-28 기준 **전부 종결**됐다(`audit_release.cjs` ok=true / failures=0).
+경고 수준의 관찰 항목과 종결 이력은 [`Docs/Architecture_Audit_Report.md`](../Architecture_Audit_Report.md) §9가 소유한다.
+
 | 항목 | 관리 주체 | 확인 방법 |
 |---|---|---|
-| 레거시 persistence 코덱 sunset | `tools/msw/codec_sunset_status.cjs` 게이트 · `PersistenceRuntimePolicyData` | `LEGACY_CODEC_SUNSET_ENABLED=0` 동안 레거시 디코더 물리 제거 보류. 2026-Q4 목표 창 전에 sunset 플래그·디코더 제거 일정 재확인 |
-| `PlayerResource` 에너지·지갑 행위 로직 이관 | `Docs/Architecture_Audit_Report.md` 미결 항목 | 에너지 소비·환불·회복이 Application/Domain leaf로 완전히 수렴했는지 코드 리뷰 후 체크박스 해제 |
+| 레거시 persistence 코덱 sunset | `tools/msw/codec_sunset_status.cjs` | **종결 (2026-07-28)**. `operationalGate="SUNSET_COMPLETE"`, `legacyDecoderPresent=false`가 매 게이트 실행에서 재확인된다. 이 값이 뒤집히면 게이트가 실패한다 |
+| `PlayerResource` 에너지·지갑 행위 로직 이관 | `Docs/Architecture_Audit_Report.md` §9 | **종결 (2026-07-27)**. 추가 이관 불필요로 판정 |
+| 튜닝 후보 기준선 조이기 | `tools/msw/audit_baseline.json` | 실측 139 < 기준선 151. 다음 구조 작업에서 기준선을 실측으로 내려 회귀 방어를 복원한다 |
 
 ## 문서 보관 규칙
 
-회차 검증 기록은 최근 2회차만 `Docs/Operations/Private_Release_Verification.md` 본문에 유지하고, 이전 회차는 `Archive/Verification/<날짜>-<회차>.md`로 이동한다. 종결된 계획·리비전 문서는 `Archive/`로 보관하고 `Docs/`에는 정본만 남긴다.
+회차 검증 기록은 최근 2회차만 `Docs/Operations/Private_Release_Verification.md` 본문에 유지하고, 이전 회차는 `Archive/Verification/<날짜>-<회차>.md`로 이동한다.
+
+종결된 계획·집행·복구 문서는 `Archive/`로 보관하고 `Docs/`에는 정본만 남긴다. 보관 규칙:
+
+1. 파일명에 보관 기준 날짜를 `_YYYYMMDD`로 붙인다 (예: `Codec_Sunset_Execution_Plan_20260728.md`).
+2. `git mv`로 옮겨 이력을 보존한다.
+3. 문서 상단에 아카이브 배너를 넣는다 — 보관 사유, **지시문 재실행 금지**, 현행 정본 링크.
+4. 보관 문서에서 **여전히 유효한 규칙은 정본으로 이관**한다. 아카이브를 뒤져야 규칙을 알 수 있는 상태로 두지 않는다.
+5. `Archive/README.md`의 목록과 "살아남은 규칙이 어디로 갔는가" 표를 같은 커밋에서 갱신한다.
+
+`Docs/` 루트에 남는 정본은 5개다: `Architecture_Guide.md`(규칙) · `Architecture_Audit_Report.md`(실측·미결) ·
+`Hardcode_Tuning_Exceptions.md`(예외 등록) · `Asset_Management_Guide.md`(콘텐츠 교체 절차) ·
+`GameDesignDocument.md`(+ `GDD_Appendices/`). 여기에 실행 지시서를 새로 만들면 수명이 끝난 뒤 반드시 보관한다.
 
 PC/mobile 가독성, SafeArea, focus order, 색각 비의존 표현과 장시간 Private Release soak를 출시 전 확인한다.

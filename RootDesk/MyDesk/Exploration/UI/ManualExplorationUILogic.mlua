@@ -1,6 +1,14 @@
 @Logic
 script ManualExplorationUILogic extends Logic
 	-- Support entry contract: presenter/poll support logics receive this facade as a typed view.
+	-- Facade delegation index:
+	--   request lifecycle/replay -> ManualExplorationRequestPollSupportLogic
+	--   map graph/rendering      -> ManualExplorationMapGraphPresenterLogic
+	--   response presentation   -> ManualExplorationMapGraphRequestPresenterLogic
+	--   encounter/minigame      -> ManualExplorationEncounterScenePresenterLogic /
+	--                              ManualExplorationMiniGameControllerLogic
+	-- Query and event-adapter methods below remain the typed compatibility surface used by
+	-- those collaborators; do not bypass them without migrating every registered callback.
 
 	property Entity ScreenRoot = "dc7b6f94-470f-4a3f-b2d5-f5e8a2a61c57"
 
@@ -136,9 +144,7 @@ script ManualExplorationUILogic extends Logic
 
 	property boolean SessionActive = false
 
-	property boolean StartRequestPending = false
-
-	property string AwaitingLoadKind = ""
+	property string RequestPhase = "IDLE"
 
 	property string PendingRequestId = ""
 
@@ -149,10 +155,6 @@ script ManualExplorationUILogic extends Logic
 	property integer StartAttemptCount = 0
 
 	property integer MaxStartAttempts = 0
-
-	property boolean ConflictReloadPending = false
-
-	property string PendingCommand = ""
 
 	property string PendingMoveFrom = ""
 
@@ -226,6 +228,7 @@ script ManualExplorationUILogic extends Logic
 		_ManualExplorationMapGraphPresenterLogic:RegisterView("default", self)
 		-- Delegates OnBeginPlay while this class preserves its public compatibility boundary.
 		_ManualExplorationRequestPollSupportLogic:SupportOnBeginPlay("default")
+		log("DE-U4 MANUAL_REQUEST_PHASE_READY phase=" .. self.RequestPhase)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -420,12 +423,6 @@ script ManualExplorationUILogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method table GetEdgePairs()
-		-- Returns edge pairs for the current caller.
-		return _ManualExplorationMapViewPolicyLogic:GetEdgePairs(self.Manual)
-	end
-
-	@ExecSpace("ClientOnly")
 	method string GetNodePresentationKey(string nodeId)
 		-- Returns node presentation key for the current caller.
 		return _ManualExplorationMapViewPolicyLogic:GetNodePresentationKey(self.Manual, nodeId)
@@ -496,12 +493,6 @@ script ManualExplorationUILogic extends Logic
 			.. tostring(counts.userCount)
 			.. " generated="
 			.. tostring(counts.generatedCount))
-	end
-
-	@ExecSpace("ClientOnly")
-	method table CaptureRivalNodes()
-		-- Updates client presentation state for capture rival nodes.
-		return _ManualExplorationMapViewPolicyLogic:CaptureRivalNodes(self.Manual)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -612,8 +603,8 @@ script ManualExplorationUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void MoveToNode(string targetNodeId)
 		-- Updates client presentation state for move to node.
-		local plan = _ManualExplorationMapViewPolicyLogic:PlanMove(self.Run, self.Manual, self.StartRequestPending,
-			self.AwaitingLoadKind, self.PendingCommand, self.MoveTargets, targetNodeId)
+		local plan = _ManualExplorationMapViewPolicyLogic:PlanMove(self.Run, self.Manual, self.RequestPhase,
+			self.MoveTargets, targetNodeId)
 		if not plan.accepted then
 			self.StatusText.Text = plan.status
 			log("DE-MANUAL NODE_CLICK_BLOCKED reason=" .. plan.reason .. " target=" .. tostring(targetNodeId))
@@ -841,4 +832,3 @@ script ManualExplorationUILogic extends Logic
 	end
 
 end
-

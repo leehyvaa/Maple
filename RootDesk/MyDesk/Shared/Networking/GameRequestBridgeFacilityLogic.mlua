@@ -9,133 +9,91 @@ script GameRequestBridgeFacilityLogic extends Logic
 
 	@ExecSpace("Server")
 	method void RequestGetLifecycle(GameRequestBridgeComponent s, string requestId)
-		local userId = senderUserId
-		local authCode = _GameRequestBridgeSupportLogic:AuthorizeRead(s, userId, requestId)
-		if authCode ~= "OK" then
-			s:ReceiveResult("GetLifecycle", false, authCode, "", "", 0, userId)
-			return
-		end
-		s:SendApplicationResult("GetLifecycle", _FacilityJobApplicationLogic:GetLifecycle(s.Entity), userId)
+		-- Routes the lifecycle snapshot read through the shared authorization template.
+		_GameRequestBridgeSupportLogic:DispatchRead(s, "GetLifecycle", senderUserId, requestId, function()
+			return _FacilityJobApplicationLogic:GetLifecycle(s.Entity)
+		end)
 	end
 
 	@ExecSpace("Server")
 	method void RequestSetScoutPreference(GameRequestBridgeComponent s, string preference, string clientActionId)
-		local userId = senderUserId
-		local authCode = _GameRequestBridgeSupportLogic:AuthorizeMutation(s, userId, clientActionId)
-		if authCode ~= "OK" then
-			s:ReceiveResult("SetScoutPreference", false, authCode, "", "", 0, userId)
-			return
-		end
-		s:SendApplicationResult("SetScoutPreference",
-			_ScoutPreferenceApplicationLogic:SetScoutPreference(s.Entity, preference), userId)
+		-- Routes scout-preference mutation through the shared authorization template.
+		_GameRequestBridgeSupportLogic:DispatchMutation(s, "SetScoutPreference", senderUserId, clientActionId, function()
+			return _ScoutPreferenceApplicationLogic:SetScoutPreference(s.Entity, preference)
+		end)
 	end
 
 	@ExecSpace("Server")
 	method void RequestStartLifecycleJob(GameRequestBridgeComponent s, string kind, string characterId, string clientActionId)
-		local userId = senderUserId
-		local authCode = _GameRequestBridgeSupportLogic:AuthorizeMutation(s, userId, clientActionId)
-		if authCode ~= "OK" then
-			s:ReceiveResult("StartLifecycleJob", false, authCode, "", "", 0, userId)
-			return
-		end
-		s:SendApplicationResult("StartLifecycleJob", _FacilityJobApplicationLogic:StartLifecycleJob(
-			s.Entity, kind, characterId, clientActionId), userId)
+		-- Routes lifecycle-job creation through the shared authorization template.
+		_GameRequestBridgeSupportLogic:DispatchMutation(s, "StartLifecycleJob", senderUserId, clientActionId, function()
+			return _FacilityJobApplicationLogic:StartLifecycleJob(s.Entity, kind, characterId, clientActionId)
+		end)
 	end
 
 	@ExecSpace("Server")
 	method void RequestClaimLifecycleJob(GameRequestBridgeComponent s, string jobId, string clientActionId)
-		local userId = senderUserId
-		local authCode = _GameRequestBridgeSupportLogic:AuthorizeMutation(s, userId, clientActionId)
-		if authCode ~= "OK" then
-			s:ReceiveResult("ClaimLifecycleJob", false, authCode, "", "", 0, userId)
-			return
-		end
-		s:SendApplicationResult("ClaimLifecycleJob", _FacilityJobApplicationLogic:ClaimLifecycleJob(
-			s.Entity, jobId, clientActionId), userId)
+		-- Routes lifecycle-job claim through the shared authorization template.
+		_GameRequestBridgeSupportLogic:DispatchMutation(s, "ClaimLifecycleJob", senderUserId, clientActionId, function()
+			return _FacilityJobApplicationLogic:ClaimLifecycleJob(s.Entity, jobId, clientActionId)
+		end)
 	end
 
 	@ExecSpace("Server")
 	method void RequestUpgradeLifecycleFacility(GameRequestBridgeComponent s, string facility, string clientActionId)
-		local userId = senderUserId
-		local authCode = _GameRequestBridgeSupportLogic:AuthorizeMutation(s, userId, clientActionId)
-		if authCode ~= "OK" then
-			s:ReceiveResult("UpgradeLifecycleFacility", false, authCode, "", "", 0, userId)
-			return
-		end
-		s:SendApplicationResult("UpgradeLifecycleFacility", _FacilityJobApplicationLogic:UpgradeLifecycleFacility(
-			s.Entity, facility, clientActionId), userId)
+		-- Routes facility upgrade through the shared authorization template.
+		_GameRequestBridgeSupportLogic:DispatchMutation(s, "UpgradeLifecycleFacility", senderUserId, clientActionId, function()
+			return _FacilityJobApplicationLogic:UpgradeLifecycleFacility(s.Entity, facility, clientActionId)
+		end)
 	end
 
 	@ExecSpace("Server")
 	method void RequestCancelLifecycleJob(GameRequestBridgeComponent s, string jobId, string clientActionId)
-		local userId = senderUserId
-		local authCode = _GameRequestBridgeSupportLogic:AuthorizeMutation(s, userId, clientActionId)
-		if authCode ~= "OK" then
-			s:ReceiveResult("CancelLifecycleJob", false, authCode, "", "", 0, userId)
-			return
-		end
-		s:SendApplicationResult("CancelLifecycleJob", _FacilityJobApplicationLogic:CancelLifecycleJob(
-			s.Entity, jobId, clientActionId), userId)
+		-- Routes lifecycle-job cancellation through the shared authorization template.
+		_GameRequestBridgeSupportLogic:DispatchMutation(s, "CancelLifecycleJob", senderUserId, clientActionId, function()
+			return _FacilityJobApplicationLogic:CancelLifecycleJob(s.Entity, jobId, clientActionId)
+		end)
 	end
 
 	@ExecSpace("Server")
 	method void RequestAssignLifecycleInstructor(GameRequestBridgeComponent s, string instructorId, string characterId, string clientActionId)
-		local userId = senderUserId
-		local authCode = _GameRequestBridgeSupportLogic:AuthorizeMutation(s, userId, clientActionId)
-		if authCode ~= "OK" then
-			s:ReceiveResult("AssignLifecycleInstructor", false, authCode, "", "", 0, userId)
-			return
-		end
-		s:SendApplicationResult("AssignLifecycleInstructor", _FacilityJobApplicationLogic:AssignInstructor(
-			s.Entity, instructorId, characterId, clientActionId), userId)
+		-- Routes instructor assignment through the shared authorization template.
+		_GameRequestBridgeSupportLogic:DispatchMutation(s, "AssignLifecycleInstructor", senderUserId, clientActionId, function()
+			return _FacilityJobApplicationLogic:AssignInstructor(s.Entity, instructorId, characterId, clientActionId)
+		end)
 	end
 
 	@ExecSpace("Server")
 	method void RequestUnassignLifecycleInstructor(GameRequestBridgeComponent s, string characterId, string clientActionId)
-		local userId = senderUserId
-		local authCode = _GameRequestBridgeSupportLogic:AuthorizeMutation(s, userId, clientActionId)
-		if authCode ~= "OK" then
-			s:ReceiveResult("UnassignLifecycleInstructor", false, authCode, "", "", 0, userId)
-			return
-		end
-		s:SendApplicationResult("UnassignLifecycleInstructor", _FacilityJobApplicationLogic:UnassignInstructor(
-			s.Entity, characterId, clientActionId), userId)
+		-- Routes instructor removal through the shared authorization template.
+		_GameRequestBridgeSupportLogic:DispatchMutation(s, "UnassignLifecycleInstructor", senderUserId, clientActionId, function()
+			return _FacilityJobApplicationLogic:UnassignInstructor(s.Entity, characterId, clientActionId)
+		end)
 	end
 
 	@ExecSpace("Server")
 	method void RequestAcceleratePromotionJob(GameRequestBridgeComponent s, string jobId, string clientActionId)
-		local userId = senderUserId
-		local authCode = _GameRequestBridgeSupportLogic:AuthorizeMutation(s, userId, clientActionId)
-		if authCode ~= "OK" then
-			s:ReceiveResult("AcceleratePromotion", false, authCode, "", "", 0, userId)
-			return
-		end
-		s:SendApplicationResult("AcceleratePromotion", _FacilityJobApplicationLogic:AcceleratePromotionJob(
-			s.Entity, jobId, clientActionId), userId)
+		-- Routes promotion acceleration through the shared authorization template.
+		_GameRequestBridgeSupportLogic:DispatchMutation(s, "AcceleratePromotion", senderUserId, clientActionId, function()
+			return _FacilityJobApplicationLogic:AcceleratePromotionJob(s.Entity, jobId, clientActionId)
+		end)
 	end
 
 	@ExecSpace("Server")
 	method void RequestStartRetirement(GameRequestBridgeComponent s, string characterId, string legacySkillId, string clientActionId)
-		local userId = senderUserId
-		local authCode = _GameRequestBridgeSupportLogic:AuthorizeMutation(s, userId, clientActionId)
-		if authCode ~= "OK" then
-			s:ReceiveResult("StartRetirement", false, authCode, "", "", 0, userId)
-			return
-		end
-		s:SendApplicationResult("StartRetirement", _FacilityJobApplicationLogic:StartRetirement(
-			s.Entity, characterId, legacySkillId, clientActionId), userId)
+		-- Routes retirement creation through the shared authorization template.
+		_GameRequestBridgeSupportLogic:DispatchMutation(s, "StartRetirement", senderUserId, clientActionId, function()
+			return _FacilityJobApplicationLogic:StartRetirement(s.Entity, characterId, legacySkillId, clientActionId)
+		end)
 	end
 
 	@ExecSpace("Server")
 	method void RequestStartRetirementWithReward(GameRequestBridgeComponent s, string characterId, string legacySkillId, string rewardKind, string clientActionId)
-		local userId = senderUserId
-		local authCode = _GameRequestBridgeSupportLogic:AuthorizeMutation(s, userId, clientActionId)
-		if authCode ~= "OK" then
-			s:ReceiveResult("StartRetirement", false, authCode, "", "", 0, userId)
-			return
-		end
-		s:SendApplicationResult("StartRetirement", _FacilityJobApplicationLogic:StartRetirementWithReward(
-			s.Entity, characterId, legacySkillId, rewardKind, clientActionId), userId)
+		-- Routes reward-bearing retirement through the shared authorization template.
+		_GameRequestBridgeSupportLogic:DispatchMutation(s, "StartRetirement", senderUserId, clientActionId, function()
+			return _FacilityJobApplicationLogic:StartRetirementWithReward(
+				s.Entity, characterId, legacySkillId, rewardKind, clientActionId)
+		end)
 	end
 
 end

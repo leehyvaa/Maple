@@ -117,7 +117,7 @@ button("ScreenRoot/Window/Right/InstantScoutButton", "스카우트 즉시 완료
 b.write(UI_PATH, {
   lint: true, strict: true, lint_verbose: true,
   bind: {
-      mlua: "RootDesk/MyDesk/UI/CharacterDetailUILogic.mlua",
+      mlua: "RootDesk/MyDesk/Character/UI/CharacterDetailUILogic.mlua",
     props: {
       OpenButton: "OpenButton", ScreenRoot: "ScreenRoot", CloseButton: "ScreenRoot/Window/CloseButton",
       AvatarPreview: "ScreenRoot/Window/Left/AvatarPreview", NameText: "ScreenRoot/Window/Left/NameText",

@@ -7,7 +7,11 @@ const path = require("node:path");
 const root = path.resolve(__dirname, "../..");
 const policyCsv = path.join(root, "RootDesk/MyDesk/Data/Catalogs/PersistenceRuntimePolicyData.csv");
 const aliasCsv = path.join(root, "RootDesk/MyDesk/Data/Catalogs/PersistenceCodecAliasData.csv");
-const legacyCodec = path.join(root, "RootDesk/MyDesk/Shared/Persistence/LegacyPersistencePackedCodecLogic.mlua");
+const legacyCodecFiles = [
+  "LegacyPersistencePackedCodecLogic.mlua",
+  "PersistenceIterativePackedCodecLogic.mlua",
+  "PersistenceIterativePackedCodecSupportLogic.mlua",
+].map((fileName) => path.join(root, "RootDesk/MyDesk/Shared/Persistence", fileName));
 const completionTool = path.join(root, "tools/msw/codec_rewrite_completion.cjs");
 const censusEmitter = path.join(root, "RootDesk/MyDesk/Shared/Persistence/PlayerDBManagerComponent.mlua");
 
@@ -53,9 +57,16 @@ for (let index = 1; index < rows.length; index += 1) {
 }
 
 const aliasData = parseCsv(fs.readFileSync(aliasCsv, "utf8"));
-const legacyDecoderPresent = fs.existsSync(legacyCodec)
-  && fs.readFileSync(legacyCodec, "utf8").includes("LegacyPersistencePackedCodecLogic");
+const legacyDecoderFilesPresent = legacyCodecFiles
+  .filter((fileName) => fs.existsSync(fileName))
+  .map((fileName) => path.basename(fileName));
+const legacyDecoderPresent = legacyDecoderFilesPresent.length > 0;
 const aliasRows = Math.max(0, aliasData.length - 1);
+// TEXT_KEYS_2 aliases are current schema compatibility, not legacy decoder debt.
+// Only packed-codec aliases must be gone before sunset can complete.
+const legacyAliasRows = aliasData.slice(1)
+  .filter((row) => /_PACKED_\d+$/.test((row[0] || "").trim()))
+  .length;
 
 const sunsetEnabled = policy.LEGACY_CODEC_SUNSET_ENABLED === 1;
 const thresholdBp = policy.LEGACY_CODEC_REWRITE_COMPLETION_THRESHOLD_BP ?? 0;
@@ -65,11 +76,13 @@ const result = {
   rewriteCompletionThresholdBp: thresholdBp,
   rewriteCompletionThresholdPercent: thresholdBp / 100,
   legacyDecoderPresent,
+  legacyDecoderFilesPresent,
   codecAliasCatalogRows: aliasRows,
+  legacyCodecAliasRows: legacyAliasRows,
   operationalGate: sunsetEnabled
-    ? "SUNSET_ENABLED — verify rewrite ratio in live metrics before decoder removal"
+    ? "SUNSET_COMPLETE — policy enabled and physical decoder removal verified"
     : "SUNSET_DISABLED — decoders remain; monitor rewrite completion toward threshold",
-  targetWindow: "2026-Q4",
+  targetWindow: "EXECUTED_2026-07-28",
   failures: [],
 };
 
@@ -91,7 +104,7 @@ if (!result.measurementAvailable) {
 if (sunsetEnabled && legacyDecoderPresent) {
   result.failures.push("SUNSET_ENABLED_BUT_LEGACY_DECODER_REMAINS");
 }
-if (sunsetEnabled && aliasRows > 0) {
+if (sunsetEnabled && legacyAliasRows > 0) {
   result.failures.push("SUNSET_ENABLED_BUT_CODEC_ALIASES_REMAIN");
 }
 // Enabling sunset without any way to measure the rewrite ratio is the irreversible mistake this
@@ -103,5 +116,6 @@ if (!sunsetEnabled && new Date() >= new Date("2027-01-01T00:00:00Z")) {
   result.warning = "SUNSET_TARGET_WINDOW_ELAPSED";
 }
 
+result.ok = result.failures.length === 0;
 console.log(JSON.stringify(result, null, 2));
 if (result.failures.length > 0) process.exitCode = 1;

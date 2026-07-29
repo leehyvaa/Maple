@@ -209,8 +209,12 @@ script PlayerRunStateSupportLogic extends Logic
 		if dungeon == nil or not dungeon.enabled then
 			return runState:Failure("DUNGEON_INVALID", data.version)
 		end
-		local squadValidation = self:SupportValidateStartRunSquad(squadComponentHandle, characterDataRows, inventory,
-			pendingJobs, squadId, data.version, runState)
+		local squadValidation = self:SupportValidateStartRunSquad({
+				squadComponent = squadComponentHandle,
+				characterData = characterDataRows,
+				inventory = inventory,
+				pendingJobs = pendingJobs
+			}, squadId, data.version, runState)
 		if squadValidation.ok ~= true then
 			return squadValidation.result
 		end
@@ -238,8 +242,11 @@ script PlayerRunStateSupportLogic extends Logic
 		local manualRun = _ManualExplorationLogic:CreateRunWithRivals(
 			manualSeed, snapshots, matched.parties, rivalMatch.partyCount)
 		_ManualExplorationLogic:ConfigureDungeon(manualRun, dungeon.dungeonId, dungeon.themeId, dungeon.grade)
-		local chargeResult = self:SupportChargeAndLockStartRun(rewardMode, resources, resourcesHandle,
-			characterDataRows, activeSquad, clientActionId, runId, rivalMatch.nowUtcMs, data.version, runState)
+		local chargeResult = self:SupportChargeAndLockStartRun(rewardMode, {
+				resources = resources,
+				resourcesHandle = resourcesHandle,
+				characterDataRows = characterDataRows
+			}, activeSquad, clientActionId, runId, rivalMatch.nowUtcMs, data.version, runState)
 		if chargeResult.ok ~= true then
 			return chargeResult.result
 		end
@@ -251,8 +258,13 @@ script PlayerRunStateSupportLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method table SupportValidateStartRunSquad(any squadComponent, any characterData, any inventory, any pendingJobs,
-			string squadId, integer dataVersion, PlayerRunStateComponent runState)
+	method table SupportValidateStartRunSquad(table domains, string squadId, integer dataVersion,
+			PlayerRunStateComponent runState)
+		-- Validates the manual-run squad through one explicit domain bundle.
+		local squadComponent = domains.squadComponent
+		local characterData = domains.characterData
+		local inventory = domains.inventory
+		local pendingJobs = domains.pendingJobs
 		local squadData = squadComponent:GetData()
 		local activeSquad = nil
 		for _, squad in ipairs(squadData.squads) do
@@ -282,9 +294,13 @@ script PlayerRunStateSupportLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method table SupportChargeAndLockStartRun(string rewardMode, any resources, any resourcesHandle, any characterDataRows,
+	method table SupportChargeAndLockStartRun(string rewardMode, table domains,
 			table activeSquad, string clientActionId, string runId, integer nowUtcMs, integer dataVersion,
 			PlayerRunStateComponent runState)
+		-- Charges and locks the run through one explicit domain bundle.
+		local resources = domains.resources
+		local resourcesHandle = domains.resourcesHandle
+		local characterDataRows = domains.characterDataRows
 		local chargeOperationId = ""
 		if rewardMode == "STANDARD" then
 			if resources == nil then
@@ -535,5 +551,4 @@ script PlayerRunStateSupportLogic extends Logic
 		return applied
 	end
 end
-
 

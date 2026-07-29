@@ -5,10 +5,7 @@ script PersistenceCodecAliasCatalogLogic extends Logic
 
 	property string ActiveRunCodecId = "ACTIVE_RUN_TEXT_KEYS_2"
 
-	property string CharactersPackedCodecId = "CHARACTERS_PACKED_3"
-
-	-- Alias rows for packed/text-key codecs prune with legacy decoder sunset (see policy CSV).
-	-- Target removal window: 2026-Q4 once LEGACY_CODEC_SUNSET_ENABLED authorizes decoder removal.
+	-- Alias rows now describe only the current text-key codecs.
 
 	property boolean CatalogReady = false
 
@@ -30,6 +27,14 @@ script PersistenceCodecAliasCatalogLogic extends Logic
 
 	property table FingerprintsByCodec = nil
 
+	-- Single-pass codec lookup maps. The codec used to run one full-string gsub per alias
+	-- (103 for Characters, 197 for ActiveRun), making encode cost O(payload x alias). These two
+	-- maps let it do one left-to-right pass instead, so they are built once at load time rather
+	-- than reconstructed per save.
+	property table AliasKeyByPropertyByCodec = nil
+
+	property table PropertyByAliasKeyByCodec = nil
+
 	@ExecSpace("ServerOnly")
 	method void OnBeginPlay()
 		-- Initializes persistence codec alias catalog logic and its owned runtime resources.
@@ -43,12 +48,6 @@ script PersistenceCodecAliasCatalogLogic extends Logic
 		else
 			log_error("DE-DATA PERSISTENCE_CODEC_ALIASES_INVALID code=" .. tostring(self.LastErrorCode))
 		end
-	end
-
-	@ExecSpace("ServerOnly")
-	method boolean IsInteger(any value)
-		-- Returns whether the current state satisfies the integer condition.
-		return type(value) == "number" and value == value and value == math.floor(value)
 	end
 
 	@ExecSpace("ServerOnly")
@@ -67,7 +66,7 @@ script PersistenceCodecAliasCatalogLogic extends Logic
 				result = tonumber(manifest:GetCell(row, "minRows")) or -1
 			end
 		end
-		if not self:IsInteger(result) or result < 1 then
+		if not _MasterDataValueLogic:IsInteger(result) or result < 1 then
 			return -1
 		end
 		return result
@@ -80,6 +79,8 @@ script PersistenceCodecAliasCatalogLogic extends Logic
 		self.LastErrorCode = code
 		self.OrderedByCodec = nil
 		self.FingerprintsByCodec = nil
+		self.AliasKeyByPropertyByCodec = nil
+		self.PropertyByAliasKeyByCodec = nil
 		self:ValidationFail(code, "", 0, "")
 		return false
 	end
@@ -118,7 +119,7 @@ script PersistenceCodecAliasCatalogLogic extends Logic
 			local aliasOrder = tonumber(data:GetCell(row, "aliasOrder"))
 			local propertyName = data:GetCell(row, "propertyName") or ""
 			local note = data:GetCell(row, "maintainerNote") or ""
-			if allowed[codecId] ~= true or not self:IsInteger(aliasOrder)
+			if allowed[codecId] ~= true or not _MasterDataValueLogic:IsInteger(aliasOrder)
 				or aliasOrder < 1 or aliasOrder > 9999
 				or string.match(propertyName, "^[%a_][%w_]*$") ~= propertyName
 				or seenPropertyByCodec[codecId][propertyName] == true
@@ -157,6 +158,7 @@ script PersistenceCodecAliasCatalogLogic extends Logic
 		end
 		self.OrderedByCodec = ordered
 		self.FingerprintsByCodec = fingerprints
+		self:BuildLookupMaps(ordered)
 		self.CatalogReady = true
 		self.LastErrorCode = "OK"
 		return true
@@ -166,7 +168,6 @@ script PersistenceCodecAliasCatalogLogic extends Logic
 	method boolean IsCurrentCodec(string codecId)
 		-- Returns whether the current state satisfies the current codec condition.
 		return codecId == self.CharactersCodecId or codecId == self.ActiveRunCodecId
-			or codecId == self.CharactersPackedCodecId
 	end
 
 	@ExecSpace("ServerOnly")
@@ -176,10 +177,48 @@ script PersistenceCodecAliasCatalogLogic extends Logic
 			return nil
 		end
 		-- Hot persistence path: callers receive the immutable catalog-owned ordering.
-		if codecId == self.CharactersPackedCodecId then
-			codecId = self.CharactersCodecId
-		end
 		return self.OrderedByCodec[codecId or ""]
+	end
+
+	@ExecSpace("ServerOnly")
+	method void BuildLookupMaps(table ordered)
+		-- Derives the two single-pass codec lookup maps from the validated ordered alias rows.
+		local aliasKeyByProperty = {}
+		local propertyByAliasKey = {}
+		for codecId, rows in pairs(ordered) do
+			local forward = {}
+			local reverse = {}
+			for index = 1, #rows do
+				local alias = rows[index]
+				-- Keyed by the decimal text of aliasOrder so the decode pass can look up the
+				-- captured digits directly without a tonumber conversion per match.
+				local aliasKey = tostring(alias.aliasOrder)
+				forward[alias.propertyName] = aliasKey
+				reverse[aliasKey] = alias.propertyName
+			end
+			aliasKeyByProperty[codecId] = forward
+			propertyByAliasKey[codecId] = reverse
+		end
+		self.AliasKeyByPropertyByCodec = aliasKeyByProperty
+		self.PropertyByAliasKeyByCodec = propertyByAliasKey
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GetAliasKeyByProperty(string codecId)
+		-- Returns the propertyName -> aliasOrder-text map used by the single-pass encode.
+		if not self:EnsureLoaded() then
+			return nil
+		end
+		return self.AliasKeyByPropertyByCodec[codecId or ""]
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GetPropertyByAliasKey(string codecId)
+		-- Returns the aliasOrder-text -> propertyName map used by the single-pass decode.
+		if not self:EnsureLoaded() then
+			return nil
+		end
+		return self.PropertyByAliasKeyByCodec[codecId or ""]
 	end
 
 	@ExecSpace("ServerOnly")
@@ -188,16 +227,7 @@ script PersistenceCodecAliasCatalogLogic extends Logic
 		if not self:EnsureLoaded() then
 			return 0
 		end
-		if codecId == self.CharactersPackedCodecId then
-			codecId = self.CharactersCodecId
-		end
 		return self.FingerprintsByCodec[codecId or ""] or 0
-	end
-
-	@ExecSpace("ServerOnly")
-	method boolean ShouldRetainLegacyCodecAliases()
-		-- Mirrors persistence sunset policy so alias pruning stays aligned with decoder removal.
-		return _PersistenceRuntimePolicyCatalogLogic:ShouldRetainLegacyDecoders()
 	end
 
 	@ExecSpace("ServerOnly")

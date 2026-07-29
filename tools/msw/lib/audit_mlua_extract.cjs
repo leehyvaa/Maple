@@ -126,7 +126,9 @@ function parseParams(paramText) {
 
 // Self injection is "an untyped parameter that the body then treats as an object".
 // Detected structurally so renaming the parameter (s -> owner -> facade) cannot hide it.
-function countSelfInjectionParam(strippedText) {
+function countSelfInjectionParam(strippedText, options = {}) {
+  const className = options.className || "";
+  const excludedKeys = options.excludedKeys || new Set();
   let count = 0;
   const lines = strippedText.split(/\r?\n/);
   for (const block of collectMethodBlocks(strippedText)) {
@@ -134,7 +136,8 @@ function countSelfInjectionParam(strippedText) {
     for (const param of parseParams(block.params)) {
       if (param.type !== "any") continue;
       const access = new RegExp(`(^|[^\\w.:])${param.name}\\s*[.:]`, "m");
-      if (access.test(body)) count += 1;
+      const key = `${className}:${block.name}:${param.name}`;
+      if (access.test(body) && !excludedKeys.has(key)) count += 1;
     }
   }
   return count;
@@ -145,12 +148,15 @@ function countSelfInjectionParam(strippedText) {
 // `onlyAnyTyped` narrows the reading to untyped parameters: writing through a typed facade or
 // component parameter is the R-2 canonical shape, and writing through a `table` aggregate
 // parameter is the normal persistence pattern, so both must stay out of the gated number.
-function countSelfInjectionWrites(strippedText, onlyAnyTyped = false) {
+function countSelfInjectionWrites(strippedText, onlyAnyTyped = false, options = {}) {
+  const className = options.className || "";
+  const excludedKeys = options.excludedKeys || new Set();
   let count = 0;
   const lines = strippedText.split(/\r?\n/);
   for (const block of collectMethodBlocks(strippedText)) {
     const names = parseParams(block.params)
       .filter((param) => !onlyAnyTyped || param.type === "any")
+      .filter((param) => !excludedKeys.has(`${className}:${block.name}:${param.name}`))
       .map((param) => param.name);
     if (names.length === 0) continue;
     for (let index = block.bodyStart; index <= block.end && index < lines.length; index += 1) {
@@ -248,6 +254,8 @@ module.exports = {
   stripMluaForScan,
   extractDependencies,
   extractSelfInjectionSupportEdges,
+  collectMethodBlocks,
+  parseParams,
   countSelfInjectionParam,
   countSelfInjectionWrites,
   scanMethodLineBudgets,

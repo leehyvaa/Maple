@@ -241,6 +241,107 @@ script SettlementRewardSupportLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method table SupportGrantInventory(table settlement, any inventory)
+		-- Grants settlement cargo through the inventory component and persists the mutated payload once.
+		if settlement == nil or inventory == nil then
+			return { ok = false, code = "INVENTORY_NOT_READY", duplicate = false }
+		end
+		local inventoryHandle = inventory
+		local data = inventoryHandle:GetData()
+		local operationId = settlement.settlementId .. ":inventory"
+		local result = self:SupportGrantInventoryData(data, settlement.cargo, operationId)
+		if not result.ok or result.duplicate then
+			return result
+		end
+		inventoryHandle.PayloadJson = _HttpService:JSONEncode(data)
+		_SettlementRewardPolicyLogic:AddFact(settlement, "report.items",
+			{ count = result.itemCount or 0, skillStones = result.skillStoneCount or 0 })
+		log("DE-SETTLEMENT INVENTORY_GRANTED settlement=" .. tostring(settlement.settlementId)
+			.. " items=" .. tostring(result.itemCount or 0)
+			.. " skillStones=" .. tostring(result.skillStoneCount or 0))
+		return result
+	end
+
+	@ExecSpace("ServerOnly")
+	method void SupportGrantExperience(table run, table settlement, any characters)
+		-- Applies XP once per settlement, supporting several level-ups in a single application.
+		if settlement == nil or characters == nil then
+			log_error("DE-SETTLEMENT EXPERIENCE_NOT_READY settlement=" .. tostring(settlement ~= nil and settlement.settlementId or "nil"))
+			return
+		end
+		local charactersHandle = characters
+		local data = charactersHandle:GetData()
+		_CharacterPersistencePolicyLogic:NormalizeOperationLedger(data)
+		local operationId = settlement.settlementId .. ":experience"
+		if _CharacterPersistencePolicyLogic:HasOperation(data, operationId) then
+			return
+		end
+		local expPerCharacter = settlement.cargo ~= nil and (settlement.cargo.expPerCharacter or 0) or 0
+		for _, character in ipairs(data.characters) do
+			if _SettlementRewardPolicyLogic:Contains(run.memberIds, character.characterId) then
+				local applied = _SettlementRewardPolicyLogic:ApplyExperienceToCharacter(character, expPerCharacter, operationId)
+				local gained = applied.gainedLevels
+				if gained > 0 then
+					_SettlementRewardPolicyLogic:AddFact(settlement, "report.levelup",
+						{ characterId = character.characterId, levels = gained })
+				end
+			end
+		end
+		_CharacterPersistencePolicyLogic:MarkOperation(data, operationId)
+		data.dataVersion += 1
+		charactersHandle.PayloadJson = _HttpService:JSONEncode(data)
+		_SettlementRewardPolicyLogic:AddFact(settlement, "report.experience", { amount = expPerCharacter })
+		log("DE-SETTLEMENT EXPERIENCE_GRANTED settlement=" .. tostring(settlement.settlementId)
+			.. " expPerCharacter=" .. tostring(expPerCharacter))
+	end
+
+	@ExecSpace("ServerOnly")
+	method void SupportUpdateHistory(table run, table settlement, any history)
+		-- Stores bounded, locale-independent report facts for one settlement exactly once.
+		if settlement == nil or history == nil then
+			log_error("DE-SETTLEMENT HISTORY_NOT_READY settlement=" .. tostring(settlement ~= nil and settlement.settlementId or "nil"))
+			return
+		end
+		local historyHandle = history
+		local data = historyHandle:GetData()
+		data.entries = data.entries or { schemaVersion = 1 }
+		if data.entries[settlement.settlementId] ~= nil then
+			return
+		end
+		data.nextSequence = (data.nextSequence or 0) + 1
+		local endTick = run.combat ~= nil and (run.combat.endTick or 0) or (run.manual ~= nil and (run.manual.turn or 0) or 0)
+		data.entries[settlement.settlementId] = { sequence = data.nextSequence,
+			settlementId = settlement.settlementId,
+			runId = run.runId,
+			winner = run.winner,
+			settlementOutcome = run.settlementOutcome or "",
+			endTick = endTick,
+			reportFacts = settlement.reportFacts }
+		local count = 0
+		local oldestId = ""
+		local oldestSequence = 2147483647
+		for id, entry in pairs(data.entries) do
+			if id ~= "schemaVersion" then
+				count += 1
+				if (entry.sequence or 0) < oldestSequence then
+					oldestSequence = entry.sequence or 0
+					oldestId = id
+				end
+			end
+		end
+		local lifecycleRule = _CharacterLifecycleCatalogLogic:GetLifecycleRule()
+		local historyMaxEntries = lifecycleRule ~= nil and lifecycleRule.historyMaxEntries or 0
+		data.maxEntries = historyMaxEntries
+		if historyMaxEntries > 0 and count > historyMaxEntries and oldestId ~= "" then
+			data.entries[oldestId] = nil
+		end
+		data.dataVersion += 1
+		historyHandle.PayloadJson = _HttpService:JSONEncode(data)
+		log("DE-SETTLEMENT HISTORY_UPDATED settlement=" .. tostring(settlement.settlementId)
+			.. " sequence=" .. tostring(data.nextSequence) .. " entries=" .. tostring(count))
+	end
+
+	@ExecSpace("ServerOnly")
 	method table SupportApplyCurrentStage(table run, table settlementIn, table resourceData, any inventory, any characters, any history)
 		local settlement = settlementIn
 		-- Applies exactly one stage using operation IDs owned by each domain.
@@ -331,7 +432,8 @@ script SettlementRewardSupportLogic extends Logic
 		end
 		local basisPoints = _ResourceEconomyCatalogLogic:GetSettlementNumber("BASIS_POINTS")
 		for index = 1, math.max(0, party.pendingSkillStoneRewards or 0) do
-			_SettlementRewardPolicyLogic:AppendSkillStoneDrop(items, run, grade, retainedBp, "event-stone:" .. tostring(index), false)
+			_SettlementRewardPolicyLogic:AppendSkillStoneDrop({ items = items, run = run, grade = grade,
+				retainedBp = retainedBp, salt = "event-stone:" .. tostring(index), isBossDrop = false })
 		end
 		for index = 1, math.max(0, party.pendingEquipmentRewardRolls or 0) do
 			_SettlementRewardPolicyLogic:AppendEquipmentDrop(items, run, grade, retainedBp, "event-equipment:" .. tostring(index))
@@ -350,7 +452,8 @@ script SettlementRewardSupportLogic extends Logic
 		local killCap = _ResourceEconomyCatalogLogic:GetSettlementNumber("NORMAL_DROP_KILL_CAP")
 		for index = 1, math.min(killCap, math.max(0, dropEligibleKills)) do
 			if _SettlementRewardPolicyLogic:StableRewardRoll(run, "normal-stone:" .. tostring(index), basisPoints) < stoneChance then
-				_SettlementRewardPolicyLogic:AppendSkillStoneDrop(items, run, grade, retainedBp, "normal-stone:" .. tostring(index), false)
+				_SettlementRewardPolicyLogic:AppendSkillStoneDrop({ items = items, run = run, grade = grade,
+					retainedBp = retainedBp, salt = "normal-stone:" .. tostring(index), isBossDrop = false })
 			end
 			if _SettlementRewardPolicyLogic:StableRewardRoll(run, "normal-equipment:" .. tostring(index), basisPoints) < equipmentChance then
 				_SettlementRewardPolicyLogic:AppendEquipmentDrop(items, run, grade, retainedBp, "normal-equipment:" .. tostring(index))
@@ -368,7 +471,8 @@ script SettlementRewardSupportLogic extends Logic
 				contributionBp)
 			if _SettlementRewardPolicyLogic:StableRewardRoll(run, "boss-stone", basisPoints)
 				< math.floor(gradeRule.bossSkillStoneChanceBp * chanceRateBp / basisPoints) then
-				_SettlementRewardPolicyLogic:AppendSkillStoneDrop(items, run, grade, retainedBp, "boss-stone", true)
+				_SettlementRewardPolicyLogic:AppendSkillStoneDrop({ items = items, run = run, grade = grade,
+					retainedBp = retainedBp, salt = "boss-stone", isBossDrop = true })
 			end
 			local bossEquipmentChance = math.max(gradeRule.bossEquipmentFloorBp,
 				math.floor(gradeRule.bossEquipmentChanceBp * chanceRateBp / basisPoints))
@@ -380,4 +484,3 @@ script SettlementRewardSupportLogic extends Logic
 	end
 
 end
-

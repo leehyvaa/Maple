@@ -188,15 +188,18 @@ maker_stop
 - 클라이언트 입력·로컬 좌표·로컬 감지는 타겟, 피해, 상태, 사망에 영향을 주지 않는다.
 - 리플레이 스키마는 2, `SIM_RULE_VERSION=headless-maple-flat-nopatrol-v9`다.
 - 스키마 2 미만 구버전 리플레이는 결과 요약만 표시하며 신규 규칙으로 재시뮬레이션하지 않는다.
-- 수동 진행 런은 replay cue 스트림을 저장하지 않는다. 다만 자동 탐험 보관소에 남을 수 있는
-  스키마 2/v4 `PATROL_STEP`은 `LEGACY_CODEC_SUNSET` 목표 창(2026-Q4)까지 클라이언트가
-  호환 처리한다. v9 이후 서버는 `PATROL_BEGIN`/`PATROL_STEP`을 발행하지 않는다.
+- 수동 진행 런은 replay cue 스트림을 저장하지 않는다.
+- **`PATROL_BEGIN` / `PATROL_STEP` 호환 창은 2026-07-28에 닫혔다.** 서버는 v9부터 발행하지 않고,
+  클라이언트의 호환 분기도 `LEGACY_CODEC_SUNSET` 집행과 같은 창에서 제거했다. 지금 이 cue 이름이
+  코드에 남아 있는 곳은 `CombatDeterminismFixtureLogic`의 **도달 불가 회귀 가드** 하나뿐이며,
+  "patrol cue가 다시 생기지 않음"을 지키는 용도이므로 삭제하지 않는다.
 - cue: `SPAWN`(+`speedMilliPerTick`), `MOVE_TO`(+`arriveTick`), `DETECT`, `CHASE_TARGET`, `TAUNT`,
   `TELEPORT`, `KNOCKBACK`, `FORCED_MOVE`, `Y_OFFSET`, `PROJECTILE`, `PROJECTILE_IMPACT`,
   `WINDUP`(+`windupTicks`/`recoveryTicks`/`stepMs`), `DAMAGE`, `STATUS_TICK`, `DEATH`, `END`.
 - 이동은 **목표 좌표 cue(`MOVE_TO`)와 클라이언트 보간**으로 표현한다. per-tick cue도, 주기적
-  전 유닛 좌표 스냅샷도 발행하지 않는다. 집계 `MOVE_SAMPLE`은 v4~v7 보관 리플레이 호환용으로만
-  클라이언트에 남아 있다.
+  전 유닛 좌표 스냅샷도 발행하지 않는다. `MOVE_SAMPLE`은 발행도 재생도 하지 않으며, 이름이 남은
+  곳은 `HeadlessCombatResultLogic:IsPresentationOnlyCue`의 **연출 전용 분류 목록** 하나뿐이다
+  (예산 포화 시 강등 대상 판정용).
 - 결정론 진단 시나리오에서 `droppedCues>0` 또는 `budgetOk=false`는 릴리스 실패다.
 - 실전 런타임에서 예산이 포화되면 cue를 통째로 버리지 않고 **연출 전용 cue만 강등**한다
   (아래 "cue 예산 우선순위 계약" 참조). 클라이언트는 강등·드롭 리플레이를 거부하지 않고
@@ -213,7 +216,7 @@ maker_stop
 | 등급 | cue | 처리 |
 |---|---|---|
 | 미소비 evidence | `STATE`, `ATTACK_BOX`, `STATUS_ADD`, `STATUS_EXPIRE`, `IFRAME_BLOCK`, `MISS` | `EMIT_EVIDENCE_CUES=0`이면 **애초에 발행하지 않는다**. 드롭도 강등도 아니다 |
-| 연출 전용 | `MOVE_TO`, `CHASE_TARGET`, `DETECT`, (레거시 `MOVE_SAMPLE`/`PATROL_BEGIN`) | 포화 시 강등(`degradedCues++`), `budgetOk` 불변 |
+| 연출 전용 | `MOVE_TO`, `CHASE_TARGET`, `DETECT`, (은퇴한 `MOVE_SAMPLE` — 분류 목록에만 잔존) | 포화 시 강등(`degradedCues++`), `budgetOk` 불변 |
 | 권위 증거 | `DAMAGE`, `DEATH`, `END`, `SPAWN`, `WINDUP`, `PROJECTILE*`, `TAUNT`, `TELEPORT`, `KNOCKBACK`, `FORCED_MOVE`, `Y_OFFSET`, `STATUS_TICK` | 예약 구간을 사용해 항상 수용 |
 
 미소비 evidence cue를 게이트하는 근거는 계측이다. v7까지 리플레이 페이로드의 43~51%가

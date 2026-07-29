@@ -163,6 +163,9 @@ script EndgameAllianceCommandLogic extends Logic
 			if not saved.conflict then
 				return saved
 			end
+			-- C-6: space the next attempt. Without this the reloaded aggregate is re-committed
+			-- immediately, so simultaneous donors/attendees re-collide every pass until exhaustion.
+			_SharedStoragePolicyCatalogLogic:WaitBeforeCasRetry(attempt)
 		end
 		return { ok = false, code = "CAS_RETRY_EXHAUSTED", retryable = true,
 			durable = _SharedEndgameStorageLogic:IsDurableRelease() }

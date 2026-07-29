@@ -186,6 +186,38 @@ script FacilityManagementLifecycleSupportLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method void SupportRefreshScoutCountdowns(string sessionKey)
+		local view = self:GetRegisteredView(sessionKey)
+		if view == nil or view.ScoutJobsBySlot == nil then return end
+
+		-- Updates only countdown-dependent controls; authoritative slot composition stays cached.
+		for slot = 1, 3 do
+			local job = view.ScoutJobsBySlot[slot]
+			local status = view.ScoutSlotStatusEntities[slot]
+			if job ~= nil and isvalid(status) then
+				local remain = math.max(0, (job.completeAtUtcMs or 0) - DateTime.UtcNow.Elapsed)
+				local ready = job.state == "READY" or remain <= 0
+				status.TextGUIRendererComponent.Text = ready
+					and _PresentationCopyCatalogLogic:Text("ui.facility.076")
+					or (_PresentationCopyCatalogLogic:Text("ui.facility.078") .. view:FormatScoutRemaining(remain))
+				local action = view.ScoutSlotActionEntities[slot]
+				if isvalid(action) then
+					action.TextGUIRendererComponent.Text = ready
+						and _PresentationCopyCatalogLogic:Text("ui.facility.077")
+						or _PresentationCopyCatalogLogic:Text("ui.facility.079")
+					action.ButtonComponent.Enable = ready
+				end
+				local instant = view.ScoutSlotInstantEntities[slot]
+				if isvalid(instant) then
+					instant.Enable = not ready
+					instant.ButtonComponent.Enable = not ready
+						and ((view.Snapshot.wallet or {}).scout_instant_ticket or 0) > 0
+				end
+			end
+		end
+	end
+
+	@ExecSpace("ClientOnly")
 	method void SupportPresentScoutReveal(string sessionKey, table reveal, integer requestSerial, boolean loaded)
 		local view = self:GetRegisteredView(sessionKey)
 		if view == nil then return end
@@ -256,43 +288,48 @@ script FacilityManagementLifecycleSupportLogic extends Logic
 		end
 		view.ScoutJobButton.Entity.Enable = false
 		log("DE-SCOUT UI_READY slots=3")
-		view.Handlers.close = view.CloseButton.Entity:ConnectEvent(ButtonClickEvent, view.Close)
-		view.Handlers.refresh = view.RefreshButton.Entity:ConnectEvent(ButtonClickEvent, view.Refresh)
-		view.Handlers.scoutUpgrade = view.ScoutUpgradeButton.Entity:ConnectEvent(ButtonClickEvent,
+		view.Handlers.close = _UIScreenStateLogic:BindClick(view.Handlers, view.CloseButton.Entity, view.Close)
+		view.Handlers.refresh = _UIScreenStateLogic:BindClick(view.Handlers, view.RefreshButton.Entity, view.Refresh)
+		view.Handlers.scoutUpgrade = _UIScreenStateLogic:BindClick(view.Handlers, view.ScoutUpgradeButton.Entity,
 			function()
 				-- Invokes Upgrade with the value captured for this button.
 				view:Upgrade("scout")
 			end)
-		view.Handlers.clinicUpgrade = view.ClinicUpgradeButton.Entity:ConnectEvent(ButtonClickEvent,
+		view.Handlers.clinicUpgrade = _UIScreenStateLogic:BindClick(view.Handlers, view.ClinicUpgradeButton.Entity,
 			function()
 				-- Invokes Upgrade with the value captured for this button.
 				view:Upgrade("clinic")
 			end)
-		view.Handlers.rules = view.AcademyUpgradeButton.Entity:ConnectEvent(ButtonClickEvent, view.CycleScoutPreference)
-		view.Handlers.promotionSpeed = view.PromotionSpeedButton.Entity:ConnectEvent(ButtonClickEvent,
+		view.Handlers.rules = _UIScreenStateLogic:BindClick(view.Handlers, view.AcademyUpgradeButton.Entity,
+			view.CycleScoutPreference)
+		view.Handlers.promotionSpeed = _UIScreenStateLogic:BindClick(view.Handlers, view.PromotionSpeedButton.Entity,
 			view.AccelerateActiveJob)
-		view.Handlers.selectCharacter = view.SelectCharacterButton.Entity:ConnectEvent(ButtonClickEvent,
+		view.Handlers.selectCharacter = _UIScreenStateLogic:BindClick(view.Handlers, view.SelectCharacterButton.Entity,
 			view.SelectNextCharacter)
-		view.Handlers.scout = view.ScoutJobButton.Entity:ConnectEvent(ButtonClickEvent,
+		view.Handlers.scout = _UIScreenStateLogic:BindClick(view.Handlers, view.ScoutJobButton.Entity,
 			function() view:StartJob("SCOUT",
 			"") end)
-		view.Handlers.healLight = view.HealJobButton.Entity:ConnectEvent(ButtonClickEvent,
+		view.Handlers.healLight = _UIScreenStateLogic:BindClick(view.Handlers, view.HealJobButton.Entity,
 			function() view:StartJob("HEAL_LIGHT",
 			view.SelectedCharacterId) end)
-		view.Handlers.healHeavy = view.TrainJobButton.Entity:ConnectEvent(ButtonClickEvent,
+		view.Handlers.healHeavy = _UIScreenStateLogic:BindClick(view.Handlers, view.TrainJobButton.Entity,
 			function() view:StartJob("HEAL_HEAVY",
 			view.SelectedCharacterId) end)
-		view.Handlers.promote = view.PromoteJobButton.Entity:ConnectEvent(ButtonClickEvent,
+		view.Handlers.promote = _UIScreenStateLogic:BindClick(view.Handlers, view.PromoteJobButton.Entity,
 			function() view:StartJob("PROMOTE",
 			view.SelectedCharacterId) end)
-		view.Handlers.retire = view.RetireButton.Entity:ConnectEvent(ButtonClickEvent, view.OpenRetirement)
-		view.Handlers.release = view.ReleaseButton.Entity:ConnectEvent(ButtonClickEvent, view.OpenReleaseQuote)
-		view.Handlers.releaseConfirm = view.ReleaseConfirmButton.Entity:ConnectEvent(ButtonClickEvent, view.ConfirmRelease)
-		view.Handlers.releaseCancel = view.ReleaseCancelButton.Entity:ConnectEvent(ButtonClickEvent, view.CancelRelease)
-		view.Handlers.claim = view.ClaimButton.Entity:ConnectEvent(ButtonClickEvent, view.ClaimReady)
-		view.Handlers.cancel = view.CancelButton.Entity:ConnectEvent(ButtonClickEvent, view.CancelActive)
-		view.Handlers.assign = view.AssignButton.Entity:ConnectEvent(ButtonClickEvent, view.AssignFirstInstructor)
-		view.Handlers.unassign = view.UnassignButton.Entity:ConnectEvent(ButtonClickEvent, view.UnassignInstructor)
+		view.Handlers.retire = _UIScreenStateLogic:BindClick(view.Handlers, view.RetireButton.Entity, view.OpenRetirement)
+		view.Handlers.release = _UIScreenStateLogic:BindClick(view.Handlers, view.ReleaseButton.Entity, view.OpenReleaseQuote)
+		view.Handlers.releaseConfirm = _UIScreenStateLogic:BindClick(view.Handlers, view.ReleaseConfirmButton.Entity,
+			view.ConfirmRelease)
+		view.Handlers.releaseCancel = _UIScreenStateLogic:BindClick(view.Handlers, view.ReleaseCancelButton.Entity,
+			view.CancelRelease)
+		view.Handlers.claim = _UIScreenStateLogic:BindClick(view.Handlers, view.ClaimButton.Entity, view.ClaimReady)
+		view.Handlers.cancel = _UIScreenStateLogic:BindClick(view.Handlers, view.CancelButton.Entity, view.CancelActive)
+		view.Handlers.assign = _UIScreenStateLogic:BindClick(view.Handlers, view.AssignButton.Entity,
+			view.AssignFirstInstructor)
+		view.Handlers.unassign = _UIScreenStateLogic:BindClick(view.Handlers, view.UnassignButton.Entity,
+			view.UnassignInstructor)
 	end
 
 end

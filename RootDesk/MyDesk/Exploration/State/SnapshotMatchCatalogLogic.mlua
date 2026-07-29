@@ -37,12 +37,6 @@ script SnapshotMatchCatalogLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method boolean IsInteger(any value)
-		-- Returns whether the current state satisfies the integer condition.
-		return type(value) == "number" and value == value and value == math.floor(value)
-	end
-
-	@ExecSpace("ServerOnly")
 	method boolean FailLoad(string code)
 		self.LastErrorCode = code
 		self.CatalogReady = false
@@ -72,7 +66,7 @@ script SnapshotMatchCatalogLogic extends Logic
 				minimum = tonumber(manifest:GetCell(row, "minRows")) or -1
 			end
 		end
-		if not self:IsInteger(minimum) or minimum < 1 then
+		if not _MasterDataValueLogic:IsInteger(minimum) or minimum < 1 then
 			return -1
 		end
 		return minimum
@@ -137,9 +131,9 @@ script SnapshotMatchCatalogLogic extends Logic
 			local sortOrder = tonumber(data:GetCell(row, "sortOrder"))
 			local note = data:GetCell(row, "operatorNote") or ""
 			local spec = specs[key]
-			if spec == nil or rules[key] ~= nil or not self:IsInteger(value)
+			if spec == nil or rules[key] ~= nil or not _MasterDataValueLogic:IsInteger(value)
 				or value < spec.minimum or value > spec.maximum or unit ~= spec.unit or note == ""
-				or not self:IsInteger(sortOrder) or sortOrder < 1 or seenOrder[sortOrder]
+				or not _MasterDataValueLogic:IsInteger(sortOrder) or sortOrder < 1 or seenOrder[sortOrder]
 				or data:GetCell(row, "enabled") ~= "true" then
 				return nil
 			end
@@ -184,7 +178,7 @@ script SnapshotMatchCatalogLogic extends Logic
 			local note = data:GetCell(row, "operatorNote") or ""
 			local key = bandId .. ":" .. tostring(optionOrder)
 			local inBand = false
-			if self:IsInteger(percent) then
+			if _MasterDataValueLogic:IsInteger(percent) then
 				inBand = (bandId == "LOW"
 					and percent >= rules.MIN_MATCH_PERCENT.value
 					and percent < rules.SIMILAR_MIN_PERCENT.value)
@@ -193,8 +187,8 @@ script SnapshotMatchCatalogLogic extends Logic
 						and percent <= rules.SIMILAR_MAX_PERCENT.value)
 					or (bandId == "HIGH" and percent > rules.SIMILAR_MAX_PERCENT.value and percent <= rules.HIGH_MAX_PERCENT.value)
 			end
-			if byId[bandId] == nil or not self:IsInteger(optionOrder) or optionOrder < 1 or seen[key]
-				or not self:IsInteger(percent) or not inBand or note == ""
+			if byId[bandId] == nil or not _MasterDataValueLogic:IsInteger(optionOrder) or optionOrder < 1 or seen[key]
+				or not _MasterDataValueLogic:IsInteger(percent) or not inBand or note == ""
 				or data:GetCell(row, "enabled") ~= "true" then
 				return nil
 			end
@@ -228,7 +222,7 @@ script SnapshotMatchCatalogLogic extends Logic
 			local slotIndex = tonumber(data:GetCell(row, "slotIndex"))
 			local bandId = data:GetCell(row, "bandId") or ""
 			local note = data:GetCell(row, "operatorNote") or ""
-			if not self:IsInteger(slotIndex) or slotIndex < 1 or slotIndex > rules.RIVAL_COUNT_MAX.value
+			if not _MasterDataValueLogic:IsInteger(slotIndex) or slotIndex < 1 or slotIndex > rules.RIVAL_COUNT_MAX.value
 				or pattern[slotIndex] ~= nil or counts[bandId] == nil or note == ""
 				or data:GetCell(row, "enabled") ~= "true" then
 				return nil
@@ -265,12 +259,12 @@ script SnapshotMatchCatalogLogic extends Logic
 				sense = tonumber(data:GetCell(row, "sense")), luck = tonumber(data:GetCell(row, "luck")),
 				roleTag = data:GetCell(row, "roleTag") or "", rangeTag = data:GetCell(row, "rangeTag") or "",
 				operatorNote = data:GetCell(row, "operatorNote") or "" }
-			if not self:IsInteger(item.memberIndex) or item.memberIndex < 1 or members[item.memberIndex] ~= nil
-				or not self:IsInteger(item.level) or item.level < 1
-				or not self:IsInteger(item.power) or item.power < rules.COMBATANT_POWER_MIN.value
-				or not self:IsInteger(item.str) or item.str < 1 or not self:IsInteger(item.agi) or item.agi < 1
-				or not self:IsInteger(item.int) or item.int < 1 or not self:IsInteger(item.vit) or item.vit < 1
-				or not self:IsInteger(item.sense) or item.sense < 1 or not self:IsInteger(item.luck) or item.luck < 1
+			if not _MasterDataValueLogic:IsInteger(item.memberIndex) or item.memberIndex < 1 or members[item.memberIndex] ~= nil
+				or not _MasterDataValueLogic:IsInteger(item.level) or item.level < 1
+				or not _MasterDataValueLogic:IsInteger(item.power) or item.power < rules.COMBATANT_POWER_MIN.value
+				or not _MasterDataValueLogic:IsInteger(item.str) or item.str < 1 or not _MasterDataValueLogic:IsInteger(item.agi) or item.agi < 1
+				or not _MasterDataValueLogic:IsInteger(item.int) or item.int < 1 or not _MasterDataValueLogic:IsInteger(item.vit) or item.vit < 1
+				or not _MasterDataValueLogic:IsInteger(item.sense) or item.sense < 1 or not _MasterDataValueLogic:IsInteger(item.luck) or item.luck < 1
 				or item.roleTag == "" or item.rangeTag == "" or item.operatorNote == ""
 				or data:GetCell(row, "enabled") ~= "true" then
 				return nil

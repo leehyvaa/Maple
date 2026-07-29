@@ -10,7 +10,10 @@
 - UI는 DataStorage를 직접 읽지 않고 Local Player의 Bridge를 호출한다.
 - 서버는 UI Entity를 참조하지 않는다.
 - 기준 해상도는 1920×1080 중앙 원점이며 모바일 터치 대상은 최소 88×88 px이다.
-- handler와 timer는 저장하고 OnEndPlay에서 해제한다.
+- handler와 timer는 저장하고 **`OnEndPlay`에서만** 해제한다. 화면 라우팅마다 호출되는 세션 리셋
+  (`ResetSession`)은 일시 상태(선택·필터·스크롤·타이머)만 초기화하고 `ButtonClickEvent` 구독은
+  건드리지 않는다 — 섞으면 라우팅 1회로 버튼이 조용히 무반응이 된다
+  ([아키텍처 가이드](../Architecture_Guide.md) §9.3).
 - 팝업 닫기 버튼은 창 크기에 맞추고 제목·본문보다 위에 렌더링한다.
 - 배경과 같은 색의 글자, 잘린 문장, 겹치는 닫기 버튼을 허용하지 않는다.
 

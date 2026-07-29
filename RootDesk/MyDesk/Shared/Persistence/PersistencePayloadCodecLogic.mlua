@@ -1,20 +1,13 @@
 @Logic
 script PersistencePayloadCodecLogic extends Logic
 
-	-- Legacy codec routing (JSON_PACKED_1, ACTIVE_RUN_PACKED_1, CHARACTERS_PACKED_3) stays until
-	-- PersistenceRuntimePolicyCatalogLogic authorizes sunset. Prune alias rows in the same change.
+	-- The persistence boundary accepts only current codecs after the completed legacy sunset.
 
 	property string PassThroughCodecId = "PASS_THROUGH"
 
 	property string CharactersCodecId = "CHARACTERS_TEXT_KEYS_2"
 
 	property string ActiveRunCodecId = "ACTIVE_RUN_TEXT_KEYS_2"
-
-	property string CharactersPackedLegacyCodecId = "CHARACTERS_PACKED_3"
-
-	property string CharactersLegacyCodecId = "JSON_PACKED_1"
-
-	property string ActiveRunLegacyCodecId = "ACTIVE_RUN_PACKED_1"
 
 	-- Rewrite reason codes. needsRewrite alone conflates "stored without a codec wrapper" with
 	-- "stored by a legacy codec"; only the latter two gate the 2026-Q4 legacy sunset, so callers
@@ -37,8 +30,7 @@ script PersistencePayloadCodecLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method void OnBeginPlay()
 		-- Initializes persistence payload codec logic and its owned runtime resources.
-		log("DE-ARCH PERSISTENCE_CODEC_READY pattern=Strategy characters=TEXT_KEYS_2 activeRun=TEXT_KEYS_2"
-			.. " legacy=PACKED_1,PACKED_3")
+		log("DE-ARCH PERSISTENCE_CODEC_READY pattern=Strategy characters=TEXT_KEYS_2 activeRun=TEXT_KEYS_2")
 	end
 
 	@ExecSpace("ServerOnly")
@@ -47,52 +39,6 @@ script PersistencePayloadCodecLogic extends Logic
 		return codecId == self.PassThroughCodecId
 			or codecId == self.CharactersCodecId
 			or codecId == self.ActiveRunCodecId
-	end
-
-	@ExecSpace("ServerOnly")
-	method boolean IsLegacyCodecForDomain(string codecId, string domainKey)
-		-- Returns whether the current state satisfies the legacy codec for domain condition.
-		return (codecId == self.CharactersLegacyCodecId and domainKey == "Characters")
-			or (codecId == self.ActiveRunLegacyCodecId and domainKey == "ActiveRun")
-	end
-
-	@ExecSpace("ServerOnly")
-	method any CopyJsonSafe(any value)
-		-- Removes engine-only and empty branches before data crosses a JSON persistence boundary.
-		local valueType = type(value)
-		if valueType == "string" or valueType == "number" or valueType == "boolean" then
-			return value
-		end
-		if valueType ~= "table" then
-			return nil
-		end
-		local result = {}
-		local count = 0
-		local hasNumericKey = false
-		for key, _ in pairs(value) do
-			if type(key) == "number" then
-				hasNumericKey = true
-				break
-			end
-		end
-		if hasNumericKey then
-			for index = 1, #value do
-				local safeChild = self:CopyJsonSafe(value[index])
-				if safeChild ~= nil then
-					table.insert(result, safeChild)
-					count += 1
-				end
-			end
-			return count > 0 and result or nil
-		end
-		for key, child in pairs(value) do
-			local safeChild = type(key) == "string" and self:CopyJsonSafe(child) or nil
-			if safeChild ~= nil then
-				result[key] = safeChild
-				count += 1
-			end
-		end
-		return count > 0 and result or nil
 	end
 
 	@ExecSpace("ServerOnly")
@@ -149,38 +95,6 @@ script PersistencePayloadCodecLogic extends Logic
 				current.rewriteReason = self.RewriteReasonNone
 			end
 			return current
-		end
-		if self:IsLegacyCodecForDomain(storedCodecId, descriptor.domainKey or "") then
-			if not _PersistenceRuntimePolicyCatalogLogic:ShouldRetainLegacyDecoders() then
-				return { ok = false, code = "PERSIST_CODEC_LEGACY_SUNSET", logicalJson = "", needsRewrite = false,
-					rewriteReason = self.RewriteReasonLegacyCodec }
-			end
-			local legacy = _LegacyPersistencePackedCodecLogic:DecodePayload(raw, descriptor)
-			if legacy.ok then
-				legacy.rewriteReason = self.RewriteReasonLegacyCodec
-			elseif legacy.rewriteReason == nil then
-				legacy.rewriteReason = self.RewriteReasonNone
-			end
-			return legacy
-		end
-		if storedCodecId == self.CharactersPackedLegacyCodecId and descriptor.domainKey == "Characters" then
-			if not _PersistenceRuntimePolicyCatalogLogic:ShouldRetainLegacyDecoders() then
-				return { ok = false, code = "PERSIST_CODEC_LEGACY_SUNSET", logicalJson = "", needsRewrite = false,
-					rewriteReason = self.RewriteReasonLegacyIterative }
-			end
-			local legacyDescriptor = {
-				domainKey = descriptor.domainKey,
-				schemaVersion = descriptor.schemaVersion,
-				codecId = self.CharactersPackedLegacyCodecId
-			}
-			local decoded = _PersistenceIterativePackedCodecLogic:DecodePayload(raw, legacyDescriptor)
-			if decoded.ok then
-				decoded.needsRewrite = true
-				decoded.rewriteReason = self.RewriteReasonLegacyIterative
-			elseif decoded.rewriteReason == nil then
-				decoded.rewriteReason = self.RewriteReasonNone
-			end
-			return decoded
 		end
 		return { ok = false, code = "PERSIST_CODEC_UNSUPPORTED", logicalJson = "", needsRewrite = false,
 			rewriteReason = self.RewriteReasonNone }

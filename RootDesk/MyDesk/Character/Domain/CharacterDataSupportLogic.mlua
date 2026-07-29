@@ -76,9 +76,12 @@ script CharacterDataSupportLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method table ApplyCombatantPowerAndAppearance(table snapshot, table character, any inventory, any inventoryHandle,
+	method table ApplyCombatantPowerAndAppearance(table snapshot, table character, table inventoryDomain,
 		string characterId, integer matchingStatSum, integer slotSkillScore, integer uniqueSkillScore,
 		integer injuryPowerBp, integer probabilityScale)
+		-- Applies power and appearance while the inventory Component stays inside a domain bundle.
+		local inventory = inventoryDomain.data
+		local inventoryHandle = inventoryDomain.handle
 		local equipment = snapshot.equipmentBonuses or {}
 		local equipmentPowerScore = equipment.powerScore or 0
 		local statPointScore = _SkillGrowthRuleCatalogLogic:GetPowerScore("STAT_POINT", "ANY")
@@ -169,10 +172,107 @@ script CharacterDataSupportLogic extends Logic
 		local uniqueSkillScore = _SkillGrowthRuleCatalogLogic:GetPowerScore("UNIQUE_LEVEL", tostring(uniqueSkillLevel))
 		local snapshot = self:BuildCombatantSnapshotCore(character, stats, skillContext, injuryPowerBp)
 		snapshot = inventoryHandle:ProjectCombatSnapshot(characterId, snapshot)
-		local powerContext = self:ApplyCombatantPowerAndAppearance(snapshot, character, inventory, inventoryHandle,
+		local powerContext = self:ApplyCombatantPowerAndAppearance(snapshot, character, {
+				data = inventory,
+				handle = inventoryHandle
+			},
 			characterId, matchingStatSum, skillContext.slotSkillScore, uniqueSkillScore, injuryPowerBp, probabilityScale)
 		return self:FinalizeCombatantCombatStats(character, powerContext.snapshot, powerContext.equipment,
 			skillContext.generalSkillIds, powerContext.uninjuredMatchingPower, injuryPowerBp, probabilityScale)
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer ResolveStarterHighPotentialIndex(string ownerProfileCode)
+		-- Selects one stable high-potential slot independent of authored roster order.
+		local indexed = {}
+		local starterRoster = _CharacterProgressionRepositoryLogic:GetStarterRoster()
+		for rosterIndex, starter in ipairs(starterRoster) do
+			table.insert(indexed, { rosterIndex = rosterIndex, characterId = starter.characterId or "" })
+		end
+		if #indexed == 0 then
+			return 0
+		end
+		table.sort(indexed, function(a, b) return a.characterId < b.characterId end)
+		local seed = _CharacterGenerationCatalogLogic:StableHash(
+			(ownerProfileCode or "") .. ":starter-potential")
+		return indexed[(seed % #indexed) + 1].rosterIndex
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildStarterRoster(string ownerProfileCode)
+		-- Generates deterministic starter characters and validates their initial regular squads.
+		local characters = {}
+		local characterMap = {}
+		if not _CharacterProgressionRepositoryLogic:EnsureLoaded() then
+			return { ok = false }
+		end
+		local highPotentialIndex = self:ResolveStarterHighPotentialIndex(ownerProfileCode)
+		local memberIds = {}
+		local squadId = ""
+		local starterRoster = _CharacterProgressionRepositoryLogic:GetStarterRoster()
+		for starterIndex, starter in ipairs(starterRoster) do
+			local template = _CharacterTemplateCatalogLogic:Get(starter.templateId)
+			if template == nil then
+				log_error("DE-DATA STARTER_TEMPLATE_MISSING id=" .. starter.templateId)
+				return { ok = false }
+			end
+			local stats = {
+				str = template.str, agi = template.agi, int = template.int,
+				vit = template.vit, sense = template.sense, luck = template.luck
+			}
+			local generationSeed = _CharacterGenerationCatalogLogic:StableHash((ownerProfileCode or "")
+				.. ":starter:" .. (starter.characterId or tostring(starterIndex)))
+			local generatedCharacter = {
+				characterId = starter.characterId, templateId = template.templateId,
+				displayName = _CharacterGenerationCatalogLogic:GetUniqueName(characterMap, generationSeed),
+				nameSource = "GENERATED", identityVersion = 2,
+				appearance = _CharacterGenerationCatalogLogic:BuildAppearance(
+					generationSeed, nil, nil, nil),
+				level = 1, ability = template.ability,
+				potential = starterIndex == highPotentialIndex
+					and _CharacterGenerationCatalogLogic:GetRuleInteger("STARTER_HIGH_POTENTIAL", 0)
+					or _CharacterGenerationCatalogLogic:GetRuleInteger("STARTER_STANDARD_POTENTIAL", 0),
+				uniqueSkillId = _CombatSkillCatalogLogic:NormalizeUniqueSkillId(starter.uniqueSkillId),
+				uniqueSkillLevel = 1,
+				stats = stats,
+				skillSlots = { slot1 = "", slot2 = "", slot3 = "", slot4 = "", slot5 = "" },
+				personalityTag = _PersonalityPolicyLogic:SelectTag(
+					_CharacterGenerationCatalogLogic:StableHash((ownerProfileCode or "")
+						.. ":starter-personality:" .. (starter.characterId or tostring(starterIndex)))),
+				roleTag = starter.roleTag, attackType = starter.attackType
+			}
+			table.insert(characters, generatedCharacter)
+			characterMap[generatedCharacter.characterId] = generatedCharacter
+			if starter.isActive then
+				table.insert(memberIds, starter.characterId)
+			end
+			if squadId == "" then
+				squadId = starter.squadId
+			end
+		end
+		if not _SquadRuleCatalogLogic:EnsureLoaded()
+			or squadId == ""
+			or #memberIds ~= _SquadRuleCatalogLogic:GetInteger("REGULAR_MEMBER_REQUIRED") then
+			log_error("DE-DATA STARTER_SQUAD_POLICY_INVALID")
+			return { ok = false }
+		end
+		local defaultSquads = {}
+		local defaultSquadCount = _SquadRuleCatalogLogic:GetInteger("REGULAR_SQUAD_COUNT")
+		for slotIndex = 1, defaultSquadCount do
+			local defaultSquadId = slotIndex == 1 and squadId
+				or _SquadRuleCatalogLogic:BuildRegularSquadId(slotIndex)
+			if defaultSquadId == "" then
+				log_error("DE-DATA STARTER_SQUAD_ID_INVALID")
+				return { ok = false }
+			end
+			local defaultSquad = { squadId = defaultSquadId, version = 1 }
+			if slotIndex == 1 then
+				defaultSquad.memberIds = memberIds
+			end
+			table.insert(defaultSquads, defaultSquad)
+		end
+		return { ok = true, characters = characters, squadId = squadId,
+			defaultSquads = defaultSquads }
 	end
 
 end

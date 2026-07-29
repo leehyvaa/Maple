@@ -125,11 +125,102 @@ script UIScreenStateLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method any BindClick(table owner, Entity entity, any callback)
+		-- Records each click connection beside its owning handler table for one-shot cleanup.
+		if owner == nil or not isvalid(entity) or callback == nil then
+			return nil
+		end
+		if owner.__clickBindings == nil then
+			owner.__clickBindings = {}
+		end
+		local connection = entity:ConnectEvent(ButtonClickEvent, callback)
+		table.insert(owner.__clickBindings, { entity = entity, connection = connection })
+		return connection
+	end
+
+	@ExecSpace("ClientOnly")
+	method integer UnbindAll(table owner)
+		-- Disconnects every click connection registered through BindClick.
+		if owner == nil or owner.__clickBindings == nil then
+			return 0
+		end
+		local count = 0
+		for _, binding in ipairs(owner.__clickBindings) do
+			if binding ~= nil and isvalid(binding.entity) and binding.connection ~= nil then
+				binding.entity:DisconnectEvent(ButtonClickEvent, binding.connection)
+				count += 1
+			end
+		end
+		owner.__clickBindings = nil
+		return count
+	end
+
+	@ExecSpace("ClientOnly")
+	method string FormatRemainMs(number remainMs, string style, table options)
+		-- Formats the four countdown styles shared by product UI without owning screen copy.
+		local safeRemainMs = math.max(0, remainMs or 0)
+		local labels = options or {}
+		if style == "DISPATCH_COUNTDOWN" then
+			local totalSeconds = _PresentationUnitConversionLogic:MillisecondsToCeilSeconds(safeRemainMs)
+			local minutes = math.floor(totalSeconds / 60)
+			local seconds = totalSeconds % 60
+			if totalSeconds == 0 then
+				return labels.done or ""
+			end
+			if seconds == 0 then
+				return (labels.prefix or "") .. tostring(minutes) .. (labels.minute or "")
+			end
+			return (labels.prefix or "") .. string.format("%02d:%02d", minutes, seconds)
+		end
+		if style == "AUTO_DURATION" then
+			local totalMinutes = _PresentationUnitConversionLogic:MillisecondsToCeilMinutes(safeRemainMs)
+			local hours = _PresentationUnitConversionLogic:MinutesToFloorHours(totalMinutes)
+			local minutes = _PresentationUnitConversionLogic:RemainingMinutes(totalMinutes)
+			if hours > 0 then
+				return tostring(hours) .. (labels.hour or "")
+					.. tostring(minutes) .. (labels.minute or "")
+			end
+			if totalMinutes > 0 then
+				return tostring(totalMinutes) .. (labels.minute or "")
+			end
+			return tostring(_PresentationUnitConversionLogic:MillisecondsToCeilSeconds(safeRemainMs))
+				.. (labels.second or "")
+		end
+		if style == "MARKET_DURATION" then
+			local totalMinutes = _PresentationUnitConversionLogic:MillisecondsToFloorMinutes(safeRemainMs)
+			local hours = _PresentationUnitConversionLogic:MinutesToFloorHours(totalMinutes)
+			if _PresentationUnitConversionLogic:ContainsCompleteDay(hours) then
+				return tostring(_PresentationUnitConversionLogic:HoursToFloorDays(hours))
+					.. (labels.day or "")
+					.. tostring(_PresentationUnitConversionLogic:RemainingHours(hours))
+					.. (labels.dayHour or "")
+			end
+			return tostring(hours) .. (labels.hour or "")
+				.. tostring(_PresentationUnitConversionLogic:RemainingMinutes(totalMinutes))
+				.. (labels.minute or "")
+		end
+		if style == "CLOCK_HHMMSS" then
+			if (labels.millisecondsPerSecond or 0) <= 0 or (labels.secondsPerMinute or 0) <= 0
+				or (labels.minutesPerHour or 0) <= 0 then
+				return "-"
+			end
+			local totalSeconds = math.floor(safeRemainMs / labels.millisecondsPerSecond)
+			local secondsPerHour = labels.secondsPerMinute * labels.minutesPerHour
+			local hours = math.floor(totalSeconds / secondsPerHour)
+			local minutes = math.floor((totalSeconds % secondsPerHour) / labels.secondsPerMinute)
+			local seconds = totalSeconds % labels.secondsPerMinute
+			return string.format("%02d:%02d:%02d", hours, minutes, seconds)
+		end
+		log_warning("DE-U7 REMAIN_STYLE_UNKNOWN style=" .. tostring(style))
+		return "-"
+	end
+
+	@ExecSpace("ClientOnly")
 	method void OnBeginPlay()
 		-- Initializes the lower-level screen state before controllers begin routing.
 		self:HideLegacyControls()
 		self:HideModalRoots()
-		log("DE-UI STATE_READY dependencyDirection=controller-to-state")
+		log("DE-UI STATE_READY dependencyDirection=controller-to-state helpers=remain,click")
 	end
 
 end

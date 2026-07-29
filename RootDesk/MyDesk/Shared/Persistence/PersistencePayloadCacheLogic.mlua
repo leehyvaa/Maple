@@ -1,0 +1,69 @@
+@Logic
+script PersistencePayloadCacheLogic extends Logic
+
+	-- C-5. Every persisted domain component stored its state as one JSON string (PayloadJson) and
+	-- exposed it through GetData(), which ran a full _HttpService:JSONDecode on EVERY call. Reads
+	-- were charged the same price as writes: PlayerDBManagerComponent:BuildClientProjectionSignature
+	-- decoded all six player domains - 141,926 bytes - purely to read six integers, measured at
+	-- 72.75 ms per call, and it runs on every snapshot build.
+	--
+	-- The cache is keyed on the payload STRING, not on a dirty flag. That choice is deliberate:
+	-- roughly 123 sites across the codebase assign `component.PayloadJson = JSONEncode(data)`
+	-- directly, so any explicit invalidate/MarkDirty protocol would be silently bypassed by writers
+	-- that forgot to call it - and a stale cache here means serving wrong player state. Comparing
+	-- the payload string cannot go stale: if the bytes differ the cache misses, whoever wrote them.
+	-- A string compare on unchanged payloads is a length check plus memcmp, versus a parse whose
+	-- cost scales with document size.
+	--
+	-- Consequence callers must know: the returned table is SHARED, not a per-call copy. Two
+	-- GetData() calls on the same unchanged payload now return the SAME table, so a mutation that
+	-- is abandoned without persisting stays visible to the next reader. Every mutate-then-abandon
+	-- path was audited before this landed; the three that exist are idempotent default-fills
+	-- (`data.x = data.x or {}`), which are safe to retain. New early-return paths must not leave
+	-- meaningful partial mutations behind - persist them or do not make them.
+
+	property integer HitCount = 0
+	property integer MissCount = 0
+
+	@ExecSpace("ServerOnly")
+	method void OnBeginPlay()
+		-- Initializes persistence payload cache logic and its owned runtime resources.
+		log("DE-ARCH PERSISTENCE_PAYLOAD_CACHE_READY strategy=PayloadKeyedMemo scope=server")
+	end
+
+	-- Kept as ONE call on purpose. A three-call shape (IsHit / CountHit / Decode) was tried so a
+	-- cache hit could skip re-storing the payload string into the component property; it measured
+	-- SLOWER (45.25 ms vs 43.75 ms on the 6-domain signature path), because three cross-Logic
+	-- calls cost more than the one property write they avoided. Do not re-split without measuring.
+	@ExecSpace("ServerOnly")
+	method any Resolve(string domain, string payloadJson, string cachedJson, any cached)
+		-- Returns the decoded payload, reusing the caller's cached table when the payload is byte-identical.
+		if payloadJson == nil or payloadJson == "" then
+			return nil
+		end
+		if cached ~= nil and cachedJson == payloadJson then
+			self.HitCount += 1
+			return cached
+		end
+		self.MissCount += 1
+		return _HttpService:JSONDecode(payloadJson)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table Stats()
+		-- Returns cumulative decode-avoidance counters for cost auditing.
+		local total = self.HitCount + self.MissCount
+		return { hits = self.HitCount, misses = self.MissCount, total = total }
+	end
+
+	@ExecSpace("ServerOnly")
+	method void LogStats(string reason)
+		-- Emits the hit/miss census so the removed decode volume stays observable in logs.
+		local stats = self:Stats()
+		log("DE-PH3 PAYLOAD_CACHE reason=" .. tostring(reason)
+			.. " hits=" .. tostring(stats.hits)
+			.. " misses=" .. tostring(stats.misses)
+			.. " total=" .. tostring(stats.total))
+	end
+
+end

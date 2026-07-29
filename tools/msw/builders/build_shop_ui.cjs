@@ -165,6 +165,6 @@ b.write("ui/ShopUI.ui", {
   lint: true,
   strict: true,
   lint_verbose: true,
-    bind: { mlua: "RootDesk/MyDesk/UI/ShopUILogic.mlua", props },
+    bind: { mlua: "RootDesk/MyDesk/Season/UI/ShopUILogic.mlua", props },
 });
 console.log(JSON.stringify({ output: "ui/ShopUI.ui", entities: b.listEntities().length }));

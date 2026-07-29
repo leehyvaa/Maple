@@ -523,12 +523,12 @@ script ManualExplorationMapViewPolicyLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method table PlanMove(table run, table manual, boolean startPending, string awaitingLoadKind, string pendingCommand, table moveTargets, string targetNodeId)
+	method table PlanMove(table run, table manual, string requestPhase, table moveTargets, string targetNodeId)
 		-- Evaluates plan move without presentation side effects.
 		if manual == nil or run == nil then
 			return { accepted = false, status = _PresentationCopyCatalogLogic:Text("ui.manual.099"), reason = "RUN_NOT_READY" }
 		end
-		if startPending or awaitingLoadKind ~= "" or pendingCommand ~= "" then
+		if requestPhase ~= "IDLE" then
 			return { accepted = false, status = _PresentationCopyCatalogLogic:Text("ui.manual.100"), reason = "REQUEST_PENDING" }
 		end
 		for _, nodeId in ipairs(moveTargets or {}) do

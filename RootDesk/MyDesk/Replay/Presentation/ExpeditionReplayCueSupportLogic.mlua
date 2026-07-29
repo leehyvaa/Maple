@@ -129,7 +129,7 @@ script ExpeditionReplayCueSupportLogic extends Logic
 			end
 			_ExpeditionReplayMotionPresenterLogic:PlayAvatarAction(source, "alert", "alert",
 				SpriteAnimClipPlayType.Onetime, avatarPlayRate)
-			_TimerService:SetTimerOnce(function()
+			context.unitMotionTimerIds[cue.sourceId] = _TimerService:SetTimerOnce(function()
 				if self:IsReplayGenerationCurrent(context, replayGeneration)
 					and context.deadUnits[cue.sourceId] ~= true
 					and context.unitMotionStates[cue.sourceId] == "ATTACK" then
@@ -144,7 +144,7 @@ script ExpeditionReplayCueSupportLogic extends Logic
 				log("DE-PRESENTATION MONSTER_ATTACK source=" .. tostring(cue.sourceId)
 					.. " target=" .. tostring(cue.targetId) .. " skill=" .. tostring(cue.skillId or ""))
 			end
-			_TimerService:SetTimerOnce(function()
+			context.unitMotionTimerIds[cue.sourceId] = _TimerService:SetTimerOnce(function()
 				if self:IsReplayGenerationCurrent(context, replayGeneration)
 					and context.deadUnits[cue.sourceId] ~= true
 					and context.unitMotionStates[cue.sourceId] == "ATTACK" then
@@ -177,7 +177,7 @@ script ExpeditionReplayCueSupportLogic extends Logic
 		end
 		_ExpeditionReplayMotionPresenterLogic:PlayAvatarAction(source, action, partsAction,
 			SpriteAnimClipPlayType.Onetime, avatarPlayRate)
-		_TimerService:SetTimerOnce(function()
+		context.unitMotionTimerIds[cue.sourceId] = _TimerService:SetTimerOnce(function()
 			-- Returns the party avatar to idle only while the originating replay is still active.
 			if self:IsReplayGenerationCurrent(context, replayGeneration)
 				and context.deadUnits[cue.sourceId] ~= true
@@ -349,4 +349,3 @@ script ExpeditionReplayCueSupportLogic extends Logic
 	end
 
 end
-

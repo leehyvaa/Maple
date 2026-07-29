@@ -36,131 +36,6 @@ script SettlementLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method string RollSkillStoneGrade(table run, string dungeonGrade, string salt, boolean bossDrop)
-		-- Performs roll skill stone grade within the script's declared authority.
-		local grade = self:NormalizeProgressionGrade(dungeonGrade)
-		local gradeRule = _ResourceEconomyCatalogLogic:GetSettlementGrade(grade)
-		if gradeRule == nil then
-			return ""
-		end
-		local gradeOrder = _ResourceEconomyCatalogLogic:GetSettlementGradeOrder()
-		if #gradeOrder < 1 then
-			return ""
-		end
-		local weights = {}
-		for candidate, weight in pairs(gradeRule.skillStoneWeights) do
-			weights[candidate] = weight
-		end
-		if bossDrop then
-			local divisor = math.max(1, _ResourceEconomyCatalogLogic:GetSettlementNumber("BOSS_SKILL_GRADE_BOOST_DIVISOR"))
-			for index = #gradeOrder, 2, -1 do
-				local candidate = gradeOrder[index]
-				local lower = gradeOrder[index - 1]
-				weights[candidate] = (weights[candidate] or 0) + math.floor((weights[lower] or 0) / divisor)
-			end
-		end
-		local total = 0
-		for _, candidate in ipairs(gradeOrder) do
-			total += weights[candidate] or 0
-		end
-		local roll = self:StableRewardRoll(run, salt .. ":grade", total)
-		for _, candidate in ipairs(gradeOrder) do
-			local weight = weights[candidate] or 0
-			if roll < weight then
-				return candidate
-			end
-			roll -= weight
-		end
-		return gradeOrder[1]
-	end
-
-	@ExecSpace("ServerOnly")
-	method string SelectDroppedSkillId(table run, string grade, string salt)
-		-- Performs select dropped skill id within the script's declared authority.
-		if not _SkillDefinitionCatalogLogic:EnsureLoaded()
-			or not _SkillEconomyCatalogLogic:EnsureLoaded() then
-			return ""
-		end
-		local current = string.upper(grade or "LOW")
-		while current ~= "" do
-			local pool = _SkillDefinitionCatalogLogic:GetSkillIdsByGrade(current)
-			if #pool > 0 then
-				return pool[self:StableRewardRoll(run, salt .. ":skill", #pool) + 1]
-			end
-			current = _SkillEconomyCatalogLogic:LowerGrade(current)
-		end
-		return ""
-	end
-
-	@ExecSpace("ServerOnly")
-	method integer RollEquipmentLevel(table run, string dungeonGrade, string salt)
-		-- Performs roll equipment level within the script's declared authority.
-		local gradeRule = _ResourceEconomyCatalogLogic:GetSettlementGrade(dungeonGrade)
-		if gradeRule == nil then
-			return 0
-		end
-		local total = 0
-		for _, row in ipairs(gradeRule.equipmentLevelWeights) do
-			total += row.weight
-		end
-		local roll = self:StableRewardRoll(run, salt .. ":level", total)
-		for _, row in ipairs(gradeRule.equipmentLevelWeights) do
-			if roll < row.weight then
-				return row.level
-			end
-			roll -= row.weight
-		end
-		return gradeRule.equipmentLevelWeights[#gradeRule.equipmentLevelWeights].level
-	end
-
-	@ExecSpace("ServerOnly")
-	method string SelectDroppedEquipmentTemplate(table run, string dungeonGrade, string salt)
-		-- Performs select dropped equipment template within the script's declared authority.
-		if not _EquipmentCatalogLogic:EnsureLoaded() then
-			return ""
-		end
-		local gradeRule = _ResourceEconomyCatalogLogic:GetSettlementGrade(dungeonGrade)
-		if gradeRule == nil then
-			return ""
-		end
-		local slotWeightTotal = 0
-		for _, row in ipairs(gradeRule.equipmentSlotWeights) do
-			slotWeightTotal += row.weight
-		end
-		local slotRoll = self:StableRewardRoll(run, salt .. ":slot", slotWeightTotal)
-		local slot = ""
-		for _, row in ipairs(gradeRule.equipmentSlotWeights) do
-			if slotRoll < row.weight then
-				slot = row.slot
-				break
-			end
-			slotRoll -= row.weight
-		end
-		if slot == "" then
-			slot = gradeRule.equipmentSlotWeights[#gradeRule.equipmentSlotWeights].slot
-		end
-		local wantedLevel = self:RollEquipmentLevel(run, dungeonGrade, salt)
-		local bestLevel = 0
-		local pool = {}
-		for _, templateId in ipairs(_EquipmentCatalogLogic.TemplateOrder) do
-			local entry = _EquipmentCatalogLogic:Get(templateId)
-			if entry ~= nil and entry.slot == slot and entry.level <= wantedLevel then
-				if entry.level > bestLevel then
-					bestLevel = entry.level
-					pool = {}
-				end
-				if entry.level == bestLevel then
-					table.insert(pool, templateId)
-				end
-			end
-		end
-		if #pool == 0 then
-			return ""
-		end
-		return pool[self:StableRewardRoll(run, salt .. ":template", #pool) + 1]
-	end
-
-	@ExecSpace("ServerOnly")
 	method boolean RetainDiscreteDrop(table run, integer retainedBp, string salt)
 		-- Performs retain discrete drop within the script's declared authority.
 		local basisPoints = _ResourceEconomyCatalogLogic:GetSettlementNumber("BASIS_POINTS")
@@ -171,37 +46,6 @@ script SettlementLogic extends Logic
 			return false
 		end
 		return self:StableRewardRoll(run, salt .. ":retention", basisPoints) < retainedBp
-	end
-
-	@ExecSpace("ServerOnly")
-	method boolean AppendSkillStoneDrop(table items, table run, string grade, integer retainedBp, string salt, boolean bossDrop)
-		-- Performs append skill stone drop within the script's declared authority.
-		if not self:RetainDiscreteDrop(run, retainedBp, salt) then
-			return false
-		end
-		local stoneGrade = self:RollSkillStoneGrade(run, grade, salt, bossDrop)
-		local skillId = self:SelectDroppedSkillId(run, stoneGrade, salt)
-		if skillId == "" then
-			return false
-		end
-		table.insert(items, { templateId = "skill_stone." .. skillId,
-			skillId = skillId, kind = "SKILL_STONE", grade = stoneGrade, quantity = 1 })
-		return true
-	end
-
-	@ExecSpace("ServerOnly")
-	method boolean AppendEquipmentDrop(table items, table run, string grade, integer retainedBp, string salt)
-		-- Performs append equipment drop within the script's declared authority.
-		if not self:RetainDiscreteDrop(run, retainedBp, salt) then
-			return false
-		end
-		local templateId = self:SelectDroppedEquipmentTemplate(run, grade, salt)
-		local entry = templateId ~= "" and _EquipmentCatalogLogic:Get(templateId) or nil
-		if entry == nil then
-			return false
-		end
-		table.insert(items, { templateId = templateId, kind = "EQUIPMENT", itemLevel = entry.level, quantity = 1 })
-		return true
 	end
 
 	@ExecSpace("ServerOnly")
@@ -372,8 +216,13 @@ script SettlementLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method table ResumeAll(table run, any resources, any inventory, any characters, any history)
+	method table ResumeAll(table run, table domains)
 		-- Advances every idempotent stage; a saved intermediate state can resume safely.
+		local resources = domains.resources
+		local inventory = domains.inventory
+		local characters = domains.characters
+		local history = domains.history
+		log("DE-ARCH SETTLEMENT_RESUME_CONTRACT domainBundle=true run=" .. tostring(run.runId or ""))
 		local settlement = self:EnsureSettlement(run)
 		local guard = 0
 		local settlementGuardLimit = _ResourceEconomyCatalogLogic:GetSettlementNumber("SETTLEMENT_GUARD_LIMIT")
@@ -384,7 +233,7 @@ script SettlementLogic extends Logic
 			if guard > settlementGuardLimit then
 				return { ok = false, code = "SETTLEMENT_GUARD", settlement = settlement }
 			end
-			local result = self:ApplyCurrentStage(run, settlement, resources, inventory, characters, history)
+			local result = self:ApplyCurrentStage(run, settlement, domains)
 			if not result.ok then
 				return result
 			end
@@ -418,8 +267,12 @@ script SettlementLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method table ApplyCurrentStage(table run, table settlement, any resources, any inventory, any characters, any history)
+	method table ApplyCurrentStage(table run, table settlement, table domains)
 		-- Delegates ApplyCurrentStage while this class preserves its public compatibility boundary.
+		local resources = domains.resources
+		local inventory = domains.inventory
+		local characters = domains.characters
+		local history = domains.history
 		local resourceData = resources:GetData()
 		local result = _SettlementRewardSupportLogic:SupportApplyCurrentStage(
 			run,
@@ -457,27 +310,8 @@ script SettlementLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method void GrantExperience(table run, table settlement, any characters)
-		local charactersHandle = characters
-		-- Applies XP once, supporting several level-ups in one settlement.
-		local data = charactersHandle:GetData()
-		_CharacterPersistencePolicyLogic:NormalizeOperationLedger(data)
-		local operationId = settlement.settlementId .. ":experience"
-		if _CharacterPersistencePolicyLogic:HasOperation(data, operationId) then
-			return
-		end
-		for _, character in ipairs(data.characters) do
-			if self:Contains(run.memberIds, character.characterId) then
-				local applied = self:ApplyExperienceToCharacter(character, settlement.cargo.expPerCharacter, operationId)
-				local gained = applied.gainedLevels
-				if gained > 0 then
-					self:AddFact(settlement, "report.levelup", { characterId = character.characterId, levels = gained })
-				end
-			end
-		end
-		_CharacterPersistencePolicyLogic:MarkOperation(data, operationId)
-		data.dataVersion += 1
-		charactersHandle.PayloadJson = _HttpService:JSONEncode(data)
-		self:AddFact(settlement, "report.experience", { amount = settlement.cargo.expPerCharacter })
+		-- Delegates GrantExperience while this class preserves its public compatibility boundary.
+		_SettlementRewardSupportLogic:SupportGrantExperience(run, settlement, characters)
 	end
 
 	@ExecSpace("ServerOnly")
@@ -595,42 +429,8 @@ script SettlementLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method void UpdateHistory(table run, table settlement, any history)
-		local historyHandle = history
-		-- Stores bounded report facts rather than localized sentences.
-		local data = historyHandle:GetData()
-		data.entries = data.entries or { schemaVersion = 1 }
-		if data.entries[settlement.settlementId] ~= nil then
-			return
-		end
-		data.nextSequence = (data.nextSequence or 0) + 1
-		local endTick = run.combat ~= nil and (run.combat.endTick or 0) or (run.manual ~= nil and (run.manual.turn or 0) or 0)
-		data.entries[settlement.settlementId] = { sequence = data.nextSequence,
-			settlementId = settlement.settlementId,
-			runId = run.runId,
-			winner = run.winner,
-				settlementOutcome = run.settlementOutcome or "",
-				endTick = endTick,
-				reportFacts = settlement.reportFacts }
-		local count = 0
-		local oldestId = ""
-		local oldestSequence = 2147483647
-		for id, entry in pairs(data.entries) do
-			if id ~= "schemaVersion" then
-				count += 1
-				if (entry.sequence or 0) < oldestSequence then
-					oldestSequence = entry.sequence or 0
-					oldestId = id
-				end
-			end
-		end
-		local lifecycleRule = _CharacterLifecycleCatalogLogic:GetLifecycleRule()
-		local historyMaxEntries = lifecycleRule ~= nil and lifecycleRule.historyMaxEntries or 0
-		data.maxEntries = historyMaxEntries
-		if historyMaxEntries > 0 and count > historyMaxEntries and oldestId ~= "" then
-			data.entries[oldestId] = nil
-		end
-		data.dataVersion += 1
-		historyHandle.PayloadJson = _HttpService:JSONEncode(data)
+		-- Delegates UpdateHistory while this class preserves its public compatibility boundary.
+		_SettlementRewardSupportLogic:SupportUpdateHistory(run, settlement, history)
 	end
 
 	@ExecSpace("ServerOnly")

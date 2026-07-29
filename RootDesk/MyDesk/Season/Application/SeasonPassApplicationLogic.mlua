@@ -204,7 +204,8 @@ script SeasonPassApplicationLogic extends Logic
 			if result.characterMutated then
 				characters.PayloadJson = _HttpService:JSONEncode(characterData)
 			end
-			local committed = _PersistenceUnitOfWorkLogic:Commit(unitOfWork, "SHOP_PURCHASE", true, false)
+			local committed = _PersistenceUnitOfWorkLogic:Commit(unitOfWork,
+				{ reason = "SHOP_PURCHASE", saveAll = true, forceSave = false })
 			result.saveOk = committed.ok
 			if not result.saveOk then
 				result.ok = false
@@ -242,7 +243,8 @@ script SeasonPassApplicationLogic extends Logic
 		if result.ok and result.mutated then
 			resources.PayloadJson = _HttpService:JSONEncode(resourceData)
 			inventory.PayloadJson = _HttpService:JSONEncode(inventoryData)
-			local committed = _PersistenceUnitOfWorkLogic:Commit(unitOfWork, "FIRST_ESCAPE_REWARD", true, false)
+			local committed = _PersistenceUnitOfWorkLogic:Commit(unitOfWork,
+				{ reason = "FIRST_ESCAPE_REWARD", saveAll = true, forceSave = false })
 			result.saveOk = committed.ok
 			if not result.saveOk then
 				result.ok = false
@@ -269,7 +271,8 @@ script SeasonPassApplicationLogic extends Logic
 		end
 		local result = pending:AccelerateAutoExploration(squadId, jobId, clientActionId, resources)
 		if result.ok and result.mutated then
-			local committed = _PersistenceUnitOfWorkLogic:Commit(unitOfWork, "AUTO_ACCELERATE", true, false)
+			local committed = _PersistenceUnitOfWorkLogic:Commit(unitOfWork,
+				{ reason = "AUTO_ACCELERATE", saveAll = true, forceSave = false })
 			result.saveOk = committed.ok
 			log("DE-GDD09 AUTO_ACCELERATED squad=" .. squadId .. " job=" .. jobId
 				.. " saveOk=" .. tostring(result.saveOk == true))
@@ -292,7 +295,8 @@ script SeasonPassApplicationLogic extends Logic
 			clientActionId, DateTime.UtcNow.Elapsed)
 		if result.ok and result.mutated then
 			resources.PayloadJson = _HttpService:JSONEncode(resourceData)
-			local committed = _PersistenceUnitOfWorkLogic:Commit(unitOfWork, "SEASON_PASS_CLAIM", true, false)
+			local committed = _PersistenceUnitOfWorkLogic:Commit(unitOfWork,
+				{ reason = "SEASON_PASS_CLAIM", saveAll = true, forceSave = false })
 			result.saveOk = committed.ok
 			log("DE-GDD09 SEASON_REWARD track=" .. track .. " tier=" .. tostring(tier)
 				.. " saveOk=" .. tostring(result.saveOk == true))
@@ -315,7 +319,8 @@ script SeasonPassApplicationLogic extends Logic
 			clientActionId, DateTime.UtcNow.Elapsed)
 		if result.ok and result.mutated then
 			resources.PayloadJson = _HttpService:JSONEncode(resourceData)
-			local committed = _PersistenceUnitOfWorkLogic:Commit(unitOfWork, "HOME_COSMETIC", true, false)
+			local committed = _PersistenceUnitOfWorkLogic:Commit(unitOfWork,
+				{ reason = "HOME_COSMETIC", saveAll = true, forceSave = false })
 			result.saveOk = committed.ok
 			log("DE-GDD09 HOME_COSMETIC id=" .. cosmeticId .. " cost=" .. tostring(result.cost or 0)
 				.. " saveOk=" .. tostring(result.saveOk == true))
@@ -338,7 +343,8 @@ script SeasonPassApplicationLogic extends Logic
 			DateTime.UtcNow.Elapsed)
 		if result.ok and result.mutated then
 			resources.PayloadJson = _HttpService:JSONEncode(resourceData)
-			local committed = _PersistenceUnitOfWorkLogic:Commit(unitOfWork, "SEASON_XP_GRANT", true, false)
+			local committed = _PersistenceUnitOfWorkLogic:Commit(unitOfWork,
+				{ reason = "SEASON_XP_GRANT", saveAll = true, forceSave = false })
 			result.saveOk = committed.ok
 		end
 		return result
@@ -367,7 +373,8 @@ script SeasonPassApplicationLogic extends Logic
 			if result.characterMutated then
 				characters.PayloadJson = _HttpService:JSONEncode(characterData)
 			end
-			local committed = _PersistenceUnitOfWorkLogic:Commit(unitOfWork, "TRUSTED_ENTITLEMENT", true, false)
+			local committed = _PersistenceUnitOfWorkLogic:Commit(unitOfWork,
+				{ reason = "TRUSTED_ENTITLEMENT", saveAll = true, forceSave = false })
 			result.saveOk = committed.ok
 			log("DE-GDD09 ENTITLEMENT_APPLIED product=" .. productKind
 				.. " saveOk=" .. tostring(result.saveOk == true))

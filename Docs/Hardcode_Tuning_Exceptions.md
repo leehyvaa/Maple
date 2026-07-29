@@ -1,7 +1,15 @@
 # Hardcode Tuning 예외 등록
 
-최종 실측: **2026-07-27** (`node tools/msw/inventory/hardcode_inventory.cjs --summary`)
+최종 실측: **2026-07-28** (`node tools/msw/audit_release.cjs`의 `hardcode` 블록 = 게이트가 실행하는
+`hardcode_inventory.cjs --summary`와 같은 코드)
 운영자가 라이브 밸런스로 바꿀 값이 아닌 항목은 코드 유지가 정당합니다.
+
+> **현재 `tuningNumberCandidates` = 139, 기준선 = 151 (여유 12건).**
+> 2026-07-27의 151에서 12건이 줄어든 것은 W8 메서드 분해와 W13 레거시 코덱 제거의 부수 효과다.
+> 아래 파일별 판정표는 151건 시점 기록이므로 총계가 12건 많다.
+> 기준선을 139로 내리면 "1건만 늘어도 실패"가 복원되지만, 그것은 게이트 파일(`audit_baseline.json`)
+> 변경이므로 문서 갱신과 같은 커밋에서 하지 않았다. **기준선을 올리는 커밋만 거부 대상이고 내리는
+> 것은 허용**이므로, 다음 구조 작업에서 함께 조인다.
 
 ## 기준선 이력 — 왜 숫자가 세 번 바뀌었나
 
@@ -9,19 +17,20 @@
 |---|---:|---|
 | 2026-07-26 (본 문서 초판) | 85 | 초판 등록. 당시 검출기는 fixture/algorithm/protocol 분리가 불완전 |
 | 2026-07-26 (계획서 §0 실측) | 216 | 같은 날 독립 실측. 분류 버킷이 아직 분리되지 않아 fixture 상수까지 튜닝 후보로 집계 |
-| **2026-07-27 (현재 정본)** | **151** | F12-1 이행 — `fixtureNumberReferences`(138) / `algorithmNumberReferences`(101) / `protocolNumberReferences`(55)가 별 버킷으로 분리됨 |
+| 2026-07-27 | 151 | F12-1 이행 — `fixtureNumberReferences`(138) / `algorithmNumberReferences`(101) / `protocolNumberReferences`(55)가 별 버킷으로 분리됨. 기준선이 이 값으로 고정됨 |
+| **2026-07-28 (현재 정본)** | **139** | W8 메서드 분해 + W13 레거시 코덱 3파일 제거의 부수 효과. 기준선 151은 아직 그대로 |
 
-> ⚠️ 계획서 §9 R-7 항목은 "실측 216으로 갱신"이라고 지시하지만 **그 숫자는 이미 낡았다.**
-> 216은 fixture·algorithm 상수를 튜닝 후보로 오집계한 값이고, F12-1이 이행된 뒤의 실측은 151이다.
-> 지시서의 숫자를 그대로 옮겨 적는 것은 §9.4-9(지표를 만들어내는 것과 문제 해결은 다르다)의 재발이므로
-> 본 문서는 **재실행한 실측값**을 기록한다.
+> ⚠️ 5차 계획서(`Archive/Architecture_Improvement_Plan_5th_20260728.md`) §9 R-7 항목은
+> "실측 216으로 갱신"이라고 지시하지만 **그 숫자는 오집계였다.** 216은 fixture·algorithm 상수까지
+> 튜닝 후보로 센 값이다. 지시서의 숫자를 그대로 옮겨 적는 것은 "지표를 만들어내는 것과 문제 해결은
+> 다르다"의 재발이므로 본 문서는 항상 **재실행한 실측값**을 기록한다.
 
-## 분류 요약 (2026-07-27 실측)
+## 분류 요약 (2026-07-27 실측, 총계만 2026-07-28 재측정)
 
 | 분류 | 건수 | 판정 |
 |---|---:|---|
 | `presentationCopyCandidates` | 0 | 플레이어 노출 문자열은 LocaleDataSet 이관 완료 |
-| `tuningNumberCandidates` | **151** | 아래 파일별 재심사 |
+| `tuningNumberCandidates` | **139** (07-27 기준 151) | 아래 파일별 재심사 |
 | `validationNumberReferences` | 189 | 카탈로그 파싱 상한·스키마 불변 — **코드 유지** |
 | `fixtureNumberReferences` | 138 | 준비성 샘플·결정론 fixture — **코드 유지** |
 | `algorithmNumberReferences` | 101 | 결정론/리플레이 salt·계수 — **코드 유지** |
@@ -32,7 +41,7 @@
 
 스캔 범위: 263파일 / 후보 보유 241파일.
 
-## 튜닝 후보 151건 — 상위 파일별 판정
+## 튜닝 후보 상위 파일별 판정 (151건 시점 스냅샷)
 
 | 파일 | 건수 | 판정 |
 |---|---:|---|
@@ -64,18 +73,18 @@
 
 - `node tools/msw/inventory/hardcode_inventory.cjs --summary` — 후보 탐지
 - `node tools/msw/audit_release.cjs` — 릴리스 게이트
-- 본 문서 — 151건 예외 근거 (분기별 재심사 시 갱신)
+- 본 문서 — 예외 근거 (분기별 재심사 시 갱신)
 
 ### `TUNING_CANDIDATE_REGRESSION` — 배선 완료 (2026-07-27)
 
-계획서 §6 / F12-3이 요구한 **기준선 초과 시 게이트 실패** 규칙이 `audit_release.cjs`에 배선되었다.
+**기준선 초과 시 게이트 실패** 규칙이 `audit_release.cjs`에 배선되어 있다.
 
 - 임계값 정본: `tools/msw/audit_baseline.json`의 `tuningNumberCandidatesExFixture` = **151**
 - 측정 방식: 게이트가 `tools/msw/inventory/hardcode_inventory.cjs --summary`를 실행해
   `summary.tuningNumberCandidates`를 읽는다. 분류기를 게이트에 복제하지 않았으므로
   **본 문서가 인용한 숫자와 게이트가 강제하는 숫자는 항상 같은 코드에서 나온다.**
-- 실측 확인: 151 == 151 → 통과. 임계값을 150으로 낮춰 재실행하면
-  `TUNING_CANDIDATE_REGRESSION:actual=151:baseline=150`으로 게이트가 red가 되는 것까지 확인했다.
-- 기준선이 정확히 현재 실측과 같으므로 **새 튜닝 후보 숫자 1건만 늘어도 게이트가 실패한다.**
-  숫자를 추가해야 하면 같은 커밋에서 대응 Rule CSV로 이관해 총계를 유지한다.
-  기준선 값을 올리는 커밋은 §6 규정대로 거부한다.
+- 규칙 발동 실증: 임계값을 실측보다 1 낮춰 재실행하면
+  `TUNING_CANDIDATE_REGRESSION:actual=<n>:baseline=<n-1>`로 게이트가 red가 되는 것을 확인했다.
+- 2026-07-28 실측은 **139**로 기준선보다 12건 낮다. 즉 현재는 12건까지 늘어도 게이트가 잡지 않는다.
+  기준선을 139로 내려야 "1건만 늘어도 실패"가 복원된다. 숫자를 추가해야 하면 같은 커밋에서 대응
+  Rule CSV로 이관해 총계를 유지한다. **기준선 값을 올리는 커밋은 거부 대상이다.**

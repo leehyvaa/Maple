@@ -153,14 +153,16 @@ script FacilityManagementUILogic extends Logic
 			self.ScoutSlotInstantEntities[slotIndex] = instant
 			self.ScoutSlotStatusEntities[slotIndex] = _EntityService:GetEntityByPath(slotPath .. "/StatusText")
 			if isvalid(action) then
-				self.Handlers["scoutAction" .. tostring(slotIndex)] = action:ConnectEvent(ButtonClickEvent,
+				self.Handlers["scoutAction" .. tostring(slotIndex)] = _UIScreenStateLogic:BindClick(self.Handlers,
+					action,
 					function()
 						-- Invokes HandleScoutSlotAction with the value captured for this button.
 						self:HandleScoutSlotAction(slotIndex)
 					end)
 			end
 			if isvalid(instant) then
-				self.Handlers["scoutInstant" .. tostring(slotIndex)] = instant:ConnectEvent(ButtonClickEvent,
+				self.Handlers["scoutInstant" .. tostring(slotIndex)] = _UIScreenStateLogic:BindClick(self.Handlers,
+					instant,
 					function()
 						-- Invokes HandleScoutSlotInstant with the value captured for this button.
 						self:HandleScoutSlotInstant(slotIndex)
@@ -168,10 +170,12 @@ script FacilityManagementUILogic extends Logic
 			end
 		end
 		if isvalid(self.OpenFacilitiesEntity) then
-			self.Handlers.openFacilities = self.OpenFacilitiesEntity:ConnectEvent(ButtonClickEvent, self.OpenAllFacilities)
+			self.Handlers.openFacilities = _UIScreenStateLogic:BindClick(self.Handlers, self.OpenFacilitiesEntity,
+				self.OpenAllFacilities)
 		end
 		if isvalid(self.ScoutRevealCloseEntity) then
-			self.Handlers.closeReveal = self.ScoutRevealCloseEntity:ConnectEvent(ButtonClickEvent, self.CloseScoutReveal)
+			self.Handlers.closeReveal = _UIScreenStateLogic:BindClick(self.Handlers, self.ScoutRevealCloseEntity,
+				self.CloseScoutReveal)
 		end
 	end
 
@@ -207,10 +211,10 @@ script FacilityManagementUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method string FormatScoutRemaining(integer remainMs)
-		-- Preserves the public formatter while delegating unit ownership to the projected contract.
+		-- Formats the projected countdown through the shared UIShell style contract.
 		local units = self.Snapshot ~= nil and self.Snapshot.facilityRules ~= nil
 			and self.Snapshot.facilityRules.displayUnits or nil
-		return _FacilityManagementPresentationPolicyLogic:FormatScoutRemaining(remainMs, units)
+		return _UIScreenStateLogic:FormatRemainMs(remainMs, "CLOCK_HHMMSS", units)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -379,7 +383,7 @@ script FacilityManagementUILogic extends Logic
 		end
 		self.ScoutClockTimerId = _TimerService:SetTimerRepeat(function()
 			if self.ScreenRoot.Enable and self.OpenMode == "SCOUT" and self.Snapshot ~= nil then
-				self:RenderScoutSlots()
+				_FacilityManagementLifecycleSupportLogic:SupportRefreshScoutCountdowns("default")
 			end
 		end, refreshSeconds)
 	end
@@ -754,43 +758,8 @@ script FacilityManagementUILogic extends Logic
 		if self.Handlers == nil then
 			return
 		end
-		self.CloseButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.close)
-		self.RefreshButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.refresh)
-		self.ScoutUpgradeButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.scoutUpgrade)
-		self.ClinicUpgradeButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.clinicUpgrade)
-		self.AcademyUpgradeButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.rules)
-		self.PromotionSpeedButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.promotionSpeed)
-		self.SelectCharacterButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.selectCharacter)
-		self.ScoutJobButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.scout)
-		self.HealJobButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.healLight)
-		self.TrainJobButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.healHeavy)
-		self.PromoteJobButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.promote)
-		self.RetireButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.retire)
-		self.ReleaseButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.release)
-		self.ReleaseConfirmButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.releaseConfirm)
-		self.ReleaseCancelButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.releaseCancel)
-		self.ClaimButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.claim)
-		self.CancelButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.cancel)
-		self.AssignButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.assign)
-		self.UnassignButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.unassign)
-		for slot = 1, 3 do
-			local action = self.ScoutSlotActionEntities ~= nil and self.ScoutSlotActionEntities[slot] or nil
-			local instant = self.ScoutSlotInstantEntities ~= nil and self.ScoutSlotInstantEntities[slot] or nil
-			local actionHandler = self.Handlers["scoutAction" .. tostring(slot)]
-			local instantHandler = self.Handlers["scoutInstant" .. tostring(slot)]
-			if isvalid(action) and actionHandler ~= nil then
-				action:DisconnectEvent(ButtonClickEvent, actionHandler)
-			end
-			if isvalid(instant) and instantHandler ~= nil then
-				instant:DisconnectEvent(ButtonClickEvent, instantHandler)
-			end
-		end
-		if isvalid(self.OpenFacilitiesEntity) and self.Handlers.openFacilities ~= nil then
-			self.OpenFacilitiesEntity:DisconnectEvent(ButtonClickEvent, self.Handlers.openFacilities)
-		end
-		if isvalid(self.ScoutRevealCloseEntity) and self.Handlers.closeReveal ~= nil then
-			self.ScoutRevealCloseEntity:DisconnectEvent(ButtonClickEvent, self.Handlers.closeReveal)
-		end
+		local unwired = _UIScreenStateLogic:UnbindAll(self.Handlers)
+		log("DE-U7 FACILITY_UNWIRED handlers=" .. tostring(unwired))
 		self.Handlers = nil
 	end
 

@@ -51,15 +51,12 @@ script ManualExplorationMapGraphPresenterLogic extends Logic
 		-- Transition order: blank the map pool before the data-less screen becomes visible.
 		_ManualExplorationMapPresenterLogic:ClearMapGraph()
 		view:EnsurePollTimer()
-		view.PendingCommand = ""
 		view.PendingMoveFrom = ""
 		view.PendingMoveTo = ""
 		view.PendingCommandResult = nil
-		view.StartRequestPending = false
-		view.AwaitingLoadKind = "INITIAL"
+		view.RequestPhase = "LOADING:INITIAL"
 		view.PendingRequestId = ""
 		view.StartAttemptCount = 0
-		view.ConflictReloadPending = false
 		view.ScreenRoot.Enable = true
 		local mapWindow = view:GetMapWindow()
 		if isvalid(mapWindow) then
@@ -78,6 +75,11 @@ script ManualExplorationMapGraphPresenterLogic extends Logic
 	method void SupportRender(string sessionKey)
 		local view = self:GetRegisteredView(sessionKey)
 		if view == nil then return end
+		if not _ManualExplorationMapPresenterLogic:EnsurePoolTemplates(
+			view.NodePrefab, view.EdgePrefab, view.RivalPrefab) then
+			log("DE-MANUAL MAP_POOL_BINDING_DEFERRED")
+			return
+		end
 
 		-- Updates client presentation state for render.
 		view:ApplyDungeonTheme()
@@ -316,4 +318,3 @@ script ManualExplorationMapGraphPresenterLogic extends Logic
 	end
 
 end
-

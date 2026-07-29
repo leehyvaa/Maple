@@ -12,13 +12,14 @@
 // Source of truth: the per-profile census line emitted by PlayerDBManagerComponent on every
 // successful load:
 //
-//   DE-PERSIST CODEC_PROFILE_CENSUS state=<REWRITE_COMPLETE|LEGACY_PENDING> keys=N legacy=N
-//                                   unwrapped=N clean=N legacyKeys=a|b
+//   DE-PERSIST CODEC_PROFILE_CENSUS state=<REWRITE_COMPLETE|LEGACY_PENDING>
+//                                   profile=<pseudonymous token> session=<world-instance token>
+//                                   keys=N legacy=N unwrapped=N clean=N legacyKeys=a|b
 //
-// The denominator is the number of census lines (= profiles loaded). The numerator is the number of
-// lines with legacy=0. Note "unwrapped" rewrites are deliberately NOT counted as legacy: a plain
-// unwrapped payload still triggers a rewrite but does not depend on a legacy decoder, so it must not
-// hold the sunset open. That distinction is why rewriteReason exists in PersistencePayloadCodecLogic.
+// The denominator is the number of UNIQUE profile tokens, not the number of census lines. Repeated
+// loads of one account therefore cannot manufacture a 99% result. The last observation for each
+// profile wins, so a profile first observed as legacy and later observed after a successful rewrite
+// can become complete. Input log files must be passed in chronological order.
 //
 // LIMITATION (must stay in the report, not just in this comment): this is log-derived, so it only
 // covers profiles actually loaded in the sampled sessions. It is a lower-bound sample, NOT a
@@ -36,7 +37,13 @@ const DEFAULT_LOG_CANDIDATES = [
 ];
 
 function parseArgs(argv) {
-  const options = { logFiles: [], json: true, minSamples: 1 };
+  const options = {
+    logFiles: [],
+    minProfiles: 1,
+    minSessions: 1,
+    thresholdBp: 9900,
+    requireReady: false,
+  };
   for (let index = 2; index < argv.length; index += 1) {
     const arg = argv[index];
     if (arg === "--log") {
@@ -44,10 +51,23 @@ function parseArgs(argv) {
       if (!value) return { error: "MISSING_VALUE:--log" };
       options.logFiles.push(value);
       index += 1;
-    } else if (arg.startsWith("--min-samples=")) {
-      const value = Number(arg.slice("--min-samples=".length));
+    } else if (arg.startsWith("--min-profiles=") || arg.startsWith("--min-samples=")) {
+      const separator = arg.indexOf("=");
+      const value = Number(arg.slice(separator + 1));
       if (!Number.isFinite(value) || value < 1) return { error: `BAD_VALUE:${arg}` };
-      options.minSamples = value;
+      options.minProfiles = value;
+    } else if (arg.startsWith("--min-sessions=")) {
+      const value = Number(arg.slice("--min-sessions=".length));
+      if (!Number.isFinite(value) || value < 1) return { error: `BAD_VALUE:${arg}` };
+      options.minSessions = value;
+    } else if (arg.startsWith("--threshold-bp=")) {
+      const value = Number(arg.slice("--threshold-bp=".length));
+      if (!Number.isFinite(value) || value < 1 || value > 10000) {
+        return { error: `BAD_VALUE:${arg}` };
+      }
+      options.thresholdBp = value;
+    } else if (arg === "--require-ready") {
+      options.requireReady = true;
     } else {
       // Unknown arguments are rejected rather than ignored, matching
       // generate_class_roles.cjs which exits 2 on unknown input.
@@ -70,9 +90,13 @@ function parseCensusLines(text) {
     const unwrapped = readField(rawLine, "unwrapped");
     const clean = readField(rawLine, "clean");
     const keys = readField(rawLine, "keys");
-    if (legacy === null) continue;
+    const profile = readField(rawLine, "profile");
+    const session = readField(rawLine, "session");
+    if (legacy === null || profile === null || session === null) continue;
     const stateMatch = /\bstate=([A-Z_]+)/.exec(rawLine);
     samples.push({
+      profile: String(profile),
+      session: String(session),
       state: stateMatch ? stateMatch[1] : "UNKNOWN",
       keys: keys ?? 0,
       legacy,
@@ -81,6 +105,16 @@ function parseCensusLines(text) {
     });
   }
   return samples;
+}
+
+function aggregateProfiles(samples) {
+  const byProfile = new Map();
+  const sessions = new Set();
+  for (const sample of samples) {
+    byProfile.set(sample.profile, sample);
+    sessions.add(sample.session);
+  }
+  return { profiles: [...byProfile.values()], sessions };
 }
 
 function main() {
@@ -108,11 +142,15 @@ function main() {
     readFiles.push(rel);
   }
 
+  const censusLines = combined.split(/\r?\n/).filter((line) => line.includes(CENSUS_TOKEN)).length;
   const samples = parseCensusLines(combined);
-  const profiles = samples.length;
-  const legacyPending = samples.filter((s) => s.legacy > 0).length;
+  const aggregate = aggregateProfiles(samples);
+  const profiles = aggregate.profiles.length;
+  const sessions = aggregate.sessions.size;
+  const legacyPending = aggregate.profiles.filter((s) => s.legacy > 0).length;
   const rewriteComplete = profiles - legacyPending;
-  const unwrappedPending = samples.filter((s) => s.legacy === 0 && s.unwrapped > 0).length;
+  const unwrappedPending = aggregate.profiles
+    .filter((s) => s.legacy === 0 && s.unwrapped > 0).length;
 
   // Basis points, floored: 9899bp must not read as "99%" and unlock the gate.
   const completionBp = profiles > 0 ? Math.floor((rewriteComplete * 10000) / profiles) : 0;
@@ -122,17 +160,32 @@ function main() {
     measurement: "LOG_DERIVED_SAMPLE",
     logFiles: readFiles,
     missingLogFiles: missingFiles,
+    censusLines,
+    ignoredUnidentifiedLines: censusLines - samples.length,
+    identifiedObservations: samples.length,
     profilesSampled: profiles,
+    sessionsSampled: sessions,
     rewriteCompleteProfiles: rewriteComplete,
     legacyPendingProfiles: legacyPending,
     unwrappedPendingProfiles: unwrappedPending,
     completionBp,
     completionPercent: completionBp / 100,
-    sampleSufficient: profiles >= options.minSamples,
-    minSamples: options.minSamples,
+    completionThresholdBp: options.thresholdBp,
+    completionThresholdPercent: options.thresholdBp / 100,
+    profileSampleSufficient: profiles >= options.minProfiles,
+    sessionSampleSufficient: sessions >= options.minSessions,
+    sampleSufficient:
+      profiles >= options.minProfiles && sessions >= options.minSessions,
+    thresholdReached: profiles > 0 && completionBp >= options.thresholdBp,
+    sunsetReady:
+      profiles >= options.minProfiles
+      && sessions >= options.minSessions
+      && completionBp >= options.thresholdBp,
+    minProfiles: options.minProfiles,
+    minSessions: options.minSessions,
     caveat:
-      "Log-derived lower bound: covers only profiles loaded in the sampled sessions. "
-      + "Not a population census — do not authorize LEGACY_CODEC_SUNSET_ENABLED=1 from this alone.",
+      "Log-derived unique-profile sample: covers only profiles loaded in the sampled world instances. "
+      + "Not a population census; pass explicit multi-profile/session minimums with --require-ready.",
     failures: [],
   };
 
@@ -141,10 +194,24 @@ function main() {
     // It is reported as an explicitly unmeasured state so it can never be read as 100%.
     result.measurement = "NO_SAMPLE";
     result.note =
-      `No '${CENSUS_TOKEN}' lines found. Capture Play normal logs to a file and pass --log <path>. `
+      `No identified '${CENSUS_TOKEN}' lines found. Capture new Play normal logs to a file and `
+      + "pass --log <path>; legacy lines without profile/session tokens are ignored. "
       + "completionBp=0 here means UNMEASURED, not 0% complete.";
   }
 
+  if (options.requireReady && !result.sampleSufficient) {
+    result.failures.push(
+      `CODEC_REWRITE_SAMPLE_INSUFFICIENT:profiles=${profiles}/${options.minProfiles}`
+      + `:sessions=${sessions}/${options.minSessions}`,
+    );
+  }
+  if (options.requireReady && !result.thresholdReached) {
+    result.failures.push(
+      `CODEC_REWRITE_THRESHOLD_NOT_REACHED:${completionBp}/${options.thresholdBp}`,
+    );
+  }
+
+  result.ok = result.failures.length === 0;
   console.log(JSON.stringify(result, null, 2));
   if (result.failures.length > 0) process.exitCode = 1;
 }

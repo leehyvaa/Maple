@@ -75,7 +75,8 @@ script SkillEquipmentApplicationLogic extends Logic
 		if result.ok and result.mutated then
 			characterData.dataVersion += 1
 			characters.PayloadJson = _HttpService:JSONEncode(characterData)
-			local committed = _PersistenceUnitOfWorkLogic:Commit(unitOfWork, "SKILL_STONE_USE", true, false)
+			local committed = _PersistenceUnitOfWorkLogic:Commit(unitOfWork,
+				{ reason = "SKILL_STONE_USE", saveAll = true, forceSave = false })
 			if not committed.ok then
 				result.ok = false
 				result.code = "SAVE_FAILED"
@@ -114,7 +115,8 @@ script SkillEquipmentApplicationLogic extends Logic
 		if result.ok and result.mutated then
 			characterData.dataVersion += 1
 			characters.PayloadJson = _HttpService:JSONEncode(characterData)
-			local committed = _PersistenceUnitOfWorkLogic:Commit(unitOfWork, "SKILL_FRAGMENT_EXCHANGE", true, false)
+			local committed = _PersistenceUnitOfWorkLogic:Commit(unitOfWork,
+				{ reason = "SKILL_FRAGMENT_EXCHANGE", saveAll = true, forceSave = false })
 			if not committed.ok then
 				result.ok = false
 				result.code = "SAVE_FAILED"
@@ -154,7 +156,8 @@ script SkillEquipmentApplicationLogic extends Logic
 			if boundCharacterId ~= "" then
 				characters:BumpEquipmentVersion(boundCharacterId)
 			end
-			local committed = _PersistenceUnitOfWorkLogic:Commit(unitOfWork, "MAGIC_ENGRAVING", true, false)
+			local committed = _PersistenceUnitOfWorkLogic:Commit(unitOfWork,
+				{ reason = "MAGIC_ENGRAVING", saveAll = true, forceSave = false })
 			if not committed.ok then
 				result.ok = false
 				result.code = "SAVE_FAILED"
@@ -195,7 +198,8 @@ script SkillEquipmentApplicationLogic extends Logic
 		if result.ok and result.mutated then
 			data.dataVersion += 1
 			characters.PayloadJson = _HttpService:JSONEncode(data)
-			local committed = _PersistenceUnitOfWorkLogic:Commit(unitOfWork, "AWAKENING_STONE_USE", true, false)
+			local committed = _PersistenceUnitOfWorkLogic:Commit(unitOfWork,
+				{ reason = "AWAKENING_STONE_USE", saveAll = true, forceSave = false })
 			if not committed.ok then
 				result.ok = false
 				result.code = "SAVE_FAILED"
@@ -261,7 +265,8 @@ script SkillEquipmentApplicationLogic extends Logic
 		character.injury = { severity = "NONE", healCompleteAtUtcMs = 0 }
 		data.dataVersion += 1
 		characters.PayloadJson = _HttpService:JSONEncode(data)
-		local committed = _PersistenceUnitOfWorkLogic:Commit(unitOfWork, "INJURY_REMEDY_USE", true, false)
+		local committed = _PersistenceUnitOfWorkLogic:Commit(unitOfWork,
+			{ reason = "INJURY_REMEDY_USE", saveAll = true, forceSave = false })
 		if not committed.ok then
 			log_error("DE-GDD09 INJURY_REMEDY_SAVE_FAILED character=" .. characterId)
 			return self:Result(owner, { ok = false, code = "SAVE_FAILED", mutated = false })
@@ -298,7 +303,8 @@ script SkillEquipmentApplicationLogic extends Logic
 		end
 		local mutated = result.mutated == true or (rewardResult ~= nil and rewardResult.mutated == true)
 		if mutated then
-			local committed = _PersistenceUnitOfWorkLogic:Commit(unitOfWork, "EQUIPMENT_DISMANTLE", true, false)
+			local committed = _PersistenceUnitOfWorkLogic:Commit(unitOfWork,
+				{ reason = "EQUIPMENT_DISMANTLE", saveAll = true, forceSave = false })
 			result.saveOk = committed.ok
 			if not result.saveOk then
 				result.ok = false
@@ -348,7 +354,8 @@ script SkillEquipmentApplicationLogic extends Logic
 		end
 		local result = inventory:ApplyEquip(characterId, itemInstanceId, expectedVersion, clientActionId, characters)
 		if result.ok and result.mutated then
-			local committed = _PersistenceUnitOfWorkLogic:Commit(unitOfWork, "EQUIP_ITEM", true, false)
+			local committed = _PersistenceUnitOfWorkLogic:Commit(unitOfWork,
+				{ reason = "EQUIP_ITEM", saveAll = true, forceSave = false })
 			if not committed.ok then
 				result.ok = false
 				result.code = "SAVE_FAILED"
@@ -379,7 +386,8 @@ script SkillEquipmentApplicationLogic extends Logic
 		end
 		local result = inventory:ApplyUnequip(characterId, slot, expectedVersion, clientActionId, characters)
 		if result.ok and result.mutated then
-			local committed = _PersistenceUnitOfWorkLogic:Commit(unitOfWork, "UNEQUIP_ITEM", true, false)
+			local committed = _PersistenceUnitOfWorkLogic:Commit(unitOfWork,
+				{ reason = "UNEQUIP_ITEM", saveAll = true, forceSave = false })
 			if not committed.ok then
 				result.ok = false
 				result.code = "SAVE_FAILED"

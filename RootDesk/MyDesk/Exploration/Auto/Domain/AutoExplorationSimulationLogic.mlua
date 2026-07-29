@@ -2,12 +2,6 @@
 script AutoExplorationSimulationLogic extends Logic
 
 	@ExecSpace("ServerOnly")
-	method table GetDirectiveCatalog()
-		-- Returns the validated directive master rather than a duplicated code table.
-		return _AutoExplorationPolicyCatalogLogic:GetDirectiveCatalog()
-	end
-
-	@ExecSpace("ServerOnly")
 	method table BuildRivalRoster(integer seed, table publicSnapshots, integer nowUtcMs)
 		-- Freezes usable public squads and deterministic generated squads for one dispatched job.
 		local targetCount = _AutoExplorationPolicyCatalogLogic:GetInteger("RIVAL_ROSTER_TARGET_COUNT")
@@ -56,8 +50,8 @@ script AutoExplorationSimulationLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table BuildBlackboard(table run, table party, string directive)
-		-- Builds one immutable decision input from current party and authoritative run gauges.
-		return { schemaVersion = 2, directive = directive, nodeId = party.nodeId,
+		-- Builds a scalar decision snapshot; authority explicitly owns the borrowed mutable run/party references.
+		return { schemaVersion = 3, directive = directive, nodeId = party.nodeId,
 			supply = party.supply or 0, mobility = math.max(1, party.mobility or 1),
 			actionGauge = party.actionGauge or 0, knowledge = party.knowledge or 0,
 			trace = party.trace or 0, averageHp = party.hpPercent
@@ -67,7 +61,7 @@ script AutoExplorationSimulationLogic extends Logic
 			closureWarning = run.environment.closureWarning == true,
 			bossHp = run.environment.bossHp or 0, nodeLayout = run.frozenNodeLayout,
 			discoveredNodeTypes = party.discoveredNodeTypes or { schemaVersion = 1 },
-			run = run, party = party }
+			authority = { run = run, party = party } }
 	end
 
 	@ExecSpace("ServerOnly")
@@ -85,7 +79,7 @@ script AutoExplorationSimulationLogic extends Logic
 		if party.nodeId == _AutoExplorationPathfindingLogic:GetBossNodeId(run)
 			and run.environment.centralGateOpen == true then
 			if forcedHere or directive == survivalDirective
-				and _AutoExplorationDecisionLogic:ShouldVoluntarilyEscape(run, party, risk, false)
+				and _AutoExplorationDecisionLogic:ShouldVoluntarilyEscape(run, party, risk, { forced = false })
 				or run.environment.bossDefeated == true then
 				return "USE_CENTRAL_GATE"
 			end
@@ -100,7 +94,7 @@ script AutoExplorationSimulationLogic extends Logic
 			return ""
 		end
 		local voluntary = directive == survivalDirective
-			and _AutoExplorationDecisionLogic:ShouldVoluntarilyEscape(run, party, risk, false)
+			and _AutoExplorationDecisionLogic:ShouldVoluntarilyEscape(run, party, risk, { forced = false })
 		local defaultHp = _AutoExplorationPolicyCatalogLogic:GetInteger("DEFAULT_HP_PERCENT")
 		local emergencyPressure = run.environment.closureWarning == true
 			or risk >= _AutoExplorationPolicyCatalogLogic:GetInteger("EXIT_EMERGENCY_MIN_RISK")
@@ -552,4 +546,3 @@ script AutoExplorationSimulationLogic extends Logic
 	end
 
 end
-

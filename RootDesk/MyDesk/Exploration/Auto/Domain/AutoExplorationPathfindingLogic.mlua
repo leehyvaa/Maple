@@ -23,6 +23,23 @@ script AutoExplorationPathfindingLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method table GetIndexedNeighbors(table run, string nodeId, table edgeIndex)
+		-- Same filter as GetAvailableNeighbors, but reuses one prebuilt edge index across a whole search.
+		-- Without the index each neighbor test rescanned every edge, so a single search paid O(E^2).
+		-- Iteration order over the source list is untouched, so the produced list is byte-identical.
+		-- edgeIndex is required rather than optional: an optional `any` parameter would have to be
+		-- dereferenced defensively, which is exactly the self-injection shape the release gate forbids.
+		local result = {}
+		for _, neighbor in ipairs(_ExplorationRunQueryLogic:GetRunNeighbors(run, nodeId)) do
+			-- A missing key means no such edge, which IsEdgeClosed also reports as closed.
+			if edgeIndex.open[nodeId .. "|" .. neighbor] == true then
+				table.insert(result, neighbor)
+			end
+		end
+		return result
+	end
+
+	@ExecSpace("ServerOnly")
 	method integer GetRemainingTurns(table run)
 		-- Returns the authoritative number of actions remaining before forced dungeon closure.
 		if run == nil or run.environment == nil then
@@ -211,6 +228,13 @@ script AutoExplorationPathfindingLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method number GetIndexedEdgeCost(table edgeIndex, string fromNodeId, string toNodeId)
+		-- Index-backed twin of GetAuthoredEdgeCost. The absent-edge default stays 1 so a search that
+		-- reaches an unindexed pair scores exactly as the linear scan did.
+		return edgeIndex.cost[fromNodeId .. "|" .. toNodeId] or 1
+	end
+
+	@ExecSpace("ServerOnly")
 	method table DijkstraWeightedForParty(table run, table party, string startId, string targetId)
 		-- Computes supply-, gauge-, closure-, and risk-weighted cost with deterministic predecessor ties.
 		if startId == targetId then
@@ -254,6 +278,16 @@ script AutoExplorationPathfindingLogic extends Logic
 		local routeScale10 = _AutoExplorationPolicyCatalogLogic:GetInteger("ROUTE_COST_SCALE_10")
 		local distanceInfinity = _AutoExplorationPolicyCatalogLogic:GetInteger("PATH_DISTANCE_INFINITY")
 		local nodeIds = self:GetNodeIds(run)
+		-- One index for the whole search replaces two per-relaxation linear scans over edgeOrder
+		-- (authored cost, closed test). Frozen topology means it cannot go stale mid-search.
+		local edgeIndex = _ExplorationRunQueryLogic:BuildRunEdgeIndex(run)
+		-- GetMoveTicks branches on stepIndex <= 1 and nothing else, so the whole search has exactly two
+		-- possible results. Reading them once removes an ACTION_GAUGE_MAX catalog hop per relaxation.
+		local moveTicksFirst = self:GetMoveTicks(party, 1)
+		local moveTicksLater = self:GetMoveTicks(party, 2)
+		-- Entry risk is a property of the destination node, but the relaxation loop asked for it once per
+		-- incoming edge. run/party are fixed for the search, so per-node memoization returns the same value.
+		local entryRiskByNode = { schemaVersion = 1 }
 		for iteration = 1, #nodeIds + 1 do
 			local current = ""
 			local best = distanceInfinity
@@ -268,11 +302,15 @@ script AutoExplorationPathfindingLogic extends Logic
 				break
 			end
 			visited[current] = true
-			for _, neighbor in ipairs(self:GetAvailableNeighbors(run, current)) do
+			for _, neighbor in ipairs(self:GetIndexedNeighbors(run, current, edgeIndex)) do
 				local stepIndex = (edges[current] or 0) + 1
-				local moveTicks = self:GetMoveTicks(party, stepIndex)
-				local entryRisk = self:GetEntryRiskCost(run, party, neighbor)
-				local authoredCost = self:GetAuthoredEdgeCost(run, current, neighbor)
+				local moveTicks = stepIndex <= 1 and moveTicksFirst or moveTicksLater
+				local entryRisk = entryRiskByNode[neighbor]
+				if entryRisk == nil then
+					entryRisk = self:GetEntryRiskCost(run, party, neighbor)
+					entryRiskByNode[neighbor] = entryRisk
+				end
+				local authoredCost = self:GetIndexedEdgeCost(edgeIndex, current, neighbor)
 				local edgeCost10 = math.floor((moveSupply * supplyWeight10
 					+ math.floor(moveTicks * timeWeight10 * timeFactor10 / routeScale10)) * authoredCost)
 					+ entryRisk * riskWeight10
@@ -450,6 +488,11 @@ script AutoExplorationPathfindingLogic extends Logic
 		local first = { schemaVersion = 1, [startId] = startId }
 		local visited = { schemaVersion = 1 }
 		local pathInfinity = _AutoExplorationPolicyCatalogLogic:GetInteger("PATH_COST_INFINITY")
+		-- Graph-only probes pass run == nil and keep the unindexed neighbor path. Building an empty
+		-- index for that case keeps the parameter table-typed at every call site.
+		local indexed = run ~= nil
+		local edgeIndex = indexed and _ExplorationRunQueryLogic:BuildRunEdgeIndex(run)
+			or { cost = { schemaVersion = 1 }, open = { schemaVersion = 1 } }
 		for iteration = 1, #self:GetNodeIds(run) do
 			local current = ""
 			local best = pathInfinity
@@ -467,7 +510,8 @@ script AutoExplorationPathfindingLogic extends Logic
 				return { ok = true, nextNodeId = first[current], cost = best }
 			end
 			visited[current] = true
-			local neighbors = run == nil and self:GetNeighbors(current) or self:GetAvailableNeighbors(run, current)
+			local neighbors = indexed and self:GetIndexedNeighbors(run, current, edgeIndex)
+				or self:GetNeighbors(current)
 			for _, neighbor in ipairs(neighbors) do
 				local candidate = best + 1
 				if distance[neighbor] == nil or candidate < distance[neighbor] then

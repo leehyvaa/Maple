@@ -2,6 +2,9 @@
 script PendingJobComponent extends Component
 
 	property string PayloadJson = ""
+	-- C-5 decode memo; see PersistencePayloadCacheLogic for the shared-table contract.
+	property string CachedJson = ""
+	property any CachedData = nil
 
 	@ExecSpace("ServerOnly")
 	method void Hydrate(string payloadJson)
@@ -11,11 +14,13 @@ script PendingJobComponent extends Component
 
 	@ExecSpace("ServerOnly")
 	method table GetData()
-		-- Returns data for the current caller.
-		if self.PayloadJson == "" then
-			return nil
-		end
-		return _HttpService:JSONDecode(self.PayloadJson)
+		-- Returns data for the current caller, decoding only when the payload actually changed.
+		local payloadJson = self.PayloadJson
+		local resolved = _PersistencePayloadCacheLogic:Resolve("PendingJobs", payloadJson,
+			self.CachedJson, self.CachedData)
+		self.CachedJson = payloadJson
+		self.CachedData = resolved
+		return resolved
 	end
 
 	@ExecSpace("ServerOnly")
@@ -38,54 +43,6 @@ script PendingJobComponent extends Component
 	method string AutoJobKey(string squadId)
 		-- Performs auto job key within the script's declared authority.
 		return "AUTO:" .. squadId
-	end
-
-	@ExecSpace("ServerOnly")
-	method any CopyJsonSafe(any value)
-		-- MSW cannot infer an array/object type from a completely empty Lua table.
-		-- Frozen auto-exploration snapshots contain many optional collections, so
-		-- omit empty/engine-only branches and let readers restore them with `or {}`.
-		local valueType = type(value)
-		if valueType == "string" or valueType == "number" or valueType == "boolean" then
-			return value
-		end
-		if valueType ~= "table" then
-			return nil
-		end
-		local result = {}
-		local count = 0
-		local hasNumericKey = false
-		for key, _ in pairs(value) do
-			if type(key) == "number" then
-				hasNumericKey = true
-				break
-			end
-		end
-		if hasNumericKey then
-			-- JSON arrays must not also carry schemaVersion or other string keys.
-			for index = 1, #value do
-				local safeChild = self:CopyJsonSafe(value[index])
-				if safeChild ~= nil then
-					table.insert(result, safeChild)
-					count += 1
-				end
-			end
-			if count == 0 then
-				return nil
-			end
-			return result
-		end
-		for key, child in pairs(value) do
-			local safeChild = type(key) == "string" and self:CopyJsonSafe(child) or nil
-			if safeChild ~= nil then
-				result[key] = safeChild
-				count += 1
-			end
-		end
-		if count == 0 then
-			return nil
-		end
-		return result
 	end
 
 	@ExecSpace("ServerOnly")
@@ -159,12 +116,15 @@ script PendingJobComponent extends Component
 	end
 
 	@ExecSpace("ServerOnly")
-	method table ProjectAutoJobForClient(table job, boolean includeReplay)
-		-- Projects only JSON-safe fields and never recreates an untyped empty Lua table.
+	method table ProjectAutoJobForClient(table job, table projectionOptions)
+		-- Projects JSON-safe fields according to named client-projection options.
+		projectionOptions = projectionOptions or {}
+		local includeReplay = projectionOptions.includeReplay == true
+		log("DE-S6 AUTO_JOB_PROJECTION_OPTIONS includeReplay=" .. tostring(includeReplay))
 		if job == nil then
 			return nil
 		end
-		local projected = self:CopyJsonSafe(job)
+		local projected = _MasterDataValueLogic:CopyJsonSafe(job)
 		if projected == nil then
 			return nil
 		end
@@ -353,26 +313,33 @@ script PendingJobComponent extends Component
 	end
 
 	@ExecSpace("ServerOnly")
-	method table PreflightAutoExploration(string squadId, string dungeonId, string directive, string clientActionId, any squadComponent, any characterData, any inventory, any resources)
-		-- Delegates PreflightAutoExploration while this class preserves its public compatibility boundary.
+	method table PreflightAutoExploration(table autoStartRequest)
+		-- Accepts one named auto-start request while preserving the existing support-logic contract.
+		autoStartRequest = autoStartRequest or {}
+		log("DE-S6 PENDING_AUTO_PREFLIGHT_DTO squad=" .. tostring(autoStartRequest.squadId)
+			.. " dungeon=" .. tostring(autoStartRequest.dungeonId))
 		local data = self:GetData()
 		return _PendingJobSupportLogic:SupportPreflightAutoExploration(
 			data,
 			self.Entity,
 			self,
-			squadId,
-			dungeonId,
-			directive,
-			clientActionId,
-			squadComponent,
-			characterData,
-			inventory,
-			resources)
+			autoStartRequest.squadId or "",
+			autoStartRequest.dungeonId or "",
+			autoStartRequest.directive or "",
+			autoStartRequest.clientActionId or "",
+			autoStartRequest.squadComponent,
+			autoStartRequest.characterData,
+			autoStartRequest.inventory,
+			autoStartRequest.resources)
 	end
 
 	@ExecSpace("ServerOnly")
-	method table StartAutoExploration(string squadId, string dungeonId, string directive, string clientActionId, any squadComponent, any characterData, any inventory, any resources, string requestedRewardMode, table rivalSnapshotCandidates)
-		-- Delegates StartAutoExploration while this class preserves its public compatibility boundary.
+	method table StartAutoExploration(table autoStartRequest)
+		-- Accepts one named auto-start request while preserving the existing support-logic contract.
+		autoStartRequest = autoStartRequest or {}
+		log("DE-S6 PENDING_AUTO_START_DTO squad=" .. tostring(autoStartRequest.squadId)
+			.. " dungeon=" .. tostring(autoStartRequest.dungeonId)
+			.. " rewardMode=" .. tostring(autoStartRequest.requestedRewardMode))
 		local data = self:GetData()
 		if data == nil then
 			return { ok = false, code = "LOAD_NOT_READY", mutated = false }
@@ -381,16 +348,16 @@ script PendingJobComponent extends Component
 			data,
 			self.Entity,
 			self,
-			squadId,
-			dungeonId,
-			directive,
-			clientActionId,
-			squadComponent,
-			characterData,
-			inventory,
-			resources,
-			requestedRewardMode,
-			rivalSnapshotCandidates)
+			autoStartRequest.squadId or "",
+			autoStartRequest.dungeonId or "",
+			autoStartRequest.directive or "",
+			autoStartRequest.clientActionId or "",
+			autoStartRequest.squadComponent,
+			autoStartRequest.characterData,
+			autoStartRequest.inventory,
+			autoStartRequest.resources,
+			autoStartRequest.requestedRewardMode or "STANDARD",
+			autoStartRequest.rivalSnapshotCandidates or {})
 		if result.mutated == true and result.payloadJson ~= nil then
 			self.PayloadJson = result.payloadJson
 		end
@@ -595,100 +562,33 @@ script PendingJobComponent extends Component
 	end
 
 	@ExecSpace("ServerOnly")
-	method table BuildCharacterMap(any characterData)
-		local characterDataHandle = characterData
-		-- Builds character map from validated input without changing authority.
-		local result = {}
-		local data = characterDataHandle:GetData()
-		for _, character in ipairs(data.characters) do
-			result[character.characterId] = character
+	method table StartLifecycleJob(string kind, string characterId, string clientActionId, any characterData, any resources)
+		-- Keeps the aggregate API stable while lifecycle mutation runs in its support leaf.
+		local data = self:GetData()
+		if data == nil then
+			return { ok = false, code = "LOAD_NOT_READY", mutated = false }
+		end
+		local result = _PendingJobSupportLogic:SupportStartLifecycleJob(
+			data, self, kind, characterId, clientActionId, characterData, resources)
+		if result.payloadJson ~= nil then
+			self.PayloadJson = result.payloadJson
 		end
 		return result
 	end
 
 	@ExecSpace("ServerOnly")
-	method void CommitCharacterMap(any characterData, table characterMap)
-		local characterDataHandle = characterData
-		-- Performs commit character map within the script's declared authority.
-		local data = characterDataHandle:GetData()
-		local list = {}
-		for _, character in pairs(characterMap) do
-			table.insert(list, character)
-		end
-		table.sort(list, function(a, b) return a.characterId < b.characterId end)
-		data.characters = list
-		data.dataVersion += 1
-		characterDataHandle.PayloadJson = _HttpService:JSONEncode(data)
-	end
-
-	@ExecSpace("ServerOnly")
-	method table StartLifecycleJob(string kind, string characterId, string clientActionId, any characterData, any resources)
-		local resourcesHandle = resources
-		-- Starts lifecycle job and records its owned runtime state.
-		local lifecycle = self:EnsureLifecycle()
-		if lifecycle == nil then
+	method table StartRetirementJob(string characterId, string legacySkillId, string retirementRewardKind, string clientActionId, any characterData, any resources)
+		-- Keeps retirement validation and lifecycle mutation inside the same support boundary.
+		local data = self:GetData()
+		if data == nil then
 			return { ok = false, code = "LOAD_NOT_READY", mutated = false }
 		end
-		local characters = self:BuildCharacterMap(characterData)
-		local character = characters[characterId]
-		local rule = _FacilityLogic:GetJobRuleForState(kind, lifecycle, character)
-		if rule == nil then
-			return { ok = false, code = "JOB_KIND_INVALID", mutated = false }
+		local result = _PendingJobSupportLogic:SupportStartRetirementJob(
+			data, self, characterId, legacySkillId, retirementRewardKind,
+			clientActionId, characterData, resources)
+		if result.payloadJson ~= nil then
+			self.PayloadJson = result.payloadJson
 		end
-		local result = _FacilityLogic:StartJob(lifecycle,
-			characters,
-			kind,
-			characterId,
-			DateTime.UtcNow.Elapsed,
-			clientActionId)
-		if not result.ok or result.duplicate then
-			return { ok = result.ok, code = result.code, mutated = false, lifecycle = lifecycle, job = result.job }
-		end
-		local spent = resourcesHandle:SpendWalletOnce("lifecycle-cost:" .. clientActionId, result.job.costSnapshot or {})
-		if not spent.ok then
-			lifecycle.jobs[result.job.jobId] = nil
-			lifecycle.appliedOps[clientActionId] = nil
-			lifecycle.nextSequence -= 1
-			return { ok = false, code = spent.code, mutated = false, lifecycle = lifecycle }
-		end
-		local data = self:GetData()
-		data.lifecycle = lifecycle
-		data.dataVersion += 1
-		self.PayloadJson = _HttpService:JSONEncode(data)
-		return { ok = true, code = "OK", mutated = true, lifecycle = lifecycle, job = result.job }
-	end
-
-	@ExecSpace("ServerOnly")
-	method table StartRetirementJob(string characterId, string legacySkillId, string retirementRewardKind, string clientActionId, any characterData, any resources)
-		local characterDataHandle = characterData
-		-- Starts retirement job and records its owned runtime state.
-		local character = characterDataHandle:FindCharacter(characterId)
-		if character == nil then
-			return { ok = false, code = "CHARACTER_NOT_FOUND", mutated = false }
-		end
-		if not _FacilityLogic:IsRetirementRewardKind(retirementRewardKind) then
-			return { ok = false, code = "RETIREMENT_REWARD_INVALID", mutated = false }
-		end
-		local candidate = { ok = true, skillId = "", legacyLevel = 0, source = "NONE", originInstructorId = "" }
-		if retirementRewardKind == "INSTRUCTOR" then
-			candidate = _FacilityLogic:BuildRetirementCandidate(character, legacySkillId)
-			if not candidate.ok then
-				return { ok = false, code = candidate.code, mutated = false }
-			end
-		end
-		local result = self:StartLifecycleJob("RETIRE", characterId, clientActionId, characterData, resources)
-		if not result.ok or not result.mutated then
-			return result
-		end
-		result.job.retirementRewardKind = retirementRewardKind
-		result.job.legacySkillId = candidate.skillId
-		result.job.legacySkillLevel = candidate.legacyLevel
-		result.job.legacySource = candidate.source
-		result.job.legacyOriginInstructorId = candidate.originInstructorId or ""
-		local data = self:GetData()
-		data.lifecycle = result.lifecycle
-		data.dataVersion += 1
-		self.PayloadJson = _HttpService:JSONEncode(data)
 		return result
 	end
 
@@ -717,25 +617,17 @@ script PendingJobComponent extends Component
 
 	@ExecSpace("ServerOnly")
 	method table CancelLifecycleJob(string jobId, string clientActionId, any resources)
-		local resourcesHandle = resources
-		-- Returns whether the current state satisfies the cel lifecycle job condition.
-		local lifecycle = self:EnsureLifecycle()
-		if lifecycle == nil then
+		-- Keeps the aggregate API stable while cancellation and refund run in the support leaf.
+		local data = self:GetData()
+		if data == nil then
 			return { ok = false, code = "LOAD_NOT_READY", mutated = false }
 		end
-		local result = _FacilityLogic:CancelJob(lifecycle, jobId, clientActionId)
-		if not result.ok or result.duplicate then
-			return { ok = result.ok, code = result.code, mutated = false, lifecycle = lifecycle, job = result.job }
+		local result = _PendingJobSupportLogic:SupportCancelLifecycleJob(
+			data, self, jobId, clientActionId, resources)
+		if result.payloadJson ~= nil then
+			self.PayloadJson = result.payloadJson
 		end
-		local refunded = resourcesHandle:AddWalletOnce("lifecycle-refund:" .. clientActionId, result.refund)
-		if not refunded.ok then
-			return { ok = false, code = refunded.code, mutated = false, lifecycle = lifecycle, job = result.job }
-		end
-		local data = self:GetData()
-		data.lifecycle = lifecycle
-		data.dataVersion += 1
-		self.PayloadJson = _HttpService:JSONEncode(data)
-		return { ok = true, code = "OK", mutated = true, lifecycle = lifecycle, job = result.job, refund = result.refund }
+		return result
 	end
 
 	@ExecSpace("ServerOnly")
@@ -755,77 +647,47 @@ script PendingJobComponent extends Component
 
 	@ExecSpace("ServerOnly")
 	method table AssignLifecycleInstructor(string instructorId, string characterId, string clientActionId, any characterData)
-		-- Performs assign lifecycle instructor within the script's declared authority.
-		local lifecycle = self:EnsureLifecycle()
-		if lifecycle == nil then
+		-- Keeps instructor assignment behind the lifecycle support boundary.
+		local data = self:GetData()
+		if data == nil then
 			return { ok = false, code = "LOAD_NOT_READY", mutated = false }
 		end
-		local characters = self:BuildCharacterMap(characterData)
-		local result = _FacilityLogic:AssignInstructor(lifecycle, characters, instructorId, characterId, clientActionId)
-		if result.ok and not result.duplicate then
-			self:CommitCharacterMap(characterData, characters)
+		local result = _PendingJobSupportLogic:SupportAssignLifecycleInstructor(
+			data, self, instructorId, characterId, clientActionId, characterData)
+		if result.payloadJson ~= nil then
+			self.PayloadJson = result.payloadJson
 		end
-		local data = self:GetData()
-		data.lifecycle = lifecycle
-		if result.ok and not result.duplicate then
-			data.dataVersion += 1
-		end
-		self.PayloadJson = _HttpService:JSONEncode(data)
-		return { ok = result.ok, code = result.code, mutated = result.ok and not result.duplicate, lifecycle = lifecycle }
+		return result
 	end
 
 	@ExecSpace("ServerOnly")
 	method table UnassignLifecycleInstructor(string characterId, string clientActionId, any characterData)
-		-- Performs unassign lifecycle instructor within the script's declared authority.
-		local lifecycle = self:EnsureLifecycle()
-		if lifecycle == nil then
+		-- Keeps instructor release behind the lifecycle support boundary.
+		local data = self:GetData()
+		if data == nil then
 			return { ok = false, code = "LOAD_NOT_READY", mutated = false }
 		end
-		local characters = self:BuildCharacterMap(characterData)
-		local result = _FacilityLogic:UnassignInstructor(lifecycle, characters, characterId, clientActionId)
-		if result.ok and not result.duplicate then
-			self:CommitCharacterMap(characterData, characters)
+		local result = _PendingJobSupportLogic:SupportUnassignLifecycleInstructor(
+			data, self, characterId, clientActionId, characterData)
+		if result.payloadJson ~= nil then
+			self.PayloadJson = result.payloadJson
 		end
-		local data = self:GetData()
-		data.lifecycle = lifecycle
-		if result.ok and not result.duplicate then
-			data.dataVersion += 1
-		end
-		self.PayloadJson = _HttpService:JSONEncode(data)
-		return { ok = result.ok, code = result.code, mutated = result.ok and not result.duplicate, lifecycle = lifecycle }
+		return result
 	end
 
 	@ExecSpace("ServerOnly")
 	method table UpgradeLifecycleFacility(string facility, string clientActionId, any resources)
-		local resourcesHandle = resources
-		-- Performs upgrade lifecycle facility within the script's declared authority.
-		local lifecycle = self:EnsureLifecycle()
-		if lifecycle == nil then
+		-- Keeps facility validation, spending, and mutation inside the lifecycle support leaf.
+		local data = self:GetData()
+		if data == nil then
 			return { ok = false, code = "LOAD_NOT_READY", mutated = false }
 		end
-		local current = lifecycle.facilities[facility]
-		if current == nil or facility == "academy" then
-			return { ok = false, code = "FACILITY_INVALID", mutated = false }
+		local result = _PendingJobSupportLogic:SupportUpgradeLifecycleFacility(
+			data, self, facility, clientActionId, resources)
+		if result.payloadJson ~= nil then
+			self.PayloadJson = result.payloadJson
 		end
-		local costs = _FacilityLogic:GetFacilityUpgradeCost(facility, current)
-		if costs == nil then
-			return { ok = false, code = "FACILITY_MAX", mutated = false, lifecycle = lifecycle }
-		end
-		local spent = resourcesHandle:SpendWalletOnce("facility-cost:" .. clientActionId, costs)
-		if not spent.ok then
-			return { ok = false, code = spent.code, mutated = false, lifecycle = lifecycle }
-		end
-		local result = _FacilityLogic:UpgradeFacility(lifecycle, facility, clientActionId)
-		local data = self:GetData()
-		data.lifecycle = lifecycle
-		data.dataVersion += 1
-		self.PayloadJson = _HttpService:JSONEncode(data)
-		return { ok = result.ok,
-			code = result.code,
-			mutated = result.ok and not result.duplicate,
-			lifecycle = lifecycle,
-			level = result.level,
-			costs = costs }
+		return result
 	end
 
 	@ExecSpace("ServerOnly")

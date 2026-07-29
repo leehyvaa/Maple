@@ -58,12 +58,6 @@ script ChampionsLeagueCatalogLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method boolean IsInteger(any value)
-		-- Accepts only finite whole numbers from integer-authored dataset cells.
-		return type(value) == "number" and value == value and value == math.floor(value)
-	end
-
-	@ExecSpace("ServerOnly")
 	method boolean ParseBoolean(string raw, table target, string fieldName)
 		-- Parses one strict boolean cell into a target DTO and rejects ambiguous authoring values.
 		if raw == "true" then
@@ -107,7 +101,7 @@ script ChampionsLeagueCatalogLogic extends Logic
 				minimum = tonumber(manifest:GetCell(row, "minRows")) or -1
 			end
 		end
-		if not self:IsInteger(minimum) or minimum < 1 then
+		if not _MasterDataValueLogic:IsInteger(minimum) or minimum < 1 then
 			return -1
 		end
 		return minimum
@@ -176,9 +170,9 @@ script ChampionsLeagueCatalogLogic extends Logic
 			local note = data:GetCell(row, "operatorNote") or ""
 			local sortOrder = tonumber(data:GetCell(row, "sortOrder"))
 			local spec = specs[ruleKey]
-			if spec == nil or rules[ruleKey] ~= nil or not self:IsInteger(value)
+			if spec == nil or rules[ruleKey] ~= nil or not _MasterDataValueLogic:IsInteger(value)
 				or value < spec.minimum or value > spec.maximum or unit ~= spec.unit or note == ""
-				or not self:IsInteger(sortOrder) or sortOrder < 1 or seenOrder[sortOrder]
+				or not _MasterDataValueLogic:IsInteger(sortOrder) or sortOrder < 1 or seenOrder[sortOrder]
 				or data:GetCell(row, "enabled") ~= "true" then
 				return nil
 			end
@@ -224,9 +218,9 @@ script ChampionsLeagueCatalogLogic extends Logic
 				operatorNote = data:GetCell(row, "operatorNote") or "" }
 			if item.phaseId == "" or item.fieldName == "" or item.operatorNote == ""
 				or byId[item.phaseId] ~= nil or seenField[item.fieldName]
-				or not self:IsInteger(item.offsetBp) or item.offsetBp < 0
+				or not _MasterDataValueLogic:IsInteger(item.offsetBp) or item.offsetBp < 0
 				or item.offsetBp > rules.BASIS_POINTS_DENOMINATOR.value
-				or not self:IsInteger(item.sortOrder)
+				or not _MasterDataValueLogic:IsInteger(item.sortOrder)
 				or item.sortOrder < 1 or seenOrder[item.sortOrder]
 				or data:GetCell(row, "enabled") ~= "true" then
 				return nil
@@ -288,8 +282,8 @@ script ChampionsLeagueCatalogLogic extends Logic
 				operatorNote = data:GetCell(row, "operatorNote") or "" }
 			if item.leagueId == "" or item.dungeonGrade == "" or item.dungeonPrefix == ""
 				or item.operatorNote == "" or byId[item.leagueId] ~= nil
-				or not self:IsInteger(item.difficultyBp) or item.difficultyBp < 1
-				or not self:IsInteger(item.sortOrder) or item.sortOrder < 1 or seenOrder[item.sortOrder]
+				or not _MasterDataValueLogic:IsInteger(item.difficultyBp) or item.difficultyBp < 1
+				or not _MasterDataValueLogic:IsInteger(item.sortOrder) or item.sortOrder < 1 or seenOrder[item.sortOrder]
 				or data:GetCell(row, "enabled") ~= "true" then
 				return nil
 			end
@@ -330,10 +324,10 @@ script ChampionsLeagueCatalogLogic extends Logic
 				and self:ParseBoolean(data:GetCell(row, "restHealingReduced") or "", item, "restHealingReduced")
 				and self:ParseBoolean(data:GetCell(row, "fogEnabled") or "", item, "fogEnabled")
 			if item.mutationId == "" or item.operatorNote == "" or byId[item.mutationId] ~= nil
-				or not self:IsInteger(item.difficultyBp) or item.difficultyBp < 1
-				or not self:IsInteger(item.startingSupply) or item.startingSupply < 0
-				or not self:IsInteger(item.trapDamageBp) or item.trapDamageBp < 0
-				or not self:IsInteger(item.sortOrder) or item.sortOrder < 1 or seenOrder[item.sortOrder]
+				or not _MasterDataValueLogic:IsInteger(item.difficultyBp) or item.difficultyBp < 1
+				or not _MasterDataValueLogic:IsInteger(item.startingSupply) or item.startingSupply < 0
+				or not _MasterDataValueLogic:IsInteger(item.trapDamageBp) or item.trapDamageBp < 0
+				or not _MasterDataValueLogic:IsInteger(item.sortOrder) or item.sortOrder < 1 or seenOrder[item.sortOrder]
 				or not booleansOk or data:GetCell(row, "enabled") ~= "true" then
 				return nil
 			end
@@ -367,7 +361,7 @@ script ChampionsLeagueCatalogLogic extends Logic
 				operatorNote = data:GetCell(row, "operatorNote") or "" }
 			if item.terrainId == "" or not allowedStats[item.focusStat] or item.dungeonTheme == ""
 				or item.operatorNote == "" or byId[item.terrainId] ~= nil
-				or not self:IsInteger(item.sortOrder) or item.sortOrder < 1 or seenOrder[item.sortOrder]
+				or not _MasterDataValueLogic:IsInteger(item.sortOrder) or item.sortOrder < 1 or seenOrder[item.sortOrder]
 				or data:GetCell(row, "enabled") ~= "true" then
 				return nil
 			end
@@ -403,9 +397,9 @@ script ChampionsLeagueCatalogLogic extends Logic
 				unit = data:GetCell(row, "unit") or "", sortOrder = tonumber(data:GetCell(row, "sortOrder")),
 				operatorNote = data:GetCell(row, "operatorNote") or "" }
 			if not required[item.metricKey] or scores[item.metricKey] ~= nil or item.operatorNote == ""
-				or not self:IsInteger(item.coefficient) or item.coefficient < 0
-				or not self:IsInteger(item.cap) or item.cap < 0 or item.unit ~= required[item.metricKey]
-				or not self:IsInteger(item.sortOrder) or item.sortOrder < 1 or seenOrder[item.sortOrder]
+				or not _MasterDataValueLogic:IsInteger(item.coefficient) or item.coefficient < 0
+				or not _MasterDataValueLogic:IsInteger(item.cap) or item.cap < 0 or item.unit ~= required[item.metricKey]
+				or not _MasterDataValueLogic:IsInteger(item.sortOrder) or item.sortOrder < 1 or seenOrder[item.sortOrder]
 				or data:GetCell(row, "enabled") ~= "true" then
 				return nil
 			end
@@ -439,9 +433,9 @@ script ChampionsLeagueCatalogLogic extends Logic
 				sortOrder = tonumber(data:GetCell(row, "sortOrder")),
 				operatorNote = data:GetCell(row, "operatorNote") or "" }
 			if leagues.byId[item.leagueId] == nil or item.rewardTier == "" or item.operatorNote == ""
-				or not self:IsInteger(item.minRank) or not self:IsInteger(item.maxRank)
+				or not _MasterDataValueLogic:IsInteger(item.minRank) or not _MasterDataValueLogic:IsInteger(item.maxRank)
 				or item.minRank < 1 or item.maxRank < item.minRank or item.maxRank > rules.MAX_REWARD_RANK.value
-				or not self:IsInteger(item.sortOrder) or item.sortOrder < 1 or seenOrder[item.sortOrder]
+				or not _MasterDataValueLogic:IsInteger(item.sortOrder) or item.sortOrder < 1 or seenOrder[item.sortOrder]
 				or data:GetCell(row, "enabled") ~= "true" then
 				return nil
 			end
@@ -488,11 +482,11 @@ script ChampionsLeagueCatalogLogic extends Logic
 				sortOrder = tonumber(data:GetCell(row, "sortOrder")),
 				operatorNote = data:GetCell(row, "operatorNote") or "" }
 			if not required[item.placementKey] or placements[item.placementKey] ~= nil or item.operatorNote == ""
-				or not self:IsInteger(item.baseBonus) or item.baseBonus < 0
-				or not self:IsInteger(item.winBonus) or item.winBonus < 0
-				or not self:IsInteger(item.placementOrder) or item.placementOrder < 1
+				or not _MasterDataValueLogic:IsInteger(item.baseBonus) or item.baseBonus < 0
+				or not _MasterDataValueLogic:IsInteger(item.winBonus) or item.winBonus < 0
+				or not _MasterDataValueLogic:IsInteger(item.placementOrder) or item.placementOrder < 1
 				or (item.combineMode ~= "SET" and item.combineMode ~= "MAX")
-				or not self:IsInteger(item.sortOrder) or item.sortOrder < 1 or seenOrder[item.sortOrder]
+				or not _MasterDataValueLogic:IsInteger(item.sortOrder) or item.sortOrder < 1 or seenOrder[item.sortOrder]
 				or data:GetCell(row, "enabled") ~= "true" then
 				return nil
 			end
@@ -544,10 +538,10 @@ script ChampionsLeagueCatalogLogic extends Logic
 			local item = { slotIndex = tonumber(data:GetCell(row, "slotIndex")),
 				teamSuffix = data:GetCell(row, "teamSuffix") or "", displayName = data:GetCell(row, "displayName") or "",
 				sortOrder = tonumber(data:GetCell(row, "sortOrder")), operatorNote = data:GetCell(row, "operatorNote") or "" }
-			if not self:IsInteger(item.slotIndex) or item.slotIndex < 1
+			if not _MasterDataValueLogic:IsInteger(item.slotIndex) or item.slotIndex < 1
 				or item.slotIndex > rules.EXACT_SQUADS_PER_USER.value or slots[item.slotIndex] ~= nil
 				or item.teamSuffix == "" or item.displayName == "" or item.operatorNote == "" or seenSuffix[item.teamSuffix]
-				or not self:IsInteger(item.sortOrder) or item.sortOrder < 1 or seenOrder[item.sortOrder]
+				or not _MasterDataValueLogic:IsInteger(item.sortOrder) or item.sortOrder < 1 or seenOrder[item.sortOrder]
 				or data:GetCell(row, "enabled") ~= "true" then
 				return nil
 			end

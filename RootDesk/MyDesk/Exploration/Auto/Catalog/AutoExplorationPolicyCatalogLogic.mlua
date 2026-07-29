@@ -25,6 +25,8 @@ script AutoExplorationPolicyCatalogLogic extends Logic
 
 	property string LastErrorCode = ""
 
+	property table ReportedScalarFaults = nil
+
 	@ExecSpace("ServerOnly")
 	method void OnBeginPlay()
 		-- Loads and validates the complete auto-exploration policy before gameplay can start.
@@ -80,9 +82,11 @@ script AutoExplorationPolicyCatalogLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method boolean ValidateContinuousSort(table used, integer expectedCount)
 		-- Requires the exact contiguous sort-order range 1 through expectedCount.
+		-- Returns false (not nil) on a gap: the declared return type is boolean, and callers
+		-- treat this as a hard data fault, so a nil would silently widen the contract.
 		for sortOrder = 1, expectedCount do
 			if used[sortOrder] ~= true then
-				return nil
+				return false
 			end
 		end
 		return self:Count(used) == expectedCount
@@ -97,6 +101,9 @@ script AutoExplorationPolicyCatalogLogic extends Logic
 		self.Directives = nil
 		self.IsReady = false
 		self.LastErrorCode = code or "AUTO_POLICY_INVALID"
+		-- Reset fault suppression so a reload reports its own faults instead of inheriting the
+		-- previous load's "already logged" marks.
+		self.ReportedScalarFaults = {}
 		self:ValidationFail(code, "", 0, "")
 		return false
 	end
@@ -471,11 +478,36 @@ script AutoExplorationPolicyCatalogLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method integer GetInteger(string ruleId)
 		-- Returns one validated scalar primitive without exposing catalog state.
+		-- An unknown ruleId still answers 0 so callers keep their arithmetic contract, but the
+		-- miss is named in the log: a silent 0 is indistinguishable from an authored 0 and has
+		-- previously hidden typo'd rule keys until balance looked wrong in play.
 		if not self:EnsureLoaded() then
+			self:ReportScalarFault("AUTO_EXPLORATION_POLICY_NOT_LOADED", ruleId)
 			return 0
 		end
 		local entry = self.Scalars[ruleId or ""]
-		return entry ~= nil and entry.integerValue or 0
+		if entry == nil then
+			self:ReportScalarFault("AUTO_EXPLORATION_POLICY_SCALAR_MISSING", ruleId)
+			return 0
+		end
+		return entry.integerValue or 0
+	end
+
+	@ExecSpace("ServerOnly")
+	method void ReportScalarFault(string code, string ruleId)
+		-- Names a scalar lookup fault once per code+key. Scalar getters are called from decision
+		-- loops (hundreds of sites, every exploration tick), so an unsuppressed log_error would
+		-- bury the rest of the console instead of surfacing the fault.
+		if self.ReportedScalarFaults == nil then
+			self.ReportedScalarFaults = {}
+		end
+		local key = code .. ":" .. tostring(ruleId or "")
+		if self.ReportedScalarFaults[key] == true then
+			return
+		end
+		self.ReportedScalarFaults[key] = true
+		log_error("DE-DATA " .. code .. " dataSet=AutoExplorationPolicyData row=0 column="
+			.. tostring(ruleId or ""))
 	end
 
 	@ExecSpace("ServerOnly")

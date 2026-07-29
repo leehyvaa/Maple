@@ -184,7 +184,14 @@ for(const file of bridgeLogicFiles){
     if(start<0)continue;
     const nextExec=text.indexOf("@ExecSpace",start+marker.length);
     const body=text.slice(start,nextExec>0?nextExec:text.length);
-    if(!body.includes("AuthorizeMutation")&&!body.includes("AuthorizeRead")&&!body.includes("AuthorizeBootstrap")){
+    const hasDirectAuthorization=body.includes("AuthorizeMutation")
+      ||body.includes("AuthorizeRead")
+      ||body.includes("AuthorizeBootstrap");
+    const hasDispatchAuthorization=body.includes("_GameRequestBridgeSupportLogic:DispatchMutation(")
+      ||body.includes("_GameRequestBridgeSupportLogic:DispatchRead(")
+      ||body.includes("_GameRequestBridgeSupportLogic:DispatchJsonMutation(")
+      ||body.includes("_GameRequestBridgeSupportLogic:DispatchJsonRead(");
+    if(!hasDirectAuthorization&&!hasDispatchAuthorization){
       failures.push(`RPC_AUTH:${path.basename(file)}:${name}`);
     }
   }
@@ -702,6 +709,21 @@ for(const failure of masterData.failures)failures.push(failure);
 const baselineFile=path.join(root,"tools","msw","audit_baseline.json");
 let tuningNumberCandidates=null;
 let tuningCandidateBaseline=null;
+const fillerCommentPatterns=[
+  ["performsDeclaredAuthority",/^\s*--\s+Performs .+ within the script's declared authority\.\s*$/],
+  ["returnsCurrentCaller",/^\s*--\s+Returns .+ for the current caller\.\s*$/],
+  ["returnsStateCondition",/^\s*--\s+Returns whether the current state satisfies the .+ condition\.\s*$/],
+  ["buildsValidatedInput",/^\s*--\s+Builds .+ from validated input without changing authority\.\s*$/]
+];
+const fillerCommentCounts=Object.fromEntries(fillerCommentPatterns.map(([name])=>[name,0]));
+for(const file of mlua){
+  for(const line of fs.readFileSync(file,"utf8").split(/\r?\n/)){
+    for(const [name,pattern] of fillerCommentPatterns){
+      if(pattern.test(line))fillerCommentCounts[name]+=1;
+    }
+  }
+}
+let fillerCommentBaselines=null;
 if(!fs.existsSync(baselineFile))failures.push("AUDIT_BASELINE_MISSING:tools/msw/audit_baseline.json");
 else{
   let baseline=null;
@@ -712,6 +734,23 @@ else{
     if(!Number.isInteger(tuningCandidateBaseline)){
       failures.push(`TUNING_CANDIDATE_BASELINE_UNSET:${tuningCandidateBaseline===null?"null":String(tuningCandidateBaseline)}`);
       tuningCandidateBaseline=null;
+    }
+    fillerCommentBaselines=baseline.fillerCommentCounts;
+    if(fillerCommentBaselines===null||typeof fillerCommentBaselines!=="object"||Array.isArray(fillerCommentBaselines)){
+      failures.push("FILLER_COMMENT_BASELINE_UNSET:fillerCommentCounts");
+      fillerCommentBaselines=null;
+    }else{
+      for(const [name] of fillerCommentPatterns){
+        const measured=fillerCommentCounts[name];
+        const expected=fillerCommentBaselines[name];
+        if(!Number.isInteger(expected)||expected<0){
+          failures.push(`FILLER_COMMENT_BASELINE_UNSET:${name}=${String(expected)}`);
+          continue;
+        }
+        if(measured>expected){
+          failures.push(`FILLER_COMMENT_REGRESSION:pattern=${name}:actual=${measured}:baseline=${expected}`);
+        }
+      }
     }
   }
 }
@@ -793,6 +832,7 @@ const result={ok:failures.length===0,serverRpcCount,mluaFiles:mlua.length,codeBl
   phase0:{metrics:phase0.metrics,warningCount:phase0.warnings.length,registryLoaded:phase0.registryLoaded},
   masterData:masterData.metrics,
   hardcode:{tuningNumberCandidates,tuningCandidateBaseline},
+  conventions:{fillerComments:{total:Object.values(fillerCommentCounts).reduce((sum,count)=>sum+count,0),counts:fillerCommentCounts,baselines:fillerCommentBaselines}},
   gateScripts:{wired:regressionScripts.map(([script])=>script),deferred:[...deferredGateScripts.keys()]},
   warnings:[...phase0.warnings,...augmentedWarnings,...topicRoleCrossings,...masterData.warnings],
   failures};

@@ -10,15 +10,9 @@ script GameRequestBridgeMarketLogic extends Logic
 	@ExecSpace("Server")
 	method void RequestGetMarketReleaseQuote(GameRequestBridgeComponent s, string characterId, string requestId)
 		local userId = senderUserId
-		local authCode = _GameRequestBridgeSupportLogic:AuthorizeRead(s, userId, requestId)
-		if authCode ~= "OK" then
-			s:ReceiveResult("MarketReleaseQuote", false, authCode, "", "", 0, userId)
-			return
-		end
-		s:SendApplicationResult("MarketReleaseQuote",
-			_TransferMarketApplicationLogic:GetReleaseQuote(s.Entity,
-			characterId),
-			userId)
+		_GameRequestBridgeSupportLogic:DispatchRead(s, "MarketReleaseQuote", userId, requestId, function()
+			return _TransferMarketApplicationLogic:GetReleaseQuote(s.Entity, characterId)
+		end)
 	end
 
 	@ExecSpace("Server")
@@ -36,49 +30,34 @@ script GameRequestBridgeMarketLogic extends Logic
 	@ExecSpace("Server")
 	method void RequestQueryTransferMarket(GameRequestBridgeComponent s, string requestId)
 		local userId = senderUserId
-		local authCode = _GameRequestBridgeSupportLogic:AuthorizeRead(s, userId, requestId)
-		if authCode ~= "OK" then
-			s:ReceiveResult("QueryTransferMarket", false, authCode, "", "", 0, userId)
-			return
-		end
-		s:SendApplicationResult("QueryTransferMarket", _TransferMarketApplicationLogic:QueryMarket(s.Entity), userId)
+		_GameRequestBridgeSupportLogic:DispatchRead(s, "QueryTransferMarket", userId, requestId, function()
+			return _TransferMarketApplicationLogic:QueryMarket(s.Entity)
+		end)
 	end
 
 	@ExecSpace("Server")
 	method void RequestPlaceTransferBid(GameRequestBridgeComponent s, string listingId, integer amount, string clientActionId)
 		local userId = senderUserId
-		local authCode = _GameRequestBridgeSupportLogic:AuthorizeMutation(s, userId, clientActionId)
-		if authCode ~= "OK" then
-			s:ReceiveResult("PlaceTransferBid", false, authCode, "", "", 0, userId)
-			return
-		end
-		s:SendApplicationResult("PlaceTransferBid", _TransferMarketApplicationLogic:PlaceBid(
-			s.Entity, listingId, math.max(0, amount), clientActionId), userId)
+		_GameRequestBridgeSupportLogic:DispatchMutation(s, "PlaceTransferBid", userId, clientActionId, function()
+			return _TransferMarketApplicationLogic:PlaceBid(
+				s.Entity, listingId, math.max(0, amount), clientActionId)
+		end)
 	end
 
 	@ExecSpace("Server")
 	method void RequestGetMarketMailbox(GameRequestBridgeComponent s, string requestId)
 		local userId = senderUserId
-		local authCode = _GameRequestBridgeSupportLogic:AuthorizeRead(s, userId, requestId)
-		if authCode ~= "OK" then
-			s:ReceiveResult("GetMarketMailbox", false, authCode, "", "", 0, userId)
-			return
-		end
-		s:SendApplicationResult("GetMarketMailbox", _TransferMarketApplicationLogic:QueryMailbox(s.Entity), userId)
+		_GameRequestBridgeSupportLogic:DispatchRead(s, "GetMarketMailbox", userId, requestId, function()
+			return _TransferMarketApplicationLogic:QueryMailbox(s.Entity)
+		end)
 	end
 
 	@ExecSpace("Server")
 	method void RequestReadMarketMail(GameRequestBridgeComponent s, string mailId, string clientActionId)
 		local userId = senderUserId
-		local authCode = _GameRequestBridgeSupportLogic:AuthorizeMutation(s, userId, clientActionId)
-		if authCode ~= "OK" then
-			s:ReceiveResult("ReadMarketMail", false, authCode, "", "", 0, userId)
-			return
-		end
-		s:SendApplicationResult("ReadMarketMail",
-			_TransferMarketApplicationLogic:MarkMailRead(s.Entity,
-			mailId),
-			userId)
+		_GameRequestBridgeSupportLogic:DispatchMutation(s, "ReadMarketMail", userId, clientActionId, function()
+			return _TransferMarketApplicationLogic:MarkMailRead(s.Entity, mailId)
+		end)
 	end
 
 end

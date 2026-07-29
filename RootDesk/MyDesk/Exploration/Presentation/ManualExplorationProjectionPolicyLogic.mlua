@@ -145,7 +145,8 @@ script ManualExplorationProjectionPolicyLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method table BuildClientPartyProjection(any projector, table manual, table sourceParties, string playerPartyId, table playerParty)
+	method table BuildClientPartyProjection(PlayerRunStateComponent projector, table manual, table sourceParties, string playerPartyId, table playerParty)
+		-- Projects player and rival parties through the typed client snapshot projector.
 		local parties = { schemaVersion = sourceParties.schemaVersion or 1 }
 		if playerParty ~= nil then
 			parties[playerPartyId] = projector:ProjectClientPlayerParty(playerParty)
@@ -160,7 +161,8 @@ script ManualExplorationProjectionPolicyLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method table BuildClientGraphProjection(any projector, table manual, table playerParty)
+	method table BuildClientGraphProjection(PlayerRunStateComponent projector, table manual, table playerParty)
+		-- Projects the visible graph through the typed client snapshot projector.
 		local graph = manual.graph or {}
 		local visitedNodes = self:BuildClientVisitedNodeSet(playerParty)
 		local visibleNodes = self:BuildClientVisibleNodeSet(manual, playerParty)

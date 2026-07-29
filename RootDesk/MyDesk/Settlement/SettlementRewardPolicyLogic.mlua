@@ -1,8 +1,11 @@
 @Logic
 script SettlementRewardPolicyLogic extends Logic
 
+	property table ReportedRewardFaults = nil
+
 	@ExecSpace("ServerOnly")
 	method void OnBeginPlay()
+		self.ReportedRewardFaults = {}
 		log("DE-ARCH SETTLEMENT_REWARD_POLICY_READY")
 	end
 
@@ -39,22 +42,29 @@ script SettlementRewardPolicyLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method string RollSkillStoneGrade(table run, string dungeonGrade, string salt, boolean bossDrop)
-		-- Performs roll skill stone grade within the script's declared authority.
-		local grade = self:NormalizeProgressionGrade(dungeonGrade)
+	method string RollSkillStoneGrade(table dropRequest)
+		-- Rolls a skill-stone grade from one named drop request.
+		dropRequest = dropRequest or {}
+		local run = dropRequest.run
+		local salt = dropRequest.salt or ""
+		local grade = self:NormalizeProgressionGrade(dropRequest.grade or "")
 		local gradeRule = _ResourceEconomyCatalogLogic:GetSettlementGrade(grade)
+		-- "" still means "no drop" to the caller, but the two data faults below are named. Without
+		-- a log they are indistinguishable from an unlucky roll and read as a balance problem.
 		if gradeRule == nil then
+			self:ReportRewardFault("SETTLEMENT_GRADE_RULE_MISSING", grade)
 			return ""
 		end
 		local gradeOrder = _ResourceEconomyCatalogLogic:GetSettlementGradeOrder()
 		if #gradeOrder < 1 then
+			self:ReportRewardFault("SETTLEMENT_GRADE_ORDER_EMPTY", grade)
 			return ""
 		end
 		local weights = {}
 		for candidate, weight in pairs(gradeRule.skillStoneWeights) do
 			weights[candidate] = weight
 		end
-		if bossDrop then
+		if dropRequest.isBossDrop == true then
 			local divisor = math.max(1, _ResourceEconomyCatalogLogic:GetSettlementNumber("BOSS_SKILL_GRADE_BOOST_DIVISOR"))
 			for index = #gradeOrder, 2, -1 do
 				local candidate = gradeOrder[index]
@@ -82,6 +92,7 @@ script SettlementRewardPolicyLogic extends Logic
 		-- Performs select dropped skill id within the script's declared authority.
 		if not _SkillDefinitionCatalogLogic:EnsureLoaded()
 			or not _SkillEconomyCatalogLogic:EnsureLoaded() then
+			self:ReportRewardFault("SETTLEMENT_SKILL_CATALOG_NOT_LOADED", grade)
 			return ""
 		end
 		local current = string.upper(grade or "LOW")
@@ -92,7 +103,26 @@ script SettlementRewardPolicyLogic extends Logic
 			end
 			current = _SkillEconomyCatalogLogic:LowerGrade(current)
 		end
+		-- Walking the whole grade ladder without finding one skill id is a catalog fault, not an
+		-- unlucky roll: every reachable grade pool was empty.
+		self:ReportRewardFault("SETTLEMENT_SKILL_POOL_EMPTY", grade)
 		return ""
+	end
+
+	@ExecSpace("ServerOnly")
+	method void ReportRewardFault(string code, string grade)
+		-- Names a reward-selection data fault once per code+grade. Drop selection runs several
+		-- times per settlement, so an unsuppressed log_error would repeat for every roll.
+		if self.ReportedRewardFaults == nil then
+			self.ReportedRewardFaults = {}
+		end
+		local key = code .. ":" .. tostring(grade or "")
+		if self.ReportedRewardFaults[key] == true then
+			return
+		end
+		self.ReportedRewardFaults[key] = true
+		log_error("DE-DATA " .. code .. " dataSet=ResourceEconomyData row=0 column="
+			.. tostring(grade or ""))
 	end
 
 	@ExecSpace("ServerOnly")
@@ -120,10 +150,12 @@ script SettlementRewardPolicyLogic extends Logic
 	method string SelectDroppedEquipmentTemplate(table run, string dungeonGrade, string salt)
 		-- Performs select dropped equipment template within the script's declared authority.
 		if not _EquipmentCatalogLogic:EnsureLoaded() then
+			self:ReportRewardFault("SETTLEMENT_EQUIPMENT_CATALOG_NOT_LOADED", dungeonGrade)
 			return ""
 		end
 		local gradeRule = _ResourceEconomyCatalogLogic:GetSettlementGrade(dungeonGrade)
 		if gradeRule == nil then
+			self:ReportRewardFault("SETTLEMENT_GRADE_RULE_MISSING", dungeonGrade)
 			return ""
 		end
 		local slotWeightTotal = 0
@@ -177,12 +209,19 @@ script SettlementRewardPolicyLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method boolean AppendSkillStoneDrop(table items, table run, string grade, integer retainedBp, string salt, boolean bossDrop)
-		-- Performs append skill stone drop within the script's declared authority.
+	method boolean AppendSkillStoneDrop(table dropRequest)
+		-- Appends a skill stone according to one named drop request.
+		dropRequest = dropRequest or {}
+		local items = dropRequest.items or {}
+		local run = dropRequest.run
+		local grade = dropRequest.grade or ""
+		local retainedBp = dropRequest.retainedBp or 0
+		local salt = dropRequest.salt or ""
+		log("DE-S6 SKILL_STONE_DROP_OPTIONS boss=" .. tostring(dropRequest.isBossDrop == true))
 		if not self:RetainDiscreteDrop(run, retainedBp, salt) then
 			return false
 		end
-		local stoneGrade = self:RollSkillStoneGrade(run, grade, salt, bossDrop)
+		local stoneGrade = self:RollSkillStoneGrade(dropRequest)
 		local skillId = self:SelectDroppedSkillId(run, stoneGrade, salt)
 		if skillId == "" then
 			return false
@@ -377,5 +416,4 @@ script SettlementRewardPolicyLogic extends Logic
 	end
 
 end
-
 

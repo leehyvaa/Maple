@@ -59,6 +59,24 @@ script AutoExplorationUILogic extends Logic
 
 	property integer TimerId = 0
 
+	property integer ReplayTimerId = 0
+
+	property number CountdownIntervalSeconds = 1
+
+	property number ReplayStepSeconds = 0.1
+
+	property number ReplayEventSeconds = 0.8
+
+	property table DirectiveLabels = nil
+
+	property table ResultLabels = nil
+
+	property table ReplayCommandLabels = nil
+
+	property table CountdownLabels = nil
+
+	property string LastCountdownText = ""
+
 	property string SelectedDungeonId = "DUN_LOW_FOREST"
 
 	property string SelectedDungeonName = ""
@@ -76,9 +94,54 @@ script AutoExplorationUILogic extends Logic
 	property integer ReplaySpeed = 1
 
 	@ExecSpace("ClientOnly")
+	method void InitializePresentationCache()
+		-- Freezes session-stable timer rules and labels outside the polling path.
+		self.SelectedDungeonName = _PresentationCopyCatalogLogic:Text("ui.auto.075")
+		self.CountdownIntervalSeconds = math.max(1,
+			_UIPresentationRuleCatalogLogic:GetNumber("AUTO_POLL_INTERVAL_SECONDS"))
+		self.ReplayStepSeconds = _UIPresentationRuleCatalogLogic:GetNumber("AUTO_REPLAY_STEP_SECONDS")
+		self.ReplayEventSeconds = _UIPresentationRuleCatalogLogic:GetNumber("AUTO_REPLAY_EVENT_SECONDS")
+		self.DirectiveLabels = {
+			SAFE = _PresentationCopyCatalogLogic:Text("ui.auto.001"),
+			FAST = _PresentationCopyCatalogLogic:Text("ui.auto.002"),
+			TREASURE = _PresentationCopyCatalogLogic:Text("ui.auto.003"),
+			BOSS = _PresentationCopyCatalogLogic:Text("ui.auto.004"),
+			default = _PresentationCopyCatalogLogic:Text("ui.auto.005")
+		}
+		self.ResultLabels = {
+			COMPLETE = _PresentationCopyCatalogLogic:Text("ui.auto.006"),
+			BLOCKED = _PresentationCopyCatalogLogic:Text("ui.auto.007"),
+			default = _PresentationCopyCatalogLogic:Text("ui.auto.008")
+		}
+		self.ReplayCommandLabels = {
+			AUTO_START = _PresentationCopyCatalogLogic:Text("ui.auto.009"),
+			AI_DECISION = _PresentationCopyCatalogLogic:Text("ui.auto.010"),
+			AUTO_MINIGAME = _PresentationCopyCatalogLogic:Text("ui.auto.011"),
+			AUTO_EVENT = _PresentationCopyCatalogLogic:Text("ui.auto.012"),
+			AUTO_MONSTER_BATTLE = _PresentationCopyCatalogLogic:Text("ui.auto.013"),
+			AUTO_ENCOUNTER = _PresentationCopyCatalogLogic:Text("ui.auto.014"),
+			AUTO_RIVAL_BATTLE = _PresentationCopyCatalogLogic:Text("ui.auto.015"),
+			MOVE_PARTY = _PresentationCopyCatalogLogic:Text("ui.auto.016"),
+			EVENT_CHOICE = _PresentationCopyCatalogLogic:Text("ui.auto.017"),
+			OPEN_REST_PORTS = _PresentationCopyCatalogLogic:Text("ui.auto.018"),
+			EMERGENCY_ESCAPE = _PresentationCopyCatalogLogic:Text("ui.auto.019"),
+			USE_CENTRAL_GATE = _PresentationCopyCatalogLogic:Text("ui.auto.020"),
+			default = _PresentationCopyCatalogLogic:Text("ui.auto.021")
+		}
+		self.CountdownLabels = {
+			claimable = _PresentationCopyCatalogLogic:Text("ui.auto.069"),
+			prefix = _PresentationCopyCatalogLogic:Text("ui.auto.070"),
+			suffix = _PresentationCopyCatalogLogic:Text("ui.auto.071"),
+			hour = _PresentationCopyCatalogLogic:Text("ui.auto.072"),
+			minute = _PresentationCopyCatalogLogic:Text("ui.auto.073"),
+			second = _PresentationCopyCatalogLogic:Text("ui.auto.074")
+		}
+	end
+
+	@ExecSpace("ClientOnly")
 	method void OnBeginPlay()
 		-- Initializes auto exploration ui logic and its owned runtime resources.
-		self.SelectedDungeonName = _PresentationCopyCatalogLogic:Text("ui.auto.075")
+		self:InitializePresentationCache()
 		self.Handlers = {}
 		self.Handlers.open = self.OpenButton.Entity:ConnectEvent(ButtonClickEvent, function()
 			-- Opens the screen from its launcher button.
@@ -130,25 +193,71 @@ script AutoExplorationUILogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method void EnsureTimer()
-		-- Ensures the timer contract is loaded and valid before use.
+	method void EnsureCountdownTimer()
+		-- Runs the deadline check at one-second resolution only while a dispatch is active.
 		if self.TimerId > 0 then
 			return
 		end
 		self.TimerId = _TimerService:SetTimerRepeat(self.Poll,
-			_UIPresentationRuleCatalogLogic:GetNumber("AUTO_POLL_INTERVAL_SECONDS"), 0)
+			self.CountdownIntervalSeconds, 0)
 		if self.TimerId == 0 then
-			log_error("DE-AUTO POLL_TIMER_FAILED")
+			log_error("DE-AUTO COUNTDOWN_TIMER_FAILED")
 		end
 	end
 
 	@ExecSpace("ClientOnly")
-	method void ClearTimer()
-		-- Stops timer and releases its owned runtime state.
+	method void EnsureReplayTimer()
+		-- Keeps replay cadence independent from the much slower countdown deadline check.
+		if self.ReplayTimerId > 0 then
+			return
+		end
+		self.ReplayTimerId = _TimerService:SetTimerRepeat(self.Poll, self.ReplayStepSeconds, 0)
+		if self.ReplayTimerId == 0 then
+			log_error("DE-AUTO REPLAY_TIMER_FAILED")
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ClearCountdownTimer()
+		-- Stops the dispatch deadline timer.
 		if self.TimerId > 0 then
 			_TimerService:ClearTimer(self.TimerId)
 		end
 		self.TimerId = 0
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ClearReplayTimer()
+		-- Stops the replay cadence timer.
+		if self.ReplayTimerId > 0 then
+			_TimerService:ClearTimer(self.ReplayTimerId)
+		end
+		self.ReplayTimerId = 0
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ClearTimer()
+		-- Stops every timer owned by this screen.
+		self:ClearCountdownTimer()
+		self:ClearReplayTimer()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SyncTimers()
+		-- Exactly one state-specific timer may own polling at a time.
+		local state = self.Job ~= nil and self.Job.state or "NONE"
+		if self.ReplayActive then
+			self:ClearCountdownTimer()
+			self:EnsureReplayTimer()
+		elseif state == "DISPATCHED" then
+			self:ClearReplayTimer()
+			self:EnsureCountdownTimer()
+		else
+			self:ClearTimer()
+		end
+		log("DE-U3 TIMER_STATE state=" .. tostring(state)
+			.. " countdown=" .. tostring(self.TimerId > 0)
+			.. " replay=" .. tostring(self.ReplayTimerId > 0))
 	end
 
 	@ExecSpace("ClientOnly")
@@ -164,37 +273,19 @@ script AutoExplorationUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method string DirectiveLabel(string directive)
 		-- Updates client presentation state for directive label.
-		local names = { SAFE = _PresentationCopyCatalogLogic:Text("ui.auto.001"),
-			FAST = _PresentationCopyCatalogLogic:Text("ui.auto.002"),
-			TREASURE = _PresentationCopyCatalogLogic:Text("ui.auto.003"),
-			BOSS = _PresentationCopyCatalogLogic:Text("ui.auto.004") }
-		return names[directive] or _PresentationCopyCatalogLogic:Text("ui.auto.005")
+		return self.DirectiveLabels[directive] or self.DirectiveLabels.default
 	end
 
 	@ExecSpace("ClientOnly")
 	method string ResultLabel(string status)
 		-- Updates client presentation state for result label.
-		local names = { COMPLETE = _PresentationCopyCatalogLogic:Text("ui.auto.006"),
-			BLOCKED = _PresentationCopyCatalogLogic:Text("ui.auto.007") }
-		return names[status] or _PresentationCopyCatalogLogic:Text("ui.auto.008")
+		return self.ResultLabels[status] or self.ResultLabels.default
 	end
 
 	@ExecSpace("ClientOnly")
 	method string ReplayCommandLabel(string command)
 		-- Updates client presentation state for replay command label.
-		local names = { AUTO_START = _PresentationCopyCatalogLogic:Text("ui.auto.009"),
-			AI_DECISION = _PresentationCopyCatalogLogic:Text("ui.auto.010"),
-			AUTO_MINIGAME = _PresentationCopyCatalogLogic:Text("ui.auto.011"),
-				AUTO_EVENT = _PresentationCopyCatalogLogic:Text("ui.auto.012"),
-				AUTO_MONSTER_BATTLE = _PresentationCopyCatalogLogic:Text("ui.auto.013"),
-			AUTO_ENCOUNTER = _PresentationCopyCatalogLogic:Text("ui.auto.014"),
-				AUTO_RIVAL_BATTLE = _PresentationCopyCatalogLogic:Text("ui.auto.015"),
-			MOVE_PARTY = _PresentationCopyCatalogLogic:Text("ui.auto.016"),
-				EVENT_CHOICE = _PresentationCopyCatalogLogic:Text("ui.auto.017"),
-				OPEN_REST_PORTS = _PresentationCopyCatalogLogic:Text("ui.auto.018"),
-			EMERGENCY_ESCAPE = _PresentationCopyCatalogLogic:Text("ui.auto.019"),
-				USE_CENTRAL_GATE = _PresentationCopyCatalogLogic:Text("ui.auto.020") }
-		return names[command] or _PresentationCopyCatalogLogic:Text("ui.auto.021")
+		return self.ReplayCommandLabels[command] or self.ReplayCommandLabels.default
 	end
 
 	@ExecSpace("ClientOnly")
@@ -279,7 +370,7 @@ script AutoExplorationUILogic extends Logic
 			self.SelectedSquadId = selection.squadId or self.SelectedSquadId
 		end
 		self.ScreenRoot.Enable = true
-		self:EnsureTimer()
+		self:ClearTimer()
 		self.DirectiveText.Text = self.SelectedDungeonName
 			.. _PresentationCopyCatalogLogic:Text("ui.auto.047")
 			.. self:DirectiveLabel(self.SelectedDirective)
@@ -351,9 +442,10 @@ script AutoExplorationUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void Poll()
-		-- Updates client presentation state for poll.
+		-- Runs only the branch owned by the currently active state-specific timer.
 		if self.ReplayActive then
 			self:UpdateReplay()
+			return
 		end
 		self:UpdateCountdown()
 	end
@@ -413,14 +505,14 @@ script AutoExplorationUILogic extends Logic
 				self:RenderReplayStep()
 			end
 		end
+		self:SyncTimers()
 	end
 
 	@ExecSpace("ClientOnly")
 	method void UpdateReplay()
 		-- Updates client presentation state for update replay.
-		self.ReplayElapsed += _UIPresentationRuleCatalogLogic:GetNumber("AUTO_REPLAY_STEP_SECONDS")
-		if self.ReplayElapsed < _UIPresentationRuleCatalogLogic:GetNumber("AUTO_REPLAY_EVENT_SECONDS")
-			/ math.max(1, self.ReplaySpeed) then
+		self.ReplayElapsed += self.ReplayStepSeconds
+		if self.ReplayElapsed < self.ReplayEventSeconds / math.max(1, self.ReplaySpeed) then
 			return
 		end
 		self.ReplayElapsed = 0
@@ -459,6 +551,7 @@ script AutoExplorationUILogic extends Logic
 	method void ReplaySkip()
 		-- Updates client presentation state for replay skip.
 		self.ReplayActive = false
+		self:ClearReplayTimer()
 		self.ReplayPanel.Enable = false
 		self.CompletePanel.Enable = true
 		log("DE-AUTO REPLAY_COMPLETE dungeon="
@@ -513,38 +606,31 @@ script AutoExplorationUILogic extends Logic
 			return
 		end
 		if self.Job.state == "CLAIMABLE" then
-			self.WaitingText.Text = _PresentationCopyCatalogLogic:Text("ui.auto.069")
+			if self.LastCountdownText ~= self.CountdownLabels.claimable then
+				self.LastCountdownText = self.CountdownLabels.claimable
+				self.WaitingText.Text = self.LastCountdownText
+			end
 			return
 		end
 		if self.Job.state ~= "DISPATCHED" then
 			return
 		end
 		local remain = math.max(0, self.Job.completeAtUtcMs - DateTime.UtcNow.Elapsed)
-		self.WaitingText.Text = _PresentationCopyCatalogLogic:Text("ui.auto.070")
-			.. self:FormatDuration(remain)
-			.. _PresentationCopyCatalogLogic:Text("ui.auto.071")
+		local nextText = self.CountdownLabels.prefix .. self:FormatDuration(remain) .. self.CountdownLabels.suffix
+		if self.LastCountdownText ~= nextText then
+			self.LastCountdownText = nextText
+			self.WaitingText.Text = nextText
+		end
 		if remain == 0 then
+			self:ClearCountdownTimer()
 			self:Refresh()
 		end
 	end
 
 	@ExecSpace("ClientOnly")
 	method string FormatDuration(number remainMs)
-		-- Updates client presentation state for format duration.
-		local totalMinutes = _PresentationUnitConversionLogic:MillisecondsToCeilMinutes(remainMs)
-		local hours = _PresentationUnitConversionLogic:MinutesToFloorHours(totalMinutes)
-		local minutes = _PresentationUnitConversionLogic:RemainingMinutes(totalMinutes)
-		if hours > 0 then
-			return tostring(hours)
-				.. _PresentationCopyCatalogLogic:Text("ui.auto.072")
-				.. tostring(minutes)
-				.. _PresentationCopyCatalogLogic:Text("ui.auto.073")
-		end
-		if totalMinutes > 0 then
-			return tostring(totalMinutes) .. _PresentationCopyCatalogLogic:Text("ui.auto.073")
-		end
-		return tostring(_PresentationUnitConversionLogic:MillisecondsToCeilSeconds(remainMs))
-			.. _PresentationCopyCatalogLogic:Text("ui.auto.074")
+		-- Delegates the cached-label duration style to the shared UIShell formatter.
+		return _UIScreenStateLogic:FormatRemainMs(remainMs, "AUTO_DURATION", self.CountdownLabels)
 	end
 
 	@ExecSpace("ClientOnly")

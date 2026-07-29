@@ -272,12 +272,10 @@ script ManualExplorationRequestPollSupportLogic extends Logic
 		view:ClearPollTimer()
 		view:StopAutoReplayTimer()
 		view.SessionActive = false
-		view.StartRequestPending = false
-		view.AwaitingLoadKind = ""
+		view.RequestPhase = "IDLE"
 		view.PendingRequestId = ""
 		view.RequestDeadline = 0
 		view.StartAttemptCount = 0
-		view.ConflictReloadPending = false
 	end
 
 	@ExecSpace("ClientOnly")
@@ -290,12 +288,10 @@ script ManualExplorationRequestPollSupportLogic extends Logic
 		view:ClearPollTimer()
 		view:StopAutoReplayTimer()
 		view.SessionActive = false
-		view.StartRequestPending = false
-		view.AwaitingLoadKind = ""
+		view.RequestPhase = "IDLE"
 		view.PendingRequestId = ""
 		view.RequestDeadline = 0
 		view.StartAttemptCount = 0
-		view.ConflictReloadPending = false
 		if view.Handlers == nil then
 			return
 		end
@@ -341,20 +337,17 @@ script ManualExplorationRequestPollSupportLogic extends Logic
 			return
 		end
 		local plan = _ManualExplorationRequestViewPolicyLogic:RecoverTimeout({ now = now,
-			requestTimeoutSeconds = view.RequestTimeoutSeconds, startRequestPending = view.StartRequestPending,
-			pendingCommand = view.PendingCommand, pendingMoveFrom = view.PendingMoveFrom, pendingMoveTo = view.PendingMoveTo,
-			pendingCommandResult = view.PendingCommandResult, awaitingLoadKind = view.AwaitingLoadKind,
-			pendingRequestId = view.PendingRequestId, conflictReloadPending = view.ConflictReloadPending,
+			requestTimeoutSeconds = view.RequestTimeoutSeconds, requestPhase = view.RequestPhase,
+			pendingMoveFrom = view.PendingMoveFrom, pendingMoveTo = view.PendingMoveTo,
+			pendingCommandResult = view.PendingCommandResult,
+			pendingRequestId = view.PendingRequestId,
 			requestDeadline = view.RequestDeadline })
 		local state = plan.state
-		view.StartRequestPending = state.startRequestPending
-		view.PendingCommand = state.pendingCommand
+		view.RequestPhase = state.requestPhase
 		view.PendingMoveFrom = state.pendingMoveFrom
 		view.PendingMoveTo = state.pendingMoveTo
 		view.PendingCommandResult = state.pendingCommandResult
-		view.AwaitingLoadKind = state.awaitingLoadKind
 		view.PendingRequestId = state.pendingRequestId
-		view.ConflictReloadPending = state.conflictReloadPending
 		view.RequestDeadline = state.requestDeadline
 		view.StatusText.Text = plan.status
 		view:SetRunInteractionEnabled(false)
@@ -408,12 +401,10 @@ script ManualExplorationRequestPollSupportLogic extends Logic
 		view:ClearPresentationTimers()
 		view:ClearPollTimer()
 		view.SessionActive = false
-		view.StartRequestPending = false
-		view.AwaitingLoadKind = ""
+		view.RequestPhase = "IDLE"
 		view.PendingRequestId = ""
 		view.RequestDeadline = 0
 		view.StartAttemptCount = 0
-		view.ConflictReloadPending = false
 		view.ScreenRoot.Enable = false
 		if isvalid(view.ActivityRoot) then
 			view.ActivityRoot.Enable = false
@@ -441,7 +432,7 @@ script ManualExplorationRequestPollSupportLogic extends Logic
 			view.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.manual.099")
 			return
 		end
-		if view.PendingCommand ~= "" or view.StartRequestPending or view.AwaitingLoadKind ~= "" then
+		if view.RequestPhase ~= "IDLE" then
 			view.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.manual.148")
 			return
 		end
@@ -450,7 +441,8 @@ script ManualExplorationRequestPollSupportLogic extends Logic
 			view.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.manual.149")
 			return
 		end
-		view.PendingCommand = command
+		view.RequestPhase = _ManualExplorationRequestViewPolicyLogic:CommandPhase(command)
+		log("DE-U4 MANUAL_REQUEST_PHASE phase=" .. view.RequestPhase)
 		view:SetRunInteractionEnabled(false)
 		view.RequestDeadline = _UtilLogic.ElapsedSeconds + view.RequestTimeoutSeconds
 		local requestId = "manual-ui-" .. _UtilLogic:NewGuid()

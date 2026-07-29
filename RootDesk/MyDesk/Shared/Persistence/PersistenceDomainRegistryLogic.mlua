@@ -19,10 +19,6 @@ script PersistenceDomainRegistryLogic extends Logic
 
 	property string PassThroughCodecId = "PASS_THROUGH"
 
-	property string JsonPackedCodecId = "JSON_PACKED_1"
-
-	property string ActiveRunPackedCodecId = "ACTIVE_RUN_PACKED_1"
-
 	property table CachedDescriptors = nil
 
 	property table CachedDescriptorsByKey = nil
@@ -143,16 +139,6 @@ script PersistenceDomainRegistryLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method table GetSchemaVersionsByKey()
-		-- Projects this registry's own descriptors into a domain-key to schema-version map.
-		local result = {}
-		for _, descriptor in ipairs(self:GetDescriptors()) do
-			result[descriptor.key] = descriptor.schemaVersion
-		end
-		return result
-	end
-
-	@ExecSpace("ServerOnly")
 	method table GetLegacyStorageKeys()
 		-- Returns legacy storage keys for the current caller.
 		local keys = {}
@@ -261,22 +247,46 @@ script PersistenceDomainRegistryLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method boolean Hydrate(Entity owner, table payloads)
-		-- Loads validated persisted data into the owning component cache.
-		if not self:EnsureLoaded() or owner == nil or payloads == nil then
+	method boolean MatchesSchemaVersion(string logicalJson, table descriptor)
+		-- Asserts a logical payload carries the schemaVersion its descriptor declares.
+		local data = _HttpService:JSONDecode(logicalJson)
+		if type(data) ~= "table" or data.schemaVersion ~= descriptor.schemaVersion then
+			log_error("DE-PERSIST SCHEMA_INVALID key=" .. descriptor.key
+				.. " expected=" .. tostring(descriptor.schemaVersion)
+				.. " actual=" .. tostring(type(data) == "table" and data.schemaVersion or "none"))
+			return false
+		end
+		return true
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean HydrateLogical(Entity owner, table logicalPayloads)
+		-- Loads already-decoded logical payloads into their owning components.
+		-- C-4: the only caller reaches this point holding the output of DecodePayloads, so the codec
+		-- ran here purely to re-parse a payload that no longer carries a wrapper. The catalog schema
+		-- check that lived in a separate full-decode pass (PlayerDBManagerComponent:ValidatePayloadSchemas)
+		-- is folded in, so one parse now serves both the schema gate and the hydrate. The parameter is
+		-- named logicalPayloads because passing stored (wrapped) payloads is no longer valid input.
+		if not self:EnsureLoaded() or owner == nil or logicalPayloads == nil then
 			return false
 		end
 		for _, descriptor in ipairs(self.CachedDescriptors) do
 			local component = owner:GetComponent(descriptor.componentType)
-			if component == nil or payloads[descriptor.key] == nil then
+			local logicalJson = logicalPayloads[descriptor.key]
+			if component == nil or logicalJson == nil or logicalJson == "" then
+				log_error("DE-PERSIST HYDRATE_INPUT_MISSING key=" .. descriptor.key
+					.. " component=" .. descriptor.componentType
+					.. " hasComponent=" .. tostring(component ~= nil))
 				return false
 			end
-			local decoded = _PersistencePayloadCodecLogic:DecodePayload(payloads[descriptor.key], descriptor)
-			if not decoded.ok then
-				log_error("DE-PERSIST CODEC_DECODE_FAILED key=" .. descriptor.key .. " code=" .. decoded.code)
+			-- Every domain must pass a schemaVersion gate. When descriptor.validate is set, the
+			-- component's own ValidatePayload already asserts its schemaVersion below, so parsing the
+			-- payload again here would only re-derive a value that call is about to check. Domains
+			-- registered with validate=false have no such gate, so they are checked explicitly.
+			if not descriptor.validate and not self:MatchesSchemaVersion(logicalJson, descriptor) then
 				return false
 			end
-			component:Hydrate(decoded.logicalJson)
+			component:Hydrate(logicalJson)
 			if descriptor.validate and not component:ValidatePayload() then
 				log_error("DE-PERSIST PAYLOAD_INVALID key=" .. descriptor.key
 					.. " component=" .. descriptor.componentType .. " schema=" .. tostring(descriptor.schemaVersion))

@@ -14,6 +14,7 @@ const {
   countUiEntities,
 } = require("./audit_mlua_extract.cjs");
 const { loadClassRoles, roleOf } = require("./audit_roles.cjs");
+const { runDatasetParamAudit } = require("./audit_dataset_params.cjs");
 
 function parseTopicRegistry(root) {
   const file = path.join(root, "tools", "msw", "presentation_topics.csv");
@@ -34,8 +35,12 @@ function runPhase0Audit({ root, mlua, ui, classes }) {
   const baseline = fs.existsSync(baselinePath)
     ? JSON.parse(fs.readFileSync(baselinePath, "utf8"))
     : {};
+  const datasetParamAudit = runDatasetParamAudit({ root, classes });
+  failures.push(...datasetParamAudit.failures);
 
+  let selfInjectionParamRaw = 0;
   let selfInjectionParam = 0;
+  let selfInjectionWriteRaw = 0;
   let selfInjectionWrite = 0;
   let selfInjectionAnyWrite = 0;
   let hotPathCatalogLookup = 0;
@@ -55,9 +60,22 @@ function runPhase0Audit({ root, mlua, ui, classes }) {
   for (const [name, entry] of classes) {
     const stripped = stripMluaForScan(entry.text);
     const role = roleOf(name, registry);
-    selfInjectionParam += countSelfInjectionParam(stripped);
-    selfInjectionWrite += countSelfInjectionWrites(stripped);
-    selfInjectionAnyWrite += countSelfInjectionWrites(stripped, true);
+    selfInjectionParamRaw += countSelfInjectionParam(stripped, { className: name });
+    selfInjectionParam += countSelfInjectionParam(stripped, {
+      className: name,
+      excludedKeys: datasetParamAudit.excludedKeys,
+    });
+    selfInjectionWriteRaw += countSelfInjectionWrites(stripped);
+    // The gated write metric intentionally covers only untyped object parameters. Typed facades
+    // and table aggregates are canonical R-2 shapes; keep the all-parameter count as a raw metric.
+    selfInjectionWrite += countSelfInjectionWrites(stripped, true, {
+      className: name,
+      excludedKeys: datasetParamAudit.excludedKeys,
+    });
+    selfInjectionAnyWrite += countSelfInjectionWrites(stripped, true, {
+      className: name,
+      excludedKeys: datasetParamAudit.excludedKeys,
+    });
     hotPathCatalogLookup += countHotPathCatalogLookups(stripped);
     for (const topic of extractPublishedTopics(entry.text)) {
       publishedTopics.add(topic);
@@ -131,11 +149,23 @@ function runPhase0Audit({ root, mlua, ui, classes }) {
 
   let uiEntityMax = 0;
   let manualExplorationUiEntities = 0;
+  const uiEntityMaxLimit = baseline.uiEntityMax;
+  const manualExplorationUiEntitiesLimit = baseline.manualExplorationUiEntities;
   for (const file of ui) {
     const count = countUiEntities(file);
     if (count > uiEntityMax) uiEntityMax = count;
-    if (path.basename(file) === "ManualExplorationUI.ui") manualExplorationUiEntities = count;
-    if (count > 300) failures.push(`UI_STATIC_SLOT_BUDGET:${path.basename(file)}:entities=${count}:limit=300`);
+    const fileName = path.basename(file);
+    if (fileName === "ManualExplorationUI.ui") {
+      manualExplorationUiEntities = count;
+      if (manualExplorationUiEntitiesLimit != null && count > manualExplorationUiEntitiesLimit) {
+        failures.push(
+          `UI_STATIC_SLOT_BUDGET:${fileName}:entities=${count}:limit=${manualExplorationUiEntitiesLimit}`,
+        );
+      }
+    }
+    if (uiEntityMaxLimit != null && count > uiEntityMaxLimit) {
+      failures.push(`UI_ENTITY_MAX_BUDGET:${fileName}:entities=${count}:limit=${uiEntityMaxLimit}`);
+    }
   }
 
   const orphanCodeblocks = [];
@@ -171,9 +201,12 @@ function runPhase0Audit({ root, mlua, ui, classes }) {
 
   const metrics = {
     edgeCountStripped: strippedEdges,
+    selfInjectionParamRaw,
     selfInjectionParam,
+    selfInjectionWriteRaw,
     selfInjectionWrite,
     selfInjectionAnyWrite,
+    datasetParamAllowlist: datasetParamAudit.allowlistCount,
     selfInjectionSupportEdges: selfInjectionEdges.size,
     methodLineBudgetMax: methodLineMax,
     methodLineBudgetOver80: methodLineOver80,

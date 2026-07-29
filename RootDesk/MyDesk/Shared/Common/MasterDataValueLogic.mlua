@@ -1,0 +1,137 @@
+@Logic
+script MasterDataValueLogic extends Logic
+
+	method any CopyValue(any value)
+		-- Master-data caches never escape by reference.
+		if type(value) ~= "table" then
+			return value
+		end
+		local result = {}
+		for key, child in pairs(value) do
+			result[key] = self:CopyValue(child)
+		end
+		return result
+	end
+
+	@ExecSpace("ServerOnly")
+	method any CopyJsonSafe(any value)
+		-- Persists only JSON primitives, pure arrays, and string-keyed objects.
+		-- Empty optional branches are restored by their readers with `or {}`.
+		local function copy(current)
+			local valueType = type(current)
+			if valueType == "string" or valueType == "number" or valueType == "boolean" then
+				return current
+			end
+			if valueType ~= "table" then
+				return nil
+			end
+			local result = {}
+			local count = 0
+			local hasNumericKey = false
+			for key, _ in pairs(current) do
+				if type(key) == "number" then
+					hasNumericKey = true
+					break
+				end
+			end
+			if hasNumericKey then
+				for index = 1, #current do
+					local safeChild = copy(current[index])
+					if safeChild ~= nil then
+						table.insert(result, safeChild)
+						count += 1
+					end
+				end
+				return count > 0 and result or nil
+			end
+			for key, child in pairs(current) do
+				local safeChild = type(key) == "string" and copy(child) or nil
+				if safeChild ~= nil then
+					result[key] = safeChild
+					count += 1
+				end
+			end
+			return count > 0 and result or nil
+		end
+		return copy(value)
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean ContainsEveryKey(any actualKeys, table expectedKeys)
+		-- Verifies that a storage response acknowledged every key requested by the caller.
+		if actualKeys == nil then
+			return false
+		end
+		local found = {}
+		for _, key in pairs(actualKeys) do
+			found[key] = true
+		end
+		for _, key in ipairs(expectedKeys) do
+			if not found[key] then
+				return false
+			end
+		end
+		return true
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean IsInteger(any value)
+		-- Accepts only finite whole numbers from integer-authored data cells.
+		return type(value) == "number" and value == value and value == math.floor(value)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ReadStoragePages(DataStorageItemPages pages)
+		-- Materializes one BatchGet result into both ordered items and direct key lookup.
+		local items = {}
+		local values = {}
+		while true do
+			for _, item in pairs(pages:GetCurrentPageDatas() or {}) do
+				table.insert(items, item)
+				values[item.KeyInfo.Key] = item.Value
+			end
+			if pages.IsLastPage == true then
+				break
+			end
+			local pageCode = pages:LoadNextPageAndWait()
+			if pageCode ~= 0 then
+				return { ok = false, code = pageCode, items = {}, values = {} }
+			end
+			pages:MoveToNextPageAndWait()
+		end
+		return { ok = true, code = 0, items = items, values = values }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table SplitList(string value)
+		-- Performs split list within the script's declared authority.
+		local result = {}
+		if value == nil or value == "" then
+			return result
+		end
+		for item in string.gmatch(value, "[^|]+") do
+			table.insert(result, item)
+		end
+		return result
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer Count(table values)
+		-- Returns count for the current caller.
+		local count = 0
+		for _, _ in pairs(values or {}) do
+			count += 1
+		end
+		return count
+	end
+
+	@ExecSpace("ServerOnly")
+	method number OptionalNumber(string value)
+		-- Performs optional number within the script's declared authority.
+		if value == nil or value == "" then
+			return nil
+		end
+		return tonumber(value)
+	end
+
+end

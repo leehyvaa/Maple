@@ -139,7 +139,13 @@ script ExplorationSettlementApplicationLogic extends Logic
 			result.duplicate = true
 			result.reportFacts = data.run.settlement.reportFacts
 		else
-			local settlement = _SettlementLogic:ResumeAll(data.run, resources, inventory, characters, history)
+			-- Keep Component handles inside one table so the public settlement contract is serializable.
+			local settlement = _SettlementLogic:ResumeAll(data.run, {
+				resources = resources,
+				inventory = inventory,
+				characters = characters,
+				history = history
+			})
 			if not settlement.ok then
 				runState.PayloadJson = runState:EncodeData(data, "SETTLEMENT_BLOCKED")
 				result = runState:Failure(settlement.code, data.version)
@@ -162,7 +168,8 @@ script ExplorationSettlementApplicationLogic extends Logic
 		if result ~= nil and result.ok then
 			self:ApplyManualCharacterMeta(owner, characters, runState, data, ownerProfileCode)
 		end
-		local commit = _PersistenceUnitOfWorkLogic:Commit(unitOfWork, "SETTLEMENT_ACK", true, false)
+		local commit = _PersistenceUnitOfWorkLogic:Commit(unitOfWork,
+			{ reason = "SETTLEMENT_ACK", saveAll = true, forceSave = false })
 		result.saveOk = commit.ok
 		if not commit.ok then
 			result.ok = false
@@ -189,9 +196,11 @@ script ExplorationSettlementApplicationLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method table ClaimAutoSettleClaimableJob(Entity owner, table unitOfWork, any pending, any resources, any inventory,
-			any characters, any history, table data, table job, string squadId, string jobId, string clientActionId,
+	method table ClaimAutoSettleClaimableJob(Entity owner, table unitOfWork, table domains,
+			table data, table job, string squadId, string jobId, string clientActionId,
 			table refreshedIn)
+		-- Settles a claimable auto job while Component handles remain bundled.
+		local pending = domains.pending
 		local refreshed = refreshedIn
 		local claimableVersion = job.version
 		local transitionCount = #(job.transitionTrace or {})
@@ -202,7 +211,8 @@ script ExplorationSettlementApplicationLogic extends Logic
 		if simulationResult.ok ~= true then
 			return { result = simulationResult.result, refreshed = refreshed }
 		end
-		local settled = _SettlementLogic:ResumeAll(simulationResult.run, resources, inventory, characters, history)
+		-- Keep Component handles inside one table so the public settlement contract is serializable.
+		local settled = _SettlementLogic:ResumeAll(simulationResult.run, domains)
 		if not settled.ok then
 			self:RevertAutoJobToClaimable(job, claimableVersion, transitionCount)
 			if settled.code == "BLOCKED_USER_CHOICE" then
@@ -215,7 +225,7 @@ script ExplorationSettlementApplicationLogic extends Logic
 			return { result = { ok = false, code = settled.code, mutated = false, job = retryJob },
 				refreshed = refreshed }
 		end
-		return self:SupportFinalizeAutoSettleJob(owner, unitOfWork, pending, resources, data, job, squadId, jobId,
+		return self:SupportFinalizeAutoSettleJob(owner, unitOfWork, domains, data, job, squadId, jobId,
 			clientActionId, refreshed, settled, simulationResult)
 	end
 
@@ -245,9 +255,12 @@ script ExplorationSettlementApplicationLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method table SupportFinalizeAutoSettleJob(Entity owner, table unitOfWork, any pending, any resources, table data,
+	method table SupportFinalizeAutoSettleJob(Entity owner, table unitOfWork, table domains, table data,
 			table job, string squadId, string jobId, string clientActionId, table refreshed, table settled,
 			table simulationResult)
+		-- Finalizes an auto settlement through the bundled pending and resource Components.
+		local pending = domains.pending
+		local resources = domains.resources
 		local simulation = simulationResult.simulation
 		local frozenSnapshot = simulationResult.frozenSnapshot
 		local completedAtUtcMs = DateTime.UtcNow.Elapsed
@@ -289,11 +302,13 @@ script ExplorationSettlementApplicationLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method table ClaimAutoFinalizeResponse(Entity owner, table unitOfWork, any pending, table data, table result,
+	method table ClaimAutoFinalizeResponse(Entity owner, table unitOfWork, table domains, table data, table result,
 			table refreshed, string jobId)
+		-- Builds the final response while the pending Component remains bundled.
+		local pending = domains.pending
 		local responseJob = nil
 		if result ~= nil and result.ok and result.job ~= nil then
-			responseJob = pending:ProjectAutoJobForClient(result.job, true)
+			responseJob = pending:ProjectAutoJobForClient(result.job, { includeReplay = true })
 			if responseJob ~= nil and responseJob.result ~= nil and responseJob.result.replay == nil
 				and (responseJob.snapshotStorageKey or "") ~= "" then
 				local archived = _AutoSnapshotRetentionLogic:LoadArchive(owner, responseJob.snapshotStorageKey)
@@ -313,7 +328,8 @@ script ExplorationSettlementApplicationLogic extends Logic
 		local payloadChanged = #_PersistenceUnitOfWorkLogic:ChangedEntries(unitOfWork) > 0
 		if payloadChanged and (result.ok or result.mutated or refreshed.mutated) then
 			local saveReason = (result.ok or result.mutated) and "AUTO_SETTLEMENT" or "AUTO_LAZY_READY"
-			local commit = _PersistenceUnitOfWorkLogic:Commit(unitOfWork, saveReason, true, false)
+			local commit = _PersistenceUnitOfWorkLogic:Commit(unitOfWork,
+				{ reason = saveReason, saveAll = true, forceSave = false })
 			result.saveOk = commit.ok
 			if not result.saveOk then
 				result.ok = false
@@ -346,6 +362,8 @@ script ExplorationSettlementApplicationLogic extends Logic
 			or history == nil then
 			return self:AutoEnvelope({ ok = false, code = "SETTLEMENT_DOMAIN_MISSING" }, "")
 		end
+		local domains = { pending = pending, resources = resources, inventory = inventory,
+			characters = characters, history = history }
 		local unitOfWork = _PersistenceUnitOfWorkLogic:Begin(owner, {
 			{ target = pending, domainKey = _PersistenceDomainRegistryLogic.PendingJobsKey },
 			{ target = resources, domainKey = _PersistenceDomainRegistryLogic.ResourcesKey },
@@ -371,15 +389,15 @@ script ExplorationSettlementApplicationLogic extends Logic
 		elseif job.state ~= "CLAIMABLE" then
 			result = { ok = false, code = "JOB_NOT_READY", mutated = false, job = job }
 		else
-			local settled = self:ClaimAutoSettleClaimableJob(owner, unitOfWork, pending, resources, inventory,
-				characters, history, data, job, squadId, jobId, clientActionId, refreshed)
+			local settled = self:ClaimAutoSettleClaimableJob(owner, unitOfWork, domains,
+				data, job, squadId, jobId, clientActionId, refreshed)
 			result = settled.result
 			refreshed = settled.refreshed
 		end
 		if result ~= nil and result.ok and result.job ~= nil then
 			self:ApplyAutoCharacterMeta(owner, characters, pending, data, result.job)
 		end
-		return self:ClaimAutoFinalizeResponse(owner, unitOfWork, pending, data, result, refreshed, jobId)
+		return self:ClaimAutoFinalizeResponse(owner, unitOfWork, domains, data, result, refreshed, jobId)
 	end
 
 end

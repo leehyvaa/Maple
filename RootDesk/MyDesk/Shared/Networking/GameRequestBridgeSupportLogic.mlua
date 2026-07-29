@@ -25,10 +25,56 @@ script GameRequestBridgeSupportLogic extends Logic
 		return bridge:ValidateCaller(userId, requestId, false)
 	end
 
+	@ExecSpace("ServerOnly")
+	method void DispatchMutation(GameRequestBridgeComponent bridge, string operation, string userId, string clientActionId, any invoke)
+		-- Authorizes one mutation, invokes its application closure, and adapts the result envelope.
+		local authCode = self:AuthorizeMutation(bridge, userId, clientActionId)
+		if authCode ~= "OK" then
+			bridge:ReceiveResult(operation, false, authCode, "", "", 0, userId)
+			return
+		end
+		bridge:SendApplicationResult(operation, invoke(), userId)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void DispatchRead(GameRequestBridgeComponent bridge, string operation, string userId, string requestId, any invoke)
+		-- Authorizes one read, invokes its application closure, and adapts the result envelope.
+		local authCode = self:AuthorizeRead(bridge, userId, requestId)
+		if authCode ~= "OK" then
+			bridge:ReceiveResult(operation, false, authCode, "", "", 0, userId)
+			return
+		end
+		bridge:SendApplicationResult(operation, invoke(), userId)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void DispatchJsonMutation(GameRequestBridgeComponent bridge, string operation, string userId, string clientActionId, any invoke)
+		-- Preserves legacy JSON-result RPCs while centralizing their mutation authorization and response shape.
+		local authCode = self:AuthorizeMutation(bridge, userId, clientActionId)
+		if authCode ~= "OK" then
+			bridge:ReceiveResult(operation, false, authCode, "", "", 0, userId)
+			return
+		end
+		local result = invoke()
+		bridge:ReceiveResult(operation, result.ok, result.code, "", bridge:EncodeJsonSafe(result), 0, userId)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void DispatchJsonRead(GameRequestBridgeComponent bridge, string operation, string userId, string requestId, any invoke)
+		-- Preserves legacy JSON-result RPCs while centralizing their read authorization and response shape.
+		local authCode = self:AuthorizeRead(bridge, userId, requestId)
+		if authCode ~= "OK" then
+			bridge:ReceiveResult(operation, false, authCode, "", "", 0, userId)
+			return
+		end
+		local result = invoke()
+		bridge:ReceiveResult(operation, result.ok, result.code, "", bridge:EncodeJsonSafe(result), 0, userId)
+	end
+
 	@ExecSpace("ClientOnly")
 	method void ApplyResult(GameRequestBridgeComponent bridgeIn, string operation, boolean ok, string code, string messageKey, string payloadJson, integer currentVersion, string clientActionId)
-		local bridge = bridgeIn
 		-- Commits one RPC result locally and preserves its exact request identity for screen ownership checks.
+		local bridge = bridgeIn
 		if ok and payloadJson ~= nil and payloadJson ~= "" then
 			payloadJson = _GameRequestBridgeSupportLogic:MergeSnapshotStaticContent(bridge, payloadJson)
 		end
@@ -77,6 +123,7 @@ script GameRequestBridgeSupportLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method string MergeSnapshotStaticContent(GameRequestBridgeComponent bridgeIn, string payloadJson)
+		-- Merges cacheable static snapshot sections into partial client responses without changing request identity.
 		local bridge = bridgeIn
 		-- Static catalogue DTOs are sent once per session and reattached locally for legacy screens
 		-- that still consume the unified snapshot shape.
@@ -106,4 +153,3 @@ script GameRequestBridgeSupportLogic extends Logic
 	end
 
 end
-

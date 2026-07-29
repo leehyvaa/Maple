@@ -53,8 +53,16 @@ script PersistenceUnitOfWorkLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method table Commit(table unitOfWork, string reason, boolean saveAll, boolean forceSave)
+	method table Commit(table unitOfWork, table commitOptions)
 		-- Marks only mutated aggregates dirty, persists once, and restores every participant atomically on failure.
+		commitOptions = commitOptions or {}
+		local reason = commitOptions.reason or ""
+		local saveAll = commitOptions.saveAll == true
+		local forceSave = commitOptions.forceSave == true
+		if commitOptions.traceS6 == true then
+			log("DE-S6 COMMIT_OPTIONS reason=" .. reason
+				.. " saveAll=" .. tostring(saveAll) .. " forceSave=" .. tostring(forceSave))
+		end
 		if unitOfWork == nil or not unitOfWork.ok or unitOfWork.manager == nil then
 			return { ok = false, code = "PERSISTENCE_UNIT_OF_WORK_INVALID", mutated = false }
 		end

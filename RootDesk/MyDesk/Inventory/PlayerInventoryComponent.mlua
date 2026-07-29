@@ -2,6 +2,12 @@
 script PlayerInventoryComponent extends Component
 
 	property string PayloadJson = ""
+	-- C-5 decode memo. CachedJson is the payload these were decoded from; when it still
+	-- matches PayloadJson the decoded table is reused instead of re-parsed. See
+	-- PersistencePayloadCacheLogic for why this keys on the payload string, and for the
+	-- shared-table contract callers must respect.
+	property string CachedJson = ""
+	property any CachedData = nil
 
 	@ExecSpace("ServerOnly")
 	method void Hydrate(string payloadJson)
@@ -11,11 +17,13 @@ script PlayerInventoryComponent extends Component
 
 	@ExecSpace("ServerOnly")
 	method table GetData()
-		-- Returns data for the current caller.
-		if self.PayloadJson == "" then
-			return nil
-		end
-		return _HttpService:JSONDecode(self.PayloadJson)
+		-- Returns data for the current caller, decoding only when the payload actually changed.
+		local payloadJson = self.PayloadJson
+		local resolved = _PersistencePayloadCacheLogic:Resolve("Inventory", payloadJson,
+			self.CachedJson, self.CachedData)
+		self.CachedJson = payloadJson
+		self.CachedData = resolved
+		return resolved
 	end
 
 	@ExecSpace("ServerOnly")
@@ -168,17 +176,8 @@ script PlayerInventoryComponent extends Component
 
 	@ExecSpace("ServerOnly")
 	method string SlotField(string slot)
-		-- Performs slot field within the script's declared authority.
-		if slot == "WEAPON" then
-			return "weapon"
-		end
-		if slot == "ARMOR" then
-			return "armor"
-		end
-		if slot == "ACCESSORY" then
-			return "accessory"
-		end
-		return ""
+		-- Preserves the aggregate API while equipment slot mapping lives in the SUPPORT leaf.
+		return _PlayerInventorySupportLogic:EquipmentSlotField(slot)
 	end
 
 	@ExecSpace("ServerOnly")
@@ -453,87 +452,42 @@ script PlayerInventoryComponent extends Component
 
 	@ExecSpace("ServerOnly")
 	method boolean IsEngravingStat(string stat)
-		-- Returns whether the current state satisfies the engraving stat condition.
-		return _SkillGrowthRuleCatalogLogic:IsGrowthStat(stat)
+		-- Preserves the aggregate API while engraving stat validation lives in the SUPPORT leaf.
+		return _PlayerInventorySupportLogic:IsEngravingStat(stat)
 	end
 
 	@ExecSpace("ServerOnly")
 	method table EngravingRule(string tier)
-		-- Performs engraving rule within the script's declared authority.
-		return _SkillEconomyCatalogLogic:GetEngravingRule(tier)
+		-- Preserves the aggregate API while engraving rule lookup lives in the SUPPORT leaf.
+		return _PlayerInventorySupportLogic:EngravingRule(tier)
 	end
 
 	@ExecSpace("ServerOnly")
 	method table ApplyMagicEngraving(string itemInstanceId, string tier, string stat, integer expectedVersion, string operationId, any resourceData)
+		-- Coordinates resource spending and persists the preflighted engraving mutation.
 		local resourceDataRows = resourceData
-		-- Performs apply magic engraving within the script's declared authority.
 		local data = self:GetData()
-		if data == nil or data.stackables == nil then
-			return { ok = false, code = "LOAD_NOT_READY", mutated = false, version = 0 }
-		end
-		if data.appliedOps[operationId] == true then
-			return { ok = true, code = "OK", mutated = false, version = data.dataVersion }
-		end
-		if data.dataVersion ~= expectedVersion then
-			return { ok = false, code = "VERSION_CONFLICT", mutated = false, version = data.dataVersion }
-		end
-		local rule = self:EngravingRule(tier)
-		if rule == nil or not self:IsEngravingStat(stat) then
-			return { ok = false, code = "ENGRAVING_SCROLL_INVALID", mutated = false, version = data.dataVersion }
-		end
-		local item = data.items[itemInstanceId]
-		if item == nil or item.kind ~= "EQUIPMENT" then
-			return { ok = false, code = "ITEM_NOT_FOUND", mutated = false, version = data.dataVersion }
-		end
-		if item.locked == true then
-			return { ok = false, code = "ITEM_LOCKED", mutated = false, version = data.dataVersion }
-		end
-		local scrollId = "engraving_scroll_" .. string.lower(tier) .. "_" .. stat
-		if (data.stackables[scrollId] or 0) < 1 then
-			return { ok = false, code = "ENGRAVING_SCROLL_LOW", mutated = false, version = data.dataVersion }
-		end
 		local resource = resourceData ~= nil and resourceDataRows:GetData() or nil
-		if resource == nil or resource.wallet == nil then
-			return { ok = false, code = "RESOURCE_LOAD_NOT_READY", mutated = false, version = data.dataVersion }
+		local preflight = _PlayerInventorySupportLogic:BuildMagicEngravingPreflight(
+			data, itemInstanceId, tier, stat, expectedVersion, operationId, resource)
+		if not preflight.ready then
+			return preflight
 		end
-		for key, amount in pairs(rule.costs) do
-			if (resource.wallet[key] or 0) < amount then
-				return { ok = false, code = "RESOURCE_LOW_" .. key, mutated = false, version = data.dataVersion }
-			end
-		end
-		local spend = resourceDataRows:SpendWalletOnce(operationId .. ":engraving-cost", rule.costs)
+		local spend = resourceDataRows:SpendWalletOnce(
+			operationId .. ":engraving-cost", preflight.rule.costs)
 		if not spend.ok then
 			return { ok = false, code = spend.code, mutated = false, version = data.dataVersion }
 		end
-		local previous = item.engraving
-		data.stackables[scrollId] -= 1
-		item.engraving = { stat = stat, amount = rule.amount, tier = string.upper(tier) }
-		data.appliedOps[operationId] = true
-		data.dataVersion += 1
-		data.lastActionId = operationId
+		local result = _PlayerInventorySupportLogic:BuildApplyMagicEngraving(
+			data, itemInstanceId, tier, stat, operationId, preflight.rule, preflight.scrollId)
 		self.PayloadJson = _HttpService:JSONEncode(data)
-		return { ok = true,
-			code = "OK",
-			mutated = true,
-			version = data.dataVersion,
-			engraving = item.engraving,
-			replacedEngraving = previous }
+		return result
 	end
 
 	@ExecSpace("ServerOnly")
 	method string FindEquippedOwner(table data, string itemInstanceId)
-		-- Returns equipped owner for the current caller.
-		if data == nil or data.equippedByCharacter == nil or itemInstanceId == "" then
-			return ""
-		end
-		for characterId, slots in pairs(data.equippedByCharacter) do
-			if characterId ~= "schemaVersion" and slots ~= nil then
-				if slots.weapon == itemInstanceId or slots.armor == itemInstanceId or slots.accessory == itemInstanceId then
-					return characterId
-				end
-			end
-		end
-		return ""
+		-- Preserves the aggregate API while equipped-owner lookup lives in the SUPPORT leaf.
+		return _PlayerInventorySupportLogic:FindEquippedOwner(data, itemInstanceId)
 	end
 
 	@ExecSpace("ServerOnly")
@@ -746,119 +700,42 @@ script PlayerInventoryComponent extends Component
 
 	@ExecSpace("ServerOnly")
 	method table SimulateEquip(string characterId, string itemInstanceId, any characterData)
+		-- Resolves character state, then delegates the read-only equipment decision.
 		local characterDataRows = characterData
-		-- Performs simulate equip within the script's declared authority.
 		local data = self:GetData()
 		local character = characterDataRows:FindCharacter(characterId)
-		local item = self:FindItem(itemInstanceId)
-		if data == nil or character == nil then
-			return { ok = false, code = "CHARACTER_NOT_FOUND" }
-		end
-		if character.retired == true then
-			return { ok = false, code = "CHARACTER_RETIRED" }
-		end
-		if character.runLockId ~= nil and character.runLockId ~= "" then
-			return { ok = false, code = "CHARACTER_RUN_LOCKED" }
-		end
-		if item == nil or item.kind ~= "EQUIPMENT" then
-			return { ok = false, code = "ITEM_NOT_FOUND" }
-		end
-		if item.locked == true then
-			return { ok = false, code = "ITEM_LOCKED" }
-		end
-		if character.level < item.minLevel then
-			return { ok = false, code = "LEVEL_REQUIRED" }
-		end
-		if item.boundCharacterId ~= nil and item.boundCharacterId ~= "" and item.boundCharacterId ~= characterId then
-			return { ok = false, code = "ITEM_BOUND_TO_OTHER" }
-		end
-		local equippedOwner = self:FindEquippedOwner(data, itemInstanceId)
-		if equippedOwner ~= "" and equippedOwner ~= characterId then
-			return { ok = false, code = "ITEM_EQUIPPED_BY_OTHER" }
-		end
-		local field = self:SlotField(item.slot)
-		local slots = data.equippedByCharacter[characterId]
-		if field == "" or slots == nil then
-			return { ok = false, code = "SLOT_INVALID" }
-		end
-		return { ok = true, code = "OK", slot = field, previousItemId = slots[field] or "" }
+		return _PlayerInventorySupportLogic:BuildSimulateEquip(
+			data, character, characterId, itemInstanceId)
 	end
 
 	@ExecSpace("ServerOnly")
 	method table ApplyEquip(string characterId, string itemInstanceId, integer expectedVersion, string clientActionId, any characterData)
+		-- Resolves aggregate collaborators, persists a successful equipment mutation, and bumps character equipment version.
 		local characterDataRows = characterData
-		-- Performs apply equip within the script's declared authority.
 		local data = self:GetData()
-		if data == nil then
-			return { ok = false, code = "LOAD_NOT_READY", version = 0, mutated = false }
+		local character = characterDataRows:FindCharacter(characterId)
+		local result = _PlayerInventorySupportLogic:BuildApplyEquip(
+			data, character, characterId, itemInstanceId, expectedVersion, clientActionId)
+		if result.mutated then
+			self.PayloadJson = _HttpService:JSONEncode(data)
+			characterDataRows:BumpEquipmentVersion(characterId)
 		end
-		if data.lastActionId == clientActionId then
-			return { ok = true, code = "OK", version = data.dataVersion, mutated = false }
-		end
-		if data.dataVersion ~= expectedVersion then
-			return { ok = false, code = "VERSION_CONFLICT", version = data.dataVersion, mutated = false }
-		end
-		local simulation = self:SimulateEquip(characterId, itemInstanceId, characterData)
-		if not simulation.ok then
-			return { ok = false, code = simulation.code, version = data.dataVersion, mutated = false }
-		end
-		if simulation.previousItemId == itemInstanceId then
-			return { ok = true, code = "OK", version = data.dataVersion, mutated = false, slot = simulation.slot }
-		end
-		local item = data.items[itemInstanceId]
-		local previous = data.items[simulation.previousItemId]
-		if previous ~= nil and previous.boundCharacterId == characterId then
-			previous.boundCharacterId = ""
-		end
-		item.boundCharacterId = characterId
-		data.equippedByCharacter[characterId][simulation.slot] = itemInstanceId
-		data.dataVersion += 1
-		data.lastActionId = clientActionId
-		self.PayloadJson = _HttpService:JSONEncode(data)
-		characterDataRows:BumpEquipmentVersion(characterId)
-		return { ok = true, code = "OK", version = data.dataVersion, mutated = true, slot = simulation.slot }
+		return result
 	end
 
 	@ExecSpace("ServerOnly")
 	method table ApplyUnequip(string characterId, string slot, integer expectedVersion, string clientActionId, any characterData)
+		-- Resolves aggregate collaborators, persists a successful unequip mutation, and bumps character equipment version.
 		local characterDataRows = characterData
-		-- Performs apply unequip within the script's declared authority.
 		local data = self:GetData()
-		local field = self:SlotField(slot)
 		local character = characterDataRows:FindCharacter(characterId)
-		if character == nil then
-			return { ok = false, code = "CHARACTER_NOT_FOUND", version = data ~= nil and data.dataVersion or 0, mutated = false }
+		local result = _PlayerInventorySupportLogic:BuildApplyUnequip(
+			data, character, characterId, slot, expectedVersion, clientActionId)
+		if result.mutated then
+			self.PayloadJson = _HttpService:JSONEncode(data)
+			characterDataRows:BumpEquipmentVersion(characterId)
 		end
-		if character ~= nil and character.runLockId ~= nil and character.runLockId ~= "" then
-			return { ok = false,
-				code = "CHARACTER_RUN_LOCKED",
-				version = data ~= nil and data.dataVersion or 0,
-				mutated = false }
-		end
-		if data == nil or field == "" or data.equippedByCharacter[characterId] == nil then
-			return { ok = false, code = "SLOT_INVALID", version = 0, mutated = false }
-		end
-		if data.lastActionId == clientActionId then
-			return { ok = true, code = "OK", version = data.dataVersion, mutated = false }
-		end
-		if data.dataVersion ~= expectedVersion then
-			return { ok = false, code = "VERSION_CONFLICT", version = data.dataVersion, mutated = false }
-		end
-		local previousItemId = data.equippedByCharacter[characterId][field] or ""
-		if previousItemId == "" then
-			return { ok = true, code = "OK", version = data.dataVersion, mutated = false, slot = field }
-		end
-		local previous = data.items[previousItemId]
-		if previous ~= nil and previous.boundCharacterId == characterId then
-			previous.boundCharacterId = ""
-		end
-		data.equippedByCharacter[characterId][field] = ""
-		data.dataVersion += 1
-		data.lastActionId = clientActionId
-		self.PayloadJson = _HttpService:JSONEncode(data)
-		characterDataRows:BumpEquipmentVersion(characterId)
-		return { ok = true, code = "OK", version = data.dataVersion, mutated = true, slot = field }
+		return result
 	end
 
 end
-

@@ -2,6 +2,34 @@
 script ManualExplorationRequestViewPolicyLogic extends Logic
 
 	@ExecSpace("ClientOnly")
+	method string LoadingPhase(string loadKind)
+		return "LOADING:" .. tostring(loadKind or "")
+	end
+
+	@ExecSpace("ClientOnly")
+	method string CommandPhase(string command)
+		return "COMMAND:" .. tostring(command or "")
+	end
+
+	@ExecSpace("ClientOnly")
+	method string GetLoadingKind(string requestPhase)
+		local prefix = "LOADING:"
+		if string.sub(requestPhase or "", 1, string.len(prefix)) ~= prefix then
+			return ""
+		end
+		return string.sub(requestPhase, string.len(prefix) + 1)
+	end
+
+	@ExecSpace("ClientOnly")
+	method string GetPendingCommand(string requestPhase)
+		local prefix = "COMMAND:"
+		if string.sub(requestPhase or "", 1, string.len(prefix)) ~= prefix then
+			return ""
+		end
+		return string.sub(requestPhase, string.len(prefix) + 1)
+	end
+
+	@ExecSpace("ClientOnly")
 	method table ProcessLoadOperationResult(string operation, table envelope, table stateIn, table planIn)
 		local state = stateIn
 		local plan = planIn
@@ -19,19 +47,17 @@ script ManualExplorationRequestViewPolicyLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method table ProcessLoadOperationFailure(string operation, string resultCode, table state, table plan)
 		if operation == "Load" or operation == "ManualRunDetail" then
-			state.awaitingLoadKind = ""
+			state.requestPhase = "IDLE"
 		end
 		if operation == "StartRun" then
-			state.startRequestPending = false
+			state.requestPhase = "IDLE"
 		end
 		if resultCode == "VERSION_CONFLICT" and (operation == "StartRun" or operation == "ManualCommand") then
-			state.pendingCommand = ""
 			state.pendingMoveFrom = ""
 			state.pendingMoveTo = ""
 			state.pendingCommandResult = nil
-			if not state.conflictReloadPending then
-				state.conflictReloadPending = true
-				state.awaitingLoadKind = "CONFLICT"
+			if self:GetLoadingKind(state.requestPhase) == "" then
+				state.requestPhase = self:LoadingPhase("CONFLICT")
 				state.requestDeadline = state.now + state.requestTimeoutSeconds
 				plan.status = _PresentationCopyCatalogLogic:Text("ui.manual.004")
 				plan.interactionEnabled = false
@@ -42,14 +68,13 @@ script ManualExplorationRequestViewPolicyLogic extends Logic
 			return plan
 		end
 		if operation == "ManualCommand" then
-			state.pendingCommand = ""
+			state.requestPhase = "IDLE"
 			state.pendingMoveFrom = ""
 			state.pendingMoveTo = ""
 			state.pendingCommandResult = nil
 			if resultCode == "EDGE_CLOSED" or resultCode == "EDGE_NOT_ALLOWED" then
-				if not state.conflictReloadPending then
-					state.conflictReloadPending = true
-					state.awaitingLoadKind = "EDGE_RECOVERY"
+				if self:GetLoadingKind(state.requestPhase) == "" then
+					state.requestPhase = self:LoadingPhase("EDGE_RECOVERY")
 					state.requestDeadline = state.now + state.requestTimeoutSeconds
 					plan.status = _PresentationCopyCatalogLogic:Text("ui.manual.005")
 					plan.interactionEnabled = false
@@ -70,9 +95,8 @@ script ManualExplorationRequestViewPolicyLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method table ProcessLoadOperationLoadSuccess(string operation, string payloadJson, table state, table plan)
-		local loadKind = state.awaitingLoadKind
-		state.awaitingLoadKind = ""
-		state.conflictReloadPending = false
+		local loadKind = self:GetLoadingKind(state.requestPhase)
+		state.requestPhase = "IDLE"
 		local payload = _UIPresentationEventBusLogic:DecodeObject(payloadJson, operation)
 		local active = payload ~= nil and payload.activeRun or nil
 		if active == nil then
@@ -84,7 +108,7 @@ script ManualExplorationRequestViewPolicyLogic extends Logic
 		if operation == "Load" and active.state ~= "CLAIMED" and active.state ~= "NONE"
 			and active.state ~= "FINISHED_UNCLAIMED" and active.run ~= nil
 			and active.run.manual ~= nil and active.run.manual.graph == nil then
-			state.awaitingLoadKind = "DETAIL:" .. tostring(loadKind)
+			state.requestPhase = self:LoadingPhase("DETAIL:" .. tostring(loadKind))
 			state.requestDeadline = state.now + state.requestTimeoutSeconds
 			plan.interactionEnabled = false
 			plan.request = { kind = "DETAIL", prefix = "manual-run-detail-" }
@@ -101,7 +125,6 @@ script ManualExplorationRequestViewPolicyLogic extends Logic
 			state.run = nil
 			state.manual = nil
 			state.moveTargets = {}
-			state.pendingCommand = ""
 			state.pendingMoveFrom = ""
 			state.pendingMoveTo = ""
 			state.pendingCommandResult = nil
@@ -135,7 +158,7 @@ script ManualExplorationRequestViewPolicyLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method table ProcessLoadOperationStartRequest(table active, table state, table plan)
-		if state.startRequestPending then
+		if state.requestPhase == "STARTING" then
 			log("DE-MANUAL START_DUPLICATE_IGNORED version="
 				.. tostring(active.version)
 				.. " squad="
@@ -149,7 +172,7 @@ script ManualExplorationRequestViewPolicyLogic extends Logic
 			return plan
 		end
 		state.startAttemptCount += 1
-		state.startRequestPending = true
+		state.requestPhase = "STARTING"
 		state.requestDeadline = state.now + state.requestTimeoutSeconds
 		state.pendingRequestId = ""
 		plan.request = { kind = "START", version = active.version, prefix = "manual-ui-start-",
@@ -163,27 +186,25 @@ script ManualExplorationRequestViewPolicyLogic extends Logic
 	method table RecoverTimeout(table stateIn)
 		local state = stateIn
 		-- Evaluates recover timeout without presentation side effects.
-		local timedOutCommand = state.pendingCommand
-		local timedOutOperation = state.startRequestPending and "StartRun"
-			or (state.pendingCommand ~= "" and "ManualCommand" or "Load")
+		local timedOutCommand = self:GetPendingCommand(state.requestPhase)
+		local timedOutOperation = state.requestPhase == "STARTING" and "StartRun"
+			or (timedOutCommand ~= "" and "ManualCommand" or "Load")
 		local plan = { state = state, interactionEnabled = false }
-		if state.startRequestPending or state.pendingCommand ~= "" then
-			state.startRequestPending = false
-			state.pendingCommand = ""
+		if state.requestPhase == "STARTING" or timedOutCommand ~= "" then
 			state.pendingMoveFrom = ""
 			state.pendingMoveTo = ""
 			state.pendingCommandResult = nil
-			state.awaitingLoadKind = timedOutCommand == "CANCEL_RUN" and "CANCEL_RECOVERY" or "TIMEOUT_RECOVERY"
-			state.conflictReloadPending = true
+			state.requestPhase = self:LoadingPhase(
+				timedOutCommand == "CANCEL_RUN" and "CANCEL_RECOVERY" or "TIMEOUT_RECOVERY")
 			state.requestDeadline = state.now + state.requestTimeoutSeconds
 			plan.status = _PresentationCopyCatalogLogic:Text("ui.manual.002")
 			state.pendingRequestId = ""
 			plan.request = { kind = "LOAD", prefix = "manual-timeout-recovery-" }
 			log_warning("DE-MANUAL REQUEST_TIMEOUT operation=" .. timedOutOperation .. " recovery=Load")
 		else
-			local loadKind = state.awaitingLoadKind
+			local loadKind = self:GetLoadingKind(state.requestPhase)
 			if string.sub(loadKind or "", 1, string.len("DETAIL:")) == "DETAIL:" then
-				state.awaitingLoadKind = "TIMEOUT_RECOVERY"
+				state.requestPhase = self:LoadingPhase("TIMEOUT_RECOVERY")
 				state.pendingRequestId = ""
 				state.requestDeadline = state.now + state.requestTimeoutSeconds
 				plan.status = _PresentationCopyCatalogLogic:Text("ui.manual.002")
@@ -191,9 +212,8 @@ script ManualExplorationRequestViewPolicyLogic extends Logic
 				log_warning("DE-MANUAL REQUEST_TIMEOUT operation=ManualRunDetail recovery=Load")
 				return plan
 			end
-			state.awaitingLoadKind = ""
+			state.requestPhase = "IDLE"
 			state.pendingRequestId = ""
-			state.conflictReloadPending = false
 			state.requestDeadline = 0
 			plan.status = _PresentationCopyCatalogLogic:Text("ui.manual.003")
 			log_warning("DE-MANUAL REQUEST_TIMEOUT operation=Load kind=" .. tostring(loadKind))
@@ -216,13 +236,14 @@ script ManualExplorationRequestViewPolicyLogic extends Logic
 		if operation ~= "StartRun" and operation ~= "ManualCommand" then
 			return plan
 		end
+		local pendingCommand = self:GetPendingCommand(state.requestPhase)
 		if operation == "StartRun" then
-			state.startRequestPending = false
+			state.requestPhase = "IDLE"
 			state.startAttemptCount = 0
 		end
 		local result = _UIPresentationEventBusLogic:DecodeObject(payloadJson, operation)
 		if result == nil or (result.cancelled ~= true and result.run == nil) then
-			state.pendingCommand = ""
+			state.requestPhase = "IDLE"
 			state.pendingMoveFrom = ""
 			state.pendingMoveTo = ""
 			plan.status = _PresentationCopyCatalogLogic:Text("ui.manual.009")
@@ -233,7 +254,7 @@ script ManualExplorationRequestViewPolicyLogic extends Logic
 		if result.cancelled == true then
 			plan.clearTimers = true
 			state.sessionActive = false
-			state.pendingCommand = ""
+			state.requestPhase = "IDLE"
 			state.pendingMoveFrom = ""
 			state.pendingMoveTo = ""
 			state.pendingCommandResult = nil
@@ -249,7 +270,7 @@ script ManualExplorationRequestViewPolicyLogic extends Logic
 		state.pendingRivalOrigins = _ManualExplorationMapViewPolicyLogic:CaptureRivalNodes(state.manual)
 		state.run = result.run
 		state.manual = result.run.manual
-		if state.pendingCommand == "MOVE_PARTY" and state.pendingMoveFrom ~= "" and state.pendingMoveTo ~= "" then
+		if pendingCommand == "MOVE_PARTY" and state.pendingMoveFrom ~= "" and state.pendingMoveTo ~= "" then
 			local playerParty = state.manual ~= nil and state.manual.parties ~= nil
 				and state.manual.parties[state.manual.playerPartyId] or nil
 			local encounter = playerParty ~= nil and playerParty.pendingEncounter or nil
@@ -314,4 +335,3 @@ script ManualExplorationRequestViewPolicyLogic extends Logic
 	end
 
 end
-

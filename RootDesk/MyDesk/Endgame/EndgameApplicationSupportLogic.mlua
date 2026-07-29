@@ -42,7 +42,7 @@ script EndgameApplicationSupportLogic extends Logic
 		end
 		if debit.mutated then
 			local debitCommitted = _PersistenceUnitOfWorkLogic:Commit(debitUnitOfWork,
-				"ALLIANCE_DONATION_DEBIT", true, false)
+				{ reason = "ALLIANCE_DONATION_DEBIT", saveAll = true, forceSave = false })
 			if not debitCommitted.ok then
 				return { ok = false, code = "DONATION_DEBIT_SAVE_FAILED", retryable = true, personalSaveOk = false }
 			end
@@ -50,7 +50,7 @@ script EndgameApplicationSupportLogic extends Logic
 		local rawResult = _EndgameAllianceCommandLogic:ExecuteAllianceCommand(allianceId, profileCode,
 			"DONATE_COMMIT", "", amount, clientActionId)
 		if not rawResult.ok then
-			return self:SupportCompensateFailedAllianceDonation(owner, resources, financialOperationId,
+			return self:SupportCompensateFailedAllianceDonation(owner, { resources = resources }, financialOperationId,
 				fingerprint, amount, rawResult, profileCode)
 		end
 		local commitUnitOfWork = _PersistenceUnitOfWorkLogic:Begin(owner, {
@@ -66,7 +66,7 @@ script EndgameApplicationSupportLogic extends Logic
 		local commitSaved = true
 		if commit.mutated then
 			local committed = _PersistenceUnitOfWorkLogic:Commit(commitUnitOfWork,
-				"ALLIANCE_DONATION_COMMIT", true, false)
+				{ reason = "ALLIANCE_DONATION_COMMIT", saveAll = true, forceSave = false })
 			commitSaved = committed.ok
 		end
 		local safe = _EndgameAllianceCommandLogic:ToAllianceClientResult(rawResult, profileCode)
@@ -82,8 +82,10 @@ script EndgameApplicationSupportLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method table SupportCompensateFailedAllianceDonation(Entity owner, any resources, string financialOperationId,
+	method table SupportCompensateFailedAllianceDonation(Entity owner, table domains, string financialOperationId,
 		string fingerprint, integer amount, table rawResult, string profileCode)
+		-- Compensates a failed donation while the resource Component remains bundled.
+		local resources = domains.resources
 		local compensationUnitOfWork = _PersistenceUnitOfWorkLogic:Begin(owner, {
 			{ target = resources, domainKey = _PersistenceDomainRegistryLogic.ResourcesKey }
 		})
@@ -95,7 +97,7 @@ script EndgameApplicationSupportLogic extends Logic
 		local compensationSaved = compensation.ok
 		if compensation.ok and compensation.mutated then
 			local compensationCommitted = _PersistenceUnitOfWorkLogic:Commit(compensationUnitOfWork,
-				"ALLIANCE_DONATION_COMPENSATE", true, false)
+				{ reason = "ALLIANCE_DONATION_COMPENSATE", saveAll = true, forceSave = false })
 			compensationSaved = compensationCommitted.ok
 		end
 		local safeFailure = _EndgameAllianceCommandLogic:ToAllianceClientResult(rawResult, profileCode)
@@ -132,8 +134,11 @@ script EndgameApplicationSupportLogic extends Logic
 		local selected = {}
 		local usedCharacters = {}
 		local usedSources = {}
-		local collected = self:SupportCollectChampionsFormationSnapshots(squadData, characters, inventory,
-			pendingJobs, usedCharacters, usedSources)
+		local collected = self:SupportCollectChampionsFormationSnapshots(squadData, {
+				characters = characters,
+				inventory = inventory,
+				pendingJobs = pendingJobs
+			}, usedCharacters, usedSources)
 		if not collected.ok then
 			return collected
 		end
@@ -150,8 +155,12 @@ script EndgameApplicationSupportLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method table SupportCollectChampionsFormationSnapshots(table squadData, any characters, any inventory,
-		any pendingJobs, table usedCharacters, table usedSources)
+	method table SupportCollectChampionsFormationSnapshots(table squadData, table domains,
+		table usedCharacters, table usedSources)
+		-- Collects formation snapshots from explicitly bundled domain Components.
+		local characters = domains.characters
+		local inventory = domains.inventory
+		local pendingJobs = domains.pendingJobs
 		local selected = {}
 		for _, formationKind in ipairs({ "CHAMPIONS_A", "CHAMPIONS_B" }) do
 			local formation = squadData.specialFormations[formationKind]
@@ -256,7 +265,8 @@ script EndgameApplicationSupportLogic extends Logic
 		grant.saveOk = true
 		if grant.mutated == true then
 			resources.PayloadJson = _HttpService:JSONEncode(resourceData)
-			local committed = _PersistenceUnitOfWorkLogic:Commit(unitOfWork, "CHAMPIONS_REWARD", true, false)
+			local committed = _PersistenceUnitOfWorkLogic:Commit(unitOfWork,
+				{ reason = "CHAMPIONS_REWARD", saveAll = true, forceSave = false })
 			grant.saveOk = committed.ok
 			if not grant.saveOk then
 				grant.ok = false
@@ -312,7 +322,7 @@ script EndgameApplicationSupportLogic extends Logic
 		local grantSaved = true
 		if grant.mutated then
 			local grantCommitted = _PersistenceUnitOfWorkLogic:Commit(grantUnitOfWork,
-				"ALLIANCE_SHOP_GRANT", true, false)
+				{ reason = "ALLIANCE_SHOP_GRANT", saveAll = true, forceSave = false })
 			grantSaved = grantCommitted.ok
 			if not grantSaved then
 				return _EndgameAllianceCommandLogic:FailAllianceShopReservation(profileCode, allianceId, itemId, clientActionId,

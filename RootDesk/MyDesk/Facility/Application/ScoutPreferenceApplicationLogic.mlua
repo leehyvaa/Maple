@@ -30,7 +30,8 @@ script ScoutPreferenceApplicationLogic extends Logic
 			data.lifecycle = lifecycle
 			data.dataVersion = (data.dataVersion or 0) + 1
 			pending.PayloadJson = _HttpService:JSONEncode(data)
-			local committed = _PersistenceUnitOfWorkLogic:Commit(unitOfWork, "SCOUT_PREFERENCE", false, false)
+			local committed = _PersistenceUnitOfWorkLogic:Commit(unitOfWork,
+				{ reason = "SCOUT_PREFERENCE", saveAll = false, forceSave = false })
 			if not committed.ok then
 				result.ok = false
 				result.code = committed.code or "SAVE_FAILED"

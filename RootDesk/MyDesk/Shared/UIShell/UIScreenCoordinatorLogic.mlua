@@ -15,7 +15,8 @@ script UIScreenCoordinatorLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method void SupportRegisterScreenActionHandlers(any coordinator, table handlers)
+	method void SupportRegisterScreenActionHandlers(UIScreenCoordinatorLogic coordinator, table handlers)
+		-- Registers screen actions against the typed coordinator singleton.
 		self:SupportRegisterHubScreenHandlers(handlers)
 		self:SupportRegisterExplorationScreenHandlers(handlers)
 	end
@@ -129,7 +130,8 @@ script UIScreenCoordinatorLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method void SupportRegisterReplayActionHandlers(any coordinator, table handlers)
+	method void SupportRegisterReplayActionHandlers(UIScreenCoordinatorLogic coordinator, table handlers)
+		-- Registers replay actions against the typed coordinator singleton.
 		handlers.RETURN_SKILL_PARENT = function(payloadJson)
 			if payloadJson == "RETIREMENT" then
 				coordinator:Route("OPEN_LIFECYCLE", "")
@@ -170,28 +172,62 @@ script UIScreenCoordinatorLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method void ResetUiSessions()
-		-- Resets modal UI session state before routing to another exclusive screen.
-		_HeadquartersUILogic:ResetSession()
-		_ExpeditionMaintenanceUILogic:ResetSession()
-		_ExpeditionDispatchUILogic:ResetSession()
-		_ManualExplorationUILogic:ResetSession()
-		_AutoExplorationUILogic:ResetSession()
-		_FacilityManagementUILogic:ResetSession()
-		_CharacterDetailUILogic:ResetSession()
-		_SeasonPassUILogic:ResetSession()
-		_ShopUILogic:ResetSession()
-		_SkillChoiceUILogic:ResetSession()
-		_TransferMarketUILogic:ResetSession()
-		_MailboxUILogic:ResetSession()
+	method void ResetConflictingUiSession()
+		-- Releases only the current presentation owner plus its shared appearance preload work.
 		_AvatarAppearanceUILogic:ResetSession()
-		_ExpeditionPresentationUILogic:ResetSession()
+		local layer = _UIScreenStateLogic.CurrentLayer
+		local screen = _UIScreenStateLogic.CurrentScreen
+		if layer ~= "MODAL" then
+			_ExpeditionPresentationUILogic:ResetSession()
+		elseif screen == "PRODUCT_HOME" then
+			_HeadquartersUILogic:ResetSession()
+		elseif screen == "MANAGEMENT" then
+			_ExpeditionMaintenanceUILogic:ResetSession()
+		elseif screen == "DUNGEON_EXPEDITION" then
+			_ExpeditionDispatchUILogic:ResetSession()
+		elseif screen == "MANUAL_DUNGEON" or screen == "AUTO_REPLAY" then
+			_ManualExplorationUILogic:ResetSession()
+		elseif screen == "AUTO_EXPLORATION" then
+			_AutoExplorationUILogic:ResetSession()
+		elseif screen == "LIFECYCLE" or screen == "SCOUT" then
+			_FacilityManagementUILogic:ResetSession()
+		elseif screen == "CHARACTER_META" then
+			_CharacterDetailUILogic:ResetSession()
+		elseif screen == "CONVENIENCE" then
+			_SeasonPassUILogic:ResetSession()
+		elseif screen == "SHOP" then
+			_ShopUILogic:ResetSession()
+		elseif screen == "SKILL_CHOICE" or screen == "FIRST_ESCAPE_REWARD" or screen == "RETIREMENT" then
+			_SkillChoiceUILogic:ResetSession()
+		elseif screen == "TRANSFER_MARKET" then
+			_TransferMarketUILogic:ResetSession()
+		elseif screen == "MAILBOX" then
+			_MailboxUILogic:ResetSession()
+		end
+		if not Environment:IsPublishedPlay() then
+			log("DE-U6 SESSION_RESET layer=" .. tostring(layer) .. " screen=" .. tostring(screen))
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean PreservesExplorationSession(string action)
+		-- Keeps the owning exploration session alive across combat-screen handoffs and returns.
+		return action == "START_MANUAL_REPLAY"
+			or action == "RESUME_MANUAL"
+			or action == "START_AUTO_BATTLE_REPLAY"
+			or action == "RESUME_AUTO_REPLAY"
 	end
 
 	@ExecSpace("ClientOnly")
 	method void Route(string action, string payloadJson)
 		-- Resolves one navigation action through the registered handler table.
-		self:ResetUiSessions()
+		if self:PreservesExplorationSession(action) then
+			if not Environment:IsPublishedPlay() then
+				log("DE-UI ROUTE_SESSION_PRESERVED action=" .. tostring(action))
+			end
+		else
+			self:ResetConflictingUiSession()
+		end
 		local routeFn = self.ActionHandlers ~= nil and self.ActionHandlers[action] or nil
 		if routeFn == nil then
 			log_warning("DE-UI ROUTE_UNKNOWN action=" .. tostring(action))

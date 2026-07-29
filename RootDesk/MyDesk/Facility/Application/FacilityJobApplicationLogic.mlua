@@ -27,19 +27,24 @@ script FacilityJobApplicationLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method boolean FinalizeUnitOfWork(table unitOfWork, table resultIn, string reason, boolean saveAll, string failureDomain)
+	method boolean FinalizeUnitOfWork(table unitOfWork, table resultIn, table finalizeOptions)
 		local result = resultIn
+		finalizeOptions = finalizeOptions or {}
 		-- Persists changed participants once, or rolls all participants back when the domain operation fails.
 		local payloadChanged = #_PersistenceUnitOfWorkLogic:ChangedEntries(unitOfWork) > 0
 		if payloadChanged and (result.ok or result.mutated) then
-			local committed = _PersistenceUnitOfWorkLogic:Commit(unitOfWork, reason, saveAll, false)
+			local committed = _PersistenceUnitOfWorkLogic:Commit(unitOfWork, {
+				reason = finalizeOptions.reason or "",
+				saveAll = finalizeOptions.saveAll == true,
+				forceSave = false
+			})
 			result.saveOk = committed.ok
 			if not committed.ok then
 				result.ok = false
 				result.code = "SAVE_FAILED"
 				result.mutated = false
 				result.saveOk = false
-				log_error("DE-PERSIST MUTATION_ACK_FAILED domain=" .. failureDomain)
+				log_error("DE-PERSIST MUTATION_ACK_FAILED domain=" .. (finalizeOptions.failureDomain or ""))
 			end
 		elseif payloadChanged then
 			_PersistenceUnitOfWorkLogic:Rollback(unitOfWork)
@@ -69,8 +74,11 @@ script FacilityJobApplicationLogic extends Logic
 			return self:Result({ ok = false, code = "DOMAIN_MISSING", mutated = false }, "", 0)
 		end
 		local nowUtcMs = DateTime.UtcNow.Elapsed
-		local preflight = pending:PreflightAutoExploration(squadId, dungeonId, directive,
-			clientActionId, squads, characters, inventory, resources)
+		local autoStartRequest = { squadId = squadId, dungeonId = dungeonId,
+			directive = directive, clientActionId = clientActionId,
+			squadComponent = squads, characterData = characters, inventory = inventory, resources = resources,
+			requestedRewardMode = rewardMode, rivalSnapshotCandidates = {} }
+		local preflight = pending:PreflightAutoExploration(autoStartRequest)
 		if not preflight.ok then
 			return self:Result({ ok = false, code = preflight.code, mutated = false }, "", 0)
 		end
@@ -88,11 +96,12 @@ script FacilityJobApplicationLogic extends Logic
 		if not unitOfWork.ok then
 			return self:Result({ ok = false, code = unitOfWork.code, mutated = false }, "", 0)
 		end
-		local result = pending:StartAutoExploration(squadId, dungeonId, directive, clientActionId,
-			squads, characters, inventory, resources, rewardMode, rivalCandidates)
+		autoStartRequest.rivalSnapshotCandidates = rivalCandidates
+		local result = pending:StartAutoExploration(autoStartRequest)
 		local publicSnapshot = result.publicSnapshot
 		result.publicSnapshot = nil
-		self:FinalizeUnitOfWork(unitOfWork, result, "AUTO_DISPATCH", true, "PendingJobs")
+		self:FinalizeUnitOfWork(unitOfWork, result,
+			{ reason = "AUTO_DISPATCH", saveAll = true, failureDomain = "PendingJobs" })
 		if result.saveOk == false then
 			result.job = nil
 		end
@@ -101,8 +110,9 @@ script FacilityJobApplicationLogic extends Logic
 			log("DE-APP AUTO_SNAPSHOT_PUBLISH query=" .. tostring(rivalQuery.code) .. " publish=" .. tostring(publish.code))
 		end
 		if not result.ok or result.saveOk == false or result.job == nil then
-			local clientJob = result.job ~= nil and pending:ProjectAutoJobForClient(result.job, false) or nil
-			local payload = clientJob ~= nil and pending:CopyJsonSafe({ job = clientJob }) or nil
+			local clientJob = result.job ~= nil
+				and pending:ProjectAutoJobForClient(result.job, { includeReplay = false }) or nil
+			local payload = clientJob ~= nil and _MasterDataValueLogic:CopyJsonSafe({ job = clientJob }) or nil
 			local payloadJson = payload ~= nil and _HttpService:JSONEncode(payload) or ""
 			log("DE-APP JOB_START squad="
 				.. squadId
@@ -146,7 +156,8 @@ script FacilityJobApplicationLogic extends Logic
 		if refundWork.ok then
 			local refund = resources:RefundConsumedEnergy(claimRequest.energyOperationId,
 				"auto-energy-claim-fail:" .. tostring(claimRequest.clientActionId), DateTime.UtcNow.Elapsed)
-			self:FinalizeUnitOfWork(refundWork, refund, "AUTO_ENERGY_REFUND", true, "Resources")
+			self:FinalizeUnitOfWork(refundWork, refund,
+				{ reason = "AUTO_ENERGY_REFUND", saveAll = true, failureDomain = "Resources" })
 		end
 	end
 
@@ -162,12 +173,14 @@ script FacilityJobApplicationLogic extends Logic
 			return self:Result({ ok = false, code = unitOfWork.code, mutated = false }, "", 0)
 		end
 		local result = pending:GetAutoExploration(squadId, nowUtcMs)
-		self:FinalizeUnitOfWork(unitOfWork, result, "AUTO_LAZY_READY", false, "PendingJobs")
+		self:FinalizeUnitOfWork(unitOfWork, result,
+			{ reason = "AUTO_LAZY_READY", saveAll = false, failureDomain = "PendingJobs" })
 		if result.saveOk == false then
 			result.job = nil
 		end
-		local clientJob = result.job ~= nil and pending:ProjectAutoJobForClient(result.job, false) or nil
-		local payload = clientJob ~= nil and pending:CopyJsonSafe({ job = clientJob, serverNowUtcMs = nowUtcMs }) or nil
+			local clientJob = result.job ~= nil
+				and pending:ProjectAutoJobForClient(result.job, { includeReplay = false }) or nil
+		local payload = clientJob ~= nil and _MasterDataValueLogic:CopyJsonSafe({ job = clientJob, serverNowUtcMs = nowUtcMs }) or nil
 		local payloadJson = payload ~= nil and _HttpService:JSONEncode(payload) or ""
 		return self:Result(result, payloadJson, result.job ~= nil and result.job.version or 0)
 	end
@@ -206,12 +219,14 @@ script FacilityJobApplicationLogic extends Logic
 				end
 			end
 		end
-		self:FinalizeUnitOfWork(unitOfWork, result, "AUTO_CANCEL", true, "PendingJobs")
+		self:FinalizeUnitOfWork(unitOfWork, result,
+			{ reason = "AUTO_CANCEL", saveAll = true, failureDomain = "PendingJobs" })
 		if result.saveOk == false then
 			result.job = nil
 		end
 		local payloadJson = _HttpService:JSONEncode({
-			job = pending:ProjectAutoJobForClient(result.job, false), saveOk = result.saveOk == true })
+			job = pending:ProjectAutoJobForClient(result.job, { includeReplay = false }),
+			saveOk = result.saveOk == true })
 		log("DE-APP JOB_CANCEL squad=" .. squadId .. " job=" .. jobId .. " code=" .. result.code
 			.. " saveOk=" .. tostring(result.saveOk == true))
 		return self:Result(result, payloadJson, 0)
@@ -231,7 +246,8 @@ script FacilityJobApplicationLogic extends Logic
 			return self:Result({ ok = false, code = unitOfWork.code, mutated = false }, "", 0)
 		end
 		local result = pending:AcknowledgeAutoExploration(squadId, jobId, clientActionId)
-		self:FinalizeUnitOfWork(unitOfWork, result, "AUTO_SETTLEMENT_ACK", false, "PendingJobs")
+		self:FinalizeUnitOfWork(unitOfWork, result,
+			{ reason = "AUTO_SETTLEMENT_ACK", saveAll = false, failureDomain = "PendingJobs" })
 		local payloadJson = _HttpService:JSONEncode({ job = result.job, saveOk = result.saveOk == true })
 		return self:Result(result, payloadJson, 0)
 	end
@@ -247,7 +263,8 @@ script FacilityJobApplicationLogic extends Logic
 			return self:SnapshotResult(owner, { ok = false, code = unitOfWork.code, mutated = false })
 		end
 		local result = pending:GetLifecycle(DateTime.UtcNow.Elapsed)
-		self:FinalizeUnitOfWork(unitOfWork, result, "LIFECYCLE_LAZY_READY", false, "PendingJobs")
+		self:FinalizeUnitOfWork(unitOfWork, result,
+			{ reason = "LIFECYCLE_LAZY_READY", saveAll = false, failureDomain = "PendingJobs" })
 		return self:SnapshotResult(owner, result)
 	end
 
@@ -265,7 +282,8 @@ script FacilityJobApplicationLogic extends Logic
 		end
 		local result = pending:StartLifecycleJob(kind, characterId, clientActionId,
 			owner:GetComponent("script.CharacterDataComponent"), resources)
-		self:FinalizeUnitOfWork(unitOfWork, result, "LIFECYCLE_START", true, "PendingJobs")
+		self:FinalizeUnitOfWork(unitOfWork, result,
+			{ reason = "LIFECYCLE_START", saveAll = true, failureDomain = "PendingJobs" })
 		return self:SnapshotResult(owner, result)
 	end
 
@@ -315,8 +333,11 @@ script FacilityJobApplicationLogic extends Logic
 				log("DE-OPT META_EVENT_APPLIED kind=RETIREMENT job=" .. tostring(jobId))
 			end
 		end
-		self:FinalizeUnitOfWork(unitOfWork, result,
-			result.retirementCleanup and "RETIREMENT_CLAIM" or "LIFECYCLE_CLAIM", true, "PendingJobs")
+		self:FinalizeUnitOfWork(unitOfWork, result, {
+			reason = result.retirementCleanup and "RETIREMENT_CLAIM" or "LIFECYCLE_CLAIM",
+			saveAll = true,
+			failureDomain = "PendingJobs"
+		})
 		if result.retirementCleanup then
 			log("DE-LIFECYCLE RETIREMENT_CLEANUP job=" .. jobId .. " ok=" .. tostring(result.ok)
 				.. " mutated=" .. tostring(result.cleanupMutated == true) .. " saveOk=" .. tostring(result.saveOk == true))
@@ -337,7 +358,8 @@ script FacilityJobApplicationLogic extends Logic
 			return self:SnapshotResult(owner, { ok = false, code = unitOfWork.code, mutated = false })
 		end
 		local result = pending:UpgradeLifecycleFacility(facility, clientActionId, resources)
-		self:FinalizeUnitOfWork(unitOfWork, result, "LIFECYCLE_FACILITY_UPGRADE", true, "PendingJobs")
+		self:FinalizeUnitOfWork(unitOfWork, result,
+			{ reason = "LIFECYCLE_FACILITY_UPGRADE", saveAll = true, failureDomain = "PendingJobs" })
 		return self:SnapshotResult(owner, result)
 	end
 
@@ -354,7 +376,8 @@ script FacilityJobApplicationLogic extends Logic
 			return self:SnapshotResult(owner, { ok = false, code = unitOfWork.code, mutated = false })
 		end
 		local result = pending:CancelLifecycleJob(jobId, clientActionId, resources)
-		self:FinalizeUnitOfWork(unitOfWork, result, "LIFECYCLE_CANCEL", true, "PendingJobs")
+		self:FinalizeUnitOfWork(unitOfWork, result,
+			{ reason = "LIFECYCLE_CANCEL", saveAll = true, failureDomain = "PendingJobs" })
 		return self:SnapshotResult(owner, result)
 	end
 
@@ -372,7 +395,7 @@ script FacilityJobApplicationLogic extends Logic
 		end
 		local result = pending:AcceleratePromotionJob(jobId, clientActionId, resources)
 		local payloadChanged = self:FinalizeUnitOfWork(unitOfWork, result,
-			"PROMOTION_ACCELERATE", true, "PendingJobs")
+			{ reason = "PROMOTION_ACCELERATE", saveAll = true, failureDomain = "PendingJobs" })
 		if payloadChanged and (result.ok or result.saveOk == false) then
 			log("DE-ECON PROMOTION_ACCELERATE job=" .. jobId .. " code=" .. result.code
 				.. " saveOk=" .. tostring(result.saveOk == true))
@@ -393,7 +416,8 @@ script FacilityJobApplicationLogic extends Logic
 			return self:SnapshotResult(owner, { ok = false, code = unitOfWork.code, mutated = false })
 		end
 		local result = pending:AssignLifecycleInstructor(instructorId, characterId, clientActionId, characters)
-		self:FinalizeUnitOfWork(unitOfWork, result, "LIFECYCLE_INSTRUCTOR_ASSIGN", true, "PendingJobs")
+		self:FinalizeUnitOfWork(unitOfWork, result,
+			{ reason = "LIFECYCLE_INSTRUCTOR_ASSIGN", saveAll = true, failureDomain = "PendingJobs" })
 		return self:SnapshotResult(owner, result)
 	end
 
@@ -410,7 +434,8 @@ script FacilityJobApplicationLogic extends Logic
 			return self:SnapshotResult(owner, { ok = false, code = unitOfWork.code, mutated = false })
 		end
 		local result = pending:UnassignLifecycleInstructor(characterId, clientActionId, characters)
-		self:FinalizeUnitOfWork(unitOfWork, result, "LIFECYCLE_INSTRUCTOR_UNASSIGN", true, "PendingJobs")
+		self:FinalizeUnitOfWork(unitOfWork, result,
+			{ reason = "LIFECYCLE_INSTRUCTOR_UNASSIGN", saveAll = true, failureDomain = "PendingJobs" })
 		return self:SnapshotResult(owner, result)
 	end
 
@@ -440,7 +465,8 @@ script FacilityJobApplicationLogic extends Logic
 		end
 		local result = pending:StartRetirementJob(characterId, legacySkillId, rewardKind, clientActionId,
 			owner:GetComponent("script.CharacterDataComponent"), resources)
-		self:FinalizeUnitOfWork(unitOfWork, result, "RETIREMENT_START", true, "PendingJobs")
+		self:FinalizeUnitOfWork(unitOfWork, result,
+			{ reason = "RETIREMENT_START", saveAll = true, failureDomain = "PendingJobs" })
 		return self:SnapshotResult(owner, result)
 	end
 

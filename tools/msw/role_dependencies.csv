@@ -1,7 +1,7 @@
 role,allowedRoles,note
 UTIL,UTIL,Lowest layer. Pure computation with no user-class dependencies beyond peer utilities.
 CODEC,UTIL|CODEC|CATALOG,Serialization and encoding. May read alias/format catalogs; never domain state.
-LOADER,UTIL|CODEC|LOADER|CATALOG|REPOSITORY|VALIDATOR,Raw-table parsing extracted from a catalog. May call a peer parse helper (the Phase 1 split that avoids SCC) and the repository that owns the raw tables. Must not reference its consumer.
+LOADER,UTIL|CODEC|LOADER|CATALOG|REPOSITORY|SUPPORT|VALIDATOR,Raw-table parsing extracted from a catalog. May call a peer parse helper (the Phase 1 split that avoids SCC) and the repository that owns the raw tables. May call its own extracted Support - same allowance CATALOG/DOMAIN/POLICY already carry (W6). Must not reference its consumer.
 CATALOG,UTIL|CODEC|LOADER|CATALOG|REPOSITORY|REGISTRY|SUPPORT,Curated static dataset load and defensive reads. Sits above Repository - raw _DataService access lives there - and may call its own extracted Support.
 REPOSITORY,UTIL|CODEC|LOADER|CATALOG|REPOSITORY|REGISTRY,Raw static definition access over _DataService plus projections for lookup.
 REGISTRY,UTIL|CODEC|CATALOG|REGISTRY|SUPPORT,Stable key and descriptor ordering/validation. May reach the codec that reads its descriptors and its own Support.

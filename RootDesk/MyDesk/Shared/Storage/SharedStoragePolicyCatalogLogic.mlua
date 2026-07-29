@@ -30,12 +30,6 @@ script SharedStoragePolicyCatalogLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method boolean IsInteger(any value)
-		-- Returns whether the current state satisfies the integer condition.
-		return type(value) == "number" and value == value and value == math.floor(value)
-	end
-
-	@ExecSpace("ServerOnly")
 	method boolean FailLoad(string code)
 		self.LastErrorCode = code
 		self.CatalogReady = false
@@ -59,7 +53,7 @@ script SharedStoragePolicyCatalogLogic extends Logic
 				minimum = tonumber(manifest:GetCell(row, "minRows")) or -1
 			end
 		end
-		if not self:IsInteger(minimum) or minimum < 1 then
+		if not _MasterDataValueLogic:IsInteger(minimum) or minimum < 1 then
 			return -1
 		end
 		return minimum
@@ -80,7 +74,9 @@ script SharedStoragePolicyCatalogLogic extends Logic
 			PERCENT_DENOMINATOR = { sortOrder = 9, valueType = "INTEGER", unit = "PERCENT", minimum = 100, maximum = 10000 },
 			MARKET_STORAGE_NAME = { sortOrder = 10, valueType = "STRING", unit = "NAME" },
 			MARKET_STATE_KEY = { sortOrder = 11, valueType = "STRING", unit = "KEY" },
-			MARKET_MAX_CAS_RETRIES = { sortOrder = 12, valueType = "INTEGER", unit = "COUNT", minimum = 1, maximum = 100 }
+			MARKET_MAX_CAS_RETRIES = { sortOrder = 12, valueType = "INTEGER", unit = "COUNT", minimum = 1, maximum = 100 },
+			CAS_BACKOFF_BASE_MS = { sortOrder = 13, valueType = "INTEGER", unit = "MILLISECONDS", minimum = 1, maximum = 5000 },
+			CAS_BACKOFF_MAX_MS = { sortOrder = 14, valueType = "INTEGER", unit = "MILLISECONDS", minimum = 1, maximum = 30000 }
 		}
 	end
 
@@ -103,6 +99,11 @@ script SharedStoragePolicyCatalogLogic extends Logic
 		local stateKey = values.MARKET_STATE_KEY.value
 		local separator, separatorEnd = string.find(stateKey, ":", 1, true)
 		if separator == nil or separator <= 1 or separator >= string.len(stateKey) then
+			return self:FailCatalog("DE-DATA SHARED_STORAGE_POLICY_CATALOG_INVALID", "", 0, "")
+		end
+		-- An inverted backoff pair would clamp every retry to the base and silently disable the
+		-- exponential growth, so the ordering is a boot-time contract rather than a runtime guard.
+		if values.CAS_BACKOFF_BASE_MS.value > values.CAS_BACKOFF_MAX_MS.value then
 			return self:FailCatalog("DE-DATA SHARED_STORAGE_POLICY_CATALOG_INVALID", "", 0, "")
 		end
 		return values.PAYLOAD_WARNING_PERCENT.value < values.PERCENT_DENOMINATOR.value
@@ -141,13 +142,13 @@ script SharedStoragePolicyCatalogLogic extends Logic
 			local note = data:GetCell(row, "operatorNote") or ""
 			local spec = specs[key]
 			if spec == nil or values[key] ~= nil or valueType ~= spec.valueType or unit ~= spec.unit
-				or not self:IsInteger(sortOrder) or sortOrder ~= spec.sortOrder or seenOrder[sortOrder] or note == ""
+				or not _MasterDataValueLogic:IsInteger(sortOrder) or sortOrder ~= spec.sortOrder or seenOrder[sortOrder] or note == ""
 				or data:GetCell(row, "enabled") ~= "true" then
 				return self:FailLoad("SHARED_STORAGE_POLICY_ROW_INVALID")
 			end
 			local value = nil
 			if valueType == "INTEGER" then
-				if not self:IsInteger(numberValue) or numberValue < spec.minimum or numberValue > spec.maximum
+				if not _MasterDataValueLogic:IsInteger(numberValue) or numberValue < spec.minimum or numberValue > spec.maximum
 					or stringValue ~= "" then
 					return self:FailLoad("SHARED_STORAGE_POLICY_INTEGER_INVALID")
 				end
@@ -209,6 +210,19 @@ script SharedStoragePolicyCatalogLogic extends Logic
 		end
 		local item = self.ValuesByKey[policyKey or ""]
 		return item ~= nil and item.valueType == "STRING" and item.value or ""
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer WaitBeforeCasRetry(integer attempt)
+		-- Spaces one CAS retry so conflicting writers stop re-colliding in lockstep, and returns the
+		-- waited milliseconds. Lives here because this catalog owns the two spacing values; exposing
+		-- one call instead of two Get* also keeps the retry loops free of in-loop catalog reads.
+		-- The retry budget itself stays with each caller's loop - only the gap is owned here.
+		if not self:EnsureLoaded() then
+			return 0
+		end
+		return _StorageRetryBackoffLogic:WaitBeforeRetry(attempt,
+			self:GetInteger("CAS_BACKOFF_BASE_MS"), self:GetInteger("CAS_BACKOFF_MAX_MS"))
 	end
 
 	@ExecSpace("ServerOnly")

@@ -36,12 +36,6 @@ script PersistenceRuntimePolicyCatalogLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method boolean IsInteger(any value)
-		-- Returns whether the current state satisfies the integer condition.
-		return type(value) == "number" and value == value and value == math.floor(value)
-	end
-
-	@ExecSpace("ServerOnly")
 	method boolean FailLoad(string code)
 		-- Performs fail load within the script's declared authority.
 		self.LastErrorCode = code
@@ -69,7 +63,7 @@ script PersistenceRuntimePolicyCatalogLogic extends Logic
 				minimum = tonumber(manifest:GetCell(row, "minRows")) or -1
 			end
 		end
-		if not self:IsInteger(minimum) or minimum < 1 then
+		if not _MasterDataValueLogic:IsInteger(minimum) or minimum < 1 then
 			return -1
 		end
 		return minimum
@@ -114,6 +108,9 @@ script PersistenceRuntimePolicyCatalogLogic extends Logic
 			},
 			LEGACY_CODEC_SUNSET_ENABLED = {
 				sortOrder = 12, unit = "COUNT", minimum = 0, maximum = 1
+			},
+			LOAD_RETRY_JITTER_MAX_MS = {
+				sortOrder = 13, unit = "MILLISECONDS", minimum = 0, maximum = 10000
 			}
 		}
 	end
@@ -121,8 +118,12 @@ script PersistenceRuntimePolicyCatalogLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method boolean ValidateRelationships(table values)
 		-- Validates relationships before dependent work continues.
+		-- The jitter is added on top of the delay, so the worst-case wait is delay + jitter; keeping
+		-- that sum under the autosave period preserves the existing spacing relationship.
 		return values.LOAD_RETRY_DELAY_SECONDS < values.AUTOSAVE_INTERVAL_SECONDS
 			and values.LOAD_RETRY_MAX_ATTEMPTS >= 1
+			and values.LOAD_RETRY_DELAY_SECONDS + values.LOAD_RETRY_JITTER_MAX_MS / 1000
+				< values.AUTOSAVE_INTERVAL_SECONDS
 	end
 
 	@ExecSpace("ServerOnly")
@@ -148,14 +149,14 @@ script PersistenceRuntimePolicyCatalogLogic extends Logic
 				or specs[functionName] ~= nil then
 				return nil
 			end
-			if not self:IsInteger(maxCalls) or maxCalls < 1 or maxCalls > 100 then
+			if not _MasterDataValueLogic:IsInteger(maxCalls) or maxCalls < 1 or maxCalls > 100 then
 				return nil
 			end
 			if type(refillPerSecond) ~= "number" or refillPerSecond ~= refillPerSecond
 				or refillPerSecond < 0.001 or refillPerSecond > 100 then
 				return nil
 			end
-			if not self:IsInteger(sortOrder) or sortOrder < 1 or sortOrder > 10000
+			if not _MasterDataValueLogic:IsInteger(sortOrder) or sortOrder < 1 or sortOrder > 10000
 				or seenSortOrders[sortOrder] then
 				return nil
 			end
@@ -208,8 +209,8 @@ script PersistenceRuntimePolicyCatalogLogic extends Logic
 			local note = data:GetCell(row, "operatorNote") or ""
 			local spec = specs[key]
 			if spec == nil or values[key] ~= nil or valueType ~= "INTEGER" or unit ~= spec.unit
-				or not self:IsInteger(value) or value < spec.minimum or value > spec.maximum
-				or not self:IsInteger(sortOrder) or sortOrder ~= spec.sortOrder or seenOrder[sortOrder]
+				or not _MasterDataValueLogic:IsInteger(value) or value < spec.minimum or value > spec.maximum
+				or not _MasterDataValueLogic:IsInteger(sortOrder) or sortOrder ~= spec.sortOrder or seenOrder[sortOrder]
 				or note == "" or data:GetCell(row, "enabled") ~= "true" then
 				return self:FailLoad("PERSISTENCE_RUNTIME_POLICY_ROW_INVALID")
 			end
@@ -267,6 +268,16 @@ script PersistenceRuntimePolicyCatalogLogic extends Logic
 	method integer GetLoadRetryDelaySeconds()
 		-- Returns load retry delay seconds for the current caller.
 		return self:GetInteger("LOAD_RETRY_DELAY_SECONDS")
+	end
+
+	@ExecSpace("ServerOnly")
+	method number GetLoadRetryDelayWithJitterSeconds(integer attempt)
+		-- C-6: the configured delay plus a jittered spread. A shared storage fault fails every
+		-- session at once, so a fixed delay makes them all retry on the same tick and re-collide.
+		-- The delay stays a floor - jitter only spreads the herd, it never shortens the wait.
+		local delaySeconds = self:GetLoadRetryDelaySeconds()
+		return _StorageRetryBackoffLogic:SpreadDelaySeconds(attempt, delaySeconds,
+			self:GetInteger("LOAD_RETRY_JITTER_MAX_MS"), self:GetInteger("LOAD_RETRY_JITTER_MAX_MS"))
 	end
 
 	@ExecSpace("ServerOnly")
@@ -389,9 +400,23 @@ script PersistenceRuntimePolicyCatalogLogic extends Logic
 			or functionName == "RequestGetManualRunDetail" then
 			return "GameRequestBridgeExplorationLogic"
 		end
-		if string.match(functionName or "", "^Request") ~= nil then
+		if functionName == "RequestSetSquad" or functionName == "RequestSetSpecialFormation"
+			or functionName == "RequestEquipItem" or functionName == "RequestUnequipItem"
+			or functionName == "RequestDismantleEquipment" or functionName == "RequestApplyMagicEngraving"
+			or functionName == "RequestUseSkillStone" or functionName == "RequestUseAwakeningStone"
+			or functionName == "RequestUseInjuryRemedy" or functionName == "RequestExchangeSkillFragments"
+			or functionName == "RequestSetGrowthPolicy" or functionName == "RequestSetCustomGrowthPolicy"
+			or functionName == "RequestResolveLevelUp" or functionName == "RequestResolveLevelUpWithBooster"
+			or functionName == "RequestResolveSkillChoice" or functionName == "RequestRejectSkillChoice"
+			or functionName == "RequestCharacterMetaSnapshot" or functionName == "RequestCharacterMetaRename"
+			or functionName == "RequestCharacterMetaCustomize" or functionName == "RequestCharacterMetaInteract"
+			or functionName == "RequestCharacterMetaPersonality"
+			or functionName == "RequestCharacterMetaInstructorTendency"
+			or functionName == "RequestCharacterMetaInstantScout" then
 			return "GameRequestBridgeCharacterLogic"
 		end
+		-- No prefix fallback: an unmapped Request* must fail readiness in ConfigureBridgeRateLimits
+		-- rather than silently receive another Logic's rate limit.
 		return ""
 	end
 
@@ -403,13 +428,13 @@ script PersistenceRuntimePolicyCatalogLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method boolean IsLegacyCodecSunsetEnabled()
-		-- Returns whether legacy codec removal is authorized after the rewrite threshold is met.
+		-- Retained as an auditable completed-state marker after physical decoder removal.
 		return self:GetInteger("LEGACY_CODEC_SUNSET_ENABLED") == 1
 	end
 
 	@ExecSpace("ServerOnly")
 	method boolean ShouldRetainLegacyDecoders()
-		-- Keeps legacy decoders active until sunset is explicitly enabled and rewrite completion is verified.
+		-- Compatibility status marker; no legacy decoder remains to route when this returns false.
 		return not self:IsLegacyCodecSunsetEnabled()
 	end
 

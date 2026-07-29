@@ -3,7 +3,7 @@ script CharacterMetaApplicationLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method Entity FindOwner(string userId)
-		-- Returns owner for the current caller.
+		-- Resolves the player entity for a validated user id without creating state.
 		for _, candidate in ipairs(_UserService.UserEntities.Values) do
 			if isvalid(candidate) and candidate.PlayerComponent ~= nil
 				and candidate.PlayerComponent.UserId == userId then
@@ -15,7 +15,7 @@ script CharacterMetaApplicationLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method string ValidateRequest(string userId, string operationId)
-		-- Validates request before dependent work continues.
+		-- Applies owner, load-completion, and content-readiness gates shared by character-meta operations.
 		if userId == nil or userId == "" then
 			return "AUTH_INVALID"
 		end
@@ -42,8 +42,8 @@ script CharacterMetaApplicationLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table ValidateRosterCapacity(any characterData, integer incomingCount)
+		-- Checks requested additions against the current roster and catalog-owned capacity.
 		local characterDataRows = characterData
-		-- Validates roster capacity before dependent work continues.
 		if characterData == nil then
 			return { ok = false, code = "LOAD_NOT_READY", current = 0, capacity = 0 }
 		end
@@ -51,9 +51,11 @@ script CharacterMetaApplicationLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method table CommitUnitOfWork(table unitOfWork, string reason, boolean saveAll)
-		-- Executes commit unit of work and returns a stable operation result.
-		local committed = _PersistenceUnitOfWorkLogic:Commit(unitOfWork, reason, saveAll, false)
+	method table CommitUnitOfWork(table unitOfWork, table commitOptions)
+		-- Commits a character-meta unit of work with named save options and normalizes its result.
+		commitOptions = commitOptions or {}
+		local committed = _PersistenceUnitOfWorkLogic:Commit(unitOfWork,
+			{ reason = commitOptions.reason or "", saveAll = commitOptions.saveAll == true, forceSave = false })
 		if not committed.ok then
 			return { ok = false, code = committed.code, mutated = false }
 		end
@@ -89,7 +91,8 @@ script CharacterMetaApplicationLogic extends Logic
 			data.dataVersion = (data.dataVersion or 1) + 1
 			characters.PayloadJson = _HttpService:JSONEncode(data)
 		end
-		local committed = self:CommitUnitOfWork(unitOfWork, "RETIREMENT_SNAPSHOT", false)
+		local committed = self:CommitUnitOfWork(unitOfWork,
+			{ reason = "RETIREMENT_SNAPSHOT", saveAll = false })
 		if not committed.ok then
 			return { ok = false, code = committed.code, changed = false }
 		end
@@ -219,7 +222,8 @@ script CharacterMetaApplicationLogic extends Logic
 			begin.pendingData.dataVersion = (begin.pendingData.dataVersion or 1) + 1
 			begin.pending.PayloadJson = _HttpService:JSONEncode(begin.pendingData)
 		end
-		local committed = self:CommitUnitOfWork(begin.unitOfWork, "CHARACTER_META_REFRESH", false)
+		local committed = self:CommitUnitOfWork(begin.unitOfWork,
+			{ reason = "CHARACTER_META_REFRESH", saveAll = false })
 		if not committed.ok then
 			return { ok = false, code = committed.code, changed = false }
 		end
@@ -335,7 +339,7 @@ script CharacterMetaApplicationLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table BuildSnapshot(Entity owner)
-		-- Builds snapshot from validated input without changing authority.
+		-- Composes the character screen DTO from refreshed aggregates and presentation catalogs.
 		local refreshed = self:RefreshOwner(owner)
 		if not refreshed.ok then
 			return { ok = false, code = refreshed.code }
@@ -375,7 +379,7 @@ script CharacterMetaApplicationLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table BuildResponse(string operation, boolean ok, string code, Entity owner, table reveal)
-		-- Builds response from validated input without changing authority.
+		-- Wraps an operation result with the latest character snapshot and optional reveal payload.
 		local payload = ""
 		if ok and isvalid(owner) then
 			local snapshot = self:BuildSnapshot(owner)
@@ -408,12 +412,12 @@ script CharacterMetaApplicationLogic extends Logic
 		end
 		data.dataVersion = (data.dataVersion or 1) + 1
 		characters.PayloadJson = _HttpService:JSONEncode(data)
-		return self:CommitUnitOfWork(unitOfWork, reason, false).ok
+		return self:CommitUnitOfWork(unitOfWork, { reason = reason, saveAll = false }).ok
 	end
 
 	@ExecSpace("ServerOnly")
 	method table HandleSnapshot(string userId, string operationId)
-		-- Handles the snapshot event for the owning runtime object.
+		-- Serves a read-only character snapshot after the shared request gates pass.
 		local code = self:ValidateRequest(userId, operationId)
 		local owner = code == "OK" and self:FindOwner(userId) or nil
 		return self:BuildResponse("Snapshot", code == "OK", code, owner, nil)
@@ -421,7 +425,7 @@ script CharacterMetaApplicationLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table HandleRename(string userId, string characterId, string displayName, string operationId)
-		-- Handles the rename event for the owning runtime object.
+		-- Validates and commits one character display-name change with operation idempotency.
 		local code = self:ValidateRequest(userId, operationId)
 		local owner = code == "OK" and self:FindOwner(userId) or nil
 		if code == "OK" then
@@ -450,7 +454,8 @@ script CharacterMetaApplicationLogic extends Logic
 						_CharacterMetaDomainLogic:MarkMetaOperation(data.characterMeta, operationId)
 						data.dataVersion = (data.dataVersion or 1) + 1
 						characters.PayloadJson = _HttpService:JSONEncode(data)
-						local committed = self:CommitUnitOfWork(unitOfWork, "CHARACTER_RENAME", false)
+		local committed = self:CommitUnitOfWork(unitOfWork,
+			{ reason = "CHARACTER_RENAME", saveAll = false })
 						if not committed.ok then
 							code = committed.code
 						end
@@ -466,7 +471,7 @@ script CharacterMetaApplicationLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table HandleCustomize(string userId, string characterId, integer hairIndex, integer faceIndex, integer outfitIndex, string wingCosmeticId, string operationId)
-		-- Handles the customize event for the owning runtime object.
+		-- Validates owned appearance choices and commits the resulting character customization.
 		local code = self:ValidateRequest(userId, operationId)
 		local owner = code == "OK" and self:FindOwner(userId) or nil
 		if code == "OK" then
@@ -515,7 +520,8 @@ script CharacterMetaApplicationLogic extends Logic
 							_CharacterMetaDomainLogic:MarkMetaOperation(data.characterMeta, operationId)
 							data.dataVersion = (data.dataVersion or 1) + 1
 							characters.PayloadJson = _HttpService:JSONEncode(data)
-							local committed = self:CommitUnitOfWork(unitOfWork, "CHARACTER_CUSTOMIZE", true)
+		local committed = self:CommitUnitOfWork(unitOfWork,
+			{ reason = "CHARACTER_CUSTOMIZE", saveAll = true })
 							if not committed.ok then
 								code = committed.code
 							end
@@ -532,7 +538,7 @@ script CharacterMetaApplicationLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table HandleInteract(string userId, string characterId, string operationId)
-		-- Handles the interact event for the owning runtime object.
+		-- Applies one character interaction and returns any newly revealed metadata.
 		local code = self:ValidateRequest(userId, operationId)
 		local owner = code == "OK" and self:FindOwner(userId) or nil
 		if code == "OK" then
@@ -567,7 +573,8 @@ script CharacterMetaApplicationLogic extends Logic
 					_CharacterMetaDomainLogic:MarkMetaOperation(data.characterMeta, operationId)
 					data.dataVersion = (data.dataVersion or 1) + 1
 					characters.PayloadJson = _HttpService:JSONEncode(data)
-					local committed = self:CommitUnitOfWork(unitOfWork, "CHARACTER_INTERACTION", false)
+		local committed = self:CommitUnitOfWork(unitOfWork,
+			{ reason = "CHARACTER_INTERACTION", saveAll = false })
 					if not committed.ok then
 						code = committed.code
 					end
@@ -582,7 +589,7 @@ script CharacterMetaApplicationLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table HandleResolvePersonality(string userId, string characterId, boolean applyCandidate, string operationId)
-		-- Handles the resolve personality event for the owning runtime object.
+		-- Accepts or rejects a pending personality candidate in one character-meta transaction.
 		local code = self:ValidateRequest(userId, operationId)
 		local owner = code == "OK" and self:FindOwner(userId) or nil
 		if code == "OK" then
@@ -605,7 +612,8 @@ script CharacterMetaApplicationLogic extends Logic
 						_CharacterMetaDomainLogic:MarkMetaOperation(data.characterMeta, operationId)
 						data.dataVersion = (data.dataVersion or 1) + 1
 						characters.PayloadJson = _HttpService:JSONEncode(data)
-						local committed = self:CommitUnitOfWork(unitOfWork, "PERSONALITY_CHOICE", false)
+		local committed = self:CommitUnitOfWork(unitOfWork,
+			{ reason = "PERSONALITY_CHOICE", saveAll = false })
 						if not committed.ok then
 							code = committed.code
 						end
@@ -621,7 +629,7 @@ script CharacterMetaApplicationLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table HandleResolveInstructorTendency(string userId, string instructorId, string tendency, string operationId)
-		-- Handles the resolve instructor tendency event for the owning runtime object.
+		-- Resolves one instructor tendency choice and commits its character-meta effects.
 		local code = self:ValidateRequest(userId, operationId)
 		local owner = code == "OK" and self:FindOwner(userId) or nil
 		if code == "OK" then
@@ -643,7 +651,8 @@ script CharacterMetaApplicationLogic extends Logic
 						data.lifecycle = result.state
 						data.dataVersion = (data.dataVersion or 1) + 1
 						pending.PayloadJson = _HttpService:JSONEncode(data)
-						local committed = self:CommitUnitOfWork(unitOfWork, "INSTRUCTOR_TENDENCY", false)
+		local committed = self:CommitUnitOfWork(unitOfWork,
+			{ reason = "INSTRUCTOR_TENDENCY", saveAll = false })
 						if not committed.ok then
 							code = committed.code
 						end
@@ -659,7 +668,7 @@ script CharacterMetaApplicationLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table HandleInstantScout(string userId, string jobId, string operationId)
-		-- Handles the instant scout event for the owning runtime object.
+		-- Completes an eligible scouting job immediately and commits all affected aggregates.
 		local code = self:ValidateRequest(userId, operationId)
 		local owner = code == "OK" and self:FindOwner(userId) or nil
 		local reveal = nil
@@ -714,7 +723,7 @@ script CharacterMetaApplicationLogic extends Logic
 							else
 								reveal = claimed.job ~= nil and claimed.job.result or nil
 								local committed = self:CommitUnitOfWork(unitOfWork,
-									"SCOUT_INSTANT_COMPLETE_AND_CLAIM", true)
+									{ reason = "SCOUT_INSTANT_COMPLETE_AND_CLAIM", saveAll = true })
 								if not committed.ok then
 									code = committed.code
 									reveal = nil
@@ -737,4 +746,3 @@ script CharacterMetaApplicationLogic extends Logic
 	end
 
 end
-

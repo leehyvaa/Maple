@@ -27,9 +27,57 @@
 
 ## 2. 최종 구조 판정
 
-> **2026-07-26 갱신 (Phase 4–5)**: `audit_release.cjs` **ok=true**, `combat_regression.cjs` **ok=true**. `hotPathCatalogLookup` **5** (목표 ≤50). `ManualExplorationUI.ui` **123** 엔티티 (이전 799, 목표 ≤300). UI 풀: `NodePrefab`/`EdgePrefab`/`RivalPrefab` + `ManualExplorationMapPresenterLogic` 런타임 `Clone`. 게이트 승격: `UI_STATIC_SLOT_BUDGET`>300 **실패**, `UI_SESSION_RESET_MISSING` **실패**, `methodLineBudgetFailThreshold`는 `audit_baseline.json`에 설정 시 >N 실패(현재 미설정, Phase 3 메서드 분해 후 200으로 승격 예정). `selfInjectionParam` 82건 — 승격 기준(0) 미달로 리포트 유지.
+### 2026-07-28 실측 (현행 정본)
 
-> **2026-07-25 갱신**: 7/15 감사 이후 게이트가 36건 실패로 회귀했으나, [Archive/Architecture_Improvement_Plan.md](../Archive/Architecture_Improvement_Plan.md) Phase 0~4 전체 실행으로 `audit_release.cjs` **ok=true** 복구 완료. **5차 개선 계획**은 [Architecture_Improvement_Plan.md](Architecture_Improvement_Plan.md)가 정본이다.
+5차 개선 계획 F1~F15와 후속 W1~W15가 전부 종결됐다. 두 계획서는
+[`Archive/`](../Archive/README.md)로 보관했고, **이 절이 지표의 정본**이다.
+
+```text
+node tools/msw/audit_release.cjs
+  ok=true  failures=0  warnings=5
+```
+
+| 축 | 실측 | 계약 |
+|---|---:|---|
+| classes / edges(stripped) | 269 / 1,167 | — |
+| `mutual` / `scc` | 0 / 0 | 실패 규칙 |
+| `applicationPeerEdges` / `layerViolations` / `facadeBackReferences` | 0 / 0 / 0 | 실패 규칙 |
+| `oversizedClasses` | 0 | 실패 규칙 |
+| `ROLE_DEPENDENCY` 위반 / `TOPIC_ROLE_CROSSING` | 0 / 0 | 실패 / 경고 |
+| `augmentedEdges` / `augmentedMutual` / `augmentedScc` | 1,186 / 2 / 1 | 경고 (선재 부채) |
+| `selfInjectionParam` / `Write` / `AnyWrite` | 0 / 0 / 0 | 실패 규칙 (raw 53 / 695는 dataset 파라미터 허용목록) |
+| `methodLineBudgetMax` / `over80` | 80 / 0 | 예산 80 |
+| `hotPathCatalogLookup` | 36 | ≤50 |
+| `uiEntityMax` / `manualExplorationUiEntities` | 173 / 123 | ≤300 |
+| `facadeOrServiceRoleCount` (역할 폴백) | 0 | 실패 규칙 |
+| `tuningNumberCandidates` | 139 (기준선 151) | 초과 시 실패 |
+| `master/` 선언 파일·계약 / `driftedCsv` | 10 · 13 / 0 | 실패 규칙 |
+| `.mlua` / `.codeblock` | 269 / 269 (쌍 일치) | 실패 규칙 |
+| `.ui` / UserDataSet / LocaleDataSet / CSV / manifest 행 | 16 / 145 / 1 / 146 / 145 | 실패 규칙 |
+| Server RPC | 79 | rate limit 등록 확인 대상 |
+
+역할 분포 269클래스: CATALOG 39 · DOMAIN 48 · PRESENTATION 36 · SUPPORT 30 · POLICY 23 ·
+APPLICATION 13 · UI 13 · FACADE 9 · BRIDGE 9 · COMPONENT 8 · STORAGE 7 · UTIL 7 · LOADER 6 ·
+REPOSITORY 5 · **CODEC 4** · UISHELL 4 · AGGREGATE 3 · FIXTURE 2 · VALIDATOR 2 · REGISTRY 1.
+
+> CODEC이 7 → **4**로 줄어든 것은 2026-07-28 레거시 persistence 코덱 sunset 결과다(§9 참조).
+
+잔여 경고 5건은 전부 선재 부채이며 기준선으로 덮지 않고 노출만 한다.
+
+| 경고 | 대상 |
+|---|---|
+| `AUGMENTED_MUTUAL_DEPENDENCY` 2 | `CharacterDetailUILogic`↔`UIScreenStateLogic`, `ExpeditionCombatSessionOrchestratorLogic`↔`UIPresentationEventBusLogic` |
+| `AUGMENTED_DEPENDENCY_SCC` 1 | UI/Presentation topic 경유 체인 |
+| `MASTER_POSITIONAL_SELECTOR` 2 | `master/skills.json`의 `BACKMOST_ENEMY`, `FRONTMOST_ENEMY` (role=`reference`라 재생성 보장 대상 아님) |
+
+<details>
+<summary>이전 회차 기록 (2026-07-25 ~ 2026-07-26)</summary>
+
+> **2026-07-26 갱신 (Phase 4–5)**: `audit_release.cjs` **ok=true**, `combat_regression.cjs` **ok=true**. `hotPathCatalogLookup` **5** (목표 ≤50). `ManualExplorationUI.ui` **123** 엔티티 (이전 799, 목표 ≤300). UI 풀: `NodePrefab`/`EdgePrefab`/`RivalPrefab` + `ManualExplorationMapPresenterLogic` 런타임 `Clone`. 게이트 승격: `UI_STATIC_SLOT_BUDGET`>300 **실패**, `UI_SESSION_RESET_MISSING` **실패**. `selfInjectionParam` 82건 — 승격 기준(0) 미달로 리포트 유지.
+
+> **2026-07-25 갱신**: 7/15 감사 이후 게이트가 36건 실패로 회귀했으나, [3~4차 계획서](../Archive/Architecture_Improvement_Plan_old.md) Phase 0~4 전체 실행으로 `audit_release.cjs` **ok=true** 복구 완료.
+
+</details>
 
 프로젝트 업무 클래스는 사용자 정의 상속 계층 없이 MSW 엔진의 `Logic`/`Component` 생명주기만
 상속합니다. 기능 재사용은 상속이 아니라 작은 Domain/Policy/Catalog와 DTO 조합을 사용합니다.
@@ -213,7 +261,7 @@ release audit가 발견 즉시 실패합니다.
 
 증거 범위도 과장하지 않습니다. 이 로그인 프로필은 `migratedKeys=0`이므로 CUSTOM 레거시 이관 branch를 이번 Play에서 직접 실행한 것은 아니며, 전용 `DE-GROWTH CUSTOM_POLICY_MIGRATED` 로그가 회귀 증거입니다.
 
-**2026-07-27 W5 갱신 — `DomainFixtureData` 58건 + `TestingFixtureRunnerLogic` 직접 계약 fixture로 §8 미증명 항목을 회귀 고정했다.**
+**2026-07-27 W5 갱신 — `DomainFixtureData` + `TestingFixtureRunnerLogic` 직접 계약 fixture로 §8 미증명 항목을 회귀 고정했다.**
 
 | 계약 (§8 미증명 목록) | fixtureId | 검증 방식 |
 |---|---|---|
@@ -225,18 +273,45 @@ release audit가 발견 즉시 실패합니다.
 | 레거시 `SETTLEMENT+BLOCKED` | `SETTLEMENT_LEGACY_JOB_BLOCKED` | `JOB_NOT_READY` gate |
 | 공개 snapshot publish | `PUBLIC_SNAPSHOT_PUBLISH` | `SharedEndgameStorageLogic:PublishSnapshot` (maker-local) |
 
-추가 F11/W13 전제: `ITER_CODEC_*` 4건, `MINIGAME_RESOLVE_SITE` 1건. Play 로그 마커: `DE-TEST DOMAIN_FIXTURE_OK cases=58 failed=0`.
+`MINIGAME_RESOLVE_SITE` 1건도 같은 회차에 추가했다.
+
+> **2026-07-28 갱신**: fixture는 **54건 / failed 0**이다. 2026-07-27의 58건에서 4건이 줄어든 것은
+> W13 sunset으로 레거시 코덱 왕복 fixture(`ITER_CODEC_*`)를 제거했기 때문이다 — 검증 대상 코드가
+> 사라졌으므로 fixture도 함께 은퇴시켰다. Play 로그 마커: `DE-TEST DOMAIN_FIXTURE_OK cases=54 failed=0`.
 
 레거시 fixture 로그인과 실제 수동 탐험 dispatch/publish도 최종 회귀 시나리오에 유지합니다. 정적 감사만 통과하고 “실행된다”고 결론 내리지 않습니다.
 
+### 2026-07-28 sunset 후 런타임 근거
+
+- build: Error 0 (전량 Info 383건); runtime: Error 0, Warning 0 (normal 170건)
+- `DE-ARCH PERSISTENCE_CODEC_READY pattern=Strategy characters=TEXT_KEYS_2 activeRun=TEXT_KEYS_2`
+  — 이전의 `legacy=PACKED_1,PACKED_3` 절이 소멸했다
+- `DE-PERSIST CODEC_PROFILE_CENSUS state=REWRITE_COMPLETE keys=8 legacy=0 unwrapped=0 clean=8`
+- `DE-PH3 LOAD_OK keys=8 migratedKeys=0 schemaMigrated=0 storage=ProfileCode owner=ProfileCode` — 세이브 유실 0
+- `DE-DATA PERSISTENCE_CODEC_ALIASES_READY characters=103 activeRun=197` (별칭 CSV 300행 무변경)
+- `DE-ARCH PROJECT_READY source=MANIFEST_AND_TYPED_CATALOGS`
+
 ## 9. 미결 항목(구조·운영 후속)
 
-3~4차 구조 개선 계획서는 `Archive/Architecture_Improvement_Plan.md`로 보관됐다. 아래는 아직 유효한 후속 과제이며, 출시 전 확인은 `Docs/Operations/Release_Runbook.md`와 연동한다.
+구조 개선 계획서는 전부 [`Archive/`](../Archive/README.md)로 보관됐다(3~4차 / 5차 F1~F15 / 후속 W1~W15).
+출시 전 확인은 `Docs/Operations/Release_Runbook.md`와 연동한다.
+
+**하드 실패로 남은 구조 부채는 없다** (`failures=0`). 아래는 경고 수준의 관찰 항목이다.
 
 | 항목 | 상태 | 관리 주체 |
 |---|---|---|
-| 레거시 persistence 코덱 물리 제거 | `LEGACY_CODEC_SUNSET_ENABLED=0` 동안 보류 | `tools/msw/codec_sunset_status.cjs` 게이트 · `PersistenceRuntimePolicyData` · 2026-Q4 sunset 목표 창 |
-| `PlayerResource` 에너지·지갑 행위 로직 Application/Domain 이관 | 후속 리팩터 | `PlayerResourceComponent` 소비·환불·회복 경로가 leaf Domain으로 수렴했는지 주기 점검 |
+| 확장 그래프 순환 (`augmentedMutual` 2 / `augmentedScc` 1) | 경고 유지. topic 경유 런타임 도달성이며 토큰 그래프는 `mutual=0 scc=0` | 해소는 구독자 이동 또는 topic 재지정. 기준선으로 덮지 않는다 |
+| `master/skills.json` 위치 선택자 2건 | 경고 유지. `role=reference`라 재생성 보장 대상이 아니고, 선택자 교정은 콘텐츠 저작 판단이므로 게이트가 추측하지 않는다 | `MASTER_POSITIONAL_SELECTOR` |
+| `silentValidationBail` 106 / `diagnostics` 129 | 게이트 판정 대상은 `silentValidationBailGap`(=0)이다. 절대값은 참고 지표 | `audit_baseline.json`의 Gap 계약 |
+| `tuningNumberCandidates` 139 vs 기준선 151 | 여유 12건. 기준선을 실측으로 내리면 회귀 방어가 다시 조여진다(값을 **올리는** 커밋만 거부 대상) | `Docs/Hardcode_Tuning_Exceptions.md` |
+| `CombatDeterminismFixtureLogic`의 `PATROL_BEGIN`/`PATROL_STEP` 분기 | 발화측 0건이라 도달 불가. "patrol cue가 다시 생기지 않음"을 지키는 회귀 가드로 존치 | 삭제하면 재도입을 잡을 곳이 없어진다 |
+
+### 종결된 항목 (이력)
+
+| 항목 | 종결 |
+|---|---|
+| 레거시 persistence 코덱 물리 제거 | **완료 (2026-07-28)**. `LEGACY_CODEC_SUNSET_ENABLED=1`, 레거시 디코더 3파일(697줄) + `.codeblock` 쌍 제거, `codec_sunset_status.cjs` → `operationalGate="SUNSET_COMPLETE"`. 집행 근거는 [`Archive/Codec_Sunset_Execution_Plan_20260728.md`](../Archive/Codec_Sunset_Execution_Plan_20260728.md) |
+| `PlayerResource` 에너지·지갑 행위 로직 이관 | **완료 (2026-07-27)**. 판정: Component(163행)는 payload 캐시·`GetData`/`Hydrate`·Support 위임만 담당하고 행위는 이미 `PlayerResourceSupportLogic`에 있어 추가 이관 불필요. `any owner` 15건을 `table data` in / `payloadJson` out으로 전환해 self-injection 엣지 0 |
 
 ## 2026-07-26 전투 전환 감사
 

@@ -2,6 +2,9 @@
 script CharacterDataComponent extends Component
 
 	property string PayloadJson = ""
+	-- C-5 decode memo; see PersistencePayloadCacheLogic for the shared-table contract.
+	property string CachedJson = ""
+	property any CachedData = nil
 
 	@ExecSpace("ServerOnly")
 	method void Hydrate(string payloadJson)
@@ -11,11 +14,13 @@ script CharacterDataComponent extends Component
 
 	@ExecSpace("ServerOnly")
 	method table GetData()
-		-- Decodes the authoritative character-domain payload for server-side rules.
-		if self.PayloadJson == "" then
-			return nil
-		end
-		return _HttpService:JSONDecode(self.PayloadJson)
+		-- Decodes the authoritative character-domain payload, reusing the memo when it is unchanged.
+		local payloadJson = self.PayloadJson
+		local resolved = _PersistencePayloadCacheLogic:Resolve("Characters", payloadJson,
+			self.CachedJson, self.CachedData)
+		self.CachedJson = payloadJson
+		self.CachedData = resolved
+		return resolved
 	end
 
 	@ExecSpace("ServerOnly")

@@ -70,6 +70,10 @@ MSW의 `extends Logic`/`extends Component`는 엔진 생명주기 계약입니�
 - **Persistence Policy**: 자동 저장, 서버 load retry, 클라이언트 load polling, 자동 탐험 snapshot 보존은 `PersistenceRuntimePolicyData.csv`를 `PersistenceRuntimePolicyCatalogLogic`이 검증합니다. 클라이언트는 serverOnly 표를 직접 읽지 않고 `GameRequestBridgeComponent`가 받은 retry DTO만 사용합니다.
 - **Squad Cardinality Policy**: 일반 소대 슬롯·정원·완성 인원과 RAID/Champions 편성 인원은 `SquadRuleData.csv`가 단독 소유하고 `SquadRuleCatalogLogic`이 정확한 행 수·타입·상호 관계를 원자 검증합니다. `SquadDataComponent`, `SpecialFormationRulesLogic`, 최초 로그인 bootstrap은 이 하위 Catalog만 읽으며 Catalog는 이 소비자나 UI·Storage를 역참조하지 않습니다. Catalog는 대기 소대의 안정 ID만 생성하고, 저장 payload DTO와 schema/version은 상위 Aggregate·bootstrap이 계속 소유합니다. 클라이언트는 server-only Catalog를 직접 호출하지 않고 `PlayerClientSnapshotProjectorLogic.squadRules`의 방어적 DTO만 읽으며, DTO가 없거나 잘못되면 로스터 정책은 인원 수 `0`과 `INCOMPLETE`로 닫힙니다.
 
+### Expedition과 Exploration 용어 경계
+
+`Exploration`은 던전 그래프, 자동·수동 런 상태, 매칭, 탐험 규칙과 콘텐츠 카탈로그를 소유하는 서버 권위 도메인입니다. 해당 구현은 `Exploration/` 아래에 둡니다. `Expedition`은 파병·정비·본부 화면과 전투 진입 연출처럼 이 도메인의 결과를 사용자에게 보여 주고 조작하는 클라이언트 화면·프레젠테이션 어휘이며, `Expedition/UI/`와 `Expedition/Presentation/` 아래에 둡니다. Expedition 계층은 Bridge와 공개 DTO를 통해 Exploration을 소비할 수 있지만 탐험 런 규칙이나 권위 상태를 다시 소유하지 않습니다. 새 클래스는 이 책임 경계로 이름과 위치를 고르며, 기존 공개 클래스명은 대량 rename하지 않습니다.
+
 ### 등록된 Catalog에 책임을 모으는 규칙
 
 MSW의 `@Logic`은 `.mlua`만 추가해서는 런타임에 등록되지 않습니다. Maker가 생성한 같은 이름의
@@ -270,7 +274,14 @@ node tools/msw/inventory/hardcode_inventory.cjs --name=SettlementLogic --all
 node tools/msw/inventory/hardcode_inventory.cjs --layer=CATALOG --summary
 ```
 
-첫 명령은 위반이 있으면 실패하는 release gate입니다. 두 번째 명령은 모든 클래스의 역할, 파일, 줄·메서드 수, fan-in/fan-out, 직접 DataService/DataStorage 사용과 의존 대상 전체를 JSON으로 보여 줍니다. 세 번째 명령은 숫자를 라이브 튜닝, 구조, 검증, fixture, 결정론 알고리즘, 플랫폼·영속 프로토콜 계약으로 나눠 보여 주며, 운영 데이터로 옮겨야 하는 것은 `tuningNumberCandidates`입니다. 인라인 table은 DTO와 authored lookup table을 사람이 구분해 검토합니다. `largestClasses`와 `highestCoupling`을 먼저 보고 새 책임이 다시 파사드나 중앙 저장소에 쌓이지 않았는지 확인합니다.
+첫 명령은 위반이 있으면 실패하는 release gate이며, 내부에서 회귀·감사 스크립트 **9종**을 실행합니다:
+`combat_regression` · `character_generation_fingerprint` · `personality_catalog_regression` ·
+`codec_sunset_status` · `codec_rewrite_completion` · `weapon_reach_alignment` ·
+`audit_phase10_data` · `audit_canonical_dungeon_content` · `audit_ui_qa`.
+`tools/msw` 루트의 게이트 진입점(`audit_*`, `*_regression`, `*_fingerprint`, `*_status`,
+`*_completion`, `*_alignment`)이 이 목록에도 `deferredGateScripts`에도 없으면
+`GATE_SCRIPT_UNWIRED`로 실패합니다 — 감사 스크립트를 추가하고 배선을 잊는 것을 게이트가 막습니다.
+`deferredGateScripts`는 현재 **비어 있습니다**. 두 번째 명령은 모든 클래스의 역할, 파일, 줄·메서드 수, fan-in/fan-out, 직접 DataService/DataStorage 사용과 의존 대상 전체를 JSON으로 보여 줍니다. 세 번째 명령은 숫자를 라이브 튜닝, 구조, 검증, fixture, 결정론 알고리즘, 플랫폼·영속 프로토콜 계약으로 나눠 보여 주며, 운영 데이터로 옮겨야 하는 것은 `tuningNumberCandidates`입니다. 인라인 table은 DTO와 authored lookup table을 사람이 구분해 검토합니다. `largestClasses`와 `highestCoupling`을 먼저 보고 새 책임이 다시 파사드나 중앙 저장소에 쌓이지 않았는지 확인합니다.
 
 감사기는 다음 회귀를 실패로 처리합니다.
 
@@ -297,7 +308,7 @@ Domain 600줄/35메서드, Policy 750줄/65메서드, Catalog 850줄/45메서드
 예외를 가지며 줄 수 예산은 더 낮게 유지합니다. 새 예외를 추가해 감사를 피하기보다 책임을 leaf
 Policy/Presenter/Domain으로 먼저 분리합니다.
 
-정적 감사 통과만으로 런타임 성공을 주장하지 않습니다. 최종 순서는 Maker Stop → Refresh Workspace → Build Error 0 확인 → Play → runtime Error 0 및 `ProjectReady` 확인입니다. 버튼이나 화면 동작을 검증했다면 실제 Maker 입력과 screenshot을 남깁니다.
+정적 감사 통과만으로 런타임 성공을 주장하지 않습니다. 최종 순서는 Maker Stop → Refresh Workspace → Build Error 0 확인 → Play → runtime Error 0 및 `ProjectReady` 확인입니다. 버튼이나 화면 동작을 검증했다면 실제 Maker 입력과 screenshot을 남깁니다. 완료 판정의 정본 절차는 [`Operations/Release_Runbook.md`](Operations/Release_Runbook.md)이고, 지표 실측값은 [`Architecture_Audit_Report.md`](Architecture_Audit_Report.md)가 소유합니다. 이 문서는 **규칙**만 규정하며 숫자를 이중으로 두지 않습니다.
 
 ## 9. 리팩터링 체크리스트
 
@@ -313,3 +324,63 @@ Policy/Presenter/Domain으로 먼저 분리합니다.
 - `.mlua` 변경을 body-only/공개 표면으로 분류했고, 공개 표면 변경은 Maker가 `.codeblock`을 재등록한 뒤 실제 singleton/Component 호출까지 확인했는가?
 - `.codeblock`을 직접 만들거나 편집하거나 삭제하지 않았는가?
 - 정적 감사와 실제 Maker build/play 검증을 모두 통과했는가?
+
+### 9.1 절대 하지 말 것
+
+이 8개는 취향이 아니라 **이 프로젝트에서 실제로 사고가 난 항목**입니다. 원문 기록은
+[`Archive/Architecture_Remaining_Work_Plan_20260728.md`](../Archive/Architecture_Remaining_Work_Plan_20260728.md) §0.4에 있습니다.
+
+1. **`.mlua` 전체 재작성 금지.** 부분 문자열 치환 또는 지정 메서드 블록 삭제만 합니다. 애노테이션·개행
+   규약을 건드릴 수 없는 편집 수단을 씁니다. 사고가 났으면 `git checkout HEAD -- <파일>`로 되돌린 뒤
+   재작업합니다. 기억에 의존해 다시 타이핑하지 않습니다.
+2. **`.codeblock` 생성·편집·삭제 금지.** 등록 문제는 Maker Stop → Refresh로만 해결합니다.
+   단 `.mlua`와 **쌍으로 하는 `git mv`는 허용**합니다(내용 미편집 경로 이동은 `EntryKey`를 보존).
+   `.mlua`만 옮기면 고아 `.codeblock`이 남아 더 나쁩니다.
+3. **`.ui` / `.model` / `.map` JSON 직접 편집 금지.** UIBuilder / ModelBuilder / MapBuilder를 경유합니다.
+   `.ui`는 grep도 하지 않습니다 — `UIBuilder.load/read`를 씁니다.
+4. **`Global/` · `Environment/` 수정 금지** (읽기 전용).
+5. **기준선을 올려서 게이트를 통과시키지 않습니다.** `tools/msw/audit_baseline.json`의 값이 늘어나는
+   커밋은 거부 대상입니다. `classBudgetOverrides`에 새 예외를 추가하는 것도 같습니다.
+6. **줄 수를 맞추려고 `any s` Support 클래스를 새로 만들지 않습니다.** self-injection 부채가 정확히
+   그렇게 생겼습니다.
+7. **성능 최적화로 결정론을 깨지 않습니다.** `DeterministicRandomLogic.LegacyCharacter*V1`, hash/mixer
+   계수, 시드 소비 순서는 replay 계약입니다. 루프 불변 호이스팅은 부수효과 없는 조회에만 적용합니다.
+8. **커밋 입도는 "Phase 이름"이 아니라 "위험 종류"로 판단합니다.** `1커밋 1클래스`는 **공개 표면
+   변경**(rename / 시그니처 변경)에만 적용합니다. 폴더 이동의 격리 대상은 *게이트 규칙의 조용한
+   무력화*입니다. 폴더 이동과 로직 변경을 같은 커밋에 넣지 않습니다 — 등록 실패와 로직 버그를
+   구분할 수 없게 됩니다.
+
+### 9.2 일괄 치환·대량 커밋 사고에서 얻은 규칙
+
+`52b312e`(208파일 단일 커밋)가 `return false` → `return self:FailCatalog(...)`를 기계적으로 일괄
+치환해 서버 부팅을 막았습니다. 원인 분석 원문은
+[`Archive/Boot_Failure_Recovery_Plan_20260726.md`](../Archive/Boot_Failure_Recovery_Plan_20260726.md)입니다.
+
+1. **`return false`를 일괄 치환하지 않습니다.** `false`는 최소 네 가지 의미로 쓰입니다 —
+   검증 실패 / predicate의 부정 답 / 파서의 정상 반환값 / 실패 헬퍼 자신의 종료값. 진단 코드를 붙일
+   대상은 첫 번째뿐입니다. 치환 후 각 지점의 의미를 하나씩 읽어 확인합니다.
+2. **실패 헬퍼(`Fail*`)가 자기 자신을 부르는지 항상 확인합니다.** mLua는 이것을 컴파일 에러로 잡지
+   않고, 증상이 스택 오버플로가 아니라 **20초 타임아웃**으로 나타나 원인이 가려집니다.
+3. **선언되지 않은 이름을 인자로 넘겨도 컴파일이 통과합니다** (nil 전역으로 읽힘). `GetTable` 조회를
+   호출부로 끌어올리는 리팩터에서는 끌어올린 조회의 개수와 인자의 개수를 셉니다.
+4. **대량 단일 커밋은 디버깅 수단을 스스로 없앱니다.** `git bisect`가 무력해지고 revert가 불가능해집니다.
+   커밋 입도 규칙은 리뷰 편의가 아니라 **사고 복구 수단**입니다.
+5. **기준선에 목표치를 적지 않고 실측을 적습니다.** `*Max = 0`은 "0을 지킨다"가 아니라 "다음 커밋부터
+   게이트가 red"라는 뜻입니다. 감소는 값을 내리는 커밋으로 증명합니다.
+6. **Play를 켜지 않은 커밋은 완료가 아닙니다.** 이 사고의 치명 결함 3건은 모두 Play 첫 화면에서 즉시
+   드러났고, 게이트 통과 + 빌드 에러 0으로는 하나도 잡히지 않았습니다.
+
+### 9.3 생애 종료 teardown과 세션 리셋을 섞지 않습니다
+
+`OnBeginPlay`에서 등록한 것을 `OnEndPlay`에서 해제하는 규칙(부록 19 §7)은 **생애 종료에만**
+적용됩니다. 화면 라우팅마다 호출되는 세션 리셋(`ResetSession` 등)이 `OnEndPlay`를 재사용하면
+엔티티가 살아 있는 동안 이벤트 구독이 해제되어, 이후 입력이 조용히 무반응이 됩니다.
+
+- 세션 리셋은 **일시 상태(선택·필터·스크롤·타이머)** 만 초기화합니다.
+- `ButtonClickEvent` 등 `OnBeginPlay`에서 1회 등록한 핸들러는 세션 리셋에서 **해제하지 않습니다**.
+- 두 경로가 같은 정리 코드를 공유해야 한다면 "일시 상태 정리"와 "구독 해제"를 별 메서드로 나누고
+  `OnEndPlay`만 후자를 호출합니다.
+- 회귀 확인은 정적 감사로 불가능합니다. Play에서 라우팅을 왕복한 뒤 핸들러 생존 수를 프로브합니다.
+
+> 실제 사고: `ResetSession`이 `OnEndPlay`를 호출해 라우팅 1회로 14개 UI의 `ButtonClickEvent`가
+> 전량 해제됐고, 빌드 에러 0 · 게이트 `ok=true` · 런타임 Error 0이었습니다.

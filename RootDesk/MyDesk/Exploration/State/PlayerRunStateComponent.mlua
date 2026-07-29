@@ -2,6 +2,9 @@
 script PlayerRunStateComponent extends Component
 
 	property string PayloadJson = ""
+	-- C-5 decode memo; see PersistencePayloadCacheLogic for the shared-table contract.
+	property string CachedJson = ""
+	property any CachedData = nil
 
 	@ExecSpace("ServerOnly")
 	method void Hydrate(string payloadJson)
@@ -48,11 +51,13 @@ script PlayerRunStateComponent extends Component
 
 	@ExecSpace("ServerOnly")
 	method table GetData()
-		-- Returns data for the current caller.
-		if self.PayloadJson == "" then
-			return nil
-		end
-		return _HttpService:JSONDecode(self.PayloadJson)
+		-- Returns data for the current caller, decoding only when the payload actually changed.
+		local payloadJson = self.PayloadJson
+		local resolved = _PersistencePayloadCacheLogic:Resolve("ActiveRun", payloadJson,
+			self.CachedJson, self.CachedData)
+		self.CachedJson = payloadJson
+		self.CachedData = resolved
+		return resolved
 	end
 
 	@ExecSpace("ServerOnly")
@@ -120,63 +125,12 @@ script PlayerRunStateComponent extends Component
 	end
 
 	@ExecSpace("ServerOnly")
-	method any CopyJsonSafe(any value)
-		-- Persist only JSON primitives, pure arrays, and string-keyed objects.
-		-- Empty optional branches are restored by their readers with `or {}`.
-		-- A local recursive function avoids thousands of reflected Component method calls on
-		-- the hot save path while preserving the exact filtering contract.
-		local function copy(current)
-			local valueType = type(current)
-			if valueType == "string" or valueType == "number" or valueType == "boolean" then
-				return current
-			end
-			if valueType ~= "table" then
-				return nil
-			end
-			local result = {}
-			local count = 0
-			local hasNumericKey = false
-			for key, _ in pairs(current) do
-				if type(key) == "number" then
-					hasNumericKey = true
-					break
-				end
-			end
-			if hasNumericKey then
-				for index = 1, #current do
-					local safeChild = copy(current[index])
-					if safeChild ~= nil then
-						table.insert(result, safeChild)
-						count += 1
-					end
-				end
-				if count == 0 then
-					return nil
-				end
-				return result
-			end
-			for key, child in pairs(current) do
-				local safeChild = type(key) == "string" and copy(child) or nil
-				if safeChild ~= nil then
-					result[key] = safeChild
-					count += 1
-				end
-			end
-			if count == 0 then
-				return nil
-			end
-			return result
-		end
-		return copy(value)
-	end
-
-	@ExecSpace("ServerOnly")
 	method string EncodeData(table data, string source)
 		-- Normalizes every boundary that can attach runtime-assembled replay or settlement tables.
 		local needsNormalization = source == "START_RUN" or source == "MANUAL_COMMAND"
 			or source == "SETTLEMENT_COMPLETE"
 		if needsNormalization then
-			local safeData = self:CopyJsonSafe(data)
+			local safeData = _MasterDataValueLogic:CopyJsonSafe(data)
 			if safeData == nil then
 				log_error("DE-PERSIST ACTIVE_RUN_JSON_NORMALIZE_FAILED source=" .. tostring(source))
 				return ""
@@ -518,11 +472,16 @@ script PlayerRunStateComponent extends Component
 	end
 
 	@ExecSpace("ServerOnly")
-	method table PreflightStartRun(integer expectedVersion, string clientActionId, string dungeonId, string squadId, any squadComponent, any characterData, any inventory, any pendingJobs)
-		local squadComponentHandle = squadComponent
-		local characterDataRows = characterData
-		-- Rejects invalid dispatches before shared-storage I/O. StartRun repeats these authority
+	method table PreflightStartRun(table manualStartRequest)
+		-- Rejects invalid named requests before shared-storage I/O. StartRun repeats these authority
 		-- checks at mutation time so the preflight is an optimization, never a trust boundary.
+		manualStartRequest = manualStartRequest or {}
+		log("DE-S6 RUN_PREFLIGHT_DTO squad=" .. tostring(manualStartRequest.squadId)
+			.. " dungeon=" .. tostring(manualStartRequest.dungeonId))
+		local expectedVersion = manualStartRequest.expectedVersion or 0
+		local clientActionId = manualStartRequest.clientActionId or ""
+		local squadComponentHandle = manualStartRequest.squadComponent
+		local characterDataRows = manualStartRequest.characterData
 		local data = self:GetData()
 		if data == nil then
 			return { ok = false, code = "LOAD_NOT_READY", version = 0 }
@@ -536,14 +495,14 @@ script PlayerRunStateComponent extends Component
 		if data.state ~= "NONE" and data.state ~= "CLAIMED" then
 			return { ok = false, code = "STATE_INVALID", version = data.version }
 		end
-		local dungeon = _DungeonCatalogLogic:GetDungeon(dungeonId)
+		local dungeon = _DungeonCatalogLogic:GetDungeon(manualStartRequest.dungeonId or "")
 		if dungeon == nil or not dungeon.enabled then
 			return { ok = false, code = "DUNGEON_INVALID", version = data.version }
 		end
-		local squadData = squadComponent ~= nil and squadComponentHandle:GetData() or nil
+		local squadData = squadComponentHandle ~= nil and squadComponentHandle:GetData() or nil
 		local activeSquad = nil
 		for _, squad in ipairs(squadData ~= nil and squadData.squads or {}) do
-			if squad.squadId == squadId then
+			if squad.squadId == (manualStartRequest.squadId or "") then
 				activeSquad = squad
 				break
 			end
@@ -555,11 +514,11 @@ script PlayerRunStateComponent extends Component
 		end
 		local selectedPower = 0
 		for _, characterId in ipairs(memberIds) do
-			local eligibility = characterDataRows:GetEligibility(characterId, pendingJobs)
+			local eligibility = characterDataRows:GetEligibility(characterId, manualStartRequest.pendingJobs)
 			if not eligibility.ok then
 				return { ok = false, code = eligibility.code, version = data.version }
 			end
-			local snapshot = characterDataRows:BuildCombatantSnapshot(characterId, inventory)
+			local snapshot = characterDataRows:BuildCombatantSnapshot(characterId, manualStartRequest.inventory)
 			if snapshot == nil then
 				return { ok = false, code = "SNAPSHOT_FAILED", version = data.version }
 			end
@@ -570,25 +529,29 @@ script PlayerRunStateComponent extends Component
 	end
 
 	@ExecSpace("ServerOnly")
-	method table StartRun(string ownerProfileCode, integer expectedVersion, string clientActionId, string dungeonId, string squadId, any squadComponent, any characterData, any inventory, any pendingJobs, any resources, string requestedRewardMode, table rivalSnapshotCandidates)
-		-- Delegates StartRun while this class preserves its public compatibility boundary.
+	method table StartRun(table manualStartRequest)
+		-- Accepts one named manual-start request while preserving the existing support-logic contract.
+		manualStartRequest = manualStartRequest or {}
+		log("DE-S6 RUN_START_DTO squad=" .. tostring(manualStartRequest.squadId)
+			.. " dungeon=" .. tostring(manualStartRequest.dungeonId)
+			.. " rewardMode=" .. tostring(manualStartRequest.requestedRewardMode))
 		local data = self:GetData()
 		local result = _PlayerRunStateSupportLogic:SupportStartRun(
 			data,
 			self.Entity,
 			self,
-			ownerProfileCode,
-			expectedVersion,
-			clientActionId,
-			dungeonId,
-			squadId,
-			squadComponent,
-			characterData,
-			inventory,
-			pendingJobs,
-			resources,
-			requestedRewardMode,
-			rivalSnapshotCandidates)
+			manualStartRequest.ownerProfileCode or "",
+			manualStartRequest.expectedVersion or 0,
+			manualStartRequest.clientActionId or "",
+			manualStartRequest.dungeonId or "",
+			manualStartRequest.squadId or "",
+			manualStartRequest.squadComponent,
+			manualStartRequest.characterData,
+			manualStartRequest.inventory,
+			manualStartRequest.pendingJobs,
+			manualStartRequest.resources,
+			manualStartRequest.requestedRewardMode or "STANDARD",
+			manualStartRequest.rivalSnapshotCandidates or {})
 		if result.mutated == true and result.payloadJson ~= nil then
 			self.PayloadJson = result.payloadJson
 		end
@@ -813,5 +776,4 @@ script PlayerRunStateComponent extends Component
 	end
 
 end
-
 

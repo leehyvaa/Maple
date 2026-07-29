@@ -208,25 +208,19 @@ script SharedEndgameStorageSupportLogic extends Logic
 			return { ok = false, code = "SNAPSHOT_QUERY_" .. tostring(code), snapshots = {} }
 		end
 		local staleKeys = {}
-		while true do
-			for _, item in pairs(pages:GetCurrentPageDatas() or {}) do
-				local snapshot = _HttpService:JSONDecode(item.Value)
-				local usable = snapshot ~= nil and (snapshot.version or 0) >= 1
-					and (snapshot.expiresAtUtcMs or 0) > nowUtcMs and (snapshot.privateUserId or "") == ""
-				if usable and snapshot.snapshotId ~= excludeSnapshotId then
-					table.insert(rows, snapshot)
-				elseif snapshot ~= nil and (snapshot.expiresAtUtcMs or 0) <= nowUtcMs then
-					table.insert(staleKeys, snapshot.snapshotId)
-				end
+		local pageRead = _MasterDataValueLogic:ReadStoragePages(pages)
+		if not pageRead.ok then
+			return { ok = false, code = "SNAPSHOT_PAGE_" .. tostring(pageRead.code), snapshots = {} }
+		end
+		for _, item in ipairs(pageRead.items) do
+			local snapshot = _HttpService:JSONDecode(item.Value)
+			local usable = snapshot ~= nil and (snapshot.version or 0) >= 1
+				and (snapshot.expiresAtUtcMs or 0) > nowUtcMs and (snapshot.privateUserId or "") == ""
+			if usable and snapshot.snapshotId ~= excludeSnapshotId then
+				table.insert(rows, snapshot)
+			elseif snapshot ~= nil and (snapshot.expiresAtUtcMs or 0) <= nowUtcMs then
+				table.insert(staleKeys, snapshot.snapshotId)
 			end
-			if pages.IsLastPage then
-				break
-			end
-			local pageCode = pages:LoadNextPageAndWait()
-			if pageCode ~= 0 then
-				return { ok = false, code = "SNAPSHOT_PAGE_" .. tostring(pageCode), snapshots = {} }
-			end
-			pages:MoveToNextPageAndWait()
 		end
 		if #staleKeys > 0 then
 			powerIndex:BatchDeleteAndWait(staleKeys)

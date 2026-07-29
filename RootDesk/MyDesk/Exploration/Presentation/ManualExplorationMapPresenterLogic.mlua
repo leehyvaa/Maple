@@ -19,6 +19,8 @@ script ManualExplorationMapPresenterLogic extends Logic
 
 	property table RivalPoolList = nil
 
+	property boolean PoolReadyLogged = false
+
 	@ExecSpace("ClientOnly")
 	method void RegisterPoolTemplates(Entity nodeTemplateIn, Entity edgeTemplateIn, Entity rivalTemplateIn)
 		local nodeTemplate = nodeTemplateIn
@@ -28,6 +30,7 @@ script ManualExplorationMapPresenterLogic extends Logic
 		self.NodeTemplate = nodeTemplate
 		self.EdgeTemplate = edgeTemplate
 		self.RivalTemplate = rivalTemplate
+		self.PoolReadyLogged = false
 		if isvalid(nodeTemplate) then
 			nodeTemplate.Enable = false
 		end
@@ -64,6 +67,20 @@ script ManualExplorationMapPresenterLogic extends Logic
 		self.NodePoolList = {}
 		self.EdgePoolList = {}
 		self.RivalPoolList = {}
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean EnsurePoolTemplates(Entity nodeTemplateIn, Entity edgeTemplateIn, Entity rivalTemplateIn)
+		local ready = isvalid(self.NodeTemplate) and isvalid(self.EdgeTemplate) and isvalid(self.RivalTemplate)
+		if not ready and isvalid(nodeTemplateIn) and isvalid(edgeTemplateIn) and isvalid(rivalTemplateIn) then
+			self:RegisterPoolTemplates(nodeTemplateIn, edgeTemplateIn, rivalTemplateIn)
+			ready = true
+		end
+		if ready and not self.PoolReadyLogged then
+			self.PoolReadyLogged = true
+			log("DE-MANUAL MAP_POOL_READY node=true edge=true rival=true")
+		end
+		return ready
 	end
 
 	@ExecSpace("ClientOnly")
@@ -362,5 +379,3 @@ script ManualExplorationMapPresenterLogic extends Logic
 	end
 
 end
-
-

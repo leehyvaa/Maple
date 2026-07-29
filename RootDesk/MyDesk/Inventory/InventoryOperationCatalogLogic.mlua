@@ -43,12 +43,6 @@ script InventoryOperationCatalogLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method boolean IsInteger(any value)
-		-- Returns whether the current state satisfies the integer condition.
-		return type(value) == "number" and value == value and value == math.floor(value)
-	end
-
-	@ExecSpace("ServerOnly")
 	method boolean FailLoad(string code)
 		-- Performs fail load within the script's declared authority.
 		self.LastErrorCode = code
@@ -81,7 +75,7 @@ script InventoryOperationCatalogLogic extends Logic
 				minimum = tonumber(manifest:GetCell(row, "minRows")) or -1
 			end
 		end
-		if not self:IsInteger(minimum) or minimum < 1 then
+		if not _MasterDataValueLogic:IsInteger(minimum) or minimum < 1 then
 			return -1
 		end
 		return minimum
@@ -115,9 +109,9 @@ script InventoryOperationCatalogLogic extends Logic
 			local sortOrder = tonumber(data:GetCell(row, "sortOrder"))
 			local note = data:GetCell(row, "operatorNote") or ""
 			local spec = specs[key]
-			if spec == nil or rules[key] ~= nil or not self:IsInteger(value)
+			if spec == nil or rules[key] ~= nil or not _MasterDataValueLogic:IsInteger(value)
 				or value < spec.minimum or value > spec.maximum or unit ~= spec.unit or note == ""
-				or not self:IsInteger(sortOrder) or sortOrder < 1 or seenOrder[sortOrder]
+				or not _MasterDataValueLogic:IsInteger(sortOrder) or sortOrder < 1 or seenOrder[sortOrder]
 				or data:GetCell(row, "enabled") ~= "true" then
 				return nil
 			end
@@ -155,8 +149,8 @@ script InventoryOperationCatalogLogic extends Logic
 				local sortOrder = tonumber(data:GetCell(row, "sortOrder"))
 				local maintainerNote = data:GetCell(row, "maintainerNote") or ""
 				if stackableId == "" or category == "" or maintainerNote == ""
-					or not self:IsInteger(initialAmount) or initialAmount < 0
-					or not self:IsInteger(sortOrder) or sortOrder < 1
+					or not _MasterDataValueLogic:IsInteger(initialAmount) or initialAmount < 0
+					or not _MasterDataValueLogic:IsInteger(sortOrder) or sortOrder < 1
 					or entries[stackableId] ~= nil or seenSortOrders[sortOrder] then
 					return nil
 				end
@@ -198,9 +192,9 @@ script InventoryOperationCatalogLogic extends Logic
 			local amount = tonumber(data:GetCell(row, "amount"))
 			local note = data:GetCell(row, "operatorNote") or ""
 			local key = tostring(level) .. ":" .. rewardId
-			if not self:IsInteger(level) or level < 1 or level > 1000
+			if not _MasterDataValueLogic:IsInteger(level) or level < 1 or level > 1000
 				or rewardId == "" or _ResourceEconomyCatalogLogic:GetWalletDefinition(rewardId) == nil or seen[key]
-				or not self:IsInteger(amount) or amount < 0 or note == ""
+				or not _MasterDataValueLogic:IsInteger(amount) or amount < 0 or note == ""
 				or data:GetCell(row, "enabled") ~= "true" then
 				return nil
 			end

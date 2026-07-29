@@ -49,6 +49,57 @@ script ManualExplorationRunDomainLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method table BuildInitialEnvironmentState()
+		-- Environment DTO contract: closure, boss, port, weekly/gimmick, hazard, hidden-boss, and boss-session fields.
+		local defaultDungeonId = "DUN_LOW_FOREST"
+		return { closureWarning = false, unstable = false, closedEdges = { schemaVersion = 1 },
+			collapseTurn = _DungeonExplorationRulesLogic:GetCollapseTurn("LOWER"),
+			bossHp = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_BOSS_INITIAL_HP"), bossDefeated = false,
+			centralGateOpen = false,
+			portOpenTurn = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_DEFAULT_PORT_OPEN_TURN"),
+			portsUsed = { schemaVersion = 1 },
+			weeklyMutation = { id = "NONE", displayName = _SystemTextCatalogLogic:Get("dungeon.no_mutation") },
+			gimmicks = _DungeonCatalogLogic:BuildEnvironmentDeclaration(_DungeonCatalogLogic:GetDungeon(defaultDungeonId)),
+			earthquakeState = { schemaVersion = 1, cycle = 0, overrides = { schemaVersion = 1 } },
+			fogState = { schemaVersion = 1, active = false }, obstacleStates = { schemaVersion = 1 },
+			hiddenBoss = { active = false, defeated = false, encounterState = "SEALED",
+				nodeId = "", triggerNodes = { schemaVersion = 1 } },
+			collapseActive = false,
+			bossSession = { schemaVersion = 1, status = "IDLE",
+				maxParties = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_BOSS_SESSION_MAX_PARTIES"),
+				durationTicks = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_BOSS_SESSION_DURATION_TICKS"),
+				participants = { schemaVersion = 1 } } }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildInitialRunState(table initialRunRequest)
+		-- Run DTO contract: versions, ownership/parties, graph, ledgers, dungeon, environment, trace, and stop fields.
+		local built = initialRunRequest.built
+		local partyCount = initialRunRequest.partyCount
+		return { schemaVersion = 1,
+			graphSchemaVersion = initialRunRequest.graphSchemaVersion, nodeSemanticVersion = 1,
+			runRuleVersion = initialRunRequest.runRuleVersion,
+			runRulesVersion = initialRunRequest.runRulesVersion,
+			seed = initialRunRequest.seed, turn = 0,
+			state = "ACTIVE", playerPartyId = "P01",
+			parties = built.parties, partyOrder = built.partyOrder,
+			graph = initialRunRequest.graph,
+			matchSummary = { partyCount = partyCount,
+				userRivalCount = built.userRivalCount,
+				generatedRivalCount = built.generatedRivalCount },
+			resourceStages = { schemaVersion = 1 },
+			nodeStates = { schemaVersion = 1 },
+			traces = { schemaVersion = 1 },
+			alliances = { schemaVersion = 1 },
+			eventHistory = { schemaVersion = 1, consumed = { schemaVersion = 1 } },
+			dungeonId = "DUN_LOW_FOREST", dungeonTheme = "FOREST", dungeonGrade = "LOWER",
+			environment = self:BuildInitialEnvironmentState(),
+			decisionTrace = { { turn = 0, partyId = "SYSTEM",
+				command = "RUN_START", argument = "", stop = "NONE" } },
+			stopReason = "NONE" }
+	end
+
+	@ExecSpace("ServerOnly")
 	method table CreateRunWithRivals(integer seed, table playerSnapshots, table rivalSnapshots, integer requestedPartyCount, integer graphSchemaVersion, string runRuleVersion, string runRulesVersion)
 		-- Creates isolated RunPartyState objects from copied user-public and generated snapshots.
 		local graph = _DungeonCatalogLogic:GetGraphForPartyCount(requestedPartyCount)
@@ -57,51 +108,44 @@ script ManualExplorationRunDomainLogic extends Logic
 		local partyMax = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_PARTY_COUNT_MAX")
 		local partyCount = math.max(partyMin, math.min(math.min(partyMax, #startNodes), requestedPartyCount))
 		local built = self:SupportBuildRunParties(seed, playerSnapshots, rivalSnapshots, startNodes, partyCount)
-		local bossMaxParties = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_BOSS_SESSION_MAX_PARTIES")
-		local bossDuration = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_BOSS_SESSION_DURATION_TICKS")
-		return { schemaVersion = 1, graphSchemaVersion = graphSchemaVersion, nodeSemanticVersion = 1,
+		return self:BuildInitialRunState({ seed = seed,
+			graphSchemaVersion = graphSchemaVersion,
 			runRuleVersion = runRuleVersion,
-			runRulesVersion = runRulesVersion, seed = seed, turn = 0,
-			state = "ACTIVE", playerPartyId = "P01", parties = built.parties, partyOrder = built.partyOrder,
-			graph = graph,
-			matchSummary = { partyCount = partyCount,
-				userRivalCount = built.userRivalCount,
-				generatedRivalCount = built.generatedRivalCount },
-			resourceStages = { schemaVersion = 1 },
-				nodeStates = { schemaVersion = 1 },
-				traces = { schemaVersion = 1 },
-				alliances = { schemaVersion = 1 },
-			eventHistory = { schemaVersion = 1, consumed = { schemaVersion = 1 } },
-			dungeonId = "DUN_LOW_FOREST", dungeonTheme = "FOREST", dungeonGrade = "LOWER",
-			environment = { closureWarning = false, unstable = false, closedEdges = { schemaVersion = 1 },
-			collapseTurn = _DungeonExplorationRulesLogic:GetCollapseTurn("LOWER"),
-			bossHp = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_BOSS_INITIAL_HP"), bossDefeated = false,
-				centralGateOpen = false,
-				portOpenTurn = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_DEFAULT_PORT_OPEN_TURN"),
-				portsUsed = { schemaVersion = 1 },
-			weeklyMutation = { id = "NONE", displayName = _SystemTextCatalogLogic:Get("dungeon.no_mutation") },
-				gimmicks = _DungeonCatalogLogic:BuildEnvironmentDeclaration(_DungeonCatalogLogic:GetDungeon("DUN_LOW_FOREST")),
-				earthquakeState = { schemaVersion = 1, cycle = 0, overrides = { schemaVersion = 1 } },
-				fogState = { schemaVersion = 1, active = false }, obstacleStates = { schemaVersion = 1 },
-				hiddenBoss = { active = false,
-					defeated = false,
-					encounterState = "SEALED",
-					nodeId = "",
-					triggerNodes = { schemaVersion = 1 } },
-				collapseActive = false,
-				bossSession = { schemaVersion = 1, status = "IDLE", maxParties = bossMaxParties,
-					durationTicks = bossDuration,
-					participants = { schemaVersion = 1 } } },
-			decisionTrace = { { turn = 0,
-				partyId = "SYSTEM",
-				command = "RUN_START",
-				argument = "",
-				stop = "NONE" } },
-				stopReason = "NONE" }
+			runRulesVersion = runRulesVersion,
+			graph = graph, partyCount = partyCount, built = built })
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildInitialPartyState(table initialPartyRequest)
+		-- Party DTO contract: identity/source, position/state, gauges, combat snapshots, encounter, rewards, and discovery.
+		local startNodeId = initialPartyRequest.startNodeId
+		return { partyId = initialPartyRequest.partyId,
+			ownerKind = initialPartyRequest.sourceKind, sourceKind = initialPartyRequest.sourceKind,
+			displayName = initialPartyRequest.displayName,
+			nodeId = startNodeId, lastNodeId = startNodeId,
+			state = "ACTIVE",
+			supply = initialPartyRequest.startingSupply, maxSupply = initialPartyRequest.startingSupply,
+			mobility = initialPartyRequest.partyMobility, actionGauge = initialPartyRequest.gaugeReady,
+			revealAdjacentLinkRisk = initialPartyRequest.revealAdjacentLinkRisk,
+			hpPercent = initialPartyRequest.percentCap, exhaustionCount = 0,
+			exhaustionPenalty = { powerBp = initialPartyRequest.bpFull, healingBp = initialPartyRequest.bpFull },
+			knowledge = 0, trace = 0, detection = 0,
+			allianceId = "", snapshots = initialPartyRequest.snapshots, commandIndex = 0,
+			pendingActivity = { kind = "NONE" }, resourceScore = 0, resourceClears = 0, rareResourceCount = 0,
+			monsterKills = 0, rewardEligibleMonsterKills = 0, repeatMonsterKills = 0,
+			pendingEncounter = { kind = "NONE" }, deferredNodeFunction = false,
+			restSupplyClaimed = { schemaVersion = 1 },
+			portArrivalRested = { schemaVersion = 1 },
+			knownPortNodes = { schemaVersion = 1 },
+			trapChecks = { schemaVersion = 1 },
+			bossEngaged = false, bossContributionBp = 0, bossRewardEligible = false,
+			visited = { schemaVersion = 1, [startNodeId] = true },
+			discoveredNodeTypes = { schemaVersion = 1, [startNodeId] = "START" } }
 	end
 
 	@ExecSpace("ServerOnly")
 	method table SupportBuildRunParties(integer seed, table playerSnapshots, table rivalSnapshots, table startNodes, integer partyCount)
+		-- Creates isolated player and rival party state with deterministic starts, gauges, and source counts.
 		local startingSupply = _ExplorationRuleCatalogLogic:GetInteger("START_MAX_SUPPLY_BASE")
 		local gaugeReady = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_ACTION_GAUGE_READY")
 		local percentCap = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_PARTY_PERCENT_CAP")
@@ -132,27 +176,12 @@ script ManualExplorationRunDomainLogic extends Logic
 				or (sourceKind == "GENERATED"
 					and _SystemTextCatalogLogic:Format("dungeon.generated_squad_name", { index = index - 1 })
 					or _SystemTextCatalogLogic:Get("dungeon.rival_squad"))
-			parties[partyId] = { partyId = partyId, ownerKind = sourceKind, sourceKind = sourceKind,
-				displayName = displayName,
-				nodeId = startNodeId, lastNodeId = startNodeId,
-				state = "ACTIVE", supply = startingSupply, maxSupply = startingSupply,
-				mobility = partyMobility, actionGauge = gaugeReady,
+			parties[partyId] = self:BuildInitialPartyState({ partyId = partyId,
+				sourceKind = sourceKind, displayName = displayName, startNodeId = startNodeId,
+				startingSupply = startingSupply, partyMobility = partyMobility, gaugeReady = gaugeReady,
 				revealAdjacentLinkRisk = _DungeonExplorationRulesLogic:HasPartyExplorationFlag(
 					snapshots, "REVEAL_ADJACENT_LINK_RISK", "", "INFORMATION"),
-				hpPercent = percentCap, exhaustionCount = 0,
-				exhaustionPenalty = { powerBp = bpFull, healingBp = bpFull },
-				knowledge = 0, trace = 0, detection = 0,
-				allianceId = "", snapshots = snapshots, commandIndex = 0,
-				pendingActivity = { kind = "NONE" }, resourceScore = 0, resourceClears = 0, rareResourceCount = 0,
-				monsterKills = 0, rewardEligibleMonsterKills = 0, repeatMonsterKills = 0,
-				pendingEncounter = { kind = "NONE" }, deferredNodeFunction = false,
-				restSupplyClaimed = { schemaVersion = 1 },
-					portArrivalRested = { schemaVersion = 1 },
-					knownPortNodes = { schemaVersion = 1 },
-				trapChecks = { schemaVersion = 1 },
-				bossEngaged = false, bossContributionBp = 0, bossRewardEligible = false,
-				visited = { schemaVersion = 1, [startNodeId] = true },
-				discoveredNodeTypes = { schemaVersion = 1, [startNodeId] = "START" } }
+				percentCap = percentCap, bpFull = bpFull, snapshots = snapshots })
 			table.insert(partyOrder, partyId)
 		end
 		return { parties = parties, partyOrder = partyOrder, userRivalCount = userRivalCount,
@@ -161,8 +190,8 @@ script ManualExplorationRunDomainLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method void ConfigureDungeon(table runIn, string dungeonId, string themeId, string grade)
-		local run = runIn
 		-- Freezes all dungeon-wide modifiers in the run so reconnects and auto/manual playback stay deterministic.
+		local run = runIn
 		run.dungeonId = dungeonId or "DUN_LOW_FOREST"
 		run.dungeonTheme = themeId or "FOREST"
 		run.dungeonGrade = grade or "LOWER"
@@ -274,9 +303,9 @@ script ManualExplorationRunDomainLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method void PrepareActionGauge(table runIn, table actingPartyIn)
+		-- Fast-forwards deterministic dungeon ticks until the chosen party owns one action.
 		local run = runIn
 		local actingParty = actingPartyIn
-		-- Fast-forwards deterministic dungeon ticks until the chosen party owns one action.
 		local gaugeReady = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_ACTION_GAUGE_READY")
 		local gaugeMax = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_ACTION_GAUGE_MAX")
 		local guardMax = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_ACTION_GAUGE_GUARD")
@@ -303,8 +332,8 @@ script ManualExplorationRunDomainLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method void EnsureGraphSchema(table runIn, integer graphSchemaVersion, string runRuleVersion, string runRulesVersion)
-		local run = runIn
 		-- Backfills old saves without replacing the versions/topology frozen when an active run began.
+		local run = runIn
 		local migrated = run.graphSchemaVersion == nil or run.graphSchemaVersion < graphSchemaVersion
 		if migrated then
 			run.graphSchemaVersion = graphSchemaVersion
@@ -362,6 +391,7 @@ script ManualExplorationRunDomainLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method void EnsureRunPartySchema(table run)
+		-- Backfills per-party action, reward, visibility, and encounter fields required by current rules.
 		local gaugeReadyDefault = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_ACTION_GAUGE_READY")
 		local percentCapDefault = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_PARTY_PERCENT_CAP")
 		local bpFull = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_BP_FULL")
@@ -429,6 +459,7 @@ script ManualExplorationRunDomainLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method void EnsureRunEnvironmentSchema(table runIn)
+		-- Delegates environment, hidden-boss, and boss-session backfills to the schema support boundary.
 		local run = runIn
 		if run.environment == nil then
 			run.environment = {}
@@ -440,6 +471,7 @@ script ManualExplorationRunDomainLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method void EnsureRunGraphPresentation(table runIn)
+		-- Restores missing presentation topology and hidden-boss identity without replacing an authored graph.
 		local run = runIn
 		local migrated = false
 		if run.graph == nil or run.graph.adjacency == nil then
@@ -481,4 +513,3 @@ script ManualExplorationRunDomainLogic extends Logic
 	end
 
 end
-

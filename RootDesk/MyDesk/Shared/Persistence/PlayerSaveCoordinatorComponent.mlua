@@ -5,8 +5,6 @@ script PlayerSaveCoordinatorComponent extends Component
 
 	property table SavedDomainGenerations = nil
 
-	property boolean AsyncSaveInFlight = false
-
 	property integer DataGeneration = 0
 
 	property integer SavedGeneration = 0
@@ -28,7 +26,6 @@ script PlayerSaveCoordinatorComponent extends Component
 		end
 		self.DataGeneration = 0
 		self.SavedGeneration = 0
-		self.AsyncSaveInFlight = false
 	end
 
 	@ExecSpace("ServerOnly")
@@ -139,29 +136,22 @@ script PlayerSaveCoordinatorComponent extends Component
 	end
 
 	@ExecSpace("ServerOnly")
-	method boolean ContainsEveryKey(any savedKeys, table expectedKeys)
-		-- Performs contains every key within the script's declared authority.
-		if savedKeys == nil then
-			return false
+	method boolean SaveAtomicAndWait(string reason)
+		-- C-2: "atomic" means every dirty aggregate commits together, not that every account
+		-- aggregate is rewritten. The old body checked dirtiness and then saved all eight domains,
+		-- so a one-currency change re-encoded and re-wrote the whole account each time.
+		local keys = self:GetDirtyKeys()
+		if #keys == 0 then
+			return true
 		end
-		local found = {}
-		for _, key in pairs(savedKeys) do
-			found[key] = true
-		end
-		for _, key in ipairs(expectedKeys) do
-			if not found[key] then
-				return false
-			end
-		end
-		return true
+		return self:SaveAtomicKeysAndWait(keys, reason)
 	end
 
 	@ExecSpace("ServerOnly")
-	method boolean SaveAtomicAndWait(string reason)
-		-- Performs save atomic and wait within the script's declared authority.
-		if not self:IsDirty() then
-			return true
-		end
+	method boolean SaveEveryDomainAtomicAndWait(string reason)
+		-- Full-account snapshot save. Explicitly separated from SaveAtomicAndWait so that writing
+		-- all eight domains is always a deliberate, named decision instead of an incidental default.
+		log("DE-PH3 FULL_SNAPSHOT_SAVE reason=" .. reason)
 		return self:SaveAtomicKeysAndWait(self:GetStorageKeys(), reason)
 	end
 
@@ -204,7 +194,7 @@ script PlayerSaveCoordinatorComponent extends Component
 		local storage = _DataStorageService:GetUserDataStorage(self.Entity.PlayerComponent.ProfileCode)
 		local code, successKeys = storage:TransactSetAndWait(values)
 		self:AcknowledgeSaved(successKeys, savedGenerations)
-		if code ~= 0 or not self:ContainsEveryKey(successKeys, keys) then
+		if code ~= 0 or not _MasterDataValueLogic:ContainsEveryKey(successKeys, keys) then
 			log_error("DE-PH3 ATOMIC_SAVE_FAILED reason=" .. reason .. " code=" .. tostring(code))
 			return false
 		end
@@ -247,7 +237,7 @@ script PlayerSaveCoordinatorComponent extends Component
 		local storage = _DataStorageService:GetUserDataStorage(self.Entity.PlayerComponent.ProfileCode)
 		local code, successKeys = storage:BatchSetAndWait(values)
 		self:AcknowledgeSaved(successKeys, savedGenerations)
-		if code ~= 0 or not self:ContainsEveryKey(successKeys, keys) then
+		if code ~= 0 or not _MasterDataValueLogic:ContainsEveryKey(successKeys, keys) then
 			log_error("DE-PH3 BATCH_SAVE_FAILED reason=" .. reason .. " code=" .. tostring(code))
 			return false
 		end
@@ -256,11 +246,10 @@ script PlayerSaveCoordinatorComponent extends Component
 	end
 
 	@ExecSpace("ServerOnly")
-	method void SaveDirtyAsync(string reason)
-		-- Preserves the fire-and-forget façade while serializing writes to prevent stale async completion.
-		self.AsyncSaveInFlight = true
+	method void SaveDirtySerialized(string reason)
+		-- Saves synchronously and reports failure to the log instead of the caller; the name states that
+		-- contract so callers do not assume a background queue. Callers needing the result use SaveDirtyAndWait.
 		local ok = self:SaveDirtyAndWait(reason .. "_SERIALIZED")
-		self.AsyncSaveInFlight = false
 		if not ok then
 			log_warning("DE-PH3 SERIALIZED_SAVE_FAILED reason=" .. reason)
 		end

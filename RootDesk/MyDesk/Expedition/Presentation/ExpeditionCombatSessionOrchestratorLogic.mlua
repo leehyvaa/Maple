@@ -1,0 +1,277 @@
+@Logic
+script ExpeditionCombatSessionOrchestratorLogic extends Logic
+
+	property table CueHandlers = nil
+
+	@ExecSpace("ClientOnly")
+	method void OnBeginPlay()
+		-- Registers stable replay cue routes once for the world session.
+		local moveHandler = function(facade, cue)
+			facade:ApplyMoveCue(cue)
+		end
+		local positionHandler = function(facade, cue)
+			_ExpeditionReplayCuePresenterLogic:ApplyAuthoritativePositionCue(facade:BuildReplayContext(), cue)
+		end
+		local targetHandler = function(facade, cue)
+			_ExpeditionReplayCuePresenterLogic:ApplyTargetCue(facade:BuildReplayContext(), cue)
+		end
+		local attackHandler = function(facade, cue)
+			facade:ApplyAttackCue(cue)
+		end
+		local damageHandler = function(facade, cue)
+			facade:ApplyDamageCue(cue)
+		end
+		self.CueHandlers = {
+			spawn = function(facade, cue) facade:ApplySpawnCue(cue) end,
+			move_to = function(facade, cue)
+				_ExpeditionReplayCuePresenterLogic:ApplyMoveGoalCue(facade:BuildReplayContext(), cue)
+			end,
+			move = moveHandler,
+			move_sample = moveHandler,
+			teleport = positionHandler,
+			knockback = positionHandler,
+			forced_move = positionHandler,
+			y_offset = positionHandler,
+			detect = targetHandler,
+			chase_target = targetHandler,
+			taunt = function(facade, cue)
+				_ExpeditionReplayCuePresenterLogic:ApplyTauntCue(facade:BuildReplayContext(), cue)
+			end,
+			attack = attackHandler,
+			windup = attackHandler,
+			attack_box = function(facade, cue)
+				-- Authoritative hit-box evidence has no client-owned target selection or motion.
+			end,
+			projectile = function(facade, cue) facade:ApplyProjectileCue(cue) end,
+			projectile_impact = function(facade, cue)
+				_ExpeditionReplayCuePresenterLogic:ApplyProjectileImpactCue(facade:BuildReplayContext(), cue)
+			end,
+			damage = damageHandler,
+			status_tick = damageHandler,
+			death = function(facade, cue) facade:ApplyDeathCue(cue) end,
+			["end"] = function(facade, cue)
+				facade:CompleteCombatReplay(cue.winner or "UNKNOWN", cue.tick or 0)
+			end
+		}
+		log("DE-U8 REPLAY_CUE_DISPATCH_READY routes=" .. tostring(self:CountReplayCueHandlers()))
+	end
+
+	@ExecSpace("ClientOnly")
+	method integer CountReplayCueHandlers()
+		-- Counts the registered cue aliases for readiness and regression evidence.
+		local count = 0
+		for _, _ in pairs(self.CueHandlers or {}) do
+			count += 1
+		end
+		return count
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ClearPostCombatTransitionTimer(any facade)
+		local facadeView = facade
+		if facadeView.PostCombatTransitionTimerId > 0 then
+			_TimerService:ClearTimer(facadeView.PostCombatTransitionTimerId)
+		end
+		facadeView.PostCombatTransitionTimerId = 0
+	end
+
+	@ExecSpace("ClientOnly")
+	method void BeginCombatReplay(any facade, table replay)
+		local facadeView = facade
+		self:ClearPostCombatTransitionTimer(facade)
+		_MonsterNodeCombatFSMLogic:Stop()
+		self:StopMotionInterpolation(facade)
+		if facadeView.CombatIntroTimerId > 0 then
+			_TimerService:ClearTimer(facadeView.CombatIntroTimerId)
+		end
+		facadeView.CombatIntroTimerId = 0
+		facadeView.CombatPresentationKind = string.upper(replay.presentationKind or "MONSTER")
+		facadeView.CombatIntroHideOpponents = replay.ambushAgainstPlayer == true
+		facadeView.AmbushSlash.Enable = false
+		facadeView:SetScreen("NODE")
+		facadeView:SetCombatPresentation(true)
+		facadeView.BattlePanel.Enable = true
+		facadeView.AvatarStage.Enable = true
+		facadeView.ReplayExitButton.Entity.Enable = facadeView.ReplayOwner ~= "AUTO"
+		facadeView.SpeedButton.Entity.Enable = facadeView.ReplayOwner ~= "AUTO"
+		local context = facadeView:BuildReplayContext()
+		_ExpeditionReplayCuePresenterLogic:PrepareReplay(context, replay)
+		facadeView:SyncReplayContext(context)
+		local partyEntities = { facadeView.GuardianAvatar, facadeView.ScoutAvatar, facadeView.MageAvatar }
+		local partyHpBars = { facadeView.GuardianHP, facadeView.ScoutHP, facadeView.MageHP }
+		for index = 1, 3 do
+			partyEntities[index].Enable = false
+			partyHpBars[index].Enable = false
+		end
+		local usesMonsterFSM = false
+		self:StartMotionInterpolation(facade)
+		log("DE-PRESENTATION BATTLE_VIEW_VISIBLE mainWindow=" .. tostring(facadeView.MainWindow.Enable)
+			.. " battlePanel=" .. tostring(facadeView.BattlePanel.Enable)
+			.. " avatarStage=" .. tostring(facadeView.AvatarStage.Enable)
+			.. " monsterFSM=" .. tostring(usesMonsterFSM))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void BeginMonsterNodeCombatFSM(any facade)
+		local facadeView = facade
+		if facadeView.CombatPresentationKind ~= "MONSTER" then
+			return
+		end
+		_MonsterNodeCombatFSMLogic:Start(facade)
+		self:StartMotionInterpolation(facade)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SchedulePostCombatTransition(any facade)
+		local facadeView = facade
+		self:ClearPostCombatTransitionTimer(facade)
+		local completedOwner = facadeView.ReplayOwner
+		facadeView.PostCombatTransitionTimerId = _TimerService:SetTimerOnce(function()
+			facadeView.PostCombatTransitionTimerId = 0
+			if not facadeView.ReplayComplete or facadeView.ReplayOwner ~= completedOwner then
+				return
+			end
+			if completedOwner == "AUTO" then
+				facadeView.BattlePanel.Enable = false
+				facadeView.AvatarStage.Enable = false
+				facadeView.MainWindow.Enable = false
+				facadeView.NodeScreen.Enable = false
+				log("DE-PRESENTATION AUTO_BATTLE_VIEW_RELEASED")
+			end
+			log("DE-PRESENTATION POST_COMBAT_AUTO_TRANSITION owner=" .. completedOwner
+				.. " delay=" .. tostring(facadeView.PostCombatTransitionSeconds))
+			if completedOwner == "MANUAL" then
+				_UIScreenStateLogic:Navigate("RESUME_MANUAL", "")
+				return
+			end
+			if completedOwner == "AUTO" then
+				_UIScreenStateLogic:Navigate("RESUME_AUTO_REPLAY", "")
+				return
+			end
+			facadeView:OnNodeExit()
+		end, facadeView.PostCombatTransitionSeconds)
+		if facadeView.PostCombatTransitionTimerId == 0 then
+			log_error("DE-PRESENTATION POST_COMBAT_TIMER_FAILED")
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void BeginMonsterNodeReplayCombat(any facade)
+		local facadeView = facade
+		if facadeView.CombatPresentationKind ~= "MONSTER" then
+			return
+		end
+		self:StartMotionInterpolation(facade)
+		log("DE-REPLAY REPLAY_MOTION_ACTIVE")
+	end
+
+	@ExecSpace("ClientOnly")
+	method void StartMotionInterpolation(any facade)
+		local facadeView = facade
+		self:StopMotionInterpolation(facade)
+		facadeView.MotionLastTime = _UtilLogic.ElapsedSeconds
+		facadeView.MotionTimerId = _TimerService:SetTimerRepeat(facadeView.UpdateMotionInterpolation,
+			_ExpeditionPresentationRuleCatalogLogic:GetNumber("MOTION_TICK_SECONDS"), 0)
+		if facadeView.MotionTimerId == 0 then
+			log_error("DE-PRESENTATION MOTION_TIMER_FAILED")
+		end
+		log("DE-PRESENTATION MOTION_INTERPOLATION source=ExpeditionPresentationRuleData")
+	end
+
+	@ExecSpace("ClientOnly")
+	method void StopMotionInterpolation(any facade)
+		local facadeView = facade
+		if facadeView.MotionTimerId > 0 then
+			_TimerService:ClearTimer(facadeView.MotionTimerId)
+		end
+		facadeView.MotionTimerId = 0
+		facadeView.MotionLastTime = 0
+	end
+
+	@ExecSpace("ClientOnly")
+	method void UpdateMotionInterpolation(any facade)
+		local facadeView = facade
+		facadeView.MotionLastTime = _ExpeditionReplayMotionPresenterLogic:UpdateMotionInterpolation(
+			facadeView:BuildReplayContext(), facadeView.MotionLastTime)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void CompleteCombatReplay(any facade, string winner, integer tick)
+		local facadeView = facade
+		_MonsterNodeCombatFSMLogic:Stop()
+		self:StopMotionInterpolation(facade)
+		local context = facadeView:BuildReplayContext()
+		_ExpeditionReplayCuePresenterLogic:CompleteCombatReplay(context, winner, tick)
+		facadeView:SyncReplayContext(context)
+		self:SchedulePostCombatTransition(facade)
+	end
+
+	-- Navigation facade is the typed presentation view passed straight to support entries (R-2).
+	@ExecSpace("ClientOnly")
+	method void HandleNavigationPresentationEvent(ExpeditionPresentationUILogic facadeIn, UIPresentationEvent event)
+		local facade = facadeIn
+		if event.Topic ~= "NAVIGATION" then
+			return
+		end
+		if event.Action == "OPEN_SQUAD_FORMATION" then
+			facade:OpenSquadFormation(event.PayloadJson)
+		elseif event.Action == "SHOW_BASE" then
+			facade:SetScreen(event.PayloadJson)
+		elseif event.Action == "START_AUTO_BATTLE_REPLAY" then
+			facade.ReplayOwner = "AUTO"
+		elseif event.Action == "START_MANUAL_REPLAY" then
+			facade.ReplayOwner = "MANUAL"
+		elseif event.Action == "SHOW_MANUAL_SETTLEMENT" then
+			local decodeOk, payload = pcall(function()
+				return _HttpService:JSONDecode(event.PayloadJson or "")
+			end)
+			if not decodeOk or type(payload) ~= "table" then
+				log_error("DE-PRESENTATION MANUAL_SETTLEMENT_PAYLOAD_INVALID")
+				return
+			end
+			_ExpeditionPresentationSupportLogic:SupportApplyManualSettlement("default",
+				payload.runId, payload.version, payload.report)
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void HandleReplayPresentationEvent(any facade, UIPresentationEvent event)
+		local facadeView = facade
+		if event.Topic == "REQUEST_RESULT" then
+			local requestEnvelope = _UIPresentationEventBusLogic:DecodePresentationEnvelope(event.Topic,
+				event.Action, event.PayloadJson, "REQUEST_RESULT")
+			facadeView:ApplyExpeditionRequestEnvelope(event.Action, requestEnvelope)
+			return
+		end
+		local payload = _UIPresentationEventBusLogic:DecodePresentationEnvelope(event.Topic,
+			event.Action, event.PayloadJson, "REPLAY")
+		if payload == nil then
+			return
+		end
+		if event.Action == "BEGIN" then
+			facadeView:BeginCombatReplay(payload)
+		elseif event.Action == "MONSTER_FSM_START" then
+			facadeView:BeginMonsterNodeCombatFSM()
+		elseif event.Action == "MONSTER_FSM_COMBAT" then
+			facadeView:BeginMonsterNodeReplayCombat()
+		elseif event.Action == "INTRO" then
+			facadeView:BeginCombatIntro(payload)
+		elseif event.Action == "INTRO_END" then
+			facadeView:EndCombatIntro()
+		elseif event.Action == "CUE" then
+			self:RouteReplayCue(facade, payload)
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RouteReplayCue(any facade, table cue)
+		local facadeView = facade
+		local cueType = string.lower(cue.type or "")
+		local routeHandler = self.CueHandlers ~= nil and self.CueHandlers[cueType] or nil
+		if routeHandler ~= nil then
+			routeHandler(facadeView, cue)
+		end
+	end
+
+end
+

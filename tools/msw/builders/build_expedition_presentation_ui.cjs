@@ -231,7 +231,7 @@ button("ErrorOverlay/ErrorDismissButton", "확인", { anchor: "bottom-center", p
 
 b.write(OUTPUT, {
   lint: true, strict: true, lint_verbose: true,
-    bind: { mlua: "RootDesk/MyDesk/UI/ExpeditionPresentationUILogic.mlua", props: {
+    bind: { mlua: "RootDesk/MyDesk/Expedition/UI/ExpeditionPresentationUILogic.mlua", props: {
     HomeScreen: "SafeArea/HomeScreen", SquadScreen: "SafeArea/SquadScreen",
     NodeScreen: "SafeArea/NodeScreen", ResultScreen: "SafeArea/ResultScreen",
     BattlePanel: "SafeArea/NodeScreen/BattlePanel",

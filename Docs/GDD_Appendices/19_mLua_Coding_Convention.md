@@ -510,6 +510,12 @@ end
 - replay·요청처럼 이전 작업의 callback이 다음 작업에 섞일 수 있으면 generation 또는 request ID를 캡처해 최신 작업인지 확인합니다.
 - `ClearTimer`만으로 이미 실행 대기 중인 callback의 무효화를 보장한다고 가정하지 않습니다.
 - session timer를 raw `ElapsedSeconds` deadline에 고정하지 않습니다.
+- **`OnEndPlay`를 생애 종료가 아닌 경로에서 재사용하지 않습니다.** 화면 라우팅·세션 초기화처럼
+  엔티티가 살아 있는 상태에서 호출되는 메서드(`ResetSession` 등)가 `OnEndPlay`를 부르면 구독이
+  해제된 채 엔티티만 남아 이후 입력이 조용히 무반응이 됩니다. 정리 코드를 공유해야 하면
+  "일시 상태 초기화"와 "구독·타이머 해제"를 별 메서드로 나누고 후자는 `OnEndPlay`만 호출합니다.
+  이 유형은 빌드 에러·정적 감사·런타임 에러 어디에도 나타나지 않으므로 Play에서 라우팅을 왕복한 뒤
+  핸들러 생존 수를 프로브해 확인합니다. 배경은 [아키텍처 가이드](../Architecture_Guide.md) §9.3.
 
 ---
 

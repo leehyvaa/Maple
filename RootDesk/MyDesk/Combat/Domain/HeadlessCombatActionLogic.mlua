@@ -311,13 +311,14 @@ script HeadlessCombatActionLogic extends Logic
 				ctx.pushCue({ type = "ATTACK_BOX", tick = ctx.tick, unitId = unit.id, skillId = pendingSkill.id,
 					minX = attackBox.minX, maxX = attackBox.maxX, hitType = hitType, maxTargets = maxTargets })
 				if targetRule == "SELF" or targetRule == "ALLY_LOWEST_HP" then
-					_HeadlessCombatEffectLogic:ApplyEffect(unit, target, pendingSkill.effect,
-						ctx.units, ctx.projectiles, ctx.cues, ctx.tick, ctx.rng, ctx.coverage, 1)
+					_HeadlessCombatEffectLogic:ApplyEffect({ source = unit, target = target, effect = pendingSkill.effect,
+						units = ctx.units, projectiles = ctx.projectiles, cues = ctx.cues, tick = ctx.tick, rng = ctx.rng, coverage = ctx.coverage, depth = 1 })
 				elseif targetRule == "ALL_ALLIES" then
 					for _, candidate in ipairs(ctx.units) do
 						if candidate.alive and candidate.team == unit.team then
-							_HeadlessCombatEffectLogic:ApplyEffect(unit, candidate, pendingSkill.effect,
-								ctx.units, ctx.projectiles, ctx.cues, ctx.tick, ctx.rng, ctx.coverage, 1)
+							_HeadlessCombatEffectLogic:ApplyEffect({ source = unit, target = candidate,
+								effect = pendingSkill.effect, units = ctx.units, projectiles = ctx.projectiles,
+								cues = ctx.cues, tick = ctx.tick, rng = ctx.rng, coverage = ctx.coverage, depth = 1 })
 						end
 					end
 				else
@@ -334,14 +335,16 @@ script HeadlessCombatActionLogic extends Logic
 								impact = pendingSkill.effect
 							}
 						end
-						_HeadlessCombatEffectLogic:ApplyEffect(unit, target, launchEffect,
-							ctx.units, ctx.projectiles, ctx.cues, ctx.tick, ctx.rng, ctx.coverage, 1)
+						_HeadlessCombatEffectLogic:ApplyEffect({ source = unit, target = target, effect = launchEffect,
+							units = ctx.units, projectiles = ctx.projectiles, cues = ctx.cues, tick = ctx.tick,
+							rng = ctx.rng, coverage = ctx.coverage, depth = 1 })
 					else
 						local hitTargets = _CombatColliderLogic:CollectSkillHitTargets(
 							ctx.units, unit, target, pendingSkill, ctx.rng, ctx.tick)
 						for _, hitTarget in ipairs(hitTargets) do
-							_HeadlessCombatEffectLogic:ApplyEffect(unit, hitTarget, pendingSkill.effect,
-								ctx.units, ctx.projectiles, ctx.cues, ctx.tick, ctx.rng, ctx.coverage, 1)
+							_HeadlessCombatEffectLogic:ApplyEffect({ source = unit, target = hitTarget,
+								effect = pendingSkill.effect, units = ctx.units, projectiles = ctx.projectiles,
+								cues = ctx.cues, tick = ctx.tick, rng = ctx.rng, coverage = ctx.coverage, depth = 1 })
 						end
 					end
 				end
@@ -465,66 +468,5 @@ script HeadlessCombatActionLogic extends Logic
 			windupTicks = actionSkill.windupTicks, recoveryTicks = actionSkill.recoveryTicks, stepMs = ctx.stepMs })
 	end
 
-
-	@ExecSpace("ServerOnly")
-	method void StepUnit(table unit, table units, table projectiles, table cues, integer tick, table rng, table coverage)
-		-- Compatibility wrapper for callers that advance one combatant at a time.
-		self:StepUnits({ unit }, units, projectiles, cues, tick, rng, coverage)
-	end
-
-	@ExecSpace("ServerOnly")
-	method table SelectActionSkill(table unit, table units, integer tick)
-		-- Performs select action skill within the script's declared authority.
-		if _HeadlessCombatUnitTargetLogic:HasStatus(unit, "MANA_SEAL") then
-			return unit.basicSkill
-		end
-		for _, skill in ipairs(unit.skills or {}) do
-			if (unit.cooldownUntil[skill.id] or 0) <= tick and self:IsSkillConditionMet(unit, units, skill, tick) then
-				return skill
-			end
-		end
-		return unit.basicSkill
-	end
-
-	@ExecSpace("ServerOnly")
-	method boolean IsSkillConditionMet(table unit, table units, table skill, integer tick)
-		-- Returns whether the current state satisfies the skill condition met condition.
-		local basisPoints = _CombatRuntimeCatalogLogic:GetInteger("BASIS_POINTS")
-		local trigger = skill.trigger
-		if trigger ~= nil and trigger.combat_elapsed_sec_gte ~= nil then
-			local requiredTick = math.ceil(trigger.combat_elapsed_sec_gte
-				* _CombatRuntimeCatalogLogic:GetInteger("MILLISECONDS_PER_SECOND")
-				/ _CombatRuntimeCatalogLogic:GetInteger("STEP_MS"))
-			if tick < requiredTick then
-				return false
-			end
-		end
-		local condition = skill.targetCondition
-		if condition == nil then
-			return true
-		end
-		if condition.hp_rate_below ~= nil then
-			local thresholdBp = math.floor(condition.hp_rate_below * basisPoints)
-			if skill.targetRule == "SELF" then
-				return unit.hp * basisPoints < unit.maxHp * thresholdBp
-			end
-			local desiredTeam = skill.targetRule == "ALLY_LOWEST_HP" or skill.targetRule == "ALL_ALLIES"
-				and unit.team or (unit.team == "PARTY" and "MONSTER" or "PARTY")
-			return _HeadlessCombatUnitTargetLogic:HasAllyBelow(units, desiredTeam, thresholdBp)
-		end
-		if condition.average_hp_rate_below ~= nil then
-			local currentHp = 0
-			local maximumHp = 0
-			for _, candidate in ipairs(units) do
-				if candidate.alive and candidate.team == unit.team then
-					currentHp += candidate.hp
-					maximumHp += candidate.maxHp
-				end
-			end
-			return maximumHp > 0
-				and currentHp * basisPoints < maximumHp * math.floor(condition.average_hp_rate_below * basisPoints)
-		end
-		return true
-	end
 
 end

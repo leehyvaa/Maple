@@ -131,7 +131,7 @@ b.write("ui/HeadquartersUI.ui", {
   strict: true,
   lint_verbose: true,
   bind: {
-    mlua: "RootDesk/MyDesk/UI/HeadquartersUILogic.mlua",
+    mlua: "RootDesk/MyDesk/Expedition/UI/HeadquartersUILogic.mlua",
     props: {
       SettingsButton: "ScreenRoot/Window/ContentRoot/HOME/SettingsButton",
       StatLabelToggleButton: "ScreenRoot/Window/ContentRoot/SETTINGS/StatLabelToggleButton",

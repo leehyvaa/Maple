@@ -2,6 +2,9 @@
 script RunHistoryComponent extends Component
 
 	property string PayloadJson = ""
+	-- C-5 decode memo; see PersistencePayloadCacheLogic for the shared-table contract.
+	property string CachedJson = ""
+	property any CachedData = nil
 
 	@ExecSpace("ServerOnly")
 	method void Hydrate(string payloadJson)
@@ -11,11 +14,13 @@ script RunHistoryComponent extends Component
 
 	@ExecSpace("ServerOnly")
 	method table GetData()
-		-- Returns data for the current caller.
-		if self.PayloadJson == "" then
-			return nil
-		end
-		return _HttpService:JSONDecode(self.PayloadJson)
+		-- Returns data for the current caller, decoding only when the payload actually changed.
+		local payloadJson = self.PayloadJson
+		local resolved = _PersistencePayloadCacheLogic:Resolve("RunHistory", payloadJson,
+			self.CachedJson, self.CachedData)
+		self.CachedJson = payloadJson
+		self.CachedData = resolved
+		return resolved
 	end
 
 	@ExecSpace("ServerOnly")

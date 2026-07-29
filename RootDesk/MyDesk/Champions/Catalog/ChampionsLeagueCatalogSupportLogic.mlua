@@ -26,8 +26,8 @@ script ChampionsLeagueCatalogSupportLogic extends Logic
 			local orderKey = item.phaseId .. ":" .. tostring(item.sortOrder)
 			if phases[item.phaseId] == nil or item.matchId == "" or item.stageId == "" or item.operatorNote == ""
 				or item.firstSource == "" or item.secondSource == "" or item.winnerTarget == "" or item.loserTarget == ""
-				or seenIds[item.matchId] or not self:IsInteger(item.matchIndex) or item.matchIndex < 1
-				or not self:IsInteger(item.sortOrder) or item.sortOrder < 1 or seenPhaseOrder[orderKey]
+				or seenIds[item.matchId] or not _MasterDataValueLogic:IsInteger(item.matchIndex) or item.matchIndex < 1
+				or not _MasterDataValueLogic:IsInteger(item.sortOrder) or item.sortOrder < 1 or seenPhaseOrder[orderKey]
 				or data:GetCell(row, "enabled") ~= "true" then
 				return nil
 			end
@@ -78,11 +78,6 @@ script ChampionsLeagueCatalogSupportLogic extends Logic
 			end
 		end
 		return phases
-	end
-
-	@ExecSpace("ServerOnly")
-	method boolean IsInteger(any value)
-		return type(value) == "number" and value == value and value == math.floor(value)
 	end
 
 end

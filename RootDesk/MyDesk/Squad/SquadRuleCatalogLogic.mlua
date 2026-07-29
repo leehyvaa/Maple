@@ -30,12 +30,6 @@ script SquadRuleCatalogLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method boolean IsInteger(any value)
-		-- Returns whether the current state satisfies the integer condition.
-		return type(value) == "number" and value == value and value == math.floor(value)
-	end
-
-	@ExecSpace("ServerOnly")
 	method boolean FailLoad(string code)
 		self.LastErrorCode = code
 		self.CatalogReady = false
@@ -59,7 +53,7 @@ script SquadRuleCatalogLogic extends Logic
 				minimum = tonumber(manifest:GetCell(row, "minRows")) or -1
 			end
 		end
-		if not self:IsInteger(minimum) or minimum < 1 then
+		if not _MasterDataValueLogic:IsInteger(minimum) or minimum < 1 then
 			return -1
 		end
 		return minimum
@@ -121,11 +115,11 @@ script SquadRuleCatalogLogic extends Logic
 			local sortOrder = tonumber(data:GetCell(row, "sortOrder"))
 			local note = data:GetCell(row, "operatorNote") or ""
 			local spec = specs[ruleId]
-			if spec == nil or rules[ruleId] ~= nil or not self:IsInteger(value)
-				or not self:IsInteger(minimum) or not self:IsInteger(maximum)
+			if spec == nil or rules[ruleId] ~= nil or not _MasterDataValueLogic:IsInteger(value)
+				or not _MasterDataValueLogic:IsInteger(minimum) or not _MasterDataValueLogic:IsInteger(maximum)
 				or minimum ~= spec.minimum or maximum ~= spec.maximum or minimum > maximum
 				or value < minimum or value > maximum or unit ~= spec.unit
-				or not self:IsInteger(sortOrder) or sortOrder ~= spec.sortOrder or seenOrder[sortOrder]
+				or not _MasterDataValueLogic:IsInteger(sortOrder) or sortOrder ~= spec.sortOrder or seenOrder[sortOrder]
 				or note == "" or data:GetCell(row, "enabled") ~= "true" then
 				return self:FailLoad("SQUAD_RULE_ROW_INVALID")
 			end
@@ -189,7 +183,7 @@ script SquadRuleCatalogLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method string BuildRegularSquadId(integer slotIndex)
 		-- ID shape is a persistence contract; cardinality policy decides which generated slots are active.
-		if not self:EnsureLoaded() or not self:IsInteger(slotIndex) or slotIndex < 1 then
+		if not self:EnsureLoaded() or not _MasterDataValueLogic:IsInteger(slotIndex) or slotIndex < 1 then
 			return ""
 		end
 		return "squad-" .. string.format("%02d", slotIndex)

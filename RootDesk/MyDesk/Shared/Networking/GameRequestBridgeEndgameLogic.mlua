@@ -11,13 +11,9 @@ script GameRequestBridgeEndgameLogic extends Logic
 	method void RequestQueryEndgame(GameRequestBridgeComponent s, string requestId)
 		-- Authenticates and forwards one endgame query read to the application layer.
 		local userId = senderUserId
-		local authCode = _GameRequestBridgeSupportLogic:AuthorizeRead(s, userId, requestId)
-		if authCode ~= "OK" then
-			s:ReceiveResult("QueryEndgame", false, authCode, "", "", 0, userId)
-			return
-		end
-		local result = _EndgameApplicationLogic:QueryEndgame(s.Entity)
-		s:ReceiveResult("QueryEndgame", result.ok, result.code, "", s:EncodeJsonSafe(result), 0, userId)
+		_GameRequestBridgeSupportLogic:DispatchJsonRead(s, "QueryEndgame", userId, requestId, function()
+			return _EndgameApplicationLogic:QueryEndgame(s.Entity)
+		end)
 	end
 
 	@ExecSpace("Server")

@@ -42,12 +42,6 @@ script MarketCatalogLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method boolean IsInteger(any value)
-		-- Accepts only finite whole numeric cells for deterministic market calculations.
-		return type(value) == "number" and value == value and value == math.floor(value)
-	end
-
-	@ExecSpace("ServerOnly")
 	method any CopyValue(any value)
 		-- Recursively detaches public DTOs from the catalog's mutable backing tables.
 		return _MasterDataValueLogic:CopyValue(value)
@@ -69,7 +63,7 @@ script MarketCatalogLogic extends Logic
 				minimum = tonumber(manifest:GetCell(row, "minRows")) or -1
 			end
 		end
-		if not self:IsInteger(minimum) or minimum < 1 then
+		if not _MasterDataValueLogic:IsInteger(minimum) or minimum < 1 then
 			return -1
 		end
 		return minimum
@@ -170,8 +164,8 @@ script MarketCatalogLogic extends Logic
 			local sortOrder = tonumber(data:GetCell(row, "sortOrder"))
 			local spec = specByKey[ruleKey]
 			if spec == nil or rules[ruleKey] ~= nil or enabledRaw ~= "true"
-				or not self:IsInteger(sortOrder) or sortOrder ~= spec.sortOrder or seenSortOrders[sortOrder]
-				or not self:IsInteger(value) or value < spec.minimum or value > spec.maximum
+				or not _MasterDataValueLogic:IsInteger(sortOrder) or sortOrder ~= spec.sortOrder or seenSortOrders[sortOrder]
+				or not _MasterDataValueLogic:IsInteger(value) or value < spec.minimum or value > spec.maximum
 				or unit ~= spec.unit or note == "" then
 				return nil
 			end
@@ -210,7 +204,7 @@ script MarketCatalogLogic extends Logic
 		local levelCount = 0
 		for key, grade in pairs(entry.uniqueGradeByPromotion) do
 			local promotion = tonumber(key)
-			if not self:IsInteger(promotion) or promotion < entry.promotionMin or promotion > entry.promotionMax
+			if not _MasterDataValueLogic:IsInteger(promotion) or promotion < entry.promotionMin or promotion > entry.promotionMax
 				or (grade ~= "LOW" and grade ~= "MID" and grade ~= "HIGH") then
 				return nil
 			end
@@ -219,8 +213,8 @@ script MarketCatalogLogic extends Logic
 		for key, levelValue in pairs(entry.uniqueLevelByPromotion) do
 			local promotion = tonumber(key)
 			local level = tonumber(levelValue)
-			if not self:IsInteger(promotion) or promotion < entry.promotionMin or promotion > entry.promotionMax
-				or not self:IsInteger(level) or level < 1 or level > 100 then
+			if not _MasterDataValueLogic:IsInteger(promotion) or promotion < entry.promotionMin or promotion > entry.promotionMax
+				or not _MasterDataValueLogic:IsInteger(level) or level < 1 or level > 100 then
 				return nil
 			end
 			levelCount += 1
@@ -295,7 +289,7 @@ script MarketCatalogLogic extends Logic
 			{ name = "skillCountMax", value = entry.skillCountMax }
 		}
 		for _, field in ipairs(integerFields) do
-			if not self:IsInteger(field.value) then
+			if not _MasterDataValueLogic:IsInteger(field.value) then
 				return false
 			end
 		end
@@ -339,7 +333,7 @@ script MarketCatalogLogic extends Logic
 			local sortOrder = tonumber(data:GetCell(row, "sortOrder"))
 			local archetypeId = data:GetCell(row, "archetypeId") or ""
 			if (enabledRaw ~= "true" and enabledRaw ~= "false") or archetypeId == ""
-				or seenIds[archetypeId] or not self:IsInteger(sortOrder) or sortOrder < 1
+				or seenIds[archetypeId] or not _MasterDataValueLogic:IsInteger(sortOrder) or sortOrder < 1
 				or seenSortOrders[sortOrder] then
 				return nil
 			end

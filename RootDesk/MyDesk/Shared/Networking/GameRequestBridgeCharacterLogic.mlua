@@ -88,49 +88,36 @@ script GameRequestBridgeCharacterLogic extends Logic
 	@ExecSpace("Server")
 	method void RequestResolveLevelUp(GameRequestBridgeComponent s, string characterId, string offerId, string policyKind, string clientActionId)
 		local userId = senderUserId
-		local authCode = _GameRequestBridgeSupportLogic:AuthorizeMutation(s, userId, clientActionId)
-		if authCode ~= "OK" then
-			s:ReceiveResult("ResolveLevelUp", false, authCode, "", "", 0, userId)
-			return
-		end
-		s:SendApplicationResult("ResolveLevelUp", _GrowthApplicationLogic:ResolveLevelUp(
-			s.Entity, characterId, offerId, policyKind), userId)
+		_GameRequestBridgeSupportLogic:DispatchMutation(s, "ResolveLevelUp", userId, clientActionId, function()
+			return _GrowthApplicationLogic:ResolveLevelUp(s.Entity, characterId, offerId, policyKind)
+		end)
 	end
 
 	@ExecSpace("Server")
 	method void RequestResolveLevelUpWithBooster(GameRequestBridgeComponent s, string characterId, string offerId, string policyKind, string clientActionId)
 		local userId = senderUserId
-		local authCode = _GameRequestBridgeSupportLogic:AuthorizeMutation(s, userId, clientActionId)
-		if authCode ~= "OK" then
-			s:ReceiveResult("ResolveLevelUp", false, authCode, "", "", 0, userId)
-			return
-		end
-		s:SendApplicationResult("ResolveLevelUp", _GrowthApplicationLogic:ResolveLevelUpWithBooster(
-			s.Entity, characterId, offerId, policyKind, clientActionId), userId)
+		_GameRequestBridgeSupportLogic:DispatchMutation(s, "ResolveLevelUp", userId, clientActionId, function()
+			return _GrowthApplicationLogic:ResolveLevelUpWithBooster(
+				s.Entity, characterId, offerId, policyKind, clientActionId)
+		end)
 	end
 
 	@ExecSpace("Server")
 	method void RequestResolveSkillChoice(GameRequestBridgeComponent s, string characterId, string offerId, string selectedSkillId, string replaceSlot, boolean fragmentOther, string clientActionId)
 		local userId = senderUserId
-		local authCode = _GameRequestBridgeSupportLogic:AuthorizeMutation(s, userId, clientActionId)
-		if authCode ~= "OK" then
-			s:ReceiveResult("ResolveSkillChoice", false, authCode, "", "", 0, userId)
-			return
-		end
-		s:SendApplicationResult("ResolveSkillChoice", _GrowthApplicationLogic:ResolveSkillChoice(
-			s.Entity, characterId, offerId, selectedSkillId, replaceSlot, fragmentOther, clientActionId), userId)
+		_GameRequestBridgeSupportLogic:DispatchMutation(s, "ResolveSkillChoice", userId, clientActionId, function()
+			return _GrowthApplicationLogic:ResolveSkillChoice(
+				s.Entity, characterId, offerId, selectedSkillId, replaceSlot, fragmentOther, clientActionId)
+		end)
 	end
 
 	@ExecSpace("Server")
 	method void RequestRejectSkillChoice(GameRequestBridgeComponent s, string characterId, string offerId, string rejectedSkillId, string clientActionId)
 		local userId = senderUserId
-		local authCode = _GameRequestBridgeSupportLogic:AuthorizeMutation(s, userId, clientActionId)
-		if authCode ~= "OK" then
-			s:ReceiveResult("RejectSkillChoice", false, authCode, "", "", 0, userId)
-			return
-		end
-		s:SendApplicationResult("RejectSkillChoice", _GrowthApplicationLogic:RejectSkillChoice(
-			s.Entity, characterId, offerId, rejectedSkillId, clientActionId), userId)
+		_GameRequestBridgeSupportLogic:DispatchMutation(s, "RejectSkillChoice", userId, clientActionId, function()
+			return _GrowthApplicationLogic:RejectSkillChoice(
+				s.Entity, characterId, offerId, rejectedSkillId, clientActionId)
+		end)
 	end
 
 	@ExecSpace("Server")
@@ -184,25 +171,19 @@ script GameRequestBridgeCharacterLogic extends Logic
 	@ExecSpace("Server")
 	method void RequestUseInjuryRemedy(GameRequestBridgeComponent s, string characterId, string remedyId, string clientActionId)
 		local userId = senderUserId
-		local authCode = _GameRequestBridgeSupportLogic:AuthorizeMutation(s, userId, clientActionId)
-		if authCode ~= "OK" then
-			s:ReceiveResult("UseInjuryRemedy", false, authCode, "", "", 0, userId)
-			return
-		end
-		s:SendApplicationResult("UseInjuryRemedy", _SkillEquipmentApplicationLogic:UseInjuryRemedy(
-			s.Entity, characterId, remedyId, clientActionId), userId)
+		_GameRequestBridgeSupportLogic:DispatchMutation(s, "UseInjuryRemedy", userId, clientActionId, function()
+			return _SkillEquipmentApplicationLogic:UseInjuryRemedy(
+				s.Entity, characterId, remedyId, clientActionId)
+		end)
 	end
 
 	@ExecSpace("Server")
 	method void RequestDismantleEquipment(GameRequestBridgeComponent s, string itemInstanceId, integer expectedInventoryVersion, string clientActionId)
 		local userId = senderUserId
-		local authCode = _GameRequestBridgeSupportLogic:AuthorizeMutation(s, userId, clientActionId)
-		if authCode ~= "OK" then
-			s:ReceiveResult("DismantleEquipment", false, authCode, "", "", 0, userId)
-			return
-		end
-		s:SendApplicationResult("DismantleEquipment", _SkillEquipmentApplicationLogic:DismantleEquipment(
-			s.Entity, itemInstanceId, expectedInventoryVersion, clientActionId), userId)
+		_GameRequestBridgeSupportLogic:DispatchMutation(s, "DismantleEquipment", userId, clientActionId, function()
+			return _SkillEquipmentApplicationLogic:DismantleEquipment(
+				s.Entity, itemInstanceId, expectedInventoryVersion, clientActionId)
+		end)
 	end
 
 	@ExecSpace("Server")

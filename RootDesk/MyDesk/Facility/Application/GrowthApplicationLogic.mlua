@@ -69,7 +69,8 @@ script GrowthApplicationLogic extends Logic
 		data.dataVersion += 1
 		data.lastActionId = clientActionId
 		component.PayloadJson = _HttpService:JSONEncode(data)
-		local committed = _PersistenceUnitOfWorkLogic:Commit(unitOfWork, "GROWTH_POLICY_CUSTOM", false, false)
+		local committed = _PersistenceUnitOfWorkLogic:Commit(unitOfWork,
+			{ reason = "GROWTH_POLICY_CUSTOM", saveAll = false, forceSave = false })
 		if not committed.ok then
 			log_error("DE-APP GROWTH_POLICY_SAVE_FAILED character=" .. characterId)
 			return self:Result(owner, { ok = false, code = "SAVE_FAILED", mutated = false }, expectedVersion)
@@ -92,7 +93,10 @@ script GrowthApplicationLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method table ResolveLevelUpMode_ValidateBooster(Entity owner, table character, string offerId, string clientActionId, table lifecycle, any resources)
+	method table ResolveLevelUpMode_ValidateBooster(Entity owner, table character, string offerId,
+			string clientActionId, table lifecycle, table domains)
+		-- Validates the booster while the resource Component remains bundled.
+		local resources = domains.resources
 		if resources == nil then
 			return { ok = true }
 		end
@@ -119,7 +123,12 @@ script GrowthApplicationLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method table ResolveLevelUpMode_ApplyGrowth(table unitOfWork, Entity owner, any component, table data, table character, table lifecycle, string characterId, string offerId, string policyKind, boolean useInheritanceBooster, string clientActionId, any resources)
+	method table ResolveLevelUpMode_ApplyGrowth(table unitOfWork, Entity owner, table domains, table data,
+			table character, table lifecycle, string characterId, string offerId, string policyKind,
+			boolean useInheritanceBooster, string clientActionId)
+		-- Applies growth while persistence Components remain inside one domain bundle.
+		local component = domains.component
+		local resources = domains.resources
 		local seed = useInheritanceBooster
 			and _SeasonPassEntitlementLogic:StableOperationSeed(clientActionId, characterId .. ":" .. offerId)
 			or _FacilityRandomPolicyLogic:LegacySequenceSeedV1(DateTime.UtcNow.Elapsed, character.level)
@@ -145,9 +154,11 @@ script GrowthApplicationLogic extends Logic
 			data.dataVersion += 1
 			component.PayloadJson = _HttpService:JSONEncode(data)
 			local boosterMutated = boosterSpent ~= nil and boosterSpent.mutated
-			local committed = _PersistenceUnitOfWorkLogic:Commit(unitOfWork,
-				boosterMutated and "GROWTH_INHERITANCE_BOOSTER" or "GROWTH_LEVEL_UP",
-				boosterMutated, false)
+			local committed = _PersistenceUnitOfWorkLogic:Commit(unitOfWork, {
+				reason = boosterMutated and "GROWTH_INHERITANCE_BOOSTER" or "GROWTH_LEVEL_UP",
+				saveAll = boosterMutated,
+				forceSave = false
+			})
 			if not committed.ok then
 				result.ok = false
 				result.code = "SAVE_FAILED"
@@ -187,14 +198,15 @@ script GrowthApplicationLogic extends Logic
 		local lifecycleChanges = _PersistenceUnitOfWorkLogic:ChangedEntries(lifecycleUnitOfWork)
 		if #lifecycleChanges > 0 then
 			local normalized = _PersistenceUnitOfWorkLogic:Commit(lifecycleUnitOfWork,
-				"GROWTH_LIFECYCLE_NORMALIZE", false, false)
+				{ reason = "GROWTH_LIFECYCLE_NORMALIZE", saveAll = false, forceSave = false })
 			if not normalized.ok then
 				return self:Result(owner, { ok = false, code = "SAVE_FAILED", mutated = false }, 0)
 			end
 		end
 		local resources = owner:GetComponent("script.PlayerResourceComponent")
 		if useInheritanceBooster then
-			local boosterResult = self:ResolveLevelUpMode_ValidateBooster(owner, character, offerId, clientActionId, lifecycle, resources)
+			local boosterResult = self:ResolveLevelUpMode_ValidateBooster(owner, character, offerId,
+				clientActionId, lifecycle, { resources = resources })
 			if not boosterResult.ok then
 				return self:Result(owner, { ok = false, code = boosterResult.code }, 0)
 			end
@@ -213,8 +225,9 @@ script GrowthApplicationLogic extends Logic
 		if not unitOfWork.ok then
 			return { ok = false, code = unitOfWork.code, payloadJson = "", version = 0 }
 		end
-		local result = self:ResolveLevelUpMode_ApplyGrowth(unitOfWork, owner, component, data, character, lifecycle,
-			characterId, offerId, policyKind, useInheritanceBooster, clientActionId, resources)
+		local result = self:ResolveLevelUpMode_ApplyGrowth(unitOfWork, owner,
+			{ component = component, resources = resources }, data, character, lifecycle,
+			characterId, offerId, policyKind, useInheritanceBooster, clientActionId)
 		if not result.ok and result.code ~= "SAVE_FAILED" then
 			return self:Result(owner, { ok = false, code = result.code }, 0)
 		end
@@ -274,7 +287,8 @@ script GrowthApplicationLogic extends Logic
 			_CharacterPersistencePolicyLogic:NormalizeResolvedOffers(data)
 			data.dataVersion += 1
 			component.PayloadJson = _HttpService:JSONEncode(data)
-			local committed = _PersistenceUnitOfWorkLogic:Commit(unitOfWork, "GROWTH_SKILL_CHOICE", false, false)
+			local committed = _PersistenceUnitOfWorkLogic:Commit(unitOfWork,
+				{ reason = "GROWTH_SKILL_CHOICE", saveAll = false, forceSave = false })
 			if not committed.ok then
 				data.dataVersion = versionBefore
 				result.ok = false
@@ -312,7 +326,8 @@ script GrowthApplicationLogic extends Logic
 			_CharacterPersistencePolicyLogic:NormalizeResolvedOffers(data)
 			data.dataVersion += 1
 			component.PayloadJson = _HttpService:JSONEncode(data)
-			local committed = _PersistenceUnitOfWorkLogic:Commit(unitOfWork, "GROWTH_SKILL_REJECT", false, false)
+			local committed = _PersistenceUnitOfWorkLogic:Commit(unitOfWork,
+				{ reason = "GROWTH_SKILL_REJECT", saveAll = false, forceSave = false })
 			if not committed.ok then
 				data.dataVersion = versionBefore
 				result.ok = false
@@ -340,7 +355,7 @@ script GrowthApplicationLogic extends Logic
 		local result = characters:SetGrowthPolicy(characterId, policyKind, expectedVersion, clientActionId)
 		if result.ok and result.mutated then
 			local committed = _PersistenceUnitOfWorkLogic:Commit(unitOfWork,
-				"GROWTH_POLICY_PRESET", false, false)
+				{ reason = "GROWTH_POLICY_PRESET", saveAll = false, forceSave = false })
 			if not committed.ok then
 				result.ok = false
 				result.code = "SAVE_FAILED"

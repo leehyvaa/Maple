@@ -96,7 +96,9 @@ Maker MCP 단일 Play Test는 실제 서로 다른 계정 두 개를 만들 수 
 | 6차 실제 빠르게 넘기기 | 실제 서버 전투 결과의 재생 시작 직후 `Skip()` | `BATTLE_DONE cues=317 dropped=0 budgetOk=true`, `REPLAY_SKIP_APPLIED damage=25 death=2 end=1`, `REPLAY_COMPLETE tick=144 winner=PARTY`를 확인했다. 지도 복귀 후 소대 HP는 서버 정산이 반영된 74%였다. |
 | 6차 보스·라이벌 | 실제 mLua 결정론 진단의 BOSS/RIVAL 서버 시뮬 완주 | BOSS는 `endTick=101 cues=169`, RIVAL은 `endTick=58 cues=122`; 둘 다 `dropped=0`, `budgetOk=true`, winner=PARTY이다. 클라이언트 연출 근거는 4차 실제 전투 및 6차 일반 전투와 구분한다. |
 
-Task 3의 v4 `PATROL_STEP`은 수동 진행 런에는 저장되지 않지만, `schemaVersion=2`인 v4 자동 탐험 리플레이 아카이브에는 남을 수 있어 2026-Q4 `LEGACY_CODEC_SUNSET` 창까지 클라이언트 호환 분기를 유지한다. v5 서버는 `PATROL_BEGIN`과 집계 `MOVE_SAMPLE`만 발행한다.
+Task 3의 v4 `PATROL_STEP`은 수동 진행 런에는 저장되지 않고, `schemaVersion=2`인 v4 자동 탐험 리플레이 아카이브에만 남을 수 있었다. 당시 계획은 2026-Q4 `LEGACY_CODEC_SUNSET` 창까지 클라이언트 호환 분기를 유지하는 것이었다.
+
+> **2026-07-28 갱신 — 이 호환 창은 닫혔다.** 레거시 persistence 코덱 sunset을 앞당겨 집행하면서 `PATROL_BEGIN`/`PATROL_STEP`/`MOVE_SAMPLE` 클라이언트 호환 분기도 같은 창에서 제거했다. 근거: 이 월드를 플레이한 타인이 0명이므로 호환 창이 보호할 아카이브 데이터가 존재하지 않는다. 현행 cue 계약은 [부록 17](../GDD_Appendices/17_Runtime_Implementation_Contract.md)이 정본이다.
 
 ## 2026-07-26 평지 전투 8차 이동·교전 리듬 교정
 

@@ -133,6 +133,38 @@ script ExplorationRunQueryLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method table BuildRunEdgeIndex(table run)
+		-- Flattens the frozen edgeOrder into O(1) cost/open lookups for one path search.
+		-- Both GetAuthoredEdgeCost and IsEdgeClosed scanned all edges per relaxation, making the
+		-- weighted search O(E^2); the run topology is frozen at creation so one pass per search is enough.
+		-- A MISSING key intentionally means "cost 1" and "closed", which is exactly what those two
+		-- methods return when no edge matches, so callers need no fallback branch to stay identical.
+		local cost = { schemaVersion = 1 }
+		local open = { schemaVersion = 1 }
+		local environment = run ~= nil and run.environment or nil
+		local overrides = environment ~= nil and environment.earthquakeState ~= nil
+			and environment.earthquakeState.overrides or nil
+		local closedEdges = environment ~= nil and environment.closedEdges or nil
+		for _, edge in ipairs(run ~= nil and run.graph ~= nil and (run.graph.edgeOrder or {}) or {}) do
+			local forwardKey = tostring(edge.fromNodeId) .. "|" .. tostring(edge.toNodeId)
+			local reverseKey = tostring(edge.toNodeId) .. "|" .. tostring(edge.fromNodeId)
+			-- First match wins per unordered pair, mirroring the linear scans this index replaces.
+			-- Both orientations are always written together, so a nil forward key implies a nil reverse key.
+			if cost[forwardKey] == nil then
+				local closed = closedEdges ~= nil and closedEdges[edge.edgeId] == true
+				if overrides ~= nil and overrides[edge.edgeId] ~= nil then
+					closed = overrides[edge.edgeId] == true
+				end
+				cost[forwardKey] = edge.cost or 1
+				cost[reverseKey] = edge.cost or 1
+				open[forwardKey] = not closed
+				open[reverseKey] = not closed
+			end
+		end
+		return { cost = cost, open = open }
+	end
+
+	@ExecSpace("ServerOnly")
 	method boolean IsEdgeClosed(table run, string fromId, string toId)
 		-- Temporary earthquake overrides are evaluated before permanent closure state.
 		for _, edge in ipairs(run.graph ~= nil and (run.graph.edgeOrder or {}) or {}) do

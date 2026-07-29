@@ -65,8 +65,11 @@ script ManualExplorationApplicationLogic extends Logic
 			log("DE-RUN_LOCK PRE_START_RECONCILED count=" .. tostring(lockRepair.count)
 				.. " runId=" .. tostring(lockRepair.runId))
 		end
-		local preflight = runState:PreflightStartRun(expectedVersion, clientActionId, dungeonId,
-			squadId, squads, characters, inventory, pending)
+		local manualStartRequest = { ownerProfileCode = player.ProfileCode, expectedVersion = expectedVersion,
+			clientActionId = clientActionId, dungeonId = dungeonId, squadId = squadId, squadComponent = squads,
+			characterData = characters, inventory = inventory, pendingJobs = pending, resources = resources,
+			requestedRewardMode = requestContext == "PRACTICE" and "PRACTICE" or "STANDARD", rivalSnapshotCandidates = {} }
+		local preflight = runState:PreflightStartRun(manualStartRequest)
 		if not preflight.ok then
 			_PersistenceUnitOfWorkLogic:Rollback(unitOfWork)
 			return self:Failure(preflight.code, "", preflight.version or expectedVersion)
@@ -77,16 +80,14 @@ script ManualExplorationApplicationLogic extends Logic
 				_SharedStoragePolicyCatalogLogic:GetInteger("SNAPSHOT_QUERY_LIMIT_MAX"),
 				preflight.selectedPower or 0)
 		end
-		local rivalCandidates = rivalQuery.ok and (rivalQuery.snapshots or {}) or {}
-		local result = runState:StartRun(player.ProfileCode, expectedVersion, clientActionId,
-			dungeonId, squadId, squads, characters, inventory, pending, resources,
-			requestContext == "PRACTICE" and "PRACTICE" or "STANDARD", rivalCandidates)
+		manualStartRequest.rivalSnapshotCandidates = rivalQuery.ok and (rivalQuery.snapshots or {}) or {}
+		local result = runState:StartRun(manualStartRequest)
 		local publicSnapshot = result.publicSnapshot
 		result.publicSnapshot = nil
 		if not result.ok then
 			_PersistenceUnitOfWorkLogic:Rollback(unitOfWork)
 		elseif result.mutated or lockRepair.changed then
-			local committed = _PersistenceUnitOfWorkLogic:Commit(unitOfWork, "MANUAL_DISPATCH", true, false)
+			local committed = _PersistenceUnitOfWorkLogic:Commit(unitOfWork, { reason = "MANUAL_DISPATCH", saveAll = true, forceSave = false })
 			if not committed.ok then
 				result.ok = false
 				result.code = "SAVE_FAILED"
@@ -124,7 +125,8 @@ script ManualExplorationApplicationLogic extends Logic
 		end
 		local result = runState:ChooseNode(player.ProfileCode, runId, targetNodeId, expectedVersion, clientActionId)
 		if result.ok and result.mutated then
-			local committed = _PersistenceUnitOfWorkLogic:Commit(unitOfWork, "LEGACY_CHOOSE_NODE", false, false)
+			local committed = _PersistenceUnitOfWorkLogic:Commit(unitOfWork,
+				{ reason = "LEGACY_CHOOSE_NODE", saveAll = false, forceSave = false })
 			if not committed.ok then
 				result.ok = false
 				result.code = "SAVE_FAILED"
@@ -172,9 +174,11 @@ script ManualExplorationApplicationLogic extends Logic
 				argument, expectedVersion, clientActionId)
 		end
 		if result.ok and (result.mutated or result.requiresSave == true) then
-			local committed = _PersistenceUnitOfWorkLogic:Commit(unitOfWork,
-				command == "CANCEL_RUN" and "MANUAL_CANCEL_BEFORE_ACTION" or "MANUAL_COMMAND",
-				command == "CANCEL_RUN", result.requiresSave == true)
+			local committed = _PersistenceUnitOfWorkLogic:Commit(unitOfWork, {
+				reason = command == "CANCEL_RUN" and "MANUAL_CANCEL_BEFORE_ACTION" or "MANUAL_COMMAND",
+				saveAll = command == "CANCEL_RUN",
+				forceSave = result.requiresSave == true
+			})
 			if not committed.ok then
 				result.ok = false
 				result.code = "SAVE_FAILED"

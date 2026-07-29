@@ -1,0 +1,75 @@
+@Logic
+script StorageRetryBackoffLogic extends Logic
+
+	-- C-6. Single owner of the retry spacing shared by every storage retry loop.
+	-- Before this class the six loops re-issued Get+Update with no gap, so N conflicting
+	-- writers stayed in lockstep and re-collided on each pass until the budget ran out.
+	--
+	-- Full jitter (AWS "Exponential Backoff And Jitter"): delay = random(0, ceiling),
+	-- ceiling = min(maxMs, baseMs * 2^(attempt-1)). Randomising the whole window - not a
+	-- band around the ceiling - is what actually decorrelates the writers; a fixed
+	-- exponential ceiling alone keeps them synchronised at a wider spacing.
+	--
+	-- Deliberately NOT DeterministicRandomLogic: that generator's seed consumption order is
+	-- the replay contract (Guide 9.1-7). Retry spacing must never draw from it. Wall-clock
+	-- jitter is also not replayed - it changes timing, never an outcome.
+
+	@ExecSpace("ServerOnly")
+	method integer CeilingMs(integer attempt, integer baseMs, integer maxMs)
+		-- Exponential ceiling for one attempt, clamped to the operator-owned maximum.
+		-- Attempt 1 is the first retry, so the ceiling starts at baseMs, not 2x baseMs.
+		local safeBase = math.max(0, baseMs or 0)
+		local safeMax = math.max(0, maxMs or 0)
+		if safeBase <= 0 or safeMax <= 0 then
+			return 0
+		end
+		local ceiling = safeBase
+		-- Doubling by loop rather than 2^n: the exponent grows with the caller's retry budget
+		-- and a float pow would overflow into inf long before the clamp could apply.
+		for _ = 2, math.max(1, attempt or 1) do
+			if ceiling >= safeMax then
+				break
+			end
+			ceiling = ceiling * 2
+		end
+		return math.min(safeMax, ceiling)
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer NextDelayMs(integer attempt, integer baseMs, integer maxMs)
+		-- Full-jitter delay for the given attempt. Returns 0 when the policy disables spacing,
+		-- so a caller that skips waiting on 0 keeps exactly the pre-C-6 behaviour.
+		local ceiling = self:CeilingMs(attempt, baseMs, maxMs)
+		if ceiling <= 0 then
+			return 0
+		end
+		return math.floor(_UtilLogic:RandomDouble() * ceiling)
+	end
+
+	@ExecSpace("ServerOnly")
+	method number SpreadDelaySeconds(integer attempt, number floorSeconds, integer spreadMs, integer maxMs)
+		-- Additive variant for loops whose configured delay is a required floor, not a ceiling.
+		-- Player load retry is the case: its delay exists to let a transient storage fault clear, so
+		-- full jitter (which can return ~0) would shorten the wait and defeat the retry's purpose.
+		-- Here the floor is always served and only the decorrelating spread on top is randomised.
+		local safeFloor = math.max(0, floorSeconds or 0)
+		if safeFloor <= 0 then
+			return 0
+		end
+		return safeFloor + self:NextDelayMs(attempt, spreadMs, maxMs) / 1000
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer WaitBeforeRetry(integer attempt, integer baseMs, integer maxMs)
+		-- Spaces one CAS retry and reports the milliseconds actually waited for logging.
+		-- The CAS loops are already synchronous (*AndWait), so yielding here adds no new
+		-- concurrency hazard - it only widens a gap the loop already had.
+		local delayMs = self:NextDelayMs(attempt, baseMs, maxMs)
+		if delayMs <= 0 then
+			return 0
+		end
+		wait(delayMs / 1000)
+		return delayMs
+	end
+
+end

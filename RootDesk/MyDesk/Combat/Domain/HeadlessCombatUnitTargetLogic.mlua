@@ -420,163 +420,28 @@ script HeadlessCombatUnitTargetLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method boolean IsBetterTarget(table candidate, table best, table source, string rule)
-		-- Compares two alive candidates for one target rule without sorting.
-		if rule == "LOWEST_HP" or rule == "ALLY_LOWEST_HP" then
-			if candidate.hp * best.maxHp < best.hp * candidate.maxHp then
-				return true
-			end
-			if candidate.hp * best.maxHp > best.hp * candidate.maxHp then
-				return false
-			end
-			return candidate.stableIndex < best.stableIndex
-		end
-		if rule == "HIGHEST_ATTACK" then
-			local candidateAttack = math.max(candidate.attack or 0, candidate.magic or 0)
-			local bestAttack = math.max(best.attack or 0, best.magic or 0)
-			if candidateAttack > bestAttack then
-				return true
-			end
-			if candidateAttack < bestAttack then
-				return false
-			end
-			return candidate.stableIndex < best.stableIndex
-		end
-		if rule == "HIGHEST_MAX_HP" then
-			if candidate.maxHp > best.maxHp then
-				return true
-			end
-			if candidate.maxHp < best.maxHp then
-				return false
-			end
-			return candidate.stableIndex < best.stableIndex
-		end
-		if rule == "HIGHEST_EVASION" then
-			if (candidate.dodgeBp or 0) > (best.dodgeBp or 0) then
-				return true
-			end
-			if (candidate.dodgeBp or 0) < (best.dodgeBp or 0) then
-				return false
-			end
-			return candidate.stableIndex < best.stableIndex
-		end
-		if rule == "MOST_ACTIVE_SKILLS" then
-			if #(candidate.skills or {}) > #(best.skills or {}) then
-				return true
-			end
-			if #(candidate.skills or {}) < #(best.skills or {}) then
-				return false
-			end
-			return candidate.stableIndex < best.stableIndex
-		end
-		local candidateDistance = math.abs(candidate.positionMilli - source.positionMilli)
-		local bestDistance = math.abs(best.positionMilli - source.positionMilli)
-		if candidateDistance < bestDistance then
-			return true
-		end
-		if candidateDistance > bestDistance then
-			return false
-		end
-		return candidate.stableIndex < best.stableIndex
+		-- Preserves the public target comparator while selection policy lives in its own domain.
+		return _HeadlessCombatTargetSelectionLogic:IsBetterTarget(candidate, best, source, rule)
 	end
 
 	@ExecSpace("ServerOnly")
 	method table SelectRandomStableTarget(table units, table source, string desiredTeam, table rng)
-		-- Picks one deterministic random target using stableIndex order without sorting.
-		local candidateCount = 0
-		for _, unit in ipairs(units) do
-			if unit.alive and unit.team == desiredTeam then
-				candidateCount += 1
-			end
-		end
-		if candidateCount == 0 then
-			return nil
-		end
-		local pickIndex = (_HeadlessCombatResultLogic:NextRandom(rng) % candidateCount) + 1
-		local chosen = nil
-		for _ = 1, pickIndex do
-			local best = nil
-			for _, unit in ipairs(units) do
-				if unit.alive and unit.team == desiredTeam then
-					if chosen == nil or unit.stableIndex > chosen.stableIndex then
-						if best == nil or unit.stableIndex < best.stableIndex then
-							best = unit
-						end
-					end
-				end
-			end
-			chosen = best
-		end
-		return chosen
+		-- Preserves the public deterministic-random selector as a compatibility boundary.
+		return _HeadlessCombatTargetSelectionLogic:SelectRandomStableTarget(
+			units, source, desiredTeam, rng)
 	end
 
 	@ExecSpace("ServerOnly")
 	method table PickByRule(table candidates, table source, string rule, table rng, integer maxTargets, integer tick)
-		-- Applies an active-skill selector only after the authoritative x-axis box produced candidates.
-		local available = {}
-		for _, candidate in ipairs(candidates or {}) do
-			if candidate.alive then
-				table.insert(available, candidate)
-			end
-		end
-		if #available == 0 then
-			return {}
-		end
-		local normalizedRule = rule or "NEAREST"
-		local limit = math.max(1, maxTargets or 1)
-		if normalizedRule == "RANDOM_STABLE" then
-			table.sort(available, function(a, b) return a.stableIndex < b.stableIndex end)
-			local pickIndex = (_HeadlessCombatResultLogic:NextRandom(rng) % #available) + 1
-			return { available[pickIndex] }
-		end
-		table.sort(available, function(a, b)
-			return self:IsBetterTarget(a, b, source, normalizedRule)
-		end)
-		local locked = nil
-		if (source.aggroLockUntilTick or 0) > tick and (source.aggroLockSourceId or "") ~= "" then
-			for _, candidate in ipairs(available) do
-				if candidate.id == source.aggroLockSourceId then
-					locked = candidate
-					break
-				end
-			end
-		end
-		local result = {}
-		if locked ~= nil then
-			table.insert(result, locked)
-		end
-		for _, candidate in ipairs(available) do
-			if #result >= limit then
-				break
-			end
-			if locked == nil or candidate.id ~= locked.id then
-				table.insert(result, candidate)
-			end
-		end
-		return result
+		-- Preserves the collider-facing selector while its policy implementation stays cohesive.
+		return _HeadlessCombatTargetSelectionLogic:PickByRule(
+			candidates, source, rule, rng, maxTargets, tick)
 	end
 
 	@ExecSpace("ServerOnly")
 	method table SelectTarget(table units, table source, string rule, table rng)
-		-- Performs select target within the script's declared authority.
-		if rule == "SELF" then
-			return source
-		end
-		local desiredTeam = source.team == "PARTY" and "MONSTER" or "PARTY"
-		if rule == "ALLY_LOWEST_HP" or rule == "ALL_ALLIES" then
-			desiredTeam = source.team
-		end
-		if rule == "RANDOM_STABLE" then
-			return self:SelectRandomStableTarget(units, source, desiredTeam, rng)
-		end
-		local best = nil
-		for _, unit in ipairs(units) do
-			if unit.alive and unit.team == desiredTeam then
-				if best == nil or self:IsBetterTarget(unit, best, source, rule) then
-					best = unit
-				end
-			end
-		end
-		return best
+		-- Preserves the combat action/effect target API as a compatibility boundary.
+		return _HeadlessCombatTargetSelectionLogic:SelectTarget(units, source, rule, rng)
 	end
 
 	@ExecSpace("ServerOnly")

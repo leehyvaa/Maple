@@ -183,7 +183,7 @@ b.patch("ScreenRoot/Window/CloseButton/Icon", { display_order: 1001 });
 
 b.write(OUTPUT, {
   lint: true, strict: true, lint_verbose: true,
-    bind: { mlua: "RootDesk/MyDesk/UI/ExpeditionMaintenanceUILogic.mlua", props: {
+    bind: { mlua: "RootDesk/MyDesk/Expedition/UI/ExpeditionMaintenanceUILogic.mlua", props: {
     ScreenRoot: "ScreenRoot", CharacterTab: "ScreenRoot/Window/CharacterTab",
     EquipmentTab: "ScreenRoot/Window/EquipmentTab", GrowthTab: "ScreenRoot/Window/GrowthTab",
     GrowthItemsTab: "ScreenRoot/Window/GrowthItemsTab",
