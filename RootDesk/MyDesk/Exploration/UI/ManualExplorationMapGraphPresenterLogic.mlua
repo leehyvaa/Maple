@@ -40,7 +40,9 @@ script ManualExplorationMapGraphPresenterLogic extends Logic
 		if payloadJson ~= nil and payloadJson ~= "" then
 			local selection = _HttpService:JSONDecode(payloadJson)
 			view.SelectedDungeonId = selection.dungeonId or view.SelectedDungeonId
-			view.SelectedDungeonName = selection.dungeonName or view.SelectedDungeonName
+			view.SelectedDungeonName = _PresentationCopyCatalogLogic:ContentText(
+				"dungeon", selection.dungeonId or view.SelectedDungeonId,
+				selection.dungeonName or view.SelectedDungeonName)
 			view.SelectedSquadId = selection.squadId or view.SelectedSquadId
 		end
 		view:ApplyDungeonTheme()
@@ -102,7 +104,9 @@ script ManualExplorationMapGraphPresenterLogic extends Logic
 		local mutation = manual ~= nil and manual.environment ~= nil
 			and manual.environment.weeklyMutation or nil
 		table.insert(parts, mutation ~= nil and (mutation.id or "") or "")
-		table.insert(parts, mutation ~= nil and (mutation.displayName or "") or "")
+		table.insert(parts, mutation ~= nil
+			and _PresentationCopyCatalogLogic:ContentText("modifier", mutation.id, mutation.displayName or "")
+			or "")
 		local partyCountMin = _ManualExplorationPresentationCatalogLogic:GetInteger("MANUAL_PARTY_COUNT_MIN")
 		local partyCountMax = _ManualExplorationPresentationCatalogLogic:GetInteger("MANUAL_PARTY_COUNT_MAX")
 		for index = partyCountMin, partyCountMax do

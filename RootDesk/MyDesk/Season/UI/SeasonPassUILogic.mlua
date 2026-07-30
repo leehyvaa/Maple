@@ -214,7 +214,11 @@ script SeasonPassUILogic extends Logic
 		local wrapAt = math.ceil(#walletRows / 2)
 		for index, row in ipairs(walletRows) do
 			local separator = index == 1 and "" or (index == wrapAt + 1 and "\n" or "  ·  ")
-			inventoryText = inventoryText .. separator .. row.label .. " " .. tostring(row.amount or 0)
+			inventoryText = inventoryText
+				.. separator
+				.. _PresentationCopyCatalogLogic:ContentText("entitlement", row.walletKey, row.label)
+				.. " "
+				.. tostring(row.amount or 0)
 		end
 		self.InventoryText.Text = inventoryText .. (#walletRows > 0 and "  ·  " or "")
 			.. _PresentationCopyCatalogLogic:Text("ui.season.018") .. tostring(self.Snapshot.rosterCapacity or 0)
@@ -228,7 +232,7 @@ script SeasonPassUILogic extends Logic
 				and (_PresentationCopyCatalogLogic:Text("ui.season.020")
 				.. job.squadId
 				.. " · "
-				.. job.dungeonName
+					.. _PresentationCopyCatalogLogic:ContentText("dungeon", job.dungeonId, job.dungeonName)
 				.. " · "
 				.. job.state)
 				or _PresentationCopyCatalogLogic:Text("ui.season.021"))
@@ -279,15 +283,17 @@ script SeasonPassUILogic extends Logic
 				break
 			end
 		end
-		self.CosmeticText.Text = home ~= nil and (_PresentationCopyCatalogLogic:Text("ui.season.032") .. home.selectedName
+		self.CosmeticText.Text = home ~= nil and (_PresentationCopyCatalogLogic:Text("ui.season.032")
+			.. _PresentationCopyCatalogLogic:ContentText("home_cosmetic", home.selectedId, home.selectedName)
 			.. _PresentationCopyCatalogLogic:Text("ui.season.033"))
 			or _PresentationCopyCatalogLogic:Text("ui.season.034")
 		self.CosmeticButton.Entity.Enable = nextRow ~= nil
 		if nextRow ~= nil then
 			self.CosmeticButton.Entity.TextGUIRendererComponent.Text = nextRow.unlocked
-				and (_PresentationCopyCatalogLogic:Text("ui.season.035") .. nextRow.displayName)
+				and (_PresentationCopyCatalogLogic:Text("ui.season.035")
+					.. _PresentationCopyCatalogLogic:ContentText("home_cosmetic", nextRow.cosmeticId, nextRow.displayName))
 					or (_PresentationCopyCatalogLogic:Text("ui.season.036")
-					.. nextRow.displayName
+					.. _PresentationCopyCatalogLogic:ContentText("home_cosmetic", nextRow.cosmeticId, nextRow.displayName)
 					.. "  "
 					.. tostring(nextRow.cost)
 					.. _PresentationCopyCatalogLogic:Text("ui.season.037"))

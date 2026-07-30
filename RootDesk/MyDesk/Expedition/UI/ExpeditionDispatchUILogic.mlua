@@ -161,7 +161,9 @@ script ExpeditionDispatchUILogic extends Logic
 			local bucket = self.CatalogByGrade[grade]
 			if bucket ~= nil and dungeon.enabled == true then
 				table.insert(bucket, { dungeonId = dungeon.dungeonId, grade = grade,
-					themeId = dungeon.themeId, dungeonName = dungeon.displayName,
+					themeId = dungeon.themeId,
+					dungeonName = _PresentationCopyCatalogLogic:ContentText(
+						"dungeon", dungeon.dungeonId, dungeon.displayName),
 					recommendedPower = dungeon.recommendedPower or 0,
 					nodeCount = dungeon.nodeCount or 0,
 					durationMs = dungeon.durationMs or 0,
@@ -283,11 +285,16 @@ script ExpeditionDispatchUILogic extends Logic
 				-- Uses the derived display state so a deadline that passed client-side still
 				-- routes to the claim replay without the client rewriting the server snapshot.
 				_UIScreenStateLogic:Navigate("OPEN_AUTO_CLAIM", _HttpService:JSONEncode({ squadId = squad.squadId,
-					dungeonId = auto.dungeonId, dungeonName = auto.dungeonName, jobId = auto.jobId }))
+					dungeonId = auto.dungeonId,
+					dungeonName = _PresentationCopyCatalogLogic:ContentText(
+						"dungeon", auto.dungeonId, auto.dungeonName),
+					jobId = auto.jobId }))
 				return
 			end
 			_UIScreenStateLogic:Navigate("OPEN_AUTO", _HttpService:JSONEncode({ squadId = squad.squadId,
-				dungeonId = auto.dungeonId, dungeonName = auto.dungeonName }))
+				dungeonId = auto.dungeonId,
+				dungeonName = _PresentationCopyCatalogLogic:ContentText(
+					"dungeon", auto.dungeonId, auto.dungeonName) }))
 			return
 		end
 		self.SelectedMemberIds = {}
@@ -316,7 +323,9 @@ script ExpeditionDispatchUILogic extends Logic
 		self.ScreenRoot.Enable = false
 		_UIScreenStateLogic:Navigate("OPEN_MANUAL", _HttpService:JSONEncode({ squadId = self.SelectedSquadId,
 			dungeonId = run.dungeonId or "DUN_LOW_FOREST",
-				dungeonName = run.dungeonName or _PresentationCopyCatalogLogic:Text("ui.dispatch.017") }))
+				dungeonName = _PresentationCopyCatalogLogic:ContentText(
+					"dungeon", run.dungeonId or "DUN_LOW_FOREST",
+					run.dungeonName or _PresentationCopyCatalogLogic:Text("ui.dispatch.017")) }))
 	end
 
 	@ExecSpace("ClientOnly")

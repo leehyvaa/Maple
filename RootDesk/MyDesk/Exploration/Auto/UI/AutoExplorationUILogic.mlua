@@ -366,7 +366,8 @@ script AutoExplorationUILogic extends Logic
 		if payloadJson ~= nil and payloadJson ~= "" then
 			local selection = _HttpService:JSONDecode(payloadJson)
 			self.SelectedDungeonId = selection.dungeonId or self.SelectedDungeonId
-			self.SelectedDungeonName = selection.dungeonName or self.SelectedDungeonName
+			self.SelectedDungeonName = _PresentationCopyCatalogLogic:ContentText(
+				"dungeon", self.SelectedDungeonId, selection.dungeonName or self.SelectedDungeonName)
 			self.SelectedSquadId = selection.squadId or self.SelectedSquadId
 		end
 		self.ScreenRoot.Enable = true
@@ -492,8 +493,9 @@ script AutoExplorationUILogic extends Logic
 		end
 		if state == "SETTLEMENT" then
 			local reportText = self:FormatThreeLevelReport(self.Job.result.report)
-			self.CompleteText.Text = tostring(self.Job.dungeonName
-				or _PresentationCopyCatalogLogic:Text("ui.auto.059"))
+			self.CompleteText.Text = _PresentationCopyCatalogLogic:ContentText(
+				"dungeon", self.Job.dungeonId,
+				self.Job.dungeonName or _PresentationCopyCatalogLogic:Text("ui.auto.059"))
 				.. _PresentationCopyCatalogLogic:Text("ui.auto.060")
 				.. self:DirectiveLabel(self.Job.directive)
 				.. _PresentationCopyCatalogLogic:Text("ui.auto.061")
@@ -572,8 +574,9 @@ script AutoExplorationUILogic extends Logic
 			- _UIPresentationRuleCatalogLogic:GetInteger("AUTO_REPLAY_HISTORY_DEPTH"))
 		local replay = self.Job.result.replay or {}
 		local memberCount = replay.memberIds ~= nil and #replay.memberIds or 0
-		local lines = { tostring(self.Job.dungeonName
-			or _PresentationCopyCatalogLogic:Text("ui.auto.059"))
+		local lines = { _PresentationCopyCatalogLogic:ContentText(
+			"dungeon", self.Job.dungeonId,
+			self.Job.dungeonName or _PresentationCopyCatalogLogic:Text("ui.auto.059"))
 			.. _PresentationCopyCatalogLogic:Text("ui.auto.063")
 			.. tostring(self.ReplayIndex)
 			.. " / "
@@ -682,7 +685,9 @@ script AutoExplorationUILogic extends Logic
 		end
 		self.SelectedSquadId = selection.squadId or self.SelectedSquadId
 		self.SelectedDungeonId = selection.dungeonId or self.SelectedDungeonId
-		self.SelectedDungeonName = selection.dungeonName or self.SelectedDungeonName
+		self.SelectedDungeonName = _PresentationCopyCatalogLogic:ContentText(
+			"dungeon", selection.dungeonId or self.SelectedDungeonId,
+			selection.dungeonName or self.SelectedDungeonName)
 		self.ScreenRoot.Enable = true
 		self.Job = { jobId = selection.jobId, squadId = selection.squadId,
 			dungeonId = selection.dungeonId, dungeonName = selection.dungeonName, state = "CLAIMABLE" }
@@ -764,7 +769,9 @@ script AutoExplorationUILogic extends Logic
 		end
 		if self.Job ~= nil and self.Job.dungeonId ~= nil then
 			self.SelectedDungeonId = self.Job.dungeonId
-			self.SelectedDungeonName = self.Job.dungeonName or self.SelectedDungeonName
+			self.SelectedDungeonName = _PresentationCopyCatalogLogic:ContentText(
+				"dungeon", self.Job.dungeonId or self.SelectedDungeonId,
+				self.Job.dungeonName or self.SelectedDungeonName)
 		end
 		if operation == "ClaimAuto" and self.Job ~= nil and self.Job.result ~= nil and self.Job.result.replay ~= nil then
 			-- Completed jobs are watched on the expedition map before settlement appears.

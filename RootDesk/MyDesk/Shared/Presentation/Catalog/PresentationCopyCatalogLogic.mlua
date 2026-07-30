@@ -77,6 +77,17 @@ script PresentationCopyCatalogLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method string ContentText(string contentNamespace, string contentId, string fallback)
+		if contentNamespace == nil or contentNamespace == ""
+				or contentId == nil or contentId == "" then
+			return fallback or ""
+		end
+		local key = string.lower(contentNamespace .. "." .. contentId)
+		local value = self:Text(key)
+		return value ~= key and value or (fallback or "")
+	end
+
+	@ExecSpace("ClientOnly")
 	method void ClearCache()
 		-- Call after a runtime locale change so the next render resolves the new language.
 		self.CachedTextByKey = {}

@@ -388,12 +388,17 @@ script ManualExplorationActivityPresenterLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method table BuildEventView(table activity)
 		-- Builds event view from validated input without changing authority.
+		local title = activity.localeKey ~= nil and activity.localeKey ~= ""
+			and _PresentationCopyCatalogLogic:Text(activity.localeKey)
+			or tostring(activity.displayName or _PresentationCopyCatalogLogic:Text("ui.manual.143"))
+		local choiceLabel = activity.choiceLocaleKey ~= nil and activity.choiceLocaleKey ~= ""
+			and _PresentationCopyCatalogLogic:Text(activity.choiceLocaleKey)
+			or tostring(activity.choiceLabel or _PresentationCopyCatalogLogic:Text("ui.manual.094"))
 		return {
-			title = tostring(activity.displayName or _PresentationCopyCatalogLogic:Text("ui.manual.143")),
-			body = tostring(activity.description or _PresentationCopyCatalogLogic:Text("ui.manual.144"))
+			title = title,
+			body = _PresentationCopyCatalogLogic:Text("ui.manual.144")
 					.. _PresentationCopyCatalogLogic:Text("ui.manual.145")
-					.. tostring(activity.choiceLabel
-					or _PresentationCopyCatalogLogic:Text("ui.manual.094"))
+					.. choiceLabel
 					.. _PresentationCopyCatalogLogic:Text("ui.manual.146")
 					.. tostring(activity.stat
 					or "-")
@@ -413,4 +418,3 @@ script ManualExplorationActivityPresenterLogic extends Logic
 	end
 
 end
-

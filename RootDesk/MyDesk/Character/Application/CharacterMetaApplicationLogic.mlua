@@ -317,7 +317,7 @@ script CharacterMetaApplicationLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table BuildSnapshotWingCosmetics(table refreshed)
 		local wingCosmetics = { "NONE" }
-		local wingCosmeticOptions = { { id = "NONE", displayName = _SystemTextCatalogLogic:Get("avatar.none") } }
+		local wingCosmeticOptions = { { id = "NONE", displayName = _SystemTextCatalogLogic:Get("avatar.none"), localeKey = "ui.character.003" } }
 		local seenWingCosmetics = { NONE = true }
 		local ownedCosmetics = refreshed.resourceData.convenience ~= nil
 			and refreshed.resourceData.convenience.cosmetics or {}
@@ -330,7 +330,8 @@ script CharacterMetaApplicationLogic extends Logic
 				table.insert(wingCosmetics, cosmeticId)
 				table.insert(wingCosmeticOptions, {
 					id = cosmeticId,
-					displayName = product.displayName or cosmeticId
+					displayName = product.displayName or cosmeticId, localeKey = "shop.product."
+						.. string.lower(product.productId or "") .. ".name"
 				})
 			end
 		end

@@ -11,6 +11,8 @@ script PresentationAssetCatalogLogic extends Logic
 
 	property table SkillAliases = nil
 
+	property table SkillLocaleKeys = nil
+
 	property table SkillVisuals = nil
 
 	property table SkillVisualAliases = nil
@@ -90,20 +92,23 @@ script PresentationAssetCatalogLogic extends Logic
 		local skillVisualDataRows = skillVisualData
 		local skillNames = {}
 		local skillAliases = {}
+		local skillLocaleKeys = {}
 		for row = 1, skillPresentationHandle:GetRowCount() do
 			local enabled = skillPresentationHandle:GetCell(row, "enabled")
 			local skillId = skillPresentationHandle:GetCell(row, "skillId")
 			local alias = skillPresentationHandle:GetCell(row, "legacyAlias") or ""
 			local displayName = skillPresentationHandle:GetCell(row, "displayName")
+			local localeKey = skillPresentationHandle:GetCell(row, "localeKey") or ""
 			if enabled ~= "true" and enabled ~= "false" then
 				return { ok = false }
 			end
 			if enabled == "true" then
-				if skillId == nil or skillId == "" or displayName == nil or displayName == ""
+				if skillId == nil or skillId == "" or displayName == nil or displayName == "" or localeKey == ""
 					or skillNames[skillId] ~= nil or (alias ~= "" and skillAliases[alias] ~= nil) then
 					return { ok = false }
 				end
 				skillNames[skillId] = displayName
+				skillLocaleKeys[skillId] = localeKey
 				if alias ~= "" then
 					skillAliases[alias] = skillId
 				end
@@ -150,7 +155,9 @@ script PresentationAssetCatalogLogic extends Logic
 				return { ok = false }
 			end
 		end
-		return { ok = true, skillNames = skillNames, skillAliases = skillAliases, skillVisuals = skillVisuals, skillVisualAliases = skillVisualAliases }
+		return { ok = true, skillNames = skillNames, skillAliases = skillAliases,
+			skillLocaleKeys = skillLocaleKeys,
+			skillVisuals = skillVisuals, skillVisualAliases = skillVisualAliases }
 	end
 
 	method table LoadEquipmentAndAvatarVisuals(any equipmentVisualData)
@@ -288,6 +295,7 @@ script PresentationAssetCatalogLogic extends Logic
 		end
 		local skillNames = skillResult.skillNames
 		local skillAliases = skillResult.skillAliases
+		local skillLocaleKeys = skillResult.skillLocaleKeys
 		local skillVisuals = skillResult.skillVisuals
 		local skillVisualAliases = skillResult.skillVisualAliases
 		local equipmentVisualData = _DataService:GetTable("EquipmentVisualData")
@@ -315,6 +323,7 @@ script PresentationAssetCatalogLogic extends Logic
 		self.Entries = entries
 		self.SkillNames = skillNames
 		self.SkillAliases = skillAliases
+		self.SkillLocaleKeys = skillLocaleKeys
 		self.SkillVisuals = skillVisuals
 		self.SkillVisualAliases = skillVisualAliases
 		self.EquipmentVisuals = equipmentVisuals
@@ -373,13 +382,19 @@ script PresentationAssetCatalogLogic extends Logic
 		return self.MonsterLocaleKeys[monsterId] or ""
 	end
 
+	@ExecSpace("ClientOnly")
 	method string GetSkillDisplayName(string skillId)
 		-- Resolves a canonical or legacy skill ID through the client-safe presentation dataset.
 		if not self:EnsureLoaded() or skillId == nil or skillId == "" then
 			return ""
 		end
 		local canonical = self.SkillNames[skillId] ~= nil and skillId or self.SkillAliases[skillId]
-		return canonical ~= nil and (self.SkillNames[canonical] or "") or ""
+		if canonical == nil then
+			return ""
+		end
+		local localeKey = self.SkillLocaleKeys[canonical] or ""
+		return localeKey ~= "" and _PresentationCopyCatalogLogic:Text(localeKey)
+			or (self.SkillNames[canonical] or "")
 	end
 
 	method table GetSkillVisual(string skillId)

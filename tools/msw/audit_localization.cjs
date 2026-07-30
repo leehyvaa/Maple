@@ -60,6 +60,14 @@ const languageRows = objects(readCsv("LanguageOptionData.csv"))
 const bindingRows = objects(readCsv("LocalizedUIBindingData.csv"));
 const shopRows = objects(readCsv("ShopProductData.csv"))
   .filter((row) => row.enabled.toLowerCase() === "true");
+const deterministicContentCatalogs = [
+  { file: "DungeonCatalogData.csv", namespace: "dungeon", id: "dungeonId" },
+  { file: "HomeCosmeticData.csv", namespace: "home_cosmetic", id: "cosmeticId" },
+  { file: "ExplorationWeeklyModifierData.csv", namespace: "modifier", id: "modifierId" },
+  { file: "TrapData.csv", namespace: "trap", id: "trapId" },
+  { file: "ChampionsSquadSlotData.csv", namespace: "champions_slot", id: "slotIndex" },
+  { file: "EntitlementProductData.csv", namespace: "entitlement", id: "productKind" },
+];
 const contentKeys = readCsv("ContentLocaleKeys.csv").slice(1)
   .map((row) => row[0]).filter(Boolean);
 const localeByKey = new Map();
@@ -81,11 +89,63 @@ for (const product of shopRows) {
     const key = `${baseKey}.${field}`;
     if (!localeByKey.has(key)) failures.push(`LOCALE_SHOP_PRODUCT_KEY_MISSING:${product.productId}:${field}`);
   }
+  if (localeByKey.get(`${baseKey}.name`)?.ko !== product.displayName) {
+    failures.push(`LOCALE_KO_SOURCE_MISMATCH:ShopProductData.csv:${product.productId}`);
+  }
   const currencyKey = `shop.currency.${product.currencyKey.toLowerCase()}`;
   if (!localeByKey.has(currencyKey)) failures.push(`LOCALE_SHOP_CURRENCY_KEY_MISSING:${product.currencyKey}`);
   if (product.walletKey) {
     const walletKey = `shop.wallet.${product.walletKey.toLowerCase()}`;
     if (!localeByKey.has(walletKey)) failures.push(`LOCALE_SHOP_WALLET_KEY_MISSING:${product.walletKey}`);
+  }
+}
+
+let deterministicContentRows = 0;
+for (const catalog of deterministicContentCatalogs) {
+  const rows = objects(readCsv(catalog.file))
+    .filter((row) => !row.enabled || row.enabled.toLowerCase() === "true");
+  for (const row of rows) {
+    deterministicContentRows += 1;
+    const id = (row[catalog.id] || "").toLowerCase();
+    const key = `${catalog.namespace}.${id}`;
+    if (!id) failures.push(`LOCALE_CONTENT_ID_MISSING:${catalog.file}:${catalog.id}`);
+    else if (!localeByKey.has(key)) failures.push(`LOCALE_CONTENT_KEY_MISSING:${catalog.file}:${key}`);
+    else if (row.displayName && localeByKey.get(key)?.ko !== row.displayName) {
+      failures.push(`LOCALE_KO_SOURCE_MISMATCH:${catalog.file}:${id}`);
+    }
+  }
+}
+
+let mappedContentRows = 0;
+for (const mapping of [
+  {
+    sourceFile: "EquipmentCatalogData.csv", sourceId: "legacyAlias",
+    localeFile: "EquipmentData.csv", localeId: "equipmentId",
+  },
+]) {
+  const localeMapping = new Map(objects(readCsv(mapping.localeFile))
+    .map((row) => [row[mapping.localeId], row.localeKey]));
+  const sourceRows = objects(readCsv(mapping.sourceFile))
+    .filter((row) => !row.enabled || row.enabled.toLowerCase() === "true");
+  for (const row of sourceRows) {
+    mappedContentRows += 1;
+    const localeKey = localeMapping.get(row[mapping.sourceId]) || "";
+    if (!localeKey) {
+      failures.push(`LOCALE_CONTENT_MAPPING_MISSING:${mapping.sourceFile}:${row[mapping.sourceId]}`);
+    } else if (!localeByKey.has(localeKey)) {
+      failures.push(`LOCALE_CONTENT_KEY_MISSING:${mapping.localeFile}:${localeKey}`);
+    } else if (row.displayName && localeByKey.get(localeKey)?.ko !== row.displayName) {
+      failures.push(`LOCALE_KO_SOURCE_MISMATCH:${mapping.sourceFile}:${row[mapping.sourceId]}`);
+    }
+  }
+}
+
+for (const file of ["EventData.csv", "EventChoiceData.csv", "MonsterFullData.csv", "SkillPresentationData.csv"]) {
+  for (const row of objects(readCsv(file))) {
+    if (!localeByKey.has(row.localeKey)) failures.push(`LOCALE_CONTENT_KEY_MISSING:${file}:${row.localeKey}`);
+    else if (localeByKey.get(row.localeKey)?.ko !== row.displayName) {
+      failures.push(`LOCALE_KO_SOURCE_MISMATCH:${file}:${row.localeKey}`);
+    }
   }
 }
 
@@ -169,6 +229,9 @@ console.log(JSON.stringify({
   uiBindings: bindingRows.length,
   uiTextNodes,
   shopProducts: shopRows.length,
+  deterministicContentCatalogs: deterministicContentCatalogs.length,
+  deterministicContentRows,
+  mappedContentRows,
   dynamicUiSurfaces,
   failures,
 }, null, 2));

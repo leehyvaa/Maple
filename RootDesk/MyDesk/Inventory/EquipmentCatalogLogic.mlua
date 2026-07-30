@@ -94,6 +94,25 @@ script EquipmentCatalogLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method boolean EnsureLoaded_ApplyLocaleKeys(any localeDataSet, table templates, table entries)
+		local assigned = 0
+		for row = 1, localeDataSet:GetRowCount() do
+			local legacyAlias = localeDataSet:GetCell(row, "equipmentId") or ""
+			local localeKey = localeDataSet:GetCell(row, "localeKey") or ""
+			local entry = templates[legacyAlias]
+			if legacyAlias == "" or localeKey == "" or entry == nil or entry.localeKey ~= nil then
+				return _ValidationResultLogic:FailFalse("DE-DATA EQUIPMENT_ROW_INVALID", "EquipmentData", row, "")
+			end
+			entry.localeKey = localeKey
+			assigned += 1
+		end
+		if assigned ~= #entries then
+			return _ValidationResultLogic:FailFalse("DE-DATA EQUIPMENT_ROW_INVALID", "EquipmentData", 0, "")
+		end
+		return true
+	end
+
+	@ExecSpace("ServerOnly")
 	method boolean EnsureLoaded_ParseAliasRows(any aliasDataSet, table templates)
 		local seenAliases = {}
 		for row = 1, aliasDataSet:GetRowCount() do
@@ -130,12 +149,17 @@ script EquipmentCatalogLogic extends Logic
 		end
 		local dataSet = _DataService:GetTable("EquipmentCatalogData")
 		local aliasDataSet = _DataService:GetTable("EquipmentAliasData")
+		local localeDataSet = _DataService:GetTable("EquipmentData")
 		if dataSet == nil or dataSet:GetRowCount() < 1
-			or aliasDataSet == nil or aliasDataSet:GetRowCount() < 1 then
+			or aliasDataSet == nil or aliasDataSet:GetRowCount() < 1
+			or localeDataSet == nil or localeDataSet:GetRowCount() < 1 then
 			return _ValidationResultLogic:FailFalse("DE-DATA EQUIPMENT_DATASET_MISSING", "EquipmentCatalogData", 0, "")
 		end
 		local parsed = self:EnsureLoaded_ParseTemplateRows(dataSet)
 		if parsed == nil or parsed.templates == nil then
+			return false
+		end
+		if not self:EnsureLoaded_ApplyLocaleKeys(localeDataSet, parsed.templates, parsed.entries) then
 			return false
 		end
 		if not self:EnsureLoaded_ParseAliasRows(aliasDataSet, parsed.templates) then

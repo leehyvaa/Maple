@@ -16,6 +16,7 @@
 | Phase 1 persistence | 5-key load/bootstrap/checkpoint | `RootDesk/MyDesk/Player/PlayerDBManagerComponent.mlua` | one BatchGet; no save before successful load |
 | Phase 1 run/combat/replay | Player-owned 3-node Run + ServerOnly 20Hz + visible Client replay | `PlayerRunStateComponent.mlua`, `M1HeadlessCombatLogic.mlua`, `M1VisualReplayDirectorLogic.mlua` | schema v2/256 cue cap; melee rush, ranged kiting, delayed projectile damage; ClientOnly animation/projectile/death |
 | Phase 1 UI | Home/Squad/Node/Result + Node 내부 replay stage | `ui/M1GameUI.ui`, `M1MVPUILogic.mlua`, `tools/msw/build_m1_ui.cjs` | UIBuilder 110 entities; real Ellinia world visible in combat, opaque panels, foot-tracked HP, 2 projectile sprites |
+| Localization / display settings | 중앙 LocaleData 기반 한국어·영어, 정적 UI 607개와 동적 화면 12개 즉시 갱신 | `LocaleData.csv`, `ContentLocaleKeys.csv`, `LocalizedUIBindingData.csv`, `PresentationCopyCatalogLogic.mlua`, `ClientDisplaySettingsLogic.mlua` | UI는 locale key만 참조한다. 언어 추가는 LanguageOptionData 등록과 LocaleData 열 추가로 확장하며 `audit_localization.cjs`가 누락·원문 불일치를 차단한다. |
 
 ## Log
 ### 2026-07-11 — M1 Phase 0 complete
@@ -228,3 +229,10 @@
 - Auto no longer waits 60s: Start creates CLAIMABLE, Application chains ClaimAuto, client opens replay then settlement then `OPEN_DUNGEON_EXPEDITION`.
 - Plan note: `Archive/DungeonExplorers-Energy-Auto-Revision.md`.
 - 구조 개선 이력 — 3~4차는 `Archive/Architecture_Improvement_Plan_old.md`, 5차는 `Archive/Architecture_Improvement_Plan_5th_20260728.md`, 회차 검증은 `Docs/Operations/Private_Release_Verification.md`. 보관 목록은 `Archive/README.md`.
+
+### 2026-07-30 — Central localization catalog and full display-copy migration
+
+- `LocaleData`를 단일 번역 원본으로 고정하고 `ContentLocaleKeys`·`LocalizedUIBindingData`·`LanguageOptionData`가 각각 콘텐츠 키, 정적 UI 경로, 지원 언어를 선언하도록 구성했다.
+- 정적 UI 607개와 동적 화면 12개를 locale 변경 이벤트에 연결하고, 던전·홈 장식·변형·함정·권리·이벤트·장비 52개·스킬 57개의 표시명을 키 기반 조회로 통일했다.
+- `audit_localization.cjs`가 1,711개 키, 607/607 UI 바인딩, 6개 결정적 카탈로그 48행, 장비 52행, 명시 키 데이터셋과 한글 원문 일치를 검사하며 release gate에 포함된다.
+- Maker build 378건은 전량 Info였다. Play에서 영어·한국어 각각 607개 적용/누락 0과 대표 콘텐츠·스킬·장비 번역을 확인했고, 최종 runtime Error/Warning 0 및 한국어 상태로 편집 모드에 복귀했다.
