@@ -36,9 +36,13 @@ closeButton("ScreenRoot/Window/CloseButton");
 text("ScreenRoot/Window/Body/GuideText","새 스킬을 선택한 뒤 교체할 슬롯을 고르세요.\n선택하지 않은 후보와 교체된 스킬은 파편으로 전환됩니다.",{anchor:"top-center",pos:[0,-38],rect_size:[1080,82],size:26,color:"#55351B",best_fit:true,min_size:24});
 button("ScreenRoot/Window/Body/GeneralButton","일반 스킬 후보",{anchor:"top-center",pivot:[0.5,1],pos:[-260,-145],rect_size:[470,96],font_size:27,min_size:22});
 button("ScreenRoot/Window/Body/InheritedButton","전승 스킬 후보",{anchor:"top-center",pivot:[0.5,1],pos:[260,-145],rect_size:[470,96],font_size:27,min_size:22});
-button("ScreenRoot/Window/Body/RejectButton","파편으로 전환",{anchor:"bottom-center",pivot:[0.5,0],pos:[0,92],rect_size:[400,88],font_size:26,min_size:24});
+button("ScreenRoot/Window/Body/RejectButton","파편 전환",{anchor:"bottom-center",pivot:[0.5,0],pos:[0,92],rect_size:[400,88],font_size:26,min_size:24});
 text("ScreenRoot/Window/Body/SelectedText","후보를 선택하세요.",{anchor:"top-center",pivot:[0.5,1],pos:[0,-260],rect_size:[1080,54],size:28,bold:true,color:"#6A3518",best_fit:true,min_size:24});
-for(let i=1;i<=5;i++) button(`ScreenRoot/Window/Body/Slot${i}Button`,`슬롯 ${i} 교체`,{pos:[-444+(i-1)*222,-60],rect_size:[205,96],font_size:25,min_size:22,image_ruid:R.ok});
+for(let i=1;i<=5;i++){
+  const x=-444+(i-1)*222;
+  text(`ScreenRoot/Window/Body/Slot${i}Label`,`슬롯 ${i}`,{pos:[x,8],rect_size:[205,34],size:22,color:"#6A3518",best_fit:true,min_size:20,max_size:22});
+  button(`ScreenRoot/Window/Body/Slot${i}Button`,`비어 있음`,{pos:[x,-60],rect_size:[205,96],font_size:24,min_size:20,image_ruid:R.ok});
+}
 text("ScreenRoot/Window/Body/StatusText","서버 확정 전에는 능력치와 스킬이 변경되지 않습니다.",{anchor:"bottom-center",pos:[0,35],rect_size:[1080,54],size:25,color:"#55351B",best_fit:true,min_size:23});
 b.write(UI_PATH,{lint:true,strict:true,lint_verbose:true,bind:{mlua:"RootDesk/MyDesk/Skill/UI/SkillChoiceUILogic.mlua",props:{
 ScreenRoot:"ScreenRoot",TitleText:"ScreenRoot/Window/Title",GuideText:"ScreenRoot/Window/Body/GuideText",CloseButton:"ScreenRoot/Window/CloseButton",GeneralButton:"ScreenRoot/Window/Body/GeneralButton",InheritedButton:"ScreenRoot/Window/Body/InheritedButton",RejectButton:"ScreenRoot/Window/Body/RejectButton",

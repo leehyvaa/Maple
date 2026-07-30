@@ -99,9 +99,6 @@ script ExpeditionReplayCueSupportLogic extends Logic
 		local attackReturnSeconds = windupSeconds + recoverySeconds
 		local replayGeneration = context.replayGeneration or 0
 		local avatarPlayRate = self:Rule("AVATAR_ATTACK_PLAY_RATE")
-		if windupSeconds > 0 then
-			avatarPlayRate = math.max(0.1, self:Rule("AVATAR_ATTACK_PLAY_RATE") * 0.55 / windupSeconds)
-		end
 		local source = _ExpeditionReplayUnitViewLogic:GetUnitEntity(context, cue.sourceId)
 		_ExpeditionReplayMotionPresenterLogic:FaceUnitTowards(context, cue.sourceId, cue.targetId)
 		_ExpeditionReplayMotionPresenterLogic:ClearUnitMotionTimer(context, cue.sourceId)
@@ -124,6 +121,8 @@ script ExpeditionReplayCueSupportLogic extends Logic
 	method boolean SupportApplyMonsterOrRivalAttackCue(table context, table cue, Entity source, boolean allowsInstantLunge, number avatarPlayRate, number attackReturnSeconds, integer replayGeneration)
 		if _ExpeditionReplayMotionPresenterLogic:IsMonsterUnit(cue.sourceId)
 			and _ExpeditionReplayMotionPresenterLogic:IsAvatarCombatUnit(context, cue.sourceId) then
+			local rivalAttackSeconds = math.max(attackReturnSeconds,
+				self:Rule("AVATAR_ATTACK_RETURN_SECONDS"))
 			if allowsInstantLunge then
 				_ExpeditionReplayMotionPresenterLogic:ApplyAttackLunge(context, cue.sourceId, cue.targetId)
 			end
@@ -135,10 +134,12 @@ script ExpeditionReplayCueSupportLogic extends Logic
 					and context.unitMotionStates[cue.sourceId] == "ATTACK" then
 					_ExpeditionReplayMotionPresenterLogic:PlayIdleMotion(context, cue.sourceId)
 				end
-			end, attackReturnSeconds)
+			end, rivalAttackSeconds)
 			return true
 		end
 		if _ExpeditionReplayMotionPresenterLogic:IsMonsterUnit(cue.sourceId) then
+			local monsterAttackSeconds = math.max(attackReturnSeconds,
+				self:Rule("MONSTER_ATTACK_RETURN_SECONDS"))
 			_ExpeditionReplayMotionPresenterLogic:SetMonsterVisualState(context, cue.sourceId, "move")
 			if _ClientDisplaySettingsLogic:ShouldLogHotPath() then
 				log("DE-PRESENTATION MONSTER_ATTACK source=" .. tostring(cue.sourceId)
@@ -150,7 +151,7 @@ script ExpeditionReplayCueSupportLogic extends Logic
 					and context.unitMotionStates[cue.sourceId] == "ATTACK" then
 					_ExpeditionReplayMotionPresenterLogic:PlayIdleMotion(context, cue.sourceId)
 				end
-			end, attackReturnSeconds)
+			end, monsterAttackSeconds)
 			return true
 		end
 		return false
@@ -161,6 +162,8 @@ script ExpeditionReplayCueSupportLogic extends Logic
 		if not isvalid(source) or definition == nil then
 			return
 		end
+		local partyAttackSeconds = math.max(attackReturnSeconds,
+			self:Rule("AVATAR_ATTACK_RETURN_SECONDS"))
 		context.attackCounts[cue.sourceId] = (context.attackCounts[cue.sourceId] or 0) + 1
 		local action = "alert"
 		local partsAction = "alert"
@@ -184,7 +187,7 @@ script ExpeditionReplayCueSupportLogic extends Logic
 				and context.unitMotionStates[cue.sourceId] == "ATTACK" then
 				_ExpeditionReplayMotionPresenterLogic:PlayIdleMotion(context, cue.sourceId)
 			end
-		end, attackReturnSeconds)
+		end, partyAttackSeconds)
 		local isSkill = cue.skillId ~= nil and cue.skillId ~= ""
 		if definition.skillCadence > 0
 			and context.attackCounts[cue.sourceId] % definition.skillCadence == 0 then
@@ -253,10 +256,12 @@ script ExpeditionReplayCueSupportLogic extends Logic
 		context.unitPositions = {}
 		context.unitMotionStates = {}
 		context.unitTargetX = {}
+		context.unitWorldX = {}
 		context.unitMaxHp = {}
 		context.monsterContentIds = {}
 		context.monsterMoveSpeedMultipliers = {}
 		context.unitVisualMode = {}
+		_ExpeditionCombatIntroPresenterLogic:ResetCamera(context)
 		local presentationUnits = _ExpeditionPresentationRuleCatalogLogic:GetUnits()
 		local unitsById = {}
 		for _, definition in ipairs(presentationUnits) do
@@ -313,6 +318,7 @@ script ExpeditionReplayCueSupportLogic extends Logic
 		projectile.SpriteGUIRendererComponent.AnimClipPlayType = SpriteAnimClipPlayType.Loop
 		local sourcePosition = source.UITransformComponent.anchoredPosition
 		local targetPosition = target.UITransformComponent.anchoredPosition
+		local sourceWorldX = context.unitWorldX[cue.sourceId]
 		local startPosition = Vector2(sourcePosition.x,
 			sourcePosition.y + self:Rule("PROJECTILE_SOURCE_Y_OFFSET"))
 		projectile.UITransformComponent.anchoredPosition = startPosition
@@ -332,8 +338,12 @@ script ExpeditionReplayCueSupportLogic extends Logic
 			end
 			local ratio = math.min(1, (_UtilLogic.ElapsedSeconds - startTime) / duration)
 			local liveTarget = target.UITransformComponent.anchoredPosition
+			local cameraX = context.cameraState ~= nil and context.cameraState.x or 0
+			local liveStartX = sourceWorldX ~= nil
+				and (sourceWorldX - cameraX)
+				or startPosition.x
 			projectile.UITransformComponent.anchoredPosition = Vector2(
-				startPosition.x + (liveTarget.x - startPosition.x) * ratio,
+				liveStartX + (liveTarget.x - liveStartX) * ratio,
 				startPosition.y + (liveTarget.y + self:Rule("PROJECTILE_TARGET_Y_OFFSET") - startPosition.y) * ratio)
 			if ratio >= 1 then
 				projectile.Enable = false

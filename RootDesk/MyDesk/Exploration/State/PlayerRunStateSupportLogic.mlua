@@ -32,6 +32,10 @@ script PlayerRunStateSupportLogic extends Logic
 		if data.run.manual == nil then
 			return runState:Failure("MANUAL_RUN_MISSING", data.version)
 		end
+		local recoveredBattle = self:SupportRecoverPendingRivalBattle(data, runState, command, clientActionId)
+		if recoveredBattle ~= nil then
+			return recoveredBattle
+		end
 		
 		local cooperationContext = nil
 		if command == "ENCOUNTER_CHOICE" and argument == "COOPERATE" then
@@ -64,6 +68,34 @@ script PlayerRunStateSupportLogic extends Logic
 		applied = replayResult.applied
 		self:SupportFinalizeManualCommandSettlement(data, applied, bpFull)
 		return self:SupportBuildManualCommandResult(data, runState, applied, replay, command, clientActionId)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table SupportRecoverPendingRivalBattle(table data, PlayerRunStateComponent runState, string command,
+			string clientActionId)
+		local manual = data.run.manual
+		if manual == nil or manual.pendingRivalBattle == nil then
+			return nil
+		end
+		local playerParty = manual.parties[manual.playerPartyId]
+		if playerParty == nil then
+			return runState:Failure("PARTY_NOT_FOUND", data.version)
+		end
+		local currentNode = _ManualExplorationLogic:GetNodeForRun(manual, playerParty.nodeId)
+		local applied = { ok = true, code = "OK", run = manual, stopReason = "RIVAL_REPLAY" }
+		local replayResult = self:SupportHandleManualCombatReplay(data, runState, applied, playerParty, currentNode,
+			_ExplorationRuleCatalogLogic:GetInteger("MANUAL_PARTY_PERCENT_CAP"),
+			_ExplorationRuleCatalogLogic:GetInteger("MANUAL_PERCENT_FULL"),
+			_ExplorationRuleCatalogLogic:GetInteger("MANUAL_BP_FULL"))
+		if replayResult.ok ~= true then
+			return replayResult
+		end
+		self:SupportFinalizeManualCommandSettlement(data, replayResult.applied,
+			_ExplorationRuleCatalogLogic:GetInteger("MANUAL_BP_FULL"))
+		log("DE-MANUAL STALE_RIVAL_BATTLE_RECOVERED run=" .. tostring(data.run.runId)
+			.. " commandDeferred=" .. tostring(command))
+		return self:SupportBuildManualCommandResult(data, runState, replayResult.applied, replayResult.replay,
+			command, clientActionId)
 	end
 
 	@ExecSpace("ServerOnly")
@@ -551,4 +583,3 @@ script PlayerRunStateSupportLogic extends Logic
 		return applied
 	end
 end
-

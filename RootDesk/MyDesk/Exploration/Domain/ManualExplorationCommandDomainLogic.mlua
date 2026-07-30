@@ -101,10 +101,12 @@ script ManualExplorationCommandDomainLogic extends Logic
 		elseif command == "USE_NODE" then
 			party.deferredNodeFunction = false
 			party.deferredNodeId = ""
+			party.deferredNodeReason = ""
 			stop = _ManualExplorationNodeDomainLogic:HandleNode(run, party)
 		elseif command == "SKIP_NODE" then
 			party.deferredNodeFunction = false
 			party.deferredNodeId = ""
+			party.deferredNodeReason = ""
 			stop = "NODE_SKIPPED"
 		elseif command == "REST" then
 			_ManualExplorationPartyDomainLogic:ApplyRest(run, party, "REST_NODE")
@@ -125,6 +127,9 @@ script ManualExplorationCommandDomainLogic extends Logic
 				- _ExplorationRuleCatalogLogic:GetInteger("MANUAL_REMOVE_TRACE_IMMEDIATE_REDUCTION"))
 		elseif command == "ENCOUNTER_CHOICE" then
 			stop = _ManualExplorationEncounterDomainLogic:ResolveEncounterChoice(run, party, argument)
+			if party.deferredNodeFunction ~= true then
+				party.deferredNodeReason = ""
+			end
 		elseif command == "EVENT_CHOICE" then
 			local eventResult = _ManualExplorationActivityDomainLogic:ResolveEventActivity(run, party, argument)
 			if not eventResult.ok then
@@ -218,6 +223,7 @@ script ManualExplorationCommandDomainLogic extends Logic
 		local party = partyIn
 		party.deferredNodeFunction = false
 		party.deferredNodeId = ""
+		party.deferredNodeReason = ""
 		local requestedNodeId = argument
 		local destinationNodeId = _ManualExplorationEnvironmentDomainLogic:ResolveMoveDestination(run,
 			party,
@@ -264,12 +270,24 @@ script ManualExplorationCommandDomainLogic extends Logic
 			-- A squad collision always precedes the destination node function. Boss nodes are exempt.
 			party.deferredNodeFunction = true
 			party.deferredNodeId = party.nodeId
+			party.deferredNodeReason = "SQUAD_ENCOUNTER"
 			if party.partyId == run.playerPartyId then
 				return _ManualExplorationEncounterDomainLogic:PrepareSquadEncounter(run, party, other, "NODE_DEFERRED")
 			elseif other.partyId == run.playerPartyId then
+				other.deferredNodeFunction = true
+				other.deferredNodeId = other.nodeId
+				other.deferredNodeReason = "SQUAD_ENCOUNTER"
 				return _ManualExplorationEncounterDomainLogic:PrepareSquadEncounter(run, other, party, "NONE")
 			end
 			return "NPC_SQUAD_COLLISION"
+		end
+		if party.partyId == run.playerPartyId then
+			-- Hold the destination function until every already-queued rival action has resolved.
+			-- A rival entering during that window upgrades this provisional defer to SQUAD_ENCOUNTER.
+			party.deferredNodeFunction = true
+			party.deferredNodeId = party.nodeId
+			party.deferredNodeReason = "ARRIVAL_WINDOW"
+			return "NONE"
 		end
 		return _ManualExplorationNodeDomainLogic:HandleNode(run, party)
 	end

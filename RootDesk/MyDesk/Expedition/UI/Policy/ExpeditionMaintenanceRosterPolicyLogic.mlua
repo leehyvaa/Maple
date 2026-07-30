@@ -161,15 +161,16 @@ script ExpeditionMaintenanceRosterPolicyLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method string EquippedSlotLabel(table snapshot, string selectedCharacterId, string slot)
-		-- Evaluates equipped slot label without presentation side effects.
+		-- Slot type is labeled above the button; keep the button to a single short name line.
 		local inventory = snapshot ~= nil and snapshot.inventory or nil
 		local slots = inventory ~= nil and inventory.equippedByCharacter ~= nil
 			and inventory.equippedByCharacter[selectedCharacterId or ""] or nil
 		local field = slot == "WEAPON" and "weapon" or (slot == "ARMOR" and "armor" or "accessory")
 		local equippedId = slots ~= nil and (slots[field] or "") or ""
-		local equippedName = self:DisplayItem(snapshot, equippedId)
-		return self:SlotLabel(slot) .. "\n" .. _PresentationCopyCatalogLogic:Text("ui.maintenance.134")
-			.. " " .. equippedName
+		if equippedId == nil or equippedId == "" then
+			return _PresentationCopyCatalogLogic:Text("ui.maintenance.135")
+		end
+		return self:DisplayItem(snapshot, equippedId)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -326,11 +327,13 @@ script ExpeditionMaintenanceRosterPolicyLogic extends Logic
 		for _, slot in ipairs({ "WEAPON", "ARMOR", "ACCESSORY" }) do
 			local ids = itemIdsBySlot ~= nil and itemIdsBySlot[slot] or {}
 			if #ids <= 0 then
-				dto.itemButtons[slot] = self:SlotLabel(slot) .. "\n"
-					.. _PresentationCopyCatalogLogic:Text("ui.maintenance.135")
+				dto.itemButtons[slot] = _PresentationCopyCatalogLogic:Text("ui.maintenance.135")
 			else
-				dto.itemButtons[slot] = self:EquippedSlotLabel(snapshot, selectedCharacterId, slot)
-					.. "\n(" .. tostring(#ids) .. ")"
+				local index = itemIndexBySlot ~= nil and (itemIndexBySlot[slot] or 1) or 1
+				if index < 1 or index > #ids then
+					index = 1
+				end
+				dto.itemButtons[slot] = self:DisplayItem(snapshot, ids[index])
 			end
 		end
 		return dto

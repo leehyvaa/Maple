@@ -5,6 +5,13 @@ script ManualExplorationNodeDomainLogic extends Logic
 	method string HandleNode(table runIn, table partyIn)
 		local run = runIn
 		local party = partyIn
+		if party.deferredNodeReason == "SQUAD_ENCOUNTER" then
+			-- Automatic encounter branches may try to continue into the node in the same action.
+			-- Reassert the defer; only the explicit USE_NODE command clears this reason.
+			party.deferredNodeFunction = true
+			party.deferredNodeId = party.nodeId
+			return "NODE_DEFERRED"
+		end
 		-- Dispatches a node to one explicit handler kind.
 		local node = _ExplorationRunQueryLogic:GetNodeForRun(run, party.nodeId)
 		if node == nil or node.encounterId == nil or node.encounterId == "" then

@@ -25,6 +25,33 @@ script ManualExplorationRequestPollSupportLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method boolean IsPlayerAutoReplayRow(table row, string playerPartyId)
+		if row == nil or playerPartyId == nil or playerPartyId == "" then
+			return false
+		end
+		if row.partyId == playerPartyId then
+			return true
+		end
+		local command = row.command or ""
+		if command == "AUTO_ENCOUNTER" and row.otherPartyId == playerPartyId then
+			return true
+		end
+		return (command == "AUTO_PENDING_ENCOUNTER" or command == "AUTO_RIVAL_BATTLE")
+			and row.argument == playerPartyId
+	end
+
+	@ExecSpace("ClientOnly")
+	method table BuildPlayerAutoReplayTrace(table trace, string playerPartyId)
+		local visibleTrace = {}
+		for _, row in ipairs(trace or {}) do
+			if self:IsPlayerAutoReplayRow(row, playerPartyId) then
+				table.insert(visibleTrace, row)
+			end
+		end
+		return visibleTrace
+	end
+
+	@ExecSpace("ClientOnly")
 	method void SupportOpenAutoReplay(string sessionKey, string payloadJson)
 		local view = self:GetRegisteredView(sessionKey)
 		if view == nil then return end
@@ -43,7 +70,6 @@ script ManualExplorationRequestPollSupportLogic extends Logic
 		view.AutoReplayActive = true
 		view.AutoReplayWaitingForBattle = false
 		view.AutoReplayJob = job
-		view.AutoReplayTrace = replay.decisionTrace or {}
 		view.AutoReplayBattles = replay.battleReplays or {}
 		view.AutoReplayIndex = 0
 		view.SelectedDungeonId = replay.dungeonId or job.dungeonId or view.SelectedDungeonId
@@ -59,6 +85,8 @@ script ManualExplorationRequestPollSupportLogic extends Logic
 			end
 		end
 		local partyId = replay.playerPartyId or "P01"
+		local rawTrace = replay.decisionTrace or {}
+		view.AutoReplayTrace = self:BuildPlayerAutoReplayTrace(rawTrace, partyId)
 		view.Run = { runId = "auto:" .. tostring(job.jobId or "replay"), dungeonId = view.SelectedDungeonId,
 			dungeonName = view.SelectedDungeonName }
 		local parties = {}
@@ -93,6 +121,7 @@ script ManualExplorationRequestPollSupportLogic extends Logic
 			.. _PresentationCopyCatalogLogic:Text("ui.auto.069")
 		view:StartAutoReplayTimer()
 		log("DE-AUTO REPLAY_MAP_OPEN job=" .. tostring(job.jobId) .. " trace=" .. tostring(#view.AutoReplayTrace)
+			.. " rawTrace=" .. tostring(#rawTrace)
 			.. " presentation=" .. tostring(#(replay.graph.presentationNodes or {})))
 	end
 
@@ -371,6 +400,9 @@ script ManualExplorationRequestPollSupportLogic extends Logic
 		end
 		if command == "AUTO_ENCOUNTER" then
 			return _PresentationCopyCatalogLogic:Text("ui.auto.014") .. ": " .. tostring(row.argument or "")
+		end
+		if command == "AUTO_RIVAL_BATTLE" then
+			return _PresentationCopyCatalogLogic:Text("ui.auto.015") .. ": " .. tostring(row.argument or "")
 		end
 		if command == "AUTO_EVENT" or command == "EVENT_CHOICE" then
 			return _PresentationCopyCatalogLogic:Text("ui.auto.017") .. ": " .. tostring(row.argument or "")

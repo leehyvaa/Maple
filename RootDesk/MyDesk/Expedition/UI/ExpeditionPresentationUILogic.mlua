@@ -140,6 +140,10 @@ script ExpeditionPresentationUILogic extends Logic
 
 	property any UnitTargetX = nil
 
+	property any UnitWorldX = nil
+
+	property any CombatCameraState = nil
+
 	property any UnitMaxHp = nil
 
 	property any MonsterContentIds = nil
@@ -358,14 +362,14 @@ script ExpeditionPresentationUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void SetCombatPresentation(boolean active)
-		-- Combat reveals the imported Ellinia world while retaining the authored
-		-- window that owns BattlePanel, AvatarStage, unit HUDs, and replay captions.
+		-- Combat owns the full viewport. Wide authored layers move behind the screen-space
+		-- actors, while the smaller expedition content window remains out of the camera.
 		self.Backdrop.Enable = not active
 		self.BackdropForest.Enable = false
-		self.BattleSceneBackdrop.Enable = false
-		self.BattleSky.Enable = false
-		self.BattleGround.Enable = false
-		self.MainWindow.Enable = active
+		self.BattleSceneBackdrop.Enable = active
+		self.BattleSky.Enable = active
+		self.BattleGround.Enable = active
+		self.MainWindow.Enable = false
 		self.SkillEffectEntity.Enable = false
 		if not active then
 			_MonsterNodeCombatFSMLogic:Stop()
@@ -389,6 +393,8 @@ script ExpeditionPresentationUILogic extends Logic
 		context.unitMotionStates = self.UnitMotionStates or {}
 		context.unitMotionTimerIds = self.UnitMotionTimerIds or {}
 		context.unitTargetX = self.UnitTargetX or {}
+		context.unitWorldX = self.UnitWorldX or {}
+		context.cameraState = self.CombatCameraState
 		context.unitMaxHp = self.UnitMaxHp or {}
 		context.monsterContentIds = self.MonsterContentIds or {}
 		context.monsterMoveSpeedMultipliers = self.MonsterMoveSpeedMultipliers or {}
@@ -431,6 +437,8 @@ script ExpeditionPresentationUILogic extends Logic
 		self.UnitMotionStates = context.unitMotionStates
 		self.UnitMotionTimerIds = context.unitMotionTimerIds
 		self.UnitTargetX = context.unitTargetX
+		self.UnitWorldX = context.unitWorldX
+		self.CombatCameraState = context.cameraState
 		self.UnitMaxHp = context.unitMaxHp
 		self.MonsterContentIds = context.monsterContentIds
 		self.MonsterMoveSpeedMultipliers = context.monsterMoveSpeedMultipliers
@@ -807,4 +815,3 @@ script ExpeditionPresentationUILogic extends Logic
 	end
 
 end
-

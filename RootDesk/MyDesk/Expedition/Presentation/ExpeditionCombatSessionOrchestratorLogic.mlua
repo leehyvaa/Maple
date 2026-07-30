@@ -201,8 +201,16 @@ script ExpeditionCombatSessionOrchestratorLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void UpdateMotionInterpolation(any facade)
 		local facadeView = facade
-		facadeView.MotionLastTime = _ExpeditionReplayMotionPresenterLogic:UpdateMotionInterpolation(
-			facadeView:BuildReplayContext(), facadeView.MotionLastTime)
+		local context = facadeView:BuildReplayContext()
+		local previousTime = facadeView.MotionLastTime
+		local nextTime = _ExpeditionReplayMotionPresenterLogic:UpdateMotionInterpolation(
+			context, previousTime)
+		local delta = nextTime - previousTime
+		if delta <= 0 or delta > _ExpeditionPresentationRuleCatalogLogic:GetNumber("MOTION_DELTA_MAX") then
+			delta = _ExpeditionPresentationRuleCatalogLogic:GetNumber("MOTION_TICK_SECONDS")
+		end
+		_ExpeditionCombatIntroPresenterLogic:UpdateCameraAndRender(context, delta)
+		facadeView.MotionLastTime = nextTime
 	end
 
 	@ExecSpace("ClientOnly")

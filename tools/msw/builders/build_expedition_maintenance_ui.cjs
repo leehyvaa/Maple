@@ -99,14 +99,17 @@ text("ScreenRoot/Window/EquipmentTab/CurrentPanel/Title", "현재 장비", { anc
 text("ScreenRoot/Window/EquipmentTab/CurrentPanel/EquipmentText", "무기\n방어구\n장신구", { pos: [0, -45], rect_size: [380, 210], size: 27, color: "#4B3A28", alignment: 3, bestfit: true, min_size: 23, max_size: 27, overflow: 2 });
 b.panel("ScreenRoot/Window/EquipmentTab/ItemPanel", { pos: [405, 65], rect_size: [560, 330], color: "#FFF7DD", alpha: 1 });
 text("ScreenRoot/Window/EquipmentTab/ItemPanel/Title", "보유 장비", { anchor: "top-center", pos: [0, -32], rect_size: [500, 46], size: 30, bold: true, color: "#55351B" });
-button("ScreenRoot/Window/EquipmentTab/ItemPanel/WeaponItemButton", "초심자의 검\nSTR +3", { anchor: "middle-center", pivot: [0.5, 0.5], pos: [-180, -20], rect_size: [160, 160], font_size: 26 });
-button("ScreenRoot/Window/EquipmentTab/ItemPanel/ArmorItemButton", "초심자의 갑옷\nVIT +3", { anchor: "middle-center", pivot: [0.5, 0.5], pos: [0, -20], rect_size: [160, 160], font_size: 26 });
-button("ScreenRoot/Window/EquipmentTab/ItemPanel/AccessoryItemButton", "초심자의 부적\n감각 · 행운", { anchor: "middle-center", pivot: [0.5, 0.5], pos: [180, -20], rect_size: [160, 160], font_size: 26 });
+text("ScreenRoot/Window/EquipmentTab/ItemPanel/WeaponSlotLabel", "무기", { pos: [-180, 78], rect_size: [160, 32], size: 24, color: "#55351B", bestfit: true, min_size: 20, max_size: 24 });
+text("ScreenRoot/Window/EquipmentTab/ItemPanel/ArmorSlotLabel", "방어구", { pos: [0, 78], rect_size: [160, 32], size: 24, color: "#55351B", bestfit: true, min_size: 20, max_size: 24 });
+text("ScreenRoot/Window/EquipmentTab/ItemPanel/AccessorySlotLabel", "장신구", { pos: [180, 78], rect_size: [160, 32], size: 24, color: "#55351B", bestfit: true, min_size: 20, max_size: 24 });
+button("ScreenRoot/Window/EquipmentTab/ItemPanel/WeaponItemButton", "보유 없음", { anchor: "middle-center", pivot: [0.5, 0.5], pos: [-180, -20], rect_size: [160, 160], font_size: 24 });
+button("ScreenRoot/Window/EquipmentTab/ItemPanel/ArmorItemButton", "보유 없음", { anchor: "middle-center", pivot: [0.5, 0.5], pos: [0, -20], rect_size: [160, 160], font_size: 24 });
+button("ScreenRoot/Window/EquipmentTab/ItemPanel/AccessoryItemButton", "보유 없음", { anchor: "middle-center", pivot: [0.5, 0.5], pos: [180, -20], rect_size: [160, 160], font_size: 24 });
 text("ScreenRoot/Window/EquipmentTab/ItemInfoText", "아이템 정보", { pos: [295, -128], rect_size: [700, 70], size: 24, color: "#5B432D", alignment: 3, bestfit: true, min_size: 22, max_size: 24, overflow: 2 });
 text("ScreenRoot/Window/EquipmentTab/DamageReductionText", "피해 감소 계산", { pos: [-410, -105], rect_size: [500, 112], size: 24, color: "#55351B", alignment: 3, bestfit: true, min_size: 21, max_size: 24, overflow: 2 });
 button("ScreenRoot/Window/EquipmentTab/EquipButton", "장착", { anchor: "bottom-center", pos: [390, 18], rect_size: [280, 92], image_ruid: R.ok, font_size: 27 });
-button("ScreenRoot/Window/EquipmentTab/UnequipButton", "선택 슬롯 해제", { anchor: "bottom-center", pos: [0, 18], rect_size: [310, 92], font_size: 27 });
-button("ScreenRoot/Window/EquipmentTab/DismantleButton", "선택 장비 분해", { anchor: "bottom-center", pos: [-390, 18], rect_size: [310, 92], font_size: 27 });
+button("ScreenRoot/Window/EquipmentTab/UnequipButton", "슬롯 해제", { anchor: "bottom-center", pos: [0, 18], rect_size: [310, 92], font_size: 27 });
+button("ScreenRoot/Window/EquipmentTab/DismantleButton", "장비 분해", { anchor: "bottom-center", pos: [-390, 18], rect_size: [310, 92], font_size: 27 });
 
 b.empty("ScreenRoot/Window/GrowthTab", { pos: [0, -90], rect_size: [1460, 560], enable: false });
 b.sprite("ScreenRoot/Window/GrowthTab/Content", { anchor: "stretch", image_ruid: R.paper, color: "#FFF7DD" });
@@ -122,7 +125,7 @@ button("ScreenRoot/Window/GrowthTab/PolicyPanel/LuckPolicyButton", "LUCK · 기�
 text("ScreenRoot/Window/GrowthTab/PolicyPanel/ProbabilityText", "두 번째 상승 확률", { anchor: "middle-center", pivot: [0.5, 0.5], pos: [0, -158], rect_size: [960, 48], size: 24, color: "#725335", bestfit: true, min_size: 20, max_size: 24, overflow: 2 });
 button("ScreenRoot/Window/GrowthTab/GrowthPolicyButton", "성장 방식 변경", { anchor: "bottom-center", pos: [-60, 18], rect_size: [390, 92], font_size: 26 });
 button("ScreenRoot/Window/GrowthTab/CustomSaveButton", "커스텀 저장", { anchor: "bottom-center", pos: [330, 18], rect_size: [290, 92], font_size: 27, image_ruid: R.ok });
-button("ScreenRoot/Window/GrowthTab/InheritanceBoosterButton", "전승 보조제 사용\n성공률 +2.5%p", { anchor: "bottom-center", pos: [-450, 18], rect_size: [300, 92], font_size: 24 });
+button("ScreenRoot/Window/GrowthTab/InheritanceBoosterButton", "전승 보조제", { anchor: "bottom-center", pos: [-450, 18], rect_size: [300, 92], font_size: 24 });
 
 b.empty("ScreenRoot/Window/GrowthItemsTab", { pos: [0, -90], rect_size: [1460, 560], enable: false });
 b.sprite("ScreenRoot/Window/GrowthItemsTab/Content", { anchor: "stretch", image_ruid: R.paper, color: "#FFF7DD" });
@@ -150,10 +153,14 @@ function specialFormationPanel(key, titleValue, description, x) {
   b.sprite(root, { pos: [x, -20], rect_size: [420, 470], image_ruid: R.inner, color: "#FFFFFF", alpha: 1 });
   text(`${root}/Title`, titleValue, { anchor: "top-center", pos: [0, -30], rect_size: [380, 50], size: 30, bold: true, color: "#FFF1C8", outline: true, outline_color: "#4A2E18", outline_width: 2 });
   text(`${root}/FormationText`, description, { anchor: "top-center", pos: [0, -82], rect_size: [380, 42], size: 24, color: "#FFF1C8", bestfit: true, min_size: 24, max_size: 24, overflow: 1 });
-  button(`${root}/Slot1Button`, "1번\n대원 선택", { pos: [-102, 55], rect_size: [185, 96], font_size: 24 });
-  button(`${root}/Slot2Button`, "2번\n대원 선택", { pos: [102, 55], rect_size: [185, 96], font_size: 24 });
-  button(`${root}/Slot3Button`, "3번\n대원 선택", { pos: [-102, -58], rect_size: [185, 96], font_size: 24 });
-  button(`${root}/Slot4Button`, "4번\n대원 선택", { pos: [102, -58], rect_size: [185, 96], font_size: 24 });
+  text(`${root}/Slot1Label`, "1번", { pos: [-102, 117], rect_size: [185, 28], size: 22, color: "#FFF1C8", bestfit: true, min_size: 18, max_size: 22 });
+  text(`${root}/Slot2Label`, "2번", { pos: [102, 117], rect_size: [185, 28], size: 22, color: "#FFF1C8", bestfit: true, min_size: 18, max_size: 22 });
+  text(`${root}/Slot3Label`, "3번", { pos: [-102, 4], rect_size: [185, 28], size: 22, color: "#FFF1C8", bestfit: true, min_size: 18, max_size: 22 });
+  text(`${root}/Slot4Label`, "4번", { pos: [102, 4], rect_size: [185, 28], size: 22, color: "#FFF1C8", bestfit: true, min_size: 18, max_size: 22 });
+  button(`${root}/Slot1Button`, "대원 선택", { pos: [-102, 55], rect_size: [185, 96], font_size: 24 });
+  button(`${root}/Slot2Button`, "대원 선택", { pos: [102, 55], rect_size: [185, 96], font_size: 24 });
+  button(`${root}/Slot3Button`, "대원 선택", { pos: [-102, -58], rect_size: [185, 96], font_size: 24 });
+  button(`${root}/Slot4Button`, "대원 선택", { pos: [102, -58], rect_size: [185, 96], font_size: 24 });
   button(`${root}/SaveButton`, "4인 편성 저장", { anchor: "bottom-center", pos: [0, 18], rect_size: [260, 92], font_size: 25, image_ruid: R.ok });
 }
 specialFormationPanel("Raid", "레이드", "연맹전 전용 · 4인", -470);

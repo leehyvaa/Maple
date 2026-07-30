@@ -44,6 +44,8 @@ script ManualExplorationActivityDomainLogic extends Logic
 		if check.success == true then
 			state.cleared = true
 			party.deferredNodeFunction = false
+			party.deferredNodeId = ""
+			party.deferredNodeReason = ""
 			party.lastObstacle = { nodeId = nodeId, kind = definition.kind, result = "CLEARED", attempts = state.attempts }
 			run.environment.obstacleStates[key] = state
 			log("DE-GDD10 OBSTACLE_CLEARED party=" .. party.partyId .. " node=" .. nodeId
@@ -55,6 +57,7 @@ script ManualExplorationActivityDomainLogic extends Logic
 			(state.rewardPenaltyBp or 0) + math.max(0, definition.rewardPenaltyBp or 0))
 		party.deferredNodeFunction = definition.retryAllowed == true
 		party.deferredNodeId = nodeId
+		party.deferredNodeReason = definition.retryAllowed == true and "OBSTACLE_RETRY" or ""
 		party.lastObstacle = { nodeId = nodeId, kind = definition.kind, result = "FAILED", attempts = state.attempts,
 			retryConsumesAction = definition.retryAllowed == true }
 		run.environment.obstacleStates[key] = state

@@ -4,7 +4,6 @@ script ExpeditionReplayMotionPresenterLogic extends Logic
 	property table Rules = nil
 
 	property table Units = nil
-
 	property table OrderedUnitIds = nil
 
 	@ExecSpace("ClientOnly")
@@ -167,13 +166,12 @@ script ExpeditionReplayMotionPresenterLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void PlaceUnitInstant(table context, string unitId, integer positionMilli)
-		-- Snaps one unit to its projected position and synchronizes attached HUD elements.
+		-- Stores authoritative world position separately from camera-projected UI position.
 		local x = self:ComputeUnitX(context, unitId, positionMilli)
-		local entity = self:GetUnitEntity(context, unitId)
-		if isvalid(entity) then
-			entity.UITransformComponent.anchoredPosition = Vector2(x, context.battleGroundY)
-			self:PositionUnitHUD(context, unitId)
+		if context.unitWorldX == nil then
+			context.unitWorldX = {}
 		end
+		context.unitWorldX[unitId] = x
 		context.unitTargetX[unitId] = x
 		context.unitPositions[unitId] = positionMilli
 	end
@@ -245,8 +243,8 @@ script ExpeditionReplayMotionPresenterLogic extends Logic
 			local entity = self:GetUnitEntity(context, unitId)
 			local state = context.unitMotionStates[unitId]
 			if targetX ~= nil and isvalid(entity) and state ~= "ATTACK" and state ~= "DEAD" then
-				local p = entity.UITransformComponent.anchoredPosition
-				local remainingX = targetX - p.x
+				local currentX = context.unitWorldX[unitId] or targetX
+				local remainingX = targetX - currentX
 				local speed = context.unitSpeedPxPerSec[unitId] or 0
 				local arriveTick = context.unitArriveTick ~= nil and context.unitArriveTick[unitId] or nil
 				if arriveTick ~= nil and arriveTick > replayTick then
@@ -257,9 +255,9 @@ script ExpeditionReplayMotionPresenterLogic extends Logic
 					end
 				end
 				local maxStep = speed * delta
-				local nextX = p.x
+				local nextX = currentX
 				if speed > 0 and math.abs(remainingX) > maxStep then
-					nextX = p.x + (remainingX > 0 and maxStep or -maxStep)
+					nextX = currentX + (remainingX > 0 and maxStep or -maxStep)
 				else
 					nextX = targetX
 				end
@@ -269,8 +267,7 @@ script ExpeditionReplayMotionPresenterLogic extends Logic
 						self:PlayIdleMotion(context, unitId)
 					end
 				end
-				entity.UITransformComponent.anchoredPosition = Vector2(nextX, context.battleGroundY)
-				self:PositionUnitHUD(context, unitId)
+				context.unitWorldX[unitId] = nextX
 			end
 		end
 		return now
@@ -399,13 +396,22 @@ script ExpeditionReplayMotionPresenterLogic extends Logic
 		if not isvalid(source) or not isvalid(target) then
 			return
 		end
-		local base = source.UITransformComponent.anchoredPosition
-		local direction = target.UITransformComponent.anchoredPosition.x > base.x and 1 or -1
-		source.UITransformComponent.anchoredPosition = Vector2(base.x + self:Rule("ATTACK_LUNGE_X") * direction, base.y)
+		local baseWorldX = context.unitWorldX[sourceId]
+		if baseWorldX == nil then
+			return
+		end
+		local cameraX = context.cameraState ~= nil and context.cameraState.x or 0
+		local baseScreenX = baseWorldX - cameraX
+		local direction = target.UITransformComponent.anchoredPosition.x > baseScreenX and 1 or -1
+		source.UITransformComponent.anchoredPosition = Vector2(
+			baseScreenX + self:Rule("ATTACK_LUNGE_X") * direction, context.battleGroundY)
 		self:PositionUnitHUD(context, sourceId)
 		_TimerService:SetTimerOnce(function()
 			if isvalid(source) then
-				source.UITransformComponent.anchoredPosition = base
+				local liveCameraX = context.cameraState ~= nil and context.cameraState.x or 0
+				source.UITransformComponent.anchoredPosition = Vector2(
+					baseWorldX - liveCameraX,
+					context.battleGroundY)
 				self:PositionUnitHUD(context, sourceId)
 			end
 		end, self:Rule("ATTACK_LUNGE_RETURN_SECONDS"))

@@ -305,14 +305,12 @@ script SkillChoiceUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method string SlotSkillLabel(integer index)
-		-- Updates client presentation state for slot skill label.
+		-- Slot index lives on the label above the button; the button itself shows only empty/skill/locked.
 		local skillId = self.CharacterSkillSlots ~= nil and (self.CharacterSkillSlots["slot" .. tostring(index)] or "") or ""
 		if skillId == "" then
-			return _PresentationCopyCatalogLogic:Text("ui.skillchoice.024") .. tostring(index)
-				.. _PresentationCopyCatalogLogic:Text("ui.skillchoice.051")
+			return _PresentationCopyCatalogLogic:Text("ui.skillchoice.051")
 		end
-		return _PresentationCopyCatalogLogic:Text("ui.skillchoice.024") .. tostring(index)
-			.. _PresentationCopyCatalogLogic:Text("ui.skillchoice.052") .. self:DisplaySkillName(skillId)
+		return self:DisplaySkillName(skillId)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -567,10 +565,8 @@ script SkillChoiceUILogic extends Logic
 			for i, button in ipairs(slots) do
 				local unlocked = i <= self.UnlockedSlotCount
 				button.Entity.Enable = unlocked
-				button.Entity.TextGUIRendererComponent.Text = unlocked and (self:SlotSkillLabel(i)
-					.. _PresentationCopyCatalogLogic:Text("ui.skillchoice.025"))
-					or (_PresentationCopyCatalogLogic:Text("ui.skillchoice.024") .. tostring(i)
-						.. _PresentationCopyCatalogLogic:Text("ui.skillchoice.026"))
+				button.Entity.TextGUIRendererComponent.Text = unlocked and self:SlotSkillLabel(i)
+					or _PresentationCopyCatalogLogic:Text("ui.skillchoice.026")
 			end
 			self.SelectedText.Text = progress .. "  ·  " .. _PresentationCopyCatalogLogic:Text("ui.skillchoice.027")
 				.. (self.SelectedSkillId ~= "" and self:DisplaySkillName(self.SelectedSkillId)
@@ -594,8 +590,7 @@ script SkillChoiceUILogic extends Logic
 			for i, button in ipairs(slots) do
 				button.Entity.Enable = false
 				button.Entity.TextGUIRendererComponent.Text = i <= self.UnlockedSlotCount and self:SlotSkillLabel(i)
-					or (_PresentationCopyCatalogLogic:Text("ui.skillchoice.024") .. tostring(i)
-						.. _PresentationCopyCatalogLogic:Text("ui.skillchoice.026"))
+					or _PresentationCopyCatalogLogic:Text("ui.skillchoice.026")
 			end
 			self.SelectedText.Text = _PresentationCopyCatalogLogic:Text("ui.skillchoice.018")
 				.. (#self.GeneralSkillIds > 0 and self:DisplaySkillName(self.GeneralSkillIds[1])

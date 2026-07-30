@@ -17,14 +17,30 @@ script ManualExplorationSimulationDomainLogic extends Logic
 				break
 			end
 			if npc.partyId == partyId then
-				run.stopReason = "USER_CHOICE"
+				if localParty.deferredNodeFunction == true
+					and localParty.deferredNodeReason == "ARRIVAL_WINDOW"
+					and localParty.deferredNodeId == localParty.nodeId then
+					localParty.deferredNodeFunction = false
+					localParty.deferredNodeId = ""
+					localParty.deferredNodeReason = ""
+					run.stopReason = _ManualExplorationNodeDomainLogic:HandleNode(run, localParty)
+					if run.stopReason == "NONE" then
+						run.stopReason = "USER_CHOICE"
+					end
+					log("DE-MANUAL ARRIVAL_WINDOW_RESOLVED party=" .. localParty.partyId
+						.. " node=" .. localParty.nodeId .. " stop=" .. run.stopReason)
+				else
+					run.stopReason = "USER_CHOICE"
+				end
 				break
 			end
 			local stepResult = self:SupportAdvanceNpcPartyStep(run, npc, partyId, graphSchemaVersion, runRuleVersion, runRulesVersion)
 			if stepResult.ok ~= true then
 				return stepResult
 			end
-			if run.stopReason == "SQUAD_ENCOUNTER" then
+			if run.stopReason == "SQUAD_ENCOUNTER" or run.stopReason == "RIVAL_REPLAY" then
+				log("DE-MANUAL SIMULATION_PRESENTATION_STOP stop=" .. run.stopReason
+					.. " actor=" .. npc.partyId .. " turn=" .. tostring(run.turn))
 				break
 			end
 			if run.turn >= run.environment.collapseTurn then
@@ -113,6 +129,9 @@ script ManualExplorationSimulationDomainLogic extends Logic
 			run.stopReason = "NONE"
 		elseif result.stopReason == "NPC_SQUAD_COLLISION" then
 			_ManualExplorationEncounterDomainLogic:ResolveNpcSquadCollision(run, npc)
+			if npc.deferredNodeFunction ~= true then
+				npc.deferredNodeReason = ""
+			end
 			run.stopReason = "NONE"
 		elseif result.stopReason == "USER_CHOICE" then
 			run.stopReason = "NONE"

@@ -1,6 +1,275 @@
 @Logic
 script ExpeditionCombatIntroPresenterLogic extends Logic
 
+	property table CameraRules = nil
+
+	@ExecSpace("ClientOnly")
+	method number CameraRule(string ruleId)
+		if self.CameraRules == nil then
+			self.CameraRules = _ExpeditionPresentationRuleCatalogLogic:GetRuleSnapshot()
+		end
+		return self.CameraRules[ruleId] or 0
+	end
+
+	@ExecSpace("ClientOnly")
+	method table EnsureCameraState(table context)
+		if context.unitWorldX == nil then
+			context.unitWorldX = {}
+		end
+		if context.cameraState == nil then
+			context.cameraState = {
+				x = 0,
+				targetX = 0,
+				mode = "ENTRY",
+				initialized = false,
+				settling = false,
+				entryUnitIds = {},
+				entryOriginalSpeed = {}
+			}
+		end
+		return context.cameraState
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ResetCamera(table context)
+		context.unitWorldX = {}
+		context.cameraState = {
+			x = 0,
+			targetX = 0,
+			mode = "ENTRY",
+			initialized = false,
+			settling = false,
+			entryUnitIds = {},
+			entryOriginalSpeed = {}
+		}
+		self:RenderCameraBackgrounds(context)
+	end
+
+	@ExecSpace("ClientOnly")
+	method number ProjectWorldX(table context, number worldX)
+		local state = self:EnsureCameraState(context)
+		return worldX - (state.x or 0)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RenderCameraUnit(table context, string unitId)
+		local worldX = context.unitWorldX ~= nil and context.unitWorldX[unitId] or nil
+		local entity = _ExpeditionReplayUnitViewLogic:GetUnitEntity(context, unitId)
+		if worldX == nil or not isvalid(entity) then
+			return
+		end
+		entity.UITransformComponent.anchoredPosition = Vector2(
+			self:ProjectWorldX(context, worldX), context.battleGroundY)
+		_ExpeditionReplayMotionPresenterLogic:PositionUnitHUD(context, unitId)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RenderCameraBackgrounds(table context)
+		local state = self:EnsureCameraState(context)
+		local cameraX = state.x or 0
+		local arenaWidth = math.max(1, self:CameraRule("ARENA_TRAVEL_X"))
+		local skyFactor = self:CameraRule("REPLAY_AVATAR_WIDTH") / arenaWidth
+		local layers = {
+			{ entity = context.battleSky, factor = skyFactor },
+			{ entity = context.battleForest, factor = skyFactor * 2 },
+			{ entity = context.battleGround, factor = skyFactor * 2 * 2 }
+		}
+		for _, layer in ipairs(layers) do
+			if isvalid(layer.entity) then
+				local p = layer.entity.UITransformComponent.anchoredPosition
+				layer.entity.UITransformComponent.anchoredPosition = Vector2(-cameraX * layer.factor, p.y)
+			end
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method table ComputeLivingCenter(table context, string kind)
+		local total = 0
+		local count = 0
+		for _, unitId in ipairs(_ExpeditionReplayMotionPresenterLogic:GetReplayUnitIds()) do
+			local definition = _ExpeditionReplayMotionPresenterLogic:GetDefinition(unitId)
+			local worldX = context.unitWorldX ~= nil and context.unitWorldX[unitId] or nil
+			if definition ~= nil and definition.kind == kind and worldX ~= nil
+				and context.deadUnits[unitId] ~= true then
+				total += worldX
+				count += 1
+			end
+		end
+		return { center = count > 0 and total / count or 0, count = count }
+	end
+
+	@ExecSpace("ClientOnly")
+	method number ComputeLivingBoundsCenter(table context)
+		local minimum = nil
+		local maximum = nil
+		for _, unitId in ipairs(_ExpeditionReplayMotionPresenterLogic:GetReplayUnitIds()) do
+			local worldX = context.unitWorldX ~= nil and context.unitWorldX[unitId] or nil
+			if worldX ~= nil and context.deadUnits[unitId] ~= true then
+				minimum = minimum == nil and worldX or math.min(minimum, worldX)
+				maximum = maximum == nil and worldX or math.max(maximum, worldX)
+			end
+		end
+		if minimum == nil or maximum == nil then
+			return 0
+		end
+		return (minimum + maximum) / 2
+	end
+
+	@ExecSpace("ClientOnly")
+	method number ComputeCameraFocusX(table context)
+		local state = self:EnsureCameraState(context)
+		local party = self:ComputeLivingCenter(context, "PARTY")
+		local enemy = self:ComputeLivingCenter(context, "MONSTER")
+		if state.mode == "ENTRY" and party.count > 0 then
+			return party.center + self:CameraRule("REPLAY_AVATAR_WIDTH")
+		end
+		if party.count > 0 and enemy.count > 0 then
+			return self:ComputeLivingBoundsCenter(context)
+		end
+		if party.count > 0 then
+			return party.center
+		end
+		return enemy.center
+	end
+
+	@ExecSpace("ClientOnly")
+	method number ClampCameraX(table context, number cameraX)
+		local state = self:EnsureCameraState(context)
+		local halfArena = self:CameraRule("ARENA_TRAVEL_X") / 2
+		local safeHalfWidth = self:CameraRule("REPLAY_AVATAR_WIDTH") * 2
+		local limit = state.mode == "ENTRY" and halfArena or math.max(0, halfArena - safeHalfWidth)
+		return math.max(-limit, math.min(limit, cameraX))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SnapCameraToFocus(table context)
+		local state = self:EnsureCameraState(context)
+		state.x = self:ClampCameraX(context, self:ComputeCameraFocusX(context))
+		state.targetX = state.x
+		state.initialized = true
+		self:RenderCameraBackgrounds(context)
+		for _, unitId in ipairs(_ExpeditionReplayMotionPresenterLogic:GetReplayUnitIds()) do
+			self:RenderCameraUnit(context, unitId)
+		end
+		log("DE-PRESENTATION CAMERA_SNAP mode=" .. tostring(state.mode)
+			.. " x=" .. tostring(math.floor(state.x)))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SetCameraMode(table context, string mode)
+		local state = self:EnsureCameraState(context)
+		state.mode = string.upper(mode or "COMBAT")
+		state.targetX = self:ClampCameraX(context, self:ComputeCameraFocusX(context))
+		state.settling = true
+		log("DE-PRESENTATION CAMERA_MODE mode=" .. state.mode
+			.. " targetX=" .. tostring(math.floor(state.targetX)))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void BeginUnitEntry(table context, string unitId, boolean fromRight)
+		local state = self:EnsureCameraState(context)
+		local targetX = context.unitTargetX[unitId]
+		if targetX == nil then
+			return
+		end
+		if context.unitSpeedPxPerSec == nil then
+			context.unitSpeedPxPerSec = {}
+		end
+		local distance = self:CameraRule("ARENA_TRAVEL_X") / 2
+		local travelSeconds = math.max(self:CameraRule("MOTION_TICK_SECONDS"),
+			self:CameraRule("COMBAT_INTRO_AMBUSH_REVEAL_SECONDS"))
+		state.entryUnitIds[unitId] = true
+		state.entryOriginalSpeed[unitId] = context.unitSpeedPxPerSec[unitId] or 0
+		context.unitWorldX[unitId] = targetX + (fromRight and distance or -distance)
+		context.unitSpeedPxPerSec[unitId] = distance / travelSeconds
+		self:RenderCameraUnit(context, unitId)
+	end
+
+	@ExecSpace("ClientOnly")
+	method table FinishEntries(table context)
+		local state = self:EnsureCameraState(context)
+		local finished = {}
+		for unitId, _ in pairs(state.entryUnitIds or {}) do
+			local targetX = context.unitTargetX[unitId]
+			if targetX ~= nil then
+				context.unitWorldX[unitId] = targetX
+				context.unitSpeedPxPerSec[unitId] = state.entryOriginalSpeed[unitId] or 0
+				self:RenderCameraUnit(context, unitId)
+				table.insert(finished, unitId)
+			end
+		end
+		state.entryUnitIds = {}
+		state.entryOriginalSpeed = {}
+		self:SetCameraMode(context, "COMBAT")
+		return finished
+	end
+
+	@ExecSpace("ClientOnly")
+	method number UpdateCamera(table context, number delta)
+		local state = self:EnsureCameraState(context)
+		if not state.initialized then
+			self:SnapCameraToFocus(context)
+			return 0
+		end
+		local desired = self:ClampCameraX(context, self:ComputeCameraFocusX(context))
+		local avatarWidth = self:CameraRule("REPLAY_AVATAR_WIDTH")
+		local deadZone = state.mode == "ENTRY" and avatarWidth / 2 or avatarWidth
+		if state.settling == true then
+			state.targetX = desired
+			if math.abs(desired - state.x) <= deadZone / 2 then
+				state.settling = false
+			end
+		elseif desired > state.x + deadZone then
+			state.targetX = desired - deadZone
+		elseif desired < state.x - deadZone then
+			state.targetX = desired + deadZone
+		end
+		state.targetX = self:ClampCameraX(context, state.targetX)
+		local remaining = state.targetX - state.x
+		local smoothRate = 1 / math.max(self:CameraRule("MOTION_DELTA_MAX"),
+			self:CameraRule("MOTION_TICK_SECONDS"))
+		local smoothStep = remaining * math.min(1, smoothRate * delta)
+		local maxSpeed = (self:CameraRule("ARENA_TRAVEL_X") / 2)
+			/ math.max(self:CameraRule("MOTION_TICK_SECONDS"),
+				self:CameraRule("COMBAT_INTRO_AMBUSH_REVEAL_SECONDS"))
+		local maxStep = maxSpeed * delta
+		local cameraDelta = math.max(-maxStep, math.min(maxStep, smoothStep))
+		state.x += cameraDelta
+		self:RenderCameraBackgrounds(context)
+		return cameraDelta
+	end
+
+	@ExecSpace("ClientOnly")
+	method void UpdateCameraAndRender(table context, number delta)
+		local cameraDelta = self:UpdateCamera(context, delta)
+		for _, unitId in ipairs(_ExpeditionReplayMotionPresenterLogic:GetReplayUnitIds()) do
+			local entity = _ExpeditionReplayUnitViewLogic:GetUnitEntity(context, unitId)
+			if isvalid(entity) and context.unitWorldX[unitId] ~= nil then
+				if context.unitMotionStates[unitId] == "ATTACK" then
+					local p = entity.UITransformComponent.anchoredPosition
+					entity.UITransformComponent.anchoredPosition = Vector2(p.x - cameraDelta, p.y)
+					_ExpeditionReplayMotionPresenterLogic:PositionUnitHUD(context, unitId)
+				else
+					self:RenderCameraUnit(context, unitId)
+				end
+			end
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void BeginRivalEntries(table context)
+		for index = 1, 3 do
+			local unitId = "M0" .. tostring(index)
+			if context.unitVisualMode[unitId] == "AVATAR" and context.unitTargetX[unitId] ~= nil then
+				self:BeginUnitEntry(context, unitId, true)
+				_ExpeditionReplayMotionPresenterLogic:SetFacing(context, unitId, false)
+				_ExpeditionReplayMotionPresenterLogic:PlayWalkMotion(context, unitId)
+				log("DE-PRESENTATION INTRO_WALK_IN unit=" .. unitId
+					.. " from=RIGHT targetX=" .. tostring(math.floor(context.unitTargetX[unitId])))
+			end
+		end
+	end
+
 	@ExecSpace("ClientOnly")
 	method void BeginCombatIntro(any facade, table intro)
 		local facadeView = facade
@@ -9,18 +278,25 @@ script ExpeditionCombatIntroPresenterLogic extends Logic
 		local partyHpBars = { facadeView.GuardianHP, facadeView.ScoutHP, facadeView.MageHP }
 		local context = facadeView:BuildReplayContext()
 		for index, unitId in ipairs(partyIds) do
-			local spawnX = facadeView.UnitTargetX[unitId]
+			local spawnX = context.unitTargetX[unitId]
 			local entity = partyEntities[index]
 			if spawnX ~= nil and isvalid(entity) then
-				entity.UITransformComponent.anchoredPosition = Vector2(spawnX, facadeView.BattleGroundY)
 				entity.Enable = true
 				partyHpBars[index].Enable = true
-				facadeView.UnitMotionStates[unitId] = "IDLE"
-				_ExpeditionReplayMotionPresenterLogic:PlayIdleMotion(context, unitId)
-				facadeView:PositionUnitHUD(unitId)
-				log("DE-PRESENTATION INTRO_SPAWN_HELD unit=" .. unitId .. " x=" .. tostring(spawnX))
+				self:BeginUnitEntry(context, unitId, false)
+				_ExpeditionReplayMotionPresenterLogic:SetFacing(context, unitId, true)
+				_ExpeditionReplayMotionPresenterLogic:PlayWalkMotion(context, unitId)
+				log("DE-PRESENTATION INTRO_WALK_IN unit=" .. unitId
+					.. " from=LEFT targetX=" .. tostring(math.floor(spawnX)))
 			end
 		end
+		if string.upper(intro.presentationKind or "") == "RIVAL"
+			and intro.ambushAgainstPlayer ~= true then
+			self:BeginRivalEntries(context)
+		end
+		self:SetCameraMode(context, "ENTRY")
+		self:SnapCameraToFocus(context)
+		facadeView:SyncReplayContext(context)
 		facadeView.AmbushSlash.Enable = false
 		if intro.ambushAgainstPlayer == true then
 			local sprites = { facadeView.SlimeEntity, facadeView.Monster2Entity, facadeView.Monster3Entity }
@@ -72,16 +348,14 @@ script ExpeditionCombatIntroPresenterLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void EndCombatIntro(any facade)
 		local facadeView = facade
-		local partyIds = { "C01", "C02", "C03" }
 		local context = facadeView:BuildReplayContext()
-		for _, unitId in ipairs(partyIds) do
-			if facadeView.UnitTargetX[unitId] ~= nil then
-				_ExpeditionReplayMotionPresenterLogic:PlayIdleMotion(context, unitId)
-			end
+		local finishedUnitIds = self:FinishEntries(context)
+		for _, unitId in ipairs(finishedUnitIds) do
+			_ExpeditionReplayMotionPresenterLogic:PlayIdleMotion(context, unitId)
 		end
+		facadeView:SyncReplayContext(context)
 		facadeView.CombatIntroHideOpponents = false
 		log("DE-PRESENTATION PARTY_ENTRY_COMPLETE")
 	end
 
 end
-
