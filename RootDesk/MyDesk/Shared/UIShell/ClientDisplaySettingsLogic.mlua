@@ -8,13 +8,15 @@ script ClientDisplaySettingsLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void OnBeginPlay()
 		-- Confirms client display settings are available for UI label formatting.
-		log("DE-UI DISPLAY_SETTINGS_READY mode=" .. self.StatLabelMode)
+		local localeId = _PresentationCopyCatalogLogic:CurrentLocaleId()
+		self.StatLabelMode = localeId == "en" and "EN" or "KO"
+		log("DE-UI DISPLAY_SETTINGS_READY locale=" .. localeId)
 	end
 
 	@ExecSpace("ClientOnly")
 	method boolean UsesEnglishStatLabels()
 		-- Returns whether English abbreviations should be shown for stats.
-		return self.StatLabelMode == "EN"
+		return _PresentationCopyCatalogLogic:CurrentLocaleId() == "en"
 	end
 
 	@ExecSpace("ClientOnly")
@@ -29,9 +31,7 @@ script ClientDisplaySettingsLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void SetStatLabelMode(string mode)
 		-- Switches the player-facing stat abbreviation language and clears copy cache.
-		self.StatLabelMode = mode == "EN" and "EN" or "KO"
-		_PresentationCopyCatalogLogic:ClearCache()
-		log("DE-UI DISPLAY_SETTINGS_STAT_MODE mode=" .. self.StatLabelMode)
+		self:SetLocale(mode == "EN" and "en" or "ko")
 	end
 
 	@ExecSpace("ClientOnly")
@@ -41,12 +41,30 @@ script ClientDisplaySettingsLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method boolean SetLocale(string localeId)
+		local changed = _PresentationCopyCatalogLogic:SetLocale(localeId)
+		if not changed then
+			return false
+		end
+		self.StatLabelMode = _PresentationCopyCatalogLogic:CurrentLocaleId() == "en" and "EN" or "KO"
+		_LocalizedUIBindingLogic:ApplyAll()
+		_UIPresentationEventBusLogic:Publish("LOCALIZATION", "LOCALE_CHANGED",
+			_PresentationCopyCatalogLogic:CurrentLocaleId())
+		return true
+	end
+
+	@ExecSpace("ClientOnly")
+	method string CurrentLocaleId()
+		return _PresentationCopyCatalogLogic:CurrentLocaleId()
+	end
+
+	@ExecSpace("ClientOnly")
 	method string StatLabelModeText()
 		-- Builds the settings toggle label for the current mode.
-		if self:UsesEnglishStatLabels() then
-			return _PresentationCopyCatalogLogic:Text("ui.settings.003")
-		end
-		return _PresentationCopyCatalogLogic:Text("ui.settings.002")
+		local option = _LanguageOptionCatalogLogic:GetOption(self:CurrentLocaleId())
+		return option ~= nil
+			and _PresentationCopyCatalogLogic:TextForLocale(option.localeId, option.labelKey)
+			or _PresentationCopyCatalogLogic:Text("ui.settings.010")
 	end
 
 	@ExecSpace("ClientOnly")

@@ -1,0 +1,36 @@
+@Logic
+script LocalizedUIBindingCatalogLogic extends Logic
+
+	property table Bindings = nil
+
+	@ExecSpace("ClientOnly")
+	method boolean EnsureLoaded()
+		if self.Bindings ~= nil then
+			return #self.Bindings > 0
+		end
+		local data = _DataService:GetTable("LocalizedUIBindingData")
+		if data == nil then
+			self.Bindings = {}
+			log_error("DE-UI LOCALIZED_BINDING_DATA_MISSING")
+			return false
+		end
+		local bindings = {}
+		for row = 1, data:GetRowCount() do
+			local uiPath = data:GetCell(row, "uiPath") or ""
+			local localeKey = data:GetCell(row, "localeKey") or ""
+			if uiPath ~= "" and localeKey ~= "" then
+				table.insert(bindings, { uiPath = uiPath, localeKey = localeKey })
+			end
+		end
+		self.Bindings = bindings
+		log("DE-UI LOCALIZED_BINDINGS_READY bindings=" .. tostring(#bindings))
+		return #bindings > 0
+	end
+
+	@ExecSpace("ClientOnly")
+	method table GetBindings()
+		self:EnsureLoaded()
+		return self.Bindings or {}
+	end
+
+end

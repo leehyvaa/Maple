@@ -851,6 +851,15 @@ script ExpeditionDispatchUILogic extends Logic
 
 
 	@ExecSpace("ClientOnly")
+	@EventSender("LocalPlayer")
+	handler OnLocalizationChanged(UIPresentationEvent event)
+		if event.Topic == "LOCALIZATION" and event.Action == "LOCALE_CHANGED"
+				and self.SessionActive then
+			self:SetStep(self.CurrentStep)
+		end
+	end
+
+	@ExecSpace("ClientOnly")
 	method void ResetSession()
 		-- Clears session-scoped UI state before another screen owns presentation.
 		-- Must not call OnEndPlay: that is end-of-life teardown which disconnects every

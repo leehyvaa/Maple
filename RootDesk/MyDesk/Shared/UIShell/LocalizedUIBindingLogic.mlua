@@ -1,0 +1,33 @@
+@Logic
+script LocalizedUIBindingLogic extends Logic
+
+	@ExecSpace("ClientOnly")
+	method void OnBeginPlay()
+		self:ApplyAll()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ApplyAll()
+		local bindings = _LocalizedUIBindingCatalogLogic:GetBindings()
+		if #bindings == 0 then
+			return
+		end
+		local applied = 0
+		local missing = 0
+		for _, binding in ipairs(bindings) do
+			local entity = _EntityService:GetEntityByPath(binding.uiPath)
+			if isvalid(entity) and isvalid(entity.TextGUIRendererComponent) then
+				entity.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text(binding.localeKey)
+				applied += 1
+			elseif isvalid(entity) and isvalid(entity.TextComponent) then
+				entity.TextComponent.Text = _PresentationCopyCatalogLogic:Text(binding.localeKey)
+				applied += 1
+			else
+				missing += 1
+			end
+		end
+		log("DE-UI LOCALIZED_BINDINGS_APPLIED locale=" .. _PresentationCopyCatalogLogic:CurrentLocaleId()
+			.. " applied=" .. tostring(applied) .. " missing=" .. tostring(missing))
+	end
+
+end

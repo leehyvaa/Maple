@@ -836,6 +836,12 @@ script ExpeditionMaintenanceUILogic extends Logic
 		end
 		local operation = event.Action
 		if envelope.ok ~= true then
+			if operation == "UseInjuryRemedy" and envelope.code == "CHARACTER_RUN_LOCKED" then
+				local message = _PresentationCopyCatalogLogic:Text("ui.maintenance.139")
+				self.StatusText.Text = message
+				_NoticePopupLogic:Show(message, "MAINTENANCE_CHARACTER_RUN_LOCKED_RESPONSE")
+				return
+			end
 			self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.maintenance.001") .. tostring(envelope.code)
 			return
 		end
@@ -878,15 +884,16 @@ script ExpeditionMaintenanceUILogic extends Logic
 			self.Bridge:RequestLoadCached("ui-load-" .. _UtilLogic:NewGuid(), false)
 		end
 	end
-
-
+	@ExecSpace("ClientOnly")
+	@EventSender("LocalPlayer")
+	handler OnLocalizationChanged(UIPresentationEvent event)
+		if event.Topic == "LOCALIZATION" and event.Action == "LOCALE_CHANGED" and self.ScreenRoot.Enable then self:Render() end
+	end
 	@ExecSpace("ClientOnly")
 	method void ResetSession()
-		-- Clears session-scoped UI state before another screen owns presentation.
 		-- Must not call OnEndPlay: that is end-of-life teardown which disconnects every
 		-- ButtonClickEvent, and this Logic never re-runs OnBeginPlay to re-wire them.
 		_ExpeditionMaintenanceInteractionSupportLogic:SupportResetSession("default")
 	end
 
 end
-

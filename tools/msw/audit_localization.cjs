@@ -1,0 +1,175 @@
+const fs = require("node:fs");
+const path = require("node:path");
+const { UIBuilder } = require("../../.agents/skills/msw-ui-system/scripts/msw_ui_builder.cjs");
+
+const root = path.resolve(__dirname, "..", "..");
+const catalogRoot = path.join(root, "RootDesk", "MyDesk", "Data", "Catalogs");
+const failures = [];
+
+function parseCsv(text) {
+  const rows = [];
+  let row = [];
+  let field = "";
+  let quoted = false;
+  for (let index = 0; index < text.length; index += 1) {
+    const character = text[index];
+    if (quoted) {
+      if (character === "\"" && text[index + 1] === "\"") {
+        field += "\"";
+        index += 1;
+      } else if (character === "\"") {
+        quoted = false;
+      } else {
+        field += character;
+      }
+    } else if (character === "\"") {
+      quoted = true;
+    } else if (character === ",") {
+      row.push(field);
+      field = "";
+    } else if (character === "\n") {
+      row.push(field.replace(/\r$/, ""));
+      rows.push(row);
+      row = [];
+      field = "";
+    } else {
+      field += character;
+    }
+  }
+  if (field.length > 0 || row.length > 0) {
+    row.push(field.replace(/\r$/, ""));
+    rows.push(row);
+  }
+  if (rows[0]?.[0]) rows[0][0] = rows[0][0].replace(/^\uFEFF/, "");
+  return rows;
+}
+
+function readCsv(name) {
+  return parseCsv(fs.readFileSync(path.join(catalogRoot, name), "utf8"));
+}
+
+function objects(rows) {
+  const header = rows[0] || [];
+  return rows.slice(1).filter((row) => row.some((cell) => cell !== ""))
+    .map((row) => Object.fromEntries(header.map((column, index) => [column, row[index] || ""])));
+}
+
+const localeRows = objects(readCsv("LocaleData.csv"));
+const languageRows = objects(readCsv("LanguageOptionData.csv"))
+  .filter((row) => row.enabled.toLowerCase() === "true");
+const bindingRows = objects(readCsv("LocalizedUIBindingData.csv"));
+const shopRows = objects(readCsv("ShopProductData.csv"))
+  .filter((row) => row.enabled.toLowerCase() === "true");
+const contentKeys = readCsv("ContentLocaleKeys.csv").slice(1)
+  .map((row) => row[0]).filter(Boolean);
+const localeByKey = new Map();
+for (const row of localeRows) {
+  if (localeByKey.has(row.Key)) failures.push(`LOCALE_KEY_DUPLICATE:${row.Key}`);
+  localeByKey.set(row.Key, row);
+}
+const registeredKeys = new Set(contentKeys);
+for (const key of localeByKey.keys()) {
+  if (!registeredKeys.has(key)) failures.push(`LOCALE_KEY_UNREGISTERED:${key}`);
+}
+for (const key of registeredKeys) {
+  if (!localeByKey.has(key)) failures.push(`LOCALE_KEY_ORPHAN:${key}`);
+}
+
+for (const product of shopRows) {
+  const baseKey = `shop.product.${product.productId.toLowerCase()}`;
+  for (const field of ["name", "description", "grant"]) {
+    const key = `${baseKey}.${field}`;
+    if (!localeByKey.has(key)) failures.push(`LOCALE_SHOP_PRODUCT_KEY_MISSING:${product.productId}:${field}`);
+  }
+  const currencyKey = `shop.currency.${product.currencyKey.toLowerCase()}`;
+  if (!localeByKey.has(currencyKey)) failures.push(`LOCALE_SHOP_CURRENCY_KEY_MISSING:${product.currencyKey}`);
+  if (product.walletKey) {
+    const walletKey = `shop.wallet.${product.walletKey.toLowerCase()}`;
+    if (!localeByKey.has(walletKey)) failures.push(`LOCALE_SHOP_WALLET_KEY_MISSING:${product.walletKey}`);
+  }
+}
+
+for (const language of languageRows) {
+  if (!localeRows[0] || !(language.localeId in localeRows[0])) {
+    failures.push(`LOCALE_COLUMN_MISSING:${language.localeId}`);
+    continue;
+  }
+  for (const row of localeRows) {
+    const value = row[language.localeId] || "";
+    if (value === "") failures.push(`LOCALE_VALUE_EMPTY:${row.Key}:${language.localeId}`);
+    if (language.localeId === "en" && /[가-힣]/.test(value)) {
+      failures.push(`LOCALE_ENGLISH_CONTAINS_HANGUL:${row.Key}`);
+    }
+  }
+}
+
+const bindingByPath = new Map();
+for (const binding of bindingRows) {
+  if (bindingByPath.has(binding.uiPath)) failures.push(`LOCALE_UI_PATH_DUPLICATE:${binding.uiPath}`);
+  bindingByPath.set(binding.uiPath, binding.localeKey);
+  if (!localeByKey.has(binding.localeKey)) {
+    failures.push(`LOCALE_UI_KEY_MISSING:${binding.uiPath}:${binding.localeKey}`);
+  }
+}
+
+let uiTextNodes = 0;
+for (const fileName of fs.readdirSync(path.join(root, "ui")).filter((name) => name.endsWith(".ui"))) {
+  const file = `ui/${fileName}`;
+  const builder = UIBuilder.load(path.join(root, file));
+  const paths = new Set(builder.listEntities().map((entity) => entity.path));
+  for (const entity of builder.listEntities()) {
+    const renderer = builder.getComponent(entity.path, "MOD.Core.TextGUIRendererComponent")
+      || builder.getComponent(entity.path, "MOD.Core.TextComponent");
+    if (!renderer || (renderer.Text || "") === "") continue;
+    uiTextNodes += 1;
+    if (!bindingByPath.has(entity.path)) failures.push(`LOCALE_UI_BINDING_MISSING:${entity.path}`);
+  }
+  for (const uiPath of bindingByPath.keys()) {
+    if (uiPath.startsWith(`/ui/${fileName.replace(/\.ui$/, "")}/`) && !paths.has(uiPath)) {
+      failures.push(`LOCALE_UI_PATH_MISSING:${uiPath}`);
+    }
+  }
+}
+
+const directLocalizationAllowlist = new Set(["PresentationCopyCatalogLogic.mlua"]);
+const mluaRoot = path.join(root, "RootDesk", "MyDesk");
+function walk(directory) {
+  const result = [];
+  for (const entry of fs.readdirSync(directory, { withFileTypes: true })) {
+    const full = path.join(directory, entry.name);
+    if (entry.isDirectory()) result.push(...walk(full));
+    else if (entry.name.endsWith(".mlua")) result.push(full);
+  }
+  return result;
+}
+let dynamicUiSurfaces = 0;
+for (const file of walk(mluaRoot)) {
+  const text = fs.readFileSync(file, "utf8");
+  if (text.includes("_LocalizationService") && !directLocalizationAllowlist.has(path.basename(file))) {
+    failures.push(`LOCALE_SERVICE_BYPASS:${path.relative(root, file)}`);
+  }
+  const executableHangul = text.split(/\r?\n/)
+    .filter((line) => !line.trimStart().startsWith("--") && /[가-힣]/.test(line));
+  if (executableHangul.length > 0) failures.push(`LOCALE_MLUA_HARDCODE:${path.relative(root, file)}`);
+  const dynamicUi = path.basename(file).endsWith("UILogic.mlua")
+    && text.includes("_PresentationCopyCatalogLogic:Text")
+    && /method void Open\(/.test(text);
+  if (dynamicUi) {
+    dynamicUiSurfaces += 1;
+    if (!text.includes("handler OnLocalizationChanged(UIPresentationEvent event)")) {
+      failures.push(`LOCALE_DYNAMIC_UI_REFRESH_MISSING:${path.relative(root, file)}`);
+    }
+  }
+}
+
+console.log(JSON.stringify({
+  ok: failures.length === 0,
+  supportedLocales: languageRows.map((row) => row.localeId),
+  localeKeys: localeRows.length,
+  uiBindings: bindingRows.length,
+  uiTextNodes,
+  shopProducts: shopRows.length,
+  dynamicUiSurfaces,
+  failures,
+}, null, 2));
+process.exitCode = failures.length === 0 ? 0 : 1;

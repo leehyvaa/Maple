@@ -149,19 +149,29 @@ script HeadquartersLifecycleSupportLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void SupportWireHeadquartersSettings(HeadquartersUILogic view)
+		view:RefreshSettingsChrome()
 		if isvalid(view.SettingsButton) then
-			view.SettingsButton.Entity.TextGUIRendererComponent.Text =
-				_PresentationCopyCatalogLogic:Text("ui.settings.001")
 			view.Handlers.settings = view.SettingsButton.Entity:ConnectEvent(ButtonClickEvent, view.OpenSettings)
 		end
-		if isvalid(view.StatLabelToggleButton) then
-			view.Handlers.statLabelToggle = view.StatLabelToggleButton.Entity:ConnectEvent(ButtonClickEvent,
-				view.ToggleStatLabelDisplay)
+		if isvalid(view.LanguageDropdownButton) then
+			view.Handlers.languageDropdown = view.LanguageDropdownButton.Entity:ConnectEvent(ButtonClickEvent,
+				view.ToggleLanguageDropdown)
+		end
+		view.Handlers.languageOptions = {}
+		for index = 1, 8 do
+			local button = view:GetLanguageOptionButton(index)
+			if isvalid(button) then
+				local optionIndex = index
+				view.Handlers.languageOptions[index] = button.Entity:ConnectEvent(ButtonClickEvent, function()
+					view:SelectLanguageOption(optionIndex)
+				end)
+			end
 		end
 		if isvalid(view.SettingsBackButton) then
-			view.SettingsBackButton.Entity.TextGUIRendererComponent.Text =
-				_PresentationCopyCatalogLogic:Text("ui.settings.005")
-			view.Handlers.settingsBack = view.SettingsBackButton.Entity:ConnectEvent(ButtonClickEvent, view.Back)
+			view.Handlers.settingsBack = view.SettingsBackButton.Entity:ConnectEvent(ButtonClickEvent, function()
+				view.LanguageDropdownOpen = false
+				view:Back()
+			end)
 		end
 	end
 
@@ -242,8 +252,15 @@ script HeadquartersLifecycleSupportLogic extends Logic
 		if view.Handlers.settings ~= nil and isvalid(view.SettingsButton) then
 			view.SettingsButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.settings)
 		end
-		if view.Handlers.statLabelToggle ~= nil and isvalid(view.StatLabelToggleButton) then
-			view.StatLabelToggleButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.statLabelToggle)
+		if view.Handlers.languageDropdown ~= nil and isvalid(view.LanguageDropdownButton) then
+			view.LanguageDropdownButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.languageDropdown)
+		end
+		for index = 1, 8 do
+			local button = view:GetLanguageOptionButton(index)
+			local optionSubscription = view.Handlers.languageOptions[index]
+			if optionSubscription ~= nil and isvalid(button) then
+				button.Entity:DisconnectEvent(ButtonClickEvent, optionSubscription)
+			end
 		end
 		if view.Handlers.settingsBack ~= nil and isvalid(view.SettingsBackButton) then
 			view.SettingsBackButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.settingsBack)

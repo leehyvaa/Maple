@@ -3,6 +3,58 @@ script PresentationCopyCatalogLogic extends Logic
 
 	property table CachedTextByKey = nil
 
+	property string SelectedLocaleId = ""
+
+	@ExecSpace("ClientOnly")
+	method string CurrentLocaleId()
+		if self.SelectedLocaleId == "" then
+			self.SelectedLocaleId =
+				_LanguageOptionCatalogLogic:ResolveLocale(_LocalizationService.CurrentLocaleId)
+		end
+		return self.SelectedLocaleId
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean SetLocale(string localeId)
+		local option = _LanguageOptionCatalogLogic:GetOption(localeId)
+		if option == nil then
+			return false
+		end
+		local normalized = option.localeId
+		if self.SelectedLocaleId == normalized then
+			return true
+		end
+		self.SelectedLocaleId = normalized
+		self:ClearCache()
+		log("DE-UI LOCALE_CHANGED locale=" .. normalized)
+		return true
+	end
+
+	@ExecSpace("ClientOnly")
+	method string TextForLocale(string localeId, string localeKey)
+		if localeKey == nil or localeKey == "" then
+			return ""
+		end
+		local resolvedLocaleId = _LanguageOptionCatalogLogic:ResolveLocale(localeId)
+		local translator = _LocalizationService:GetTranslatorForLocale(resolvedLocaleId)
+		local localized = translator ~= nil and translator:GetText(localeKey) or ""
+		if localized == nil or localized == "" then
+			log_error("DE-UI COPY_MISSING key=" .. tostring(localeKey) .. " locale=" .. resolvedLocaleId)
+			return localeKey
+		end
+		-- LocaleData CSV preserves quotes around fields that need leading/trailing
+		-- whitespace or contain commas.  The MSW translator returns those outer
+		-- CSV quotes as literal copy, so normalize them at the StringDatabase
+		-- boundary instead of leaking CSV storage details into every UI caller.
+		if string.len(localized) >= 2
+				and string.sub(localized, 1, 1) == "\""
+				and string.sub(localized, -1, -1) == "\"" then
+			localized = string.sub(localized, 2, -2)
+		end
+		local normalized, replacementCount = string.gsub(localized, "\\n", "\n")
+		return normalized
+	end
+
 	@ExecSpace("ClientOnly")
 	method string Text(string localeKey)
 		-- LocaleDataSet is the single source of truth for player-visible copy.
@@ -13,17 +65,14 @@ script PresentationCopyCatalogLogic extends Logic
 		if self.CachedTextByKey == nil then
 			self.CachedTextByKey = {}
 		end
-		local cached = self.CachedTextByKey[localeKey]
+		local localeId = self:CurrentLocaleId()
+		local cacheKey = localeId .. ":" .. localeKey
+		local cached = self.CachedTextByKey[cacheKey]
 		if cached ~= nil then
 			return cached
 		end
-		local localized = _LocalizationService:GetText(localeKey)
-		if localized == nil or localized == "" then
-			log_error("DE-UI COPY_MISSING key=" .. tostring(localeKey))
-			return localeKey
-		end
-		local normalized, replacementCount = string.gsub(localized, "\\n", "\n")
-		self.CachedTextByKey[localeKey] = normalized
+		local normalized = self:TextForLocale(localeId, localeKey)
+		self.CachedTextByKey[cacheKey] = normalized
 		return normalized
 	end
 

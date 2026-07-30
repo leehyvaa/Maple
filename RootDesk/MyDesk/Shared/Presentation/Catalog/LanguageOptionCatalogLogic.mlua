@@ -1,0 +1,78 @@
+@Logic
+script LanguageOptionCatalogLogic extends Logic
+
+	property table Options = nil
+
+	property table ById = nil
+
+	@ExecSpace("ClientOnly")
+	method boolean EnsureLoaded()
+		if self.Options ~= nil and self.ById ~= nil then
+			return #self.Options > 0
+		end
+		local data = _DataService:GetTable("LanguageOptionData")
+		if data == nil then
+			self.Options = {}
+			self.ById = {}
+			log_error("DE-UI LANGUAGE_CATALOG_MISSING")
+			return false
+		end
+		local options = {}
+		local byId = {}
+		for row = 1, data:GetRowCount() do
+			local localeId = string.lower(data:GetCell(row, "localeId") or "")
+			local labelKey = data:GetCell(row, "labelKey") or ""
+			local sortOrder = tonumber(data:GetCell(row, "sortOrder")) or row
+			local enabled = string.lower(data:GetCell(row, "enabled") or "") == "true"
+			if enabled and localeId ~= "" and labelKey ~= "" then
+				if byId[localeId] ~= nil then
+					log_error("DE-UI LANGUAGE_CATALOG_DUPLICATE locale=" .. localeId)
+					self.Options = {}
+					self.ById = {}
+					return false
+				end
+				local option = { localeId = localeId, labelKey = labelKey, sortOrder = sortOrder }
+				byId[localeId] = option
+				table.insert(options, option)
+			end
+		end
+		table.sort(options, function(left, right)
+			if left.sortOrder == right.sortOrder then
+				return left.localeId < right.localeId
+			end
+			return left.sortOrder < right.sortOrder
+		end)
+		self.Options = options
+		self.ById = byId
+		log("DE-UI LANGUAGE_CATALOG_READY options=" .. tostring(#options))
+		return #options > 0
+	end
+
+	@ExecSpace("ClientOnly")
+	method table GetOptions()
+		self:EnsureLoaded()
+		return self.Options or {}
+	end
+
+	@ExecSpace("ClientOnly")
+	method table GetOption(string localeId)
+		self:EnsureLoaded()
+		return self.ById ~= nil and self.ById[string.lower(localeId or "")] or nil
+	end
+
+	@ExecSpace("ClientOnly")
+	method string ResolveLocale(string requestedLocaleId)
+		self:EnsureLoaded()
+		local requested = string.lower(requestedLocaleId or "")
+		if self.ById ~= nil and self.ById[requested] ~= nil then
+			return requested
+		end
+		local language = string.match(requested, "^([^%-_]+)")
+		if language ~= nil and self.ById ~= nil and self.ById[language] ~= nil then
+			return language
+		end
+		local options = self.Options or {}
+		return options[1] ~= nil and options[1].localeId or "ko"
+	end
+
+end

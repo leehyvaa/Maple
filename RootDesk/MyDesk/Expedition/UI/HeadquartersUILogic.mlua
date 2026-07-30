@@ -112,9 +112,31 @@ script HeadquartersUILogic extends Logic
 
 	property ButtonComponent SettingsButton = "2b83dd28-629b-4343-a23d-504bc265a192"
 
-	property ButtonComponent StatLabelToggleButton = "8a7520dd-a323-4b4a-a1d3-1e721e5fd6d0"
+	property ButtonComponent LanguageDropdownButton = "8a7520dd-a323-4b4a-a1d3-1e721e5fd6d0"
 
 	property TextGUIRendererComponent SettingsBodyText = "f2f280a6-e2cc-4fd7-842c-0f65fb70250f"
+
+	property TextGUIRendererComponent LanguageFieldLabel = "4995a8a8-367e-4d74-816b-18976c3c4e48"
+
+	property Entity LanguageDropdownPanel = "ae238497-8f73-450f-9dc2-6ec97a0296e3"
+
+	property ScrollLayoutGroupComponent LanguageScrollList = "1a9fa9cd-4682-42a8-8933-bb0b6775f9e0"
+
+	property ButtonComponent LanguageOption1Button = "8b10f184-dbc4-48fe-9057-d76eff59e8da"
+
+	property ButtonComponent LanguageOption2Button = "b05596a6-a0ac-4aa9-9626-10d93f95179d"
+
+	property ButtonComponent LanguageOption3Button = "f8697851-8871-45d2-bf81-3b9da1fdde08"
+
+	property ButtonComponent LanguageOption4Button = "c0a6ea14-d267-4e36-8147-8306a4580a6e"
+
+	property ButtonComponent LanguageOption5Button = "33ee8b58-50b7-4b9b-a335-e5d7ea26df97"
+
+	property ButtonComponent LanguageOption6Button = "c0ba136e-e0b1-4a17-b6e7-ab5b848bc272"
+
+	property ButtonComponent LanguageOption7Button = "a5434586-035c-4c66-afcb-07d646438645"
+
+	property ButtonComponent LanguageOption8Button = "221828cf-7504-409e-bc05-631486d44fdc"
 
 	property ButtonComponent SettingsBackButton = "330e1252-ff51-42f2-896d-31dd6c964782"
 
@@ -131,6 +153,10 @@ script HeadquartersUILogic extends Logic
 	property integer ToastTimerId = 0
 
 	property string FirstEscapePromptedOfferId = ""
+
+	property table LanguageOptionIds = nil
+
+	property boolean LanguageDropdownOpen = false
 
 	@ExecSpace("ClientOnly")
 	method table GetScreenOrder()
@@ -208,6 +234,9 @@ script HeadquartersUILogic extends Logic
 		for id, entity in pairs(self.ScreenEntities) do
 			entity.Enable = id == screenId
 		end
+		if screenId ~= "SETTINGS" then
+			self.LanguageDropdownOpen = false
+		end
 		self.CurrentScreen = screenId
 		_UIScreenStateLogic:SetProductSection(screenId)
 		self.CurrentState = state
@@ -232,14 +261,70 @@ script HeadquartersUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void RefreshSettingsScreen()
-		-- Refreshes settings copy and the active stat-label mode toggle.
+		-- Refreshes settings copy and the data-driven language dropdown.
 		if isvalid(self.SettingsBodyText) then
 			self.SettingsBodyText.Text = _PresentationCopyCatalogLogic:Text("ui.settings.004")
 		end
-		if isvalid(self.StatLabelToggleButton) then
-			self.StatLabelToggleButton.Entity.TextGUIRendererComponent.Text =
-				_ClientDisplaySettingsLogic:StatLabelModeText()
+		if isvalid(self.LanguageFieldLabel) then
+			self.LanguageFieldLabel.Text = _PresentationCopyCatalogLogic:Text("ui.settings.006")
 		end
+		local options = _LanguageOptionCatalogLogic:GetOptions()
+		local currentLocaleId = _ClientDisplaySettingsLogic:CurrentLocaleId()
+		local currentOption = _LanguageOptionCatalogLogic:GetOption(currentLocaleId)
+		local currentLabel = currentOption ~= nil
+			and _PresentationCopyCatalogLogic:TextForLocale(currentOption.localeId, currentOption.labelKey)
+			or _PresentationCopyCatalogLogic:Text("ui.settings.010")
+		if isvalid(self.LanguageDropdownButton) then
+			self.LanguageDropdownButton.Entity.TextGUIRendererComponent.Text =
+				_PresentationCopyCatalogLogic:Text("ui.settings.009") .. " " .. currentLabel
+				.. (self.LanguageDropdownOpen and "  ▲" or "  ▼")
+		end
+		self.LanguageOptionIds = {}
+		for index = 1, 8 do
+			local button = self:GetLanguageOptionButton(index)
+			local option = options[index]
+			if isvalid(button) then
+				button.Entity.Enable = option ~= nil
+				if option ~= nil then
+					self.LanguageOptionIds[index] = option.localeId
+					local label = _PresentationCopyCatalogLogic:TextForLocale(option.localeId, option.labelKey)
+					button.Entity.TextGUIRendererComponent.Text =
+						(option.localeId == currentLocaleId and "✓  " or "") .. label
+				end
+			end
+		end
+		if isvalid(self.LanguageDropdownPanel) then
+			self.LanguageDropdownPanel.Enable = self.LanguageDropdownOpen
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method ButtonComponent GetLanguageOptionButton(integer index)
+		local buttons = {
+			self.LanguageOption1Button, self.LanguageOption2Button,
+			self.LanguageOption3Button, self.LanguageOption4Button,
+			self.LanguageOption5Button, self.LanguageOption6Button,
+			self.LanguageOption7Button, self.LanguageOption8Button
+		}
+		return buttons[index]
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RefreshSettingsChrome()
+		if isvalid(self.SettingsButton) then
+			self.SettingsButton.Entity.TextGUIRendererComponent.Text =
+				_PresentationCopyCatalogLogic:Text("ui.settings.001")
+		end
+		if isvalid(self.SettingsBackButton) then
+			self.SettingsBackButton.Entity.TextGUIRendererComponent.Text =
+				_PresentationCopyCatalogLogic:Text("ui.settings.005")
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void RefreshLocalizedView()
+		self:RefreshSettingsChrome()
+		self:Navigate(self.CurrentScreen, self.CurrentState, false)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -249,11 +334,24 @@ script HeadquartersUILogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method void ToggleStatLabelDisplay()
-		-- Flips Korean/English combat-stat abbreviations and refreshes the settings screen.
-		_ClientDisplaySettingsLogic:ToggleStatLabelMode()
+	method void ToggleLanguageDropdown()
+		self.LanguageDropdownOpen = not self.LanguageDropdownOpen
 		self:RefreshSettingsScreen()
-		self:ShowToast(_ClientDisplaySettingsLogic:StatLabelModeText())
+		if self.LanguageDropdownOpen and isvalid(self.LanguageScrollList) then
+			self.LanguageScrollList:ResetScrollPosition(UITransformAxis.Vertical)
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SelectLanguageOption(integer index)
+		local localeId = self.LanguageOptionIds ~= nil and self.LanguageOptionIds[index] or ""
+		if localeId == "" or not _ClientDisplaySettingsLogic:SetLocale(localeId) then
+			return
+		end
+		self.LanguageDropdownOpen = false
+		self:RefreshSettingsChrome()
+		self:Navigate("SETTINGS", "CONTENT", false)
+		log("DE-UI SETTINGS_LANGUAGE_SELECTED locale=" .. localeId)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -721,6 +819,15 @@ script HeadquartersUILogic extends Logic
 			self:HandleHeadquartersSeasonResult(operation, result)
 		end
 		self:SetState("CONTENT", _PresentationCopyCatalogLogic:Text("ui.headquarters.011"))
+	end
+
+	@ExecSpace("ClientOnly")
+	@EventSender("LocalPlayer")
+	handler OnLocalizationChanged(UIPresentationEvent event)
+		if event.Topic ~= "LOCALIZATION" or event.Action ~= "LOCALE_CHANGED" then
+			return
+		end
+		self:RefreshLocalizedView()
 	end
 
 

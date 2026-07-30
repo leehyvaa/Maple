@@ -1,0 +1,84 @@
+@Logic
+script NoticePopupLogic extends Logic
+
+	property Entity PopupRoot = nil
+
+	property Entity MessageEntity = nil
+
+	property Entity OkEntity = nil
+
+	property Entity CancelEntity = nil
+
+	property any OkHandler = nil
+
+	property any CancelHandler = nil
+
+	@ExecSpace("ClientOnly")
+	method void OnBeginPlay()
+		-- Owns the hidden shared PopupGroup from an always-running shell Logic.
+		self:Initialize()
+		log("DE-UI NOTICE_POPUP_READY")
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Initialize()
+		if not isvalid(self.PopupRoot) then
+			self.PopupRoot = _EntityService:GetEntityByPath("/ui/PopupGroup")
+			self.MessageEntity = _EntityService:GetEntityByPath(
+				"/ui/PopupGroup/PopupBack/PopupPanel/PopupMessage")
+			self.OkEntity = _EntityService:GetEntityByPath(
+				"/ui/PopupGroup/PopupBack/PopupPanel/PopupBtnOK")
+			self.CancelEntity = _EntityService:GetEntityByPath(
+				"/ui/PopupGroup/PopupBack/PopupPanel/PopupBtnCancel")
+		end
+		if isvalid(self.PopupRoot) then
+			self.PopupRoot.Enable = false
+		end
+		if isvalid(self.OkEntity) and self.OkHandler == nil then
+			self.OkHandler = self.OkEntity:ConnectEvent(ButtonClickEvent, self.Hide)
+		end
+		if isvalid(self.CancelEntity) and self.CancelHandler == nil then
+			self.CancelHandler = self.CancelEntity:ConnectEvent(ButtonClickEvent, self.Hide)
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Show(string message, string reason)
+		-- Presents a single-action notice without replacing the underlying screen owner.
+		if not isvalid(self.PopupRoot) then
+			self:Initialize()
+		end
+		if not isvalid(self.PopupRoot) or not isvalid(self.MessageEntity) or not isvalid(self.OkEntity) then
+			log_warning("DE-UI NOTICE_POPUP_UNAVAILABLE reason=" .. tostring(reason))
+			return
+		end
+		self.MessageEntity.TextComponent.Text = message
+		local buttonPosition = self.OkEntity.UITransformComponent.anchoredPosition
+		self.OkEntity.UITransformComponent.anchoredPosition = Vector2(0, buttonPosition.y)
+		if isvalid(self.CancelEntity) then
+			self.CancelEntity.Enable = false
+		end
+		self.PopupRoot.Enable = true
+		log("DE-UI NOTICE_POPUP_OPEN reason=" .. tostring(reason))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Hide()
+		if isvalid(self.PopupRoot) then
+			self.PopupRoot.Enable = false
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnEndPlay()
+		if isvalid(self.OkEntity) and self.OkHandler ~= nil then
+			self.OkEntity:DisconnectEvent(ButtonClickEvent, self.OkHandler)
+		end
+		if isvalid(self.CancelEntity) and self.CancelHandler ~= nil then
+			self.CancelEntity:DisconnectEvent(ButtonClickEvent, self.CancelHandler)
+		end
+		self.OkHandler = nil
+		self.CancelHandler = nil
+	end
+
+end

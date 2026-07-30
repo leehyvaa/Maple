@@ -236,6 +236,25 @@ script ShopUILogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method string ProductCopy(table product, string field)
+		if product == nil or product.productId == nil or product.productId == "" then
+			return ""
+		end
+		return _PresentationCopyCatalogLogic:Text(
+			"shop.product." .. string.lower(product.productId) .. "." .. field)
+	end
+
+	@ExecSpace("ClientOnly")
+	method string CurrencyCopy(string currencyKey)
+		return _PresentationCopyCatalogLogic:Text("shop.currency." .. string.lower(currencyKey or ""))
+	end
+
+	@ExecSpace("ClientOnly")
+	method string WalletCopy(string walletKey)
+		return _PresentationCopyCatalogLogic:Text("shop.wallet." .. string.lower(walletKey or ""))
+	end
+
+	@ExecSpace("ClientOnly")
 	method void Open()
 		-- Opens the owning client UI surface.
 		self.ScreenRoot.Enable = true
@@ -400,7 +419,7 @@ script ShopUILogic extends Logic
 		local quantity = math.max(1, math.min(maximum, self.SelectedQuantity))
 		self.SelectedQuantity = quantity
 		self.PurchaseInFlight = true
-		self.StatusText.Text = product.displayName
+		self.StatusText.Text = self:ProductCopy(product, "name")
 			.. " "
 			.. tostring(quantity)
 			.. _PresentationCopyCatalogLogic:Text("ui.shop.008")
@@ -443,7 +462,7 @@ script ShopUILogic extends Logic
 			local walletKey = string.sub(code, #prefix + 1)
 			for _, row in ipairs(self.Snapshot.balanceRows or {}) do
 				if row.walletKey == walletKey then
-					return row.label .. _PresentationCopyCatalogLogic:Text("ui.shop.009")
+					return self:CurrencyCopy(row.walletKey) .. _PresentationCopyCatalogLogic:Text("ui.shop.009")
 				end
 			end
 		end
@@ -473,13 +492,14 @@ script ShopUILogic extends Logic
 		local balances = self.Snapshot.balances or {}
 		local balanceParts = {}
 		for _, row in ipairs(self.Snapshot.balanceRows or {}) do
-			table.insert(balanceParts, row.label .. " " .. tostring(balances[row.walletKey] or row.amount or 0))
+			table.insert(balanceParts,
+				self:CurrencyCopy(row.walletKey) .. " " .. tostring(balances[row.walletKey] or row.amount or 0))
 		end
 		self.BalanceText.Text = table.concat(balanceParts, "  ·  ")
 			.. (self.Snapshot.makerTestBalance and _PresentationCopyCatalogLogic:Text("ui.shop.017") or "")
 		local inventoryParts = {}
 		for _, row in ipairs(self.Snapshot.inventoryRows or {}) do
-			table.insert(inventoryParts, row.label .. " " .. tostring(row.amount or 0))
+			table.insert(inventoryParts, self:WalletCopy(row.walletKey) .. " " .. tostring(row.amount or 0))
 		end
 		self.InventoryText.Text = _PresentationCopyCatalogLogic:Text("ui.shop.018") .. table.concat(inventoryParts, " · ")
 		self.CashTabButton.Enable = not self.PurchaseInFlight
@@ -507,9 +527,11 @@ script ShopUILogic extends Logic
 			descText.Entity.Enable = visible
 			priceText.Entity.Enable = visible
 			if visible then
-				nameText.Text = product.displayName
-				descText.Text = product.description .. _PresentationCopyCatalogLogic:Text("ui.shop.023") .. product.grantLabel
-				priceText.Text = product.currencyLabel .. " " .. tostring(product.price)
+				nameText.Text = self:ProductCopy(product, "name")
+				descText.Text = self:ProductCopy(product, "description")
+					.. _PresentationCopyCatalogLogic:Text("ui.shop.023")
+					.. self:ProductCopy(product, "grant")
+				priceText.Text = self:CurrencyCopy(product.currencyKey) .. " " .. tostring(product.price)
 				button.Entity.TextGUIRendererComponent.Text = product.productId == self.SelectedProductId
 					and _PresentationCopyCatalogLogic:Text("ui.shop.024")
 					or _PresentationCopyCatalogLogic:Text("ui.shop.025")
@@ -534,9 +556,9 @@ script ShopUILogic extends Logic
 		self.PurchaseButton.Enable = selected ~= nil and maximum >= self.SelectedQuantity and not self.PurchaseInFlight
 		self.SelectionText.Text = selected ~= nil
 				and (_PresentationCopyCatalogLogic:Text("ui.shop.026")
-				.. selected.displayName
+				.. self:ProductCopy(selected, "name")
 				.. "  /  "
-				.. selected.currencyLabel
+				.. self:CurrencyCopy(selected.currencyKey)
 				.. " "
 				.. tostring(totalPrice)
 				.. (maximum < 1 and _PresentationCopyCatalogLogic:Text("ui.shop.027") or ""))
@@ -629,10 +651,11 @@ script ShopUILogic extends Logic
 		if operation == "PurchaseShop" then
 			local result = payload.result or {}
 			self.PurchaseInFlight = false
+			local resultProduct = { productId = tostring(result.productId or "") }
 			self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.shop.033")
-				.. tostring(result.grantLabel
-				or result.productId
-				or _PresentationCopyCatalogLogic:Text("ui.shop.034"))
+				.. (resultProduct.productId ~= ""
+					and self:ProductCopy(resultProduct, "grant")
+					or _PresentationCopyCatalogLogic:Text("ui.shop.034"))
 				.. _PresentationCopyCatalogLogic:Text("ui.shop.035") .. tostring(result.orderQuantity or 1)
 			self.SelectedProductId = ""
 			self.SelectedQuantity = 1
@@ -644,6 +667,15 @@ script ShopUILogic extends Logic
 		self:Render()
 	end
 
+
+	@ExecSpace("ClientOnly")
+	@EventSender("LocalPlayer")
+	handler OnLocalizationChanged(UIPresentationEvent event)
+		if event.Topic == "LOCALIZATION" and event.Action == "LOCALE_CHANGED"
+				and self.ScreenRoot.Enable then
+			self:Render()
+		end
+	end
 
 	@ExecSpace("ClientOnly")
 	method void ResetSession()
