@@ -17,7 +17,7 @@ script PlayerSaveCoordinatorComponent extends Component
 
 	@ExecSpace("ServerOnly")
 	method void Initialize()
-		-- Performs initialize within the script's declared authority.
+		-- Starts every persisted aggregate at generation zero after bootstrap hydration completes.
 		self.DomainGenerations = {}
 		self.SavedDomainGenerations = {}
 		for _, key in ipairs(self:GetStorageKeys()) do
@@ -30,7 +30,7 @@ script PlayerSaveCoordinatorComponent extends Component
 
 	@ExecSpace("ServerOnly")
 	method void MarkDomainDirty(string key)
-		-- Performs mark domain dirty within the script's declared authority.
+		-- Advances both the named aggregate and account-wide generations for dirty-only saves.
 		if self.DomainGenerations == nil then
 			self:Initialize()
 		end
@@ -44,7 +44,7 @@ script PlayerSaveCoordinatorComponent extends Component
 
 	@ExecSpace("ServerOnly")
 	method void MarkDomainsDirty(table keys)
-		-- Performs mark domains dirty within the script's declared authority.
+		-- Applies the same validated generation bump to each aggregate changed by one operation.
 		for _, key in ipairs(keys) do
 			self:MarkDomainDirty(key)
 		end
@@ -52,7 +52,7 @@ script PlayerSaveCoordinatorComponent extends Component
 
 	@ExecSpace("ServerOnly")
 	method boolean IsDirty()
-		-- Returns whether the current state satisfies the dirty condition.
+		-- Detects unsaved work by comparing each live generation with its last acknowledged snapshot.
 		if self.DomainGenerations == nil then
 			return false
 		end
@@ -66,7 +66,7 @@ script PlayerSaveCoordinatorComponent extends Component
 
 	@ExecSpace("ServerOnly")
 	method table GetDirtyKeys()
-		-- Returns dirty keys for the current caller.
+		-- Preserves registry order while selecting only aggregates whose generations diverged.
 		local keys = {}
 		if self.DomainGenerations == nil then
 			return keys
@@ -81,7 +81,7 @@ script PlayerSaveCoordinatorComponent extends Component
 
 	@ExecSpace("ServerOnly")
 	method table SnapshotGenerations(table keys)
-		-- Performs snapshot generations within the script's declared authority.
+		-- Captures pre-write generations so mutations during I/O remain dirty after acknowledgement.
 		local result = {}
 		for _, key in ipairs(keys) do
 			result[key] = self.DomainGenerations[key] or 0
@@ -91,7 +91,7 @@ script PlayerSaveCoordinatorComponent extends Component
 
 	@ExecSpace("ServerOnly")
 	method void AcknowledgeSaved(any successKeys, table savedGenerations)
-		-- Performs acknowledge saved within the script's declared authority.
+		-- Marks only successful keys whose live generation still matches the pre-write snapshot.
 		if successKeys == nil then
 			return
 		end
@@ -157,7 +157,7 @@ script PlayerSaveCoordinatorComponent extends Component
 
 	@ExecSpace("ServerOnly")
 	method boolean SaveAtomicKeysAndWait(table keys, string reason)
-		-- Performs save atomic keys and wait within the script's declared authority.
+		-- Commits an explicit aggregate set transactionally after codec and payload-size validation.
 		if keys == nil or #keys == 0 then
 			return true
 		end
@@ -209,7 +209,7 @@ script PlayerSaveCoordinatorComponent extends Component
 
 	@ExecSpace("ServerOnly")
 	method boolean SaveDirtyAndWait(string reason)
-		-- Performs save dirty and wait within the script's declared authority.
+		-- Writes the current dirty set in one batch and enforces the one-call autosave budget.
 		local keys = self:GetDirtyKeys()
 		if #keys == 0 then
 			return true
@@ -235,7 +235,14 @@ script PlayerSaveCoordinatorComponent extends Component
 		end
 		local savedGenerations = self:SnapshotGenerations(keys)
 		local storage = _DataStorageService:GetUserDataStorage(self.Entity.PlayerComponent.ProfileCode)
+		local storageWriteCalls = 0
+		storageWriteCalls += 1
 		local code, successKeys = storage:BatchSetAndWait(values)
+		local writeBudget = _PersistenceBootstrapWriteBatchLogic:ReportAutosaveWriteBudget(
+			storageWriteCalls, reason)
+		if not writeBudget.ok then
+			return false
+		end
 		self:AcknowledgeSaved(successKeys, savedGenerations)
 		if code ~= 0 or not _MasterDataValueLogic:ContainsEveryKey(successKeys, keys) then
 			log_error("DE-PH3 BATCH_SAVE_FAILED reason=" .. reason .. " code=" .. tostring(code))

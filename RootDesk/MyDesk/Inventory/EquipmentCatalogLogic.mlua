@@ -10,16 +10,7 @@ script EquipmentCatalogLogic extends Logic
 	property table BySlot = nil
 
 	property boolean IsReady = false
-	@ExecSpace("ServerOnly")
-	method table ValidationFail(string code, string dataSet, integer row, string column)
-		return _ValidationResultLogic:Fail(code, dataSet, row, column)
-	end
 
-	@ExecSpace("ServerOnly")
-	method boolean FailCatalog(string code, string dataSet, integer row, string column)
-		self:ValidationFail(code, dataSet, row, column)
-		return false
-	end
 
 
 
@@ -46,7 +37,7 @@ script EquipmentCatalogLogic extends Logic
 		for row = 1, dataSet:GetRowCount() do
 			local enabled = dataSet:GetCell(row, "enabled")
 			if enabled ~= "true" and enabled ~= "false" then
-				return self:FailCatalog("DE-DATA EQUIPMENT_ROW_INVALID", "EquipmentCatalogData", row, "")
+				return _ValidationResultLogic:FailFalse("DE-DATA EQUIPMENT_ROW_INVALID", "EquipmentCatalogData", row, "")
 			end
 			if enabled == "true" then
 				local templateId = dataSet:GetCell(row, "templateId") or ""
@@ -62,11 +53,11 @@ script EquipmentCatalogLogic extends Logic
 					or sortOrder < 1 or seenSortOrders[slot .. ":" .. tostring(sortOrder)]
 					or level == nil or level ~= math.floor(level) or level < 1
 					or powerScore == nil or powerScore ~= math.floor(powerScore) or powerScore <= 0 then
-					return self:FailCatalog("DE-DATA EQUIPMENT_ROW_INVALID", "EquipmentCatalogData", row, "")
+					return _ValidationResultLogic:FailFalse("DE-DATA EQUIPMENT_ROW_INVALID", "EquipmentCatalogData", row, "")
 				end
 				local options = _SkillCatalogCodecLogic:DecodeOptionalJsonCell(dataSet, row, "optionsJson")
 				if type(options) ~= "table" then
-					return self:FailCatalog("DE-DATA EQUIPMENT_ROW_INVALID", "EquipmentCatalogData", row, "")
+					return _ValidationResultLogic:FailFalse("DE-DATA EQUIPMENT_ROW_INVALID", "EquipmentCatalogData", row, "")
 				end
 				local entry = { id = templateId, name = displayName, slot = slot,
 					level = level, power_score = powerScore, options = options,
@@ -111,12 +102,12 @@ script EquipmentCatalogLogic extends Logic
 			local templateId = aliasDataSet:GetCell(row, "templateId") or ""
 			local aliasKind = aliasDataSet:GetCell(row, "aliasKind") or ""
 			if enabled ~= "true" and enabled ~= "false" then
-				return self:FailCatalog("DE-DATA EQUIPMENT_ROW_INVALID", "EquipmentCatalogData", row, "")
+				return _ValidationResultLogic:FailFalse("DE-DATA EQUIPMENT_ROW_INVALID", "EquipmentCatalogData", row, "")
 			end
 			if alias == "" or templateId == "" or aliasKind == "" or seenAliases[alias]
 				or templates[templateId] == nil or templates[templateId].id ~= templateId
 				or templates[alias] ~= nil then
-				return self:FailCatalog("DE-DATA EQUIPMENT_ROW_INVALID", "EquipmentCatalogData", row, "")
+				return _ValidationResultLogic:FailFalse("DE-DATA EQUIPMENT_ROW_INVALID", "EquipmentCatalogData", row, "")
 			end
 			seenAliases[alias] = true
 			if enabled == "true" then
@@ -135,13 +126,13 @@ script EquipmentCatalogLogic extends Logic
 			return true
 		end
 		if not _CombatRuntimeCatalogLogic:EnsureLoaded() then
-			return self:FailCatalog("DE-DATA EQUIPMENT_ROW_INVALID", "EquipmentCatalogData", 0, "")
+			return _ValidationResultLogic:FailFalse("DE-DATA EQUIPMENT_ROW_INVALID", "EquipmentCatalogData", 0, "")
 		end
 		local dataSet = _DataService:GetTable("EquipmentCatalogData")
 		local aliasDataSet = _DataService:GetTable("EquipmentAliasData")
 		if dataSet == nil or dataSet:GetRowCount() < 1
 			or aliasDataSet == nil or aliasDataSet:GetRowCount() < 1 then
-			return self:FailCatalog("DE-DATA EQUIPMENT_DATASET_MISSING", "EquipmentCatalogData", 0, "")
+			return _ValidationResultLogic:FailFalse("DE-DATA EQUIPMENT_DATASET_MISSING", "EquipmentCatalogData", 0, "")
 		end
 		local parsed = self:EnsureLoaded_ParseTemplateRows(dataSet)
 		if parsed == nil or parsed.templates == nil then
@@ -164,7 +155,7 @@ script EquipmentCatalogLogic extends Logic
 		end
 		if #templateOrder < 1 or #parsed.bySlot.WEAPON < 1 or #parsed.bySlot.ARMOR < 1
 			or #parsed.bySlot.ACCESSORY < 1 then
-			return self:FailCatalog("DE-DATA EQUIPMENT_ROW_INVALID", "EquipmentCatalogData", 0, "")
+			return _ValidationResultLogic:FailFalse("DE-DATA EQUIPMENT_ROW_INVALID", "EquipmentCatalogData", 0, "")
 		end
 		self.Templates = parsed.templates
 		self.TemplateOrder = templateOrder
@@ -172,7 +163,7 @@ script EquipmentCatalogLogic extends Logic
 		self.IsReady = true
 		if not self:ValidateCatalog() then
 			self.IsReady = false
-			return self:FailCatalog("DE-DATA EQUIPMENT_ROW_INVALID", "EquipmentCatalogData", 0, "")
+			return _ValidationResultLogic:FailFalse("DE-DATA EQUIPMENT_ROW_INVALID", "EquipmentCatalogData", 0, "")
 		end
 		return true
 	end

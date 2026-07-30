@@ -228,7 +228,8 @@ script ExpeditionReplayMotionPresenterLogic extends Logic
 		if delta <= 0 or delta > self:Rule("MOTION_DELTA_MAX") then
 			delta = self:Rule("MOTION_TICK_SECONDS")
 		end
-		for _, unitId in ipairs(self:GetReplayUnitIds()) do
+		self:EnsureCache()
+		for _, unitId in ipairs(self.OrderedUnitIds) do
 			local targetX = context.unitTargetX[unitId]
 			local entity = self:GetUnitEntity(context, unitId)
 			local state = context.unitMotionStates[unitId]
@@ -429,5 +430,4 @@ script ExpeditionReplayMotionPresenterLogic extends Logic
 	end
 
 end
-
 

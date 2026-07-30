@@ -18,16 +18,7 @@ script ManualExplorationPresentationCatalogLogic extends Logic
 	property table Colors = nil
 
 	property boolean IsReady = false
-	@ExecSpace("ServerOnly")
-	method table ValidationFail(string code, string dataSet, integer row, string column)
-		return _ValidationResultLogic:Fail(code, dataSet, row, column)
-	end
 
-	@ExecSpace("ServerOnly")
-	method boolean FailCatalog(string code, string dataSet, integer row, string column)
-		self:ValidationFail(code, dataSet, row, column)
-		return false
-	end
 
 
 
@@ -380,7 +371,7 @@ script ManualExplorationPresentationCatalogLogic extends Logic
 			return true
 		end
 		if not _ExpeditionPresentationRuleCatalogLogic:EnsureLoaded() then
-			return self:FailCatalog("DE-DATA MANUAL_EXPLORATION_PRESENTATION_CATALOG_INVALID", "", 0, "")
+			return _ValidationResultLogic:FailFalse("DE-DATA MANUAL_EXPLORATION_PRESENTATION_CATALOG_INVALID", "", 0, "")
 		end
 		local ruleData = _DataService:GetTable("ManualPresentationRuleData")
 		local themeData = _DataService:GetTable("ManualThemeColorData")
@@ -388,39 +379,39 @@ script ManualExplorationPresentationCatalogLogic extends Logic
 		local patternData = _DataService:GetTable("ManualMiniGamePatternData")
 		local colorData = _DataService:GetTable("ManualStyleColorData")
 		if ruleData == nil or themeData == nil or layoutData == nil or patternData == nil or colorData == nil then
-			return self:FailCatalog("DE-DATA MANUAL_EXPLORATION_PRESENTATION_CATALOG_INVALID", "", 0, "")
+			return _ValidationResultLogic:FailFalse("DE-DATA MANUAL_EXPLORATION_PRESENTATION_CATALOG_INVALID", "", 0, "")
 		end
 		
 		local numberResult = self:LoadPresentationNumberRules(ruleData)
 		if numberResult.ok ~= true then
-			return self:FailCatalog("DE-DATA MANUAL_EXPLORATION_PRESENTATION_CATALOG_INVALID", "", 0, "")
+			return _ValidationResultLogic:FailFalse("DE-DATA MANUAL_EXPLORATION_PRESENTATION_CATALOG_INVALID", "", 0, "")
 		end
 		local numberRules = numberResult.numberRules
 		
 		local themeResult = self:LoadPresentationThemes(themeData)
 		if themeResult.ok ~= true then
-			return self:FailCatalog("DE-DATA MANUAL_EXPLORATION_PRESENTATION_CATALOG_INVALID", "", 0, "")
+			return _ValidationResultLogic:FailFalse("DE-DATA MANUAL_EXPLORATION_PRESENTATION_CATALOG_INVALID", "", 0, "")
 		end
 		local themes = themeResult.themes
 		local orderedThemes = themeResult.orderedThemes
 		
 		local layoutResult = self:LoadPresentationLayouts(layoutData)
 		if layoutResult.ok ~= true then
-			return self:FailCatalog("DE-DATA MANUAL_EXPLORATION_PRESENTATION_CATALOG_INVALID", "", 0, "")
+			return _ValidationResultLogic:FailFalse("DE-DATA MANUAL_EXPLORATION_PRESENTATION_CATALOG_INVALID", "", 0, "")
 		end
 		local layouts = layoutResult.layouts
 		local layoutItems = layoutResult.layoutItems
 		
 		local patternResult = self:LoadPresentationPatterns(patternData, numberRules)
 		if patternResult.ok ~= true then
-			return self:FailCatalog("DE-DATA MANUAL_EXPLORATION_PRESENTATION_CATALOG_INVALID", "", 0, "")
+			return _ValidationResultLogic:FailFalse("DE-DATA MANUAL_EXPLORATION_PRESENTATION_CATALOG_INVALID", "", 0, "")
 		end
 		local patterns = patternResult.patterns
 		local patternItems = patternResult.patternItems
 		
 		local colorResult = self:LoadPresentationColors(colorData)
 		if colorResult.ok ~= true then
-			return self:FailCatalog("DE-DATA MANUAL_EXPLORATION_PRESENTATION_CATALOG_INVALID", "", 0, "")
+			return _ValidationResultLogic:FailFalse("DE-DATA MANUAL_EXPLORATION_PRESENTATION_CATALOG_INVALID", "", 0, "")
 		end
 		local colors = colorResult.colors
 		

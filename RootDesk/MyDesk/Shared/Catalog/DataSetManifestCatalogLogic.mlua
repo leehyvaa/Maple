@@ -1,0 +1,37 @@
+@Logic
+script DataSetManifestCatalogLogic extends Logic
+
+	@ExecSpace("ServerOnly")
+	method integer GetDeclaredMinimum(string dataSetName)
+		-- Reads one unambiguous minimum-row declaration from the central dataset manifest.
+		local manifest = _DataService:GetTable("DataSetManifestData")
+		if manifest == nil then
+			return -1
+		end
+		local minimum = -1
+		for row = 1, manifest:GetRowCount() do
+			if manifest:GetCell(row, "dataSetName") == dataSetName then
+				if minimum >= 0 then
+					return -1
+				end
+				minimum = tonumber(manifest:GetCell(row, "minRows")) or -1
+			end
+		end
+		if not _MasterDataValueLogic:IsInteger(minimum) or minimum < 1 then
+			return -1
+		end
+		return minimum
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean HasDeclaredRows(any data, string dataSetName)
+		-- Ensures the dataset exists and satisfies the operator-owned manifest declaration.
+		local dataHandle = data
+		if data == nil then
+			return nil
+		end
+		local minimum = self:GetDeclaredMinimum(dataSetName)
+		return minimum >= 1 and dataHandle:GetRowCount() >= minimum
+	end
+
+end

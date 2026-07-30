@@ -8,16 +8,7 @@ script CharacterRelationshipCatalogLogic extends Logic
 	property table Levels = nil
 
 	property boolean IsReady = false
-	@ExecSpace("ServerOnly")
-	method table ValidationFail(string code, string dataSet, integer row, string column)
-		return _ValidationResultLogic:Fail(code, dataSet, row, column)
-	end
 
-	@ExecSpace("ServerOnly")
-	method boolean FailCatalog(string code, string dataSet, integer row, string column)
-		self:ValidationFail(code, dataSet, row, column)
-		return false
-	end
 
 
 
@@ -40,7 +31,7 @@ script CharacterRelationshipCatalogLogic extends Logic
 		local data = _DataService:GetTable("CharacterRelationshipRuleData")
 		local levelData = _DataService:GetTable("CharacterRelationshipLevelData")
 		if data == nil or data:GetRowCount() < 1 or levelData == nil or levelData:GetRowCount() < 1 then
-			return self:FailCatalog("DE-DATA CHARACTER_RELATIONSHIP_CATALOG_INVALID", "", 0, "")
+			return _ValidationResultLogic:FailFalse("DE-DATA CHARACTER_RELATIONSHIP_CATALOG_INVALID", "", 0, "")
 		end
 		local numbers = {}
 		local strings = {}
@@ -48,22 +39,22 @@ script CharacterRelationshipCatalogLogic extends Logic
 			local ruleId = data:GetCell(row, "ruleId") or ""
 			local valueKind = string.upper(data:GetCell(row, "valueKind") or "")
 			if ruleId == "" or numbers[ruleId] ~= nil or strings[ruleId] ~= nil then
-				return self:FailCatalog("DE-DATA CHARACTER_RELATIONSHIP_CATALOG_INVALID", "", 0, "")
+				return _ValidationResultLogic:FailFalse("DE-DATA CHARACTER_RELATIONSHIP_CATALOG_INVALID", "", 0, "")
 			end
 			if valueKind == "NUMBER" then
 				local value = tonumber(data:GetCell(row, "numberValue"))
 				if value == nil or value ~= math.floor(value) or value < 0 then
-					return self:FailCatalog("DE-DATA CHARACTER_RELATIONSHIP_CATALOG_INVALID", "", 0, "")
+					return _ValidationResultLogic:FailFalse("DE-DATA CHARACTER_RELATIONSHIP_CATALOG_INVALID", "", 0, "")
 				end
 				numbers[ruleId] = value
 			elseif valueKind == "STRING" then
 				local value = data:GetCell(row, "stringValue") or ""
 				if value == "" then
-					return self:FailCatalog("DE-DATA CHARACTER_RELATIONSHIP_CATALOG_INVALID", "", 0, "")
+					return _ValidationResultLogic:FailFalse("DE-DATA CHARACTER_RELATIONSHIP_CATALOG_INVALID", "", 0, "")
 				end
 				strings[ruleId] = value
 			else
-				return self:FailCatalog("DE-DATA CHARACTER_RELATIONSHIP_CATALOG_INVALID", "", 0, "")
+				return _ValidationResultLogic:FailFalse("DE-DATA CHARACTER_RELATIONSHIP_CATALOG_INVALID", "", 0, "")
 			end
 		end
 		local levels = {}
@@ -75,7 +66,7 @@ script CharacterRelationshipCatalogLogic extends Logic
 			if levelData:GetCell(row, "enabled") ~= "true" or level == nil or level ~= math.floor(level)
 				or level ~= row or minPoints == nil or minPoints ~= math.floor(minPoints)
 				or minPoints < 0 or minPoints <= previousPoints or note == "" then
-				return self:FailCatalog("DE-DATA CHARACTER_RELATIONSHIP_CATALOG_INVALID", "", 0, "")
+				return _ValidationResultLogic:FailFalse("DE-DATA CHARACTER_RELATIONSHIP_CATALOG_INVALID", "", 0, "")
 			end
 			levels[level] = { level = level, minPoints = minPoints, operatorNote = note }
 			previousPoints = minPoints
@@ -91,16 +82,16 @@ script CharacterRelationshipCatalogLogic extends Logic
 			"HALL_MIN_BOSS_WINS", "HALL_PASSIVE_PER_CHARACTER_BP", "HALL_PASSIVE_MAX_BP"
 			}) do
 			if numbers[ruleId] == nil then
-				return self:FailCatalog("DE-DATA CHARACTER_RELATIONSHIP_CATALOG_INVALID", "", 0, "")
+				return _ValidationResultLogic:FailFalse("DE-DATA CHARACTER_RELATIONSHIP_CATALOG_INVALID", "", 0, "")
 			end
 		end
 		for _, ruleId in ipairs({ "BOND_DIALOGUE_BOSS", "BOND_DIALOGUE_VICTORY", "BOND_DIALOGUE_DEFEAT" }) do
 			if strings[ruleId] == nil then
-				return self:FailCatalog("DE-DATA CHARACTER_RELATIONSHIP_CATALOG_INVALID", "", 0, "")
+				return _ValidationResultLogic:FailFalse("DE-DATA CHARACTER_RELATIONSHIP_CATALOG_INVALID", "", 0, "")
 			end
 		end
 		if numbers.RELATIONSHIP_CARRY_SCALE < 1 or numbers.PASSIVE_BP_TO_MILLI_DIVISOR < 1 then
-			return self:FailCatalog("DE-DATA CHARACTER_RELATIONSHIP_CATALOG_INVALID", "", 0, "")
+			return _ValidationResultLogic:FailFalse("DE-DATA CHARACTER_RELATIONSHIP_CATALOG_INVALID", "", 0, "")
 		end
 		self.Numbers = numbers
 		self.Strings = strings

@@ -8,16 +8,7 @@ script PersonalityCatalogLogic extends Logic
 	property integer TotalWeight = 0
 
 	property boolean IsReady = false
-	@ExecSpace("ServerOnly")
-	method table ValidationFail(string code, string dataSet, integer row, string column)
-		return _ValidationResultLogic:Fail(code, dataSet, row, column)
-	end
 
-	@ExecSpace("ServerOnly")
-	method boolean FailCatalog(string code, string dataSet, integer row, string column)
-		self:ValidationFail(code, dataSet, row, column)
-		return false
-	end
 
 
 
@@ -38,7 +29,7 @@ script PersonalityCatalogLogic extends Logic
 	method boolean FailLoad(string code)
 		-- Records one stable validation code without exposing a partially built catalog.
 		self.LastErrorCode = code or "PERSONALITY_CATALOG_INVALID"
-		self:ValidationFail(code, "", 0, "")
+		_ValidationResultLogic:Fail(code, "", 0, "")
 		return false
 	end
 
@@ -46,28 +37,6 @@ script PersonalityCatalogLogic extends Logic
 	method any CopyValue(any value)
 		-- Recursively detaches public snapshots from the catalog's mutable backing tables.
 		return _MasterDataValueLogic:CopyValue(value)
-	end
-
-	@ExecSpace("ServerOnly")
-	method integer GetDeclaredMinimum()
-		-- Resolves the single manifest declaration that protects the personality dataset from accidental truncation.
-		local manifest = _DataService:GetTable("DataSetManifestData")
-		if manifest == nil then
-			return -1
-		end
-		local minimum = -1
-		for row = 1, manifest:GetRowCount() do
-			if manifest:GetCell(row, "dataSetName") == "PersonalityData" then
-				if minimum >= 0 then
-					return -1
-				end
-				minimum = tonumber(manifest:GetCell(row, "minRows")) or -1
-			end
-		end
-		if not _MasterDataValueLogic:IsInteger(minimum) or minimum < 1 then
-			return -1
-		end
-		return minimum
 	end
 
 	@ExecSpace("ServerOnly")
@@ -114,7 +83,7 @@ script PersonalityCatalogLogic extends Logic
 			local spec = type(key) == "string" and specs[key] or nil
 			if spec == nil or not _MasterDataValueLogic:IsInteger(value)
 				or value < spec.minimum or value > spec.maximum then
-				return self:FailCatalog("DE-DATA PERSONALITY_CATALOG_INVALID", "", 0, "")
+				return _ValidationResultLogic:FailFalse("DE-DATA PERSONALITY_CATALOG_INVALID", "", 0, "")
 			end
 		end
 		return true
@@ -124,12 +93,12 @@ script PersonalityCatalogLogic extends Logic
 	method any LoadDefinitions()
 		-- Builds a complete ordered catalog locally and returns it only after all rows and relationships pass validation.
 		local data = _DataService:GetTable("PersonalityData")
-		local declaredMinimum = self:GetDeclaredMinimum()
+		local declaredMinimum = _DataSetManifestCatalogLogic:GetDeclaredMinimum("PersonalityData")
 		-- Each rejection below names its own reason and coordinate. The method still returns nil
 		-- (callers treat nil as "catalog unusable"), but an operator can now tell a missing table
 		-- apart from one bad row apart from a missing required tag.
 		if data == nil or declaredMinimum < 1 or data:GetRowCount() < declaredMinimum then
-			self:ValidationFail("DE-DATA PERSONALITY_CATALOG_ROW_COUNT_INVALID", "PersonalityData", 0,
+			_ValidationResultLogic:Fail("DE-DATA PERSONALITY_CATALOG_ROW_COUNT_INVALID", "PersonalityData", 0,
 				"rowCount")
 			return nil
 		end
@@ -150,14 +119,14 @@ script PersonalityCatalogLogic extends Logic
 				or seenTags[tag] or not _MasterDataValueLogic:IsInteger(sortOrder) or sortOrder < 1
 				or seenSortOrders[sortOrder] or not _MasterDataValueLogic:IsInteger(weight) or weight < 0
 				or modifiers == nil or not self:ValidateModifiers(modifiers, modifierSpecs) then
-				self:ValidationFail("DE-DATA PERSONALITY_CATALOG_ROW_INVALID", "PersonalityData", row, tag)
+				_ValidationResultLogic:Fail("DE-DATA PERSONALITY_CATALOG_ROW_INVALID", "PersonalityData", row, tag)
 				return nil
 			end
 			seenTags[tag] = true
 			seenSortOrders[sortOrder] = true
 			if enabledRaw == "true" then
 				if weight < 1 then
-					self:ValidationFail("DE-DATA PERSONALITY_CATALOG_ENABLED_WEIGHT_INVALID",
+					_ValidationResultLogic:Fail("DE-DATA PERSONALITY_CATALOG_ENABLED_WEIGHT_INVALID",
 						"PersonalityData", row, "weight")
 					return nil
 				end
@@ -172,7 +141,7 @@ script PersonalityCatalogLogic extends Logic
 		end
 		for sortOrder = 1, data:GetRowCount() do
 			if not seenSortOrders[sortOrder] then
-				self:ValidationFail("DE-DATA PERSONALITY_CATALOG_SORT_ORDER_GAP", "PersonalityData",
+				_ValidationResultLogic:Fail("DE-DATA PERSONALITY_CATALOG_SORT_ORDER_GAP", "PersonalityData",
 					sortOrder, "sortOrder")
 				return nil
 			end
@@ -181,13 +150,13 @@ script PersonalityCatalogLogic extends Logic
 			if definitionsByTag[tag] == nil then
 				-- A required trait disabled or absent is the failure most likely to look like a
 				-- balance quirk rather than a data fault, so the tag itself is named.
-				self:ValidationFail("DE-DATA PERSONALITY_CATALOG_REQUIRED_TAG_MISSING", "PersonalityData",
+				_ValidationResultLogic:Fail("DE-DATA PERSONALITY_CATALOG_REQUIRED_TAG_MISSING", "PersonalityData",
 					0, tag)
 				return nil
 			end
 		end
 		if #weightedDefinitions < 1 or totalWeight < 1 then
-			self:ValidationFail("DE-DATA PERSONALITY_CATALOG_POOL_EMPTY", "PersonalityData", 0,
+			_ValidationResultLogic:Fail("DE-DATA PERSONALITY_CATALOG_POOL_EMPTY", "PersonalityData", 0,
 				"weight")
 			return nil
 		end

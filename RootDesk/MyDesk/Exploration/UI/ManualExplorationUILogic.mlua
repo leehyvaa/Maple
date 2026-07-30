@@ -132,6 +132,14 @@ script ManualExplorationUILogic extends Logic
 
 	property any Handlers = nil
 
+	property Entity CachedEdgeLayer = nil
+
+	property Entity CachedNodeLayer = nil
+
+	property Entity CachedRivalLayer = nil
+
+	property any CachedArrowEntities = nil
+
 	property any Manual = nil
 
 	property any Run = nil
@@ -173,6 +181,12 @@ script ManualExplorationUILogic extends Logic
 	property any PendingRivalOrigins = nil
 
 	property string LastTraceNoticeKey = ""
+
+	property string MapGraphRenderSignature = ""
+
+	property string MapDetailRenderSignature = ""
+
+	property string MapThemeRenderSignature = ""
 
 	property integer ActivityTimerId = 0
 
@@ -226,6 +240,8 @@ script ManualExplorationUILogic extends Logic
 	method void OnBeginPlay()
 		_ManualExplorationRequestPollSupportLogic:RegisterView("default", self)
 		_ManualExplorationMapGraphPresenterLogic:RegisterView("default", self)
+		self:CacheMapLayers()
+		self.CachedArrowEntities = {}
 		-- Delegates OnBeginPlay while this class preserves its public compatibility boundary.
 		_ManualExplorationRequestPollSupportLogic:SupportOnBeginPlay("default")
 		log("DE-U4 MANUAL_REQUEST_PHASE_READY phase=" .. self.RequestPhase)
@@ -266,6 +282,10 @@ script ManualExplorationUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void Open(string payloadJson)
 		-- Delegates Open while this class preserves its public compatibility boundary.
+		self:CacheMapLayers()
+		self.MapGraphRenderSignature = ""
+		self.MapDetailRenderSignature = ""
+		self.MapThemeRenderSignature = ""
 		_ManualExplorationMapGraphPresenterLogic:SupportOpen("default", payloadJson)
 	end
 
@@ -354,6 +374,10 @@ script ManualExplorationUILogic extends Logic
 	method void Close()
 		-- Delegates Close while this class preserves its public compatibility boundary.
 		_ManualExplorationRequestPollSupportLogic:SupportClose("default")
+		self.MapGraphRenderSignature = ""
+		self.MapDetailRenderSignature = ""
+		self.MapThemeRenderSignature = ""
+		self:InvalidateEntityCaches()
 	end
 
 	@ExecSpace("ClientOnly")
@@ -447,15 +471,42 @@ script ManualExplorationUILogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method void CacheMapLayers()
+		-- Resolves stable UI bindings once per open session instead of on every marker tick.
+		self.CachedEdgeLayer = _EntityService:GetEntityByPath(
+			"/ui/ManualExplorationUI/ScreenRoot/Window/MapPanel/EdgeLayer")
+		self.CachedNodeLayer = _EntityService:GetEntityByPath(
+			"/ui/ManualExplorationUI/ScreenRoot/Window/MapPanel/NodeLayer")
+		self.CachedRivalLayer = _EntityService:GetEntityByPath(
+			"/ui/ManualExplorationUI/ScreenRoot/Window/MapPanel/RivalLayer")
+	end
+
+	@ExecSpace("ClientOnly")
+	method void InvalidateEntityCaches()
+		-- Entity bindings are temporary presentation state and may be rebuilt after close.
+		self.CachedEdgeLayer = nil
+		self.CachedNodeLayer = nil
+		self.CachedRivalLayer = nil
+		self.CachedArrowEntities = {}
+	end
+
+	@ExecSpace("ClientOnly")
 	method void ApplyMapCamera(Vector2 focusPosition)
 		-- The map layers move opposite the focused squad while the player marker remains centered.
 		local offset = Vector2(-focusPosition.x, -focusPosition.y)
-		local layerNames = { "EdgeLayer", "NodeLayer", "RivalLayer" }
-		for _, layerName in ipairs(layerNames) do
-			local layer = _EntityService:GetEntityByPath("/ui/ManualExplorationUI/ScreenRoot/Window/MapPanel/" .. layerName)
-			if isvalid(layer) then
-				layer.UITransformComponent.anchoredPosition = offset
-			end
+		if not isvalid(self.CachedEdgeLayer)
+			or not isvalid(self.CachedNodeLayer)
+			or not isvalid(self.CachedRivalLayer) then
+			self:CacheMapLayers()
+		end
+		if isvalid(self.CachedEdgeLayer) then
+			self.CachedEdgeLayer.UITransformComponent.anchoredPosition = offset
+		end
+		if isvalid(self.CachedNodeLayer) then
+			self.CachedNodeLayer.UITransformComponent.anchoredPosition = offset
+		end
+		if isvalid(self.CachedRivalLayer) then
+			self.CachedRivalLayer.UITransformComponent.anchoredPosition = offset
 		end
 		if isvalid(self.PartyMarker) then
 			self.PartyMarker.UITransformComponent.anchoredPosition = Vector2(0, 0)
@@ -736,9 +787,18 @@ script ManualExplorationUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method Entity GetArrowEntity(integer index)
-		-- Returns arrow entity for the current caller.
-		return _EntityService:GetEntityByPath("/ui/ManualExplorationUI/ScreenRoot/ActivityRoot/MiniGamePopup/ArrowPanel/Arrow"
-			.. tostring(index))
+		-- Resolves each stable arrow binding during round setup; timer ticks reuse it.
+		if self.CachedArrowEntities == nil then
+			self.CachedArrowEntities = {}
+		end
+		local arrow = self.CachedArrowEntities[index]
+		if not isvalid(arrow) then
+			arrow = _EntityService:GetEntityByPath(
+				"/ui/ManualExplorationUI/ScreenRoot/ActivityRoot/MiniGamePopup/ArrowPanel/Arrow"
+					.. tostring(index))
+			self.CachedArrowEntities[index] = arrow
+		end
+		return arrow
 	end
 
 	@ExecSpace("ClientOnly")

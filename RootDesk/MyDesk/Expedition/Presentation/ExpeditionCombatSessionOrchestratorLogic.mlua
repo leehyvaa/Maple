@@ -105,10 +105,12 @@ script ExpeditionCombatSessionOrchestratorLogic extends Logic
 		end
 		local usesMonsterFSM = false
 		self:StartMotionInterpolation(facade)
-		log("DE-PRESENTATION BATTLE_VIEW_VISIBLE mainWindow=" .. tostring(facadeView.MainWindow.Enable)
-			.. " battlePanel=" .. tostring(facadeView.BattlePanel.Enable)
-			.. " avatarStage=" .. tostring(facadeView.AvatarStage.Enable)
-			.. " monsterFSM=" .. tostring(usesMonsterFSM))
+		if not Environment:IsPublishedPlay() then
+			log("DE-PRESENTATION BATTLE_VIEW_VISIBLE mainWindow=" .. tostring(facadeView.MainWindow.Enable)
+				.. " battlePanel=" .. tostring(facadeView.BattlePanel.Enable)
+				.. " avatarStage=" .. tostring(facadeView.AvatarStage.Enable)
+				.. " monsterFSM=" .. tostring(usesMonsterFSM))
+		end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -136,10 +138,14 @@ script ExpeditionCombatSessionOrchestratorLogic extends Logic
 				facadeView.AvatarStage.Enable = false
 				facadeView.MainWindow.Enable = false
 				facadeView.NodeScreen.Enable = false
-				log("DE-PRESENTATION AUTO_BATTLE_VIEW_RELEASED")
+				if not Environment:IsPublishedPlay() then
+					log("DE-PRESENTATION AUTO_BATTLE_VIEW_RELEASED")
+				end
 			end
-			log("DE-PRESENTATION POST_COMBAT_AUTO_TRANSITION owner=" .. completedOwner
-				.. " delay=" .. tostring(facadeView.PostCombatTransitionSeconds))
+			if not Environment:IsPublishedPlay() then
+				log("DE-PRESENTATION POST_COMBAT_AUTO_TRANSITION owner=" .. completedOwner
+					.. " delay=" .. tostring(facadeView.PostCombatTransitionSeconds))
+			end
 			if completedOwner == "MANUAL" then
 				_UIScreenStateLogic:Navigate("RESUME_MANUAL", "")
 				return
@@ -162,7 +168,9 @@ script ExpeditionCombatSessionOrchestratorLogic extends Logic
 			return
 		end
 		self:StartMotionInterpolation(facade)
-		log("DE-REPLAY REPLAY_MOTION_ACTIVE")
+		if not Environment:IsPublishedPlay() then
+			log("DE-REPLAY REPLAY_MOTION_ACTIVE")
+		end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -175,7 +183,9 @@ script ExpeditionCombatSessionOrchestratorLogic extends Logic
 		if facadeView.MotionTimerId == 0 then
 			log_error("DE-PRESENTATION MOTION_TIMER_FAILED")
 		end
-		log("DE-PRESENTATION MOTION_INTERPOLATION source=ExpeditionPresentationRuleData")
+		if not Environment:IsPublishedPlay() then
+			log("DE-PRESENTATION MOTION_INTERPOLATION source=ExpeditionPresentationRuleData")
+		end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -274,4 +284,3 @@ script ExpeditionCombatSessionOrchestratorLogic extends Logic
 	end
 
 end
-

@@ -8,16 +8,7 @@ script SkillEconomyCatalogLogic extends Logic
 	property table StarterEquipmentByRole = nil
 
 	property boolean IsReady = false
-	@ExecSpace("ServerOnly")
-	method table ValidationFail(string code, string dataSet, integer row, string column)
-		return _ValidationResultLogic:Fail(code, dataSet, row, column)
-	end
 
-	@ExecSpace("ServerOnly")
-	method boolean FailCatalog(string code, string dataSet, integer row, string column)
-		self:ValidationFail(code, dataSet, row, column)
-		return false
-	end
 
 
 
@@ -29,7 +20,7 @@ script SkillEconomyCatalogLogic extends Logic
 			local enabled = economyData:GetCell(row, "enabled")
 			local grade = string.upper(economyData:GetCell(row, "grade") or "")
 			if enabled ~= "true" and enabled ~= "false" then
-				return self:FailCatalog("DE-DATA SKILL_ECONOMY_CATALOG_INVALID", "", 0, "")
+				return _ValidationResultLogic:FailFalse("DE-DATA SKILL_ECONOMY_CATALOG_INVALID", "", 0, "")
 			end
 			if enabled == "true" then
 				local entry = { lowerGrade = string.upper(economyData:GetCell(row, "lowerGrade") or ""),
@@ -52,7 +43,7 @@ script SkillEconomyCatalogLogic extends Logic
 					or entry.awakeningPotentialCap == nil or entry.awakeningPotentialCap < 0
 					or entry.exchangeCost > 0 and entry.exchangeSkillId == ""
 					or entry.awakeningPotentialCap > 0 and entry.awakeningStoneId == "" then
-					return self:FailCatalog("DE-DATA SKILL_ECONOMY_CATALOG_INVALID", "", 0, "")
+					return _ValidationResultLogic:FailFalse("DE-DATA SKILL_ECONOMY_CATALOG_INVALID", "", 0, "")
 				end
 				seenEconomyPriorities[entry.uiPriority] = true
 				gradeEconomy[grade] = entry
@@ -60,12 +51,12 @@ script SkillEconomyCatalogLogic extends Logic
 		end
 		for _, grade in ipairs({ "LOW", "MID", "HIGH", "TOP" }) do
 			if gradeEconomy[grade] == nil then
-				return self:FailCatalog("DE-DATA SKILL_ECONOMY_CATALOG_INVALID", "", 0, "")
+				return _ValidationResultLogic:FailFalse("DE-DATA SKILL_ECONOMY_CATALOG_INVALID", "", 0, "")
 			end
 		end
 		for _, entry in pairs(gradeEconomy) do
 			if entry.lowerGrade ~= "" and gradeEconomy[entry.lowerGrade] == nil then
-				return self:FailCatalog("DE-DATA SKILL_ECONOMY_CATALOG_INVALID", "", 0, "")
+				return _ValidationResultLogic:FailFalse("DE-DATA SKILL_ECONOMY_CATALOG_INVALID", "", 0, "")
 			end
 		end
 		return gradeEconomy
@@ -78,18 +69,18 @@ script SkillEconomyCatalogLogic extends Logic
 			local enabled = engravingData:GetCell(row, "enabled")
 			local tier = string.upper(engravingData:GetCell(row, "tier") or "")
 			if enabled ~= "true" and enabled ~= "false" then
-				return self:FailCatalog("DE-DATA SKILL_ECONOMY_CATALOG_INVALID", "", 0, "")
+				return _ValidationResultLogic:FailFalse("DE-DATA SKILL_ECONOMY_CATALOG_INVALID", "", 0, "")
 			end
 			if enabled == "true" then
 				local amount = tonumber(engravingData:GetCell(row, "amount"))
 				local costs = _SkillCatalogCodecLogic:DecodeOptionalJsonCell(engravingData, row, "costJson")
 				if tier == "" or engravingRules[tier] ~= nil or amount == nil or amount < 1
 					or type(costs) ~= "table" then
-					return self:FailCatalog("DE-DATA SKILL_ECONOMY_CATALOG_INVALID", "", 0, "")
+					return _ValidationResultLogic:FailFalse("DE-DATA SKILL_ECONOMY_CATALOG_INVALID", "", 0, "")
 				end
 				for resourceId, cost in pairs(costs) do
 					if type(resourceId) ~= "string" or resourceId == "" or type(cost) ~= "number" or cost < 0 then
-						return self:FailCatalog("DE-DATA SKILL_ECONOMY_CATALOG_INVALID", "", 0, "")
+						return _ValidationResultLogic:FailFalse("DE-DATA SKILL_ECONOMY_CATALOG_INVALID", "", 0, "")
 					end
 				end
 				engravingRules[tier] = { tier = tier, amount = amount, costs = costs }
@@ -105,7 +96,7 @@ script SkillEconomyCatalogLogic extends Logic
 			local enabled = starterData:GetCell(row, "enabled")
 			local role = string.upper(starterData:GetCell(row, "role") or "")
 			if enabled ~= "true" and enabled ~= "false" then
-				return self:FailCatalog("DE-DATA SKILL_ECONOMY_CATALOG_INVALID", "", 0, "")
+				return _ValidationResultLogic:FailFalse("DE-DATA SKILL_ECONOMY_CATALOG_INVALID", "", 0, "")
 			end
 			if enabled == "true" then
 				local entry = { weapon = starterData:GetCell(row, "weaponTemplateId"),
@@ -113,7 +104,7 @@ script SkillEconomyCatalogLogic extends Logic
 					accessory = starterData:GetCell(row, "accessoryTemplateId") }
 				if role == "" or starterEquipmentByRole[role] ~= nil or entry.weapon == ""
 					or entry.armor == "" or entry.accessory == "" then
-					return self:FailCatalog("DE-DATA SKILL_ECONOMY_CATALOG_INVALID", "", 0, "")
+					return _ValidationResultLogic:FailFalse("DE-DATA SKILL_ECONOMY_CATALOG_INVALID", "", 0, "")
 				end
 				starterEquipmentByRole[role] = entry
 			end
@@ -131,7 +122,7 @@ script SkillEconomyCatalogLogic extends Logic
 		local engravingData = _DataService:GetTable("EngravingRuleData")
 		local starterData = _DataService:GetTable("RoleStarterEquipmentData")
 		if economyData == nil or engravingData == nil or starterData == nil then
-			return self:FailCatalog("DE-DATA SKILL_ECONOMY_CATALOG_INVALID", "", 0, "")
+			return _ValidationResultLogic:FailFalse("DE-DATA SKILL_ECONOMY_CATALOG_INVALID", "", 0, "")
 		end
 		local gradeEconomy = self:EnsureLoaded_ParseGradeEconomy(economyData)
 		if gradeEconomy == nil or type(gradeEconomy) ~= "table" then

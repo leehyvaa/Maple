@@ -10,16 +10,7 @@ script AutoExplorationPolicyCatalogLogic extends Logic
 	property table Directives = nil
 
 	property boolean IsReady = false
-	@ExecSpace("ServerOnly")
-	method table ValidationFail(string code, string dataSet, integer row, string column)
-		return _ValidationResultLogic:Fail(code, dataSet, row, column)
-	end
 
-	@ExecSpace("ServerOnly")
-	method boolean FailCatalog(string code, string dataSet, integer row, string column)
-		self:ValidationFail(code, dataSet, row, column)
-		return false
-	end
 
 
 
@@ -104,7 +95,7 @@ script AutoExplorationPolicyCatalogLogic extends Logic
 		-- Reset fault suppression so a reload reports its own faults instead of inheriting the
 		-- previous load's "already logged" marks.
 		self.ReportedScalarFaults = {}
-		self:ValidationFail(code, "", 0, "")
+		_ValidationResultLogic:Fail(code, "", 0, "")
 		return false
 	end
 

@@ -12,16 +12,7 @@ script ExpeditionPresentationRuleCatalogLogic extends Logic
 	property table ReplaySpeeds = nil
 
 	property boolean IsReady = false
-	@ExecSpace("ServerOnly")
-	method table ValidationFail(string code, string dataSet, integer row, string column)
-		return _ValidationResultLogic:Fail(code, dataSet, row, column)
-	end
 
-	@ExecSpace("ServerOnly")
-	method boolean FailCatalog(string code, string dataSet, integer row, string column)
-		self:ValidationFail(code, dataSet, row, column)
-		return false
-	end
 
 
 
@@ -259,12 +250,12 @@ script ExpeditionPresentationRuleCatalogLogic extends Logic
 		local unitData = _DataService:GetTable("ExpeditionUnitLayoutData")
 		local colorData = _DataService:GetTable("ExpeditionPresentationColorData")
 		if ruleData == nil or unitData == nil or colorData == nil then
-			return self:FailCatalog("DE-DATA EXPEDITION_PRESENTATION_RULE_CATALOG_INVALID", "", 0, "")
+			return _ValidationResultLogic:FailFalse("DE-DATA EXPEDITION_PRESENTATION_RULE_CATALOG_INVALID", "", 0, "")
 		end
 		
 		local scalarResult = self:LoadExpeditionPresentationScalars(ruleData)
 		if scalarResult.ok ~= true then
-			return self:FailCatalog("DE-DATA EXPEDITION_PRESENTATION_RULE_CATALOG_INVALID", "", 0, "")
+			return _ValidationResultLogic:FailFalse("DE-DATA EXPEDITION_PRESENTATION_RULE_CATALOG_INVALID", "", 0, "")
 		end
 		local numberRules = scalarResult.numberRules
 		local replaySpeeds = scalarResult.replaySpeeds
@@ -272,7 +263,7 @@ script ExpeditionPresentationRuleCatalogLogic extends Logic
 		
 		local unitResult = self:LoadExpeditionUnitLayouts(unitData)
 		if unitResult.ok ~= true then
-			return self:FailCatalog("DE-DATA EXPEDITION_PRESENTATION_RULE_CATALOG_INVALID", "", 0, "")
+			return _ValidationResultLogic:FailFalse("DE-DATA EXPEDITION_PRESENTATION_RULE_CATALOG_INVALID", "", 0, "")
 		end
 		local unitDefinitions = unitResult.unitDefinitions
 		local orderedUnits = unitResult.orderedUnits
@@ -282,7 +273,7 @@ script ExpeditionPresentationRuleCatalogLogic extends Logic
 		for row = 1, colorData:GetRowCount() do
 			local enabled = self:ParseBoolean(colorData:GetCell(row, "enabled"))
 			if enabled == nil then
-				return self:FailCatalog("DE-DATA EXPEDITION_PRESENTATION_RULE_CATALOG_INVALID", "", 0, "")
+				return _ValidationResultLogic:FailFalse("DE-DATA EXPEDITION_PRESENTATION_RULE_CATALOG_INVALID", "", 0, "")
 			end
 			if enabled then
 				local styleId = string.upper(colorData:GetCell(row, "styleId") or "")
@@ -293,7 +284,7 @@ script ExpeditionPresentationRuleCatalogLogic extends Logic
 				if styleId == "" or colors[styleId] ~= nil or red == nil or green == nil
 					or blue == nil or alpha == nil or red < 0 or red > 1 or green < 0 or green > 1
 					or blue < 0 or blue > 1 or alpha < 0 or alpha > 1 then
-					return self:FailCatalog("DE-DATA EXPEDITION_PRESENTATION_RULE_CATALOG_INVALID", "", 0, "")
+					return _ValidationResultLogic:FailFalse("DE-DATA EXPEDITION_PRESENTATION_RULE_CATALOG_INVALID", "", 0, "")
 				end
 				colors[styleId] = { r = red, g = green, b = blue, a = alpha }
 			end
@@ -304,7 +295,7 @@ script ExpeditionPresentationRuleCatalogLogic extends Logic
 			"DISPATCH_AVAILABLE_STATE", "DISPATCH_LOCKED_CARD", "MAINTENANCE_SELECTED_TEXT",
 			"MAINTENANCE_AVAILABLE_TEXT" }) do
 			if colors[styleId] == nil then
-				return self:FailCatalog("DE-DATA EXPEDITION_PRESENTATION_RULE_CATALOG_INVALID", "", 0, "")
+				return _ValidationResultLogic:FailFalse("DE-DATA EXPEDITION_PRESENTATION_RULE_CATALOG_INVALID", "", 0, "")
 			end
 		end
 		
@@ -383,7 +374,7 @@ script ExpeditionPresentationRuleCatalogLogic extends Logic
 	method boolean IsReplaySpeedSupported(number speed)
 		-- Keeps the replay director independent from concrete speed options.
 		if not self:EnsureLoaded() then
-			return self:FailCatalog("DE-DATA EXPEDITION_PRESENTATION_RULE_CATALOG_INVALID", "", 0, "")
+			return _ValidationResultLogic:FailFalse("DE-DATA EXPEDITION_PRESENTATION_RULE_CATALOG_INVALID", "", 0, "")
 		end
 		for _, value in ipairs(self.ReplaySpeeds) do
 			if speed == value then

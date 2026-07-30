@@ -4,16 +4,7 @@ script SharedStoragePolicyCatalogLogic extends Logic
 	property boolean CatalogReady = false
 
 	property string LastErrorCode = ""
-	@ExecSpace("ServerOnly")
-	method table ValidationFail(string code, string dataSet, integer row, string column)
-		return _ValidationResultLogic:Fail(code, dataSet, row, column)
-	end
 
-	@ExecSpace("ServerOnly")
-	method boolean FailCatalog(string code, string dataSet, integer row, string column)
-		self:ValidationFail(code, dataSet, row, column)
-		return false
-	end
 
 
 
@@ -33,30 +24,8 @@ script SharedStoragePolicyCatalogLogic extends Logic
 	method boolean FailLoad(string code)
 		self.LastErrorCode = code
 		self.CatalogReady = false
-		self:ValidationFail(code, "", 0, "")
+		_ValidationResultLogic:Fail(code, "", 0, "")
 		return false
-	end
-
-	@ExecSpace("ServerOnly")
-	method integer GetDeclaredMinimum(string dataSetName)
-		-- Returns declared minimum for the current caller.
-		local manifest = _DataService:GetTable("DataSetManifestData")
-		if manifest == nil then
-			return -1
-		end
-		local minimum = -1
-		for row = 1, manifest:GetRowCount() do
-			if manifest:GetCell(row, "dataSetName") == dataSetName then
-				if minimum >= 0 then
-					return -1
-				end
-				minimum = tonumber(manifest:GetCell(row, "minRows")) or -1
-			end
-		end
-		if not _MasterDataValueLogic:IsInteger(minimum) or minimum < 1 then
-			return -1
-		end
-		return minimum
 	end
 
 	@ExecSpace("ServerOnly")
@@ -92,19 +61,19 @@ script SharedStoragePolicyCatalogLogic extends Logic
 		local seenNames = {}
 		for _, name in ipairs(names) do
 			if seenNames[name] then
-				return self:FailCatalog("DE-DATA SHARED_STORAGE_POLICY_CATALOG_INVALID", "", 0, "")
+				return _ValidationResultLogic:FailFalse("DE-DATA SHARED_STORAGE_POLICY_CATALOG_INVALID", "", 0, "")
 			end
 			seenNames[name] = true
 		end
 		local stateKey = values.MARKET_STATE_KEY.value
 		local separator, separatorEnd = string.find(stateKey, ":", 1, true)
 		if separator == nil or separator <= 1 or separator >= string.len(stateKey) then
-			return self:FailCatalog("DE-DATA SHARED_STORAGE_POLICY_CATALOG_INVALID", "", 0, "")
+			return _ValidationResultLogic:FailFalse("DE-DATA SHARED_STORAGE_POLICY_CATALOG_INVALID", "", 0, "")
 		end
 		-- An inverted backoff pair would clamp every retry to the base and silently disable the
 		-- exponential growth, so the ordering is a boot-time contract rather than a runtime guard.
 		if values.CAS_BACKOFF_BASE_MS.value > values.CAS_BACKOFF_MAX_MS.value then
-			return self:FailCatalog("DE-DATA SHARED_STORAGE_POLICY_CATALOG_INVALID", "", 0, "")
+			return _ValidationResultLogic:FailFalse("DE-DATA SHARED_STORAGE_POLICY_CATALOG_INVALID", "", 0, "")
 		end
 		return values.PAYLOAD_WARNING_PERCENT.value < values.PERCENT_DENOMINATOR.value
 	end
@@ -116,7 +85,7 @@ script SharedStoragePolicyCatalogLogic extends Logic
 			return true
 		end
 		local data = _DataService:GetTable("SharedStoragePolicyData")
-		local minimumRows = self:GetDeclaredMinimum("SharedStoragePolicyData")
+		local minimumRows = _DataSetManifestCatalogLogic:GetDeclaredMinimum("SharedStoragePolicyData")
 		if data == nil or minimumRows < 1 or data:GetRowCount() < minimumRows then
 			return self:FailLoad("SHARED_STORAGE_POLICY_DATA_MISSING")
 		end

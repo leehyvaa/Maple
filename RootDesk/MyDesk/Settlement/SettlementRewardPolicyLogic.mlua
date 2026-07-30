@@ -217,7 +217,6 @@ script SettlementRewardPolicyLogic extends Logic
 		local grade = dropRequest.grade or ""
 		local retainedBp = dropRequest.retainedBp or 0
 		local salt = dropRequest.salt or ""
-		log("DE-S6 SKILL_STONE_DROP_OPTIONS boss=" .. tostring(dropRequest.isBossDrop == true))
 		if not self:RetainDiscreteDrop(run, retainedBp, salt) then
 			return false
 		end
@@ -333,10 +332,10 @@ script SettlementRewardPolicyLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method boolean HasBlockedSkillChoice(table run, any characters)
-		local charactersHandle = characters
+	method boolean HasBlockedSkillChoice(table run, CharacterDataComponent characters)
 		-- A full five-slot skill bar blocks settlement for an explicit replacement choice.
-		local data = charactersHandle:GetData()
+		-- Read-only here, but typed to match the rest of the SupportApplyCurrentStage chain.
+		local data = characters:GetData()
 		for _, character in ipairs(data.characters) do
 			if self:Contains(run.memberIds,
 				character.characterId) and character.pendingLevelUps ~= nil and character.pendingLevelUps.count > 0 then

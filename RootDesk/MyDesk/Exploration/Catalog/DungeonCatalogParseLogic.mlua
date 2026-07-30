@@ -6,16 +6,7 @@ script DungeonCatalogParseLogic extends Logic
 		log("DE-ARCH DUNGEON_CATALOG_PARSE_READY")
 	end
 
-	@ExecSpace("ServerOnly")
-	method table ValidationFail(string code, string dataSet, integer row, string column)
-		return _ValidationResultLogic:Fail(code, dataSet, row, column)
-	end
 
-	@ExecSpace("ServerOnly")
-	method boolean FailCatalog(string code, string dataSet, integer row, string column)
-		self:ValidationFail(code, dataSet, row, column)
-		return false
-	end
 
 
 	@ExecSpace("ServerOnly")
@@ -85,7 +76,7 @@ script DungeonCatalogParseLogic extends Logic
 			return node.encounterId == nil or node.encounterId == ""
 		end
 		if encounter == nil then
-			return self:FailCatalog("DE-DATA DUNGEON_CATALOG_PARSE_INVALID", "", 0, "")
+			return _ValidationResultLogic:FailFalse("DE-DATA DUNGEON_CATALOG_PARSE_INVALID", "", 0, "")
 		end
 		if node.nodeType == "MONSTER" then
 			return encounter.handlerKind == "MONSTER" and encounter.mobTier == "NORMAL"
@@ -105,7 +96,7 @@ script DungeonCatalogParseLogic extends Logic
 		if node.nodeType == "PORT" then
 			return encounter.handlerKind == "PORT"
 		end
-		return self:FailCatalog("DE-DATA DUNGEON_CATALOG_PARSE_INVALID", "", 0, "")
+		return _ValidationResultLogic:FailFalse("DE-DATA DUNGEON_CATALOG_PARSE_INVALID", "", 0, "")
 	end
 
 	@ExecSpace("ServerOnly")

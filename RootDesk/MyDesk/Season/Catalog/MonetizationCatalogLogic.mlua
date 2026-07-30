@@ -33,16 +33,7 @@ script MonetizationCatalogLogic extends Logic
 		end
 	end
 
-	@ExecSpace("ServerOnly")
-	method table ValidationFail(string code, string dataSet, integer row, string column)
-		return _ValidationResultLogic:Fail(code, dataSet, row, column)
-	end
 
-	@ExecSpace("ServerOnly")
-	method boolean FailCatalog(string code, string dataSet, integer row, string column)
-		self:ValidationFail(code, dataSet, row, column)
-		return false
-	end
 
 
 	@ExecSpace("ServerOnly")
@@ -373,19 +364,19 @@ script MonetizationCatalogLogic extends Logic
 		if entitlementData == nil or entitlementPolicyData == nil or shopData == nil or ruleData == nil or rewardData == nil
 			or cosmeticData == nil or championsData == nil then
 			log_error("DE-MONETIZATION-CATALOG DATASET_MISSING")
-			return self:FailCatalog("DE-DATA MONETIZATION_CATALOG_INVALID", "", 0, "")
+			return _ValidationResultLogic:FailFalse("DE-DATA MONETIZATION_CATALOG_INVALID", "", 0, "")
 		end
 		
 		local rulesResult = self:LoadMonetizationRules(ruleData, entitlementPolicyData)
 		if rulesResult.ok ~= true then
-			return self:FailCatalog("DE-DATA MONETIZATION_CATALOG_INVALID", "", 0, "")
+			return _ValidationResultLogic:FailFalse("DE-DATA MONETIZATION_CATALOG_INVALID", "", 0, "")
 		end
 		local rules = rulesResult.rules
 		local entitlementPolicySnapshot = rulesResult.entitlementPolicySnapshot
 		
 		local entitlementResult = self:LoadEntitlementProductCatalog(entitlementData)
 		if entitlementResult.ok ~= true then
-			return self:FailCatalog("DE-DATA MONETIZATION_CATALOG_INVALID", "", 0, "")
+			return _ValidationResultLogic:FailFalse("DE-DATA MONETIZATION_CATALOG_INVALID", "", 0, "")
 		end
 		local walletDefaults = entitlementResult.walletDefaults
 		local walletDisplayOrder = entitlementResult.walletDisplayOrder
@@ -393,7 +384,7 @@ script MonetizationCatalogLogic extends Logic
 		
 		local shopResult = self:LoadShopProductCatalog(shopData)
 		if shopResult.ok ~= true then
-			return self:FailCatalog("DE-DATA MONETIZATION_CATALOG_INVALID", "", 0, "")
+			return _ValidationResultLogic:FailFalse("DE-DATA MONETIZATION_CATALOG_INVALID", "", 0, "")
 		end
 		local shopProducts = shopResult.shopProducts
 		local shopProductById = shopResult.shopProductById
@@ -404,18 +395,18 @@ script MonetizationCatalogLogic extends Logic
 		end
 		local seasonRewardResult = self:LoadSeasonRewards(rewardData, rules, walletDefaults)
 		if seasonRewardResult.ok ~= true then
-			return self:FailCatalog("DE-DATA MONETIZATION_CATALOG_INVALID", "", 0, "")
+			return _ValidationResultLogic:FailFalse("DE-DATA MONETIZATION_CATALOG_INVALID", "", 0, "")
 		end
 		local seasonRewards = seasonRewardResult.seasonRewards
 		local homeCosmeticResult = self:LoadHomeCosmetics(cosmeticData, rules, walletDefaults)
 		if homeCosmeticResult.ok ~= true then
-			return self:FailCatalog("DE-DATA MONETIZATION_CATALOG_INVALID", "", 0, "")
+			return _ValidationResultLogic:FailFalse("DE-DATA MONETIZATION_CATALOG_INVALID", "", 0, "")
 		end
 		local homeCosmetics = homeCosmeticResult.homeCosmetics
 		local homeCosmeticOrder = homeCosmeticResult.homeCosmeticOrder
 		local championsRewardResult = self:LoadChampionsRewards(championsData, walletDefaults)
 		if championsRewardResult.ok ~= true then
-			return self:FailCatalog("DE-DATA MONETIZATION_CATALOG_INVALID", "", 0, "")
+			return _ValidationResultLogic:FailFalse("DE-DATA MONETIZATION_CATALOG_INVALID", "", 0, "")
 		end
 		local championsRewards = championsRewardResult.championsRewards
 		self.Rules = rules

@@ -184,16 +184,49 @@ script PersistenceBootstrapWriteBatchLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method table EvaluateAutosaveWriteBudget(integer autosaveWrites)
+		-- Pins one dirty autosave to one batch call while allowing a clean timer tick to skip storage.
+		local autosaveMax = 1
+		local ok = autosaveWrites >= 0 and autosaveWrites <= autosaveMax
+		return {
+			ok = ok,
+			autosaveWrites = autosaveWrites,
+			autosaveMax = autosaveMax
+		}
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ReportAutosaveWriteBudget(integer autosaveWrites, string reason)
+		-- Checks the count measured by the real dirty-save path without issuing another storage call.
+		local result = self:EvaluateAutosaveWriteBudget(autosaveWrites)
+		local message = "DE-PH3 AUTOSAVE_WRITE_BUDGET calls=" .. tostring(result.autosaveWrites)
+			.. " max=" .. tostring(result.autosaveMax)
+			.. " reason=" .. tostring(reason)
+			.. " ok=" .. tostring(result.ok)
+		if result.ok then
+			log(message)
+		else
+			log_error(message)
+		end
+		return result
+	end
+
+	@ExecSpace("ServerOnly")
 	method table RunLoginWriteBudgetFixture()
-		-- Pins clean, migrated, repaired, and regressed login counts to the production write budget.
-		local scenarios = {
+		-- Pins current login and autosave call counts without touching DataStorage from the fixture.
+		local loginScenarios = {
 			{ name = "clean", bootstrap = 0, reconcile = 0, expected = true },
 			{ name = "migration", bootstrap = 1, reconcile = 0, expected = true },
 			{ name = "migration-and-repair", bootstrap = 1, reconcile = 1, expected = true },
 			{ name = "duplicate-bootstrap", bootstrap = 2, reconcile = 0, expected = false }
 		}
+		local autosaveScenarios = {
+			{ name = "clean-tick", writes = 0, expected = true },
+			{ name = "dirty-tick", writes = 1, expected = true },
+			{ name = "duplicate-write", writes = 2, expected = false }
+		}
 		local failed = 0
-		for _, scenario in ipairs(scenarios) do
+		for _, scenario in ipairs(loginScenarios) do
 			local result = self:EvaluateLoginWriteBudget(scenario.bootstrap, scenario.reconcile)
 			if result.ok ~= scenario.expected then
 				failed += 1
@@ -201,10 +234,20 @@ script PersistenceBootstrapWriteBatchLogic extends Logic
 					.. " calls=" .. tostring(result.total))
 			end
 		end
-		if failed == 0 then
-			log("DE-TEST LOGIN_WRITE_BUDGET_OK cases=4 max=2 bootstrapMax=1 reconcileMax=1")
+		for _, scenario in ipairs(autosaveScenarios) do
+			local result = self:EvaluateAutosaveWriteBudget(scenario.writes)
+			if result.ok ~= scenario.expected then
+				failed += 1
+				log_error("DE-TEST AUTOSAVE_WRITE_BUDGET_FAIL scenario=" .. scenario.name
+					.. " calls=" .. tostring(result.autosaveWrites))
+			end
 		end
-		return { cases = #scenarios, failed = failed }
+		local cases = #loginScenarios + #autosaveScenarios
+		if failed == 0 then
+			log("DE-TEST STORAGE_WRITE_BUDGET_OK cases=" .. tostring(cases)
+				.. " loginMax=2 bootstrapMax=1 reconcileMax=1 autosaveMax=1")
+		end
+		return { cases = cases, failed = failed }
 	end
 
 end

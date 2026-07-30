@@ -22,16 +22,7 @@ script PresentationAssetCatalogLogic extends Logic
 	property table AvatarVisuals = nil
 
 	property boolean IsReady = false
-	@ExecSpace("ServerOnly")
-	method table ValidationFail(string code, string dataSet, integer row, string column)
-		return _ValidationResultLogic:Fail(code, dataSet, row, column)
-	end
 
-	@ExecSpace("ServerOnly")
-	method boolean FailCatalog(string code, string dataSet, integer row, string column)
-		self:ValidationFail(code, dataSet, row, column)
-		return false
-	end
 
 
 
@@ -276,24 +267,24 @@ script PresentationAssetCatalogLogic extends Logic
 		end
 		local dataSet = _DataService:GetTable("PresentationAssetData")
 		if dataSet == nil then
-			return self:FailCatalog("DE-DATA PRESENTATION_ASSET_CATALOG_INVALID", "", 0, "")
+			return _ValidationResultLogic:FailFalse("DE-DATA PRESENTATION_ASSET_CATALOG_INVALID", "", 0, "")
 		end
 		local assetResult = self:LoadPresentationAssetEntries(dataSet)
 		if assetResult.ok ~= true then
-			return self:FailCatalog("DE-DATA PRESENTATION_ASSET_CATALOG_INVALID", "", 0, "")
+			return _ValidationResultLogic:FailFalse("DE-DATA PRESENTATION_ASSET_CATALOG_INVALID", "", 0, "")
 		end
 		local entries = assetResult.entries
 		local skillPresentation = _DataService:GetTable("SkillPresentationData")
 		if skillPresentation == nil then
-			return self:FailCatalog("DE-DATA PRESENTATION_ASSET_CATALOG_INVALID", "", 0, "")
+			return _ValidationResultLogic:FailFalse("DE-DATA PRESENTATION_ASSET_CATALOG_INVALID", "", 0, "")
 		end
 		local skillVisualData = _DataService:GetTable("SkillVisualData")
 		if skillVisualData == nil then
-			return self:FailCatalog("DE-DATA PRESENTATION_ASSET_CATALOG_INVALID", "", 0, "")
+			return _ValidationResultLogic:FailFalse("DE-DATA PRESENTATION_ASSET_CATALOG_INVALID", "", 0, "")
 		end
 		local skillResult = self:LoadSkillPresentationCatalog(skillPresentation, skillVisualData)
 		if skillResult.ok ~= true then
-			return self:FailCatalog("DE-DATA PRESENTATION_ASSET_CATALOG_INVALID", "", 0, "")
+			return _ValidationResultLogic:FailFalse("DE-DATA PRESENTATION_ASSET_CATALOG_INVALID", "", 0, "")
 		end
 		local skillNames = skillResult.skillNames
 		local skillAliases = skillResult.skillAliases
@@ -301,22 +292,22 @@ script PresentationAssetCatalogLogic extends Logic
 		local skillVisualAliases = skillResult.skillVisualAliases
 		local equipmentVisualData = _DataService:GetTable("EquipmentVisualData")
 		if equipmentVisualData == nil then
-			return self:FailCatalog("DE-DATA PRESENTATION_ASSET_CATALOG_INVALID", "", 0, "")
+			return _ValidationResultLogic:FailFalse("DE-DATA PRESENTATION_ASSET_CATALOG_INVALID", "", 0, "")
 		end
 		local equipResult = self:LoadEquipmentAndAvatarVisuals(equipmentVisualData)
 		if equipResult.ok ~= true then
-			return self:FailCatalog("DE-DATA PRESENTATION_ASSET_CATALOG_INVALID", "", 0, "")
+			return _ValidationResultLogic:FailFalse("DE-DATA PRESENTATION_ASSET_CATALOG_INVALID", "", 0, "")
 		end
 		local equipmentVisuals = equipResult.equipmentVisuals
 		local equipmentVisualAliases = equipResult.equipmentVisualAliases
 		local avatarVisuals = equipResult.avatarVisuals
 		local monsterVisuals = _DataService:GetTable("MonsterVisualData")
 		if monsterVisuals == nil then
-			return self:FailCatalog("DE-DATA PRESENTATION_ASSET_CATALOG_INVALID", "", 0, "")
+			return _ValidationResultLogic:FailFalse("DE-DATA PRESENTATION_ASSET_CATALOG_INVALID", "", 0, "")
 		end
 		local monsterResult = self:LoadMonsterVisualCatalog(monsterVisuals)
 		if monsterResult.ok ~= true then
-			return self:FailCatalog("DE-DATA PRESENTATION_ASSET_CATALOG_INVALID", "", 0, "")
+			return _ValidationResultLogic:FailFalse("DE-DATA PRESENTATION_ASSET_CATALOG_INVALID", "", 0, "")
 		end
 		local monsterEntries = monsterResult.monsterEntries
 		local monsterLocaleKeys = monsterResult.monsterLocaleKeys

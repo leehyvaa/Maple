@@ -22,16 +22,7 @@ script CharacterGenerationCatalogLogic extends Logic
 	property table ReservedNameRules = nil
 
 	property boolean IsReady = false
-	@ExecSpace("ServerOnly")
-	method table ValidationFail(string code, string dataSet, integer row, string column)
-		return _ValidationResultLogic:Fail(code, dataSet, row, column)
-	end
 
-	@ExecSpace("ServerOnly")
-	method boolean FailCatalog(string code, string dataSet, integer row, string column)
-		self:ValidationFail(code, dataSet, row, column)
-		return false
-	end
 
 
 
@@ -415,31 +406,31 @@ script CharacterGenerationCatalogLogic extends Logic
 		if nameData == nil or partData == nil or categoryData == nil or ruleData == nil or scoutBandData == nil
 			or reservedNameData == nil then
 			log_error("DE-ASSET CHARACTER_GENERATION_DATASET_MISSING")
-			return self:FailCatalog("DE-DATA CHARACTER_GENERATION_CATALOG_INVALID", "", 0, "")
+			return _ValidationResultLogic:FailFalse("DE-DATA CHARACTER_GENERATION_CATALOG_INVALID", "", 0, "")
 		end
 		
 		local rulesResult = self:LoadGenerationRules(ruleData)
 		if rulesResult.ok ~= true then
-			return self:FailCatalog("DE-DATA CHARACTER_GENERATION_CATALOG_INVALID", "", 0, "")
+			return _ValidationResultLogic:FailFalse("DE-DATA CHARACTER_GENERATION_CATALOG_INVALID", "", 0, "")
 		end
 		local rules = rulesResult.rules
 		
 		local reservedResult = self:LoadReservedNameRules(reservedNameData)
 		if reservedResult.ok ~= true then
-			return self:FailCatalog("DE-DATA CHARACTER_GENERATION_CATALOG_INVALID", "", 0, "")
+			return _ValidationResultLogic:FailFalse("DE-DATA CHARACTER_GENERATION_CATALOG_INVALID", "", 0, "")
 		end
 		local reservedNameRules = reservedResult.reservedNameRules
 		
 		local scoutResult = self:LoadScoutBandCatalog(scoutBandData)
 		if scoutResult.ok ~= true then
-			return self:FailCatalog("DE-DATA CHARACTER_GENERATION_CATALOG_INVALID", "", 0, "")
+			return _ValidationResultLogic:FailFalse("DE-DATA CHARACTER_GENERATION_CATALOG_INVALID", "", 0, "")
 		end
 		local scoutBands = scoutResult.scoutBands
 		local scoutBandOrder = scoutResult.scoutBandOrder
 		
 		local nameResult = self:LoadNamePoolCatalog(nameData, rules)
 		if nameResult.ok ~= true then
-			return self:FailCatalog("DE-DATA CHARACTER_GENERATION_CATALOG_INVALID", "", 0, "")
+			return _ValidationResultLogic:FailFalse("DE-DATA CHARACTER_GENERATION_CATALOG_INVALID", "", 0, "")
 		end
 		local names = nameResult.names
 		local nonLegacyNames = nameResult.nonLegacyNames
@@ -447,7 +438,7 @@ script CharacterGenerationCatalogLogic extends Logic
 		
 		local avatarResult = self:LoadAvatarPoolCatalog(categoryData, partData, rules)
 		if avatarResult.ok ~= true then
-			return self:FailCatalog("DE-DATA CHARACTER_GENERATION_CATALOG_INVALID", "", 0, "")
+			return _ValidationResultLogic:FailFalse("DE-DATA CHARACTER_GENERATION_CATALOG_INVALID", "", 0, "")
 		end
 		local pools = avatarResult.pools
 		local categoryPolicies = avatarResult.categoryPolicies
@@ -575,7 +566,7 @@ script CharacterGenerationCatalogLogic extends Logic
 	method boolean IsLegacyGeneratedName(string displayName)
 		-- Identifies historical starter names through data rather than positional assumptions.
 		if not self:EnsureLoaded() then
-			return self:FailCatalog("DE-DATA CHARACTER_GENERATION_CATALOG_INVALID", "", 0, "")
+			return _ValidationResultLogic:FailFalse("DE-DATA CHARACTER_GENERATION_CATALOG_INVALID", "", 0, "")
 		end
 		return self.LegacyNameSet[displayName or ""] == true
 	end

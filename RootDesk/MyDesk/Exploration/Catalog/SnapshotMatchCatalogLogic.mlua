@@ -4,16 +4,7 @@ script SnapshotMatchCatalogLogic extends Logic
 	property boolean CatalogReady = false
 
 	property string LastErrorCode = ""
-	@ExecSpace("ServerOnly")
-	method table ValidationFail(string code, string dataSet, integer row, string column)
-		return _ValidationResultLogic:Fail(code, dataSet, row, column)
-	end
 
-	@ExecSpace("ServerOnly")
-	method boolean FailCatalog(string code, string dataSet, integer row, string column)
-		self:ValidationFail(code, dataSet, row, column)
-		return false
-	end
 
 
 
@@ -40,7 +31,7 @@ script SnapshotMatchCatalogLogic extends Logic
 	method boolean FailLoad(string code)
 		self.LastErrorCode = code
 		self.CatalogReady = false
-		self:ValidationFail(code, "", 0, "")
+		_ValidationResultLogic:Fail(code, "", 0, "")
 		return false
 	end
 
@@ -48,39 +39,6 @@ script SnapshotMatchCatalogLogic extends Logic
 	method any CopyValue(any value)
 		-- Callers receive detached DTOs so runtime scaling cannot mutate the catalog cache.
 		return _MasterDataValueLogic:CopyValue(value)
-	end
-
-	@ExecSpace("ServerOnly")
-	method integer GetDeclaredMinimum(string dataSetName)
-		-- Returns declared minimum for the current caller.
-		local manifest = _DataService:GetTable("DataSetManifestData")
-		if manifest == nil then
-			return -1
-		end
-		local minimum = -1
-		for row = 1, manifest:GetRowCount() do
-			if manifest:GetCell(row, "dataSetName") == dataSetName then
-				if minimum >= 0 then
-					return -1
-				end
-				minimum = tonumber(manifest:GetCell(row, "minRows")) or -1
-			end
-		end
-		if not _MasterDataValueLogic:IsInteger(minimum) or minimum < 1 then
-			return -1
-		end
-		return minimum
-	end
-
-	@ExecSpace("ServerOnly")
-	method boolean HasDeclaredRows(any data, string dataSetName)
-		local dataHandle = data
-		-- Returns whether the current state satisfies the declared rows condition.
-		if data == nil then
-			return nil
-		end
-		local minimum = self:GetDeclaredMinimum(dataSetName)
-		return minimum >= 1 and dataHandle:GetRowCount() >= minimum
 	end
 
 	@ExecSpace("ServerOnly")
@@ -118,7 +76,7 @@ script SnapshotMatchCatalogLogic extends Logic
 	method table LoadRules()
 		-- Performs load rules within the script's declared authority.
 		local data = _DataService:GetTable("SnapshotMatchRuleData")
-		if not self:HasDeclaredRows(data, "SnapshotMatchRuleData") then
+		if not _DataSetManifestCatalogLogic:HasDeclaredRows(data, "SnapshotMatchRuleData") then
 			return nil
 		end
 		local specs = self:BuildRuleSpecs()
@@ -166,7 +124,7 @@ script SnapshotMatchCatalogLogic extends Logic
 	method table LoadBandScales(table rules)
 		-- Performs load band scales within the script's declared authority.
 		local data = _DataService:GetTable("SnapshotBandScaleData")
-		if not self:HasDeclaredRows(data, "SnapshotBandScaleData") then
+		if not _DataSetManifestCatalogLogic:HasDeclaredRows(data, "SnapshotBandScaleData") then
 			return nil
 		end
 		local byId = { LOW = {}, SIMILAR = {}, HIGH = {} }
@@ -213,7 +171,7 @@ script SnapshotMatchCatalogLogic extends Logic
 	method table LoadBandPattern(table rules)
 		-- Performs load band pattern within the script's declared authority.
 		local data = _DataService:GetTable("SnapshotBandSlotData")
-		if not self:HasDeclaredRows(data, "SnapshotBandSlotData") then
+		if not _DataSetManifestCatalogLogic:HasDeclaredRows(data, "SnapshotBandSlotData") then
 			return nil
 		end
 		local pattern = {}
@@ -247,7 +205,7 @@ script SnapshotMatchCatalogLogic extends Logic
 	method table LoadNpcMembers(table rules)
 		-- Performs load npc members within the script's declared authority.
 		local data = _DataService:GetTable("SnapshotNpcMemberData")
-		if not self:HasDeclaredRows(data, "SnapshotNpcMemberData") then
+		if not _DataSetManifestCatalogLogic:HasDeclaredRows(data, "SnapshotNpcMemberData") then
 			return nil
 		end
 		local members = {}

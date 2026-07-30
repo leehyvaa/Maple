@@ -174,6 +174,22 @@ const bridgeFile=mlua.find(file=>path.basename(file)==="GameRequestBridgeCompone
 // Bridge RPC surface moved to GameRequestBridge*Logic @ExecSpace("Server") entry points.
 const bridgeLogicFiles=mlua.filter(file=>/GameRequestBridge\w+Logic\.mlua$/.test(path.basename(file)));
 let serverRpcCount=0;
+// Dispatch helpers are derived, not a hand-maintained allowlist. A Dispatch* method in the support
+// Logic counts as authorization only if its OWN body calls an Authorize* gate, so adding a helper
+// that forgets to authorize does not silence RPC_AUTH for its callers.
+const supportLogicText=(()=>{
+  const f=bridgeLogicFiles.find(file=>path.basename(file)==="GameRequestBridgeSupportLogic.mlua");
+  return f?fs.readFileSync(f,"utf8"):"";
+})();
+const authorizingDispatchHelpers=[...supportLogicText.matchAll(/method void (Dispatch[A-Za-z0-9_]+)\(/g)]
+  .filter(([,name])=>{
+    const start=supportLogicText.indexOf(`method void ${name}(`);
+    const next=supportLogicText.indexOf("@ExecSpace",start);
+    const body=supportLogicText.slice(start,next>0?next:supportLogicText.length);
+    return /self:Authorize(Mutation|Read|Bootstrap)\(/.test(body);
+  })
+  .map(([,name])=>`_GameRequestBridgeSupportLogic:${name}(`);
+if(authorizingDispatchHelpers.length<1)failures.push("RPC_AUTH_DISPATCH_HELPERS_MISSING");
 for(const file of bridgeLogicFiles){
   const text=fs.readFileSync(file,"utf8");
   const methods=[...text.matchAll(/@ExecSpace\("Server"\)\s+method void (Request[A-Za-z0-9_]+)\(/g)];
@@ -187,10 +203,7 @@ for(const file of bridgeLogicFiles){
     const hasDirectAuthorization=body.includes("AuthorizeMutation")
       ||body.includes("AuthorizeRead")
       ||body.includes("AuthorizeBootstrap");
-    const hasDispatchAuthorization=body.includes("_GameRequestBridgeSupportLogic:DispatchMutation(")
-      ||body.includes("_GameRequestBridgeSupportLogic:DispatchRead(")
-      ||body.includes("_GameRequestBridgeSupportLogic:DispatchJsonMutation(")
-      ||body.includes("_GameRequestBridgeSupportLogic:DispatchJsonRead(");
+    const hasDispatchAuthorization=authorizingDispatchHelpers.some(call=>body.includes(call));
     if(!hasDirectAuthorization&&!hasDispatchAuthorization){
       failures.push(`RPC_AUTH:${path.basename(file)}:${name}`);
     }
@@ -684,7 +697,13 @@ const classBudgets={
 const classBudgetOverrides={
   ManualExplorationLogic:{lines:450,methods:70},
   AutoExplorationLogic:{lines:500,methods:75},
-  SkillCatalogLogic:{lines:400,methods:55}
+  // 7th A-2: SkillCatalogLogic was a ghost facade -- 30 of its 32 methods had zero
+  // callers and were deleted, leaving OnBeginPlay + EnsureLoaded (35 lines / 2 methods).
+  // The override is kept rather than dropped because dropping it would fall back to
+  // CATALOG's 850/45 and thereby LOOSEN the line ceiling from the former 400. This is
+  // now a ratchet: it pins the class near its measured size so the ghost surface cannot
+  // silently grow back. Raise it only with a named consumer for each added method.
+  SkillCatalogLogic:{lines:60,methods:6}
 };
 const oversized=[];
 for(const [name,entry] of classes){

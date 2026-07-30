@@ -6,16 +6,7 @@ script PresentationEffectCatalogLogic extends Logic
 	property table ProfileBySourceRuid = nil
 
 	property boolean IsReady = false
-	@ExecSpace("ServerOnly")
-	method table ValidationFail(string code, string dataSet, integer row, string column)
-		return _ValidationResultLogic:Fail(code, dataSet, row, column)
-	end
 
-	@ExecSpace("ServerOnly")
-	method boolean FailCatalog(string code, string dataSet, integer row, string column)
-		self:ValidationFail(code, dataSet, row, column)
-		return false
-	end
 
 
 
@@ -75,14 +66,14 @@ script PresentationEffectCatalogLogic extends Logic
 				or not self:IsPlainRuid(definition.ruid)
 				or (definition.playRate or 0) <= 0
 				or (definition.scaleX or 0) <= 0 or (definition.scaleY or 0) <= 0 then
-				return self:FailCatalog("DE-DATA PRESENTATION_EFFECT_CATALOG_INVALID", "", 0, "")
+				return _ValidationResultLogic:FailFalse("DE-DATA PRESENTATION_EFFECT_CATALOG_INVALID", "", 0, "")
 			end
 			definition.effectKey = effectKey
 			if definition.sourceSkillId ~= nil and definition.sourceSkillId ~= "" then
 				local sourceVisual = _PresentationAssetCatalogLogic:GetSkillVisual(definition.sourceSkillId)
 				if sourceVisual == nil or not self:IsPlainRuid(sourceVisual.effectRuid)
 					or profileBySourceRuid[sourceVisual.effectRuid] ~= nil then
-					return self:FailCatalog("DE-DATA PRESENTATION_EFFECT_CATALOG_INVALID", "", 0, "")
+					return _ValidationResultLogic:FailFalse("DE-DATA PRESENTATION_EFFECT_CATALOG_INVALID", "", 0, "")
 				end
 				profileBySourceRuid[sourceVisual.effectRuid] = effectKey
 			end

@@ -10,79 +10,56 @@ script GameRequestBridgeCharacterLogic extends Logic
 	@ExecSpace("Server")
 	method void RequestSetSquad(GameRequestBridgeComponent s, string squadId, string firstCharacterId, string secondCharacterId, string thirdCharacterId, integer expectedVersion, string clientActionId)
 		local userId = senderUserId
-		local authCode = _GameRequestBridgeSupportLogic:AuthorizeMutation(s, userId, clientActionId)
-		if authCode ~= "OK" then
-			s:ReceiveResult("SetSquad", false, authCode, "error.auth_invalid", "", expectedVersion, userId)
-			return
-		end
-		local result = _SquadApplicationLogic:SetSquad(s.Entity, squadId, firstCharacterId,
-			secondCharacterId, thirdCharacterId, expectedVersion, clientActionId)
-		s:SendApplicationResult("SetSquad", result, userId)
+		_GameRequestBridgeSupportLogic:DispatchMutation(s, "SetSquad", userId, clientActionId, function()
+			return _SquadApplicationLogic:SetSquad(s.Entity, squadId, firstCharacterId,
+				secondCharacterId, thirdCharacterId, expectedVersion, clientActionId)
+		end)
 	end
 
 	@ExecSpace("Server")
 	method void RequestSetSpecialFormation(GameRequestBridgeComponent s, string formationKind, string firstCharacterId, string secondCharacterId, string thirdCharacterId, string fourthCharacterId, integer expectedVersion, string clientActionId)
 		local userId = senderUserId
-		local authCode = _GameRequestBridgeSupportLogic:AuthorizeMutation(s, userId, clientActionId)
-		if authCode ~= "OK" then
-			s:ReceiveResult("SetSpecialFormation", false, authCode, "error.auth_invalid", "", expectedVersion, userId)
-			return
-		end
-		local result = _SquadApplicationLogic:SetSpecialFormation(s.Entity, formationKind,
-			firstCharacterId, secondCharacterId, thirdCharacterId, fourthCharacterId,
-			expectedVersion, clientActionId)
-		s:SendApplicationResult("SetSpecialFormation", result, userId)
+		_GameRequestBridgeSupportLogic:DispatchMutation(s, "SetSpecialFormation", userId, clientActionId, function()
+			return _SquadApplicationLogic:SetSpecialFormation(s.Entity, formationKind,
+				firstCharacterId, secondCharacterId, thirdCharacterId, fourthCharacterId,
+				expectedVersion, clientActionId)
+		end)
 	end
 
 	@ExecSpace("Server")
 	method void RequestEquipItem(GameRequestBridgeComponent s, string characterId, string itemInstanceId, integer expectedVersion, string clientActionId)
 		local userId = senderUserId
-		local authCode = _GameRequestBridgeSupportLogic:AuthorizeMutation(s, userId, clientActionId)
-		if authCode ~= "OK" then
-			s:ReceiveResult("EquipItem", false, authCode, "error.auth_invalid", "", expectedVersion, userId)
-			return
-		end
-		local result = _SkillEquipmentApplicationLogic:EquipItem(s.Entity, characterId,
-			itemInstanceId, expectedVersion, clientActionId)
-		s:SendApplicationResult("EquipItem", result, userId)
+		_GameRequestBridgeSupportLogic:DispatchMutation(s, "EquipItem", userId, clientActionId, function()
+			return _SkillEquipmentApplicationLogic:EquipItem(s.Entity, characterId,
+				itemInstanceId, expectedVersion, clientActionId)
+		end)
 	end
 
 	@ExecSpace("Server")
 	method void RequestUnequipItem(GameRequestBridgeComponent s, string characterId, string slot, integer expectedVersion, string clientActionId)
 		local userId = senderUserId
-		local authCode = _GameRequestBridgeSupportLogic:AuthorizeMutation(s, userId, clientActionId)
-		if authCode ~= "OK" then
-			s:ReceiveResult("UnequipItem", false, authCode, "error.auth_invalid", "", expectedVersion, userId)
-			return
-		end
-		local result = _SkillEquipmentApplicationLogic:UnequipItem(s.Entity, characterId,
-			slot, expectedVersion, clientActionId)
-		s:SendApplicationResult("UnequipItem", result, userId)
+		_GameRequestBridgeSupportLogic:DispatchMutation(s, "UnequipItem", userId, clientActionId, function()
+			return _SkillEquipmentApplicationLogic:UnequipItem(s.Entity, characterId,
+				slot, expectedVersion, clientActionId)
+		end)
 	end
 
 	@ExecSpace("Server")
 	method void RequestSetGrowthPolicy(GameRequestBridgeComponent s, string characterId, string policyKind, integer expectedVersion, string clientActionId)
 		local userId = senderUserId
-		local authCode = _GameRequestBridgeSupportLogic:AuthorizeMutation(s, userId, clientActionId)
-		if authCode ~= "OK" then
-			s:ReceiveResult("SetGrowthPolicy", false, authCode, "error.auth_invalid", "", expectedVersion, userId)
-			return
-		end
-		local result = _GrowthApplicationLogic:SetPresetPolicy(s.Entity, characterId,
-			policyKind, expectedVersion, clientActionId)
-		s:SendApplicationResult("SetGrowthPolicy", result, userId)
+		_GameRequestBridgeSupportLogic:DispatchMutation(s, "SetGrowthPolicy", userId, clientActionId, function()
+			return _GrowthApplicationLogic:SetPresetPolicy(s.Entity, characterId,
+				policyKind, expectedVersion, clientActionId)
+		end)
 	end
 
 	@ExecSpace("Server")
 	method void RequestSetCustomGrowthPolicy(GameRequestBridgeComponent s, string characterId, string primaryKey, string secondaryKeyA, string secondaryKeyB, integer expectedVersion, string clientActionId)
 		local userId = senderUserId
-		local authCode = _GameRequestBridgeSupportLogic:AuthorizeMutation(s, userId, clientActionId)
-		if authCode ~= "OK" then
-			s:ReceiveResult("SetCustomGrowthPolicy", false, authCode, "", "", expectedVersion, userId)
-			return
-		end
-		s:SendApplicationResult("SetCustomGrowthPolicy", _GrowthApplicationLogic:SetCustomPolicy(
-			s.Entity, characterId, primaryKey, secondaryKeyA, secondaryKeyB, expectedVersion, clientActionId), userId)
+		_GameRequestBridgeSupportLogic:DispatchMutation(s, "SetCustomGrowthPolicy", userId, clientActionId, function()
+			return _GrowthApplicationLogic:SetCustomPolicy(s.Entity, characterId,
+				primaryKey, secondaryKeyA, secondaryKeyB, expectedVersion, clientActionId)
+		end)
 	end
 
 	@ExecSpace("Server")
@@ -123,49 +100,37 @@ script GameRequestBridgeCharacterLogic extends Logic
 	@ExecSpace("Server")
 	method void RequestUseSkillStone(GameRequestBridgeComponent s, string characterId, string skillId, string replaceSlot, integer expectedInventoryVersion, string clientActionId)
 		local userId = senderUserId
-		local authCode = _GameRequestBridgeSupportLogic:AuthorizeMutation(s, userId, clientActionId)
-		if authCode ~= "OK" then
-			s:ReceiveResult("UseSkillStone", false, authCode, "", "", expectedInventoryVersion, userId)
-			return
-		end
-		s:SendApplicationResult("UseSkillStone", _SkillEquipmentApplicationLogic:UseSkillStone(
-			s.Entity, characterId, skillId, replaceSlot, expectedInventoryVersion, clientActionId), userId)
+		_GameRequestBridgeSupportLogic:DispatchMutation(s, "UseSkillStone", userId, clientActionId, function()
+			return _SkillEquipmentApplicationLogic:UseSkillStone(s.Entity, characterId,
+				skillId, replaceSlot, expectedInventoryVersion, clientActionId)
+		end)
 	end
 
 	@ExecSpace("Server")
 	method void RequestExchangeSkillFragments(GameRequestBridgeComponent s, string characterId, string grade, string targetSkillId, integer expectedInventoryVersion, string clientActionId)
 		local userId = senderUserId
-		local authCode = _GameRequestBridgeSupportLogic:AuthorizeMutation(s, userId, clientActionId)
-		if authCode ~= "OK" then
-			s:ReceiveResult("ExchangeSkillFragments", false, authCode, "", "", expectedInventoryVersion, userId)
-			return
-		end
-		s:SendApplicationResult("ExchangeSkillFragments", _SkillEquipmentApplicationLogic:ExchangeSkillFragments(
-			s.Entity, characterId, grade, targetSkillId, expectedInventoryVersion, clientActionId), userId)
+		_GameRequestBridgeSupportLogic:DispatchMutation(s, "ExchangeSkillFragments", userId, clientActionId, function()
+			return _SkillEquipmentApplicationLogic:ExchangeSkillFragments(s.Entity, characterId,
+				grade, targetSkillId, expectedInventoryVersion, clientActionId)
+		end)
 	end
 
 	@ExecSpace("Server")
 	method void RequestApplyMagicEngraving(GameRequestBridgeComponent s, string itemInstanceId, string tier, string stat, integer expectedInventoryVersion, string clientActionId)
 		local userId = senderUserId
-		local authCode = _GameRequestBridgeSupportLogic:AuthorizeMutation(s, userId, clientActionId)
-		if authCode ~= "OK" then
-			s:ReceiveResult("ApplyMagicEngraving", false, authCode, "", "", expectedInventoryVersion, userId)
-			return
-		end
-		s:SendApplicationResult("ApplyMagicEngraving", _SkillEquipmentApplicationLogic:ApplyMagicEngraving(
-			s.Entity, itemInstanceId, tier, stat, expectedInventoryVersion, clientActionId), userId)
+		_GameRequestBridgeSupportLogic:DispatchMutation(s, "ApplyMagicEngraving", userId, clientActionId, function()
+			return _SkillEquipmentApplicationLogic:ApplyMagicEngraving(s.Entity, itemInstanceId,
+				tier, stat, expectedInventoryVersion, clientActionId)
+		end)
 	end
 
 	@ExecSpace("Server")
 	method void RequestUseAwakeningStone(GameRequestBridgeComponent s, string characterId, string tier, integer expectedInventoryVersion, string clientActionId)
 		local userId = senderUserId
-		local authCode = _GameRequestBridgeSupportLogic:AuthorizeMutation(s, userId, clientActionId)
-		if authCode ~= "OK" then
-			s:ReceiveResult("UseAwakeningStone", false, authCode, "", "", expectedInventoryVersion, userId)
-			return
-		end
-		s:SendApplicationResult("UseAwakeningStone", _SkillEquipmentApplicationLogic:UseAwakeningStone(
-			s.Entity, characterId, tier, expectedInventoryVersion, clientActionId), userId)
+		_GameRequestBridgeSupportLogic:DispatchMutation(s, "UseAwakeningStone", userId, clientActionId, function()
+			return _SkillEquipmentApplicationLogic:UseAwakeningStone(s.Entity, characterId,
+				tier, expectedInventoryVersion, clientActionId)
+		end)
 	end
 
 	@ExecSpace("Server")
@@ -189,84 +154,58 @@ script GameRequestBridgeCharacterLogic extends Logic
 	@ExecSpace("Server")
 	method void RequestCharacterMetaSnapshot(GameRequestBridgeComponent s, string clientActionId)
 		local userId = senderUserId
-		local authCode = _GameRequestBridgeSupportLogic:AuthorizeMutation(s, userId, clientActionId)
-		if authCode ~= "OK" then
-			_CharacterMetaLogic:ReceiveMetaResult("Snapshot", false, authCode, "", userId)
-			return
-		end
-		_CharacterMetaLogic:HandleSnapshot(userId, clientActionId)
+		_GameRequestBridgeSupportLogic:DispatchMetaMutation(s, "Snapshot", userId, clientActionId, function()
+			_CharacterMetaLogic:HandleSnapshot(userId, clientActionId)
+		end)
 	end
 
 	@ExecSpace("Server")
 	method void RequestCharacterMetaRename(GameRequestBridgeComponent s, string characterId, string displayName, string clientActionId)
 		local userId = senderUserId
-		local authCode = _GameRequestBridgeSupportLogic:AuthorizeMutation(s, userId, clientActionId)
-		if authCode ~= "OK" then
-			_CharacterMetaLogic:ReceiveMetaResult("Rename", false, authCode, "", userId)
-			return
-		end
-		_CharacterMetaLogic:HandleRename(userId, characterId, displayName, clientActionId)
+		_GameRequestBridgeSupportLogic:DispatchMetaMutation(s, "Rename", userId, clientActionId, function()
+			_CharacterMetaLogic:HandleRename(userId, characterId, displayName, clientActionId)
+		end)
 	end
 
 	@ExecSpace("Server")
 	method void RequestCharacterMetaCustomize(GameRequestBridgeComponent s, string characterId, integer hairIndex, integer faceIndex, integer outfitIndex, string wingCosmeticId, string clientActionId)
 		local userId = senderUserId
-		local authCode = _GameRequestBridgeSupportLogic:AuthorizeMutation(s, userId, clientActionId)
-		if authCode ~= "OK" then
-			_CharacterMetaLogic:ReceiveMetaResult("Customize", false, authCode, "", userId)
-			return
-		end
-		_CharacterMetaLogic:HandleCustomize(userId,
-			characterId,
-			hairIndex,
-			faceIndex,
-			outfitIndex,
-			wingCosmeticId,
-			clientActionId)
+		_GameRequestBridgeSupportLogic:DispatchMetaMutation(s, "Customize", userId, clientActionId, function()
+			_CharacterMetaLogic:HandleCustomize(userId, characterId, hairIndex, faceIndex,
+				outfitIndex, wingCosmeticId, clientActionId)
+		end)
 	end
 
 	@ExecSpace("Server")
 	method void RequestCharacterMetaInteract(GameRequestBridgeComponent s, string characterId, string clientActionId)
 		local userId = senderUserId
-		local authCode = _GameRequestBridgeSupportLogic:AuthorizeMutation(s, userId, clientActionId)
-		if authCode ~= "OK" then
-			_CharacterMetaLogic:ReceiveMetaResult("Interact", false, authCode, "", userId)
-			return
-		end
-		_CharacterMetaLogic:HandleInteract(userId, characterId, clientActionId)
+		_GameRequestBridgeSupportLogic:DispatchMetaMutation(s, "Interact", userId, clientActionId, function()
+			_CharacterMetaLogic:HandleInteract(userId, characterId, clientActionId)
+		end)
 	end
 
 	@ExecSpace("Server")
 	method void RequestCharacterMetaPersonality(GameRequestBridgeComponent s, string characterId, boolean applyCandidate, string clientActionId)
 		local userId = senderUserId
-		local authCode = _GameRequestBridgeSupportLogic:AuthorizeMutation(s, userId, clientActionId)
-		if authCode ~= "OK" then
-			_CharacterMetaLogic:ReceiveMetaResult("Personality", false, authCode, "", userId)
-			return
-		end
-		_CharacterMetaLogic:HandleResolvePersonality(userId, characterId, applyCandidate, clientActionId)
+		_GameRequestBridgeSupportLogic:DispatchMetaMutation(s, "Personality", userId, clientActionId, function()
+			_CharacterMetaLogic:HandleResolvePersonality(userId, characterId, applyCandidate, clientActionId)
+		end)
 	end
 
 	@ExecSpace("Server")
 	method void RequestCharacterMetaInstructorTendency(GameRequestBridgeComponent s, string instructorId, string tendency, string clientActionId)
 		local userId = senderUserId
-		local authCode = _GameRequestBridgeSupportLogic:AuthorizeMutation(s, userId, clientActionId)
-		if authCode ~= "OK" then
-			_CharacterMetaLogic:ReceiveMetaResult("InstructorTendency", false, authCode, "", userId)
-			return
-		end
-		_CharacterMetaLogic:HandleResolveInstructorTendency(userId, instructorId, tendency, clientActionId)
+		_GameRequestBridgeSupportLogic:DispatchMetaMutation(s, "InstructorTendency", userId, clientActionId, function()
+			_CharacterMetaLogic:HandleResolveInstructorTendency(userId, instructorId, tendency, clientActionId)
+		end)
 	end
 
 	@ExecSpace("Server")
 	method void RequestCharacterMetaInstantScout(GameRequestBridgeComponent s, string jobId, string clientActionId)
 		local userId = senderUserId
-		local authCode = _GameRequestBridgeSupportLogic:AuthorizeMutation(s, userId, clientActionId)
-		if authCode ~= "OK" then
-			_CharacterMetaLogic:ReceiveMetaResult("InstantScout", false, authCode, "", userId)
-			return
-		end
-		_CharacterMetaLogic:HandleInstantScout(userId, jobId, clientActionId)
+		_GameRequestBridgeSupportLogic:DispatchMetaMutation(s, "InstantScout", userId, clientActionId, function()
+			_CharacterMetaLogic:HandleInstantScout(userId, jobId, clientActionId)
+		end)
 	end
 
 end

@@ -27,42 +27,46 @@
 
 ## 2. 최종 구조 판정
 
-### 2026-07-28 실측 (현행 정본)
+### 2026-07-30 실측 (현행 정본)
 
-5차 개선 계획 F1~F15와 후속 W1~W15가 전부 종결됐다. 두 계획서는
-[`Archive/`](../Archive/README.md)로 보관했고, **이 절이 지표의 정본**이다.
+5차 F1~F15 / 후속 W1~W15 / 6차 전 항목과 7차 A/P/T/D 전 항목이 종결됐다. 이전 계획서는
+[`Archive/`](../Archive/README.md)에 보관하며, **이 절이 지표의 정본**이다.
+표의 수치는 2026-07-30 7차 계획 전체 완료 후 재실측값이다. 이전 판의 269클래스 / 1,167엣지 /
+`tuningNumberCandidates` 139 서술은 낡은 값이었다.
 
 ```text
 node tools/msw/audit_release.cjs
-  ok=true  failures=0  warnings=5
+  ok=true  failures=0  warnings=3
 ```
 
 | 축 | 실측 | 계약 |
 |---|---:|---|
-| classes / edges(stripped) | 269 / 1,167 | — |
+| classes / edges(stripped) | 273 / 1,202 | — |
 | `mutual` / `scc` | 0 / 0 | 실패 규칙 |
 | `applicationPeerEdges` / `layerViolations` / `facadeBackReferences` | 0 / 0 / 0 | 실패 규칙 |
 | `oversizedClasses` | 0 | 실패 규칙 |
 | `ROLE_DEPENDENCY` 위반 / `TOPIC_ROLE_CROSSING` | 0 / 0 | 실패 / 경고 |
-| `augmentedEdges` / `augmentedMutual` / `augmentedScc` | 1,186 / 2 / 1 | 경고 (선재 부채) |
-| `selfInjectionParam` / `Write` / `AnyWrite` | 0 / 0 / 0 | 실패 규칙 (raw 53 / 695는 dataset 파라미터 허용목록) |
+| `augmentedEdges` / `augmentedMutual` / `augmentedScc` | 1,221 / 2 / 1 | 경고 (선재 부채) |
+| `selfInjectionParam` / `Write` / `AnyWrite` | 0 / 0 / 0 | 실패 규칙 (raw 53 / 707은 dataset 파라미터 허용목록) |
 | `methodLineBudgetMax` / `over80` | 80 / 0 | 예산 80 |
-| `hotPathCatalogLookup` | 36 | ≤50 |
+| `hotPathCatalogLookup` | 34 | ≤36 |
 | `uiEntityMax` / `manualExplorationUiEntities` | 173 / 123 | ≤300 |
 | `facadeOrServiceRoleCount` (역할 폴백) | 0 | 실패 규칙 |
-| `tuningNumberCandidates` | 139 (기준선 151) | 초과 시 실패 |
+| `tuningNumberCandidates` | 142 (기준선 142 — 여유 0) | 초과 시 실패 |
+| `silentValidationBail` / `diagnostics` | 70 / 130 | 판정은 Gap(=0) |
 | `master/` 선언 파일·계약 / `driftedCsv` | 10 · 13 / 0 | 실패 규칙 |
-| `.mlua` / `.codeblock` | 269 / 269 (쌍 일치) | 실패 규칙 |
+| `.mlua` / `.codeblock` | 273 / 273 (쌍 일치) | 실패 규칙 |
 | `.ui` / UserDataSet / LocaleDataSet / CSV / manifest 행 | 16 / 145 / 1 / 146 / 145 | 실패 규칙 |
 | Server RPC | 79 | rate limit 등록 확인 대상 |
+| `fillerComments` | 762 (기준선 796) | 신규 유입 차단 |
 
-역할 분포 269클래스: CATALOG 39 · DOMAIN 48 · PRESENTATION 36 · SUPPORT 30 · POLICY 23 ·
-APPLICATION 13 · UI 13 · FACADE 9 · BRIDGE 9 · COMPONENT 8 · STORAGE 7 · UTIL 7 · LOADER 6 ·
+역할 분포 273클래스: DOMAIN 48 · CATALOG 40 · PRESENTATION 36 · SUPPORT 31 · POLICY 23 ·
+UI 13 · APPLICATION 12 · FACADE 9 · BRIDGE 9 · STORAGE 9 · COMPONENT 8 · UTIL 8 · LOADER 6 ·
 REPOSITORY 5 · **CODEC 4** · UISHELL 4 · AGGREGATE 3 · FIXTURE 2 · VALIDATOR 2 · REGISTRY 1.
 
 > CODEC이 7 → **4**로 줄어든 것은 2026-07-28 레거시 persistence 코덱 sunset 결과다(§9 참조).
 
-잔여 경고 5건은 전부 선재 부채이며 기준선으로 덮지 않고 노출만 한다.
+잔여 경고 3건은 전부 선재 부채이며 기준선으로 덮지 않고 노출만 한다.
 
 | 경고 | 대상 |
 |---|---|
@@ -75,7 +79,7 @@ REPOSITORY 5 · **CODEC 4** · UISHELL 4 · AGGREGATE 3 · FIXTURE 2 · VALIDATO
 
 > **2026-07-26 갱신 (Phase 4–5)**: `audit_release.cjs` **ok=true**, `combat_regression.cjs` **ok=true**. `hotPathCatalogLookup` **5** (목표 ≤50). `ManualExplorationUI.ui` **123** 엔티티 (이전 799, 목표 ≤300). UI 풀: `NodePrefab`/`EdgePrefab`/`RivalPrefab` + `ManualExplorationMapPresenterLogic` 런타임 `Clone`. 게이트 승격: `UI_STATIC_SLOT_BUDGET`>300 **실패**, `UI_SESSION_RESET_MISSING` **실패**. `selfInjectionParam` 82건 — 승격 기준(0) 미달로 리포트 유지.
 
-> **2026-07-25 갱신**: 7/15 감사 이후 게이트가 36건 실패로 회귀했으나, [3~4차 계획서](../Archive/Architecture_Improvement_Plan_old.md) Phase 0~4 전체 실행으로 `audit_release.cjs` **ok=true** 복구 완료.
+> **2026-07-25 갱신**: 7/15 감사 이후 게이트가 36건 실패로 회귀했으나, [3~4차 계획서](../Archive/Architecture_Improvement_Plan_20260726.md) Phase 0~4 전체 실행으로 `audit_release.cjs` **ok=true** 복구 완료.
 
 </details>
 
@@ -293,7 +297,8 @@ release audit가 발견 즉시 실패합니다.
 
 ## 9. 미결 항목(구조·운영 후속)
 
-구조 개선 계획서는 전부 [`Archive/`](../Archive/README.md)로 보관됐다(3~4차 / 5차 F1~F15 / 후속 W1~W15).
+구조 개선 계획서는 전부 [`Archive/`](../Archive/README.md)로 보관됐다
+(3~4차 / 5차 F1~F15 / 후속 W1~W15 / 6차 / 7차).
 출시 전 확인은 `Docs/Operations/Release_Runbook.md`와 연동한다.
 
 **하드 실패로 남은 구조 부채는 없다** (`failures=0`). 아래는 경고 수준의 관찰 항목이다.
@@ -302,9 +307,87 @@ release audit가 발견 즉시 실패합니다.
 |---|---|---|
 | 확장 그래프 순환 (`augmentedMutual` 2 / `augmentedScc` 1) | 경고 유지. topic 경유 런타임 도달성이며 토큰 그래프는 `mutual=0 scc=0` | 해소는 구독자 이동 또는 topic 재지정. 기준선으로 덮지 않는다 |
 | `master/skills.json` 위치 선택자 2건 | 경고 유지. `role=reference`라 재생성 보장 대상이 아니고, 선택자 교정은 콘텐츠 저작 판단이므로 게이트가 추측하지 않는다 | `MASTER_POSITIONAL_SELECTOR` |
-| `silentValidationBail` 106 / `diagnostics` 129 | 게이트 판정 대상은 `silentValidationBailGap`(=0)이다. 절대값은 참고 지표 | `audit_baseline.json`의 Gap 계약 |
-| `tuningNumberCandidates` 139 vs 기준선 151 | 여유 12건. 기준선을 실측으로 내리면 회귀 방어가 다시 조여진다(값을 **올리는** 커밋만 거부 대상) | `Docs/Hardcode_Tuning_Exceptions.md` |
+| `silentValidationBail` 70 / `diagnostics` 130 | 게이트 판정 대상은 `silentValidationBailGap`(=0)이다. 절대값은 참고 지표 | `audit_baseline.json`의 Gap 계약 |
+| `tuningNumberCandidates` 142 vs 기준선 142 | 여유 0. 1건만 늘어도 실패하며 추가 하향은 실제 후보 제거 후에만 가능 | `Docs/Hardcode_Tuning_Exceptions.md` |
 | `CombatDeterminismFixtureLogic`의 `PATROL_BEGIN`/`PATROL_STEP` 분기 | 발화측 0건이라 도달 불가. "patrol cue가 다시 생기지 않음"을 지키는 회귀 가드로 존치 | 삭제하면 재도입을 잡을 곳이 없어진다 |
+
+
+### 2026-07-29 실측 — 6차 개선 계획서 종결분
+
+6차 계획서(`Archive/Architecture_Improvement_Plan_6th_20260728.md`) 집행이 끝났다.
+게이트는 `ok=true failures=0 warnings=3`으로 시작·종료 시점이 동일하다(§2 기준선 불변).
+
+| 커밋 | 항목 | 실측 근거 |
+|---|---|---|
+| `251478b` | DE-S6 상시 로그 9건 제거 | 전투 지문 바이트 동일 |
+| `8b99da6` | SettlementLogic 죽은 표면 18개 제거 | 486→266줄, 28→10메서드 |
+| `0ee618f` | 결정론 보상 룰 복제 3건 제거 (V-3) | POLICY를 소유자 확정. 266→234줄 |
+| `faf6d36` | 순수 위임 래퍼 3개 제거 (V-5) | 6시나리오 `match=true`, 핀 `be8b586f` |
+| `5a6a8fb` | `any` 파라미터 필드 쓰기 5건 타입 노출 (V-2) | 빌드 Error 델타 **0** (HEAD 0 vs 변경후 0) |
+| `bc8315a` | 수동 RPC 템플릿 10건 → `DispatchMutation` (V-4) | 272→237줄, `RATE_LIMITS_READY functions=77` 불변 |
+
+**Phase 3 (U-1~U-8) 판정 — 계획서 표기가 낡았을 뿐 구현은 완료 상태였다.**
+2026-07-29 Play 1회로 런타임 발화를 확인했다:
+
+```
+DE-U2 TAB_SELECTED tab=CHARACTER                      (활성 탭만 렌더)
+DE-U4 DISPATCH_REQUEST_PHASE_READY phase=IDLE          (phase enum 통합)
+DE-U4 MANUAL_REQUEST_PHASE_READY phase=IDLE
+DE-U6 SESSION_RESET layer=BASE screen=HOME             (ResetSession 축소)
+DE-U7 DISPATCH_UNWIRED / DE-DISPATCH UI_READY steps=4  (공용 헬퍼)
+DE-U8 REPLAY_CUE_DISPATCH_READY routes=20              (문자열 디스패치 테이블화)
+DE-U8 SKILL_MODE_DISPATCH_READY modes=4
+```
+
+U-1(카운트다운 부분 패치)은 마커가 없으나 `SupportTickSquadOverviewCountdown`이
+signature 비교로 상태 전이 시에만 풀 렌더하고 그 외에는 라벨만 패치한다(코드 판독).
+U-3은 `DE-U3 TIMER_STATE`, U-5는 타이머 id 저장(`unitMotionTimerIds` /
+`PortraitEmotionTimerId`) + `table.concat` + `IsPublishedPlay` 게이트로 확인했다.
+
+**기각된 항목:** S-3·S-4·S-5(전투 미시 최적화) — 실측(전투 6판 합 31ms, 런 1회 66~80ms)이
+계획서의 High/Medium 등급을 기각. **현재 콘텐츠 규모 조건부**이며 G-6이 재평가 트리거다.
+
+**영구 포기:** C-1(개선 전/후 카운트 비교) — 개선 전 수치가 기록되지 않아 재구성 불가.
+
+#### G-6 성능 기준선 — 실측과 불일치하나 유지 결정
+
+`TestingFixtureRunnerLogic:19-20`의 `baselineWorstMs=80` / `warnThresholdMs=240`.
+같은 날 7회 부팅 `worstRunMs` 관측:
+
+| 회차 | 1 | 2 | 3 | 4 | 5 | 6 | 7 |
+|---|--:|--:|--:|--:|--:|--:|--:|
+| ms | 164 | 85 | 99 | 95 | 88 | 89 | **134** |
+
+정렬 85 / 88 / 89 / 95 / 99 / 134 / 164 · median 95. **80은 7회 전부보다 작다.**
+
+7회차(134)가 나오면서 "85~99가 정상 범위"라는 6회차 시점의 판단도 **약화됐다** —
+164를 단발 이상치로 본 근거가 흔들린다. 분포는 85~164로 넓다.
+
+기준선을 올리지 않은 이유는 Guide §9.1-5(기준선 상향 금지)와 외형이 동일하기 때문이며,
+예외 판단을 작업자가 단독으로 하지 않았다(유지 결정).
+
+**남는 부채:** warn 임계 240은 최대 관측 164보다 크므로 **7회 모두 침묵**했다.
+정상 범위가 넓고(85~164) 임계가 그보다 위에 있어, G-6이 의도한 "콘텐츠 규모 성장이
+S-3~S-5 기각을 뒤집는 시점 검출"의 민감도가 낮다. 분산의 원인(머신 상태 / 시드 편차 /
+실제 코드 경로)은 **특정하지 못했다.**
+
+### 2026-07-30 실측 — 7차 개선 계획서 종결분
+
+7차 계획서(`Archive/Architecture_Improvement_Plan_7th_20260730.md`)의 A/P/T/D 전 항목을
+종결했다. 세부 전후 수치와 항목별 로그는 보관 계획서에 남기고, 현재 구조 판정은 §2가 소유한다.
+
+| 범위 | 반영 결과 | 검증 근거 |
+|---|---|---|
+| A-1~A-3 | Catalog 검증 실패 소유권 통합, Skill 유령 facade 제거, Character Meta RPC를 인증 파생 규칙이 있는 공용 dispatch로 통일 | rate limit 79개 등록, 인증 게이트 생존 시험, build Error 0 |
+| A-4~A-6 | `GrowthLogic` 죽은 표면 6개 삭제, 공개 snapshot 실패를 envelope로 통일, 무정보 `AutoExplorationFacadeSupportLogic` 제거 | 역할·레이어 위반 0, Application public bare nil/false 0 |
+| P-1~P-3 | replay ordered-unit 재사용, 수동 탐험 tick entity 캐시, published play 성공 로그 게이트 | 100 tick scratch table 0, tick `GetEntityByPath` 0, runtime severe 0 |
+| P-4 | 수동 탐험 graph/detail을 raw dirty signature로 조기 종료 | 동일 상태 20회 평균 603.65ms → 222.6ms (**63.1% 감소**) |
+| T-1~T-2 | Snapshot/Skill Catalog와 Rival Policy를 역할 폴더로 이동, legacy 역할-이름 불일치 3곳에 의도 고정 | `.mlua`/`.codeblock` 273쌍 일치, 이동 등록 positive log |
+| D-1~D-6 | 정본 수치 동기화, tuning 142/142 유지, G-6 사용자 결정 유지, 저장 write 예산 7 fixture, 경고 3건 관찰, 필러 주석 762로 감소 | `STORAGE_WRITE_BUDGET_OK cases=7`, gate `ok=true failures=0 warnings=3`, build 368 Info / Error 0 |
+
+런타임 최종 증거는 `PROJECT_READY`, `LOAD_OK keys=8`,
+`LOGIN_WRITE_BUDGET calls=0 max=2 ok=true`, severe 0이다. D-5의 augmented 경고 3건은
+topic 경유 런타임 도달성으로 분류해 기준선으로 숨기거나 억지 재배선하지 않았다.
 
 ### 종결된 항목 (이력)
 

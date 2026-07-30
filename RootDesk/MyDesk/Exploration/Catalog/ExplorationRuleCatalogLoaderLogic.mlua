@@ -7,10 +7,6 @@ script ExplorationRuleCatalogLoaderLogic extends Logic
 		log("DE-ARCH EXPLORATION_RULE_CATALOG_LOADER_READY")
 	end
 
-	@ExecSpace("ServerOnly")
-	method table ValidationFail(string code, string dataSet, integer row, string column)
-		return _ValidationResultLogic:Fail(code, dataSet, row, column)
-	end
 
 	@ExecSpace("ServerOnly")
 	method table BuildCatalog()
@@ -34,7 +30,7 @@ script ExplorationRuleCatalogLoaderLogic extends Logic
 			or weeklyData == nil or numberData == nil or difficultyData == nil or miniGameData == nil
 			or closureData == nil or actionData == nil or traceData == nil or statBandData == nil
 			or contentThemeData == nil or dungeonCatalogData == nil then
-			return self:ValidationFail("DE-DATA EXPLORATION_RULE_CATALOG_INVALID", "", 0, "")
+			return _ValidationResultLogic:Fail("DE-DATA EXPLORATION_RULE_CATALOG_INVALID", "", 0, "")
 		end
 		
 		local themeCore = self:BuildThemeCore(themeData, elementData, terrainData, gradeData, contentThemeData, dungeonCatalogData)
@@ -88,7 +84,7 @@ script ExplorationRuleCatalogLoaderLogic extends Logic
 		for row = 1, numberDataRows:GetRowCount() do
 			local enabled = _ExplorationRuleCatalogParseLogic:ParseBoolean(numberDataRows:GetCell(row, "enabled"))
 			if enabled == nil then
-				return self:ValidationFail("DE-DATA EXPLORATION_RULE_CATALOG_INVALID", "", 0, "")
+				return _ValidationResultLogic:Fail("DE-DATA EXPLORATION_RULE_CATALOG_INVALID", "", 0, "")
 			end
 			if enabled then
 				local ruleId = _ExplorationRuleCatalogParseLogic:Upper(numberDataRows:GetCell(row, "ruleId"))
@@ -99,7 +95,7 @@ script ExplorationRuleCatalogLoaderLogic extends Logic
 				if ruleId == "" or numberRules[ruleId] ~= nil or value == nil or minimum == nil or maximum == nil
 					or minimum > maximum or value < minimum or value > maximum or integerOnly == nil
 					or (integerOnly and value ~= math.floor(value)) then
-					return self:ValidationFail("DE-DATA EXPLORATION_RULE_CATALOG_INVALID", "", 0, "")
+					return _ValidationResultLogic:Fail("DE-DATA EXPLORATION_RULE_CATALOG_INVALID", "", 0, "")
 				end
 				numberRules[ruleId] = value
 			end
@@ -136,7 +132,7 @@ script ExplorationRuleCatalogLoaderLogic extends Logic
 			or numberRules.MANUAL_BOSS_CONTRIBUTION_DAMAGE_WEIGHT
 				+ numberRules.MANUAL_BOSS_CONTRIBUTION_TANKING_WEIGHT
 				+ numberRules.MANUAL_BOSS_CONTRIBUTION_HEALING_WEIGHT ~= numberRules.MANUAL_BP_FULL then
-				return self:ValidationFail("DE-DATA EXPLORATION_RULE_CATALOG_INVALID", "", 0, "")
+				return _ValidationResultLogic:Fail("DE-DATA EXPLORATION_RULE_CATALOG_INVALID", "", 0, "")
 			end
 		return { ok = true }
 	end
@@ -168,7 +164,7 @@ script ExplorationRuleCatalogLoaderLogic extends Logic
 		for row = 1, closureDataRows:GetRowCount() do
 			local enabled = _ExplorationRuleCatalogParseLogic:ParseBoolean(closureDataRows:GetCell(row, "enabled"))
 			if enabled == nil then
-				return self:ValidationFail("DE-DATA EXPLORATION_RULE_CATALOG_INVALID", "", 0, "")
+				return _ValidationResultLogic:Fail("DE-DATA EXPLORATION_RULE_CATALOG_INVALID", "", 0, "")
 			end
 			if enabled then
 				local state = _ExplorationRuleCatalogParseLogic:Upper(closureDataRows:GetCell(row, "state"))
@@ -182,7 +178,7 @@ script ExplorationRuleCatalogLoaderLogic extends Logic
 					or closureSortOrders[sortOrder] or maxTurns == nil or maxTurns ~= math.floor(maxTurns)
 					or warning == nil or unstable == nil or forcedRetire == nil or moveSupplyBp == nil
 					or moveSupplyBp < 0 or moveSupplyBp > 50000 then
-					return self:ValidationFail("DE-DATA EXPLORATION_RULE_CATALOG_INVALID", "", 0, "")
+					return _ValidationResultLogic:Fail("DE-DATA EXPLORATION_RULE_CATALOG_INVALID", "", 0, "")
 				end
 				closureIds[state] = true
 				closureSortOrders[sortOrder] = true
@@ -192,18 +188,18 @@ script ExplorationRuleCatalogLoaderLogic extends Logic
 		end
 		table.sort(closureStates, function(a, b) return a.sortOrder < b.sortOrder end)
 		if #closureStates ~= 4 then
-			return self:ValidationFail("DE-DATA EXPLORATION_RULE_CATALOG_INVALID", "", 0, "")
+			return _ValidationResultLogic:Fail("DE-DATA EXPLORATION_RULE_CATALOG_INVALID", "", 0, "")
 		end
 		local previousClosureMax = -math.huge
 		for _, entry in ipairs(closureStates) do
 			if entry.maxRemainingTurns <= previousClosureMax then
-				return self:ValidationFail("DE-DATA EXPLORATION_RULE_CATALOG_INVALID", "", 0, "")
+				return _ValidationResultLogic:Fail("DE-DATA EXPLORATION_RULE_CATALOG_INVALID", "", 0, "")
 			end
 			previousClosureMax = entry.maxRemainingTurns
 		end
 		for _, state in ipairs({ "CLOSED", "UNSTABLE", "WARNING", "NORMAL" }) do
 			if not closureIds[state] then
-				return self:ValidationFail("DE-DATA EXPLORATION_RULE_CATALOG_INVALID", "", 0, "")
+				return _ValidationResultLogic:Fail("DE-DATA EXPLORATION_RULE_CATALOG_INVALID", "", 0, "")
 			end
 		end
 		return { ok = true, ClosureStates = closureStates }
@@ -218,7 +214,7 @@ script ExplorationRuleCatalogLoaderLogic extends Logic
 		for row = 1, actionDataRows:GetRowCount() do
 			local enabled = _ExplorationRuleCatalogParseLogic:ParseBoolean(actionDataRows:GetCell(row, "enabled"))
 			if enabled == nil then
-				return self:ValidationFail("DE-DATA EXPLORATION_RULE_CATALOG_INVALID", "", 0, "")
+				return _ValidationResultLogic:Fail("DE-DATA EXPLORATION_RULE_CATALOG_INVALID", "", 0, "")
 			end
 			if enabled then
 				local actionId = _ExplorationRuleCatalogParseLogic:Upper(actionDataRows:GetCell(row, "actionId"))
@@ -231,7 +227,7 @@ script ExplorationRuleCatalogLoaderLogic extends Logic
 					or restHealingDivisor == nil or restHealingDivisor < 1
 					or restHealingDivisor ~= math.floor(restHealingDivisor)
 					or (themeEffect ~= "" and allowedThemeEffects[themeEffect] ~= true) then
-					return self:ValidationFail("DE-DATA EXPLORATION_RULE_CATALOG_INVALID", "", 0, "")
+					return _ValidationResultLogic:Fail("DE-DATA EXPLORATION_RULE_CATALOG_INVALID", "", 0, "")
 				end
 				actions[actionId] = { actionId = actionId, consumesAction = consumesAction,
 					traceBonusTurns = traceBonusTurns, restHealingDivisor = restHealingDivisor,
@@ -244,7 +240,7 @@ script ExplorationRuleCatalogLoaderLogic extends Logic
 			"OPEN_REST_PORTS", "USE_CENTRAL_GATE", "CLOSE_DUNGEON", "RESOLVE_BOSS_TICK", "RETIRE",
 			"COMBAT", "BATTLE", "PVP", "MINING", "COMBAT_END", "GIMMICK_FAIL", "TRACE_CREATED" }) do
 			if actions[actionId] == nil then
-				return self:ValidationFail("DE-DATA EXPLORATION_RULE_CATALOG_INVALID", "", 0, "")
+				return _ValidationResultLogic:Fail("DE-DATA EXPLORATION_RULE_CATALOG_INVALID", "", 0, "")
 			end
 		end
 		return { ok = true, Actions = actions }
@@ -259,7 +255,7 @@ script ExplorationRuleCatalogLoaderLogic extends Logic
 		for row = 1, traceDataRows:GetRowCount() do
 			local enabled = _ExplorationRuleCatalogParseLogic:ParseBoolean(traceDataRows:GetCell(row, "enabled"))
 			if enabled == nil then
-				return self:ValidationFail("DE-DATA EXPLORATION_RULE_CATALOG_INVALID", "", 0, "")
+				return _ValidationResultLogic:Fail("DE-DATA EXPLORATION_RULE_CATALOG_INVALID", "", 0, "")
 			end
 			if enabled then
 				local tierId = _ExplorationRuleCatalogParseLogic:Upper(traceDataRows:GetCell(row, "tierId"))
@@ -268,7 +264,7 @@ script ExplorationRuleCatalogLoaderLogic extends Logic
 				local maximum = _ExplorationRuleCatalogParseLogic:ParseOptionalInteger(maxRaw)
 				if tierId == "" or traceIds[tierId] or sortOrder == nil or sortOrder ~= math.floor(sortOrder)
 					or traceSortOrders[sortOrder] or (maxRaw ~= "" and maximum == nil) then
-					return self:ValidationFail("DE-DATA EXPLORATION_RULE_CATALOG_INVALID", "", 0, "")
+					return _ValidationResultLogic:Fail("DE-DATA EXPLORATION_RULE_CATALOG_INVALID", "", 0, "")
 				end
 				traceIds[tierId] = true
 				traceSortOrders[sortOrder] = true
@@ -277,13 +273,13 @@ script ExplorationRuleCatalogLoaderLogic extends Logic
 		end
 		table.sort(traceTiers, function(a, b) return a.sortOrder < b.sortOrder end)
 		if #traceTiers < 1 or traceTiers[#traceTiers].maxDifferenceInclusive ~= nil then
-			return self:ValidationFail("DE-DATA EXPLORATION_RULE_CATALOG_INVALID", "", 0, "")
+			return _ValidationResultLogic:Fail("DE-DATA EXPLORATION_RULE_CATALOG_INVALID", "", 0, "")
 		end
 		local previousTraceMax = -math.huge
 		for index, entry in ipairs(traceTiers) do
 			if index < #traceTiers and (entry.maxDifferenceInclusive == nil
 				or entry.maxDifferenceInclusive <= previousTraceMax) then
-				return self:ValidationFail("DE-DATA EXPLORATION_RULE_CATALOG_INVALID", "", 0, "")
+				return _ValidationResultLogic:Fail("DE-DATA EXPLORATION_RULE_CATALOG_INVALID", "", 0, "")
 			end
 			if entry.maxDifferenceInclusive ~= nil then
 				previousTraceMax = entry.maxDifferenceInclusive
@@ -301,7 +297,7 @@ script ExplorationRuleCatalogLoaderLogic extends Logic
 		for row = 1, statBandDataRows:GetRowCount() do
 			local enabled = _ExplorationRuleCatalogParseLogic:ParseBoolean(statBandDataRows:GetCell(row, "enabled"))
 			if enabled == nil then
-				return self:ValidationFail("DE-DATA EXPLORATION_RULE_CATALOG_INVALID", "", 0, "")
+				return _ValidationResultLogic:Fail("DE-DATA EXPLORATION_RULE_CATALOG_INVALID", "", 0, "")
 			end
 			if enabled then
 				local bandGroup = _ExplorationRuleCatalogParseLogic:Upper(statBandDataRows:GetCell(row, "bandGroup"))
@@ -313,7 +309,7 @@ script ExplorationRuleCatalogLoaderLogic extends Logic
 				if bandGroup == "" or minStat == nil or minStat ~= math.floor(minStat) or numericValue == nil
 					or numericValue ~= math.floor(numericValue) or sortOrder == nil or sortOrder ~= math.floor(sortOrder)
 					or statBandKeys[key] or statBandSortOrders[orderKey] then
-					return self:ValidationFail("DE-DATA EXPLORATION_RULE_CATALOG_INVALID", "", 0, "")
+					return _ValidationResultLogic:Fail("DE-DATA EXPLORATION_RULE_CATALOG_INVALID", "", 0, "")
 				end
 				statBandKeys[key] = true
 				statBandSortOrders[orderKey] = true
@@ -324,13 +320,13 @@ script ExplorationRuleCatalogLoaderLogic extends Logic
 		for _, bandGroup in ipairs({ "VIT_SUPPLY_BP", "PORT_SENSE_RADIUS", "TRACE_CONCEALMENT" }) do
 			local bands = statBands[bandGroup]
 			if bands == nil or #bands < 1 then
-				return self:ValidationFail("DE-DATA EXPLORATION_RULE_CATALOG_INVALID", "", 0, "")
+				return _ValidationResultLogic:Fail("DE-DATA EXPLORATION_RULE_CATALOG_INVALID", "", 0, "")
 			end
 			table.sort(bands, function(a, b) return a.minStat < b.minStat end)
 			local previousMinimum = -math.huge
 			for _, entry in ipairs(bands) do
 				if entry.minStat <= previousMinimum then
-					return self:ValidationFail("DE-DATA EXPLORATION_RULE_CATALOG_INVALID", "", 0, "")
+					return _ValidationResultLogic:Fail("DE-DATA EXPLORATION_RULE_CATALOG_INVALID", "", 0, "")
 				end
 				previousMinimum = entry.minStat
 			end
@@ -389,7 +385,7 @@ script ExplorationRuleCatalogLoaderLogic extends Logic
 		for row = 1, difficultyDataRows:GetRowCount() do
 			local enabled = _ExplorationRuleCatalogParseLogic:ParseBoolean(difficultyDataRows:GetCell(row, "enabled"))
 			if enabled == nil then
-				return self:ValidationFail("DE-DATA EXPLORATION_RULE_CATALOG_INVALID", "", 0, "")
+				return _ValidationResultLogic:Fail("DE-DATA EXPLORATION_RULE_CATALOG_INVALID", "", 0, "")
 			end
 			if enabled then
 				local difficultyId = _ExplorationRuleCatalogParseLogic:Upper(difficultyDataRows:GetCell(row, "difficultyId"))
@@ -398,14 +394,14 @@ script ExplorationRuleCatalogLoaderLogic extends Logic
 				if difficultyId == "" or difficulties[difficultyId] ~= nil or statDelta == nil
 					or statDelta ~= math.floor(statDelta) or majorFailMinRoll == nil
 					or majorFailMinRoll < 1 or majorFailMinRoll ~= math.floor(majorFailMinRoll) then
-					return self:ValidationFail("DE-DATA EXPLORATION_RULE_CATALOG_INVALID", "", 0, "")
+					return _ValidationResultLogic:Fail("DE-DATA EXPLORATION_RULE_CATALOG_INVALID", "", 0, "")
 				end
 				difficulties[difficultyId] = { difficultyId = difficultyId, statDelta = statDelta,
 					majorFailMinRoll = majorFailMinRoll }
 				difficultyAliases[difficultyId] = difficultyId
 				for _, alias in ipairs(_ExplorationRuleCatalogParseLogic:SplitPipe(difficultyDataRows:GetCell(row, "aliasesPipe"))) do
 					if difficultyAliases[alias] ~= nil then
-						return self:ValidationFail("DE-DATA EXPLORATION_RULE_CATALOG_INVALID", "", 0, "")
+						return _ValidationResultLogic:Fail("DE-DATA EXPLORATION_RULE_CATALOG_INVALID", "", 0, "")
 					end
 					difficultyAliases[alias] = difficultyId
 				end
@@ -413,7 +409,7 @@ script ExplorationRuleCatalogLoaderLogic extends Logic
 		end
 		for _, difficultyId in ipairs({ "EASY", "NORMAL", "HARD", "SPECIAL" }) do
 			if difficulties[difficultyId] == nil then
-				return self:ValidationFail("DE-DATA EXPLORATION_RULE_CATALOG_INVALID", "", 0, "")
+				return _ValidationResultLogic:Fail("DE-DATA EXPLORATION_RULE_CATALOG_INVALID", "", 0, "")
 			end
 		end
 		
@@ -424,7 +420,7 @@ script ExplorationRuleCatalogLoaderLogic extends Logic
 	method table BuildMiniGameRules(any miniGameData)
 		local miniGameDataRows = miniGameData
 		if miniGameData == nil then
-			return self:ValidationFail("DE-DATA EXPLORATION_RULE_CATALOG_INVALID", "", 0, "")
+			return _ValidationResultLogic:Fail("DE-DATA EXPLORATION_RULE_CATALOG_INVALID", "", 0, "")
 		end
 		local miniGames = {}
 		local miniGameAliases = {}
@@ -434,7 +430,7 @@ script ExplorationRuleCatalogLoaderLogic extends Logic
 		for row = 1, miniGameDataRows:GetRowCount() do
 			local enabled = _ExplorationRuleCatalogParseLogic:ParseBoolean(miniGameDataRows:GetCell(row, "enabled"))
 			if enabled == nil then
-				return self:ValidationFail("DE-DATA EXPLORATION_RULE_CATALOG_INVALID", "", 0, "")
+				return _ValidationResultLogic:Fail("DE-DATA EXPLORATION_RULE_CATALOG_INVALID", "", 0, "")
 			end
 			if enabled then
 				local miniGameId = _ExplorationRuleCatalogParseLogic:Upper(miniGameDataRows:GetCell(row, "miniGameId"))
@@ -451,7 +447,7 @@ script ExplorationRuleCatalogLoaderLogic extends Logic
 					or allowedMiniGameStats[statId] ~= true or appliesTheme == nil
 					or sensePrimary == nil or senseRelevant == nil
 					or allowedCheckTargets[checkTarget] ~= true then
-					return self:ValidationFail("DE-DATA EXPLORATION_RULE_CATALOG_INVALID", "", 0, "")
+					return _ValidationResultLogic:Fail("DE-DATA EXPLORATION_RULE_CATALOG_INVALID", "", 0, "")
 				end
 				miniGameSortOrders[sortOrder] = true
 				miniGames[miniGameId] = { miniGameId = miniGameId, aggregation = aggregation, statId = statId,
@@ -460,7 +456,7 @@ script ExplorationRuleCatalogLoaderLogic extends Logic
 				miniGameAliases[miniGameId] = miniGameId
 				for _, alias in ipairs(_ExplorationRuleCatalogParseLogic:SplitPipe(miniGameDataRows:GetCell(row, "aliasesPipe"))) do
 					if miniGameAliases[alias] ~= nil then
-						return self:ValidationFail("DE-DATA EXPLORATION_RULE_CATALOG_INVALID", "", 0, "")
+						return _ValidationResultLogic:Fail("DE-DATA EXPLORATION_RULE_CATALOG_INVALID", "", 0, "")
 					end
 					miniGameAliases[alias] = miniGameId
 				end
@@ -468,7 +464,7 @@ script ExplorationRuleCatalogLoaderLogic extends Logic
 		end
 		for _, miniGameId in ipairs({ "DEFAULT", "MINING", "LOCKPICK", "RUIN_DEVICE", "TRAP_AGILITY" }) do
 			if miniGames[miniGameId] == nil then
-				return self:ValidationFail("DE-DATA EXPLORATION_RULE_CATALOG_INVALID", "", 0, "")
+				return _ValidationResultLogic:Fail("DE-DATA EXPLORATION_RULE_CATALOG_INVALID", "", 0, "")
 			end
 		end
 		
@@ -481,11 +477,11 @@ script ExplorationRuleCatalogLoaderLogic extends Logic
 		local elementResult = _ExplorationRuleCatalogParseLogic:ParseElementRules(elementData)
 		local terrainResult = _ExplorationRuleCatalogParseLogic:ParseTerrainRules(terrainData)
 		if themeResult == nil or elementResult == nil or terrainResult == nil then
-			return self:ValidationFail("DE-DATA EXPLORATION_RULE_CATALOG_INVALID", "", 0, "")
+			return _ValidationResultLogic:Fail("DE-DATA EXPLORATION_RULE_CATALOG_INVALID", "", 0, "")
 		end
 		local gradeResult = _ExplorationRuleCatalogParseLogic:ParseGradeRules(gradeData, contentThemeData, dungeonCatalogData, themeResult.Themes)
 		if gradeResult == nil then
-			return self:ValidationFail("DE-DATA EXPLORATION_RULE_CATALOG_INVALID", "", 0, "")
+			return _ValidationResultLogic:Fail("DE-DATA EXPLORATION_RULE_CATALOG_INVALID", "", 0, "")
 		end
 		return { ok = true, Themes = themeResult.Themes, ThemeMatchers = themeResult.ThemeMatchers,
 			Elements = elementResult.Elements, ElementAliases = elementResult.ElementAliases,
@@ -501,7 +497,7 @@ script ExplorationRuleCatalogLoaderLogic extends Logic
 		for row = 1, exhaustionDataRows:GetRowCount() do
 			local enabled = _ExplorationRuleCatalogParseLogic:ParseBoolean(exhaustionDataRows:GetCell(row, "enabled"))
 			if enabled == nil then
-				return self:ValidationFail("DE-DATA EXPLORATION_RULE_CATALOG_INVALID", "", 0, "")
+				return _ValidationResultLogic:Fail("DE-DATA EXPLORATION_RULE_CATALOG_INVALID", "", 0, "")
 			end
 			if enabled then
 				local minimumCount = tonumber(exhaustionDataRows:GetCell(row, "minimumCount"))
@@ -514,7 +510,7 @@ script ExplorationRuleCatalogLoaderLogic extends Logic
 					or exhaustionThresholds[minimumCount] or powerBp == nil or powerBp < 0 or powerBp > 10000
 					or healingBp == nil or healingBp < 0 or healingBp > 10000
 					or injury == nil or severe == nil or forced == nil then
-					return self:ValidationFail("DE-DATA EXPLORATION_RULE_CATALOG_INVALID", "", 0, "")
+					return _ValidationResultLogic:Fail("DE-DATA EXPLORATION_RULE_CATALOG_INVALID", "", 0, "")
 				end
 				exhaustionThresholds[minimumCount] = true
 				table.insert(exhaustionBands, { minimumCount = minimumCount, powerBp = powerBp, healingBp = healingBp,
@@ -523,7 +519,7 @@ script ExplorationRuleCatalogLoaderLogic extends Logic
 		end
 		table.sort(exhaustionBands, function(a, b) return a.minimumCount < b.minimumCount end)
 		if #exhaustionBands < 1 or exhaustionBands[1].minimumCount ~= 0 then
-			return self:ValidationFail("DE-DATA EXPLORATION_RULE_CATALOG_INVALID", "", 0, "")
+			return _ValidationResultLogic:Fail("DE-DATA EXPLORATION_RULE_CATALOG_INVALID", "", 0, "")
 		end
 		return { ok = true, ExhaustionBands = exhaustionBands }
 	end
@@ -537,7 +533,7 @@ script ExplorationRuleCatalogLoaderLogic extends Logic
 		for row = 1, weeklyDataRows:GetRowCount() do
 			local enabled = _ExplorationRuleCatalogParseLogic:ParseBoolean(weeklyDataRows:GetCell(row, "enabled"))
 			if enabled == nil then
-				return self:ValidationFail("DE-DATA EXPLORATION_RULE_CATALOG_INVALID", "", 0, "")
+				return _ValidationResultLogic:Fail("DE-DATA EXPLORATION_RULE_CATALOG_INVALID", "", 0, "")
 			end
 			if enabled then
 				local modifierId = _ExplorationRuleCatalogParseLogic:Upper(weeklyDataRows:GetCell(row, "modifierId"))
@@ -552,19 +548,19 @@ script ExplorationRuleCatalogLoaderLogic extends Logic
 				if modifierId == "" or displayName == "" or weeklyIds[modifierId] or sortOrder == nil
 					or sortOrder ~= math.floor(sortOrder) or weeklySortOrders[sortOrder]
 					or attack == nil or reward == nil or closure == nil or healing == nil then
-					return self:ValidationFail("DE-DATA EXPLORATION_RULE_CATALOG_INVALID", "", 0, "")
+					return _ValidationResultLogic:Fail("DE-DATA EXPLORATION_RULE_CATALOG_INVALID", "", 0, "")
 				end
 				if (weeklyDataRows:GetCell(row, "startingSupply") or "") ~= "" and startingSupply == nil then
-					return self:ValidationFail("DE-DATA EXPLORATION_RULE_CATALOG_INVALID", "", 0, "")
+					return _ValidationResultLogic:Fail("DE-DATA EXPLORATION_RULE_CATALOG_INVALID", "", 0, "")
 				end
 				if (weeklyDataRows:GetCell(row, "trapDamageBp") or "") ~= "" and trapDamageBp == nil then
-					return self:ValidationFail("DE-DATA EXPLORATION_RULE_CATALOG_INVALID", "", 0, "")
+					return _ValidationResultLogic:Fail("DE-DATA EXPLORATION_RULE_CATALOG_INVALID", "", 0, "")
 				end
 				if startingSupply ~= nil and startingSupply < 0 then
-					return self:ValidationFail("DE-DATA EXPLORATION_RULE_CATALOG_INVALID", "", 0, "")
+					return _ValidationResultLogic:Fail("DE-DATA EXPLORATION_RULE_CATALOG_INVALID", "", 0, "")
 				end
 				if trapDamageBp ~= nil and (trapDamageBp < 0 or trapDamageBp > 50000) then
-					return self:ValidationFail("DE-DATA EXPLORATION_RULE_CATALOG_INVALID", "", 0, "")
+					return _ValidationResultLogic:Fail("DE-DATA EXPLORATION_RULE_CATALOG_INVALID", "", 0, "")
 				end
 				weeklyIds[modifierId] = true
 				weeklySortOrders[sortOrder] = true
@@ -580,7 +576,7 @@ script ExplorationRuleCatalogLoaderLogic extends Logic
 		end
 		table.sort(weeklyModifiers, function(a, b) return a.sortOrder < b.sortOrder end)
 		if #weeklyModifiers < 1 then
-			return self:ValidationFail("DE-DATA EXPLORATION_RULE_CATALOG_INVALID", "", 0, "")
+			return _ValidationResultLogic:Fail("DE-DATA EXPLORATION_RULE_CATALOG_INVALID", "", 0, "")
 		end
 		return { ok = true, WeeklyModifiers = weeklyModifiers }
 	end

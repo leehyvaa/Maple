@@ -18,16 +18,7 @@ script SkillDefinitionCatalogLogic extends Logic
 	property table SkillsByGrade = nil
 
 	property boolean IsReady = false
-	@ExecSpace("ServerOnly")
-	method table ValidationFail(string code, string dataSet, integer row, string column)
-		return _ValidationResultLogic:Fail(code, dataSet, row, column)
-	end
 
-	@ExecSpace("ServerOnly")
-	method boolean FailCatalog(string code, string dataSet, integer row, string column)
-		self:ValidationFail(code, dataSet, row, column)
-		return false
-	end
 
 
 
@@ -36,7 +27,7 @@ script SkillDefinitionCatalogLogic extends Logic
 		for row = 1, dataSet:GetRowCount() do
 			local enabled = dataSet:GetCell(row, "enabled")
 			if enabled ~= "true" and enabled ~= "false" then
-				return self:FailCatalog("DE-DATA SKILL_DEFINITION_ROW_INVALID", "SkillCatalogData", row, "")
+				return _ValidationResultLogic:FailFalse("DE-DATA SKILL_DEFINITION_ROW_INVALID", "SkillCatalogData", row, "")
 			end
 			if enabled == "true" then
 				local skillClass = dataSet:GetCell(row, "skillClass")
@@ -47,17 +38,17 @@ script SkillDefinitionCatalogLogic extends Logic
 				if (skillClass ~= "SLOT" and skillClass ~= "UNIQUE")
 					or skillId == nil or skillId == "" or displayName == nil or displayName == ""
 					or sortOrder == nil or sortOrder ~= math.floor(sortOrder) then
-					return self:FailCatalog("DE-DATA SKILL_DEFINITION_ROW_INVALID", "SkillCatalogData", row, "")
+					return _ValidationResultLogic:FailFalse("DE-DATA SKILL_DEFINITION_ROW_INVALID", "SkillCatalogData", row, "")
 				end
 				local sortKey = skillClass .. ":" .. tostring(sortOrder)
 				if seenSortOrders[sortKey] or staged.Skills[skillId] ~= nil
 					or staged.UniqueSkills[skillId] ~= nil then
-					return self:FailCatalog("DE-DATA SKILL_DEFINITION_ROW_INVALID", "SkillCatalogData", row, "")
+					return _ValidationResultLogic:FailFalse("DE-DATA SKILL_DEFINITION_ROW_INVALID", "SkillCatalogData", row, "")
 				end
 				seenSortOrders[sortKey] = true
 				local effects = _SkillCatalogCodecLogic:DecodeOptionalJsonCell(dataSet, row, "effectsJson")
 				if type(effects) ~= "table" or #effects < 1 then
-					return self:FailCatalog("DE-DATA SKILL_DEFINITION_ROW_INVALID", "SkillCatalogData", row, "")
+					return _ValidationResultLogic:FailFalse("DE-DATA SKILL_DEFINITION_ROW_INVALID", "SkillCatalogData", row, "")
 				end
 				if skillClass == "SLOT" then
 					local alias = dataSet:GetCell(row, "legacyAlias")
@@ -66,7 +57,7 @@ script SkillDefinitionCatalogLogic extends Logic
 					if alias == nil or alias == "" or staged.SlotAliasToSkillId[alias] ~= nil
 						or staged.SkillsByGrade[grade] == nil or (kind ~= "ACTIVE" and kind ~= "PASSIVE")
 						or targetSelector == nil or targetSelector == "" then
-						return self:FailCatalog("DE-DATA SKILL_DEFINITION_ROW_INVALID", "SkillCatalogData", row, "")
+						return _ValidationResultLogic:FailFalse("DE-DATA SKILL_DEFINITION_ROW_INVALID", "SkillCatalogData", row, "")
 					end
 					local entry = { id = skillId, name = displayName, grade = grade, kind = kind,
 						target_selector = targetSelector,
@@ -95,7 +86,7 @@ script SkillDefinitionCatalogLogic extends Logic
 					table.insert(slotEntries, entry)
 				else
 					if grade ~= "LOW" and grade ~= "MID" and grade ~= "HIGH" then
-						return self:FailCatalog("DE-DATA SKILL_DEFINITION_ROW_INVALID", "SkillCatalogData", row, "")
+						return _ValidationResultLogic:FailFalse("DE-DATA SKILL_DEFINITION_ROW_INVALID", "SkillCatalogData", row, "")
 					end
 					local entry = { id = skillId, name = displayName, generation_grade = grade,
 						effects = effects, sortOrder = math.floor(sortOrder) }
@@ -115,22 +106,22 @@ script SkillDefinitionCatalogLogic extends Logic
 			local skillClass = string.upper(aliasData:GetCell(row, "skillClass") or "")
 			local enabled = aliasData:GetCell(row, "enabled")
 			if enabled ~= "true" and enabled ~= "false" then
-				return self:FailCatalog("DE-DATA SKILL_DEFINITION_ROW_INVALID", "SkillCatalogData", row, "")
+				return _ValidationResultLogic:FailFalse("DE-DATA SKILL_DEFINITION_ROW_INVALID", "SkillCatalogData", row, "")
 			end
 			if alias == "" or skillId == "" or (skillClass ~= "SLOT" and skillClass ~= "UNIQUE")
 				or alias == skillId or skillClass == "SLOT" and staged.Skills[alias] ~= nil
 				or skillClass == "UNIQUE" and staged.UniqueSkills[alias] ~= nil then
-				return self:FailCatalog("DE-DATA SKILL_DEFINITION_ROW_INVALID", "SkillCatalogData", row, "")
+				return _ValidationResultLogic:FailFalse("DE-DATA SKILL_DEFINITION_ROW_INVALID", "SkillCatalogData", row, "")
 			end
 			local targetExists = skillClass == "SLOT" and staged.Skills[skillId] ~= nil
 				or skillClass == "UNIQUE" and staged.UniqueSkills[skillId] ~= nil
 			if not targetExists then
-				return self:FailCatalog("DE-DATA SKILL_DEFINITION_ROW_INVALID", "SkillCatalogData", row, "")
+				return _ValidationResultLogic:FailFalse("DE-DATA SKILL_DEFINITION_ROW_INVALID", "SkillCatalogData", row, "")
 			end
 			if enabled == "true" then
 				local targetMap = skillClass == "SLOT" and staged.SlotAliasToSkillId or staged.UniqueAliasToSkillId
 				if targetMap[alias] ~= nil then
-					return self:FailCatalog("DE-DATA SKILL_DEFINITION_ROW_INVALID", "SkillCatalogData", row, "")
+					return _ValidationResultLogic:FailFalse("DE-DATA SKILL_DEFINITION_ROW_INVALID", "SkillCatalogData", row, "")
 				end
 				targetMap[alias] = skillId
 			end
@@ -148,7 +139,7 @@ script SkillDefinitionCatalogLogic extends Logic
 		local aliasData = _DataService:GetTable("SkillAliasData")
 		if dataSet == nil or dataSet:GetRowCount() < 1
 			or aliasData == nil or aliasData:GetRowCount() < 1 then
-			return self:FailCatalog("DE-DATA SKILL_DEFINITION_DATASET_MISSING", "SkillCatalogData", 0, "")
+			return _ValidationResultLogic:FailFalse("DE-DATA SKILL_DEFINITION_DATASET_MISSING", "SkillCatalogData", 0, "")
 		end
 		local staged = {
 			Skills = {}, UniqueSkills = {}, SkillOrder = {}, UniqueSkillOrder = {},
@@ -176,7 +167,7 @@ script SkillDefinitionCatalogLogic extends Logic
 			return false
 		end
 		if not self:ValidateState(staged) then
-			return self:FailCatalog("DE-DATA SKILL_DEFINITION_STATE_INVALID", "SkillCatalogData", 0, "")
+			return _ValidationResultLogic:FailFalse("DE-DATA SKILL_DEFINITION_STATE_INVALID", "SkillCatalogData", 0, "")
 		end
 		self.Skills = staged.Skills
 		self.UniqueSkills = staged.UniqueSkills

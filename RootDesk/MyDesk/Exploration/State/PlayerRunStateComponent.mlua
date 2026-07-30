@@ -476,8 +476,6 @@ script PlayerRunStateComponent extends Component
 		-- Rejects invalid named requests before shared-storage I/O. StartRun repeats these authority
 		-- checks at mutation time so the preflight is an optimization, never a trust boundary.
 		manualStartRequest = manualStartRequest or {}
-		log("DE-S6 RUN_PREFLIGHT_DTO squad=" .. tostring(manualStartRequest.squadId)
-			.. " dungeon=" .. tostring(manualStartRequest.dungeonId))
 		local expectedVersion = manualStartRequest.expectedVersion or 0
 		local clientActionId = manualStartRequest.clientActionId or ""
 		local squadComponentHandle = manualStartRequest.squadComponent
@@ -532,9 +530,6 @@ script PlayerRunStateComponent extends Component
 	method table StartRun(table manualStartRequest)
 		-- Accepts one named manual-start request while preserving the existing support-logic contract.
 		manualStartRequest = manualStartRequest or {}
-		log("DE-S6 RUN_START_DTO squad=" .. tostring(manualStartRequest.squadId)
-			.. " dungeon=" .. tostring(manualStartRequest.dungeonId)
-			.. " rewardMode=" .. tostring(manualStartRequest.requestedRewardMode))
 		local data = self:GetData()
 		local result = _PlayerRunStateSupportLogic:SupportStartRun(
 			data,

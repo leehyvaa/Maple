@@ -4,16 +4,7 @@ script SquadRuleCatalogLogic extends Logic
 	property boolean CatalogReady = false
 
 	property string LastErrorCode = ""
-	@ExecSpace("ServerOnly")
-	method table ValidationFail(string code, string dataSet, integer row, string column)
-		return _ValidationResultLogic:Fail(code, dataSet, row, column)
-	end
 
-	@ExecSpace("ServerOnly")
-	method boolean FailCatalog(string code, string dataSet, integer row, string column)
-		self:ValidationFail(code, dataSet, row, column)
-		return false
-	end
 
 
 
@@ -33,30 +24,8 @@ script SquadRuleCatalogLogic extends Logic
 	method boolean FailLoad(string code)
 		self.LastErrorCode = code
 		self.CatalogReady = false
-		self:ValidationFail(code, "", 0, "")
+		_ValidationResultLogic:Fail(code, "", 0, "")
 		return false
-	end
-
-	@ExecSpace("ServerOnly")
-	method integer GetDeclaredMinimum(string dataSetName)
-		-- Returns declared minimum for the current caller.
-		local manifest = _DataService:GetTable("DataSetManifestData")
-		if manifest == nil then
-			return -1
-		end
-		local minimum = -1
-		for row = 1, manifest:GetRowCount() do
-			if manifest:GetCell(row, "dataSetName") == dataSetName then
-				if minimum >= 0 then
-					return -1
-				end
-				minimum = tonumber(manifest:GetCell(row, "minRows")) or -1
-			end
-		end
-		if not _MasterDataValueLogic:IsInteger(minimum) or minimum < 1 then
-			return -1
-		end
-		return minimum
 	end
 
 	@ExecSpace("ServerOnly")
@@ -90,7 +59,7 @@ script SquadRuleCatalogLogic extends Logic
 			return true
 		end
 		local data = _DataService:GetTable("SquadRuleData")
-		local minimumRows = self:GetDeclaredMinimum("SquadRuleData")
+		local minimumRows = _DataSetManifestCatalogLogic:GetDeclaredMinimum("SquadRuleData")
 		if data == nil or minimumRows < 1 or data:GetRowCount() < minimumRows then
 			return self:FailLoad("SQUAD_RULE_DATA_MISSING")
 		end

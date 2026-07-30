@@ -8,16 +8,7 @@ script MarketCatalogLogic extends Logic
 	property integer MarketNpcTotalWeight = 0
 
 	property boolean IsReady = false
-	@ExecSpace("ServerOnly")
-	method table ValidationFail(string code, string dataSet, integer row, string column)
-		return _ValidationResultLogic:Fail(code, dataSet, row, column)
-	end
 
-	@ExecSpace("ServerOnly")
-	method boolean FailCatalog(string code, string dataSet, integer row, string column)
-		self:ValidationFail(code, dataSet, row, column)
-		return false
-	end
 
 
 
@@ -37,7 +28,7 @@ script MarketCatalogLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method boolean FailLoad(string code)
 		self.LastErrorCode = code
-		self:ValidationFail(code, "", 0, "")
+		_ValidationResultLogic:Fail(code, "", 0, "")
 		return false
 	end
 
@@ -45,28 +36,6 @@ script MarketCatalogLogic extends Logic
 	method any CopyValue(any value)
 		-- Recursively detaches public DTOs from the catalog's mutable backing tables.
 		return _MasterDataValueLogic:CopyValue(value)
-	end
-
-	@ExecSpace("ServerOnly")
-	method integer GetDeclaredMinimum(string dataSetName)
-		-- Reads one unambiguous minimum-row declaration from the central dataset manifest.
-		local manifest = _DataService:GetTable("DataSetManifestData")
-		if manifest == nil then
-			return -1
-		end
-		local minimum = -1
-		for row = 1, manifest:GetRowCount() do
-			if manifest:GetCell(row, "dataSetName") == dataSetName then
-				if minimum >= 0 then
-					return -1
-				end
-				minimum = tonumber(manifest:GetCell(row, "minRows")) or -1
-			end
-		end
-		if not _MasterDataValueLogic:IsInteger(minimum) or minimum < 1 then
-			return -1
-		end
-		return minimum
 	end
 
 	@ExecSpace("ServerOnly")
@@ -145,7 +114,7 @@ script MarketCatalogLogic extends Logic
 			return nil
 		end
 		local specs = self:BuildRuleSpecs()
-		if self:GetDeclaredMinimum("MarketRuleData") ~= #specs or data:GetRowCount() ~= #specs then
+		if _DataSetManifestCatalogLogic:GetDeclaredMinimum("MarketRuleData") ~= #specs or data:GetRowCount() ~= #specs then
 			return nil
 		end
 		local specByKey = {}
@@ -319,7 +288,7 @@ script MarketCatalogLogic extends Logic
 		local data = _DataService:GetTable("MarketNpcArchetypeData")
 		local avatarVisualData = _DataService:GetTable("AvatarVisualData")
 		local growthPolicyData = _DataService:GetTable("GrowthPolicyData")
-		local declaredMinimum = self:GetDeclaredMinimum("MarketNpcArchetypeData")
+		local declaredMinimum = _DataSetManifestCatalogLogic:GetDeclaredMinimum("MarketNpcArchetypeData")
 		if data == nil or avatarVisualData == nil or growthPolicyData == nil
 			or declaredMinimum < 1 or data:GetRowCount() < declaredMinimum then
 			return nil

@@ -126,23 +126,24 @@ script EndgameApplicationLogic extends Logic
 		end
 		if active == nil or active.memberIds == nil
 			or #active.memberIds ~= _ChampionsLeagueCatalogLogic:GetRuleInteger("SOURCE_SQUAD_MEMBER_COUNT") then
-			return nil
+			return { ok = false, code = "SQUAD_INVALID", snapshot = nil }
 		end
 		local combatants = {}
 		local power = 0
 		for _, characterId in ipairs(active.memberIds) do
 			local snapshot = characters:BuildCombatantSnapshot(characterId, inventory)
 			if snapshot == nil then
-				return nil
+				return { ok = false, code = "SQUAD_INVALID", snapshot = nil }
 			end
 			table.insert(combatants, snapshot)
 			power += snapshot.power
 		end
 		local core = owner:GetComponent("script.PlayerCoreDataComponent")
 		local publicOwnerId = core ~= nil and core:GetOrCreatePublicOwnerId() or ""
-		return _AsyncSnapshotLogic:Publish({ publicOwnerId = publicOwnerId, squadName = active.squadId,
+		local snapshot = _AsyncSnapshotLogic:Publish({ publicOwnerId = publicOwnerId, squadName = active.squadId,
 			combatants = combatants, power = power }, DateTime.UtcNow.Elapsed,
 			_CalendarRuleCatalogLogic:GetInteger("UTC_WEEK_MILLISECONDS"), characterData.dataVersion)
+		return { ok = true, code = "OK", snapshot = snapshot }
 	end
 
 	@ExecSpace("ServerOnly")
@@ -210,10 +211,11 @@ script EndgameApplicationLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table PublishSnapshot(Entity owner)
 		-- Executes publish snapshot and returns a stable operation result.
-		local snapshot = self:BuildOwnedPublicSnapshot(owner)
-		if snapshot == nil then
-			return { ok = false, code = "SQUAD_INVALID", version = 0 }
+		local built = self:BuildOwnedPublicSnapshot(owner)
+		if not built.ok then
+			return { ok = false, code = built.code, version = 0 }
 		end
+		local snapshot = built.snapshot
 		local result = _SharedEndgameStorageLogic:PublishSnapshot(snapshot)
 		result.version = snapshot.version
 		return result
@@ -222,7 +224,8 @@ script EndgameApplicationLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table QueryEndgame(Entity owner)
 		-- Executes query endgame and returns a stable operation result.
-		local owned = self:BuildOwnedPublicSnapshot(owner)
+		local built = self:BuildOwnedPublicSnapshot(owner)
+		local owned = built.ok and built.snapshot or nil
 		local excludeId = owned ~= nil and owned.snapshotId or ""
 		local result = _SharedEndgameStorageLogic:QuerySnapshots(DateTime.UtcNow.Elapsed, excludeId,
 			_ChampionsLeagueCatalogLogic:GetRuleInteger("PUBLIC_SNAPSHOT_QUERY_LIMIT"),

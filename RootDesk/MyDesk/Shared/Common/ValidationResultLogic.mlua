@@ -27,6 +27,16 @@ script ValidationResultLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method boolean FailFalse(string code, string dataSet, integer row, string column)
+		-- Logs the same DE-DATA diagnostic as Fail, but returns the boolean `false` that
+		-- guard-style callers (`if not self:EnsureLoaded() then`) require.
+		-- Fail's table result is always truthy, so boolean-returning validators must NOT
+		-- return it directly -- that silently inverts every guard (Guide 9.2-1, 52b312e).
+		self:Fail(code, dataSet, row, column)
+		return false
+	end
+
+	@ExecSpace("ServerOnly")
 	method table Ok(table payloadIn)
 		local payload = payloadIn
 		-- Merges success payload with the shared validation contract.

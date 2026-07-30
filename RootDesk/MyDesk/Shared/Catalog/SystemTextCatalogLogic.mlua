@@ -4,16 +4,7 @@ script SystemTextCatalogLogic extends Logic
 	property table TextByKey = nil
 
 	property boolean IsReady = false
-	@ExecSpace("ServerOnly")
-	method table ValidationFail(string code, string dataSet, integer row, string column)
-		return _ValidationResultLogic:Fail(code, dataSet, row, column)
-	end
 
-	@ExecSpace("ServerOnly")
-	method boolean FailCatalog(string code, string dataSet, integer row, string column)
-		self:ValidationFail(code, dataSet, row, column)
-		return false
-	end
 
 
 
@@ -36,7 +27,7 @@ script SystemTextCatalogLogic extends Logic
 		end
 		local dataSet = _DataService:GetTable("SystemTextData")
 		if dataSet == nil then
-			return self:FailCatalog("DE-DATA SYSTEM_TEXT_CATALOG_INVALID", "", 0, "")
+			return _ValidationResultLogic:FailFalse("DE-DATA SYSTEM_TEXT_CATALOG_INVALID", "", 0, "")
 		end
 		local staged = {}
 		for row = 1, dataSet:GetRowCount() do
@@ -45,12 +36,12 @@ script SystemTextCatalogLogic extends Logic
 			local note = dataSet:GetCell(row, "operatorNote") or ""
 			if key == "" or string.match(key, "^[a-z][a-z0-9_.]*$") == nil
 				or value == "" or note == "" or staged[key] ~= nil then
-				return self:FailCatalog("DE-DATA SYSTEM_TEXT_CATALOG_INVALID", "", 0, "")
+				return _ValidationResultLogic:FailFalse("DE-DATA SYSTEM_TEXT_CATALOG_INVALID", "", 0, "")
 			end
 			staged[key] = value
 		end
 		if dataSet:GetRowCount() < 1 then
-			return self:FailCatalog("DE-DATA SYSTEM_TEXT_CATALOG_INVALID", "", 0, "")
+			return _ValidationResultLogic:FailFalse("DE-DATA SYSTEM_TEXT_CATALOG_INVALID", "", 0, "")
 		end
 		self.TextByKey = staged
 		self.IsReady = true

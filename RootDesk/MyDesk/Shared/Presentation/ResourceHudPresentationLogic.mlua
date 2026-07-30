@@ -40,13 +40,15 @@ script ResourceHudPresentationLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method void ApplyToText(any textRenderer, any gold, any energy, any wallet)
-		local textRendererHandle = textRenderer
+	method void ApplyToText(TextGUIRendererComponent textRenderer, any gold, any energy, any wallet)
 		-- Applies the shared resource strip to one TextGUIRenderer when bound.
+		-- Typed instead of `any` so the audit gate can see the `.Text` write; both call sites
+		-- (HeadquartersUILogic.ResourceHudText, ExpeditionPresentationUILogic.GoldText) already
+		-- declare TextGUIRendererComponent properties.
 		if not isvalid(textRenderer) then
 			return
 		end
-		textRendererHandle.Text = self:BuildText(gold, energy, wallet)
+		textRenderer.Text = self:BuildText(gold, energy, wallet)
 	end
 
 	@ExecSpace("ClientOnly")

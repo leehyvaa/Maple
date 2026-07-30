@@ -7,10 +7,6 @@ script DungeonContentRepositoryLoaderLogic extends Logic
 		log("DE-ARCH DUNGEON_CONTENT_REPOSITORY_LOADER_READY")
 	end
 
-	@ExecSpace("ServerOnly")
-	method table ValidationFail(string code, string dataSet, integer row, string column)
-		return _ValidationResultLogic:Fail(code, dataSet, row, column)
-	end
 
 	@ExecSpace("ServerOnly")
 	method table BuildTrapCatalog(table stateIn, any trapData, any trapPoolData, any choiceData)
@@ -35,10 +31,10 @@ script DungeonContentRepositoryLoaderLogic extends Logic
 					or failure == nil
 					or majorFailure == nil
 					or state.Traps[trapId] ~= nil then
-				return self:ValidationFail("DE-DATA DUNGEON_CONTENT_ROW_INVALID", "", 0, "")
+				return _ValidationResultLogic:Fail("DE-DATA DUNGEON_CONTENT_ROW_INVALID", "", 0, "")
 			end
 			if not _DungeonContentRepositoryParseLogic:ValidateCanonicalOperations(failure, state.MonsterEncounterPools) or not _DungeonContentRepositoryParseLogic:ValidateCanonicalOperations(majorFailure, state.MonsterEncounterPools) then
-				return self:ValidationFail("DE-DATA DUNGEON_CONTENT_ROW_INVALID", "", 0, "")
+				return _ValidationResultLogic:Fail("DE-DATA DUNGEON_CONTENT_ROW_INVALID", "", 0, "")
 			end
 			state.Traps[trapId] = { trapId = trapId, displayName = displayName, weight = weight,
 				stat = stat, basis = basis, aggregation = aggregation, difficulty = difficulty,
@@ -54,10 +50,10 @@ script DungeonContentRepositoryLoaderLogic extends Logic
 			local weight = _DungeonContentRepositoryParseLogic:ReadRequiredInteger(trapPoolData, row, "weight", 1, 1000000)
 			local key = poolId .. ":" .. trapId
 			if poolId == "" or not _DungeonContentRepositoryParseLogic:IsKnownContentTheme(themeId, state.ContentThemes, false) or state.Traps[trapId] == nil or weight == nil or trapPoolSeen[key] then
-				return self:ValidationFail("DE-DATA DUNGEON_CONTENT_ROW_INVALID", "", 0, "")
+				return _ValidationResultLogic:Fail("DE-DATA DUNGEON_CONTENT_ROW_INVALID", "", 0, "")
 			end
 			if trapPoolThemes[poolId] ~= nil and trapPoolThemes[poolId] ~= themeId then
-				return self:ValidationFail("DE-DATA DUNGEON_CONTENT_ROW_INVALID", "", 0, "")
+				return _ValidationResultLogic:Fail("DE-DATA DUNGEON_CONTENT_ROW_INVALID", "", 0, "")
 			end
 			trapPoolThemes[poolId] = themeId
 			trapPoolSeen[key] = true
@@ -67,16 +63,16 @@ script DungeonContentRepositoryLoaderLogic extends Logic
 				state.TrapPools[themeId] = pool
 			end
 			if pool.poolId ~= poolId then
-				return self:ValidationFail("DE-DATA DUNGEON_CONTENT_ROW_INVALID", "", 0, "")
+				return _ValidationResultLogic:Fail("DE-DATA DUNGEON_CONTENT_ROW_INVALID", "", 0, "")
 			end
 			table.insert(pool.entries, { trapId = trapId, weight = weight, data = state.Traps[trapId] })
 		end
 		if _MasterDataValueLogic:Count(state.TrapPools) ~= #state.ContentThemeOrder then
-			return self:ValidationFail("DE-DATA DUNGEON_CONTENT_ROW_INVALID", "", 0, "")
+			return _ValidationResultLogic:Fail("DE-DATA DUNGEON_CONTENT_ROW_INVALID", "", 0, "")
 		end
 		for themeId, pool in pairs(state.TrapPools) do
 			if #pool.entries < 1 then
-				return self:ValidationFail("DE-DATA DUNGEON_CONTENT_ROW_INVALID", "", 0, "")
+				return _ValidationResultLogic:Fail("DE-DATA DUNGEON_CONTENT_ROW_INVALID", "", 0, "")
 			end
 		end
 		return { ok = true }
@@ -97,10 +93,10 @@ script DungeonContentRepositoryLoaderLogic extends Logic
 			local localeKey = _DungeonContentRepositoryParseLogic:ReadRequiredString(eventData, row, "localeKey")
 			if eventId == "" or displayName == "" or (poolKind ~= "COMMON" and poolKind ~= "THEME")
 				or not _DungeonContentRepositoryParseLogic:IsKnownContentTheme(themeId, state.ContentThemes, true) or weight == nil or localeKey == "" or state.Events[eventId] ~= nil then
-				return self:ValidationFail("DE-DATA DUNGEON_CONTENT_ROW_INVALID", "", 0, "")
+				return _ValidationResultLogic:Fail("DE-DATA DUNGEON_CONTENT_ROW_INVALID", "", 0, "")
 			end
 			if (poolKind == "COMMON" and themeId ~= "COMMON") or (poolKind == "THEME" and themeId == "COMMON") then
-				return self:ValidationFail("DE-DATA DUNGEON_CONTENT_ROW_INVALID", "", 0, "")
+				return _ValidationResultLogic:Fail("DE-DATA DUNGEON_CONTENT_ROW_INVALID", "", 0, "")
 			end
 			state.Events[eventId] = { eventId = eventId, id = eventId, displayName = displayName, name = displayName,
 				poolKind = poolKind, themeId = themeId, theme = themeId, weight = weight, localeKey = localeKey, choices = {} }
@@ -135,11 +131,11 @@ script DungeonContentRepositoryLoaderLogic extends Logic
 				or nature == "" or aggregation == "" or difficulty == "" or majorFailEnabled == nil
 				or cost == nil or success == nil or failure == nil or majorFailure == nil or localeKey == ""
 				or choiceSeen[choiceId] then
-				return self:ValidationFail("DE-DATA DUNGEON_CONTENT_ROW_INVALID", "", 0, "")
+				return _ValidationResultLogic:Fail("DE-DATA DUNGEON_CONTENT_ROW_INVALID", "", 0, "")
 			end
 			if not _DungeonContentRepositoryParseLogic:ValidateCanonicalOperations(cost, state.MonsterEncounterPools) or not _DungeonContentRepositoryParseLogic:ValidateCanonicalOperations(success, state.MonsterEncounterPools)
 				or not _DungeonContentRepositoryParseLogic:ValidateCanonicalOperations(failure, state.MonsterEncounterPools) or not _DungeonContentRepositoryParseLogic:ValidateCanonicalOperations(majorFailure, state.MonsterEncounterPools) then
-				return self:ValidationFail("DE-DATA DUNGEON_CONTENT_ROW_INVALID", "", 0, "")
+				return _ValidationResultLogic:Fail("DE-DATA DUNGEON_CONTENT_ROW_INVALID", "", 0, "")
 			end
 			choiceSeen[choiceId] = true
 			table.insert(state.Events[eventId].choices, { choiceId = choiceId, eventId = eventId, actionId = actionId,
@@ -149,7 +145,7 @@ script DungeonContentRepositoryLoaderLogic extends Logic
 		end
 		for _, event in pairs(state.Events) do
 			if #event.choices < 1 then
-				return self:ValidationFail("DE-DATA DUNGEON_CONTENT_ROW_INVALID", "", 0, "")
+				return _ValidationResultLogic:Fail("DE-DATA DUNGEON_CONTENT_ROW_INVALID", "", 0, "")
 			end
 			table.sort(event.choices, function(a, b) return a.sortOrder < b.sortOrder end)
 		end
@@ -172,20 +168,20 @@ script DungeonContentRepositoryLoaderLogic extends Logic
 			local duplicateKey = themeId .. ":" .. scope .. ":" .. eventId
 			if poolId == "" or not _DungeonContentRepositoryParseLogic:IsKnownContentTheme(themeId, state.ContentThemes, false) or (scope ~= "COMMON" and scope ~= "THEME") or scopeWeight == nil
 				or event == nil or eventPoolSeen[duplicateKey] then
-				return self:ValidationFail("DE-DATA DUNGEON_CONTENT_ROW_INVALID", "", 0, "")
+				return _ValidationResultLogic:Fail("DE-DATA DUNGEON_CONTENT_ROW_INVALID", "", 0, "")
 			end
 			if eventPoolThemes[poolId] ~= nil and eventPoolThemes[poolId] ~= themeId then
-				return self:ValidationFail("DE-DATA DUNGEON_CONTENT_ROW_INVALID", "", 0, "")
+				return _ValidationResultLogic:Fail("DE-DATA DUNGEON_CONTENT_ROW_INVALID", "", 0, "")
 			end
 			eventPoolThemes[poolId] = themeId
 			if (scope == "COMMON" and event.poolKind ~= "COMMON")
 				or (scope == "THEME" and (event.poolKind ~= "THEME" or event.themeId ~= themeId)) then
-				return self:ValidationFail("DE-DATA DUNGEON_CONTENT_ROW_INVALID", "", 0, "")
+				return _ValidationResultLogic:Fail("DE-DATA DUNGEON_CONTENT_ROW_INVALID", "", 0, "")
 			end
 			local themeRule = state.ContentThemes[themeId]
 			local expectedScopeWeight = scope == "COMMON" and themeRule.eventCommonWeight or themeRule.eventThemeWeight
 			if scopeWeight ~= expectedScopeWeight then
-				return self:ValidationFail("DE-DATA DUNGEON_CONTENT_ROW_INVALID", "", 0, "")
+				return _ValidationResultLogic:Fail("DE-DATA DUNGEON_CONTENT_ROW_INVALID", "", 0, "")
 			end
 			eventPoolSeen[duplicateKey] = true
 			local pool = state.EventPools[themeId]
@@ -194,16 +190,16 @@ script DungeonContentRepositoryLoaderLogic extends Logic
 				state.EventPools[themeId] = pool
 			end
 			if pool.poolId ~= poolId then
-				return self:ValidationFail("DE-DATA DUNGEON_CONTENT_ROW_INVALID", "", 0, "")
+				return _ValidationResultLogic:Fail("DE-DATA DUNGEON_CONTENT_ROW_INVALID", "", 0, "")
 			end
 			if scope == "COMMON" then
 				if pool.commonWeight ~= 0 and pool.commonWeight ~= scopeWeight then
-					return self:ValidationFail("DE-DATA DUNGEON_CONTENT_ROW_INVALID", "", 0, "")
+					return _ValidationResultLogic:Fail("DE-DATA DUNGEON_CONTENT_ROW_INVALID", "", 0, "")
 				end
 				pool.commonWeight = scopeWeight
 			else
 				if pool.themeWeight ~= 0 and pool.themeWeight ~= scopeWeight then
-					return self:ValidationFail("DE-DATA DUNGEON_CONTENT_ROW_INVALID", "", 0, "")
+					return _ValidationResultLogic:Fail("DE-DATA DUNGEON_CONTENT_ROW_INVALID", "", 0, "")
 				end
 				pool.themeWeight = scopeWeight
 			end
@@ -212,11 +208,11 @@ script DungeonContentRepositoryLoaderLogic extends Logic
 		for themeId, pool in pairs(state.EventPools) do
 			if #pool.COMMON < 1 or #pool.THEME < 1 or pool.commonWeight < 1 or pool.themeWeight < 1 then
 				log_error("DE-DATA EVENT_POOL_COVERAGE_INVALID theme=" .. tostring(themeId))
-				return self:ValidationFail("DE-DATA DUNGEON_CONTENT_ROW_INVALID", "", 0, "")
+				return _ValidationResultLogic:Fail("DE-DATA DUNGEON_CONTENT_ROW_INVALID", "", 0, "")
 			end
 		end
 		if _MasterDataValueLogic:Count(state.EventPools) ~= #state.ContentThemeOrder then
-			return self:ValidationFail("DE-DATA DUNGEON_CONTENT_ROW_INVALID", "", 0, "")
+			return _ValidationResultLogic:Fail("DE-DATA DUNGEON_CONTENT_ROW_INVALID", "", 0, "")
 		end
 		return { ok = true }
 	end
@@ -253,7 +249,7 @@ script DungeonContentRepositoryLoaderLogic extends Logic
 			if poolId == "" or encounterId == "" or encounterWeight == nil or slotOrder == nil
 				or state.Monsters[monsterId] == nil or minCount == nil or maxCount == nil or maxCount < minCount
 				or encounterSlotSeen[slotKey] then
-				return self:ValidationFail("DE-DATA DUNGEON_CONTENT_ROW_INVALID", "", 0, "")
+				return _ValidationResultLogic:Fail("DE-DATA DUNGEON_CONTENT_ROW_INVALID", "", 0, "")
 			end
 			encounterSlotSeen[slotKey] = true
 			local pool = state.MonsterEncounterPools[poolId]
@@ -266,7 +262,7 @@ script DungeonContentRepositoryLoaderLogic extends Logic
 				encounter = { encounterId = encounterId, weight = encounterWeight, members = {} }
 				pool.encounters[encounterId] = encounter table.insert(pool.encounterOrder, encounter)
 			elseif encounter.weight ~= encounterWeight then
-				return self:ValidationFail("DE-DATA DUNGEON_CONTENT_ROW_INVALID", "", 0, "")
+				return _ValidationResultLogic:Fail("DE-DATA DUNGEON_CONTENT_ROW_INVALID", "", 0, "")
 			end
 			table.insert(encounter.members,
 				{ slotOrder = slotOrder,
@@ -297,7 +293,7 @@ script DungeonContentRepositoryLoaderLogic extends Logic
 			if dungeonId == "" or state.Monsters[monsterId] == nil or state.Monsters[monsterId].monsterKind ~= role
 				or (role ~= "NORMAL" and role ~= "ELITE" and role ~= "BOSS") or weight == nil or dungeonPoolSeen[duplicateKey] then
 				log_error("DE-DATA DUNGEON_MONSTER_POOL_INVALID row=" .. tostring(row))
-				return self:ValidationFail("DE-DATA DUNGEON_CONTENT_ROW_INVALID", "", 0, "")
+				return _ValidationResultLogic:Fail("DE-DATA DUNGEON_CONTENT_ROW_INVALID", "", 0, "")
 			end
 			dungeonPoolSeen[duplicateKey] = true
 			local pool = state.DungeonMonsterPools[dungeonId]
@@ -310,14 +306,14 @@ script DungeonContentRepositoryLoaderLogic extends Logic
 			table.insert(pool.ALL, entry)
 		end
 		if _MasterDataValueLogic:Count(state.DungeonMonsterPools) < 1 then
-			return self:ValidationFail("DE-DATA DUNGEON_CONTENT_ROW_INVALID", "", 0, "")
+			return _ValidationResultLogic:Fail("DE-DATA DUNGEON_CONTENT_ROW_INVALID", "", 0, "")
 		end
 		local normalPoolMinRows = _CombatRuntimeCatalogLogic:GetInteger("DUNGEON_NORMAL_POOL_MIN_ROWS")
 		for dungeonId, pool in pairs(state.DungeonMonsterPools) do
 			if #pool.NORMAL < normalPoolMinRows
 				or #pool.ELITE < 1 or #pool.BOSS < 1 then
 				log_error("DE-DATA DUNGEON_MONSTER_ROLE_COVERAGE_INVALID dungeon=" .. tostring(dungeonId))
-				return self:ValidationFail("DE-DATA DUNGEON_CONTENT_ROW_INVALID", "", 0, "")
+				return _ValidationResultLogic:Fail("DE-DATA DUNGEON_CONTENT_ROW_INVALID", "", 0, "")
 			end
 		end
 		return { ok = true }
@@ -358,7 +354,7 @@ script DungeonContentRepositoryLoaderLogic extends Logic
 				or elementDefense == nil or basicAttack == nil or patterns == nil or dropTableId == "" or localeKey == ""
 				or state.Monsters[monsterId] ~= nil then
 				log_error("DE-DATA MONSTER_ROW_INVALID row=" .. tostring(row) .. " id=" .. tostring(monsterId))
-				return self:ValidationFail("DE-DATA DUNGEON_CONTENT_ROW_INVALID", "", 0, "")
+				return _ValidationResultLogic:Fail("DE-DATA DUNGEON_CONTENT_ROW_INVALID", "", 0, "")
 			end
 			state.Monsters[monsterId] = { monsterId = monsterId, displayName = displayName,
 				sourceGrade = sourceGrade, sourceGradeOrder = sourceGradeOrder, themeId = themeId,
@@ -413,7 +409,7 @@ script DungeonContentRepositoryLoaderLogic extends Logic
 		if monsterData == nil or dungeonPoolData == nil or encounterPoolData == nil or eventData == nil
 			or choiceData == nil or eventPoolData == nil or trapData == nil or trapPoolData == nil or themeData == nil then
 			log_error("DE-DATA DUNGEON_CONTENT_TABLE_MISSING")
-			return self:ValidationFail("DE-DATA DUNGEON_CONTENT_ROW_INVALID", "", 0, "")
+			return _ValidationResultLogic:Fail("DE-DATA DUNGEON_CONTENT_ROW_INVALID", "", 0, "")
 		end
 		if monsterData:GetRowCount() < 1 or dungeonPoolData:GetRowCount() < 1
 			or encounterPoolData:GetRowCount() < 1 or eventData:GetRowCount() < 1
@@ -421,12 +417,12 @@ script DungeonContentRepositoryLoaderLogic extends Logic
 			or trapData:GetRowCount() < 1 or trapPoolData:GetRowCount() < 1
 			then
 			log_error("DE-DATA DUNGEON_CONTENT_EMPTY_OR_THEME_INVALID")
-			return self:ValidationFail("DE-DATA DUNGEON_CONTENT_ROW_INVALID", "", 0, "")
+			return _ValidationResultLogic:Fail("DE-DATA DUNGEON_CONTENT_ROW_INVALID", "", 0, "")
 		end
 		local themeResult = _DungeonContentRepositoryParseLogic:BuildContentThemes(themeData)
 		if not themeResult.ok then
 			log_error("DE-DATA DUNGEON_CONTENT_EMPTY_OR_THEME_INVALID")
-			return self:ValidationFail("DE-DATA DUNGEON_CONTENT_ROW_INVALID", "", 0, "")
+			return _ValidationResultLogic:Fail("DE-DATA DUNGEON_CONTENT_ROW_INVALID", "", 0, "")
 		end
 		state.ContentThemes = themeResult.contentThemes
 		state.ContentThemeAliases = themeResult.contentThemeAliases

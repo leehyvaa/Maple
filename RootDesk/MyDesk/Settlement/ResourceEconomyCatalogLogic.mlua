@@ -36,16 +36,7 @@ script ResourceEconomyCatalogLogic extends Logic
 		end
 	end
 
-	@ExecSpace("ServerOnly")
-	method table ValidationFail(string code, string dataSet, integer row, string column)
-		return _ValidationResultLogic:Fail(code, dataSet, row, column)
-	end
 
-	@ExecSpace("ServerOnly")
-	method boolean FailCatalog(string code, string dataSet, integer row, string column)
-		self:ValidationFail(code, dataSet, row, column)
-		return false
-	end
 
 	@ExecSpace("ServerOnly")
 	method boolean EnsureSettlementLoaded()
@@ -60,15 +51,15 @@ script ResourceEconomyCatalogLogic extends Logic
 		local ruleData = _DataService:GetTable("SettlementRuleData")
 		if gradeData == nil or ruleData == nil or gradeData:GetRowCount() < 1
 			or ruleData:GetRowCount() < 1 then
-			return self:FailCatalog("DE-DATA RESOURCE_ECONOMY_DATASET_MISSING", "SettlementProgressionGradeData", 0, "")
+			return _ValidationResultLogic:FailFalse("DE-DATA RESOURCE_ECONOMY_DATASET_MISSING", "SettlementProgressionGradeData", 0, "")
 		end
 		local gradeResult = _ResourceEconomyCatalogSupportLogic:SupportLoadSettlementGrades(gradeData)
 		if not gradeResult.ok then
-			return self:FailCatalog(gradeResult.code, gradeResult.dataSet, gradeResult.row, gradeResult.column)
+			return _ValidationResultLogic:FailFalse(gradeResult.code, gradeResult.dataSet, gradeResult.row, gradeResult.column)
 		end
 		local ruleResult = _ResourceEconomyCatalogSupportLogic:SupportLoadSettlementRules(ruleData)
 		if not ruleResult.ok then
-			return self:FailCatalog(ruleResult.code, ruleResult.dataSet, ruleResult.row, ruleResult.column)
+			return _ValidationResultLogic:FailFalse(ruleResult.code, ruleResult.dataSet, ruleResult.row, ruleResult.column)
 		end
 		self.SettlementGrades = gradeResult.grades
 		self.SettlementGradeOrder = gradeResult.gradeOrder
@@ -93,20 +84,20 @@ script ResourceEconomyCatalogLogic extends Logic
 		if walletData == nil or ruleData == nil or choiceData == nil
 			or walletData:GetRowCount() < 1 or ruleData:GetRowCount() < 1
 			or choiceData:GetRowCount() < 1 then
-			return self:FailCatalog("DE-DATA RESOURCE_ECONOMY_DATASET_MISSING", "WalletCurrencyData", 0, "")
+			return _ValidationResultLogic:FailFalse("DE-DATA RESOURCE_ECONOMY_DATASET_MISSING", "WalletCurrencyData", 0, "")
 		end
 		
 		local walletResult = _ResourceEconomyCatalogSupportLogic:SupportLoadWalletCatalog(walletData)
 		if not walletResult.ok then
-			return self:FailCatalog(walletResult.code, walletResult.dataSet, walletResult.row, walletResult.column)
+			return _ValidationResultLogic:FailFalse(walletResult.code, walletResult.dataSet, walletResult.row, walletResult.column)
 		end
 		local ruleResult = _ResourceEconomyCatalogSupportLogic:SupportLoadPlayerResourceRules(ruleData)
 		if not ruleResult.ok then
-			return self:FailCatalog(ruleResult.code, ruleResult.dataSet, ruleResult.row, ruleResult.column)
+			return _ValidationResultLogic:FailFalse(ruleResult.code, ruleResult.dataSet, ruleResult.row, ruleResult.column)
 		end
 		local choiceResult = _ResourceEconomyCatalogSupportLogic:SupportLoadRewardChoices(choiceData)
 		if not choiceResult.ok then
-			return self:FailCatalog(choiceResult.code, choiceResult.dataSet, choiceResult.row, choiceResult.column)
+			return _ValidationResultLogic:FailFalse(choiceResult.code, choiceResult.dataSet, choiceResult.row, choiceResult.column)
 		end
 		if not self:EnsureSettlementLoaded() then
 			return false

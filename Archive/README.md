@@ -23,9 +23,11 @@
 
 | 문서 | 범위 | 보관 사유 |
 |---|---|---|
-| [`Architecture_Improvement_Plan_old.md`](Architecture_Improvement_Plan_old.md) | 3~4차 | 5차 계획서로 대체 |
+| [`Architecture_Improvement_Plan_20260726.md`](Architecture_Improvement_Plan_20260726.md) | 3~4차 | 5차 계획서로 대체 |
 | [`Architecture_Improvement_Plan_5th_20260728.md`](Architecture_Improvement_Plan_5th_20260728.md) | 5차 F1~F15 + Phase 0~5 + Phase R | F1~F15 전 항목 집행 완료 |
 | [`Architecture_Remaining_Work_Plan_20260728.md`](Architecture_Remaining_Work_Plan_20260728.md) | W1~W15 | 전 항목 종결. 보관 시점 `audit_release.cjs` ok=true / failures=0 |
+| [`Architecture_Improvement_Plan_6th_20260728.md`](Architecture_Improvement_Plan_6th_20260728.md) | 6차 B/C/S/V/U/G 전 항목 | 2026-07-29 집행 종결. 결과는 `Docs/Architecture_Audit_Report.md` §「2026-07-29 실측」에 이관. **S-3~S-5는 실측 기각**(현재 콘텐츠 규모 조건부, G-6이 재평가 트리거) / **C-1은 영구 포기**(개선 전 수치 미기록) |
+| [`Architecture_Improvement_Plan_7th_20260730.md`](Architecture_Improvement_Plan_7th_20260730.md) | 7차 A/P/T/D 전 항목 | 2026-07-30 집행 종결. 결과는 `Docs/Architecture_Audit_Report.md` §「2026-07-30 실측」에 이관. P-4 동일 상태 렌더 63.1% 감소, D-4 저장 write 예산 7 fixture 추가, augmented 경고 3건은 관찰 유지 |
 
 ### 단건 집행·복구 계획서 (종료)
 
@@ -55,3 +57,6 @@
 | Remaining_Work_Plan §0.4 | 절대 하지 말 것 8개 | Architecture_Guide §9 |
 | Remaining_Work_Plan §0.5 | 셸·도구 주의 | Release_Runbook 「작업 환경 주의」 |
 | Boot_Failure_Recovery_Plan §7 | 일괄 치환 사고에서 얻은 규칙 6개 | Architecture_Guide §9 |
+| 7차 P-2·P-4 | UI entity 캐시와 raw dirty-signature 부분 렌더 | Architecture_Guide §3 「Manual Presentation Boundary」 |
+| 7차 D-4 | 로그인·dirty autosave storage write 상한 | Architecture_Guide §3 「Persistence Policy」 + Release_Runbook 「저장 장애」 |
+| 7차 D-6 | 필러 주석은 연 파일에서만 점진 정리 | Architecture_Guide §9 리팩터링 체크리스트 |

@@ -1,0 +1,35 @@
+@Logic
+script SkillCatalogLogic extends Logic
+
+	property string MasterDataVersion = "MASTER_0.3.0"
+
+	property boolean IsReady = false
+
+	-- Readiness aggregator only. This is NOT a general skill-data entry point:
+	-- callers use the typed catalogs directly (SkillDefinitionCatalogLogic for
+	-- definitions/alias/tags, SkillEconomyCatalogLogic for grade economy/engraving/
+	-- starter gear, SkillGrowthRuleCatalogLogic for growth numbers/slots/power rules,
+	-- SkillLoadoutPolicyLogic for equip verdicts, SkillSelectionPolicyLogic for draws).
+	-- Guide 4: the 30 delegating methods that used to live here had zero callers and
+	-- were removed, because a facade with no consumers only misdirects contributors.
+	-- The one real consumer is ProjectReadinessLogic:EnsureLoaded -> SKILL_CATALOG_INVALID.
+
+	@ExecSpace("ServerOnly")
+	method void OnBeginPlay()
+		if self:EnsureLoaded() then
+			log("DE-GDD09 SKILL_DATA_OK version=" .. self.MasterDataVersion)
+		else
+			log_error("DE-GDD09 SKILL_DATA_INVALID")
+		end
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean EnsureLoaded()
+		if self.IsReady then return true end
+		self.IsReady = false
+		if not _SkillCatalogSupportLogic:BuildEnsureLoaded().ok then return _ValidationResultLogic:FailFalse("DE-DATA SKILL_CATALOG_INVALID", "", 0, "") end
+		self.IsReady = true
+		return true
+	end
+
+end

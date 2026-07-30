@@ -96,7 +96,7 @@ script HeadlessCombatLogic extends Logic
 		local defaultMonsterSpeed = math.max(1,
 			_CombatRuntimeCatalogLogic:GetInteger("MONSTER_DEFAULT_SPEED"))
 		for _, unit in ipairs(units) do
-			self:PushCue(cues, { type = "SPAWN", tick = 0, unitId = unit.id, team = unit.team,
+			_HeadlessCombatResultLogic:PushCue(cues, { type = "SPAWN", tick = 0, unitId = unit.id, team = unit.team,
 				monsterId = unit.monsterId or "", positionMilli = unit.positionMilli, maxHp = unit.maxHp,
 				currentHp = unit.hp,
 				speedMilliPerTick = unit.speedPerTick or defaultMonsterSpeed,
@@ -140,7 +140,7 @@ script HeadlessCombatLogic extends Logic
 		if winner == "TIMEOUT" then
 			winner = _CombatRuntimeCatalogLogic:GetString("TIMEOUT_WINNER")
 		end
-		self:PushCue(cues, { type = "END", tick = endTick, winner = winner })
+		_HeadlessCombatResultLogic:PushCue(cues, { type = "END", tick = endTick, winner = winner })
 		return { winner = winner, endTick = endTick, maxTicks = maxTicks }
 	end
 
@@ -321,9 +321,10 @@ script HeadlessCombatLogic extends Logic
 			winner = winner,
 			endTick = endTick,
 			rngDrawIndex = rng.drawIndex,
-			partyAlive = self:CountAlive(units, "PARTY"),
-			monsterAlive = self:CountAlive(units, "MONSTER"),
-			monsterDefeated = math.max(0, #(encounter.monsters or {}) - self:CountAlive(units, "MONSTER")),
+			partyAlive = _HeadlessCombatUnitTargetLogic:CountAlive(units, "PARTY"),
+			monsterAlive = _HeadlessCombatUnitTargetLogic:CountAlive(units, "MONSTER"),
+			monsterDefeated = math.max(0,
+				#(encounter.monsters or {}) - _HeadlessCombatUnitTargetLogic:CountAlive(units, "MONSTER")),
 			partyStates = partyStates, partyDamageDealt = partyDamageDealt, partyDamageTaken = partyDamageTaken,
 			partyPrevented = partyPrevented, partyHealing = partyHealing,
 			cues = cues,
@@ -333,7 +334,7 @@ script HeadlessCombatLogic extends Logic
 			damageEventCount = damageEventCount,
 			firstWindupTick = firstWindupTick,
 			budgetOk = budgetOk,
-			effectCoverage = self:CountKeys(coverage)
+			effectCoverage = _HeadlessCombatResultLogic:CountKeys(coverage)
 		}
 	end
 
@@ -355,24 +356,6 @@ script HeadlessCombatLogic extends Logic
 	method table BuildUnits(table snapshots, table encounter)
 		-- Builds units from validated input without changing authority.
 		return _HeadlessCombatUnitTargetLogic:BuildUnits(snapshots, encounter)
-	end
-
-	@ExecSpace("ServerOnly")
-	method integer CountAlive(table units, string team)
-		-- Returns alive for the current caller.
-		return _HeadlessCombatUnitTargetLogic:CountAlive(units, team)
-	end
-
-	@ExecSpace("ServerOnly")
-	method void PushCue(table cues, table cue)
-		-- Performs push cue within the script's declared authority.
-		_HeadlessCombatResultLogic:PushCue(cues, cue)
-	end
-
-	@ExecSpace("ServerOnly")
-	method integer CountKeys(table values)
-		-- Returns keys for the current caller.
-		return _HeadlessCombatResultLogic:CountKeys(values)
 	end
 
 	@ExecSpace("ServerOnly")

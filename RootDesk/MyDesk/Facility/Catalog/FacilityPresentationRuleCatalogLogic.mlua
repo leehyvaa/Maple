@@ -4,16 +4,7 @@ script FacilityPresentationRuleCatalogLogic extends Logic
 	property table Rules = nil
 
 	property boolean IsReady = false
-	@ExecSpace("ServerOnly")
-	method table ValidationFail(string code, string dataSet, integer row, string column)
-		return _ValidationResultLogic:Fail(code, dataSet, row, column)
-	end
 
-	@ExecSpace("ServerOnly")
-	method boolean FailCatalog(string code, string dataSet, integer row, string column)
-		self:ValidationFail(code, dataSet, row, column)
-		return false
-	end
 
 
 
@@ -35,14 +26,14 @@ script FacilityPresentationRuleCatalogLogic extends Logic
 		end
 		local data = _DataService:GetTable("FacilityPresentationRuleData")
 		if data == nil then
-			return self:FailCatalog("DE-DATA FACILITY_PRESENTATION_RULE_CATALOG_INVALID", "", 0, "")
+			return _ValidationResultLogic:FailFalse("DE-DATA FACILITY_PRESENTATION_RULE_CATALOG_INVALID", "", 0, "")
 		end
 		local rules = {}
 		for row = 1, data:GetRowCount() do
 			local enabled = self:ParseBoolean(data:GetCell(row, "enabled"))
 			local integerOnly = self:ParseBoolean(data:GetCell(row, "integerOnly"))
 			if enabled == nil or integerOnly == nil then
-				return self:FailCatalog("DE-DATA FACILITY_PRESENTATION_RULE_CATALOG_INVALID", "", 0, "")
+				return _ValidationResultLogic:FailFalse("DE-DATA FACILITY_PRESENTATION_RULE_CATALOG_INVALID", "", 0, "")
 			end
 			if enabled then
 				local ruleId = string.upper(data:GetCell(row, "ruleId") or "")
@@ -52,14 +43,14 @@ script FacilityPresentationRuleCatalogLogic extends Logic
 				if ruleId == "" or rules[ruleId] ~= nil or value == nil or minimum == nil or maximum == nil
 					or minimum > maximum or value < minimum or value > maximum
 					or (integerOnly and value ~= math.floor(value)) then
-					return self:FailCatalog("DE-DATA FACILITY_PRESENTATION_RULE_CATALOG_INVALID", "", 0, "")
+					return _ValidationResultLogic:FailFalse("DE-DATA FACILITY_PRESENTATION_RULE_CATALOG_INVALID", "", 0, "")
 				end
 				rules[ruleId] = value
 			end
 		end
 		for _, ruleId in ipairs({ "SCOUT_REVEAL_SETTLE_SECONDS", "SCOUT_CLOCK_REFRESH_SECONDS" }) do
 			if rules[ruleId] == nil or rules[ruleId] <= 0 then
-				return self:FailCatalog("DE-DATA FACILITY_PRESENTATION_RULE_CATALOG_INVALID", "", 0, "")
+				return _ValidationResultLogic:FailFalse("DE-DATA FACILITY_PRESENTATION_RULE_CATALOG_INVALID", "", 0, "")
 			end
 		end
 		self.Rules = rules

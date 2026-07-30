@@ -4,16 +4,7 @@ script CombatSkillCatalogLogic extends Logic
 	property table SupportedOps = nil
 
 	property boolean IsReady = false
-	@ExecSpace("ServerOnly")
-	method table ValidationFail(string code, string dataSet, integer row, string column)
-		return _ValidationResultLogic:Fail(code, dataSet, row, column)
-	end
 
-	@ExecSpace("ServerOnly")
-	method boolean FailCatalog(string code, string dataSet, integer row, string column)
-		self:ValidationFail(code, dataSet, row, column)
-		return false
-	end
 
 
 
@@ -35,7 +26,7 @@ script CombatSkillCatalogLogic extends Logic
 		end
 		if not _SkillDefinitionCatalogLogic:EnsureLoaded()
 			or not _SkillGrowthRuleCatalogLogic:EnsureLoaded() then
-			return self:FailCatalog("DE-DATA COMBAT_SKILL_CATALOG_INVALID", "", 0, "")
+			return _ValidationResultLogic:FailFalse("DE-DATA COMBAT_SKILL_CATALOG_INVALID", "", 0, "")
 		end
 		self.SupportedOps = {
 			DAMAGE = true, HEAL = true, SHIELD = true, CHAIN_DAMAGE = true, MULTI_HIT_DAMAGE = true,
@@ -144,16 +135,16 @@ script CombatSkillCatalogLogic extends Logic
 	method boolean ValidateEffect(table effect)
 		-- Validates effect before dependent work continues.
 		if effect == nil or self.SupportedOps[effect.op or ""] ~= true then
-			return self:FailCatalog("DE-DATA COMBAT_SKILL_CATALOG_INVALID", "", 0, "")
+			return _ValidationResultLogic:FailFalse("DE-DATA COMBAT_SKILL_CATALOG_INVALID", "", 0, "")
 		end
 		if effect.op == "DAMAGE" and effect.basis == nil then
-			return self:FailCatalog("DE-DATA COMBAT_SKILL_CATALOG_INVALID", "", 0, "")
+			return _ValidationResultLogic:FailFalse("DE-DATA COMBAT_SKILL_CATALOG_INVALID", "", 0, "")
 		end
 		if effect.op == "HEAL" and effect.int_scale == nil then
-			return self:FailCatalog("DE-DATA COMBAT_SKILL_CATALOG_INVALID", "", 0, "")
+			return _ValidationResultLogic:FailFalse("DE-DATA COMBAT_SKILL_CATALOG_INVALID", "", 0, "")
 		end
 		if effect.op == "SHIELD" and effect.max_hp_rate == nil then
-			return self:FailCatalog("DE-DATA COMBAT_SKILL_CATALOG_INVALID", "", 0, "")
+			return _ValidationResultLogic:FailFalse("DE-DATA COMBAT_SKILL_CATALOG_INVALID", "", 0, "")
 		end
 		return true
 	end
@@ -162,14 +153,14 @@ script CombatSkillCatalogLogic extends Logic
 	method boolean ValidateAllEffects()
 		-- Validates all effects before dependent work continues.
 		if not self:EnsureLoaded() then
-			return self:FailCatalog("DE-DATA COMBAT_SKILL_CATALOG_INVALID", "", 0, "")
+			return _ValidationResultLogic:FailFalse("DE-DATA COMBAT_SKILL_CATALOG_INVALID", "", 0, "")
 		end
 		local slotSkillIds = _SkillDefinitionCatalogLogic:GetSlotSkillIds()
 		for _, skillId in ipairs(slotSkillIds) do
 			local skill = self:LookupSlotSkill(skillId)
 			for _, effect in ipairs(skill.effects or {}) do
 				if not self:ValidateEffect(effect) then
-					return self:FailCatalog("DE-DATA COMBAT_SKILL_CATALOG_INVALID", "", 0, "")
+					return _ValidationResultLogic:FailFalse("DE-DATA COMBAT_SKILL_CATALOG_INVALID", "", 0, "")
 				end
 			end
 		end
@@ -178,7 +169,7 @@ script CombatSkillCatalogLogic extends Logic
 			local skill = self:LookupUniqueSkill(skillId)
 			for _, effect in ipairs(skill.effects or {}) do
 				if not self:ValidateEffect(effect) then
-					return self:FailCatalog("DE-DATA COMBAT_SKILL_CATALOG_INVALID", "", 0, "")
+					return _ValidationResultLogic:FailFalse("DE-DATA COMBAT_SKILL_CATALOG_INVALID", "", 0, "")
 				end
 			end
 		end

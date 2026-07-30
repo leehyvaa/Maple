@@ -4,16 +4,7 @@ script CalendarRuleCatalogLogic extends Logic
 	property table Rules = nil
 
 	property boolean IsReady = false
-	@ExecSpace("ServerOnly")
-	method table ValidationFail(string code, string dataSet, integer row, string column)
-		return _ValidationResultLogic:Fail(code, dataSet, row, column)
-	end
 
-	@ExecSpace("ServerOnly")
-	method boolean FailCatalog(string code, string dataSet, integer row, string column)
-		self:ValidationFail(code, dataSet, row, column)
-		return false
-	end
 
 
 
@@ -25,11 +16,11 @@ script CalendarRuleCatalogLogic extends Logic
 		end
 		local data = _DataService:GetTable("CalendarRuleData")
 		if data == nil then
-			return self:FailCatalog("DE-DATA CALENDAR_RULE_CATALOG_INVALID", "", 0, "")
+			return _ValidationResultLogic:FailFalse("DE-DATA CALENDAR_RULE_CATALOG_INVALID", "", 0, "")
 		end
 		local expected = { "UTC_DAY_MILLISECONDS", "UTC_WEEK_MILLISECONDS" }
 		if data:GetRowCount() ~= #expected then
-			return self:FailCatalog("DE-DATA CALENDAR_RULE_CATALOG_INVALID", "", 0, "")
+			return _ValidationResultLogic:FailFalse("DE-DATA CALENDAR_RULE_CATALOG_INVALID", "", 0, "")
 		end
 		local expectedSet = {}
 		for _, ruleId in ipairs(expected) do
@@ -47,18 +38,18 @@ script CalendarRuleCatalogLogic extends Logic
 				or value == nil or value ~= math.floor(value) or value < 1
 				or sortOrder == nil or sortOrder ~= math.floor(sortOrder) or sortOrder < 1
 				or sortOrders[sortOrder] or note == "" then
-				return self:FailCatalog("DE-DATA CALENDAR_RULE_CATALOG_INVALID", "", 0, "")
+				return _ValidationResultLogic:FailFalse("DE-DATA CALENDAR_RULE_CATALOG_INVALID", "", 0, "")
 			end
 			rules[ruleId] = value
 			sortOrders[sortOrder] = true
 		end
 		for index = 1, #expected do
 			if not sortOrders[index] then
-				return self:FailCatalog("DE-DATA CALENDAR_RULE_CATALOG_INVALID", "", 0, "")
+				return _ValidationResultLogic:FailFalse("DE-DATA CALENDAR_RULE_CATALOG_INVALID", "", 0, "")
 			end
 		end
 		if rules.UTC_WEEK_MILLISECONDS ~= rules.UTC_DAY_MILLISECONDS * 7 then
-			return self:FailCatalog("DE-DATA CALENDAR_RULE_CATALOG_INVALID", "", 0, "")
+			return _ValidationResultLogic:FailFalse("DE-DATA CALENDAR_RULE_CATALOG_INVALID", "", 0, "")
 		end
 		self.Rules = rules
 		self.IsReady = true

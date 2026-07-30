@@ -82,28 +82,6 @@ script PersistenceDomainRegistryLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method integer GetDeclaredMinimum()
-		-- Returns declared minimum for the current caller.
-		local manifest = _DataService:GetTable("DataSetManifestData")
-		if manifest == nil then
-			return -1
-		end
-		local minimum = -1
-		for row = 1, manifest:GetRowCount() do
-			if manifest:GetCell(row, "dataSetName") == "PersistenceDomainData" then
-				if minimum >= 0 then
-					return -1
-				end
-				minimum = tonumber(manifest:GetCell(row, "minRows")) or -1
-			end
-		end
-		if minimum < 1 or minimum ~= math.floor(minimum) then
-			return -1
-		end
-		return math.floor(minimum)
-	end
-
-	@ExecSpace("ServerOnly")
 	method boolean EnsureLoaded()
 		-- Loads validated persistence-domain descriptors into the registry cache.
 		if self.IsReady and self.CachedDescriptors ~= nil and self.CachedDescriptorsByKey ~= nil
@@ -114,7 +92,7 @@ script PersistenceDomainRegistryLogic extends Logic
 			self.PlayerCoreKey, self.CharactersKey, self.SquadsKey, self.ActiveRunKey,
 			self.ResourcesKey, self.InventoryKey, self.PendingJobsKey, self.RunHistoryKey
 		}
-		local result = _PersistenceDomainRegistrySupportLogic:BuildLoadedRegistry(compatibilityKeys, self:GetDeclaredMinimum())
+		local result = _PersistenceDomainRegistrySupportLogic:BuildLoadedRegistry(compatibilityKeys, _DataSetManifestCatalogLogic:GetDeclaredMinimum("PersistenceDomainData"))
 		if not result.ok then
 			return self:FailLoad(result.code)
 		end

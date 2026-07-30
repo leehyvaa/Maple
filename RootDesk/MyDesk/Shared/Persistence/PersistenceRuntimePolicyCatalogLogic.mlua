@@ -4,16 +4,7 @@ script PersistenceRuntimePolicyCatalogLogic extends Logic
 	property boolean CatalogReady = false
 
 	property string LastErrorCode = ""
-	@ExecSpace("ServerOnly")
-	method table ValidationFail(string code, string dataSet, integer row, string column)
-		return _ValidationResultLogic:Fail(code, dataSet, row, column)
-	end
 
-	@ExecSpace("ServerOnly")
-	method boolean FailCatalog(string code, string dataSet, integer row, string column)
-		self:ValidationFail(code, dataSet, row, column)
-		return false
-	end
 
 
 
@@ -43,30 +34,8 @@ script PersistenceRuntimePolicyCatalogLogic extends Logic
 		self.ValuesByKey = nil
 		self.RequestRateLimitSpecsByFunction = nil
 		self.RequestRateLimitOrderedFunctions = nil
-		self:ValidationFail(code, "", 0, "")
+		_ValidationResultLogic:Fail(code, "", 0, "")
 		return false
-	end
-
-	@ExecSpace("ServerOnly")
-	method integer GetDeclaredMinimum(string dataSetName)
-		-- Returns declared minimum for the current caller.
-		local manifest = _DataService:GetTable("DataSetManifestData")
-		if manifest == nil then
-			return -1
-		end
-		local minimum = -1
-		for row = 1, manifest:GetRowCount() do
-			if manifest:GetCell(row, "dataSetName") == dataSetName then
-				if minimum >= 0 then
-					return -1
-				end
-				minimum = tonumber(manifest:GetCell(row, "minRows")) or -1
-			end
-		end
-		if not _MasterDataValueLogic:IsInteger(minimum) or minimum < 1 then
-			return -1
-		end
-		return minimum
 	end
 
 	@ExecSpace("ServerOnly")
@@ -131,7 +100,7 @@ script PersistenceRuntimePolicyCatalogLogic extends Logic
 		-- Loads the DB-driven server RPC rate limits as part of the registered runtime-policy catalog.
 		local dataSetName = "RequestRateLimitData"
 		local data = _DataService:GetTable(dataSetName)
-		local declaredMinimum = self:GetDeclaredMinimum(dataSetName)
+		local declaredMinimum = _DataSetManifestCatalogLogic:GetDeclaredMinimum(dataSetName)
 		if data == nil or declaredMinimum < 1 or data:GetRowCount() < declaredMinimum then
 			return nil
 		end
@@ -186,7 +155,7 @@ script PersistenceRuntimePolicyCatalogLogic extends Logic
 		end
 		local dataSetName = "PersistenceRuntimePolicyData"
 		local data = _DataService:GetTable(dataSetName)
-		local minimumRows = self:GetDeclaredMinimum(dataSetName)
+		local minimumRows = _DataSetManifestCatalogLogic:GetDeclaredMinimum(dataSetName)
 		local specs = self:BuildSpecs()
 		local specCount = 0
 		for _, spec in pairs(specs) do

@@ -1,5 +1,6 @@
 @Logic
 script GrowthLogic extends Logic
+	-- Legacy Facility path retained: this FACADE preserves the growth compatibility surface and delegates downward.
 
 	@ExecSpace("ServerOnly")
 	method integer Roll(integer seed, integer maxValue)
@@ -9,23 +10,6 @@ script GrowthLogic extends Logic
 		end
 		return math.abs(seed * _SkillGrowthRuleCatalogLogic:GetSystemNumber("ROLL_MULTIPLIER")
 			+ _SkillGrowthRuleCatalogLogic:GetSystemNumber("ROLL_OFFSET")) % maxValue
-	end
-
-	@ExecSpace("ServerOnly")
-	method table GetPreset(string kind)
-		-- Returns a growth policy maintained in UserDataSet.
-		return _CharacterDomainLogic:GetGrowthPolicy(kind)
-	end
-
-	@ExecSpace("ServerOnly")
-	method boolean Contains(table values, string target)
-		-- Performs contains within the script's declared authority.
-		for _, value in ipairs(values or {}) do
-			if value == target then
-				return true
-			end
-		end
-		return false
 	end
 
 	@ExecSpace("ServerOnly")
@@ -71,36 +55,9 @@ script GrowthLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method string FindEmptySlot(table slots, integer level)
-		-- Returns empty slot for the current caller.
-		local unlocked = _CharacterDomainLogic:GetUnlockedSkillSlotCount(level)
-		for i = 1, unlocked do
-			local key = "slot" .. tostring(i)
-			if (slots[key] or "") == "" then
-				return key
-			end
-		end
-		return ""
-	end
-
-	@ExecSpace("ServerOnly")
 	method boolean HasGeneralSkill(table character, string skillId)
 		-- Returns whether the current state satisfies the general skill condition.
 		return _SkillLoadoutPolicyLogic:HasSkill(character, skillId, "")
-	end
-
-	@ExecSpace("ServerOnly")
-	method integer GeneralSkillIndex(string skillId)
-		-- Performs general skill index within the script's declared authority.
-		local alias = _SkillDefinitionCatalogLogic:LegacyAlias(skillId)
-		if alias ~= "" then
-			skillId = alias
-		end
-		local prefix = "SK_SLOT_"
-		if skillId == nil or string.sub(skillId, 1, string.len(prefix)) ~= prefix then
-			return 0
-		end
-		return tonumber(string.sub(skillId, string.len(prefix) + 1)) or 0
 	end
 
 	@ExecSpace("ServerOnly")
@@ -129,19 +86,6 @@ script GrowthLogic extends Logic
 			chance = _SkillGrowthRuleCatalogLogic:GetSystemNumber("PROBABILITY_PERCENT_SCALE")
 		end
 		return math.min(_SkillGrowthRuleCatalogLogic:GetSystemNumber("PROBABILITY_PERCENT_SCALE"), chance)
-	end
-
-	@ExecSpace("ServerOnly")
-	method string RollGeneralSkill(table character, integer seed)
-		-- Performs roll general skill within the script's declared authority.
-		return self:RollGeneralSkillAtLevel(character, seed, character.level)
-	end
-
-	@ExecSpace("ServerOnly")
-	method string RollGeneralSkillAtLevel(table character, integer seed, integer resolvedLevel)
-		-- Performs roll general skill at level within the script's declared authority.
-		local candidates = self:RollGeneralSkillCandidatesAtLevel(character, seed, resolvedLevel, 1)
-		return candidates[1] or ""
 	end
 
 	@ExecSpace("ServerOnly")

@@ -71,6 +71,18 @@ script GameRequestBridgeSupportLogic extends Logic
 		bridge:ReceiveResult(operation, result.ok, result.code, "", bridge:EncodeJsonSafe(result), 0, userId)
 	end
 
+	@ExecSpace("ServerOnly")
+	method void DispatchMetaMutation(GameRequestBridgeComponent bridge, string operation, string userId, string clientActionId, any invoke)
+		-- Authorizes one character-meta mutation and routes its rejection to the CHARACTER_META_RESULT channel.
+		-- Meta handlers publish their own success result, so this only owns the authorization gate.
+		local authCode = self:AuthorizeMutation(bridge, userId, clientActionId)
+		if authCode ~= "OK" then
+			_CharacterMetaLogic:ReceiveMetaResult(operation, false, authCode, "", userId)
+			return
+		end
+		invoke()
+	end
+
 	@ExecSpace("ClientOnly")
 	method void ApplyResult(GameRequestBridgeComponent bridgeIn, string operation, boolean ok, string code, string messageKey, string payloadJson, integer currentVersion, string clientActionId)
 		-- Commits one RPC result locally and preserves its exact request identity for screen ownership checks.

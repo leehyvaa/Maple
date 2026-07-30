@@ -10,16 +10,7 @@ script PersistenceCodecAliasCatalogLogic extends Logic
 	property boolean CatalogReady = false
 
 	property string LastErrorCode = ""
-	@ExecSpace("ServerOnly")
-	method table ValidationFail(string code, string dataSet, integer row, string column)
-		return _ValidationResultLogic:Fail(code, dataSet, row, column)
-	end
 
-	@ExecSpace("ServerOnly")
-	method boolean FailCatalog(string code, string dataSet, integer row, string column)
-		self:ValidationFail(code, dataSet, row, column)
-		return false
-	end
 
 
 
@@ -81,7 +72,7 @@ script PersistenceCodecAliasCatalogLogic extends Logic
 		self.FingerprintsByCodec = nil
 		self.AliasKeyByPropertyByCodec = nil
 		self.PropertyByAliasKeyByCodec = nil
-		self:ValidationFail(code, "", 0, "")
+		_ValidationResultLogic:Fail(code, "", 0, "")
 		return false
 	end
 

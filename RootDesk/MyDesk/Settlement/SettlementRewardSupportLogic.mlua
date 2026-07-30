@@ -95,10 +95,11 @@ script SettlementRewardSupportLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method void SupportApplyInjuries( table run, table settlement, any characters)
-		local charactersHandle = characters
+	method void SupportApplyInjuries(table run, table settlement, CharacterDataComponent characters)
 		-- Resolves each deployed character independently from cause, VIT resistance, and deterministic rolls.
-		local data = charactersHandle:GetData()
+		-- Typed rather than `any` so the audit gate sees the `.PayloadJson` writes below; the whole
+		-- SupportApplyCurrentStage chain resolves this from GetComponent("script.CharacterDataComponent").
+		local data = characters:GetData()
 		_CharacterPersistencePolicyLogic:NormalizeOperationLedger(data)
 		local operationId = settlement.settlementId .. ":injuries"
 		if _CharacterPersistencePolicyLogic:HasOperation(data, operationId) then
@@ -107,7 +108,7 @@ script SettlementRewardSupportLogic extends Logic
 		if run.rewardMode == "PRACTICE" then
 			_CharacterPersistencePolicyLogic:MarkOperation(data, operationId)
 			data.dataVersion += 1
-			charactersHandle.PayloadJson = _HttpService:JSONEncode(data)
+			characters.PayloadJson = _HttpService:JSONEncode(data)
 			_SettlementRewardPolicyLogic:AddFact(settlement, "report.practice_no_injury", {})
 			return
 		end
@@ -166,7 +167,7 @@ script SettlementRewardSupportLogic extends Logic
 		end
 		_CharacterPersistencePolicyLogic:MarkOperation(data, operationId)
 		data.dataVersion += 1
-		charactersHandle.PayloadJson = _HttpService:JSONEncode(data)
+		characters.PayloadJson = _HttpService:JSONEncode(data)
 	end
 
 	@ExecSpace("ServerOnly")
@@ -263,14 +264,15 @@ script SettlementRewardSupportLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method void SupportGrantExperience(table run, table settlement, any characters)
+	method void SupportGrantExperience(table run, table settlement, CharacterDataComponent characters)
 		-- Applies XP once per settlement, supporting several level-ups in a single application.
+		-- Typed for the same reason as SupportApplyInjuries: the `.PayloadJson` write below must stay
+		-- visible to the audit gate instead of being masked by a local rebind.
 		if settlement == nil or characters == nil then
 			log_error("DE-SETTLEMENT EXPERIENCE_NOT_READY settlement=" .. tostring(settlement ~= nil and settlement.settlementId or "nil"))
 			return
 		end
-		local charactersHandle = characters
-		local data = charactersHandle:GetData()
+		local data = characters:GetData()
 		_CharacterPersistencePolicyLogic:NormalizeOperationLedger(data)
 		local operationId = settlement.settlementId .. ":experience"
 		if _CharacterPersistencePolicyLogic:HasOperation(data, operationId) then
@@ -289,7 +291,7 @@ script SettlementRewardSupportLogic extends Logic
 		end
 		_CharacterPersistencePolicyLogic:MarkOperation(data, operationId)
 		data.dataVersion += 1
-		charactersHandle.PayloadJson = _HttpService:JSONEncode(data)
+		characters.PayloadJson = _HttpService:JSONEncode(data)
 		_SettlementRewardPolicyLogic:AddFact(settlement, "report.experience", { amount = expPerCharacter })
 		log("DE-SETTLEMENT EXPERIENCE_GRANTED settlement=" .. tostring(settlement.settlementId)
 			.. " expPerCharacter=" .. tostring(expPerCharacter))
@@ -342,9 +344,12 @@ script SettlementRewardSupportLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method table SupportApplyCurrentStage(table run, table settlementIn, table resourceData, any inventory, any characters, any history)
-		local settlement = settlementIn
+	method table SupportApplyCurrentStage(table run, table settlementIn, table resourceData,
+			any inventory, CharacterDataComponent characters, any history)
 		-- Applies exactly one stage using operation IDs owned by each domain.
+		-- `characters` stays typed down the whole chain (SupportGrantExperience / SupportApplyInjuries
+		-- / HasBlockedSkillChoice) so its `.PayloadJson` writes remain gate-visible.
+		local settlement = settlementIn
 		local stage = settlement.state
 		if stage == "APPLY_RETENTION" then
 			_SettlementRewardPolicyLogic:AddFact(settlement, "report.retention", { retainedBp = settlement.cargo.retainedBp,

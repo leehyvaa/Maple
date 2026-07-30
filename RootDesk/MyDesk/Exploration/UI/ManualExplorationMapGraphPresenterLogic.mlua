@@ -72,6 +72,55 @@ script ManualExplorationMapGraphPresenterLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method string BuildGraphRenderSignature(table manual, table playerParty, table moveSet)
+		-- Folds raw graph state before allocating presentation DTOs.
+		local graph = manual ~= nil and manual.graph or nil
+		local parts = { tostring(graph ~= nil and (graph.graphId or "") or ""),
+			tostring(playerParty ~= nil and (playerParty.nodeId or "") or ""),
+			tostring(playerParty ~= nil and playerParty.revealAdjacentLinkRisk == true) }
+		for _, node in ipairs(graph ~= nil and (graph.presentationNodes or {}) or {}) do
+			local nodeId = node.nodeId or ""
+			table.insert(parts, tostring(nodeId)
+				.. ":" .. tostring(graph.activeNodes ~= nil and graph.activeNodes[nodeId] == true)
+				.. ":" .. tostring(moveSet ~= nil and moveSet[nodeId] == true)
+				.. ":" .. tostring(playerParty ~= nil and playerParty.visited ~= nil
+					and playerParty.visited[nodeId] == true)
+				.. ":" .. tostring(playerParty ~= nil and playerParty.discoveredNodeTypes ~= nil
+					and (playerParty.discoveredNodeTypes[nodeId] or "") or ""))
+		end
+		table.insert(parts, "#")
+		for _, edge in ipairs(graph ~= nil and (graph.edgeOrder or {}) or {}) do
+			table.insert(parts, tostring(edge.edgeId or ""))
+		end
+		return table.concat(parts, "|")
+	end
+
+	@ExecSpace("ClientOnly")
+	method string BuildDetailRenderSignature(table manual, table playerParty, string runId)
+		-- Folds rival markers, trace intel, and encounter details without serializing the full run.
+		local parts = { runId or "" }
+		local mutation = manual ~= nil and manual.environment ~= nil
+			and manual.environment.weeklyMutation or nil
+		table.insert(parts, mutation ~= nil and (mutation.id or "") or "")
+		table.insert(parts, mutation ~= nil and (mutation.displayName or "") or "")
+		local partyCountMin = _ManualExplorationPresentationCatalogLogic:GetInteger("MANUAL_PARTY_COUNT_MIN")
+		local partyCountMax = _ManualExplorationPresentationCatalogLogic:GetInteger("MANUAL_PARTY_COUNT_MAX")
+		for index = partyCountMin, partyCountMax do
+			local partyId = "P" .. string.format("%02d", index)
+			local rival = manual ~= nil and manual.parties ~= nil and manual.parties[partyId] or nil
+			table.insert(parts, partyId
+				.. ":" .. tostring(rival ~= nil and (rival.state or "") or "")
+				.. ":" .. tostring(rival ~= nil and (rival.sourceKind or "") or "")
+				.. ":" .. tostring(rival ~= nil and (rival.nodeId or "") or ""))
+		end
+		local intel = playerParty ~= nil and playerParty.traceIntel or nil
+		table.insert(parts, intel ~= nil and _HttpService:JSONEncode(intel) or "")
+		local encounter = playerParty ~= nil and playerParty.pendingEncounter or nil
+		table.insert(parts, encounter ~= nil and _HttpService:JSONEncode(encounter) or "")
+		return table.concat(parts, "|")
+	end
+
+	@ExecSpace("ClientOnly")
 	method void SupportRender(string sessionKey)
 		local view = self:GetRegisteredView(sessionKey)
 		if view == nil then return end
@@ -81,11 +130,17 @@ script ManualExplorationMapGraphPresenterLogic extends Logic
 			return
 		end
 
-		-- Updates client presentation state for render.
-		view:ApplyDungeonTheme()
+		local dungeonId = view.Run ~= nil and view.Run.dungeonId ~= nil
+			and view.Run.dungeonId ~= "" and tostring(view.Run.dungeonId) or view.SelectedDungeonId
+		if dungeonId ~= view.MapThemeRenderSignature then
+			view.MapThemeRenderSignature = dungeonId
+			view:ApplyDungeonTheme()
+		end
 		if view.Manual == nil then
 			-- No server data yet: blank the pool and show loading instead of the previous graph.
 			_ManualExplorationMapPresenterLogic:ClearMapGraph()
+			view.MapGraphRenderSignature = ""
+			view.MapDetailRenderSignature = ""
 			view.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.manual.031")
 			log("DE-MANUAL RENDER_SKIPPED reason=NO_DATA")
 			return
@@ -116,19 +171,35 @@ script ManualExplorationMapGraphPresenterLogic extends Logic
 		for _, nodeId in ipairs(view.MoveTargets) do
 			moveSet[nodeId] = true
 		end
-		local nodeDTOs = _ManualExplorationMapViewPolicyLogic:BuildNodeDTOs(view.Manual, party, moveSet)
-		_ManualExplorationMapPresenterLogic:RenderNodes(nodeDTOs)
-		view:RenderConnectedEdges(party.nodeId, moveSet)
-		view:RenderRivalParties()
-		view:RenderTraceIntel(party)
-		view:RenderSquadEncounter(party)
+		local graphSignature = self:BuildGraphRenderSignature(view.Manual, party, moveSet)
+		local graphDirty = graphSignature ~= view.MapGraphRenderSignature
+		if graphDirty then
+			view.MapGraphRenderSignature = graphSignature
+			local nodeDTOs = _ManualExplorationMapViewPolicyLogic:BuildNodeDTOs(
+				view.Manual, party, moveSet)
+			local edgeDTOs = _ManualExplorationMapViewPolicyLogic:BuildEdgeDTOs(
+				view.Manual, party.nodeId, moveSet)
+			_ManualExplorationMapPresenterLogic:RenderNodes(nodeDTOs)
+			_ManualExplorationMapPresenterLogic:RenderEdges(edgeDTOs)
+		end
+		local detailSignature = self:BuildDetailRenderSignature(view.Manual, party,
+			view.Run ~= nil and (view.Run.runId or "") or "")
+		local detailDirty = detailSignature ~= view.MapDetailRenderSignature
+		if detailDirty then
+			view.MapDetailRenderSignature = detailSignature
+			view:RenderRivalParties()
+			view:RenderTraceIntel(party)
+			view:RenderSquadEncounter(party)
+		end
 		log("DE-MANUAL NODE_INPUT_READY current="
 			.. party.nodeId
 			.. " type="
 			.. tostring(view.Manual.currentNodeType)
 			.. " targets="
 			.. table.concat(view.MoveTargets,
-			","))
+			",")
+			.. " graphDirty=" .. tostring(graphDirty)
+			.. " detailDirty=" .. tostring(detailDirty))
 	end
 
 	@ExecSpace("ClientOnly")

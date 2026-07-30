@@ -6,16 +6,7 @@ script CombatSpatialCatalogLogic extends Logic
 	property table WeaponRules = nil
 
 	property boolean IsReady = false
-	@ExecSpace("ServerOnly")
-	method table ValidationFail(string code, string dataSet, integer row, string column)
-		return _ValidationResultLogic:Fail(code, dataSet, row, column)
-	end
 
-	@ExecSpace("ServerOnly")
-	method boolean FailCatalog(string code, string dataSet, integer row, string column)
-		self:ValidationFail(code, dataSet, row, column)
-		return false
-	end
 
 
 
@@ -146,13 +137,13 @@ script CombatSpatialCatalogLogic extends Logic
 		if spatial == nil or weapons == nil
 			or self:ManifestRows("CombatSpatialRuleData") ~= spatial:GetRowCount()
 			or self:ManifestRows("WeaponReachRuleData") ~= weapons:GetRowCount() then
-			return self:FailCatalog("DE-DATA COMBAT_SPATIAL_CATALOG_INVALID", "", 0, "")
+			return _ValidationResultLogic:FailFalse("DE-DATA COMBAT_SPATIAL_CATALOG_INVALID", "", 0, "")
 		end
 		local rules = self:LoadSpatialRules(spatial)
 		local weaponRules = self:LoadWeaponReachRules(weapons)
 		if rules == nil or weaponRules == nil
 			or not self:ValidateSpatialCatalog(rules, weaponRules) then
-			return self:FailCatalog("DE-DATA COMBAT_SPATIAL_CATALOG_INVALID", "", 0, "")
+			return _ValidationResultLogic:FailFalse("DE-DATA COMBAT_SPATIAL_CATALOG_INVALID", "", 0, "")
 		end
 		self.Rules = rules
 		self.WeaponRules = weaponRules

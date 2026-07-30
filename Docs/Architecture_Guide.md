@@ -48,6 +48,13 @@ MSW의 `extends Logic`/`extends Component`는 엔진 생명주기 계약입니�
 | `*ProjectorLogic`/Presenter | 내부 상태에서 최소 공개 DTO 생성 | 권위 상태 변경 | `PlayerClientSnapshotProjectorLogic` |
 | 호환 Facade | 기존 공개 메서드를 새 Domain/Application으로 위임 | 새 규칙·새 저장 경계 축적 | `CharacterMetaLogic` |
 
+### Support 분리 원칙
+
+`*SupportLogic` 분리는 큰 클래스가 메서드·클래스 줄 예산을 지키면서도 `self`를 다른 객체처럼 주입하는
+부채를 만들지 않기 위한 의도적 패턴이다. 소유 클래스와 Support 사이의 상태 전달은 임의의 개별 인자
+확장보다 `sessionKey` 또는 `view` 번들 계약을 우선한다. 단, 역할 허용표 안에서 실제 소유자를 직접
+호출할 수 있는 한 줄 pass-through는 이 패턴의 대상이 아니므로 만들지 않는다.
+
 ## 3. 적용된 디자인 패턴
 
 - **Application Service**: 한 사용자 행동의 순서와 실패 계약을 한곳에 둡니다.
@@ -62,12 +69,12 @@ MSW의 `extends Logic`/`extends Component`는 엔진 생명주기 계약입니�
 - **Client polling policy (F5)**: 서버 상태 조회는 **topic/이벤트 우선**입니다. `_TimerService:SetTimerRepeat`으로 서버 요청(`_GameRequest*`·Bridge `Request*`)을 반복 발신하는 경우만 “서버 요청 폴링”으로 간주하며, `tools/msw/polling_allowlist.csv`에 `className,method,reason,note`로 등록해야 합니다. 감사기(`POLLING_UNREGISTERED` / `POLLING_ALLOWLIST_STALE`)는 `SetTimerRepeat(self.<method>, …)` 콜백이 (최대 5단계 추적으로) 서버 요청에 도달하는지 검사합니다. **클라이언트 내부 애니메이션·연출·카운트다운 표시용 타이머는 폴링 규칙 대상이 아닙니다.** 등록된 허용 예: `AutoExplorationUILogic.Poll`(장기 자동 탐험 완료 시 `RequestGetAutoExploration`), `ManualExplorationUILogic.Poll`(요청 타임아웃 복구용 `RequestLoadCached`).
 - **Facade**: 큰 기존 API를 한 번에 깨지 않고 얇은 호환 표면으로 유지합니다. 새 코드는 Facade가 아니라 명시적인 Domain/Application을 호출합니다.
 - **Presentation Facade**: `.ui` UUID와 기존 공개 메서드는 `*UILogic`에 유지하되, facade가 바인딩 context를 만들어 Formation/Motion/Cue leaf presenter로 전달합니다. leaf는 facade 전역을 참조하지 않으며 데이터 조정값은 client-safe typed catalog에서 읽습니다.
-- **Manual Presentation Boundary**: `ManualExplorationUILogic`은 요청·화면 생명주기만 조정하고 RequestViewPolicy, MapViewPolicy, MapPresenter, ActivityPresenter에 위임합니다. 이 leaf들은 facade를 역참조하지 않으며 `ManualExplorationPresentationCatalogLogic`의 방어적 DTO만 읽습니다. Catalog는 수동 탐험 전용 5개 client-safe 표를 원자 검증하고, 공통 motion은 `ExpeditionPresentationRuleCatalogLogic`에 아래 방향으로 위임합니다. 포트 개방·붕괴 상태는 서버 projector가 제공하므로 클라이언트 표현 계층이 도메인 기본값을 다시 소유하지 않습니다.
+- **Manual Presentation Boundary**: `ManualExplorationUILogic`은 요청·화면 생명주기만 조정하고 RequestViewPolicy, MapViewPolicy, MapPresenter, ActivityPresenter에 위임합니다. 이 leaf들은 facade를 역참조하지 않으며 `ManualExplorationPresentationCatalogLogic`의 방어적 DTO만 읽습니다. Catalog는 수동 탐험 전용 5개 client-safe 표를 원자 검증하고, 공통 motion은 `ExpeditionPresentationRuleCatalogLogic`에 아래 방향으로 위임합니다. 포트 개방·붕괴 상태는 서버 projector가 제공하므로 클라이언트 표현 계층이 도메인 기본값을 다시 소유하지 않습니다. 반복 렌더는 DTO를 먼저 전부 만들지 않고 graph/fog/edge와 rival/trace/encounter의 **raw dirty signature**를 먼저 비교하며, 변한 부분만 DTO 생성·렌더합니다. 엔티티 경로와 화살표는 화면 open 시 캐시하고 close 시 비워 tick마다 `GetEntityByPath`를 반복하지 않습니다.
 - **Facility Presentation Boundary**: `FacilityManagementUILogic`은 입력·화면 생명주기를 유지하고 문자열 구성은 `FacilityManagementPresentationPolicyLogic`에 위임합니다. 이 client-only leaf는 facade를 역참조하지 않고 서버 snapshot DTO만 포맷하며, facade의 reveal settle·countdown refresh는 `FacilityPresentationRuleCatalogLogic`의 검증된 값만 읽습니다. 정찰 선호 해금·순서·소요 시간·잠재력 구간·확률과 표시 단위는 서버의 기존 시설/정찰 Catalog가 snapshot DTO로 투영하므로, UI가 도메인 숫자를 다시 소유하거나 server-only Catalog를 직접 참조하지 않습니다.
 - **Shared UI Presentation Boundary**: 여러 화면에서 사람이 조정할 로컬 settle/poll/replay/toast 시간, 표시 행 수와 빠른 기부량은 client-safe `UIPresentationRuleData`를 `UIPresentationRuleCatalogLogic`이 원자 검증해 제공합니다. 소대 cardinality, 시장 입찰 규칙, 은퇴 최소 스킬 레벨, 미니게임 점수 상한, 챔피언십 예선 수는 각각의 server-only Catalog가 DTO로 투영하며 공용 UI 표에 복제하지 않습니다. 실시간 단위 변환은 도메인 밸런스가 아닌 `PresentationUnitConversionLogic`의 측정 계약입니다.
 - **Saga + Outbox**: 개인 재화와 GlobalDataStorage를 동시에 바꾸는 이적시장·연맹 작업은 reserve/commit/ack 또는 compensate 순서를 사용합니다.
 - **Registry**: 영속 도메인 key·컴포넌트·스키마·크기 정책은 `PersistenceDomainData.csv`에서 관리합니다.
-- **Persistence Policy**: 자동 저장, 서버 load retry, 클라이언트 load polling, 자동 탐험 snapshot 보존은 `PersistenceRuntimePolicyData.csv`를 `PersistenceRuntimePolicyCatalogLogic`이 검증합니다. 클라이언트는 serverOnly 표를 직접 읽지 않고 `GameRequestBridgeComponent`가 받은 retry DTO만 사용합니다.
+- **Persistence Policy**: 자동 저장, 서버 load retry, 클라이언트 load polling, 자동 탐험 snapshot 보존은 `PersistenceRuntimePolicyData.csv`를 `PersistenceRuntimePolicyCatalogLogic`이 검증합니다. 클라이언트는 serverOnly 표를 직접 읽지 않고 `GameRequestBridgeComponent`가 받은 retry DTO만 사용합니다. 로그인 bootstrap write는 1회, 선택적 run-lock reconcile은 1회, dirty autosave는 1회 batch를 현재 상한으로 두며 `PersistenceBootstrapWriteBatchLogic`의 7개 storage-write fixture와 실제 저장 경로 카운터가 회귀를 감시합니다. clean login/timer tick의 0회 write는 정상입니다.
 - **Squad Cardinality Policy**: 일반 소대 슬롯·정원·완성 인원과 RAID/Champions 편성 인원은 `SquadRuleData.csv`가 단독 소유하고 `SquadRuleCatalogLogic`이 정확한 행 수·타입·상호 관계를 원자 검증합니다. `SquadDataComponent`, `SpecialFormationRulesLogic`, 최초 로그인 bootstrap은 이 하위 Catalog만 읽으며 Catalog는 이 소비자나 UI·Storage를 역참조하지 않습니다. Catalog는 대기 소대의 안정 ID만 생성하고, 저장 payload DTO와 schema/version은 상위 Aggregate·bootstrap이 계속 소유합니다. 클라이언트는 server-only Catalog를 직접 호출하지 않고 `PlayerClientSnapshotProjectorLogic.squadRules`의 방어적 DTO만 읽으며, DTO가 없거나 잘못되면 로스터 정책은 인원 수 `0`과 `INCOMPLETE`로 닫힙니다.
 
 ### Expedition과 Exploration 용어 경계
@@ -323,6 +330,7 @@ Policy/Presenter/Domain으로 먼저 분리합니다.
 - 새 파일과 key의 소유자, FK, 교체 절차가 문서에 기록됐는가?
 - `.mlua` 변경을 body-only/공개 표면으로 분류했고, 공개 표면 변경은 Maker가 `.codeblock`을 재등록한 뒤 실제 singleton/Component 호출까지 확인했는가?
 - `.codeblock`을 직접 만들거나 편집하거나 삭제하지 않았는가?
+- 필러 주석은 다른 이유로 연 파일에서만 실제 의도 설명으로 고쳤는가? 잔고를 없애기 위한 일괄 치환은 하지 않았는가?
 - 정적 감사와 실제 Maker build/play 검증을 모두 통과했는가?
 
 ### 9.1 절대 하지 말 것
@@ -384,3 +392,49 @@ Policy/Presenter/Domain으로 먼저 분리합니다.
 
 > 실제 사고: `ResetSession`이 `OnEndPlay`를 호출해 라우팅 1회로 14개 UI의 `ButtonClickEvent`가
 > 전량 해제됐고, 빌드 에러 0 · 게이트 `ok=true` · 런타임 Error 0이었습니다.
+
+### 9.4 `any` 파라미터를 구체 타입으로 바꿀 때
+
+**`any` → 구체 타입 전환은 대체로 안전합니다.** 예외는 하나입니다.
+
+| 파라미터 타입 | 판정 | 근거 |
+|---|---|---|
+| `UserDataSet` | ⛔ **선언 불가** | `LEA 4002` 재현 확인 (단일 통제 시험) |
+| 유저 `@Component` (`PlayerResourceComponent` / `CharacterDataComponent`) | ✅ 가능 | 빌드 Error 델타 0 실측 (2026-07-29) |
+| 네이티브 컴포넌트 (`TextGUIRendererComponent`) | ✅ 가능 | 동일 |
+
+`UserDataSet`은 `@Misc` / `---@sealed` 타입이라 유저 메서드 파라미터로 선언할 수 없습니다.
+**`UserDataSet` 표면만 쓰는 파라미터는 `any`가 정답**이며 self-injection 부채로 세지 않습니다.
+
+**과거 기록을 만나면:** `Archive/Architecture_Remaining_Work_Plan_20260728.md` §24는
+"W7 `any` 제거 → 실패, 빌드 에러 34건, 달성 불가"로 끝납니다. **그 문장만 읽고 포기하지
+마십시오.** 같은 문서 **§24.1이 범위를 스스로 정정**했습니다 — 입증된 것은 `UserDataSet`
+하나뿐이고, `LEA 1103` ×4(`ClaimManual:34`)는 **변경 전 HEAD에 이미 있던 무관한 에러**였습니다.
+§24를 인용할 때는 반드시 §24.1까지 읽습니다.
+
+**전환 시 필수 절차 — 빌드 Error 델타를 실측합니다.** 게이트는 Maker 빌드를 돌리지 않으므로
+게이트 통과만으로는 판정할 수 없습니다:
+
+```
+git stash → maker_refresh_workspace → maker_logs(kind="build")로 HEAD 기준 Error 수 기록
+git stash pop → maker_refresh_workspace → 재측정 → 두 수를 비교
+```
+
+2026-07-29 실측: HEAD 368로그 / **Error 0** vs 변경후 368로그 / **Error 0** (전량 `Info`).
+
+**게이트가 세는 것과 안 세는 것:** `selfInjectionWrite`(limit 0)는
+`countSelfInjectionWrites(text, onlyAnyTyped=true)`를 쓰므로 **`any` 타입 파라미터만** 셉니다.
+따라서 `local x = xIn` rebind로 게이트를 실제로 회피할 수 있는 것은 `any` 타입뿐이고,
+`table` 타입 rebind는 rebind 유무와 무관하게 판정값이 0입니다. "table 타입 N건이 회피 중"은
+**오판입니다**(2026-07-29 세션에서 실제로 저지른 오판). 수치를 주장하기 전에 자작 정규식이
+아니라 게이트 자체 파서(`tools/msw/lib/audit_mlua_extract.cjs`의 `collectMethodBlocks` /
+`parseParams` / `stripMluaForScan`)로 재검증합니다.
+
+**호출 사슬 전체를 함께 통일합니다.** 중간 한 곳만 바꾸면 타입 불일치가 생깁니다. 예:
+`characters`는 `SettlementLogic:ApplyCurrentStage` → `SupportApplyCurrentStage` →
+`SupportGrantExperience` / `SupportApplyInjuries` / `HasBlockedSkillChoice`로 전파되므로
+사슬 전체를 `CharacterDataComponent`로 맞춥니다. 호출부에 `---@type` 캐스트가 필요할 수 있습니다.
+
+**`selfInjectionWriteRaw` 증가는 성공 신호입니다.** 판정값(`selfInjectionWrite`, limit 0)이
+유지되면서 원시 지표가 오르면 숨어 있던 쓰기가 드러난 것이므로 되돌리지 않습니다
+(2026-07-29: 702 → 707).

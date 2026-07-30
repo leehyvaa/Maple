@@ -15,7 +15,9 @@ script PresentationEffectPlayerLogic extends Logic
 			log_error("DE-EFFECT STATIC_BIND_FAILED key=" .. tostring(effectKey))
 			return false
 		end
-		log("DE-EFFECT STATIC_BOUND key=" .. effectKey)
+		if not Environment:IsPublishedPlay() then
+			log("DE-EFFECT STATIC_BOUND key=" .. effectKey)
+		end
 		return true
 	end
 
@@ -32,7 +34,9 @@ script PresentationEffectPlayerLogic extends Logic
 			return false
 		end
 		effectEntity.Enable = true
-		log("DE-EFFECT STATIC_PLAY key=" .. effectKey)
+		if not Environment:IsPublishedPlay() then
+			log("DE-EFFECT STATIC_PLAY key=" .. effectKey)
+		end
 		return true
 	end
 
@@ -84,8 +88,10 @@ script PresentationEffectPlayerLogic extends Logic
 			return false
 		end
 		context.effectTimerId = timerId
-		log("DE-EFFECT PLAY key=" .. tostring(definition.effectKey)
-			.. " target=" .. tostring(targetId) .. " timer=" .. tostring(timerId))
+		if not Environment:IsPublishedPlay() then
+			log("DE-EFFECT PLAY key=" .. tostring(definition.effectKey)
+				.. " target=" .. tostring(targetId) .. " timer=" .. tostring(timerId))
+		end
 		return true
 	end
 
@@ -121,7 +127,9 @@ script PresentationEffectPlayerLogic extends Logic
 			log_error("DE-EFFECT WORLD_PLAY_FAILED key=" .. effectKey)
 			return 0
 		end
-		log("DE-EFFECT WORLD_PLAY key=" .. effectKey .. " serial=" .. tostring(serial))
+		if not Environment:IsPublishedPlay() then
+			log("DE-EFFECT WORLD_PLAY key=" .. effectKey .. " serial=" .. tostring(serial))
+		end
 		return serial
 	end
 
@@ -141,7 +149,9 @@ script PresentationEffectPlayerLogic extends Logic
 			log_error("DE-EFFECT WORLD_ATTACH_FAILED key=" .. effectKey)
 			return 0
 		end
-		log("DE-EFFECT WORLD_ATTACH key=" .. effectKey .. " serial=" .. tostring(serial))
+		if not Environment:IsPublishedPlay() then
+			log("DE-EFFECT WORLD_ATTACH key=" .. effectKey .. " serial=" .. tostring(serial))
+		end
 		return serial
 	end
 
@@ -152,7 +162,9 @@ script PresentationEffectPlayerLogic extends Logic
 			return
 		end
 		_EffectService:RemoveEffect(serial)
-		log("DE-EFFECT WORLD_STOP serial=" .. tostring(serial))
+		if not Environment:IsPublishedPlay() then
+			log("DE-EFFECT WORLD_STOP serial=" .. tostring(serial))
+		end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -172,4 +184,3 @@ script PresentationEffectPlayerLogic extends Logic
 	end
 
 end
-

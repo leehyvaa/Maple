@@ -4,16 +4,7 @@ script ChampionsLeagueCatalogLogic extends Logic
 	property boolean CatalogReady = false
 
 	property string LastErrorCode = ""
-	@ExecSpace("ServerOnly")
-	method table ValidationFail(string code, string dataSet, integer row, string column)
-		return _ValidationResultLogic:Fail(code, dataSet, row, column)
-	end
 
-	@ExecSpace("ServerOnly")
-	method boolean FailCatalog(string code, string dataSet, integer row, string column)
-		self:ValidationFail(code, dataSet, row, column)
-		return false
-	end
 
 
 
@@ -75,7 +66,7 @@ script ChampionsLeagueCatalogLogic extends Logic
 	method boolean FailLoad(string code)
 		self.LastErrorCode = code
 		self.CatalogReady = false
-		self:ValidationFail(code, "", 0, "")
+		_ValidationResultLogic:Fail(code, "", 0, "")
 		return false
 	end
 
@@ -83,39 +74,6 @@ script ChampionsLeagueCatalogLogic extends Logic
 	method any CopyValue(any value)
 		-- Recursively detaches DTOs returned to policies from mutable catalog storage.
 		return _MasterDataValueLogic:CopyValue(value)
-	end
-
-	@ExecSpace("ServerOnly")
-	method integer GetDeclaredMinimum(string dataSetName)
-		-- Reads one unambiguous minimum-row declaration from the central dataset manifest.
-		local manifest = _DataService:GetTable("DataSetManifestData")
-		if manifest == nil then
-			return -1
-		end
-		local minimum = -1
-		for row = 1, manifest:GetRowCount() do
-			if manifest:GetCell(row, "dataSetName") == dataSetName then
-				if minimum >= 0 then
-					return -1
-				end
-				minimum = tonumber(manifest:GetCell(row, "minRows")) or -1
-			end
-		end
-		if not _MasterDataValueLogic:IsInteger(minimum) or minimum < 1 then
-			return -1
-		end
-		return minimum
-	end
-
-	@ExecSpace("ServerOnly")
-	method boolean HasDeclaredRows(any data, string dataSetName)
-		local dataHandle = data
-		-- Ensures the dataset exists and satisfies the operator-owned manifest declaration.
-		if data == nil then
-			return nil
-		end
-		local minimum = self:GetDeclaredMinimum(dataSetName)
-		return minimum >= 1 and dataHandle:GetRowCount() >= minimum
 	end
 
 	@ExecSpace("ServerOnly")
@@ -157,7 +115,7 @@ script ChampionsLeagueCatalogLogic extends Logic
 	method table LoadRules()
 		-- Loads the exact required numeric rule set with type, duplicate, unit, and range checks.
 		local data = _DataService:GetTable("ChampionsRuleData")
-		if not self:HasDeclaredRows(data, "ChampionsRuleData") then
+		if not _DataSetManifestCatalogLogic:HasDeclaredRows(data, "ChampionsRuleData") then
 			return nil
 		end
 		local specs = self:BuildRuleSpecs()
@@ -203,7 +161,7 @@ script ChampionsLeagueCatalogLogic extends Logic
 	method table LoadSchedulePhases(table rules)
 		-- Loads ordered season offsets and verifies required phase and preliminary coverage.
 		local data = _DataService:GetTable("ChampionsSchedulePhaseData")
-		if not self:HasDeclaredRows(data, "ChampionsSchedulePhaseData") then
+		if not _DataSetManifestCatalogLogic:HasDeclaredRows(data, "ChampionsSchedulePhaseData") then
 			return nil
 		end
 		local phases = {}
@@ -267,7 +225,7 @@ script ChampionsLeagueCatalogLogic extends Logic
 	method table LoadLeagues()
 		-- Loads ordered league identifiers and their dungeon-grade difficulty policy.
 		local data = _DataService:GetTable("ChampionsLeagueData")
-		if not self:HasDeclaredRows(data, "ChampionsLeagueData") then
+		if not _DataSetManifestCatalogLogic:HasDeclaredRows(data, "ChampionsLeagueData") then
 			return nil
 		end
 		local byId = {}
@@ -302,7 +260,7 @@ script ChampionsLeagueCatalogLogic extends Logic
 	method table LoadMutations()
 		-- Loads ordered weekly mutations with explicit difficulty and environment effects.
 		local data = _DataService:GetTable("ChampionsMutationData")
-		if not self:HasDeclaredRows(data, "ChampionsMutationData") then
+		if not _DataSetManifestCatalogLogic:HasDeclaredRows(data, "ChampionsMutationData") then
 			return nil
 		end
 		local byId = {}
@@ -346,7 +304,7 @@ script ChampionsLeagueCatalogLogic extends Logic
 	method table LoadTerrains()
 		-- Loads ordered weekly terrains with focus-stat and dungeon-theme mapping.
 		local data = _DataService:GetTable("ChampionsTerrainData")
-		if not self:HasDeclaredRows(data, "ChampionsTerrainData") then
+		if not _DataSetManifestCatalogLogic:HasDeclaredRows(data, "ChampionsTerrainData") then
 			return nil
 		end
 		local allowedStats = { str = true, agi = true, int = true, vit = true, sense = true, luck = true }
@@ -380,7 +338,7 @@ script ChampionsLeagueCatalogLogic extends Logic
 	method table LoadScores()
 		-- Loads the complete score coefficient set used by deterministic tournament scoring.
 		local data = _DataService:GetTable("ChampionsScoreData")
-		if not self:HasDeclaredRows(data, "ChampionsScoreData") then
+		if not _DataSetManifestCatalogLogic:HasDeclaredRows(data, "ChampionsScoreData") then
 			return nil
 		end
 		local required = { ESCAPED_BASE = "SCORE", FAILED_BASE = "SCORE", RESOURCE_SCORE = "MULTIPLIER",
@@ -421,7 +379,7 @@ script ChampionsLeagueCatalogLogic extends Logic
 	method table LoadRewardTiers(table leagues, table rules)
 		-- Loads contiguous rank-to-reward-tier ranges for every configured league.
 		local data = _DataService:GetTable("ChampionsRewardTierData")
-		if not self:HasDeclaredRows(data, "ChampionsRewardTierData") then
+		if not _DataSetManifestCatalogLogic:HasDeclaredRows(data, "ChampionsRewardTierData") then
 			return nil
 		end
 		local byLeague = {}
@@ -467,7 +425,7 @@ script ChampionsLeagueCatalogLogic extends Logic
 	method table LoadPlacements()
 		-- Loads default and named final-placement score policies.
 		local data = _DataService:GetTable("ChampionsPlacementData")
-		if not self:HasDeclaredRows(data, "ChampionsPlacementData") then
+		if not _DataSetManifestCatalogLogic:HasDeclaredRows(data, "ChampionsPlacementData") then
 			return nil
 		end
 		local required = { DEFAULT = true, UPPER_FINAL_LOSER = true, LOWER_RUNNER_UP = true,
@@ -504,7 +462,7 @@ script ChampionsLeagueCatalogLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table LoadBracketMatches(table rules)
 		-- Delegates LoadBracketMatches while this class preserves its public compatibility boundary.
-		return _ChampionsLeagueCatalogSupportLogic:BuildBracketMatches(rules, self:GetDeclaredMinimum("ChampionsBracketMatchData"))
+		return _ChampionsLeagueCatalogSupportLogic:BuildBracketMatches(rules, _DataSetManifestCatalogLogic:GetDeclaredMinimum("ChampionsBracketMatchData"))
 	end
 
 	@ExecSpace("ServerOnly")
@@ -528,7 +486,7 @@ script ChampionsLeagueCatalogLogic extends Logic
 	method table LoadSquadSlots(table rules)
 		-- Loads the stable team suffix and human-readable label for each registration slot.
 		local data = _DataService:GetTable("ChampionsSquadSlotData")
-		if not self:HasDeclaredRows(data, "ChampionsSquadSlotData") then
+		if not _DataSetManifestCatalogLogic:HasDeclaredRows(data, "ChampionsSquadSlotData") then
 			return nil
 		end
 		local slots = {}

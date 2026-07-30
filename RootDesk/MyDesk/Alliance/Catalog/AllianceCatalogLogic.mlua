@@ -22,16 +22,7 @@ script AllianceCatalogLogic extends Logic
 	property table WarScoring = nil
 
 	property boolean IsReady = false
-	@ExecSpace("ServerOnly")
-	method table ValidationFail(string code, string dataSet, integer row, string column)
-		return _ValidationResultLogic:Fail(code, dataSet, row, column)
-	end
 
-	@ExecSpace("ServerOnly")
-	method boolean FailCatalog(string code, string dataSet, integer row, string column)
-		self:ValidationFail(code, dataSet, row, column)
-		return false
-	end
 
 
 
@@ -52,7 +43,7 @@ script AllianceCatalogLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method boolean FailLoad(string code)
 		self.LastErrorCode = code
-		self:ValidationFail(code, "", 0, "")
+		_ValidationResultLogic:Fail(code, "", 0, "")
 		return false
 	end
 
@@ -63,32 +54,10 @@ script AllianceCatalogLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method integer GetDeclaredMinimum(string dataSetName)
-		-- Returns declared minimum for the current caller.
-		local manifest = _DataService:GetTable("DataSetManifestData")
-		if manifest == nil then
-			return -1
-		end
-		local minimum = -1
-		for row = 1, manifest:GetRowCount() do
-			if manifest:GetCell(row, "dataSetName") == dataSetName then
-				if minimum >= 0 then
-					return -1
-				end
-				minimum = tonumber(manifest:GetCell(row, "minRows")) or -1
-			end
-		end
-		if minimum < 1 or minimum ~= math.floor(minimum) then
-			return -1
-		end
-		return minimum
-	end
-
-	@ExecSpace("ServerOnly")
 	method boolean ValidateDataSetMinimum(string dataSetName, any data)
 		local dataHandle = data
 		-- Validates data set minimum before dependent work continues.
-		local minimum = self:GetDeclaredMinimum(dataSetName)
+		local minimum = _DataSetManifestCatalogLogic:GetDeclaredMinimum(dataSetName)
 		return minimum > 0 and data ~= nil and dataHandle:GetRowCount() >= minimum
 	end
 
@@ -558,7 +527,7 @@ script AllianceCatalogLogic extends Logic
 	method boolean GetRuleBoolean(string ruleId)
 		-- Returns rule boolean for the current caller.
 		if not self:EnsureLoaded() then
-			return self:FailCatalog("DE-DATA ALLIANCE_CATALOG_INVALID", "", 0, "")
+			return _ValidationResultLogic:FailFalse("DE-DATA ALLIANCE_CATALOG_INVALID", "", 0, "")
 		end
 		local rule = self.Rules[ruleId or ""]
 		return rule ~= nil and rule.valueType == "BOOLEAN" and rule.value == true

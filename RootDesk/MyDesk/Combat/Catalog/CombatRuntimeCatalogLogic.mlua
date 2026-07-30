@@ -10,16 +10,7 @@ script CombatRuntimeCatalogLogic extends Logic
 	property table RangedWeaponAliases = nil
 
 	property boolean IsReady = false
-	@ExecSpace("ServerOnly")
-	method table ValidationFail(string code, string dataSet, integer row, string column)
-		return _ValidationResultLogic:Fail(code, dataSet, row, column)
-	end
 
-	@ExecSpace("ServerOnly")
-	method boolean FailCatalog(string code, string dataSet, integer row, string column)
-		self:ValidationFail(code, dataSet, row, column)
-		return false
-	end
 
 
 
@@ -285,11 +276,11 @@ script CombatRuntimeCatalogLogic extends Logic
 		end
 		local data = _DataService:GetTable("CombatRuntimeRuleData")
 		if data == nil or data:GetRowCount() < 1 then
-			return self:FailCatalog("DE-DATA COMBAT_RUNTIME_CATALOG_INVALID", "", 0, "")
+			return _ValidationResultLogic:FailFalse("DE-DATA COMBAT_RUNTIME_CATALOG_INVALID", "", 0, "")
 		end
 		local manifest = _DataService:GetTable("DataSetManifestData")
 		if manifest == nil then
-			return self:FailCatalog("DE-DATA COMBAT_RUNTIME_CATALOG_INVALID", "", 0, "")
+			return _ValidationResultLogic:FailFalse("DE-DATA COMBAT_RUNTIME_CATALOG_INVALID", "", 0, "")
 		end
 		local declaredMinimum = -1
 		local declarationCount = 0
@@ -300,27 +291,27 @@ script CombatRuntimeCatalogLogic extends Logic
 			end
 		end
 		if declarationCount ~= 1 or declaredMinimum ~= data:GetRowCount() then
-			return self:FailCatalog("DE-DATA COMBAT_RUNTIME_CATALOG_INVALID", "", 0, "")
+			return _ValidationResultLogic:FailFalse("DE-DATA COMBAT_RUNTIME_CATALOG_INVALID", "", 0, "")
 		end
 		local rulesResult = self:LoadCombatRuntimeRules(data, manifest)
 		if rulesResult.ok ~= true then
-			return self:FailCatalog("DE-DATA COMBAT_RUNTIME_CATALOG_INVALID", "", 0, "")
+			return _ValidationResultLogic:FailFalse("DE-DATA COMBAT_RUNTIME_CATALOG_INVALID", "", 0, "")
 		end
 		local integers = rulesResult.integers
 		local strings = rulesResult.strings
 		if not self:MergeCombatDefinitionIntegers(integers) then
-			return self:FailCatalog("DE-DATA COMBAT_RUNTIME_CATALOG_INVALID", "", 0, "")
+			return _ValidationResultLogic:FailFalse("DE-DATA COMBAT_RUNTIME_CATALOG_INVALID", "", 0, "")
 		end
 		if not self:ValidateCombatRuntimeIntegerPolicy(integers) then
-			return self:FailCatalog("DE-DATA COMBAT_RUNTIME_CATALOG_INVALID", "", 0, "")
+			return _ValidationResultLogic:FailFalse("DE-DATA COMBAT_RUNTIME_CATALOG_INVALID", "", 0, "")
 		end
 		local aliasData = _DataService:GetTable("CombatRoleAliasData")
 		if aliasData == nil or aliasData:GetRowCount() < 1 then
-			return self:FailCatalog("DE-DATA COMBAT_RUNTIME_CATALOG_INVALID", "", 0, "")
+			return _ValidationResultLogic:FailFalse("DE-DATA COMBAT_RUNTIME_CATALOG_INVALID", "", 0, "")
 		end
 		local aliasResult = self:LoadCombatRoleAliases(aliasData, integers)
 		if aliasResult.ok ~= true then
-			return self:FailCatalog("DE-DATA COMBAT_RUNTIME_CATALOG_INVALID", "", 0, "")
+			return _ValidationResultLogic:FailFalse("DE-DATA COMBAT_RUNTIME_CATALOG_INVALID", "", 0, "")
 		end
 		self.Integers = integers
 		self.Strings = strings
@@ -385,7 +376,7 @@ script CombatRuntimeCatalogLogic extends Logic
 	method boolean IsRangedWeaponType(string weaponType)
 		-- Returns whether the current state satisfies the ranged weapon type condition.
 		if not self:EnsureLoaded() then
-			return self:FailCatalog("DE-DATA COMBAT_RUNTIME_CATALOG_INVALID", "", 0, "")
+			return _ValidationResultLogic:FailFalse("DE-DATA COMBAT_RUNTIME_CATALOG_INVALID", "", 0, "")
 		end
 		for _, rule in ipairs(self.RangedWeaponAliases) do
 			if self:MatchesAlias(weaponType or "", rule) then

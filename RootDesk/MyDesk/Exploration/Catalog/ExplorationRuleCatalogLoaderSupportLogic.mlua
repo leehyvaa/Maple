@@ -6,16 +6,12 @@ script ExplorationRuleCatalogLoaderSupportLogic extends Logic
 		log("DE-ARCH EXPLORATION_RULE_CATALOG_LOADER_SUPPORT_READY")
 	end
 
-	@ExecSpace("ServerOnly")
-	method table ValidationFail(string code, string dataSet, integer row, string column)
-		return _ValidationResultLogic:Fail(code, dataSet, row, column)
-	end
 
 	@ExecSpace("ServerOnly")
 	method table ValidateRequiredNumberList(table numberRules, table requiredNumbers)
 		for _, ruleId in ipairs(requiredNumbers) do
 			if numberRules[ruleId] == nil then
-				return self:ValidationFail("DE-DATA EXPLORATION_RULE_CATALOG_INVALID", "", 0, "")
+				return _ValidationResultLogic:Fail("DE-DATA EXPLORATION_RULE_CATALOG_INVALID", "", 0, "")
 			end
 		end
 		return { ok = true }

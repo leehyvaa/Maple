@@ -6,16 +6,7 @@ script CharacterTemplateCatalogLogic extends Logic
 	property table TemplateOrder = nil
 
 	property boolean IsReady = false
-	@ExecSpace("ServerOnly")
-	method table ValidationFail(string code, string dataSet, integer row, string column)
-		return _ValidationResultLogic:Fail(code, dataSet, row, column)
-	end
 
-	@ExecSpace("ServerOnly")
-	method boolean FailCatalog(string code, string dataSet, integer row, string column)
-		self:ValidationFail(code, dataSet, row, column)
-		return false
-	end
 
 
 
@@ -38,7 +29,7 @@ script CharacterTemplateCatalogLogic extends Logic
 		end
 		local data = _DataService:GetTable("CharacterTemplateData")
 		if data == nil or data:GetRowCount() < 1 then
-			return self:FailCatalog("DE-DATA CHARACTER_TEMPLATE_CATALOG_INVALID", "", 0, "")
+			return _ValidationResultLogic:FailFalse("DE-DATA CHARACTER_TEMPLATE_CATALOG_INVALID", "", 0, "")
 		end
 		local templates = {}
 		local order = {}
@@ -46,7 +37,7 @@ script CharacterTemplateCatalogLogic extends Logic
 		for row = 1, data:GetRowCount() do
 			local enabled = data:GetCell(row, "enabled")
 			if enabled ~= "true" and enabled ~= "false" then
-				return self:FailCatalog("DE-DATA CHARACTER_TEMPLATE_CATALOG_INVALID", "", 0, "")
+				return _ValidationResultLogic:FailFalse("DE-DATA CHARACTER_TEMPLATE_CATALOG_INVALID", "", 0, "")
 			end
 			if enabled == "true" then
 				local templateId = data:GetCell(row, "templateId") or ""
@@ -60,12 +51,12 @@ script CharacterTemplateCatalogLogic extends Logic
 					attackRange = tonumber(data:GetCell(row, "attackRange")), moveSpeed = tonumber(data:GetCell(row, "moveSpeed")) }
 				if templateId == "" or entry.roleKey == "" or sortOrder == nil or sortOrder ~= math.floor(sortOrder)
 					or templates[templateId] ~= nil or seenSortOrders[sortOrder] then
-					return self:FailCatalog("DE-DATA CHARACTER_TEMPLATE_CATALOG_INVALID", "", 0, "")
+					return _ValidationResultLogic:FailFalse("DE-DATA CHARACTER_TEMPLATE_CATALOG_INVALID", "", 0, "")
 				end
 				for _, field in ipairs({ "ability", "str", "agi", "int", "vit", "sense", "luck", "maxHp",
 					"attackPower", "attackRange", "moveSpeed" }) do
 					if entry[field] == nil or entry[field] <= 0 then
-						return self:FailCatalog("DE-DATA CHARACTER_TEMPLATE_CATALOG_INVALID", "", 0, "")
+						return _ValidationResultLogic:FailFalse("DE-DATA CHARACTER_TEMPLATE_CATALOG_INVALID", "", 0, "")
 					end
 				end
 				templates[templateId] = entry
@@ -75,7 +66,7 @@ script CharacterTemplateCatalogLogic extends Logic
 		end
 		table.sort(order, function(a, b) return templates[a].sortOrder < templates[b].sortOrder end)
 		if #order < 1 then
-			return self:FailCatalog("DE-DATA CHARACTER_TEMPLATE_CATALOG_INVALID", "", 0, "")
+			return _ValidationResultLogic:FailFalse("DE-DATA CHARACTER_TEMPLATE_CATALOG_INVALID", "", 0, "")
 		end
 		self.Templates = templates
 		self.TemplateOrder = order

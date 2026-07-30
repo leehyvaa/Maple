@@ -4,16 +4,7 @@ script UIPresentationRuleCatalogLogic extends Logic
 	property table Rules = nil
 
 	property boolean IsReady = false
-	@ExecSpace("ServerOnly")
-	method table ValidationFail(string code, string dataSet, integer row, string column)
-		return _ValidationResultLogic:Fail(code, dataSet, row, column)
-	end
 
-	@ExecSpace("ServerOnly")
-	method boolean FailCatalog(string code, string dataSet, integer row, string column)
-		self:ValidationFail(code, dataSet, row, column)
-		return false
-	end
 
 
 
@@ -46,7 +37,7 @@ script UIPresentationRuleCatalogLogic extends Logic
 		end
 		local data = _DataService:GetTable("UIPresentationRuleData")
 		if data == nil then
-			return self:FailCatalog("DE-DATA UIPRESENTATION_RULE_CATALOG_INVALID", "", 0, "")
+			return _ValidationResultLogic:FailFalse("DE-DATA UIPRESENTATION_RULE_CATALOG_INVALID", "", 0, "")
 		end
 		local requiredRuleIds = self:RequiredRuleIds()
 		local allowedRuleIds = {}
@@ -58,11 +49,11 @@ script UIPresentationRuleCatalogLogic extends Logic
 			local enabled = self:ParseBoolean(data:GetCell(row, "enabled"))
 			local integerOnly = self:ParseBoolean(data:GetCell(row, "integerOnly"))
 			if enabled == nil or integerOnly == nil then
-				return self:FailCatalog("DE-DATA UIPRESENTATION_RULE_CATALOG_INVALID", "", 0, "")
+				return _ValidationResultLogic:FailFalse("DE-DATA UIPRESENTATION_RULE_CATALOG_INVALID", "", 0, "")
 			end
 			local ruleId = string.upper(data:GetCell(row, "ruleId") or "")
 			if ruleId == "" or allowedRuleIds[ruleId] ~= true then
-				return self:FailCatalog("DE-DATA UIPRESENTATION_RULE_CATALOG_INVALID", "", 0, "")
+				return _ValidationResultLogic:FailFalse("DE-DATA UIPRESENTATION_RULE_CATALOG_INVALID", "", 0, "")
 			end
 			if enabled then
 				local value = tonumber(data:GetCell(row, "value"))
@@ -71,19 +62,19 @@ script UIPresentationRuleCatalogLogic extends Logic
 				if rules[ruleId] ~= nil or value == nil or minimum == nil or maximum == nil
 					or minimum > maximum or value < minimum or value > maximum
 					or (integerOnly and value ~= math.floor(value)) then
-					return self:FailCatalog("DE-DATA UIPRESENTATION_RULE_CATALOG_INVALID", "", 0, "")
+					return _ValidationResultLogic:FailFalse("DE-DATA UIPRESENTATION_RULE_CATALOG_INVALID", "", 0, "")
 				end
 				rules[ruleId] = value
 			end
 		end
 		for _, ruleId in ipairs(requiredRuleIds) do
 			if rules[ruleId] == nil or rules[ruleId] <= 0 then
-				return self:FailCatalog("DE-DATA UIPRESENTATION_RULE_CATALOG_INVALID", "", 0, "")
+				return _ValidationResultLogic:FailFalse("DE-DATA UIPRESENTATION_RULE_CATALOG_INVALID", "", 0, "")
 			end
 		end
 		if rules.AUTO_REPLAY_STEP_SECONDS > rules.AUTO_REPLAY_EVENT_SECONDS
 			or rules.CHARACTER_DIALOGUE_WARM_LEVEL > rules.CHARACTER_DIALOGUE_CLOSE_LEVEL then
-			return self:FailCatalog("DE-DATA UIPRESENTATION_RULE_CATALOG_INVALID", "", 0, "")
+			return _ValidationResultLogic:FailFalse("DE-DATA UIPRESENTATION_RULE_CATALOG_INVALID", "", 0, "")
 		end
 		self.Rules = rules
 		self.IsReady = true

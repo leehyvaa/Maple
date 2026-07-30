@@ -120,7 +120,6 @@ script PendingJobComponent extends Component
 		-- Projects JSON-safe fields according to named client-projection options.
 		projectionOptions = projectionOptions or {}
 		local includeReplay = projectionOptions.includeReplay == true
-		log("DE-S6 AUTO_JOB_PROJECTION_OPTIONS includeReplay=" .. tostring(includeReplay))
 		if job == nil then
 			return nil
 		end
@@ -316,8 +315,6 @@ script PendingJobComponent extends Component
 	method table PreflightAutoExploration(table autoStartRequest)
 		-- Accepts one named auto-start request while preserving the existing support-logic contract.
 		autoStartRequest = autoStartRequest or {}
-		log("DE-S6 PENDING_AUTO_PREFLIGHT_DTO squad=" .. tostring(autoStartRequest.squadId)
-			.. " dungeon=" .. tostring(autoStartRequest.dungeonId))
 		local data = self:GetData()
 		return _PendingJobSupportLogic:SupportPreflightAutoExploration(
 			data,
@@ -337,9 +334,6 @@ script PendingJobComponent extends Component
 	method table StartAutoExploration(table autoStartRequest)
 		-- Accepts one named auto-start request while preserving the existing support-logic contract.
 		autoStartRequest = autoStartRequest or {}
-		log("DE-S6 PENDING_AUTO_START_DTO squad=" .. tostring(autoStartRequest.squadId)
-			.. " dungeon=" .. tostring(autoStartRequest.dungeonId)
-			.. " rewardMode=" .. tostring(autoStartRequest.requestedRewardMode))
 		local data = self:GetData()
 		if data == nil then
 			return { ok = false, code = "LOAD_NOT_READY", mutated = false }
@@ -409,20 +403,22 @@ script PendingJobComponent extends Component
 	end
 
 	@ExecSpace("ServerOnly")
-	method table AccelerateAutoExploration(string squadId, string jobId, string clientActionId, any resources)
-		local resourcesHandle = resources
+	method table AccelerateAutoExploration(string squadId, string jobId, string clientActionId,
+			PlayerResourceComponent resources)
 		-- Consumes one accelerator only after the server has verified the exact unsettled job.
+		-- `resources` is typed so the audit gate sees the cross-component `.PayloadJson` write;
+		-- the sole caller (SeasonPassApplicationLogic) resolves it via GetComponent already.
 		local data = self:GetData()
 		local nowUtcMs = DateTime.UtcNow.Elapsed
 		if data == nil or resources == nil then
 			return { ok = false, code = "LOAD_NOT_READY", mutated = false }
 		end
-		local resourceData = resourcesHandle:GetData()
+		local resourceData = resources:GetData()
 		local result = _SeasonPassEntitlementLogic:AccelerateAutoJobState(data, resourceData,
 			squadId, jobId, clientActionId, nowUtcMs)
 		if result.ok and result.mutated then
 			self.PayloadJson = _HttpService:JSONEncode(data)
-			resourcesHandle.PayloadJson = _HttpService:JSONEncode(resourceData)
+			resources.PayloadJson = _HttpService:JSONEncode(resourceData)
 		end
 		return result
 	end

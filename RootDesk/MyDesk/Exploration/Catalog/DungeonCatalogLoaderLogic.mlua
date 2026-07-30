@@ -7,10 +7,6 @@ script DungeonCatalogLoaderLogic extends Logic
 		log("DE-ARCH DUNGEON_CATALOG_LOADER_READY")
 	end
 
-	@ExecSpace("ServerOnly")
-	method table ValidationFail(string code, string dataSet, integer row, string column)
-		return _ValidationResultLogic:Fail(code, dataSet, row, column)
-	end
 
 	@ExecSpace("ServerOnly")
 	method table BuildCatalog()
@@ -62,7 +58,7 @@ script DungeonCatalogLoaderLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table SupportLoadDungeonCatalogDatasets()
 		if not _DungeonContentRepositoryLogic:EnsureLoaded() then
-			return self:ValidationFail("DE-DATA MASTER_DATA_INVALID", "", 0, "")
+			return _ValidationResultLogic:Fail("DE-DATA MASTER_DATA_INVALID", "", 0, "")
 		end
 		local nodes = _GameDataRepositoryLogic:GetTable("DungeonNodeData")
 		local edges = _GameDataRepositoryLogic:GetTable("DungeonEdgeData")
@@ -73,12 +69,12 @@ script DungeonCatalogLoaderLogic extends Logic
 		local environmentData = _GameDataRepositoryLogic:GetTable("DungeonEnvironmentRuleData")
 		if nodes == nil or edges == nil or encounters == nil or dungeons == nil or graphData == nil
 			or graphNodeData == nil or environmentData == nil then
-			return self:ValidationFail("DE-DATA DATASET_MISSING", "", 0, "")
+			return _ValidationResultLogic:Fail("DE-DATA DATASET_MISSING", "", 0, "")
 		end
 		if nodes:GetRowCount() < 1 or edges:GetRowCount() < 1 or encounters:GetRowCount() < 1
 			or dungeons:GetRowCount() < 1 or graphData:GetRowCount() < 1 or graphNodeData:GetRowCount() < 1
 			or environmentData:GetRowCount() < 1 then
-			return self:ValidationFail("DE-DATA DATASET_EMPTY", "", 0, "")
+			return _ValidationResultLogic:Fail("DE-DATA DATASET_EMPTY", "", 0, "")
 		end
 		return { ok = true, nodes = nodes, edges = edges, encounters = encounters, dungeons = dungeons,
 			graphData = graphData, graphNodeData = graphNodeData, environmentData = environmentData }
@@ -107,7 +103,7 @@ script DungeonCatalogLoaderLogic extends Logic
 	method table SupportParseNodeCatalog(any nodes, any edges, any encounters, table dungeonsById, table dungeonOrder)
 		local nodesHandle = nodes
 		if nodes == nil then
-			return self:ValidationFail("DE-DATA DATASET_MISSING", "", 0, "")
+			return _ValidationResultLogic:Fail("DE-DATA DATASET_MISSING", "", 0, "")
 		end
 		local rowResult = self:SupportParseNodeDataRows(nodesHandle)
 		if rowResult.ok ~= true then
@@ -139,7 +135,7 @@ script DungeonCatalogLoaderLogic extends Logic
 		local graphDataRows = graphData
 		local graphNodeDataRows = graphNodeData
 		if graphData == nil then
-			return self:ValidationFail("DE-DATA DATASET_MISSING", "", 0, "")
+			return _ValidationResultLogic:Fail("DE-DATA DATASET_MISSING", "", 0, "")
 		end
 		local NodesById = nodesById
 		local Adjacency = adjacency
@@ -179,7 +175,7 @@ script DungeonCatalogLoaderLogic extends Logic
 	method table SupportParseEnvironmentCatalog(any environmentData)
 		local environmentDataRows = environmentData
 		if environmentData == nil then
-			return self:ValidationFail("DE-DATA DATASET_MISSING", "", 0, "")
+			return _ValidationResultLogic:Fail("DE-DATA DATASET_MISSING", "", 0, "")
 		end
 		local EnvironmentRules = {}
 		for row = 1, environmentDataRows:GetRowCount() do
@@ -189,7 +185,7 @@ script DungeonCatalogLoaderLogic extends Logic
 			end
 			if rowResult.rule ~= nil then
 				if EnvironmentRules[rowResult.rule.themeId] ~= nil then
-					return self:ValidationFail("DE-DATA ENVIRONMENT_ROW_INVALID", "", 0, "")
+					return _ValidationResultLogic:Fail("DE-DATA ENVIRONMENT_ROW_INVALID", "", 0, "")
 				end
 				EnvironmentRules[rowResult.rule.themeId] = rowResult.rule
 			end
@@ -197,7 +193,7 @@ script DungeonCatalogLoaderLogic extends Logic
 		local contentThemeOrder = _DungeonContentRepositoryLogic:GetContentThemeOrder()
 		for _, theme in ipairs(contentThemeOrder) do
 			if EnvironmentRules[theme.themeId] == nil then
-				return self:ValidationFail("DE-DATA ENVIRONMENT_THEME_MISSING:" .. theme.themeId, "", 0, "")
+				return _ValidationResultLogic:Fail("DE-DATA ENVIRONMENT_THEME_MISSING:" .. theme.themeId, "", 0, "")
 			end
 		end
 		
@@ -295,14 +291,14 @@ script DungeonCatalogLoaderLogic extends Logic
 			local dungeon = dungeonsById[dungeonId]
 			local rows = _DungeonContentRepositoryLogic:GetDungeonMonsterPool(dungeonId, "")
 			if #rows < primaryPoolMinRows then
-				return self:ValidationFail("DE-DATA MONSTER_POOL_INVALID:" .. dungeonId, "", 0, "")
+				return _ValidationResultLogic:Fail("DE-DATA MONSTER_POOL_INVALID:" .. dungeonId, "", 0, "")
 			end
 			local ids = {}
 			local seen = {}
 			for _, poolEntry in ipairs(rows) do
 				local definition = _DungeonContentRepositoryLogic:GetMonsterDefinition(poolEntry.monsterId)
 				if definition == nil or definition.themeId ~= dungeon.themeId or seen[poolEntry.monsterId] then
-					return self:ValidationFail("DE-DATA MONSTER_POOL_REF_INVALID:" .. dungeonId, "", 0, "")
+					return _ValidationResultLogic:Fail("DE-DATA MONSTER_POOL_REF_INVALID:" .. dungeonId, "", 0, "")
 				end
 				seen[poolEntry.monsterId] = true
 				table.insert(ids, poolEntry.monsterId)
@@ -317,14 +313,14 @@ script DungeonCatalogLoaderLogic extends Logic
 		for graphId, graph in pairs(graphCatalog.GraphsById) do
 			local graphError = _DungeonCatalogParseLogic:ValidateGraphSpec(graph, graphCatalog.NodesById, graphCatalog.EncountersById)
 			if graphError ~= "" then
-				return self:ValidationFail("DE-DATA " .. graphError .. ":" .. graphId, "", 0, "")
+				return _ValidationResultLogic:Fail("DE-DATA " .. graphError .. ":" .. graphId, "", 0, "")
 			end
 		end
 		for _, dungeonId in ipairs(dungeonOrder) do
 			local dungeon = dungeonsById[dungeonId]
 			local graph = graphCatalog.GraphsById[dungeon.nodeMapId]
 			if graph == nil or graph.nodeCount ~= dungeon.nodeCount then
-				return self:ValidationFail("DE-DATA DUNGEON_GRAPH_VARIANT_INVALID:" .. dungeonId, "", 0, "")
+				return _ValidationResultLogic:Fail("DE-DATA DUNGEON_GRAPH_VARIANT_INVALID:" .. dungeonId, "", 0, "")
 			end
 			dungeon.partyCount = graph.partyCount
 			dungeon.sizeClass = graph.sizeClass
@@ -361,17 +357,17 @@ script DungeonCatalogLoaderLogic extends Logic
 			hiddenBossAnchorCount += rowResult.hiddenBossDelta or 0
 		end
 		if startCount < 1 or bossCount ~= 1 or farmingCount < 1 or eventCount < 1 or hiddenBossAnchorCount ~= 1 then
-			return self:ValidationFail("DE-DATA NODE_COVERAGE_INVALID", "", 0, "")
+			return _ValidationResultLogic:Fail("DE-DATA NODE_COVERAGE_INVALID", "", 0, "")
 		end
 		for slot = 1, startCount do
 			if startSlots[slot] == nil then
-				return self:ValidationFail("DE-DATA START_SLOT_GAP", "", 0, "")
+				return _ValidationResultLogic:Fail("DE-DATA START_SLOT_GAP", "", 0, "")
 			end
 		end
 		local presentationNodes = {}
 		for order = 1, nodesHandle:GetRowCount() do
 			if presentationNodeRows[order] == nil then
-				return self:ValidationFail("DE-DATA NODE_PRESENTATION_ORDER_GAP", "", 0, "")
+				return _ValidationResultLogic:Fail("DE-DATA NODE_PRESENTATION_ORDER_GAP", "", 0, "")
 			end
 			table.insert(presentationNodes, presentationNodeRows[order])
 		end
@@ -403,27 +399,27 @@ script DungeonCatalogLoaderLogic extends Logic
 			or presentationNodeRows[presentationOrder] ~= nil or presentationNodeKeys[presentationKey]
 			or validResourceSiteKinds[resourceSiteKind] ~= true or hiddenBossAnchor == nil
 			or deterministicSalt == nil or deterministicSalts[deterministicSalt] then
-			return self:ValidationFail("DE-DATA NODE_ROW_INVALID", "", 0, "")
+			return _ValidationResultLogic:Fail("DE-DATA NODE_ROW_INVALID", "", 0, "")
 		end
 		if nodeType == "TRAP" then
-			return self:ValidationFail("DE-DATA STANDALONE_TRAP_NODE_FORBIDDEN", "", 0, "")
+			return _ValidationResultLogic:Fail("DE-DATA STANDALONE_TRAP_NODE_FORBIDDEN", "", 0, "")
 		end
 		if nodeType == "FARMING" then
 			if resourceSiteKind == "NONE" then
-				return self:ValidationFail("DE-DATA FARMING_SITE_KIND_REQUIRED", "", 0, "")
+				return _ValidationResultLogic:Fail("DE-DATA FARMING_SITE_KIND_REQUIRED", "", 0, "")
 			end
 		elseif resourceSiteKind ~= "NONE" then
-			return self:ValidationFail("DE-DATA NON_FARMING_SITE_KIND_FORBIDDEN", "", 0, "")
+			return _ValidationResultLogic:Fail("DE-DATA NON_FARMING_SITE_KIND_FORBIDDEN", "", 0, "")
 		end
 		local startDelta = 0
 		if nodeType == "START" then
 			if startSlot < 1 or startSlots[startSlot] then
-				return self:ValidationFail("DE-DATA START_SLOT_INVALID", "", 0, "")
+				return _ValidationResultLogic:Fail("DE-DATA START_SLOT_INVALID", "", 0, "")
 			end
 			startSlots[startSlot] = id
 			startDelta = 1
 		elseif startSlot ~= 0 then
-			return self:ValidationFail("DE-DATA NON_START_SLOT_INVALID", "", 0, "")
+			return _ValidationResultLogic:Fail("DE-DATA NON_START_SLOT_INVALID", "", 0, "")
 		end
 		nodesById[id] = { nodeId = id, nodeType = nodeType, x = x, y = y,
 			restDistance = restDistance, startSlot = startSlot, encounterId = encounterId,
@@ -449,7 +445,7 @@ script DungeonCatalogLoaderLogic extends Logic
 			local enabled = _DungeonContentRepositoryLogic:ReadRequiredBoolean(graphData, row, "enabled")
 			local graphId = _DungeonContentRepositoryLogic:ReadRequiredString(graphData, row, "graphId")
 			if enabled == nil then
-				return self:ValidationFail("DE-DATA GRAPH_ENABLED_INVALID", "", 0, "")
+				return _ValidationResultLogic:Fail("DE-DATA GRAPH_ENABLED_INVALID", "", 0, "")
 			end
 			if enabled then
 				local sortOrder = _DungeonContentRepositoryLogic:ReadRequiredInteger(graphData, row, "sortOrder", 1, 4096)
@@ -460,7 +456,7 @@ script DungeonCatalogLoaderLogic extends Logic
 				if graphId == "" or sortOrder == nil or sizeClass == "" or partyCount == nil or maxPartyCount == nil
 					or maxPartyCount < partyCount or graphBossNodeId == "" or GraphsById[graphId] ~= nil
 					or seenGraphSortOrders[sortOrder] then
-					return self:ValidationFail("DE-DATA GRAPH_ROW_INVALID", "", 0, "")
+					return _ValidationResultLogic:Fail("DE-DATA GRAPH_ROW_INVALID", "", 0, "")
 				end
 				seenGraphSortOrders[sortOrder] = true
 				local graph = { schemaVersion = 1, graphId = graphId, sortOrder = sortOrder, sizeClass = sizeClass,
@@ -484,7 +480,7 @@ script DungeonCatalogLoaderLogic extends Logic
 		local previousMaxPartyCount = 0
 		for _, graph in ipairs(GraphOrder) do
 			if graph.maxPartyCount <= previousMaxPartyCount then
-				return self:ValidationFail("DE-DATA GRAPH_PARTY_THRESHOLD_INVALID", "", 0, "")
+				return _ValidationResultLogic:Fail("DE-DATA GRAPH_PARTY_THRESHOLD_INVALID", "", 0, "")
 			end
 			previousMaxPartyCount = graph.maxPartyCount
 		end
@@ -499,7 +495,7 @@ script DungeonCatalogLoaderLogic extends Logic
 			local graphId = _DungeonContentRepositoryLogic:ReadRequiredString(graphNodeData, row, "graphId")
 			local nodeId = _DungeonContentRepositoryLogic:ReadRequiredString(graphNodeData, row, "nodeId")
 			if enabled == nil then
-				return self:ValidationFail("DE-DATA GRAPH_NODE_ENABLED_INVALID", "", 0, "")
+				return _ValidationResultLogic:Fail("DE-DATA GRAPH_NODE_ENABLED_INVALID", "", 0, "")
 			end
 			if enabled then
 				local isStart = _DungeonContentRepositoryLogic:ReadRequiredBoolean(graphNodeData, row, "isStart")
@@ -507,15 +503,15 @@ script DungeonCatalogLoaderLogic extends Logic
 				local graph = graphsById[graphId]
 				local key = graphId .. ":" .. nodeId
 				if graph == nil or nodesById[nodeId] == nil or isStart == nil or startOrder == nil or graphNodeSeen[key] then
-					return self:ValidationFail("DE-DATA GRAPH_NODE_ROW_INVALID", "", 0, "")
+					return _ValidationResultLogic:Fail("DE-DATA GRAPH_NODE_ROW_INVALID", "", 0, "")
 				end
 				if isStart then
 					if startOrder < 1 or graph.startSlots[startOrder] ~= nil then
-						return self:ValidationFail("DE-DATA GRAPH_START_ORDER_INVALID", "", 0, "")
+						return _ValidationResultLogic:Fail("DE-DATA GRAPH_START_ORDER_INVALID", "", 0, "")
 					end
 					graph.startSlots[startOrder] = nodeId
 				elseif startOrder ~= 0 then
-					return self:ValidationFail("DE-DATA GRAPH_NON_START_ORDER_INVALID", "", 0, "")
+					return _ValidationResultLogic:Fail("DE-DATA GRAPH_NON_START_ORDER_INVALID", "", 0, "")
 				end
 				graphNodeSeen[key] = true
 				graph.activeNodes[nodeId] = true
@@ -523,7 +519,7 @@ script DungeonCatalogLoaderLogic extends Logic
 				graph.adjacency[nodeId] = {}
 				if nodesById[nodeId].hiddenBossAnchor then
 					if graph.hiddenBossNodeId ~= "" then
-						return self:ValidationFail("DE-DATA GRAPH_HIDDEN_BOSS_ANCHOR_DUPLICATE", "", 0, "")
+						return _ValidationResultLogic:Fail("DE-DATA GRAPH_HIDDEN_BOSS_ANCHOR_DUPLICATE", "", 0, "")
 					end
 					graph.hiddenBossNodeId = nodeId
 				end
@@ -538,18 +534,18 @@ script DungeonCatalogLoaderLogic extends Logic
 			table.sort(graph.nodeOrder,
 				function(a, b) return nodesById[a].presentationOrder < nodesById[b].presentationOrder end)
 			if graph.hiddenBossNodeId == "" then
-				return self:ValidationFail("DE-DATA GRAPH_HIDDEN_BOSS_ANCHOR_MISSING:" .. graph.graphId, "", 0, "")
+				return _ValidationResultLogic:Fail("DE-DATA GRAPH_HIDDEN_BOSS_ANCHOR_MISSING:" .. graph.graphId, "", 0, "")
 			end
 			for index = 1, graph.partyCount do
 				local startId = graph.startSlots[index]
 				if startId == nil then
-					return self:ValidationFail("DE-DATA GRAPH_START_GAP:" .. graph.graphId, "", 0, "")
+					return _ValidationResultLogic:Fail("DE-DATA GRAPH_START_GAP:" .. graph.graphId, "", 0, "")
 				end
 				table.insert(graph.startOrder, startId)
 			end
 			for startIndex, _ in pairs(graph.startSlots) do
 				if startIndex > graph.partyCount then
-					return self:ValidationFail("DE-DATA GRAPH_START_OVERFLOW:" .. graph.graphId, "", 0, "")
+					return _ValidationResultLogic:Fail("DE-DATA GRAPH_START_OVERFLOW:" .. graph.graphId, "", 0, "")
 				end
 			end
 			for _, source in ipairs(edgeOrder) do
@@ -577,7 +573,7 @@ script DungeonCatalogLoaderLogic extends Logic
 		local rawThemeId = _DungeonContentRepositoryLogic:ReadRequiredString(environmentData, row, "themeId")
 		local themeId = _DungeonContentRepositoryLogic:NormalizeContentTheme(rawThemeId)
 		if enabled == nil then
-			return self:ValidationFail("DE-DATA ENVIRONMENT_ENABLED_INVALID", "", 0, "")
+			return _ValidationResultLogic:Fail("DE-DATA ENVIRONMENT_ENABLED_INVALID", "", 0, "")
 		end
 		if not enabled then
 			return { ok = true, rule = nil }
@@ -603,7 +599,7 @@ script DungeonCatalogLoaderLogic extends Logic
 			or rule.earthquakeDurationTurns == nil or rule.earthquakeEdgeTailCount == nil or rule.fogEnabled == nil
 			or rule.fogActivationTurn == nil or rule.fogBaseVisionRadius == nil or rule.fogPenaltyRadius == nil
 			or rule.fogSenseStep == nil then
-			return self:ValidationFail("DE-DATA ENVIRONMENT_ROW_INVALID", "", 0, "")
+			return _ValidationResultLogic:Fail("DE-DATA ENVIRONMENT_ROW_INVALID", "", 0, "")
 		end
 		return { ok = true, rule = rule }
 	end

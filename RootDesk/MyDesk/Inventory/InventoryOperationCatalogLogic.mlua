@@ -4,16 +4,7 @@ script InventoryOperationCatalogLogic extends Logic
 	property boolean CatalogReady = false
 
 	property string LastErrorCode = ""
-	@ExecSpace("ServerOnly")
-	method table ValidationFail(string code, string dataSet, integer row, string column)
-		return _ValidationResultLogic:Fail(code, dataSet, row, column)
-	end
 
-	@ExecSpace("ServerOnly")
-	method boolean FailCatalog(string code, string dataSet, integer row, string column)
-		self:ValidationFail(code, dataSet, row, column)
-		return false
-	end
 
 
 
@@ -49,7 +40,7 @@ script InventoryOperationCatalogLogic extends Logic
 		self.CatalogReady = false
 		self.StackablesById = nil
 		self.StackableOrder = nil
-		self:ValidationFail(code, "", 0, "")
+		_ValidationResultLogic:Fail(code, "", 0, "")
 		return false
 	end
 
@@ -60,43 +51,10 @@ script InventoryOperationCatalogLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method integer GetDeclaredMinimum(string dataSetName)
-		-- Returns declared minimum for the current caller.
-		local manifest = _DataService:GetTable("DataSetManifestData")
-		if manifest == nil then
-			return -1
-		end
-		local minimum = -1
-		for row = 1, manifest:GetRowCount() do
-			if manifest:GetCell(row, "dataSetName") == dataSetName then
-				if minimum >= 0 then
-					return -1
-				end
-				minimum = tonumber(manifest:GetCell(row, "minRows")) or -1
-			end
-		end
-		if not _MasterDataValueLogic:IsInteger(minimum) or minimum < 1 then
-			return -1
-		end
-		return minimum
-	end
-
-	@ExecSpace("ServerOnly")
-	method boolean HasDeclaredRows(any data, string dataSetName)
-		local dataHandle = data
-		-- Returns whether the current state satisfies the declared rows condition.
-		if data == nil then
-			return nil
-		end
-		local minimum = self:GetDeclaredMinimum(dataSetName)
-		return minimum >= 1 and dataHandle:GetRowCount() >= minimum
-	end
-
-	@ExecSpace("ServerOnly")
 	method table LoadRules()
 		-- Performs load rules within the script's declared authority.
 		local data = _DataService:GetTable("InventoryOperationRuleData")
-		if not self:HasDeclaredRows(data, "InventoryOperationRuleData") then
+		if not _DataSetManifestCatalogLogic:HasDeclaredRows(data, "InventoryOperationRuleData") then
 			return nil
 		end
 		local specs = { DISMANTLE_RECEIPT_HISTORY_MAX = { unit = "COUNT", minimum = 1, maximum = 10000 } }
@@ -131,7 +89,7 @@ script InventoryOperationCatalogLogic extends Logic
 		-- Loads the authoritative stackable inventory definitions used by defaults and reward foreign keys.
 		local dataSetName = "InventoryStackableData"
 		local data = _DataService:GetTable(dataSetName)
-		if not self:HasDeclaredRows(data, dataSetName) then
+		if not _DataSetManifestCatalogLogic:HasDeclaredRows(data, dataSetName) then
 			return nil
 		end
 		local entries = {}
@@ -178,7 +136,7 @@ script InventoryOperationCatalogLogic extends Logic
 		-- persistence domains cannot silently drift apart. The stackable argument is
 		-- retained as the registered internal method contract and only guards load order.
 		local data = _DataService:GetTable("EquipmentDismantleRewardData")
-		if not self:HasDeclaredRows(data, "EquipmentDismantleRewardData")
+		if not _DataSetManifestCatalogLogic:HasDeclaredRows(data, "EquipmentDismantleRewardData")
 			or stackablesById == nil or not _ResourceEconomyCatalogLogic:EnsureLoaded() then
 			return nil
 		end

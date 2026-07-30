@@ -48,6 +48,22 @@
 - 5번을 `clear_logs`로 비우고 프로브만 읽는 것은 충족이 아니다.
 - 게이트가 이미 red인 동안의 작업은 **델타 판정**(작업 전 failures와 동일 + 신규 0건)을 기준으로 쓴다.
 - 실행하지 않고 "통과했다"고 쓰면 그 보고는 무효다.
+- **`.md`만 바꾼 커밋은 4~5번을 생략할 수 있다.** 판단 기준은 "작업이 작다"가 아니라
+  **엔진이 읽는 파일(`.mlua` / `.model` / `.ui` / `.map` / `.csv`)을 건드렸는가**다.
+
+#### 파라미터 타입을 바꾼 커밋은 빌드 Error 델타를 측정한다
+
+`any` → 구체 타입 전환은 **게이트로 판정할 수 없다**(게이트는 Maker 빌드를 돌리지 않는다).
+위 1단위에 다음을 **추가**한다:
+
+```text
+0-a) git stash → Refresh → maker_logs(kind="build")  → HEAD 기준 Error 수를 기록
+0-b) git stash pop → Refresh → maker_logs(kind="build") → 재측정 후 두 수를 비교
+```
+
+"Error 0"만 확인하면 부족하다 — **HEAD에 이미 있던 에러**를 내 변경 탓으로 오판하는 사고가
+실제로 있었다(`Archive/…_20260728.md` §24의 `LEA 1103` ×4). 판정은 **절대값이 아니라 델타**다.
+타입별 가능·불가 판정은 `Docs/Architecture_Guide.md` §9.4를 본다.
 
 ### 작업 환경 주의 (이 워크스페이스 고유)
 
@@ -81,6 +97,9 @@
 - settlement는 operation ID로 마지막 미완료 단계부터 재개한다.
 - 자동 탐험은 UTC deadline을 저장하며 Timer가 아니라 login/query/claim에서 READY로 전이한다.
 - 이전 UserId 저장은 첫 로그인에서 ProfileCode 저장소로 복사하고 원본은 자동 삭제하지 않는다.
+- 로그인 write 예산은 bootstrap 1회 + 선택적 run-lock reconcile 1회, dirty autosave는 batch 1회다.
+  clean login/timer tick의 0회 write는 정상이다. `DE-TEST STORAGE_WRITE_BUDGET_OK cases=7`과 실제
+  `LOGIN_WRITE_BUDGET ... ok=true`를 함께 확인하며, fixture 검증을 위해 DataStorage를 추가 호출하지 않는다.
 
 ## 챔피언십·연맹 장애
 
@@ -117,14 +136,15 @@
 
 ## 출시 전 확인(미결 과제)
 
-구조 부채 항목은 2026-07-28 기준 **전부 종결**됐다(`audit_release.cjs` ok=true / failures=0).
+구조 부채 항목은 2026-07-30 7차 계획까지 **전부 종결**됐다
+(`audit_release.cjs` ok=true / failures=0).
 경고 수준의 관찰 항목과 종결 이력은 [`Docs/Architecture_Audit_Report.md`](../Architecture_Audit_Report.md) §9가 소유한다.
 
 | 항목 | 관리 주체 | 확인 방법 |
 |---|---|---|
 | 레거시 persistence 코덱 sunset | `tools/msw/codec_sunset_status.cjs` | **종결 (2026-07-28)**. `operationalGate="SUNSET_COMPLETE"`, `legacyDecoderPresent=false`가 매 게이트 실행에서 재확인된다. 이 값이 뒤집히면 게이트가 실패한다 |
 | `PlayerResource` 에너지·지갑 행위 로직 이관 | `Docs/Architecture_Audit_Report.md` §9 | **종결 (2026-07-27)**. 추가 이관 불필요로 판정 |
-| 튜닝 후보 기준선 조이기 | `tools/msw/audit_baseline.json` | 실측 139 < 기준선 151. 다음 구조 작업에서 기준선을 실측으로 내려 회귀 방어를 복원한다 |
+| 튜닝 후보 기준선 | `tools/msw/audit_baseline.json` | **종결 (2026-07-30)**. 실측 142 = 기준선 142로 여유 0이며 1건만 늘어도 실패한다. 추가 하향은 실제 후보를 제거한 뒤에만 한다 |
 
 ## 문서 보관 규칙
 
