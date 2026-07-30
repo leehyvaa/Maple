@@ -262,12 +262,13 @@ script ManualExplorationRequestPollSupportLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void SupportResetSession(string sessionKey)
 		-- Releases session timers and pending request state when another screen takes over.
-		-- Button wiring is owned by the Logic lifetime and must survive routing: this Logic is a
-		-- world-session singleton, so OnBeginPlay never runs again to re-wire the handlers.
+		-- Static button wiring is owned by the Logic lifetime and survives routing. Pooled node
+		-- entities are session-owned, so their handlers must be removed before the pool is released.
 		local view = self:GetRegisteredView(sessionKey)
 		if view == nil then
 			return
 		end
+		self:SupportClearNodeHandlers(sessionKey)
 		view:ClearPresentationTimers()
 		view:ClearPollTimer()
 		view:StopAutoReplayTimer()
@@ -297,12 +298,7 @@ script ManualExplorationRequestPollSupportLogic extends Logic
 		end
 		view.OpenButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.open)
 		view.CloseButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.close)
-		for nodeId, nodeHandler in pairs(view.Handlers.nodes or {}) do
-			local node = view:GetNodeEntity(nodeId)
-			if isvalid(node) then
-				node:DisconnectEvent(ButtonClickEvent, nodeHandler)
-			end
-		end
+		self:SupportClearNodeHandlers(sessionKey)
 		view.EscapeButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.escape)
 		view.Action1Button.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.action1)
 		view.Action2Button.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.action2)
@@ -452,6 +448,28 @@ script ManualExplorationRequestPollSupportLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method void SupportClearNodeHandlers(string sessionKey)
+		local view = self:GetRegisteredView(sessionKey)
+		if view == nil or view.Handlers == nil then
+			return
+		end
+
+		-- Each binding retains its exact pooled entity so teardown never resolves or creates a
+		-- replacement node merely to disconnect a stale connection.
+		local clearedCount = 0
+		for _, binding in pairs(view.Handlers.nodes or {}) do
+			if binding ~= nil and isvalid(binding.entity) and binding.connection ~= nil then
+				binding.entity:DisconnectEvent(ButtonClickEvent, binding.connection)
+				clearedCount += 1
+			end
+		end
+		view.Handlers.nodes = {}
+		if clearedCount > 0 then
+			log("DE-MANUAL NODE_HANDLERS_CLEARED count=" .. tostring(clearedCount))
+		end
+	end
+
+	@ExecSpace("ClientOnly")
 	method void SupportEnsureNodeHandlers(string sessionKey)
 		local view = self:GetRegisteredView(sessionKey)
 		if view == nil then return end
@@ -461,19 +479,28 @@ script ManualExplorationRequestPollSupportLogic extends Logic
 			return
 		end
 		view.Handlers.nodes = view.Handlers.nodes or {}
+		local boundCount = 0
 		for _, presentation in ipairs(view:GetPresentationNodes()) do
 			local nodeId = presentation.nodeId
 			if nodeId ~= nil and nodeId ~= "" and view.Handlers.nodes[nodeId] == nil then
 				local capturedNodeId = nodeId
 				local node = view:GetNodeEntity(nodeId)
 				if isvalid(node) then
-					view.Handlers.nodes[nodeId] = node:ConnectEvent(ButtonClickEvent,
+					local connection = node:ConnectEvent(ButtonClickEvent,
 						function()
 							-- Invokes MoveToNode with the value captured for this button.
 							view:MoveToNode(capturedNodeId)
 						end)
+					view.Handlers.nodes[nodeId] = {
+						entity = node,
+						connection = connection
+					}
+					boundCount += 1
 				end
 			end
+		end
+		if boundCount > 0 then
+			log("DE-MANUAL NODE_HANDLERS_BOUND count=" .. tostring(boundCount))
 		end
 	end
 

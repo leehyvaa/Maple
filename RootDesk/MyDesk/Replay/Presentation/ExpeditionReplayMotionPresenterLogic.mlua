@@ -179,9 +179,18 @@ script ExpeditionReplayMotionPresenterLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method boolean ShouldFaceByMovement(string unitId)
+		-- Party facing belongs to CHASE_TARGET / WINDUP cues so both melee approach and ranged
+		-- retreat keep looking at the active enemy. Non-party units retain movement-facing.
+		local definition = self:GetDefinition(unitId)
+		return definition == nil or definition.kind ~= "PARTY"
+	end
+
+	@ExecSpace("ClientOnly")
 	method void QueueUnitMove(table contextIn, string unitId, integer positionMilli, integer arriveTick)
 		local context = contextIn
-		-- Queues an interpolated move and chooses walk/facing state from logical displacement.
+		-- Queues an interpolated move. Party facing remains target-owned while monsters and
+		-- legacy non-party actors may still face their movement direction.
 		if positionMilli == nil then
 			return
 		end
@@ -200,7 +209,9 @@ script ExpeditionReplayMotionPresenterLogic extends Logic
 		context.unitTargetX[unitId] = self:ComputeUnitX(context, unitId, positionMilli)
 		if previousPosition ~= nil
 			and math.abs(positionMilli - previousPosition) > self:Rule("MOVE_THRESHOLD_MILLI") then
-			self:SetFacing(context, unitId, positionMilli > previousPosition)
+			if self:ShouldFaceByMovement(unitId) then
+				self:SetFacing(context, unitId, positionMilli > previousPosition)
+			end
 			self:PlayWalkMotion(context, unitId)
 		end
 		context.unitPositions[unitId] = positionMilli
@@ -430,4 +441,3 @@ script ExpeditionReplayMotionPresenterLogic extends Logic
 	end
 
 end
-
