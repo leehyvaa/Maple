@@ -303,7 +303,6 @@ script ExpeditionMaintenanceLifecycleSupportLogic extends Logic
 				view.UseAvailableInjuryRemedy)
 		end
 		view.Handlers.growthItemSlots = {}
-		view.Handlers.growthItemHovers = {}
 		for index = 1, 20 do
 			local button = view:GetGrowthItemSlotButton(index)
 			if isvalid(button) then
@@ -311,12 +310,8 @@ script ExpeditionMaintenanceLifecycleSupportLogic extends Logic
 				view.Handlers.growthItemSlots[index] = button.Entity:ConnectEvent(ButtonClickEvent, function()
 					view:SelectGrowthSlot(slotIndex)
 				end)
-				-- Pointer-enter opens the detail card; on touch devices the same event fires on
-				-- press, so a tap behaves like a hover. The card stays open afterwards so the
-				-- use button inside it remains reachable.
-				view.Handlers.growthItemHovers[index] = button.Entity:ConnectEvent(UITouchEnterEvent, function()
-					view:SelectGrowthSlot(slotIndex)
-				end)
+				-- Pointer-enter no longer opens the detail card; only ButtonClickEvent does.
+				-- Handlers.growthItemHovers stays intentionally empty so disposal symmetry is preserved.
 			end
 		end
 		if isvalid(view.UseActionButton) then

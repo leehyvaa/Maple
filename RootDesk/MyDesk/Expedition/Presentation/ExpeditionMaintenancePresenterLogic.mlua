@@ -79,8 +79,15 @@ script ExpeditionMaintenancePresenterLogic extends Logic
 		button.Entity.SpriteGUIRendererComponent.ImageRUID = DataRef(selected
 			and frameRuids.active or frameRuids.inactive)
 		local icon = button.Entity:GetChildByName("Icon", false)
-		if isvalid(icon) and (slot.iconRuid or "") ~= "" then
-			icon.SpriteGUIRendererComponent.ImageRUID = DataRef(slot.iconRuid)
+		if isvalid(icon) then
+			-- Toggle the icon sprite so a slot with an empty catalog RUID never shows a stale art
+			-- pulled from an earlier render of the same recycled tile.
+			local hasIcon = (slot.iconRuid or "") ~= ""
+			icon.Enable = hasIcon
+			if hasIcon then
+				icon.SpriteGUIRendererComponent.ImageRUID = DataRef(slot.iconRuid)
+				log("DE-MAINT GROWTH_ICON slot=" .. tostring(slot.itemId) .. " ruid=" .. slot.iconRuid)
+			end
 		end
 	end
 
@@ -102,8 +109,14 @@ script ExpeditionMaintenancePresenterLogic extends Logic
 		if isvalid(view.useDetailText) then
 			view.useDetailText.Text = slot.detail or slot.disabledReason or ""
 		end
-		if isvalid(view.tooltipIcon) and (slot.iconRuid or "") ~= "" then
-			view.tooltipIcon.ImageRUID = DataRef(slot.iconRuid)
+		if isvalid(view.tooltipIcon) then
+			-- Mirror the slot-icon rule on the detail card so the tooltip never leaks
+			-- the previous item's art when the new selection resolves to an empty RUID.
+			local hasIcon = (slot.iconRuid or "") ~= ""
+			view.tooltipIcon.Entity.Enable = hasIcon
+			if hasIcon then
+				view.tooltipIcon.ImageRUID = DataRef(slot.iconRuid)
+			end
 		end
 		if isvalid(view.useActionButton) then
 			view.useActionButton.Enable = slot.usable == true
