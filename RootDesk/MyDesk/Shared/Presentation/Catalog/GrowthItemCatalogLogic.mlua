@@ -1,0 +1,176 @@
+@Logic
+script GrowthItemCatalogLogic extends Logic
+
+	property table Entries = nil
+
+	property table Prefixes = nil
+
+	property table Fallback = nil
+
+	property boolean IsReady = false
+
+	method void OnBeginPlay()
+		-- Loads the growth-consumable name/icon/description bundle on both server and client.
+		self.IsReady = self:EnsureLoaded()
+		local side = self:IsServer() and "SERVER" or "CLIENT"
+		if self.IsReady then
+			log("DE-ASSET GROWTH_ITEM_CATALOG_READY side=" .. side .. " count=" .. tostring(self:Count()))
+		else
+			log_error("DE-ASSET GROWTH_ITEM_CATALOG_INVALID side=" .. side)
+		end
+	end
+
+	method table ReadRow(any dataSet, integer row)
+		-- Projects one authored row into the runtime entry shape without validating it.
+		local dataSetHandle = dataSet
+		return {
+			itemId = dataSetHandle:GetCell(row, "itemId") or "",
+			matchMode = string.upper(dataSetHandle:GetCell(row, "matchMode") or ""),
+			kind = string.upper(dataSetHandle:GetCell(row, "kind") or ""),
+			sortOrder = tonumber(dataSetHandle:GetCell(row, "sortOrder")) or 0,
+			titleKey = dataSetHandle:GetCell(row, "titleKey") or "",
+			descriptionKey = dataSetHandle:GetCell(row, "descriptionKey") or "",
+			iconRuid = dataSetHandle:GetCell(row, "iconImageRuid") or "",
+			enabled = dataSetHandle:GetCell(row, "enabled") or ""
+		}
+	end
+
+	method boolean IsRowValid(table entry)
+		-- Rejects rows that would render an invisible icon or an untranslated label.
+		if entry.itemId == "" or entry.kind == "" or entry.titleKey == "" or entry.descriptionKey == "" then
+			return false
+		end
+		if entry.enabled ~= "true" and entry.enabled ~= "false" then
+			return false
+		end
+		if entry.matchMode ~= "EXACT" and entry.matchMode ~= "PREFIX" and entry.matchMode ~= "FALLBACK" then
+			return false
+		end
+		return self:IsPlainRuid(entry.iconRuid)
+	end
+
+	method boolean EnsureLoaded()
+		-- Builds the exact / prefix / fallback lookup tables once per world session.
+		if self.IsReady and self.Entries ~= nil then
+			return true
+		end
+		local dataSet = _DataService:GetTable("GrowthItemCatalogData")
+		if dataSet == nil then
+			log_error("DE-DATA GROWTH_ITEM_CATALOG_INVALID dataSet=GrowthItemCatalogData row=0")
+			return false
+		end
+		local entries = {}
+		local prefixes = {}
+		local fallback = nil
+		for row = 1, dataSet:GetRowCount() do
+			local entry = self:ReadRow(dataSet, row)
+			if not self:IsRowValid(entry) then
+				log_error("DE-DATA GROWTH_ITEM_CATALOG_INVALID dataSet=GrowthItemCatalogData row=" .. tostring(row))
+				return false
+			end
+			if entry.enabled == "true" then
+				if entry.matchMode == "EXACT" and entries[entry.itemId] ~= nil then
+					log_error("DE-DATA GROWTH_ITEM_CATALOG_DUPLICATE dataSet=GrowthItemCatalogData row=" .. tostring(row))
+					return false
+				end
+				if entry.matchMode == "EXACT" then
+					entries[entry.itemId] = entry
+				elseif entry.matchMode == "PREFIX" then
+					table.insert(prefixes, entry)
+				else
+					fallback = entry
+				end
+			end
+		end
+		if fallback == nil then
+			log_error("DE-DATA GROWTH_ITEM_CATALOG_FALLBACK_MISSING dataSet=GrowthItemCatalogData row=0")
+			return false
+		end
+		self.Entries = entries
+		self.Prefixes = prefixes
+		self.Fallback = fallback
+		self.IsReady = true
+		return true
+	end
+
+	method table GetSnapshot()
+		-- Hand the whole validated catalog to a caller once so per-item lookups inside a
+		-- render loop never touch _DataService again.
+		if not self:EnsureLoaded() then
+			return nil
+		end
+		return { entries = self.Entries, prefixes = self.Prefixes, fallback = self.Fallback }
+	end
+
+	method table Resolve(table snapshot, string itemId)
+		-- Exact row wins, then the longest matching prefix row, then the fallback row.
+		if snapshot == nil then
+			return nil
+		end
+		local id = itemId or ""
+		local exact = snapshot.entries ~= nil and snapshot.entries[id] or nil
+		if exact ~= nil then
+			return exact
+		end
+		for _, entry in ipairs(snapshot.prefixes or {}) do
+			local prefix = entry.itemId or ""
+			if prefix ~= "" and string.sub(id, 1, string.len(prefix)) == prefix then
+				return entry
+			end
+		end
+		return snapshot.fallback
+	end
+
+	@ExecSpace("ClientOnly")
+	method string ItemName(table snapshot, string itemId)
+		-- Player-visible item name resolved through the locale dataset.
+		local entry = self:Resolve(snapshot, itemId)
+		if entry == nil then
+			return itemId or ""
+		end
+		return _PresentationCopyCatalogLogic:Text(entry.titleKey)
+	end
+
+	@ExecSpace("ClientOnly")
+	method string ItemDescription(table snapshot, string itemId)
+		-- Player-visible item description resolved through the locale dataset.
+		local entry = self:Resolve(snapshot, itemId)
+		if entry == nil then
+			return ""
+		end
+		return _PresentationCopyCatalogLogic:Text(entry.descriptionKey)
+	end
+
+	method string ItemIconRuid(table snapshot, string itemId)
+		-- Icon RUID for a renderer; empty only when the catalog failed to load at all.
+		local entry = self:Resolve(snapshot, itemId)
+		if entry == nil then
+			return ""
+		end
+		return entry.iconRuid
+	end
+
+	method number ItemSortOrder(table snapshot, string itemId)
+		-- Authored display order; unregistered items fall back to the catalog's last row.
+		local entry = self:Resolve(snapshot, itemId)
+		if entry == nil then
+			return 0
+		end
+		return entry.sortOrder
+	end
+
+	method boolean IsPlainRuid(string value)
+		-- Validates the plain 32-character hexadecimal RUID contract.
+		return value ~= nil and string.len(value) == 32 and string.match(value, "^[0-9a-f]+$") ~= nil
+	end
+
+	method integer Count()
+		-- Counts loaded exact rows for the readiness log.
+		local count = 0
+		for _, _ in pairs(self.Entries or {}) do
+			count += 1
+		end
+		return count
+	end
+
+end

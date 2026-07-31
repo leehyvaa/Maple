@@ -180,9 +180,7 @@ script ExpeditionMaintenanceGrowthItemPolicyLogic extends Logic
 			local usable = cost > 0 and (rule.targetSkillId or "") ~= "" and count >= cost
 			local disabledReason = ""
 			if not usable then
-				if count <= 0 then
-					disabledReason = _PresentationCopyCatalogLogic:Text("ui.maintenance.058")
-				elseif cost <= 0 or (rule.targetSkillId or "") == "" then
+				if cost <= 0 or (rule.targetSkillId or "") == "" then
 					disabledReason = _PresentationCopyCatalogLogic:Text("ui.maintenance.051")
 				else
 					disabledReason = _PresentationCopyCatalogLogic:Text("ui.maintenance.058")
@@ -190,11 +188,9 @@ script ExpeditionMaintenanceGrowthItemPolicyLogic extends Logic
 				end
 			end
 			pushSlot({
-				kind = "FRAGMENT", itemId = itemId, name = _ExpeditionMaintenanceGrowthItemLabelSupportLogic:GrowthItemStackableLabel(itemId),
+				kind = "FRAGMENT", itemId = itemId,
 				count = count, usable = usable, disabledReason = disabledReason,
 				grade = rule.grade,
-				detail = usable and (_ExpeditionMaintenanceGrowthItemLabelSupportLogic:GrowthItemStackableLabel(itemId) .. _PresentationCopyCatalogLogic:Text("ui.maintenance.057") .. tostring(cost))
-					or disabledReason,
 				actionPayload = { grade = rule.grade, skillId = rule.targetSkillId, cost = cost }
 			})
 		end
@@ -218,12 +214,9 @@ script ExpeditionMaintenanceGrowthItemPolicyLogic extends Logic
 				end
 			end
 			pushSlot({
-				kind = "AWAKENING", itemId = itemId, name = _ExpeditionMaintenanceGrowthItemLabelSupportLogic:GrowthItemStackableLabel(itemId),
+				kind = "AWAKENING", itemId = itemId,
 				count = count, usable = usable, disabledReason = disabledReason,
 				grade = rule.grade,
-				detail = usable and (_PresentationCopyCatalogLogic:Text("ui.maintenance.061")
-					.. tostring(potential) .. "/" .. tostring(cap))
-					or disabledReason,
 				actionPayload = { grade = rule.grade }
 			})
 		end
@@ -246,10 +239,9 @@ script ExpeditionMaintenanceGrowthItemPolicyLogic extends Logic
 				end
 			end
 			pushSlot({
-				kind = "ENGRAVING", itemId = itemId, name = _ExpeditionMaintenanceGrowthItemLabelSupportLogic:GrowthItemStackableLabel(itemId),
+				kind = "ENGRAVING", itemId = itemId,
 				count = count, usable = usable, disabledReason = disabledReason,
 				tier = option.tier, stat = option.stat,
-				detail = usable and (_PresentationCopyCatalogLogic:Text("ui.maintenance.059") .. _ExpeditionMaintenanceGrowthItemLabelSupportLogic:GrowthItemStackableLabel(itemId)) or disabledReason,
 				actionPayload = { itemId = targetItemId, tier = option.tier, stat = option.stat }
 			})
 		end
@@ -264,19 +256,11 @@ script ExpeditionMaintenanceGrowthItemPolicyLogic extends Logic
 			local usable = count > 0 and severity == remedyEntry.severity
 			local disabledReason = ""
 			if not usable then
-				if count <= 0 then
-					disabledReason = _PresentationCopyCatalogLogic:Text("ui.maintenance.063") .. "0"
-				elseif severity == "NONE" then
-					disabledReason = _PresentationCopyCatalogLogic:Text("ui.maintenance.064")
-				elseif severity ~= remedyEntry.severity then
-					disabledReason = _PresentationCopyCatalogLogic:Text("ui.maintenance.064")
-				end
+				disabledReason = _PresentationCopyCatalogLogic:Text("ui.maintenance.064")
 			end
 			pushSlot({
-				kind = "REMEDY", itemId = itemId, name = _ExpeditionMaintenanceGrowthItemLabelSupportLogic:GrowthItemStackableLabel(itemId),
+				kind = "REMEDY", itemId = itemId,
 				count = count, usable = usable, disabledReason = disabledReason,
-				detail = usable and (_PresentationCopyCatalogLogic:Text("ui.maintenance.063") .. tostring(count))
-					or disabledReason,
 				actionPayload = { remedyId = itemId }
 			})
 		end
@@ -290,9 +274,9 @@ script ExpeditionMaintenanceGrowthItemPolicyLogic extends Logic
 			if count > 0 then
 				local stoneSkillId = option.skillId or ""
 				pushSlot({
-					kind = "SKILL_STONE", itemId = itemId, name = _ExpeditionMaintenanceGrowthItemLabelSupportLogic:GrowthItemStackableLabel(itemId),
+					kind = "SKILL_STONE", itemId = itemId,
 					count = count, usable = true, disabledReason = "",
-					detail = _PresentationCopyCatalogLogic:Text("ui.maintenance.055")
+					extraDetail = _PresentationCopyCatalogLogic:Text("ui.maintenance.055")
 						.. _PresentationAssetCatalogLogic:GetSkillDisplayName(stoneSkillId),
 					actionPayload = {
 						skillId = stoneSkillId,
@@ -301,6 +285,32 @@ script ExpeditionMaintenanceGrowthItemPolicyLogic extends Logic
 				})
 			end
 		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void DecorateGrowthSlots(table catalog, table slots)
+		-- Stamps the catalog bundle (name / icon / description) onto every owned slot and
+		-- orders the grid by the authored sortOrder so the layout is stable across renders.
+		for _, slot in ipairs(slots) do
+			local itemId = slot.itemId or ""
+			slot.name = _GrowthItemCatalogLogic:ItemName(catalog, itemId)
+			slot.iconRuid = _GrowthItemCatalogLogic:ItemIconRuid(catalog, itemId)
+			slot.sortOrder = _GrowthItemCatalogLogic:ItemSortOrder(catalog, itemId)
+			local description = _GrowthItemCatalogLogic:ItemDescription(catalog, itemId)
+			if (slot.extraDetail or "") ~= "" then
+				description = description .. "\n" .. slot.extraDetail
+			end
+			if not slot.usable and (slot.disabledReason or "") ~= "" then
+				description = description .. "\n" .. slot.disabledReason
+			end
+			slot.detail = description
+		end
+		table.sort(slots, function(left, right)
+			if (left.sortOrder or 0) ~= (right.sortOrder or 0) then
+				return (left.sortOrder or 0) < (right.sortOrder or 0)
+			end
+			return (left.itemId or "") < (right.itemId or "")
+		end)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -324,9 +334,14 @@ script ExpeditionMaintenanceGrowthItemPolicyLogic extends Logic
 		end
 		local fragmentSummary = #fragmentParts > 0 and table.concat(fragmentParts, " / ")
 			or _PresentationCopyCatalogLogic:Text("ui.maintenance.051")
+		local catalog = _GrowthItemCatalogLogic:GetSnapshot()
 		local slots = {}
 		local slotIndex = 0
 		local function pushSlot(entry)
+			-- Owned-only tab: a stack the player does not hold is not a slot at all.
+			if (entry.count or 0) <= 0 then
+				return
+			end
 			slotIndex += 1
 			entry.slotId = entry.slotId or ("slot_" .. tostring(slotIndex))
 			table.insert(slots, entry)
@@ -336,6 +351,7 @@ script ExpeditionMaintenanceGrowthItemPolicyLogic extends Logic
 		self:AppendGrowthEngravingSlots(snapshot, selectedCharacterId, selectedItemId, skillRules, slots, pushSlot)
 		self:AppendGrowthRemedySlots(snapshot, severity, slots, pushSlot)
 		self:AppendGrowthSkillStoneSlots(snapshot, character, skillRules, slots, pushSlot)
+		self:DecorateGrowthSlots(catalog, slots)
 		return {
 			slots = slots,
 			inventoryText = fragmentSummary .. _PresentationCopyCatalogLogic:Text("ui.maintenance.052")

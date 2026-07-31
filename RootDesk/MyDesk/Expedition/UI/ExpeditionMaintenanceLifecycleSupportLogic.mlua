@@ -303,11 +303,18 @@ script ExpeditionMaintenanceLifecycleSupportLogic extends Logic
 				view.UseAvailableInjuryRemedy)
 		end
 		view.Handlers.growthItemSlots = {}
-		for index = 1, 40 do
+		view.Handlers.growthItemHovers = {}
+		for index = 1, 20 do
 			local button = view:GetGrowthItemSlotButton(index)
 			if isvalid(button) then
 				local slotIndex = index
 				view.Handlers.growthItemSlots[index] = button.Entity:ConnectEvent(ButtonClickEvent, function()
+					view:SelectGrowthSlot(slotIndex)
+				end)
+				-- Pointer-enter opens the detail card; on touch devices the same event fires on
+				-- press, so a tap behaves like a hover. The card stays open afterwards so the
+				-- use button inside it remains reachable.
+				view.Handlers.growthItemHovers[index] = button.Entity:ConnectEvent(UITouchEnterEvent, function()
 					view:SelectGrowthSlot(slotIndex)
 				end)
 			end
@@ -407,6 +414,8 @@ script ExpeditionMaintenanceLifecycleSupportLogic extends Logic
 		dto.selectedSlotIndex = view.SelectedGrowthSlotIndex
 		view.GrowthSlotDtos = dto
 		_ExpeditionMaintenancePresenterLogic:ApplyGrowthItems(dto, view:BuildGrowthItemsPresenterView())
+		log("DE-MAINT GROWTH_ITEM_GRID owned=" .. tostring(#dto.slots)
+			.. " selected=" .. tostring(view.SelectedGrowthSlotIndex))
 	end
 
 	@ExecSpace("ClientOnly")
