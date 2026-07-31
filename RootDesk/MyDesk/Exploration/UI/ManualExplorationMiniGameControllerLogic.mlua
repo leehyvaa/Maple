@@ -217,6 +217,11 @@ script ManualExplorationMiniGameControllerLogic extends Logic
 		end
 		facadeView.MiniGameTimerId = 0
 		facadeView.MiniGameActionButton.Entity.Enable = false
+		-- Explicitly disable gathering actors when the mini-game completes so they don't linger
+		-- after ActivityRoot is hidden by the command-result presenter.
+		if isvalid(facadeView.GatherGuardian) then facadeView.GatherGuardian.Enable = false end
+		if isvalid(facadeView.GatherScout) then facadeView.GatherScout.Enable = false end
+		if isvalid(facadeView.GatherMage) then facadeView.GatherMage.Enable = false end
 		local dto = _ManualExplorationActivityPresenterLogic:BuildMiniGameResult(resultKind, score)
 		_ManualExplorationActivityPresenterLogic:ApplyMiniGameResult(dto, facadeView.MiniGameTitle,
 			facadeView.MiniGameInstruction, facadeView.MiniGameScore)

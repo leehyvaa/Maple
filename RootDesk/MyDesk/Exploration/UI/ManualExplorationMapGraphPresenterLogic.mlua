@@ -195,6 +195,11 @@ script ManualExplorationMapGraphPresenterLogic extends Logic
 			view:RenderTraceIntel(party)
 			view:RenderSquadEncounter(party)
 		end
+		-- Node buttons can be disabled by MoveToNode even when the graph signature is unchanged.
+		-- Re-apply the enabled state on every render so stale disabled buttons become clickable again.
+		if not graphDirty then
+			view:SetNodeButtonsEnabled(true)
+		end
 		log("DE-MANUAL NODE_INPUT_READY current="
 			.. party.nodeId
 			.. " type="
