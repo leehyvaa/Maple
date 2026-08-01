@@ -134,6 +134,12 @@ script ExpeditionMaintenanceInteractionSupportLogic extends Logic
 		view.EquipButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.equip)
 		view.UnequipButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.unequip)
 		view.DismantleButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.dismantle)
+		if isvalid(view.EquipmentConfirmButton) and view.Handlers.equipmentConfirm ~= nil then
+			view.EquipmentConfirmButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.equipmentConfirm)
+		end
+		if isvalid(view.EquipmentConfirmCancelButton) and view.Handlers.equipmentConfirmCancel ~= nil then
+			view.EquipmentConfirmCancelButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.equipmentConfirmCancel)
+		end
 		for index, slotHandler in pairs(view.Handlers.equipmentGridSlots or {}) do
 			local button = view:GetEquipmentGridSlotButton(index)
 			if isvalid(button) then
@@ -233,11 +239,13 @@ script ExpeditionMaintenanceInteractionSupportLogic extends Logic
 				guardianButton = view.GuardianButton, scoutButton = view.ScoutButton, mageButton = view.MageButton,
 				characterNameText = view.CharacterNameText, characterStatsText = view.CharacterStatsText,
 				characterStatusText = view.CharacterStatusText, equipmentText = view.EquipmentText,
-				itemInfoText = view.ItemInfoText, weaponButton = view.WeaponItemButton,
+				equipmentTitleText = view.EquipmentTitleText, itemInfoText = view.ItemInfoText,
+				weaponButton = view.WeaponItemButton,
 				armorButton = view.ArmorItemButton, accessoryButton = view.AccessoryItemButton,
 				equipmentGridButtons = view:GetEquipmentGridSlotButtons(),
 				equipmentCategory = view.EquipmentBrowseSlot ~= "" and view.EquipmentBrowseSlot or view.SelectedSlot,
-				equipButton = view.EquipButton, unequipButton = view.UnequipButton
+				equipButton = view.EquipButton, unequipButton = view.UnequipButton,
+				isEquipmentTab = tab == "EQUIPMENT"
 			})
 		elseif tab == "GROWTH" then
 			view:RenderGrowth()
@@ -256,6 +264,7 @@ script ExpeditionMaintenanceInteractionSupportLogic extends Logic
 		if view == nil then return end
 
 		-- Switches one management content page and hides the character rail on the full-width special page.
+		view:CancelEquipmentConfirm()
 		view.CurrentTab = tab
 		if tab == "EQUIPMENT" then
 			local category = view.EquipmentBrowseSlot ~= "" and view.EquipmentBrowseSlot or (view.SelectedSlot ~= "" and view.SelectedSlot or "WEAPON")
@@ -285,6 +294,7 @@ script ExpeditionMaintenanceInteractionSupportLogic extends Logic
 		view.EquipmentBrowseSlot = category
 		view.SelectedSlot = category
 		view.PendingDismantleItemId = ""
+		view:CancelEquipmentConfirm()
 		local selectedItem = view.Snapshot ~= nil and view.Snapshot.inventory ~= nil
 			and view.Snapshot.inventory.items ~= nil and view.Snapshot.inventory.items[view.SelectedItemId] or nil
 		if selectedItem == nil or selectedItem.slot ~= category then
@@ -410,6 +420,7 @@ script ExpeditionMaintenanceInteractionSupportLogic extends Logic
 		if view == nil then return end
 
 		-- Updates client presentation state for select character.
+		view:CancelEquipmentConfirm()
 		view.SelectedCharacterId = characterId
 		for index, id in ipairs(view.CharacterIds or {}) do
 			if id == characterId then
@@ -445,6 +456,7 @@ script ExpeditionMaintenanceInteractionSupportLogic extends Logic
 		end
 		view:RefreshRosterButtons()
 		view.PendingDismantleItemId = ""
+		view:CancelEquipmentConfirm()
 	end
 
 end

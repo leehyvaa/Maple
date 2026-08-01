@@ -144,8 +144,7 @@ script ExpeditionMaintenanceRosterPolicyLogic extends Logic
 			return _PresentationCopyCatalogLogic:Text("ui.maintenance.133")
 		end
 		local bonuses = item.bonuses or {}
-		return self:EquipmentDisplayName(item)
-			.. _PresentationCopyCatalogLogic:Text("ui.maintenance.083") .. self:SlotLabel(item.slot or "")
+		return _PresentationCopyCatalogLogic:Text("ui.maintenance.083") .. self:SlotLabel(item.slot or "")
 			.. _PresentationCopyCatalogLogic:Text("ui.maintenance.084") .. tostring(item.minLevel or item.equipmentLevel or 1)
 			.. "\n" .. _PresentationCopyCatalogLogic:Text("ui.maintenance.136") .. " " .. tostring(bonuses.attack or 0)
 				.. "\n"
@@ -158,8 +157,6 @@ script ExpeditionMaintenanceRosterPolicyLogic extends Logic
 			.. "\n\n설명: "
 			.. tostring(item.description or item.descriptionText
 			or (self:SlotLabel(item.slot or "") .. " 장비입니다. 장착한 대원의 전투 능력치를 높입니다."))
-			.. _PresentationCopyCatalogLogic:Text("ui.maintenance.085") .. self:DisplayItem(snapshot,
-				item.boundCharacterId or "")
 	end
 
 	@ExecSpace("ClientOnly")
@@ -173,8 +170,8 @@ script ExpeditionMaintenanceRosterPolicyLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method string EquippedOwnerName(table snapshot, string itemId)
-		-- Finds the character currently owning an equipment instance in the authoritative snapshot.
+	method string EquippedOwnerCharacterId(table snapshot, string itemId)
+		-- Resolves ownership from stable snapshot IDs rather than presentation text.
 		if itemId == nil or itemId == "" then
 			return ""
 		end
@@ -182,19 +179,20 @@ script ExpeditionMaintenanceRosterPolicyLogic extends Logic
 		local equippedByCharacter = inventory ~= nil and inventory.equippedByCharacter or nil
 		if type(equippedByCharacter) == "table" then
 			for characterId, slots in pairs(equippedByCharacter) do
-				-- The inventory map also carries schemaVersion metadata; only slot tables are owners.
-				if type(slots) == "table" then
-					if slots.weapon == itemId or slots.armor == itemId or slots.accessory == itemId then
-						return self:CharacterNameById(snapshot, characterId)
-					end
+				if characterId ~= "schemaVersion" and type(slots) == "table"
+						and (slots.weapon == itemId or slots.armor == itemId or slots.accessory == itemId) then
+					return characterId
 				end
 			end
 		end
-		local item = inventory ~= nil and inventory.items ~= nil and inventory.items[itemId] or nil
-		if item ~= nil and item.boundCharacterId ~= nil and item.boundCharacterId ~= "" then
-			return self:CharacterNameById(snapshot, item.boundCharacterId)
-		end
 		return ""
+	end
+
+	@ExecSpace("ClientOnly")
+	method string EquippedOwnerName(table snapshot, string itemId)
+		-- Converts the stable owner ID to localized presentation text.
+		local characterId = self:EquippedOwnerCharacterId(snapshot, itemId)
+		return characterId ~= "" and self:CharacterNameById(snapshot, characterId) or ""
 	end
 
 	@ExecSpace("ClientOnly")
@@ -385,8 +383,10 @@ script ExpeditionMaintenanceRosterPolicyLogic extends Logic
 			.. _PresentationCopyCatalogLogic:Text("ui.maintenance.082") .. self:DisplayItem(snapshot, slots.accessory)
 		local item = inventory.items[selectedItemId]
 		if item ~= nil then
+			dto.equipmentTitle = self:EquipmentDisplayName(item)
 			dto.itemInfo = self:FormatItemSpec(snapshot, item)
 		else
+			dto.equipmentTitle = ""
 			dto.itemInfo = _PresentationCopyCatalogLogic:Text("ui.maintenance.133")
 		end
 		for _, slot in ipairs({ "WEAPON", "ARMOR", "ACCESSORY" }) do

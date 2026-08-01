@@ -49,6 +49,7 @@ script ExpeditionMaintenanceLifecycleSupportLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void SupportInitializeViewState(ExpeditionMaintenanceUILogic view)
 		view.ScreenRoot.Enable = false
+		view:CancelEquipmentConfirm()
 		view.Handlers = {}
 		view.RosterButtons = {}
 		view.Handlers.roster = {}
@@ -211,6 +212,14 @@ script ExpeditionMaintenanceLifecycleSupportLogic extends Logic
 		view.Handlers.equip = view.EquipButton.Entity:ConnectEvent(ButtonClickEvent, view.EquipSelected)
 		view.Handlers.unequip = view.UnequipButton.Entity:ConnectEvent(ButtonClickEvent, view.UnequipSelected)
 		view.Handlers.dismantle = view.DismantleButton.Entity:ConnectEvent(ButtonClickEvent, view.DismantleSelected)
+		if isvalid(view.EquipmentConfirmButton) then
+			view.Handlers.equipmentConfirm = view.EquipmentConfirmButton.Entity:ConnectEvent(ButtonClickEvent,
+				view.ConfirmEquipmentAction)
+		end
+		if isvalid(view.EquipmentConfirmCancelButton) then
+			view.Handlers.equipmentConfirmCancel = view.EquipmentConfirmCancelButton.Entity:ConnectEvent(ButtonClickEvent,
+				view.CancelEquipmentConfirm)
+		end
 		view.Handlers.equipmentGridSlots = {}
 		for index = 1, 20 do
 			local button = view:GetEquipmentGridSlotButton(index)
@@ -430,6 +439,7 @@ script ExpeditionMaintenanceLifecycleSupportLogic extends Logic
 		if view == nil then return end
 
 		-- Invalidates pending avatar callbacks before returning to the owning screen.
+		view:CancelEquipmentConfirm()
 		local returnRoute = view.ReturnRoute
 		view.ReturnRoute = "PRODUCT_HOME"
 		view.SnapshotLoadSerial += 1

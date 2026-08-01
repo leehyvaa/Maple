@@ -71,10 +71,11 @@ script PlayerInventorySupportLogic extends Logic
 		end
 		local field = self:EquipmentSlotField(item.slot)
 		local slots = data.equippedByCharacter ~= nil and data.equippedByCharacter[characterId] or nil
-		if field == "" or slots == nil then
+		if field == "" or data.equippedByCharacter == nil then
 			return { ok = false, code = "SLOT_INVALID" }
 		end
-		return { ok = true, code = "OK", slot = field, previousItemId = slots[field] or "" }
+		return { ok = true, code = "OK", slot = field,
+			previousItemId = slots ~= nil and (slots[field] or "") or "" }
 	end
 
 	@ExecSpace("ServerOnly")
@@ -101,6 +102,8 @@ script PlayerInventorySupportLogic extends Logic
 		end
 		local item = data.items[itemInstanceId]
 		local previous = data.items[simulation.previousItemId]
+		data.equippedByCharacter[characterId] = data.equippedByCharacter[characterId]
+			or { weapon = "", armor = "", accessory = "" }
 		if previous ~= nil and previous.boundCharacterId == characterId then
 			previous.boundCharacterId = ""
 		end
@@ -151,6 +154,87 @@ script PlayerInventorySupportLogic extends Logic
 		data.dataVersion += 1
 		data.lastActionId = clientActionId
 		return { ok = true, code = "OK", version = data.dataVersion, mutated = true, slot = field }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildApplySwapEquipment(table data, table targetCharacter, table ownerCharacter,
+			string targetCharacterId, string ownerCharacterId, string itemInstanceId,
+			integer expectedVersion, string clientActionId)
+		-- Atomically swaps same-slot bindings after authoritative owner resolution.
+		if data == nil then
+			return { ok = false, code = "LOAD_NOT_READY", version = 0, mutated = false }
+		end
+		if data.lastActionId == clientActionId then
+			return { ok = true, code = "OK", version = data.dataVersion, mutated = false }
+		end
+		if data.dataVersion ~= expectedVersion then
+			return { ok = false, code = "VERSION_CONFLICT", version = data.dataVersion, mutated = false }
+		end
+		if targetCharacter == nil or ownerCharacter == nil then
+			return { ok = false, code = "CHARACTER_NOT_FOUND", version = data.dataVersion, mutated = false }
+		end
+		if targetCharacterId == "" or ownerCharacterId == "" or targetCharacterId == ownerCharacterId then
+			return { ok = false, code = "EQUIPMENT_STATE_CONFLICT", version = data.dataVersion, mutated = false }
+		end
+		if targetCharacter.retired == true or ownerCharacter.retired == true then
+			return { ok = false, code = "CHARACTER_RETIRED", version = data.dataVersion, mutated = false }
+		end
+		if (targetCharacter.runLockId or "") ~= "" or (ownerCharacter.runLockId or "") ~= "" then
+			return { ok = false, code = "CHARACTER_RUN_LOCKED", version = data.dataVersion, mutated = false }
+		end
+		local item = data.items ~= nil and data.items[itemInstanceId] or nil
+		if item == nil or item.kind ~= "EQUIPMENT" then
+			return { ok = false, code = "ITEM_NOT_FOUND", version = data.dataVersion, mutated = false }
+		end
+		if item.locked == true then
+			return { ok = false, code = "ITEM_LOCKED", version = data.dataVersion, mutated = false }
+		end
+		if targetCharacter.level < item.minLevel then
+			return { ok = false, code = "LEVEL_REQUIRED", version = data.dataVersion, mutated = false }
+		end
+		local field = self:EquipmentSlotField(item.slot)
+		local targetSlots = data.equippedByCharacter ~= nil and data.equippedByCharacter[targetCharacterId] or nil
+		local ownerSlots = data.equippedByCharacter ~= nil and data.equippedByCharacter[ownerCharacterId] or nil
+		if field == "" or ownerSlots == nil or data.equippedByCharacter == nil then
+			return { ok = false, code = "SLOT_INVALID", version = data.dataVersion, mutated = false }
+		end
+		targetSlots = targetSlots or { weapon = "", armor = "", accessory = "" }
+		if self:FindEquippedOwner(data, itemInstanceId) ~= ownerCharacterId
+				or (ownerSlots[field] or "") ~= itemInstanceId then
+			return { ok = false, code = "EQUIPMENT_STATE_CONFLICT", version = data.dataVersion, mutated = false }
+		end
+		if item.boundCharacterId ~= nil and item.boundCharacterId ~= "" and item.boundCharacterId ~= ownerCharacterId then
+			return { ok = false, code = "ITEM_BOUND_TO_OTHER", version = data.dataVersion, mutated = false }
+		end
+		local previousItemId = targetSlots[field] or ""
+		if previousItemId == itemInstanceId then
+			return { ok = false, code = "EQUIPMENT_STATE_CONFLICT", version = data.dataVersion, mutated = false }
+		end
+		local previousItem = nil
+		if previousItemId ~= "" then
+			previousItem = data.items[previousItemId]
+			if previousItem == nil or previousItem.kind ~= "EQUIPMENT"
+					or previousItem.slot ~= item.slot then
+				return { ok = false, code = "EQUIPMENT_STATE_CONFLICT", version = data.dataVersion, mutated = false }
+			end
+			if ownerCharacter.level < (previousItem.minLevel or 1) then
+				return { ok = false, code = "LEVEL_REQUIRED", version = data.dataVersion, mutated = false }
+			end
+			if previousItem.boundCharacterId ~= nil and previousItem.boundCharacterId ~= "" and previousItem.boundCharacterId ~= targetCharacterId then
+				return { ok = false, code = "EQUIPMENT_STATE_CONFLICT", version = data.dataVersion, mutated = false }
+			end
+		end
+		data.equippedByCharacter[targetCharacterId] = targetSlots
+		ownerSlots[field] = previousItemId
+		targetSlots[field] = itemInstanceId
+		item.boundCharacterId = targetCharacterId
+		if previousItem ~= nil then
+			previousItem.boundCharacterId = ownerCharacterId
+		end
+		data.dataVersion += 1
+		data.lastActionId = clientActionId
+		return { ok = true, code = "OK", version = data.dataVersion, mutated = true, slot = field,
+			ownerCharacterId = ownerCharacterId, targetCharacterId = targetCharacterId, previousItemId = previousItemId }
 	end
 
 	@ExecSpace("ServerOnly")

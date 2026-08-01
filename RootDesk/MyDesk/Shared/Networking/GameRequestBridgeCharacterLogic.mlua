@@ -36,6 +36,15 @@ script GameRequestBridgeCharacterLogic extends Logic
 	end
 
 	@ExecSpace("Server")
+	method void RequestSwapEquipment(GameRequestBridgeComponent s, string characterId, string itemInstanceId, integer expectedVersion, string clientActionId)
+		local userId = senderUserId
+		_GameRequestBridgeSupportLogic:DispatchMutation(s, "SwapEquipment", userId, clientActionId, function()
+			return _SkillEquipmentApplicationLogic:SwapEquipment(s.Entity, characterId,
+				itemInstanceId, expectedVersion, clientActionId)
+		end)
+	end
+
+	@ExecSpace("Server")
 	method void RequestUnequipItem(GameRequestBridgeComponent s, string characterId, string slot, integer expectedVersion, string clientActionId)
 		local userId = senderUserId
 		_GameRequestBridgeSupportLogic:DispatchMutation(s, "UnequipItem", userId, clientActionId, function()

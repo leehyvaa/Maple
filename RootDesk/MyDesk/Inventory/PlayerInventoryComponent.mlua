@@ -738,4 +738,25 @@ script PlayerInventoryComponent extends Component
 		return result
 	end
 
+	@ExecSpace("ServerOnly")
+	method table ApplySwapEquipment(string characterId, string itemInstanceId, integer expectedVersion, string clientActionId, any characterData)
+		-- Resolves the authoritative current owner, then atomically swaps both characters' same-slot bindings.
+		local characterDataRows = characterData
+		local data = self:GetData()
+		local targetCharacter = characterDataRows:FindCharacter(characterId)
+		local ownerCharacterId = _PlayerInventorySupportLogic:FindEquippedOwner(data, itemInstanceId)
+		local ownerCharacter = characterDataRows:FindCharacter(ownerCharacterId)
+		local result = _PlayerInventorySupportLogic:BuildApplySwapEquipment(
+			data, targetCharacter, ownerCharacter, characterId, ownerCharacterId,
+			itemInstanceId, expectedVersion, clientActionId)
+		if result.mutated then
+			self.PayloadJson = _HttpService:JSONEncode(data)
+			characterDataRows:BumpEquipmentVersion(characterId)
+			if ownerCharacterId ~= "" and ownerCharacterId ~= characterId then
+				characterDataRows:BumpEquipmentVersion(ownerCharacterId)
+			end
+		end
+		return result
+	end
+
 end

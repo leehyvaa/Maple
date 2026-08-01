@@ -212,13 +212,26 @@ script ExpeditionMaintenanceActionControllerLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method table EquipSelected(any bridge, table snapshot, string selectedCharacterId, string selectedItemId, TextGUIRendererComponent statusTextIn)
 		local statusText = statusTextIn
-		-- Performs equip selected within the script's declared authority.
-		if bridge == nil or snapshot == nil then
+		-- Performs a direct equip only after the UI has ruled out a cross-character conflict.
+		if bridge == nil or snapshot == nil or selectedItemId == "" then
 			return { handled = false }
 		end
 		statusText.Text = _PresentationCopyCatalogLogic:Text("ui.maintenance.126")
 		_GameRequestBridgeCharacterLogic:RequestEquipItem(bridge, selectedCharacterId, selectedItemId,
 			snapshot.inventory.dataVersion, "ui-equip-" .. _UtilLogic:NewGuid())
+		return { handled = true }
+	end
+
+	@ExecSpace("ClientOnly")
+	method table SwapSelected(any bridge, table snapshot, string selectedCharacterId, string selectedItemId, TextGUIRendererComponent statusTextIn)
+		local statusText = statusTextIn
+		-- Performs a confirmed same-slot equipment swap through the server-authoritative bridge.
+		if bridge == nil or snapshot == nil or selectedCharacterId == "" or selectedItemId == "" then
+			return { handled = false }
+		end
+		statusText.Text = _PresentationCopyCatalogLogic:Text("ui.maintenance.143")
+		_GameRequestBridgeCharacterLogic:RequestSwapEquipment(bridge, selectedCharacterId, selectedItemId,
+			snapshot.inventory.dataVersion, "ui-swap-" .. _UtilLogic:NewGuid())
 		return { handled = true }
 	end
 
@@ -236,20 +249,16 @@ script ExpeditionMaintenanceActionControllerLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method table DismantleSelected(any bridge, table snapshot, string selectedItemId, string pendingItemId, TextGUIRendererComponent statusTextIn)
+	method table DismantleConfirmed(any bridge, table snapshot, string selectedItemId, TextGUIRendererComponent statusTextIn)
 		local statusText = statusTextIn
-		-- Performs dismantle selected within the script's declared authority.
+		-- Sends dismantle only after the UI confirmation popup has been accepted.
 		if bridge == nil or snapshot == nil or selectedItemId == "" then
 			return { handled = false }
 		end
-		if pendingItemId ~= selectedItemId then
-			statusText.Text = _PresentationCopyCatalogLogic:Text("ui.maintenance.128")
-			return { handled = true, pendingItemId = selectedItemId }
-		end
-		statusText.Text = _PresentationCopyCatalogLogic:Text("ui.maintenance.129")
-		_GameRequestBridgeCharacterLogic:RequestDismantleEquipment(bridge, selectedItemId, snapshot.inventory.dataVersion,
-			"ui-dismantle-" .. _UtilLogic:NewGuid())
-		return { handled = true, pendingItemId = "" }
+		statusText.Text = _PresentationCopyCatalogLogic:Text("ui.maintenance.144")
+		_GameRequestBridgeCharacterLogic:RequestDismantleEquipment(bridge, selectedItemId,
+			snapshot.inventory.dataVersion, "ui-dismantle-" .. _UtilLogic:NewGuid())
+		return { handled = true }
 	end
 
 	@ExecSpace("ClientOnly")

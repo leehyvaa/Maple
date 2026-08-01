@@ -209,6 +209,8 @@ script ExpeditionMaintenanceUILogic extends Logic
 
 	property TextGUIRendererComponent EquipmentText = "7df48a8b-f74f-4c63-955b-6222e09bbe93"
 
+	property TextGUIRendererComponent EquipmentTitleText = "2f333112-9614-4c77-b627-9264e1cb438b"
+
 	property TextGUIRendererComponent ItemInfoText = "d4e0893a-c31d-4c3b-ae51-2a66802501b4"
 
 	property TextGUIRendererComponent DamageReductionText = "293fb073-ca44-4702-818f-59453740a781"
@@ -264,6 +266,18 @@ script ExpeditionMaintenanceUILogic extends Logic
 	property any ItemIndexBySlot = nil
 
 	property string PendingDismantleItemId = ""
+
+	property Entity EquipmentConfirmPopup = "f5a3df27-1997-499b-ada6-cf31908f9a52"
+
+	property TextGUIRendererComponent EquipmentConfirmMessageText = "8e5a61fb-6837-4a9d-b42e-584da22387e4"
+
+	property ButtonComponent EquipmentConfirmButton = "843bdef6-e972-4b6c-b87e-2bb28362508a"
+
+	property ButtonComponent EquipmentConfirmCancelButton = "d3255f66-882d-4815-b3a8-43e0856bd63e"
+
+	property string PendingEquipmentAction = ""
+
+	property string PendingEquipmentItemId = ""
 
 	property string EquipmentBrowseSlot = ""
 
@@ -419,6 +433,7 @@ script ExpeditionMaintenanceUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void SelectItem(string itemId, string slot)
 		-- Updates client presentation state for select item.
+		self:CancelEquipmentConfirm()
 		self.SelectedItemId = itemId
 		self.SelectedSlot = slot
 		self.EquipmentBrowseSlot = slot
@@ -474,6 +489,75 @@ script ExpeditionMaintenanceUILogic extends Logic
 	method string CharacterNameById(string characterId)
 		-- Updates client presentation state for character name by id.
 		return _ExpeditionMaintenanceRosterPolicyLogic:CharacterNameById(self.Snapshot, characterId)
+	end
+
+	@ExecSpace("ClientOnly")
+	method string EquippedOwnerId(string itemInstanceId)
+		-- Reads stable owner IDs from the cached authoritative snapshot policy.
+		return _ExpeditionMaintenanceRosterPolicyLogic:EquippedOwnerCharacterId(
+			self.Snapshot, itemInstanceId)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void CancelEquipmentConfirm()
+		-- Closes the equipment confirmation overlay and clears its pending action.
+		local action = self.PendingEquipmentAction
+		if isvalid(self.EquipmentConfirmPopup) then
+			self.EquipmentConfirmPopup.Enable = false
+		end
+		if isvalid(self.EquipmentConfirmButton) then
+			self.EquipmentConfirmButton.Entity.Enable = true
+		end
+		self.PendingEquipmentAction = ""
+		self.PendingEquipmentItemId = ""
+		if action ~= "" then
+			log("DE-MAINT EQUIPMENT_CONFIRM_CANCEL action=" .. tostring(action))
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OpenEquipmentConfirm(string action, string message)
+		-- Opens a single reusable confirmation popup for equipment swaps and dismantles.
+		if not isvalid(self.EquipmentConfirmPopup) or not isvalid(self.EquipmentConfirmMessageText) then
+			self.StatusText.Text = message
+			return
+		end
+		self.PendingEquipmentAction = action
+		self.PendingEquipmentItemId = self.SelectedItemId
+		self.EquipmentConfirmMessageText.Text = message
+		if isvalid(self.EquipmentConfirmButton) then
+			self.EquipmentConfirmButton.Entity.Enable = true
+		end
+		self.EquipmentConfirmPopup.Enable = true
+		log("DE-MAINT EQUIPMENT_CONFIRM_OPEN action=" .. action .. " item=" .. self.SelectedItemId)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ConfirmEquipmentAction()
+		-- Commits the pending popup action through the normal client request controller.
+		local action = self.PendingEquipmentAction
+		local itemId = self.PendingEquipmentItemId
+		if action == "" or itemId == "" then
+			self:CancelEquipmentConfirm()
+			return
+		end
+		if isvalid(self.EquipmentConfirmButton) then
+			self.EquipmentConfirmButton.Entity.Enable = false
+		end
+		if isvalid(self.EquipmentConfirmPopup) then
+			self.EquipmentConfirmPopup.Enable = false
+		end
+		self.PendingEquipmentAction = ""
+		self.PendingEquipmentItemId = ""
+		log("DE-MAINT EQUIPMENT_CONFIRM_ACCEPT action=" .. tostring(action)
+			.. " item=" .. tostring(itemId))
+		if action == "SWAP" then
+			_ExpeditionMaintenanceActionControllerLogic:SwapSelected(
+				self.Bridge, self.Snapshot, self.SelectedCharacterId, itemId, self.StatusText)
+		elseif action == "DISMANTLE" then
+			_ExpeditionMaintenanceActionControllerLogic:DismantleConfirmed(
+				self.Bridge, self.Snapshot, itemId, self.StatusText)
+		end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -792,8 +876,18 @@ script ExpeditionMaintenanceUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void EquipSelected()
-		-- Updates client presentation state for equip selected.
-		local result = _ExpeditionMaintenanceActionControllerLogic:EquipSelected(
+		-- Opens a swap confirmation when another character owns the selected item.
+		if self.Snapshot == nil or self.SelectedItemId == "" then
+			return
+		end
+		local ownerId = self:EquippedOwnerId(self.SelectedItemId)
+		if ownerId ~= "" and ownerId ~= self.SelectedCharacterId then
+			local ownerName = self:CharacterNameById(ownerId)
+			self:OpenEquipmentConfirm("SWAP",
+				ownerName .. _PresentationCopyCatalogLogic:Text("ui.maintenance.140"))
+			return
+		end
+		_ExpeditionMaintenanceActionControllerLogic:EquipSelected(
 			self.Bridge, self.Snapshot, self.SelectedCharacterId, self.SelectedItemId, self.StatusText)
 	end
 
@@ -806,13 +900,23 @@ script ExpeditionMaintenanceUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void DismantleSelected()
-		-- Updates client presentation state for dismantle selected.
-		local result = _ExpeditionMaintenanceActionControllerLogic:DismantleSelected(
-			self.Bridge, self.Snapshot, self.SelectedItemId, self.PendingDismantleItemId, self.StatusText)
-		if not result.handled then
+		-- A single click opens confirmation; worn equipment is rejected before the popup.
+		if self.Snapshot == nil or self.SelectedItemId == "" then
 			return
 		end
-		self.PendingDismantleItemId = result.pendingItemId
+		local ownerId = self:EquippedOwnerId(self.SelectedItemId)
+		local item = self.Snapshot.inventory ~= nil and self.Snapshot.inventory.items ~= nil
+			and self.Snapshot.inventory.items[self.SelectedItemId] or nil
+		local boundCharacterId = item ~= nil and (item.boundCharacterId or "") or ""
+		if ownerId ~= "" or boundCharacterId ~= "" then
+			self.PendingDismantleItemId = ""
+			self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.maintenance.142")
+			log("DE-MAINT DISMANTLE_GUARD item=" .. tostring(self.SelectedItemId)
+				.. " owner=" .. tostring(ownerId ~= "" and ownerId or boundCharacterId))
+			return
+		end
+		self:OpenEquipmentConfirm("DISMANTLE",
+			_PresentationCopyCatalogLogic:Text("ui.maintenance.141"))
 	end
 
 	@ExecSpace("ClientOnly")
@@ -849,6 +953,7 @@ script ExpeditionMaintenanceUILogic extends Logic
 		end
 		local operation = event.Action
 		if envelope.ok ~= true then
+			self:CancelEquipmentConfirm()
 			if operation == "UseInjuryRemedy" and envelope.code == "CHARACTER_RUN_LOCKED" then
 				local message = _PresentationCopyCatalogLogic:Text("ui.maintenance.139")
 				self.StatusText.Text = message
@@ -881,7 +986,7 @@ script ExpeditionMaintenanceUILogic extends Logic
 					or _PresentationCopyCatalogLogic:Text("ui.maintenance.003")
 				self:Render()
 			end)
-		elseif operation == "EquipItem" or operation == "UnequipItem"
+		elseif operation == "EquipItem" or operation == "SwapEquipment" or operation == "UnequipItem"
 			or operation == "SetGrowthPolicy" or operation == "SetCustomGrowthPolicy"
 			or operation == "ResolveLevelUp" or operation == "ResolveSkillChoice"
 			or operation == "RejectSkillChoice" or operation == "UseSkillStone"
@@ -894,6 +999,12 @@ script ExpeditionMaintenanceUILogic extends Logic
 				self.PolicyEditorMode = "PRESET"
 			end
 			self.CustomCharacterId = ""
+			if operation == "SwapEquipment" then
+				log("DE-MAINT SWAP_RESULT code=" .. tostring(envelope.code))
+			elseif operation == "DismantleEquipment" then
+				log("DE-MAINT DISMANTLE_RESULT code=" .. tostring(envelope.code))
+			end
+			self:CancelEquipmentConfirm()
 			self.Bridge:RequestLoadCached("ui-load-" .. _UtilLogic:NewGuid(), false)
 		end
 	end
