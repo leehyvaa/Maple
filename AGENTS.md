@@ -336,3 +336,37 @@ git stash pop → maker_refresh_workspace → 다시 측정 → 두 수를 비�
 
 `selfInjectionWriteRaw` **증가는 성공 신호다.** 판정값(`selfInjectionWrite`, limit 0)이
 유지되면서 원시 지표가 오르면, 숨어 있던 쓰기가 드러난 것이다. 되돌리지 말 것.
+
+# ChatGPT / Oracle 자연어 라우팅 (DungeonExplorers 전용)
+
+이 절은 `C:\DungeonExplorers`에서 사용자가 아래 모드나 같은 뜻의 자연어를
+명시적으로 요청했을 때 적용한다. 요청을 설명만 하지 말고 해당 설치 스킬을 사용해
+즉시 실행한다. 모드가 언급되지 않은 일반 작업은 임의로 웹 GPT에 넘기지 않는다.
+
+| 사용자 표현 예시 | 모드 | 실행 스킬 |
+|---|---|---|
+| “GPT에게 물어봐”, “지피티로 해줘”, “일반 GPT” | `direct` | `chatgpt-thinking-browser` |
+| “계획 세워줘”, “계획 모드”, “GPT로 설계해줘” | `plan` | `chatgpt-thinking-browser` |
+| “검토해줘”, “리뷰 모드”, “GPT로 코드 리뷰” | `review` | `chatgpt-thinking-browser` |
+| “수정해줘”, “수정 모드”, “GPT로 고쳐줘” | `edit` | `chatgpt-thinking-browser` |
+| “지휘 모드”, “오케스트레이터로 끝내줘” | `orchestrator` | `chatgpt-thinking-browser` |
+| “심층 리서치”, “딥 리서치”, “deep research” | `deep-research` | `chatgpt-deep-research-browser` |
+| “웹 멀티 GPT”, “여러 GPT로 검증해줘” | Web Multi-GPT | `web-multi-gpt` |
+| “종합 모드”, “계획부터 구현·검증까지” | comprehensive | `chatgpt-pro-plan-handoff` |
+| “Pro에게 물어봐” | `direct` (Pro 금지 대체) | `chatgpt-thinking-browser` |
+| “프로 모드로 검토해줘” | `review` (Pro 금지 대체) | `chatgpt-thinking-browser` |
+
+모든 GPT/브라우저 제출 전에 `chatgpt-question-designer`를 먼저 사용한다. 일반 모드
+(`direct`, `plan`, `review`, `edit`, `orchestrator`, `deep-research`, comprehensive,
+Web Multi-GPT)는 Oracle과 등록된 `@DevSpace`를 사용한다. 일반 제출의 작성란에는
+`@DevSpace`와 `C:\DungeonExplorers` 아래의 절대 UTF-8 mission 경로만 둔다.
+이 PC에서는 새 Pro 제출을 금지한다. 사용자가 Pro를 요청해도 작업 의도에 따라
+`direct` 또는 `review` 일반 경로로 전환하고, 추론 수준은 항상 `Very High`만 사용한다.
+comprehensive 계획도 Pro 단계를 선택하지 않고 `review` 또는 Web Multi만 선택한다.
+이미 제출돼 저장된 Pro 실행은 같은 실행 ID의 정확한 결과 복구만 허용한다. 새 작업에
+agbrowse나 CodexPro 경로를 사용하지 말고, 이들은 기존 실행의 정확한 복구에만 사용한다.
+
+`orchestrator`는 목표와 접근법이 확정되어 한 번의 웹 실행으로 끝낼 때 선택한다.
+독립 계획 검토, 선택적 Web Multi 단계 또는 최종 결정론적 게이트가 필요하면
+comprehensive를 선택한다. 같은 프로젝트의 웹 제출은 직렬화하고, ChatGPT 설정이나
+앱 선택을 요청마다 자동 변경하지 않는다.
