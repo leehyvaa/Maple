@@ -22,7 +22,6 @@ script ExpeditionMaintenanceRosterPolicyLogic extends Logic
 			selectedCharacterId = characterIds[characterIndex]
 		end
 		local itemIdsBySlot = { WEAPON = {}, ARMOR = {}, ACCESSORY = {} }
-		local itemIndexBySlot = { WEAPON = 1, ARMOR = 1, ACCESSORY = 1 }
 		local inventory = snapshot ~= nil and snapshot.inventory or nil
 		for itemId, item in pairs(inventory ~= nil and inventory.items or {}) do
 			if itemId ~= "schemaVersion" and item ~= nil and item.kind == "EQUIPMENT"
@@ -35,12 +34,6 @@ script ExpeditionMaintenanceRosterPolicyLogic extends Logic
 		end
 		local selected = inventory ~= nil and inventory.items ~= nil and inventory.items[selectedItemId] or nil
 		if selected ~= nil and itemIdsBySlot[selected.slot] ~= nil then
-			for index, itemId in ipairs(itemIdsBySlot[selected.slot]) do
-				if itemId == selectedItemId then
-					itemIndexBySlot[selected.slot] = index
-					break
-				end
-			end
 			selectedSlot = selected.slot
 		elseif #itemIdsBySlot.WEAPON > 0 then
 			selectedSlot = "WEAPON"
@@ -56,7 +49,7 @@ script ExpeditionMaintenanceRosterPolicyLogic extends Logic
 		end
 		return { characterIds = characterIds, characterIndex = characterIndex,
 			selectedCharacterId = selectedCharacterId, selectedItemId = selectedItemId,
-			selectedSlot = selectedSlot, itemIdsBySlot = itemIdsBySlot, itemIndexBySlot = itemIndexBySlot }
+			selectedSlot = selectedSlot, itemIdsBySlot = itemIdsBySlot }
 	end
 
 	@ExecSpace("ClientOnly")
@@ -97,53 +90,17 @@ script ExpeditionMaintenanceRosterPolicyLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method table CycleItemForSlot(table itemIdsBySlot, table itemIndexBySlot, string selectedSlot, string slot)
-		-- Legacy rotation helper retained for callers that still need sequential stepping.
-		local ids = itemIdsBySlot ~= nil and itemIdsBySlot[slot] or nil
-		if ids == nil or #ids == 0 then
-			return { ok = false, code = "EMPTY" }
-		end
-		local index = itemIndexBySlot[slot] or 1
-		if selectedSlot == slot then
-			index += 1
-		end
-		if index > #ids then
-			index = 1
-		end
-		return { ok = true, index = index, itemId = ids[index], slot = slot }
-	end
-
-	@ExecSpace("ClientOnly")
-	method table BuildItemRosterEntries(table snapshot, table itemIds, string selectedItemId, integer buttonCount)
-		-- Builds item roster entries from validated input without changing authority.
-		local entries = {}
-		local items = snapshot ~= nil and snapshot.inventory ~= nil and snapshot.inventory.items or {}
-		for index = 1, buttonCount do
-			local itemId = itemIds ~= nil and itemIds[index] or nil
-			local item = itemId ~= nil and items[itemId] or nil
-			local entry = { visible = item ~= nil, text = "", selected = false }
-			if item ~= nil then
-				local mark = itemId == selectedItemId and "▶ " or ""
-				local bound = ""
-				if item.boundCharacterId ~= nil and item.boundCharacterId ~= "" then
-					bound = "\n[" .. self:CharacterNameById(snapshot, item.boundCharacterId) .. "]"
-				end
-				entry.text = mark .. self:EquipmentDisplayName(item)
-					.. "\nLv." .. tostring(item.minLevel or item.equipmentLevel or 1) .. bound
-				entry.selected = itemId == selectedItemId
-			end
-			entries[index] = entry
-		end
-		return entries
-	end
-
-	@ExecSpace("ClientOnly")
 	method string FormatItemSpec(table snapshot, table item)
 		-- Evaluates format item spec without presentation side effects.
 		if item == nil then
 			return _PresentationCopyCatalogLogic:Text("ui.maintenance.133")
 		end
 		local bonuses = item.bonuses or {}
+		local description = item.description or item.descriptionText
+		if description == nil or description == "" then
+			description = self:SlotLabel(item.slot or "")
+				.. _PresentationCopyCatalogLogic:Text("ui.maintenance.150")
+		end
 		return _PresentationCopyCatalogLogic:Text("ui.maintenance.083") .. self:SlotLabel(item.slot or "")
 			.. _PresentationCopyCatalogLogic:Text("ui.maintenance.084") .. tostring(item.minLevel or item.equipmentLevel or 1)
 			.. "\n" .. _PresentationCopyCatalogLogic:Text("ui.maintenance.136") .. " " .. tostring(bonuses.attack or 0)
@@ -154,9 +111,7 @@ script ExpeditionMaintenanceRosterPolicyLogic extends Logic
 				or bonuses.weaponType
 				or "-")
 			.. "\n" .. _PresentationCopyCatalogLogic:Text("ui.maintenance.137") .. " " .. tostring(bonuses.rangeMilli or 0)
-			.. "\n\n설명: "
-			.. tostring(item.description or item.descriptionText
-			or (self:SlotLabel(item.slot or "") .. " 장비입니다. 장착한 대원의 전투 능력치를 높입니다."))
+			.. _PresentationCopyCatalogLogic:Text("ui.maintenance.149") .. tostring(description)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -205,13 +160,11 @@ script ExpeditionMaintenanceRosterPolicyLogic extends Logic
 		local equipped = inventory.equippedByCharacter ~= nil and inventory.equippedByCharacter[selectedCharacterId] or nil
 		local equippedField = category == "WEAPON" and "weapon" or (category == "ARMOR" and "armor" or "accessory")
 		local selectedEquippedId = equipped ~= nil and (equipped[equippedField] or "") or ""
-		for index = 1, 20 do
-			local itemId = ids ~= nil and ids[index] or nil
+		for index, itemId in ipairs(ids or {}) do
 			local item = itemId ~= nil and inventory.items ~= nil and inventory.items[itemId] or nil
-			local entry = { visible = item ~= nil, itemId = itemId or "", name = "", ownerName = "",
+			local entry = { visible = item ~= nil, itemId = itemId or "", ownerName = "",
 				iconRuid = "", equippedBySelectedCharacter = false, selected = itemId == selectedItemId }
 			if item ~= nil then
-				entry.name = self:EquipmentDisplayName(item)
 				entry.ownerName = self:EquippedOwnerName(snapshot, itemId)
 				entry.iconRuid = self:EquipmentIconRuid(item)
 				entry.equippedBySelectedCharacter = selectedEquippedId ~= "" and selectedEquippedId == itemId
@@ -349,13 +302,13 @@ script ExpeditionMaintenanceRosterPolicyLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method table BuildMainView(table snapshot, string selectedCharacterId, string selectedItemId, table characterIds, integer characterIndex, table itemIdsBySlot, table itemIndexBySlot)
+	method table BuildMainView(table snapshot, string selectedCharacterId, string selectedItemId, table characterIds, integer characterIndex)
 		-- Builds main view from validated input without changing authority.
 		local character = self:FindCharacter(snapshot, selectedCharacterId)
 		if character == nil then
 			return nil
 		end
-		local dto = { appearance = character.renderAppearance or character.appearance, itemButtons = {},
+		local dto = { appearance = character.renderAppearance or character.appearance,
 			selectedItemId = selectedItemId or "" }
 		if characterIds ~= nil and #characterIds > 0 then
 			local previousIndex = characterIndex - 1
@@ -388,18 +341,6 @@ script ExpeditionMaintenanceRosterPolicyLogic extends Logic
 		else
 			dto.equipmentTitle = ""
 			dto.itemInfo = _PresentationCopyCatalogLogic:Text("ui.maintenance.133")
-		end
-		for _, slot in ipairs({ "WEAPON", "ARMOR", "ACCESSORY" }) do
-			local ids = itemIdsBySlot ~= nil and itemIdsBySlot[slot] or {}
-			if #ids <= 0 then
-				dto.itemButtons[slot] = _PresentationCopyCatalogLogic:Text("ui.maintenance.135")
-			else
-				local index = itemIndexBySlot ~= nil and (itemIndexBySlot[slot] or 1) or 1
-				if index < 1 or index > #ids then
-					index = 1
-				end
-				dto.itemButtons[slot] = self:DisplayItem(snapshot, ids[index])
-			end
 		end
 		return dto
 	end

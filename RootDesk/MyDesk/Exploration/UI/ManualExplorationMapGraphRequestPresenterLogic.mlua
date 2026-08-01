@@ -131,6 +131,8 @@ script ManualExplorationMapGraphRequestPresenterLogic extends Logic
 			view.ActiveActivity, view:GetPlayerParty())
 		local leavesMapScreen = plan.action == "REPLAY" or plan.action == "SETTLEMENT"
 		if leavesMapScreen then
+			view:ResetTransientPresentation("COMMAND_" .. tostring(plan.action))
+			_ExpeditionPresentationUILogic:ReleaseCombatPresentation("MANUAL_COMMAND_" .. tostring(plan.action))
 			view.ScreenRoot.Enable = false
 			view.PendingRivalOrigins = nil
 			log("DE-MANUAL RENDER_SKIPPED reason=STALE_SNAPSHOT action=" .. tostring(plan.action))
@@ -164,11 +166,13 @@ script ManualExplorationMapGraphRequestPresenterLogic extends Logic
 			end
 			return
 		elseif plan.action == "START_EVENT" then
+			view:SetActivityActorsEnabled(false, "START_EVENT")
 			view:StartEventPresentation(plan.activity)
 			return
 		end
 		if plan.hideActivity == true and isvalid(view.ActivityRoot) then
 			view.ActivityRoot.Enable = false
+			view:SetActivityActorsEnabled(false, "COMMAND_RESULT")
 		end
 		if plan.hideMiniGame == true then
 			view.MiniGamePopup.Enable = false

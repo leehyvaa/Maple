@@ -731,6 +731,27 @@ script ManualExplorationUILogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method void SetActivityActorsEnabled(boolean enabled, string phase)
+		-- Applies one explicit visibility state to every manual activity actor.
+		local actors = { self.GatherGuardian, self.GatherScout, self.GatherMage }
+		local validCount = 0
+		local matchingCount = 0
+		for _, actor in ipairs(actors) do
+			if isvalid(actor) then
+				validCount += 1
+				actor.Enable = enabled
+				if actor.Enable == enabled then
+					matchingCount += 1
+				end
+			end
+		end
+		local nodeId = self.ActiveActivity ~= nil and (self.ActiveActivity.nodeId or "") or ""
+		log("DE-MANUAL ACTIVITY_ACTORS enabled=" .. tostring(enabled)
+			.. " phase=" .. tostring(phase) .. " node=" .. tostring(nodeId)
+			.. " actual=" .. tostring(validCount > 0 and matchingCount == validCount))
+	end
+
+	@ExecSpace("ClientOnly")
 	method void OpenMiniGame(string miniGameKind)
 		_ManualExplorationMiniGameControllerLogic:OpenMiniGame(self, miniGameKind)
 	end
@@ -838,6 +859,12 @@ script ManualExplorationUILogic extends Logic
 	method void ClearPresentationTimers()
 		-- Delegates ClearPresentationTimers while this class preserves its public compatibility boundary.
 		_ManualExplorationRequestPollSupportLogic:SupportClearPresentationTimers("default")
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ResetTransientPresentation(string reason)
+		-- Delegates the idempotent cleanup of manual activity and encounter presentation state.
+		_ManualExplorationRequestPollSupportLogic:SupportResetTransientPresentation("default", reason)
 	end
 
 	@ExecSpace("ClientOnly")

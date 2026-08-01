@@ -361,6 +361,12 @@ script ExpeditionPresentationUILogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method void ReleaseCombatPresentation(string reason)
+		-- Delegates combat-owned visual and timer release before another screen takes ownership.
+		_ExpeditionCombatSessionOrchestratorLogic:ReleaseCombatPresentation(self, reason)
+	end
+
+	@ExecSpace("ClientOnly")
 	method void SetCombatPresentation(boolean active)
 		-- Combat owns the full viewport. Wide authored layers move behind the screen-space
 		-- actors, while the smaller expedition content window remains out of the camera.
@@ -380,6 +386,16 @@ script ExpeditionPresentationUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void InvalidateReplayContext()
 		-- Marks the cached replay binding context stale after entity or screen changes.
+		self.ReplayContextDirty = true
+	end
+
+	@ExecSpace("ClientOnly")
+	method void InvalidateReplaySession()
+		-- Invalidates callbacks from the previous replay before releasing or replacing its screen.
+		if self.CachedReplayContext ~= nil then
+			self.CachedReplayContext.replayComplete = true
+			self.CachedReplayContext.replayGeneration = (self.CachedReplayContext.replayGeneration or 0) + 1
+		end
 		self.ReplayContextDirty = true
 	end
 
@@ -459,13 +475,12 @@ script ExpeditionPresentationUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void BeginCombatReplay(table replay)
-		self:InvalidateReplayContext()
+		self:InvalidateReplaySession()
 		_ExpeditionCombatSessionOrchestratorLogic:BeginCombatReplay(self, replay)
 	end
 
 	@ExecSpace("ClientOnly")
 	method void BeginMonsterNodeCombatFSM()
-		self:InvalidateReplayContext()
 		_ExpeditionCombatSessionOrchestratorLogic:BeginMonsterNodeCombatFSM(self)
 	end
 
@@ -751,23 +766,8 @@ script ExpeditionPresentationUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void OnEndPlay()
-		-- Releases timers, buttons, and the replay subscription.
-		self:ClearPostCombatTransitionTimer()
-		_MonsterNodeCombatFSMLogic:Stop()
-		self:StopMotionInterpolation()
-		self:ClearAllUnitMotionTimers()
-		self:ClearAllProjectileTimers()
-		self:ClearAllDeathHideTimers()
-		if self.TransientTimerId > 0 then
-			_TimerService:ClearTimer(self.TransientTimerId)
-		end
-		if self.CombatIntroTimerId > 0 then
-			_TimerService:ClearTimer(self.CombatIntroTimerId)
-		end
-		if self.PortraitEmotionTimerId > 0 then
-			_TimerService:ClearTimer(self.PortraitEmotionTimerId)
-			self.PortraitEmotionTimerId = 0
-		end
+		-- Releases timers, combat actors, buttons, and the replay subscription.
+		self:ReleaseCombatPresentation("END_PLAY")
 		if self.Handlers ~= nil then
 			for _, item in ipairs(self.Handlers) do
 				item.button.Entity:DisconnectEvent(ButtonClickEvent, item.connection)
@@ -793,25 +793,7 @@ script ExpeditionPresentationUILogic extends Logic
 		-- Clears session-scoped UI state before another screen owns presentation.
 		-- Must not call OnEndPlay: that is end-of-life teardown which disconnects every
 		-- ButtonClickEvent, and this Logic never re-runs OnBeginPlay to re-wire them.
-		-- Only replay timers and the combat FSM are released here; the button wiring stays alive.
-		self:ClearPostCombatTransitionTimer()
-		_MonsterNodeCombatFSMLogic:Stop()
-		self:StopMotionInterpolation()
-		self:ClearAllUnitMotionTimers()
-		self:ClearAllProjectileTimers()
-		self:ClearAllDeathHideTimers()
-		if self.TransientTimerId > 0 then
-			_TimerService:ClearTimer(self.TransientTimerId)
-			self.TransientTimerId = 0
-		end
-		if self.CombatIntroTimerId > 0 then
-			_TimerService:ClearTimer(self.CombatIntroTimerId)
-			self.CombatIntroTimerId = 0
-		end
-		if self.PortraitEmotionTimerId > 0 then
-			_TimerService:ClearTimer(self.PortraitEmotionTimerId)
-			self.PortraitEmotionTimerId = 0
-		end
+		self:ReleaseCombatPresentation("RESET_SESSION")
 	end
 
 end

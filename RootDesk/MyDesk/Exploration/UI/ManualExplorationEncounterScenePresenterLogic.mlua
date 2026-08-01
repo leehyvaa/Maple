@@ -55,7 +55,7 @@ script ManualExplorationEncounterScenePresenterLogic extends Logic
 		facadeView.ActivityTitle.Text = _PresentationCopyCatalogLogic:Text("ui.manual.153")
 		facadeView.ActivityLog.Text = _PresentationCopyCatalogLogic:Text("ui.manual.154")
 		local layout = self:SupportComputeSquadApproachLayout(dto)
-		self:SupportStartSquadApproachAnimation(facadeView, dto, layout)
+		self:SupportStartSquadApproachAnimation(facadeView, dto, layout, sceneKey)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -103,7 +103,7 @@ script ManualExplorationEncounterScenePresenterLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method void SupportStartSquadApproachAnimation(ManualExplorationUILogic facadeView, table dto, table layout)
+	method void SupportStartSquadApproachAnimation(ManualExplorationUILogic facadeView, table dto, table layout, string sceneKey)
 		local allies = { facadeView.GatherGuardian, facadeView.GatherScout, facadeView.GatherMage }
 		local rivals = { facadeView.EncounterRival1, facadeView.EncounterRival2, facadeView.EncounterRival3 }
 		local walkPlayRate = _ManualExplorationPresentationCatalogLogic:GetSharedWalkPlayRate()
@@ -125,9 +125,21 @@ script ManualExplorationEncounterScenePresenterLogic extends Logic
 			facadeView:PlayAvatarAction(actor, "walk1", "walk1", SpriteAnimClipPlayType.Loop,
 				walkPlayRate)
 		end
+		local capturedGeneration = _AvatarAppearanceUILogic:GetSessionGeneration()
 		_AvatarAppearanceUILogic:PreloadAppearances(appearances, function()
+			local currentGeneration = _AvatarAppearanceUILogic:GetSessionGeneration()
+			if capturedGeneration ~= currentGeneration or not facadeView.SessionActive
+				or not facadeView.ScreenRoot.Enable or facadeView.EncounterSceneKey ~= sceneKey then
+				log("DE-AVATAR PRELOAD_DROPPED_STALE capturedGeneration=" .. tostring(capturedGeneration)
+					.. " currentGeneration=" .. tostring(currentGeneration)
+					.. " sceneKey=" .. tostring(sceneKey)
+					.. " currentSceneKey=" .. tostring(facadeView.EncounterSceneKey))
+				return
+			end
 			for index, actor in ipairs(rivals) do
-				_AvatarAppearanceUILogic:Apply(actor, appearances[index])
+				if isvalid(actor) then
+					_AvatarAppearanceUILogic:Apply(actor, appearances[index])
+				end
 			end
 		end)
 		if facadeView.EncounterSceneTimerId > 0 then
@@ -135,6 +147,12 @@ script ManualExplorationEncounterScenePresenterLogic extends Logic
 		end
 		local previous = _UtilLogic.ElapsedSeconds
 		facadeView.EncounterSceneTimerId = _TimerService:SetTimerRepeat(function()
+			if not facadeView.SessionActive or not facadeView.ScreenRoot.Enable
+				or facadeView.EncounterSceneKey ~= sceneKey then
+				_TimerService:ClearTimer(facadeView.EncounterSceneTimerId)
+				facadeView.EncounterSceneTimerId = 0
+				return
+			end
 			local now = _UtilLogic.ElapsedSeconds
 			facadeView.EncounterSceneElapsed += now - previous
 			previous = now

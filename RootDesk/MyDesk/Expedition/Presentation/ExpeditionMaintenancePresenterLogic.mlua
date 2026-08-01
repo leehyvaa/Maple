@@ -92,6 +92,19 @@ script ExpeditionMaintenancePresenterLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method void ApplyGrowthGridEntity(Entity entity, table slot, boolean selected)
+		-- Applies one virtualized growth-item tile supplied by GridViewComponent.
+		if not isvalid(entity) or not isvalid(entity.ButtonComponent) then
+			return
+		end
+		local frameRuids = {
+			active = _PresentationAssetCatalogLogic:GetRuid("UI.SELECTION.ACTIVE"),
+			inactive = _PresentationAssetCatalogLogic:GetRuid("UI.SELECTION.INACTIVE")
+		}
+		self:ApplyGrowthSlotTile(entity.ButtonComponent, slot, selected, frameRuids)
+	end
+
+	@ExecSpace("ClientOnly")
 	method void ApplyGrowthItemDetailCard(table viewIn, table slot)
 		local view = viewIn
 		-- The hover card carries the item identity; the use button follows slot.usable, which the
@@ -136,17 +149,10 @@ script ExpeditionMaintenancePresenterLogic extends Logic
 		if view.detailText ~= nil and isvalid(view.detailText) and dto.detailText ~= nil then
 			view.detailText.Text = dto.detailText
 		end
-		if view.slotButtons == nil or dto.slots == nil then
+		if dto.slots == nil then
 			return
 		end
-		local frameRuids = {
-			active = _PresentationAssetCatalogLogic:GetRuid("UI.SELECTION.ACTIVE"),
-			inactive = _PresentationAssetCatalogLogic:GetRuid("UI.SELECTION.INACTIVE")
-		}
 		local selectedIndex = view.selectedSlotIndex or dto.selectedSlotIndex or 1
-		for index, button in ipairs(view.slotButtons) do
-			self:ApplyGrowthSlotTile(button, dto.slots[index], index == selectedIndex, frameRuids)
-		end
 		self:ApplyGrowthItemDetailCard(view, dto.slots[selectedIndex])
 	end
 
@@ -157,17 +163,15 @@ script ExpeditionMaintenancePresenterLogic extends Logic
 			return
 		end
 		local icon = button.Entity:GetChildByName("Icon", false)
-		local nameLabel = button.Entity:GetChildByName("NameLabel", false)
 		local ownerLabel = button.Entity:GetChildByName("OwnerLabel", false)
 		if slot == nil or slot.visible ~= true then
 			button.Entity.Enable = false
 			if isvalid(icon) then icon.Enable = false end
-			if isvalid(nameLabel) then nameLabel.TextGUIRendererComponent.Text = "" end
 			if isvalid(ownerLabel) then ownerLabel.TextGUIRendererComponent.Text = "" end
 			return
 		end
 		button.Entity.Enable = true
-		button.Entity.SpriteGUIRendererComponent.ImageRUID = DataRef(slot.equippedBySelectedCharacter
+		button.Entity.SpriteGUIRendererComponent.ImageRUID = DataRef(slot.selected
 			and frameRuids.active or frameRuids.inactive)
 		if isvalid(icon) then
 			local hasIcon = (slot.iconRuid or "") ~= ""
@@ -177,23 +181,22 @@ script ExpeditionMaintenancePresenterLogic extends Logic
 				log("DE-MAINT EQUIPMENT_ICON item=" .. tostring(slot.itemId) .. " ruid=" .. slot.iconRuid)
 			end
 		end
-		if isvalid(nameLabel) then
-			nameLabel.TextGUIRendererComponent.Text = ""
-		end
 		if isvalid(ownerLabel) then
 			ownerLabel.TextGUIRendererComponent.Text = slot.ownerName or ""
 		end
 	end
 
 	@ExecSpace("ClientOnly")
-	method void ApplyEquipmentGrid(table slots, table buttons)
+	method void ApplyEquipmentGridEntity(Entity entity, table slot)
+		-- Applies one virtualized equipment tile supplied by GridViewComponent.
+		if not isvalid(entity) or not isvalid(entity.ButtonComponent) then
+			return
+		end
 		local frameRuids = {
 			active = _PresentationAssetCatalogLogic:GetRuid("UI.SELECTION.ACTIVE"),
 			inactive = _PresentationAssetCatalogLogic:GetRuid("UI.SELECTION.INACTIVE")
 		}
-		for index, button in ipairs(buttons or {}) do
-			self:ApplyEquipmentGridTile(button, slots ~= nil and slots[index] or nil, frameRuids)
-		end
+		self:ApplyEquipmentGridTile(entity.ButtonComponent, slot, frameRuids)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -221,7 +224,7 @@ script ExpeditionMaintenancePresenterLogic extends Logic
 		if view.isEquipmentTab == true and view.equipmentTitleText ~= nil
 				and isvalid(view.equipmentTitleText.Entity) then
 			view.equipmentTitleText.Text = dto.equipmentTitle ~= nil and dto.equipmentTitle ~= ""
-				and dto.equipmentTitle or "장비 상세"
+				and dto.equipmentTitle or _PresentationCopyCatalogLogic:Text("ui.maintenance.145")
 		end
 		view.equipmentText.Text = dto.equipment
 		if isvalid(view.equipmentText.Entity) then
@@ -231,14 +234,13 @@ script ExpeditionMaintenancePresenterLogic extends Logic
 			view.itemInfoText.Text = dto.itemInfo
 		end
 		if view.equipmentCategory ~= nil and view.equipmentCategory ~= "" then
-			view.weaponButton.Entity.TextGUIRendererComponent.Text = "무기"
-			view.armorButton.Entity.TextGUIRendererComponent.Text = "방어구"
-			view.accessoryButton.Entity.TextGUIRendererComponent.Text = "장신구"
+			view.weaponButton.Entity.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.maintenance.146")
+			view.armorButton.Entity.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.maintenance.147")
+			view.accessoryButton.Entity.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.maintenance.148")
 		end
 		self:SetSelectionVisual(view.weaponButton, dto.equipmentCategory == "WEAPON")
 		self:SetSelectionVisual(view.armorButton, dto.equipmentCategory == "ARMOR")
 		self:SetSelectionVisual(view.accessoryButton, dto.equipmentCategory == "ACCESSORY")
-		self:ApplyEquipmentGrid(dto.equipmentGrid, view.equipmentGridButtons)
 		if view.equipButton ~= nil and isvalid(view.equipButton) then
 			view.equipButton.Entity.Enable = dto.selectedItemId ~= "" and dto.selectedItemEquippedBySelectedCharacter ~= true
 		end

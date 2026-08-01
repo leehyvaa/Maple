@@ -319,6 +319,7 @@ script ExpeditionPresentationSupportLogic extends Logic
 			view:PlaceSquadAvatars()
 			_ExpeditionFormationPresenterLogic:RenderFormationBusyState(view.SnapshotJson, view.FormationSquadId)
 		elseif screen ~= "NODE" then
+			view:ReleaseCombatPresentation("SET_SCREEN_" .. screen)
 			view.AvatarStage.Enable = false
 		end
 	end
@@ -330,15 +331,17 @@ script ExpeditionPresentationSupportLogic extends Logic
 
 		-- Returns a combat replay to the exploration surface that started it.
 		view:PlayClick()
-		if view.ReplayOwner == "MANUAL" then
+		local owner = view.ReplayOwner
+		view:ReleaseCombatPresentation("NODE_EXIT")
+		if owner == "MANUAL" then
 			_UIScreenStateLogic:Navigate("RESUME_MANUAL", "")
 			return
 		end
-		if view.ReplayOwner == "AUTO" then
+		if owner == "AUTO" then
 			_UIScreenStateLogic:Navigate("RESUME_AUTO_REPLAY", "")
 			return
 		end
-		log("DE-PRESENTATION REPLAY_EXIT_NO_OWNER owner=" .. tostring(view.ReplayOwner))
+		log("DE-PRESENTATION REPLAY_EXIT_NO_OWNER owner=" .. tostring(owner))
 	end
 
 	@ExecSpace("ClientOnly")

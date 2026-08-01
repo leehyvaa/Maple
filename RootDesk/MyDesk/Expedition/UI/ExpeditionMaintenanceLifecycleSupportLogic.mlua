@@ -49,7 +49,7 @@ script ExpeditionMaintenanceLifecycleSupportLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void SupportInitializeViewState(ExpeditionMaintenanceUILogic view)
 		view.ScreenRoot.Enable = false
-		view:CancelEquipmentConfirm()
+		_ExpeditionMaintenanceInteractionSupportLogic:SupportCancelEquipmentConfirm("default")
 		view.Handlers = {}
 		view.RosterButtons = {}
 		view.Handlers.roster = {}
@@ -212,25 +212,20 @@ script ExpeditionMaintenanceLifecycleSupportLogic extends Logic
 		view.Handlers.equip = view.EquipButton.Entity:ConnectEvent(ButtonClickEvent, view.EquipSelected)
 		view.Handlers.unequip = view.UnequipButton.Entity:ConnectEvent(ButtonClickEvent, view.UnequipSelected)
 		view.Handlers.dismantle = view.DismantleButton.Entity:ConnectEvent(ButtonClickEvent, view.DismantleSelected)
-		if isvalid(view.EquipmentConfirmButton) then
-			view.Handlers.equipmentConfirm = view.EquipmentConfirmButton.Entity:ConnectEvent(ButtonClickEvent,
-				view.ConfirmEquipmentAction)
-		end
-		if isvalid(view.EquipmentConfirmCancelButton) then
-			view.Handlers.equipmentConfirmCancel = view.EquipmentConfirmCancelButton.Entity:ConnectEvent(ButtonClickEvent,
-				view.CancelEquipmentConfirm)
-		end
-		view.Handlers.equipmentGridSlots = {}
-		for index = 1, 20 do
-			local button = view:GetEquipmentGridSlotButton(index)
-			if isvalid(button) then
-				local slotIndex = index
-				view.Handlers.equipmentGridSlots[index] = button.Entity:ConnectEvent(ButtonClickEvent, function()
-					view:SelectEquipmentGridSlot(slotIndex)
+		if isvalid(_ExpeditionMaintenanceInteractionSupportLogic.EquipmentConfirmButton) then
+			view.Handlers.equipmentConfirm = _ExpeditionMaintenanceInteractionSupportLogic.EquipmentConfirmButton.Entity:ConnectEvent(ButtonClickEvent,
+				function()
+					_ExpeditionMaintenanceInteractionSupportLogic:SupportConfirmEquipmentAction("default")
 				end)
-			end
 		end
-		log("DE-MAINT EQUIPMENT_GRID_READY slots=" .. tostring(#view:GetEquipmentGridSlotButtons()))
+		if isvalid(_ExpeditionMaintenanceInteractionSupportLogic.EquipmentConfirmCancelButton) then
+			view.Handlers.equipmentConfirmCancel = _ExpeditionMaintenanceInteractionSupportLogic.EquipmentConfirmCancelButton.Entity:ConnectEvent(ButtonClickEvent,
+				function()
+					_ExpeditionMaintenanceInteractionSupportLogic:SupportCancelEquipmentConfirm("default")
+				end)
+		end
+		-- Equipment tiles are virtualized by GridViewComponent and receive their click handlers
+		-- when the component reuses a visible clone.
 	end
 
 	@ExecSpace("ClientOnly")
@@ -322,18 +317,8 @@ script ExpeditionMaintenanceLifecycleSupportLogic extends Logic
 			view.Handlers.injuryRemedy = view.InjuryRemedyButton.Entity:ConnectEvent(ButtonClickEvent,
 				view.UseAvailableInjuryRemedy)
 		end
-		view.Handlers.growthItemSlots = {}
-		for index = 1, 20 do
-			local button = view:GetGrowthItemSlotButton(index)
-			if isvalid(button) then
-				local slotIndex = index
-				view.Handlers.growthItemSlots[index] = button.Entity:ConnectEvent(ButtonClickEvent, function()
-					view:SelectGrowthSlot(slotIndex)
-				end)
-				-- Pointer-enter no longer opens the detail card; only ButtonClickEvent does.
-				-- Handlers.growthItemHovers stays intentionally empty so disposal symmetry is preserved.
-			end
-		end
+		-- Growth-item tiles are virtualized by GridViewComponent; handlers are attached in its
+		-- OnRefresh callback so scrolling and reuse remain symmetric.
 		if isvalid(view.UseActionButton) then
 			view.Handlers.useAction = view.UseActionButton.Entity:ConnectEvent(ButtonClickEvent, view.UseSelectedGrowthItem)
 		end
@@ -428,6 +413,7 @@ script ExpeditionMaintenanceLifecycleSupportLogic extends Logic
 		end
 		dto.selectedSlotIndex = view.SelectedGrowthSlotIndex
 		view.GrowthSlotDtos = dto
+		_ExpeditionMaintenanceInteractionSupportLogic:SupportConfigureGrowthGrid("default", view, dto)
 		_ExpeditionMaintenancePresenterLogic:ApplyGrowthItems(dto, view:BuildGrowthItemsPresenterView())
 		log("DE-MAINT GROWTH_ITEM_GRID owned=" .. tostring(#dto.slots)
 			.. " selected=" .. tostring(view.SelectedGrowthSlotIndex))
@@ -439,7 +425,7 @@ script ExpeditionMaintenanceLifecycleSupportLogic extends Logic
 		if view == nil then return end
 
 		-- Invalidates pending avatar callbacks before returning to the owning screen.
-		view:CancelEquipmentConfirm()
+		_ExpeditionMaintenanceInteractionSupportLogic:SupportCancelEquipmentConfirm("default")
 		local returnRoute = view.ReturnRoute
 		view.ReturnRoute = "PRODUCT_HOME"
 		view.SnapshotLoadSerial += 1

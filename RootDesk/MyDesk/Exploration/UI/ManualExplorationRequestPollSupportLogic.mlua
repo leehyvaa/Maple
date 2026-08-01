@@ -142,13 +142,7 @@ script ManualExplorationRequestPollSupportLogic extends Logic
 		_ManualExplorationMapPresenterLogic:RegisterPoolTemplates(view.NodePrefab, view.EdgePrefab, view.RivalPrefab)
 		view.Handlers = {}
 		view.MoveTargets = {}
-		view.ScreenRoot.Enable = false
-		if isvalid(view.ActivityRoot) then
-			view.ActivityRoot.Enable = false
-		end
-		if isvalid(view.EventRoot) then
-			view.EventRoot.Enable = false
-		end
+		view:ResetTransientPresentation("BEGIN_PLAY")
 		if not _PresentationEffectPlayerLogic:ApplyStaticEffect(view.EventEffectEntity, "MANUAL.EVENT") then
 			log_error("DE-MANUAL EVENT_EFFECT_BIND_FAILED")
 		end
@@ -289,6 +283,81 @@ script ManualExplorationRequestPollSupportLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method void SupportResetTransientPresentation(string sessionKey, string reason)
+		-- Stops every manual activity presentation owner without changing the exploration session.
+		local view = self:GetRegisteredView(sessionKey)
+		if view == nil then
+			return
+		end
+		view:ClearPresentationTimers()
+		if isvalid(view.ScreenRoot) then
+			view.ScreenRoot.Enable = false
+		end
+		if isvalid(view.ActivityRoot) then
+			view.ActivityRoot.Enable = false
+		end
+		if isvalid(view.EventRoot) then
+			view.EventRoot.Enable = false
+		end
+		if isvalid(view.EncounterRoot) then
+			view.EncounterRoot.Enable = false
+		end
+		if isvalid(view.MiniGamePopup) then
+			view.MiniGamePopup.Enable = false
+		end
+		if isvalid(view.TrapNotice) then
+			view.TrapNotice.Enable = false
+		end
+		view:SetActivityActorsEnabled(false, "TRANSIENT_RESET")
+		local encounterActors = { view.EncounterRival1, view.EncounterRival2, view.EncounterRival3, view.EncounterSlash }
+		for _, actor in ipairs(encounterActors) do
+			if isvalid(actor) then
+				actor.Enable = false
+			end
+		end
+		if view.MiniGameActionButton ~= nil and isvalid(view.MiniGameActionButton.Entity) then
+			view.MiniGameActionButton.Entity.Enable = false
+		end
+		if view.EventContinueButton ~= nil and isvalid(view.EventContinueButton.Entity) then
+			view.EventContinueButton.Entity.Enable = false
+		end
+		if view.EncounterAttackButton ~= nil and isvalid(view.EncounterAttackButton.Entity) then
+			view.EncounterAttackButton.Entity.Enable = false
+		end
+		if view.EncounterCooperateButton ~= nil and isvalid(view.EncounterCooperateButton.Entity) then
+			view.EncounterCooperateButton.Entity.Enable = false
+		end
+		if view.EncounterRetreatButton ~= nil and isvalid(view.EncounterRetreatButton.Entity) then
+			view.EncounterRetreatButton.Entity.Enable = false
+		end
+		view.ActiveActivity = nil
+		view.MiniGameKind = ""
+		view.MiniGameElapsed = 0
+		view.MiniGameHits = 0
+		view.MiniGameDragLogged = false
+		view.EncounterSceneKey = ""
+		view.EncounterSceneReady = false
+		view.EncounterSceneElapsed = 0
+		view.RivalAnimationElapsed = 0
+		view.RivalAnimationMoves = nil
+		view.PendingRivalOrigins = nil
+		local actorsDisabled = (not isvalid(view.GatherGuardian) or not view.GatherGuardian.Enable)
+			and (not isvalid(view.GatherScout) or not view.GatherScout.Enable)
+			and (not isvalid(view.GatherMage) or not view.GatherMage.Enable)
+		local screenEnabled = isvalid(view.ScreenRoot) and view.ScreenRoot.Enable or false
+		local activityEnabled = isvalid(view.ActivityRoot) and view.ActivityRoot.Enable or false
+		local miniEnabled = isvalid(view.MiniGamePopup) and view.MiniGamePopup.Enable or false
+		log("DE-MANUAL TRANSIENT_RESET reason=" .. tostring(reason)
+			.. " screen=" .. tostring(screenEnabled)
+			.. " activity=" .. tostring(activityEnabled)
+			.. " mini=" .. tostring(miniEnabled)
+			.. " actors=" .. tostring(actorsDisabled)
+			.. " encounterTimer=" .. tostring(view.EncounterSceneTimerId)
+			.. " activityTimer=" .. tostring(view.ActivityTimerId)
+			.. " miniTimer=" .. tostring(view.MiniGameTimerId))
+	end
+
+	@ExecSpace("ClientOnly")
 	method void SupportResetSession(string sessionKey)
 		-- Releases session timers and pending request state when another screen takes over.
 		-- Static button wiring is owned by the Logic lifetime and survives routing. Pooled node
@@ -298,7 +367,7 @@ script ManualExplorationRequestPollSupportLogic extends Logic
 			return
 		end
 		self:SupportClearNodeHandlers(sessionKey)
-		view:ClearPresentationTimers()
+		view:ResetTransientPresentation("RESET_SESSION")
 		view:ClearPollTimer()
 		view:StopAutoReplayTimer()
 		view.SessionActive = false
@@ -314,7 +383,7 @@ script ManualExplorationRequestPollSupportLogic extends Logic
 		if view == nil then return end
 
 		-- Clears the automatic observer timer as well as ordinary manual presentation timers.
-		view:ClearPresentationTimers()
+		view:ResetTransientPresentation("END_PLAY")
 		view:ClearPollTimer()
 		view:StopAutoReplayTimer()
 		view.SessionActive = false
@@ -426,27 +495,18 @@ script ManualExplorationRequestPollSupportLogic extends Logic
 		if view == nil then return end
 
 		-- Closes the owning client UI surface.
-		view:ClearPresentationTimers()
+		view:ResetTransientPresentation("CLOSE")
 		view:ClearPollTimer()
 		view.SessionActive = false
 		view.RequestPhase = "IDLE"
 		view.PendingRequestId = ""
 		view.RequestDeadline = 0
 		view.StartAttemptCount = 0
-		view.ScreenRoot.Enable = false
-		if isvalid(view.ActivityRoot) then
-			view.ActivityRoot.Enable = false
-		end
-		if isvalid(view.EventRoot) then
-			view.EventRoot.Enable = false
-		end
-		if isvalid(view.EncounterRoot) then
-			view.EncounterRoot.Enable = false
-		end
 		local bridge = view:GetBridge()
 		if bridge ~= nil then
 			bridge:RequestLoadCached("manual-close-" .. _UtilLogic:NewGuid(), false)
 		end
+		_ExpeditionPresentationUILogic:ReleaseCombatPresentation("MANUAL_CLOSE")
 		_UIScreenStateLogic:Navigate("OPEN_DUNGEON_EXPEDITION", "")
 	end
 
@@ -554,10 +614,14 @@ script ManualExplorationRequestPollSupportLogic extends Logic
 		if view.MiniGameTimerId > 0 then
 			_TimerService:ClearTimer(view.MiniGameTimerId)
 		end
+		if view.EncounterSceneTimerId > 0 then
+			_TimerService:ClearTimer(view.EncounterSceneTimerId)
+		end
 		view.MarkerTimerId = 0
 		view.RivalAnimationTimerId = 0
 		view.ActivityTimerId = 0
 		view.MiniGameTimerId = 0
+		view.EncounterSceneTimerId = 0
 	end
 
 end

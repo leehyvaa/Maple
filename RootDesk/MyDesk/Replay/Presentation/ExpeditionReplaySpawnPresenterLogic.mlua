@@ -19,7 +19,13 @@ script ExpeditionReplaySpawnPresenterLogic extends Logic
 		if not isvalid(avatar) or appearance == nil then
 			return
 		end
+		local replayGeneration = context.replayGeneration or 0
 		_AvatarAppearanceUILogic:PreloadAppearance(appearance, function(loaded)
+			if not _ExpeditionReplayCuePresenterLogic:IsReplayGenerationCurrent(context, replayGeneration) then
+				log("DE-PRESENTATION PARTY_APPEARANCE_PRELOAD_DROPPED_STALE unit=" .. tostring(cue.unitId)
+					.. " generation=" .. tostring(replayGeneration))
+				return
+			end
 			if loaded ~= true then
 				log_error("DE-PRESENTATION PARTY_APPEARANCE_PRELOAD_FAILED unit=" .. tostring(cue.unitId))
 			end
@@ -61,7 +67,13 @@ script ExpeditionReplaySpawnPresenterLogic extends Logic
 		local size = Vector2(self:Rule("REPLAY_AVATAR_WIDTH"), self:Rule("REPLAY_AVATAR_HEIGHT"))
 		_ExpeditionReplayMotionPresenterLogic:SetAvatarTransform(avatar,
 			Vector2(0, context.battleGroundY), size)
+		local replayGeneration = context.replayGeneration or 0
 		_AvatarAppearanceUILogic:PreloadAppearance(appearance, function(loaded)
+			if not _ExpeditionReplayCuePresenterLogic:IsReplayGenerationCurrent(context, replayGeneration) then
+				log("DE-PRESENTATION RIVAL_APPEARANCE_PRELOAD_DROPPED_STALE unit=" .. tostring(cue.unitId)
+					.. " generation=" .. tostring(replayGeneration))
+				return
+			end
 			if loaded ~= true then
 				log_error("DE-PRESENTATION RIVAL_APPEARANCE_PRELOAD_FAILED unit=" .. tostring(cue.unitId))
 			end

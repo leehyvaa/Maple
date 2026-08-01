@@ -3,11 +3,14 @@ script AvatarAppearanceUILogic extends Logic
 
 	property table CachedRuids = nil
 
+	property integer SessionGeneration = 0
+
 	@ExecSpace("ClientOnly")
 	method void OnBeginPlay()
 		-- Initializes the session-wide avatar resource cache used by every preview screen.
 		self.CachedRuids = {}
-		log("DE-AVATAR PRELOAD_CACHE_READY")
+		self.SessionGeneration += 1
+		log("DE-AVATAR PRELOAD_CACHE_READY generation=" .. tostring(self.SessionGeneration))
 	end
 
 	@ExecSpace("ClientOnly")
@@ -32,8 +35,15 @@ script AvatarAppearanceUILogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method integer GetSessionGeneration()
+		-- Returns the generation token used to reject stale asynchronous appearance work.
+		return self.SessionGeneration
+	end
+
+	@ExecSpace("ClientOnly")
 	method void PreloadAppearances(table appearances, any completeCallback)
 		-- Preloads a deduplicated appearance batch before any visible costume mutation occurs.
+		local capturedGeneration = self.SessionGeneration
 		if self.CachedRuids == nil then
 			self.CachedRuids = {}
 		end
@@ -43,8 +53,11 @@ script AvatarAppearanceUILogic extends Logic
 			self:CollectAppearanceRuids(appearance, seen, ruids)
 		end
 		if #ruids == 0 then
-			if completeCallback ~= nil then
+			if completeCallback ~= nil and capturedGeneration == self.SessionGeneration then
 				completeCallback(true)
+			elseif capturedGeneration ~= self.SessionGeneration then
+				log("DE-AVATAR PRELOAD_DROPPED_STALE capturedGeneration="
+					.. tostring(capturedGeneration) .. " currentGeneration=" .. tostring(self.SessionGeneration))
 			end
 			return
 		end
@@ -58,7 +71,13 @@ script AvatarAppearanceUILogic extends Logic
 					failed += 1
 				end
 			end
-			log("DE-AVATAR PRELOAD_DONE count=" .. tostring(#ruids) .. " failed=" .. tostring(failed))
+			log("DE-AVATAR PRELOAD_DONE count=" .. tostring(#ruids) .. " failed=" .. tostring(failed)
+				.. " generation=" .. tostring(capturedGeneration))
+			if capturedGeneration ~= self.SessionGeneration then
+				log("DE-AVATAR PRELOAD_DROPPED_STALE capturedGeneration="
+					.. tostring(capturedGeneration) .. " currentGeneration=" .. tostring(self.SessionGeneration))
+				return
+			end
 			if completeCallback ~= nil then
 				completeCallback(failed == 0)
 			end
@@ -123,10 +142,9 @@ script AvatarAppearanceUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void ResetSession()
-		-- Clears session-scoped UI state before another screen owns presentation.
-		-- Must not call OnEndPlay: that is end-of-life teardown which disconnects every
-		-- ButtonClickEvent, and this Logic never re-runs OnBeginPlay to re-wire them.
-		-- This class declares no OnEndPlay at all, so the previous guarded call was dead code.
+		-- Advances the generation so pending preload callbacks can no longer mutate a closed screen.
+		self.SessionGeneration += 1
+		log("DE-AVATAR PRELOAD_SESSION_RESET generation=" .. tostring(self.SessionGeneration))
 	end
 
 end

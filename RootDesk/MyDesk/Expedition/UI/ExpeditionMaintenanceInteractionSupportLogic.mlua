@@ -2,6 +2,18 @@
 script ExpeditionMaintenanceInteractionSupportLogic extends Logic
 	property table RegisteredViews = nil
 
+	property GridViewComponent EquipmentGridView = "d7ff3d8a-eb88-4f89-898e-2620866d0113"
+	property ButtonComponent EquipmentGridSlot1 = "37db649d-1603-44bb-b4d6-951c677f5431"
+	property GridViewComponent GrowthItemGridView = "7da7a0dd-b227-4d14-8d32-ad4943e5ec38"
+	property table EquipmentGridSlots = nil
+
+	property Entity EquipmentConfirmPopup = "f5a3df27-1997-499b-ada6-cf31908f9a52"
+	property TextGUIRendererComponent EquipmentConfirmMessageText = "8e5a61fb-6837-4a9d-b42e-584da22387e4"
+	property ButtonComponent EquipmentConfirmButton = "843bdef6-e972-4b6c-b87e-2bb28362508a"
+	property ButtonComponent EquipmentConfirmCancelButton = "d3255f66-882d-4815-b3a8-43e0856bd63e"
+	property string PendingEquipmentAction = ""
+	property string PendingEquipmentItemId = ""
+
 	@ExecSpace("ClientOnly")
 	method void RegisterView(string sessionKey, ExpeditionMaintenanceUILogic view)
 		if self.RegisteredViews == nil then
@@ -18,6 +30,93 @@ script ExpeditionMaintenanceInteractionSupportLogic extends Logic
 		return self.RegisteredViews[sessionKey or ""]
 	end
 
+	@ExecSpace("ClientOnly")
+	method void SupportDisconnectGridBindings(table bindings)
+		for _, binding in pairs(bindings or {}) do
+			if binding ~= nil and isvalid(binding.entity) and binding.connection ~= nil then
+				binding.entity:DisconnectEvent(ButtonClickEvent, binding.connection)
+			end
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SupportBindGridEntity(ExpeditionMaintenanceUILogic view, Entity entity, integer slotIndex, boolean equipment)
+		if view == nil or not isvalid(entity) then
+			return
+		end
+		view.Handlers = view.Handlers or {}
+		local bindingKey = tostring(entity.Id)
+		local tableName = equipment and "equipmentGridBindings" or "growthGridBindings"
+		view.Handlers[tableName] = view.Handlers[tableName] or {}
+		local previous = view.Handlers[tableName][bindingKey]
+		if previous ~= nil and isvalid(previous.entity) and previous.connection ~= nil then
+			previous.entity:DisconnectEvent(ButtonClickEvent, previous.connection)
+		end
+		local connection
+		if equipment then
+			connection = entity:ConnectEvent(ButtonClickEvent, function()
+				view:SelectEquipmentGridSlot(slotIndex)
+			end)
+		else
+			connection = entity:ConnectEvent(ButtonClickEvent, function()
+				view:SelectGrowthSlot(slotIndex)
+			end)
+		end
+		view.Handlers[tableName][bindingKey] = { entity = entity, connection = connection }
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SupportConfigureEquipmentGrid(ExpeditionMaintenanceUILogic view, table slots)
+		if view == nil or not isvalid(self.EquipmentGridView) or not isvalid(self.EquipmentGridSlot1) then
+			return
+		end
+		self.EquipmentGridSlots = slots or {}
+		self.EquipmentGridView.ItemEntity = self.EquipmentGridSlot1.Entity
+		self.EquipmentGridView.OnRefresh = function(index, entity)
+			local slotIndex = index + 1
+			_ExpeditionMaintenancePresenterLogic:ApplyEquipmentGridEntity(
+				entity, self.EquipmentGridSlots[slotIndex])
+			self:SupportBindGridEntity(view, entity, slotIndex, true)
+		end
+		self.EquipmentGridView.OnClear = function(index, entity)
+			_ExpeditionMaintenancePresenterLogic:ApplyEquipmentGridEntity(entity, nil)
+		end
+		self.EquipmentGridView.TotalCount = #self.EquipmentGridSlots
+		self.EquipmentGridView:Refresh(true, true)
+		log("DE-MAINT EQUIPMENT_GRID_READY total=" .. tostring(#self.EquipmentGridSlots)
+			.. " virtualized=true")
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SupportConfigureGrowthGrid(string sessionKey, ExpeditionMaintenanceUILogic view, table dto)
+		if view == nil or dto == nil or not isvalid(self.GrowthItemGridView) or not isvalid(view.GrowthItemSlot1) then
+			return
+		end
+		view.GrowthSlotDtos = dto
+		self.GrowthItemGridView.ItemEntity = view.GrowthItemSlot1.Entity
+		self.GrowthItemGridView.OnRefresh = function(index, entity)
+			local slotIndex = index + 1
+			local slots = view.GrowthSlotDtos ~= nil and view.GrowthSlotDtos.slots or {}
+			_ExpeditionMaintenancePresenterLogic:ApplyGrowthGridEntity(
+				entity, slots[slotIndex], slotIndex == view.SelectedGrowthSlotIndex)
+			self:SupportBindGridEntity(view, entity, slotIndex, false)
+		end
+		self.GrowthItemGridView.OnClear = function(index, entity)
+			_ExpeditionMaintenancePresenterLogic:ApplyGrowthGridEntity(entity, nil, false)
+		end
+		self.GrowthItemGridView.TotalCount = #(dto.slots or {})
+		self.GrowthItemGridView:Refresh(true, true)
+		log("DE-MAINT GROWTH_ITEM_GRID_READY total=" .. tostring(self.GrowthItemGridView.TotalCount)
+			.. " virtualized=true")
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SupportRefreshGrowthGrid(string sessionKey)
+		if isvalid(self.GrowthItemGridView) then
+			self.GrowthItemGridView:Refresh(false, true)
+		end
+	end
+
 
 	@ExecSpace("ClientOnly")
 	method void OnBeginPlay()
@@ -26,42 +125,77 @@ script ExpeditionMaintenanceInteractionSupportLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method ButtonComponent SupportGetGrowthItemSlotButton(string sessionKey, integer index)
+	method string SupportEquippedOwnerId(string sessionKey, string itemInstanceId)
+		-- Reads the stable owner ID from the cached authoritative snapshot.
+		local view = self:GetRegisteredView(sessionKey)
+		if view == nil then return "" end
+		return _ExpeditionMaintenanceRosterPolicyLogic:EquippedOwnerCharacterId(view.Snapshot, itemInstanceId)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SupportCancelEquipmentConfirm(string sessionKey)
+		-- Closes the reusable confirmation overlay and clears its pending action.
+		local action = self.PendingEquipmentAction
+		if isvalid(self.EquipmentConfirmPopup) then
+			self.EquipmentConfirmPopup.Enable = false
+		end
+		if isvalid(self.EquipmentConfirmButton) then
+			self.EquipmentConfirmButton.Entity.Enable = true
+		end
+		self.PendingEquipmentAction = ""
+		self.PendingEquipmentItemId = ""
+		if action ~= "" then
+			log("DE-MAINT EQUIPMENT_CONFIRM_CANCEL action=" .. tostring(action))
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SupportOpenEquipmentConfirm(string sessionKey, string action, string message)
+		-- Opens the reusable confirmation overlay for an equipment mutation.
 		local view = self:GetRegisteredView(sessionKey)
 		if view == nil then return end
-		return self:ResolveGrowthItemSlot(view, index)
+		if not isvalid(self.EquipmentConfirmPopup) or not isvalid(self.EquipmentConfirmMessageText) then
+			view.StatusText.Text = message
+			return
+		end
+		self.PendingEquipmentAction = action
+		self.PendingEquipmentItemId = view.SelectedItemId
+		self.EquipmentConfirmMessageText.Text = message
+		if isvalid(self.EquipmentConfirmButton) then
+			self.EquipmentConfirmButton.Entity.Enable = true
+		end
+		self.EquipmentConfirmPopup.Enable = true
+		log("DE-MAINT EQUIPMENT_CONFIRM_OPEN action=" .. tostring(action)
+			.. " item=" .. tostring(view.SelectedItemId))
 	end
 
 	@ExecSpace("ClientOnly")
-	method ButtonComponent ResolveGrowthItemSlot(ExpeditionMaintenanceUILogic view, integer index)
-		local slots = {
-			view.GrowthItemSlot1, view.GrowthItemSlot2, view.GrowthItemSlot3, view.GrowthItemSlot4,
-			view.GrowthItemSlot5, view.GrowthItemSlot6, view.GrowthItemSlot7, view.GrowthItemSlot8,
-			view.GrowthItemSlot9, view.GrowthItemSlot10, view.GrowthItemSlot11, view.GrowthItemSlot12,
-			view.GrowthItemSlot13, view.GrowthItemSlot14, view.GrowthItemSlot15, view.GrowthItemSlot16,
-			view.GrowthItemSlot17, view.GrowthItemSlot18, view.GrowthItemSlot19, view.GrowthItemSlot20
-		}
-		return slots[index]
-	end
-
-
-	@ExecSpace("ClientOnly")
-	method ButtonComponent SupportGetEquipmentGridSlotButton(string sessionKey, integer index)
+	method void SupportConfirmEquipmentAction(string sessionKey)
+		-- Dispatches the accepted equipment mutation through the request controller.
 		local view = self:GetRegisteredView(sessionKey)
-		if view == nil then return end
-		return self:ResolveEquipmentGridSlot(view, index)
-	end
-
-	@ExecSpace("ClientOnly")
-	method ButtonComponent ResolveEquipmentGridSlot(ExpeditionMaintenanceUILogic view, integer index)
-		local slots = {
-			view.EquipmentGridSlot1, view.EquipmentGridSlot2, view.EquipmentGridSlot3, view.EquipmentGridSlot4,
-			view.EquipmentGridSlot5, view.EquipmentGridSlot6, view.EquipmentGridSlot7, view.EquipmentGridSlot8,
-			view.EquipmentGridSlot9, view.EquipmentGridSlot10, view.EquipmentGridSlot11, view.EquipmentGridSlot12,
-			view.EquipmentGridSlot13, view.EquipmentGridSlot14, view.EquipmentGridSlot15, view.EquipmentGridSlot16,
-			view.EquipmentGridSlot17, view.EquipmentGridSlot18, view.EquipmentGridSlot19, view.EquipmentGridSlot20
-		}
-		return slots[index]
+		local action = self.PendingEquipmentAction
+		local itemId = self.PendingEquipmentItemId
+		if view == nil or action == "" or itemId == "" then
+			self:SupportCancelEquipmentConfirm(sessionKey)
+			return
+		end
+		if isvalid(self.EquipmentConfirmButton) then
+			self.EquipmentConfirmButton.Entity.Enable = false
+		end
+		if isvalid(self.EquipmentConfirmPopup) then
+			self.EquipmentConfirmPopup.Enable = false
+		end
+		self.PendingEquipmentAction = ""
+		self.PendingEquipmentItemId = ""
+		log("DE-MAINT EQUIPMENT_CONFIRM_ACCEPT action=" .. tostring(action)
+			.. " item=" .. tostring(itemId))
+		if action == "SWAP" then
+			_ExpeditionMaintenanceActionControllerLogic:SwapSelected(
+				view.Bridge, view.Snapshot, view.SelectedCharacterId, itemId, view.StatusText)
+		elseif action == "DISMANTLE" then
+			_ExpeditionMaintenanceActionControllerLogic:DismantleConfirmed(
+				view.Bridge, view.Snapshot, itemId, view.StatusText)
+		end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -134,18 +268,16 @@ script ExpeditionMaintenanceInteractionSupportLogic extends Logic
 		view.EquipButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.equip)
 		view.UnequipButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.unequip)
 		view.DismantleButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.dismantle)
-		if isvalid(view.EquipmentConfirmButton) and view.Handlers.equipmentConfirm ~= nil then
-			view.EquipmentConfirmButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.equipmentConfirm)
+		if isvalid(self.EquipmentConfirmButton) and view.Handlers.equipmentConfirm ~= nil then
+			self.EquipmentConfirmButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.equipmentConfirm)
 		end
-		if isvalid(view.EquipmentConfirmCancelButton) and view.Handlers.equipmentConfirmCancel ~= nil then
-			view.EquipmentConfirmCancelButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.equipmentConfirmCancel)
+		if isvalid(self.EquipmentConfirmCancelButton) and view.Handlers.equipmentConfirmCancel ~= nil then
+			self.EquipmentConfirmCancelButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.equipmentConfirmCancel)
 		end
-		for index, slotHandler in pairs(view.Handlers.equipmentGridSlots or {}) do
-			local button = view:GetEquipmentGridSlotButton(index)
-			if isvalid(button) then
-				button.Entity:DisconnectEvent(ButtonClickEvent, slotHandler)
-			end
-		end
+		self:SupportDisconnectGridBindings(view.Handlers.equipmentGridBindings)
+		self:SupportDisconnectGridBindings(view.Handlers.growthGridBindings)
+		view.Handlers.equipmentGridBindings = nil
+		view.Handlers.growthGridBindings = nil
 		if view.Handlers.growthPolicy ~= nil then
 			view.GrowthPolicyButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.growthPolicy)
 			view.Handlers.growthPolicy = nil
@@ -183,12 +315,6 @@ script ExpeditionMaintenanceInteractionSupportLogic extends Logic
 		if isvalid(view.InjuryRemedyButton) and view.Handlers.injuryRemedy ~= nil then
 			view.InjuryRemedyButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.injuryRemedy)
 		end
-		for index, slotHandler in pairs(view.Handlers.growthItemSlots or {}) do
-			local button = view:GetGrowthItemSlotButton(index)
-			if isvalid(button) then
-				button.Entity:DisconnectEvent(ButtonClickEvent, slotHandler)
-			end
-		end
 		if isvalid(view.UseActionButton) and view.Handlers.useAction ~= nil then
 			view.UseActionButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.useAction)
 		end
@@ -196,6 +322,7 @@ script ExpeditionMaintenanceInteractionSupportLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void SupportRender(string sessionKey)
+		log("DE-MAINT SUPPORT_RENDER")
 		local view = self:GetRegisteredView(sessionKey)
 		if view == nil then return end
 
@@ -214,7 +341,7 @@ script ExpeditionMaintenanceInteractionSupportLogic extends Logic
 		if tab == "CHARACTER" or tab == "EQUIPMENT" then
 			local dto = _ExpeditionMaintenanceRosterPolicyLogic:BuildMainView(
 				view.Snapshot, view.SelectedCharacterId, view.SelectedItemId,
-				view.CharacterIds, view.CharacterIndex, view.ItemIdsBySlot, view.ItemIndexBySlot)
+				view.CharacterIds, view.CharacterIndex)
 			if tab == "EQUIPMENT" then
 				local equipmentCategory = view.EquipmentBrowseSlot ~= "" and view.EquipmentBrowseSlot or view.SelectedSlot
 				dto.equipmentCategory = equipmentCategory ~= "" and equipmentCategory or "WEAPON"
@@ -227,6 +354,7 @@ script ExpeditionMaintenanceInteractionSupportLogic extends Logic
 				dto.selectedItemEquippedBySelectedCharacter = view.SelectedItemId ~= "" and equippedId == view.SelectedItemId
 				dto.equipmentGrid = _ExpeditionMaintenanceRosterPolicyLogic:BuildEquipmentGrid(
 					view.Snapshot, view.SelectedCharacterId, view.SelectedItemId, dto.equipmentCategory, view.ItemIdsBySlot)
+				self:SupportConfigureEquipmentGrid(view, dto.equipmentGrid)
 			end
 			if tab == "CHARACTER" then
 				view.GuardianAvatar.Enable = false
@@ -242,7 +370,6 @@ script ExpeditionMaintenanceInteractionSupportLogic extends Logic
 				equipmentTitleText = view.EquipmentTitleText, itemInfoText = view.ItemInfoText,
 				weaponButton = view.WeaponItemButton,
 				armorButton = view.ArmorItemButton, accessoryButton = view.AccessoryItemButton,
-				equipmentGridButtons = view:GetEquipmentGridSlotButtons(),
 				equipmentCategory = view.EquipmentBrowseSlot ~= "" and view.EquipmentBrowseSlot or view.SelectedSlot,
 				equipButton = view.EquipButton, unequipButton = view.UnequipButton,
 				isEquipmentTab = tab == "EQUIPMENT"
@@ -264,7 +391,7 @@ script ExpeditionMaintenanceInteractionSupportLogic extends Logic
 		if view == nil then return end
 
 		-- Switches one management content page and hides the character rail on the full-width special page.
-		view:CancelEquipmentConfirm()
+		self:SupportCancelEquipmentConfirm(sessionKey)
 		view.CurrentTab = tab
 		if tab == "EQUIPMENT" then
 			local category = view.EquipmentBrowseSlot ~= "" and view.EquipmentBrowseSlot or (view.SelectedSlot ~= "" and view.SelectedSlot or "WEAPON")
@@ -293,8 +420,7 @@ script ExpeditionMaintenanceInteractionSupportLogic extends Logic
 		local ids = view.ItemIdsBySlot ~= nil and view.ItemIdsBySlot[category] or {}
 		view.EquipmentBrowseSlot = category
 		view.SelectedSlot = category
-		view.PendingDismantleItemId = ""
-		view:CancelEquipmentConfirm()
+		self:SupportCancelEquipmentConfirm("default")
 		local selectedItem = view.Snapshot ~= nil and view.Snapshot.inventory ~= nil
 			and view.Snapshot.inventory.items ~= nil and view.Snapshot.inventory.items[view.SelectedItemId] or nil
 		if selectedItem == nil or selectedItem.slot ~= category then
@@ -420,7 +546,7 @@ script ExpeditionMaintenanceInteractionSupportLogic extends Logic
 		if view == nil then return end
 
 		-- Updates client presentation state for select character.
-		view:CancelEquipmentConfirm()
+		self:SupportCancelEquipmentConfirm(sessionKey)
 		view.SelectedCharacterId = characterId
 		for index, id in ipairs(view.CharacterIds or {}) do
 			if id == characterId then
@@ -450,13 +576,11 @@ script ExpeditionMaintenanceInteractionSupportLogic extends Logic
 		view.SelectedItemId = selection.selectedItemId
 		view.SelectedSlot = selection.selectedSlot
 		view.ItemIdsBySlot = selection.itemIdsBySlot
-		view.ItemIndexBySlot = selection.itemIndexBySlot
 		if view.CurrentTab == "EQUIPMENT" then
 			view.EquipmentBrowseSlot = view.EquipmentBrowseSlot ~= "" and view.EquipmentBrowseSlot or view.SelectedSlot
 		end
 		view:RefreshRosterButtons()
-		view.PendingDismantleItemId = ""
-		view:CancelEquipmentConfirm()
+		self:SupportCancelEquipmentConfirm(sessionKey)
 	end
 
 end

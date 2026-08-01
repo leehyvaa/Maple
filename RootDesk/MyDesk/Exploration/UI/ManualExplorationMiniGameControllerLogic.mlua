@@ -32,6 +32,9 @@ script ManualExplorationMiniGameControllerLogic extends Logic
 			self:SetSpikeCellsRevealed(true)
 			facadeView.MiniGameTimerId = _TimerService:SetTimerOnce(function()
 				facadeView.MiniGameTimerId = 0
+				if not facadeView.SessionActive or not facadeView.ScreenRoot.Enable or facadeView.MiniGameKind == "" then
+					return
+				end
 				self:SetSpikeCellsRevealed(false)
 				facadeView.MiniGameInstruction.Text = _PresentationCopyCatalogLogic:Text("ui.manual.124")
 			end, dto.revealSeconds)
@@ -52,6 +55,11 @@ script ManualExplorationMiniGameControllerLogic extends Logic
 		local senseBp = facadeView.ActiveActivity ~= nil and (facadeView.ActiveActivity.senseModifierBp or 0) or 0
 		local previous = _UtilLogic.ElapsedSeconds
 		facadeView.MiniGameTimerId = _TimerService:SetTimerRepeat(function()
+			if not facadeView.SessionActive or not facadeView.ScreenRoot.Enable or facadeView.MiniGameKind == "" then
+				_TimerService:ClearTimer(facadeView.MiniGameTimerId)
+				facadeView.MiniGameTimerId = 0
+				return
+			end
 			local now = _UtilLogic.ElapsedSeconds
 			local frame = _ManualExplorationActivityPresenterLogic:StepNeedle(facadeView.MiniGameValue,
 				facadeView.MiniGameDirection, now - previous, senseBp)
@@ -175,6 +183,11 @@ script ManualExplorationMiniGameControllerLogic extends Logic
 			arrow.UITransformComponent.anchoredPosition = _ManualExplorationActivityPresenterLogic:ArrowInitialPosition(index)
 		end
 		facadeView.MiniGameTimerId = _TimerService:SetTimerRepeat(function()
+			if not facadeView.SessionActive or not facadeView.ScreenRoot.Enable or facadeView.MiniGameKind == "" then
+				_TimerService:ClearTimer(facadeView.MiniGameTimerId)
+				facadeView.MiniGameTimerId = 0
+				return
+			end
 			local now = _UtilLogic.ElapsedSeconds
 			local delta = now - previous
 			previous = now
@@ -219,15 +232,18 @@ script ManualExplorationMiniGameControllerLogic extends Logic
 		facadeView.MiniGameActionButton.Entity.Enable = false
 		-- Explicitly disable gathering actors when the mini-game completes so they don't linger
 		-- after ActivityRoot is hidden by the command-result presenter.
-		if isvalid(facadeView.GatherGuardian) then facadeView.GatherGuardian.Enable = false end
-		if isvalid(facadeView.GatherScout) then facadeView.GatherScout.Enable = false end
-		if isvalid(facadeView.GatherMage) then facadeView.GatherMage.Enable = false end
+		facadeView:SetActivityActorsEnabled(false, "MINIGAME_COMPLETE")
 		local dto = _ManualExplorationActivityPresenterLogic:BuildMiniGameResult(resultKind, score)
 		_ManualExplorationActivityPresenterLogic:ApplyMiniGameResult(dto, facadeView.MiniGameTitle,
 			facadeView.MiniGameInstruction, facadeView.MiniGameScore)
 		local startedAt = _UtilLogic.ElapsedSeconds
 		local resultView = { ore1 = facadeView.Ore1, ore2 = facadeView.Ore2, ore3 = facadeView.Ore3, sealedChest = facadeView.SealedChest }
 		facadeView.ActivityTimerId = _TimerService:SetTimerRepeat(function()
+			if not facadeView.SessionActive or not facadeView.ScreenRoot.Enable or facadeView.ActiveActivity == nil then
+				_TimerService:ClearTimer(facadeView.ActivityTimerId)
+				facadeView.ActivityTimerId = 0
+				return
+			end
 			local elapsed = _UtilLogic.ElapsedSeconds - startedAt
 			_ManualExplorationActivityPresenterLogic:ApplyMiniGameResultProgress(resultKind, elapsed, dto, resultView)
 			if elapsed >= dto.submitSeconds then

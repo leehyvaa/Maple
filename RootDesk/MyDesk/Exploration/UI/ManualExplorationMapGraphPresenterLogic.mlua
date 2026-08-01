@@ -37,6 +37,8 @@ script ManualExplorationMapGraphPresenterLogic extends Logic
 			log("DE-MANUAL OPEN_DUPLICATE_IGNORED squad=" .. tostring(view.SelectedSquadId))
 			return
 		end
+		view:ResetTransientPresentation("OPEN")
+		_ExpeditionPresentationUILogic:ReleaseCombatPresentation("MANUAL_OPEN")
 		if payloadJson ~= nil and payloadJson ~= "" then
 			local selection = _HttpService:JSONDecode(payloadJson)
 			view.SelectedDungeonId = selection.dungeonId or view.SelectedDungeonId
@@ -257,6 +259,7 @@ script ManualExplorationMapGraphPresenterLogic extends Logic
 		-- Starts gathering presentation and records its owned runtime state.
 		view:ClearPresentationTimers()
 		view.ActiveActivity = activity
+		view:SetActivityActorsEnabled(true, "GATHER_START")
 		local gatheringView = { mapWindow = view:GetMapWindow(), activityRoot = view.ActivityRoot,
 			eventRoot = view.EventRoot, miniGamePopup = view.MiniGamePopup, trapNotice = view.TrapNotice,
 			titleText = view.ActivityTitle, logText = view.ActivityLog, ore1 = view.Ore1, ore2 = view.Ore2,
@@ -266,6 +269,11 @@ script ManualExplorationMapGraphPresenterLogic extends Logic
 		local startedAt = _UtilLogic.ElapsedSeconds
 		local trapShown = false
 		view.ActivityTimerId = _TimerService:SetTimerRepeat(function()
+			if not view.SessionActive or not view.ScreenRoot.Enable or view.ActiveActivity ~= activity then
+				_TimerService:ClearTimer(view.ActivityTimerId)
+				view.ActivityTimerId = 0
+				return
+			end
 			local elapsed = _UtilLogic.ElapsedSeconds - startedAt
 			local frame = _ManualExplorationActivityPresenterLogic:BuildGatheringFrame(activity, elapsed, trapShown)
 			if frame.showTrap then
@@ -352,6 +360,7 @@ script ManualExplorationMapGraphPresenterLogic extends Logic
 		-- Updates client presentation state for continue gathering after trap.
 		view:ClearPresentationTimers()
 		view.ActiveActivity = activity
+		view:SetActivityActorsEnabled(true, "GATHER_CONTINUE")
 		local mapWindow = view:GetMapWindow()
 		if isvalid(mapWindow) then
 			mapWindow.Enable = false
@@ -365,6 +374,9 @@ script ManualExplorationMapGraphPresenterLogic extends Logic
 			or _PresentationCopyCatalogLogic:Text("ui.manual.115")
 		view.ActivityTimerId = _TimerService:SetTimerOnce(function()
 			view.ActivityTimerId = 0
+			if not view.SessionActive or not view.ScreenRoot.Enable or view.ActiveActivity ~= activity then
+				return
+			end
 			view:OpenMiniGame(activity.miniGameKind)
 		end, _ManualExplorationPresentationCatalogLogic:GetNumber("GATHER_CONTINUE_DELAY_SECONDS"))
 		log("DE-GATHER TRAP_CONTINUE node=" .. tostring(activity.nodeId)

@@ -76,6 +76,84 @@ script ExpeditionCombatSessionOrchestratorLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method void ReleaseCombatPresentation(any facade, string reason)
+		-- Releases every combat-owned visual, timer, and replay identity before screen handoff.
+		local facadeView = facade
+		local owner = facadeView.ReplayOwner or ""
+		self:ClearPostCombatTransitionTimer(facade)
+		_CombatReplayDirectorLogic:StopReplay()
+		facadeView:InvalidateReplaySession()
+		_MonsterNodeCombatFSMLogic:Stop()
+		self:StopMotionInterpolation(facade)
+		facadeView:ClearAllUnitMotionTimers()
+		facadeView:ClearAllProjectileTimers()
+		facadeView:ClearAllDeathHideTimers()
+		if facadeView.TransientTimerId > 0 then
+			_TimerService:ClearTimer(facadeView.TransientTimerId)
+		end
+		facadeView.TransientTimerId = 0
+		if facadeView.EffectTimerId > 0 then
+			_TimerService:ClearTimer(facadeView.EffectTimerId)
+		end
+		facadeView.EffectTimerId = 0
+		if facadeView.CombatIntroTimerId > 0 then
+			_TimerService:ClearTimer(facadeView.CombatIntroTimerId)
+		end
+		facadeView.CombatIntroTimerId = 0
+		facadeView:SetCombatPresentation(false)
+		local partyActors = { facadeView.GuardianAvatar, facadeView.ScoutAvatar, facadeView.MageAvatar }
+		local rivalActors = { facadeView.Rival1Avatar, facadeView.Rival2Avatar, facadeView.Rival3Avatar }
+		local transientEntities = { facadeView.SkillEffectEntity, facadeView.ArrowProjectileEntity,
+			facadeView.MagicProjectileEntity, facadeView.AmbushSlash }
+		for _, entity in ipairs(partyActors) do
+			if isvalid(entity) then entity.Enable = false end
+		end
+		for _, entity in ipairs(rivalActors) do
+			if isvalid(entity) then entity.Enable = false end
+		end
+		for _, entity in ipairs(transientEntities) do
+			if isvalid(entity) then entity.Enable = false end
+		end
+		local partyHp = { facadeView.GuardianHP, facadeView.ScoutHP, facadeView.MageHP }
+		local rivalHp = { facadeView.SlimeHP, facadeView.Monster2HP, facadeView.Monster3HP }
+		for _, entity in ipairs(partyHp) do
+			if isvalid(entity) then entity.Enable = false end
+		end
+		for _, entity in ipairs(rivalHp) do
+			if isvalid(entity) then entity.Enable = false end
+		end
+		if isvalid(facadeView.BattlePanel) then facadeView.BattlePanel.Enable = false end
+		if isvalid(facadeView.AvatarStage) then facadeView.AvatarStage.Enable = false end
+		if isvalid(facadeView.MainWindow) then facadeView.MainWindow.Enable = false end
+		if isvalid(facadeView.NodeScreen) then facadeView.NodeScreen.Enable = false end
+		if facadeView.ReplayExitButton ~= nil and isvalid(facadeView.ReplayExitButton.Entity) then
+			facadeView.ReplayExitButton.Entity.Enable = false
+		end
+		if facadeView.SpeedButton ~= nil and isvalid(facadeView.SpeedButton.Entity) then
+			facadeView.SpeedButton.Entity.Enable = false
+		end
+		facadeView.ReplayComplete = false
+		facadeView.ReplayOwner = ""
+		facadeView.CombatPresentationKind = "MONSTER"
+		facadeView.CombatIntroHideOpponents = false
+		facadeView.ReplayContextDirty = true
+		local partyDisabled = true
+		local rivalDisabled = true
+		for _, entity in ipairs(partyActors) do
+			if isvalid(entity) and entity.Enable then partyDisabled = false end
+		end
+		for _, entity in ipairs(rivalActors) do
+			if isvalid(entity) and entity.Enable then rivalDisabled = false end
+		end
+		log("DE-PRESENTATION COMBAT_STAGE_RELEASED reason=" .. tostring(reason)
+			.. " owner=" .. tostring(owner)
+			.. " stage=" .. tostring(isvalid(facadeView.AvatarStage) and facadeView.AvatarStage.Enable or false)
+			.. " battlePanel=" .. tostring(isvalid(facadeView.BattlePanel) and facadeView.BattlePanel.Enable or false)
+			.. " partyActors=" .. tostring(partyDisabled)
+			.. " rivalActors=" .. tostring(rivalDisabled))
+	end
+
+	@ExecSpace("ClientOnly")
 	method void BeginCombatReplay(any facade, table replay)
 		local facadeView = facade
 		self:ClearPostCombatTransitionTimer(facade)
@@ -133,15 +211,7 @@ script ExpeditionCombatSessionOrchestratorLogic extends Logic
 			if not facadeView.ReplayComplete or facadeView.ReplayOwner ~= completedOwner then
 				return
 			end
-			if completedOwner == "AUTO" then
-				facadeView.BattlePanel.Enable = false
-				facadeView.AvatarStage.Enable = false
-				facadeView.MainWindow.Enable = false
-				facadeView.NodeScreen.Enable = false
-				if not Environment:IsPublishedPlay() then
-					log("DE-PRESENTATION AUTO_BATTLE_VIEW_RELEASED")
-				end
-			end
+			self:ReleaseCombatPresentation(facade, "POST_COMBAT_" .. completedOwner)
 			if not Environment:IsPublishedPlay() then
 				log("DE-PRESENTATION POST_COMBAT_AUTO_TRANSITION owner=" .. completedOwner
 					.. " delay=" .. tostring(facadeView.PostCombatTransitionSeconds))
@@ -264,6 +334,11 @@ script ExpeditionCombatSessionOrchestratorLogic extends Logic
 		local payload = _UIPresentationEventBusLogic:DecodePresentationEnvelope(event.Topic,
 			event.Action, event.PayloadJson, "REPLAY")
 		if payload == nil then
+			return
+		end
+		if event.Action ~= "BEGIN" and _CombatReplayDirectorLogic.ReplayData == nil then
+			log("DE-PRESENTATION REPLAY_EVENT_DROPPED action=" .. tostring(event.Action)
+				.. " reason=NO_ACTIVE_REPLAY")
 			return
 		end
 		if event.Action == "BEGIN" then
