@@ -370,3 +370,8 @@ agbrowse나 CodexPro 경로를 사용하지 말고, 이들은 기존 실행의 �
 독립 계획 검토, 선택적 Web Multi 단계 또는 최종 결정론적 게이트가 필요하면
 comprehensive를 선택한다. 같은 프로젝트의 웹 제출은 직렬화하고, ChatGPT 설정이나
 앱 선택을 요청마다 자동 변경하지 않는다.
+
+comprehensive 실행이 `ok=false`, `attention_required`, `task_complete=false` 중 하나를
+반환하면 해당 작업을 즉시 중단하고 정확한 차단 원인을 보고한다. 로컬 Codex가 구현·테스트·
+완료 보고를 대신하거나 새 워크플로를 만들면 안 된다. `local_fallback_allowed=false`는
+프로젝트의 다른 절차보다 우선한다.

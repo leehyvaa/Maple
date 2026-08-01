@@ -155,8 +155,72 @@ script ExpeditionMaintenanceRosterPolicyLogic extends Logic
 				or bonuses.weaponType
 				or "-")
 			.. "\n" .. _PresentationCopyCatalogLogic:Text("ui.maintenance.137") .. " " .. tostring(bonuses.rangeMilli or 0)
+			.. "\n\n설명: "
+			.. tostring(item.description or item.descriptionText
+			or (self:SlotLabel(item.slot or "") .. " 장비입니다. 장착한 대원의 전투 능력치를 높입니다."))
 			.. _PresentationCopyCatalogLogic:Text("ui.maintenance.085") .. self:DisplayItem(snapshot,
 				item.boundCharacterId or "")
+	end
+
+	@ExecSpace("ClientOnly")
+	method string EquipmentIconRuid(table item)
+		-- Resolves the icon from the authored EquipmentVisualData mapping.
+		if item == nil then
+			return ""
+		end
+		local visual = _PresentationAssetCatalogLogic:GetEquipmentVisual(item.templateId or "")
+		return visual ~= nil and (visual.iconImageRuid or "") or ""
+	end
+
+	@ExecSpace("ClientOnly")
+	method string EquippedOwnerName(table snapshot, string itemId)
+		-- Finds the character currently owning an equipment instance in the authoritative snapshot.
+		if itemId == nil or itemId == "" then
+			return ""
+		end
+		local inventory = snapshot ~= nil and snapshot.inventory or nil
+		local equippedByCharacter = inventory ~= nil and inventory.equippedByCharacter or nil
+		if type(equippedByCharacter) == "table" then
+			for characterId, slots in pairs(equippedByCharacter) do
+				-- The inventory map also carries schemaVersion metadata; only slot tables are owners.
+				if type(slots) == "table" then
+					if slots.weapon == itemId or slots.armor == itemId or slots.accessory == itemId then
+						return self:CharacterNameById(snapshot, characterId)
+					end
+				end
+			end
+		end
+		local item = inventory ~= nil and inventory.items ~= nil and inventory.items[itemId] or nil
+		if item ~= nil and item.boundCharacterId ~= nil and item.boundCharacterId ~= "" then
+			return self:CharacterNameById(snapshot, item.boundCharacterId)
+		end
+		return ""
+	end
+
+	@ExecSpace("ClientOnly")
+	method table BuildEquipmentGrid(table snapshot, string selectedCharacterId, string selectedItemId, string selectedSlot, table itemIdsBySlot)
+		-- Builds the owned-only equipment grid for one category.
+		local slots = {}
+		local category = selectedSlot ~= "" and selectedSlot or "WEAPON"
+		local ids = itemIdsBySlot ~= nil and itemIdsBySlot[category] or {}
+		local inventory = snapshot ~= nil and snapshot.inventory or {}
+		local equipped = inventory.equippedByCharacter ~= nil and inventory.equippedByCharacter[selectedCharacterId] or nil
+		local equippedField = category == "WEAPON" and "weapon" or (category == "ARMOR" and "armor" or "accessory")
+		local selectedEquippedId = equipped ~= nil and (equipped[equippedField] or "") or ""
+		for index = 1, 20 do
+			local itemId = ids ~= nil and ids[index] or nil
+			local item = itemId ~= nil and inventory.items ~= nil and inventory.items[itemId] or nil
+			local entry = { visible = item ~= nil, itemId = itemId or "", name = "", ownerName = "",
+				iconRuid = "", equippedBySelectedCharacter = false, selected = itemId == selectedItemId }
+			if item ~= nil then
+				entry.name = self:EquipmentDisplayName(item)
+				entry.ownerName = self:EquippedOwnerName(snapshot, itemId)
+				entry.iconRuid = self:EquipmentIconRuid(item)
+				entry.equippedBySelectedCharacter = selectedEquippedId ~= "" and selectedEquippedId == itemId
+			end
+			slots[index] = entry
+		end
+		return slots
 	end
 
 	@ExecSpace("ClientOnly")
@@ -293,7 +357,8 @@ script ExpeditionMaintenanceRosterPolicyLogic extends Logic
 		if character == nil then
 			return nil
 		end
-		local dto = { appearance = character.renderAppearance or character.appearance, itemButtons = {} }
+		local dto = { appearance = character.renderAppearance or character.appearance, itemButtons = {},
+			selectedItemId = selectedItemId or "" }
 		if characterIds ~= nil and #characterIds > 0 then
 			local previousIndex = characterIndex - 1
 			if previousIndex < 1 then

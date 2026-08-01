@@ -151,6 +151,52 @@ script ExpeditionMaintenancePresenterLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method void ApplyEquipmentGridTile(ButtonComponent buttonIn, table slot, table frameRuids)
+		local button = buttonIn
+		if button == nil or not isvalid(button.Entity) then
+			return
+		end
+		local icon = button.Entity:GetChildByName("Icon", false)
+		local nameLabel = button.Entity:GetChildByName("NameLabel", false)
+		local ownerLabel = button.Entity:GetChildByName("OwnerLabel", false)
+		if slot == nil or slot.visible ~= true then
+			button.Entity.Enable = false
+			if isvalid(icon) then icon.Enable = false end
+			if isvalid(nameLabel) then nameLabel.TextGUIRendererComponent.Text = "" end
+			if isvalid(ownerLabel) then ownerLabel.TextGUIRendererComponent.Text = "" end
+			return
+		end
+		button.Entity.Enable = true
+		button.Entity.SpriteGUIRendererComponent.ImageRUID = DataRef(slot.equippedBySelectedCharacter
+			and frameRuids.active or frameRuids.inactive)
+		if isvalid(icon) then
+			local hasIcon = (slot.iconRuid or "") ~= ""
+			icon.Enable = hasIcon
+			if hasIcon then
+				icon.SpriteGUIRendererComponent.ImageRUID = DataRef(slot.iconRuid)
+				log("DE-MAINT EQUIPMENT_ICON item=" .. tostring(slot.itemId) .. " ruid=" .. slot.iconRuid)
+			end
+		end
+		if isvalid(nameLabel) then
+			nameLabel.TextGUIRendererComponent.Text = slot.name or ""
+		end
+		if isvalid(ownerLabel) then
+			ownerLabel.TextGUIRendererComponent.Text = slot.ownerName ~= "" and slot.ownerName or "-"
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ApplyEquipmentGrid(table slots, table buttons)
+		local frameRuids = {
+			active = _PresentationAssetCatalogLogic:GetRuid("UI.SELECTION.ACTIVE"),
+			inactive = _PresentationAssetCatalogLogic:GetRuid("UI.SELECTION.INACTIVE")
+		}
+		for index, button in ipairs(buttons or {}) do
+			self:ApplyEquipmentGridTile(button, slots ~= nil and slots[index] or nil, frameRuids)
+		end
+	end
+
+	@ExecSpace("ClientOnly")
 	method void ApplyMain(table dto, table viewIn)
 		local view = viewIn
 		-- Updates client presentation state for apply main.
@@ -173,12 +219,27 @@ script ExpeditionMaintenancePresenterLogic extends Logic
 		view.characterStatsText.Text = dto.characterStats
 		view.characterStatusText.Text = dto.characterStatus
 		view.equipmentText.Text = dto.equipment
+		if isvalid(view.equipmentText.Entity) then
+			view.equipmentText.Entity.Enable = view.equipmentCategory == nil or view.equipmentCategory == ""
+		end
 		if dto.itemInfo ~= nil then
 			view.itemInfoText.Text = dto.itemInfo
 		end
-		view.weaponButton.Entity.TextGUIRendererComponent.Text = dto.itemButtons.WEAPON
-		view.armorButton.Entity.TextGUIRendererComponent.Text = dto.itemButtons.ARMOR
-		view.accessoryButton.Entity.TextGUIRendererComponent.Text = dto.itemButtons.ACCESSORY
+		if view.equipmentCategory ~= nil and view.equipmentCategory ~= "" then
+			view.weaponButton.Entity.TextGUIRendererComponent.Text = "무기"
+			view.armorButton.Entity.TextGUIRendererComponent.Text = "방어구"
+			view.accessoryButton.Entity.TextGUIRendererComponent.Text = "장신구"
+		end
+		self:SetSelectionVisual(view.weaponButton, dto.equipmentCategory == "WEAPON")
+		self:SetSelectionVisual(view.armorButton, dto.equipmentCategory == "ARMOR")
+		self:SetSelectionVisual(view.accessoryButton, dto.equipmentCategory == "ACCESSORY")
+		self:ApplyEquipmentGrid(dto.equipmentGrid, view.equipmentGridButtons)
+		if view.equipButton ~= nil and isvalid(view.equipButton) then
+			view.equipButton.Entity.Enable = dto.selectedItemId ~= "" and dto.selectedItemEquippedBySelectedCharacter ~= true
+		end
+		if view.unequipButton ~= nil and isvalid(view.unequipButton) then
+			view.unequipButton.Entity.Enable = dto.selectedItemId ~= "" and dto.selectedItemEquippedBySelectedCharacter == true
+		end
 	end
 
 	@ExecSpace("ClientOnly")

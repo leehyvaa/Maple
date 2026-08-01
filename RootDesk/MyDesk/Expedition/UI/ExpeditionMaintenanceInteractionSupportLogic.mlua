@@ -44,6 +44,26 @@ script ExpeditionMaintenanceInteractionSupportLogic extends Logic
 		return slots[index]
 	end
 
+
+	@ExecSpace("ClientOnly")
+	method ButtonComponent SupportGetEquipmentGridSlotButton(string sessionKey, integer index)
+		local view = self:GetRegisteredView(sessionKey)
+		if view == nil then return end
+		return self:ResolveEquipmentGridSlot(view, index)
+	end
+
+	@ExecSpace("ClientOnly")
+	method ButtonComponent ResolveEquipmentGridSlot(ExpeditionMaintenanceUILogic view, integer index)
+		local slots = {
+			view.EquipmentGridSlot1, view.EquipmentGridSlot2, view.EquipmentGridSlot3, view.EquipmentGridSlot4,
+			view.EquipmentGridSlot5, view.EquipmentGridSlot6, view.EquipmentGridSlot7, view.EquipmentGridSlot8,
+			view.EquipmentGridSlot9, view.EquipmentGridSlot10, view.EquipmentGridSlot11, view.EquipmentGridSlot12,
+			view.EquipmentGridSlot13, view.EquipmentGridSlot14, view.EquipmentGridSlot15, view.EquipmentGridSlot16,
+			view.EquipmentGridSlot17, view.EquipmentGridSlot18, view.EquipmentGridSlot19, view.EquipmentGridSlot20
+		}
+		return slots[index]
+	end
+
 	@ExecSpace("ClientOnly")
 	method void SupportResetSession(string sessionKey)
 		-- Releases the session timer when another screen takes over presentation.
@@ -114,6 +134,12 @@ script ExpeditionMaintenanceInteractionSupportLogic extends Logic
 		view.EquipButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.equip)
 		view.UnequipButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.unequip)
 		view.DismantleButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.dismantle)
+		for index, slotHandler in pairs(view.Handlers.equipmentGridSlots or {}) do
+			local button = view:GetEquipmentGridSlotButton(index)
+			if isvalid(button) then
+				button.Entity:DisconnectEvent(ButtonClickEvent, slotHandler)
+			end
+		end
 		if view.Handlers.growthPolicy ~= nil then
 			view.GrowthPolicyButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.growthPolicy)
 			view.Handlers.growthPolicy = nil
@@ -183,6 +209,19 @@ script ExpeditionMaintenanceInteractionSupportLogic extends Logic
 			local dto = _ExpeditionMaintenanceRosterPolicyLogic:BuildMainView(
 				view.Snapshot, view.SelectedCharacterId, view.SelectedItemId,
 				view.CharacterIds, view.CharacterIndex, view.ItemIdsBySlot, view.ItemIndexBySlot)
+			if tab == "EQUIPMENT" then
+				local equipmentCategory = view.EquipmentBrowseSlot ~= "" and view.EquipmentBrowseSlot or view.SelectedSlot
+				dto.equipmentCategory = equipmentCategory ~= "" and equipmentCategory or "WEAPON"
+				local inventory = view.Snapshot.inventory or {}
+				local slots = inventory.equippedByCharacter ~= nil and inventory.equippedByCharacter[view.SelectedCharacterId]
+					or { weapon = "", armor = "", accessory = "" }
+				local equippedField = dto.equipmentCategory == "WEAPON" and "weapon"
+					or (dto.equipmentCategory == "ARMOR" and "armor" or "accessory")
+				local equippedId = slots ~= nil and (slots[equippedField] or "") or ""
+				dto.selectedItemEquippedBySelectedCharacter = view.SelectedItemId ~= "" and equippedId == view.SelectedItemId
+				dto.equipmentGrid = _ExpeditionMaintenanceRosterPolicyLogic:BuildEquipmentGrid(
+					view.Snapshot, view.SelectedCharacterId, view.SelectedItemId, dto.equipmentCategory, view.ItemIdsBySlot)
+			end
 			if tab == "CHARACTER" then
 				view.GuardianAvatar.Enable = false
 				view.MageAvatar.Enable = false
@@ -195,7 +234,10 @@ script ExpeditionMaintenanceInteractionSupportLogic extends Logic
 				characterNameText = view.CharacterNameText, characterStatsText = view.CharacterStatsText,
 				characterStatusText = view.CharacterStatusText, equipmentText = view.EquipmentText,
 				itemInfoText = view.ItemInfoText, weaponButton = view.WeaponItemButton,
-				armorButton = view.ArmorItemButton, accessoryButton = view.AccessoryItemButton
+				armorButton = view.ArmorItemButton, accessoryButton = view.AccessoryItemButton,
+				equipmentGridButtons = view:GetEquipmentGridSlotButtons(),
+				equipmentCategory = view.EquipmentBrowseSlot ~= "" and view.EquipmentBrowseSlot or view.SelectedSlot,
+				equipButton = view.EquipButton, unequipButton = view.UnequipButton
 			})
 		elseif tab == "GROWTH" then
 			view:RenderGrowth()
@@ -215,7 +257,10 @@ script ExpeditionMaintenanceInteractionSupportLogic extends Logic
 
 		-- Switches one management content page and hides the character rail on the full-width special page.
 		view.CurrentTab = tab
-		if tab ~= "EQUIPMENT" then
+		if tab == "EQUIPMENT" then
+			local category = view.EquipmentBrowseSlot ~= "" and view.EquipmentBrowseSlot or (view.SelectedSlot ~= "" and view.SelectedSlot or "WEAPON")
+			self:SupportSelectEquipmentCategory(view, category)
+		else
 			view.EquipmentBrowseSlot = ""
 		end
 		view:SetTabVisual(view.CharacterTabButton, tab == "CHARACTER")
@@ -234,33 +279,34 @@ script ExpeditionMaintenanceInteractionSupportLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method void SupportSelectEquipmentCategory(ExpeditionMaintenanceUILogic view, string slot)
+		local category = slot ~= "" and slot or "WEAPON"
+		local ids = view.ItemIdsBySlot ~= nil and view.ItemIdsBySlot[category] or {}
+		view.EquipmentBrowseSlot = category
+		view.SelectedSlot = category
+		view.PendingDismantleItemId = ""
+		local selectedItem = view.Snapshot ~= nil and view.Snapshot.inventory ~= nil
+			and view.Snapshot.inventory.items ~= nil and view.Snapshot.inventory.items[view.SelectedItemId] or nil
+		if selectedItem == nil or selectedItem.slot ~= category then
+			local equippedField = category == "WEAPON" and "weapon" or (category == "ARMOR" and "armor" or "accessory")
+			local slots = view.Snapshot ~= nil and view.Snapshot.inventory ~= nil
+				and view.Snapshot.inventory.equippedByCharacter ~= nil
+				and view.Snapshot.inventory.equippedByCharacter[view.SelectedCharacterId] or nil
+			local equippedId = slots ~= nil and (slots[equippedField] or "") or ""
+			view.SelectedItemId = equippedId ~= "" and equippedId or (ids[1] or "")
+		end
+		if #ids == 0 then
+			view.SelectedItemId = ""
+		end
+	end
+
+	@ExecSpace("ClientOnly")
 	method void SupportOpenEquipmentBrowser(string sessionKey, string slot)
 		local view = self:GetRegisteredView(sessionKey)
 		if view == nil then return end
 
-		-- Opens the left rail as an inventory list for one equipment slot.
-		local ids = view.ItemIdsBySlot ~= nil and view.ItemIdsBySlot[slot] or nil
-		if ids == nil or #ids == 0 then
-			view.StatusText.Text = view:SlotLabel(slot) .. _PresentationCopyCatalogLogic:Text("ui.maintenance.021")
-			view.EquipmentBrowseSlot = ""
-			view:RefreshRosterButtons()
-			return
-		end
-		view.EquipmentBrowseSlot = slot
-		view.SelectedSlot = slot
-		view.PendingDismantleItemId = ""
-		local equippedField = slot == "WEAPON" and "weapon" or (slot == "ARMOR" and "armor" or "accessory")
-		local slots = view.Snapshot ~= nil and view.Snapshot.inventory ~= nil
-			and view.Snapshot.inventory.equippedByCharacter ~= nil
-			and view.Snapshot.inventory.equippedByCharacter[view.SelectedCharacterId] or nil
-		local equippedId = slots ~= nil and (slots[equippedField] or "") or ""
-		local selectedId = view.SelectedItemId
-		local selectedItem = view.Snapshot ~= nil and view.Snapshot.inventory ~= nil
-			and view.Snapshot.inventory.items ~= nil and view.Snapshot.inventory.items[selectedId] or nil
-		if selectedItem == nil or selectedItem.slot ~= slot then
-			selectedId = equippedId ~= "" and equippedId or ids[1]
-		end
-		view.SelectedItemId = selectedId
+		-- Category buttons now switch the center grid while the left rail stays on squad members.
+		self:SupportSelectEquipmentCategory(view, slot)
 		view.StatusText.Text = view:SlotLabel(slot) .. " · " .. _PresentationCopyCatalogLogic:Text("ui.maintenance.133")
 		view:SelectTab("EQUIPMENT")
 	end
@@ -350,16 +396,7 @@ script ExpeditionMaintenanceInteractionSupportLogic extends Logic
 		local view = self:GetRegisteredView(sessionKey)
 		if view == nil then return end
 
-		-- Updates client presentation state for select roster index.
-		if view.EquipmentBrowseSlot ~= "" then
-			local ids = view.ItemIdsBySlot ~= nil and view.ItemIdsBySlot[view.EquipmentBrowseSlot] or nil
-			local itemId = ids ~= nil and ids[index] or nil
-			if itemId == nil or itemId == "" then
-				return
-			end
-			view:SelectItem(itemId, view.EquipmentBrowseSlot)
-			return
-		end
+		-- The rail always selects a squad member; equipment is selected in the center grid.
 		if view.CharacterIds == nil or view.CharacterIds[index] == nil then
 			return
 		end
@@ -382,7 +419,9 @@ script ExpeditionMaintenanceInteractionSupportLogic extends Logic
 		end
 		view.CustomCharacterId = ""
 		view.PolicyEditorMode = "PRESET"
-		view.EquipmentBrowseSlot = ""
+		if view.CurrentTab ~= "EQUIPMENT" then
+			view.EquipmentBrowseSlot = ""
+		end
 		view:Render()
 	end
 
@@ -401,6 +440,9 @@ script ExpeditionMaintenanceInteractionSupportLogic extends Logic
 		view.SelectedSlot = selection.selectedSlot
 		view.ItemIdsBySlot = selection.itemIdsBySlot
 		view.ItemIndexBySlot = selection.itemIndexBySlot
+		if view.CurrentTab == "EQUIPMENT" then
+			view.EquipmentBrowseSlot = view.EquipmentBrowseSlot ~= "" and view.EquipmentBrowseSlot or view.SelectedSlot
+		end
 		view:RefreshRosterButtons()
 		view.PendingDismantleItemId = ""
 	end

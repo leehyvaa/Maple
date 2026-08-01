@@ -78,6 +78,27 @@ script ExpeditionMaintenanceUILogic extends Logic
 
 	property ButtonComponent AccessoryItemButton = "53711387-9de2-45f1-814e-10698bf49d24"
 
+	property ButtonComponent EquipmentGridSlot1 = "37db649d-1603-44bb-b4d6-951c677f5431"
+	property ButtonComponent EquipmentGridSlot2 = "4e9f6e7c-cccb-478e-8b48-4cdc15957634"
+	property ButtonComponent EquipmentGridSlot3 = "c6e2fe36-3400-40d0-8b87-d4292d3995dc"
+	property ButtonComponent EquipmentGridSlot4 = "780f13ad-92d8-4f5c-bef9-ff5be5cce98f"
+	property ButtonComponent EquipmentGridSlot5 = "55880eaf-8d53-4f35-a746-612569ba6a51"
+	property ButtonComponent EquipmentGridSlot6 = "13ffd35a-0c6d-49ff-a53e-edd175d1b3d3"
+	property ButtonComponent EquipmentGridSlot7 = "d01d4ae2-a499-4ee0-b580-a0b1e99645b2"
+	property ButtonComponent EquipmentGridSlot8 = "9a9c2eda-1f40-487f-bec8-34a77f85901f"
+	property ButtonComponent EquipmentGridSlot9 = "f1bc7294-ac68-4e54-8daa-e2d9732bd597"
+	property ButtonComponent EquipmentGridSlot10 = "97aaf93f-7b05-4d62-92c8-962bdbacc1b2"
+	property ButtonComponent EquipmentGridSlot11 = "73976f8e-179f-4caf-9b37-b853535a88c0"
+	property ButtonComponent EquipmentGridSlot12 = "75121570-9049-4e87-a0c1-b29bb8c84d17"
+	property ButtonComponent EquipmentGridSlot13 = "d7cb4069-0afa-406b-a66a-5a43aa4f0c30"
+	property ButtonComponent EquipmentGridSlot14 = "1ef18b55-98e8-41ae-8118-66283b07e919"
+	property ButtonComponent EquipmentGridSlot15 = "46034e11-02d2-4477-9671-2fdcce558d1d"
+	property ButtonComponent EquipmentGridSlot16 = "bc603610-a61d-4d2b-ba07-1709bfd06346"
+	property ButtonComponent EquipmentGridSlot17 = "636ce019-122c-4bb2-b0f0-1e4662cd30d8"
+	property ButtonComponent EquipmentGridSlot18 = "2441c4d5-6e90-4102-9578-b3333c381198"
+	property ButtonComponent EquipmentGridSlot19 = "9880e690-a2b8-422c-b701-7165e0233a6f"
+	property ButtonComponent EquipmentGridSlot20 = "f8a68896-b63d-4cf4-a339-54e6508c204f"
+
 	property ButtonComponent EquipButton = "fe113cf7-256f-47b2-9e5e-e6614c51fb5b"
 
 	property ButtonComponent UnequipButton = "8d4282da-ad58-4162-9b33-71932aeaaf93"
@@ -365,14 +386,7 @@ script ExpeditionMaintenanceUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void RefreshRosterButtons()
-		-- Updates client presentation state for refresh roster buttons.
-		if self.EquipmentBrowseSlot ~= "" then
-			local ids = self.ItemIdsBySlot ~= nil and self.ItemIdsBySlot[self.EquipmentBrowseSlot] or {}
-			local entries = _ExpeditionMaintenanceRosterPolicyLogic:BuildItemRosterEntries(
-				self.Snapshot, ids, self.SelectedItemId, #self.RosterButtons)
-			_ExpeditionMaintenancePresenterLogic:ApplyRosterEntries(entries, self.RosterButtons)
-			return
-		end
+		-- The left rail is always the squad-member selector, including the equipment tab.
 		local entries = _ExpeditionMaintenanceRosterPolicyLogic:BuildRosterEntries(
 			self.Snapshot, self.CharacterIds, self.SelectedCharacterId, #self.RosterButtons)
 		_ExpeditionMaintenancePresenterLogic:ApplyRosterEntries(entries, self.RosterButtons)
@@ -410,6 +424,38 @@ script ExpeditionMaintenanceUILogic extends Logic
 		self.EquipmentBrowseSlot = slot
 		self.PendingDismantleItemId = ""
 		self:Render()
+	end
+
+
+	@ExecSpace("ClientOnly")
+	method ButtonComponent GetEquipmentGridSlotButton(integer index)
+		-- Resolves one static equipment grid tile in the same order used by the presenter.
+		return _ExpeditionMaintenanceInteractionSupportLogic:SupportGetEquipmentGridSlotButton("default", index)
+	end
+
+	@ExecSpace("ClientOnly")
+	method table GetEquipmentGridSlotButtons()
+		local buttons = {}
+		for index = 1, 20 do
+			local button = self:GetEquipmentGridSlotButton(index)
+			if isvalid(button) then
+				table.insert(buttons, button)
+			end
+		end
+		return buttons
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SelectEquipmentGridSlot(integer index)
+		-- Selects an owned equipment tile without changing the authoritative item state.
+		local slot = self.EquipmentBrowseSlot ~= "" and self.EquipmentBrowseSlot or self.SelectedSlot
+		local ids = self.ItemIdsBySlot ~= nil and self.ItemIdsBySlot[slot] or nil
+		local itemId = ids ~= nil and ids[index] or nil
+		if itemId == nil or itemId == "" then
+			return
+		end
+		self:SelectItem(itemId, slot)
+		log("DE-MAINT EQUIPMENT_GRID_SELECTED slot=" .. tostring(slot) .. " item=" .. tostring(itemId))
 	end
 
 	@ExecSpace("ClientOnly")

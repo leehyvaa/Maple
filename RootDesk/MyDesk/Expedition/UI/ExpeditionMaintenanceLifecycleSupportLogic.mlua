@@ -211,6 +211,17 @@ script ExpeditionMaintenanceLifecycleSupportLogic extends Logic
 		view.Handlers.equip = view.EquipButton.Entity:ConnectEvent(ButtonClickEvent, view.EquipSelected)
 		view.Handlers.unequip = view.UnequipButton.Entity:ConnectEvent(ButtonClickEvent, view.UnequipSelected)
 		view.Handlers.dismantle = view.DismantleButton.Entity:ConnectEvent(ButtonClickEvent, view.DismantleSelected)
+		view.Handlers.equipmentGridSlots = {}
+		for index = 1, 20 do
+			local button = view:GetEquipmentGridSlotButton(index)
+			if isvalid(button) then
+				local slotIndex = index
+				view.Handlers.equipmentGridSlots[index] = button.Entity:ConnectEvent(ButtonClickEvent, function()
+					view:SelectEquipmentGridSlot(slotIndex)
+				end)
+			end
+		end
+		log("DE-MAINT EQUIPMENT_GRID_READY slots=" .. tostring(#view:GetEquipmentGridSlotButtons()))
 	end
 
 	@ExecSpace("ClientOnly")
