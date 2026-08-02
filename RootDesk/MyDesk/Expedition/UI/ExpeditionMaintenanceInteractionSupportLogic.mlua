@@ -6,6 +6,14 @@ script ExpeditionMaintenanceInteractionSupportLogic extends Logic
 	property ButtonComponent EquipmentGridSlot1 = "37db649d-1603-44bb-b4d6-951c677f5431"
 	property GridViewComponent GrowthItemGridView = "7da7a0dd-b227-4d14-8d32-ad4943e5ec38"
 	property table EquipmentGridSlots = nil
+	property string EquipmentGridCategory = ""
+	property table EquipmentVisibleByIndex = nil
+	property table EquipmentVisibleIndexByEntityId = nil
+	property table EquipmentIndexByItemId = nil
+	property table GrowthVisibleByIndex = nil
+	property table GrowthVisibleIndexByEntityId = nil
+	property integer EquipmentFullRefreshCount = 0
+	property integer GrowthFullRefreshCount = 0
 
 	property Entity EquipmentConfirmPopup = "f5a3df27-1997-499b-ada6-cf31908f9a52"
 	property TextGUIRendererComponent EquipmentConfirmMessageText = "8e5a61fb-6837-4a9d-b42e-584da22387e4"
@@ -32,6 +40,7 @@ script ExpeditionMaintenanceInteractionSupportLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void SupportDisconnectGridBindings(table bindings)
+		-- Disconnects every cached GridView click handler.
 		for _, binding in pairs(bindings or {}) do
 			if binding ~= nil and isvalid(binding.entity) and binding.connection ~= nil then
 				binding.entity:DisconnectEvent(ButtonClickEvent, binding.connection)
@@ -40,7 +49,27 @@ script ExpeditionMaintenanceInteractionSupportLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method void SupportBindGridEntity(ExpeditionMaintenanceUILogic view, Entity entity, integer slotIndex, boolean equipment)
+	method void SupportDisconnectGridBinding(ExpeditionMaintenanceUILogic view, Entity entity, boolean equipment)
+		-- Disconnects the click handler owned by one recycled GridView entity.
+		if view == nil or view.Handlers == nil or not isvalid(entity) then
+			return
+		end
+		local tableName = equipment and "equipmentGridBindings" or "growthGridBindings"
+		local bindings = view.Handlers[tableName]
+		local bindingKey = tostring(entity.Id)
+		local binding = bindings ~= nil and bindings[bindingKey] or nil
+		if binding ~= nil and isvalid(binding.entity) and binding.connection ~= nil then
+			binding.entity:DisconnectEvent(ButtonClickEvent, binding.connection)
+		end
+		if bindings ~= nil then
+			bindings[bindingKey] = nil
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SupportBindGridEntity(ExpeditionMaintenanceUILogic view, Entity entity,
+		integer slotIndex, string itemId, boolean equipment)
+		-- Binds one recycled GridView entity to its current DTO identity.
 		if view == nil or not isvalid(entity) then
 			return
 		end
@@ -48,73 +77,220 @@ script ExpeditionMaintenanceInteractionSupportLogic extends Logic
 		local bindingKey = tostring(entity.Id)
 		local tableName = equipment and "equipmentGridBindings" or "growthGridBindings"
 		view.Handlers[tableName] = view.Handlers[tableName] or {}
-		local previous = view.Handlers[tableName][bindingKey]
-		if previous ~= nil and isvalid(previous.entity) and previous.connection ~= nil then
-			previous.entity:DisconnectEvent(ButtonClickEvent, previous.connection)
-		end
+		self:SupportDisconnectGridBinding(view, entity, equipment)
 		local connection
 		if equipment then
+			local capturedItemId = itemId or ""
+			local capturedCategory = self.EquipmentGridCategory
 			connection = entity:ConnectEvent(ButtonClickEvent, function()
-				view:SelectEquipmentGridSlot(slotIndex)
+				if capturedItemId ~= "" then
+					view:SelectItem(capturedItemId, capturedCategory)
+				end
 			end)
 		else
+			local capturedIndex = slotIndex
 			connection = entity:ConnectEvent(ButtonClickEvent, function()
-				view:SelectGrowthSlot(slotIndex)
+				view:SelectGrowthSlot(capturedIndex)
 			end)
 		end
 		view.Handlers[tableName][bindingKey] = { entity = entity, connection = connection }
 	end
 
 	@ExecSpace("ClientOnly")
-	method void SupportConfigureEquipmentGrid(ExpeditionMaintenanceUILogic view, table slots)
+	method void SupportResetVisibleCache(ExpeditionMaintenanceUILogic view, boolean equipment)
+		-- Clears virtualized entity mappings and their click handlers before a full configure.
+		if equipment then
+			self:SupportDisconnectGridBindings(view ~= nil and view.Handlers ~= nil
+				and view.Handlers.equipmentGridBindings or nil)
+			if view ~= nil and view.Handlers ~= nil then view.Handlers.equipmentGridBindings = nil end
+			self.EquipmentVisibleByIndex = {}
+			self.EquipmentVisibleIndexByEntityId = {}
+		else
+			self:SupportDisconnectGridBindings(view ~= nil and view.Handlers ~= nil
+				and view.Handlers.growthGridBindings or nil)
+			if view ~= nil and view.Handlers ~= nil then view.Handlers.growthGridBindings = nil end
+			self.GrowthVisibleByIndex = {}
+			self.GrowthVisibleIndexByEntityId = {}
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SupportRegisterVisibleEntity(ExpeditionMaintenanceUILogic view,
+		integer slotIndex, Entity entity, boolean equipment)
+		-- Registers a recycled entity while removing stale forward and reverse mappings.
+		if not isvalid(entity) then return end
+		local byIndex = equipment and self.EquipmentVisibleByIndex or self.GrowthVisibleByIndex
+		local byEntity = equipment and self.EquipmentVisibleIndexByEntityId or self.GrowthVisibleIndexByEntityId
+		local entityId = tostring(entity.Id)
+		local previousIndex = byEntity[entityId]
+		if previousIndex ~= nil and previousIndex ~= slotIndex then
+			byIndex[previousIndex] = nil
+		end
+		local previousEntity = byIndex[slotIndex]
+		if isvalid(previousEntity) and tostring(previousEntity.Id) ~= entityId then
+			byEntity[tostring(previousEntity.Id)] = nil
+			self:SupportDisconnectGridBinding(view, previousEntity, equipment)
+		end
+		byIndex[slotIndex] = entity
+		byEntity[entityId] = slotIndex
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean SupportClearVisibleEntity(ExpeditionMaintenanceUILogic view,
+		integer slotIndex, Entity entity, boolean equipment)
+		-- Removes a recycled entity only when both mapping directions still agree.
+		if not isvalid(entity) then return false end
+		local byIndex = equipment and self.EquipmentVisibleByIndex or self.GrowthVisibleByIndex
+		local byEntity = equipment and self.EquipmentVisibleIndexByEntityId or self.GrowthVisibleIndexByEntityId
+		local entityId = tostring(entity.Id)
+		if byIndex == nil or byEntity == nil or byIndex[slotIndex] ~= entity
+				or byEntity[entityId] ~= slotIndex then
+			return false
+		end
+		byIndex[slotIndex] = nil
+		byEntity[entityId] = nil
+		self:SupportDisconnectGridBinding(view, entity, equipment)
+		return true
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SupportApplyVisibleSelection(integer slotIndex, boolean selected, boolean equipment)
+		-- Applies selection to a visible tile without invoking GridView OnRefresh.
+		local byIndex = equipment and self.EquipmentVisibleByIndex or self.GrowthVisibleByIndex
+		local byEntity = equipment and self.EquipmentVisibleIndexByEntityId or self.GrowthVisibleIndexByEntityId
+		local entity = byIndex ~= nil and byIndex[slotIndex] or nil
+		if not isvalid(entity) then
+			if byIndex ~= nil then byIndex[slotIndex] = nil end
+			return
+		end
+		local entityId = tostring(entity.Id)
+		if byEntity == nil or byEntity[entityId] ~= slotIndex then
+			byIndex[slotIndex] = nil
+			return
+		end
+		if equipment then
+			_ExpeditionMaintenancePresenterLogic:ApplyEquipmentSelectionState(entity, selected)
+		else
+			_ExpeditionMaintenancePresenterLogic:ApplyGrowthSelectionState(entity, selected)
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SupportConfigureEquipmentGrid(ExpeditionMaintenanceUILogic view, table slots, string category)
+		-- Configures the virtualized equipment grid for one deterministic category list.
 		if view == nil or not isvalid(self.EquipmentGridView) or not isvalid(self.EquipmentGridSlot1) then
 			return
 		end
+		self:SupportResetVisibleCache(view, true)
 		self.EquipmentGridSlots = slots or {}
+		self.EquipmentGridCategory = category or ""
+		self.EquipmentIndexByItemId = {}
+		for index, slot in ipairs(self.EquipmentGridSlots) do
+			if slot ~= nil and slot.itemId ~= nil and slot.itemId ~= "" then
+				self.EquipmentIndexByItemId[slot.itemId] = index
+			end
+		end
 		self.EquipmentGridView.ItemEntity = self.EquipmentGridSlot1.Entity
 		self.EquipmentGridView.OnRefresh = function(index, entity)
 			local slotIndex = index + 1
-			_ExpeditionMaintenancePresenterLogic:ApplyEquipmentGridEntity(
-				entity, self.EquipmentGridSlots[slotIndex])
-			self:SupportBindGridEntity(view, entity, slotIndex, true)
+			local slot = self.EquipmentGridSlots[slotIndex]
+			self:SupportRegisterVisibleEntity(view, slotIndex, entity, true)
+			_ExpeditionMaintenancePresenterLogic:ApplyEquipmentGridEntity(entity, slot)
+			self:SupportBindGridEntity(view, entity, slotIndex, slot ~= nil and slot.itemId or "", true)
 		end
 		self.EquipmentGridView.OnClear = function(index, entity)
-			_ExpeditionMaintenancePresenterLogic:ApplyEquipmentGridEntity(entity, nil)
+			local slotIndex = index + 1
+			if self:SupportClearVisibleEntity(view, slotIndex, entity, true) then
+				_ExpeditionMaintenancePresenterLogic:ApplyEquipmentGridEntity(entity, nil)
+			end
 		end
 		self.EquipmentGridView.TotalCount = #self.EquipmentGridSlots
+		self.EquipmentFullRefreshCount += 1
 		self.EquipmentGridView:Refresh(true, true)
 		log("DE-MAINT EQUIPMENT_GRID_READY total=" .. tostring(#self.EquipmentGridSlots)
-			.. " virtualized=true")
+			.. " virtualized=true fullRefresh=" .. tostring(self.EquipmentFullRefreshCount))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SupportRefreshEquipmentSelection(string sessionKey, string previousItemId)
+		-- Updates only cached selection flags, visible root frames, and the detail controls.
+		local view = self:GetRegisteredView(sessionKey)
+		if view == nil then return end
+		local category = view.EquipmentBrowseSlot ~= "" and view.EquipmentBrowseSlot or view.SelectedSlot
+		local previousIndex = self.EquipmentIndexByItemId ~= nil and self.EquipmentIndexByItemId[previousItemId] or nil
+		local selectedIndex = self.EquipmentIndexByItemId ~= nil and self.EquipmentIndexByItemId[view.SelectedItemId] or nil
+		if self.EquipmentGridSlots ~= nil and self.EquipmentGridCategory == category then
+			if previousIndex ~= nil and self.EquipmentGridSlots[previousIndex] ~= nil then
+				self.EquipmentGridSlots[previousIndex].selected = false
+				self:SupportApplyVisibleSelection(previousIndex, false, true)
+			end
+			if selectedIndex ~= nil and self.EquipmentGridSlots[selectedIndex] ~= nil then
+				self.EquipmentGridSlots[selectedIndex].selected = true
+				self:SupportApplyVisibleSelection(selectedIndex, true, true)
+			end
+		else
+			log("DE-MAINT EQUIPMENT_SELECTION_CACHE_SKIP category=" .. tostring(category))
+		end
+		local dto = _ExpeditionMaintenanceRosterPolicyLogic:BuildMainView(
+			view.Snapshot, view.SelectedCharacterId, view.SelectedItemId,
+			view.CharacterIds, view.CharacterIndex)
+		if dto ~= nil then
+			dto.selectedItemEquippedBySelectedCharacter =
+				self:SupportEquippedOwnerId(sessionKey, view.SelectedItemId) == view.SelectedCharacterId
+			_ExpeditionMaintenancePresenterLogic:ApplyEquipmentSelectionDetail(dto, {
+				equipmentTitleText = view.EquipmentTitleText,
+				itemInfoText = view.ItemInfoText,
+				equipButton = view.EquipButton,
+				unequipButton = view.UnequipButton
+			})
+		end
+		log("CHK layer=UI feature=EQUIPMENT_SELECTION previousItem=" .. tostring(previousItemId)
+			.. " currentItem=" .. tostring(view.SelectedItemId)
+			.. " previousIndex=" .. tostring(previousIndex)
+			.. " currentIndex=" .. tostring(selectedIndex)
+			.. " fullRefresh=" .. tostring(self.EquipmentFullRefreshCount))
 	end
 
 	@ExecSpace("ClientOnly")
 	method void SupportConfigureGrowthGrid(string sessionKey, ExpeditionMaintenanceUILogic view, table dto)
+		-- Configures the virtualized growth grid and its recycled entity cache.
 		if view == nil or dto == nil or not isvalid(self.GrowthItemGridView) or not isvalid(view.GrowthItemSlot1) then
 			return
 		end
+		self:SupportResetVisibleCache(view, false)
 		view.GrowthSlotDtos = dto
 		self.GrowthItemGridView.ItemEntity = view.GrowthItemSlot1.Entity
 		self.GrowthItemGridView.OnRefresh = function(index, entity)
 			local slotIndex = index + 1
 			local slots = view.GrowthSlotDtos ~= nil and view.GrowthSlotDtos.slots or {}
+			self:SupportRegisterVisibleEntity(view, slotIndex, entity, false)
 			_ExpeditionMaintenancePresenterLogic:ApplyGrowthGridEntity(
 				entity, slots[slotIndex], slotIndex == view.SelectedGrowthSlotIndex)
-			self:SupportBindGridEntity(view, entity, slotIndex, false)
+			self:SupportBindGridEntity(view, entity, slotIndex, "", false)
 		end
 		self.GrowthItemGridView.OnClear = function(index, entity)
-			_ExpeditionMaintenancePresenterLogic:ApplyGrowthGridEntity(entity, nil, false)
+			local slotIndex = index + 1
+			if self:SupportClearVisibleEntity(view, slotIndex, entity, false) then
+				_ExpeditionMaintenancePresenterLogic:ApplyGrowthGridEntity(entity, nil, false)
+			end
 		end
 		self.GrowthItemGridView.TotalCount = #(dto.slots or {})
+		self.GrowthFullRefreshCount += 1
 		self.GrowthItemGridView:Refresh(true, true)
 		log("DE-MAINT GROWTH_ITEM_GRID_READY total=" .. tostring(self.GrowthItemGridView.TotalCount)
-			.. " virtualized=true")
+			.. " virtualized=true fullRefresh=" .. tostring(self.GrowthFullRefreshCount))
 	end
 
 	@ExecSpace("ClientOnly")
-	method void SupportRefreshGrowthGrid(string sessionKey)
-		if isvalid(self.GrowthItemGridView) then
-			self.GrowthItemGridView:Refresh(false, true)
+	method void SupportRefreshGrowthGrid(string sessionKey, integer previousIndex, integer selectedIndex)
+		-- Updates only visible growth tile root frames; offscreen tiles refresh on reuse.
+		if previousIndex ~= selectedIndex then
+			self:SupportApplyVisibleSelection(previousIndex, false, false)
 		end
+		self:SupportApplyVisibleSelection(selectedIndex, true, false)
+		log("CHK layer=UI feature=GROWTH_SELECTION previousIndex=" .. tostring(previousIndex)
+			.. " currentIndex=" .. tostring(selectedIndex)
+			.. " fullRefresh=" .. tostring(self.GrowthFullRefreshCount))
 	end
 
 
@@ -274,10 +450,8 @@ script ExpeditionMaintenanceInteractionSupportLogic extends Logic
 		if isvalid(self.EquipmentConfirmCancelButton) and view.Handlers.equipmentConfirmCancel ~= nil then
 			self.EquipmentConfirmCancelButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.equipmentConfirmCancel)
 		end
-		self:SupportDisconnectGridBindings(view.Handlers.equipmentGridBindings)
-		self:SupportDisconnectGridBindings(view.Handlers.growthGridBindings)
-		view.Handlers.equipmentGridBindings = nil
-		view.Handlers.growthGridBindings = nil
+		self:SupportResetVisibleCache(view, true)
+		self:SupportResetVisibleCache(view, false)
 		if view.Handlers.growthPolicy ~= nil then
 			view.GrowthPolicyButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.growthPolicy)
 			view.Handlers.growthPolicy = nil
@@ -354,7 +528,7 @@ script ExpeditionMaintenanceInteractionSupportLogic extends Logic
 				dto.selectedItemEquippedBySelectedCharacter = view.SelectedItemId ~= "" and equippedId == view.SelectedItemId
 				dto.equipmentGrid = _ExpeditionMaintenanceRosterPolicyLogic:BuildEquipmentGrid(
 					view.Snapshot, view.SelectedCharacterId, view.SelectedItemId, dto.equipmentCategory, view.ItemIdsBySlot)
-				self:SupportConfigureEquipmentGrid(view, dto.equipmentGrid)
+				self:SupportConfigureEquipmentGrid(view, dto.equipmentGrid, dto.equipmentCategory)
 			end
 			if tab == "CHARACTER" then
 				view.GuardianAvatar.Enable = false

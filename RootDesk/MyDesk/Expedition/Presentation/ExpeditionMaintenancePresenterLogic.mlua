@@ -65,23 +65,23 @@ script ExpeditionMaintenancePresenterLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void ApplyGrowthSlotTile(ButtonComponent buttonIn, table slot, boolean selected, table frameRuids)
+		-- Draws one inventory tile with selection on the root frame and item data in its children.
 		local button = buttonIn
-		-- Draws one inventory tile: item icon inside the square frame, owned count bottom-left.
 		if button == nil or not isvalid(button.Entity) then
 			return
 		end
+		local icon = button.Entity:GetChildByName("Icon", false)
 		if slot == nil then
 			button.Entity.Enable = false
+			if isvalid(icon) then icon.Enable = false end
 			return
 		end
 		button.Entity.Enable = true
 		button.Entity.TextGUIRendererComponent.Text = tostring(slot.count or 0)
-		button.Entity.SpriteGUIRendererComponent.ImageRUID = DataRef(selected
-			and frameRuids.active or frameRuids.inactive)
-		local icon = button.Entity:GetChildByName("Icon", false)
+		button.Entity.SpriteGUIRendererComponent.ImageRUID = DataRef(
+			selected and frameRuids.active or frameRuids.inactive)
 		if isvalid(icon) then
-			-- Toggle the icon sprite so a slot with an empty catalog RUID never shows a stale art
-			-- pulled from an earlier render of the same recycled tile.
+			-- Toggle the icon sprite so a recycled tile never leaks the previous item's art.
 			local hasIcon = (slot.iconRuid or "") ~= ""
 			icon.Enable = hasIcon
 			if hasIcon then
@@ -102,6 +102,17 @@ script ExpeditionMaintenancePresenterLogic extends Logic
 			inactive = _PresentationAssetCatalogLogic:GetRuid("UI.SELECTION.INACTIVE")
 		}
 		self:ApplyGrowthSlotTile(entity.ButtonComponent, slot, selected, frameRuids)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ApplyGrowthSelectionState(Entity entity, boolean selected)
+		-- Changes only the root frame of one visible growth tile.
+		if not isvalid(entity) or not isvalid(entity.SpriteGUIRendererComponent) then
+			return
+		end
+		local assetKey = selected and "UI.SELECTION.ACTIVE" or "UI.SELECTION.INACTIVE"
+		entity.SpriteGUIRendererComponent.ImageRUID = DataRef(
+			_PresentationAssetCatalogLogic:GetRuid(assetKey))
 	end
 
 	@ExecSpace("ClientOnly")
@@ -158,21 +169,27 @@ script ExpeditionMaintenancePresenterLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void ApplyEquipmentGridTile(ButtonComponent buttonIn, table slot, table frameRuids)
+		-- Draws one equipment tile while keeping selection and equipped state independent.
 		local button = buttonIn
 		if button == nil or not isvalid(button.Entity) then
 			return
 		end
 		local icon = button.Entity:GetChildByName("Icon", false)
 		local ownerLabel = button.Entity:GetChildByName("OwnerLabel", false)
+		local equippedBadge = button.Entity:GetChildByName("EquippedBadge", false)
 		if slot == nil or slot.visible ~= true then
 			button.Entity.Enable = false
 			if isvalid(icon) then icon.Enable = false end
 			if isvalid(ownerLabel) then ownerLabel.TextGUIRendererComponent.Text = "" end
+			if isvalid(equippedBadge) then equippedBadge.Enable = false end
 			return
 		end
 		button.Entity.Enable = true
-		button.Entity.SpriteGUIRendererComponent.ImageRUID = DataRef(slot.selected
-			and frameRuids.active or frameRuids.inactive)
+		button.Entity.SpriteGUIRendererComponent.ImageRUID = DataRef(
+			slot.selected == true and frameRuids.active or frameRuids.inactive)
+		if isvalid(equippedBadge) then
+			equippedBadge.Enable = slot.equippedBySelectedCharacter == true
+		end
 		if isvalid(icon) then
 			local hasIcon = (slot.iconRuid or "") ~= ""
 			icon.Enable = hasIcon
@@ -197,6 +214,41 @@ script ExpeditionMaintenancePresenterLogic extends Logic
 			inactive = _PresentationAssetCatalogLogic:GetRuid("UI.SELECTION.INACTIVE")
 		}
 		self:ApplyEquipmentGridTile(entity.ButtonComponent, slot, frameRuids)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ApplyEquipmentSelectionState(Entity entity, boolean selected)
+		-- Changes only the root frame of one visible equipment tile.
+		if not isvalid(entity) or not isvalid(entity.SpriteGUIRendererComponent) then
+			return
+		end
+		local assetKey = selected and "UI.SELECTION.ACTIVE" or "UI.SELECTION.INACTIVE"
+		entity.SpriteGUIRendererComponent.ImageRUID = DataRef(
+			_PresentationAssetCatalogLogic:GetRuid(assetKey))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ApplyEquipmentSelectionDetail(table dto, table viewIn)
+		-- Refreshes only the selected equipment detail and action controls.
+		local view = viewIn
+		if dto == nil or view == nil then
+			return
+		end
+		if view.equipmentTitleText ~= nil and isvalid(view.equipmentTitleText.Entity) then
+			view.equipmentTitleText.Text = dto.equipmentTitle ~= nil and dto.equipmentTitle ~= ""
+				and dto.equipmentTitle or _PresentationCopyCatalogLogic:Text("ui.maintenance.145")
+		end
+		if view.itemInfoText ~= nil and isvalid(view.itemInfoText.Entity) and dto.itemInfo ~= nil then
+			view.itemInfoText.Text = dto.itemInfo
+		end
+		if view.equipButton ~= nil and isvalid(view.equipButton) then
+			view.equipButton.Entity.Enable = dto.selectedItemId ~= ""
+				and dto.selectedItemEquippedBySelectedCharacter ~= true
+		end
+		if view.unequipButton ~= nil and isvalid(view.unequipButton) then
+			view.unequipButton.Entity.Enable = dto.selectedItemId ~= ""
+				and dto.selectedItemEquippedBySelectedCharacter == true
+		end
 	end
 
 	@ExecSpace("ClientOnly")

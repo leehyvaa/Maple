@@ -351,23 +351,26 @@ script ExpeditionMaintenanceUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void SelectItem(string itemId, string slot)
-		-- Updates client presentation state for select item.
+		-- Updates only the old/new equipment tiles and the selected-item detail card.
+		local previousItemId = self.SelectedItemId
 		_ExpeditionMaintenanceInteractionSupportLogic:SupportCancelEquipmentConfirm("default")
 		self.SelectedItemId = itemId
 		self.SelectedSlot = slot
 		self.EquipmentBrowseSlot = slot
-		self:Render()
+		_ExpeditionMaintenanceInteractionSupportLogic:SupportRefreshEquipmentSelection(
+			"default", previousItemId)
 	end
 
 	@ExecSpace("ClientOnly")
 	method void SelectEquipmentGridSlot(integer index)
-		-- Selects an owned equipment tile without changing the authoritative item state.
-		local slot = self.EquipmentBrowseSlot ~= "" and self.EquipmentBrowseSlot or self.SelectedSlot
-		local ids = self.ItemIdsBySlot ~= nil and self.ItemIdsBySlot[slot] or nil
-		local itemId = ids ~= nil and ids[index] or nil
-		if itemId == nil or itemId == "" then
+		-- Selects the item identity carried by the current equipment-grid DTO.
+		local slots = _ExpeditionMaintenanceInteractionSupportLogic.EquipmentGridSlots
+		local entry = slots ~= nil and slots[index] or nil
+		local itemId = entry ~= nil and (entry.itemId or "") or ""
+		if itemId == "" then
 			return
 		end
+		local slot = self.EquipmentBrowseSlot ~= "" and self.EquipmentBrowseSlot or self.SelectedSlot
 		self:SelectItem(itemId, slot)
 		log("DE-MAINT EQUIPMENT_GRID_SELECTED slot=" .. tostring(slot) .. " item=" .. tostring(itemId))
 	end
@@ -495,6 +498,16 @@ script ExpeditionMaintenanceUILogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method table BuildGrowthItemDetailPresenterView()
+		-- Bundles only the selected growth-item detail controls for selection-only refreshes.
+		return {
+			tooltipRoot = self.GrowthItemTooltip, tooltipNameText = self.TooltipNameText,
+			tooltipIcon = self.TooltipIcon,
+			useDetailText = self.UseDetailText, useActionButton = self.UseActionButton
+		}
+	end
+
+	@ExecSpace("ClientOnly")
 	method void RenderGrowthItems()
 		-- Delegates RenderGrowthItems while this class preserves its public compatibility boundary.
 		_ExpeditionMaintenanceLifecycleSupportLogic:SupportRenderGrowthItems("default")
@@ -502,17 +515,20 @@ script ExpeditionMaintenanceUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void SelectGrowthSlot(integer index)
-		-- Focuses one grid tile and re-renders the hover detail card from the cached view model.
+		-- Refreshes only previous/current tiles and the cached detail card.
+		local previousIndex = self.SelectedGrowthSlotIndex
 		local slots = self.GrowthSlotDtos ~= nil and self.GrowthSlotDtos.slots or nil
 		local total = slots ~= nil and #slots or 0
 		self.SelectedGrowthSlotIndex = total > 0 and math.max(1, math.min(index, total)) or 1
-		if self.GrowthSlotDtos ~= nil then
-			self.GrowthSlotDtos.selectedSlotIndex = self.SelectedGrowthSlotIndex
-			_ExpeditionMaintenanceInteractionSupportLogic:SupportRefreshGrowthGrid("default")
-			_ExpeditionMaintenancePresenterLogic:ApplyGrowthItems(self.GrowthSlotDtos, self:BuildGrowthItemsPresenterView())
+		if self.GrowthSlotDtos == nil then
 			return
 		end
-		self:RenderGrowthItems()
+		self.GrowthSlotDtos.selectedSlotIndex = self.SelectedGrowthSlotIndex
+		_ExpeditionMaintenanceInteractionSupportLogic:SupportRefreshGrowthGrid(
+			"default", previousIndex, self.SelectedGrowthSlotIndex)
+		local selectedSlot = slots ~= nil and slots[self.SelectedGrowthSlotIndex] or nil
+		_ExpeditionMaintenancePresenterLogic:ApplyGrowthItemDetailCard(
+			self:BuildGrowthItemDetailPresenterView(), selectedSlot)
 	end
 
 	@ExecSpace("ClientOnly")
