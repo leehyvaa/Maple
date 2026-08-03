@@ -130,6 +130,9 @@ script PlayerRunStateSupportLogic extends Logic
 		if replay ~= nil then
 			result.replay = runState:CopyClientSafe(replay)
 		end
+		if applied.rewardSummaryCandidate ~= nil then
+			result.rewardSummaryCandidate = runState:CopyClientSafe(applied.rewardSummaryCandidate)
+		end
 		return result
 	end
 
@@ -448,6 +451,7 @@ script PlayerRunStateSupportLogic extends Logic
 		end
 		local rivalBattleMeta = applied.stopReason == "RIVAL_REPLAY"
 			and data.run.manual.pendingRivalBattle or nil
+		local rewardBefore = _ManualRewardSummaryDomainLogic:CaptureParty(playerParty)
 		local combatEncounter = self:SupportBuildManualCombatEncounter(data, applied, playerParty, currentNode, percentFull)
 		local battleSeed = data.run.seed + data.run.manual.turn
 		local currentBattleSnapshots = runState:BuildCurrentBattleSnapshots(playerParty, nil)
@@ -467,6 +471,15 @@ script PlayerRunStateSupportLogic extends Logic
 			applied = self:SupportApplyRivalReplayOutcome(data, applied, playerParty, replay, percentCap)
 		else
 			applied = self:SupportApplyMonsterReplayOutcome(data, applied, playerParty, replay, percentFull, bpFull)
+		end
+		if replay.winner == "PARTY" then
+			local sourceKind = replay.presentationKind == "RIVAL" and "RIVAL" or "MONSTER"
+			local candidate = _ManualRewardSummaryDomainLogic:BuildCandidate(sourceKind, rewardBefore, playerParty)
+			if candidate.ok then
+				applied.rewardSummaryCandidate = candidate.candidate
+			else
+				log_error("DE-REWARD COMBAT_CANDIDATE_INVALID code=" .. tostring(candidate.code))
+			end
 		end
 		return { ok = true, replay = replay, applied = applied }
 	end

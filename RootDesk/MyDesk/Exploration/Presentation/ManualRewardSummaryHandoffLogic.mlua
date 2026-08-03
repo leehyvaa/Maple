@@ -1,0 +1,80 @@
+@Logic
+script ManualRewardSummaryHandoffLogic extends Logic
+
+	property any PendingSummary = nil
+
+	@ExecSpace("ClientOnly")
+	method table Validate(table summary, string ownedActionId)
+		-- Validates the complete client handoff contract before retaining it across a replay transition.
+		if type(summary) ~= "table" or summary.schemaVersion ~= 1 then
+			return { ok = false, code = "SCHEMA_INVALID" }
+		end
+		if summary.sourceActionId == nil or summary.sourceActionId == ""
+			or summary.sourceActionId ~= (ownedActionId or "") then
+			return { ok = false, code = "ACTION_ID_INVALID" }
+		end
+		if summary.runId == nil or summary.runId == "" or type(summary.version) ~= "number"
+			or summary.version < 1 or summary.version ~= math.floor(summary.version) then
+			return { ok = false, code = "RUN_IDENTITY_INVALID" }
+		end
+		local allowedSource = { MONSTER = true, RIVAL = true, MINING = true }
+		local ordered = { "RESOURCE_SCORE", "KNOWLEDGE", "SUPPLY", "RARE_RESOURCE" }
+		local allowedRows = { RESOURCE_SCORE = true, KNOWLEDGE = true, SUPPLY = true, RARE_RESOURCE = true }
+		if allowedSource[summary.sourceKind or ""] ~= true or type(summary.rows) ~= "table" or #summary.rows > 4 then
+			return { ok = false, code = "SOURCE_OR_ROWS_INVALID" }
+		end
+		local seen = {}
+		local lastOrder = 0
+		for _, row in ipairs(summary.rows) do
+			if type(row) ~= "table" or allowedRows[row.kind or ""] ~= true or seen[row.kind] == true
+				or type(row.quantity) ~= "number" or row.quantity <= 0 or row.quantity ~= math.floor(row.quantity) then
+				return { ok = false, code = "ROW_INVALID" }
+			end
+			seen[row.kind] = true
+			local order = 0
+			for index, kind in ipairs(ordered) do if kind == row.kind then order = index break end end
+			if order <= lastOrder then return { ok = false, code = "ROW_ORDER_INVALID" } end
+			lastOrder = order
+		end
+		return { ok = true, summary = summary }
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean Stage(table summary, string ownedActionId)
+		-- Replaces stale state only with a summary owned by the exact completed request.
+		self.PendingSummary = nil
+		local validated = self:Validate(summary, ownedActionId)
+		if not validated.ok then
+			log_warning("DE-REWARD HANDOFF_REJECTED code=" .. tostring(validated.code))
+			return false
+		end
+		self.PendingSummary = validated.summary
+		log("DE-REWARD HANDOFF_STAGED action=" .. tostring(summary.sourceActionId)
+			.. " run=" .. tostring(summary.runId) .. " source=" .. tostring(summary.sourceKind))
+		return true
+	end
+
+	@ExecSpace("ClientOnly")
+	method table Consume()
+		-- Clears the pending value before returning it so racing callers cannot observe it twice.
+		local pending = self.PendingSummary
+		self.PendingSummary = nil
+		if pending ~= nil then
+			log("DE-REWARD HANDOFF_CONSUMED action=" .. tostring(pending.sourceActionId))
+		end
+		return pending
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Reset(string reason)
+		local hadPending = self.PendingSummary ~= nil
+		self.PendingSummary = nil
+		if hadPending then log("DE-REWARD HANDOFF_RESET reason=" .. tostring(reason)) end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnEndPlay()
+		self:Reset("END_PLAY")
+	end
+
+end

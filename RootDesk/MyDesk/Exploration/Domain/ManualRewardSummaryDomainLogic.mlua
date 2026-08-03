@@ -1,0 +1,115 @@
+@Logic
+script ManualRewardSummaryDomainLogic extends Logic
+
+	@ExecSpace("ServerOnly")
+	method void OnBeginPlay()
+		-- Confirms that the immutable manual reward-summary contract is ready before commands mutate a run.
+		log("DE-ARCH MANUAL_REWARD_SUMMARY_READY schemaVersion=1")
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GetOrderedRowKinds()
+		-- Returns the only v1 row vocabulary in deterministic presentation order.
+		return { "RESOURCE_SCORE", "KNOWLEDGE", "SUPPLY", "RARE_RESOURCE" }
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean IsSourceKindAllowed(string sourceKind)
+		-- Restricts v1 summaries to immediate manual-combat and final-mining sources.
+		return sourceKind == "MONSTER" or sourceKind == "RIVAL" or sourceKind == "MINING"
+	end
+
+	@ExecSpace("ServerOnly")
+	method table CaptureParty(table party)
+		-- Copies only fields that may become immediate v1 reward rows.
+		local source = party or {}
+		return {
+			resourceScore = math.max(0, math.floor(source.resourceScore or 0)),
+			knowledge = math.max(0, math.floor(source.knowledge or 0)),
+			supply = math.max(0, math.floor(source.supply or 0)),
+			rareResourceCount = math.max(0, math.floor(source.rareResourceCount or 0))
+		}
+	end
+
+	@ExecSpace("ServerOnly")
+	method table NormalizeRows(table rowsIn)
+		-- Merges duplicate allowed kinds, omits zero rows, rejects negative or malformed quantities, and restores order.
+		local totals = {}
+		local allowed = {}
+		for _, kind in ipairs(self:GetOrderedRowKinds()) do
+			allowed[kind] = true
+			totals[kind] = 0
+		end
+		for _, row in ipairs(rowsIn or {}) do
+			if type(row) ~= "table" or allowed[row.kind or ""] ~= true then
+				return { ok = false, code = "REWARD_SUMMARY_ROW_KIND_INVALID", rows = {} }
+			end
+			local quantity = tonumber(row.quantity)
+			if quantity == nil or quantity ~= math.floor(quantity) or quantity < 0 then
+				return { ok = false, code = "REWARD_SUMMARY_QUANTITY_INVALID", rows = {} }
+			end
+			if quantity > 0 then
+				totals[row.kind] += quantity
+			end
+		end
+		local rows = {}
+		for _, kind in ipairs(self:GetOrderedRowKinds()) do
+			local quantity = totals[kind]
+			if quantity > 0 then
+				table.insert(rows, { kind = kind, quantity = quantity })
+			end
+		end
+		if #rows > #self:GetOrderedRowKinds() then
+			return { ok = false, code = "REWARD_SUMMARY_ROW_COUNT_INVALID", rows = {} }
+		end
+		return { ok = true, code = "OK", rows = rows }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildCandidate(string sourceKind, table beforeParty, table afterParty)
+		-- Builds a pure positive-delta candidate from detached before/after party snapshots.
+		if not self:IsSourceKindAllowed(sourceKind) then
+			return { ok = false, code = "REWARD_SUMMARY_SOURCE_INVALID" }
+		end
+		local before = self:CaptureParty(beforeParty)
+		local after = self:CaptureParty(afterParty)
+		local normalized = self:NormalizeRows({
+			{ kind = "RESOURCE_SCORE", quantity = math.max(0, after.resourceScore - before.resourceScore) },
+			{ kind = "KNOWLEDGE", quantity = math.max(0, after.knowledge - before.knowledge) },
+			{ kind = "SUPPLY", quantity = math.max(0, after.supply - before.supply) },
+			{ kind = "RARE_RESOURCE", quantity = math.max(0, after.rareResourceCount - before.rareResourceCount) }
+		})
+		if not normalized.ok then
+			return normalized
+		end
+		return { ok = true, code = "OK", candidate = {
+			schemaVersion = 1, sourceKind = sourceKind, rows = normalized.rows
+		} }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table FinalizeCandidate(table candidate, string sourceActionId, string runId, integer version)
+		-- Promotes a domain candidate into the public v1 contract only after the caller proves a successful commit.
+		if type(candidate) ~= "table" or candidate.schemaVersion ~= 1
+			or not self:IsSourceKindAllowed(candidate.sourceKind or "") then
+			return { ok = false, code = "REWARD_SUMMARY_CANDIDATE_INVALID" }
+		end
+		if sourceActionId == nil or sourceActionId == "" or runId == nil or runId == ""
+			or version == nil or version < 1 or version ~= math.floor(version) then
+			return { ok = false, code = "REWARD_SUMMARY_IDENTITY_INVALID" }
+		end
+		local normalized = self:NormalizeRows(candidate.rows or {})
+		if not normalized.ok then
+			return normalized
+		end
+		return { ok = true, code = "OK", summary = {
+			schemaVersion = 1,
+			sourceActionId = sourceActionId,
+			runId = runId,
+			version = version,
+			sourceKind = candidate.sourceKind,
+			rows = normalized.rows
+		} }
+	end
+
+end

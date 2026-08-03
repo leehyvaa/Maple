@@ -15,6 +15,7 @@ const files = [
   "ui/SkillChoiceUI.ui",
   "ui/TransferMarketUI.ui",
   "ui/CharacterDetailUI.ui",
+  "ui/RewardSummaryUI.ui",
   "ui/PopupGroup.ui",
   "ui/ToastGroup.ui",
 ];

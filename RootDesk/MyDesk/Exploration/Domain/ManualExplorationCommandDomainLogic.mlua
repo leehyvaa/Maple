@@ -137,13 +137,7 @@ script ManualExplorationCommandDomainLogic extends Logic
 			end
 			stop = eventResult.stopReason or "NONE"
 		elseif command == "MINIGAME_COMPLETE" then
-			local miniResult = _ManualExplorationActivityDomainLogic:ResolveMiniGameActivity(run, party, argument)
-			if not miniResult.ok then
-				return { ok = false, code = miniResult.code }
-			end
-			if miniResult.continueMiniGame then
-				stop = "MINIGAME"
-			end
+			return self:ExecuteMiniGameCommand(run, party, argument)
 		elseif command == "EMERGENCY_ESCAPE" then
 			party.state = "FINISHED_ESCAPE"
 			party.retainedRewardBp = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_ESCAPE_RETAINED_REWARD_BP")
@@ -168,6 +162,14 @@ script ManualExplorationCommandDomainLogic extends Logic
 			stop = "SETTLEMENT"
 		end
 		return { ok = true, stop = stop }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ExecuteMiniGameCommand(table run, table party, string argument)
+		local result = _ManualExplorationActivityDomainLogic:ResolveMiniGameActivity(run, party, argument)
+		if not result.ok then return { ok = false, code = result.code } end
+		return { ok = true, stop = result.continueMiniGame and "MINIGAME" or "NONE",
+			rewardSummaryCandidate = result.rewardSummaryCandidate }
 	end
 
 	@ExecSpace("ServerOnly")
@@ -215,7 +217,8 @@ script ManualExplorationCommandDomainLogic extends Logic
 		end
 		self:AppendTrace(run, partyId, command, argument, stop)
 		run.stopReason = stop
-		return { ok = true, code = "OK", run = run, stopReason = stop }
+		return { ok = true, code = "OK", run = run, stopReason = stop,
+			rewardSummaryCandidate = actionResult.rewardSummaryCandidate }
 	end
 
 	@ExecSpace("ServerOnly")

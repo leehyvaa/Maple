@@ -16,7 +16,6 @@ script UIScreenCoordinatorLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void SupportRegisterScreenActionHandlers(UIScreenCoordinatorLogic coordinator, table handlers)
-		-- Registers screen actions against the typed coordinator singleton.
 		self:SupportRegisterHubScreenHandlers(handlers)
 		self:SupportRegisterExplorationScreenHandlers(handlers)
 	end
@@ -130,8 +129,20 @@ script UIScreenCoordinatorLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method void RecoverRewardSummaryFailure(string stage)
+		-- Restores a usable manual screen, or the product home when no manual session survives.
+		log_warning("DE-REWARD ROUTE_RECOVERY stage=" .. tostring(stage) .. " target=RESUME_MANUAL")
+		self:Route("RESUME_MANUAL", "")
+		local manualRoot = _EntityService:GetEntityByPath("/ui/ManualExplorationUI/ScreenRoot")
+		if not isvalid(manualRoot) or not manualRoot.Enable then
+			log_warning("DE-REWARD ROUTE_RECOVERY stage=" .. tostring(stage)
+				.. " target=OPEN_PRODUCT_HOME reason=MANUAL_UNAVAILABLE")
+			self:Route("OPEN_PRODUCT_HOME", "")
+		end
+	end
+
+	@ExecSpace("ClientOnly")
 	method void SupportRegisterReplayActionHandlers(UIScreenCoordinatorLogic coordinator, table handlers)
-		-- Registers replay actions against the typed coordinator singleton.
 		handlers.RETURN_SKILL_PARENT = function(payloadJson)
 			if payloadJson == "RETIREMENT" then
 				coordinator:Route("OPEN_LIFECYCLE", "")
@@ -155,6 +166,16 @@ script UIScreenCoordinatorLogic extends Logic
 		handlers.SHOW_MANUAL_SETTLEMENT = function(payloadJson)
 			_UIScreenStateLogic:ForceBase("RESULT")
 		end
+		handlers.OPEN_REWARD_SUMMARY = function(payloadJson)
+			if not _RewardSummaryUILogic:Prepare(payloadJson) then
+				coordinator:RecoverRewardSummaryFailure("PREPARE")
+				return
+			end
+			_UIScreenStateLogic:OpenExclusive("REWARD_SUMMARY")
+			if not _RewardSummaryUILogic:OpenPrepared() then
+				coordinator:RecoverRewardSummaryFailure("OPEN")
+			end
+		end
 		handlers.RESUME_MANUAL = function(payloadJson)
 			_UIScreenStateLogic:OpenExclusive("MANUAL_DUNGEON")
 			_ManualExplorationUILogic:ResumeAfterReplay()
@@ -163,7 +184,6 @@ script UIScreenCoordinatorLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method integer CountRouteHandlers()
-		-- Counts registered navigation handlers for readiness evidence.
 		local count = 0
 		for _, _ in pairs(self.ActionHandlers or {}) do
 			count += 1
@@ -173,7 +193,6 @@ script UIScreenCoordinatorLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void ResetConflictingUiSession()
-		-- Releases only the current presentation owner plus its shared appearance preload work.
 		_AvatarAppearanceUILogic:ResetSession()
 		local layer = _UIScreenStateLogic.CurrentLayer
 		local screen = _UIScreenStateLogic.CurrentScreen
@@ -187,6 +206,8 @@ script UIScreenCoordinatorLogic extends Logic
 			_ExpeditionDispatchUILogic:ResetSession()
 		elseif screen == "MANUAL_DUNGEON" or screen == "AUTO_REPLAY" then
 			_ManualExplorationUILogic:ResetSession()
+		elseif screen == "REWARD_SUMMARY" then
+			_RewardSummaryUILogic:ResetSession()
 		elseif screen == "AUTO_EXPLORATION" then
 			_AutoExplorationUILogic:ResetSession()
 		elseif screen == "LIFECYCLE" or screen == "SCOUT" then
@@ -211,8 +232,8 @@ script UIScreenCoordinatorLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method boolean PreservesExplorationSession(string action)
-		-- Keeps the owning exploration session alive across combat-screen handoffs and returns.
 		return action == "START_MANUAL_REPLAY"
+			or action == "OPEN_REWARD_SUMMARY"
 			or action == "RESUME_MANUAL"
 			or action == "START_AUTO_BATTLE_REPLAY"
 			or action == "RESUME_AUTO_REPLAY"
@@ -220,7 +241,11 @@ script UIScreenCoordinatorLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void Route(string action, string payloadJson)
-		-- Resolves one navigation action through the registered handler table.
+		local routeFn = self.ActionHandlers ~= nil and self.ActionHandlers[action] or nil
+		if routeFn == nil then
+			log_warning("DE-UI ROUTE_UNKNOWN action=" .. tostring(action))
+			return
+		end
 		if self:PreservesExplorationSession(action) then
 			if not Environment:IsPublishedPlay() then
 				log("DE-UI ROUTE_SESSION_PRESERVED action=" .. tostring(action))
@@ -228,18 +253,12 @@ script UIScreenCoordinatorLogic extends Logic
 		else
 			self:ResetConflictingUiSession()
 		end
-		local routeFn = self.ActionHandlers ~= nil and self.ActionHandlers[action] or nil
-		if routeFn == nil then
-			log_warning("DE-UI ROUTE_UNKNOWN action=" .. tostring(action))
-			return
-		end
 		routeFn(payloadJson)
 	end
 
 	@ExecSpace("ClientOnly")
 	@EventSender("LocalPlayer")
 	handler OnNavigationPresentationEvent(UIPresentationEvent event)
-		-- Routes navigation intents while leaving replay messages to expedition presentation.
 		if event.Topic ~= "NAVIGATION" then
 			return
 		end

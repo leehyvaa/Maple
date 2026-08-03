@@ -281,6 +281,8 @@ script ManualExplorationUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void Open(string payloadJson)
+		-- A new manual session invalidates any unconsumed summary from an older request.
+		_ManualRewardSummaryHandoffLogic:Reset("NEW_MANUAL_SESSION")
 		-- Delegates Open while this class preserves its public compatibility boundary.
 		self:CacheMapLayers()
 		self.MapGraphRenderSignature = ""
@@ -891,6 +893,7 @@ script ManualExplorationUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void OnEndPlay()
 		-- Delegates OnEndPlay while this class preserves its public compatibility boundary.
+		_ManualRewardSummaryHandoffLogic:Reset("MANUAL_END_PLAY")
 		_ManualExplorationRequestPollSupportLogic:SupportOnEndPlay("default")
 	end
 
@@ -919,6 +922,7 @@ script ManualExplorationUILogic extends Logic
 		-- Clears session-scoped UI state before another screen owns presentation.
 		-- Must not call OnEndPlay: that is end-of-life teardown which disconnects every
 		-- ButtonClickEvent, and this Logic never re-runs OnBeginPlay to re-wire them.
+		_ManualRewardSummaryHandoffLogic:Reset("MANUAL_RESET_SESSION")
 		_ManualExplorationRequestPollSupportLogic:SupportResetSession("default")
 		_ManualExplorationMapPresenterLogic:ReleaseMapPool()
 	end

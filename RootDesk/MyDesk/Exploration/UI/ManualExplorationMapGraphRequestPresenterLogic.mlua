@@ -36,6 +36,7 @@ script ManualExplorationMapGraphRequestPresenterLogic extends Logic
 				.. tostring(clientActionId))
 			return
 		end
+		_ManualRewardSummaryHandoffLogic:Reset("OWNED_REQUEST_RESULT")
 		local state = {
 			now = _UtilLogic.ElapsedSeconds, requestTimeoutSeconds = view.RequestTimeoutSeconds,
 			sessionActive = view.SessionActive, requestPhase = view.RequestPhase,
@@ -121,15 +122,32 @@ script ManualExplorationMapGraphRequestPresenterLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method void SupportStageRewardSummary(table plan, table result)
+		if plan.action == "REPLAY" and plan.rewardSummary ~= nil then
+			local replayKind = result.replay ~= nil and result.replay.presentationKind or ""
+			if plan.rewardSummary.sourceKind == replayKind then
+				_ManualRewardSummaryHandoffLogic:Stage(plan.rewardSummary, plan.ownedClientActionId or "")
+				return
+			end
+			_ManualRewardSummaryHandoffLogic:Reset("REPLAY_KIND_MISMATCH")
+			log_warning("DE-REWARD REPLAY_KIND_MISMATCH summary=" .. tostring(plan.rewardSummary.sourceKind)
+				.. " replay=" .. tostring(replayKind))
+		elseif plan.action == "REWARD_SUMMARY"
+			and not _ManualRewardSummaryHandoffLogic:Stage(plan.rewardSummary, plan.ownedClientActionId or "") then
+			plan.action = "NONE"
+			plan.showMap = true
+		end
+	end
+
+	@ExecSpace("ClientOnly")
 	method void SupportPresentCommandResult(string sessionKey, table result, string payloadJson)
 		local view = _ManualExplorationMapGraphPresenterLogic:GetRegisteredView(sessionKey)
 		if view == nil then return end
 
 		-- Releases the completed request before entering replay, gathering, event, or settlement presentation.
-		local plan = _ManualExplorationRequestViewPolicyLogic:PlanCommandPresentation(result, payloadJson,
-			_ManualExplorationRequestViewPolicyLogic:GetPendingCommand(view.RequestPhase),
-			view.ActiveActivity, view:GetPlayerParty())
-		local leavesMapScreen = plan.action == "REPLAY" or plan.action == "SETTLEMENT"
+		local plan = _ManualExplorationRequestViewPolicyLogic:PlanCommandPresentation(result, payloadJson, _ManualExplorationRequestViewPolicyLogic:GetPendingCommand(view.RequestPhase), view.ActiveActivity, view:GetPlayerParty())
+		self:SupportStageRewardSummary(plan, result)
+		local leavesMapScreen = plan.action == "REPLAY" or plan.action == "SETTLEMENT" or plan.action == "REWARD_SUMMARY"
 		if leavesMapScreen then
 			view:ResetTransientPresentation("COMMAND_" .. tostring(plan.action))
 			_ExpeditionPresentationUILogic:ReleaseCombatPresentation("MANUAL_COMMAND_" .. tostring(plan.action))
@@ -148,6 +166,15 @@ script ManualExplorationMapGraphRequestPresenterLogic extends Logic
 			view.RequestDeadline = 0
 			log("DE-MANUAL REQUEST_RELEASED command=" .. tostring(completedCommand)
 				.. " presentation=" .. tostring(plan.action))
+		end
+		if plan.action == "REWARD_SUMMARY" then
+			local summary = _ManualRewardSummaryHandoffLogic:Consume()
+			if summary ~= nil then
+				_UIScreenStateLogic:Navigate("OPEN_REWARD_SUMMARY", _HttpService:JSONEncode(summary))
+			else
+				view:Render()
+			end
+			return
 		end
 		if plan.action == "REPLAY" then
 			view.ScreenRoot.Enable = false

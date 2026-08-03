@@ -173,12 +173,18 @@ script ManualExplorationApplicationLogic extends Logic
 			result = runState:ApplyManualCommand(player.ProfileCode, runId, command,
 				argument, expectedVersion, clientActionId)
 		end
+		local rewardSummaryCandidate = result.rewardSummaryCandidate
+		result.rewardSummaryCandidate = nil
+		local commitPerformed = false
+		local commitSucceeded = false
 		if result.ok and (result.mutated or result.requiresSave == true) then
+			commitPerformed = true
 			local committed = _PersistenceUnitOfWorkLogic:Commit(unitOfWork, {
 				reason = command == "CANCEL_RUN" and "MANUAL_CANCEL_BEFORE_ACTION" or "MANUAL_COMMAND",
 				saveAll = command == "CANCEL_RUN",
 				forceSave = result.requiresSave == true
 			})
+			commitSucceeded = committed.ok
 			if not committed.ok then
 				result.ok = false
 				result.code = "SAVE_FAILED"
@@ -188,7 +194,29 @@ script ManualExplorationApplicationLogic extends Logic
 				result.manual = nil
 				result.replay = nil
 				result.stateDelta = nil
+				result.rewardSummary = nil
 				log_error("DE-PH7 MANUAL_COMMAND_SAVE_FAILED command=" .. command)
+			end
+		end
+		if rewardSummaryCandidate ~= nil then
+			if result.ok and result.mutated == true and commitPerformed and commitSucceeded and result.run ~= nil then
+				local finalized = _ManualRewardSummaryDomainLogic:FinalizeCandidate(rewardSummaryCandidate,
+					clientActionId, result.run.runId or runId, result.version)
+				if finalized.ok then
+					result.rewardSummary = finalized.summary
+					log("DE-REWARD SUMMARY_COMMITTED action=" .. tostring(clientActionId)
+						.. " run=" .. tostring(finalized.summary.runId)
+						.. " source=" .. tostring(finalized.summary.sourceKind)
+						.. " rows=" .. tostring(#finalized.summary.rows))
+				else
+					log_error("DE-REWARD SUMMARY_FINALIZE_FAILED code=" .. tostring(finalized.code))
+				end
+			else
+				result.rewardSummary = nil
+				log_error("DE-REWARD SUMMARY_DISCARDED impossibleCommitState=true action=" .. tostring(clientActionId)
+					.. " mutated=" .. tostring(result.mutated == true)
+					.. " commitPerformed=" .. tostring(commitPerformed)
+					.. " commitSucceeded=" .. tostring(commitSucceeded))
 			end
 		end
 		log("DE-APP MANUAL_COMMAND command=" .. command .. " code=" .. result.code

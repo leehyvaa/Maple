@@ -337,7 +337,6 @@ script ManualExplorationActivityDomainLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table ResolveMiniGameActivity(table run, table partyIn, string argument)
 		local party = partyIn
-		-- Validates a one-shot client minigame result and applies deterministic bounded rewards.
 		local scoreMax = _ExplorationRuleCatalogLogic:GetInteger("MINIGAME_SCORE_MAX")
 		local percentCap = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_PARTY_PERCENT_CAP")
 		local bpFull = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_BP_FULL")
@@ -405,15 +404,23 @@ script ManualExplorationActivityDomainLogic extends Logic
 					0 - _ExplorationRuleCatalogLogic:GetInteger("MANUAL_TRAP_FALLBACK_HP_DAMAGE_BP"))
 			end
 		end
-		local rewardSummary = self:ApplyMiniGameSiteRewards(run, party, activity, score, reportedScore, envelope,
-			minReward, bpFull, percentCap)
+		local rewardBefore = _ManualRewardSummaryDomainLogic:CaptureParty(party)
+		local rewardSummary = self:ApplyMiniGameSiteRewards(run, party, activity, score, reportedScore, envelope, minReward, bpFull, percentCap)
+		local candidate = _ManualRewardSummaryDomainLogic:BuildCandidate("MINING", rewardBefore, party)
 		log("DE-MINIGAME RESOLVED kind=" .. miniGameKind .. " score=" .. tostring(score)
 			.. " site=" .. tostring(activity.siteKind) .. " trap=" .. tostring(activity.trapTriggered)
 			.. " detected=" .. tostring(activity.trapDetected) .. " trapScore=" .. tostring(activity.trapScore or 0)
 			.. " stageBp=" .. tostring(rewardSummary.stageRewardBp) .. " miningBp=" .. tostring(rewardSummary.miningEfficiencyBp)
 			.. " rare=" .. tostring(rewardSummary.rareAwarded) .. " bundle=" .. tostring(rewardSummary.extraBundleAwarded)
 			.. " reward=" .. tostring(rewardSummary.stagedReward))
-		return { ok = true, code = "OK" }
+		return self:BuildMiniGameRewardResult(candidate)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildMiniGameRewardResult(table candidate)
+		if candidate.ok then return { ok = true, code = "OK", rewardSummaryCandidate = candidate.candidate } end
+		log_error("DE-REWARD MINING_CANDIDATE_INVALID code=" .. tostring(candidate.code))
+		return { ok = false, code = candidate.code }
 	end
 
 	@ExecSpace("ServerOnly")

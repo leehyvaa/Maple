@@ -225,7 +225,7 @@ script ManualExplorationRequestViewPolicyLogic extends Logic
 	method table ProcessOwnedResult(string operation, table envelope, table stateIn)
 		local state = stateIn
 		-- Evaluates process owned result without presentation side effects.
-		local plan = { state = state, action = "NONE" }
+		local plan = { state = state, action = "NONE", ownedClientActionId = envelope.clientActionId or "" }
 		local resultOk = envelope.ok == true
 		local payloadJson = envelope.payloadJson or ""
 		state.pendingRequestId = ""
@@ -242,6 +242,7 @@ script ManualExplorationRequestViewPolicyLogic extends Logic
 			state.startAttemptCount = 0
 		end
 		local result = _UIPresentationEventBusLogic:DecodeObject(payloadJson, operation)
+		if result ~= nil then result.presentationOwnedClientActionId = plan.ownedClientActionId end
 		if result == nil or (result.cancelled ~= true and result.run == nil) then
 			state.requestPhase = "IDLE"
 			state.pendingMoveFrom = ""
@@ -302,7 +303,8 @@ script ManualExplorationRequestViewPolicyLogic extends Logic
 	method table PlanCommandPresentation(table result, string payloadJson, string pendingCommand, table activeActivity, table playerParty)
 		-- Separates completed request ownership from the presentation that follows its response.
 		if result.replay ~= nil then
-			return { action = "REPLAY", payloadJson = payloadJson, clearPendingCommand = true }
+			return { action = "REPLAY", payloadJson = payloadJson, clearPendingCommand = true,
+				rewardSummary = result.rewardSummary, ownedClientActionId = result.presentationOwnedClientActionId or "" }
 		end
 		if result.stopReason == "MINIGAME" then
 			local nextActivity = playerParty ~= nil and playerParty.pendingActivity or nil
@@ -321,12 +323,18 @@ script ManualExplorationRequestViewPolicyLogic extends Logic
 			plan.hideActivity = true
 			plan.hideMiniGame = true
 			plan.showMap = true
+			if result.rewardSummary ~= nil and result.rewardSummary.sourceKind == "MINING" then
+				plan.action = "REWARD_SUMMARY"
+				plan.rewardSummary = result.rewardSummary
+				plan.ownedClientActionId = result.presentationOwnedClientActionId or ""
+				plan.showMap = false
+			end
 		elseif pendingCommand == "EVENT_CHOICE" then
 			plan.hideEvent = true
 		end
 		local settlementReady = result.stopReason == "SETTLEMENT"
 			or (result.run ~= nil and result.run.state == "FINISHED_UNCLAIMED")
-		if settlementReady then
+		if settlementReady and plan.action ~= "REWARD_SUMMARY" then
 			plan.action = "SETTLEMENT"
 			plan.payloadJson = _HttpService:JSONEncode({ runId = result.run.runId, version = result.version,
 				report = result.run.resultReport or {} })

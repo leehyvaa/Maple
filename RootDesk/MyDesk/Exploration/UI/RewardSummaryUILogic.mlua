@@ -1,0 +1,194 @@
+@Logic
+script RewardSummaryUILogic extends Logic
+
+	property Entity ScreenRoot = "1c959260-24cf-4f71-bc49-4300c14b9b58"
+	property TextGUIRendererComponent TitleText = "e701ff2b-a4b2-4cca-9e6f-4fd281fbed26"
+	property TextGUIRendererComponent SubtitleText = "41af8f22-6a50-4564-b4d3-1faa18de8b6b"
+	property ScrollLayoutGroupComponent ScrollLayout = "d35241d6-74c1-4d2d-afb1-106de33424b0"
+	property Entity RowTemplate = "7528c52c-b08f-42f9-9a68-029cfa3a874a"
+	property TextGUIRendererComponent EmptyText = "87bd4b24-d871-45ed-91a2-7ef53248151e"
+	property ButtonComponent ConfirmButton = "4c505186-a6bb-4e05-99f3-742919d2dc0f"
+	property any ConfirmHandler = nil
+	property any RowPool = nil
+	property any CurrentSummary = nil
+	property boolean Confirming = false
+
+	@ExecSpace("ClientOnly")
+	method void OnBeginPlay()
+		self.RowPool = {}
+		self:CloseView()
+		if self.ConfirmButton ~= nil and isvalid(self.ConfirmButton.Entity) and self.ConfirmHandler == nil then
+			self.ConfirmHandler = self.ConfirmButton.Entity:ConnectEvent(ButtonClickEvent, self.Confirm)
+		end
+		log("DE-ARCH REWARD_SUMMARY_UI_READY")
+	end
+
+	@ExecSpace("ClientOnly")
+	method table DecodeAndValidate(string payloadJson)
+		-- Decodes the reward payload and proves that it still belongs to the active manual run.
+		local ok, summary = pcall(function() return _HttpService:JSONDecode(payloadJson or "") end)
+		if not ok or type(summary) ~= "table" then return { ok = false, code = "PAYLOAD_INVALID" } end
+		local validated = _ManualRewardSummaryHandoffLogic:Validate(summary, summary.sourceActionId or "")
+		if not validated.ok then return validated end
+		local manualView = _ManualExplorationMapGraphPresenterLogic:GetRegisteredView("default")
+		local run = manualView ~= nil and manualView.Run or nil
+		if manualView == nil or manualView.SessionActive ~= true or run == nil
+			or run.runId ~= summary.runId or run.version ~= summary.version then
+			return { ok = false, code = "SESSION_MISMATCH" }
+		end
+		return { ok = true, summary = summary }
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean HasValidBindings()
+		-- Verifies every UI reference before the coordinator releases the currently usable screen.
+		return isvalid(self.ScreenRoot)
+			and self.TitleText ~= nil and isvalid(self.TitleText.Entity)
+			and self.SubtitleText ~= nil and isvalid(self.SubtitleText.Entity)
+			and self.ScrollLayout ~= nil and isvalid(self.ScrollLayout.Entity)
+			and isvalid(self.RowTemplate)
+			and self.EmptyText ~= nil and isvalid(self.EmptyText.Entity)
+			and self.ConfirmButton ~= nil and isvalid(self.ConfirmButton.Entity)
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean Prepare(string payloadJson)
+		-- Validates payload and bindings without changing screen ownership or hiding the current view.
+		local validated = self:DecodeAndValidate(payloadJson)
+		if not validated.ok then
+			log_warning("DE-REWARD POPUP_PREPARE_FAILED code=" .. tostring(validated.code))
+			_ManualRewardSummaryHandoffLogic:Reset("POPUP_INVALID")
+			self.CurrentSummary = nil
+			return false
+		end
+		if not self:HasValidBindings() then
+			log_error("DE-REWARD POPUP_PREPARE_FAILED code=UI_BINDING_INVALID")
+			self.CurrentSummary = nil
+			return false
+		end
+		self.CurrentSummary = validated.summary
+		self.Confirming = false
+		log("DE-REWARD POPUP_PREPARED run=" .. tostring(self.CurrentSummary.runId)
+			.. " source=" .. tostring(self.CurrentSummary.sourceKind))
+		return true
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean OpenPrepared()
+		-- Shows an already validated summary after the coordinator grants exclusive ownership.
+		if self.CurrentSummary == nil or not self:HasValidBindings() then
+			log_error("DE-REWARD POPUP_OPEN_FAILED code=PREPARED_STATE_INVALID")
+			self:CloseView()
+			return false
+		end
+		self.ConfirmButton.Enable = true
+		self.ScreenRoot.Enable = true
+		self:Render()
+		log("DE-REWARD POPUP_OPEN run=" .. tostring(self.CurrentSummary.runId)
+			.. " source=" .. tostring(self.CurrentSummary.sourceKind)
+			.. " rows=" .. tostring(#(self.CurrentSummary.rows or {})))
+		return true
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean Open(string payloadJson)
+		-- Preserves the public entry for callers that already own a safe screen transition.
+		if not self:Prepare(payloadJson) then return false end
+		return self:OpenPrepared()
+	end
+
+	@ExecSpace("ClientOnly")
+	method string LabelText(string kind)
+		if kind == "RESOURCE_SCORE" then return _PresentationCopyCatalogLogic:Text("ui.reward_summary.resource_score") end
+		if kind == "KNOWLEDGE" then return _PresentationCopyCatalogLogic:Text("ui.reward_summary.knowledge") end
+		if kind == "SUPPLY" then return _PresentationCopyCatalogLogic:Text("ui.reward_summary.supply") end
+		if kind == "RARE_RESOURCE" then return _PresentationCopyCatalogLogic:Text("ui.reward_summary.rare_resource") end
+		return ""
+	end
+
+	@ExecSpace("ClientOnly")
+	method Entity AcquireRow(integer index)
+		local row = self.RowPool[index]
+		if isvalid(row) then return row end
+		row = self.RowTemplate:Clone("RewardRow_" .. tostring(index))
+		self.RowPool[index] = row
+		return row
+	end
+
+	@ExecSpace("ClientOnly")
+	method void DisableRows()
+		for _, row in ipairs(self.RowPool or {}) do if isvalid(row) then row.Enable = false end end
+		if isvalid(self.RowTemplate) then self.RowTemplate.Enable = false end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Render()
+		if self.CurrentSummary == nil then return end
+		self.TitleText.Text = _PresentationCopyCatalogLogic:Text("ui.reward_summary.title")
+		self.SubtitleText.Text = _PresentationCopyCatalogLogic:Text("ui.reward_summary.subtitle")
+		self.EmptyText.Text = _PresentationCopyCatalogLogic:Text("ui.reward_summary.empty")
+		self.ConfirmButton.Entity.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.reward_summary.confirm")
+		self:DisableRows()
+		local rows = self.CurrentSummary.rows or {}
+		self.EmptyText.Entity.Enable = #rows == 0
+		for index, data in ipairs(rows) do
+			local row = self:AcquireRow(index)
+			local label = row:GetChildByName("Label", false)
+			local quantity = row:GetChildByName("Quantity", false)
+			if isvalid(label) and isvalid(quantity) then
+				label.TextGUIRendererComponent.Text = self:LabelText(data.kind)
+				quantity.TextGUIRendererComponent.Text = "+" .. tostring(data.quantity)
+				row.Enable = true
+			end
+		end
+		if self.ScrollLayout ~= nil then self.ScrollLayout:ResetScrollPosition(UITransformAxis.Vertical) end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void CloseView()
+		if isvalid(self.ScreenRoot) then self.ScreenRoot.Enable = false end
+		self:DisableRows()
+		if self.EmptyText ~= nil and isvalid(self.EmptyText.Entity) then self.EmptyText.Entity.Enable = false end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Confirm()
+		if self.Confirming then
+			log("DE-REWARD CONFIRM_DUPLICATE_IGNORED")
+			return
+		end
+		self.Confirming = true
+		if self.ConfirmButton ~= nil then self.ConfirmButton.Enable = false end
+		self:CloseView()
+		self.CurrentSummary = nil
+		log("DE-REWARD CONFIRMED")
+		_UIScreenStateLogic:Navigate("RESUME_MANUAL", "")
+	end
+
+	@ExecSpace("ClientOnly")
+	@EventSender("LocalPlayer")
+	handler OnLocalizationChanged(UIPresentationEvent event)
+		if event.Topic == "LOCALIZATION" and event.Action == "LOCALE_CHANGED"
+			and self.CurrentSummary ~= nil and isvalid(self.ScreenRoot) and self.ScreenRoot.Enable then
+			self:Render()
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ResetSession()
+		self:CloseView()
+		self.CurrentSummary = nil
+		self.Confirming = false
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnEndPlay()
+		self:ResetSession()
+		_ManualRewardSummaryHandoffLogic:Reset("POPUP_END_PLAY")
+		if self.ConfirmHandler ~= nil and self.ConfirmButton ~= nil and isvalid(self.ConfirmButton.Entity) then
+			self.ConfirmButton.Entity:DisconnectEvent(ButtonClickEvent, self.ConfirmHandler)
+		end
+		self.ConfirmHandler = nil
+	end
+
+end

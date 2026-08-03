@@ -202,6 +202,25 @@ script ExpeditionCombatSessionOrchestratorLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method void ClaimManualPostCombatTransition(any facade, string reason)
+		local facadeView = facade
+		if facadeView.ReplayOwner ~= "MANUAL" then return end
+		if facadeView.ManualPostCombatTransitionClaimed then
+			log("DE-REWARD MANUAL_TRANSITION_DUPLICATE_IGNORED reason=" .. tostring(reason))
+			return
+		end
+		facadeView.ManualPostCombatTransitionClaimed = true
+		self:ClearPostCombatTransitionTimer(facade)
+		local summary = _ManualRewardSummaryHandoffLogic:Consume()
+		self:ReleaseCombatPresentation(facade, "MANUAL_TRANSITION_" .. tostring(reason))
+		if summary ~= nil then
+			_UIScreenStateLogic:Navigate("OPEN_REWARD_SUMMARY", _HttpService:JSONEncode(summary))
+		else
+			_UIScreenStateLogic:Navigate("RESUME_MANUAL", "")
+		end
+	end
+
+	@ExecSpace("ClientOnly")
 	method void SchedulePostCombatTransition(any facade)
 		local facadeView = facade
 		self:ClearPostCombatTransitionTimer(facade)
@@ -211,14 +230,14 @@ script ExpeditionCombatSessionOrchestratorLogic extends Logic
 			if not facadeView.ReplayComplete or facadeView.ReplayOwner ~= completedOwner then
 				return
 			end
+			if completedOwner == "MANUAL" then
+				self:ClaimManualPostCombatTransition(facade, "AUTO_TIMER")
+				return
+			end
 			self:ReleaseCombatPresentation(facade, "POST_COMBAT_" .. completedOwner)
 			if not Environment:IsPublishedPlay() then
 				log("DE-PRESENTATION POST_COMBAT_AUTO_TRANSITION owner=" .. completedOwner
 					.. " delay=" .. tostring(facadeView.PostCombatTransitionSeconds))
-			end
-			if completedOwner == "MANUAL" then
-				_UIScreenStateLogic:Navigate("RESUME_MANUAL", "")
-				return
 			end
 			if completedOwner == "AUTO" then
 				_UIScreenStateLogic:Navigate("RESUME_AUTO_REPLAY", "")
@@ -309,6 +328,7 @@ script ExpeditionCombatSessionOrchestratorLogic extends Logic
 			facade.ReplayOwner = "AUTO"
 		elseif event.Action == "START_MANUAL_REPLAY" then
 			facade.ReplayOwner = "MANUAL"
+			facade.ManualPostCombatTransitionClaimed = false
 		elseif event.Action == "SHOW_MANUAL_SETTLEMENT" then
 			local decodeOk, payload = pcall(function()
 				return _HttpService:JSONDecode(event.PayloadJson or "")

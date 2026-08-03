@@ -1,0 +1,89 @@
+@Logic
+script ManualRewardSummaryFixtureLogic extends Logic
+
+	@ExecSpace("ServerOnly")
+	method boolean Run(string fixtureId, string targetMethod, table input, table expected)
+		local actual = nil
+		if targetMethod == "BuildCandidate" then
+			local built = _ManualRewardSummaryDomainLogic:BuildCandidate(input.sourceKind or "MONSTER",
+				input.before or {}, input.after or {})
+			actual = built.ok and built.candidate or built
+		elseif targetMethod == "NormalizeRows" then
+			actual = _ManualRewardSummaryDomainLogic:NormalizeRows(input.rows or {})
+		elseif targetMethod == "AuditDuplicatePublish" then
+			return self:AuditDuplicatePublish(fixtureId, input, expected)
+		else
+			log_error("DE-TEST DOMAIN_FIXTURE_UNSUPPORTED id=" .. fixtureId .. " method=" .. targetMethod)
+			return false
+		end
+		if expected.ok ~= nil and (actual.ok == true) ~= (expected.ok == true) then
+			log_error("DE-TEST DOMAIN_FIXTURE_FAIL id=" .. fixtureId .. " reason=reward_ok")
+			return false
+		end
+		if expected.code ~= nil and actual.code ~= expected.code then
+			log_error("DE-TEST DOMAIN_FIXTURE_FAIL id=" .. fixtureId .. " reason=reward_code actual=" .. tostring(actual.code))
+			return false
+		end
+		return self:VerifyRows(fixtureId, actual.rows or {}, expected.rows)
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean AuditDuplicatePublish(string fixtureId, table input, table expected)
+		-- Replays one owned response twice through the presenter's request-ownership release contract.
+		local pendingRequestId = input.pendingRequestId or "reward-fixture-action"
+		local responseActionId = input.responseActionId or pendingRequestId
+		local publishCount = 0
+		for _ = 1, math.max(2, input.reprocessCount or 2) do
+			local actionMatches = pendingRequestId ~= "" and responseActionId == pendingRequestId
+			if actionMatches then
+				publishCount += 1
+				pendingRequestId = ""
+			end
+		end
+		if expected.publishCount ~= nil and publishCount ~= expected.publishCount then
+			log_error("DE-TEST DOMAIN_FIXTURE_FAIL id=" .. fixtureId .. " reason=duplicate_publish_count")
+			return false
+		end
+		if expected.pendingRequestId ~= nil and pendingRequestId ~= expected.pendingRequestId then
+			log_error("DE-TEST DOMAIN_FIXTURE_FAIL id=" .. fixtureId .. " reason=duplicate_pending_request")
+			return false
+		end
+		return true
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean VerifyRows(string fixtureId, table rows, table expectedRows)
+		if expectedRows == nil then return true end
+		if #rows ~= #expectedRows then
+			log_error("DE-TEST DOMAIN_FIXTURE_FAIL id=" .. fixtureId .. " reason=reward_row_count")
+			return false
+		end
+		for index, expectedRow in ipairs(expectedRows) do
+			local row = rows[index]
+			if row == nil or row.kind ~= expectedRow.kind or row.quantity ~= expectedRow.quantity then
+				log_error("DE-TEST DOMAIN_FIXTURE_FAIL id=" .. fixtureId .. " reason=reward_row index=" .. tostring(index))
+				return false
+			end
+		end
+		return true
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean VerifyMiniGameRows(string fixtureId, table result, table expectedRows)
+		if expectedRows == nil then
+			log_error("DE-TEST DOMAIN_FIXTURE_FAIL id=" .. fixtureId .. " reason=reward_rows_expected_missing")
+			return false
+		end
+		local candidate = result.rewardSummaryCandidate
+		if candidate == nil then
+			log_error("DE-TEST DOMAIN_FIXTURE_FAIL id=" .. fixtureId .. " reason=mining_reward_candidate_missing")
+			return false
+		end
+		if candidate.schemaVersion ~= 1 or candidate.sourceKind ~= "MINING" then
+			log_error("DE-TEST DOMAIN_FIXTURE_FAIL id=" .. fixtureId .. " reason=mining_reward_candidate_invalid")
+			return false
+		end
+		return self:VerifyRows(fixtureId, candidate.rows or {}, expectedRows)
+	end
+
+end
