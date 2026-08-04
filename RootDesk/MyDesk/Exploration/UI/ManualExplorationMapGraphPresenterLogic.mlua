@@ -386,10 +386,15 @@ script ManualExplorationMapGraphPresenterLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void SupportResumeAfterReplay(string sessionKey)
 		local view = self:GetRegisteredView(sessionKey)
-		if view == nil then return end
+		if view == nil then
+			log_warning("DE-REWARD RESUME_ABORT reason=VIEW_NIL key=" .. tostring(sessionKey))
+			return
+		end
 
 		-- Updates client presentation state for resume after replay.
 		if not view.SessionActive or view.Run == nil then
+			log_warning("DE-REWARD RESUME_ABORT reason=SESSION_INACTIVE active="
+				.. tostring(view.SessionActive) .. " hasRun=" .. tostring(view.Run ~= nil))
 			return
 		end
 		if view.Run.state == "FINISHED_UNCLAIMED"

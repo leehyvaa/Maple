@@ -53,8 +53,7 @@ script ExplorationRuleCatalogLoaderSupportLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table ValidateManualRuntimeNumberRules(table numberRules)
-		-- Manual exploration runtime contracts are explicit here so a missing maintainer row
-		-- fails catalog publication instead of silently becoming a zero-valued balance rule.
+		-- Missing manual runtime rows fail catalog publication instead of becoming zero-valued rules.
 		local manualRuntimeRequired = {
 			"MANUAL_BP_FULL", "MANUAL_PERCENT_FULL", "MANUAL_PARTY_PERCENT_CAP",
 			"MANUAL_ACTION_GAUGE_READY", "MANUAL_ACTION_GAUGE_MAX", "MANUAL_ACTION_GAUGE_GUARD",
@@ -125,10 +124,37 @@ script ExplorationRuleCatalogLoaderSupportLogic extends Logic
 			"MANUAL_BOSS_INITIAL_HP", "MANUAL_BOSS_MIN_DAMAGE",
 			"MANUAL_EDGE_CLOSE_INTERVAL" }
 		local manualResult = self:ValidateRequiredNumberList(numberRules, manualRuntimeRequired)
-		if manualResult.ok ~= true then
-			return manualResult
+		if manualResult.ok ~= true then return manualResult end
+		local itemWeightResult = self:ValidateManualItemWeightFamilies(numberRules)
+		if itemWeightResult.ok ~= true then
+			return itemWeightResult
 		end
 		return self:ValidateDungeonRuntimeNumberRules(numberRules)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ValidateManualItemWeightFamilies(table numberRules)
+		-- Requires item rules and every recovered-item split family to cover exactly one full basis-point scale.
+		local required = { "MANUAL_ITEM_REWARD_UNITS_PER_ELIGIBLE_NODE",
+			"MANUAL_ITEM_BATTLE_LOW_MANA_WEIGHT_BP", "MANUAL_ITEM_BATTLE_MID_MANA_WEIGHT_BP",
+			"MANUAL_ITEM_BATTLE_HIGH_MANA_WEIGHT_BP", "MANUAL_ITEM_MINING_LOW_ORE_WEIGHT_BP",
+			"MANUAL_ITEM_MINING_HIGH_ORE_WEIGHT_BP", "MANUAL_ITEM_WEEKLY_BONUS_UNITS",
+			"MANUAL_ITEM_SHARED_BOSS_POOL_UNITS", "MANUAL_ITEM_HIDDEN_BOSS_UNITS",
+			"MANUAL_ITEM_SEALED_CHEST_BONUS_UNITS" }
+		local requiredResult = self:ValidateRequiredNumberList(numberRules, required)
+		if requiredResult.ok ~= true then return requiredResult end
+		local bpFull = numberRules.MANUAL_BP_FULL
+		local battleWeight = numberRules.MANUAL_ITEM_BATTLE_LOW_MANA_WEIGHT_BP
+			+ numberRules.MANUAL_ITEM_BATTLE_MID_MANA_WEIGHT_BP
+			+ numberRules.MANUAL_ITEM_BATTLE_HIGH_MANA_WEIGHT_BP
+		local miningWeight = numberRules.MANUAL_ITEM_MINING_LOW_ORE_WEIGHT_BP
+			+ numberRules.MANUAL_ITEM_MINING_HIGH_ORE_WEIGHT_BP
+		if battleWeight ~= bpFull or miningWeight ~= bpFull then
+			log_error("DE-DATA EXPLORATION_ITEM_WEIGHT_INVALID battle=" .. tostring(battleWeight)
+				.. " mining=" .. tostring(miningWeight) .. " expected=" .. tostring(bpFull))
+			return _ValidationResultLogic:Fail("DE-DATA EXPLORATION_RULE_CATALOG_INVALID", "", 0, "")
+		end
+		return { ok = true }
 	end
 
 	@ExecSpace("ServerOnly")

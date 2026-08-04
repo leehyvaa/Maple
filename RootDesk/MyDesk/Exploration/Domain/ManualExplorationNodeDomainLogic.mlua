@@ -204,6 +204,12 @@ script ManualExplorationNodeDomainLogic extends Logic
 			party.resourceScore = (party.resourceScore or 0)
 				+ math.floor(_ExplorationRuleCatalogLogic:GetInteger("MANUAL_MONSTER_CLEAR_RESOURCE_SCORE")
 					* party.lastBattleRewardBp / bpFull)
+			if pending.encounterKind == "MONSTER" or pending.encounterKind == "NORMAL"
+				or pending.encounterKind == "ELITE" then
+				local itemBundle = _ManualRewardSummaryDomainLogic:BuildBattleResourceBundle(
+					party.lastBattleRewardBp, false)
+				_ManualRewardSummaryDomainLogic:AddRecoveredResources(party, itemBundle.resources)
+			end
 			if pending.encounterKind == "BOSS" then
 				run.environment.bossHp = 0
 				run.environment.bossDefeated = true

@@ -135,6 +135,8 @@ script UIScreenCoordinatorLogic extends Logic
 		self:Route("RESUME_MANUAL", "")
 		local manualRoot = _EntityService:GetEntityByPath("/ui/ManualExplorationUI/ScreenRoot")
 		if not isvalid(manualRoot) or not manualRoot.Enable then
+			-- RESUME_MANUAL leaves every root hidden when the manual session is already gone.
+			-- Without this fallback the player is left on an empty backdrop with no input target.
 			log_warning("DE-REWARD ROUTE_RECOVERY stage=" .. tostring(stage)
 				.. " target=OPEN_PRODUCT_HOME reason=MANUAL_UNAVAILABLE")
 			self:Route("OPEN_PRODUCT_HOME", "")

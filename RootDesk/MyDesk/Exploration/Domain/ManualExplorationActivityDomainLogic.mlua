@@ -255,6 +255,16 @@ script ManualExplorationActivityDomainLogic extends Logic
 		if rewardCalc.rareAwarded then
 			party.rareResourceCount = (party.rareResourceCount or 0) + 1
 		end
+		local itemBundle = _ManualRewardSummaryDomainLogic:BuildMiningResourceBundle(
+			score,
+			_ExplorationRuleCatalogLogic:GetInteger("MINIGAME_SCORE_MAX"),
+			rewardCalc.stageRewardBp,
+			rewardCalc.miningEfficiencyBp,
+			rewardCalc.extraBundleAwarded,
+			activity.siteKind,
+			obstaclePenaltyBp,
+			rewardCalc.rareAwarded and 1 or 0)
+		_ManualRewardSummaryDomainLogic:AddRecoveredResources(party, itemBundle.resources)
 		party.resourceClears += 1
 		party.lastFarmingReward = { nodeId = activity.nodeId, stage = activity.stage, stageRewardBp = rewardCalc.stageRewardBp,
 			baseReward = rewardCalc.baseReward, miniGameScore = score, clientScore = reportedScore, awarded = stagedReward,
@@ -268,6 +278,7 @@ script ManualExplorationActivityDomainLogic extends Logic
 		party.pendingActivity = { kind = "NONE" }
 		return { stagedReward = stagedReward, rareAwarded = rewardCalc.rareAwarded,
 			extraBundleAwarded = rewardCalc.extraBundleAwarded,
+			itemUnits = itemBundle.totalUnits,
 			miningEfficiencyBp = rewardCalc.miningEfficiencyBp, stageRewardBp = rewardCalc.stageRewardBp }
 	end
 

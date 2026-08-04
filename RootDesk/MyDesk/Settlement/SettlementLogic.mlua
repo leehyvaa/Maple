@@ -1,7 +1,7 @@
 @Logic
 script SettlementLogic extends Logic
 
-	property string SettlementRuleVersion = "settlement-v4-progression-drops"
+	property string SettlementRuleVersion = "settlement-v5-itemized-recovered-resources"
 
 	-- Reward-roll policy (GetExplorationParty / StableRewardRoll / RetainDiscreteDrop) is owned by
 	-- SettlementRewardPolicyLogic. This FACADE calls it directly instead of keeping a second copy:
@@ -19,7 +19,9 @@ script SettlementLogic extends Logic
 		if run.rewardMode == "PRACTICE" then
 			return { schemaVersion = 1, settlementRuleVersion = self.SettlementRuleVersion, cargoId = "cargo:" .. run.runId,
 				gold = 0, expPerCharacter = 0, retainedBp = 0, explorationScore = 0, practice = true,
-				walletRewards = { schemaVersion = 1, expedition_token = 0, low_ore = 0, high_ore = 0, rare_resource = 0,
+				walletRewards = { schemaVersion = 1, expedition_token = 0,
+					low_mana_stone = 0, mid_mana_stone = 0, high_mana_stone = 0,
+					low_ore = 0, high_ore = 0, rare_resource = 0,
 					promotion_seal = 0, ascension_core = 0 } }
 		end
 		local outcome = run.winner == "PARTY" and "PARTY" or "DEFEAT"
@@ -27,7 +29,9 @@ script SettlementLogic extends Logic
 		if reward == nil then
 			return { schemaVersion = 1, settlementRuleVersion = self.SettlementRuleVersion, cargoId = "cargo:" .. run.runId,
 			gold = 0, expPerCharacter = 0, retainedBp = 0,
-			walletRewards = { schemaVersion = 1, expedition_token = 0, low_ore = 0, high_ore = 0, rare_resource = 0,
+			walletRewards = { schemaVersion = 1, expedition_token = 0,
+				low_mana_stone = 0, mid_mana_stone = 0, high_mana_stone = 0,
+				low_ore = 0, high_ore = 0, rare_resource = 0,
 				promotion_seal = 0, ascension_core = 0 } }
 			end
 		local party = _SettlementRewardPolicyLogic:GetExplorationParty(run)
@@ -59,7 +63,9 @@ script SettlementLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table BuildRecoveredWallet(table run, table party, integer retainedBp)
 		-- Builds recovered wallet from validated input without changing authority.
-		local result = { schemaVersion = 1, expedition_token = 0, low_ore = 0, high_ore = 0, rare_resource = 0,
+		local result = { schemaVersion = 1, expedition_token = 0,
+			low_mana_stone = 0, mid_mana_stone = 0, high_mana_stone = 0,
+			low_ore = 0, high_ore = 0, rare_resource = 0,
 			promotion_seal = 0, ascension_core = 0 }
 		if party == nil then
 			return result
@@ -74,16 +80,25 @@ script SettlementLogic extends Logic
 			log_error("DE-DATA SETTLEMENT_GRADE_MISSING grade=" .. tostring(grade))
 			return result
 		end
-		local lowOre = recovered.low_ore
-		local highOre = recovered.high_ore
-		if lowOre == nil or highOre == nil then
-			lowOre = math.floor(resourceScore * gradeRule.lowOreNumerator / gradeRule.lowOreDenominator)
-			highOre = math.floor(resourceScore * gradeRule.highOreNumerator / gradeRule.highOreDenominator)
+		if run.manual ~= nil and recovered.schemaVersion == 2 then
+			result.low_mana_stone = math.floor(math.max(0, recovered.low_mana_stone or 0) * retainedBp / basisPoints)
+			result.mid_mana_stone = math.floor(math.max(0, recovered.mid_mana_stone or 0) * retainedBp / basisPoints)
+			result.high_mana_stone = math.floor(math.max(0, recovered.high_mana_stone or 0) * retainedBp / basisPoints)
+			result.low_ore = math.floor(math.max(0, recovered.low_ore or 0) * retainedBp / basisPoints)
+			result.high_ore = math.floor(math.max(0, recovered.high_ore or 0) * retainedBp / basisPoints)
+			result.rare_resource = math.floor(math.max(0, recovered.rare_resource or 0) * retainedBp / basisPoints)
+		else
+			local lowOre = recovered.low_ore
+			local highOre = recovered.high_ore
+			if lowOre == nil or highOre == nil then
+				lowOre = math.floor(resourceScore * gradeRule.lowOreNumerator / gradeRule.lowOreDenominator)
+				highOre = math.floor(resourceScore * gradeRule.highOreNumerator / gradeRule.highOreDenominator)
+			end
+			result.low_ore = math.floor(math.max(0, lowOre or 0) * retainedBp / basisPoints)
+			result.high_ore = math.floor(math.max(0, highOre or 0) * retainedBp / basisPoints)
+			result.rare_resource = math.floor(math.max(0,
+				recovered.rare_resource or party.rareResourceCount or 0) * retainedBp / basisPoints)
 		end
-		result.low_ore = math.floor(math.max(0, lowOre or 0) * retainedBp / basisPoints)
-		result.high_ore = math.floor(math.max(0, highOre or 0) * retainedBp / basisPoints)
-		result.rare_resource = math.floor(math.max(0,
-			recovered.rare_resource or party.rareResourceCount or 0) * retainedBp / basisPoints)
 		result.expedition_token = math.floor(math.max(0,
 			recovered.expedition_token or party.knowledge or 0) * retainedBp / basisPoints)
 		local environment = run.manual ~= nil and run.manual.environment or (run.autoSimulation ~= nil
@@ -164,12 +179,7 @@ script SettlementLogic extends Logic
 		local run = runIn
 		-- Creates the resumable settlement envelope once.
 		if run.settlement ~= nil then
-			-- A settlement that has not applied any stage yet can safely adopt the corrected
-			-- cargo-derived XP formula. Partially applied settlements remain immutable/idempotent.
-			if run.settlement.state == "APPLY_RETENTION" and run.settlement.cargo ~= nil
-				and run.settlement.cargo.settlementRuleVersion ~= self.SettlementRuleVersion then
-				run.settlement.cargo = self:BuildRewardCargo(run)
-			end
+			-- Existing v4/v5 cargo and operation ids are immutable across every retry.
 			return run.settlement
 		end
 		run.settlement = { schemaVersion = 1, settlementId = "settlement:" .. run.runId, state = "APPLY_RETENTION",

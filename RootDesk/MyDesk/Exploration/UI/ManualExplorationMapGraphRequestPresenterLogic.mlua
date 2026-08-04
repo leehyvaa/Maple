@@ -172,6 +172,10 @@ script ManualExplorationMapGraphRequestPresenterLogic extends Logic
 			if summary ~= nil then
 				_UIScreenStateLogic:Navigate("OPEN_REWARD_SUMMARY", _HttpService:JSONEncode(summary))
 			else
+				-- The map root was already hidden above for the popup handoff. When the staged
+				-- summary is gone, re-show it here or the player is stranded on a bare backdrop.
+				log_warning("DE-REWARD SUMMARY_MISSING_ON_PRESENT action=REWARD_SUMMARY restore=MAP")
+				view.ScreenRoot.Enable = true
 				view:Render()
 			end
 			return

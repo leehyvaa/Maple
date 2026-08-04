@@ -76,6 +76,8 @@
 
 ### 1.3 회수 아이템 경험치
 
+수동 탐험의 즉시 회수 자원은 `recoveredResources.schemaVersion=2`에 누적하고 결산 전 지갑에는 반영하지 않습니다. 전투 보상은 하급/중급/상급 마나석을 7000/2500/500bp, 채광 보상은 하급/상급 광석을 7500/2500bp로 largest-remainder 분배합니다. 동률 잔여분은 희귀 자원을 우선하고, 출력은 낮은 등급부터 유지합니다. 신규 결산 cargo 버전은 `settlement-v5-itemized-recovered-resources`이며 기존 v4 cargo는 재시도 시 재구성하지 않습니다.
+
 | 회수 성과 | ID/등급 | 경험치 |
 | --- | --- | --- |
 | 하급 광석 | `low_ore` | 7 |

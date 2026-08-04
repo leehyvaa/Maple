@@ -4,112 +4,387 @@ script ManualRewardSummaryDomainLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method void OnBeginPlay()
 		-- Confirms that the immutable manual reward-summary contract is ready before commands mutate a run.
-		log("DE-ARCH MANUAL_REWARD_SUMMARY_READY schemaVersion=1")
+		log("DE-ARCH MANUAL_REWARD_SUMMARY_READY schemaVersion=2")
 	end
 
-	@ExecSpace("ServerOnly")
-	method table GetOrderedRowKinds()
-		-- Returns the only v1 row vocabulary in deterministic presentation order.
-		return { "RESOURCE_SCORE", "KNOWLEDGE", "SUPPLY", "RARE_RESOURCE" }
+	method table GetOrderedResourceIds()
+		-- Returns the complete schema-v2 resource vocabulary in presentation order.
+		return { "low_mana_stone", "mid_mana_stone", "high_mana_stone",
+			"low_ore", "high_ore", "rare_resource" }
 	end
 
-	@ExecSpace("ServerOnly")
+	method table GetOrderedAuxiliaryKinds()
+		-- Returns non-resource rows after every item row in deterministic presentation order.
+		return { "KNOWLEDGE", "SUPPLY" }
+	end
+
 	method boolean IsSourceKindAllowed(string sourceKind)
-		-- Restricts v1 summaries to immediate manual-combat and final-mining sources.
+		-- Restricts transient summaries to immediate manual combat and final farming sources.
 		return sourceKind == "MONSTER" or sourceKind == "RIVAL" or sourceKind == "MINING"
 	end
 
-	@ExecSpace("ServerOnly")
-	method table CaptureParty(table party)
-		-- Copies only fields that may become immediate v1 reward rows.
-		local source = party or {}
-		return {
-			resourceScore = math.max(0, math.floor(source.resourceScore or 0)),
-			knowledge = math.max(0, math.floor(source.knowledge or 0)),
-			supply = math.max(0, math.floor(source.supply or 0)),
-			rareResourceCount = math.max(0, math.floor(source.rareResourceCount or 0))
-		}
+	method integer FindResourceOrder(string resourceId)
+		-- Resolves one allowed resource to its one-based deterministic row position.
+		for index, allowedId in ipairs(self:GetOrderedResourceIds()) do
+			if allowedId == resourceId then return index end
+		end
+		return 0
 	end
 
-	@ExecSpace("ServerOnly")
-	method table NormalizeRows(table rowsIn)
-		-- Merges duplicate allowed kinds, omits zero rows, rejects negative or malformed quantities, and restores order.
-		local totals = {}
-		local allowed = {}
-		for _, kind in ipairs(self:GetOrderedRowKinds()) do
-			allowed[kind] = true
-			totals[kind] = 0
+	method integer FindAuxiliaryOrder(string kind)
+		-- Resolves one allowed auxiliary kind after the six resource positions.
+		for index, allowedKind in ipairs(self:GetOrderedAuxiliaryKinds()) do
+			if allowedKind == kind then return #self:GetOrderedResourceIds() + index end
 		end
+		return 0
+	end
+
+	method table NormalizeRows(table rowsIn)
+		-- Merges trusted duplicate rows, removes zero quantities, and restores schema-v2 order.
+		local resourceTotals = {}
+		local auxiliaryTotals = {}
+		for _, resourceId in ipairs(self:GetOrderedResourceIds()) do resourceTotals[resourceId] = 0 end
+		for _, kind in ipairs(self:GetOrderedAuxiliaryKinds()) do auxiliaryTotals[kind] = 0 end
 		for _, row in ipairs(rowsIn or {}) do
-			if type(row) ~= "table" or allowed[row.kind or ""] ~= true then
+			if type(row) ~= "table" then
 				return { ok = false, code = "REWARD_SUMMARY_ROW_KIND_INVALID", rows = {} }
 			end
 			local quantity = tonumber(row.quantity)
 			if quantity == nil or quantity ~= math.floor(quantity) or quantity < 0 then
 				return { ok = false, code = "REWARD_SUMMARY_QUANTITY_INVALID", rows = {} }
 			end
-			if quantity > 0 then
-				totals[row.kind] += quantity
+			if row.kind == "RESOURCE_ITEM" then
+				local resourceId = row.resourceId or ""
+				if self:FindResourceOrder(resourceId) < 1 then
+					return { ok = false, code = "REWARD_SUMMARY_RESOURCE_ID_INVALID", rows = {} }
+				end
+				resourceTotals[resourceId] += quantity
+			elseif auxiliaryTotals[row.kind or ""] ~= nil then
+				if row.resourceId ~= nil and row.resourceId ~= "" then
+					return { ok = false, code = "REWARD_SUMMARY_RESOURCE_ID_INAPPROPRIATE", rows = {} }
+				end
+				auxiliaryTotals[row.kind] += quantity
+			else
+				return { ok = false, code = "REWARD_SUMMARY_ROW_KIND_INVALID", rows = {} }
 			end
 		end
 		local rows = {}
-		for _, kind in ipairs(self:GetOrderedRowKinds()) do
-			local quantity = totals[kind]
-			if quantity > 0 then
-				table.insert(rows, { kind = kind, quantity = quantity })
+		for _, resourceId in ipairs(self:GetOrderedResourceIds()) do
+			if resourceTotals[resourceId] > 0 then
+				table.insert(rows, { kind = "RESOURCE_ITEM", resourceId = resourceId,
+					quantity = resourceTotals[resourceId] })
 			end
 		end
-		if #rows > #self:GetOrderedRowKinds() then
+		for _, kind in ipairs(self:GetOrderedAuxiliaryKinds()) do
+			if auxiliaryTotals[kind] > 0 then
+				table.insert(rows, { kind = kind, quantity = auxiliaryTotals[kind] })
+			end
+		end
+		if #rows > 8 then
 			return { ok = false, code = "REWARD_SUMMARY_ROW_COUNT_INVALID", rows = {} }
 		end
 		return { ok = true, code = "OK", rows = rows }
 	end
 
+	method table ValidateFinalizedRows(table rows)
+		-- Rejects untrusted duplicates, malformed resource ids, nonpositive values, and out-of-order rows.
+		if type(rows) ~= "table" or #rows > 8 then
+			return { ok = false, code = "REWARD_SUMMARY_ROW_COUNT_INVALID" }
+		end
+		local seen = {}
+		local lastOrder = 0
+		for _, row in ipairs(rows) do
+			if type(row) ~= "table" then return { ok = false, code = "REWARD_SUMMARY_ROW_INVALID" } end
+			local quantity = row.quantity
+			if type(quantity) ~= "number" or quantity <= 0 or quantity ~= math.floor(quantity) then
+				return { ok = false, code = "REWARD_SUMMARY_QUANTITY_INVALID" }
+			end
+			local rowOrder = 0
+			local uniqueKey = ""
+			if row.kind == "RESOURCE_ITEM" then
+				rowOrder = self:FindResourceOrder(row.resourceId or "")
+				uniqueKey = "RESOURCE_ITEM:" .. tostring(row.resourceId or "")
+				if rowOrder < 1 then return { ok = false, code = "REWARD_SUMMARY_RESOURCE_ID_INVALID" } end
+			else
+				rowOrder = self:FindAuxiliaryOrder(row.kind or "")
+				uniqueKey = tostring(row.kind or "")
+				if rowOrder < 1 then return { ok = false, code = "REWARD_SUMMARY_ROW_KIND_INVALID" } end
+				if row.resourceId ~= nil and row.resourceId ~= "" then
+					return { ok = false, code = "REWARD_SUMMARY_RESOURCE_ID_INAPPROPRIATE" }
+				end
+			end
+			if seen[uniqueKey] == true then return { ok = false, code = "REWARD_SUMMARY_ROW_DUPLICATE" } end
+			if rowOrder <= lastOrder then return { ok = false, code = "REWARD_SUMMARY_ROW_ORDER_INVALID" } end
+			seen[uniqueKey] = true
+			lastOrder = rowOrder
+		end
+		return { ok = true, code = "OK" }
+	end
+
+	method table ValidateSummaryContract(table summary)
+		-- Validates the finalized schema-v2 summary without normalizing an untrusted payload.
+		if type(summary) ~= "table" or summary.schemaVersion ~= 2 then
+			return { ok = false, code = "REWARD_SUMMARY_SCHEMA_INVALID" }
+		end
+		if type(summary.sourceKind) ~= "string" or not self:IsSourceKindAllowed(summary.sourceKind) then
+			return { ok = false, code = "REWARD_SUMMARY_SOURCE_INVALID" }
+		end
+		if type(summary.sourceActionId) ~= "string" or summary.sourceActionId == ""
+			or type(summary.runId) ~= "string" or summary.runId == ""
+			or type(summary.version) ~= "number" or summary.version < 1
+			or summary.version ~= math.floor(summary.version) then
+			return { ok = false, code = "REWARD_SUMMARY_IDENTITY_INVALID" }
+		end
+		local rowsResult = self:ValidateFinalizedRows(summary.rows)
+		if not rowsResult.ok then return rowsResult end
+		return { ok = true, code = "OK", summary = summary }
+	end
+
+	method table AllocateLargestRemainder(integer totalUnits, table weightedTargets)
+		-- Allocates an integer total by exact fractional remainder and deterministic ascending tie rank.
+		if type(totalUnits) ~= "number" or totalUnits < 0 or totalUnits ~= math.floor(totalUnits) then
+			return { ok = false, code = "REWARD_ALLOCATION_TOTAL_INVALID", allocations = {} }
+		end
+		local totalWeight = 0
+		for _, target in ipairs(weightedTargets or {}) do
+			local weight = tonumber(target.weight)
+			if weight == nil or weight < 0 or weight ~= math.floor(weight) then
+				return { ok = false, code = "REWARD_ALLOCATION_WEIGHT_INVALID", allocations = {} }
+			end
+			totalWeight += weight
+		end
+		if totalWeight <= 0 then
+			return totalUnits == 0 and { ok = true, code = "OK", allocations = {} }
+				or { ok = false, code = "REWARD_ALLOCATION_WEIGHT_EMPTY", allocations = {} }
+		end
+		local allocations = {}
+		local allocated = 0
+		for index, target in ipairs(weightedTargets or {}) do
+			local numerator = totalUnits * target.weight
+			local quantity = math.floor(numerator / totalWeight)
+			allocated += quantity
+			table.insert(allocations, { key = target.key, quantity = quantity,
+				remainder = numerator % totalWeight, tieRank = target.tieRank or index,
+				index = index, remainderAwarded = false })
+		end
+		local remaining = totalUnits - allocated
+		while remaining > 0 do
+			local best = nil
+			for _, allocation in ipairs(allocations) do
+				if allocation.remainderAwarded ~= true
+					and (best == nil or allocation.remainder > best.remainder
+					or (allocation.remainder == best.remainder and allocation.tieRank < best.tieRank)
+					or (allocation.remainder == best.remainder and allocation.tieRank == best.tieRank
+						and allocation.index < best.index)) then
+					best = allocation
+				end
+			end
+			if best == nil then return { ok = false, code = "REWARD_ALLOCATION_REMAINDER_INVALID", allocations = {} } end
+			best.quantity += 1
+			best.remainderAwarded = true
+			remaining -= 1
+		end
+		return { ok = true, code = "OK", allocations = allocations }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table CreateRecoveredResources()
+		-- Creates the canonical six-resource recovered map for a new manual party.
+		return { schemaVersion = 2, low_mana_stone = 0, mid_mana_stone = 0, high_mana_stone = 0,
+			low_ore = 0, high_ore = 0, rare_resource = 0 }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table EnsureRecoveredResources(table party)
+		-- Ensures current manual reward owners always mutate the canonical schema-v2 recovered map.
+		if type(party.recoveredResources) ~= "table" or party.recoveredResources.schemaVersion ~= 2 then
+			party.recoveredResources = self:CreateRecoveredResources()
+		end
+		for _, resourceId in ipairs(self:GetOrderedResourceIds()) do
+			party.recoveredResources[resourceId] = math.max(0,
+				math.floor(party.recoveredResources[resourceId] or 0))
+		end
+		return party.recoveredResources
+	end
+
+	@ExecSpace("ServerOnly")
+	method void AddRecoveredResources(table party, table resourceDelta)
+		-- Adds one validated resource bundle without touching the wallet or legacy score ledgers.
+		local recovered = self:EnsureRecoveredResources(party)
+		for _, resourceId in ipairs(self:GetOrderedResourceIds()) do
+			local quantity = math.max(0, math.floor((resourceDelta or {})[resourceId] or 0))
+			if quantity > 0 then recovered[resourceId] += quantity end
+		end
+	end
+
+	@ExecSpace("ServerOnly")
+	method table SplitBattleResourceUnits(integer totalUnits)
+		-- Splits battle units into low-to-high mana while exact ties favor rarer stones.
+		local allocation = self:AllocateLargestRemainder(math.max(0, math.floor(totalUnits or 0)), {
+			{ key = "low_mana_stone", weight = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_ITEM_BATTLE_LOW_MANA_WEIGHT_BP"), tieRank = -self:FindResourceOrder("low_mana_stone") },
+			{ key = "mid_mana_stone", weight = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_ITEM_BATTLE_MID_MANA_WEIGHT_BP"), tieRank = -self:FindResourceOrder("mid_mana_stone") },
+			{ key = "high_mana_stone", weight = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_ITEM_BATTLE_HIGH_MANA_WEIGHT_BP"), tieRank = -self:FindResourceOrder("high_mana_stone") }
+		})
+		local resources = self:CreateRecoveredResources()
+		if allocation.ok then
+			for _, item in ipairs(allocation.allocations) do resources[item.key] = item.quantity end
+		end
+		return resources
+	end
+
+	@ExecSpace("ServerOnly")
+	method table SplitMiningResourceUnits(integer totalUnits)
+		-- Splits farming units into low-to-high ore while exact ties favor high ore.
+		local allocation = self:AllocateLargestRemainder(math.max(0, math.floor(totalUnits or 0)), {
+			{ key = "low_ore", weight = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_ITEM_MINING_LOW_ORE_WEIGHT_BP"), tieRank = -self:FindResourceOrder("low_ore") },
+			{ key = "high_ore", weight = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_ITEM_MINING_HIGH_ORE_WEIGHT_BP"), tieRank = -self:FindResourceOrder("high_ore") }
+		})
+		local resources = self:CreateRecoveredResources()
+		if allocation.ok then
+			for _, item in ipairs(allocation.allocations) do resources[item.key] = item.quantity end
+		end
+		return resources
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildBattleResourceBundle(integer effectiveRewardBp, boolean weeklyBonusApplied)
+		-- Computes the exact normal, elite, repeat, rival, or weekly battle item bundle.
+		local bpFull = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_BP_FULL")
+		local minReward = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_MIN_REWARD_UNITS")
+		local baseUnits = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_ITEM_REWARD_UNITS_PER_ELIGIBLE_NODE")
+		local totalUnits = math.max(minReward,
+			math.floor(baseUnits * math.max(0, effectiveRewardBp or 0) / bpFull))
+		if weeklyBonusApplied then
+			totalUnits += _ExplorationRuleCatalogLogic:GetInteger("MANUAL_ITEM_WEEKLY_BONUS_UNITS")
+		end
+		return { resources = self:SplitBattleResourceUnits(totalUnits), totalUnits = totalUnits }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildSharedBossResourceBundle()
+		-- Splits the one global shared-boss pool before participant allocation.
+		local totalUnits = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_ITEM_SHARED_BOSS_POOL_UNITS")
+		return { resources = self:SplitBattleResourceUnits(totalUnits), totalUnits = totalUnits }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildHiddenBossResourceBundle(integer rareAmount)
+		-- Builds the fixed hidden-boss mana bundle plus its existing discrete rare quantity.
+		local totalUnits = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_ITEM_HIDDEN_BOSS_UNITS")
+		local resources = self:SplitBattleResourceUnits(totalUnits)
+		resources.rare_resource = math.max(0, math.floor(rareAmount or 0))
+		return { resources = resources, totalUnits = totalUnits }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildMiningResourceBundle(integer verifiedScore, integer scoreMax, integer stageRewardBp,
+			integer miningEfficiencyBp, boolean extraBundleAwarded, string siteKind, integer obstaclePenaltyBp,
+			integer rareAmount)
+		-- Computes itemized farming independently from the unchanged staged resource-score mutation.
+		local bpFull = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_BP_FULL")
+		local minReward = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_MIN_REWARD_UNITS")
+		local baseUnits = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_ITEM_REWARD_UNITS_PER_ELIGIBLE_NODE")
+		local safeScoreMax = math.max(1, scoreMax or 1)
+		local effectiveMiningBp = siteKind == "ORE" and math.max(0, miningEfficiencyBp or bpFull) or bpFull
+		local primaryUnits = math.floor(baseUnits * math.max(0, verifiedScore or 0)
+			* math.max(0, stageRewardBp or 0) * effectiveMiningBp / (safeScoreMax * bpFull * bpFull))
+		local extraUnits = extraBundleAwarded and math.floor(baseUnits * math.max(0, stageRewardBp or 0)
+			* effectiveMiningBp / (bpFull * bpFull)) or 0
+		local totalUnits = primaryUnits + extraUnits
+		if siteKind == "SEALED_CHEST" then
+			totalUnits += _ExplorationRuleCatalogLogic:GetInteger("MANUAL_ITEM_SEALED_CHEST_BONUS_UNITS")
+		end
+		totalUnits = math.max(minReward, totalUnits)
+		local penaltyBp = math.max(0, math.min(bpFull, obstaclePenaltyBp or 0))
+		if penaltyBp > 0 then
+			totalUnits = math.max(minReward, math.floor(totalUnits * (bpFull - penaltyBp) / bpFull))
+		end
+		local resources = self:SplitMiningResourceUnits(totalUnits)
+		resources.rare_resource = math.max(0, math.floor(rareAmount or 0))
+		return { resources = resources, totalUnits = totalUnits, primaryUnits = primaryUnits,
+			extraUnits = extraUnits, miningEfficiencyBp = effectiveMiningBp }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table CaptureParty(table party)
+		-- Copies only recovered items and auxiliary values that may become immediate schema-v2 rows.
+		local source = party or {}
+		local recovered = source.recoveredResources or {}
+		local capturedResources = self:CreateRecoveredResources()
+		for _, resourceId in ipairs(self:GetOrderedResourceIds()) do
+			capturedResources[resourceId] = math.max(0, math.floor(recovered[resourceId] or 0))
+		end
+		return { recoveredResources = capturedResources,
+			knowledge = math.max(0, math.floor(source.knowledge or 0)),
+			supply = math.max(0, math.floor(source.supply or 0)) }
+	end
+
 	@ExecSpace("ServerOnly")
 	method table BuildCandidate(string sourceKind, table beforeParty, table afterParty)
-		-- Builds a pure positive-delta candidate from detached before/after party snapshots.
+		-- Builds a trusted positive-delta candidate from detached before and after party snapshots.
 		if not self:IsSourceKindAllowed(sourceKind) then
 			return { ok = false, code = "REWARD_SUMMARY_SOURCE_INVALID" }
 		end
 		local before = self:CaptureParty(beforeParty)
 		local after = self:CaptureParty(afterParty)
-		local normalized = self:NormalizeRows({
-			{ kind = "RESOURCE_SCORE", quantity = math.max(0, after.resourceScore - before.resourceScore) },
-			{ kind = "KNOWLEDGE", quantity = math.max(0, after.knowledge - before.knowledge) },
-			{ kind = "SUPPLY", quantity = math.max(0, after.supply - before.supply) },
-			{ kind = "RARE_RESOURCE", quantity = math.max(0, after.rareResourceCount - before.rareResourceCount) }
-		})
-		if not normalized.ok then
-			return normalized
+		local rows = {}
+		for _, resourceId in ipairs(self:GetOrderedResourceIds()) do
+			table.insert(rows, { kind = "RESOURCE_ITEM", resourceId = resourceId,
+				quantity = math.max(0, after.recoveredResources[resourceId] - before.recoveredResources[resourceId]) })
 		end
+		table.insert(rows, { kind = "KNOWLEDGE", quantity = math.max(0, after.knowledge - before.knowledge) })
+		table.insert(rows, { kind = "SUPPLY", quantity = math.max(0, after.supply - before.supply) })
+		local normalized = self:NormalizeRows(rows)
+		if not normalized.ok then return normalized end
 		return { ok = true, code = "OK", candidate = {
-			schemaVersion = 1, sourceKind = sourceKind, rows = normalized.rows
+			schemaVersion = 2, sourceKind = sourceKind, rows = normalized.rows
 		} }
 	end
 
 	@ExecSpace("ServerOnly")
 	method table FinalizeCandidate(table candidate, string sourceActionId, string runId, integer version)
-		-- Promotes a domain candidate into the public v1 contract only after the caller proves a successful commit.
-		if type(candidate) ~= "table" or candidate.schemaVersion ~= 1
+		-- Promotes one trusted candidate after the caller proves the exact committed action identity.
+		if type(candidate) ~= "table" or candidate.schemaVersion ~= 2
 			or not self:IsSourceKindAllowed(candidate.sourceKind or "") then
 			return { ok = false, code = "REWARD_SUMMARY_CANDIDATE_INVALID" }
 		end
-		if sourceActionId == nil or sourceActionId == "" or runId == nil or runId == ""
-			or version == nil or version < 1 or version ~= math.floor(version) then
-			return { ok = false, code = "REWARD_SUMMARY_IDENTITY_INVALID" }
-		end
 		local normalized = self:NormalizeRows(candidate.rows or {})
-		if not normalized.ok then
-			return normalized
+		if not normalized.ok then return normalized end
+		local summary = { schemaVersion = 2, sourceActionId = sourceActionId, runId = runId,
+			version = version, sourceKind = candidate.sourceKind, rows = normalized.rows }
+		local validated = self:ValidateSummaryContract(summary)
+		if not validated.ok then return validated end
+		return { ok = true, code = "OK", summary = summary }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table MaterializeLegacyRecoveredResources(table party, table gradeRule)
+		-- Converts an unmaterialized legacy manual party without reducing score or overriding explicit legacy cargo.
+		if type(party) ~= "table" then return { ok = false, changed = false, code = "PARTY_INVALID" } end
+		local previous = party.recoveredResources
+		if type(previous) == "table" and previous.schemaVersion == 2 then
+			return { ok = true, changed = false, code = "OK" }
 		end
-		return { ok = true, code = "OK", summary = {
-			schemaVersion = 1,
-			sourceActionId = sourceActionId,
-			runId = runId,
-			version = version,
-			sourceKind = candidate.sourceKind,
-			rows = normalized.rows
-		} }
+		if gradeRule == nil then return { ok = false, changed = false, code = "SETTLEMENT_GRADE_MISSING" } end
+		local recovered = self:CreateRecoveredResources()
+		local resourceScore = math.max(0, math.floor(party.resourceScore or 0))
+		if type(previous) == "table" and previous.low_ore ~= nil and previous.high_ore ~= nil then
+			recovered.low_ore = math.max(0, math.floor(previous.low_ore or 0))
+			recovered.high_ore = math.max(0, math.floor(previous.high_ore or 0))
+		else
+			recovered.low_ore = math.floor(resourceScore * gradeRule.lowOreNumerator / gradeRule.lowOreDenominator)
+			recovered.high_ore = math.floor(resourceScore * gradeRule.highOreNumerator / gradeRule.highOreDenominator)
+		end
+		if type(previous) == "table" and previous.rare_resource ~= nil then
+			recovered.rare_resource = math.max(0, math.floor(previous.rare_resource or 0))
+		else
+			recovered.rare_resource = math.max(0, math.floor(party.rareResourceCount or 0))
+		end
+		if type(previous) == "table" and previous.expedition_token ~= nil then
+			recovered.expedition_token = math.max(0, math.floor(previous.expedition_token or 0))
+		end
+		party.recoveredResources = recovered
+		return { ok = true, changed = true, code = "OK" }
 	end
 
 end

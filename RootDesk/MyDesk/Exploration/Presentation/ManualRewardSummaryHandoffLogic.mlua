@@ -6,7 +6,7 @@ script ManualRewardSummaryHandoffLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method table Validate(table summary, string ownedActionId)
 		-- Validates the complete client handoff contract before retaining it across a replay transition.
-		if type(summary) ~= "table" or summary.schemaVersion ~= 1 then
+		if type(summary) ~= "table" or summary.schemaVersion ~= 2 then
 			return { ok = false, code = "SCHEMA_INVALID" }
 		end
 		if summary.sourceActionId == nil or summary.sourceActionId == ""
@@ -17,26 +17,9 @@ script ManualRewardSummaryHandoffLogic extends Logic
 			or summary.version < 1 or summary.version ~= math.floor(summary.version) then
 			return { ok = false, code = "RUN_IDENTITY_INVALID" }
 		end
-		local allowedSource = { MONSTER = true, RIVAL = true, MINING = true }
-		local ordered = { "RESOURCE_SCORE", "KNOWLEDGE", "SUPPLY", "RARE_RESOURCE" }
-		local allowedRows = { RESOURCE_SCORE = true, KNOWLEDGE = true, SUPPLY = true, RARE_RESOURCE = true }
-		if allowedSource[summary.sourceKind or ""] ~= true or type(summary.rows) ~= "table" or #summary.rows > 4 then
-			return { ok = false, code = "SOURCE_OR_ROWS_INVALID" }
-		end
-		local seen = {}
-		local lastOrder = 0
-		for _, row in ipairs(summary.rows) do
-			if type(row) ~= "table" or allowedRows[row.kind or ""] ~= true or seen[row.kind] == true
-				or type(row.quantity) ~= "number" or row.quantity <= 0 or row.quantity ~= math.floor(row.quantity) then
-				return { ok = false, code = "ROW_INVALID" }
-			end
-			seen[row.kind] = true
-			local order = 0
-			for index, kind in ipairs(ordered) do if kind == row.kind then order = index break end end
-			if order <= lastOrder then return { ok = false, code = "ROW_ORDER_INVALID" } end
-			lastOrder = order
-		end
-		return { ok = true, summary = summary }
+		local strict = _ManualRewardSummaryDomainLogic:ValidateSummaryContract(summary)
+		if not strict.ok then return { ok = false, code = strict.code } end
+		return { ok = true, summary = strict.summary }
 	end
 
 	@ExecSpace("ClientOnly")

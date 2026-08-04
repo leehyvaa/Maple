@@ -1,7 +1,11 @@
 const { UIBuilder } = require("../../../.agents/skills/msw-ui-system/scripts/msw_ui_builder.cjs");
 
 const OUTPUT = "ui/RewardSummaryUI.ui";
-const b = new UIBuilder("RewardSummaryUI", 55, false);
+// defaultShow=true: this is a concrete screen UIGroup (like every other screen .ui),
+// not a runtime-populated container such as PopupGroup/ToastGroup. With DefaultShow=false
+// the engine never presents the group, so ScreenRoot.Enable = true has no visible effect
+// and the reward popup opens "successfully" while the screen stays blank.
+const b = new UIBuilder("RewardSummaryUI", 55, true);
 
 function text(path, value, options = {}) {
   b.text(path, value, options);
@@ -52,8 +56,12 @@ b.addComponent("ScreenRoot/Window/ScrollViewport/Content", "MOD.Core.ScrollLayou
 b.panel("ScreenRoot/Window/ScrollViewport/Content/RowTemplate", {
   rect_size: [590, 76], color: "#E8F3FA", alpha: 1, raycast: false, enable: false,
 });
+b.sprite("ScreenRoot/Window/ScrollViewport/Content/RowTemplate/Icon", {
+  anchor: "middle-left", pos: [22, 0], pivot: [0, 0.5], rect_size: [52, 52],
+  image_ruid: "", sprite_type: 0, alpha: 0, raycast: false, enable: false,
+});
 text("ScreenRoot/Window/ScrollViewport/Content/RowTemplate/Label", "", {
-  anchor: "middle-left", pos: [28, 0], pivot: [0, 0.5], rect_size: [350, 52], size: 27, bold: true, color: "#244F78",
+  anchor: "middle-left", pos: [92, 0], pivot: [0, 0.5], rect_size: [286, 52], size: 27, bold: true, color: "#244F78",
 });
 text("ScreenRoot/Window/ScrollViewport/Content/RowTemplate/Quantity", "", {
   anchor: "middle-right", pos: [-28, 0], pivot: [1, 0.5], rect_size: [130, 52], size: 30, bold: true, color: "#3A7A42",

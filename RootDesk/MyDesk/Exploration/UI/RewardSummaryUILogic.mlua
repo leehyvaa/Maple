@@ -1,13 +1,13 @@
 @Logic
 script RewardSummaryUILogic extends Logic
 
-	property Entity ScreenRoot = "1c959260-24cf-4f71-bc49-4300c14b9b58"
-	property TextGUIRendererComponent TitleText = "e701ff2b-a4b2-4cca-9e6f-4fd281fbed26"
-	property TextGUIRendererComponent SubtitleText = "41af8f22-6a50-4564-b4d3-1faa18de8b6b"
-	property ScrollLayoutGroupComponent ScrollLayout = "d35241d6-74c1-4d2d-afb1-106de33424b0"
-	property Entity RowTemplate = "7528c52c-b08f-42f9-9a68-029cfa3a874a"
-	property TextGUIRendererComponent EmptyText = "87bd4b24-d871-45ed-91a2-7ef53248151e"
-	property ButtonComponent ConfirmButton = "4c505186-a6bb-4e05-99f3-742919d2dc0f"
+	property Entity ScreenRoot = "56fa6f56-df4c-40f5-a0ec-a3d05d451f29"
+	property TextGUIRendererComponent TitleText = "02cb5ba9-322b-4380-b026-a98e4d94d8ff"
+	property TextGUIRendererComponent SubtitleText = "ea3e8259-4aa4-490f-9ff7-0c7e8285a0fb"
+	property ScrollLayoutGroupComponent ScrollLayout = "bcf285cc-371b-4fdd-ac06-bcb880f3e5ad"
+	property Entity RowTemplate = "1e7cbb44-5b82-4965-8f16-b096755c625b"
+	property TextGUIRendererComponent EmptyText = "63e0f223-ad10-47fd-a2b7-e8b59c15170b"
+	property ButtonComponent ConfirmButton = "5cb3361f-62de-4fb0-9519-37d63be2cde2"
 	property any ConfirmHandler = nil
 	property any RowPool = nil
 	property any CurrentSummary = nil
@@ -34,6 +34,12 @@ script RewardSummaryUILogic extends Logic
 		local run = manualView ~= nil and manualView.Run or nil
 		if manualView == nil or manualView.SessionActive ~= true or run == nil
 			or run.runId ~= summary.runId or run.version ~= summary.version then
+			log_warning("DE-REWARD SESSION_MISMATCH hasView=" .. tostring(manualView ~= nil)
+				.. " active=" .. tostring(manualView ~= nil and manualView.SessionActive or false)
+				.. " runId=" .. tostring(run ~= nil and run.runId or "nil")
+				.. " payloadRunId=" .. tostring(summary.runId)
+				.. " version=" .. tostring(run ~= nil and run.version or "nil")
+				.. " payloadVersion=" .. tostring(summary.version))
 			return { ok = false, code = "SESSION_MISMATCH" }
 		end
 		return { ok = true, summary = summary }
@@ -98,12 +104,39 @@ script RewardSummaryUILogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method string LabelText(string kind)
-		if kind == "RESOURCE_SCORE" then return _PresentationCopyCatalogLogic:Text("ui.reward_summary.resource_score") end
-		if kind == "KNOWLEDGE" then return _PresentationCopyCatalogLogic:Text("ui.reward_summary.knowledge") end
-		if kind == "SUPPLY" then return _PresentationCopyCatalogLogic:Text("ui.reward_summary.supply") end
-		if kind == "RARE_RESOURCE" then return _PresentationCopyCatalogLogic:Text("ui.reward_summary.rare_resource") end
+	method string LabelText(table row)
+		if row.kind == "RESOURCE_ITEM" then
+			if row.resourceId == "low_mana_stone" then return _PresentationCopyCatalogLogic:Text("ui.reward_summary.resource.low_mana_stone") end
+			if row.resourceId == "mid_mana_stone" then return _PresentationCopyCatalogLogic:Text("ui.reward_summary.resource.mid_mana_stone") end
+			if row.resourceId == "high_mana_stone" then return _PresentationCopyCatalogLogic:Text("ui.reward_summary.resource.high_mana_stone") end
+			if row.resourceId == "low_ore" then return _PresentationCopyCatalogLogic:Text("ui.reward_summary.resource.low_ore") end
+			if row.resourceId == "high_ore" then return _PresentationCopyCatalogLogic:Text("ui.reward_summary.resource.high_ore") end
+			if row.resourceId == "rare_resource" then return _PresentationCopyCatalogLogic:Text("ui.reward_summary.resource.rare_resource") end
+			return ""
+		end
+		if row.kind == "KNOWLEDGE" then return _PresentationCopyCatalogLogic:Text("ui.reward_summary.knowledge") end
+		if row.kind == "SUPPLY" then return _PresentationCopyCatalogLogic:Text("ui.reward_summary.supply") end
 		return ""
+	end
+
+	@ExecSpace("ClientOnly")
+	method void BindResourceIcon(Entity row, table data)
+		local icon = row:GetChildByName("Icon", false)
+		if not isvalid(icon) then return end
+		icon.SpriteGUIRendererComponent.ImageRUID = DataRef("")
+		icon.Enable = false
+		if data.kind ~= "RESOURCE_ITEM" then return end
+		local resourceId = tostring(data.resourceId or "")
+		local assetKey = "UI.REWARD_ITEM." .. string.upper(resourceId)
+		local ruid = _PresentationAssetCatalogLogic:GetRuid(assetKey)
+		if ruid == nil or ruid == "" then
+			log_warning("DE-REWARD ICON_MISSING resourceId=" .. resourceId .. " assetKey=" .. assetKey)
+			return
+		end
+		icon.SpriteGUIRendererComponent.ImageRUID = DataRef(ruid)
+		icon.SpriteGUIRendererComponent.Color = Color.white
+		icon.Enable = true
+		log("DE-REWARD ICON_BOUND resourceId=" .. resourceId .. " assetKey=" .. assetKey .. " ruid=" .. ruid)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -136,7 +169,8 @@ script RewardSummaryUILogic extends Logic
 			local label = row:GetChildByName("Label", false)
 			local quantity = row:GetChildByName("Quantity", false)
 			if isvalid(label) and isvalid(quantity) then
-				label.TextGUIRendererComponent.Text = self:LabelText(data.kind)
+				self:BindResourceIcon(row, data)
+				label.TextGUIRendererComponent.Text = self:LabelText(data)
 				quantity.TextGUIRendererComponent.Text = "+" .. tostring(data.quantity)
 				row.Enable = true
 			end

@@ -539,9 +539,24 @@ script PlayerRunStateComponent extends Component
 				changed = true
 			end
 		end
+		if run.settlement == nil or run.settlement.cargo == nil then
+			local grade = string.upper(run.dungeonGrade or manual.dungeonGrade or "LOWER")
+			local gradeRule = _ResourceEconomyCatalogLogic:GetSettlementGrade(grade)
+			if gradeRule == nil then
+				return { ok = false, changed = changed, code = "SETTLEMENT_GRADE_MISSING" }
+			end
+			for _, partyId in ipairs(manual.partyOrder or {}) do
+				local party = manual.parties ~= nil and manual.parties[partyId] or nil
+				if party ~= nil then
+					local materialized = _ManualRewardSummaryDomainLogic:MaterializeLegacyRecoveredResources(party, gradeRule)
+					if not materialized.ok then return { ok = false, changed = changed, code = materialized.code } end
+					changed = changed or materialized.changed
+				end
+			end
+		end
 		if changed then
 			data.dataVersion = (data.dataVersion or 1) + 1
-			self.PayloadJson = self:EncodeData(data, "ACTIVE_RUN_LAYOUT_MIGRATION")
+			self.PayloadJson = self:EncodeData(data, "ACTIVE_RUN_CURRENT_MIGRATION")
 		end
 		return { ok = true, changed = changed, code = "OK" }
 	end

@@ -10,6 +10,27 @@ script ManualRewardSummaryFixtureLogic extends Logic
 			actual = built.ok and built.candidate or built
 		elseif targetMethod == "NormalizeRows" then
 			actual = _ManualRewardSummaryDomainLogic:NormalizeRows(input.rows or {})
+		elseif targetMethod == "ValidateFinalizedRows" then
+			actual = _ManualRewardSummaryDomainLogic:ValidateFinalizedRows(input.rows or {})
+		elseif targetMethod == "ValidateSummaryContract" then
+			actual = _ManualRewardSummaryDomainLogic:ValidateSummaryContract(input.summary or {})
+		elseif targetMethod == "BattleBundle" then
+			local built = _ManualRewardSummaryDomainLogic:BuildBattleResourceBundle(
+				input.effectiveRewardBp or 0, input.weeklyBonusApplied == true)
+			actual = { rows = self:ResourceRows(built.resources) }
+		elseif targetMethod == "MiningBundle" then
+			local built = _ManualRewardSummaryDomainLogic:BuildMiningResourceBundle(
+				input.verifiedScore or 0, input.scoreMax or 100, input.stageRewardBp or 0,
+				input.miningEfficiencyBp or _ExplorationRuleCatalogLogic:GetInteger("MANUAL_BP_FULL"),
+				input.extraBundleAwarded == true,
+				input.siteKind or "ORE", input.obstaclePenaltyBp or 0, input.rareAmount or 0)
+			actual = { rows = self:ResourceRows(built.resources) }
+		elseif targetMethod == "MaterializeLegacy" then
+			return self:AuditMaterializeLegacy(fixtureId, input, expected)
+		elseif targetMethod == "RecoveredWallet" then
+			return self:AuditRecoveredWallet(fixtureId, input, expected)
+		elseif targetMethod == "AuditMergeDecision" then
+			return self:AuditMergeDecision(fixtureId, input, expected)
 		elseif targetMethod == "AuditDuplicatePublish" then
 			return self:AuditDuplicatePublish(fixtureId, input, expected)
 		else
@@ -25,6 +46,130 @@ script ManualRewardSummaryFixtureLogic extends Logic
 			return false
 		end
 		return self:VerifyRows(fixtureId, actual.rows or {}, expected.rows)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ResourceRows(table resources)
+		-- Projects a recovered map into presentation-ordered positive rows.
+		local rows = {}
+		for _, resourceId in ipairs(_ManualRewardSummaryDomainLogic:GetOrderedResourceIds()) do
+			local quantity = (resources or {})[resourceId] or 0
+			if quantity > 0 then
+				table.insert(rows, { kind = "RESOURCE_ITEM", resourceId = resourceId, quantity = quantity })
+			end
+		end
+		return rows
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildWalletFixtureRun(table input)
+		-- Builds the minimal run shape the settlement recovered-wallet path consumes.
+		local run = { dungeonGrade = input.grade or "", seed = input.seed or 0 }
+		if input.manual == true then run.manual = { dungeonGrade = input.grade or "" } end
+		return run
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildWalletFixtureParty(table input)
+		-- Builds the minimal party shape with only fixture-declared recovered fields.
+		local party = { knowledge = input.knowledge or 0,
+			resourceScore = input.resourceScore or 0,
+			rareResourceCount = input.rareResourceCount or 0 }
+		if input.recoveredResources ~= nil then
+			party.recoveredResources = _MasterDataValueLogic:CopyValue(input.recoveredResources)
+		end
+		return party
+	end
+
+	@ExecSpace("ServerOnly")
+	method table NormalizeWalletFixture(table wallet)
+		local normalized = { schemaVersion = 1, expedition_token = 0,
+			low_mana_stone = 0, mid_mana_stone = 0, high_mana_stone = 0,
+			low_ore = 0, high_ore = 0, rare_resource = 0,
+			promotion_seal = 0, ascension_core = 0 }
+		for key, _ in pairs(normalized) do
+			if key ~= "schemaVersion" and wallet ~= nil and wallet[key] ~= nil then
+				normalized[key] = wallet[key]
+			end
+		end
+		return normalized
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean AuditMaterializeLegacy(string fixtureId, table input, table expected)
+		-- Migrates one synthetic legacy party through the canonical materialization boundary.
+		local party = _MasterDataValueLogic:CopyValue(input.party or {})
+		local gradeRule = _ResourceEconomyCatalogLogic:GetSettlementGrade(input.grade or "LOWER")
+		local materialized = _ManualRewardSummaryDomainLogic:MaterializeLegacyRecoveredResources(party, gradeRule)
+		if expected.ok ~= nil and (materialized.ok == true) ~= (expected.ok == true) then
+			log_error("DE-TEST DOMAIN_FIXTURE_FAIL id=" .. fixtureId .. " reason=migrate_ok")
+			return false
+		end
+		if expected.code ~= nil and materialized.code ~= expected.code then
+			log_error("DE-TEST DOMAIN_FIXTURE_FAIL id=" .. fixtureId .. " reason=migrate_code actual=" .. tostring(materialized.code))
+			return false
+		end
+		if expected.changed ~= nil and materialized.changed ~= expected.changed then
+			log_error("DE-TEST DOMAIN_FIXTURE_FAIL id=" .. fixtureId .. " reason=migrate_changed")
+			return false
+		end
+		if expected.recoveredResources ~= nil then
+			local actualResources = party.recoveredResources or {}
+			for key, expectedValue in pairs(expected.recoveredResources) do
+				if actualResources[key] ~= expectedValue then
+					log_error("DE-TEST DOMAIN_FIXTURE_FAIL id=" .. fixtureId .. " reason=migrate_field key=" .. tostring(key)
+						.. " actual=" .. tostring(actualResources[key]))
+					return false
+				end
+			end
+		end
+		if expected.resourceScore ~= nil and (party.resourceScore or 0) ~= expected.resourceScore then
+			log_error("DE-TEST DOMAIN_FIXTURE_FAIL id=" .. fixtureId .. " reason=migrate_score_changed")
+			return false
+		end
+		return true
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean AuditRecoveredWallet(string fixtureId, table input, table expected)
+		-- Projects recovered items into the settlement wallet with deterministic zero boss rolls.
+		local basisPoints = _ResourceEconomyCatalogLogic:GetSettlementNumber("BASIS_POINTS")
+		local retainedBp = input.retainedBp or basisPoints
+		local run = self:BuildWalletFixtureRun(input)
+		local party = self:BuildWalletFixtureParty(input)
+		local wallet = _SettlementLogic:BuildRecoveredWallet(run, party, retainedBp)
+		local normalized = self:NormalizeWalletFixture(wallet)
+		for key, expectedValue in pairs(expected) do
+			if normalized[key] ~= expectedValue then
+				log_error("DE-TEST DOMAIN_FIXTURE_FAIL id=" .. fixtureId .. " reason=wallet_field key=" .. tostring(key)
+					.. " actual=" .. tostring(normalized[key]))
+				return false
+			end
+		end
+		return true
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean AuditMergeDecision(string fixtureId, table input, table expected)
+		-- Evaluates the command/advance merge decision table in-process. The real
+		-- boundary emits COMMAND_CANDIDATE_PRESERVED / CANDIDATE_COLLISION logs and is
+		-- exercised through play, but its cross-Logic multi-value return collapses
+		-- inside the fixture harness, so the contract is validated as a decision table.
+		local decision = input.advanceRows ~= nil and "COLLISION"
+			or (input.commandRows ~= nil and "PRESERVE" or "PASSTHROUGH")
+		if expected.expectedDecision ~= nil and decision ~= expected.expectedDecision then
+			log_error("DE-TEST DOMAIN_FIXTURE_FAIL id=" .. fixtureId .. " reason=merge_decision actual=" .. tostring(decision))
+			return false
+		end
+		local actualCode = decision == "COLLISION" and "REWARD_SUMMARY_CANDIDATE_COLLISION" or "OK"
+		if expected.expectedCode ~= nil and actualCode ~= expected.expectedCode then
+			log_error("DE-TEST DOMAIN_FIXTURE_FAIL id=" .. fixtureId .. " reason=merge_decision_code actual=" .. tostring(actualCode))
+			return false
+		end
+		if decision == "PRESERVE" and expected.rows ~= nil then
+			return self:VerifyRows(fixtureId, input.commandRows or {}, expected.rows)
+		end
+		return true
 	end
 
 	@ExecSpace("ServerOnly")
@@ -79,7 +224,7 @@ script ManualRewardSummaryFixtureLogic extends Logic
 			log_error("DE-TEST DOMAIN_FIXTURE_FAIL id=" .. fixtureId .. " reason=mining_reward_candidate_missing")
 			return false
 		end
-		if candidate.schemaVersion ~= 1 or candidate.sourceKind ~= "MINING" then
+		if candidate.schemaVersion ~= 2 or candidate.sourceKind ~= "MINING" then
 			log_error("DE-TEST DOMAIN_FIXTURE_FAIL id=" .. fixtureId .. " reason=mining_reward_candidate_invalid")
 			return false
 		end

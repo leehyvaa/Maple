@@ -27,6 +27,8 @@ script ManualExplorationBossDomainLogic extends Logic
 			party.bossRewardEligible = true
 			party.resourceScore = (party.resourceScore or 0) + resourceScore
 			party.rareResourceCount = (party.rareResourceCount or 0) + rareResource
+			local itemBundle = _ManualRewardSummaryDomainLogic:BuildHiddenBossResourceBundle(rareResource)
+			_ManualRewardSummaryDomainLogic:AddRecoveredResources(party, itemBundle.resources)
 			party.hiddenBossReward = { schemaVersion = 1,
 				resourceRewardBp = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_HIDDEN_BOSS_REPEAT_REWARD_BP"),
 				skillStoneBonusBp = skillBonusBp, equipmentBonusBp = equipmentBonusBp,
@@ -271,6 +273,34 @@ script ManualExplorationBossDomainLogic extends Logic
 					participant.state = "FORCED_RETIRED"
 					participant.retainedRewardBp = forcedRetireRetainedRewardBp
 					participant.injuryCause = "BOSS_FAILURE"
+				end
+			end
+		end
+		if won then self:SupportDistributeSharedBossItemPool(run, session) end
+	end
+
+	@ExecSpace("ServerOnly")
+	method void SupportDistributeSharedBossItemPool(table run, table session)
+		-- Splits each global mana quantity among eligible participants by contribution and participant order.
+		local bundle = _ManualRewardSummaryDomainLogic:BuildSharedBossResourceBundle()
+		local participantOrder = session.participantOrder or {}
+		for _, resourceId in ipairs({ "low_mana_stone", "mid_mana_stone", "high_mana_stone" }) do
+			local targets = {}
+			for index, partyId in ipairs(participantOrder) do
+				local entry = session.participants[partyId]
+				if entry ~= nil and entry.rewardEligible == true then
+					table.insert(targets, { key = partyId, weight = math.max(0, entry.contributionBp or 0), tieRank = index })
+				end
+			end
+			local allocated = _ManualRewardSummaryDomainLogic:AllocateLargestRemainder(
+				bundle.resources[resourceId] or 0, targets)
+			if allocated.ok then
+				for _, allocation in ipairs(allocated.allocations) do
+					local participant = run.parties[allocation.key]
+					if participant ~= nil and allocation.quantity > 0 then
+						_ManualRewardSummaryDomainLogic:AddRecoveredResources(participant,
+							{ [resourceId] = allocation.quantity })
+					end
 				end
 			end
 		end
