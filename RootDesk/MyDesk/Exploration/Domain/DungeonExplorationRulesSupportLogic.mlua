@@ -358,6 +358,198 @@ script DungeonExplorationRulesSupportLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method integer BuildNodeLayoutSeed(integer seed, string identity, string dungeonId)
+		local domain = tostring(identity or "") .. ":" .. tostring(dungeonId or "") .. ":"
+			.. tostring(_ExplorationRunVersionLogic.NodeLayoutVersion) .. ":"
+			.. tostring(_ExplorationRunVersionLogic.NodeLayoutAlgorithmVersion)
+		return _DeterministicRandomLogic:HashV1(seed, domain)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildNodeLayoutDistanceIndex(table graph, table nodeIds)
+		local result = { schemaVersion = 1 }
+		for _, sourceId in ipairs(nodeIds or {}) do
+			local distances = { schemaVersion = 1, [sourceId] = 0 }
+			local queue = { sourceId }
+			local cursor = 1
+			while cursor <= #queue do
+				local currentId = queue[cursor]
+				cursor += 1
+				for _, neighborId in ipairs(graph.adjacency ~= nil and (graph.adjacency[currentId] or {}) or {}) do
+					if distances[neighborId] == nil then
+						distances[neighborId] = distances[currentId] + 1
+						table.insert(queue, neighborId)
+					end
+				end
+			end
+			result[sourceId] = distances
+		end
+		return result
+	end
+
+	@ExecSpace("ServerOnly")
+	method table SearchNodeLayoutPorts(table orderedIds, table distanceIndex, integer requiredCount,
+			integer minimumDistance, integer maxStates)
+		-- Searches a deterministic bounded subset of the graph for separated rest nodes.
+		local selected = {}
+		local states = 0
+		local exhausted = false
+		if maxStates <= 0 then
+			return { ok = false, exhausted = true, states = 0, nodeIds = {} }
+		end
+		local function search(startIndex)
+			states += 1
+			if states > maxStates then exhausted = true return false end
+			if #selected == requiredCount then return true end
+			if #orderedIds - startIndex + 1 < requiredCount - #selected then return false end
+			for index = startIndex, #orderedIds do
+				local candidate = orderedIds[index]
+				local valid = true
+				for _, chosen in ipairs(selected) do
+					if ((distanceIndex[candidate] or {})[chosen] or -1) < minimumDistance then valid = false break end
+				end
+				if valid then
+					table.insert(selected, candidate)
+					if search(index + 1) then return true end
+					table.remove(selected)
+				end
+				if exhausted then return false end
+			end
+			return false
+		end
+		local found = search(1)
+		return { ok = found, exhausted = exhausted, states = states,
+			nodeIds = found and _AsyncSnapshotLogic:CopyValue(selected) or {} }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table SelectNodeLayoutPorts(table eligibleIds, table distanceIndex, integer requiredCount, integer layoutSeed)
+		-- Selects separated rest nodes with a seeded greedy pass and a bounded exact fallback.
+		if requiredCount <= 0 then
+			return { ok = true, nodeIds = {}, requestedDistance = 0, achievedDistance = 0,
+				attemptCount = 0, searchStates = 0, fallbackUsed = false, metric = "GRAPH_SHORTEST_PATH" }
+		end
+		local requested = _ExplorationRuleCatalogLogic:GetInteger("DUNGEON_RUNTIME_REST_MIN_GRAPH_DISTANCE")
+		local relaxed = _ExplorationRuleCatalogLogic:GetInteger("DUNGEON_RUNTIME_REST_RELAXED_MIN_GRAPH_DISTANCE")
+		local restartLimit = _ExplorationRuleCatalogLogic:GetInteger("DUNGEON_RUNTIME_REST_GREEDY_RESTART_LIMIT")
+		local maxStates = _ExplorationRuleCatalogLogic:GetInteger("DUNGEON_RUNTIME_REST_SEARCH_MAX_STATES")
+		local totalStates = 0
+		for minimumDistance = requested, relaxed, -1 do
+			for restart = 1, restartLimit do
+				local ordered = _AsyncSnapshotLogic:CopyValue(eligibleIds)
+				local state = _DeterministicRandomLogic:HashV1(layoutSeed,
+					"PORT_GREEDY:" .. tostring(minimumDistance) .. ":" .. tostring(restart))
+				for index = #ordered, 2, -1 do
+					state = _DeterministicRandomLogic:NextV1(state, index)
+					local swapIndex = 1 + (state % index)
+					ordered[index], ordered[swapIndex] = ordered[swapIndex], ordered[index]
+				end
+				local chosen = {}
+				for _, candidate in ipairs(ordered) do
+					local valid = true
+					for _, prior in ipairs(chosen) do
+						if ((distanceIndex[candidate] or {})[prior] or -1) < minimumDistance then valid = false break end
+					end
+					if valid then table.insert(chosen, candidate) end
+					if #chosen == requiredCount then
+						return { ok = true, nodeIds = chosen, requestedDistance = requested,
+							achievedDistance = minimumDistance, attemptCount = restart,
+							searchStates = totalStates, fallbackUsed = minimumDistance < requested, metric = "GRAPH_SHORTEST_PATH" }
+					end
+				end
+			end
+			local exactOrder = _AsyncSnapshotLogic:CopyValue(eligibleIds)
+			table.sort(exactOrder)
+			local remainingStates = maxStates - totalStates
+			if remainingStates <= 0 then
+				return { ok = false, code = "NODE_LAYOUT_SEARCH_BUDGET_EXHAUSTED" }
+			end
+			local exact = self:SearchNodeLayoutPorts(exactOrder, distanceIndex, requiredCount,
+				minimumDistance, remainingStates)
+			totalStates += exact.states or 0
+			if exact.exhausted then return { ok = false, code = "NODE_LAYOUT_SEARCH_BUDGET_EXHAUSTED" } end
+			if exact.ok then
+				return { ok = true, nodeIds = exact.nodeIds, requestedDistance = requested,
+					achievedDistance = minimumDistance, attemptCount = restartLimit + 1,
+					searchStates = totalStates, fallbackUsed = minimumDistance < requested, metric = "GRAPH_SHORTEST_PATH" }
+			end
+		end
+		return { ok = false, code = "NODE_LAYOUT_PORT_PLACEMENT_INFEASIBLE" }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ValidateSessionNodeLayoutGraph(table graph)
+		return _ExplorationFrozenLayoutSupportLogic:ValidateSessionNodeLayoutGraph(graph)
+	end
+
+	@ExecSpace("ServerOnly")
+	method string BuildNodeLayoutFingerprint(table graph, table nodeLayout, table metadata)
+		local parts = { tostring(metadata.nodeLayoutVersion or 0), tostring(metadata.nodeLayoutAlgorithmVersion or "") }
+		for _, nodeId in ipairs(graph.startOrder or {}) do table.insert(parts, "S=" .. tostring(nodeId)) end
+		for _, nodeId in ipairs(graph.nodeOrder or {}) do
+			local node = nodeLayout[nodeId] or {}
+			table.insert(parts, table.concat({ tostring(nodeId), tostring(node.nodeType or ""),
+				tostring(node.encounterId or ""), tostring(node.resourceSiteKind or ""),
+				tostring(node.restDistance or 0) }, "|"))
+		end
+		return "layout-v" .. tostring(metadata.nodeLayoutVersion or 0) .. ":"
+			.. tostring(_DeterministicRandomLogic:HashV1(17, table.concat(parts, ";")))
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildSessionNodeLayout(integer seed, string identity, string dungeonId, table graph)
+		-- Creates one immutable session layout from a validated authored graph and seed domain.
+		local graphValidation = _ExplorationFrozenLayoutSupportLogic:ValidateSessionNodeLayoutGraph(graph)
+		if graphValidation.ok ~= true then return graphValidation end
+		local layoutSeed = self:BuildNodeLayoutSeed(seed, identity, dungeonId)
+		local frozenGraph = _AsyncSnapshotLogic:CopyValue(graph)
+		local startState = _DeterministicRandomLogic:HashV1(layoutSeed, "START_ORDER")
+		for index = #(frozenGraph.startOrder or {}), 2, -1 do
+			startState = _DeterministicRandomLogic:NextV1(startState, index)
+			local swapIndex = 1 + (startState % index)
+			frozenGraph.startOrder[index], frozenGraph.startOrder[swapIndex]
+				= frozenGraph.startOrder[swapIndex], frozenGraph.startOrder[index]
+		end
+		local nodeLayout = { schemaVersion = 1 }
+		local movableIds, movableBundles, portBundles = {}, {}, {}
+		local roleCounts = { schemaVersion = 1 }
+		for _, nodeId in ipairs(frozenGraph.nodeOrder or {}) do
+			local node = _DungeonCatalogLogic:GetNode(nodeId)
+			if node == nil then return { ok = false, code = "NODE_LAYOUT_NODE_MISSING" } end
+			nodeLayout[nodeId] = _AsyncSnapshotLogic:CopyValue(node)
+			roleCounts[node.nodeType] = (roleCounts[node.nodeType] or 0) + 1
+			local movable = (node.nodeType == "MONSTER" or node.nodeType == "FARMING"
+				or node.nodeType == "EVENT" or node.nodeType == "PORT")
+				and node.hiddenBossAnchor ~= true and nodeId ~= "N59"
+			if movable then
+				table.insert(movableIds, nodeId)
+				local bundle = { nodeType = node.nodeType, encounterId = node.encounterId,
+					resourceSiteKind = node.resourceSiteKind, restDistance = node.restDistance }
+				if node.nodeType == "PORT" then table.insert(portBundles, bundle) else table.insert(movableBundles, bundle) end
+			end
+		end
+		local distanceIndex = self:BuildNodeLayoutDistanceIndex(frozenGraph, movableIds)
+		local ports = self:SelectNodeLayoutPorts(movableIds, distanceIndex, #portBundles, layoutSeed)
+		if not ports.ok then return ports end
+		local portSet = {}
+		for _, nodeId in ipairs(ports.nodeIds) do portSet[nodeId] = true end
+		local remainingIds = {}
+		for _, nodeId in ipairs(movableIds) do if portSet[nodeId] ~= true then table.insert(remainingIds, nodeId) end end
+		local state = _DeterministicRandomLogic:HashV1(layoutSeed, "ROLE_BUNDLES")
+		for index = #movableBundles, 2, -1 do state = _DeterministicRandomLogic:NextV1(state, index)
+			local swapIndex = 1 + (state % index) movableBundles[index], movableBundles[swapIndex]
+				= movableBundles[swapIndex], movableBundles[index] end
+		for index, nodeId in ipairs(ports.nodeIds) do for key, value in pairs(portBundles[((index - 1) % #portBundles) + 1]) do nodeLayout[nodeId][key] = value end end
+		for index, nodeId in ipairs(remainingIds) do for key, value in pairs(movableBundles[index]) do nodeLayout[nodeId][key] = value end end
+		local metadata = { nodeLayoutVersion = _ExplorationRunVersionLogic.NodeLayoutVersion,
+			nodeLayoutAlgorithmVersion = _ExplorationRunVersionLogic.NodeLayoutAlgorithmVersion,
+			layoutSeed = layoutSeed, selectedStartNodeId = frozenGraph.startOrder[1], roleCounts = roleCounts,
+			restSpacing = ports }
+		metadata.layoutFingerprint = self:BuildNodeLayoutFingerprint(frozenGraph, nodeLayout, metadata)
+		return { ok = true, code = "OK", graph = frozenGraph, nodeLayout = nodeLayout, metadata = metadata }
+	end
+
+	@ExecSpace("ServerOnly")
 	method integer BuildHiddenBossTriggerNodeCount(table run)
 		-- Returns hidden boss trigger nodes for the current caller.
 		local hidden = run.environment ~= nil and run.environment.hiddenBoss or nil

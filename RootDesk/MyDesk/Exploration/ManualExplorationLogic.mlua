@@ -58,8 +58,17 @@ script ManualExplorationLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method void ConfigureDungeon(table run, string dungeonId, string themeId, string grade)
-		-- Preserves the public API while delegating to the run responsibility.
-		_ManualExplorationRunDomainLogic:ConfigureDungeon(run, dungeonId, themeId, grade)
+		-- Preserves the existing void API while delegating to the session-aware implementation.
+		local result = _ManualExplorationRunDomainLogic:ConfigureDungeonSession(run, dungeonId, themeId, grade)
+		if result == nil or result.ok ~= true then
+			log_error("DE-MANUAL CONFIGURE_LEGACY_FAILED code=" .. tostring(result ~= nil and result.code or "UNKNOWN"))
+		end
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ConfigureDungeonSession(table run, string dungeonId, string themeId, string grade)
+		-- Returns the validation result required by new run creation flows.
+		return _ManualExplorationRunDomainLogic:ConfigureDungeonSession(run, dungeonId, themeId, grade)
 	end
 
 	@ExecSpace("ServerOnly")

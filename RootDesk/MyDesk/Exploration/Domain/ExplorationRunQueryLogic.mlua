@@ -15,8 +15,8 @@ script ExplorationRunQueryLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table GetNodeForRun(table run, string nodeId)
 		-- Provides the shared exploration query contract for GetNodeForRun.
-		if run ~= nil and run.frozenNodeLayout ~= nil and run.frozenNodeLayout[nodeId] ~= nil then
-			return run.frozenNodeLayout[nodeId]
+		if run ~= nil then
+			return run.frozenNodeLayout ~= nil and run.frozenNodeLayout[nodeId] or nil
 		end
 		return _DungeonCatalogLogic:GetNode(nodeId)
 	end
@@ -27,8 +27,8 @@ script ExplorationRunQueryLogic extends Logic
 		if run ~= nil and run.graph ~= nil and run.graph.bossNodeId ~= nil and run.graph.bossNodeId ~= "" then
 			return run.graph.bossNodeId
 		end
-		local partyCount = run ~= nil and #(run.partyOrder or {}) or 0
-		local graph = _DungeonCatalogLogic:GetGraphForPartyCount(math.max(1, partyCount))
+		if run ~= nil then return "" end
+		local graph = _DungeonCatalogLogic:GetGraphForPartyCount(1)
 		return graph ~= nil and (graph.bossNodeId or "") or ""
 	end
 
@@ -38,14 +38,9 @@ script ExplorationRunQueryLogic extends Logic
 		if run ~= nil and run.graph ~= nil and run.graph.hiddenBossNodeId ~= nil and run.graph.hiddenBossNodeId ~= "" then
 			return run.graph.hiddenBossNodeId
 		end
-		local authoredNodesById = _DungeonCatalogLogic.NodesById
 		for _, nodeId in ipairs(run ~= nil and run.graph ~= nil and (run.graph.nodeOrder or {}) or {}) do
 			local node = self:GetNodeForRun(run, nodeId)
-			local authored = authoredNodesById ~= nil and authoredNodesById[nodeId] or nil
-			if (node ~= nil and node.hiddenBossAnchor == true)
-				or (authored ~= nil and authored.hiddenBossAnchor == true) then
-				return nodeId
-			end
+			if node ~= nil and node.hiddenBossAnchor == true then return nodeId end
 		end
 		return ""
 	end
@@ -59,9 +54,11 @@ script ExplorationRunQueryLogic extends Logic
 		if node.resourceSiteKind ~= nil and node.resourceSiteKind ~= "" then
 			return node.resourceSiteKind
 		end
-		local authored = _DungeonCatalogLogic:GetNode(node.nodeId)
-		if authored ~= nil and authored.resourceSiteKind ~= nil and authored.resourceSiteKind ~= "" then
-			return authored.resourceSiteKind
+		if run == nil then
+			local authored = _DungeonCatalogLogic:GetNode(node.nodeId)
+			if authored ~= nil and authored.resourceSiteKind ~= nil and authored.resourceSiteKind ~= "" then
+				return authored.resourceSiteKind
+			end
 		end
 		return node.nodeType == "FARMING" and "ORE" or "NONE"
 	end
@@ -69,8 +66,8 @@ script ExplorationRunQueryLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table GetEncounterForRun(table run, string encounterId)
 		-- Provides the shared exploration query contract for GetEncounterForRun.
-		if run ~= nil and run.frozenEncounterLayout ~= nil and run.frozenEncounterLayout[encounterId] ~= nil then
-			return run.frozenEncounterLayout[encounterId]
+		if run ~= nil then
+			return run.frozenEncounterLayout ~= nil and run.frozenEncounterLayout[encounterId] or nil
 		end
 		return _DungeonCatalogLogic:GetEncounter(encounterId)
 	end
@@ -78,8 +75,8 @@ script ExplorationRunQueryLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table GetRunNeighbors(table run, string nodeId)
 		-- Provides the shared exploration query contract for GetRunNeighbors.
-		if run ~= nil and run.graph ~= nil and run.graph.adjacency ~= nil then
-			return run.graph.adjacency[nodeId] or {}
+		if run ~= nil then
+			return run.graph ~= nil and run.graph.adjacency ~= nil and (run.graph.adjacency[nodeId] or {}) or {}
 		end
 		return _DungeonCatalogLogic:GetNeighbors(nodeId)
 	end

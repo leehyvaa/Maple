@@ -409,7 +409,9 @@ script PlayerDBManagerComponent extends Component
 		local inventory = self.Entity:GetComponent("script.PlayerInventoryComponent")
 		local squads = self.Entity:GetComponent("script.SquadDataComponent")
 		local pending = self.Entity:GetComponent("script.PendingJobComponent")
-		if characters == nil or resources == nil or inventory == nil or squads == nil or pending == nil then
+		local activeRun = self.Entity:GetComponent("script.PlayerRunStateComponent")
+		if characters == nil or resources == nil or inventory == nil or squads == nil or pending == nil
+			or activeRun == nil then
 			return { ok = false, code = "MIGRATION_COMPONENT_MISSING", changedCount = 0 }
 		end
 		characters:Hydrate(payloads[_PersistenceDomainRegistryLogic.CharactersKey])
@@ -417,16 +419,18 @@ script PlayerDBManagerComponent extends Component
 		inventory:Hydrate(payloads[_PersistenceDomainRegistryLogic.InventoryKey])
 		squads:Hydrate(payloads[_PersistenceDomainRegistryLogic.SquadsKey])
 		pending:Hydrate(payloads[_PersistenceDomainRegistryLogic.PendingJobsKey])
+		activeRun:Hydrate(payloads[_PersistenceDomainRegistryLogic.ActiveRunKey])
 		local charResult = characters:MigrateToCurrent()
 		local resourceResult = resources:MigrateToCurrent()
 		local inventoryResult = inventory:MigrateToCurrent()
 		local squadResult = squads:MigrateToCurrent()
 		local pendingResult = pending:MigrateToCurrent()
+		local activeRunResult = activeRun:MigrateToCurrent()
 		if not charResult.ok
 			or not resourceResult.ok
 			or not inventoryResult.ok
 			or not squadResult.ok
-			or not pendingResult.ok then
+			or not pendingResult.ok or not activeRunResult.ok then
 			return { ok = false, code = "DOMAIN_MIGRATION_FAILED", changedCount = 0 }
 		end
 		local values = {}
@@ -450,6 +454,10 @@ script PlayerDBManagerComponent extends Component
 		if pendingResult.changed then
 			values[_PersistenceDomainRegistryLogic.PendingJobsKey] = pending.PayloadJson
 			table.insert(keys, _PersistenceDomainRegistryLogic.PendingJobsKey)
+		end
+		if activeRunResult.changed then
+			values[_PersistenceDomainRegistryLogic.ActiveRunKey] = activeRun.PayloadJson
+			table.insert(keys, _PersistenceDomainRegistryLogic.ActiveRunKey)
 		end
 		if #keys > 0 then
 			local encoded = _PersistenceDomainRegistryLogic:EncodePayloads(values, keys)

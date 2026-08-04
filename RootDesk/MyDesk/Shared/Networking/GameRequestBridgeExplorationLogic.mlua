@@ -171,6 +171,12 @@ script GameRequestBridgeExplorationLogic extends Logic
 			bridge:ReceiveResult("GetRunHistory", false, "LOAD_NOT_READY", "error.load_not_ready", "", 0, userId)
 			return
 		end
+		local history = bridge.Entity:GetComponent("script.RunHistoryComponent")
+		local cleanup = _SettlementRewardSupportLogic:SupportProcessPendingReplayDeletes(bridge.Entity, history)
+		if cleanup.changed == true then
+			manager:SaveDomainsAtomicAndWait({ _PersistenceDomainRegistryLogic.RunHistoryKey },
+				"RUN_HISTORY_REPLAY_RETENTION")
+		end
 		bridge:ReceiveResult("GetRunHistory", true, "OK", "", manager:BuildRunHistoryJson(), 0, userId)
 	end
 
@@ -200,5 +206,19 @@ script GameRequestBridgeExplorationLogic extends Logic
 			runState ~= nil and (runState.version or 0) or 0, requestId, userId)
 	end
 
-end
+	@ExecSpace("Server")
+	method void RequestGetManualReplay(GameRequestBridgeComponent bridge, string runId, string requestId)
+		-- Reads one validated retained manual replay for the owning history screen.
+		local userId = senderUserId
+		local authCode = _GameRequestBridgeSupportLogic:AuthorizeRead(bridge, userId, requestId)
+		if authCode ~= "OK" then
+			bridge:ReceiveTrackedResult("ManualReplay", false, authCode, "error.auth_invalid", "", 0,
+				requestId, userId)
+			return
+		end
+		local result = _ExplorationSettlementApplicationLogic:LoadManualReplay(bridge.Entity, runId)
+		bridge:ReceiveTrackedResult("ManualReplay", result.ok, result.code, "", result.payloadJson or "",
+			0, requestId, userId)
+	end
 
+end

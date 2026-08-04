@@ -93,7 +93,7 @@ script ManualExplorationRunDomainLogic extends Logic
 			alliances = { schemaVersion = 1 },
 			eventHistory = { schemaVersion = 1, consumed = { schemaVersion = 1 } },
 			dungeonId = "DUN_LOW_FOREST", dungeonTheme = "FOREST", dungeonGrade = "LOWER",
-			environment = self:BuildInitialEnvironmentState(),
+			environment = initialRunRequest.environment or self:BuildInitialEnvironmentState(),
 			decisionTrace = { { turn = 0, partyId = "SYSTEM",
 				command = "RUN_START", argument = "", stop = "NONE" } },
 			stopReason = "NONE" }
@@ -103,16 +103,34 @@ script ManualExplorationRunDomainLogic extends Logic
 	method table CreateRunWithRivals(integer seed, table playerSnapshots, table rivalSnapshots, integer requestedPartyCount, integer graphSchemaVersion, string runRuleVersion, string runRulesVersion)
 		-- Creates isolated RunPartyState objects from copied user-public and generated snapshots.
 		local graph = _DungeonCatalogLogic:GetGraphForPartyCount(requestedPartyCount)
+		return self:CreateRunWithGraph(seed, playerSnapshots, rivalSnapshots, requestedPartyCount, graph,
+			graphSchemaVersion, runRuleVersion, runRulesVersion, "DUN_LOW_FOREST", "FOREST", "LOWER", nil)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table CreateRunWithGraph(integer seed, table playerSnapshots, table rivalSnapshots,
+			integer requestedPartyCount, table graph, integer graphSchemaVersion, string runRuleVersion,
+			string runRulesVersion, string dungeonId, string themeId, string grade, table initialEnvironment)
+		-- Creates isolated run state from an already-frozen graph without consulting the live graph catalog.
+		if type(graph) ~= "table" or type(graph.startOrder) ~= "table"
+			or type(graph.adjacency) ~= "table" or #graph.startOrder == 0 then
+			return { ok = false, code = "NODE_LAYOUT_GRAPH_INVALID" }
+		end
 		local startNodes = graph.startOrder or {}
 		local partyMin = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_PARTY_COUNT_MIN")
 		local partyMax = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_PARTY_COUNT_MAX")
 		local partyCount = math.max(partyMin, math.min(math.min(partyMax, #startNodes), requestedPartyCount))
 		local built = self:SupportBuildRunParties(seed, playerSnapshots, rivalSnapshots, startNodes, partyCount)
-		return self:BuildInitialRunState({ seed = seed,
+		local run = self:BuildInitialRunState({ seed = seed,
 			graphSchemaVersion = graphSchemaVersion,
 			runRuleVersion = runRuleVersion,
 			runRulesVersion = runRulesVersion,
-			graph = graph, partyCount = partyCount, built = built })
+			graph = graph, partyCount = partyCount, built = built,
+			environment = initialEnvironment })
+		run.dungeonId = dungeonId or run.dungeonId
+		run.dungeonTheme = themeId or run.dungeonTheme
+		run.dungeonGrade = grade or run.dungeonGrade
+		return run
 	end
 
 	@ExecSpace("ServerOnly")
@@ -190,7 +208,54 @@ script ManualExplorationRunDomainLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method table SupportApplyGeneratedNodeLayout(table run, table dungeon, table generated)
+		run.graph = generated.graph
+		run.frozenDungeonDefinition = _AsyncSnapshotLogic:CopyValue(dungeon or {})
+		run.frozenNodeLayout = generated.nodeLayout
+		run.frozenEncounterLayout = { schemaVersion = 1 }
+		for _, nodeId in ipairs(run.graph.nodeOrder or {}) do
+			local node = run.frozenNodeLayout[nodeId]
+			local encounterId = node ~= nil and (node.encounterId or "") or ""
+			if encounterId ~= "" and run.frozenEncounterLayout[encounterId] == nil then
+				local encounter = _DungeonCatalogLogic:GetEncounter(encounterId)
+				if encounter == nil or not _DungeonCatalogLogic:ValidateNodeHandler(node, encounter) then
+					return { ok = false, code = "NODE_LAYOUT_HANDLER_INVALID" }
+				end
+				run.frozenEncounterLayout[encounterId] = _AsyncSnapshotLogic:CopyValue(encounter)
+			end
+		end
+		run.nodeSemanticVersion = 2
+		run.nodeLayoutVersion = generated.metadata.nodeLayoutVersion
+		run.nodeLayoutAlgorithmVersion = generated.metadata.nodeLayoutAlgorithmVersion
+		run.layoutSeed = generated.metadata.layoutSeed
+		run.layoutFingerprint = generated.metadata.layoutFingerprint
+		run.selectedStartNodeId = generated.metadata.selectedStartNodeId
+		run.roleCounts = generated.metadata.roleCounts
+		run.restSpacing = generated.metadata.restSpacing
+		for index, partyId in ipairs(run.partyOrder or {}) do
+			local party = run.parties[partyId]
+			local startNodeId = run.graph.startOrder[index]
+			if party == nil or startNodeId == nil then return { ok = false, code = "NODE_LAYOUT_START_INVALID" } end
+			party.nodeId = startNodeId party.lastNodeId = startNodeId
+			party.visited = { schemaVersion = 1, [startNodeId] = true }
+			party.discoveredNodeTypes = { schemaVersion = 1, [startNodeId] = "START" }
+		end
+		run.environment.gimmicks = _DungeonCatalogLogic:BuildEnvironmentDeclarationForLayout(
+			dungeon, run.graph, run.frozenNodeLayout)
+		return { ok = true, code = "OK" }
+	end
+
+	@ExecSpace("ServerOnly")
 	method void ConfigureDungeon(table runIn, string dungeonId, string themeId, string grade)
+		-- Preserves the original void API for legacy callers.
+		local result = self:ConfigureDungeonSession(runIn, dungeonId, themeId, grade)
+		if result == nil or result.ok ~= true then
+			log_error("DE-MANUAL CONFIGURE_LEGACY_FAILED code=" .. tostring(result ~= nil and result.code or "UNKNOWN"))
+		end
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ConfigureDungeonSession(table runIn, string dungeonId, string themeId, string grade)
 		-- Freezes all dungeon-wide modifiers in the run so reconnects and auto/manual playback stay deterministic.
 		local run = runIn
 		run.dungeonId = dungeonId or "DUN_LOW_FOREST"
@@ -203,26 +268,17 @@ script ManualExplorationRunDomainLogic extends Logic
 		end
 		if selectedGraph == nil then
 			log_error("DE-MANUAL DUNGEON_GRAPH_MISSING dungeon=" .. tostring(run.dungeonId))
-			return
+			return { ok = false, code = "DUNGEON_GRAPH_MISSING" }
 		end
-		run.graph = _AsyncSnapshotLogic:CopyValue(selectedGraph)
-		run.frozenDungeonDefinition = _AsyncSnapshotLogic:CopyValue(dungeon or {})
-		run.frozenNodeLayout = { schemaVersion = 1 }
-		run.frozenEncounterLayout = { schemaVersion = 1 }
-		for _, nodeId in ipairs(selectedGraph.nodeOrder or {}) do
-			local node = _DungeonCatalogLogic:GetNode(nodeId)
-			if node ~= nil then
-				run.frozenNodeLayout[nodeId] = _AsyncSnapshotLogic:CopyValue(node)
-				local encounterId = node.encounterId or ""
-				if encounterId ~= "" and run.frozenEncounterLayout[encounterId] == nil then
-					local encounter = _DungeonCatalogLogic:GetEncounter(encounterId)
-					if encounter ~= nil then
-						run.frozenEncounterLayout[encounterId] = _AsyncSnapshotLogic:CopyValue(encounter)
-					end
-				end
-			end
+		local generated = _DungeonExplorationRulesLogic:BuildSessionNodeLayout(run.seed,
+			run.runId or "", run.dungeonId, selectedGraph)
+		if generated.ok ~= true then
+			log_error("DE-LAYOUT GENERATION_FAILED code=" .. tostring(generated.code)
+				.. " dungeon=" .. tostring(run.dungeonId))
+			return generated
 		end
-		run.environment.gimmicks = _DungeonCatalogLogic:BuildEnvironmentDeclaration(dungeon)
+		local applied = self:SupportApplyGeneratedNodeLayout(run, dungeon, generated)
+		if applied.ok ~= true then return applied end
 		run.environment.earthquakeState = { schemaVersion = 1, cycle = 0, overrides = { schemaVersion = 1 } }
 		run.environment.fogState = { schemaVersion = 1, active = false }
 		run.environment.obstacleStates = { schemaVersion = 1 }
@@ -258,7 +314,9 @@ script ManualExplorationRunDomainLogic extends Logic
 			.. " grade=" .. tostring(run.dungeonGrade) .. " portTurn=" .. tostring(run.environment.portOpenTurn)
 			.. " collapseTurn=" .. tostring(run.environment.collapseTurn)
 			.. " mutation=" .. tostring(run.environment.weeklyMutation.id)
-			.. " graph=" .. tostring(run.graph.graphId) .. " parties=" .. tostring(run.matchSummary.partyCount))
+			.. " graph=" .. tostring(run.graph.graphId) .. " parties=" .. tostring(run.matchSummary.partyCount)
+			.. " layout=" .. tostring(run.layoutFingerprint))
+		return { ok = true, code = "OK", layoutFingerprint = run.layoutFingerprint }
 	end
 
 	@ExecSpace("ServerOnly")
@@ -332,7 +390,7 @@ script ManualExplorationRunDomainLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method void EnsureGraphSchema(table runIn, integer graphSchemaVersion, string runRuleVersion, string runRulesVersion)
+	method boolean EnsureGraphSchema(table runIn, integer graphSchemaVersion, string runRuleVersion, string runRulesVersion)
 		-- Backfills old saves without replacing the versions/topology frozen when an active run began.
 		local run = runIn
 		local migrated = run.graphSchemaVersion == nil or run.graphSchemaVersion < graphSchemaVersion
@@ -380,7 +438,7 @@ script ManualExplorationRunDomainLogic extends Logic
 		if run.dungeonGrade == nil then
 			run.dungeonGrade = "LOWER"
 		end
-		self:EnsureRunGraphPresentation(run)
+		if not self:EnsureRunGraphPresentation(run) then return false end
 		self:EnsureRunEnvironmentSchema(run)
 
 		self:EnsureRunPartySchema(run)
@@ -388,6 +446,7 @@ script ManualExplorationRunDomainLogic extends Logic
 		if migrated then
 			log("DE-MANUAL GRAPH_MIGRATED version=" .. tostring(graphSchemaVersion))
 		end
+		return true
 	end
 
 	@ExecSpace("ServerOnly")
@@ -473,10 +532,21 @@ script ManualExplorationRunDomainLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method void EnsureRunGraphPresentation(table runIn)
+	method boolean EnsureRunGraphPresentation(table runIn)
 		-- Restores missing presentation topology and hidden-boss identity without replacing an authored graph.
 		local run = runIn
 		local migrated = false
+		if (run.nodeLayoutVersion or 1) >= 2 and (run.layoutRecoveryRequired == true
+			or run.graph == nil or run.graph.adjacency == nil
+			or run.frozenNodeLayout == nil or run.frozenEncounterLayout == nil
+			or run.graph.presentationNodes == nil or #run.graph.presentationNodes == 0
+			or run.graph.presentationEdges == nil or #run.graph.presentationEdges == 0
+			or run.graph.hiddenBossNodeId == nil or run.graph.hiddenBossNodeId == "") then
+			run.layoutRecoveryRequired = true
+			run.layoutRecoveryCode = run.layoutRecoveryCode or "RECOVERY_REQUIRED"
+			log_error("DE-MANUAL FROZEN_LAYOUT_RECOVERY_REQUIRED run=" .. tostring(run.runId or ""))
+			return false
+		end
 		if run.graph == nil or run.graph.adjacency == nil then
 			run.graph = _DungeonCatalogLogic:GetGraphForPartyCount(#(run.partyOrder or {}))
 		end
@@ -492,6 +562,7 @@ script ManualExplorationRunDomainLogic extends Logic
 			run.graph.hiddenBossNodeId = _ExplorationRunQueryLogic:GetHiddenBossNodeId(run)
 			migrated = true
 		end
+		return run.graph ~= nil and run.graph.adjacency ~= nil
 	end
 
 	@ExecSpace("ServerOnly")

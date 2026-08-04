@@ -60,8 +60,10 @@ script ManualExplorationRunEnvironmentSchemaSupportLogic extends Logic
 			run.environment.cooperationTrace = #migratedCooperationTrace > 0 and migratedCooperationTrace or nil
 		end
 		if run.environment.gimmicks == nil then
-			run.environment.gimmicks = _DungeonCatalogLogic:BuildEnvironmentDeclaration(
-				_DungeonCatalogLogic:GetDungeon(run.dungeonId or "DUN_LOW_FOREST"))
+			run.layoutRecoveryRequired = true
+			run.layoutRecoveryCode = "RECOVERY_REQUIRED"
+			run.environment.gimmicks = { schemaVersion = 1, earthquake = { enabled = false, edgeIds = {} },
+				fog = { enabled = false }, obstacles = {} }
 		end
 		if run.environment.earthquakeState == nil then
 			run.environment.earthquakeState = { schemaVersion = 1, cycle = 0, overrides = { schemaVersion = 1 } }

@@ -18,7 +18,7 @@ script PendingJobSupportLogic extends Logic
 			bossHp = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_BOSS_INITIAL_HP"),
 			portOpenTurn = _DungeonExplorationRulesLogic:GetPortOpenTurn(dungeon.grade),
 			weeklySeed = weeklySeed, weeklyMutation = _AsyncSnapshotLogic:CopyValue(weeklyMutation) }
-		return { schemaVersion = 1, snapshotRuleVersion = "auto-snapshot-v2",
+		return { schemaVersion = 1, snapshotRuleVersion = "auto-snapshot-v3",
 			userId = publicOwnerId, squadId = active.squadId, memberIds = active.memberIds, combatants = snapshots,
 			partyCount = _ManualExplorationLogic:GetPartyCountForDungeon(dungeon),
 			rivalRoster = matchedRivals.parties,
@@ -29,9 +29,9 @@ script PendingJobSupportLogic extends Logic
 			dungeonLayout = dungeonLayout, environmentSnapshot = environmentSnapshot,
 			equipmentSkillSummary = _AutoExplorationLogic:BuildEquipmentSkillSummary(snapshots),
 			consumableBuffSnapshot = { schemaVersion = 1, dungeonConvenience = dungeonConvenience },
-			simulationVersions = { schemaVersion = 2, manualRule = _ExplorationRunVersionLogic.RunRuleVersion,
+			simulationVersions = { schemaVersion = 3, manualRule = _ExplorationRunVersionLogic.RunRuleVersion,
 				graphSchema = _ExplorationRunVersionLogic.GraphSchemaVersion, eventRule = "gdd10-event-v1",
-				autoRule = "auto-node-simulation-v2", combatRule = "headless-shared" } }
+				autoRule = _ExplorationRunVersionLogic.AutoSnapshotRuleVersion, combatRule = "headless-shared" } }
 	end
 
 	@ExecSpace("ServerOnly")
@@ -137,7 +137,10 @@ script PendingJobSupportLogic extends Logic
 		end
 		local weeklySeed = _CalendarRuleCatalogLogic:GetUtcWeekIndex(nowUtcMs)
 		local weeklyMutation = _DungeonExplorationRulesLogic:BuildWeeklyMutation(weeklySeed, dungeon.dungeonId)
-		local dungeonLayout = _AutoExplorationLogic:BuildDungeonLayoutSnapshot(rivalBuild.jobSeed, dungeon)
+		local jobId = "auto:" .. _UtilLogic:NewGuid()
+		local dungeonLayout = _AutoExplorationLogic:BuildDungeonLayoutSnapshotForSession(rivalBuild.jobSeed, dungeon, jobId)
+		if dungeonLayout.invalid == true then return { ok = false,
+			code = dungeonLayout.code or "NODE_LAYOUT_INVALID", mutated = false } end
 		dungeonLayout.weeklySeed = weeklySeed
 		dungeonLayout.weeklyMutation = _AsyncSnapshotLogic:CopyValue(weeklyMutation)
 		local frozenCollapseTurn = _DungeonExplorationRulesLogic:GetCollapseTurn(dungeon.grade)
@@ -150,11 +153,8 @@ script PendingJobSupportLogic extends Logic
 		if rewardMode == "STANDARD" then
 			energyOperationId = "auto-energy:" .. clientActionId
 			local energy = resourcesHandle:ConsumeEnergy(energyOperationId, nowUtcMs)
-			if not energy.ok then
-				return { ok = false, code = energy.code, mutated = false }
-			end
+			if not energy.ok then return { ok = false, code = energy.code, mutated = false } end
 		end
-		local jobId = "auto:" .. _UtilLogic:NewGuid()
 		local dispatchStorageKey = "auto-dispatch:" .. jobId
 		local frozenSnapshot = self:SupportBuildAutoFrozenSnapshot(active, snapshots, rivalBuild.matchedRivals, dungeon,
 			rivalBuild.jobSeed, weeklySeed, weeklyMutation, dungeonLayout, frozenCollapseTurn, dungeonConvenience,
@@ -162,9 +162,7 @@ script PendingJobSupportLogic extends Logic
 		local persisted = self:SupportPersistAutoJob(ownerEntity, pendingJobs, data, frozenSnapshot, jobId,
 			dispatchStorageKey, clientActionId, energyOperationId, nowUtcMs, squadId, active, dungeon, directive,
 			rewardMode, rivalBuild.jobSeed, rivalBuild.matchedRivals, rivalBuild.eligibleRivalCount, resourcesHandle)
-		if not persisted.ok then
-			return persisted
-		end
+		if not persisted.ok then return persisted end
 		return { ok = true, code = "OK", mutated = true, job = persisted.job, publicSnapshot = rivalBuild.publicSnapshot,
 			payloadJson = persisted.payloadJson, data = persisted.data }
 	end

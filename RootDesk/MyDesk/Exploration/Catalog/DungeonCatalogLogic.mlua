@@ -427,6 +427,44 @@ script DungeonCatalogLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method table BuildEnvironmentDeclarationForLayout(table dungeon, table graph, table nodeLayout)
+		if dungeon == nil or graph == nil or nodeLayout == nil then
+			return { schemaVersion = 1, earthquake = { enabled = false, edgeIds = {} },
+				fog = { enabled = false }, obstacles = {} }
+		end
+		local theme = _DungeonContentRepositoryLogic:NormalizeContentTheme(dungeon.themeId or "")
+		local rule = self.EnvironmentRules ~= nil and self.EnvironmentRules[theme] or nil
+		if rule == nil then
+			return { schemaVersion = 1, earthquake = { enabled = false, edgeIds = {} },
+				fog = { enabled = false }, obstacles = {} }
+		end
+		local closeableIds = {}
+		for _, edge in ipairs(graph.edgeOrder or {}) do
+			if edge.closeable == true then table.insert(closeableIds, edge.edgeId) end
+		end
+		local earthquakeIds = {}
+		for index = math.max(1, #closeableIds - rule.earthquakeEdgeTailCount + 1), #closeableIds do
+			if closeableIds[index] ~= nil then table.insert(earthquakeIds, closeableIds[index]) end
+		end
+		local obstacleNodes = {}
+		for _, nodeId in ipairs(graph.nodeOrder or {}) do
+			local node = nodeLayout[nodeId]
+			if node ~= nil and (node.nodeType == "EVENT" or node.nodeType == "FARMING")
+				and #obstacleNodes < rule.obstacleNodeCount then
+				table.insert(obstacleNodes, { nodeId = nodeId, kind = rule.obstacleKind, retryAllowed = true,
+					failureDamageBp = rule.failureDamageBp, rewardPenaltyBp = rule.rewardPenaltyBp })
+			end
+		end
+		return { schemaVersion = 1,
+			earthquake = { enabled = rule.earthquakeEnabled, activationTurn = rule.earthquakeActivationTurn,
+				periodTurns = rule.earthquakePeriodTurns, durationTurns = rule.earthquakeDurationTurns,
+				edgeIds = earthquakeIds },
+			fog = { enabled = rule.fogEnabled, activationTurn = rule.fogActivationTurn,
+				baseVisionRadius = rule.fogBaseVisionRadius, penaltyRadius = rule.fogPenaltyRadius,
+				senseStep = rule.fogSenseStep }, obstacles = obstacleNodes }
+	end
+
+	@ExecSpace("ServerOnly")
 	method table GetDungeons()
 		-- Returns all authored dungeons in stable data order as detached DTOs.
 		local result = {}

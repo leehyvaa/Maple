@@ -112,7 +112,12 @@ script DungeonEventLogic extends Logic
 		end
 		local node = run ~= nil and run.frozenNodeLayout ~= nil and run.frozenNodeLayout[nodeId] or nil
 		local nodeSalt = node ~= nil and node.deterministicSalt or nil
-		if nodeSalt == nil then
+		if run ~= nil then
+			if type(nodeSalt) ~= "number" then
+				log_error("DE-EVENT FROZEN_NODE_SALT_MISSING node=" .. tostring(nodeId))
+				return nil
+			end
+		elseif nodeSalt == nil then
 			local authored = _DungeonCatalogLogic:GetNode(nodeId)
 			nodeSalt = authored ~= nil and authored.deterministicSalt or nil
 		end
@@ -147,19 +152,19 @@ script DungeonEventLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method void RevealNearby(table party, string nodeId, integer radius)
+	method void RevealNearby(table run, table party, string nodeId, integer radius)
 		-- Reveals node types within a bounded graph radius.
 		local queue = { { nodeId = nodeId, distance = 0 } }
 		local seen = { [nodeId] = true }
 		local cursor = 1
 		while cursor <= #queue do
 			local row = queue[cursor]
-			local node = _DungeonCatalogLogic:GetNode(row.nodeId)
+			local node = _ExplorationRunQueryLogic:GetNodeForRun(run, row.nodeId)
 			if node ~= nil then
 				party.discoveredNodeTypes[row.nodeId] = node.nodeType or "UNKNOWN"
 			end
 			if row.distance < radius then
-				for _, target in ipairs(_DungeonCatalogLogic:GetNeighbors(row.nodeId)) do
+				for _, target in ipairs(_ExplorationRunQueryLogic:GetRunNeighbors(run, row.nodeId)) do
 					if seen[target] ~= true then
 						seen[target] = true table.insert(queue, { nodeId = target, distance = row.distance + 1 })
 					end
@@ -170,11 +175,10 @@ script DungeonEventLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method void RevealAll(table party)
-		-- Reveals every canonical node type.
-		local nodeIds = _DungeonCatalogLogic:GetNodeIds()
-		for _, nodeId in ipairs(nodeIds) do
-			local node = _DungeonCatalogLogic:GetNode(nodeId)
+	method void RevealAll(table run, table party)
+		-- Reveals every node type frozen into this run.
+		for _, nodeId in ipairs(run ~= nil and run.graph ~= nil and (run.graph.nodeOrder or {}) or {}) do
+			local node = _ExplorationRunQueryLogic:GetNodeForRun(run, nodeId)
 			party.discoveredNodeTypes[nodeId] = node ~= nil and (node.nodeType or "UNKNOWN") or "UNKNOWN"
 		end
 	end
@@ -289,9 +293,9 @@ script DungeonEventLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method boolean SupportApplyCanonicalRevealOp(table run, table party, table activity, table operation, table result, string salt, integer bpFull, string op)
 		if op == "REVEAL_NODES" then
-			self:RevealNearby(party, activity.nodeId, math.max(1, math.floor(operation.radius or 1)))
+			self:RevealNearby(run, party, activity.nodeId, math.max(1, math.floor(operation.radius or 1)))
 		elseif op == "REVEAL_MAP_FIELDS" then
-			self:RevealAll(party)
+			self:RevealAll(run, party)
 			party.revealAllLinks = true
 		elseif op == "REVEAL_NEXT_NODE_TYPE" then
 			if operation.node_type == "ELITE" then

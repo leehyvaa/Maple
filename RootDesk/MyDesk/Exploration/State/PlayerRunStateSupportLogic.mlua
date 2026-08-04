@@ -32,6 +32,9 @@ script PlayerRunStateSupportLogic extends Logic
 		if data.run.manual == nil then
 			return runState:Failure("MANUAL_RUN_MISSING", data.version)
 		end
+		if data.run.manual.layoutRecoveryRequired == true then
+			return runState:Failure("RECOVERY_REQUIRED", data.version)
+		end
 		local recoveredBattle = self:SupportRecoverPendingRivalBattle(data, runState, command, clientActionId)
 		if recoveredBattle ~= nil then
 			return recoveredBattle
@@ -276,7 +279,12 @@ script PlayerRunStateSupportLogic extends Logic
 		end
 		local manualRun = _ManualExplorationLogic:CreateRunWithRivals(
 			manualSeed, snapshots, matched.parties, rivalMatch.partyCount)
-		_ManualExplorationLogic:ConfigureDungeon(manualRun, dungeon.dungeonId, dungeon.themeId, dungeon.grade)
+		manualRun.runId = runId
+		local configured = _ManualExplorationLogic:ConfigureDungeonSession(
+			manualRun, dungeon.dungeonId, dungeon.themeId, dungeon.grade)
+		if configured.ok ~= true then
+			return runState:Failure(configured.code or "NODE_LAYOUT_INVALID", data.version)
+		end
 		local chargeResult = self:SupportChargeAndLockStartRun(rewardMode, {
 				resources = resources,
 				resourcesHandle = resourcesHandle,

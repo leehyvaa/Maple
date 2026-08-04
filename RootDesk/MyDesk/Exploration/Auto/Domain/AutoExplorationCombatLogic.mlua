@@ -108,12 +108,13 @@ script AutoExplorationCombatLogic extends Logic
 			+ run.turn * _AutoExplorationPolicyCatalogLogic:GetInteger("MONSTER_BATTLE_TURN_SEED_WEIGHT")
 			+ partyNumber * _AutoExplorationPolicyCatalogLogic:GetInteger("MONSTER_BATTLE_PARTY_SEED_WEIGHT")
 		local repositoryKind = encounterKind == "HIDDEN_BOSS" and "BOSS" or encounterKind
-		local dungeon = _DungeonCatalogLogic:GetDungeon(dungeonId or "")
-		local resolvedDungeonId = dungeon ~= nil and dungeon.dungeonId or (dungeonId or "")
+		local frozenDungeon = run.frozenDungeonDefinition or {}
+		local resolvedDungeonId = frozenDungeon.dungeonId or run.dungeonId or dungeonId or ""
+		local resolvedGradeOrder = frozenDungeon.gradeOrder or run.dungeonGradeOrder or 0
+		local resolvedTheme = frozenDungeon.themeId or run.dungeonTheme or ""
 		local encounter = _DungeonCombatCatalogLogic:BuildDungeonCombatEncounter(
 			resolvedDungeonId, repositoryKind, battleSeed,
-			dungeon ~= nil and dungeon.gradeOrder or 0,
-			dungeon ~= nil and dungeon.themeId or "")
+			resolvedGradeOrder, resolvedTheme)
 		if encounterKind == "HIDDEN_BOSS" then
 			encounter = _DungeonExplorationRulesLogic:ApplyHiddenBossTier(encounter)
 		end

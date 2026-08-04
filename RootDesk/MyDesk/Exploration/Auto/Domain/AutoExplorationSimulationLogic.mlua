@@ -185,137 +185,83 @@ script AutoExplorationSimulationLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table BuildDungeonLayoutSnapshot(integer seed, table dungeon)
-		-- Freezes the authored graph, nodes, encounters, and rule versions into one dispatch payload.
+		-- Preserves the existing API while routing legacy callers through a stable identity.
+		return self:BuildDungeonLayoutSnapshotForSession(seed, dungeon, "legacy-auto:" .. tostring(seed))
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildDungeonLayoutSnapshotForSession(integer seed, table dungeon, string layoutIdentity)
+		-- Delegates deterministic node-role assignment to the shared manual/auto rules boundary.
 		local selectedDungeon = dungeon or _DungeonCatalogLogic:GetDungeon("")
-		local nodes = {}
-		local graph = selectedDungeon ~= nil
-			and _DungeonCatalogLogic:GetGraph(selectedDungeon.nodeMapId or "") or nil
-		if graph == nil then
-			return { schemaVersion = 1, invalid = true, nodes = {}, edges = {}, startOrder = {} }
+		local graph = selectedDungeon ~= nil and _DungeonCatalogLogic:GetGraph(selectedDungeon.nodeMapId or "") or nil
+		local generated = _DungeonExplorationRulesLogic:BuildSessionNodeLayout(seed, layoutIdentity,
+			selectedDungeon ~= nil and selectedDungeon.dungeonId or "", graph)
+		if generated.ok ~= true then
+			return { schemaVersion = 3, invalid = true, code = generated.code, nodes = {}, edges = {}, startOrder = {} }
 		end
+		local nodes = {}
 		local encounters = { schemaVersion = 1 }
-		local nodeIds = graph.nodeOrder or {}
-		local catalogNodesById = _DungeonCatalogLogic.NodesById or {}
-		local catalogEncountersById = _DungeonCatalogLogic.EncountersById or {}
-		for _, nodeId in ipairs(nodeIds) do
-			local node = catalogNodesById[nodeId]
-			table.insert(nodes, { nodeId = nodeId, nodeType = node.nodeType or "UNKNOWN",
-				encounterId = node.encounterId or "", startSlot = node.startSlot or 0,
-				x = node.x or 0, y = node.y or 0, presentationOrder = node.presentationOrder or 0,
-				presentationKey = node.presentationKey or "", resourceSiteKind = node.resourceSiteKind or "NONE",
-				hiddenBossAnchor = node.hiddenBossAnchor == true,
-				deterministicSalt = node.deterministicSalt or 0 })
-			if node.encounterId ~= nil and node.encounterId ~= ""
-				and encounters[node.encounterId] == nil then
-				local sourceEncounter = catalogEncountersById[node.encounterId]
-				encounters[node.encounterId] = sourceEncounter ~= nil
-					and { encounterId = sourceEncounter.encounterId, handlerKind = sourceEncounter.handlerKind,
-						supplyDelta = sourceEncounter.supplyDelta, knowledgeDelta = sourceEncounter.knowledgeDelta,
-						traceDelta = sourceEncounter.traceDelta, mobTier = sourceEncounter.mobTier,
-						requiresChoice = sourceEncounter.requiresChoice } or {}
+		for _, nodeId in ipairs(generated.graph.nodeOrder or {}) do
+			local node = generated.nodeLayout[nodeId]
+			table.insert(nodes, _AsyncSnapshotLogic:CopyValue(node))
+			local encounterId = node ~= nil and (node.encounterId or "") or ""
+			if encounterId ~= "" and encounters[encounterId] == nil then
+				local encounter = _DungeonCatalogLogic:GetEncounter(encounterId)
+				if encounter == nil or not _DungeonCatalogLogic:ValidateNodeHandler(node, encounter) then
+					return { schemaVersion = 3, invalid = true, code = "NODE_LAYOUT_HANDLER_INVALID",
+						nodes = {}, edges = {}, startOrder = {} }
+				end
+				encounters[encounterId] = encounter
 			end
 		end
-		return { schemaVersion = 2, layoutRuleVersion = _ExplorationRunVersionLogic.RunRuleVersion,
+		return { schemaVersion = 3, layoutRuleVersion = _ExplorationRunVersionLogic.RunRuleVersion,
 			graphSchemaVersion = _ExplorationRunVersionLogic.GraphSchemaVersion,
-			dungeonId = selectedDungeon ~= nil and selectedDungeon.dungeonId or "",
-			nodeMapId = selectedDungeon ~= nil and selectedDungeon.nodeMapId or "", seed = seed,
-			sizeClass = graph.sizeClass or "", partyCount = graph.partyCount or #(graph.startOrder or {}),
-			nodes = nodes, edges = graph.edgeOrder or {}, startOrder = graph.startOrder or {},
-			bossNodeId = graph.bossNodeId or "", hiddenBossNodeId = graph.hiddenBossNodeId or "",
-			presentationNodes = graph.presentationNodes or {}, presentationEdges = graph.presentationEdges or {},
-			graph = _AsyncSnapshotLogic:CopyValue(graph), encounters = encounters,
-			environmentGimmicks = _DungeonCatalogLogic:BuildEnvironmentDeclaration(selectedDungeon),
+			nodeLayoutVersion = generated.metadata.nodeLayoutVersion,
+			nodeLayoutAlgorithmVersion = generated.metadata.nodeLayoutAlgorithmVersion,
+			layoutSeed = generated.metadata.layoutSeed, layoutFingerprint = generated.metadata.layoutFingerprint,
+			selectedStartNodeId = generated.metadata.selectedStartNodeId, roleCounts = generated.metadata.roleCounts,
+			restSpacing = generated.metadata.restSpacing,
+			dungeonId = selectedDungeon.dungeonId, nodeMapId = selectedDungeon.nodeMapId,
+			dungeonTheme = selectedDungeon.themeId or "", dungeonGrade = selectedDungeon.grade or "",
+			dungeonGradeOrder = selectedDungeon.gradeOrder or 0, seed = seed,
+			sizeClass = generated.graph.sizeClass or "", partyCount = generated.graph.partyCount,
+			nodes = nodes, edges = generated.graph.edgeOrder or {}, startOrder = generated.graph.startOrder or {},
+			bossNodeId = generated.graph.bossNodeId or "", hiddenBossNodeId = generated.graph.hiddenBossNodeId or "",
+			presentationNodes = generated.graph.presentationNodes or {}, presentationEdges = generated.graph.presentationEdges or {},
+			graph = generated.graph, encounters = encounters,
+			environmentGimmicks = _DungeonCatalogLogic:BuildEnvironmentDeclarationForLayout(
+				selectedDungeon, generated.graph, generated.nodeLayout),
 			eventRuleVersion = "gdd10-event-v1", combatRuleVersion = "headless-shared",
-			aiRuleVersion = "auto-node-simulation-v2" }
+			aiRuleVersion = "auto-node-simulation-v3" }
 	end
 
 	@ExecSpace("ServerOnly")
 	method table BuildGraphFromLayoutSnapshot(table layout)
-		-- Rehydrates an authored graph only from the dispatch payload.
-		if layout ~= nil and layout.graph ~= nil and layout.graph.adjacency ~= nil then
-			return _AsyncSnapshotLogic:CopyValue(layout.graph)
-		end
-		local activeNodes = { schemaVersion = 1 }
-		local adjacency = { schemaVersion = 1 }
-		local nodeOrder = {}
-		local bossNodeId = layout ~= nil and (layout.bossNodeId or "") or ""
-		local hiddenBossNodeId = layout ~= nil and (layout.hiddenBossNodeId or "") or ""
-		for _, node in ipairs(layout ~= nil and (layout.nodes or {}) or {}) do
-			activeNodes[node.nodeId] = true
-			adjacency[node.nodeId] = {}
-			table.insert(nodeOrder, node.nodeId)
-			if bossNodeId == "" and node.nodeType == "BOSS" then
-				bossNodeId = node.nodeId
-			end
-			local authored = _DungeonCatalogLogic:GetNode(node.nodeId)
-			if hiddenBossNodeId == "" and (node.hiddenBossAnchor == true
-				or authored ~= nil and authored.hiddenBossAnchor == true) then
-				hiddenBossNodeId = node.nodeId
-			end
-		end
-		table.sort(nodeOrder)
-		local edgeOrder = _AsyncSnapshotLogic:CopyValue(layout ~= nil and (layout.edges or {}) or {})
-		for _, edge in ipairs(edgeOrder) do
-			if adjacency[edge.fromNodeId] ~= nil and adjacency[edge.toNodeId] ~= nil then
-				table.insert(adjacency[edge.fromNodeId], edge.toNodeId)
-				table.insert(adjacency[edge.toNodeId], edge.fromNodeId)
-			end
-		end
-		for _, nodeId in ipairs(nodeOrder) do
-			table.sort(adjacency[nodeId])
-		end
-		local startOrder = _AsyncSnapshotLogic:CopyValue(layout ~= nil and (layout.startOrder or {}) or {})
-		return { schemaVersion = 1,
-			graphId = layout ~= nil and (layout.nodeMapId or "FROZEN_GRAPH") or "FROZEN_GRAPH",
-			nodeCount = #nodeOrder,
-			partyCount = layout ~= nil and (layout.partyCount or #startOrder) or #startOrder,
-			bossNodeId = bossNodeId, hiddenBossNodeId = hiddenBossNodeId,
-			activeNodes = activeNodes, nodeOrder = nodeOrder, startOrder = startOrder,
-			adjacency = adjacency, edgeOrder = edgeOrder,
-			presentationNodes = _AsyncSnapshotLogic:CopyValue(
-				layout ~= nil and (layout.presentationNodes or {}) or {}),
-			presentationEdges = _AsyncSnapshotLogic:CopyValue(
-				layout ~= nil and (layout.presentationEdges or {}) or {}) }
+		return _ExplorationFrozenLayoutSupportLogic:BuildGraphFromLayoutSnapshot(layout)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ValidateFrozenLayoutSnapshot(table layout)
+		return _ExplorationFrozenLayoutSupportLogic:ValidateFrozenLayoutSnapshot(layout)
 	end
 
 	@ExecSpace("ServerOnly")
 	method void ApplyFrozenDispatchSnapshot(table runIn, table frozenInput)
 		local run = runIn
-		-- Rehydrates a dispatch-time dungeon snapshot without querying mutable live content.
-		if frozenInput == nil or frozenInput.dungeonLayout == nil then
+		local applied = _ExplorationFrozenLayoutSupportLogic:ApplyFrozenDispatchSnapshot(run, frozenInput)
+		if applied.ok ~= true then
+			run.layoutRecoveryRequired = true
+			run.layoutRecoveryCode = applied.code or "RECOVERY_REQUIRED"
 			return
 		end
-		local layout = frozenInput.dungeonLayout
-		run.graph = self:BuildGraphFromLayoutSnapshot(layout)
-		run.frozenNodeLayout = { schemaVersion = 1 }
-		for _, node in ipairs(layout.nodes or {}) do
-			run.frozenNodeLayout[node.nodeId] = _AsyncSnapshotLogic:CopyValue(node)
-		end
-		run.frozenEncounterLayout = _AsyncSnapshotLogic:CopyValue(
-			layout.encounters or { schemaVersion = 1 })
-		run.dungeonTheme = frozenInput.dungeonTheme or run.dungeonTheme
-		run.dungeonGrade = frozenInput.dungeonGrade or run.dungeonGrade
-		local environmentSnapshot = frozenInput.environmentSnapshot or {}
-		run.weeklySeed = environmentSnapshot.weeklySeed or frozenInput.weeklySeed
-			or layout.weeklySeed or run.weeklySeed
-		run.environment.gimmicks = _AsyncSnapshotLogic:CopyValue(
-			environmentSnapshot.gimmicks or layout.environmentGimmicks or run.environment.gimmicks)
-		local mutation = environmentSnapshot.weeklyMutation or frozenInput.weeklyMutation
-			or layout.weeklyMutation
-		if mutation ~= nil then
-			run.environment.weeklyMutation = _AsyncSnapshotLogic:CopyValue(mutation)
-		end
-		run.environment.collapseTurn = environmentSnapshot.collapseTurn
-			or _DungeonExplorationRulesLogic:GetCollapseTurn(run.dungeonGrade or "LOWER")
-		if environmentSnapshot.collapseTurn == nil and run.environment.weeklyMutation ~= nil
-			and run.environment.weeklyMutation.closureAccelerated == true then
-			run.environment.collapseTurn = math.max(
-				_AutoExplorationPolicyCatalogLogic:GetInteger("COLLAPSE_MIN_TURN"),
-				run.environment.collapseTurn
-					- _AutoExplorationPolicyCatalogLogic:GetInteger("COLLAPSE_ACCELERATION_TURNS"))
-		end
-		run.environment.bossHp = environmentSnapshot.bossHp or run.environment.bossHp
-		run.environment.portOpenTurn = environmentSnapshot.portOpenTurn or run.environment.portOpenTurn
+		self:ApplyFrozenDispatchParties(run)
+		log("DE-AUTO FROZEN_INPUT_APPLIED graph=" .. tostring(run.graph.graphId)
+			.. " week=" .. tostring(run.weeklySeed) .. " mutation="
+			.. tostring(run.environment.weeklyMutation ~= nil and run.environment.weeklyMutation.id or "NONE"))
+	end
+
+	@ExecSpace("ServerOnly")
+	method void ApplyFrozenDispatchParties(table run)
 		local defaultStartSupply = _AutoExplorationPolicyCatalogLogic:GetInteger("DEFAULT_START_SUPPLY")
 		local defaultMaxSupply = _AutoExplorationPolicyCatalogLogic:GetInteger("DEFAULT_MAX_SUPPLY")
 		for index, partyId in ipairs(run.partyOrder or {}) do
@@ -326,22 +272,15 @@ script AutoExplorationSimulationLogic extends Logic
 				party.lastNodeId = startNodeId
 				party.visited = { schemaVersion = 1, [startNodeId] = true }
 				party.discoveredNodeTypes = { schemaVersion = 1, [startNodeId] = "START" }
-				local convenience = #(party.snapshots or {}) > 0
-					and (party.snapshots[1].dungeonConvenience or {}) or {}
+				local convenience = #(party.snapshots or {}) > 0 and (party.snapshots[1].dungeonConvenience or {}) or {}
 				local equipmentStart = _DungeonExplorationRulesLogic:GetPartyExplorationModifier(
 					party.snapshots or {}, "START_MAX_SUPPLY_FLAT", run.dungeonTheme or "", "")
-				local defaultStart = defaultStartSupply
 				local weeklyStart = run.environment.weeklyMutation ~= nil
-					and (run.environment.weeklyMutation.startingSupply or defaultStart) or defaultStart
+					and (run.environment.weeklyMutation.startingSupply or defaultStartSupply) or defaultStartSupply
 				party.supply = math.min(party.maxSupply or defaultMaxSupply,
-					weeklyStart + math.floor(equipmentStart)
-						+ math.max(0, convenience.supplyStartFlat or 0))
+					weeklyStart + math.floor(equipmentStart) + math.max(0, convenience.supplyStartFlat or 0))
 			end
 		end
-		log("DE-AUTO FROZEN_INPUT_APPLIED graph=" .. tostring(run.graph.graphId)
-			.. " week=" .. tostring(run.weeklySeed) .. " mutation="
-			.. tostring(run.environment.weeklyMutation ~= nil
-				and run.environment.weeklyMutation.id or "NONE"))
 	end
 
 	@ExecSpace("ServerOnly")
@@ -370,8 +309,21 @@ script AutoExplorationSimulationLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table SimulateWithRoster(integer seed, table snapshots, string directive, table rivalRoster, string dungeonId)
-		-- Preserves the roster API while forwarding to the frozen-input simulation entry point.
-		return self:SimulateWithFrozenSnapshot(seed, snapshots, directive, rivalRoster, dungeonId, nil)
+		-- Compatibility probes still freeze once before entering the snapshot-only simulation path.
+		local dungeon = _DungeonCatalogLogic:GetDungeon(dungeonId or "")
+		local layout = self:BuildDungeonLayoutSnapshotForSession(seed, dungeon, "legacy-auto:" .. tostring(seed))
+		if layout.invalid == true then return { ok = false, code = layout.code or "NODE_LAYOUT_INVALID" } end
+		local weeklySeed = 0
+		local weeklyMutation = _DungeonExplorationRulesLogic:BuildWeeklyMutation(weeklySeed,
+			dungeon ~= nil and dungeon.dungeonId or "")
+		local frozen = { schemaVersion = 1, dungeonLayout = layout,
+			dungeonTheme = dungeon ~= nil and dungeon.themeId or "",
+			dungeonGrade = dungeon ~= nil and dungeon.grade or "", weeklySeed = weeklySeed,
+			weeklyMutation = weeklyMutation, environmentSnapshot = { schemaVersion = 1,
+				gimmicks = layout.environmentGimmicks, weeklySeed = weeklySeed, weeklyMutation = weeklyMutation,
+				collapseTurn = _DungeonExplorationRulesLogic:GetCollapseTurn(
+					dungeon ~= nil and dungeon.grade or "LOWER") } }
+		return self:SimulateWithFrozenSnapshot(seed, snapshots, directive, rivalRoster, dungeonId, frozen)
 	end
 
 	@ExecSpace("ServerOnly")
@@ -484,41 +436,41 @@ script AutoExplorationSimulationLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table SimulateWithFrozenSnapshot(integer seed, table snapshots, string directive, table rivalRoster, string dungeonId, table frozenInput)
 		-- Advances all frozen squads through deterministic movement, node resolution, encounters, and combat.
-		if not _DungeonCatalogLogic:HasLoadedCatalog() then
-			local catalog = _DungeonCatalogLogic:LoadAndValidate()
-			if not catalog.ok then
-				return { ok = false, code = catalog.code }
-			end
-		end
 		if _AutoExplorationPolicyCatalogLogic:GetDirective(directive) == nil then
 			return { ok = false, code = "DIRECTIVE_INVALID" }
 		end
+		if frozenInput == nil or frozenInput.dungeonLayout == nil
+			or frozenInput.dungeonLayout.schemaVersion ~= 3
+			or frozenInput.dungeonLayout.invalid == true then
+			return { ok = false, code = "RECOVERY_REQUIRED" }
+		end
 		local normalized = self:NormalizeRivalRoster(seed, rivalRoster)
-		local defaultDungeon = _DungeonCatalogLogic:GetDungeon("")
-		local dungeon = _DungeonCatalogLogic:GetDungeon(dungeonId or "")
-		local selectedDungeonId = dungeon ~= nil and dungeon.dungeonId or (dungeonId or "")
-		local fallbackTheme = defaultDungeon ~= nil and defaultDungeon.themeId or ""
-		local fallbackGrade = defaultDungeon ~= nil and defaultDungeon.grade or ""
 		local frozenLayout = frozenInput ~= nil and frozenInput.dungeonLayout or nil
-		local partyCount = frozenLayout ~= nil
-			and (frozenLayout.partyCount
-				or _AutoExplorationPolicyCatalogLogic:GetInteger("DEFAULT_EXPEDITION_PARTY_COUNT"))
-			or _ManualExplorationRunDomainLogic:GetPartyCountForDungeon(dungeon)
-		local run = _ManualExplorationRunDomainLogic:CreateRunWithRivals(
-			seed, snapshots, normalized.parties, partyCount,
+		local frozenValidation = self:ValidateFrozenLayoutSnapshot(frozenLayout)
+		if frozenValidation.ok ~= true then return { ok = false, code = frozenValidation.code } end
+		local selectedDungeonId = frozenLayout.dungeonId or dungeonId or ""
+		local selectedTheme = frozenInput.dungeonTheme or frozenLayout.dungeonTheme or ""
+		local selectedGrade = frozenInput.dungeonGrade or frozenLayout.dungeonGrade or ""
+		if selectedDungeonId == "" or selectedTheme == "" or selectedGrade == "" then
+			return { ok = false, code = "RECOVERY_REQUIRED" }
+		end
+		local partyCount = frozenLayout.partyCount or #frozenValidation.graph.startOrder
+		local run = _ManualExplorationRunDomainLogic:CreateRunWithGraph(
+			seed, snapshots, normalized.parties, partyCount, frozenValidation.graph,
 			_ExplorationRunVersionLogic.GraphSchemaVersion,
 			_ExplorationRunVersionLogic.RunRuleVersion,
-			_ExplorationRunVersionLogic.RunRulesVersion)
+			_ExplorationRunVersionLogic.RunRulesVersion, selectedDungeonId, selectedTheme, selectedGrade,
+			_ExplorationFrozenLayoutSupportLogic:BuildFrozenInitialEnvironment(frozenInput))
+		if run == nil or run.ok == false then
+			return { ok = false, code = run ~= nil and run.code or "FROZEN_RUN_INVALID" }
+		end
 		run.autoMode = true
 		run.autoDirective = directive
-		_ManualExplorationRunDomainLogic:ConfigureDungeon(run, selectedDungeonId,
-			frozenInput ~= nil and (frozenInput.dungeonTheme
-				or (dungeon ~= nil and dungeon.themeId or fallbackTheme))
-				or (dungeon ~= nil and dungeon.themeId or fallbackTheme),
-			frozenInput ~= nil and (frozenInput.dungeonGrade
-				or (dungeon ~= nil and dungeon.grade or fallbackGrade))
-				or (dungeon ~= nil and dungeon.grade or fallbackGrade))
+		run.dungeonId = selectedDungeonId
+		run.dungeonTheme = selectedTheme
+		run.dungeonGrade = selectedGrade
 		self:ApplyFrozenDispatchSnapshot(run, frozenInput)
+		if run.layoutRecoveryRequired == true then return { ok = false, code = "RECOVERY_REQUIRED" } end
 		run.decisionTrace = { { turn = 0, partyId = "SYSTEM", command = "AUTO_START",
 			argument = directive, stop = "NONE", reason = "FROZEN_RIVALS" } }
 		local summary = { schemaVersion = 1, playerMoveCount = 0, rivalMoveCount = 0,

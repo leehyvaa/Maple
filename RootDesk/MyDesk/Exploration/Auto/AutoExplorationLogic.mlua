@@ -390,8 +390,15 @@ script AutoExplorationLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table BuildDungeonLayoutSnapshot(integer seed, table dungeon)
-		-- Builds dungeon layout snapshot from validated input without changing authority.
-		return _AutoExplorationSimulationLogic:BuildDungeonLayoutSnapshot(seed, dungeon)
+		-- Preserves the existing public API while assigning a deterministic legacy identity.
+		return _AutoExplorationSimulationLogic:BuildDungeonLayoutSnapshotForSession(
+			seed, dungeon, "legacy-auto:" .. tostring(seed))
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildDungeonLayoutSnapshotForSession(integer seed, table dungeon, string layoutIdentity)
+		-- Builds a session-scoped frozen layout with an explicit replay identity.
+		return _AutoExplorationSimulationLogic:BuildDungeonLayoutSnapshotForSession(seed, dungeon, layoutIdentity)
 	end
 
 	@ExecSpace("ServerOnly")

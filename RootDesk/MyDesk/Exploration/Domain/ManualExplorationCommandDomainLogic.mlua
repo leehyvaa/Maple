@@ -16,7 +16,10 @@ script ManualExplorationCommandDomainLogic extends Logic
 			integer graphSchemaVersion, string runRuleVersion, string runRulesVersion)
 		local percentCap = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_PARTY_PERCENT_CAP")
 		local gaugeReady = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_ACTION_GAUGE_READY")
-		_ManualExplorationRunDomainLogic:EnsureGraphSchema(run, graphSchemaVersion, runRuleVersion, runRulesVersion)
+		if not _ManualExplorationRunDomainLogic:EnsureGraphSchema(run, graphSchemaVersion,
+			runRuleVersion, runRulesVersion) then
+			return { ok = false, failure = self:Failure("RECOVERY_REQUIRED", run) }
+		end
 		if self:GetCommandAllowList()[command] ~= true then
 			return { ok = false, failure = self:Failure("COMMAND_NOT_ALLOWED", run) }
 		end

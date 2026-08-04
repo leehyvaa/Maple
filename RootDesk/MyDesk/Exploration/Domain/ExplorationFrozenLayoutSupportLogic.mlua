@@ -1,0 +1,340 @@
+@Logic
+script ExplorationFrozenLayoutSupportLogic extends Logic
+
+	@ExecSpace("ServerOnly")
+	method table BuildGraphFromLayoutSnapshot(table layout)
+		-- Rehydrates graph topology only from the persisted layout payload.
+		if layout ~= nil and layout.graph ~= nil and layout.graph.adjacency ~= nil then
+			return _AsyncSnapshotLogic:CopyValue(layout.graph)
+		end
+		local activeNodes = { schemaVersion = 1 }
+		local adjacency = { schemaVersion = 1 }
+		local nodeOrder = {}
+		local bossNodeId = layout ~= nil and (layout.bossNodeId or "") or ""
+		local hiddenBossNodeId = layout ~= nil and (layout.hiddenBossNodeId or "") or ""
+		for _, node in ipairs(layout ~= nil and (layout.nodes or {}) or {}) do
+			activeNodes[node.nodeId] = true
+			adjacency[node.nodeId] = {}
+			table.insert(nodeOrder, node.nodeId)
+			if bossNodeId == "" and node.nodeType == "BOSS" then bossNodeId = node.nodeId end
+			if hiddenBossNodeId == "" and node.hiddenBossAnchor == true then
+				hiddenBossNodeId = node.nodeId
+			end
+		end
+		table.sort(nodeOrder)
+		local edgeOrder = _AsyncSnapshotLogic:CopyValue(layout ~= nil and (layout.edges or {}) or {})
+		for _, edge in ipairs(edgeOrder) do
+			if adjacency[edge.fromNodeId] ~= nil and adjacency[edge.toNodeId] ~= nil then
+				table.insert(adjacency[edge.fromNodeId], edge.toNodeId)
+				table.insert(adjacency[edge.toNodeId], edge.fromNodeId)
+			end
+		end
+		for _, nodeId in ipairs(nodeOrder) do table.sort(adjacency[nodeId]) end
+		local startOrder = _AsyncSnapshotLogic:CopyValue(layout ~= nil and (layout.startOrder or {}) or {})
+		return { schemaVersion = 1, graphId = layout ~= nil and (layout.nodeMapId or "FROZEN_GRAPH") or "FROZEN_GRAPH",
+			nodeCount = #nodeOrder, partyCount = layout ~= nil and (layout.partyCount or #startOrder) or #startOrder,
+			bossNodeId = bossNodeId, hiddenBossNodeId = hiddenBossNodeId, activeNodes = activeNodes,
+			nodeOrder = nodeOrder, startOrder = startOrder, adjacency = adjacency, edgeOrder = edgeOrder,
+			presentationNodes = _AsyncSnapshotLogic:CopyValue(layout ~= nil and (layout.presentationNodes or {}) or {}),
+			presentationEdges = _AsyncSnapshotLogic:CopyValue(layout ~= nil and (layout.presentationEdges or {}) or {}) }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ValidateFrozenLayoutNodes(table layout, table graph)
+		local nodeSet = {}
+		local nodeById = {}
+		local validTypes = { START = true, MONSTER = true, ELITE = true, FARMING = true,
+			EVENT = true, PORT = true, BOSS = true }
+		for _, node in ipairs(layout.nodes) do
+			if type(node) ~= "table" or type(node.nodeId) ~= "string" or node.nodeId == ""
+				or nodeSet[node.nodeId] == true or not validTypes[node.nodeType]
+				or (layout.nodeLayoutVersion or 1) >= 2 and type(node.deterministicSalt) ~= "number" then
+				return { ok = false, code = "FROZEN_NODE_INVALID" }
+			end
+			nodeSet[node.nodeId] = true
+			nodeById[node.nodeId] = node
+			local encounterId = node.encounterId or ""
+			if encounterId ~= "" and type(layout.encounters) ~= "table"
+				or encounterId ~= "" and type(layout.encounters[encounterId]) ~= "table" then
+				return { ok = false, code = "FROZEN_ENCOUNTER_INVALID" }
+			end
+		end
+		for _, nodeId in ipairs(graph.nodeOrder) do
+			if nodeSet[nodeId] ~= true then return { ok = false, code = "FROZEN_NODE_REF_INVALID" } end
+		end
+		local starts = {}
+		for _, nodeId in ipairs(graph.startOrder) do
+			if starts[nodeId] == true or nodeById[nodeId] == nil
+				or nodeById[nodeId].nodeType ~= "START" then
+				return { ok = false, code = "FROZEN_START_INVALID" }
+			end
+			starts[nodeId] = true
+		end
+		return { ok = true, code = "OK", nodeSet = nodeSet, nodeById = nodeById }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ValidateFrozenLayoutAdjacency(table graph, table nodeSet)
+		for nodeId, neighbors in pairs(graph.adjacency) do
+			if nodeId ~= "schemaVersion" then
+				if nodeSet[nodeId] ~= true or type(neighbors) ~= "table" then
+					return { ok = false, code = "FROZEN_ADJACENCY_INVALID" }
+				end
+				for _, neighborId in ipairs(neighbors) do
+					if nodeSet[neighborId] ~= true or neighborId == nodeId then
+						return { ok = false, code = "FROZEN_ADJACENCY_INVALID" }
+					end
+				end
+			end
+		end
+		for _, nodeId in ipairs(graph.nodeOrder) do
+			for _, neighborId in ipairs(graph.adjacency[nodeId] or {}) do
+				local reciprocal = false
+				for _, reverseId in ipairs(graph.adjacency[neighborId] or {}) do
+					if reverseId == nodeId then reciprocal = true break end
+				end
+				if not reciprocal then return { ok = false, code = "FROZEN_ADJACENCY_ASYMMETRIC" } end
+			end
+		end
+		return { ok = true, code = "OK" }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ValidateFrozenLayoutReachability(table graph)
+		local reachable = { [graph.startOrder[1]] = true }
+		local queue = { graph.startOrder[1] }
+		local cursor = 1
+		while cursor <= #queue do
+			local current = queue[cursor]
+			cursor += 1
+			for _, neighborId in ipairs(graph.adjacency[current] or {}) do
+				if reachable[neighborId] ~= true then
+					reachable[neighborId] = true
+					table.insert(queue, neighborId)
+				end
+			end
+		end
+		for _, nodeId in ipairs(graph.nodeOrder) do
+			if reachable[nodeId] ~= true then return { ok = false, code = "FROZEN_GRAPH_DISCONNECTED" } end
+		end
+		return { ok = true, code = "OK" }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ValidateFrozenLayoutSnapshot(table layout)
+		-- Validates a frozen auto snapshot without reading the mutable dungeon catalog.
+		if type(layout) ~= "table" or layout.schemaVersion ~= 3
+			or type(layout.nodes) ~= "table" or type(layout.startOrder) ~= "table" then
+			return { ok = false, code = "RECOVERY_REQUIRED" }
+		end
+		local graph = self:BuildGraphFromLayoutSnapshot(layout)
+		if type(graph) ~= "table" or type(graph.nodeOrder) ~= "table"
+			or type(graph.adjacency) ~= "table" or #graph.nodeOrder == 0
+			or #graph.startOrder == 0 or #graph.startOrder ~= (layout.partyCount or #graph.startOrder) then
+			return { ok = false, code = "FROZEN_GRAPH_INVALID" }
+		end
+		local nodes = self:ValidateFrozenLayoutNodes(layout, graph)
+		if nodes.ok ~= true then return nodes end
+		local adjacency = self:ValidateFrozenLayoutAdjacency(graph, nodes.nodeSet)
+		if adjacency.ok ~= true then return adjacency end
+		local reachable = self:ValidateFrozenLayoutReachability(graph)
+		if reachable.ok ~= true then return reachable end
+		return { ok = true, code = "OK", graph = graph }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildFrozenInitialEnvironment(table frozenInput)
+		-- Builds initial environment only from the persisted dispatch snapshot and policy data.
+		local input = frozenInput or {}
+		local layout = input.dungeonLayout or {}
+		local snapshot = input.environmentSnapshot or {}
+		local gimmicks = _AsyncSnapshotLogic:CopyValue(snapshot.gimmicks or layout.environmentGimmicks
+			or { schemaVersion = 1, earthquake = { enabled = false, edgeIds = {} }, fog = { enabled = false }, obstacles = {} })
+		local weeklyMutation = _AsyncSnapshotLogic:CopyValue(snapshot.weeklyMutation or input.weeklyMutation
+			or layout.weeklyMutation or { id = "NONE" })
+		return { closureWarning = false, unstable = false, closedEdges = { schemaVersion = 1 },
+			collapseTurn = snapshot.collapseTurn or input.collapseTurn or 0,
+			bossHp = snapshot.bossHp or _ExplorationRuleCatalogLogic:GetInteger("MANUAL_BOSS_INITIAL_HP"),
+			bossDefeated = false, centralGateOpen = false,
+			portOpenTurn = snapshot.portOpenTurn or input.portOpenTurn or 0,
+			portsUsed = { schemaVersion = 1 }, weeklyMutation = weeklyMutation,
+			gimmicks = gimmicks, earthquakeState = { schemaVersion = 1, cycle = 0, overrides = { schemaVersion = 1 } },
+			fogState = { schemaVersion = 1, active = false }, obstacleStates = { schemaVersion = 1 },
+			hiddenBoss = { active = false, defeated = false, encounterState = "SEALED", nodeId = "",
+				triggerNodes = { schemaVersion = 1 } }, collapseActive = false,
+			bossSession = { schemaVersion = 1, status = "IDLE",
+				maxParties = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_BOSS_SESSION_MAX_PARTIES"),
+				durationTicks = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_BOSS_SESSION_DURATION_TICKS"),
+				participants = { schemaVersion = 1 } } }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ValidateSessionNodeLayoutGraphShape(table graph)
+		if type(graph) ~= "table" or type(graph.nodeOrder) ~= "table"
+			or type(graph.adjacency) ~= "table" or type(graph.activeNodes) ~= "table"
+			or type(graph.startOrder) ~= "table" or #graph.nodeOrder == 0 then
+			return { ok = false, code = "NODE_LAYOUT_GRAPH_INVALID" }
+		end
+		if type(graph.partyCount) ~= "number" or graph.partyCount < 1
+			or graph.partyCount ~= math.floor(graph.partyCount) or #graph.startOrder ~= graph.partyCount then
+			return { ok = false, code = "NODE_LAYOUT_PARTY_COUNT_INVALID" }
+		end
+		return { ok = true, code = "OK" }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ValidateSessionNodeLayoutGraphNodes(table graph)
+		local nodeSet = {}
+		local nodeTypes = {}
+		local validTypes = { START = true, MONSTER = true, ELITE = true, FARMING = true,
+			EVENT = true, PORT = true, BOSS = true }
+		local bossCount = 0
+		local hiddenCount = 0
+		for _, nodeId in ipairs(graph.nodeOrder) do
+			if type(nodeId) ~= "string" or nodeId == "" or nodeSet[nodeId] == true then
+				return { ok = false, code = "NODE_LAYOUT_NODE_ORDER_INVALID" }
+			end
+			local node = _DungeonCatalogLogic:GetNode(nodeId)
+			if node == nil or node.nodeId ~= nodeId or not validTypes[node.nodeType]
+				or graph.activeNodes[nodeId] ~= true then
+				return { ok = false, code = "NODE_LAYOUT_NODE_REF_INVALID" }
+			end
+			local encounter = node.encounterId ~= nil and node.encounterId ~= ""
+				and _DungeonCatalogLogic:GetEncounter(node.encounterId) or nil
+			if not _DungeonCatalogLogic:ValidateNodeHandler(node, encounter) then
+				return { ok = false, code = "NODE_LAYOUT_HANDLER_INVALID" }
+			end
+			nodeSet[nodeId] = true
+			nodeTypes[nodeId] = node.nodeType
+			if node.nodeType == "BOSS" then bossCount += 1 end
+			if node.hiddenBossAnchor == true then hiddenCount += 1 end
+		end
+		if type(graph.nodeCount) == "number" and graph.nodeCount ~= #graph.nodeOrder then
+			return { ok = false, code = "NODE_LAYOUT_NODE_COUNT_INVALID" }
+		end
+		if bossCount ~= 1 or type(graph.bossNodeId) ~= "string"
+			or nodeTypes[graph.bossNodeId] ~= "BOSS" then
+			return { ok = false, code = "NODE_LAYOUT_BOSS_INVALID" }
+		end
+		if hiddenCount ~= 1 or type(graph.hiddenBossNodeId) ~= "string" then
+			return { ok = false, code = "NODE_LAYOUT_HIDDEN_BOSS_INVALID" }
+		end
+		local hiddenNode = _DungeonCatalogLogic:GetNode(graph.hiddenBossNodeId)
+		if hiddenNode == nil or hiddenNode.hiddenBossAnchor ~= true then
+			return { ok = false, code = "NODE_LAYOUT_HIDDEN_BOSS_INVALID" }
+		end
+		for _, startId in ipairs(graph.startOrder) do
+			if type(startId) ~= "string" or nodeTypes[startId] ~= "START" then
+				return { ok = false, code = "NODE_LAYOUT_START_INVALID" }
+			end
+		end
+		return { ok = true, code = "OK", nodeSet = nodeSet }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ValidateSessionNodeLayoutGraphEdges(table graph, table nodeSet)
+		for nodeId, neighbors in pairs(graph.adjacency) do
+			if nodeId ~= "schemaVersion" then
+				if nodeSet[nodeId] ~= true or type(neighbors) ~= "table" then
+					return { ok = false, code = "NODE_LAYOUT_ADJACENCY_ROW_INVALID" }
+				end
+				local seenNeighbors = {}
+				for _, neighborId in ipairs(neighbors) do
+					if type(neighborId) ~= "string" or nodeSet[neighborId] ~= true
+						or neighborId == nodeId or seenNeighbors[neighborId] == true then
+						return { ok = false, code = "NODE_LAYOUT_ADJACENCY_EDGE_INVALID" }
+					end
+					seenNeighbors[neighborId] = true
+				end
+			end
+		end
+		for _, nodeId in ipairs(graph.nodeOrder) do
+			if type(graph.adjacency[nodeId]) ~= "table" then
+				return { ok = false, code = "NODE_LAYOUT_ADJACENCY_MISSING" }
+			end
+			for _, neighborId in ipairs(graph.adjacency[nodeId]) do
+				local reciprocal = false
+				for _, reverseId in ipairs(graph.adjacency[neighborId] or {}) do
+					if reverseId == nodeId then reciprocal = true break end
+				end
+				if not reciprocal then return { ok = false, code = "NODE_LAYOUT_ADJACENCY_ASYMMETRIC" } end
+			end
+		end
+		for _, edge in ipairs(graph.edgeOrder or {}) do
+			if type(edge) ~= "table" or nodeSet[edge.fromNodeId] ~= true
+				or nodeSet[edge.toNodeId] ~= true or (edge.cost or 0) <= 0 then
+				return { ok = false, code = "NODE_LAYOUT_EDGE_INVALID" }
+			end
+		end
+		return { ok = true, code = "OK" }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ValidateSessionNodeLayoutGraph(table graph)
+		-- Validates the authored graph before the session role shuffle consumes it.
+		local shape = self:ValidateSessionNodeLayoutGraphShape(graph)
+		if shape.ok ~= true then return shape end
+		local nodes = self:ValidateSessionNodeLayoutGraphNodes(graph)
+		if nodes.ok ~= true then return nodes end
+		local edges = self:ValidateSessionNodeLayoutGraphEdges(graph, nodes.nodeSet)
+		if edges.ok ~= true then return edges end
+		local reachable = self:ValidateFrozenLayoutReachability({
+			startOrder = graph.startOrder, nodeOrder = graph.nodeOrder, adjacency = graph.adjacency })
+		if reachable.ok ~= true then return { ok = false, code = "NODE_LAYOUT_DISCONNECTED" } end
+		return { ok = true, code = "OK", nodeCount = #graph.nodeOrder }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ApplyFrozenDispatchMetadata(table run, table layout, table frozenInput)
+		run.graph = self:BuildGraphFromLayoutSnapshot(layout)
+		run.nodeSemanticVersion = 2
+		run.nodeLayoutVersion = layout.nodeLayoutVersion
+		run.nodeLayoutAlgorithmVersion = layout.nodeLayoutAlgorithmVersion
+		run.layoutSeed = layout.layoutSeed
+		run.layoutFingerprint = layout.layoutFingerprint
+		run.selectedStartNodeId = layout.selectedStartNodeId
+		run.roleCounts = _AsyncSnapshotLogic:CopyValue(layout.roleCounts or { schemaVersion = 1 })
+		run.restSpacing = _AsyncSnapshotLogic:CopyValue(layout.restSpacing or {})
+	run.frozenNodeLayout = { schemaVersion = 1 }
+	for _, node in ipairs(layout.nodes or {}) do
+		run.frozenNodeLayout[node.nodeId] = _AsyncSnapshotLogic:CopyValue(node)
+	end
+	run.frozenEncounterLayout = _AsyncSnapshotLogic:CopyValue(layout.encounters or { schemaVersion = 1 })
+	run.frozenDungeonDefinition = { schemaVersion = 1, dungeonId = layout.dungeonId or "",
+		nodeMapId = layout.nodeMapId or "", themeId = layout.dungeonTheme or frozenInput.dungeonTheme or "",
+		grade = layout.dungeonGrade or frozenInput.dungeonGrade or "", gradeOrder = layout.dungeonGradeOrder or 0 }
+	run.dungeonId = layout.dungeonId or run.dungeonId
+	run.dungeonTheme = frozenInput.dungeonTheme or run.dungeonTheme
+	run.dungeonGrade = frozenInput.dungeonGrade or run.dungeonGrade
+	local environmentSnapshot = frozenInput.environmentSnapshot or {}
+	run.weeklySeed = environmentSnapshot.weeklySeed or frozenInput.weeklySeed or layout.weeklySeed or run.weeklySeed
+	run.environment.gimmicks = _AsyncSnapshotLogic:CopyValue(
+		environmentSnapshot.gimmicks or layout.environmentGimmicks or run.environment.gimmicks)
+	local mutation = environmentSnapshot.weeklyMutation or frozenInput.weeklyMutation or layout.weeklyMutation
+	if mutation ~= nil then run.environment.weeklyMutation = _AsyncSnapshotLogic:CopyValue(mutation) end
+	run.environment.collapseTurn = environmentSnapshot.collapseTurn
+		or _ExplorationRuleCatalogLogic:GetGrade(run.dungeonGrade or "LOWER").collapseTurn
+	if environmentSnapshot.collapseTurn == nil and run.environment.weeklyMutation ~= nil
+		and run.environment.weeklyMutation.closureAccelerated == true then
+		run.environment.collapseTurn = math.max(_AutoExplorationPolicyCatalogLogic:GetInteger("COLLAPSE_MIN_TURN"),
+			run.environment.collapseTurn - _AutoExplorationPolicyCatalogLogic:GetInteger("COLLAPSE_ACCELERATION_TURNS"))
+	end
+	run.environment.bossHp = environmentSnapshot.bossHp or run.environment.bossHp
+	run.environment.portOpenTurn = environmentSnapshot.portOpenTurn or run.environment.portOpenTurn
+	return { ok = true, code = "OK" }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ApplyFrozenDispatchSnapshot(table run, table frozenInput)
+		if frozenInput == nil or frozenInput.dungeonLayout == nil then
+			return { ok = false, code = "RECOVERY_REQUIRED" }
+		end
+		local layout = frozenInput.dungeonLayout
+		local validation = self:ValidateFrozenLayoutSnapshot(layout)
+		if validation.ok ~= true then return validation end
+		local metadata = self:ApplyFrozenDispatchMetadata(run, layout, frozenInput)
+		if metadata.ok ~= true then return metadata end
+		return { ok = true, code = "OK" }
+	end
+
+end

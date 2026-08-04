@@ -166,14 +166,8 @@ script ManualExplorationProjectionPolicyLogic extends Logic
 		local graph = manual.graph or {}
 		local visitedNodes = self:BuildClientVisitedNodeSet(playerParty)
 		local visibleNodes = self:BuildClientVisibleNodeSet(manual, playerParty)
-		local presentationNodes = graph.presentationNodes
-		if presentationNodes == nil or #presentationNodes == 0 then
-			presentationNodes = _DungeonCatalogLogic:GetPresentationNodes()
-		end
-		local presentationEdges = graph.presentationEdges
-		if presentationEdges == nil or #presentationEdges == 0 then
-			presentationEdges = _DungeonCatalogLogic:GetPresentationEdges()
-		end
+		local presentationNodes = graph.presentationNodes or {}
+		local presentationEdges = graph.presentationEdges or {}
 		local clientNodeOrder = {}
 		local clientActiveNodes = { schemaVersion = 1 }
 		local clientAdjacency = { schemaVersion = 1 }
@@ -192,9 +186,6 @@ script ManualExplorationProjectionPolicyLogic extends Logic
 					end
 				end
 				local source = manual.frozenNodeLayout ~= nil and manual.frozenNodeLayout[nodeId] or nil
-				if source == nil then
-					source = _DungeonCatalogLogic:GetNode(nodeId)
-				end
 				if source ~= nil then
 					nodeLayout[nodeId] = { nodeId = nodeId,
 						nodeType = visitedNodes[nodeId] == true and (source.nodeType or "UNKNOWN") or "UNKNOWN",

@@ -474,6 +474,79 @@ script PlayerRunStateComponent extends Component
 	end
 
 	@ExecSpace("ServerOnly")
+	method boolean HasCompleteFrozenManualLayout(table manual)
+		-- Checks that a persisted manual run contains every immutable layout branch needed for recovery.
+		if type(manual) ~= "table" or type(manual.graph) ~= "table"
+			or type(manual.graph.nodeOrder) ~= "table" or type(manual.frozenNodeLayout) ~= "table"
+			or type(manual.frozenEncounterLayout) ~= "table" then return false end
+		for _, nodeId in ipairs(manual.graph.nodeOrder) do
+			local node = manual.frozenNodeLayout[nodeId]
+			if type(node) ~= "table" then return false end
+			if (manual.nodeLayoutVersion or 1) >= 2 and type(node.deterministicSalt) ~= "number" then
+				return false
+			end
+			local encounterId = node.encounterId or ""
+			if encounterId ~= "" and type(manual.frozenEncounterLayout[encounterId]) ~= "table" then return false end
+		end
+		return type(manual.graph.adjacency) == "table" and type(manual.graph.startOrder) == "table"
+	end
+
+	@ExecSpace("ServerOnly")
+	method table MigrateToCurrent()
+		local data = self:GetData()
+		if type(data) ~= "table" then return { ok = false, changed = false, code = "LOAD_NOT_READY" } end
+		local run = type(data.run) == "table" and data.run or nil
+		local manual = run ~= nil and type(run.manual) == "table" and run.manual or nil
+		if manual == nil then return { ok = true, changed = false, code = "OK" } end
+		local changed = false
+		local complete = self:HasCompleteFrozenManualLayout(manual)
+		if manual.nodeLayoutVersion == nil then
+			if complete then
+				manual.nodeSemanticVersion = manual.nodeSemanticVersion or 1
+				manual.nodeLayoutVersion = 1
+				manual.nodeLayoutAlgorithmVersion = "legacy-static-v1"
+				manual.selectedStartNodeId = manual.selectedStartNodeId
+					or ((manual.graph.startOrder or {})[1] or "")
+				local metadata = { nodeLayoutVersion = 1, nodeLayoutAlgorithmVersion = "legacy-static-v1" }
+				manual.layoutFingerprint = _DungeonExplorationRulesSupportLogic:BuildNodeLayoutFingerprint(
+					manual.graph, manual.frozenNodeLayout, metadata)
+				changed = true
+			else
+				manual.layoutRecoveryRequired = true
+				manual.layoutRecoveryCode = "RECOVERY_REQUIRED"
+				changed = true
+			end
+		else
+			local metadata = { nodeLayoutVersion = manual.nodeLayoutVersion or 1,
+				nodeLayoutAlgorithmVersion = manual.nodeLayoutAlgorithmVersion or "legacy-static-v1" }
+			local fingerprint = complete and _DungeonExplorationRulesSupportLogic:BuildNodeLayoutFingerprint(
+				manual.graph, manual.frozenNodeLayout, metadata) or ""
+			if not complete then
+				manual.layoutRecoveryRequired = true
+				manual.layoutRecoveryCode = "RECOVERY_REQUIRED"
+				changed = true
+			elseif manual.nodeLayoutVersion >= 2 and (manual.layoutFingerprint == nil
+				or manual.layoutFingerprint == "" or manual.layoutFingerprint ~= fingerprint) then
+				manual.layoutRecoveryRequired = true
+				manual.layoutRecoveryCode = "LAYOUT_FINGERPRINT_MISMATCH"
+				changed = true
+			elseif manual.nodeLayoutVersion == 1 and manual.layoutFingerprint ~= fingerprint then
+				manual.layoutFingerprint = fingerprint
+				changed = true
+			elseif manual.layoutRecoveryRequired == true then
+				manual.layoutRecoveryRequired = nil
+				manual.layoutRecoveryCode = nil
+				changed = true
+			end
+		end
+		if changed then
+			data.dataVersion = (data.dataVersion or 1) + 1
+			self.PayloadJson = self:EncodeData(data, "ACTIVE_RUN_LAYOUT_MIGRATION")
+		end
+		return { ok = true, changed = changed, code = "OK" }
+	end
+
+	@ExecSpace("ServerOnly")
 	method table PreflightStartRun(table manualStartRequest)
 		-- Rejects invalid named requests before shared-storage I/O. StartRun repeats these authority
 		-- checks at mutation time so the preflight is an optimization, never a trust boundary.
