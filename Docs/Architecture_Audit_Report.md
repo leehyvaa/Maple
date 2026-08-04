@@ -402,10 +402,11 @@ topic 경유 런타임 도달성으로 분류해 기준선으로 숨기거나 �
 
 ## 2026-08-04 세션 노드 레이아웃 결함 수정 집행
 
-- 소비처 미배선 표면: `RequestGetManualReplay` RPC와 `ExplorationSettlementApplicationLogic:LoadManualReplay`는 저장·검증 표면만 존재하고 클라이언트/UI 소비처가 없다. 이번 범위에서는 배선하지 않고 후속 아키텍처 작업 대상으로 유지한다.
+- 소비처 미배선 표면(의도적): 진입점 `GameRequestBridgeExplorationLogic:RequestGetManualReplay`와 `ExplorationSettlementApplicationLogic:LoadManualReplay`는 저장·검증·조회 표면까지만 제공하며 클라이언트 소비처는 만들지 않았다. 향후 배선은 `OPEN_MANUAL`로 진입하는 수동 탐험 이력 화면이 선택한 `runId`와 요청 추적용 `requestId`를 payload로 전달하고, `ManualReplay` 응답의 `payloadJson`을 검증 후 재생 프리젠터에 넘기는 계약이 먼저 확정돼야 한다.
 - 레이아웃 알고리즘은 `session-role-shuffle-v2`로 상향했고 ELITE를 역할 셔플에 포함했다. PORT는 휴식 노드이며 `DUNGEON_RUNTIME_REST_*` 키는 호환성을 위해 유지한다.
 - 지문 시드 17은 `ExplorationNumericRuleData.csv`의 `DUNGEON_NODE_LAYOUT_FINGERPRINT_SEED`로 이관했다. 하드코드 감사의 tuning 후보는 143에서 142로 복귀했다.
-- `SelectNodeLayoutPorts`의 restart별 `_AsyncSnapshotLogic:CopyValue`를 재사용 배열의 얕은 초기화로 교체했다. 시드 도메인 `PORT_GREEDY:<distance>:<restart>`는 유지했다. Maker 성능 실측은 호스트에서 `DE-PERF AUTO_BASELINE_*`의 `worstRunMs`/`sumMs`, `runOk=true`, `replayMatch=true`를 재확인해야 한다.
+- `SelectNodeLayoutPorts`의 restart별 `_AsyncSnapshotLogic:CopyValue`를 재사용 배열의 얕은 초기화로 교체했다. 시드 도메인 `PORT_GREEDY:<distance>:<restart>`는 유지했다.
+- 후속 구간 계측(2026-08-04): `DE-PERF AUTO_BASELINE_WARN samples=12 worstRunMs=846 worstSeed=11 worstLayoutMs=6 layoutSumMs=43 sumMs=3962 ... runOk=true replayMatch=true`. 레이아웃 생성 최악값은 전체 최악 실행의 약 0.7%이고 합계도 약 1.1%이므로 레이아웃 생성은 지배 구간이 아니다. 임계값(`baselineWorstMs=80`, `warnThresholdMs=240`)은 올리지 않았고, 남은 경고는 이번 레이아웃 변경과 무관한 기존 시뮬레이션 비용 특성으로 기록한다.
 - 로컬 검증: 레이아웃 회귀 `failures: []`, release audit 실패 배열은 기존 15건과 문자열 단위 동일, `tuningNumberCandidates=142`.
-- 호스트 검증(2026-08-04): Stop → Refresh → build Error 1건(기존 `RequestGetRunHistory` `LEA 1103`, 델타 0) 확인 후 Play 1회에서 `DE-TEST DOMAIN_FIXTURE_OK cases=73 failed=0`, `DE-ARCH PROJECT_READY source=MANIFEST_AND_TYPED_CATALOGS`, `DE-PH3 LOAD_OK keys=8`, `LEA-3027` 0건 확인. F-5 성능은 `worstRunMs=871`(경고 임계 240 유지라 WARN 그대로, 기대대로), `sumMs 5330~5339/4837 → 4030`으로 -17~25% 개선, `runOk=true replayMatch=true` 유지.
+- 후속 호스트 검증(2026-08-04): `RunHistoryComponent` 수신 타입과 호출부 정적 캐스트를 정합화한 뒤 Stop → Refresh → Build Console 388건 중 Error 0. Play에서 `DE-TEST DOMAIN_FIXTURE_OK cases=73 failed=0`, `DE-ARCH PROJECT_READY source=MANIFEST_AND_TYPED_CATALOGS`, 위 구간 계측과 `runOk=true replayMatch=true`를 확인했다. `Navigate("OPEN_MANUAL", "")`는 `DE-UI OWNER layer=MODAL screen=MANUAL_DUNGEON modalCount=1` 및 `CHK layer=MODAL screen=MANUAL_DUNGEON`을 남겼고 `ROUTE_UNKNOWN`/런타임 Error는 없었다.
 - 계획서 `Session_Node_Layout_Fix_Plan_20260804.md`는 R1에 따라 `Archive/Session_Node_Layout_Fix_Plan_20260804.md`로 보관했다(N2가 이미 `ExploreNodes` join 동아리식 번호라 변경하지 않음).
