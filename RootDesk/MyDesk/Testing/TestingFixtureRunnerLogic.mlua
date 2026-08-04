@@ -10,21 +10,22 @@ script TestingFixtureRunnerLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table RunAutoExplorationPerformanceBaseline()
 		-- Retains the 2026-07-29 real-path baseline as a warning-only regression trigger.
-		local snapshots = {
-			{ characterId = "C001", power = 120 },
-			{ characterId = "C002", power = 100 },
-			{ characterId = "C003", power = 90 }
-		}
-		local sampleCount = 12
-		local baselineWorstMs = 80
+		local snapshots = { { characterId = "C001", power = 120 }, { characterId = "C002", power = 100 },
+			{ characterId = "C003", power = 90 } }
+		local sampleCount, baselineWorstMs = 12, 80
 		local warnThresholdMs = baselineWorstMs * 3
-		local sumMs = 0
-		local worstRunMs = 0
-		local worstSeed = 0
-		local firstSignature = ""
-		local runOk = true
+		local sumMs, layoutSumMs, worstLayoutMs = 0, 0, 0
+		local worstRunMs, worstSeed = 0, 0
+		local firstSignature, runOk = "", true
+		local defaultDungeon = _DungeonCatalogLogic:GetDungeon("")
 		for seed = 1, sampleCount do
 			local directive = seed <= math.floor(sampleCount / 2) and "SAFE" or "BOSS"
+			local layoutStartedAtMs = DateTime.UtcNow.Elapsed
+			local layout = _AutoExplorationLogic:BuildDungeonLayoutSnapshotForSession(seed, defaultDungeon, "legacy-auto:" .. tostring(seed))
+			local layoutMs = math.max(0, DateTime.UtcNow.Elapsed - layoutStartedAtMs)
+			layoutSumMs += layoutMs
+			worstLayoutMs = math.max(worstLayoutMs, layoutMs)
+			if layout == nil or layout.invalid == true then runOk = false end
 			local startedAtMs = DateTime.UtcNow.Elapsed
 			local result = _AutoExplorationLogic:Simulate(seed, snapshots, directive)
 			local elapsedMs = math.max(0, DateTime.UtcNow.Elapsed - startedAtMs)
@@ -49,6 +50,8 @@ script TestingFixtureRunnerLogic extends Logic
 			.. " samples=" .. tostring(sampleCount)
 			.. " worstRunMs=" .. tostring(worstRunMs)
 			.. " worstSeed=" .. tostring(worstSeed)
+			.. " worstLayoutMs=" .. tostring(worstLayoutMs)
+			.. " layoutSumMs=" .. tostring(layoutSumMs)
 			.. " sumMs=" .. tostring(sumMs)
 			.. " baselineWorstMs=" .. tostring(baselineWorstMs)
 			.. " warnThresholdMs=" .. tostring(warnThresholdMs)
@@ -59,8 +62,8 @@ script TestingFixtureRunnerLogic extends Logic
 		else
 			log(message)
 		end
-		return { ok = runOk, replayMatch = replayMatch, worstRunMs = worstRunMs,
-			worstSeed = worstSeed, sumMs = sumMs, warnThresholdMs = warnThresholdMs }
+		return { ok = runOk, replayMatch = replayMatch, worstRunMs = worstRunMs, worstLayoutMs = worstLayoutMs,
+			worstSeed = worstSeed, sumMs = sumMs, layoutSumMs = layoutSumMs, warnThresholdMs = warnThresholdMs }
 	end
 
 	@ExecSpace("ServerOnly")
