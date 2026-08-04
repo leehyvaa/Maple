@@ -428,7 +428,10 @@ script ManualExplorationMapViewPolicyLogic extends Logic
 		local first = _PresentationCopyCatalogLogic:Text("ui.manual.083")
 		local second = _PresentationCopyCatalogLogic:Text("ui.manual.084")
 		local canCancel = party ~= nil and manual ~= nil and (manual.turn or 0) == 0 and (party.commandIndex or 0) == 0
-		if canCancel then
+		if manual ~= nil and manual.layoutRecoveryRequired == true then
+			first = _PresentationCopyCatalogLogic:Text("ui.manual.recovery_blocked")
+			second = _PresentationCopyCatalogLogic:Text("ui.manual.recovery_discard_confirm")
+		elseif canCancel then
 			second = _PresentationCopyCatalogLogic:Text("ui.manual.085")
 		elseif party ~= nil and party.bossEngaged == true then
 			first = _PresentationCopyCatalogLogic:Text("ui.manual.086")
@@ -468,6 +471,10 @@ script ManualExplorationMapViewPolicyLogic extends Logic
 		local party = self:GetPlayerParty(manual)
 		local nodeType = manual ~= nil and manual.currentNodeType or "START"
 		local canCancel = party ~= nil and manual ~= nil and (manual.turn or 0) == 0 and (party.commandIndex or 0) == 0
+		if manual ~= nil and manual.layoutRecoveryRequired == true then
+			return actionIndex == 2 and { command = "CANCEL_RUN", argument = "" }
+				or { command = "WAIT", argument = "" }
+		end
 		if actionIndex == 1 then
 			if party ~= nil and party.bossEngaged == true then
 				return { command = "RESOLVE_BOSS_TICK", argument = "" }

@@ -175,12 +175,12 @@ script ManualExplorationApplicationLogic extends Logic
 		end
 		local rewardSummaryCandidate = result.rewardSummaryCandidate
 		result.rewardSummaryCandidate = nil
-		local commitPerformed = false
-		local commitSucceeded = false
+		local commitPerformed, commitSucceeded = false, false
 		if result.ok and (result.mutated or result.requiresSave == true) then
 			commitPerformed = true
 			local committed = _PersistenceUnitOfWorkLogic:Commit(unitOfWork, {
-				reason = command == "CANCEL_RUN" and "MANUAL_CANCEL_BEFORE_ACTION" or "MANUAL_COMMAND",
+				reason = result.recoveryDiscarded == true and "MANUAL_RECOVERY_DISCARD" or (command == "CANCEL_RUN"
+					and "MANUAL_CANCEL_BEFORE_ACTION" or "MANUAL_COMMAND"),
 				saveAll = command == "CANCEL_RUN",
 				forceSave = result.requiresSave == true
 			})

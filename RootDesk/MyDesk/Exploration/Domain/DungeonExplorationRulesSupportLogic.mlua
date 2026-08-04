@@ -424,7 +424,7 @@ script DungeonExplorationRulesSupportLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table SelectNodeLayoutPorts(table eligibleIds, table distanceIndex, integer requiredCount, integer layoutSeed)
-		-- Selects separated rest nodes with a seeded greedy pass and a bounded exact fallback.
+		-- Selects separated PORT rest nodes with a seeded greedy pass and a bounded exact fallback.
 		if requiredCount <= 0 then
 			return { ok = true, nodeIds = {}, requestedDistance = 0, achievedDistance = 0,
 				attemptCount = 0, searchStates = 0, fallbackUsed = false, metric = "GRAPH_SHORTEST_PATH" }
@@ -434,9 +434,10 @@ script DungeonExplorationRulesSupportLogic extends Logic
 		local restartLimit = _ExplorationRuleCatalogLogic:GetInteger("DUNGEON_RUNTIME_REST_GREEDY_RESTART_LIMIT")
 		local maxStates = _ExplorationRuleCatalogLogic:GetInteger("DUNGEON_RUNTIME_REST_SEARCH_MAX_STATES")
 		local totalStates = 0
+		local ordered = {}
 		for minimumDistance = requested, relaxed, -1 do
 			for restart = 1, restartLimit do
-				local ordered = _AsyncSnapshotLogic:CopyValue(eligibleIds)
+				for index, nodeId in ipairs(eligibleIds) do ordered[index] = nodeId end
 				local state = _DeterministicRandomLogic:HashV1(layoutSeed,
 					"PORT_GREEDY:" .. tostring(minimumDistance) .. ":" .. tostring(restart))
 				for index = #ordered, 2, -1 do
@@ -493,7 +494,8 @@ script DungeonExplorationRulesSupportLogic extends Logic
 				tostring(node.restDistance or 0) }, "|"))
 		end
 		return "layout-v" .. tostring(metadata.nodeLayoutVersion or 0) .. ":"
-			.. tostring(_DeterministicRandomLogic:HashV1(17, table.concat(parts, ";")))
+			.. tostring(_DeterministicRandomLogic:HashV1(
+				_ExplorationRuleCatalogLogic:GetInteger("DUNGEON_NODE_LAYOUT_FINGERPRINT_SEED"), table.concat(parts, ";")))
 	end
 
 	@ExecSpace("ServerOnly")
@@ -518,8 +520,8 @@ script DungeonExplorationRulesSupportLogic extends Logic
 			if node == nil then return { ok = false, code = "NODE_LAYOUT_NODE_MISSING" } end
 			nodeLayout[nodeId] = _AsyncSnapshotLogic:CopyValue(node)
 			roleCounts[node.nodeType] = (roleCounts[node.nodeType] or 0) + 1
-			local movable = (node.nodeType == "MONSTER" or node.nodeType == "FARMING"
-				or node.nodeType == "EVENT" or node.nodeType == "PORT")
+			local movable = (node.nodeType == "MONSTER" or node.nodeType == "ELITE"
+				or node.nodeType == "FARMING" or node.nodeType == "EVENT" or node.nodeType == "PORT")
 				and node.hiddenBossAnchor ~= true and nodeId ~= "N59"
 			if movable then
 				table.insert(movableIds, nodeId)

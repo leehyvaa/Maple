@@ -375,11 +375,12 @@ script PlayerRunStateSupportLogic extends Logic
 			return runState:Failure("LOAD_NOT_READY", 0)
 		end
 		if data.lastActionId == clientActionId then
-			if data.lastActionKind ~= "CANCEL_BEFORE_FIRST_ACTION" then
+			if data.lastActionKind ~= "CANCEL_BEFORE_FIRST_ACTION" and data.lastActionKind ~= "DISCARD_RECOVERY_RUN" then
 				return runState:Failure("ACTION_ID_REUSED", data.version)
 			end
 			local duplicate = runState:Success(data.run, data.version, false)
 			duplicate.cancelled = true
+			duplicate.recoveryDiscarded = data.lastActionKind == "DISCARD_RECOVERY_RUN"
 			duplicate.requiresSave = true
 			return duplicate
 		end
@@ -396,25 +397,20 @@ script PlayerRunStateSupportLogic extends Logic
 		if manual == nil then
 			return runState:Failure("MANUAL_RUN_MISSING", data.version)
 		end
+		local recoveryDiscard = manual.layoutRecoveryRequired == true
 		local party = manual.parties ~= nil and manual.parties[manual.playerPartyId] or nil
-		if party == nil then
-			return runState:Failure("PARTY_NOT_FOUND", data.version)
-		end
-		local pendingActivity = party.pendingActivity
-		local pendingEncounter = party.pendingEncounter
-		if (manual.turn or 0) ~= 0 or (party.commandIndex or 0) ~= 0 or #(manual.decisionTrace or {}) > 1
-			or (pendingActivity ~= nil and pendingActivity.kind ~= "NONE")
-			or (pendingEncounter ~= nil and pendingEncounter.kind ~= "NONE") then
+		if not recoveryDiscard and party == nil then return runState:Failure("PARTY_NOT_FOUND", data.version) end
+		local pendingActivity = party ~= nil and party.pendingActivity or nil
+		local pendingEncounter = party ~= nil and party.pendingEncounter or nil
+		if not recoveryDiscard and ((manual.turn or 0) ~= 0 or (party.commandIndex or 0) ~= 0
+			or #(manual.decisionTrace or {}) > 1 or (pendingActivity ~= nil and pendingActivity.kind ~= "NONE")
+			or (pendingEncounter ~= nil and pendingEncounter.kind ~= "NONE")) then
 			return runState:Failure("FIRST_ACTION_ALREADY_TAKEN", data.version)
 		end
-		if characterData == nil then
-			return runState:Failure("CHARACTER_COMPONENT_MISSING", data.version)
-		end
+		if characterData == nil then return runState:Failure("CHARACTER_COMPONENT_MISSING", data.version) end
 		local refundMutated = false
 		if data.run.rewardMode == "STANDARD" then
-			if resources == nil then
-				return runState:Failure("RESOURCE_COMPONENT_MISSING", data.version)
-			end
+			if resources == nil then return runState:Failure("RESOURCE_COMPONENT_MISSING", data.version) end
 			local consumeOperationId = data.run.entryChargeOperationId or ""
 			if consumeOperationId == "" then
 				local startActionId = data.run.startActionId or data.lastActionId or ""
@@ -434,16 +430,18 @@ script PlayerRunStateSupportLogic extends Logic
 		data.version = nextVersion
 		data.dataVersion = (data.dataVersion or 1) + 1
 		data.lastActionId = clientActionId
-		data.lastActionKind = "CANCEL_BEFORE_FIRST_ACTION"
+		data.lastActionKind = recoveryDiscard and "DISCARD_RECOVERY_RUN" or "CANCEL_BEFORE_FIRST_ACTION"
 		data.run = { runId = "" }
-		local payloadJson = runState:EncodeData(data, "CANCEL_BEFORE_FIRST_ACTION")
+		local payloadJson = runState:EncodeData(data, data.lastActionKind)
 		local result = runState:Success(data.run, nextVersion, true)
 		result.payloadJson = payloadJson
 		result.cancelled = true
+		result.recoveryDiscarded = recoveryDiscard
 		result.requiresSave = true
 		result.refundMutated = refundMutated
-		log("DE-MANUAL RUN_CANCELLED_BEFORE_ACTION run=" .. tostring(cancelledRunId)
-			.. " refunded=" .. tostring(refundMutated) .. " version=" .. tostring(nextVersion))
+		log("DE-MANUAL " .. (recoveryDiscard and "RECOVERY_RUN_DISCARDED" or "RUN_CANCELLED_BEFORE_ACTION")
+			.. " run=" .. tostring(cancelledRunId) .. " refunded=" .. tostring(refundMutated)
+			.. " version=" .. tostring(nextVersion))
 		return result
 	end
 

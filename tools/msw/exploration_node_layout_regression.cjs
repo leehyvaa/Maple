@@ -21,7 +21,7 @@ marker(versions, "GraphSchemaVersion = 7", "GRAPH_SCHEMA_VERSION");
 marker(versions, "RunRulesVersion = \"RUNTIME_CONTRACT_2.0.0\"", "RUN_RULES_VERSION");
 marker(versions, "RunRuleVersion = \"manual-dungeon-v10-session-node-layout\"", "RUN_RULE_VERSION");
 marker(versions, "NodeLayoutVersion = 2", "NODE_LAYOUT_VERSION");
-marker(versions, "NodeLayoutAlgorithmVersion = \"session-role-shuffle-v1\"", "NODE_LAYOUT_ALGORITHM");
+marker(versions, "NodeLayoutAlgorithmVersion = \"session-role-shuffle-v2\"", "NODE_LAYOUT_ALGORITHM");
 marker(versions, "AutoSnapshotRuleVersion = \"auto-node-simulation-v3\"", "AUTO_SNAPSHOT_V3");
 [
   "HashV1", "NextV1", "START_ORDER", "ROLE_BUNDLES", "PORT_GREEDY",
@@ -30,7 +30,7 @@ marker(versions, "AutoSnapshotRuleVersion = \"auto-node-simulation-v3\"", "AUTO_
 ].forEach(value => marker(support, value, `MISSING_${value}`));
 marker(support, "node.hiddenBossAnchor ~= true", "FIXED_HIDDEN_BOSS_ANCHOR");
 marker(support, "nodeId ~= \"N59\"", "FIXED_CENTER_APPROACH");
-marker(support, "node.nodeType == \"MONSTER\" or node.nodeType == \"FARMING\"", "MOVABLE_ROLE_ALLOWLIST");
+marker(support, "node.nodeType == \"MONSTER\" or node.nodeType == \"ELITE\"", "MOVABLE_ROLE_ALLOWLIST");
 marker(rules, "DUNGEON_RUNTIME_REST_MIN_GRAPH_DISTANCE,3,", "PORT_DISTANCE_RULE");
 marker(manual, "BuildSessionNodeLayout", "MANUAL_SHARED_GENERATOR");
 marker(manual, "BuildEnvironmentDeclarationForLayout", "FROZEN_ENVIRONMENT");
@@ -167,11 +167,11 @@ function choosePorts(graph, eligible, required, seed) {
 }
 
 function buildLayout(graph, identity, seed) {
-  const layoutSeed = hash(seed, `${identity}:DUNGEON:2:session-role-shuffle-v1`);
+  const layoutSeed = hash(seed, `${identity}:DUNGEON:2:session-role-shuffle-v2`);
   const starts = shuffle(graph.startOrder, layoutSeed, "START_ORDER");
   const movable = graph.nodeOrder.filter(id => {
     const role = graph.nodes[id].nodeType;
-    return ["MONSTER", "FARMING", "EVENT", "PORT"].includes(role)
+    return ["MONSTER", "ELITE", "FARMING", "EVENT", "PORT"].includes(role)
       && graph.nodes[id].hiddenBossAnchor !== true && id !== "N59";
   });
   const portBundles = movable.filter(id => graph.nodes[id].nodeType === "PORT")
