@@ -127,15 +127,15 @@ script ManualExplorationMapGraphPresenterLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method void SupportRender(string sessionKey)
+	method boolean SupportPrepareRenderData(string sessionKey)
+		-- Folds pool readiness, theme rerun, and the no-data loading placeholder into one render gate.
 		local view = self:GetRegisteredView(sessionKey)
-		if view == nil then return end
+		if view == nil then return false end
 		if not _ManualExplorationMapPresenterLogic:EnsurePoolTemplates(
 			view.NodePrefab, view.EdgePrefab, view.RivalPrefab) then
 			log("DE-MANUAL MAP_POOL_BINDING_DEFERRED")
-			return
+			return false
 		end
-
 		local dungeonId = view.Run ~= nil and view.Run.dungeonId ~= nil
 			and view.Run.dungeonId ~= "" and tostring(view.Run.dungeonId) or view.SelectedDungeonId
 		if dungeonId ~= view.MapThemeRenderSignature then
@@ -149,12 +149,17 @@ script ManualExplorationMapGraphPresenterLogic extends Logic
 			view.MapDetailRenderSignature = ""
 			view.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.manual.031")
 			log("DE-MANUAL RENDER_SKIPPED reason=NO_DATA")
-			return
+			return false
 		end
+		return true
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SupportRender(string sessionKey)
+		if not self:SupportPrepareRenderData(sessionKey) then return end
+		local view = self:GetRegisteredView(sessionKey)
+		if view == nil then return end
 		view:EnsureNodeHandlers()
-		view.Action1Button.Enable = true
-		view.Action2Button.Enable = true
-		view.EscapeButton.Enable = true
 		local header = _ManualExplorationMapViewPolicyLogic:BuildHeader(view.Run, view.Manual, view.SelectedDungeonName)
 		if header == nil then
 			return
@@ -197,11 +202,10 @@ script ManualExplorationMapGraphPresenterLogic extends Logic
 			view:RenderTraceIntel(party)
 			view:RenderSquadEncounter(party)
 		end
-		-- Node buttons can be disabled by MoveToNode even when the graph signature is unchanged.
-		-- Re-apply the enabled state on every render so stale disabled buttons become clickable again.
-		if not graphDirty then
-			view:SetNodeButtonsEnabled(true)
-		end
+		-- Re-apply both the request-phase and inventory-overlay locks after every render.
+		-- This also restores stale node buttons after MoveToNode without reopening commands behind the overlay.
+		view:SetRunInteractionEnabled(view.RequestPhase == "IDLE")
+		if view.InventoryOpen then view:SupportRefreshInventory() end
 		log("DE-MANUAL NODE_INPUT_READY current="
 			.. party.nodeId
 			.. " type="
@@ -382,6 +386,7 @@ script ManualExplorationMapGraphPresenterLogic extends Logic
 		log("DE-GATHER TRAP_CONTINUE node=" .. tostring(activity.nodeId)
 			.. " next=" .. tostring(activity.miniGameKind))
 	end
+
 
 	@ExecSpace("ClientOnly")
 	method void SupportResumeAfterReplay(string sessionKey)

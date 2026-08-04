@@ -135,6 +135,9 @@ script ManualExplorationRequestPollSupportLogic extends Logic
 		view.MaxStartAttempts = _ManualExplorationPresentationCatalogLogic:GetInteger("MAX_START_ATTEMPTS")
 		view.MiniGameValue = 0 - _ManualExplorationPresentationCatalogLogic:GetNumber("NEEDLE_BOUND_X")
 		view.SelectedDungeonName = _PresentationCopyCatalogLogic:Text("ui.manual.151")
+		view.InventoryButton.Entity.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.manual.inventory.button")
+		view.InventoryCloseButton.Entity.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.manual.inventory.close")
+		view.InventoryTitleText.Text = _PresentationCopyCatalogLogic:Text("ui.manual.inventory.title")
 		if not isvalid(view.ScreenRoot) then
 			log_error("DE-MANUAL UI_BINDING_MISSING ScreenRoot")
 			return
@@ -163,6 +166,8 @@ script ManualExplorationRequestPollSupportLogic extends Logic
 			"") end)
 		view.Handlers.action1 = view.Action1Button.Entity:ConnectEvent(ButtonClickEvent, view.ContextAction1)
 		view.Handlers.action2 = view.Action2Button.Entity:ConnectEvent(ButtonClickEvent, view.ContextAction2)
+		view.Handlers.inventory = view.InventoryButton.Entity:ConnectEvent(ButtonClickEvent, view.OpenInventory)
+		view.Handlers.inventoryClose = view.InventoryCloseButton.Entity:ConnectEvent(ButtonClickEvent, view.CloseInventory)
 		view.Handlers.miniAction = view.MiniGameActionButton.Entity:ConnectEvent(ButtonClickEvent, view.OnMiniGameAction)
 		view.Handlers.eventContinue = view.EventContinueButton.Entity:ConnectEvent(ButtonClickEvent,
 			view.CompleteEventPresentation)
@@ -367,6 +372,7 @@ script ManualExplorationRequestPollSupportLogic extends Logic
 			return
 		end
 		self:SupportClearNodeHandlers(sessionKey)
+		_ManualExplorationMapGraphPresenterLogic:SupportCloseInventory(sessionKey)
 		view:ResetTransientPresentation("RESET_SESSION")
 		view:ClearPollTimer()
 		view:StopAutoReplayTimer()
@@ -400,6 +406,9 @@ script ManualExplorationRequestPollSupportLogic extends Logic
 		view.EscapeButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.escape)
 		view.Action1Button.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.action1)
 		view.Action2Button.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.action2)
+		view.InventoryButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.inventory)
+		view.InventoryCloseButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.inventoryClose)
+		_ManualExplorationMapGraphPresenterLogic:SupportClearInventoryGrid(sessionKey)
 		view.MiniGameActionButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.miniAction)
 		view.EventContinueButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.eventContinue)
 		view.EncounterAttackButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.encounterAttack)

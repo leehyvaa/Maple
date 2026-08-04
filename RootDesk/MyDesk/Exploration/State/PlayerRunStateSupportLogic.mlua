@@ -77,26 +77,23 @@ script PlayerRunStateSupportLogic extends Logic
 	method table SupportRecoverPendingRivalBattle(table data, PlayerRunStateComponent runState, string command,
 			string clientActionId)
 		local manual = data.run.manual
-		if manual == nil or manual.pendingRivalBattle == nil then
-			return nil
-		end
+		if manual == nil or manual.pendingRivalBattle == nil then return nil end
 		local playerParty = manual.parties[manual.playerPartyId]
 		if playerParty == nil then
 			return runState:Failure("PARTY_NOT_FOUND", data.version)
 		end
 		local currentNode = _ManualExplorationLogic:GetNodeForRun(manual, playerParty.nodeId)
 		local applied = { ok = true, code = "OK", run = manual, stopReason = "RIVAL_REPLAY" }
+		local bpFull = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_BP_FULL")
 		local replayResult = self:SupportHandleManualCombatReplay(data, runState, applied, playerParty, currentNode,
 			_ExplorationRuleCatalogLogic:GetInteger("MANUAL_PARTY_PERCENT_CAP"),
 			_ExplorationRuleCatalogLogic:GetInteger("MANUAL_PERCENT_FULL"),
-			_ExplorationRuleCatalogLogic:GetInteger("MANUAL_BP_FULL"))
+			bpFull)
 		if replayResult.ok ~= true then
 			return replayResult
 		end
-		self:SupportFinalizeManualCommandSettlement(data, replayResult.applied,
-			_ExplorationRuleCatalogLogic:GetInteger("MANUAL_BP_FULL"))
-		log("DE-MANUAL STALE_RIVAL_BATTLE_RECOVERED run=" .. tostring(data.run.runId)
-			.. " commandDeferred=" .. tostring(command))
+		self:SupportFinalizeManualCommandSettlement(data, replayResult.applied, bpFull)
+		log("DE-MANUAL STALE_RIVAL_BATTLE_RECOVERED run=" .. tostring(data.run.runId) .. " cmd=" .. tostring(command))
 		return self:SupportBuildManualCommandResult(data, runState, replayResult.applied, replayResult.replay,
 			command, clientActionId)
 	end
@@ -280,6 +277,10 @@ script PlayerRunStateSupportLogic extends Logic
 		local manualRun = _ManualExplorationLogic:CreateRunWithRivals(
 			manualSeed, snapshots, matched.parties, rivalMatch.partyCount)
 		manualRun.runId = runId
+		local plunderPolicy = _ManualExplorationEncounterDomainLogic:EnsureRivalPlunderPolicy(manualRun)
+		if not plunderPolicy.ok then
+			return runState:Failure(plunderPolicy.code, data.version)
+		end
 		local configured = _ManualExplorationLogic:ConfigureDungeonSession(
 			manualRun, dungeon.dungeonId, dungeon.themeId, dungeon.grade)
 		if configured.ok ~= true then
@@ -474,17 +475,23 @@ script PlayerRunStateSupportLogic extends Logic
 		data.run.winner = replay.winner
 		_DungeonExplorationRulesLogic:ApplyThemeAction(playerParty, data.run.dungeonTheme or "", "COMBAT_END")
 		if applied.stopReason == "RIVAL_REPLAY" and data.run.manual.pendingRivalBattle ~= nil then
-			applied = self:SupportApplyRivalReplayOutcome(data, applied, playerParty, replay, percentCap)
+			local rivalOutcome = self:SupportApplyRivalReplayOutcome(data, applied, playerParty, replay,
+				percentCap, rewardBefore)
+			if not rivalOutcome.ok then
+				return { ok = false, code = rivalOutcome.code, version = data.version }
+			end
+			applied = rivalOutcome.applied
 		else
 			applied = self:SupportApplyMonsterReplayOutcome(data, applied, playerParty, replay, percentFull, bpFull)
-		end
-		if replay.winner == "PARTY" then
-			local sourceKind = replay.presentationKind == "RIVAL" and "RIVAL" or "MONSTER"
-			local candidate = _ManualRewardSummaryDomainLogic:BuildCandidate(sourceKind, rewardBefore, playerParty)
-			if candidate.ok then
-				applied.rewardSummaryCandidate = candidate.candidate
-			else
-				log_error("DE-REWARD COMBAT_CANDIDATE_INVALID code=" .. tostring(candidate.code))
+			if replay.winner == "PARTY" then
+				local candidate = _ManualRewardSummaryDomainLogic:BuildCandidate("MONSTER", rewardBefore, playerParty)
+				if candidate.ok and applied.rewardSummaryCandidate == nil then
+					applied.rewardSummaryCandidate = candidate.candidate
+				elseif not candidate.ok then
+					log_error("DE-REWARD COMBAT_CANDIDATE_INVALID code=" .. tostring(candidate.code))
+				elseif applied.rewardSummaryCandidate ~= nil then
+					return { ok = false, code = "REWARD_SUMMARY_CANDIDATE_COLLISION", version = data.version }
+				end
 			end
 		end
 		return { ok = true, replay = replay, applied = applied }
@@ -534,20 +541,52 @@ script PlayerRunStateSupportLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method table SupportApplyRivalReplayOutcome(table data, table applied, table playerParty, table replay, integer percentCap)
-		local rivalParty = data.run.manual.parties[data.run.manual.pendingRivalBattle.rivalPartyId
-			or data.run.manual.pendingRivalBattle.defenderPartyId]
-		if replay.winner == "PARTY" then
-			if rivalParty ~= nil then
-				rivalParty.state = "DEFEATED"
-			end
+	method table SupportApplyRivalReplayOutcome(table data, table applied, table playerParty, table replay,
+			integer percentCap, table rewardBefore)
+		-- Applies deterministic two-party plunder before publishing one signed local-player summary candidate.
+		local manual = data.run.manual
+		local pending = manual.pendingRivalBattle
+		local rivalParty = manual.parties[pending.rivalPartyId or pending.defenderPartyId]
+		if rivalParty == nil then return { ok = false, code = "RIVAL_PLUNDER_PARTY_MISSING" } end
+		local policyResult = _ManualExplorationEncounterDomainLogic:EnsureRivalPlunderPolicy(manual)
+		if not policyResult.ok then return policyResult end
+		local keyResult = _ManualExplorationEncounterDomainLogic:EnsureRivalPlunderBattleKey(manual, pending)
+		if not keyResult.ok then return keyResult end
+		if type(playerParty.recoveredResources) ~= "table" or playerParty.recoveredResources.schemaVersion ~= 2
+			or type(rivalParty.recoveredResources) ~= "table" or rivalParty.recoveredResources.schemaVersion ~= 2 then
+			return { ok = false, code = "RIVAL_PLUNDER_CARGO_INVALID" }
+		end
+		if applied.rewardSummaryCandidate ~= nil then
+			return { ok = false, code = "REWARD_SUMMARY_CANDIDATE_COLLISION" }
+		end
+		local playerWon = replay.winner == "PARTY"
+		local winner = playerWon and playerParty or rivalParty
+		local loser = playerWon and rivalParty or playerParty
+		local planned = _ManualExplorationEncounterDomainLogic:BuildRivalPlunderPlan(
+			manual, winner, loser, keyResult.battleKey)
+		if not planned.ok then return planned end
+		local rewardAfter = { recoveredResources = _ManualRewardSummaryDomainLogic:CreateRecoveredResources(),
+			supply = rewardBefore.supply, knowledge = rewardBefore.knowledge,
+			resourceScore = rewardBefore.resourceScore }
+		local transferSign = playerWon and 1 or -1
+		for _, resourceId in ipairs(_ManualRewardSummaryDomainLogic:GetOrderedResourceIds()) do
+			rewardAfter.recoveredResources[resourceId] = rewardBefore.recoveredResources[resourceId]
+				+ transferSign * planned.plan.resources[resourceId]
+		end
+		rewardAfter.supply += transferSign * planned.plan.supplyAmount
+		local candidate = _ManualRewardSummaryDomainLogic:BuildPlunderCandidate(
+			playerWon and "GAIN" or "LOSS", rewardBefore, rewardAfter)
+		if not candidate.ok then return candidate end
+		local transferred = _ManualExplorationActivityDomainLogic:ApplyRivalPlunderPlan(
+			winner, loser, planned.plan)
+		if not transferred.ok then return transferred end
+		if playerWon then
+			rivalParty.state = "DEFEATED"
 			playerParty.knowledge = math.min(percentCap, playerParty.knowledge
 				+ _ExplorationRuleCatalogLogic:GetInteger("MANUAL_RIVAL_WIN_KNOWLEDGE_GAIN"))
 			playerParty.resourceScore = (playerParty.resourceScore or 0)
 				+ _ExplorationRuleCatalogLogic:GetInteger("MANUAL_RIVAL_WIN_RESOURCE_GAIN")
 		else
-			playerParty.supply = math.max(0, playerParty.supply
-				- _ExplorationRuleCatalogLogic:GetInteger("MANUAL_RIVAL_LOSS_SUPPLY_LOSS"))
 			playerParty.hpPercent = math.max(0, (playerParty.hpPercent or percentCap)
 				- _ExplorationRuleCatalogLogic:GetInteger("MANUAL_RIVAL_LOSS_HP_PERCENT"))
 			if playerParty.hpPercent <= 0 then
@@ -556,12 +595,17 @@ script PlayerRunStateSupportLogic extends Logic
 					or _ExplorationRuleCatalogLogic:GetInteger("MANUAL_FORCED_RETIRE_RETAINED_REWARD_BP")
 				playerParty.injuryCause = playerParty.injuryCause or "RIVAL_DEFEAT"
 				applied.stopReason = "SETTLEMENT"
-				data.run.manual.stopReason = "SETTLEMENT"
+				manual.stopReason = "SETTLEMENT"
 				log("DE-GDD10 RIVAL_DEFEAT_RETIRE party=" .. tostring(playerParty.partyId))
 			end
 		end
-		data.run.manual.pendingRivalBattle = nil
-		return applied
+		applied.rewardSummaryCandidate = candidate.candidate
+		manual.pendingRivalBattle = nil
+		log("DE-MANUAL RIVAL_PLUNDER_APPLIED battleKey=" .. tostring(keyResult.battleKey)
+			.. " outcome=" .. tostring(playerWon and "GAIN" or "LOSS")
+			.. " supply=" .. tostring(planned.plan.supplyAmount)
+			.. " items=" .. tostring(planned.plan.itemUnits))
+		return { ok = true, code = "OK", applied = applied }
 	end
 
 	@ExecSpace("ServerOnly")

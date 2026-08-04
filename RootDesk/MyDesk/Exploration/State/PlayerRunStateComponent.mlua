@@ -286,8 +286,25 @@ script PlayerRunStateComponent extends Component
 	end
 
 	@ExecSpace("ServerOnly")
+	method table ProjectClientCargo(table party)
+		-- Projects only the local squad's recovered item counts in canonical presentation order.
+		local rows = {}
+		local totalItems = 0
+		local recovered = type(party) == "table" and party.recoveredResources or nil
+		for _, resourceId in ipairs(_ManualRewardSummaryDomainLogic:GetOrderedResourceIds()) do
+			local quantity = math.max(0, math.floor(type(recovered) == "table"
+				and (recovered[resourceId] or 0) or 0))
+			if quantity > 0 then
+				table.insert(rows, { resourceId = resourceId, quantity = quantity })
+				totalItems += quantity
+			end
+		end
+		return { schemaVersion = 1, totalItems = totalItems, rows = rows }
+	end
+
+	@ExecSpace("ServerOnly")
 	method table ProjectClientPlayerParty(table party)
-		-- Projects the local squad fields consumed by map, activity, and command presentation.
+		-- Projects the local squad fields consumed by map, activity, inventory, and command presentation.
 		if party == nil then
 			return nil
 		end
@@ -307,6 +324,7 @@ script PlayerRunStateComponent extends Component
 				or _ExplorationRuleCatalogLogic:GetInteger("MANUAL_CLIENT_DEFAULT_VISION_RADIUS"),
 			pendingActivity = self:ProjectClientPendingActivity(party.pendingActivity),
 			pendingEncounter = self:ProjectClientEncounter(party.pendingEncounter),
+			cargo = self:ProjectClientCargo(party),
 			deferredNodeFunction = party.deferredNodeFunction == true, bossEngaged = party.bossEngaged == true,
 			visited = party.visited or { schemaVersion = 1 },
 			discoveredNodeTypes = self:ProjectClientDiscoveredNodeTypes(party),
@@ -499,6 +517,15 @@ script PlayerRunStateComponent extends Component
 		local manual = run ~= nil and type(run.manual) == "table" and run.manual or nil
 		if manual == nil then return { ok = true, changed = false, code = "OK" } end
 		local changed = false
+		local plunderPolicy = _ManualExplorationEncounterDomainLogic:EnsureRivalPlunderPolicy(manual)
+		if not plunderPolicy.ok then return { ok = false, changed = changed, code = plunderPolicy.code } end
+		changed = changed or plunderPolicy.changed
+		if manual.pendingRivalBattle ~= nil then
+			local battleKey = _ManualExplorationEncounterDomainLogic:EnsureRivalPlunderBattleKey(
+				manual, manual.pendingRivalBattle)
+			if not battleKey.ok then return { ok = false, changed = changed, code = battleKey.code } end
+			changed = changed or battleKey.changed
+		end
 		local complete = self:HasCompleteFrozenManualLayout(manual)
 		if manual.nodeLayoutVersion == nil then
 			if complete then

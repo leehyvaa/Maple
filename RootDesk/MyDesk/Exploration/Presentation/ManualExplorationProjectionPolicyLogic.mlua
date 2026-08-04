@@ -1,6 +1,128 @@
 @Logic
 script ManualExplorationProjectionPolicyLogic extends Logic
 
+	@ExecSpace("ClientOnly")
+	method void SupportClearInventoryGrid(string sessionKey)
+		-- Disconnects recycled cell handlers before GridView releases or reuses their entities.
+		local view = _ManualExplorationMapGraphPresenterLogic:GetRegisteredView(sessionKey)
+		if view == nil then return end
+		for entity, connection in pairs(view.InventoryCellHandlers or {}) do
+			if isvalid(entity) and connection ~= nil then
+				entity:DisconnectEvent(ButtonClickEvent, connection)
+			end
+		end
+		view.InventoryCellHandlers = {}
+		if view.InventoryGridView ~= nil then
+			view.InventoryGridView.OnRefresh = nil
+			view.InventoryGridView.OnClear = nil
+			view.InventoryGridView.TotalCount = 0
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SupportApplyInventoryCell(any view, Entity entity, table row)
+		if not isvalid(entity) then return end
+		local icon = entity:GetChildByName("Icon", false)
+		local label = entity:GetChildByName("Label", false)
+		local quantity = entity:GetChildByName("Quantity", false)
+		if row == nil then
+			entity.Enable = false
+			return
+		end
+		local presentation = _ManualExplorationPresentationCatalogLogic:GetRecoveredResourcePresentation(row.resourceId)
+		if presentation == nil then
+			entity.Enable = false
+			return
+		end
+		if isvalid(label) then label.TextGUIRendererComponent.Text = presentation.label end
+		if isvalid(quantity) then quantity.TextGUIRendererComponent.Text = tostring(row.quantity or 0) end
+		if isvalid(icon) then
+			local ruid = _PresentationAssetCatalogLogic:GetRuid(presentation.assetKey)
+			icon.Enable = ruid ~= nil and ruid ~= ""
+			if icon.Enable then icon.SpriteGUIRendererComponent.ImageRUID = DataRef(ruid) end
+		end
+		entity.Enable = true
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SupportWireInventoryGrid(any view)
+		-- Rebinds the recycled GridView callbacks once; closures lean on the view, not on retained state.
+		view.InventoryCellHandlers = {}
+		view.InventoryGridView.ItemEntity = view.InventoryItemTemplate
+		view.InventoryGridView.OnRefresh = function(index, entity)
+			local row = view.InventoryRows[index + 1]
+			self:SupportApplyInventoryCell(view, entity, row)
+			local previous = view.InventoryCellHandlers[entity]
+			if previous ~= nil then entity:DisconnectEvent(ButtonClickEvent, previous) end
+			if row ~= nil then
+				view.InventoryCellHandlers[entity] = entity:ConnectEvent(ButtonClickEvent,
+					function() view:SelectInventoryResource(row.resourceId or "") end)
+			end
+		end
+		view.InventoryGridView.OnClear = function(index, entity)
+			local connection = view.InventoryCellHandlers[entity]
+			if connection ~= nil and isvalid(entity) then entity:DisconnectEvent(ButtonClickEvent, connection) end
+			view.InventoryCellHandlers[entity] = nil
+			self:SupportApplyInventoryCell(view, entity, nil)
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SupportRefreshInventory(string sessionKey)
+		-- Rebuilds the local-only cargo grid from the latest projected player party.
+		local view = _ManualExplorationMapGraphPresenterLogic:GetRegisteredView(sessionKey)
+		if view == nil or view.InventoryGridView == nil or not isvalid(view.InventoryItemTemplate) then return end
+		self:SupportClearInventoryGrid(sessionKey)
+		local party = view:GetPlayerParty()
+		local cargo = party ~= nil and party.cargo or nil
+		view.InventoryRows = cargo ~= nil and (cargo.rows or {}) or {}
+		self:SupportWireInventoryGrid(view)
+		view.InventoryGridView.TotalCount = #view.InventoryRows
+		view.InventoryGridView:Refresh(true, true)
+		if view.SelectedInventoryResourceId == "" and #view.InventoryRows > 0 then
+			view.SelectedInventoryResourceId = view.InventoryRows[1].resourceId or ""
+		end
+		self:SupportSelectInventoryResource(sessionKey, view.SelectedInventoryResourceId)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SupportSelectInventoryResource(string sessionKey, string resourceId)
+		local view = _ManualExplorationMapGraphPresenterLogic:GetRegisteredView(sessionKey)
+		if view == nil then return end
+		view.SelectedInventoryResourceId = resourceId or ""
+		if view.InventoryDetailText == nil or not isvalid(view.InventoryDetailText.Entity) then return end
+		local presentation = _ManualExplorationPresentationCatalogLogic:GetRecoveredResourcePresentation(resourceId)
+		if #(view.InventoryRows or {}) == 0 then
+			view.InventoryDetailText.Text = _PresentationCopyCatalogLogic:Text("ui.manual.inventory.empty")
+		else
+			view.InventoryDetailText.Text = presentation ~= nil and (presentation.label .. "\n\n" .. presentation.description)
+				or _PresentationCopyCatalogLogic:Text("ui.manual.inventory.detail_prompt")
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SupportOpenInventory(string sessionKey)
+		local view = _ManualExplorationMapGraphPresenterLogic:GetRegisteredView(sessionKey)
+		if view == nil or not view.SessionActive or view.Run == nil or not isvalid(view.InventoryRoot) then return end
+		view.InventoryOpen = true
+		view.InventoryRoot.Enable = true
+		view:SetRunInteractionEnabled(false)
+		self:SupportRefreshInventory(sessionKey)
+		log("DE-MANUAL INVENTORY_OPEN run=" .. tostring(view.Run.runId or ""))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SupportCloseInventory(string sessionKey)
+		local view = _ManualExplorationMapGraphPresenterLogic:GetRegisteredView(sessionKey)
+		if view == nil then return end
+		self:SupportClearInventoryGrid(sessionKey)
+		view.InventoryOpen = false
+		view.SelectedInventoryResourceId = ""
+		if isvalid(view.InventoryRoot) then view.InventoryRoot.Enable = false end
+		view:SetRunInteractionEnabled(view.SessionActive and view.RequestPhase == "IDLE")
+		log("DE-MANUAL INVENTORY_CLOSE")
+	end
+
 	@ExecSpace("ServerOnly")
 	method table ProjectClientTraceIntel(table intel)
 		-- Trace-only detection never discloses a rival marker, identity, or exact route below the authored tier.

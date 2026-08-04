@@ -121,7 +121,7 @@ script ManualRewardSummaryDomainLogic extends Logic
 		return { ok = true, code = "OK" }
 	end
 
-	method table ValidateSummaryContract(table summary)
+	method table ValidateSummaryV2Contract(table summary)
 		-- Validates the finalized schema-v2 summary without normalizing an untrusted payload.
 		if type(summary) ~= "table" or summary.schemaVersion ~= 2 then
 			return { ok = false, code = "REWARD_SUMMARY_SCHEMA_INVALID" }
@@ -138,6 +138,71 @@ script ManualRewardSummaryDomainLogic extends Logic
 		local rowsResult = self:ValidateFinalizedRows(summary.rows)
 		if not rowsResult.ok then return rowsResult end
 		return { ok = true, code = "OK", summary = summary }
+	end
+
+	method integer FindPlunderRowOrder(table row)
+		-- Orders the six recovered resources first and the optional signed supply row last.
+		if type(row) ~= "table" then return 0 end
+		if row.kind == "RESOURCE_ITEM" then return self:FindResourceOrder(row.resourceId or "") end
+		if row.kind == "SUPPLY" and (row.resourceId == nil or row.resourceId == "") then
+			return #self:GetOrderedResourceIds() + 1
+		end
+		return 0
+	end
+
+	method table ValidatePlunderRows(table rows, string outcome)
+		-- Rejects duplicate, zero, mixed-sign, malformed, and out-of-order schema-v3 transfer rows.
+		if type(rows) ~= "table" or #rows > (#self:GetOrderedResourceIds() + 1) then
+			return { ok = false, code = "REWARD_SUMMARY_ROW_COUNT_INVALID" }
+		end
+		if outcome ~= "GAIN" and outcome ~= "LOSS" then
+			return { ok = false, code = "REWARD_SUMMARY_OUTCOME_INVALID" }
+		end
+		local seen = {}
+		local lastOrder = 0
+		for _, row in ipairs(rows) do
+			local rowOrder = self:FindPlunderRowOrder(row)
+			local quantity = type(row) == "table" and row.quantity or nil
+			if rowOrder < 1 then return { ok = false, code = "REWARD_SUMMARY_ROW_KIND_INVALID" } end
+			if type(quantity) ~= "number" or quantity == 0 or quantity ~= math.floor(quantity) then
+				return { ok = false, code = "REWARD_SUMMARY_QUANTITY_INVALID" }
+			end
+			if (outcome == "GAIN" and quantity < 0) or (outcome == "LOSS" and quantity > 0) then
+				return { ok = false, code = "REWARD_SUMMARY_SIGN_INVALID" }
+			end
+			local uniqueKey = row.kind == "RESOURCE_ITEM"
+				and ("RESOURCE_ITEM:" .. tostring(row.resourceId or "")) or "SUPPLY"
+			if seen[uniqueKey] == true then return { ok = false, code = "REWARD_SUMMARY_ROW_DUPLICATE" } end
+			if rowOrder <= lastOrder then return { ok = false, code = "REWARD_SUMMARY_ROW_ORDER_INVALID" } end
+			seen[uniqueKey] = true
+			lastOrder = rowOrder
+		end
+		return { ok = true, code = "OK" }
+	end
+
+	method table ValidateSummaryV3Contract(table summary)
+		-- Validates one committed signed rival-plunder summary while allowing a zero-transfer empty row set.
+		if type(summary) ~= "table" or summary.schemaVersion ~= 3 then
+			return { ok = false, code = "REWARD_SUMMARY_SCHEMA_INVALID" }
+		end
+		if summary.sourceKind ~= "RIVAL" then return { ok = false, code = "REWARD_SUMMARY_SOURCE_INVALID" } end
+		if type(summary.sourceActionId) ~= "string" or summary.sourceActionId == ""
+			or type(summary.runId) ~= "string" or summary.runId == ""
+			or type(summary.version) ~= "number" or summary.version < 1
+			or summary.version ~= math.floor(summary.version) then
+			return { ok = false, code = "REWARD_SUMMARY_IDENTITY_INVALID" }
+		end
+		local rowsResult = self:ValidatePlunderRows(summary.rows, summary.outcome or "")
+		if not rowsResult.ok then return rowsResult end
+		return { ok = true, code = "OK", summary = summary }
+	end
+
+	method table ValidateSummaryContract(table summary)
+		-- Dispatches strict validation by the explicit immutable summary schema version.
+		if type(summary) ~= "table" then return { ok = false, code = "REWARD_SUMMARY_SCHEMA_INVALID" } end
+		if summary.schemaVersion == 2 then return self:ValidateSummaryV2Contract(summary) end
+		if summary.schemaVersion == 3 then return self:ValidateSummaryV3Contract(summary) end
+		return { ok = false, code = "REWARD_SUMMARY_SCHEMA_INVALID" }
 	end
 
 	method table AllocateLargestRemainder(integer totalUnits, table weightedTargets)
@@ -342,16 +407,54 @@ script ManualRewardSummaryDomainLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method table BuildPlunderCandidate(string outcome, table beforeParty, table afterParty)
+		-- Builds one signed local-party cargo delta without exposing knowledge or legacy resource score.
+		if outcome ~= "GAIN" and outcome ~= "LOSS" then
+			return { ok = false, code = "REWARD_SUMMARY_OUTCOME_INVALID" }
+		end
+		local before = self:CaptureParty(beforeParty)
+		local after = self:CaptureParty(afterParty)
+		local rows = {}
+		for _, resourceId in ipairs(self:GetOrderedResourceIds()) do
+			local quantity = after.recoveredResources[resourceId] - before.recoveredResources[resourceId]
+			if quantity ~= 0 then
+				table.insert(rows, { kind = "RESOURCE_ITEM", resourceId = resourceId, quantity = quantity })
+			end
+		end
+		local supplyDelta = after.supply - before.supply
+		if supplyDelta ~= 0 then table.insert(rows, { kind = "SUPPLY", quantity = supplyDelta }) end
+		local validated = self:ValidatePlunderRows(rows, outcome)
+		if not validated.ok then return validated end
+		return { ok = true, code = "OK", candidate = { schemaVersion = 3,
+			sourceKind = "RIVAL", outcome = outcome, rows = rows } }
+	end
+
+	@ExecSpace("ServerOnly")
 	method table FinalizeCandidate(table candidate, string sourceActionId, string runId, integer version)
-		-- Promotes one trusted candidate after the caller proves the exact committed action identity.
-		if type(candidate) ~= "table" or candidate.schemaVersion ~= 2
-			or not self:IsSourceKindAllowed(candidate.sourceKind or "") then
+		-- Promotes one trusted v2 or v3 candidate after the caller proves the exact committed action identity.
+		if type(candidate) ~= "table" then
 			return { ok = false, code = "REWARD_SUMMARY_CANDIDATE_INVALID" }
 		end
-		local normalized = self:NormalizeRows(candidate.rows or {})
-		if not normalized.ok then return normalized end
-		local summary = { schemaVersion = 2, sourceActionId = sourceActionId, runId = runId,
-			version = version, sourceKind = candidate.sourceKind, rows = normalized.rows }
+		local summary = nil
+		if candidate.schemaVersion == 2 then
+			if not self:IsSourceKindAllowed(candidate.sourceKind or "") then
+				return { ok = false, code = "REWARD_SUMMARY_CANDIDATE_INVALID" }
+			end
+			local normalized = self:NormalizeRows(candidate.rows or {})
+			if not normalized.ok then return normalized end
+			summary = { schemaVersion = 2, sourceActionId = sourceActionId, runId = runId,
+				version = version, sourceKind = candidate.sourceKind, rows = normalized.rows }
+		elseif candidate.schemaVersion == 3 then
+			if candidate.sourceKind ~= "RIVAL" then
+				return { ok = false, code = "REWARD_SUMMARY_CANDIDATE_INVALID" }
+			end
+			local rowsResult = self:ValidatePlunderRows(candidate.rows, candidate.outcome or "")
+			if not rowsResult.ok then return rowsResult end
+			summary = { schemaVersion = 3, sourceActionId = sourceActionId, runId = runId,
+				version = version, sourceKind = "RIVAL", outcome = candidate.outcome, rows = candidate.rows }
+		else
+			return { ok = false, code = "REWARD_SUMMARY_CANDIDATE_INVALID" }
+		end
 		local validated = self:ValidateSummaryContract(summary)
 		if not validated.ok then return validated end
 		return { ok = true, code = "OK", summary = summary }

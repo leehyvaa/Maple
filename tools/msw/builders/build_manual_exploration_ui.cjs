@@ -84,7 +84,20 @@ text("ScreenRoot/Window/CommandPanel/RivalSummaryText","경쟁 소대 준비 중
 text("ScreenRoot/Window/CommandPanel/LegendText","노랑  내 소대\n하늘  다른 유저 소대\n빨강  생성 소대\n초록 간선  이동 가능 경로\n주황 간선  감지한 위험 경로\n파랑  확인한 노드",{anchor:"top-center",pos:[0,-316],rect_size:[350,158],size:24,bold:true,color:"#5B432D",alignment:3,bestfit:true,min_font_size:19,overflow:1});
 button("ScreenRoot/Window/CommandPanel/Action1Button","정찰",{pos:[-100,-155],rect_size:[186,92],image_ruid:R.ok,font_size:26});
 button("ScreenRoot/Window/CommandPanel/Action2Button","대기",{pos:[100,-155],rect_size:[186,92],font_size:26});
+button("ScreenRoot/Window/CommandPanel/InventoryButton","가방",{anchor:"bottom-center",pos:[-170,22],rect_size:[88,88],font_size:24});
 button("ScreenRoot/Window/CommandPanel/EscapeButton","비상 탈출",{anchor:"bottom-center",pos:[0,22],rect_size:[250,94],image_ruid:R.ok});
+
+// Local-only exploration cargo overlay. Runtime owns GridView recycling and never mutates the Run snapshot.
+b.panel("ScreenRoot/Window/InventoryRoot",{rect_size:[980,620],color:"#FFF3D6",alpha:1,raycast:true,enable:false,display_order:2200});
+text("ScreenRoot/Window/InventoryRoot/Title","탐험 가방",{anchor:"top-center",pos:[0,-54],rect_size:[720,70],size:42,bold:true,color:"#55351B",display_order:2202});
+closeButton("ScreenRoot/Window/InventoryRoot/CloseButton",{pos:[-24,-24],rect_size:[88,88],display_order:2210});
+b.panel("ScreenRoot/Window/InventoryRoot/Grid",{anchor:"top-center",pos:[-160,-142],rect_size:[560,420],color:"#E8D7B4",alpha:0.72,raycast:true,display_order:2202});
+b.addComponent("ScreenRoot/Window/InventoryRoot/Grid","MOD.Core.GridViewComponent",{CellSize:{x:250,y:118},FixedCount:2,FixedType:0,Spacing:{x:16,y:16},UseScroll:true});
+button("ScreenRoot/Window/InventoryRoot/ItemTemplate","",{anchor:"top-left",pos:[40,-150],rect_size:[250,118],font_size:1,enable:false,display_order:2203});
+b.sprite("ScreenRoot/Window/InventoryRoot/ItemTemplate/Icon",{anchor:"middle-left",pos:[48,0],rect_size:[72,72],color:"#FFFFFF",raycast:false,display_order:2204});
+text("ScreenRoot/Window/InventoryRoot/ItemTemplate/Label","",{anchor:"top-left",pos:[92,-20],rect_size:[140,42],size:23,bold:true,color:"#55351B",alignment:3,bestfit:true,min_font_size:17,overflow:1,display_order:2204});
+text("ScreenRoot/Window/InventoryRoot/ItemTemplate/Quantity","",{anchor:"bottom-right",pos:[-18,18],rect_size:[120,42],size:26,bold:true,color:"#8A5B22",alignment:5,display_order:2204});
+text("ScreenRoot/Window/InventoryRoot/DetailText","자원을 선택하면 설명이 표시됩니다.",{pos:[310,20],rect_size:[280,300],size:25,bold:true,color:"#5B432D",bestfit:true,min_font_size:19,overflow:1,alignment:3,display_order:2203});
 
 // Full-screen gathering presentation. It deliberately behaves like a scene change while keeping the authoritative Run on the server.
 b.empty("ScreenRoot/ActivityRoot",{anchor:"stretch",enable:false,display_order:3000});
@@ -128,10 +141,8 @@ b.panel("ScreenRoot/ActivityRoot/MiniGamePopup/LockPanel/Track/Needle",{pos:[-33
 text("ScreenRoot/ActivityRoot/MiniGamePopup/LockPanel/Hint","푸른 안전 구간 안에서 자물쇠를 해제하세요.",{pos:[0,90],rect_size:[760,60],size:25,bold:true,color:"#55351B"});
 
 b.empty("ScreenRoot/ActivityRoot/MiniGamePopup/SpikePanel",{rect_size:[820,350],enable:false});
-for(let row=0;row<3;row++)for(let col=0;col<4;col++){
-  const index=row*4+col+1,x=-270+col*180,y=90-row*110;
-  b.panel(`ScreenRoot/ActivityRoot/MiniGamePopup/SpikePanel/Cell${index}`,{pos:[x,y],rect_size:[150,82],color:"#8B7552",alpha:1,raycast:false});
-}
+// One authored spike cell is cloned by ManualExplorationActivityPresenterLogic at runtime.
+b.panel("ScreenRoot/ActivityRoot/MiniGamePopup/SpikePanel/Cell1",{pos:[-270,90],rect_size:[150,82],color:"#8B7552",alpha:1,raycast:false});
 // A UITouchReceiveComponent needs a raycastable renderer on the same entity in
 // this popup.  The previous touchReceive-only entity sat behind the popup's
 // raycast target, so pointer drags never reached the minigame handlers.
@@ -175,12 +186,15 @@ button("ScreenRoot/EncounterRoot/Window/RetreatButton","후퇴한다",{anchor:"b
 b.patch("ScreenRoot/Window/Title",{display_order:900});
 b.patch("ScreenRoot/Window/CloseButton",{display_order:1000});
 b.patch("ScreenRoot/Window/CloseButton/Icon",{display_order:1001});
+b.patch("ScreenRoot/Window/InventoryRoot/CloseButton",{display_order:2210});
+b.patch("ScreenRoot/Window/InventoryRoot/CloseButton/Icon",{display_order:2211});
 
 b.write("ui/ManualExplorationUI.ui",{lint:true,strict:true,lint_verbose:true,bind:{mlua:"RootDesk/MyDesk/Exploration/UI/ManualExplorationUILogic.mlua",props:{
   ScreenRoot:"ScreenRoot",OpenButton:"OpenButton",CloseButton:"ScreenRoot/Window/CloseButton",TitleText:"ScreenRoot/Window/Title",
   ThemeBackdrop:"ScreenRoot/Window/MapPanel/ThemeBackdrop",ThemeBadge:"ScreenRoot/Window/MapPanel/ThemeBadge",ThemeBadgeText:"ScreenRoot/Window/MapPanel/ThemeBadge/Text",
   ActivityForest:"ScreenRoot/ActivityRoot/Forest",EventForest:"ScreenRoot/EventRoot/Window/Forest",
-  EscapeButton:"ScreenRoot/Window/CommandPanel/EscapeButton",Action1Button:"ScreenRoot/Window/CommandPanel/Action1Button",Action2Button:"ScreenRoot/Window/CommandPanel/Action2Button",
+  EscapeButton:"ScreenRoot/Window/CommandPanel/EscapeButton",Action1Button:"ScreenRoot/Window/CommandPanel/Action1Button",Action2Button:"ScreenRoot/Window/CommandPanel/Action2Button",InventoryButton:"ScreenRoot/Window/CommandPanel/InventoryButton",
+  InventoryRoot:"ScreenRoot/Window/InventoryRoot",InventoryCloseButton:"ScreenRoot/Window/InventoryRoot/CloseButton",InventoryTitleText:"ScreenRoot/Window/InventoryRoot/Title",InventoryGridView:"ScreenRoot/Window/InventoryRoot/Grid",InventoryItemTemplate:"ScreenRoot/Window/InventoryRoot/ItemTemplate",InventoryDetailText:"ScreenRoot/Window/InventoryRoot/DetailText",
   StatusText:"ScreenRoot/Window/CommandPanel/StatusText",GaugeText:"ScreenRoot/Window/CommandPanel/GaugeText",RivalSummaryText:"ScreenRoot/Window/CommandPanel/RivalSummaryText",PartyMarker:"ScreenRoot/Window/MapPanel/PartyMarker",
   ActivityRoot:"ScreenRoot/ActivityRoot",ActivityTitle:"ScreenRoot/ActivityRoot/Title",ActivityLog:"ScreenRoot/ActivityRoot/ActivityLog",TrapNotice:"ScreenRoot/ActivityRoot/TrapNotice",
   GatherGuardian:"ScreenRoot/ActivityRoot/Guardian",GatherScout:"ScreenRoot/ActivityRoot/Scout",GatherMage:"ScreenRoot/ActivityRoot/Mage",

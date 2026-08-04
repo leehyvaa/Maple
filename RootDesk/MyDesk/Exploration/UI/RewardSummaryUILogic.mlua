@@ -106,13 +106,9 @@ script RewardSummaryUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method string LabelText(table row)
 		if row.kind == "RESOURCE_ITEM" then
-			if row.resourceId == "low_mana_stone" then return _PresentationCopyCatalogLogic:Text("ui.reward_summary.resource.low_mana_stone") end
-			if row.resourceId == "mid_mana_stone" then return _PresentationCopyCatalogLogic:Text("ui.reward_summary.resource.mid_mana_stone") end
-			if row.resourceId == "high_mana_stone" then return _PresentationCopyCatalogLogic:Text("ui.reward_summary.resource.high_mana_stone") end
-			if row.resourceId == "low_ore" then return _PresentationCopyCatalogLogic:Text("ui.reward_summary.resource.low_ore") end
-			if row.resourceId == "high_ore" then return _PresentationCopyCatalogLogic:Text("ui.reward_summary.resource.high_ore") end
-			if row.resourceId == "rare_resource" then return _PresentationCopyCatalogLogic:Text("ui.reward_summary.resource.rare_resource") end
-			return ""
+			local presentation = _ManualExplorationPresentationCatalogLogic:GetRecoveredResourcePresentation(
+				row.resourceId or "")
+			return presentation ~= nil and presentation.label or ""
 		end
 		if row.kind == "KNOWLEDGE" then return _PresentationCopyCatalogLogic:Text("ui.reward_summary.knowledge") end
 		if row.kind == "SUPPLY" then return _PresentationCopyCatalogLogic:Text("ui.reward_summary.supply") end
@@ -127,8 +123,9 @@ script RewardSummaryUILogic extends Logic
 		icon.Enable = false
 		if data.kind ~= "RESOURCE_ITEM" then return end
 		local resourceId = tostring(data.resourceId or "")
-		local assetKey = "UI.REWARD_ITEM." .. string.upper(resourceId)
-		local ruid = _PresentationAssetCatalogLogic:GetRuid(assetKey)
+		local presentation = _ManualExplorationPresentationCatalogLogic:GetRecoveredResourcePresentation(resourceId)
+		local assetKey = presentation ~= nil and presentation.assetKey or ""
+		local ruid = assetKey ~= "" and _PresentationAssetCatalogLogic:GetRuid(assetKey) or ""
 		if ruid == nil or ruid == "" then
 			log_warning("DE-REWARD ICON_MISSING resourceId=" .. resourceId .. " assetKey=" .. assetKey)
 			return
@@ -157,8 +154,16 @@ script RewardSummaryUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void Render()
 		if self.CurrentSummary == nil then return end
-		self.TitleText.Text = _PresentationCopyCatalogLogic:Text("ui.reward_summary.title")
-		self.SubtitleText.Text = _PresentationCopyCatalogLogic:Text("ui.reward_summary.subtitle")
+		local plunder = self.CurrentSummary.schemaVersion == 3
+		self.TitleText.Text = plunder and _PresentationCopyCatalogLogic:Text("ui.reward_summary.plunder.title")
+			or _PresentationCopyCatalogLogic:Text("ui.reward_summary.title")
+		if plunder then
+			self.SubtitleText.Text = self.CurrentSummary.outcome == "LOSS"
+				and _PresentationCopyCatalogLogic:Text("ui.reward_summary.plunder.loss")
+				or _PresentationCopyCatalogLogic:Text("ui.reward_summary.plunder.gain")
+		else
+			self.SubtitleText.Text = _PresentationCopyCatalogLogic:Text("ui.reward_summary.subtitle")
+		end
 		self.EmptyText.Text = _PresentationCopyCatalogLogic:Text("ui.reward_summary.empty")
 		self.ConfirmButton.Entity.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.reward_summary.confirm")
 		self:DisableRows()
@@ -171,7 +176,8 @@ script RewardSummaryUILogic extends Logic
 			if isvalid(label) and isvalid(quantity) then
 				self:BindResourceIcon(row, data)
 				label.TextGUIRendererComponent.Text = self:LabelText(data)
-				quantity.TextGUIRendererComponent.Text = "+" .. tostring(data.quantity)
+				local signed = data.quantity or 0
+				quantity.TextGUIRendererComponent.Text = signed > 0 and ("+" .. tostring(signed)) or tostring(signed)
 				row.Enable = true
 			end
 		end

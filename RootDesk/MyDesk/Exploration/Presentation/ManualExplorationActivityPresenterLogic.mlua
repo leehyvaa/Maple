@@ -243,11 +243,25 @@ script ManualExplorationActivityPresenterLogic extends Logic
 		local hiddenValue = Color(hidden.r, hidden.g, hidden.b, hidden.a)
 		local safeValue = Color(safeColor.r, safeColor.g, safeColor.b, safeColor.a)
 		local dangerValue = Color(danger.r, danger.g, danger.b, danger.a)
-		local cellCount = _ManualExplorationPresentationCatalogLogic:GetInteger("SPIKE_COLUMNS")
-			* _ManualExplorationPresentationCatalogLogic:GetInteger("SPIKE_ROWS")
+		local columns = _ManualExplorationPresentationCatalogLogic:GetInteger("SPIKE_COLUMNS")
+		local rows = _ManualExplorationPresentationCatalogLogic:GetInteger("SPIKE_ROWS")
+		local cellCount = columns * rows
 		local cellPath = "/ui/ManualExplorationUI/ScreenRoot/ActivityRoot/MiniGamePopup/SpikePanel/Cell"
+		local template = _EntityService:GetEntityByPath(cellPath .. "1")
+		local columnOrigin = _ManualExplorationPresentationCatalogLogic:GetNumber("SPIKE_COLUMN_ORIGIN_X")
+		local cellWidth = _ManualExplorationPresentationCatalogLogic:GetNumber("SPIKE_CELL_WIDTH")
+		local rowOrigin = _ManualExplorationPresentationCatalogLogic:GetNumber("SPIKE_ROW_ORIGIN_Y")
+		local cellHeight = _ManualExplorationPresentationCatalogLogic:GetNumber("SPIKE_CELL_HEIGHT")
 		for index = 1, cellCount do
 			local cell = _EntityService:GetEntityByPath(cellPath .. tostring(index))
+			if not isvalid(cell) and isvalid(template) then
+				cell = template:Clone("Cell" .. tostring(index))
+				local column = ((index - 1) % columns) + 1
+				local row = math.floor((index - 1) / columns) + 1
+				cell.UITransformComponent.anchoredPosition = Vector2(
+					0 - columnOrigin + cellWidth / 2 + (column - 1) * cellWidth,
+					rowOrigin - cellHeight / 2 - (row - 1) * cellHeight)
+			end
 			if isvalid(cell) then
 				if not revealed then
 					cell.SpriteGUIRendererComponent.Color = hiddenValue

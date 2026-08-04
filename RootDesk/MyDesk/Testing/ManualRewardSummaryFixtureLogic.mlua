@@ -8,6 +8,10 @@ script ManualRewardSummaryFixtureLogic extends Logic
 			local built = _ManualRewardSummaryDomainLogic:BuildCandidate(input.sourceKind or "MONSTER",
 				input.before or {}, input.after or {})
 			actual = built.ok and built.candidate or built
+		elseif targetMethod == "BuildPlunderCandidate" then
+			local built = _ManualRewardSummaryDomainLogic:BuildPlunderCandidate(input.outcome or "GAIN",
+				input.before or {}, input.after or {})
+			actual = built.ok and built.candidate or built
 		elseif targetMethod == "NormalizeRows" then
 			actual = _ManualRewardSummaryDomainLogic:NormalizeRows(input.rows or {})
 		elseif targetMethod == "ValidateFinalizedRows" then
@@ -33,6 +37,12 @@ script ManualRewardSummaryFixtureLogic extends Logic
 			return self:AuditMergeDecision(fixtureId, input, expected)
 		elseif targetMethod == "AuditDuplicatePublish" then
 			return self:AuditDuplicatePublish(fixtureId, input, expected)
+		elseif targetMethod == "PlunderPlan" then
+			return self:AuditPlunderPlan(fixtureId, input, expected, false)
+		elseif targetMethod == "PlunderApply" then
+			return self:AuditPlunderPlan(fixtureId, input, expected, true)
+		elseif targetMethod == "PlunderMigration" then
+			return self:AuditPlunderMigration(fixtureId, input, expected)
 		else
 			log_error("DE-TEST DOMAIN_FIXTURE_UNSUPPORTED id=" .. fixtureId .. " method=" .. targetMethod)
 			return false
@@ -197,6 +207,76 @@ script ManualRewardSummaryFixtureLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method table BuildPlunderFixtureParty(string partyId, table input)
+		local recovered = _ManualRewardSummaryDomainLogic:CreateRecoveredResources()
+		for _, resourceId in ipairs(_ManualRewardSummaryDomainLogic:GetOrderedResourceIds()) do
+			recovered[resourceId] = math.max(0, math.floor((input.resources or {})[resourceId] or 0))
+		end
+		return { partyId = partyId, supply = math.max(0, math.floor(input.supply or 0)),
+			maxSupply = math.max(0, math.floor(input.maxSupply or 100)), recoveredResources = recovered }
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean AuditPlunderPlan(string fixtureId, table input, table expected, boolean apply)
+		-- Exercises the persisted-key deterministic plan and optional two-party conservation apply boundary.
+		local winner = self:BuildPlunderFixtureParty("P01", input.winner or {})
+		local loser = self:BuildPlunderFixtureParty("P02", input.loser or {})
+		local run = { seed = input.seed or 1, rivalPlunderPolicy = input.policy
+			or _ManualExplorationEncounterDomainLogic:CreateRivalPlunderPolicy() }
+		local beforeSupply = winner.supply + loser.supply
+		local beforeItems = 0
+		for _, resourceId in ipairs(_ManualRewardSummaryDomainLogic:GetOrderedResourceIds()) do
+			beforeItems += winner.recoveredResources[resourceId] + loser.recoveredResources[resourceId]
+		end
+		local built = _ManualExplorationEncounterDomainLogic:BuildRivalPlunderPlan(
+			run, winner, loser, input.battleKey or "fixture-battle")
+		if expected.ok ~= nil and (built.ok == true) ~= (expected.ok == true) then return false end
+		if expected.code ~= nil and built.code ~= expected.code then return false end
+		if not built.ok then return true end
+		local plan = built.plan
+		if expected.supplyAmount ~= nil and plan.supplyAmount ~= expected.supplyAmount then return false end
+		if expected.itemUnits ~= nil and plan.itemUnits ~= expected.itemUnits then return false end
+		if expected.resources ~= nil then
+			for resourceId, quantity in pairs(expected.resources) do
+				if plan.resources[resourceId] ~= quantity then return false end
+			end
+		end
+		local repeated = _ManualExplorationEncounterDomainLogic:BuildRivalPlunderPlan(
+			run, winner, loser, input.battleKey or "fixture-battle")
+		if not repeated.ok or _HttpService:JSONEncode(plan) ~= _HttpService:JSONEncode(repeated.plan) then return false end
+		if apply then
+			local applied = _ManualExplorationEncounterDomainLogic:ApplyRivalPlunderPlan(winner, loser, plan)
+			if not applied.ok then return false end
+			local afterItems = 0
+			for _, resourceId in ipairs(_ManualRewardSummaryDomainLogic:GetOrderedResourceIds()) do
+				afterItems += winner.recoveredResources[resourceId] + loser.recoveredResources[resourceId]
+				if winner.recoveredResources[resourceId] < 0 or loser.recoveredResources[resourceId] < 0 then return false end
+			end
+			if winner.supply + loser.supply ~= beforeSupply or afterItems ~= beforeItems
+				or winner.supply > winner.maxSupply then return false end
+		end
+		return true
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean AuditPlunderMigration(string fixtureId, table input, table expected)
+		local run = { seed = input.seed or 1, turn = input.turn or 2, elapsedTicks = input.elapsedTicks or 3,
+			parties = { P01 = { partyId = "P01", commandIndex = 4 }, P02 = { partyId = "P02", commandIndex = 5 } },
+			pendingRivalBattle = { attackerPartyId = "P01", defenderPartyId = "P02" } }
+		if input.policy ~= nil then run.rivalPlunderPolicy = input.policy end
+		local policy = _ManualExplorationEncounterDomainLogic:EnsureRivalPlunderPolicy(run)
+		if expected.ok ~= nil and (policy.ok == true) ~= (expected.ok == true) then return false end
+		if expected.code ~= nil and policy.code ~= expected.code then return false end
+		if not policy.ok then return true end
+		local key = _ManualExplorationEncounterDomainLogic:EnsureRivalPlunderBattleKey(run, run.pendingRivalBattle)
+		if not key.ok then return false end
+		if expected.policyChanged ~= nil and policy.changed ~= expected.policyChanged then return false end
+		if expected.keyChanged ~= nil and key.changed ~= expected.keyChanged then return false end
+		if expected.battleKey ~= nil and key.battleKey ~= expected.battleKey then return false end
+		return true
+	end
+
+	@ExecSpace("ServerOnly")
 	method boolean VerifyRows(string fixtureId, table rows, table expectedRows)
 		if expectedRows == nil then return true end
 		if #rows ~= #expectedRows then
@@ -205,7 +285,8 @@ script ManualRewardSummaryFixtureLogic extends Logic
 		end
 		for index, expectedRow in ipairs(expectedRows) do
 			local row = rows[index]
-			if row == nil or row.kind ~= expectedRow.kind or row.quantity ~= expectedRow.quantity then
+			if row == nil or row.kind ~= expectedRow.kind or row.quantity ~= expectedRow.quantity
+				or (expectedRow.resourceId ~= nil and row.resourceId ~= expectedRow.resourceId) then
 				log_error("DE-TEST DOMAIN_FIXTURE_FAIL id=" .. fixtureId .. " reason=reward_row index=" .. tostring(index))
 				return false
 			end
