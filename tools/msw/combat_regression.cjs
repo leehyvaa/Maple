@@ -96,6 +96,7 @@ function computeSourcePin() {
   sourceFiles.push(
     path.join(root, "RootDesk/MyDesk/Skill/Catalog/CombatSkillCatalogLogic.mlua"),
     path.join(root, "RootDesk/MyDesk/Exploration/Domain/ManualExplorationEncounterDomainLogic.mlua"),
+    path.join(root, "RootDesk/MyDesk/Exploration/Policy/ManualExplorationRivalPlunderPolicyLogic.mlua"),
     path.join(root, "RootDesk/MyDesk/Data/Catalogs/CombatRuntimeRuleData.csv"),
     path.join(root, "RootDesk/MyDesk/Data/Catalogs/CombatFormulaData.csv"),
     path.join(root, "RootDesk/MyDesk/Data/Catalogs/CombatSpatialRuleData.csv"),

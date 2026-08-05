@@ -166,9 +166,15 @@ script ManualExplorationRequestPollSupportLogic extends Logic
 			"") end)
 		view.Handlers.action1 = view.Action1Button.Entity:ConnectEvent(ButtonClickEvent, view.ContextAction1)
 		view.Handlers.action2 = view.Action2Button.Entity:ConnectEvent(ButtonClickEvent, view.ContextAction2)
-		view.Handlers.inventory = view.InventoryButton.Entity:ConnectEvent(ButtonClickEvent, view.OpenInventory)
-		view.Handlers.inventoryClose = view.InventoryCloseButton.Entity:ConnectEvent(ButtonClickEvent, view.CloseInventory)
-		view.Handlers.miniAction = view.MiniGameActionButton.Entity:ConnectEvent(ButtonClickEvent, view.OnMiniGameAction)
+		view.Handlers.inventory = view.InventoryButton.Entity:ConnectEvent(ButtonClickEvent, function()
+			_ManualExplorationProjectionPolicyLogic:SupportOpenInventory(view)
+		end)
+		view.Handlers.inventoryClose = view.InventoryCloseButton.Entity:ConnectEvent(ButtonClickEvent, function()
+			_ManualExplorationProjectionPolicyLogic:SupportCloseInventory(view)
+		end)
+		view.Handlers.miniAction = view.MiniGameActionButton.Entity:ConnectEvent(ButtonClickEvent, function()
+			_ManualExplorationMiniGameControllerLogic:OnMiniGameAction(view)
+		end)
 		view.Handlers.eventContinue = view.EventContinueButton.Entity:ConnectEvent(ButtonClickEvent,
 			view.CompleteEventPresentation)
 		view.Handlers.encounterAttack = view.EncounterAttackButton.Entity:ConnectEvent(ButtonClickEvent,
@@ -186,12 +192,7 @@ script ManualExplorationRequestPollSupportLogic extends Logic
 				-- Invokes ChooseSquadEncounter with the value captured for this button.
 				view:ChooseSquadEncounter("RETREAT")
 			end)
-		view.Handlers.spikeDown = view.SpikeDragSurface:ConnectEvent(UITouchDownEvent, view.OnSpikeTouchDown)
-		view.Handlers.spikeDrag = view.SpikeDragSurface:ConnectEvent(UITouchDragEvent, view.OnSpikeDrag)
-		view.Handlers.spikeUp = view.SpikeDragSurface:ConnectEvent(UITouchUpEvent, view.OnSpikeTouchUp)
-		view.Handlers.arrowDown = view.ArrowDragSurface:ConnectEvent(UITouchDownEvent, view.OnArrowTouchDown)
-		view.Handlers.arrowDrag = view.ArrowDragSurface:ConnectEvent(UITouchDragEvent, view.OnArrowDrag)
-		view.Handlers.arrowUp = view.ArrowDragSurface:ConnectEvent(UITouchUpEvent, view.OnArrowTouchUp)
+		_ManualExplorationMiniGameControllerLogic:WireTouchHandlers(view)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -372,7 +373,7 @@ script ManualExplorationRequestPollSupportLogic extends Logic
 			return
 		end
 		self:SupportClearNodeHandlers(sessionKey)
-		_ManualExplorationMapGraphPresenterLogic:SupportCloseInventory(sessionKey)
+		_ManualExplorationProjectionPolicyLogic:SupportCloseInventory(view)
 		view:ResetTransientPresentation("RESET_SESSION")
 		view:ClearPollTimer()
 		view:StopAutoReplayTimer()
@@ -408,7 +409,7 @@ script ManualExplorationRequestPollSupportLogic extends Logic
 		view.Action2Button.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.action2)
 		view.InventoryButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.inventory)
 		view.InventoryCloseButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.inventoryClose)
-		_ManualExplorationMapGraphPresenterLogic:SupportClearInventoryGrid(sessionKey)
+		_ManualExplorationProjectionPolicyLogic:SupportClearInventoryGrid(view)
 		view.MiniGameActionButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.miniAction)
 		view.EventContinueButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.eventContinue)
 		view.EncounterAttackButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.encounterAttack)

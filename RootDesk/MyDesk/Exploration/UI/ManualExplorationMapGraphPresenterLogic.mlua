@@ -205,7 +205,7 @@ script ManualExplorationMapGraphPresenterLogic extends Logic
 		-- Re-apply both the request-phase and inventory-overlay locks after every render.
 		-- This also restores stale node buttons after MoveToNode without reopening commands behind the overlay.
 		view:SetRunInteractionEnabled(view.RequestPhase == "IDLE")
-		if view.InventoryOpen then view:SupportRefreshInventory() end
+		if view.InventoryOpen then _ManualExplorationProjectionPolicyLogic:SupportRefreshInventory(view) end
 		log("DE-MANUAL NODE_INPUT_READY current="
 			.. party.nodeId
 			.. " type="
@@ -289,7 +289,7 @@ script ManualExplorationMapGraphPresenterLogic extends Logic
 				view.ActivityTimerId = 0
 				view.TrapNotice.Enable = false
 				view.ActivityLog.Text = frame.completeText
-				view:OpenMiniGame(activity.miniGameKind)
+				_ManualExplorationMiniGameControllerLogic:OpenMiniGame(view, activity.miniGameKind)
 			end
 		end, _ManualExplorationPresentationCatalogLogic:GetSharedMotionTickSeconds(), 0)
 		log("DE-GATHER SCENE_START node=" .. tostring(activity.nodeId) .. " minigame=" .. tostring(activity.miniGameKind)
@@ -381,7 +381,7 @@ script ManualExplorationMapGraphPresenterLogic extends Logic
 			if not view.SessionActive or not view.ScreenRoot.Enable or view.ActiveActivity ~= activity then
 				return
 			end
-			view:OpenMiniGame(activity.miniGameKind)
+			_ManualExplorationMiniGameControllerLogic:OpenMiniGame(view, activity.miniGameKind)
 		end, _ManualExplorationPresentationCatalogLogic:GetNumber("GATHER_CONTINUE_DELAY_SECONDS"))
 		log("DE-GATHER TRAP_CONTINUE node=" .. tostring(activity.nodeId)
 			.. " next=" .. tostring(activity.miniGameKind))

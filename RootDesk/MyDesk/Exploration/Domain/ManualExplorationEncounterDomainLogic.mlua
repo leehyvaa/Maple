@@ -233,132 +233,33 @@ script ManualExplorationEncounterDomainLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method string ChooseEncounterRetreatNode(table run, table party)
-		return _ManualExplorationCommandDomainLogic:ChooseEncounterRetreatNode(run, party)
+		local candidates = _AutoExplorationPathfindingLogic:GetAvailableNeighbors(run, party.nodeId)
+		if party.lastNodeId ~= nil and party.lastNodeId ~= "" then
+			for _, nodeId in ipairs(candidates) do
+				if nodeId == party.lastNodeId then
+					return nodeId
+				end
+			end
+		end
+		table.sort(candidates)
+		return candidates[1] or party.nodeId
 	end
 
 	@ExecSpace("ServerOnly")
 	method void ApplyEncounterRetreat(table run, table partyIn, boolean wasEntrant)
-		_ManualExplorationCommandDomainLogic:ApplyEncounterRetreatLogic(run, partyIn, self)
-	end
-
-	@ExecSpace("ServerOnly")
-	method table CreateRivalPlunderPolicy()
-		-- Freezes the catalog values that define manual rival cargo transfer for one persisted run.
-		return { schemaVersion = 1, algorithm = "manual-rival-plunder-v1",
-			bpFull = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_BP_FULL"),
-			supplyBp = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_PLUNDER_SUPPLY_BP"),
-			itemBp = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_PLUNDER_ITEM_BP") }
-	end
-
-	@ExecSpace("ServerOnly")
-	method table ValidateRivalPlunderPolicy(table policy)
-		-- Rejects malformed persisted policies instead of silently changing a run's frozen economy.
-		if type(policy) ~= "table" or policy.schemaVersion ~= 1
-			or policy.algorithm ~= "manual-rival-plunder-v1" then
-			return { ok = false, code = "RIVAL_PLUNDER_POLICY_INVALID" }
-		end
-		local bpFull = policy.bpFull
-		if type(bpFull) ~= "number" or bpFull < 1 or bpFull ~= math.floor(bpFull) then
-			return { ok = false, code = "RIVAL_PLUNDER_POLICY_INVALID" }
-		end
-		for _, value in ipairs({ policy.supplyBp, policy.itemBp }) do
-			if type(value) ~= "number" or value < 0 or value > bpFull or value ~= math.floor(value) then
-				return { ok = false, code = "RIVAL_PLUNDER_POLICY_INVALID" }
-			end
-		end
-		return { ok = true, code = "OK", policy = policy }
-	end
-
-	@ExecSpace("ServerOnly")
-	method table EnsureRivalPlunderPolicy(table run)
-		-- Backfills only a missing policy; an existing invalid policy fails closed to preserve replay stability.
-		if type(run) ~= "table" then return { ok = false, changed = false, code = "MANUAL_RUN_INVALID" } end
-		local changed = false
-		if run.rivalPlunderPolicy == nil then
-			run.rivalPlunderPolicy = self:CreateRivalPlunderPolicy()
-			changed = true
-		end
-		local validated = self:ValidateRivalPlunderPolicy(run.rivalPlunderPolicy)
-		if not validated.ok then return { ok = false, changed = changed, code = validated.code } end
-		return { ok = true, changed = changed, code = "OK", policy = run.rivalPlunderPolicy }
-	end
-
-	@ExecSpace("ServerOnly")
-	method string BuildRivalPlunderBattleKey(table run, table attacker, table defender)
-		-- Uses only persisted battle state so retries and reconnect recovery rebuild the same item draw stream.
-		return "manual-rival-battle:v1:" .. tostring(math.floor(run.turn or 0))
-			.. ":" .. tostring(math.floor(run.elapsedTicks or 0))
-			.. ":" .. tostring(attacker.partyId or "") .. ":" .. tostring(math.floor(attacker.commandIndex or 0))
-			.. ":" .. tostring(defender.partyId or "") .. ":" .. tostring(math.floor(defender.commandIndex or 0))
-	end
-
-	@ExecSpace("ServerOnly")
-	method table EnsureRivalPlunderBattleKey(table run, table pendingBattle)
-		-- Backfills a legacy pending rival battle with the canonical persisted-state key.
-		if type(run) ~= "table" or type(pendingBattle) ~= "table" or type(run.parties) ~= "table" then
-			return { ok = false, changed = false, code = "RIVAL_PLUNDER_BATTLE_INVALID" }
-		end
-		if type(pendingBattle.battleKey) == "string" and pendingBattle.battleKey ~= "" then
-			return { ok = true, changed = false, code = "OK", battleKey = pendingBattle.battleKey }
-		end
-		local attacker = run.parties[pendingBattle.attackerPartyId or ""]
-		local defender = run.parties[pendingBattle.defenderPartyId or ""]
-		if attacker == nil or defender == nil then
-			return { ok = false, changed = false, code = "RIVAL_PLUNDER_PARTY_MISSING" }
-		end
-		pendingBattle.battleKey = self:BuildRivalPlunderBattleKey(run, attacker, defender)
-		return { ok = true, changed = true, code = "OK", battleKey = pendingBattle.battleKey }
-	end
-
-	@ExecSpace("ServerOnly")
-	method table BuildRivalPlunderPlan(table run, table winner, table loser, string battleKey)
-		-- Builds a pure deterministic transfer plan without mutating either party.
-		local policyResult = self:ValidateRivalPlunderPolicy(run ~= nil and run.rivalPlunderPolicy or nil)
-		if not policyResult.ok then return policyResult end
-		if type(winner) ~= "table" or type(loser) ~= "table" or winner == loser
-			or winner.partyId == nil or loser.partyId == nil or battleKey == nil or battleKey == "" then
-			return { ok = false, code = "RIVAL_PLUNDER_PARTY_INVALID" }
-		end
-		local policy = policyResult.policy
-		local winnerSupply = math.max(0, math.floor(winner.supply or 0))
-		local loserSupply = math.max(0, math.floor(loser.supply or 0))
-		local winnerMaxSupply = math.max(winnerSupply, math.floor(winner.maxSupply
-			or _ExplorationRuleCatalogLogic:GetInteger("START_MAX_SUPPLY_BASE")))
-		local supplyAmount = math.min(loserSupply, winnerMaxSupply - winnerSupply,
-			math.floor(loserSupply * policy.supplyBp / policy.bpFull))
-		local orderedIds = _ManualRewardSummaryDomainLogic:GetOrderedResourceIds()
-		local remaining = {}
-		local resources = _ManualRewardSummaryDomainLogic:CreateRecoveredResources()
-		local totalItems = 0
-		for _, resourceId in ipairs(orderedIds) do
-			local quantity = math.max(0, math.floor(type(loser.recoveredResources) == "table"
-				and (loser.recoveredResources[resourceId] or 0) or 0))
-			remaining[resourceId] = quantity
-			totalItems += quantity
-		end
-		local itemUnits = math.floor(totalItems * policy.itemBp / policy.bpFull)
-		for drawIndex = 1, itemUnits do
-			local weights = {}
-			for _, resourceId in ipairs(orderedIds) do table.insert(weights, remaining[resourceId]) end
-			local pickedIndex = _DeterministicRandomLogic:WeightedIndexV1(math.floor(run.seed or 0),
-				battleKey .. ":item:" .. tostring(drawIndex), weights)
-			if pickedIndex < 1 or remaining[orderedIds[pickedIndex]] <= 0 then
-				return { ok = false, code = "RIVAL_PLUNDER_DRAW_INVALID" }
-			end
-			local resourceId = orderedIds[pickedIndex]
-			remaining[resourceId] -= 1
-			resources[resourceId] += 1
-		end
-		return { ok = true, code = "OK", plan = { schemaVersion = 1,
-			algorithm = policy.algorithm, battleKey = battleKey,
-			winnerPartyId = winner.partyId, loserPartyId = loser.partyId,
-			supplyAmount = supplyAmount, itemUnits = itemUnits, resources = resources } }
-	end
-
-	@ExecSpace("ServerOnly")
-	method table ApplyRivalPlunderPlan(table winner, table loser, table plan)
-		-- Delegates the atomic cargo transfer to the activity domain owner that hosts both sites.
-		return _ManualExplorationActivityDomainLogic:ApplyRivalPlunderPlan(winner, loser, plan)
+		local party = partyIn
+		local percentCap = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_PARTY_PERCENT_CAP")
+		local destination = self:ChooseEncounterRetreatNode(run, party)
+		party.nodeId = destination
+		party.deferredNodeFunction = false
+		party.deferredNodeId = ""
+		party.trace = math.min(percentCap, (party.trace or 0)
+			+ _ExplorationRuleCatalogLogic:GetInteger("MANUAL_RETREAT_TRACE_GAIN"))
+		party.supply = math.max(0, (party.supply or 0) - _DungeonExplorationRulesLogic:GetRetreatSupplyCost(
+			party.snapshots or {}, run.dungeonTheme or "",
+			_ExplorationRuleCatalogLogic:GetInteger("MANUAL_RETREAT_BASE_SUPPLY_COST")))
+		log("DE-GDD10 RETREAT_SUCCESS party=" .. party.partyId .. " node=" .. destination
+			.. " entrant=" .. tostring(wasEntrant))
 	end
 
 	@ExecSpace("ServerOnly")
@@ -392,7 +293,7 @@ script ManualExplorationEncounterDomainLogic extends Logic
 				snapshot.rivalAmbushBonusBp = ambushBonusBp
 			end
 		end
-		local policyResult = self:EnsureRivalPlunderPolicy(run)
+		local policyResult = _ManualExplorationRivalPlunderPolicyLogic:EnsureRivalPlunderPolicy(run)
 		if not policyResult.ok then
 			log_error("DE-MANUAL RIVAL_PLUNDER_POLICY_REJECTED code=" .. tostring(policyResult.code))
 		end
@@ -400,7 +301,7 @@ script ManualExplorationEncounterDomainLogic extends Logic
 			attackerPartyId = attacker.partyId,
 			defenderPartyId = defender.partyId,
 			rivalPartyId = rivalParty.partyId,
-			battleKey = self:BuildRivalPlunderBattleKey(run, attacker, defender),
+			battleKey = _ManualExplorationRivalPlunderPolicyLogic:BuildRivalPlunderBattleKey(run, attacker, defender),
 			defenderSnapshots = rivalSnapshots,
 			rivalAmbushBonusBp = ambush and attacker.partyId ~= playerPartyId and ambushBonusBp or 0,
 			ambushAgainstPlayer = ambush and defender.partyId == playerPartyId,

@@ -262,7 +262,28 @@ script ManualExplorationMiniGameControllerLogic extends Logic
 		end, _ManualExplorationPresentationCatalogLogic:GetSharedMotionTickSeconds(), 0)
 	end
 
+	@ExecSpace("ClientOnly")
+	method void WireTouchHandlers(any facade)
+		-- Binds spike/arrow drag surfaces once during BeginPlay; handlers stay on the facade table.
+		local facadeView = facade
+		facadeView.Handlers.spikeDown = facadeView.SpikeDragSurface:ConnectEvent(UITouchDownEvent, function(event)
+			self:OnSpikeTouchDown(facadeView, event)
+		end)
+		facadeView.Handlers.spikeDrag = facadeView.SpikeDragSurface:ConnectEvent(UITouchDragEvent, function(event)
+			self:OnSpikeDrag(facadeView, event)
+		end)
+		facadeView.Handlers.spikeUp = facadeView.SpikeDragSurface:ConnectEvent(UITouchUpEvent, function(event)
+			self:OnSpikeTouchUp(facadeView, event)
+		end)
+		facadeView.Handlers.arrowDown = facadeView.ArrowDragSurface:ConnectEvent(UITouchDownEvent, function(event)
+			self:OnArrowTouchDown(facadeView, event)
+		end)
+		facadeView.Handlers.arrowDrag = facadeView.ArrowDragSurface:ConnectEvent(UITouchDragEvent, function(event)
+			self:OnArrowDrag(facadeView, event)
+		end)
+		facadeView.Handlers.arrowUp = facadeView.ArrowDragSurface:ConnectEvent(UITouchUpEvent, function(event)
+			self:OnArrowTouchUp(facadeView, event)
+		end)
+	end
+
 end
-
-
-

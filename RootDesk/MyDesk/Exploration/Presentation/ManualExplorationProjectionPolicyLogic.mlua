@@ -2,9 +2,9 @@
 script ManualExplorationProjectionPolicyLogic extends Logic
 
 	@ExecSpace("ClientOnly")
-	method void SupportClearInventoryGrid(string sessionKey)
+	method void SupportClearInventoryGrid(any viewIn)
 		-- Disconnects recycled cell handlers before GridView releases or reuses their entities.
-		local view = _ManualExplorationMapGraphPresenterLogic:GetRegisteredView(sessionKey)
+		local view = viewIn
 		if view == nil then return end
 		for entity, connection in pairs(view.InventoryCellHandlers or {}) do
 			if isvalid(entity) and connection ~= nil then
@@ -20,7 +20,8 @@ script ManualExplorationProjectionPolicyLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method void SupportApplyInventoryCell(any view, Entity entity, table row)
+	method void SupportApplyInventoryCell(any viewIn, Entity entity, table row)
+		local view = viewIn
 		if not isvalid(entity) then return end
 		local icon = entity:GetChildByName("Icon", false)
 		local label = entity:GetChildByName("Label", false)
@@ -45,8 +46,9 @@ script ManualExplorationProjectionPolicyLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method void SupportWireInventoryGrid(any view)
+	method void SupportWireInventoryGrid(any viewIn)
 		-- Rebinds the recycled GridView callbacks once; closures lean on the view, not on retained state.
+		local view = viewIn
 		view.InventoryCellHandlers = {}
 		view.InventoryGridView.ItemEntity = view.InventoryItemTemplate
 		view.InventoryGridView.OnRefresh = function(index, entity)
@@ -56,7 +58,7 @@ script ManualExplorationProjectionPolicyLogic extends Logic
 			if previous ~= nil then entity:DisconnectEvent(ButtonClickEvent, previous) end
 			if row ~= nil then
 				view.InventoryCellHandlers[entity] = entity:ConnectEvent(ButtonClickEvent,
-					function() view:SelectInventoryResource(row.resourceId or "") end)
+					function() self:SupportSelectInventoryResource(view, row.resourceId or "") end)
 			end
 		end
 		view.InventoryGridView.OnClear = function(index, entity)
@@ -68,11 +70,11 @@ script ManualExplorationProjectionPolicyLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method void SupportRefreshInventory(string sessionKey)
+	method void SupportRefreshInventory(any viewIn)
 		-- Rebuilds the local-only cargo grid from the latest projected player party.
-		local view = _ManualExplorationMapGraphPresenterLogic:GetRegisteredView(sessionKey)
+		local view = viewIn
 		if view == nil or view.InventoryGridView == nil or not isvalid(view.InventoryItemTemplate) then return end
-		self:SupportClearInventoryGrid(sessionKey)
+		self:SupportClearInventoryGrid(view)
 		local party = view:GetPlayerParty()
 		local cargo = party ~= nil and party.cargo or nil
 		view.InventoryRows = cargo ~= nil and (cargo.rows or {}) or {}
@@ -82,12 +84,12 @@ script ManualExplorationProjectionPolicyLogic extends Logic
 		if view.SelectedInventoryResourceId == "" and #view.InventoryRows > 0 then
 			view.SelectedInventoryResourceId = view.InventoryRows[1].resourceId or ""
 		end
-		self:SupportSelectInventoryResource(sessionKey, view.SelectedInventoryResourceId)
+		self:SupportSelectInventoryResource(view, view.SelectedInventoryResourceId)
 	end
 
 	@ExecSpace("ClientOnly")
-	method void SupportSelectInventoryResource(string sessionKey, string resourceId)
-		local view = _ManualExplorationMapGraphPresenterLogic:GetRegisteredView(sessionKey)
+	method void SupportSelectInventoryResource(any viewIn, string resourceId)
+		local view = viewIn
 		if view == nil then return end
 		view.SelectedInventoryResourceId = resourceId or ""
 		if view.InventoryDetailText == nil or not isvalid(view.InventoryDetailText.Entity) then return end
@@ -101,21 +103,21 @@ script ManualExplorationProjectionPolicyLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method void SupportOpenInventory(string sessionKey)
-		local view = _ManualExplorationMapGraphPresenterLogic:GetRegisteredView(sessionKey)
+	method void SupportOpenInventory(any viewIn)
+		local view = viewIn
 		if view == nil or not view.SessionActive or view.Run == nil or not isvalid(view.InventoryRoot) then return end
 		view.InventoryOpen = true
 		view.InventoryRoot.Enable = true
 		view:SetRunInteractionEnabled(false)
-		self:SupportRefreshInventory(sessionKey)
+		self:SupportRefreshInventory(view)
 		log("DE-MANUAL INVENTORY_OPEN run=" .. tostring(view.Run.runId or ""))
 	end
 
 	@ExecSpace("ClientOnly")
-	method void SupportCloseInventory(string sessionKey)
-		local view = _ManualExplorationMapGraphPresenterLogic:GetRegisteredView(sessionKey)
+	method void SupportCloseInventory(any viewIn)
+		local view = viewIn
 		if view == nil then return end
-		self:SupportClearInventoryGrid(sessionKey)
+		self:SupportClearInventoryGrid(view)
 		view.InventoryOpen = false
 		view.SelectedInventoryResourceId = ""
 		if isvalid(view.InventoryRoot) then view.InventoryRoot.Enable = false end
@@ -213,7 +215,7 @@ script ManualExplorationProjectionPolicyLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method boolean CanProjectRivalMarker(table manual, table playerParty, table rivalParty)
-		-- Same-node contact is always known. Adjacent markers require the appendix's directional tier.
+		-- Same-node contact is always known. Adjacent markers require the party's directional tier.
 		if playerParty == nil or rivalParty == nil or rivalParty.state ~= "ACTIVE"
 			or playerParty.nodeId == nil or rivalParty.nodeId == nil then
 			return false

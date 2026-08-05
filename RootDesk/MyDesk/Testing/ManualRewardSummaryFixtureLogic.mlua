@@ -222,13 +222,13 @@ script ManualRewardSummaryFixtureLogic extends Logic
 		local winner = self:BuildPlunderFixtureParty("P01", input.winner or {})
 		local loser = self:BuildPlunderFixtureParty("P02", input.loser or {})
 		local run = { seed = input.seed or 1, rivalPlunderPolicy = input.policy
-			or _ManualExplorationEncounterDomainLogic:CreateRivalPlunderPolicy() }
+			or _ManualExplorationRivalPlunderPolicyLogic:CreateRivalPlunderPolicy() }
 		local beforeSupply = winner.supply + loser.supply
 		local beforeItems = 0
 		for _, resourceId in ipairs(_ManualRewardSummaryDomainLogic:GetOrderedResourceIds()) do
 			beforeItems += winner.recoveredResources[resourceId] + loser.recoveredResources[resourceId]
 		end
-		local built = _ManualExplorationEncounterDomainLogic:BuildRivalPlunderPlan(
+		local built = _ManualExplorationRivalPlunderPolicyLogic:BuildRivalPlunderPlan(
 			run, winner, loser, input.battleKey or "fixture-battle")
 		if expected.ok ~= nil and (built.ok == true) ~= (expected.ok == true) then return false end
 		if expected.code ~= nil and built.code ~= expected.code then return false end
@@ -241,11 +241,11 @@ script ManualRewardSummaryFixtureLogic extends Logic
 				if plan.resources[resourceId] ~= quantity then return false end
 			end
 		end
-		local repeated = _ManualExplorationEncounterDomainLogic:BuildRivalPlunderPlan(
+		local repeated = _ManualExplorationRivalPlunderPolicyLogic:BuildRivalPlunderPlan(
 			run, winner, loser, input.battleKey or "fixture-battle")
 		if not repeated.ok or _HttpService:JSONEncode(plan) ~= _HttpService:JSONEncode(repeated.plan) then return false end
 		if apply then
-			local applied = _ManualExplorationEncounterDomainLogic:ApplyRivalPlunderPlan(winner, loser, plan)
+			local applied = _ManualExplorationActivityDomainLogic:ApplyRivalPlunderPlan(winner, loser, plan)
 			if not applied.ok then return false end
 			local afterItems = 0
 			for _, resourceId in ipairs(_ManualRewardSummaryDomainLogic:GetOrderedResourceIds()) do
@@ -264,11 +264,11 @@ script ManualRewardSummaryFixtureLogic extends Logic
 			parties = { P01 = { partyId = "P01", commandIndex = 4 }, P02 = { partyId = "P02", commandIndex = 5 } },
 			pendingRivalBattle = { attackerPartyId = "P01", defenderPartyId = "P02" } }
 		if input.policy ~= nil then run.rivalPlunderPolicy = input.policy end
-		local policy = _ManualExplorationEncounterDomainLogic:EnsureRivalPlunderPolicy(run)
+		local policy = _ManualExplorationRivalPlunderPolicyLogic:EnsureRivalPlunderPolicy(run)
 		if expected.ok ~= nil and (policy.ok == true) ~= (expected.ok == true) then return false end
 		if expected.code ~= nil and policy.code ~= expected.code then return false end
 		if not policy.ok then return true end
-		local key = _ManualExplorationEncounterDomainLogic:EnsureRivalPlunderBattleKey(run, run.pendingRivalBattle)
+		local key = _ManualExplorationRivalPlunderPolicyLogic:EnsureRivalPlunderBattleKey(run, run.pendingRivalBattle)
 		if not key.ok then return false end
 		if expected.policyChanged ~= nil and policy.changed ~= expected.policyChanged then return false end
 		if expected.keyChanged ~= nil and key.changed ~= expected.keyChanged then return false end

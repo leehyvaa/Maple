@@ -262,14 +262,38 @@ script ManualRewardSummaryDomainLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table EnsureRecoveredResources(table party)
 		-- Ensures current manual reward owners always mutate the canonical schema-v2 recovered map.
-		if type(party.recoveredResources) ~= "table" or party.recoveredResources.schemaVersion ~= 2 then
+		-- Legacy schema-v1 maps keep their known resource quantities instead of being wiped to zero.
+		local previous = party.recoveredResources
+		if type(previous) ~= "table" or previous.schemaVersion ~= 2 then
 			party.recoveredResources = self:CreateRecoveredResources()
+			if type(previous) == "table" then
+				for _, resourceId in ipairs(self:GetOrderedResourceIds()) do
+					party.recoveredResources[resourceId] = math.max(0, math.floor(previous[resourceId] or 0))
+				end
+			end
 		end
 		for _, resourceId in ipairs(self:GetOrderedResourceIds()) do
 			party.recoveredResources[resourceId] = math.max(0,
 				math.floor(party.recoveredResources[resourceId] or 0))
 		end
 		return party.recoveredResources
+	end
+
+	@ExecSpace("ServerOnly")
+	method table EnsureRunRecoveredResources(table manual)
+		-- Elevates schema-v2 cargo migration to the party-load gate so event paths cannot wipe legacy maps.
+		if type(manual) ~= "table" or type(manual.parties) ~= "table" then
+			return { ok = false, changed = false, code = "MANUAL_RUN_INVALID" }
+		end
+		local changed = false
+		for partyId, party in pairs(manual.parties) do
+			if partyId ~= "schemaVersion" and type(party) == "table" then
+				local previous = party.recoveredResources
+				self:EnsureRecoveredResources(party)
+				if type(previous) ~= "table" or previous.schemaVersion ~= 2 then changed = true end
+			end
+		end
+		return { ok = true, changed = changed, code = "OK" }
 	end
 
 	@ExecSpace("ServerOnly")

@@ -2,36 +2,6 @@
 script ManualExplorationCommandDomainLogic extends Logic
 
 	@ExecSpace("ServerOnly")
-	method void ApplyEncounterRetreatLogic(table run, table partyIn, table encounterLogic)
-		local party = partyIn
-		local percentCap = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_PARTY_PERCENT_CAP")
-		local destination = self:ChooseEncounterRetreatNode(run, party)
-		party.nodeId = destination
-		party.deferredNodeFunction = false
-		party.deferredNodeId = ""
-		party.trace = math.min(percentCap, (party.trace or 0)
-			+ _ExplorationRuleCatalogLogic:GetInteger("MANUAL_RETREAT_TRACE_GAIN"))
-		party.supply = math.max(0, (party.supply or 0) - _DungeonExplorationRulesLogic:GetRetreatSupplyCost(
-			party.snapshots or {}, run.dungeonTheme or "",
-			_ExplorationRuleCatalogLogic:GetInteger("MANUAL_RETREAT_BASE_SUPPLY_COST")))
-		log("DE-GDD10 RETREAT_SUCCESS party=" .. party.partyId .. " node=" .. destination)
-	end
-
-	@ExecSpace("ServerOnly")
-	method string ChooseEncounterRetreatNode(table run, table party)
-		local candidates = _AutoExplorationPathfindingLogic:GetAvailableNeighbors(run, party.nodeId)
-		if party.lastNodeId ~= nil and party.lastNodeId ~= "" then
-			for _, nodeId in ipairs(candidates) do
-				if nodeId == party.lastNodeId then
-					return nodeId
-				end
-			end
-		end
-		table.sort(candidates)
-		return candidates[1] or party.nodeId
-	end
-
-	@ExecSpace("ServerOnly")
 	method table GetCommandAllowList()
 		-- Returns the complete Phase 7 command vocabulary.
 		return { MOVE_PARTY = true, SCOUT_NODE = true, USE_NODE = true, SKIP_NODE = true, REST = true, WATCH_REST = true,
@@ -159,10 +129,7 @@ script ManualExplorationCommandDomainLogic extends Logic
 			party.trace = math.max(0, party.trace
 				- _ExplorationRuleCatalogLogic:GetInteger("MANUAL_REMOVE_TRACE_IMMEDIATE_REDUCTION"))
 		elseif command == "ENCOUNTER_CHOICE" then
-			stop = _ManualExplorationEncounterDomainLogic:ResolveEncounterChoice(run, party, argument)
-			if party.deferredNodeFunction ~= true then
-				party.deferredNodeReason = ""
-			end
+			return self:SupportExecuteEncounterChoice(run, party, argument)
 		elseif command == "EVENT_CHOICE" then
 			local eventResult = _ManualExplorationActivityDomainLogic:ResolveEventActivity(run, party, argument)
 			if not eventResult.ok then
@@ -193,6 +160,27 @@ script ManualExplorationCommandDomainLogic extends Logic
 		elseif command == "RETIRE" then
 			party.state = "RETIRED"
 			stop = "SETTLEMENT"
+		end
+		return { ok = true, stop = stop }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table SupportExecuteEncounterChoice(table run, table party, string argument)
+		-- Resolves squad encounter choices and emits a LOSS reward-summary candidate after successful retreat.
+		local retreatBefore = nil
+		if argument == "RETREAT" then
+			retreatBefore = _ManualRewardSummaryDomainLogic:CaptureParty(party)
+		end
+		local stop = _ManualExplorationEncounterDomainLogic:ResolveEncounterChoice(run, party, argument)
+		if party.deferredNodeFunction ~= true then
+			party.deferredNodeReason = ""
+		end
+		if stop == "RETREAT_SUCCESS" and retreatBefore ~= nil then
+			local retreatCandidate = _ManualRewardSummaryDomainLogic:BuildPlunderCandidate(
+				"LOSS", retreatBefore, party)
+			if retreatCandidate.ok and #(retreatCandidate.candidate.rows or {}) > 0 then
+				return { ok = true, stop = stop, rewardSummaryCandidate = retreatCandidate.candidate }
+			end
 		end
 		return { ok = true, stop = stop }
 	end

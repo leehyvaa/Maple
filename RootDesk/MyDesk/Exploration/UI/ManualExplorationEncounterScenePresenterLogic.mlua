@@ -51,7 +51,9 @@ script ManualExplorationEncounterScenePresenterLogic extends Logic
 		facadeView.Ore2.Enable = false
 		facadeView.Ore3.Enable = false
 		facadeView.SealedChest.Enable = false
-		facadeView.EncounterSlash.Enable = false
+		if isvalid(facadeView.EncounterSlash) then
+			facadeView.EncounterSlash.Enable = false
+		end
 		facadeView.ActivityTitle.Text = _PresentationCopyCatalogLogic:Text("ui.manual.153")
 		facadeView.ActivityLog.Text = _PresentationCopyCatalogLogic:Text("ui.manual.154")
 		local layout = self:SupportComputeSquadApproachLayout(dto)
@@ -108,23 +110,39 @@ script ManualExplorationEncounterScenePresenterLogic extends Logic
 		local rivals = { facadeView.EncounterRival1, facadeView.EncounterRival2, facadeView.EncounterRival3 }
 		local walkPlayRate = _ManualExplorationPresentationCatalogLogic:GetSharedWalkPlayRate()
 		for index, actor in ipairs(allies) do
-			actor.Enable = true
-			actor.UITransformComponent.anchoredPosition = Vector2(layout.allyStart[index],
-				layout.actorYBase + (index - 2) * layout.actorYStep)
-			actor.AvatarGUIRendererComponent.FlipX = false
-			facadeView:PlayAvatarAction(actor, "walk1", "walk1", SpriteAnimClipPlayType.Loop,
-				walkPlayRate)
+			if isvalid(actor) then
+				actor.Enable = true
+				actor.UITransformComponent.anchoredPosition = Vector2(layout.allyStart[index],
+					layout.actorYBase + (index - 2) * layout.actorYStep)
+				actor.AvatarGUIRendererComponent.FlipX = false
+				facadeView:PlayAvatarAction(actor, "walk1", "walk1", SpriteAnimClipPlayType.Loop,
+					walkPlayRate)
+			end
 		end
 		local appearances = {}
 		for index, actor in ipairs(rivals) do
-			actor.Enable = true
-			actor.UITransformComponent.anchoredPosition = Vector2(layout.rivalStart[index],
-				layout.actorYBase + (index - 2) * layout.actorYStep)
-			actor.AvatarGUIRendererComponent.FlipX = true
-			appearances[index] = (dto.encounter.memberAppearances or {})[index] or dto.appearance
-			facadeView:PlayAvatarAction(actor, "walk1", "walk1", SpriteAnimClipPlayType.Loop,
-				walkPlayRate)
+			if isvalid(actor) then
+				actor.Enable = true
+				actor.UITransformComponent.anchoredPosition = Vector2(layout.rivalStart[index],
+					layout.actorYBase + (index - 2) * layout.actorYStep)
+				actor.AvatarGUIRendererComponent.FlipX = true
+				appearances[index] = (dto.encounter.memberAppearances or {})[index] or dto.appearance
+				facadeView:PlayAvatarAction(actor, "walk1", "walk1", SpriteAnimClipPlayType.Loop,
+					walkPlayRate)
+			end
 		end
+		self:SupportPreloadRivalAppearances(facadeView, rivals, appearances, sceneKey)
+		if facadeView.EncounterSceneTimerId > 0 then
+			_TimerService:ClearTimer(facadeView.EncounterSceneTimerId)
+		end
+		local previous = _UtilLogic.ElapsedSeconds
+		facadeView.EncounterSceneTimerId = _TimerService:SetTimerRepeat(function()
+			previous = self:SupportTickSquadApproach(facadeView, dto, layout, sceneKey, allies, rivals, previous)
+		end, _ManualExplorationPresentationCatalogLogic:GetSharedMotionTickSeconds(), 0)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SupportPreloadRivalAppearances(ManualExplorationUILogic facadeView, table rivals, table appearances, string sceneKey)
 		local capturedGeneration = _AvatarAppearanceUILogic:GetSessionGeneration()
 		_AvatarAppearanceUILogic:PreloadAppearances(appearances, function()
 			local currentGeneration = _AvatarAppearanceUILogic:GetSessionGeneration()
@@ -142,50 +160,62 @@ script ManualExplorationEncounterScenePresenterLogic extends Logic
 				end
 			end
 		end)
-		if facadeView.EncounterSceneTimerId > 0 then
+	end
+
+	@ExecSpace("ClientOnly")
+	method number SupportTickSquadApproach(ManualExplorationUILogic facadeView, table dto, table layout, string sceneKey,
+			table allies, table rivals, number previousElapsed)
+		if not facadeView.SessionActive or not facadeView.ScreenRoot.Enable
+			or facadeView.EncounterSceneKey ~= sceneKey then
 			_TimerService:ClearTimer(facadeView.EncounterSceneTimerId)
+			facadeView.EncounterSceneTimerId = 0
+			return previousElapsed
 		end
-		local previous = _UtilLogic.ElapsedSeconds
-		facadeView.EncounterSceneTimerId = _TimerService:SetTimerRepeat(function()
-			if not facadeView.SessionActive or not facadeView.ScreenRoot.Enable
-				or facadeView.EncounterSceneKey ~= sceneKey then
-				_TimerService:ClearTimer(facadeView.EncounterSceneTimerId)
-				facadeView.EncounterSceneTimerId = 0
-				return
-			end
-			local now = _UtilLogic.ElapsedSeconds
-			facadeView.EncounterSceneElapsed += now - previous
-			previous = now
-			local progress = math.min(1, facadeView.EncounterSceneElapsed / layout.approachDuration)
-			for index, actor in ipairs(allies) do
+		local now = _UtilLogic.ElapsedSeconds
+		facadeView.EncounterSceneElapsed += now - previousElapsed
+		local progress = math.min(1, facadeView.EncounterSceneElapsed / layout.approachDuration)
+		for index, actor in ipairs(allies) do
+			if isvalid(actor) then
 				actor.UITransformComponent.anchoredPosition = Vector2(
 					layout.allyStart[index] + (layout.allyTarget[index] - layout.allyStart[index]) * progress,
 					layout.actorYBase + (index - 2) * layout.actorYStep)
 			end
-			for index, actor in ipairs(rivals) do
+		end
+		for index, actor in ipairs(rivals) do
+			if isvalid(actor) then
 				actor.UITransformComponent.anchoredPosition = Vector2(
 					layout.rivalStart[index] + (layout.rivalTarget[index] - layout.rivalStart[index]) * progress,
 					layout.actorYBase + (index - 2) * layout.actorYStep)
 			end
-			if progress >= 1 then
-				_TimerService:ClearTimer(facadeView.EncounterSceneTimerId)
-				facadeView.EncounterSceneTimerId = 0
-				for _, actor in ipairs(allies) do
-					facadeView:PlayAvatarAction(actor, "stand1", "stand1", SpriteAnimClipPlayType.Loop, 1)
-				end
-				for _, actor in ipairs(rivals) do
-					facadeView:PlayAvatarAction(actor, "stand1", "stand1", SpriteAnimClipPlayType.Loop, 1)
-				end
-				facadeView.EncounterSceneReady = true
-				_ManualExplorationMapPresenterLogic:ApplyEncounter(dto, facadeView.EncounterRoot,
-					facadeView.EncounterTitle, facadeView.EncounterBody)
-				facadeView.EncounterRetreatButton.Enable = dto.encounter.retreatAvailable == true
-				log("DE-GDD10 APPROACH_SCENE_COMPLETE other=" .. tostring(dto.encounter.otherPartyId)
-					.. " partyCenterMilli=" .. tostring(layout.partyCenterMilli)
-					.. " rivalCenterMilli=" .. tostring(layout.rivalCenterMilli))
+		end
+		if progress >= 1 then
+			self:SupportCompleteSquadApproach(facadeView, dto, layout, allies, rivals)
+		end
+		return now
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SupportCompleteSquadApproach(ManualExplorationUILogic facadeView, table dto, table layout,
+			table allies, table rivals)
+		_TimerService:ClearTimer(facadeView.EncounterSceneTimerId)
+		facadeView.EncounterSceneTimerId = 0
+		for _, actor in ipairs(allies) do
+			if isvalid(actor) then
+				facadeView:PlayAvatarAction(actor, "stand1", "stand1", SpriteAnimClipPlayType.Loop, 1)
 			end
-		end, _ManualExplorationPresentationCatalogLogic:GetSharedMotionTickSeconds(), 0)
+		end
+		for _, actor in ipairs(rivals) do
+			if isvalid(actor) then
+				facadeView:PlayAvatarAction(actor, "stand1", "stand1", SpriteAnimClipPlayType.Loop, 1)
+			end
+		end
+		facadeView.EncounterSceneReady = true
+		_ManualExplorationMapPresenterLogic:ApplyEncounter(dto, facadeView.EncounterRoot,
+			facadeView.EncounterTitle, facadeView.EncounterBody)
+		facadeView.EncounterRetreatButton.Enable = dto.encounter.retreatAvailable == true
+		log("DE-GDD10 APPROACH_SCENE_COMPLETE other=" .. tostring(dto.encounter.otherPartyId)
+			.. " partyCenterMilli=" .. tostring(layout.partyCenterMilli)
+			.. " rivalCenterMilli=" .. tostring(layout.rivalCenterMilli))
 	end
 
 end
-

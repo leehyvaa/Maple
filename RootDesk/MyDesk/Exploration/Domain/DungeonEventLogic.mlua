@@ -145,9 +145,7 @@ script DungeonEventLogic extends Logic
 	method void AddRecovered(table partyIn, string resourceId, integer amount)
 		local party = partyIn
 		-- Applies a bounded recovered-resource delta.
-		if party.recoveredResources == nil then
-			party.recoveredResources = { schemaVersion = 1 }
-		end
+		_ManualRewardSummaryDomainLogic:EnsureRecoveredResources(party)
 		party.recoveredResources[resourceId] = math.max(0, (party.recoveredResources[resourceId] or 0) + amount)
 	end
 

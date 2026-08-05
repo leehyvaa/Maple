@@ -517,11 +517,14 @@ script PlayerRunStateComponent extends Component
 		local manual = run ~= nil and type(run.manual) == "table" and run.manual or nil
 		if manual == nil then return { ok = true, changed = false, code = "OK" } end
 		local changed = false
-		local plunderPolicy = _ManualExplorationEncounterDomainLogic:EnsureRivalPlunderPolicy(manual)
+		local plunderPolicy = _ManualExplorationRivalPlunderPolicyLogic:EnsureRivalPlunderPolicy(manual)
 		if not plunderPolicy.ok then return { ok = false, changed = changed, code = plunderPolicy.code } end
 		changed = changed or plunderPolicy.changed
+		local cargoMigration = _ManualRewardSummaryDomainLogic:EnsureRunRecoveredResources(manual)
+		if not cargoMigration.ok then return { ok = false, changed = changed, code = cargoMigration.code } end
+		changed = changed or cargoMigration.changed
 		if manual.pendingRivalBattle ~= nil then
-			local battleKey = _ManualExplorationEncounterDomainLogic:EnsureRivalPlunderBattleKey(
+			local battleKey = _ManualExplorationRivalPlunderPolicyLogic:EnsureRivalPlunderBattleKey(
 				manual, manual.pendingRivalBattle)
 			if not battleKey.ok then return { ok = false, changed = changed, code = battleKey.code } end
 			changed = changed or battleKey.changed

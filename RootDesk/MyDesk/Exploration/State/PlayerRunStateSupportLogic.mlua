@@ -277,7 +277,7 @@ script PlayerRunStateSupportLogic extends Logic
 		local manualRun = _ManualExplorationLogic:CreateRunWithRivals(
 			manualSeed, snapshots, matched.parties, rivalMatch.partyCount)
 		manualRun.runId = runId
-		local plunderPolicy = _ManualExplorationEncounterDomainLogic:EnsureRivalPlunderPolicy(manualRun)
+		local plunderPolicy = _ManualExplorationRivalPlunderPolicyLogic:EnsureRivalPlunderPolicy(manualRun)
 		if not plunderPolicy.ok then
 			return runState:Failure(plunderPolicy.code, data.version)
 		end
@@ -548,12 +548,13 @@ script PlayerRunStateSupportLogic extends Logic
 		local pending = manual.pendingRivalBattle
 		local rivalParty = manual.parties[pending.rivalPartyId or pending.defenderPartyId]
 		if rivalParty == nil then return { ok = false, code = "RIVAL_PLUNDER_PARTY_MISSING" } end
-		local policyResult = _ManualExplorationEncounterDomainLogic:EnsureRivalPlunderPolicy(manual)
+		local policyResult = _ManualExplorationRivalPlunderPolicyLogic:EnsureRivalPlunderPolicy(manual)
 		if not policyResult.ok then return policyResult end
-		local keyResult = _ManualExplorationEncounterDomainLogic:EnsureRivalPlunderBattleKey(manual, pending)
+		local keyResult = _ManualExplorationRivalPlunderPolicyLogic:EnsureRivalPlunderBattleKey(manual, pending)
 		if not keyResult.ok then return keyResult end
-		if type(playerParty.recoveredResources) ~= "table" or playerParty.recoveredResources.schemaVersion ~= 2
-			or type(rivalParty.recoveredResources) ~= "table" or rivalParty.recoveredResources.schemaVersion ~= 2 then
+		_ManualRewardSummaryDomainLogic:EnsureRecoveredResources(playerParty)
+		_ManualRewardSummaryDomainLogic:EnsureRecoveredResources(rivalParty)
+		if playerParty.recoveredResources.schemaVersion ~= 2 or rivalParty.recoveredResources.schemaVersion ~= 2 then
 			return { ok = false, code = "RIVAL_PLUNDER_CARGO_INVALID" }
 		end
 		if applied.rewardSummaryCandidate ~= nil then
@@ -562,7 +563,7 @@ script PlayerRunStateSupportLogic extends Logic
 		local playerWon = replay.winner == "PARTY"
 		local winner = playerWon and playerParty or rivalParty
 		local loser = playerWon and rivalParty or playerParty
-		local planned = _ManualExplorationEncounterDomainLogic:BuildRivalPlunderPlan(
+		local planned = _ManualExplorationRivalPlunderPolicyLogic:BuildRivalPlunderPlan(
 			manual, winner, loser, keyResult.battleKey)
 		if not planned.ok then return planned end
 		local rewardAfter = { recoveredResources = _ManualRewardSummaryDomainLogic:CreateRecoveredResources(),

@@ -91,8 +91,7 @@ button("ScreenRoot/Window/CommandPanel/EscapeButton","비상 탈출",{anchor:"bo
 b.panel("ScreenRoot/Window/InventoryRoot",{rect_size:[980,620],color:"#FFF3D6",alpha:1,raycast:true,enable:false,display_order:2200});
 text("ScreenRoot/Window/InventoryRoot/Title","탐험 가방",{anchor:"top-center",pos:[0,-54],rect_size:[720,70],size:42,bold:true,color:"#55351B",display_order:2202});
 closeButton("ScreenRoot/Window/InventoryRoot/CloseButton",{pos:[-24,-24],rect_size:[88,88],display_order:2210});
-b.panel("ScreenRoot/Window/InventoryRoot/Grid",{anchor:"top-center",pos:[-160,-142],rect_size:[560,420],color:"#E8D7B4",alpha:0.72,raycast:true,display_order:2202});
-b.addComponent("ScreenRoot/Window/InventoryRoot/Grid","MOD.Core.GridViewComponent",{CellSize:{x:250,y:118},FixedCount:2,FixedType:0,Spacing:{x:16,y:16},UseScroll:true});
+b.gridView("ScreenRoot/Window/InventoryRoot/Grid",{anchor:"top-center",pos:[-160,-142],rect_size:[560,420],color:"#E8D7B4",alpha:0.72,raycast:true,display_order:2202,total_count:0,cell_size:{x:250,y:118},fixed_count:2,fixed_type:0,spacing:{x:16,y:16},padding:[0,0,0,0],use_scroll:true,scroll_bar_visible:1,scroll_bar_thickness:10});
 button("ScreenRoot/Window/InventoryRoot/ItemTemplate","",{anchor:"top-left",pos:[40,-150],rect_size:[250,118],font_size:1,enable:false,display_order:2203});
 b.sprite("ScreenRoot/Window/InventoryRoot/ItemTemplate/Icon",{anchor:"middle-left",pos:[48,0],rect_size:[72,72],color:"#FFFFFF",raycast:false,display_order:2204});
 text("ScreenRoot/Window/InventoryRoot/ItemTemplate/Label","",{anchor:"top-left",pos:[92,-20],rect_size:[140,42],size:23,bold:true,color:"#55351B",alignment:3,bestfit:true,min_font_size:17,overflow:1,display_order:2204});
@@ -183,11 +182,25 @@ button("ScreenRoot/EncounterRoot/Window/AttackButton","경쟁한다",{anchor:"bo
 button("ScreenRoot/EncounterRoot/Window/CooperateButton","협력한다",{anchor:"bottom-center",pos:[0,72],rect_size:[240,94],image_ruid:R.ok,font_size:28});
 button("ScreenRoot/EncounterRoot/Window/RetreatButton","후퇴한다",{anchor:"bottom-center",pos:[290,72],rect_size:[240,94],font_size:28});
 
+// Rival avatars and slash effect for encounter approach scene.
+// Rivals must use avatar() (AvatarGUIRenderer + CostumeManager) because
+// SupportStartSquadApproachAnimation calls FlipX and PlayAvatarAction on them.
+// EncounterSlash only needs Enable toggle, so sprite() is sufficient.
+avatar("ScreenRoot/EncounterRoot/Window/Rival1",LOOK.guardian,{pos:[-200,100],rect_size:[180,250],enable:false,display_order:5});
+avatar("ScreenRoot/EncounterRoot/Window/Rival2",LOOK.scout,{pos:[0,100],rect_size:[180,250],enable:false,display_order:6});
+avatar("ScreenRoot/EncounterRoot/Window/Rival3",LOOK.mage,{pos:[200,100],rect_size:[180,250],enable:false,display_order:7});
+b.sprite("ScreenRoot/EncounterRoot/Window/Slash",{pos:[0,100],rect_size:[400,200],image_ruid:R.eventFx,color:"#FFFFFF",raycast:false,enable:false,display_order:8});
+
 b.patch("ScreenRoot/Window/Title",{display_order:900});
 b.patch("ScreenRoot/Window/CloseButton",{display_order:1000});
 b.patch("ScreenRoot/Window/CloseButton/Icon",{display_order:1001});
 b.patch("ScreenRoot/Window/InventoryRoot/CloseButton",{display_order:2210});
 b.patch("ScreenRoot/Window/InventoryRoot/CloseButton/Icon",{display_order:2211});
+b.patch("ScreenRoot/Window/InventoryRoot",{display_order:2200});
+b.patch("ScreenRoot/Window/InventoryRoot/Grid",{display_order:2201});
+b.patch("ScreenRoot/Window/InventoryRoot/ItemTemplate",{display_order:2202});
+b.patch("ScreenRoot/Window/InventoryRoot/DetailText",{display_order:2203});
+b.patch("ScreenRoot/Window/InventoryRoot/Title",{display_order:2205});
 
 b.write("ui/ManualExplorationUI.ui",{lint:true,strict:true,lint_verbose:true,bind:{mlua:"RootDesk/MyDesk/Exploration/UI/ManualExplorationUILogic.mlua",props:{
   ScreenRoot:"ScreenRoot",OpenButton:"OpenButton",CloseButton:"ScreenRoot/Window/CloseButton",TitleText:"ScreenRoot/Window/Title",
@@ -207,6 +220,8 @@ b.write("ui/ManualExplorationUI.ui",{lint:true,strict:true,lint_verbose:true,bin
   EventRoot:"ScreenRoot/EventRoot",EventTitle:"ScreenRoot/EventRoot/Window/EventTitle",EventLog:"ScreenRoot/EventRoot/Window/EventLog",EventContinueButton:"ScreenRoot/EventRoot/Window/ContinueButton",
   EncounterRoot:"ScreenRoot/EncounterRoot",EncounterTitle:"ScreenRoot/EncounterRoot/Window/Title",EncounterBody:"ScreenRoot/EncounterRoot/Window/Body",
   EncounterAttackButton:"ScreenRoot/EncounterRoot/Window/AttackButton",EncounterCooperateButton:"ScreenRoot/EncounterRoot/Window/CooperateButton",EncounterRetreatButton:"ScreenRoot/EncounterRoot/Window/RetreatButton",
+  EncounterRival1:"ScreenRoot/EncounterRoot/Window/Rival1",EncounterRival2:"ScreenRoot/EncounterRoot/Window/Rival2",EncounterRival3:"ScreenRoot/EncounterRoot/Window/Rival3",EncounterSlash:"ScreenRoot/EncounterRoot/Window/Slash",
+  EventEffectEntity:"ScreenRoot/EventRoot/Window/EventFx",
   NodePrefab:"ScreenRoot/Window/MapPanel/NodeLayer/NodePrefab",EdgePrefab:"ScreenRoot/Window/MapPanel/EdgeLayer/EdgePrefab",RivalPrefab:"ScreenRoot/Window/MapPanel/RivalLayer/RivalPrefab"
 }}});
 console.log(JSON.stringify({output:"ui/ManualExplorationUI.ui",entities:b.listEntities().length,prefabs:["NodePrefab","EdgePrefab","RivalPrefab"]}));
