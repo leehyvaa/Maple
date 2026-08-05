@@ -92,14 +92,6 @@ script FacilityManagementLifecycleSupportLogic extends Logic
 			table.insert(lines, _PresentationCopyCatalogLogic:Text("ui.facility.110"))
 		end
 		view.JobText.Text = table.concat(lines, "\n")
-		local canAcceleratePromotion = view.ActivePromotionJobId ~= ""
-			and acceleratorOwned >= (acceleration.itemAmount or 1) and (acceleration.reductionMs or 0) > 0
-		view.PromotionSpeedButton.Entity.Enable = canAcceleratePromotion
-		view.PromotionSpeedButton.Entity.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.facility.111")
-				.. view:FormatReduction(acceleration.reductionMs
-				or 0)
-				.. _PresentationCopyCatalogLogic:Text("ui.facility.112")
-				.. tostring(acceleratorOwned)
 		view:RenderScoutSlots()
 		view.StatusText.Text = view.ReadyJobId ~= ""
 			and _PresentationCopyCatalogLogic:Text("ui.facility.113")
@@ -289,7 +281,6 @@ script FacilityManagementLifecycleSupportLogic extends Logic
 		view.ScoutJobButton.Entity.Enable = false
 		log("DE-SCOUT UI_READY slots=3")
 		view.Handlers.close = _UIScreenStateLogic:BindClick(view.Handlers, view.CloseButton.Entity, view.Close)
-		view.Handlers.refresh = _UIScreenStateLogic:BindClick(view.Handlers, view.RefreshButton.Entity, view.Refresh)
 		view.Handlers.scoutUpgrade = _UIScreenStateLogic:BindClick(view.Handlers, view.ScoutUpgradeButton.Entity,
 			function()
 				-- Invokes Upgrade with the value captured for this button.
@@ -302,34 +293,12 @@ script FacilityManagementLifecycleSupportLogic extends Logic
 			end)
 		view.Handlers.rules = _UIScreenStateLogic:BindClick(view.Handlers, view.AcademyUpgradeButton.Entity,
 			view.CycleScoutPreference)
-		view.Handlers.promotionSpeed = _UIScreenStateLogic:BindClick(view.Handlers, view.PromotionSpeedButton.Entity,
-			view.AccelerateActiveJob)
 		view.Handlers.selectCharacter = _UIScreenStateLogic:BindClick(view.Handlers, view.SelectCharacterButton.Entity,
 			view.SelectNextCharacter)
 		view.Handlers.scout = _UIScreenStateLogic:BindClick(view.Handlers, view.ScoutJobButton.Entity,
 			function() view:StartJob("SCOUT",
 			"") end)
-		view.Handlers.healLight = _UIScreenStateLogic:BindClick(view.Handlers, view.HealJobButton.Entity,
-			function() view:StartJob("HEAL_LIGHT",
-			view.SelectedCharacterId) end)
-		view.Handlers.healHeavy = _UIScreenStateLogic:BindClick(view.Handlers, view.TrainJobButton.Entity,
-			function() view:StartJob("HEAL_HEAVY",
-			view.SelectedCharacterId) end)
-		view.Handlers.promote = _UIScreenStateLogic:BindClick(view.Handlers, view.PromoteJobButton.Entity,
-			function() view:StartJob("PROMOTE",
-			view.SelectedCharacterId) end)
-		view.Handlers.retire = _UIScreenStateLogic:BindClick(view.Handlers, view.RetireButton.Entity, view.OpenRetirement)
-		view.Handlers.release = _UIScreenStateLogic:BindClick(view.Handlers, view.ReleaseButton.Entity, view.OpenReleaseQuote)
-		view.Handlers.releaseConfirm = _UIScreenStateLogic:BindClick(view.Handlers, view.ReleaseConfirmButton.Entity,
-			view.ConfirmRelease)
-		view.Handlers.releaseCancel = _UIScreenStateLogic:BindClick(view.Handlers, view.ReleaseCancelButton.Entity,
-			view.CancelRelease)
-		view.Handlers.claim = _UIScreenStateLogic:BindClick(view.Handlers, view.ClaimButton.Entity, view.ClaimReady)
 		view.Handlers.cancel = _UIScreenStateLogic:BindClick(view.Handlers, view.CancelButton.Entity, view.CancelActive)
-		view.Handlers.assign = _UIScreenStateLogic:BindClick(view.Handlers, view.AssignButton.Entity,
-			view.AssignFirstInstructor)
-		view.Handlers.unassign = _UIScreenStateLogic:BindClick(view.Handlers, view.UnassignButton.Entity,
-			view.UnassignInstructor)
 	end
 
 end

@@ -59,6 +59,19 @@ script ManualExplorationActivityPresenterLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method number ResolveGatheringActorY(table view)
+		-- Keep avatar feet on the same authored baseline as the gathering resource.
+		-- The resource entity is the visual source of truth, so later UI layout changes remain aligned.
+		if view ~= nil and isvalid(view.ore1) then
+			return view.ore1.UITransformComponent.anchoredPosition.y
+		end
+		if view ~= nil and isvalid(view.sealedChest) then
+			return view.sealedChest.UITransformComponent.anchoredPosition.y
+		end
+		return 0
+	end
+
+	@ExecSpace("ClientOnly")
 	method void ApplyGatheringSceneStart(table activity, table viewIn)
 		local view = viewIn
 		-- Applies the initial gathering scene through a view port supplied by the UI facade.
@@ -77,10 +90,13 @@ script ManualExplorationActivityPresenterLogic extends Logic
 		local positions = self:BuildGatheringPositions(activity, 0)
 		local actors = { view.guardian, view.scout, view.mage }
 		local walkRate = _ManualExplorationPresentationCatalogLogic:GetSharedWalkPlayRate()
+		local actorY = self:ResolveGatheringActorY(view)
 		for index, actor in ipairs(actors) do
-			actor.UITransformComponent.anchoredPosition = positions[index]
+			actor.UITransformComponent.anchoredPosition = Vector2(positions[index].x, actorY)
 			self:PlayAvatarAction(actor, "walk1", "walk1", SpriteAnimClipPlayType.Loop, walkRate)
 		end
+		log("DE-MANUAL GATHER_LAYOUT actorY=" .. tostring(actorY)
+			.. " resourceY=" .. tostring(view.ore1.UITransformComponent.anchoredPosition.y))
 	end
 
 	@ExecSpace("ClientOnly")
@@ -96,8 +112,9 @@ script ManualExplorationActivityPresenterLogic extends Logic
 		end
 		local positions = self:BuildGatheringPositions(activity, frame.progress)
 		local actors = { view.guardian, view.scout, view.mage }
+		local actorY = self:ResolveGatheringActorY(view)
 		for index, actor in ipairs(actors) do
-			actor.UITransformComponent.anchoredPosition = positions[index]
+			actor.UITransformComponent.anchoredPosition = Vector2(positions[index].x, actorY)
 		end
 	end
 

@@ -26,6 +26,15 @@ script ExpeditionMaintenanceUILogic extends Logic
 
 	property ButtonComponent CloseButton = "2b2eecfc-df00-4d43-862f-5d7b6085b293"
 
+	property ButtonComponent PromotionButton = "95060a87-d292-401a-a39f-bd5b096c2362"
+	property ButtonComponent InstructorAssignButton = "763fedcf-5c8c-4062-a8c0-3d54dc6f8394"
+	property ButtonComponent RetireButton = "2836ea77-4c7c-455f-8069-0591fb2478ef"
+	property ButtonComponent ReleaseButton = "6a40e98d-bf71-4b68-90ea-5a8b6677f12e"
+	property Entity ReleaseConfirm = "9a93dd92-6bb2-451b-b44f-73d95aefce73"
+	property TextGUIRendererComponent ReleaseTitleText = "82130be3-4014-498a-aa8b-88b70145d425"
+	property TextGUIRendererComponent ReleaseQuoteText = "b2ce26e0-35e9-48b0-996c-806b3d5e8ab3"
+	property ButtonComponent ReleaseConfirmButton = "fec6c392-42cc-4bf4-866a-ef9a2b9859b1"
+	property ButtonComponent ReleaseCancelButton = "3ed963d8-821a-4675-bb14-000f8fc0d4c7"
 	property ButtonComponent CharacterTabButton = "ef84a306-4a1e-4ee1-a26d-2c663c8cbd2b"
 
 	property ButtonComponent EquipmentTabButton = "ff9d1dfd-304b-4517-9c6a-aa2c74c0855d"
@@ -215,7 +224,10 @@ script ExpeditionMaintenanceUILogic extends Logic
 	property integer AvatarApplySerial = 0
 
 	property integer AvatarSettleTimerId = 0
-
+	property integer PendingReleaseVersion = 0
+	property string PendingCharacterAction = ""
+	property string PromotionQuestionCopy = ""
+	property string PromotionLevelRequiredCopy = ""
 	property string ReturnRoute = "PRODUCT_HOME"
 
 	property string CurrentTab = "CHARACTER"
@@ -580,6 +592,40 @@ script ExpeditionMaintenanceUILogic extends Logic
 	method void Render()
 		-- Delegates Render while this class preserves its public compatibility boundary.
 		_ExpeditionMaintenanceInteractionSupportLogic:SupportRender("default")
+		self:RefreshCharacterActions()
+	end
+
+	@ExecSpace("ClientOnly")
+	method string FindPromotionJobId(string state)
+		return _ExpeditionMaintenanceLifecycleSupportLogic:SupportFindPromotionJobId("default", state)
+	end
+	@ExecSpace("ClientOnly")
+	method void RefreshCharacterActions()
+		_ExpeditionMaintenanceLifecycleSupportLogic:SupportRefreshCharacterActions("default")
+	end
+	@ExecSpace("ClientOnly")
+	method void HandlePromotionAction()
+		_ExpeditionMaintenanceLifecycleSupportLogic:SupportHandlePromotionAction("default")
+	end
+	@ExecSpace("ClientOnly")
+	method void AssignFirstInstructor()
+		_ExpeditionMaintenanceLifecycleSupportLogic:SupportAssignFirstInstructor("default")
+	end
+	@ExecSpace("ClientOnly")
+	method void OpenRetirement()
+		_ExpeditionMaintenanceLifecycleSupportLogic:SupportOpenRetirement("default")
+	end
+	@ExecSpace("ClientOnly")
+	method void OpenReleaseQuote()
+		_ExpeditionMaintenanceLifecycleSupportLogic:SupportOpenReleaseQuote("default")
+	end
+	@ExecSpace("ClientOnly")
+	method void ConfirmRelease()
+		_ExpeditionMaintenanceLifecycleSupportLogic:SupportConfirmRelease("default")
+	end
+	@ExecSpace("ClientOnly")
+	method void CancelRelease()
+		_ExpeditionMaintenanceLifecycleSupportLogic:SupportCancelRelease("default")
 	end
 
 	@ExecSpace("ClientOnly")
@@ -780,6 +826,8 @@ script ExpeditionMaintenanceUILogic extends Logic
 			end
 		end
 		local operation = event.Action
+		if _ExpeditionMaintenanceLifecycleSupportLogic:SupportHandleCharacterActionResult(
+				"default", operation, envelope) then return end
 		if envelope.ok ~= true then
 			_ExpeditionMaintenanceInteractionSupportLogic:SupportCancelEquipmentConfirm("default")
 			if operation == "UseInjuryRemedy" and envelope.code == "CHARACTER_RUN_LOCKED" then

@@ -6,7 +6,6 @@ script PendingJobSupportLogic extends Logic
 		-- Confirms that pending-job support is registered before job mutations begin.
 		log("DE-ARCH PENDING_JOB_SUPPORT_READY")
 	end
-
 	@ExecSpace("ServerOnly")
 	method table SupportBuildAutoFrozenSnapshot(table active, table snapshots, table matchedRivals, table dungeon,
 			integer jobSeed, integer weeklySeed, table weeklyMutation, table dungeonLayout, integer frozenCollapseTurn,
@@ -260,7 +259,6 @@ script PendingJobSupportLogic extends Logic
 		data.dataVersion += 1
 		characterDataHandle.PayloadJson = _HttpService:JSONEncode(data)
 	end
-
 	@ExecSpace("ServerOnly")
 	method table SupportStartLifecycleJob(table dataIn, PendingJobComponent pendingJobs,
 			string kind, string characterId, string clientActionId, any characterData, any resources)
@@ -287,7 +285,15 @@ script PendingJobSupportLogic extends Logic
 		if not result.ok or result.duplicate then
 			return { ok = result.ok, code = result.code, mutated = false, lifecycle = lifecycle, job = result.job }
 		end
-		local spent = resourcesHandle:SpendWalletOnce("lifecycle-cost:" .. clientActionId, result.job.costSnapshot or {})
+		local costs = result.job.costSnapshot or {}
+		local hasCost = false
+		for _, amount in pairs(costs) do
+			if amount > 0 then hasCost = true break end
+		end
+		local spent = { ok = true, code = "OK" }
+		if hasCost then
+			spent = resourcesHandle:SpendWalletOnce("lifecycle-cost:" .. clientActionId, costs)
+		end
 		if not spent.ok then
 			lifecycle.jobs[result.job.jobId] = nil
 			lifecycle.appliedOps[clientActionId] = nil
@@ -300,7 +306,6 @@ script PendingJobSupportLogic extends Logic
 		return { ok = true, code = "OK", mutated = true, lifecycle = lifecycle,
 			job = result.job, payloadJson = payloadJson, data = data }
 	end
-
 	@ExecSpace("ServerOnly")
 	method table SupportStartRetirementJob(table dataIn, PendingJobComponent pendingJobs,
 			string characterId, string legacySkillId, string retirementRewardKind,
@@ -339,7 +344,6 @@ script PendingJobSupportLogic extends Logic
 		log("DE-V6 PENDING_LIFECYCLE_SUPPORT operation=RETIRE")
 		return result
 	end
-
 	@ExecSpace("ServerOnly")
 	method table SupportClaimLifecycleJob(table dataIn, Entity ownerEntity, PendingJobComponent pendingJobs, string jobId, string clientActionId, any characterData, any squadData, any inventory, any resources)
 		-- Claims one lifecycle job and coordinates retirement cleanup across affected aggregates.
@@ -409,7 +413,6 @@ script PendingJobSupportLogic extends Logic
 			retirementRewardMutated = result.retirementRewardMutated == true, lifecycle = lifecycle, job = result.job,
 			payloadJson = payloadJson, data = data }
 	end
-
 	@ExecSpace("ServerOnly")
 	method table SupportCancelLifecycleJob(table dataIn, PendingJobComponent pendingJobs,
 			string jobId, string clientActionId, any resources)
@@ -583,7 +586,6 @@ script PendingJobSupportLogic extends Logic
 		end
 		return { ok = true, code = "OK", duplicate = false, selectedPower = selectedPower }
 	end
-
 	@ExecSpace("ServerOnly")
 	method table SupportAcceleratePromotionJob(table dataIn, Entity ownerEntity, PendingJobComponent pendingJobs, string jobId, string clientActionId, any resources)
 		local data = dataIn

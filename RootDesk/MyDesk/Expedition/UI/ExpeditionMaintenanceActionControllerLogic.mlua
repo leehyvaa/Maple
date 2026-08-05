@@ -285,4 +285,159 @@ script ExpeditionMaintenanceActionControllerLogic extends Logic
 		return plan
 	end
 
+	@ExecSpace("ClientOnly")
+	method string FindPromotionJobId(table snapshot, string characterId, string state)
+		if snapshot == nil or snapshot.lifecycle == nil or characterId == "" then return "" end
+		for jobId, job in pairs(snapshot.lifecycle.jobs or {}) do
+			if jobId ~= "schemaVersion" and job.kind == "PROMOTE"
+					and job.characterId == characterId and job.state == state then return jobId end
+		end
+		return ""
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean CanAcceleratePromotion(table snapshot, string runningId)
+		if snapshot == nil or runningId == "" then return false end
+		local acceleration = snapshot.facilityRules ~= nil and snapshot.facilityRules.promotionAcceleration or {}
+		local wallet = snapshot.wallet or {}
+		return (acceleration.reductionMs or 0) > 0
+			and (wallet[acceleration.itemId or ""] or 0) >= (acceleration.itemAmount or 1)
+	end
+
+	@ExecSpace("ClientOnly")
+	method string PromotionResourceLabel(string key)
+		if key == "promotion_seal" then return _PresentationCopyCatalogLogic:Text("ui.report.006") end
+		if key == "ascension_core" then return _PresentationCopyCatalogLogic:Text("ui.report.007") end
+		if key == "high_ore" then return _PresentationCopyCatalogLogic:Text("ui.reward_summary.resource.high_ore") end
+		if key == "rare_resource" then return _PresentationCopyCatalogLogic:Text("ui.reward_summary.resource.rare_resource") end
+		if key == "expedition_token" then return _PresentationCopyCatalogLogic:Text("shop.currency.expedition_token") end
+		return key
+	end
+
+	@ExecSpace("ClientOnly")
+	method table BuildPromotionPlan(table snapshot, table character)
+		if snapshot == nil or character == nil then return { mode = "INVALID" } end
+		local characterId = character.characterId or ""
+		local readyId = self:FindPromotionJobId(snapshot, characterId, "READY")
+		if readyId ~= "" then return { mode = "CLAIM", jobId = readyId } end
+		local runningId = self:FindPromotionJobId(snapshot, characterId, "RUNNING")
+		if runningId ~= "" then return { mode = "RUNNING", jobId = runningId,
+			canAccelerate = self:CanAcceleratePromotion(snapshot, runningId) } end
+		local rules = snapshot.facilityRules ~= nil and snapshot.facilityRules.promotionRules or {}
+		local maxLevel = rules.maxLevel or 0
+		if maxLevel < 1 then return { mode = "INVALID" } end
+		if (character.level or 1) < maxLevel then
+			return { mode = "LEVEL_REQUIRED", maxLevel = maxLevel }
+		end
+		if (character.promotion or 0) >= (rules.maxPromotion or 0) then
+			return { mode = "PROMOTION_MAX" }
+		end
+		local promotion = character.promotion or 0
+		local rule = (rules.byPromotion or {})[promotion] or (rules.byPromotion or {})[tostring(promotion)]
+		if rule == nil then return { mode = "INVALID" } end
+		local wallet = snapshot.wallet or {}
+		local rows = {}
+		local canAfford = true
+		for key, amount in pairs(rule.costs or {}) do
+			local owned = wallet[key] or 0
+			table.insert(rows, self:PromotionResourceLabel(key) .. "  " .. tostring(owned) .. " / " .. tostring(amount))
+			if owned < amount then canAfford = false end
+		end
+		table.sort(rows)
+		if #rows == 0 then table.insert(rows, _PresentationCopyCatalogLogic:Text("ui.facility.054")) end
+		local durationMs = rule.durationMs or 0
+		local units = snapshot.facilityRules.displayUnits or {}
+		local hourMs = (units.millisecondsPerSecond or 0) * (units.secondsPerMinute or 0) * (units.minutesPerHour or 0)
+		if hourMs < 1 then return { mode = "INVALID" } end
+		local durationText = durationMs <= 0 and _PresentationCopyCatalogLogic:Text("ui.facility.064")
+			or tostring(math.ceil(durationMs / hourMs)) .. _PresentationCopyCatalogLogic:Text("ui.facility.001")
+		local body = _PresentationCopyCatalogLogic:Text("ui.facility.106") .. tostring(character.displayName or character.name or characterId)
+			.. "\nLv." .. tostring(maxLevel) .. "  ·  " .. _PresentationCopyCatalogLogic:Text("ui.facility.111")
+			.. tostring(promotion) .. " → " .. tostring(promotion + 1)
+			.. "\n" .. _PresentationCopyCatalogLogic:Text("ui.facility.001") .. "  " .. durationText
+			.. _PresentationCopyCatalogLogic:Text("ui.facility.094") .. table.concat(rows, "\n")
+		return { mode = "START", canAfford = canAfford, body = body }
+	end
+
+	@ExecSpace("ClientOnly")
+	method string RequestPromotionOperation(any bridge, string characterId, string mode, string jobId)
+		if bridge == nil or characterId == "" then return "ui.facility.030" end
+		if mode == "CLAIM" then
+			_GameRequestBridgeFacilityLogic:RequestClaimLifecycleJob(bridge, jobId,
+				"lifecycle-claim-" .. _UtilLogic:NewGuid())
+			return "ui.facility.034"
+		end
+		if mode == "ACCELERATE" then
+			_GameRequestBridgeFacilityLogic:RequestAcceleratePromotionJob(bridge, jobId,
+				"promotion-speed-" .. _UtilLogic:NewGuid())
+			return "ui.facility.037"
+		end
+		_GameRequestBridgeFacilityLogic:RequestStartLifecycleJob(bridge, "PROMOTE", characterId,
+			"lifecycle-start-" .. _UtilLogic:NewGuid())
+		return "ui.facility.029"
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OpenPromotionAction(ExpeditionMaintenanceUILogic view)
+		if view.SelectedCharacterId == "" or view.Bridge == nil then
+			view.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.facility.030"); return
+		end
+		local plan = self:BuildPromotionPlan(view.Snapshot, view:FindCharacter())
+		if plan.mode == "RUNNING" then
+			if not plan.canAccelerate then view.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.facility.039"); return end
+			view.StatusText.Text = _PresentationCopyCatalogLogic:Text(
+				self:RequestPromotionOperation(view.Bridge, view.SelectedCharacterId, "ACCELERATE", plan.jobId))
+			return
+		end
+		view.PendingCharacterAction = plan.mode
+		view.ReleaseTitleText.Text = view.PromotionQuestionCopy
+		view.ReleaseQuoteText.Text = plan.mode == "LEVEL_REQUIRED" and view.PromotionLevelRequiredCopy
+			or (plan.body or _PresentationCopyCatalogLogic:Text("ui.facility.113"))
+		view.ReleaseConfirmButton.Entity.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.skillchoice.059")
+		view.ReleaseCancelButton.Entity.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.skillchoice.063")
+		view.ReleaseConfirmButton.Entity.Enable = plan.mode == "CLAIM" or (plan.mode == "START" and plan.canAfford)
+		if plan.mode == "LEVEL_REQUIRED" or plan.mode == "PROMOTION_MAX" or plan.mode == "INVALID" then
+			view.PendingCharacterAction = "NOTICE"; view.ReleaseConfirmButton.Entity.Enable = true
+		end
+		view.ReleaseConfirm.Enable = true
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean ConfirmPromotionAction(ExpeditionMaintenanceUILogic view)
+		if view.PendingCharacterAction == "NOTICE" then return true end
+		if view.PendingCharacterAction ~= "START" and view.PendingCharacterAction ~= "CLAIM" then return false end
+		local mode = view.PendingCharacterAction
+		local jobId = self:FindPromotionJobId(view.Snapshot, view.SelectedCharacterId, "READY")
+		view.PendingCharacterAction = mode == "START" and "START_WAIT" or "CLAIM_WAIT"
+		view.ReleaseConfirm.Enable = false
+		view.StatusText.Text = _PresentationCopyCatalogLogic:Text(
+			self:RequestPromotionOperation(view.Bridge, view.SelectedCharacterId, mode, jobId))
+		return true
+	end
+	@ExecSpace("ClientOnly")
+	method boolean TryAutoClaimPromotion(ExpeditionMaintenanceUILogic view, string operation)
+		if operation ~= "StartLifecycleJob" or view.PendingCharacterAction ~= "START_WAIT" then return false end
+		local readyId = self:FindPromotionJobId(view.Snapshot, view.SelectedCharacterId, "READY")
+		if readyId == "" then return false end
+		view.PendingCharacterAction = "CLAIM_WAIT"
+		view.StatusText.Text = _PresentationCopyCatalogLogic:Text(
+			self:RequestPromotionOperation(view.Bridge, view.SelectedCharacterId, "CLAIM", readyId))
+		return true
+	end
+
+	@ExecSpace("ClientOnly")
+	method string RequestAssignFirstInstructor(any bridge, table snapshot, string characterId)
+		if bridge == nil or snapshot == nil or snapshot.lifecycle == nil or characterId == "" then
+			return "ui.facility.030"
+		end
+		local instructorId = ""
+		for id, instructor in pairs(snapshot.lifecycle.instructors or {}) do
+			if id ~= "schemaVersion" and (instructor.assignedCharacterId or "") == "" then instructorId = id break end
+		end
+		if instructorId == "" then return "ui.facility.040" end
+		_GameRequestBridgeFacilityLogic:RequestAssignLifecycleInstructor(bridge, instructorId, characterId,
+			"instructor-assign-" .. _UtilLogic:NewGuid())
+		return "ui.facility.041"
+	end
+
 end

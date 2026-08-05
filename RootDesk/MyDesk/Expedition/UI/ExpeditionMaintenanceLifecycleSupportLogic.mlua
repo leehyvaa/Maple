@@ -1,7 +1,6 @@
 @Logic
 script ExpeditionMaintenanceLifecycleSupportLogic extends Logic
 	property table RegisteredViews = nil
-
 	@ExecSpace("ClientOnly")
 	method void RegisterView(string sessionKey, ExpeditionMaintenanceUILogic view)
 		if self.RegisteredViews == nil then
@@ -9,7 +8,6 @@ script ExpeditionMaintenanceLifecycleSupportLogic extends Logic
 		end
 		self.RegisteredViews[sessionKey or ""] = view
 	end
-
 	@ExecSpace("ClientOnly")
 	method ExpeditionMaintenanceUILogic GetRegisteredView(string sessionKey)
 		if self.RegisteredViews == nil then
@@ -17,14 +15,11 @@ script ExpeditionMaintenanceLifecycleSupportLogic extends Logic
 		end
 		return self.RegisteredViews[sessionKey or ""]
 	end
-
-
 	@ExecSpace("ClientOnly")
 	method void OnBeginPlay()
 		-- Confirms that expedition-maintenance UI lifecycle support is available on the client.
 		log("DE-ARCH EXPEDITION_MAINTENANCE_UI_SUPPORT_READY")
 	end
-
 	@ExecSpace("ClientOnly")
 	method void SupportOnBeginPlay(string sessionKey)
 		local view = self:GetRegisteredView(sessionKey)
@@ -35,6 +30,7 @@ script ExpeditionMaintenanceLifecycleSupportLogic extends Logic
 		self:SupportWireRosterButtons(view)
 		self:SupportWireOpenCloseButtons(view)
 		self:SupportWireTabHandlers(view)
+		self:SupportWireCharacterActions(view)
 		self:SupportWireSpecialFormationSlots(view)
 		self:SupportWireSpecialFormationSaveButtons(view)
 		self:SupportWireCharacterCycleButtons(view)
@@ -45,10 +41,11 @@ script ExpeditionMaintenanceLifecycleSupportLogic extends Logic
 		view.CustomSecondaryKeys = {}
 		view:SelectTab("CHARACTER")
 	end
-
 	@ExecSpace("ClientOnly")
 	method void SupportInitializeViewState(ExpeditionMaintenanceUILogic view)
 		view.ScreenRoot.Enable = false
+		view.PromotionQuestionCopy = view.ReleaseTitleText.Text
+		view.PromotionLevelRequiredCopy = view.ReleaseQuoteText.Text
 		_ExpeditionMaintenanceInteractionSupportLogic:SupportCancelEquipmentConfirm("default")
 		view.Handlers = {}
 		view.RosterButtons = {}
@@ -60,7 +57,6 @@ script ExpeditionMaintenanceLifecycleSupportLogic extends Logic
 			view.CharacterAvatar.Enable = false
 		end
 	end
-
 	@ExecSpace("ClientOnly")
 	method void SupportWireRosterButtons(ExpeditionMaintenanceUILogic view)
 		for index = 1, 30 do
@@ -80,13 +76,155 @@ script ExpeditionMaintenanceLifecycleSupportLogic extends Logic
 		end
 		log("DE-MAINT UI_READY rosterButtons=" .. tostring(#view.RosterButtons))
 	end
-
 	@ExecSpace("ClientOnly")
 	method void SupportWireOpenCloseButtons(ExpeditionMaintenanceUILogic view)
 		view.Handlers.open = view.OpenButton.Entity:ConnectEvent(ButtonClickEvent, view.Open)
 		view.Handlers.close = view.CloseButton.Entity:ConnectEvent(ButtonClickEvent, view.Close)
 	end
+	@ExecSpace("ClientOnly")
+	method void SupportWireCharacterActions(ExpeditionMaintenanceUILogic view)
+		view.Handlers.promote = view.PromotionButton.Entity:ConnectEvent(ButtonClickEvent, view.HandlePromotionAction)
+		view.Handlers.assignInstructor = view.InstructorAssignButton.Entity:ConnectEvent(ButtonClickEvent,
+			view.AssignFirstInstructor)
+		view.Handlers.retire = view.RetireButton.Entity:ConnectEvent(ButtonClickEvent, view.OpenRetirement)
+		view.Handlers.release = view.ReleaseButton.Entity:ConnectEvent(ButtonClickEvent, view.OpenReleaseQuote)
+		view.Handlers.releaseConfirm = view.ReleaseConfirmButton.Entity:ConnectEvent(ButtonClickEvent,
+			view.ConfirmRelease)
+		view.Handlers.releaseCancel = view.ReleaseCancelButton.Entity:ConnectEvent(ButtonClickEvent,
+			view.CancelRelease)
+	end
 
+	@ExecSpace("ClientOnly")
+	method string SupportFindPromotionJobId(string sessionKey, string state)
+		local view = self:GetRegisteredView(sessionKey)
+		if view == nil then return "" end
+		return _ExpeditionMaintenanceActionControllerLogic:FindPromotionJobId(
+			view.Snapshot, view.SelectedCharacterId, state)
+	end
+	@ExecSpace("ClientOnly")
+	method void SupportRefreshCharacterActions(string sessionKey)
+		local view = self:GetRegisteredView(sessionKey)
+		if view == nil then return end
+		local hasCharacter = view:FindCharacter() ~= nil
+		local readyId = self:SupportFindPromotionJobId(sessionKey, "READY")
+		local runningId = self:SupportFindPromotionJobId(sessionKey, "RUNNING")
+		local canAccelerate = _ExpeditionMaintenanceActionControllerLogic:CanAcceleratePromotion(
+			view.Snapshot, runningId)
+		view.InstructorAssignButton.Entity.Enable = hasCharacter
+		view.RetireButton.Entity.Enable = hasCharacter; view.ReleaseButton.Entity.Enable = hasCharacter
+		view.PromotionButton.Entity.Enable = hasCharacter and (runningId == "" or canAccelerate)
+		if readyId ~= "" then
+			view.PromotionButton.Entity.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.facility.061") .. " · " .. _PresentationCopyCatalogLogic:Text("ui.facility.064")
+		elseif canAccelerate then
+			view.PromotionButton.Entity.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.facility.111") .. _PresentationCopyCatalogLogic:Text("ui.facility.112")
+		elseif runningId ~= "" then
+			view.PromotionButton.Entity.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.facility.061") .. " · " .. _PresentationCopyCatalogLogic:Text("ui.facility.063")
+		else
+			view.PromotionButton.Entity.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.facility.111")
+		end
+	end
+	@ExecSpace("ClientOnly")
+	method void SupportHandlePromotionAction(string sessionKey)
+		local view = self:GetRegisteredView(sessionKey)
+		if view == nil then return end
+		_ExpeditionMaintenanceActionControllerLogic:OpenPromotionAction(view)
+	end
+	@ExecSpace("ClientOnly")
+	method void SupportAssignFirstInstructor(string sessionKey)
+		local view = self:GetRegisteredView(sessionKey)
+		if view == nil then return end
+		local key = _ExpeditionMaintenanceActionControllerLogic:RequestAssignFirstInstructor(
+			view.Bridge, view.Snapshot, view.SelectedCharacterId)
+		view.StatusText.Text = _PresentationCopyCatalogLogic:Text(key)
+	end
+	@ExecSpace("ClientOnly")
+	method void SupportOpenRetirement(string sessionKey)
+		local view = self:GetRegisteredView(sessionKey)
+		local character = view ~= nil and view:FindCharacter() or nil
+		if character == nil then return end
+		view.ScreenRoot.Enable = false
+		_UIScreenStateLogic:Navigate("OPEN_RETIREMENT", _HttpService:JSONEncode({
+			character = character, skillRules = view.Snapshot ~= nil and view.Snapshot.skillRules or nil }))
+	end
+	@ExecSpace("ClientOnly")
+	method void SupportOpenReleaseQuote(string sessionKey)
+		local view = self:GetRegisteredView(sessionKey)
+		if view == nil or view:FindCharacter() == nil or view.Bridge == nil then return end
+		view.PendingReleaseVersion = 0
+		view.PendingCharacterAction = "RELEASE"
+		view.ReleaseTitleText.Text = _PresentationCopyCatalogLogic:Text("ui.asset.203")
+		view.ReleaseQuoteText.Text = _PresentationCopyCatalogLogic:Text("ui.facility.031")
+		view.ReleaseConfirm.Enable = true
+		view.ReleaseConfirmButton.Entity.Enable = false
+		_GameRequestBridgeMarketLogic:RequestGetMarketReleaseQuote(view.Bridge, view.SelectedCharacterId,
+			"market-release-quote-" .. _UtilLogic:NewGuid())
+	end
+	@ExecSpace("ClientOnly")
+	method void SupportConfirmRelease(string sessionKey)
+		local view = self:GetRegisteredView(sessionKey)
+		if view == nil then return end
+		if _ExpeditionMaintenanceActionControllerLogic:ConfirmPromotionAction(view) then
+			if view.PendingCharacterAction == "NOTICE" then self:SupportCancelRelease(sessionKey) end
+			return
+		end
+		if view.PendingReleaseVersion <= 0 or view.SelectedCharacterId == "" or view.Bridge == nil then return end
+		view.ReleaseConfirmButton.Entity.Enable = false
+		view.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.facility.032")
+		_GameRequestBridgeMarketLogic:RequestReleaseCharacter(view.Bridge, view.SelectedCharacterId,
+			view.PendingReleaseVersion, "market-release-" .. _UtilLogic:NewGuid())
+	end
+	@ExecSpace("ClientOnly")
+	method void SupportCancelRelease(string sessionKey)
+		local view = self:GetRegisteredView(sessionKey)
+		if view == nil then return end
+		view.ReleaseConfirm.Enable = false
+		view.PendingReleaseVersion = 0
+		view.PendingCharacterAction = ""
+	end
+	@ExecSpace("ClientOnly")
+	method boolean SupportHandleCharacterActionResult(string sessionKey, string operation, table envelope)
+		local watched = operation == "StartLifecycleJob" or operation == "ClaimLifecycleJob" or operation == "AcceleratePromotion"
+			or operation == "AssignLifecycleInstructor" or operation == "MarketReleaseQuote" or operation == "ReleaseCharacter"
+		if not watched then return false end
+		local view = self:GetRegisteredView(sessionKey)
+		if view == nil then return true end
+		if envelope.ok ~= true then
+			if operation == "MarketReleaseQuote" or operation == "ReleaseCharacter" then
+				view.ReleaseConfirmButton.Entity.Enable = true
+			end
+			view.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.facility.045") .. tostring(envelope.code)
+			return true
+		end
+		local payload = _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson, operation)
+		if payload == nil then
+			view.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.facility.045") .. "INVALID_PAYLOAD"
+			if operation == "MarketReleaseQuote" then view.ReleaseConfirmButton.Entity.Enable = true end
+			return true
+		end
+		if operation == "MarketReleaseQuote" then
+			view.PendingReleaseVersion = payload.characterDataVersion or 0
+			view.ReleaseQuoteText.Text = tostring(payload.characterName) .. _PresentationCopyCatalogLogic:Text("ui.facility.046")
+				.. _PresentationCopyCatalogLogic:Text("ui.facility.047") .. tostring(payload.releasePayout)
+				.. _PresentationCopyCatalogLogic:Text("ui.facility.048")
+				.. _PresentationCopyCatalogLogic:Text("ui.facility.049") .. tostring(payload.startPrice)
+				.. _PresentationCopyCatalogLogic:Text("ui.facility.048") .. _PresentationCopyCatalogLogic:Text("ui.facility.050")
+			view.ReleaseConfirmButton.Entity.Enable = true
+		elseif operation == "ReleaseCharacter" then
+			view.ReleaseConfirm.Enable = false
+			view.PendingReleaseVersion = 0
+			view.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.facility.051")
+				.. tostring(payload.releasePayout or 0) .. _PresentationCopyCatalogLogic:Text("ui.facility.048")
+			view.Bridge:RequestLoadCached("ui-load-" .. _UtilLogic:NewGuid(), false)
+		else
+			view.Snapshot = payload
+			view:RefreshDynamicSelections()
+			view:Render()
+			if _ExpeditionMaintenanceActionControllerLogic:TryAutoClaimPromotion(view, operation) then return true end
+			view.PendingCharacterAction = ""
+			view.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.maintenance.004")
+		end
+		return true
+	end
 	@ExecSpace("ClientOnly")
 	method void SupportWireTabHandlers(ExpeditionMaintenanceUILogic view)
 		view.Handlers.charTab = view.CharacterTabButton.Entity:ConnectEvent(ButtonClickEvent,

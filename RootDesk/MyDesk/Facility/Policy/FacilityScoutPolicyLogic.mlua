@@ -160,10 +160,20 @@ script FacilityScoutPolicyLogic extends Logic
 		local displayUnits = { millisecondsPerSecond = millisecondsPerSecond,
 			secondsPerMinute = self:SecondsPerMinute(), minutesPerHour = self:MinutesPerHour(),
 			basisPointsPerPercent = self:BasisPointsPerPercent() }
+		local promotionRules = { maxLevel = _CharacterProgressionRepositoryLogic:GetMaxLevel(),
+			maxPromotion = _CharacterLifecycleCatalogLogic:GetMaxPromotion(), byPromotion = {} }
+		for promotion = 0, promotionRules.maxPromotion - 1 do
+			local rule = _FacilityPromotionCatalogLogic:GetPromotionRule(promotion)
+			if rule ~= nil then
+				promotionRules.byPromotion[tostring(promotion)] = { durationMs = rule.durationMs,
+					costs = _MasterDataValueLogic:CopyJsonSafe(rule.costs or {}) }
+			end
+		end
 		return { schemaVersion = 2, level = level, profile = profile,
 			distribution = distribution, slotUnlockLevels = slotUnlockLevels,
 			preferenceUnlockLevel = self:GetScoutPreferenceUnlockLevel(),
-			promotionAcceleration = promotionAcceleration, displayUnits = displayUnits }
+			promotionAcceleration = promotionAcceleration, promotionRules = promotionRules,
+			displayUnits = displayUnits }
 	end
 
 	@ExecSpace("ServerOnly")

@@ -154,8 +154,12 @@ script ExpeditionReplayMotionPresenterLogic extends Logic
 			return
 		end
 		local p = unit.UITransformComponent.anchoredPosition
-		local feetOffset = self:IsMonsterUnit(unitId)
+		local authoredOffset = self:IsMonsterUnit(unitId)
 			and self:Rule("MONSTER_HP_FEET_OFFSET") or self:Rule("PARTY_HP_FEET_OFFSET")
+		-- Both avatar and monster UI entities use a bottom pivot. Keep the bar directly below
+		-- that feet baseline instead of applying the legacy large portrait-space offsets.
+		local barHeight = hp.UITransformComponent.RectSize.y
+		local feetOffset = math.min(authoredOffset, math.max(8, barHeight / 2 + 4))
 		hp.UITransformComponent.anchoredPosition = Vector2(p.x, p.y - feetOffset)
 		local nameText = self:GetMonsterNameText(context, unitId)
 		if nameText ~= nil then
