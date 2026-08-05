@@ -164,6 +164,13 @@ script ManualExplorationMapGraphRequestPresenterLogic extends Logic
 			view.RequestPhase = "IDLE"
 			view.PendingRequestId = ""
 			view.RequestDeadline = 0
+			-- Render above ran while RequestPhase was still the pending command, so its lock re-apply
+			-- resolved to false. Ownership is released only here, so commands stay locked forever on any
+			-- result that keeps the map screen (PORT arrival with no replay/settlement follow-up).
+			-- Re-apply the lock AFTER the release so the phase check sees IDLE.
+			if not leavesMapScreen then
+				view:SetRunInteractionEnabled(true)
+			end
 			log("DE-MANUAL REQUEST_RELEASED command=" .. tostring(completedCommand)
 				.. " presentation=" .. tostring(plan.action))
 		end

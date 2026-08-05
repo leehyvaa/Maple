@@ -128,6 +128,9 @@ script ManualExplorationEncounterDomainLogic extends Logic
 			if postStop == "NODE_DEFERRED" then
 				party.deferredNodeFunction = false
 				party.deferredNodeId = ""
+				-- HandleNode re-asserts the defer while this reason survives, so the destination node
+				-- function would never fire even though the encounter is already resolved here.
+				party.deferredNodeReason = ""
 				return _ManualExplorationNodeDomainLogic:HandleNode(run, party)
 			end
 			return postStop or "NONE"
@@ -253,6 +256,9 @@ script ManualExplorationEncounterDomainLogic extends Logic
 		party.nodeId = destination
 		party.deferredNodeFunction = false
 		party.deferredNodeId = ""
+		-- The retreat moved this party off the encounter node. Leaving the reason set makes the next
+		-- HandleNode re-defer the arrival, stranding gathering/event nodes behind a manual retry.
+		party.deferredNodeReason = ""
 		party.trace = math.min(percentCap, (party.trace or 0)
 			+ _ExplorationRuleCatalogLogic:GetInteger("MANUAL_RETREAT_TRACE_GAIN"))
 		party.supply = math.max(0, (party.supply or 0) - _DungeonExplorationRulesLogic:GetRetreatSupplyCost(

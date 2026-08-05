@@ -17,11 +17,18 @@ script ManualExplorationApplicationLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table Result(table domainResult)
 		-- Executes result and returns a stable operation result.
+		-- CopyJsonSafe drops empty `{}` branches that MSW JSONEncode rejects as UnknownType.
+		local safe = _MasterDataValueLogic:CopyJsonSafe(domainResult)
+		if safe == nil then
+			log_error("DE-APP MANUAL_RESULT_JSON_NORMALIZE_FAILED code=" .. tostring(domainResult.code))
+			return self:Failure(domainResult.code or "ENCODE_FAILED", domainResult.messageKey or "",
+				domainResult.version or 0)
+		end
 		return {
 			ok = domainResult.ok,
 			code = domainResult.code,
 			messageKey = domainResult.messageKey or "",
-			payloadJson = _HttpService:JSONEncode(domainResult),
+			payloadJson = _HttpService:JSONEncode(safe),
 			version = domainResult.version or 0,
 			updateActiveVersion = true
 		}

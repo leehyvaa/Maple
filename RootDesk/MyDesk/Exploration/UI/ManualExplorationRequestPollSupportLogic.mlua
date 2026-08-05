@@ -438,6 +438,16 @@ script ManualExplorationRequestPollSupportLogic extends Logic
 		end
 		local now = _UtilLogic.ElapsedSeconds
 		if view.RequestDeadline <= 0 or now < view.RequestDeadline then
+			-- Safety net: no request is in flight and no overlay is up, yet commands are still locked.
+			-- Any future ordering slip between phase release and the lock re-apply would strand the
+			-- player on a dead map screen, so recover it here instead of requiring a restart.
+			if view.RequestPhase == "IDLE" and not view.InventoryOpen
+				and view.Run ~= nil and isvalid(view.ScreenRoot) and view.ScreenRoot.Enable
+				and isvalid(view.EscapeButton) and not view.EscapeButton.Enable then
+				view:SetRunInteractionEnabled(true)
+				log_warning("DE-MANUAL INTERACTION_LOCK_RECOVERED phase=IDLE nodeType="
+					.. tostring(view.Manual ~= nil and view.Manual.currentNodeType or ""))
+			end
 			return
 		end
 		local plan = _ManualExplorationRequestViewPolicyLogic:RecoverTimeout({ now = now,

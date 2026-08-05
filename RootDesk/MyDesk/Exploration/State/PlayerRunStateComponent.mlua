@@ -288,6 +288,7 @@ script PlayerRunStateComponent extends Component
 	@ExecSpace("ServerOnly")
 	method table ProjectClientCargo(table party)
 		-- Projects only the local squad's recovered item counts in canonical presentation order.
+		-- Empty rows are omitted: MSW JSONEncode rejects bare `{}` as LuaTableToJsonType.UnknownType.
 		local rows = {}
 		local totalItems = 0
 		local recovered = type(party) == "table" and party.recoveredResources or nil
@@ -299,7 +300,11 @@ script PlayerRunStateComponent extends Component
 				totalItems += quantity
 			end
 		end
-		return { schemaVersion = 1, totalItems = totalItems, rows = rows }
+		local cargo = { schemaVersion = 1, totalItems = totalItems }
+		if #rows > 0 then
+			cargo.rows = rows
+		end
+		return cargo
 	end
 
 	@ExecSpace("ServerOnly")
