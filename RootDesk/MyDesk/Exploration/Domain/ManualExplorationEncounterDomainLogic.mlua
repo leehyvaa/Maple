@@ -128,10 +128,10 @@ script ManualExplorationEncounterDomainLogic extends Logic
 			if postStop == "NODE_DEFERRED" then
 				party.deferredNodeFunction = false
 				party.deferredNodeId = ""
-				-- HandleNode re-asserts the defer while this reason survives, so the destination node
-				-- function would never fire even though the encounter is already resolved here.
+				-- Use the player arrival path so MONSTER/FARMING nodes open the yes/no choice popup
+				-- after the encounter, EVENT nodes fire automatically, and cooldown nodes show nothing.
 				party.deferredNodeReason = ""
-				return _ManualExplorationNodeDomainLogic:HandleNode(run, party)
+				return _ManualExplorationNodeDomainLogic:HandlePlayerArrivalNode(run, party)
 			end
 			return postStop or "NONE"
 		end

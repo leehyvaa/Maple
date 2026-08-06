@@ -17,28 +17,34 @@ script ManualExplorationSimulationDomainLogic extends Logic
 				break
 			end
 			if npc.partyId == partyId then
-				local autoTriggered = self:TryResolveDeferredNodeFunctionIfReady(run, localParty)
-				if autoTriggered then
-					run.stopReason = _ManualExplorationNodeDomainLogic:HandleNode(run, localParty)
-					if run.stopReason == "NONE" then
-						run.stopReason = "USER_CHOICE"
-					end
-					log("DE-NODE-COOLDOWN AUTO_TRIGGER party=" .. localParty.partyId
-						.. " node=" .. localParty.nodeId .. " stop=" .. run.stopReason)
-				elseif localParty.deferredNodeFunction == true
-					and localParty.deferredNodeReason == "ARRIVAL_WINDOW"
-					and localParty.deferredNodeId == localParty.nodeId then
-					localParty.deferredNodeFunction = false
-					localParty.deferredNodeId = ""
-					localParty.deferredNodeReason = ""
-					run.stopReason = _ManualExplorationNodeDomainLogic:HandleNode(run, localParty)
-					if run.stopReason == "NONE" then
-						run.stopReason = "USER_CHOICE"
-					end
-					log("DE-MANUAL ARRIVAL_WINDOW_RESOLVED party=" .. localParty.partyId
-						.. " node=" .. localParty.nodeId .. " stop=" .. run.stopReason)
-				else
+				if localParty.deferredNodeFunction == true
+					and localParty.deferredNodeReason == "NODE_FUNCTION_CHOICE" then
+					-- The yes/no choice popup is open; never auto-fire. Return to UI for input.
 					run.stopReason = "USER_CHOICE"
+				else
+					local autoTriggered = self:TryResolveDeferredNodeFunctionIfReady(run, localParty)
+					if autoTriggered then
+						run.stopReason = _ManualExplorationNodeDomainLogic:HandleNode(run, localParty)
+						if run.stopReason == "NONE" then
+							run.stopReason = "USER_CHOICE"
+						end
+						log("DE-NODE-COOLDOWN AUTO_TRIGGER party=" .. localParty.partyId
+							.. " node=" .. localParty.nodeId .. " stop=" .. run.stopReason)
+					elseif localParty.deferredNodeFunction == true
+						and localParty.deferredNodeReason == "ARRIVAL_WINDOW"
+						and localParty.deferredNodeId == localParty.nodeId then
+						localParty.deferredNodeFunction = false
+						localParty.deferredNodeId = ""
+						localParty.deferredNodeReason = ""
+						run.stopReason = _ManualExplorationNodeDomainLogic:HandlePlayerArrivalNode(run, localParty)
+						if run.stopReason == "NONE" then
+							run.stopReason = "USER_CHOICE"
+						end
+						log("DE-MANUAL ARRIVAL_WINDOW_RESOLVED party=" .. localParty.partyId
+							.. " node=" .. localParty.nodeId .. " stop=" .. run.stopReason)
+					else
+						run.stopReason = "USER_CHOICE"
+					end
 				end
 				break
 			end

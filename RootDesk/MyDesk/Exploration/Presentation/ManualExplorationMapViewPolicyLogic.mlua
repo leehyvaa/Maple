@@ -449,6 +449,38 @@ script ManualExplorationMapViewPolicyLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method boolean IsManualNodeFunctionKind(table functionStatus)
+		-- Returns whether the current node-function DTO applies to the manual choice (MONSTER/FARMING).
+		return functionStatus ~= nil and functionStatus.applicable == true
+			and (functionStatus.kind == "MONSTER" or functionStatus.kind == "FARMING")
+	end
+
+	@ExecSpace("ClientOnly")
+	method table BuildNodeFunctionChoice(table playerParty)
+		-- Builds the yes/no node-function choice popup DTO from the server-projected party state.
+		local dto = { visible = false, title = "", body = "", kind = "" }
+		if playerParty == nil then return dto end
+		if playerParty.deferredNodeFunction ~= true
+			or playerParty.deferredNodeReason ~= "NODE_FUNCTION_CHOICE"
+			or playerParty.deferredNodeId ~= playerParty.nodeId then
+			return dto
+		end
+		local functionStatus = playerParty.currentNodeFunction
+		if not self:IsManualNodeFunctionKind(functionStatus) then return dto end
+		dto.visible = true
+		dto.kind = functionStatus.kind or ""
+		dto.title = _PresentationCopyCatalogLogic:Text("ui.manual.node_function_choice_title")
+		if dto.kind == "MONSTER" then
+			dto.body = _PresentationCopyCatalogLogic:Text("ui.manual.node_function_choice_monster")
+		elseif dto.kind == "FARMING" then
+			dto.body = _PresentationCopyCatalogLogic:Text("ui.manual.node_function_choice_farming")
+		else
+			dto.body = _PresentationCopyCatalogLogic:Text("ui.manual.node_function_choice_fallback")
+		end
+		return dto
+	end
+
+	@ExecSpace("ClientOnly")
 	method table BuildContextActions(table manual, string nodeType)
 		-- Builds context actions from validated input without changing authority.
 		local party = self:GetPlayerParty(manual)
@@ -467,6 +499,11 @@ script ManualExplorationMapViewPolicyLogic extends Logic
 			first = _PresentationCopyCatalogLogic:Text("ui.manual.086")
 			second = _PresentationCopyCatalogLogic:Text("ui.manual.087")
 		elseif party ~= nil and party.deferredNodeFunction == true then
+			first = _PresentationCopyCatalogLogic:Text("ui.manual.088")
+			second = _PresentationCopyCatalogLogic:Text("ui.manual.089")
+		elseif party ~= nil and self:IsManualNodeFunctionKind(party.currentNodeFunction) then
+			-- A MONSTER/FARMING node always exposes the node-function action, even after the popup
+			-- was skipped — the right-side button re-triggers it without re-confirming.
 			first = _PresentationCopyCatalogLogic:Text("ui.manual.088")
 			second = _PresentationCopyCatalogLogic:Text("ui.manual.089")
 		elseif nodeType == "REST" then
@@ -535,6 +572,11 @@ script ManualExplorationMapViewPolicyLogic extends Logic
 				return { command = "RESOLVE_BOSS_TICK", argument = "" }
 			end
 			if party ~= nil and party.deferredNodeFunction == true then
+				return { command = "USE_NODE", argument = "" }
+			end
+			if party ~= nil and self:IsManualNodeFunctionKind(party.currentNodeFunction) then
+				-- MONSTER/FARMING node: the right-side button re-triggers the node function even
+				-- after the popup was skipped (no re-confirmation).
 				return { command = "USE_NODE", argument = "" }
 			end
 			if nodeType == "REST" or nodeType == "PORT" then

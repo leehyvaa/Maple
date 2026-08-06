@@ -3,6 +3,21 @@ script ManualExplorationNodeDomainLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method string HandleNode(table runIn, table partyIn)
+		-- Immediate node-function entry shared by NPCs, AUTO, the right-side USE_NODE button, and
+		-- the popup YES. No arrival-choice gate: the function fires right away.
+		return self:SupportHandleNode(runIn, partyIn, "IMMEDIATE")
+	end
+
+	@ExecSpace("ServerOnly")
+	method string HandlePlayerArrivalNode(table runIn, table partyIn)
+		-- Player arrival entry: MONSTER/FARMING nodes present a yes/no choice popup instead of
+		-- firing immediately; EVENT nodes and everything else behave as before. Cooldown/BUSY
+		-- arrivals produce no choice state at all.
+		return self:SupportHandleNode(runIn, partyIn, "PLAYER_ARRIVAL")
+	end
+
+	@ExecSpace("ServerOnly")
+	method string SupportHandleNode(table runIn, table partyIn, string mode)
 		local run = runIn
 		local party = partyIn
 		if party.deferredNodeReason == "SQUAD_ENCOUNTER" then
@@ -40,6 +55,30 @@ script ManualExplorationNodeDomainLogic extends Logic
 			return hiddenStop
 		end
 		local functionStatus = self:GetNodeFunctionStatus(run, party, node.nodeId)
+		local isArrivalChoice = mode == "PLAYER_ARRIVAL"
+			and run.autoMode ~= true
+			and party.partyId == run.playerPartyId
+			and self:IsManualChoiceNodeFunctionKind(functionStatus.kind)
+		if isArrivalChoice then
+			if functionStatus.available == true then
+				-- Present the yes/no choice popup; do NOT claim, start battle/activity, or begin a
+				-- cooldown yet. The explicit NODE_FUNCTION_CHOICE command (or a later USE_NODE)
+				-- fires the function.
+				self:SupportSetNodeFunctionChoice(party, party.nodeId)
+				log("DE-MANUAL NODE_FUNCTION_CHOICE_OPENED party=" .. tostring(party.partyId)
+					.. " node=" .. tostring(party.nodeId) .. " kind=" .. tostring(functionStatus.kind))
+				return "USER_CHOICE"
+			end
+			-- Cooldown / busy / depleted arrival: no choice state, no defer; the right-side button
+			-- already reflects the exact status.
+			self:SupportClearDeferredNodeFunction(party)
+			log("DE-NODE-COOLDOWN BLOCKED party=" .. tostring(party.partyId) .. " node="
+				.. tostring(node.nodeId) .. " kind=" .. tostring(functionStatus.kind)
+				.. " scope=" .. tostring(functionStatus.scope) .. " turn=" .. tostring(run.turn)
+				.. " readyTurn=" .. tostring(functionStatus.readyTurn) .. " remaining="
+				.. tostring(functionStatus.remainingTicks) .. " reason=" .. tostring(functionStatus.statusCode))
+			return functionStatus.statusCode
+		end
 		if functionStatus.applicable and not functionStatus.available then
 			if not functionStatus.permanentlyUnavailable then
 				party.deferredNodeFunction = true
@@ -60,6 +99,28 @@ script ManualExplorationNodeDomainLogic extends Logic
 			return self:SupportHandleEventNode(run, party, node, nodeState)
 		end
 		return self:SupportHandleCombatNode(run, party, node, encounter, nodeState)
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean IsManualChoiceNodeFunctionKind(string kind)
+		-- Only MONSTER and FARMING nodes present the manual arrival choice; EVENT stays automatic.
+		return kind == "MONSTER" or kind == "FARMING"
+	end
+
+	@ExecSpace("ServerOnly")
+	method void SupportSetNodeFunctionChoice(table party, string nodeId)
+		-- Marks the party as awaiting an explicit node-function yes/no choice at its current node.
+		party.deferredNodeFunction = true
+		party.deferredNodeId = nodeId
+		party.deferredNodeReason = "NODE_FUNCTION_CHOICE"
+	end
+
+	@ExecSpace("ServerOnly")
+	method void SupportClearDeferredNodeFunction(table party)
+		-- Clears any node-function defer (choice, wait, or stale) without side effects.
+		party.deferredNodeFunction = false
+		party.deferredNodeId = ""
+		party.deferredNodeReason = ""
 	end
 
 	@ExecSpace("ServerOnly")

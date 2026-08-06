@@ -8,7 +8,7 @@ script ManualExplorationCommandDomainLogic extends Logic
 			FULL_REST = true, AMBUSH_DEFEND = true, WAIT = true,
 			REMOVE_TRACE = true, ENCOUNTER_CHOICE = true, EVENT_CHOICE = true, EMERGENCY_ESCAPE = true,
 			OPEN_REST_PORTS = true, USE_CENTRAL_GATE = true, CLOSE_DUNGEON = true, RESOLVE_BOSS_TICK = true, RETIRE = true,
-			MINIGAME_COMPLETE = true }
+			MINIGAME_COMPLETE = true, NODE_FUNCTION_CHOICE = true }
 	end
 
 	@ExecSpace("ServerOnly")
@@ -96,6 +96,43 @@ script ManualExplorationCommandDomainLogic extends Logic
 					functionStatus.statusCode, run), nodeFunctionStatus = functionStatus }
 			end
 		end
+		-- While the yes/no node-function choice popup is open, only NODE_FUNCTION_CHOICE may pass;
+		-- a manipulated client cannot bypass the popup with USE_NODE, MOVE_PARTY, or WAIT.
+		if party.deferredNodeFunction == true and party.deferredNodeReason == "NODE_FUNCTION_CHOICE"
+			and command ~= "NODE_FUNCTION_CHOICE" then
+			return { ok = false, failure = self:Failure("NODE_FUNCTION_CHOICE_REQUIRED", run) }
+		end
+		if command == "NODE_FUNCTION_CHOICE" then
+			if party.partyId ~= run.playerPartyId or run.autoMode == true then
+				return { ok = false, failure = self:Failure("NODE_FUNCTION_CHOICE_INVALID", run) }
+			end
+			if argument ~= "USE" and argument ~= "SKIP" then
+				return { ok = false, failure = self:Failure("NODE_FUNCTION_CHOICE_INVALID", run) }
+			end
+			if party.deferredNodeFunction ~= true
+				or party.deferredNodeReason ~= "NODE_FUNCTION_CHOICE"
+				or party.deferredNodeId ~= party.nodeId then
+				return { ok = false, failure = self:Failure("NODE_FUNCTION_CHOICE_STALE", run) }
+			end
+			if party.pendingEncounter ~= nil and party.pendingEncounter.kind == "SQUAD" then
+				return { ok = false, failure = self:Failure("NODE_FUNCTION_CHOICE_STALE", run) }
+			end
+			if party.pendingActivity ~= nil and party.pendingActivity.kind ~= "NONE" then
+				return { ok = false, failure = self:Failure("NODE_FUNCTION_CHOICE_STALE", run) }
+			end
+			if party.pendingNodeBattle ~= nil then
+				return { ok = false, failure = self:Failure("NODE_FUNCTION_CHOICE_STALE", run) }
+			end
+			if argument == "USE" then
+				local functionStatus = _ManualExplorationNodeDomainLogic:GetNodeFunctionStatus(
+					run, party, party.nodeId)
+				if not _ManualExplorationNodeDomainLogic:IsManualChoiceNodeFunctionKind(functionStatus.kind)
+					or functionStatus.available ~= true then
+					return { ok = false, failure = self:Failure("NODE_FUNCTION_CHOICE_STALE", run),
+						nodeFunctionStatus = functionStatus }
+				end
+			end
+		end
 		return { ok = true, party = party, currentNode = currentNode, bossNodeId = bossNodeId,
 			percentCap = percentCap, gaugeReady = gaugeReady }
 	end
@@ -120,6 +157,28 @@ script ManualExplorationCommandDomainLogic extends Logic
 			party.deferredNodeId = ""
 			party.deferredNodeReason = ""
 			stop = "NODE_SKIPPED"
+		elseif command == "NODE_FUNCTION_CHOICE" then
+			if argument == "USE" then
+				-- The player chose to use the node function: clear the choice defer and fire it
+				-- through the same immediate path as the right-side button (claim/cooldown lifecycle
+				-- is reused). No extra turn is consumed — the arrival action covers it.
+				party.deferredNodeFunction = false
+				party.deferredNodeId = ""
+				party.deferredNodeReason = ""
+				stop = _ManualExplorationNodeDomainLogic:HandleNode(run, party)
+				log("DE-MANUAL NODE_FUNCTION_CHOICE_RESOLVED choice=USE party=" .. tostring(party.partyId)
+					.. " node=" .. tostring(party.nodeId) .. " stop=" .. tostring(stop))
+			else
+				-- The player chose to skip: only the choice defer is cleared. No claim, activity,
+				-- battle, cooldown, turn, or gauge is consumed; the right-side USE_NODE stays
+				-- available for a later manual trigger.
+				party.deferredNodeFunction = false
+				party.deferredNodeId = ""
+				party.deferredNodeReason = ""
+				stop = "USER_CHOICE"
+				log("DE-MANUAL NODE_FUNCTION_CHOICE_RESOLVED choice=SKIP party=" .. tostring(party.partyId)
+					.. " node=" .. tostring(party.nodeId))
+			end
 		elseif command == "REST" then
 			local restResult = _ManualExplorationPartyDomainLogic:ApplyRest(run, party, "REST_NODE")
 			if not restResult.ok then return restResult end
@@ -226,7 +285,7 @@ script ManualExplorationCommandDomainLogic extends Logic
 		local bossNodeId = validated.bossNodeId
 		local consumesTurn = command ~= "MINIGAME_COMPLETE" and command ~= "EVENT_CHOICE"
 			and command ~= "ENCOUNTER_CHOICE" and command ~= "OPEN_REST_PORTS" and command ~= "USE_CENTRAL_GATE"
-			and command ~= "SKIP_NODE"
+			and command ~= "SKIP_NODE" and command ~= "NODE_FUNCTION_CHOICE"
 		if consumesTurn then
 			_ManualExplorationRunDomainLogic:PrepareActionGauge(run, party)
 			party.actionGauge = math.max(0, (party.actionGauge or gaugeReady) - gaugeReady)

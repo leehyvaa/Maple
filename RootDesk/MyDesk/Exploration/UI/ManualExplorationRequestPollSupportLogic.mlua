@@ -192,6 +192,16 @@ script ManualExplorationRequestPollSupportLogic extends Logic
 				-- Invokes ChooseSquadEncounter with the value captured for this button.
 				view:ChooseSquadEncounter("RETREAT")
 			end)
+		view.Handlers.nodeFunctionChoiceYes = view.NodeFunctionChoiceYesButton.Entity:ConnectEvent(ButtonClickEvent,
+			function()
+				-- Invokes ChooseNodeFunctionChoice with the value captured for this button.
+				view:ChooseNodeFunctionChoice("USE")
+			end)
+		view.Handlers.nodeFunctionChoiceNo = view.NodeFunctionChoiceNoButton.Entity:ConnectEvent(ButtonClickEvent,
+			function()
+				-- Invokes ChooseNodeFunctionChoice with the value captured for this button.
+				view:ChooseNodeFunctionChoice("SKIP")
+			end)
 		_ManualExplorationMiniGameControllerLogic:WireTouchHandlers(view)
 	end
 
@@ -308,6 +318,16 @@ script ManualExplorationRequestPollSupportLogic extends Logic
 		if isvalid(view.EncounterRoot) then
 			view.EncounterRoot.Enable = false
 		end
+		if isvalid(view.NodeFunctionChoiceRoot) then
+			view.NodeFunctionChoiceRoot.Enable = false
+		end
+		view.NodeFunctionChoiceOpen = false
+		if isvalid(view.NodeFunctionChoiceYesButton) then
+			view.NodeFunctionChoiceYesButton.Enable = true
+		end
+		if isvalid(view.NodeFunctionChoiceNoButton) then
+			view.NodeFunctionChoiceNoButton.Enable = true
+		end
 		if isvalid(view.MiniGamePopup) then
 			view.MiniGamePopup.Enable = false
 		end
@@ -415,6 +435,12 @@ script ManualExplorationRequestPollSupportLogic extends Logic
 		view.EncounterAttackButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.encounterAttack)
 		view.EncounterCooperateButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.encounterCooperate)
 		view.EncounterRetreatButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.encounterRetreat)
+		if view.Handlers.nodeFunctionChoiceYes ~= nil then
+			view.NodeFunctionChoiceYesButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.nodeFunctionChoiceYes)
+		end
+		if view.Handlers.nodeFunctionChoiceNo ~= nil then
+			view.NodeFunctionChoiceNoButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.nodeFunctionChoiceNo)
+		end
 		view.SpikeDragSurface:DisconnectEvent(UITouchDownEvent, view.Handlers.spikeDown)
 		view.SpikeDragSurface:DisconnectEvent(UITouchDragEvent, view.Handlers.spikeDrag)
 		view.SpikeDragSurface:DisconnectEvent(UITouchUpEvent, view.Handlers.spikeUp)

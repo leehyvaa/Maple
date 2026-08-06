@@ -26,6 +26,18 @@ script ManualExplorationUILogic extends Logic
 
 	property boolean Action2ContextEnabled = true
 
+	property Entity NodeFunctionChoiceRoot = "03194204-ce3d-4b86-b6a5-2546d84287f7"
+
+	property TextGUIRendererComponent NodeFunctionChoiceTitle = "6179e251-54c4-426c-92ea-df8cb5621716"
+
+	property TextGUIRendererComponent NodeFunctionChoiceBody = "b3fc390e-5820-4847-bbc1-87e57f78b18d"
+
+	property ButtonComponent NodeFunctionChoiceYesButton = "1b62288a-8831-463f-8380-c405ecc327e4"
+
+	property ButtonComponent NodeFunctionChoiceNoButton = "08e19d3f-0558-49e2-98cf-f9ea2790d766"
+
+	property boolean NodeFunctionChoiceOpen = false
+
 	property ButtonComponent InventoryButton = "cd779511-35f5-49be-bd80-8024ac0d706b"
 
 	property Entity InventoryRoot = "9e8b5b13-62a5-4934-abe4-1f67bb4b323a"
@@ -635,6 +647,26 @@ script ManualExplorationUILogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method void RenderNodeFunctionChoice(table playerParty)
+		-- Delegates the node-function yes/no choice popup to its presenter logic.
+		_ManualExplorationNodeFunctionChoicePresenterLogic:RenderNodeFunctionChoice(self, playerParty)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ChooseNodeFunctionChoice(string choice)
+		-- Sends the node-function choice to the server. Locks the buttons until the request settles
+		-- so a double-click cannot double-submit; if SendCommand fails to start a request (still
+		-- IDLE), the buttons are restored immediately.
+		self.NodeFunctionChoiceYesButton.Enable = false
+		self.NodeFunctionChoiceNoButton.Enable = false
+		self:SendCommand("NODE_FUNCTION_CHOICE", choice)
+		if self.RequestPhase == "IDLE" then
+			self.NodeFunctionChoiceYesButton.Enable = true
+			self.NodeFunctionChoiceNoButton.Enable = true
+		end
+	end
+
+	@ExecSpace("ClientOnly")
 	method void RenderContextActions(string nodeType)
 		-- Updates client presentation state for render context actions.
 		local dto = _ManualExplorationMapViewPolicyLogic:BuildContextActions(self.Manual, nodeType)
@@ -843,10 +875,11 @@ script ManualExplorationUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void SetRunInteractionEnabled(boolean enabled)
-		-- Locks every map command until one owned request is ready and the local inventory overlay
-		-- is closed. Context actions additionally AND their per-action availability mask so a
-		-- node-function cooldown keeps the button disabled even while the run is interactive.
-		local interactionEnabled = enabled and not self.InventoryOpen
+		-- Locks every map command until one owned request is ready, the local inventory overlay is
+		-- closed, and no node-function choice popup is open. Context actions additionally AND their
+		-- per-action availability mask so a node-function cooldown keeps the button disabled even
+		-- while the run is interactive.
+		local interactionEnabled = enabled and not self.InventoryOpen and not self.NodeFunctionChoiceOpen
 		self:SetNodeButtonsEnabled(interactionEnabled)
 		self.Action1Button.Enable = interactionEnabled and self.Action1ContextEnabled
 		self.Action2Button.Enable = interactionEnabled and self.Action2ContextEnabled

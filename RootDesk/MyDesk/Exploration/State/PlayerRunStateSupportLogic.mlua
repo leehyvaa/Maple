@@ -633,6 +633,17 @@ script PlayerRunStateSupportLogic extends Logic
 		applied.rewardSummaryCandidate = candidate.candidate
 		manual.pendingRivalBattle = nil
 		data.run = transactionRun
+		if playerWon then
+			-- The player survived the rival battle and is still at the node: after the replay is
+			-- presented, the node function follows the same arrival rules — MONSTER/FARMING open
+			-- the yes/no choice popup, EVENT fires automatically, cooldown/busy show nothing.
+			local arrivalStop = _ManualExplorationNodeDomainLogic:HandlePlayerArrivalNode(manual, playerParty)
+			if arrivalStop ~= "RIVAL_REPLAY" and arrivalStop ~= "NONE" then
+				-- Keep applied.stopReason as RIVAL_REPLAY so the replay is presented first; the
+				-- persisted manual state carries the post-replay status for the next poll.
+				manual.stopReason = arrivalStop
+			end
+		end
 		log("DE-MANUAL RIVAL_PLUNDER_APPLIED battleKey=" .. tostring(keyResult.battleKey)
 			.. " outcome=" .. tostring(playerWon and "GAIN" or "LOSS")
 			.. " supply=" .. tostring(planned.plan.supplyAmount)

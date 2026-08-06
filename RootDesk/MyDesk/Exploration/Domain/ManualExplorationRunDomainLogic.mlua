@@ -613,6 +613,25 @@ script ManualExplorationRunDomainLogic extends Logic
 					party.discoveredNodeTypes[nodeId] = node ~= nil and node.nodeType or "UNKNOWN"
 				end
 			end
+			-- Normalize deferred node-function state for saved runs: a manual player's MONSTER/FARMING
+			-- NODE_FUNCTION_WAIT becomes the new NODE_FUNCTION_CHOICE when the function is available,
+			-- and clears entirely when it is not (no popup for cooldown/busy/depleted nodes). EVENT
+			-- WAIT stays (automatic resume). AUTO runs never convert.
+			if run.autoMode ~= true and party.partyId == run.playerPartyId
+				and party.deferredNodeFunction == true
+				and party.deferredNodeReason == "NODE_FUNCTION_WAIT"
+				and party.deferredNodeId == party.nodeId then
+				local status = _ManualExplorationNodeDomainLogic:GetNodeFunctionStatus(run, party, party.nodeId)
+				if _ManualExplorationNodeDomainLogic:IsManualChoiceNodeFunctionKind(status.kind) then
+					if status.available == true then
+						party.deferredNodeReason = "NODE_FUNCTION_CHOICE"
+					else
+						party.deferredNodeFunction = false
+						party.deferredNodeId = ""
+						party.deferredNodeReason = ""
+					end
+				end
+			end
 		end
 		return { ok = true, code = "OK" }
 	end
