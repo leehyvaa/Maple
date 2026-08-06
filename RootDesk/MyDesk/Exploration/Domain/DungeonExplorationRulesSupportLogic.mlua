@@ -284,12 +284,36 @@ script DungeonExplorationRulesSupportLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method void BuildApplyThemeAction(table partyIn, string themeId, string action)
+	method table BuildApplyThemeAction(table partyIn, string themeId, string action)
 		local party = partyIn
-		-- Performs apply theme action within the script's declared authority.
+		-- Preflights HP before publishing any theme, supply, reward, or trace mutation.
 		local rules = _ExplorationRuleCatalogLogic:GetThemeRules(themeId)
 		local normalizedAction = string.upper(action or "")
 		local actionPolicy = _ExplorationRuleCatalogLogic:GetAction(normalizedAction)
+		local hpDeltaBp = nil
+		if actionPolicy.consumesAction == true and rules.actionMaxHpDamageBp > 0 then
+			local environmentRate = self:BuildPartyExplorationModifier(party.snapshots or {},
+				"ENVIRONMENT_DAMAGE_RATE", themeId, normalizedAction)
+			hpDeltaBp = 0 - math.max(0, math.floor(
+				rules.actionMaxHpDamageBp * math.max(0, 1 + environmentRate)))
+		elseif actionPolicy.themeEffect == "REST_HEAL" then
+			hpDeltaBp = self:GetThemeRestHealingBp(themeId, normalizedAction)
+		end
+		local hpPlan = nil
+		if hpDeltaBp ~= nil then
+			hpPlan = _ExplorationPartyHpDomainLogic:BuildPartyHpDeltaPlan(party, hpDeltaBp)
+			if not hpPlan.ok then return hpPlan end
+		end
+		local postCombatCost = nil
+		if actionPolicy.themeEffect == "POST_COMBAT_SUPPLY" and rules.postCombatSupplyCost > 0 then
+			local postCombatFlat = self:BuildPartyExplorationModifier(party.snapshots or {},
+				"POST_COMBAT_SUPPLY_FLAT", themeId, "COMBAT_END")
+			postCombatCost = math.max(0, rules.postCombatSupplyCost + math.floor(postCombatFlat))
+		end
+		if hpPlan ~= nil then
+			local committed = _ExplorationPartyHpDomainLogic:CommitPartyHpDeltaPlan(party, hpPlan)
+			if not committed.ok then return committed end
+		end
 		party.themeRules = rules
 		party.themeAmbushBonusBp = rules.ambushBonusBp
 		party.themeGuardedAmbushBonusBp = rules.guardedAmbushBonusBp
@@ -297,64 +321,21 @@ script DungeonExplorationRulesSupportLogic extends Logic
 		party.gimmickDifficultyBp = rules.gimmickDifficultyBp
 		party.failedGimmickRewardQualityBp = rules.failedGimmickRewardQualityBp
 		party.lastThemeAction = normalizedAction
-		if _ExplorationRuleCatalogLogic:GetAction(normalizedAction).consumesAction == true and rules.actionMaxHpDamageBp > 0 then
-			local environmentRate = self:BuildPartyExplorationModifier(party.snapshots or {},
-				"ENVIRONMENT_DAMAGE_RATE",
-				themeId,
-				normalizedAction)
-			local adjustedDamageBp = math.max(0, math.floor(rules.actionMaxHpDamageBp * math.max(0, 1 + environmentRate)))
-			self:BuildApplyPartyHpDeltaBp(party, 0 - adjustedDamageBp)
-		end
-		if actionPolicy.themeEffect == "POST_COMBAT_SUPPLY" and rules.postCombatSupplyCost > 0 then
-			local postCombatFlat = self:BuildPartyExplorationModifier(party.snapshots or {},
-				"POST_COMBAT_SUPPLY_FLAT",
-				themeId,
-				"COMBAT_END")
-			party.supply = math.max(0,
-				(party.supply or 0) - math.max(0,
-				rules.postCombatSupplyCost + math.floor(postCombatFlat)))
-		elseif actionPolicy.themeEffect == "REST_HEAL" then
-			self:BuildApplyPartyHpDeltaBp(party, self:GetThemeRestHealingBp(themeId, normalizedAction))
+		if postCombatCost ~= nil then
+			party.supply = math.max(0, (party.supply or 0) - postCombatCost)
 		elseif actionPolicy.themeEffect == "REWARD_QUALITY" then
-			party.rewardQualityBp = math.min(party.rewardQualityBp or self:BasisPoints(), rules.failedGimmickRewardQualityBp)
+			party.rewardQualityBp = math.min(party.rewardQualityBp or self:BasisPoints(),
+				rules.failedGimmickRewardQualityBp)
 		elseif actionPolicy.themeEffect == "TRACE_DURATION" then
 			party.traceDuration = math.max(0, (party.traceDuration or 0) + rules.traceBonusTurns)
 		end
+		return { ok = true, code = "OK", appliedHpDeltaBp = hpDeltaBp or 0 }
 	end
 
 	@ExecSpace("ServerOnly")
-	method void BuildApplyPartyHpDeltaBp(table partyIn, integer deltaBp)
-		local party = partyIn
-		-- Keep the compact per-member HP map authoritative so the next headless battle starts
-		-- from the HP left by travel, traps, exhaustion, and rest instead of healing to full.
-		local memberTotalBp = 0
-		local memberCount = 0
-		if party.memberHpBp ~= nil then
-			for characterId, hpBp in pairs(party.memberHpBp) do
-				if characterId ~= "schemaVersion" and type(hpBp) == "number" then
-					local nextBp = self:ClampInteger(math.floor(hpBp + deltaBp), 0, self:BasisPoints())
-					party.memberHpBp[characterId] = nextBp
-					memberTotalBp += nextBp
-					memberCount += 1
-				end
-			end
-		end
-		if memberCount > 0 then
-			party.hpPercent = math.floor(memberTotalBp / memberCount) / self:BasisPointsPerPercent()
-		elseif party.hpPercent ~= nil then
-			party.hpPercent = math.max(0,
-			math.min(self:PercentFull(), party.hpPercent + deltaBp / self:BasisPointsPerPercent()))
-		end
-		for _, memberState in ipairs(party.memberStates or {}) do
-			local maximum = math.max(1, memberState.maxHp or 1)
-			local delta = 0
-			if deltaBp < 0 then
-				delta = -math.ceil(maximum * (0 - deltaBp) / self:BasisPoints())
-			else
-				delta = math.floor(maximum * deltaBp / self:BasisPoints())
-			end
-			memberState.hp = math.max(0, math.min(maximum, (memberState.hp or maximum) + delta))
-		end
+	method table BuildApplyPartyHpDeltaBp(table partyIn, integer deltaBp)
+		-- Delegates every exploration HP mutation to the authoritative per-member HP domain.
+		return _ExplorationPartyHpDomainLogic:ApplyPartyHpDeltaBp(partyIn, deltaBp)
 	end
 
 	@ExecSpace("ServerOnly")
@@ -583,6 +564,11 @@ script DungeonExplorationRulesSupportLogic extends Logic
 			count += 1
 		end
 		return count
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GetFrozenLayoutEncounter(string encounterId)
+		return _DungeonCatalogLogic:GetEncounter(encounterId)
 	end
 
 end

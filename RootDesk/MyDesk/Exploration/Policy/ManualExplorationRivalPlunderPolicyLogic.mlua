@@ -71,20 +71,53 @@ script ManualExplorationRivalPlunderPolicyLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method boolean IsRivalPlunderApplied(table run, string battleKey)
-		-- Queries the persisted exactly-once ledger without exposing it to clients.
-		return type(run) == "table" and type(run.rivalPlunderAppliedKeys) == "table"
-			and type(battleKey) == "string" and battleKey ~= ""
-			and run.rivalPlunderAppliedKeys[battleKey] == true
+	method table GetRivalPlunderOutcome(table run, string battleKey)
+		-- Reads legacy boolean or immutable schema-v2 outcome rows without exposing cargo internals to clients.
+		if type(run) ~= "table" or type(run.rivalPlunderAppliedKeys) ~= "table"
+			or type(battleKey) ~= "string" or battleKey == "" then return nil end
+		local value = run.rivalPlunderAppliedKeys[battleKey]
+		if value == true then return { schemaVersion = 1, legacyApplied = true, battleKey = battleKey } end
+		return type(value) == "table" and _AsyncSnapshotLogic:CopyValue(value) or nil
 	end
 
 	@ExecSpace("ServerOnly")
-	method void MarkRivalPlunderApplied(table run, string battleKey)
-		-- Marks a validated transfer in the same authoritative mutation as the cargo changes.
+	method boolean IsRivalPlunderApplied(table run, string battleKey)
+		-- Preserves the compatibility query while the ledger now stores immutable outcome rows.
+		return self:GetRivalPlunderOutcome(run, battleKey) ~= nil
+	end
+
+	@ExecSpace("ServerOnly")
+	method void MarkRivalPlunderApplied(table run, string battleKey, table plan)
+		-- Stores the validated immutable plan and public summary in the same authoritative cargo mutation.
 		if type(run.rivalPlunderAppliedKeys) ~= "table" then
-			run.rivalPlunderAppliedKeys = { schemaVersion = 1 }
+			run.rivalPlunderAppliedKeys = { schemaVersion = 2 }
 		end
-		run.rivalPlunderAppliedKeys[battleKey] = true
+		run.rivalPlunderAppliedKeys.schemaVersion = 2
+		run.rivalPlunderAppliedKeys[battleKey] = { schemaVersion = 2, battleKey = battleKey,
+			plan = _AsyncSnapshotLogic:CopyValue(plan), summary = { schemaVersion = 1, applied = true,
+				supplyAmount = plan.supplyAmount or 0, itemUnits = plan.itemUnits or 0 } }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ValidateRivalPlunderRetry(table run, table plan)
+		-- Reuses an immutable applied plan and rejects the same key with a different transfer payload.
+		local prior = self:GetRivalPlunderOutcome(run, plan.battleKey)
+		if prior == nil then return { ok = true, code = "OK", duplicate = false } end
+		if prior.legacyApplied == true then
+			return { ok = true, code = "OK", duplicate = true, plan = plan }
+		end
+		local priorPlan = prior.plan or {}
+		if priorPlan.winnerPartyId ~= plan.winnerPartyId or priorPlan.loserPartyId ~= plan.loserPartyId
+			or priorPlan.supplyAmount ~= plan.supplyAmount or priorPlan.itemUnits ~= plan.itemUnits then
+			return { ok = false, code = "RIVAL_PLUNDER_RETRY_MISMATCH" }
+		end
+		for _, resourceId in ipairs(_ManualRewardSummaryDomainLogic:GetOrderedResourceIds()) do
+			if type(priorPlan.resources) ~= "table" or type(plan.resources) ~= "table"
+				or priorPlan.resources[resourceId] ~= plan.resources[resourceId] then
+				return { ok = false, code = "RIVAL_PLUNDER_RETRY_MISMATCH" }
+			end
+		end
+		return { ok = true, code = "OK", duplicate = true, plan = priorPlan, summary = prior.summary }
 	end
 
 	@ExecSpace("ServerOnly")

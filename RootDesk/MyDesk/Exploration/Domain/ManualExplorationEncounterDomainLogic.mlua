@@ -136,7 +136,8 @@ script ManualExplorationEncounterDomainLogic extends Logic
 			return postStop or "NONE"
 		end
 		if detectionState == "RIVAL_ONLY" and rivalChoice == "ATTACK" then
-			self:StartRivalBattle(run, other, party, true)
+			local started = self:StartRivalBattle(run, other, party, true)
+			if not started.ok then return started.code end
 			party.pendingEncounter = { kind = "NONE" }
 			return "RIVAL_REPLAY"
 		end
@@ -166,12 +167,14 @@ script ManualExplorationEncounterDomainLogic extends Logic
 			return "SQUAD_ENCOUNTER"
 		end
 		if detectionState == "PLAYER_ONLY" and choice == "ATTACK" then
-			self:StartRivalBattle(run, party, other, true)
+			local started = self:StartRivalBattle(run, party, other, true)
+			if not started.ok then return started.code end
 			party.pendingEncounter = { kind = "NONE" }
 			return "RIVAL_REPLAY"
 		end
 		if detectionState == "RIVAL_ONLY" and rivalChoice == "ATTACK" then
-			self:StartRivalBattle(run, other, party, true)
+			local started = self:StartRivalBattle(run, other, party, true)
+			if not started.ok then return started.code end
 			party.pendingEncounter = { kind = "NONE" }
 			return "RIVAL_REPLAY"
 		end
@@ -203,6 +206,7 @@ script ManualExplorationEncounterDomainLogic extends Logic
 	method string SupportResolveAttackEncounterChoice(table run, table party, table other, table pending, string choice,
 			string rivalChoice, string postStop, integer mobilityDefault)
 		-- Implements the SupportResolveAttackEncounterChoice responsibility behind the manual exploration facade.
+		local started = nil
 		if choice == "RETREAT" and rivalChoice == "ATTACK" then
 			local retreatMobility = _DungeonExplorationRulesLogic:GetRetreatMobility(
 				party.snapshots or {}, run.dungeonTheme or "", party.mobility or mobilityDefault)
@@ -213,7 +217,7 @@ script ManualExplorationEncounterDomainLogic extends Logic
 				party.pendingEncounter = { kind = "NONE" }
 				return "RETREAT_SUCCESS"
 			end
-			self:StartRivalBattle(run, other, party, false)
+			started = self:StartRivalBattle(run, other, party, false)
 		elseif rivalChoice == "RETREAT" and choice == "ATTACK" then
 			local retreatMobility = _DungeonExplorationRulesLogic:GetRetreatMobility(
 				other.snapshots or {}, run.dungeonTheme or "", other.mobility or mobilityDefault)
@@ -224,12 +228,13 @@ script ManualExplorationEncounterDomainLogic extends Logic
 				party.pendingEncounter = { kind = "NONE" }
 				return postStop
 			end
-			self:StartRivalBattle(run, party, other, false)
+			started = self:StartRivalBattle(run, party, other, false)
 		elseif choice == "ATTACK" then
-			self:StartRivalBattle(run, party, other, false)
+			started = self:StartRivalBattle(run, party, other, false)
 		else
-			self:StartRivalBattle(run, other, party, false)
+			started = self:StartRivalBattle(run, other, party, false)
 		end
+		if started == nil or not started.ok then return started ~= nil and started.code or "RIVAL_BATTLE_INVALID" end
 		party.pendingEncounter = { kind = "NONE" }
 		return "RIVAL_REPLAY"
 	end
@@ -269,53 +274,59 @@ script ManualExplorationEncounterDomainLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method void StartRivalBattle(table runIn, table attackerIn, table defender, boolean ambush)
+	method table StartRivalBattle(table runIn, table attackerIn, table defender, boolean ambush)
 		local run = runIn
 		local attacker = attackerIn
 		local playerPartyId = run.playerPartyId
-		local playerParty = run.parties[playerPartyId]
 		local rivalParty = attacker.partyId == playerPartyId and defender or attacker
 		local ambushBonusBp = 0
 		local preBattleDamageBp = 0
+		local defenderDeltaPlan = nil
+		local rivalPreview = _AsyncSnapshotLogic:CopyValue(rivalParty)
 		if ambush then
 			ambushBonusBp = _DungeonExplorationRulesLogic:GetThemeAmbushBonusBp(
 				run.dungeonTheme or "", false, false)
 			preBattleDamageBp = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_RIVAL_AMBUSH_PRE_DAMAGE_BP")
-			_DungeonExplorationRulesLogic:ApplyPartyHpDeltaBp(defender, -preBattleDamageBp)
-			if attacker.partyId == playerPartyId then
-				attacker.ambushBonusBp = ambushBonusBp
+			defenderDeltaPlan = _ExplorationPartyHpDomainLogic:BuildPartyHpDeltaPlan(
+				defender, -preBattleDamageBp)
+			if not defenderDeltaPlan.ok then return defenderDeltaPlan end
+			if rivalParty.partyId == defender.partyId then
+				local previewPlan = _ExplorationPartyHpDomainLogic:BuildPartyHpDeltaPlan(
+					rivalPreview, -preBattleDamageBp)
+				if not previewPlan.ok then return previewPlan end
+				local previewCommit = _ExplorationPartyHpDomainLogic:CommitPartyHpDeltaPlan(
+					rivalPreview, previewPlan)
+				if not previewCommit.ok then return previewCommit end
 			end
 		end
-		local rivalSnapshots = _AsyncSnapshotLogic:CopyValue(rivalParty.snapshots or {})
-		for _, snapshot in ipairs(rivalSnapshots) do
-			local memberHpBp = rivalParty.memberHpBp ~= nil
-				and rivalParty.memberHpBp[snapshot.characterId] or nil
-			if memberHpBp ~= nil then
-				snapshot.currentHpBp = memberHpBp
-			end
-		end
+		local prepared = _ExplorationPartyHpDomainLogic:BuildCombatSnapshots(rivalPreview, nil)
+		if not prepared.ok then return prepared end
+		local rivalSnapshots = prepared.snapshots
 		if ambush and attacker.partyId ~= playerPartyId then
-			for _, snapshot in ipairs(rivalSnapshots) do
-				snapshot.rivalAmbushBonusBp = ambushBonusBp
-			end
+			for _, snapshot in ipairs(rivalSnapshots) do snapshot.rivalAmbushBonusBp = ambushBonusBp end
 		end
 		local policyResult = _ManualExplorationRivalPlunderPolicyLogic:EnsureRivalPlunderPolicy(run)
 		if not policyResult.ok then
 			log_error("DE-MANUAL RIVAL_PLUNDER_POLICY_REJECTED code=" .. tostring(policyResult.code))
+			return policyResult
+		end
+		if defenderDeltaPlan ~= nil then
+			local committed = _ExplorationPartyHpDomainLogic:CommitPartyHpDeltaPlan(defender, defenderDeltaPlan)
+			if not committed.ok then return committed end
+			if attacker.partyId == playerPartyId then attacker.ambushBonusBp = ambushBonusBp end
 		end
 		run.pendingRivalBattle = {
-			attackerPartyId = attacker.partyId,
-			defenderPartyId = defender.partyId,
+			attackerPartyId = attacker.partyId, defenderPartyId = defender.partyId,
 			rivalPartyId = rivalParty.partyId,
 			battleKey = _ManualExplorationRivalPlunderPolicyLogic:BuildRivalPlunderBattleKey(run, attacker, defender),
 			defenderSnapshots = rivalSnapshots,
 			rivalAmbushBonusBp = ambush and attacker.partyId ~= playerPartyId and ambushBonusBp or 0,
 			ambushAgainstPlayer = ambush and defender.partyId == playerPartyId,
 			ambushByPlayer = ambush and attacker.partyId == playerPartyId,
-			preBattleDamageBp = preBattleDamageBp
-		}
+			preBattleDamageBp = preBattleDamageBp }
 		log("DE-GDD10 RIVAL_BATTLE attacker=" .. attacker.partyId .. " defender=" .. defender.partyId
 			.. " ambush=" .. tostring(ambush) .. " preDamageBp=" .. tostring(preBattleDamageBp))
+		return { ok = true, code = "OK" }
 	end
 
 	@ExecSpace("ServerOnly")

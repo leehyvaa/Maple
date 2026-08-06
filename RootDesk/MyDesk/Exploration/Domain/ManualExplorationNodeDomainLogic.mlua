@@ -30,9 +30,10 @@ script ManualExplorationNodeDomainLogic extends Logic
 			return "NONE"
 		end
 		local nodeState = self:SupportEnsureNodeState(run, node)
-		local obstacleStop = _ManualExplorationActivityDomainLogic:ResolveObstacleGate(run, party, node.nodeId)
-		if obstacleStop ~= "" then
-			return obstacleStop
+		local obstacleResult = _ManualExplorationActivityDomainLogic:ResolveObstacleGate(run, party, node.nodeId)
+		if not obstacleResult.ok then return "FAILURE:" .. tostring(obstacleResult.code) end
+		if obstacleResult.stop ~= "" then
+			return obstacleResult.stop
 		end
 		local hiddenStop = self:SupportHandleHiddenBossNode(run, party, node)
 		if hiddenStop ~= "" then
@@ -158,7 +159,8 @@ script ManualExplorationNodeDomainLogic extends Logic
 		end
 		if encounter.handlerKind == "PORT" then
 			if party.portArrivalRested[party.nodeId] ~= true then
-				_ManualExplorationPartyDomainLogic:ApplyRest(run, party, "REST_NODE")
+				local restResult = _ManualExplorationPartyDomainLogic:ApplyRest(run, party, "REST_NODE")
+				if not restResult.ok then return "FAILURE:" .. tostring(restResult.code) end
 				party.portArrivalRested[party.nodeId] = true
 				log("DE-GDD10 PORT_ARRIVAL_REST party=" .. party.partyId .. " node=" .. party.nodeId
 					.. " supply=" .. tostring(party.supply))

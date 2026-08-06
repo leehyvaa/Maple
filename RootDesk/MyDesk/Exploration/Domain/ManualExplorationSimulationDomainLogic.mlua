@@ -86,9 +86,12 @@ script ManualExplorationSimulationDomainLogic extends Logic
 			runRulesVersion)
 		end
 		if not result.ok then
+			log_error("DE-NPC APPLY_FAILED party=" .. tostring(npc.partyId) .. " code=" .. tostring(result.code)
+				.. " node=" .. tostring(npc.nodeId))
 			run.stopReason = "SIMULATION_ERROR"
 			return { ok = false, code = result.code, run = run, stopReason = run.stopReason }
 		end
+		npc = run.parties[npc.partyId]
 		self:SupportResolveNpcStopReason(run, npc, result)
 		return { ok = true }
 	end

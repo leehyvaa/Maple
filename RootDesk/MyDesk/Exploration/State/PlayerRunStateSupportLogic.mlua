@@ -448,10 +448,7 @@ script PlayerRunStateSupportLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table SupportHandleManualCombatReplay(table dataIn, PlayerRunStateComponent runState, table appliedIn, table playerPartyIn, table currentNode, integer percentCap, integer percentFull, integer bpFull)
-		local data = dataIn
-		local applied = appliedIn
-		local playerParty = playerPartyIn
-		-- Runs the pending monster or rival battle replay and folds its outcome back into the run.
+		local data, applied, playerParty = dataIn, appliedIn, playerPartyIn
 		local replay = nil
 		if applied.stopReason ~= "REPLAY" and applied.stopReason ~= "RIVAL_REPLAY" then
 			return { ok = true, replay = replay, applied = applied }
@@ -472,27 +469,43 @@ script PlayerRunStateSupportLogic extends Logic
 			return { ok = true, replay = nil, applied = applied, duplicate = true, outcome = duplicate }
 		end
 		local rewardBefore = _ManualRewardSummaryDomainLogic:CaptureParty(playerParty)
-		local combatEncounter = self:SupportBuildManualCombatEncounter(data, applied, playerParty, currentNode, percentFull)
-		local battleSeed = data.run.seed + data.run.manual.turn
-		local currentBattleSnapshots = runState:BuildCurrentBattleSnapshots(playerParty, nil)
-		replay = _HeadlessCombatLogic:RunBattle(currentBattleSnapshots, combatEncounter, battleSeed)
+		local storedResolution = rivalBattleMeta ~= nil and rivalBattleMeta.resolution or nil
+		if storedResolution ~= nil and type(storedResolution.battle) == "table" then
+			replay = _AsyncSnapshotLogic:CopyValue(storedResolution.battle)
+		else
+			local combatEncounter = self:SupportBuildManualCombatEncounter(data, applied, playerParty, currentNode, percentFull)
+			local battleSeed = data.run.seed + data.run.manual.turn
+			local snapshotResult = runState:BuildCurrentBattleSnapshots(playerParty, nil)
+			if not snapshotResult.ok then return { ok = false, code = snapshotResult.code, version = data.version } end
+			replay = _HeadlessCombatLogic:RunBattle(snapshotResult.snapshots, combatEncounter, battleSeed)
+			if rivalBattleMeta ~= nil then
+				rivalBattleMeta.resolution = { schemaVersion = 1,
+					battle = _AsyncSnapshotLogic:CopyValue(replay),
+					publicSummary = { winner = replay.winner, endTick = replay.endTick,
+						partyDamageDealt = replay.partyDamageDealt or 0,
+						partyDamageTaken = replay.partyDamageTaken or 0 } }
+			end
+		end
 		replay.presentationKind = applied.stopReason == "RIVAL_REPLAY" and "RIVAL" or "MONSTER"
 		replay.ambushAgainstPlayer = rivalBattleMeta ~= nil and rivalBattleMeta.ambushAgainstPlayer == true
 		replay.ambushByPlayer = rivalBattleMeta ~= nil and rivalBattleMeta.ambushByPlayer == true
 		replay.preBattleDamageBp = rivalBattleMeta ~= nil and (rivalBattleMeta.preBattleDamageBp or 0) or 0
-		runState:ApplyBattleResultToParty(playerParty, replay)
-		data.run.combat = { status = "COMPLETE", winner = replay.winner,
-			resolutionMode = replay.resolutionMode or "HEADLESS_FULL",
-			resolutionRuleVersion = replay.simRuleVersion or "",
-			endTick = replay.endTick, rngDrawIndex = replay.rngDrawIndex }
-		data.run.winner = replay.winner
-		_DungeonExplorationRulesLogic:ApplyThemeAction(playerParty, data.run.dungeonTheme or "", "COMBAT_END")
+		if applied.stopReason ~= "RIVAL_REPLAY" then
+			local hpResult = runState:ApplyBattleResultToParty(playerParty, replay)
+			if not hpResult.ok then return { ok = false, code = hpResult.code, version = data.version } end
+			data.run.combat = { status = "COMPLETE", winner = replay.winner,
+				resolutionMode = replay.resolutionMode or "HEADLESS_FULL",
+				resolutionRuleVersion = replay.simRuleVersion or "",
+				endTick = replay.endTick, rngDrawIndex = replay.rngDrawIndex }
+			data.run.winner = replay.winner
+			local themeResult = _DungeonExplorationRulesLogic:ApplyThemeAction(
+				playerParty, data.run.dungeonTheme or "", "COMBAT_END")
+			if type(themeResult) == "table" and themeResult.ok == false then return { ok = false, code = themeResult.code, version = data.version } end
+		end
 		if applied.stopReason == "RIVAL_REPLAY" and data.run.manual.pendingRivalBattle ~= nil then
 			local rivalOutcome = self:SupportApplyRivalReplayOutcome(data, applied, playerParty, replay,
 				percentCap, rewardBefore)
-			if not rivalOutcome.ok then
-				return { ok = false, code = rivalOutcome.code, version = data.version }
-			end
+			if not rivalOutcome.ok then return { ok = false, code = rivalOutcome.code, version = data.version } end
 			applied = rivalOutcome.applied
 		else
 			applied = self:SupportApplyMonsterReplayOutcome(data, applied, playerParty, replay, percentFull, bpFull)
@@ -556,51 +569,52 @@ script PlayerRunStateSupportLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table SupportApplyRivalReplayOutcome(table data, table applied, table playerParty, table replay,
 			integer percentCap, table rewardBefore)
-		-- Applies deterministic two-party plunder before publishing one signed local-player summary candidate.
-		local manual = data.run.manual
-		local pending = manual.pendingRivalBattle
+		local transactionRun = _AsyncSnapshotLogic:CopyValue(data.run)
+		local manual, pending = transactionRun.manual, transactionRun.manual.pendingRivalBattle
+		playerParty = manual.parties[playerParty.partyId]
 		local rivalParty = manual.parties[pending.rivalPartyId or pending.defenderPartyId]
 		if rivalParty == nil then return { ok = false, code = "RIVAL_PLUNDER_PARTY_MISSING" } end
+		local hpResult = _ExplorationPartyHpDomainLogic:ApplyBattleResult(playerParty, replay, nil)
+		if not hpResult.ok then return hpResult end
+		transactionRun.combat = { status = "COMPLETE", winner = replay.winner, resolutionMode = replay.resolutionMode or "HEADLESS_FULL", resolutionRuleVersion = replay.simRuleVersion or "", endTick = replay.endTick, rngDrawIndex = replay.rngDrawIndex }
+		transactionRun.winner = replay.winner
+		local themeResult = _DungeonExplorationRulesLogic:ApplyThemeAction(playerParty, transactionRun.dungeonTheme or "", "COMBAT_END")
+		if type(themeResult) == "table" and themeResult.ok == false then return themeResult end
 		local policyResult = _ManualExplorationRivalPlunderPolicyLogic:EnsureRivalPlunderPolicy(manual)
 		if not policyResult.ok then return policyResult end
 		local keyResult = _ManualExplorationRivalPlunderPolicyLogic:EnsureRivalPlunderBattleKey(manual, pending)
 		if not keyResult.ok then return keyResult end
 		_ManualRewardSummaryDomainLogic:EnsureRecoveredResources(playerParty)
 		_ManualRewardSummaryDomainLogic:EnsureRecoveredResources(rivalParty)
-		if playerParty.recoveredResources.schemaVersion ~= 2 or rivalParty.recoveredResources.schemaVersion ~= 2 then
-			return { ok = false, code = "RIVAL_PLUNDER_CARGO_INVALID" }
-		end
-		if applied.rewardSummaryCandidate ~= nil then
-			return { ok = false, code = "REWARD_SUMMARY_CANDIDATE_COLLISION" }
-		end
+		if playerParty.recoveredResources.schemaVersion ~= 2 or rivalParty.recoveredResources.schemaVersion ~= 2 then return { ok = false, code = "RIVAL_PLUNDER_CARGO_INVALID" } end
+		if applied.rewardSummaryCandidate ~= nil then return { ok = false, code = "REWARD_SUMMARY_CANDIDATE_COLLISION" } end
 		local playerWon = replay.winner == "PARTY"
-		local duplicateDefeat = not playerWon
-			and _ExplorationCombatDefeatDomainLogic:GetProcessedCombatDefeat(manual, keyResult.battleKey) or nil
+		local duplicateDefeat = not playerWon and _ExplorationCombatDefeatDomainLogic:GetProcessedCombatDefeat(manual, keyResult.battleKey) or nil
 		if duplicateDefeat ~= nil then
 			applied.stopReason = duplicateDefeat.stopReason or "NONE"
 			manual.stopReason = applied.stopReason
 			manual.pendingRivalBattle = nil
+			data.run = transactionRun
 			return { ok = true, code = "OK", applied = applied }
 		end
-		local winner = playerWon and playerParty or rivalParty
-		local loser = playerWon and rivalParty or playerParty
-		local planned = _ManualExplorationRivalPlunderPolicyLogic:BuildRivalPlunderPlan(
-			manual, winner, loser, keyResult.battleKey)
+		local winner, loser = playerWon and playerParty or rivalParty, playerWon and rivalParty or playerParty
+		local priorPlunder = _ManualExplorationRivalPlunderPolicyLogic:GetRivalPlunderOutcome(manual, keyResult.battleKey)
+		local planned = _ManualExplorationRivalPlunderPolicyLogic:BuildRivalPlunderPlan(manual, winner, loser, keyResult.battleKey)
+		if planned.ok and priorPlunder ~= nil and priorPlunder.plan ~= nil then
+			local retry = _ManualExplorationRivalPlunderPolicyLogic:ValidateRivalPlunderRetry(manual, planned.plan)
+			if not retry.ok then return retry end
+			planned = { ok = true, code = "OK", plan = retry.plan or planned.plan, reused = retry.duplicate == true, summary = retry.summary }
+		end
 		if not planned.ok then return planned end
-		local rewardAfter = { recoveredResources = _ManualRewardSummaryDomainLogic:CreateRecoveredResources(),
-			supply = rewardBefore.supply, knowledge = rewardBefore.knowledge,
-			resourceScore = rewardBefore.resourceScore }
+		local rewardAfter = { recoveredResources = _ManualRewardSummaryDomainLogic:CreateRecoveredResources(), supply = rewardBefore.supply, knowledge = rewardBefore.knowledge, resourceScore = rewardBefore.resourceScore }
 		local transferSign = playerWon and 1 or -1
 		for _, resourceId in ipairs(_ManualRewardSummaryDomainLogic:GetOrderedResourceIds()) do
-			rewardAfter.recoveredResources[resourceId] = rewardBefore.recoveredResources[resourceId]
-				+ transferSign * planned.plan.resources[resourceId]
+			rewardAfter.recoveredResources[resourceId] = rewardBefore.recoveredResources[resourceId] + transferSign * planned.plan.resources[resourceId]
 		end
 		rewardAfter.supply += transferSign * planned.plan.supplyAmount
-		local candidate = _ManualRewardSummaryDomainLogic:BuildPlunderCandidate(
-			playerWon and "GAIN" or "LOSS", rewardBefore, rewardAfter)
+		local candidate = planned.reused == true and { ok = true, candidate = nil } or _ManualRewardSummaryDomainLogic:BuildPlunderCandidate(playerWon and "GAIN" or "LOSS", rewardBefore, rewardAfter)
 		if not candidate.ok then return candidate end
-		local transferred = _ManualExplorationActivityDomainLogic:ApplyRivalPlunderPlan(
-			manual, winner, loser, planned.plan)
+		local transferred = planned.reused == true and { ok = true, duplicate = true, plan = planned.plan, summary = planned.summary or priorPlunder.summary } or _ManualExplorationActivityDomainLogic:ApplyRivalPlunderPlan(manual, winner, loser, planned.plan)
 		if not transferred.ok then return transferred end
 		if playerWon then
 			rivalParty.state = "DEFEATED"
@@ -610,7 +624,7 @@ script PlayerRunStateSupportLogic extends Logic
 				+ _ExplorationRuleCatalogLogic:GetInteger("MANUAL_RIVAL_WIN_RESOURCE_GAIN")
 		else
 			local defeat = _ExplorationCombatDefeatDomainLogic:ApplyManualPlayerRegularCombatDefeat(
-				data.run, manual, playerParty, keyResult.battleKey, "RIVAL", "RIVAL_DEFEAT",
+				transactionRun, manual, playerParty, keyResult.battleKey, "RIVAL", "RIVAL_DEFEAT",
 				{ schemaVersion = 1, applied = true, supplyAmount = planned.plan.supplyAmount,
 					itemUnits = planned.plan.itemUnits })
 			if not defeat.ok then return defeat end
@@ -618,6 +632,7 @@ script PlayerRunStateSupportLogic extends Logic
 		end
 		applied.rewardSummaryCandidate = candidate.candidate
 		manual.pendingRivalBattle = nil
+		data.run = transactionRun
 		log("DE-MANUAL RIVAL_PLUNDER_APPLIED battleKey=" .. tostring(keyResult.battleKey)
 			.. " outcome=" .. tostring(playerWon and "GAIN" or "LOSS")
 			.. " supply=" .. tostring(planned.plan.supplyAmount)
@@ -627,8 +642,8 @@ script PlayerRunStateSupportLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table SupportApplyMonsterReplayOutcome(table data, table applied, table playerParty, table replay, integer percentFull, integer bpFull)
-		-- Preserves the support API while the combat-defeat domain owns the cohesive replay transition.
 		return _ExplorationCombatDefeatDomainLogic:ApplyManualMonsterReplayOutcome(
 			data, applied, playerParty, replay, percentFull, bpFull)
 	end
+
 end

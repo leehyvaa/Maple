@@ -105,6 +105,10 @@ function algorithmNumberReason(relative, methodName, line) {
 }
 
 function protocolNumberReason(relative, line, methodName) {
+	if (relative.endsWith("/Exploration/Domain/ExplorationCombatDefeatDomainLogic.mlua")
+		&& /^(?:CreateLegacyCombatDefeatPolicy|CreateCombatDefeatPolicy)$/.test(methodName)) {
+		return "versioned-persisted-policy-contract";
+	}
 	if (relative.endsWith("/CoreSchemaLogic.mlua")
 		&& /^(?:OperationIdMinimumLength|OperationIdMaximumLength|ManualCommandMaximumLength|ManualArgumentMaximumLength|StableIdMaximumLength)$/.test(methodName)) {
 		return "persisted-schema-boundary";

@@ -94,21 +94,72 @@ script ManualExplorationPartyDomainLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method void ApplyRest(table run, table partyIn, string restKind)
-		local party = partyIn
-		-- Applies rest recovery and arms the next-combat ambush modifier when the rest was unsafe.
+	method table CreateWaitRecoveryPolicy()
+		-- Freezes WAIT recovery values for deterministic active-run behavior.
+		return { schemaVersion = 1, normalHealBp = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_WAIT_HEAL_BP"),
+			restNodeHealBp = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_REST_NODE_WAIT_HEAL_BP") }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table EnsureWaitRecoveryPolicy(table run)
+		-- Backfills only a missing WAIT policy and rejects malformed persisted values.
+		if type(run) ~= "table" then return { ok = false, code = "WAIT_RECOVERY_RUN_INVALID" } end
+		if run.waitRecoveryPolicy == nil then run.waitRecoveryPolicy = self:CreateWaitRecoveryPolicy() end
+		local policy = run.waitRecoveryPolicy
+		if type(policy) ~= "table" or policy.schemaVersion ~= 1 then
+			return { ok = false, code = "WAIT_RECOVERY_POLICY_INVALID" }
+		end
+		local bpFull = _FixedPointMathLogic:BasisPointsFull()
+		for _, value in ipairs({ policy.normalHealBp, policy.restNodeHealBp }) do
+			if type(value) ~= "number" or value < 0 or value > bpFull or value ~= math.floor(value) then
+				return { ok = false, code = "WAIT_RECOVERY_POLICY_INVALID" }
+			end
+		end
+		return { ok = true, code = "OK", policy = policy }
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer ApplyRecoveryAttenuation(table run, table party, integer healingBp)
+		-- Applies weekly reduced-rest and exhaustion healing multipliers to one recovery amount.
 		local bpFull = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_BP_FULL")
-		local restMode = restKind == "WATCH" and "WATCH_REST" or (restKind == "FULL" and "FULL_REST" or "REST_NODE")
-		local healingBp = _DungeonExplorationRulesLogic:GetThemeRestHealingBp(run.dungeonTheme or "", restMode)
+		local adjustedBp = healingBp
 		if run.environment.weeklyMutation ~= nil and run.environment.weeklyMutation.restHealingReduced == true then
-			healingBp = math.floor(healingBp
+			adjustedBp = math.floor(adjustedBp
 				* _ExplorationRuleCatalogLogic:GetInteger("MANUAL_WEEKLY_REST_HEALING_PERCENT")
 				/ _ExplorationRuleCatalogLogic:GetInteger("MANUAL_PERCENT_FULL"))
 		end
 		local exhaustionHealingBp = party.exhaustionPenalty ~= nil
 			and (party.exhaustionPenalty.healingBp or bpFull) or bpFull
-		local appliedBp = math.floor(healingBp * exhaustionHealingBp / bpFull)
-		_DungeonExplorationRulesLogic:ApplyPartyHpDeltaBp(party, appliedBp)
+		return math.floor(adjustedBp * exhaustionHealingBp / bpFull)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ApplyWaitRecovery(table run, table party)
+		-- Heals each member once without invoking REST supply, claims, prompts, ambush, or node functions.
+		local frozen = self:EnsureWaitRecoveryPolicy(run)
+		if not frozen.ok then return frozen end
+		local node = _ExplorationRunQueryLogic:GetNodeForRun(run, party.nodeId)
+		local baseBp = node ~= nil and node.nodeType == "REST"
+			and frozen.policy.restNodeHealBp or frozen.policy.normalHealBp
+		local appliedBp = self:ApplyRecoveryAttenuation(run, party, baseBp)
+		local result = _DungeonExplorationRulesLogic:ApplyPartyHpDeltaBp(party, appliedBp)
+		if result.ok then
+			log("DE-MANUAL WAIT_HEAL nodeType=" .. tostring(node ~= nil and node.nodeType or "UNKNOWN")
+				.. " appliedBp=" .. tostring(appliedBp))
+		end
+		return result
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ApplyRest(table run, table partyIn, string restKind)
+		local party = partyIn
+		-- Applies rest recovery and arms the next-combat ambush modifier when the rest was unsafe.
+		-- Returns a structured HP envelope so the caller can propagate member-HP failures.
+		local restMode = restKind == "WATCH" and "WATCH_REST" or (restKind == "FULL" and "FULL_REST" or "REST_NODE")
+		local healingBp = _DungeonExplorationRulesLogic:GetThemeRestHealingBp(run.dungeonTheme or "", restMode)
+		local appliedBp = self:ApplyRecoveryAttenuation(run, party, healingBp)
+		local hpResult = _DungeonExplorationRulesLogic:ApplyPartyHpDeltaBp(party, appliedBp)
+		if not hpResult.ok then return hpResult end
 		if restKind == "REST_NODE" then
 			if party.restSupplyClaimed[party.nodeId] ~= true then
 				party.supply = math.min(party.maxSupply
@@ -126,6 +177,7 @@ script ManualExplorationPartyDomainLogic extends Logic
 		else
 			party.ambushBonusBp = _DungeonExplorationRulesLogic:GetThemeAmbushBonusBp(run.dungeonTheme or "", false, false)
 		end
+		return { ok = true, code = "OK", appliedBp = appliedBp }
 	end
 
 	@ExecSpace("ServerOnly")
@@ -166,6 +218,16 @@ script ManualExplorationPartyDomainLogic extends Logic
 				party.discoveredNodeTypes[nodeId] = node ~= nil and node.nodeType or "UNKNOWN"
 			end
 		end
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer GetPartySchemaMobility(table party, string themeId)
+		return _DungeonExplorationRulesLogic:GetPartyMobility(party.snapshots or {}, themeId)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GetPartySchemaExhaustionPenalty(table party)
+		return _DungeonExplorationRulesLogic:GetExhaustionPenalty(party.exhaustionCount)
 	end
 
 end

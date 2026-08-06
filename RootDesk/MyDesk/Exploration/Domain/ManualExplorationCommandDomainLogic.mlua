@@ -112,17 +112,22 @@ script ManualExplorationCommandDomainLogic extends Logic
 			party.deferredNodeReason = ""
 			stop = "NODE_SKIPPED"
 		elseif command == "REST" then
-			_ManualExplorationPartyDomainLogic:ApplyRest(run, party, "REST_NODE")
+			local restResult = _ManualExplorationPartyDomainLogic:ApplyRest(run, party, "REST_NODE")
+			if not restResult.ok then return restResult end
 			stop = "USER_CHOICE"
 		elseif command == "WATCH_REST" then
-			_ManualExplorationPartyDomainLogic:ApplyRest(run, party, "WATCH")
+			local restResult = _ManualExplorationPartyDomainLogic:ApplyRest(run, party, "WATCH")
+			if not restResult.ok then return restResult end
 		elseif command == "FULL_REST" then
-			_ManualExplorationPartyDomainLogic:ApplyRest(run, party, "FULL")
+			local restResult = _ManualExplorationPartyDomainLogic:ApplyRest(run, party, "FULL")
+			if not restResult.ok then return restResult end
 		elseif command == "AMBUSH_DEFEND" then
 			party.defensePrepared = true
 		elseif command == "WAIT" then
 			party.trace = math.max(0, party.trace
 				- _ExplorationRuleCatalogLogic:GetInteger("MANUAL_WAIT_TRACE_REDUCTION"))
+			local waitRecovery = _ManualExplorationPartyDomainLogic:ApplyWaitRecovery(run, party)
+			if not waitRecovery.ok then return { ok = false, code = waitRecovery.code } end
 		elseif command == "REMOVE_TRACE" then
 			_ManualExplorationPartyDomainLogic:ReduceOwnTrace(run, party,
 				_ExplorationRuleCatalogLogic:GetInteger("MANUAL_REMOVE_TRACE_TURN_REDUCTION"))
@@ -161,6 +166,10 @@ script ManualExplorationCommandDomainLogic extends Logic
 			party.state = "RETIRED"
 			stop = "SETTLEMENT"
 		end
+		local failurePrefix = "FAILURE:"
+		if string.sub(stop or "", 1, string.len(failurePrefix)) == failurePrefix then
+			return { ok = false, code = string.sub(stop, string.len(failurePrefix) + 1) }
+		end
 		return { ok = true, stop = stop }
 	end
 
@@ -195,8 +204,8 @@ script ManualExplorationCommandDomainLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table ApplyCommand(table runIn, string partyId, string command, string argument, integer graphSchemaVersion, string runRuleVersion, string runRulesVersion)
-		local run = runIn
-		-- Validates and applies one command to exactly one RunPartyState.
+		local run = _AsyncSnapshotLogic:CopyValue(runIn)
+		-- Validates and applies one command on a copy so any failure leaves the source aggregate untouched.
 		local validated = self:ValidateApplyCommandPreconditions(run, partyId, command, argument,
 			graphSchemaVersion, runRuleVersion, runRulesVersion)
 		if not validated.ok then
@@ -222,7 +231,9 @@ script ManualExplorationCommandDomainLogic extends Logic
 		local stop = actionResult.stop
 		if consumesTurn then
 			if command ~= "REST" and command ~= "WATCH_REST" and command ~= "FULL_REST" then
-				_DungeonExplorationRulesLogic:ApplyThemeAction(party, run.dungeonTheme or "", command)
+				local themeResult = _DungeonExplorationRulesLogic:ApplyThemeAction(
+					party, run.dungeonTheme or "", command)
+				if not themeResult.ok then return self:Failure(themeResult.code, runIn) end
 			end
 			_ManualExplorationPartyDomainLogic:ApplyExhaustionIfNeeded(run, party)
 			_ManualExplorationEncounterDomainLogic:UpdateAlliances(run, party.partyId)
@@ -238,7 +249,8 @@ script ManualExplorationCommandDomainLogic extends Logic
 		end
 		self:AppendTrace(run, partyId, command, argument, stop)
 		run.stopReason = stop
-		return { ok = true, code = "OK", run = run, stopReason = stop,
+		self:ReplaceTableContents(runIn, run)
+		return { ok = true, code = "OK", run = runIn, stopReason = stop,
 			rewardSummaryCandidate = actionResult.rewardSummaryCandidate }
 	end
 
@@ -334,6 +346,15 @@ script ManualExplorationCommandDomainLogic extends Logic
 	method table Failure(string code, table run)
 		-- Returns a non-mutating command failure envelope.
 		return { ok = false, code = code, run = run, stopReason = run.stopReason }
+	end
+
+	@ExecSpace("ServerOnly")
+	method void ReplaceTableContents(table target, table source)
+		-- Commits one validated manual-command transaction while preserving aggregate identity.
+		local keys = {}
+		for key, _ in pairs(target) do table.insert(keys, key) end
+		for _, key in ipairs(keys) do target[key] = nil end
+		for key, value in pairs(source) do target[key] = value end
 	end
 
 end

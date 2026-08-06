@@ -238,8 +238,7 @@ script ManualExplorationMapViewPolicyLogic extends Logic
 			.. "  ·  " .. tostring(manual.graph ~= nil and (manual.graph.graphId or "") or "")
 		-- ProjectClientPlayerParty supplies canonical domain defaults; this view owns no duplicate balance fallback.
 		local gauge = "HP "
-			.. tostring(math.floor(party.hpPercent
-			or 0))
+			.. tostring(math.floor(party.averageMemberHpPercent or party.hpPercent or 0))
 			.. _PresentationCopyCatalogLogic:Text("ui.manual.039")
 			.. tostring(party.supply)
 			.. "/" .. tostring(party.maxSupply or 0)
@@ -264,10 +263,12 @@ script ManualExplorationMapViewPolicyLogic extends Logic
 					or 0)
 					.. _PresentationCopyCatalogLogic:Text("ui.manual.049"))
 					or "")
-			.. "  ·  " .. _PresentationCopyCatalogLogic:Text("ui.manual.155") .. " "
-			.. tostring(defeat.count or party.combatDefeatCount or 0) .. "/"
-			.. tostring(defeat.limit or party.combatDefeatLimit or 0)
-		if (lastDefeat.count or 0) > 0 then
+		if defeat.policyKind == "LEGACY_COUNTER" then
+			gauge = gauge .. "  ·  " .. _PresentationCopyCatalogLogic:Text("ui.manual.155") .. " "
+				.. tostring(defeat.count or party.combatDefeatCount or 0) .. "/"
+				.. tostring(defeat.limit or party.combatDefeatLimit or 0)
+		end
+		if (lastDefeat.kind or "") ~= "" then
 			local kindLabel = lastDefeat.kind == "RIVAL"
 				and _PresentationCopyCatalogLogic:Text("ui.manual.157")
 				or _PresentationCopyCatalogLogic:Text("ui.manual.158")
@@ -276,9 +277,11 @@ script ManualExplorationMapViewPolicyLogic extends Logic
 				.. " / " .. _PresentationCopyCatalogLogic:Text("ui.manual.160") .. " "
 				.. tostring(math.floor((defeat.recoveryHpBp or 0)
 					/ _FixedPointMathLogic:BasisPointsPerPercent())) .. "%"
-			if #(defeat.injuryCauses or {}) > 0 then
-				gauge = gauge .. " / " .. _PresentationCopyCatalogLogic:Text("ui.manual.161")
-			end
+			if defeat.policyKind == "INJURY_GATED" then gauge = gauge .. " / " .. _PresentationCopyCatalogLogic:Text("ui.manual.164") .. " " .. tostring(lastDefeat.newLightCount or 0)
+				.. " / " .. _PresentationCopyCatalogLogic:Text("ui.manual.165") .. " "
+				.. tostring(lastDefeat.preExistingInjuryCount or 0) end
+			if #(defeat.injuryCauses or {}) > 0 then gauge = gauge .. " / "
+				.. _PresentationCopyCatalogLogic:Text("ui.manual.161") end
 			local plunder = lastDefeat.plunder or {}
 			if plunder.applied == true then
 				gauge = gauge .. " / " .. _PresentationCopyCatalogLogic:Text("ui.manual.162") .. " "

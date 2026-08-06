@@ -97,6 +97,7 @@ script ManualExplorationRunDomainLogic extends Logic
 			decisionTrace = { { turn = 0, partyId = "SYSTEM",
 				command = "RUN_START", argument = "", stop = "NONE" } },
 			combatDefeatPolicy = _ExplorationCombatDefeatDomainLogic:CreateCombatDefeatPolicy(),
+			waitRecoveryPolicy = _ManualExplorationPartyDomainLogic:CreateWaitRecoveryPolicy(),
 			processedCombatDefeatKeys = { schemaVersion = 1 },
 			pendingInjuryCauses = { schemaVersion = 1 },
 			rivalPlunderAppliedKeys = { schemaVersion = 1 },
@@ -124,7 +125,9 @@ script ManualExplorationRunDomainLogic extends Logic
 		local partyMin = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_PARTY_COUNT_MIN")
 		local partyMax = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_PARTY_COUNT_MAX")
 		local partyCount = math.max(partyMin, math.min(math.min(partyMax, #startNodes), requestedPartyCount))
-		local built = self:SupportBuildRunParties(seed, playerSnapshots, rivalSnapshots, startNodes, partyCount)
+		local builtResult = self:SupportBuildRunParties(seed, playerSnapshots, rivalSnapshots, startNodes, partyCount)
+		if not builtResult.ok then return builtResult end
+		local built = builtResult.built
 		local run = self:BuildInitialRunState({ seed = seed,
 			graphSchemaVersion = graphSchemaVersion,
 			runRuleVersion = runRuleVersion,
@@ -139,32 +142,26 @@ script ManualExplorationRunDomainLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table BuildInitialPartyState(table initialPartyRequest)
-		-- Party DTO contract: identity/source, position/state, gauges, combat snapshots, encounter, rewards, and discovery.
 		local startNodeId = initialPartyRequest.startNodeId
-		return { partyId = initialPartyRequest.partyId,
-			ownerKind = initialPartyRequest.sourceKind, sourceKind = initialPartyRequest.sourceKind,
-			displayName = initialPartyRequest.displayName,
+		local fullHp = _ExplorationPartyHpDomainLogic:BuildFullMemberHpMap(initialPartyRequest.snapshots)
+		if not fullHp.ok then return fullHp end
+		return { ok = true, code = "OK", party = { partyId = initialPartyRequest.partyId,
+			ownerKind = initialPartyRequest.sourceKind, sourceKind = initialPartyRequest.sourceKind, displayName = initialPartyRequest.displayName,
 			nodeId = startNodeId, lastNodeId = startNodeId,
-			state = "ACTIVE",
-			supply = initialPartyRequest.startingSupply, maxSupply = initialPartyRequest.startingSupply,
+			state = "ACTIVE", supply = initialPartyRequest.startingSupply, maxSupply = initialPartyRequest.startingSupply,
 			mobility = initialPartyRequest.partyMobility, actionGauge = initialPartyRequest.gaugeReady,
 			revealAdjacentLinkRisk = initialPartyRequest.revealAdjacentLinkRisk,
-			hpPercent = initialPartyRequest.percentCap, combatDefeatCount = 0, exhaustionCount = 0,
+			hpPercent = initialPartyRequest.percentCap, averageMemberHpPercent = initialPartyRequest.percentCap, memberHpBp = fullHp.memberHpBp, exhaustionCount = 0,
 			exhaustionPenalty = { powerBp = initialPartyRequest.bpFull, healingBp = initialPartyRequest.bpFull },
-			knowledge = 0, trace = 0, detection = 0,
-			allianceId = "", snapshots = initialPartyRequest.snapshots, commandIndex = 0,
-			pendingActivity = { kind = "NONE" }, resourceScore = 0, resourceClears = 0, rareResourceCount = 0,
-			recoveredResources = _ManualRewardSummaryDomainLogic:CreateRecoveredResources(),
-			monsterKills = 0, rewardEligibleMonsterKills = 0, repeatMonsterKills = 0,
-			pendingEncounter = { kind = "NONE" }, deferredNodeFunction = false,
-			deferredNodeId = "", deferredNodeReason = "",
-			restSupplyClaimed = { schemaVersion = 1 },
-			portArrivalRested = { schemaVersion = 1 },
-			knownPortNodes = { schemaVersion = 1 },
+			knowledge = 0, trace = 0, detection = 0, allianceId = "", snapshots = initialPartyRequest.snapshots, commandIndex = 0,
+			pendingActivity = { kind = "NONE" }, resourceScore = 0, resourceClears = 0, rareResourceCount = 0, recoveredResources = _ManualRewardSummaryDomainLogic:CreateRecoveredResources(),
+			monsterKills = 0, rewardEligibleMonsterKills = 0, repeatMonsterKills = 0, pendingEncounter = { kind = "NONE" }, deferredNodeFunction = false,
+			deferredNodeId = "", deferredNodeReason = "", restSupplyClaimed = { schemaVersion = 1 },
+			portArrivalRested = { schemaVersion = 1 }, knownPortNodes = { schemaVersion = 1 },
 			trapChecks = { schemaVersion = 1 },
 			bossEngaged = false, bossContributionBp = 0, bossRewardEligible = false,
 			visited = { schemaVersion = 1, [startNodeId] = true },
-			discoveredNodeTypes = { schemaVersion = 1, [startNodeId] = "START" } }
+			discoveredNodeTypes = { schemaVersion = 1, [startNodeId] = "START" } } }
 	end
 
 	@ExecSpace("ServerOnly")
@@ -200,16 +197,18 @@ script ManualExplorationRunDomainLogic extends Logic
 				or (sourceKind == "GENERATED"
 					and _SystemTextCatalogLogic:Format("dungeon.generated_squad_name", { index = index - 1 })
 					or _SystemTextCatalogLogic:Get("dungeon.rival_squad"))
-			parties[partyId] = self:BuildInitialPartyState({ partyId = partyId,
+			local partyResult = self:BuildInitialPartyState({ partyId = partyId,
 				sourceKind = sourceKind, displayName = displayName, startNodeId = startNodeId,
 				startingSupply = startingSupply, partyMobility = partyMobility, gaugeReady = gaugeReady,
 				revealAdjacentLinkRisk = _DungeonExplorationRulesLogic:HasPartyExplorationFlag(
 					snapshots, "REVEAL_ADJACENT_LINK_RISK", "", "INFORMATION"),
 				percentCap = percentCap, bpFull = bpFull, snapshots = snapshots })
+			if not partyResult.ok then return partyResult end
+			parties[partyId] = partyResult.party
 			table.insert(partyOrder, partyId)
 		end
-		return { parties = parties, partyOrder = partyOrder, userRivalCount = userRivalCount,
-			generatedRivalCount = generatedRivalCount }
+		return { ok = true, code = "OK", built = { parties = parties, partyOrder = partyOrder,
+			userRivalCount = userRivalCount, generatedRivalCount = generatedRivalCount } }
 	end
 
 	@ExecSpace("ServerOnly")
@@ -222,7 +221,7 @@ script ManualExplorationRunDomainLogic extends Logic
 			local node = run.frozenNodeLayout[nodeId]
 			local encounterId = node ~= nil and (node.encounterId or "") or ""
 			if encounterId ~= "" and run.frozenEncounterLayout[encounterId] == nil then
-				local encounter = _DungeonCatalogLogic:GetEncounter(encounterId)
+				local encounter = _DungeonExplorationRulesSupportLogic:GetFrozenLayoutEncounter(encounterId)
 				if encounter == nil or not _DungeonCatalogLogic:ValidateNodeHandler(node, encounter) then
 					return { ok = false, code = "NODE_LAYOUT_HANDLER_INVALID" }
 				end
@@ -446,7 +445,8 @@ script ManualExplorationRunDomainLogic extends Logic
 		if not self:EnsureRunGraphPresentation(run) then return false end
 		self:EnsureRunEnvironmentSchema(run)
 
-		self:EnsureRunPartySchema(run)
+		local partySchema = self:EnsureRunPartySchema(run)
+		if not partySchema.ok then return false end
 
 		if migrated then
 			log("DE-MANUAL GRAPH_MIGRATED version=" .. tostring(graphSchemaVersion))
@@ -455,35 +455,31 @@ script ManualExplorationRunDomainLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method void EnsureRunPartySchema(table run)
+	method table EnsureRunPartySchema(table run)
 		-- Backfills per-party action, reward, visibility, and encounter fields required by current rules.
 		local gaugeReadyDefault = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_ACTION_GAUGE_READY")
 		local percentCapDefault = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_PARTY_PERCENT_CAP")
-		local bpFull = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_BP_FULL")
+		local waitPolicy = _ManualExplorationPartyDomainLogic:EnsureWaitRecoveryPolicy(run)
+		if not waitPolicy.ok then return waitPolicy end
 		local defeatPolicy = _ExplorationCombatDefeatDomainLogic:EnsureCombatDefeatPolicy(run)
 		if not defeatPolicy.ok then
 			log_error("DE-COMBAT DEFEAT_POLICY_INVALID code=" .. tostring(defeatPolicy.code))
+			return { ok = false, code = defeatPolicy.code }
 		end
 		for _, partyId in ipairs(run.partyOrder or {}) do
 			local party = run.parties[partyId]
-			if party.pendingActivity == nil then
-				party.pendingActivity = { kind = "NONE" }
-			end
+			if party.pendingActivity == nil then party.pendingActivity = { kind = "NONE" } end
 			_ManualExplorationActivityDomainLogic:EnsureActivityToken(party.pendingActivity)
-			if party.pendingEncounter == nil then
-				party.pendingEncounter = { kind = "NONE" }
-			end
+			if party.pendingEncounter == nil then party.pendingEncounter = { kind = "NONE" } end
 			party.lastNodeId = party.lastNodeId or party.nodeId
-			party.mobility = _DungeonExplorationRulesLogic:GetPartyMobility(party.snapshots or {}, run.dungeonTheme)
+			party.mobility = _ManualExplorationPartyDomainLogic:GetPartySchemaMobility(party, run.dungeonTheme)
 			party.actionGauge = party.actionGauge or gaugeReadyDefault
 			party.hpPercent = party.hpPercent or percentCapDefault
-			if party.combatDefeatCount == nil then party.combatDefeatCount = 0 end
+			if defeatPolicy.policy.algorithm == "player-combat-defeat-v1" and party.combatDefeatCount == nil then party.combatDefeatCount = 0 end
 			party.exhaustionCount = party.exhaustionCount or 0
 			party.exhaustionPenalty = party.exhaustionPenalty
-				or _DungeonExplorationRulesLogic:GetExhaustionPenalty(party.exhaustionCount)
-			if party.deferredNodeFunction == nil then
-				party.deferredNodeFunction = false
-			end
+				or _ManualExplorationPartyDomainLogic:GetPartySchemaExhaustionPenalty(party)
+			if party.deferredNodeFunction == nil then party.deferredNodeFunction = false end
 			party.deferredNodeId = party.deferredNodeId or ""
 			party.deferredNodeReason = party.deferredNodeReason or ""
 			party.restSupplyClaimed = party.restSupplyClaimed or { schemaVersion = 1 }
@@ -494,9 +490,7 @@ script ManualExplorationRunDomainLogic extends Logic
 			party.resourceClears = party.resourceClears or 0
 			party.rareResourceCount = party.rareResourceCount or 0
 			party.monsterKills = party.monsterKills or 0
-			if party.rewardEligibleMonsterKills == nil then
-				party.rewardEligibleMonsterKills = party.monsterKills
-			end
+			if party.rewardEligibleMonsterKills == nil then party.rewardEligibleMonsterKills = party.monsterKills end
 			party.repeatMonsterKills = party.repeatMonsterKills or 0
 			if party.monsterRewardLedger ~= nil then
 				local migratedLedger = {}
@@ -505,20 +499,15 @@ script ManualExplorationRunDomainLogic extends Logic
 				end
 				party.monsterRewardLedger = #migratedLedger > 0 and migratedLedger or nil
 			end
-			party.memberHpBp = party.memberHpBp or { schemaVersion = 1 }
-			if party.bossEngaged == nil then
-				party.bossEngaged = false
+			local hpMigration = _ExplorationPartyHpDomainLogic:EnsurePartyHp(party, false)
+			if not hpMigration.ok then
+				log_error("DE-COMBAT MEMBER_HP_MIGRATION_FAILED code=" .. tostring(hpMigration.code))
+				return { ok = false, code = hpMigration.code }
 			end
+			if party.bossEngaged == nil then party.bossEngaged = false end
 			party.bossContributionBp = party.bossContributionBp or 0
-			if party.bossRewardEligible == nil then
-				party.bossRewardEligible = false
-			end
+			if party.bossRewardEligible == nil then party.bossRewardEligible = false end
 			party.visionRadius = _ManualExplorationPartyDomainLogic:GetPartyVisionRadius(run, party)
-			for _, snapshot in ipairs(party.snapshots or {}) do
-				if snapshot.characterId ~= nil and snapshot.characterId ~= "" and party.memberHpBp[snapshot.characterId] == nil then
-					party.memberHpBp[snapshot.characterId] = bpFull
-				end
-			end
 			_ManualExplorationPartyDomainLogic:EnsureDiscoveredNodeTypes(party, run)
 			for nodeId, wasVisited in pairs(party.visited or {}) do
 				if nodeId ~= "schemaVersion" and wasVisited == true then
@@ -527,6 +516,7 @@ script ManualExplorationRunDomainLogic extends Logic
 				end
 			end
 		end
+		return { ok = true, code = "OK" }
 	end
 
 	@ExecSpace("ServerOnly")

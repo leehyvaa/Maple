@@ -168,9 +168,10 @@ script ManualExplorationLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method void ApplyRest(table run, table party, string restKind)
-		-- Preserves the public API while delegating to the party responsibility.
-		_ManualExplorationPartyDomainLogic:ApplyRest(run, party, restKind)
+	method table ApplyRest(table run, table party, string restKind)
+		-- Preserves the public API while delegating structured HP failures.
+		local result = _ManualExplorationPartyDomainLogic:ApplyRest(run, party, restKind)
+		return result
 	end
 
 	@ExecSpace("ServerOnly")
@@ -213,8 +214,8 @@ script ManualExplorationLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method string ResolveObstacleGate(table run, table party, string nodeId)
-		-- Preserves the public API while delegating to the activity responsibility.
+	method table ResolveObstacleGate(table run, table party, string nodeId)
+		-- Preserves the public API while delegating structured HP failures.
 		return _ManualExplorationActivityDomainLogic:ResolveObstacleGate(run, party, nodeId)
 	end
 

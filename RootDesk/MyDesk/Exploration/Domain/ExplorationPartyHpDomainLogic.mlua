@@ -1,0 +1,444 @@
+@Logic
+script ExplorationPartyHpDomainLogic extends Logic
+
+	@ExecSpace("ServerOnly")
+	method integer BasisPointsFull()
+		-- Returns the shared fixed-point whole used by persisted member HP.
+		return _FixedPointMathLogic:BasisPointsFull()
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer BasisPointsPerPercent()
+		-- Returns the shared fixed-point conversion for one percentage point.
+		return _FixedPointMathLogic:BasisPointsPerPercent()
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer PercentFull()
+		-- Derives the full percentage from the shared fixed-point contract.
+		return math.floor(self:BasisPointsFull() / self:BasisPointsPerPercent())
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildFullMemberHpMap(table snapshots)
+		-- Creates a schema-v2 full-health map from already-frozen snapshot identifiers.
+		local canonical = self:ValidateCanonicalSnapshots(snapshots)
+		if not canonical.ok then return canonical end
+		local result = { schemaVersion = 2 }
+		for _, characterId in ipairs(canonical.orderedIds) do
+			result[characterId] = self:BasisPointsFull()
+		end
+		return { ok = true, code = "OK", memberHpBp = result }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ValidateCanonicalSnapshots(table snapshots)
+		-- Validates a non-empty ordered snapshot set with unique stable character identifiers.
+		if type(snapshots) ~= "table" or #snapshots < 1 then
+			return { ok = false, code = "MEMBER_HP_PARTY_EMPTY" }
+		end
+		local orderedIds = {}
+		local allowedIds = { schemaVersion = true }
+		for _, snapshot in ipairs(snapshots) do
+			local characterId = type(snapshot) == "table" and snapshot.characterId or nil
+			if type(characterId) ~= "string" or characterId == "" then
+				return { ok = false, code = "MEMBER_HP_CHARACTER_ID_MISSING" }
+			end
+			if allowedIds[characterId] == true then
+				return { ok = false, code = "MEMBER_HP_CHARACTER_ID_DUPLICATE" }
+			end
+			allowedIds[characterId] = true
+			table.insert(orderedIds, characterId)
+		end
+		return { ok = true, code = "OK", orderedIds = orderedIds, allowedIds = allowedIds }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ValidateAggregatePercent(number percent)
+		-- Converts one legacy aggregate percentage into an integer basis-point average.
+		if type(percent) ~= "number" or percent < 0 or percent > self:PercentFull() then
+			return { ok = false, code = "MEMBER_HP_MIGRATION_SOURCE_INVALID" }
+		end
+		return { ok = true, code = "OK",
+			averageBp = math.floor(percent * self:BasisPointsPerPercent()) }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ValidateStoredMapShape(table memberHpBp, table canonical)
+		-- Rejects unknown keys, unsupported schemas, and out-of-range member values before mutation.
+		if type(memberHpBp) ~= "table" then
+			return { ok = false, code = "MEMBER_HP_MAP_INVALID" }
+		end
+		if memberHpBp.schemaVersion ~= nil and memberHpBp.schemaVersion ~= 1
+			and memberHpBp.schemaVersion ~= 2 then
+			return { ok = false, code = "MEMBER_HP_SCHEMA_INVALID" }
+		end
+		local present = {}
+		local knownTotalBp = 0
+		local knownCount = 0
+		for key, value in pairs(memberHpBp) do
+			if key ~= "schemaVersion" then
+				if canonical.allowedIds[key] ~= true then
+					return { ok = false, code = "MEMBER_HP_UNKNOWN_CHARACTER" }
+				end
+				if type(value) ~= "number" or value ~= math.floor(value)
+					or value < 0 or value > self:BasisPointsFull() then
+					return { ok = false, code = "MEMBER_HP_VALUE_INVALID" }
+				end
+				present[key] = true
+				knownTotalBp += value
+				knownCount += 1
+			end
+		end
+		return { ok = true, code = "OK", present = present,
+			knownTotalBp = knownTotalBp, knownCount = knownCount }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildEvenDistribution(table orderedIds, integer totalBp)
+		-- Distributes an exact total deterministically in snapshot order with the remainder at the front.
+		local count = #orderedIds
+		if count < 1 or totalBp < 0 or totalBp > count * self:BasisPointsFull() then
+			return { ok = false, code = "MEMBER_HP_MIGRATION_TOTAL_CONTRADICTION" }
+		end
+		local quotient = math.floor(totalBp / count)
+		local remainder = totalBp - quotient * count
+		local result = { schemaVersion = 2 }
+		for index, characterId in ipairs(orderedIds) do
+			result[characterId] = quotient + (index <= remainder and 1 or 0)
+		end
+		return { ok = true, code = "OK", memberHpBp = result }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildMigratedMap(table party, table canonical, boolean initializeFull)
+		-- Plans complete, aggregate-only, or partial legacy HP without mutating the source party.
+		local current = party.memberHpBp
+		local aggregatePercent = party.averageMemberHpPercent
+		if aggregatePercent == nil then aggregatePercent = party.hpPercent end
+		if current == nil then
+			if aggregatePercent == nil and initializeFull ~= true then
+				return { ok = false, code = "MEMBER_HP_MIGRATION_SOURCE_MISSING" }
+			end
+			local averageBp = self:BasisPointsFull()
+			if aggregatePercent ~= nil then
+				local aggregate = self:ValidateAggregatePercent(aggregatePercent)
+				if not aggregate.ok then return aggregate end
+				averageBp = aggregate.averageBp
+			end
+			return self:BuildEvenDistribution(canonical.orderedIds,
+				averageBp * #canonical.orderedIds)
+		end
+		local shape = self:ValidateStoredMapShape(current, canonical)
+		if not shape.ok then return shape end
+		if shape.knownCount == #canonical.orderedIds then
+			local complete = { schemaVersion = 2 }
+			for _, characterId in ipairs(canonical.orderedIds) do
+				complete[characterId] = current[characterId]
+			end
+			return { ok = true, code = "OK", memberHpBp = complete }
+		end
+		if aggregatePercent == nil then
+			return { ok = false, code = "MEMBER_HP_MIGRATION_SOURCE_MISSING" }
+		end
+		local aggregate = self:ValidateAggregatePercent(aggregatePercent)
+		if not aggregate.ok then return aggregate end
+		local targetTotalBp = aggregate.averageBp * #canonical.orderedIds
+		local missingIds = {}
+		for _, characterId in ipairs(canonical.orderedIds) do
+			if shape.present[characterId] ~= true then table.insert(missingIds, characterId) end
+		end
+		local residualBp = targetTotalBp - shape.knownTotalBp
+		if residualBp < 0 or residualBp > #missingIds * self:BasisPointsFull() then
+			return { ok = false, code = "MEMBER_HP_MIGRATION_TOTAL_CONTRADICTION" }
+		end
+		local distributed = self:BuildEvenDistribution(missingIds, residualBp)
+		if not distributed.ok then return distributed end
+		local migrated = { schemaVersion = 2 }
+		for _, characterId in ipairs(canonical.orderedIds) do
+			migrated[characterId] = current[characterId]
+			if migrated[characterId] == nil then
+				migrated[characterId] = distributed.memberHpBp[characterId]
+			end
+		end
+		return { ok = true, code = "OK", memberHpBp = migrated }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table CalculateAverageForMap(table memberHpBp, table canonical)
+		-- Computes the exact canonical average from a validated member map.
+		local totalBp = 0
+		for _, characterId in ipairs(canonical.orderedIds) do
+			totalBp += memberHpBp[characterId]
+		end
+		local averageBp = math.floor(totalBp / #canonical.orderedIds)
+		return { averageBp = averageBp,
+			averagePercent = averageBp / self:BasisPointsPerPercent(), totalBp = totalBp }
+	end
+
+	@ExecSpace("ServerOnly")
+	method string BuildSourceFingerprint(table party, table snapshots, table canonical)
+		-- Captures the HP inputs that must still match when a preflight plan commits.
+		local parts = { tostring(party.memberHpBp ~= nil),
+			tostring(party.memberHpBp ~= nil and party.memberHpBp.schemaVersion or "nil"),
+			tostring(party.averageMemberHpPercent), tostring(party.hpPercent),
+			tostring(party.ambushBonusBp) }
+		for _, characterId in ipairs(canonical.orderedIds) do
+			table.insert(parts, characterId)
+			table.insert(parts, tostring(party.memberHpBp ~= nil
+				and party.memberHpBp[characterId] or "nil"))
+		end
+		return table.concat(parts, "|")
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildCommitPlan(table basePlan, table memberHpBp)
+		-- Builds compatibility mirrors and member-state HP writes without mutating the party.
+		local average = self:CalculateAverageForMap(memberHpBp, basePlan.canonical)
+		local memberStateHp = {}
+		for _, state in ipairs(basePlan.party.memberStates or {}) do
+			local characterId = type(state) == "table" and state.characterId or ""
+			local hpBp = memberHpBp[characterId]
+			if hpBp ~= nil then
+				local maximum = math.max(1, math.floor(state.maxHp or 1))
+				table.insert(memberStateHp, { state = state,
+					hp = math.max(0, math.min(maximum,
+						math.ceil(maximum * hpBp / self:BasisPointsFull()))) })
+			end
+		end
+		return { ok = true, code = "OK", party = basePlan.party,
+			canonical = basePlan.canonical, snapshots = basePlan.snapshots,
+			replaceSnapshots = basePlan.replaceSnapshots,
+			sourceFingerprint = basePlan.sourceFingerprint,
+			memberHpBp = memberHpBp, averageBp = average.averageBp,
+			averagePercent = average.averagePercent, memberStateHp = memberStateHp }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildPartyHpPlan(table party, boolean initializeFull, table fallbackSnapshots)
+		-- Produces a pure migration and compatibility plan from current party state.
+		if type(party) ~= "table" then
+			return { ok = false, code = "MEMBER_HP_PARTY_INVALID" }
+		end
+		local snapshots = party.snapshots
+		local replaceSnapshots = false
+		if type(snapshots) ~= "table" or #snapshots < 1 then
+			if type(fallbackSnapshots) ~= "table" or #fallbackSnapshots < 1 then
+				return { ok = false, code = "MEMBER_HP_PARTY_EMPTY" }
+			end
+			snapshots = _AsyncSnapshotLogic:CopyValue(fallbackSnapshots)
+			replaceSnapshots = true
+		end
+		local canonical = self:ValidateCanonicalSnapshots(snapshots)
+		if not canonical.ok then return canonical end
+		local migrated = self:BuildMigratedMap(party, canonical, initializeFull)
+		if not migrated.ok then return migrated end
+		local basePlan = { party = party, canonical = canonical, snapshots = snapshots,
+			replaceSnapshots = replaceSnapshots,
+			sourceFingerprint = self:BuildSourceFingerprint(party, snapshots, canonical) }
+		return self:BuildCommitPlan(basePlan, migrated.memberHpBp)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table CommitPartyHpPlan(table party, table plan)
+		-- Commits one previously validated HP plan only if its source inputs are unchanged.
+		if type(plan) ~= "table" or plan.ok ~= true or plan.party ~= party then
+			return { ok = false, code = "MEMBER_HP_PLAN_INVALID" }
+		end
+		local currentFingerprint = self:BuildSourceFingerprint(party, plan.snapshots, plan.canonical)
+		if currentFingerprint ~= plan.sourceFingerprint then
+			return { ok = false, code = "MEMBER_HP_PLAN_STALE" }
+		end
+		if plan.replaceSnapshots == true then
+			party.snapshots = _AsyncSnapshotLogic:CopyValue(plan.snapshots)
+		end
+		party.memberHpBp = plan.memberHpBp
+		party.averageMemberHpPercent = plan.averagePercent
+		party.hpPercent = plan.averagePercent
+		for _, row in ipairs(plan.memberStateHp or {}) do row.state.hp = row.hp end
+		return { ok = true, code = "OK", canonical = plan.canonical,
+			averageBp = plan.averageBp, averagePercent = plan.averagePercent }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table EnsurePartyHp(table party, boolean initializeFull)
+		-- Commits exactly one schema-v2 migration after the complete pure plan succeeds.
+		local plan = self:BuildPartyHpPlan(party, initializeFull, nil)
+		if not plan.ok then return plan end
+		local changed = party.memberHpBp ~= plan.memberHpBp
+		local committed = self:CommitPartyHpPlan(party, plan)
+		if not committed.ok then return committed end
+		committed.changed = changed
+		return committed
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildPartyHpDeltaPlan(table party, integer deltaBp)
+		-- Plans one clamped per-member delta without modifying HP or compatibility mirrors.
+		if type(deltaBp) ~= "number" or deltaBp ~= math.floor(deltaBp) then
+			return { ok = false, code = "MEMBER_HP_DELTA_INVALID" }
+		end
+		local basePlan = self:BuildPartyHpPlan(party, false, nil)
+		if not basePlan.ok then return basePlan end
+		local before = self:CalculateAverageForMap(basePlan.memberHpBp, basePlan.canonical)
+		local nextMap = { schemaVersion = 2 }
+		for _, characterId in ipairs(basePlan.canonical.orderedIds) do
+			nextMap[characterId] = math.max(0, math.min(self:BasisPointsFull(),
+				basePlan.memberHpBp[characterId] + deltaBp))
+		end
+		local commitPlan = self:BuildCommitPlan(basePlan, nextMap)
+		local after = self:CalculateAverageForMap(nextMap, basePlan.canonical)
+		return { ok = true, code = "OK", party = party, deltaBp = deltaBp,
+			commitPlan = commitPlan, averageBeforeBp = before.averageBp,
+			averageAfterBp = after.averageBp }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table CommitPartyHpDeltaPlan(table party, table deltaPlan)
+		-- Commits an already validated delta plan exactly once.
+		if type(deltaPlan) ~= "table" or deltaPlan.ok ~= true or deltaPlan.party ~= party then
+			return { ok = false, code = "MEMBER_HP_DELTA_PLAN_INVALID" }
+		end
+		local committed = self:CommitPartyHpPlan(party, deltaPlan.commitPlan)
+		if not committed.ok then return committed end
+		return { ok = true, code = "OK", appliedBp = deltaPlan.deltaBp,
+			averageBeforeBp = deltaPlan.averageBeforeBp,
+			averageAfterBp = deltaPlan.averageAfterBp }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ApplyPartyHpDeltaBp(table party, integer deltaBp)
+		-- Preserves the convenience API while routing through pure plan then commit.
+		local plan = self:BuildPartyHpDeltaPlan(party, deltaBp)
+		if not plan.ok then return plan end
+		return self:CommitPartyHpDeltaPlan(party, plan)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildMemberHpFloorPlan(table party, integer floorBp)
+		-- Plans an exact per-member floor without modifying the source party.
+		if type(floorBp) ~= "number" or floorBp ~= math.floor(floorBp)
+			or floorBp < 0 or floorBp > self:BasisPointsFull() then
+			return { ok = false, code = "MEMBER_HP_FLOOR_INVALID" }
+		end
+		local basePlan = self:BuildPartyHpPlan(party, false, nil)
+		if not basePlan.ok then return basePlan end
+		local nextMap = { schemaVersion = 2 }
+		for _, characterId in ipairs(basePlan.canonical.orderedIds) do
+			nextMap[characterId] = math.max(floorBp, basePlan.memberHpBp[characterId])
+		end
+		return { ok = true, code = "OK", party = party, floorBp = floorBp,
+			commitPlan = self:BuildCommitPlan(basePlan, nextMap) }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ApplyMemberHpFloor(table party, integer floorBp)
+		-- Applies a validated member floor through the shared plan and commit boundary.
+		local plan = self:BuildMemberHpFloorPlan(party, floorBp)
+		if not plan.ok then return plan end
+		local committed = self:CommitPartyHpPlan(party, plan.commitPlan)
+		if not committed.ok then return committed end
+		return { ok = true, code = "OK", floorBp = floorBp }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildCombatSnapshots(table party, table fallbackSnapshots)
+		-- Builds exact-ID combat snapshots and an HP commit plan without consuming ambush state.
+		local hpPlan = self:BuildPartyHpPlan(party, false, fallbackSnapshots)
+		if not hpPlan.ok then return hpPlan end
+		local ambushBonusBp = party.ambushBonusBp or 0
+		if type(ambushBonusBp) ~= "number" or ambushBonusBp ~= math.floor(ambushBonusBp)
+			or ambushBonusBp < 0 or ambushBonusBp > self:BasisPointsFull() then
+			return { ok = false, code = "MEMBER_HP_AMBUSH_INVALID" }
+		end
+		local snapshots = _AsyncSnapshotLogic:CopyValue(hpPlan.snapshots)
+		for _, snapshot in ipairs(snapshots) do
+			snapshot.currentHpBp = hpPlan.memberHpBp[snapshot.characterId]
+			snapshot.modifiers = snapshot.modifiers or {}
+			snapshot.modifiers.firstStrikeDamageBp =
+				(snapshot.modifiers.firstStrikeDamageBp or 0) + ambushBonusBp
+		end
+		return { ok = true, code = "OK", snapshots = snapshots,
+			hpPlan = hpPlan, ambushBonusBp = ambushBonusBp }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildBattleResultPlan(table party, table battle, table preparedSnapshots)
+		-- Validates every battle member exactly once and returns a no-mutation HP commit plan.
+		local basePlan = preparedSnapshots ~= nil and preparedSnapshots.hpPlan
+			or self:BuildPartyHpPlan(party, false, nil)
+		if type(basePlan) ~= "table" or basePlan.ok ~= true then
+			return type(basePlan) == "table" and basePlan
+				or { ok = false, code = "MEMBER_HP_PLAN_INVALID" }
+		end
+		if type(battle) ~= "table" or type(battle.partyStates) ~= "table" then
+			return { ok = false, code = "MEMBER_HP_BATTLE_RESULT_INVALID" }
+		end
+		local nextMap = { schemaVersion = 2 }
+		local seen = {}
+		local count = 0
+		for _, state in ipairs(battle.partyStates) do
+			local characterId = type(state) == "table" and state.characterId or nil
+			if type(characterId) ~= "string" or characterId == "" then
+				return { ok = false, code = "MEMBER_HP_BATTLE_CHARACTER_ID_MISSING" }
+			end
+			if basePlan.canonical.allowedIds[characterId] ~= true then
+				return { ok = false, code = "MEMBER_HP_BATTLE_CHARACTER_UNKNOWN" }
+			end
+			if seen[characterId] == true then
+				return { ok = false, code = "MEMBER_HP_BATTLE_CHARACTER_DUPLICATE" }
+			end
+			local hpBp = state.hpBp
+			if type(hpBp) ~= "number" or hpBp ~= math.floor(hpBp)
+				or hpBp < 0 or hpBp > self:BasisPointsFull() then
+				return { ok = false, code = "MEMBER_HP_BATTLE_VALUE_INVALID" }
+			end
+			seen[characterId] = true
+			nextMap[characterId] = hpBp
+			count += 1
+		end
+		if count ~= #basePlan.canonical.orderedIds then
+			return { ok = false, code = "MEMBER_HP_BATTLE_CHARACTER_MISSING" }
+		end
+		return { ok = true, code = "OK", party = party,
+			commitPlan = self:BuildCommitPlan(basePlan, nextMap),
+			consumeAmbush = preparedSnapshots ~= nil }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table CommitBattleResultPlan(table party, table battlePlan)
+		-- Commits exact-ID battle HP and consumes ambush only after every validation passes.
+		if type(battlePlan) ~= "table" or battlePlan.ok ~= true or battlePlan.party ~= party then
+			return { ok = false, code = "MEMBER_HP_BATTLE_PLAN_INVALID" }
+		end
+		local committed = self:CommitPartyHpPlan(party, battlePlan.commitPlan)
+		if not committed.ok then return committed end
+		if battlePlan.consumeAmbush == true then party.ambushBonusBp = 0 end
+		return { ok = true, code = "OK" }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ApplyBattleResult(table party, table battle, table preparedSnapshots)
+		-- Preserves the convenience API while committing a fully validated battle plan.
+		local plan = self:BuildBattleResultPlan(party, battle, preparedSnapshots)
+		if not plan.ok then return plan end
+		return self:CommitBattleResultPlan(party, plan)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildOrderedMemberHpSummary(table party)
+		-- Returns an ordered non-identifying projection or an explicit validation failure.
+		local plan = self:BuildPartyHpPlan(party, false, nil)
+		if not plan.ok then return plan end
+		local rows = {}
+		for index, characterId in ipairs(plan.canonical.orderedIds) do
+			local hpBp = plan.memberHpBp[characterId]
+			table.insert(rows, { memberIndex = index, hpBp = hpBp,
+				hpPercent = hpBp / self:BasisPointsPerPercent() })
+		end
+		return { ok = true, code = "OK",
+			averageMemberHpPercent = plan.averagePercent,
+			hpPercent = plan.averagePercent, members = rows }
+	end
+
+end

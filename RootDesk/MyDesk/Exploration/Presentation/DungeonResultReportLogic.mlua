@@ -156,7 +156,8 @@ script DungeonResultReportLogic extends Logic
 		if (party.supply or 0) <= lowSupply or (party.exhaustionCount or 0) > 0 then
 			table.insert(result, "IMPROVE_SUPPLY_PLAN")
 		end
-		if (party.hpPercent or defaultHpPercent) <= lowHpPercent or party.injuryCause ~= nil and party.injuryCause ~= "" then
+		if (party.averageMemberHpPercent or party.hpPercent or defaultHpPercent) <= lowHpPercent
+			or party.injuryCause ~= nil and party.injuryCause ~= "" then
 			table.insert(result, "IMPROVE_SURVIVABILITY")
 		end
 		if (summary.eventCount or 0) == 0 then
@@ -252,7 +253,8 @@ script DungeonResultReportLogic extends Logic
 			string.len("FINISHED")) == "FINISHED" and "SUCCESS" or "FAILED",
 			exitCode = self:ResolveExitCode(run, party), directive = directive or "MANUAL",
 			turns = run.turn or 0, supply = party ~= nil and (party.supply or 0) or 0,
-			hpPercent = party ~= nil and (party.hpPercent or 0) or 0,
+			hpPercent = party ~= nil and (party.averageMemberHpPercent or party.hpPercent or 0) or 0,
+			averageMemberHpPercent = party ~= nil and (party.averageMemberHpPercent or party.hpPercent or 0) or 0,
 			combatDefeatCount = combatDefeat.count, combatDefeatLimit = combatDefeat.limit,
 			lastCombatDefeat = combatDefeat.latest,
 			resourceScore = party ~= nil and (party.resourceScore or 0) or 0,

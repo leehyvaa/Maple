@@ -16,14 +16,14 @@ script ManualExplorationActivityDomainLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method string ResolveObstacleGate(table runIn, table partyIn, string nodeId)
+	method table ResolveObstacleGate(table runIn, table partyIn, string nodeId)
 		local run = runIn
 		local party = partyIn
 		-- Failed retries are persisted per party/node; returning through USE_NODE costs a fresh action.
 		local rewardPenaltyMaxBp = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_OBSTACLE_REWARD_PENALTY_MAX_BP")
 		local definition = _ExplorationRunQueryLogic:GetObstacleDefinition(run, nodeId)
 		if definition == nil then
-			return ""
+			return { ok = true, code = "OK", stop = "" }
 		end
 		if run.environment.obstacleStates == nil then
 			run.environment.obstacleStates = { schemaVersion = 1 }
@@ -31,7 +31,7 @@ script ManualExplorationActivityDomainLogic extends Logic
 		local key = party.partyId .. ":" .. nodeId
 		local state = run.environment.obstacleStates[key]
 		if state ~= nil and state.cleared == true then
-			return ""
+			return { ok = true, code = "OK", stop = "" }
 		end
 		state = state or { schemaVersion = 1, attempts = 0, cleared = false }
 		state.attempts += 1
@@ -50,9 +50,11 @@ script ManualExplorationActivityDomainLogic extends Logic
 			run.environment.obstacleStates[key] = state
 			log("DE-GDD10 OBSTACLE_CLEARED party=" .. party.partyId .. " node=" .. nodeId
 				.. " kind=" .. tostring(definition.kind) .. " attempts=" .. tostring(state.attempts))
-			return ""
+			return { ok = true, code = "OK", stop = "" }
 		end
-		_DungeonExplorationRulesLogic:ApplyPartyHpDeltaBp(party, 0 - math.max(0, definition.failureDamageBp or 0))
+		local hpResult = _DungeonExplorationRulesLogic:ApplyPartyHpDeltaBp(
+			party, 0 - math.max(0, definition.failureDamageBp or 0))
+		if not hpResult.ok then return hpResult end
 		state.rewardPenaltyBp = math.min(rewardPenaltyMaxBp,
 			(state.rewardPenaltyBp or 0) + math.max(0, definition.rewardPenaltyBp or 0))
 		party.deferredNodeFunction = definition.retryAllowed == true
@@ -64,7 +66,7 @@ script ManualExplorationActivityDomainLogic extends Logic
 		log("DE-GDD10 OBSTACLE_CHECK result=RETRY_REQUIRED party=" .. party.partyId .. " node=" .. nodeId
 			.. " kind=" .. tostring(definition.kind) .. " retryAction=" .. tostring(definition.retryAllowed == true)
 			.. " severity=INFO")
-		return "OBSTACLE_FAILED"
+		return { ok = true, code = "OK", stop = "OBSTACLE_FAILED" }
 	end
 
 	@ExecSpace("ServerOnly")
@@ -399,21 +401,8 @@ script ManualExplorationActivityDomainLogic extends Logic
 		end
 		if activity.trapTriggered and not activity.trapDetected and (activity.trapScore or 0)
 			< _ExplorationRuleCatalogLogic:GetInteger("MANUAL_TRAP_ESCAPE_SCORE_THRESHOLD") then
-			local trapResult = { schemaVersion = 1, appliedOps = {} }
-			if activity.trapDefinition ~= nil then
-				_DungeonEventLogic:ApplyCanonicalOperations(run, party, activity,
-					activity.trapDefinition.failure or {}, trapResult, "TRAP_FAILURE:" .. tostring(activity.trapId))
-				local majorFail = envelope.majorFail == true or (activity.trapCheck ~= nil and activity.trapCheck.majorFail == true)
-				if majorFail and activity.trapDefinition.majorFailEnabled then
-					_DungeonEventLogic:ApplyCanonicalOperations(run, party, activity,
-						activity.trapDefinition.majorFailure or {}, trapResult, "TRAP_MAJOR:" .. tostring(activity.trapId))
-				end
-			else
-				party.supply = math.max(0, party.supply
-					- _ExplorationRuleCatalogLogic:GetInteger("MANUAL_TRAP_FALLBACK_SUPPLY_LOSS"))
-				_DungeonExplorationRulesLogic:ApplyPartyHpDeltaBp(party,
-					0 - _ExplorationRuleCatalogLogic:GetInteger("MANUAL_TRAP_FALLBACK_HP_DAMAGE_BP"))
-			end
+			local trapResult = self:SupportResolveMiniGameTrapFailure(run, party, activity, envelope)
+			if not trapResult.ok then return trapResult end
 		end
 		local rewardBefore = _ManualRewardSummaryDomainLogic:CaptureParty(party)
 		local rewardSummary = self:ApplyMiniGameSiteRewards(run, party, activity, score, reportedScore, envelope, minReward, bpFull, percentCap)
@@ -425,6 +414,32 @@ script ManualExplorationActivityDomainLogic extends Logic
 			.. " rare=" .. tostring(rewardSummary.rareAwarded) .. " bundle=" .. tostring(rewardSummary.extraBundleAwarded)
 			.. " reward=" .. tostring(rewardSummary.stagedReward))
 		return self:BuildMiniGameRewardResult(candidate)
+	end
+
+	@ExecSpace("ServerOnly")
+	method table SupportResolveMiniGameTrapFailure(table run, table party, table activity, table envelope)
+		-- Applies canonical trap failure operations or the fallback HP damage plan when a trap check fails.
+		local trapResult = { schemaVersion = 1, appliedOps = {} }
+		if activity.trapDefinition ~= nil then
+			local trapApply = _DungeonEventLogic:ApplyCanonicalOperations(run, party, activity,
+				activity.trapDefinition.failure or {}, trapResult, "TRAP_FAILURE:" .. tostring(activity.trapId))
+			if not trapApply.ok then return trapApply end
+			local majorFail = envelope.majorFail == true or (activity.trapCheck ~= nil and activity.trapCheck.majorFail == true)
+			if majorFail and activity.trapDefinition.majorFailEnabled then
+				trapApply = _DungeonEventLogic:ApplyCanonicalOperations(run, party, activity,
+					activity.trapDefinition.majorFailure or {}, trapResult, "TRAP_MAJOR:" .. tostring(activity.trapId))
+				if not trapApply.ok then return trapApply end
+			end
+		else
+			local hpPlan = _ExplorationPartyHpDomainLogic:BuildPartyHpDeltaPlan(party,
+				0 - _ExplorationRuleCatalogLogic:GetInteger("MANUAL_TRAP_FALLBACK_HP_DAMAGE_BP"))
+			if not hpPlan.ok then return hpPlan end
+			party.supply = math.max(0, party.supply
+				- _ExplorationRuleCatalogLogic:GetInteger("MANUAL_TRAP_FALLBACK_SUPPLY_LOSS"))
+			local hpResult = _ExplorationPartyHpDomainLogic:CommitPartyHpDeltaPlan(party, hpPlan)
+			if not hpResult.ok then return hpResult end
+		end
+		return { ok = true, code = "OK" }
 	end
 
 	@ExecSpace("ServerOnly")
@@ -445,9 +460,8 @@ script ManualExplorationActivityDomainLogic extends Logic
 			or winner.partyId ~= plan.winnerPartyId or loser.partyId ~= plan.loserPartyId then
 			return { ok = false, code = "RIVAL_PLUNDER_PLAN_INVALID" }
 		end
-		if _ManualExplorationRivalPlunderPolicyLogic:IsRivalPlunderApplied(run, plan.battleKey) then
-			return { ok = true, code = "OK", duplicate = true, plan = plan }
-		end
+		local retry = _ManualExplorationRivalPlunderPolicyLogic:ValidateRivalPlunderRetry(run, plan)
+		if not retry.ok or retry.duplicate == true then return retry end
 		local supplyAmount = plan.supplyAmount
 		local itemUnits = plan.itemUnits
 		if type(supplyAmount) ~= "number" or supplyAmount < 0 or supplyAmount ~= math.floor(supplyAmount)
@@ -503,8 +517,10 @@ script ManualExplorationActivityDomainLogic extends Logic
 			winner.recoveredResources[resourceId] += quantity
 			loser.recoveredResources[resourceId] -= quantity
 		end
-		_ManualExplorationRivalPlunderPolicyLogic:MarkRivalPlunderApplied(run, plan.battleKey)
-		return { ok = true, code = "OK", duplicate = false, plan = plan }
+		_ManualExplorationRivalPlunderPolicyLogic:MarkRivalPlunderApplied(run, plan.battleKey, plan)
+		return { ok = true, code = "OK", duplicate = false, plan = plan,
+			summary = { schemaVersion = 1, applied = true,
+				supplyAmount = plan.supplyAmount, itemUnits = plan.itemUnits } }
 	end
 
 	@ExecSpace("ServerOnly")
@@ -527,6 +543,7 @@ script ManualExplorationActivityDomainLogic extends Logic
 			and _ExplorationRuleCatalogLogic:GetInteger("MANUAL_EVENT_INVESTIGATE_TRACE_GAIN") or 0))
 		local resourceBeforeEvent = party.resourceScore or 0
 		local resolved = _DungeonEventLogic:ResolveActivity(run, party, activity, investigate)
+		if resolved.ok == false then return resolved end
 		local obstaclePenaltyBp = self:GetObstacleRewardPenaltyBp(run, party, activity.nodeId)
 		local eventResourceDelta = math.max(0, (party.resourceScore or 0) - resourceBeforeEvent)
 		if obstaclePenaltyBp > 0 and eventResourceDelta > 0 then

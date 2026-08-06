@@ -18,45 +18,19 @@ script AutoExplorationCombatLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table BuildContinuousCombatSnapshots(table partyIn)
-		local party = partyIn
-		-- Carries continuous HP and consumes the party's one-battle ambush modifier into immutable copies.
-		local snapshots = _AsyncSnapshotLogic:CopyValue(party.snapshots or {})
-		for _, snapshot in ipairs(snapshots) do
-			if snapshot.characterId ~= nil and party.memberHpBp ~= nil
-				and party.memberHpBp[snapshot.characterId] ~= nil then
-				snapshot.currentHpBp = party.memberHpBp[snapshot.characterId]
-			end
-			snapshot.modifiers = snapshot.modifiers or {}
-			snapshot.modifiers.firstStrikeDamageBp = (snapshot.modifiers.firstStrikeDamageBp or 0)
-				+ math.max(0, party.ambushBonusBp or 0)
-		end
-		party.ambushBonusBp = 0
-		return snapshots
+		-- Delegates authoritative auto-combat snapshot creation to the shared member-HP domain.
+		return _ExplorationPartyHpDomainLogic:BuildCombatSnapshots(partyIn, nil)
 	end
 
 	@ExecSpace("ServerOnly")
-	method void ApplyContinuousBattleResult(table partyIn, table battle)
-		local party = partyIn
-		-- Writes authoritative per-member HP and compact combat metrics back to the run party state.
-		if party.memberHpBp == nil then
-			party.memberHpBp = { schemaVersion = 1 }
-		end
-		local totalBp = 0
-		local count = 0
-		for _, state in ipairs(battle.partyStates or {}) do
-			if state.characterId ~= nil and state.characterId ~= "" then
-				party.memberHpBp[state.characterId] = state.hpBp or 0
-			end
-			totalBp += state.hpBp or 0
-			count += 1
-		end
-		if count > 0 then
-			party.hpPercent = math.floor(totalBp / count)
-				/ _AutoExplorationPolicyCatalogLogic:GetInteger("HP_BP_TO_PERCENT_DIVISOR")
-		end
-		party.lastCombatMetrics = { damageDealt = battle.partyDamageDealt or 0,
+	method table ApplyContinuousBattleResult(table partyIn, table battle, table preparedSnapshots)
+		-- Commits exact-ID HP and ambush consumption before recording compact auto-combat metrics.
+		local applied = _ExplorationPartyHpDomainLogic:ApplyBattleResult(partyIn, battle, preparedSnapshots)
+		if not applied.ok then return applied end
+		partyIn.lastCombatMetrics = { damageDealt = battle.partyDamageDealt or 0,
 			damageTaken = battle.partyDamageTaken or 0, prevented = battle.partyPrevented or 0,
 			healing = battle.partyHealing or 0 }
+		return { ok = true, code = "OK" }
 	end
 
 	@ExecSpace("ServerOnly")
@@ -114,10 +88,12 @@ script AutoExplorationCombatLogic extends Logic
 		local party = partyIn
 		-- Runs deterministic headless combat whenever a monster or boss node stops movement.
 		local node = _ExplorationRunQueryLogic:GetNodeForRun(run, party.nodeId)
-		local pendingBattleKind = party.pendingNodeBattle ~= nil
-			and (party.pendingNodeBattle.encounterKind or "") or ""
-		local monsterBattleKey = party.pendingNodeBattle ~= nil
-			and _ExplorationCombatDefeatDomainLogic:BuildMonsterBattleKey(run, party) or ""
+		local pendingBattle = party.pendingNodeBattle
+		if pendingBattle == nil then
+			pendingBattle = { nodeId = party.nodeId or "", encounterKind = "MONSTER" }
+		end
+		local pendingBattleKind = pendingBattle.encounterKind or ""
+		local monsterBattleKey = _ExplorationRunVersionLogic:BuildMonsterBattleKeyV1(run, party, pendingBattle)
 		local duplicate = _ExplorationCombatDefeatDomainLogic:GetProcessedCombatDefeat(run, monsterBattleKey)
 		if duplicate ~= nil then return duplicate.stopReason or "NONE" end
 		local encounterKind = pendingBattleKind == "HIDDEN_BOSS" and "HIDDEN_BOSS" or "NORMAL"
@@ -153,17 +129,11 @@ script AutoExplorationCombatLogic extends Logic
 			end
 		end
 		encounter.themeId = run.dungeonTheme or ""
-		local battle = _HeadlessCombatLogic:RunBattle(self:BuildContinuousCombatSnapshots(party),
-			encounter, battleSeed)
-		-- Keeps the already-resolved cue stream for the later no-input viewing pass.
-		if party.partyId == run.playerPartyId then
-			if run.autoBattleReplays == nil then
-				run.autoBattleReplays = {}
-			end
-			table.insert(run.autoBattleReplays, { turn = run.turn, partyId = party.partyId,
-				nodeId = party.nodeId, encounterKind = encounterKind, replay = battle })
-		end
-		self:ApplyContinuousBattleResult(party, battle)
+		local snapshotResult = self:BuildContinuousCombatSnapshots(party)
+		if not snapshotResult.ok then return "MEMBER_HP_INVALID" end
+		local battle = _HeadlessCombatLogic:RunBattle(snapshotResult.snapshots, encounter, battleSeed)
+		local hpResult = self:ApplyContinuousBattleResult(party, battle, snapshotResult)
+		if not hpResult.ok then return "MEMBER_HP_INVALID" end
 		if battle.winner == "PARTY" then
 			party.lastBattleMonsterDefeated = pendingBattleKind == "MONSTER"
 				and (battle.monsterDefeated or 0) or 0
@@ -171,7 +141,15 @@ script AutoExplorationCombatLogic extends Logic
 		else
 			party.lastBattleMonsterDefeated = 0
 		end
-		_DungeonExplorationRulesLogic:ApplyThemeAction(party, run.dungeonTheme or "", "COMBAT_END")
+		local themeResult = _DungeonExplorationRulesLogic:ApplyThemeAction(
+			party, run.dungeonTheme or "", "COMBAT_END")
+		if not themeResult.ok then return themeResult.code end
+		-- Publish the already-resolved cue stream only after the full HP/theme transition succeeds.
+		if party.partyId == run.playerPartyId then
+			run.autoBattleReplays = run.autoBattleReplays or {}
+			table.insert(run.autoBattleReplays, { turn = run.turn, partyId = party.partyId,
+				nodeId = party.nodeId, encounterKind = encounterKind, replay = battle })
+		end
 		_ManualExplorationNodeDomainLogic:ResolveNodeBattle(run, party, battle.winner == "PARTY")
 		summary.combatCount += 1
 		_AutoExplorationTraceLogic:AppendAutoTrace(run, party.partyId, "AUTO_MONSTER_BATTLE",

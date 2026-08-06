@@ -139,7 +139,7 @@ script AutoExplorationDecisionLogic extends Logic
 		if kind == "REST" or kind == "PORT" and not portUsable then
 			local hpDeficit = math.max(0,
 				_AutoExplorationPolicyCatalogLogic:GetInteger("SURVIVAL_HP_TARGET")
-					- (party.hpPercent or defaultHp))
+					- (party.averageMemberHpPercent or party.hpPercent or defaultHp))
 			value += math.floor(hpDeficit * _AutoExplorationPolicyCatalogLogic:GetInteger("SURVIVAL_HP_WEIGHT_NUMERATOR")
 				/ _AutoExplorationPolicyCatalogLogic:GetInteger("SURVIVAL_HP_WEIGHT_DENOMINATOR"))
 			local supplyDeficit = math.max(0,
@@ -153,7 +153,7 @@ script AutoExplorationDecisionLogic extends Logic
 		if kind == "BOSS" or kind == "ELITE" then
 			value -= risk * _AutoExplorationPolicyCatalogLogic:GetInteger("SURVIVAL_DANGER_RISK_PENALTY")
 		end
-		if (party.hpPercent or defaultHp)
+		if (party.averageMemberHpPercent or party.hpPercent or defaultHp)
 			<= _AutoExplorationPolicyCatalogLogic:GetInteger("SURVIVAL_LOW_HP_MAX") then
 			value += restOrExit and _AutoExplorationPolicyCatalogLogic:GetInteger("SURVIVAL_LOW_HP_EXIT_SCORE")
 				or _AutoExplorationPolicyCatalogLogic:GetInteger("SURVIVAL_LOW_HP_DANGER_SCORE")
@@ -364,7 +364,9 @@ script AutoExplorationDecisionLogic extends Logic
 			(party.supply or 0) - (targetPath.supplyCost or 0)),
 			mobility = party.mobility, actionGauge = 0, snapshots = party.snapshots,
 			discoveredNodeTypes = party.discoveredNodeTypes, knownPortNodes = party.knownPortNodes,
-			hpPercent = party.hpPercent, lastNodeId = party.lastNodeId }
+			hpPercent = party.averageMemberHpPercent or party.hpPercent,
+			averageMemberHpPercent = party.averageMemberHpPercent or party.hpPercent,
+			lastNodeId = party.lastNodeId }
 		local escape = _AutoExplorationPathfindingLogic:FindNearestEscapeRoute(run, proxy, nodeId, false)
 		local fallbackTicks = _AutoExplorationPolicyCatalogLogic:GetInteger("CLOSURE_ESCAPE_FALLBACK_DEFAULT_TICKS")
 		local safetyBuffer = _AutoExplorationPolicyCatalogLogic:GetInteger("CLOSURE_SAFETY_BUFFER_TICKS")
@@ -385,7 +387,8 @@ script AutoExplorationDecisionLogic extends Logic
 		return (party.resourceClears or 0) >= _AutoExplorationPolicyCatalogLogic:GetInteger("VOLUNTARY_MIN_RESOURCE_CLEARS")
 			or carriedExp >= _AutoExplorationPolicyCatalogLogic:GetInteger("VOLUNTARY_MIN_CARRIED_EXP")
 			or risk >= _AutoExplorationPolicyCatalogLogic:GetInteger("VOLUNTARY_MIN_RISK")
-			or (party.hpPercent or _AutoExplorationPolicyCatalogLogic:GetInteger("DEFAULT_HP_PERCENT"))
+			or (party.averageMemberHpPercent or party.hpPercent
+				or _AutoExplorationPolicyCatalogLogic:GetInteger("DEFAULT_HP_PERCENT"))
 				<= _AutoExplorationPolicyCatalogLogic:GetInteger("VOLUNTARY_MAX_HP_PERCENT")
 			or (party.supply or 0) <= _AutoExplorationPolicyCatalogLogic:GetInteger("VOLUNTARY_MAX_SUPPLY")
 			or run.environment.closureWarning == true

@@ -8,84 +8,131 @@ const failures = [];
 const assertThat = (condition, id) => { if (!condition) failures.push(id); };
 const marker = (text, value, id) => assertThat(text.includes(value), id);
 
-const domain = read("RootDesk/MyDesk/Exploration/Domain/ExplorationCombatDefeatDomainLogic.mlua");
+const hpDomain = read("RootDesk/MyDesk/Exploration/Domain/ExplorationPartyHpDomainLogic.mlua");
+const defeat = read("RootDesk/MyDesk/Exploration/Domain/ExplorationCombatDefeatDomainLogic.mlua");
+const runDomain = read("RootDesk/MyDesk/Exploration/Domain/ManualExplorationRunDomainLogic.mlua");
+const partyDomain = read("RootDesk/MyDesk/Exploration/Domain/ManualExplorationPartyDomainLogic.mlua");
+const commandDomain = read("RootDesk/MyDesk/Exploration/Domain/ManualExplorationCommandDomainLogic.mlua");
 const manual = read("RootDesk/MyDesk/Exploration/State/PlayerRunStateSupportLogic.mlua");
 const autoRival = read("RootDesk/MyDesk/Exploration/Auto/Domain/AutoExplorationEncounterLogic.mlua");
 const autoCombat = read("RootDesk/MyDesk/Exploration/Auto/Domain/AutoExplorationCombatLogic.mlua");
 const activity = read("RootDesk/MyDesk/Exploration/Domain/ManualExplorationActivityDomainLogic.mlua");
 const plunder = read("RootDesk/MyDesk/Exploration/Policy/ManualExplorationRivalPlunderPolicyLogic.mlua");
-const migration = read("RootDesk/MyDesk/Exploration/State/PlayerRunStateComponent.mlua");
-const injury = read("RootDesk/MyDesk/Settlement/SettlementRewardSupportLogic.mlua");
+const settlement = read("RootDesk/MyDesk/Settlement/SettlementRewardSupportLogic.mlua");
 const numericRules = read("RootDesk/MyDesk/Data/Catalogs/ExplorationNumericRuleData.csv");
 const autoRules = read("RootDesk/MyDesk/Data/Catalogs/AutoExplorationScalarRuleData.csv");
 const injuryRules = read("RootDesk/MyDesk/Data/Catalogs/InjuryOutcomeData.csv");
 
-marker(domain, "algorithm = \"player-combat-defeat-v1\"", "FROZEN_POLICY_ALGORITHM");
-marker(domain, "party.partyId ~= run.playerPartyId", "PLAYER_ONLY_GUARD");
-marker(domain, "ChooseEncounterRetreatNode", "SHARED_PUSHBACK_SELECTOR");
-marker(domain, "pushbackBlocked = destination == defeatNodeId", "NO_NEIGHBOR_BLOCKED");
-marker(domain, "party.lastNodeId = defeatNodeId", "LAST_NODE_DEFEAT_ORIGIN");
-marker(domain, "party.state = \"FORCED_RETIRED\"", "SECOND_DEFEAT_RETIREMENT");
-marker(domain, "GetProcessedCombatDefeat", "DEFEAT_IDEMPOTENCY");
-marker(plunder, "IsRivalPlunderApplied", "PLUNDER_QUERY");
-marker(activity, "MarkRivalPlunderApplied", "PLUNDER_ATOMIC_MARK");
+marker(hpDomain, "schemaVersion = 2", "HP_SCHEMA_V2");
+marker(hpDomain, "MEMBER_HP_CHARACTER_ID_DUPLICATE", "HP_DUPLICATE_FAIL_CLOSED");
+marker(hpDomain, "MEMBER_HP_UNKNOWN_CHARACTER", "HP_UNKNOWN_FAIL_CLOSED");
+marker(hpDomain, "MEMBER_HP_MIGRATION_SOURCE_MISSING", "HP_MISSING_SOURCE_FAIL_CLOSED");
+marker(hpDomain, "MEMBER_HP_MIGRATION_TOTAL_CONTRADICTION", "HP_CONTRADICTION_FAIL_CLOSED");
+marker(hpDomain, "averageMemberHpPercent", "HP_EXPLICIT_AVERAGE");
+marker(hpDomain, "BuildBattleResultPlan", "HP_EXACT_RESULT_PLAN");
+marker(hpDomain, "ApplyMemberHpFloor", "HP_SHARED_FLOOR");
+marker(runDomain, "BuildFullMemberHpMap", "NEW_RUN_HP_INITIALIZATION");
+marker(defeat, "player-combat-defeat-v1", "SAVED_V1_DISPATCH");
+marker(defeat, "defeatLimit = 2, recoveryHpBp = 3000, retainedRewardBp = 3000, bpFull = 10000",
+  "MISSING_POLICY_CODE_FROZEN_V1");
+marker(defeat, "player-combat-injury-v2", "NEW_RUN_V2_POLICY");
+marker(defeat, "preExistingCount > 0", "V2_PREEXISTING_RETIREMENT");
+marker(defeat, "newLightCharacterIds", "V2_NEW_LIGHT_PLAN");
+marker(defeat, "vitPointResistBp", "V2_VIT_RESISTANCE");
+marker(defeat, "luckPointResistBp", "V2_LUCK_RESISTANCE");
+marker(defeat, "totalResistCapBp", "V2_TOTAL_RESISTANCE_CAP");
+marker(defeat, "policy.algorithm .. \":\" .. battleKey", "V2_REVIEWED_RNG_NAMESPACE");
+marker(defeat, "GetProcessedCombatDefeat", "DEFEAT_IDEMPOTENCY");
+marker(defeat, "ChooseEncounterRetreatNode", "SHARED_PUSHBACK_SELECTOR");
+marker(defeat, "BOSS_SESSION_WAITING", "BOSS_SESSION_EXCEPTION");
+marker(partyDomain, "ApplyWaitRecovery", "WAIT_RECOVERY_BOUNDARY");
+marker(partyDomain, "MANUAL_REST_NODE_WAIT_HEAL_BP", "WAIT_REST_NODE_VARIANT");
+marker(partyDomain, "ApplyRecoveryAttenuation", "WAIT_SHARED_ATTENUATION");
+marker(commandDomain, "MANUAL_WAIT_TRACE_REDUCTION", "WAIT_TRACE_ONCE");
+marker(commandDomain, "ApplyWaitRecovery", "WAIT_HEAL_ONCE");
+marker(numericRules, "MANUAL_WAIT_HEAL_BP,2000,", "WAIT_20_PERCENT_DATA");
+marker(numericRules, "MANUAL_REST_NODE_WAIT_HEAL_BP,3000,", "WAIT_30_PERCENT_DATA");
+marker(numericRules, "MANUAL_COMBAT_LOSS_HP_FLOOR_BP,3000,", "V2_FLOOR_DATA");
+marker(numericRules, "MANUAL_COMBAT_INJURY_LUCK_BASELINE,10,", "V2_LUCK_BASELINE_DATA");
+marker(plunder, "GetRivalPlunderOutcome", "PLUNDER_IMMUTABLE_OUTCOME");
+marker(plunder, "ValidateRivalPlunderRetry", "PLUNDER_RETRY_VALIDATION");
+marker(plunder, "RIVAL_PLUNDER_RETRY_MISMATCH", "PLUNDER_PAYLOAD_MISMATCH");
+marker(activity, "MarkRivalPlunderApplied(run, plan.battleKey, plan)", "PLUNDER_ATOMIC_PLAN_MARK");
 marker(manual, "\"RIVAL\", \"RIVAL_DEFEAT\"", "MANUAL_RIVAL_COMMON_DEFEAT");
-marker(domain, "battleKey, \"MONSTER\", \"MONSTER_DEFEAT\"", "MANUAL_MONSTER_COMMON_DEFEAT");
+marker(defeat, "battleKey, \"MONSTER\", \"MONSTER_DEFEAT\"", "MANUAL_MONSTER_COMMON_DEFEAT");
 marker(autoRival, "ApplyPlayerRegularCombatDefeat", "AUTO_RIVAL_COMMON_DEFEAT");
 marker(autoCombat, "ApplyPlayerRegularCombatDefeat", "AUTO_MONSTER_COMMON_DEFEAT");
-marker(domain, "MigrateLegacyCombatDefeatState", "MIGRATION_INJURY_LEDGER");
-marker(injury, "for _, causeRule in ipairs(causeRules)", "MULTI_CAUSE_INJURY");
-marker(numericRules, "MANUAL_COMBAT_DEFEAT_LIMIT,2,", "LIMIT_RULE");
-marker(numericRules, "MANUAL_COMBAT_DEFEAT_RECOVERY_HP_BP,3000,", "RECOVERY_RULE");
-assertThat(!numericRules.includes("MANUAL_RIVAL_LOSS_HP_PERCENT"), "LEGACY_MANUAL_HP_RULE_REMOVED");
-marker(autoRules, "RIVAL_LOSS_SUPPLY_DAMAGE,12,", "LEGACY_AUTO_SUPPLY_RULE_RESTORED");
-marker(autoRules, "RIVAL_LOSS_HP_DELTA_BP,-3000,", "LEGACY_AUTO_HP_RULE_RESTORED");
-marker(injuryRules, "MONSTER_DEFEAT,2500,2500,true", "MONSTER_INJURY_RULE");
+marker(settlement, "SupportApplyResolvedCombatInjuries", "SETTLEMENT_RESOLVED_V2");
+marker(settlement, "cause ~= \"RIVAL_DEFEAT\" and cause ~= \"MONSTER_DEFEAT\"",
+  "SETTLEMENT_NO_V2_DOUBLE_ROLL");
+marker(settlement, "run.rewardMode == \"PRACTICE\"", "PRACTICE_ISOLATION");
+marker(injuryRules, "RIVAL_DEFEAT,2500,2500,true", "RIVAL_BASE_RISK_PRESERVED");
+marker(injuryRules, "MONSTER_DEFEAT,2500,2500,true", "MONSTER_BASE_RISK_PRESERVED");
+marker(autoRules, "RIVAL_LOSS_SUPPLY_DAMAGE,12,", "LEGACY_AUTO_SUPPLY_RULE_PRESERVED");
 
-function applyDefeat(state, key, kind, neighbors) {
+function distribute(ids, total) {
+  if (!ids.length || total < 0 || total > ids.length * 10000) return null;
+  const quotient = Math.floor(total / ids.length);
+  const remainder = total - quotient * ids.length;
+  return Object.fromEntries(ids.map((id, index) => [id, quotient + (index < remainder ? 1 : 0)]));
+}
+assertThat(JSON.stringify(distribute(["a", "b", "c"], 10001)) === '{"a":3334,"b":3334,"c":3333}',
+  "AGGREGATE_TOTAL_EXACT_DISTRIBUTION");
+assertThat(distribute(["a", "b"], 20001) === null, "AGGREGATE_CONTRADICTION_REJECTED");
+
+function migratePartial(ids, known, averageBp) {
+  const missing = ids.filter(id => known[id] === undefined);
+  const residual = averageBp * ids.length - Object.values(known).reduce((a, b) => a + b, 0);
+  const filled = distribute(missing, residual);
+  return filled && Object.assign({}, known, filled);
+}
+assertThat(JSON.stringify(migratePartial(["a", "b", "c"], { a: 1000 }, 3000))
+  === '{"a":1000,"b":4000,"c":4000}', "PARTIAL_MIGRATION_PRESERVES_TOTAL");
+assertThat(migratePartial(["a", "b"], { a: 9000 }, 1000) === null, "PARTIAL_MIGRATION_FAILS_CLOSED");
+
+function applyDelta(values, delta) { return values.map(value => Math.max(0, Math.min(10000, value + delta))); }
+assertThat(applyDelta([9000, 10000], 2000).join(",") === "10000,10000", "WAIT_CAP");
+assertThat(applyDelta([1000, 5000], 2000).join(",") === "3000,7000", "WAIT_NORMAL_HEAL");
+assertThat(Math.floor(3000 * 50 / 100 * 5000 / 10000) === 750, "WAIT_WEEKLY_AND_EXHAUSTION_ATTENUATION");
+
+function risk(base, vit, luck, skill) {
+  const vitResist = Math.min(4000, Math.max(0, vit - 10) * 200);
+  const luckResist = Math.min(2000, Math.max(0, luck - 10) * 100);
+  const total = Math.min(6000, vitResist + luckResist + Math.max(0, skill));
+  return Math.floor(base * (10000 - total) / 10000);
+}
+assertThat(risk(2500, 10, 10, 0) === 2500, "RISK_BASE");
+assertThat(risk(2500, 30, 30, 5000) === 1000, "RISK_TOTAL_CAP");
+assertThat(risk(2500, 15, 15, 0) === 2125, "RISK_MULTIPLICATIVE_REDUCTION");
+
+function v2Loss(state, key, rolledLight) {
   if (state.processed.has(key)) return state.processed.get(key);
-  const origin = state.node;
-  const destination = neighbors.includes(state.lastNode) ? state.lastNode
-    : neighbors.slice().sort()[0] || origin;
-  state.hp = state.hp.map(value => Math.max(value, 3000));
-  state.count += 1;
-  state.lastNode = origin;
-  state.node = destination;
-  state.causes.add(kind === "RIVAL" ? "RIVAL_DEFEAT" : "MONSTER_DEFEAT");
-  const outcome = { count: state.count, node: destination, blocked: destination === origin,
-    retired: state.count >= 2 };
+  const preExisting = state.injuries.some(value => value === "LIGHT" || value === "HEAVY");
+  state.hp = state.hp.map(value => Math.max(3000, value));
+  if (rolledLight) state.injuries = state.injuries.map(value => value === "NONE" ? "LIGHT" : value);
+  const outcome = { retired: preExisting, newLight: rolledLight ? 1 : 0 };
   state.processed.set(key, outcome);
   return outcome;
 }
-
-const firstRival = { count: 0, node: "N2", lastNode: "N1", hp: [0, 2500, 7000],
-  causes: new Set(), processed: new Map() };
-let outcome = applyDefeat(firstRival, "rival-key", "RIVAL", ["N1", "N3"]);
-assertThat(outcome.count === 1 && !outcome.retired && firstRival.node === "N1", "FIRST_RIVAL_CONTINUES");
-assertThat(firstRival.hp.join(",") === "3000,3000,7000", "MEMBER_WISE_HP_FLOOR");
-assertThat(firstRival.causes.has("RIVAL_DEFEAT"), "RIVAL_CAUSE_PENDING");
-
-outcome = applyDefeat(firstRival, "monster-key", "MONSTER", ["N2"]);
-assertThat(outcome.count === 2 && outcome.retired, "MIXED_SECOND_DEFEAT_RETIRES");
-assertThat(firstRival.causes.has("MONSTER_DEFEAT") && firstRival.causes.size === 2,
-  "MIXED_CAUSE_UNION");
-
-const duplicate = { count: 0, node: "N5", lastNode: "N4", hp: [0], causes: new Set(), processed: new Map() };
-const original = applyDefeat(duplicate, "same", "MONSTER", ["N4"]);
-const repeated = applyDefeat(duplicate, "same", "MONSTER", ["N4"]);
-assertThat(original === repeated && duplicate.count === 1, "DUPLICATE_DEFEAT_KEY");
-
-const blocked = { count: 0, node: "N9", lastNode: "N8", hp: [0], causes: new Set(), processed: new Map() };
-outcome = applyDefeat(blocked, "blocked", "RIVAL", []);
-assertThat(outcome.blocked && blocked.node === "N9", "NO_NEIGHBOR_STAYS");
+const first = { hp: [0], injuries: ["NONE"], processed: new Map() };
+assertThat(v2Loss(first, "one", true).retired === false && first.injuries[0] === "LIGHT",
+  "NEW_LIGHT_SAME_LOSS_CONTINUES");
+assertThat(v2Loss(first, "two", false).retired === true, "PREEXISTING_LIGHT_NEXT_LOSS_RETIRES");
+const heavy = { hp: [0], injuries: ["HEAVY"], processed: new Map() };
+assertThat(v2Loss(heavy, "heavy", false).retired === true, "PREEXISTING_HEAVY_RETIRES");
+const duplicate = { hp: [0], injuries: ["NONE"], processed: new Map() };
+const firstOutcome = v2Loss(duplicate, "same", true);
+const repeatedOutcome = v2Loss(duplicate, "same", false);
+assertThat(firstOutcome === repeatedOutcome && duplicate.injuries[0] === "LIGHT", "DUPLICATE_BATTLE_KEY_IDEMPOTENT");
 
 function transfer(loserSupply, winnerSupply, winnerMax, itemTotal) {
-  return { supply: Math.min(loserSupply, winnerMax - winnerSupply, Math.floor(loserSupply * 10000 / 10000)),
-    items: Math.floor(itemTotal * 5000 / 10000) };
+  return { supply: Math.min(loserSupply, winnerMax - winnerSupply), items: Math.floor(itemTotal * 0.5) };
 }
-assertThat(transfer(100, 95, 100, 100).supply === 5, "SUPPLY_CAPACITY_CLAMP");
-assertThat(transfer(0, 0, 100, 25).items === 12, "ODD_ITEM_FLOOR_25");
-assertThat(transfer(0, 0, 100, 7).items === 3, "ODD_ITEM_FLOOR_7");
+assertThat(transfer(100, 95, 100, 25).supply === 5, "PLUNDER_SUPPLY_CAPACITY");
+assertThat(transfer(0, 0, 100, 25).items === 12, "PLUNDER_HALF_ITEM_FLOOR");
+assertThat(!autoCombat.includes("BuildRivalPlunderPlan"), "MONSTER_PATH_NO_PLUNDER");
+assertThat(!runDomain.includes("hpPercent = initialPartyRequest.percentCap, combatDefeatCount = 0"),
+  "NEW_RUN_NO_V2_COUNTER");
 
 if (failures.length > 0) {
   console.error(`COMBAT_DEFEAT_REGRESSION_FAIL ${failures.join(",")}`);

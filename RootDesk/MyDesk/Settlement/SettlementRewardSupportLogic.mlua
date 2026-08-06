@@ -119,6 +119,47 @@ script SettlementRewardSupportLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method table FilterLegacyInjuryCauses(table run, table causes)
+		-- Removes already-resolved v2 regular-combat causes while preserving every legacy cause stream.
+		local policy = type(run) == "table" and type(run.manual) == "table"
+			and (run.manual.combatDefeatPolicy or {}) or {}
+		if policy.algorithm ~= "player-combat-injury-v2" then return causes end
+		local result = {}
+		for _, cause in ipairs(causes or {}) do
+			if cause ~= "RIVAL_DEFEAT" and cause ~= "MONSTER_DEFEAT" then table.insert(result, cause) end
+		end
+		return #result > 0 and result or { "NONE" }
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer SupportApplyResolvedCombatInjuries(table run, table data, table settlement)
+		-- Applies v2 server-resolved LIGHT outcomes only to authoritative deployed player characters.
+		local manual = type(run) == "table" and run.manual or nil
+		local rows = type(manual) == "table" and manual.resolvedCombatInjuries or nil
+		if type(rows) ~= "table" then return 0 end
+		local byId = {}
+		for _, character in ipairs(data.characters or {}) do byId[character.characterId or ""] = character end
+		local appliedCount = 0
+		for key, row in pairs(rows) do
+			if key ~= "schemaVersion" and type(row) == "table" and row.applied ~= true
+				and row.severity == "LIGHT" and _SettlementRewardPolicyLogic:Contains(run.memberIds, row.characterId) then
+				local character = byId[row.characterId or ""]
+				if character ~= nil then
+					local existing = character.injury ~= nil and (character.injury.severity or "NONE") or "NONE"
+					if existing ~= "HEAVY" and existing ~= "LIGHT" then
+						character.injury = { severity = "LIGHT", healCompleteAtUtcMs = 0 }
+						_SettlementRewardPolicyLogic:AddFact(settlement, "report.injury",
+							{ characterId = row.characterId, severity = "LIGHT", cause = row.cause })
+					end
+					row.applied = true
+					appliedCount += 1
+				end
+			end
+		end
+		return appliedCount
+	end
+
+	@ExecSpace("ServerOnly")
 	method void SupportApplyInjuries(table run, table settlement, CharacterDataComponent characters)
 		-- Resolves each deployed character independently from cause, VIT resistance, and deterministic rolls.
 		-- Typed rather than `any` so the audit gate sees the `.PayloadJson` writes below; the whole
@@ -137,7 +178,9 @@ script SettlementRewardSupportLogic extends Logic
 			return
 		end
 		local party = _SettlementRewardPolicyLogic:GetExplorationParty(run)
-		local causes = _SettlementRewardPolicyLogic:GetInjuryCauses(run, party)
+		local causes = self:FilterLegacyInjuryCauses(run,
+			_SettlementRewardPolicyLogic:GetInjuryCauses(run, party))
+		local resolvedCount = self:SupportApplyResolvedCombatInjuries(run, data, settlement)
 		local injuryRule = _CharacterLifecycleCatalogLogic:GetLifecycleRule()
 		if injuryRule == nil then
 			log_error("DE-DATA CHARACTER_LIFECYCLE_RULE_MISSING")

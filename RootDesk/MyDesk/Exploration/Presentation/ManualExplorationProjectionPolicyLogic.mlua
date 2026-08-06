@@ -243,11 +243,17 @@ script ManualExplorationProjectionPolicyLogic extends Logic
 				table.insert(injuryCauses, cause)
 			end
 		end
-		return { schemaVersion = 1, count = playerParty ~= nil and (playerParty.combatDefeatCount or 0) or 0,
-			limit = policy.defeatLimit or 0, recoveryHpBp = policy.recoveryHpBp or 0,
-			latest = { schemaVersion = 1, kind = latest.defeatKind or "", count = latest.defeatCount or 0,
-				destination = latest.destinationNodeId or "", blocked = latest.pushbackBlocked == true,
-				retired = latest.retired == true, recoveryHpBp = latest.recoveryHpBp or 0,
+		local v2 = policy.algorithm == "player-combat-injury-v2"
+		return { schemaVersion = v2 and 2 or 1, policyKind = v2 and "INJURY_GATED" or "LEGACY_COUNTER",
+			count = v2 and 0 or (playerParty ~= nil and (playerParty.combatDefeatCount or 0) or 0),
+			limit = v2 and 0 or (policy.defeatLimit or 0),
+			recoveryHpBp = v2 and (policy.hpFloorBp or 0) or (policy.recoveryHpBp or 0),
+			latest = { schemaVersion = v2 and 2 or 1, kind = latest.defeatKind or "",
+				count = v2 and 0 or (latest.defeatCount or 0), destination = latest.destinationNodeId or "",
+				blocked = latest.pushbackBlocked == true, retired = latest.retired == true,
+				recoveryHpBp = v2 and (latest.hpFloorBp or 0) or (latest.recoveryHpBp or 0),
+				preExistingInjuryCount = latest.preExistingInjuryCount or 0,
+				newLightCount = latest.newLightCount or 0,
 				injuryCause = latest.injuryCause or "", plunder = { schemaVersion = 1,
 					applied = latest.plunder ~= nil and latest.plunder.applied == true,
 					supplyAmount = latest.plunder ~= nil and (latest.plunder.supplyAmount or 0) or 0,

@@ -374,11 +374,14 @@ script AutoExplorationSimulationLogic extends Logic
 			_ExplorationRunVersionLogic.RunRuleVersion,
 			_ExplorationRunVersionLogic.RunRulesVersion)
 		if not applied.ok then
+			log_error("DE-AUTO APPLY_FAILED party=" .. tostring(partyId) .. " code=" .. tostring(applied.code)
+				.. " cmd=" .. command .. " arg=" .. argument)
 			_AutoExplorationTraceLogic:AppendAutoTrace(run, partyId, "AI_DECISION_FAILED",
 				command .. ":" .. argument, applied.code or "FAILED",
 				partyDirective .. ":" .. (choice.reason or ""))
 			return { ok = false, code = applied.code or "AUTO_COMMAND_FAILED", run = run, shouldContinue = false }
 		end
+		party = run.parties[partyId]
 		if command == "MOVE_PARTY" then
 			if partyId == run.playerPartyId then
 				summary.playerMoveCount += 1

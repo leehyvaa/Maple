@@ -315,6 +315,12 @@ script PlayerRunStateComponent extends Component
 		end
 		local percentCap = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_PARTY_PERCENT_CAP")
 		local supplyDefault = _ExplorationRuleCatalogLogic:GetInteger("START_MAX_SUPPLY_BASE")
+		local hpSummary = _ExplorationPartyHpDomainLogic:BuildOrderedMemberHpSummary(party)
+		if not hpSummary.ok then
+			log_error("DE-COMBAT MEMBER_HP_PROJECTION_FAILED code=" .. tostring(hpSummary.code))
+			return { partyId = party.partyId or "", state = "HP_PROJECTION_INVALID",
+				projectionErrorCode = hpSummary.code or "MEMBER_HP_PROJECTION_INVALID" }
+		end
 		return {
 			partyId = party.partyId or "", ownerKind = party.ownerKind or "PLAYER", sourceKind = party.sourceKind or "PLAYER",
 			nodeId = party.nodeId or "", lastNodeId = party.lastNodeId or "",
@@ -323,8 +329,9 @@ script PlayerRunStateComponent extends Component
 			mobility = party.mobility or 0,
 			actionGauge = party.actionGauge or _ExplorationRuleCatalogLogic:GetInteger("MANUAL_ACTION_GAUGE_READY"),
 			commandIndex = party.commandIndex or 0,
-			revealAdjacentLinkRisk = party.revealAdjacentLinkRisk == true, hpPercent = party.hpPercent or percentCap,
-			exhaustionCount = party.exhaustionCount or 0, knowledge = party.knowledge or 0,
+			revealAdjacentLinkRisk = party.revealAdjacentLinkRisk == true,
+			hpPercent = hpSummary.averageMemberHpPercent, averageMemberHpPercent = hpSummary.averageMemberHpPercent,
+			memberHpSummary = hpSummary.members, exhaustionCount = party.exhaustionCount or 0, knowledge = party.knowledge or 0,
 			allianceId = party.allianceId or "", visionRadius = party.visionRadius
 				or _ExplorationRuleCatalogLogic:GetInteger("MANUAL_CLIENT_DEFAULT_VISION_RADIUS"),
 			pendingActivity = self:ProjectClientPendingActivity(party.pendingActivity),
@@ -687,50 +694,20 @@ script PlayerRunStateComponent extends Component
 
 	@ExecSpace("ServerOnly")
 	method table BuildCurrentBattleSnapshots(table partyIn, table fallbackSnapshots)
-		local party = partyIn
-		-- Carries continuous HP and consumes the party's one-battle ambush modifier into immutable copies.
-		local bpFull = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_BP_FULL")
-		local snapshots = _AsyncSnapshotLogic:CopyValue(party.snapshots or fallbackSnapshots or {})
-		party.memberHpBp = party.memberHpBp or { schemaVersion = 1 }
-		local partyPercentCap = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_PARTY_PERCENT_CAP")
-		local rollPercentToBp = _ExplorationRuleCatalogLogic:GetInteger("ROLL_PERCENT_TO_BP")
-		for _, snapshot in ipairs(snapshots) do
-			local characterId = snapshot.characterId or ""
-			local hpBp = party.memberHpBp[characterId]
-			if hpBp == nil then
-				hpBp = math.floor((party.hpPercent or partyPercentCap) * rollPercentToBp)
-			end
-			snapshot.currentHpBp = math.max(0, math.min(bpFull, hpBp))
-			snapshot.modifiers = snapshot.modifiers or {}
-			snapshot.modifiers.firstStrikeDamageBp = (snapshot.modifiers.firstStrikeDamageBp or 0)
-				+ math.max(0, party.ambushBonusBp or 0)
-		end
-		party.ambushBonusBp = 0
-		return snapshots
+		-- Delegates authoritative combat snapshot creation to the shared member-HP domain.
+		return _ExplorationPartyHpDomainLogic:BuildCombatSnapshots(partyIn, fallbackSnapshots)
 	end
 
 	@ExecSpace("ServerOnly")
-	method void ApplyBattleResultToParty(table partyIn, table replay)
-		local party = partyIn
-		-- Performs apply battle result to party within the script's declared authority.
-		party.memberHpBp = party.memberHpBp or { schemaVersion = 1 }
-		local sumBp = 0
-		local count = 0
-		for _, state in ipairs(replay.partyStates or {}) do
-			if state.characterId ~= nil and state.characterId ~= "" then
-				party.memberHpBp[state.characterId] = state.hpBp or 0
-				sumBp += state.hpBp or 0
-				count += 1
-			end
-		end
-		if count > 0 then
-			party.hpPercent = math.floor(sumBp / count)
-			/ _ExplorationRuleCatalogLogic:GetInteger("ROLL_PERCENT_TO_BP")
-		end
-		party.combatContribution = party.combatContribution or { damage = 0, tanking = 0, healing = 0 }
-		party.combatContribution.damage += replay.partyDamageDealt or 0
-		party.combatContribution.tanking += (replay.partyDamageTaken or 0) + (replay.partyPrevented or 0)
-		party.combatContribution.healing += replay.partyHealing or 0
+	method table ApplyBattleResultToParty(table partyIn, table replay)
+		-- Validates and commits exact-ID HP before recording compact combat contribution metrics.
+		local applied = _ExplorationPartyHpDomainLogic:ApplyBattleResult(partyIn, replay, nil)
+		if not applied.ok then return applied end
+		partyIn.combatContribution = partyIn.combatContribution or { damage = 0, tanking = 0, healing = 0 }
+		partyIn.combatContribution.damage += replay.partyDamageDealt or 0
+		partyIn.combatContribution.tanking += (replay.partyDamageTaken or 0) + (replay.partyPrevented or 0)
+		partyIn.combatContribution.healing += replay.partyHealing or 0
+		return { ok = true, code = "OK" }
 	end
 
 	@ExecSpace("ServerOnly")

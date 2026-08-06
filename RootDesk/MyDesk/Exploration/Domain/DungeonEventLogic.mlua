@@ -248,9 +248,13 @@ script DungeonEventLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method boolean SupportApplyCanonicalPartyEffectOp(table run, table party, table activity, table operation, table result, string salt, integer bpFull, string op)
 		if op == "PARTY_HEAL_MAX_HP_RATE" then
-			_DungeonExplorationRulesLogic:ApplyPartyHpDeltaBp(party, math.floor((operation.value or 0) * bpFull))
+			local hpResult = _DungeonExplorationRulesLogic:ApplyPartyHpDeltaBp(
+				party, math.floor((operation.value or 0) * bpFull))
+			if not hpResult.ok then result.failureCode = hpResult.code end
 		elseif op == "PARTY_MAX_HP_DAMAGE_RATE" or op == "TARGET_MAX_HP_DAMAGE_RATE" then
-			_DungeonExplorationRulesLogic:ApplyPartyHpDeltaBp(party, 0 - math.floor((operation.value or 0) * bpFull))
+			local hpResult = _DungeonExplorationRulesLogic:ApplyPartyHpDeltaBp(
+				party, 0 - math.floor((operation.value or 0) * bpFull))
+			if not hpResult.ok then result.failureCode = hpResult.code end
 		elseif op == "DROP_SKILL_STONE" then
 			local roll = _DungeonExplorationRulesLogic:HashDeterministic(run.seed + run.turn, salt) % bpFull
 			if roll < math.floor((operation.rate or 0) * bpFull) then
@@ -362,11 +366,13 @@ script DungeonEventLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method void ApplyCanonicalOperations(table run, table party, table activity, table operations, table result, string salt)
-		-- Applies an ordered canonical operation list with deterministic per-operation salts.
+	method table ApplyCanonicalOperations(table run, table party, table activity, table operations, table result, string salt)
+		-- Stops the ordered operation list at the first structured mutation failure.
 		for index, operation in ipairs(operations or {}) do
 			self:ApplyCanonicalOperation(run, party, activity, operation, result, salt .. ":" .. tostring(index))
+			if result.failureCode ~= nil then return { ok = false, code = result.failureCode } end
 		end
+		return { ok = true, code = "OK" }
 	end
 
 	@ExecSpace("ServerOnly")
@@ -401,7 +407,9 @@ script DungeonEventLogic extends Logic
 		end
 		local result = { schemaVersion = 1, eventId = activity.eventId, choiceId = choice.choiceId,
 			resultKind = activity.resultKind, reward = { schemaVersion = 1 }, appliedOps = {} }
-		self:ApplyCanonicalOperations(run, party, activity, choice.cost or {}, result, "COST:" .. choice.choiceId)
+		local costResult = self:ApplyCanonicalOperations(run, party, activity,
+			choice.cost or {}, result, "COST:" .. choice.choiceId)
+		if not costResult.ok then return costResult end
 		local effectiveStat = 0
 		local check = { success = true, majorFail = false, requiredStat = 0,
 			successChanceBp = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_BP_FULL"), roll = 0 }
@@ -411,14 +419,19 @@ script DungeonEventLogic extends Logic
 				effectiveStat, run.dungeonGrade or "LOWER", choice.difficulty,
 				run.dungeonTheme or "FOREST", 0)
 		end
+		local operationResult = nil
 		if check.success then
-			self:ApplyCanonicalOperations(run, party, activity, choice.success or {}, result, "SUCCESS:" .. choice.choiceId)
+			operationResult = self:ApplyCanonicalOperations(run, party, activity,
+				choice.success or {}, result, "SUCCESS:" .. choice.choiceId)
 		else
-			self:ApplyCanonicalOperations(run, party, activity, choice.failure or {}, result, "FAILURE:" .. choice.choiceId)
-			if check.majorFail and choice.majorFailEnabled then
-				self:ApplyCanonicalOperations(run, party, activity, choice.majorFailure or {}, result, "MAJOR:" .. choice.choiceId)
+			operationResult = self:ApplyCanonicalOperations(run, party, activity,
+				choice.failure or {}, result, "FAILURE:" .. choice.choiceId)
+			if operationResult.ok and check.majorFail and choice.majorFailEnabled then
+				operationResult = self:ApplyCanonicalOperations(run, party, activity,
+					choice.majorFailure or {}, result, "MAJOR:" .. choice.choiceId)
 			end
 		end
+		if not operationResult.ok then return operationResult end
 		result.success = check.success
 		result.majorFail = check.majorFail and choice.majorFailEnabled and not check.success
 		result.effectiveStat = effectiveStat
