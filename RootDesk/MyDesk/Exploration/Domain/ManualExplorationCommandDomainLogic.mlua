@@ -87,6 +87,15 @@ script ManualExplorationCommandDomainLogic extends Logic
 				return { ok = false, failure = self:Failure("EDGE_CLOSED", run) }
 			end
 		end
+		if command == "USE_NODE" then
+			local functionStatus = _ManualExplorationNodeDomainLogic:GetNodeFunctionStatus(
+				run, party, party.nodeId)
+			if functionStatus.applicable and not functionStatus.available then
+				-- Reject stale client clicks before any gauge/turn consumption.
+				return { ok = false, failure = self:Failure(
+					functionStatus.statusCode, run), nodeFunctionStatus = functionStatus }
+			end
+		end
 		return { ok = true, party = party, currentNode = currentNode, bossNodeId = bossNodeId,
 			percentCap = percentCap, gaugeReady = gaugeReady }
 	end

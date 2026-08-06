@@ -88,10 +88,11 @@ script ManualExplorationRunDomainLogic extends Logic
 				userRivalCount = built.userRivalCount,
 				generatedRivalCount = built.generatedRivalCount },
 			resourceStages = { schemaVersion = 1 },
-			nodeStates = { schemaVersion = 1 },
+			nodeStates = { schemaVersion = 2 },
 			traces = { schemaVersion = 1 },
 			alliances = { schemaVersion = 1 },
-			eventHistory = { schemaVersion = 1, consumed = { schemaVersion = 1 } },
+			eventHistory = { schemaVersion = 2, consumed = { schemaVersion = 1 } },
+			nodeFunctionCooldownRuleVersion = _ExplorationRunVersionLogic.NodeFunctionCooldownRuleVersion,
 			dungeonId = "DUN_LOW_FOREST", dungeonTheme = "FOREST", dungeonGrade = "LOWER",
 			environment = initialRunRequest.environment or self:BuildInitialEnvironmentState(),
 			decisionTrace = { { turn = 0, partyId = "SYSTEM",
@@ -156,7 +157,7 @@ script ManualExplorationRunDomainLogic extends Logic
 			knowledge = 0, trace = 0, detection = 0, allianceId = "", snapshots = initialPartyRequest.snapshots, commandIndex = 0,
 			pendingActivity = { kind = "NONE" }, resourceScore = 0, resourceClears = 0, rareResourceCount = 0, recoveredResources = _ManualRewardSummaryDomainLogic:CreateRecoveredResources(),
 			monsterKills = 0, rewardEligibleMonsterKills = 0, repeatMonsterKills = 0, pendingEncounter = { kind = "NONE" }, deferredNodeFunction = false,
-			deferredNodeId = "", deferredNodeReason = "", restSupplyClaimed = { schemaVersion = 1 },
+			deferredNodeId = "", deferredNodeReason = "", eventNodeCooldowns = { schemaVersion = 1 }, restSupplyClaimed = { schemaVersion = 1 },
 			portArrivalRested = { schemaVersion = 1 }, knownPortNodes = { schemaVersion = 1 },
 			trapChecks = { schemaVersion = 1 },
 			bossEngaged = false, bossContributionBp = 0, bossRewardEligible = false,
@@ -394,6 +395,86 @@ script ManualExplorationRunDomainLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method void EnsureNodeFunctionCooldownSchema(table runIn)
+		-- Backfills node-function cooldown fields for saved runs idempotently.
+		-- nodeStates v2 carries global cooldowns (MONSTER/FARMING) plus in-flight claims; the
+		-- eventHistory schemaVersion bump drops the global event consumed gate (per-party cooldowns
+		-- replace it), and any stale global claim is released on load.
+		local run = runIn
+		if run.nodeStates ~= nil and (run.nodeStates.schemaVersion or 1) < 2 then
+			run.nodeStates.schemaVersion = 2
+		end
+		local respawnTurns = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_MONSTER_RESPAWN_TURNS")
+		local sentinelTurn = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_MONSTER_CLEAR_SENTINEL_TURN")
+		local activeParties = { schemaVersion = 1 }
+		for _, partyId in ipairs(run.partyOrder or {}) do
+			local party = run.parties[partyId]
+			if party ~= nil and party.state == "ACTIVE" then
+				activeParties[partyId] = party
+			end
+		end
+		for nodeId, state in pairs(run.nodeStates or {}) do
+			if nodeId ~= "schemaVersion" and type(state) == "table" then
+				if state.cooldownKind == nil
+					and state.lastMonsterClearTurn ~= nil
+					and state.lastMonsterClearTurn > sentinelTurn then
+					state.cooldownKind = "MONSTER"
+					state.cooldownReadyTurn = state.lastMonsterClearTurn + respawnTurns
+					state.cooldownLastCompletedTurn = state.lastMonsterClearTurn
+				end
+				state.cooldownKind = state.cooldownKind or ""
+				state.cooldownReadyTurn = state.cooldownReadyTurn or 0
+				state.cooldownLastStartedTurn = state.cooldownLastStartedTurn or 0
+				state.cooldownLastCompletedTurn = state.cooldownLastCompletedTurn or 0
+				state.activeClaimPartyId = state.activeClaimPartyId or ""
+				state.activeClaimKind = state.activeClaimKind or ""
+				state.activeClaimToken = state.activeClaimToken or ""
+				state.activeClaimTurn = state.activeClaimTurn or 0
+				if state.activeClaimPartyId ~= "" then
+					local claimant = activeParties[state.activeClaimPartyId]
+					local node = run.frozenNodeLayout ~= nil and run.frozenNodeLayout[nodeId] or nil
+					local nodeType = node ~= nil and node.nodeType or ""
+					local claimValid = claimant ~= nil and claimant.nodeId == nodeId
+						and (state.activeClaimKind == "MONSTER"
+							and claimant.pendingNodeBattle ~= nil
+							and claimant.pendingNodeBattle.battleKey ~= nil
+							and claimant.pendingNodeBattle.battleKey == state.activeClaimToken
+							or state.activeClaimKind == "FARMING"
+							and claimant.pendingActivity ~= nil
+							and claimant.pendingActivity.kind == "FARMING"
+							and claimant.pendingActivity.activityToken ~= nil
+							and claimant.pendingActivity.activityToken == state.activeClaimToken)
+					if not claimValid then
+						state.activeClaimPartyId = ""
+						state.activeClaimKind = ""
+						state.activeClaimToken = ""
+						state.activeClaimTurn = 0
+					end
+				end
+			end
+		end
+		-- Event nodes in old saves were permanently consumed; cooldowns are now per-party and
+		-- reusable, so clear the consumed flag on event nodes only (sealed-chest nodes keep it).
+		if run.frozenNodeLayout ~= nil and run.eventHistory ~= nil
+			and (run.eventHistory.schemaVersion or 1) >= 2 then
+			for nodeId, state in pairs(run.nodeStates or {}) do
+				if nodeId ~= "schemaVersion" and type(state) == "table" and state.consumed == true then
+					local node = run.frozenNodeLayout[nodeId]
+					local encounterId = node ~= nil and node.encounterId or ""
+					local encounter = encounterId ~= ""
+						and run.frozenEncounterLayout ~= nil
+						and run.frozenEncounterLayout[encounterId] or nil
+					if encounter ~= nil and encounter.handlerKind == "EVENT" then
+						state.consumed = false
+					end
+				end
+			end
+		end
+		log("DE-NODE-COOLDOWN MIGRATED ruleVersion="
+			.. tostring(run.nodeFunctionCooldownRuleVersion or ""))
+	end
+
+	@ExecSpace("ServerOnly")
 	method boolean EnsureGraphSchema(table runIn, integer graphSchemaVersion, string runRuleVersion, string runRulesVersion)
 		-- Backfills old saves without replacing the versions/topology frozen when an active run began.
 		local run = runIn
@@ -411,8 +492,9 @@ script ManualExplorationRunDomainLogic extends Logic
 			run.resourceStages = { schemaVersion = 1 }
 		end
 		if run.nodeStates == nil then
-			run.nodeStates = { schemaVersion = 1 }
+			run.nodeStates = { schemaVersion = 2 }
 		end
+		self:EnsureNodeFunctionCooldownSchema(run)
 		if run.traces == nil then
 			run.traces = { schemaVersion = 1 }
 		end
@@ -420,10 +502,15 @@ script ManualExplorationRunDomainLogic extends Logic
 			run.alliances = { schemaVersion = 1 }
 		end
 		if run.eventHistory == nil then
-			run.eventHistory = { schemaVersion = 1, consumed = { schemaVersion = 1 } }
+			run.eventHistory = { schemaVersion = 2, consumed = { schemaVersion = 1 } }
+		elseif (run.eventHistory.schemaVersion or 1) < 2 then
+			run.eventHistory.schemaVersion = 2
 		end
 		if run.eventHistory.consumed == nil then
 			run.eventHistory.consumed = { schemaVersion = 1 }
+		end
+		if run.nodeFunctionCooldownRuleVersion == nil or run.nodeFunctionCooldownRuleVersion == "" then
+			run.nodeFunctionCooldownRuleVersion = _ExplorationRunVersionLogic.NodeFunctionCooldownRuleVersion
 		end
 		if run.eventHistory.rows == nil then
 			local migratedEventRows = {}
@@ -482,6 +569,7 @@ script ManualExplorationRunDomainLogic extends Logic
 			if party.deferredNodeFunction == nil then party.deferredNodeFunction = false end
 			party.deferredNodeId = party.deferredNodeId or ""
 			party.deferredNodeReason = party.deferredNodeReason or ""
+			party.eventNodeCooldowns = party.eventNodeCooldowns or { schemaVersion = 1 }
 			party.restSupplyClaimed = party.restSupplyClaimed or { schemaVersion = 1 }
 			party.portArrivalRested = party.portArrivalRested or { schemaVersion = 1 }
 			party.knownPortNodes = party.knownPortNodes or { schemaVersion = 1 }

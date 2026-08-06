@@ -277,6 +277,20 @@ script ManualExplorationActivityDomainLogic extends Logic
 			rareAwarded = rewardCalc.rareAwarded, extraBundleChanceBp = rewardCalc.extraBundleChanceBp,
 			extraBundleRoll = rewardCalc.extraBundleRoll, extraBundleAwarded = rewardCalc.extraBundleAwarded }
 		self:SupportApplyFarmingResourceStage(run, activity)
+		-- Global first-come cooldown starts only after the resource stage advanced; a depleted
+		-- site stays permanently unavailable (its authoritative status check wins on the next
+		-- arrival) so we skip the redundant cooldown at the final stage.
+		local finalStage = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_RESOURCE_FINAL_STAGE")
+		if (run.resourceStages[activity.nodeId] or 0) < finalStage then
+			_ManualExplorationNodeDomainLogic:SupportReleaseGlobalNodeFunction(
+				run, party, activity.nodeId, activity.activityToken or "", "FARMING_COMPLETE")
+			_ManualExplorationNodeDomainLogic:SupportStartGlobalCooldown(
+				run, party, activity.nodeId, "FARMING",
+				_ExplorationRuleCatalogLogic:GetInteger("MANUAL_RESOURCE_NODE_COOLDOWN_TURNS"))
+		else
+			_ManualExplorationNodeDomainLogic:SupportReleaseGlobalNodeFunction(
+				run, party, activity.nodeId, activity.activityToken or "", "FARMING_DEPLETED")
+		end
 		party.pendingActivity = { kind = "NONE" }
 		return { stagedReward = stagedReward, rareAwarded = rewardCalc.rareAwarded,
 			extraBundleAwarded = rewardCalc.extraBundleAwarded,
@@ -554,7 +568,10 @@ script ManualExplorationActivityDomainLogic extends Logic
 			run.nodeStates[activity.nodeId] = { uses = 0 }
 		end
 		run.nodeStates[activity.nodeId].uses = (run.nodeStates[activity.nodeId].uses or 0) + 1
-		run.nodeStates[activity.nodeId].consumed = true
+		-- Events are reusable: no global consumed flag. The using party enters a per-party
+		-- cooldown so other parties can still use the node immediately.
+		_ManualExplorationNodeDomainLogic:SupportStartEventCooldown(
+			run, party, activity.nodeId, activity.eventId)
 		local activated = _DungeonExplorationRulesLogic:RegisterExplicitHiddenBossTrigger(run, activity.nodeId,
 			explicitActivation, "EVENT")
 		local stopReason = "NONE"

@@ -17,7 +17,15 @@ script ManualExplorationSimulationDomainLogic extends Logic
 				break
 			end
 			if npc.partyId == partyId then
-				if localParty.deferredNodeFunction == true
+				local autoTriggered = self:TryResolveDeferredNodeFunctionIfReady(run, localParty)
+				if autoTriggered then
+					run.stopReason = _ManualExplorationNodeDomainLogic:HandleNode(run, localParty)
+					if run.stopReason == "NONE" then
+						run.stopReason = "USER_CHOICE"
+					end
+					log("DE-NODE-COOLDOWN AUTO_TRIGGER party=" .. localParty.partyId
+						.. " node=" .. localParty.nodeId .. " stop=" .. run.stopReason)
+				elseif localParty.deferredNodeFunction == true
 					and localParty.deferredNodeReason == "ARRIVAL_WINDOW"
 					and localParty.deferredNodeId == localParty.nodeId then
 					localParty.deferredNodeFunction = false
@@ -58,6 +66,21 @@ script ManualExplorationSimulationDomainLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table SupportAdvanceNpcPartyStep(table run, table npc, string partyId, integer graphSchemaVersion,
 			string runRuleVersion, string runRulesVersion)
+		-- NPCs auto-fire the deferred node function as soon as the cooldown expires; while it is
+		-- still on cooldown they wait (WAIT) rather than sending a rejected USE_NODE.
+		if self:TryResolveDeferredNodeFunctionIfReady(run, npc) then
+			local fired = _ManualExplorationCommandDomainLogic:ApplyCommand(run,
+				npc.partyId, "USE_NODE", "", graphSchemaVersion, runRuleVersion, runRulesVersion)
+			if not fired.ok then
+				log_error("DE-NPC APPLY_FAILED party=" .. tostring(npc.partyId)
+					.. " code=" .. tostring(fired.code) .. " cmd=USE_NODE")
+				run.stopReason = "SIMULATION_ERROR"
+				return { ok = false, code = fired.code, run = run, stopReason = run.stopReason }
+			end
+			npc = run.parties[npc.partyId]
+			self:SupportResolveNpcStopReason(run, npc, fired)
+			return { ok = true }
+		end
 		local target = _ManualExplorationEnvironmentDomainLogic:ChooseNpcNextNode(run, npc)
 		local result = nil
 		if npc.bossEngaged == true then
@@ -98,7 +121,11 @@ script ManualExplorationSimulationDomainLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method void SupportResolveNpcStopReason(table run, table npc, table result)
-		if result.stopReason == "MINIGAME" then
+		if result.stopReason == "NODE_FUNCTION_COOLDOWN" or result.stopReason == "NODE_FUNCTION_BUSY" then
+			-- Not an error: the node function is unavailable this turn. The defer already kept the
+			-- NPC at the node; the next scheduler observation auto-fires when the cooldown expires.
+			run.stopReason = "NONE"
+		elseif result.stopReason == "MINIGAME" then
 			local minigamePhaseLimit = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_NPC_MINIGAME_PHASE_LIMIT")
 			local minigameScore = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_NPC_MINIGAME_SCORE")
 			for phaseIndex = 1, minigamePhaseLimit do
@@ -219,6 +246,36 @@ script ManualExplorationSimulationDomainLogic extends Logic
 			end
 		end
 		return nil
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean TryResolveDeferredNodeFunctionIfReady(table run, table party)
+		-- Auto-fires the deferred node function as soon as the global cooldown expires, without
+		-- consuming a fresh client command. Only NODE_FUNCTION_WAIT defers are eligible; pending
+		-- encounters / activities / battles take priority over the node function.
+		if party == nil or party.state ~= "ACTIVE"
+			or party.deferredNodeFunction ~= true
+			or party.deferredNodeReason ~= "NODE_FUNCTION_WAIT"
+			or party.deferredNodeId ~= party.nodeId then
+			return false
+		end
+		if party.pendingEncounter ~= nil and party.pendingEncounter.kind == "SQUAD" then
+			return false
+		end
+		if party.pendingActivity ~= nil and party.pendingActivity.kind ~= "NONE" then
+			return false
+		end
+		if party.pendingNodeBattle ~= nil then
+			return false
+		end
+		local status = _ManualExplorationNodeDomainLogic:GetNodeFunctionStatus(run, party, party.nodeId)
+		if status.available ~= true then
+			return false
+		end
+		party.deferredNodeFunction = false
+		party.deferredNodeId = ""
+		party.deferredNodeReason = ""
+		return true
 	end
 
 end

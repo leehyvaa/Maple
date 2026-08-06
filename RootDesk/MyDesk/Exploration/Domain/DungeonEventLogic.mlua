@@ -33,10 +33,12 @@ script DungeonEventLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table SelectEvent(table runIn, table party, string nodeId)
 		local run = runIn
-		-- Selects an unconsumed event from the data-authored common/theme pool weights.
+		-- Selects an event from the data-authored common/theme pool weights. Events are reusable:
+		-- every use re-selects from the full pool (per-party cooldowns gate repeat visits, not a
+		-- global consumed set), so the old consumed filter is gone.
 		local bpFull = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_BP_FULL")
 		if run.eventHistory == nil then
-			run.eventHistory = { schemaVersion = 1, consumed = { schemaVersion = 1 } }
+			run.eventHistory = { schemaVersion = 2, consumed = { schemaVersion = 1 } }
 		end
 		if run.eventHistory.consumed == nil then
 			run.eventHistory.consumed = { schemaVersion = 1 }
@@ -52,26 +54,22 @@ script DungeonEventLogic extends Logic
 		local candidates = {}
 		local goodRateBp = self:GetGoodEventWeightRateBp(party.snapshots or {})
 		for _, candidate in ipairs(source) do
-			if run.eventHistory.consumed[candidate.eventId] ~= true then
+			local choice = candidate.data.choices[1]
+			local weight = candidate.weight
+			if choice ~= nil and choice.nature == "GOOD" then
+				weight = math.max(1, math.floor(weight * goodRateBp / bpFull))
+			end
+			table.insert(candidates, { data = candidate.data, choice = choice, weight = weight })
+		end
+		if #candidates == 0 then
+			poolKind = poolKind == "THEME" and "COMMON" or "THEME"
+			for _, candidate in ipairs(_DungeonContentRepositoryLogic:GetEventPool(theme, poolKind)) do
 				local choice = candidate.data.choices[1]
 				local weight = candidate.weight
 				if choice ~= nil and choice.nature == "GOOD" then
 					weight = math.max(1, math.floor(weight * goodRateBp / bpFull))
 				end
 				table.insert(candidates, { data = candidate.data, choice = choice, weight = weight })
-			end
-		end
-		if #candidates == 0 then
-			poolKind = poolKind == "THEME" and "COMMON" or "THEME"
-			for _, candidate in ipairs(_DungeonContentRepositoryLogic:GetEventPool(theme, poolKind)) do
-				if run.eventHistory.consumed[candidate.eventId] ~= true then
-					local choice = candidate.data.choices[1]
-					local weight = candidate.weight
-					if choice ~= nil and choice.nature == "GOOD" then
-						weight = math.max(1, math.floor(weight * goodRateBp / bpFull))
-					end
-					table.insert(candidates, { data = candidate.data, choice = choice, weight = weight })
-				end
 			end
 		end
 		if #candidates == 0 then
@@ -380,7 +378,7 @@ script DungeonEventLogic extends Logic
 		local run = runIn
 		-- Resolves an event exclusively from its canonical choice and operation lists.
 		if run.eventHistory == nil then
-			run.eventHistory = { schemaVersion = 1, consumed = { schemaVersion = 1 } }
+			run.eventHistory = { schemaVersion = 2, consumed = { schemaVersion = 1 } }
 		end
 		if run.eventHistory.consumed == nil then
 			run.eventHistory.consumed = { schemaVersion = 1 }
@@ -388,7 +386,7 @@ script DungeonEventLogic extends Logic
 		if run.eventHistory.rows == nil then
 			run.eventHistory.rows = {}
 		end
-		run.eventHistory.consumed[activity.eventId] = true
+		-- Events are reusable: no global consumed record (per-party cooldowns handle repeat gates).
 		if investigate ~= true then
 			local passed = { schemaVersion = 1, eventId = activity.eventId, resultKind = activity.resultKind,
 				success = true, passed = true, summaryCode = "EVENT_PASSED" }

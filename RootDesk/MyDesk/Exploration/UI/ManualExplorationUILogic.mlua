@@ -20,7 +20,11 @@ script ManualExplorationUILogic extends Logic
 
 	property ButtonComponent Action1Button = "a33c331d-92c9-4f9c-91a0-8666470b4939"
 
+	property boolean Action1ContextEnabled = true
+
 	property ButtonComponent Action2Button = "a2a19c77-e815-4404-890b-37192abed0de"
+
+	property boolean Action2ContextEnabled = true
 
 	property ButtonComponent InventoryButton = "cd779511-35f5-49be-bd80-8024ac0d706b"
 
@@ -634,20 +638,26 @@ script ManualExplorationUILogic extends Logic
 	method void RenderContextActions(string nodeType)
 		-- Updates client presentation state for render context actions.
 		local dto = _ManualExplorationMapViewPolicyLogic:BuildContextActions(self.Manual, nodeType)
+		self.Action1ContextEnabled = dto.firstEnabled ~= false
+		self.Action2ContextEnabled = dto.secondEnabled ~= false
 		_ManualExplorationMapPresenterLogic:ApplyContextActions(dto, self.Action1Button, self.Action2Button)
 	end
 
 	@ExecSpace("ClientOnly")
 	method void ContextAction1()
 		-- Updates client presentation state for context action1.
+		if not self.Action1ContextEnabled then return end
 		local route = _ManualExplorationMapViewPolicyLogic:ResolveContextCommand(self.Manual, 1)
+		if route.enabled == false then return end
 		self:SendCommand(route.command, route.argument)
 	end
 
 	@ExecSpace("ClientOnly")
 	method void ContextAction2()
 		-- Updates client presentation state for context action2.
+		if not self.Action2ContextEnabled then return end
 		local route = _ManualExplorationMapViewPolicyLogic:ResolveContextCommand(self.Manual, 2)
+		if route.enabled == false then return end
 		self:SendCommand(route.command, route.argument)
 	end
 
@@ -833,11 +843,13 @@ script ManualExplorationUILogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void SetRunInteractionEnabled(boolean enabled)
-		-- Locks every map command until one owned request is ready and the local inventory overlay is closed.
+		-- Locks every map command until one owned request is ready and the local inventory overlay
+		-- is closed. Context actions additionally AND their per-action availability mask so a
+		-- node-function cooldown keeps the button disabled even while the run is interactive.
 		local interactionEnabled = enabled and not self.InventoryOpen
 		self:SetNodeButtonsEnabled(interactionEnabled)
-		self.Action1Button.Enable = interactionEnabled
-		self.Action2Button.Enable = interactionEnabled
+		self.Action1Button.Enable = interactionEnabled and self.Action1ContextEnabled
+		self.Action2Button.Enable = interactionEnabled and self.Action2ContextEnabled
 		self.EscapeButton.Enable = interactionEnabled
 		if self.InventoryButton ~= nil then self.InventoryButton.Enable = enabled end
 	end

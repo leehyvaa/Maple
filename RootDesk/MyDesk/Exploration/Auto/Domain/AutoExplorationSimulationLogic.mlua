@@ -356,10 +356,32 @@ script AutoExplorationSimulationLogic extends Logic
 				score = _AutoExplorationPolicyCatalogLogic:GetInteger("TRACE_SCORE_CEILING"),
 				topCandidates = {} }
 		elseif party.deferredNodeFunction == true then
-			choice = { nodeId = "", command = "USE_NODE", reason = "DEFERRED_NODE_FUNCTION",
-				targetNodeId = party.nodeId,
-				score = _AutoExplorationPolicyCatalogLogic:GetInteger("TRACE_SCORE_CEILING"),
-				topCandidates = {} }
+			local deferredStatus = _ManualExplorationNodeDomainLogic:GetNodeFunctionStatus(
+				run, party, party.nodeId)
+			if party.deferredNodeReason == "NODE_FUNCTION_WAIT" and deferredStatus.available == true then
+				choice = { nodeId = "", command = "USE_NODE", reason = "DEFERRED_NODE_FUNCTION",
+					targetNodeId = party.nodeId,
+					score = _AutoExplorationPolicyCatalogLogic:GetInteger("TRACE_SCORE_CEILING"),
+					topCandidates = {} }
+			elseif deferredStatus.statusCode == "NODE_FUNCTION_BUSY" then
+				-- Another party holds the node function; wait rather than sending a rejected USE_NODE.
+				_AutoExplorationTraceLogic:AppendAutoTrace(run, partyId, "AUTO_NODE_COOLDOWN_WAIT",
+					party.nodeId, "BUSY", partyDirective)
+				choice = { nodeId = "", command = "WAIT", reason = "NODE_FUNCTION_BUSY",
+					score = _AutoExplorationPolicyCatalogLogic:GetInteger("TRACE_SCORE_CEILING"),
+					topCandidates = {} }
+			elseif party.deferredNodeReason == "NODE_FUNCTION_WAIT" then
+				-- Global cooldown still running; wait in place so the expiry auto-fires.
+				_AutoExplorationTraceLogic:AppendAutoTrace(run, partyId, "AUTO_NODE_COOLDOWN_WAIT",
+					party.nodeId, "COOLDOWN:" .. tostring(deferredStatus.remainingTicks), partyDirective)
+				choice = { nodeId = "", command = "WAIT", reason = "NODE_FUNCTION_COOLDOWN",
+					score = _AutoExplorationPolicyCatalogLogic:GetInteger("TRACE_SCORE_CEILING"),
+					topCandidates = {} }
+			else
+				choice = { nodeId = "", command = "WAIT", reason = "DEFERRED_NODE_FUNCTION",
+					score = _AutoExplorationPolicyCatalogLogic:GetInteger("TRACE_SCORE_CEILING"),
+					topCandidates = {} }
+			end
 		else
 			choice = _AutoExplorationDecisionLogic:ChooseNextNode(run, party, partyDirective)
 		end

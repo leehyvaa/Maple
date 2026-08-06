@@ -352,7 +352,16 @@ script AutoExplorationDecisionLogic extends Logic
 			end
 			return session.durationTicks or _AutoExplorationPolicyCatalogLogic:GetInteger("PROCESSING_BOSS_DEFAULT_TICKS")
 		end
-		return _AutoExplorationPolicyCatalogLogic:GetInteger("PROCESSING_DEFAULT_TICKS")
+		local baseTicks = _AutoExplorationPolicyCatalogLogic:GetInteger("PROCESSING_DEFAULT_TICKS")
+		if evaluation.nodeId ~= nil and evaluation.nodeId ~= "" then
+			local party = run.parties[run.playerPartyId]
+			local status = _ManualExplorationNodeDomainLogic:GetNodeFunctionStatus(run, party, evaluation.nodeId)
+			if status.scope == "GLOBAL" and not status.available then
+				-- A global node-function cooldown forces a wait before the target can be processed.
+				baseTicks = baseTicks + status.remainingTicks
+			end
+		end
+		return baseTicks
 	end
 
 	@ExecSpace("ServerOnly")

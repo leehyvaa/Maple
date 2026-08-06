@@ -308,7 +308,7 @@ script PlayerRunStateComponent extends Component
 	end
 
 	@ExecSpace("ServerOnly")
-	method table ProjectClientPlayerParty(table party)
+	method table ProjectClientPlayerParty(table manual, table party)
 		-- Projects the local squad fields consumed by map, activity, inventory, and command presentation.
 		if party == nil then
 			return nil
@@ -320,6 +320,10 @@ script PlayerRunStateComponent extends Component
 			log_error("DE-COMBAT MEMBER_HP_PROJECTION_FAILED code=" .. tostring(hpSummary.code))
 			return { partyId = party.partyId or "", state = "HP_PROJECTION_INVALID",
 				projectionErrorCode = hpSummary.code or "MEMBER_HP_PROJECTION_INVALID" }
+		end
+		local nodeFunction = nil
+		if manual ~= nil then
+			nodeFunction = _ManualExplorationNodeDomainLogic:GetNodeFunctionStatus(manual, party, party.nodeId)
 		end
 		return {
 			partyId = party.partyId or "", ownerKind = party.ownerKind or "PLAYER", sourceKind = party.sourceKind or "PLAYER",
@@ -338,6 +342,14 @@ script PlayerRunStateComponent extends Component
 			pendingEncounter = self:ProjectClientEncounter(party.pendingEncounter),
 			cargo = self:ProjectClientCargo(party),
 			deferredNodeFunction = party.deferredNodeFunction == true, bossEngaged = party.bossEngaged == true,
+			deferredNodeId = party.deferredNodeId or "",
+			deferredNodeReason = party.deferredNodeReason or "",
+			currentNodeFunction = nodeFunction ~= nil and {
+				schemaVersion = 1, kind = nodeFunction.kind or "NONE", scope = nodeFunction.scope or "NONE",
+				available = nodeFunction.available == true, statusCode = nodeFunction.statusCode or "AVAILABLE",
+				remainingTicks = nodeFunction.remainingTicks or 0, readyTurn = nodeFunction.readyTurn or 0,
+				busy = nodeFunction.busy == true, permanentlyUnavailable = nodeFunction.permanentlyUnavailable == true
+			} or nil,
 			visited = party.visited or { schemaVersion = 1 },
 			discoveredNodeTypes = self:ProjectClientDiscoveredNodeTypes(party),
 			traceIntel = self:ProjectClientTraceIntel(party.lastTraceIntel)
@@ -400,7 +412,12 @@ script PlayerRunStateComponent extends Component
 		for nodeId, _ in pairs(visibleNodes) do
 			local state = (manual.nodeStates or {})[nodeId]
 			if state ~= nil then
-				result[nodeId] = { uses = state.uses or 0, consumed = state.consumed == true }
+				local nodeFunction = _ManualExplorationNodeDomainLogic:GetNodeFunctionStatus(
+					manual, playerParty, nodeId)
+				result[nodeId] = { uses = state.uses or 0, consumed = state.consumed == true,
+					functionAvailable = nodeFunction.available == true,
+					remainingTicks = nodeFunction.remainingTicks or 0,
+					statusCode = nodeFunction.statusCode or "AVAILABLE" }
 			end
 		end
 		return result

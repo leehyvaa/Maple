@@ -454,6 +454,9 @@ script ManualExplorationMapViewPolicyLogic extends Logic
 		local party = self:GetPlayerParty(manual)
 		local first = _PresentationCopyCatalogLogic:Text("ui.manual.083")
 		local second = _PresentationCopyCatalogLogic:Text("ui.manual.084")
+		local firstEnabled = true
+		local secondEnabled = true
+		local firstCooldownRemainingTicks = 0
 		local canCancel = party ~= nil and manual ~= nil and (manual.turn or 0) == 0 and (party.commandIndex or 0) == 0
 		if manual ~= nil and manual.layoutRecoveryRequired == true then
 			first = _PresentationCopyCatalogLogic:Text("ui.manual.recovery_blocked")
@@ -489,7 +492,25 @@ script ManualExplorationMapViewPolicyLogic extends Logic
 				or _PresentationCopyCatalogLogic:Text("ui.manual.097")
 			second = _PresentationCopyCatalogLogic:Text("ui.manual.098")
 		end
-		return { first = first, second = second }
+		-- Reflect the server-computed node-function cooldown on the "노드 기능 사용하기" button.
+		if party ~= nil and manual ~= nil then
+			local functionStatus = party.currentNodeFunction
+			if functionStatus ~= nil and functionStatus.applicable == true and functionStatus.available ~= true then
+				firstEnabled = false
+				if functionStatus.busy == true then
+					first = _PresentationCopyCatalogLogic:Text("ui.manual.node_function_busy")
+				elseif functionStatus.permanentlyUnavailable == true then
+					first = _PresentationCopyCatalogLogic:Text("ui.manual.node_function_unavailable")
+				else
+					firstCooldownRemainingTicks = functionStatus.remainingTicks or 0
+					first = _PresentationCopyCatalogLogic:Text("ui.manual.node_function_cooldown_prefix")
+						.. tostring(firstCooldownRemainingTicks)
+						.. _PresentationCopyCatalogLogic:Text("ui.manual.node_function_cooldown_suffix")
+				end
+			end
+		end
+		return { first = first, second = second, firstEnabled = firstEnabled, secondEnabled = secondEnabled,
+			firstCooldownRemainingTicks = firstCooldownRemainingTicks }
 	end
 
 	@ExecSpace("ClientOnly")
@@ -498,6 +519,13 @@ script ManualExplorationMapViewPolicyLogic extends Logic
 		local party = self:GetPlayerParty(manual)
 		local nodeType = manual ~= nil and manual.currentNodeType or "START"
 		local canCancel = party ~= nil and manual ~= nil and (manual.turn or 0) == 0 and (party.commandIndex or 0) == 0
+		if actionIndex == 1 and party ~= nil and party.deferredNodeFunction == true then
+			local functionStatus = party.currentNodeFunction
+			if functionStatus ~= nil and functionStatus.applicable == true and functionStatus.available ~= true then
+				-- The node function is on cooldown / busy: never send USE_NODE for it.
+				return { enabled = false, command = "WAIT", argument = "" }
+			end
+		end
 		if manual ~= nil and manual.layoutRecoveryRequired == true then
 			return actionIndex == 2 and { command = "CANCEL_RUN", argument = "" }
 				or { command = "WAIT", argument = "" }
