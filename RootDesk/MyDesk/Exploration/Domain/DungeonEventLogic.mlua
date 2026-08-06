@@ -320,8 +320,12 @@ script DungeonEventLogic extends Logic
 		if op == "START_MONSTER_ENCOUNTER" then
 			party.pendingNodeBattle = { nodeId = activity.nodeId, encounterKind = "NORMAL",
 				repeatRewardBp = bpFull, poolId = operation.pool_id or "" }
+			party.pendingNodeBattle.battleKey = _ExplorationRunVersionLogic:BuildMonsterBattleKeyV1(
+				run, party, party.pendingNodeBattle)
 		elseif op == "START_ELITE_ENCOUNTER" then
 			party.pendingNodeBattle = { nodeId = activity.nodeId, encounterKind = "ELITE", repeatRewardBp = bpFull }
+			party.pendingNodeBattle.battleKey = _ExplorationRunVersionLogic:BuildMonsterBattleKeyV1(
+				run, party, party.pendingNodeBattle)
 		elseif op == "ENVIRONMENT_DAMAGE_IMMUNITY" then
 			party.lavaImmunityActions = math.max(party.lavaImmunityActions or 0, math.floor(operation.action_count or 0))
 		elseif op == "IGNORE_THEME_MOBILITY_PENALTY" then

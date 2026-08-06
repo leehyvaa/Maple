@@ -88,6 +88,27 @@ script AutoExplorationCombatLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method string SupportResolveAutoMonsterOutcome(table run, table party, table battle,
+			string encounterKind, string monsterBattleKey)
+		-- Keeps player staggered defeat policy separate from NPC and boss terminal behavior.
+		if encounterKind == "BOSS" then return "BOSS_SESSION_WAITING" end
+		if encounterKind == "HIDDEN_BOSS" or battle.winner == "PARTY" then return "NONE" end
+		if party.partyId == run.playerPartyId then
+			local defeat = _ExplorationCombatDefeatDomainLogic:ApplyPlayerRegularCombatDefeat(
+				run, party, monsterBattleKey, "MONSTER", "MONSTER_DEFEAT",
+				{ schemaVersion = 1, applied = false })
+			if not defeat.ok then
+				log_error("DE-AUTO MONSTER_DEFEAT_FAILED code=" .. tostring(defeat.code))
+				return "SETTLEMENT"
+			end
+			return defeat.stopReason
+		end
+		party.state = "RETIRED"
+		party.retainedRewardBp = _AutoExplorationPolicyCatalogLogic:GetInteger("DEFEAT_RETAINED_REWARD_BP")
+		return "SETTLEMENT"
+	end
+
+	@ExecSpace("ServerOnly")
 	method string ResolveAutoMonsterBattle(table runIn, table partyIn, string dungeonId, table summary)
 		local run = runIn
 		local party = partyIn
@@ -95,6 +116,10 @@ script AutoExplorationCombatLogic extends Logic
 		local node = _ExplorationRunQueryLogic:GetNodeForRun(run, party.nodeId)
 		local pendingBattleKind = party.pendingNodeBattle ~= nil
 			and (party.pendingNodeBattle.encounterKind or "") or ""
+		local monsterBattleKey = party.pendingNodeBattle ~= nil
+			and _ExplorationCombatDefeatDomainLogic:BuildMonsterBattleKey(run, party) or ""
+		local duplicate = _ExplorationCombatDefeatDomainLogic:GetProcessedCombatDefeat(run, monsterBattleKey)
+		if duplicate ~= nil then return duplicate.stopReason or "NONE" end
 		local encounterKind = pendingBattleKind == "HIDDEN_BOSS" and "HIDDEN_BOSS" or "NORMAL"
 		if node ~= nil and node.encounterId ~= nil and node.encounterId ~= "" then
 			local encounterRow = _ExplorationRunQueryLogic:GetEncounterForRun(run, node.encounterId)
@@ -151,15 +176,7 @@ script AutoExplorationCombatLogic extends Logic
 		summary.combatCount += 1
 		_AutoExplorationTraceLogic:AppendAutoTrace(run, party.partyId, "AUTO_MONSTER_BATTLE",
 			encounterKind, battle.winner, "ticks=" .. tostring(battle.endTick))
-		if encounterKind ~= "BOSS" and battle.winner ~= "PARTY" then
-			party.state = "RETIRED"
-			party.retainedRewardBp = _AutoExplorationPolicyCatalogLogic:GetInteger("DEFEAT_RETAINED_REWARD_BP")
-			return "SETTLEMENT"
-		end
-		if encounterKind == "BOSS" then
-			return "BOSS_SESSION_WAITING"
-		end
-		return "NONE"
+		return self:SupportResolveAutoMonsterOutcome(run, party, battle, encounterKind, monsterBattleKey)
 	end
 
 end

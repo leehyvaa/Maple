@@ -71,6 +71,23 @@ script ManualExplorationRivalPlunderPolicyLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method boolean IsRivalPlunderApplied(table run, string battleKey)
+		-- Queries the persisted exactly-once ledger without exposing it to clients.
+		return type(run) == "table" and type(run.rivalPlunderAppliedKeys) == "table"
+			and type(battleKey) == "string" and battleKey ~= ""
+			and run.rivalPlunderAppliedKeys[battleKey] == true
+	end
+
+	@ExecSpace("ServerOnly")
+	method void MarkRivalPlunderApplied(table run, string battleKey)
+		-- Marks a validated transfer in the same authoritative mutation as the cargo changes.
+		if type(run.rivalPlunderAppliedKeys) ~= "table" then
+			run.rivalPlunderAppliedKeys = { schemaVersion = 1 }
+		end
+		run.rivalPlunderAppliedKeys[battleKey] = true
+	end
+
+	@ExecSpace("ServerOnly")
 	method table BuildRivalPlunderPlan(table run, table winner, table loser, string battleKey)
 		-- Builds a pure deterministic transfer plan without mutating either party.
 		local policyResult = self:ValidateRivalPlunderPolicy(run ~= nil and run.rivalPlunderPolicy or nil)

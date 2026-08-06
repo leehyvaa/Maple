@@ -101,7 +101,8 @@ script CharacterLifecycleCatalogLogic extends Logic
 		local injuryDataRows = injuryData
 		local injuryOutcomes = {}
 		local requiredCauses = { "NONE", "TRAP_FAILURE", "EVENT_MAJOR_FAILURE", "RIVAL_DEFEAT",
-			"EMERGENCY_ESCAPE", "SUPPLY_EXHAUSTION", "BOSS_FAILURE", "HIDDEN_BOSS_FAILURE", "DUNGEON_TIMEOUT" }
+			"MONSTER_DEFEAT", "EMERGENCY_ESCAPE", "SUPPLY_EXHAUSTION", "BOSS_FAILURE",
+			"HIDDEN_BOSS_FAILURE", "DUNGEON_TIMEOUT" }
 		for row = 1, injuryDataRows:GetRowCount() do
 			local enabled = injuryDataRows:GetCell(row, "enabled")
 			if enabled ~= "true" and enabled ~= "false" then
@@ -409,6 +410,29 @@ script CharacterLifecycleCatalogLogic extends Logic
 		end
 		local entry = self.InjuryOutcomes[string.upper(cause or "")]
 		return type(entry) == "table" and self:CopyValue(entry) or nil
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GetOrderedInjuryCauses()
+		-- Returns the deterministic catalog order used by multi-cause settlement rolls.
+		return { "TRAP_FAILURE", "EVENT_MAJOR_FAILURE", "RIVAL_DEFEAT", "MONSTER_DEFEAT",
+			"EMERGENCY_ESCAPE", "SUPPLY_EXHAUSTION", "BOSS_FAILURE",
+			"HIDDEN_BOSS_FAILURE", "DUNGEON_TIMEOUT" }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GetOrderedInjuryOutcomeRules()
+		-- Freezes ordered injury outcome rows for settlement without repeated catalog calls in character loops.
+		if not self:EnsureLoaded() then return {} end
+		local result = {}
+		for _, cause in ipairs(self:GetOrderedInjuryCauses()) do
+			local entry = self.InjuryOutcomes[cause]
+			if type(entry) == "table" then
+				table.insert(result, { cause = cause, injuryRiskBp = entry.injuryRiskBp or 0,
+					severeChanceBp = entry.severeChanceBp or 0 })
+			end
+		end
+		return result
 	end
 
 	@ExecSpace("ServerOnly")

@@ -299,6 +299,29 @@ script SettlementRewardPolicyLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method table GetInjuryCauses(table run, table party)
+		-- Projects the persisted injury ledger into deterministic catalog order while preserving legacy scalars.
+		local selected = { schemaVersion = 1 }
+		local ledger = run ~= nil and run.manual ~= nil and run.manual.pendingInjuryCauses or nil
+		for cause, enabled in pairs(ledger or {}) do
+			if cause ~= "schemaVersion" and enabled == true then selected[cause] = true end
+		end
+		if run ~= nil and run.injuryCause ~= nil and run.injuryCause ~= "" and run.injuryCause ~= "NONE" then
+			selected[run.injuryCause] = true
+		end
+		if party ~= nil and party.injuryCause ~= nil and party.injuryCause ~= "" and party.injuryCause ~= "NONE" then
+			selected[party.injuryCause] = true
+		end
+		local result = {}
+		for _, cause in ipairs(_CharacterLifecycleCatalogLogic:GetOrderedInjuryCauses()) do
+			if selected[cause] == true then table.insert(result, cause) end
+		end
+		if #result == 0 and run ~= nil and run.winner ~= "PARTY" then table.insert(result, "RIVAL_DEFEAT") end
+		if #result == 0 then table.insert(result, "NONE") end
+		return result
+	end
+
+	@ExecSpace("ServerOnly")
 	method integer GetInjuryBaseBp(string cause)
 		-- Returns injury base bp for the current caller.
 		local outcome = _CharacterLifecycleCatalogLogic:GetInjuryOutcome(cause)

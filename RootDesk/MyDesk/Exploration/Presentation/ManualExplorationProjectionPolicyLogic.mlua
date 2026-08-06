@@ -233,6 +233,29 @@ script ManualExplorationProjectionPolicyLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method table ProjectClientCombatDefeat(table manual, table playerParty)
+		-- Whitelists the frozen defeat policy and latest public outcome without exposing keys or algorithms.
+		local policy = type(manual) == "table" and (manual.combatDefeatPolicy or {}) or {}
+		local latest = type(manual) == "table" and (manual.lastCombatDefeat or {}) or {}
+		local injuryCauses = {}
+		for _, cause in ipairs(_CharacterLifecycleCatalogLogic:GetOrderedInjuryCauses()) do
+			if manual ~= nil and manual.pendingInjuryCauses ~= nil and manual.pendingInjuryCauses[cause] == true then
+				table.insert(injuryCauses, cause)
+			end
+		end
+		return { schemaVersion = 1, count = playerParty ~= nil and (playerParty.combatDefeatCount or 0) or 0,
+			limit = policy.defeatLimit or 0, recoveryHpBp = policy.recoveryHpBp or 0,
+			latest = { schemaVersion = 1, kind = latest.defeatKind or "", count = latest.defeatCount or 0,
+				destination = latest.destinationNodeId or "", blocked = latest.pushbackBlocked == true,
+				retired = latest.retired == true, recoveryHpBp = latest.recoveryHpBp or 0,
+				injuryCause = latest.injuryCause or "", plunder = { schemaVersion = 1,
+					applied = latest.plunder ~= nil and latest.plunder.applied == true,
+					supplyAmount = latest.plunder ~= nil and (latest.plunder.supplyAmount or 0) or 0,
+					itemUnits = latest.plunder ~= nil and (latest.plunder.itemUnits or 0) or 0 } },
+			injuryCauses = #injuryCauses > 0 and injuryCauses or { schemaVersion = 1 } }
+	end
+
+	@ExecSpace("ServerOnly")
 	method table ProjectClientManual(any projector, table manual)
 		local projectorHandle = projector
 		-- Produces the reconnect-safe fog-of-war view while the component retains persistence ownership.
@@ -253,6 +276,7 @@ script ManualExplorationProjectionPolicyLogic extends Logic
 		if #clientPartyOrder == 0 and parties[playerPartyId] ~= nil then
 			table.insert(clientPartyOrder, playerPartyId)
 		end
+		local combatDefeat = self:ProjectClientCombatDefeat(manual, playerParty)
 		return {
 			schemaVersion = manual.schemaVersion or 1, graphSchemaVersion = manual.graphSchemaVersion or 1,
 			runRuleVersion = manual.runRuleVersion or "", runRulesVersion = manual.runRulesVersion or "",
@@ -264,6 +288,7 @@ script ManualExplorationProjectionPolicyLogic extends Logic
 			dungeonId = manual.dungeonId or "", dungeonTheme = manual.dungeonTheme or "",
 			dungeonGrade = manual.dungeonGrade or "",
 			environment = projectorHandle:ProjectClientEnvironment(manual.environment),
+			combatDefeat = combatDefeat,
 			currentNodeType = manual.currentNodeType or "START", stopReason = manual.stopReason or "NONE"
 		}
 	end

@@ -1,0 +1,332 @@
+@Logic
+script ExplorationCombatDefeatDomainLogic extends Logic
+
+	@ExecSpace("ServerOnly")
+	method table CreateCombatDefeatPolicy()
+		-- Freezes player regular-combat defeat thresholds for the lifetime of one persisted run.
+		return { schemaVersion = 1, algorithm = "player-combat-defeat-v1",
+			defeatLimit = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_COMBAT_DEFEAT_LIMIT"),
+			recoveryHpBp = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_COMBAT_DEFEAT_RECOVERY_HP_BP"),
+			retainedRewardBp = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_FORCED_RETIRE_RETAINED_REWARD_BP"),
+			bpFull = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_BP_FULL") }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ValidateCombatDefeatPolicy(table policy)
+		-- Rejects malformed persisted policies instead of silently changing an active run's defeat rules.
+		if type(policy) ~= "table" or policy.schemaVersion ~= 1
+			or policy.algorithm ~= "player-combat-defeat-v1" then
+			return { ok = false, code = "COMBAT_DEFEAT_POLICY_INVALID" }
+		end
+		if type(policy.bpFull) ~= "number" or policy.bpFull < 1 or policy.bpFull ~= math.floor(policy.bpFull)
+			or type(policy.defeatLimit) ~= "number" or policy.defeatLimit < 1
+			or policy.defeatLimit ~= math.floor(policy.defeatLimit)
+			or type(policy.recoveryHpBp) ~= "number" or policy.recoveryHpBp < 1
+			or policy.recoveryHpBp > policy.bpFull or policy.recoveryHpBp ~= math.floor(policy.recoveryHpBp)
+			or type(policy.retainedRewardBp) ~= "number" or policy.retainedRewardBp < 0
+			or policy.retainedRewardBp > policy.bpFull or policy.retainedRewardBp ~= math.floor(policy.retainedRewardBp) then
+			return { ok = false, code = "COMBAT_DEFEAT_POLICY_INVALID" }
+		end
+		return { ok = true, code = "OK", policy = policy }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ValidateCombatDefeatContainers(table run)
+		-- Validates every mutable defeat container before any legacy initialization can change the run.
+		if type(run) ~= "table" then return { ok = false, code = "MANUAL_RUN_INVALID" } end
+		if run.combatDefeatPolicy ~= nil then
+			local validated = self:ValidateCombatDefeatPolicy(run.combatDefeatPolicy)
+			if not validated.ok then return validated end
+		end
+		if run.processedCombatDefeatKeys ~= nil and type(run.processedCombatDefeatKeys) ~= "table" then
+			return { ok = false, code = "COMBAT_DEFEAT_LEDGER_INVALID" }
+		end
+		if run.pendingInjuryCauses ~= nil and type(run.pendingInjuryCauses) ~= "table" then
+			return { ok = false, code = "COMBAT_DEFEAT_INJURY_LEDGER_INVALID" }
+		end
+		if run.decisionTrace ~= nil and type(run.decisionTrace) ~= "table" then
+			return { ok = false, code = "COMBAT_DEFEAT_TRACE_INVALID" }
+		end
+		return { ok = true, code = "OK" }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table EnsureCombatDefeatPolicy(table run)
+		-- Backfills only missing defeat state after all existing containers have passed fail-closed validation.
+		local containers = self:ValidateCombatDefeatContainers(run)
+		if not containers.ok then return { ok = false, changed = false, code = containers.code } end
+		local changed = false
+		if run.combatDefeatPolicy == nil then
+			run.combatDefeatPolicy = self:CreateCombatDefeatPolicy()
+			changed = true
+		end
+		local validated = self:ValidateCombatDefeatPolicy(run.combatDefeatPolicy)
+		if not validated.ok then return { ok = false, changed = changed, code = validated.code } end
+		if run.processedCombatDefeatKeys == nil then
+			run.processedCombatDefeatKeys = { schemaVersion = 1 }
+			changed = true
+		elseif run.processedCombatDefeatKeys.schemaVersion == nil then
+			run.processedCombatDefeatKeys.schemaVersion = 1
+			changed = true
+		end
+		if run.pendingInjuryCauses == nil then
+			run.pendingInjuryCauses = { schemaVersion = 1 }
+			changed = true
+		elseif run.pendingInjuryCauses.schemaVersion == nil then
+			run.pendingInjuryCauses.schemaVersion = 1
+			changed = true
+		end
+		if run.decisionTrace == nil then
+			run.decisionTrace = {}
+			changed = true
+		end
+		local playerParty = type(run.parties) == "table" and run.parties[run.playerPartyId or ""] or nil
+		if playerParty ~= nil and playerParty.combatDefeatCount == nil then
+			playerParty.combatDefeatCount = 0
+			changed = true
+		end
+		return { ok = true, changed = changed, code = "OK", policy = run.combatDefeatPolicy }
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean MigrateLegacyInjuryCause(table manual, string cause)
+		-- Migrates one scalar independently so a nil sibling cannot truncate the legacy union.
+		if cause == nil or cause == "" or cause == "NONE" or manual.pendingInjuryCauses[cause] == true then
+			return false
+		end
+		manual.pendingInjuryCauses[cause] = true
+		return true
+	end
+
+	@ExecSpace("ServerOnly")
+	method table MigrateLegacyCombatDefeatState(table activeRun, table manual)
+		-- Preserves legacy scalar injury causes and stable pending keys in the existing single migration write.
+		local ensured = self:EnsureCombatDefeatPolicy(manual)
+		if not ensured.ok then return ensured end
+		local changed = ensured.changed
+		local playerParty = type(manual.parties) == "table" and manual.parties[manual.playerPartyId or ""] or nil
+		local activeCause = type(activeRun) == "table" and activeRun.injuryCause or nil
+		local partyCause = playerParty ~= nil and playerParty.injuryCause or nil
+		changed = self:MigrateLegacyInjuryCause(manual, activeCause) or changed
+		changed = self:MigrateLegacyInjuryCause(manual, partyCause) or changed
+		if playerParty ~= nil and playerParty.pendingNodeBattle ~= nil then
+			local keyResult = self:EnsurePendingMonsterBattleKey(manual, playerParty)
+			if not keyResult.ok then return { ok = false, changed = changed, code = keyResult.code } end
+			changed = keyResult.changed or changed
+		end
+		if type(manual.rivalPlunderAppliedKeys) ~= "table" then
+			manual.rivalPlunderAppliedKeys = { schemaVersion = 1 }
+			changed = true
+		elseif manual.rivalPlunderAppliedKeys.schemaVersion == nil then
+			manual.rivalPlunderAppliedKeys.schemaVersion = 1
+			changed = true
+		end
+		return { ok = true, changed = changed, code = "OK", policy = ensured.policy }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table EnsurePendingMonsterBattleKey(table run, table party)
+		-- Persists the canonical key once on pendingNodeBattle so later mutable state cannot reconstruct it differently.
+		local pending = type(party) == "table" and party.pendingNodeBattle or nil
+		if type(run) ~= "table" or type(party) ~= "table" or type(pending) ~= "table" then
+			return { ok = false, changed = false, code = "MONSTER_BATTLE_PENDING_INVALID" }
+		end
+		if type(pending.battleKey) == "string" and pending.battleKey ~= "" then
+			return { ok = true, changed = false, code = "OK", battleKey = pending.battleKey }
+		end
+		pending.battleKey = _ExplorationRunVersionLogic:BuildMonsterBattleKeyV1(run, party, pending)
+		return { ok = true, changed = true, code = "OK", battleKey = pending.battleKey }
+	end
+
+	@ExecSpace("ServerOnly")
+	method string BuildMonsterBattleKey(table run, table party)
+		-- Preserves the public helper while returning only the persisted canonical pending-battle key.
+		local result = self:EnsurePendingMonsterBattleKey(run, party)
+		return result.ok and result.battleKey or ""
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GetProcessedCombatDefeat(table run, string battleKey)
+		-- Returns the prior immutable transition summary when a replay or retry repeats the same battle.
+		if type(run) ~= "table" or type(run.processedCombatDefeatKeys) ~= "table"
+			or type(battleKey) ~= "string" or battleKey == "" then return nil end
+		local value = run.processedCombatDefeatKeys[battleKey]
+		return type(value) == "table" and value or nil
+	end
+
+	@ExecSpace("ServerOnly")
+	method void AddPendingInjuryCause(table run, string cause)
+		-- Adds one validated non-empty cause to the persisted union ledger without removing legacy causes.
+		if cause ~= nil and cause ~= "" and cause ~= "NONE" then run.pendingInjuryCauses[cause] = true end
+	end
+
+	@ExecSpace("ServerOnly")
+	method void ApplyRecoveryHpFloor(table party, table policy)
+		-- Derives one final value per member, synchronizes both HP views, then recomputes the aggregate percent.
+		party.memberHpBp = party.memberHpBp or { schemaVersion = 1 }
+		local statesById = {}
+		local orderedIds = {}
+		local seen = {}
+		for _, state in ipairs(party.memberStates or {}) do
+			local characterId = state.characterId or ""
+			if characterId ~= "" then
+				statesById[characterId] = state
+				if not seen[characterId] then table.insert(orderedIds, characterId); seen[characterId] = true end
+			end
+		end
+		for _, snapshot in ipairs(party.snapshots or {}) do
+			local characterId = snapshot.characterId or ""
+			if characterId ~= "" and not seen[characterId] then
+				table.insert(orderedIds, characterId)
+				seen[characterId] = true
+			end
+		end
+		for characterId, value in pairs(party.memberHpBp) do
+			if characterId ~= "schemaVersion" and type(value) == "number" and not seen[characterId] then
+				table.insert(orderedIds, characterId)
+				seen[characterId] = true
+			end
+		end
+		local totalBp = 0
+		for _, characterId in ipairs(orderedIds) do
+			local state = statesById[characterId]
+			local finalBp = math.max(policy.recoveryHpBp,
+				math.min(policy.bpFull, math.floor(party.memberHpBp[characterId] or 0)))
+			if state ~= nil then
+				local maximum = math.max(1, math.floor(state.maxHp or 1))
+				local stateBp = math.floor(math.max(0, state.hp or 0) * policy.bpFull / maximum)
+				finalBp = math.max(finalBp, math.min(policy.bpFull, stateBp))
+				local finalHp = math.min(maximum, math.max(1, math.ceil(maximum * finalBp / policy.bpFull)))
+				state.hp = finalHp
+				finalBp = math.max(policy.recoveryHpBp, math.floor(finalHp * policy.bpFull / maximum))
+			end
+			party.memberHpBp[characterId] = math.min(policy.bpFull, finalBp)
+			totalBp += party.memberHpBp[characterId]
+		end
+		local divisor = _FixedPointMathLogic:BasisPointsPerPercent()
+		if #orderedIds > 0 then
+			party.hpPercent = totalBp / #orderedIds / divisor
+		else
+			party.hpPercent = math.max(party.hpPercent or 0, policy.recoveryHpBp / divisor)
+		end
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ApplyManualPlayerRegularCombatDefeat(table activeRun, table manual, table party,
+			string battleKey, string defeatKind, string injuryCause, table plunderSummary)
+		-- Applies the shared transition and updates wrapper location fields only for a newly applied outcome.
+		local defeat = self:ApplyPlayerRegularCombatDefeat(manual, party, battleKey,
+			defeatKind, injuryCause, plunderSummary)
+		if not defeat.ok or defeat.duplicate == true then return defeat end
+		manual.stopReason = defeat.stopReason
+		activeRun.currentNodeId = party.nodeId
+		local destination = _ExplorationRunQueryLogic:GetNodeForRun(manual, party.nodeId)
+		manual.currentNodeType = destination ~= nil and destination.nodeType or "UNKNOWN"
+		return defeat
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ApplyPlayerRegularCombatDefeat(table run, table party, string battleKey,
+			string defeatKind, string injuryCause, table plunderSummary)
+		-- Applies the single authoritative player-only regular defeat transition with retry idempotency.
+		if type(run) ~= "table" or type(party) ~= "table" or party.partyId ~= run.playerPartyId then
+			return { ok = false, code = "COMBAT_DEFEAT_PLAYER_ONLY" }
+		end
+		if defeatKind ~= "RIVAL" and defeatKind ~= "MONSTER" then
+			return { ok = false, code = "COMBAT_DEFEAT_KIND_INVALID" }
+		end
+		if type(battleKey) ~= "string" or battleKey == "" then
+			return { ok = false, code = "COMBAT_DEFEAT_BATTLE_KEY_INVALID" }
+		end
+		local duplicate = self:GetProcessedCombatDefeat(run, battleKey)
+		if duplicate ~= nil then
+			return { ok = true, code = "OK", duplicate = true, outcome = duplicate,
+				stopReason = duplicate.stopReason or "NONE" }
+		end
+		local ensured = self:EnsureCombatDefeatPolicy(run)
+		if not ensured.ok then return ensured end
+		local policy = ensured.policy
+		local defeatNodeId = party.nodeId or ""
+		local count = math.max(0, math.floor(party.combatDefeatCount or 0)) + 1
+		local retired = count >= policy.defeatLimit
+		local destination = defeatNodeId
+		local pushbackBlocked = false
+		party.combatDefeatCount = count
+		self:AddPendingInjuryCause(run, injuryCause)
+		if retired then
+			party.state = "FORCED_RETIRED"
+			party.retainedRewardBp = policy.retainedRewardBp
+			run.stopReason = "SETTLEMENT"
+		else
+			destination = _ManualExplorationEncounterDomainLogic:ChooseEncounterRetreatNode(run, party)
+			pushbackBlocked = destination == defeatNodeId
+			self:ApplyRecoveryHpFloor(party, policy)
+			party.lastNodeId = defeatNodeId
+			party.nodeId = destination
+			party.pushbackBlocked = pushbackBlocked
+			party.deferredNodeFunction = false
+			party.deferredNodeId = ""
+			party.deferredNodeReason = ""
+			party.state = "ACTIVE"
+			run.stopReason = "COMBAT_DEFEAT_PUSHBACK"
+		end
+		local stopReason = retired and "SETTLEMENT" or "COMBAT_DEFEAT_PUSHBACK"
+		local outcome = { schemaVersion = 1, algorithm = policy.algorithm, battleKey = battleKey,
+			defeatKind = defeatKind, injuryCause = injuryCause, defeatCount = count,
+			defeatLimit = policy.defeatLimit, recoveryHpBp = retired and 0 or policy.recoveryHpBp,
+			defeatNodeId = defeatNodeId, destinationNodeId = destination,
+			pushbackBlocked = pushbackBlocked, retired = retired, stopReason = stopReason,
+			plunder = plunderSummary or { schemaVersion = 1, applied = false } }
+		run.processedCombatDefeatKeys[battleKey] = _AsyncSnapshotLogic:CopyValue(outcome)
+		run.lastCombatDefeat = _AsyncSnapshotLogic:CopyValue(outcome)
+		party.lastCombatDefeat = _AsyncSnapshotLogic:CopyValue(outcome)
+		table.insert(run.decisionTrace, { turn = run.turn or 0, partyId = party.partyId,
+			command = "COMBAT_DEFEAT", argument = defeatKind .. ":" .. battleKey, stop = stopReason,
+			reason = retired and "DEFEAT_LIMIT_REACHED" or "RECOVERY_PUSHBACK" })
+		log("DE-COMBAT PLAYER_DEFEAT kind=" .. defeatKind .. " count=" .. tostring(count)
+			.. "/" .. tostring(policy.defeatLimit) .. " node=" .. tostring(defeatNodeId)
+			.. " destination=" .. tostring(destination) .. " blocked=" .. tostring(pushbackBlocked)
+			.. " stop=" .. stopReason)
+		return { ok = true, code = "OK", duplicate = false, outcome = outcome, stopReason = stopReason }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ApplyManualMonsterReplayOutcome(table data, table applied, table playerParty, table replay,
+			integer percentFull, integer bpFull)
+		-- Owns monster replay defeat transitions while preserving boss and reward behavior.
+		local pendingKind = playerParty.pendingNodeBattle ~= nil
+			and (playerParty.pendingNodeBattle.encounterKind or "") or ""
+		if replay.winner == "PARTY" then
+			playerParty.lastBattleMonsterDefeated = pendingKind == "MONSTER" and (replay.monsterDefeated or 0) or 0
+			playerParty.monsterKills = (playerParty.monsterKills or 0) + (replay.monsterDefeated or 0)
+		else playerParty.lastBattleMonsterDefeated = 0 end
+		local battleKey = replay.winner ~= "PARTY" and self:BuildMonsterBattleKey(data.run.manual, playerParty) or ""
+		_ManualExplorationNodeDomainLogic:ResolveNodeBattle(data.run.manual, playerParty, replay.winner == "PARTY")
+		local mutation = data.run.manual.environment.weeklyMutation
+		if replay.winner == "PARTY" and mutation ~= nil and mutation.monsterRewardIncreased == true then
+			playerParty.lastBattleRewardBp = math.floor((playerParty.lastBattleRewardBp or bpFull)
+				* _ExplorationRuleCatalogLogic:GetInteger("MANUAL_WEEKLY_REWARD_PERCENT") / percentFull)
+			playerParty.resourceScore = (playerParty.resourceScore or 0)
+				+ _ExplorationRuleCatalogLogic:GetInteger("MANUAL_WEEKLY_REWARD_RESOURCE_BONUS")
+		end
+		if pendingKind == "BOSS" then
+			applied.stopReason = "BOSS_SESSION_WAITING"; data.run.manual.stopReason = "BOSS_SESSION_WAITING"
+		elseif pendingKind == "HIDDEN_BOSS" and replay.winner ~= "PARTY" then
+			applied.stopReason = "SETTLEMENT"; data.run.manual.stopReason = "SETTLEMENT"
+		elseif replay.winner ~= "PARTY" then
+			local defeat = self:ApplyManualPlayerRegularCombatDefeat(data.run, data.run.manual, playerParty,
+				battleKey, "MONSTER", "MONSTER_DEFEAT", { schemaVersion = 1, applied = false })
+			if not defeat.ok then
+				applied.stopReason = "SETTLEMENT"; data.run.manual.stopReason = "SETTLEMENT"
+				log_error("DE-COMBAT MONSTER_DEFEAT_FAILED code=" .. tostring(defeat.code))
+			else applied.stopReason = defeat.stopReason end
+		elseif playerParty.bossExitReady == true and data.run.manual.environment.centralGateOpen == true then
+			playerParty.bossExitReady = false; playerParty.state = "FINISHED_CENTRAL_GATE"
+			playerParty.retainedRewardBp = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_SUCCESS_RETAINED_REWARD_BP")
+			applied.stopReason = "SETTLEMENT"; data.run.manual.stopReason = "SETTLEMENT"
+			log("DE-GDD10 BOSS_AUTO_EXIT party=" .. tostring(playerParty.partyId))
+		end
+		return applied
+	end
+
+end

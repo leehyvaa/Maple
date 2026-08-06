@@ -72,6 +72,8 @@ script ManualExplorationNodeDomainLogic extends Logic
 		hidden.engagedTurn = run.turn
 		party.pendingNodeBattle = { nodeId = node.nodeId, encounterKind = "HIDDEN_BOSS", bossTier = "HIDDEN",
 			repeatRewardBp = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_HIDDEN_BOSS_REPEAT_REWARD_BP") }
+		party.pendingNodeBattle.battleKey = _ExplorationRunVersionLogic:BuildMonsterBattleKeyV1(
+			run, party, party.pendingNodeBattle)
 		log("DE-GDD10 HIDDEN_BOSS_ENCOUNTER party=" .. tostring(party.partyId) .. " node=" .. tostring(node.nodeId))
 		return "REPLAY"
 	end
@@ -128,6 +130,8 @@ script ManualExplorationNodeDomainLogic extends Logic
 			party.pendingNodeBattle = { nodeId = node.nodeId, encounterKind = "MONSTER",
 				repeatRewardBp = nodeState.lastClearPartyId == party.partyId
 					and _ExplorationRuleCatalogLogic:GetInteger("MANUAL_MONSTER_REPEAT_REWARD_BP") or bpFull }
+			party.pendingNodeBattle.battleKey = _ExplorationRunVersionLogic:BuildMonsterBattleKeyV1(
+				run, party, party.pendingNodeBattle)
 			return "REPLAY"
 		end
 		if encounter.handlerKind == "BOSS" then
@@ -145,6 +149,8 @@ script ManualExplorationNodeDomainLogic extends Logic
 				return "BOSS_SESSION_WAITING"
 			end
 			party.pendingNodeBattle = { nodeId = node.nodeId, encounterKind = "BOSS", repeatRewardBp = bpFull }
+			party.pendingNodeBattle.battleKey = _ExplorationRunVersionLogic:BuildMonsterBattleKeyV1(
+				run, party, party.pendingNodeBattle)
 			return "REPLAY"
 		end
 		if encounter.handlerKind == "REST" then
@@ -224,11 +230,10 @@ script ManualExplorationNodeDomainLogic extends Logic
 				run.environment.centralGateOpen = true
 			end
 			_ManualExplorationPartyDomainLogic:RecordPartyTrace(run, party, "COMBAT")
-		else
+		elseif party.partyId ~= run.playerPartyId then
 			local forcedRetainedBp = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_FORCED_RETIRE_RETAINED_REWARD_BP")
-			party.retainedRewardBp = pending.encounterKind == "BOSS" and forcedRetainedBp
-				or (party.retainedRewardBp or forcedRetainedBp)
-			party.injuryCause = pending.encounterKind == "BOSS" and "BOSS_FAILURE" or "RIVAL_DEFEAT"
+			party.retainedRewardBp = party.retainedRewardBp or forcedRetainedBp
+			party.injuryCause = party.injuryCause or "RIVAL_DEFEAT"
 		end
 		party.lastBattleMonsterDefeated = 0
 		party.pendingNodeBattle = nil

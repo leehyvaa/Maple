@@ -435,15 +435,18 @@ script ManualExplorationActivityDomainLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method table ApplyRivalPlunderPlan(table winner, table loser, table plan)
+	method table ApplyRivalPlunderPlan(table run, table winner, table loser, table plan)
 		-- Validates every balance and capacity invariant before atomically mutating both party cargo objects.
-		if type(winner) ~= "table" or type(loser) ~= "table" or winner == loser or type(plan) ~= "table"
+		if type(run) ~= "table" or type(winner) ~= "table" or type(loser) ~= "table" or winner == loser or type(plan) ~= "table"
 			or plan.schemaVersion ~= 1 or plan.algorithm ~= "manual-rival-plunder-v1"
 			or type(plan.battleKey) ~= "string" or plan.battleKey == ""
 			or type(winner.partyId) ~= "string" or winner.partyId == ""
 			or type(loser.partyId) ~= "string" or loser.partyId == ""
 			or winner.partyId ~= plan.winnerPartyId or loser.partyId ~= plan.loserPartyId then
 			return { ok = false, code = "RIVAL_PLUNDER_PLAN_INVALID" }
+		end
+		if _ManualExplorationRivalPlunderPolicyLogic:IsRivalPlunderApplied(run, plan.battleKey) then
+			return { ok = true, code = "OK", duplicate = true, plan = plan }
 		end
 		local supplyAmount = plan.supplyAmount
 		local itemUnits = plan.itemUnits
@@ -500,7 +503,8 @@ script ManualExplorationActivityDomainLogic extends Logic
 			winner.recoveredResources[resourceId] += quantity
 			loser.recoveredResources[resourceId] -= quantity
 		end
-		return { ok = true, code = "OK", plan = plan }
+		_ManualExplorationRivalPlunderPolicyLogic:MarkRivalPlunderApplied(run, plan.battleKey)
+		return { ok = true, code = "OK", duplicate = false, plan = plan }
 	end
 
 	@ExecSpace("ServerOnly")
@@ -546,6 +550,8 @@ script ManualExplorationActivityDomainLogic extends Logic
 			party.pendingNodeBattle = { nodeId = activity.nodeId, encounterKind = "HIDDEN_BOSS",
 				bossTier = "HIDDEN",
 					repeatRewardBp = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_HIDDEN_BOSS_REPEAT_REWARD_BP") }
+			party.pendingNodeBattle.battleKey = _ExplorationRunVersionLogic:BuildMonsterBattleKeyV1(
+				run, party, party.pendingNodeBattle)
 			stopReason = "REPLAY"
 			log("DE-GDD10 HIDDEN_BOSS_ENCOUNTER party=" .. tostring(party.partyId)
 				.. " node=" .. tostring(activity.nodeId) .. " source=THIRD_TRIGGER")

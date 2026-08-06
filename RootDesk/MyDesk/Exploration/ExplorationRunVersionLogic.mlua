@@ -14,6 +14,17 @@ script ExplorationRunVersionLogic extends Logic
 	property string AutoSnapshotRuleVersion = "auto-node-simulation-v3"
 
 	@ExecSpace("ServerOnly")
+	method string BuildMonsterBattleKeyV1(table run, table party, table pending)
+		-- Builds the immutable v1 pending-battle identity at encounter creation time.
+		return "manual-monster-battle:v1:" .. tostring(math.floor(run.turn or 0))
+			.. ":" .. tostring(math.floor(run.elapsedTicks or 0))
+			.. ":" .. tostring(party.partyId or "")
+			.. ":" .. tostring(math.floor(party.commandIndex or 0))
+			.. ":" .. tostring(pending.nodeId or party.nodeId or "")
+			.. ":" .. tostring(pending.encounterKind or "MONSTER")
+	end
+
+	@ExecSpace("ServerOnly")
 	method table GetSnapshot()
 		-- Returns the immutable version tuple embedded in every new exploration layout.
 		return {

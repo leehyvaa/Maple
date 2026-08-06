@@ -458,6 +458,19 @@ script PlayerRunStateSupportLogic extends Logic
 		end
 		local rivalBattleMeta = applied.stopReason == "RIVAL_REPLAY"
 			and data.run.manual.pendingRivalBattle or nil
+		local defeatKey = ""
+		if rivalBattleMeta ~= nil then
+			local keyResult = _ManualExplorationRivalPlunderPolicyLogic:EnsureRivalPlunderBattleKey(
+				data.run.manual, rivalBattleMeta)
+			if not keyResult.ok then return { ok = false, code = keyResult.code, version = data.version } end
+			defeatKey = keyResult.battleKey
+		elseif playerParty.pendingNodeBattle ~= nil then
+			defeatKey = _ExplorationCombatDefeatDomainLogic:BuildMonsterBattleKey(data.run.manual, playerParty)
+		end
+		local duplicate = _ExplorationCombatDefeatDomainLogic:GetProcessedCombatDefeat(data.run.manual, defeatKey)
+		if duplicate ~= nil then
+			return { ok = true, replay = nil, applied = applied, duplicate = true, outcome = duplicate }
+		end
 		local rewardBefore = _ManualRewardSummaryDomainLogic:CaptureParty(playerParty)
 		local combatEncounter = self:SupportBuildManualCombatEncounter(data, applied, playerParty, currentNode, percentFull)
 		local battleSeed = data.run.seed + data.run.manual.turn
@@ -561,6 +574,14 @@ script PlayerRunStateSupportLogic extends Logic
 			return { ok = false, code = "REWARD_SUMMARY_CANDIDATE_COLLISION" }
 		end
 		local playerWon = replay.winner == "PARTY"
+		local duplicateDefeat = not playerWon
+			and _ExplorationCombatDefeatDomainLogic:GetProcessedCombatDefeat(manual, keyResult.battleKey) or nil
+		if duplicateDefeat ~= nil then
+			applied.stopReason = duplicateDefeat.stopReason or "NONE"
+			manual.stopReason = applied.stopReason
+			manual.pendingRivalBattle = nil
+			return { ok = true, code = "OK", applied = applied }
+		end
 		local winner = playerWon and playerParty or rivalParty
 		local loser = playerWon and rivalParty or playerParty
 		local planned = _ManualExplorationRivalPlunderPolicyLogic:BuildRivalPlunderPlan(
@@ -579,7 +600,7 @@ script PlayerRunStateSupportLogic extends Logic
 			playerWon and "GAIN" or "LOSS", rewardBefore, rewardAfter)
 		if not candidate.ok then return candidate end
 		local transferred = _ManualExplorationActivityDomainLogic:ApplyRivalPlunderPlan(
-			winner, loser, planned.plan)
+			manual, winner, loser, planned.plan)
 		if not transferred.ok then return transferred end
 		if playerWon then
 			rivalParty.state = "DEFEATED"
@@ -588,17 +609,12 @@ script PlayerRunStateSupportLogic extends Logic
 			playerParty.resourceScore = (playerParty.resourceScore or 0)
 				+ _ExplorationRuleCatalogLogic:GetInteger("MANUAL_RIVAL_WIN_RESOURCE_GAIN")
 		else
-			playerParty.hpPercent = math.max(0, (playerParty.hpPercent or percentCap)
-				- _ExplorationRuleCatalogLogic:GetInteger("MANUAL_RIVAL_LOSS_HP_PERCENT"))
-			if playerParty.hpPercent <= 0 then
-				playerParty.state = "FORCED_RETIRED"
-				playerParty.retainedRewardBp = playerParty.retainedRewardBp
-					or _ExplorationRuleCatalogLogic:GetInteger("MANUAL_FORCED_RETIRE_RETAINED_REWARD_BP")
-				playerParty.injuryCause = playerParty.injuryCause or "RIVAL_DEFEAT"
-				applied.stopReason = "SETTLEMENT"
-				manual.stopReason = "SETTLEMENT"
-				log("DE-GDD10 RIVAL_DEFEAT_RETIRE party=" .. tostring(playerParty.partyId))
-			end
+			local defeat = _ExplorationCombatDefeatDomainLogic:ApplyManualPlayerRegularCombatDefeat(
+				data.run, manual, playerParty, keyResult.battleKey, "RIVAL", "RIVAL_DEFEAT",
+				{ schemaVersion = 1, applied = true, supplyAmount = planned.plan.supplyAmount,
+					itemUnits = planned.plan.itemUnits })
+			if not defeat.ok then return defeat end
+			applied.stopReason = defeat.stopReason
 		end
 		applied.rewardSummaryCandidate = candidate.candidate
 		manual.pendingRivalBattle = nil
@@ -611,39 +627,8 @@ script PlayerRunStateSupportLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table SupportApplyMonsterReplayOutcome(table data, table applied, table playerParty, table replay, integer percentFull, integer bpFull)
-		local pendingBattleKind = playerParty.pendingNodeBattle ~= nil
-			and (playerParty.pendingNodeBattle.encounterKind or "") or ""
-		if replay.winner == "PARTY" then
-			playerParty.lastBattleMonsterDefeated = pendingBattleKind == "MONSTER"
-				and (replay.monsterDefeated or 0) or 0
-			playerParty.monsterKills = (playerParty.monsterKills or 0) + (replay.monsterDefeated or 0)
-		else
-			playerParty.lastBattleMonsterDefeated = 0
-		end
-		_ManualExplorationLogic:ResolveNodeBattle(data.run.manual, playerParty, replay.winner == "PARTY")
-		local mutation = data.run.manual.environment.weeklyMutation
-		if replay.winner == "PARTY" and mutation ~= nil and mutation.monsterRewardIncreased == true then
-			playerParty.lastBattleRewardBp = math.floor((playerParty.lastBattleRewardBp or bpFull)
-				* _ExplorationRuleCatalogLogic:GetInteger("MANUAL_WEEKLY_REWARD_PERCENT") / percentFull)
-			playerParty.resourceScore = (playerParty.resourceScore or 0)
-				+ _ExplorationRuleCatalogLogic:GetInteger("MANUAL_WEEKLY_REWARD_RESOURCE_BONUS")
-		end
-		if pendingBattleKind == "BOSS" then
-			applied.stopReason = "BOSS_SESSION_WAITING"
-			data.run.manual.stopReason = "BOSS_SESSION_WAITING"
-		elseif replay.winner ~= "PARTY" then
-			playerParty.state = "FORCED_RETIRED"
-			playerParty.retainedRewardBp = playerParty.retainedRewardBp
-				or _ExplorationRuleCatalogLogic:GetInteger("MANUAL_FORCED_RETIRE_RETAINED_REWARD_BP")
-			applied.stopReason = "SETTLEMENT"
-		elseif playerParty.bossExitReady == true and data.run.manual.environment.centralGateOpen == true then
-			playerParty.bossExitReady = false
-			playerParty.state = "FINISHED_CENTRAL_GATE"
-			playerParty.retainedRewardBp = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_SUCCESS_RETAINED_REWARD_BP")
-			applied.stopReason = "SETTLEMENT"
-			data.run.manual.stopReason = "SETTLEMENT"
-			log("DE-GDD10 BOSS_AUTO_EXIT party=" .. tostring(playerParty.partyId))
-		end
-		return applied
+		-- Preserves the support API while the combat-defeat domain owns the cohesive replay transition.
+		return _ExplorationCombatDefeatDomainLogic:ApplyManualMonsterReplayOutcome(
+			data, applied, playerParty, replay, percentFull, bpFull)
 	end
 end

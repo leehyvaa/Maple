@@ -221,6 +221,8 @@ script ManualExplorationMapViewPolicyLogic extends Logic
 		end
 		local dungeonName = run ~= nil and (run.dungeonName or selectedDungeonName) or selectedDungeonName
 		local currentNodeType = self:GetCanonicalNodeType(manual, party.nodeId)
+		local defeat = manual.combatDefeat or {}
+		local lastDefeat = defeat.latest or {}
 		local remainingTurns = math.max(0, (manual.environment.collapseTurn or 0) - manual.turn)
 		-- ProjectClientEnvironment always supplies portOpenTurn and the canonical closure state flags.
 		local portRemaining = math.max(0, (manual.environment.portOpenTurn or 0) - manual.turn)
@@ -262,6 +264,28 @@ script ManualExplorationMapViewPolicyLogic extends Logic
 					or 0)
 					.. _PresentationCopyCatalogLogic:Text("ui.manual.049"))
 					or "")
+			.. "  ·  " .. _PresentationCopyCatalogLogic:Text("ui.manual.155") .. " "
+			.. tostring(defeat.count or party.combatDefeatCount or 0) .. "/"
+			.. tostring(defeat.limit or party.combatDefeatLimit or 0)
+		if (lastDefeat.count or 0) > 0 then
+			local kindLabel = lastDefeat.kind == "RIVAL"
+				and _PresentationCopyCatalogLogic:Text("ui.manual.157")
+				or _PresentationCopyCatalogLogic:Text("ui.manual.158")
+			gauge = gauge .. "  ·  " .. _PresentationCopyCatalogLogic:Text("ui.manual.156") .. " " .. kindLabel
+				.. " / " .. _PresentationCopyCatalogLogic:Text("ui.manual.159")
+				.. " / " .. _PresentationCopyCatalogLogic:Text("ui.manual.160") .. " "
+				.. tostring(math.floor((defeat.recoveryHpBp or 0)
+					/ _FixedPointMathLogic:BasisPointsPerPercent())) .. "%"
+			if #(defeat.injuryCauses or {}) > 0 then
+				gauge = gauge .. " / " .. _PresentationCopyCatalogLogic:Text("ui.manual.161")
+			end
+			local plunder = lastDefeat.plunder or {}
+			if plunder.applied == true then
+				gauge = gauge .. " / " .. _PresentationCopyCatalogLogic:Text("ui.manual.162") .. " "
+					.. tostring(plunder.supplyAmount or 0) .. " / "
+					.. _PresentationCopyCatalogLogic:Text("ui.manual.163") .. " " .. tostring(plunder.itemUnits or 0)
+			end
+		end
 		return { party = party, currentNodeType = currentNodeType, dungeonName = dungeonName,
 			title = tostring(dungeonName) .. _PresentationCopyCatalogLogic:Text("ui.manual.032"), status = status,
 			gauge = gauge, moves = self:GetMoves(manual, party.nodeId) }

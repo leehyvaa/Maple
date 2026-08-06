@@ -35,6 +35,9 @@ script DungeonResultReportLogic extends Logic
 		if command == "RUN_START" or command == "AUTO_START" then
 			return "EXPEDITION_STARTED"
 		end
+		if command == "COMBAT_DEFEAT" then
+			return "COMBAT_DEFEAT"
+		end
 		if command == "AUTO_MONSTER_BATTLE" or stop == "REPLAY" then
 			return "MONSTER_BATTLE"
 		end
@@ -242,13 +245,16 @@ script DungeonResultReportLogic extends Logic
 		local traceStats = self:BuildTraceStats(run)
 		local hasAutoSummary = run.autoSummary ~= nil
 		local eventCount = hasAutoSummary and (autoSummary.eventCount or 0) or traceStats.eventCount
+		local combatDefeat = _ManualExplorationProjectionPolicyLogic:ProjectClientCombatDefeat(run, party)
 		local summary = { schemaVersion = 1,
 			outcomeCode = party ~= nil and string.sub(party.state or "",
 			1,
-			8) == "FINISHED" and "SUCCESS" or "FAILED",
+			string.len("FINISHED")) == "FINISHED" and "SUCCESS" or "FAILED",
 			exitCode = self:ResolveExitCode(run, party), directive = directive or "MANUAL",
 			turns = run.turn or 0, supply = party ~= nil and (party.supply or 0) or 0,
 			hpPercent = party ~= nil and (party.hpPercent or 0) or 0,
+			combatDefeatCount = combatDefeat.count, combatDefeatLimit = combatDefeat.limit,
+			lastCombatDefeat = combatDefeat.latest,
 			resourceScore = party ~= nil and (party.resourceScore or 0) or 0,
 			knowledge = party ~= nil and (party.knowledge or 0) or 0,
 			eventCount = eventCount,

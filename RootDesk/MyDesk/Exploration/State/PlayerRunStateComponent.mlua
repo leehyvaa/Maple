@@ -520,14 +520,13 @@ script PlayerRunStateComponent extends Component
 		if type(data) ~= "table" then return { ok = false, changed = false, code = "LOAD_NOT_READY" } end
 		local run = type(data.run) == "table" and data.run or nil
 		local manual = run ~= nil and type(run.manual) == "table" and run.manual or nil
-		if manual == nil then return { ok = true, changed = false, code = "OK" } end
-		local changed = false
+		if manual == nil then return { ok = true, changed = false, code = "OK" } end; local changed = false
+		local defeatMigration = _ExplorationCombatDefeatDomainLogic:MigrateLegacyCombatDefeatState(run, manual)
+		if not defeatMigration.ok then return { ok = false, changed = changed, code = defeatMigration.code } end; changed = changed or defeatMigration.changed
 		local plunderPolicy = _ManualExplorationRivalPlunderPolicyLogic:EnsureRivalPlunderPolicy(manual)
-		if not plunderPolicy.ok then return { ok = false, changed = changed, code = plunderPolicy.code } end
-		changed = changed or plunderPolicy.changed
+		if not plunderPolicy.ok then return { ok = false, changed = changed, code = plunderPolicy.code } end; changed = changed or plunderPolicy.changed
 		local cargoMigration = _ManualRewardSummaryDomainLogic:EnsureRunRecoveredResources(manual)
-		if not cargoMigration.ok then return { ok = false, changed = changed, code = cargoMigration.code } end
-		changed = changed or cargoMigration.changed
+		if not cargoMigration.ok then return { ok = false, changed = changed, code = cargoMigration.code } end; changed = changed or cargoMigration.changed
 		if manual.pendingRivalBattle ~= nil then
 			local battleKey = _ManualExplorationRivalPlunderPolicyLogic:EnsureRivalPlunderBattleKey(
 				manual, manual.pendingRivalBattle)

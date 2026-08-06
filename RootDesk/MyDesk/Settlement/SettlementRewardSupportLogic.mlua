@@ -95,6 +95,30 @@ script SettlementRewardSupportLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method table GetFrozenInjuryOutcomeRows()
+		-- Isolates the one catalog snapshot read from all settlement iteration methods.
+		return _CharacterLifecycleCatalogLogic:GetOrderedInjuryOutcomeRules()
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildFrozenInjuryCauseRules(table causes, table injuryRule, boolean exhausted)
+		-- Precomputes ordered injury probabilities once before settlement iterates characters.
+		local selected = {}
+		for _, cause in ipairs(causes) do selected[cause] = true end
+		local rows = self:GetFrozenInjuryOutcomeRows()
+		local result = {}
+		for _, row in ipairs(rows) do
+			if selected[row.cause] == true then
+				local baseBp = row.injuryRiskBp or 0
+				if exhausted then baseBp = math.min(injuryRule.probabilityScale, baseBp + injuryRule.exhaustionBonusBp) end
+				table.insert(result, { cause = row.cause, causeIndex = #result + 1,
+					baseBp = baseBp, heavyBp = row.severeChanceBp or 0 })
+			end
+		end
+		return result
+	end
+
+	@ExecSpace("ServerOnly")
 	method void SupportApplyInjuries(table run, table settlement, CharacterDataComponent characters)
 		-- Resolves each deployed character independently from cause, VIT resistance, and deterministic rolls.
 		-- Typed rather than `any` so the audit gate sees the `.PayloadJson` writes below; the whole
@@ -113,16 +137,14 @@ script SettlementRewardSupportLogic extends Logic
 			return
 		end
 		local party = _SettlementRewardPolicyLogic:GetExplorationParty(run)
-		local cause = _SettlementRewardPolicyLogic:GetInjuryCause(run, party)
+		local causes = _SettlementRewardPolicyLogic:GetInjuryCauses(run, party)
 		local injuryRule = _CharacterLifecycleCatalogLogic:GetLifecycleRule()
 		if injuryRule == nil then
 			log_error("DE-DATA CHARACTER_LIFECYCLE_RULE_MISSING")
 			return
 		end
-		local baseBp = _SettlementRewardPolicyLogic:GetInjuryBaseBp(cause)
-		if party ~= nil and (party.exhaustionCount or 0) >= injuryRule.exhaustionTriggerCount then
-			baseBp = math.min(injuryRule.probabilityScale, baseBp + injuryRule.exhaustionBonusBp)
-		end
+		local exhausted = party ~= nil and (party.exhaustionCount or 0) >= injuryRule.exhaustionTriggerCount
+		local causeRules = self:BuildFrozenInjuryCauseRules(causes, injuryRule, exhausted)
 		local combatantSnapshots = party ~= nil and (party.snapshots or {}) or {}
 		for characterIndex, character in ipairs(data.characters) do
 			if _SettlementRewardPolicyLogic:Contains(run.memberIds, character.characterId) then
@@ -139,30 +161,36 @@ script SettlementRewardSupportLogic extends Logic
 					(vit - injuryRule.vitBaseline) * injuryRule.vitPointResistanceBp))
 				local resistanceBp = math.max(0, math.min(injuryRule.totalResistanceCapBp,
 					vitResistanceBp + skillResistanceBp))
-				local finalBp = math.floor(baseBp * (injuryRule.probabilityScale - resistanceBp)
-					/ injuryRule.probabilityScale)
-				local roll = _SettlementRewardPolicyLogic:BuildInjuryRoll(run.seed or 0, character.characterId, characterIndex)
-				local injured = cause ~= "NONE" and roll < finalBp
-				local severity = character.injury ~= nil and (character.injury.severity or "NONE") or "NONE"
-				if injured then
-					if severity == "LIGHT" then
-						severity = "HEAVY"
-					elseif severity ~= "HEAVY" then
-						local severityRoll = _SettlementRewardPolicyLogic:BuildInjuryRoll(run.seed or 0, character.characterId,
-							_DeterministicRandomLogic:LegacySettlementSevereSaltV1(characterIndex))
-						severity = severityRoll < _SettlementRewardPolicyLogic:GetInjuryHeavyBp(cause) and "HEAVY" or "LIGHT"
+				for _, causeRule in ipairs(causeRules) do
+					local cause = causeRule.cause
+					local baseBp = causeRule.baseBp
+					local finalBp = math.floor(baseBp * (injuryRule.probabilityScale - resistanceBp)
+						/ injuryRule.probabilityScale)
+					local rollSalt = #causeRules == 1 and characterIndex
+						or _DeterministicRandomLogic:LegacySettlementMultiCauseSaltV1(characterIndex, causeRule.causeIndex)
+					local roll = _SettlementRewardPolicyLogic:BuildInjuryRoll(run.seed or 0,
+						character.characterId, rollSalt)
+					local injured = cause ~= "NONE" and roll < finalBp
+					local severity = character.injury ~= nil and (character.injury.severity or "NONE") or "NONE"
+					if injured then
+						if severity == "LIGHT" then
+							severity = "HEAVY"
+						elseif severity ~= "HEAVY" then
+							local severeSalt = _DeterministicRandomLogic:LegacySettlementSevereSaltV1(rollSalt)
+							local severityRoll = _SettlementRewardPolicyLogic:BuildInjuryRoll(run.seed or 0,
+								character.characterId, severeSalt)
+							severity = severityRoll < causeRule.heavyBp and "HEAVY" or "LIGHT"
+						end
+						character.injury = { severity = severity, healCompleteAtUtcMs = 0 }
+						_SettlementRewardPolicyLogic:AddFact(settlement, "report.injury",
+							{ characterId = character.characterId, severity = severity, cause = cause,
+								baseBp = baseBp, resistanceBp = resistanceBp, finalBp = finalBp, roll = roll })
 					end
-					character.injury = { severity = severity, healCompleteAtUtcMs = 0 }
-					_SettlementRewardPolicyLogic:AddFact(settlement,
-						"report.injury",
-						{ characterId = character.characterId,
-						severity = severity,
-						cause = cause,
-						baseBp = baseBp, resistanceBp = resistanceBp, finalBp = finalBp, roll = roll })
+					log("DE-SETTLEMENT INJURY_ROLL character=" .. character.characterId .. " cause=" .. cause
+						.. " baseBp=" .. tostring(baseBp) .. " resistanceBp=" .. tostring(resistanceBp)
+						.. " finalBp=" .. tostring(finalBp) .. " roll=" .. tostring(roll)
+						.. " injured=" .. tostring(injured))
 				end
-				log("DE-SETTLEMENT INJURY_ROLL character=" .. character.characterId .. " cause=" .. cause
-					.. " baseBp=" .. tostring(baseBp) .. " resistanceBp=" .. tostring(resistanceBp)
-					.. " finalBp=" .. tostring(finalBp) .. " roll=" .. tostring(roll) .. " injured=" .. tostring(injured))
 			end
 		end
 		_CharacterPersistencePolicyLogic:MarkOperation(data, operationId)

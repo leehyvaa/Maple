@@ -64,7 +64,12 @@ script AutoExplorationEncounterLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method string SupportResolveAutoRivalReplay(table run, table party, table other, table summary)
-		-- Runs headless rival combat, then applies plunder and win/loss gauges for auto exploration.
+		-- Runs headless rival combat only after immutable defeat-key duplicate preflight.
+		local keyResult = _ManualExplorationRivalPlunderPolicyLogic:EnsureRivalPlunderBattleKey(
+			run, run.pendingRivalBattle)
+		if not keyResult.ok then return "RIVAL_PLUNDER_FAILED" end
+		local duplicate = _ExplorationCombatDefeatDomainLogic:GetProcessedCombatDefeat(run, keyResult.battleKey)
+		if duplicate ~= nil then return duplicate.stopReason or "NONE" end
 		local encounter = _ManualExplorationEncounterDomainLogic:BuildRivalCombatEncounter(
 			run.pendingRivalBattle.defenderSnapshots)
 		encounter.themeId = run.dungeonTheme or ""
@@ -83,64 +88,86 @@ script AutoExplorationEncounterLogic extends Logic
 			_AutoExplorationCombatLogic:BuildContinuousCombatSnapshots(party), encounter, battleSeed)
 		_AutoExplorationCombatLogic:ApplyContinuousBattleResult(party, battle)
 		summary.rivalBattleCount += 1
-		local plunderReason = "ticks=" .. tostring(battle.endTick)
-			.. self:SupportApplyAutoRivalPlunder(run, party, rivalParty, pendingBattle, battle)
-		self:SupportApplyAutoRivalBattleOutcome(party, rivalParty, battle.winner == "PARTY")
+		local plunder = self:SupportApplyAutoRivalPlunder(run, party, rivalParty, pendingBattle, battle)
+		if not plunder.ok then return "RIVAL_PLUNDER_FAILED" end
+		local resolvedStop = self:SupportApplyAutoRivalBattleOutcome(run, party, rivalParty,
+			battle.winner == "PARTY", plunder.battleKey, plunder.summary)
 		run.pendingRivalBattle = nil
+		local plunderReason = "ticks=" .. tostring(battle.endTick)
+			.. ";plunderSupply=" .. tostring(plunder.summary.supplyAmount or 0)
+			.. ";plunderItems=" .. tostring(plunder.summary.itemUnits or 0)
+			.. ";outcome=" .. tostring(battle.winner == "PARTY" and "GAIN" or "LOSS")
 		_AutoExplorationTraceLogic:AppendAutoTrace(run, party.partyId, "AUTO_RIVAL_BATTLE",
 			other.partyId, battle.winner, plunderReason)
-		return "NONE"
+		return resolvedStop
 	end
 
 	@ExecSpace("ServerOnly")
-	method string SupportApplyAutoRivalPlunder(table run, table party, table rivalParty, table pendingBattle, table battle)
+	method table SupportApplyAutoRivalPlunder(table run, table party, table rivalParty, table pendingBattle, table battle)
 		if rivalParty == nil or rivalParty.state ~= "ACTIVE" then
-			return ""
+			return { ok = false, code = "RIVAL_PLUNDER_PARTY_MISSING" }
 		end
 		local keyResult = _ManualExplorationRivalPlunderPolicyLogic:EnsureRivalPlunderBattleKey(run, pendingBattle)
 		if not keyResult.ok then
 			log_error("DE-AUTO RIVAL_PLUNDER_KEY_FAILED code=" .. tostring(keyResult.code))
-			return ""
+			return { ok = false, code = keyResult.code }
 		end
 		local playerWon = battle.winner == "PARTY"
+		local prior = not playerWon and party.partyId == run.playerPartyId
+			and _ExplorationCombatDefeatDomainLogic:GetProcessedCombatDefeat(run, keyResult.battleKey) or nil
+		if prior ~= nil then
+			return { ok = true, code = "OK", duplicate = true, battleKey = keyResult.battleKey,
+				summary = prior.plunder or { schemaVersion = 1, applied = true } }
+		end
 		local winner = playerWon and party or rivalParty
 		local loser = playerWon and rivalParty or party
 		local planned = _ManualExplorationRivalPlunderPolicyLogic:BuildRivalPlunderPlan(
 			run, winner, loser, keyResult.battleKey)
 		if not planned.ok then
 			log_error("DE-AUTO RIVAL_PLUNDER_PLAN_FAILED code=" .. tostring(planned.code))
-			return ""
+			return { ok = false, code = planned.code }
 		end
 		local transferred = _ManualExplorationActivityDomainLogic:ApplyRivalPlunderPlan(
-			winner, loser, planned.plan)
+			run, winner, loser, planned.plan)
 		if not transferred.ok then
 			log_error("DE-AUTO RIVAL_PLUNDER_APPLY_FAILED code=" .. tostring(transferred.code))
-			return ""
+			return { ok = false, code = transferred.code }
 		end
 		log("DE-AUTO RIVAL_PLUNDER_APPLIED party=" .. tostring(party.partyId)
 			.. " rival=" .. tostring(rivalParty.partyId)
 			.. " outcome=" .. tostring(playerWon and "GAIN" or "LOSS")
 			.. " supply=" .. tostring(planned.plan.supplyAmount)
 			.. " items=" .. tostring(planned.plan.itemUnits))
-		return ";plunderSupply=" .. tostring(planned.plan.supplyAmount)
-			.. ";plunderItems=" .. tostring(planned.plan.itemUnits)
-			.. ";outcome=" .. tostring(playerWon and "GAIN" or "LOSS")
+		return { ok = true, code = "OK", duplicate = transferred.duplicate == true,
+			battleKey = keyResult.battleKey, summary = { schemaVersion = 1, applied = true,
+				supplyAmount = planned.plan.supplyAmount, itemUnits = planned.plan.itemUnits } }
 	end
 
 	@ExecSpace("ServerOnly")
-	method void SupportApplyAutoRivalBattleOutcome(table party, table rivalParty, boolean playerWon)
+	method string SupportApplyAutoRivalBattleOutcome(table run, table party, table rivalParty,
+			boolean playerWon, string battleKey, table plunderSummary)
 		if playerWon then
 			if rivalParty ~= nil then rivalParty.state = "DEFEATED" end
 			party.knowledge = math.min(_AutoExplorationPolicyCatalogLogic:GetInteger("KNOWLEDGE_MAX"),
 				party.knowledge + _AutoExplorationPolicyCatalogLogic:GetInteger("RIVAL_WIN_KNOWLEDGE_REWARD"))
 			party.resourceScore = (party.resourceScore or 0)
 				+ _AutoExplorationPolicyCatalogLogic:GetInteger("RIVAL_WIN_RESOURCE_REWARD")
-			return
+			return "NONE"
 		end
-		party.supply = math.max(0, party.supply
+		if party.partyId == run.playerPartyId then
+			local defeat = _ExplorationCombatDefeatDomainLogic:ApplyPlayerRegularCombatDefeat(
+				run, party, battleKey, "RIVAL", "RIVAL_DEFEAT", plunderSummary)
+			if not defeat.ok then
+				log_error("DE-AUTO RIVAL_DEFEAT_FAILED code=" .. tostring(defeat.code))
+				return "SETTLEMENT"
+			end
+			return defeat.stopReason
+		end
+		party.supply = math.max(0, (party.supply or 0)
 			- _AutoExplorationPolicyCatalogLogic:GetInteger("RIVAL_LOSS_SUPPLY_DAMAGE"))
 		_DungeonExplorationRulesLogic:ApplyPartyHpDeltaBp(party,
 			_AutoExplorationPolicyCatalogLogic:GetInteger("RIVAL_LOSS_HP_DELTA_BP"))
+		return "NONE"
 	end
 
 end

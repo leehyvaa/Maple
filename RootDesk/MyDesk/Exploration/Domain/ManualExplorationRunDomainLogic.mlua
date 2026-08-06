@@ -96,6 +96,10 @@ script ManualExplorationRunDomainLogic extends Logic
 			environment = initialRunRequest.environment or self:BuildInitialEnvironmentState(),
 			decisionTrace = { { turn = 0, partyId = "SYSTEM",
 				command = "RUN_START", argument = "", stop = "NONE" } },
+			combatDefeatPolicy = _ExplorationCombatDefeatDomainLogic:CreateCombatDefeatPolicy(),
+			processedCombatDefeatKeys = { schemaVersion = 1 },
+			pendingInjuryCauses = { schemaVersion = 1 },
+			rivalPlunderAppliedKeys = { schemaVersion = 1 },
 			stopReason = "NONE" }
 	end
 
@@ -145,7 +149,7 @@ script ManualExplorationRunDomainLogic extends Logic
 			supply = initialPartyRequest.startingSupply, maxSupply = initialPartyRequest.startingSupply,
 			mobility = initialPartyRequest.partyMobility, actionGauge = initialPartyRequest.gaugeReady,
 			revealAdjacentLinkRisk = initialPartyRequest.revealAdjacentLinkRisk,
-			hpPercent = initialPartyRequest.percentCap, exhaustionCount = 0,
+			hpPercent = initialPartyRequest.percentCap, combatDefeatCount = 0, exhaustionCount = 0,
 			exhaustionPenalty = { powerBp = initialPartyRequest.bpFull, healingBp = initialPartyRequest.bpFull },
 			knowledge = 0, trace = 0, detection = 0,
 			allianceId = "", snapshots = initialPartyRequest.snapshots, commandIndex = 0,
@@ -456,6 +460,10 @@ script ManualExplorationRunDomainLogic extends Logic
 		local gaugeReadyDefault = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_ACTION_GAUGE_READY")
 		local percentCapDefault = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_PARTY_PERCENT_CAP")
 		local bpFull = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_BP_FULL")
+		local defeatPolicy = _ExplorationCombatDefeatDomainLogic:EnsureCombatDefeatPolicy(run)
+		if not defeatPolicy.ok then
+			log_error("DE-COMBAT DEFEAT_POLICY_INVALID code=" .. tostring(defeatPolicy.code))
+		end
 		for _, partyId in ipairs(run.partyOrder or {}) do
 			local party = run.parties[partyId]
 			if party.pendingActivity == nil then
@@ -469,6 +477,7 @@ script ManualExplorationRunDomainLogic extends Logic
 			party.mobility = _DungeonExplorationRulesLogic:GetPartyMobility(party.snapshots or {}, run.dungeonTheme)
 			party.actionGauge = party.actionGauge or gaugeReadyDefault
 			party.hpPercent = party.hpPercent or percentCapDefault
+			if party.combatDefeatCount == nil then party.combatDefeatCount = 0 end
 			party.exhaustionCount = party.exhaustionCount or 0
 			party.exhaustionPenalty = party.exhaustionPenalty
 				or _DungeonExplorationRulesLogic:GetExhaustionPenalty(party.exhaustionCount)
