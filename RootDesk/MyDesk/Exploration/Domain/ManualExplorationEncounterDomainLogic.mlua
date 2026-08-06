@@ -159,7 +159,7 @@ script ManualExplorationEncounterDomainLogic extends Logic
 		local postStop = pending.postStop or "NONE"
 		if other == nil or other.state ~= "ACTIVE" then
 			party.pendingEncounter = { kind = "NONE" }
-			return postStop
+			return self:SupportResolvePostEncounterArrival(run, party, postStop)
 		end
 		local rivalChoice = pending.rivalChoice or "COOPERATE"
 		local detectionState = pending.detectionState or "MUTUAL"
@@ -184,7 +184,7 @@ script ManualExplorationEncounterDomainLogic extends Logic
 		if choice == "COOPERATE" and rivalChoice == "COOPERATE" then
 			self:FormEncounterAlliance(run, party, other)
 			party.pendingEncounter = { kind = "NONE" }
-			return postStop
+			return self:SupportResolvePostEncounterArrival(run, party, postStop)
 		end
 		if choice == "RETREAT" then
 			self:ApplyEncounterRetreat(run, party, party.partyId == pending.entrantPartyId)
@@ -197,9 +197,28 @@ script ManualExplorationEncounterDomainLogic extends Logic
 		if rivalChoice == "RETREAT" then
 			self:ApplyEncounterRetreat(run, other, other.partyId == pending.entrantPartyId)
 			party.pendingEncounter = { kind = "NONE" }
-			return postStop
+			return self:SupportResolvePostEncounterArrival(run, party, postStop)
 		end
 		return "SQUAD_ENCOUNTER"
+	end
+
+	@ExecSpace("ServerOnly")
+	method string SupportResolvePostEncounterArrival(table run, table party, string postStop)
+		-- After a non-combat encounter end (cooperation / rival retreat / rival inactive) the
+		-- player may still be at the deferred destination node. Clear the SQUAD_ENCOUNTER defer
+		-- and run the arrival path so MONSTER/FARMING nodes open the yes/no choice popup and EVENT
+		-- nodes fire automatically. Returns the given postStop unchanged when the defer is absent
+		-- or the player already left the node (e.g. retreat).
+		if postStop ~= "NODE_DEFERRED" then
+			return postStop
+		end
+		if party.partyId ~= run.playerPartyId then
+			return postStop
+		end
+		party.deferredNodeFunction = false
+		party.deferredNodeId = ""
+		party.deferredNodeReason = ""
+		return _ManualExplorationNodeDomainLogic:HandlePlayerArrivalNode(run, party)
 	end
 
 	@ExecSpace("ServerOnly")
@@ -226,7 +245,7 @@ script ManualExplorationEncounterDomainLogic extends Logic
 			if retreatMobility > pursuitMobility then
 				self:ApplyEncounterRetreat(run, other, other.partyId == pending.entrantPartyId)
 				party.pendingEncounter = { kind = "NONE" }
-				return postStop
+				return self:SupportResolvePostEncounterArrival(run, party, postStop)
 			end
 			started = self:StartRivalBattle(run, party, other, false)
 		elseif choice == "ATTACK" then

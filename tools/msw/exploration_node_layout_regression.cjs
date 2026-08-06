@@ -23,7 +23,7 @@ marker(versions, "RunRuleVersion = \"manual-dungeon-v10-session-node-layout\"", 
 marker(versions, "NodeLayoutVersion = 2", "NODE_LAYOUT_VERSION");
 marker(versions, "NodeLayoutAlgorithmVersion = \"session-role-shuffle-v2\"", "NODE_LAYOUT_ALGORITHM");
 marker(versions, "AutoSnapshotRuleVersion = \"auto-node-simulation-v4\"", "AUTO_SNAPSHOT_V4");
-marker(versions, "NodeFunctionCooldownRuleVersion = \"node-function-cooldown-v1\"", "NODE_FUNCTION_COOLDOWN_RULE_VERSION");
+marker(versions, "NodeFunctionCooldownRuleVersion = \"node-function-cooldown-v3\"", "NODE_FUNCTION_COOLDOWN_RULE_VERSION");
 [
   "HashV1", "NextV1", "START_ORDER", "ROLE_BUNDLES", "PORT_GREEDY",
   "SearchNodeLayoutPorts", "BuildNodeLayoutFingerprint", "ValidateSessionNodeLayoutGraph",

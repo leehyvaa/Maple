@@ -80,7 +80,7 @@ script ManualExplorationRunDomainLogic extends Logic
 			graphSchemaVersion = initialRunRequest.graphSchemaVersion, nodeSemanticVersion = 1,
 			runRuleVersion = initialRunRequest.runRuleVersion,
 			runRulesVersion = initialRunRequest.runRulesVersion,
-			seed = initialRunRequest.seed, turn = 0,
+			seed = initialRunRequest.seed, turn = 0, elapsedTicks = 0,
 			state = "ACTIVE", playerPartyId = "P01",
 			parties = built.parties, partyOrder = built.partyOrder,
 			graph = initialRunRequest.graph,
@@ -88,7 +88,7 @@ script ManualExplorationRunDomainLogic extends Logic
 				userRivalCount = built.userRivalCount,
 				generatedRivalCount = built.generatedRivalCount },
 			resourceStages = { schemaVersion = 1 },
-			nodeStates = { schemaVersion = 2 },
+			nodeStates = { schemaVersion = 3 },
 			traces = { schemaVersion = 1 },
 			alliances = { schemaVersion = 1 },
 			eventHistory = { schemaVersion = 2, consumed = { schemaVersion = 1 } },
@@ -157,7 +157,7 @@ script ManualExplorationRunDomainLogic extends Logic
 			knowledge = 0, trace = 0, detection = 0, allianceId = "", snapshots = initialPartyRequest.snapshots, commandIndex = 0,
 			pendingActivity = { kind = "NONE" }, resourceScore = 0, resourceClears = 0, rareResourceCount = 0, recoveredResources = _ManualRewardSummaryDomainLogic:CreateRecoveredResources(),
 			monsterKills = 0, rewardEligibleMonsterKills = 0, repeatMonsterKills = 0, pendingEncounter = { kind = "NONE" }, deferredNodeFunction = false,
-			deferredNodeId = "", deferredNodeReason = "", eventNodeCooldowns = { schemaVersion = 1 }, restSupplyClaimed = { schemaVersion = 1 },
+			deferredNodeId = "", deferredNodeReason = "", eventNodeCooldowns = { schemaVersion = 2 }, restSupplyClaimed = { schemaVersion = 1 },
 			portArrivalRested = { schemaVersion = 1 }, knownPortNodes = { schemaVersion = 1 },
 			trapChecks = { schemaVersion = 1 },
 			bossEngaged = false, bossContributionBp = 0, bossRewardEligible = false,
@@ -397,21 +397,26 @@ script ManualExplorationRunDomainLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method void EnsureNodeFunctionCooldownSchema(table runIn)
 		-- Backfills node-function cooldown fields for saved runs idempotently.
-		-- nodeStates v2 carries global cooldowns (MONSTER/FARMING) plus in-flight claims; the
-		-- eventHistory schemaVersion bump drops the global event consumed gate (per-party cooldowns
-		-- replace it), and any stale global claim is released on load.
+		-- v3 freezes the clock to the dungeon-global elapsed tick (elapsedTicks); v1/v2 stored
+		-- turn/action-clock cooldowns are converted conservatively to a full 40-tick window.
 		local run = runIn
-		if run.nodeStates ~= nil and (run.nodeStates.schemaVersion or 1) < 2 then
-			run.nodeStates.schemaVersion = 2
+		run.elapsedTicks = math.max(0, math.floor(run.elapsedTicks or 0))
+		local nowTick = run.elapsedTicks
+		if run.nodeStates == nil then
+			run.nodeStates = { schemaVersion = 3 }
+		end
+		if run.nodeStates.schemaVersion ~= nil and run.nodeStates.schemaVersion < 3 then
+			run.nodeStates.schemaVersion = 3
 		end
 		-- The event-node consumed-clearing below must never be skipped because the history was
 		-- still v1 when this ran: promote v1→v2 here (idempotent) so old saves unblock their events.
 		if run.eventHistory ~= nil and (run.eventHistory.schemaVersion or 1) < 2 then
 			run.eventHistory.schemaVersion = 2
 		end
-		local respawnTurns = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_MONSTER_RESPAWN_TURNS")
-		local sentinelTurn = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_MONSTER_CLEAR_SENTINEL_TURN")
+		local cooldownTicks = _ManualExplorationNodeDomainLogic:GetNodeFunctionCooldownTicks()
+		local v3 = (run.nodeFunctionCooldownRuleVersion or "") == "node-function-cooldown-v3"
 		local activeParties = { schemaVersion = 1 }
+		local migrationCounts = { preservedCanonical = 0, resetActive = 0, expired = 0 }
 		for _, partyId in ipairs(run.partyOrder or {}) do
 			local party = run.parties[partyId]
 			if party ~= nil and party.state == "ACTIVE" then
@@ -420,15 +425,7 @@ script ManualExplorationRunDomainLogic extends Logic
 		end
 		for nodeId, state in pairs(run.nodeStates or {}) do
 			if nodeId ~= "schemaVersion" and type(state) == "table" then
-				if state.cooldownKind == nil
-					and state.lastMonsterClearTurn ~= nil
-					and state.lastMonsterClearTurn > sentinelTurn then
-					state.cooldownKind = "MONSTER"
-					state.cooldownReadyTurn = state.lastMonsterClearTurn + respawnTurns
-					state.cooldownLastCompletedTurn = state.lastMonsterClearTurn
-				end
 				state.cooldownKind = state.cooldownKind or ""
-				state.cooldownReadyTurn = state.cooldownReadyTurn or 0
 				state.cooldownLastStartedTurn = state.cooldownLastStartedTurn or 0
 				state.cooldownLastCompletedTurn = state.cooldownLastCompletedTurn or 0
 				state.activeClaimPartyId = state.activeClaimPartyId or ""
@@ -459,6 +456,37 @@ script ManualExplorationRunDomainLogic extends Logic
 						state.activeClaimTurn = 0
 					end
 				end
+				-- v3 conversion for global states. A canonical readyTick is preserved as-is;
+				-- a v2 action-clock (or v1 turn-clock) cooldown becomes a full fresh 40-tick window
+				-- from now (conservative) unless it is already past the party's commandIndex (expired).
+				if state.cooldownReadyTick ~= nil and state.cooldownReadyTick > 0 then
+					migrationCounts.preservedCanonical += 1
+				elseif not v3 and state.cooldownKind ~= "" then
+					local authority = state.cooldownReadyActionCount
+						or state.cooldownReadyMoveCount or state.cooldownReadyTurn or 0
+					local activeBelow = false
+					for _, partyId in ipairs(run.partyOrder or {}) do
+						local party = run.parties[partyId]
+						if party ~= nil and party.state == "ACTIVE"
+							and (party.commandIndex or 0) < authority then
+							activeBelow = true
+							break
+						end
+					end
+					if activeBelow then
+						state.cooldownReadyTick = nowTick + cooldownTicks
+						migrationCounts.resetActive += 1
+					else
+						state.cooldownReadyTick = 0
+						migrationCounts.expired += 1
+					end
+				else
+					state.cooldownReadyTick = state.cooldownReadyTick or 0
+				end
+				-- Legacy non-authoritative fields are dropped after conversion.
+				state.cooldownReadyActionCount = nil
+				state.cooldownReadyMoveCount = nil
+				state.cooldownReadyTurn = nil
 			end
 		end
 		-- Event nodes in old saves were permanently consumed; cooldowns are now per-party and
@@ -478,8 +506,45 @@ script ManualExplorationRunDomainLogic extends Logic
 				end
 			end
 		end
-		log("DE-NODE-COOLDOWN MIGRATED ruleVersion="
-			.. tostring(run.nodeFunctionCooldownRuleVersion or ""))
+		-- v1/v2 per-party event cooldowns: convert to the tick clock (owner-party commandIndex
+		-- below the stored authority → fresh window; otherwise expired).
+		local eventConverted = 0
+		if not v3 then
+			for _, partyId in ipairs(run.partyOrder or {}) do
+				local party = run.parties[partyId]
+				if party ~= nil and party.eventNodeCooldowns ~= nil then
+					party.eventNodeCooldowns.schemaVersion = 2
+					for nodeId, cooldown in pairs(party.eventNodeCooldowns) do
+						if nodeId ~= "schemaVersion" and type(cooldown) == "table"
+							and (cooldown.readyTick == nil or cooldown.readyTick == 0) then
+							local authority = cooldown.readyActionCount
+								or cooldown.readyMoveCount or cooldown.readyTurn or 0
+							if (party.commandIndex or 0) < authority then
+								cooldown.readyTick = nowTick + cooldownTicks
+							else
+								cooldown.readyTick = 0
+							end
+							cooldown.readyActionCount = nil
+							cooldown.readyMoveCount = nil
+							cooldown.readyTurn = nil
+							eventConverted += 1
+						end
+					end
+				end
+			end
+		end
+		if not v3 then
+			run.nodeFunctionCooldownRuleVersion = "node-function-cooldown-v3"
+			v3 = true
+			log("DE-NODE-COOLDOWN MIGRATED ruleVersion=node-function-cooldown-v3 (v1/v2->v3)"
+				.. " preserved=" .. tostring(migrationCounts.preservedCanonical)
+				.. " resetActive=" .. tostring(migrationCounts.resetActive)
+				.. " expired=" .. tostring(migrationCounts.expired)
+				.. " eventConverted=" .. tostring(eventConverted))
+		else
+			log("DE-NODE-COOLDOWN MIGRATED ruleVersion="
+				.. tostring(run.nodeFunctionCooldownRuleVersion or ""))
+		end
 	end
 
 	@ExecSpace("ServerOnly")
@@ -579,7 +644,7 @@ script ManualExplorationRunDomainLogic extends Logic
 			if party.deferredNodeFunction == nil then party.deferredNodeFunction = false end
 			party.deferredNodeId = party.deferredNodeId or ""
 			party.deferredNodeReason = party.deferredNodeReason or ""
-			party.eventNodeCooldowns = party.eventNodeCooldowns or { schemaVersion = 1 }
+			party.eventNodeCooldowns = party.eventNodeCooldowns or { schemaVersion = 2 }
 			party.restSupplyClaimed = party.restSupplyClaimed or { schemaVersion = 1 }
 			party.portArrivalRested = party.portArrivalRested or { schemaVersion = 1 }
 			party.knownPortNodes = party.knownPortNodes or { schemaVersion = 1 }

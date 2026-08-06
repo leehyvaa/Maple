@@ -87,6 +87,13 @@ script ManualExplorationCommandDomainLogic extends Logic
 				return { ok = false, failure = self:Failure("EDGE_CLOSED", run) }
 			end
 		end
+		-- While the yes/no node-function choice popup is open, only NODE_FUNCTION_CHOICE may pass;
+		-- a manipulated client cannot bypass the popup with USE_NODE, MOVE_PARTY, or WAIT. This
+		-- check precedes the USE_NODE availability check so an open popup always wins.
+		if party.deferredNodeFunction == true and party.deferredNodeReason == "NODE_FUNCTION_CHOICE"
+			and command ~= "NODE_FUNCTION_CHOICE" then
+			return { ok = false, failure = self:Failure("NODE_FUNCTION_CHOICE_REQUIRED", run) }
+		end
 		if command == "USE_NODE" then
 			local functionStatus = _ManualExplorationNodeDomainLogic:GetNodeFunctionStatus(
 				run, party, party.nodeId)
@@ -95,12 +102,6 @@ script ManualExplorationCommandDomainLogic extends Logic
 				return { ok = false, failure = self:Failure(
 					functionStatus.statusCode, run), nodeFunctionStatus = functionStatus }
 			end
-		end
-		-- While the yes/no node-function choice popup is open, only NODE_FUNCTION_CHOICE may pass;
-		-- a manipulated client cannot bypass the popup with USE_NODE, MOVE_PARTY, or WAIT.
-		if party.deferredNodeFunction == true and party.deferredNodeReason == "NODE_FUNCTION_CHOICE"
-			and command ~= "NODE_FUNCTION_CHOICE" then
-			return { ok = false, failure = self:Failure("NODE_FUNCTION_CHOICE_REQUIRED", run) }
 		end
 		if command == "NODE_FUNCTION_CHOICE" then
 			if party.partyId ~= run.playerPartyId or run.autoMode == true then

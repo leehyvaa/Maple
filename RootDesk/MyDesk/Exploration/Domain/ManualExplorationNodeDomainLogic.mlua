@@ -126,19 +126,19 @@ script ManualExplorationNodeDomainLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method table SupportEnsureNodeState(table run, table node)
 		if run.nodeStates == nil then
-			run.nodeStates = { schemaVersion = 2 }
+			run.nodeStates = { schemaVersion = 3 }
 		end
 		if run.nodeStates[node.nodeId] == nil then
 			local sentinelTurn = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_MONSTER_CLEAR_SENTINEL_TURN")
 			run.nodeStates[node.nodeId] = { uses = 0, consumed = false,
 				lastMonsterClearTurn = sentinelTurn, lastClearPartyId = "",
-				cooldownKind = "", cooldownReadyTurn = 0,
+				cooldownKind = "", cooldownReadyTick = 0,
 				cooldownLastStartedTurn = 0, cooldownLastCompletedTurn = 0,
 				activeClaimPartyId = "", activeClaimKind = "", activeClaimToken = "", activeClaimTurn = 0 }
 		end
 		local state = run.nodeStates[node.nodeId]
 		state.cooldownKind = state.cooldownKind or ""
-		state.cooldownReadyTurn = state.cooldownReadyTurn or 0
+		state.cooldownReadyTick = state.cooldownReadyTick or 0
 		state.cooldownLastStartedTurn = state.cooldownLastStartedTurn or 0
 		state.cooldownLastCompletedTurn = state.cooldownLastCompletedTurn or 0
 		state.activeClaimPartyId = state.activeClaimPartyId or ""
@@ -154,9 +154,10 @@ script ManualExplorationNodeDomainLogic extends Logic
 		-- validation, the scheduler, AUTO, and the client DTO. Returns scope GLOBAL for
 		-- MONSTER/FARMING (first-come claim + global cooldown), PARTY for EVENT (per-party
 		-- cooldown), and NONE for REST/PORT/BOSS and non-applicable nodes.
-		local status = { schemaVersion = 1, applicable = false, kind = "NONE", scope = "NONE",
-			available = true, statusCode = "AVAILABLE", readyTurn = 0, remainingTicks = 0,
+		local status = { schemaVersion = 2, applicable = false, kind = "NONE", scope = "NONE",
+			available = true, statusCode = "AVAILABLE", readyTick = 0, readyTurn = 0, remainingTicks = 0,
 			busy = false, permanentlyUnavailable = false }
+		local nowTick = math.max(0, math.floor(run.elapsedTicks or 0))
 		local node = _ExplorationRunQueryLogic:GetNodeForRun(run, nodeId)
 		if node == nil then return status end
 		local encounterId = node.encounterId or ""
@@ -207,8 +208,10 @@ script ManualExplorationNodeDomainLogic extends Logic
 			local cooldown = party ~= nil and party.eventNodeCooldowns ~= nil
 				and party.eventNodeCooldowns[nodeId] or nil
 			if cooldown ~= nil then
-				status.readyTurn = cooldown.readyTurn or 0
-				status.remainingTicks = math.max(0, status.readyTurn - (run.turn or 0))
+				status.readyTick = cooldown.readyTick or cooldown.readyActionCount
+					or cooldown.readyMoveCount or cooldown.readyTurn or 0
+				status.readyTurn = status.readyTick
+				status.remainingTicks = math.max(0, status.readyTick - nowTick)
 				status.available = status.remainingTicks == 0
 				if not status.available then
 					status.statusCode = "NODE_FUNCTION_COOLDOWN"
@@ -223,13 +226,23 @@ script ManualExplorationNodeDomainLogic extends Logic
 			status.busy = true
 			return status
 		end
-		status.readyTurn = state.cooldownReadyTurn or 0
-		status.remainingTicks = math.max(0, status.readyTurn - (run.turn or 0))
+		status.readyTick = state.cooldownReadyTick or state.cooldownReadyActionCount
+			or state.cooldownReadyMoveCount or state.cooldownReadyTurn or 0
+		status.readyTurn = status.readyTick
+		status.remainingTicks = math.max(0, status.readyTick - nowTick)
 		status.available = status.remainingTicks == 0
 		if not status.available then
 			status.statusCode = "NODE_FUNCTION_COOLDOWN"
 		end
 		return status
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer GetNodeFunctionCooldownTicks()
+		-- Returns the node-function cooldown in dungeon-global elapsed ticks. The gauge loop
+		-- charges each party's action gauge by its mobility every tick, so a faster party acts
+		-- more often inside the same tick window (mobility 14 ≈ 5 actions per 40 ticks).
+		return math.max(1, _ExplorationRuleCatalogLogic:GetInteger("MANUAL_NODE_COOLDOWN_TICKS"))
 	end
 
 	@ExecSpace("ServerOnly")
@@ -269,18 +282,22 @@ script ManualExplorationNodeDomainLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method void SupportStartGlobalCooldown(table run, table party, string nodeId, string kind, integer durationTurns)
-		-- Starts a global node-function cooldown after a completed MONSTER/FARMING use.
-		local state = run.nodeStates ~= nil and run.nodeStates[nodeId] or nil
-		if state == nil then return end
+	method void SupportStartGlobalCooldown(table run, table party, string nodeId, string kind)
+		-- Starts a global node-function cooldown after a completed MONSTER/FARMING use. The clock
+		-- is the dungeon-global elapsed tick; the gauge loop charges all parties by mobility every
+		-- tick, so faster parties act more often inside the same window.
+		local node = _ExplorationRunQueryLogic:GetNodeForRun(run, nodeId)
+		local state = self:SupportEnsureNodeState(run, node or { nodeId = nodeId })
+		local nowTick = math.max(0, math.floor(run.elapsedTicks or 0))
+		local durationTicks = self:GetNodeFunctionCooldownTicks()
 		state.cooldownKind = kind
-		state.cooldownReadyTurn = (run.turn or 0) + durationTurns
+		state.cooldownReadyTick = nowTick + durationTicks
 		state.cooldownLastStartedTurn = run.turn
 		state.cooldownLastCompletedTurn = run.turn
 		log("DE-NODE-COOLDOWN START party=" .. tostring(party.partyId) .. " node=" .. tostring(nodeId)
-			.. " kind=" .. tostring(kind) .. " turn=" .. tostring(run.turn)
-			.. " readyTurn=" .. tostring(state.cooldownReadyTurn) .. " remaining="
-			.. tostring(state.cooldownReadyTurn - (run.turn or 0)))
+			.. " kind=" .. tostring(kind) .. " tick=" .. tostring(nowTick)
+			.. " readyTick=" .. tostring(state.cooldownReadyTick) .. " remainingTicks="
+			.. tostring(state.cooldownReadyTick - nowTick))
 	end
 
 	@ExecSpace("ServerOnly")
@@ -301,14 +318,17 @@ script ManualExplorationNodeDomainLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method void SupportStartEventCooldown(table run, table party, string nodeId, string eventId)
-		-- Starts a per-party event cooldown; other parties are unaffected.
-		party.eventNodeCooldowns = party.eventNodeCooldowns or { schemaVersion = 1 }
-		local duration = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_EVENT_NODE_COOLDOWN_TURNS")
-		party.eventNodeCooldowns[nodeId] = { readyTurn = (run.turn or 0) + duration,
+		-- Starts a per-party event cooldown; other parties are unaffected. The clock is still the
+		-- dungeon-global elapsed tick: each party keeps its own readyTick, so only that party is
+		-- blocked while the same ticks elapse for everyone.
+		party.eventNodeCooldowns = party.eventNodeCooldowns or { schemaVersion = 2 }
+		local nowTick = math.max(0, math.floor(run.elapsedTicks or 0))
+		local durationTicks = self:GetNodeFunctionCooldownTicks()
+		party.eventNodeCooldowns[nodeId] = { readyTick = nowTick + durationTicks,
 			lastUsedTurn = run.turn, lastEventId = eventId or "" }
 		log("DE-NODE-COOLDOWN START party=" .. tostring(party.partyId) .. " node=" .. tostring(nodeId)
-			.. " kind=EVENT scope=PARTY turn=" .. tostring(run.turn)
-			.. " readyTurn=" .. tostring(party.eventNodeCooldowns[nodeId].readyTurn))
+			.. " kind=EVENT scope=PARTY tick=" .. tostring(nowTick)
+			.. " readyTick=" .. tostring(party.eventNodeCooldowns[nodeId].readyTick))
 	end
 
 	@ExecSpace("ServerOnly")
@@ -495,8 +515,7 @@ script ManualExplorationNodeDomainLogic extends Logic
 			if pending.encounterKind == "MONSTER" then
 				self:SupportReleaseGlobalNodeFunction(run, party, pending.nodeId,
 					pending.battleKey or "", "MONSTER_CLEAR")
-				self:SupportStartGlobalCooldown(run, party, pending.nodeId, "MONSTER",
-					_ExplorationRuleCatalogLogic:GetInteger("MANUAL_MONSTER_RESPAWN_TURNS"))
+				self:SupportStartGlobalCooldown(run, party, pending.nodeId, "MONSTER")
 			end
 			if pending.encounterKind == "MONSTER" or pending.encounterKind == "NORMAL"
 				or pending.encounterKind == "ELITE" then

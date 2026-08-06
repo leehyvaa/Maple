@@ -357,18 +357,9 @@ script AutoExplorationDecisionLogic extends Logic
 			local party = run.parties[run.playerPartyId]
 			local status = _ManualExplorationNodeDomainLogic:GetNodeFunctionStatus(run, party, evaluation.nodeId)
 			if status.scope == "GLOBAL" and not status.available then
-				-- The node-function cooldown is measured in action turns, while ETA and closure
-				-- safety are computed in action-gauge ticks. One action turn is a full cycle where
-				-- every active party acts once; convert by the number of active parties so the two
-				-- units are never added directly (a slow-cycle lower bound keeps the estimate safe).
-				local activeCount = 0
-				for _, activePartyId in ipairs(run.partyOrder or {}) do
-					local activeParty = run.parties[activePartyId]
-					if activeParty ~= nil and activeParty.state == "ACTIVE" then
-						activeCount += 1
-					end
-				end
-				baseTicks = baseTicks + (status.remainingTicks or 0) * math.max(1, activeCount)
+				-- The node-function cooldown and the ETA/closure safety are both measured in
+				-- dungeon-global elapsed ticks; add the remaining ticks directly (no conversion).
+				baseTicks = baseTicks + (status.remainingTicks or 0)
 			end
 		end
 		return baseTicks
