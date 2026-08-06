@@ -81,6 +81,27 @@ script ManualExplorationSimulationDomainLogic extends Logic
 			self:SupportResolveNpcStopReason(run, npc, fired)
 			return { ok = true }
 		end
+		-- While the node function is deferred and still on cooldown/busy, the NPC stays put and
+		-- waits in place; moving away would clear the defer and strand the node function behind a
+		-- manual retry. The expiry auto-fire above then runs on a later scheduler observation.
+		if npc.deferredNodeFunction == true
+			and npc.deferredNodeReason == "NODE_FUNCTION_WAIT"
+			and npc.deferredNodeId == npc.nodeId then
+			local waitStatus = _ManualExplorationNodeDomainLogic:GetNodeFunctionStatus(run, npc, npc.nodeId)
+			if waitStatus.available ~= true then
+				local waitResult = _ManualExplorationCommandDomainLogic:ApplyCommand(run,
+					npc.partyId, "WAIT", "", graphSchemaVersion, runRuleVersion, runRulesVersion)
+				if not waitResult.ok then
+					log_error("DE-NPC APPLY_FAILED party=" .. tostring(npc.partyId)
+						.. " code=" .. tostring(waitResult.code) .. " cmd=WAIT")
+					run.stopReason = "SIMULATION_ERROR"
+					return { ok = false, code = waitResult.code, run = run, stopReason = run.stopReason }
+				end
+				npc = run.parties[npc.partyId]
+				self:SupportResolveNpcStopReason(run, npc, waitResult)
+				return { ok = true }
+			end
+		end
 		local target = _ManualExplorationEnvironmentDomainLogic:ChooseNpcNextNode(run, npc)
 		local result = nil
 		if npc.bossEngaged == true then

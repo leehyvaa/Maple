@@ -404,6 +404,11 @@ script ManualExplorationRunDomainLogic extends Logic
 		if run.nodeStates ~= nil and (run.nodeStates.schemaVersion or 1) < 2 then
 			run.nodeStates.schemaVersion = 2
 		end
+		-- The event-node consumed-clearing below must never be skipped because the history was
+		-- still v1 when this ran: promote v1→v2 here (idempotent) so old saves unblock their events.
+		if run.eventHistory ~= nil and (run.eventHistory.schemaVersion or 1) < 2 then
+			run.eventHistory.schemaVersion = 2
+		end
 		local respawnTurns = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_MONSTER_RESPAWN_TURNS")
 		local sentinelTurn = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_MONSTER_CLEAR_SENTINEL_TURN")
 		local activeParties = { schemaVersion = 1 }
@@ -442,8 +447,11 @@ script ManualExplorationRunDomainLogic extends Logic
 							or state.activeClaimKind == "FARMING"
 							and claimant.pendingActivity ~= nil
 							and claimant.pendingActivity.kind == "FARMING"
-							and claimant.pendingActivity.activityToken ~= nil
-							and claimant.pendingActivity.activityToken == state.activeClaimToken)
+							and (claimant.pendingActivity.claimToken ~= nil
+								and claimant.pendingActivity.claimToken == state.activeClaimToken
+								or claimant.pendingActivity.claimToken == nil
+								and claimant.pendingActivity.activityToken ~= nil
+								and claimant.pendingActivity.activityToken == state.activeClaimToken))
 					if not claimValid then
 						state.activeClaimPartyId = ""
 						state.activeClaimKind = ""
@@ -494,13 +502,6 @@ script ManualExplorationRunDomainLogic extends Logic
 		if run.nodeStates == nil then
 			run.nodeStates = { schemaVersion = 2 }
 		end
-		self:EnsureNodeFunctionCooldownSchema(run)
-		if run.traces == nil then
-			run.traces = { schemaVersion = 1 }
-		end
-		if run.alliances == nil then
-			run.alliances = { schemaVersion = 1 }
-		end
 		if run.eventHistory == nil then
 			run.eventHistory = { schemaVersion = 2, consumed = { schemaVersion = 1 } }
 		elseif (run.eventHistory.schemaVersion or 1) < 2 then
@@ -508,6 +509,15 @@ script ManualExplorationRunDomainLogic extends Logic
 		end
 		if run.eventHistory.consumed == nil then
 			run.eventHistory.consumed = { schemaVersion = 1 }
+		end
+		-- Event-history promotion above must precede the cooldown migration: the migration clears
+		-- event-node consumed flags only when the history is already v2 (idempotent inside too).
+		self:EnsureNodeFunctionCooldownSchema(run)
+		if run.traces == nil then
+			run.traces = { schemaVersion = 1 }
+		end
+		if run.alliances == nil then
+			run.alliances = { schemaVersion = 1 }
 		end
 		if run.nodeFunctionCooldownRuleVersion == nil or run.nodeFunctionCooldownRuleVersion == "" then
 			run.nodeFunctionCooldownRuleVersion = _ExplorationRunVersionLogic.NodeFunctionCooldownRuleVersion

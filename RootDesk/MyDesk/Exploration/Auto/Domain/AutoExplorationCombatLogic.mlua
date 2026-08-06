@@ -130,10 +130,18 @@ script AutoExplorationCombatLogic extends Logic
 		end
 		encounter.themeId = run.dungeonTheme or ""
 		local snapshotResult = self:BuildContinuousCombatSnapshots(party)
-		if not snapshotResult.ok then return "MEMBER_HP_INVALID" end
+		if not snapshotResult.ok then
+			_ManualExplorationNodeDomainLogic:SupportAbortGlobalNodeFunction(run, party,
+				party.nodeId, "MEMBER_HP_INVALID")
+			return "MEMBER_HP_INVALID"
+		end
 		local battle = _HeadlessCombatLogic:RunBattle(snapshotResult.snapshots, encounter, battleSeed)
 		local hpResult = self:ApplyContinuousBattleResult(party, battle, snapshotResult)
-		if not hpResult.ok then return "MEMBER_HP_INVALID" end
+		if not hpResult.ok then
+			_ManualExplorationNodeDomainLogic:SupportAbortGlobalNodeFunction(run, party,
+				party.nodeId, "MEMBER_HP_APPLY_FAILED")
+			return "MEMBER_HP_INVALID"
+		end
 		if battle.winner == "PARTY" then
 			party.lastBattleMonsterDefeated = pendingBattleKind == "MONSTER"
 				and (battle.monsterDefeated or 0) or 0
@@ -143,7 +151,11 @@ script AutoExplorationCombatLogic extends Logic
 		end
 		local themeResult = _DungeonExplorationRulesLogic:ApplyThemeAction(
 			party, run.dungeonTheme or "", "COMBAT_END")
-		if not themeResult.ok then return themeResult.code end
+		if not themeResult.ok then
+			_ManualExplorationNodeDomainLogic:SupportAbortGlobalNodeFunction(run, party,
+				party.nodeId, "THEME_APPLY_FAILED")
+			return themeResult.code
+		end
 		-- Publish the already-resolved cue stream only after the full HP/theme transition succeeds.
 		if party.partyId == run.playerPartyId then
 			run.autoBattleReplays = run.autoBattleReplays or {}

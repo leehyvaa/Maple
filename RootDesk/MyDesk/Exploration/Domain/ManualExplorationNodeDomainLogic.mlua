@@ -104,7 +104,7 @@ script ManualExplorationNodeDomainLogic extends Logic
 		if encounter == nil then return status end
 		local kind = ""
 		local scope = "NONE"
-		if encounter.handlerKind == "MONSTER" or encounter.handlerKind == "BOSS" then
+		if encounter.handlerKind == "MONSTER" then
 			kind = "MONSTER"
 			scope = "GLOBAL"
 		elseif encounter.handlerKind == "FARMING" then
@@ -114,6 +114,7 @@ script ManualExplorationNodeDomainLogic extends Logic
 			kind = "EVENT"
 			scope = "PARTY"
 		else
+			-- BOSS / REST / PORT / BOSS_GATE and anything else are not gated by node cooldowns.
 			return status
 		end
 		status.applicable = true
@@ -222,6 +223,22 @@ script ManualExplorationNodeDomainLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method void SupportAbortGlobalNodeFunction(table run, table party, string nodeId, string reason)
+		-- Central finalizer for abnormal MONSTER/FARMING claim exits: aborted battles, combat
+		-- engine failures, forced retirement, timeouts, and activity cancellation all funnel here
+		-- so an in-progress claim can never leak and permanently lock the node.
+		local state = run.nodeStates ~= nil and run.nodeStates[nodeId] or nil
+		if state == nil then return end
+		if state.activeClaimPartyId ~= party.partyId then return end
+		state.activeClaimPartyId = ""
+		state.activeClaimKind = ""
+		state.activeClaimToken = ""
+		state.activeClaimTurn = 0
+		log("DE-NODE-COOLDOWN CLAIM_RELEASED party=" .. tostring(party.partyId)
+			.. " node=" .. tostring(nodeId) .. " reason=ABORT:" .. tostring(reason))
+	end
+
+	@ExecSpace("ServerOnly")
 	method void SupportStartEventCooldown(table run, table party, string nodeId, string eventId)
 		-- Starts a per-party event cooldown; other parties are unaffected.
 		party.eventNodeCooldowns = party.eventNodeCooldowns or { schemaVersion = 1 }
@@ -269,7 +286,7 @@ script ManualExplorationNodeDomainLogic extends Logic
 			return "RESOURCE_DEPLETED"
 		end
 		local claimed = self:SupportClaimGlobalNodeFunction(run, party, node, "FARMING",
-			party.pendingActivity.activityToken)
+			party.pendingActivity.claimToken or party.pendingActivity.activityToken)
 		if not claimed.ok then
 			party.pendingActivity = nil
 			return claimed.code

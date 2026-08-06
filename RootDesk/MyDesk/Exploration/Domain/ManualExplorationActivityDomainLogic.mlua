@@ -112,6 +112,10 @@ script ManualExplorationActivityDomainLogic extends Logic
 		}
 		return { kind = "FARMING",
 			activityToken = _UtilLogic:NewGuid(),
+			-- Immutable claim token for the global node-function claim. Unlike activityToken it
+			-- survives the trap→site phase transition, so the migration check never mistakes an
+			-- in-progress claim for a stale one.
+			claimToken = _UtilLogic:NewGuid(),
 			nodeId = node.nodeId,
 			stage = stage,
 			siteKind = siteKind,
@@ -283,13 +287,13 @@ script ManualExplorationActivityDomainLogic extends Logic
 		local finalStage = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_RESOURCE_FINAL_STAGE")
 		if (run.resourceStages[activity.nodeId] or 0) < finalStage then
 			_ManualExplorationNodeDomainLogic:SupportReleaseGlobalNodeFunction(
-				run, party, activity.nodeId, activity.activityToken or "", "FARMING_COMPLETE")
+				run, party, activity.nodeId, activity.claimToken or activity.activityToken or "", "FARMING_COMPLETE")
 			_ManualExplorationNodeDomainLogic:SupportStartGlobalCooldown(
 				run, party, activity.nodeId, "FARMING",
 				_ExplorationRuleCatalogLogic:GetInteger("MANUAL_RESOURCE_NODE_COOLDOWN_TURNS"))
 		else
 			_ManualExplorationNodeDomainLogic:SupportReleaseGlobalNodeFunction(
-				run, party, activity.nodeId, activity.activityToken or "", "FARMING_DEPLETED")
+				run, party, activity.nodeId, activity.claimToken or activity.activityToken or "", "FARMING_DEPLETED")
 		end
 		party.pendingActivity = { kind = "NONE" }
 		return { stagedReward = stagedReward, rareAwarded = rewardCalc.rareAwarded,
