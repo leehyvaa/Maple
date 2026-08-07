@@ -18,8 +18,9 @@ script DungeonResultReportLogic extends Logic
 		if party ~= nil and party.bossExitReady == true then
 			return "BOSS_DIRECT_EXIT"
 		end
-		if state == "RETIRED" or state == "FORCED_RETIRED" or state == "DEFEATED" then
-			return "RETIRED"
+		-- Legacy "RETIRED"/"FORCED_RETIRED" accepted for pre-renaming saves.
+		if state == "ROUTED" or state == "FORCED_ROUTED" or state == "RETIRED" or state == "FORCED_RETIRED" or state == "DEFEATED" then
+			return "ROUTED"
 		end
 		if run.state == "TIMEOUT" then
 			return "TIMEOUT"
@@ -59,7 +60,7 @@ script DungeonResultReportLogic extends Logic
 		if command == "USE_CENTRAL_GATE" then
 			return "CENTRAL_GATE"
 		end
-		if command == "RETIRE" or stop == "SETTLEMENT" then
+		if command == "ROUT" or command == "RETIRE" or stop == "SETTLEMENT" then
 			return "EXPEDITION_ENDED"
 		end
 		if command == "MOVE_PARTY" or command == "AI_DECISION" then
@@ -163,7 +164,7 @@ script DungeonResultReportLogic extends Logic
 		if (summary.eventCount or 0) == 0 then
 			table.insert(result, "IMPROVE_EVENT_EXPLORATION")
 		end
-		if run.environment ~= nil and run.environment.bossDefeated ~= true and summary.exitCode ~= "RETIRED" then
+		if run.environment ~= nil and run.environment.bossDefeated ~= true and summary.exitCode ~= "ROUTED" then
 			table.insert(result, "IMPROVE_BOSS_ROUTE")
 		end
 		if (summary.rivalEncounterCount or 0) > 0 and (summary.cooperationCount or 0) == 0 then

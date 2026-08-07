@@ -395,10 +395,12 @@ script ManualExplorationRunDomainLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method void EnsureNodeFunctionCooldownSchema(table runIn)
+	method boolean EnsureNodeFunctionCooldownSchema(table runIn)
 		-- Backfills node-function cooldown fields for saved runs idempotently.
 		-- v3 freezes the clock to the dungeon-global elapsed tick (elapsedTicks); v1/v2 stored
 		-- turn/action-clock cooldowns are converted conservatively to a full 40-tick window.
+		-- Explicit version dispatch: only nil/v1/v2 migrate to v3; an unknown future version is
+		-- rejected (RECOVERY_REQUIRED) instead of being silently downgraded.
 		local run = runIn
 		run.elapsedTicks = math.max(0, math.floor(run.elapsedTicks or 0))
 		local nowTick = run.elapsedTicks
@@ -414,7 +416,14 @@ script ManualExplorationRunDomainLogic extends Logic
 			run.eventHistory.schemaVersion = 2
 		end
 		local cooldownTicks = _ManualExplorationNodeDomainLogic:GetNodeFunctionCooldownTicks()
-		local v3 = (run.nodeFunctionCooldownRuleVersion or "") == "node-function-cooldown-v3"
+		local storedVersion = run.nodeFunctionCooldownRuleVersion or ""
+		local v3 = storedVersion == "node-function-cooldown-v3"
+		if not v3 and storedVersion ~= "" and storedVersion ~= "node-function-cooldown-v1"
+			and storedVersion ~= "node-function-cooldown-v2" then
+			-- Unknown future version: refuse to rewrite it as legacy.
+			log_error("DE-NODE-COOLDOWN UNKNOWN_RULE_VERSION=" .. tostring(storedVersion))
+			return false
+		end
 		local activeParties = { schemaVersion = 1 }
 		local migrationCounts = { preservedCanonical = 0, resetActive = 0, expired = 0 }
 		for _, partyId in ipairs(run.partyOrder or {}) do
@@ -545,6 +554,7 @@ script ManualExplorationRunDomainLogic extends Logic
 			log("DE-NODE-COOLDOWN MIGRATED ruleVersion="
 				.. tostring(run.nodeFunctionCooldownRuleVersion or ""))
 		end
+		return true
 	end
 
 	@ExecSpace("ServerOnly")
@@ -577,7 +587,9 @@ script ManualExplorationRunDomainLogic extends Logic
 		end
 		-- Event-history promotion above must precede the cooldown migration: the migration clears
 		-- event-node consumed flags only when the history is already v2 (idempotent inside too).
-		self:EnsureNodeFunctionCooldownSchema(run)
+		if not self:EnsureNodeFunctionCooldownSchema(run) then
+			return false
+		end
 		if run.traces == nil then
 			run.traces = { schemaVersion = 1 }
 		end
@@ -749,8 +761,11 @@ script ManualExplorationRunDomainLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method string BuildSignature(table run)
-		-- Builds a deterministic state signature for golden tests.
-		local value = tostring(run.turn) .. ":" .. run.state .. ":" .. tostring(#run.decisionTrace)
+		-- Builds a deterministic state signature for golden tests. Includes the authoritative
+		-- tick clock and per-party gauges/command counters plus node cooldown ready ticks so a
+		-- mis-scheduled tick regression cannot pass while node/resource results look identical.
+		local value = tostring(run.turn) .. ":" .. tostring(run.elapsedTicks or 0) .. ":"
+			.. run.state .. ":" .. tostring(#run.decisionTrace)
 		for _, partyId in ipairs(run.partyOrder) do
 			local party = run.parties[partyId]
 			value = value
@@ -764,7 +779,36 @@ script ManualExplorationRunDomainLogic extends Logic
 				.. tostring(party.supply)
 				.. "/"
 				.. tostring(party.trace)
+				.. "/"
+				.. tostring(party.actionGauge or 0)
+				.. "/"
+				.. tostring(party.commandIndex or 0)
 		end
+		-- Node cooldown ready ticks (global).
+		local nodeKeys = {}
+		for nodeId, state in pairs(run.nodeStates or {}) do
+			if nodeId ~= "schemaVersion" and type(state) == "table"
+				and (state.cooldownReadyTick or 0) > 0 then
+				table.insert(nodeKeys, nodeId .. "=" .. tostring(state.cooldownReadyTick))
+			end
+		end
+		table.sort(nodeKeys)
+		value = value .. "|" .. table.concat(nodeKeys, ",")
+		-- Party event cooldown ready ticks.
+		local eventKeys = {}
+		for _, partyId in ipairs(run.partyOrder or {}) do
+			local party = run.parties[partyId]
+			if party ~= nil and party.eventNodeCooldowns ~= nil then
+				for nodeId, cooldown in pairs(party.eventNodeCooldowns) do
+					if nodeId ~= "schemaVersion" and type(cooldown) == "table"
+						and (cooldown.readyTick or 0) > 0 then
+						table.insert(eventKeys, partyId .. ":" .. nodeId .. "=" .. tostring(cooldown.readyTick))
+					end
+				end
+			end
+		end
+		table.sort(eventKeys)
+		value = value .. "|" .. table.concat(eventKeys, ",")
 		return value
 	end
 

@@ -172,18 +172,18 @@ script ExplorationRuleCatalogLoaderLogic extends Logic
 				local maxTurns = tonumber(closureDataRows:GetCell(row, "maxRemainingTurns"))
 				local warning = _ExplorationRuleCatalogParseLogic:ParseBoolean(closureDataRows:GetCell(row, "warning"))
 				local unstable = _ExplorationRuleCatalogParseLogic:ParseBoolean(closureDataRows:GetCell(row, "unstable"))
-				local forcedRetire = _ExplorationRuleCatalogParseLogic:ParseBoolean(closureDataRows:GetCell(row, "forcedRetire"))
+				local forcedRout = _ExplorationRuleCatalogParseLogic:ParseBoolean(closureDataRows:GetCell(row, "forcedRout"))
 				local moveSupplyBp = tonumber(closureDataRows:GetCell(row, "moveSupplyBp"))
 				if state == "" or closureIds[state] or sortOrder == nil or sortOrder ~= math.floor(sortOrder)
 					or closureSortOrders[sortOrder] or maxTurns == nil or maxTurns ~= math.floor(maxTurns)
-					or warning == nil or unstable == nil or forcedRetire == nil or moveSupplyBp == nil
+					or warning == nil or unstable == nil or forcedRout == nil or moveSupplyBp == nil
 					or moveSupplyBp < 0 or moveSupplyBp > 50000 then
 					return _ValidationResultLogic:Fail("DE-DATA EXPLORATION_RULE_CATALOG_INVALID", "", 0, "")
 				end
 				closureIds[state] = true
 				closureSortOrders[sortOrder] = true
 				table.insert(closureStates, { state = state, sortOrder = sortOrder, maxRemainingTurns = maxTurns,
-					warning = warning, unstable = unstable, forcedRetire = forcedRetire, moveSupplyBp = moveSupplyBp })
+					warning = warning, unstable = unstable, forcedRout = forcedRout, moveSupplyBp = moveSupplyBp })
 			end
 		end
 		table.sort(closureStates, function(a, b) return a.sortOrder < b.sortOrder end)
@@ -237,7 +237,7 @@ script ExplorationRuleCatalogLoaderLogic extends Logic
 		for _, actionId in ipairs({ "ACTION", "MOVE", "MOVE_PARTY", "SCOUT", "SCOUT_NODE", "USE_NODE",
 			"REST", "REST_NODE", "GUARDED_REST", "WATCH_REST", "FULL_REST", "WAIT", "AMBUSH", "DEFEND",
 			"AMBUSH_DEFEND", "REMOVE_TRACE", "FARM", "FARMING", "GATHER", "EMERGENCY_ESCAPE",
-			"OPEN_REST_PORTS", "USE_CENTRAL_GATE", "CLOSE_DUNGEON", "RESOLVE_BOSS_TICK", "RETIRE",
+			"OPEN_REST_PORTS", "USE_CENTRAL_GATE", "CLOSE_DUNGEON", "RESOLVE_BOSS_TICK", "ROUT",
 			"COMBAT", "BATTLE", "PVP", "MINING", "COMBAT_END", "GIMMICK_FAIL", "TRACE_CREATED" }) do
 			if actions[actionId] == nil then
 				return _ValidationResultLogic:Fail("DE-DATA EXPLORATION_RULE_CATALOG_INVALID", "", 0, "")
@@ -505,7 +505,7 @@ script ExplorationRuleCatalogLoaderLogic extends Logic
 				local healingBp = tonumber(exhaustionDataRows:GetCell(row, "healingBp"))
 				local injury = _ExplorationRuleCatalogParseLogic:ParseBoolean(exhaustionDataRows:GetCell(row, "injuryRiskIncreased"))
 				local severe = _ExplorationRuleCatalogParseLogic:ParseBoolean(exhaustionDataRows:GetCell(row, "severeRestPenalty"))
-				local forced = _ExplorationRuleCatalogParseLogic:ParseBoolean(exhaustionDataRows:GetCell(row, "forcedRetire"))
+				local forced = _ExplorationRuleCatalogParseLogic:ParseBoolean(exhaustionDataRows:GetCell(row, "forcedRout"))
 				if minimumCount == nil or minimumCount < 0 or minimumCount ~= math.floor(minimumCount)
 					or exhaustionThresholds[minimumCount] or powerBp == nil or powerBp < 0 or powerBp > 10000
 					or healingBp == nil or healingBp < 0 or healingBp > 10000
@@ -514,7 +514,7 @@ script ExplorationRuleCatalogLoaderLogic extends Logic
 				end
 				exhaustionThresholds[minimumCount] = true
 				table.insert(exhaustionBands, { minimumCount = minimumCount, powerBp = powerBp, healingBp = healingBp,
-					injuryRiskIncreased = injury, severeRestPenalty = severe, forcedRetire = forced })
+					injuryRiskIncreased = injury, severeRestPenalty = severe, forcedRout = forced })
 			end
 		end
 		table.sort(exhaustionBands, function(a, b) return a.minimumCount < b.minimumCount end)

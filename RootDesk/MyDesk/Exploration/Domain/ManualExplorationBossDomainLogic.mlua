@@ -40,8 +40,8 @@ script ManualExplorationBossDomainLogic extends Logic
 		else
 			hidden.encounterState = "FAILED"
 			hidden.failedTurn = run.turn
-			party.state = "FORCED_RETIRED"
-			party.retainedRewardBp = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_FORCED_RETIRE_RETAINED_REWARD_BP")
+			party.state = "FORCED_ROUTED"
+			party.retainedRewardBp = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_FORCED_ROUT_RETAINED_REWARD_BP")
 			party.injuryCause = "HIDDEN_BOSS_FAILURE"
 			log("DE-GDD10 HIDDEN_BOSS_FAILED party=" .. tostring(party.partyId))
 		end
@@ -247,7 +247,7 @@ script ManualExplorationBossDomainLogic extends Logic
 		local rewardFullScore = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_BOSS_REWARD_FULL_SCORE")
 		local rewardIneligibleScore = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_BOSS_REWARD_INELIGIBLE_SCORE")
 		local successRetainedRewardBp = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_SUCCESS_RETAINED_REWARD_BP")
-		local forcedRetireRetainedRewardBp = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_FORCED_RETIRE_RETAINED_REWARD_BP")
+		local forcedRoutRetainedRewardBp = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_FORCED_ROUT_RETAINED_REWARD_BP")
 		for _, partyId in ipairs(session.participantOrder or {}) do
 			local participant = run.parties[partyId]
 			local entry = session.participants[partyId]
@@ -270,8 +270,8 @@ script ManualExplorationBossDomainLogic extends Logic
 					participant.state = "FINISHED_BOSS"
 					participant.retainedRewardBp = successRetainedRewardBp
 				else
-					participant.state = "FORCED_RETIRED"
-					participant.retainedRewardBp = forcedRetireRetainedRewardBp
+					participant.state = "FORCED_ROUTED"
+					participant.retainedRewardBp = forcedRoutRetainedRewardBp
 					participant.injuryCause = "BOSS_FAILURE"
 				end
 			end

@@ -7,7 +7,7 @@ script ManualExplorationCommandDomainLogic extends Logic
 		return { MOVE_PARTY = true, SCOUT_NODE = true, USE_NODE = true, SKIP_NODE = true, REST = true, WATCH_REST = true,
 			FULL_REST = true, AMBUSH_DEFEND = true, WAIT = true,
 			REMOVE_TRACE = true, ENCOUNTER_CHOICE = true, EVENT_CHOICE = true, EMERGENCY_ESCAPE = true,
-			OPEN_REST_PORTS = true, USE_CENTRAL_GATE = true, CLOSE_DUNGEON = true, RESOLVE_BOSS_TICK = true, RETIRE = true,
+			OPEN_REST_PORTS = true, USE_CENTRAL_GATE = true, CLOSE_DUNGEON = true, RESOLVE_BOSS_TICK = true, ROUT = true,
 			MINIGAME_COMPLETE = true, NODE_FUNCTION_CHOICE = true }
 	end
 
@@ -231,8 +231,8 @@ script ManualExplorationCommandDomainLogic extends Logic
 			_ManualExplorationEnvironmentDomainLogic:CloseDeterministicEdge(run)
 		elseif command == "RESOLVE_BOSS_TICK" then
 			stop = "BOSS_SESSION_WAITING"
-		elseif command == "RETIRE" then
-			party.state = "RETIRED"
+		elseif command == "ROUT" then
+			party.state = "ROUTED"
 			stop = "SETTLEMENT"
 		end
 		local failurePrefix = "FAILURE:"
@@ -313,7 +313,7 @@ script ManualExplorationCommandDomainLogic extends Logic
 		if string.sub(party.state or "", 1, string.len(finishedStatePrefix)) == finishedStatePrefix then
 			stop = "SETTLEMENT"
 		end
-		if run.state == "TIMEOUT" or party.state == "FORCED_RETIRED" then
+		if run.state == "TIMEOUT" or party.state == "FORCED_ROUTED" or party.state == "FORCED_RETIRED" then
 			stop = "SETTLEMENT"
 		end
 		self:AppendTrace(run, partyId, command, argument, stop)

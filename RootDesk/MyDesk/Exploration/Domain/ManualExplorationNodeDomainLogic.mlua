@@ -182,7 +182,9 @@ script ManualExplorationNodeDomainLogic extends Logic
 		status.applicable = true
 		status.kind = kind
 		status.scope = scope
-		local state = self:SupportEnsureNodeState(run, node)
+		-- Pure read view: never create/mutate node state from a query (it is called from AUTO
+		-- scoring and the client DTO projection). Missing state behaves as a fresh node.
+		local state = run.nodeStates ~= nil and run.nodeStates[nodeId] or {}
 		if kind == "FARMING" then
 			if _ExplorationRunQueryLogic:GetResourceSiteKind(run, node) == "SEALED_CHEST" and state.consumed == true then
 				status.statusCode = "NODE_CONSUMED"
@@ -303,7 +305,7 @@ script ManualExplorationNodeDomainLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method void SupportAbortGlobalNodeFunction(table run, table party, string nodeId, string reason)
 		-- Central finalizer for abnormal MONSTER/FARMING claim exits: aborted battles, combat
-		-- engine failures, forced retirement, timeouts, and activity cancellation all funnel here
+		-- engine failures, forced rout, timeouts, and activity cancellation all funnel here
 		-- so an in-progress claim can never leak and permanently lock the node.
 		local state = run.nodeStates ~= nil and run.nodeStates[nodeId] or nil
 		if state == nil then return end
@@ -530,7 +532,7 @@ script ManualExplorationNodeDomainLogic extends Logic
 			end
 			_ManualExplorationPartyDomainLogic:RecordPartyTrace(run, party, "COMBAT")
 		elseif party.partyId ~= run.playerPartyId then
-			local forcedRetainedBp = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_FORCED_RETIRE_RETAINED_REWARD_BP")
+			local forcedRetainedBp = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_FORCED_ROUT_RETAINED_REWARD_BP")
 			party.retainedRewardBp = party.retainedRewardBp or forcedRetainedBp
 			party.injuryCause = party.injuryCause or "RIVAL_DEFEAT"
 		end

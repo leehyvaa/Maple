@@ -17,7 +17,7 @@ script ExplorationCombatDefeatDomainLogic extends Logic
 		return { schemaVersion = 2, algorithm = "player-combat-injury-v2",
 			bpFull = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_BP_FULL"),
 			hpFloorBp = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_COMBAT_LOSS_HP_FLOOR_BP"),
-			retainedRewardBp = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_FORCED_RETIRE_RETAINED_REWARD_BP"),
+			retainedRewardBp = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_FORCED_ROUT_RETAINED_REWARD_BP"),
 			vitBaseline = lifecycle.vitBaseline or 10,
 			vitPointResistBp = lifecycle.vitPointResistanceBp or 200,
 			vitResistCapBp = lifecycle.vitResistanceCapBp or 4000,
@@ -257,7 +257,7 @@ script ExplorationCombatDefeatDomainLogic extends Logic
 			battleKey = battleKey, defeatKind = defeatKind, injuryCause = injuryCause,
 			defeatNodeId = defeatNodeId, destinationNodeId = destination,
 			pushbackBlocked = destination == defeatNodeId, preExistingCount = preExistingCount,
-			newLightCharacterIds = newLight, riskRows = riskRows, retired = preExistingCount > 0,
+			newLightCharacterIds = newLight, riskRows = riskRows, routed = preExistingCount > 0,
 			hpFloorBp = policy.hpFloorBp, hpFloorPlan = hpFloorPlan,
 			plunder = plunderSummary or { schemaVersion = 1, applied = false } } }
 	end
@@ -283,8 +283,8 @@ script ExplorationCombatDefeatDomainLogic extends Logic
 				schemaVersion = 1, battleKey = battleKey, characterId = characterId,
 				cause = injuryCause, severity = "LIGHT", applied = false }
 		end
-		if plan.retired then
-			party.state = "FORCED_RETIRED"
+		if plan.routed then
+			party.state = "FORCED_ROUTED"
 			party.retainedRewardBp = policy.retainedRewardBp
 			run.stopReason = "SETTLEMENT"
 		else
@@ -297,24 +297,24 @@ script ExplorationCombatDefeatDomainLogic extends Logic
 			party.state = "ACTIVE"
 			run.stopReason = "COMBAT_DEFEAT_PUSHBACK"
 		end
-		local stopReason = plan.retired and "SETTLEMENT" or "COMBAT_DEFEAT_PUSHBACK"
+		local stopReason = plan.routed and "SETTLEMENT" or "COMBAT_DEFEAT_PUSHBACK"
 		local outcome = { schemaVersion = 2, algorithm = policy.algorithm, battleKey = battleKey,
 			defeatKind = defeatKind, injuryCause = injuryCause, hpFloorBp = plan.hpFloorBp,
 			defeatNodeId = plan.defeatNodeId, destinationNodeId = plan.destinationNodeId,
-			pushbackBlocked = plan.pushbackBlocked, retired = plan.retired, stopReason = stopReason,
+			pushbackBlocked = plan.pushbackBlocked, routed = plan.routed, stopReason = stopReason,
 			preExistingInjuryCount = plan.preExistingCount, newLightCount = #plan.newLightCharacterIds,
 			serverInjuryRows = _AsyncSnapshotLogic:CopyValue(plan.riskRows), plunder = _AsyncSnapshotLogic:CopyValue(plan.plunder) }
 		run.lastCombatDefeat = _AsyncSnapshotLogic:CopyValue(outcome)
 		party.lastCombatDefeat = _AsyncSnapshotLogic:CopyValue(outcome)
 		table.insert(run.decisionTrace, { turn = run.turn or 0, partyId = party.partyId,
 			command = "COMBAT_DEFEAT", argument = defeatKind, stop = stopReason,
-			reason = plan.retired and "PREEXISTING_INJURY" or "RECOVERY_PUSHBACK" })
+			reason = plan.routed and "PREEXISTING_INJURY" or "RECOVERY_PUSHBACK" })
 		-- The immutable idempotency outcome is deliberately the final transition write.
 		run.processedCombatDefeatKeys[battleKey] = _AsyncSnapshotLogic:CopyValue(outcome)
 		log("DE-COMBAT PLAYER_INJURY_V2 kind=" .. defeatKind
 			.. " preExisting=" .. tostring(plan.preExistingCount)
 			.. " newLight=" .. tostring(#plan.newLightCharacterIds)
-			.. " retired=" .. tostring(plan.retired) .. " stop=" .. stopReason)
+			.. " routed=" .. tostring(plan.routed) .. " stop=" .. stopReason)
 		return { ok = true, code = "OK", duplicate = false, outcome = outcome, stopReason = stopReason }
 	end
 
@@ -349,9 +349,9 @@ script ExplorationCombatDefeatDomainLogic extends Logic
 				policy = policy, initializePolicy = run.combatDefeatPolicy == nil, plan = injury.plan }
 		end
 		local count = math.max(0, math.floor(party.combatDefeatCount or 0)) + 1
-		local retired = count >= policy.defeatLimit
+		local routed = count >= policy.defeatLimit
 		local defeatNodeId = party.nodeId or ""
-		local destination = retired and defeatNodeId
+		local destination = routed and defeatNodeId
 			or _ManualExplorationEncounterDomainLogic:ChooseEncounterRetreatNode(run, party)
 		local floorPlan = _ExplorationPartyHpDomainLogic:BuildMemberHpFloorPlan(party, policy.recoveryHpBp)
 		if not floorPlan.ok then return floorPlan end
@@ -359,7 +359,7 @@ script ExplorationCombatDefeatDomainLogic extends Logic
 			policy = policy, initializePolicy = run.combatDefeatPolicy == nil,
 			plan = { battleKey = battleKey, defeatKind = defeatKind, injuryCause = injuryCause,
 				plunder = plunderSummary or { schemaVersion = 1, applied = false }, count = count,
-				retired = retired, defeatNodeId = defeatNodeId, destinationNodeId = destination,
+				routed = routed, defeatNodeId = defeatNodeId, destinationNodeId = destination,
 				pushbackBlocked = destination == defeatNodeId, floorPlan = floorPlan } }
 	end
 
@@ -378,7 +378,7 @@ script ExplorationCombatDefeatDomainLogic extends Logic
 		run.processedCombatDefeatKeys = run.processedCombatDefeatKeys or { schemaVersion = 1 }
 		run.pendingInjuryCauses = run.pendingInjuryCauses or { schemaVersion = 1 }
 		run.decisionTrace = run.decisionTrace or {}
-		local stopReason = plan.retired and "SETTLEMENT" or "COMBAT_DEFEAT_PUSHBACK"
+		local stopReason = plan.routed and "SETTLEMENT" or "COMBAT_DEFEAT_PUSHBACK"
 		local outcome = nil
 		if built.version == 2 then
 			local floor = _ExplorationPartyHpDomainLogic:CommitPartyHpPlan(party,
@@ -399,13 +399,13 @@ script ExplorationCombatDefeatDomainLogic extends Logic
 				battleKey = plan.battleKey, defeatKind = plan.defeatKind, injuryCause = plan.injuryCause,
 				hpFloorBp = plan.hpFloorBp, defeatNodeId = plan.defeatNodeId,
 				destinationNodeId = plan.destinationNodeId, pushbackBlocked = plan.pushbackBlocked,
-				retired = plan.retired, stopReason = stopReason,
+				routed = plan.routed, stopReason = stopReason,
 				preExistingInjuryCount = plan.preExistingCount,
 				newLightCount = #plan.newLightCharacterIds,
 				serverInjuryRows = _AsyncSnapshotLogic:CopyValue(plan.riskRows),
 				plunder = _AsyncSnapshotLogic:CopyValue(plan.plunder) }
 		else
-			if not plan.retired then
+			if not plan.routed then
 				local floor = _ExplorationPartyHpDomainLogic:CommitPartyHpPlan(party,
 					plan.floorPlan.commitPlan)
 				if not floor.ok then return floor end
@@ -415,13 +415,13 @@ script ExplorationCombatDefeatDomainLogic extends Logic
 			outcome = { schemaVersion = 1, algorithm = built.policy.algorithm,
 				battleKey = plan.battleKey, defeatKind = plan.defeatKind, injuryCause = plan.injuryCause,
 				defeatCount = plan.count, defeatLimit = built.policy.defeatLimit,
-				recoveryHpBp = plan.retired and 0 or built.policy.recoveryHpBp,
+				recoveryHpBp = plan.routed and 0 or built.policy.recoveryHpBp,
 				defeatNodeId = plan.defeatNodeId, destinationNodeId = plan.destinationNodeId,
-				pushbackBlocked = plan.pushbackBlocked, retired = plan.retired,
+				pushbackBlocked = plan.pushbackBlocked, routed = plan.routed,
 				stopReason = stopReason, plunder = _AsyncSnapshotLogic:CopyValue(plan.plunder) }
 		end
-		if plan.retired then
-			party.state = "FORCED_RETIRED"
+		if plan.routed then
+			party.state = "FORCED_ROUTED"
 			party.retainedRewardBp = built.policy.retainedRewardBp
 			run.stopReason = "SETTLEMENT"
 		else
@@ -438,7 +438,7 @@ script ExplorationCombatDefeatDomainLogic extends Logic
 		party.lastCombatDefeat = _AsyncSnapshotLogic:CopyValue(outcome)
 		table.insert(run.decisionTrace, { turn = run.turn or 0, partyId = party.partyId,
 			command = "COMBAT_DEFEAT", argument = plan.defeatKind, stop = stopReason,
-			reason = plan.retired and "PREEXISTING_OR_LIMIT" or "RECOVERY_PUSHBACK" })
+			reason = plan.routed and "PREEXISTING_OR_LIMIT" or "RECOVERY_PUSHBACK" })
 		-- Exactly-once publication is last so a partial visible transition is never reported complete.
 		run.processedCombatDefeatKeys[plan.battleKey] = _AsyncSnapshotLogic:CopyValue(outcome)
 		return { ok = true, code = "OK", duplicate = false, outcome = outcome,

@@ -336,8 +336,11 @@ script AutoExplorationDecisionLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method integer GetTargetProcessingTicks(table run, table evaluation)
+	method integer GetTargetProcessingTicks(table run, table evaluation, integer arrivalEtaTicks)
 		-- Returns validated processing estimates while preserving live shared-boss remaining time.
+		-- arrivalEtaTicks is the expected dungeon-global ticks to reach the target; the cooldown
+		-- already decays while travelling, so only the post-arrival remainder is counted (never
+		-- double-count the ETA).
 		if evaluation.kind == "PORT" or evaluation.kind == "CENTRAL_GATE" or evaluation.kind == "REST"
 			or evaluation.kind == "DEPLETED" then
 			return 0
@@ -357,9 +360,9 @@ script AutoExplorationDecisionLogic extends Logic
 			local party = run.parties[run.playerPartyId]
 			local status = _ManualExplorationNodeDomainLogic:GetNodeFunctionStatus(run, party, evaluation.nodeId)
 			if status.scope == "GLOBAL" and not status.available then
-				-- The node-function cooldown and the ETA/closure safety are both measured in
-				-- dungeon-global elapsed ticks; add the remaining ticks directly (no conversion).
-				baseTicks = baseTicks + (status.remainingTicks or 0)
+				-- The cooldown decays during the approach; add only the wait remaining at arrival.
+				local waitAtArrival = math.max(0, (status.remainingTicks or 0) - math.max(0, arrivalEtaTicks or 0))
+				baseTicks = baseTicks + waitAtArrival
 			end
 		end
 		return baseTicks
@@ -380,7 +383,8 @@ script AutoExplorationDecisionLogic extends Logic
 		local escape = _AutoExplorationPathfindingLogic:FindNearestEscapeRoute(run, proxy, nodeId, false)
 		local fallbackTicks = _AutoExplorationPolicyCatalogLogic:GetInteger("CLOSURE_ESCAPE_FALLBACK_DEFAULT_TICKS")
 		local safetyBuffer = _AutoExplorationPolicyCatalogLogic:GetInteger("CLOSURE_SAFETY_BUFFER_TICKS")
-		local excess = (targetPath.etaTicks or 0) + self:GetTargetProcessingTicks(run, evaluation)
+		local excess = (targetPath.etaTicks or 0)
+			+ self:GetTargetProcessingTicks(run, evaluation, targetPath.etaTicks or 0)
 			+ (escape.path.etaTicks or fallbackTicks) + safetyBuffer - _AutoExplorationPathfindingLogic:GetRemainingTurns(run)
 		return math.max(0, excess) * _AutoExplorationPolicyCatalogLogic:GetInteger("CLOSURE_PENALTY_PER_TICK")
 	end
@@ -486,14 +490,14 @@ script AutoExplorationDecisionLogic extends Logic
 			return { forced = true, reason = "CLOSURE_ESCAPE_WINDOW", target = nearestExit }
 		end
 		local exhaustionMin = _AutoExplorationPolicyCatalogLogic:GetInteger("FORCED_EXHAUSTION_MIN_COUNT")
-		local retireProjected = _AutoExplorationPolicyCatalogLogic:GetInteger("FORCED_RETIRE_PROJECTED_COUNT")
+		local routProjected = _AutoExplorationPolicyCatalogLogic:GetInteger("FORCED_ROUT_PROJECTED_COUNT")
 		if (party.exhaustionCount or 0) >= exhaustionMin
-			or (party.supply or 0) <= 0 and (party.exhaustionCount or 0) + 1 >= retireProjected then
+			or (party.supply or 0) <= 0 and (party.exhaustionCount or 0) + 1 >= routProjected then
 			local survival = _AutoExplorationPathfindingLogic:FindNearestEscapeRoute(run, party, party.nodeId, true)
 			if survival.ok then
 				return { forced = true, reason = "EXHAUSTION_SURVIVAL_ONLY", target = survival }
 			end
-			return { forced = true, reason = "NO_SURVIVAL_ROUTE", retire = true }
+			return { forced = true, reason = "NO_SURVIVAL_ROUTE", rout = true }
 		end
 		return { forced = false, reason = "NONE" }
 	end
@@ -629,8 +633,8 @@ script AutoExplorationDecisionLogic extends Logic
 		end
 		local forced = self:GetForcedSurvivalTarget(run, party)
 		if forced.forced == true then
-			if forced.retire == true or forced.target == nil then
-				return { nodeId = "", command = "RETIRE", reason = forced.reason,
+			if forced.rout == true or forced.target == nil then
+				return { nodeId = "", command = "ROUT", reason = forced.reason,
 					score = scoreCeiling, topCandidates = {} }
 			end
 			local target = forced.target
