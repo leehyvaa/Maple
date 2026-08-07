@@ -508,7 +508,11 @@ script PlayerRunStateSupportLogic extends Logic
 			if not rivalOutcome.ok then return { ok = false, code = rivalOutcome.code, version = data.version } end
 			applied = rivalOutcome.applied
 		else
-			applied = self:SupportApplyMonsterReplayOutcome(data, applied, playerParty, replay, percentFull, bpFull)
+			local monsterOutcome = self:SupportApplyMonsterReplayOutcome(data, applied, playerParty, replay, percentFull, bpFull)
+			if not monsterOutcome.ok then
+				return { ok = false, code = monsterOutcome.code or "MONSTER_DEFEAT_FAILED", version = data.version }
+			end
+			applied = monsterOutcome.applied
 			if replay.winner == "PARTY" then
 				local candidate = _ManualRewardSummaryDomainLogic:BuildCandidate("MONSTER", rewardBefore, playerParty)
 				if candidate.ok and applied.rewardSummaryCandidate == nil then

@@ -35,7 +35,7 @@ script ExplorationCombatDefeatDomainLogic extends Logic
 		if type(policy) ~= "table" then return { ok = false, code = "COMBAT_DEFEAT_POLICY_INVALID" } end
 		if policy.schemaVersion == 1 and policy.algorithm == "player-combat-defeat-v1" then
 			if type(policy.bpFull) ~= "number" or policy.bpFull < 1 or policy.bpFull ~= math.floor(policy.bpFull)
-				or type(policy.defeatLimit) ~= "number" or policy.defeatLimit < 1 or policy.defeatLimit ~= math.floor(policy.defeatLimit)
+				or type(policy.defeatLimit) ~= "number" or policy.defeatLimit ~= 2
 				or type(policy.recoveryHpBp) ~= "number" or policy.recoveryHpBp < 1
 				or policy.recoveryHpBp > policy.bpFull or policy.recoveryHpBp ~= math.floor(policy.recoveryHpBp)
 				or type(policy.retainedRewardBp) ~= "number" or policy.retainedRewardBp < 0
@@ -496,16 +496,19 @@ script ExplorationCombatDefeatDomainLogic extends Logic
 			local defeat = self:ApplyManualPlayerRegularCombatDefeat(data.run, data.run.manual, playerParty,
 				battleKey, "MONSTER", "MONSTER_DEFEAT", { schemaVersion = 1, applied = false })
 			if not defeat.ok then
-				applied.stopReason = "SETTLEMENT"; data.run.manual.stopReason = "SETTLEMENT"
+				-- Propagation over masking: a defeat-processing failure must surface as an error to
+				-- the caller, never disguise itself as a normal rout/settlement. Mirrors the RIVAL path.
 				log_error("DE-COMBAT MONSTER_DEFEAT_FAILED code=" .. tostring(defeat.code))
-			else applied.stopReason = defeat.stopReason end
+				return { ok = false, code = defeat.code or "MONSTER_DEFEAT_FAILED", applied = applied }
+			end
+			applied.stopReason = defeat.stopReason
 		elseif playerParty.bossExitReady == true and data.run.manual.environment.centralGateOpen == true then
 			playerParty.bossExitReady = false; playerParty.state = "FINISHED_CENTRAL_GATE"
 			playerParty.retainedRewardBp = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_SUCCESS_RETAINED_REWARD_BP")
 			applied.stopReason = "SETTLEMENT"; data.run.manual.stopReason = "SETTLEMENT"
 			log("DE-GDD10 BOSS_AUTO_EXIT party=" .. tostring(playerParty.partyId))
 		end
-		return applied
+		return { ok = true, code = "OK", applied = applied }
 	end
 
 end
