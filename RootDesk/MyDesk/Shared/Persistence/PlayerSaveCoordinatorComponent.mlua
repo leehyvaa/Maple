@@ -161,6 +161,19 @@ script PlayerSaveCoordinatorComponent extends Component
 		if keys == nil or #keys == 0 then
 			return true
 		end
+		local resourcesIncluded = false
+		for _, key in ipairs(keys) do
+			if key == _PersistenceDomainRegistryLogic.ResourcesKey then
+				resourcesIncluded = true
+				break
+			end
+		end
+		if resourcesIncluded then
+			local resources = self.Entity:GetComponent("script.PlayerResourceComponent")
+			if resources ~= nil then
+				resources:PrepareForPersistence()
+			end
+		end
 		local collected = _PersistenceDomainRegistryLogic:CollectPayloadsResult(self.Entity, keys)
 		if not collected.ok then
 			log_error("DE-PH3 PAYLOAD_CODEC_FAILED key=" .. tostring(collected.key)
@@ -213,6 +226,19 @@ script PlayerSaveCoordinatorComponent extends Component
 		local keys = self:GetDirtyKeys()
 		if #keys == 0 then
 			return true
+		end
+		local resourcesIncluded = false
+		for _, key in ipairs(keys) do
+			if key == _PersistenceDomainRegistryLogic.ResourcesKey then
+				resourcesIncluded = true
+				break
+			end
+		end
+		if resourcesIncluded then
+			local resources = self.Entity:GetComponent("script.PlayerResourceComponent")
+			if resources ~= nil then
+				resources:PrepareForPersistence()
+			end
 		end
 		local collected = _PersistenceDomainRegistryLogic:CollectPayloadsResult(self.Entity, keys)
 		if not collected.ok then

@@ -266,7 +266,7 @@ script CommerceEntitlementDomainLogic extends Logic
 			totalGrantQuantity, nowUtcMs, rosterMeta)
 		-- Bind idempotency to the exact product and quantity. Reusing an action ID
 		-- with a different batch must never inherit the first successful response.
-		resourceData.appliedOps[opKey] = fingerprint
+		_PlayerResourceSupportLogic:SupportIndexAppliedOperation(resourceData, opKey, fingerprint, nil)
 		resourceData.dataVersion = (resourceData.dataVersion or 1) + 1
 		return { ok = true, code = "OK", mutated = true, duplicate = false,
 			productId = product.productId, displayName = product.displayName,
@@ -441,7 +441,7 @@ script CommerceEntitlementDomainLogic extends Logic
 		pending.claimedAtUtcMs = nowUtcMs
 		resourceData.rewardClaims.FIRST_NORMAL_ESCAPE = true
 		resourceData.rewardClaims.firstNormalEscapeSkillId = canonical
-		resourceData.appliedOps[operationKey] = canonical
+		_PlayerResourceSupportLogic:SupportIndexAppliedOperation(resourceData, operationKey, canonical, nil)
 		resourceData.dataVersion = (resourceData.dataVersion or 1) + 1
 		return { ok = true, code = "OK", mutated = true, duplicate = false,
 			selectedSkillId = canonical, grantLabel = _SystemTextCatalogLogic:Get("commerce.first_escape_skill_stone") }

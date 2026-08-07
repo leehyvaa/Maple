@@ -24,6 +24,75 @@ script PlayerResourceComponent extends Component
 	end
 
 	@ExecSpace("ServerOnly")
+	method table CollectLedgerPinSet(table data)
+		-- Builds the owner-derived pin set: receipts still referenced by an active run or a
+		-- pending job (refundable energy spends) plus every trusted-entitlement receipt (never
+		-- double-grant). Pinned receipts are never evicted by count or byte trim.
+		local pinSet = {}
+		---@type PlayerRunStateComponent
+		local activeRun = self.Entity:GetComponent("script.PlayerRunStateComponent")
+		if activeRun ~= nil then
+			local run = activeRun:GetData()
+			if type(run) == "table" and type(run.manual) == "table" then
+				local playerParty = run.manual.parties ~= nil and run.manual.parties[run.manual.playerPartyId or ""] or nil
+				local chargeOp = playerParty ~= nil and playerParty.entryChargeOperationId or nil
+				if type(chargeOp) == "string" and chargeOp ~= "" then pinSet[chargeOp] = true end
+				local runCharge = run.entryChargeOperationId
+				if type(runCharge) == "string" and runCharge ~= "" then pinSet[runCharge] = true end
+			end
+		end
+		---@type PendingJobComponent
+		local pendingJobs = self.Entity:GetComponent("script.PendingJobComponent")
+		if pendingJobs ~= nil then
+			local jobs = pendingJobs:GetData()
+			if type(jobs) == "table" and type(jobs.jobs) == "table" then
+				for _, job in pairs(jobs.jobs) do
+					local energyOp = type(job) == "table" and job.entryEnergyOperationId or nil
+					if type(energyOp) == "string" and energyOp ~= "" then pinSet[energyOp] = true end
+				end
+			end
+		end
+		-- Trusted-entitlement receipts guard real incremental deliveries (wallet/roster slots)
+		-- against duplicate grants from arbitrary re-delivery. Pinning them trades a rarely-growing
+		-- field for never double-paying, per the design review's explicit guidance.
+		if type(data) == "table" and type(data.appliedOps) == "table" then
+			for operationId, _ in pairs(data.appliedOps) do
+				if operationId ~= "schemaVersion" and type(operationId) == "string"
+					and string.sub(operationId, 1, 20) == "trusted-entitlement:" then
+					pinSet[operationId] = true
+				end
+			end
+		end
+		return pinSet
+	end
+
+	@ExecSpace("ServerOnly")
+	method table PrepareForPersistence()
+		-- Final defense: normalizes the resource ledger with owner-derived pins and enforces the
+		-- byte watermark before any save that includes the Resources domain. Pinned receipts
+		-- (active run charge, pending job energy, trusted entitlement) are never evicted.
+		local data = self:GetData()
+		if data == nil or type(data.appliedOps) ~= "table" then
+			return { ok = true, changed = false }
+		end
+		local pinSet = self:CollectLedgerPinSet(data)
+		local ledgerResult = _PlayerResourceSupportLogic:SupportNormalizeAppliedLedger(data, pinSet)
+		local financialTrims = _PlayerResourceSupportLogic:SupportNormalizeFinancialLedger(data)
+		local warnBytes = _PersistenceDomainRegistryLogic:GetDescriptor(_PersistenceDomainRegistryLogic.ResourcesKey)
+		local warnLimit = 0
+		if warnBytes ~= nil then warnLimit = warnBytes.warnBytes or 0 end
+		local byteResult = _PlayerResourceSupportLogic:SupportEnforceByteWatermark(data, warnLimit, pinSet)
+		local changed = ledgerResult.changed or financialTrims > 0 or byteResult.changed or false
+		if changed then
+			local encoded = byteResult.payloadJson or _PlayerResourceSupportLogic:SupportEncodePayload(data)
+			self.PayloadJson = encoded
+			log("DE-RESOURCE LEDGER_PREPARE normalized=" .. tostring(changed)
+				.. " bytes=" .. tostring(string.len(encoded or "")))
+		end
+		return { ok = true, changed = changed }
+	end
+
+	@ExecSpace("ServerOnly")
 	method void ApplySupportPayload(table result)
 		if result ~= nil and result.payloadJson ~= nil then
 			self.PayloadJson = result.payloadJson
@@ -59,8 +128,11 @@ script PlayerResourceComponent extends Component
 	@ExecSpace("ServerOnly")
 	method table MigrateToCurrent()
 		-- Delegates MigrateToCurrent while this class preserves its public compatibility boundary.
+		-- Owner-derived pins are passed so the login-time v3→v4 migration never evicts receipts
+		-- that an active run or pending job still references for refund/retry safety.
 		local data = self:GetData()
-		local result = _PlayerResourceSupportLogic:SupportMigrateToCurrent(data)
+		local pinSet = self:CollectLedgerPinSet(data)
+		local result = _PlayerResourceSupportLogic:SupportMigrateToCurrent(data, pinSet)
 		self:ApplySupportPayload(result)
 		return result
 	end

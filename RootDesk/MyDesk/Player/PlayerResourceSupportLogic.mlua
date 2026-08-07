@@ -29,6 +29,17 @@ script PlayerResourceSupportLogic extends Logic
 			data.dataVersion = (data.dataVersion or 1) + 1
 			changed = true
 		end
+		if data.schemaVersion == 3 then
+			data.appliedOps = data.appliedOps or { schemaVersion = 1 }
+			data.appliedOpOrder = { "__ORDER_SENTINEL__" }
+			data.energySpendAmounts = data.energySpendAmounts or { schemaVersion = 1 }
+			data.energyRefunds = data.energyRefunds or { schemaVersion = 1 }
+			data.financialOps = data.financialOps or { schemaVersion = 1 }
+			data.financialOpOrder = { "__ORDER_SENTINEL__" }
+			data.schemaVersion = 4
+			data.dataVersion = (data.dataVersion or 1) + 1
+			changed = true
+		end
 		return { changed = changed }
 	end
 
@@ -77,12 +88,14 @@ script PlayerResourceSupportLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method table SupportMigrateToCurrent(table data)
-		-- Performs schema migration for the player resource aggregate payload.
+	method table SupportMigrateToCurrent(table data, table ownerPinSet)
+		-- Performs schema migration for the player resource aggregate payload. ownerPinSet (when
+		-- provided) pins receipts still referenced by an active run or pending job so migration
+		-- never evicts a refundable energy spend before settlement.
 		if data == nil or data.schemaVersion == nil then
 			return { ok = false, code = "RESOURCE_SCHEMA_MISSING" }
 		end
-		if data.schemaVersion > 3 then
+		if data.schemaVersion > 4 then
 			return { ok = false, code = "RESOURCE_SCHEMA_FUTURE" }
 		end
 		if not _ResourceEconomyCatalogLogic:EnsureLoaded() then
@@ -144,10 +157,65 @@ script PlayerResourceSupportLogic extends Logic
 			end
 		end
 		if changed then
+			if data.schemaVersion ~= 4 then
+				data.schemaVersion = 4
+			end
+			if data.energySpendAmounts == nil then data.energySpendAmounts = { schemaVersion = 1 } end
+			if data.energyRefunds == nil then data.energyRefunds = { schemaVersion = 1 } end
+			local appliedLedger = self:SupportNormalizeAppliedLedger(data, ownerPinSet)
+			local financialTrims = self:SupportNormalizeFinancialLedger(data)
+			if appliedLedger.changed or financialTrims > 0 then
+				changed = true
+			end
 			data.dataVersion = (data.dataVersion or 1) + 1
 			return { ok = true, changed = true, payloadJson = self:SupportEncodePayload(data) }
 		end
 		return { ok = true, changed = false }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table SupportEnforceByteWatermark(table data, integer warnBytes, table pinSet)
+		-- Second line of defense: trims oldest unpinned applied receipts until the encoded payload
+		-- drops under the stored-domain warning watermark. Pinned receipts are never evicted.
+		if data == nil or type(data.appliedOps) ~= "table" or warnBytes == nil or warnBytes < 1 then
+			return { ok = true, changed = false }
+		end
+		local normalized = self:SupportBuildOrderIndex(data.appliedOpOrder)
+		local order = normalized.order
+		local trimmed = false
+		local guard = 0
+		local noEvictable = false
+		while #order > 1 and guard < 5000 and not noEvictable do
+			guard += 1
+			local encoded = self:SupportEncodePayload(data)
+			if string.len(encoded) < warnBytes then
+				break
+			end
+			local expired = table.remove(order, 2)
+			if expired == nil then break end
+			if type(data.appliedOps) ~= "table" then break end
+			if pinSet ~= nil and pinSet[expired] == true then
+				-- Pinned receipts may not be evicted; move to tail and keep scanning others.
+				if #order <= 2 then
+					table.insert(order, 2, expired)
+					noEvictable = true
+				else
+					table.insert(order, expired)
+				end
+			else
+				data.appliedOps[expired] = nil
+				if type(data.energySpendAmounts) == "table" then data.energySpendAmounts[expired] = nil end
+				if type(data.energyRefunds) == "table" then data.energyRefunds[expired] = nil end
+				trimmed = true
+			end
+		end
+		data.appliedOpOrder = order
+		if noEvictable and string.len(self:SupportEncodePayload(data)) >= warnBytes then
+			log_warning("DE-RESOURCE LEDGER_PINNED_OVER_LIMIT bytes="
+				.. tostring(string.len(self:SupportEncodePayload(data)))
+				.. " warn=" .. tostring(warnBytes))
+		end
+		return { ok = true, changed = trimmed, payloadJson = self:SupportEncodePayload(data) }
 	end
 
 	@ExecSpace("ServerOnly")
@@ -164,6 +232,207 @@ script PlayerResourceSupportLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method integer SupportGetResourceOperationLimit()
+		-- Returns the pinned resource-operation receipt budget for the current caller.
+		return _PersistenceRuntimePolicyCatalogLogic:GetInteger("RESOURCE_OPERATION_HISTORY_MAX")
+	end
+
+	@ExecSpace("ServerOnly")
+	method table SupportBuildOrderIndex(table sourceOrder)
+		-- Validates any persisted order list and returns (sentinel-prefixed copy, retained set).
+		local result = { "__ORDER_SENTINEL__" }
+		local retained = {}
+		local source = type(sourceOrder) == "table" and sourceOrder or {}
+		for _, operationId in ipairs(source) do
+			if operationId ~= "__ORDER_SENTINEL__" and type(operationId) == "string" and operationId ~= ""
+				and retained[operationId] ~= true then
+				retained[operationId] = true
+				table.insert(result, operationId)
+			end
+		end
+		return { order = result, retained = retained }
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer SupportIndexAppliedOperation(table data, string operationId, any value, table pinSet)
+		-- Records one idempotency receipt and immediately enforces the count budget, keeping
+		-- pinned receipts intact. The arbitrary value (boolean or string) is preserved verbatim.
+		if data == nil or type(data.appliedOps) ~= "table" then return 0 end
+		if value == nil then value = true end
+		if data.appliedOps[operationId] == nil then
+			data.appliedOps[operationId] = value
+			if type(data.appliedOpOrder) ~= "table" then data.appliedOpOrder = { "__ORDER_SENTINEL__" } end
+			table.insert(data.appliedOpOrder, operationId)
+		else
+			data.appliedOps[operationId] = value
+		end
+		local limit = self:SupportGetResourceOperationLimit()
+		if limit < 1 then return 0 end
+		local pinned = {}
+		local unpinned = {}
+		for _, existing in ipairs(data.appliedOpOrder) do
+			if existing ~= "__ORDER_SENTINEL__" and data.appliedOps[existing] ~= nil then
+				if pinSet ~= nil and pinSet[existing] == true then
+					pinned[existing] = true
+				else
+					table.insert(unpinned, existing)
+				end
+			end
+		end
+		local removed = 0
+		while #unpinned > limit do
+			local expired = table.remove(unpinned, 1)
+			if expired ~= nil then
+				data.appliedOps[expired] = nil
+				removed += 1
+			end
+		end
+		local rebuilt = { "__ORDER_SENTINEL__" }
+		for _, id in ipairs(unpinned) do table.insert(rebuilt, id) end
+		for id, _ in pairs(pinned) do table.insert(rebuilt, id) end
+		data.appliedOpOrder = rebuilt
+		return removed
+	end
+
+	@ExecSpace("ServerOnly")
+	method table SupportNormalizeAppliedLedger(table data, table pinSet)
+		-- Normalizes the resource appliedOps ledger: reconciles order/map, drops unpinned
+		-- receipts past the count budget, and preserves arbitrary receipt values.
+		if data == nil then return { ok = true, changed = false } end
+		if type(data.appliedOps) ~= "table" then
+			data.appliedOps = { schemaVersion = 1 }
+			data.appliedOpOrder = { "__ORDER_SENTINEL__" }
+			return { ok = true, changed = true }
+		end
+		if type(data.appliedOps.schemaVersion) ~= "number" then
+			data.appliedOps.schemaVersion = 1
+		end
+		local pinnedInOrder = {}
+		local seenOrder = {}
+		for _, existing in ipairs(type(data.appliedOpOrder) == "table" and data.appliedOpOrder or {}) do
+			if existing ~= "__ORDER_SENTINEL__" and data.appliedOps[existing] ~= nil and seenOrder[existing] ~= true then
+				seenOrder[existing] = true
+				if pinSet ~= nil and pinSet[existing] == true then
+					pinnedInOrder[existing] = true
+				end
+			end
+		end
+		-- Reconcile any map keys that are completely missing from the order (e.g. v3 payloads).
+		local mapKeys = {}
+		for operationId, _ in pairs(data.appliedOps) do
+			if operationId ~= "schemaVersion" and seenOrder[operationId] ~= true then
+				mapKeys[operationId] = true
+				if pinSet ~= nil and pinSet[operationId] == true then
+					pinnedInOrder[operationId] = true
+				end
+			end
+		end
+		local limit = self:SupportGetResourceOperationLimit()
+		local unpinned = {}
+		for existing, _ in pairs(seenOrder) do
+			if pinSet == nil or pinSet[existing] ~= true then table.insert(unpinned, existing) end
+		end
+		for operationId, _ in pairs(mapKeys) do
+			if pinSet == nil or pinSet[operationId] ~= true then table.insert(unpinned, operationId) end
+		end
+		local changed = false
+		if limit >= 1 then
+			table.sort(mapKeys)
+			local fresh = {}
+			for _, id in ipairs(unpinned) do
+				if mapKeys[id] == true then -- newly discovered: keep toward front deterministically
+					table.insert(fresh, id)
+				end
+			end
+			-- Preserve prior order for existing unpinned, then rebuild deterministically.
+			local oldUnpinned = {}
+			for _, id in ipairs(unpinned) do
+				if mapKeys[id] ~= true then table.insert(oldUnpinned, id) end
+			end
+			local orderedUnpinned = {}
+			for _, id in ipairs(oldUnpinned) do table.insert(orderedUnpinned, id) end
+			table.sort(fresh)
+			for _, id in ipairs(fresh) do table.insert(orderedUnpinned, id) end
+			while #orderedUnpinned > limit do
+				local expired = table.remove(orderedUnpinned, 1)
+				if expired ~= nil then data.appliedOps[expired] = nil; changed = true end
+			end
+			unpinned = orderedUnpinned
+		end
+		-- Rebuild order: unpinned (FIFO, oldest-front) then pinned, preserving pinned survival.
+		local rebuilt = { "__ORDER_SENTINEL__" }
+		for _, id in ipairs(unpinned) do table.insert(rebuilt, id) end
+		if pinSet ~= nil then
+			for operationId, _ in pairs(data.appliedOps) do
+				if operationId ~= "schemaVersion" and pinSet[operationId] == true
+					and pinnedInOrder[operationId] ~= true then
+					pinnedInOrder[operationId] = true
+					changed = true
+				end
+			end
+			for id, _ in pairs(pinnedInOrder) do table.insert(rebuilt, id) end
+		end
+		data.appliedOpOrder = rebuilt
+		return { ok = true, changed = changed }
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer SupportIndexFinancialOperation(table data, string operationId)
+		-- Appends a financial operation id to the financial order ledger when new.
+		if data == nil or type(data.financialOps) ~= "table" or operationId == nil or operationId == "" then
+			return 0
+		end
+		if type(data.financialOpOrder) ~= "table" then data.financialOpOrder = { "__ORDER_SENTINEL__" } end
+		for _, existing in ipairs(data.financialOpOrder) do
+			if existing == operationId then return 0 end
+		end
+		table.insert(data.financialOpOrder, operationId)
+		return 1
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer SupportNormalizeFinancialLedger(table data)
+		-- Trims only terminal financial receipts (COMMITTED/COMPENSATED/GRANTED) past the count
+		-- budget. DEBITED entries are left untouched so two-phase refund/retry safety survives.
+		if data == nil or type(data.financialOps) ~= "table" then return 0 end
+		local normalized = self:SupportBuildOrderIndex(data.financialOpOrder)
+		local order = normalized.order
+		local retained = normalized.retained
+		local missing = {}
+		for operationId, _ in pairs(data.financialOps) do
+			if operationId ~= "schemaVersion" and retained[operationId] ~= true then
+				table.insert(missing, operationId)
+			end
+		end
+		table.sort(missing)
+		for _, operationId in ipairs(missing) do
+			retained[operationId] = true
+			table.insert(order, operationId)
+		end
+		local limit = self:SupportGetResourceOperationLimit()
+		local removed = 0
+		if limit < 1 then
+			data.financialOpOrder = order
+			return 0
+		end
+		local cursor = 2
+		while #order > limit + 1 and cursor <= #order do
+			local candidate = order[cursor]
+			local entry = data.financialOps[candidate]
+			local status = type(entry) == "table" and entry.status or ""
+			if status ~= "DEBITED" then
+				table.remove(order, cursor)
+				data.financialOps[candidate] = nil
+				removed += 1
+			else
+				cursor += 1
+			end
+		end
+		data.financialOpOrder = order
+		return removed
+	end
+
+	@ExecSpace("ServerOnly")
 	method boolean SupportValidateWallet(any wallet)
 		-- Validates wallet before dependent work continues.
 		return _ResourceEconomyCatalogLogic:ValidateWallet(wallet)
@@ -172,11 +441,13 @@ script PlayerResourceSupportLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method boolean SupportValidatePayload(table data)
 		-- Validates payload before dependent work continues.
-		if type(data) ~= "table" or data.schemaVersion ~= 3
+		if type(data) ~= "table" or data.schemaVersion ~= 4
 			or not self:SupportIsNonNegativeInteger(data.dataVersion) or data.dataVersion < 1
 			or not self:SupportIsNonNegativeInteger(data.gold) or not self:SupportValidateWallet(data.wallet)
 			or not self:SupportValidateVersionedTable(data.appliedOps)
 			or not self:SupportValidateVersionedTable(data.financialOps)
+			or not self:SupportValidateVersionedTable(data.energySpendAmounts)
+			or not self:SupportValidateVersionedTable(data.energyRefunds)
 			or not self:SupportValidateVersionedTable(data.rewardClaims)
 			or not self:SupportValidateVersionedTable(data.pendingRewards)
 			or not self:SupportValidateVersionedTable(data.progressionPity) then
@@ -276,7 +547,7 @@ script PlayerResourceSupportLogic extends Logic
 		end
 		data.energySpendAmounts = data.energySpendAmounts or { schemaVersion = 1 }
 		data.energySpendAmounts[operationId] = cost
-		data.appliedOps[operationId] = true
+		self:SupportIndexAppliedOperation(data, operationId, true, nil)
 		data.dataVersion += 1
 		log("DE-ECON ENERGY_SPEND cost=" .. tostring(cost) .. " current=" .. tostring(data.energy.current)
 			.. " op=" .. tostring(operationId))
@@ -316,7 +587,7 @@ script PlayerResourceSupportLogic extends Logic
 			data.energy.nextRechargeAtUtcMs = 0
 		end
 		data.energyRefunds[consumeOperationId] = refundOperationId
-		data.appliedOps[refundOperationId] = true
+		self:SupportIndexAppliedOperation(data, refundOperationId, true, nil)
 		data.dataVersion += 1
 		log("DE-ECON ENERGY_REFUND consume=" .. tostring(consumeOperationId)
 			.. " refund=" .. tostring(refundOperationId) .. " cost=" .. tostring(cost)
@@ -358,7 +629,7 @@ script PlayerResourceSupportLogic extends Logic
 		if data.energy.current >= data.energy.max then
 			data.energy.nextRechargeAtUtcMs = 0
 		end
-		data.appliedOps[operationId] = true
+		self:SupportIndexAppliedOperation(data, operationId, true, nil)
 		data.dataVersion += 1
 		return { ok = true, code = "OK", mutated = true, current = data.energy.current, cost = cost,
 			payloadJson = self:SupportEncodePayload(data) }
@@ -388,7 +659,7 @@ script PlayerResourceSupportLogic extends Logic
 				data.wallet[key] = (data.wallet[key] or 0) - amount
 			end
 		end
-		data.appliedOps[operationId] = true
+		self:SupportIndexAppliedOperation(data, operationId, true, nil)
 		data.dataVersion += 1
 		return { ok = true, code = "OK", mutated = true, wallet = data.wallet,
 			payloadJson = self:SupportEncodePayload(data) }
@@ -411,7 +682,7 @@ script PlayerResourceSupportLogic extends Logic
 				data.wallet[key] = (data.wallet[key] or 0) + amount
 			end
 		end
-		data.appliedOps[operationId] = true
+		self:SupportIndexAppliedOperation(data, operationId, true, nil)
 		data.dataVersion += 1
 		return { ok = true, code = "OK", mutated = true, wallet = data.wallet,
 			payloadJson = self:SupportEncodePayload(data) }
@@ -451,6 +722,7 @@ script PlayerResourceSupportLogic extends Logic
 			end
 		end
 		data.financialOps[operationId] = { fingerprint = fingerprint, status = "DEBITED" }
+		self:SupportIndexFinancialOperation(data, operationId)
 		data.dataVersion = (data.dataVersion or 0) + 1
 		return { ok = true, code = "OK", mutated = true, duplicate = false, status = "DEBITED", wallet = data.wallet,
 			payloadJson = self:SupportEncodePayload(data) }
@@ -543,6 +815,7 @@ script PlayerResourceSupportLogic extends Logic
 			end
 		end
 		data.financialOps[operationId] = { fingerprint = fingerprint, status = "GRANTED" }
+		self:SupportIndexFinancialOperation(data, operationId)
 		data.dataVersion = (data.dataVersion or 0) + 1
 		return { ok = true, code = "OK", mutated = true, duplicate = false, status = "GRANTED", wallet = data.wallet,
 			payloadJson = self:SupportEncodePayload(data) }
@@ -561,7 +834,7 @@ script PlayerResourceSupportLogic extends Logic
 			return { ok = true, code = "OK", mutated = false, gold = data.gold }
 		end
 		data.gold += amount
-		data.appliedOps[operationId] = true
+		self:SupportIndexAppliedOperation(data, operationId, true, nil)
 		data.dataVersion += 1
 		return { ok = true, code = "OK", mutated = true, gold = data.gold,
 			payloadJson = self:SupportEncodePayload(data) }
@@ -583,7 +856,7 @@ script PlayerResourceSupportLogic extends Logic
 			return { ok = false, code = "GOLD_LOW", mutated = false, gold = data.gold }
 		end
 		data.gold -= amount
-		data.appliedOps[operationId] = true
+		self:SupportIndexAppliedOperation(data, operationId, true, nil)
 		data.dataVersion += 1
 		return { ok = true, code = "OK", mutated = true, gold = data.gold,
 			payloadJson = self:SupportEncodePayload(data) }
