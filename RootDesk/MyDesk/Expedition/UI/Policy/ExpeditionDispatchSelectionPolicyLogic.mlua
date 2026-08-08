@@ -161,6 +161,20 @@ script ExpeditionDispatchSelectionPolicyLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method string EligibleMemberLabel(table character)
+		-- Labels a selectable member in the roster. Surfaces a LIGHT injury inline (e.g. "출정 가능(경상)")
+		-- so the player knows the member is injured without having to open the detail by clicking.
+		-- The injury parenthetical is tinted with the same red as the HEAVY lock state (DISPATCH_LOCKED_STATE)
+		-- via a rich-text color tag, so only the (경상) part is red while "출정 가능" keeps its normal color.
+		local base = _PresentationCopyCatalogLogic:Text("ui.dispatch.047")
+		if character ~= nil and character.injury ~= nil
+			and character.injury.severity == "LIGHT" then
+			return base .. "<color=#FF946B>(" .. self:InjuryLabel("LIGHT") .. ")</color>"
+		end
+		return base
+	end
+
+	@ExecSpace("ClientOnly")
 	method string EquipmentDisplayName(table item)
 		-- Evaluates equipment display name without presentation side effects.
 		if item ~= nil and item.localeKey ~= nil and item.localeKey ~= "" then
@@ -233,7 +247,7 @@ script ExpeditionDispatchSelectionPolicyLogic extends Logic
 				lock = lock,
 				selected = selected,
 				state = selected and _PresentationCopyCatalogLogic:Text("ui.dispatch.068")
-					or (lock ~= "" and lock or _PresentationCopyCatalogLogic:Text("ui.dispatch.047"))
+					or (lock ~= "" and lock or self:EligibleMemberLabel(character))
 			})
 		end
 		local detailCharacter = self:FindRosterCharacter(snapshot, selectedDetailCharacterId)

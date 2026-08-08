@@ -885,6 +885,14 @@ script ManualExplorationUILogic extends Logic
 		self.Action2Button.Enable = interactionEnabled and self.Action2ContextEnabled
 		self.EscapeButton.Enable = interactionEnabled
 		if self.InventoryButton ~= nil then self.InventoryButton.Enable = enabled end
+		-- Own the open node-function choice popup YES/NO here too. Render() runs before the request
+		-- phase is released to IDLE (the presenter only enables YES/NO on an IDLE-phase render), so a
+		-- stale disabled state from a previous choice would otherwise leave the popup visible but
+		-- unclickable on the next MONSTER/FARMING arrival. This central restore turns them back on the
+		-- moment the phase reaches IDLE, while the rest of the map stays locked under the popup.
+		local choiceEnabled = enabled and self.NodeFunctionChoiceOpen and not self.InventoryOpen
+		self.NodeFunctionChoiceYesButton.Enable = choiceEnabled
+		self.NodeFunctionChoiceNoButton.Enable = choiceEnabled
 	end
 
 	@ExecSpace("ClientOnly")
