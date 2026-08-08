@@ -140,6 +140,11 @@ script ManualExplorationRequestViewPolicyLogic extends Logic
 		if active.state == "FINISHED_UNCLAIMED" and active.run ~= nil then
 			state.sessionActive = false
 			plan.screenEnabled = false
+			-- A run already finalized by the turn-limit TIMEOUT must still tell the user why it
+			-- ended (e.g. re-entry/resume after the closure), mirroring the command-result notice.
+			-- Trust the authoritative top-level cause (same false-positive guard as command result).
+			plan.timeoutNotice = active.run ~= nil
+				and active.run.injuryCause == "DUNGEON_TIMEOUT"
 			plan.navigateAction = "SHOW_MANUAL_SETTLEMENT"
 			plan.navigatePayload = _HttpService:JSONEncode({ runId = active.run.runId, version = active.version,
 				report = active.run.resultReport or {} })
@@ -345,6 +350,12 @@ script ManualExplorationRequestViewPolicyLogic extends Logic
 			or (result.run ~= nil and result.run.state == "FINISHED_UNCLAIMED")
 		if settlementReady and plan.action ~= "REWARD_SUMMARY" then
 			plan.action = "SETTLEMENT"
+			-- A session-closure (turn-limit TIMEOUT) ends the dungeon without a player action and
+			-- must notify the user with a popup before the settlement screen takes over. Trust the
+			-- authoritative top-level cause so an explicit ROUT / emergency escape / boss success on
+			-- the same turn is not mis-labeled as a closure.
+			plan.timeoutNotice = result.run ~= nil
+				and result.run.injuryCause == "DUNGEON_TIMEOUT"
 			plan.payloadJson = _HttpService:JSONEncode({ runId = result.run.runId, version = result.version,
 				report = result.run.resultReport or {} })
 		end

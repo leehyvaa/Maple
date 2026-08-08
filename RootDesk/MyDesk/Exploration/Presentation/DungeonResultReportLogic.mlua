@@ -18,10 +18,17 @@ script DungeonResultReportLogic extends Logic
 		if party ~= nil and party.bossExitReady == true then
 			return "BOSS_DIRECT_EXIT"
 		end
-		-- Legacy "RETIRED"/"FORCED_RETIRED" accepted for pre-renaming saves.
+		-- A manual session closure records the DUNGEON_TIMEOUT cause on the routed party. Trust that
+		-- precise marker first so a collapse on the exact turn is classified as a closure.
+		if party ~= nil and party.injuryCause == "DUNGEON_TIMEOUT" then
+			return "TIMEOUT"
+		end
+		-- Legacy "RETIRED"/"FORCED_RETIRED" accepted for pre-renaming saves. An explicit ROUT or
+		-- supply-exhaustion rout on the same turn stays ROUTED even if the global closure flag flipped.
 		if state == "ROUTED" or state == "FORCED_ROUTED" or state == "RETIRED" or state == "FORCED_RETIRED" or state == "DEFEATED" then
 			return "ROUTED"
 		end
+		-- Global fallback for cause-less auto/global timeouts that are not tied to a routed party.
 		if run.state == "TIMEOUT" then
 			return "TIMEOUT"
 		end

@@ -116,6 +116,15 @@ script ManualExplorationMapGraphRequestPresenterLogic extends Logic
 				view.PendingRequestId, "MANUAL", plan.request.dungeonId, plan.request.squadId)
 			end
 		end
+		if plan.timeoutNotice == true then
+			-- Session-closure (turn-limit TIMEOUT) ends the dungeon silently server-side; surface
+			-- the forced-retreat reason to the user regardless of which settlement path fired
+			-- (live command result, or re-entry/resume onto an already-closed run).
+			log("DE-MANUAL TIMEOUT_NOTICE reason=DUNGEON_TIMEOUT path="
+				.. tostring(plan.navigateAction or "SETTLEMENT"))
+			_NoticePopupLogic:Show(_PresentationCopyCatalogLogic:Text("ui.manual.166"),
+				"MANUAL_DUNGEON_TIMEOUT")
+		end
 		if plan.navigateAction ~= nil then
 			_UIScreenStateLogic:Navigate(plan.navigateAction, plan.navigatePayload or "")
 		end
@@ -235,6 +244,13 @@ script ManualExplorationMapGraphRequestPresenterLogic extends Logic
 			view:ClearPollTimer()
 			view.SessionActive = false
 			view.ScreenRoot.Enable = false
+			if plan.timeoutNotice == true then
+				-- Session-closure (turn-limit TIMEOUT) ends the dungeon silently on the server side;
+				-- show the user a notice popup so the forced retreat is not unexplained.
+				log("DE-MANUAL TIMEOUT_NOTICE reason=DUNGEON_TIMEOUT")
+				_NoticePopupLogic:Show(_PresentationCopyCatalogLogic:Text("ui.manual.166"),
+					"MANUAL_DUNGEON_TIMEOUT")
+			end
 			_UIScreenStateLogic:Navigate("SHOW_MANUAL_SETTLEMENT", plan.payloadJson)
 		end
 	end
