@@ -45,6 +45,7 @@ script ExpeditionDispatchLifecycleSupportLogic extends Logic
 		view.MemberAvatarEntities = {}
 		view.MemberNameEntities = {}
 		view.MemberStateEntities = {}
+		view.MemberStarEntities = {}
 		view.RosterCharacters = {}
 		view.SelectedMemberIds = {}
 		view.RemainLabels = {
@@ -82,8 +83,18 @@ script ExpeditionDispatchLifecycleSupportLogic extends Logic
 				view.MemberAvatarEntities[index] = _EntityService:GetEntityByPath(path .. "/Avatar")
 				view.MemberNameEntities[index] = _EntityService:GetEntityByPath(path .. "/NameLevelText")
 				view.MemberStateEntities[index] = _EntityService:GetEntityByPath(path .. "/StateBadge")
+				view.MemberStarEntities[index] = {
+					_EntityService:GetEntityByPath(path .. "/PromotionStar1"),
+					_EntityService:GetEntityByPath(path .. "/PromotionStar2"),
+					_EntityService:GetEntityByPath(path .. "/PromotionStar3")
+				}
 				if isvalid(view.MemberAvatarEntities[index]) then
 					view.MemberAvatarEntities[index].Enable = false
+				end
+				for _, starEntity in ipairs(view.MemberStarEntities[index]) do
+					if isvalid(starEntity) then
+						starEntity.Enable = false
+					end
 				end
 				view.Handlers.members[index] = _UIScreenStateLogic:BindClick(view.Handlers, entity, function()
 					-- Toggles the expedition member captured for this slot.

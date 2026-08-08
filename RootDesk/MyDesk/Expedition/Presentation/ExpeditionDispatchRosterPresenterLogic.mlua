@@ -21,6 +21,7 @@ script ExpeditionDispatchRosterPresenterLogic extends Logic
 			local entry = entries ~= nil and entries[index] or nil
 			local nameEntity = view.memberNameEntities ~= nil and view.memberNameEntities[index] or nil
 			local stateEntity = view.memberStateEntities ~= nil and view.memberStateEntities[index] or nil
+			local starEntities = view.memberStarEntities ~= nil and view.memberStarEntities[index] or nil
 			if isvalid(entity) then
 				entity.Enable = entry ~= nil
 				if entry ~= nil then
@@ -41,6 +42,20 @@ script ExpeditionDispatchRosterPresenterLogic extends Logic
 					entity.SpriteGUIRendererComponent.Color = entry.lock ~= ""
 						and self:ResolveColor("DISPATCH_LOCKED_CARD") or Color.white
 					entity.ButtonComponent.Enable = true
+					local promotion = math.min(3, math.max(0, entry.promotion or 0))
+					for starIndex = 1, 3 do
+						local starEntity = starEntities ~= nil and starEntities[starIndex] or nil
+						if isvalid(starEntity) then
+							starEntity.Enable = promotion >= starIndex
+						end
+					end
+				else
+					for starIndex = 1, 3 do
+						local starEntity = starEntities ~= nil and starEntities[starIndex] or nil
+						if isvalid(starEntity) then
+							starEntity.Enable = false
+						end
+					end
 				end
 			end
 		end

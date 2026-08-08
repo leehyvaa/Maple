@@ -33,6 +33,9 @@ script FacilityManagementLifecycleSupportLogic extends Logic
 		-- Updates client presentation state for render.
 		if view.Snapshot == nil or view.Snapshot.lifecycle == nil then
 			view.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.facility.081")
+			if isvalid(view.ScoutMessageTextEntity) then
+				view.ScoutMessageTextEntity.TextGUIRendererComponent.Text = view.StatusText.Text
+			end
 			return
 		end
 		local lifecycle = view.Snapshot.lifecycle
@@ -92,10 +95,12 @@ script FacilityManagementLifecycleSupportLogic extends Logic
 			table.insert(lines, _PresentationCopyCatalogLogic:Text("ui.facility.110"))
 		end
 		view.JobText.Text = table.concat(lines, "\n")
-		view:RenderScoutSlots()
+		-- Status must settle before scout MessageText mirrors it; otherwise Refresh()'s
+		-- loading copy (ui.facility.017) sticks on the scout panel forever.
 		view.StatusText.Text = view.ReadyJobId ~= ""
 			and _PresentationCopyCatalogLogic:Text("ui.facility.113")
 			or _PresentationCopyCatalogLogic:Text("ui.facility.114")
+		view:RenderScoutSlots()
 	end
 
 	@ExecSpace("ClientOnly")
