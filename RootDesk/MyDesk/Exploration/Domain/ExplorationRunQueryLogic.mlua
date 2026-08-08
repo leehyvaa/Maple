@@ -93,6 +93,32 @@ script ExplorationRunQueryLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method table BuildAvailableMoves(table run, string nodeId)
+		-- Single authority list for MOVE_PARTY and client map moveTargets projection.
+		local result = {}
+		if run == nil or nodeId == nil or nodeId == "" then
+			return result
+		end
+		for _, targetNodeId in ipairs(self:GetRunNeighbors(run, nodeId)) do
+			if not self:IsEdgeClosed(run, nodeId, targetNodeId) then
+				table.insert(result, targetNodeId)
+			end
+		end
+		return result
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean IsAvailableMove(table run, string fromNodeId, string toNodeId)
+		-- True when the destination is in BuildAvailableMoves for the origin.
+		for _, candidate in ipairs(self:BuildAvailableMoves(run, fromNodeId)) do
+			if candidate == toNodeId then
+				return true
+			end
+		end
+		return false
+	end
+
+	@ExecSpace("ServerOnly")
 	method table GetObstacleDefinition(table run, string nodeId)
 		-- Provides the shared exploration query contract for GetObstacleDefinition.
 		local gimmicks = run.environment ~= nil and run.environment.gimmicks or nil

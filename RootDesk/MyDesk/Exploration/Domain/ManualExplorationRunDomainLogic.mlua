@@ -54,6 +54,8 @@ script ManualExplorationRunDomainLogic extends Logic
 		local defaultDungeonId = "DUN_LOW_FOREST"
 		return { closureWarning = false, unstable = false, closedEdges = { schemaVersion = 1 },
 			collapseTurn = _DungeonExplorationRulesLogic:GetCollapseTurn("LOWER"),
+			closureWarningTurns = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_CLOSURE_WARNING_TURNS"),
+			closureUnstableTurns = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_CLOSURE_UNSTABLE_TURNS"),
 			bossHp = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_BOSS_INITIAL_HP"), bossDefeated = false,
 			centralGateOpen = false,
 			portOpenTurn = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_DEFAULT_PORT_OPEN_TURN"),
@@ -297,6 +299,8 @@ script ManualExplorationRunDomainLogic extends Logic
 				run.environment.collapseTurn
 					- _ExplorationRuleCatalogLogic:GetInteger("MANUAL_COLLAPSE_ACCELERATED_TURN_REDUCTION"))
 		end
+		run.environment.closureWarningTurns = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_CLOSURE_WARNING_TURNS")
+		run.environment.closureUnstableTurns = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_CLOSURE_UNSTABLE_TURNS")
 		local weeklyDefaultStartingSupply = _ExplorationRuleCatalogLogic:GetInteger("WEEKLY_DEFAULT_STARTING_SUPPLY")
 		for _, partyId in ipairs(run.partyOrder or {}) do
 			local party = run.parties[partyId]

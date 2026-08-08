@@ -8,6 +8,51 @@ script ManualRewardSummaryFixtureLogic extends Logic
 			local built = _ManualRewardSummaryDomainLogic:BuildCandidate(input.sourceKind or "MONSTER",
 				input.before or {}, input.after or {})
 			actual = built.ok and built.candidate or built
+		elseif targetMethod == "TryBuildImmediateCandidate" then
+			local built = _ManualRewardSummaryDomainLogic:TryBuildImmediateCandidate(input.sourceKind or "MONSTER",
+				input.before or {}, input.after or {})
+			if expected.candidate == nil and expected.ok == true then
+				if built.ok ~= true or built.candidate ~= nil then
+					log_error("DE-TEST DOMAIN_FIXTURE_FAIL id=" .. fixtureId
+						.. " reason=try_build_expect_nil_candidate")
+					return false
+				end
+				return true
+			end
+			actual = built.ok and built.candidate or built
+		elseif targetMethod == "TryBuildPlunderCandidate" then
+			local built = _ManualRewardSummaryDomainLogic:TryBuildPlunderCandidate(input.outcome or "GAIN",
+				input.before or {}, input.after or {})
+			if expected.candidate == nil and expected.ok == true then
+				if built.ok ~= true or built.candidate ~= nil then
+					log_error("DE-TEST DOMAIN_FIXTURE_FAIL id=" .. fixtureId
+						.. " reason=try_plunder_expect_nil_candidate")
+					return false
+				end
+				return true
+			end
+			actual = built.ok and built.candidate or built
+		elseif targetMethod == "FinalizeImmediateCandidate" then
+			local finalized = _ManualRewardSummaryDomainLogic:FinalizeImmediateCandidate(input.candidate or {},
+				input.sourceActionId or "fixture-action", input.runId or "fixture-run", input.version or 1)
+			if expected.summary == nil and expected.ok == true then
+				if finalized.ok ~= true or finalized.summary ~= nil then
+					log_error("DE-TEST DOMAIN_FIXTURE_FAIL id=" .. fixtureId
+						.. " reason=finalize_expect_nil_summary")
+					return false
+				end
+				return true
+			end
+			if expected.ok ~= nil and (finalized.ok == true) ~= (expected.ok == true) then
+				log_error("DE-TEST DOMAIN_FIXTURE_FAIL id=" .. fixtureId .. " reason=finalize_ok")
+				return false
+			end
+			if expected.code ~= nil and finalized.code ~= expected.code then
+				log_error("DE-TEST DOMAIN_FIXTURE_FAIL id=" .. fixtureId .. " reason=finalize_code actual="
+					.. tostring(finalized.code))
+				return false
+			end
+			actual = finalized.summary or finalized
 		elseif targetMethod == "BuildPlunderCandidate" then
 			local built = _ManualRewardSummaryDomainLogic:BuildPlunderCandidate(input.outcome or "GAIN",
 				input.before or {}, input.after or {})

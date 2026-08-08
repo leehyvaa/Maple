@@ -49,6 +49,15 @@ script PlayerRunStateSupportLogic extends Logic
 				data.run.manual, proposer, responder, data.run.manual.autoDirective or "SAFE")
 		end
 		data.run.manual.cooperationResponseContext = cooperationContext
+		local rewardWindowBefore = nil
+		local rewardWindowSourceKind = nil
+		if command == "EVENT_CHOICE" then
+			local eventParty = data.run.manual.parties[data.run.manual.playerPartyId]
+			if eventParty ~= nil then
+				rewardWindowBefore = _ManualRewardSummaryDomainLogic:CaptureParty(eventParty)
+				rewardWindowSourceKind = "EVENT"
+			end
+		end
 		local applied = _ManualExplorationLogic:ApplyCommand(
 			data.run.manual, data.run.manual.playerPartyId, command, argument)
 		data.run.manual.cooperationResponseContext = nil
@@ -63,7 +72,8 @@ script PlayerRunStateSupportLogic extends Logic
 		local currentNode = _ManualExplorationLogic:GetNodeForRun(data.run.manual, playerParty.nodeId)
 		data.run.manual.currentNodeType = currentNode ~= nil and currentNode.nodeType or "UNKNOWN"
 		data.run.currentNodeId = playerParty.nodeId
-		local replayResult = self:SupportHandleManualCombatReplay(data, runState, applied, playerParty, currentNode, percentCap, percentFull, bpFull)
+		local replayResult = self:SupportHandleManualCombatReplay(data, runState, applied, playerParty, currentNode,
+			percentCap, percentFull, bpFull, rewardWindowBefore, rewardWindowSourceKind)
 		if replayResult.ok ~= true then
 			return replayResult
 		end
@@ -88,7 +98,7 @@ script PlayerRunStateSupportLogic extends Logic
 		local replayResult = self:SupportHandleManualCombatReplay(data, runState, applied, playerParty, currentNode,
 			_ExplorationRuleCatalogLogic:GetInteger("MANUAL_PARTY_PERCENT_CAP"),
 			_ExplorationRuleCatalogLogic:GetInteger("MANUAL_PERCENT_FULL"),
-			bpFull)
+			bpFull, nil, nil)
 		if replayResult.ok ~= true then
 			return replayResult
 		end
@@ -447,7 +457,7 @@ script PlayerRunStateSupportLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method table SupportHandleManualCombatReplay(table dataIn, PlayerRunStateComponent runState, table appliedIn, table playerPartyIn, table currentNode, integer percentCap, integer percentFull, integer bpFull)
+	method table SupportHandleManualCombatReplay(table dataIn, PlayerRunStateComponent runState, table appliedIn, table playerPartyIn, table currentNode, integer percentCap, integer percentFull, integer bpFull, table rewardWindowBefore, string rewardWindowSourceKind)
 		local data, applied, playerParty = dataIn, appliedIn, playerPartyIn
 		local replay = nil
 		if applied.stopReason ~= "REPLAY" and applied.stopReason ~= "RIVAL_REPLAY" then
@@ -513,8 +523,23 @@ script PlayerRunStateSupportLogic extends Logic
 				return { ok = false, code = monsterOutcome.code or "MONSTER_DEFEAT_FAILED", version = data.version }
 			end
 			applied = monsterOutcome.applied
-			if replay.winner == "PARTY" then
-				local candidate = _ManualRewardSummaryDomainLogic:BuildCandidate("MONSTER", rewardBefore, playerParty)
+			local spanBefore = rewardWindowBefore
+			local spanKind = rewardWindowSourceKind or ""
+			if spanBefore ~= nil and spanKind ~= "" then
+				-- EVENT_CHOICE→REPLAY: one window from pre-event cargo to post-combat cargo.
+				local candidate = _ManualRewardSummaryDomainLogic:TryBuildImmediateCandidate(spanKind, spanBefore, playerParty)
+				if candidate.ok and applied.rewardSummaryCandidate == nil then
+					applied.rewardSummaryCandidate = candidate.candidate
+					log("DE-REWARD REPLAY_WINDOW_CANDIDATE source=" .. spanKind
+						.. " rows=" .. tostring(candidate.candidate ~= nil and #(candidate.candidate.rows or {}) or 0)
+						.. " winner=" .. tostring(replay.winner))
+				elseif not candidate.ok then
+					log_error("DE-REWARD REPLAY_WINDOW_CANDIDATE_INVALID code=" .. tostring(candidate.code))
+				elseif applied.rewardSummaryCandidate ~= nil then
+					return { ok = false, code = "REWARD_SUMMARY_CANDIDATE_COLLISION", version = data.version }
+				end
+			elseif replay.winner == "PARTY" then
+				local candidate = _ManualRewardSummaryDomainLogic:TryBuildImmediateCandidate("MONSTER", rewardBefore, playerParty)
 				if candidate.ok and applied.rewardSummaryCandidate == nil then
 					applied.rewardSummaryCandidate = candidate.candidate
 				elseif not candidate.ok then
@@ -616,7 +641,8 @@ script PlayerRunStateSupportLogic extends Logic
 			rewardAfter.recoveredResources[resourceId] = rewardBefore.recoveredResources[resourceId] + transferSign * planned.plan.resources[resourceId]
 		end
 		rewardAfter.supply += transferSign * planned.plan.supplyAmount
-		local candidate = planned.reused == true and { ok = true, candidate = nil } or _ManualRewardSummaryDomainLogic:BuildPlunderCandidate(playerWon and "GAIN" or "LOSS", rewardBefore, rewardAfter)
+		local candidate = planned.reused == true and { ok = true, candidate = nil }
+			or _ManualRewardSummaryDomainLogic:TryBuildPlunderCandidate(playerWon and "GAIN" or "LOSS", rewardBefore, rewardAfter)
 		if not candidate.ok then return candidate end
 		local transferred = planned.reused == true and { ok = true, duplicate = true, plan = planned.plan, summary = planned.summary or priorPlunder.summary } or _ManualExplorationActivityDomainLogic:ApplyRivalPlunderPlan(manual, winner, loser, planned.plan)
 		if not transferred.ok then return transferred end

@@ -423,7 +423,7 @@ script ManualExplorationActivityDomainLogic extends Logic
 		end
 		local rewardBefore = _ManualRewardSummaryDomainLogic:CaptureParty(party)
 		local rewardSummary = self:ApplyMiniGameSiteRewards(run, party, activity, score, reportedScore, envelope, minReward, bpFull, percentCap)
-		local candidate = _ManualRewardSummaryDomainLogic:BuildCandidate("MINING", rewardBefore, party)
+		local candidate = _ManualRewardSummaryDomainLogic:TryBuildImmediateCandidate("MINING", rewardBefore, party)
 		log("DE-MINIGAME RESOLVED kind=" .. miniGameKind .. " score=" .. tostring(score)
 			.. " site=" .. tostring(activity.siteKind) .. " trap=" .. tostring(activity.trapTriggered)
 			.. " detected=" .. tostring(activity.trapDetected) .. " trapScore=" .. tostring(activity.trapScore or 0)
@@ -461,9 +461,16 @@ script ManualExplorationActivityDomainLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table BuildMiniGameRewardResult(table candidate)
-		if candidate.ok then return { ok = true, code = "OK", rewardSummaryCandidate = candidate.candidate } end
-		log_error("DE-REWARD MINING_CANDIDATE_INVALID code=" .. tostring(candidate.code))
-		return { ok = false, code = candidate.code }
+		-- Accepts TryBuildImmediateCandidate result; nil candidate means rewards applied without popup.
+		if not candidate.ok then
+			log_error("DE-REWARD MINING_CANDIDATE_INVALID code=" .. tostring(candidate.code))
+			return { ok = false, code = candidate.code }
+		end
+		if candidate.candidate == nil then
+			log("DE-REWARD MINING_CANDIDATE_SKIP empty=true")
+			return { ok = true, code = "OK" }
+		end
+		return { ok = true, code = "OK", rewardSummaryCandidate = candidate.candidate }
 	end
 
 	@ExecSpace("ServerOnly")
@@ -550,6 +557,7 @@ script ManualExplorationActivityDomainLogic extends Logic
 		if activity == nil or activity.kind ~= "EVENT" then
 			return { ok = false, code = "EVENT_NOT_PENDING" }
 		end
+		local rewardBefore = _ManualRewardSummaryDomainLogic:CaptureParty(party)
 		local investigate = choice == "INVESTIGATE" or choice == "ACTIVATE_TRIGGER" or choice == "AUTO"
 		local explicitActivation = activity.triggerAvailable == true
 			and (choice == "ACTIVATE_TRIGGER" or choice == "INVESTIGATE")
@@ -599,10 +607,23 @@ script ManualExplorationActivityDomainLogic extends Logic
 			triggerAvailable = activity.triggerAvailable == true, triggerActivated = explicitActivation,
 			hiddenBossActive = activated or _DungeonExplorationRulesLogic:ShouldActivateHiddenBoss(run),
 			resolution = resolved }
+		local rewardCandidate = _ManualRewardSummaryDomainLogic:TryBuildImmediateCandidate("EVENT", rewardBefore, party)
+		local rewardSummaryCandidate = nil
+		if stopReason == "REPLAY" then
+			-- EVENT→REPLAY cargo is aggregated by PlayerRunStateSupportLogic's pre-command reward window.
+			log("DE-REWARD EVENT_CANDIDATE_DEFERRED_TO_REPLAY_WINDOW eventId="
+				.. tostring(activity.eventId))
+		elseif rewardCandidate.ok then
+			rewardSummaryCandidate = rewardCandidate.candidate
+		else
+			log_error("DE-REWARD EVENT_CANDIDATE_INVALID code=" .. tostring(rewardCandidate.code))
+		end
 		log("DE-EVENT PRESENTED eventId=" .. tostring(activity.eventId) .. " choice=" .. tostring(choice)
 			.. " triggerAvailable=" .. tostring(activity.triggerAvailable == true)
-			.. " triggerActivated=" .. tostring(explicitActivation))
-		return { ok = true, code = "OK", stopReason = stopReason, resolution = resolved }
+			.. " triggerActivated=" .. tostring(explicitActivation)
+			.. " rewardRows=" .. tostring(rewardSummaryCandidate ~= nil and #(rewardSummaryCandidate.rows or {}) or 0))
+		return { ok = true, code = "OK", stopReason = stopReason, resolution = resolved,
+			rewardSummaryCandidate = rewardSummaryCandidate }
 	end
 
 end

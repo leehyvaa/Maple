@@ -23,9 +23,12 @@ script ManualExplorationNodeFunctionChoicePresenterLogic extends Logic
 			facadeView.NodeFunctionChoiceOpen = false
 			return
 		end
-		-- Title ("노드 기능 발견") is intentionally hidden; body alone carries the choice prompt.
+		-- Title visibility is owned by Policy DTO (titleVisible); UI default may also be off.
 		if isvalid(facadeView.NodeFunctionChoiceTitle) then
-			facadeView.NodeFunctionChoiceTitle.Entity.Enable = false
+			facadeView.NodeFunctionChoiceTitle.Entity.Enable = dto.titleVisible == true
+			if dto.titleVisible == true then
+				facadeView.NodeFunctionChoiceTitle.Text = dto.title or ""
+			end
 		end
 		facadeView.NodeFunctionChoiceBody.Text = dto.body
 		facadeView.NodeFunctionChoiceYesButton.Entity.TextGUIRendererComponent.Text =

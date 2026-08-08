@@ -206,6 +206,8 @@ script ManualExplorationMapGraphPresenterLogic extends Logic
 		-- follows server state transitions and localization changes immediately.
 		view:RenderNodeFunctionChoice(party)
 		self:SupportPresentClosureWarningPopup(view)
+		self:SupportPresentCollapseActivePopup(view)
+		self:SupportPresentEarthquakePopup(view)
 		-- Re-apply both the request-phase and inventory-overlay locks after every render.
 		-- This also restores stale node buttons after MoveToNode without reopening commands behind the overlay.
 		view:SetRunInteractionEnabled(view.RequestPhase == "IDLE")
@@ -224,12 +226,20 @@ script ManualExplorationMapGraphPresenterLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void SupportPresentClosureWarningPopup(ManualExplorationUILogic viewIn)
 		local view = viewIn
-		-- Shows a one-shot escape warning when the server first enters the closure-warning window.
+		-- Shows a one-shot escape warning for the current runId when closureWarning becomes true.
 		if view == nil or view.Manual == nil or view.Manual.environment == nil then
 			return
 		end
 		if view.Manual.environment.closureWarning ~= true then
 			return
+		end
+		local runId = tostring((view.Run ~= nil and view.Run.runId)
+			or view.Manual.runId
+			or view.Manual.id
+			or "")
+		if runId ~= "" and view.ClosureWarningPopupRunId ~= runId then
+			view.ClosureWarningPopupRunId = runId
+			view.ClosureWarningPopupShown = false
 		end
 		if view.ClosureWarningPopupShown == true then
 			return
@@ -238,11 +248,88 @@ script ManualExplorationMapGraphPresenterLogic extends Logic
 			return
 		end
 		view.ClosureWarningPopupShown = true
+		if runId ~= "" then
+			view.ClosureWarningPopupRunId = runId
+		end
 		local remainingTurns = math.max(0, (view.Manual.environment.collapseTurn or 0) - (view.Manual.turn or 0))
 		log("DE-MANUAL CLOSURE_WARNING_POPUP remaining=" .. tostring(remainingTurns)
-			.. " collapseTurn=" .. tostring(view.Manual.environment.collapseTurn or 0))
+			.. " collapseTurn=" .. tostring(view.Manual.environment.collapseTurn or 0)
+			.. " runId=" .. runId)
 		_NoticePopupLogic:Show(_PresentationCopyCatalogLogic:Text("ui.manual.167"),
 			"MANUAL_DUNGEON_CLOSURE_WARNING")
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SupportPresentCollapseActivePopup(ManualExplorationUILogic viewIn)
+		local view = viewIn
+		-- One-shot notice when rare dungeon collapse (random move) becomes active for this run.
+		if view == nil or view.Manual == nil or view.Manual.environment == nil then
+			return
+		end
+		if view.Manual.environment.collapseActive ~= true then
+			return
+		end
+		local runId = tostring((view.Run ~= nil and view.Run.runId)
+			or view.Manual.runId
+			or view.Manual.id
+			or "")
+		if runId ~= "" and view.CollapseActivePopupRunId ~= runId then
+			view.CollapseActivePopupRunId = runId
+			view.CollapseActivePopupShown = false
+		end
+		if view.CollapseActivePopupShown == true then
+			return
+		end
+		if view.SessionActive ~= true or not isvalid(view.ScreenRoot) or view.ScreenRoot.Enable ~= true then
+			return
+		end
+		view.CollapseActivePopupShown = true
+		if runId ~= "" then
+			view.CollapseActivePopupRunId = runId
+		end
+		log("DE-MANUAL COLLAPSE_ACTIVE_POPUP turn=" .. tostring(view.Manual.turn or 0)
+			.. " runId=" .. runId)
+		_NoticePopupLogic:Show(_PresentationCopyCatalogLogic:Text("ui.manual.168"),
+			"MANUAL_DUNGEON_COLLAPSE_ACTIVE")
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SupportPresentEarthquakePopup(ManualExplorationUILogic viewIn)
+		local view = viewIn
+		-- One notice per earthquake cycle when a temporary edge override toggles.
+		if view == nil or view.Manual == nil or view.Manual.environment == nil then
+			return
+		end
+		local quake = view.Manual.environment.earthquakeState
+		local cycle = quake ~= nil and (quake.cycle or 0) or 0
+		if cycle <= 0 then
+			return
+		end
+		local runId = tostring((view.Run ~= nil and view.Run.runId)
+			or view.Manual.runId
+			or view.Manual.id
+			or "")
+		if runId ~= "" and view.EarthquakePopupRunId ~= runId then
+			view.EarthquakePopupRunId = runId
+			view.EarthquakePopupCycleShown = 0
+		end
+		if cycle <= view.EarthquakePopupCycleShown then
+			return
+		end
+		if view.SessionActive ~= true or not isvalid(view.ScreenRoot) or view.ScreenRoot.Enable ~= true then
+			return
+		end
+		view.EarthquakePopupCycleShown = cycle
+		if runId ~= "" then
+			view.EarthquakePopupRunId = runId
+		end
+		local restoreTurn = quake ~= nil and (quake.restoreTurn or 0) or 0
+		log("DE-MANUAL EARTHQUAKE_POPUP cycle=" .. tostring(cycle)
+			.. " restoreTurn=" .. tostring(restoreTurn)
+			.. " edge=" .. tostring(quake ~= nil and quake.activeEdgeId or "")
+			.. " runId=" .. runId)
+		_NoticePopupLogic:Show(_PresentationCopyCatalogLogic:Text("ui.manual.169"),
+			"MANUAL_DUNGEON_EARTHQUAKE")
 	end
 
 	@ExecSpace("ClientOnly")

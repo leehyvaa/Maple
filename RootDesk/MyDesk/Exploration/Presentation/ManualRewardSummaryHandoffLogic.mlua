@@ -1,5 +1,7 @@
 @Logic
 script ManualRewardSummaryHandoffLogic extends Logic
+	-- Client-only presentation facade for immediate reward summaries.
+	-- Domain builds/finalizes candidates; Stage is the only admission gate for presentation.
 
 	property any PendingSummary = nil
 
@@ -53,6 +55,42 @@ script ManualRewardSummaryHandoffLogic extends Logic
 		local hadPending = self.PendingSummary ~= nil
 		self.PendingSummary = nil
 		if hadPending then log("DE-REWARD HANDOFF_RESET reason=" .. tostring(reason)) end
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean StageForReplay(table summary, string ownedActionId)
+		-- Stages a finalized summary across combat replay. Ownership is Stage Validate only —
+		-- reward sourceKind is not required to equal replay.presentationKind.
+		if summary == nil then
+			return false
+		end
+		return self:Stage(summary, ownedActionId)
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean PresentStaged()
+		-- Opens RewardSummary only from a previously Stage'd pending summary.
+		local pending = self:Consume()
+		if pending == nil then
+			return false
+		end
+		log("DE-REWARD PRESENT_STAGED source=" .. tostring(pending.sourceKind)
+			.. " rows=" .. tostring(#(pending.rows or {})))
+		_UIScreenStateLogic:Navigate("OPEN_REWARD_SUMMARY", _HttpService:JSONEncode(pending))
+		return true
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean DispatchImmediate(table summary, string ownedActionId)
+		-- Dispatches navigation intent for an immediate item-list popup (Stage → PresentStaged).
+		-- True means navigate was published, not that RewardSummaryUI Prepare/Open succeeded.
+		if summary == nil then
+			return false
+		end
+		if not self:Stage(summary, ownedActionId) then
+			return false
+		end
+		return self:PresentStaged()
 	end
 
 	@ExecSpace("ClientOnly")

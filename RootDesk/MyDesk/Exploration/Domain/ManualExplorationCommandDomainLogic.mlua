@@ -83,7 +83,7 @@ script ManualExplorationCommandDomainLogic extends Logic
 			if not _ExplorationRunQueryLogic:AreAdjacentForRun(run, party.nodeId, argument) then
 				return { ok = false, failure = self:Failure("EDGE_NOT_ALLOWED", run) }
 			end
-			if _ExplorationRunQueryLogic:IsEdgeClosed(run, party.nodeId, argument) then
+			if not _ExplorationRunQueryLogic:IsAvailableMove(run, party.nodeId, argument) then
 				return { ok = false, failure = self:Failure("EDGE_CLOSED", run) }
 			end
 		end
@@ -210,6 +210,7 @@ script ManualExplorationCommandDomainLogic extends Logic
 				return { ok = false, code = eventResult.code }
 			end
 			stop = eventResult.stopReason or "NONE"
+			return { ok = true, stop = stop, rewardSummaryCandidate = eventResult.rewardSummaryCandidate }
 		elseif command == "MINIGAME_COMPLETE" then
 			return self:ExecuteMiniGameCommand(run, party, argument)
 		elseif command == "EMERGENCY_ESCAPE" then
@@ -254,10 +255,12 @@ script ManualExplorationCommandDomainLogic extends Logic
 			party.deferredNodeReason = ""
 		end
 		if stop == "RETREAT_SUCCESS" and retreatBefore ~= nil then
-			local retreatCandidate = _ManualRewardSummaryDomainLogic:BuildPlunderCandidate(
+			local retreatCandidate = _ManualRewardSummaryDomainLogic:TryBuildPlunderCandidate(
 				"LOSS", retreatBefore, party)
-			if retreatCandidate.ok and #(retreatCandidate.candidate.rows or {}) > 0 then
+			if retreatCandidate.ok and retreatCandidate.candidate ~= nil then
 				return { ok = true, stop = stop, rewardSummaryCandidate = retreatCandidate.candidate }
+			elseif not retreatCandidate.ok then
+				log_error("DE-REWARD RETREAT_CANDIDATE_INVALID code=" .. tostring(retreatCandidate.code))
 			end
 		end
 		return { ok = true, stop = stop }

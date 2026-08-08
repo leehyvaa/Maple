@@ -328,24 +328,13 @@ script ManualExplorationRequestViewPolicyLogic extends Logic
 			plan.hideActivity = true
 			plan.hideMiniGame = true
 			plan.showMap = true
-			if result.rewardSummary ~= nil and result.rewardSummary.sourceKind == "MINING" then
-				plan.action = "REWARD_SUMMARY"
-				plan.rewardSummary = result.rewardSummary
-				plan.ownedClientActionId = result.presentationOwnedClientActionId or ""
-				plan.showMap = false
-			end
 		elseif pendingCommand == "EVENT_CHOICE" then
 			plan.hideEvent = true
 		elseif pendingCommand == "ENCOUNTER_CHOICE" then
 			plan.hideActivity = true
 			plan.showMap = true
 		end
-		if result.rewardSummary ~= nil and plan.action ~= "REWARD_SUMMARY" then
-			plan.action = "REWARD_SUMMARY"
-			plan.rewardSummary = result.rewardSummary
-			plan.ownedClientActionId = result.presentationOwnedClientActionId or ""
-			plan.showMap = false
-		end
+		self:AttachImmediateRewardSummary(plan, result)
 		local settlementReady = result.stopReason == "SETTLEMENT"
 			or (result.run ~= nil and result.run.state == "FINISHED_UNCLAIMED")
 		if settlementReady and plan.action ~= "REWARD_SUMMARY" then
@@ -360,6 +349,18 @@ script ManualExplorationRequestViewPolicyLogic extends Logic
 				report = result.run.resultReport or {} })
 		end
 		return plan
+	end
+
+	@ExecSpace("ClientOnly")
+	method void AttachImmediateRewardSummary(table plan, table result)
+		-- Shared plan attachment: any finalized rewardSummary opens the item-list popup.
+		if plan == nil or result == nil or result.rewardSummary == nil then
+			return
+		end
+		plan.action = "REWARD_SUMMARY"
+		plan.rewardSummary = result.rewardSummary
+		plan.ownedClientActionId = result.presentationOwnedClientActionId or ""
+		plan.showMap = false
 	end
 
 end

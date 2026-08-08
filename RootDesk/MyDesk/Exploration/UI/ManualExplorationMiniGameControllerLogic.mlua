@@ -239,9 +239,14 @@ script ManualExplorationMiniGameControllerLogic extends Logic
 		local startedAt = _UtilLogic.ElapsedSeconds
 		local resultView = { ore1 = facadeView.Ore1, ore2 = facadeView.Ore2, ore3 = facadeView.Ore3, sealedChest = facadeView.SealedChest }
 		facadeView.ActivityTimerId = _TimerService:SetTimerRepeat(function()
-			if not facadeView.SessionActive or not facadeView.ScreenRoot.Enable or facadeView.ActiveActivity == nil then
+			-- Do not gate submit on ScreenRoot.Enable: result flash can race a hide and silently
+			-- drop MINIGAME_COMPLETE (no reward summary, no activity log).
+			if not facadeView.SessionActive or facadeView.ActiveActivity == nil then
 				_TimerService:ClearTimer(facadeView.ActivityTimerId)
 				facadeView.ActivityTimerId = 0
+				log_warning("DE-MINIGAME SUBMIT_ABORTED kind=" .. tostring(resultKind)
+					.. " session=" .. tostring(facadeView.SessionActive)
+					.. " activity=" .. tostring(facadeView.ActiveActivity ~= nil))
 				return
 			end
 			local elapsed = _UtilLogic.ElapsedSeconds - startedAt
@@ -255,6 +260,9 @@ script ManualExplorationMiniGameControllerLogic extends Logic
 						and facadeView.ActiveActivity.displayUnits ~= nil
 						and (facadeView.ActiveActivity.displayUnits.minigameScoreMax or 0)
 						or 0))
+				log("DE-MINIGAME SUBMIT kind=" .. tostring(resultKind)
+					.. " score=" .. tostring(score) .. " site="
+					.. tostring(facadeView.ActiveActivity.siteKind or ""))
 				facadeView:SendCommand("MINIGAME_COMPLETE",
 					activityToken .. ":" .. resultKind .. ":" .. tostring(math.max(0,
 					math.min(scoreMax, score))))

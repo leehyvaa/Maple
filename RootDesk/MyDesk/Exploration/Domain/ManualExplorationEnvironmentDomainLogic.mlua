@@ -134,11 +134,15 @@ script ManualExplorationEnvironmentDomainLogic extends Logic
 				- math.floor(party.knowledge / detectionKnowledgeDivisor)))
 		end
 		local remainingTurns = math.max(0, (run.environment.collapseTurn or 0) - run.turn)
-		if remainingTurns <= _ExplorationRuleCatalogLogic:GetInteger("MANUAL_CLOSURE_WARNING_TURNS") then
+		_ManualExplorationRunEnvironmentSchemaSupportLogic:SupportEnsureClosurePacingSchema(run)
+		local warningTurns = run.environment.closureWarningTurns
+			or _ExplorationRuleCatalogLogic:GetInteger("MANUAL_CLOSURE_WARNING_TURNS")
+		local unstableTurns = run.environment.closureUnstableTurns
+			or _ExplorationRuleCatalogLogic:GetInteger("MANUAL_CLOSURE_UNSTABLE_TURNS")
+		if remainingTurns <= warningTurns then
 			run.environment.closureWarning = true
 		end
-		run.environment.unstable = remainingTurns
-			<= _ExplorationRuleCatalogLogic:GetInteger("MANUAL_CLOSURE_UNSTABLE_TURNS")
+		run.environment.unstable = remainingTurns <= unstableTurns
 		if run.turn > 0 and run.turn % _ExplorationRuleCatalogLogic:GetInteger("MANUAL_EDGE_CLOSE_INTERVAL") == 0 then
 			self:CloseDeterministicEdge(run)
 		end

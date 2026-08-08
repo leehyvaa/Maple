@@ -133,18 +133,16 @@ script ManualExplorationMapGraphRequestPresenterLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void SupportStageRewardSummary(table plan, table result)
 		if plan.action == "REPLAY" and plan.rewardSummary ~= nil then
-			local replayKind = result.replay ~= nil and result.replay.presentationKind or ""
-			if plan.rewardSummary.sourceKind == replayKind then
-				_ManualRewardSummaryHandoffLogic:Stage(plan.rewardSummary, plan.ownedClientActionId or "")
-				return
+			_ManualRewardSummaryHandoffLogic:StageForReplay(plan.rewardSummary, plan.ownedClientActionId or "")
+		elseif plan.action == "REWARD_SUMMARY" then
+			-- DispatchImmediate owns Stage→PresentStaged; true = navigation intent published.
+			if not _ManualRewardSummaryHandoffLogic:DispatchImmediate(plan.rewardSummary, plan.ownedClientActionId or "") then
+				plan.action = "NONE"
+				plan.showMap = true
+				plan.rewardSummaryDispatchFailed = true
+			else
+				plan.rewardSummaryDispatched = true
 			end
-			_ManualRewardSummaryHandoffLogic:Reset("REPLAY_KIND_MISMATCH")
-			log_warning("DE-REWARD REPLAY_KIND_MISMATCH summary=" .. tostring(plan.rewardSummary.sourceKind)
-				.. " replay=" .. tostring(replayKind))
-		elseif plan.action == "REWARD_SUMMARY"
-			and not _ManualRewardSummaryHandoffLogic:Stage(plan.rewardSummary, plan.ownedClientActionId or "") then
-			plan.action = "NONE"
-			plan.showMap = true
 		end
 	end
 
@@ -157,6 +155,7 @@ script ManualExplorationMapGraphRequestPresenterLogic extends Logic
 		local plan = _ManualExplorationRequestViewPolicyLogic:PlanCommandPresentation(result, payloadJson, _ManualExplorationRequestViewPolicyLogic:GetPendingCommand(view.RequestPhase), view.ActiveActivity, view:GetPlayerParty())
 		self:SupportStageRewardSummary(plan, result)
 		local leavesMapScreen = plan.action == "REPLAY" or plan.action == "SETTLEMENT" or plan.action == "REWARD_SUMMARY"
+			or plan.rewardSummaryDispatched == true
 		if leavesMapScreen then
 			view:ResetTransientPresentation("COMMAND_" .. tostring(plan.action))
 			_ExpeditionPresentationUILogic:ReleaseCombatPresentation("MANUAL_COMMAND_" .. tostring(plan.action))
@@ -183,17 +182,19 @@ script ManualExplorationMapGraphRequestPresenterLogic extends Logic
 			log("DE-MANUAL REQUEST_RELEASED command=" .. tostring(completedCommand)
 				.. " presentation=" .. tostring(plan.action))
 		end
+		if plan.rewardSummaryDispatched == true then
+			return
+		end
+		if plan.rewardSummaryDispatchFailed == true then
+			log_warning("DE-REWARD SUMMARY_MISSING_ON_PRESENT action=REWARD_SUMMARY restore=MAP")
+			view.ScreenRoot.Enable = true
+			view:Render()
+			return
+		end
 		if plan.action == "REWARD_SUMMARY" then
-			local summary = _ManualRewardSummaryHandoffLogic:Consume()
-			if summary ~= nil then
-				_UIScreenStateLogic:Navigate("OPEN_REWARD_SUMMARY", _HttpService:JSONEncode(summary))
-			else
-				-- The map root was already hidden above for the popup handoff. When the staged
-				-- summary is gone, re-show it here or the player is stranded on a bare backdrop.
-				log_warning("DE-REWARD SUMMARY_MISSING_ON_PRESENT action=REWARD_SUMMARY restore=MAP")
-				view.ScreenRoot.Enable = true
-				view:Render()
-			end
+			log_warning("DE-REWARD SUMMARY_FLAG_MISSING restore=MAP")
+			view.ScreenRoot.Enable = true
+			view:Render()
 			return
 		end
 		if plan.action == "REPLAY" then

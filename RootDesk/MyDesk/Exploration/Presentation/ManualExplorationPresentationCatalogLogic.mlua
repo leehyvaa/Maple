@@ -106,7 +106,7 @@ script ManualExplorationPresentationCatalogLogic extends Logic
 		local requiredRules = {
 			"REQUEST_TIMEOUT_SECONDS", "MAX_START_ATTEMPTS", "POLL_INTERVAL_SECONDS",
 			"RIVAL_MOVE_TICK_SECONDS", "RIVAL_MOVE_DURATION_SECONDS", "PARTY_MARKER_WALK_PLAY_RATE",
-			"EDGE_CONNECTED_WIDTH", "EDGE_REVEALED_RISK_WIDTH", "EDGE_DEFAULT_WIDTH",
+			"EDGE_CONNECTED_WIDTH", "EDGE_REVEALED_RISK_WIDTH", "EDGE_UNAVAILABLE_WIDTH", "EDGE_DEFAULT_WIDTH",
 			"GATHER_ACTION_PLAY_RATE", "GATHER_CONTINUE_DELAY_SECONDS", "MINIGAME_ACTION_PLAY_RATE",
 			"GATHER_TOTAL_SECONDS", "GATHER_TRAP_NOTICE_SECONDS", "GATHER_TRAP_PAUSE_END_SECONDS",
 			"GATHER_TRAP_PAUSE_PROGRESS", "GATHER_TRAP_RESUME_SECONDS",
@@ -146,6 +146,7 @@ script ManualExplorationPresentationCatalogLogic extends Logic
 			or numberRules.RESULT_ORE2_HIDE_SECONDS > numberRules.RESULT_ORE3_HIDE_SECONDS
 			or numberRules.RESULT_ORE3_HIDE_SECONDS > numberRules.RESULT_SUBMIT_SECONDS
 			or numberRules.RESULT_LOCK_HIDE_SECONDS > numberRules.RESULT_SUBMIT_SECONDS
+			or numberRules.EDGE_UNAVAILABLE_WIDTH > numberRules.EDGE_DEFAULT_WIDTH
 			or numberRules.EDGE_DEFAULT_WIDTH > numberRules.EDGE_REVEALED_RISK_WIDTH
 			or numberRules.EDGE_REVEALED_RISK_WIDTH > numberRules.EDGE_CONNECTED_WIDTH
 			or numberRules.RIVAL_MOVE_TICK_SECONDS > numberRules.RIVAL_MOVE_DURATION_SECONDS then
@@ -355,7 +356,7 @@ script ManualExplorationPresentationCatalogLogic extends Logic
 				colors[styleId] = { r = red, g = green, b = blue, a = alpha }
 			end
 		end
-		for _, styleId in ipairs({ "EDGE_CONNECTED", "EDGE_REVEALED_RISK", "EDGE_DEFAULT",
+		for _, styleId in ipairs({ "EDGE_CONNECTED", "EDGE_REVEALED_RISK", "EDGE_UNAVAILABLE", "EDGE_DEFAULT",
 			"RIVAL_USER", "RIVAL_GENERATED", "SPIKE_HIDDEN", "SPIKE_SAFE", "SPIKE_DANGER" }) do
 			if colors[styleId] == nil then
 				return { ok = false }

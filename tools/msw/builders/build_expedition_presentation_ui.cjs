@@ -8,7 +8,7 @@ const R = {
   ok: "0a0194a2dc554eaabe47240600e2b109", cancel: "c6d376a4daba46cea8f03166f8637f91",
   start: "8dd32e31466d4470992943556215a6e4", slot: "004e5fc9c660a1342a055ae7157e5aeb",
   selected: "a0ea29a36ce140049bcc088d25469dc5", gold: "5a990aca536417e40bb5e01452fe374e",
-  result: "dae61a53e2bb4037b7fb4b1d72c1e3d5", hp: "f0911af597259044aa624a11332c0595",
+  result: "dae61a53e2bb4037b7fb4b1d72c1e3d5", hp: "be2df1ab4321430da2e24578b402f83a",
   forest: "5598609307544aeaa55727553b95717c",
   base: "b44742a7c3de2604ba4999a54ae0b4ed",
   battleForest: "2d0a6f543b184cacbe0e127e1c2daed5",
@@ -67,9 +67,10 @@ function title(root, label) {
     outline: true, outline_color: "#173D67", outline_width: 3 });
 }
 function hp(path, x, color, y = 178) {
-  sprite(path, { pos: [x, y], rect_size: [230, 24], image_ruid: R.info });
+  // Transparent frame + solid red fill (Tint_Square_R20). Avoid quest/wood gauge art.
+  sprite(path, { pos: [x, y], rect_size: [230, 24], image_ruid: R.info, color: "#FFFFFF", alpha: 0 });
   sprite(path + "/Fill", { anchor: "middle-left", pos: [7, 0], pivot: [0, 0.5],
-    rect_size: [216, 14], image_ruid: R.hp, color });
+    rect_size: [216, 14], image_ruid: R.hp, color: color || "#E61F1F" });
 }
 
 b.panel("Backdrop", { anchor: "stretch", color: "#0C2847", alpha: 0.94, raycast: true });
@@ -163,12 +164,12 @@ sprite("SafeArea/NodeScreen/BattlePanel/ArrowProjectile", { pos: [0, -210], rect
   image_ruid: "81c583edfd514e0d9aa255b20c429097", enable: false });
 sprite("SafeArea/NodeScreen/BattlePanel/MagicProjectile", { pos: [0, -210], rect_size: [96, 96],
   image_ruid: "12c5cb58874f42d6b21493e874b2747d", enable: false });
-hp("SafeArea/NodeScreen/BattlePanel/GuardianHP", -480, "#5CBCEB", 92);
-hp("SafeArea/NodeScreen/BattlePanel/ScoutHP", -160, "#72D77B", 92);
-hp("SafeArea/NodeScreen/BattlePanel/MageHP", 160, "#A982E6", 92);
-hp("SafeArea/NodeScreen/BattlePanel/SlimeHP", 410, "#F06C6C", 92);
-hp("SafeArea/NodeScreen/BattlePanel/Monster2HP", 560, "#F08A5D", 92);
-hp("SafeArea/NodeScreen/BattlePanel/Monster3HP", 710, "#E05D75", 92);
+hp("SafeArea/NodeScreen/BattlePanel/GuardianHP", -480, "#E61F1F", 92);
+hp("SafeArea/NodeScreen/BattlePanel/ScoutHP", -160, "#E61F1F", 92);
+hp("SafeArea/NodeScreen/BattlePanel/MageHP", 160, "#E61F1F", 92);
+hp("SafeArea/NodeScreen/BattlePanel/SlimeHP", 410, "#E61F1F", 92);
+hp("SafeArea/NodeScreen/BattlePanel/Monster2HP", 560, "#E61F1F", 92);
+hp("SafeArea/NodeScreen/BattlePanel/Monster3HP", 710, "#E61F1F", 92);
 text("SafeArea/NodeScreen/BattlePanel/Monster1Name", "몬스터", { pos: [410, -105], rect_size: [140, 40],
   size: 24, bold: true, color: "#FFF5D8", outline: true, outline_color: "#4A2414", outline_width: 2,
   bestfit: true, min_size: 20, max_size: 24, overflow: 1 });

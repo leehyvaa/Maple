@@ -211,11 +211,8 @@ script ExpeditionCombatSessionOrchestratorLogic extends Logic
 		end
 		facadeView.ManualPostCombatTransitionClaimed = true
 		self:ClearPostCombatTransitionTimer(facade)
-		local summary = _ManualRewardSummaryHandoffLogic:Consume()
 		self:ReleaseCombatPresentation(facade, "MANUAL_TRANSITION_" .. tostring(reason))
-		if summary ~= nil then
-			_UIScreenStateLogic:Navigate("OPEN_REWARD_SUMMARY", _HttpService:JSONEncode(summary))
-		else
+		if not _ManualRewardSummaryHandoffLogic:PresentStaged() then
 			_UIScreenStateLogic:Navigate("RESUME_MANUAL", "")
 		end
 	end

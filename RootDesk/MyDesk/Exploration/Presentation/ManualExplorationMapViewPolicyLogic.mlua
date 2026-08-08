@@ -200,7 +200,16 @@ script ManualExplorationMapViewPolicyLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method table GetMoves(table manual, string nodeId)
-		-- Returns moves for the current caller.
+		-- Prefers server-projected moveTargets so edge/node UI matches MOVE_PARTY authority.
+		local party = self:GetPlayerParty(manual)
+		if manual ~= nil and type(manual.moveTargets) == "table"
+			and party ~= nil and party.nodeId == nodeId then
+			local projected = {}
+			for _, targetNodeId in ipairs(manual.moveTargets) do
+				table.insert(projected, targetNodeId)
+			end
+			return projected
+		end
 		local result = {}
 		local source = manual ~= nil and manual.graph ~= nil and manual.graph.adjacency ~= nil
 			and (manual.graph.adjacency[nodeId] or {}) or {}
@@ -319,6 +328,7 @@ script ManualExplorationMapViewPolicyLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method table BuildEdgeDTOs(table manual, string currentNodeId, table moveSet)
 		-- Builds edge dt os from validated input without changing authority.
+		-- Incident edges not in moveSet are unavailable (closed/blocked), never EDGE_DEFAULT.
 		local party = self:GetPlayerParty(manual)
 		local revealRisk = party ~= nil and party.revealAdjacentLinkRisk == true
 		local activeEdges = {}
@@ -328,15 +338,18 @@ script ManualExplorationMapViewPolicyLogic extends Logic
 		local result = {}
 		local connectedRgba = _ManualExplorationPresentationCatalogLogic:GetColor("EDGE_CONNECTED")
 		local riskRgba = _ManualExplorationPresentationCatalogLogic:GetColor("EDGE_REVEALED_RISK")
+		local unavailableRgba = _ManualExplorationPresentationCatalogLogic:GetColor("EDGE_UNAVAILABLE")
 		local defaultRgba = _ManualExplorationPresentationCatalogLogic:GetColor("EDGE_DEFAULT")
-		if connectedRgba == nil or riskRgba == nil or defaultRgba == nil then
+		if connectedRgba == nil or riskRgba == nil or unavailableRgba == nil or defaultRgba == nil then
 			return result
 		end
 		local connectedColor = Color(connectedRgba.r, connectedRgba.g, connectedRgba.b, connectedRgba.a)
 		local riskColor = Color(riskRgba.r, riskRgba.g, riskRgba.b, riskRgba.a)
+		local unavailableColor = Color(unavailableRgba.r, unavailableRgba.g, unavailableRgba.b, unavailableRgba.a)
 		local defaultColor = Color(defaultRgba.r, defaultRgba.g, defaultRgba.b, defaultRgba.a)
 		local connectedWidth = _ManualExplorationPresentationCatalogLogic:GetNumber("EDGE_CONNECTED_WIDTH")
 		local riskWidth = _ManualExplorationPresentationCatalogLogic:GetNumber("EDGE_REVEALED_RISK_WIDTH")
+		local unavailableWidth = _ManualExplorationPresentationCatalogLogic:GetNumber("EDGE_UNAVAILABLE_WIDTH")
 		local defaultWidth = _ManualExplorationPresentationCatalogLogic:GetNumber("EDGE_DEFAULT_WIDTH")
 		for _, presentation in ipairs(self:GetPresentationEdges(manual)) do
 			local fromNodeId = presentation.fromNodeId
@@ -344,19 +357,30 @@ script ManualExplorationMapViewPolicyLogic extends Logic
 			local incident = fromNodeId == currentNodeId or toNodeId == currentNodeId
 			local connected = (fromNodeId == currentNodeId and moveSet[toNodeId] == true)
 				or (toNodeId == currentNodeId and moveSet[fromNodeId] == true)
-			local revealedRisk = revealRisk and incident and not connected
+			local unavailable = incident and not connected
+			local revealedRisk = revealRisk and unavailable
+			local edgeColor = defaultColor
+			local edgeWidth = defaultWidth
+			if connected then
+				edgeColor = connectedColor
+				edgeWidth = connectedWidth
+			elseif revealedRisk then
+				edgeColor = riskColor
+				edgeWidth = riskWidth
+			elseif unavailable then
+				edgeColor = unavailableColor
+				edgeWidth = unavailableWidth
+			end
 			local fromPosition = self:GetNodePosition(manual, fromNodeId)
 			local toPosition = self:GetNodePosition(manual, toNodeId)
 			local direction = toPosition - fromPosition
 			table.insert(result,
 				{ key = tostring(presentation.presentationKey or ""),
 				active = activeEdges[presentation.edgeId] == true,
-				color = connected and connectedColor or (revealedRisk and riskColor or defaultColor),
+				color = edgeColor,
 				position = (fromPosition + toPosition) / 2,
 				rotation = Vector3(0, 0, Vector2.SignedAngle(Vector2.right, direction)),
-				size = Vector2(Vector2.Distance(fromPosition,
-					toPosition),
-					connected and connectedWidth or (revealedRisk and riskWidth or defaultWidth)) })
+				size = Vector2(Vector2.Distance(fromPosition, toPosition), edgeWidth) })
 		end
 		return result
 	end
@@ -458,7 +482,7 @@ script ManualExplorationMapViewPolicyLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method table BuildNodeFunctionChoice(table playerParty)
 		-- Builds the yes/no node-function choice popup DTO from the server-projected party state.
-		local dto = { visible = false, title = "", body = "", kind = "" }
+		local dto = { visible = false, titleVisible = false, title = "", body = "", kind = "" }
 		if playerParty == nil then return dto end
 		if playerParty.deferredNodeFunction ~= true
 			or playerParty.deferredNodeReason ~= "NODE_FUNCTION_CHOICE"
@@ -469,6 +493,8 @@ script ManualExplorationMapViewPolicyLogic extends Logic
 		if not self:IsManualNodeFunctionKind(functionStatus) then return dto end
 		dto.visible = true
 		dto.kind = functionStatus.kind or ""
+		-- Title ownership: Policy keeps titleVisible=false; Presenter only applies the DTO.
+		dto.titleVisible = false
 		dto.title = ""
 		if dto.kind == "MONSTER" then
 			dto.body = _PresentationCopyCatalogLogic:Text("ui.manual.node_function_choice_monster")

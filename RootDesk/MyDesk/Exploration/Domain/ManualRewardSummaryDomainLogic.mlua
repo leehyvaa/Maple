@@ -19,8 +19,48 @@ script ManualRewardSummaryDomainLogic extends Logic
 	end
 
 	method boolean IsSourceKindAllowed(string sourceKind)
-		-- Restricts transient summaries to immediate manual combat and final farming sources.
+		-- Immediate cargo summaries: combat, farming (ore/chest), and event grants.
 		return sourceKind == "MONSTER" or sourceKind == "RIVAL" or sourceKind == "MINING"
+			or sourceKind == "EVENT"
+	end
+
+	@ExecSpace("ServerOnly")
+	method table TryBuildImmediateCandidate(string sourceKind, table beforeParty, table afterParty)
+		-- Single server entry for positive-gain summaries. Empty delta => ok with candidate=nil (no UI).
+		local built = self:BuildCandidate(sourceKind, beforeParty, afterParty)
+		if not built.ok then
+			return built
+		end
+		if #(built.candidate.rows or {}) == 0 then
+			return { ok = true, code = "OK", candidate = nil }
+		end
+		return built
+	end
+
+	@ExecSpace("ServerOnly")
+	method table TryBuildPlunderCandidate(string outcome, table beforeParty, table afterParty)
+		-- Single server entry for signed rival cargo summaries. Empty delta => ok with candidate=nil.
+		local built = self:BuildPlunderCandidate(outcome, beforeParty, afterParty)
+		if not built.ok then
+			return built
+		end
+		if #(built.candidate.rows or {}) == 0 then
+			return { ok = true, code = "OK", candidate = nil }
+		end
+		return built
+	end
+
+	@ExecSpace("ServerOnly")
+	method table FinalizeImmediateCandidate(table candidate, string sourceActionId, string runId, integer version)
+		-- Commit-boundary finalize. Empty rows after normalize suppress the client popup.
+		local finalized = self:FinalizeCandidate(candidate, sourceActionId, runId, version)
+		if not finalized.ok then
+			return finalized
+		end
+		if #(finalized.summary.rows or {}) == 0 then
+			return { ok = true, code = "OK", summary = nil }
+		end
+		return finalized
 	end
 
 	method integer FindResourceOrder(string resourceId)

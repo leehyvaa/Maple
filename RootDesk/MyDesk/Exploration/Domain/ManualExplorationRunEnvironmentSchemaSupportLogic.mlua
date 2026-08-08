@@ -17,6 +17,7 @@ script ManualExplorationRunEnvironmentSchemaSupportLogic extends Logic
 		if run.environment.collapseTurn == nil then
 			run.environment.collapseTurn = _DungeonExplorationRulesLogic:GetCollapseTurn(run.dungeonGrade)
 		end
+		self:SupportEnsureClosurePacingSchema(run)
 		if run.environment.bossHp == nil then
 			run.environment.bossHp = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_BOSS_INITIAL_HP")
 		end
@@ -76,6 +77,22 @@ script ManualExplorationRunEnvironmentSchemaSupportLogic extends Logic
 		end
 		if run.environment.obstacleStates == nil then
 			run.environment.obstacleStates = { schemaVersion = 1 }
+		end
+	end
+
+	@ExecSpace("ServerOnly")
+	method void SupportEnsureClosurePacingSchema(table run)
+		-- Freeze warning/unstable windows with collapseTurn so live catalog edits cannot
+		-- mix generations inside one persisted run. Legacy short collapseTurn keeps 10/5.
+		local collapseTurn = run.environment.collapseTurn or 0
+		local legacyPacing = collapseTurn > 0 and collapseTurn < 100
+		if run.environment.closureWarningTurns == nil then
+			run.environment.closureWarningTurns = legacyPacing and 10
+				or _ExplorationRuleCatalogLogic:GetInteger("MANUAL_CLOSURE_WARNING_TURNS")
+		end
+		if run.environment.closureUnstableTurns == nil then
+			run.environment.closureUnstableTurns = legacyPacing and 5
+				or _ExplorationRuleCatalogLogic:GetInteger("MANUAL_CLOSURE_UNSTABLE_TURNS")
 		end
 	end
 

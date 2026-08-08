@@ -283,6 +283,10 @@ script ManualExplorationProjectionPolicyLogic extends Logic
 			table.insert(clientPartyOrder, playerPartyId)
 		end
 		local combatDefeat = self:ProjectClientCombatDefeat(manual, playerParty)
+		local moveTargets = {}
+		if playerParty ~= nil then
+			moveTargets = _ExplorationRunQueryLogic:BuildAvailableMoves(manual, playerParty.nodeId or "")
+		end
 		return {
 			schemaVersion = manual.schemaVersion or 1, graphSchemaVersion = manual.graphSchemaVersion or 1,
 			runRuleVersion = manual.runRuleVersion or "", runRulesVersion = manual.runRulesVersion or "",
@@ -295,6 +299,7 @@ script ManualExplorationProjectionPolicyLogic extends Logic
 			dungeonGrade = manual.dungeonGrade or "",
 			environment = projectorHandle:ProjectClientEnvironment(manual.environment),
 			combatDefeat = combatDefeat,
+			moveTargets = moveTargets,
 			currentNodeType = manual.currentNodeType or "START", stopReason = manual.stopReason or "NONE"
 		}
 	end
