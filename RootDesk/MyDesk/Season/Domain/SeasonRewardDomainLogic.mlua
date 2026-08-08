@@ -35,7 +35,7 @@ script SeasonRewardDomainLogic extends Logic
 			data.convenience.seasonPass.xp + bounded)
 		local decorGrant = _MonetizationCatalogLogic:GetRuleInteger("SETTLEMENT_DECOR_TOKEN_GRANT")
 		data.wallet.base_decor_token = (data.wallet.base_decor_token or 0) + decorGrant
-		data.appliedOps[key] = true
+		_PlayerResourceSupportLogic:SupportIndexAppliedOperation(data, key, true, nil)
 		data.dataVersion = (data.dataVersion or 1) + 1
 		return { ok = true, code = "OK", mutated = true, duplicate = false,
 			xp = data.convenience.seasonPass.xp, baseDecorToken = data.wallet.base_decor_token }
@@ -124,7 +124,7 @@ script SeasonRewardDomainLogic extends Logic
 			data.wallet[walletKey] = (data.wallet[walletKey] or 0) + value
 		end
 		claimed[tierKey] = true
-		data.appliedOps[key] = true
+		_PlayerResourceSupportLogic:SupportIndexAppliedOperation(data, key, true, nil)
 		data.dataVersion = (data.dataVersion or 1) + 1
 		return { ok = true, code = "OK", mutated = true, duplicate = false,
 			reward = reward, tier = tier, track = track }

@@ -32,11 +32,18 @@ script PlayerResourceComponent extends Component
 		---@type PlayerRunStateComponent
 		local activeRun = self.Entity:GetComponent("script.PlayerRunStateComponent")
 		if activeRun ~= nil then
-			local run = activeRun:GetData()
-			if type(run) == "table" and type(run.manual) == "table" then
-				local playerParty = run.manual.parties ~= nil and run.manual.parties[run.manual.playerPartyId or ""] or nil
-				local chargeOp = playerParty ~= nil and playerParty.entryChargeOperationId or nil
-				if type(chargeOp) == "string" and chargeOp ~= "" then pinSet[chargeOp] = true end
+			local wrapped = activeRun:GetData()
+			local run = type(wrapped) == "table" and wrapped.run or nil
+			-- PlayerRunStateComponent:GetData() returns the whole persisted wrapper; the active run
+			-- lives under .run and its refundable charge under .run.entryChargeOperationId, with the
+			-- manual layout (holding parties and their own charge refs) under .run.manual.
+			if type(run) == "table" then
+				local manual = run.manual
+				if type(manual) == "table" then
+					local playerParty = manual.parties ~= nil and manual.parties[manual.playerPartyId or ""] or nil
+					local chargeOp = playerParty ~= nil and playerParty.entryChargeOperationId or nil
+					if type(chargeOp) == "string" and chargeOp ~= "" then pinSet[chargeOp] = true end
+				end
 				local runCharge = run.entryChargeOperationId
 				if type(runCharge) == "string" and runCharge ~= "" then pinSet[runCharge] = true end
 			end

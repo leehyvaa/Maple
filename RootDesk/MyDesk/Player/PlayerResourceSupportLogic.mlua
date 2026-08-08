@@ -175,45 +175,44 @@ script PlayerResourceSupportLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table SupportEnforceByteWatermark(table data, integer warnBytes, table pinSet)
-		-- Second line of defense: trims oldest unpinned applied receipts until the encoded payload
-		-- drops under the stored-domain warning watermark. Pinned receipts are never evicted.
+		-- Second line of defense: removes the oldest evictable unpinned applied receipt until the
+		-- encoded payload drops under the stored-domain warning watermark. If no unpinned receipt
+		-- can be evicted, it emits a single LEDGER_PINNED_OVER_LIMIT warning and stops immediately.
 		if data == nil or type(data.appliedOps) ~= "table" or warnBytes == nil or warnBytes < 1 then
 			return { ok = true, changed = false }
 		end
-		local normalized = self:SupportBuildOrderIndex(data.appliedOpOrder)
-		local order = normalized.order
 		local trimmed = false
 		local guard = 0
-		local noEvictable = false
-		while #order > 1 and guard < 5000 and not noEvictable do
+		while guard < 5000 do
 			guard += 1
 			local encoded = self:SupportEncodePayload(data)
 			if string.len(encoded) < warnBytes then
 				break
 			end
-			local expired = table.remove(order, 2)
-			if expired == nil then break end
-			if type(data.appliedOps) ~= "table" then break end
-			if pinSet ~= nil and pinSet[expired] == true then
-				-- Pinned receipts may not be evicted; move to tail and keep scanning others.
-				if #order <= 2 then
-					table.insert(order, 2, expired)
-					noEvictable = true
-				else
-					table.insert(order, expired)
+			-- Find the first evictable (unpinned) receipt in FIFO order.
+			local evictIndex = nil
+			local order = type(data.appliedOpOrder) == "table" and data.appliedOpOrder or {}
+			for index = 2, #order do
+				local candidate = order[index]
+				if candidate ~= "__ORDER_SENTINEL__" and data.appliedOps[candidate] ~= nil
+					and not ((pinSet ~= nil and pinSet[candidate] == true)
+						or self:SupportIsPinnedReceipt(candidate)) then
+					evictIndex = index
+					break
 				end
-			else
-				data.appliedOps[expired] = nil
-				if type(data.energySpendAmounts) == "table" then data.energySpendAmounts[expired] = nil end
-				if type(data.energyRefunds) == "table" then data.energyRefunds[expired] = nil end
+			end
+			if evictIndex == nil then
+				log_warning("DE-RESOURCE LEDGER_PINNED_OVER_LIMIT bytes="
+					.. tostring(string.len(self:SupportEncodePayload(data)))
+					.. " warn=" .. tostring(warnBytes))
+				break
+			end
+			local expired = table.remove(order, evictIndex)
+			if expired ~= nil then
+				self:SupportEvictAppliedReceipt(data, expired)
+				data.appliedOpOrder = order
 				trimmed = true
 			end
-		end
-		data.appliedOpOrder = order
-		if noEvictable and string.len(self:SupportEncodePayload(data)) >= warnBytes then
-			log_warning("DE-RESOURCE LEDGER_PINNED_OVER_LIMIT bytes="
-				.. tostring(string.len(self:SupportEncodePayload(data)))
-				.. " warn=" .. tostring(warnBytes))
 		end
 		return { ok = true, changed = trimmed, payloadJson = self:SupportEncodePayload(data) }
 	end
@@ -254,9 +253,29 @@ script PlayerResourceSupportLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method boolean SupportIsPinnedReceipt(string operationId)
+		-- Returns whether a receipt is intrinsically pinned. Trusted-entitlement receipts guard real
+		-- incremental deliveries (wallet / roster slots) against duplicate grants from arbitrary
+		-- re-delivery, so they are never evicted by count or byte trim.
+		return type(operationId) == "string" and string.sub(operationId, 1, 20) == "trusted-entitlement:"
+	end
+
+	@ExecSpace("ServerOnly")
+	method integer SupportEvictAppliedReceipt(table data, string operationId)
+		-- Removes one applied receipt and every auxiliary ledger row bound to the same operation
+		-- (energy spend amount and its refund mapping), so count trimming cannot orphan side data.
+		if type(data) ~= "table" or type(operationId) ~= "string" or operationId == "" then return 0 end
+		if type(data.appliedOps) == "table" then data.appliedOps[operationId] = nil end
+		if type(data.energySpendAmounts) == "table" then data.energySpendAmounts[operationId] = nil end
+		if type(data.energyRefunds) == "table" then data.energyRefunds[operationId] = nil end
+		return 1
+	end
+
+	@ExecSpace("ServerOnly")
 	method integer SupportIndexAppliedOperation(table data, string operationId, any value, table pinSet)
 		-- Records one idempotency receipt and immediately enforces the count budget, keeping
-		-- pinned receipts intact. The arbitrary value (boolean or string) is preserved verbatim.
+		-- pinned receipts intact. Trusted-entitlement receipts are intrinsically pinned regardless
+		-- of the caller-provided pinSet so mutation-time trimming never drops them.
 		if data == nil or type(data.appliedOps) ~= "table" then return 0 end
 		if value == nil then value = true end
 		if data.appliedOps[operationId] == nil then
@@ -268,36 +287,35 @@ script PlayerResourceSupportLogic extends Logic
 		end
 		local limit = self:SupportGetResourceOperationLimit()
 		if limit < 1 then return 0 end
-		local pinned = {}
-		local unpinned = {}
+		-- Walk the ledger oldest→newest, keeping pinned receipts and evicting unpinned past budget.
+		local keptOrder = { "__ORDER_SENTINEL__" }
+		local pinnedTail = {}
+		local unpinnedCount = 0
+		local removed = 0
 		for _, existing in ipairs(data.appliedOpOrder) do
 			if existing ~= "__ORDER_SENTINEL__" and data.appliedOps[existing] ~= nil then
-				if pinSet ~= nil and pinSet[existing] == true then
-					pinned[existing] = true
+				local pinned = (pinSet ~= nil and pinSet[existing] == true)
+					or self:SupportIsPinnedReceipt(existing)
+				if pinned then
+					pinnedTail[existing] = true
+				elseif unpinnedCount < limit then
+					table.insert(keptOrder, existing)
+					unpinnedCount += 1
 				else
-					table.insert(unpinned, existing)
+					removed += self:SupportEvictAppliedReceipt(data, existing)
 				end
 			end
 		end
-		local removed = 0
-		while #unpinned > limit do
-			local expired = table.remove(unpinned, 1)
-			if expired ~= nil then
-				data.appliedOps[expired] = nil
-				removed += 1
-			end
-		end
-		local rebuilt = { "__ORDER_SENTINEL__" }
-		for _, id in ipairs(unpinned) do table.insert(rebuilt, id) end
-		for id, _ in pairs(pinned) do table.insert(rebuilt, id) end
-		data.appliedOpOrder = rebuilt
+		for id, _ in pairs(pinnedTail) do table.insert(keptOrder, id) end
+		data.appliedOpOrder = keptOrder
 		return removed
 	end
 
 	@ExecSpace("ServerOnly")
 	method table SupportNormalizeAppliedLedger(table data, table pinSet)
-		-- Normalizes the resource appliedOps ledger: reconciles order/map, drops unpinned
-		-- receipts past the count budget, and preserves arbitrary receipt values.
+		-- Normalizes the resource appliedOps ledger: reconciles order/map, preserves FIFO order,
+		-- drops unpinned receipts past the count budget together with their auxiliary ledger rows,
+		-- and reports the true changed flag so the save boundary re-persists a repaired payload.
 		if data == nil then return { ok = true, changed = false } end
 		if type(data.appliedOps) ~= "table" then
 			data.appliedOps = { schemaVersion = 1 }
@@ -307,73 +325,74 @@ script PlayerResourceSupportLogic extends Logic
 		if type(data.appliedOps.schemaVersion) ~= "number" then
 			data.appliedOps.schemaVersion = 1
 		end
-		local pinnedInOrder = {}
-		local seenOrder = {}
-		for _, existing in ipairs(type(data.appliedOpOrder) == "table" and data.appliedOpOrder or {}) do
-			if existing ~= "__ORDER_SENTINEL__" and data.appliedOps[existing] ~= nil and seenOrder[existing] ~= true then
-				seenOrder[existing] = true
-				if pinSet ~= nil and pinSet[existing] == true then
-					pinnedInOrder[existing] = true
-				end
-			end
+		local sourceOrder = type(data.appliedOpOrder) == "table" and data.appliedOpOrder or {}
+		local seenInOrder = {}
+		for _, existing in ipairs(sourceOrder) do
+			if existing ~= "__ORDER_SENTINEL__" then seenInOrder[existing] = true end
 		end
-		-- Reconcile any map keys that are completely missing from the order (e.g. v3 payloads).
-		local mapKeys = {}
+		-- Newly discovered map keys (e.g. v3 payloads) append deterministically after survived order.
+		local missing = {}
 		for operationId, _ in pairs(data.appliedOps) do
-			if operationId ~= "schemaVersion" and seenOrder[operationId] ~= true then
-				mapKeys[operationId] = true
-				if pinSet ~= nil and pinSet[operationId] == true then
-					pinnedInOrder[operationId] = true
-				end
+			if operationId ~= "schemaVersion" and seenInOrder[operationId] ~= true then
+				table.insert(missing, operationId)
 			end
 		end
+		table.sort(missing)
 		local limit = self:SupportGetResourceOperationLimit()
-		local unpinned = {}
-		for existing, _ in pairs(seenOrder) do
-			if pinSet == nil or pinSet[existing] ~= true then table.insert(unpinned, existing) end
-		end
-		for operationId, _ in pairs(mapKeys) do
-			if pinSet == nil or pinSet[operationId] ~= true then table.insert(unpinned, operationId) end
-		end
-		local changed = false
-		if limit >= 1 then
-			table.sort(mapKeys)
-			local fresh = {}
-			for _, id in ipairs(unpinned) do
-				if mapKeys[id] == true then -- newly discovered: keep toward front deterministically
-					table.insert(fresh, id)
-				end
-			end
-			-- Preserve prior order for existing unpinned, then rebuild deterministically.
-			local oldUnpinned = {}
-			for _, id in ipairs(unpinned) do
-				if mapKeys[id] ~= true then table.insert(oldUnpinned, id) end
-			end
-			local orderedUnpinned = {}
-			for _, id in ipairs(oldUnpinned) do table.insert(orderedUnpinned, id) end
-			table.sort(fresh)
-			for _, id in ipairs(fresh) do table.insert(orderedUnpinned, id) end
-			while #orderedUnpinned > limit do
-				local expired = table.remove(orderedUnpinned, 1)
-				if expired ~= nil then data.appliedOps[expired] = nil; changed = true end
-			end
-			unpinned = orderedUnpinned
-		end
-		-- Rebuild order: unpinned (FIFO, oldest-front) then pinned, preserving pinned survival.
 		local rebuilt = { "__ORDER_SENTINEL__" }
-		for _, id in ipairs(unpinned) do table.insert(rebuilt, id) end
-		if pinSet ~= nil then
-			for operationId, _ in pairs(data.appliedOps) do
-				if operationId ~= "schemaVersion" and pinSet[operationId] == true
-					and pinnedInOrder[operationId] ~= true then
-					pinnedInOrder[operationId] = true
-					changed = true
+		local pinnedTail = {}
+		local unpinnedCount = 0
+		for _, existing in ipairs(sourceOrder) do
+			if existing ~= "__ORDER_SENTINEL__" and data.appliedOps[existing] ~= nil then
+				local pinned = (pinSet ~= nil and pinSet[existing] == true)
+					or self:SupportIsPinnedReceipt(existing)
+				if pinned then
+					pinnedTail[existing] = true
+				elseif limit < 1 or unpinnedCount < limit then
+					table.insert(rebuilt, existing)
+					unpinnedCount += 1
+				else
+					self:SupportEvictAppliedReceipt(data, existing)
 				end
 			end
-			for id, _ in pairs(pinnedInOrder) do table.insert(rebuilt, id) end
 		end
+		-- Append deterministic missing keys (respecting budget / pin).
+		for _, existing in ipairs(missing) do
+			if data.appliedOps[existing] ~= nil then
+				local pinned = (pinSet ~= nil and pinSet[existing] == true)
+					or self:SupportIsPinnedReceipt(existing)
+				if pinned then
+					pinnedTail[existing] = true
+				elseif limit < 1 or unpinnedCount < limit then
+					table.insert(rebuilt, existing)
+					unpinnedCount += 1
+				else
+					self:SupportEvictAppliedReceipt(data, existing)
+				end
+			end
+		end
+		-- Any pinned receipt not yet in order (re-pinned on a later pass) is preserved.
+		for operationId, _ in pairs(data.appliedOps) do
+			if operationId ~= "schemaVersion" then
+				local pinned = (pinSet ~= nil and pinSet[operationId] == true)
+					or self:SupportIsPinnedReceipt(operationId)
+				if pinned then pinnedTail[operationId] = true end
+			end
+		end
+		for id, _ in pairs(pinnedTail) do table.insert(rebuilt, id) end
+		local changed = not self:SameOrder(data.appliedOpOrder, rebuilt)
 		data.appliedOpOrder = rebuilt
 		return { ok = true, changed = changed }
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean SameOrder(table first, table second)
+		-- Evaluates same order without presentation side effects.
+		if #first ~= #second then return false end
+		for index, value in ipairs(first) do
+			if second[index] ~= value then return false end
+		end
+		return true
 	end
 
 	@ExecSpace("ServerOnly")

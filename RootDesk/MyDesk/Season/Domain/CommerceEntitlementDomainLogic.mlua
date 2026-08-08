@@ -66,7 +66,7 @@ script CommerceEntitlementDomainLogic extends Logic
 			return { ok = false, code = "RESOURCE_LOW_exploration_accelerator", mutated = false, job = job }
 		end
 		resourceData.wallet.exploration_accelerator -= 1
-		resourceData.appliedOps["auto-accelerator:" .. operationId] = true
+		_PlayerResourceSupportLogic:SupportIndexAppliedOperation(resourceData, "auto-accelerator:" .. operationId, true, nil)
 		resourceData.dataVersion = (resourceData.dataVersion or 1) + 1
 		job.completeAtUtcMs = nowUtcMs
 		job.state = "CLAIMABLE"
@@ -541,7 +541,7 @@ script CommerceEntitlementDomainLogic extends Logic
 			data.convenience.cosmetics[cosmeticId] = true
 		end
 		data.convenience.selectedHomeCosmeticId = cosmeticId
-		data.appliedOps[key] = true
+		_PlayerResourceSupportLogic:SupportIndexAppliedOperation(data, key, true, nil)
 		data.dataVersion = (data.dataVersion or 1) + 1
 		return { ok = true, code = "OK", mutated = true, duplicate = false, selectedId = cosmeticId,
 			displayName = item.displayName, unlockedNow = not unlocked, cost = unlocked and 0 or item.cost }
