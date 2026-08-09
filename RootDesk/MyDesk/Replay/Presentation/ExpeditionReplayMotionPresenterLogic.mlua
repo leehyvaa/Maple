@@ -147,20 +147,24 @@ script ExpeditionReplayMotionPresenterLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void PositionUnitHUD(table context, string unitId)
-		-- Keeps HP and monster-name overlays aligned with their moving unit.
+		-- Keeps world HP and monster-name overlays aligned with their moving unit.
 		local unit = self:GetUnitEntity(context, unitId)
-		local hp = self:GetUnitHPBar(context, unitId)
-		if not isvalid(unit) or not isvalid(hp) then
+		if not isvalid(unit) then
 			return
 		end
 		local p = unit.UITransformComponent.anchoredPosition
-		local authoredOffset = self:IsMonsterUnit(unitId)
-			and self:Rule("MONSTER_HP_FEET_OFFSET") or self:Rule("PARTY_HP_FEET_OFFSET")
-		-- Both avatar and monster UI entities use a bottom pivot. Keep the bar directly below
-		-- that feet baseline instead of applying the legacy large portrait-space offsets.
-		local barHeight = hp.UITransformComponent.RectSize.y
-		local feetOffset = math.min(authoredOffset, math.max(8, barHeight / 2 + 4))
-		hp.UITransformComponent.anchoredPosition = Vector2(p.x, p.y - feetOffset)
+		if _ExpeditionReplayUnitViewLogic:ShouldShowWorldHp(context, unitId) then
+			local hp = self:GetUnitHPBar(context, unitId)
+			if isvalid(hp) then
+				local authoredOffset = self:IsMonsterUnit(unitId)
+					and self:Rule("MONSTER_HP_FEET_OFFSET") or self:Rule("PARTY_HP_FEET_OFFSET")
+				-- Both avatar and monster UI entities use a bottom pivot. Keep the bar directly below
+				-- that feet baseline instead of applying the legacy large portrait-space offsets.
+				local barHeight = hp.UITransformComponent.RectSize.y
+				local feetOffset = math.min(authoredOffset, math.max(8, barHeight / 2 + 4))
+				hp.UITransformComponent.anchoredPosition = Vector2(p.x, p.y - feetOffset)
+			end
+		end
 		local nameText = self:GetMonsterNameText(context, unitId)
 		if nameText ~= nil then
 			nameText.Entity.UITransformComponent.anchoredPosition = Vector2(p.x,

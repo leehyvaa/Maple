@@ -181,6 +181,7 @@ script HeadlessCombatEffectLogic extends Logic
 			magnitudeBp = basisPoints + magnitudeBp
 		end
 		local existing = target.statuses[effect.statusId]
+		local hadStatus = existing ~= nil
 		if existing == nil or magnitudeBp >= (existing.magnitudeBp or 0) then
 			target.statuses[effect.statusId] = { id = effect.statusId, expireTick = tick + duration,
 				tickInterval = effect.tickInterval or 0, nextTick = tick + (effect.tickInterval or duration),
@@ -191,13 +192,16 @@ script HeadlessCombatEffectLogic extends Logic
 		if effect.statusId == "VULNERABLE" then
 			target.vulnerableBp = math.max(target.vulnerableBp or basisPoints, magnitudeBp)
 		end
-		_HeadlessCombatResultLogic:PushCue(cues,
-			{ type = "STATUS_ADD",
-			tick = tick,
-			sourceId = source.id,
-			targetId = target.id,
-			statusId = effect.statusId,
-			expireTick = tick + duration })
+		-- Skip presentation-noop re-ADD when the target already carries this statusId.
+		if not hadStatus then
+			_HeadlessCombatResultLogic:PushCue(cues,
+				{ type = "STATUS_ADD",
+				tick = tick,
+				sourceId = source.id,
+				targetId = target.id,
+				statusId = effect.statusId,
+				expireTick = tick + duration })
+		end
 	end
 
 	@ExecSpace("ServerOnly")

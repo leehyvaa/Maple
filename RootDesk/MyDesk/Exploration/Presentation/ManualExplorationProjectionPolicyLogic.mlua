@@ -389,4 +389,58 @@ script ManualExplorationProjectionPolicyLogic extends Logic
 			presentationNodes = clientPresentationNodes, presentationEdges = clientPresentationEdges } }
 	end
 
+	@ExecSpace("ServerOnly")
+	method table BuildPlayerMemberHud(table party, table hpMembers)
+		-- Builds the ordered player portrait HUD projection consumed by PartyStatusHudUI.
+		local rows = {}
+		local snapshots = type(party) == "table" and (party.snapshots or {}) or {}
+		for _, hpRow in ipairs(hpMembers or {}) do
+			if type(hpRow) == "table" then
+				local memberIndex = math.floor(hpRow.memberIndex or 0)
+				local snapshot = snapshots[memberIndex]
+				local injurySeverity = "NONE"
+				local appearance = nil
+				if type(snapshot) == "table" then
+					injurySeverity = string.upper(snapshot.injurySeverity or "NONE")
+					local equipment = snapshot.equipmentBonuses or {}
+					local appearanceCode = _AppearanceCodeLogic:EnsureCode(snapshot)
+					appearance = _AvatarEquipmentAppearanceLogic:BuildWithWeaponTemplate(
+						_AppearanceCodeLogic:Decode(appearanceCode),
+						snapshot.templateId or "",
+						equipment.weaponTemplateId or snapshot.weaponTemplateId or "")
+				end
+				table.insert(rows, {
+					memberIndex = memberIndex,
+					hpBp = math.floor(hpRow.hpBp or 0),
+					hpPercent = hpRow.hpPercent or 0,
+					injurySeverity = injurySeverity,
+					appearance = appearance,
+					statusRefs = { schemaVersion = 1 }
+				})
+			end
+		end
+		return { schemaVersion = 1, rows = rows }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildRivalHudPercentOnly(table otherParty)
+		-- Builds a percent-only rival HUD without appearance or injury disclosure.
+		local hpSummary = _ExplorationPartyHpDomainLogic:BuildOrderedMemberHpSummary(otherParty)
+		local rows = {}
+		if hpSummary.ok then
+			for _, hpRow in ipairs(hpSummary.members or {}) do
+				if type(hpRow) == "table" then
+					table.insert(rows, {
+						memberIndex = math.floor(hpRow.memberIndex or 0),
+						hpBp = math.floor(hpRow.hpBp or 0),
+						hpPercent = hpRow.hpPercent or 0
+					})
+				end
+			end
+		else
+			log_error("DE-HUD RIVAL_HP_PROJECTION_FAILED code=" .. tostring(hpSummary.code))
+		end
+		return { schemaVersion = 1, healthVisibility = "PERCENT_ONLY", rows = rows }
+	end
+
 end

@@ -168,6 +168,13 @@ script ManualExplorationMapGraphPresenterLogic extends Logic
 		view.Manual.currentNodeType = header.currentNodeType
 		view.MoveTargets = header.moves
 		_ManualExplorationMapPresenterLogic:ApplyHeader(header, view.TitleText, view.StatusText, view.GaugeText)
+		-- Large Window/Title stays authored Enable=false; ThemeBadge shows dungeon map name.
+		if isvalid(view.TitleText) and isvalid(view.TitleText.Entity) then
+			view.TitleText.Entity.Enable = false
+		end
+		if isvalid(view.ThemeBadgeText) then
+			view.ThemeBadgeText.Text = tostring(header.dungeonName or "")
+		end
 		view:RenderContextActions(header.currentNodeType)
 		if view.MarkerTimerId == 0 and isvalid(view.PartyMarker) then
 			local cameraNodeId = party.nodeId
@@ -212,6 +219,9 @@ script ManualExplorationMapGraphPresenterLogic extends Logic
 		-- This also restores stale node buttons after MoveToNode without reopening commands behind the overlay.
 		view:SetRunInteractionEnabled(view.RequestPhase == "IDLE")
 		if view.InventoryOpen then _ManualExplorationProjectionPolicyLogic:SupportRefreshInventory(view) end
+		if party ~= nil then
+			_PartyStatusHudUILogic:PresentManual(party)
+		end
 		log("DE-MANUAL NODE_INPUT_READY current="
 			.. party.nodeId
 			.. " type="

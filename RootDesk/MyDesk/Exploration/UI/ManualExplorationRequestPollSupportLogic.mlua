@@ -192,16 +192,24 @@ script ManualExplorationRequestPollSupportLogic extends Logic
 				-- Invokes ChooseSquadEncounter with the value captured for this button.
 				view:ChooseSquadEncounter("RETREAT")
 			end)
-		view.Handlers.nodeFunctionChoiceYes = view.NodeFunctionChoiceYesButton.Entity:ConnectEvent(ButtonClickEvent,
-			function()
-				-- Invokes ChooseNodeFunctionChoice with the value captured for this button.
-				view:ChooseNodeFunctionChoice("USE")
-			end)
-		view.Handlers.nodeFunctionChoiceNo = view.NodeFunctionChoiceNoButton.Entity:ConnectEvent(ButtonClickEvent,
-			function()
-				-- Invokes ChooseNodeFunctionChoice with the value captured for this button.
-				view:ChooseNodeFunctionChoice("SKIP")
-			end)
+		if isvalid(view.NodeFunctionChoiceYesButton) and isvalid(view.NodeFunctionChoiceYesButton.Entity) then
+			view.Handlers.nodeFunctionChoiceYes = view.NodeFunctionChoiceYesButton.Entity:ConnectEvent(ButtonClickEvent,
+				function()
+					-- Invokes ChooseNodeFunctionChoice with the value captured for this button.
+					view:ChooseNodeFunctionChoice("USE")
+				end)
+		else
+			log_error("DE-MANUAL UI_BINDING_MISSING NodeFunctionChoiceYesButton")
+		end
+		if isvalid(view.NodeFunctionChoiceNoButton) and isvalid(view.NodeFunctionChoiceNoButton.Entity) then
+			view.Handlers.nodeFunctionChoiceNo = view.NodeFunctionChoiceNoButton.Entity:ConnectEvent(ButtonClickEvent,
+				function()
+					-- Invokes ChooseNodeFunctionChoice with the value captured for this button.
+					view:ChooseNodeFunctionChoice("SKIP")
+				end)
+		else
+			log_error("DE-MANUAL UI_BINDING_MISSING NodeFunctionChoiceNoButton")
+		end
 		_ManualExplorationMiniGameControllerLogic:WireTouchHandlers(view)
 	end
 
@@ -395,6 +403,7 @@ script ManualExplorationRequestPollSupportLogic extends Logic
 		self:SupportClearNodeHandlers(sessionKey)
 		_ManualExplorationProjectionPolicyLogic:SupportCloseInventory(view)
 		view:ResetTransientPresentation("RESET_SESSION")
+		_PartyStatusHudUILogic:Release("RESET_SESSION")
 		view:ClearPollTimer()
 		view:StopAutoReplayTimer()
 		view.SessionActive = false
@@ -411,6 +420,7 @@ script ManualExplorationRequestPollSupportLogic extends Logic
 
 		-- Clears the automatic observer timer as well as ordinary manual presentation timers.
 		view:ResetTransientPresentation("END_PLAY")
+		_PartyStatusHudUILogic:Release("END_PLAY")
 		view:ClearPollTimer()
 		view:StopAutoReplayTimer()
 		view.SessionActive = false
@@ -543,6 +553,7 @@ script ManualExplorationRequestPollSupportLogic extends Logic
 
 		-- Closes the owning client UI surface.
 		view:ResetTransientPresentation("CLOSE")
+		_PartyStatusHudUILogic:Release("CLOSE")
 		view:ClearPollTimer()
 		view.SessionActive = false
 		view.RequestPhase = "IDLE"

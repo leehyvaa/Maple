@@ -67,6 +67,20 @@ script ExpeditionReplaySpawnPresenterLogic extends Logic
 		local size = Vector2(self:Rule("REPLAY_AVATAR_WIDTH"), self:Rule("REPLAY_AVATAR_HEIGHT"))
 		_ExpeditionReplayMotionPresenterLogic:SetAvatarTransform(avatar,
 			Vector2(0, context.battleGroundY), size)
+		local memberIndex = 0
+		local unitId = cue.unitId or ""
+		if unitId == "M01" then
+			memberIndex = 1
+		elseif unitId == "M02" then
+			memberIndex = 2
+		elseif unitId == "M03" then
+			memberIndex = 3
+		end
+		local currentHp = cue.currentHp or cue.maxHp or 1
+		local maxHp = cue.maxHp or currentHp
+		if memberIndex > 0 then
+			_PartyStatusHudUILogic:PresentRivalReplaySpawn(memberIndex, appearance, currentHp, maxHp)
+		end
 		local replayGeneration = context.replayGeneration or 0
 		_AvatarAppearanceUILogic:PreloadAppearance(appearance, function(loaded)
 			if not _ExpeditionReplayCuePresenterLogic:IsReplayGenerationCurrent(context, replayGeneration) then
@@ -79,8 +93,10 @@ script ExpeditionReplaySpawnPresenterLogic extends Logic
 			end
 			_AvatarAppearanceUILogic:Apply(avatar, appearance)
 			avatar.Enable = context.hideOpponentsForIntro ~= true
-			if isvalid(hp) then
+			if _ExpeditionReplayUnitViewLogic:ShouldShowWorldHp(context, cue.unitId) and isvalid(hp) then
 				hp.Enable = context.hideOpponentsForIntro ~= true
+			elseif isvalid(hp) then
+				hp.Enable = false
 			end
 			_ExpeditionReplayMotionPresenterLogic:SetFacing(context, cue.unitId, false)
 			_ExpeditionReplayMotionPresenterLogic:PlayIdleMotion(context, cue.unitId)
@@ -136,8 +152,10 @@ script ExpeditionReplaySpawnPresenterLogic extends Logic
 		end
 		local revealImmediately = context.hideOpponentsForIntro ~= true
 		entity.Enable = revealImmediately
-		if isvalid(hp) then
+		if _ExpeditionReplayUnitViewLogic:ShouldShowWorldHp(context, cue.unitId) and isvalid(hp) then
 			hp.Enable = revealImmediately
+		elseif isvalid(hp) then
+			hp.Enable = false
 		end
 		local nameText = _ExpeditionReplayMotionPresenterLogic:GetMonsterNameText(context, cue.unitId)
 		if nameText ~= nil then

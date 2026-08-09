@@ -36,16 +36,19 @@ script HeadlessCombatResultLogic extends Logic
 		-- No replay presenter branch consumes these; they exist purely as desync-debug evidence.
 		-- `EMIT_EVIDENCE_CUES` gates them off by default so the replay payload carries only cues
 		-- something actually plays back. Turn the flag on to reproduce a reported desync.
-		return cueType == "STATE" or cueType == "ATTACK_BOX" or cueType == "STATUS_ADD"
-			or cueType == "STATUS_EXPIRE" or cueType == "IFRAME_BLOCK" or cueType == "MISS"
+		-- STATUS_ADD / STATUS_EXPIRE / STATUS_DISPEL feed Party Status HUD and stay in the payload.
+		return cueType == "STATE" or cueType == "ATTACK_BOX"
+			or cueType == "IFRAME_BLOCK" or cueType == "MISS"
 	end
 
 	@ExecSpace("ServerOnly")
 	method boolean IsPresentationOnlyCue(string cueType)
-		-- Presentation-only cues carry motion and pose polish. Dropping them degrades smoothness but
+		-- Presentation-only cues carry motion/status polish. Dropping them degrades smoothness but
 		-- never changes the authoritative outcome, so they yield the budget tail to DAMAGE/DEATH/END.
 		return cueType == "MOVE_TO" or cueType == "MOVE_SAMPLE" or cueType == "CHASE_TARGET"
 			or cueType == "DETECT"
+			or cueType == "STATUS_ADD" or cueType == "STATUS_EXPIRE" or cueType == "STATUS_DISPEL"
+			or cueType == "SHIELD_ADD" or cueType == "SHIELD_EXPIRE"
 			or self:IsEvidenceOnlyCue(cueType)
 	end
 

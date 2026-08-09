@@ -325,6 +325,15 @@ script PlayerRunStateComponent extends Component
 		if manual ~= nil then
 			nodeFunction = _ManualExplorationNodeDomainLogic:GetNodeFunctionStatus(manual, party, party.nodeId)
 		end
+		local memberHud = _ManualExplorationProjectionPolicyLogic:BuildPlayerMemberHud(party, hpSummary.members)
+		local pendingEncounter = self:ProjectClientEncounter(party.pendingEncounter)
+		if pendingEncounter ~= nil and pendingEncounter.kind == "SQUAD"
+			and type(manual) == "table" and type(manual.parties) == "table" then
+			local otherParty = manual.parties[pendingEncounter.otherPartyId or ""]
+			if type(otherParty) == "table" then
+				pendingEncounter.rivalHud = _ManualExplorationProjectionPolicyLogic:BuildRivalHudPercentOnly(otherParty)
+			end
+		end
 		return {
 			partyId = party.partyId or "", ownerKind = party.ownerKind or "PLAYER", sourceKind = party.sourceKind or "PLAYER",
 			nodeId = party.nodeId or "", lastNodeId = party.lastNodeId or "",
@@ -335,11 +344,12 @@ script PlayerRunStateComponent extends Component
 			commandIndex = party.commandIndex or 0,
 			revealAdjacentLinkRisk = party.revealAdjacentLinkRisk == true,
 			hpPercent = hpSummary.averageMemberHpPercent, averageMemberHpPercent = hpSummary.averageMemberHpPercent,
-			memberHpSummary = hpSummary.members, exhaustionCount = party.exhaustionCount or 0, knowledge = party.knowledge or 0,
+			memberHpSummary = hpSummary.members, memberHud = memberHud,
+			exhaustionCount = party.exhaustionCount or 0, knowledge = party.knowledge or 0,
 			allianceId = party.allianceId or "", visionRadius = party.visionRadius
 				or _ExplorationRuleCatalogLogic:GetInteger("MANUAL_CLIENT_DEFAULT_VISION_RADIUS"),
 			pendingActivity = self:ProjectClientPendingActivity(party.pendingActivity),
-			pendingEncounter = self:ProjectClientEncounter(party.pendingEncounter),
+			pendingEncounter = pendingEncounter,
 			cargo = self:ProjectClientCargo(party),
 			deferredNodeFunction = party.deferredNodeFunction == true, bossEngaged = party.bossEngaged == true,
 			deferredNodeId = party.deferredNodeId or "",

@@ -1,0 +1,349 @@
+@Logic
+script PartyStatusHudPresenterLogic extends Logic
+
+	@ExecSpace("ClientOnly")
+	method void OnBeginPlay()
+		-- Confirms the client-only entity mutator for party status HUD is available.
+		log("DE-ARCH PARTY_STATUS_HUD_PRESENTER_READY")
+	end
+
+	@ExecSpace("ClientOnly")
+	method string MemberRootPath(string side, integer index)
+		-- Builds the absolute UI path for one member card.
+		local rootName = side == "rival" and "RivalPartyRoot" or "PlayerPartyRoot"
+		return "/ui/PartyStatusHudUI/ScreenRoot/" .. rootName .. "/Member" .. tostring(index)
+	end
+
+	@ExecSpace("ClientOnly")
+	method any GetEntity(string path)
+		-- Resolves one UI entity by absolute path.
+		return _EntityService:GetEntityByPath(path)
+	end
+
+	@ExecSpace("ClientOnly")
+	method string AppearanceSignature(table appearance)
+		-- Builds a stable signature so unchanged costumes skip Apply.
+		if type(appearance) ~= "table" then
+			return ""
+		end
+		return tostring(appearance.bodyRuid or "")
+			.. "|" .. tostring(appearance.hairRuid or "")
+			.. "|" .. tostring(appearance.faceRuid or "")
+			.. "|" .. tostring(appearance.coatRuid or "")
+			.. "|" .. tostring(appearance.longcoatRuid or "")
+			.. "|" .. tostring(appearance.pantsRuid or "")
+			.. "|" .. tostring(appearance.shoesRuid or "")
+			.. "|" .. tostring(appearance.oneHandRuid or "")
+			.. "|" .. tostring(appearance.twoHandRuid or "")
+			.. "|" .. tostring(appearance.capRuid or "")
+			.. "|" .. tostring(appearance.capeRuid or "")
+			.. "|" .. tostring(appearance.gloveRuid or "")
+			.. "|" .. tostring(appearance.subWeaponRuid or "")
+	end
+
+	@ExecSpace("ClientOnly")
+	method string SlotKey(string side, integer index)
+		-- Builds the façade table key for one member slot.
+		return tostring(side) .. ":" .. tostring(index)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ApplyPortraitFraming(string side, integer index)
+		-- Reapplies bust framing every present; Maker resets authored UIScale on play.
+		local avatar = self:GetEntity(self:MemberRootPath(side, index) .. "/PortraitFrame/PortraitMask/Avatar")
+		if not isvalid(avatar) or avatar.UITransformComponent == nil then
+			return
+		end
+		local scaleBp = _PartyStatusHudPresentationCatalogLogic:GetInteger("AVATAR_UI_SCALE_BP")
+		local xOffset = _PartyStatusHudPresentationCatalogLogic:GetInteger("AVATAR_X_OFFSET")
+		local yOffset = _PartyStatusHudPresentationCatalogLogic:GetInteger("AVATAR_Y_OFFSET")
+		local width = _PartyStatusHudPresentationCatalogLogic:GetInteger("AVATAR_WIDTH")
+		local height = _PartyStatusHudPresentationCatalogLogic:GetInteger("AVATAR_HEIGHT")
+		-- Force float divide; integer 3800/10000 would truncate to 0 in mlua.
+		local scale = scaleBp * 0.0001
+		if scale < 0.05 then
+			scale = 1.0
+		end
+		avatar.UITransformComponent.Pivot = Vector2(0.5, 0.5)
+		avatar.UITransformComponent.anchoredPosition = Vector2(xOffset, yOffset)
+		avatar.UITransformComponent.RectSize = Vector2(width, height)
+		avatar.UITransformComponent.UIScale = Vector3(scale, scale, 1)
+		if avatar.AvatarGUIRendererComponent ~= nil then
+			avatar.AvatarGUIRendererComponent.PreserveAvatar = PreserveSpriteType.None
+			-- Portrait strip is a still bust; PlayRate 0 freezes idle/body animation.
+			avatar.AvatarGUIRendererComponent.PlayRate = 0
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ApplyAvatar(string side, integer index, table appearance, integer generation, any viewIn)
+		-- Preloads then applies avatar appearance with generation and latest-request signature guards.
+		local view = viewIn
+		if view == nil or type(appearance) ~= "table" then
+			return
+		end
+		local avatar = self:GetEntity(self:MemberRootPath(side, index) .. "/PortraitFrame/PortraitMask/Avatar")
+		if not isvalid(avatar) then
+			return
+		end
+		self:ApplyPortraitFraming(side, index)
+		local sig = self:AppearanceSignature(appearance)
+		local key = self:SlotKey(side, index)
+		if view.LastAppearanceSig == nil then
+			view.LastAppearanceSig = {}
+		end
+		if view.RequestedAppearanceSig == nil then
+			view.RequestedAppearanceSig = {}
+		end
+		if view.LastAppearanceSig[key] == sig then
+			view.RequestedAppearanceSig[key] = sig
+			return
+		end
+		view.RequestedAppearanceSig[key] = sig
+		local capturedGeneration = generation
+		local capturedSide = side
+		local capturedIndex = index
+		local capturedSig = sig
+		_AvatarAppearanceUILogic:PreloadAppearances({ appearance }, function(ok)
+			if capturedGeneration ~= view.SessionGeneration then
+				return
+			end
+			if view.RequestedAppearanceSig == nil or view.RequestedAppearanceSig[key] ~= capturedSig then
+				return
+			end
+			if ok ~= true then
+				return
+			end
+			local liveAvatar = self:GetEntity(self:MemberRootPath(capturedSide, capturedIndex)
+				.. "/PortraitFrame/PortraitMask/Avatar")
+			if not isvalid(liveAvatar) then
+				return
+			end
+			_AvatarAppearanceUILogic:Apply(liveAvatar, appearance)
+			self:ApplyPortraitFraming(capturedSide, capturedIndex)
+			view.LastAppearanceSig[key] = capturedSig
+		end)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ApplyHp(string side, integer index, integer hpBp)
+		-- Mutates HP fill width, danger color, and percent text for one member.
+		local clamped = math.max(0, math.min(10000, math.floor(hpBp or 0)))
+		local fill = self:GetEntity(self:MemberRootPath(side, index) .. "/HPBar/Fill")
+		local textEntity = self:GetEntity(self:MemberRootPath(side, index) .. "/HPBar/Text")
+		local fullWidth = _PartyStatusHudPresentationCatalogLogic:GetInteger("HP_FILL_WIDTH")
+		local dangerBp = _PartyStatusHudPresentationCatalogLogic:GetInteger("HP_DANGER_BP")
+		if isvalid(fill) and fill.UITransformComponent ~= nil then
+			local size = fill.UITransformComponent.RectSize
+			-- Float scale; integer fullWidth*clamped/10000 can truncate mid-combat updates oddly.
+			local fillWidth = fullWidth * (clamped * 0.0001)
+			fill.UITransformComponent.RectSize = Vector2(fillWidth, size.y)
+			if fill.SpriteGUIRendererComponent ~= nil then
+				if clamped <= dangerBp then
+					fill.SpriteGUIRendererComponent.Color = Color(1, 0.55, 0.12, 1)
+				else
+					fill.SpriteGUIRendererComponent.Color = Color(0.902, 0.122, 0.122, 1)
+				end
+			end
+		end
+		if isvalid(textEntity) and textEntity.TextGUIRendererComponent ~= nil then
+			textEntity.TextGUIRendererComponent.Text = _PartyStatusHudViewPolicyLogic:FormatHpText(clamped)
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ApplyInjury(string side, integer index, string severity)
+		-- Shows or hides the injury badge from localized party-hud copy.
+		local badge = self:GetEntity(self:MemberRootPath(side, index) .. "/InjuryBadge")
+		if not isvalid(badge) or badge.TextGUIRendererComponent == nil then
+			return
+		end
+		local normalized = string.upper(severity or "NONE")
+		if normalized == "LIGHT" then
+			badge.Enable = true
+			badge.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.partyhud.injury.light")
+		elseif normalized == "HEAVY" then
+			badge.Enable = true
+			badge.TextGUIRendererComponent.Text = _PresentationCopyCatalogLogic:Text("ui.partyhud.injury.heavy")
+		else
+			badge.Enable = false
+			badge.TextGUIRendererComponent.Text = ""
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ApplyStatuses(string side, integer index, table statusDtos, any viewIn)
+		-- Renders catalog-enriched status icons and wires per-slot tooltip handlers once.
+		local view = viewIn
+		local slotCount = _PartyStatusHudPresentationCatalogLogic:GetInteger("STATUS_SLOT_COUNT")
+		if slotCount < 1 then
+			slotCount = 4
+		end
+		local fallbackRuid = "be2df1ab4321430da2e24578b402f83a"
+		local statuses = {}
+		for _, dto in ipairs(statusDtos or {}) do
+			if type(dto) == "table" and type(dto.statusId) == "string" and dto.statusId ~= "" then
+				table.insert(statuses, dto)
+			end
+		end
+		if #statuses > slotCount then
+			log("DE-HUD STATUS_OVERFLOW count=" .. tostring(#statuses))
+		end
+		if view ~= nil then
+			if view.StatusHandlers == nil then
+				view.StatusHandlers = {}
+			end
+			if view.SlotStatusIds == nil then
+				view.SlotStatusIds = {}
+			end
+		end
+		for slot = 1, slotCount do
+			local slotEntity = self:GetEntity(self:MemberRootPath(side, index) .. "/StatusStrip/Slot" .. tostring(slot))
+			if isvalid(slotEntity) then
+				local handlerKey = self:SlotKey(side, index) .. ":slot" .. tostring(slot)
+				if view ~= nil and view.StatusHandlers[handlerKey] == nil then
+					local capturedKey = handlerKey
+					local enterHandler = slotEntity:ConnectEvent(UITouchEnterEvent, function(event)
+						local statusId = view.SlotStatusIds ~= nil and view.SlotStatusIds[capturedKey] or ""
+						if statusId == nil or statusId == "" then
+							return
+						end
+						local catalog = _PartyStatusHudPresentationCatalogLogic:GetStatus(statusId)
+						local titleKey = catalog ~= nil and (catalog.titleLocaleKey or "") or ""
+						local bodyKey = catalog ~= nil and (catalog.descriptionLocaleKey or "") or ""
+						local title = titleKey ~= "" and _PresentationCopyCatalogLogic:Text(titleKey) or statusId
+						local body = bodyKey ~= "" and _PresentationCopyCatalogLogic:Text(bodyKey) or ""
+						local touchPoint = event ~= nil and event.TouchPoint or nil
+						view.HoveredHandlerKey = capturedKey
+						self:ShowTooltip(view, title, body, touchPoint)
+						log("DE-HUD TOOLTIP status=" .. tostring(statusId))
+					end)
+					local exitHandler = slotEntity:ConnectEvent(UITouchExitEvent, function(event)
+						if view.HoveredHandlerKey == capturedKey then
+							view.HoveredHandlerKey = ""
+						end
+						self:HideTooltip(view)
+					end)
+					view.StatusHandlers[handlerKey] = {
+						enter = enterHandler,
+						exit = exitHandler,
+						entity = slotEntity
+					}
+				end
+				local dto = statuses[slot]
+				if dto ~= nil then
+					slotEntity.Enable = true
+					local icon = slotEntity:GetChildByName("Icon", false)
+					if isvalid(icon) then
+						icon.Enable = true
+						if icon.SpriteGUIRendererComponent ~= nil then
+							local ruid = _PartyStatusHudPresentationCatalogLogic:GetStatusIconRuid(dto.statusId)
+							if ruid == nil or ruid == "" then
+								ruid = fallbackRuid
+							end
+							icon.SpriteGUIRendererComponent.ImageRUID = DataRef(ruid)
+							if string.upper(dto.polarity or "") == "DEBUFF" then
+								icon.SpriteGUIRendererComponent.Color = Color(0.85, 0.25, 0.55, 1)
+							else
+								icon.SpriteGUIRendererComponent.Color = Color(0.25, 0.75, 0.45, 1)
+							end
+						end
+					end
+					if view ~= nil then
+						view.SlotStatusIds[handlerKey] = string.upper(dto.statusId)
+					end
+				else
+					slotEntity.Enable = false
+					local icon = slotEntity:GetChildByName("Icon", false)
+					if isvalid(icon) then
+						icon.Enable = false
+					end
+					if view ~= nil then
+						view.SlotStatusIds[handlerKey] = ""
+						if view.HoveredHandlerKey == handlerKey then
+							view.HoveredHandlerKey = ""
+							self:HideTooltip(view)
+						end
+					end
+				end
+			end
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void DisconnectStatusHandlers(any viewIn)
+		-- Tears down every status-slot touch handler stored on the façade.
+		local view = viewIn
+		if view == nil or view.StatusHandlers == nil then
+			return
+		end
+		for _, entry in pairs(view.StatusHandlers) do
+			if type(entry) == "table" and isvalid(entry.entity) then
+				if entry.enter ~= nil then
+					entry.entity:DisconnectEvent(UITouchEnterEvent, entry.enter)
+				end
+				if entry.exit ~= nil then
+					entry.entity:DisconnectEvent(UITouchExitEvent, entry.exit)
+				end
+			end
+		end
+		view.StatusHandlers = {}
+		view.HoveredHandlerKey = ""
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ApplyMemberRow(string side, integer index, table rowDto, integer generation, any viewIn)
+		-- Applies one projected member row onto the matching portrait card.
+		local view = viewIn
+		if type(rowDto) ~= "table" or index < 1 or index > 3 then
+			return
+		end
+		local card = self:GetEntity(self:MemberRootPath(side, index))
+		if isvalid(card) then
+			card.Enable = true
+		end
+		self:ApplyPortraitFraming(side, index)
+		if rowDto.appearance ~= nil then
+			self:ApplyAvatar(side, index, rowDto.appearance, generation, view)
+		end
+		self:ApplyHp(side, index, rowDto.hpBp or 0)
+		self:ApplyInjury(side, index, rowDto.injurySeverity or "NONE")
+		self:ApplyStatuses(side, index, rowDto.statusRefs or { schemaVersion = 1 }, view)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ShowTooltip(any viewIn, string title, string body, Vector2 screenPos)
+		-- Enables the shared tooltip panel with title and body copy.
+		local view = viewIn
+		if view == nil or not isvalid(view.TooltipRoot) then
+			return
+		end
+		view.TooltipRoot.Enable = true
+		if view.TooltipTitle ~= nil and isvalid(view.TooltipTitle.Entity) then
+			view.TooltipTitle.Text = title or ""
+		end
+		if view.TooltipBody ~= nil and isvalid(view.TooltipBody.Entity) then
+			view.TooltipBody.Text = body or ""
+		end
+		if screenPos ~= nil and view.TooltipRoot.UITransformComponent ~= nil then
+			local uiPos = _UILogic:ScreenToUIPosition(screenPos)
+			local halfW = _PartyStatusHudPresentationCatalogLogic:GetInteger("TOOLTIP_WIDTH") / 2
+			local halfH = _PartyStatusHudPresentationCatalogLogic:GetInteger("TOOLTIP_HEIGHT") / 2
+			local margin = 24
+			local x = math.max(-960 + halfW + margin, math.min(960 - halfW - margin, uiPos.x))
+			local y = math.max(-540 + halfH + margin, math.min(540 - halfH - margin, uiPos.y))
+			view.TooltipRoot.UITransformComponent.anchoredPosition = Vector2(x, y)
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void HideTooltip(any viewIn)
+		-- Hides the shared tooltip panel.
+		local view = viewIn
+		if view == nil or not isvalid(view.TooltipRoot) then
+			return
+		end
+		view.TooltipRoot.Enable = false
+	end
+
+end

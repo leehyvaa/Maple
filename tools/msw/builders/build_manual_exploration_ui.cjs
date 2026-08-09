@@ -38,13 +38,14 @@ button("OpenButton","수동 탐험",{anchor:"bottom-left",pos:[190,235],rect_siz
 b.empty("ScreenRoot",{anchor:"stretch",enable:false});
 b.panel("ScreenRoot/Dim",{anchor:"stretch",color:"#000000",alpha:0.35,raycast:true});
 b.panel("ScreenRoot/Window",{rect_size:[1840,1000],color:"#4A2E18",alpha:1,raycast:true});
-text("ScreenRoot/Window/Title","하급 숲 원정 지도",{anchor:"top-center",pos:[0,-54],rect_size:[1050,70],size:44,bold:true,color:"#FFF1C8",outline:true,outline_color:"#241308",outline_width:4,display_order:900});
+// Large expedition title removed — dungeon name lives in ThemeBadge at top-center.
+text("ScreenRoot/Window/Title","",{anchor:"top-center",pos:[0,-54],rect_size:[1050,70],size:44,bold:true,color:"#FFF1C8",outline:true,outline_color:"#241308",outline_width:4,display_order:900,enable:false});
 closeButton("ScreenRoot/Window/CloseButton");
+b.panel("ScreenRoot/Window/ThemeBadge",{anchor:"top-center",pos:[0,-54],pivot:[0.5,1],rect_size:[420,58],color:"#274C24",alpha:0.94,raycast:false,display_order:900});
+text("ScreenRoot/Window/ThemeBadge/Text","초록 이끼 숲",{rect_size:[400,48],size:26,bold:true,color:"#FFF5D6",bestfit:true,min_font_size:18,overflow:1,display_order:901});
 b.panel("ScreenRoot/Window/MapPanel",{pos:[-245,-45],rect_size:[1320,790],color:"#F5E7C0",alpha:1,raycast:true,display_order:10});
 b.panel("ScreenRoot/Window/MapPanel/ThemeBackdrop",{anchor:"stretch",color:"#DDEFC9",alpha:1,raycast:false,display_order:0});
 b.panel("ScreenRoot/Window/MapPanel/ThemeWash",{anchor:"stretch",color:"#FFFFFF",alpha:0.12,raycast:false,display_order:0});
-b.panel("ScreenRoot/Window/MapPanel/ThemeBadge",{anchor:"top-left",pos:[22,-20],rect_size:[210,58],color:"#274C24",alpha:0.94,raycast:false,display_order:850});
-text("ScreenRoot/Window/MapPanel/ThemeBadge/Text","숲 · 초록 이끼",{rect_size:[190,48],size:23,bold:true,color:"#FFF5D6",bestfit:true,min_font_size:18,overflow:1,display_order:851});
 b.panel("ScreenRoot/Window/CommandPanel",{pos:[650,-45],rect_size:[430,790],color:"#FFF3D6",alpha:1,raycast:true,display_order:20});
 b.empty("ScreenRoot/Window/MapPanel/EdgeLayer",{anchor:"stretch",display_order:1});
 b.empty("ScreenRoot/Window/MapPanel/NodeLayer",{anchor:"stretch",display_order:100});
@@ -172,6 +173,15 @@ text("ScreenRoot/EventRoot/Window/EventTitle","숲의 룬 제단",{anchor:"top-c
 text("ScreenRoot/EventRoot/Window/EventLog","오래된 룬이 빛나며 숲의 기억을 보여 줍니다.",{anchor:"bottom-center",pos:[0,190],rect_size:[1040,150],size:30,bold:true,color:"#FFFFFF",outline:true,outline_color:"#102010",outline_width:3});
 button("ScreenRoot/EventRoot/Window/ContinueButton","기억을 확인하고 계속",{anchor:"bottom-center",pos:[0,62],rect_size:[380,96],image_ruid:R.ok,font_size:27});
 
+// Node function yes/no choice (monster hunt / resource gather). Authored Enable=false until Presenter opens it.
+b.empty("ScreenRoot/NodeFunctionChoiceRoot",{anchor:"stretch",enable:false,display_order:3600});
+b.panel("ScreenRoot/NodeFunctionChoiceRoot/Dim",{anchor:"stretch",color:"#100B08",alpha:0.72,raycast:true});
+b.panel("ScreenRoot/NodeFunctionChoiceRoot/Window",{rect_size:[920,500],color:"#170F0D",alpha:1,raycast:true,image_ruid:"360816ef52c648b788f50821e360e732"});
+text("ScreenRoot/NodeFunctionChoiceRoot/Window/Title","",{anchor:"top-center",pos:[0,-38],pivot:[0.5,1],rect_size:[820,76],size:50,bold:true,color:"#FFF1C8",enable:false});
+text("ScreenRoot/NodeFunctionChoiceRoot/Window/Body","",{pos:[0,50],rect_size:[800,210],size:29,bold:true,color:"#FFF5D6",bestfit:true,min_font_size:22,overflow:1});
+button("ScreenRoot/NodeFunctionChoiceRoot/Window/YesButton","예",{pos:[-140,-140],rect_size:[240,94],font_size:30});
+button("ScreenRoot/NodeFunctionChoiceRoot/Window/NoButton","아니오",{pos:[140,-140],rect_size:[240,94],font_size:30});
+
 // Same-node squad encounter decision. The three outcomes remain explicit and never overload node actions.
 b.empty("ScreenRoot/EncounterRoot",{anchor:"stretch",enable:false,display_order:3700});
 b.panel("ScreenRoot/EncounterRoot/Dim",{anchor:"stretch",color:"#100B08",alpha:0.72,raycast:true});
@@ -191,7 +201,8 @@ avatar("ScreenRoot/EncounterRoot/Window/Rival2",LOOK.scout,{pos:[0,100],rect_siz
 avatar("ScreenRoot/EncounterRoot/Window/Rival3",LOOK.mage,{pos:[200,100],rect_size:[180,250],enable:false,display_order:7});
 b.sprite("ScreenRoot/EncounterRoot/Window/Slash",{pos:[0,100],rect_size:[400,200],image_ruid:R.eventFx,color:"#FFFFFF",raycast:false,enable:false,display_order:8});
 
-b.patch("ScreenRoot/Window/Title",{display_order:900});
+b.patch("ScreenRoot/Window/Title",{display_order:900,enable:false});
+b.patch("ScreenRoot/Window/ThemeBadge",{display_order:900});
 b.patch("ScreenRoot/Window/CloseButton",{display_order:1000});
 b.patch("ScreenRoot/Window/CloseButton/Icon",{display_order:1001});
 b.patch("ScreenRoot/Window/InventoryRoot/CloseButton",{display_order:2210});
@@ -204,7 +215,7 @@ b.patch("ScreenRoot/Window/InventoryRoot/Title",{display_order:2205});
 
 b.write("ui/ManualExplorationUI.ui",{lint:true,strict:true,lint_verbose:true,bind:{mlua:"RootDesk/MyDesk/Exploration/UI/ManualExplorationUILogic.mlua",props:{
   ScreenRoot:"ScreenRoot",OpenButton:"OpenButton",CloseButton:"ScreenRoot/Window/CloseButton",TitleText:"ScreenRoot/Window/Title",
-  ThemeBackdrop:"ScreenRoot/Window/MapPanel/ThemeBackdrop",ThemeBadge:"ScreenRoot/Window/MapPanel/ThemeBadge",ThemeBadgeText:"ScreenRoot/Window/MapPanel/ThemeBadge/Text",
+  ThemeBackdrop:"ScreenRoot/Window/MapPanel/ThemeBackdrop",ThemeBadge:"ScreenRoot/Window/ThemeBadge",ThemeBadgeText:"ScreenRoot/Window/ThemeBadge/Text",
   ActivityForest:"ScreenRoot/ActivityRoot/Forest",EventForest:"ScreenRoot/EventRoot/Window/Forest",
   EscapeButton:"ScreenRoot/Window/CommandPanel/EscapeButton",Action1Button:"ScreenRoot/Window/CommandPanel/Action1Button",Action2Button:"ScreenRoot/Window/CommandPanel/Action2Button",InventoryButton:"ScreenRoot/Window/CommandPanel/InventoryButton",
   InventoryRoot:"ScreenRoot/Window/InventoryRoot",InventoryCloseButton:"ScreenRoot/Window/InventoryRoot/CloseButton",InventoryTitleText:"ScreenRoot/Window/InventoryRoot/Title",InventoryGridView:"ScreenRoot/Window/InventoryRoot/Grid",InventoryItemTemplate:"ScreenRoot/Window/InventoryRoot/ItemTemplate",InventoryDetailText:"ScreenRoot/Window/InventoryRoot/DetailText",
@@ -218,6 +229,8 @@ b.write("ui/ManualExplorationUI.ui",{lint:true,strict:true,lint_verbose:true,bin
   SpikeDragSurface:"ScreenRoot/ActivityRoot/MiniGamePopup/SpikePanel/DragSurface",SpikeCursor:"ScreenRoot/ActivityRoot/MiniGamePopup/SpikePanel/DragCursor",ArrowPanel:"ScreenRoot/ActivityRoot/MiniGamePopup/ArrowPanel",
   ArrowDragSurface:"ScreenRoot/ActivityRoot/MiniGamePopup",ArrowPlayer:"ScreenRoot/ActivityRoot/MiniGamePopup/ArrowPanel/Player",
   EventRoot:"ScreenRoot/EventRoot",EventTitle:"ScreenRoot/EventRoot/Window/EventTitle",EventLog:"ScreenRoot/EventRoot/Window/EventLog",EventContinueButton:"ScreenRoot/EventRoot/Window/ContinueButton",
+  NodeFunctionChoiceRoot:"ScreenRoot/NodeFunctionChoiceRoot",NodeFunctionChoiceTitle:"ScreenRoot/NodeFunctionChoiceRoot/Window/Title",NodeFunctionChoiceBody:"ScreenRoot/NodeFunctionChoiceRoot/Window/Body",
+  NodeFunctionChoiceYesButton:"ScreenRoot/NodeFunctionChoiceRoot/Window/YesButton",NodeFunctionChoiceNoButton:"ScreenRoot/NodeFunctionChoiceRoot/Window/NoButton",
   EncounterRoot:"ScreenRoot/EncounterRoot",EncounterTitle:"ScreenRoot/EncounterRoot/Window/Title",EncounterBody:"ScreenRoot/EncounterRoot/Window/Body",
   EncounterAttackButton:"ScreenRoot/EncounterRoot/Window/AttackButton",EncounterCooperateButton:"ScreenRoot/EncounterRoot/Window/CooperateButton",EncounterRetreatButton:"ScreenRoot/EncounterRoot/Window/RetreatButton",
   EncounterRival1:"ScreenRoot/EncounterRoot/Window/Rival1",EncounterRival2:"ScreenRoot/EncounterRoot/Window/Rival2",EncounterRival3:"ScreenRoot/EncounterRoot/Window/Rival3",EncounterSlash:"ScreenRoot/EncounterRoot/Window/Slash",

@@ -164,9 +164,13 @@ sprite("SafeArea/NodeScreen/BattlePanel/ArrowProjectile", { pos: [0, -210], rect
   image_ruid: "81c583edfd514e0d9aa255b20c429097", enable: false });
 sprite("SafeArea/NodeScreen/BattlePanel/MagicProjectile", { pos: [0, -210], rect_size: [96, 96],
   image_ruid: "12c5cb58874f42d6b21493e874b2747d", enable: false });
-hp("SafeArea/NodeScreen/BattlePanel/GuardianHP", -480, "#E61F1F", 92);
-hp("SafeArea/NodeScreen/BattlePanel/ScoutHP", -160, "#E61F1F", 92);
-hp("SafeArea/NodeScreen/BattlePanel/MageHP", 160, "#E61F1F", 92);
+for (const legacyHp of [
+  "SafeArea/NodeScreen/BattlePanel/GuardianHP",
+  "SafeArea/NodeScreen/BattlePanel/ScoutHP",
+  "SafeArea/NodeScreen/BattlePanel/MageHP",
+]) {
+  if (b.find(legacyHp)) b.remove(legacyHp);
+}
 hp("SafeArea/NodeScreen/BattlePanel/SlimeHP", 410, "#E61F1F", 92);
 hp("SafeArea/NodeScreen/BattlePanel/Monster2HP", 560, "#E61F1F", 92);
 hp("SafeArea/NodeScreen/BattlePanel/Monster3HP", 710, "#E61F1F", 92);
@@ -255,15 +259,9 @@ b.write(OUTPUT, {
     DamageText: "SafeArea/NodeScreen/BattlePanel/DamageText",
     SkillText: "SafeArea/NodeScreen/BattlePanel/SkillText",
     ReplayStatusText: "SafeArea/NodeScreen/BattlePanel/ReplayStatusText",
-    GuardianHPFill: "SafeArea/NodeScreen/BattlePanel/GuardianHP/Fill",
-    ScoutHPFill: "SafeArea/NodeScreen/BattlePanel/ScoutHP/Fill",
-    MageHPFill: "SafeArea/NodeScreen/BattlePanel/MageHP/Fill",
     SlimeHPFill: "SafeArea/NodeScreen/BattlePanel/SlimeHP/Fill",
     Monster2HPFill: "SafeArea/NodeScreen/BattlePanel/Monster2HP/Fill",
     Monster3HPFill: "SafeArea/NodeScreen/BattlePanel/Monster3HP/Fill",
-    GuardianHP: "SafeArea/NodeScreen/BattlePanel/GuardianHP",
-    ScoutHP: "SafeArea/NodeScreen/BattlePanel/ScoutHP",
-    MageHP: "SafeArea/NodeScreen/BattlePanel/MageHP",
     SlimeHP: "SafeArea/NodeScreen/BattlePanel/SlimeHP",
     Monster2HP: "SafeArea/NodeScreen/BattlePanel/Monster2HP",
     Monster3HP: "SafeArea/NodeScreen/BattlePanel/Monster3HP",

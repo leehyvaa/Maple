@@ -1,0 +1,183 @@
+@Logic
+script PartyStatusHudPresentationCatalogLogic extends Logic
+
+	property table NumberRules = nil
+	property table StatusById = nil
+	property boolean IsReady = false
+
+	method void OnBeginPlay()
+		-- Loads client-safe party status HUD scalars and combat status presentation rows.
+		if self:EnsureLoaded() then
+			local side = self:IsServer() and "SERVER" or "CLIENT"
+			log("DE-DATA PARTY_STATUS_HUD_RULES_OK side=" .. side
+				.. " rules=" .. tostring(self:Count(self.NumberRules))
+				.. " statuses=" .. tostring(self:Count(self.StatusById)))
+		else
+			log_error("DE-DATA PARTY_STATUS_HUD_RULES_INVALID")
+		end
+	end
+
+	method integer Count(table values)
+		-- Counts dictionary entries for readiness evidence.
+		local count = 0
+		for _, _ in pairs(values or {}) do
+			count += 1
+		end
+		return count
+	end
+
+	method any ParseBoolean(string value)
+		-- Parses strict boolean cells so malformed edits fail closed.
+		if value == "true" then
+			return true
+		end
+		if value == "false" then
+			return false
+		end
+		return nil
+	end
+
+	method any Copy(any value)
+		-- Returns caller-owned data and protects the catalog cache from mutation.
+		return _MasterDataValueLogic:CopyValue(value)
+	end
+
+	method table RequiredRuleIds()
+		-- Declares every scalar required by PartyStatusHudPresentationRuleData.csv.
+		return {
+			"HUD_TOP_INSET", "HUD_LEFT_INSET", "HUD_RIGHT_INSET",
+			"CARD_WIDTH", "CARD_HEIGHT", "CARD_GAP",
+			"PORTRAIT_MASK_WIDTH", "PORTRAIT_MASK_HEIGHT",
+			"AVATAR_WIDTH", "AVATAR_HEIGHT", "AVATAR_X_OFFSET", "AVATAR_Y_OFFSET", "AVATAR_UI_SCALE_BP",
+			"HP_BAR_WIDTH", "HP_BAR_HEIGHT", "HP_FILL_WIDTH", "HP_FILL_HEIGHT", "HP_DANGER_BP",
+			"STATUS_SLOT_COUNT", "STATUS_SLOT_SIZE", "STATUS_SLOT_GAP",
+			"TOOLTIP_WIDTH", "TOOLTIP_HEIGHT"
+		}
+	end
+
+	method table LoadScalars(any ruleData)
+		-- Validates PartyStatusHudPresentationRuleData using the Expedition scalar schema.
+		local numberRules = {}
+		for row = 1, ruleData:GetRowCount() do
+			local enabled = self:ParseBoolean(ruleData:GetCell(row, "enabled"))
+			local integerOnly = self:ParseBoolean(ruleData:GetCell(row, "integerOnly"))
+			if enabled == nil or integerOnly == nil then
+				return { ok = false }
+			end
+			if enabled then
+				local ruleId = string.upper(ruleData:GetCell(row, "ruleId") or "")
+				local value = tonumber(ruleData:GetCell(row, "value"))
+				local minimum = tonumber(ruleData:GetCell(row, "minValue"))
+				local maximum = tonumber(ruleData:GetCell(row, "maxValue"))
+				if ruleId == "" or numberRules[ruleId] ~= nil or value == nil or minimum == nil or maximum == nil
+					or minimum > maximum or value < minimum or value > maximum
+					or (integerOnly and value ~= math.floor(value)) then
+					return { ok = false }
+				end
+				numberRules[ruleId] = value
+			end
+		end
+		for _, ruleId in ipairs(self:RequiredRuleIds()) do
+			if numberRules[ruleId] == nil then
+				return { ok = false }
+			end
+		end
+		return { ok = true, numberRules = numberRules }
+	end
+
+	method table LoadStatuses(any statusData)
+		-- Loads CombatStatusPresentationData into a statusId lookup map.
+		local statusById = {}
+		for row = 1, statusData:GetRowCount() do
+			local enabled = self:ParseBoolean(statusData:GetCell(row, "enabled"))
+			if enabled == nil then
+				return { ok = false }
+			end
+			if enabled then
+				local statusId = string.upper(statusData:GetCell(row, "statusId") or "")
+				local polarity = string.upper(statusData:GetCell(row, "polarity") or "")
+				local iconAssetKey = statusData:GetCell(row, "iconAssetKey") or ""
+				local titleLocaleKey = statusData:GetCell(row, "titleLocaleKey") or ""
+				local descriptionLocaleKey = statusData:GetCell(row, "descriptionLocaleKey") or ""
+				local sortOrder = tonumber(statusData:GetCell(row, "sortOrder"))
+				if statusId == "" or statusById[statusId] ~= nil
+					or (polarity ~= "BUFF" and polarity ~= "DEBUFF")
+					or sortOrder == nil or sortOrder ~= math.floor(sortOrder) then
+					return { ok = false }
+				end
+				statusById[statusId] = {
+					statusId = statusId,
+					polarity = polarity,
+					iconAssetKey = iconAssetKey,
+					titleLocaleKey = titleLocaleKey,
+					descriptionLocaleKey = descriptionLocaleKey,
+					sortOrder = sortOrder
+				}
+			end
+		end
+		return { ok = true, statusById = statusById }
+	end
+
+	method boolean EnsureLoaded()
+		-- Atomically validates scalar and status datasets before publication.
+		if self.IsReady and self.NumberRules ~= nil and self.StatusById ~= nil then
+			return true
+		end
+		local ruleData = _DataService:GetTable("PartyStatusHudPresentationRuleData")
+		local statusData = _DataService:GetTable("CombatStatusPresentationData")
+		if ruleData == nil or statusData == nil then
+			return _ValidationResultLogic:FailFalse("DE-DATA PARTY_STATUS_HUD_CATALOG_INVALID", "", 0, "")
+		end
+		local scalarResult = self:LoadScalars(ruleData)
+		if scalarResult.ok ~= true then
+			return _ValidationResultLogic:FailFalse("DE-DATA PARTY_STATUS_HUD_CATALOG_INVALID", "", 0, "")
+		end
+		local statusResult = self:LoadStatuses(statusData)
+		if statusResult.ok ~= true then
+			return _ValidationResultLogic:FailFalse("DE-DATA PARTY_STATUS_HUD_CATALOG_INVALID", "", 0, "")
+		end
+		self.NumberRules = scalarResult.numberRules
+		self.StatusById = statusResult.statusById
+		self.IsReady = true
+		return true
+	end
+
+	method number GetNumber(string ruleId)
+		-- Returns one validated designer-authored scalar.
+		if not self:EnsureLoaded() then
+			return 0
+		end
+		local value = self.NumberRules[string.upper(ruleId or "")]
+		if value == nil then
+			log_error("DE-DATA PARTY_STATUS_HUD_RULE_MISSING id=" .. tostring(ruleId))
+			return 0
+		end
+		return value
+	end
+
+	method integer GetInteger(string ruleId)
+		-- Returns one integer presentation rule without duplicating conversion at call sites.
+		return math.floor(self:GetNumber(ruleId))
+	end
+
+	method table GetStatus(string statusId)
+		-- Returns one caller-owned combat status presentation row.
+		if not self:EnsureLoaded() then
+			return nil
+		end
+		return self:Copy(self.StatusById[string.upper(statusId or "")])
+	end
+
+	method string GetStatusIconRuid(string statusId)
+		-- Resolves a status icon through PresentationAssetCatalogLogic when available.
+		local status = self:GetStatus(statusId)
+		if status == nil or status.iconAssetKey == nil or status.iconAssetKey == "" then
+			return ""
+		end
+		if _PresentationAssetCatalogLogic == nil or _PresentationAssetCatalogLogic.GetRuid == nil then
+			return ""
+		end
+		return _PresentationAssetCatalogLogic:GetRuid(status.iconAssetKey)
+	end
+
+end

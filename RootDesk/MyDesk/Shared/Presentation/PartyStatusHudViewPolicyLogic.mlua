@@ -1,0 +1,141 @@
+@Logic
+script PartyStatusHudViewPolicyLogic extends Logic
+
+	@ExecSpace("ClientOnly")
+	method void OnBeginPlay()
+		-- Confirms the pure client DTO policy for party status HUD is available.
+		log("DE-ARCH PARTY_STATUS_HUD_VIEW_POLICY_READY")
+	end
+
+	@ExecSpace("ClientOnly")
+	method string FormatHpText(integer hpBp)
+		-- Formats basis-point HP as a whole-percent label.
+		local clamped = math.max(0, math.min(10000, math.floor(hpBp or 0)))
+		return tostring(math.floor(clamped / 100)) .. "%"
+	end
+
+	@ExecSpace("ClientOnly")
+	method table BuildHpRowFromCue(integer currentHp, integer maxHp)
+		-- Builds a normalized HP DTO from absolute replay HP values.
+		local maximum = math.max(1, math.floor(maxHp or 1))
+		local current = math.max(0, math.floor(currentHp or 0))
+		local hpBp = math.floor((current * 10000) / maximum)
+		hpBp = math.max(0, math.min(10000, hpBp))
+		return {
+			hpBp = hpBp,
+			hpPercent = hpBp / 100,
+			text = self:FormatHpText(hpBp)
+		}
+	end
+
+	@ExecSpace("ClientOnly")
+	method table MapUnitIdToSideAndIndex(string unitId, boolean rivalMode)
+		-- Maps replay unit ids onto player or rival portrait slots.
+		local normalized = string.upper(unitId or "")
+		if normalized == "C01" then
+			return { side = "player", index = 1 }
+		end
+		if normalized == "C02" then
+			return { side = "player", index = 2 }
+		end
+		if normalized == "C03" then
+			return { side = "player", index = 3 }
+		end
+		if rivalMode == true then
+			if normalized == "M01" then
+				return { side = "rival", index = 1 }
+			end
+			if normalized == "M02" then
+				return { side = "rival", index = 2 }
+			end
+			if normalized == "M03" then
+				return { side = "rival", index = 3 }
+			end
+		end
+		return nil
+	end
+
+	@ExecSpace("ClientOnly")
+	method table SortStatusRefs(table refs, table statusCatalog)
+		-- Orders status refs by catalog sortOrder, then statusId, without mutating caller storage.
+		local rows = {}
+		for _, ref in ipairs(refs or {}) do
+			if type(ref) == "table" and type(ref.statusId) == "string" and ref.statusId ~= "" then
+				local catalog = nil
+				if type(statusCatalog) == "table" then
+					catalog = statusCatalog[string.upper(ref.statusId)]
+				end
+				table.insert(rows, {
+					statusId = string.upper(ref.statusId),
+					sortOrder = catalog ~= nil and (catalog.sortOrder or 0) or 0,
+					ref = ref
+				})
+			end
+		end
+		table.sort(rows, function(a, b)
+			if a.sortOrder ~= b.sortOrder then
+				return a.sortOrder < b.sortOrder
+			end
+			return a.statusId < b.statusId
+		end)
+		local ordered = {}
+		for _, row in ipairs(rows) do
+			table.insert(ordered, row.ref)
+		end
+		return ordered
+	end
+
+	@ExecSpace("ClientOnly")
+	method table BuildManualPresentDto(table party)
+		-- Builds the client-only present DTO from projected memberHud / rivalHud surfaces.
+		local playerRows = {}
+		local memberHud = party ~= nil and party.memberHud or nil
+		if type(memberHud) == "table" then
+			for _, row in ipairs(memberHud.rows or {}) do
+				if type(row) == "table" then
+					local hpBp = math.max(0, math.min(10000, math.floor(row.hpBp or 0)))
+					table.insert(playerRows, {
+						memberIndex = math.floor(row.memberIndex or 0),
+						hpBp = hpBp,
+						hpPercent = row.hpPercent or (hpBp / 100),
+						hpText = self:FormatHpText(hpBp),
+						injurySeverity = string.upper(row.injurySeverity or "NONE"),
+						appearance = row.appearance,
+						statusRefs = row.statusRefs or { schemaVersion = 1 }
+					})
+				end
+			end
+		end
+		local rivalRows = {}
+		local rivalVisible = false
+		local pending = party ~= nil and party.pendingEncounter or nil
+		local rivalHud = pending ~= nil and pending.rivalHud or nil
+		if type(rivalHud) == "table" and pending ~= nil and pending.kind == "SQUAD" then
+			rivalVisible = true
+			local appearances = pending.memberAppearances or {}
+			for _, row in ipairs(rivalHud.rows or {}) do
+				if type(row) == "table" then
+					local memberIndex = math.floor(row.memberIndex or 0)
+					local hpBp = math.max(0, math.min(10000, math.floor(row.hpBp or 0)))
+					table.insert(rivalRows, {
+						memberIndex = memberIndex,
+						hpBp = hpBp,
+						hpPercent = row.hpPercent or (hpBp / 100),
+						hpText = self:FormatHpText(hpBp),
+						injurySeverity = "NONE",
+						appearance = appearances[memberIndex],
+						statusRefs = { schemaVersion = 1 },
+						healthVisibility = rivalHud.healthVisibility or "PERCENT_ONLY"
+					})
+				end
+			end
+		end
+		return {
+			schemaVersion = 1,
+			playerRows = playerRows,
+			rivalRows = rivalRows,
+			rivalVisible = rivalVisible
+		}
+	end
+
+end

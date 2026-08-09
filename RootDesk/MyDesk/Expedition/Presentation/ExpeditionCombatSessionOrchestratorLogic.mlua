@@ -48,6 +48,41 @@ script ExpeditionCombatSessionOrchestratorLogic extends Logic
 			end,
 			damage = damageHandler,
 			status_tick = damageHandler,
+			status_add = function(facade, cue)
+				_PartyStatusHudUILogic:ApplyReplayStatusCue(
+					cue.targetId or cue.unitId or "",
+					cue.statusId or "",
+					"ADD",
+					facade.CombatPresentationKind or "")
+			end,
+			status_expire = function(facade, cue)
+				_PartyStatusHudUILogic:ApplyReplayStatusCue(
+					cue.targetId or cue.unitId or "",
+					cue.statusId or "",
+					"EXPIRE",
+					facade.CombatPresentationKind or "")
+			end,
+			status_dispel = function(facade, cue)
+				_PartyStatusHudUILogic:ApplyReplayStatusCue(
+					cue.targetId or cue.unitId or "",
+					cue.statusId or "",
+					"DISPEL",
+					facade.CombatPresentationKind or "")
+			end,
+			shield_add = function(facade, cue)
+				_PartyStatusHudUILogic:ApplyReplayStatusCue(
+					cue.targetId or cue.unitId or "",
+					"SHIELD",
+					"ADD",
+					facade.CombatPresentationKind or "")
+			end,
+			shield_expire = function(facade, cue)
+				_PartyStatusHudUILogic:ApplyReplayStatusCue(
+					cue.targetId or cue.unitId or "",
+					"SHIELD",
+					"EXPIRE",
+					facade.CombatPresentationKind or "")
+			end,
 			death = function(facade, cue) facade:ApplyDeathCue(cue) end,
 			["end"] = function(facade, cue)
 				facade:CompleteCombatReplay(cue.winner or "UNKNOWN", cue.tick or 0)
@@ -114,11 +149,7 @@ script ExpeditionCombatSessionOrchestratorLogic extends Logic
 		for _, entity in ipairs(transientEntities) do
 			if isvalid(entity) then entity.Enable = false end
 		end
-		local partyHp = { facadeView.GuardianHP, facadeView.ScoutHP, facadeView.MageHP }
 		local rivalHp = { facadeView.SlimeHP, facadeView.Monster2HP, facadeView.Monster3HP }
-		for _, entity in ipairs(partyHp) do
-			if isvalid(entity) then entity.Enable = false end
-		end
 		for _, entity in ipairs(rivalHp) do
 			if isvalid(entity) then entity.Enable = false end
 		end
@@ -131,6 +162,11 @@ script ExpeditionCombatSessionOrchestratorLogic extends Logic
 		end
 		if facadeView.SpeedButton ~= nil and isvalid(facadeView.SpeedButton.Entity) then
 			facadeView.SpeedButton.Entity.Enable = false
+		end
+		-- MANUAL returns via RESUME_MANUAL → PresentManual; do not Release PartyStatusHud here.
+		-- Full exploration exit leaves Release to ManualExploration SupportClose.
+		if owner == "MANUAL" then
+			_PartyStatusHudUILogic:ClearCombatStatuses("RELEASE_" .. tostring(reason))
 		end
 		facadeView.ReplayComplete = false
 		facadeView.ReplayOwner = ""
@@ -172,14 +208,15 @@ script ExpeditionCombatSessionOrchestratorLogic extends Logic
 		facadeView.AvatarStage.Enable = true
 		facadeView.ReplayExitButton.Entity.Enable = facadeView.ReplayOwner ~= "AUTO"
 		facadeView.SpeedButton.Entity.Enable = facadeView.ReplayOwner ~= "AUTO"
+		if facadeView.ReplayOwner == "MANUAL" then
+			_PartyStatusHudUILogic:EnterManualReplay("BEGIN", facadeView.CombatPresentationKind)
+		end
 		local context = facadeView:BuildReplayContext()
 		_ExpeditionReplayCuePresenterLogic:PrepareReplay(context, replay)
 		facadeView:SyncReplayContext(context)
 		local partyEntities = { facadeView.GuardianAvatar, facadeView.ScoutAvatar, facadeView.MageAvatar }
-		local partyHpBars = { facadeView.GuardianHP, facadeView.ScoutHP, facadeView.MageHP }
 		for index = 1, 3 do
 			partyEntities[index].Enable = false
-			partyHpBars[index].Enable = false
 		end
 		local usesMonsterFSM = false
 		self:StartMotionInterpolation(facade)

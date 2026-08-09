@@ -49,8 +49,9 @@ script ExpeditionReplayUnitViewLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method any GetUnitHPBar(table context, string unitId)
+		-- Returns the world feet HP bar when present; party/rival portrait slots may be nil.
 		local definition = self:GetDefinition(unitId)
-		if definition == nil then
+		if definition == nil or context == nil or context.hpBars == nil then
 			return nil
 		end
 		return context.hpBars[definition.hpSlot]
@@ -58,11 +59,45 @@ script ExpeditionReplayUnitViewLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method any GetUnitHPFill(table context, string unitId)
+		-- Returns the world feet HP fill when present; party/rival portrait slots may be nil.
 		local definition = self:GetDefinition(unitId)
-		if definition == nil then
+		if definition == nil or context == nil or context.hpFills == nil then
 			return nil
 		end
 		return context.hpFills[definition.hpSlot]
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean ShouldShowWorldHp(table context, string unitId)
+		-- World feet HP is reserved for real monster sprites only.
+		local definition = self:GetDefinition(unitId)
+		if definition == nil or definition.kind ~= "MONSTER" then
+			return false
+		end
+		if context == nil or context.unitVisualMode == nil then
+			return false
+		end
+		return context.unitVisualMode[unitId] == "SPRITE"
+	end
+
+	@ExecSpace("ClientOnly")
+	method boolean UsesPortraitHudHp(table context, string unitId)
+		-- Party slots and rival avatar slots feed the shared PartyStatusHud instead of world HP.
+		local definition = self:GetDefinition(unitId)
+		if definition == nil then
+			return false
+		end
+		if definition.kind == "PARTY" then
+			return true
+		end
+		if definition.kind ~= "MONSTER" then
+			return false
+		end
+		if context ~= nil and string.upper(context.presentationKind or "") == "RIVAL" then
+			return true
+		end
+		return context ~= nil and context.unitVisualMode ~= nil
+			and context.unitVisualMode[unitId] == "AVATAR"
 	end
 
 	@ExecSpace("ClientOnly")
@@ -79,12 +114,28 @@ script ExpeditionReplayUnitViewLogic extends Logic
 
 	@ExecSpace("ClientOnly")
 	method void UpdateUnitHP(table context, string unitId, integer current)
+		-- Routes party/rival HP cues to PartyStatusHud; mutates world fill only for sprite monsters.
 		local definition = self:GetDefinition(unitId)
-		local fill = self:GetUnitHPFill(context, unitId)
-		if definition == nil or not isvalid(fill) then
+		if definition == nil then
 			return
 		end
-		local maximum = context.unitMaxHp[unitId] or definition.initialMaxHp
+		local maximum = 1
+		if context ~= nil and context.unitMaxHp ~= nil and context.unitMaxHp[unitId] ~= nil then
+			maximum = context.unitMaxHp[unitId]
+		else
+			maximum = definition.initialMaxHp
+		end
+		if self:UsesPortraitHudHp(context, unitId) then
+			_PartyStatusHudUILogic:ApplyReplayHpCue(unitId, current, maximum,
+				context ~= nil and (context.presentationKind or "") or "")
+		end
+		if not self:ShouldShowWorldHp(context, unitId) then
+			return
+		end
+		local fill = self:GetUnitHPFill(context, unitId)
+		if not isvalid(fill) then
+			return
+		end
 		self:SetHPWidth(fill, current, maximum)
 		if not Environment:IsPublishedPlay() and _ClientDisplaySettingsLogic:ShouldLogHotPath() then
 			local ratio = maximum > 0 and math.max(0, math.min(1, current / maximum)) or 0
