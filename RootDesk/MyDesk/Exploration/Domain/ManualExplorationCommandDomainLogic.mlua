@@ -313,10 +313,15 @@ script ManualExplorationCommandDomainLogic extends Logic
 		_ManualExplorationEnvironmentDomainLogic:UpdateEnvironment(run)
 		-- FINISHED is a persisted-state protocol prefix; derive its width from the protocol token.
 		local finishedStatePrefix = "FINISHED"
-		if string.sub(party.state or "", 1, string.len(finishedStatePrefix)) == finishedStatePrefix then
+		local isPlayerParty = party.partyId == run.playerPartyId
+		if isPlayerParty
+			and string.sub(party.state or "", 1, string.len(finishedStatePrefix)) == finishedStatePrefix then
 			stop = "SETTLEMENT"
 		end
-		if run.state == "TIMEOUT" or party.state == "FORCED_ROUTED" or party.state == "FORCED_RETIRED" then
+		if run.state == "TIMEOUT" then
+			stop = "SETTLEMENT"
+		elseif isPlayerParty
+			and (party.state == "FORCED_ROUTED" or party.state == "FORCED_RETIRED") then
 			stop = "SETTLEMENT"
 		end
 		self:AppendTrace(run, partyId, command, argument, stop)

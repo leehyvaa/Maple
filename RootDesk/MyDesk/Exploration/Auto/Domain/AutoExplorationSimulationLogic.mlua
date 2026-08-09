@@ -415,11 +415,25 @@ script AutoExplorationSimulationLogic extends Logic
 			argument, applied.stopReason, partyDirective, choice)
 		local resolvedStop = self:ResolveAutoStop(run, party, applied.stopReason,
 			partyDirective, run.dungeonId, summary)
-		if resolvedStop == "MINIGAME_FAILED" or resolvedStop == "EVENT_FAILED"
-			or resolvedStop == "PORT_FAILED" or resolvedStop == "MONSTER_DEFEAT_FAILED" then
+		-- Any typed resolve failure (including ResolveNodeBattle codes) aborts the simulation.
+		-- Do not allow-list only a few strings — HIDDEN_BOSS_MISSING / NODE_BATTLE_RESOLVE_FAILED
+		-- must not continue as a successful step.
+		if self:IsAutoSimulationHardFailure(resolvedStop) then
 			return { ok = false, code = resolvedStop, run = run, shouldContinue = false }
 		end
 		return { ok = true, shouldContinue = true }
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean IsAutoSimulationHardFailure(string stop)
+		if stop == nil or stop == "" or stop == "NONE" or stop == "SETTLEMENT" then
+			return false
+		end
+		if string.find(stop, "_FAILED", 1, true) ~= nil then
+			return true
+		end
+		-- ResolveNodeBattle / combat hard failures that do not use the _FAILED suffix.
+		return stop == "HIDDEN_BOSS_MISSING" or stop == "MEMBER_HP_INVALID"
 	end
 
 	@ExecSpace("ServerOnly")
@@ -444,7 +458,7 @@ script AutoExplorationSimulationLogic extends Logic
 		summary.fogActive = run.environment.fogState ~= nil
 			and run.environment.fogState.active == true
 		run.autoSummary = summary
-		run.resultReport = _DungeonResultReportLogic:Build(run, directive)
+		run.resultReport = _DungeonResultReportLogic:Build(run, directive, false)
 		local signature = _ManualExplorationRunDomainLogic:BuildSignature(run)
 		log("DE-AUTO SIM_OK winner=" .. winner
 			.. " users=" .. tostring(run.matchSummary.userRivalCount)

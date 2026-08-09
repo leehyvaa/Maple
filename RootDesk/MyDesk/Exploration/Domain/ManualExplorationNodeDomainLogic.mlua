@@ -468,24 +468,31 @@ script ManualExplorationNodeDomainLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method void ResolveNodeBattle(table runIn, table partyIn, boolean won)
+	method table ResolveNodeBattle(table runIn, table partyIn, boolean won)
 		local run = runIn
 		local party = partyIn
 		-- Implements the ResolveNodeBattle responsibility behind the manual exploration facade.
 		local bpFull = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_BP_FULL")
 		local pending = party.pendingNodeBattle
 		if pending == nil then
-			return
+			return { ok = true, code = "OK", resolved = false }
 		end
 		if pending.encounterKind == "HIDDEN_BOSS" then
-			_ManualExplorationBossDomainLogic:ResolveHiddenBossBattle(run, party, won)
+			local resolved = _ManualExplorationBossDomainLogic:ResolveHiddenBossBattle(run, party, won)
+			if resolved == nil or resolved.ok ~= true then
+				local failCode = resolved ~= nil and resolved.code or "HIDDEN_BOSS_RESOLVE_FAILED"
+				log_error("DE-GDD10 HIDDEN_BOSS_NODE_RESOLVE_FAILED code=" .. tostring(failCode)
+					.. " party=" .. tostring(party.partyId))
+				-- Keep pendingNodeBattle so recovery/retry can re-enter; do not pretend success.
+				return { ok = false, code = failCode, resolved = false }
+			end
 			party.pendingNodeBattle = nil
-			return
+			return { ok = true, code = "OK", resolved = true, settled = resolved.settled == true }
 		end
 		if pending.encounterKind == "BOSS" then
 			_ManualExplorationBossDomainLogic:ResolveSharedBossSession(run, party, won)
 			party.pendingNodeBattle = nil
-			return
+			return { ok = true, code = "OK", resolved = true }
 		end
 		if won then
 			if run.nodeStates[pending.nodeId] == nil then
@@ -543,6 +550,7 @@ script ManualExplorationNodeDomainLogic extends Logic
 		end
 		party.lastBattleMonsterDefeated = 0
 		party.pendingNodeBattle = nil
+		return { ok = true, code = "OK", resolved = true }
 	end
 
 end

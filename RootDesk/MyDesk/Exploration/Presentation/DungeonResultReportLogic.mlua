@@ -15,6 +15,9 @@ script DungeonResultReportLogic extends Logic
 		if state == "FINISHED_CENTRAL_GATE" then
 			return "CENTRAL_GATE"
 		end
+		if state == "FINISHED_BOSS" then
+			return "BOSS_DIRECT_EXIT"
+		end
 		if party ~= nil and party.bossExitReady == true then
 			return "BOSS_DIRECT_EXIT"
 		end
@@ -247,19 +250,30 @@ script DungeonResultReportLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
-	method table Build(table run, string directive)
+	method table Build(table run, string directive, boolean requireTerminal)
 		-- Builds build from validated input without changing authority.
+		-- requireTerminal=true is for finalized settlement only; auto/mid-run callers leave it false/nil
+		-- so a still-ACTIVE party may legitimately report exit=IN_PROGRESS.
 		local party = run.parties ~= nil and run.parties[run.playerPartyId] or nil
 		local autoSummary = run.autoSummary or {}
 		local traceStats = self:BuildTraceStats(run)
 		local hasAutoSummary = run.autoSummary ~= nil
 		local eventCount = hasAutoSummary and (autoSummary.eventCount or 0) or traceStats.eventCount
 		local combatDefeat = _ManualExplorationProjectionPolicyLogic:ProjectClientCombatDefeat(run, party)
+		local exitCode = self:ResolveExitCode(run, party)
+		if requireTerminal == true and exitCode == "IN_PROGRESS" then
+			log_error("DE-GDD10 REPORT_INVARIANT_VIOLATION exit=IN_PROGRESS partyState="
+				.. tostring(party ~= nil and party.state or "nil")
+				.. " runState=" .. tostring(run.state)
+				.. " injury=" .. tostring(party ~= nil and party.injuryCause or "nil")
+				.. " turn=" .. tostring(run.turn))
+			exitCode = "PROTOCOL_ERROR"
+		end
 		local summary = { schemaVersion = 1,
 			outcomeCode = party ~= nil and string.sub(party.state or "",
 			1,
 			string.len("FINISHED")) == "FINISHED" and "SUCCESS" or "FAILED",
-			exitCode = self:ResolveExitCode(run, party), directive = directive or "MANUAL",
+			exitCode = exitCode, directive = directive or "MANUAL",
 			turns = run.turn or 0, supply = party ~= nil and (party.supply or 0) or 0,
 			hpPercent = party ~= nil and (party.averageMemberHpPercent or party.hpPercent or 0) or 0,
 			averageMemberHpPercent = party ~= nil and (party.averageMemberHpPercent or party.hpPercent or 0) or 0,
@@ -279,7 +293,8 @@ script DungeonResultReportLogic extends Logic
 		local report = { schemaVersion = 1, reportVersion = "gdd10-report-v2-bonds",
 			summary = summary, keyTimeline = timeline, improvementHints = hints }
 		log("DE-GDD10 REPORT_OK outcome=" .. tostring(summary.outcomeCode) .. " exit=" .. tostring(summary.exitCode)
-			.. " timeline=" .. tostring(#timeline) .. " hints=" .. tostring(#hints))
+			.. " timeline=" .. tostring(#timeline) .. " hints=" .. tostring(#hints)
+			.. " requireTerminal=" .. tostring(requireTerminal == true))
 		return report
 	end
 

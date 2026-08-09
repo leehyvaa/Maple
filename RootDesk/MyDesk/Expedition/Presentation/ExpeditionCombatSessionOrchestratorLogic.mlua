@@ -48,6 +48,7 @@ script ExpeditionCombatSessionOrchestratorLogic extends Logic
 			end,
 			damage = damageHandler,
 			status_tick = damageHandler,
+			heal = function(facade, cue) facade:ApplyHealCue(cue) end,
 			status_add = function(facade, cue)
 				_PartyStatusHudUILogic:ApplyReplayStatusCue(
 					cue.targetId or cue.unitId or "",
@@ -359,10 +360,9 @@ script ExpeditionCombatSessionOrchestratorLogic extends Logic
 		elseif event.Action == "SHOW_BASE" then
 			facade:SetScreen(event.PayloadJson)
 		elseif event.Action == "START_AUTO_BATTLE_REPLAY" then
-			facade.ReplayOwner = "AUTO"
+			facade:PrepareReplayOwner("AUTO")
 		elseif event.Action == "START_MANUAL_REPLAY" then
-			facade.ReplayOwner = "MANUAL"
-			facade.ManualPostCombatTransitionClaimed = false
+			facade:PrepareReplayOwner("MANUAL")
 		elseif event.Action == "SHOW_MANUAL_SETTLEMENT" then
 			local decodeOk, payload = pcall(function()
 				return _HttpService:JSONDecode(event.PayloadJson or "")

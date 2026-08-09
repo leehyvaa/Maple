@@ -196,10 +196,14 @@ script ManualExplorationPartyDomainLogic extends Logic
 			party.state = "FORCED_ROUTED"
 			party.retainedRewardBp = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_EXHAUSTION_RETAINED_REWARD_BP")
 			party.injuryCause = "SUPPLY_EXHAUSTION"
-			run.stopReason = "SETTLEMENT"
+			-- Only the player party's exhaustion ends the expedition. NPC force-rout is party-local.
+			if party.partyId == run.playerPartyId then
+				run.stopReason = "SETTLEMENT"
+			end
 		end
 		log("DE-MANUAL EXHAUSTION party=" .. party.partyId .. " count=" .. tostring(party.exhaustionCount)
-			.. " powerBp=" .. tostring(party.exhaustionPenalty.powerBp))
+			.. " powerBp=" .. tostring(party.exhaustionPenalty.powerBp)
+			.. " playerScoped=" .. tostring(party.partyId == run.playerPartyId))
 	end
 
 	@ExecSpace("ServerOnly")

@@ -156,11 +156,19 @@ script PartyStatusHudUILogic extends Logic
 	method void ApplyReplayHpCue(string unitId, integer currentHp, integer maxHp, string presentationKind)
 		-- Applies one replay HP cue onto the matching party-status slot when owned.
 		if self.Owner ~= "MANUAL_REPLAY" then
+			if not Environment:IsPublishedPlay() then
+				log_warning("DE-HUD REPLAY_HP_DROPPED reason=OWNER owner=" .. tostring(self.Owner)
+					.. " unit=" .. tostring(unitId))
+			end
 			return
 		end
 		local rivalMode = string.upper(presentationKind or "") == "RIVAL"
 		local mapped = _PartyStatusHudViewPolicyLogic:MapUnitIdToSideAndIndex(unitId, rivalMode)
 		if mapped == nil then
+			if not Environment:IsPublishedPlay() then
+				log_warning("DE-HUD REPLAY_HP_DROPPED reason=UNIT_MAP unit=" .. tostring(unitId)
+					.. " kind=" .. tostring(presentationKind or ""))
+			end
 			return
 		end
 		local hpRow = _PartyStatusHudViewPolicyLogic:BuildHpRowFromCue(currentHp, maxHp)

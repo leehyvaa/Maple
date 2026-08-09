@@ -109,13 +109,139 @@ script PlayerRunStateSupportLogic extends Logic
 	end
 
 	@ExecSpace("ServerOnly")
+	method boolean SupportIsPlayerTerminalForSettlement(table party, table manual)
+		-- True only when the player party or the manual run itself has a real terminal cause.
+		-- Do not trust injuryCause alone while party.state is still ACTIVE (stale/partial markers).
+		-- Shared by finalizer, ValidatePayload, PrepareRunClaim, and NPC settlement scoping.
+		if manual ~= nil and manual.state == "TIMEOUT" then
+			return true
+		end
+		if party == nil then
+			return false
+		end
+		local state = party.state or ""
+		if state == "FINISHED_PORT" or state == "FINISHED_ESCAPE" or state == "FINISHED_CENTRAL_GATE"
+			or state == "FINISHED_BOSS" then
+			return true
+		end
+		if state == "ROUTED" or state == "FORCED_ROUTED" or state == "RETIRED" or state == "FORCED_RETIRED"
+			or state == "DEFEATED" then
+			return true
+		end
+		return false
+	end
+
+	@ExecSpace("ServerOnly")
+	method string SupportReadResultReportExitCode(table run)
+		local report = run ~= nil and run.resultReport or nil
+		if type(report) ~= "table" then
+			return ""
+		end
+		local summary = report.summary
+		if type(summary) == "table" and type(summary.exitCode) == "string" then
+			return summary.exitCode
+		end
+		if type(report.exitCode) == "string" then
+			return report.exitCode
+		end
+		return ""
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean SupportRecoverPoisonFinishedUnclaimed(table data)
+		-- Restores the known leaked-settlement signature so login/migration can continue the run.
+		-- Signature: outer FINISHED_UNCLAIMED + player ACTIVE + report exit IN_PROGRESS (or missing).
+		if data == nil or data.state ~= "FINISHED_UNCLAIMED" or type(data.run) ~= "table" then
+			return false
+		end
+		local run = data.run
+		local manual = type(run.manual) == "table" and run.manual or nil
+		if manual == nil then
+			return false
+		end
+		local playerParty = manual.parties ~= nil and manual.parties[manual.playerPartyId or ""] or nil
+		if playerParty == nil or (playerParty.state or "") ~= "ACTIVE" then
+			return false
+		end
+		if self:SupportIsPlayerTerminalForSettlement(playerParty, manual) then
+			return false
+		end
+		local exitCode = self:SupportReadResultReportExitCode(run)
+		if exitCode ~= "IN_PROGRESS" and exitCode ~= "" then
+			return false
+		end
+		data.state = "ACTIVE_WAITING_INPUT"
+		run.state = "ACTIVE_WAITING_INPUT"
+		run.settlementOutcome = ""
+		run.injuryCause = "NONE"
+		run.winner = ""
+		run.rewardAmount = 0
+		run.resultReport = nil
+		run.settlement = nil
+		if manual.stopReason == "SETTLEMENT" then
+			manual.stopReason = "NONE"
+		end
+		log_warning("DE-MANUAL POISON_FINISHED_UNCLAIMED_RECOVERED run="
+			.. tostring(run.runId) .. " exit=" .. tostring(exitCode)
+			.. " turn=" .. tostring(manual.turn))
+		return true
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean SupportQuarantineInvalidFinishedUnclaimed(table data)
+		-- Non-exact poison signatures: demote outer finished state and force layout recovery
+		-- instead of inventing a playable restore path.
+		if data == nil or data.state ~= "FINISHED_UNCLAIMED" or type(data.run) ~= "table" then
+			return false
+		end
+		local run = data.run
+		local manual = type(run.manual) == "table" and run.manual or nil
+		if manual == nil then
+			return false
+		end
+		local playerParty = manual.parties ~= nil and manual.parties[manual.playerPartyId or ""] or nil
+		if self:SupportIsPlayerTerminalForSettlement(playerParty, manual) then
+			return false
+		end
+		data.state = "ACTIVE_WAITING_INPUT"
+		run.state = "ACTIVE_WAITING_INPUT"
+		run.settlementOutcome = ""
+		run.winner = ""
+		run.resultReport = nil
+		run.settlement = nil
+		if manual.stopReason == "SETTLEMENT" then
+			manual.stopReason = "NONE"
+		end
+		manual.layoutRecoveryRequired = true
+		manual.layoutRecoveryCode = "SETTLEMENT_INVARIANT_BROKEN"
+		log_error("DE-MANUAL SETTLEMENT_INVARIANT_QUARANTINED run="
+			.. tostring(run.runId)
+			.. " playerState=" .. tostring(playerParty ~= nil and playerParty.state or "nil")
+			.. " exit=" .. tostring(self:SupportReadResultReportExitCode(run))
+			.. " turn=" .. tostring(manual.turn))
+		return true
+	end
+
+	@ExecSpace("ServerOnly")
 	method void SupportFinalizeManualCommandSettlement(table data, table applied, integer bpFull)
 		if applied.stopReason ~= "SETTLEMENT" then
 			return
 		end
+		local settledParty = data.run.manual.parties[data.run.manual.playerPartyId]
+		if not self:SupportIsPlayerTerminalForSettlement(settledParty, data.run.manual) then
+			-- Reject leaked NPC-local SETTLEMENT (or any ACTIVE-player finalize) so the UI cannot
+			-- open a 실패·IN_PROGRESS report while the expedition is still playable.
+			log_error("DE-MANUAL SETTLEMENT_REJECTED playerState="
+				.. tostring(settledParty ~= nil and settledParty.state or "nil")
+				.. " manualState=" .. tostring(data.run.manual.state)
+				.. " injury=" .. tostring(settledParty ~= nil and settledParty.injuryCause or "nil")
+				.. " turn=" .. tostring(data.run.manual.turn))
+			applied.stopReason = "NONE"
+			data.run.manual.stopReason = "NONE"
+			return
+		end
 		data.state = "FINISHED_UNCLAIMED"
 		data.run.state = "FINISHED_UNCLAIMED"
-		local settledParty = data.run.manual.parties[data.run.manual.playerPartyId]
 		local successfulExit = settledParty.state == "FINISHED_PORT" or settledParty.state == "FINISHED_CENTRAL_GATE"
 			or settledParty.state == "FINISHED_BOSS"
 		data.run.settlementOutcome = successfulExit and "SUCCESS" or (settledParty.injuryCause or "FAILED")
@@ -123,7 +249,8 @@ script PlayerRunStateSupportLogic extends Logic
 		data.run.winner = successfulExit and "PARTY" or "MONSTER"
 		local grossReward = math.max(0, (settledParty.knowledge or 0) + (settledParty.resourceScore or 0))
 		data.run.rewardAmount = math.floor(grossReward * (settledParty.retainedRewardBp or bpFull) / bpFull)
-		data.run.resultReport = _DungeonResultReportLogic:Build(data.run.manual, "MANUAL")
+		-- requireTerminal=true: finalized settlement must never emit exit=IN_PROGRESS.
+		data.run.resultReport = _DungeonResultReportLogic:Build(data.run.manual, "MANUAL", true)
 	end
 
 	@ExecSpace("ServerOnly")

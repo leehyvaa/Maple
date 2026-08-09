@@ -2,7 +2,7 @@
 script ManualExplorationBossDomainLogic extends Logic
 
 	@ExecSpace("ServerOnly")
-	method void ResolveHiddenBossBattle(table runIn, table partyIn, boolean won)
+	method table ResolveHiddenBossBattle(table runIn, table partyIn, boolean won)
 		local run = runIn
 		local party = partyIn
 		-- Implements the ResolveHiddenBossBattle responsibility behind the manual exploration facade.
@@ -13,7 +13,9 @@ script ManualExplorationBossDomainLogic extends Logic
 		local equipmentBonusBp = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_HIDDEN_BOSS_EQUIPMENT_BONUS_BP")
 		local hidden = run.environment.hiddenBoss
 		if hidden == nil then
-			return
+			log_error("DE-GDD10 HIDDEN_BOSS_RESOLVE_FAILED code=HIDDEN_BOSS_MISSING party="
+				.. tostring(party ~= nil and party.partyId or ""))
+			return { ok = false, code = "HIDDEN_BOSS_MISSING", settled = false }
 		end
 		if won then
 			hidden.active = false
@@ -37,14 +39,15 @@ script ManualExplorationBossDomainLogic extends Logic
 			log("DE-GDD10 HIDDEN_BOSS_DEFEATED party=" .. tostring(party.partyId)
 				.. " resource=" .. tostring(resourceScore) .. " rare=" .. tostring(rareResource)
 				.. " skillBonusBp=" .. tostring(skillBonusBp) .. " equipmentBonusBp=" .. tostring(equipmentBonusBp))
-		else
-			hidden.encounterState = "FAILED"
-			hidden.failedTurn = run.turn
-			party.state = "FORCED_ROUTED"
-			party.retainedRewardBp = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_FORCED_ROUT_RETAINED_REWARD_BP")
-			party.injuryCause = "HIDDEN_BOSS_FAILURE"
-			log("DE-GDD10 HIDDEN_BOSS_FAILED party=" .. tostring(party.partyId))
+			return { ok = true, code = "OK", settled = false }
 		end
+		hidden.encounterState = "FAILED"
+		hidden.failedTurn = run.turn
+		party.state = "FORCED_ROUTED"
+		party.retainedRewardBp = _ExplorationRuleCatalogLogic:GetInteger("MANUAL_FORCED_ROUT_RETAINED_REWARD_BP")
+		party.injuryCause = "HIDDEN_BOSS_FAILURE"
+		log("DE-GDD10 HIDDEN_BOSS_FAILED party=" .. tostring(party.partyId))
+		return { ok = true, code = "OK", settled = true }
 	end
 
 	@ExecSpace("ServerOnly")

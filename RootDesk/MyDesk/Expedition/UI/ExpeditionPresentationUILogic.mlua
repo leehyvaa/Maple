@@ -390,6 +390,16 @@ script ExpeditionPresentationUILogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method void PrepareReplayOwner(string owner)
+		-- Claims replay ownership synchronously before StartReplay can emit a nested BEGIN event.
+		self.ReplayOwner = string.upper(owner or "")
+		if self.ReplayOwner == "MANUAL" then
+			self.ManualPostCombatTransitionClaimed = false
+		end
+		log("DE-HUD REPLAY_OWNER_PREPARED owner=" .. tostring(self.ReplayOwner))
+	end
+
+	@ExecSpace("ClientOnly")
 	method void RefreshReplayContextScalars(table contextIn)
 		local context = contextIn
 		-- Refreshes mutable replay state without rebuilding static entity bindings.
@@ -685,6 +695,14 @@ script ExpeditionPresentationUILogic extends Logic
 		-- Delegates damage copy and hit reaction while synchronizing its transient timer.
 		local context = self:BuildReplayContext()
 		_ExpeditionReplayCuePresenterLogic:ApplyDamageCue(context, cue)
+		self:SyncReplayContext(context)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ApplyHealCue(table cue)
+		-- Delegates authoritative healing while synchronizing replay HP state.
+		local context = self:BuildReplayContext()
+		_ExpeditionReplayCuePresenterLogic:ApplyHealCue(context, cue)
 		self:SyncReplayContext(context)
 	end
 

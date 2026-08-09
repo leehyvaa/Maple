@@ -162,7 +162,11 @@ script AutoExplorationCombatLogic extends Logic
 			table.insert(run.autoBattleReplays, { turn = run.turn, partyId = party.partyId,
 				nodeId = party.nodeId, encounterKind = encounterKind, replay = battle })
 		end
-		_ManualExplorationNodeDomainLogic:ResolveNodeBattle(run, party, battle.winner == "PARTY")
+		local battleResolved = _ManualExplorationNodeDomainLogic:ResolveNodeBattle(run, party,
+			battle.winner == "PARTY")
+		if battleResolved == nil or battleResolved.ok ~= true then
+			return battleResolved ~= nil and battleResolved.code or "NODE_BATTLE_RESOLVE_FAILED"
+		end
 		summary.combatCount += 1
 		_AutoExplorationTraceLogic:AppendAutoTrace(run, party.partyId, "AUTO_MONSTER_BATTLE",
 			encounterKind, battle.winner, "ticks=" .. tostring(battle.endTick))

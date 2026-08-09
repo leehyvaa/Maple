@@ -527,8 +527,9 @@ script ManualExplorationMapGraphPresenterLogic extends Logic
 				.. tostring(view.SessionActive) .. " hasRun=" .. tostring(view.Run ~= nil))
 			return
 		end
-		if view.Run.state == "FINISHED_UNCLAIMED"
-			or (view.Manual ~= nil and view.Manual.stopReason == "SETTLEMENT") then
+		-- Authoritative finished state only. Do not open settlement from leaked stopReason=SETTLEMENT
+		-- while the outer run is still playable (stale / rejected finalize payloads).
+		if view.Run.state == "FINISHED_UNCLAIMED" then
 			view:ClearPollTimer()
 			view.SessionActive = false
 			view.ScreenRoot.Enable = false
@@ -537,6 +538,10 @@ script ManualExplorationMapGraphPresenterLogic extends Logic
 					report = view.Run.resultReport or {} }))
 			log("DE-PH7 MANUAL_REPLAY_SETTLEMENT runId=" .. tostring(view.Run.runId))
 			return
+		end
+		if view.Manual ~= nil and view.Manual.stopReason == "SETTLEMENT" then
+			log_warning("DE-PH7 MANUAL_REPLAY_SETTLEMENT_IGNORED reason=STOP_WITHOUT_FINISHED runId="
+				.. tostring(view.Run.runId) .. " runState=" .. tostring(view.Run.state))
 		end
 		view.ScreenRoot.Enable = true
 		view:Render()

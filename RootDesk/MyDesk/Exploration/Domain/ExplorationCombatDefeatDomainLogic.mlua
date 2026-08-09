@@ -480,7 +480,14 @@ script ExplorationCombatDefeatDomainLogic extends Logic
 			playerParty.monsterKills = (playerParty.monsterKills or 0) + (replay.monsterDefeated or 0)
 		else playerParty.lastBattleMonsterDefeated = 0 end
 		local battleKey = replay.winner ~= "PARTY" and self:BuildMonsterBattleKey(data.run.manual, playerParty) or ""
-		_ManualExplorationNodeDomainLogic:ResolveNodeBattle(data.run.manual, playerParty, replay.winner == "PARTY")
+		local battleResolved = _ManualExplorationNodeDomainLogic:ResolveNodeBattle(data.run.manual, playerParty,
+			replay.winner == "PARTY")
+		if battleResolved == nil or battleResolved.ok ~= true then
+			local failCode = battleResolved ~= nil and battleResolved.code or "NODE_BATTLE_RESOLVE_FAILED"
+			log_error("DE-COMBAT NODE_BATTLE_RESOLVE_FAILED code=" .. tostring(failCode)
+				.. " pending=" .. tostring(pendingKind))
+			return { ok = false, code = failCode, applied = applied }
+		end
 		local mutation = data.run.manual.environment.weeklyMutation
 		if replay.winner == "PARTY" and mutation ~= nil and mutation.monsterRewardIncreased == true then
 			playerParty.lastBattleRewardBp = math.floor((playerParty.lastBattleRewardBp or bpFull)
@@ -491,7 +498,13 @@ script ExplorationCombatDefeatDomainLogic extends Logic
 		if pendingKind == "BOSS" then
 			applied.stopReason = "BOSS_SESSION_WAITING"; data.run.manual.stopReason = "BOSS_SESSION_WAITING"
 		elseif pendingKind == "HIDDEN_BOSS" and replay.winner ~= "PARTY" then
-			applied.stopReason = "SETTLEMENT"; data.run.manual.stopReason = "SETTLEMENT"
+			-- Only settle after ResolveNodeBattle actually forced the player party out.
+			if playerParty.state == "FORCED_ROUTED" and playerParty.injuryCause == "HIDDEN_BOSS_FAILURE" then
+				applied.stopReason = "SETTLEMENT"; data.run.manual.stopReason = "SETTLEMENT"
+			else
+				log_error("DE-COMBAT HIDDEN_BOSS_SETTLEMENT_REJECTED state="
+					.. tostring(playerParty.state) .. " injury=" .. tostring(playerParty.injuryCause))
+			end
 		elseif replay.winner ~= "PARTY" then
 			local defeat = self:ApplyManualPlayerRegularCombatDefeat(data.run, data.run.manual, playerParty,
 				battleKey, "MONSTER", "MONSTER_DEFEAT", { schemaVersion = 1, applied = false })

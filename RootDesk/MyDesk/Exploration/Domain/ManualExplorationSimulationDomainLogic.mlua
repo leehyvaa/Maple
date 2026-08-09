@@ -58,7 +58,8 @@ script ManualExplorationSimulationDomainLogic extends Logic
 				break
 			end
 			if run.turn >= run.environment.collapseTurn then
-				run.state = "TIMEOUT"
+				-- Keep party FORCED_ROUTED + DUNGEON_TIMEOUT in sync with UpdateEnvironment's closure path.
+				_ManualExplorationEnvironmentDomainLogic:SupportApplyEnvironmentCollapse(run)
 				run.stopReason = "SETTLEMENT"
 				break
 			end
@@ -179,7 +180,13 @@ script ManualExplorationSimulationDomainLogic extends Logic
 				* _ExplorationRuleCatalogLogic:GetInteger("MANUAL_NPC_SURVIVAL_TURN_WEIGHT"))
 				% _ExplorationRuleCatalogLogic:GetInteger("MANUAL_NPC_SURVIVAL_ROLL_RANGE")))
 				>= _ExplorationRuleCatalogLogic:GetInteger("MANUAL_NPC_SURVIVAL_THRESHOLD")
-			_ManualExplorationNodeDomainLogic:ResolveNodeBattle(run, npc, survived)
+			local battleResolved = _ManualExplorationNodeDomainLogic:ResolveNodeBattle(run, npc, survived)
+			if battleResolved == nil or battleResolved.ok ~= true then
+				log_error("DE-NPC NODE_BATTLE_RESOLVE_FAILED party=" .. tostring(npc.partyId)
+					.. " code=" .. tostring(battleResolved ~= nil and battleResolved.code or "NIL"))
+				run.stopReason = "NONE"
+				return
+			end
 			if not survived and npc.bossEngaged ~= true then
 				npc.state = "DEFEATED"
 			end
@@ -192,6 +199,19 @@ script ManualExplorationSimulationDomainLogic extends Logic
 			run.stopReason = "NONE"
 		elseif result.stopReason == "USER_CHOICE" then
 			run.stopReason = "NONE"
+		elseif result.stopReason == "SETTLEMENT" then
+			-- NPC terminal is party-local. Promote only on run TIMEOUT or shared player-terminal predicate.
+			local playerParty = run.parties ~= nil and run.parties[run.playerPartyId] or nil
+			if run.state == "TIMEOUT"
+				or _PlayerRunStateSupportLogic:SupportIsPlayerTerminalForSettlement(playerParty, run) then
+				run.stopReason = "SETTLEMENT"
+			else
+				log("DE-MANUAL NPC_TERMINAL_SCOPED party=" .. tostring(npc.partyId)
+					.. " npcState=" .. tostring(npc.state)
+					.. " playerState=" .. tostring(playerParty ~= nil and playerParty.state or "nil")
+					.. " turn=" .. tostring(run.turn))
+				run.stopReason = "NONE"
+			end
 		end
 	end
 

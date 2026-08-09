@@ -295,6 +295,22 @@ script ExpeditionReplayCuePresenterLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
+	method void ApplyHealCue(table contextIn, table cue)
+		-- Applies authoritative combat healing without playing a damage reaction.
+		local context = contextIn
+		local targetId = cue.targetId or cue.unitId or ""
+		if context.replayComplete or targetId == "" or context.deadUnits[targetId] == true then
+			return
+		end
+		_ExpeditionReplayUnitViewLogic:UpdateUnitHP(context, targetId, cue.remainingHp or 0)
+		if not Environment:IsPublishedPlay() then
+			log("DE-HUD REPLAY_HEAL unit=" .. tostring(targetId)
+				.. " amount=" .. tostring(cue.amount or 0)
+				.. " remainingHp=" .. tostring(cue.remainingHp or 0))
+		end
+	end
+
+	@ExecSpace("ClientOnly")
 	method void ApplyHitReaction(table context, string targetId, string sourceId)
 		-- Plays a local reaction while preserving attack and death state.
 		local replayGeneration = context.replayGeneration or 0
@@ -417,4 +433,3 @@ script ExpeditionReplayCuePresenterLogic extends Logic
 	end
 
 end
-

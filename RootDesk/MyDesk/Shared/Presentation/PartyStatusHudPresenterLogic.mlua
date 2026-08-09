@@ -133,6 +133,12 @@ script PartyStatusHudPresenterLogic extends Logic
 		local textEntity = self:GetEntity(self:MemberRootPath(side, index) .. "/HPBar/Text")
 		local fullWidth = _PartyStatusHudPresentationCatalogLogic:GetInteger("HP_FILL_WIDTH")
 		local dangerBp = _PartyStatusHudPresentationCatalogLogic:GetInteger("HP_DANGER_BP")
+		if not isvalid(fill) or fill.UITransformComponent == nil then
+			if not Environment:IsPublishedPlay() then
+				log_error("DE-HUD HP_APPLY_MISSING side=" .. tostring(side)
+					.. " index=" .. tostring(index))
+			end
+		end
 		if isvalid(fill) and fill.UITransformComponent ~= nil then
 			local size = fill.UITransformComponent.RectSize
 			-- Float scale; integer fullWidth*clamped/10000 can truncate mid-combat updates oddly.
@@ -144,6 +150,12 @@ script PartyStatusHudPresenterLogic extends Logic
 				else
 					fill.SpriteGUIRendererComponent.Color = Color(0.902, 0.122, 0.122, 1)
 				end
+			end
+			if not Environment:IsPublishedPlay() then
+				log("DE-HUD HP_APPLIED side=" .. tostring(side)
+					.. " index=" .. tostring(index)
+					.. " hpBp=" .. tostring(clamped)
+					.. " width=" .. tostring(fillWidth))
 			end
 		end
 		if isvalid(textEntity) and textEntity.TextGUIRendererComponent ~= nil then

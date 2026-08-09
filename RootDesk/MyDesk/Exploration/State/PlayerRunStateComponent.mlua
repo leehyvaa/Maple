@@ -121,6 +121,12 @@ script PlayerRunStateComponent extends Component
 		if playerParty == nil or type(playerParty.snapshots) ~= "table" then
 			return false
 		end
+		-- Finished settlement must prove a real player/manual terminal cause (shared predicate).
+		if data.state == "FINISHED_UNCLAIMED"
+			and not _PlayerRunStateSupportLogic:SupportIsPlayerTerminalForSettlement(
+				playerParty, run.manual) then
+			return false
+		end
 		return run.rewardMode == "STANDARD" or run.rewardMode == "PRACTICE"
 	end
 
@@ -630,6 +636,14 @@ script PlayerRunStateComponent extends Component
 				end
 			end
 		end
+		-- Repair leaked FINISHED_UNCLAIMED saves before ValidatePayload rejects them on hydrate.
+		if data.state == "FINISHED_UNCLAIMED" then
+			if _PlayerRunStateSupportLogic:SupportRecoverPoisonFinishedUnclaimed(data) then
+				changed = true
+			elseif _PlayerRunStateSupportLogic:SupportQuarantineInvalidFinishedUnclaimed(data) then
+				changed = true
+			end
+		end
 		if changed then
 			data.dataVersion = (data.dataVersion or 1) + 1
 			self.PayloadJson = self:EncodeData(data, "ACTIVE_RUN_CURRENT_MIGRATION")
@@ -853,6 +867,15 @@ script PlayerRunStateComponent extends Component
 		end
 		if data.state ~= "FINISHED_UNCLAIMED" then
 			return { ok = false, code = "STATE_INVALID", version = data.version }
+		end
+		local manual = data.run.manual
+		local playerParty = manual ~= nil and manual.parties ~= nil
+			and manual.parties[manual.playerPartyId or ""] or nil
+		if not _PlayerRunStateSupportLogic:SupportIsPlayerTerminalForSettlement(playerParty, manual) then
+			log_error("DE-MANUAL CLAIM_REJECTED_NON_TERMINAL run=" .. tostring(data.run.runId)
+				.. " playerState=" .. tostring(playerParty ~= nil and playerParty.state or "nil")
+				.. " manualState=" .. tostring(manual ~= nil and manual.state or "nil"))
+			return { ok = false, code = "SETTLEMENT_NOT_TERMINAL", version = data.version }
 		end
 		return { ok = true, code = "OK", version = data.version, duplicate = false, data = data }
 	end
