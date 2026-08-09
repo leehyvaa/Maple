@@ -64,9 +64,25 @@ script PlayerRunStateSupportLogic extends Logic
 		if not applied.ok then
 			return runState:Failure(applied.code, data.version)
 		end
+		-- AdvanceUntilStop replaces the whole applied table and does not carry reward candidates.
+		-- Preserve mining/event immediate summaries across NPC simulation before combat handoff.
+		local preservedRewardSummaryCandidate = applied.rewardSummaryCandidate
 		if applied.stopReason == "NONE" or applied.stopReason == "BOSS_SESSION_WAITING" then
 			applied = _ManualExplorationLogic:AdvanceUntilStop(data.run.manual, data.run.manual.playerPartyId,
 				_ExplorationRuleCatalogLogic:GetInteger("MANUAL_RUN_ADVANCE_MAX_STEPS"))
+			if not applied.ok then
+				return runState:Failure(applied.code, data.version)
+			end
+			if preservedRewardSummaryCandidate ~= nil then
+				if applied.rewardSummaryCandidate ~= nil then
+					log_error("DE-REWARD SUMMARY_PRESERVE_COLLISION command=" .. tostring(command))
+					return runState:Failure("REWARD_SUMMARY_CANDIDATE_COLLISION", data.version)
+				end
+				applied.rewardSummaryCandidate = preservedRewardSummaryCandidate
+				log("DE-REWARD SUMMARY_PRESERVED_AFTER_ADVANCE command=" .. tostring(command)
+					.. " source=" .. tostring(preservedRewardSummaryCandidate.sourceKind or "")
+					.. " rows=" .. tostring(#(preservedRewardSummaryCandidate.rows or {})))
+			end
 		end
 		local playerParty = data.run.manual.parties[data.run.manual.playerPartyId]
 		local currentNode = _ManualExplorationLogic:GetNodeForRun(data.run.manual, playerParty.nodeId)

@@ -212,8 +212,10 @@ script ManualExplorationMapGraphPresenterLogic extends Logic
 		-- The node-function choice popup renders on every pass (not only detail changes) so it
 		-- follows server state transitions and localization changes immediately.
 		view:RenderNodeFunctionChoice(party)
+		-- Earthquake/edge notices last so a same-frame closure warning cannot overwrite them.
 		self:SupportPresentClosureWarningPopup(view)
 		self:SupportPresentCollapseActivePopup(view)
+		self:SupportPresentClosedEdgesPopup(view)
 		self:SupportPresentEarthquakePopup(view)
 		-- Re-apply both the request-phase and inventory-overlay locks after every render.
 		-- This also restores stale node buttons after MoveToNode without reopening commands behind the overlay.
@@ -257,16 +259,18 @@ script ManualExplorationMapGraphPresenterLogic extends Logic
 		if view.SessionActive ~= true or not isvalid(view.ScreenRoot) or view.ScreenRoot.Enable ~= true then
 			return
 		end
+		local remainingTurns = math.max(0, (view.Manual.environment.collapseTurn or 0) - (view.Manual.turn or 0))
+		if not _NoticePopupLogic:Show(_PresentationCopyCatalogLogic:Text("ui.manual.167"),
+			"MANUAL_DUNGEON_CLOSURE_WARNING") then
+			return
+		end
 		view.ClosureWarningPopupShown = true
 		if runId ~= "" then
 			view.ClosureWarningPopupRunId = runId
 		end
-		local remainingTurns = math.max(0, (view.Manual.environment.collapseTurn or 0) - (view.Manual.turn or 0))
 		log("DE-MANUAL CLOSURE_WARNING_POPUP remaining=" .. tostring(remainingTurns)
 			.. " collapseTurn=" .. tostring(view.Manual.environment.collapseTurn or 0)
 			.. " runId=" .. runId)
-		_NoticePopupLogic:Show(_PresentationCopyCatalogLogic:Text("ui.manual.167"),
-			"MANUAL_DUNGEON_CLOSURE_WARNING")
 	end
 
 	@ExecSpace("ClientOnly")
@@ -293,14 +297,65 @@ script ManualExplorationMapGraphPresenterLogic extends Logic
 		if view.SessionActive ~= true or not isvalid(view.ScreenRoot) or view.ScreenRoot.Enable ~= true then
 			return
 		end
+		if not _NoticePopupLogic:Show(_PresentationCopyCatalogLogic:Text("ui.manual.168"),
+			"MANUAL_DUNGEON_COLLAPSE_ACTIVE") then
+			return
+		end
 		view.CollapseActivePopupShown = true
 		if runId ~= "" then
 			view.CollapseActivePopupRunId = runId
 		end
 		log("DE-MANUAL COLLAPSE_ACTIVE_POPUP turn=" .. tostring(view.Manual.turn or 0)
 			.. " runId=" .. runId)
-		_NoticePopupLogic:Show(_PresentationCopyCatalogLogic:Text("ui.manual.168"),
-			"MANUAL_DUNGEON_COLLAPSE_ACTIVE")
+	end
+
+	@ExecSpace("ClientOnly")
+	method string BuildClosedEdgesSignature(table closedEdges)
+		-- Builds a stable admission key from permanently closed edge ids.
+		local ids = {}
+		for edgeId, closed in pairs(closedEdges or {}) do
+			if edgeId ~= "schemaVersion" and closed == true then
+				table.insert(ids, tostring(edgeId))
+			end
+		end
+		table.sort(ids)
+		return table.concat(ids, ",")
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SupportPresentClosedEdgesPopup(ManualExplorationUILogic viewIn)
+		local view = viewIn
+		-- One notice when deterministic permanent edge closures expand for this run.
+		if view == nil or view.Manual == nil or view.Manual.environment == nil then
+			return
+		end
+		local signature = self:BuildClosedEdgesSignature(view.Manual.environment.closedEdges)
+		if signature == "" then
+			return
+		end
+		local runId = tostring((view.Run ~= nil and view.Run.runId)
+			or view.Manual.runId
+			or view.Manual.id
+			or "")
+		if runId ~= "" and view.ClosedEdgesPopupRunId ~= runId then
+			view.ClosedEdgesPopupRunId = runId
+			view.ClosedEdgesPopupSignature = ""
+		end
+		if signature == view.ClosedEdgesPopupSignature then
+			return
+		end
+		if view.SessionActive ~= true or not isvalid(view.ScreenRoot) or view.ScreenRoot.Enable ~= true then
+			return
+		end
+		if not _NoticePopupLogic:Show(_PresentationCopyCatalogLogic:Text("ui.manual.016"),
+			"MANUAL_DUNGEON_EDGE_CLOSED") then
+			return
+		end
+		view.ClosedEdgesPopupSignature = signature
+		if runId ~= "" then
+			view.ClosedEdgesPopupRunId = runId
+		end
+		log("DE-MANUAL EDGE_CLOSED_POPUP signature=" .. signature .. " runId=" .. runId)
 	end
 
 	@ExecSpace("ClientOnly")
@@ -329,17 +384,19 @@ script ManualExplorationMapGraphPresenterLogic extends Logic
 		if view.SessionActive ~= true or not isvalid(view.ScreenRoot) or view.ScreenRoot.Enable ~= true then
 			return
 		end
+		local restoreTurn = quake ~= nil and (quake.restoreTurn or 0) or 0
+		if not _NoticePopupLogic:Show(_PresentationCopyCatalogLogic:Text("ui.manual.169"),
+			"MANUAL_DUNGEON_EARTHQUAKE") then
+			return
+		end
 		view.EarthquakePopupCycleShown = cycle
 		if runId ~= "" then
 			view.EarthquakePopupRunId = runId
 		end
-		local restoreTurn = quake ~= nil and (quake.restoreTurn or 0) or 0
 		log("DE-MANUAL EARTHQUAKE_POPUP cycle=" .. tostring(cycle)
 			.. " restoreTurn=" .. tostring(restoreTurn)
 			.. " edge=" .. tostring(quake ~= nil and quake.activeEdgeId or "")
 			.. " runId=" .. runId)
-		_NoticePopupLogic:Show(_PresentationCopyCatalogLogic:Text("ui.manual.169"),
-			"MANUAL_DUNGEON_EARTHQUAKE")
 	end
 
 	@ExecSpace("ClientOnly")

@@ -395,6 +395,16 @@ script ExpeditionPresentationUILogic extends Logic
 		self.ReplayOwner = string.upper(owner or "")
 		if self.ReplayOwner == "MANUAL" then
 			self.ManualPostCombatTransitionClaimed = false
+			-- Soft-claim HUD owner early so any nested spawn/HP cue before BEGIN cannot drop.
+			if _PartyStatusHudUILogic.Owner ~= "MANUAL_REPLAY" then
+				_PartyStatusHudUILogic.Owner = "MANUAL_REPLAY"
+				if isvalid(_PartyStatusHudUILogic.ScreenRoot) then
+					_PartyStatusHudUILogic.ScreenRoot.Enable = true
+				end
+				if isvalid(_PartyStatusHudUILogic.PlayerPartyRoot) then
+					_PartyStatusHudUILogic.PlayerPartyRoot.Enable = true
+				end
+			end
 		end
 		log("DE-HUD REPLAY_OWNER_PREPARED owner=" .. tostring(self.ReplayOwner))
 	end

@@ -43,16 +43,24 @@ script NoticePopupLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method void Show(string message, string reason)
+	method boolean Show(string message, string reason)
 		-- Presents a single-action notice without replacing the underlying screen owner.
 		if not isvalid(self.PopupRoot) then
 			self:Initialize()
 		end
 		if not isvalid(self.PopupRoot) or not isvalid(self.MessageEntity) or not isvalid(self.OkEntity) then
 			log_warning("DE-UI NOTICE_POPUP_UNAVAILABLE reason=" .. tostring(reason))
-			return
+			return false
 		end
-		self.MessageEntity.TextComponent.Text = message
+		local text = tostring(message or "")
+		if self.MessageEntity.TextComponent ~= nil then
+			self.MessageEntity.TextComponent.Text = text
+		elseif self.MessageEntity.TextGUIRendererComponent ~= nil then
+			self.MessageEntity.TextGUIRendererComponent.Text = text
+		else
+			log_warning("DE-UI NOTICE_POPUP_TEXT_MISSING reason=" .. tostring(reason))
+			return false
+		end
 		local buttonPosition = self.OkEntity.UITransformComponent.anchoredPosition
 		self.OkEntity.UITransformComponent.anchoredPosition = Vector2(0, buttonPosition.y)
 		if isvalid(self.CancelEntity) then
@@ -60,6 +68,7 @@ script NoticePopupLogic extends Logic
 		end
 		self.PopupRoot.Enable = true
 		log("DE-UI NOTICE_POPUP_OPEN reason=" .. tostring(reason))
+		return true
 	end
 
 	@ExecSpace("ClientOnly")
