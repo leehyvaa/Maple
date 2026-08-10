@@ -325,7 +325,8 @@ script ManualExplorationMapGraphPresenterLogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void SupportPresentClosedEdgesPopup(ManualExplorationUILogic viewIn)
 		local view = viewIn
-		-- One notice when deterministic permanent edge closures expand for this run.
+		-- Ambient notice when permanent graph closures appear. ui.manual.016 is reserved for a
+		-- failed MOVE_PARTY (EDGE_CLOSED); this path must not reuse that "path you tried" copy.
 		if view == nil or view.Manual == nil or view.Manual.environment == nil then
 			return
 		end
@@ -340,22 +341,31 @@ script ManualExplorationMapGraphPresenterLogic extends Logic
 		if runId ~= "" and view.ClosedEdgesPopupRunId ~= runId then
 			view.ClosedEdgesPopupRunId = runId
 			view.ClosedEdgesPopupSignature = ""
+			view.ClosedEdgesPopupShown = false
 		end
 		if signature == view.ClosedEdgesPopupSignature then
+			return
+		end
+		-- Later interval closes expand the map silently; only the first ambient close is modal.
+		if view.ClosedEdgesPopupShown == true then
+			view.ClosedEdgesPopupSignature = signature
+			log("DE-MANUAL EDGE_CLOSED_MAP_ONLY signature=" .. signature .. " runId=" .. runId)
 			return
 		end
 		if view.SessionActive ~= true or not isvalid(view.ScreenRoot) or view.ScreenRoot.Enable ~= true then
 			return
 		end
-		if not _NoticePopupLogic:Show(_PresentationCopyCatalogLogic:Text("ui.manual.016"),
-			"MANUAL_DUNGEON_EDGE_CLOSED") then
+		if not _NoticePopupLogic:Show(_PresentationCopyCatalogLogic:Text("ui.manual.170"),
+			"MANUAL_DUNGEON_EDGE_CLOSED_AMBIENT") then
 			return
 		end
 		view.ClosedEdgesPopupSignature = signature
+		view.ClosedEdgesPopupShown = true
 		if runId ~= "" then
 			view.ClosedEdgesPopupRunId = runId
 		end
-		log("DE-MANUAL EDGE_CLOSED_POPUP signature=" .. signature .. " runId=" .. runId)
+		log("DE-MANUAL EDGE_CLOSED_POPUP signature=" .. signature .. " runId=" .. runId
+			.. " mode=AMBIENT_ONCE")
 	end
 
 	@ExecSpace("ClientOnly")
@@ -600,10 +610,17 @@ script ManualExplorationMapGraphPresenterLogic extends Logic
 			log_warning("DE-PH7 MANUAL_REPLAY_SETTLEMENT_IGNORED reason=STOP_WITHOUT_FINISHED runId="
 				.. tostring(view.Run.runId) .. " runState=" .. tostring(view.Run.state))
 		end
+		-- Gathering/mining presentation leaves MapWindow disabled; reward Confirm reuses this
+		-- resume path and must restore the node map panel (ScreenRoot alone is not enough).
+		local mapWindow = view:GetMapWindow()
+		if isvalid(mapWindow) then
+			mapWindow.Enable = true
+		end
 		view.ScreenRoot.Enable = true
 		view:Render()
 		log("DE-PH7 MANUAL_REPLAY_RETURN runId=" .. tostring(view.Run.runId)
-			.. " turn=" .. tostring(view.Manual ~= nil and view.Manual.turn or 0))
+			.. " turn=" .. tostring(view.Manual ~= nil and view.Manual.turn or 0)
+			.. " mapWindow=" .. tostring(isvalid(mapWindow) and mapWindow.Enable))
 	end
 
 end
