@@ -40,6 +40,7 @@ script ExpeditionMaintenancePresenterLogic extends Logic
 		if entry ~= nil and entry.visible == true then
 			entity.TextGUIRendererComponent.Text = entry.text
 			entity.ButtonComponent.Enable = true
+			self:SetSelectionVisual(entity.ButtonComponent, entry.selected == true)
 		end
 	end
 
@@ -180,6 +181,7 @@ script ExpeditionMaintenancePresenterLogic extends Logic
 		local icon = button.Entity:GetChildByName("Icon", false)
 		local ownerLabel = button.Entity:GetChildByName("OwnerLabel", false)
 		local equippedBadge = button.Entity:GetChildByName("EquippedBadge", false)
+		local equippedBadgeLabel = isvalid(equippedBadge) and equippedBadge:GetChildByName("Label", false) or nil
 		if slot == nil or slot.visible ~= true then
 			button.Entity.Enable = false
 			if isvalid(icon) then icon.Enable = false end
@@ -192,6 +194,9 @@ script ExpeditionMaintenancePresenterLogic extends Logic
 			slot.selected == true and frameRuids.active or frameRuids.inactive)
 		if isvalid(equippedBadge) then
 			equippedBadge.Enable = slot.equippedBySelectedCharacter == true
+		end
+		if isvalid(equippedBadgeLabel) then
+			equippedBadgeLabel.TextGUIRendererComponent.Text = "E"
 		end
 		if isvalid(icon) then
 			local hasIcon = (slot.iconRuid or "") ~= ""

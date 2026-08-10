@@ -58,16 +58,14 @@ script ExpeditionMaintenanceRosterPolicyLogic extends Logic
 		local entries = {}
 		for index = 1, capacity do
 			local characterId = characterIds ~= nil and characterIds[index] or nil
-			local entry = { visible = characterId ~= nil }
+			local entry = { visible = characterId ~= nil, selected = characterId == selectedCharacterId }
 			if characterId ~= nil then
 				local character = self:FindCharacter(snapshot, characterId)
 				local name = character ~= nil and self:CharacterDisplayName(character) or characterId
 				local injury = character ~= nil and character.injury ~= nil and character.injury.severity or "NONE"
-				local marker = characterId == selectedCharacterId
-					and _PresentationCopyCatalogLogic:Text("ui.maintenance.070") or ""
 				local pendingGrowth = character ~= nil and character.pendingLevelUps ~= nil
 					and (character.pendingLevelUps.count or 0) or 0
-				entry.text = marker .. name .. "  Lv." .. tostring(character ~= nil and character.level or 1)
+				entry.text = name .. "  Lv." .. tostring(character ~= nil and character.level or 1)
 					.. (injury == "HEAVY" and _PresentationCopyCatalogLogic:Text("ui.maintenance.019")
 						or (injury == "LIGHT" and _PresentationCopyCatalogLogic:Text("ui.maintenance.020") or ""))
 					.. (pendingGrowth > 0 and (_PresentationCopyCatalogLogic:Text("ui.maintenance.093")

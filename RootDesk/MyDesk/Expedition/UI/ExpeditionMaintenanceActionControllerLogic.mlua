@@ -86,20 +86,6 @@ script ExpeditionMaintenanceActionControllerLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method table UseAvailableInjuryRemedy(any bridge, table character, TextGUIRendererComponent statusText)
-		-- Performs use available injury remedy within the script's declared authority.
-		if bridge == nil or character == nil then
-			return { handled = false }
-		end
-		local severity = character.injury ~= nil and character.injury.severity or "NONE"
-		local remedyId = severity == "LIGHT" and "minor_remedy" or (severity == "HEAVY" and "major_remedy" or "")
-		if remedyId == "" then
-			return { handled = false }
-		end
-		return self:UseInjuryRemedyExplicit(bridge, character, remedyId, statusText)
-	end
-
-	@ExecSpace("ClientOnly")
 	method table UseInjuryRemedyExplicit(any bridge, table character, string remedyId, TextGUIRendererComponent statusTextIn)
 		local statusText = statusTextIn
 		-- Performs use injury remedy explicit within the script's declared authority.

@@ -34,6 +34,10 @@ function requireEntity(builder, uiPath) {
 function requireComponent(builder, uiPath, component) {
   if (!builder.getComponent(uiPath, component)) failures.push(`COMPONENT_MISSING:${uiPath}:${component}`);
 }
+function requireDisabled(builder, uiPath) {
+  const entity = builder.find(uiPath);
+  if (!entity || entity.jsonString?.enable !== false) failures.push(`ENTITY_NOT_DISABLED:${uiPath}`);
+}
 function forbidPattern(builder, pattern, label) {
   const hits = builder.listEntities().map((entity) => entity.path || entity.Path || "").filter((value) => pattern.test(value));
   if (hits.length) failures.push(`LEGACY_STATIC_NODES:${label}:${hits.length}`);
@@ -74,8 +78,14 @@ forbidSource(dispatchPresenter, /(?:for starIndex = 1, 3|math\.min\(3,)/, "dispa
 
 const maintenance = load("ExpeditionMaintenanceUI.ui");
 const maintenanceScroll = "/ui/ExpeditionMaintenanceUI/ScreenRoot/Window/CharacterRail/RosterScroll";
+const maintenanceAvatar = "/ui/ExpeditionMaintenanceUI/ScreenRoot/Window/CharacterTab/AvatarPanel/CharacterAvatar";
 requireEntity(maintenance, `${maintenanceScroll}/ItemTemplate`);
 requireComponent(maintenance, maintenanceScroll, "script.RecycleScrollView");
+requireComponent(maintenance, maintenanceAvatar, "MOD.Core.AvatarGUIRendererComponent");
+requireComponent(maintenance, maintenanceAvatar, "MOD.Core.CostumeManagerComponent");
+for (const tab of ["Character", "Equipment", "Growth", "GrowthItems", "Special"]) {
+  requireDisabled(maintenance, `/ui/ExpeditionMaintenanceUI/ScreenRoot/Window/${tab}Tab/Content`);
+}
 forbidPattern(maintenance, /\/RosterButton(?:0[1-9]|[12][0-9]|30)$/, "maintenance");
 forbidPattern(maintenance, /\/(?:Guardian|Scout|Mage)(?:Button|Avatar)$/, "maintenance-hidden-compatibility");
 forbidSource("RootDesk/MyDesk/Expedition/UI/ExpeditionMaintenanceUILogic.mlua",
