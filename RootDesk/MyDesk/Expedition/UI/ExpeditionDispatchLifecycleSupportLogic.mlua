@@ -32,7 +32,7 @@ script ExpeditionDispatchLifecycleSupportLogic extends Logic
 
 		-- Initializes expedition dispatch ui logic and its owned runtime resources.
 		self:SupportInitializeDispatchView(view)
-		self:SupportWireDispatchMemberButtons(view)
+		self:SupportWireDispatchRosterRecycler(view)
 		self:SupportWireDispatchFlowButtons(view)
 	end
 
@@ -41,13 +41,9 @@ script ExpeditionDispatchLifecycleSupportLogic extends Logic
 		view.ScreenRoot.Enable = false
 		view.ScreenRoot.Enable = false
 		view.Handlers = {}
-		view.MemberButtons = {}
 		view.MemberAvatarEntities = {}
-		view.MemberNameEntities = {}
-		view.MemberStateEntities = {}
-		view.MemberStarEntities = {}
 		view.MemberCellIndexes = {}
-		view.MemberCellHandlers = {}
+		view.MemberCellBindings = {}
 		view.RosterCharacters = {}
 		view.SelectedMemberIds = {}
 		view.RemainLabels = {
@@ -72,7 +68,7 @@ script ExpeditionDispatchLifecycleSupportLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method void SupportWireDispatchMemberButtons(ExpeditionDispatchUILogic view)
+	method void SupportWireDispatchRosterRecycler(ExpeditionDispatchUILogic view)
 		view.Handlers.members = {}
 		local path = "/ui/ExpeditionDispatchUI/ScreenRoot/Window/Content/MembersStep/MemberScroll"
 		local scrollEntity = _EntityService:GetEntityByPath(path)
@@ -309,6 +305,13 @@ script ExpeditionDispatchLifecycleSupportLogic extends Logic
 		if view.Handlers == nil then
 			return
 		end
+		for _, binding in pairs(view.MemberCellBindings or {}) do
+			if binding ~= nil and isvalid(binding.entity) and binding.connection ~= nil then
+				binding.entity:DisconnectEvent(ButtonClickEvent, binding.connection)
+			end
+		end
+		view.MemberCellBindings = {}
+		view.MemberCellIndexes = {}
 		local unwired = _UIScreenStateLogic:UnbindAll(view.Handlers)
 		log("DE-U7 DISPATCH_UNWIRED handlers=" .. tostring(unwired))
 		view.Handlers = nil

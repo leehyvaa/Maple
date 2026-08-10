@@ -252,7 +252,7 @@ b.avatar("ScreenRoot/Window/Content/MembersStep/MemberScroll/ItemTemplate/Avatar
   preserve_avatar: 1, raycast: false,
 });
 text("ScreenRoot/Window/Content/MembersStep/MemberScroll/ItemTemplate/NameLevelText", "", {
-  anchor: "bottom-center", pos: [0, 22], rect_size: [178, 34], size: 18, bold: true,
+  anchor: "bottom-center", pos: [0, 22], rect_size: [178, 34], size: 24, bold: true,
   color: C.cream,
 });
 text("ScreenRoot/Window/Content/MembersStep/MemberScroll/ItemTemplate/StateBadge", "", {
@@ -285,12 +285,12 @@ text("ScreenRoot/Window/Content/MembersStep/SelectedDetailPanel/StatsText", "", 
   anchor: "top-center", pos: [0, -264], rect_size: [380, 84], size: 18, overflow: 2,
 });
 text("ScreenRoot/Window/Content/MembersStep/SelectedDetailPanel/EquipmentText", "", {
-  anchor: "top-center", pos: [0, -350], rect_size: [380, 58], size: 17, overflow: 2,
+  anchor: "top-center", pos: [0, -350], rect_size: [380, 58], size: 24, overflow: 2,
 });
 button("ScreenRoot/Window/Content/MembersStep/SelectedDetailPanel/EquipmentChangeButton",
-  "CHANGE EQUIPMENT", { anchor: "bottom-center", pos: [0, 22], rect_size: [320, 62], font_size: 20 });
+  "CHANGE EQUIPMENT", { anchor: "bottom-center", pos: [0, 22], rect_size: [320, 88], font_size: 24 });
 button("ScreenRoot/Window/Content/MembersStep/ConfirmMembersButton", "CONFIRM PARTY", {
-  anchor: "bottom-left", pos: [250, 22], rect_size: [360, 72], font_size: 24, image_ruid: R.ok,
+  anchor: "bottom-left", pos: [250, 22], rect_size: [360, 88], font_size: 24, image_ruid: R.ok,
 });
 
 b.empty("ScreenRoot/Window/Content/ModeStep", {

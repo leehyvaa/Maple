@@ -1,6 +1,7 @@
 "use strict";
 
 const { R, C, BUTTON_TRANSITIONS } = require("./dungeon_explorers_theme.cjs");
+const { sampleStructureProfile } = require("./simplefantasy_catalog.cjs");
 const { hexToRgba } = require("../../../../.agents/skills/msw-ui-system/scripts/msw_ui_builder.cjs");
 
 const LEGACY_RUID_MAP = Object.freeze({
@@ -31,10 +32,13 @@ function semanticRole(name) {
   return "secondary";
 }
 
-function applySimpleFantasyTheme(builder) {
+function sampleProfile(screenName) { return sampleStructureProfile(screenName); }
+
+function applySimpleFantasyTheme(builder, screenName = "") {
   let spriteCount = 0;
   let buttonCount = 0;
   let textCount = 0;
+  const profile = sampleProfile(screenName);
   for (const entity of builder.entities) {
     const json = builder._entityJson(entity);
     const name = json.name || "";
@@ -50,16 +54,25 @@ function applySimpleFantasyTheme(builder) {
       if (/^(Dim|Backdrop|Overlay)$/i.test(name)) setDataId(sprite.ImageRUID, R.dim);
       else if (/Tooltip/i.test(name)) setDataId(sprite.ImageRUID, R.tooltip);
       else if (/Progress.*Back|GaugeBack/i.test(name)) setDataId(sprite.ImageRUID, R.progressBack);
+      else if (profile.usesAdventureHud && !button && /HP.*(Bar|Gauge)|Health/i.test(name)) {
+        setDataId(sprite.ImageRUID, R.progressHP);
+      } else if (profile.usesAdventureHud && !button && /Progress|Gauge|EXP/i.test(name)) {
+        setDataId(sprite.ImageRUID, R.progressEXP);
+      }
       else if (/Panel|Window|Frame/i.test(name) && !button) setDataId(sprite.ImageRUID, /Inner|Content|Detail/i.test(name) ? R.inner : R.panel);
     }
     if (button && sprite) {
       const role = semanticRole(name);
       const transition = BUTTON_TRANSITIONS[role] || BUTTON_TRANSITIONS.secondary;
-      setDataId(sprite.ImageRUID, transition.normal);
+      let normalRuid = transition.normal;
+      if (profile.usesCharacterCards && /Character|Member|Roster/i.test(name)) normalRuid = R.characterSlot;
+      else if (profile.usesShopCards && /Product|Mail|Message/i.test(name)) normalRuid = R.shopCard;
+      else if (profile.usesRewardCards && /Reward|Pass|Result/i.test(name)) normalRuid = R.rewardSlot;
+      setDataId(sprite.ImageRUID, normalRuid);
       const refs = button.ImageRUIDs || {};
-      setDataId(refs.HighlightedSprite, transition.normal);
+      setDataId(refs.HighlightedSprite, normalRuid);
       setDataId(refs.PressedSprite, transition.pressed);
-      setDataId(refs.SelectedSprite, transition.normal);
+      setDataId(refs.SelectedSprite, normalRuid);
       setDataId(refs.DisabledSprite, R.disabled);
       buttonCount += 1;
     }
@@ -69,7 +82,12 @@ function applySimpleFantasyTheme(builder) {
       textCount += 1;
     }
   }
-  return { spriteCount, buttonCount, textCount };
+  return {
+    spriteCount, buttonCount, textCount, samples: profile.samples,
+    sampleStructures: profile.structures.map((structure) => ({
+      name: structure.name, entityCount: structure.entityCount, sha256: structure.sha256,
+    })),
+  };
 }
 
-module.exports = { applySimpleFantasyTheme, LEGACY_RUID_MAP };
+module.exports = { applySimpleFantasyTheme, sampleProfile, LEGACY_RUID_MAP };

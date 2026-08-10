@@ -159,10 +159,14 @@ function runPhase0Audit({ root, mlua, ui, classes }) {
   let manualExplorationUiEntities = 0;
   const uiEntityMaxLimit = baseline.uiEntityMax;
   const manualExplorationUiEntitiesLimit = baseline.manualExplorationUiEntities;
+  const canonicalUiRegistry = JSON.parse(fs.readFileSync(
+    path.join(root, "tools", "msw", "builders", "canonical_ui_registry.json"), "utf8"));
+  const referenceOnlyUi = new Set(canonicalUiRegistry.referenceOnlyUi || []);
   for (const file of ui) {
+    const fileName = path.basename(file);
+    if (referenceOnlyUi.has(fileName)) continue;
     const count = countUiEntities(file);
     if (count > uiEntityMax) uiEntityMax = count;
-    const fileName = path.basename(file);
     if (fileName === "ManualExplorationUI.ui") {
       manualExplorationUiEntities = count;
       if (manualExplorationUiEntitiesLimit != null && count > manualExplorationUiEntitiesLimit) {

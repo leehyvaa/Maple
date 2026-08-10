@@ -138,42 +138,9 @@ script AutoExplorationUILogic extends Logic
 		}
 	end
 
-	-- PRIORITY1-UI-BINDING-RECOVERY:BEGIN
-	@ExecSpace("ClientOnly")
-	method void SupportRecoverPriority1UiBindings()
-		-- Canonical UI builders may be run outside Maker; resolve the current entity graph by path.
-		self.ScreenRoot = _EntityService:GetEntityByPath("/ui/AutoExplorationUI/ScreenRoot")
-		self.DispatchPanel = _EntityService:GetEntityByPath("/ui/AutoExplorationUI/ScreenRoot/Window/DispatchPanel")
-		self.WaitingPanel = _EntityService:GetEntityByPath("/ui/AutoExplorationUI/ScreenRoot/Window/WaitingPanel")
-		self.CompletePanel = _EntityService:GetEntityByPath("/ui/AutoExplorationUI/ScreenRoot/Window/CompletePanel")
-		self.ReplayPanel = _EntityService:GetEntityByPath("/ui/AutoExplorationUI/ScreenRoot/Window/ReplayPanel")
-		self.OpenButton = _EntityService:GetEntityByPath("/ui/AutoExplorationUI/OpenButton").ButtonComponent
-		self.CloseButton = _EntityService:GetEntityByPath("/ui/AutoExplorationUI/ScreenRoot/Window/CloseButton").ButtonComponent
-		self.SafeButton = _EntityService:GetEntityByPath("/ui/AutoExplorationUI/ScreenRoot/Window/DispatchPanel/SafeButton").ButtonComponent
-		self.FastButton = _EntityService:GetEntityByPath("/ui/AutoExplorationUI/ScreenRoot/Window/DispatchPanel/FastButton").ButtonComponent
-		self.TreasureButton = _EntityService:GetEntityByPath("/ui/AutoExplorationUI/ScreenRoot/Window/DispatchPanel/TreasureButton").ButtonComponent
-		self.BossButton = _EntityService:GetEntityByPath("/ui/AutoExplorationUI/ScreenRoot/Window/DispatchPanel/BossButton").ButtonComponent
-		self.DispatchButton = _EntityService:GetEntityByPath("/ui/AutoExplorationUI/ScreenRoot/Window/DispatchPanel/DispatchButton").ButtonComponent
-		self.RefreshButton = _EntityService:GetEntityByPath("/ui/AutoExplorationUI/ScreenRoot/Window/WaitingPanel/RefreshButton").ButtonComponent
-		self.ClaimButton = _EntityService:GetEntityByPath("/ui/AutoExplorationUI/ScreenRoot/Window/WaitingPanel/ClaimButton").ButtonComponent
-		self.CancelButton = _EntityService:GetEntityByPath("/ui/AutoExplorationUI/ScreenRoot/Window/WaitingPanel/CancelButton").ButtonComponent
-		self.ReturnButton = _EntityService:GetEntityByPath("/ui/AutoExplorationUI/ScreenRoot/Window/CompletePanel/ReturnButton").ButtonComponent
-		self.ReplayNextButton = _EntityService:GetEntityByPath("/ui/AutoExplorationUI/ScreenRoot/Window/ReplayPanel/ReplayNextButton").ButtonComponent
-		self.ReplaySkipButton = _EntityService:GetEntityByPath("/ui/AutoExplorationUI/ScreenRoot/Window/ReplayPanel/ReplaySkipButton").ButtonComponent
-		self.ReplaySpeed1Button = _EntityService:GetEntityByPath("/ui/AutoExplorationUI/ScreenRoot/Window/ReplayPanel/ReplaySpeed1Button").ButtonComponent
-		self.ReplaySpeed2Button = _EntityService:GetEntityByPath("/ui/AutoExplorationUI/ScreenRoot/Window/ReplayPanel/ReplaySpeed2Button").ButtonComponent
-		self.ReplaySpeed4Button = _EntityService:GetEntityByPath("/ui/AutoExplorationUI/ScreenRoot/Window/ReplayPanel/ReplaySpeed4Button").ButtonComponent
-		self.DirectiveText = _EntityService:GetEntityByPath("/ui/AutoExplorationUI/ScreenRoot/Window/DispatchPanel/DirectiveText").TextGUIRendererComponent
-		self.WaitingText = _EntityService:GetEntityByPath("/ui/AutoExplorationUI/ScreenRoot/Window/WaitingPanel/WaitingText").TextGUIRendererComponent
-		self.CompleteText = _EntityService:GetEntityByPath("/ui/AutoExplorationUI/ScreenRoot/Window/CompletePanel/CompleteText").TextGUIRendererComponent
-		self.ReplayText = _EntityService:GetEntityByPath("/ui/AutoExplorationUI/ScreenRoot/Window/ReplayPanel/ReplayText").TextGUIRendererComponent
-		log("DE-UI BINDINGS recovered=AutoExplorationUI count=25")
-	end
-	-- PRIORITY1-UI-BINDING-RECOVERY:END
-
 	@ExecSpace("ClientOnly")
 	method void OnBeginPlay()
-		self:SupportRecoverPriority1UiBindings()
+		_AutoExplorationUIViewBindingLogic:Bind(self)
 		-- Initializes auto exploration ui logic and its owned runtime resources.
 		self:InitializePresentationCache()
 		self.Handlers = {}

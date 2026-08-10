@@ -290,89 +290,9 @@ script ManualExplorationUILogic extends Logic
 
 	property integer AutoReplayTimerId = 0
 
-	-- PRIORITY1-UI-BINDING-RECOVERY:BEGIN
-	@ExecSpace("ClientOnly")
-	method void SupportRecoverPriority1UiBindings()
-		-- Canonical UI builders may be run outside Maker; resolve the current entity graph by path.
-		self.ScreenRoot = _EntityService:GetEntityByPath("/ui/ManualExplorationUI/ScreenRoot")
-		self.OpenButton = _EntityService:GetEntityByPath("/ui/ManualExplorationUI/OpenButton").ButtonComponent
-		self.CloseButton = _EntityService:GetEntityByPath("/ui/ManualExplorationUI/ScreenRoot/Window/CloseButton").ButtonComponent
-		self.EscapeButton = _EntityService:GetEntityByPath("/ui/ManualExplorationUI/ScreenRoot/Window/CommandPanel/EscapeButton").ButtonComponent
-		self.Action1Button = _EntityService:GetEntityByPath("/ui/ManualExplorationUI/ScreenRoot/Window/CommandPanel/Action1Button").ButtonComponent
-		self.Action2Button = _EntityService:GetEntityByPath("/ui/ManualExplorationUI/ScreenRoot/Window/CommandPanel/Action2Button").ButtonComponent
-		self.NodeFunctionChoiceRoot = _EntityService:GetEntityByPath("/ui/ManualExplorationUI/ScreenRoot/NodeFunctionChoiceRoot")
-		self.NodeFunctionChoiceTitle = _EntityService:GetEntityByPath("/ui/ManualExplorationUI/ScreenRoot/NodeFunctionChoiceRoot/Window/Title").TextGUIRendererComponent
-		self.NodeFunctionChoiceBody = _EntityService:GetEntityByPath("/ui/ManualExplorationUI/ScreenRoot/NodeFunctionChoiceRoot/Window/Body").TextGUIRendererComponent
-		self.NodeFunctionChoiceYesButton = _EntityService:GetEntityByPath("/ui/ManualExplorationUI/ScreenRoot/NodeFunctionChoiceRoot/Window/YesButton").ButtonComponent
-		self.NodeFunctionChoiceNoButton = _EntityService:GetEntityByPath("/ui/ManualExplorationUI/ScreenRoot/NodeFunctionChoiceRoot/Window/NoButton").ButtonComponent
-		self.InventoryButton = _EntityService:GetEntityByPath("/ui/ManualExplorationUI/ScreenRoot/Window/CommandPanel/InventoryButton").ButtonComponent
-		self.InventoryRoot = _EntityService:GetEntityByPath("/ui/ManualExplorationUI/ScreenRoot/Window/InventoryRoot")
-		self.InventoryCloseButton = _EntityService:GetEntityByPath("/ui/ManualExplorationUI/ScreenRoot/Window/InventoryRoot/CloseButton").ButtonComponent
-		self.InventoryTitleText = _EntityService:GetEntityByPath("/ui/ManualExplorationUI/ScreenRoot/Window/InventoryRoot/Title").TextGUIRendererComponent
-		self.InventoryGridView = _EntityService:GetEntityByPath("/ui/ManualExplorationUI/ScreenRoot/Window/InventoryRoot/Grid").GridViewComponent
-		self.InventoryItemTemplate = _EntityService:GetEntityByPath("/ui/ManualExplorationUI/ScreenRoot/Window/InventoryRoot/ItemTemplate")
-		self.InventoryDetailText = _EntityService:GetEntityByPath("/ui/ManualExplorationUI/ScreenRoot/Window/InventoryRoot/DetailText").TextGUIRendererComponent
-		self.StatusText = _EntityService:GetEntityByPath("/ui/ManualExplorationUI/ScreenRoot/Window/CommandPanel/StatusText").TextGUIRendererComponent
-		self.GaugeText = _EntityService:GetEntityByPath("/ui/ManualExplorationUI/ScreenRoot/Window/CommandPanel/GaugeText").TextGUIRendererComponent
-		self.RivalSummaryText = _EntityService:GetEntityByPath("/ui/ManualExplorationUI/ScreenRoot/Window/CommandPanel/RivalSummaryText").TextGUIRendererComponent
-		self.TitleText = _EntityService:GetEntityByPath("/ui/ManualExplorationUI/ScreenRoot/Window/Title").TextGUIRendererComponent
-		self.ThemeBackdrop = _EntityService:GetEntityByPath("/ui/ManualExplorationUI/ScreenRoot/Window/MapPanel/ThemeBackdrop")
-		self.ThemeBadge = _EntityService:GetEntityByPath("/ui/ManualExplorationUI/ScreenRoot/Window/ThemeBadge")
-		self.ThemeBadgeText = _EntityService:GetEntityByPath("/ui/ManualExplorationUI/ScreenRoot/Window/ThemeBadge/Text").TextGUIRendererComponent
-		self.ActivityForest = _EntityService:GetEntityByPath("/ui/ManualExplorationUI/ScreenRoot/ActivityRoot/Forest")
-		self.EventForest = _EntityService:GetEntityByPath("/ui/ManualExplorationUI/ScreenRoot/EventRoot/Window/Forest")
-		self.PartyMarker = _EntityService:GetEntityByPath("/ui/ManualExplorationUI/ScreenRoot/Window/MapPanel/PartyMarker")
-		self.EncounterRoot = _EntityService:GetEntityByPath("/ui/ManualExplorationUI/ScreenRoot/EncounterRoot")
-		self.EncounterTitle = _EntityService:GetEntityByPath("/ui/ManualExplorationUI/ScreenRoot/EncounterRoot/Window/Title").TextGUIRendererComponent
-		self.EncounterBody = _EntityService:GetEntityByPath("/ui/ManualExplorationUI/ScreenRoot/EncounterRoot/Window/Body").TextGUIRendererComponent
-		self.EncounterAttackButton = _EntityService:GetEntityByPath("/ui/ManualExplorationUI/ScreenRoot/EncounterRoot/Window/AttackButton").ButtonComponent
-		self.EncounterCooperateButton = _EntityService:GetEntityByPath("/ui/ManualExplorationUI/ScreenRoot/EncounterRoot/Window/CooperateButton").ButtonComponent
-		self.EncounterRetreatButton = _EntityService:GetEntityByPath("/ui/ManualExplorationUI/ScreenRoot/EncounterRoot/Window/RetreatButton").ButtonComponent
-		self.ActivityRoot = _EntityService:GetEntityByPath("/ui/ManualExplorationUI/ScreenRoot/ActivityRoot")
-		self.ActivityTitle = _EntityService:GetEntityByPath("/ui/ManualExplorationUI/ScreenRoot/ActivityRoot/Title").TextGUIRendererComponent
-		self.ActivityLog = _EntityService:GetEntityByPath("/ui/ManualExplorationUI/ScreenRoot/ActivityRoot/ActivityLog").TextGUIRendererComponent
-		self.TrapNotice = _EntityService:GetEntityByPath("/ui/ManualExplorationUI/ScreenRoot/ActivityRoot/TrapNotice")
-		self.GatherGuardian = _EntityService:GetEntityByPath("/ui/ManualExplorationUI/ScreenRoot/ActivityRoot/Guardian")
-		self.GatherScout = _EntityService:GetEntityByPath("/ui/ManualExplorationUI/ScreenRoot/ActivityRoot/Scout")
-		self.GatherMage = _EntityService:GetEntityByPath("/ui/ManualExplorationUI/ScreenRoot/ActivityRoot/Mage")
-		self.EncounterRival1 = _EntityService:GetEntityByPath("/ui/ManualExplorationUI/ScreenRoot/EncounterRoot/Window/Rival1")
-		self.EncounterRival2 = _EntityService:GetEntityByPath("/ui/ManualExplorationUI/ScreenRoot/EncounterRoot/Window/Rival2")
-		self.EncounterRival3 = _EntityService:GetEntityByPath("/ui/ManualExplorationUI/ScreenRoot/EncounterRoot/Window/Rival3")
-		self.EncounterSlash = _EntityService:GetEntityByPath("/ui/ManualExplorationUI/ScreenRoot/EncounterRoot/Window/Slash")
-		self.Ore1 = _EntityService:GetEntityByPath("/ui/ManualExplorationUI/ScreenRoot/ActivityRoot/Ore1")
-		self.Ore2 = _EntityService:GetEntityByPath("/ui/ManualExplorationUI/ScreenRoot/ActivityRoot/Ore2")
-		self.Ore3 = _EntityService:GetEntityByPath("/ui/ManualExplorationUI/ScreenRoot/ActivityRoot/Ore3")
-		self.SealedChest = _EntityService:GetEntityByPath("/ui/ManualExplorationUI/ScreenRoot/ActivityRoot/SealedChest")
-		self.MiniGamePopup = _EntityService:GetEntityByPath("/ui/ManualExplorationUI/ScreenRoot/ActivityRoot/MiniGamePopup")
-		self.MiniGameTitle = _EntityService:GetEntityByPath("/ui/ManualExplorationUI/ScreenRoot/ActivityRoot/MiniGamePopup/GameTitle").TextGUIRendererComponent
-		self.MiniGameInstruction = _EntityService:GetEntityByPath("/ui/ManualExplorationUI/ScreenRoot/ActivityRoot/MiniGamePopup/Instruction").TextGUIRendererComponent
-		self.MiniGameScore = _EntityService:GetEntityByPath("/ui/ManualExplorationUI/ScreenRoot/ActivityRoot/MiniGamePopup/ScoreText").TextGUIRendererComponent
-		self.MiniGameActionButton = _EntityService:GetEntityByPath("/ui/ManualExplorationUI/ScreenRoot/ActivityRoot/MiniGamePopup/ActionButton").ButtonComponent
-		self.MiningPanel = _EntityService:GetEntityByPath("/ui/ManualExplorationUI/ScreenRoot/ActivityRoot/MiniGamePopup/MiningPanel")
-		self.MiningNeedle = _EntityService:GetEntityByPath("/ui/ManualExplorationUI/ScreenRoot/ActivityRoot/MiniGamePopup/MiningPanel/Gauge/Needle")
-		self.LockPanel = _EntityService:GetEntityByPath("/ui/ManualExplorationUI/ScreenRoot/ActivityRoot/MiniGamePopup/LockPanel")
-		self.LockNeedle = _EntityService:GetEntityByPath("/ui/ManualExplorationUI/ScreenRoot/ActivityRoot/MiniGamePopup/LockPanel/Track/Needle")
-		self.SpikePanel = _EntityService:GetEntityByPath("/ui/ManualExplorationUI/ScreenRoot/ActivityRoot/MiniGamePopup/SpikePanel")
-		self.SpikeDragSurface = _EntityService:GetEntityByPath("/ui/ManualExplorationUI/ScreenRoot/ActivityRoot/MiniGamePopup/SpikePanel/DragSurface")
-		self.SpikeCursor = _EntityService:GetEntityByPath("/ui/ManualExplorationUI/ScreenRoot/ActivityRoot/MiniGamePopup/SpikePanel/DragCursor")
-		self.ArrowPanel = _EntityService:GetEntityByPath("/ui/ManualExplorationUI/ScreenRoot/ActivityRoot/MiniGamePopup/ArrowPanel")
-		self.ArrowDragSurface = _EntityService:GetEntityByPath("/ui/ManualExplorationUI/ScreenRoot/ActivityRoot/MiniGamePopup")
-		self.ArrowPlayer = _EntityService:GetEntityByPath("/ui/ManualExplorationUI/ScreenRoot/ActivityRoot/MiniGamePopup/ArrowPanel/Player")
-		self.EventRoot = _EntityService:GetEntityByPath("/ui/ManualExplorationUI/ScreenRoot/EventRoot")
-		self.EventEffectEntity = _EntityService:GetEntityByPath("/ui/ManualExplorationUI/ScreenRoot/EventRoot/Window/EventFx")
-		self.EventTitle = _EntityService:GetEntityByPath("/ui/ManualExplorationUI/ScreenRoot/EventRoot/Window/EventTitle").TextGUIRendererComponent
-		self.EventLog = _EntityService:GetEntityByPath("/ui/ManualExplorationUI/ScreenRoot/EventRoot/Window/EventLog").TextGUIRendererComponent
-		self.EventContinueButton = _EntityService:GetEntityByPath("/ui/ManualExplorationUI/ScreenRoot/EventRoot/Window/ContinueButton").ButtonComponent
-		self.NodePrefab = _EntityService:GetEntityByPath("/ui/ManualExplorationUI/ScreenRoot/Window/MapPanel/NodeLayer/NodePrefab")
-		self.EdgePrefab = _EntityService:GetEntityByPath("/ui/ManualExplorationUI/ScreenRoot/Window/MapPanel/EdgeLayer/EdgePrefab")
-		self.RivalPrefab = _EntityService:GetEntityByPath("/ui/ManualExplorationUI/ScreenRoot/Window/MapPanel/RivalLayer/RivalPrefab")
-		log("DE-UI BINDINGS recovered=ManualExplorationUI count=72")
-	end
-	-- PRIORITY1-UI-BINDING-RECOVERY:END
-
 	@ExecSpace("ClientOnly")
 	method void OnBeginPlay()
-		self:SupportRecoverPriority1UiBindings()
+		_ManualExplorationUIViewBindingLogic:Bind(self)
 		_ManualExplorationRequestPollSupportLogic:RegisterView("default", self)
 		_ManualExplorationMapGraphPresenterLogic:RegisterView("default", self)
 		self:CacheMapLayers()

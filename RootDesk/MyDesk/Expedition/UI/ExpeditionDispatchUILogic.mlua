@@ -78,8 +78,6 @@ script ExpeditionDispatchUILogic extends Logic
 
 	property string ManualSquadId = ""
 
-	property any MemberButtons = nil
-
 	property any RosterCharacters = nil
 
 	property any SelectedMemberIds = nil
@@ -90,19 +88,13 @@ script ExpeditionDispatchUILogic extends Logic
 
 	property any MemberAvatarEntities = nil
 
-	property any MemberNameEntities = nil
-
-	property any MemberStateEntities = nil
-
-	property any MemberStarEntities = nil
-
 	property any MemberRecycler = nil
 
 	property any MemberEntries = nil
 
 	property any MemberCellIndexes = nil
 
-	property any MemberCellHandlers = nil
+	property any MemberCellBindings = nil
 
 	property any DetailAvatarEntity = nil
 
@@ -134,41 +126,9 @@ script ExpeditionDispatchUILogic extends Logic
 
 	property table RemainLabels = nil
 
-	-- PRIORITY1-UI-BINDING-RECOVERY:BEGIN
-	@ExecSpace("ClientOnly")
-	method void SupportRecoverPriority1UiBindings()
-		-- Canonical UI builders may be run outside Maker; resolve the current entity graph by path.
-		self.ScreenRoot = _EntityService:GetEntityByPath("/ui/ExpeditionDispatchUI/ScreenRoot")
-		self.DungeonStep = _EntityService:GetEntityByPath("/ui/ExpeditionDispatchUI/ScreenRoot/Window/Content/DungeonStep")
-		self.SquadStep = _EntityService:GetEntityByPath("/ui/ExpeditionDispatchUI/ScreenRoot/Window/Content/SquadStep")
-		self.ModeStep = _EntityService:GetEntityByPath("/ui/ExpeditionDispatchUI/ScreenRoot/Window/Content/ModeStep")
-		self.CloseButton = _EntityService:GetEntityByPath("/ui/ExpeditionDispatchUI/ScreenRoot/Window/CloseButton").ButtonComponent
-		self.BackButton = _EntityService:GetEntityByPath("/ui/ExpeditionDispatchUI/ScreenRoot/Window/BackButton").ButtonComponent
-		self.LowerButton = _EntityService:GetEntityByPath("/ui/ExpeditionDispatchUI/ScreenRoot/Window/Content/DungeonStep/LowerButton").ButtonComponent
-		self.IntermediateButton = _EntityService:GetEntityByPath("/ui/ExpeditionDispatchUI/ScreenRoot/Window/Content/DungeonStep/IntermediateButton").ButtonComponent
-		self.UpperButton = _EntityService:GetEntityByPath("/ui/ExpeditionDispatchUI/ScreenRoot/Window/Content/DungeonStep/UpperButton").ButtonComponent
-		self.HighestButton = _EntityService:GetEntityByPath("/ui/ExpeditionDispatchUI/ScreenRoot/Window/Content/DungeonStep/HighestButton").ButtonComponent
-		self.Dungeon1Button = _EntityService:GetEntityByPath("/ui/ExpeditionDispatchUI/ScreenRoot/Window/Content/DungeonStep/Dungeon1Button").ButtonComponent
-		self.Dungeon2Button = _EntityService:GetEntityByPath("/ui/ExpeditionDispatchUI/ScreenRoot/Window/Content/DungeonStep/Dungeon2Button").ButtonComponent
-		self.Dungeon3Button = _EntityService:GetEntityByPath("/ui/ExpeditionDispatchUI/ScreenRoot/Window/Content/DungeonStep/Dungeon3Button").ButtonComponent
-		self.Squad1Button = _EntityService:GetEntityByPath("/ui/ExpeditionDispatchUI/ScreenRoot/Window/Content/SquadStep/Squad1Button").ButtonComponent
-		self.Squad2Button = _EntityService:GetEntityByPath("/ui/ExpeditionDispatchUI/ScreenRoot/Window/Content/SquadStep/Squad2Button").ButtonComponent
-		self.Squad3Button = _EntityService:GetEntityByPath("/ui/ExpeditionDispatchUI/ScreenRoot/Window/Content/SquadStep/Squad3Button").ButtonComponent
-		self.Formation1Button = _EntityService:GetEntityByPath("/ui/ExpeditionDispatchUI/ScreenRoot/Window/Content/SquadStep/Formation1Button").ButtonComponent
-		self.Formation2Button = _EntityService:GetEntityByPath("/ui/ExpeditionDispatchUI/ScreenRoot/Window/Content/SquadStep/Formation2Button").ButtonComponent
-		self.Formation3Button = _EntityService:GetEntityByPath("/ui/ExpeditionDispatchUI/ScreenRoot/Window/Content/SquadStep/Formation3Button").ButtonComponent
-		self.ManualButton = _EntityService:GetEntityByPath("/ui/ExpeditionDispatchUI/ScreenRoot/Window/Content/ModeStep/ManualSlot/ManualButton").ButtonComponent
-		self.AutoButton = _EntityService:GetEntityByPath("/ui/ExpeditionDispatchUI/ScreenRoot/Window/Content/ModeStep/AutoButton").ButtonComponent
-		self.StepText = _EntityService:GetEntityByPath("/ui/ExpeditionDispatchUI/ScreenRoot/Window/StepText").TextGUIRendererComponent
-		self.DetailText = _EntityService:GetEntityByPath("/ui/ExpeditionDispatchUI/ScreenRoot/Window/Content/DetailText").TextGUIRendererComponent
-		self.StatusText = _EntityService:GetEntityByPath("/ui/ExpeditionDispatchUI/ScreenRoot/Window/StatusText").TextGUIRendererComponent
-		log("DE-UI BINDINGS recovered=ExpeditionDispatchUI count=24")
-	end
-	-- PRIORITY1-UI-BINDING-RECOVERY:END
-
 	@ExecSpace("ClientOnly")
 	method void OnBeginPlay()
-		self:SupportRecoverPriority1UiBindings()
+		_ExpeditionDispatchUIViewBindingLogic:Bind(self)
 		_ExpeditionDispatchLifecycleSupportLogic:RegisterView("default", self)
 		-- Delegates OnBeginPlay while this class preserves its public compatibility boundary.
 		_ExpeditionDispatchLifecycleSupportLogic:SupportOnBeginPlay("default")
@@ -639,31 +599,28 @@ script ExpeditionDispatchUILogic extends Logic
 		local entityKey = tostring(entity.Id)
 		local previousIndex = self.MemberCellIndexes[entityKey]
 		if previousIndex ~= nil and previousIndex ~= index then
-			self.MemberButtons[previousIndex] = nil
 			self.MemberAvatarEntities[previousIndex] = nil
-			self.MemberNameEntities[previousIndex] = nil
-			self.MemberStateEntities[previousIndex] = nil
-			self.MemberStarEntities[previousIndex] = nil
 		end
 		self.MemberCellIndexes[entityKey] = index
-		self.MemberButtons[index] = entity
 		self.MemberAvatarEntities[index] = entity:GetChildByName("Avatar")
-		self.MemberNameEntities[index] = entity:GetChildByName("NameLevelText")
-		self.MemberStateEntities[index] = entity:GetChildByName("StateBadge")
-		self.MemberStarEntities[index] = {
-			entity:GetChildByName("PromotionStar1"),
-			entity:GetChildByName("PromotionStar2"),
-			entity:GetChildByName("PromotionStar3")
+		local nameEntity = entity:GetChildByName("NameLevelText")
+		local stateEntity = entity:GetChildByName("StateBadge")
+		local starEntities = {
+			entity:GetChildByName("Star1"),
+			entity:GetChildByName("Star2"),
+			entity:GetChildByName("Star3"),
+			entity:GetChildByName("Star4"),
+			entity:GetChildByName("Star5")
 		}
-		if self.MemberCellHandlers[entityKey] == nil then
-			self.MemberCellHandlers[entityKey] = entity:ConnectEvent(ButtonClickEvent, function()
+		if self.MemberCellBindings[entityKey] == nil then
+			local connection = entity:ConnectEvent(ButtonClickEvent, function()
 				local currentIndex = self.MemberCellIndexes[entityKey]
 				if currentIndex ~= nil then self:ToggleMember(currentIndex) end
 			end)
+			self.MemberCellBindings[entityKey] = { entity = entity, connection = connection }
 		end
 		_ExpeditionDispatchRosterPresenterLogic:ApplyRosterCard(
-			self.MemberEntries[index], entity, self.MemberNameEntities[index],
-			self.MemberStateEntities[index], self.MemberStarEntities[index])
+			self.MemberEntries[index], entity, nameEntity, stateEntity, starEntities)
 		local avatar = self.MemberAvatarEntities[index]
 		local character = self.RosterCharacters[index]
 		if isvalid(avatar) then

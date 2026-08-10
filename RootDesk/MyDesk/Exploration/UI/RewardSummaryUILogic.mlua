@@ -13,24 +13,9 @@ script RewardSummaryUILogic extends Logic
 	property any CurrentSummary = nil
 	property boolean Confirming = false
 
-	-- PRIORITY1-UI-BINDING-RECOVERY:BEGIN
-	@ExecSpace("ClientOnly")
-	method void SupportRecoverPriority1UiBindings()
-		-- Canonical UI builders may be run outside Maker; resolve the current entity graph by path.
-		self.ScreenRoot = _EntityService:GetEntityByPath("/ui/RewardSummaryUI/ScreenRoot")
-		self.TitleText = _EntityService:GetEntityByPath("/ui/RewardSummaryUI/ScreenRoot/Window/Title").TextGUIRendererComponent
-		self.SubtitleText = _EntityService:GetEntityByPath("/ui/RewardSummaryUI/ScreenRoot/Window/Subtitle").TextGUIRendererComponent
-		self.ScrollLayout = _EntityService:GetEntityByPath("/ui/RewardSummaryUI/ScreenRoot/Window/ScrollViewport/Content").ScrollLayoutGroupComponent
-		self.RowTemplate = _EntityService:GetEntityByPath("/ui/RewardSummaryUI/ScreenRoot/Window/ScrollViewport/Content/RowTemplate")
-		self.EmptyText = _EntityService:GetEntityByPath("/ui/RewardSummaryUI/ScreenRoot/Window/EmptyText").TextGUIRendererComponent
-		self.ConfirmButton = _EntityService:GetEntityByPath("/ui/RewardSummaryUI/ScreenRoot/Window/ConfirmButton").ButtonComponent
-		log("DE-UI BINDINGS recovered=RewardSummaryUI count=7")
-	end
-	-- PRIORITY1-UI-BINDING-RECOVERY:END
-
 	@ExecSpace("ClientOnly")
 	method void OnBeginPlay()
-		self:SupportRecoverPriority1UiBindings()
+		_RewardSummaryUIViewBindingLogic:Bind(self)
 		self.RowPool = {}
 		self:CloseView()
 		if self.ConfirmButton ~= nil and isvalid(self.ConfirmButton.Entity) and self.ConfirmHandler == nil then

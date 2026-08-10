@@ -5,40 +5,58 @@
     "methodLineBudget": [
       "RecycleScrollView:Refresh",
       "RecycleScrollView:MoveContent",
-      "UICenteredPagination:UpdatePageNumberButtons"
+      "UICenteredPagination:UpdatePageNumberButtons",
+      "CollectionFactoryLogic:InitPriorityQueue",
+      "UICompoundButtonStyleLogic:InitSwitchStyle",
+      "UICompoundButtonStyleLogic:InitCheckBoxStyle",
+      "UICompoundButtonStyleLogic:InitRadioButtonStyle",
+      "UICompoundButtonStyleLogic:InitToggleStyle"
     ],
-    "reason": "Official package core retained for upstream comparability; exemptions are exact class/method pairs only."
+    "ruidLiteralFiles": [
+      "RootDesk/MyDesk/Shared/UIShell/UICompoundButtonStyleLogic.mlua"
+    ],
+    "reason": "Official package core retained for upstream comparability; exemptions are exact class/method pairs only. Local patches are declared per package."
   },
   "packages": {
     "RecycleScrollView": {
+      "archiveRelativePath": "recyclescrollview-package/recyclescrollview-package.modpackage",
       "archiveSha256": "4633D177DD758364E9B2A7CC0C85A04E3C9E29635FA2CA1A38C8AA1D11287A82",
       "policy": "core-only",
       "included": ["ChildAlignmentType.mlua", "RecycleScrollView.mlua", "ScrollAlignmentType.mlua", "ScrollBar.mlua", "ScrollingType.mlua", "ScrollItem.mlua", "ScrollLogic.mlua"],
-      "excluded": ["RecycleViewTest.mlua"]
+      "excluded": ["RecycleViewTest.mlua"],
+      "localPatches": ["static ItemTemplate host lookup", "canonical template-only builders with legacy-name rejection", "physical recycle-cell binding teardown", "idempotent component attachment", "project Text renderer compatibility"]
     },
     "MapleStoryToast": {
+      "archiveRelativePath": "maplestory-toast-package/maplestory-toast-package.modpackage",
       "archiveSha256": "3C6073829DAE93169F269FB71A3D5BAD55CE30278A58F2C0C5EE350D5B770983",
       "policy": "core-with-project-host",
       "included": ["MaplestoryToast.mlua", "Model_MaplestoryToast.model structure and RUIDs"],
-      "excluded": ["PressToNotify.mlua", "Util.mlua"]
+      "excluded": ["PressToNotify.mlua", "Util.mlua"],
+      "localPatches": ["static ToastGroup host binding", "empty decoration RUID preserves UIBuilder theme", "project Text renderer compatibility"]
     },
     "UIComponent": {
+      "archiveRelativePath": "ui-component-package/ui-component-package.modpackage",
       "archiveSha256": "4B8FFDF2C8CF2A9F809F19DF21EB545A94FEFBAFB705FAC40444D881D2DE56AA",
-      "policy": "allowlist-only",
-      "included": ["UIDropdown", "UICenteredPagination", "UILoadingSpinner", "UIHorizontalSelector", "UIFilledProgressBar", "UISlider", "UICompoundButton"],
-      "excluded": ["UINumberPadInput", "Util.mlua", "all unlisted controls"]
+      "policy": "allowlist-with-dependency-closure",
+      "included": ["UIDropdown", "UICenteredPagination", "UILoadingSpinner", "UIHorizontalSelector", "UIFilledProgressBar", "UISlider", "UICompoundButton", "UICheckBox", "UIRadioButton", "UISwitch", "UIToggle", "UICompoundButton style dependency closure"],
+      "excluded": ["UINumberPadInput", "Util.mlua", "all other unlisted controls"],
+      "localPatches": ["Util-free empty-id check in style registry", "Maker-compatible any boundary for user StyleStruct parameters", "project Text renderer compatibility", "project pagination value-change event"]
     },
     "SimpleFantasy": {
+      "archiveRelativePath": "ui-resource-simplefantasy-package/ui-resource-simplefantasy.modpackage",
       "archiveSha256": "A95A3833157D94EFA3B5EB66D0A28A5D3EED66AD0A749A5D3C4EE42BA084C939",
       "policy": "ruid-and-structure-source",
       "included": ["11 Core model RUID catalogs", "screen-specific sample layout references"],
-      "excluded": ["sample UUIDs", "sample data", "whole-screen embedding"]
+      "excluded": ["sample UUIDs", "sample data", "whole-screen embedding"],
+      "localPatches": ["official sample ContentProto structure parsing and SHA-256 evidence", "screen-specific structural feature profiles mapped onto production structure", "reference-only sample UI boundary"]
     },
     "Collections": {
+      "archiveRelativePath": "collections-package/collections-package.modpackage",
       "archiveSha256": "7C204C8F7D68F52B88AEF08056E196D67CE6AF447C96D7645D4A5C87040809F2",
-      "policy": "priority-queue-api-compatible-implementation",
-      "included": ["PriorityQueue public API"],
-      "excluded": ["Stack", "Queue", "Set", "LinkedList", "test samples", "stub method bodies"]
+      "policy": "official-factory-priority-queue-subset",
+      "included": ["PriorityQueue annotation surface", "CollectionFactoryLogic.GetPriorityQueue", "CollectionFactoryLogic.InitPriorityQueue"],
+      "excluded": ["Stack", "Queue", "Set", "LinkedList", "test samples"],
+      "localPatches": ["deterministic tieKey and insertion-sequence ordering", "full-route shadow comparison with legacy fallback"]
     }
   }
 }

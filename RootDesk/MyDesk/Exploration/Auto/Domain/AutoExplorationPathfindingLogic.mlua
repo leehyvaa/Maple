@@ -230,14 +230,12 @@ script AutoExplorationPathfindingLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method number GetIndexedEdgeCost(table edgeIndex, string fromNodeId, string toNodeId)
-		-- Index-backed twin of GetAuthoredEdgeCost. The absent-edge default stays 1 so a search that
-		-- reaches an unindexed pair scores exactly as the linear scan did.
+		-- Missing authored edges retain the legacy default cost of 1.
 		return edgeIndex.cost[fromNodeId .. "|" .. toNodeId] or 1
 	end
 
 	@ExecSpace("ServerOnly")
 	method table DijkstraWeightedForParty(table run, table party, string startId, string targetId)
-		-- Computes supply-, gauge-, closure-, and risk-weighted cost with deterministic predecessor ties.
 		if startId == targetId then
 			return { ok = true, nextNodeId = startId, cost = 0, cost10 = 0, etaTicks = 0,
 				supplyCost = 0, edgeCount = 0, route = { startId } }
@@ -250,7 +248,8 @@ script AutoExplorationPathfindingLogic extends Logic
 				etaTicks = pathInfinity, supplyCost = pathInfinity,
 				edgeCount = pathInfinity, route = {} }
 		end
-		local route = self:SupportBuildDijkstraRoute(search.previous, startId, targetId, #self:GetNodeIds(run))
+		local route = _AutoExplorationPriorityQueueShadowLogic:BuildRoute(
+			search.previous, startId, targetId, #self:GetNodeIds(run))
 		local rounding10 = _AutoExplorationPolicyCatalogLogic:GetInteger("ROUTE_COST_ROUNDING_10")
 		local routeScale10 = _AutoExplorationPolicyCatalogLogic:GetInteger("ROUTE_COST_SCALE_10")
 		return { ok = true, nextNodeId = search.first[targetId],
@@ -265,16 +264,8 @@ script AutoExplorationPathfindingLogic extends Logic
 		local result = self:SupportRunDijkstraSearchPriorityQueue(run, party, startId, targetId)
 		if self.EnablePriorityQueueShadow then
 			local legacy = self:SupportRunDijkstraSearchLegacy(run, party, startId, targetId)
-			local mismatch = result.distance[targetId] ~= legacy.distance[targetId]
-				or result.first[targetId] ~= legacy.first[targetId]
-				or result.eta[targetId] ~= legacy.eta[targetId]
-				or result.supply[targetId] ~= legacy.supply[targetId]
-				or result.edges[targetId] ~= legacy.edges[targetId]
-			if mismatch then
-				log_error("DE-PQ MISMATCH target=" .. tostring(targetId)
-					.. " new=" .. tostring(result.distance[targetId])
-					.. " legacy=" .. tostring(legacy.distance[targetId]))
-			end
+			return _AutoExplorationPriorityQueueShadowLogic:SelectSearchResult(
+				result, legacy, startId, targetId, #self:GetNodeIds(run))
 		end
 		return result
 	end
@@ -301,7 +292,7 @@ script AutoExplorationPathfindingLogic extends Logic
 		local moveTicksFirst = self:GetMoveTicks(party, 1)
 		local moveTicksLater = self:GetMoveTicks(party, 2)
 		local entryRiskByNode = { schemaVersion = 1 }
-		local frontier = PriorityQueue()
+		local frontier = _CollectionFactoryLogic:GetPriorityQueue()
 		frontier:Enqueue({ nodeId = startId, distance = 0, tieKey = startId }, 0)
 		local guard = 0
 		local guardMax = math.max(1, #nodeIds * #nodeIds + 1)
@@ -365,15 +356,10 @@ script AutoExplorationPathfindingLogic extends Logic
 		local routeScale10 = _AutoExplorationPolicyCatalogLogic:GetInteger("ROUTE_COST_SCALE_10")
 		local distanceInfinity = _AutoExplorationPolicyCatalogLogic:GetInteger("PATH_DISTANCE_INFINITY")
 		local nodeIds = self:GetNodeIds(run)
-		-- One index for the whole search replaces two per-relaxation linear scans over edgeOrder
-		-- (authored cost, closed test). Frozen topology means it cannot go stale mid-search.
 		local edgeIndex = _ExplorationRunQueryLogic:BuildRunEdgeIndex(run)
-		-- GetMoveTicks branches on stepIndex <= 1 and nothing else, so the whole search has exactly two
-		-- possible results. Reading them once removes an ACTION_GAUGE_MAX catalog hop per relaxation.
 		local moveTicksFirst = self:GetMoveTicks(party, 1)
 		local moveTicksLater = self:GetMoveTicks(party, 2)
-		-- Entry risk is a property of the destination node, but the relaxation loop asked for it once per
-		-- incoming edge. run/party are fixed for the search, so per-node memoization returns the same value.
+		-- Entry risk is stable per destination during one search.
 		local entryRiskByNode = { schemaVersion = 1 }
 		for iteration = 1, #nodeIds + 1 do
 			local current = ""
@@ -417,21 +403,6 @@ script AutoExplorationPathfindingLogic extends Logic
 		return { distance = distance, eta = eta, supply = supply, edges = edges, first = first, previous = previous }
 	end
 
-	@ExecSpace("ServerOnly")
-	method table SupportBuildDijkstraRoute(table previous, string startId, string targetId, integer nodeCount)
-		local route = {}
-		local cursor = targetId
-		local guard = 0
-		while cursor ~= nil and cursor ~= "" and guard <= nodeCount do
-			table.insert(route, 1, cursor)
-			if cursor == startId then
-				break
-			end
-			cursor = previous[cursor]
-			guard += 1
-		end
-		return route
-	end
 
 	@ExecSpace("ServerOnly")
 	method table FindNearestEscapeRoute(table run, table party, string startId, boolean includeRestPorts)

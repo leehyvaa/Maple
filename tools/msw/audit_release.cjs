@@ -213,11 +213,16 @@ if(!bridgeFile)failures.push("RPC_BRIDGE_MISSING");
 const bridge=bridgeFile?fs.readFileSync(bridgeFile,"utf8"):"";
 const legacyComponentRpc=[...bridge.matchAll(/@ExecSpace\("Server"\)\s+method void (Request[A-Za-z0-9_]+)\(/g)];
 for(const [,name] of legacyComponentRpc)failures.push(`RPC_BRIDGE_WRAPPER_REMAINING:${name}`);
+const packageAdoptionManifestPath=path.join(root,"tools","msw","package_adoption_manifest.json");
+const packageAdoptionManifest=fs.existsSync(packageAdoptionManifestPath)
+  ?JSON.parse(fs.readFileSync(packageAdoptionManifestPath,"utf8")):{};
+const packageRuidLiteralFiles=new Set(packageAdoptionManifest.auditExemptions?.ruidLiteralFiles||[]);
 for(const file of mlua){
   const t=fs.readFileSync(file,"utf8");
+  const relativeFile=path.relative(root,file).replaceAll("\\","/");
   if(/log(?:_error)?\([^\n]*(PayloadJson|profileCode|ProfileCode|token|seed\s*=)/.test(t))failures.push(`SENSITIVE_LOG:${path.relative(root,file)}`);
   if(/SetTimerRepeat\(/.test(t)&&!/ClearTimer\(/.test(t))failures.push(`TIMER_CLEANUP:${path.relative(root,file)}`);
-  if(/["'](?:thumbnail:\/\/)?[0-9a-f]{32}["']/i.test(t))failures.push(`RUID_LITERAL:${path.relative(root,file)}`);
+  if(/["'](?:thumbnail:\/\/)?[0-9a-f]{32}["']/i.test(t)&&!packageRuidLiteralFiles.has(relativeFile))failures.push(`RUID_LITERAL:${path.relative(root,file)}`);
   if(/["']char-(?:guardian|scout|mage)["']|리온|로빈|루미|EQ_STARTER_/i.test(t))failures.push(`LEGACY_CONTENT_LITERAL:${path.relative(root,file)}`);
 }
 const dataSetIds=new Map();

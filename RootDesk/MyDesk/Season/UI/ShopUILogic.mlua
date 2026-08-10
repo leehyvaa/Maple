@@ -97,52 +97,9 @@ script ShopUILogic extends Logic
 
 	property boolean PurchaseInFlight = false
 
-	-- PRIORITY1-UI-BINDING-RECOVERY:BEGIN
-	@ExecSpace("ClientOnly")
-	method void SupportRecoverPriority1UiBindings()
-		-- Canonical UI builders may be run outside Maker; resolve the current entity graph by path.
-		self.ScreenRoot = _EntityService:GetEntityByPath("/ui/ShopUI/ScreenRoot")
-		self.CloseButton = _EntityService:GetEntityByPath("/ui/ShopUI/ScreenRoot/Window/CloseButton").ButtonComponent
-		self.RefreshButton = _EntityService:GetEntityByPath("/ui/ShopUI/ScreenRoot/Window/RefreshButton").ButtonComponent
-		self.CashTabButton = _EntityService:GetEntityByPath("/ui/ShopUI/ScreenRoot/Window/TopBar/CashTabButton").ButtonComponent
-		self.SupplyTabButton = _EntityService:GetEntityByPath("/ui/ShopUI/ScreenRoot/Window/TopBar/SupplyTabButton").ButtonComponent
-		self.PaginationEntity = _EntityService:GetEntityByPath("/ui/ShopUI/ScreenRoot/Window/BottomBar/Pagination")
-		self.PurchaseButton = _EntityService:GetEntityByPath("/ui/ShopUI/ScreenRoot/Window/BottomBar/PurchaseButton").ButtonComponent
-		self.BalanceText = _EntityService:GetEntityByPath("/ui/ShopUI/ScreenRoot/Window/BalanceText").TextGUIRendererComponent
-		self.InventoryText = _EntityService:GetEntityByPath("/ui/ShopUI/ScreenRoot/Window/TopBar/InventoryText").TextGUIRendererComponent
-		self.SelectionText = _EntityService:GetEntityByPath("/ui/ShopUI/ScreenRoot/Window/BottomBar/SelectionText").TextGUIRendererComponent
-		self.StatusText = _EntityService:GetEntityByPath("/ui/ShopUI/ScreenRoot/Window/BottomBar/StatusText").TextGUIRendererComponent
-		self.ProductButton1 = _EntityService:GetEntityByPath("/ui/ShopUI/ScreenRoot/Window/ProductCard1/ProductButton1").ButtonComponent
-		self.ProductButton2 = _EntityService:GetEntityByPath("/ui/ShopUI/ScreenRoot/Window/ProductCard2/ProductButton2").ButtonComponent
-		self.ProductButton3 = _EntityService:GetEntityByPath("/ui/ShopUI/ScreenRoot/Window/ProductCard3/ProductButton3").ButtonComponent
-		self.ProductButton4 = _EntityService:GetEntityByPath("/ui/ShopUI/ScreenRoot/Window/ProductCard4/ProductButton4").ButtonComponent
-		self.ProductButton5 = _EntityService:GetEntityByPath("/ui/ShopUI/ScreenRoot/Window/ProductCard5/ProductButton5").ButtonComponent
-		self.ProductButton6 = _EntityService:GetEntityByPath("/ui/ShopUI/ScreenRoot/Window/ProductCard6/ProductButton6").ButtonComponent
-		self.ProductName1 = _EntityService:GetEntityByPath("/ui/ShopUI/ScreenRoot/Window/ProductCard1/ProductName1").TextGUIRendererComponent
-		self.ProductName2 = _EntityService:GetEntityByPath("/ui/ShopUI/ScreenRoot/Window/ProductCard2/ProductName2").TextGUIRendererComponent
-		self.ProductName3 = _EntityService:GetEntityByPath("/ui/ShopUI/ScreenRoot/Window/ProductCard3/ProductName3").TextGUIRendererComponent
-		self.ProductName4 = _EntityService:GetEntityByPath("/ui/ShopUI/ScreenRoot/Window/ProductCard4/ProductName4").TextGUIRendererComponent
-		self.ProductName5 = _EntityService:GetEntityByPath("/ui/ShopUI/ScreenRoot/Window/ProductCard5/ProductName5").TextGUIRendererComponent
-		self.ProductName6 = _EntityService:GetEntityByPath("/ui/ShopUI/ScreenRoot/Window/ProductCard6/ProductName6").TextGUIRendererComponent
-		self.ProductDesc1 = _EntityService:GetEntityByPath("/ui/ShopUI/ScreenRoot/Window/ProductCard1/ProductDesc1").TextGUIRendererComponent
-		self.ProductDesc2 = _EntityService:GetEntityByPath("/ui/ShopUI/ScreenRoot/Window/ProductCard2/ProductDesc2").TextGUIRendererComponent
-		self.ProductDesc3 = _EntityService:GetEntityByPath("/ui/ShopUI/ScreenRoot/Window/ProductCard3/ProductDesc3").TextGUIRendererComponent
-		self.ProductDesc4 = _EntityService:GetEntityByPath("/ui/ShopUI/ScreenRoot/Window/ProductCard4/ProductDesc4").TextGUIRendererComponent
-		self.ProductDesc5 = _EntityService:GetEntityByPath("/ui/ShopUI/ScreenRoot/Window/ProductCard5/ProductDesc5").TextGUIRendererComponent
-		self.ProductDesc6 = _EntityService:GetEntityByPath("/ui/ShopUI/ScreenRoot/Window/ProductCard6/ProductDesc6").TextGUIRendererComponent
-		self.ProductPrice1 = _EntityService:GetEntityByPath("/ui/ShopUI/ScreenRoot/Window/ProductCard1/ProductPrice1").TextGUIRendererComponent
-		self.ProductPrice2 = _EntityService:GetEntityByPath("/ui/ShopUI/ScreenRoot/Window/ProductCard2/ProductPrice2").TextGUIRendererComponent
-		self.ProductPrice3 = _EntityService:GetEntityByPath("/ui/ShopUI/ScreenRoot/Window/ProductCard3/ProductPrice3").TextGUIRendererComponent
-		self.ProductPrice4 = _EntityService:GetEntityByPath("/ui/ShopUI/ScreenRoot/Window/ProductCard4/ProductPrice4").TextGUIRendererComponent
-		self.ProductPrice5 = _EntityService:GetEntityByPath("/ui/ShopUI/ScreenRoot/Window/ProductCard5/ProductPrice5").TextGUIRendererComponent
-		self.ProductPrice6 = _EntityService:GetEntityByPath("/ui/ShopUI/ScreenRoot/Window/ProductCard6/ProductPrice6").TextGUIRendererComponent
-		log("DE-UI BINDINGS recovered=ShopUI count=35")
-	end
-	-- PRIORITY1-UI-BINDING-RECOVERY:END
-
 	@ExecSpace("ClientOnly")
 	method void OnBeginPlay()
-		self:SupportRecoverPriority1UiBindings()
+		_ShopUIViewBindingLogic:Bind(self)
 		-- Initializes shop ui logic and its owned runtime resources.
 		self.ScreenRoot.Enable = false
 		self.Handlers = {}
@@ -474,32 +431,6 @@ script ShopUILogic extends Logic
 		self:Render()
 		log("DE-SHOP ORDER_REQUEST product=" .. product.productId .. " quantity=" .. tostring(quantity))
 		_GameRequestBridgeSeasonLogic:RequestPurchaseShopProduct(bridge, product.productId, quantity, "shop-buy-" .. _UtilLogic:NewGuid())
-	end
-
-	@ExecSpace("ClientOnly")
-	method void PreviousPage()
-		-- Updates client presentation state for previous page.
-		if self.PurchaseInFlight then
-			return
-		end
-		if self.Page > 1 then
-			self.Page -= 1
-			self.SelectedProductId = ""
-			self.SelectedQuantity = 1 self:Render()
-		end
-	end
-
-	@ExecSpace("ClientOnly")
-	method void NextPage()
-		-- Updates client presentation state for next page.
-		if self.PurchaseInFlight then
-			return
-		end
-		if self.Page < self:MaxPage() then
-			self.Page += 1
-			self.SelectedProductId = ""
-			self.SelectedQuantity = 1 self:Render()
-		end
 	end
 
 	@ExecSpace("ClientOnly")

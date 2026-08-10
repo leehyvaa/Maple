@@ -1,0 +1,117 @@
+@Logic
+script CollectionFactoryLogic extends Logic
+
+	property table MetaTable = {}
+
+	method PriorityQueue GetPriorityQueue()
+		local meta = self.MetaTable.PriorityQueueMeta
+		if meta == nil then
+			self:InitPriorityQueue()
+			meta = self.MetaTable.PriorityQueueMeta
+		end
+		---@type any
+		local queue = {}
+		setmetatable(queue, meta)
+		queue:New()
+		return queue
+	end
+
+	method void InitPriorityQueue()
+		if self.MetaTable.PriorityQueueMeta ~= nil then
+			return
+		end
+		local Meta = {}
+		Meta.__index = Meta
+
+		function Meta.New(queue)
+			queue.Heap = {}
+			queue.Size = 0
+			queue.Sequence = 0
+		end
+
+		function Meta.IsEmpty(queue)
+			return queue.Size == 0
+		end
+
+		function Meta.Count(queue)
+			return queue.Size
+		end
+
+		function Meta.SupportTieKey(queue, value)
+			if type(value) == "table" and value.tieKey ~= nil then
+				return tostring(value.tieKey)
+			end
+			if type(value) == "string" or type(value) == "number" then
+				return tostring(value)
+			end
+			return ""
+		end
+
+		function Meta.SupportLess(queue, left, right)
+			if left.priority ~= right.priority then
+				return left.priority < right.priority
+			end
+			if left.tieKey ~= right.tieKey then
+				return left.tieKey < right.tieKey
+			end
+			return left.sequence < right.sequence
+		end
+
+		function Meta.Enqueue(queue, value, priority)
+			queue.Sequence += 1
+			local entry = { value = value, priority = priority,
+				tieKey = queue:SupportTieKey(value), sequence = queue.Sequence }
+			queue.Size += 1
+			local index = queue.Size
+			queue.Heap[index] = entry
+			while index > 1 do
+				local parent = math.floor(index / 2)
+				if not queue:SupportLess(queue.Heap[index], queue.Heap[parent]) then break end
+				queue.Heap[index], queue.Heap[parent] = queue.Heap[parent], queue.Heap[index]
+				index = parent
+			end
+		end
+
+		function Meta.Dequeue(queue)
+			if queue.Size == 0 then return nil end
+			local result = queue.Heap[1].value
+			local last = queue.Heap[queue.Size]
+			queue.Heap[queue.Size] = nil
+			queue.Size -= 1
+			if queue.Size > 0 then
+				queue.Heap[1] = last
+				local index = 1
+				while true do
+					local left = index * 2
+					local right = left + 1
+					local smallest = index
+					if left <= queue.Size and queue:SupportLess(queue.Heap[left], queue.Heap[smallest]) then smallest = left end
+					if right <= queue.Size and queue:SupportLess(queue.Heap[right], queue.Heap[smallest]) then smallest = right end
+					if smallest == index then break end
+					queue.Heap[index], queue.Heap[smallest] = queue.Heap[smallest], queue.Heap[index]
+					index = smallest
+				end
+			end
+			return result
+		end
+
+		function Meta.Peek(queue)
+			return queue.Size > 0 and queue.Heap[1].value or nil
+		end
+
+		function Meta.Clear(queue)
+			queue.Heap = {}
+			queue.Size = 0
+			queue.Sequence = 0
+		end
+
+		function Meta.ToArray(queue)
+			local result = {}
+			for index = 1, queue.Size do result[index] = queue.Heap[index].value end
+			return result
+		end
+
+		self.MetaTable.PriorityQueueMeta = Meta
+	end
+
+end

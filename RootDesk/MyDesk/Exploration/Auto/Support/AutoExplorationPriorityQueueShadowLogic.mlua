@@ -1,0 +1,49 @@
+@Logic
+script AutoExplorationPriorityQueueShadowLogic extends Logic
+
+	@ExecSpace("ServerOnly")
+	method table SelectSearchResult(table result, table legacy, string startId, string targetId, integer nodeCount)
+		local resultRoute = self:BuildRoute(result.previous, startId, targetId, nodeCount)
+		local legacyRoute = self:BuildRoute(legacy.previous, startId, targetId, nodeCount)
+		local mismatch = result.distance[targetId] ~= legacy.distance[targetId]
+			or result.first[targetId] ~= legacy.first[targetId]
+			or result.eta[targetId] ~= legacy.eta[targetId]
+			or result.supply[targetId] ~= legacy.supply[targetId]
+			or result.edges[targetId] ~= legacy.edges[targetId]
+			or not self:RoutesEqual(resultRoute, legacyRoute)
+		if not mismatch then
+			return result
+		end
+		log_error("DE-PQ MISMATCH target=" .. tostring(targetId)
+			.. " new=" .. tostring(result.distance[targetId])
+			.. " legacy=" .. tostring(legacy.distance[targetId])
+			.. " newRoute=" .. table.concat(resultRoute, ">")
+			.. " legacyRoute=" .. table.concat(legacyRoute, ">")
+			.. " fallback=LEGACY")
+		return legacy
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean RoutesEqual(table left, table right)
+		if #left ~= #right then return false end
+		for index = 1, #left do
+			if left[index] ~= right[index] then return false end
+		end
+		return true
+	end
+
+	@ExecSpace("ServerOnly")
+	method table BuildRoute(table previous, string startId, string targetId, integer nodeCount)
+		local route = {}
+		local cursor = targetId
+		local guard = 0
+		while cursor ~= nil and cursor ~= "" and guard <= nodeCount do
+			table.insert(route, 1, cursor)
+			if cursor == startId then break end
+			cursor = previous[cursor]
+			guard += 1
+		end
+		return route
+	end
+
+end

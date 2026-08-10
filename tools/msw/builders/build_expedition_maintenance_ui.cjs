@@ -2,12 +2,6 @@ const fs = require("node:fs");
 const { UIBuilder } = require("../../../.agents/skills/msw-ui-system/scripts/msw_ui_builder.cjs");
 
 const { R } = require("./lib/dungeon_explorers_theme.cjs");
-const BODY = "3cf4cb29ae344577b9eed37e531688a4";
-const LOOK = {
-  guardian: { body: BODY, hair: "0cc2f40189c541e386db182b4cb81350", face: "081392f20552422eabfa0b1f932e329c", coat: "ccdf63054b0c4497a41cec2f9dcf6fe8", pants: "c7d62b453c3a429cbfb7214b6d93cf15", shoes: "8a67bb2ad02044f09b014e21b2949283", one: "a40025ecab024ecfbb61bdc3490ace7d" },
-  scout: { body: BODY, hair: "56a38384231746d3b2c06e4cbba7756c", face: "8dc3e76d51d449b28a4953a2162aac74", coat: "7c32c34f75bd4272b1fe4645c1cf5292", pants: "60cd69af40d34427b25023b6b283fb57", shoes: "d17c62c7a81b43abaad097f53da9091d", two: "b38cb173f5554259aeafaeb9f7afd948" },
-  mage: { body: BODY, hair: "90bddaded5c049d5a531ce388c3613ca", face: "b19ecdf523b74f3ba79887e2899dbe22", longcoat: "e571cf6d0fe34b14a3626e1dfcc340c1", shoes: "8d90bfb6fcb44494b7053bb313911f21", two: "6f25cf0054ad48bfa700fc5aa7648968" },
-};
 
 const OUTPUT = "ui/ExpeditionMaintenanceUI.ui";
 // Re-open the generated UI when it already exists so repeated builder runs keep
@@ -15,6 +9,17 @@ const OUTPUT = "ui/ExpeditionMaintenanceUI.ui";
 const b = fs.existsSync(OUTPUT)
   ? UIBuilder.read(OUTPUT)
   : new UIBuilder("ExpeditionMaintenanceUI", 6, true);
+for (const legacyPath of [
+  "ScreenRoot/Window/CharacterRail/GuardianButton",
+  "ScreenRoot/Window/CharacterRail/ScoutButton",
+  "ScreenRoot/Window/CharacterRail/MageButton",
+  "ScreenRoot/Window/CharacterTab/AvatarPanel/GuardianAvatar",
+  "ScreenRoot/Window/CharacterTab/AvatarPanel/ScoutAvatar",
+  "ScreenRoot/Window/CharacterTab/AvatarPanel/MageAvatar",
+]) {
+  const absolutePath = `/ui/ExpeditionMaintenanceUI/${legacyPath}`;
+  if (b.find(absolutePath)) b.remove(absolutePath);
+}
 const legacyChampionsPanel = "ScreenRoot/Window/SpecialTab/ChampionsPanel";
 if (b.find(legacyChampionsPanel)) b.remove(legacyChampionsPanel);
 function text(path, value, options) {
@@ -33,22 +38,6 @@ function button(path, value, options = {}) {
     Font: "Maple", FontStyle: 1, BestFit: true, MinSize: 22,
     MaxSize: fontSize, Overflow: 1,
   });
-}
-function avatar(path, look, pos) {
-  b.avatar(path, { pos, rect_size: [310, 410], pivot: [0.5, 0], preserve_avatar: 1, raycast: false });
-  b.addComponent(path, "MOD.Core.CostumeManagerComponent", {
-    "@type": "MOD.Core.CostumeManagerComponent", DefaultEquipUserId: "", UseCustomEquipOnly: true,
-    CustomBodyEquip: look.body, CustomHairEquip: look.hair, CustomFaceEquip: look.face,
-    CustomCoatEquip: look.coat || "", CustomPantsEquip: look.pants || "",
-    CustomLongcoatEquip: look.longcoat || "", CustomShoesEquip: look.shoes,
-    CustomOneHandedWeaponEquip: look.one || "", CustomTwoHandedWeaponEquip: look.two || "", Enable: true,
-  });
-}
-function characterButtons(root) {
-  // Hidden compatibility bindings; RecycleScrollView owns the visible roster.
-  button(`${root}/GuardianButton`, "리온 · 가디언", { pos: [0, 80], rect_size: [270, 96], enable: false });
-  button(`${root}/ScoutButton`, "로빈 · 스카우트", { pos: [0, -35], rect_size: [270, 96], enable: false });
-  button(`${root}/MageButton`, "루미 · 메이지", { pos: [0, -150], rect_size: [270, 96], enable: false });
 }
 
 button("OpenButton", "대원 관리", { anchor: "bottom-left", pos: [190, 130], rect_size: [300, 96], image_ruid: R.ok, enable: false });
@@ -77,9 +66,10 @@ button("ScreenRoot/Window/TabBar/SpecialTabButton", "특수 편성", { pos: [480
 b.empty("ScreenRoot/Window/CharacterTab", { pos: [0, -90], rect_size: [1460, 560] });
 b.sprite("ScreenRoot/Window/CharacterTab/Content", { anchor: "stretch", image_ruid: R.paper, color: "#FFF7DD" });
 b.panel("ScreenRoot/Window/CharacterTab/AvatarPanel", { pos: [-120, 0], rect_size: [450, 520], color: "#FFF7DD", alpha: 1 });
-avatar("ScreenRoot/Window/CharacterTab/AvatarPanel/GuardianAvatar", LOOK.guardian, [0, -230]);
-avatar("ScreenRoot/Window/CharacterTab/AvatarPanel/ScoutAvatar", LOOK.scout, [0, -230]);
-avatar("ScreenRoot/Window/CharacterTab/AvatarPanel/MageAvatar", LOOK.mage, [0, -230]);
+b.avatar("ScreenRoot/Window/CharacterTab/AvatarPanel/CharacterAvatar", {
+  pos: [0, -230], rect_size: [310, 410], pivot: [0.5, 0], preserve_avatar: 1,
+  raycast: false, enable: false,
+});
 b.panel("ScreenRoot/Window/CharacterTab/DetailPanel", { pos: [405, 0], rect_size: [570, 520], color: "#FFF7DD", alpha: 1 });
 text("ScreenRoot/Window/CharacterTab/DetailPanel/CharacterNameText", "캐릭터", { anchor: "top-center", pos: [0, -54], rect_size: [520, 64], size: 36, bold: true, color: "#55351B", bestfit: true, min_size: 28, max_size: 36, overflow: 1 });
 text("ScreenRoot/Window/CharacterTab/DetailPanel/CharacterStatsText", "능력치", { pos: [0, 25], rect_size: [520, 190], size: 28, color: "#4B3A28", alignment: 3, bestfit: true, min_size: 24, max_size: 28, overflow: 2 });
@@ -163,13 +153,17 @@ specialFormationPanel("ChampionsB", "챔피언십 B", "두 번째 출전팀 · 4
 // Persistent character rail shared by all three tabs.
 b.sprite("ScreenRoot/Window/CharacterRail", { pos: [-610, -50], rect_size: [320, 440], image_ruid: R.inner, color: "#FFFFFF", alpha: 1 });
 text("ScreenRoot/Window/CharacterRail/Label", "대원 선택", { anchor: "top-center", pos: [0, -24], rect_size: [270, 42], size: 29, bold: true, color: "#FFF1C8", outline: true, outline_color: "#4A2E18", outline_width: 2 });
-// Reparent legacy window-level selectors into the rail so the panel can never
-// cover them regardless of sibling render order retained by UIBuilder.read().
-for (const key of ["Guardian", "Scout", "Mage"]) {
-  const legacyPath = `ScreenRoot/Window/${key}Button`;
-  if (b.find(legacyPath)) b.remove(legacyPath);
-}
-characterButtons("ScreenRoot/Window/CharacterRail");
+b.empty("ScreenRoot/Window/CharacterRail/RosterScroll", {
+  pos: [0, -28], rect_size: [270, 350], display_order: 20,
+});
+button("ScreenRoot/Window/CharacterRail/RosterScroll/ItemTemplate", "", {
+  pos: [0, 0], rect_size: [250, 88], image_ruid: R.characterSlot,
+  enable: false, display_order: 21,
+});
+b.upsertComponent("/ui/ExpeditionMaintenanceUI/ScreenRoot/Window/CharacterRail/RosterScroll",
+  "script.RecycleScrollView", {
+    ScrollingType: 1, CrossAxisItemCount: 1, ChildAlignmentType: 0, ScrollSensitivity: 1,
+  });
 b.patch("ScreenRoot/Window/CharacterRail/Label", { display_order: 21 });
 text("ScreenRoot/Window/StatusText", "서버 데이터 확인 중", { anchor: "bottom-center", pos: [0, 22], rect_size: [1100, 44], size: 24, color: "#FFF1C8", outline: true, outline_color: "#4A2E18", outline_width: 2, bestfit: true, min_size: 21, max_size: 24, overflow: 1 });
 
@@ -188,9 +182,6 @@ b.write(OUTPUT, {
     EquipmentTab: "ScreenRoot/Window/EquipmentTab", GrowthTab: "ScreenRoot/Window/GrowthTab",
     GrowthItemsTab: "ScreenRoot/Window/GrowthItemsTab",
     SpecialTab: "ScreenRoot/Window/SpecialTab", CharacterRail: "ScreenRoot/Window/CharacterRail",
-    GuardianAvatar: "ScreenRoot/Window/CharacterTab/AvatarPanel/GuardianAvatar",
-    ScoutAvatar: "ScreenRoot/Window/CharacterTab/AvatarPanel/ScoutAvatar",
-    MageAvatar: "ScreenRoot/Window/CharacterTab/AvatarPanel/MageAvatar",
     OpenButton: "OpenButton", CloseButton: "ScreenRoot/Window/CloseButton",
     CharacterTabButton: "ScreenRoot/Window/TabBar/CharacterTabButton",
     EquipmentTabButton: "ScreenRoot/Window/TabBar/EquipmentTabButton",
@@ -212,7 +203,6 @@ b.write(OUTPUT, {
     RaidSaveButton: "ScreenRoot/Window/SpecialTab/RaidPanel/SaveButton",
     ChampionsASaveButton: "ScreenRoot/Window/SpecialTab/ChampionsAPanel/SaveButton",
     ChampionsBSaveButton: "ScreenRoot/Window/SpecialTab/ChampionsBPanel/SaveButton",
-    GuardianButton: "ScreenRoot/Window/CharacterRail/GuardianButton", ScoutButton: "ScreenRoot/Window/CharacterRail/ScoutButton", MageButton: "ScreenRoot/Window/CharacterRail/MageButton",
     WeaponItemButton: "ScreenRoot/Window/EquipmentTab/ItemPanel/WeaponItemButton",
     ArmorItemButton: "ScreenRoot/Window/EquipmentTab/ItemPanel/ArmorItemButton",
     AccessoryItemButton: "ScreenRoot/Window/EquipmentTab/ItemPanel/AccessoryItemButton",

@@ -21,11 +21,9 @@ script MailboxUILogic extends Logic
 
 	property integer SelectedIndex = 0
 
-	property any MailButtons = nil
-
 	property any MailCellIndexes = nil
 
-	property any MailCellHandlers = nil
+	property any MailCellBindings = nil
 
 	@ExecSpace("ClientOnly")
 	method any GetBridge()
@@ -35,19 +33,12 @@ script MailboxUILogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method table GetMailButtons()
-		-- Returns mail buttons for the current caller.
-		return self.MailButtons or {}
-	end
-
-	@ExecSpace("ClientOnly")
 	method void OnBeginPlay()
 		-- Initializes mailbox ui logic and its owned runtime resources.
 		self.Handlers = {}
 		self.Mails = {}
-		self.MailButtons = {}
 		self.MailCellIndexes = {}
-		self.MailCellHandlers = {}
+		self.MailCellBindings = {}
 		self.Handlers.close = self.CloseButton.Entity:ConnectEvent(ButtonClickEvent, self.Close)
 		self.Handlers.refresh = self.RefreshButton.Entity:ConnectEvent(ButtonClickEvent, self.Refresh)
 		self.Handlers.read = self.ReadButton.Entity:ConnectEvent(ButtonClickEvent, self.MarkRead)
@@ -112,15 +103,13 @@ script MailboxUILogic extends Logic
 	method void UpdateMailRecycleCell(integer index, Entity entity)
 		if not isvalid(entity) then return end
 		local entityKey = tostring(entity.Id)
-		local previousIndex = self.MailCellIndexes[entityKey]
-		if previousIndex ~= nil and previousIndex ~= index then self.MailButtons[previousIndex] = nil end
 		self.MailCellIndexes[entityKey] = index
-		self.MailButtons[index] = entity.ButtonComponent
-		if self.MailCellHandlers[entityKey] == nil then
-			self.MailCellHandlers[entityKey] = entity:ConnectEvent(ButtonClickEvent, function()
+		if self.MailCellBindings[entityKey] == nil then
+			local connection = entity:ConnectEvent(ButtonClickEvent, function()
 				local currentIndex = self.MailCellIndexes[entityKey]
 				if currentIndex ~= nil then self:SelectMail(currentIndex) end
 			end)
+			self.MailCellBindings[entityKey] = { entity = entity, connection = connection }
 		end
 		local mail = self.Mails[index]
 		entity.Enable = mail ~= nil
@@ -166,6 +155,13 @@ script MailboxUILogic extends Logic
 		self.CloseButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.close)
 		self.RefreshButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.refresh)
 		self.ReadButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.read)
+		for _, binding in pairs(self.MailCellBindings or {}) do
+			if binding ~= nil and isvalid(binding.entity) and binding.connection ~= nil then
+				binding.entity:DisconnectEvent(ButtonClickEvent, binding.connection)
+			end
+		end
+		self.MailCellBindings = {}
+		self.MailCellIndexes = {}
 		self.Handlers = nil
 	end
 

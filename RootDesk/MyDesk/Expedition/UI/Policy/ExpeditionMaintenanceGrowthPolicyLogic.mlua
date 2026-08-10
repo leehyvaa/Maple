@@ -113,42 +113,12 @@ script ExpeditionMaintenanceGrowthPolicyLogic extends Logic
 			self._T.GrowthViewContractLogged = true
 			log("DE-UI MAINTENANCE_GROWTH_POLICY_VIEW_READY helpers=local")
 		end
-		local pendingByCharacter = {}
 		local totalPending = 0
 		for _, candidate in ipairs(snapshot ~= nil and snapshot.characters or {}) do
 			local count = candidate.pendingLevelUps ~= nil and (candidate.pendingLevelUps.count or 0) or 0
-			pendingByCharacter[candidate.characterId] = count
 			totalPending += count
 		end
-		return { pendingByCharacter = pendingByCharacter, totalPending = totalPending }
-	end
-
-	@ExecSpace("ClientOnly")
-	method void ApplyGrowthRosterNavigation(table dto, table snapshot, table characterIds, integer characterIndex,
-			table pendingByCharacter)
-		-- Applies previous, current, and next character labels to the growth-policy view model.
-		local rosterCount = #characterIds
-		if rosterCount <= 0 then
-			return
-		end
-		local previousIndex = ((characterIndex - 2) % rosterCount) + 1
-		local nextIndex = (characterIndex % rosterCount) + 1
-		local previousId = characterIds[previousIndex]
-		local currentId = characterIds[characterIndex]
-		local nextId = characterIds[nextIndex]
-		local previousGrowth = pendingByCharacter[previousId] or 0
-		local currentGrowth = pendingByCharacter[currentId] or 0
-		local nextGrowth = pendingByCharacter[nextId] or 0
-		dto.previousText = "← " .. _ExpeditionMaintenanceRosterPolicyLogic:CharacterNameById(snapshot, previousId)
-			.. (previousGrowth > 0 and (_PresentationCopyCatalogLogic:Text("ui.maintenance.093")
-				.. tostring(previousGrowth)) or "")
-		dto.currentText = _PresentationCopyCatalogLogic:Text("ui.maintenance.070")
-			.. _ExpeditionMaintenanceRosterPolicyLogic:CharacterNameById(snapshot, currentId)
-			.. (currentGrowth > 0 and (_PresentationCopyCatalogLogic:Text("ui.maintenance.093")
-				.. tostring(currentGrowth)) or "")
-		dto.nextText = _ExpeditionMaintenanceRosterPolicyLogic:CharacterNameById(snapshot, nextId)
-			.. (nextGrowth > 0 and (_PresentationCopyCatalogLogic:Text("ui.maintenance.093")
-				.. tostring(nextGrowth)) or "") .. " →"
+		return { totalPending = totalPending }
 	end
 
 	@ExecSpace("ClientOnly")
@@ -202,7 +172,7 @@ script ExpeditionMaintenanceGrowthPolicyLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method table BuildGrowthView(table snapshot, table character, table characterIds, integer characterIndex, string policyEditorMode, table customGroups, string customPrimaryKey, table customSecondaryKeys, boolean useInheritanceBooster, string weaponAttackType)
+	method table BuildGrowthView(table snapshot, table character, string policyEditorMode, table customGroups, string customPrimaryKey, table customSecondaryKeys, boolean useInheritanceBooster, string weaponAttackType)
 		-- Builds growth view from validated input without changing authority.
 		if character == nil then
 			return nil
@@ -215,8 +185,6 @@ script ExpeditionMaintenanceGrowthPolicyLogic extends Logic
 				or _PresentationCopyCatalogLogic:Text("ui.maintenance.092"),
 			statEntries = {}, presetActive = {}
 		}
-		self:ApplyGrowthRosterNavigation(
-			dto, snapshot, characterIds, characterIndex, pendingSummary.pendingByCharacter)
 		self:ApplyGrowthPolicyEditorTexts(
 			dto, snapshot, character, policyEditorMode, customPrimaryKey, customSecondaryKeys,
 			pendingCount, weaponAttackType)

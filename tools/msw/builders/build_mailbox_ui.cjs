@@ -4,8 +4,6 @@ const {
 const { R } = require("./lib/dungeon_explorers_theme.cjs");
 const UI_PATH = "ui/MailboxUI.ui";
 const b = UIBuilder.read(UI_PATH);
-const recycledTemplate = "/ui/MailboxUI/ScreenRoot/Window/ListPanel/ItemTemplate";
-if (b.find(recycledTemplate)) b.remove(recycledTemplate);
 function text(p, v, o = {}) {
   b.text(p, v, o);
   b.patchComponent(p, "MOD.Core.TextGUIRendererComponent", {
@@ -100,17 +98,13 @@ text("ScreenRoot/Window/ListPanel/Header", "받은 우편", {
   bold: true,
   color: "#55351B",
 });
-for (let i = 1; i <= 8; i++) {
-  const column = (i - 1) % 2;
-  const row = Math.floor((i - 1) / 2);
-  button(`ScreenRoot/Window/ListPanel/MailButton${i}`, "우편", {
-    anchor: "top-center",
-    pos: [column === 0 ? -170 : 170, -82 - row * 128],
-    rect_size: [320, 112],
-    font_size: 25,
-    min_size: 22,
-  });
-}
+button("ScreenRoot/Window/ListPanel/ItemTemplate", "우편", {
+  anchor: "center", pos: [0, 0], rect_size: [610, 88],
+  font_size: 25, min_size: 22,
+});
+b.upsertComponent("/ui/MailboxUI/ScreenRoot/Window/ListPanel", "script.RecycleScrollView", {
+  ScrollingType: 1, CrossAxisItemCount: 1, ChildAlignmentType: 0, ScrollSensitivity: 1,
+});
 b.panel("ScreenRoot/Window/DetailPanel", {
   pos: [375, -10],
   rect_size: [750, 650],

@@ -5,14 +5,15 @@ const path = require("path");
 const { UIBuilder } = require("../../../.agents/skills/msw-ui-system/scripts/msw_ui_builder.cjs");
 const { R } = require("./lib/dungeon_explorers_theme.cjs");
 const { applySimpleFantasyTheme } = require("./lib/apply_simplefantasy_theme.cjs");
+const registry = require("./canonical_ui_registry.json");
 
 const ROOT = path.resolve(__dirname, "../../..");
 const UI_DIR = path.join(ROOT, "ui");
 
-function removeNumberedChildren(builder, basePath, prefix, start, end) {
-  for (let i = start; i <= end; i += 1) {
-    const target = `${basePath}/${prefix}${String(i).padStart(2, "0")}`;
-    if (builder.find(target)) builder.remove(target);
+function requireCanonicalTemplate(builder, templatePath, legacyPaths) {
+  if (!builder.find(templatePath)) throw new Error(`Missing canonical recycle template: ${templatePath}`);
+  for (const legacyPath of legacyPaths) {
+    if (builder.find(legacyPath)) throw new Error(`Legacy static recycle cell returned: ${legacyPath}`);
   }
 }
 
@@ -31,15 +32,129 @@ function configureRecycler(builder, viewportPath, templateName, crossAxisCount) 
   if (sprite) sprite.ImageRUID = { DataId: R.characterSlot };
 }
 
+const INERT_PRODUCTION_LEAVES = Object.freeze({
+  CharacterDetailUI: [
+    "ScreenRoot/Window/Center/WoodSeparator",
+    "ScreenRoot/Window/Left/WoodSeparator",
+    "ScreenRoot/Window/Right/WoodSeparator",
+  ],
+  FacilityManagementUI: [
+    "ScreenRoot/Window/FacilityPanel/WoodSeparator",
+    "ScreenRoot/Window/JobPanel/WoodSeparator",
+  ],
+  SeasonPassUI: [
+    "ScreenRoot/Window/LeftPanel/WoodSeparator",
+    "ScreenRoot/Window/RightPanel/WoodSeparator",
+  ],
+  SkillChoiceUI: ["ScreenRoot/Window/Body/WoodSeparator"],
+  TransferMarketUI: ["ScreenRoot/Window/DetailPanel/WoodSeparator"],
+});
+
+const REQUIRED_TOUCH_TARGETS = Object.freeze({
+  ShopUI: [
+    "ScreenRoot/Window/BottomBar/Pagination/Prev",
+    "ScreenRoot/Window/BottomBar/Pagination/Next",
+    "ScreenRoot/Window/BottomBar/Pagination/Item",
+    "ScreenRoot/Window/BottomBar/Pagination/Item/Default",
+    "ScreenRoot/Window/BottomBar/Pagination/Item/Selected",
+  ],
+  ExpeditionDispatchUI: [
+    "ScreenRoot/Window/Content/MembersStep/ConfirmMembersButton",
+    "ScreenRoot/Window/Content/MembersStep/SelectedDetailPanel/EquipmentChangeButton",
+  ],
+  HeadquartersUI: [
+    "ScreenRoot/Window/SettingsButton",
+    "ScreenRoot/Window/ContentRoot/SETTINGS/StatLabelSelector/Btn_Prev",
+    "ScreenRoot/Window/ContentRoot/SETTINGS/StatLabelSelector/Btn_Next",
+  ],
+});
+
+function patchFixedSize(builder, absolutePath, width, height) {
+  if (!builder.find(absolutePath)) return;
+  builder.patchComponent(absolutePath, "MOD.Core.UITransformComponent", {
+    RectSize: { x: width, y: height },
+  });
+}
+
+function patchCenteredFixedSize(builder, absolutePath, width, height) {
+  if (!builder.find(absolutePath)) return;
+  builder.patchComponent(absolutePath, "MOD.Core.UITransformComponent", {
+    AlignmentOption: 0,
+    AnchorsMin: { x: 0.5, y: 0.5 }, AnchorsMax: { x: 0.5, y: 0.5 },
+    Pivot: { x: 0.5, y: 0.5 }, RectSize: { x: width, y: height },
+    anchoredPosition: { x: 0, y: 0 },
+  });
+}
+
+function normalizeProductionUiQuality() {
+  for (const fileName of registry.productionUi || []) {
+    const name = path.basename(fileName, ".ui");
+    const file = path.join(UI_DIR, fileName);
+    const builder = UIBuilder.read(file);
+    for (const relativePath of INERT_PRODUCTION_LEAVES[name] || []) {
+      const absolutePath = `/ui/${name}/${relativePath}`;
+      if (builder.find(absolutePath)) builder.remove(absolutePath);
+    }
+
+    for (const entity of builder.listEntities()) {
+      const text = builder.getComponent(entity.path, "MOD.Core.TextGUIRendererComponent");
+      if (text && text.Text !== "" && text.FontSize < 24
+          && !/(Badge|TypeText|Node|Edge|Arrow|Debug|Counter)/.test(entity.path)) {
+        text.FontSize = 24;
+        if (text.MinSize != null && text.MinSize < 24) text.MinSize = 24;
+      }
+      if (entity.name === "Title" && /\/ScreenRoot\/Window\/Title$/.test(entity.path)) {
+        builder.patch(entity.path, { display_order: 900 });
+      }
+      if (entity.name === "CloseButton") {
+        patchFixedSize(builder, entity.path, 88, 88);
+        builder.patch(entity.path, { display_order: 1000 });
+        const iconPath = `${entity.path}/Icon`;
+        if (builder.find(iconPath)) {
+          patchFixedSize(builder, iconPath, 48, 48);
+          builder.patch(iconPath, { display_order: 1001 });
+        }
+      }
+    }
+
+    for (const relativePath of REQUIRED_TOUCH_TARGETS[name] || []) {
+      patchFixedSize(builder, `/ui/${name}/${relativePath}`, 88, 88);
+    }
+
+    if (name === "ShopUI") {
+      const pagination = "/ui/ShopUI/ScreenRoot/Window/BottomBar/Pagination";
+      patchFixedSize(builder, pagination, 680, 96);
+      patchFixedSize(builder, `${pagination}/ScrollLayout`, 472, 88);
+      patchCenteredFixedSize(builder, `${pagination}/Item`, 88, 88);
+      patchCenteredFixedSize(builder, `${pagination}/Item/Default`, 88, 88);
+      patchCenteredFixedSize(builder, `${pagination}/Item/Selected`, 88, 88);
+      const layout = builder.getComponent(`${pagination}/ScrollLayout`, "MOD.Core.ScrollLayoutGroupComponent");
+      if (layout) layout.CellSize = { x: 88, y: 88 };
+    }
+
+    for (const entity of builder.listEntities()) {
+      const sprite = builder.getComponent(entity.path, "MOD.Core.SpriteGUIRendererComponent");
+      if (!sprite || sprite.Color == null) continue;
+      if (entity.name === "CloseButton") {
+        sprite.Color.a = 0;
+      } else if (entity.kind === "BTN"
+          || /\/(Star[1-5]|Img_Icon|Img_Outline|Item|Img_Rotation)$/.test(entity.path)) {
+        sprite.Color.a = 1;
+      }
+    }
+
+    builder.write(file, { lint: true, strict: true, lint_verbose: false });
+  }
+}
+
 function refactorDispatch() {
   const file = path.join(UI_DIR, "ExpeditionDispatchUI.ui");
   const builder = UIBuilder.read(file);
   const viewport = "/ui/ExpeditionDispatchUI/ScreenRoot/Window/Content/MembersStep/MemberScroll";
-  removeNumberedChildren(builder, viewport, "MemberButton", 2, 30);
-  const oldTemplate = `${viewport}/MemberButton01`;
-  if (builder.find(oldTemplate)) builder.rename(oldTemplate, "ItemTemplate");
+  requireCanonicalTemplate(builder, `${viewport}/ItemTemplate`,
+    Array.from({ length: 30 }, (_, index) => `${viewport}/MemberButton${String(index + 1).padStart(2, "0")}`));
   configureRecycler(builder, viewport, "ItemTemplate", 4);
-  applySimpleFantasyTheme(builder);
+  applySimpleFantasyTheme(builder, "ExpeditionDispatchUI");
   builder.write(file, { lint: true, strict: true, lint_verbose: true });
 }
 
@@ -47,9 +162,8 @@ function refactorMaintenance() {
   const file = path.join(UI_DIR, "ExpeditionMaintenanceUI.ui");
   const builder = UIBuilder.read(file);
   const viewport = "/ui/ExpeditionMaintenanceUI/ScreenRoot/Window/CharacterRail/RosterScroll";
-  removeNumberedChildren(builder, viewport, "RosterButton", 2, 30);
-  const oldTemplate = `${viewport}/RosterButton01`;
-  if (builder.find(oldTemplate)) builder.rename(oldTemplate, "ItemTemplate");
+  requireCanonicalTemplate(builder, `${viewport}/ItemTemplate`,
+    Array.from({ length: 30 }, (_, index) => `${viewport}/RosterButton${String(index + 1).padStart(2, "0")}`));
   configureRecycler(builder, viewport, "ItemTemplate", 1);
   // Remove inert legacy layout leaves retained by the pre-package builder. They have
   // no bindings or children; two separators also carried visible empty RUID warnings.
@@ -66,7 +180,7 @@ function refactorMaintenance() {
     const target = `/ui/ExpeditionMaintenanceUI/ScreenRoot/Window/${leaf}`;
     if (builder.find(target)) builder.remove(target);
   }
-  applySimpleFantasyTheme(builder);
+  applySimpleFantasyTheme(builder, "ExpeditionMaintenanceUI");
   builder.write(file, { lint: true, strict: true, lint_verbose: true });
 }
 
@@ -90,7 +204,7 @@ function refactorHeadquartersControls() {
   const settingsButton = "/ui/HeadquartersUI/ScreenRoot/Window/SettingsButton";
   if (!builder.find(settingsButton)) {
     builder.button("ScreenRoot/Window/SettingsButton", "SETTINGS", {
-      anchor: "top-right", pos: [-270, -46], rect_size: [210, 72],
+      anchor: "top-right", pos: [-270, -46], rect_size: [210, 88],
       image_ruid: R.secondary, display_order: 950,
     });
   }
@@ -139,16 +253,16 @@ function refactorHeadquartersControls() {
   const selector = `${settings}/StatLabelSelector`;
   if (!builder.find(selector)) {
     builder.empty("ScreenRoot/Window/ContentRoot/SETTINGS/StatLabelSelector", {
-      anchor: "center", pos: [0, -15], rect_size: [456, 64], display_order: 20,
+      anchor: "center", pos: [0, -15], rect_size: [456, 88], display_order: 20,
     });
     builder.text("ScreenRoot/Window/ContentRoot/SETTINGS/StatLabelSelector/Text", "KO", {
       anchor: "center", rect_size: [250, 52], font_size: 26, color: "#26324A", display_order: 1,
     });
     builder.button("ScreenRoot/Window/ContentRoot/SETTINGS/StatLabelSelector/Btn_Prev", "<", {
-      anchor: "left-center", pos: [40, 0], rect_size: [80, 64], image_ruid: R.back, display_order: 2,
+      anchor: "left-center", pos: [44, 0], rect_size: [88, 88], image_ruid: R.back, display_order: 2,
     });
     builder.button("ScreenRoot/Window/ContentRoot/SETTINGS/StatLabelSelector/Btn_Next", ">", {
-      anchor: "right-center", pos: [-40, 0], rect_size: [80, 64], image_ruid: R.arrowRight, display_order: 3,
+      anchor: "right-center", pos: [-44, 0], rect_size: [88, 88], image_ruid: R.arrowRight, display_order: 3,
     });
     builder.scrollLayout("ScreenRoot/Window/ContentRoot/SETTINGS/StatLabelSelector/ScrollLayout", {
       anchor: "bottom-center", pos: [0, 0], rect_size: [100, 12], layout_type: 0,
@@ -204,7 +318,7 @@ function refactorHeadquartersControls() {
     });
   }
   builder.upsertComponent(spinner, "script.UILoadingSpinner", { RotationAngle: 30, Interval: 0.08 });
-  applySimpleFantasyTheme(builder);
+  applySimpleFantasyTheme(builder, "HeadquartersUI");
   builder.patchComponent(`${settings}/Body`, "MOD.Core.TextGUIRendererComponent", {
     FontColor: { r: 0.20, g: 0.15, b: 0.10, a: 1 },
   });
@@ -245,22 +359,22 @@ function refactorShopPagination() {
   const root = `${bottom}/Pagination`;
   if (!builder.find(root)) {
     builder.empty("ScreenRoot/Window/BottomBar/Pagination", {
-      anchor: "center", pos: [-500, 24], rect_size: [500, 88], display_order: 10,
+      anchor: "center", pos: [-430, 24], rect_size: [680, 96], display_order: 10,
     });
     builder.button("ScreenRoot/Window/BottomBar/Pagination/Prev", "‹", {
-      anchor: "left-center", pos: [36, 0], rect_size: [72, 72], image_ruid: R.back,
+      anchor: "left-center", pos: [44, 0], rect_size: [88, 88], image_ruid: R.back,
       display_order: 1,
     });
     builder.button("ScreenRoot/Window/BottomBar/Pagination/Next", "›", {
-      anchor: "right-center", pos: [-36, 0], rect_size: [72, 72], image_ruid: R.arrowRight,
+      anchor: "right-center", pos: [-44, 0], rect_size: [88, 88], image_ruid: R.arrowRight,
       display_order: 2,
     });
     builder.scrollLayout("ScreenRoot/Window/BottomBar/Pagination/ScrollLayout", {
-      anchor: "center", pos: [0, 0], rect_size: [324, 72], layout_type: 0,
-      spacing: 8, cell_size: [52, 52], use_scroll: false, display_order: 3,
+      anchor: "center", pos: [0, 0], rect_size: [472, 88], layout_type: 0,
+      spacing: 8, cell_size: [88, 88], use_scroll: false, display_order: 3,
     });
     builder.empty("ScreenRoot/Window/BottomBar/Pagination/Item", {
-      anchor: "center", rect_size: [52, 52], enable: false, display_order: 4,
+      anchor: "center", rect_size: [88, 88], enable: false, display_order: 4,
     });
     builder.button("ScreenRoot/Window/BottomBar/Pagination/Item/Default", "", {
       anchor: "stretch", image_ruid: R.secondary, display_order: 1,
@@ -275,7 +389,7 @@ function refactorShopPagination() {
     OuterPagesToShow: 1,
   });
   builder.upsertComponent(`${root}/Item`, "script.UIPaginationItem", {});
-  applySimpleFantasyTheme(builder);
+  applySimpleFantasyTheme(builder, "ShopUI");
   builder.write(file, {
     lint: true,
     strict: true,
@@ -291,30 +405,21 @@ function refactorMailboxList() {
   const file = path.join(UI_DIR, "MailboxUI.ui");
   const builder = UIBuilder.read(file);
   const viewport = "/ui/MailboxUI/ScreenRoot/Window/ListPanel";
-  for (let i = 2; i <= 8; i += 1) {
-    const target = `${viewport}/MailButton${i}`;
-    if (builder.find(target)) builder.remove(target);
-  }
-  const oldTemplate = `${viewport}/MailButton1`;
   const template = `${viewport}/ItemTemplate`;
-  if (builder.find(oldTemplate)) {
-    if (builder.find(template)) builder.remove(template);
-    builder.rename(oldTemplate, "ItemTemplate");
-  }
-  if (builder.find(template)) {
-    builder.patchComponent(template, "MOD.Core.UITransformComponent", {
-      AlignmentOption: 0,
-      AnchorsMin: { x: 0.5, y: 0.5 }, AnchorsMax: { x: 0.5, y: 0.5 },
-      Pivot: { x: 0.5, y: 0.5 }, RectSize: { x: 610, y: 88 },
-      anchoredPosition: { x: 0, y: 0 },
-    });
-  }
+  requireCanonicalTemplate(builder, template,
+    Array.from({ length: 8 }, (_, index) => `${viewport}/MailButton${index + 1}`));
+  builder.patchComponent(template, "MOD.Core.UITransformComponent", {
+    AlignmentOption: 0,
+    AnchorsMin: { x: 0.5, y: 0.5 }, AnchorsMax: { x: 0.5, y: 0.5 },
+    Pivot: { x: 0.5, y: 0.5 }, RectSize: { x: 610, y: 88 },
+    anchoredPosition: { x: 0, y: 0 },
+  });
   configureRecycler(builder, viewport, "ItemTemplate", 1);
   for (const separator of [`${viewport}/WoodSeparator`,
     "/ui/MailboxUI/ScreenRoot/Window/DetailPanel/WoodSeparator"]) {
     if (builder.find(separator)) builder.remove(separator);
   }
-  applySimpleFantasyTheme(builder);
+  applySimpleFantasyTheme(builder, "MailboxUI");
   builder.write(file, {
     lint: true,
     strict: true,
@@ -345,20 +450,25 @@ function refactorPartyHudProgressBars() {
       }
     }
   }
-  applySimpleFantasyTheme(builder);
+  applySimpleFantasyTheme(builder, "PartyStatusHudUI");
   builder.write(file, { lint: true, strict: true, lint_verbose: true });
 }
 
 function themeRemainingUi() {
-  for (const name of fs.readdirSync(UI_DIR).filter((entry) => entry.endsWith(".ui")).sort()) {
+  const production = new Set(registry.productionUi || []);
+  const referenceOnly = new Set(registry.referenceOnlyUi || []);
+  for (const name of [...production].sort()) {
+    if (referenceOnly.has(name)) throw new Error(`UI cannot be both production and reference-only: ${name}`);
     if (name === "ExpeditionDispatchUI.ui" || name === "ExpeditionMaintenanceUI.ui"
       || name === "HeadquartersUI.ui" || name === "ShopUI.ui" || name === "MailboxUI.ui"
       || name === "PartyStatusHudUI.ui") continue;
     const file = path.join(UI_DIR, name);
+    if (!fs.existsSync(file)) throw new Error(`Production UI missing: ${name}`);
     const builder = UIBuilder.read(file);
-    const stats = applySimpleFantasyTheme(builder);
+    const screenName = path.basename(name, ".ui");
+    const stats = applySimpleFantasyTheme(builder, screenName);
     builder.write(file, { lint: true, strict: true, lint_verbose: false });
-    console.log(`THEME ${name} sprites=${stats.spriteCount} buttons=${stats.buttonCount}`);
+    console.log(`THEME ${name} samples=${stats.samples.join("+") || "core-only"} sprites=${stats.spriteCount} buttons=${stats.buttonCount}`);
   }
 }
 
@@ -369,3 +479,4 @@ refactorShopPagination();
 refactorMailboxList();
 refactorPartyHudProgressBars();
 themeRemainingUi();
+normalizeProductionUiQuality();

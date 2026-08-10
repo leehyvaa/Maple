@@ -12,28 +12,13 @@ script ExpeditionDispatchRosterPresenterLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method void ApplyRosterCards(table entries, table view)
-		-- Updates client presentation state for apply roster cards.
-		if view == nil then
-			return
-		end
-		for index, entity in pairs(view.memberButtons or {}) do
-			local entry = entries ~= nil and entries[index] or nil
-			local nameEntity = view.memberNameEntities ~= nil and view.memberNameEntities[index] or nil
-			local stateEntity = view.memberStateEntities ~= nil and view.memberStateEntities[index] or nil
-			local starEntities = view.memberStarEntities ~= nil and view.memberStarEntities[index] or nil
-			self:ApplyRosterCard(entry, entity, nameEntity, stateEntity, starEntities)
-		end
-	end
-
-	@ExecSpace("ClientOnly")
 	method void ApplyRosterCard(table entry, Entity entity, Entity nameEntity, Entity stateEntity, table starEntities)
 		if not isvalid(entity) then
 			return
 		end
 		entity.Enable = entry ~= nil
 		if entry == nil then
-			for starIndex = 1, 3 do
+			for starIndex = 1, 5 do
 				local starEntity = starEntities ~= nil and starEntities[starIndex] or nil
 				if isvalid(starEntity) then starEntity.Enable = false end
 			end
@@ -56,8 +41,8 @@ script ExpeditionDispatchRosterPresenterLogic extends Logic
 		entity.SpriteGUIRendererComponent.Color = entry.lock ~= ""
 			and self:ResolveColor("DISPATCH_LOCKED_CARD") or Color.white
 		entity.ButtonComponent.Enable = true
-		local promotion = math.min(3, math.max(0, entry.promotion or 0))
-		for starIndex = 1, 3 do
+		local promotion = math.min(5, math.max(0, entry.promotion or 0))
+		for starIndex = 1, 5 do
 			local starEntity = starEntities ~= nil and starEntities[starIndex] or nil
 			if isvalid(starEntity) then starEntity.Enable = promotion >= starIndex end
 		end

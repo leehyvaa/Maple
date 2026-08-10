@@ -1,7 +1,6 @@
 const { UIBuilder } = require("../../.agents/skills/msw-ui-system/scripts/msw_ui_builder.cjs");
 
 const files = [
-  "ui/DefaultGroup.ui",
   "ui/ExpeditionPresentationUI.ui",
   "ui/AutoExplorationUI.ui",
   "ui/SeasonPassUI.ui",

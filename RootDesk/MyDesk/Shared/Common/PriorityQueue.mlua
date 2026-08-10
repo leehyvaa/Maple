@@ -1,117 +1,31 @@
 @Struct
 script PriorityQueue
 
-	property table Heap = nil
-
-	property integer Sequence = 0
-
-	method void EnsureInitialized()
-		if self.Heap == nil then
-			self.Heap = {}
-			self.Sequence = 0
-		end
-	end
-
 	method boolean IsEmpty()
-		self:EnsureInitialized()
-		return #self.Heap == 0
+		-- Annotation surface. Runtime instances come from CollectionFactoryLogic.
+		return nil
 	end
 
 	method integer Count()
-		self:EnsureInitialized()
-		return #self.Heap
-	end
-
-	method string SupportTieKey(table value)
-		if value.tieKey ~= nil then
-			return tostring(value.tieKey)
-		end
-		return ""
-	end
-
-	method boolean SupportLess(table left, table right)
-		if left.priority ~= right.priority then
-			return left.priority < right.priority
-		end
-		if left.tieKey ~= right.tieKey then
-			return left.tieKey < right.tieKey
-		end
-		return left.sequence < right.sequence
+		return nil
 	end
 
 	method void Enqueue(any value, number priority)
-		self:EnsureInitialized()
-		self.Sequence += 1
-		local tieKey = ""
-		if type(value) == "table" then
-			tieKey = self:SupportTieKey(value)
-		elseif type(value) == "string" or type(value) == "number" then
-			tieKey = tostring(value)
-		end
-		local entry = { value = value, priority = priority,
-			tieKey = tieKey, sequence = self.Sequence }
-		table.insert(self.Heap, entry)
-		local index = #self.Heap
-		while index > 1 do
-			local parent = math.floor(index / 2)
-			if not self:SupportLess(self.Heap[index], self.Heap[parent]) then
-				break
-			end
-			self.Heap[index], self.Heap[parent] = self.Heap[parent], self.Heap[index]
-			index = parent
-		end
 	end
 
 	method any Dequeue()
-		self:EnsureInitialized()
-		if #self.Heap == 0 then
-			return nil
-		end
-		local result = self.Heap[1].value
-		local last = table.remove(self.Heap)
-		if #self.Heap > 0 then
-			self.Heap[1] = last
-			local index = 1
-			while true do
-				local left = index * 2
-				local right = left + 1
-				local smallest = index
-				if left <= #self.Heap and self:SupportLess(self.Heap[left], self.Heap[smallest]) then
-					smallest = left
-				end
-				if right <= #self.Heap and self:SupportLess(self.Heap[right], self.Heap[smallest]) then
-					smallest = right
-				end
-				if smallest == index then
-					break
-				end
-				self.Heap[index], self.Heap[smallest] = self.Heap[smallest], self.Heap[index]
-				index = smallest
-			end
-		end
-		return result
+		return nil
 	end
 
 	method any Peek()
-		self:EnsureInitialized()
-		if #self.Heap == 0 then
-			return nil
-		end
-		return self.Heap[1].value
+		return nil
 	end
 
 	method void Clear()
-		self.Heap = {}
-		self.Sequence = 0
 	end
 
 	method table ToArray()
-		self:EnsureInitialized()
-		local result = {}
-		for _, entry in ipairs(self.Heap) do
-			table.insert(result, entry.value)
-		end
-		return result
+		return nil
 	end
 
 end

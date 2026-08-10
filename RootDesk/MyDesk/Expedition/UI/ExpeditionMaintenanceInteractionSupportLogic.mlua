@@ -430,14 +430,13 @@ script ExpeditionMaintenanceInteractionSupportLogic extends Logic
 		view.RaidSaveButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.raidSave)
 		view.ChampionsASaveButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.championsASave)
 		view.ChampionsBSaveButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.championsBSave)
-		for index, entity in pairs(view.RosterButtons or {}) do
-			if isvalid(entity) and view.Handlers.roster ~= nil and view.Handlers.roster[index] ~= nil then
-				entity:DisconnectEvent(ButtonClickEvent, view.Handlers.roster[index])
+		for _, binding in pairs(view.RosterCellBindings or {}) do
+			if binding ~= nil and isvalid(binding.entity) and binding.connection ~= nil then
+				binding.entity:DisconnectEvent(ButtonClickEvent, binding.connection)
 			end
 		end
-		view.GuardianButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.guardian)
-		view.ScoutButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.scout)
-		view.MageButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.mage)
+		view.RosterCellBindings = {}
+		view.RosterCellIndexes = {}
 		view.WeaponItemButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.weapon)
 		view.ArmorItemButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.armor)
 		view.AccessoryItemButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.accessory)
@@ -510,7 +509,7 @@ script ExpeditionMaintenanceInteractionSupportLogic extends Logic
 		end
 		local tab = view.CurrentTab
 		if tab ~= "SPECIAL" then
-			view:RefreshRosterButtons()
+			view:RefreshRosterEntries()
 		end
 		if tab == "CHARACTER" or tab == "EQUIPMENT" then
 			local dto = _ExpeditionMaintenanceRosterPolicyLogic:BuildMainView(
@@ -531,14 +530,9 @@ script ExpeditionMaintenanceInteractionSupportLogic extends Logic
 				self:SupportConfigureEquipmentGrid(view, dto.equipmentGrid, dto.equipmentCategory)
 			end
 			if tab == "CHARACTER" then
-				view.GuardianAvatar.Enable = false
-				view.MageAvatar.Enable = false
-				view.ScoutAvatar.Enable = false
 				view:PrepareCharacterAvatar(dto.appearance)
 			end
 			_ExpeditionMaintenancePresenterLogic:ApplyMain(dto, {
-				guardianAvatar = view.GuardianAvatar, mageAvatar = view.MageAvatar, scoutAvatar = view.ScoutAvatar,
-				guardianButton = view.GuardianButton, scoutButton = view.ScoutButton, mageButton = view.MageButton,
 				characterNameText = view.CharacterNameText, characterStatsText = view.CharacterStatsText,
 				characterStatusText = view.CharacterStatusText, equipmentText = view.EquipmentText,
 				equipmentTitleText = view.EquipmentTitleText, itemInfoText = view.ItemInfoText,
@@ -753,7 +747,7 @@ script ExpeditionMaintenanceInteractionSupportLogic extends Logic
 		if view.CurrentTab == "EQUIPMENT" then
 			view.EquipmentBrowseSlot = view.EquipmentBrowseSlot ~= "" and view.EquipmentBrowseSlot or view.SelectedSlot
 		end
-		view:RefreshRosterButtons()
+		view:RefreshRosterEntries()
 		self:SupportCancelEquipmentConfirm(sessionKey)
 	end
 

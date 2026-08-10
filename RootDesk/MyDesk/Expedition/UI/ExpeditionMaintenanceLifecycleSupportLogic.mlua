@@ -27,13 +27,12 @@ script ExpeditionMaintenanceLifecycleSupportLogic extends Logic
 
 		-- Connects management controls once and keeps all UI interaction client-local.
 		self:SupportInitializeViewState(view)
-		self:SupportWireRosterButtons(view)
+		self:SupportWireRosterRecycler(view)
 		self:SupportWireOpenCloseButtons(view)
 		self:SupportWireTabHandlers(view)
 		self:SupportWireCharacterActions(view)
 		self:SupportWireSpecialFormationSlots(view)
 		self:SupportWireSpecialFormationSaveButtons(view)
-		self:SupportWireCharacterCycleButtons(view)
 		self:SupportWireEquipmentButtons(view)
 		self:SupportWireGrowthPolicyButtons(view)
 		self:SupportWireGrowthCustomStatButtons(view)
@@ -48,10 +47,8 @@ script ExpeditionMaintenanceLifecycleSupportLogic extends Logic
 		view.PromotionLevelRequiredCopy = view.ReleaseQuoteText.Text
 		_ExpeditionMaintenanceInteractionSupportLogic:SupportCancelEquipmentConfirm("default")
 		view.Handlers = {}
-		view.RosterButtons = {}
 		view.RosterCellIndexes = {}
-		view.RosterCellHandlers = {}
-		view.Handlers.roster = {}
+		view.RosterCellBindings = {}
 		local characterAvatarPath =
 			"/ui/ExpeditionMaintenanceUI/ScreenRoot/Window/CharacterTab/AvatarPanel/CharacterAvatar"
 		view.CharacterAvatar = _EntityService:GetEntityByPath(characterAvatarPath)
@@ -60,7 +57,7 @@ script ExpeditionMaintenanceLifecycleSupportLogic extends Logic
 		end
 	end
 	@ExecSpace("ClientOnly")
-	method void SupportWireRosterButtons(ExpeditionMaintenanceUILogic view)
+	method void SupportWireRosterRecycler(ExpeditionMaintenanceUILogic view)
 		local path = "/ui/ExpeditionMaintenanceUI/ScreenRoot/Window/CharacterRail/RosterScroll"
 		local scrollEntity = _EntityService:GetEntityByPath(path)
 		if not isvalid(scrollEntity) or scrollEntity.RecycleScrollView == nil then
@@ -311,23 +308,6 @@ script ExpeditionMaintenanceLifecycleSupportLogic extends Logic
 	end
 
 	@ExecSpace("ClientOnly")
-	method void SupportWireCharacterCycleButtons(ExpeditionMaintenanceUILogic view)
-		view.Handlers.guardian = view.GuardianButton.Entity:ConnectEvent(ButtonClickEvent,
-			function()
-				-- Invokes CycleCharacter with the value captured for this button.
-				view:CycleCharacter(-1)
-			end)
-		view.Handlers.scout = view.ScoutButton.Entity:ConnectEvent(ButtonClickEvent, function()
-			-- Cycles the roster by the step assigned to this button.
-			view:CycleCharacter(0)
-		end)
-		view.Handlers.mage = view.MageButton.Entity:ConnectEvent(ButtonClickEvent, function()
-			-- Cycles the roster by the step assigned to this button.
-			view:CycleCharacter(1)
-		end)
-	end
-
-	@ExecSpace("ClientOnly")
 	method void SupportWireEquipmentButtons(ExpeditionMaintenanceUILogic view)
 		view.Handlers.weapon = view.WeaponItemButton.Entity:ConnectEvent(ButtonClickEvent,
 			function()
@@ -505,12 +485,10 @@ script ExpeditionMaintenanceLifecycleSupportLogic extends Logic
 		end
 		view:EnsureCustomGroups(character)
 		local dto = _ExpeditionMaintenanceGrowthPolicyLogic:BuildGrowthView(
-			view.Snapshot, character, view.CharacterIds, view.CharacterIndex,
-			view.PolicyEditorMode, view.CustomGroups, view.CustomPrimaryKey,
+			view.Snapshot, character, view.PolicyEditorMode, view.CustomGroups, view.CustomPrimaryKey,
 			view.CustomSecondaryKeys, view.UseInheritanceBooster, view:GetSelectedWeaponAttackType())
 		_ExpeditionMaintenancePresenterLogic:ApplyGrowth(dto, {
-			growthTabButton = view.GrowthTabButton, guardianButton = view.GuardianButton,
-			scoutButton = view.ScoutButton, mageButton = view.MageButton,
+			growthTabButton = view.GrowthTabButton,
 			growthPolicyButton = view.GrowthPolicyButton, presetPanel = view.PresetPanel,
 			customBackButton = view.CustomBackButton, growthText = view.GrowthText,
 			customSaveButton = view.CustomSaveButton, boosterButton = view.InheritanceBoosterButton,
