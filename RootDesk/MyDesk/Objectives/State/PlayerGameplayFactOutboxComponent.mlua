@@ -1,0 +1,62 @@
+@Component
+script PlayerGameplayFactOutboxComponent extends Component
+
+	property string PayloadJson = ""
+	property string CachedJson = ""
+	property any CachedData = nil
+
+	@ExecSpace("ServerOnly")
+	method void Hydrate(string payloadJson)
+		-- Loads persisted facts that still require objective projection.
+		self.PayloadJson = payloadJson or ""
+		self.CachedJson = ""
+		self.CachedData = nil
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GetData()
+		-- Returns decoded facts with memoized parsing.
+		local payloadJson = self.PayloadJson
+		local resolved = _PersistencePayloadCacheLogic:Resolve("GameplayFactOutbox", payloadJson, self.CachedJson, self.CachedData)
+		self.CachedJson = payloadJson
+		self.CachedData = resolved
+		if resolved ~= nil then
+			resolved.pending = resolved.pending or {}
+			if #resolved.pending > 0 then
+				local normalized = { schemaVersion = 1 }
+				for _, fact in ipairs(resolved.pending) do
+					if fact.factId ~= nil and fact.factId ~= "" then normalized[fact.factId] = fact end
+				end
+				resolved.pending = normalized
+			end
+			resolved.receipts = resolved.receipts or {}
+			resolved.pending.schemaVersion = resolved.pending.schemaVersion or 1
+			resolved.receipts.schemaVersion = resolved.receipts.schemaVersion or 1
+		end
+		return resolved
+	end
+
+	@ExecSpace("ServerOnly")
+	method string BuildDefaultPayload()
+		-- Builds an empty outbox with bounded dedupe receipts.
+		return "{\"schemaVersion\":1,\"pending\":{\"schemaVersion\":1},\"receipts\":{\"schemaVersion\":1}}"
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean ValidatePayload()
+		-- Validates the outbox schema and collections.
+		local data = self:GetData()
+		return data ~= nil and data.schemaVersion == 1 and type(data.pending) == "table" and type(data.receipts) == "table"
+	end
+
+	@ExecSpace("ServerOnly")
+	method void Store(table data)
+		-- Commits outbox state and marks only its persistence domain dirty.
+		self.PayloadJson = _HttpService:JSONEncode(data)
+		self.CachedJson = ""
+		self.CachedData = nil
+		local save = self.Entity:GetComponent("script.PlayerSaveCoordinatorComponent")
+		if save ~= nil then save:MarkDomainDirty(_PersistenceDomainRegistryLogic.GameplayFactOutboxKey) end
+	end
+
+end

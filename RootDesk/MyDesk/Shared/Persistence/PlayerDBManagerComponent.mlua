@@ -276,6 +276,12 @@ script PlayerDBManagerComponent extends Component
 		self.LoadComplete = true
 		self.IsLoading = false
 		self:EnsureAutosaveTimer()
+		if _GameplayFactOutboxLogic:Append(self.Entity, "login:" .. tostring(self.Entity.PlayerComponent.UserId)
+			.. ":" .. tostring(_UtcSchedulePolicyLogic:NowUtcMs()), "LOGIN", 1, "{}") then
+			_GameplayFactOutboxLogic:Drain(self.Entity)
+		end
+		_GeneralMailLogic:DeliverTemplate(self.Entity, "WELCOME_MAIL", "welcome:v1")
+		_GlobalMailCampaignLogic:DeliverActiveCampaigns(self.Entity)
 		if lockRepair.changed then
 			-- C-1: reconcile only touches the roster, so persist that one domain instead of
 			-- re-serializing and re-writing all eight account aggregates.
@@ -391,13 +397,22 @@ script PlayerDBManagerComponent extends Component
 		local inventory = self.Entity:GetComponent("script.PlayerInventoryComponent")
 		local pendingJobs = self.Entity:GetComponent("script.PendingJobComponent")
 		local runHistory = self.Entity:GetComponent("script.RunHistoryComponent")
-		if inventory == nil or pendingJobs == nil or runHistory == nil then
+		local quests = self.Entity:GetComponent("script.PlayerQuestProgressComponent")
+		local achievements = self.Entity:GetComponent("script.PlayerAchievementProgressComponent")
+		local mail = self.Entity:GetComponent("script.PlayerGeneralMailComponent")
+		local outbox = self.Entity:GetComponent("script.PlayerGameplayFactOutboxComponent")
+		if inventory == nil or pendingJobs == nil or runHistory == nil or quests == nil
+			or achievements == nil or mail == nil or outbox == nil then
 			return {}
 		end
 		local values = {}
 		values[_PersistenceDomainRegistryLogic.InventoryKey] = inventory:BuildDefaultPayload()
 		values[_PersistenceDomainRegistryLogic.PendingJobsKey] = pendingJobs:BuildDefaultPayload()
 		values[_PersistenceDomainRegistryLogic.RunHistoryKey] = runHistory:BuildDefaultPayload()
+		values[_PersistenceDomainRegistryLogic.QuestProgressKey] = quests:BuildDefaultPayload()
+		values[_PersistenceDomainRegistryLogic.AchievementProgressKey] = achievements:BuildDefaultPayload()
+		values[_PersistenceDomainRegistryLogic.GeneralMailKey] = mail:BuildDefaultPayload()
+		values[_PersistenceDomainRegistryLogic.GameplayFactOutboxKey] = outbox:BuildDefaultPayload()
 		return values
 	end
 

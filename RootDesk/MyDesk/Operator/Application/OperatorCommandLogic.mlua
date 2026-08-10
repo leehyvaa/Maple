@@ -1,0 +1,56 @@
+@Logic
+script OperatorCommandLogic extends Logic
+
+	method table Tokenize(string commandText)
+		-- Tokenizes quoted arguments without executing arbitrary source text.
+		local tokens, current, quoted = {}, "", false
+		for index = 1, string.len(commandText or "") do
+			local char = string.sub(commandText, index, index)
+			if char == "\"" then quoted = not quoted
+			elseif char == " " and not quoted then if current ~= "" then table.insert(tokens, current) current = "" end
+			else current = current .. char end
+		end
+		if current ~= "" then table.insert(tokens, current) end
+		return tokens
+	end
+
+	method table GetCandidates(string prefix)
+		-- Returns allowlisted command metadata for autocomplete.
+		local rows = _HttpService:JSONDecode("[]")
+		if not _Priority2CatalogLogic:EnsureLoaded() then return rows end
+		local normalized = string.lower(prefix or "")
+		for keyword, command in pairs(_Priority2CatalogLogic.Commands) do
+			if command.enabled and string.sub(keyword, 1, string.len(normalized)) == normalized then table.insert(rows, { keyword = keyword, description = command.description, execSpace = command.execSpace }) end
+		end
+		table.sort(rows, function(a, b) return a.keyword < b.keyword end)
+		return rows
+	end
+
+	@ExecSpace("ServerOnly")
+	method table ExecuteServer(string userId, string commandText)
+		-- Executes only declared server commands after authorization and records every attempt.
+		if not _OperatorAuthorizationLogic:IsAuthorized(userId) then
+			_OperatorAuditStorageLogic:Record(userId, "COMMAND", commandText, false, "FORBIDDEN")
+			return { ok = false, code = "FORBIDDEN" }
+		end
+		local tokens = self:Tokenize(commandText)
+		local keyword = string.lower(tokens[1] or "")
+		local command = _Priority2CatalogLogic.Commands ~= nil and _Priority2CatalogLogic.Commands[keyword] or nil
+		if command == nil or not command.enabled or command.execSpace ~= "SERVER" then return { ok = false, code = "COMMAND_NOT_ALLOWED" } end
+		local result = { ok = false, code = "COMMAND_FAILED" }
+		if keyword == "notice" then
+			local message = tokens[2] or ""
+			if message ~= "" then _GMMessageScheduleLogic:PublishToAll("OPERATOR", message, 8) result = { ok = true, code = "OK" } end
+		elseif keyword == "flag" then
+			result = { ok = _OperationalFlagLogic:SetValue(tokens[2] or "", tokens[3] or ""), code = "OK" }
+			if not result.ok then result.code = "FLAG_INVALID" end
+		elseif keyword == "mailglobal" then
+			result = _GlobalMailCampaignLogic:Register(tokens[2] or "", tokens[3] or "")
+		elseif keyword == "mailrevoke" then
+			result = _GlobalMailCampaignLogic:Revoke(tokens[2] or "")
+		end
+		_OperatorAuditStorageLogic:Record(userId, "COMMAND", commandText, result.ok, result.code)
+		return result
+	end
+
+end

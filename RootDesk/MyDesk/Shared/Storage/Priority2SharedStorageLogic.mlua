@@ -1,0 +1,23 @@
+@Logic
+script Priority2SharedStorageLogic extends Logic
+
+	@ExecSpace("ServerOnly")
+	method table Get(string storageName, string key)
+		-- Reads one opaque Priority-2 shared value through the single adapter boundary.
+		local storage = _DataStorageService:GetGlobalDataStorage(storageName)
+		if storage == nil then return { ok = false, code = "STORAGE_UNAVAILABLE", value = "" } end
+		local errorCode, value = storage:GetAndWait(key)
+		return { ok = errorCode == 0, code = errorCode == 0 and "OK" or ("STORAGE_" .. tostring(errorCode)), value = value or "" }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table Set(string storageName, string key, string value)
+		-- Writes one bounded opaque Priority-2 shared value through the single adapter boundary.
+		if string.len(value or "") > 30720 then return { ok = false, code = "PAYLOAD_TOO_LARGE" } end
+		local storage = _DataStorageService:GetGlobalDataStorage(storageName)
+		if storage == nil then return { ok = false, code = "STORAGE_UNAVAILABLE" } end
+		local errorCode = storage:SetAndWait(key, value)
+		return { ok = errorCode == 0, code = errorCode == 0 and "OK" or ("STORAGE_" .. tostring(errorCode)) }
+	end
+
+end

@@ -1,0 +1,27 @@
+@Logic
+script DialogFlowLogic extends Logic
+
+	@ExecSpace("ServerOnly")
+	method table Start(string dialogId)
+		-- Starts a declared dialog at its lowest sequence node.
+		if not _Priority2CatalogLogic:EnsureLoaded() then return { ok = false, code = "DIALOG_CATALOG_INVALID" } end
+		local node = _Priority2CatalogLogic.DialogFirstById[dialogId]
+		return node ~= nil and { ok = true, code = "OK", node = node } or { ok = false, code = "DIALOG_NOT_FOUND" }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table Advance(string scriptId, string choiceId)
+		-- Advances only through an authored next node or validated choice target.
+		local current = _Priority2CatalogLogic.DialogScripts ~= nil and _Priority2CatalogLogic.DialogScripts[scriptId] or nil
+		if current == nil then return { ok = false, code = "DIALOG_NODE_NOT_FOUND" } end
+		local nextId = current.nextScriptId or ""
+		if choiceId ~= "" and current.choiceJson ~= "" then
+			local choices = _HttpService:JSONDecode(current.choiceJson)
+			for _, choice in ipairs(choices or {}) do if choice.choiceId == choiceId then nextId = choice.nextScriptId or "" end end
+		end
+		if nextId == "" then return { ok = true, code = "DIALOG_END", ended = true } end
+		local node = _Priority2CatalogLogic.DialogScripts[nextId]
+		return node ~= nil and { ok = true, code = "OK", node = node } or { ok = false, code = "DIALOG_NEXT_INVALID" }
+	end
+
+end

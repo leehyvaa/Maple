@@ -1,0 +1,29 @@
+@Logic
+script GMMessageBannerUILogic extends Logic
+
+	property Entity BannerRoot = "e7c34ff1-1be1-4166-8daf-d7fac8a115d2"
+	property TextGUIRendererComponent MessageText = "294a953b-7c3a-4ad5-b8f6-45947713a6db"
+	property integer HideTimerId = 0
+
+	@ExecSpace("ClientOnly")
+	method void Show(string messageId, string message, integer showSeconds)
+		-- Shows the newest ambient notice and replaces its owned timer.
+		if self.HideTimerId > 0 then _TimerService:ClearTimer(self.HideTimerId) end
+		self.MessageText.Text = message
+		self.BannerRoot.Enable = true
+		self.HideTimerId = _TimerService:SetTimerOnce(function() self.HideTimerId = 0 self.BannerRoot.Enable = false end, math.max(1, showSeconds))
+		log("DE-P2 GM_MESSAGE_SHOW id=" .. messageId)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnEndPlay()
+		-- Clears the banner timer owned by this logic.
+		if self.HideTimerId > 0 then _TimerService:ClearTimer(self.HideTimerId) self.HideTimerId = 0 end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ResetSession()
+		-- Keeps ambient announcements independent from exclusive modal session resets.
+	end
+
+end

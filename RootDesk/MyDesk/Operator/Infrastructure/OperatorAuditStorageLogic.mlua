@@ -1,0 +1,17 @@
+@Logic
+script OperatorAuditStorageLogic extends Logic
+
+	property string StorageName = "DE_OPERATOR_AUDIT_V1"
+
+	@ExecSpace("ServerOnly")
+	method void Record(string userId, string action, string target, boolean ok, string code)
+		-- Persists a bounded immutable operator action record through the project adapter boundary.
+		local now = _UtcSchedulePolicyLogic:NowUtcMs()
+		local key = tostring(now) .. ":" .. _UtilLogic:NewGuid()
+		local payload = _HttpService:JSONEncode({ schemaVersion = 1, userId = userId, action = action,
+			target = target, ok = ok, code = code, atUtcMs = now })
+		local result = _Priority2SharedStorageLogic:Set(self.StorageName, key, payload)
+		if not result.ok then log_error("DE-P2 OPERATOR_AUDIT_SAVE_FAILED code=" .. tostring(result.code)) end
+	end
+
+end

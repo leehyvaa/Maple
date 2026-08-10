@@ -5,11 +5,17 @@ script MailboxUILogic extends Logic
 
 	property ButtonComponent CloseButton = "e311c12d-4495-4180-92fa-3d931b21b57b"
 
+	property ButtonComponent GeneralTab = "da56bc24-d5b4-4cdd-88fc-597b8c558ce7"
+
+	property ButtonComponent MarketTab = "252c40a1-1965-4d2b-a5d4-d7c0ba1642c8"
+
 	property ButtonComponent RefreshButton = "45527c66-2939-4316-82b4-25f8940a1df7"
 
 	property Entity MailRecyclerEntity = "2701b467-fe61-4bad-85d8-76e8a4c037e1"
 
 	property ButtonComponent ReadButton = "7458e5c1-d8c8-4e9c-bc54-7851be20e8f1"
+
+	property ButtonComponent ClaimButton = "521cbc85-1c42-4683-a46a-c4b19aca72b0"
 
 	property TextGUIRendererComponent DetailText = "b628f7ed-7d3c-4b3d-8eda-5fb78accafb7"
 
@@ -24,6 +30,8 @@ script MailboxUILogic extends Logic
 	property any MailCellIndexes = nil
 
 	property any MailCellBindings = nil
+
+	property string CurrentSource = "GENERAL"
 
 	@ExecSpace("ClientOnly")
 	method any GetBridge()
@@ -42,6 +50,9 @@ script MailboxUILogic extends Logic
 		self.Handlers.close = self.CloseButton.Entity:ConnectEvent(ButtonClickEvent, self.Close)
 		self.Handlers.refresh = self.RefreshButton.Entity:ConnectEvent(ButtonClickEvent, self.Refresh)
 		self.Handlers.read = self.ReadButton.Entity:ConnectEvent(ButtonClickEvent, self.MarkRead)
+		self.Handlers.general = self.GeneralTab.Entity:ConnectEvent(ButtonClickEvent, function() self:SelectSource("GENERAL") end)
+		self.Handlers.market = self.MarketTab.Entity:ConnectEvent(ButtonClickEvent, function() self:SelectSource("MARKET") end)
+		self.Handlers.claim = self.ClaimButton.Entity:ConnectEvent(ButtonClickEvent, self.ClaimAttachment)
 		if isvalid(self.MailRecyclerEntity) and self.MailRecyclerEntity.RecycleScrollView ~= nil then
 			self.MailRecyclerEntity.RecycleScrollView.onUpdateCell = function(index, entity)
 				self:UpdateMailRecycleCell(index, entity)
@@ -56,6 +67,15 @@ script MailboxUILogic extends Logic
 	method void Open()
 		-- Opens the owning client UI surface.
 		self.ScreenRoot.Enable = true
+		self.SelectedIndex = 0
+		self.CurrentSource = "GENERAL"
+		self:Refresh()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SelectSource(string source)
+		-- Switches the shell between general and transfer-market mail sources.
+		self.CurrentSource = source == "MARKET" and "MARKET" or "GENERAL"
 		self.SelectedIndex = 0
 		self:Refresh()
 	end
@@ -76,7 +96,11 @@ script MailboxUILogic extends Logic
 			self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.mailbox.002")
 			return
 		end
-		_GameRequestBridgeMarketLogic:RequestGetMarketMailbox(bridge,"mailbox-query-" .. _UtilLogic:NewGuid())
+		if self.CurrentSource == "MARKET" then
+			_GameRequestBridgeMarketLogic:RequestGetMarketMailbox(bridge,"mailbox-query-" .. _UtilLogic:NewGuid())
+		else
+			_GameRequestBridgePriority2Logic:RequestGetGeneralMail(bridge,"general-mail-query-" .. _UtilLogic:NewGuid())
+		end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -89,13 +113,16 @@ script MailboxUILogic extends Logic
 		if mail == nil then
 			self.DetailText.Text = _PresentationCopyCatalogLogic:Text("ui.mailbox.005")
 			self.ReadButton.Entity.Enable = false
+			self.ClaimButton.Entity.Enable = false
 		else
 			self.DetailText.Text = mail.title
 				.. "\n\n"
 				.. mail.message
 				.. _PresentationCopyCatalogLogic:Text("ui.mailbox.006")
 				.. mail.sender
-			self.ReadButton.Entity.Enable = not mail.isRead
+			local isRead = mail.isRead == true or mail.read == true
+			self.ReadButton.Entity.Enable = not isRead
+			self.ClaimButton.Entity.Enable = self.CurrentSource == "GENERAL" and not mail.claimed
 		end
 	end
 
@@ -114,7 +141,8 @@ script MailboxUILogic extends Logic
 		local mail = self.Mails[index]
 		entity.Enable = mail ~= nil
 		if mail ~= nil then
-			entity.TextGUIRendererComponent.Text = (mail.isRead
+			local isRead = mail.isRead == true or mail.read == true
+			entity.TextGUIRendererComponent.Text = (isRead
 				and _PresentationCopyCatalogLogic:Text("ui.mailbox.003")
 				or _PresentationCopyCatalogLogic:Text("ui.mailbox.004"))
 				.. mail.title .. "\n" .. mail.sender
@@ -143,7 +171,21 @@ script MailboxUILogic extends Logic
 		if bridge == nil then
 			return
 		end
-		_GameRequestBridgeMarketLogic:RequestReadMarketMail(bridge,mail.mailId, "mail-read-" .. _UtilLogic:NewGuid())
+		if self.CurrentSource == "MARKET" then
+			_GameRequestBridgeMarketLogic:RequestReadMarketMail(bridge,mail.mailId, "mail-read-" .. _UtilLogic:NewGuid())
+		else
+			_GameRequestBridgePriority2Logic:RequestReadGeneralMail(bridge,mail.mailId, "general-mail-read-" .. _UtilLogic:NewGuid())
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ClaimAttachment()
+		-- Claims the selected general-mail attachment through the project transaction boundary.
+		local mail = self.SelectedIndex > 0 and self.Mails[self.SelectedIndex] or nil
+		local bridge = self:GetBridge()
+		if self.CurrentSource == "GENERAL" and mail ~= nil and bridge ~= nil and not mail.claimed then
+			_GameRequestBridgePriority2Logic:RequestClaimGeneralMail(bridge, mail.mailId, "general-mail-claim-" .. _UtilLogic:NewGuid())
+		end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -155,6 +197,9 @@ script MailboxUILogic extends Logic
 		self.CloseButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.close)
 		self.RefreshButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.refresh)
 		self.ReadButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.read)
+		self.GeneralTab.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.general)
+		self.MarketTab.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.market)
+		self.ClaimButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.claim)
 		for _, binding in pairs(self.MailCellBindings or {}) do
 			if binding ~= nil and isvalid(binding.entity) and binding.connection ~= nil then
 				binding.entity:DisconnectEvent(ButtonClickEvent, binding.connection)
@@ -180,7 +225,9 @@ script MailboxUILogic extends Logic
 			return
 		end
 		local operation = event.Action
-		if operation ~= "GetMarketMailbox" and operation ~= "ReadMarketMail" then
+		if operation ~= "GetMarketMailbox" and operation ~= "ReadMarketMail"
+			and operation ~= "GetGeneralMail" and operation ~= "ReadGeneralMail"
+			and operation ~= "ClaimGeneralMail" then
 			return
 		end
 		if envelope.ok ~= true then
@@ -192,7 +239,11 @@ script MailboxUILogic extends Logic
 			self.StatusText.Text = _PresentationCopyCatalogLogic:Text("ui.mailbox.007") .. "INVALID_PAYLOAD"
 			return
 		end
-		self.Mails = payload.mailbox ~= nil and (payload.mailbox.mails or {}) or {}
+		if operation == "GetGeneralMail" or operation == "ReadGeneralMail" or operation == "ClaimGeneralMail" then
+			self.Mails = payload.mails or {}
+		else
+			self.Mails = payload.mailbox ~= nil and (payload.mailbox.mails or {}) or {}
+		end
 		self.SelectedIndex = 0
 		self.StatusText.Text = #self.Mails > 0
 			and (_PresentationCopyCatalogLogic:Text("ui.mailbox.008")

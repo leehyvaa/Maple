@@ -1,0 +1,135 @@
+@Logic
+script QuestAchievementUILogic extends Logic
+
+	property Entity ScreenRoot = "579ba5d3-4988-4c40-8332-92c3c66db667"
+	property ButtonComponent CloseButton = "1b6deb58-d4e8-49e7-a1aa-a01c8ae31a1f"
+	property ButtonComponent QuestTab = "52ee9c7e-6cc8-4702-9f70-2ddb93001663"
+	property ButtonComponent AchievementTab = "6db18daf-2638-415b-88c3-6aa23695928c"
+	property Entity ObjectiveRecyclerEntity = "8b66621d-ae5d-4630-8d43-e8e9a04e51cd"
+	property TextGUIRendererComponent TitleText = "baff158c-f4e2-4b1a-a721-d89dcd15fde3"
+	property TextGUIRendererComponent DescriptionText = "6c63e12a-def6-445f-b28b-e44ec11b0b6b"
+	property TextGUIRendererComponent ProgressText = "d19c934c-ae4f-4399-9e3b-9ab4182401ff"
+	property ButtonComponent ClaimButton = "ca5ebd6f-89ca-4461-906c-fb853c5d8e9a"
+	property TextGUIRendererComponent StatusText = "9566f428-9e5d-4445-a6af-24bfe6c34879"
+	property table Handlers = {}
+	property table Rows = {}
+	property table VisibleRows = {}
+	property table CellBindings = {}
+	property table CellIndexes = {}
+	property string Kind = "QUEST"
+	property integer SelectedIndex = 0
+
+	@ExecSpace("ClientOnly")
+	method any GetBridge()
+		-- Returns the local player's request bridge through the established dynamic component boundary.
+		local player = _UserService.LocalPlayer
+		return isvalid(player) and player:GetComponent("script.GameRequestBridgeComponent") or nil
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnBeginPlay()
+		-- Wires tabs list selection and reward claiming once.
+		self.Handlers.close = self.CloseButton.Entity:ConnectEvent(ButtonClickEvent, self.Close)
+		self.Handlers.quest = self.QuestTab.Entity:ConnectEvent(ButtonClickEvent, function() self:SetKind("QUEST") end)
+		self.Handlers.achievement = self.AchievementTab.Entity:ConnectEvent(ButtonClickEvent, function() self:SetKind("ACHIEVEMENT") end)
+		self.Handlers.claim = self.ClaimButton.Entity:ConnectEvent(ButtonClickEvent, self.Claim)
+		self.ObjectiveRecyclerEntity.RecycleScrollView.onUpdateCell = function(index, entity) self:UpdateCell(index, entity) end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Open(string kind)
+		-- Opens objectives on the requested package tab.
+		self.ScreenRoot.Enable = true
+		self.Kind = kind == "ACHIEVEMENT" and "ACHIEVEMENT" or "QUEST"
+		self:Refresh()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Close()
+		-- Returns to product home through canonical navigation.
+		_UIScreenStateLogic:Navigate("OPEN_PRODUCT_HOME", "")
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SetKind(string kind)
+		-- Switches between official quest and achievement views over one projection.
+		self.Kind = kind
+		self:FilterRows()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Refresh()
+		-- Requests current objective progress from the authoritative player aggregate.
+		local bridge = self:GetBridge()
+		if bridge ~= nil then _GameRequestBridgePriority2Logic:RequestGetObjectives(bridge, "objectives:" .. _UtilLogic:NewGuid()) end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void FilterRows()
+		-- Rebuilds the visible tab rows while preserving the shared dataset ordering.
+		self.VisibleRows = {}
+		for _, row in ipairs(self.Rows) do if row.kind == self.Kind then table.insert(self.VisibleRows, row) end end
+		self.SelectedIndex = 0
+		self.ObjectiveRecyclerEntity.RecycleScrollView:SetTotalCount(#self.VisibleRows, false)
+		self:Render()
+	end
+
+	@ExecSpace("ClientOnly")
+	method void UpdateCell(integer index, Entity entity)
+		-- Renders one recycled objective row and maintains one cell event binding.
+		if not isvalid(entity) then return end
+		local key = tostring(entity.Id)
+		self.CellIndexes[key] = index
+		if self.CellBindings[key] == nil then self.CellBindings[key] = { entity = entity, connection = entity:ConnectEvent(ButtonClickEvent, function() self.SelectedIndex = self.CellIndexes[key] self:Render() end) } end
+		local row = self.VisibleRows[index]
+		entity.Enable = row ~= nil
+		if row ~= nil then entity.TextGUIRendererComponent.Text = row.title .. "  " .. tostring(row.value) .. "/" .. tostring(row.targetValue) end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Render()
+		-- Renders the selected objective and claim state.
+		local row = self.VisibleRows[self.SelectedIndex]
+		self.TitleText.Text = row ~= nil and row.title or ""
+		self.DescriptionText.Text = row ~= nil and row.description or ""
+		self.ProgressText.Text = row ~= nil and (tostring(row.value) .. " / " .. tostring(row.targetValue)) or ""
+		self.ClaimButton.Entity.Enable = row ~= nil and row.state == "COMPLETABLE"
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Claim()
+		-- Claims the selected completable objective through the shared bridge.
+		local row = self.VisibleRows[self.SelectedIndex]
+		local bridge = self:GetBridge()
+		if row ~= nil and bridge ~= nil then _GameRequestBridgePriority2Logic:RequestClaimObjective(bridge, row.objectiveId, "objective:" .. _UtilLogic:NewGuid()) end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ResetSession()
+		-- Hides this modal without disconnecting lifetime event handlers.
+		self.ScreenRoot.Enable = false
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnEndPlay()
+		-- Releases lifetime event handlers and recycled-cell bindings.
+		self.CloseButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.close)
+		self.QuestTab.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.quest)
+		self.AchievementTab.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.achievement)
+		self.ClaimButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.claim)
+		for _, binding in pairs(self.CellBindings) do if isvalid(binding.entity) then binding.entity:DisconnectEvent(ButtonClickEvent, binding.connection) end end
+	end
+
+	@ExecSpace("ClientOnly")
+	@EventSender("LocalPlayer")
+	handler OnRequestResult(UIPresentationEvent event)
+		-- Applies objective read and claim responses while the objective screen owns presentation.
+		if event.Topic ~= "REQUEST_RESULT" or not self.ScreenRoot.Enable or (event.Action ~= "GetObjectives" and event.Action ~= "ClaimObjective") then return end
+		local envelope = _UIPresentationEventBusLogic:DecodePresentationEnvelope(event.Topic, event.Action, event.PayloadJson, "REQUEST_RESULT")
+		if envelope == nil or not envelope.ok then self.StatusText.Text = envelope ~= nil and envelope.code or "INVALID_RESPONSE" return end
+		local payload = _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson, event.Action)
+		if event.Action == "GetObjectives" then self.Rows = payload.objectives or {} else self:Refresh() return end
+		self:FilterRows()
+	end
+
+end

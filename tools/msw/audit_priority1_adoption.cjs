@@ -206,7 +206,8 @@ for (const [name, limit] of Object.entries(budgets)) {
 }
 
 const manifest = JSON.parse(read("tools/msw/package_adoption_manifest.json"));
-const packageEntries = Object.entries(manifest.packages || {});
+const priority1PackageNames = new Set(["RecycleScrollView", "MapleStoryToast", "UIComponent", "SimpleFantasy", "Collections"]);
+const packageEntries = Object.entries(manifest.packages || {}).filter(([name]) => priority1PackageNames.has(name));
 if (packageEntries.length !== 5) failures.push("PACKAGE_MANIFEST:expected=5");
 for (const [name, entry] of packageEntries) {
   const archive = path.join(manifest.sourceRoot, ...entry.archiveRelativePath.split("/"));

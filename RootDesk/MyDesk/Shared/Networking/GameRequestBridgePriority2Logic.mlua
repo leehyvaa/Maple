@@ -1,0 +1,124 @@
+@Logic
+script GameRequestBridgePriority2Logic extends Logic
+
+	@ExecSpace("ServerOnly")
+	method string EncodeListPayload(string field, table rows)
+		-- MSW cannot infer the JSON kind of an empty Lua table, so preserve [] explicitly.
+		if rows == nil or #rows == 0 then return "{\"" .. field .. "\":[]}" end
+		local payload = {}
+		payload[field] = rows
+		return _HttpService:JSONEncode(payload)
+	end
+
+	@ExecSpace("ServerOnly")
+	method void OnBeginPlay()
+		-- Confirms Priority-2 package routing is registered before RPC handling begins.
+		log("DE-P2 GAME_REQUEST_BRIDGE_READY")
+	end
+
+	@ExecSpace("Server")
+	method void RequestGetLiveOps(GameRequestBridgeComponent s, string requestId)
+		-- Returns the visible event board projection.
+		local userId = senderUserId
+		_GameRequestBridgeSupportLogic:DispatchRead(s, "GetLiveOps", userId, requestId, function()
+			return { ok = true, code = "OK", payloadJson = self:EncodeListPayload("events", _LiveOpsEventLogic:BuildVisibleSnapshot()), version = 1 }
+		end)
+	end
+
+	@ExecSpace("Server")
+	method void RequestGetObjectives(GameRequestBridgeComponent s, string requestId)
+		-- Returns quest and achievement progress for the authenticated owner.
+		local userId = senderUserId
+		_GameRequestBridgeSupportLogic:DispatchRead(s, "GetObjectives", userId, requestId, function()
+			return { ok = true, code = "OK", payloadJson = self:EncodeListPayload("objectives", _ObjectiveProgressLogic:BuildSnapshot(s.Entity)), version = 1 }
+		end)
+	end
+
+	@ExecSpace("Server")
+	method void RequestClaimObjective(GameRequestBridgeComponent s, string objectiveId, string clientActionId)
+		-- Claims one completed objective through the shared mutation dispatcher.
+		local userId = senderUserId
+		_GameRequestBridgeSupportLogic:DispatchMutation(s, "ClaimObjective", userId, clientActionId, function()
+			return _ObjectiveProgressLogic:Claim(s.Entity, objectiveId, clientActionId)
+		end)
+	end
+
+	@ExecSpace("Server")
+	method void RequestGetGeneralMail(GameRequestBridgeComponent s, string requestId)
+		-- Returns the general mailbox independently from market mail.
+		local userId = senderUserId
+		_GameRequestBridgeSupportLogic:DispatchRead(s, "GetGeneralMail", userId, requestId, function()
+			return { ok = true, code = "OK", payloadJson = self:EncodeListPayload("mails", _GeneralMailLogic:BuildSnapshot(s.Entity)), version = 1 }
+		end)
+	end
+
+	@ExecSpace("Server")
+	method void RequestReadGeneralMail(GameRequestBridgeComponent s, string mailId, string clientActionId)
+		-- Marks one general mail read through the shared mutation dispatcher.
+		local userId = senderUserId
+		_GameRequestBridgeSupportLogic:DispatchMutation(s, "ReadGeneralMail", userId, clientActionId, function()
+			local result = _GeneralMailLogic:Read(s.Entity, mailId)
+			result.payloadJson = self:EncodeListPayload("mails", _GeneralMailLogic:BuildSnapshot(s.Entity))
+			result.version = 1
+			return result
+		end)
+	end
+
+	@ExecSpace("Server")
+	method void RequestClaimGeneralMail(GameRequestBridgeComponent s, string mailId, string clientActionId)
+		-- Claims one general mail attachment through the shared mutation dispatcher.
+		local userId = senderUserId
+		_GameRequestBridgeSupportLogic:DispatchMutation(s, "ClaimGeneralMail", userId, clientActionId, function()
+			local result = _GeneralMailLogic:Claim(s.Entity, mailId, clientActionId)
+			result.payloadJson = self:EncodeListPayload("mails", _GeneralMailLogic:BuildSnapshot(s.Entity))
+			result.version = 1
+			return result
+		end)
+	end
+
+	@ExecSpace("Server")
+	method void RequestStartDialog(GameRequestBridgeComponent s, string dialogId, string requestId)
+		-- Starts one authored dialog through an authenticated read request.
+		local userId = senderUserId
+		_GameRequestBridgeSupportLogic:DispatchRead(s, "StartDialog", userId, requestId, function()
+			local result = _DialogFlowLogic:Start(dialogId)
+			result.payloadJson = _HttpService:JSONEncode(result)
+			result.version = 1
+			return result
+		end)
+	end
+
+	@ExecSpace("Server")
+	method void RequestAdvanceDialog(GameRequestBridgeComponent s, string scriptId, string choiceId, string requestId)
+		-- Advances one authored dialog node through an authenticated read request.
+		local userId = senderUserId
+		_GameRequestBridgeSupportLogic:DispatchRead(s, "AdvanceDialog", userId, requestId, function()
+			local result = _DialogFlowLogic:Advance(scriptId, choiceId)
+			result.payloadJson = _HttpService:JSONEncode(result)
+			result.version = 1
+			return result
+		end)
+	end
+
+	@ExecSpace("Server")
+	method void RequestExecuteOperatorCommand(GameRequestBridgeComponent s, string commandText, string clientActionId)
+		-- Executes one allowlisted operator command through the authenticated mutation path.
+		local userId = senderUserId
+		_GameRequestBridgeSupportLogic:DispatchMutation(s, "ExecuteOperatorCommand", userId, clientActionId, function()
+			local result = _OperatorCommandLogic:ExecuteServer(userId, commandText)
+			result.payloadJson = _HttpService:JSONEncode(result)
+			result.version = 1
+			return result
+		end)
+	end
+
+	@ExecSpace("Server")
+	method void RequestGetOperatorCommands(GameRequestBridgeComponent s, string prefix, string requestId)
+		-- Returns client-safe autocomplete metadata from the server catalog.
+		local userId = senderUserId
+		_GameRequestBridgeSupportLogic:DispatchRead(s, "GetOperatorCommands", userId, requestId, function()
+			return { ok = true, code = "OK", payloadJson = self:EncodeListPayload("candidates", _OperatorCommandLogic:GetCandidates(prefix)), version = 1 }
+		end)
+	end
+
+end

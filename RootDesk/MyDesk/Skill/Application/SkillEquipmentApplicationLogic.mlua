@@ -362,6 +362,11 @@ script SkillEquipmentApplicationLogic extends Logic
 				result.mutated = false
 				result.version = expectedVersion
 				log_error("DE-PH4 EQUIP_SAVE_FAILED item=" .. itemInstanceId)
+			else
+				if _GameplayFactOutboxLogic:Append(owner, "equip:" .. clientActionId, "EQUIPMENT_EQUIP", 1,
+					_HttpService:JSONEncode({ characterId = characterId, itemInstanceId = itemInstanceId })) then
+					_GameplayFactOutboxLogic:Drain(owner)
+				end
 			end
 		end
 		log("DE-APP EQUIP_ITEM item=" .. itemInstanceId .. " code=" .. result.code

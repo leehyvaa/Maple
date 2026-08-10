@@ -1,0 +1,48 @@
+@Logic
+script GMMessageScheduleLogic extends Logic
+
+	property table NextAtById = {}
+	property number AccDelta = 0
+
+	@ExecSpace("ServerOnly")
+	method void OnBeginPlay()
+		-- Initializes announcement schedules without spawning package model UI.
+		self:RebuildSchedule()
+	end
+
+	@ExecSpace("ServerOnly")
+	method void RebuildSchedule()
+		-- Recomputes next emissions from current UTC so stale timers cannot survive reloads.
+		table.clear(self.NextAtById)
+		if not _Priority2CatalogLogic:EnsureLoaded() then return end
+		local now = _UtcSchedulePolicyLogic:NowUtcMs()
+		for id, message in pairs(_Priority2CatalogLogic.Messages) do
+			if message.enabled and now < message.endUtcMs then self.NextAtById[id] = math.max(now, message.startUtcMs) end
+		end
+	end
+
+	@ExecSpace("ServerOnly")
+	method void OnUpdate(number delta)
+		-- Publishes due announcements once per second and schedules their next bounded repeat.
+		self.AccDelta += delta
+		if self.AccDelta < 1 then return end
+		self.AccDelta = 0
+		if _OperationalFlagLogic:GetValue("GM_MESSAGE_ENABLED") ~= true then return end
+		local now = _UtcSchedulePolicyLogic:NowUtcMs()
+		for id, nextAt in pairs(self.NextAtById) do
+			local item = _Priority2CatalogLogic.Messages[id]
+			if item == nil or now >= item.endUtcMs then self.NextAtById[id] = nil
+			elseif now >= nextAt then
+				self:PublishToAll(id, item.message, item.showSeconds)
+				self.NextAtById[id] = now + item.intervalSeconds * 1000
+			end
+		end
+	end
+
+	@ExecSpace("Client")
+	method void PublishToAll(string messageId, string message, integer showSeconds)
+		-- Delivers a server-authored ambient announcement to the dedicated banner UI.
+		_GMMessageBannerUILogic:Show(messageId, message, showSeconds)
+	end
+
+end

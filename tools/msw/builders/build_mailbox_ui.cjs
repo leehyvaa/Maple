@@ -70,8 +70,8 @@ b.sprite("ScreenRoot/Window", {
   raycast: true,
 });
 text("ScreenRoot/Window/Title", "우편함", {
-  anchor: "top-left",
-  pos: [72, -50],
+	anchor: "top-center",
+	pos: [-450, -54],
   rect_size: [560, 66],
   size: 44,
   bold: true,
@@ -101,6 +101,12 @@ text("ScreenRoot/Window/ListPanel/Header", "받은 우편", {
 button("ScreenRoot/Window/ListPanel/ItemTemplate", "우편", {
   anchor: "center", pos: [0, 0], rect_size: [610, 88],
   font_size: 25, min_size: 22,
+});
+button("ScreenRoot/Window/GeneralTab", "일반 우편", {
+  anchor: "top-left", pos: [260, -132], rect_size: [260, 88],
+});
+button("ScreenRoot/Window/MarketTab", "거래 우편", {
+  anchor: "top-left", pos: [540, -132], rect_size: [260, 88],
 });
 b.upsertComponent("/ui/MailboxUI/ScreenRoot/Window/ListPanel", "script.RecycleScrollView", {
   ScrollingType: 1, CrossAxisItemCount: 1, ChildAlignmentType: 0, ScrollSensitivity: 1,
@@ -137,6 +143,10 @@ button("ScreenRoot/Window/DetailPanel/ReadButton", "읽음 처리", {
   rect_size: [320, 88],
   image_ruid: R.ok,
 });
+button("ScreenRoot/Window/DetailPanel/ClaimButton", "첨부 받기", {
+  anchor: "bottom-center", pos: [180, 45], rect_size: [280, 88], image_ruid: R.ok,
+});
+b.patch("ScreenRoot/Window/DetailPanel/ReadButton", { pos: [-180, 45], rect_size: [280, 88] });
 button("ScreenRoot/Window/RefreshButton", "우편 갱신", {
   anchor: "top-right",
   pivot: [1, 1],
@@ -158,9 +168,12 @@ b.patch("ScreenRoot/Window/StatusText", { display_order: 910 });
 const props = {
   ScreenRoot: "ScreenRoot",
   CloseButton: "ScreenRoot/Window/CloseButton",
+  GeneralTab: "ScreenRoot/Window/GeneralTab",
+  MarketTab: "ScreenRoot/Window/MarketTab",
   RefreshButton: "ScreenRoot/Window/RefreshButton",
   MailRecyclerEntity: "ScreenRoot/Window/ListPanel",
   ReadButton: "ScreenRoot/Window/DetailPanel/ReadButton",
+  ClaimButton: "ScreenRoot/Window/DetailPanel/ClaimButton",
   DetailText: "ScreenRoot/Window/DetailPanel/DetailText",
   StatusText: "ScreenRoot/Window/StatusText",
 };

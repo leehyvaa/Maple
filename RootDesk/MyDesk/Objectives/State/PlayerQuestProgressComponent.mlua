@@ -1,0 +1,58 @@
+@Component
+script PlayerQuestProgressComponent extends Component
+
+	property string PayloadJson = ""
+	property string CachedJson = ""
+	property any CachedData = nil
+
+	@ExecSpace("ServerOnly")
+	method void Hydrate(string payloadJson)
+		-- Loads persisted quest progress into the authoritative component.
+		self.PayloadJson = payloadJson or ""
+		self.CachedJson = ""
+		self.CachedData = nil
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GetData()
+		-- Returns the decoded quest payload with memoized parsing.
+		local payloadJson = self.PayloadJson
+		local resolved = _PersistencePayloadCacheLogic:Resolve("QuestProgress", payloadJson, self.CachedJson, self.CachedData)
+		self.CachedJson = payloadJson
+		self.CachedData = resolved
+		if resolved ~= nil then
+			resolved.facts = resolved.facts or {}
+			resolved.quests = resolved.quests or {}
+			resolved.claimed = resolved.claimed or {}
+			resolved.facts.schemaVersion = resolved.facts.schemaVersion or 1
+			resolved.quests.schemaVersion = resolved.quests.schemaVersion or 1
+			resolved.claimed.schemaVersion = resolved.claimed.schemaVersion or 1
+		end
+		return resolved
+	end
+
+	@ExecSpace("ServerOnly")
+	method string BuildDefaultPayload()
+		-- Builds a bounded empty quest payload.
+		return "{\"schemaVersion\":1,\"facts\":{\"schemaVersion\":1},\"quests\":{\"schemaVersion\":1},\"claimed\":{\"schemaVersion\":1},\"resetAtUtcMs\":0}"
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean ValidatePayload()
+		-- Validates required quest collections and schema.
+		local data = self:GetData()
+		return data ~= nil and data.schemaVersion == 1 and type(data.facts) == "table"
+			and type(data.quests) == "table" and type(data.claimed) == "table"
+	end
+
+	@ExecSpace("ServerOnly")
+	method void Store(table data)
+		-- Commits a validated quest payload and marks its persistence domain dirty.
+		self.PayloadJson = _HttpService:JSONEncode(data)
+		self.CachedJson = ""
+		self.CachedData = nil
+		local save = self.Entity:GetComponent("script.PlayerSaveCoordinatorComponent")
+		if save ~= nil then save:MarkDomainDirty(_PersistenceDomainRegistryLogic.QuestProgressKey) end
+	end
+
+end

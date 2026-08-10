@@ -1,0 +1,122 @@
+@Logic
+script DialogUILogic extends Logic
+
+	property Entity ScreenRoot = "7b58f5e6-e24f-447a-9430-2b15f77a159e"
+	property SpriteGUIRendererComponent Portrait = "8b5deaa7-a0be-49a9-870a-5b4aaa9b3a46"
+	property TextGUIRendererComponent SpeakerText = "91067426-e3aa-4b0a-b485-26513212a103"
+	property TextGUIRendererComponent BodyText = "5d7b13e0-8d17-4917-962e-5e40d8e0961d"
+	property ButtonComponent NextButton = "3759d062-53ef-4a19-9380-64a2b4009442"
+	property Entity ChoiceRecyclerEntity = "a92df45a-9012-4710-923a-8e4b8a31b108"
+	property any NextHandler = nil
+	property table CellBindings = {}
+	property table CellIndexes = {}
+	property table Choices = {}
+	property string CurrentScriptId = ""
+	property string PendingDialogId = ""
+
+	@ExecSpace("ClientOnly")
+	method any GetBridge()
+		-- Returns the local player's request bridge through the established dynamic component boundary.
+		local player = _UserService.LocalPlayer
+		return isvalid(player) and player:GetComponent("script.GameRequestBridgeComponent") or nil
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnBeginPlay()
+		-- Wires official dialog next and choice interactions once.
+		self.NextHandler = self.NextButton.Entity:ConnectEvent(ButtonClickEvent, self.Next)
+		self.ChoiceRecyclerEntity.RecycleScrollView.onUpdateCell = function(index, entity) self:UpdateChoiceCell(index, entity) end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Open(string dialogId)
+		-- Opens a dialog through the server-authored script catalog.
+		self.ScreenRoot.Enable = true
+		self.PendingDialogId = dialogId
+		local bridge = self:GetBridge()
+		if bridge ~= nil then _GameRequestBridgePriority2Logic:RequestStartDialog(bridge, dialogId, "dialog:" .. _UtilLogic:NewGuid()) end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Next()
+		-- Advances the current node or closes an ended dialog.
+		if self.CurrentScriptId == "" then self:Close() return end
+		local bridge = self:GetBridge()
+		if bridge ~= nil then _GameRequestBridgePriority2Logic:RequestAdvanceDialog(bridge, self.CurrentScriptId, "", "dialog-next:" .. _UtilLogic:NewGuid()) end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Choose(integer index)
+		-- Advances through one authored choice target.
+		local choice = self.Choices[index]
+		local bridge = self:GetBridge()
+		if choice ~= nil and bridge ~= nil then _GameRequestBridgePriority2Logic:RequestAdvanceDialog(bridge, self.CurrentScriptId, choice.choiceId, "dialog-choice:" .. _UtilLogic:NewGuid()) end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void UpdateChoiceCell(integer index, Entity entity)
+		-- Renders one recycled authored choice and owns one click connection.
+		if not isvalid(entity) then return end
+		local key = tostring(entity.Id)
+		self.CellIndexes[key] = index
+		if self.CellBindings[key] == nil then self.CellBindings[key] = { entity = entity, connection = entity:ConnectEvent(ButtonClickEvent, function() self:Choose(self.CellIndexes[key]) end) } end
+		local choice = self.Choices[index]
+		entity.Enable = choice ~= nil
+		if choice ~= nil then entity.TextGUIRendererComponent.Text = choice.text or choice.choiceId end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ApplyNode(table node)
+		-- Applies speaker text portrait and choices from one validated dialog node.
+		self.CurrentScriptId = node.scriptId
+		self.SpeakerText.Text = node.speaker or ""
+		local sourceText = node.text or ""
+		local tokenStart, tokenEnd = string.find(sourceText, "@Nick", 1, true)
+		local resolvedText = sourceText
+		if tokenStart ~= nil then
+			resolvedText = string.sub(sourceText, 1, tokenStart - 1) .. _UserService.LocalPlayer.Name
+				.. string.sub(sourceText, tokenEnd + 1)
+		end
+		self.BodyText.Text = resolvedText
+		if node.portraitRuid ~= nil and node.portraitRuid ~= "" then self.Portrait.ImageRUID = node.portraitRuid end
+		self.Choices = node.choiceJson ~= nil and node.choiceJson ~= "" and _HttpService:JSONDecode(node.choiceJson) or {}
+		self.ChoiceRecyclerEntity.Enable = #self.Choices > 0
+		self.ChoiceRecyclerEntity.RecycleScrollView:SetTotalCount(#self.Choices, false)
+		self.NextButton.Entity.Enable = #self.Choices == 0
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Close()
+		-- Ends the dialog and returns screen ownership to product home.
+		self.CurrentScriptId = ""
+		_UIScreenStateLogic:Navigate("OPEN_PRODUCT_HOME", "")
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ResetSession()
+		-- Clears transient dialog state while preserving lifetime handlers.
+		self.ScreenRoot.Enable = false
+		self.CurrentScriptId = ""
+		self.Choices = {}
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnEndPlay()
+		-- Releases dialog and recycled-choice connections.
+		if self.NextHandler ~= nil then self.NextButton.Entity:DisconnectEvent(ButtonClickEvent, self.NextHandler) end
+		for _, binding in pairs(self.CellBindings) do if isvalid(binding.entity) then binding.entity:DisconnectEvent(ButtonClickEvent, binding.connection) end end
+	end
+
+	@ExecSpace("ClientOnly")
+	@EventSender("LocalPlayer")
+	handler OnRequestResult(UIPresentationEvent event)
+		-- Applies only dialog start and advance responses while this dialog owns presentation.
+		if event.Topic ~= "REQUEST_RESULT" or not self.ScreenRoot.Enable or (event.Action ~= "StartDialog" and event.Action ~= "AdvanceDialog") then return end
+		local envelope = _UIPresentationEventBusLogic:DecodePresentationEnvelope(event.Topic, event.Action, event.PayloadJson, "REQUEST_RESULT")
+		if envelope == nil or not envelope.ok then self:Close() return end
+		local payload = _UIPresentationEventBusLogic:DecodeObject(envelope.payloadJson, event.Action)
+		if payload == nil or payload.ended or payload.code == "DIALOG_END" then self:Close() return end
+		if payload.node ~= nil then self:ApplyNode(payload.node) end
+	end
+
+end

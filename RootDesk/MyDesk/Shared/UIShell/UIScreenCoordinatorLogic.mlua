@@ -18,6 +18,32 @@ script UIScreenCoordinatorLogic extends Logic
 	method void SupportRegisterScreenActionHandlers(UIScreenCoordinatorLogic coordinator, table handlers)
 		self:SupportRegisterHubScreenHandlers(handlers)
 		self:SupportRegisterExplorationScreenHandlers(handlers)
+		self:SupportRegisterPriority2ScreenHandlers(handlers)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SupportRegisterPriority2ScreenHandlers(table handlers)
+		-- Registers package-backed screens through the same exclusive-owner navigation path.
+		handlers.OPEN_LIVEOPS = function(payloadJson)
+			_UIScreenStateLogic:OpenExclusive("LIVEOPS")
+			_LiveOpsEventBoardUILogic:Open()
+		end
+		handlers.OPEN_OBJECTIVES = function(payloadJson)
+			_UIScreenStateLogic:OpenExclusive("OBJECTIVES")
+			_QuestAchievementUILogic:Open(payloadJson)
+		end
+		handlers.OPEN_DIALOG = function(payloadJson)
+			_UIScreenStateLogic:OpenExclusive("DIALOG")
+			_DialogUILogic:Open(payloadJson)
+		end
+		handlers.OPEN_OPERATIONS_ADMIN = function(payloadJson)
+			_UIScreenStateLogic:OpenExclusive("OPERATIONS_ADMIN")
+			_OperationsAdminUILogic:Open()
+		end
+		handlers.OPEN_OPERATOR_COMMAND = function(payloadJson)
+			_UIScreenStateLogic:OpenExclusive("OPERATOR_COMMAND")
+			_OperatorCommandConsoleUILogic:Open()
+		end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -233,6 +259,16 @@ script UIScreenCoordinatorLogic extends Logic
 			_TransferMarketUILogic:ResetSession()
 		elseif screen == "MAILBOX" then
 			_MailboxUILogic:ResetSession()
+		elseif screen == "LIVEOPS" then
+			_LiveOpsEventBoardUILogic:ResetSession()
+		elseif screen == "OBJECTIVES" then
+			_QuestAchievementUILogic:ResetSession()
+		elseif screen == "DIALOG" then
+			_DialogUILogic:ResetSession()
+		elseif screen == "OPERATIONS_ADMIN" then
+			_OperationsAdminUILogic:ResetSession()
+		elseif screen == "OPERATOR_COMMAND" then
+			_OperatorCommandConsoleUILogic:ResetSession()
 		end
 		if not Environment:IsPublishedPlay() then
 			log("DE-U6 SESSION_RESET layer=" .. tostring(layer) .. " screen=" .. tostring(screen))

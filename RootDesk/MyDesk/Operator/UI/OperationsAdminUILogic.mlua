@@ -1,0 +1,63 @@
+@Logic
+script OperationsAdminUILogic extends Logic
+
+	property Entity ScreenRoot = "c0e5988b-66ad-4668-8a01-d70c1b536b2e"
+	property ButtonComponent CloseButton = "2904ddd1-7550-4b1e-8928-3397964ec010"
+	property ButtonComponent EventTab = "419edcaf-915f-46fb-abe7-0e8a57fdc5fb"
+	property ButtonComponent MessageTab = "9b19dc6a-cae1-4885-8e1a-3efc39e7602d"
+	property ButtonComponent FlagTab = "ce3221a8-8a17-4166-a0e9-831014832a18"
+	property ButtonComponent AuditTab = "6efda1fd-ee26-406f-a667-0c94633ab6f4"
+	property ButtonComponent OpenCommandButton = "413737cc-7dc0-4937-a1f8-f457a888c216"
+	property TextGUIRendererComponent BodyText = "6cd8f735-cf30-4ced-8c7e-99b24ba40d60"
+	property TextGUIRendererComponent StatusText = "384abfca-0b3e-48ab-89ab-e7b0fade5938"
+	property any CloseHandler = nil
+	property table Handlers = {}
+
+	@ExecSpace("ClientOnly")
+	method void OnBeginPlay()
+		-- Wires the operator tool shell close action once.
+		self.CloseHandler = self.CloseButton.Entity:ConnectEvent(ButtonClickEvent, self.Close)
+		self.Handlers.event = self.EventTab.Entity:ConnectEvent(ButtonClickEvent, function() self:SelectTab("EVENT") end)
+		self.Handlers.message = self.MessageTab.Entity:ConnectEvent(ButtonClickEvent, function() self:SelectTab("MESSAGE") end)
+		self.Handlers.flag = self.FlagTab.Entity:ConnectEvent(ButtonClickEvent, function() self:SelectTab("FLAG") end)
+		self.Handlers.audit = self.AuditTab.Entity:ConnectEvent(ButtonClickEvent, function() self:SelectTab("AUDIT") end)
+		self.Handlers.command = self.OpenCommandButton.Entity:ConnectEvent(ButtonClickEvent, function() _UIScreenStateLogic:Navigate("OPEN_OPERATOR_COMMAND", "") end)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SelectTab(string tab)
+		-- Shows the selected package-management context while mutations remain command audited.
+		self.BodyText.Text = tab
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Open()
+		-- Opens the audited operator surface without bypassing authorization on mutations.
+		self.ScreenRoot.Enable = true
+		self.StatusText.Text = ""
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Close()
+		-- Returns to product home through canonical navigation.
+		_UIScreenStateLogic:Navigate("OPEN_PRODUCT_HOME", "")
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ResetSession()
+		-- Hides the operator modal without disconnecting lifetime handlers.
+		self.ScreenRoot.Enable = false
+	end
+
+	@ExecSpace("ClientOnly")
+	method void OnEndPlay()
+		-- Releases the operator shell close handler.
+		if self.CloseHandler ~= nil then self.CloseButton.Entity:DisconnectEvent(ButtonClickEvent, self.CloseHandler) end
+		self.EventTab.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.event)
+		self.MessageTab.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.message)
+		self.FlagTab.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.flag)
+		self.AuditTab.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.audit)
+		self.OpenCommandButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.command)
+	end
+
+end

@@ -328,6 +328,13 @@ script PersistenceRuntimePolicyCatalogLogic extends Logic
 	@ExecSpace("ServerOnly")
 	method string GetRequestBridgeLogicName(string functionName)
 		-- Maps each Request* RPC onto the Logic script that owns the @ExecSpace("Server") method.
+		if functionName == "RequestGetLiveOps" or functionName == "RequestGetObjectives"
+			or functionName == "RequestClaimObjective" or functionName == "RequestGetGeneralMail"
+			or functionName == "RequestReadGeneralMail" or functionName == "RequestClaimGeneralMail"
+			or functionName == "RequestStartDialog" or functionName == "RequestAdvanceDialog"
+			or functionName == "RequestExecuteOperatorCommand" or functionName == "RequestGetOperatorCommands" then
+			return "GameRequestBridgePriority2Logic"
+		end
 		if functionName == "RequestLoad" then
 			return "GameRequestBridgeSessionLogic"
 		end

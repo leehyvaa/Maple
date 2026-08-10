@@ -1,0 +1,57 @@
+@Logic
+script GlobalMailCampaignLogic extends Logic
+
+	property string StorageName = "DE_GLOBAL_MAIL_V1"
+	property string StorageKey = "campaigns"
+
+	@ExecSpace("ServerOnly")
+	method table LoadCampaigns()
+		-- Loads the bounded global-mail campaign registry through the project storage adapter.
+		local loaded = _Priority2SharedStorageLogic:Get(self.StorageName, self.StorageKey)
+		if not loaded.ok or loaded.value == "" then return { schemaVersion = 1, campaigns = {} } end
+		local decoded = _HttpService:JSONDecode(loaded.value)
+		return decoded ~= nil and decoded.schemaVersion == 1 and decoded or { schemaVersion = 1, campaigns = {} }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table Register(string templateId, string campaignId)
+		-- Registers one reconnect-safe global mail campaign idempotently.
+		if _Priority2CatalogLogic.MailTemplates[templateId] == nil or campaignId == "" then return { ok = false, code = "MAIL_CAMPAIGN_INVALID" } end
+		local data = self:LoadCampaigns()
+		for _, campaign in ipairs(data.campaigns) do if campaign.campaignId == campaignId then return { ok = true, code = "ALREADY_REGISTERED" } end end
+		if #data.campaigns >= 64 then return { ok = false, code = "MAIL_CAMPAIGN_LIMIT" } end
+		table.insert(data.campaigns, { campaignId = campaignId, templateId = templateId, createdAtUtcMs = _UtcSchedulePolicyLogic:NowUtcMs(), revoked = false })
+		return _Priority2SharedStorageLogic:Set(self.StorageName, self.StorageKey, _HttpService:JSONEncode(data))
+	end
+
+	@ExecSpace("ServerOnly")
+	method table Revoke(string campaignId)
+		-- Revokes a global campaign for future and reconnecting mailbox projections.
+		local data = self:LoadCampaigns()
+		local found = false
+		for _, campaign in ipairs(data.campaigns) do if campaign.campaignId == campaignId then campaign.revoked = true found = true end end
+		if not found then return { ok = false, code = "MAIL_CAMPAIGN_NOT_FOUND" } end
+		return _Priority2SharedStorageLogic:Set(self.StorageName, self.StorageKey, _HttpService:JSONEncode(data))
+	end
+
+	@ExecSpace("ServerOnly")
+	method void DeliverActiveCampaigns(Entity owner)
+		-- Delivers missing campaigns and reconciles revocations whenever a player finishes loading.
+		local data = self:LoadCampaigns()
+		local component = owner:GetComponent("script.PlayerGeneralMailComponent")
+		if component == nil then return end
+		for _, campaign in ipairs(data.campaigns) do
+			local deliveryId = "campaign:" .. campaign.campaignId
+			if not campaign.revoked then _GeneralMailLogic:DeliverTemplate(owner, campaign.templateId, deliveryId) end
+		end
+		local mailbox = component:GetData()
+		local changed = false
+		for _, mail in ipairs(mailbox.mails) do
+			for _, campaign in ipairs(data.campaigns) do
+				if campaign.revoked and mail.mailId == "mail:campaign:" .. campaign.campaignId and not mail.revoked then mail.revoked = true changed = true end
+			end
+		end
+		if changed then component:Store(mailbox) end
+	end
+
+end

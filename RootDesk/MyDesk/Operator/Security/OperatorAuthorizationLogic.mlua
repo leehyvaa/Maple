@@ -1,0 +1,12 @@
+@Logic
+script OperatorAuthorizationLogic extends Logic
+
+	@ExecSpace("ServerOnly")
+	method boolean IsAuthorized(string userId)
+		-- Allows local Maker operators and fails closed in published play until an external roster is configured.
+		if userId == nil or userId == "" then return false end
+		if not Environment:IsPublishedPlay() then return true end
+		return false
+	end
+
+end

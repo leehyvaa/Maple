@@ -1,0 +1,65 @@
+@Component
+script PlayerGeneralMailComponent extends Component
+
+	property string PayloadJson = ""
+	property string CachedJson = ""
+	property any CachedData = nil
+
+	@ExecSpace("ServerOnly")
+	method void Hydrate(string payloadJson)
+		-- Loads the persisted general mailbox.
+		self.PayloadJson = payloadJson or ""
+		self.CachedJson = ""
+		self.CachedData = nil
+	end
+
+	@ExecSpace("ServerOnly")
+	method table GetData()
+		-- Returns the decoded mailbox with memoized parsing.
+		local payloadJson = self.PayloadJson
+		local resolved = _PersistencePayloadCacheLogic:Resolve("GeneralMail", payloadJson, self.CachedJson, self.CachedData)
+		self.CachedJson = payloadJson
+		self.CachedData = resolved
+		if resolved ~= nil then
+			resolved.mails = resolved.mails or {}
+			if #resolved.mails > 0 then
+				local normalized = { schemaVersion = 1 }
+				for _, mail in ipairs(resolved.mails) do
+					if mail.mailId ~= nil and mail.mailId ~= "" then normalized[mail.mailId] = mail end
+				end
+				resolved.mails = normalized
+			end
+			resolved.delivered = resolved.delivered or {}
+			resolved.claimed = resolved.claimed or {}
+			resolved.mails.schemaVersion = resolved.mails.schemaVersion or 1
+			resolved.delivered.schemaVersion = resolved.delivered.schemaVersion or 1
+			resolved.claimed.schemaVersion = resolved.claimed.schemaVersion or 1
+		end
+		return resolved
+	end
+
+	@ExecSpace("ServerOnly")
+	method string BuildDefaultPayload()
+		-- Builds an empty bounded mailbox and delivery receipt ledger.
+		return "{\"schemaVersion\":1,\"mails\":{\"schemaVersion\":1},\"delivered\":{\"schemaVersion\":1},\"claimed\":{\"schemaVersion\":1}}"
+	end
+
+	@ExecSpace("ServerOnly")
+	method boolean ValidatePayload()
+		-- Validates mailbox schema and receipt collections.
+		local data = self:GetData()
+		return data ~= nil and data.schemaVersion == 1 and type(data.mails) == "table"
+			and type(data.delivered) == "table" and type(data.claimed) == "table"
+	end
+
+	@ExecSpace("ServerOnly")
+	method void Store(table data)
+		-- Commits mailbox state and marks only the mail domain dirty.
+		self.PayloadJson = _HttpService:JSONEncode(data)
+		self.CachedJson = ""
+		self.CachedData = nil
+		local save = self.Entity:GetComponent("script.PlayerSaveCoordinatorComponent")
+		if save ~= nil then save:MarkDomainDirty(_PersistenceDomainRegistryLogic.GeneralMailKey) end
+	end
+
+end

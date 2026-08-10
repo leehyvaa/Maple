@@ -1,0 +1,24 @@
+@Logic
+script UtcSchedulePolicyLogic extends Logic
+
+	method integer NowUtcMs()
+		-- Returns the engine-provided UTC elapsed time in milliseconds.
+		return DateTime.UtcNow.Elapsed
+	end
+
+	method integer ResolveStatus(integer previewUtcMs, integer startUtcMs, integer endUtcMs, integer closeUtcMs)
+		-- Resolves the official five-state event lifecycle against one UTC clock.
+		local now = self:NowUtcMs()
+		if now >= closeUtcMs then return 5 end
+		if now >= endUtcMs then return 4 end
+		if now >= startUtcMs then return 3 end
+		if now >= previewUtcMs then return 2 end
+		return 1
+	end
+
+	method boolean IsValidWindow(integer previewUtcMs, integer startUtcMs, integer endUtcMs, integer closeUtcMs)
+		-- Validates monotonic schedule boundaries while allowing equal preview/start or end/close.
+		return previewUtcMs >= 0 and previewUtcMs <= startUtcMs and startUtcMs < endUtcMs and endUtcMs <= closeUtcMs
+	end
+
+end

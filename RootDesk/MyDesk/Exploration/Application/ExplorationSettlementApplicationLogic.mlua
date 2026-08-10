@@ -264,6 +264,10 @@ script ExplorationSettlementApplicationLogic extends Logic
 			result.reportFacts = nil
 			result.seasonPassXp = nil
 			log_error("DE-PH1 SETTLEMENT_ACK_SAVE_FAILED run=" .. runId)
+		else
+			if _GameplayFactOutboxLogic:Append(owner, "manual-clear:" .. runId, "DUNGEON_CLEAR", 1, "{}") then
+				_GameplayFactOutboxLogic:Drain(owner)
+			end
 		end
 		return result
 	end
@@ -420,6 +424,11 @@ script ExplorationSettlementApplicationLogic extends Logic
 				result.mutated = false
 				result.job = nil
 				log_error("DE-PERSIST MUTATION_ACK_FAILED domain=PendingJobs")
+			elseif result.ok then
+				local factId = result.job ~= nil and result.job.jobId or "auto-unknown"
+				if _GameplayFactOutboxLogic:Append(owner, "auto-clear:" .. tostring(factId), "DUNGEON_CLEAR", 1, "{}") then
+					_GameplayFactOutboxLogic:Drain(owner)
+				end
 			end
 		elseif payloadChanged then
 			_PersistenceUnitOfWorkLogic:Rollback(unitOfWork)
