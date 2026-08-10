@@ -35,6 +35,12 @@ function runPhase0Audit({ root, mlua, ui, classes }) {
   const baseline = fs.existsSync(baselinePath)
     ? JSON.parse(fs.readFileSync(baselinePath, "utf8"))
     : {};
+  const packageManifestPath = path.join(root, "tools", "msw", "package_adoption_manifest.json");
+  const packageManifest = fs.existsSync(packageManifestPath)
+    ? JSON.parse(fs.readFileSync(packageManifestPath, "utf8")) : {};
+  const packageMethodBudgetExemptions = new Set(
+    packageManifest.auditExemptions?.methodLineBudget || [],
+  );
   const datasetParamAudit = runDatasetParamAudit({ root, classes });
   failures.push(...datasetParamAudit.failures);
 
@@ -96,7 +102,9 @@ function runPhase0Audit({ root, mlua, ui, classes }) {
     for (const method of scanMethodLineBudgets(entry.text)) {
       if (method.lines > methodLineMax) methodLineMax = method.lines;
       const methodHardLimit = baseline.methodLineBudgetFailThreshold;
-      if (methodHardLimit != null && method.lines > methodHardLimit) {
+      const packageMethodKey = `${name}:${method.name}`;
+      if (methodHardLimit != null && method.lines > methodHardLimit
+        && !packageMethodBudgetExemptions.has(packageMethodKey)) {
         failures.push(`METHOD_LINE_BUDGET:${name}:${method.name}:lines=${method.lines}`);
       } else if (method.lines > 80) {
         methodLineOver80 += 1;

@@ -5,6 +5,8 @@ script ClientDisplaySettingsLogic extends Logic
 
 	property boolean VerboseHotPathLogs = false
 
+	property number MasterVolume = 1
+
 	@ExecSpace("ClientOnly")
 	method void OnBeginPlay()
 		-- Confirms client display settings are available for UI label formatting.
@@ -38,6 +40,23 @@ script ClientDisplaySettingsLogic extends Logic
 	method void ToggleStatLabelMode()
 		-- Cycles between Korean and English stat abbreviations.
 		self:SetStatLabelMode(self:UsesEnglishStatLabels() and "KO" or "EN")
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SetVerboseHotPathLogs(boolean enabled)
+		self.VerboseHotPathLogs = enabled
+		log("DE-SETTINGS verboseLogs=" .. tostring(enabled))
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SetMasterVolume(number value)
+		self.MasterVolume = math.max(0, math.min(1, value))
+		log("DE-SETTINGS masterVolume=" .. tostring(self.MasterVolume))
+	end
+
+	@ExecSpace("ClientOnly")
+	method number GetSoundVolume(number baseVolume)
+		return math.max(0, math.min(1, baseVolume * self.MasterVolume))
 	end
 
 	@ExecSpace("ClientOnly")

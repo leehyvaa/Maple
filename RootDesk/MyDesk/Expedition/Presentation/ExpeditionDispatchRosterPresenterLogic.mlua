@@ -22,42 +22,44 @@ script ExpeditionDispatchRosterPresenterLogic extends Logic
 			local nameEntity = view.memberNameEntities ~= nil and view.memberNameEntities[index] or nil
 			local stateEntity = view.memberStateEntities ~= nil and view.memberStateEntities[index] or nil
 			local starEntities = view.memberStarEntities ~= nil and view.memberStarEntities[index] or nil
-			if isvalid(entity) then
-				entity.Enable = entry ~= nil
-				if entry ~= nil then
-					if isvalid(nameEntity) then
-						nameEntity.TextGUIRendererComponent.Text = entry.name .. "  Lv." .. tostring(entry.level)
-						nameEntity.TextGUIRendererComponent.FontColor = self:ResolveColor(entry.selected
-							and "DISPATCH_SELECTED_NAME" or "DISPATCH_AVAILABLE_NAME")
-					end
-					if isvalid(stateEntity) then
-						stateEntity.TextGUIRendererComponent.Text = entry.state
-						local stateStyle = entry.selected and "DISPATCH_SELECTED_STATE"
-							or (entry.lock ~= "" and "DISPATCH_LOCKED_STATE" or "DISPATCH_AVAILABLE_STATE")
-						stateEntity.TextGUIRendererComponent.FontColor = self:ResolveColor(stateStyle)
-					end
-					local selectionAssetKey = entry.selected and "UI.SELECTION.ACTIVE" or "UI.SELECTION.INACTIVE"
-					entity.SpriteGUIRendererComponent.ImageRUID = DataRef(
-						_PresentationAssetCatalogLogic:GetRuid(selectionAssetKey))
-					entity.SpriteGUIRendererComponent.Color = entry.lock ~= ""
-						and self:ResolveColor("DISPATCH_LOCKED_CARD") or Color.white
-					entity.ButtonComponent.Enable = true
-					local promotion = math.min(3, math.max(0, entry.promotion or 0))
-					for starIndex = 1, 3 do
-						local starEntity = starEntities ~= nil and starEntities[starIndex] or nil
-						if isvalid(starEntity) then
-							starEntity.Enable = promotion >= starIndex
-						end
-					end
-				else
-					for starIndex = 1, 3 do
-						local starEntity = starEntities ~= nil and starEntities[starIndex] or nil
-						if isvalid(starEntity) then
-							starEntity.Enable = false
-						end
-					end
-				end
+			self:ApplyRosterCard(entry, entity, nameEntity, stateEntity, starEntities)
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ApplyRosterCard(table entry, Entity entity, Entity nameEntity, Entity stateEntity, table starEntities)
+		if not isvalid(entity) then
+			return
+		end
+		entity.Enable = entry ~= nil
+		if entry == nil then
+			for starIndex = 1, 3 do
+				local starEntity = starEntities ~= nil and starEntities[starIndex] or nil
+				if isvalid(starEntity) then starEntity.Enable = false end
 			end
+			return
+		end
+		if isvalid(nameEntity) then
+			nameEntity.TextGUIRendererComponent.Text = entry.name .. "  Lv." .. tostring(entry.level)
+			nameEntity.TextGUIRendererComponent.FontColor = self:ResolveColor(entry.selected
+				and "DISPATCH_SELECTED_NAME" or "DISPATCH_AVAILABLE_NAME")
+		end
+		if isvalid(stateEntity) then
+			stateEntity.TextGUIRendererComponent.Text = entry.state
+			local stateStyle = entry.selected and "DISPATCH_SELECTED_STATE"
+				or (entry.lock ~= "" and "DISPATCH_LOCKED_STATE" or "DISPATCH_AVAILABLE_STATE")
+			stateEntity.TextGUIRendererComponent.FontColor = self:ResolveColor(stateStyle)
+		end
+		local selectionAssetKey = entry.selected and "UI.SELECTION.ACTIVE" or "UI.SELECTION.INACTIVE"
+		entity.SpriteGUIRendererComponent.ImageRUID = DataRef(
+			_PresentationAssetCatalogLogic:GetRuid(selectionAssetKey))
+		entity.SpriteGUIRendererComponent.Color = entry.lock ~= ""
+			and self:ResolveColor("DISPATCH_LOCKED_CARD") or Color.white
+		entity.ButtonComponent.Enable = true
+		local promotion = math.min(3, math.max(0, entry.promotion or 0))
+		for starIndex = 1, 3 do
+			local starEntity = starEntities ~= nil and starEntities[starIndex] or nil
+			if isvalid(starEntity) then starEntity.Enable = promotion >= starIndex end
 		end
 	end
 

@@ -5,7 +5,7 @@ const OUTPUT = "ui/RewardSummaryUI.ui";
 // not a runtime-populated container such as PopupGroup/ToastGroup. With DefaultShow=false
 // the engine never presents the group, so ScreenRoot.Enable = true has no visible effect
 // and the reward popup opens "successfully" while the screen stays blank.
-const b = new UIBuilder("RewardSummaryUI", 55, true);
+const b = UIBuilder.read("ui/RewardSummaryUI.ui");
 
 function text(path, value, options = {}) {
   b.text(path, value, options);

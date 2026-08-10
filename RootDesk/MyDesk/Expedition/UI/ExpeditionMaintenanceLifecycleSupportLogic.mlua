@@ -49,6 +49,8 @@ script ExpeditionMaintenanceLifecycleSupportLogic extends Logic
 		_ExpeditionMaintenanceInteractionSupportLogic:SupportCancelEquipmentConfirm("default")
 		view.Handlers = {}
 		view.RosterButtons = {}
+		view.RosterCellIndexes = {}
+		view.RosterCellHandlers = {}
 		view.Handlers.roster = {}
 		local characterAvatarPath =
 			"/ui/ExpeditionMaintenanceUI/ScreenRoot/Window/CharacterTab/AvatarPanel/CharacterAvatar"
@@ -59,22 +61,17 @@ script ExpeditionMaintenanceLifecycleSupportLogic extends Logic
 	end
 	@ExecSpace("ClientOnly")
 	method void SupportWireRosterButtons(ExpeditionMaintenanceUILogic view)
-		for index = 1, 30 do
-			local path = "/ui/ExpeditionMaintenanceUI/ScreenRoot/Window/CharacterRail/RosterScroll/RosterButton"
-				.. string.format("%02d",
-				index)
-			local entity = _EntityService:GetEntityByPath(path)
-			if isvalid(entity) then
-				local rosterIndex = index
-				view.RosterButtons[index] = entity
-				view.Handlers.roster[index] = entity:ConnectEvent(ButtonClickEvent,
-					function()
-						-- Invokes SelectRosterIndex with the value captured for this button.
-						view:SelectRosterIndex(rosterIndex)
-					end)
-			end
+		local path = "/ui/ExpeditionMaintenanceUI/ScreenRoot/Window/CharacterRail/RosterScroll"
+		local scrollEntity = _EntityService:GetEntityByPath(path)
+		if not isvalid(scrollEntity) or scrollEntity.RecycleScrollView == nil then
+			log_error("DE-MAINT RECYCLE_MISSING")
+			return
 		end
-		log("DE-MAINT UI_READY rosterButtons=" .. tostring(#view.RosterButtons))
+		view.RosterRecycler = scrollEntity.RecycleScrollView
+		view.RosterRecycler.onUpdateCell = function(index, entity)
+			view:UpdateRosterRecycleCell(index, entity)
+		end
+		log("DE-MAINT UI_READY rosterMode=RECYCLE")
 	end
 	@ExecSpace("ClientOnly")
 	method void SupportWireOpenCloseButtons(ExpeditionMaintenanceUILogic view)

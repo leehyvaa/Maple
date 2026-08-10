@@ -153,23 +153,36 @@ script HeadquartersLifecycleSupportLogic extends Logic
 		if isvalid(view.SettingsButton) then
 			view.Handlers.settings = view.SettingsButton.Entity:ConnectEvent(ButtonClickEvent, view.OpenSettings)
 		end
-		if isvalid(view.LanguageDropdownButton) then
-			view.Handlers.languageDropdown = view.LanguageDropdownButton.Entity:ConnectEvent(ButtonClickEvent,
-				view.ToggleLanguageDropdown)
+		if isvalid(view.LanguageDropdownEntity) then
+			view.Handlers.languageDropdown = view.LanguageDropdownEntity:ConnectEvent(
+				UIDropdownValueChangedEvent, function()
+					view:SelectLanguageOption(view.LanguageDropdownEntity.UIDropdown.SelectedIndex)
+				end)
 		end
-		view.Handlers.languageOptions = {}
-		for index = 1, 8 do
-			local button = view:GetLanguageOptionButton(index)
-			if isvalid(button) then
-				local optionIndex = index
-				view.Handlers.languageOptions[index] = button.Entity:ConnectEvent(ButtonClickEvent, function()
-					view:SelectLanguageOption(optionIndex)
+		if isvalid(view.StatLabelSelectorEntity) then
+			view.Handlers.statLabelSelector = view.StatLabelSelectorEntity:ConnectEvent(
+				UIHorizontalSelectorIndexChangedEvent, function(event)
+					if view.IsRefreshingSettingsControls then return end
+					_ClientDisplaySettingsLogic:SetStatLabelMode(event.Index == 2 and "EN" or "KO")
+				end)
+		end
+		if isvalid(view.VolumeSliderEntity) then
+			local sliderEntity = view.VolumeSliderEntity:GetChildByName("Slider")
+			if isvalid(sliderEntity) then
+				view.Handlers.volumeSlider = sliderEntity:ConnectEvent(SliderValueChangedEvent, function(event)
+					if view.IsRefreshingSettingsControls then return end
+					_ClientDisplaySettingsLogic:SetMasterVolume(event.Value)
 				end)
 			end
 		end
+		if isvalid(view.VerboseToggleEntity) then
+			view.Handlers.verboseToggle = view.VerboseToggleEntity:ConnectEvent(
+				UICompoundButtonValueChangedEvent, function(event)
+					_ClientDisplaySettingsLogic:SetVerboseHotPathLogs(event.Value == true)
+				end)
+		end
 		if isvalid(view.SettingsBackButton) then
 			view.Handlers.settingsBack = view.SettingsBackButton.Entity:ConnectEvent(ButtonClickEvent, function()
-				view.LanguageDropdownOpen = false
 				view:Back()
 			end)
 		end
@@ -184,10 +197,6 @@ script HeadquartersLifecycleSupportLogic extends Logic
 		if view == nil then
 			return
 		end
-		if view.ToastTimerId > 0 then
-			_TimerService:ClearTimer(view.ToastTimerId)
-			view.ToastTimerId = 0
-		end
 	end
 
 	@ExecSpace("ClientOnly")
@@ -196,10 +205,6 @@ script HeadquartersLifecycleSupportLogic extends Logic
 		local view = self:GetRegisteredView(sessionKey)
 		if view == nil then
 			return
-		end
-		if view.ToastTimerId > 0 then
-			_TimerService:ClearTimer(view.ToastTimerId)
-			view.ToastTimerId = 0
 		end
 		if type(view.Handlers) ~= "table" then
 			return
@@ -252,15 +257,22 @@ script HeadquartersLifecycleSupportLogic extends Logic
 		if view.Handlers.settings ~= nil and isvalid(view.SettingsButton) then
 			view.SettingsButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.settings)
 		end
-		if view.Handlers.languageDropdown ~= nil and isvalid(view.LanguageDropdownButton) then
-			view.LanguageDropdownButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.languageDropdown)
+		if view.Handlers.languageDropdown ~= nil and isvalid(view.LanguageDropdownEntity) then
+			view.LanguageDropdownEntity:DisconnectEvent(UIDropdownValueChangedEvent, view.Handlers.languageDropdown)
 		end
-		for index = 1, 8 do
-			local button = view:GetLanguageOptionButton(index)
-			local optionSubscription = view.Handlers.languageOptions[index]
-			if optionSubscription ~= nil and isvalid(button) then
-				button.Entity:DisconnectEvent(ButtonClickEvent, optionSubscription)
+		if view.Handlers.statLabelSelector ~= nil and isvalid(view.StatLabelSelectorEntity) then
+			view.StatLabelSelectorEntity:DisconnectEvent(
+				UIHorizontalSelectorIndexChangedEvent, view.Handlers.statLabelSelector)
+		end
+		if view.Handlers.volumeSlider ~= nil and isvalid(view.VolumeSliderEntity) then
+			local sliderEntity = view.VolumeSliderEntity:GetChildByName("Slider")
+			if isvalid(sliderEntity) then
+				sliderEntity:DisconnectEvent(SliderValueChangedEvent, view.Handlers.volumeSlider)
 			end
+		end
+		if view.Handlers.verboseToggle ~= nil and isvalid(view.VerboseToggleEntity) then
+			view.VerboseToggleEntity:DisconnectEvent(
+				UICompoundButtonValueChangedEvent, view.Handlers.verboseToggle)
 		end
 		if view.Handlers.settingsBack ~= nil and isvalid(view.SettingsBackButton) then
 			view.SettingsBackButton.Entity:DisconnectEvent(ButtonClickEvent, view.Handlers.settingsBack)

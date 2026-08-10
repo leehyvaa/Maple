@@ -1,20 +1,36 @@
 @Logic
 script RewardSummaryUILogic extends Logic
 
-	property Entity ScreenRoot = "56fa6f56-df4c-40f5-a0ec-a3d05d451f29"
-	property TextGUIRendererComponent TitleText = "02cb5ba9-322b-4380-b026-a98e4d94d8ff"
-	property TextGUIRendererComponent SubtitleText = "ea3e8259-4aa4-490f-9ff7-0c7e8285a0fb"
-	property ScrollLayoutGroupComponent ScrollLayout = "bcf285cc-371b-4fdd-ac06-bcb880f3e5ad"
-	property Entity RowTemplate = "1e7cbb44-5b82-4965-8f16-b096755c625b"
-	property TextGUIRendererComponent EmptyText = "63e0f223-ad10-47fd-a2b7-e8b59c15170b"
-	property ButtonComponent ConfirmButton = "5cb3361f-62de-4fb0-9519-37d63be2cde2"
+	property Entity ScreenRoot = "08ee3952-9bad-4e0f-b595-914651dc4d80"
+	property TextGUIRendererComponent TitleText = "d0beba38-0597-4820-9f0d-d17f19a64058"
+	property TextGUIRendererComponent SubtitleText = "3844c00f-7760-464f-a4fb-208ffcbb4d2e"
+	property ScrollLayoutGroupComponent ScrollLayout = "c44b1735-837b-44c0-a279-cb03b1b06b38"
+	property Entity RowTemplate = "79f3a845-2269-4646-b0b8-836ca959d5a3"
+	property TextGUIRendererComponent EmptyText = "f616554a-b820-44be-b581-45a119166d67"
+	property ButtonComponent ConfirmButton = "1573c51a-cd10-486a-bcb9-69242e4ed5ee"
 	property any ConfirmHandler = nil
 	property any RowPool = nil
 	property any CurrentSummary = nil
 	property boolean Confirming = false
 
+	-- PRIORITY1-UI-BINDING-RECOVERY:BEGIN
+	@ExecSpace("ClientOnly")
+	method void SupportRecoverPriority1UiBindings()
+		-- Canonical UI builders may be run outside Maker; resolve the current entity graph by path.
+		self.ScreenRoot = _EntityService:GetEntityByPath("/ui/RewardSummaryUI/ScreenRoot")
+		self.TitleText = _EntityService:GetEntityByPath("/ui/RewardSummaryUI/ScreenRoot/Window/Title").TextGUIRendererComponent
+		self.SubtitleText = _EntityService:GetEntityByPath("/ui/RewardSummaryUI/ScreenRoot/Window/Subtitle").TextGUIRendererComponent
+		self.ScrollLayout = _EntityService:GetEntityByPath("/ui/RewardSummaryUI/ScreenRoot/Window/ScrollViewport/Content").ScrollLayoutGroupComponent
+		self.RowTemplate = _EntityService:GetEntityByPath("/ui/RewardSummaryUI/ScreenRoot/Window/ScrollViewport/Content/RowTemplate")
+		self.EmptyText = _EntityService:GetEntityByPath("/ui/RewardSummaryUI/ScreenRoot/Window/EmptyText").TextGUIRendererComponent
+		self.ConfirmButton = _EntityService:GetEntityByPath("/ui/RewardSummaryUI/ScreenRoot/Window/ConfirmButton").ButtonComponent
+		log("DE-UI BINDINGS recovered=RewardSummaryUI count=7")
+	end
+	-- PRIORITY1-UI-BINDING-RECOVERY:END
+
 	@ExecSpace("ClientOnly")
 	method void OnBeginPlay()
+		self:SupportRecoverPriority1UiBindings()
 		self.RowPool = {}
 		self:CloseView()
 		if self.ConfirmButton ~= nil and isvalid(self.ConfirmButton.Entity) and self.ConfirmHandler == nil then

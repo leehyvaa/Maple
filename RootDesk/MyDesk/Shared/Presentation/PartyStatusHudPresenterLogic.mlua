@@ -130,6 +130,7 @@ script PartyStatusHudPresenterLogic extends Logic
 		-- Mutates HP fill width, danger color, and percent text for one member.
 		local clamped = math.max(0, math.min(10000, math.floor(hpBp or 0)))
 		local fill = self:GetEntity(self:MemberRootPath(side, index) .. "/HPBar/Fill")
+		local hpBar = self:GetEntity(self:MemberRootPath(side, index) .. "/HPBar")
 		local textEntity = self:GetEntity(self:MemberRootPath(side, index) .. "/HPBar/Text")
 		local fullWidth = _PartyStatusHudPresentationCatalogLogic:GetInteger("HP_FILL_WIDTH")
 		local dangerBp = _PartyStatusHudPresentationCatalogLogic:GetInteger("HP_DANGER_BP")
@@ -139,7 +140,9 @@ script PartyStatusHudPresenterLogic extends Logic
 					.. " index=" .. tostring(index))
 			end
 		end
-		if isvalid(fill) and fill.UITransformComponent ~= nil then
+		if isvalid(hpBar) and hpBar.UIFilledProgressBar ~= nil then
+			hpBar.UIFilledProgressBar:SetValue(clamped)
+		elseif isvalid(fill) and fill.UITransformComponent ~= nil then
 			local size = fill.UITransformComponent.RectSize
 			-- Float scale; integer fullWidth*clamped/10000 can truncate mid-combat updates oddly.
 			local fillWidth = fullWidth * (clamped * 0.0001)

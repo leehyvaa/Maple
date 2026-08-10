@@ -432,10 +432,11 @@ else{
 const classes=new Map();
 for(const file of mlua){
   const text=fs.readFileSync(file,"utf8");
-  const match=text.match(/\bscript\s+([A-Za-z0-9_]+)\s+extends\s+([A-Za-z0-9_]+)/);
+  // MSW @Struct and enum-style package contracts legitimately omit `extends`.
+  const match=text.match(/\bscript\s+([A-Za-z0-9_]+)(?:\s+extends\s+([A-Za-z0-9_]+))?/);
   if(!match){failures.push(`CLASS_DECLARATION:${path.relative(root,file)}`);continue;}
   if(text.trim().split(/\r?\n/).at(-1)?.trim()!=="end")failures.push(`SCRIPT_TERMINATOR:${path.relative(root,file)}`);
-  classes.set(match[1],{file,text,parent:match[2],deps:new Set()});
+  classes.set(match[1],{file,text,parent:match[2] || "",deps:new Set()});
 }
 for(const [name,entry] of classes){
   if(classes.has(entry.parent)&&entry.parent!==name)entry.deps.add(entry.parent);
@@ -816,7 +817,8 @@ const regressionScripts=[
   ["audit_canonical_dungeon_content.cjs","CANONICAL_DUNGEON_CONTENT_AUDIT_FAILED"],
   ["exploration_node_layout_regression.cjs","EXPLORATION_NODE_LAYOUT_REGRESSION_FAILED"],
   ["audit_ui_qa.cjs","UI_QA_AUDIT_FAILED"],
-  ["audit_localization.cjs","LOCALIZATION_AUDIT_FAILED"]
+  ["audit_localization.cjs","LOCALIZATION_AUDIT_FAILED"],
+  ["audit_priority1_adoption.cjs","PRIORITY1_ADOPTION_AUDIT_FAILED"]
 ];
 // Structural guard against the recurrence itself: every gate entry point sitting in tools/msw root
 // must either run above or be listed here with a reason. Without this, "wired it in" stays a habit

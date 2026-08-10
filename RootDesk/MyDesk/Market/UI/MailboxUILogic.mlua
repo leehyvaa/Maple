@@ -7,21 +7,7 @@ script MailboxUILogic extends Logic
 
 	property ButtonComponent RefreshButton = "45527c66-2939-4316-82b4-25f8940a1df7"
 
-	property ButtonComponent MailButton1 = "df1fad1b-dac8-44d7-bef5-b94d6093b083"
-
-	property ButtonComponent MailButton2 = "516f98c9-7b63-46e2-a4e4-b4f173e5c2d1"
-
-	property ButtonComponent MailButton3 = "862d5d5b-f2a0-4b91-9923-1739be19b3c6"
-
-	property ButtonComponent MailButton4 = "4de177dc-7c28-441f-811d-eccd10c7bab2"
-
-	property ButtonComponent MailButton5 = "9a35a21e-4742-48ce-8554-6440d50afd4c"
-
-	property ButtonComponent MailButton6 = "ed0c83fe-108f-4782-b4d5-0768590952c0"
-
-	property ButtonComponent MailButton7 = "613dac78-0a4f-4bda-aa4f-662fe2612da7"
-
-	property ButtonComponent MailButton8 = "59c1a7d9-573d-4f6f-8729-223c5651cbc5"
+	property Entity MailRecyclerEntity = "2701b467-fe61-4bad-85d8-76e8a4c037e1"
 
 	property ButtonComponent ReadButton = "7458e5c1-d8c8-4e9c-bc54-7851be20e8f1"
 
@@ -35,6 +21,12 @@ script MailboxUILogic extends Logic
 
 	property integer SelectedIndex = 0
 
+	property any MailButtons = nil
+
+	property any MailCellIndexes = nil
+
+	property any MailCellHandlers = nil
+
 	@ExecSpace("ClientOnly")
 	method any GetBridge()
 		-- Returns bridge for the current caller.
@@ -45,14 +37,7 @@ script MailboxUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method table GetMailButtons()
 		-- Returns mail buttons for the current caller.
-		return { self.MailButton1,
-			self.MailButton2,
-			self.MailButton3,
-			self.MailButton4,
-			self.MailButton5,
-			self.MailButton6,
-			self.MailButton7,
-			self.MailButton8 }
+		return self.MailButtons or {}
 	end
 
 	@ExecSpace("ClientOnly")
@@ -60,16 +45,18 @@ script MailboxUILogic extends Logic
 		-- Initializes mailbox ui logic and its owned runtime resources.
 		self.Handlers = {}
 		self.Mails = {}
+		self.MailButtons = {}
+		self.MailCellIndexes = {}
+		self.MailCellHandlers = {}
 		self.Handlers.close = self.CloseButton.Entity:ConnectEvent(ButtonClickEvent, self.Close)
 		self.Handlers.refresh = self.RefreshButton.Entity:ConnectEvent(ButtonClickEvent, self.Refresh)
 		self.Handlers.read = self.ReadButton.Entity:ConnectEvent(ButtonClickEvent, self.MarkRead)
-		self.Handlers.rows = {}
-		for slot, button in ipairs(self:GetMailButtons()) do
-			local captured = slot
-			self.Handlers.rows[slot] = button.Entity:ConnectEvent(ButtonClickEvent, function()
-				-- Selects the mailbox row captured for this button.
-				self:SelectMail(captured)
-			end)
+		if isvalid(self.MailRecyclerEntity) and self.MailRecyclerEntity.RecycleScrollView ~= nil then
+			self.MailRecyclerEntity.RecycleScrollView.onUpdateCell = function(index, entity)
+				self:UpdateMailRecycleCell(index, entity)
+			end
+		else
+			log_error("DE-MAILBOX RECYCLE_MISSING")
 		end
 		self:Render()
 	end
@@ -104,17 +91,8 @@ script MailboxUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void Render()
 		-- Updates client presentation state for render.
-		for index, button in ipairs(self:GetMailButtons()) do
-			local mail = self.Mails[index]
-			button.Entity.Enable = mail ~= nil
-			if mail ~= nil then
-				button.Entity.TextGUIRendererComponent.Text = (mail.isRead
-					and _PresentationCopyCatalogLogic:Text("ui.mailbox.003")
-					or _PresentationCopyCatalogLogic:Text("ui.mailbox.004"))
-					.. mail.title
-					.. "\n"
-					.. mail.sender
-			end
+		if isvalid(self.MailRecyclerEntity) and self.MailRecyclerEntity.RecycleScrollView ~= nil then
+			self.MailRecyclerEntity.RecycleScrollView:SetTotalCount(#self.Mails, false)
 		end
 		local mail = self.SelectedIndex > 0 and self.Mails[self.SelectedIndex] or nil
 		if mail == nil then
@@ -127,6 +105,30 @@ script MailboxUILogic extends Logic
 				.. _PresentationCopyCatalogLogic:Text("ui.mailbox.006")
 				.. mail.sender
 			self.ReadButton.Entity.Enable = not mail.isRead
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void UpdateMailRecycleCell(integer index, Entity entity)
+		if not isvalid(entity) then return end
+		local entityKey = tostring(entity.Id)
+		local previousIndex = self.MailCellIndexes[entityKey]
+		if previousIndex ~= nil and previousIndex ~= index then self.MailButtons[previousIndex] = nil end
+		self.MailCellIndexes[entityKey] = index
+		self.MailButtons[index] = entity.ButtonComponent
+		if self.MailCellHandlers[entityKey] == nil then
+			self.MailCellHandlers[entityKey] = entity:ConnectEvent(ButtonClickEvent, function()
+				local currentIndex = self.MailCellIndexes[entityKey]
+				if currentIndex ~= nil then self:SelectMail(currentIndex) end
+			end)
+		end
+		local mail = self.Mails[index]
+		entity.Enable = mail ~= nil
+		if mail ~= nil then
+			entity.TextGUIRendererComponent.Text = (mail.isRead
+				and _PresentationCopyCatalogLogic:Text("ui.mailbox.003")
+				or _PresentationCopyCatalogLogic:Text("ui.mailbox.004"))
+				.. mail.title .. "\n" .. mail.sender
 		end
 	end
 
@@ -164,9 +166,6 @@ script MailboxUILogic extends Logic
 		self.CloseButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.close)
 		self.RefreshButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.refresh)
 		self.ReadButton.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.read)
-		for slot, button in ipairs(self:GetMailButtons()) do
-			button.Entity:DisconnectEvent(ButtonClickEvent, self.Handlers.rows[slot])
-		end
 		self.Handlers = nil
 	end
 

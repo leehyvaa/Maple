@@ -2,25 +2,7 @@ const {
   UIBuilder,
 } = require("../../../.agents/skills/msw-ui-system/scripts/msw_ui_builder.cjs");
 
-const R = {
-  dim: "6dfb3edaaaf74ce5966eed140e0e09c2",
-  panel: "25e9e89579644202805f535d038a9edb",
-  inner: "360816ef52c648b788f50821e360e732",
-  paper: "c24adedc9faa457daf4e4aae7cd663bb",
-  menu: "f01d920b688a4937bb597e7b897d5740",
-  button: "9bb8e4d004fb46bb9c1b528b3c1ebf9f",
-  ok: "e22dca176e7c48b39d5b40554b546e22",
-  close: "221e0368e59b4a5981903eb78ac7513d",
-};
-
-const C = {
-  ink: "#4D2F19",
-  muted: "#705437",
-  cream: "#FFF1C8",
-  success: "#DDF4D2",
-  danger: "#8A2B24",
-  white: "#FFFFFF",
-};
+const { R, C } = require("./lib/dungeon_explorers_theme.cjs");
 
 const BODY = "3cf4cb29ae344577b9eed37e531688a4";
 const LOOK = {
@@ -29,7 +11,7 @@ const LOOK = {
   mage: { body: BODY, hair: "90bddaded5c049d5a531ce388c3613ca", face: "b19ecdf523b74f3ba79887e2899dbe22", longcoat: "e571cf6d0fe34b14a3626e1dfcc340c1", shoes: "8d90bfb6fcb44494b7053bb313911f21", two: "6f25cf0054ad48bfa700fc5aa7648968" },
 };
 
-const b = new UIBuilder("HeadquartersUI", 12, true);
+const b = UIBuilder.read("ui/HeadquartersUI.ui");
 b.patchComponent("/", "MOD.Core.UIGroupComponent", {
   // The global controller toggles ScreenRoot, so the group itself must stay
   // active. DefaultType avoids treating the headquarters shell as an
@@ -616,20 +598,6 @@ button("ScreenRoot/Window/PrimaryButton", "선택", {
   enable: false,
 });
 
-text("ScreenRoot/ToastText", "알림", {
-  anchor: "top-center",
-  pos: [0, -150],
-  rect_size: [760, 82],
-  size: 30,
-  bold: true,
-  color: C.cream,
-  outline: true,
-  outline_color: C.ink,
-  outline_width: 3,
-  enable: false,
-});
-b.patch("ScreenRoot/ToastText", { display_order: 2000 });
-
 b.write("ui/HeadquartersUI.ui", {
   lint: true,
   strict: true,
@@ -641,7 +609,6 @@ b.write("ui/HeadquartersUI.ui", {
       ContentRoot: "ScreenRoot/Window/ContentRoot",
       HeaderText: "ScreenRoot/Window/HeaderText",
       StateText: "ScreenRoot/Window/StateText",
-      ToastText: "ScreenRoot/ToastText",
       OpenButton: "OpenButton",
       CloseButton: "ScreenRoot/Window/CloseButton",
       BackButton: "ScreenRoot/Window/BackButton",

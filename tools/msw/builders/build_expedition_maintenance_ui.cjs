@@ -1,15 +1,7 @@
 const fs = require("node:fs");
 const { UIBuilder } = require("../../../.agents/skills/msw-ui-system/scripts/msw_ui_builder.cjs");
 
-const R = {
-  dim: "6dfb3edaaaf74ce5966eed140e0e09c2",
-  panel: "25e9e89579644202805f535d038a9edb",
-  inner: "360816ef52c648b788f50821e360e732",
-  paper: "c24adedc9faa457daf4e4aae7cd663bb",
-  button: "9bb8e4d004fb46bb9c1b528b3c1ebf9f",
-  ok: "e22dca176e7c48b39d5b40554b546e22",
-  close: "221e0368e59b4a5981903eb78ac7513d",
-};
+const { R } = require("./lib/dungeon_explorers_theme.cjs");
 const BODY = "3cf4cb29ae344577b9eed37e531688a4";
 const LOOK = {
   guardian: { body: BODY, hair: "0cc2f40189c541e386db182b4cb81350", face: "081392f20552422eabfa0b1f932e329c", coat: "ccdf63054b0c4497a41cec2f9dcf6fe8", pants: "c7d62b453c3a429cbfb7214b6d93cf15", shoes: "8a67bb2ad02044f09b014e21b2949283", one: "a40025ecab024ecfbb61bdc3490ace7d" },
@@ -53,9 +45,10 @@ function avatar(path, look, pos) {
   });
 }
 function characterButtons(root) {
-  button(`${root}/GuardianButton`, "리온 · 가디언", { pos: [0, 80], rect_size: [270, 96] });
-  button(`${root}/ScoutButton`, "로빈 · 스카우트", { pos: [0, -35], rect_size: [270, 96] });
-  button(`${root}/MageButton`, "루미 · 메이지", { pos: [0, -150], rect_size: [270, 96] });
+  // Hidden compatibility bindings; RecycleScrollView owns the visible roster.
+  button(`${root}/GuardianButton`, "리온 · 가디언", { pos: [0, 80], rect_size: [270, 96], enable: false });
+  button(`${root}/ScoutButton`, "로빈 · 스카우트", { pos: [0, -35], rect_size: [270, 96], enable: false });
+  button(`${root}/MageButton`, "루미 · 메이지", { pos: [0, -150], rect_size: [270, 96], enable: false });
 }
 
 button("OpenButton", "대원 관리", { anchor: "bottom-left", pos: [190, 130], rect_size: [300, 96], image_ruid: R.ok, enable: false });

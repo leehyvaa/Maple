@@ -1,13 +1,7 @@
 const {
   UIBuilder,
 } = require("../../../.agents/skills/msw-ui-system/scripts/msw_ui_builder.cjs");
-const R = {
-  dim: "6dfb3edaaaf74ce5966eed140e0e09c2",
-  panel: "25e9e89579644202805f535d038a9edb",
-  button: "9bb8e4d004fb46bb9c1b528b3c1ebf9f",
-  ok: "e22dca176e7c48b39d5b40554b546e22",
-  close: "221e0368e59b4a5981903eb78ac7513d",
-};
+const { R } = require("./lib/dungeon_explorers_theme.cjs");
 const UI_PATH = "ui/TransferMarketUI.ui";
 const b = UIBuilder.read(UI_PATH);
 function text(p, v, o = {}) {

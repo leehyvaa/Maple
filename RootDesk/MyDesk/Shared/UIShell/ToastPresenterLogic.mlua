@@ -1,0 +1,104 @@
+@Logic
+script ToastPresenterLogic extends Logic
+
+	property table Queue = {}
+
+	property string ActiveDedupeKey = ""
+
+	property integer MaxBacklog = 8
+
+	property boolean IsShowing = false
+
+	property integer AdvanceTimer = 0
+
+	@ExecSpace("ClientOnly")
+	method void OnBeginPlay()
+		table.clear(self.Queue)
+		self.ActiveDedupeKey = ""
+		self.IsShowing = false
+		self.AdvanceTimer = 0
+		log("DE-TOAST PRESENTER_READY")
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ShowLocalized(string messageKey, table args, string severity, string dedupeKey)
+		local message = _PresentationCopyCatalogLogic:Text(messageKey)
+		self:ShowText(message, args, severity, dedupeKey, 2.4)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ShowText(string message, table args, string severity, string dedupeKey, number duration)
+		if message == nil or message == "" then
+			return
+		end
+		local safeArgs = args or {}
+		local key = dedupeKey or ""
+		if self.IsShowing and key ~= "" and key == self.ActiveDedupeKey then
+			_MaplestoryToast:ChangeArgs(safeArgs)
+			return
+		end
+		local entry = {
+			message = message,
+			args = safeArgs,
+			severity = severity or "INFO",
+			dedupeKey = key,
+			duration = math.max(0.8, duration or 2.4)
+		}
+		if not self.IsShowing then
+			self:SupportPresent(entry)
+			return
+		end
+		if #self.Queue >= self.MaxBacklog then
+			table.remove(self.Queue, 1)
+		end
+		table.insert(self.Queue, entry)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SupportPresent(table entry)
+		self.IsShowing = true
+		self.ActiveDedupeKey = entry.dedupeKey or ""
+		local color = Color(0.92, 0.96, 1, 1)
+		if entry.severity == "SUCCESS" then
+			color = Color(0.4, 0.83, 0.6, 1)
+		elseif entry.severity == "WARNING" then
+			color = Color(0.95, 0.71, 0.36, 1)
+		elseif entry.severity == "ERROR" then
+			color = Color(0.9, 0.42, 0.44, 1)
+		end
+		-- Decoration sprites are owned by the UIBuilder theme host. Keeping runtime scripts
+		-- RUID-free preserves the project's PresentationAsset catalog boundary.
+		_MaplestoryToast:Show(entry.message, entry.args, color, entry.duration, { "", "", "", "" }, true)
+		if self.AdvanceTimer ~= 0 then
+			_TimerService:ClearTimer(self.AdvanceTimer)
+		end
+		self.AdvanceTimer = _TimerService:SetTimerOnce(function()
+			self.AdvanceTimer = 0
+			self:SupportAdvance()
+		end, entry.duration + _MaplestoryToast.FadeInDuration + _MaplestoryToast.FadeOutDuration)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void SupportAdvance()
+		self.IsShowing = false
+		self.ActiveDedupeKey = ""
+		if #self.Queue <= 0 then
+			return
+		end
+		local nextEntry = table.remove(self.Queue, 1)
+		self:SupportPresent(nextEntry)
+	end
+
+	@ExecSpace("ClientOnly")
+	method void Clear()
+		table.clear(self.Queue)
+		self.IsShowing = false
+		self.ActiveDedupeKey = ""
+		if self.AdvanceTimer ~= 0 then
+			_TimerService:ClearTimer(self.AdvanceTimer)
+			self.AdvanceTimer = 0
+		end
+		_MaplestoryToast:Hide()
+	end
+
+end

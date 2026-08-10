@@ -1,14 +1,7 @@
 const {
   UIBuilder,
 } = require("../../../.agents/skills/msw-ui-system/scripts/msw_ui_builder.cjs");
-const R = {
-  dim: "6dfb3edaaaf74ce5966eed140e0e09c2",
-  panel: "25e9e89579644202805f535d038a9edb",
-  paper: "c24adedc9faa457daf4e4aae7cd663bb",
-  button: "9bb8e4d004fb46bb9c1b528b3c1ebf9f",
-  ok: "e22dca176e7c48b39d5b40554b546e22",
-  close: "221e0368e59b4a5981903eb78ac7513d",
-};
+const { R } = require("./lib/dungeon_explorers_theme.cjs");
 const UI_PATH = "ui/FacilityManagementUI.ui";
 const b = UIBuilder.read(UI_PATH);
 function text(p, v, o = {}) {
@@ -309,37 +302,6 @@ b.write(UI_PATH, {
       mlua: "RootDesk/MyDesk/Facility/UI/FacilityManagementUILogic.mlua",
     props: {
       ScreenRoot: "ScreenRoot",
-      CloseButton: "ScreenRoot/Window/CloseButton",
-      RefreshButton: "ScreenRoot/Window/JobPanel/RefreshButton",
-      ScoutUpgradeButton: "ScreenRoot/Window/FacilityPanel/ScoutUpgradeButton",
-      ClinicUpgradeButton:
-        "ScreenRoot/Window/FacilityPanel/ClinicUpgradeButton",
-      AcademyUpgradeButton:
-        "ScreenRoot/Window/FacilityPanel/AcademyUpgradeButton",
-      PromotionSpeedButton:
-        "ScreenRoot/Window/FacilityPanel/PromotionSpeedButton",
-      SelectCharacterButton: "ScreenRoot/Window/JobPanel/SelectCharacterButton",
-      ScoutJobButton: "ScreenRoot/Window/JobPanel/ScoutJobButton",
-      HealJobButton: "ScreenRoot/Window/JobPanel/HealJobButton",
-      TrainJobButton: "ScreenRoot/Window/JobPanel/TrainJobButton",
-      PromoteJobButton: "ScreenRoot/Window/JobPanel/PromoteJobButton",
-      RetireButton: "ScreenRoot/Window/JobPanel/RetireButton",
-      ReleaseButton: "ScreenRoot/Window/JobPanel/ReleaseButton",
-      ReleaseConfirm: "ScreenRoot/Window/ReleaseConfirm",
-      ReleaseQuoteText:
-        "ScreenRoot/Window/ReleaseConfirm/ReleaseQuoteText",
-      ReleaseConfirmButton:
-        "ScreenRoot/Window/ReleaseConfirm/ReleaseConfirmButton",
-      ReleaseCancelButton:
-        "ScreenRoot/Window/ReleaseConfirm/ReleaseCancelButton",
-      ClaimButton: "ScreenRoot/Window/JobPanel/ClaimButton",
-      CancelButton: "ScreenRoot/Window/JobPanel/CancelButton",
-      AssignButton: "ScreenRoot/Window/JobPanel/AssignButton",
-      UnassignButton: "ScreenRoot/Window/JobPanel/UnassignButton",
-      FacilityText: "ScreenRoot/Window/FacilityPanel/FacilityText",
-      SelectedText: "ScreenRoot/Window/JobPanel/SelectedText",
-      JobText: "ScreenRoot/Window/JobPanel/JobText",
-      StatusText: "ScreenRoot/Window/StatusText",
     },
   },
 });

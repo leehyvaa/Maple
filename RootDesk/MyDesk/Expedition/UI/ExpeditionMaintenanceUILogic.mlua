@@ -125,15 +125,15 @@ script ExpeditionMaintenanceUILogic extends Logic
 
 	property ButtonComponent LuckPolicyButton = "ced7ac59-eef4-4b87-bd3f-48cb6f46d831"
 
-	property ButtonComponent SkillStoneButton = "79a9b379-1dd5-4ff1-a9a7-fa8bcc31dee8"
+	property ButtonComponent SkillStoneButton = "9424ef08-d9ba-476b-a1bb-b0c1ab5d9ec5"
 
-	property ButtonComponent FragmentExchangeButton = "6d632945-df23-4122-9608-5cb1f5988d2b"
+	property ButtonComponent FragmentExchangeButton = "53ff9ca1-8628-4e32-a264-4422694ccc4f"
 
-	property ButtonComponent EngravingButton = "86f7c116-f2b4-4ac7-b32f-71bca238bd76"
+	property ButtonComponent EngravingButton = "e4a09edc-92aa-49ca-9b93-fcb88861c264"
 
-	property ButtonComponent AwakeningButton = "26479764-521b-4238-9275-0e5752497091"
+	property ButtonComponent AwakeningButton = "8e0408d9-7f67-4d59-a171-8b3225c1af2b"
 
-	property ButtonComponent InjuryRemedyButton = "0cbeb008-1e3c-40ad-9d6c-63ee898c0788"
+	property ButtonComponent InjuryRemedyButton = "65e2da4c-aed2-4dcf-a96f-0a16c9a24688"
 
 	property ButtonComponent GrowthItemSlot1 = "174125d1-5efa-49a1-b0be-bf184b5c70cd"
 
@@ -169,9 +169,9 @@ script ExpeditionMaintenanceUILogic extends Logic
 
 	property TextGUIRendererComponent ProbabilityText = "a480ba82-f2cd-471d-a73c-30d6bf3bcef6"
 
-	property TextGUIRendererComponent GrowthItemsInventoryText = "bc51aa01-1788-4141-869d-6e34566dff6c"
+	property TextGUIRendererComponent GrowthItemsInventoryText = "94d442dd-9b12-4db5-832a-eb1e64dea07f"
 
-	property TextGUIRendererComponent GrowthItemsDetailText = "fe0212cc-8fb9-4e05-8f27-cf8a7869bfa0"
+	property TextGUIRendererComponent GrowthItemsDetailText = "6926c441-a268-4092-8201-c1fbdac49d4d"
 
 	property TextGUIRendererComponent StatusText = "959023b2-c958-4057-9a46-4c8d4c506d80"
 
@@ -216,6 +216,14 @@ script ExpeditionMaintenanceUILogic extends Logic
 	property string EquipmentBrowseSlot = ""
 
 	property any RosterButtons = nil
+
+	property any RosterRecycler = nil
+
+	property any RosterEntries = nil
+
+	property any RosterCellIndexes = nil
+
+	property any RosterCellHandlers = nil
 
 	property Entity CharacterAvatar = nil
 
@@ -338,9 +346,32 @@ script ExpeditionMaintenanceUILogic extends Logic
 	@ExecSpace("ClientOnly")
 	method void RefreshRosterButtons()
 		-- The left rail is always the squad-member selector, including the equipment tab.
+		local count = self.CharacterIds ~= nil and #self.CharacterIds or 0
 		local entries = _ExpeditionMaintenanceRosterPolicyLogic:BuildRosterEntries(
-			self.Snapshot, self.CharacterIds, self.SelectedCharacterId, #self.RosterButtons)
-		_ExpeditionMaintenancePresenterLogic:ApplyRosterEntries(entries, self.RosterButtons)
+			self.Snapshot, self.CharacterIds, self.SelectedCharacterId, count)
+		self.RosterEntries = entries
+		if self.RosterRecycler ~= nil then
+			self.RosterRecycler:SetTotalCount(#entries, false)
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void UpdateRosterRecycleCell(integer index, Entity entity)
+		if not isvalid(entity) then return end
+		local entityKey = tostring(entity.Id)
+		local previousIndex = self.RosterCellIndexes[entityKey]
+		if previousIndex ~= nil and previousIndex ~= index then
+			self.RosterButtons[previousIndex] = nil
+		end
+		self.RosterCellIndexes[entityKey] = index
+		self.RosterButtons[index] = entity
+		if self.RosterCellHandlers[entityKey] == nil then
+			self.RosterCellHandlers[entityKey] = entity:ConnectEvent(ButtonClickEvent, function()
+				local currentIndex = self.RosterCellIndexes[entityKey]
+				if currentIndex ~= nil then self:SelectRosterIndex(currentIndex) end
+			end)
+		end
+		_ExpeditionMaintenancePresenterLogic:ApplyRosterEntry(self.RosterEntries[index], entity)
 	end
 
 	@ExecSpace("ClientOnly")

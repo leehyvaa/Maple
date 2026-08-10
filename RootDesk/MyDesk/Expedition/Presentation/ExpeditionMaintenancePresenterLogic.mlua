@@ -29,14 +29,17 @@ script ExpeditionMaintenancePresenterLogic extends Logic
 	method void ApplyRosterEntries(table entries, table rosterButtons)
 		-- Updates client presentation state for apply roster entries.
 		for index, entry in ipairs(entries or {}) do
-			local entity = rosterButtons ~= nil and rosterButtons[index] or nil
-			if isvalid(entity) then
-				entity.Enable = entry.visible == true
-				if entry.visible == true then
-					entity.TextGUIRendererComponent.Text = entry.text
-					entity.ButtonComponent.Enable = true
-				end
-			end
+			self:ApplyRosterEntry(entry, rosterButtons ~= nil and rosterButtons[index] or nil)
+		end
+	end
+
+	@ExecSpace("ClientOnly")
+	method void ApplyRosterEntry(table entry, Entity entity)
+		if not isvalid(entity) then return end
+		entity.Enable = entry ~= nil and entry.visible == true
+		if entry ~= nil and entry.visible == true then
+			entity.TextGUIRendererComponent.Text = entry.text
+			entity.ButtonComponent.Enable = true
 		end
 	end
 

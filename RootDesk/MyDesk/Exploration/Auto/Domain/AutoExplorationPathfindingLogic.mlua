@@ -1,6 +1,8 @@
 @Logic
 script AutoExplorationPathfindingLogic extends Logic
 
+	property boolean EnablePriorityQueueShadow = true
+
 	@ExecSpace("ServerOnly")
 	method table GetNeighbors(string nodeId)
 		-- Returns graph neighbors in stable order for deterministic path finding.
@@ -260,6 +262,92 @@ script AutoExplorationPathfindingLogic extends Logic
 
 	@ExecSpace("ServerOnly")
 	method table SupportRunDijkstraSearch(table run, table party, string startId, string targetId)
+		local result = self:SupportRunDijkstraSearchPriorityQueue(run, party, startId, targetId)
+		if self.EnablePriorityQueueShadow then
+			local legacy = self:SupportRunDijkstraSearchLegacy(run, party, startId, targetId)
+			local mismatch = result.distance[targetId] ~= legacy.distance[targetId]
+				or result.first[targetId] ~= legacy.first[targetId]
+				or result.eta[targetId] ~= legacy.eta[targetId]
+				or result.supply[targetId] ~= legacy.supply[targetId]
+				or result.edges[targetId] ~= legacy.edges[targetId]
+			if mismatch then
+				log_error("DE-PQ MISMATCH target=" .. tostring(targetId)
+					.. " new=" .. tostring(result.distance[targetId])
+					.. " legacy=" .. tostring(legacy.distance[targetId]))
+			end
+		end
+		return result
+	end
+
+	@ExecSpace("ServerOnly")
+	method table SupportRunDijkstraSearchPriorityQueue(table run, table party, string startId, string targetId)
+		local distance = { schemaVersion = 1, [startId] = 0 }
+		local eta = { schemaVersion = 1, [startId] = 0 }
+		local supply = { schemaVersion = 1, [startId] = 0 }
+		local edges = { schemaVersion = 1, [startId] = 0 }
+		local first = { schemaVersion = 1, [startId] = startId }
+		local previous = { schemaVersion = 1 }
+		local visited = { schemaVersion = 1 }
+		local remainingTurns = self:GetRemainingTurns(run)
+		local timeFactor10 = self:GetClosureTimeFactor10(remainingTurns)
+		local moveSupply = _DungeonExplorationRulesLogic:GetMoveSupplyCost(
+			party.snapshots or {}, run.dungeonTheme or "", remainingTurns)
+		local supplyWeight10 = _AutoExplorationPolicyCatalogLogic:GetInteger("ROUTE_SUPPLY_WEIGHT_10")
+		local timeWeight10 = _AutoExplorationPolicyCatalogLogic:GetInteger("ROUTE_TIME_WEIGHT_10")
+		local riskWeight10 = _AutoExplorationPolicyCatalogLogic:GetInteger("ROUTE_RISK_WEIGHT_10")
+		local routeScale10 = _AutoExplorationPolicyCatalogLogic:GetInteger("ROUTE_COST_SCALE_10")
+		local nodeIds = self:GetNodeIds(run)
+		local edgeIndex = _ExplorationRunQueryLogic:BuildRunEdgeIndex(run)
+		local moveTicksFirst = self:GetMoveTicks(party, 1)
+		local moveTicksLater = self:GetMoveTicks(party, 2)
+		local entryRiskByNode = { schemaVersion = 1 }
+		local frontier = PriorityQueue()
+		frontier:Enqueue({ nodeId = startId, distance = 0, tieKey = startId }, 0)
+		local guard = 0
+		local guardMax = math.max(1, #nodeIds * #nodeIds + 1)
+		while not frontier:IsEmpty() and guard < guardMax do
+			guard += 1
+			local entry = frontier:Dequeue()
+			local current = entry.nodeId
+			local best = entry.distance
+			if visited[current] == true or distance[current] ~= best then
+				continue
+			end
+			if current == targetId then
+				break
+			end
+			visited[current] = true
+			for _, neighbor in ipairs(self:GetIndexedNeighbors(run, current, edgeIndex)) do
+				local stepIndex = (edges[current] or 0) + 1
+				local moveTicks = stepIndex <= 1 and moveTicksFirst or moveTicksLater
+				local entryRisk = entryRiskByNode[neighbor]
+				if entryRisk == nil then
+					entryRisk = self:GetEntryRiskCost(run, party, neighbor)
+					entryRiskByNode[neighbor] = entryRisk
+				end
+				local authoredCost = self:GetIndexedEdgeCost(edgeIndex, current, neighbor)
+				local edgeCost10 = math.floor((moveSupply * supplyWeight10
+					+ math.floor(moveTicks * timeWeight10 * timeFactor10 / routeScale10)) * authoredCost)
+					+ entryRisk * riskWeight10
+				local candidate = best + edgeCost10
+				local candidateFirst = current == startId and neighbor or first[current]
+				if distance[neighbor] == nil or candidate < distance[neighbor]
+					or (candidate == distance[neighbor] and candidateFirst < (first[neighbor] or "~")) then
+					distance[neighbor] = candidate
+					eta[neighbor] = (eta[current] or 0) + moveTicks
+					supply[neighbor] = (supply[current] or 0) + moveSupply
+					edges[neighbor] = stepIndex
+					first[neighbor] = candidateFirst
+					previous[neighbor] = current
+					frontier:Enqueue({ nodeId = neighbor, distance = candidate, tieKey = neighbor }, candidate)
+				end
+			end
+		end
+		return { distance = distance, eta = eta, supply = supply, edges = edges, first = first, previous = previous }
+	end
+
+	@ExecSpace("ServerOnly")
+	method table SupportRunDijkstraSearchLegacy(table run, table party, string startId, string targetId)
 		local distance = { schemaVersion = 1, [startId] = 0 }
 		local eta = { schemaVersion = 1, [startId] = 0 }
 		local supply = { schemaVersion = 1, [startId] = 0 }

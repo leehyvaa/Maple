@@ -14,7 +14,7 @@ const LOOK = {
   mage:{body:BODY,hair:"90bddaded5c049d5a531ce388c3613ca",face:"b19ecdf523b74f3ba79887e2899dbe22",longcoat:"e571cf6d0fe34b14a3626e1dfcc340c1",shoes:"8d90bfb6fcb44494b7053bb313911f21",two:"6f25cf0054ad48bfa700fc5aa7648968"}
 };
 
-const b = new UIBuilder("ManualExplorationUI", 7, true);
+const b = UIBuilder.read("ui/ManualExplorationUI.ui");
 function text(path,value,o={}){
   const minSize=o.min_size??o.min_font_size??10;
   b.text(path,value,{...o,min_size:minSize});

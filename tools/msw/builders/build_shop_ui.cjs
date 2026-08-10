@@ -1,27 +1,8 @@
 const { UIBuilder } = require("../../../.agents/skills/msw-ui-system/scripts/msw_ui_builder.cjs");
 
-const R = {
-  dim: "6dfb3edaaaf74ce5966eed140e0e09c2",
-  panel: "25e9e89579644202805f535d038a9edb",
-  inner: "360816ef52c648b788f50821e360e732",
-  paper: "c24adedc9faa457daf4e4aae7cd663bb",
-  menu: "f01d920b688a4937bb597e7b897d5740",
-  button: "9bb8e4d004fb46bb9c1b528b3c1ebf9f",
-  buy: "e4e06f1a52ff4be0a2294f9c8d5fc69d",
-  ok: "e22dca176e7c48b39d5b40554b546e22",
-  close: "221e0368e59b4a5981903eb78ac7513d",
-};
+const { R, C } = require("./lib/dungeon_explorers_theme.cjs");
 
-const C = {
-  ink: "#4D2F19",
-  muted: "#705437",
-  cream: "#FFF1C8",
-  white: "#FFFFFF",
-  gold: "#F7C94B",
-  green: "#DDF4D2",
-};
-
-const b = new UIBuilder("ShopUI", 15, true);
+const b = UIBuilder.read("ui/ShopUI.ui");
 b.patchComponent("/", "MOD.Core.UIGroupComponent", { DefaultShow: true, GroupOrder: 15, GroupType: 1 });
 
 function text(path, value, options = {}) {
@@ -145,12 +126,9 @@ const props = {
   RefreshButton: "ScreenRoot/Window/RefreshButton",
   CashTabButton: "ScreenRoot/Window/TopBar/CashTabButton",
   SupplyTabButton: "ScreenRoot/Window/TopBar/SupplyTabButton",
-  PreviousPageButton: "ScreenRoot/Window/BottomBar/PreviousPageButton",
-  NextPageButton: "ScreenRoot/Window/BottomBar/NextPageButton",
   PurchaseButton: "ScreenRoot/Window/BottomBar/PurchaseButton",
   BalanceText: "ScreenRoot/Window/BalanceText",
   InventoryText: "ScreenRoot/Window/TopBar/InventoryText",
-  PageText: "ScreenRoot/Window/BottomBar/PageText",
   SelectionText: "ScreenRoot/Window/BottomBar/SelectionText",
   StatusText: "ScreenRoot/Window/BottomBar/StatusText",
 };

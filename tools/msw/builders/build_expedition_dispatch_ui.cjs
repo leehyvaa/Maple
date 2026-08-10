@@ -2,25 +2,9 @@ const {
   UIBuilder,
 } = require("../../../.agents/skills/msw-ui-system/scripts/msw_ui_builder.cjs");
 
-const R = {
-  dim: "6dfb3edaaaf74ce5966eed140e0e09c2",
-  panel: "25e9e89579644202805f535d038a9edb",
-  inner: "360816ef52c648b788f50821e360e732",
-  paper: "c24adedc9faa457daf4e4aae7cd663bb",
-  button: "9bb8e4d004fb46bb9c1b528b3c1ebf9f",
-  ok: "e22dca176e7c48b39d5b40554b546e22",
-  close: "221e0368e59b4a5981903eb78ac7513d",
-};
+const { R, C } = require("./lib/dungeon_explorers_theme.cjs");
 
-const C = {
-  ink: "#4D2F19",
-  muted: "#705437",
-  cream: "#FFF1C8",
-  success: "#DDF4D2",
-  white: "#FFFFFF",
-};
-
-const b = new UIBuilder("ExpeditionDispatchUI", 4, true);
+const b = UIBuilder.read("ui/ExpeditionDispatchUI.ui");
 b.patchComponent("/", "MOD.Core.UIGroupComponent", {
   DefaultShow: true,
   GroupOrder: 4,
@@ -249,6 +233,65 @@ for (const [index, y] of [[1, 100], [2, -25], [3, -150]]) {
     },
   );
 }
+
+// Official RecycleScrollView roster step. One physical card template replaces the
+// former 30 authored MemberButton nodes; lifecycle code binds logical rows on demand.
+b.empty("ScreenRoot/Window/Content/MembersStep", { anchor: "stretch", enable: false });
+text("ScreenRoot/Window/Content/MembersStep/SelectionText", "0 / 3", {
+  anchor: "top-left", pos: [70, -28], rect_size: [760, 48], size: 27, bold: true,
+  color: C.cream,
+});
+panel("ScreenRoot/Window/Content/MembersStep/MemberScroll", {
+  pos: [-250, -5], rect_size: [850, 500], image_ruid: R.inner, raycast: true,
+});
+b.button("ScreenRoot/Window/Content/MembersStep/MemberScroll/ItemTemplate", "", {
+  rect_size: [190, 150], image_ruid: R.characterSlot, enable: false,
+});
+b.avatar("ScreenRoot/Window/Content/MembersStep/MemberScroll/ItemTemplate/Avatar", {
+  anchor: "top-center", pos: [0, -5], rect_size: [110, 105], pivot: [0.5, 1],
+  preserve_avatar: 1, raycast: false,
+});
+text("ScreenRoot/Window/Content/MembersStep/MemberScroll/ItemTemplate/NameLevelText", "", {
+  anchor: "bottom-center", pos: [0, 22], rect_size: [178, 34], size: 18, bold: true,
+  color: C.cream,
+});
+text("ScreenRoot/Window/Content/MembersStep/MemberScroll/ItemTemplate/StateBadge", "", {
+  anchor: "top-right", pos: [-8, -8], rect_size: [72, 26], size: 14, color: C.success,
+});
+for (let index = 1; index <= 5; index += 1) {
+  b.sprite(`ScreenRoot/Window/Content/MembersStep/MemberScroll/ItemTemplate/Star${index}`, {
+    anchor: "bottom-center", pos: [-48 + (index - 1) * 24, 6], rect_size: [20, 20],
+    image_ruid: R.select, raycast: false,
+  });
+}
+b.upsertComponent("/ui/ExpeditionDispatchUI/ScreenRoot/Window/Content/MembersStep/MemberScroll",
+  "script.RecycleScrollView", {
+    ScrollingType: 1, CrossAxisItemCount: 4, ChildAlignmentType: 1, ScrollSensitivity: 1,
+  });
+panel("ScreenRoot/Window/Content/MembersStep/SelectedDetailPanel", {
+  pos: [495, 0], rect_size: [420, 500], image_ruid: R.panel, raycast: true,
+});
+b.avatar("ScreenRoot/Window/Content/MembersStep/SelectedDetailPanel/DetailAvatar", {
+  anchor: "top-center", pos: [0, -18], rect_size: [170, 155], pivot: [0.5, 1],
+  preserve_avatar: 1, raycast: false, enable: false,
+});
+text("ScreenRoot/Window/Content/MembersStep/SelectedDetailPanel/NameLevelText", "", {
+  anchor: "top-center", pos: [0, -176], rect_size: [380, 40], size: 24, bold: true,
+});
+text("ScreenRoot/Window/Content/MembersStep/SelectedDetailPanel/StatusText", "", {
+  anchor: "top-center", pos: [0, -220], rect_size: [380, 34], size: 19,
+});
+text("ScreenRoot/Window/Content/MembersStep/SelectedDetailPanel/StatsText", "", {
+  anchor: "top-center", pos: [0, -264], rect_size: [380, 84], size: 18, overflow: 2,
+});
+text("ScreenRoot/Window/Content/MembersStep/SelectedDetailPanel/EquipmentText", "", {
+  anchor: "top-center", pos: [0, -350], rect_size: [380, 58], size: 17, overflow: 2,
+});
+button("ScreenRoot/Window/Content/MembersStep/SelectedDetailPanel/EquipmentChangeButton",
+  "CHANGE EQUIPMENT", { anchor: "bottom-center", pos: [0, 22], rect_size: [320, 62], font_size: 20 });
+button("ScreenRoot/Window/Content/MembersStep/ConfirmMembersButton", "CONFIRM PARTY", {
+  anchor: "bottom-left", pos: [250, 22], rect_size: [360, 72], font_size: 24, image_ruid: R.ok,
+});
 
 b.empty("ScreenRoot/Window/Content/ModeStep", {
   anchor: "stretch",
